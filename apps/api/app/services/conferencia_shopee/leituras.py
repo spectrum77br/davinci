@@ -41,6 +41,7 @@ from app.services.conferencia_shopee import (
     periodos,
 )
 from app.services.conferencia_shopee.coletores import Semana
+from app.services.conferencia_shopee.coletores.ml import _skus_dos_itens
 from app.services.conferencia_shopee.contas_tabela import ContaTabela, contas_com_tabela
 
 logger = structlog.get_logger()
@@ -302,10 +303,13 @@ async def _gravar_dias(
         for canal in (historico.AFILIADOS, historico.ADS)
         if d[canal] is not None and any(v is not None for v in d[canal]["total"].values())
     ]
+    chaves = {i["chave"] for _, _, bloco in blocos for i in bloco["itens"] or () if i["chave"]}
     eletro = {}
     if tabela.plataforma == "amazon":
-        skus = {i["chave"] for _, _, bloco in blocos for i in bloco["itens"] or ()}
-        eletro = await classificacao.eletro_por_sku(session, skus)
+        eletro = await classificacao.eletro_por_sku(session, chaves)
+    elif tabela.plataforma == "ml":
+        skus = await _skus_dos_itens(session, tabela.integration_id, chaves)
+        eletro = {anuncio: e_eletro for anuncio, (_, e_eletro) in skus.items()}
     linhas, motivos = [], {}
     for dia, canal, bloco in blocos:
         por_centro, motivo = leituras_centros.dividir(tabela, canal, bloco, eletro)

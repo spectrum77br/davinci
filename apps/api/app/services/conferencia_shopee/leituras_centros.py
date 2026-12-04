@@ -4,9 +4,10 @@ Só contas, sem banco; quem lê e grava é leituras.py. Conta de um centro só: 
 
   • Amazon: item a item, pelo SKU. O que não é de item nenhum (anúncio sem SKU) fica em
     CENTRO_SO_CONTA.
-  • Mercado Livre: Eletro pelo domínio ou pelo título do produto; o resto é Celular. A soma dos
-    produtos pode não bater com o resumo do dia: o que vale é o resumo, na proporção dos produtos.
-    Resumo com número e nenhum produto: os centros ficam sem número e o total em CENTRO_SO_CONTA.
+  • Mercado Livre: Eletro pelo produto vinculado ao anúncio (sem vínculo, pelo título); o resto é
+    Celular. A soma dos produtos pode não bater com o resumo do dia: o que vale é o resumo, na
+    proporção dos produtos. Resumo com número e nenhum produto: os centros ficam sem número e o
+    total em CENTRO_SO_CONTA.
   • TikTok: a venda e a comissão dos afiliados pela categoria; categoria de centro que a conta não
     tem, e o que sobrar do total, vão em CENTRO_FORA. Os outros números (e o Ads inteiro) só existem
     para a conta: CENTRO_SO_CONTA.
@@ -16,7 +17,6 @@ As partes somam o total: R$ ao centavo, contagem inteira.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping
 from decimal import Decimal
 from typing import Any
@@ -35,19 +35,12 @@ SO_CONTA, FORA = historico.CENTRO_SO_CONTA, historico.CENTRO_FORA
 # Para onde vai o que sobra do total depois dos itens.
 _RESTO = {"amazon": SO_CONTA, "tiktok": FORA}
 _CATEGORIAS_TIKTOK = {"601739": "celular", "600942": "eletro", "824584": "mala"}
-# Domínio sem o país na frente: "MLB-ELECTRIC_FRYERS" → "ELECTRIC_FRYERS".
-_DOMINIO_ELETRO = re.compile(
-    r"^ELECTRIC|(^|_)(FRYER|COFFEE|COOKER|COOKWARE|PAN|POT|SLUSH|OVEN|BLENDER|MIXER)S?(_|$)"
-)
 
 SEM_ITENS = "a leitura veio sem os itens e não dá para separar por centro de custo"
 SEM_PRODUTOS = "sem a lista de produtos, o total ficou só na conta"
 
 
-def eletro_no_ml(dominio: str | None, titulo: str | None) -> bool:
-    dominio = (dominio or "").upper().rpartition("-")[2]
-    if "AUDIO" not in dominio and _DOMINIO_ELETRO.search(dominio):
-        return True
+def eletro_no_ml(titulo: str | None) -> bool:
     titulo = classificacao.sem_acento(titulo)
     return bool(classificacao.TITULO_ELETRO.search(titulo)) or "cesto de vidro" in titulo
 
@@ -59,7 +52,8 @@ def _destino(conta: ContaTabela, item: Mapping[str, Any], eletro: Mapping[str, b
         centros = {departamento_do_centro(c.nome): str(c.id) for c in conta.centros}
         return centros.get(_CATEGORIAS_TIKTOK.get(chave), FORA)
     if conta.plataforma == "ml":
-        return str(_centro_do_item(conta, None, eletro_no_ml(chave, item["titulo"])))
+        e_eletro = eletro[chave] if chave in eletro else eletro_no_ml(item["titulo"])
+        return str(_centro_do_item(conta, None, e_eletro))
     if not chave:
         return SO_CONTA
     return str(_centro_do_item(conta, chave, eletro.get(chave.lower(), False)))
@@ -77,8 +71,8 @@ def dividir(
 ) -> tuple[dict[str, dict[str, Decimal]], str | None]:
     """({centro: {métrica: número}}, o motivo do que ficou sem número) de um dia de um canal.
 
-    `bloco` é o do contrato (routers/marketing_conferencia_leituras); `eletro`, o SKU → eletro? da
-    Amazon. Vem uma linha por centro da conta, mais a de CENTRO_SO_CONTA, com zero no que ficou sem
+    `bloco` é o do contrato (routers/marketing_conferencia_leituras); `eletro`, a chave → eletro?
+    Vem uma linha por centro da conta, mais a de CENTRO_SO_CONTA, com zero no que ficou sem
     movimento: senão a releitura soma em dobro. Métrica que não está na linha = não lida. Sem linha
     nenhuma = não dá para gravar o dia."""
     totais = {m: Decimal(str(v)) for m, v in bloco["total"].items() if v is not None}

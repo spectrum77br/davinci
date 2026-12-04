@@ -28,8 +28,12 @@ from app.config import get_settings
 from app.models import (
     ConferenciaShopeeColeta,
     ConferenciaShopeeConta,
+    Integration,
+    IntegrationPlatform,
     PricingAccount,
     PricingPlatform,
+    Product,
+    ProductLink,
     Segment,
     UserRole,
 )
@@ -468,8 +472,8 @@ async def test_ml_passa_do_total_para_os_centros_e_volta_sem_somar_em_dobro(db, 
     poofy = contas["Poofy"]
     ids = await centros_por_nome(db)
     itens = [
-        item("MLB-CELLPHONES", "Celular", vendas=200, investimento=0),
-        item("MLB-AIR_FRYERS", "Air fryer", vendas=100, investimento=0),
+        item("MLB1", "Celular", vendas=200, investimento=0),
+        item("MLB2", "Air fryer", vendas=100, investimento=0),
     ]
     for lista, esperado, erro in (
         ([], {"celular": None, "eletro": None, "0": 300}, True),
@@ -574,6 +578,36 @@ async def test_tiktok_que_ganha_um_centro_nao_soma_em_dobro(db, make_user):
     # O Ads agora só existe para a conta inteira.
     ids = await centros_por_nome(db)
     assert (await no_historico(db, mini))[ONTEM, ids["celular"]].investimento is None
+
+
+async def test_ml_eletro_pelo_produto_vinculado_ao_anuncio(db, make_user, contas):
+    """M-437: a Central de afiliados não diz o domínio; o título do eletro não ajuda."""
+    dono = await make_user()
+    produto = Product(user_id=dono.id, sku="uaf001m1.110", name="Air fryer")
+    integracao = Integration(
+        user_id=dono.id, platform=IntegrationPlatform.ML, name="atlas", credentials=b"x"
+    )
+    db.add_all([produto, integracao])
+    await db.flush()
+    db.add(
+        ProductLink(
+            user_id=dono.id, product_id=produto.id, integration_id=integracao.id,
+            platform=IntegrationPlatform.ML, external_id="MLB8014766578",
+        )
+    )
+    itens = [
+        item("MLB5550296301", "Oukitel Wp60 Celular Robusto", vendas=2660, pedidos=1),
+        item("MLB8014766578", "Uranyx 6 Litros Vidro", vendas=500, pedidos=2),
+    ]
+    coleta = await ler(
+        db, "ml", [{"dia": ONTEM, "afiliados": bloco(itens, vendas=3160, pedidos=3)}]
+    )
+    assert (coleta.ate - coleta.de).days == 29
+    gravado = await no_historico(db, contas["Poofy"], historico.AFILIADOS)
+    ids = await centros_por_nome(db)
+    assert {c: (x.vendas, x.pedidos) for (_, c), x in gravado.items()} == {
+        ids["celular"]: (2660, 1), ids["eletro"]: (500, 2), "0": (0, 0),
+    }
 
 
 async def test_dia_sem_os_itens_nao_grava_e_diz_o_motivo(db, contas):

@@ -56,7 +56,7 @@ class Numeros(BaseModel):
 
 
 class Item(Numeros):
-    # Amazon: o SKU (null = anúncio sem SKU). ML: o domínio do anúncio. TikTok: o id da categoria.
+    # Amazon: o SKU (null = anúncio sem SKU). ML: o anúncio ("MLB…"). TikTok: o id da categoria.
     model_config = ConfigDict(coerce_numbers_to_str=True)
     chave: str | None = None
     titulo: str | None = None

@@ -100,29 +100,31 @@ def test_amazon_sobra_do_arredondamento_nao_e_numero_so_da_conta():
 
 
 @pytest.mark.parametrize(
-    ("dominio", "titulo", "eletro"),
+    ("anuncio", "titulo", "centro"),
     [
-        ("MLB-AIR_FRYERS", None, True),
-        ("MLB-SLUSH_MACHINES", "Máquina de raspadinha", True),
-        ("MLB-CELLPHONES", "Celular Doogee", False),
-        ("MLB-TABLETS", "Tablet", False),
-        # "SPOT" e "JAPAN" não são "POT" nem "PAN".
-        ("MLB-SPOTLIGHTS", "Lanterna", False),
-        ("MLB-ELECTRIC_AUDIO_MIXERS", "Mesa de som", False),
-        (None, "Fritadeira Air Fryer 6L", True),
-        ("MLB-KITCHEN", "Cesto de vidro 4L", True),
-        (None, None, False),
+        # O produto vinculado ao anúncio vale mais que o título.
+        ("MLB1", "Pote de vidro 6L", "Eletro"),
+        ("MLB2", "Celular com capa de panela", "Celular"),
+        ("MLB3", "Fritadeira Air Fryer 6L", "Eletro"),
+        ("MLB3", "Cesto de vidro 4L", "Eletro"),
+        ("MLB3", "Oukitel WP60", "Celular"),
+        ("MLB3", None, "Celular"),
     ],
 )
-def test_eletro_no_ml(dominio, titulo, eletro):
-    assert lc.eletro_no_ml(dominio, titulo) is eletro
+def test_ml_eletro_pelo_vinculo_e_sem_ele_pelo_titulo(anuncio, titulo, centro):
+    c = conta("ml", "Celular", "Eletro")
+    bloco = {"total": {"vendas": 10}, "itens": [item(anuncio, titulo, vendas=10)]}
+    saida, _ = lc.dividir(c, AFILIADOS, bloco, {"MLB1": True, "MLB2": False})
+    assert {x.nome: saida[str(x.id)]["vendas"] for x in c.centros} == {
+        "Celular": 0, "Eletro": 0, centro: 10,
+    }
 
 
 def test_ml_vale_o_resumo_na_proporcao_dos_produtos():
     """Produtos somam 400; o resumo do dia diz 300."""
     itens = [
-        item("MLB-AIR_FRYERS", "Air fryer", vendas=100, pedidos=1),
-        item("MLB-CELLPHONES", "Celular", vendas=300, pedidos=2),
+        item("MLB1", "Air fryer", vendas=100, pedidos=1),
+        item("MLB2", "Celular", vendas=300, pedidos=2),
     ]
     saida, motivo = dividir(
         conta("ml", "Celular", "Eletro"), AFILIADOS, {"vendas": 300, "pedidos": 3}, itens

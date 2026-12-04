@@ -27,6 +27,7 @@ import {
   type ResultadoConferencia,
 } from "./conferencia";
 import { lerAmazon } from "./leitura_amazon";
+import { lerMl } from "./leitura_ml";
 
 /** Uma leitura entregue por POST /agent/leituras/lease. */
 export interface JobLeitura {
@@ -50,7 +51,7 @@ export interface Numeros {
 }
 
 export interface Item extends Numeros {
-  // Amazon: o SKU (null = anúncio sem SKU). ML: o domínio do anúncio. TikTok: o id da categoria.
+  // Amazon: o SKU (null = anúncio sem SKU). ML: o anúncio ("MLB…"). TikTok: o id da categoria.
   chave: string | null;
   titulo?: string | null;
 }
@@ -91,7 +92,7 @@ export type Leitor = (
 ) => Promise<{ semAds?: boolean; lerDia?: (dia: string) => Promise<DiaLido> }>;
 
 /** Cada leitor mora em leitura_<plataforma>.ts, que importa daqui só tipos (`import type`). */
-export const LEITORES: Record<string, Leitor | undefined> = { amazon: lerAmazon };
+export const LEITORES: Record<string, Leitor | undefined> = { amazon: lerAmazon, ml: lerMl };
 
 const LIMITE_MS = 15 * 60_000; // uma conta
 // Logo depois de abrir o perfil o Chrome recusa a conexão por alguns segundos.

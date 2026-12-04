@@ -293,6 +293,7 @@ O diretório `~/marionete` pode ficar como backup; ele não é mais usado.
 | `src/conferencia.ts` | Conferência Shopee: abre o perfil, confere o login, coleta uma loja |
 | `src/leitura.ts` | Leituras por dia das outras plataformas: uma conta por vez |
 | `src/leitura_amazon.ts` | Ads da Amazon, pelo console de anúncios |
+| `src/leitura_ml.ts` | Afiliados do Mercado Livre, da Central de afiliados da conta |
 | `src/conferencia_util.ts` | Conferência: datas, dinheiro, chamadas e payload (puro, testado) |
 | `test/*.test.ts` | `npm test` — Conferência sem AdsPower (respostas sintéticas) |
 
