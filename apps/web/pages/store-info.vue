@@ -1151,7 +1151,7 @@ function bancoAbre(row: StoreInfo): boolean {
 const bancoRow = computed(() => items.value.find((r) => r.id === bancoMenu.value?.id) || null)
 
 async function abrirBanco(row: StoreInfo, ev: MouseEvent) {
-  if (ev.detail > 1) return // o 2º clique na opção do menu cai na célula de baixo
+  if (ev.detail > 1) return // o 2º clique do duplo clique na célula não fecha o menu
   const mesma = bancoMenu.value?.id === row.id
   bancoMenu.value = null
   if (mesma || !bancoAbre(row) || bancoBusy.has(row.id)) return
@@ -1168,8 +1168,16 @@ async function abrirBanco(row: StoreInfo, ev: MouseEvent) {
   }
 }
 
+// A escolha fecha o menu, e o 2º clique do duplo clique cai na conta de baixo: não age nela, seja qual
+// for a coluna. O próximo clique simples volta ao normal.
+function barrarSegundoClique(ev: MouseEvent) {
+  if (ev.detail > 1) ev.stopPropagation()
+  else document.removeEventListener('click', barrarSegundoClique, true)
+}
+
 async function escolherBanco(row: StoreInfo, escolhido: string | null) {
   bancoMenu.value = null
+  document.addEventListener('click', barrarSegundoClique, true)
   const novo = escolhido === row.banco_id ? null : escolhido // clicar no marcado desmarca
   if (novo === row.banco_id) return
   bancoBusy.add(row.id)
@@ -1926,8 +1934,7 @@ await load()
                 {{ rotuloEquipeLoja(row.commercial_team) }}
               </span>
             </td>
-            <!-- text fields: server / cnpj / email / phone. O 2º clique do duplo clique não abre a
-                 edição: numa opção do menu do Banco, ele cai na conta de baixo. -->
+            <!-- text fields: server / cnpj / email / phone -->
             <td
               v-else-if="['server', 'cnpj', 'email', 'phone'].includes(c.chave)"
               class="px-2 py-1.5 text-center"
@@ -1936,7 +1943,7 @@ await load()
                 'ring-2 ring-blue-500 ring-inset bg-background': isEditing(row.id, c.chave),
                 'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(row.id, c.chave),
               }"
-              @click="$event.detail < 2 && !isEditing(row.id, c.chave) && startEdit(row, c.chave)"
+              @click="!isEditing(row.id, c.chave) && startEdit(row, c.chave)"
             >
               <input
                 v-if="isEditing(row.id, c.chave)"

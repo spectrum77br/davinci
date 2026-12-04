@@ -51,6 +51,7 @@ async function mount({ admin = true, guardado = '', semServidor = false, erroLis
   const calls = []
   const montados = []
   const trava = { patch: null } // promessa que segura a gravação
+  const antes = new Set() // quem ouve o clique no documento antes da célula
   let conteudo // o que a página liga no menu do Banco
   const sai = ({ banco_id, ...c }) => structuredClone(semServidor ? c : { ...c, banco_id, banco_nome: BANCOS.find((b) => b.id === banco_id)?.banco ?? null })
   const auth = Vue.reactive({ user: { role: admin ? 'admin' : 'user', status: 'active', permissions: { lojas_info: { view: true } } } })
@@ -78,7 +79,10 @@ async function mount({ admin = true, guardado = '', semServidor = false, erroLis
       return url === '/api/produto-cadastros/listas' ? { tags_envio: ['.sp'] } : []
     } }),
     confirm: () => true, navigator: {}, setTimeout: () => 1,
-    document: { addEventListener() {}, removeEventListener() {}, getElementById: () => null },
+    document: {
+      addEventListener: (tipo, f, captura) => { if (tipo === 'click' && captura) antes.add(f) },
+      removeEventListener: (_tipo, f) => { antes.delete(f) }, getElementById: () => null,
+    },
     localStorage: { getItem: () => guardado, setItem() {} },
   }
   const requireMock = (name) => {
@@ -124,7 +128,9 @@ async function mount({ admin = true, guardado = '', semServidor = false, erroLis
     await html()
     const tr = achar(arvore, (n) => n.props?.id === `store-row-${id}`)
     const td = campo ? achar(achar(tr, (n) => n.key === campo), (n) => n.type === 'td') : achar(tr, (n) => n.props && 'data-banco-celula' in n.props)
-    td.props.onClick({ currentTarget: celula, detail })
+    let barrado = false
+    for (const f of [...antes]) f({ detail, stopPropagation: () => { barrado = true } })
+    if (!barrado) td.props.onClick({ currentTarget: celula, detail, stopPropagation() {} })
     await tick()
   }
   const rolar = () => achar(arvore, (n) => n.props?.role === 'region').props.onScrollPassive()
@@ -208,19 +214,27 @@ const VAZIO = 'Nenhum banco cadastrado para a empresa deste CNPJ'
     // A lista é lida a cada abertura.
     assert.equal(p.calls.filter(([, u]) => u === '/api/bancos/opcoes?conta=loja-d').length, 3)
 
-    // O 2º clique do duplo clique: na célula não fecha; na opção (a que fechou o menu) não abre o Banco nem
-    // edita o texto da conta de baixo.
+    // O 2º clique do duplo clique: na célula não fecha; na opção (a que fechou o menu) não age na conta de
+    // baixo, seja qual for a coluna (M-472: o Banco pode ficar ao lado de qualquer uma).
     await p.clicar('loja-d')
     await p.clicar('loja-d', 2)
     assert.equal(p.s.bancoMenu.id, 'loja-d')
     p.s.bancoMenu = null
-    await p.clicar('loja-c', 2)
-    assert.equal(p.s.bancoMenu, null)
-    await p.clicar('loja-c', 2, 'email')
-    assert.equal(p.s.editing, null)
-    await p.clicar('loja-c', 1, 'email')
-    assert.deepEqual({ ...p.s.editing }, { id: 'loja-c', field: 'email' })
-    p.s.cancelEdit()
+    for (const campo of ['platform', 'nf_faturador_id', 'nf_faturador_produto_id', 'cpf_name', 'email', 'observation']) {
+      await p.clicar('loja-a')
+      await p.s.escolherBanco(p.s.bancoRow, null) // o "—" já marcado: só fecha
+      await p.clicar('loja-c', 2)
+      assert.equal(p.s.bancoMenu, null)
+      await p.clicar('loja-c', 2, campo)
+      assert.equal(p.s.editing, null, campo)
+      await p.clicar('loja-c', 1, campo)
+      assert.deepEqual({ ...p.s.editing }, { id: 'loja-c', field: campo }, 'o clique simples seguinte vale')
+      p.s.cancelEdit()
+      await p.clicar('loja-c', 2, campo)
+      assert.deepEqual({ ...p.s.editing }, { id: 'loja-c', field: campo }, 'sem menu que fechou, nada é barrado')
+      p.s.cancelEdit()
+    }
+    assert.equal(p.patches().length, gravados)
     // O foco que sai do menu (clicou no texto dele e depois na célula) não fecha: quem fecha é o clique.
     let segurou = false
     p.conteudo().onFocusOutside({ preventDefault: () => { segurou = true } })
