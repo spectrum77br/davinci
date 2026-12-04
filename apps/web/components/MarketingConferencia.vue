@@ -661,9 +661,12 @@ function salvarNome(c: ContaConferencia) {
       <div v-for="i in 4" :key="i" class="h-9 animate-pulse rounded-md bg-muted/40" />
     </div>
     <p v-else-if="!colunas.length" class="text-sm text-muted-foreground">Nenhuma coluna marcada no Layout.</p>
-    <!-- rola por dentro, com o cabeçalho parado: vai até perto do fim da janela -->
+    <!-- rola por dentro, com o cabeçalho parado: vai até perto do fim da janela. Parada em 1º, a Observação
+         não fica com a largura das escondidas: cobriria as outras (as 5 à vista seguem com 1100px). -->
     <div v-else class="max-h-[max(320px,calc(100vh-406px))] overflow-auto rounded border-[0.75px]">
-      <table class="tabela-padrao w-full table-fixed" :class="colunas.includes('Observação') && 'min-w-[1100px]'" aria-label="Contas da conferência">
+      <table class="tabela-padrao w-full table-fixed" :class="colunas.includes('Observação') && 'min-w-[1100px]'" aria-label="Contas da conferência"
+        :style="colunasNaTela[0] === 'Observação' && { minWidth: `${100 + 200 * colunasNaTela.length}px` }"
+      >
         <thead class="sticky top-0 z-10">
           <tr>
             <!-- a 1ª coluna à vista (aqui e nas linhas) fica parada ao rolar para o lado -->

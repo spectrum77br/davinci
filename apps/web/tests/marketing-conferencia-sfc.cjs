@@ -1134,6 +1134,12 @@ async function ordemDasColunas() {
   t.soltar('Observação', 'Conta') // larga demais para ficar parada no celular
   const larga = await confere(t, ['Observação', 'Conta', 'Centro de custo', 'Conferência', 'Perfil'], 'Observação em 1º')
   for (const linha of [larga.th, larga.td]) assert.deepEqual(linha.map((c) => c.classe.includes('max-sm:static')), [true, false, false, false, false])
+  // Com poucas marcadas, a Observação parada não fica com a largura das escondidas (cobriria a Conta).
+  const minima = (html) => /min-width:\s*(\d+px)/.exec(html.split('<table ')[1].split('>')[0])?.[1]
+  assert.equal(minima(larga.html), '1100px')
+  t.s.colunas.value = ['Conta', 'Observação']
+  assert.equal(minima((await confere(t, ['Observação', 'Conta'], 'só duas', t.s.colunasOrdenadas.value)).html), '500px')
+  t.s.colunas.value = [...t.s.COLUNAS]
   t.s.ordemOriginal()
   t.soltar('Perfil', 'Conta')
   const nova = ['Perfil', 'Conta', 'Centro de custo', 'Conferência', 'Observação']

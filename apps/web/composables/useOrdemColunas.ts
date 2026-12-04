@@ -39,6 +39,7 @@ type Arrasto = {
   y0: number
   y: number
   rolagem0: number
+  fim: number // até onde o menu rola (medido antes: a linha levantada o estica)
   comecou: boolean
   cancelado: boolean // Esc: só espera soltar, para o clique não marcar a caixinha
   quadro: number
@@ -127,7 +128,7 @@ export function useOrdemColunas<T>(colunas: MaybeRefOrGetter<readonly T[]>, opco
     if (pelaAlca) e.preventDefault() // nem seleciona texto nem tira o foco
     arrasto = {
       chave, item, lista, rolagem: rolagemDe(lista), ponteiro: e.pointerId,
-      x0: e.clientX, y0: e.clientY, y: e.clientY, rolagem0: 0, comecou: false, cancelado: false, quadro: 0,
+      x0: e.clientX, y0: e.clientY, y: e.clientY, rolagem0: 0, fim: 0, comecou: false, cancelado: false, quadro: 0,
     }
     window.addEventListener('pointermove', aoMover, true)
     window.addEventListener('pointerup', aoSoltar, true)
@@ -140,6 +141,7 @@ export function useOrdemColunas<T>(colunas: MaybeRefOrGetter<readonly T[]>, opco
     const a = arrasto!
     a.comecou = true
     a.rolagem0 = a.rolagem?.scrollTop ?? 0
+    a.fim = a.rolagem ? a.rolagem.scrollHeight - a.rolagem.clientHeight : 0
     visual.chave = a.chave
     atualizar()
     a.quadro = requestAnimationFrame(rolarNaBorda)
@@ -182,7 +184,7 @@ export function useOrdemColunas<T>(colunas: MaybeRefOrGetter<readonly T[]>, opco
       const caixa = r.getBoundingClientRect()
       const passo = a.y < caixa.top + BORDA ? -ROLAGEM : a.y > caixa.bottom - BORDA ? ROLAGEM : 0
       const antes = r.scrollTop
-      if (passo) r.scrollTop = antes + passo
+      if (passo) r.scrollTop = Math.min(antes + passo, a.fim)
       if (r.scrollTop !== antes) atualizar()
     }
     if (arrasto === a) a.quadro = requestAnimationFrame(rolarNaBorda)

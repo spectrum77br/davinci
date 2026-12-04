@@ -303,10 +303,19 @@ async function arrastar(t, c, antesDe, op) { await soltar(t, await levar(t, c, a
     assert.equal(t.linhaDe('v7').nextElementSibling, t.q('[data-caixa-filtro="v7"]'))
     assert.ok(t.q('[data-menu]') && t.ctx.filtroLayoutAberto.value === 'v7', 'menu e caixa continuam abertos')
     // No fim: o traço fica depois da última coluna, nunca depois de Pendências. O menu rola sozinho na borda.
+    // Até o fim dele: a linha levantada estica o menu, e ele não rola para o vazio.
+    const rola = t.q('[data-menu]')
+    const altura = (px) => Object.defineProperty(rola, 'scrollHeight', { value: px, configurable: true })
+    Object.defineProperty(rola, 'clientHeight', { value: 200 })
+    altura(212)
     const fim = await levar(t, 'v7', null)
     assert.deepEqual(t.qq('.ordem-traco-depois').map((x) => x.dataset.ordemItem), ['kit'])
-    quadros.splice(0).forEach((f) => f())
-    assert.equal(t.q('[data-menu]').scrollTop, 8)
+    altura(900)
+    const paradas = [1, 2, 3].map(() => {
+      quadros.splice(0).forEach((f) => f())
+      return rola.scrollTop
+    })
+    assert.deepEqual(paradas, [8, 12, 12])
     await soltar(t, fim)
     assert.deepEqual(t.menu().slice(-3), ['Kit', '7d', 'Pendências'])
     t.fechar()
