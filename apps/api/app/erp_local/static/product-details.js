@@ -980,10 +980,8 @@ const p2MenuLabels={composicao:'Composição',produto_modelo:'Produto modelo',co
 const p2OnlyInform=new Set(['formato','tipo_estoque']);
 const P2_CONDICAO_NOTA='Só as condições cadastradas em Cadastros › Produtos condições.';
 // M-204: `topo` = o aviso no alto (acima das notas) e `nota2` = a nota logo abaixo da nota de hoje;
-// `vazio:false` = a lista vazia sem a frase de vazio. M-294: `rodape` = a nota cinza do fim, com o traço em
-// cima; `extraClasse` (em cada opção) = a classe do texto da direita (sem ela, a da estrutura da Composição).
-// M-366: `linha` = a tag da linha da aba Envio em que o menu da Prioridade abriu.
-const p2MenuVazio=()=>({campo:'',sku:'',state:'',linha:'',opcoes:[],topo:'',nota:'',nota2:'',vazio:'',error:'',aviso:'',busy:false,atual:'',rodape:''});
+// `vazio:false` = a lista vazia sem a frase de vazio.
+const p2MenuVazio=()=>({campo:'',sku:'',state:'',opcoes:[],topo:'',nota:'',nota2:'',vazio:'',error:'',aviso:'',busy:false,atual:''});
 let p2Menu=p2MenuVazio();
 // O cadastro gravou Cor, Condição, DUIMP, Centro de custo, Condição de venda, Modelo, Certificado ou
 // Categoria de venda no DaVinci (M-211: também Composição e Produto modelo): a lista (M-114 item 8)
@@ -1036,7 +1034,7 @@ function p2MenuPopup(campo){
  const m=p2Menu,label=p2MenuLabels[campo];let body;
  if(m.state==='loading')body='<p class="p2-menu-nota">Carregando…</p>';
  else if(m.state==='erro')body=`<p class="p2-menu-nota erro" role="alert">${esc(m.error||'Não consegui ler as opções agora. Tente de novo.')}</p>`;
- else body=(m.topo?`<p class="p2-menu-nota">${esc(m.topo)}</p>`:'')+(m.nota?`<p class="p2-menu-nota">${esc(m.nota)}</p>`:'')+(m.nota2?`<p class="p2-menu-nota">${esc(m.nota2)}</p>`:'')+(m.aviso?`<p class="p2-menu-nota erro" role="alert">${esc(m.aviso)}</p>`:'')+(m.opcoes.length?m.opcoes.map(o=>`<label class="p2-menu-linha${o.disabled?' is-info':''}"${o.title?` title="${esc(o.title)}"`:''}><input type="checkbox" data-p2-menu-opcao="${esc(o.value)}"${o.checked?' checked':''}${m.busy||o.disabled?' disabled':''}><span>${esc(o.label)}</span>${o.extra?`<span class="${o.extraClasse||'p2-menu-estrutura'}">${esc(o.extra)}</span>`:''}</label>`).join(''):m.vazio===false?'':`<p class="p2-menu-nota">${esc(m.vazio||'Nenhuma opção cadastrada.')}</p>`)+(m.busy?'<p class="p2-menu-nota" aria-busy="true">Gravando…</p>':'')+(m.rodape?`<p class="p2-menu-rodape">${esc(m.rodape)}</p>`:'');
+ else body=(m.topo?`<p class="p2-menu-nota">${esc(m.topo)}</p>`:'')+(m.nota?`<p class="p2-menu-nota">${esc(m.nota)}</p>`:'')+(m.nota2?`<p class="p2-menu-nota">${esc(m.nota2)}</p>`:'')+(m.aviso?`<p class="p2-menu-nota erro" role="alert">${esc(m.aviso)}</p>`:'')+(m.opcoes.length?m.opcoes.map(o=>`<label class="p2-menu-linha${o.disabled?' is-info':''}"${o.title?` title="${esc(o.title)}"`:''}><input type="checkbox" data-p2-menu-opcao="${esc(o.value)}"${o.checked?' checked':''}${m.busy||o.disabled?' disabled':''}><span>${esc(o.label)}</span>${o.extra?`<span class="p2-menu-estrutura">${esc(o.extra)}</span>`:''}</label>`).join(''):m.vazio===false?'':`<p class="p2-menu-nota">${esc(m.vazio||'Nenhuma opção cadastrada.')}</p>`)+(m.busy?'<p class="p2-menu-nota" aria-busy="true">Gravando…</p>':'');
  return `<div class="p2-menu" role="dialog" aria-label="${esc(label)}" data-p2-menu-box="${campo}">${body}</div>`;
 }
 // M-142: Certificado. A caixa mostra só o tipo; a dica, a certificação inteira e de onde ela vem. Sem o
@@ -1111,7 +1109,7 @@ function productMenuCells(product){
   // M-143: o caso que o DaVinci leu agora (sem linha: a do produto; com linha: a da linha). Fora de
   // "produto" e "linha", travada com a nota do caso na dica. A guardada de outra tabela conta como vazia.
   categoria_venda:p2MenuBox('categoria_venda',{...p2VendaValue(product,d,busy),lock,travada:!!d&&!cv?.editavel,busy,falta:d?!cv?.segment_id:null,dica:comLinha?P2_DICA_LINHA:P2_DICA_VENDA_PRODUTO}),
-  // M-366: a tabela da aba Envio, com o menu da Prioridade na linha clicada.
+  // M-366: a tabela da aba Envio. M-372: com as regras de prioridade.
   prioridade:productEnvio(product),
   condicao:p2MenuBox('condicao',{...p2CondicaoValue(product,d,busy),title:P2_CONDICAO_NOTA,lock,busy,arrow:false}),
  };
@@ -1190,8 +1188,6 @@ async function p2Options(campo,sku){
   // a frase de vazio diria que não há nenhuma). vazio:false = sem a linha de vazio.
   return {opcoes:doCentro.map(n=>({value:n,label:n,checked:n===hit})),atual,topo,nota,nota2:`Só as categorias do centro de custo ${centro.nome}.`,vazio:false};
  }
- // M-294: Prioridade — as opções relidas agora no DaVinci (p2PrioridadeOpcoes).
- if(campo==='prioridade')return p2PrioridadeOpcoes(sku);
  // M-142: Certificado — todas as certificações e a marcada, lidas agora.
  if(campo==='certificado'){
   const data=await p2Get(rulesUrl(sku,'/certificacoes'));
@@ -1208,18 +1204,18 @@ async function p2Options(campo,sku){
  const atual=String(cv.segment_id??'');
  return {opcoes:(Array.isArray(cv.opcoes)?cv.opcoes:[]).map(o=>({value:String(o.segment_id),label:String(o.nome),checked:String(o.segment_id)===atual,product_type:o.product_type})),nota:String(cv.nota||'')+(cv.ativa===false?` A categoria atual (${cv.nome}) está inativa.`:''),vazio:cv.caso==='produto'?`${cv.tabela||'A tabela de contas deste centro de custo'} não tem categoria de venda ativa.`:'O departamento desta linha não tem categoria de venda ativa.'};
 }
-async function p2Open(campo,linha=''){
+async function p2Open(campo){
  const sku=editingProduct;
  if(p2Menu.busy)return;
- if(p2Menu.campo===campo&&p2Menu.sku===sku&&p2Menu.linha===linha){p2Close();return;}
- p2Menu={...p2MenuVazio(),campo,sku,linha,state:'loading'};refreshProductMenuCells();
+ if(p2Menu.campo===campo&&p2Menu.sku===sku){p2Close();return;}
+ p2Menu={...p2MenuVazio(),campo,sku,state:'loading'};refreshProductMenuCells();
  try{
-  const o=await p2Options(campo,sku);if(p2Menu.campo!==campo||p2Menu.sku!==sku||p2Menu.linha!==linha)return;
+  const o=await p2Options(campo,sku);if(p2Menu.campo!==campo||p2Menu.sku!==sku)return;
   // M-204: a Categoria de produto sem centro não abre (a caixa redesenhada já vem travada, com a dica).
   if(o.fechar){p2Close();return;}
   Object.assign(p2Menu,{state:'ok',...o});
  }
- catch(e){if(p2Menu.campo!==campo||p2Menu.sku!==sku||p2Menu.linha!==linha)return;Object.assign(p2Menu,{state:'erro',error:e.message});}
+ catch(e){if(p2Menu.campo!==campo||p2Menu.sku!==sku)return;Object.assign(p2Menu,{state:'erro',error:e.message});}
  refreshProductMenuCells();
 }
 // 02/12/2026: o cadastro do produto foi liberado para alteração com o Bling ainda sendo lido. O modo
@@ -1376,8 +1372,8 @@ function envioSaldos(grupo){const s=grupo?numeroSaldos(grupo,stockShownSaldo):{}
 function productEnvio(product){
  const grupo=envioGrupo(product),saldos=envioSaldos(grupo),prioridade=envioPrioridade(product,grupo);
  const numeros=tag=>ENVIO_SALDOS.map(k=>`<td data-envio-saldo="${k}">${qty(saldos[tag]?.[k])}</td>`).join('');
- const linhas=numeroTags().map(tag=>{const c=grupo?.tags[tag];return `<tr data-envio-tag="${esc(tag)}"${c?` data-envio-sku="${esc(c.sku)}"`:''}><td>${esc(tag)}</td>${numeros(tag)}${envioPrioridadeCelula(product,tag,c,prioridade)}</tr>`;});
- return `<div class="p2-envio-faixa"></div><div class="p2-envio-moldura"><table class="p2-envio"><thead><tr>${['Tag de envio','Estoque','Reservado','Disponível','Prioridade'].map(t=>`<th scope="col">${t}</th>`).join('')}</tr></thead><tbody>${linhas.join('')}</tbody><tfoot><tr data-envio-tag=""><td>Total</td>${numeros('')}<td>—</td></tr></tfoot></table></div>`;
+ const linhas=numeroTags().map(tag=>{const c=grupo?.tags[tag];return `<tr data-envio-tag="${esc(tag)}"${c?` data-envio-sku="${esc(c.sku)}"`:''}><td>${esc(tag)}</td>${numeros(tag)}${envioPrioridadeCelula(tag,prioridade)}</tr>`;});
+ return `<div class="p2-envio-faixa">${prioridade.livre?'<button type="button" class="p2-envio-link" data-regras-abrir>Regras de prioridade</button>':''}</div><div class="p2-envio-moldura"><table class="p2-envio"><thead><tr>${['Tag de envio','Estoque','Reservado','Disponível','Prioridade'].map(t=>`<th scope="col">${t}</th>`).join('')}</tr></thead><tbody>${linhas.join('')}</tbody><tfoot><tr data-envio-tag=""><td>Total</td>${numeros('')}<td>—</td></tr></tfoot></table></div>`;
 }
 // O lançamento e a atualização ao vivo trocam só os números, no lugar (stockPaintSkus).
 function envioPintar(skus){
@@ -1388,84 +1384,218 @@ function envioPintar(skus){
   const text=qty(saldos[td.parentElement.dataset.envioTag]?.[td.dataset.envioSaldo]);if(td.textContent!==text)td.textContent=text;
  }
 }
-// M-294 (02/12/2026): Prioridade — a tag que o sistema envia primeiro (o robô da prioridade troca o produto dos
-// pedidos Em aberto por ela, se tiver estoque). Mora no DaVinci (chave prioridade_estoque: "sp", sem o ponto), pelo
-// número sem a tag: vale para o número inteiro, e o código da própria tag escolhida a devolve vazia.
-// M-366: "1º" na linha da tag marcada, "—" nas outras, lida dos códigos do número ao abrir (envioLer). O clique
-// (administrador) numa tag de venda que o produto tem abre o menu de caixinhas, escolha única, com as tags de venda
-// do número em A–Z e o estoque à direita ("155 em estoque"; com 0 também marca); a tag guardada que ficou sem
-// produto ativo (ativo: false) aparece só para desmarcar. Grava na hora, só no clique da opção (p2ChoosePrioridade),
-// e a lista relê ao voltar. Travada, em cinza, com a dica: envioPrioridade. Funciona no modo Consulta.
-const P2_PRIORIDADE_DICA='O sistema envia primeiro a tag escolhida';
-const P2_PRIORIDADE_TRAVA='Só produto simples com o mesmo número em outra tag';
-const P2_PRIORIDADE_KIT='O kit segue a prioridade da 1ª peça';
-const P2_PRIORIDADE_RODAPE='Só aparecem as tags que este produto tem. Desmarcar deixa sem prioridade.';
+// M-372 (03/12/2026): Prioridade — a ordem da tag na regra geral e, depois de " · ", a específica dela. As regras moram
+// no DaVinci, pelo número (todas as tags; o kit mostra as da 1ª peça), e só mudam na janela "Regras de prioridade",
+// que o link e a célula abrem. O "1º" é a tag que o robô da prioridade põe nos pedidos Em aberto, a mesma da lista;
+// enquanto as regras não chegam, ou sem resposta, só ele aparece (envioLer), travado. Funciona no modo Consulta.
+const P2_PRIORIDADE_TRAVAS={kit:'O kit segue a prioridade da 1ª peça',sem_outra_tag:'Só produto simples com o mesmo número em outra tag',so_admin:'Só o administrador altera.'};
 // "sp", ".sp" ou "SP" → ".sp"; vazio ou null → "". Também na coluna Prioridade da lista (product-list.js).
 const p2PrioridadeTag=v=>{const t=String(v??'').trim().toLowerCase().replace(/^\.+/,'');return t?'.'+t:'';};
-// 155 → "155 em estoque"; 1227 → "1.227 em estoque"; 0 → "0 em estoque"; sem número → "".
-const p2PrioridadeEstoque=v=>v===null||v===undefined||v===''||!Number.isFinite(Number(v))?'':`${Number(v).toLocaleString('pt-BR',{maximumFractionDigits:3})} em estoque`;
-const p2PrioridadeTem=d=>!!d&&Object.hasOwn(d,'prioridade_estoque')&&Object.hasOwn(d,'prioridade_opcoes');
-// Os códigos do número nas tags de venda, A–Z.
-const envioVenda=grupo=>P2_PRIORIDADE_VENDA.map(t=>grupo?.tags[t]).filter(Boolean);
-// A marcada é a que algum código do número trouxer. `antes`: o que fica na tela até a resposta.
-let envioLida={chave:null,skus:[],estado:'',tag:''};
-function envioLer(skus,antes={estado:'lendo',tag:''}){
- const lida=envioLida={...antes,chave:skus.join('|'),skus};
- if(!skus.length){lida.estado='ok';return;}
+// O "1º" do Envio: a tag marcada é a que algum código do número trouxer.
+let envioLida={chave:null,tag:''};
+function envioLer(skus){
+ const lida=envioLida={chave:skus.join('|'),tag:''};if(!skus.length)return;
  fetch('/api/produto-regras/lista',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({produtos:skus.map(sku=>({sku}))})})
   .then(r=>r.ok?r.json():Promise.reject(new Error(String(r.status))))
-  .then(d=>{lida.tag=skus.map(sku=>p2PrioridadeTag(d.produtos[sku]?.prioridade_estoque)).find(Boolean)||'';lida.estado='ok';})
-  .catch(()=>Object.assign(lida,{estado:'erro',tag:''}))
-  .finally(()=>{if(envioLida===lida)refreshProductMenuCells();});
+  .then(d=>{lida.tag=skus.map(sku=>p2PrioridadeTag(d.produtos[sku]?.prioridade_estoque)).find(Boolean)||'';if(envioLida===lida)refreshProductMenuCells();})
+  .catch(()=>{});
 }
-// {tag: a marcada, dica, livre: dá para clicar}. Kit: a da 1ª peça.
-function envioPrioridade(product,grupo){
- const kit=product.kind==='kit',peca=kit&&numeroDoCodigo(String(product.sku).includes('+')?String(product.sku).split('+')[0]:productStructureOf(product).components[0]?.sku);
- const dono=kit?produtosPorNumero().grupos.find(g=>!g.kit&&g.numero===peca):grupo,skus=numeroTags().length&&dono?dono.codigos.map(c=>c.sku):[];
- if(envioLida.chave!==skus.join('|'))envioLer(skus);
- const {d,busy,lock,naoLeu}=productMenuInfo(product),{estado,tag,sem}=envioLida,m=p2Menu;
- if(!d||estado!=='ok')return {tag:'',dica:busy||d&&estado==='lendo'?'Carregando…':naoLeu};
- if(kit)return {tag,dica:P2_PRIORIDADE_KIT};
- if(!p2PrioridadeTem(d))return {tag:'',dica:''};
- if(sem||new Set([...envioVenda(grupo).filter(c=>c.ativo).map(c=>c.tag),...tag?[tag]:[]]).size<2)return {tag:'',dica:P2_PRIORIDADE_TRAVA};
- return {tag:m.busy&&m.campo==='prioridade'&&m.sku===product.sku?m.escolha:tag,dica:[P2_PRIORIDADE_DICA,lock].filter(Boolean).join('\n'),livre:!lock};
+let regrasLidas={codigo:null,estado:'',dados:null};
+function regrasLer(codigo){
+ const lida=regrasLidas={codigo,estado:'lendo',dados:null};
+ regrasPedir(codigo).then(({dados=null})=>{Object.assign(lida,{estado:dados?'ok':'erro',dados});if(regrasLidas===lida)refreshProductMenuCells();});
 }
-function envioPrioridadeCelula(product,tag,c,{tag:marcada,dica,livre}){
- const texto=tag===marcada?'1º':'—',title=dica?` title="${esc(dica)}"`:'',m=p2Menu;
- if(!livre||!c||!P2_PRIORIDADE_VENDA.includes(tag))return `<td class="is-travada"${livre?'':title}>${texto}</td>`;
- const aberto=m.campo==='prioridade'&&m.sku===product.sku&&m.linha===tag;
- return `<td><button type="button" class="p2-envio-prioridade" data-p2-menu="prioridade" data-p2-linha="${esc(tag)}" aria-haspopup="true" aria-expanded="${aberto}"${title}>${texto}</button>${aberto?p2MenuPopup('prioridade'):''}</td>`;
-}
-// As tags de venda do número, lidas agora em cada código (até 5): cada um só traz as OUTRAS, e o que existe só no ERP
-// (Copiar produto) não traz nenhuma. `por` = o código que trouxe a opção, por onde ela grava (os outros são recusados).
-async function p2PrioridadeOpcoes(sku){
- const venda=envioVenda(envioGrupo(state.products.find(p=>p.sku===sku))).filter(c=>c.ativo),lidas=await Promise.all(venda.map(c=>p2Get(rulesUrl(c.sku))));
- const lista=lidas.flatMap((d,i)=>p2PrioridadeTem(d)&&Array.isArray(d.prioridade_opcoes)?d.prioridade_opcoes.map(o=>({...o,tag:p2PrioridadeTag(o?.tag),por:venda[i].sku})):[]).filter(o=>o.tag);
- const marcada=lidas.map(d=>p2PrioridadeTag(d?.prioridade_estoque)).find(Boolean)||'',vistas=new Set();
- if(editingProduct===sku)envioLida={...envioLida,estado:'ok',tag:marcada,sem:!lista.length};
- // Sem opção (ou DaVinci de antes): não abre; a célula redesenhada já vem travada.
- if(!lista.length)return {fechar:true};
- if(!lidas.every(d=>d.pode_editar))throw new Error('Só o administrador altera.');
- const opcoes=lista.filter(o=>!vistas.has(o.tag)&&vistas.add(o.tag)).sort((a,b)=>a.tag.localeCompare(b.tag,'pt-BR'))
-  .map(o=>{const ativo=o.ativo!==false,checked=o.tag===marcada;return {value:o.tag,label:o.tag,checked,por:o.por,extra:ativo?p2PrioridadeEstoque(o.estoque):'',extraClasse:'p2-menu-estoque',disabled:!ativo&&!checked};});
- return {opcoes,rodape:P2_PRIORIDADE_RODAPE};
-}
-// Marcar outra troca; desmarcar a marcada deixa o número sem prioridade. Grava na hora e fecha o menu: a coluna
-// mostra o que o DaVinci tem (a nova; falhou, a mensagem dele e a marcada relida).
-async function p2ChoosePrioridade(sku,value){
- const opt=p2Menu.opcoes.find(o=>o.value===value);if(!opt||opt.disabled)return;
- const novo=opt.checked?'':value,lida=envioLida;
- p2Menu.escolha=novo;
- p2Busy(true);
+function regrasEsquecer(){envioLida={chave:null,tag:''};regrasLidas={codigo:null,estado:'',dados:null};}
+// Lê (sem corpo) ou grava. Nunca lança: status 0 = não se sabe (rede, 30 s, erro do servidor, resposta sem as regras).
+async function regrasPedir(codigo,corpo){
  try{
-  const data=await rulesRequest('PUT',rulesUrl(opt.por),{prioridade_estoque:novo?novo.slice(1):null});productRulesChanged=true;
-  const agora=Object.hasOwn(data,'prioridade_estoque')?p2PrioridadeTag(data.prioridade_estoque):novo;
-  if(envioLida===lida)envioLida={...lida,tag:agora};
-  message(agora?`Prioridade de ${data.sku_base}: ${agora}.`:`${data.sku_base} ficou sem prioridade.`);
- }catch(e){productTabOfField(sku,'prioridade');message(e.message,true);if(envioLida===lida)envioLer(lida.skus,lida);}
- if(p2Menu.campo==='prioridade'&&p2Menu.sku===sku)p2Close(false);
+  const r=await productUntil(fetch(`/api/produto-regras/${encodeURIComponent(codigo)}/prioridade-regras`,{method:corpo?'PUT':'GET',credentials:'same-origin',headers:{'Content-Type':'application/json',Accept:'application/json'},body:corpo&&JSON.stringify(corpo)}));
+  const dados=await productUntil(r.json().catch(()=>null));
+  if(r.ok&&['opcoes','geral','especificas'].every(k=>Array.isArray(dados?.[k])))return {status:r.status,dados};
+  return r.ok||r.status>=500?{status:0}:{status:r.status,texto:p2RefusalText(dados)};
+ }catch(_){return {status:0};}
+}
+// {dados, livre: a janela abre, dica: por que está travada}; sem as regras, `primeira` é a tag do "1º".
+function envioPrioridade(product,grupo){
+ const kit=product.kind==='kit',peca=kit&&(String(product.sku).includes('+')?String(product.sku).split('+')[0]:productStructureOf(product).components[0]?.sku);
+ const dono=kit?produtosPorNumero().grupos.find(g=>!g.kit&&g.numero===numeroDoCodigo(peca)):grupo,skus=numeroTags().length&&dono?dono.codigos.map(c=>c.sku):[];
+ if(envioLida.chave!==skus.join('|'))envioLer(skus);
+ const codigo=peca||product.sku;if(regrasLidas.codigo!==codigo&&numeroTags().length)regrasLer(codigo); // sem as tags não há linha
+ const {estado,dados}=regrasLidas;
+ if(!dados)return {primeira:envioLida.tag,dica:estado==='erro'?P2_NAO_LEU:'Carregando…'};
+ return {dados,livre:!kit&&dados.pode_editar===true,dica:P2_PRIORIDADE_TRAVAS[kit?'kit':dados.motivo]||''};
+}
+// A célula corta o que não cabe ("…"): com horário, a dica traz tudo.
+function envioPrioridadeCelula(tag,{dados,livre,dica,primeira}){
+ const ordem=dados?dados.geral.indexOf(tag)+1:+(tag===primeira),horas=(dados?.especificas||[]).filter(e=>e.tag===tag).map(regrasHoras);
+ const junto=hora=>[ordem&&`${ordem}º`,hora].filter(Boolean).join(' · '),texto=junto(horas.length>1?`${horas.length} regras`:horas[0])||'—';
+ const tudo=[horas.length&&junto(horas.join('\n')),dica].filter(Boolean).join('\n'),title=tudo?` title="${esc(tudo)}"`:'';
+ if(!livre||!dados.opcoes.some(o=>o.tag===tag))return `<td class="is-travada"${title}>${esc(texto)}</td>`;
+ return `<td><button type="button" class="p2-envio-prioridade" data-regras-abrir aria-haspopup="dialog"${title}>${esc(texto)}</button></td>`;
+}
+const REGRAS_DIAS=['Segunda','Terça','Quarta','Quinta','Sexta','Sábado','Domingo'];
+// Como services/dias_semana.py: os sete, "Todos os dias"; 3 ou mais seguidos, "Seg a Sex"; o resto, "Seg, Qua e Sex".
+function regrasDias(dias){
+ const d=[...new Set(dias)].sort(),nomes=d.map(n=>REGRAS_DIAS[n].slice(0,3));
+ if(d.length===7)return 'Todos os dias';
+ if(d.length>2&&d.at(-1)-d[0]===d.length-1)return `${nomes[0]} a ${nomes.at(-1)}`;
+ return nomes.join(', ').replace(/, (\S+)$/,' e $1')||'—';
+}
+const regrasHoras=e=>`${regrasDias(e.dias)} ${e.de}–${e.ate}`;
+const regrasHora=v=>v.trim().replace(/^\d:/,'0$&'); // 8:00 → 08:00
+// ─── A janela. Nada vai para o DaVinci antes do Fechar (ou do "Salvar"), num envio só, e só se algo mudou: trocar o 1º
+// troca pedidos em minutos. regras = {sku, codigo, dialog, dados: as regras lidas, ordem: {tag: número}, especificas,
+// menu: o aberto, erro, duvida: os envios sem resposta (podem ter entrado; até se saber, é mudança)}.
+let regras=null,regrasAbrindo=false;
+// {'.ci':1,'.sp':2} → ['.ci','.sp']; sem o 1º, ['','.sp'] (o 2º nunca sobe sozinho). E a volta.
+function regrasLista(ordem){const tags=Object.keys(ordem).sort((a,b)=>ordem[a]-ordem[b]);return tags.length&&ordem[tags[0]]!==1?['',...tags]:tags;}
+const regrasOrdem=lista=>Object.fromEntries(lista.map((tag,i)=>[tag,i+1]).filter(([tag])=>tag));
+const regrasUma=e=>JSON.stringify([e.dias,e.de,e.ate,e.tag]);
+const regrasTexto=r=>JSON.stringify([r.geral,r.especificas.map(regrasUma).sort()]);
+const regrasTela=()=>({geral:regrasLista(regras.ordem),especificas:regras.especificas});
+const regrasMudou=()=>!!regras&&(!!regras.duvida||regrasTexto(regrasTela())!==regrasTexto(regras.dados));
+const regrasNoLugar=sku=>page==='products'&&editingProduct===sku&&productEditTab==='shipping';
+async function regrasAbrir(){
+ const sku=editingProduct,{codigo}=regrasLidas;
+ if(regras||regrasAbrindo||productSaving)return;
+ regrasAbrindo=true;productNoteDrop();
+ const {dados}=await regrasPedir(codigo);
+ regrasAbrindo=false;
+ if(!regrasNoLugar(sku)||document.querySelector('dialog[open]'))return;
+ if(!dados){productNote('Não consegui ler as regras agora. Tente de novo.',true);return;}
+ regrasLidas={codigo,estado:'ok',dados};refreshProductMenuCells();
+ if(!dados.pode_editar)return;
+ const dialog=openProductDialog('p2-prioridade','Regras de prioridade','');
+ regras={sku,codigo,dialog,dados,ordem:regrasOrdem(dados.geral),especificas:dados.especificas.map(e=>({...e})),menu:'',erro:'',duvida:null};
+ let fora=false; // o aperto do mouse também foi no fundo (arrastar um texto até lá não é clicar fora)
+ dialog.addEventListener('mousedown',e=>{fora=e.target===dialog;});
+ dialog.addEventListener('click',e=>{
+  const alvo=e.target.closest('[data-regra]');
+  // O 2º clique do clique duplo cai na linha que subiu para o lugar da excluída.
+  if(alvo){if(e.detail<2||!/^(excluir|incluir)/.test(alvo.dataset.regra))regrasClique(alvo.dataset.regra);}
+  else if(regras?.menu){if(!e.target.closest('.p2-menu'))regrasMenuFechar();}
+  else if(fora&&e.target===dialog)regrasSair();
+ });
+ dialog.addEventListener('input',e=>{const [campo,n]=(e.target.dataset.regra||'').split(':');if(['de','ate'].includes(campo))regras.especificas[n][campo]=regrasHora(e.target.value);});
+ dialog.addEventListener('change',e=>{if(/^(de|ate):/.test(e.target.dataset.regra||''))e.target.value=regrasHora(e.target.value);});
+ // O Esc é o do keydown, abaixo. Na pergunta "Salvar as alterações?", o navegador fecha as duas num Esc só: esta volta.
+ dialog.addEventListener('cancel',e=>e.preventDefault());
+ dialog.addEventListener('close',()=>{if(regras?.dialog===dialog){document.body.append(dialog);dialog.showModal();}});
+ regrasPintar();
+}
+function regrasMenuFechar(){
+ regras.menu='';regras.dialog.querySelector('.p2-menu')?.remove();regras.dialog.querySelector('[aria-expanded=true]')?.setAttribute('aria-expanded','false');
+}
+// `volta`: para onde o foco vai quando o que estava com ele sumiu (o menu fechou).
+function regrasPintar(volta=''){
+ const {sku,dialog,dados,ordem,especificas,menu,erro}=regras,foco=dialog.contains(document.activeElement)&&document.activeElement.dataset.regra;
+ const opcao=(chave,texto,marcada,travada=false)=>`<label class="p2-menu-linha${travada?' is-info':''}"><input type="checkbox" data-regra="${esc(chave)}"${marcada?' checked':''}${travada?' disabled':''}><span>${esc(texto)}</span></label>`;
+ const caixa=(chave,nome,texto,opcoes,alto='')=>`<button type="button" class="p2-envio-prioridade" data-regra="menu:${esc(chave)}" aria-haspopup="true" aria-expanded="${menu===chave}" aria-label="${esc(nome)}: ${esc(texto)}">${esc(texto)}</button>${menu===chave?`<div class="p2-menu" role="group" aria-label="${esc(nome)}">${alto}${opcoes.join('')}</div>`:''}`;
+ const hora=(n,campo,nome)=>`<td><input class="p2-regras-hora" data-regra="${campo}:${n}" value="${esc(especificas[n][campo])}" maxlength="5" autocomplete="off" aria-label="${nome}"></td>`;
+ const tabela=(tipo,titulos,linhas)=>`<div class="p2-envio-moldura"><table class="p2-envio" data-regras="${tipo}"><thead><tr>${titulos.map(t=>`<th scope="col"${t?'':' aria-label="Excluir"'}>${t}</th>`).join('')}</tr></thead><tbody>${linhas.join('')}</tbody></table></div>`;
+ // Uma linha por tag de Cadastros e a das opções que saiu de lá. A que ficou sem produto ativo só se desmarca.
+ const tags=[...new Set([...numeroTags(),...dados.opcoes.map(o=>o.tag)])].sort((a,b)=>a.localeCompare(b,'pt-BR'));
+ const geral=tags.map(tag=>{
+  const o=dados.opcoes.find(o=>o.tag===tag),n=ordem[tag];
+  return `<tr data-regras-tag="${esc(tag)}"><td>${esc(tag)}</td><td>${qty(o?.disponivel)}</td>${!o||!o.ativo&&!n?'<td class="is-travada" title="Não troca pedido.">—</td>':`<td>${caixa('ordem:'+tag,'Ordem de '+tag,n?`${n}º`:'—',dados.opcoes.map((_,i)=>opcao(`ordem:${i+1}:${tag}`,`${i+1}º`,n===i+1,!o.ativo&&n!==i+1)))}</td>`}</tr>`;
+ });
+ const linhas=especificas.map((e,n)=>`<tr><td>${caixa('dias:'+n,'Dias da semana',regrasDias(e.dias),REGRAS_DIAS.map((dia,d)=>opcao(`dia:${n}:${d}`,dia,e.dias.includes(d))),`<div class="catalog-bar-menu-head"><button type="button" class="p2-envio-link" data-regra="todas:${n}">Marcar todas</button><span aria-hidden="true">·</span><button type="button" class="p2-envio-link" data-regra="limpar:${n}">Limpar</button></div>`)}</td>${hora(n,'de','Das')}${hora(n,'ate','Às')}<td>${caixa('tag:'+n,'Tag de envio',e.tag||'—',dados.opcoes.filter(o=>o.ativo).map(o=>opcao(`tag:${n}:${o.tag}`,o.tag,o.tag===e.tag)))}</td><td><button type="button" class="p2-estrutura-del" data-regra="excluir:${n}" title="Excluir" aria-label="Excluir">${icon('trash')}</button></td></tr>`);
+ dialog.innerHTML=`<div class="p2-regras"><div class="p2-regras-topo"><h2>Regras de prioridade · ${esc(numeroEscrito(sku))}</h2><button type="button" class="secondary" data-regra="fechar">Fechar</button></div>${erro?`<p class="p2-dialog-error" role="alert">${esc(erro)}</p>`:''}<div class="p2-regras-titulo"><h3 class="product-group-title">REGRA GERAL</h3></div>${tabela('geral',['Tag de envio','Disponível','Ordem'],geral)}<div class="p2-regras-titulo"><h3 class="product-group-title">REGRAS ESPECÍFICAS</h3><button type="button" class="p2-envio-link" data-regra="incluir">+ Incluir</button></div>${tabela('especificas',['Dias da semana','Das','Às','Tag de envio',''],linhas.length?linhas:['<tr><td colspan="5">Nenhuma regra específica.</td></tr>'])}${dados.modo==='ativo'?'':'<p class="p2-regras-nota">Por enquanto vale só o 1º da regra geral.</p>'}</div>`;
+ const achar=chave=>chave&&[...dialog.querySelectorAll('[data-regra]')].find(n=>n.dataset.regra===chave);
+ if(foco)(achar(foco)||achar(volta))?.focus({preventScroll:true});
+ dialog.querySelector('.p2-menu')?.scrollIntoView?.({block:'nearest'});
+}
+function regrasClique(chave){
+ const r=regras,antes=r.menu,[acao,n,...resto]=chave.split(':'),tag=resto.join(':'),regra=r.especificas[n];
+ if(acao==='fechar'){regrasSalvar();return;}
+ if(acao==='de'||acao==='ate'){if(antes)regrasMenuFechar();return;}
+ if(acao==='menu'){const menu=chave.slice(5);r.menu=menu===antes?'':menu;}
+ else if(acao==='dia')regra.dias=regra.dias.includes(+tag)?regra.dias.filter(d=>d!==+tag):[...regra.dias,+tag].sort();
+ else if(acao==='todas')regra.dias=REGRAS_DIAS.map((_,d)=>d);
+ else if(acao==='limpar')regra.dias=[];
+ else{
+  r.menu='';
+  if(acao==='ordem'){
+   // Escolha única, e um número por tag: a que o tinha fica sem ordem.
+   const marcar=r.ordem[tag]!==+n;
+   for(const t in r.ordem)if(r.ordem[t]===+n)delete r.ordem[t];
+   if(marcar)r.ordem[tag]=+n;
+  }else if(acao==='tag')regra.tag=regra.tag===tag?null:tag;
+  else if(acao==='excluir')r.especificas.splice(n,1);
+  else if(acao==='incluir'){const [primeira]=regrasLista(r.ordem);r.especificas.push({id:null,dias:[0,1,2,3,4],de:'00:00',ate:'23:59',tag:r.dados.opcoes.some(o=>o.tag===primeira&&o.ativo)?primeira:null});}
+ }
+ regrasPintar('menu:'+antes);
+}
+function regrasErro(texto){Object.assign(regras,{erro:texto,menu:''});regrasPintar();regras.dialog.querySelector('[role=alert]').scrollIntoView?.({block:'nearest'});return false;}
+function regrasFechar(){
+ const r=regras;if(!r)return;regras=null;
+ if(r.dialog.open&&r.dialog.close)r.dialog.close();r.dialog.remove();
+ if(r.duvida)regrasEsquecer(); // não se sabe o que ficou gravado: relê
  refreshProductMenuCells();
 }
+// O Fechar e o "Salvar". true = fechou, sem nada por salvar; false = fica como está, com o motivo.
+async function regrasSalvar(){
+ if(productSaving)return false;
+ if(!regrasMudou()){regrasFechar();return true;}
+ const r=regras,tela=regrasTela();
+ if(tela.geral[0]==='')return regrasErro('Falta o 1º na regra geral.');
+ productSaving=r.dialog.inert=true;
+ const erro=await regrasEnviar(r,tela);
+ productSaving=r.dialog.inert=false;
+ productRulesChanged=true; // com erro também: sem resposta, pode ter gravado; no 409, outra pessoa gravou
+ if(erro)return regrasErro(erro);
+ r.duvida=null;regrasFechar();productNote('Alterações salvas.');
+ // Com o alto do cadastro fora da tela, o aviso fica no canto da tela.
+ const aviso=document.getElementById('product-edit-aviso');if(aviso?.getBoundingClientRect().top<0)aviso.classList.add('is-solto');
+ return true;
+}
+// Devolve o que mostrar em vermelho ('' = gravado).
+async function regrasEnviar(r,tela){
+ let {status,dados,texto}=await regrasPedir(r.codigo,{...tela,versao:r.dados.versao});
+ if(!status){r.duvida=[...r.duvida||[],regrasTexto(tela)];return P2_SEM_RESPOSTA;}
+ if(status===409){
+  ({dados}=await regrasPedir(r.codigo));if(!dados)return P2_SEM_RESPOSTA;
+  // O envio de antes, sem resposta, tinha entrado: o que está na tela é o que vale. Senão, outra pessoa mudou.
+  const entrou=r.duvida?.includes(regrasTexto(dados));
+  if(!entrou)regrasJuntar(r,dados);
+  Object.assign(r,{dados,duvida:null});regrasLidas={codigo:r.codigo,estado:'ok',dados};
+  return entrou&&!regrasMudou()?'':texto||P2_MUDOU;
+ }
+ if(!dados)return texto||(status===403?'Só o administrador altera.':'Não consegui gravar no DaVinci agora. Tente de novo.');
+ regrasLidas={codigo:r.codigo,estado:'ok',dados};return '';
+}
+// 409: as regras relidas, com o que só a pessoa mexeu por cima. O que as duas mexeram mostra o gravado: o Fechar de
+// novo nunca apaga o que ela não viu. O 1º e os seguintes são dois campos (como no DaVinci); a tag que saiu dos
+// seguintes porque virou o 1º não conta como mexida neles, nem a geral que ficou vazia sem o 1º.
+function regrasJuntar(r,lidas){
+ const antes=r.dados,minhas=r.especificas,[um='',...demais]=regrasLista(r.ordem),[umAntes='',...demaisAntes]=antes.geral,[umLido='',...demaisLidos]=lidas.geral;
+ const iguais=(lista,primeiro)=>String(lista)===String(demaisAntes.filter(t=>t!==primeiro));
+ const primeira=umLido===umAntes?um:umLido,seguintes=!iguais(demais,um)&&(!umLido||iguais(demaisLidos,umLido))?demais:demaisLidos;
+ r.ordem=regrasOrdem([primeira,...seguintes.filter(t=>t!==primeira)]);
+ const de=(lista,id)=>lista.find(e=>e.id===id);
+ // A que ninguém mais mexeu fica como a pessoa deixou (excluída, fora); a nova ou mexida por outra, como está gravada.
+ const ficam=lidas.especificas.flatMap(e=>{const a=de(antes.especificas,e.id),minha=de(minhas,e.id);return !a||regrasUma(a)!==regrasUma(e)?[{...e}]:minha?[minha]:[];});
+ r.especificas=[...ficam,...minhas.filter(e=>!e.id&&!ficam.some(f=>regrasUma(f)===regrasUma(e)))];
+}
+// Clicar fora, Esc ou voltar: com mudança, "Salvar as alterações?". true = a janela fechou.
+async function regrasSair(){
+ if(productAsking||productSaving)return false;
+ if(!regrasMudou()){regrasFechar();return true;}
+ productAsking=true;
+ try{
+  const resposta=await p2AskSave();
+  if(resposta==='sim')return await regrasSalvar();
+  if(resposta==='nao')regrasFechar();
+  return resposta==='nao';
+ }finally{productAsking=false;}
+}
+// Depois de cada desenho da tela (render, app.js): a janela só fica por cima da aba Envio do produto dela.
+function regrasDesenho(){if(regras&&!regrasNoLugar(regras.sku))regrasFechar();}
+document.addEventListener('click',e=>{if(e.target.closest?.('[data-regras-abrir]'))regrasAbrir();});
+document.addEventListener('keydown',e=>{
+ if(e.key!=='Escape'||!regras||document.getElementById('p2-sair'))return;
+ e.preventDefault();if(regras.menu)regrasMenuFechar();else regrasSair();
+});
 function p2Choose(value){
  const campo=p2Menu.campo,sku=p2Menu.sku,d=productRulesData[sku]?.data;
  if(p2OnlyInform.has(campo))return;
@@ -1477,14 +1607,13 @@ function p2Choose(value){
  else if(campo==='centro_custo')p2ChooseCentro(sku,d,value);
  else if(campo==='categoria')p2ChooseCategoria(sku,value);
  else if(campo==='categoria_venda')p2ChooseVenda(sku,d,value);
- else if(campo==='prioridade')p2ChoosePrioridade(sku,value);
 }
 document.addEventListener('click',e=>{
  const opt=e.target.closest?.('[data-p2-menu-opcao]');
  // O checkbox não muda sozinho: a marca segue o que foi gravado (o menu é redesenhado depois).
  if(opt){e.preventDefault();p2Choose(opt.dataset.p2MenuOpcao);return;}
  const box=e.target.closest?.('[data-p2-menu]');
- if(box){e.preventDefault();if(!box.disabled)p2Open(box.dataset.p2Menu,box.dataset.p2Linha);return;}
+ if(box){e.preventDefault();if(!box.disabled)p2Open(box.dataset.p2Menu);return;}
  if(p2Menu.campo&&!e.target.closest?.('[data-p2-menu-box],.p2-menu-cell')&&!p2Menu.busy)p2Close();
 });
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&p2Menu.campo&&!p2Menu.busy&&!document.querySelector('dialog[open],[role=dialog].product-supplier-dialog'))p2Close();});
@@ -1527,7 +1656,7 @@ function productDetailsForm(){
  return panel(`Produto · ${esc(product.sku)}`,'',`<form id="product-edit-form" data-sku="${esc(product.sku)}"${consulta?' class="read-only"':''}><div class="product-head">${productHead(cells)}</div><div class="reference-tabs" role="tablist" aria-label="Dados do produto">${tabs.map(([id,label])=>`<button type="button" role="tab" data-product-edit-tab="${id}" aria-selected="${productEditTab===id}" class="${productEditTab===id?'active':''}">${label}</button>`).join('')}</div>${tabs.map(([id,,body])=>`<section data-product-section="${id}" ${productEditTab===id?'':'hidden'}>${body()}</section>`).join('')}</form>`);
 }
 // Abre o cadastro de um produto (o clique no nome da lista e o "Abrir produto" de outra tela).
-function productEditOpen(sku){editingProduct=sku;productEditTab='shipping';productUnconfirmed=null;envioLida={chave:null,skus:[],estado:'',tag:''};productNoteDrop();for(const id in productMediaData)delete productMediaData[id];for(const k in productRulesData)delete productRulesData[k];for(const k in productQuadrosData)delete productQuadrosData[k];productAdSaving.clear();p2Close(false);render();document.getElementById('product-edit-form')?.scrollIntoView({behavior:'smooth'});}
+function productEditOpen(sku){editingProduct=sku;productEditTab='shipping';productUnconfirmed=null;regrasEsquecer();productNoteDrop();for(const id in productMediaData)delete productMediaData[id];for(const k in productRulesData)delete productRulesData[k];for(const k in productQuadrosData)delete productQuadrosData[k];productAdSaving.clear();p2Close(false);render();document.getElementById('product-edit-form')?.scrollIntoView({behavior:'smooth'});}
 // M-304 (02/12/2026): "Abrir produto" (Pedidos › Situações, Painel de Faturamento). O endereço #products/CÓDIGO
 // (navigation.js) e a mensagem {tipo:'erp-abrir-produto', sku} da moldura do DaVinci (components/ErpTelas.vue)
 // abrem o cadastro na aba Produtos, depois de a lista carregar, sem diferenciar maiúscula. Sem o código exato,
@@ -1581,9 +1710,7 @@ function productTabShow(id){
  for(const n of form.querySelectorAll('[data-product-section]'))n.hidden=n.dataset.productSection!==id;
  for(const b of form.querySelectorAll('[data-product-edit-tab]')){const active=b.dataset.productEditTab===id;b.classList.toggle('active',active);b.setAttribute('aria-selected',String(active));}
 }
-// M-358: erro em campo de aba escondida — quem mostra o erro chama antes uma destas, que abre a aba do campo.
-// Pelo campo (o data-campo da caixa), só se o cadastro aberto ainda é o do produto:
-function productTabOfField(sku,campo){if(editingProduct===sku)productTabShow(document.querySelector(`#product-edit-form [data-campo="${campo}"]`)?.closest('[data-product-section]')?.dataset.productSection);}
+// M-358: erro em campo de aba escondida — quem mostra o erro chama antes a productTabOfError, que abre a aba do campo.
 // Pela recusa ao salvar (o código do erro): as peças do kit e a Descrição curta. O número recusado é das peças só
 // com os números do alto certos (o servidor os confere antes; casas e limite de core.number): os do alto estão
 // sempre à vista e não mudam a aba.
@@ -1698,7 +1825,8 @@ function productChanges(form=productForm(),duvida=productDoubt()){
  return [...new Set([...moved,...duvida?.moved||[]])];
 }
 // Com o cadastro se abrindo de novo ("Abrindo…"), o digitado está guardado e continua sendo mudança.
-const productUnsaved=()=>page==='products'&&(p2Dirty()||!!productDraft);
+// M-372: e o mexido na janela "Regras de prioridade" (só para sair: não é mudança do cadastro).
+const productUnsaved=()=>page==='products'&&(p2Dirty()||!!productDraft||regrasMudou());
 // O campo que grava sozinho grava ao sair da caixa: quem sai sem clicar (voltar, F5) sai dela antes.
 function productBlur(){const a=document.activeElement;if(a?.closest?.('#product-edit-form'))a.blur();}
 // Todo desenho da tela (render, app.js) refaz o cadastro: o mexido é guardado antes e posto de volta depois.
@@ -1862,8 +1990,11 @@ async function productMayLeave(ficar=false,fails=productAutoMark()){
  productAsking=true;
  try{
   const answer=await p2AskSave();
-  if(answer==='sim')return await productClose(ficar,fails);
+  const janela=!!regras;
+  if(answer==='sim'&&janela&&!await regrasSalvar())return false;
+  if(answer==='sim')return janela&&!productUnsaved()||await productClose(ficar,fails);
   if(answer!=='nao')return false;
+  regrasFechar();
   const form=productForm();if(form)form.dataset.encerrado='1';
   productDraft=productUnconfirmed=null;productNote('');render();return true;
  }finally{productAsking=false;}
@@ -1886,7 +2017,7 @@ document.addEventListener('click',e=>{
 // F5, fechar a aba ou sair do DaVinci: o aviso do navegador.
 window.addEventListener('beforeunload',e=>{
  productBlur();
- if(p2Dirty()||productDraft||editingProduct&&productAutoPending.size){e.preventDefault();e.returnValue='';}
+ if(p2Dirty()||productDraft||regrasMudou()||editingProduct&&productAutoPending.size){e.preventDefault();e.returnValue='';}
 });
 // Enter numa caixa não salva nem fecha.
 document.addEventListener('submit',e=>{if(e.target.getAttribute('id')==='product-edit-form')e.preventDefault();});

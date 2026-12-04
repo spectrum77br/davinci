@@ -38,11 +38,12 @@ let sideStockFromKit='';
 let sideStockAsked=0,sideStockApplied=0;
 // `inPlace` (M-300): a rota leve trouxe este produto — troca só o quadro da direita (a lista, o foco, a
 // rolagem, os menus e as janelas ficam como estão).
+const sideStockGet=sku=>fetch(`/api/erp-local/stock-movements?sku=${encodeURIComponent(sku)}&depot=`);
 async function loadSideStock(inPlace=false){
  const sku=sideStockSku,product=sku&&state?.products?.find(p=>p.sku===sku);
  if(!product||product.kind==='kit')return;
  const asked=++sideStockAsked;
- const response=await fetch(`/api/erp-local/stock-movements?sku=${encodeURIComponent(sku)}&depot=`);
+ const response=await sideStockGet(sku);
  const data=await response.json();
  // M-255: o quadro fechou (ou foi para outro produto) antes da resposta: ela não vale mais, nem a recusa.
  if(sku!==sideStockSku||asked<sideStockApplied)return;
@@ -52,6 +53,8 @@ async function loadSideStock(inPlace=false){
  provReading(sku,sideStockHistory);
  if(page==='products'&&!editingProduct&&productsView==='products'){if(inPlace)sideStockPaint();else sideStockRender();}
 }
+// Os lançamentos lidos de um código: os do quadro da lista ou, no cadastro, os do resumo da aba Envio (M-369).
+const sideHistOf=sku=>editingProduct?resumoHist(sku):sideStockHistory?.sku===sku?sideStockHistory:null;
 function openSideStock(sku){
  if(sideStockSku!==sku){sideStockSku=sku;sideStockHistory=null;}
  sideStockListAt=sideStockListKey();
@@ -84,6 +87,9 @@ function sideStockPaint(){
  const aside=document.querySelector('.product-list .p2-split > .p2-side');if(!aside)return;
  const html=sideStockPanel(p2PaginaCodigos());
  if(!html){sideStockRender();return;}
+ sideStockTroca(aside,html);
+}
+function sideStockTroca(aside,html){
  const box=document.createElement('div');box.innerHTML=html;const next=box.firstElementChild;if(!next)return;
  const frame=aside.querySelector('.p2-frame'),top=frame?frame.scrollTop:0,el=document.activeElement;
  const attr=el&&aside.contains(el)?SIDE_FOCUS.find(a=>el.hasAttribute(a)):null,focus=attr?`[${attr}="${String(el.getAttribute(attr)).replace(/["\\]/g,'\\$&')}"]`:'';
@@ -125,7 +131,7 @@ function sideTotalsOf(product,h){
 // M-300: com lançamento provisório, os números do 1º clique ± as quantidades lançadas (o Reservado não muda).
 function sideTotals(product){
  const g=provGroup(product.sku);
- if(!g)return sideTotalsOf(product,sideStockHistory?.sku===product.sku?sideStockHistory:null);
+ if(!g)return sideTotalsOf(product,sideHistOf(product.sku));
  const t=sideTotalsOf(g.product,provHist(g,product.sku)),d=provDelta(product.sku),plus=(v,n)=>v===null||v===undefined?null:Number(v)+n;
  return {entries:plus(t.entries,d.in),exits:plus(t.exits,d.out),physical:plus(t.physical,d.net),reserved:t.reserved,available:plus(t.available,d.net)};
 }
@@ -221,11 +227,12 @@ function sideStockButtons(product){
 }
 // `shown`: os códigos das linhas que a lista mostra agora (a página, depois da busca e dos filtros).
 // Sem a lista (ou fora dela) não há linha azul-clara para dizer qual é o produto: o código aparece.
-function sideStockPanel(shown){
- const product=sideStockSku&&state.products.find(p=>p.sku===sideStockSku);
+// M-369: `sku` e `fromKit` são os do quadro da lista; o resumo da aba Envio manda os dele.
+function sideStockPanel(shown,sku=sideStockSku,fromKit=sideStockFromKit){
+ const product=sku&&state.products.find(p=>p.sku===sku);
  // M-255: desligada a Tabela de estoque, sem produto não há quadro (nem o espaço dele).
  if(!product)return p2SideTableOn()?'<aside class="p2-side" aria-label="Estoque do produto"><div class="p2-frame p2-side-empty">Clique no estoque de um produto para ver os lançamentos</div></aside>':'';
- const code=sideStockFromKit||!(shown||[]).includes(product.sku)?`<span class="p2-side-code" title="${esc(product.sku)}">${esc(product.sku)}</span>`:'';
+ const code=fromKit||!(shown||[]).includes(product.sku)?`<span class="p2-side-code" title="${esc(product.sku)}">${esc(product.sku)}</span>`:'';
  const title=`<tr class="p2-row-head"><th colspan="6"><div class="p2-side-title">${code}${sideStockButtons(product)}</div></th></tr>`;
  // M-354: a 1ª célula diz de qual Tag de envio é o resumo (product-number.js), no kit também.
  const fact=(k,v)=>`<td class="p2-fact"><div class="p2-fact-box"><span title="${k}">${k}</span><strong>${v}</strong></div></td>`;
@@ -235,7 +242,7 @@ function sideStockPanel(shown){
   return `<aside class="p2-side" aria-label="Estoque do produto"><div class="p2-frame"><table class="p2-grid p2-facts">${cols}<tbody>${title}<tr class="p2-row">${tag}<td colspan="5" class="p2-note">A movimentação ocorre nas peças da composição.</td></tr></tbody></table><table class="p2-grid p2-moves p2-parts"><colgroup><col><col class="p2-col-qty"><col class="p2-col-open"></colgroup><thead><tr><th>Componente</th><th class="p2-num">Por kit</th><th class="p2-num"></th></tr></thead><tbody>${parts||empty(3,'Kit sem componentes.')}</tbody></table></div></aside>`;
  }
  // M-300: com lançamento provisório, os lançamentos do 1º clique e, no topo, a linha de cada lançamento ok.
- const g=provGroup(product.sku),t=sideTotals(product),h=g?provHist(g,product.sku):sideStockHistory?.sku===product.sku?sideStockHistory:null;
+ const g=provGroup(product.sku),t=sideTotals(product),h=g?provHist(g,product.sku):sideHistOf(product.sku);
  // O número nunca é cortado: se o quadro ficar estreito, quem encurta (com reticências) é o rótulo.
  const facts=[['Entradas',t.entries],['Saídas',t.exits],['Saldo atual',t.physical],['Reservado',t.reserved],['Disponível',t.available]].map(([k,v])=>fact(k,h||!['Entradas','Saídas'].includes(k)?qty(v):'…')).join('');
  const held=h?.reserving?.length?`<tr class="p2-held-row"><td colspan="6" class="p2-held"><div class="held-list"><span class="p2-held-label">Reservado em</span>${heldOrders(h.reserving)}</div></td></tr>`:'';
@@ -337,7 +344,7 @@ function sideDialogBusy(form,on,label='Lançando…'){
 // Depois de lançar: a mensagem do lançamento, e o state de novo (o refresh relê também os lançamentos
 // do painel aberto). Se a releitura falhar, a mensagem continua a do lançamento — nunca vira erro.
 async function afterStockWrite(text,error=false){
- message(text,error);
+ resumoEsquecer();message(text,error);
  try{await refresh();}catch(_){message(`${text} A lista atualiza em seguida.`,error);}
 }
 // Recusa ou falta de resposta: na janela; se a janela sumiu durante o envio (o navegador fecha no
@@ -515,12 +522,13 @@ document.addEventListener('click',e=>{
  // kit volta a ele).
  if(open){
   const inSide=!!open.closest('.p2-side'),sku=open.dataset.stockSide;
+  if(open.closest('#p2-resumo')){resumoMostrar(sku,resumo.sku);return;} // M-369: no próprio resumo, sem sair do cadastro
   if(!inSide&&sku===sideStockSku&&!p2SideTableOn()){sideStockClose();sideStockRender();return;}
   sideStockFromKit=inSide?sideStockSku:'';openSideStock(sku);return;
  }
  const button=e.target.closest('[data-stock-include],[data-stock-saida],[data-stock-transfer]');
  if(!button||button.disabled)return;
- const product=sideStockSku&&state?.products?.find(p=>p.sku===sideStockSku);if(!product)return;
+ const sku=button.closest('#p2-resumo')?resumo.sku:sideStockSku,product=sku&&state?.products?.find(p=>p.sku===sku);if(!product)return;
  if(button.matches('[data-stock-include]'))openIncludeDialog(product);
  else if(button.matches('[data-stock-saida]'))openExitDialog(product);
  else openTransferDialog(product);
@@ -613,7 +621,7 @@ function provBase(skus){
  for(const sku of skus){
   if(provGroup(sku))continue;
   const p=state?.products?.find(x=>x.sku===sku);if(!p)continue;
-  const h=sideStockHistory?.sku===sku?sideStockHistory:null;
+  const h=sideHistOf(sku);
   out[sku]={at:now,product:{sku:p.sku,kind:p.kind,balances:provClone(p.balances||[])},hist:h?provClone(h):null,ids:h?(h.items||[]).map(provItemId):null,folded:{net:0,in:0,out:0},release:null};
  }
  return out;
@@ -673,8 +681,10 @@ async function provQuem(){let timer;try{return await Promise.race([provQuemPedir
 async function stockLaunched(key,text,info){
  if(!provOk(key,info)){await afterStockWrite(text);return;}
  message(text);
- sideStockRender();
- for(const sku of Object.keys(prov.entries[key]?.skus||{}))provRead(sku);
+ const skus=Object.keys(prov.entries[key]?.skus||{});
+ resumoEsquecer();
+ if(editingProduct)stockPaintSkus(skus);else sideStockRender(); // M-369: no cadastro, só os números, no lugar
+ for(const sku of skus)provRead(sku);
 }
 // A leitura dos lançamentos de um SKU traz o lançamento? (por número; sem ele, pela regra do pedido)
 function provFound(e,sku,reading,g,used){
@@ -715,7 +725,7 @@ function provFresh(ordem,paint=true){
 // ficam os do state do clique).
 function provHist(g,sku){
  if(g.hist)return g.hist;
- const h=sideStockHistory?.sku===sku?sideStockHistory:null;if(!h)return null;
+ const h=sideHistOf(sku);if(!h)return null;
  const cut=Number(g.at)-PROV_SEM_NUMERO,keep=[],gone=[];
  for(const m of h.items||[])((Date.parse(m.created_at)||0)>=cut?gone:keep).push(m);
  const pos=gone.reduce((n,m)=>n+Math.max(0,Number(m.physical_delta)||0),0),neg=gone.reduce((n,m)=>n+Math.max(0,-(Number(m.physical_delta)||0)),0);
@@ -744,8 +754,10 @@ function stockShownPhysical(sku){
 // A conferência: o /stock-movements do produto (o do painel aberto também troca o quadro no lugar).
 function provRead(sku){
  provReadAt[sku]=Date.now();
- if(sku===sideStockSku){loadSideStock(true).catch(()=>{});return;}
- (async()=>{try{const r=await fetch(`/api/erp-local/stock-movements?sku=${encodeURIComponent(sku)}&depot=`);const d=await r.json();if(r.ok&&d)provReading(sku,{...d,sku});}catch(_){}})();
+ if(sku===resumo?.sku)resumoLer().catch(()=>{}); // M-369
+ if(sku===sideStockSku)loadSideStock(true).catch(()=>{});
+ if([resumo?.sku,sideStockSku].includes(sku))return;
+ (async()=>{try{const r=await sideStockGet(sku);const d=await r.json();if(r.ok&&d)provReading(sku,{...d,sku});}catch(_){}})();
 }
 function provPoll(now){
  for(const [sku,g] of Object.entries(prov.groups)){
@@ -757,7 +769,7 @@ function provPoll(now){
 // Troca no lugar o Estoque da lista (e, com `panel`, o quadro da direita) destes SKUs, sem redesenhar.
 function stockPaintSkus(skus,panel=true){
  if(!skus?.length||!state||page!=='products')return;
- if(editingProduct){envioPintar(skus);return;} // M-366: a aba Envio do cadastro
+ if(editingProduct){envioPintar(skus);resumoMudou(panel);return;} // M-366: a aba Envio do cadastro
  if(productsView!=='products')return;
  const want=new Set(skus),by=new Map((state.products||[]).map(p=>[p.sku,p]));
  for(const b of document.querySelectorAll('.product-list .p2-split-list button.p2-stock[data-stock-side]')){
@@ -899,3 +911,104 @@ setInterval(stockTick,1000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)stockTick();});
 // A moldura do DaVinci voltou à vista (ganhou tamanho de novo).
 window.addEventListener('resize',()=>stockTick());
+
+// ═══ M-369 (03/12/2026): o resumo do estoque na aba Envio do cadastro ════════════════════════════════
+// O mouse 0,25 s na linha de uma tag que o produto tem (data-envio-sku, o código exato dela) abre, à direita
+// da tabela, o MESMO quadro da lista (sideStockPanel); ele fecha 0,22 s depois de o mouse sair dos dois (indo
+// na direção dele, o tempo recomeça e outra linha no caminho não abre). Mora fora do formulário: nenhum
+// redesenho o fecha nem ele redesenha o cadastro. Menu ou janela aberta, outra aba, produto ou tela: fecha.
+// Lê só ao abrir: os lançamentos ficam guardados por código até um lançamento, o saldo do número mudar ou o
+// cadastro fechar.
+const RESUMO_ABRE=250,RESUMO_FECHA=220,RESUMO_VAO=16,RESUMO_LARGURA=400;
+const RESUMO_BARRADO='dialog[open],[role=dialog],.occ-backdrop,.top-menu-popover:not([hidden])';
+// {produto aberto, linha (o código da linha), sku (o mostrado: o da linha ou a peça do kit), box…}
+let resumo=null,resumoLidos={},resumoDe='',resumoAbre=0,resumoFecha=0;
+let resumoAlvo='',resumoXY='',resumoClica=false; // onde está o mouse: o código da linha, true = no resumo, '' = fora dos dois
+const resumoMarca=sku=>{const p=state.products.find(p=>p.sku===sku),g=p&&p2Grupo(p);return g?JSON.stringify(numeroSaldos(g)):'';};
+function resumoHist(sku){const h=resumoLidos[sku];return h&&(sku===resumo?.sku||h.marca===resumoMarca(sku))?h:null;}
+function resumoEsquecer(){resumoLidos={};if(resumo)resumo.pedida=null;}
+const resumoLinhas=()=>[...document.querySelectorAll('#product-edit-form tr[data-envio-sku]')];
+function resumoAbrir(linha){
+ clearTimeout(resumoAbre);if(resumo?.linha===linha)return;
+ resumoFechar();
+ const p=state.products.find(p=>p.sku===linha);if(!p||p.kind==='service')return; // o serviço não tem estoque, como na lista
+ const aberto=resumo={produto:editingProduct,linha,vez:0,valeu:0,longe:0};
+ if(!resumoLinhas().some(tr=>tr.dataset.envioSku===linha)||!resumoVale()){resumo=null;resumoAlvo='';return;}
+ resumo.box=document.createElement('div');resumo.box.id='p2-resumo';document.body.append(resumo.box);
+ resumoMostrar(linha);resumoLugar(true);
+ const passo=()=>{if(resumo!==aberto)return;if(resumoVale()){resumoLugar();window.requestAnimationFrame?.(passo);}else resumoFechar();};
+ window.requestAnimationFrame?.(passo);
+}
+// `kit`: o kit cujo "Abrir componente" abriu a peça (o código dela aparece, como na lista).
+function resumoMostrar(sku,kit=''){
+ if(!state.products.some(p=>p.sku===sku))return;
+ const aberto=resumo,lido=resumoHist(sku);if(!lido)delete resumoLidos[sku];
+ Object.assign(resumo,{sku,kit,pedida:resumoMarca(sku)});resumoPintar();
+ if(!lido)resumoLer().catch(error=>{if(resumo===aberto&&aberto.sku===sku)message(error.message,true);});
+}
+async function resumoLer(){
+ const aberto=resumo,{sku}=aberto,marca=aberto.pedida=resumoMarca(sku),vez=++aberto.vez;
+ if(state.products.find(p=>p.sku===sku)?.kind==='kit')return;
+ const response=await sideStockGet(sku),data=await response.json();
+ // Fechou, trocou de código ou já chegou uma leitura mais nova: esta não vale mais.
+ if(resumo!==aberto||aberto.sku!==sku||vez<aberto.valeu)return;
+ if(!response.ok)throw new Error(data.message||'Não foi possível ler os lançamentos.');
+ aberto.valeu=vez;resumoLidos[sku]={...data,sku,marca};provReading(sku,resumoLidos[sku]);resumoMudou();
+}
+function resumoPintar(){
+ const html=sideStockPanel([resumo.linha],resumo.sku,resumo.kit),aside=resumo.box.firstElementChild;
+ if(aside)sideStockTroca(aside,html);else resumo.box.innerHTML=html;
+}
+// O saldo mudou: relê o que está aberto; até a leitura chegar, fica o que se vê (`pintar` = já mostra, como o da lista).
+function resumoMudou(pintar=true){
+ if(!resumo)return;
+ if(pintar)resumoPintar();
+ if(resumo.pedida!==resumoMarca(resumo.sku))resumoLer().catch(()=>{});
+}
+function resumoFechar(){
+ clearTimeout(resumoFecha);if(!resumo)return;
+ resumo.box?.remove();resumo=null;for(const tr of resumoLinhas())tr.classList.remove('is-open');
+}
+// Com a tela se abrindo de novo ("Abrindo…") não há tabela: espera por ela.
+const resumoVale=()=>page==='products'&&editingProduct===resumo.produto&&productEditTab==='shipping'&&!document.querySelector(RESUMO_BARRADO)
+ &&(!document.getElementById('product-edit-form')||resumoLinhas().some(tr=>tr.dataset.envioSku===resumo.linha));
+// À direita da tabela, com o topo no dela; sem espaço, embaixo: se nascer fora da vista, a tela anda até caberem os
+// 240px dele (menos com o mouse na Prioridade: o clique erraria a célula). Acompanha a tabela quadro a quadro.
+function resumoLugar(abriu=false){
+ for(const tr of resumoLinhas())tr.classList.toggle('is-open',tr.dataset.envioSku===resumo.linha);
+ const t=document.querySelector('#product-edit-form .p2-envio-moldura')?.getBoundingClientRect();if(!t)return;
+ const cabe=t.right+RESUMO_VAO+RESUMO_LARGURA<=document.documentElement.clientWidth,top=cabe?t.top:t.bottom+RESUMO_VAO;
+ const css=`left:${(cabe?t.right+RESUMO_VAO:t.left)+window.scrollX}px;top:${top+window.scrollY}px;width:${cabe?RESUMO_LARGURA:Math.min(RESUMO_LARGURA,t.width)}px;--p2-resumo-alto:${Math.max(240,window.innerHeight-top-12)}px`;
+ if(css!==resumo.css)resumo.box.style.cssText=resumo.css=css;
+ const falta=top+240+12-window.innerHeight;if(abriu&&!cabe&&!resumoClica&&falta>0)window.scrollBy({top:falta,behavior:'smooth'});
+}
+// Depois de cada desenho da tela (render, app.js).
+function resumoDesenho(){
+ const de=page==='products'?editingProduct:'';if(de!==resumoDe){resumoDe=de;resumoLidos={};}
+ if(!resumo)return;
+ if(resumoVale()){resumoLugar();resumoMudou();}else resumoFechar();
+}
+function resumoMouse(alvo){
+ resumoAlvo=alvo;clearTimeout(resumoAbre);clearTimeout(resumoFecha);
+ if(alvo===true||alvo===resumo?.linha)return;
+ if(resumo)resumoFecha=setTimeout(resumoFechar,RESUMO_FECHA);
+ if(alvo)resumoAbre=setTimeout(()=>resumoAbrir(alvo),RESUMO_ABRE);
+}
+const resumoLinhaDe=e=>e.target.closest?.('#product-edit-form tr[data-envio-sku]')?.dataset.envioSku||'';
+// O ponteiro, e não o "mousemove": depois do toque o navegador inventa um, e o resumo piscaria por baixo da janela.
+document.addEventListener('pointermove',e=>{
+ if(e.pointerType==='touch')return;
+ const xy=e.clientX+' '+e.clientY;if(xy===resumoXY)return;resumoXY=xy; // a tela andou sob o mouse parado: não conta
+ const alvo=!!e.target.closest?.('#p2-resumo')||resumoLinhaDe(e);let perto=false;resumoClica=!!e.target.closest?.('[data-regras-abrir]');
+ if(resumo){const r=resumo.box.getBoundingClientRect(),longe=Math.hypot(Math.max(r.left-e.clientX,0,e.clientX-r.right),Math.max(r.top-e.clientY,0,e.clientY-r.bottom));perto=longe<resumo.longe;resumo.longe=longe;}
+ if(perto||alvo!==resumoAlvo)resumoMouse(alvo);
+});
+document.addEventListener('mouseout',e=>{if(!e.relatedTarget&&resumoAlvo)resumoMouse('');}); // saiu da janela
+// Sem mouse: o toque na linha abre; fora, fecha (arrastar a tela não é toque).
+document.addEventListener('pointerup',e=>{
+ if(e.pointerType!=='touch'||e.target.closest?.('#p2-resumo'))return;
+ const linha=e.target.closest?.('button')?'':resumoLinhaDe(e);if(linha)resumoAbrir(linha);else resumoFechar();
+});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){clearTimeout(resumoAbre);resumoFechar();}});
+// O pedido da venda abre em outra tela: o resumo não fica por cima quando a pessoa voltar.
+document.addEventListener('click',e=>{if(e.target.closest?.('#p2-resumo [data-open-order]'))resumoFechar();});

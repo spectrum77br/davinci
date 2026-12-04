@@ -1015,7 +1015,7 @@ async function menusEditor(product,{rules=regrasUranyx(),status=200,consulta,cen
 test('M-73: row 2 starts with Centro de custo, Categoria and Categoria de venda, each a white box with the value and an arrow',async()=>{
   const e=await menusEditor(kitUranyx());
   // O DaVinci recebe a linha (pricing_id) e a categoria do ERP para devolver o herdado e a categoria de venda.
-  assert.deepEqual(e.mine('/api/produto-regras/').map(c=>[c.method,c.url]),[['GET','/api/produto-regras/dg019.ra%2Ba020.ra?linha=L19&categoria=Celular+Kit']]);
+  assert.deepEqual(e.mine('/api/produto-regras/').filter(c=>!c.path.endsWith('/prioridade-regras')).map(c=>[c.method,c.url]),[['GET','/api/produto-regras/dg019.ra%2Ba020.ra?linha=L19&categoria=Celular+Kit']]);
   const row=['centro_custo','categoria','categoria_venda'].map(c=>e.cell(c));
   assert.deepEqual(row.map(c=>c.querySelector('label').firstChild.textContent),['Centro de custo *','Categoria *','Categoria de venda *']);
   // O exemplo do pedido: Celular | Celular Kit | Regular.
@@ -1102,7 +1102,7 @@ test('M-73: Categoria uses the "Alterar categoria" route for this one SKU, also 
 test('M-73: after the Categoria changes, the rules are read again with the whole product (the light screen state has no line), so Categoria de venda and Centro de custo stay right',async()=>{
   let pula=null;
   const e=await menusEditor(kitUranyx(),{leve:true,bulk:()=>pula});
-  const regras=()=>e.mine('/api/produto-regras/').map(c=>c.url);
+  const regras=()=>e.mine('/api/produto-regras/').filter(c=>!c.path.endsWith('/prioridade-regras')).map(c=>c.url);
   assert.equal(e.caixa('categoria_venda').textContent,'Regular');
   await e.abrir('categoria');await e.marcar('categoria','Celular');await ticks(20);
   assert.equal(e.mine('/api/erp-local/catalog/bulk-category').length,1);
@@ -1942,7 +1942,7 @@ test('M-358: a service shows only what it had (no DIMENSÕES, no Categoria, no F
   d.querySelector('#product-edit-cancel').click();assert.ok(d.querySelector('.product-list'));assert.equal(c.requests.length,0);
 });
 
-test('M-358: an error in a field of a hidden tab opens the tab of the field before the message — parts of the kit, the server refusing the parts or the short description, and the Prioridade refused after the tab changed',async()=>{
+test('M-358: an error in a field of a hidden tab opens the tab of the field before the message — parts of the kit, the server refusing the parts or the short description; the Prioridade is refused in its own window',async()=>{
   const abre=()=>menusEditor(kitM358(),{rules:regrasDg115({sku:'dg054.sp+a003.sp+a004.sp',sku_base:'dg054+a003+a004'}),others:pecasM358()});
   // A aba que estava aberta quando a mensagem apareceu.
   const naMensagem=e=>new Promise(r=>{const o=new e.w.MutationObserver(()=>{if(!avisoM362(e.document))return;o.disconnect();r([abertasM358(e.document).join(),avisoM362(e.document)]);});o.observe(e.document.querySelector('header .header-actions'),{childList:true});});
@@ -1971,13 +1971,12 @@ test('M-358: an error in a field of a hidden tab opens the tab of the field befo
    motivo.querySelector('[name=p2_estrutura_motivo]').value='Conferência';const visto=naMensagem(e);motivo.querySelector('[data-p2-motivo="sim"]').click();
    assert.deepEqual(await visto,[aba,'Recusado: '+code+' Nada foi salvo.'],caso);assert.ok(enviado.payload.structure,caso);
   }
-  // Prioridade: gravando, a pessoa troca de aba e o DaVinci recusa.
+  // Prioridade (M-372): a recusa aparece na própria janela, por cima da aba Envio; enquanto grava, nada se mexe nela.
   const r=await envioPage('dg054.ci');
-  let solta;r.s.segurarPut=new Promise(ok=>{solta=ok;});r.s.recusa={status:409,body:{detail:{code:'x',message:'Prioridade recusada.'}}};
-  await r.abrir('.ci');await r.marcar('.sp');
-  r.document.querySelector('[data-product-edit-tab=characteristics]').click();assert.deepEqual(abertasM358(r.document),['characteristics']);
+  let solta;r.s.segurarPut=new Promise(ok=>{solta=ok;});r.s.recusa={status:400,body:{detail:{code:'x',message:'Prioridade recusada.'}}};
+  await r.abrir('.ci');await r.regra('incluir');await r.regra('fechar');assert.equal(r.janela().inert,true);
   solta();await ticks(10);
-  assert.deepEqual(abertasM358(r.document),['shipping']);assert.match(r.aviso(),/recusada/);
+  assert.deepEqual([abertasM358(r.document),r.erro(),r.janela().inert],[['shipping'],'Prioridade recusada.',false]);
 });
 
 test('M-112/M-358: the head grouped by affinity — DESCRIÇÃO, DIMENSÕES and CERTIFICADO, VENDA, every group with its title; Especificações opens with Fotos, Embalagem and the short description already open (M-121: no MARKETING title)',async()=>{
@@ -8969,161 +8968,282 @@ const m366P=(sku,fisico,reservado=0,extra={})=>m363P(sku,fisico,fisico===null?ex
 const m366Rows=()=>[m366P('dg054.sp',160,8),m366P('dg054.ci',118),m363Kit('dg054.sp+a003.sp+a004.sp',103),m363Kit('dg054.ci+a003.ci+a004.ci',89),m366P('b025.12',84,0,m363Mala),m366P('z2827.us',1)];
 // As linhas da tabela, como a pessoa lê: [tag, estoque, reservado, disponível, prioridade]. `soErp`: os códigos que o
 // DaVinci não conhece (o Copiar produto cria só no ERP).
-const envioM366=d=>[...d.querySelectorAll('.p2-envio>:not(thead)>tr')].map(tr=>[...tr.cells].map(c=>c.firstChild.textContent));
-async function envioPage(sku='dg054.sp',{products=m366Rows(),soErp=[],guardada={dg054:'sp'},admin,semCampo,ajusta,routes={},...options}={}){
- const s=servidorM294(products.filter(p=>!soErp.includes(p.sku)),{semCampo,admin,guardada});ajusta?.(s);
+const envioM366=d=>[...d.querySelectorAll('#product-edit-form .p2-envio>:not(thead)>tr')].map(tr=>[...tr.cells].map(c=>c.firstChild.textContent));
+async function envioPage(sku='dg054.sp',{products=m366Rows(),soErp=[],guardada={dg054:'sp'},admin,ajusta,routes={},...options}={}){
+ const s=servidorM294(products.filter(p=>!soErp.includes(p.sku)),{admin,guardada});ajusta?.(s);
  const c=await m363Page({products,...options,routes:{...s.routes,...routes}}),d=c.document,w=c.dom.window;
  Object.assign(c,{s,w,
   abrirProduto:async codigo=>{w.eval(`productEditOpen(${JSON.stringify(codigo)})`);await tick(12);},
   envio:()=>envioM366(d).map(l=>l.join(' ')),
   celula:tag=>d.querySelector(`[data-envio-tag="${tag}"]`).lastElementChild,
-  botao:tag=>c.celula(tag).querySelector('[data-p2-menu]'),
-  menu:()=>d.querySelector('[data-p2-menu-box=prioridade]'),
-  abrir:async tag=>{c.botao(tag).click();await tick(12);return c.menu();},
-  // [tag, o texto da direita, marcada, desligada]
-  opcoes:()=>[...d.querySelectorAll('[data-p2-menu-box=prioridade] [data-p2-menu-opcao]')].map(i=>[i.dataset.p2MenuOpcao,i.closest('label').querySelector('.p2-menu-estoque')?.textContent??null,i.checked,i.disabled]),
-  marcar:async tag=>{const i=d.querySelector(`[data-p2-menu-box=prioridade] [data-p2-menu-opcao="${tag}"]`);assert.ok(i,`opção ${tag}`);i.click();await tick(12);},
+  // M-372: a janela "Regras de prioridade", pela célula da tag ou (sem tag) pelo link.
+  botao:tag=>c.celula(tag).querySelector('[data-regras-abrir]'),
+  janela:()=>d.getElementById('p2-prioridade'),
+  abrir:async tag=>{(tag?c.botao(tag):d.querySelector('.p2-envio-faixa [data-regras-abrir]')).click();await tick(12);return c.janela();},
+  controle:chave=>{const n=[...c.janela().querySelectorAll('[data-regra]')].find(n=>n.dataset.regra===chave);assert.ok(n,`data-regra="${chave}"`);return n;},
+  regra:async chave=>{c.controle(chave).click();await tick(12);},
+  escreve:(chave,valor)=>{const n=c.controle(chave);n.value=valor;for(const tipo of ['input','change'])n.dispatchEvent(new w.Event(tipo,{bubbles:true}));return n.value;},
+  tabela:tipo=>[...c.janela().querySelectorAll(`[data-regras=${tipo}] tbody tr`)].map(tr=>[...tr.cells].map(td=>td.querySelector('input:not([type=checkbox])')?.value??(td.firstElementChild?.title==='Excluir'?'':td.firstChild.textContent)).join(' ').trim()),
+  opcoes:()=>[...c.janela().querySelectorAll('.p2-menu input')].map(i=>[i.closest('label').textContent,i.checked,i.disabled]),
+  erro:()=>c.janela().querySelector('[role=alert]')?.textContent??'',
+  esc:()=>d.body.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true})),
+  clicarFora:()=>{for(const tipo of ['mousedown','click'])c.janela().dispatchEvent(new w.MouseEvent(tipo,{bubbles:true}));},
+  responder:async valor=>{d.querySelector(`#p2-sair [data-p2-sair="${valor}"]`).click();await tick(16);},
  });
  await c.abrirProduto(sku);return c;
 }
 const coluna=c=>c.envio().map(l=>l.split(' ').at(-1)).join(' ');
 
-test('M-294/M-366: Prioridade in the Envio table — "1º" in the marked tag and "—" in the others, also opened by the tag itself; text without arrow; the menu with every sales tag of the number, read when it opens, A–Z with the stock in grey and the footer',async()=>{
+// M-372 (03/12/2026): a coluna Prioridade e a janela "Regras de prioridade".
+const regraM372=(id,tag,de,ate,dias=[0,1,2,3,4])=>({id,dias,de,ate,tag});
+// O exemplo do pedido (dg054, na foto): .sp de manhã e .ci à tarde, de segunda a sexta.
+const fotoM372=s=>{s.regras.dg054={demais:['ci'],especificas:[regraM372('r1','.sp','00:00','11:59'),regraM372('r2','.ci','12:00','23:59')]};};
+const SEM_RESPOSTA_M372='Não deu para confirmar. Clique em Fechar de novo.',MUDARAM_M372='As regras mudaram. Confira e clique em Fechar de novo.';
+
+test('M-294/M-366/M-372: Prioridade in the Envio table — the order of the general rule and the specific one of the tag, also opened by the other tag; more than one, "N regras" with everything in the hint',async()=>{
   for(const sku of ['dg054.sp','dg054.ci']){
     const e=await envioPage(sku),d=e.document;
     assert.deepEqual(e.envio(),['.cd — — — —','.ci 118 0 118 —','.dv — — — —','.pi — — — —','.ra — — — —','.sp 160 8 152 1º','Total 278 8 270 —'],sku);
-    // O POST pede só os códigos do número, uma vez ao abrir; o da própria tag vem vazio.
-    const lidas=e.s.lists.filter(b=>b.produtos.length<5);assert.deepEqual(lidas,[{produtos:[{sku:'dg054.sp'},{sku:'dg054.ci'}]}],sku);
-    const box=e.botao('.sp');assert.deepEqual([box.type,box.name,box.textContent,box.querySelector('svg'),box.title],['button','','1º',null,'O sistema envia primeiro a tag escolhida']);
-    assert.deepEqual([...d.querySelectorAll('.p2-envio button')].map(b=>b.dataset.p2Linha),['.ci','.sp'],'só as tags de venda que o produto tem');
-    const antes=e.s.gets.length,menu=await e.abrir('.sp');
-    assert.deepEqual(e.s.gets.slice(antes),['dg054.ci','dg054.sp'],'lido ao abrir: cada código traz só as outras tags');
-    assert.equal(menu.closest('tr').dataset.envioTag,'.sp','abre na linha clicada');
-    assert.deepEqual(e.opcoes(),[['.ci','118 em estoque',false,false],['.sp','152 em estoque',true,false]],sku);
-    const rodape=menu.querySelector('.p2-menu-rodape');assert.equal(rodape.textContent,'Só aparecem as tags que este produto tem. Desmarcar deixa sem prioridade.');assert.equal(rodape,menu.lastElementChild);
-    // Outra linha: o mesmo menu, nela; de novo, fecha.
-    await e.abrir('.ci');assert.equal(e.menu().closest('tr').dataset.envioTag,'.ci');assert.equal(d.querySelectorAll('[data-p2-menu-box]').length,1);
-    await e.abrir('.ci');assert.equal(e.menu(),null);
-    assert.deepEqual(e.s.puts,[],'abrir não grava');
+    // O "1º" do Envio e as regras: uma leitura de cada ao abrir o cadastro.
+    const lidas=e.s.lists.filter(b=>b.produtos.length<5);assert.deepEqual([lidas,e.s.regrasGets],[[{produtos:[{sku:'dg054.sp'},{sku:'dg054.ci'}]}],[sku]]);
+    const box=e.botao('.sp');assert.deepEqual([box.type,box.name,box.textContent,box.querySelector('svg'),box.title],['button','','1º',null,'']);
+    assert.deepEqual([...d.querySelectorAll('.p2-envio tr')].filter(tr=>tr.querySelector('button')).map(tr=>tr.dataset.envioTag),['.ci','.sp'],'só as tags das opções abrem');
+    assert.deepEqual([e.celula('.cd').className,e.celula('.cd').title],['is-travada',''],'fora das opções, travada');
   }
+  const foto=await envioPage('dg054.ci',{ajusta:fotoM372});
+  assert.deepEqual(['.ci','.sp','.cd'].map(t=>foto.celula(t).textContent),['2º · Seg a Sex 12:00–23:59','1º · Seg a Sex 00:00–11:59','—']);
+  assert.equal(foto.botao('.ci').title,'2º · Seg a Sex 12:00–23:59','o que não couber está na dica');
+  const varias=await envioPage('dg054.ci',{guardada:{},ajusta:s=>{s.regras.dg054={demais:[],especificas:[regraM372('r1','.ci','00:00','11:59'),regraM372('r2','.ci','08:00','09:00',[5]),regraM372('r3','.sp','08:00','09:00',[6])]};}});
+  assert.deepEqual(['.ci','.sp'].map(t=>[varias.celula(t).textContent,varias.botao(t).title]),[['2 regras','Seg a Sex 00:00–11:59\nSáb 08:00–09:00'],['Dom 08:00–09:00','Dom 08:00–09:00']],'sem ordem na geral');
 });
 
-test('M-294/M-366: mark, swap and unmark — saved at once with only prioridade_estoque, through the code of another tag; stock 0 can be marked, thousands with a dot, A–Z',async()=>{
+test('M-372: the days of the week as a person reads them',async()=>{
+  const e=await envioPage('dg054.ci'),dias=lista=>e.w.eval(`regrasDias(${JSON.stringify(lista)})`);
+  assert.deepEqual([[0,1,2,3,4,5,6],[0,1,2,3,4],[4,3,2],[0,2,4],[5,6],[0,1],[1],[0,1,2,4],[]].map(dias),['Todos os dias','Seg a Sex','Qua a Sex','Seg, Qua e Sex','Sáb e Dom','Seg e Ter','Ter','Seg, Ter, Qua e Sex','—']);
+});
+
+test('M-294/M-366/M-372: the window — opened by the link and by the cell, one row per tag of Cadastros; one number per tag; Fechar saves everything in one PUT and the column shows the new order; without a change it only closes',async()=>{
   const rows=[m366P('a001.pi',3),m366P('a001.sp',1227),m366P('a001.ci',0),m366P('a001.ra',8)];
-  const e=await envioPage('a001.pi',{products:rows,guardada:{}});
+  const e=await envioPage('a001.pi',{products:rows,guardada:{}}),d=e.document;
+  const link=d.querySelector('.p2-envio-faixa').firstChild;assert.deepEqual([link.tagName,link.type,link.textContent],['BUTTON','button','Regras de prioridade']);
   assert.equal(coluna(e),'— — — — — — —');
-  await e.abrir('.pi');
-  assert.deepEqual(e.opcoes(),[['.ci','0 em estoque',false,false],['.pi','3 em estoque',false,false],['.ra','8 em estoque',false,false],['.sp','1.227 em estoque',false,false]]);
-  await e.marcar('.ci');
-  assert.deepEqual(e.s.puts,[['a001.pi',{prioridade_estoque:'ci'}]],'só a chave dela, sem o ponto, pelo código de outra tag');
-  const put=e.calls.find(c=>c.method==='PUT');assert.equal(put.credentials,'same-origin');
-  assert.equal(coluna(e),'— 1º — — — — —');assert.equal(e.menu(),null,'fecha depois de gravar');
-  assert.equal(e.aviso(),'Prioridade de a001: .ci.');assert.ok(!e.document.getElementById('notice').classList.contains('error'));
-  // Marcar outra troca (escolha única). Enquanto grava, a coluna já mostra a escolhida e o menu diz "Gravando…".
-  await e.abrir('.ci');assert.deepEqual(e.opcoes().filter(o=>o[2]).map(o=>o[0]),['.ci']);
-  let solta;e.s.segurarPut=new Promise(r=>{solta=r;});await e.marcar('.sp');
-  assert.equal(coluna(e),'— — — — — 1º —');assert.match(e.menu().textContent,/Gravando…/);assert.ok(e.opcoes().every(o=>o[3]),'as caixinhas travam enquanto grava');
-  // Um redesenho no meio não grava de novo.
-  e.w.eval('render()');await tick(4);assert.equal(e.s.puts.length,2);
-  e.s.segurarPut=null;solta();await tick(12);
-  assert.deepEqual(e.s.puts.at(-1),['a001.ci',{prioridade_estoque:'sp'}]);assert.equal(coluna(e),'— — — — — 1º —');assert.equal(e.aviso(),'Prioridade de a001: .sp.');
-  // A própria tag do código aberto (.pi), que o código aberto não aceita: vai por outro.
-  await e.abrir('.sp');await e.marcar('.pi');assert.deepEqual(e.s.puts.at(-1),['a001.ci',{prioridade_estoque:'pi'}]);assert.equal(coluna(e),'— — — 1º — — —');
-  // Desmarcar a marcada: sem prioridade.
-  await e.abrir('.ra');await e.marcar('.pi');
-  assert.deepEqual(e.s.puts.at(-1),['a001.ci',{prioridade_estoque:null}]);assert.equal(coluna(e),'— — — — — — —');
-  assert.equal(e.aviso(),'a001 ficou sem prioridade.');
-  assert.equal(e.s.puts.length,4);assert.equal(e.called('/api/erp-local/commands').length,0,'nada no ERP');
+  // O clique duplo abre uma só; as regras são lidas de novo ao abrir.
+  link.click();link.click();await tick(12);assert.equal(d.querySelectorAll('#p2-prioridade').length,1);assert.equal(e.s.regrasGets.length,2);
+  const janela=e.janela();assert.equal(janela.querySelector('h2').textContent,'Regras de prioridade · a001');
+  assert.deepEqual([...janela.querySelectorAll('h3')].map(h=>h.textContent),['REGRA GERAL','REGRAS ESPECÍFICAS']);
+  assert.deepEqual([...janela.querySelectorAll('th')].map(h=>h.textContent||h.getAttribute('aria-label')),['Tag de envio','Disponível','Ordem','Dias da semana','Das','Às','Tag de envio','Excluir']);
+  assert.deepEqual(e.tabela('geral'),['.cd — —','.ci 0 —','.dv — —','.pi 3 —','.ra 8 —','.sp 1.227 —']);
+  const fora=janela.querySelector('[data-regras-tag=".cd"]').lastElementChild;assert.deepEqual([fora.className,fora.title,fora.querySelector('button')],['is-travada','Não troca pedido.',null]);
+  assert.deepEqual(e.tabela('especificas'),['Nenhuma regra específica.']);assert.doesNotMatch(janela.textContent,/Bling/);
+  // Sem mudança, o Fechar só fecha. A célula abre a mesma janela.
+  await e.regra('fechar');assert.deepEqual([e.janela(),e.s.regrasPuts,avisoM362(d)],[null,[],'']);
+  await e.abrir('.ci');
+  // "1º" até o total das opções; escolha única; o número já usado sai da outra; desmarcar, "—".
+  await e.regra('menu:ordem:.ci');assert.deepEqual(e.opcoes(),[['1º',false,false],['2º',false,false],['3º',false,false],['4º',false,false]]);
+  await e.regra('menu:ordem:.ci');assert.equal(e.janela().querySelector('.p2-menu'),null,'de novo, fecha');
+  const ordem=async(tag,n)=>{await e.regra('menu:ordem:'+tag);await e.regra(`ordem:${n}:${tag}`);};
+  await ordem('.ci',1);await ordem('.sp',2);await ordem('.ra',3);assert.equal(e.janela().querySelector('.p2-menu'),null,'fecha ao escolher');
+  await ordem('.sp',1);assert.deepEqual(e.tabela('geral'),['.cd — —','.ci 0 —','.dv — —','.pi 3 —','.ra 8 3º','.sp 1.227 1º'],'a outra vira "—"');
+  await ordem('.ci',2);await ordem('.ra',3);assert.deepEqual(e.tabela('geral').map(l=>l.split(' ').at(-1)),['—','2º','—','—','—','1º'],'desmarcada');
+  assert.deepEqual(e.s.regrasPuts,[],'nada vai antes do Fechar');
+  // Mexer nas regras não é mudança do cadastro.
+  assert.equal(e.w.__erp('p2Dirty()'),false);
+  const fechar=e.janela().querySelector('[data-regra=fechar]');fechar.click();fechar.click();await tick(16);
+  assert.deepEqual(e.s.regrasPuts,[['a001.pi',{geral:['.sp','.ci'],especificas:[],versao:'[[],[]]'}]],'um envio só');
+  const put=e.calls.find(c=>c.method==='PUT');assert.deepEqual([put.credentials,put.url],['same-origin','/api/produto-regras/a001.pi/prioridade-regras']);
+  assert.deepEqual([e.janela(),avisoM362(d),coluna(e)],[null,'Alterações salvas.','— 2º — — — 1º —']);
+  assert.deepEqual([e.s.puts,e.called('/api/erp-local/commands').length],[[],0],'nada mais é gravado');
+  // Sem o 1º: não envia e não sobe o 2º sozinho. Tudo desmarcado: sem prioridade.
+  await e.abrir('.sp');await e.regra('menu:ordem:.sp');assert.deepEqual(e.opcoes().map(o=>o[1]),[true,false,false,false]);await e.regra('ordem:1:.sp');await e.regra('fechar');
+  assert.deepEqual([e.erro(),e.s.regrasPuts.length,e.tabela('geral')[1]],['Falta o 1º na regra geral.',1,'.ci 0 2º']);
+  await ordem('.ci',2);await e.regra('fechar');assert.deepEqual(e.s.regrasPuts[1][1].geral,[]);assert.equal(coluna(e),'— — — — — — —');
 });
 
-test('M-294/M-366: a tag kept without an active product shows "1º" and is there only to be unmarked; an inactive one not marked cannot be chosen',async()=>{
+test('M-372: specific rules — "+ Incluir", days with "Marcar todas · Limpar", 24 hours, tag and the red trash; everything goes in the same PUT',async()=>{
+  const e=await envioPage('dg054.ci',{ajusta:fotoM372});await e.abrir();
+  assert.deepEqual(e.tabela('especificas'),['Seg a Sex 00:00 11:59 .sp','Seg a Sex 12:00 23:59 .ci']);
+  const lixeira=e.janela().querySelector('[data-regra="excluir:0"]');assert.deepEqual([lixeira.className,lixeira.title,!!lixeira.querySelector('svg')],['p2-estrutura-del','Excluir',true]);
+  await e.regra('excluir:0');await e.regra('incluir');assert.deepEqual(e.tabela('especificas'),['Seg a Sex 12:00 23:59 .ci','Seg a Sex 00:00 23:59 .sp'],'a tag do 1º');
+  await e.regra('menu:dias:1');assert.deepEqual(e.opcoes(),['Segunda','Terça','Quarta','Quinta','Sexta','Sábado','Domingo'].map((dia,i)=>[dia,i<5,false]));
+  assert.match(e.janela().querySelector('.p2-menu').textContent,/^Marcar todas·LimparSegunda/);
+  await e.regra('todas:1');assert.equal(e.tabela('especificas')[1],'Todos os dias 00:00 23:59 .sp');await e.regra('limpar:1');assert.equal(e.tabela('especificas')[1],'— 00:00 23:59 .sp');
+  await e.regra('dia:1:6');await e.regra('dia:1:5');assert.equal(e.opcoes().length,7,'o menu dos dias continua aberto');assert.equal(e.tabela('especificas')[1],'Sáb e Dom 00:00 23:59 .sp');
+  // Clique fora do menu: fecha só o menu, e o que está à vista não é refeito.
+  const campo=e.janela().querySelector('[data-regra="de:1"]');campo.click();assert.deepEqual([e.janela().querySelector('.p2-menu'),campo.isConnected],[null,true]);
+  assert.deepEqual([e.escreve('de:1','8:00'),e.escreve('ate:1','17:30')],['08:00','17:30']);
+  await e.regra('menu:tag:1');assert.deepEqual(e.opcoes(),[['.ci',false,false],['.sp',true,false]]);await e.regra('tag:1:.ci');
+  assert.equal(e.tabela('especificas')[1],'Sáb e Dom 08:00 17:30 .ci');await e.regra('fechar');
+  assert.deepEqual(e.s.regrasPuts.map(p=>[p[1].geral,p[1].especificas]),[[['.sp','.ci'],[regraM372('r2','.ci','12:00','23:59'),regraM372(null,'.ci','08:00','17:30',[5,6])]]]);
+  assert.deepEqual(['.ci','.sp'].map(t=>e.celula(t).textContent),['2º · 2 regras','1º']);
+  // O 2º clique do clique duplo cai na linha que subiu: não exclui (nem inclui) outra.
+  const t=await envioPage('dg054.ci',{ajusta:fotoM372});await t.abrir();
+  const duplo=async chave=>{for(const detail of [1,2])t.controle(chave).dispatchEvent(new t.w.MouseEvent('click',{bubbles:true,detail}));await tick(4);};
+  await duplo('excluir:0');assert.deepEqual(t.tabela('especificas'),['Seg a Sex 12:00 23:59 .ci']);await duplo('incluir');assert.equal(t.tabela('especificas').length,2);
+  // Sem o 1º, a nova vem com "—". Excluir a que acabou de incluir: sem mudança.
+  const n=await envioPage('dg054.ci',{guardada:{}});await n.abrir();await n.regra('incluir');assert.deepEqual(n.tabela('especificas'),['Seg a Sex 00:00 23:59 —']);
+  await n.regra('excluir:0');assert.deepEqual(n.tabela('especificas'),['Nenhuma regra específica.']);await n.regra('fechar');assert.deepEqual([n.janela(),n.s.regrasPuts],[null,[]]);
+});
+
+test('M-294/M-366/M-372: a tag without an active product is there only to be unmarked; the one that left Cadastros still has its row; a tag that exists only in the ERP (Copiar produto) is locked and the rules are the number\'s',async()=>{
   const inativo={details:{version:1,status:'inactive'}};
-  const rows=()=>[m366P('dg054.ci',118),m366P('dg054.sp',155),m366P('dg054.ra',4,0,inativo)];
-  const e=await envioPage('dg054.ci',{products:rows(),guardada:{dg054:'ra'}});
-  assert.equal(coluna(e),'— — — — 1º — —');assert.equal(e.envio()[4],'.ra 4 0 4 1º','o inativo aparece');
-  await e.abrir('.ci');assert.deepEqual(e.opcoes(),[['.ci','118 em estoque',false,false],['.ra',null,true,false],['.sp','155 em estoque',false,false]]);
-  await e.marcar('.ra');assert.deepEqual(e.s.puts.map(p=>p[1]),[{prioridade_estoque:null}]);assert.equal(coluna(e),'— — — — — — —');
-  // Guardada numa tag que o produto nem tem mais: o "1º" fica à vista, sem clique naquela linha.
-  const s=await envioPage('dg054.ci',{products:[m366P('dg054.ci',118)],guardada:{dg054:'ra'}});
-  assert.equal(coluna(s),'— — — — 1º — —');assert.equal(s.botao('.ra'),null);await s.abrir('.ci');assert.deepEqual(s.opcoes(),[['.ra',null,true,false]]);
-  // A inativa que não é a marcada: aparece desligada e o clique não grava.
-  const x=await envioPage('dg054.ci',{products:rows(),ajusta:s=>{const regras=s.routes['/api/produto-regras/*'];s.routes['/api/produto-regras/*']=async(b,c)=>{const r=await regras(b,c);r.body.prioridade_opcoes.push(opcaoM294('.ra','dg054.ra',null,false));return r;};}});
-  await x.abrir('.sp');assert.deepEqual(x.opcoes(),[['.ci','118 em estoque',false,false],['.ra',null,false,true],['.sp','155 em estoque',true,false]]);
-  assert.ok(x.document.querySelector('[data-p2-menu-opcao=".ra"]').closest('label').classList.contains('is-info'));
-  await x.marcar('.ra');assert.deepEqual(x.s.puts,[]);
-});
-
-test('M-366: a tag that exists only in the ERP (Copiar produto) never hides the others — the menu keeps every tag, the "1º" stays and the choice is saved through a code the DaVinci knows',async()=>{
-  // A copiada vem antes das outras em A–Z; a marcada é a .pi.
-  const e=await envioPage('a900.ci',{products:[m366P('a900.ci',0),m366P('a900.pi',5),m366P('a900.sp',9)],soErp:['a900.ci'],guardada:{a900:'pi'}});
-  assert.equal(coluna(e),'— — — 1º — — —');await e.abrir('.pi');
-  assert.deepEqual(e.opcoes(),[['.pi','5 em estoque',true,false],['.sp','9 em estoque',false,false]]);assert.equal(coluna(e),'— — — 1º — — —','abrir o menu não apaga o "1º"');
-  await e.marcar('.sp');assert.deepEqual(e.s.puts,[['a900.pi',{prioridade_estoque:'sp'}]]);assert.equal(e.aviso(),'Prioridade de a900: .sp.');assert.equal(coluna(e),'— — — — — 1º —');
-  await e.abrir('.sp');await e.marcar('.sp');assert.deepEqual(e.s.puts[1],['a900.pi',{prioridade_estoque:null}]);assert.equal(coluna(e),'— — — — — — —');
-  // No meio das outras: a .ci marcada continua no menu.
+  const e=await envioPage('dg054.ci',{products:[m366P('dg054.ci',118),m366P('dg054.sp',155),m366P('dg054.ra',4,0,inativo)],guardada:{dg054:'ra'},tags:m363Tags.filter(t=>t!=='.sp'),ajusta:s=>{s.regras.dg054={demais:[],especificas:[regraM372('r1','.ra','00:00','11:59')]};}});
+  assert.equal(e.celula('.ra').textContent,'1º · Seg a Sex 00:00–11:59');await e.abrir('.ra');
+  assert.deepEqual(e.tabela('geral'),['.cd — —','.ci 118 —','.dv — —','.pi — —','.ra — 1º','.sp 155 —'],'a .sp saiu de Cadastros e continua aqui');
+  await e.regra('menu:ordem:.ra');assert.deepEqual(e.opcoes(),[['1º',true,false],['2º',false,true],['3º',false,true]]);
+  await e.regra('ordem:1:.ra');assert.equal(e.janela().querySelector('[data-regras-tag=".ra"] button'),null,'desmarcada, não volta');
+  await e.regra('menu:tag:0');assert.deepEqual(e.opcoes().map(o=>o[0]),['.ci','.sp'],'só as ativas');await e.regra('tag:0:.ci');
+  await e.regra('fechar');assert.deepEqual([e.s.regrasPuts[0][1].geral,coluna(e)],[[],'— 00:00–11:59 — — — —']);
   const f=await envioPage('a900.ra',{products:[m366P('a900.ci',5),m366P('a900.ra',0),m366P('a900.sp',9)],soErp:['a900.ra'],guardada:{a900:'ci'}});
-  await f.abrir('.ra');assert.deepEqual(f.opcoes(),[['.ci','5 em estoque',true,false],['.sp','9 em estoque',false,false]]);
-  await f.marcar('.ci');assert.deepEqual(f.s.puts,[['a900.sp',{prioridade_estoque:null}]]);
-  // O DaVinci só conhece uma: não há o que escolher. Não abre e fica travada.
-  const g=await envioPage('a900.ci',{products:[m366P('a900.ci',5),m366P('a900.ra',0)],soErp:['a900.ra'],guardada:{}});
-  assert.equal(await g.abrir('.ci'),null);assert.equal(g.celula('.ci').title,'Só produto simples com o mesmo número em outra tag');assert.deepEqual(g.s.puts,[]);
+  assert.deepEqual([coluna(f),f.botao('.ra')],['— 1º — — — — —',null]);await f.abrir('.sp');assert.deepEqual(f.tabela('geral'),['.cd — —','.ci 5 1º','.dv — —','.pi — —','.ra — —','.sp 9 —']);
 });
 
-test('M-294/M-366: locked in grey with the hints — reading, without an answer, luggage, fewer than two sales tags, who is not admin, and the kit with the "1º" of its first piece; an older DaVinci without error',async()=>{
+test('M-294/M-366/M-372: locked in grey with the hints — luggage, fewer than two sales tags, who is not admin, and the kit with the rules of its first piece; reading or without an answer only the "1º" of the Envio',async()=>{
   const trava='Só produto simples com o mesmo número em outra tag',naoLeu='Não consegui ler do DaVinci agora. Feche e abra o produto de novo.';
-  const ver=(e,tag)=>{const td=e.celula(tag);return [td.textContent,td.className,td.title,!!e.document.querySelector('.p2-envio button')];};
+  const ver=(e,tag)=>{const td=e.celula(tag);return [td.textContent,td.className,td.title,!!e.document.querySelector('[data-regras-abrir]')];};
   for(const [sku,tag,rows] of [['b025.12','.cd'],['z2827.us','.sp'],['dg010.sp','.sp',[m366P('dg010.sp',4)]],['a019.cd','.cd',[m366P('a019.cd',4),m366P('a019.sp',4)]]]){
     const e=await envioPage(sku,rows?{products:rows}:{});assert.deepEqual(ver(e,tag),['—','is-travada',trava,false],sku);
-    e.celula(tag).click();await tick(8);assert.deepEqual([e.menu(),e.s.puts],[null,[]]);
+    e.celula(tag).click();await tick(8);assert.deepEqual([e.janela(),e.s.regrasPuts],[null,[]]);
   }
-  // Quem não é administrador: vê o "1º", travado.
-  const leitor=await envioPage('dg054.sp',{admin:false});assert.deepEqual(ver(leitor,'.sp'),['1º','is-travada','O sistema envia primeiro a tag escolhida\nSó o administrador altera.',false]);
-  // Kit: o "1º" da 1ª peça (o POST pede os códigos dela), travado.
-  const kit=await envioPage('dg054.ci+a003.ci+a004.ci');
-  assert.deepEqual(kit.s.lists.at(-1),{produtos:[{sku:'dg054.sp'},{sku:'dg054.ci'}]});
-  assert.deepEqual(kit.envio(),['.cd — — — —','.ci 89 0 89 —','.dv — — — —','.pi — — — —','.ra — — — —','.sp 103 0 103 1º','Total 192 0 192 —']);
-  assert.deepEqual(ver(kit,'.sp'),['1º','is-travada','O kit segue a prioridade da 1ª peça',false]);
-  // Lendo: "Carregando…"; sem resposta (as regras ou a marcada): "—", sem aviso de erro.
-  let solta;const lendo=await envioPage('dg054.sp',{routes:{'/api/produto-regras/lista':body=>new Promise(r=>{solta=()=>r({body:{produtos:Object.fromEntries(body.produtos.map(p=>[p.sku,{prioridade_estoque:p.sku==='dg054.ci'?'sp':null}]))}});})}});
-  assert.deepEqual(ver(lendo,'.sp'),['—','is-travada','Carregando…',false]);solta();await tick(8);assert.deepEqual(ver(lendo,'.sp').slice(0,2),['1º','']);
-  for(const ajusta of [s=>{s.status=503;},s=>{s.listStatus=503;}]){
-    const fora=await envioPage('dg054.sp',{ajusta});assert.deepEqual(ver(fora,'.sp'),['—','is-travada',naoLeu,false]);
+  // Quem não é administrador vê as regras, travadas.
+  const leitor=await envioPage('dg054.sp',{admin:false,ajusta:fotoM372});assert.deepEqual(ver(leitor,'.sp'),['1º · Seg a Sex 00:00–11:59','is-travada','1º · Seg a Sex 00:00–11:59\nSó o administrador altera.',false]);
+  // Kit: as da 1ª peça — com as peças no código ou só na estrutura.
+  const kits=[...m366Rows(),{...m363Kit('kit900',5),components:[{sku:'dg054.ci',quantity:'1'},{sku:'a003.ci',quantity:'1'}]}];
+  const kit=await envioPage('dg054.ci+a003.ci+a004.ci',{products:kits,ajusta:fotoM372});
+  assert.deepEqual([kit.s.lists.at(-1),kit.s.regrasGets],[{produtos:[{sku:'dg054.sp'},{sku:'dg054.ci'}]},['dg054.ci']]);
+  assert.deepEqual(ver(kit,'.ci'),['2º · Seg a Sex 12:00–23:59','is-travada','2º · Seg a Sex 12:00–23:59\nO kit segue a prioridade da 1ª peça',false]);
+  await kit.abrirProduto('kit900');assert.deepEqual([kit.s.regrasGets.at(-1),...ver(kit,'.sp')],['dg054.ci','1º · Seg a Sex 00:00–11:59','is-travada','1º · Seg a Sex 00:00–11:59\nO kit segue a prioridade da 1ª peça',false]);
+  kit.s.regras={};await kit.abrirProduto('dg054.ci+a003.ci+a004.ci');assert.deepEqual(ver(kit,'.sp'),['1º','is-travada','O kit segue a prioridade da 1ª peça',false]);
+  // Lendo: o "1º" do Envio, travado; depois, as regras. Sem resposta (as regras ou tudo), sem aviso de erro.
+  let solta;const lendo=await envioPage('dg054.sp',{ajusta:s=>{fotoM372(s);s.segurar=new Promise(r=>{solta=r;});}});
+  assert.deepEqual([ver(lendo,'.sp'),lendo.celula('.ci').textContent],[['1º','is-travada','Carregando…',false],'—']);solta();await tick(12);assert.deepEqual(ver(lendo,'.sp'),['1º · Seg a Sex 00:00–11:59','','',true]);
+  for(const [ajusta,texto] of [[s=>{s.regrasStatus=503;},'1º'],[s=>{s.regrasStatus=404;},'1º'],[s=>{s.regrasStatus=503;s.listStatus=503;},'—']]){
+    const fora=await envioPage('dg054.sp',{ajusta});assert.deepEqual(ver(fora,'.sp'),[texto,'is-travada',naoLeu,false]);
     assert.equal(fora.envio().at(-1),'Total 278 8 270 —','os números continuam');assert.equal(fora.document.getElementById('notice').classList.contains('error'),false);
   }
-  // DaVinci de antes (GET sem os dois campos): travada, sem dica e sem erro.
-  const antigo=await envioPage('dg054.sp',{semCampo:true});assert.deepEqual(ver(antigo,'.sp'),['—','is-travada','',false]);
 });
 
-test('M-294/M-366: works in modo Consulta; a refusal shows the DaVinci message and the marked tag is read again; without an answer too, so the column never keeps an old "1º"',async()=>{
-  const e=await envioPage('dg054.sp',{consulta:{active:true}});
-  assert.ok(e.document.querySelector('#product-edit-form.read-only'));
-  e.s.recusa={status:400,body:{detail:{code:'prioridade_sem_produto',message:'Não há dg054.ci ativo no Estoque.'}}};
-  await e.abrir('.ci');await e.marcar('.ci');
-  assert.deepEqual(e.s.puts,[['dg054.sp',{prioridade_estoque:'ci'}]]);
-  assert.equal(e.aviso(),'Não há dg054.ci ativo no Estoque.');assert.ok(e.document.getElementById('notice').classList.contains('error'));
-  assert.equal(coluna(e),'— — — — — 1º —','a coluna volta ao que era');assert.equal(e.menu(),null);
-  e.s.recusa=null;await e.abrir('.ci');await e.marcar('.ci');
-  assert.equal(coluna(e),'— 1º — — — — —');assert.equal(e.aviso(),'Prioridade de dg054: .ci.');
-  // Gravou no DaVinci, mas a resposta se perdeu: erro, e a coluna mostra o que ele tem.
-  e.s.recusa=Object.assign(new Error('rede'));e.s.guardada.dg054='sp';
-  await e.abrir('.ci');e.s.segurarPut=Promise.resolve().then(()=>{e.s.guardada.dg054=null;});await e.marcar('.sp');
-  assert.ok(e.document.getElementById('notice').classList.contains('error'));assert.equal(coluna(e),'— — — — — — —');
-});
-
-test('M-294/M-366: a late answer — the menu closed (or another product opened) while the options were read stays closed and writes nothing; no draw and no re-read writes',async()=>{
+test('M-372: the rules are read again when the window opens — without an answer it does not open; a late answer, another product or tab, or who is no longer admin, neither',async()=>{
   const e=await envioPage('dg054.sp',{products:[...m366Rows(),m366P('dg115.ci',9),m366P('dg115.sp',3)]}),d=e.document;
-  let solta;e.s.segurar=new Promise(r=>{solta=r;});
-  e.botao('.sp').click();await tick(6);assert.match(e.menu().textContent,/Carregando/);
-  d.body.click();await tick(6);assert.equal(e.menu(),null,'clique fora fecha');
-  solta();await tick(12);assert.equal(e.menu(),null,'a resposta atrasada não reabre');
-  e.s.segurar=new Promise(r=>{solta=r;});e.botao('.sp').click();await tick(6);
-  await e.abrirProduto('dg115.ci');assert.equal(e.celula('.ci').title,'Carregando…');assert.equal(d.querySelector('.p2-envio button'),null);
-  solta();e.s.segurar=null;await tick(12);assert.equal(e.menu(),null);
-  assert.equal(d.getElementById('product-edit-form').dataset.sku,'dg115.ci');assert.equal(coluna(e),'— — — — — — —');
-  // Com o menu aberto: redesenho, releitura, foco e o estoque ao vivo não gravam nada.
-  await e.abrir('.ci');
-  for(const faz of ['render()','refresh()','loadCatalogLists()','refreshProductMenuCells()',"stockPaintSkus(['dg115.ci'])","window.dispatchEvent(new Event('focus'))"]){e.w.eval(faz);await tick(10);}
-  assert.deepEqual(e.s.puts,[]);assert.deepEqual(e.opcoes().map(o=>o[0]),['.ci','.sp']);
+  e.s.regrasStatus=503;assert.equal(await e.abrir(),null);assert.deepEqual([avisoM362(d),coluna(e)],['Não consegui ler as regras agora. Tente de novo.','— — — — — 1º —']);
+  e.s.regrasStatus=200;fotoM372(e.s);await e.abrir('.sp');assert.deepEqual([e.tabela('geral')[1],avisoM362(d),e.celula('.ci').textContent],['.ci 118 2º','','2º · Seg a Sex 12:00–23:59']);await e.regra('fechar');
+  let solta;const segura=()=>{e.s.segurar=new Promise(r=>{solta=r;});};
+  segura();e.botao('.sp').click();await tick(6);await e.abrirProduto('dg115.ci');assert.equal(e.celula('.ci').title,'Carregando…');
+  solta();e.s.segurar=null;await tick(12);assert.equal(e.janela(),null,'outro produto');assert.equal(coluna(e),'— — — — — — —');
+  segura();await tick(4);e.botao('.ci').click();await tick(6);d.querySelector('[data-product-edit-tab=characteristics]').click();solta();e.s.segurar=null;await tick(12);assert.equal(e.janela(),null,'outra aba');
+  const x=await envioPage('dg054.sp');x.s.admin=false;assert.equal(await x.abrir(),null);assert.deepEqual([x.celula('.sp').title,x.document.querySelector('[data-regras-abrir]')],['Só o administrador altera.',null]);
+  assert.deepEqual([e.s.regrasPuts,x.s.regrasPuts],[[],[]]);
+});
+
+test('M-294/M-366/M-372: works in modo Consulta; a refusal shows the DaVinci message in the window and nothing is lost; the note while only the "1º" is worth',async()=>{
+  const e=await envioPage('dg054.sp',{consulta:{active:true}}),d=e.document;assert.ok(d.querySelector('#product-edit-form.read-only'));
+  await e.abrir();assert.equal(e.janela().querySelector('.p2-regras').lastElementChild.textContent,'Por enquanto vale só o 1º da regra geral.');
+  await e.regra('incluir');e.escreve('de:0','25:00');await e.regra('menu:ordem:.ci');await e.regra('ordem:2:.ci');
+  for(const [recusa,texto] of [[{status:400,body:{detail:{code:'regra_horario_invalido',message:'Horário inválido.'}}},'Horário inválido.'],[{status:403,body:{detail:{code:'admin_only'}}},'Só o administrador altera.']]){
+    e.s.recusa=recusa;await e.regra('fechar');
+    assert.deepEqual([e.erro(),e.tabela('especificas'),e.tabela('geral')[1],e.janela().inert],[texto,['Seg a Sex 25:00 23:59 .sp'],'.ci 118 2º',false]);assert.equal(coluna(e),'— — — — — 1º —');
+  }
+  e.s.recusa=null;e.escreve('de:0','9:00');await e.regra('fechar');assert.deepEqual([e.janela(),avisoM362(d),e.celula('.sp').textContent,e.celula('.ci').textContent],[null,'Alterações salvas.','1º · Seg a Sex 09:00–23:59','2º']);
+  // Com o alto do cadastro fora da tela (notebook), o aviso fica no canto da tela; à vista, no lugar de sempre.
+  const aviso=()=>d.getElementById('product-edit-aviso').className;assert.equal(aviso(),'');
+  const caixa=e.w.Element.prototype.getBoundingClientRect;e.w.Element.prototype.getBoundingClientRect=function(){return this.id==='product-edit-aviso'?{top:-164}:caixa.call(this);};
+  await e.abrir();await e.regra('excluir:0');await e.regra('fechar');assert.deepEqual([avisoM362(d),aviso()],['Alterações salvas.','is-solto']);
+  const ativo=await envioPage('dg054.sp',{ajusta:s=>{s.modo='ativo';}});await ativo.abrir();assert.doesNotMatch(ativo.janela().textContent,/Por enquanto/);
+});
+
+test('M-372: without an answer the window stays and it is still a change — Fechar again confirms what went in, or sends what is on the screen now',async()=>{
+  const troca=async e=>{await e.abrir('.ci');await e.regra('menu:ordem:.ci');await e.regra('ordem:1:.ci');};
+  // Não chegou: repete o mesmo.
+  const a=await envioPage('dg054.sp');await troca(a);a.s.recusa=new Error('rede');await a.regra('fechar');
+  assert.deepEqual([a.erro(),a.tabela('geral')[1]],[SEM_RESPOSTA_M372,'.ci 118 1º']);a.s.recusa=null;await a.regra('fechar');assert.deepEqual([a.janela(),coluna(a),avisoM362(a.document)],[null,'— 1º — — — — —','Alterações salvas.']);
+  // Gravou e a resposta se perdeu: o próximo Fechar confirma, sem trocar de novo.
+  const b=await envioPage('dg054.sp');await troca(b);b.s.perde=true;await b.regra('fechar');assert.equal(b.erro(),SEM_RESPOSTA_M372);b.s.perde=false;
+  await b.regra('fechar');assert.deepEqual([b.janela(),coluna(b),avisoM362(b.document),b.s.guardada.dg054],[null,'— 1º — — — — —','Alterações salvas.','ci']);
+  // Gravou, e a pessoa voltou ao que era: continua sendo mudança; avisa e o Fechar seguinte desfaz.
+  const c=await envioPage('dg054.sp');await troca(c);c.s.perde=true;await c.regra('fechar');c.s.perde=false;
+  await c.regra('menu:ordem:.sp');await c.regra('ordem:1:.sp');assert.equal(c.w.__erp('regrasMudou()'),true);
+  await c.regra('fechar');assert.deepEqual([c.erro(),c.tabela('geral')[5]],[MUDARAM_M372,'.sp 152 1º']);await c.regra('fechar');assert.deepEqual([c.janela(),c.s.guardada.dg054,coluna(c)],[null,'sp','— — — — — 1º —']);
+  // Saiu sem salvar na dúvida: a coluna mostra o que ficou gravado.
+  const f=await envioPage('dg054.sp');await troca(f);f.s.perde=true;await f.regra('fechar');f.s.perde=false;f.esc();await tick(4);await f.responder('nao');assert.deepEqual([f.janela(),coluna(f)],[null,'— 1º — — — — —']);
+});
+
+test('M-372: someone else changed the rules (409) — they are read again and shown: what only the person changed stays on top, what both changed shows what is saved; the order is never made up',async()=>{
+  const ra=[...m366Rows(),m366P('dg054.ra',7)],ordens=e=>e.tabela('geral').filter(l=>l.endsWith('º'));
+  // As duas no 1º: aparece o gravado, e o Fechar de novo não o troca às cegas. Escolhido de novo, vai.
+  const d=await envioPage('dg054.ci',{products:ra});await d.abrir();await d.regra('menu:ordem:.ra');await d.regra('ordem:1:.ra');d.s.guardada.dg054='ci';
+  await d.regra('fechar');assert.deepEqual([d.erro(),ordens(d)],[MUDARAM_M372,['.ci 118 1º']]);
+  await d.regra('fechar');assert.deepEqual([d.janela(),d.s.regrasPuts.length,d.s.guardada.dg054,coluna(d)],[null,1,'ci','— 1º — — — — —']);
+  await d.abrir();await d.regra('menu:ordem:.ra');await d.regra('ordem:1:.ra');await d.regra('fechar');assert.deepEqual([d.janela(),d.s.guardada.dg054],[null,'ra']);
+  // A pessoa mexe no 2º, muda uma específica e inclui outra; enquanto isso, alguém troca só o 1º e inclui uma.
+  const e=await envioPage('dg054.ci',{products:ra,ajusta:fotoM372});await e.abrir();
+  await e.regra('menu:ordem:.ra');await e.regra('ordem:2:.ra');await e.regra('excluir:0');e.escreve('de:0','13:00');await e.regra('incluir');e.escreve('ate:1','11:59');
+  e.s.guardada.dg054='ci';e.s.regras.dg054.especificas.push(regraM372('r3','.ra','08:00','09:00',[6]));
+  await e.regra('fechar');
+  assert.deepEqual([e.erro(),ordens(e),e.tabela('especificas')],[MUDARAM_M372,['.ci 118 1º','.ra 7 2º'],['Seg a Sex 13:00 23:59 .ci','Dom 08:00 09:00 .ra','Seg a Sex 00:00 11:59 .sp']]);
+  assert.equal(e.s.regrasPuts.length,1,'não envia sozinho de novo');assert.equal(e.s.guardada.dg054,'ci');
+  await e.regra('fechar');assert.deepEqual([e.janela(),e.s.regrasPuts[1][1].geral,e.s.regras.dg054.especificas.map(x=>x.id)],[null,['.ci','.ra'],['r2','r3','n1']]);
+  // As duas no 2º e nas mesmas específicas (uma excluiu a que a outra mudou, e o contrário): as gravadas.
+  const c=await envioPage('dg054.ci',{products:ra,ajusta:s=>{fotoM372(s);s.regras.dg054.especificas.push(regraM372('r3','.ra','08:00','09:00',[6]));}});await c.abrir();
+  await c.regra('menu:ordem:.ra');await c.regra('ordem:2:.ra');await c.regra('excluir:0');c.escreve('de:0','13:00');c.escreve('ate:1','10:00');
+  c.s.guardada.dg054='ci';c.s.regras.dg054={demais:['sp'],especificas:[regraM372('r1','.sp','00:00','10:59'),regraM372('r3','.ra','08:00','09:30',[6])]};
+  await c.regra('fechar');assert.deepEqual([c.erro(),ordens(c),c.tabela('especificas')],[MUDARAM_M372,['.ci 118 1º','.sp 152 2º'],['Seg a Sex 00:00 10:59 .sp','Dom 08:00 09:30 .ra']]);
+  await c.regra('fechar');assert.deepEqual([c.janela(),c.s.regrasPuts.length],[null,1]);
+  // Não mexido: as relidas, inteiras; sem mais nada por salvar, o Fechar só fecha.
+  const f=await envioPage('dg054.ci',{ajusta:fotoM372});await f.abrir();await f.regra('incluir');f.s.guardada.dg054=null;f.s.regras.dg054={demais:[],especificas:[]};
+  await f.regra('fechar');assert.deepEqual([ordens(f),f.tabela('especificas')],[[],['Seg a Sex 00:00 23:59 .sp']]);
+  await f.regra('excluir:0');await f.regra('fechar');assert.deepEqual([f.janela(),f.s.regrasPuts.length,coluna(f)],[null,1,'— — — — — — —']);
+  // Tirou o 1º de quem só mexeu no 2º: o 2º não sobe.
+  const g=await envioPage('dg054.ci',{products:ra,ajusta:fotoM372});await g.abrir();await g.regra('menu:ordem:.ra');await g.regra('ordem:2:.ra');g.s.guardada.dg054=null;
+  await g.regra('fechar');assert.deepEqual([g.erro(),ordens(g)],[MUDARAM_M372,['.ra 7 2º']]);await g.regra('fechar');assert.deepEqual([g.erro(),g.s.regrasPuts.length],['Falta o 1º na regra geral.',1]);
+  // Não conseguiu reler: fica tudo, e o próximo Fechar tenta de novo.
+  const h=await envioPage('dg054.ci',{ajusta:fotoM372});await h.abrir();await h.regra('incluir');h.s.guardada.dg054='ci';h.s.releStatus=503;await h.regra('fechar');assert.deepEqual([h.erro(),h.tabela('especificas').length],[SEM_RESPOSTA_M372,3]);
+});
+
+test('M-372: clicking outside, Esc, back and the menus — without a change they just close; with one, "Salvar as alterações?" as in the cadastro',async()=>{
+  const popped=e=>new Promise(r=>e.w.addEventListener('popstate',()=>setTimeout(r,0),{once:true})),espera=()=>new Promise(r=>setTimeout(r,20));
+  const naTela=e=>!!e.document.getElementById('product-edit-form');
+  const saidas={
+    'clicar fora':{sair:async e=>e.clicarFora(),fica:true},
+    'Esc':{sair:async e=>e.esc(),fica:true},
+    'voltar':{sair:async e=>{const volta=popped(e);e.document.getElementById('back').click();await volta;await espera();},depois:espera},
+    'menu':{sair:async e=>{e.document.querySelector('nav [data-page=orders]').click();}},
+  };
+  for(const [nome,{sair,fica=false,depois=async()=>{}}] of Object.entries(saidas)){
+    const s=await envioPage('dg054.sp');await s.abrir();await sair(s);await tick(16);await depois();assert.deepEqual([s.janela(),s.document.getElementById('p2-sair'),naTela(s),s.s.regrasPuts],[null,null,fica,[]],nome);
+    const e=await envioPage('dg054.sp');await e.abrir();await e.regra('menu:ordem:.ci');await e.regra('ordem:1:.ci');
+    const aviso=()=>{const ev=new e.w.Event('beforeunload',{cancelable:true});e.w.dispatchEvent(ev);return ev.defaultPrevented;};assert.equal(aviso(),true);
+    await sair(e);await tick(8);assert.match(e.document.getElementById('p2-sair').textContent,/^Salvar as alterações\?CancelarNão salvarSalvar$/,nome);
+    await e.responder('');await depois();assert.deepEqual([e.tabela('geral')[1],e.s.regrasPuts.length],['.ci 118 1º',0],nome+': Cancelar');
+    // Salvar com recusa: fica, com o digitado.
+    e.s.recusa={status:400,body:{detail:{message:'Recusado.'}}};await sair(e);await tick(8);await e.responder('sim');await depois();assert.deepEqual([e.erro(),naTela(e),e.tabela('geral')[1]],['Recusado.',true,'.ci 118 1º'],nome+': recusa');
+    e.s.recusa=null;await sair(e);await tick(8);await e.responder('sim');await depois();await tick(16);
+    assert.deepEqual([e.janela(),e.s.guardada.dg054,naTela(e),avisoM362(e.document),aviso()],[null,'ci',fica,'Alterações salvas.',false],nome+': Salvar');
+    const n=await envioPage('dg054.sp');await n.abrir();await n.regra('menu:ordem:.ci');await n.regra('ordem:1:.ci');await sair(n);await tick(8);await n.responder('nao');await depois();await tick(16);
+    assert.deepEqual([n.janela(),n.s.regrasPuts.length,n.s.guardada.dg054,naTela(n)],[null,0,'sp',fica],nome+': Não salvar');
+  }
+  // Com o menu aberto, Esc e clicar fora fecham só o menu. Arrastar um texto até o fundo não é clicar fora.
+  const m=await envioPage('dg054.sp'),menu=()=>m.janela().querySelector('.p2-menu');await m.abrir();
+  for(const faz of [()=>m.esc(),()=>m.clicarFora()]){await m.regra('menu:ordem:.ci');faz();await tick(4);assert.deepEqual([menu(),!!m.janela()],[null,true]);}
+  m.janela().querySelector('h2').dispatchEvent(new m.w.MouseEvent('mousedown',{bubbles:true}));m.janela().dispatchEvent(new m.w.MouseEvent('click',{bubbles:true}));await tick(4);assert.ok(m.janela());
+  // O navegador fechou a janela sozinho (no Chrome, um Esc na pergunta fecha as duas): ela volta, com o digitado.
+  const janela=m.janela();let voltou=0;janela.showModal=()=>{voltou++;janela.setAttribute('open','');};await m.regra('menu:ordem:.ci');await m.regra('ordem:1:.ci');
+  janela.removeAttribute('open');janela.dispatchEvent(new m.w.Event('close'));assert.deepEqual([voltou,m.janela()===janela,janela.isConnected,m.tabela('geral')[1]],[1,true,true,'.ci 118 1º']);
+  await m.regra('menu:ordem:.sp');await m.regra('ordem:1:.sp');
+  // O cadastro também mexido: uma pergunta só, e o "Salvar" salva os dois.
+  const nome=m.document.querySelector('#product-edit-form [name=name]');nome.value='Outro nome';await m.regra('menu:ordem:.ci');await m.regra('ordem:1:.ci');
+  m.document.querySelector('nav [data-page=orders]').click();await tick(8);await m.responder('sim');await tick(24);
+  assert.deepEqual([m.s.guardada.dg054,m.called('/api/erp-local/commands').length,m.document.body.dataset.screen,m.document.getElementById('p2-sair')],['ci',1,'orders',null]);
+});
+
+test('M-372: with the window open the re-read of every minute and the stock summary wait, and a redraw keeps what was changed',async()=>{
+  let minuto;
+  const e=await envioPage('dg054.sp',{consulta:{active:true,commands:['product.update']},beforeLoad:w=>{const real=w.setInterval;w.setInterval=(fn,ms,...a)=>{if(ms===60000)minuto=fn;return real(fn,ms,...a);};}}),d=e.document;
+  Object.defineProperty(d,'hidden',{value:false,configurable:true});const estados=()=>e.w.__erp('stockStateRule()');
+  assert.equal(estados(),true);await e.abrir();await e.regra('incluir');const antes=e.w.__erp('stateAt');minuto();await tick(12);assert.equal(e.w.__erp('stateAt'),antes,'espera');assert.equal(estados(),false);
+  for(const faz of ['render()','refresh()','loadCatalogLists()','refreshProductMenuCells()',"stockPaintSkus(['dg054.ci'])","window.dispatchEvent(new Event('focus'))"]){e.w.eval(faz);await tick(10);}
+  assert.deepEqual([e.tabela('especificas'),e.s.regrasPuts],[['Seg a Sex 00:00 23:59 .sp'],[]]);
+  // O resumo do estoque da tag (M-369) não abre por baixo dela.
+  e.w.eval("resumoAbrir('dg054.sp')");assert.equal(d.getElementById('p2-resumo'),null);
+  await e.regra('excluir:0');await e.regra('fechar');const depois=e.w.__erp('stateAt');minuto();await tick(16);assert.notEqual(e.w.__erp('stateAt'),depois,'fechada, segue');
 });
 
 // M-366 (03/12/2026): os números da tabela Envio.
@@ -9132,9 +9252,9 @@ test('M-366: the Envio table — the examples of the request, one row per tag of
   const e=await envioPage('dg054.ci'),d=e.document,envio=d.querySelector('.product-group[data-grupo=envio]');
   assert.deepEqual([...d.querySelectorAll('.p2-envio th')].map(h=>h.textContent),['Tag de envio','Estoque','Reservado','Disponível','Prioridade']);
   assert.deepEqual([...d.querySelectorAll('.p2-envio [data-envio-tag]')].map(r=>[r.dataset.envioTag,r.dataset.envioSku]),[['.cd',undefined],['.ci','dg054.ci'],['.dv',undefined],['.pi',undefined],['.ra',undefined],['.sp','dg054.sp'],['',undefined]]);
-  // A faixa de 22px existe, vazia; as duas caixas de antes, não.
-  assert.equal(d.querySelector('.p2-envio-faixa').textContent,'');assert.equal(d.querySelector('[data-campo=tag_envio]'),null);
-  assert.doesNotMatch(envio.textContent,/Bling|Regras de prioridade/i);
+  // Na faixa de 22px, só o link das regras (M-372); as duas caixas de antes, não.
+  assert.equal(d.querySelector('.p2-envio-faixa').textContent,'Regras de prioridade');assert.equal(d.querySelector('[data-campo=tag_envio]'),null);
+  assert.doesNotMatch(envio.textContent,/Bling/i);
   const casos={
     'b025.12':['.cd 84 0 84 —','Total 84 0 84 —'],
     'dg054.sp+a003.sp+a004.sp':['.ci 89 0 89 —','.sp 103 0 103 1º','Total 192 0 192 —'],
@@ -9163,7 +9283,7 @@ test('M-366: opened by a deleted code (Abrir produto), the Envio table shows the
   const linhas=['.cd — — — —','.ci — — — —','.dv — — — —','.pi 7 0 7 —','.ra — — — —','.sp 50 2 48 1º','Total 57 2 55 —'];assert.deepEqual(e.envio(),linhas);
   e.w.eval("openProductBySku('dg054.ci')");await tick(16);
   assert.equal(e.document.getElementById('product-edit-form').dataset.sku,'dg054.ci');assert.deepEqual(e.envio(),linhas,'o mesmo, sem a tag do excluído');
-  await e.abrir('.pi');assert.deepEqual(e.opcoes().map(o=>o[0]),['.pi','.sp']);
+  await e.abrir('.pi');assert.deepEqual(e.tabela('geral').filter(l=>/\d/.test(l)),['.pi 7 —','.sp 48 1º']);await e.regra('fechar');
   e.w.eval(`stockChangesApply(${JSON.stringify([{sku:'dg054.sp',balances:[{depot:'geral',physical:'40',reserved:'0',available:'40'}]}])})`);await tick(4);assert.equal(e.envio().at(-1),'Total 47 0 47 —');
   // Sem outro código do mesmo tipo com o número (o kit excluído não pega o simples): tudo "—".
   await e.abrirProduto('dg054.ci+a003.ci');assert.deepEqual(e.envio().map(l=>l.split(' ').slice(1,4).join(' ')),Array(7).fill('— — —'));
@@ -9200,16 +9320,16 @@ test('M-366: the Código (SKU) shows the number; what is saved, the code swap, t
   const [envio]=e.called('/api/erp-local/commands');assert.deepEqual([envio.body.payload.sku,envio.body.payload.todas_as_tags],['dg054.ci',['name']]);
 });
 
-test('M-366: a launch and the live stock change the row and the Total in place — the typed text, the focus and the open menu stay, and nothing is written',async()=>{
+test('M-366: a launch and the live stock change the row and the Total in place — the typed text, the focus and the open window stay, and nothing is written',async()=>{
   const e=await envioPage('dg054.ci'),d=e.document,nome=d.querySelector('#product-edit-form [name=name]');
-  nome.value='Digitado';await e.abrir('.sp');nome.focus();const menu=e.menu(),linha=d.querySelector('[data-envio-tag=".sp"]');
+  nome.value='Digitado';await e.abrir('.sp');nome.focus();const janela=e.janela(),linha=d.querySelector('[data-envio-tag=".sp"]');
   const saldo=(fisico,reservado)=>[{depot:'geral',physical:String(fisico),reserved:String(reservado),available:String(fisico-reservado)}];
   e.w.eval(`stockChangesApply(${JSON.stringify([{sku:'dg054.sp',balances:saldo(150,9)},{sku:'b025.12',balances:saldo(1,0)}])})`);await tick(4);
   assert.deepEqual([e.envio()[1],[...linha.cells].slice(0,4).map(c=>c.textContent).join(' '),e.envio().at(-1)],['.ci 118 0 118 —','.sp 150 9 141','Total 268 9 259 —']);
-  assert.equal(nome.value,'Digitado');assert.equal(d.activeElement,nome);assert.equal(e.menu(),menu,'o menu aberto é o mesmo');assert.equal(linha.isConnected,true);
+  assert.equal(nome.value,'Digitado');assert.equal(d.activeElement,nome);assert.equal(e.janela(),janela,'a janela aberta é a mesma');assert.equal(linha.isConnected,true);
   // Outro número: nada muda aqui.
   e.w.eval(`stockChangesApply(${JSON.stringify([{sku:'b025.12',balances:saldo(2,0)}])})`);assert.equal(e.envio().at(-1),'Total 268 9 259 —');
-  assert.deepEqual([e.s.puts,e.called('/api/erp-local/commands')],[[],[]]);
+  assert.deepEqual([e.s.puts,e.s.regrasPuts,e.called('/api/erp-local/commands')],[[],[],[]]);await e.regra('fechar');
   // O saldo ao vivo também vale para quem abre depois (a cópia guardada do produto inteiro não volta o velho).
   await e.abrirProduto('b025.12');assert.equal(e.envio()[0],'.cd 2 0 2 —');await e.abrirProduto('dg054.sp');assert.equal(e.envio().at(-1),'Total 268 9 259 —');
 });
@@ -9289,6 +9409,153 @@ test('M-366: after swapping the Categoria (every tag), another tag opened again 
   assert.deepEqual(e.w.__erp('state.products.map(p=>p.category.id).join()'),'c3,c3');
 });
 
+// M-369 (03/12/2026): o resumo do estoque com o mouse na linha da tag. O 0,25 s, o 0,22 s e o quadro a quadro andam
+// pelo relógio do teste (`passa`); `mouse(alvo)` anda até ele (cada vez num ponto mais longe do resumo) e espera.
+const relogioM369=w=>{
+ const liga=w.setTimeout.bind(w),desliga=w.clearTimeout.bind(w);let agora=0,fila=[],quadros=[];
+ w.setTimeout=(f,ms,...r)=>{if(ms!==250&&ms!==220)return liga(f,ms,...r);const t={f,em:agora+ms};fila.push(t);return t;};
+ w.clearTimeout=t=>{if(t?.f)fila=fila.filter(x=>x!==t);else desliga(t);};
+ w.requestAnimationFrame=f=>quadros.push(f);
+ w.passa=async(ms=0)=>{agora+=ms;for(const t of [...fila])if(t.em<=agora&&fila.includes(t)){fila=fila.filter(x=>x!==t);t.f();}await tick(8);for(const f of quadros.splice(0))f();await tick(8);};
+};
+function resumoM369(e){
+ const d=e.document,w=e.dom.window;let x=0;
+ const r={
+  box:()=>d.querySelector('#p2-resumo'),
+  linha:tag=>d.querySelector(`.p2-envio [data-envio-tag="${tag}"]`),
+  mouse:async(alvo,ms=300)=>{alvo.dispatchEvent(new w.MouseEvent('pointermove',{bubbles:true,clientX:++x,clientY:1}));await w.passa(ms);},
+  tag:async(tag,ms)=>{await r.mouse(r.linha(tag).cells[1],ms);return r.sku();},
+  fora:(ms=260)=>r.mouse(d.querySelector('#title'),ms),
+  sku:()=>r.box()?w.__erp('resumo.sku'):null,
+  fatos:()=>[...r.box().querySelectorAll('.p2-fact strong')].map(s=>s.textContent).join(' '),
+  lidos:()=>e.called('/api/erp-local/stock-movements').map(c=>new URL(c.url,'http://x').searchParams.get('sku')),
+ };
+ return r;
+}
+const envioM369=async(sku,options={})=>{const e=await envioPage(sku,{beforeLoad:relogioM369,...options});return Object.assign(e,{r:resumoM369(e)});};
+
+test('M-369: the mouse on the row of a tag opens, after 0.25 s, the summary of that exact code — the same frame of the list; passing by neither opens nor reads, and it closes 0.22 s after leaving both',async()=>{
+  const e=await envioM369('dg054.ci'),{r,document:d}=e;
+  for(const tag of ['.sp','.ci','.sp'])await r.tag(tag,20);
+  await r.fora();assert.deepEqual([r.sku(),r.lidos()],[null,[]],'passar rápido');
+  assert.equal(await r.tag('.sp',249),null,'antes de 0,25 s');await e.w.passa(1);
+  assert.equal(r.sku(),'dg054.sp');assert.equal(r.linha('.sp').className,'is-open');
+  assert.equal(r.fatos(),'.sp 220 122 160 8 152');
+  // Continua com o mouse nele; um por vez; fecha depois de sair dos dois.
+  await r.mouse(r.box().querySelector('.p2-moves'));assert.equal(r.sku(),'dg054.sp');
+  assert.equal(await r.tag('.ci'),'dg054.ci');assert.deepEqual([d.querySelectorAll('#p2-resumo').length,[...d.querySelectorAll('.p2-envio .is-open')].map(t=>t.dataset.envioTag)],[1,['.ci']]);
+  await r.fora(219);assert.equal(r.sku(),'dg054.ci');await e.w.passa(1);assert.equal(r.sku(),null);assert.equal(d.querySelector('.p2-envio .is-open'),null);
+  // Guardado por código: abrir de novo não lê; fechar o cadastro esquece.
+  await r.tag('.sp');assert.deepEqual([r.fatos(),r.lidos()],['.sp 220 122 160 8 152',['dg054.sp','dg054.ci']]);
+  const html=r.box().innerHTML;
+  fecharCadastro(d);await tick(8);assert.equal(r.box(),null,'sair do cadastro fecha');
+  // O MESMO quadro da lista, aberto pela célula da mesma tag.
+  d.querySelector('[data-stock-side="dg054.sp"]').click();await tick(8);assert.equal(d.querySelector('.p2-split>.p2-side').outerHTML,html);
+  await r.mouse(d.querySelector('#title'));await e.abrirProduto('dg054.ci');await r.tag('.sp');assert.deepEqual(r.lidos(),['dg054.sp','dg054.ci','dg054.sp','dg054.sp']);
+});
+
+test('M-369: only the row of a tag the product has opens — not "—" without code, not the Total, not the codes out of the tags, not the service; an unknown balance opens',async()=>{
+  const e=await envioM369('dg054.ci',{products:[...m366Rows(),m366P('dg060.sp',null),m366P('srv.sp',4,0,{kind:'service'})]}),{r}=e;
+  for(const tag of ['.cd','.dv','.pi','.ra',''])assert.equal(await r.tag(tag),null,tag);
+  const abrem=async sku=>{await e.abrirProduto(sku);const abertos=[];for(const tag of ['.cd','.ci','.sp','']){const s=await r.tag(tag);if(s)abertos.push(`${tag} ${s}`);}return abertos;};
+  assert.deepEqual(await abrem('b025.12'),['.cd b025.12'],'o código exato, nunca montado');
+  assert.deepEqual(await abrem('z2827.us'),[]);assert.deepEqual(await abrem('srv.sp'),[]);
+  assert.deepEqual(await abrem('dg060.sp'),['.sp dg060.sp']);
+  assert.deepEqual(r.lidos(),['b025.12','dg060.sp']);
+});
+
+test('M-369: Entrada, Saída and Transferir only carry the code of the open tag, with the buttons on and off as in the list; the window closes the summary',async()=>{
+  const ok=b=>({body:{estado:'ok',numero:'E1',sku:b.sku}}),conferir={body:{linhas:[]}};
+  const e=await envioM369('dg054.ci',{routes:{'/api/estoque/entradas':ok,'/api/estoque/saidas':ok,'/api/estoque/transferencias/conferir':conferir,'/api/estoque/transferencias':b=>({body:{estado:'ok',numero:1,linhas:b.linhas.map(l=>({...l,saida_status:'ok',entrada_status:'ok'}))}}),'/api/auth/me':{body:{name:'Harry'}}}}),{r,document:d}=e;
+  // O quadro da lista ficou aberto em outro código: não é dele que os botões falam.
+  e.w.__erp("sideStockSku='a019.cd'");
+  const lancar=async(tag,botao,janela,campos)=>{
+    await r.tag(tag);const b=r.box().querySelector(`[data-stock-${botao}]`);await r.mouse(b,0);b.click();await e.w.passa();
+    assert.equal(r.box(),null,'a janela fecha o resumo');const form=d.getElementById(`p2-${janela}-form`);
+    assert.equal(await r.tag(tag),null,'com a janela aberta não abre');
+    for(const [k,v] of Object.entries(campos)){const f=field(form,k);f.value=v;f.dispatchEvent(new e.w.Event('change',{bubbles:true}));}
+    e.submit(form);await tick(30);assert.equal(d.getElementById(`p2-${janela}-form`),null);
+  };
+  await lancar('.sp','include','include',{quantidade:'5'});await lancar('.ci','saida','saida',{quantidade:'2'});await lancar('.sp','transfer','transfer',{tag_destino:'.ci',quantidade:'10'});
+  assert.deepEqual(['entradas','saidas'].map(k=>e.called(`/api/estoque/${k}`).map(c=>[c.body.sku,c.body.quantidade])),[[['dg054.sp',5]],[['dg054.ci',2]]]);
+  assert.deepEqual(e.called('/api/estoque/transferencias').map(c=>c.body.linhas),[[{origem:'dg054.sp',destino:'dg054.ci',quantidade:10,tag_destino:'.ci'}]]);
+  // A linha, a soma e o resumo já mudaram.
+  assert.deepEqual([e.envio()[1],e.envio()[5],e.envio()[6]],['.ci 126 0 126 —','.sp 155 8 147 1º','Total 281 8 273 —']);
+  await r.tag('.sp');assert.equal(r.fatos(),'.sp 225 132 155 8 147');assert.equal(r.box().querySelectorAll('[data-provisorio]').length,2);
+  // b025.12 na .cd: sem outro lote, o Transferir fica desligado, como na lista.
+  await e.abrirProduto('b025.12');await r.tag('.cd');
+  assert.deepEqual([...r.box().querySelectorAll('.p2-side-button')].map(b=>b.disabled),[false,false,true]);
+  r.box().querySelector('[data-stock-include]').click();assert.equal(d.getElementById('p2-include-form').dataset.sku,'b025.12');
+});
+
+test('M-369: the kit shows the parts of that tag with the three buttons off; "Abrir componente" opens the part in the summary itself, without leaving the cadastro nor losing what was typed',async()=>{
+  const kit='dg054.ci+a003.ci+a004.ci',pecas=['a003.ci','a004.ci'].map(s=>m366P(s,300));
+  const e=await envioM369('dg054.sp+a003.sp+a004.sp',{products:[...m366Rows(),...pecas]}),{r,document:d}=e,nome=d.querySelector('#product-edit-form [name=name]');nome.value='Digitado';
+  assert.equal(await r.tag('.ci'),kit);
+  assert.deepEqual([...r.box().querySelectorAll('.p2-parts tbody tr')].map(t=>t.cells[0].textContent),['dg054.ci','a003.ci','a004.ci']);
+  assert.ok([...r.box().querySelectorAll('.p2-side-button')].every(b=>b.disabled));assert.deepEqual(r.lidos(),[]);
+  [...r.box().querySelectorAll('[data-stock-side="a003.ci"]')].at(-1).click();await tick(8);
+  assert.deepEqual([r.sku(),r.box().querySelector('.p2-side-code').textContent,r.lidos()],['a003.ci','a003.ci',['a003.ci']]);
+  assert.deepEqual([nome.isConnected,nome.value,d.getElementById('p2-sair'),r.linha('.ci').className],[true,'Digitado',null,'is-open']);
+  r.box().querySelector('[data-stock-saida]').click();assert.equal(d.getElementById('p2-saida-form').dataset.sku,'a003.ci');
+});
+
+test('M-369: a redraw and the re-read of every minute keep it open and what was typed; Esc, another tab, another product, a menu and leaving the page close it',async()=>{
+  const e=await envioM369('dg054.ci'),{r,document:d,w}=e,aberto=async()=>{await r.fora();assert.equal(await r.tag('.sp'),'dg054.sp');},nome=()=>d.querySelector('#product-edit-form [name=name]');
+  nome().value='Digitado';await aberto();const antes=r.lidos().length;
+  await w.__erp('refresh()');w.__erp('render()');await e.w.passa();
+  assert.deepEqual([r.sku(),r.linha('.sp').className,nome().value,r.lidos().length],['dg054.sp','is-open','Digitado',antes]);
+  w.document.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));assert.equal(r.box(),null,'Esc');
+  await r.tag('.sp');assert.equal(r.box(),null,'não reabre sem sair da linha');
+  await aberto();await e.abrir('.sp');await e.w.passa();assert.ok(e.janela());assert.equal(r.box(),null,'janela das regras de prioridade (M-372)');
+  assert.equal(await r.tag('.ci'),null,'com a janela aberta não abre');await e.regra('fechar');
+  await aberto();d.querySelector('[data-product-edit-tab=characteristics]').click();await e.w.passa();assert.equal(r.box(),null,'outra aba');
+  d.querySelector('[data-product-edit-tab=shipping]').click();
+  await aberto();await e.abrirProduto('b025.12');assert.equal(r.box(),null,'outro produto');
+  await e.abrirProduto('dg054.ci');await aberto();await r.fora();await r.tag('.sp',100);fecharCadastro(d);await w.passa(300);assert.equal(r.box(),null,'fechado antes de abrir');
+  await e.abrirProduto('dg054.ci');await aberto();w.__erp("page='stock';render()");assert.equal(r.box(),null,'outra tela');
+});
+
+test('M-369: a live balance of the number re-reads the open summary, and the kept ones are read again when opened; a late answer is ignored; an error is said as in the list',async()=>{
+  const presas=[],rota={body:{...p2Moves,items:[],bling:null}};let modo='';
+  const e=await envioM369('dg054.ci',{routes:{'/api/erp-local/stock-movements':(_,c)=>modo==='segura'?new Promise(s=>presas.push(x=>s({body:{...rota.body,entries:x}}))):modo==='erro'?{status:503,body:{message:'Lançamentos indisponíveis.'}}:rota}}),{r,document:d,w}=e;
+  const vivo=(sku,q)=>w.__erp(`stockChangesApply(${JSON.stringify([{sku,balances:[{depot:'geral',physical:String(q),reserved:'0',available:String(q)}]}])})`);
+  await r.tag('.ci');await r.tag('.sp');vivo('b025.12',3);await tick(8);assert.deepEqual(r.lidos(),['dg054.ci','dg054.sp'],'outro número: nada');
+  vivo('dg054.sp',150);await tick(8);assert.deepEqual([r.fatos(),r.lidos().length],['.sp 220 122 150 0 150',3]);
+  await r.tag('.ci');assert.equal(r.lidos().length,4,'o guardado não vale mais');await r.tag('.sp');assert.equal(r.lidos().length,4);
+  // Atrasada: a de antes não passa por cima da nova, nem reabre o que fechou.
+  modo='segura';vivo('dg054.sp',140);vivo('dg054.sp',130);await tick(8);assert.equal(presas.length,2);
+  presas[1]('77');await tick(8);presas[0]('66');await tick(8);assert.equal(r.fatos(),'.sp 77 122 130 0 130');
+  vivo('dg054.sp',120);await r.fora();presas[2]('55');await tick(8);assert.equal(r.box(),null);
+  modo='';await r.tag('.sp');assert.equal(r.fatos(),'.sp 220 122 120 0 120');await r.fora();
+  modo='erro';vivo('dg054.sp',110);await r.tag('.sp');
+  assert.deepEqual([r.sku(),r.fatos(),d.getElementById('notice').textContent,d.getElementById('notice').className],['dg054.sp','.sp … … 110 0 110','Lançamentos indisponíveis.','error']);
+  modo='';await r.fora();await r.tag('.sp');assert.equal(r.fatos(),'.sp 220 122 110 0 110','abrir de novo tenta de novo');
+});
+
+test('M-369: to the right of the table, 16px from it and with its top, down to the end of the window (never under 240px); without room, below the table; without a mouse, a tap opens and a tap outside closes',async()=>{
+  const e=await envioM369('dg054.ci'),{r,document:d,w}=e;let caixa={left:20,right:632,top:495,bottom:783,width:612},largura=1440;
+  Object.defineProperty(d.documentElement,'clientWidth',{get:()=>largura});w.innerHeight=900;
+  const antes=w.Element.prototype.getBoundingClientRect;w.Element.prototype.getBoundingClientRect=function(){return this.matches('.p2-envio-moldura')?caixa:antes.call(this);};
+  const lugar=()=>{const s=r.box().style;return [s.left,s.top,s.width,s.getPropertyValue('--p2-resumo-alto')];};
+  const toque=alvo=>alvo.dispatchEvent(Object.assign(new w.Event('pointerup',{bubbles:true}),{pointerType:'touch'}));
+  toque(r.linha('.sp').cells[0]);assert.equal(r.sku(),'dg054.sp');assert.deepEqual(lugar(),['648px','495px','400px','393px']);
+  caixa={...caixa,top:800,bottom:1088};await e.w.passa();assert.deepEqual(lugar(),['648px','800px','400px','240px']);
+  largura=1000;caixa={left:20,right:976,top:100,bottom:388,width:956};await e.w.passa();assert.deepEqual(lugar(),['20px','404px','400px','484px']);
+  toque(r.box().querySelector('.p2-moves'));assert.equal(r.sku(),'dg054.sp');toque(r.linha('.ci').cells[0]);assert.equal(r.sku(),'dg054.ci');
+  toque(r.linha('').cells[0]);assert.equal(r.box(),null);
+  // O toque na Prioridade é da janela das regras, também com o "mouse" que o navegador inventa depois dele.
+  toque(e.botao('.sp'));for(const tipo of ['mousemove','pointermove'])e.botao('.sp').dispatchEvent(Object.assign(new w.MouseEvent(tipo,{bubbles:true,clientX:700,clientY:200}),{pointerType:'touch'}));
+  await w.passa(300);assert.equal(r.box(),null);
+  // Embaixo da tabela pode nascer fora da vista: a tela anda até caberem os 240px dele. Se já cabe, ou à direita, não.
+  const andou=[];w.scrollBy=o=>andou.push(o.top);
+  const abre=()=>{toque(r.linha('.sp').cells[0]);assert.equal(r.sku(),'dg054.sp');toque(r.linha('').cells[0]);};
+  abre();assert.deepEqual(andou,[]);caixa={...caixa,top:604,bottom:892};abre();assert.deepEqual(andou,[892+16+240+12-900]);
+  // Com o mouse na Prioridade, a tela não anda: o clique erraria a célula.
+  await r.mouse(e.botao('.sp'));assert.deepEqual([r.sku(),andou.length],['dg054.sp',1]);await r.tag('.ci');assert.equal(andou.length,2);await r.fora();
+  largura=1440;caixa={left:20,right:632,top:604,bottom:892,width:612};abre();assert.equal(andou.length,2);
+});
+
 // A lista: o número guarda a prioridade (dg052, dg053, dg054 e dg115 com .sp, como no exemplo), um kit, um
 // inativo, a z2826 sem tag (ignorada pelo DaVinci: sem resposta) e o dg010 sem prioridade.
 const lpM294=(sku,stock,extra={})=>lp(sku,`Uranyx ${sku}`,{balances:[{depot:'geral',physical:String(stock),reserved:'0',available:String(stock)}],...extra});
@@ -9312,14 +9579,34 @@ function servidorM294(rows,{semCampo=false,admin=true,guardada={dg052:'sp',dg053
   if(g&&'.'+g!==t&&!opcoes.some(o=>o.tag==='.'+g))opcoes.push({tag:'.'+g,sku:`${b}.${g}`,estoque:null,ativo:false});
   return {prioridade_estoque:g&&'.'+g!==t&&opcoes.length?g:null,prioridade_opcoes:opcoes};
  };
- const s={guardada,lists:[],puts:[],gets:[],listStatus:200,status:200,recusa:null,segurar:null,segurarPut:null,routes:{
+ // M-372: as regras, como services/produto_prioridade_regras.py: o 1º é a prioridade guardada; o resto está em s.regras.
+ // `perde`: grava, e a resposta se perde. `releStatus`: a leitura depois do 409.
+ const regras=sku=>{
+  const [b,...pecas]=base(sku).split('+'),r=s.regras[b]??={demais:[],especificas:[]},g=guardada[b],geral=g?[...new Set([g,...r.demais])].map(t=>'.'+t):[];
+  const especificas=[...r.especificas].sort((x,y)=>x.dias[0]-y.dias[0]||x.de.localeCompare(y.de)),ativas=new Map(rows.filter(x=>tagM294(x.sku)&&ativo(x)&&base(x.sku)===b).map(x=>[tagM294(x.sku),Number(x.balances?.[0]?.available??0)]));
+  const usadas=[...geral,...especificas.map(e=>e.tag)],fora=ativas.size<2&&!usadas.length,motivo=pecas.length?'kit':fora?'sem_outra_tag':s.admin?null:'so_admin';
+  return {sku_base:b,pode_editar:!motivo,motivo,versao:JSON.stringify([geral,especificas]),modo:s.modo,opcoes:fora?[]:[...new Set([...ativas.keys(),...usadas])].sort().map(tag=>({tag,ativo:ativas.has(tag),disponivel:ativas.get(tag)??null})),geral,especificas};
+ };
+ const regrasRota=async(sku,body,put)=>{
+  (put?s.regrasPuts:s.regrasGets).push(put?[sku,body]:sku);
+  if(!put&&s.segurar)await s.segurar;if(put&&s.segurarPut)await s.segurarPut;
+  if(s.regrasStatus!==200)return {status:s.regrasStatus,body:{}};
+  if(!put)return s.releu?{status:s.releu,body:{}}:{body:regras(sku)};
+  if(s.recusa)return s.recusa;
+  if(body.versao!==regras(sku).versao){s.releu=s.releStatus;return {status:409,body:{detail:{code:'regras_mudaram',message:'As regras mudaram. Confira e clique em Fechar de novo.'}}};}
+  guardada[base(sku)]=body.geral[0]?.slice(1)||null;
+  s.regras[base(sku)]={demais:body.geral.slice(1).map(t=>t.slice(1)),especificas:body.especificas.map(e=>({...e,id:e.id||'n'+(++s.ids)}))};
+  return s.perde?new Error('rede'):{body:regras(sku)};
+ };
+ const s={guardada,admin,modo:'observar',regras:{},ids:0,regrasGets:[],regrasPuts:[],regrasStatus:200,releStatus:0,perde:false,lists:[],puts:[],gets:[],listStatus:200,status:200,recusa:null,segurar:null,segurarPut:null,routes:{
   '/api/produto-regras/lista':body=>{
    s.lists.push(body);if(s.listStatus!==200)return {status:s.listStatus,body:{}};
    const vale=body.produtos.filter(i=>i.sku!=='z2826');
    return {body:{produtos:Object.fromEntries(vale.map(i=>[i.sku,{sku_base:base(i.sku),cor:null,condicao_nomes:[],...(semCampo?{}:{prioridade_estoque:prioridade(i.sku).prioridade_estoque})}])),ignorados:['z2826'],pode_editar:true}};
   },
   '/api/produto-regras/*':async(body,call)=>{
-   const sku=decodeURIComponent(call.path.slice('/api/produto-regras/'.length));
+   const [sku,rota]=call.path.slice('/api/produto-regras/'.length).split('/').map(decodeURIComponent);
+   if(rota==='prioridade-regras')return regrasRota(sku,body,call.method==='PUT');
    if(call.method==='GET'){s.gets.push(sku);if(s.segurar)await s.segurar;}
    if(s.status!==200)return {status:s.status,body:{}};
    if(call.method==='PUT'){
@@ -9398,15 +9685,16 @@ test('M-294: Filtrar on Prioridade — "Com prioridade" with the sales tags insi
  fora.only('prioridade',['(em branco)']);assert.deepEqual(listed(fora.document),ordemM294);
 });
 
-test('M-294/M-366: marking .ci in the Envio of dg054 swaps the .sp for the whole number — back in the list the number shows ".ci"; the Excel, by code, has Prioridade after Tag',async()=>{
+test('M-294/M-366/M-372: .ci as 1º in the rules of dg054 swaps the .sp for the whole number — back in the list the number shows ".ci"; the Excel, by code, has Prioridade after Tag',async()=>{
  const e=await prioridadeLista({tags:['.ci','.pi','.sp']}),d=e.document;
  e.column('prioridade',true);assert.equal(e.text('dg054.ci','prioridade'),'.sp');
  d.querySelector('[data-edit-product="dg054.ci"]').click();await tick(12);
  assert.deepEqual(envioM366(d).map(l=>l.join(' ')),['.ci 117 0 117 —','.pi — — — —','.sp 155 0 155 1º','Total 272 0 272 —']);
- d.querySelector('[data-envio-tag=".ci"] [data-p2-menu]').click();await tick(8);
- d.querySelector('[data-campo=prioridade] [data-p2-menu-opcao=".ci"]').click();await tick(10);
- assert.deepEqual(e.s.puts,[['dg054.sp',{prioridade_estoque:'ci'}]]);
- assert.equal(envioM366(d)[0].at(-1),'1º');assert.equal(d.getElementById('notice').textContent,'Prioridade de dg054: .ci.');
+ d.querySelector('[data-envio-tag=".ci"] [data-regras-abrir]').click();await tick(8);
+ // .ci 1º, .sp 2º e uma específica: a lista e o Excel continuam só com o 1º.
+ for(const chave of ['menu:ordem:.ci','ordem:1:.ci','menu:ordem:.sp','ordem:2:.sp','incluir','fechar']){[...d.querySelectorAll('[data-regra]')].find(n=>n.dataset.regra===chave).click();await tick(8);}
+ assert.deepEqual(e.s.regrasPuts.map(p=>[p[0],p[1].geral,p[1].especificas.length]),[['dg054.ci',['.ci','.sp'],1]]);
+ assert.deepEqual(envioM366(d).map(l=>l.at(-1)),['1º · Seg a Sex 00:00–23:59','—','2º','—']);assert.equal(avisoM362(d),'Alterações salvas.');
  const lidas=e.s.lists.length;d.getElementById('product-edit-cancel').click();await tick(8);
  assert.equal(e.s.lists.length,lidas+1,'gravou: a lista relê ao voltar');
  assert.equal(e.text('dg054.ci','prioridade'),'.ci');
@@ -9416,6 +9704,19 @@ test('M-294/M-366: marking .ci in the Envio of dg054 swaps the .sp for the whole
  assert.deepEqual(['dg054.ci','dg054.sp','dg053.ci','dg010.pi+a020.pi','dg099.ci','z2826'].map(sku=>linha(sku).slice(5,9)),[
   ['.ci',null,'Ativo',1],['.sp','.ci','Ativo',1],['.ci','.sp','Ativo',1],['.pi',null,'Ativo',1],['.ci',null,'Inativo',1],[null,null,'Ativo',1]],'a tag ou vazia ("—" e sem resposta)');
  assert.match(file.files['xl/worksheets/sheet1.xml'],/<c r="I2" s="2"><v>1<\/v><\/c>/,'o Preço andou uma coluna, com o formato de dinheiro');
+});
+
+test('M-372: a send without an answer that had been saved — leaving with "Não salvar" re-reads the list, also when the 409 already confirmed it',async()=>{
+ for(const confere of [false,true]){
+  const e=await prioridadeLista({tags:['.ci','.pi','.sp']}),d=e.document,clica=async chave=>{[...d.querySelectorAll('[data-regra]')].find(n=>n.dataset.regra===chave).click();await tick(8);};
+  e.column('prioridade',true);d.querySelector('[data-edit-product="dg054.ci"]').click();await tick(12);
+  d.querySelector('[data-envio-tag=".ci"] [data-regras-abrir]').click();await tick(8);
+  e.s.perde=true;for(const chave of ['menu:ordem:.ci','ordem:1:.ci','fechar'])await clica(chave);e.s.perde=false;
+  if(confere)for(const chave of ['menu:ordem:.sp','ordem:1:.sp','fechar'])await clica(chave);
+  d.body.dispatchEvent(new e.dom.window.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));await tick(4);d.querySelector('[data-p2-sair=nao]').click();await tick(12);
+  assert.deepEqual(envioM366(d).map(l=>l.at(-1)),['1º','—','—','—']);
+  d.getElementById('product-edit-cancel').click();await tick(8);assert.equal(e.text('dg054.ci','prioridade'),'.ci');
+ }
 });
 
 // M-294 (02/12/2026), item 1: a DUIMP padrão em 1 coluna (perdeu a 2ª) corta o texto longo; a dica começa

@@ -112,10 +112,12 @@ const AJUDA_CADASTRO = {
         { termo: 'Dimensões', texto: '"Real" é a medida do produto; "Anúncio" é a medida para usar nos anúncios: fica guardada aqui e grava ao sair do campo.' },
         { termo: 'Centro de custo e Categoria', texto: 'gravam na hora, ao escolher no menu.' },
         { termo: 'Categoria de venda', texto: 'é a da linha da Tabela de Preços: pede confirmação, porque muda o preço da linha inteira. Fica travada em produto sem linha ou quando o Centro de custo é de outro departamento.' },
-        // M-366 (03/12/2026): a aba Envio, com uma linha por tag, no lugar do item Tag de envio.
-        { termo: 'Envio', texto: 'o estoque de cada tag; Total soma todas. O que se salva vale para todas as tags.' },
+        // M-366 (03/12/2026): a aba Envio, com uma linha por tag, no lugar do item Tag de envio; M-369: o resumo com o mouse.
+        { termo: 'Envio', texto: 'o estoque de cada tag; Total soma todas. O que se salva vale para todas as tags. Passe o mouse na tag para ver o resumo e lançar Entrada, Saída ou Transferir.' },
         // M-294 (02/12/2026): a Prioridade, logo depois (a ordem da tela).
         { termo: 'Prioridade', texto: 'o sistema envia primeiro a tag escolhida, se tiver estoque, e troca o produto nos pedidos Em aberto. Só em produto simples com o mesmo número em outra tag; vale para o número inteiro.' },
+        // M-372 (03/12/2026): a janela das regras.
+        { termo: 'Regras de prioridade', texto: 'a geral dá a ordem das tags; a específica vale mais, nos dias e horários marcados, pela hora em que o pedido entrou. Sai pela primeira tag com estoque.' },
         { termo: 'Condição', texto: 'grava na hora; uma só: Avulso, Novo ou Salvado (as de Cadastros › Produtos condições).' },
         { termo: 'Condição de venda', texto: 'regra especial de margem do produto; abre uma janela própria.' },
         // M-276 (02/12/2026): o NCM digitado, entre Condição de venda e DUIMP padrão (a ordem da tela).

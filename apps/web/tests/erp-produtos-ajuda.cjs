@@ -250,7 +250,7 @@ async function principal() {
     // M-294: a Prioridade depois da Tag de envio (a ordem da tela); M-366: o item Tag de envio virou Envio.
     assert.deepEqual(secaoC('Como ler os campos').itens.map((i) => i.termo), ['Asterisco (*)', 'Composição', 'Produto modelo', 'Produto modelo fabricante', 'Cor',
       'EAN', 'Certificado', 'Modelo do certificado', 'Número e Validade', 'Garantia (meses)', 'Dimensões', 'Centro de custo e Categoria',
-      'Categoria de venda', 'Envio', 'Prioridade', 'Condição', 'Condição de venda', 'NCM', 'DUIMP padrão'])
+      'Categoria de venda', 'Envio', 'Prioridade', 'Regras de prioridade', 'Condição', 'Condição de venda', 'NCM', 'DUIMP padrão'])
     const item = (termo) => secaoC('Como ler os campos').itens.find((i) => i.termo === termo).texto
     assert.deepEqual(['EAN', 'Certificado', 'Modelo do certificado', 'Número e Validade', 'Garantia (meses)'].map(item), [
       'o administrador digita; grava ao sair do campo. Em branco, vale o da linha da Tabela de Preços.',
@@ -265,9 +265,11 @@ async function principal() {
       'grava na hora; um só, dos cadastrados para o centro de custo do produto (Cadastros › Produtos modelo).',
     ])
     // M-366: o texto exato do pedido.
-    assert.equal(item('Envio'), 'o estoque de cada tag; Total soma todas. O que se salva vale para todas as tags.')
+    assert.equal(item('Envio'), 'o estoque de cada tag; Total soma todas. O que se salva vale para todas as tags. Passe o mouse na tag para ver o resumo e lançar Entrada, Saída ou Transferir.')
     // M-294: a Prioridade logo depois (a ordem da tela), com o texto exato do pedido.
     assert.equal(item('Prioridade'), 'o sistema envia primeiro a tag escolhida, se tiver estoque, e troca o produto nos pedidos Em aberto. Só em produto simples com o mesmo número em outra tag; vale para o número inteiro.')
+    // M-372: as regras, depois da Prioridade, com o texto exato do pedido.
+    assert.equal(item('Regras de prioridade'), 'a geral dá a ordem das tags; a específica vale mais, nos dias e horários marcados, pela hora em que o pedido entrou. Sai pela primeira tag com estoque.')
     // M-251: o texto exato do pedido.
     assert.equal(item('Produto modelo fabricante'), 'o administrador digita; grava ao sair do campo e vale em todas as tags. Na mala, em branco, mostra em cinza o modelo da Importação (só sugestão).')
     // M-276: o texto exato do pedido; a DUIMP padrão continua igual.

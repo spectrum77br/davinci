@@ -226,6 +226,8 @@ function render() {
   content.innerHTML=({inicio:inicioPage,overview,access:accessPage,inbound:inboundPage,guides:guidesPage,companies:companiesPage,products,contacts:contactsPage,cash_register:cashRegisterPage,pos:posPage,proposals:proposalsPage,returns:returnsPage,deposits:depositsPage,sellers:sellersPage,commissions:commissionsPage,price_lists:priceListsPage,categories:categoriesPage,production:productionPage,payment_methods:paymentMethodsPage,inventory:inventoryPage,stock,orders,purchases,accounts,history:historyPage,connections,reference,channels,parity,costs:costsPage,fiscal:fiscalPage,logistics:logisticsPage,release:releasePage,integrations:integrationsWithIngest}[page])();
   applyBlingLayout();
   productDraftPut();
+  resumoDesenho(); // M-369: o resumo do estoque aberto na aba Envio
+  regrasDesenho(); // M-372: a janela "Regras de prioridade"
   if(page==='accounts')applyPayablesFilter();
   // M-115: a largura mínima da lista (as colunas à vista do Layout) e o menu aberto dentro da janela.
   // M-162: e, nas abas Anúncios / Produto x Anúncio, a largura da tabela e os menus (listings-tab.js).

@@ -37,9 +37,11 @@ function navigationHold(step){
   const place=navigationSteps[step];
   if(navigationHeld){navigationHeld=false;if(step===navigationIndex)return true;}
   const fails=productAutoMark();productBlur();
-  if(!productUnsaved()||place.page==='products'&&place.editingProduct===editingProduct)return false;
+  // M-372: com a janela "Regras de prioridade" mexida, outra aba do mesmo cadastro pergunta só por ela.
+  const mesmo=place.page==='products'&&place.editingProduct===editingProduct;
+  if(!(mesmo?regrasMudou():productUnsaved()))return false;
   navigationHeld=true;history.go(navigationIndex-step);
-  productMayLeave(false,fails).then(go=>{
+  (mesmo?regrasSair():productMayLeave(false,fails)).then(go=>{
     if(!go)return;
     if(step<navigationIndex&&navigationSteps[step]===place)history.go(step-navigationIndex);
     else{navigationRestore(place);render();}

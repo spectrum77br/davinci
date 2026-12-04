@@ -119,14 +119,6 @@ body[data-product-editor=true] header h1:before{content:none}
 .p2-menu[data-p2-menu-box=composicao] .p2-menu-linha,.p2-menu[data-p2-menu-box=produto_modelo] .p2-menu-linha{padding:4px 6px;font-size:12px;line-height:16px}
 .p2-menu[data-p2-menu-box=composicao] .p2-menu-linha input[type=checkbox],.p2-menu[data-p2-menu-box=produto_modelo] .p2-menu-linha input[type=checkbox]{accent-color:var(--tema-caixa)}
 .p2-menu-estrutura{margin-left:auto;padding-left:12px;font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation Mono","Courier New",monospace;font-size:12px;line-height:16px;color:rgb(107,114,128);white-space:nowrap}
-/* M-294 (02/12/2026): o menu da Prioridade (M-366: na célula da aba Envio) no padrão dos vizinhos (280px,
-   opções 12px, caixinha 16px na cor do tema); à direita de cada tag, o estoque em 12px cinza; no fim, o
-   rodapé no texto pequeno e cinza da nota, com o traço de cima. */
-.p2-menu[data-p2-menu-box=prioridade]{width:280px}
-.p2-menu[data-p2-menu-box=prioridade] .p2-menu-linha{padding:4px 6px;font-size:12px;line-height:16px}
-.p2-menu[data-p2-menu-box=prioridade] .p2-menu-linha input[type=checkbox]{accent-color:var(--tema-caixa)}
-.p2-menu-estoque{margin-left:auto;padding-left:12px;font-size:12px;line-height:16px;color:rgb(107,114,128);white-space:nowrap}
-.p2-menu-rodape{margin:4px 0 0;padding:6px 6px 2px;border-top:1px solid rgb(229,231,235);font-size:11px;line-height:15px;color:rgb(107,114,128);white-space:normal}
 /* M-142 (28/11/2026): Certificado (grupo CERTIFICADO) é uma caixa de menu como a Cor, e o menu dele tem
    480px com rolagem, uma certificação por linha (o texto que não cabe corta com reticências; a linha
    inteira fica na dica); a nota do alto quebra como nas outras. Na tela estreita, cabe na tela. */
@@ -727,18 +719,22 @@ body[data-product-editor=true] header #product-edit-cancel{font-family:ui-sans-s
 header .header-actions.com-aviso{flex-wrap:wrap;justify-content:flex-end;row-gap:4px;max-width:420px}
 header .header-actions #product-edit-aviso{order:1;flex:0 0 100%;margin:0;font-family:ui-sans-serif,system-ui,sans-serif,"Apple Color Emoji","Segoe UI Emoji","Segoe UI Symbol","Noto Color Emoji";font-size:12px;font-weight:500;line-height:16px;text-align:right;color:rgb(18,99,72)}
 header .header-actions #product-edit-aviso.error{color:rgb(185,28,28)}
+/* M-372: o aviso da janela "Regras de prioridade" com o alto do cadastro fora da tela (product-details.js). */
+header .header-actions #product-edit-aviso.is-solto{position:fixed;z-index:95;top:12px;right:14px;padding:6px 10px;border:1px solid rgb(229,231,235);border-radius:8px;background:#fff}
 @media(max-width:1099.98px){
  .product-head-row,.product-group-cells{grid-template-columns:repeat(4,minmax(0,1fr))}
  .product-group-cells>[data-campo=nome],.product-head-row>.product-group[data-grupo]{grid-column:1/-1}
  .product-group-cells>[data-campo]:empty{display:none}
 }
 @media(max-width:619.98px){.product-head-row,.product-group-cells{grid-template-columns:repeat(2,minmax(0,1fr))}}
-/* M-366 (03/12/2026): a aba Envio — uma faixa de 22px e, na largura da divisão DIMENSÕES, a tabela das tags. A
-   moldura não corta: o menu da Prioridade abre na célula, para dentro da tabela. */
+/* M-366 (03/12/2026): a aba Envio — uma faixa de 22px e, na largura da divisão DIMENSÕES, a tabela das tags.
+   M-372: na faixa, à direita, o link "Regras de prioridade"; a Prioridade que não cabe termina em "…". */
 .product-group[data-grupo=envio]{display:block}
 .product-group[data-grupo=envio]>.product-group-cells>[data-campo=prioridade]{grid-column:span 4}
 @media(max-width:1099.98px){.product-group[data-grupo=envio]>.product-group-cells>[data-campo=prioridade]{grid-column:1/-1}}
-.p2-envio-faixa{height:22px}
+.p2-envio-faixa{display:flex;align-items:center;justify-content:flex-end;height:22px}
+.p2-envio-link{min-height:0;padding:0;border:0;border-radius:0;background:none;color:var(--tema-texto);font-size:11px;font-weight:500;line-height:16px;box-shadow:none}
+.p2-envio-link:hover{text-decoration:underline;filter:none}
 .p2-envio-moldura{border:1px solid rgb(229,231,235);border-radius:4px;background:#fff}
 .p2-envio{width:100%;table-layout:fixed;border-collapse:separate;border-spacing:0;color:rgb(15,23,41);white-space:nowrap}
 .p2-envio>thead>tr{height:48px}
@@ -750,11 +746,45 @@ header .header-actions #product-edit-aviso.error{color:rgb(185,28,28)}
 .p2-envio>*>tr>:first-child{text-align:left}
 .p2-envio>tfoot>tr>td{font-weight:700}
 .p2-envio>tbody>tr[data-envio-sku]:hover>td{background:var(--tema-cabecalho)}
-.p2-envio>tbody>tr>td:last-child{position:relative}
-.p2-envio>tbody>tr>td.is-travada{color:rgb(107,114,128)}
-.p2-envio .p2-envio-prioridade{display:block;width:100%;height:24px;min-height:24px;margin:0;padding:0;border:0;border-radius:0;background:none;color:inherit;font:inherit;text-align:center;box-shadow:none;filter:none;cursor:pointer}
-.p2-envio .p2-menu{left:auto;right:0;text-align:left}
+.p2-envio>tbody>tr>td.is-travada{overflow:hidden;text-overflow:ellipsis;color:rgb(107,114,128)}
+.p2-envio>tbody>tr[data-envio-tag]>td:last-child{padding:4px 0}
+.p2-envio .p2-envio-prioridade{display:block;width:100%;height:24px;min-height:24px;margin:0;padding:0;border:0;border-radius:0;background:none;color:inherit;overflow:hidden;font:inherit;text-align:inherit;text-overflow:ellipsis;box-shadow:none;filter:none;cursor:pointer}
 @media(max-width:619.98px){.p2-envio>thead>tr>th:not(:first-child){padding:0 2px;font-size:10px}}
+/* M-372 (03/12/2026): a janela "Regras de prioridade". A janela do navegador é a tela toda, transparente, e é ela que
+   rola: o quadro e os menus (que saem dele) nunca são cortados. */
+#p2-prioridade{width:100%;max-width:none;height:100%;max-height:none;margin:0;padding:0;overflow:auto;border:0;border-radius:0;outline:0;background:none;box-shadow:none}
+.p2-regras{width:min(660px,calc(100% - 48px));margin:86px auto 24px;padding:16px;border-radius:8px;background:#fff;color:rgb(15,23,41);box-shadow:0 12px 44px #14203333}
+.p2-regras-topo,.p2-regras-titulo{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.p2-regras-topo h2{min-width:0;margin:0;font-size:16px;font-weight:600;line-height:24px}
+.p2-regras-topo button{flex:none;height:28px;min-height:28px;padding:0 10px;border:1px solid rgb(229,231,235);border-radius:8px;background:#fff;color:rgb(15,23,41);font-size:12px;font-weight:500;line-height:16px}
+.p2-regras>.p2-dialog-error{margin-top:8px}
+.p2-regras-titulo{margin:12px 0 4px}
+.p2-regras-nota{margin:12px 0 0;font-size:11px;line-height:16px;color:rgb(107,114,128)}
+.p2-regras .p2-envio>thead>tr{height:28px}
+.p2-regras .p2-envio>thead>tr>th{width:33%}
+.p2-regras .p2-envio>thead>tr>th:first-child{width:34%}
+.p2-regras [data-regras=especificas]>thead>tr>th:is(:nth-child(2),:nth-child(3)){width:18%}
+.p2-regras [data-regras=especificas]>thead>tr>th:nth-child(4){width:22%}
+.p2-regras [data-regras=especificas]>thead>tr>th:last-child{width:8%}
+.p2-regras .p2-envio>tbody>tr>td{position:relative}
+.p2-regras .p2-envio>tbody>tr>td:not(:first-child){padding:4px 0}
+.p2-regras .p2-regras-hora{width:56px;height:24px;min-height:24px;padding:0 6px;border:.75px solid transparent;border-radius:4px;background:transparent;color:inherit;font-size:12px;line-height:16px;text-align:center;box-shadow:none}
+.p2-regras .p2-regras-hora:focus{border-color:var(--tema)}
+.p2-regras .p2-menu{left:auto;right:0;width:256px;text-align:left}
+.p2-regras td:first-child>.p2-menu{left:0;right:auto}
+.p2-regras .catalog-bar-menu-head button{font-size:12px;font-weight:400}
+.p2-regras .p2-menu-linha{padding:4px 6px;font-size:12px;line-height:16px}
+.p2-regras .p2-menu-linha input[type=checkbox]{accent-color:var(--tema-caixa)}
+/* M-369 (03/12/2026): o resumo do estoque da tag com o mouse — o quadro da lista (.p2-side), solto na página. O
+   lugar e a altura máxima vêm da tabela (product-stock.js, resumoLugar); os lançamentos a mais rolam dentro dele. */
+.p2-envio>tbody>tr.is-open>td{background:var(--tema-cabecalho)}
+#p2-resumo{position:absolute;z-index:90}
+@media(max-width:1099.98px){.product-group[data-grupo=envio]{padding-bottom:268px}} /* o lugar dele embaixo da tabela: 16 + 240 + 12 */
+#p2-resumo .p2-frame{max-height:var(--p2-resumo-alto);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+/* Cada linha de "Reservado em" também mede 34px, para todas ficarem na altura das da tabela ao lado. */
+#p2-resumo td.p2-held{padding-top:0;padding-bottom:0}
+#p2-resumo .held-list{row-gap:0;margin:0 0 -1px}
+#p2-resumo .held-list>*{height:34px;line-height:34px}
 /* M-111 (27/11/2026): a aba Estrutura (só no produto composto) como a do Bling, nas letras da grade da
    Tabela de Preços: Tipo de estoque com a largura de 2 campos; tabela com cabeçalho 11px/600, células
    12px/400 rgb(15,23,41) em linhas de 34px, números à direita, nº no centro em cinza, a linha "Produto

@@ -570,44 +570,64 @@ def test_m229_filtros_novos_sem_cor_nova_e_bolinhas_lado_a_lado():
         assert sem_comentarios.count(cor) > m229.count(cor), cor
 
 
-# M-294 (02/12/2026): a Prioridade — no cadastro, o menu (M-366: na célula da aba Envio) no padrão
-# dos vizinhos, com o estoque à direita em cinza e o rodapé com o traço em cima; na lista, a coluna de
-# 84px e, no "Filtrar", as tags com recuo de 26px dentro de "Com prioridade". Sem cor nova. O comportamento
-# está em ui.cjs.
-def test_m294_prioridade_menu_coluna_e_recuo_sem_cor_nova():
+# M-294 (02/12/2026): a Prioridade — na lista, a coluna de 84px e, no "Filtrar", as tags com recuo de 26px dentro de
+# "Com prioridade". M-372 (03/12/2026): no cadastro, o menu de antes virou a janela "Regras de prioridade" (abaixo). Sem
+# cor nova. O comportamento está em ui.cjs.
+def test_m294_prioridade_coluna_e_recuo_sem_o_menu_de_antes():
     css = _css()
-    sem_comentarios = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
-    assert _regra(css, ".p2-envio>tbody>tr>td:last-child") == "position:relative"
-    assert _regra(css, ".p2-menu[data-p2-menu-box=prioridade]") == "width:280px"
-    # As opções e a caixinha como as da Condição (M-201): 12px em linhas de 24px, na cor do tema.
-    assert _regra(css, ".p2-menu[data-p2-menu-box=prioridade] .p2-menu-linha") == _regra(css, ".p2-menu[data-p2-menu-box=condicao] .p2-menu-linha")
-    assert _regra(css, ".p2-menu[data-p2-menu-box=prioridade] .p2-menu-linha input[type=checkbox]") == "accent-color:var(--tema-caixa)"
-    # O estoque: à direita, 12px, no cinza da nota (a estrutura da Composição, sem a letra de máquina).
-    assert _regra(css, ".p2-menu-estoque") == "margin-left:auto;padding-left:12px;font-size:12px;line-height:16px;color:rgb(107,114,128);white-space:nowrap"
-    rodape = _regra(css, ".p2-menu-rodape")
-    assert "border-top:1px solid rgb(229,231,235);" in rodape and "font-size:11px;line-height:15px;color:rgb(107,114,128);" in rodape
     assert _regra(css, ".p2-grid .p2-col-prioridade") == "width:84px"
     assert _regra(css, ".catalog-bar .p2-layout-menu label.p2-layout-sub") == "padding-left:26px"
-    # Nenhuma cor nova nas regras da M-294 (só as que o CSS já tinha antes).
-    m294 = "".join(
-        f"{s}{{{_regra(css, s)}}}"
-        for s in (".p2-menu-estoque", ".p2-menu-rodape", ".p2-menu[data-p2-menu-box=prioridade] .p2-menu-linha")
-    )
-    for cor in re.findall(r"rgb\([^)]*\)|#[0-9a-fA-F]{3,6}\b", m294):
-        assert sem_comentarios.count(cor) > m294.count(cor), cor
+    for antigo in ("data-p2-menu-box=prioridade", ".p2-menu-estoque", ".p2-menu-rodape"):
+        assert antigo not in css, antigo
+    # Nenhum texto da aba Envio, da Prioridade e da janela das regras cita o Bling.
     detalhes = (STATIC / "product-details.js").read_text(encoding="utf-8")
-    assert '<p class="p2-menu-rodape">' in detalhes and "extraClasse:'p2-menu-estoque'" in detalhes
-    assert "'Só aparecem as tags que este produto tem. Desmarcar deixa sem prioridade.'" in detalhes
-    # Nenhum texto da aba Envio e da Prioridade cita o Bling.
     trecho = detalhes[detalhes.index("// M-366 (03/12/2026): a aba Envio — uma linha") : detalhes.index("function p2Choose(value){")]
-    assert "Bling" not in trecho
+    assert "Bling" not in trecho and "regrasSalvar" in trecho
+
+
+# M-372 (03/12/2026): a janela "Regras de prioridade" — 660px (tela estreita: a largura menos 48px), a 86px do alto; quem
+# rola é a tela toda, por fora do quadro, para nenhum menu ser cortado.
+def test_m372_janela_das_regras_de_prioridade_medidas_e_cor_do_tema():
+    css = _css()
+    link = _regra(css, ".p2-envio-link")
+    assert "color:var(--tema-texto);font-size:11px;font-weight:500;" in link
+    fora = _regra(css, "#p2-prioridade")
+    for parte in ("width:100%;", "max-width:none;", "height:100%;", "max-height:none;", "overflow:auto;", "background:none;"):
+        assert parte in fora, parte
+    quadro = _regra(css, ".p2-regras")
+    assert quadro.startswith("width:min(660px,calc(100% - 48px));margin:86px auto 24px;") and "overflow" not in quadro
+    assert _regra(css, ".p2-regras-topo h2").endswith("font-size:16px;font-weight:600;line-height:24px")
+    # As tabelas são as da aba Envio, com o cabeçalho de 28px e as larguras do pedido.
+    assert _regra(css, ".p2-regras .p2-envio>thead>tr") == "height:28px"
+    especificas = ".p2-regras [data-regras=especificas]>thead>tr>th"
+    assert [
+        _regra(css, seletor)
+        for seletor in (
+            ".p2-regras .p2-envio>thead>tr>th:first-child",
+            ".p2-regras .p2-envio>thead>tr>th",
+            f"{especificas}:is(:nth-child(2),:nth-child(3))",
+            f"{especificas}:nth-child(4)",
+            f"{especificas}:last-child",
+        )
+    ] == ["width:34%", "width:33%", "width:18%", "width:22%", "width:8%"]
+    hora = _regra(css, ".p2-regras .p2-regras-hora")
+    assert hora.startswith("width:56px;") and "border:.75px solid transparent;" in hora, "a caixa só aparece ao clicar"
+    assert _regra(css, ".p2-regras .p2-regras-hora:focus") == "border-color:var(--tema)"
+    assert "width:256px;" in _regra(css, ".p2-regras .p2-menu")
+    assert _regra(css, ".p2-regras .p2-menu-linha") == _regra(css, ".p2-menu[data-p2-menu-box=condicao] .p2-menu-linha")
+    assert _regra(css, ".p2-regras .p2-menu-linha input[type=checkbox]") == "accent-color:var(--tema-caixa)"
+    # Nenhuma cor nova (só as que o CSS já tinha antes).
+    sem_comentarios = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    m372 = "".join(re.findall(r"^(?:#p2-prioridade|\.p2-regras|\.p2-envio-link)[^\n]*$", sem_comentarios, flags=re.M))
+    for cor in re.findall(r"rgb\([^)]*\)|#[0-9a-fA-F]{3,8}\b", m372):
+        assert sem_comentarios.count(cor) > m372.count(cor), cor
 
 
 # M-366 (03/12/2026): a aba Envio — a faixa de 22px e a tabela das tags, com as medidas do pedido e a cor do
 # cabeçalho do tema (a linha sob o mouse, só a de tag que o produto tem). O comportamento está em ui.cjs.
 def test_m366_tabela_da_aba_envio_medidas_e_cor_do_tema():
     css = _css()
-    assert _regra(css, ".p2-envio-faixa") == "height:22px"
+    assert _regra(css, ".p2-envio-faixa").endswith(";height:22px")
     assert "border:1px solid rgb(229,231,235);border-radius:4px" in _regra(css, ".p2-envio-moldura")
     assert _regra(css, ".p2-envio>thead>tr") == "height:48px"
     assert _regra(css, ".p2-envio>:not(thead)>tr") == "height:34px"
@@ -620,6 +640,24 @@ def test_m366_tabela_da_aba_envio_medidas_e_cor_do_tema():
     assert "border:0;border-top:1px solid" in linha and "font-size:12px;" in linha and "font-weight:400;" in linha
     assert _regra(css, ".p2-envio>tfoot>tr>td") == "font-weight:700"
     assert _regra(css, ".p2-envio>tbody>tr[data-envio-sku]:hover>td") == "background:var(--tema-cabecalho)"
+
+
+# M-369 (03/12/2026): o resumo do estoque na aba Envio é o quadro da lista, sem medida própria fora o lugar: o que é
+# só dele não muda largura, letra, borda nem cor, e cada linha mede os 34px da tabela ao lado.
+def test_m369_resumo_do_estoque_na_aba_envio_sem_medida_propria():
+    css = _css()
+    assert _regra(css, ".p2-envio>tbody>tr.is-open>td") == "background:var(--tema-cabecalho)"
+    assert re.findall(r"#p2-resumo([^{,]*)\{([^}]*)\}", css) == [
+        ("", "position:absolute;z-index:90"),
+        (" .p2-frame", "max-height:var(--p2-resumo-alto);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin"),
+        (" td.p2-held", "padding-top:0;padding-bottom:0"),
+        (" .held-list", "row-gap:0;margin:0 0 -1px"),
+        (" .held-list>*", "height:34px;line-height:34px"),
+    ]
+    js = (STATIC / "product-stock.js").read_text(encoding="utf-8")
+    assert "const RESUMO_ABRE=250,RESUMO_FECHA=220,RESUMO_VAO=16,RESUMO_LARGURA=400;" in js
+    trecho = js[js.index("// ═══ M-369") :]
+    assert "Bling" not in trecho and trecho.count("sideStockPanel(") == 1 and 'class="p2-' not in trecho
 
 
 # M-121 (28/11/2026): no cadastro do produto o Atualizar do canto some (o botão fica na página) e o Fechar
