@@ -11,6 +11,8 @@
 // e mostra o de TODOS (prop `departamentos`: uma leitura por departamento, as mesmas linhas
 // juntas), com o filtro Departamento ▾ e a coluna Departamento. Com um departamento só (as
 // props de antes) é a tela de antes.
+// 04/12/2026 (pedido do Marco, depois): clicar na linha abre, embaixo dela, a Tarefa, o
+// Resumo, o detalhe do erro e a Melhoria por inteiro; clicar de novo fecha (caso 7b).
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -241,7 +243,7 @@ const EXEMPLO = [
   const props = { segmentId: 'seg-celular', departamentoNome: 'Celular' }
   const nomes = ['OPCOES_FILTRO', 'filtrosIniciais', 'filtrosLinhas', 'filtroLayoutAberto', 'marcarOpcaoFiltro',
     'erroDaBusca', 'zerarFiltrosResumo', 'plataformasDesmarcadas', 'contasDesmarcadas', 'equipesDesmarcadas', 'buscaContas',
-    'editandoId', 'textoMelhoria', 'desistirMelhoria', 'linhas', 'cortado', 'deptos', 'deptosDesmarcados']
+    'editandoId', 'textoMelhoria', 'desistirMelhoria', 'linhas', 'cortado', 'deptos', 'deptosDesmarcados', 'abertas']
   const m = modulo(nomes, {
     props,
     watch: (fonte, fn) => { assert.equal(fonte(), 'seg-celular'); cb = fn },
@@ -255,6 +257,7 @@ const EXEMPLO = [
   m.deptosDesmarcados.value = ['seg-celular']
   m.buscaContas.value = 'ki'
   m.editandoId.value = 'r1'
+  m.abertas.value = new Set(['r1', 'r2'])
   m.linhas.value = EXEMPLO
   m.cortado.value = true
   carregou = 0
@@ -264,6 +267,7 @@ const EXEMPLO = [
   assert.deepEqual([m.plataformasDesmarcadas.value, m.contasDesmarcadas.value, m.equipesDesmarcadas.value, m.deptosDesmarcados.value], [[], [], [], []])
   assert.equal(m.buscaContas.value, '')
   assert.equal(m.editandoId.value, null, 'o campo da Melhoria aberto fecha')
+  assert.equal(m.abertas.value.size, 0, 'as linhas abertas fecham (04/12/2026)')
   assert.deepEqual(m.linhas.value, [], 'nada do departamento anterior fica na tela')
   assert.equal(m.cortado.value, false)
   assert.equal(carregou, 1, 'busca o departamento novo')
@@ -499,6 +503,71 @@ async function main() {
   console.log('pricing-resumo: melhoria ok')
 }
 
+// ---------- 7b) abrir a linha: o clique abre e fecha; a Melhoria com erro abre o campo e a linha
+{
+  const abriuCampo = []
+  let selecionado = ''
+  const nomes = ['abertas', 'temTextoSelecionado', 'alternarLinha', 'nColunas', 'quemEscreveuMelhoria',
+    'editandoId', 'cliqueNaMelhoria']
+  const variosDeptos = ref(false)
+  const ocultas = ref([])
+  const m = modulo(nomes, {
+    variosDeptos,
+    ITENS_LAYOUT: [{ chave: 'erro' }, { chave: 'melhoria' }, { chave: 'resumo' }],
+    mostraColuna: (c) => !ocultas.value.includes(c),
+    textoDataHora: P.textoDataHora,
+    abrirMelhoria: async (l) => { abriuCampo.push(l.id) },
+    window: { getSelection: () => selecionado },
+  }, nomes)
+  const [atlas, kia] = P.ordenarLinhas(EXEMPLO).map((l) => ({ ...l }))
+  assert.equal(atlas.erro, true)
+  assert.equal(kia.erro, false)
+  // Nada aberto ao chegar; o clique abre, outro clique fecha; várias de uma vez.
+  assert.deepEqual([...m.abertas.value], [])
+  m.alternarLinha(atlas.id)
+  assert.deepEqual([...m.abertas.value], [atlas.id])
+  m.alternarLinha(kia.id)
+  assert.deepEqual([...m.abertas.value], [atlas.id, kia.id], 'as duas abertas')
+  m.alternarLinha(atlas.id)
+  assert.deepEqual([...m.abertas.value], [kia.id])
+  // Selecionou um texto da linha (para copiar): o soltar do mouse não abre nem fecha.
+  selecionado = '41 pendências'
+  m.alternarLinha(kia.id)
+  m.alternarLinha(atlas.id)
+  assert.deepEqual([...m.abertas.value], [kia.id])
+  selecionado = ''
+  m.alternarLinha(kia.id)
+  assert.deepEqual([...m.abertas.value], [])
+  // Melhoria de linha COM erro: abre o campo e a linha; de novo, não fecha nem reabre o campo.
+  m.cliqueNaMelhoria(atlas)
+  assert.deepEqual([...m.abertas.value], [atlas.id])
+  assert.deepEqual(abriuCampo, [atlas.id])
+  m.editandoId.value = atlas.id
+  m.cliqueNaMelhoria(atlas)
+  assert.deepEqual([...m.abertas.value], [atlas.id], 'clicar no campo não fecha a linha')
+  assert.deepEqual(abriuCampo, [atlas.id])
+  // Melhoria de linha SEM erro ("—", sem campo): é o clique da linha.
+  m.cliqueNaMelhoria(kia)
+  assert.deepEqual([...m.abertas.value], [atlas.id, kia.id])
+  m.cliqueNaMelhoria(kia)
+  assert.deepEqual([...m.abertas.value], [atlas.id])
+  assert.deepEqual(abriuCampo, [atlas.id], 'sem erro não abre campo')
+  // A linha aberta ocupa a tabela inteira: 5 fixas + as do Layout à mostra + o Departamento.
+  assert.equal(m.nColunas.value, 8)
+  ocultas.value = ['resumo', 'melhoria']
+  assert.equal(m.nColunas.value, 6)
+  variosDeptos.value = true
+  assert.equal(m.nColunas.value, 7)
+  ocultas.value = []
+  assert.equal(m.nColunas.value, 9)
+  // Quem escreveu a melhoria e quando (Brasília), embaixo do texto inteiro.
+  assert.equal(m.quemEscreveuMelhoria({ melhoria_por_nome: 'israel', melhoria_em: '2026-12-01T17:00:00Z' }), 'por israel em 01/12/2026 14:00')
+  assert.equal(m.quemEscreveuMelhoria({ melhoria_por_nome: null, melhoria_em: '2026-12-01T17:00:00Z' }), 'em 01/12/2026 14:00')
+  assert.equal(m.quemEscreveuMelhoria({ melhoria_por_nome: 'israel', melhoria_em: null }), 'por israel')
+  assert.equal(m.quemEscreveuMelhoria({ melhoria_por_nome: null, melhoria_em: null }), '')
+  console.log('pricing-resumo: abrir a linha ok')
+}
+
 // ---------- 8) Excel: linhas da tela e colunas à vista
 {
   const rows = P.filtrarLinhas(P.ordenarLinhas(EXEMPLO), { plataformas: [], contas: [], equipes: [], erro: new Set(['nao']) })
@@ -602,12 +671,27 @@ async function main() {
   // Linhas de 34px só com o traço de cima; 12px; sem linhas verticais nem de grupo.
   // M-237 (02/12/2026): .tabela-padrao; a linha com o mouse vem dela (saiu o hover próprio).
   assert.match(tabela, /<table class="tabela-padrao w-full min-w-\[1000px\] table-fixed text-xs border-collapse">/)
-  assert.match(tabela, /class="h-\[34px\] border-t"\s*data-linha-resumo/)
+  // 04/12/2026: a linha é clicável (abre o texto inteiro embaixo) e entra no Tab (Enter abre).
+  assert.match(tabela, /<template v-for="l in linhasFiltradas" :key="l\.id">\s*<tr\s+class="h-\[34px\] border-t cursor-pointer"\s+tabindex="0"\s+:aria-expanded="abertas\.has\(l\.id\)"\s+data-linha-resumo\s+@click="alternarLinha\(l\.id\)"\s+@keydown\.enter\.self\.prevent="alternarLinha\(l\.id\)"\s*>/)
   assert.doesNotMatch(tabela, /hover:bg-/)
   assert.match(tpl, /<div class="border rounded overflow-auto [^"]*"[^>]*data-tabela-resumo>/)
   assert.doesNotMatch(tabela, /border-border|border-r|border-l|border-x|divide-/, 'sem linhas verticais')
-  assert.equal((tabela.match(/<tr/g) || []).length, 2, 'cabeçalho e linha de dado; sem linha de grupo')
-  const corpo = tabela.slice(tabela.indexOf('<tbody>'), tabela.indexOf('</tbody>'))
+  assert.equal((tabela.match(/<tr/g) || []).length, 3, 'cabeçalho, linha de dado e a linha aberta; sem linha de grupo')
+  // A linha aberta (04/12/2026): só para a linha clicada, uma célula da largura da tabela
+  // (colspan), com a Tarefa, o Resumo, o detalhe do erro e a Melhoria inteiros, quebrando linha.
+  const iDet = tabela.indexOf('<tr v-if="abertas.has(l.id)" data-detalhe-resumo>')
+  assert.ok(iDet > 0, 'a linha aberta existe')
+  const det = tabela.slice(iDet, tabela.indexOf('</tr>', iDet))
+  assert.equal((det.match(/<td\b/g) || []).length, 1, 'uma célula só')
+  assert.match(det, /<td :colspan="nColunas" class="px-2 pt-1 pb-3 text-left text-xs font-normal bg-muted\/40">/)
+  assert.doesNotMatch(det, /truncate|@click/, 'nada cortado; clicar no texto aberto não fecha')
+  assert.deepEqual([...det.matchAll(/<dt [^>]*>([^<]*)<\/dt>/g)].map((x) => x[1]), ['Tarefa', 'Resumo', 'Erro', 'Melhoria'])
+  assert.match(det, /<dd class="whitespace-pre-wrap break-words leading-4" data-detalhe="tarefa">\{\{ l\.tarefa \}\}<\/dd>/)
+  assert.match(det, /<dd class="whitespace-pre-wrap break-words leading-4" data-detalhe="resumo">\{\{ l\.resumo \|\| '—' \}\}<\/dd>/)
+  assert.match(det, /<template v-if="l\.erro && l\.erro_detalhe">\s*<dt[^>]*>Erro<\/dt>\s*<dd[^>]*data-detalhe="erro">\{\{ l\.erro_detalhe \}\}<\/dd>/)
+  assert.match(det, /<template v-if="l\.erro">\s*<dt[^>]*>Melhoria<\/dt>\s*<dd[^>]*data-detalhe="melhoria">\s*<template v-if="l\.melhoria">\{\{ l\.melhoria \}\}<span v-if="quemEscreveuMelhoria\(l\)" class="block text-\[11px\] text-muted-foreground">\{\{ quemEscreveuMelhoria\(l\) \}\}<\/span><\/template>\s*<span v-else class="text-muted-foreground">Ainda sem melhoria\.<\/span>/)
+  // (o corpo conferido daqui para baixo é a linha de dado, sem a aberta.)
+  const corpo = tabela.slice(tabela.indexOf('<tbody>'), iDet)
   const tds = [...corpo.matchAll(/<td\b([^>]*)>/g)].map((m) => m[1])
   // (a 1ª é a do Departamento, só com vários na tela.)
   assert.match(tds[0], /^ v-if="variosDeptos" class="px-2 py-1 text-left" data-coluna="departamento"$/)
@@ -630,7 +714,8 @@ async function main() {
   assert.match(mel, /@keydown\.enter\.prevent="gravarMelhoria"\s*@keydown\.escape\.prevent="desistirMelhoria"\s*@blur="gravarMelhoria"/)
   assert.match(mel, /<div v-else-if="l\.melhoria" class="truncate" :title="l\.melhoria">/)
   assert.match(mel, /<div v-else class="truncate text-muted-foreground" data-escreva-melhoria>Escreva a melhoria<\/div>/)
-  assert.match(mel, /@click="l\.erro && editandoId !== l\.id && abrirMelhoria\(l\)"/)
+  // O clique da Melhoria é dela (.stop): com erro abre o campo e a linha; sem erro, a linha.
+  assert.match(mel, /@click\.stop="cliqueNaMelhoria\(l\)"/)
   // Sem Ajuda nova.
   assert.doesNotMatch(setup, /useAjuda/)
   console.log('pricing-resumo: template ok')
@@ -643,7 +728,8 @@ async function main() {
   assert.deepEqual(out.errors, [], 'template compila')
   for (const b of ['linhasFiltradas', 'OPCOES_DATA', 'ITENS_LAYOUT', 'OPCOES_FILTRO', 'filtroLayoutLigado', 'filtroLinhaLigado',
     'escolherData', 'aplicarPeriodo', 'gravarMelhoria', 'desistirMelhoria', 'abrirMelhoria', 'exportarExcel', 'atualizar',
-    'textoDataHora', 'textoEquipe', 'rotuloPlataforma', 'mostraColuna', 'mostrarColuna', 'marcarColunasLayout']) {
+    'textoDataHora', 'textoEquipe', 'rotuloPlataforma', 'mostraColuna', 'mostrarColuna', 'marcarColunasLayout',
+    'abertas', 'alternarLinha', 'cliqueNaMelhoria', 'nColunas', 'quemEscreveuMelhoria']) {
     assert.ok(script.bindings[b], `${b} exposto ao template`)
   }
   // Props do contrato: segmentId e departamentoNome, mais o slug do ?dept= (departamento);

@@ -37,6 +37,12 @@
 // a coluna Departamento. As linhas são as mesmas de antes — nada some e nada
 // soma diferente; só deixaram de ficar separadas por botão. Sem
 // `departamentos`, um só (segmentId/departamento/departamentoNome), como era.
+//
+// 04/12/2026 (pedido do Marco): clicar na linha ABRE, embaixo dela, a Tarefa, o
+// Resumo, o detalhe do erro e a Melhoria por inteiro (com quem escreveu e
+// quando) — na linha eles ficam cortados com "…". Clicar de novo fecha; várias
+// podem ficar abertas. O clique na Melhoria de linha com erro continua abrindo
+// o campo e também abre a linha (para ler tudo enquanto escreve).
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { AlertCircle, Check, ChevronDown, Download, RefreshCw, Search } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
@@ -497,6 +503,7 @@ watch(() => deptos.value.map((d) => d.chave).join('|'), () => {
   equipesDesmarcadas.value = []
   buscaContas.value = ''
   desistirMelhoria()
+  abertas.value = new Set()
   linhas.value = []
   cortado.value = false
   void carregar()
@@ -505,6 +512,34 @@ watch(() => deptos.value.map((d) => d.chave).join('|'), () => {
 // Atualizar: busca de novo, como em Cadastros › Lojas (os filtros ficam).
 function atualizar() {
   void carregar()
+}
+
+// ---------------------------------------------------------------- Abrir a linha
+// Clicar na linha abre o texto inteiro embaixo dela; clicar de novo fecha.
+// Guarda os ids abertos (várias de uma vez). Soltar o mouse depois de
+// selecionar um texto da linha (para copiar) não abre nem fecha.
+const abertas = ref<Set<string>>(new Set())
+function temTextoSelecionado(): boolean {
+  if (typeof window === 'undefined' || typeof window.getSelection !== 'function') return false
+  return String(window.getSelection() ?? '') !== ''
+}
+function alternarLinha(id: string) {
+  if (temTextoSelecionado()) return
+  const s = new Set(abertas.value)
+  if (s.has(id)) s.delete(id)
+  else s.add(id)
+  abertas.value = s
+}
+// A linha aberta ocupa a tabela inteira: as 5 colunas fixas, o Departamento
+// (com vários na tela) e as do Layout que estiverem à mostra.
+const nColunas = computed(() =>
+  5 + (variosDeptos.value ? 1 : 0) + ITENS_LAYOUT.filter((item) => mostraColuna(item.chave)).length)
+// "por israel em 01/12/2026 14:00" embaixo da melhoria inteira.
+function quemEscreveuMelhoria(l: ResumoOut): string {
+  return [
+    l.melhoria_por_nome ? `por ${l.melhoria_por_nome}` : '',
+    l.melhoria_em ? `em ${textoDataHora(l.melhoria_em)}` : '',
+  ].filter(Boolean).join(' ')
 }
 
 // ---------------------------------------------------------------- Melhoria
@@ -538,6 +573,18 @@ async function abrirMelhoria(l: ResumoOut) {
 function desistirMelhoria() {
   editandoId.value = null
   textoMelhoria.value = ''
+}
+
+// O clique na célula da Melhoria. Linha com erro: abre o campo, como sempre, e
+// deixa a linha aberta (só abre, nunca fecha: quem está escrevendo lê o resumo
+// inteiro embaixo). Linha sem erro não tem campo: é o clique da linha.
+function cliqueNaMelhoria(l: ResumoOut) {
+  if (!l.erro) {
+    alternarLinha(l.id)
+    return
+  }
+  if (!abertas.value.has(l.id)) abertas.value = new Set([...abertas.value, l.id])
+  if (editandoId.value !== l.id) void abrirMelhoria(l)
 }
 
 // Enter ou sair do campo. Vazio ou igual ao gravado: nada a gravar (o
@@ -1020,7 +1067,8 @@ onMounted(() => {
     <!-- Tabela no visual da sub-aba Tabela de Preços (M-198): moldura fina com
          raio de 4px, cabeçalho branco, nenhuma linha vertical e cada linha só
          com o traço de cima. Larguras fixas (table-fixed); Tarefa e Resumo
-         dividem o resto e cortam com "…" (inteiro ao passar o mouse).
+         dividem o resto e cortam com "…" (inteiro ao passar o mouse e, desde
+         04/12/2026, ao clicar na linha: abre embaixo dela).
          M-237 (02/12/2026): .tabela-padrao (globals.css): cabeçalho e linha com o
          mouse na cor do tema, letra preta (11px/700 no cabeçalho, 12px/400 nas
          células); saiu o hover próprio. "Escreva a melhoria" continua cinza. -->
@@ -1042,12 +1090,16 @@ onMounted(() => {
           </tr>
         </thead>
         <tbody>
-          <!-- Linhas de 34px, só com o traço de cima; 12px. -->
+          <!-- Linhas de 34px, só com o traço de cima; 12px. Clicar na linha (ou
+               Enter com ela em foco) abre e fecha o texto inteiro embaixo dela. -->
+          <template v-for="l in linhasFiltradas" :key="l.id">
           <tr
-            v-for="l in linhasFiltradas"
-            :key="l.id"
-            class="h-[34px] border-t"
+            class="h-[34px] border-t cursor-pointer"
+            tabindex="0"
+            :aria-expanded="abertas.has(l.id)"
             data-linha-resumo
+            @click="alternarLinha(l.id)"
+            @keydown.enter.self.prevent="alternarLinha(l.id)"
           >
             <td v-if="variosDeptos" class="px-2 py-1 text-left" data-coluna="departamento">
               <div class="truncate">{{ nomeDoDepto(l.depto) || '—' }}</div>
@@ -1078,7 +1130,7 @@ onMounted(() => {
                 { 'cursor-pointer': l.erro && editandoId !== l.id, 'ring-2 ring-blue-500 ring-inset': editandoId === l.id },
               ]"
               data-coluna="melhoria"
-              @click="l.erro && editandoId !== l.id && abrirMelhoria(l)"
+              @click.stop="cliqueNaMelhoria(l)"
             >
               <template v-if="!l.erro">—</template>
               <input
@@ -1099,6 +1151,32 @@ onMounted(() => {
               <div v-else class="truncate text-muted-foreground" data-escreva-melhoria>Escreva a melhoria</div>
             </td>
           </tr>
+          <!-- A linha aberta: uma célula só, da largura da tabela (sem a cor do
+               mouse e sem traço, pela .tabela-padrao). Tarefa, Resumo, o detalhe
+               do erro e a Melhoria por inteiro, quebrando linha; dá para
+               selecionar e copiar (o clique aqui não fecha). -->
+          <tr v-if="abertas.has(l.id)" data-detalhe-resumo>
+            <td :colspan="nColunas" class="px-2 pt-1 pb-3 text-left text-xs font-normal bg-muted/40">
+              <dl class="grid max-w-[1100px] grid-cols-[64px_minmax(0,1fr)] gap-x-3 gap-y-1.5">
+                <dt class="text-[11px] font-semibold leading-4 text-muted-foreground">Tarefa</dt>
+                <dd class="whitespace-pre-wrap break-words leading-4" data-detalhe="tarefa">{{ l.tarefa }}</dd>
+                <dt class="text-[11px] font-semibold leading-4 text-muted-foreground">Resumo</dt>
+                <dd class="whitespace-pre-wrap break-words leading-4" data-detalhe="resumo">{{ l.resumo || '—' }}</dd>
+                <template v-if="l.erro && l.erro_detalhe">
+                  <dt class="text-[11px] font-semibold leading-4 text-muted-foreground">Erro</dt>
+                  <dd class="whitespace-pre-wrap break-words leading-4" data-detalhe="erro">{{ l.erro_detalhe }}</dd>
+                </template>
+                <template v-if="l.erro">
+                  <dt class="text-[11px] font-semibold leading-4 text-muted-foreground">Melhoria</dt>
+                  <dd class="whitespace-pre-wrap break-words leading-4" data-detalhe="melhoria">
+                    <template v-if="l.melhoria">{{ l.melhoria }}<span v-if="quemEscreveuMelhoria(l)" class="block text-[11px] text-muted-foreground">{{ quemEscreveuMelhoria(l) }}</span></template>
+                    <span v-else class="text-muted-foreground">Ainda sem melhoria.</span>
+                  </dd>
+                </template>
+              </dl>
+            </td>
+          </tr>
+          </template>
         </tbody>
       </table>
     </div>
