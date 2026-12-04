@@ -471,6 +471,58 @@ def test_removal_keeps_history_blocks_sales_and_refuses_stock_or_structure(erp):
         assert [r["version"] for r in product_details.history(db, "novo")] == [2, 1]
 
 
+def status(erp, sku):
+    with erp.connection() as db:
+        return product_details.details(db, sku)["status"]
+
+
+def kit_with_part(erp, kit="b1.12.20", part="b1.20"):
+    run(erp, "product.create", {"sku": part, "name": "Peça"})
+    components = [{"sku": part, "quantity": "1"}]
+    run(
+        erp,
+        "product.create",
+        {"sku": kit, "name": "Kit", "kind": "kit", "components": components},
+    )
+    return kit, part
+
+
+def test_m461_only_a_deleted_kit_lets_its_part_be_deleted(erp):
+    kit, part = kit_with_part(erp)
+    refusal = "Para excluir, b1.20 compõe b1.12.20"
+    with pytest.raises(ERPError, match=refusal):
+        run(erp, "product.delete", {"items": batch_items(erp, part)})
+    update(erp, sku=kit, status="inactive")
+    with pytest.raises(ERPError, match=refusal):
+        run(erp, "product.delete", {"items": batch_items(erp, part)})
+    assert status(erp, part) == "active"
+    run(erp, "product.delete", {"items": batch_items(erp, kit)})
+    # Only deleting looks past the deleted kit: turning its part into a service is still refused.
+    with pytest.raises(ERPError, match="Para virar serviço, b1.20 compõe"):
+        run(erp, "product.update", {"sku": part, "version": 0, "data": {}, "type": "service"})
+    run(erp, "product.delete", {"items": batch_items(erp, part)})
+    assert status(erp, part) == "deleted"
+
+
+def test_m461_a_kit_comes_back_only_with_its_parts(erp):
+    kit, part = kit_with_part(erp)
+    run(erp, "product.create", {"sku": "solto", "name": "Solto"})
+    # Kit and part in the same selection, in any order.
+    run(erp, "product.delete", {"items": batch_items(erp, part, kit, "solto")})
+    with pytest.raises(ERPError, match="b1.12.20 usa peça excluída: b1.20") as refused:
+        run(erp, "product.restore", {"items": batch_items(erp, "solto", kit)})
+    assert refused.value.status == 409
+    assert status(erp, "solto") == status(erp, kit) == "deleted"
+    with pytest.raises(ERPError, match="b1.20"):
+        run(erp, "product.clone", {"sku": kit, "new_sku": "b1.copia", "name": "Cópia"})
+    run(erp, "product.restore", {"items": batch_items(erp, kit, part)})
+    assert status(erp, kit) == status(erp, part) == "inactive"
+    run(erp, "product.delete", {"items": batch_items(erp, kit, part)})
+    run(erp, "product.restore", {"items": batch_items(erp, part)})
+    run(erp, "product.restore", {"items": batch_items(erp, kit)})
+    assert status(erp, kit) == "inactive"
+
+
 def test_clone_copies_register_without_codes_or_stock(erp):
     update(
         erp,

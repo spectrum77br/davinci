@@ -56,11 +56,28 @@ def _require_no_stock(db, sku, message):
             raise ERPError("product_has_stock", f"{message} {sku} ainda tem estoque.", 409)
 
 
-def _require_unused(db, sku, message):
+def _deleted(db, sku):
+    return product_details.details(db, sku)["status"] == "deleted"
+
+
+def _require_unused(db, sku, message, *, skip_deleted=False):
     _, recipes = product_structures.graph(db)
     parents = [parent for parent, parts in recipes.items() if any(p["sku"] == sku for p in parts)]
+    if skip_deleted:
+        parents = [parent for parent in parents if not _deleted(db, parent)]
     if parents:
         raise ERPError("product_in_structure", f"{message} {sku} compõe {sorted(parents)[0]}.", 409)
+
+
+def _require_parts(erp, db, sku):
+    parts = product_structures.details(db, erp.product(db, sku))["components"]
+    missing = sorted(part["sku"] for part in parts if _deleted(db, part["sku"]))
+    if missing:
+        raise ERPError(
+            "product_part_deleted",
+            f"Para restaurar, {sku} usa peça excluída: {', '.join(missing)}.",
+            409,
+        )
 
 
 def set_type(erp, db, product, raw):
@@ -251,7 +268,8 @@ def bulk_price(erp, body, actor=None):
 def _remove(erp, db, key, p, *, restore):
     if set(p) != {"items"}:
         raise ERPError("product_batch", "Selecione os produtos.")
-    for sku, version in _selected(erp, db, p["items"]):
+    selected = _selected(erp, db, p["items"])
+    for sku, version in selected:
         current = product_details.details(db, sku)
         _check_version(current, version)
         if restore:
@@ -261,7 +279,6 @@ def _remove(erp, db, key, p, *, restore):
             if current["status"] == "deleted":
                 raise ERPError("product_deleted", "O produto já está excluído: " + sku, 409)
             _require_no_stock(db, sku, "Para excluir,")
-            _require_unused(db, sku, "Para excluir,")
         data = {k: v for k, v in current.items() if k != "version"}
         # A restored product stays out of new sales until someone activates it again.
         data["status"] = "inactive" if restore else "deleted"
@@ -270,6 +287,13 @@ def _remove(erp, db, key, p, *, restore):
         from app.erp_local import catalog_follow
 
         catalog_follow.keep(erp, db, sku, "status")
+    # M-461: only after the whole selection, so a kit and its parts go (or come back) together in
+    # any order. A deleted kit holds no part; it comes back only with every part here.
+    for sku, _ in selected:
+        if restore:
+            _require_parts(erp, db, sku)
+        else:
+            _require_unused(db, sku, "Para excluir,", skip_deleted=True)
     return {"count": len(p["items"]), "external_writes": False}
 
 
