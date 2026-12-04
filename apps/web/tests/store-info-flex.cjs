@@ -62,9 +62,14 @@ async function mount({ admin = true, tags = ['.cd', '.sp'], contas = CONTAS, err
   }
   const libCategorias = {}
   new Function('exports', transpile(fs.readFileSync(path.resolve(__dirname, '../lib/categorias.ts'), 'utf8')))(libCategorias)
+  // M-444: os filtros do Layout ▾ (a lib de verdade) e o menu dele fechado (PopoverPortal não desenha).
+  const libFiltros = {}
+  new Function('exports', transpile(fs.readFileSync(path.resolve(__dirname, '../lib/importacaoFiltros.ts'), 'utf8')))(libFiltros)
   const requireMock = (name) => {
     if (name === 'vue') return { ...Vue, withAsyncContext: (fn) => [fn(), () => {}] }
     if (name === '~/lib/categorias') return libCategorias
+    if (name === '~/lib/importacaoFiltros') return libFiltros
+    if (name === 'reka-ui') return new Proxy({}, { get: (_, nome) => (nome === 'PopoverPortal' ? { render: () => null } : { setup: (_p, { slots }) => () => slots.default?.() }) })
     if (name === '~/lib/menuCelula') return { vMenuCelula: {} }
     if (name === 'lucide-vue-next') return new Proxy({}, { get: () => ({ render: () => Vue.h('i') }) })
     return require(name)
@@ -108,11 +113,15 @@ async function run() {
   assert.doesNotMatch(html, /End\. Dev\./)
   const colunas = html.match(/<thead[\s\S]*?<\/thead>/)[0].match(/<th /g).length
   assert.equal(colunas, 26)
-  const inteiras = [...descriptor.template.content.matchAll(/colSpan="(\d+)"/g)].map((m) => Number(m[1]))
-  assert.deepEqual(inteiras, [26, 26, 26], 'grupo, carregando… e nenhuma conta')
+  // M-444: grupo, carregando… e nenhuma conta ocupam as colunas à vista (26 com todas).
+  const inteiras = [...descriptor.template.content.matchAll(/:colspan="(\w+)"/g)].map((m) => m[1])
+  assert.deepEqual(inteiras, ['totalColunas', 'totalColunas', 'larguraNovaConta', 'totalColunas'], 'carregando…, nenhuma conta, conta nova e grupo')
+  assert.doesNotMatch(descriptor.template.content, /colSpan="\d+"/, 'nenhum colSpan fixo')
+  assert.equal(s.totalColunas, 26)
   s.showAdd = true
   const nova = (await adm.render()).match(/<tr class="bg-blue-50\/40[\s\S]*?<\/tr>/)[0]
-  assert.equal(nova.match(/<td/g).length, colunas, 'a linha de conta nova')
+  const largura = [...nova.matchAll(/<td(?: colspan="(\d+)")?/g)].reduce((t, m) => t + Number(m[1] || 1), 0)
+  assert.equal(largura, colunas, 'a linha de conta nova')
   s.showAdd = false
   // o valor na célula e no cartão do celular (depois do endereço de devolução, só leitura)
   assert.deepEqual(celulas(html).sort(), ['.sp', '.sp', '—', '—', '—'])

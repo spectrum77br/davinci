@@ -49,9 +49,14 @@ async function mount(admin) {
   }
   const libCategorias = {}
   new Function('exports', transpile(fs.readFileSync(path.resolve(__dirname, '../lib/categorias.ts'), 'utf8')))(libCategorias)
+  // M-444: os filtros do Layout ▾ (a lib de verdade) e o menu dele fechado (PopoverPortal não desenha).
+  const libFiltros = {}
+  new Function('exports', transpile(fs.readFileSync(path.resolve(__dirname, '../lib/importacaoFiltros.ts'), 'utf8')))(libFiltros)
   const requireMock = (name) => {
     if (name === 'vue') return { ...Vue, withAsyncContext: (fn) => [fn(), () => {}] }
     if (name === '~/lib/categorias') return libCategorias
+    if (name === '~/lib/importacaoFiltros') return libFiltros
+    if (name === 'reka-ui') return new Proxy({}, { get: (_, nome) => (nome === 'PopoverPortal' ? { render: () => null } : { setup: (_p, { slots }) => () => slots.default?.() }) })
     if (name === '~/lib/menuCelula') return { vMenuCelula: {} }
     if (name === 'lucide-vue-next') return new Proxy({}, { get: () => ({ render: () => Vue.h('i') }) })
     return require(name)

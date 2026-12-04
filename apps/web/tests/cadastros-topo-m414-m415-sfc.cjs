@@ -132,7 +132,9 @@ async function tela(qual, { user = ADMIN, legendas = [legenda(1), legenda(2, { a
 }
 const texto = (h) => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
 const topoDe = (h) => h.slice(h.indexOf('data-cadastros-topo'), h.indexOf('data-cadastros-barra'))
-const barraDe = (h) => { const i = h.indexOf('data-cadastros-barra'); return h.slice(i, h.indexOf('</div></div>', i)) }
+// M-444: o menu do Layout ▾ (popover-portal) abre fora da barra.
+const semMenu = (h) => h.replace(/<(popover-portal|PopoverPortal)>[\s\S]*?<\/\1>/g, '')
+const barraDe = (t) => { const h = semMenu(t), i = h.indexOf('data-cadastros-barra'); return h.slice(i, h.indexOf('</div></div>', i)) }
 // As peças da barra, na ordem da tela, pelas marcas.
 const ordemDe = (h) => [...barraDe(h).matchAll(/data-(?:acao|campo)="([^"]+)"/g)].map((m) => m[1])
 
@@ -140,7 +142,8 @@ const ordemDe = (h) => [...barraDe(h).matchAll(/data-(?:acao|campo)="([^"]+)"/g)
 const PEDIDO = {
   marcas: [['busca', 'inativas', 'atualizar', 'nova-marca'], 1, 'marcas', 2, /Marcas da operação/],
   redes: [['busca', 'todas-marcas', 'como-verificar', 'atualizar', 'nova-conta'], 1, 'redes_sociais', 2, /Como na planilha/],
-  contas: [['busca', 'plataforma', 'arquivadas', 'atualizar', 'nova-conta'], 1, 'lojas_info', 1, /Cadastros completos das contas|clique em qualquer célula/],
+  // M-444 (04/12/2026): saiu o menu de plataforma; entrou o Layout ▾; Arquivadas depois do Atualizar.
+  contas: [['busca', 'layout', 'atualizar', 'arquivadas', 'nova-conta'], 1, 'lojas_info', 1, /Cadastros completos das contas|clique em qualquer célula/],
   emails: [['atualizar'], 0, 'email_padroes', 1, /E-mails das marcas|Os endereços do Tuta/],
   imobilizado: [['busca', 'responsavel', 'status', 'atualizar', 'novo-item'], null, null, 1, /Bens da empresa|Meus itens|sob a sua responsabilidade/],
   legendas: [['marca', 'atualizar', 'nova-variacao'], 1, 'marketing_criativos', 1, /Biblioteca de legendas|variaç(ão|ões)\(/],
@@ -175,7 +178,7 @@ const DICA = { marcas: 'buscar marca, domínio', redes: 'buscar marca, @conta, e
     // A barra, na ordem; botões e menus de 28px; a busca de 384px com lupa; Atualizar e + Novo cheios.
     assert.deepEqual(ordemDe(h), barra, `${qual}: ${barra.join(' | ')}`)
     const b = p.template.slice(p.template.indexOf('<template #barra>'), p.template.indexOf('</CadastrosTopo>'))
-    for (const btn of b.match(/<button\b[\s\S]*?>/g)) assert.match(btn, /class="btn btn-sm (btn-primary )?h-7 py-0"/, `${qual}: botão de 28px (12px/500, raio 8px)`)
+    for (const btn of semMenu(b).match(/<button\b[\s\S]*?>/g)) assert.match(btn, /class="btn btn-sm (btn-primary )?h-7 py-0"/, `${qual}: botão de 28px (12px/500, raio 8px)`)
     for (const s of b.match(/<select\b[^>]*>/g) ?? []) assert.match(s, /class="h-7 rounded border border-input bg-background px-2 py-0 text-xs"/, `${qual}: menu de 28px (12px, raio 4px)`)
     if (barra.includes('busca')) assert.match(h, /<div class="relative flex-1 min-w-\[200px\] max-w-sm" data-campo-busca[^>]*><i data-icone="Search"[^>]*><\/i><input[^>]*class="h-7 w-full rounded [^"]*"/, `${qual}: busca de 384 × 28px com lupa`)
     if (barra.includes('busca')) assert.ok(b.includes(`placeholder="${DICA[qual]}"`), `${qual}: a dica da busca`)
@@ -252,21 +255,23 @@ const DICA = { marcas: 'buscar marca, domínio', redes: 'buscar marca, @conta, e
     assert.equal(p.estado.showGuia, true)
   }
 
-  // ─────────────── 5) Contas: busca, plataforma e Arquivadas como antes; os menus da célula soltos da rolagem
+  // ─────────────── 5) Contas: busca e Arquivadas como antes (M-444: sem o menu de plataforma; a busca
+  // acha a plataforma); os menus da célula soltos da rolagem
   {
     const p = await tela('contas')
     const nomes = async () => [...(await p.html()).matchAll(/<tr id="store-row-([^"]+)"/g)].map((m) => m[1])
     assert.deepEqual((await nomes()).sort(), ['loja-dois', 'loja-um'])
     await p.digitar('busca', 'loja-um')
     assert.deepEqual(await nomes(), ['loja-um'])
+    await p.digitar('busca', 'temu')
+    assert.deepEqual(await nomes(), ['loja-dois'], 'a busca segue achando a plataforma')
     await p.digitar('busca', '')
-    await p.digitar('plataforma', 'temu')
-    assert.deepEqual(await nomes(), ['loja-dois'])
-    await p.digitar('plataforma', 'all')
+    assert.doesNotMatch(p.fonte, /filterPlatform|Todas plataformas|data-campo="plataforma"/, 'saiu o menu de plataforma')
+    assert.match(await p.html(), /class="btn btn-sm btn-primary h-7 py-0"[^>]*data-acao="arquivadas"[^>]*>[\s\S]*?Arquivadas/, 'desligado: a cor do Atualizar')
     await p.clicar('arquivadas')
     assert.deepEqual(await nomes(), ['velha'])
     const h = await p.html()
-    assert.match(h, /class="btn btn-sm h-7 py-0 btn-primary"[^>]*data-acao="arquivadas"[^>]*>[\s\S]*?Ativas/, 'ligado: cheio na cor do tema')
+    assert.match(h, /class="btn btn-sm btn-primary h-7 py-0"[^>]*data-acao="arquivadas"[^>]*>[\s\S]*?Ativas/, 'ligado: a mesma cor, "Ativas"')
     assert.doesNotMatch(ordemDe(h).join(), /nova-conta/, 'nas arquivadas, sem + Nova conta (como antes)')
     assert.match(h, /1 contas?</, 'o telefone segue com o contador')
     assert.match(p.template, /aria-label="Contas por plataforma"/, 'e com os cartões')

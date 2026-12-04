@@ -180,11 +180,14 @@ function resto() {
     assert.doesNotMatch(si, /bg-blue-600/, 'botões azuis fixos → cor do tema')
     assert.equal((si.match(/class="px-2 py-1 rounded bg-primary text-primary-foreground hover:bg-primary\/90"/g) || []).length, 3)
     assert.match(si, /<tr v-if="canEdit && showAdd" class="bg-blue-50\/40 dark:bg-blue-900\/10">/, 'a linha nova fica (azul)')
-    assert.match(si, /<tr class="bg-muted\/60">\s*<td colSpan="26" class="px-3 py-2 text-xs font-bold uppercase/, 'a linha-título do grupo fica (M-357: nas 26 colunas)')
+    // M-444: a linha-título do grupo ocupa as colunas à vista do Layout ▾ (26 com todas).
+    assert.match(si, /<tr class="bg-muted\/60">\s*<td :colspan="totalColunas" class="px-3 py-2 text-xs font-bold uppercase/, 'a linha-título do grupo fica (nas colunas à vista)')
     // Os cinco popovers da tabela (Tipo, UF/Restrição, Horário/Sábado, desde a 0544 os tipos
     // adicionais da Impressão e, desde a M-357, o Flex, de 16px) com a caixinha na cor do tema.
     assert.equal((si.match(/type="checkbox"\s+class="accent-primary( size-4)?"/g) || []).length, 5, 'caixinhas dos 5 popovers na cor do tema')
-    assert.equal((si.match(/type="checkbox"/g) || []).length, 5)
+    // M-444: mais as 2 do Layout ▾ (colunas e valores do "Filtrar"), também na cor do tema.
+    assert.equal((si.match(/type="checkbox"\s+class="size-4 shrink-0 accent-primary"/g) || []).length, 2, 'caixinhas do Layout na cor do tema')
+    assert.equal((si.match(/type="checkbox"/g) || []).length, 7)
     // Faturador por tipo: 12px pretos (sem os 11px nem o rótulo cinza).
     assert.match(si, /class="whitespace-nowrap leading-tight"\s*>\s*<span>\{\{ DEPT_BADGE\[d\]\?\.label \|\| d \}\}:<\/span>/)
     assert.doesNotMatch(si, /text-\[11px\] leading-tight/)
@@ -193,7 +196,8 @@ function resto() {
   for (const [rel, re] of [
     ['pages/nf-cadastros.vue', /<th class="px-3 py-2 text-left">Observação<\/th>/],
     ['pages/nf-cadastros.vue', /<th class="px-3 py-2 text-left">Regra<\/th>/],
-    ['pages/store-info.vue', /<th class="px-2 py-2 w-32 text-left">End\. Envio<\/th>\s*<th class="px-2 py-2 w-32 text-left whitespace-nowrap">End\. Devolução<\/th>\s*<th class="px-2 py-2 min-w-\[70px\]">Flex<\/th>\s*<th class="px-2 py-2 min-w-\[160px\] text-left">Obs<\/th>/],
+    // M-444: cada coluna com o v-if do Layout ▾.
+    ['pages/store-info.vue', /<th v-if="vis\('shipping_address'\)" class="px-2 py-2 w-32 text-left">End\. Envio<\/th>\s*<th v-if="vis\('return_address'\)" class="px-2 py-2 w-32 text-left whitespace-nowrap">End\. Devolução<\/th>\s*<th v-if="vis\('flex_tag'\)" class="px-2 py-2 min-w-\[70px\]">Flex<\/th>\s*<th v-if="vis\('observation'\)" class="px-2 py-2 min-w-\[160px\] text-left">Obs<\/th>/],
     ['pages/companies/index.vue', /<th class="px-3 py-2 text-left">obs<\/th>/],
     ['pages/redes-sociais.vue', /v-for="col in MARCA_TEXT_COLS"\s+:key="col\.key"\s+class="px-2 py-2 text-left"/],
     ['pages/admin/segments.vue', /class="px-3 py-2 w-64 text-left"\s+title="Vai na nota/],

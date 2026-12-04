@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { ORDEM_CATEGORIAS, ordenarCategorias } from '~/lib/categorias'
 import { vMenuCelula } from '~/lib/menuCelula'
-import { Plus, RefreshCw, Search, Trash2, X, Check, Loader2, Eye, EyeOff, Copy, ExternalLink, AlertCircle, Unlink, Link2, Archive, ArchiveRestore } from 'lucide-vue-next'
+import { EM_BRANCO, caixasLigado, nomeEscondido, opcoesDeNomes, passaCaixas, type OpcaoFiltro } from '~/lib/importacaoFiltros'
+import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
+import { Plus, RefreshCw, Search, Trash2, X, Check, Loader2, Eye, EyeOff, Copy, ExternalLink, AlertCircle, Unlink, Link2, Archive, ArchiveRestore, ChevronDown } from 'lucide-vue-next'
 
 definePageMeta({
   // `/store-info.` (trailing period) shows up consistently in prod logs —
@@ -163,7 +165,6 @@ const impressoes = ref<NfRef[]>([])
 const tagsEnvio = ref<string[] | null>(null)
 const loading = ref(false)
 const error = ref<string | null>(null)
-const filterPlatform = ref<string>('all')
 const search = ref('')
 const mobileTableView = ref(false)
 async function openStoreTable(row: StoreInfo) {
@@ -195,14 +196,14 @@ async function load() {
     etiquetas.value = etqs.map((e) => ({ id: e.id, label: e.plataforma }))
     impressoes.value = imps.map((i) => ({ id: i.id, label: i.tipo }))
     tagsEnvio.value = listas?.tags_envio ?? null
+    // M-444: a busca e os filtros (que ficam) valem para a lista que chegou.
+    aplicarFiltros()
   } catch (e: any) {
     error.value = e?.data?.detail?.code || e?.message || 'erro'
   } finally {
     loading.value = false
   }
 }
-
-await load()
 
 function integrationFor(row: StoreInfo): IntegrationRef | null {
   if (!row.integration_id) return null
@@ -361,6 +362,11 @@ const TAG_OPTIONS: { slug: string; label: string }[] = [
 function tagsSabadoDe(row: StoreInfo): string[] {
   return (row.etiqueta_sabado_tags || '').split(',').map((s) => s.trim()).filter(Boolean)
 }
+// O sábado na célula de quem só vê ('' = sem sábado).
+function textoSabado(row: StoreInfo): string {
+  if (!row.etiqueta_sabado_horario && !row.etiqueta_sabado_tags) return ''
+  return `Sábado: ${row.etiqueta_sabado_horario || 'Sem horário'}${row.etiqueta_sabado_tags ? ` · ${row.etiqueta_sabado_tags}` : ''}`
+}
 async function toggleTagSabado(row: StoreInfo, slug: string) {
   if (!canEdit.value) return
   const atuais = tagsSabadoDe(row)
@@ -419,25 +425,181 @@ async function removeExcecao(row: StoreInfo, idx: number) {
   await updateField(row, 'excecoes', next.length ? next : null)
 }
 
-const sorted = computed(() => {
-  let list = [...items.value]
-  if (filterPlatform.value !== 'all') {
-    const want = normPlatform(filterPlatform.value)
-    list = list.filter((s) => normPlatform(s.platform) === want)
-  }
-  const q = search.value.trim().toLowerCase()
-  if (q) {
-    list = list.filter(
-      (s) =>
-        (s.account_name || '').toLowerCase().includes(q) ||
-        (s.cpf_name || '').toLowerCase().includes(q) ||
-        (s.email || '').toLowerCase().includes(q) ||
-        (s.cnpj || '').toLowerCase().includes(q) ||
-        s.platform.toLowerCase().includes(q),
-    )
-  }
-  return list
+// =========================================================== Layout ▾ (M-444)
+
+// M-444 (04/12/2026): saiu o menu de plataforma da barra (a busca segue achando a plataforma) e entrou o
+// Layout ▾, como o do Consórcio: as caixinhas das colunas, na ordem e com o nome do cabeçalho (a
+// última, a dos botões, não entra), e o "Filtrar" de cada uma. Vale na tabela, nas Arquivadas e no
+// cartão do celular.
+type ColunaLayout = { chave: string; rotulo: string }
+const COLUNAS: ColunaLayout[] = [
+  { chave: 'platform', rotulo: 'Plataforma' },
+  { chave: 'account_name', rotulo: 'Conta' },
+  { chave: 'nf_faturador_id', rotulo: 'Faturador' },
+  { chave: 'nf_faturador_produto_id', rotulo: 'Faturador produto' },
+  { chave: 'nf_etiqueta_id', rotulo: 'Etiqueta' },
+  { chave: 'etiqueta_horarios', rotulo: 'Horário Etiqueta' },
+  { chave: 'nf_impressao_id', rotulo: 'Impressão' },
+  { chave: 'cpf_name', rotulo: 'Responsável' },
+  { chave: 'commercial_team', rotulo: 'Equipe' },
+  { chave: 'server', rotulo: 'Servidor' },
+  { chave: 'cnpj', rotulo: 'CNPJ' },
+  { chave: 'email', rotulo: 'E-mail' },
+  { chave: 'phone', rotulo: 'Fone' },
+  { chave: 'password', rotulo: 'Senha' },
+  { chave: 'shipping_address', rotulo: 'End. Envio' },
+  { chave: 'return_address', rotulo: 'End. Devolução' },
+  { chave: 'flex_tag', rotulo: 'Flex' },
+  { chave: 'observation', rotulo: 'Obs' },
+  { chave: 'departments', rotulo: 'Tipo' },
+  { chave: 'has_pricing', rotulo: 'Tab. Preço' },
+  { chave: 'has_integration', rotulo: 'Integração' },
+  { chave: 'bling_store_id', rotulo: 'Bling ID' },
+  { chave: 'upseseller', rotulo: 'Upseller' },
+  { chave: 'uf_restrictions', rotulo: 'Restrição' },
+  { chave: 'excecoes', rotulo: 'Exceções' },
+]
+
+// As colunas escondidas ficam neste navegador (guarda as ESCONDIDAS, pelo código: coluna nova nasce à
+// vista). Valor estragado ou código desconhecido: ignorado.
+const CHAVE_COLUNAS_OCULTAS = 'storeInfo.colunasOcultas'
+function lerColunasOcultas(texto: unknown): string[] {
+  if (typeof texto !== 'string') return []
+  const lidas = texto.split(',').map((s) => s.trim()).filter((s) => COLUNAS.some((c) => c.chave === s))
+  return [...new Set(lidas)]
+}
+const colunasOcultas = ref<string[]>([])
+function vis(chave: string): boolean {
+  return !colunasOcultas.value.includes(chave)
+}
+function mostrarColuna(chave: string, sim: boolean) {
+  const resto = colunasOcultas.value.filter((c) => c !== chave)
+  colunasOcultas.value = sim ? resto : [...resto, chave]
+}
+function marcarColunas(sim: boolean) {
+  colunasOcultas.value = sim ? [] : COLUNAS.map((c) => c.chave)
+}
+const colunasVisiveis = computed(() => COLUNAS.filter((c) => vis(c.chave)))
+// + 1: a coluna dos botões (sem título), sempre à vista. É o colSpan das linhas de grupo, de
+// "carregando…" e de nenhuma conta.
+const totalColunas = computed(() => colunasVisiveis.value.length + 1)
+// Linha da Nova conta: Plataforma, Conta e os botões ficam sempre; a célula larga ocupa o resto.
+const larguraNovaConta = computed(() => Math.max(1, totalColunas.value - 3))
+
+// Lido só depois de montar (no servidor não há localStorage).
+onMounted(() => {
+  try {
+    colunasOcultas.value = lerColunasOcultas(localStorage.getItem(CHAVE_COLUNAS_OCULTAS))
+  } catch { /* navegador sem armazenamento: tudo à vista */ }
+  watch(colunasOcultas, (v) => {
+    try {
+      localStorage.setItem(CHAVE_COLUNAS_OCULTAS, v.join(','))
+    } catch { /* vale só nesta visita */ }
+  })
 })
+
+// O que a célula mostra, para o "Filtrar". Senha: só a máscara (nunca lê a senha). Tab. Preço,
+// Integração e Upseller: "Sim" ou "Não" (sem o ✕).
+function textoCelula(row: StoreInfo, chave: string): string {
+  switch (chave) {
+    case 'platform': return platformLabel(row.platform)
+    case 'nf_faturador_id':
+      if (fatMulti(row) && fatTiposDefinidos(row).length) {
+        return fatTiposDefinidos(row)
+          .map((d) => `${DEPT_BADGE[d]?.label || d}: ${nfLabel(faturadores.value, row.nf_faturador_por_tipo?.[d] || null)}`)
+          .join(', ')
+      }
+      return nfLabel(faturadores.value, row.nf_faturador_id)
+    case 'nf_faturador_produto_id': return nfLabel(faturadores.value, row.nf_faturador_produto_id)
+    case 'nf_etiqueta_id': return nfLabel(etiquetas.value, row.nf_etiqueta_id)
+    case 'etiqueta_horarios':
+      return [row.etiqueta_horarios || 'contínuo', canEdit.value ? '' : textoSabado(row)].filter(Boolean).join(', ')
+    case 'nf_impressao_id':
+      return [nfLabel(impressoes.value, row.nf_impressao_id), ...impExtrasLabels(row).map((l) => `+ ${l}`)].join(' ')
+    case 'commercial_team': return rotuloEquipeLoja(row.commercial_team)
+    case 'password': return row.has_password ? '••••••••' : '—'
+    case 'flex_tag': return flexLabel(row)
+    case 'departments':
+      return tiposEmOrdem(row).filter((d) => DEPT_BADGE[d]).map((d) => DEPT_BADGE[d]?.label || d).join(', ')
+    case 'has_pricing': return row.has_pricing ? 'Sim' : 'Não'
+    case 'has_integration': return row.has_integration ? 'Sim' : 'Não'
+    case 'upseseller': return labelTriBool(row.upseseller).replace('✕ ', '')
+    case 'uf_restrictions':
+      if (!row.uf_restrictions?.length) return '—'
+      return canEdit.value ? `${row.uf_restrictions.length} UF` : row.uf_restrictions.join(', ')
+    case 'excecoes':
+      if (!row.excecoes?.length) return '—'
+      return canEdit.value
+        ? `${row.excecoes.length} regra${row.excecoes.length > 1 ? 's' : ''}`
+        : row.excecoes.map(excecaoLabel).join('; ')
+    default: {
+      const v = (row as any)[chave]
+      return v == null ? '' : String(v)
+    }
+  }
+}
+// Vazio, "-" e "—" são o "(em branco)", que fica no fim da lista.
+const VAZIOS = new Set(['', '-', '—'])
+function valorFiltro(row: StoreInfo, chave: string): string {
+  const t = textoCelula(row, chave).trim()
+  return VAZIOS.has(t) ? EM_BRANCO : t
+}
+
+// O "Filtrar" de cada coluna guarda as DESMARCADAS (tudo marcado = sem filtro; valor novo entra
+// marcado). Não fica guardado: recarregar a página limpa.
+const filtros = reactive<Record<string, string[]>>(Object.fromEntries(COLUNAS.map((c) => [c.chave, [] as string[]])))
+// Os valores vêm de todas as contas da lista aberta (Ativas ou Arquivadas), A–Z, "(em branco)" no fim.
+const opcoes = computed<Record<string, OpcaoFiltro[]>>(() => Object.fromEntries(
+  COLUNAS.map((c) => [c.chave, opcoesDeNomes(items.value.map((r) => valorFiltro(r, c.chave)))]),
+))
+function filtroLigado(chave: string): boolean {
+  return caixasLigado(filtros[chave], opcoes.value[chave] ?? [])
+}
+const layoutLigado = computed(() => COLUNAS.some((c) => filtroLigado(c.chave)))
+
+// Quadros do "Filtrar" abertos no Layout ▾: chave -> a busca de dentro dele.
+const quadros = reactive<Record<string, string>>({})
+function alternarQuadro(chave: string) {
+  if (chave in quadros) delete quadros[chave]
+  else quadros[chave] = ''
+}
+const VALORES_SEM_BUSCA = 12
+function temBusca(chave: string): boolean {
+  return (opcoes.value[chave] ?? []).filter((o) => o.valor !== EM_BRANCO).length > VALORES_SEM_BUSCA
+}
+function marcarValor(chave: string, valor: string, sim: boolean) {
+  const resto = (filtros[chave] ?? []).filter((v) => v !== valor)
+  filtros[chave] = sim ? resto : [...resto, valor]
+}
+function marcarValores(chave: string, sim: boolean) {
+  filtros[chave] = sim ? [] : (opcoes.value[chave] ?? []).map((o) => o.valor)
+}
+
+// A busca de sempre (conta, CPF, e-mail, CNPJ e a plataforma).
+function passaNaBusca(s: StoreInfo, q: string): boolean {
+  if (!q) return true
+  return (
+    (s.account_name || '').toLowerCase().includes(q) ||
+    (s.cpf_name || '').toLowerCase().includes(q) ||
+    (s.email || '').toLowerCase().includes(q) ||
+    (s.cnpj || '').toLowerCase().includes(q) ||
+    s.platform.toLowerCase().includes(q)
+  )
+}
+
+// Busca e filtros valem juntos. Quem aparece é decidido quando a busca ou um filtro muda (e ao
+// Atualizar), não a cada edição: mudar uma célula não faz a conta sumir da tela.
+const idsVisiveis = ref(new Set<string>())
+function aplicarFiltros() {
+  const q = search.value.trim().toLowerCase()
+  const ligados = COLUNAS.filter((c) => filtroLigado(c.chave))
+  idsVisiveis.value = new Set(items.value
+    .filter((s) => passaNaBusca(s, q) && ligados.every((c) => passaCaixas(valorFiltro(s, c.chave), filtros[c.chave], opcoes.value[c.chave] ?? [])))
+    .map((s) => s.id))
+}
+watch(() => JSON.stringify([search.value, filtros]), aplicarFiltros)
+
+const sorted = computed(() => items.value.filter((s) => idsVisiveis.value.has(s.id)))
 
 // Grouped by platform (alphabetical platform order, alphabetical account_name
 // within each group). Mirrors the SSH "Lojas" view with platform headers.
@@ -618,6 +780,8 @@ async function submitNew() {
       body,
     })
     items.value.push(created)
+    // M-444: a conta nova aparece mesmo com busca ou filtro ligado.
+    idsVisiveis.value.add(created.id)
     showAdd.value = false
   } catch (e: any) {
     error.value = e?.data?.detail?.code || e?.message || 'erro'
@@ -950,7 +1114,10 @@ async function toggleDepartment(row: StoreInfo, slug: string, input: HTMLInputEl
       )
     }
     flash(row.id, 'department')
+    // M-444: gravar o Tipo relê a lista, mas é uma edição: quem está na tela continua nela.
+    const naTela = [...idsVisiveis.value]
     await load()
+    for (const id of naTela) idsVisiveis.value.add(id)
   } catch (e: any) {
     input.checked = row.departments.includes(slug)
     const code = e?.data?.detail?.code
@@ -1039,13 +1206,17 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
     error.value = copyError
   }
 }
+
+// M-444: lê depois de tudo declarado (o load() já aplica a busca e os filtros na lista que chega).
+await load()
 </script>
 
 <template>
   <div class="stores-page min-w-0 space-y-4 lg:-mb-[3px]">
     <!-- M-415 (03/12/2026): o topo de Cadastros (components/CadastrosTopo.vue), sem o título e a
-         frase da tela. Barra da esquerda: busca | Todas plataformas | Arquivadas (ligado = cheio na
-         cor do tema) | Atualizar (o antigo "recarregar") | + Nova conta. -->
+         frase da tela. M-444 (04/12/2026): barra da esquerda, numa linha: busca | Layout ▾ |
+         Atualizar | Arquivadas (com a classe e a cor do Atualizar; ligado vira "Ativas") | + Nova conta.
+         Saiu o menu de plataforma. -->
     <CadastrosTopo>
       <template #barra>
         <div class="relative flex-1 min-w-[200px] max-w-sm" data-campo-busca>
@@ -1059,15 +1230,108 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
             data-campo="busca"
           />
         </div>
-        <select v-model="filterPlatform" aria-label="Filtrar plataforma das contas" class="h-7 rounded border border-input bg-background px-2 py-0 text-xs" data-campo="plataforma">
-          <option value="all">Todas plataformas</option>
-          <option v-for="p in PLATFORMS" :key="p.value" :value="p.value">{{ p.label }}</option>
-        </select>
-        <button type="button" class="btn btn-sm h-7 py-0" :class="{ 'btn-primary': archivedView }" :disabled="loading" data-acao="arquivadas" @click="toggleArchivedView">
-          <Archive class="size-4 mr-1" /> {{ archivedView ? 'Ativas' : 'Arquivadas' }}
-        </button>
+        <!-- Layout ▾ (M-444), como o do Consórcio: as caixinhas das colunas (lembradas neste
+             navegador) e o "Filtrar" de cada uma, com o quadro logo abaixo. Filtro ligado: botão
+             cheio na cor do tema. O menu abre alinhado à esquerda do botão, sem sair da tela. -->
+        <PopoverRoot>
+          <PopoverTrigger as-child>
+            <button
+              type="button"
+              class="btn btn-sm h-7 py-0"
+              :class="layoutLigado ? 'border-primary bg-primary text-primary-foreground hover:bg-primary hover:text-primary-foreground' : ''"
+              data-acao="layout"
+              :title="layoutLigado ? 'Escolher as colunas e filtrar as contas (há filtro ligado)' : 'Escolher as colunas e filtrar as contas'"
+            >
+              Layout
+              <ChevronDown class="ml-1 h-3 w-3" />
+            </button>
+          </PopoverTrigger>
+          <PopoverPortal>
+            <PopoverContent
+              side="bottom"
+              align="start"
+              :side-offset="4"
+              :collision-padding="8"
+              data-menu-layout
+              class="z-[70] w-64 max-w-[calc(100vw-16px)] max-h-[var(--reka-popover-content-available-height)] overflow-y-auto rounded-md border bg-background p-2 shadow-lg"
+            >
+              <div class="flex h-6 items-center gap-2 px-1 text-xs">
+                <button type="button" class="text-primary hover:underline" data-layout-colunas="marcar-todas" @click="marcarColunas(true)">Marcar todas</button>
+                <span class="text-muted-foreground">·</span>
+                <button type="button" class="text-primary hover:underline" data-layout-colunas="limpar" @click="marcarColunas(false)">Limpar</button>
+              </div>
+              <div class="border-t pt-1">
+                <template v-for="c in COLUNAS" :key="c.chave">
+                  <div class="flex h-6 items-center gap-2 rounded px-1 text-xs hover:bg-muted/50" :data-layout-item="c.chave">
+                    <label class="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                      <input
+                        type="checkbox"
+                        class="size-4 shrink-0 accent-primary"
+                        :checked="vis(c.chave)"
+                        @change="mostrarColuna(c.chave, ($event.target as HTMLInputElement).checked)"
+                      />
+                      <span class="truncate">{{ c.rotulo }}</span>
+                    </label>
+                    <button
+                      type="button"
+                      class="shrink-0 text-[11px] text-primary hover:underline"
+                      :class="filtroLigado(c.chave) ? 'font-bold' : 'font-medium'"
+                      :aria-expanded="c.chave in quadros"
+                      :aria-label="`${filtroLigado(c.chave) ? 'Filtro ligado' : 'Filtrar'}: ${c.rotulo}`"
+                      :data-layout-filtrar="c.chave"
+                      @click="alternarQuadro(c.chave)"
+                    >
+                      {{ filtroLigado(c.chave) ? 'Filtro ligado' : 'Filtrar' }}
+                    </button>
+                  </div>
+                  <div
+                    v-if="c.chave in quadros"
+                    class="mx-1 mb-1 rounded border-[0.75px] bg-muted/40 px-1.5 py-1 text-xs"
+                    :data-quadro="c.chave"
+                  >
+                    <input
+                      v-if="temBusca(c.chave)"
+                      v-model="quadros[c.chave]"
+                      type="text"
+                      autocomplete="off"
+                      placeholder="Buscar..."
+                      :aria-label="`Buscar em ${c.rotulo}`"
+                      class="h-6 w-full rounded border bg-background px-1.5 text-xs"
+                    />
+                    <div class="flex h-6 items-center gap-2">
+                      <button type="button" class="text-primary hover:underline" @click="marcarValores(c.chave, true)">Marcar todas</button>
+                      <span class="text-muted-foreground">·</span>
+                      <button type="button" class="text-primary hover:underline" @click="marcarValores(c.chave, false)">Limpar</button>
+                    </div>
+                    <div class="max-h-[132px] overflow-y-auto">
+                      <label
+                        v-for="o in opcoes[c.chave]"
+                        v-show="!nomeEscondido(o, quadros[c.chave] ?? '')"
+                        :key="o.valor"
+                        class="flex h-6 cursor-pointer items-center gap-2"
+                        :title="o.rotulo"
+                      >
+                        <input
+                          type="checkbox"
+                          class="size-4 shrink-0 accent-primary"
+                          :data-valor="o.valor"
+                          :checked="!(filtros[c.chave] ?? []).includes(o.valor)"
+                          @change="marcarValor(c.chave, o.valor, ($event.target as HTMLInputElement).checked)"
+                        />
+                        <span class="truncate">{{ o.rotulo }}</span>
+                      </label>
+                    </div>
+                  </div>
+                </template>
+              </div>
+            </PopoverContent>
+          </PopoverPortal>
+        </PopoverRoot>
         <button type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="loading" data-acao="atualizar" @click="load">
           <RefreshCw class="size-4 mr-1" :class="{ 'animate-spin': loading }" /> Atualizar
+        </button>
+        <button type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="loading" data-acao="arquivadas" @click="toggleArchivedView">
+          <Archive class="size-4 mr-1" /> {{ archivedView ? 'Ativas' : 'Arquivadas' }}
         </button>
         <button v-if="canEdit && !archivedView" type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="showAdd" data-acao="nova-conta" @click="mobileTableView = true; openAdd()">
           <Plus class="size-4 mr-1" /> Nova conta
@@ -1094,29 +1358,30 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
         <div class="store-cards grid min-w-0 gap-3">
           <article v-for="row in group.rows" :key="row.id" class="store-card min-w-0 rounded-xl border bg-card p-3">
             <div class="flex items-start justify-between gap-2">
-              <div class="min-w-0"><h3 class="break-words text-sm font-semibold">{{ row.account_name || 'Sem nome de conta' }}</h3><p class="mt-1 text-xs text-muted-foreground">{{ platformLabel(row.platform) }} · {{ rotuloEquipeLoja(row.commercial_team) }}</p></div>
+              <!-- M-444: cada pedaço do cartão segue a coluna dele no Layout ▾. -->
+              <div class="min-w-0"><h3 v-if="vis('account_name')" class="break-words text-sm font-semibold">{{ row.account_name || 'Sem nome de conta' }}</h3><p v-if="vis('platform') || vis('commercial_team')" class="mt-1 text-xs text-muted-foreground">{{ [vis('platform') ? platformLabel(row.platform) : '', vis('commercial_team') ? rotuloEquipeLoja(row.commercial_team) : ''].filter(Boolean).join(' · ') }}</p></div>
               <span v-if="archivedView" class="rounded-md border bg-muted px-2 py-1 text-xs">Arquivada</span>
             </div>
-            <div class="mt-3 flex flex-wrap gap-1.5" aria-label="Tipos da conta"><span v-for="d in tiposEmOrdem(row)" :key="d" class="rounded-md border bg-muted/40 px-2 py-1 text-xs">{{ DEPARTMENTS.find(x => x.value === d)?.label || d }}</span><span v-if="!row.departments.length" class="text-xs text-muted-foreground">Sem tipo</span></div>
+            <div v-if="vis('departments')" class="mt-3 flex flex-wrap gap-1.5" aria-label="Tipos da conta"><span v-for="d in tiposEmOrdem(row)" :key="d" class="rounded-md border bg-muted/40 px-2 py-1 text-xs">{{ DEPARTMENTS.find(x => x.value === d)?.label || d }}</span><span v-if="!row.departments.length" class="text-xs text-muted-foreground">Sem tipo</span></div>
             <dl class="store-card-data mt-3 grid grid-cols-2 gap-3 text-xs">
-              <div><dt>Responsável</dt><dd>{{ row.cpf_name || '—' }}</dd></div>
-              <div><dt>Servidor</dt><dd>{{ row.server || '—' }}</dd></div>
-              <div><dt>Integração</dt><dd :class="row.has_integration ? 'text-emerald-600' : 'text-muted-foreground'">{{ row.has_integration ? 'Sim' : 'Não' }}</dd></div>
-              <div><dt>Tabela de preços</dt><dd :class="row.has_pricing ? 'text-emerald-600' : 'text-muted-foreground'">{{ row.has_pricing ? 'Sim' : 'Não' }}</dd></div>
+              <div v-if="vis('cpf_name')"><dt>Responsável</dt><dd>{{ row.cpf_name || '—' }}</dd></div>
+              <div v-if="vis('server')"><dt>Servidor</dt><dd>{{ row.server || '—' }}</dd></div>
+              <div v-if="vis('has_integration')"><dt>Integração</dt><dd :class="row.has_integration ? 'text-emerald-600' : 'text-muted-foreground'">{{ row.has_integration ? 'Sim' : 'Não' }}</dd></div>
+              <div v-if="vis('has_pricing')"><dt>Tabela de preços</dt><dd :class="row.has_pricing ? 'text-emerald-600' : 'text-muted-foreground'">{{ row.has_pricing ? 'Sim' : 'Não' }}</dd></div>
             </dl>
             <details class="mt-3 border-t pt-2">
               <summary class="cursor-pointer py-2 text-xs font-medium">Ver detalhes da conta</summary>
               <dl class="store-card-data grid gap-3 pt-2 text-xs">
-                <div><dt>CNPJ</dt><dd>{{ row.cnpj || '—' }}</dd></div>
-                <div><dt>E-mail</dt><dd>{{ row.email || '—' }}</dd></div>
-                <div><dt>Fone</dt><dd>{{ row.phone || '—' }}</dd></div>
-                <div><dt>Senha</dt><dd>{{ row.has_password ? (revealed.has(row.id) ? revealedPasswords.get(row.id) || '••••' : '••••••••') : 'Não cadastrada' }}</dd><div v-if="row.has_password" class="mt-1 flex flex-wrap gap-2"><Button size="sm" variant="outline" @click="toggleReveal(row.id)">{{ revealed.has(row.id) ? 'Ocultar senha' : 'Mostrar senha' }}</Button><Button size="sm" variant="outline" @click="copyPassword(row.id)">{{ copiedId === row.id ? 'Copiada' : 'Copiar senha' }}</Button></div></div>
-                <div><dt>Faturador</dt><dd>{{ nfLabel(faturadores, row.nf_faturador_id) }}</dd><dd v-for="d in fatTiposDefinidos(row)" :key="d">{{ DEPT_BADGE[d]?.label || d }}: {{ nfLabel(faturadores, row.nf_faturador_por_tipo?.[d] || null) }}</dd></div>
-                <div><dt>Faturador produto</dt><dd>{{ nfLabel(faturadores, row.nf_faturador_produto_id) }}</dd></div>
-                <div><dt>Etiqueta</dt><dd>{{ nfLabel(etiquetas, row.nf_etiqueta_id) }}</dd></div>
-                <div><dt>Horários da etiqueta</dt><dd>{{ row.etiqueta_horarios || 'Contínuo' }}</dd><dd v-if="row.etiqueta_sabado_horario">Sábado: {{ row.etiqueta_sabado_horario }}{{ row.etiqueta_sabado_tags ? ' · ' + row.etiqueta_sabado_tags : '' }}</dd></div>
-                <div><dt>Impressão</dt><dd>{{ nfLabel(impressoes, row.nf_impressao_id) }}</dd><dd v-for="l in impExtrasLabels(row)" :key="l">+ {{ l }}</dd></div>
-                <div>
+                <div v-if="vis('cnpj')"><dt>CNPJ</dt><dd>{{ row.cnpj || '—' }}</dd></div>
+                <div v-if="vis('email')"><dt>E-mail</dt><dd>{{ row.email || '—' }}</dd></div>
+                <div v-if="vis('phone')"><dt>Fone</dt><dd>{{ row.phone || '—' }}</dd></div>
+                <div v-if="vis('password')"><dt>Senha</dt><dd>{{ row.has_password ? (revealed.has(row.id) ? revealedPasswords.get(row.id) || '••••' : '••••••••') : 'Não cadastrada' }}</dd><div v-if="row.has_password" class="mt-1 flex flex-wrap gap-2"><Button size="sm" variant="outline" @click="toggleReveal(row.id)">{{ revealed.has(row.id) ? 'Ocultar senha' : 'Mostrar senha' }}</Button><Button size="sm" variant="outline" @click="copyPassword(row.id)">{{ copiedId === row.id ? 'Copiada' : 'Copiar senha' }}</Button></div></div>
+                <div v-if="vis('nf_faturador_id')"><dt>Faturador</dt><dd>{{ nfLabel(faturadores, row.nf_faturador_id) }}</dd><dd v-for="d in fatTiposDefinidos(row)" :key="d">{{ DEPT_BADGE[d]?.label || d }}: {{ nfLabel(faturadores, row.nf_faturador_por_tipo?.[d] || null) }}</dd></div>
+                <div v-if="vis('nf_faturador_produto_id')"><dt>Faturador produto</dt><dd>{{ nfLabel(faturadores, row.nf_faturador_produto_id) }}</dd></div>
+                <div v-if="vis('nf_etiqueta_id')"><dt>Etiqueta</dt><dd>{{ nfLabel(etiquetas, row.nf_etiqueta_id) }}</dd></div>
+                <div v-if="vis('etiqueta_horarios')"><dt>Horários da etiqueta</dt><dd>{{ row.etiqueta_horarios || 'Contínuo' }}</dd><dd v-if="row.etiqueta_sabado_horario">Sábado: {{ row.etiqueta_sabado_horario }}{{ row.etiqueta_sabado_tags ? ' · ' + row.etiqueta_sabado_tags : '' }}</dd></div>
+                <div v-if="vis('nf_impressao_id')"><dt>Impressão</dt><dd>{{ nfLabel(impressoes, row.nf_impressao_id) }}</dd><dd v-for="l in impExtrasLabels(row)" :key="l">+ {{ l }}</dd></div>
+                <div v-if="vis('shipping_address')">
                   <dt>Endereço de envio</dt><dd class="whitespace-pre-wrap select-text">{{ row.shipping_address || '—' }}</dd>
                   <Button v-if="row.shipping_address" size="sm" variant="outline" class="mt-1" aria-label="Copiar endereço de envio" @click.stop="copyAddress(row, 'shipping_address')">
                     <Check v-if="copiedAddress === `${row.id}:shipping_address`" class="mr-1 h-3 w-3 text-emerald-600" />
@@ -1124,7 +1389,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
                     {{ copiedAddress === `${row.id}:shipping_address` ? 'Copiado!' : 'Copiar endereço' }}
                   </Button>
                 </div>
-                <div>
+                <div v-if="vis('return_address')">
                   <dt>Endereço de devolução</dt><dd class="whitespace-pre-wrap select-text">{{ row.return_address || '—' }}</dd>
                   <Button v-if="row.return_address" size="sm" variant="outline" class="mt-1" aria-label="Copiar endereço de devolução" @click.stop="copyAddress(row, 'return_address')">
                     <Check v-if="copiedAddress === `${row.id}:return_address`" class="mr-1 h-3 w-3 text-emerald-600" />
@@ -1132,13 +1397,13 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
                     {{ copiedAddress === `${row.id}:return_address` ? 'Copiado!' : 'Copiar endereço' }}
                   </Button>
                 </div>
-                <div><dt>Flex</dt><dd>{{ flexLabel(row) }}</dd></div>
-                <div><dt>Observação</dt><dd class="whitespace-pre-wrap">{{ row.observation || '—' }}</dd></div>
-                <div><dt>Integração vinculada</dt><dd>{{ integrationFor(row)?.name || (row.integration_id ? 'Vinculada' : 'Nenhuma') }}</dd></div>
-                <div><dt>Bling ID</dt><dd>{{ row.bling_store_id || '—' }}</dd></div>
-                <div><dt>Upseller</dt><dd>{{ labelTriBool(row.upseseller) }}</dd></div>
-                <div><dt>Restrições de UF</dt><dd>{{ row.uf_restrictions?.join(', ') || 'Nenhuma' }}</dd></div>
-                <div><dt>Exceções</dt><dd v-for="(regra, idx) in row.excecoes || []" :key="idx">{{ excecaoLabel(regra) }}</dd><dd v-if="!row.excecoes?.length">Nenhuma</dd></div>
+                <div v-if="vis('flex_tag')"><dt>Flex</dt><dd>{{ flexLabel(row) }}</dd></div>
+                <div v-if="vis('observation')"><dt>Observação</dt><dd class="whitespace-pre-wrap">{{ row.observation || '—' }}</dd></div>
+                <div v-if="vis('has_integration')"><dt>Integração vinculada</dt><dd>{{ integrationFor(row)?.name || (row.integration_id ? 'Vinculada' : 'Nenhuma') }}</dd></div>
+                <div v-if="vis('bling_store_id')"><dt>Bling ID</dt><dd>{{ row.bling_store_id || '—' }}</dd></div>
+                <div v-if="vis('upseseller')"><dt>Upseller</dt><dd>{{ labelTriBool(row.upseseller) }}</dd></div>
+                <div v-if="vis('uf_restrictions')"><dt>Restrições de UF</dt><dd>{{ row.uf_restrictions?.join(', ') || 'Nenhuma' }}</dd></div>
+                <div v-if="vis('excecoes')"><dt>Exceções</dt><dd v-for="(regra, idx) in row.excecoes || []" :key="idx">{{ excecaoLabel(regra) }}</dd><dd v-if="!row.excecoes?.length">Nenhuma</dd></div>
               </dl>
               <div v-if="canEdit || canDelete" class="mt-3 flex flex-wrap gap-2">
                 <Button v-if="canEdit" size="sm" variant="outline" @click="openStoreTable(row)">Editar na tabela</Button>
@@ -1164,42 +1429,44 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
       <table class="tabela-padrao w-full text-sm border-collapse">
         <thead class="sticky top-0 z-10">
           <tr>
-            <th class="px-2 py-2 min-w-[110px]">Plataforma</th>
-            <th class="px-2 py-2 min-w-[120px]">Conta</th>
-            <th class="px-2 py-2 min-w-[120px]">Faturador</th>
-            <th class="px-2 py-2 min-w-[120px]" title="Faturador que emite a NF PRODUTO desta conta (a regra de emissão é programada depois)">Faturador produto</th>
-            <th class="px-2 py-2 min-w-[110px]">Etiqueta</th>
-            <th class="px-2 py-2 min-w-[120px]" title="Horários (BRT) em que as etiquetas desta conta são impressas. Vazio = contínuo.">Horário Etiqueta</th>
-            <th class="px-2 py-2 min-w-[110px]">Impressão</th>
-            <th class="px-2 py-2 min-w-[140px]">Responsável</th>
-            <th class="px-2 py-2 min-w-[130px]" title="É a equipe que vê a conta: trocar aqui muda quem a vê em Pedidos, Produtos, Preços, Logística e Faturamento. O Atendimento é por pessoa (Usuários › Contas no atendimento).">Equipe</th>
-            <th class="px-2 py-2 min-w-[80px]">Servidor</th>
-            <th class="px-2 py-2 min-w-[140px]">CNPJ</th>
-            <th class="px-2 py-2 min-w-[180px]">E-mail</th>
-            <th class="px-2 py-2 min-w-[120px]">Fone</th>
-            <th class="px-2 py-2 min-w-[120px]">Senha</th>
-            <th class="px-2 py-2 w-32 text-left">End. Envio</th>
-            <th class="px-2 py-2 w-32 text-left whitespace-nowrap">End. Devolução</th>
-            <th class="px-2 py-2 min-w-[70px]">Flex</th>
-            <th class="px-2 py-2 min-w-[160px] text-left">Obs</th>
-            <th class="px-2 py-2 min-w-[110px]">Tipo</th>
-            <th class="px-2 py-2 w-20">Tab. Preço</th>
-            <th class="px-2 py-2 w-20">Integração</th>
-            <th class="px-2 py-2 min-w-[110px]">Bling ID</th>
-            <th class="px-2 py-2 w-20">Upseller</th>
-            <th class="px-2 py-2 min-w-[140px]">Restrição</th>
-            <th class="px-2 py-2 min-w-[100px]">Exceções</th>
+            <!-- M-444: cada coluna some quando desmarcada no Layout ▾ (a dos botões fica sempre). -->
+            <th v-if="vis('platform')" class="px-2 py-2 min-w-[110px]">Plataforma</th>
+            <th v-if="vis('account_name')" class="px-2 py-2 min-w-[120px]">Conta</th>
+            <th v-if="vis('nf_faturador_id')" class="px-2 py-2 min-w-[120px]">Faturador</th>
+            <th v-if="vis('nf_faturador_produto_id')" class="px-2 py-2 min-w-[120px]" title="Faturador que emite a NF PRODUTO desta conta (a regra de emissão é programada depois)">Faturador produto</th>
+            <th v-if="vis('nf_etiqueta_id')" class="px-2 py-2 min-w-[110px]">Etiqueta</th>
+            <th v-if="vis('etiqueta_horarios')" class="px-2 py-2 min-w-[120px]" title="Horários (BRT) em que as etiquetas desta conta são impressas. Vazio = contínuo.">Horário Etiqueta</th>
+            <th v-if="vis('nf_impressao_id')" class="px-2 py-2 min-w-[110px]">Impressão</th>
+            <th v-if="vis('cpf_name')" class="px-2 py-2 min-w-[140px]">Responsável</th>
+            <th v-if="vis('commercial_team')" class="px-2 py-2 min-w-[130px]" title="É a equipe que vê a conta: trocar aqui muda quem a vê em Pedidos, Produtos, Preços, Logística e Faturamento. O Atendimento é por pessoa (Usuários › Contas no atendimento).">Equipe</th>
+            <th v-if="vis('server')" class="px-2 py-2 min-w-[80px]">Servidor</th>
+            <th v-if="vis('cnpj')" class="px-2 py-2 min-w-[140px]">CNPJ</th>
+            <th v-if="vis('email')" class="px-2 py-2 min-w-[180px]">E-mail</th>
+            <th v-if="vis('phone')" class="px-2 py-2 min-w-[120px]">Fone</th>
+            <th v-if="vis('password')" class="px-2 py-2 min-w-[120px]">Senha</th>
+            <th v-if="vis('shipping_address')" class="px-2 py-2 w-32 text-left">End. Envio</th>
+            <th v-if="vis('return_address')" class="px-2 py-2 w-32 text-left whitespace-nowrap">End. Devolução</th>
+            <th v-if="vis('flex_tag')" class="px-2 py-2 min-w-[70px]">Flex</th>
+            <th v-if="vis('observation')" class="px-2 py-2 min-w-[160px] text-left">Obs</th>
+            <th v-if="vis('departments')" class="px-2 py-2 min-w-[110px]">Tipo</th>
+            <th v-if="vis('has_pricing')" class="px-2 py-2 w-20">Tab. Preço</th>
+            <th v-if="vis('has_integration')" class="px-2 py-2 w-20">Integração</th>
+            <th v-if="vis('bling_store_id')" class="px-2 py-2 min-w-[110px]">Bling ID</th>
+            <th v-if="vis('upseseller')" class="px-2 py-2 w-20">Upseller</th>
+            <th v-if="vis('uf_restrictions')" class="px-2 py-2 min-w-[140px]">Restrição</th>
+            <th v-if="vis('excecoes')" class="px-2 py-2 min-w-[100px]">Exceções</th>
             <th class="px-2 py-2 w-12"></th>
           </tr>
         </thead>
         <tbody>
+          <!-- M-444: as linhas inteiras ocupam as colunas à vista (totalColunas). -->
           <tr v-if="loading && !items.length">
-            <td colSpan="26" class="text-center py-6 text-muted-foreground">
+            <td :colspan="totalColunas" class="text-center py-6 text-muted-foreground">
               <Loader2 class="inline h-4 w-4 animate-spin" /> carregando…
             </td>
           </tr>
           <tr v-else-if="!sorted.length && !showAdd">
-            <td colSpan="26" class="text-center py-8 text-muted-foreground">Nenhuma conta cadastrada.</td>
+            <td :colspan="totalColunas" class="text-center py-8 text-muted-foreground">Nenhuma conta cadastrada.</td>
           </tr>
 
           <!-- add row -->
@@ -1219,7 +1486,9 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
                 @keydown.escape="showAdd = false"
               />
             </td>
-            <td v-for="i in 23" :key="i" class="text-center text-xs text-muted-foreground">—</td>
+            <!-- M-444: a linha da Nova conta não passa pelo filtro e mantém os campos (mesmo com a
+                 coluna escondida); a célula larga ocupa as colunas à vista que sobram. -->
+            <td :colspan="larguraNovaConta" class="text-center text-xs text-muted-foreground" data-nova-conta-larga>—</td>
             <td class="px-1 py-1">
               <div class="flex gap-0.5 justify-center">
                 <button class="p-1 text-emerald-600 hover:bg-emerald-50 rounded" :disabled="adding" @click="submitNew">
@@ -1236,7 +1505,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
           <!-- platform groups: header + rows -->
           <template v-for="group in groups" :key="group.platform">
             <tr class="bg-muted/60">
-              <td colSpan="26" class="px-3 py-2 text-xs font-bold uppercase tracking-wide text-foreground/80 border-b border-border">
+              <td :colspan="totalColunas" class="px-3 py-2 text-xs font-bold uppercase tracking-wide text-foreground/80 border-b border-border">
                 {{ group.platform }}
                 <span class="font-normal text-muted-foreground normal-case">
                   {{ group.count }} conta{{ group.count > 1 ? 's' : '' }}
@@ -1246,6 +1515,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
           <tr v-for="row in group.rows" :id="`store-row-${row.id}`" :key="row.id">
             <!-- platform -->
             <td
+              v-if="vis('platform')"
               class="px-2 py-1.5"
               :class="{
                 'cursor-pointer': canEdit, 'select-text': !canEdit,
@@ -1267,6 +1537,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
             </td>
             <!-- account_name + integration link -->
             <td
+              v-if="vis('account_name')"
               class="px-2 py-1.5"
               :class="{
                 'cursor-pointer': canEdit, 'select-text': !canEdit,
@@ -1304,6 +1575,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
                  antiga coluna "Frete"). Select inline igual ao de plataforma;
                  conta com 2+ tipos abre popover com um select POR TIPO (0228). -->
             <td
+              v-if="vis('nf_faturador_id')"
               class="px-2 py-1.5 relative"
               :class="{
                 'cursor-pointer': canEdit, 'select-text': !canEdit,
@@ -1396,6 +1668,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
             <!-- Faturador produto: quem emite a NF PRODUTO da loja (mesma
                  lista de faturadores; a regra de emissão vem depois). -->
             <td
+              v-if="vis('nf_faturador_produto_id')"
               class="px-2 py-1.5"
               :class="{
                 'cursor-pointer': canEdit, 'select-text': !canEdit,
@@ -1419,6 +1692,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
               </span>
             </td>
             <td
+              v-if="vis('nf_etiqueta_id')"
               class="px-2 py-1.5"
               :class="{
                 'cursor-pointer': canEdit, 'select-text': !canEdit,
@@ -1443,6 +1717,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
             </td>
             <!-- Horário Etiqueta — badge com os horários; popover escolhe da lista. -->
             <td
+              v-if="vis('etiqueta_horarios')"
               class="px-1 py-1"
               :class="{ 'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(row.id, 'etiqueta_horarios') }"
             >
@@ -1456,11 +1731,12 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
               >
                 {{ row.etiqueta_horarios || 'contínuo' }}
               </component>
-              <p v-if="!canEdit && (row.etiqueta_sabado_horario || row.etiqueta_sabado_tags)" class="mt-1 select-text">Sábado: {{ row.etiqueta_sabado_horario || 'Sem horário' }}{{ row.etiqueta_sabado_tags ? ' · ' + row.etiqueta_sabado_tags : '' }}</p>
+              <p v-if="!canEdit && textoSabado(row)" class="mt-1 select-text">{{ textoSabado(row) }}</p>
             </td>
             <!-- Impressão (0544): o tipo PRINCIPAL (o que o robô da NF usa) e, embaixo, os
                  ADICIONAIS da conta ("+ flex"). O clique abre o popover, como o do Faturador. -->
             <td
+              v-if="vis('nf_impressao_id')"
               class="px-2 py-1.5 relative"
               :class="{
                 'cursor-pointer': canEdit, 'select-text': !canEdit,
@@ -1537,6 +1813,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
               :key="f"
             >
               <td
+                v-if="vis(f)"
                 class="px-2 py-1.5"
                 :class="{
                   'cursor-pointer': canEdit, 'select-text': !canEdit,
@@ -1559,6 +1836,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
             </template>
             <!-- Equipe da loja (1, 2, 3): decide quem vê a loja. -->
             <td
+              v-if="vis('commercial_team')"
               class="px-2 py-1.5"
               :class="{
                 'cursor-pointer': canEdit, 'select-text': !canEdit,
@@ -1588,6 +1866,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
               :key="f"
             >
               <td
+                v-if="vis(f)"
                 class="px-2 py-1.5"
                 :class="{
                   'cursor-pointer': canEdit, 'select-text': !canEdit,
@@ -1609,7 +1888,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
               </td>
             </template>
             <!-- password -->
-            <td class="px-2 py-1.5">
+            <td v-if="vis('password')" class="px-2 py-1.5">
               <div class="flex items-center justify-center gap-1 group">
                 <span
                   class="truncate flex-1 text-center"
@@ -1654,6 +1933,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
             </td>
             <!-- Full address copy is available to every reader, without opening an editor. -->
             <td
+              v-if="vis('shipping_address')"
               class="px-2 py-1.5 max-w-[140px] text-left"
               :class="{
                 'cursor-pointer': canEdit, 'select-text': !canEdit,
@@ -1682,6 +1962,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
             </td>
             <!-- return_address (compact: truncate + tooltip) -->
             <td
+              v-if="vis('return_address')"
               class="px-2 py-1.5 max-w-[140px] text-left"
               :class="{
                 'cursor-pointer': canEdit, 'select-text': !canEdit,
@@ -1710,6 +1991,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
             </td>
             <!-- Flex (M-357): a tag de envio da conta; o menu fica fora da tabela. -->
             <td
+              v-if="vis('flex_tag')"
               class="px-2 py-1.5"
               :class="{
                 'cursor-pointer': flexAbre(row), 'select-text': !flexAbre(row),
@@ -1723,6 +2005,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
             </td>
             <!-- observation -->
             <td
+              v-if="vis('observation')"
               class="px-2 py-1.5 text-left"
               :class="{
                 'cursor-pointer': canEdit, 'select-text': !canEdit,
@@ -1744,6 +2027,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
             </td>
             <!-- Tipo: classificação da loja; clique para selecionar os tipos. -->
             <td
+              v-if="vis('departments')"
               class="px-1 py-1 relative"
               :class="{ 'ring-2 ring-blue-500 ring-inset bg-background': canEdit && tipoPopoverFor === row.id }"
               :title="canEdit ? 'Vincular departamentos' : ''"
@@ -1793,7 +2077,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
               </div>
             </td>
             <!-- Tab. Preço -->
-            <td class="px-1 py-1">
+            <td v-if="vis('has_pricing')" class="px-1 py-1">
               <span
                 class="inline-block px-1.5 py-0.5 rounded border text-[10px] font-semibold"
                 :class="row.has_pricing
@@ -1804,7 +2088,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
               </span>
             </td>
             <!-- Integração -->
-            <td class="px-1 py-1">
+            <td v-if="vis('has_integration')" class="px-1 py-1">
               <span
                 class="inline-block px-1.5 py-0.5 rounded border text-[10px] font-semibold"
                 :class="row.has_integration
@@ -1819,6 +2103,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
                  but the whole <td> is the click target so a row with no
                  value is still trivially editable. -->
             <td
+              v-if="vis('bling_store_id')"
               class="px-2 py-1.5"
               :class="{
                 'cursor-pointer': canEdit, 'select-text': !canEdit,
@@ -1842,7 +2127,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
             </td>
             <!-- UpseSeller — matches Tab.Preço/Integração badge style. Click cycles
                  null → Sim → Não → null. -->
-            <td class="px-1 py-1">
+            <td v-if="vis('upseseller')" class="px-1 py-1">
               <component :is="canEdit ? 'button' : 'span'"
                 :type="canEdit ? 'button' : undefined"
                 class="inline-block px-1.5 py-0.5 rounded border text-[10px] font-semibold transition-colors"
@@ -1854,7 +2139,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
             </td>
             <!-- UF — compact badge showing count; click opens popover anchored
                  to the badge (not inside the cell to avoid clipping). -->
-            <td class="px-1 py-1">
+            <td v-if="vis('uf_restrictions')" class="px-1 py-1">
               <component :is="canEdit ? 'button' : 'span'"
                 :type="canEdit ? 'button' : undefined"
                 class="inline-block px-1.5 py-0.5 rounded border text-[10px] font-semibold transition-colors"
@@ -1870,7 +2155,7 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
               </component>
             </td>
             <!-- Exceções — badge com contagem de regras; popover editor. -->
-            <td class="px-1 py-1">
+            <td v-if="vis('excecoes')" class="px-1 py-1">
               <component :is="canEdit ? 'button' : 'span'"
                 :type="canEdit ? 'button' : undefined"
                 class="inline-block px-1.5 py-0.5 rounded border text-[10px] font-semibold transition-colors"
