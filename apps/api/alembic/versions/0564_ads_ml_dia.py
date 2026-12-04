@@ -18,7 +18,7 @@ mudou: é só rodar de novo.
 DOWNGRADE: apaga as seis colunas (o Mercado Livre devolve os 90 dias de novo).
 
 Revision ID: 0564_ads_ml_dia
-Revises: 0561_conferencia_dia
+Revises: 0562_bancos
 Create Date: 2026-12-04
 """
 
@@ -30,7 +30,7 @@ from sqlalchemy.dialects import postgresql
 from alembic import op
 
 revision: str = "0564_ads_ml_dia"
-down_revision: str | None = "0561_conferencia_dia"
+down_revision: str | None = "0562_bancos"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
