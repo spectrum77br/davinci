@@ -29,6 +29,10 @@ perfil do AdsPower (o saldo da Shopee) e entra no relatório (o eletro):
     coletas. O relatório congelado não é tocado. Guardado em memória por 10
     min por execução (a conta é pesada: os itens das 4 semanas de cada loja).
     Se o cálculo falhar, vale o Eletro do relatório congelado.
+
+M-428 (04/12/2026): a aba Horário das 4 plataformas lista as contas com tabela
+na aba Contas da Tabela de Preços, cada uma com o horário dela
+(`horarios_da_plataforma`). A lista de cima (`contas_dos_horarios`) não mudou.
 """
 
 from __future__ import annotations
@@ -36,7 +40,7 @@ from __future__ import annotations
 import re
 import time
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Hashable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
@@ -54,6 +58,7 @@ from app.models import (
 )
 from app.services.conferencia_shopee import fila
 from app.services.conferencia_shopee.classificacao import sem_acento
+from app.services.conferencia_shopee.contas_tabela import ContaTabela, contas_com_tabela
 
 logger = structlog.get_logger()
 
@@ -62,6 +67,8 @@ SEGMENTOS = ("mala", "celular")
 # Apelido da conta de Ads → nome da loja na Conferência (os dois normalizados).
 # Os mesmos da migration 0392.
 APELIDOS = {"jlas": "atlas", "kia": "fiore"}
+# Os da aba Horário, só na Shopee. O Victor não entra em APELIDOS: mudaria a lista antiga.
+APELIDOS_HORARIO = APELIDOS | {"victormei": "victor"}
 
 # Vendas ou Ads de eletro: as métricas da linha Eletro do relatório que contam
 # (fora: comissão e cliques de afiliados sozinhos, sem venda).
@@ -102,10 +109,10 @@ def limpar_cache() -> None:
 # ───────────────────────────────────────────────────────────── vínculo
 
 
-def _um_para_um(candidatos: Iterable[tuple[UUID, UUID]]) -> dict[UUID, UUID]:
+def _um_para_um[T: Hashable](candidatos: Iterable[tuple[UUID, T]]) -> dict[UUID, T]:
     lista = list(candidatos)
     por_ads: dict[UUID, int] = defaultdict(int)
-    por_conta: dict[UUID, int] = defaultdict(int)
+    por_conta: dict[T, int] = defaultdict(int)
     for a_id, c_id in lista:
         por_ads[a_id] += 1
         por_conta[c_id] += 1
@@ -159,7 +166,8 @@ def resolver_vinculos(
             if chave in nomes_todas:
                 alvo = chave
             else:
-                alvo = APELIDOS.get(chave, "")
+                # JLAS e KIA só mudaram de nome na Shopee.
+                alvo = APELIDOS.get(chave, "") if plataforma == "shopee" else ""
             candidatos += [(a.id, cid) for cid in por_nome.get(alvo, [])]
     for a_id, c_id in _um_para_um(candidatos).items():
         saida[a_id] = da_plataforma[c_id]
@@ -309,8 +317,10 @@ async def contas_eletro(
 # ───────────────────────────────────────────────────────────── a lista
 
 
-async def contas_dos_horarios(session: AsyncSession, plataforma: str) -> dict[str, Any]:
-    """O corpo de GET /api/marketing/horarios/contas."""
+async def _ads_e_vinculos(
+    session: AsyncSession, plataforma: str
+) -> tuple[Sequence[MarketingAccount], dict[UUID, ConferenciaShopeeConta]]:
+    """As contas de Ads não arquivadas da plataforma e a da Conferência de cada uma."""
     ads = (
         await session.execute(
             select(MarketingAccount).where(
@@ -324,7 +334,12 @@ async def contas_dos_horarios(session: AsyncSession, plataforma: str) -> dict[st
             select(ConferenciaShopeeConta).where(ConferenciaShopeeConta.plataforma == plataforma)
         )
     ).scalars().all()
-    vinculos = resolver_vinculos(ads, contas, plataforma)
+    return ads, resolver_vinculos(ads, contas, plataforma)
+
+
+async def contas_dos_horarios(session: AsyncSession, plataforma: str) -> dict[str, Any]:
+    """O corpo de GET /api/marketing/horarios/contas."""
+    ads, vinculos = await _ads_e_vinculos(session, plataforma)
 
     saldos: dict[str, tuple[datetime, float]] = {}
     if plataforma == "shopee":
@@ -364,3 +379,75 @@ async def contas_dos_horarios(session: AsyncSession, plataforma: str) -> dict[st
             else None
         ),
     }
+
+
+# ───────────────────────────────────────────────────────────── a aba Horário (M-428)
+
+
+def casar_horarios(
+    tabelas: Sequence[ContaTabela],
+    ads: Sequence[MarketingAccount],
+    vinculos: Mapping[UUID, ConferenciaShopeeConta],
+    plataforma: str,
+) -> dict[int, UUID]:
+    """Posição em `tabelas` → a conta de Ads dela (o horário é da conta de Ads).
+
+    Vale o vínculo com a conta da Conferência. Só quem não tem vínculo é achado
+    pela integração, depois pelo nome e por fim pelo apelido, um-para-um."""
+    da_conferencia = {t.conta.id: i for i, t in enumerate(tabelas) if t.conta is not None}
+    achados = {
+        ads_id: da_conferencia[conta.id]
+        for ads_id, conta in vinculos.items()
+        if conta.id in da_conferencia
+    }
+    apelidos = APELIDOS_HORARIO if plataforma == "shopee" else {}
+
+    def nomes(t: ContaTabela) -> set[str]:
+        return {chave_nome(t.nome), chave_nome(t.conta.nome if t.conta else "")} - {""}
+
+    def apelido(nome: str) -> str:
+        return apelidos.get(nome, nome)
+
+    for casa in (
+        lambda a, t: a.integration_id is not None and a.integration_id == t.integration_id,
+        lambda a, t: chave_nome(a.name) in nomes(t),
+        lambda a, t: apelido(chave_nome(a.name)) in {apelido(n) for n in nomes(t)},
+    ):
+        livres = set(range(len(tabelas))) - set(achados.values())
+        achados |= _um_para_um(
+            (a.id, i)
+            for a in ads
+            if a.id not in vinculos and a.id not in achados
+            for i in livres
+            if casa(a, tabelas[i])
+        )
+    return {i: ads_id for ads_id, i in achados.items()}
+
+
+async def horarios_da_plataforma(session: AsyncSession, plataforma: str) -> dict[str, Any]:
+    """O corpo de GET /api/marketing/horarios: as contas com tabela em Contas, A–Z, com o nome
+    da Conferência. Sem horário, `horario_id` e `saldo` vêm null."""
+    tabelas = await contas_com_tabela(session, plataforma)
+    ads, vinculos = await _ads_e_vinculos(session, plataforma)
+    horarios = casar_horarios(tabelas, ads, vinculos, plataforma)
+
+    saldos: dict[str, tuple[datetime, float]] = {}
+    if plataforma == "shopee":
+        saldos = await saldos_mais_recentes(
+            session, (t.conta.adspower_user_id for t in tabelas if t.conta)
+        )
+
+    saida = []
+    for i, t in enumerate(tabelas):
+        perfil = t.conta.adspower_user_id if t.conta and i in horarios else None
+        lido = saldos.get(perfil) if perfil else None
+        saida.append(
+            {
+                "horario_id": horarios.get(i),
+                "nome": nome_limpo(t.conta.nome if t.conta else t.nome),
+                "centros": [{"id": c.id, "nome": c.nome} for c in t.centros],
+                "saldo": lido[1] if lido else None,
+            }
+        )
+    saida.sort(key=lambda c: (sem_acento(c["nome"]), c["nome"]))
+    return {"plataforma": plataforma, "contas": saida}

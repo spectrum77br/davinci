@@ -1,8 +1,8 @@
 """Marketing module HTTP API.
 
 Endpoints (all under /api/marketing):
-  accounts, metrics (summary + per-account), schedules CRUD, horarios/contas
-  (a lista dos Horários dos anúncios da Conferência),
+  accounts, metrics (summary + per-account), schedules CRUD, horarios (a aba
+  Horário da Conferência), horarios/contas (a lista antiga dela),
   agents/status, decisions, intensity, patterns, chart-data, seed, trigger.
 
 Auth: require_permission("marketing", view/edit) — GETs pedem view,
@@ -441,6 +441,19 @@ async def horarios_contas(
     sem leitura). No ML não há saldo (cobra depois). Contas arquivadas ficam
     fora, como em /accounts. Regras: services/marketing/horarios_contas.py."""
     return await horarios_contas_svc.contas_dos_horarios(session, platform)
+
+
+@router.get("/horarios")
+async def horarios_da_plataforma(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _user: Annotated[User, Depends(require_permission("marketing", "view"))],
+    platform: Literal["shopee", "ml", "amazon", "tiktok"] = Query(...),
+) -> dict:
+    """A aba Horário da Conferência (M-428, 04/12/2026): as contas com tabela na
+    aba Contas da Tabela de Preços, com os centros de custo, o último saldo de
+    Ads (só Shopee) e o `horario_id`, que é o `account_id` das rotas /schedules.
+    Sem horário = null."""
+    return await horarios_contas_svc.horarios_da_plataforma(session, platform)
 
 
 @router.get("/schedules/{account_id}")

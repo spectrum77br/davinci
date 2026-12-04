@@ -13,7 +13,10 @@ O que fica travado:
     relatório (o relatório congelado não muda); 10 min em memória; cálculo que
     falha cai no relatório congelado; sem rodada = eletro_execucao null;
   • conta arquivada fora (como /accounts); marketing:view; plataforma só
-    shopee | ml.
+    shopee | ml;
+  • a aba Horário (M-428), GET /api/marketing/horarios, nas 4 plataformas: as
+    contas com tabela na aba Contas, com nome da Conferência, centros de custo,
+    saldo e o horário achado pelo vínculo, pela integração ou pelo nome.
 
 Números e nomes INVENTADOS.
 """
@@ -38,11 +41,12 @@ from app.models import (
 )
 from app.services.conferencia_shopee import fila
 from app.services.marketing import horarios_contas as hc
-from tests.test_conferencia_shopee_fila import dados_loja
+from tests.test_conferencia_shopee_fila import dados_loja, em_contas
 
 pytestmark = pytest.mark.asyncio
 
 API = "/api/marketing/horarios/contas"
+API_HORARIO = "/api/marketing/horarios"
 AGORA = datetime(2026, 10, 6, 18, 0, tzinfo=UTC)
 SEMANAS = [
     {"inicio": "2026-09-28", "fim": "2026-10-04"},
@@ -502,3 +506,134 @@ async def test_rota_nao_grava_nada(client, db, admin):
     ).scalar_one()
     assert gravado is None
     assert conf["Mega"].id is not None
+
+
+# ───────────────────────────────────────────────────────────── a aba Horário (M-428)
+
+
+async def _horario(client, plataforma) -> list[tuple]:
+    """(nome, "Celular, Eletro", saldo, id do horário) de cada conta, na ordem da resposta."""
+    r = await client.get(API_HORARIO, params={"platform": plataforma})
+    assert r.status_code == 200, r.text
+    corpo = r.json()
+    assert set(corpo) == {"plataforma", "contas"} and corpo["plataforma"] == plataforma
+    assert all(set(c) == {"horario_id", "nome", "centros", "saldo"} for c in corpo["contas"])
+    return [
+        (c["nome"], ", ".join(x["nome"] for x in c["centros"]), c["saldo"], c["horario_id"])
+        for c in corpo["contas"]
+    ]
+
+
+async def test_horario_shopee_apelidos_saldo_e_lista_antiga_igual(client, db, admin):
+    conf = await _conf(
+        db,
+        Aguiar=("celular", "k-aguiar", True),
+        Atlas=("celular", "k-atlas", True),
+        Eron=("celular", "k-eron", False),
+        Fiore=("celular", "k-fiore", True),
+        KFA=("mala", "k-kfa", True),
+        Victor=("celular", "k-victor", True),
+        Vita=("celular", "k-vita", True),  # sem tabela em Contas: fora da tela
+    )
+    conf["Victor"].conta_key = "victor mei"
+    for nome in ("Victor MEI", "Aguiar", "Eron", "fiore", "atlas"):
+        await em_contas(db, admin, "shopee", nome, "Eletro", "Celular")
+    await em_contas(db, admin, "shopee", "KFA", "Mala")
+    jlas = await _ads(db, "JLAS")
+    kia = await _ads(db, "KIA")
+    victor = await _ads(db, " victor mei ")
+    aguiar = await _ads(db, "Aguiar", conferencia_conta_id=conf["Aguiar"].id)
+    await _ads(db, "Vita")  # não casa: fora da tela, sem sair do banco
+    await _ads(db, "KFA", arquivada_em=AGORA)
+    for perfil, valor in (
+        ("k-aguiar", "4192.51"), ("k-atlas", "2952.62"), ("k-fiore", "3518.57"),
+        ("k-victor", "0.00"), ("k-eron", "10.00"),
+    ):
+        db.add(ConferenciaShopeeSaldo(adspower_user_id=perfil, lido_em=AGORA,
+                                      valor=Decimal(valor)))
+    await db.commit()
+
+    assert await _horario(client, "shopee") == [
+        ("Aguiar", "Celular, Eletro", 4192.51, str(aguiar.id)),
+        ("Atlas", "Celular, Eletro", 2952.62, str(jlas.id)),
+        ("Eron", "Celular, Eletro", None, None),  # sem horário: sem saldo também
+        ("Fiore", "Celular, Eletro", 3518.57, str(kia.id)),
+        ("KFA", "Mala", None, None),
+        ("Victor", "Celular, Eletro", 0.0, str(victor.id)),
+    ]
+    # A lista antiga, campo por campo: os nomes da conta de Ads e o Victor MEI ainda sem saldo.
+    antiga = (await client.get(API, params={"platform": "shopee"})).json()
+    assert antiga["eletro_execucao"] is None and set(antiga) == {
+        "plataforma", "contas", "eletro_execucao",
+    }
+    assert [(c["name"], c["saldo"]) for c in antiga["contas"]] == [
+        ("Aguiar", 4192.51), ("JLAS", 2952.62), ("KIA", 3518.57), ("victor mei", None),
+        ("Vita", None),
+    ]
+    assert antiga["contas"][1] == {
+        "id": str(jlas.id), "name": "JLAS", "segmento": "celular", "eletro": False,
+        "acos_target": 7.0, "saldo": 2952.62, "saldo_em": antiga["contas"][1]["saldo_em"],
+    }
+    assert len((await db.execute(select(MarketingAccount.id))).all()) == 6
+
+
+async def test_horario_ml_pela_integracao_e_pelo_nome_sem_saldo(client, db, admin, make_user):
+    i_kfa = await _integracao(db, make_user, "kfa")
+    i_poofy = await _integracao(db, make_user, "poofy")
+    conf = await _conf(db, "ml", KFA=("mala", i_kfa.id, True))
+    await em_contas(db, admin, "ml", "KFA", "Mala", integration_id=i_kfa.id)
+    await em_contas(db, admin, "ml", "Poofy", "Mala", integration_id=i_poofy.id)
+    for nome in ("Forpaper", "Fiore", "Marquezini"):
+        await em_contas(db, admin, "ml", nome, "Mala")
+    kfa = await _ads(db, "kfa mala", "ml", integration_id=i_kfa.id)
+    poofy = await _ads(db, "malas", "ml", integration_id=i_poofy.id)
+    forpaper = await _ads(db, " \u200bFORPAPER ", "ml", credit_balance=50.0)
+    await _ads(db, "kia", "ml")  # só na Shopee KIA = Fiore
+    await _ads(db, "Marquezini", "ml")
+    await _ads(db, "marquezini", "ml")  # duas para a mesma conta: nenhuma
+    assert await _horario(client, "ml") == [
+        ("Fiore", "Mala", None, None),
+        ("Forpaper", "Mala", None, str(forpaper.id)),
+        ("KFA", "Mala", None, str(kfa.id)),
+        ("Marquezini", "Mala", None, None),
+        ("Poofy", "Mala", None, str(poofy.id)),
+    ]
+    assert conf["KFA"].id is not None
+    antiga = (await client.get(API, params={"platform": "ml"})).json()
+    assert antiga["contas"][1] == {
+        "id": str(kfa.id), "name": "kfa mala", "segmento": "mala", "eletro": False,
+        "acos_target": 7.0,
+    }
+
+
+async def test_horario_amazon_e_tiktok_ficam_com_o_nome_de_la(client, db, admin):
+    await _conf(db, "amazon", Fiore=("celular", None, True))
+    for plataforma, nome in (
+        ("amazon", "Kia"), ("amazon", "Fiore"), ("tiktok", "Jlas"), ("tiktok", "Atlas"),
+    ):
+        await em_contas(db, admin, plataforma, nome, "Celular")
+    kia = await _ads(db, "KIA", "amazon")
+    assert await _horario(client, "amazon") == [
+        ("Fiore", "Celular", None, None),
+        ("Kia", "Celular", None, str(kia.id)),
+    ]
+    assert await _horario(client, "tiktok") == [
+        ("Atlas", "Celular", None, None),
+        ("Jlas", "Celular", None, None),
+    ]
+
+
+async def test_horario_de_outra_loja_nao_casa_pelo_nome(client, db, admin):
+    """A conta de Ads ligada à Fiore não vira o horário de uma conta nova chamada Kia."""
+    conf = await _conf(db, Fiore=("celular", "k-fiore", True))
+    await _ads(db, "KIA", conferencia_conta_id=conf["Fiore"].id)
+    await em_contas(db, admin, "shopee", "Kia", "Celular")
+    assert await _horario(client, "shopee") == [("Kia", "Celular", None, None)]
+
+
+async def test_horario_permissao_e_plataforma(client, db, make_user, auth_as):
+    auth_as(await make_user(permissions={"marketing": {"view": False}}))
+    assert (await client.get(API_HORARIO, params={"platform": "tiktok"})).status_code == 403
+    auth_as(await make_user(permissions={"marketing": {"view": True}}))
+    assert await _horario(client, "tiktok") == []
+    assert (await client.get(API_HORARIO, params={"platform": "temu"})).status_code == 422
