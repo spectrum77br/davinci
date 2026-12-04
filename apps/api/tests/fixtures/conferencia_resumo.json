@@ -1,0 +1,63 @@
+{
+  "plataforma": "shopee",
+  "plataforma_nome": "Shopee",
+  "modo": "semanal",
+  "modo_nome": "Semanal",
+  "atualizado_em": "2026-12-02T14:02:11-03:00",
+  "atualizado_texto": "Atualizado em 02/12/2026 às 14:02",
+  "centros": [
+    {
+      "id": "id-celular",
+      "nome": "Celular"
+    },
+    {
+      "id": "id-eletro",
+      "nome": "Eletro"
+    }
+  ],
+  "periodos": [
+    {
+      "inicio": "2026-11-01",
+      "fim": "2026-11-07",
+      "rotulo": "01/11 a 07/11"
+    },
+    {
+      "inicio": "2026-11-08",
+      "fim": "2026-11-14",
+      "rotulo": "08/11 a 14/11"
+    },
+    {
+      "inicio": "2026-11-15",
+      "fim": "2026-11-21",
+      "rotulo": "15/11 a 21/11"
+    },
+    {
+      "inicio": "2026-11-22",
+      "fim": "2026-11-28",
+      "rotulo": "22/11 a 28/11"
+    }
+  ],
+  "variacao_rotulo": "Variação (22/11–28/11 × 15/11–21/11)",
+  "fora": [
+    {
+      "conta": "Eron",
+      "motivo": "a Shopee abriu uma tela de verificação"
+    },
+    {
+      "conta": "Luno",
+      "motivo": null
+    }
+  ],
+  "linhas": [
+    {"chave": "vendas_afiliados", "rotulo": "Vendas afiliados (R$)", "tipo": "dinheiro", "bom": "sobe", "valores": [{"id-celular": 181000.1, "id-eletro": 21000.0, "geral": 202000.1}, {"id-celular": 190500.0, "id-eletro": 20100.5, "geral": 210600.5}, {"id-celular": 212000.0, "id-eletro": 22612.59, "geral": 234612.59}, {"id-celular": 203865.42, "id-eletro": 20000.0, "geral": 223865.42}], "variacao": {"unidade": "%", "valores": {"id-celular": -3.8, "id-eletro": -11.6, "geral": -4.6}}},
+    {"chave": "vendas_ads", "rotulo": "Vendas Ads (R$)", "tipo": "dinheiro", "bom": "sobe", "valores": [{"id-celular": 150000.0, "id-eletro": 18000.0, "geral": 168000.0}, {"id-celular": 151200.0, "id-eletro": 17500.0, "geral": 168700.0}, {"id-celular": 149000.0, "id-eletro": 19000.0, "geral": 168000.0}, {"id-celular": 155000.0, "id-eletro": 21000.0, "geral": 176000.0}], "variacao": {"unidade": "%", "valores": {"id-celular": 4.0, "id-eletro": 10.5, "geral": 4.8}}},
+    {"chave": "impressoes_afiliados", "rotulo": "Impressões afiliados", "tipo": "inteiro", "bom": "sobe", "valores": [{"id-celular": null, "id-eletro": null, "geral": null}, {"id-celular": null, "id-eletro": null, "geral": null}, {"id-celular": null, "id-eletro": null, "geral": null}, {"id-celular": null, "id-eletro": null, "geral": null}], "variacao": {"unidade": "%", "valores": {"id-celular": null, "id-eletro": null, "geral": null}}},
+    {"chave": "impressoes_ads", "rotulo": "Impressões Ads", "tipo": "inteiro", "bom": "sobe", "valores": [{"id-celular": 1200000, "id-eletro": 240000, "geral": 1440000}, {"id-celular": 1210500, "id-eletro": 238000, "geral": 1448500}, {"id-celular": 1190000, "id-eletro": 250000, "geral": 1440000}, {"id-celular": 1302815, "id-eletro": 140000, "geral": 1442815}], "variacao": {"unidade": "%", "valores": {"id-celular": 9.5, "id-eletro": -44.0, "geral": 0.2}}},
+    {"chave": "conversao_afiliados", "rotulo": "Conversão afiliados", "tipo": "porcentagem", "bom": "sobe", "valores": [{"id-celular": 1.8, "id-eletro": 1.14, "geral": 1.72}, {"id-celular": 1.9, "id-eletro": 1.17, "geral": 1.81}, {"id-celular": 1.98, "id-eletro": 1.29, "geral": 1.89}, {"id-celular": 1.92, "id-eletro": 1.21, "geral": 1.83}], "variacao": {"unidade": "p.p.", "valores": {"id-celular": -0.06, "id-eletro": -0.07, "geral": -0.06}}},
+    {"chave": "conversao_ads", "rotulo": "Conversão Ads", "tipo": "porcentagem", "bom": "sobe", "valores": [{"id-celular": 0.97, "id-eletro": 1.2, "geral": 1.0}, {"id-celular": 1.0, "id-eletro": 1.22, "geral": 1.03}, {"id-celular": 0.98, "id-eletro": 1.18, "geral": 1.01}, {"id-celular": 0.98, "id-eletro": 1.4, "geral": 1.04}], "variacao": {"unidade": "p.p.", "valores": {"id-celular": -0.0, "id-eletro": 0.22, "geral": 0.03}}},
+    {"chave": "invest_afiliados", "rotulo": "Investimento afiliados (R$)", "tipo": "dinheiro", "bom": "neutro", "valores": [{"id-celular": 6000.0, "id-eletro": 700.0, "geral": 6700.0}, {"id-celular": 6100.0, "id-eletro": 690.0, "geral": 6790.0}, {"id-celular": 6500.0, "id-eletro": 720.0, "geral": 7220.0}, {"id-celular": 6900.0, "id-eletro": 0.0, "geral": 6900.0}], "variacao": {"unidade": "%", "valores": {"id-celular": 6.2, "id-eletro": -100.0, "geral": -4.4}}},
+    {"chave": "invest_ads", "rotulo": "Investimento Ads (R$)", "tipo": "dinheiro", "bom": "neutro", "valores": [{"id-celular": 7000.0, "id-eletro": 900.0, "geral": 7900.0}, {"id-celular": 7050.0, "id-eletro": 910.0, "geral": 7960.0}, {"id-celular": 6700.0, "id-eletro": 900.0, "geral": 7600.0}, {"id-celular": 7900.0, "id-eletro": 950.0, "geral": 8850.0}], "variacao": {"unidade": "%", "valores": {"id-celular": 17.9, "id-eletro": 5.6, "geral": 16.4}}},
+    {"chave": "pct_investimento", "rotulo": "% investimento / vendas", "tipo": "porcentagem", "bom": "desce", "valores": [{"id-celular": 2.83, "id-eletro": 3.08, "geral": 2.85}, {"id-celular": 2.79, "id-eletro": 3.17, "geral": 2.83}, {"id-celular": 2.69, "id-eletro": 3.06, "geral": 2.73}, {"id-celular": 3.2, "id-eletro": 1.9, "geral": 3.08}], "variacao": {"unidade": "p.p.", "valores": {"id-celular": 0.51, "id-eletro": -1.16, "geral": 0.35}}},
+    {"chave": "vendas_periodo", "rotulo": "Vendas no período (R$)", "tipo": "dinheiro", "bom": "sobe", "valores": [{"id-celular": 460000.0, "id-eletro": 52000.0, "geral": 512000.0}, {"id-celular": 471000.0, "id-eletro": 50500.0, "geral": 521500.0}, {"id-celular": 490000.0, "id-eletro": 52939.43, "geral": 542939.43}, {"id-celular": 462053.41, "id-eletro": 50000.0, "geral": 512053.41}], "variacao": {"unidade": "%", "valores": {"id-celular": -5.7, "id-eletro": -5.6, "geral": -5.7}}}
+  ]
+}

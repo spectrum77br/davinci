@@ -485,6 +485,7 @@ if settings.enable_marketing:
     # prod boots even when marketing_* tables don't exist on the DB.
     from app.routers import marketing as marketing_router
     from app.routers import marketing_conferencia as marketing_conferencia_router
+    from app.routers import marketing_conferencia_excel as marketing_conferencia_excel_router
     from app.routers import marketing_conferencia_leituras as marketing_conferencia_leituras_router
     from app.routers import marketing_creatives as marketing_creatives_router
     from app.routers import marketing_legendas as marketing_legendas_router
@@ -512,6 +513,8 @@ if settings.enable_marketing:
     app.include_router(marketing_legendas_router.router)
     # Marketing › Lives (03/11/2026): cadastro + porta do gravador do Mac.
     app.include_router(marketing_lives_router.router)
+    # Excel do Resumo da Conferência (M-430): antes das rotas com parâmetro dela.
+    app.include_router(marketing_conferencia_excel_router.router)
     # Conferência Shopee (06/10/2026, docs/conferencia-shopee.md): relatório
     # semanal por loja; o executor do Mac coleta pelo /agent/*. O link do
     # Excel que vai no Threema leva o token na query: fora do access log.
