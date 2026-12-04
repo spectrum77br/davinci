@@ -37,6 +37,7 @@ from app.models.atendimento_zap import (
 from app.models.audit import AuditFinding, AuditRun, AuditUpload
 from app.models.auth_code import AuthCode
 from app.models.automacao import Automacao
+from app.models.banco import Banco
 from app.models.base import Base
 from app.models.bling_envio_correcao import BlingEnvioCorrecao
 from app.models.bling_envio_evento import BlingEnvioEvento
@@ -454,6 +455,7 @@ __all__ = [
     "BackgroundJobDetail",
     "BackgroundJobStatus",
     "BackgroundJobType",
+    "Banco",
     "Base",
     "BlingEnvioCorrecao",
     "BlingEnvioEvento",

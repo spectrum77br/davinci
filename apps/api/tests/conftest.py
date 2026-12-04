@@ -637,6 +637,9 @@ _CLEANUP_TABLES = (
     "audit_dismissed_skus",
     "pricing_push_idempotency",
     "store_info",
+    # 0562 (M-438): as contas e as cotas apontam para o banco, e ele para a empresa (RESTRICT).
+    "financeiro_consorcio",
+    "bancos",
     "sync_logs",
     "oauth_states",
     "cadastros_stores",

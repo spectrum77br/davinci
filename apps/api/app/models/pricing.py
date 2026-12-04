@@ -585,6 +585,13 @@ class StoreInfo(Base, TimestampMixin):
     # BRT) e só para os estoques de `etiqueta_sabado_tags` (slugs por vírgula).
     etiqueta_sabado_horario: Mapped[str | None] = mapped_column(Text, nullable=True)
     etiqueta_sabado_tags: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # O banco da conta, da aba Banco (M-438, migration 0562). NULL = sem banco.
+    banco_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("bancos.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
 
 
 class StoreInfoImpressao(Base):

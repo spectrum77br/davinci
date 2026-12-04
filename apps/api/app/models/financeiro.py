@@ -43,6 +43,13 @@ class FinanceiroConsorcio(Base, TimestampMixin):
     imposto1_manual: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), nullable=True)
     # Banco da cota (0559), texto livre digitado na tela. NULL = sem banco.
     banco: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # O banco escolhido da aba Banco (M-438, 0562); não se mistura com o texto acima.
+    banco_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("bancos.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
 
 
 # Valores do Certificado (sempre em minúsculas; '' ou NULL = sem certificado).
