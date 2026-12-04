@@ -13,6 +13,8 @@ horários da Shopee; vazio = fechado):
 Tela (Marketing ver/editar):
   GET  /execucoes?plataforma=               as últimas rodadas da plataforma
   POST /execucoes?plataforma=               "Gerar agora" (editar)
+  GET  /atualizar                           coletando? e fim da última pronta
+  POST /atualizar                           uma plataforma ou Geral (editar)
   GET  /execucoes/{id}                      rodada + coletas + relatório
   POST /execucoes/{id}/recalcular           refaz o relatório (editar)
   POST /execucoes/{id}/cancelar             para a rodada (editar)
@@ -58,6 +60,7 @@ from app.models import (
     User,
 )
 from app.services.conferencia_shopee import (
+    atualizar,
     calculo,
     classificacao,
     fila,
@@ -416,6 +419,31 @@ async def criar_execucao(
     if plataformas.do_servidor(plataforma):
         await servidor.enfileirar(ex.id, agora)
     return await _detalhe(session, ex)
+
+
+class AtualizarIn(BaseModel):
+    # O menu da tela, não o `Plataforma` das rodadas: tem o Geral, e o TikTok
+    # antes de ter leitura.
+    plataforma: Literal["amazon", "geral", "ml", "shopee", "tiktok"]
+
+
+@router.post("/atualizar")
+async def atualizar_plataforma(
+    body: AtualizarIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(_editar)],
+) -> list[dict]:
+    """O botão Atualizar: uma linha por plataforma, com a mensagem pronta para
+    a tela. Já coletando, sem leitura ou erro também é 200."""
+    return await atualizar.atualizar(session, body.plataforma, user.email, _agora())
+
+
+@router.get("/atualizar")
+async def situacao_atualizar(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _u: Annotated[User, Depends(_ver)],
+) -> list[dict]:
+    return await atualizar.situacao(session)
 
 
 @router.get("/execucoes/{execucao_id}")

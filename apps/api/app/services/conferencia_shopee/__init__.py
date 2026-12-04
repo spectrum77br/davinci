@@ -24,4 +24,7 @@ Mercado Livre e Amazon (07/10/2026) usam as mesmas peças:
   coletores/    — a interface dos coletores do servidor (ML e Amazon).
   servidor      — o job do worker que coleta as lojas do ML/Amazon e fecha a
                   rodada (a Shopee segue no executor do Mac).
+
+  atualizar     — o botão Atualizar (M-424): põe a rodada de uma plataforma, ou
+                  de todas, com o Tipo decidido sozinho.
 """

@@ -373,6 +373,39 @@ async def test_ultima_loja_pelo_http_avisa_no_threema(client, db, enviados):
     assert ex.threema_enviado_em == AGORA
 
 
+@pytest.mark.parametrize("tipo", ["semanal", "parcial"])
+async def test_atualizar_avisa_uma_vez_por_rodada(
+    client, db, enviados, make_user, auth_as, tipo
+):
+    """O botão Atualizar (M-424) avisa como o "Gerar agora": uma mensagem quando
+    a rodada fica pronta, semanal ou parcial, e nada no clique repetido."""
+    await _cadastro(db, "M5TT27JA")
+    await semear_contas(db, (("k-ana", "Ana", "mala", True, 0),))
+    if tipo == "parcial":  # a semana fechada já pronta e avisada
+        await _pronta(db, enviado=AGORA)
+    auth_as(await make_user(permissions={"marketing": {"view": True, "edit": True}}))
+    clique = {"plataforma": "shopee"}
+    (linha,) = (await client.post(f"{API}/atualizar", json=clique)).json()
+    assert linha["situacao"] == "iniciada"
+    (de_novo,) = (await client.post(f"{API}/atualizar", json=clique)).json()
+    assert de_novo["situacao"] == "ja_atualizando"
+    assert enviados == []
+    ex = await db.get(ConferenciaShopeeExecucao, linha["execucao_id"])
+    assert ex.tipo == tipo
+    agente = {"X-Agent-Token": TOKEN}
+    job = (await client.post(f"{API}/agent/lease", json={}, headers=agente)).json()["job"]
+    r = await client.post(
+        f"{API}/agent/coletas/{job['coleta_id']}/resultado",
+        json={"status": "ok", "dados": dados_loja(ex.semanas)},
+        headers=agente,
+    )
+    assert r.json()["execucao_pronta"] is True
+    assert len(enviados) == 1
+    await ta.enviar_pendentes(db, AGORA)
+    await db.commit()
+    assert len(enviados) == 1
+
+
 async def test_threema_que_explode_nao_derruba_o_resultado(client, db, enviados, monkeypatch):
     await _cadastro(db)
     await semear_contas(db, (("k-ana", "Ana", "mala", True, 0),))
