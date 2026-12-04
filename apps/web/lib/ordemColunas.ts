@@ -43,7 +43,8 @@ export function ordemGuardada(chave: string | null | undefined, fabrica: readonl
 /**
  * Leva `chave` para antes de `antesDe`. `antesDe` null = no fim do menu: logo após a última linha
  * dele (`noMenu`), antes das colunas que não aparecem no menu (só ADM, de outro departamento...),
- * que ficam no lugar. Sem `noMenu`, todas estão no menu. Chave fora da lista: nada muda.
+ * que ficam no lugar. Sem `noMenu`, todas estão no menu. Chave fora da lista, ou menu na mesma
+ * ordem (a linha solta onde estava, com colunas fora do menu no meio): nada muda.
  */
 export function moverColuna(ordem: readonly string[], chave: string, antesDe: string | null, noMenu?: readonly string[]): string[] {
   if (!ordem.includes(chave) || chave === antesDe) return [...ordem]
@@ -59,6 +60,7 @@ export function moverColuna(ordem: readonly string[], chave: string, antesDe: st
     lugar = resto.length
   }
   resto.splice(lugar, 0, chave)
+  if (noMenu && mesmaOrdem(resto.filter((c) => noMenu.includes(c)), ordem.filter((c) => noMenu.includes(c)))) return [...ordem]
   return resto
 }
 

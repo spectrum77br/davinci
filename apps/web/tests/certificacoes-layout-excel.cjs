@@ -5,11 +5,15 @@
 // como data e Valor como número), no lugar do "Baixar tabela em PDF".
 // Usa o page()/render() de certificacoes-anatel.cjs (o <script setup> de
 // verdade com api falsa) e abre o .xlsx gerado para conferir os XML.
+// M-475 (04/12/2026): a ordem das colunas, arrastando a linha no Layout ▾ (com a
+// peça comum de verdade, composables/useOrdemColunas.ts; as regras dela em
+// ordem-colunas.cjs).
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 const ts = require('typescript')
-const { page, row, render, settle } = require('./certificacoes-anatel.cjs')
+const { JSDOM } = require('jsdom')
+const { page, row, source, render, settle } = require('./certificacoes-anatel.cjs')
 
 const X = {}
 new Function('exports', ts.transpileModule(fs.readFileSync(path.join(__dirname, '../lib/planilhaXlsx.ts'), 'utf8'), {
@@ -91,9 +95,9 @@ async function run() {
     assert.equal(s.totalColunas.value, 10, '9 colunas + lixeira')
     const html = await render(s)
     assert.deepEqual(caixas(html), [['modelo', true], ['numero', true], ['valor', true], ['situacao', true]])
-    const ini = html.indexOf('data-menu-layout-certificacoes')
-    const menu = html.slice(ini, html.indexOf('</div>', ini)).replace(/<[^>]*>/g, '').replace(/^[^>]*>/, '')
-    assert.equal(menu.replace(/\s+/g, ''), 'ModelodocertificadoNúmeroValorSituação', 'menu sem descrição nem rodapé')
+    const menu = new JSDOM(html).window.document.querySelector('[data-menu-layout-certificacoes]').textContent
+    // M-475: em cima, só o "Ordem original".
+    assert.equal(menu.replace(/\s+/g, ''), 'OrdemoriginalModelodocertificadoNúmeroValorSituação', 'menu sem descrição nem rodapé')
     // M-206: o nome mudou, a chave guardada ('modelo') não.
     assert.deepEqual(s.COLUNAS_LAYOUT.map((c) => [c.chave, c.rotulo]), [
       ['modelo', 'Modelo do certificado'], ['numero', 'Número'], ['valor', 'Valor'], ['situacao', 'Situação'],
@@ -159,6 +163,131 @@ async function run() {
     s.alternarColuna('numero')
     await settle()
     assert.deepEqual(s.colunasOcultas.value, ['numero'], 'vale só nesta visita')
+  }
+
+  // ---------- M-475: a ordem das colunas pelo Layout
+  {
+    const CHAVE = 'certificacoes.colunasOrdem'
+    const FABRICA = ['modelo', 'nome_comercial', 'certificado', 'numero', 'valor', 'fim', 'situacao']
+    const MENU = ['modelo', 'numero', 'valor', 'situacao']
+    const TITULO = {
+      modelo: 'Modelo do certificado', nome_comercial: 'Nome comercial', certificado: 'Certificado', numero: 'Número',
+      valor: 'Valor', fim: 'Validade', situacao: 'Situação oficial',
+    }
+    const naTela = (chaves) => ['Produto', ...chaves.map((c) => TITULO[c]), 'PDF do certificado', '']
+    const doMenu = (chaves) => chaves.filter((c) => MENU.includes(c))
+    const armazem = (inicial) => {
+      const ls = armazenamento(inicial)
+      return { ...ls, removeItem: (k) => { delete ls.store[k] } }
+    }
+    const LEITOR = { isAdmin: false, user: { permissions: { financeiro_suprimentos: { view: true } } } }
+    function abrir(guardado = {}, auth = { isAdmin: true }) {
+      const ls = armazem(guardado)
+      const p = page(auth, { localStorage: ls })
+      p.mounted[0]()
+      p.ordem.montar()
+      p.state.rows.value = [
+        row({ anatel_numero: '07197-26-18234', anatel_dados: source({ alertas: ['Modelo repetido.'] }), anatel_encontrado: true }),
+        row({ id: 'two', produto: 'Fone', modelo: 'A9', numero: '123', valor: '10.5' }),
+      ]
+      const doc = async (embutido = false) => new JSDOM((await render({ ...p.state, embutido })).replace(/<!--[\s\S]*?-->/g, '')).window.document
+      return { ...p, s: p.state, store: ls.store, doc }
+    }
+    const ths = (d) => [...d.querySelectorAll('thead th')]
+    const titulos = (d) => ths(d).map((th) => th.textContent)
+    const noMenu = (d) => [...d.querySelectorAll('[data-menu-layout-certificacoes] [data-ordem-item]')].map((b) => b.dataset.ordemItem)
+    // O título e as células (inteiros: largura, classe, dica e conteúdo) de cada coluna.
+    const retrato = (d) => Object.fromEntries(ths(d).map((th, i) =>
+      [th.textContent, [th.outerHTML, ...[...d.querySelectorAll('tbody tr')].map((tr) => tr.children[i].outerHTML)]]))
+    const cartoes = (d) => d.querySelector('section').outerHTML
+
+    const { s, store, ordem, calls, doc } = abrir()
+    let d = await doc()
+    assert.deepEqual([titulos(d), noMenu(d), store], [naTela(FABRICA), MENU, {}], 'sem chave, a ordem de hoje; abrir não grava')
+    const [antes, cartoesAntes, excelAntes] = [retrato(d), cartoes(d), s.linhasExcel()]
+
+    // De fábrica: clicar na alça (a linha fica onde está) ou soltar Situação no fim: nada muda nem grava.
+    for (const [chave, antesDe] of [['modelo', 'numero'], ['numero', 'valor'], ['valor', 'situacao'], ['situacao', null]]) {
+      ordem.mover(chave, antesDe, MENU)
+      assert.deepEqual([ordem.ordem.value, store], [FABRICA, {}], `${chave} no lugar`)
+    }
+
+    // EXEMPLO: Situação solta antes de Número. Com uma gravação pendente e sem reler o servidor.
+    s.scheduleSave(s.rows.value[1], 'produto', 'Fone')
+    const NOVA = ['modelo', 'nome_comercial', 'certificado', 'situacao', 'numero', 'valor', 'fim']
+    ordem.mover('situacao', 'numero', MENU)
+    d = await doc()
+    assert.deepEqual([titulos(d), noMenu(d)], [naTela(NOVA), ['modelo', 'situacao', 'numero', 'valor']])
+    assert.deepEqual(retrato(d), antes, 'cada célula sob o seu título, como era')
+    assert.deepEqual([calls.length, store], [0, { [CHAVE]: JSON.stringify(NOVA) }])
+    assert.deepEqual([cartoes(d), s.linhasExcel()], [cartoesAntes, excelAntes], 'cartões e Excel como hoje')
+    // O mesmo painel (a mesma chave) nas 2 rotas; recarregar mantém.
+    const outra = abrir(store)
+    for (const embutido of [false, true]) assert.deepEqual(titulos(await outra.doc(embutido)), naTela(NOVA))
+
+    // EXEMPLO: depois, Modelo solto após a última linha: logo após o Valor, antes da Validade.
+    const NOVA2 = ['nome_comercial', 'certificado', 'situacao', 'numero', 'valor', 'modelo', 'fim']
+    ordem.mover('modelo', null, ['modelo', 'situacao', 'numero', 'valor'])
+    d = await doc()
+    assert.deepEqual([titulos(d), noMenu(d), store[CHAVE]], [naTela(NOVA2), doMenu(NOVA2), JSON.stringify(NOVA2)])
+    assert.deepEqual(retrato(d), antes)
+
+    // As caixinhas não mudam a ordem: a escondida guarda o lugar, no menu e na tabela.
+    s.alternarColuna('situacao')
+    d = await doc()
+    assert.deepEqual([titulos(d), noMenu(d)], [naTela(NOVA2.filter((c) => c !== 'situacao')), doMenu(NOVA2)])
+    s.alternarColuna('situacao')
+    assert.deepEqual([titulos(await doc()), store[CHAVE]], [naTela(NOVA2), JSON.stringify(NOVA2)])
+
+    // Ordem original: a de hoje, sem a chave; as caixinhas ficam.
+    s.alternarColuna('valor')
+    await settle()
+    s.ordemOriginal()
+    d = await doc()
+    assert.deepEqual([titulos(d), noMenu(d), store], [naTela(FABRICA.filter((c) => c !== 'valor')), MENU, { 'certificacoes.colunasOcultas': 'valor' }])
+    // A gravação pendente continuou lá: sai no próximo passo que grava.
+    s.load()
+    assert.deepEqual(calls.map((c) => [c.options.method, c.options.body]), [['PATCH', { produto: 'Fone' }]])
+
+    // Guardada estragada, com desconhecida, repetida ou faltando (Produto e PDF não entram); ler não grava.
+    for (const [texto, esperada] of [
+      ['{{{', FABRICA], ['', FABRICA], ['"valor"', FABRICA], ['{"valor":1}', FABRICA],
+      [JSON.stringify(['pdf', 'coluna_velha', 'produto', ...NOVA, 'valor']), NOVA],
+      [JSON.stringify(NOVA.filter((c) => c !== 'modelo' && c !== 'valor')), NOVA],
+    ]) {
+      const e = abrir({ [CHAVE]: texto })
+      d = await e.doc()
+      assert.deepEqual([titulos(d), noMenu(d), e.store], [naTela(esperada), doMenu(esperada), { [CHAVE]: texto }], texto)
+    }
+
+    // "Nenhuma certificação" ocupa todos os títulos à vista, com ou sem a lixeira.
+    for (const auth of [{ isAdmin: true }, LEITOR]) {
+      for (const ocultas of ['', 'valor', 'modelo,numero,valor,situacao']) {
+        const v = abrir({ [CHAVE]: JSON.stringify(NOVA), 'certificacoes.colunasOcultas': ocultas }, auth)
+        v.s.rows.value = []
+        d = await v.doc()
+        assert.equal(d.querySelector('tbody td').colSpan, ths(d).length, ocultas)
+      }
+    }
+
+    // No alto, sozinho, o "Ordem original"; a linha com 24px e 12px, a alça fora do label, com a dica.
+    const [alto, lista] = (await doc()).querySelector('[data-menu-layout-certificacoes]').children
+    assert.equal(alto.innerHTML, '<button type="button" class="text-primary hover:underline" data-acao="layout-certificacoes-ordem-original">Ordem original</button>')
+    assert.equal(lista.children.length, 4)
+    for (const { firstElementChild: linha } of lista.children) {
+      assert.match(linha.className, /^ordem-linha h-6 .*\btext-xs\b/)
+      assert.deepEqual([...linha.children].map((e) => e.tagName), ['SPAN', 'LABEL'])
+      assert.deepEqual([linha.firstElementChild.className, linha.firstElementChild.title], ['ordem-alca', 'Arraste para mudar a ordem'])
+      assert.match(linha.querySelector('label > input').className, /\baccent-primary\b/)
+    }
+
+    // A peça é a comum: nada dela copiado na tela. As cores dela são do tema (Amarelo e Azul têm as suas).
+    const ler = (rel) => fs.readFileSync(path.join(__dirname, '..', rel), 'utf8')
+    assert.doesNotMatch(ler('components/CertificacoesPainel.vue'), /draggable|@drag|pointermove|pointerup|Arraste para/)
+    for (const cor of ['--primary', '--tema-cabecalho']) {
+      assert.ok(ler('assets/css/ordemColunas.css').includes(`hsl(var(${cor}))`), cor)
+      for (const tema of ['amarelo', 'azul']) assert.match(ler('assets/css/globals.css'), new RegExp(`\\[data-tema="${tema}"\\] \\{[^}]*${cor}: `), `${tema}: ${cor}`)
+    }
   }
 
   // ---------- Excel: todas as colunas; Validade como data; Valor como número
@@ -234,6 +363,6 @@ async function run() {
     assert.equal(s.exporting.value, false)
   }
 
-  console.log('PASS: Layout (mostrar/esconder e lembrar) e Excel (colunas à mostra, datas e números) das Certificações')
+  console.log('PASS: Layout (mostrar/esconder, ordem e lembrar) e Excel (colunas à mostra, datas e números) das Certificações')
 }
 run().catch((error) => { console.error(error); process.exitCode = 1 })

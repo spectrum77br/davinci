@@ -5,6 +5,7 @@ const path = require('node:path')
 const ts = require('typescript')
 const { ref, reactive, computed } = require('vue')
 const { parse, compileTemplate } = require('vue/compiler-sfc')
+const { pecaDaOrdem } = require('./topo-cadastros.cjs')
 const transpile = source => ts.transpileModule(source, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
 }).outputText
@@ -37,7 +38,7 @@ function page() {
   const api = (url, options) => save(url, options)
   const state = new Function('ref', 'reactive', 'computed', 'onBeforeUnmount', 'definePageMeta',
     'useApi', 'useAuthStore', 'createCertificacoesAutosave', 'fetch', 'document', 'URL', 'setTimeout',
-    'onMounted', 'watch', 'gerarXlsx', 'TIPO_XLSX',
+    'onMounted', 'watch', 'gerarXlsx', 'TIPO_XLSX', 'useOrdemColunas',
     transpile(pageScript) + '\nreturn { rows, errorText, exporting, scheduleSave, exportTable, attachPdf };')(
       ref, reactive, computed, () => {}, () => {}, () => ({ api, url: v => v }),
       () => ({ isAdmin: true }), utility,
@@ -50,7 +51,7 @@ function page() {
         body: { appendChild() {} },
       },
       { createObjectURL: () => 'blob:test', revokeObjectURL() {} }, () => {},
-      () => {}, () => {}, () => new Uint8Array([1]), 'application/test',
+      () => {}, () => {}, () => new Uint8Array([1]), 'application/test', pecaDaOrdem().useOrdemColunas,
     )
   return { state, calls, downloads }
 }

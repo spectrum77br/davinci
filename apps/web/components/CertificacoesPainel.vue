@@ -37,11 +37,14 @@
 // sair (Esc desiste) e só quando o valor mudou. O que é gravado não mudou.
 // M-412 (03/12/2026): dentro da Importação (`embutido`), sem o título, a barra toda
 // da esquerda e a tabela rolando por dentro. Em Suprimentos, tudo como era.
+// M-475 (04/12/2026): a ordem das 4 colunas do Layout muda arrastando a linha no
+// menu, com a peça comum (composables/useOrdemColunas.ts). As outras ficam paradas.
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ChevronDown, Download, ExternalLink, Loader2, Paperclip, Plus, RefreshCw, Trash2, X } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { createCertificacoesAutosave } from '~/utils/certificacoesAutosave'
 import { gerarXlsx, TIPO_XLSX, type CelulaPlanilha } from '~/lib/planilhaXlsx'
+import { useOrdemColunas } from '~/composables/useOrdemColunas'
 
 defineProps<{ embutido?: boolean }>()
 
@@ -199,10 +202,37 @@ function lerColunasOcultas(texto: string | null): string[] {
   return [...new Set((texto || '').split(',').map((s) => s.trim()).filter((s) => validas.has(s)))]
 }
 
-// Colunas da tabela (o colspan da linha "Nenhuma certificação"): as 9 menos
-// as escondidas, mais a lixeira de quem pode excluir (M-68: saiu o Início;
-// M-69: entrou o SKU; M-144: saíram o SKU e a Garantia (meses)).
-const totalColunas = computed(() => 9 - colunasOcultas.value.length + (canDelete.value ? 1 : 0))
+// M-475: as colunas entre o Produto (sempre a 1ª) e o PDF do certificado, na ordem
+// de fábrica (a do "Ordem original"). Nome comercial, Certificado e Validade não
+// estão no menu: ficam paradas, mas na lista, para a coluna solta achar o lugar.
+const COLUNAS_MEIO = [
+  { chave: 'modelo', rotulo: 'Modelo do certificado', largura: 'min-w-[110px]' },
+  { chave: 'nome_comercial', rotulo: 'Nome comercial', largura: 'min-w-[160px]' },
+  { chave: 'certificado', rotulo: 'Certificado' },
+  { chave: 'numero', rotulo: 'Número', largura: 'min-w-[140px]' },
+  { chave: 'valor', rotulo: 'Valor', largura: 'min-w-[92px]' },
+  { chave: 'fim', rotulo: 'Validade' },
+  { chave: 'situacao', rotulo: 'Situação oficial' },
+]
+// A ordem (das marcadas ou não) fica neste navegador, uma chave só para as 2 rotas
+// e os 3 departamentos. As caixinhas não mexem nela.
+const {
+  lista: colunasOrdenadas,
+  original: ordemOriginal,
+  pegar: pegarColuna,
+  classe: classeDaColuna,
+  estilo: estiloDaColuna,
+  dica: dicaDaAlca,
+} = useOrdemColunas(COLUNAS_MEIO, { chave: 'certificacoes.colunasOrdem' })
+// O menu: só as 4 do Layout, na ordem da tabela.
+const itensLayout = computed(() =>
+  colunasOrdenadas.value.flatMap((c) => COLUNAS_LAYOUT.filter((l) => l.chave === c.chave)))
+// Cabeçalho e células saem daqui.
+const colunasVisiveis = computed(() => colunasOrdenadas.value.filter((c) => mostraColuna(c.chave)))
+
+// Colunas da tabela (o colspan da linha "Nenhuma certificação"): as do meio à
+// mostra, o Produto, o PDF e a lixeira de quem pode excluir.
+const totalColunas = computed(() => colunasVisiveis.value.length + (canDelete.value ? 3 : 2))
 
 // Lidas só depois de montar (no servidor não há localStorage).
 function lerPreferencia(chave: string): string | null {
@@ -693,7 +723,7 @@ async function downloadPdf(path: string, filename: string) {
 }
 
 // Excel (M-67, no lugar do "Baixar tabela em PDF"): todas as linhas da lista,
-// na ordem da tela, com as colunas à mostra (Layout), na ordem da tabela.
+// na ordem da tela, com as colunas à mostra (Layout), sempre na ordem de fábrica.
 // Validade vai como data; Valor como número; vazio fica em branco. "PDF do
 // certificado" leva o nome do arquivo anexado. M-68: o Início saiu (não está
 // mais na tela), Fim virou Validade e o Certificado sai com o nome da tela
@@ -822,7 +852,8 @@ function rowStatusClass(row: Row): string {
     <div class="flex flex-wrap items-center gap-2" data-barra-certificacoes>
       <h1 v-if="!embutido" class="mr-1 text-xl font-semibold">Certificações</h1>
       <!-- Layout ▾: mostra/esconde Modelo, Número, Valor e Situação oficial.
-           Só a caixa e o nome; lembrado neste navegador. -->
+           Só a caixa e o nome; lembrado neste navegador. M-475: arrastar a linha
+           muda a ordem das colunas; "Ordem original" volta a de fábrica. -->
       <PopoverRoot>
         <PopoverTrigger as-child>
           <button type="button" class="btn btn-sm h-7 py-0" data-acao="layout-certificacoes" title="Escolher as colunas que a tabela mostra">
@@ -839,20 +870,32 @@ function rowStatusClass(row: Row): string {
             data-menu-layout-certificacoes
             class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg"
           >
-            <label
-              v-for="c in COLUNAS_LAYOUT"
-              :key="c.chave"
-              class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50"
-            >
-              <input
-                type="checkbox"
-                class="size-4"
-                :checked="mostraColuna(c.chave)"
-                :data-campo="`layout-certificacoes-${c.chave}`"
-                @change="alternarColuna(c.chave)"
-              />
-              <span>{{ c.rotulo }}</span>
-            </label>
+            <div class="flex h-6 items-center px-1 text-xs">
+              <button type="button" class="text-primary hover:underline" data-acao="layout-certificacoes-ordem-original" @click="ordemOriginal()">Ordem original</button>
+            </div>
+            <div class="border-t pt-1">
+              <div
+                v-for="c in itensLayout"
+                :key="c.chave"
+                :class="classeDaColuna(c.chave)"
+                :style="estiloDaColuna(c.chave)"
+                :data-ordem-item="c.chave"
+              >
+                <div class="ordem-linha h-6 rounded text-xs hover:bg-muted/50" @pointerdown="pegarColuna(c.chave, $event)">
+                  <span class="ordem-alca" :title="dicaDaAlca" aria-hidden="true"></span>
+                  <label class="flex h-6 cursor-pointer items-center gap-2 px-1">
+                    <input
+                      type="checkbox"
+                      class="size-4 shrink-0 accent-primary"
+                      :checked="mostraColuna(c.chave)"
+                      :data-campo="`layout-certificacoes-${c.chave}`"
+                      @change="alternarColuna(c.chave)"
+                    />
+                    <span class="truncate">{{ c.rotulo }}</span>
+                  </label>
+                </div>
+              </div>
+            </div>
           </PopoverContent>
         </PopoverPortal>
       </PopoverRoot>
@@ -994,13 +1037,7 @@ function rowStatusClass(row: Row): string {
         <thead>
           <tr>
             <th class="h-6 px-2 py-0 align-middle text-left whitespace-nowrap min-w-[150px]">Produto</th>
-            <th v-if="mostraColuna('modelo')" class="h-6 px-1 py-0 align-middle text-center whitespace-nowrap min-w-[110px]">Modelo do certificado</th>
-            <th class="h-6 px-1 py-0 align-middle text-center whitespace-nowrap min-w-[160px]">Nome comercial</th>
-            <th class="h-6 px-1 py-0 align-middle text-center whitespace-nowrap">Certificado</th>
-            <th v-if="mostraColuna('numero')" class="h-6 px-1 py-0 align-middle text-center whitespace-nowrap min-w-[140px]">Número</th>
-            <th v-if="mostraColuna('valor')" class="h-6 px-1 py-0 align-middle text-center whitespace-nowrap min-w-[92px]">Valor</th>
-            <th class="h-6 px-1 py-0 align-middle text-center whitespace-nowrap">Validade</th>
-            <th v-if="mostraColuna('situacao')" class="h-6 px-1 py-0 align-middle text-center whitespace-nowrap">Situação oficial</th>
+            <th v-for="c in colunasVisiveis" :key="c.chave" class="h-6 px-1 py-0 align-middle text-center whitespace-nowrap" :class="c.largura">{{ c.rotulo }}</th>
             <th class="h-6 px-1 py-0 align-middle text-center whitespace-nowrap">PDF do certificado</th>
             <th v-if="canDelete" class="h-6 px-1 py-0 w-8"></th>
           </tr>
@@ -1022,93 +1059,96 @@ function rowStatusClass(row: Row): string {
                 @blur="gravarEdicao" @keydown.enter.prevent="gravarEdicao" @keydown.escape.prevent="cancelarEdicao" />
               <span v-else :class="{ 'text-muted-foreground': vazio(row.produto) }">{{ textoCelula(row.produto) }}</span>
             </td>
-            <td v-if="mostraColuna('modelo')" class="px-1 py-1 text-center" :class="classeCelula(row, 'modelo')" data-celula="modelo"
-              :title="row.modelo || undefined" @click="abrirEdicao(row, 'modelo')">
-              <input v-if="estaEditando(row, 'modelo')" :ref="guardarCampo" v-model="valorEditado" type="text"
-                class="w-full bg-transparent text-center text-xs outline-none" aria-label="Modelo"
-                @blur="gravarEdicao" @keydown.enter.prevent="gravarEdicao" @keydown.escape.prevent="cancelarEdicao" />
-              <span v-else :class="{ 'text-muted-foreground': vazio(row.modelo) }">{{ textoCelula(row.modelo) }}</span>
-            </td>
-            <!-- Nome comercial comprido: numa linha, cortado com "…"; o nome inteiro no balão. -->
-            <td class="px-1 py-1 text-center" :class="classeCelula(row, 'nome_comercial')" data-celula="nome_comercial"
-              @click="abrirEdicao(row, 'nome_comercial')">
-              <input v-if="estaEditando(row, 'nome_comercial')" :ref="guardarCampo" v-model="valorEditado" type="text"
-                class="w-full bg-transparent text-center text-xs outline-none" aria-label="Nome comercial"
-                @blur="gravarEdicao" @keydown.enter.prevent="gravarEdicao" @keydown.escape.prevent="cancelarEdicao" />
-              <span v-else class="mx-auto block max-w-[240px] truncate" :class="{ 'text-muted-foreground': vazio(row.nome_comercial) }"
-                :title="row.nome_comercial || undefined">{{ textoCelula(row.nome_comercial) }}</span>
-            </td>
-            <td class="px-1 py-1 text-center">
-              <!-- Certificado (M-68): só o nome; clicar abre as caixas (uma por vez). -->
-              <PopoverRoot v-if="canEdit" :open="menuCertificado === row.id" @update:open="(aberto) => abrirMenuCertificado(row, aberto)">
-                <PopoverTrigger as-child>
-                  <button type="button" class="cert-cell" data-cert-certificado :disabled="busy || rowBusy[row.id]"
-                    :aria-label="`Certificado de ${row.produto || 'certificação'}: ${rotuloCertificado(row.certificado) || 'nenhum'}`">
-                    <span v-if="rotuloCertificado(row.certificado)">{{ rotuloCertificado(row.certificado) }}</span>
-                    <span v-else class="text-muted-foreground">—</span>
-                  </button>
-                </PopoverTrigger>
-                <PopoverPortal>
-                  <PopoverContent
-                    side="bottom"
-                    align="center"
-                    :side-offset="2"
-                    :collision-padding="8"
-                    data-menu-certificado
-                    class="z-[70] w-36 rounded-md border bg-background p-1 shadow-lg"
-                  >
-                    <label v-for="o in CERT_OPTIONS" :key="o.valor"
-                      class="flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-sm hover:bg-muted/50">
-                      <input type="checkbox" class="size-4" :checked="valorCertificado(row) === o.valor" :data-campo="`certificado-${o.valor}`"
-                        @change="(e) => escolherCertificado(row, o.valor, (e.target as HTMLInputElement).checked)" />
-                      {{ o.rotulo }}
-                    </label>
-                  </PopoverContent>
-                </PopoverPortal>
-              </PopoverRoot>
-              <span v-else class="cert-cell" data-cert-certificado>
-                <span v-if="rotuloCertificado(row.certificado)">{{ rotuloCertificado(row.certificado) }}</span>
-                <span v-else class="text-muted-foreground">—</span>
-              </span>
-            </td>
-            <td v-if="mostraColuna('numero')" class="px-1 py-1 text-center" :class="classeCelula(row, 'numero')" data-celula="numero"
-              :title="fieldSourceTitle(row, 'numero') || undefined" @click="abrirEdicao(row, 'numero')">
-              <input v-if="estaEditando(row, 'numero')" :ref="guardarCampo" v-model="valorEditado" type="text"
-                class="w-full bg-transparent text-center text-xs outline-none" aria-label="Número"
-                @blur="gravarEdicao" @keydown.enter.prevent="gravarEdicao" @keydown.escape.prevent="cancelarEdicao" />
-              <span v-else :class="{ 'text-muted-foreground': vazio(row.numero) }">{{ textoCelula(row.numero) }}</span>
-            </td>
-            <td v-if="mostraColuna('valor')" class="px-1 py-1 text-center" :class="classeCelula(row, 'valor')" data-celula="valor"
-              @click="abrirEdicao(row, 'valor')">
-              <input v-if="estaEditando(row, 'valor')" :ref="guardarCampo" v-model="valorEditado" type="number" step="0.01"
-                class="w-full bg-transparent text-center text-xs outline-none" aria-label="Valor"
-                @blur="gravarEdicao" @keydown.enter.prevent="gravarEdicao" @keydown.escape.prevent="cancelarEdicao" />
-              <span v-else :class="{ 'text-muted-foreground': vazio(row.valor) }">{{ formatValor(row.valor) }}</span>
-            </td>
-            <td class="px-1 py-1 text-center" :class="classeCelula(row, 'fim')" data-celula="fim"
-              :title="fieldSourceTitle(row, 'fim') || undefined" @click="abrirEdicao(row, 'fim')">
-              <input v-if="estaEditando(row, 'fim')" :ref="guardarCampo" v-model="valorEditado" type="date"
-                class="w-full bg-transparent text-center text-xs outline-none" aria-label="Validade"
-                @blur="gravarEdicao" @keydown.enter.prevent="gravarEdicao" @keydown.escape.prevent="cancelarEdicao" />
-              <span v-else :class="{ 'text-muted-foreground': vazio(row.fim) }">{{ formatValidade(row.fim) }}</span>
-            </td>
-            <td v-if="mostraColuna('situacao')" class="official-status-cell px-1 py-1 text-center">
-              <!-- M-68: só órgão + situação; clicar abre os dados da fonte. Os
-                   avisos da linha viraram selos curtos (texto completo no title).
-                   M-144: tudo numa linha só. M-207: centralizada. -->
-              <div class="flex flex-nowrap items-center justify-center gap-1.5">
-                <button v-if="officialSituation(row)" type="button" class="situacao-link" :class="officialSituationClass(row)"
-                  data-situacao-oficial :title="officialSituationTitle(row)"
-                  :aria-label="`Ver dados de ${officialSource(row)} de ${row.produto || row.numero}`"
-                  @click="openDetails(row)">{{ officialSituation(row) }}</button>
-                <button v-if="isMissingSource(row)" type="button" class="selo-aviso" data-selo-aviso="nao-localizado"
-                  title="Não localizado na última consulta. Os dados são da consulta anterior."
-                  @click="openDetails(row)">não localizado</button>
-                <button v-else-if="officialAlerts(row).length" type="button" class="selo-aviso" data-selo-aviso="observacoes"
-                  title="Confira as observações da fonte."
-                  @click="openDetails(row)">observações</button>
-              </div>
-            </td>
+            <!-- M-475: as do meio na ordem do Layout, cada célula embaixo do título dela.
+                 Nome comercial comprido: numa linha, cortado com "…"; o nome inteiro no balão. -->
+            <template v-for="c in colunasVisiveis" :key="c.chave">
+              <td v-if="c.chave === 'modelo'" class="px-1 py-1 text-center" :class="classeCelula(row, 'modelo')" data-celula="modelo"
+                :title="row.modelo || undefined" @click="abrirEdicao(row, 'modelo')">
+                <input v-if="estaEditando(row, 'modelo')" :ref="guardarCampo" v-model="valorEditado" type="text"
+                  class="w-full bg-transparent text-center text-xs outline-none" aria-label="Modelo"
+                  @blur="gravarEdicao" @keydown.enter.prevent="gravarEdicao" @keydown.escape.prevent="cancelarEdicao" />
+                <span v-else :class="{ 'text-muted-foreground': vazio(row.modelo) }">{{ textoCelula(row.modelo) }}</span>
+              </td>
+              <td v-else-if="c.chave === 'nome_comercial'" class="px-1 py-1 text-center" :class="classeCelula(row, 'nome_comercial')" data-celula="nome_comercial"
+                @click="abrirEdicao(row, 'nome_comercial')">
+                <input v-if="estaEditando(row, 'nome_comercial')" :ref="guardarCampo" v-model="valorEditado" type="text"
+                  class="w-full bg-transparent text-center text-xs outline-none" aria-label="Nome comercial"
+                  @blur="gravarEdicao" @keydown.enter.prevent="gravarEdicao" @keydown.escape.prevent="cancelarEdicao" />
+                <span v-else class="mx-auto block max-w-[240px] truncate" :class="{ 'text-muted-foreground': vazio(row.nome_comercial) }"
+                  :title="row.nome_comercial || undefined">{{ textoCelula(row.nome_comercial) }}</span>
+              </td>
+              <td v-else-if="c.chave === 'certificado'" class="px-1 py-1 text-center">
+                <!-- Certificado (M-68): só o nome; clicar abre as caixas (uma por vez). -->
+                <PopoverRoot v-if="canEdit" :open="menuCertificado === row.id" @update:open="(aberto) => abrirMenuCertificado(row, aberto)">
+                  <PopoverTrigger as-child>
+                    <button type="button" class="cert-cell" data-cert-certificado :disabled="busy || rowBusy[row.id]"
+                      :aria-label="`Certificado de ${row.produto || 'certificação'}: ${rotuloCertificado(row.certificado) || 'nenhum'}`">
+                      <span v-if="rotuloCertificado(row.certificado)">{{ rotuloCertificado(row.certificado) }}</span>
+                      <span v-else class="text-muted-foreground">—</span>
+                    </button>
+                  </PopoverTrigger>
+                  <PopoverPortal>
+                    <PopoverContent
+                      side="bottom"
+                      align="center"
+                      :side-offset="2"
+                      :collision-padding="8"
+                      data-menu-certificado
+                      class="z-[70] w-36 rounded-md border bg-background p-1 shadow-lg"
+                    >
+                      <label v-for="o in CERT_OPTIONS" :key="o.valor"
+                        class="flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-sm hover:bg-muted/50">
+                        <input type="checkbox" class="size-4" :checked="valorCertificado(row) === o.valor" :data-campo="`certificado-${o.valor}`"
+                          @change="(e) => escolherCertificado(row, o.valor, (e.target as HTMLInputElement).checked)" />
+                        {{ o.rotulo }}
+                      </label>
+                    </PopoverContent>
+                  </PopoverPortal>
+                </PopoverRoot>
+                <span v-else class="cert-cell" data-cert-certificado>
+                  <span v-if="rotuloCertificado(row.certificado)">{{ rotuloCertificado(row.certificado) }}</span>
+                  <span v-else class="text-muted-foreground">—</span>
+                </span>
+              </td>
+              <td v-else-if="c.chave === 'numero'" class="px-1 py-1 text-center" :class="classeCelula(row, 'numero')" data-celula="numero"
+                :title="fieldSourceTitle(row, 'numero') || undefined" @click="abrirEdicao(row, 'numero')">
+                <input v-if="estaEditando(row, 'numero')" :ref="guardarCampo" v-model="valorEditado" type="text"
+                  class="w-full bg-transparent text-center text-xs outline-none" aria-label="Número"
+                  @blur="gravarEdicao" @keydown.enter.prevent="gravarEdicao" @keydown.escape.prevent="cancelarEdicao" />
+                <span v-else :class="{ 'text-muted-foreground': vazio(row.numero) }">{{ textoCelula(row.numero) }}</span>
+              </td>
+              <td v-else-if="c.chave === 'valor'" class="px-1 py-1 text-center" :class="classeCelula(row, 'valor')" data-celula="valor"
+                @click="abrirEdicao(row, 'valor')">
+                <input v-if="estaEditando(row, 'valor')" :ref="guardarCampo" v-model="valorEditado" type="number" step="0.01"
+                  class="w-full bg-transparent text-center text-xs outline-none" aria-label="Valor"
+                  @blur="gravarEdicao" @keydown.enter.prevent="gravarEdicao" @keydown.escape.prevent="cancelarEdicao" />
+                <span v-else :class="{ 'text-muted-foreground': vazio(row.valor) }">{{ formatValor(row.valor) }}</span>
+              </td>
+              <td v-else-if="c.chave === 'fim'" class="px-1 py-1 text-center" :class="classeCelula(row, 'fim')" data-celula="fim"
+                :title="fieldSourceTitle(row, 'fim') || undefined" @click="abrirEdicao(row, 'fim')">
+                <input v-if="estaEditando(row, 'fim')" :ref="guardarCampo" v-model="valorEditado" type="date"
+                  class="w-full bg-transparent text-center text-xs outline-none" aria-label="Validade"
+                  @blur="gravarEdicao" @keydown.enter.prevent="gravarEdicao" @keydown.escape.prevent="cancelarEdicao" />
+                <span v-else :class="{ 'text-muted-foreground': vazio(row.fim) }">{{ formatValidade(row.fim) }}</span>
+              </td>
+              <td v-else-if="c.chave === 'situacao'" class="official-status-cell px-1 py-1 text-center">
+                <!-- M-68: só órgão + situação; clicar abre os dados da fonte. Os
+                     avisos da linha viraram selos curtos (texto completo no title).
+                     M-144: tudo numa linha só. M-207: centralizada. -->
+                <div class="flex flex-nowrap items-center justify-center gap-1.5">
+                  <button v-if="officialSituation(row)" type="button" class="situacao-link" :class="officialSituationClass(row)"
+                    data-situacao-oficial :title="officialSituationTitle(row)"
+                    :aria-label="`Ver dados de ${officialSource(row)} de ${row.produto || row.numero}`"
+                    @click="openDetails(row)">{{ officialSituation(row) }}</button>
+                  <button v-if="isMissingSource(row)" type="button" class="selo-aviso" data-selo-aviso="nao-localizado"
+                    title="Não localizado na última consulta. Os dados são da consulta anterior."
+                    @click="openDetails(row)">não localizado</button>
+                  <button v-else-if="officialAlerts(row).length" type="button" class="selo-aviso" data-selo-aviso="observacoes"
+                    title="Confira as observações da fonte."
+                    @click="openDetails(row)">observações</button>
+                </div>
+              </td>
+            </template>
             <td class="px-1 py-1 text-center">
               <div class="flex items-center justify-center gap-2">
                 <button v-if="row.tem_pdf" class="inline-flex items-center gap-1 text-primary hover:underline disabled:opacity-50"

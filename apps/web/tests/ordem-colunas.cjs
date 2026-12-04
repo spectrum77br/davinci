@@ -74,6 +74,10 @@ assert.deepEqual(moverColuna(ORDEM, 'a', null, ['a', 'b', 'd']), ['b', 'c', 'd',
 assert.deepEqual(moverColuna(ORDEM, 'c', null, ['a', 'b', 'c']), ORDEM) // já é a última do menu
 assert.deepEqual(moverColuna(ORDEM, 'a', 'c', ['a', 'b', 'c']), ['b', 'a', 'c', 'd', 'e'])
 assert.deepEqual(moverColuna(ORDEM, 'a', null, ['a']), ORDEM) // sozinha no menu
+// M-475: solta onde estava no menu (ex.: só clicar na alça), com paradas no meio: nada muda.
+assert.deepEqual(moverColuna(ORDEM, 'a', 'd', ['a', 'd', 'e']), ORDEM)
+assert.deepEqual(moverColuna(ORDEM, 'e', null, ['a', 'b', 'e']), ORDEM)
+assert.deepEqual(moverColuna(ORDEM, 'e', 'b', ['a', 'b', 'e']), ['a', 'e', 'b', 'c', 'd'])
 assert.deepEqual(ORDEM, ['a', 'b', 'c', 'd', 'e'], 'a lista de entrada não muda')
 
 // ── mesmaOrdem ──

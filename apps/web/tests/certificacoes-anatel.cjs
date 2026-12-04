@@ -6,6 +6,7 @@ const ts = require('typescript')
 const Vue = require('vue')
 const { renderToString } = require('vue/server-renderer')
 const { parse, compileTemplate } = require('vue/compiler-sfc')
+const { pecaDaOrdem } = require('./topo-cadastros.cjs')
 const transpile = source => ts.transpileModule(source, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
 }).outputText
@@ -36,6 +37,7 @@ const exportsForTest = `return {
   isMissingSource, officialAlerts, fieldSourceTitle, openDetails, formatTimestamp, formatDate, formatCnpj,
   COLUNAS_LAYOUT, CHAVE_COLUNAS_OCULTAS, colunasOcultas, mostraColuna, alternarColuna, lerColunasOcultas,
   totalColunas, linhasExcel, linhaOcupada,
+  itensLayout, colunasVisiveis, ordemOriginal, pegarColuna, classeDaColuna, estiloDaColuna, dicaDaAlca,
   editando, valorEditado, estaEditando, podeEditarLinha, classeCelula, abrirEdicao, guardarCampo,
   cancelarEdicao, gravarEdicao, vazio, textoCelula, formatValor, formatValidade
 }`
@@ -43,6 +45,8 @@ const exportsForTest = `return {
 // `opcoes.localStorage`: o armazenamento falso do navegador (Layout, M-67).
 // `mounted`: os onMounted do componente (o teste chama quando quiser).
 // `planilhas`: cada .xlsx gerado ({ linhas, aba, bytes }); `baixados`: os nomes dos arquivos baixados.
+// `ordem` (M-475): o que a peça da ordem das colunas deu à tela (o `mover` é o soltar do arrasto) e o
+// `montar`, que lê a guardada.
 // `opcoes.confirm`: a resposta da pergunta do navegador (padrão: sim); `perguntas`: o que foi perguntado.
 function page(auth = { isAdmin: true }, opcoes = {}) {
   const calls = []
@@ -52,6 +56,13 @@ function page(auth = { isAdmin: true }, opcoes = {}) {
   const baixados = []
   const perguntas = []
   const timers = new Map()
+  let ordem
+  const useOrdemColunas = (...a) => {
+    let montar
+    const peca = pecaDaOrdem({ onMounted: (fn) => { montar = fn }, localStorage: opcoes.localStorage })
+    ordem = { ...peca.useOrdemColunas(...a), montar }
+    return ordem
+  }
   let nextId = 0
   const fakeTimeout = fn => { timers.set(++nextId, fn); return nextId }
   const util = {}
@@ -61,7 +72,7 @@ function page(auth = { isAdmin: true }, opcoes = {}) {
   const api = (url, options) => new Promise((resolve, reject) => calls.push({ url, options, resolve, reject }))
   const state = new Function('ref', 'reactive', 'computed', 'onBeforeUnmount', 'definePageMeta',
     'useApi', 'useAuthStore', 'createCertificacoesAutosave', 'fetch', 'document', 'URL', 'setTimeout', 'confirm',
-    'onMounted', 'watch', 'gerarXlsx', 'TIPO_XLSX', 'localStorage',
+    'onMounted', 'watch', 'gerarXlsx', 'TIPO_XLSX', 'localStorage', 'useOrdemColunas',
     transpile(pageScript) + '\n' + exportsForTest)(
     Vue.ref, Vue.reactive, Vue.computed, () => {}, () => {}, () => ({ api, url: v => v }),
     () => auth, util.createCertificacoesAutosave,
@@ -81,9 +92,9 @@ function page(auth = { isAdmin: true }, opcoes = {}) {
       planilhas.push({ linhas, aba, bytes })
       return bytes
     },
-    planilha.TIPO_XLSX, opcoes.localStorage,
+    planilha.TIPO_XLSX, opcoes.localStorage, useOrdemColunas,
   )
-  return { state, calls, downloads, mounted, planilhas, baixados, perguntas }
+  return { state, calls, downloads, mounted, planilhas, baixados, perguntas, ordem }
 }
 const settle = () => new Promise(setImmediate)
 const row = (values = {}) => ({
