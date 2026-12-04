@@ -613,7 +613,10 @@ function aplicarFiltros() {
     .filter((s) => passaNaBusca(s, q) && ligados.every((c) => passaCaixas(valorFiltro(s, c.chave), filtros[c.chave], opcoes.value[c.chave] ?? [])))
     .map((s) => s.id))
 }
-watch(() => JSON.stringify([search.value, filtros]), aplicarFiltros)
+function buscaEFiltros(): string {
+  return JSON.stringify([search.value, filtros])
+}
+watch(buscaEFiltros, aplicarFiltros)
 
 const sorted = computed(() => items.value.filter((s) => idsVisiveis.value.has(s.id)))
 
@@ -1131,10 +1134,12 @@ async function toggleDepartment(row: StoreInfo, slug: string, input: HTMLInputEl
       )
     }
     flash(row.id, 'department')
-    // M-444: gravar o Tipo relê a lista, mas é uma edição: quem está na tela continua nela.
+    // M-444: gravar o Tipo relê a lista, mas é uma edição: quem está na tela continua nela (menos
+    // se a busca ou um filtro mudou enquanto a lista vinha).
     const naTela = [...idsVisiveis.value]
+    const antes = buscaEFiltros()
     await load()
-    for (const id of naTela) idsVisiveis.value.add(id)
+    if (buscaEFiltros() === antes) for (const id of naTela) idsVisiveis.value.add(id)
   } catch (e: any) {
     input.checked = row.departments.includes(slug)
     const code = e?.data?.detail?.code
@@ -1446,9 +1451,10 @@ await load()
       <table class="tabela-padrao w-full text-sm border-collapse">
         <thead class="sticky top-0 z-10">
           <tr>
-            <!-- M-444: cada coluna some quando desmarcada no Layout ▾ (a dos botões fica sempre). -->
+            <!-- M-444: cada coluna some quando desmarcada no Layout ▾ (a dos botões fica sempre).
+                 Conta, Senha e Tipo: título no centro, como as células, também na 1ª coluna à vista. -->
             <th v-if="vis('platform')" class="px-2 py-2 min-w-[110px]">Plataforma</th>
-            <th v-if="vis('account_name')" class="px-2 py-2 min-w-[120px]">Conta</th>
+            <th v-if="vis('account_name')" class="px-2 py-2 min-w-[120px] text-center">Conta</th>
             <th v-if="vis('nf_faturador_id')" class="px-2 py-2 min-w-[120px]">Faturador</th>
             <th v-if="vis('nf_faturador_produto_id')" class="px-2 py-2 min-w-[120px]" title="Faturador que emite a NF PRODUTO desta conta (a regra de emissão é programada depois)">Faturador produto</th>
             <th v-if="vis('nf_etiqueta_id')" class="px-2 py-2 min-w-[110px]">Etiqueta</th>
@@ -1460,12 +1466,12 @@ await load()
             <th v-if="vis('cnpj')" class="px-2 py-2 min-w-[140px]">CNPJ</th>
             <th v-if="vis('email')" class="px-2 py-2 min-w-[180px]">E-mail</th>
             <th v-if="vis('phone')" class="px-2 py-2 min-w-[120px]">Fone</th>
-            <th v-if="vis('password')" class="px-2 py-2 min-w-[120px]">Senha</th>
+            <th v-if="vis('password')" class="px-2 py-2 min-w-[120px] text-center">Senha</th>
             <th v-if="vis('shipping_address')" class="px-2 py-2 w-32 text-left">End. Envio</th>
             <th v-if="vis('return_address')" class="px-2 py-2 w-32 text-left whitespace-nowrap">End. Devolução</th>
             <th v-if="vis('flex_tag')" class="px-2 py-2 min-w-[70px]">Flex</th>
             <th v-if="vis('observation')" class="px-2 py-2 min-w-[160px] text-left">Obs</th>
-            <th v-if="vis('departments')" class="px-2 py-2 min-w-[110px]">Tipo</th>
+            <th v-if="vis('departments')" class="px-2 py-2 min-w-[110px] text-center">Tipo</th>
             <th v-if="vis('has_pricing')" class="px-2 py-2 w-20">Tab. Preço</th>
             <th v-if="vis('has_integration')" class="px-2 py-2 w-20">Integração</th>
             <th v-if="vis('bling_store_id')" class="px-2 py-2 min-w-[110px]">Bling ID</th>

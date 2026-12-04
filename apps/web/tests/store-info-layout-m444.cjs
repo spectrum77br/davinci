@@ -11,6 +11,7 @@
 //  - colSpan das linhas inteiras = colunas à vista; a linha da Nova conta (com todos os campos e fora do filtro);
 //  - editar uma conta filtrada não a some; Atualizar e Ativas/Arquivadas mantêm busca, filtros e colunas;
 //  - só as colunas escondidas ficam no navegador (chave estragada ignorada); recarregar limpa os filtros;
+//  - a busca ou o filtro que muda enquanto o Tipo grava vale; título no centro onde a célula é no centro;
 //  - o cartão do celular segue o Layout; cores só pelo tema (Amarelo e Azul).
 const assert = require('node:assert/strict')
 const Vue = require('vue')
@@ -235,6 +236,15 @@ const rotulos = (s, chave) => s.opcoes[chave].map((o) => o.rotulo)
     assert.match(menuDe(h), /data-layout-filtrar="platform">\s*Filtrar\s*</)
     assert.deepEqual(grupos(h).map(([t]) => t), ['AMAZON · 1 CONTA', 'ML · 7 CONTAS', 'SHOPEE · 2 CONTAS'], 'A–Z, como hoje')
 
+    // Título e células no mesmo lugar com a Plataforma escondida: a 1ª coluna à vista vai para a
+    // esquerda (globals.css), menos as de célula sempre no centro.
+    s.mostrarColuna('platform', false)
+    await tick()
+    const titulos = (await p.html()).match(/<thead[\s\S]*?<\/thead>/)[0]
+    for (const titulo of ['Conta', 'Senha', 'Tipo']) {
+      assert.match(titulos, new RegExp(`<th class="[^"]*\\btext-center\\b[^"]*">${titulo}</th>`), `${titulo}: título no centro`)
+    }
+
     // Marcar todas · Limpar das colunas.
     s.marcarColunas(false)
     await tick()
@@ -326,6 +336,22 @@ const rotulos = (s, chave) => s.opcoes[chave].map((o) => o.rotulo)
     await tick()
     assert.deepEqual(linha('sh-a').departments, ['celular', 'mala'])
     assert.deepEqual(linhas(await p.html()).sort(), ['ml-a', 'sh-a'], 'o Tipo de uma não some com a outra')
+
+    // A busca ou o filtro que muda enquanto o Tipo relê a lista vale quando ela chega.
+    const naLeitura = async (mudar) => {
+      const gravando = s.toggleDepartment(linha('sh-a'), 'eletro', { checked: true })
+      while (!s.loading) await null
+      mudar()
+      await gravando
+      await tick()
+      return linhas(await p.html()).sort()
+    }
+    assert.deepEqual(await naLeitura(() => { s.search = 'shopee' }), ['sh-a'], 'a busca digitada no meio vale')
+    s.search = ''
+    await tick()
+    assert.deepEqual(await naLeitura(() => s.marcarValor('platform', 'Shopee', false)), [], 'o filtro marcado no meio vale')
+    s.marcarValor('platform', 'Shopee', true)
+    await tick()
 
     // Atualizar: a lista se refaz com os filtros, a busca e as colunas de antes.
     await s.load()
