@@ -37,6 +37,7 @@ from app.routers import atendimento_zap as atendimento_zap_router
 from app.routers import audit as audit_router
 from app.routers import auth as auth_router
 from app.routers import automacoes as automacoes_router
+from app.routers import bancos as bancos_router
 from app.routers import cadastros as cadastros_router
 from app.routers import chamados as chamados_router
 from app.routers import chamados_emails as chamados_emails_router
@@ -256,6 +257,8 @@ app.include_router(users_router.router)
 app.include_router(companies_router.router)
 app.include_router(company_certificates_router.router)
 app.include_router(company_proxy_router.router)
+# Cadastros › Banco (M-439): o banco de cada empresa (só admin) e a lista de escolha.
+app.include_router(bancos_router.router)
 # Usar este IP no celular (16/11/2026): rotas do admin + página pública do iPhone.
 app.include_router(ip_celular_router.router)
 app.include_router(ip_celular_router.router_publico)

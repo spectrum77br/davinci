@@ -1,0 +1,129 @@
+"""Cadastros › Banco: banco, agência e conta de cada empresa (M-439; a tabela é da M-438).
+
+As recusas são frases prontas para a tela (`detail` em texto), sempre sem a agência e a conta.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+from uuid import UUID
+
+from fastapi import HTTPException
+from sqlalchemy import ColumnElement, func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import InstrumentedAttribute
+
+from app.db import is_unique_violation
+from app.models import Banco, Company, FinanceiroConsorcio, StoreInfo
+from app.services.pedido_transicoes import chave_az
+
+TEXTOS = ("banco", "agencia", "conta")
+
+MSG_EMPRESA = "Escolha uma empresa cadastrada"
+MSG_VAZIO = "Preencha banco, agência e conta"
+MSG_REPETIDO = "Esse banco já está cadastrado para essa empresa"
+
+
+def ler_uuid(v: Any) -> UUID | None:
+    try:
+        return UUID(str(v))
+    except ValueError:
+        return None
+
+
+def digitos_cnpj(cnpj: str | None) -> str:
+    return re.sub(r"\D", "", cnpj or "")
+
+
+async def listar(session: AsyncSession, *filtros: ColumnElement[bool]) -> list[tuple[Banco, str]]:
+    """Cada banco com o apelido da empresa, A–Z por empresa e banco (empate: o mais antigo)."""
+    linhas = await session.execute(
+        select(Banco, Company.apelido)
+        .join(Company, Company.id == Banco.company_id)
+        .where(*filtros)
+        .order_by(Banco.created_at, Banco.id)
+    )
+    return sorted(linhas.tuples(), key=lambda x: (chave_az(x[1]), chave_az(x[0].banco)))
+
+
+async def bancos_do_cnpj(session: AsyncSession, cnpj: str | None) -> list[Banco]:
+    """Os bancos que uma conta com este CNPJ pode usar: os da empresa com o mesmo CNPJ. Só os
+    dígitos contam, dos dois lados; CNPJ sem dígito não tem banco."""
+    digitos = digitos_cnpj(cnpj)
+    if not digitos:
+        return []
+    da_empresa = func.regexp_replace(func.coalesce(Company.cnpj, ""), r"\D", "", "g") == digitos
+    return [banco for banco, _ in await listar(session, da_empresa)]
+
+
+async def obter(session: AsyncSession, banco_id: UUID) -> Banco:
+    """Preso até o commit: nenhuma conta ou cota passa a usar o banco enquanto ele muda."""
+    banco = await session.get(Banco, banco_id, with_for_update=True)
+    if banco is None:
+        raise HTTPException(404, "Banco não encontrado")
+    return banco
+
+
+async def _em_uso(
+    session: AsyncSession, ligacao: InstrumentedAttribute[UUID | None], banco_id: UUID, nome: str
+) -> str:
+    """ "1 conta", "3 contas"; "" quando ninguém usa o banco."""
+    n = await session.scalar(select(func.count()).where(ligacao == banco_id))
+    return f"{n} {nome}{'s' if n > 1 else ''}" if n else ""
+
+
+async def gravar(session: AsyncSession, banco: Banco, campos: dict[str, Any]) -> str:
+    """Confere e grava o banco (novo ou não) com os campos mandados. Devolve o apelido da
+    empresa."""
+    empresa_id = ler_uuid(campos["company_id"]) if "company_id" in campos else banco.company_id
+    # Presa até o commit: duas gravações iguais ao mesmo tempo não passam pela conferência do
+    # repetido (a recusa da chave única escreveria a agência e a conta no log do banco de dados).
+    apelido = await session.scalar(
+        select(Company.apelido).where(Company.id == empresa_id).with_for_update(key_share=True)
+    )
+    if apelido is None:
+        raise HTTPException(400, MSG_EMPRESA)
+    textos = {}
+    for campo in TEXTOS:
+        valor = campos.get(campo, getattr(banco, campo))
+        textos[campo] = valor.replace("\x00", "").strip() if isinstance(valor, str) else ""
+    if not all(textos.values()):
+        raise HTTPException(400, MSG_VAZIO)
+    if banco.id and empresa_id != banco.company_id:
+        contas = await _em_uso(session, StoreInfo.banco_id, banco.id, "conta")
+        if contas:
+            raise HTTPException(409, f"Banco em uso em {contas}; a empresa não pode mudar")
+    repetido = select(Banco.id).where(
+        Banco.company_id == empresa_id,
+        Banco.id != banco.id,
+        *(func.lower(func.btrim(getattr(Banco, c))) == func.lower(v) for c, v in textos.items()),
+    )
+    if await session.scalar(repetido):
+        raise HTTPException(409, MSG_REPETIDO)
+    for campo, valor in textos.items():
+        setattr(banco, campo, valor)
+    banco.company_id = empresa_id
+    session.add(banco)
+    try:
+        await session.commit()
+    except IntegrityError as e:
+        await session.rollback()
+        if is_unique_violation(e):
+            raise HTTPException(409, MSG_REPETIDO) from None
+        raise HTTPException(400, MSG_EMPRESA) from None
+    return apelido
+
+
+async def excluir(session: AsyncSession, banco_id: UUID) -> None:
+    await session.delete(await obter(session, banco_id))
+    try:
+        await session.commit()
+    except IntegrityError:  # o RESTRICT das contas e das cotas (M-438)
+        await session.rollback()
+        contas = await _em_uso(session, StoreInfo.banco_id, banco_id, "conta")
+        cotas = await _em_uso(session, FinanceiroConsorcio.banco_id, banco_id, "cota")
+        partes = [contas, f"{cotas} do Consórcio" if cotas else ""]
+        onde = " e ".join(p for p in partes if p) or "outro cadastro"
+        raise HTTPException(409, f"Banco em uso em {onde}; troque antes de excluir") from None
