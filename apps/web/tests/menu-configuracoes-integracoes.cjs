@@ -48,8 +48,9 @@ const rotulos = (tabs) => tabs.map((t) => t.label)
   // M-148: Marcas, Redes Sociais, Produtos e Centro de custo saíram da primeira fileira (foram
   // para o grupo Cadastros; tests/cadastros-grupo-sfc.cjs trava a segunda fileira).
   // M-350 (03/12/2026): "Envios Threema" virou "Threema" e foi para o fim, depois de Segmentos.
+  // M-443 (04/12/2026): "Banco", só de administrador, em 1º.
   assert.deepEqual(rotulos(nav.TABS_CADASTROS), [
-    'Cadastros', 'Contabilidade', 'Contas', 'E-mails', 'Empresas', 'Imobilizado',
+    'Banco', 'Cadastros', 'Contabilidade', 'Contas', 'E-mails', 'Empresas', 'Imobilizado',
     'Integrações', 'Legendas', 'Segmentos', 'Threema',
   ], 'Cadastros em ordem alfabética')
   const aba = (label) => nav.TABS_CADASTROS.find((t) => t.label === label)
@@ -58,13 +59,15 @@ const rotulos = (tabs) => tabs.map((t) => t.label)
   assert.equal(integracoes.to, '/integrations')
   // M-148: a aba Cadastros virou grupo, como Integrações.
   assert.equal(cadastrosAba.abas, nav.TABS_CADASTROS_GRUPO)
-  // Envios Threema (tarefa 16): só para admin.
+  // Envios Threema (tarefa 16) e Banco (M-443): só para admin.
   assert.deepEqual(envios, { to: '/envios-threema', label: 'Threema', adminOnly: true })
+  assert.deepEqual(aba('Banco'), { to: '/bancos', label: 'Banco', adminOnly: true })
   // Quem vê só parte das abas: as dele, em A–Z entre si.
   const parcial = P({ role: 'user', permissions: { segmentos: v, empresa: v, cadastro: v, email_padroes: v } })
   assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_CADASTROS, parcial)), ['Cadastros', 'E-mails', 'Empresas', 'Imobilizado', 'Segmentos'])
   // M-148: a aba Cadastros leva à primeira sub-aba que a pessoa vê (admin: Categoria de venda).
-  assert.deepEqual(tos(nav.allowedTabs(nav.TABS_CADASTROS, ADMIN)).slice(0, 2), ['/cadastros/categoria-venda', '/emissao-servico'], 'admin: começa em Cadastros')
+  assert.deepEqual(tos(nav.allowedTabs(nav.TABS_CADASTROS, ADMIN)).slice(0, 3), ['/bancos', '/cadastros/categoria-venda', '/emissao-servico'])
+  assert.equal(nav.destinoDoGrupo(nav.TABS_CADASTROS, ADMIN), '/cadastros/categoria-venda', 'admin: começa em Cadastros')
   assert.equal(nav.allowedTabs(nav.TABS_CADASTROS, parcial)[0].to, '/cadastros/lojas-celular', 'só com `cadastro`: Lojas celular')
   // As outras fileiras seguem na ordem escrita (não são deste pedido).
   assert.deepEqual(rotulos(nav.TABS_NF), ['NF (Faturador)', 'Faturamento NF'])
@@ -73,11 +76,12 @@ const rotulos = (tabs) => tabs.map((t) => t.label)
   for (const u of [GESTOR, SO_ALERTAS, COMUM, OPERADOR]) {
     assert.ok(!tos(nav.allowedTabs(nav.TABS_CADASTROS, u)).includes('/envios-threema'), 'só admin vê Threema')
     assert.ok(!rotulos(nav.allowedTabs(nav.TABS_CADASTROS, u)).includes('Threema'), 'só admin vê Threema')
+    assert.ok(!rotulos(nav.allowedTabs(nav.TABS_CADASTROS, u)).includes('Banco'), 'só admin vê Banco')
   }
-  // M-350: a fileira que o admin vê, com Threema no fim.
+  // M-350: a fileira que o admin vê, com Threema no fim (e, desde a M-443, Banco em 1º).
   for (const u of [ADMIN, ADMIN_SEM_HISTORICO]) {
     assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_CADASTROS, u)), [
-      'Cadastros', 'Contabilidade', 'Contas', 'E-mails', 'Empresas', 'Imobilizado',
+      'Banco', 'Cadastros', 'Contabilidade', 'Contas', 'E-mails', 'Empresas', 'Imobilizado',
       'Integrações', 'Legendas', 'Segmentos', 'Threema',
     ], 'admin: Threema no fim, depois de Segmentos')
   }
@@ -173,6 +177,7 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
   // M-148: o item Cadastros fica marcado em todas as sub-abas do grupo Cadastros.
   for (const t of nav.TABS_CADASTROS_GRUPO) assert.deepEqual(ativo(ADMIN, t.to), ['Cadastros'], t.to)
   assert.deepEqual(ativo(ADMIN, '/envios-threema'), ['Cadastros'], 'Threema marca o item Cadastros do menu')
+  assert.deepEqual(ativo(ADMIN, '/bancos'), ['Cadastros'], 'Banco também')
   assert.deepEqual(ativo(ADMIN, '/sincronizacoes'), ['Cadastros'])
   assert.deepEqual(ativo(ADMIN, '/faturas'), ['Configurações'])
   assert.deepEqual(ativo(ADMIN, '/users/7f3c'), ['Configurações'])
@@ -229,9 +234,11 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
     return new Function(...nomes, transpile(src, ts.ModuleKind.ESNext) + '\nreturn { visible, isActive, temPonto }')(
       ...nomes.map((n) => params[n]))
   }
-  // Em /envios-threema só a aba dela acende (não a aba Cadastros, que acende em /cadastros/*).
-  const et = montar(nav.TABS_CADASTROS, ADMIN, '/envios-threema')
-  assert.deepEqual(et.visible.value.filter((t) => et.isActive(t)).map((t) => t.label), ['Threema'])
+  // Em /envios-threema e em /bancos só a aba delas acende (não a aba Cadastros, que acende em /cadastros/*).
+  for (const [rota, label] of [['/envios-threema', 'Threema'], ['/bancos', 'Banco']]) {
+    const m = montar(nav.TABS_CADASTROS, ADMIN, rota)
+    assert.deepEqual(m.visible.value.filter((t) => m.isActive(t)).map((t) => t.label), [label])
+  }
   const c = montar(nav.TABS_CADASTROS, ADMIN, '/historico')
   const integ = c.visible.value.find((t) => t.label === 'Integrações')
   assert.ok(c.isActive(integ), 'em /historico a aba Integrações de Cadastros fica marcada')
@@ -271,7 +278,7 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
   assert.match(pagina('users/index.vue'), /definePageMeta\(\{ middleware: \['admin'\] \}\)/)
   assert.match(pagina('users/[id].vue'), /definePageMeta\(\{ middleware: \['admin'\] \}\)/)
   assert.match(pagina('permissoes.vue'), /definePageMeta\(\{ middleware: \['admin'\] \}\)/)
-  assert.match(pagina('envios-threema.vue'), /definePageMeta\(\{ middleware: \['admin'\] \}\)/)
+  for (const p of ['envios-threema.vue', 'bancos.vue']) assert.match(pagina(p), /definePageMeta\(\{ middleware: \['admin'\] \}\)/, p)
   assert.match(pagina('envios-threema.vue'), /<CadastrosTopo>/, 'M-416: a 1ª fileira vem do topo de Cadastros')
   assert.match(pagina('configuracoes.vue'), /permission: \{ resource: 'configuracoes', action: 'view' \}/)
   assert.match(pagina('integrations.vue'), /permission: \{ resource: 'integracoes', action: 'view' \}/)

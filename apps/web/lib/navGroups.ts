@@ -199,6 +199,9 @@ export const TABS_CADASTROS: RouteTab[] = abasEmOrdemAZ([
   // recebe, se está ligado, como foi o último envio. Só admin. Rota fora de
   // /cadastros/ de propósito: a aba Cadastros acende nas rotas /cadastros/* das sub-abas.
   { to: '/envios-threema', label: 'Threema', adminOnly: true },
+  // Banco (M-443, 04/12/2026): banco, agência e conta de cada empresa. Só admin. Fica em 1º na
+  // fileira (A–Z), mas o item Cadastros do menu continua abrindo a aba de entrada.
+  { to: '/bancos', label: 'Banco', adminOnly: true },
   // Integrações (17/11/2026): Integrações · Sincronizações · Alertas · Histórico.
   { to: '/integrations', label: 'Integrações', abas: TABS_INTEGRACOES },
 ])

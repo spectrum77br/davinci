@@ -131,11 +131,12 @@ const SUBABAS = [
 
   const ADMIN = P({ role: 'admin' })
   const com = (...recursos) => P({ role: 'user', permissions: Object.fromEntries(recursos.map((r) => [r, v])) })
-  // Com as abas de hoje ninguém muda de destino: é o da primeira aba que a pessoa vê.
+  // Com a aba Banco (M-443, só de administrador, antes de Cadastros) ninguém muda de destino: é o da
+  // primeira aba que a pessoa vê sem contar com ela.
   for (const u of [ADMIN, null, com(), com('cadastro'), com('cadastro_produtos'), com('marcas', 'empresa'), com('lojas_info'),
     com('cadastro', 'cadastro_produtos', 'lojas_info'), com('alertas'), com('emissao_servico', 'cadastro_produtos')]) {
     for (const abas of [nav.TABS_CADASTROS, nav.TABS_CADASTROS_GRUPO, nav.TABS_CONFIGURACOES, nav.TABS_NF]) {
-      assert.equal(nav.destinoDoGrupo(abas, u), nav.allowedTabs(abas, u)[0]?.to, JSON.stringify(u))
+      assert.equal(nav.destinoDoGrupo(abas, u), nav.allowedTabs(abas, u).find((t) => t.to !== '/bancos')?.to, JSON.stringify(u))
     }
   }
 
@@ -233,7 +234,7 @@ const SUBABAS = [
     console.warn = avisar
   }
   // As outras telas de Cadastros (Empresas, Lojas, Integrações…) seguem só com a primeira fileira.
-  for (const p of ['store-info.vue', 'companies/index.vue', 'email-padroes.vue', 'integrations.vue', 'envios-threema.vue']) {
+  for (const p of ['store-info.vue', 'companies/index.vue', 'email-padroes.vue', 'integrations.vue', 'envios-threema.vue', 'bancos.vue']) {
     assert.doesNotMatch(ler(`../pages/${p}`), /CadastrosSubAbas/, p)
   }
 
