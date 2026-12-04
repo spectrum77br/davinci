@@ -90,8 +90,11 @@ const linha = contas.slice(contas.indexOf('<!-- Catálogo ML (M-54)'))
 assert.ok(linha.indexOf('data-coluna-equipe') < linha.indexOf('<!-- kit -->'),
   'equipe cell comes right before the kit cell')
 assert.match(linha, /data-coluna-equipe\s*>\{\{ rotuloEquipes\(acc\) \}\}<\/td>/)
-assert.match(contas, /Catálogo ML e Equipe: definidos depois[\s\S]*?—<\/td>[\s\S]*?—<\/td>[\s\S]*?newAcc\.kit_number/,
+// M-477 (04/12/2026): cabeçalho, linha de adicionar e linhas das contas pela mesma lista
+// (o alinhamento, com a tela montada, em pricing-contas-ordem-colunas.cjs).
+assert.equal((contas.match(/<template v-for="col in colunasContasNaTela" :key="col\.chave">/g) || []).length, 3,
   'add-account row keeps the columns aligned')
+assert.match(contas, /newAcc\.kit_number[\s\S]*?<td v-else class="[^"]*">—<\/td>\s*<\/template>/)
 
 // 5) Cabeçalho no formato da Tabela de Preços: 11px, peso 600, linha 14px;
 // centralizado, menos Plataforma, Conta e Obs (à esquerda; M-52).
@@ -105,7 +108,7 @@ const aEsquerda = abreTh.filter((th) => /\btext-left\b/.test(th))
 assert.equal(aEsquerda.length, 3, 'só Plataforma, Conta e Obs à esquerda')
 assert.match(cab, /text-left[^>]*>Plataforma<\/th>\s*<th[^>]*text-left[^>]*>Conta<\/th>/)
 assert.doesNotMatch(cab, />(Nome|Tipo ML)<\/th>/)
-assert.ok(aEsquerda.some((th) => th.includes('v-for="f in camposAnotacao"')), 'Obs à esquerda')
+assert.ok(aEsquerda.some((th) => th.includes('v-for="f in col.campos"')), 'Obs à esquerda')
 for (const th of abreTh.filter((t) => !/\btext-left\b/.test(t))) assert.match(th, /\btext-center\b/)
 // O `v-for` das anotações vale por 6 colunas (7 com a Margem mínima do ADM,
 // M-85): o alinhamento de cada uma sai da expressão do :class (revisão
@@ -113,7 +116,7 @@ for (const th of abreTh.filter((t) => !/\btext-left\b/.test(t))) assert.match(th
 const campos = new Function(`${ts.transpileModule(source.statements.find((s) => ts.isVariableStatement(s)
   && s.declarationList.declarations.some((d) => d.name.getText(source) === 'STORE_NOTE_FIELDS')).getText(source),
 { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText}\nreturn STORE_NOTE_FIELDS`)()
-const thNotas = abreTh.find((th) => th.includes('v-for="f in camposAnotacao"'))
+const thNotas = abreTh.find((th) => th.includes('v-for="f in col.campos"'))
 const classeNota = new Function('f', `return ${/:class="([^"]*)"/.exec(thNotas)[1]}`)
 const alinhamento = Object.fromEntries(campos.map((f) => [f.key, /\btext-left\b/.test(classeNota(f)) ? 'esquerda' : 'centro']))
 assert.deepEqual(alinhamento, {

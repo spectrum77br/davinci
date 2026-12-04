@@ -55,7 +55,7 @@ const entre = (texto, ini, fim) => {
 }
 // A página usa a peça comum, sem arrasto próprio.
 assert.match(setup, /import \{ useOrdemColunas \} from '~\/composables\/useOrdemColunas'/)
-assert.equal((setup.match(/useOrdemColunas\(/g) || []).length, 1)
+assert.equal((setup.match(/useOrdemColunas\(/g) || []).length, 2, 'a Tabela e a Contas (M-477)')
 assert.doesNotMatch(setup + tpl, /pointermove|data-ordem-traco|draggable=/)
 
 const source = ts.createSourceFile(filename, setup, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)

@@ -337,6 +337,9 @@ async function principal() {
     // M-104: na ordem da barra (Equipes antes do Layout, Layout logo antes do Excel).
     assert.deepEqual(termosC('Barra de botões'), ['Buscar', 'Plataforma e Contas', 'Equipes', 'Layout', 'Excel',
       'Vincular Integrações', 'Adicionar Conta'])
+    // M-477 (04/12/2026): a frase da ordem, no fim do Layout.
+    assert.equal(secaoC('Barra de botões').itens.find((i) => i.termo === 'Layout').texto,
+      'mostra ou esconde Catálogo ML, Equipe, Kit, Comissão e Obs; fica lembrado neste navegador. Arraste a linha da coluna para mudar a ordem; Ordem original volta como era.')
     assert.equal(secaoC('Passo a passo').numerada, true)
     assert.equal(secaoC('Passo a passo').itens.length, 5)
     for (const i of [...secaoC('Colunas').itens, ...secaoC('Barra de botões').itens]) {

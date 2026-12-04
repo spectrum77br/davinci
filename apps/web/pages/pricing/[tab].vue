@@ -230,7 +230,7 @@ const AJUDA_CONTAS = {
         { termo: 'Buscar', texto: 'procura a conta pelo nome, plataforma ou e-mail.' },
         { termo: 'Plataforma e Contas', texto: 'escolhem quais linhas aparecem.' },
         { termo: 'Equipes', texto: 'mostra só as contas das equipes marcadas (ou "Sem equipe").' },
-        { termo: 'Layout', texto: 'mostra ou esconde Catálogo ML, Equipe, Kit, Comissão e Obs; fica lembrado neste navegador.' },
+        { termo: 'Layout', texto: 'mostra ou esconde Catálogo ML, Equipe, Kit, Comissão e Obs; fica lembrado neste navegador. Arraste a linha da coluna para mudar a ordem; Ordem original volta como era.' },
         { termo: 'Excel', texto: 'baixa as contas que estão na tela (busca e filtros), só com as colunas à mostra.' },
         { termo: 'Vincular Integrações', texto: 'liga as contas sem integração à conexão do marketplace; não troca vínculo que já existe.' },
         { termo: 'Adicionar Conta', texto: 'cria uma conta nova; no ML ela já nasce com Clássico e Premium, com a comissão usual da categoria.' },
@@ -1163,7 +1163,9 @@ const COLUNAS_LAYOUT_CONTAS = [
 const CHAVE_COLUNAS_OCULTAS_CONTAS = 'precos.contas.colunasOcultas'
 // Guarda as DESMARCADAS: vazio = tudo à mostra (o começo).
 const colunasOcultasContas = ref<string[]>([])
-const opcoesLayoutContas = computed(() => COLUNAS_LAYOUT_CONTAS.filter((c) => !c.soAdmin || isAdmin.value))
+// M-477 (04/12/2026): as linhas do menu na ordem da tabela, marcadas ou não.
+const opcoesLayoutContas = computed(() => colunasContasOrdenadas.value.flatMap(({ chave }) =>
+  COLUNAS_LAYOUT_CONTAS.filter((c) => c.chave === chave && (!c.soAdmin || isAdmin.value))))
 
 function mostraColunaConta(chave: string): boolean {
   return !colunasOcultasContas.value.includes(chave)
@@ -1816,8 +1818,33 @@ const STORE_NOTE_FIELDS: CampoAnotacao[] = [
 ]
 
 // As anotações que esta pessoa vê (M-85): a Margem mínima só para o ADM. É a
-// lista da tabela (cabeçalho, linha de adicionar, linhas e colspan) e do Excel.
+// lista do colspan e do Excel (a da tabela é colunasContasNaTela, M-477).
 const camposAnotacao = computed(() => STORE_NOTE_FIELDS.filter((f) => !f.soAdminVe || isAdmin.value))
+
+// M-477 (04/12/2026): as colunas da tabela de contas, na ordem de fábrica (Plataforma e Conta ficam
+// no começo e os botões no fim). Arrastando a linha no Layout ▾ (peça comum, M-470) mudam de lugar
+// as 5 dele; as outras ficam paradas. Fica neste navegador, uma para os 3 departamentos, com as só
+// do ADM na lista de todos. `campos` = a anotação da coluna (a Obs é "obs" aqui e `observation` lá).
+type ColunaConta = { chave: string; soAdmin?: boolean; campos: CampoAnotacao[] }
+const COLUNAS_CONTAS: ColunaConta[] = [
+  { chave: 'catalogo', campos: [] },
+  { chave: 'equipe', campos: [] },
+  { chave: 'kit', soAdmin: true, campos: [] },
+  { chave: 'comissao', soAdmin: true, campos: [] },
+  { chave: 'margem-frete', soAdmin: true, campos: [] }, // os pares marg/frete, juntos
+  ...STORE_NOTE_FIELDS.map((f) => ({ chave: f.key === 'observation' ? 'obs' : f.key, soAdmin: f.soAdminVe, campos: [f] })),
+]
+const CHAVE_COLUNAS_ORDEM_CONTAS = 'precos.contas.colunasOrdem'
+const {
+  lista: colunasContasOrdenadas,
+  original: ordemOriginalContas,
+  pegar: pegarColunaConta,
+  classe: classeDaColunaConta,
+  estilo: estiloDaColunaConta,
+} = useOrdemColunas(COLUNAS_CONTAS, { chave: CHAVE_COLUNAS_ORDEM_CONTAS })
+// As que a pessoa vê: o cabeçalho, a linha de adicionar e as das contas andam por esta lista.
+const colunasContasNaTela = computed(() => colunasContasOrdenadas.value.filter((c) =>
+  (!c.soAdmin || isAdmin.value) && mostraColunaConta(c.chave)))
 
 // Quem muda o campo: Custo total e Margem mínima só o ADM; os outros, quem
 // edita Contas.
@@ -6251,8 +6278,8 @@ function handleExportExcel() {
 }
 
 // Excel da aba Contas (M-51, 25/11/2026): as contas que estão na tela (busca e
-// filtros, na ordem da tabela) com as colunas à vista (Layout), na ordem da
-// tabela: Plataforma | Conta | Catálogo ML | Equipe | Kit | Comissão |
+// filtros, na ordem da tabela) com as colunas à vista (Layout), na ordem de
+// fábrica: Plataforma | Conta | Catálogo ML | Equipe | Kit | Comissão |
 // marg/frete | Afiliado | Desconto | Ads | Custo total | Margem mínima | Obs. Quem
 // não é ADM não recebe Kit, Comissão, margens, fretes nem a Margem mínima (M-85;
 // nem vêm do /accounts). A conta do ML
@@ -6930,7 +6957,9 @@ watch(department, async () => {
         </PopoverRoot>
         <!-- Layout ▾ (M-51): mostra/esconde colunas da tabela de contas, como o
              Layout da Tabela de Preços. Lembrado neste navegador. M-104
-             (27/11/2026): passou para logo antes do Excel, como na Tabela. -->
+             (27/11/2026): passou para logo antes do Excel, como na Tabela. M-477
+             (04/12/2026): itens na ordem da tabela; arrastar a linha muda a ordem
+             das colunas e "Ordem original" volta como era. -->
         <PopoverRoot>
           <PopoverTrigger as-child>
             <button type="button" class="btn btn-sm h-7 py-0" data-acao="layout-contas" title="Escolher as colunas que a tabela de contas mostra">
@@ -6948,20 +6977,30 @@ watch(department, async () => {
               class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg"
             >
               <!-- Só a caixa e o nome (M-61): a explicação fica na Ajuda ("?"). -->
-              <label
+              <div class="flex h-6 items-center px-1 text-xs">
+                <button type="button" class="text-primary hover:underline" data-acao="layout-contas-ordem-original" @click="ordemOriginalContas()">Ordem original</button>
+              </div>
+              <div
                 v-for="c in opcoesLayoutContas"
                 :key="c.chave"
-                class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50"
+                :class="classeDaColunaConta(c.chave)"
+                :style="estiloDaColunaConta(c.chave)"
+                :data-ordem-item="c.chave"
               >
-                <input
-                  type="checkbox"
-                  class="size-4 accent-primary"
-                  :checked="mostraColunaConta(c.chave)"
-                  :data-campo="`layout-contas-${c.chave}`"
-                  @change="colunasOcultasContas = alternarNaLista(colunasOcultasContas, c.chave)"
-                />
-                <span>{{ c.rotulo }}</span>
-              </label>
+                <div class="ordem-linha flex h-6 items-center gap-2 rounded px-1 text-xs hover:bg-muted/50" @pointerdown="pegarColunaConta(c.chave, $event)">
+                  <span class="ordem-alca" :title="dicaDaAlca" aria-hidden="true" />
+                  <label class="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                    <input
+                      type="checkbox"
+                      class="size-4 accent-primary"
+                      :checked="mostraColunaConta(c.chave)"
+                      :data-campo="`layout-contas-${c.chave}`"
+                      @change="colunasOcultasContas = alternarNaLista(colunasOcultasContas, c.chave)"
+                    />
+                    <span>{{ c.rotulo }}</span>
+                  </label>
+                </div>
+              </div>
             </PopoverContent>
           </PopoverPortal>
         </PopoverRoot>
@@ -7009,22 +7048,25 @@ watch(department, async () => {
               <th class="sticky left-0 z-[1] bg-background text-left px-2 py-2 text-[11px] font-semibold leading-[14px] w-[100px] min-w-[100px] max-w-[100px]" data-coluna-fixa="plataforma">Plataforma</th>
               <th class="sticky left-[100px] z-[1] bg-background text-left px-2 py-2 text-[11px] font-semibold leading-[14px] min-w-[120px]" data-coluna-fixa="conta">Conta</th>
               <!-- Catálogo ML, Equipe, Kit, Comissão e Obs: escondidos pelo
-                   Layout ▾ (M-51). Desconto e Custo total ficam sempre. -->
+                   Layout ▾ (M-51). Desconto e Custo total ficam sempre. M-477
+                   (04/12/2026): as colunas na ordem da pessoa (colunasContasNaTela),
+                   cada uma com o seu th; as 2 linhas do corpo seguem a mesma lista. -->
+              <template v-for="col in colunasContasNaTela" :key="col.chave">
               <th
-                v-if="mostraColunaConta('catalogo')"
+                v-if="col.chave === 'catalogo'"
                 class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-24"
                 title="Catálogo ML da conta (Clássico e Premium juntos): Ativo = colunas próprias no grupo ML Catálogo da Tabela de Preços, calculadas pela coluna Catálogo dos produtos com a comissão e os fretes desta conta, que mandam preço só para o anúncio de catálogo. Clique para mudar."
               >Catálogo ML</th>
               <th
-                v-if="mostraColunaConta('equipe')"
+                v-else-if="col.chave === 'equipe'"
                 class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] min-w-[70px]"
                 title="Número da equipe que vê esta conta (1, 2 ou 3, a mesma de Cadastros › Contas), pela conta de Cadastros ligada a ela — a que separa o que cada vendedor enxerga."
               >Equipe</th>
               <!-- Kit, Comissão e os pares marg/frete: só ADM (M-10, 18/11/2026). -->
-              <template v-if="isAdmin">
-              <th v-if="mostraColunaConta('kit')" class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-12" data-coluna-so-admin="kit">Kit</th>
-              <th v-if="mostraColunaConta('comissao')" class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-20" title="Comissão da conta. No ML: Clássico · Premium — clique para mudar." data-coluna-so-admin="comissao">Comissão</th>
+              <th v-else-if="col.chave === 'kit'" class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-12" data-coluna-so-admin="kit">Kit</th>
+              <th v-else-if="col.chave === 'comissao'" class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-20" title="Comissão da conta. No ML: Clássico · Premium — clique para mudar." data-coluna-so-admin="comissao">Comissão</th>
               <!-- Uma dupla marg | frete por categoria ATIVA, na ordem (até 10, M-93). -->
+              <template v-else-if="col.chave === 'margem-frete'">
               <th
                 v-for="(label, i) in tiposAba"
                 :key="i"
@@ -7042,15 +7084,17 @@ watch(department, async () => {
                    M-85): colunas de ~62px, centralizadas, com a caixinha de 34×24px; só
                    Obs à esquerda. Margem mínima só para o ADM (camposAnotacao), com o
                    título em duas linhas ("Margem" / "mínima"). -->
+              <template v-else>
               <th
-                v-for="f in camposAnotacao"
-                v-show="f.key !== 'observation' || mostraColunaConta('obs')"
+                v-for="f in col.campos"
                 :key="`h-${f.key}`"
                 class="px-2 py-2 text-[11px] font-semibold leading-[14px]"
                 :class="f.key === 'observation' ? 'text-left min-w-[120px]' : 'text-center w-[62px] min-w-[62px]'"
                 :title="f.titulo"
                 :data-coluna-anotacao="f.key"
               ><template v-if="f.cabecalho"><span v-for="parte in f.cabecalho" :key="parte" class="block">{{ parte }}</span></template><template v-else>{{ f.label }}</template></th>
+              </template>
+              </template>
               <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-16"></th>
             </tr>
           </thead>
@@ -7087,11 +7131,8 @@ watch(department, async () => {
                   @keydown.escape="showAddAcc = false"
                 />
               </td>
-              <!-- Catálogo ML e Equipe: definidos depois, na linha criada. -->
-              <td v-if="mostraColunaConta('catalogo')" class="text-center text-xs text-muted-foreground">—</td>
-              <td v-if="mostraColunaConta('equipe')" class="text-center text-xs text-muted-foreground">—</td>
-              <template v-if="isAdmin">
-              <td v-if="mostraColunaConta('kit')" class="px-1 py-1">
+              <template v-for="col in colunasContasNaTela" :key="col.chave">
+              <td v-if="col.chave === 'kit'" class="px-1 py-1">
                 <input
                   v-model.number="newAcc.kit_number"
                   type="text" inputmode="numeric"
@@ -7100,7 +7141,7 @@ watch(department, async () => {
                 />
               </td>
               <!-- ML: a comissão de cada tipo é a usual da categoria (Clássico · Premium). -->
-              <template v-if="mostraColunaConta('comissao')">
+              <template v-else-if="col.chave === 'comissao'">
               <td
                 v-if="newAcc.platform === 'mercadolivre'"
                 class="px-1 py-1 text-center text-xs text-muted-foreground whitespace-nowrap"
@@ -7118,9 +7159,12 @@ watch(department, async () => {
                 />
               </td>
               </template>
+              <template v-else-if="col.chave === 'margem-frete'">
               <td v-for="i in nTiposAba * 2" :key="i" class="text-center text-xs text-muted-foreground">—</td>
               </template>
-              <td v-for="i in camposAnotacao.length - (mostraColunaConta('obs') ? 0 : 1)" :key="`obs-${i}`" class="text-center text-xs text-muted-foreground">—</td>
+              <!-- As outras (Catálogo ML, Equipe e as anotações): definidas depois, na linha criada. -->
+              <td v-else class="text-center text-xs text-muted-foreground">—</td>
+              </template>
               <td class="px-1 py-1 text-center">
                 <div class="flex gap-0.5 justify-center">
                   <button class="p-1 text-emerald-600 hover:bg-emerald-50 rounded" :disabled="addingAcc" @click="submitNewAcc">
@@ -7271,11 +7315,12 @@ watch(department, async () => {
                   </div>
                 </div>
               </td>
+              <template v-for="col in colunasContasNaTela" :key="col.chave">
               <!-- Catálogo ML (M-54): só "Ativo" ou "Inativo". Quem edita Contas
                    clica e abre a janela da conta ("ML forpaper"): [x] Catálogo ativo
                    e, para o ADM, o botão Margens. Nada grava antes do Salvar. -->
               <td
-                v-if="mostraColunaConta('catalogo')"
+                v-if="col.chave === 'catalogo'"
                 class="px-1 py-1 text-center text-xs"
                 :class="{ 'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(acc.id, 'catalogo') }"
                 data-coluna-catalogo
@@ -7405,15 +7450,14 @@ watch(department, async () => {
               </td>
               <!-- equipe: só leitura (vem da equipe de vendas da loja) -->
               <td
-                v-if="mostraColunaConta('equipe')"
+                v-else-if="col.chave === 'equipe'"
                 class="px-2 py-1.5 text-xs text-center whitespace-nowrap"
                 data-coluna-equipe
               >{{ rotuloEquipes(acc) }}</td>
               <!-- kit, comissão e pares marg/frete: só ADM (M-10) -->
-              <template v-if="isAdmin">
               <!-- kit -->
               <td
-                v-if="mostraColunaConta('kit')"
+                v-else-if="col.chave === 'kit'"
                 class="px-2 py-1.5 text-xs cursor-pointer text-center"
                 :class="{ 'ring-2 ring-blue-500 ring-inset bg-background': isEditing(acc.id, 'kit_number') }"
                 @click="!isEditing(acc.id, 'kit_number') && startEditAccount(acc, 'kit_number')"
@@ -7433,7 +7477,7 @@ watch(department, async () => {
               <!-- comissão. Conta ML com par (M-53): "14% · 19%" (Clássico · Premium);
                    clicar abre a janelinha "ML forpaper" e só grava no Salvar. -->
               <td
-                v-if="mostraColunaConta('comissao') && parDe(acc)"
+                v-else-if="col.chave === 'comissao' && parDe(acc)"
                 class="px-1 py-1 text-xs text-center whitespace-nowrap"
                 :class="{ 'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(acc.id, 'commission') }"
                 data-comissao-ml
@@ -7501,7 +7545,7 @@ watch(department, async () => {
               </td>
               <!-- as outras (e conta ML sem par): clique e digite, como antes -->
               <td
-                v-else-if="mostraColunaConta('comissao')"
+                v-else-if="col.chave === 'comissao'"
                 class="px-2 py-1.5 text-xs cursor-pointer text-center"
                 :class="{
                   'ring-2 ring-blue-500 ring-inset bg-background': isEditing(acc.id, 'commission'),
@@ -7522,6 +7566,7 @@ watch(department, async () => {
                 <span v-else>{{ fmtCommission(acc.commission) }}</span>
               </td>
               <!-- pares marg/frete: um por tipo ativo da aba -->
+              <template v-else-if="col.chave === 'margem-frete'">
               <template v-for="t in nTiposAba" :key="t">
                 <td
                   class="px-2 py-1.5 text-xs cursor-pointer text-center"
@@ -7565,8 +7610,9 @@ watch(department, async () => {
                 </td>
               </template>
               </template>
+              <template v-else>
               <!-- afiliado / desconto / ads / custo total / margem mínima / obs (M-55/M-56/M-85) -->
-              <template v-for="f in camposAnotacao" :key="`c-${f.key}`">
+              <template v-for="f in col.campos" :key="`c-${f.key}`">
                 <!-- Campos próprios (%): caixinha de 34×24px, 12px, número no meio e
                      "%" ao lado, sempre à mostra; gravam ao sair ou com Enter. Custo
                      total e Margem mínima: só o ADM muda (o Custo total os outros veem
@@ -7935,7 +7981,6 @@ watch(department, async () => {
                 <td
                   v-else
                   class="px-2 py-1.5 text-xs cursor-pointer text-left max-w-[260px]"
-                  v-show="f.key !== 'observation' || mostraColunaConta('obs')"
                   :class="{
                     'ring-2 ring-blue-500 ring-inset bg-background': isEditing(acc.id, f.key),
                     'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(acc.id, f.key),
@@ -7956,6 +8001,8 @@ watch(department, async () => {
                     {{ (acc as any)[f.key] || '—' }}
                   </span>
                 </td>
+              </template>
+              </template>
               </template>
               <!-- actions -->
               <td class="px-1 py-1 text-center">

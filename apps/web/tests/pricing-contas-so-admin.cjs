@@ -98,6 +98,22 @@ isAdmin.value = false
 assert.equal(colunas(), 4 + 5 + 1, 'quem não é ADM não vê os pares')
 isAdmin.value = true
 nTiposAba.value = 5
+// M-477 (04/12/2026): a tabela desenha só as colunas de colunasContasNaTela (a real): sem ADM, nenhuma
+// das só do ADM; e elas batem com o colspan.
+const statement = (nome) => source.statements.find((s) => ts.isVariableStatement(s)
+  && s.declarationList.declarations.some((d) => d.name.getText(source) === nome)).getText(source)
+const naTela = new Function('isAdmin', 'mostraColunaConta', js([
+  statement('STORE_NOTE_FIELDS'), statement('COLUNAS_CONTAS'), 'const colunasContasOrdenadas = { value: COLUNAS_CONTAS }',
+  computado('colunasContasNaTela'), 'return () => __f().map((c) => c.chave)',
+].join('\n')))(isAdmin, mostraColunaConta)
+const largura = () => 2 + naTela().reduce((n, c) => n + (c === 'margem-frete' ? nTiposAba.value * 2 : 1), 0) + 1
+assert.deepEqual(naTela(), ['catalogo', 'equipe', 'kit', 'comissao', 'margem-frete', 'afiliado_pct', 'desconto_pct', 'ads',
+  'custo_total_pct', 'margem_minima_pct', 'obs'])
+assert.equal(largura(), colunas())
+isAdmin.value = false
+assert.deepEqual(naTela(), ['catalogo', 'equipe', 'afiliado_pct', 'desconto_pct', 'ads', 'custo_total_pct', 'obs'])
+assert.equal(largura(), colunas())
+isAdmin.value = true
 console.log('pricing contas só ADM: colspan ok')
 
 // ---------- 3) script: conta nova sem kit/comissão, recálculo e aviso só do ADM
@@ -116,18 +132,21 @@ assert.doesNotMatch(contas, /colSpan="30"/, 'colspan fixo saiu')
 // M-217: saiu a linha de grupo ("AMAZON · 5 CONTA(S)"); ficam a de carregando e a de lista vazia.
 assert.equal((contas.match(/:colspan="colunasContas"/g) || []).length, 2)
 const cab = contas.slice(0, contas.indexOf('</thead>'))
-assert.match(cab, /<template v-if="isAdmin">\s*<th[^>]*data-coluna-so-admin="kit">Kit<\/th>\s*<th[^>]*data-coluna-so-admin="comissao">Comissão<\/th>\s*<!--[^>]*-->\s*<th\s+v-for="\(label, i\) in tiposAba"[\s\S]*?<\/th>\s*<\/template>/)
+// M-477: cada uma só na sua chave, dentro do laço de colunasContasNaTela (que as tira de quem não é ADM).
+assert.equal((contas.match(/<template v-for="col in colunasContasNaTela" :key="col\.chave">/g) || []).length, 3)
+assert.match(cab, /<th v-else-if="col\.chave === 'kit'"[^>]*data-coluna-so-admin="kit">Kit<\/th>\s*<th v-else-if="col\.chave === 'comissao'"[^>]*data-coluna-so-admin="comissao">Comissão<\/th>\s*<!--[^>]*-->\s*<template v-else-if="col\.chave === 'margem-frete'">\s*<th\s+v-for="\(label, i\) in tiposAba"[\s\S]*?<\/th>\s*<\/template>/)
 // Linha de adicionar conta: kit, comissão e os "—" dos pares, só ADM.
-assert.match(contas, /<template v-if="isAdmin">\s*<td[^>]*>\s*<input\s+v-model\.number="newAcc\.kit_number"[\s\S]*?v-model="newAcc\.commission"[\s\S]*?v-for="i in nTiposAba \* 2"[\s\S]*?<\/td>\s*<\/template>/)
-// Linha da conta: kit, comissão e pares dentro do mesmo v-if.
+assert.match(contas, /<template v-for="col in colunasContasNaTela" :key="col\.chave">\s*<td v-if="col\.chave === 'kit'"[^>]*>\s*<input\s+v-model\.number="newAcc\.kit_number"[\s\S]*?<template v-else-if="col\.chave === 'comissao'">[\s\S]*?v-model="newAcc\.commission"[\s\S]*?<template v-else-if="col\.chave === 'margem-frete'">\s*<td v-for="i in nTiposAba \* 2"[^>]*>—<\/td>\s*<\/template>/)
+// Linha da conta: kit, comissão e pares, cada um só na sua chave.
 const linha = contas.slice(contas.indexOf('<!-- kit, comissão e pares marg/frete: só ADM (M-10) -->'))
-assert.match(linha, /^<!-- kit, comissão e pares marg\/frete: só ADM \(M-10\) -->\s*<template v-if="isAdmin">/)
+assert.match(linha, /^<!-- kit, comissão e pares marg\/frete: só ADM \(M-10\) -->\s*<!-- kit -->\s*<td\s+v-else-if="col\.chave === 'kit'"/)
 const fimBloco = linha.indexOf('<!-- afiliado / desconto / ads / custo total / margem mínima / obs (M-55/M-56/M-85) -->')
 assert.ok(fimBloco > 0)
 const bloco = linha.slice(0, fimBloco)
 for (const campo of ["'kit_number'", "'commission'", '`margin${t}`', '`shipping${t}`']) {
   assert.ok(bloco.includes(campo), `${campo} dentro do bloco só ADM`)
 }
+assert.deepEqual([...bloco.matchAll(/v-else-if="col\.chave === '([^']+)'/g)].map((m) => m[1]), ['kit', 'comissao', 'comissao', 'margem-frete'])
 assert.ok(!contas.slice(contas.indexOf('<!-- afiliado / desconto / ads / custo total / margem mínima / obs')).includes("'commission'"))
 // A janela da comissão do ML (M-53) também fica dentro do bloco só ADM.
 assert.ok(bloco.includes('data-janela-comissao-ml'), 'comissão do ML só ADM')

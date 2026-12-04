@@ -123,10 +123,12 @@ const contasEquipesDesmarcadas = ref([])
 const nomes = ['SEM_EQUIPE', 'contasNomesDesmarcados', 'buscaNomesContas', 'chaveNomeConta', 'alternarNaLista',
   'equipesDaConta', 'numeroDaEquipe', 'rotuloEquipes', 'chavesEquipe', 'passaFiltroEquipe',
   'opcoesNomesContas', 'opcoesNomesContasBuscadas', 'rotuloNomesContas', 'marcarNomesContas', 'accountsFiltered',
-  'COLUNAS_LAYOUT_CONTAS', 'colunasOcultasContas', 'opcoesLayoutContas', 'mostraColunaConta', 'lerColunasOcultasContas']
+  'COLUNAS_LAYOUT_CONTAS', 'colunasOcultasContas', 'opcoesLayoutContas', 'mostraColunaConta', 'lerColunasOcultasContas',
+  'STORE_NOTE_FIELDS', 'COLUNAS_CONTAS', 'colunasContasNaTela']
 const P = new Function('computed', 'ref', 'isAdmin', 'accountsCurrent', 'contasSearch',
   'contasPlataformasDesmarcadas', 'contasEquipesDesmarcadas',
-  `${js(nomes.map(pega).join('\n'))}\nreturn { ${nomes.join(', ')} }`,
+  // M-477: sem ordem guardada neste navegador, a de fábrica.
+  `${js(nomes.map(pega).join('\n'))}\nconst colunasContasOrdenadas = { value: COLUNAS_CONTAS }\nreturn { ${nomes.join(', ')} }`,
 )(computed, ref, isAdmin, accountsCurrent, contasSearch, contasPlataformasDesmarcadas, contasEquipesDesmarcadas)
 
 // Contas ▾: pelo nome, sem repetir ("atlas" vale para a atlas de todas as plataformas).
@@ -181,9 +183,15 @@ assert.deepEqual(rotulosLayout(), ['Catálogo ML', 'Equipe', 'Obs'], 'quem não 
 isAdmin.value = true
 assert.deepEqual(P.colunasOcultasContas.value, [], 'abre com tudo marcado')
 for (const c of P.COLUNAS_LAYOUT_CONTAS) assert.equal(P.mostraColunaConta(c.chave), true)
+const naTela = () => P.colunasContasNaTela.value.map((c) => c.chave)
+const todas = naTela()
 P.colunasOcultasContas.value = ['obs']
 assert.equal(P.mostraColunaConta('obs'), false, 'desmarcar Obs esconde a Obs')
 assert.equal(P.mostraColunaConta('kit'), true)
+for (const { chave } of P.COLUNAS_LAYOUT_CONTAS) {
+  P.colunasOcultasContas.value = [chave]
+  assert.deepEqual(naTela(), todas.filter((c) => c !== chave), `${chave} desmarcada sai da tabela`)
+}
 P.colunasOcultasContas.value = []
 assert.deepEqual(P.lerColunasOcultasContas('kit, obs,xyz,'), ['kit', 'obs'], 'só as chaves que existem')
 assert.deepEqual(P.lerColunasOcultasContas(null), [])
@@ -282,8 +290,10 @@ for (const fora of ['Tipo ML', 'Desconto até', 'Cupom até', 'Oferta limite', '
   const cabHtml = cabTpl.slice(0, cabTpl.indexOf('</thead>'))
   const ths = [...cabHtml.matchAll(/<th[\s\S]*?>([^<]*)<\/th>/g)].map((m) => m[1].trim()).filter(Boolean)
   assert.deepEqual(ths, ['Plataforma', 'Conta', 'Catálogo ML', 'Equipe', 'Kit', 'Comissão'])
+  assert.deepEqual(todas, ['catalogo', 'equipe', 'kit', 'comissao', 'margem-frete', 'afiliado_pct', 'desconto_pct', 'ads',
+    'custo_total_pct', 'margem_minima_pct', 'obs'], 'a ordem de fábrica (M-477)')
   // As anotações: o título em linhas (Margem mínima, M-85) ou o label.
-  assert.match(cabHtml, /v-for="f in camposAnotacao"[\s\S]*?><template v-if="f\.cabecalho"><span v-for="parte in f\.cabecalho" :key="parte" class="block">\{\{ parte \}\}<\/span><\/template><template v-else>\{\{ f\.label \}\}<\/template><\/th>/)
+  assert.match(cabHtml, /v-for="f in col\.campos"[\s\S]*?><template v-if="f\.cabecalho"><span v-for="parte in f\.cabecalho" :key="parte" class="block">\{\{ parte \}\}<\/span><\/template><template v-else>\{\{ f\.label \}\}<\/template><\/th>/)
   assert.deepEqual(pega('STORE_NOTE_FIELDS').match(/label: '[^']+'/g),
     ["label: 'Afiliado'", "label: 'Desconto'", "label: 'Ads'", "label: 'Custo total'", "label: 'Margem mínima'", "label: 'Obs'"])
 }
@@ -414,23 +424,25 @@ assert.match(barra, /data-menu-layout-contas[\s\S]*?v-for="c in opcoesLayoutCont
 assert.match(barra, /<button class="btn btn-sm h-7 py-0" :disabled="!accountsFiltered\.length" data-acao="excel-contas" @click="exportarExcelContas">\s*<Download class="h-4 w-4 mr-1" \/> Excel\s*<\/button>/)
 
 // As colunas escondidas pelo Layout: cabeçalho, linha de adicionar e linha da conta.
-const conta3 = (chave) => (contas.match(new RegExp(`v-if="mostraColunaConta\\('${chave}'\\)"`, 'g')) || []).length
-assert.equal(conta3('catalogo'), 3, 'Catálogo ML: th, linha nova e linha da conta (Tipo ML saiu na M-53)')
-assert.equal(conta3('equipe'), 3)
+// M-477 (04/12/2026): as três pela mesma lista, colunasContasNaTela, que tira as escondidas (acima).
+assert.equal((contas.match(/<template v-for="col in colunasContasNaTela" :key="col\.chave">/g) || []).length, 3)
+const conta3 = (chave) => (contas.match(new RegExp(`v-(else-)?if="col\\.chave === '${chave}'`, 'g')) || []).length
+assert.equal(conta3('catalogo'), 2, 'Catálogo ML: th e linha da conta (na linha nova, o "—" das outras)')
+assert.equal(conta3('equipe'), 2)
 assert.equal(conta3('kit'), 3)
 // Comissão: th, a da linha nova (ML mostra a da categoria; as outras, o campo)
 // e, na linha da conta, a do par ML e a das outras.
-assert.equal(conta3('comissao'), 2)
-assert.match(contas, /<template v-if="mostraColunaConta\('comissao'\)">\s*<td\s+v-if="newAcc\.platform === 'mercadolivre'"[\s\S]*?<td v-else[\s\S]*?v-model="newAcc\.commission"[\s\S]*?<\/td>\s*<\/template>/)
-assert.match(contas, /<td\s+v-if="mostraColunaConta\('comissao'\) && parDe\(acc\)"[\s\S]*?data-comissao-ml[\s\S]*?<td\s+v-else-if="mostraColunaConta\('comissao'\)"/)
+assert.equal(conta3('comissao'), 4)
+assert.match(contas, /<template v-else-if="col\.chave === 'comissao'">\s*<td\s+v-if="newAcc\.platform === 'mercadolivre'"[\s\S]*?<td v-else[\s\S]*?v-model="newAcc\.commission"[\s\S]*?<\/td>\s*<\/template>/)
+assert.match(contas, /<td\s+v-else-if="col\.chave === 'comissao' && parDe\(acc\)"[\s\S]*?data-comissao-ml[\s\S]*?<td\s+v-else-if="col\.chave === 'comissao'"/)
 const cab = contas.slice(0, contas.indexOf('</thead>'))
 assert.doesNotMatch(cab, />Tipo ML<\/th>/, 'Tipo ML saiu (M-53)')
-assert.match(cab, /v-if="mostraColunaConta\('catalogo'\)"[^>]*>Catálogo ML<\/th>/)
-assert.match(contas, /<td\s+v-if="mostraColunaConta\('catalogo'\)"\s+class="[^"]*"[\s\S]*?data-coluna-catalogo/)
-assert.match(cab, /v-if="mostraColunaConta\('equipe'\)"[^>]*>Equipe<\/th>/)
-assert.match(cab, /v-for="f in camposAnotacao"\s+v-show="f\.key !== 'observation' \|\| mostraColunaConta\('obs'\)"/)
-assert.match(contas, /<td v-for="i in camposAnotacao\.length - \(mostraColunaConta\('obs'\) \? 0 : 1\)"/)
-assert.match(contas, /<td\s+v-else\s+class="[^"]*"\s+v-show="f\.key !== 'observation' \|\| mostraColunaConta\('obs'\)"/)
+assert.match(cab, /v-if="col\.chave === 'catalogo'"[^>]*>Catálogo ML<\/th>/)
+assert.match(contas, /<td\s+v-if="col\.chave === 'catalogo'"\s+class="[^"]*"[\s\S]*?data-coluna-catalogo/)
+assert.match(cab, /v-else-if="col\.chave === 'equipe'"[^>]*>Equipe<\/th>/)
+assert.match(cab, /<template v-else>\s*<th\s+v-for="f in col\.campos"/)
+assert.match(contas, /<td v-else class="[^"]*">—<\/td>\s*<\/template>/)
+assert.match(contas, /<template v-else>\s*<!--[^>]*-->\s*<template v-for="f in col\.campos"/)
 console.log('pricing contas barra: template ok')
 
 // ---------- 4) o SFC inteiro compila (script + template)
