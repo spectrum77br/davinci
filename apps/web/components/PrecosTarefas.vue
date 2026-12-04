@@ -35,6 +35,7 @@ import { AlertCircle, Check, ChevronDown, Download, Loader2, Plus, Search, Trash
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { isoToday } from '~/lib/date'
 import { gerarXlsx, TIPO_XLSX, type CelulaPlanilha } from '~/lib/planilhaXlsx'
+import { useOrdemColunas } from '~/composables/useOrdemColunas'
 
 type DepartamentoDasTarefas = { slug: string; nome: string; segmentId: string }
 const props = defineProps<{
@@ -391,22 +392,33 @@ const tarefasVisiveis = computed(() => {
 })
 
 // ---------------------------------------------------------------- Layout
-// Plataforma sempre; as outras, em A–Z, lembradas neste navegador.
+// Plataforma sempre; as outras, lembradas neste navegador.
 // 04/12/2026: a coluna "Cobrança" passou a se chamar "Informativo" (só o título:
 // a chave guardada no navegador e o campo do banco continuam `cobranca`); e, com
 // vários departamentos na tela, entra a coluna Departamento.
-const COLUNAS_FIXAS = [
+// M-478 (04/12/2026): na ordem de fábrica (a do "Ordem original"). Arrastando a linha no
+// Layout ▾ (peça comum, M-470), as 5 dele mudam de lugar; a Plataforma fica parada e a
+// lixeira, no fim. Marcar e desmarcar não mexem na ordem.
+const COLUNAS = [
+  { chave: 'departamento', rotulo: 'Departamento' },
+  { chave: 'plataforma', rotulo: 'Plataforma' },
   { chave: 'conta', rotulo: 'Conta' },
+  { chave: 'tarefa', rotulo: 'Tarefa' },
   { chave: 'frequencia', rotulo: 'Frequência' },
   { chave: 'cobranca', rotulo: 'Informativo' },
-  { chave: 'tarefa', rotulo: 'Tarefa' },
 ]
-const COLUNA_DEPARTAMENTO = { chave: 'departamento', rotulo: 'Departamento' }
-const COLUNAS_LAYOUT = computed(() =>
-  (variosDeptos.value ? [...COLUNAS_FIXAS, COLUNA_DEPARTAMENTO] : COLUNAS_FIXAS)
-    .slice()
-    .sort((a, b) => comparar(a.rotulo, b.rotulo)),
-)
+const CHAVE_COLUNAS_ORDEM = 'precos.tarefas.colunasOrdem'
+const {
+  lista: colunasOrdenadas,
+  original: ordemOriginal,
+  pegar: pegarColuna,
+  classe: classeDaColuna,
+  estilo: estiloDaColuna,
+  dica: dicaDaAlca,
+} = useOrdemColunas(COLUNAS, { chave: CHAVE_COLUNAS_ORDEM })
+// As linhas do menu, marcadas ou não.
+const COLUNAS_LAYOUT = computed(() => colunasOrdenadas.value.filter((c) =>
+  c.chave !== 'plataforma' && (c.chave !== 'departamento' || variosDeptos.value)))
 const CHAVE_COLUNAS_OCULTAS = 'precos.tarefas.colunasOcultas'
 // Guarda as DESMARCADAS: vazio = tudo à mostra (o começo).
 const colunasOcultas = ref<string[]>([])
@@ -416,7 +428,7 @@ function mostra(chave: string): boolean {
 }
 
 function lerColunasOcultas(texto: string | null): string[] {
-  const validas = new Set([...COLUNAS_FIXAS, COLUNA_DEPARTAMENTO].map((c) => c.chave))
+  const validas = new Set(COLUNAS.map((c) => c.chave).filter((c) => c !== 'plataforma'))
   return (texto || '').split(',').map((s) => s.trim()).filter((s) => validas.has(s))
 }
 
@@ -429,6 +441,9 @@ function marcarColunas(marcar: boolean) {
 function naTela(chave: string): boolean {
   return novaAberta.value || mostra(chave)
 }
+// O cabeçalho e as linhas (a nova também) andam por esta lista; a lixeira vem depois dela.
+const colunasNaTela = computed(() => colunasOrdenadas.value.filter((c) =>
+  c.chave === 'plataforma' || (COLUNAS_LAYOUT.value.includes(c) && naTela(c.chave))))
 
 // Plataforma, as que estão na tela e a lixeira.
 const totalColunas = computed(() => 2 + COLUNAS_LAYOUT.value.filter((c) => naTela(c.chave)).length)
@@ -1038,7 +1053,7 @@ async function excluir(l: Linha) {
 // vista (Layout), com o texto da célula; vazio fica em branco, não "—".
 function linhasExcel(): CelulaPlanilha[][] {
   const semTraco = (s: string) => (s === '—' ? '' : s)
-  // Com vários departamentos, a coluna Departamento na frente (como na tela).
+  // Com vários departamentos, a coluna Departamento na frente. Sempre na ordem de fábrica (M-478).
   const comDepto = variosDeptos.value && mostra('departamento')
   const cab: CelulaPlanilha[] = comDepto ? ['Departamento', 'Plataforma'] : ['Plataforma']
   if (mostra('conta')) cab.push('Conta')
@@ -1258,8 +1273,9 @@ onMounted(() => {
           </PopoverContent>
         </PopoverPortal>
       </PopoverRoot>
-      <!-- Layout ▾: "Marcar todas · Limpar" + Cobrança, Conta, Frequência e
-           Tarefa (A–Z; a Plataforma fica sempre). Lembrado neste navegador. -->
+      <!-- Layout ▾: "Marcar todas · Limpar · Ordem original" + as colunas na ordem da
+           tabela (a Plataforma fica sempre). Lembrado neste navegador. M-478: arrastar a
+           linha muda a ordem das colunas; "Ordem original" volta a de fábrica. -->
       <PopoverRoot>
         <PopoverTrigger as-child>
           <button type="button" class="btn btn-sm h-7 py-0" data-acao="layout-tarefas">
@@ -1276,25 +1292,34 @@ onMounted(() => {
             data-menu-layout-tarefas
             class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg"
           >
-            <div class="flex h-6 items-center gap-2 px-1 text-xs">
+            <div class="flex h-6 items-center gap-[6px] whitespace-nowrap px-1 text-xs">
               <button type="button" class="text-primary hover:underline" data-acao="layout-tarefas-marcar-todas" @click="marcarColunas(true)">Marcar todas</button>
               <span class="text-muted-foreground">·</span>
               <button type="button" class="text-primary hover:underline" data-acao="layout-tarefas-limpar" @click="marcarColunas(false)">Limpar</button>
+              <span class="text-muted-foreground">·</span>
+              <button type="button" class="text-primary hover:underline" data-acao="layout-tarefas-ordem-original" @click="ordemOriginal()">Ordem original</button>
             </div>
-            <label
+            <div
               v-for="c in COLUNAS_LAYOUT"
               :key="c.chave"
-              class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 text-xs hover:bg-muted/50"
+              :class="classeDaColuna(c.chave)"
+              :style="estiloDaColuna(c.chave)"
+              :data-ordem-item="c.chave"
             >
-              <input
-                type="checkbox"
-                class="size-4 shrink-0 accent-primary"
-                :checked="mostra(c.chave)"
-                :data-campo="`layout-tarefas-${c.chave}`"
-                @change="colunasOcultas = alternarNaLista(colunasOcultas, c.chave)"
-              />
-              <span class="truncate">{{ c.rotulo }}</span>
-            </label>
+              <div class="ordem-linha flex h-6 items-center gap-2 rounded px-1 text-xs hover:bg-muted/50" @pointerdown="pegarColuna(c.chave, $event)">
+                <span class="ordem-alca" :title="dicaDaAlca" aria-hidden="true" />
+                <label class="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                  <input
+                    type="checkbox"
+                    class="size-4 shrink-0 accent-primary"
+                    :checked="mostra(c.chave)"
+                    :data-campo="`layout-tarefas-${c.chave}`"
+                    @change="colunasOcultas = alternarNaLista(colunasOcultas, c.chave)"
+                  />
+                  <span class="truncate">{{ c.rotulo }}</span>
+                </label>
+              </div>
+            </div>
           </PopoverContent>
         </PopoverPortal>
       </PopoverRoot>
@@ -1333,12 +1358,15 @@ onMounted(() => {
       <table class="tabela-padrao w-full text-xs border-collapse" data-tabela-tarefas>
         <thead class="sticky top-0 bg-background z-10">
           <tr>
-            <th v-if="variosDeptos && naTela('departamento')" class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px] w-[110px] min-w-[110px] max-w-[110px]" data-coluna="departamento">Departamento</th>
-            <th class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px] w-[150px] min-w-[150px] max-w-[150px]" data-coluna="plataforma">Plataforma</th>
-            <th v-if="naTela('conta')" class="h-6 px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] w-[130px] min-w-[130px] max-w-[130px]" data-coluna="conta">Conta</th>
-            <th v-if="naTela('tarefa')" class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px] min-w-[240px]" data-coluna="tarefa">Tarefa</th>
-            <th v-if="naTela('frequencia')" class="h-6 px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] w-[215px] min-w-[215px] max-w-[215px]" data-coluna="frequencia">Frequência</th>
-            <th v-if="naTela('cobranca')" class="h-6 px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] w-[200px] min-w-[200px] max-w-[200px]" data-coluna="cobranca">Informativo</th>
+            <!-- M-478: as colunas na ordem da pessoa (colunasNaTela), aqui e nas linhas. -->
+            <template v-for="col in colunasNaTela" :key="col.chave">
+            <th v-if="col.chave === 'departamento'" class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px] w-[110px] min-w-[110px] max-w-[110px]" data-coluna="departamento">Departamento</th>
+            <th v-else-if="col.chave === 'plataforma'" class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px] w-[150px] min-w-[150px] max-w-[150px]" data-coluna="plataforma">Plataforma</th>
+            <th v-else-if="col.chave === 'conta'" class="h-6 px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] w-[130px] min-w-[130px] max-w-[130px]" data-coluna="conta">Conta</th>
+            <th v-else-if="col.chave === 'tarefa'" class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px] min-w-[240px]" data-coluna="tarefa">Tarefa</th>
+            <th v-else-if="col.chave === 'frequencia'" class="h-6 px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] w-[215px] min-w-[215px] max-w-[215px]" data-coluna="frequencia">Frequência</th>
+            <th v-else-if="col.chave === 'cobranca'" class="h-6 px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] w-[200px] min-w-[200px] max-w-[200px]" data-coluna="cobranca">Informativo</th>
+            </template>
             <th class="h-6 px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] w-16" data-coluna="lixeira"></th>
           </tr>
         </thead>
@@ -1356,11 +1384,12 @@ onMounted(() => {
             :class="l.nova ? 'bg-blue-50/40 dark:bg-blue-900/10' : ''"
             :data-linha-tarefa="l.nova ? 'nova' : l.id"
           >
+            <template v-for="col in colunasNaTela" :key="col.chave">
             <!-- Departamento (04/12/2026, só com vários na tela): o da tarefa (não muda
                  depois de criada); na nova, a 1ª escolha — as plataformas e as contas
                  dos menus são as dele. -->
             <td
-              v-if="variosDeptos && naTela('departamento')"
+              v-if="col.chave === 'departamento'"
               class="px-2 py-1 text-xs text-left w-[110px] min-w-[110px] max-w-[110px]"
               data-coluna="departamento"
             >
@@ -1381,6 +1410,7 @@ onMounted(() => {
             <!-- Plataforma: várias; as que têm conta no departamento, A–Z. Inteira,
                  quebrando só entre os nomes (M-347). -->
             <td
+              v-else-if="col.chave === 'plataforma'"
               class="px-2 py-1 text-xs text-left w-[150px] min-w-[150px] max-w-[150px]"
               :class="{ 'bg-emerald-50 dark:bg-emerald-900/20': estaVerde(l.id, 'plataformas'), 'cursor-pointer': podeEditar }"
               data-coluna="plataforma"
@@ -1438,7 +1468,7 @@ onMounted(() => {
             <!-- Conta: várias; só as das plataformas escolhidas, A–Z. Até 3 linhas e
                  "…"; inteira ao passar o mouse (M-347). -->
             <td
-              v-if="naTela('conta')"
+              v-else-if="col.chave === 'conta'"
               class="px-2 py-1 text-xs text-center w-[130px] min-w-[130px] max-w-[130px]"
               :class="{ 'bg-emerald-50 dark:bg-emerald-900/20': estaVerde(l.id, 'contas'), 'cursor-pointer': podeEditar }"
               data-coluna="conta"
@@ -1499,7 +1529,7 @@ onMounted(() => {
                  tela: o texto gravado não muda). Sempre como texto, nunca HTML.
                  Editar e a nova: caixa de várias linhas que cresce com o texto. -->
             <td
-              v-if="naTela('tarefa')"
+              v-else-if="col.chave === 'tarefa'"
               class="w-full min-w-[240px] px-2 py-2 text-xs leading-[18px] text-left"
               :class="{
                 'bg-emerald-50 dark:bg-emerald-900/20': estaVerde(l.id, 'tarefa'),
@@ -1552,7 +1582,7 @@ onMounted(() => {
                  (recuados, em duas colunas); na semanal, sem o fim de semana. A célula
                  não cita mais o fim de semana. -->
             <td
-              v-if="naTela('frequencia')"
+              v-else-if="col.chave === 'frequencia'"
               class="px-2 py-1 text-xs text-center w-[215px] min-w-[215px] max-w-[215px]"
               :class="{ 'bg-emerald-50 dark:bg-emerald-900/20': estaVerde(l.id, 'frequencia'), 'cursor-pointer': podeEditar }"
               data-coluna="frequencia"
@@ -1649,7 +1679,7 @@ onMounted(() => {
 
             <!-- Cobrança: uma escolha; "Plataforma" ou pelo Threema. -->
             <td
-              v-if="naTela('cobranca')"
+              v-else-if="col.chave === 'cobranca'"
               class="px-2 py-1 text-xs text-center w-[200px] min-w-[200px] max-w-[200px]"
               :class="{ 'bg-emerald-50 dark:bg-emerald-900/20': estaVerde(l.id, 'cobranca'), 'cursor-pointer': podeEditar }"
               data-coluna="cobranca"
@@ -1724,6 +1754,7 @@ onMounted(() => {
               </PopoverRoot>
               <div v-else class="truncate" :title="textoCobranca(l.cobrancaTipo, l.cobrancaUsuario, '') || undefined">{{ textoCobranca(l.cobrancaTipo, l.cobrancaUsuario) }}</div>
             </td>
+            </template>
 
             <!-- ✓ / ✕ na nova; lixeira (só o administrador) nas gravadas. -->
             <td class="px-1 py-1 text-center w-16">

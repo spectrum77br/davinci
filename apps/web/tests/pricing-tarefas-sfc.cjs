@@ -12,6 +12,8 @@
 // TODOS (prop `departamentos`), com o filtro Departamento ▾ e a coluna Departamento; e o
 // título da coluna "Cobrança" virou "Informativo" (tela, Layout e Excel). Com um departamento
 // só (as props de antes) a tela é a de antes — o caso de todos está no fim.
+// M-478 (04/12/2026): arrastar a linha no Layout muda a ordem das colunas, com a peça comum de
+// verdade (composables/useOrdemColunas.ts; as regras dela em ordem-colunas.cjs).
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -51,6 +53,10 @@ assert.match(setup, /const podeEditar = useIsAdmin\(\)/)
 const planilha = {}
 new Function('exports', transpile(fs.readFileSync(path.join(__dirname, '../lib/planilhaXlsx.ts'), 'utf8')))(planilha)
 
+const pecaDaOrdem = transpile(fs.readFileSync(path.join(__dirname, '../composables/useOrdemColunas.ts'), 'utf8'))
+const libDaOrdem = {}
+new Function('exports', transpile(fs.readFileSync(path.join(__dirname, '../lib/ordemColunas.ts'), 'utf8')))(libDaOrdem)
+
 const NOMES = [
   'tarefas', 'opcoes', 'carregando', 'erro', 'carregar', 'tarefasOrdenadas', 'tarefasVisiveis',
   'busca', 'plataformasDesmarcadas', 'nomesDesmarcados', 'opcoesFiltroPlataforma', 'opcoesFiltroContas',
@@ -70,12 +76,19 @@ const NOMES = [
   'escolherSemanal', 'escolherDia',
   // 04/12/2026: todos os departamentos
   'deptos', 'variosDeptos', 'deptosDesmarcados', 'rotuloFiltroDeptos', 'nomeDoDepto', 'deptoPorChave', 'opcoesPorDepto',
-  'opcoesDe', 'escolherDepartamentoDaNova', 'deptoInicialDaNova', 'COLUNAS_FIXAS', 'COLUNA_DEPARTAMENTO',
+  'opcoesDe', 'escolherDepartamentoDaNova', 'deptoInicialDaNova',
+  // M-478
+  'COLUNAS', 'colunasNaTela', 'ordemOriginal', 'pegarColuna', 'classeDaColuna', 'estiloDaColuna', 'dicaDaAlca',
 ]
 
 function armazenamento(inicial = {}) {
   const store = { ...inicial }
-  return { store, getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v) } }
+  return {
+    store,
+    getItem: (k) => (k in store ? store[k] : null),
+    setItem: (k, v) => { store[k] = String(v) },
+    removeItem: (k) => { delete store[k] },
+  }
 }
 
 const settle = () => new Promise(setImmediate)
@@ -91,14 +104,20 @@ function montar({ admin = true, segmentId = 'seg-cel', departamentoNome = 'Celul
   const perguntas = []
   const timers = []
   const armaz = ls ?? armazenamento()
+  // A peça da ordem lê a guardada antes do onMounted da tela (como no navegador).
+  const peca = {}
+  const antes = []
+  let ordem
+  new Function('exports', 'require', 'localStorage', pecaDaOrdem)(peca, (n) => (
+    n === 'vue' ? { ...Vue, onMounted: (fn) => antes.push(fn), onBeforeUnmount() {} } : n === '~/lib/ordemColunas' ? libDaOrdem : {}), armaz)
   const script = setup.replace(/^import .*$/gm, '')
   const s = new Function(
     'ref', 'reactive', 'computed', 'watch', 'nextTick', 'onMounted', 'defineProps', 'defineEmits',
     'useApi', 'useIsAdmin', 'isoToday', 'gerarXlsx', 'TIPO_XLSX', 'document', 'URL', 'Blob', 'confirm',
-    'localStorage', 'setTimeout',
+    'localStorage', 'setTimeout', 'useOrdemColunas',
     `${transpile(script)}\nreturn { ${NOMES.join(', ')} }`,
   )(
-    Vue.ref, Vue.reactive, Vue.computed, Vue.watch, Vue.nextTick, (fn) => mounted.push(fn), () => props,
+    Vue.ref, Vue.reactive, Vue.computed, Vue.watch, Vue.nextTick, (fn) => mounted.push(() => { antes.forEach((f) => f()); fn() }), () => props,
     () => (ev) => emitidos.push(ev), () => ({ api }), () => Vue.computed(() => admin), () => '2026-12-01',
     (linhas, aba) => {
       const bytes = planilha.gerarXlsx(linhas, aba)
@@ -118,8 +137,11 @@ function montar({ admin = true, segmentId = 'seg-cel', departamentoNome = 'Celul
     (texto) => { perguntas.push(texto); return confirmar },
     armaz,
     (fn) => { timers.push(fn); return timers.length },
+    (...a) => (ordem = peca.useOrdemColunas(...a)),
   )
-  return { s, calls, props, emitidos, mounted, planilhas, baixados, perguntas, timers, armaz }
+  // Soltar a linha `chave` logo antes da linha `antesDe` do menu (null = depois da última).
+  const soltar = (chave, antesDe) => ordem.mover(chave, antesDe, s.COLUNAS_LAYOUT.value.map((c) => c.chave))
+  return { s, calls, props, emitidos, mounted, planilhas, baixados, perguntas, timers, armaz, soltar }
 }
 
 // Celular: Amazon com 5 contas, Shopee com 2, ML com 1.
@@ -793,15 +815,15 @@ async function run() {
     const { s, planilhas, baixados } = await carregado({ ls })
     // 04/12/2026: "Cobrança" virou "Informativo" (só o título; a chave guardada segue `cobranca`).
     assert.deepEqual(s.COLUNAS_LAYOUT.value.map((c) => [c.chave, c.rotulo]),
-      [['conta', 'Conta'], ['frequencia', 'Frequência'], ['cobranca', 'Informativo'], ['tarefa', 'Tarefa']], 'A–Z, sem Plataforma')
+      [['conta', 'Conta'], ['tarefa', 'Tarefa'], ['frequencia', 'Frequência'], ['cobranca', 'Informativo']], 'na ordem da tabela (M-478), sem Plataforma')
     assert.equal(s.CHAVE_COLUNAS_OCULTAS, 'precos.tarefas.colunasOcultas')
     assert.deepEqual(s.colunasOcultas.value, ['frequencia'], 'lembrado neste navegador (só chaves válidas)')
     let html = await render(s)
     assert.doesNotMatch(html.slice(html.indexOf('<thead'), html.indexOf('</thead>')), /Frequência/)
     const menu = html.slice(html.indexOf('data-menu-layout-tarefas'), html.lastIndexOf('<button', html.indexOf('data-acao="excel-tarefas"')))
-    assert.equal(semTags(menu).replace(/^[^>]*> ?/, ''), 'Marcar todas · Limpar Conta Frequência Informativo Tarefa')
+    assert.equal(semTags(menu).replace(/^[^>]*> ?/, ''), 'Marcar todas · Limpar · Ordem original Conta Tarefa Frequência Informativo')
     assert.deepEqual(caixasDe(menu, 'data-campo'),
-      [['layout-tarefas-conta', true], ['layout-tarefas-frequencia', false], ['layout-tarefas-cobranca', true], ['layout-tarefas-tarefa', true]])
+      [['layout-tarefas-conta', true], ['layout-tarefas-tarefa', true], ['layout-tarefas-frequencia', false], ['layout-tarefas-cobranca', true]])
     s.marcarColunas(true)
     await settle()
     assert.equal(ls.store['precos.tarefas.colunasOcultas'], '')
@@ -1538,8 +1560,8 @@ async function run() {
     assert.deepEqual(s.tarefasVisiveis.value.map((t) => t.id), ['te'])
     s.busca.value = ''
 
-    // Layout: Departamento entra na lista (A–Z) e some da tela quando desmarcado.
-    assert.deepEqual(s.COLUNAS_LAYOUT.value.map((c) => c.rotulo), ['Conta', 'Departamento', 'Frequência', 'Informativo', 'Tarefa'])
+    // Layout: Departamento entra na lista (na ordem da tabela, M-478) e some da tela quando desmarcado.
+    assert.deepEqual(s.COLUNAS_LAYOUT.value.map((c) => c.rotulo), ['Departamento', 'Conta', 'Tarefa', 'Frequência', 'Informativo'])
     // Excel: Departamento na frente; sem um departamento só, o arquivo sai sem o nome.
     s.exportarExcel()
     assert.deepEqual(baixados, ['tarefas-2026-12-01.xlsx'])
@@ -1630,6 +1652,119 @@ async function run() {
       assert.deepEqual(m.s.tarefas.value.map((t) => [t.id, t.depto]), [['t1', 'celular'], ['tm', 'mala']])
       assert.ok(m.s.erro.value, 'o erro aparece')
       assert.equal(m.s.carregando.value, false)
+    }
+
+    // ---------------------------------------------- M-478: a ordem das colunas pelo Layout
+    const CHAVE = 'precos.tarefas.colunasOrdem'
+    const FABRICA = ['departamento', 'plataforma', 'conta', 'tarefa', 'frequencia', 'cobranca']
+    const ROTULOS = { departamento: 'Departamento', conta: 'Conta', tarefa: 'Tarefa', frequencia: 'Frequência', cobranca: 'Informativo' }
+    const colunas = (trecho) => [...trecho.matchAll(/<t[hd][^>]*data-coluna="(\w+)"/g)].map((m) => m[1])
+    const menuLayout = (h) => h.slice(h.indexOf('data-menu-layout-tarefas'), h.lastIndexOf('<button', h.indexOf('data-acao="excel-tarefas"')))
+    const theadDe = (h) => h.slice(h.indexOf('<thead'), h.indexOf('</thead>'))
+    // O cabeçalho, as linhas `ids` e o menu com as colunas `naTela`, nesta ordem (as `noMenu`, marcadas ou não).
+    async function confere(m, naTela, onde, { ids = ['t1', 'te'], noMenu = naTela } = {}) {
+      const h = await render(m.s)
+      assert.deepEqual(colunas(theadDe(h)), [...naTela, 'lixeira'], `${onde}: cabeçalho`)
+      for (const id of ids) assert.deepEqual(colunas(linhaHtml(h, id)), naTela, `${onde}: linha ${id}`)
+      assert.equal(m.s.totalColunas.value, naTela.length + 1, `${onde}: largura do "carregando…"`)
+      assert.equal(semTags(menuLayout(h)).replace(/^[^>]*> ?/, ''),
+        ['Marcar todas · Limpar · Ordem original', ...noMenu.filter((c) => c !== 'plataforma').map((c) => ROTULOS[c])].join(' '), `${onde}: menu`)
+      return h
+    }
+    const com = (chave, texto) => ({ ls: armazenamento({ [chave]: texto }) })
+    const sem = (lista, ...fora) => lista.filter((c) => !fora.includes(c))
+    // A célula inteira (largura, alinhamento, data-*, menus) de cada coluna, sem a ordem.
+    const celulas = (h) => Object.fromEntries([theadDe(h), ...['t1', 'te', 'nova'].map((id) => linhaHtml(h, id))]
+      .flatMap((t, i) => [...t.matchAll(/<(t[hd])[^>]*data-coluna="(\w+)"[\s\S]*?<\/\1>/g)].map((m) => [`${i}-${m[2]}`, m[0]])))
+
+    // O exemplo: Informativo solto antes da Conta. Tarefa nova aberta, com tudo à vista.
+    {
+      const m = await todos()
+      await confere(m, FABRICA, 'sem chave')
+      m.s.abrirNova()
+      m.s.nova.tarefa = 'digitado'
+      const antes = celulas(await confere(m, FABRICA, 'sem chave, com a nova', { ids: ['nova', 't1'] }))
+      const excel = m.s.linhasExcel()
+      const nova = ['departamento', 'plataforma', 'cobranca', 'conta', 'tarefa', 'frequencia']
+      m.soltar('departamento', 'conta') // no lugar (a Plataforma, que não está no menu, fica entre as duas)
+      m.soltar('cobranca', null)
+      assert.deepEqual(m.armaz.store, {}, 'solta no lugar, nada grava')
+      m.soltar('cobranca', 'conta')
+      const h = await confere(m, nova, 'no meio', { ids: ['nova', 't1', 'te'] })
+      assert.equal(m.armaz.store[CHAVE], JSON.stringify(nova), 'a lista inteira, com a Plataforma e sem a lixeira')
+      assert.deepEqual(celulas(h), antes, 'cada coluna leva a célula dela')
+      assert.equal(m.s.nova.tarefa, 'digitado')
+      assert.match(linhaHtml(h, 'nova'), /<\/td>(<!--[^>]*-->)*<td class="px-1 py-1 text-center w-16">[\s\S]*data-acao="salvar-tarefa"[\s\S]*data-acao="desistir-tarefa"/, 'Salvar e Desistir na lixeira')
+      assert.deepEqual(m.s.linhasExcel(), excel, 'o Excel não muda')
+      assert.equal(m.calls.length, 0, 'sem reler o servidor')
+      // A busca e os filtros ficam; recarregar: igual.
+      await confere(await todos({ ls: m.armaz }), nova, 'recarregada')
+
+      // Caixinha, Marcar todas e Limpar não mexem na ordem: a escondida guarda o lugar.
+      m.s.fecharNova()
+      m.s.colunasOcultas.value = ['cobranca']
+      await confere(m, sem(nova, 'cobranca'), 'escondida', { noMenu: nova })
+      m.s.marcarColunas(false)
+      await confere(m, ['plataforma'], 'Limpar', { noMenu: nova })
+      assert.deepEqual([...m.s.colunasOcultas.value].sort(), sem(FABRICA, 'plataforma').sort(), 'só as do menu')
+      m.s.abrirNova()
+      await confere(m, nova, 'com a nova, todas à vista', { ids: ['nova'] })
+      m.s.fecharNova()
+      m.s.marcarColunas(true)
+      await confere(m, nova, 'Marcar todas')
+      // Ordem original: a de fábrica, sem a chave nova; caixinhas e filtros ficam.
+      m.s.colunasOcultas.value = ['tarefa']
+      m.s.deptosDesmarcados.value = ['mala']
+      await settle()
+      m.s.ordemOriginal()
+      await confere(m, sem(FABRICA, 'tarefa'), 'Ordem original', { noMenu: FABRICA })
+      assert.deepEqual(m.armaz.store, { 'precos.tarefas.colunasOcultas': 'tarefa' })
+      assert.deepEqual(m.s.deptosDesmarcados.value, ['mala'])
+    }
+    // No alto e depois da última linha.
+    {
+      const m = await todos()
+      m.soltar('departamento', null)
+      await confere(m, [...sem(FABRICA, 'departamento'), 'departamento'], 'no fim')
+      m.soltar('tarefa', 'conta')
+      await confere(m, ['plataforma', 'tarefa', 'conta', 'frequencia', 'cobranca', 'departamento'], 'no alto')
+    }
+    // Um departamento só: o Departamento some da tela e do menu, mas fica na lista guardada.
+    {
+      const ordem = ['conta', 'departamento', 'plataforma', 'tarefa', 'frequencia', 'cobranca']
+      const m = await carregado(com(CHAVE, JSON.stringify(ordem)))
+      await confere(m, sem(ordem, 'departamento'), 'um departamento', { ids: ['t1'] })
+      m.soltar('cobranca', 'tarefa')
+      const depois = ['conta', 'departamento', 'plataforma', 'cobranca', 'tarefa', 'frequencia']
+      await confere(m, sem(depois, 'departamento'), 'um departamento, depois', { ids: ['t1'] })
+      assert.equal(m.armaz.store[CHAVE], JSON.stringify(depois))
+    }
+    // Chave estragada, desconhecida, repetida ou incompleta (ler não grava).
+    for (const [texto, esperada] of [
+      ['{{{', FABRICA], ['conta,tarefa', FABRICA], ['null', FABRICA],
+      [JSON.stringify(['cobranca', 'lixeira', 'x', ...sem(FABRICA, 'cobranca')]), ['cobranca', ...sem(FABRICA, 'cobranca')]],
+      [JSON.stringify(['tarefa', ...FABRICA]), ['tarefa', ...sem(FABRICA, 'tarefa')]],
+      [JSON.stringify(['tarefa', 'conta', 'departamento']), ['tarefa', 'frequencia', 'cobranca', 'conta', 'departamento', 'plataforma']],
+    ]) {
+      const m = await todos(com(CHAVE, texto))
+      await confere(m, esperada, texto)
+      assert.equal(m.armaz.store[CHAVE], texto)
+    }
+    // O menu: três botões numa linha (6px entre eles), a alça fora do label, 24px por linha e só as cores do tema.
+    {
+      const { s: tela } = await todos(com(CHAVE, JSON.stringify(['conta', ...sem(FABRICA, 'conta')])))
+      const h = await render(tela)
+      const menu = menuLayout(h)
+      assert.match(h, /<div(?=[^>]* data-menu-layout-tarefas)[^>]* class="z-\[70\] w-64 /, '256px')
+      assert.match(menu, /<div class="flex h-6 items-center gap-\[6px\] whitespace-nowrap px-1 text-xs">/)
+      assert.match(menu, /<button type="button" class="text-primary hover:underline" data-acao="layout-tarefas-ordem-original">Ordem original<\/button>/)
+      const itens = menu.split('data-ordem-item=').slice(1)
+      assert.equal(itens.length, 5)
+      for (const i of itens) {
+        assert.match(i, /^"\w+"><div class="ordem-linha flex h-6 [^"]*"><span class="ordem-alca" title="Arraste para mudar a ordem" aria-hidden="true"><\/span><label /)
+      }
+      assert.doesNotMatch(menu, /(text|bg|border)-(blue|yellow|amber|green|red)-\d/, 'Amarelo e Azul: as cores do tema')
+      assert.match(h, /<button type="button" class="btn btn-sm h-7 py-0" data-acao="layout-tarefas">/, 'a ordem própria não acende o Layout')
     }
   }
 
