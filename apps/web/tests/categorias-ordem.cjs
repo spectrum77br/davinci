@@ -13,7 +13,7 @@
 //    da Conferência (saida.py) montado a partir dela;
 //  - cada tela que lista as três: Tabela de Preços (botões, inclusive os que
 //    vêm de /api/segments, que no banco estão Celular, Mala, Eletro),
-//    Marketing › Conferência (colunas e o select do grupo da conta),
+//    Marketing › Conferência (colunas),
 //    Importação, Produtos, Garantias, Faturamento (chips da coluna Tipo e as
 //    Pendências, M-22),
 //    Lojas (tipos e faturador por tipo), Cadastros › Segmentos;
@@ -155,11 +155,6 @@ for (const [rel, ancora, esperado] of [
       'Importação: a aba Lote depois de Celular, Eletro e Mala')
     assert.match(fileira, />\s*Lote\s*<\/button>\s*$/, 'M-409 (03/12/2026): só o nome, sem símbolo')
   }
-  // Conferência: o select do grupo da conta e a ordem da lista de contas.
-  const conf = ler('components/MarketingConferencia.vue')
-  const opcoes = [...conf.matchAll(/<option value="(celular|eletro|mala)">/g)].map((m) => m[1])
-  assert.deepEqual(opcoes, ['celular', 'mala'], 'select do grupo: Celular, Mala (a Conferência só tem esses 2 grupos de conta)')
-  assert.match(conf, /posicaoGrupo\(a\.grupo\) - posicaoGrupo\(b\.grupo\)/, 'contas: Celular antes de Mala')
 }
 
 // ---------------------------------------------------------------- Tabela de Preços: os botões vindos de /api/segments

@@ -16,7 +16,9 @@
 //  - a rodada coletando aparece no andamento, que relê a cada 20 s, só com a aba visível e
 //    montada; acabou, a aba aberta relê os números;
 //  - só quem edita atualiza, cancela e mexe nas contas;
-//  - o TikTok não pede rodada nem contas.
+//  - a Conferência (M-431) é a lista das contas com tabela em Contas, com as colunas do Layout e o
+//    filtro de Centro de custo do Resumo; marcar uma conta sem cadastro cria o cadastro;
+//  - o TikTok não pede rodada.
 // Só dados FALSOS aqui; nenhuma rede.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -58,7 +60,7 @@ for (const trecho of [
   '`${BASE}/atualizar`, { method: \'POST\', body: { plataforma: qual } }',
   '/cancelar`, { method: \'POST\' }',
   '`${BASE}/resumo.xlsx?${q}`',
-  '`${BASE}/contas?plataforma=${p}`',
+  '`${BASE}/contas?plataforma=${props.plataforma}&sem_cadastro=true`',
   '`${BASE}/contas/${encodeURIComponent(c.id)}`, { method: \'PUT\', body: campos }',
 ]) assert.ok(script.includes(trecho), `endpoint: ${trecho}`)
 assert.match(script, /useCan\('marketing', 'edit'\)/, 'escrita atrás de marketing:edit')
@@ -69,7 +71,7 @@ assert.ok(!/localStorage|sessionStorage|document\.cookie/.test(script + tpl), 's
 // Escrita só com edit.
 assert.match(tpl, /<PopoverRoot v-if="canEdit">[\s\S]{0,400}data-acao="atualizar"/, 'Atualizar só com edit')
 assert.match(tpl, /v-if="canEdit"\s+type="button"[^>]*\s:disabled="cancelando"/, 'Cancelar também')
-assert.match(tpl, /<p v-else-if="!canEdit"[^>]*>\s*Só quem edita o Marketing vê as contas da conferência\.\s*<\/p>\s*<section v-else class="rounded-xl border bg-card">/, 'Contas só com edit')
+assert.match(tpl, /<p v-else-if="!canEdit"[^>]*>\s*Só quem edita o Marketing vê as contas da conferência\.\s*<\/p>/, 'Contas só com edit')
 // M-425: o que saiu da tela (o Threema fica em Cadastros › Envios Threema).
 {
   const texto = tpl.replace(/<!--[\s\S]*?-->/g, '')
@@ -78,10 +80,13 @@ assert.match(tpl, /<p v-else-if="!canEdit"[^>]*>\s*Só quem edita o Marketing v�
     // M-427: o Atualizar ficou no lugar do Tipo e do Gerar agora; o andamento, no do aviso.
     'Gerar agora', 'Tipo', 'Tem uma conferência coletando', 'Ver andamento',
     'comparadoCom', 'gerado em', 'semana parcial', 'pill-info" data-grupo', 'Sem dados', 'Afiliados incompletos', 'Nenhum relatório',
+    // M-431: o bloco recolhível das contas, com a frase, a Conta no DaVinci e as ligações do ML e da Amazon.
+    'contasAberto', 'Vale a partir', 'quem entra, em que grupo', 'Nome no relatório', 'Perfil AdsPower',
+    'Conta no DaVinci', 'Integração no DaVinci', "'sim'",
   ]) assert.ok(!texto.includes(fora), `saiu da tela: ${fora}`)
   assert.ok(!/CHAVE_THREEMA|recalcular|isAdmin|useAuthStore|avisosDoGrupo|tipoNovo|andamentoAberto|\bgerar\b/.test(script), 'nem sobrou no código')
 }
-// Nada cita o Bling na tela (comentário e bling_loja_id não contam).
+// Nada cita o Bling na tela (comentário não conta).
 {
   const codigo = script.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
   assert.ok(!/Bling/.test(codigo + tpl.replace(/<!--[\s\S]*?-->/g, '')), 'sem Bling na tela')
@@ -108,8 +113,8 @@ assert.ok(!/query\.conf|conf: p/.test(script), 'o ?conf= não é lido nem escrit
 assert.ok(!/planilhaResumo|class="planilha|\/arquivo\/|useRoute\(/.test(script + tpl), 'sem o código antigo')
 // Celular: tabelas largas sempre dentro de rolagem horizontal.
 const tabelas = tpl.match(/<table /g).length
-const rolagens = tpl.match(/overflow-x-auto rounded border-\[0\.75px\]/g).length
-assert.equal(rolagens, tabelas, 'toda tabela dentro de overflow-x-auto')
+const rolagens = tpl.match(/overflow-(?:x-)?auto rounded border-\[0\.75px\]/g).length
+assert.equal(rolagens, tabelas, 'toda tabela rola por dentro')
 // Cor fixa sempre com a variante do escuro.
 for (const m of tpl.matchAll(/(?<!dark:)\btext-(?:emerald|red|amber)-\d00\b(?![^"]*dark:)/g)) {
   assert.fail(`cor sem dark: perto de "${tpl.slice(m.index - 40, m.index + 40)}"`)
@@ -230,14 +235,27 @@ const raizTela = parse(`<template>${tpl}</template>`).descriptor.template.ast.ch
     ['template', 'if', "aba === 'resumo'"],
     ['MarketingHorarios', 'else-if', "aba === 'horario'"],
     ['p', 'else-if', '!canEdit'],
-    ['section', 'else', undefined],
+    ['div', 'else-if', 'contasErro && !contas'],
+    ['div', 'else-if', '!contas'],
+    ['p', 'else-if', '!colunas.length'],
+    ['div', 'else', undefined],
   ], 'uma cadeia só: um bloco por aba')
-  const [barra, resumo, horario, , contas] = blocos.map((n) => n.loc.source)
+  const [barra, resumo, horario] = blocos.map((n) => n.loc.source)
+  const contas = blocos.at(-1).loc.source
   assert.match(barra, /^<div class="flex flex-wrap items-center gap-2" data-barra-conferencia>/)
-  assert.ok(resumo.includes('<ConferenciaResumoTabela') && resumo.includes('Coletando as contas') && !/Contas da conferência/.test(resumo))
+  assert.ok(resumo.includes('<ConferenciaResumoTabela') && resumo.includes('Coletando as contas'))
   // O Resumo e o Horário no mesmo ref: o Atualizar relê o que está aberto.
   for (const aberta of [resumo, horario]) assert.ok(aberta.includes('ref="aberta"'))
-  assert.ok(contas.includes('Contas da conferência'))
+  // As contas: 240 (130 no celular), 200, 160 e 200px e a Observação com o resto; linha de 34px, cabeçalho parado, a
+  // tabela até 38px do fim da janela (406 = 368 até ela + 38), como no pedido.
+  assert.deepEqual([...contas.matchAll(/<th v-if="colunas\.includes\('([^']+)'\)" class="([^"]*)">([^<]+)<\/th>/g)].map((m) => [m[1] === m[3] && m[1], m[2]]), [
+    ['Conta', 'sticky left-0 w-[240px] px-2 py-2 max-sm:w-[130px]'], ['Centro de custo', 'w-[200px] px-2 py-2'], ['Conferência', 'w-[160px] px-2 py-2'],
+    ['Perfil', 'w-[200px] px-2 py-2'], ['Observação', 'px-2 py-2'],
+  ])
+  assert.match(contas, /max-h-\[max\(320px,calc\(100vh-406px\)\)\] overflow-auto[\s\S]*<thead class="sticky top-0 z-10">[\s\S]*class="h-\[34px\]"/)
+  assert.match(contas, /<td v-if="colunas\.includes\('Conta'\)" class="sticky left-0 bg-background /, 'a Conta parada: no celular a caixinha fica com o nome')
+  assert.match(contas, /type="checkbox" class="size-4 align-middle accent-primary"/)
+  assert.match(contas, /v-else-if="editando === c\.id" v-model="nomeNovo"[\s\S]*?@keydown\.esc="editando = null"\s+@blur="salvarNome\(c\)"/)
   assert.ok(!script.includes('/api/marketing/schedules') && !script.includes('/api/marketing/accounts'), 'a Conferência não lê os horários: o componente lê')
 }
 
@@ -286,12 +304,6 @@ function detalhe(id, status) {
     ],
   }
 }
-const CONTAS = [
-  { id: 'k1', adspower_user_id: 'perfil1', nome: 'Zeta', grupo: 'celular', ativo: true, ordem: 0, conta_key: 'zeta', observacao: null },
-  { id: 'k2', adspower_user_id: 'perfil2', nome: 'Alfa', grupo: 'mala', ativo: true, ordem: 0, conta_key: 'alfa', observacao: null },
-  { id: 'k3', adspower_user_id: 'perfil3', nome: 'Beta', grupo: 'celular', ativo: false, ordem: 0, conta_key: null, observacao: null },
-]
-
 // Os centros de custo, como a Tabela de Preços passa (departamentosDasTarefas, já A–Z).
 const centro = (nome) => ({ slug: nome.toLowerCase(), nome, segmentId: `s-${nome}` })
 const CENTROS = ['Celular', 'Eletro', 'Mala'].map(centro)
@@ -299,14 +311,14 @@ const CENTROS = ['Celular', 'Eletro', 'Mala'].map(centro)
 // ---------------------------------------------------------------- script setup com tudo falso
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
 const semImports = (s) => s.replace(/^import[\s\S]*?from\s+'[^']+'\s*$/gm, '')
-const ICONES = ['Ban', 'ChevronDown', 'ChevronRight', 'Download', 'Loader2', 'RefreshCw']
+const ICONES = ['Ban', 'ChevronDown', 'Download', 'Loader2', 'RefreshCw']
 const NOMES_L = Object.keys(L)
 const RETORNO = `return {
   rodada, andamento, coletas, concluidas, pctConcluidas, prazosTxt, detalheColeta, aberta, atualizadoEm, contasNoHorario,
   temIds, slugsMarcados, centrosMarcados, idsMarcados, filtroLigado, marcarCentros, MODOS, modo, linhaAberta, abrirLinha,
   OPCOES_ATUALIZAR, atualizar, atualizando, cancelar, cancelando, baixarExcel, baixando,
-  contasAberto, contas, contasCarregando, contasOrdenadas, contasErro, nomes, salvarConta, salvarNome, salvandoConta, carregarContas,
-  contasPorIntegracao, semVinculo, lojas, integracoes, versaoContas, salvarLoja, salvarIntegracao, usadaPor,
+  COLUNAS, colunas, contas, contasVisiveis, contador, contasErro, carregarContas, chaveConta,
+  editando, nomeNovo, abrirNome, focar, salvarNome, marcar, marcando, versaoContas,
   canEdit, COLETA_TXT, PILL_TOM, ROTULO_GRUPO,
 }`
 const fabrica = new AsyncFunction(
@@ -340,9 +352,10 @@ const esperar = () => new Promise(setImmediate)
 // Array ou função (que pode devolver uma Promise, pra segurar a resposta).
 // `plataforma`, `aba`, `departamento`, `centros`: as props que o PrecosConferencia passa; `props` volta
 // reativo, para trocar a aba e a plataforma da tela montada. `arquivo`: a resposta do Excel.
+// `contas`: a lista de cada plataforma ({ shopee: [...] }), também array ou função.
 async function montar({
   lista = LISTA, listas = {}, detalhes = {}, canEdit = true, confirmar = true,
-  post, contasResp = CONTAS, contasPlat = {}, integracoesPlat = {}, put, arquivo,
+  post, contas = {}, put, criar, arquivo,
   plataforma = 'shopee', aba = 'resumo', departamento, centros = CENTROS,
 } = {}) {
   const props = Vue.reactive({ plataforma, aba, departamento, centros })
@@ -354,7 +367,6 @@ async function montar({
   const ouvintes = new Map()
   const montados = []
   const desmontados = []
-  const salvas = new Map()
   const api = (url, opts = {}) => {
     const m = opts.method || 'GET'
     calls.push({ url, opts })
@@ -374,24 +386,18 @@ async function montar({
     }
     if (m === 'POST' && url === `${BASE}/atualizar`) return post ? post(opts.body) : Promise.reject(new Error('sem POST'))
     if (m === 'POST' && /\/cancelar$/.test(url)) return Promise.resolve({ ok: true })
-    const integ = new RegExp(`^${BASE}/contas/integracoes\\?plataforma=(\\w+)$`).exec(url)
-    if (m === 'GET' && integ) {
-      const i = integracoesPlat[integ[1]] ?? []
-      return typeof i === 'function' ? i() : Promise.resolve(JSON.parse(JSON.stringify(i)))
-    }
-    const cts = new RegExp(`^${BASE}/contas\\?plataforma=(\\w+)$`).exec(url)
+    const cts = new RegExp(`^${BASE}/contas\\?plataforma=(\\w+)&sem_cadastro=true$`).exec(url)
     if (m === 'GET' && cts) {
-      const c = cts[1] === 'shopee' ? contasResp : (contasPlat[cts[1]] ?? [])
+      const c = contas[cts[1]] ?? []
       return typeof c === 'function' ? c() : Promise.resolve(JSON.parse(JSON.stringify(c)))
     }
+    if (m === 'POST' && url === `${BASE}/contas`) return criar(opts.body)
     const conta = new RegExp(`^${BASE}/contas/([^/]+)$`).exec(url)
     if (m === 'PUT' && conta) {
-      if (put) return put(conta[1], opts.body)
-      // Guarda o que foi salvo: o PUT seguinte parte dele, como no servidor.
-      const c = salvas.get(conta[1])
-        ?? [...(Array.isArray(contasResp) ? contasResp : []), ...Object.values(contasPlat).flat()].find((x) => x.id === conta[1])
-      salvas.set(conta[1], { ...c, ...opts.body })
-      return Promise.resolve({ ...c, ...opts.body })
+      const id = decodeURIComponent(conta[1])
+      // A conta inteira, com a mudança, como o servidor responde.
+      const salva = { ...Object.values(contas).flat().find((x) => x.id === id), ...opts.body }
+      return put ? put(salva) : Promise.resolve(salva)
     }
     return Promise.reject(new Error(`api falso não conhece ${m} ${url}`))
   }
@@ -448,7 +454,7 @@ async function desenhar(t, { menus = false } = {}) {
   const app = Vue.createSSRApp({
     setup: () => ({
       ...t.s, ...Vue.toRefs(t.props),
-      ...Object.fromEntries(['tituloRelatorio', 'contasTxt', 'infoPlataforma', 'rotuloStatusColeta', 'tomStatusColeta'].map((n) => [n, L[n]])),
+      ...Object.fromEntries(['tituloRelatorio', 'contasTxt', 'rotuloStatusColeta', 'tomStatusColeta'].map((n) => [n, L[n]])),
     }),
     render: renderTela,
   })
@@ -677,128 +683,12 @@ async function run() {
     assert.ok(!t.calls.some((c) => c.url.includes('/contas')))
   }
 
-  // Contas: carrega ao abrir, ordena Celular antes de Mala (M-23; antes era Mala antes), salva só o que mudou.
-  {
-    const t = await montar({ detalhes: DET })
-    assert.ok(!urls(t.calls).includes(`GET ${BASE}/contas?plataforma=shopee`), 'só carrega ao abrir a aba')
-    t.props.aba = 'conferencia'
-    await esperar()
-    await esperar()
-    assert.deepEqual(t.s.contasOrdenadas.value.map((c) => c.nome), ['Beta', 'Zeta', 'Alfa'], 'Celular (A–Z) e depois Mala')
-    const zeta = t.s.contas.value.find((c) => c.id === 'k1')
-    // nome igual: não salva
-    t.s.salvarNome(zeta)
-    assert.ok(!t.calls.some((c) => c.opts?.method === 'PUT'))
-    // nome vazio: volta o antigo, não salva
-    t.s.nomes.value = { ...t.s.nomes.value, k1: '   ' }
-    t.s.salvarNome(zeta)
-    assert.equal(t.s.nomes.value.k1, 'Zeta')
-    assert.ok(!t.calls.some((c) => c.opts?.method === 'PUT'))
-    // nome novo: PUT só com o nome
-    t.s.nomes.value = { ...t.s.nomes.value, k1: '  Zeta Nova ' }
-    t.s.salvarNome(zeta)
-    await esperar()
-    const put = t.calls.find((c) => c.opts?.method === 'PUT')
-    assert.equal(put.url, `${BASE}/contas/k1`)
-    assert.deepEqual(put.opts.body, { nome: 'Zeta Nova' })
-    assert.equal(t.s.contas.value.find((c) => c.id === 'k1').nome, 'Zeta Nova')
-    // grupo e ativo
-    await t.s.salvarConta(t.s.contas.value.find((c) => c.id === 'k3'), { ativo: true })
-    assert.deepEqual(t.calls.filter((c) => c.opts?.method === 'PUT').at(-1).opts.body, { ativo: true })
-    assert.equal(t.s.contas.value.find((c) => c.id === 'k3').ativo, true)
-  }
-
-  // Conta: erro ao salvar volta o nome e avisa.
-  {
-    const t = await montar({ detalhes: DET, put: () => Promise.reject({ statusCode: 404, data: { detail: { code: 'conta_nao_encontrada' } } }) })
-    t.props.aba = 'conferencia'
-    await esperar()
-    await esperar()
-    const alfa = t.s.contas.value.find((c) => c.id === 'k2')
-    t.s.nomes.value = { ...t.s.nomes.value, k2: 'Outro' }
-    t.s.salvarNome(alfa)
-    await esperar()
-    assert.equal(t.s.nomes.value.k2, 'Alfa', 'voltou o nome')
-    assert.deepEqual(t.toastLog.at(-1), ['error', 'Não consegui salvar a conta', 'Essa conta não existe mais.'])
-    assert.equal(t.s.salvandoConta.value, null)
-  }
-
-  // Trocou de plataforma com a conta ainda salvando: a resposta não dá a lista da outra por lida.
-  {
-    let responder
-    const t = await montar({
-      detalhes: DET, aba: 'conferencia',
-      contasPlat: { ml: [{ ...CONTAS[0], id: 'm1', nome: 'Do ML' }] },
-      put: () => new Promise((ok) => { responder = ok }),
-    })
-    const k1 = t.s.contas.value.find((c) => c.id === 'k1')
-    const salvando = t.s.salvarConta(k1, { ativo: false })
-    t.props.aba = 'resumo'
-    await t.trocar('ml')
-    responder({ ...k1, ativo: false })
-    await salvando
-    assert.equal(t.s.contas.value, null, 'a lista do ML continua por ler')
-    t.props.aba = 'conferencia'
-    await esperar()
-    await esperar()
-    assert.deepEqual(t.s.contas.value.map((c) => c.nome), ['Do ML'])
-  }
-
-  // M-423: as contas com tabela e sem cadastro na conferência vêm com id null. Não dá para
-  // editá-las aqui (a M-431 cria o cadastro): ficam fora da lista.
-  {
-    const semCadastro = (nome) => ({ ...CONTAS[0], id: null, nome, ativo: false, sem_cadastro: true })
-    const t = await montar({ detalhes: DET, aba: 'conferencia', contasResp: [...CONTAS, semCadastro('Atlas'), semCadastro('Vortan')] })
-    assert.deepEqual(t.s.contasOrdenadas.value.map((c) => c.nome), ['Beta', 'Zeta', 'Alfa'])
-  }
-
   // ════════════════════ Mercado Livre e Amazon (07/10/2026) ════════════════════
   await plataformas()
   await layout()
+  await contas()
 
   console.log('marketing-conferencia-sfc: ok')
-}
-
-// ---------------------------------------------------------------- dados falsos do ML e da Amazon
-const contaPlat = (plataforma, id, nome, grupo, over = {}) => ({
-  id, plataforma, adspower_user_id: null, nome, grupo, ativo: true, ordem: 0, conta_key: null, observacao: null,
-  integration_id: `int-${id}`, integracao_nome: `${nome} (integração)`, bling_loja_id: `20500000${id.slice(-1)}`, ...over,
-})
-const CONTAS_ML = [
-  contaPlat('ml', 'm1', 'Marquezini', 'mala'),
-  contaPlat('ml', 'm2', 'Atlas', 'celular', {
-    ativo: false, integration_id: null, integracao_nome: null, bling_loja_id: null,
-    observacao: 'Conta nova do ML: ainda sem integração no DaVinci.',
-  }),
-  // Integração ligada, mas sem a loja do Bling: também não entra.
-  contaPlat('ml', 'm3', 'Velasco', 'celular', { ativo: false, bling_loja_id: null, integracao_arquivada: true }),
-]
-const INTEGRACOES_ML = [
-  { id: 'int-m1', nome: 'Marquezini (integração)', arquivada: false },
-  { id: 'int-livre', nome: 'Atlas ML', arquivada: false },
-  { id: 'int-m3', nome: 'Velasco (integração)', arquivada: true },
-]
-const CONTAS_AMZ = [contaPlat('amazon', 'a1', 'Kia', 'celular')]
-// A tabela das contas, renderizada com o estado da tela (SSR).
-const renderContas = (() => {
-  const ini = tpl.indexOf('<table class="tabela-padrao apoio w-full" :class="contasPorIntegracao ? \'min-w-[760px]\' : \'min-w-[640px]\'">')
-  assert.ok(ini > 0, 'template tem a tabela das contas')
-  const trecho = tpl.slice(ini, tpl.indexOf('</table>', ini) + '</table>'.length)
-  const c = compileTemplate({ source: trecho, filename: 'contas.vue', id: 'contas-check' })
-  assert.deepEqual(c.errors, [])
-  const mod = {}
-  new Function('exports', 'require', transpile(c.code))(mod, require)
-  return mod.render
-})()
-function htmlContas(s) {
-  const estado = {
-    contasOrdenadas: s.contasOrdenadas, nomes: s.nomes, salvandoConta: s.salvandoConta, contasPorIntegracao: s.contasPorIntegracao,
-    semVinculo: s.semVinculo, salvarNome: s.salvarNome, salvarConta: s.salvarConta, versaoContas: s.versaoContas,
-    integracoes: s.integracoes, usadaPor: s.usadaPor, salvarIntegracao: s.salvarIntegracao, lojas: s.lojas, salvarLoja: s.salvarLoja,
-  }
-  const app = Vue.createSSRApp({ setup: () => estado, render: renderContas })
-  app.component('Loader2', { render: () => null })
-  return renderToString(app)
 }
 
 // M-427: o Layout (centros de custo e modo de exibição) e a barra em cada aba.
@@ -858,22 +748,24 @@ async function layout() {
   t.s.modo.value = 'mensal'
   assert.match(textoDe(await menu(t)), /Modo de exibição Mensal/)
 
-  // A barra nas 4 plataformas e nas 3 abas: Excel, Modo e "Atualizado em" só no Resumo; "N contas" no Horário.
+  // A barra nas 4 plataformas e nas 3 abas: Excel, Modo e "Atualizado em" só no Resumo; "N contas" no Horário;
+  // na Conferência, as colunas no Layout (a do Centro de custo na linha do Filtrar) e o contador.
   for (const plataforma of ['shopee', 'ml', 'amazon', 'tiktok']) {
-    for (const [aba, meio, fim] of [
-      ['resumo', ' Modo de exibição Semanal Excel', ` Atualizado em — ConferenciaResumoTabela/${plataforma}/semanal/s-Mala`],
-      ['horario', '', ` 1 conta MarketingHorarios/${plataforma}/s-Mala`],
-      ['conferencia', '', ' Contas da conferência'],
+    for (const [aba, antes, meio, fim] of [
+      ['resumo', '', ' Modo de exibição Semanal Excel', ` Atualizado em — ConferenciaResumoTabela/${plataforma}/semanal/s-Mala`],
+      ['horario', '', '', ` 1 conta MarketingHorarios/${plataforma}/s-Mala`],
+      ['conferencia', ' Marcar todas · Limpar', ' Conferência Conta Observação Perfil', ' 0 contas · 0 na conferência Conta Centro de custo'],
     ]) {
       const x = await montar({ plataforma, lista: [], departamento: 'mala' })
       x.props.aba = aba
+      await esperar()
       x.s.atualizadoEm.value = 'Atualizado em —'
       x.s.contasNoHorario.value = 1
       const texto = textoDe(await desenhar(x, { menus: true }))
-      const esperado = `Layout Centro de custo Filtro ligado${meio} Atualizar Amazon Geral Mercado Livre Shopee TikTok${fim}`
+      const esperado = `Layout${antes} Centro de custo Filtro ligado${meio} Atualizar Amazon Geral Mercado Livre Shopee TikTok${fim}`
       assert.equal(texto.slice(0, esperado.length), esperado)
-      // O TikTok ainda não tem rodada nem lista de contas no servidor.
-      if (plataforma === 'tiktok') assert.deepEqual(x.calls, [])
+      // O TikTok ainda não tem rodada no servidor.
+      if (plataforma === 'tiktok') assert.ok(!x.calls.some((c) => c.url.includes('/execucoes')))
     }
   }
 
@@ -927,159 +819,262 @@ async function plataformas() {
     await esperar()
     assert.equal(t.s.rodada.value, null)
   }
+}
 
-  // Contas do ML: por integração do DaVinci + loja do Bling, não por perfil do AdsPower.
+// M-431: as contas com tabela em Contas, as colunas do Layout e o filtro do Resumo.
+async function contas() {
+  const conta = (nome, centros, over = {}) => ({
+    id: `id-${nome}`, store_info_id: `loja-${nome}`, plataforma: 'shopee', nome, grupo: 'celular', centros_custo: centros,
+    ativo: true, ordem: 0, conta_key: nome.toLowerCase(), observacao: 'nota de dentro', observacao_coleta: null, adspower_user_id: `perfil-${nome}`, ...over,
+  })
+  const LISTA_CONTAS = [
+    conta('Vita', ['Celular', 'Eletro'], { observacao_coleta: 'Atualizado em 02/12/2026 — conta deslogada no perfil' }),
+    conta('área', ['celular']), // outra caixa: casa com o "Celular" do Layout
+    conta('Inova', ['Mala'], { adspower_user_id: null }),
+    conta('Solta', [], { ativo: false }),
+    conta('Nova', ['Eletro'], { id: null, ativo: false, adspower_user_id: null }),
+  ]
+  const abrir = (over = {}) => montar({ aba: 'conferencia', lista: [], contas: { shopee: LISTA_CONTAS }, ...over })
+  // As linhas da tabela: o texto de cada célula ([x] = caixinha marcada).
+  const linhas = async (t) => (await desenhar(t)).split('<tbody>')[1].split('</tr>').filter((l) => l.includes('<td')).map((l) =>
+    [...l.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((m) => textoDe(m[1].replace(/<input[^>]*type="checkbox"[^>]*>/, (c) => (/ checked/.test(c) ? '[x]' : '[ ]')))).join(' | '))
+  const nomes = (t) => t.s.contasVisiveis.value.map((c) => c.nome)
+  const envios = (t) => t.calls.filter((c) => c.opts?.method).map((c) => [c.opts.method, c.url, c.opts.body])
+  const acharConta = (t, nome) => t.s.contas.value.find((c) => c.nome === nome)
+
+  // Lida só ao abrir a aba; A–Z, com as 5 colunas. Vazio "—": a observação da conta não entra.
+  const t = await montar({ lista: [], contas: { shopee: LISTA_CONTAS } })
+  assert.ok(!t.calls.some((c) => c.url.includes('/contas')), 'o Resumo não lê as contas')
+  t.props.aba = 'conferencia'
+  await esperar()
+  await esperar()
+  assert.deepEqual(await linhas(t), [
+    'área | celular | [x] | perfil-área | —',
+    'Inova | Mala | [x] | — | —',
+    'Nova | Eletro | [ ] | — | —',
+    'Solta | — | [ ] | perfil-Solta | —',
+    'Vita | Celular, Eletro | [x] | perfil-Vita | Atualizado em 02/12/2026 — conta deslogada no perfil',
+  ])
+  assert.match(textoDe(await desenhar(t)), /^Layout Atualizar 5 contas · 3 na conferência Conta Centro de custo Conferência Perfil Observação /)
+
+  // O filtro é o do Resumo: sem maiúscula nem acento; conta sem centro só some com ele ligado.
+  t.s.slugsMarcados.value = ['celular']
+  assert.deepEqual(nomes(t), ['área', 'Vita'])
+  t.s.slugsMarcados.value = ['mala']
+  assert.match(textoDe(await desenhar(t)), /Atualizar 1 conta · 1 na conferência/)
+  t.s.marcarCentros([])
+  assert.deepEqual([await linhas(t), t.s.contador.value], [['—'], '0 contas · 0 na conferência'])
+  assert.deepEqual(nomes(await abrir({ departamento: 'eletro' })), ['Nova', 'Vita'], 'abre no departamento')
+  t.s.marcarCentros(CENTROS)
+
+  // As colunas: esconder uma tira o cabeçalho e as células; o Limpar tira a tabela.
+  t.s.colunas.value = t.s.COLUNAS.filter((c) => c !== 'Perfil')
+  assert.match(textoDe(await desenhar(t)), /Conta Centro de custo Conferência Observação área celular — Inova/)
+  t.s.colunas.value = []
+  assert.match(textoDe(await desenhar(t)), /na conferência Nenhuma coluna marcada no Layout\.$/)
+  t.s.colunas.value = [...t.s.COLUNAS]
+
+  // A caixinha grava pelo PUT e o contador muda depois dele.
+  const salvando = t.s.marcar(acharConta(t, 'Vita'))
+  assert.equal(t.s.contador.value, '5 contas · 3 na conferência', 'espera o servidor')
+  await salvando
+  assert.deepEqual(envios(t), [['PUT', `${BASE}/contas/id-Vita`, { ativo: false }]])
+  assert.equal(t.s.contador.value, '5 contas · 2 na conferência')
+  assert.deepEqual(t.toastLog.at(-1), ['success', 'Conta salva', 'Vita: vale a partir da próxima conferência.'])
+
+  // O nome: texto até o clique; sair do campo grava só o que mudou (vazio ou igual, não).
+  const campo = /<input[^>]*maxlength="60"[^>]*value="Vita"/
+  assert.doesNotMatch(await desenhar(t), campo)
+  const trocarNome = (nome, antes = () => {}) => {
+    t.s.abrirNome(acharConta(t, 'Vita'))
+    t.s.nomeNovo.value = nome
+    antes()
+    t.s.salvarNome(acharConta(t, 'Vita'))
+  }
+  t.s.abrirNome(acharConta(t, 'Vita'))
+  assert.match(await desenhar(t), campo)
+  trocarNome('  ')
+  trocarNome(' Vita ')
+  trocarNome('abc', () => { t.s.editando.value = null }) // Esc: o campo fecha e depois perde o foco
+  assert.deepEqual([t.s.editando.value, envios(t).length], [null, 1])
+  trocarNome(' Azul ')
+  await esperar()
+  assert.deepEqual(envios(t).at(-1), ['PUT', `${BASE}/contas/id-Vita`, { nome: 'Azul' }])
+  // A linha fica no lugar (se andasse, o nome aberto na vizinha perdia o foco e ia pela metade).
+  assert.deepEqual(nomes(t), ['área', 'Inova', 'Nova', 'Solta', 'Azul'])
+  // Reaberto antes de o servidor responder, o campo mostra o nome de antes: sair sem mexer não desfaz a troca.
   {
-    const t = await montar({
-      contasPlat: { ml: CONTAS_ML, amazon: CONTAS_AMZ }, integracoesPlat: { ml: INTEGRACOES_ML },
-    })
-    const { s } = t
-    t.props.aba = 'conferencia'
+    let responder
+    const x = await abrir({ put: (salva) => new Promise((ok) => { responder = () => ok(salva) }) })
+    x.s.abrirNome(acharConta(x, 'Vita'))
+    x.s.nomeNovo.value = 'Azul'
+    x.s.salvarNome(acharConta(x, 'Vita'))
     await esperar()
+    x.s.abrirNome(acharConta(x, 'Vita'))
+    responder()
     await esperar()
-    assert.ok(urls(t.calls).includes(`GET ${BASE}/contas?plataforma=shopee`))
-    assert.equal(s.contasPorIntegracao.value, false)
-    assert.equal(s.semVinculo(s.contas.value[0]), false, 'Shopee não depende de integração')
-    assert.ok(!urls(t.calls).some((u) => u.includes('/contas/integracoes')), 'Shopee não lista integrações')
-    let html = await htmlContas(s)
-    assert.match(html, /<th>Perfil AdsPower<\/th>/)
-    assert.ok(html.includes('perfil1'), 'Shopee mostra o perfil do AdsPower')
-    assert.ok(!html.includes('Integração no DaVinci'))
+    x.s.salvarNome(acharConta(x, 'Azul'))
+    await esperar()
+    assert.deepEqual(envios(x).map((e) => e[2]), [{ nome: 'Azul' }])
+  }
 
-    // Trocou com a seção aberta: as contas do ML entram no lugar.
-    await t.trocar('ml')
+  // Mudanças enquanto outra grava: nenhuma se perde, uma de cada vez. Só a caixinha que está na fila
+  // trava, e o nome que está sendo digitado continua no campo.
+  {
+    const respostas = []
+    const f = await abrir({ put: (salva) => new Promise((ok, erro) => respostas.push({ ok: () => ok(salva), erro: () => erro({ statusCode: 500 }) })) })
+    f.s.marcar(acharConta(f, 'Vita'))
+    f.s.marcar(acharConta(f, 'Inova'))
+    f.s.abrirNome(acharConta(f, 'área'))
+    f.s.nomeNovo.value = 'Area 2'
+    f.s.salvarNome(acharConta(f, 'área'))
+    f.s.abrirNome(acharConta(f, 'Solta'))
+    f.s.nomeNovo.value = 'Solt'
     await esperar()
+    assert.deepEqual(envios(f).map((e) => e[2]), [{ ativo: false }], 'a 2ª espera a 1ª')
+    assert.equal(((await desenhar(f)).match(/<input type="checkbox"[^>]* disabled/g) || []).length, 2)
+    respostas[0].erro()
     await esperar()
-    assert.ok(urls(t.calls).includes(`GET ${BASE}/contas?plataforma=ml`))
-    assert.ok(urls(t.calls).includes(`GET ${BASE}/contas/integracoes?plataforma=ml`), 'lista as integrações do ML')
-    assert.deepEqual(s.contasOrdenadas.value.map((c) => c.nome), ['Atlas', 'Velasco', 'Marquezini'], 'Celular antes (M-23)')
-    assert.equal(s.contasPorIntegracao.value, true)
-    const [atlas, velasco, marq] = s.contasOrdenadas.value
-    assert.equal(s.semVinculo(marq), false)
-    assert.equal(s.semVinculo(atlas), true, 'sem integração e sem loja')
-    assert.equal(s.semVinculo(velasco), true, 'com integração, sem loja do Bling')
-    assert.equal(s.usadaPor('int-m1', 'm2'), 'Marquezini', 'integração já usada por outra conta')
-    assert.equal(s.usadaPor('int-m1', 'm1'), null, 'a própria não conta')
-    assert.equal(s.usadaPor('int-livre', 'm2'), null)
-    assert.deepEqual(s.lojas.value, { m1: '205000001', m2: '', m3: '' }, 'rascunho da loja do Bling')
-    html = await htmlContas(s)
-    assert.match(html, /<th>Integração no DaVinci<\/th>\s*<th>Loja<\/th>/)
-    assert.ok(!html.includes('Perfil AdsPower'))
-    // Linhas na ordem da tela: Celular A–Z (Atlas, Velasco) e depois Mala (Marquezini).
-    const [lAtlas, lVelasco, lMarq] = html.split('<tbody>')[1].split('</tr>').filter((x) => x.includes('<td'))
-    const linhas = [lMarq, lAtlas, lVelasco] // os índices de antes: Marquezini, Atlas, Velasco
-    assert.match(lAtlas, /value="Atlas"/)
-    assert.match(lMarq, /value="Marquezini"/)
-    const caixa = (l) => l.split('type="checkbox"')[1].split('>')[0]
-    // Marquezini: a integração dela escolhida no select; a loja no campo.
-    // (no SSR o valor escolhido sai no value do <select>)
-    assert.match(linhas[0], /<select value="int-m1" [^>]*aria-label="Integração no DaVinci">/)
-    assert.match(linhas[0], /<option value="int-m1">Marquezini \(integração\)<\/option>/)
-    assert.match(linhas[0], /value="205000001"/)
-    assert.ok(!/disabled/.test(caixa(linhas[0])), 'Marquezini pode sair/entrar')
-    // Atlas: nada ligado; a integração da Marquezini aparece mas não dá pra escolher.
-    assert.match(linhas[1], /<select value(="")? [^>]*aria-label="Integração no DaVinci"><option value(="")?>— sem integração —<\/option>/)
-    assert.match(linhas[1], /<option value="int-m1" disabled>Marquezini \(integração\) — já em Marquezini<\/option>/)
-    assert.match(linhas[1], /<option value="int-livre">Atlas ML<\/option>/)
-    assert.match(linhas[1], /Conta nova do ML: ainda sem integração no DaVinci\./, 'a observação aparece')
-    assert.match(caixa(linhas[1]), /disabled/, 'sem integração não dá pra ativar')
-    assert.match(linhas[1], /cursor-not-allowed/)
-    // Velasco: integração arquivada marcada; sem loja, não entra.
-    assert.match(linhas[2], /Velasco \(integração\) \(arquivada\)/)
-    assert.match(linhas[2], /<span class="pill-warning ml-1">arquivada<\/span>/)
-    assert.match(caixa(linhas[2]), /disabled/, 'sem loja do Bling não dá pra ativar')
+    respostas[1].ok()
+    await esperar()
+    respostas[2].ok()
+    await esperar()
+    assert.deepEqual(envios(f).map((e) => [e[1].split('/').at(-1), e[2]]), [
+      ['id-Vita', { ativo: false }], ['id-Inova', { ativo: false }], [encodeURIComponent('id-área'), { nome: 'Area 2' }],
+    ], 'a recusa da 1ª não para as outras')
+    assert.deepEqual([f.s.marcando.value, f.s.contador.value, nomes(f)[0]], [[], '5 contas · 2 na conferência', 'Area 2'])
+    assert.match(await desenhar(f), /<input[^>]*value="Solt"/)
+  }
 
-    // Salvar continua pelo id (a rota não muda).
-    await s.salvarConta(marq, { grupo: 'celular' })
-    const puts = () => t.calls.filter((c) => c.opts?.method === 'PUT')
-    assert.deepEqual(puts().at(-1).url, `${BASE}/contas/m1`)
+  // Sem cadastro: marcar cria (M-423), e o id que volta é o usado depois.
+  const n = await abrir({ criar: () => Promise.resolve({ ...LISTA_CONTAS[4], id: 'criada', ativo: true }) })
+  await n.s.marcar(acharConta(n, 'Nova'))
+  assert.deepEqual(envios(n), [['POST', `${BASE}/contas`, { plataforma: 'shopee', store_info_id: 'loja-Nova' }]])
+  assert.deepEqual([n.s.contador.value, acharConta(n, 'Nova').id], ['5 contas · 4 na conferência', 'criada'])
+  // Sem id e sem loja não tem o que criar: travada, e sem nome para trocar.
+  const travada = await desenhar(await abrir({ contas: { shopee: [{ ...LISTA_CONTAS[4], store_info_id: null }] } }))
+  assert.match(travada, /<input type="checkbox"[^>]* disabled/)
+  assert.ok(!travada.includes('<button type="button" class="block w-full truncate'))
 
-    // Ligar a integração: PUT só com ela; escolher a mesma não salva.
-    const atlasAgora = () => s.contas.value.find((c) => c.id === 'm2')
-    s.salvarIntegracao(atlasAgora(), 'int-livre')
-    await esperar()
-    assert.deepEqual([puts().at(-1).url, puts().at(-1).opts.body], [`${BASE}/contas/m2`, { integration_id: 'int-livre' }])
-    assert.equal(atlasAgora().integration_id, 'int-livre')
-    const n = puts().length
-    s.salvarIntegracao(atlasAgora(), 'int-livre')
-    assert.equal(puts().length, n, 'mesma integração: nada')
-    // Loja do Bling: só número; vazio desliga; igual não salva.
-    s.lojas.value = { ...s.lojas.value, m2: ' 20a ' }
-    s.salvarLoja(atlasAgora())
-    assert.equal(puts().length, n, 'loja com letra não vai')
-    assert.equal(s.lojas.value.m2, '', 'voltou o que estava')
-    assert.deepEqual(t.toastLog.at(-1).slice(0, 2), ['error', 'Id da loja inválido'])
-    s.lojas.value = { ...s.lojas.value, m2: ' 204438129 ' }
-    s.salvarLoja(atlasAgora())
-    await esperar()
-    assert.deepEqual(puts().at(-1).opts.body, { bling_loja_id: '204438129' })
-    assert.equal(s.semVinculo(atlasAgora()), false, 'agora dá pra ativar')
-    s.salvarLoja(atlasAgora())
-    assert.equal(puts().length, n + 1, 'loja igual: nada')
-    s.lojas.value = { ...s.lojas.value, m2: '' }
-    s.salvarLoja(atlasAgora())
-    await esperar()
-    assert.deepEqual(puts().at(-1).opts.body, { bling_loja_id: null }, 'vazio desliga')
+  // Recusou: avisa e a caixinha redesenha (volta ao que está salvo).
+  const r = await abrir({ put: () => Promise.reject({ statusCode: 404, data: { detail: { code: 'conta_nao_encontrada' } } }) })
+  await r.s.marcar(acharConta(r, 'Vita'))
+  assert.deepEqual(r.toastLog.at(-1), ['error', 'Não consegui salvar a conta', 'Essa conta não existe mais.'])
+  assert.deepEqual([r.s.versaoContas.value, r.s.marcando.value, r.s.contador.value], [1, [], '5 contas · 3 na conferência'])
+  for (const code of ['conta_sem_integracao', 'conta_sem_loja_bling', 'integracao_em_uso', 'loja_bling_em_uso']) {
+    assert.ok(L.ERROS_CONFERENCIA[code], `frase para ${code}`)
+  }
+  assert.ok(!/Bling/.test(JSON.stringify(L.ERROS_CONFERENCIA)), 'as frases de erro também não citam o Bling')
 
-    // Contas da Shopee que chegam depois da troca não entram no lugar das da Amazon.
-    let soltar
+  // A Observação é relida quando a rodada acaba, ao voltar para o navegador e ao abrir a aba.
+  {
+    let noServidor = [conta('Vita', ['Celular'], { observacao_coleta: 'velha' }), conta('Zeta', ['Celular'])]
+    let fim = 'coletando'
+    let segurar
+    let lista = LISTA
     const t2 = await montar({
-      contasResp: () => new Promise((r) => { soltar = () => r(JSON.parse(JSON.stringify(CONTAS))) }),
-      contasPlat: { amazon: CONTAS_AMZ },
+      aba: 'conferencia',
+      lista: () => lista,
+      contas: { shopee: () => (segurar ? new Promise(segurar) : Promise.resolve(noServidor)) },
+      detalhes: { [ID_COLETANDO]: () => Promise.resolve(detalhe(ID_COLETANDO, fim)) },
+      put: () => Promise.resolve(conta('Zeta', ['Celular'], { ativo: false })),
     })
+    const obs = () => t2.s.contas.value.map((c) => c.observacao_coleta)
+    assert.deepEqual(obs(), ['velha', null])
+    fim = 'pronto'
+    lista = []
+    noServidor = [conta('Zeta', ['Celular'], { observacao_coleta: 'nova' }), conta('Vita', ['Celular'])]
+    await t2.relogio.disparar(20000)
+    assert.deepEqual([obs(), nomes(t2)], [[null, 'nova'], ['Vita', 'Zeta']], 'a rodada acabou')
+    // Marcou no meio da releitura: a caixinha gravada não volta.
+    let soltar
+    segurar = (ok) => { soltar = () => ok([conta('Vita', ['Celular'], { observacao_coleta: 'depois' }), conta('Zeta', ['Celular'])]) }
+    t2.ouvintes.get('visibilitychange')()
+    await esperar()
+    await t2.s.marcar(acharConta(t2, 'Zeta'))
+    soltar()
+    await esperar()
+    assert.deepEqual([obs(), t2.s.contador.value], [['depois', null], '2 contas · 1 na conferência'])
+    // A releitura que falha não tira a lista da tela.
+    segurar = (_, erro) => erro({ statusCode: 500 })
+    t2.ouvintes.get('visibilitychange')()
+    await esperar()
+    assert.deepEqual((await linhas(t2)).length, 2)
+    segurar = null
+    noServidor = [conta('Vita', ['Celular'], { observacao_coleta: 'aba' })]
+    t2.props.aba = 'resumo'
+    await esperar()
     t2.props.aba = 'conferencia'
     await esperar()
-    assert.equal(typeof soltar, 'function', 'pediu as da Shopee')
-    await t2.trocar('amazon')
     await esperar()
+    assert.deepEqual(obs(), ['aba'])
+  }
+
+  // Foi a outra plataforma e voltou com gravações na fila: a lista é lida depois delas.
+  {
+    const banco = { A: true, B: true, C: true }
+    const puts = []
+    let demora = Promise.resolve()
+    const v = await abrir({
+      contas: {
+        shopee: () => {
+          const lida = Object.keys(banco).map((n) => conta(n, ['Celular'], { ativo: banco[n] }))
+          return demora.then(() => lida)
+        },
+        ml: [],
+      },
+      put: (salva) => new Promise((ok) => puts.push((n) => { banco[n] = false; ok(salva) })),
+    })
+    v.s.marcar(acharConta(v, 'A'))
+    v.s.marcar(acharConta(v, 'B'))
+    let soltar
+    demora = new Promise((ok) => { soltar = ok })
+    await v.trocar('ml')
+    await v.trocar('shopee')
+    await esperar()
+    puts[0]('A')
+    await esperar()
+    puts[1]('B')
     await esperar()
     soltar()
     await esperar()
-    assert.deepEqual(t2.s.contas.value.map((c) => c.nome), ['Kia'])
-    assert.deepEqual(Object.keys(t2.s.nomes.value), ['a1'])
-
-    // O servidor recusou (ativar sem a loja do Bling): frase certa, rascunho volta e as linhas redesenham.
-    const t3 = await montar({
-      plataforma: 'ml', contasPlat: { ml: CONTAS_ML },
-      integracoesPlat: { ml: () => Promise.reject({ statusCode: 500 }) },
-      put: () => Promise.reject({ statusCode: 422, data: { detail: { code: 'conta_sem_loja_bling' } } }),
-    })
-    t3.props.aba = 'conferencia'
-    await esperar()
-    await esperar()
-    assert.equal(t3.s.integracoes.value, null, 'lista de integrações falhou: fica só o nome')
-    const htmlSemLista = await htmlContas(t3.s)
-    assert.ok(!htmlSemLista.includes('<select aria-label="Integração no DaVinci"') && !/Integração no DaVinci"[^>]*>\s*<option/.test(htmlSemLista))
-    assert.match(htmlSemLista, /<span class="text-foreground">Marquezini \(integração\)<\/span>/)
-    assert.match(htmlSemLista, /<span class="pill-muted">sem integração<\/span>/)
-    const vel = t3.s.contas.value.find((c) => c.id === 'm3')
-    t3.s.lojas.value = { ...t3.s.lojas.value, m3: '999' }
-    const versao = t3.s.versaoContas.value
-    t3.s.salvarLoja(vel)
-    await esperar()
-    await esperar()
-    assert.deepEqual(t3.toastLog.at(-1), ['error', 'Não consegui salvar a conta', L.ERROS_CONFERENCIA.conta_sem_loja_bling])
-    assert.equal(t3.s.lojas.value.m3, '', 'rascunho voltou')
-    assert.equal(t3.s.versaoContas.value, versao + 1, 'linhas redesenham (select e caixinha voltam)')
-    // Trocou de marketplace: as integrações do ML não ficam no select da Amazon.
-    const t4 = await montar({
-      plataforma: 'ml', contasPlat: { ml: CONTAS_ML, amazon: CONTAS_AMZ },
-      integracoesPlat: { ml: INTEGRACOES_ML, amazon: () => Promise.reject({ statusCode: 500 }) },
-    })
-    t4.props.aba = 'conferencia'
-    await esperar()
-    await esperar()
-    assert.equal(t4.s.integracoes.value.length, 3)
-    await t4.trocar('amazon')
-    await esperar()
-    await esperar()
-    assert.equal(t4.s.integracoes.value, null, 'as do ML saíram')
-    assert.deepEqual(t4.s.contas.value.map((c) => c.nome), ['Kia'])
-    for (const code of ['conta_sem_integracao', 'conta_sem_loja_bling', 'integracao_em_uso', 'loja_bling_em_uso', 'integracao_invalida', 'campo_so_ml_amazon', 'plataforma_invalida']) {
-      assert.ok(L.ERROS_CONFERENCIA[code], `frase para ${code}`)
-    }
-    assert.ok(!/Bling/.test(JSON.stringify(L.ERROS_CONFERENCIA)), 'as frases de erro também não citam o Bling')
+    assert.equal(v.s.contador.value, '3 contas · 1 na conferência')
   }
+
+  // A lista não veio: erro com Tentar de novo.
+  const semLista = await abrir({ contas: { shopee: () => Promise.reject({ statusCode: 500 }) } })
+  assert.match(textoDe(await desenhar(semLista)), /^Layout Atualizar Não consegui carregar as contas .* Tentar de novo$/)
+  // As do TikTok vêm marcadas e sem cadastro; mudar a caixinha é recusado pelo servidor.
+  const tk = await abrir({
+    plataforma: 'tiktok', contas: { tiktok: [conta('Jlas', ['Celular'], { id: null, plataforma: 'tiktok' })] },
+    criar: () => Promise.reject({ statusCode: 409, data: { detail: 'O TikTok ainda não está liberado na Conferência' } }),
+  })
+  assert.equal(tk.s.contador.value, '1 conta · 1 na conferência')
+  await tk.s.marcar(acharConta(tk, 'Jlas'))
+  assert.deepEqual(tk.toastLog.at(-1), ['error', 'Não consegui salvar a conta', 'O TikTok ainda não está liberado na Conferência'])
+  assert.deepEqual([tk.s.versaoContas.value, tk.s.contador.value], [1, '1 conta · 1 na conferência'])
+
+  // Trocou de plataforma: as contas da outra; a resposta atrasada da Shopee (lista ou gravação) não entra.
+  let soltar
+  let responder
+  const m = await abrir({
+    contas: { shopee: () => new Promise((ok) => { soltar = () => ok(LISTA_CONTAS) }), ml: [conta('Do ML', ['Mala'])], amazon: [conta('Kia', ['Mala'])] },
+    put: (salva) => new Promise((ok) => { responder = () => ok(salva) }),
+  })
+  m.trocar('ml')
+  soltar()
+  await esperar()
+  assert.deepEqual(nomes(m), ['Do ML'])
+  const gravando = m.s.marcar(acharConta(m, 'Do ML'))
+  m.props.aba = 'resumo'
+  await m.trocar('amazon')
+  responder()
+  await gravando
+  assert.equal(m.s.contas.value, null, 'a lista da Amazon continua por ler')
+  m.props.aba = 'conferencia'
+  await esperar()
+  await esperar()
+  assert.deepEqual(nomes(m), ['Kia'])
 }
 
 run().catch((e) => {

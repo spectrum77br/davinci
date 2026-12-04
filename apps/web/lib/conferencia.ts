@@ -159,8 +159,10 @@ export interface DetalheExecucao {
 }
 
 export interface ContaConferencia {
-  id: string
-  plataforma?: Plataforma
+  /** null = conta de Contas ainda sem cadastro na conferência (marcar cria, pelo store_info_id). */
+  id: string | null
+  store_info_id: string | null
+  plataforma: Plataforma | 'tiktok'
   /** Só a Shopee abre perfil no AdsPower; no ML e na Amazon é null. */
   adspower_user_id: string | null
   nome: string
@@ -169,21 +171,10 @@ export interface ContaConferencia {
   ordem: number
   conta_key: string | null
   observacao: string | null
-  /** ML e Amazon: a integração do DaVinci de onde saem as vendas e o Ads. */
-  integration_id?: string | null
-  /** Nome da integração (o `name` dela no DaVinci), quando ligada. */
-  integracao_nome?: string | null
-  /** A integração ligada foi arquivada no DaVinci (a coleta não lê mais dela). */
-  integracao_arquivada?: boolean | null
-  /** ML e Amazon: a loja do Bling de onde saem as Vendas (só número). */
-  bling_loja_id?: string | null
-}
-
-/** Uma integração do DaVinci que dá pra ligar a uma conta do ML/Amazon (GET /contas/integracoes). */
-export interface IntegracaoConferencia {
-  id: string
-  nome: string
-  arquivada: boolean
+  /** Os centros de custo dela em Contas (A–Z). */
+  centros_custo: string[]
+  /** A última coleta: "Atualizado em…", "Nunca atualizado…"; null = em dia (M-432). */
+  observacao_coleta: string | null
 }
 
 export type Formato = 'xlsx' | 'csv' | 'md' | 'json' | 'html'

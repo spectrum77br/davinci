@@ -7,7 +7,7 @@
  *  - Resumo: a tabela é do ConferenciaResumoTabela (M-429); aqui, o andamento da
  *    rodada que está coletando, relido a cada 20 s só com a aba do navegador à vista;
  *  - Horário: o MarketingHorarios (M-428);
- *  - Conferência: as contas (quem entra, grupo e nome).
+ *  - Conferência: as contas com tabela em Contas e quem entra (M-431).
  *
  * 04/12/2026 (M-427): a barra Layout | Excel | Atualizar | "Atualizado em". O
  * Layout escolhe os centros de custo (abre só com o departamento aberto na Tabela
@@ -15,15 +15,15 @@
  * lugar do Tipo e do Gerar agora.
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { Ban, ChevronDown, ChevronRight, Download, Loader2, RefreshCw } from 'lucide-vue-next'
+import { Ban, ChevronDown, Download, Loader2, RefreshCw } from 'lucide-vue-next'
 import { PopoverClose, PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { apiErrMsg } from '~/lib/apiError'
 import {
-  ERROS_CONFERENCIA, GRUPOS_PLANILHA,
-  coletaTerminou, contasTxt, ddmm, horaBr, infoPlataforma, nomeDoCabecalho,
+  ERROS_CONFERENCIA,
+  coletaTerminou, contasTxt, ddmm, horaBr, nomeDoCabecalho,
   rotuloStatusColeta, tituloRelatorio, tomStatusColeta,
   type Coleta, type ContaConferencia, type DetalheExecucao, type ExecucaoResumo,
-  type IntegracaoConferencia, type Plataforma,
+  type Plataforma,
 } from '~/lib/conferencia'
 import { consultaDoResumo, type ModoResumo, type PlataformaResumo } from '~/lib/conferenciaResumo'
 
@@ -150,11 +150,12 @@ async function acompanhar() {
 }
 watch(rodada, acompanhar)
 
-/** A rodada acabou: a aba aberta relê os números. */
+/** A rodada acabou: a aba aberta relê os números (ou a Observação das contas). */
 function terminou({ execucao }: DetalheExecucao) {
   rodada.value = null
   if (execucao.status === 'pronto') toasts.success('Conferência pronta')
   void aberta.value?.ler()
+  if (contasNaTela.value) void carregarContas()
 }
 
 /** A rodada da agenda pode ter começado (ou acabado) enquanto ninguém olhava. */
@@ -166,6 +167,7 @@ function voltou() {
   if (document.visibilityState === 'hidden') return
   verRodada()
   if (props.aba === 'resumo') void aberta.value?.ler()
+  if (contasNaTela.value) void carregarContas()
 }
 watch(() => props.aba, (a) => {
   if (a === 'resumo') verRodada()
@@ -316,143 +318,101 @@ async function baixarExcel() {
   }
 }
 
-// ---------- contas (quem entra, grupo e nome)
+// ---------- Conferência: as contas com tabela em Contas (M-431)
 
-const contasAberto = ref(true)
+// As caixinhas do Layout, A–Z como nos outros da Tabela de Preços (a 1ª fica na linha do Filtrar).
+const COLUNAS = ['Centro de custo', 'Conferência', 'Conta', 'Observação', 'Perfil']
+const colunas = ref([...COLUNAS])
+
 const contas = ref<ContaConferencia[] | null>(null)
-const contasCarregando = ref(false)
 const contasErro = ref<string | null>(null)
-const salvandoConta = ref<string | null>(null)
-// Rascunho do nome de cada conta: só vai pro servidor no Enter ou ao sair do campo.
-const nomes = ref<Record<string, string>>({})
-// ML e Amazon: o mesmo rascunho para o id da loja do Bling.
-const lojas = ref<Record<string, string>>({})
-// As integrações do DaVinci deste marketplace, para ligar a uma conta (ML/Amazon).
-const integracoes = ref<IntegracaoConferencia[] | null>(null)
-// Salvamento que falhou (ou foi ignorado): as linhas redesenham e o select e a
-// caixinha voltam ao que está salvo — senão mostrariam a escolha que não pegou.
+// As contas com a caixinha na fila de gravação: travadas até o servidor responder.
+const marcando = ref<string[]>([])
+// A conta com o nome aberto para editar, o texto do campo e o nome com que ele abriu.
+const editando = ref<string | null>(null)
+const nomeNovo = ref('')
+let nomeAberto = ''
+// Salvamento que falhou: a caixinha redesenha e volta ao que está salvo — senão mostraria a
+// escolha que não pegou.
 const versaoContas = ref(0)
 
-// M-23 (23/11/2026): as contas por grupo na ordem das colunas da planilha
-// (Celular antes de Mala, a ordem alfabética de todas as telas) e, dentro do
-// grupo, A–Z. Antes a Mala vinha primeiro.
-function posicaoGrupo(g: string): number {
-  const i = GRUPOS_PLANILHA.findIndex((x) => x.chave === g)
-  return i < 0 ? GRUPOS_PLANILHA.length : i
-}
-const contasOrdenadas = computed(() => [...(contas.value ?? [])].sort((a, b) =>
-  posicaoGrupo(a.grupo) - posicaoGrupo(b.grupo)
-  || a.nome.localeCompare(b.nome, 'pt-BR', { sensitivity: 'base' }),
-))
+const comparar = (a: string, b: string) => a.localeCompare(b, 'pt-BR', { sensitivity: 'base' })
+const contasVisiveis = computed(() => (contas.value ?? [])
+  .filter((c) => !filtroLigado.value
+    || c.centros_custo.some((nome) => centrosMarcados.value.some((m) => comparar(m.nome, nome) === 0))))
+const contador = computed(() =>
+  `${contasTxt(contasVisiveis.value.length)} · ${contasVisiveis.value.filter((c) => c.ativo).length} na conferência`)
 
+// Uma gravação por vez: a mudança feita enquanto outra grava espera a vez dela.
+let fila: Promise<void> = Promise.resolve()
+// Só a última leitura pedida vale.
+let leituraContas = 0
 async function carregarContas() {
-  const p = props.plataforma
-  if (p === 'tiktok') {
-    contas.value = []
-    return
-  }
-  contasCarregando.value = true
+  const minha = ++leituraContas
   contasErro.value = null
-  if (p !== 'shopee') void carregarIntegracoes(p)
   try {
-    const r = await api<ContaConferencia[]>(`${BASE}/contas?plataforma=${p}`)
-    if (p !== props.plataforma) return
-    // Conta sem cadastro na conferência vem sem id (M-423): não dá para editar aqui, fica fora até a M-431.
-    contas.value = (Array.isArray(r) ? r : []).filter((c) => c.id)
-    nomes.value = Object.fromEntries(contas.value.map((c) => [c.id, c.nome]))
-    lojas.value = Object.fromEntries(contas.value.map((c) => [c.id, c.bling_loja_id ?? '']))
+    // Lida no meio das gravações, a lista traria as caixinhas de antes delas.
+    await fila
+    const r = await api<ContaConferencia[]>(`${BASE}/contas?plataforma=${props.plataforma}&sem_cadastro=true`)
+    if (minha !== leituraContas) return
+    // Lista já na tela: só a Observação muda. Linha que anda fecha o nome que está sendo digitado, e a
+    // caixinha marcada durante a leitura voltaria.
+    contas.value = contas.value?.map((c) => ({
+      ...c, observacao_coleta: (r.find((x) => chaveConta(x) === chaveConta(c)) ?? c).observacao_coleta,
+    })) ?? r.sort((a, b) => comparar(a.nome, b.nome))
   } catch (e: any) {
-    if (p === props.plataforma) contasErro.value = apiErrMsg(e, ERROS_CONFERENCIA)
-  } finally {
-    if (p === props.plataforma) contasCarregando.value = false
+    if (minha === leituraContas) contasErro.value = apiErrMsg(e, ERROS_CONFERENCIA)
   }
 }
-async function carregarIntegracoes(p: Plataforma) {
-  try {
-    const r = await api<IntegracaoConferencia[]>(`${BASE}/contas/integracoes?plataforma=${p}`)
-    if (p === props.plataforma) integracoes.value = Array.isArray(r) ? r : []
-  } catch {
-    // Sem a lista, a tela mostra só o nome da integração ligada (sem o select).
-  }
-}
-const contasNaTela = computed(() => props.aba === 'conferencia' && contasAberto.value && canEdit.value)
-watch(contasNaTela, (naTela) => {
-  if (naTela && !contas.value && !contasCarregando.value) void carregarContas()
-}, { immediate: true })
-// Cada marketplace tem as suas contas: trocou, as do outro saem (e as deste
-// entram, se a lista estiver na tela).
-watch(() => props.plataforma, () => {
+const contasNaTela = computed(() => props.aba === 'conferencia' && canEdit.value)
+// Abriu a aba ou trocou a plataforma: a lista é lida de novo.
+watch([contasNaTela, () => props.plataforma], () => {
   contas.value = null
-  nomes.value = {}
-  lojas.value = {}
-  integracoes.value = null
-  contasErro.value = null
-  contasCarregando.value = false
   if (contasNaTela.value) void carregarContas()
-})
-// No ML e na Amazon a conta vem de uma integração do DaVinci (não de um perfil
-// do AdsPower): é ela que a tabela mostra.
-const contasPorIntegracao = computed(() => props.plataforma === 'ml' || props.plataforma === 'amazon')
-/**
- * Conta do ML/Amazon sem a integração do DaVinci ou sem a loja do Bling não tem
- * de onde ler (Ads / vendas): não dá pra colocar na conferência.
- */
-function semVinculo(c: ContaConferencia): boolean {
-  return contasPorIntegracao.value && (!c.integration_id || !c.bling_loja_id)
-}
-/** Outra conta da lista já usa essa integração (o servidor recusa com integracao_em_uso). */
-function usadaPor(integracaoId: string, contaId: string): string | null {
-  return (contas.value ?? []).find((x) => x.id !== contaId && x.integration_id === integracaoId)?.nome ?? null
-}
+}, { immediate: true })
 
-type CamposConta = Partial<Pick<ContaConferencia, 'nome' | 'grupo' | 'ativo' | 'integration_id' | 'bling_loja_id'>>
-async function salvarConta(c: ContaConferencia, campos: CamposConta) {
-  if (salvandoConta.value) {
-    versaoContas.value++
-    return
-  }
-  salvandoConta.value = c.id
+// A conta de Contas que ainda não tem cadastro na conferência vem sem id.
+const chaveConta = (c: ContaConferencia) => c.id ?? c.store_info_id ?? c.nome
+
+type CamposConta = Partial<Pick<ContaConferencia, 'nome' | 'ativo'>>
+function salvarConta(c: ContaConferencia, campos: CamposConta) {
+  fila = fila.then(() => gravarConta(c, campos))
+  return fila
+}
+async function gravarConta(c: ContaConferencia, campos: CamposConta) {
   try {
-    const r = await api<ContaConferencia>(`${BASE}/contas/${encodeURIComponent(c.id)}`, { method: 'PUT', body: campos })
-    const nova: ContaConferencia = r && typeof r === 'object' && 'id' in r ? r : { ...c, ...campos }
+    const r = c.id
+      ? await api<ContaConferencia>(`${BASE}/contas/${encodeURIComponent(c.id)}`, { method: 'PUT', body: campos })
+      // Sem cadastro: marcar cria.
+      : await api<ContaConferencia>(`${BASE}/contas`, {
+          method: 'POST', body: { plataforma: c.plataforma, store_info_id: c.store_info_id },
+        })
     // Trocou de plataforma enquanto salvava: a lista da outra ainda não foi lida e continua assim.
-    if (contas.value) contas.value = contas.value.map((x) => (x.id === c.id ? nova : x))
-    nomes.value = { ...nomes.value, [c.id]: nova.nome }
-    lojas.value = { ...lojas.value, [c.id]: nova.bling_loja_id ?? '' }
-    toasts.success('Conta salva', `${nova.nome}: vale a partir da próxima conferência.`)
+    if (contas.value) contas.value = contas.value.map((x) => (chaveConta(x) === chaveConta(c) ? r : x))
+    toasts.success('Conta salva', `${r.nome}: vale a partir da próxima conferência.`)
   } catch (e: any) {
-    nomes.value = { ...nomes.value, [c.id]: c.nome }
-    lojas.value = { ...lojas.value, [c.id]: c.bling_loja_id ?? '' }
     versaoContas.value++
     toasts.error('Não consegui salvar a conta', apiErrMsg(e, ERROS_CONFERENCIA))
-  } finally {
-    salvandoConta.value = null
   }
 }
-/** Integração escolhida no select ('' = desligar). */
-function salvarIntegracao(c: ContaConferencia, id: string) {
-  const nova = id || null
-  if (nova !== (c.integration_id ?? null)) void salvarConta(c, { integration_id: nova })
+async function marcar(c: ContaConferencia) {
+  const chave = chaveConta(c)
+  marcando.value.push(chave)
+  await salvarConta(c, { ativo: !c.ativo })
+  marcando.value = marcando.value.filter((x) => x !== chave)
 }
-/** Loja do Bling: só número (o servidor recusa o resto); vazio desliga. */
-function salvarLoja(c: ContaConferencia) {
-  const v = (lojas.value[c.id] ?? '').trim()
-  if (v && !/^\d{1,20}$/.test(v)) {
-    lojas.value = { ...lojas.value, [c.id]: c.bling_loja_id ?? '' }
-    toasts.error('Id da loja inválido', 'O id da loja é só número (ex.: 204438129).')
-    return
-  }
-  if (v !== (c.bling_loja_id ?? '')) void salvarConta(c, { bling_loja_id: v || null })
+function abrirNome(c: ContaConferencia) {
+  editando.value = c.id
+  nomeNovo.value = nomeAberto = c.nome
 }
+const focar = ({ el }: { el: any }) => el.focus()
 function salvarNome(c: ContaConferencia) {
-  const n = (nomes.value[c.id] ?? '').trim()
-  if (!n) {
-    nomes.value = { ...nomes.value, [c.id]: c.nome }
-    return
-  }
-  if (n !== c.nome) void salvarConta(c, { nome: n })
+  // Esc: o campo já fechou, e o navegador ainda avisa que ele perdeu o foco.
+  if (editando.value !== c.id) return
+  editando.value = null
+  const nome = nomeNovo.value.trim()
+  if (nome && nome !== nomeAberto) void salvarConta(c, { nome })
 }
-
 </script>
 
 <template>
@@ -477,8 +437,17 @@ function salvarNome(c: ContaConferencia) {
             class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 text-xs shadow-lg"
             data-menu-layout
           >
+            <div v-if="aba === 'conferencia'" class="flex h-6 items-center gap-2 px-1">
+              <button type="button" class="text-primary hover:underline" @click="colunas = [...COLUNAS]">Marcar todas</button>
+              <span class="text-muted-foreground">·</span>
+              <button type="button" class="text-primary hover:underline" @click="colunas = []">Limpar</button>
+            </div>
             <div class="flex h-6 items-center justify-between gap-2 rounded px-1 hover:bg-muted/50">
-              Centro de custo
+              <label v-if="aba === 'conferencia'" class="flex cursor-pointer items-center gap-2">
+                <input v-model="colunas" type="checkbox" class="size-4 shrink-0 accent-primary" value="Centro de custo">
+                Centro de custo
+              </label>
+              <template v-else>Centro de custo</template>
               <button
                 v-if="temIds" type="button"
                 class="text-[11px] text-primary hover:underline" :class="filtroLigado ? 'font-bold' : 'font-medium'"
@@ -499,6 +468,12 @@ function salvarNome(c: ContaConferencia) {
                 <span class="truncate">{{ c.nome }}</span>
               </label>
             </div>
+            <template v-if="aba === 'conferencia'">
+              <label v-for="c in COLUNAS.slice(1)" :key="c" class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50">
+                <input v-model="colunas" type="checkbox" class="size-4 shrink-0 accent-primary" :value="c">
+                {{ c }}
+              </label>
+            </template>
             <template v-if="aba === 'resumo'">
               <div class="flex h-6 items-center justify-between gap-2 rounded px-1 hover:bg-muted/50">
                 Modo de exibição
@@ -564,6 +539,7 @@ function salvarNome(c: ContaConferencia) {
 
       <span v-if="aba === 'resumo'" class="text-xs text-muted-foreground" data-atualizado-em>{{ atualizadoEm }}</span>
       <span v-else-if="aba === 'horario' && contasNoHorario != null" class="text-xs text-muted-foreground">{{ contasTxt(contasNoHorario) }}</span>
+      <span v-else-if="aba === 'conferencia' && contas" class="text-xs text-muted-foreground">{{ contador }}</span>
     </div>
 
     <template v-if="aba === 'resumo'">
@@ -636,173 +612,73 @@ function salvarNome(c: ContaConferencia) {
       @contas="contasNoHorario = $event"
     />
 
-    <!-- CONFERÊNCIA: as contas, quem entra, em que grupo e com que nome (só quem edita) -->
+    <!-- CONFERÊNCIA: as contas e quem entra (só quem edita) -->
     <p v-else-if="!canEdit" class="rounded-md border p-6 text-center text-sm text-muted-foreground">
       Só quem edita o Marketing vê as contas da conferência.
     </p>
-    <section v-else class="rounded-xl border bg-card">
-      <button
-        class="flex w-full flex-wrap items-center gap-x-2 gap-y-0.5 px-4 py-3 text-left text-sm font-semibold"
-        :aria-expanded="contasAberto"
-        @click="contasAberto = !contasAberto"
-      >
-        <ChevronRight class="size-4 shrink-0 transition-transform" :class="contasAberto && 'rotate-90'" />
-        Contas da conferência
-        <span class="text-xs font-normal text-muted-foreground">{{ plataforma === 'tiktok' ? 'TikTok' : infoPlataforma(plataforma).rotulo }} · quem entra, em que grupo e com que nome</span>
-      </button>
-      <div v-if="contasAberto" class="space-y-2 border-t p-4">
-        <p class="text-xs text-muted-foreground">
-          Vale a partir da próxima conferência — relatório já gerado não muda. Eletro não é conta: sai dos produtos de
-          eletro das contas de Celular.
-          <template v-if="contasPorIntegracao">
-            Cada conta {{ infoPlataforma(plataforma).da }} lê o Ads da integração do DaVinci e as vendas da loja; sem as duas
-            ligadas, a conta não entra.
-          </template>
-        </p>
-        <div v-if="contasCarregando && !contas" class="space-y-2" aria-busy="true">
-          <div v-for="i in 4" :key="i" class="h-9 animate-pulse rounded-md bg-muted/40" />
-        </div>
-        <div
-          v-else-if="contasErro && !contas"
-          class="flex flex-wrap items-center gap-3 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400"
-        >
-          <span>Não consegui carregar as contas ({{ contasErro }}).</span>
-          <button class="btn btn-xs" @click="carregarContas">Tentar de novo</button>
-        </div>
-        <div v-else-if="contas" class="overflow-x-auto rounded border-[0.75px]">
-          <table class="tabela-padrao apoio w-full" :class="contasPorIntegracao ? 'min-w-[760px]' : 'min-w-[640px]'">
-            <thead>
-              <tr>
-                <th>Nome no relatório</th>
-                <th>Grupo</th>
-                <th>Entra na conferência</th>
-                <template v-if="contasPorIntegracao">
-                  <th>Integração no DaVinci</th>
-                  <th>Loja</th>
-                </template>
-                <template v-else>
-                  <th>Perfil AdsPower</th>
-                  <th>Conta no DaVinci</th>
-                </template>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-if="!contasOrdenadas.length">
-                <td colspan="5" class="py-4 text-center text-muted-foreground">{{ plataforma === 'tiktok' ? '—' : 'Nenhuma conta cadastrada.' }}</td>
-              </tr>
-              <tr v-for="c in contasOrdenadas" :key="`${c.id}:${versaoContas}`" :class="!c.ativo && 'text-muted-foreground'">
-                <td>
-                  <input
-                    v-model="nomes[c.id]"
-                    class="campo-celula h-8 w-40 px-2 text-left"
-                    maxlength="60"
-                    aria-label="Nome no relatório"
-                    :disabled="salvandoConta === c.id"
-                    @keydown.enter="($event.target as HTMLInputElement).blur()"
-                    @change="salvarNome(c)"
-                  >
-                </td>
-                <td>
-                  <select
-                    :value="c.grupo"
-                    class="campo-celula h-8 px-2"
-                    aria-label="Grupo"
-                    :disabled="salvandoConta === c.id"
-                    @change="(e) => salvarConta(c, { grupo: (e.target as HTMLSelectElement).value as 'mala' | 'celular' })"
-                  >
-                    <option value="celular">Celular</option>
-                    <option value="mala">Mala</option>
-                  </select>
-                </td>
-                <td>
-                  <label
-                    class="inline-flex items-center gap-1.5"
-                    :class="semVinculo(c) && !c.ativo ? 'cursor-not-allowed' : 'cursor-pointer'"
-                    :title="semVinculo(c) && !c.ativo ? 'Falta ligar a integração do DaVinci e a loja: sem elas não tem de onde ler os números' : undefined"
-                  >
-                    <input
-                      type="checkbox" class="size-4 accent-primary"
-                      :checked="c.ativo"
-                      :disabled="salvandoConta === c.id || (semVinculo(c) && !c.ativo)"
-                      @change="salvarConta(c, { ativo: !c.ativo })"
-                    >
-                    {{ c.ativo ? 'sim' : 'não' }}
-                    <Loader2 v-if="salvandoConta === c.id" class="size-3 animate-spin" />
-                  </label>
-                </td>
-                <template v-if="contasPorIntegracao">
-                  <td class="max-w-[18rem]">
-                    <!-- a lista das integrações deste marketplace; sem ela (falhou), só o nome -->
-                    <select
-                      v-if="integracoes"
-                      :value="c.integration_id ?? ''"
-                      class="campo-celula h-8 w-56 max-w-full px-2"
-                      aria-label="Integração no DaVinci"
-                      :disabled="salvandoConta === c.id"
-                      @change="(e) => salvarIntegracao(c, (e.target as HTMLSelectElement).value)"
-                    >
-                      <option value="">— sem integração —</option>
-                      <option v-if="c.integration_id && !integracoes.some((i) => i.id === c.integration_id)" :value="c.integration_id">
-                        {{ c.integracao_nome || 'integração ligada' }}
-                      </option>
-                      <option v-for="i in integracoes" :key="i.id" :value="i.id" :disabled="!!usadaPor(i.id, c.id)">
-                        {{ i.nome }}{{ i.arquivada ? ' (arquivada)' : '' }}{{ usadaPor(i.id, c.id) ? ` — já em ${usadaPor(i.id, c.id)}` : '' }}
-                      </option>
-                    </select>
-                    <template v-else>
-                      <span v-if="c.integration_id" class="text-foreground">{{ c.integracao_nome || 'integração ligada' }}</span>
-                      <span v-else class="pill-muted">sem integração</span>
-                    </template>
-                    <span v-if="c.integracao_arquivada" class="pill-warning ml-1">arquivada</span>
-                    <span v-if="c.observacao" class="mt-0.5 block whitespace-normal text-[11px] text-muted-foreground" :title="c.observacao">
-                      {{ c.observacao }}
-                    </span>
-                  </td>
-                  <td>
-                    <input
-                      v-model="lojas[c.id]"
-                      class="campo-celula h-8 w-28 px-2"
-                      inputmode="numeric" maxlength="20" placeholder="id da loja"
-                      aria-label="Id da loja"
-                      :disabled="salvandoConta === c.id"
-                      @keydown.enter="($event.target as HTMLInputElement).blur()"
-                      @change="salvarLoja(c)"
-                    >
-                  </td>
-                </template>
-                <template v-else>
-                  <td class="whitespace-nowrap">{{ c.adspower_user_id || '—' }}</td>
-                  <td>{{ c.conta_key || '—' }}</td>
-                </template>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </section>
+    <div
+      v-else-if="contasErro && !contas"
+      class="flex flex-wrap items-center gap-3 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400"
+    >
+      <span>Não consegui carregar as contas ({{ contasErro }}).</span>
+      <button class="btn btn-xs" @click="carregarContas">Tentar de novo</button>
+    </div>
+    <div v-else-if="!contas" class="space-y-2" aria-busy="true">
+      <div v-for="i in 4" :key="i" class="h-9 animate-pulse rounded-md bg-muted/40" />
+    </div>
+    <p v-else-if="!colunas.length" class="text-sm text-muted-foreground">Nenhuma coluna marcada no Layout.</p>
+    <!-- rola por dentro, com o cabeçalho parado: vai até perto do fim da janela -->
+    <div v-else class="max-h-[max(320px,calc(100vh-406px))] overflow-auto rounded border-[0.75px]">
+      <table class="tabela-padrao w-full table-fixed" :class="colunas.includes('Observação') && 'min-w-[1100px]'" aria-label="Contas da conferência">
+        <thead class="sticky top-0 z-10">
+          <tr>
+            <th v-if="colunas.includes('Conta')" class="sticky left-0 w-[240px] px-2 py-2 max-sm:w-[130px]">Conta</th>
+            <th v-if="colunas.includes('Centro de custo')" class="w-[200px] px-2 py-2">Centro de custo</th>
+            <th v-if="colunas.includes('Conferência')" class="w-[160px] px-2 py-2">Conferência</th>
+            <th v-if="colunas.includes('Perfil')" class="w-[200px] px-2 py-2">Perfil</th>
+            <th v-if="colunas.includes('Observação')" class="px-2 py-2">Observação</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-if="!contasVisiveis.length">
+            <td :colspan="colunas.length" class="h-[34px] text-center">—</td>
+          </tr>
+          <tr v-for="c in contasVisiveis" :key="chaveConta(c)" class="h-[34px]">
+            <!-- parada ao rolar para o lado: no celular, a caixinha fica com o nome da conta -->
+            <td v-if="colunas.includes('Conta')" class="sticky left-0 bg-background px-2 py-1">
+              <!-- sem cadastro não tem nome para trocar -->
+              <template v-if="!c.id">{{ c.nome }}</template>
+              <input
+                v-else-if="editando === c.id" v-model="nomeNovo"
+                class="w-full rounded bg-background px-1 outline-none ring-1 ring-ring"
+                maxlength="60" aria-label="Conta"
+                @vue:mounted="focar"
+                @keydown.enter="($event.target as HTMLInputElement).blur()"
+                @keydown.esc="editando = null"
+                @blur="salvarNome(c)"
+              >
+              <button v-else type="button" class="block w-full truncate text-left" @click="abrirNome(c)">{{ c.nome }}</button>
+            </td>
+            <td v-if="colunas.includes('Centro de custo')" class="px-2 py-1">{{ c.centros_custo.join(', ') || '—' }}</td>
+            <td v-if="colunas.includes('Conferência')" class="px-2 py-1">
+              <input
+                :key="versaoContas"
+                type="checkbox" class="size-4 align-middle accent-primary" :aria-label="`${c.nome} na conferência`"
+                :checked="c.ativo" :disabled="marcando.includes(chaveConta(c)) || !(c.id || c.store_info_id)"
+                @change="marcar(c)"
+              >
+            </td>
+            <td v-if="colunas.includes('Perfil')" class="px-2 py-1">{{ c.adspower_user_id || '—' }}</td>
+            <td v-if="colunas.includes('Observação')" class="px-2 py-1">{{ c.observacao_coleta || '—' }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
   </div>
 </template>
 
 <style scoped>
-/* ── tabelas de apoio (lojas coletando, contas): só o recuo das células ── */
+/* ── tabela de apoio (lojas coletando): só o recuo das células ── */
 .apoio > thead > tr > th { padding: 0.45rem 0.6rem; }
 .apoio > tbody > tr > td { padding: 0.4rem 0.6rem; }
-
-/* campo dentro da tabela (contas): texto simples, sem seta, caixinha só no foco */
-.campo-celula {
-  appearance: none;
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: 0.375rem;
-  color: inherit;
-  font-size: 12px;
-  text-align: center;
-  text-align-last: center;
-}
-.campo-celula.text-left { text-align-last: left; }
-.campo-celula:focus {
-  background: #fff;
-  border-color: hsl(var(--ring));
-  outline: none;
-}
 </style>
