@@ -13,7 +13,7 @@
 // das sem erro). A busca é pelo slug do ?dept= (departamento): quem vê a
 // Tabela de Preços sem a permissão segmentos não tem o id da raiz.
 //
-// Layout: Erro (com "Filtrar": Não / Sim), Melhoria e Resumo, no molde do
+// Layout: Resumo, Erro (com "Filtrar": Não / Sim) e Melhoria, no molde do
 // Layout da sub-aba Tabela de Preços (M-195/M-196). As colunas ficam lembradas
 // neste navegador; o filtro NÃO: a tela sempre abre com Erro = Sim ("Não"
 // desmarcado → "Filtro ligado" e o Layout cheio na cor do tema), e trocar de
@@ -48,6 +48,7 @@ import { AlertCircle, Check, ChevronDown, Download, RefreshCw, Search } from 'lu
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { isoToday } from '~/lib/date'
 import { gerarXlsx, TIPO_XLSX, type CelulaPlanilha } from '~/lib/planilhaXlsx'
+import { useOrdemColunas } from '~/composables/useOrdemColunas'
 
 type DepartamentoDoResumo = { slug: string; nome: string; segmentId: string }
 const props = defineProps<{
@@ -218,15 +219,27 @@ function opcoesEquipe(linhas: ResumoOut[]): Opcao[] {
 }
 
 // ---------------------------------------------------------------- Layout ▾
-// Erro (com "Filtrar"), Melhoria e Resumo, em A–Z: as três podem sair da tela.
+// Resumo, Erro (com "Filtrar") e Melhoria: as três podem sair da tela.
+// M-479 (04/12/2026): na ordem de fábrica (a do "Ordem original"). Arrastando a linha no
+// Layout ▾ (peça comum, M-470), elas trocam de lugar entre si; as 6 primeiras colunas da
+// tabela ficam paradas. Marcar e desmarcar não mexem na ordem.
 type ColunaResumo = 'erro' | 'melhoria' | 'resumo'
 type FiltroResumo = 'erro'
 type ItemLayout = { chave: ColunaResumo; rotulo: string; filtro: FiltroResumo | null }
 const ITENS_LAYOUT: ItemLayout[] = [
+  { chave: 'resumo', rotulo: 'Resumo', filtro: null },
   { chave: 'erro', rotulo: 'Erro', filtro: 'erro' },
   { chave: 'melhoria', rotulo: 'Melhoria', filtro: null },
-  { chave: 'resumo', rotulo: 'Resumo', filtro: null },
 ]
+const CHAVE_COLUNAS_ORDEM = 'precos.resumo.colunasOrdem'
+const {
+  lista: colunasOrdenadas,
+  original: ordemOriginal,
+  pegar: pegarColuna,
+  classe: classeDaColuna,
+  estilo: estiloDaColuna,
+  dica: dicaDaAlca,
+} = useOrdemColunas(ITENS_LAYOUT, { chave: CHAVE_COLUNAS_ORDEM })
 const CHAVE_COLUNAS_OCULTAS = 'precos.resumo.colunasOcultas'
 // Guarda as DESMARCADAS: vazio = tudo à mostra.
 const colunasOcultas = ref<ColunaResumo[]>([])
@@ -234,6 +247,8 @@ const colunasOcultas = ref<ColunaResumo[]>([])
 function mostraColuna(chave: ColunaResumo): boolean {
   return !colunasOcultas.value.includes(chave)
 }
+// O cabeçalho e as linhas andam por esta lista, depois das 6 primeiras colunas.
+const colunasNaTela = computed(() => colunasOrdenadas.value.filter((c) => mostraColuna(c.chave)))
 function mostrarColuna(chave: ColunaResumo, mostrar: boolean) {
   const sem = colunasOcultas.value.filter((c) => c !== chave)
   colunasOcultas.value = mostrar ? sem : [...sem, chave]
@@ -621,7 +636,8 @@ async function gravarMelhoria() {
 }
 
 // ---------------------------------------------------------------- Excel
-// As linhas da tela (com os filtros) e as colunas à vista, na ordem da tela.
+// As linhas da tela (com os filtros) e as colunas à vista, sempre na ordem de
+// fábrica (M-479).
 // Sem equipe fica em branco (não "—"); Melhoria só nas linhas com erro.
 // `departamentoDe` (04/12/2026): com vários departamentos na tela, a coluna
 // Departamento na frente (como na tela).
@@ -960,10 +976,12 @@ onMounted(() => {
         </PopoverPortal>
       </PopoverRoot>
       <!-- Layout ▾ (molde do Layout da sub-aba Tabela de Preços, M-195/M-196):
-           "Marcar todas · Limpar" das colunas; Erro (com "Filtrar"), Melhoria e
-           Resumo; opções 12px em linhas de 24px, caixinha azul de 16px. Com
-           filtro ligado (a tela abre com Erro = Sim) o botão fica cheio na cor do
-           tema (M-237, 02/12/2026: fundo e borda; antes só a borda azul). -->
+           "Marcar todas · Limpar · Ordem original" das colunas; Resumo, Erro (com
+           "Filtrar") e Melhoria; opções 12px em linhas de 24px, caixinha azul de
+           16px. Com filtro ligado (a tela abre com Erro = Sim) o botão fica cheio na
+           cor do tema (M-237, 02/12/2026: fundo e borda; antes só a borda azul).
+           M-479: arrastar a linha muda a ordem das colunas (a caixa aberta do Filtrar
+           vai junto); "Ordem original" volta a de fábrica. -->
       <PopoverRoot @update:open="aoAbrirFecharLayout">
         <PopoverTrigger as-child>
           <button
@@ -987,13 +1005,22 @@ onMounted(() => {
             data-menu-layout-resumo
             class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg"
           >
-            <div class="flex h-6 items-center gap-2 px-1 text-xs">
+            <div class="flex h-6 items-center gap-[6px] whitespace-nowrap px-1 text-xs">
               <button type="button" class="text-primary hover:underline" data-acao="layout-marcar-todas" @click="marcarColunasLayout(true)">Marcar todas</button>
               <span class="text-muted-foreground">·</span>
               <button type="button" class="text-primary hover:underline" data-acao="layout-limpar" @click="marcarColunasLayout(false)">Limpar</button>
+              <span class="text-muted-foreground">·</span>
+              <button type="button" class="text-primary hover:underline" data-acao="layout-ordem-original" @click="ordemOriginal()">Ordem original</button>
             </div>
-            <template v-for="item in ITENS_LAYOUT" :key="item.chave">
-              <div class="flex h-6 items-center gap-2 rounded px-1 text-xs hover:bg-muted/50" :data-layout-item="item.chave">
+            <div
+              v-for="item in colunasOrdenadas"
+              :key="item.chave"
+              :class="classeDaColuna(item.chave)"
+              :style="estiloDaColuna(item.chave)"
+              :data-ordem-item="item.chave"
+            >
+              <div class="ordem-linha flex h-6 items-center gap-2 rounded px-1 text-xs hover:bg-muted/50" :data-layout-item="item.chave" @pointerdown="pegarColuna(item.chave, $event)">
+                <span class="ordem-alca" :title="dicaDaAlca" aria-hidden="true" />
                 <label class="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
                   <input
                     type="checkbox"
@@ -1043,7 +1070,7 @@ onMounted(() => {
                   </label>
                 </div>
               </div>
-            </template>
+            </div>
           </PopoverContent>
         </PopoverPortal>
       </PopoverRoot>
@@ -1084,9 +1111,12 @@ onMounted(() => {
             <th class="h-6 w-[70px] px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px]" data-coluna="equipe">Equipe</th>
             <th class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px]" data-coluna="tarefa">Tarefa</th>
             <th class="h-6 w-[130px] px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px]" data-coluna="data">Data e hora</th>
-            <th v-if="mostraColuna('resumo')" class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px]" data-coluna="resumo">Resumo</th>
-            <th v-if="mostraColuna('erro')" class="h-6 w-[60px] px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px]" data-coluna="erro">Erro</th>
-            <th v-if="mostraColuna('melhoria')" class="h-6 w-[230px] px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px]" data-coluna="melhoria">Melhoria</th>
+            <!-- M-479: estas três na ordem da pessoa (colunasNaTela), aqui e nas linhas. -->
+            <template v-for="col in colunasNaTela" :key="col.chave">
+            <th v-if="col.chave === 'resumo'" class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px]" data-coluna="resumo">Resumo</th>
+            <th v-else-if="col.chave === 'erro'" class="h-6 w-[60px] px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px]" data-coluna="erro">Erro</th>
+            <th v-else-if="col.chave === 'melhoria'" class="h-6 w-[230px] px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px]" data-coluna="melhoria">Melhoria</th>
+            </template>
           </tr>
         </thead>
         <tbody>
@@ -1115,15 +1145,16 @@ onMounted(() => {
               <div class="truncate" :title="l.tarefa">{{ l.tarefa }}</div>
             </td>
             <td class="px-2 py-1 text-center tabular-nums whitespace-nowrap">{{ textoDataHora(l.executada_em) }}</td>
-            <td v-if="mostraColuna('resumo')" class="px-2 py-1 text-left">
+            <template v-for="col in colunasNaTela" :key="col.chave">
+            <td v-if="col.chave === 'resumo'" class="px-2 py-1 text-left">
               <div class="truncate" :title="l.resumo || undefined">{{ l.resumo || '—' }}</div>
             </td>
-            <td v-if="mostraColuna('erro')" class="px-2 py-1 text-center" :title="l.erro && l.erro_detalhe ? l.erro_detalhe : undefined">{{ l.erro ? 'Sim' : 'Não' }}</td>
+            <td v-else-if="col.chave === 'erro'" class="px-2 py-1 text-center" :title="l.erro && l.erro_detalhe ? l.erro_detalhe : undefined">{{ l.erro ? 'Sim' : 'Não' }}</td>
             <!-- Melhoria: com erro e sem melhoria, "Escreva a melhoria" (cinza);
                  clique abre o campo (Enter ou sair grava; Esc desiste). Sem
                  erro: "—", sem campo. -->
             <td
-              v-if="mostraColuna('melhoria')"
+              v-else-if="col.chave === 'melhoria'"
               class="px-2 py-1 text-left"
               :class="[
                 gravadas.has(l.id) ? 'bg-emerald-50 dark:bg-emerald-950' : '',
@@ -1150,6 +1181,7 @@ onMounted(() => {
               </div>
               <div v-else class="truncate text-muted-foreground" data-escreva-melhoria>Escreva a melhoria</div>
             </td>
+            </template>
           </tr>
           <!-- A linha aberta: uma célula só, da largura da tabela (sem a cor do
                mouse e sem traço, pela .tabela-padrao). Tarefa, Resumo, o detalhe

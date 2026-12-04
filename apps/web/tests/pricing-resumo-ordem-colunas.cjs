@@ -1,0 +1,330 @@
+// Run from apps/web: node tests/pricing-resumo-ordem-colunas.cjs
+// Tabela de Preços › Resumo — M-479 (04/12/2026): no Layout ▾, arrastar a linha troca Resumo, Erro e
+// Melhoria de lugar entre si; as 6 primeiras colunas ficam paradas. Num DOM de mentira (jsdom), o
+// PrecosResumo.vue inteiro com a peça comum de verdade (composables/useOrdemColunas.ts; as regras dela em
+// ordem-colunas.cjs). Só dados FALSOS.
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const { JSDOM } = require('jsdom')
+const { window } = new JSDOM('<!doctype html><html><body></body></html>', { pretendToBeVisual: true, url: 'http://localhost/' })
+for (const nome of ['window', 'document', 'Element', 'HTMLElement', 'SVGElement', 'Node', 'Text', 'Comment', 'Event', 'Document', 'ShadowRoot', 'getComputedStyle', 'localStorage']) {
+  Object.defineProperty(globalThis, nome, { value: nome === 'window' ? window : window[nome], configurable: true, writable: true })
+}
+globalThis.requestAnimationFrame = () => 0
+globalThis.cancelAnimationFrame = () => {}
+// O jsdom não desenha: no menu, linha de 24px e caixa aberta do Filtrar de 72px.
+const alturaDe = (el) => 24 + (el.querySelector('[data-caixa-filtro]') ? 72 : 0)
+window.HTMLElement.prototype.getBoundingClientRect = function rect() {
+  let top = 0
+  for (let el = this.previousElementSibling; el; el = el.previousElementSibling) top += alturaDe(el)
+  return { top, bottom: top + alturaDe(this), height: alturaDe(this) }
+}
+const ts = require('typescript')
+const Vue = require('vue')
+const { parse, compileScript } = require('vue/compiler-sfc')
+
+const ler = (rel) => fs.readFileSync(path.join(__dirname, '..', rel), 'utf8')
+const rodar = (fonte, requerer, fora = {}) => {
+  const r = ts.transpileModule(fonte, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS }, reportDiagnostics: true })
+  assert.deepEqual(r.diagnostics, [])
+  const mod = {}
+  new Function('exports', 'require', ...Object.keys(fora), r.outputText)(mod, requerer, ...Object.values(fora))
+  return mod
+}
+const lib = rodar(ler('lib/ordemColunas.ts'))
+const peca = rodar(ler('composables/useOrdemColunas.ts'), (n) => (
+  n === 'vue' ? Vue : n === '~/lib/ordemColunas' ? lib : n === '~/assets/css/ordemColunas.css' ? {} : assert.fail(n)))
+
+// ---------- a tela inteira; de mentira, só o servidor, os avisos, os ícones, os menus (sempre abertos) e o arquivo do Excel
+const filename = path.resolve(__dirname, '../components/PrecosResumo.vue')
+const { descriptor } = parse(ler('components/PrecosResumo.vue'), { filename })
+const setup = descriptor.scriptSetup.content
+const tpl = descriptor.template.content
+// A tela usa a peça comum, sem arrasto próprio.
+assert.match(setup, /import \{ useOrdemColunas \} from '~\/composables\/useOrdemColunas'/)
+assert.equal((setup.match(/useOrdemColunas\(/g) || []).length, 1)
+assert.doesNotMatch(setup + tpl, /pointermove|data-ordem-traco|draggable=|lib\/ordemColunas/)
+
+const menuAberto = Vue.ref(true) // o do Layout
+const passa = { inheritAttrs: false, setup: (_, { slots }) => () => slots.default?.() }
+const conteudo = {
+  inheritAttrs: false,
+  setup: (_, { slots, attrs }) => () => ('data-menu-layout-resumo' in attrs && !menuAberto.value ? null
+    : Vue.h('div', { class: attrs.class, ...Object.fromEntries(Object.entries(attrs).filter(([k]) => k.startsWith('data-'))) }, slots.default?.())),
+}
+const planilhas = []
+const chamadas = []
+const compilado = compileScript(descriptor, { id: 'precos-resumo', inlineTemplate: true })
+const { default: PrecosResumo } = rodar(compilado.content, (n) => ({
+  vue: Vue,
+  'lucide-vue-next': new Proxy({}, { get: () => ({ render: () => Vue.h('svg') }) }),
+  'reka-ui': { PopoverRoot: passa, PopoverTrigger: passa, PopoverPortal: passa, PopoverContent: conteudo },
+  '~/lib/date': { isoToday: () => '2026-12-04' },
+  '~/lib/planilhaXlsx': { gerarXlsx: (linhas) => { planilhas.push(linhas); return new Uint8Array() }, TIPO_XLSX: 'xlsx' },
+  '~/composables/useOrdemColunas': peca,
+}[n] ?? assert.fail(n)), {
+  useApi: () => ({
+    api: async (url, opts) => {
+      chamadas.push(`${opts?.method ?? 'GET'} ${url}`)
+      if (opts?.method === 'PATCH') return { ...LINHAS.find((l) => url.includes(l.id)), melhoria: opts.body.melhoria }
+      return { linhas: url.includes('dept=celular') ? LINHAS.map((l) => ({ ...l })) : [], cortado: false }
+    },
+  }),
+  useToasts: () => ({ error: (...a) => assert.fail(a.join(' ')) }),
+  URL: { createObjectURL: () => '#', revokeObjectURL() {} },
+})
+
+const linha = (id, hora, erro, melhoria = null) => ({
+  id, lote_id: id, tarefa_id: 't', conta_id: 'c', plataforma: 'amazon', conta: `conta ${id}`, equipe: '1', tarefa: `Tarefa ${id}`,
+  executada_em: `2026-12-04T${hora}:00-03:00`, modo: 'equipe', resumo: `Resumo ${id}`, erro, erro_detalhe: erro ? `Detalhe ${id}` : null,
+  melhoria, melhoria_por_nome: null, melhoria_em: null,
+})
+const LINHAS = [linha('r1', '12:00', true), linha('r2', '11:00', true, 'Conferir o token'), linha('r3', '10:00', false)]
+const DEPTOS = [{ slug: 'celular', nome: 'Celular', segmentId: 's1' }, { slug: 'mala', nome: 'Mala', segmentId: 's2' }]
+const CHAVE = 'precos.resumo.colunasOrdem'
+const CHAVE_OCULTAS = 'precos.resumo.colunasOcultas'
+const PARADAS = ['Departamento', 'Plataforma', 'Conta', 'Equipe', 'Tarefa', 'Data e hora']
+const FABRICA = ['resumo', 'erro', 'melhoria']
+const ROTULOS = { resumo: 'Resumo', erro: 'Erro', melhoria: 'Melhoria' }
+const esperar = async () => { await new Promise((r) => setTimeout(r, 0)); await Vue.nextTick() }
+
+async function montar({ guardado = {}, limpar = true, props = { departamentos: DEPTOS } } = {}) {
+  if (limpar) localStorage.clear()
+  for (const [k, v] of Object.entries(guardado)) localStorage.setItem(k, v)
+  menuAberto.value = true
+  const el = document.body.appendChild(document.createElement('div'))
+  const app = Vue.createApp(PrecosResumo, props)
+  app.config.warnHandler = (m) => { throw new Error(m) }
+  app.mount(el)
+  await esperar()
+  const q = (s) => el.querySelector(s)
+  const qq = (s) => [...el.querySelectorAll(s)]
+  const t = {
+    q, qq,
+    clicar: async (s) => { q(s).click(); await esperar() },
+    menu: () => qq('[data-layout-item]').map((x) => x.querySelector('.truncate').textContent),
+    cab: () => [...q('thead tr').cells].map((c) => c.textContent.trim()),
+    corpo: (n = 0) => [...qq('[data-linha-resumo]')[n].cells].map((c) => c.textContent.trim()),
+    linhaDe: (c) => q(`[data-layout-item="${c}"]`),
+    caixa: (c) => q(`[data-campo="layout-${c}"]`),
+    fechar: () => { app.unmount(); el.remove() },
+  }
+  return t
+}
+const ponteiro = (tipo, alvo, y) => alvo.dispatchEvent(new window.PointerEvent(tipo, {
+  bubbles: true, cancelable: true, button: 0, isPrimary: true, pointerId: 1, clientX: 50, clientY: y,
+}))
+const meio = (el) => { const r = el.getBoundingClientRect(); return r.top + r.height / 2 }
+// Arrasta a linha `c` para antes de `antesDe` (null = depois da última), sem soltar.
+async function levar(t, c, antesDe, { pelaAlca = true } = {}) {
+  const pega = t.linhaDe(c).querySelector(pelaAlca ? '.ordem-alca' : '.truncate')
+  const y = meio(t.linhaDe(c).parentElement)
+  const alvo = antesDe ? meio(t.linhaDe(antesDe).parentElement) - 2 : 900
+  ponteiro('pointerdown', pega, y)
+  ponteiro('pointermove', pega, y + 5 * Math.sign(alvo - y))
+  ponteiro('pointermove', pega, alvo)
+  await Vue.nextTick()
+  return { pega, alvo }
+}
+// Solta; o clique que o navegador manda em seguida vai junto.
+async function soltar(t, { pega, alvo }) {
+  ponteiro('pointerup', pega, alvo)
+  pega.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }))
+  await esperar()
+}
+const arrastar = async (t, c, antesDe, op) => soltar(t, await levar(t, c, antesDe, op))
+// Menu, cabeçalho e linhas na ordem `naTela` (`noMenu`: as três, marcadas ou não).
+function confere(t, naTela, onde, noMenu = naTela) {
+  assert.deepEqual(t.menu(), noMenu.map((c) => ROTULOS[c]), `${onde}: menu`)
+  assert.deepEqual(t.cab(), [...PARADAS, ...naTela.map((c) => ROTULOS[c])], `${onde}: cabeçalho`)
+  const celulas = { resumo: 'Resumo r1', erro: 'Sim', melhoria: 'Escreva a melhoria' }
+  assert.deepEqual(t.corpo(), ['Celular', 'Amazon', 'conta r1', '1', 'Tarefa r1', '04/12/2026 12:00', ...naTela.map((c) => celulas[c])], `${onde}: linha`)
+}
+
+;(async () => {
+  // ---------- o exemplo do pedido: Erro antes do Resumo
+  {
+    const t = await montar()
+    confere(t, FABRICA, 'sem chave')
+    assert.equal(localStorage.length, 0, 'abrir não grava')
+    assert.equal(t.qq('.ordem-alca').length, 3, 'a alça só nas três')
+    // O detalhe aberto, as linhas e o servidor: nada muda com o arrasto; cada célula vai inteira.
+    await t.clicar('[data-linha-resumo]')
+    const celulas = () => Object.fromEntries([t.q('thead tr'), ...t.qq('[data-linha-resumo]')]
+      .flatMap((tr, i) => [...tr.cells].map((c) => [`${i} ${c.textContent.trim()}`, c.outerHTML])))
+    const antes = [celulas(), t.q('[data-detalhe-resumo]').outerHTML, t.q('[data-acao="layout-resumo"]').outerHTML]
+    const trs = t.qq('tbody tr')
+    const lidas = chamadas.length
+    await t.clicar('[data-acao="excel-resumo"]')
+
+    await arrastar(t, 'erro', 'resumo')
+    const nova = ['erro', 'resumo', 'melhoria']
+    confere(t, nova, 'depois de soltar')
+    assert.equal(localStorage.getItem(CHAVE), '["erro","resumo","melhoria"]')
+    assert.deepEqual(antes, [celulas(), t.q('[data-detalhe-resumo]').outerHTML, t.q('[data-acao="layout-resumo"]').outerHTML],
+      'th e td com largura, lado, title e data-coluna; detalhe aberto; o Layout aceso só pelo filtro')
+    assert.deepEqual(t.qq('tbody tr'), trs, 'as mesmas linhas: a rolagem fica')
+    assert.equal(chamadas.length, lidas, 'sem reler o servidor')
+    const larguras = [...t.q('thead tr').cells].slice(-3).map((c) => [c.dataset.coluna, (/ w-\[(\d+)px\]/.exec(c.className) || [])[1] ?? null])
+    assert.deepEqual(larguras, [['erro', '60'], ['resumo', null], ['melhoria', '230']])
+    // O Excel segue a ordem de hoje.
+    await t.clicar('[data-acao="excel-resumo"]')
+    assert.deepEqual(planilhas[0][0], [...PARADAS, 'Resumo', 'Erro', 'Melhoria'])
+    assert.deepEqual(planilhas[1], planilhas[0])
+
+    // Melhoria na frente: só ela tem data-coluna, o clique próprio, o campo e a marca verde.
+    await arrastar(t, 'melhoria', 'erro')
+    confere(t, ['melhoria', 'erro', 'resumo'], 'Melhoria na frente')
+    const tds = () => [...t.q('[data-linha-resumo]').cells].slice(-3)
+    assert.deepEqual(tds().map((c) => c.dataset.coluna), ['melhoria', undefined, undefined])
+    for (const td of tds().slice(1)) { // aberta: o 1º clique fecha, o 2º abre
+      for (const abertas of [0, 1]) {
+        td.click()
+        await esperar()
+        assert.equal(t.qq('[data-detalhe-resumo]').length, abertas, 'Resumo e Erro: o clique da linha')
+        assert.equal(t.q('[data-campo="melhoria"]'), null)
+      }
+    }
+    tds()[0].click()
+    await esperar()
+    assert.equal(t.qq('[data-detalhe-resumo]').length, 1, 'com erro, a Melhoria não fecha a linha')
+    const campo = t.q('[data-campo="melhoria"]')
+    assert.equal(campo.closest('td'), tds()[0])
+    campo.value = 'Trocar o token'
+    campo.dispatchEvent(new window.Event('input', { bubbles: true }))
+    campo.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await esperar()
+    assert.equal(chamadas.at(-1), 'PATCH /api/pricing/resumo/r1/melhoria')
+    assert.deepEqual(tds().map((c) => c.classList.contains('bg-emerald-50')), [true, false, false])
+    t.fechar()
+    // Recarregar: igual.
+    const r = await montar({ limpar: false })
+    confere(r, ['melhoria', 'erro', 'resumo'], 'recarregada')
+    r.fechar()
+  }
+  // Um departamento só: sem a coluna Departamento, as outras cinco paradas.
+  {
+    const t = await montar({ props: { departamento: 'celular', segmentId: 's1', departamentoNome: 'Celular' }, guardado: { [CHAVE]: '["melhoria","resumo","erro"]' } })
+    assert.deepEqual(t.cab(), [...PARADAS.slice(1), 'Melhoria', 'Resumo', 'Erro'])
+    t.fechar()
+  }
+  console.log('pricing-resumo-ordem-colunas: tabela ok')
+
+  // ---------- o menu: o alto, a alça, o clique simples e a caixa do Filtrar
+  {
+    const t = await montar()
+    const alto = t.q('[data-acao="layout-marcar-todas"]').parentElement
+    assert.equal(alto.textContent, 'Marcar todas·Limpar·Ordem original')
+    assert.match(alto.className, /\bgap-\[6px\] whitespace-nowrap\b/)
+    const [limpar, original] = ['layout-limpar', 'layout-ordem-original'].map((a) => t.q(`[data-acao="${a}"]`))
+    assert.deepEqual([original.type, original.className], ['button', limpar.className])
+    for (const l of t.qq('.ordem-linha')) {
+      const alca = l.querySelector('.ordem-alca')
+      assert.equal(alca.title, 'Arraste para mudar a ordem')
+      assert.equal(alca.closest('label'), null, 'fora do label')
+    }
+    // Clique simples no nome marca e desmarca; segurar o nome arrasta, e o clique do soltar não marca.
+    const nome = t.linhaDe('resumo').querySelector('.truncate')
+    ponteiro('pointerdown', nome, 36); ponteiro('pointermove', nome, 38); ponteiro('pointerup', nome, 38)
+    nome.click()
+    await esperar()
+    assert.equal(t.caixa('resumo').checked, false)
+    confere(t, ['erro', 'melhoria'], 'Resumo desmarcado', FABRICA)
+    await arrastar(t, 'resumo', null, { pelaAlca: false })
+    assert.equal(t.caixa('resumo').checked, false)
+    confere(t, ['erro', 'melhoria'], 'a escondida também anda', ['erro', 'melhoria', 'resumo'])
+
+    // A caixa aberta do Filtrar anda com a linha do Erro; caixinha, Filtrar e a caixa não arrastam.
+    await t.clicar('[data-filtrar="erro"]')
+    const caixa = t.q('[data-caixa-filtro="erro"]')
+    const ordem = t.menu()
+    for (const parado of [t.caixa('erro'), t.q('[data-filtrar="erro"]'), caixa, caixa.querySelector('label')]) {
+      ponteiro('pointerdown', parado, 36); ponteiro('pointermove', parado, 900); ponteiro('pointerup', parado, 900)
+      await esperar()
+      assert.deepEqual(t.menu(), ordem)
+    }
+    const pega = await levar(t, 'erro', null)
+    assert.ok(caixa.closest('.ordem-levantada'), 'levantada com a linha')
+    assert.deepEqual(t.qq('.ordem-traco-depois').map((x) => x.dataset.ordemItem), ['resumo'])
+    assert.equal(t.cab()[6], 'Erro', 'a tabela só muda ao soltar')
+    await soltar(t, pega)
+    assert.deepEqual(t.menu(), ['Melhoria', 'Resumo', 'Erro'])
+    assert.equal(t.linhaDe('erro').nextElementSibling, t.q('[data-caixa-filtro="erro"]'), 'menu e caixa continuam abertos')
+    // Perto do fim da caixa aberta o traço vai para depois do bloco do Erro, nunca entre a linha e a caixa.
+    await arrastar(t, 'erro', 'melhoria')
+    const bloco = t.linhaDe('erro').parentElement
+    const alca = t.linhaDe('resumo').querySelector('.ordem-alca')
+    for (const [y, alvo] of [[bloco.getBoundingClientRect().top + 30, 'erro'], [bloco.getBoundingClientRect().bottom - 4, 'melhoria']]) {
+      ponteiro('pointerdown', alca, meio(t.linhaDe('resumo').parentElement)); ponteiro('pointermove', alca, y)
+      await Vue.nextTick()
+      assert.deepEqual(t.qq('.ordem-traco-antes').map((x) => x.dataset.ordemItem), [alvo])
+      ponteiro('pointercancel', alca, y)
+    }
+    t.fechar()
+  }
+  // Esc, pointercancel ou menu fechado no meio: nada muda.
+  {
+    const t = await montar()
+    const a = await levar(t, 'erro', 'resumo')
+    document.body.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await soltar(t, a)
+    const b = await levar(t, 'erro', 'resumo')
+    ponteiro('pointercancel', b.pega, b.alvo)
+    await soltar(t, b)
+    const c = await levar(t, 'erro', 'resumo')
+    menuAberto.value = false
+    await Vue.nextTick()
+    ponteiro('pointerup', document.body, c.alvo)
+    menuAberto.value = true
+    await esperar()
+    confere(t, FABRICA, 'cancelado')
+    assert.equal(localStorage.getItem(CHAVE), null)
+    t.fechar()
+  }
+  console.log('pricing-resumo-ordem-colunas: menu ok')
+
+  // ---------- guardada neste navegador; caixinhas e filtro não mexem na ordem
+  {
+    const t = await montar()
+    await t.clicar('[data-filtrar="erro"]')
+    await t.clicar('[data-opcao-filtro="erro:nao"]') // sem filtro: as 3 linhas
+    assert.equal(t.qq('[data-linha-resumo]').length, 3)
+    await arrastar(t, 'erro', 'resumo')
+    const nova = ['erro', 'resumo', 'melhoria']
+    assert.equal(t.q('[data-acao="layout-resumo"]').dataset.filtroLigado, undefined, 'a ordem própria não acende o Layout')
+    assert.equal(t.qq('[data-linha-resumo]').length, 3, 'o filtro fica')
+    // Esconder e mostrar o Resumo: volta entre Erro e Melhoria.
+    await t.clicar('[data-campo="layout-resumo"]')
+    confere(t, ['erro', 'melhoria'], 'escondida', nova)
+    assert.equal(localStorage.getItem(CHAVE_OCULTAS), 'resumo')
+    await t.clicar('[data-campo="layout-resumo"]')
+    confere(t, nova, 'de volta no lugar')
+    await t.clicar('[data-acao="layout-limpar"]')
+    confere(t, [], 'Limpar', nova)
+    await t.clicar('[data-acao="layout-marcar-todas"]')
+    confere(t, nova, 'Marcar todas')
+    assert.equal(localStorage.getItem(CHAVE), JSON.stringify(nova))
+    // Ordem original: a de fábrica, sem a chave nova; caixinhas e filtro do Erro ficam.
+    await t.clicar('[data-campo="layout-melhoria"]')
+    await t.clicar('[data-acao="layout-ordem-original"]')
+    confere(t, ['resumo', 'erro'], 'Ordem original', FABRICA)
+    assert.deepEqual({ ...localStorage }, { [CHAVE_OCULTAS]: 'melhoria' })
+    assert.equal(t.qq('[data-linha-resumo]').length, 3)
+    t.fechar()
+  }
+  // Chave estragada, desconhecida, repetida ou incompleta (ler não grava).
+  for (const [texto, esperada] of [
+    ['{{{', FABRICA], ['erro,resumo', FABRICA], ['null', FABRICA], ['[]', FABRICA],
+    ['["melhoria","plataforma","x","resumo","erro"]', ['melhoria', 'resumo', 'erro']],
+    ['["erro","resumo","erro","melhoria"]', ['erro', 'resumo', 'melhoria']],
+    ['["melhoria","resumo"]', ['melhoria', 'resumo', 'erro']], // a que falta, logo após a anterior na fábrica
+    ['["melhoria","erro"]', ['resumo', 'melhoria', 'erro']], // a 1ª da fábrica, no começo
+  ]) {
+    const t = await montar({ guardado: { [CHAVE]: texto } })
+    confere(t, esperada, texto)
+    assert.equal(localStorage.getItem(CHAVE), texto)
+    t.fechar()
+  }
+  console.log('pricing-resumo-ordem-colunas: ok')
+})().catch((e) => { console.error(e); process.exit(1) })

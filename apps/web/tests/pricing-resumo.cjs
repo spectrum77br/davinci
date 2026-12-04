@@ -1,8 +1,8 @@
 // Run from apps/web: node tests/pricing-resumo.cjs
 // Tabela de Preços › Resumo (M-222, 01/12/2026): componente PrecosResumo.vue.
 // Uma linha por conta em cada execução das Tarefas; barra Plataforma | Contas |
-// Equipes | Data | Layout | Excel | Atualizar … "N linha(s)"; Layout com Erro
-// (Filtrar: Não / Sim), Melhoria e Resumo; a tela SEMPRE abre com Erro = Sim e
+// Equipes | Data | Layout | Excel | Atualizar … "N linha(s)"; Layout com Resumo,
+// Erro (Filtrar: Não / Sim) e Melhoria; a tela SEMPRE abre com Erro = Sim e
 // trocar de departamento volta para Erro = Sim (zerar próprio). Executa as
 // funções e computeds reais do componente (sem DOM; API de mentira) com o
 // exemplo do pedido (Celular: 10 linhas, 4 com erro) e confere o template;
@@ -13,6 +13,8 @@
 // props de antes) é a tela de antes.
 // 04/12/2026 (pedido do Marco, depois): clicar na linha abre, embaixo dela, a Tarefa, o
 // Resumo, o detalhe do erro e a Melhoria por inteiro; clicar de novo fecha (caso 7b).
+// M-479 (04/12/2026): as colunas do Layout na ordem da tabela, que muda arrastando a linha (o
+// arrasto e a ordem guardada em pricing-resumo-ordem-colunas.cjs).
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -146,9 +148,9 @@ const EXEMPLO = [
   console.log('pricing-resumo: ordem e filtros ok')
 }
 
-// ---------- 3) Layout: Erro (Filtrar: Não / Sim), Melhoria, Resumo; abre com Erro = Sim
+// ---------- 3) Layout: Resumo, Erro (Filtrar: Não / Sim), Melhoria; abre com Erro = Sim
 {
-  assert.deepEqual(P.ITENS_LAYOUT.map((i) => i.rotulo), ['Erro', 'Melhoria', 'Resumo'])
+  assert.deepEqual(P.ITENS_LAYOUT.map((i) => i.rotulo), ['Resumo', 'Erro', 'Melhoria'], 'na ordem da tabela (M-479)')
   assert.deepEqual(P.ITENS_LAYOUT.filter((i) => i.filtro).map((i) => i.rotulo), ['Erro'], '"Filtrar" só no Erro')
   assert.deepEqual(P.OPCOES_FILTRO.erro.map((o) => o.label), ['Não', 'Sim'])
   assert.deepEqual([...P.filtrosIniciais().erro], ['nao'], 'começa com o "Não" desmarcado (Erro = Sim)')
@@ -213,7 +215,7 @@ const EXEMPLO = [
   m.mostrarColuna('resumo', false)
   assert.deepEqual(m.colunasOcultas.value, ['resumo'])
   m.marcarColunasLayout(false)
-  assert.deepEqual(m.colunasOcultas.value, ['erro', 'melhoria', 'resumo'])
+  assert.deepEqual(m.colunasOcultas.value, ['resumo', 'erro', 'melhoria'])
   assert.deepEqual([...m.filtrosLinhas.value.erro], ['nao'], 'Limpar das colunas não mexe no filtro')
   m.marcarColunasLayout(true)
   assert.deepEqual(m.colunasOcultas.value, [])
@@ -513,7 +515,7 @@ async function main() {
   const ocultas = ref([])
   const m = modulo(nomes, {
     variosDeptos,
-    ITENS_LAYOUT: [{ chave: 'erro' }, { chave: 'melhoria' }, { chave: 'resumo' }],
+    ITENS_LAYOUT: [{ chave: 'resumo' }, { chave: 'erro' }, { chave: 'melhoria' }],
     mostraColuna: (c) => !ocultas.value.includes(c),
     textoDataHora: P.textoDataHora,
     abrirMelhoria: async (l) => { abriuCampo.push(l.id) },
@@ -641,10 +643,10 @@ async function main() {
   assert.match(botaoLayout, /:class="filtroLayoutLigado \? 'border-primary bg-primary text-primary-foreground hover:bg-primary hover:text-primary-foreground' : ''"/)
   const iMenu = barra.indexOf('data-menu-layout-resumo')
   const menu = barra.slice(iMenu, barra.indexOf('</PopoverContent>', iMenu))
-  assert.ok(menu.indexOf('marcarColunasLayout(true)') < menu.indexOf('v-for="item in ITENS_LAYOUT"'))
+  assert.ok(menu.indexOf('marcarColunasLayout(true)') < menu.indexOf('v-for="item in colunasOrdenadas"'))
   assert.match(menu, /\{\{ filtroLinhaLigado\(item\.filtro\) \? 'Filtro ligado' : 'Filtrar' \}\}/)
   assert.match(menu, /:class="filtroLinhaLigado\(item\.filtro\) \? 'font-bold' : 'font-medium'"/)
-  assert.match(menu, /class="flex h-6 items-center gap-2 rounded px-1 text-xs hover:bg-muted\/50" :data-layout-item="item\.chave"/)
+  assert.match(menu, /class="ordem-linha flex h-6 items-center gap-2 rounded px-1 text-xs hover:bg-muted\/50" :data-layout-item="item\.chave"/)
   assert.ok((menu.match(/class="size-4 shrink-0 accent-primary"/g) || []).length >= 2, 'caixinha azul de 16px')
   assert.match(menu, /class="z-\[70\] w-64 /, 'menu de 256px')
   // Atualizar: o ícone gira enquanto carrega (Cadastros › Lojas).
@@ -667,7 +669,13 @@ async function main() {
   // Cabeçalho branco de 24px, 11px/600; Resumo, Erro e Melhoria saem pelo Layout.
   assert.match(cab, /<thead class="sticky top-0 bg-background z-10">/)
   assert.ok(ths.every((t) => /class="h-6 [^"]*text-\[11px\] font-semibold leading-\[14px\]"/.test(t.attrs)))
-  assert.deepEqual(ths.filter((t) => /v-if/.test(t.attrs)).map((t) => /mostraColuna\('(\w+)'\)/.exec(t.attrs)[1]), ['resumo', 'erro', 'melhoria'])
+  // M-479: um laço só sobre as que estão à vista, na ordem da pessoa; as outras, fixas antes dele.
+  const LACO = '<template v-for="col in colunasNaTela" :key="col.chave">'
+  assert.deepEqual(ths.map((t) => /^ v-(?:else-)?if="col\.chave === '(\w+)'"/.exec(t.attrs)?.[1] ?? null),
+    [null, null, null, null, null, 'resumo', 'erro', 'melhoria'])
+  assert.match(cab, /data-coluna="data">Data e hora<\/th>\s*(?:<!--[^>]*-->\s*)?<template v-for="col in colunasNaTela" :key="col\.chave">\s*<th v-if="col\.chave === 'resumo'"/)
+  assert.match(cab, />Melhoria<\/th>\s*<\/template>\s*<\/tr>/)
+  assert.equal(tabela.split(LACO).length - 1, 2, 'o cabeçalho e as linhas')
   // Linhas de 34px só com o traço de cima; 12px; sem linhas verticais nem de grupo.
   // M-237 (02/12/2026): .tabela-padrao; a linha com o mouse vem dela (saiu o hover próprio).
   assert.match(tabela, /<table class="tabela-padrao w-full min-w-\[1000px\] table-fixed text-xs border-collapse">/)
@@ -702,12 +710,12 @@ async function main() {
   assert.match(corpo, /\{\{ textoDataHora\(l\.executada_em\) \}\}/)
   assert.match(corpo, /\{\{ textoEquipe\(l\.equipe\) \}\}/)
   // Erro: "Sim"/"Não" sem cor.
-  const iErro = corpo.indexOf("v-if=\"mostraColuna('erro')\"")
+  const iErro = corpo.indexOf("v-else-if=\"col.chave === 'erro'\"")
   const erro = corpo.slice(iErro, corpo.indexOf('</td>', iErro))
   assert.match(erro, /\{\{ l\.erro \? 'Sim' : 'Não' \}\}/)
   assert.doesNotMatch(erro, /text-(red|green|emerald|destructive|amber)/, 'sem cor')
   // Melhoria: "—" sem erro; campo com o texto de fundo; "Escreva a melhoria" cinza.
-  const iMel = corpo.indexOf("v-if=\"mostraColuna('melhoria')\"")
+  const iMel = corpo.indexOf("v-else-if=\"col.chave === 'melhoria'\"")
   const mel = corpo.slice(iMel, corpo.indexOf('</td>', iMel))
   assert.match(mel, /<template v-if="!l\.erro">—<\/template>/)
   assert.match(mel, /placeholder="Escreva a melhoria para o erro não voltar"/)
