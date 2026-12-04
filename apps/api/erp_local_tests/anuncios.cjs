@@ -314,7 +314,7 @@ test('M-162: Layout with the 12 columns (9 open), remembered in this browser, an
  assert.deepEqual(rows.map(r=>r.querySelector('label').textContent),['Plataforma','Conta','Equipe','Anúncio','Anúncio variação','Nome do anúncio','Nome do produto','Código do anúncio','Código do produto','Estoque anúncio','Estoque produto','Situação']);
  assert.equal(rows.filter(r=>r.querySelector('input').checked).length,9);
  assert.deepEqual(rows.filter(r=>r.querySelector('[data-lst-layout-filter]')).map(r=>r.dataset.lstLayoutRow),['plataforma','conta','equipe','sku_anuncio','sku_produto','estoque_anuncio','estoque_produto','situacao']);
- assert.deepEqual([...d.querySelectorAll('[data-lst-menu-box=layout] > .catalog-bar-menu-head button')].map(b=>b.textContent),['Marcar todas','Limpar']);
+ assert.deepEqual([...d.querySelectorAll('[data-lst-menu-box=layout] > .catalog-bar-menu-head button')].map(b=>b.textContent),['Marcar todas','Limpar','Ordem original']);
  e.change(d.querySelector('[data-lst-column=equipe]'),true);
  assert.deepEqual(e.headers().slice(0,3),['Plataforma','Conta','Equipe']);
  assert.equal(d.querySelector('table.lst-grid').style.minWidth,'1312px');
@@ -1690,4 +1690,86 @@ test('M-359: codes marked in the Filtrar before the tags arrive become numbers, 
  assert.deepEqual([e.last().por_numero,e.last().codigo_produto],['1','dg054\n__branco__']);
  assert.deepEqual(codLabels(d.querySelector('[data-lst-layout-box=sku_produto]')),[['(em branco)',false],['b025.12',true],['dg054',false],['dg054+a001',true],['x100',true],['z2827.us',true]]);
  assert.ok(!e.anuncios().includes('B0GXCF869N'));
+});
+
+// M-467 (04/12/2026): a ordem das colunas pelo Layout (a função comum do app.js; as regras do arrasto e "uma função
+// só" estão no ui.cjs, M-466). O jsdom não tem tela: o menu ganha linhas de 24px, uma embaixo da outra.
+const ORDEM='erp.produtos2.anuncios.colunas_ordem';
+async function ordemPagina(opts={},guardado=null){
+ const e=await setup(opts),{w,d}=e;if(guardado!==null)w.localStorage.setItem(ORDEM,guardado);
+ w.HTMLElement.prototype.getBoundingClientRect=function(){
+  const lista=this.closest('.p2-layout-menu')?.querySelector('.p2-layout-options'),r=(top,height)=>({top,height,bottom:top+height,left:0,right:256,width:256});
+  if(!lista||this===lista||!lista.contains(this))return lista?r(0,24*lista.children.length):r(0,0);
+  let linha=this;while(linha.parentElement!==lista)linha=linha.parentElement;
+  return r(24*[...lista.children].indexOf(linha)+Number(/,\s*(-?[\d.]+)px\)/.exec(linha.style.transform)?.[1]||0),24);
+ };
+ await e.listings();d.querySelector('[data-lst-menu=layout]').click();
+ e.menu=()=>[...d.querySelectorAll('[data-lst-layout-row]')].map(l=>l.dataset.lstLayoutRow);
+ e.caixa=k=>d.querySelector(`[data-lst-column="${k}"]`);
+ const alca=k=>d.querySelector(`[data-lst-ordem="${k}"]`),ponteiro=(tipo,alvo,y)=>alvo.dispatchEvent(new w.PointerEvent(tipo,{bubbles:true,cancelable:true,pointerId:1,buttons:tipo==='pointerup'?0:1,clientX:50,clientY:y}));
+ const meio=k=>alca(k).getBoundingClientRect().top+12;
+ // Leva a linha até a outra e fica com o botão apertado; solta() solta e o navegador manda o clique em seguida.
+ e.pega=(k,sobre)=>{const y=meio(sobre);ponteiro('pointerdown',alca(k),meio(k));ponteiro('pointermove',alca(k),y);};
+ e.solta=async()=>{ponteiro('pointerup',d.body,0);e.caixa('conta').closest('label').click();await wait(5);};
+ e.leva=async(k,sobre)=>{e.pega(k,sobre);await e.solta();};
+ e.planilha=async()=>{
+  w.eval('xlsxDownload=(name,bytes)=>{window.__planilha=bytes;}');d.querySelector('[data-lst-excel]').click();await settle(10);
+  const xml=Buffer.from(w.__planilha).toString('utf8'),data=xml.slice(xml.lastIndexOf('<sheetData>'),xml.lastIndexOf('</sheetData>'));
+  return [...data.matchAll(/<row r="\d+">(.*?)<\/row>/g)].map(m=>[...m[1].matchAll(/<t xml:space="preserve">(.*?)<\/t>|<v>(.*?)<\/v>/g)].map(x=>x[1]??Number(x[2])));
+ };
+ return e;
+}
+const FABRICA=['plataforma','conta','equipe','anuncio','variacao','nome_anuncio','nome_produto','sku_anuncio','sku_produto','estoque_anuncio','estoque_produto','situacao'];
+const SITUACAO_DEPOIS_DA_CONTA=['plataforma','conta','situacao',...FABRICA.slice(2,-1)];
+
+test('M-467: Situação between Conta and Equipe on the 2nd page — table, widths and Excel follow (Motivo last); no reading; page, filter and the open menu stay; the click of the drop does nothing',async()=>{
+ const e=await ordemPagina({filler:150,situacoes:true}),{d,w}=e;
+ assert.equal(d.querySelectorAll('[data-lst-layout-row]>.ordem-alca:first-child+label').length,12,'as 12 se movem');
+ assert.equal(d.querySelector('[data-lst-menu-box=layout]>.catalog-bar-menu-head').textContent,'Marcar todas·Limpar·Ordem original');
+ const filtrar=()=>d.querySelector('[data-lst-layout-filter=plataforma]').click();
+ filtrar();e.change(e.option('plataforma','amazon'),false);await settle();
+ d.querySelector('[data-lst-page="1"]').click();await settle();d.querySelector('[data-lst-menu=layout]').click();filtrar();
+ const pagina=d.querySelector('.lst-pager span').textContent,linhas=e.anuncios(),leituras=e.f.calls.length,largura=d.querySelector('table.lst-grid').style.width,linha=linhas.at(-1),situacao=e.text(linha,'Situação');
+ assert.match(pagina,/^101/);
+ await e.leva('situacao','equipe');
+ assert.deepEqual(e.headers(),['Plataforma','Conta','Situação','Anúncio','Anúncio variação','Código do anúncio','Código do produto','Estoque anúncio','Estoque produto']);
+ assert.equal(e.row(linha).children[2].textContent,situacao);assert.equal(d.querySelectorAll('table.lst-grid col')[2].className,'lst-col-situacao');
+ assert.deepEqual([d.querySelector('.lst-pager span').textContent,e.anuncios(),e.f.calls.length,d.querySelector('table.lst-grid').style.width],[pagina,linhas,leituras,largura]);
+ assert.deepEqual(e.menu(),SITUACAO_DEPOIS_DA_CONTA);assert.equal(w.localStorage.getItem(ORDEM),JSON.stringify(SITUACAO_DEPOIS_DA_CONTA));
+ assert.deepEqual([w.localStorage.getItem('erp.produtos2.produto_anuncio.colunas_ordem'),w.localStorage.getItem('erp.produtos2.anuncios.colunas')],[null,null]);
+ assert.ok(e.caixa('conta').checked,'o clique de soltar não desmarca');
+ assert.ok(e.option('plataforma','amazon').closest('[data-lst-layout-box=plataforma]'),'a caixa do Filtrar segue aberta');
+ // Com a Plataforma no fim, a caixa aberta dela vai junto; marcar a Equipe: entra depois da Situação.
+ await e.leva('plataforma','estoque_produto');
+ assert.equal(d.querySelector('.p2-layout-options').lastElementChild.dataset.lstLayoutBox,'plataforma');
+ e.change(e.caixa('equipe'),true);assert.deepEqual(e.headers().slice(0,3),['Conta','Situação','Equipe']);
+ // Com os "Nada a vincular" na planilha, o Motivo continua no fim.
+ d.querySelector('[data-lst-fora-mostrar]').click();await settle();
+ assert.deepEqual((await e.planilha())[0],[...e.headers(),'Motivo']);
+});
+
+test('M-467: the live stock finds the cell in the new place; "Ordem original" clears only the order; Marcar todas and Limpar do not touch it',async()=>{
+ const e=await ordemPagina({...numeroDados(),tags:TAGS}),{d,w}=e;
+ await e.leva('estoque_produto','plataforma');assert.equal(e.headers()[0],'Estoque produto');
+ w.__anuTeste.aoVivo([{sku:'DG054.SP',balances:prod('x',90).balances}]);
+ assert.deepEqual([...e.row('B0GXCF869N').children].slice(0,2).map(td=>td.textContent),['260','Amazon']);
+ const ordem=w.localStorage.getItem(ORDEM);assert.ok(ordem);
+ for(const b of ['none','all']){d.querySelector(`[data-lst-layout-${b}]`).click();assert.deepEqual([w.localStorage.getItem(ORDEM),e.menu()[0]],[ordem,'estoque_produto']);}
+ e.change(e.caixa('equipe'),false);const colunas=w.localStorage.getItem('erp.produtos2.anuncios.colunas'),leituras=e.f.calls.length;
+ d.querySelector('[data-lst-ordem-original]').click();
+ assert.deepEqual([w.localStorage.getItem(ORDEM),e.menu(),w.localStorage.getItem('erp.produtos2.anuncios.colunas'),e.f.calls.length],[null,FABRICA,colunas,leituras]);
+ assert.equal(e.headers().length,11);assert.ok(d.activeElement.matches('[data-lst-ordem-original]'),'menu aberto, foco no botão');
+});
+
+test('M-467: the saved order — broken = factory, repeated and unknown out, a missing one after the one before it; Esc and a redraw in the middle change nothing',async()=>{
+ for(const [texto,ordem] of [['{',FABRICA],['["situacao","xx","conta","situacao"]',['plataforma','situacao',...FABRICA.slice(1,-1)]]]){
+  const e=await ordemPagina({},texto);
+  assert.deepEqual(e.menu(),ordem);assert.equal(e.w.localStorage.getItem(ORDEM),texto,'ler não grava');
+ }
+ const e=await ordemPagina(),{d,w}=e,menu=d.querySelector('[data-lst-menu-box=layout]'),linhas=e.lists().length;
+ e.pega('situacao','conta');w.__anuTeste.reler();await settle();
+ assert.equal(d.querySelector('[data-lst-menu-box=layout]'),menu,'o redesenho espera');
+ e.key(d.body,'Escape');await e.solta();await settle();
+ assert.deepEqual([e.menu(),w.localStorage.getItem(ORDEM),e.caixa('conta').checked],[FABRICA,null,true]);
+ assert.notEqual(d.querySelector('[data-lst-menu-box=layout]'),menu,'o que esperou sai depois, com o menu aberto');assert.ok(e.lists().length>linhas);
 });

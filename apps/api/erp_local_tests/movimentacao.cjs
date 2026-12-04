@@ -408,10 +408,10 @@ test('M-256 itens 3 e 9: filtros com as opções das linhas, busca, Layout (chav
  const q=d.querySelector('[data-mov-q]');q.focus();q.value='fone';q.dispatchEvent(new w.Event('input',{bubbles:true}));
  await wait(300);await settle();
  assert.deepEqual(e.skus(),['a001.ci','a001.pi']);assert.equal(d.activeElement,d.querySelector('[data-mov-q]'),'o foco fica na busca');
- // Layout: "Marcar todas · Limpar" e as 12 colunas, todas ligadas. M-387 e M-388: o "Filtrar" nas oito que têm filtro.
+ // Layout: "Marcar todas · Limpar · Ordem original" (M-468) e as 12 colunas, todas ligadas. M-387 e M-388: o "Filtrar" nas oito que têm filtro.
  await e.menu('layout');
  const lay=d.querySelector('[data-mov-menu-box=layout]');
- assert.deepEqual([...lay.querySelectorAll('.catalog-bar-menu-head button')].map(b=>b.textContent),['Marcar todas','Limpar']);
+ assert.deepEqual([...lay.querySelectorAll('.catalog-bar-menu-head button')].map(b=>b.textContent),['Marcar todas','Limpar','Ordem original']);
  assert.deepEqual([...lay.querySelectorAll('[data-mov-coluna]')].map(i=>[i.parentElement.textContent,i.checked]),
   [['Produto modelo',true],['Cor',true],['Condição',true],['Código (SKU)',true],['Estoque',true],['Entrada',true],['Saída',true],['Saldo',true],['Reserva',true],['Pedidos enviados',true],['Pedidos conferidos',true],['Conferido',true]]);
  assert.deepEqual([...lay.querySelectorAll('.p2-layout-link')].map(b=>`${b.textContent} ${b.closest('[data-mov-coluna-row]').dataset.movColunaRow}`),
@@ -1122,6 +1122,122 @@ test('M-389: Excel — uma linha por produto, sempre o total dela, as tags como 
  // Filtro do Layout, tag e coluna escondidas.
  await e.so('conferido','Sim');await e.change(d.querySelector('[data-mov-coluna-tag=".ci"]'),false);await e.change(d.querySelector('[data-mov-coluna=reserva]'),false);
  x=await excel();assert.deepEqual(x.lin.map(l=>l[4]),['zABS-01']);assert.deepEqual(x.cab,e.heads());assert.ok(!x.cab.includes('.ci')&&!x.cab.includes('Reserva'));
+});
+
+// ─── M-468 (04/12/2026): a ordem das colunas e das tags pelo Layout (a função comum do app.js, M-466) ───────────────
+const ORDEM=['erp.produtos2.movimentacao.colunas_ordem','erp.produtos2.movimentacao.tags_ordem'],FABRICA=['produto_modelo','cor','condicao','code','estoque','entrada','saida','saldo','reserva','pedidos_enviados','pedidos_conferidos','conferido'];
+// O jsdom não tem tela: no menu Layout, cada linha ganha 24px, uma embaixo da outra.
+function comOrdem(e){
+ const {d,w}=e;
+ w.HTMLElement.prototype.getBoundingClientRect=function(){
+  const lista=this.closest('.p2-layout-menu')?.querySelector('.p2-layout-options'),r=(top,height)=>({top,height,bottom:top+height,left:0,right:0,width:0,x:0,y:top});
+  if(!lista||this===lista||!lista.contains(this))return lista?r(this===lista?40:0,this===lista?24*lista.children.length:720):r(0,0);
+  let linha=this;while(linha.parentElement!==lista)linha=linha.parentElement;
+  return r(40+24*[...lista.children].indexOf(linha)+Number(/,\s*(-?[\d.]+)px\)/.exec(linha.style.transform)?.[1]||0),24);
+ };
+ const meio=el=>el.getBoundingClientRect().top+12,ponteiro=(tipo,alvo,y)=>alvo.dispatchEvent(new w.PointerEvent(tipo,{bubbles:true,cancelable:true,pointerId:1,buttons:tipo==='pointerup'?0:1,clientX:50,clientY:y}));
+ e.alca=id=>d.querySelector(`[data-mov-ordem="${id}"],[data-mov-ordem-tag="${id}"]`);e.nome=id=>e.alca(id).nextElementSibling;
+ // Aperta e leva até em cima da outra linha; e.solta() solta, e o navegador manda o clique em seguida.
+ e.pega=(alvo,sobre,dy=0)=>{const y=meio(e.alca(sobre))+dy;ponteiro('pointerdown',alvo,meio(alvo));ponteiro('pointermove',alvo,y);};
+ e.solta=async alvo=>{ponteiro('pointerup',d.body,0);(alvo||d.querySelector('[data-mov-coluna-row] label')).click();await settle();};
+ e.leva=async(alvo,sobre)=>{e.pega(alvo,sobre);await e.solta();};
+ e.esc=()=>d.body.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+ e.menuColunas=()=>[...d.querySelectorAll('[data-mov-coluna-row]')].map(l=>l.dataset.movColunaRow);
+ e.menuTags=()=>[...d.querySelectorAll('[data-mov-coluna-tag]')].map(i=>i.dataset.movColunaTag);
+ e.guardado=()=>ORDEM.map(k=>w.localStorage.getItem(k));
+ e.naMao=()=>d.querySelectorAll('.ordem-levantada,.ordem-traco').length;
+ return e;
+}
+
+test('M-468: Saldo solto depois do Código — menu, tabela, Excel e repintura juntos; sem reler; página, filtro, quadro, tag clicada e rolagens ficam; recarregar fica',async()=>{
+ const e=comOrdem(comFiltros(await setupProdutos(({f})=>{f.mudar=()=>produtos().map(r=>r.numero==='zabs-01'?{...r,saida:3}:r);}))),{d,w}=e,rola=k=>d.querySelector(k);
+ await e.menu('layout');
+ const lay=d.querySelector('[data-mov-menu-box=layout]'),alto=lay.querySelector('.catalog-bar-menu-head');
+ assert.equal(alto.textContent,'Marcar todas·Limpar·Ordem original');assert.ok([...alto.querySelectorAll('button')].every(b=>b.type==='button'));
+ const linhas=[...lay.querySelectorAll('.p2-layout-row')];assert.equal(linhas.length,18);
+ for(const l of linhas)assert.deepEqual([l.firstElementChild.className,l.firstElementChild.title,l.children[1].tagName],['ordem-alca','Arraste para mudar a ordem','LABEL']);
+ assert.doesNotMatch(lay.outerHTML,/\sstyle=|Bling/);assert.deepEqual([e.menuColunas(),e.guardado()],[FABRICA,[null,null]],'abrir não grava');
+ // A 2ª página, com um filtro, uma tag clicada e o quadro abertos.
+ await e.marcar('saldo','Zerado');d.querySelector('[data-mov-pagina="1"]').click();await settle();
+ await e.clicar('f110','.ci');await e.abrir('zabs-01','Saída');await e.filtrar('saldo');
+ const frame=rola('[data-mov-frame]');frame.scrollLeft=70;frame.dispatchEvent(new w.Event('scroll'));rola('[data-mov-rola=layout]').scrollTop=9;
+ const fica=()=>[d.querySelector('.mov-pager span').textContent,e.skus(),e.count(),e.cheios(),e.clicadas(),e.quadro().dataset.movQuadro,e.quadros().length,e.leituras().length,e.box('saldo').textContent,rola('[data-mov-frame]').scrollLeft,rola('[data-mov-rola=layout]').scrollTop,w.localStorage.getItem('erp.produtos2.movimentacao.colunas')];
+ const antes=fica(),largura=d.querySelector('table.mov-grid').style.minWidth,caixas=d.querySelectorAll('[data-mov-coluna]:checked').length;
+ assert.match(antes[0],/^101–125 de 125/);
+ await e.leva(e.alca('saldo'),'estoque');
+ const ordem=['produto_modelo','cor','condicao','code','saldo','estoque','entrada','saida','reserva','pedidos_enviados','pedidos_conferidos','conferido'];
+ const HEADS=['Descrição','Produto modelo','Cor','Condição','Código','Saldo',...TAGS,'Total','Entrada','Saída','Reserva','Pedidos enviados','Pedidos conferidos','Conferido'];
+ assert.deepEqual([e.menuColunas(),e.heads(),e.guardado()],[ordem,HEADS,[JSON.stringify(ordem),null]]);
+ assert.deepEqual(fica(),antes);assert.equal(d.querySelectorAll('[data-mov-coluna]:checked').length,caixas,'o clique de soltar não desmarca');
+ assert.equal(e.box('saldo').previousElementSibling.dataset.movColunaRow,'saldo','o "Filtrar" aberto vai com a linha');
+ assert.deepEqual([...d.querySelectorAll('table.mov-grid col')].slice(4,8).map(c=>c.className),['mov-col-code','mov-col-saldo','mov-col-tag','mov-col-tag']);assert.equal(d.querySelector('table.mov-grid').style.minWidth,largura);
+ await e.limpo('saldo');assert.deepEqual([e.text('a001','Saldo'),e.text('a001','.cd'),e.text('a001','Total')],['1.780','200','1.774']);
+ d.querySelector('[data-mov-excel]').click();await settle();
+ const [,cab,lin]=plain(e.t.planilhas.at(-1));assert.deepEqual(cab,HEADS);assert.deepEqual(lin[0].slice(4,8),['a001',1780,200,414]);
+ // A releitura automática repinta cada número na coluna dele.
+ const veio=await releitura(e);e.f.mudar=()=>produtos().map(r=>r.sku==='a001.sp'?{...r,saldo:206}:r);await veio(['a001.sp']);
+ assert.deepEqual([e.text('a001','Saldo'),e.text('a001','.sp'),e.text('a001','Total'),e.text('a001','Entrada')],['1.790','205','1.784','1']);
+ // A caixinha desligada guarda o lugar, e nem ela nem o alto do menu mexem na ordem.
+ await e.menu('layout');await e.change(d.querySelector('[data-mov-coluna=saldo]'),false);await e.change(d.querySelector('[data-mov-coluna=saldo]'),true);
+ for(const b of ['limpar','todas']){d.querySelector(`[data-mov-colunas-${b}]`).click();await settle();}
+ assert.deepEqual([e.heads(),e.guardado()],[HEADS,[JSON.stringify(ordem),null]]);
+ const novo=await setupProdutos(({w})=>w.localStorage.setItem(ORDEM[0],JSON.stringify(ordem)));assert.deepEqual(novo.heads(),HEADS);
+});
+
+test('M-468: tag só troca com tag (Total no fim); o Estoque leva as tags e o "Filtrar"; as opções dos filtros ficam em A–Z; "Ordem original" apaga as duas chaves e mais nada',async()=>{
+ const e=comOrdem(comFiltros(await setupProdutos())),{d,w}=e,TROCA=['.sp','.cd','.ci','.dv','.pi','.ra'];
+ await e.menu('layout');await e.leva(e.alca('.sp'),'.cd');
+ assert.deepEqual([e.menuTags(),e.heads().slice(5,12),e.guardado()],[TROCA,[...TROCA,'Total'],[null,JSON.stringify(TROCA)]]);
+ assert.equal(e.linha('a001'),'A001 | Preto | Novo | a001 | 195 | 200 | 414 | — | 477 | 488 | 1.774 | 1 | 41 | 1.780 | 6');
+ // Solta lá embaixo: só até a última tag.
+ await e.leva(e.alca('.cd'),'conferido');assert.deepEqual([e.menuTags(),e.menuColunas()],[['.sp','.ci','.dv','.pi','.ra','.cd'],FABRICA]);await e.leva(e.alca('.cd'),'.ci');
+ // Os filtros seguem em A–Z; a tag desmarcada neles sai da tabela e guarda o lugar.
+ assert.equal(await e.opcoes('estoque'),TAGS.join(' | '));await e.marcar('estoque','.cd');assert.deepEqual(e.heads().slice(5,11),['.sp','.ci','.dv','.pi','.ra','Total']);await e.limpo('estoque');
+ // Estoque para depois da Reserva, pelo nome.
+ await e.leva(e.nome('estoque'),'reserva');
+ assert.deepEqual(e.menuColunas(),[...FABRICA.filter(k=>k!=='estoque').slice(0,8),'estoque',...FABRICA.slice(9)]);assert.deepEqual(e.heads().slice(4,17),['Código','Entrada','Saída','Saldo','Reserva',...TROCA,'Total','Pedidos enviados']);
+ const depois=[...d.querySelectorAll('.p2-layout-options>*')],i=depois.indexOf(d.querySelector('[data-mov-coluna-row=estoque]'));
+ assert.deepEqual(depois.slice(i+1,i+7).map(l=>l.querySelector('label').textContent),TROCA);assert.equal(depois[i+7],e.box('estoque'));
+ await e.menu('tag');assert.deepEqual([...d.querySelectorAll('[data-mov-menu-box=tag] label')].map(l=>l.textContent),TAGS);
+ // "Ordem original": caixinhas e filtros ficam; o menu fica aberto, com o foco no botão.
+ await e.so('saldo','Positivo');await e.change(d.querySelector('[data-mov-coluna=cor]'),false);await e.change(d.querySelector('[data-mov-coluna-tag=".ra"]'),false);
+ const fica=()=>[e.count(),e.cheios(),e.leituras().length,...['colunas','tags_escondidas'].map(k=>w.localStorage.getItem('erp.produtos2.movimentacao.'+k))],antes=fica(),botao=()=>d.querySelector('[data-mov-ordem-original]');
+ botao().focus();botao().click();await settle();
+ assert.deepEqual([e.guardado(),e.menuColunas(),e.menuTags(),fica()],[[null,null],FABRICA,TAGS,antes]);assert.equal(d.activeElement,botao());
+ assert.deepEqual(e.heads(),['Descrição','Produto modelo','Condição','Código','.cd','.ci','.dv','.pi','.sp','Total','Entrada','Saída','Saldo','Reserva','Pedidos enviados','Pedidos conferidos','Conferido']);
+});
+
+test('M-468: ordem guardada antes — coluna e tag novas entram no lugar de fábrica, as desconhecidas saem, chave estragada é a fábrica; ler não grava',async()=>{
+ const abrir=async(colunas,tags)=>{const e=comOrdem(await setupProdutos(({w})=>{w.localStorage.setItem(ORDEM[0],colunas);w.localStorage.setItem(ORDEM[1],tags);}));await e.menu('layout');assert.deepEqual(e.guardado(),[colunas,tags]);return [e.menuColunas(),e.menuTags(),e.heads().slice(1,3)];};
+ // Sem "reserva" (logo depois do Saldo) e sem a .dv (logo depois da .ci).
+ assert.deepEqual(await abrir(JSON.stringify(['saldo','xx',...FABRICA.filter(k=>!['saldo','reserva'].includes(k)),'saldo']),'[".sp",".zz",".ci",".cd",".pi",".ra"]'),
+  [['saldo','reserva',...FABRICA.filter(k=>!['saldo','reserva'].includes(k))],['.sp','.ci','.dv','.cd','.pi','.ra'],['Saldo','Reserva']]);
+ assert.deepEqual(await abrir('{','{".sp":1}'),[FABRICA,TAGS,['Produto modelo','Cor']]);
+});
+
+test('M-468: o clique simples no nome marca como sempre; Esc só cancela o arrasto; a resposta da lista e a busca que chegam no meio esperam',async()=>{
+ const e=comOrdem(await setupProdutos()),{d,w,f}=e,lay=()=>d.querySelector('[data-mov-menu-box=layout]');
+ await e.menu('layout');
+ e.pega(e.nome('cor'),'cor',3);assert.equal(e.naMao(),0,'3px ainda é clique');await e.solta(e.nome('cor'));assert.ok(!e.heads().includes('Cor'));e.nome('cor').click();await settle();assert.ok(e.heads().includes('Cor'));
+ // A lista pedida de novo e a busca digitada ainda não chegaram quando a linha é levantada.
+ f.hold=c=>c==='/api/estoque/movimentacao';f.mudar=()=>produtos().slice(0,5).concat(linha('a006',{numero:'a006',tag_envio:'.cd'}));await e.atualizar();await e.menu('layout');
+ const q=d.querySelector('[data-mov-q]');q.value='a0';q.dispatchEvent(new w.Event('input',{bubbles:true}));
+ const menu=lay(),tabela=d.querySelector('table.mov-grid');e.pega(e.nome('cor'),'conferido');assert.equal(e.naMao(),2);
+ f.hold=null;f.pending.splice(0).forEach(p=>p.soltar());await wait(300);await settle();
+ assert.deepEqual([lay()===menu,d.querySelector('table.mov-grid')===tabela,e.naMao()],[true,true,2],'o desenho espera');
+ e.esc();assert.equal(e.naMao(),0);assert.ok(lay(),'o menu não fecha');await e.solta(e.nome('cor'));await wait(5);await settle();
+ assert.deepEqual([e.menuColunas(),e.guardado(),e.heads().includes('Cor')],[FABRICA,[null,null],true]);
+ assert.deepEqual([e.skus(),lay()!==menu],[['a001','a006'],true],'o que chegou no meio aparece depois');
+ e.esc();assert.equal(lay(),null,'sem arrasto, o Esc fecha o menu');
+});
+
+test('M-468: quem só tem a aba Movimentação (M-258) também muda a ordem, e nada mais é pedido ao servidor',async()=>{
+ const e=comOrdem(await setupPortao({...EU,stock_tags:['pi','ra']},{prepara:f=>{f.tags=['.pi','.ra'];f.mudar=()=>produtos().filter(r=>/\.(pi|ra)$/.test(r.sku));}})),{d}=e,pedidos=e.caminhos().length;
+ d.querySelector('[data-mov-menu=layout]').click();await settle();
+ await e.leva(e.alca('saldo'),'produto_modelo');await e.leva(e.alca('.ra'),'.pi');
+ assert.deepEqual(e.heads().slice(0,9),['Descrição','Saldo','Produto modelo','Cor','Condição','Código','.ra','.pi','Total']);assert.equal(e.guardado()[1],'[".ra",".pi"]');
+ d.querySelector('[data-mov-ordem-original]').click();await settle();assert.deepEqual([e.menuColunas(),e.menuTags(),e.guardado()],[FABRICA,['.pi','.ra'],[null,null]]);
+ assert.equal(e.caminhos().length,pedidos);assert.equal(JSON.stringify(e.n.barrados()),'[]');
 });
 
 // ─── M-258: atrás do portão, o /me decide; quem não é administrador vê só a Movimentação das suas tags ───

@@ -5245,7 +5245,7 @@ test('M-115: Layout right before Excel — one box per column in the table order
  assert.equal(button.getAttribute('aria-expanded'),'false');
  const box=e.layout();
  assert.ok(box.classList.contains('catalog-bar-menu'));assert.equal(d.querySelector('[data-bar-menu=layout]').getAttribute('aria-expanded'),'true');
- assert.deepEqual([...box.querySelectorAll(':scope > .catalog-bar-menu-head button')].map(b=>b.textContent),['Marcar todas','Limpar']);
+ assert.deepEqual([...box.querySelectorAll(':scope > .catalog-bar-menu-head button')].map(b=>b.textContent),['Marcar todas','Limpar','Ordem original']);
  const options=()=>[...e.layout().querySelectorAll('[data-layout-column]')].map(i=>[i.closest('label').textContent,i.checked]);
  // M-200: "Condição" é a 1ª caixa (antes de "Cor" e "Código (SKU)") e vem marcada; as demais como antes.
  // M-212: "Produto modelo" (marcada) logo antes de "Cor"; "Modelo" virou "Modelo do certificado".
@@ -11467,6 +11467,140 @@ test('M-371 item 11: without the tags yet, only Geral; the tags that arrive come
  assert.equal(c.marcados(),'');assert.ok(listed(d).length>=inteira.length);
  // Se ela voltar, volta marcada.
  await chegam(['.cd','.sp']);assert.deepEqual(listed(d),inteira);assert.equal(barButton(d,'stock').textContent.trim(),'Estoque');
+});
+
+// M-466 (04/12/2026): a ordem das colunas pelo Layout — a linha se arrasta pela alça ou pelo nome, e o navegador
+// guarda. O jsdom não tem tela: o menu ganha aqui linhas de 24px, uma embaixo da outra, a partir de 40px.
+const M466_COLUNAS='erp.produtos2.colunas_ordem',M466_TAGS='erp.produtos2.tags_ordem',m466Fabrica=['condicao','produto_modelo','cor','code','model','number','category','sale_category','prioridade','cost_center','special','cost','photo','packaging','stock','certificado','composicao','dimensoes','duimp','formato','garantia'];
+async function m466Page(options={}){
+ const c=await m363Page({products:m371Rows(),...options}),{dom,document:d}=c,w=dom.window;
+ w.HTMLElement.prototype.getBoundingClientRect=function(){
+  const lista=this.closest('.p2-layout-menu')?.querySelector('.p2-layout-options'),r=(top,height)=>({top,height,bottom:top+height,left:0,right:256,width:256,x:0,y:top});
+  if(!lista||this===lista||!lista.contains(this))return lista?r(this===lista?40:0,this===lista?24*lista.children.length:720):r(0,0);
+  let linha=this;while(linha.parentElement!==lista)linha=linha.parentElement;
+  return r(40+24*[...lista.children].indexOf(linha)+Number(/,\s*(-?[\d.]+)px\)/.exec(linha.style.transform)?.[1]||0),24);
+ };
+ c.alca=id=>m371Layout(d).querySelector(`[data-layout-ordem="${id}"],[data-layout-ordem-tag="${id}"]`);
+ c.nome=id=>c.alca(id).nextElementSibling;
+ c.menu=()=>[...m371Layout(d).querySelectorAll('[data-layout-row]')].map(l=>l.dataset.layoutRow);
+ c.titulos=()=>[...d.querySelectorAll('.product-list thead tr:first-child th')].map(th=>th.textContent);
+ c.guardado=()=>[M466_COLUNAS,M466_TAGS].map(k=>w.localStorage.getItem(k));
+ c.ponteiro=(tipo,alvo,y,extra={})=>alvo.dispatchEvent(new w.PointerEvent(tipo,{bubbles:true,cancelable:true,pointerId:1,buttons:tipo==='pointerup'?0:1,clientX:50,clientY:y,...extra}));
+ const meio=alvo=>{const r=alvo.getBoundingClientRect();return r.top+r.height/2;};
+ // Aperta, leva até y e fica com o botão apertado; c.solta() solta e o navegador manda o clique em seguida.
+ c.pega=(alvo,y,extra)=>{c.ponteiro('pointerdown',alvo,meio(alvo),extra);c.ponteiro('pointermove',alvo,y,extra);};
+ c.solta=()=>{c.ponteiro('pointerup',d.body,0);(d.querySelector('[data-layout-row=cor] label')||d.body).click();};
+ c.leva=(alvo,sobre,ajuste=0)=>{c.pega(alvo,meio(c.alca(sobre))+ajuste);c.solta();};
+ c.meio=meio;c.naMao=()=>d.querySelectorAll('.ordem-levantada,.ordem-traco').length;
+ return c;
+}
+
+test('M-466 itens 2, 8 e 9: a handle outside the label on the 21 columns and on each tag (not on "Tabela de estoque"), "Marcar todas · Limpar · Ordem original" on top, nothing inline (CSP); opening writes nothing',async()=>{
+ const c=await m466Page(),d=c.document,menu=m371Layout(d);
+ assert.deepEqual(c.menu(),m466Fabrica);assert.deepEqual(c.guardado(),[null,null]);
+ const linhas=[...menu.querySelectorAll('.p2-layout-options>.p2-layout-row')];assert.equal(linhas.length,27);
+ for(const l of linhas){assert.ok(l.firstElementChild.matches('.ordem-alca'));assert.equal(l.firstElementChild.title,'Arraste para mudar a ordem');assert.equal(l.firstElementChild.textContent,'');assert.equal(l.children[1].tagName,'LABEL');}
+ assert.equal(menu.querySelector('.p2-layout-extra .ordem-alca'),null);assert.equal(menu.lastElementChild.className,'p2-layout-extra');
+ const alto=menu.querySelector(':scope > .catalog-bar-menu-head');
+ assert.equal(alto.textContent,'Marcar todas·Limpar·Ordem original');assert.ok([...alto.querySelectorAll('button')].every(b=>b.type==='button'));
+ assert.doesNotMatch(menu.outerHTML,/\s(style|on\w+)=/);
+});
+
+test('M-466 item 7: reading the order — unknown and repeated keys out, a missing one right after the one before it in the factory, broken = factory; reading never writes',async()=>{
+ const c=await m466Page({beforeLoad:w=>{w.localStorage.setItem(M466_COLUNAS,JSON.stringify(['formato',...m466Fabrica.filter(k=>!['formato','garantia'].includes(k))]));w.localStorage.setItem(M466_TAGS,'[".sp",".zz",".cd",".sp"]');}});
+ const w=c.dom.window,antes=c.guardado();
+ assert.deepEqual(c.menu(),['formato','garantia',...m466Fabrica.filter(k=>!['formato','garantia'].includes(k))],'sem "garantia" guardada: logo depois de Formato');
+ assert.deepEqual(m371Cabeca(c.document),['.sp','.cd','.ci','.dv','.pi','.ra','Total']);assert.deepEqual(Object.keys(m371Tags(c.document)),['.sp','.cd','.ci','.dv','.pi','.ra']);
+ assert.deepEqual(c.guardado(),antes,'ler não grava');
+ const le=texto=>{w.localStorage.setItem(M466_COLUNAS,texto);const r=w.__erp(`delete ordemLidas['${M466_COLUNAS}'];ordemLista(P2_ORDEM).map(c=>c.key).join(' ')`);assert.equal(w.localStorage.getItem(M466_COLUNAS),texto);return r;};
+ for(const estragado of ['{','null','5','"cost"','{"cost":1}','[]','[null,{},7]'])assert.equal(le(estragado),m466Fabrica.join(' '),estragado);
+ assert.equal(le('["cost","min_margin","condicao","cost"]'),[...m466Fabrica.slice(11),...m466Fabrica.slice(0,11)].join(' '));
+ assert.equal(le('["garantia","produto_modelo"]'),['condicao','garantia','produto_modelo',...m466Fabrica.slice(2,20)].join(' '),'sem nenhuma antes dela na fábrica: no começo');
+});
+
+test('M-466 itens 3, 5 e 10: Custo after Condição — the table follows at once (titles, widths and cells), only the key of the columns is written; no reading; page, selection, filter and open menu stay; the click of the drop does nothing',async()=>{
+ const c=await m466Page({products:Array.from({length:150},(_,i)=>m363P(`dg${1000+i}.sp`,i+1,{cost_price:'630.0000'}))}),{dom,document:d}=c,w=dom.window;
+ [...d.querySelectorAll('.product-list .reference-pager button')].find(b=>/próxim|›|>/i.test(b.textContent+b.title+(b.getAttribute('aria-label')||''))).click();
+ c.pick(listed(d)[3]);const pagina=c.pager(),linhas=listed(d),marcados=c.marcados(),colunas=w.localStorage.getItem('erp.produtos2.colunas'),larguras=()=>Object.fromEntries([...d.querySelectorAll('.product-list thead tr:first-child th')].map((th,i)=>[th.textContent,d.querySelectorAll('.product-list col')[i].className]));
+ assert.match(pagina,/^101/);const antes=larguras();m371Layout(d);const leituras=c.calls.length;
+ c.leva(c.alca('cost'),'produto_modelo');
+ assert.deepEqual(c.titulos(),['','Descrição','Condição','Custo','Produto modelo','Cor','Código','Modelo do certificado','Estoque']);
+ assert.deepEqual(larguras(),antes,'a largura vai com a coluna');assert.equal(d.querySelector('.product-list tbody tr').children[3].textContent,'630,00');
+ const ordem=['condicao','cost',...m466Fabrica.filter(k=>!['condicao','cost'].includes(k))];
+ assert.deepEqual(c.menu(),ordem);assert.deepEqual(c.guardado(),[JSON.stringify(ordem),null]);
+ assert.deepEqual([c.pager(),listed(d),c.marcados(),c.calls.length,w.localStorage.getItem('erp.produtos2.colunas')],[pagina,linhas,marcados,leituras,colunas]);
+ assert.ok(d.querySelector('[data-bar-menu-box=layout]'));assert.ok(d.querySelector('[data-layout-column=cor]').checked,'o clique de soltar não desmarca');
+ assert.ok(!d.querySelector('[data-bar-menu=layout]').classList.contains('is-filtered'),'a ordem não acende o Layout');
+ // O clique seguinte, de outra vez, vale como sempre.
+ await tick(2);c.nome('cor').click();assert.equal(d.querySelector('[data-layout-column=cor]').checked,false);assert.equal(c.guardado()[0],JSON.stringify(ordem),'a caixinha não mexe na ordem');
+});
+
+test('M-466 item 3: by the name only after 4px (the simple click still ticks); the box, "Filtrar" and what is inside it never drag; dropping in the same place writes nothing',async()=>{
+ const c=await m466Page(),d=c.document,ligada=k=>d.querySelector(`[data-layout-column=${k}]`).checked;
+ c.pega(c.nome('cor'),c.meio(c.nome('cor'))+3);assert.equal(c.naMao(),0);c.ponteiro('pointerup',c.nome('cor'),0);c.nome('cor').click();assert.equal(ligada('cor'),false,'3px ainda é clique');c.nome('cor').click();
+ for(const alvo of [d.querySelector('[data-layout-column=condicao]'),d.querySelector('[data-layout-filter=condicao]'),m371Quadro(d).querySelector('label'),d.querySelector('[data-layout-tabela-estoque]').closest('label')]){c.pega(alvo,300);assert.equal(c.naMao(),0);c.ponteiro('pointerup',alvo,300);}
+ c.pega(c.nome('cor'),300,{button:2,buttons:2});assert.equal(c.naMao(),0,'só o botão principal');c.ponteiro('pointerup',d.body,300);
+ c.pega(c.nome('cor'),300,{pointerType:'touch'});assert.equal(c.naMao(),0,'no toque, o dedo no nome rola o menu');c.ponteiro('pointerup',d.body,300);
+ c.leva(c.nome('cor'),'cor',6);assert.deepEqual([c.menu(),c.guardado(),ligada('cor')],[m466Fabrica,[null,null],true],'no mesmo lugar');
+ await tick(2);c.leva(c.nome('cor'),'condicao');assert.deepEqual(c.menu().slice(0,3),['cor','condicao','produto_modelo']);assert.equal(c.titulos()[2],'Cor');
+});
+
+test('M-466 item 4: the menu rolls by itself only to the side the pointer went (a still press on the edge changes nothing); the focus leaves the menu; the finger finds the handle',async()=>{
+ const c=await m466Page(),d=c.document,menu=m371Layout(d),espera=()=>new Promise(r=>setTimeout(r,80));
+ d.querySelector('[data-layout-column=condicao]').focus();
+ c.ponteiro('pointerdown',c.alca('garantia'),705);await espera();assert.deepEqual([menu.scrollTop,c.naMao()],[0,2],'parada na borda, não rola');
+ assert.equal(d.activeElement,d.body,'com o foco no menu, o redesenho rolaria até ele');
+ c.ponteiro('pointermove',d.body,711);await espera();assert.ok(menu.scrollTop>0);const desceu=menu.scrollTop;
+ c.ponteiro('pointermove',d.body,15);await espera();assert.ok(menu.scrollTop<desceu);
+ c.ponteiro('pointercancel',d.body,15);assert.deepEqual([c.menu(),c.guardado()],[m466Fabrica,[null,null]]);
+ // Com o dedo, o Chrome só acerta a alça (e não a caixinha ao lado) se ela tiver um :active.
+ const css=fs.readFileSync(path.join(assets,'bling-layout.css'),'utf8');assert.match(css,/\.ordem-alca:active\{/);assert.match(css,/\.ordem-alca\{[^}]*touch-action:none/);
+});
+
+test('M-466 itens 7 e 9: a tag only changes places with another tag (Total stays last) and only its key is written; Estoque walks with its tags; the other lists of tags stay A–Z and the Excel is the same',async()=>{
+ const c=await excelPage(await m466Page()),d=c.document,planilha=(await c.download()).rows;d.body.click();
+ const quadro=()=>{const t=[...openMenu(d,'stock').querySelectorAll('.p2-estoque>span')].map(s=>s.textContent);d.body.click();return t;},filtro=quadro(),saldos=c.saldos('dg054.sp');
+ c.leva(c.alca('.cd'),'.sp');assert.deepEqual(m371Cabeca(d),['.ci','.dv','.pi','.ra','.sp','.cd','Total'],'até a última tag');
+ await tick(2);c.leva(c.alca('.cd'),'.ci');await tick(2);
+ c.leva(c.alca('.sp'),'condicao');
+ assert.deepEqual(m371Cabeca(d),['.sp','.cd','.ci','.dv','.pi','.ra','Total'],'solta lá em cima: só até o alto das tags');assert.deepEqual(c.menu(),m466Fabrica);
+ assert.deepEqual(c.guardado(),[null,'[".sp",".cd",".ci",".dv",".pi",".ra"]']);assert.deepEqual(c.saldos('dg054.sp'),[saldos[5],...saldos.slice(0,5),saldos[6]]);
+ await tick(2);c.leva(c.alca('stock'),'condicao');
+ assert.equal(c.menu()[0],'stock');assert.equal(c.titulos()[2],'Estoque');assert.deepEqual(m371Cabeca(d),['.sp','.cd','.ci','.dv','.pi','.ra','Total']);
+ assert.deepEqual([...m371Layout(d).querySelectorAll('.p2-layout-options>*')].slice(1,7).map(l=>l.querySelector('label').textContent),['.sp','.cd','.ci','.dv','.pi','.ra']);
+ assert.ok(d.querySelector('.product-list tbody tr').children[2].matches('.p2-saldo'));
+ d.body.click();assert.deepEqual(quadro(),filtro);assert.deepEqual((await c.download()).rows,planilha);
+});
+
+test('M-466 item 6: Esc, pointercancel and a lost menu change nothing; a redraw waits for the end; Esc alone still closes the menu',async()=>{
+ const c=await m466Page(),{dom,document:d}=c,w=dom.window,esc=()=>d.body.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+ const igual=texto=>{assert.deepEqual([c.naMao(),c.menu(),c.guardado()],[0,m466Fabrica,[null,null]],texto);};
+ c.pega(c.nome('cor'),500);assert.equal(c.naMao(),2);
+ const menu=m371Layout(d);w.__erp('render()');assert.equal(m371Layout(d),menu,'o redesenho espera');
+ esc();assert.equal(c.naMao(),0);assert.ok(d.querySelector('[data-bar-menu-box=layout]'),'não fecha o menu');c.solta();await tick(3);igual('Esc');
+ assert.notEqual(m371Layout(d),menu,'o que esperou sai depois');assert.ok(d.querySelector('[data-layout-column=cor]').checked);
+ c.pega(c.alca('cor'),500);c.ponteiro('pointercancel',d.body,500);igual('pointercancel');
+ c.pega(c.alca('cor'),500);m371Layout(d).remove();c.ponteiro('pointermove',d.body,480);c.solta();w.__erp('render()');igual('o menu saiu no meio');
+ await tick(2);m371Layout(d);esc();assert.equal(d.querySelector('[data-bar-menu-box=layout]'),null);
+});
+
+test('M-466 itens 8 e 11: "Ordem original" clears the two keys and nothing else; Marcar todas and Limpar do not touch the order',async()=>{
+ const c=await m466Page(),{dom,document:d}=c,w=dom.window,caixas=()=>[...m371Layout(d).querySelectorAll('input')].map(i=>[Object.values(i.dataset).join(),i.checked].join()).sort();
+ c.leva(c.alca('cost'),'condicao');await tick(2);c.leva(c.alca('.sp'),'.cd');await tick(2);
+ const [colunas,tags]=c.guardado();assert.ok(colunas&&tags);
+ for(const b of ['none','all']){m371Layout(d).querySelector(`[data-layout-${b}]`).click();assert.deepEqual(c.guardado(),[colunas,tags]);assert.equal(c.menu()[0],'cost');}
+ c.change(d.querySelector('[data-layout-column=photo]'),false);c.change(d.querySelector('[data-layout-tag=".ra"]'),false);
+ const antes=caixas(),leituras=c.calls.length,outras=['erp.produtos2.colunas','erp.produtos2.tags_escondidas'].map(k=>w.localStorage.getItem(k));
+ m371Layout(d).querySelector('[data-layout-ordem-original]').click();
+ assert.deepEqual([c.guardado(),c.menu(),m371Cabeca(d)],[[null,null],m466Fabrica,['.cd','.ci','.dv','.pi','.sp','Total']]);
+ assert.deepEqual([caixas(),c.calls.length,['erp.produtos2.colunas','erp.produtos2.tags_escondidas'].map(k=>w.localStorage.getItem(k))],[antes,leituras,outras]);
+ assert.ok(d.activeElement.matches('[data-layout-ordem-original]'),'menu aberto, foco no botão');
+});
+
+test('M-466: uma função só — the order, the handle and "Ordem original" live in a single file of the ERP (app.js); the screens only call them',()=>{
+ const arquivos=Object.fromEntries(fs.readdirSync(assets).filter(n=>n.endsWith('.js')).map(n=>[n,fs.readFileSync(path.join(assets,n),'utf8').replace(/\/\*[\s\S]*?\*\//g,'').replace(/^\s*\/\/.*$/gm,'')]));
+ const onde=re=>Object.keys(arquivos).filter(n=>re.test(arquivos[n]));
+ for(const re of [/\bfunction\s+ordemLista\s*\(/,/Arraste para mudar a ordem/,/>Ordem original</,/ordem-levantada/,/ordem-traco/])assert.deepEqual(onde(re),['app.js'],String(re));
 });
 
 // M-460 (04/12/2026): o Excel igual à tela — só ativos, uma linha por número, o Custo (no composto, a soma das

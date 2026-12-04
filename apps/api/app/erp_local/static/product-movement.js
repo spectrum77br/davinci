@@ -78,6 +78,9 @@ const movColunas=[
  ['estoque','Estoque','Estoque',64],['entrada','Entrada','Entrada',68],['saida','Saída','Saída',68],['saldo','Saldo','Saldo',68],['reserva','Reserva','Reserva',68],
  ['pedidos_enviados','Pedidos enviados','Pedidos enviados',80],['pedidos_conferidos','Pedidos conferidos','Pedidos conferidos',80],['conferido','Conferido','Conferido',80],
 ].map(([key,label,head,width])=>({key,label,head,width}));
+// M-468 (04/12/2026): a ordem é a da pessoa (app.js, ordemLista), arrastando a linha no Layout; a de fábrica é esta.
+// Estoque leva as tags, que só trocam entre si; a Descrição e o Total ficam parados.
+const MOV_ORDEM={attr:'data-mov-ordem',colunas:['erp.produtos2.movimentacao.colunas_ordem',()=>movColunas],tags:['erp.produtos2.movimentacao.tags_ordem',()=>movTags],desenhar:()=>movRender()};
 const MOV_TAG_COL=50,movTagsNa=c=>c.key==='estoque'?movTagsVistas().length:0,movLargura=c=>c.width+movTagsNa(c)*MOV_TAG_COL;
 // As colunas de menos de 90px têm 2px de recuo lateral.
 const movFina=c=>c.width<90?' mov-fina':'';
@@ -91,7 +94,7 @@ function movColunasMarcar(keys,vista){
  movColunaVista('');for(const k of keys)movColunaEscolha[k]=vista;
  try{localStorage.setItem(MOV_COLUNAS_KEY,JSON.stringify(Object.fromEntries(movColunas.map(c=>[c.key,movColunaVista(c.key)]))));}catch(_){}
 }
-const movColunasVisiveis=()=>movColunas.filter(c=>movColunaVista(c.key));
+const movColunasVisiveis=()=>ordemLista(MOV_ORDEM).filter(c=>movColunaVista(c.key));
 // M-388 (03/12/2026): cada tag de envio tem a caixinha dela no Layout, embaixo de Estoque. Neste navegador ficam só as
 // ESCONDIDAS, em chave própria (a tag nova nasce à vista). A tag desmarcada no filtro também fica sem a coluna.
 const MOV_TAGS_KEY='erp.produtos2.movimentacao.tags_escondidas';
@@ -104,7 +107,7 @@ function movTagsMarcar(tags,vista){
  const fora=movTagsEscondidas();for(const t of tags)vista?fora.delete(t):fora.add(t);
  try{localStorage.setItem(MOV_TAGS_KEY,JSON.stringify([...fora]));}catch(_){}
 }
-const movTagsVistas=()=>movTags.filter(t=>!movTagsEscondidas().has(t)&&!movOff.tag.has(t));
+const movTagsVistas=()=>ordemLista(MOV_ORDEM,'tags').filter(t=>!movTagsEscondidas().has(t)&&!movOff.tag.has(t));
 
 // ─── As linhas ───────────────────────────────────────────────────────────────────────────────────
 const movTexto=v=>v===null||v===undefined?'':String(v).trim();
@@ -420,20 +423,20 @@ function movDataMenu(){
  const menu=aberto?`<div class="catalog-bar-menu lst-menu mov-menu-data" data-mov-menu-box="data" role="group" aria-label="Data"><div class="catalog-bar-menu-head"><button type="button" data-mov-data-limpar>Limpar</button></div><div class="catalog-bar-options pv-data-atalhos">${periodoCaixinhas('data-mov-atalho',movAtalho)}</div><div class="pv-data">${linha('de','De',movDe)}${linha('ate','Até',movAte)}</div></div>`:'';
  return `<div class="catalog-bar-filter" data-mov-menu-wrap><button type="button" class="catalog-bar-button is-filtered" data-mov-menu="data" aria-haspopup="true" aria-expanded="${aberto}">Data${catalogBarIcons.down}</button>${menu}</div>`;
 }
-// Layout: "Marcar todas · Limpar" e as colunas do centro. M-387: o "Filtrar" abre, embaixo da linha, o quadro do
-// filtro, como no Layout da lista Produtos; a coluna escondida não desliga o filtro dela.
+// Layout: "Marcar todas · Limpar · Ordem original" e as colunas do centro. M-387: o "Filtrar" abre, embaixo da linha,
+// o quadro do filtro, como no Layout da lista Produtos; a coluna escondida não desliga o filtro dela.
 // M-388: embaixo de Estoque, as tags de envio: a caixinha (só mostra ou esconde a coluna dela) e o saldo, a soma da
 // coluna na lista inteira, sem busca nem filtro.
 const movTagSaldo=t=>movRows?qty(movRows.reduce((n,r)=>r.tag_envio===t?n+movDisponivel(r):n,0)):'';
-const movLayoutTags=()=>movTags.map(t=>`<div class="p2-layout-row p2-layout-tag"><label><input type="checkbox" data-mov-coluna-tag="${esc(t)}" ${movTagsEscondidas().has(t)?'':'checked'}>${esc(t)}</label><span data-mov-tag-saldo="${esc(t)}">${movTagSaldo(t)}</span></div>`).join('');
+const movLayoutTags=()=>ordemLista(MOV_ORDEM,'tags').map(t=>`<div class="p2-layout-row p2-layout-tag">${ordemAlca(MOV_ORDEM,t,'tags')}<label><input type="checkbox" data-mov-coluna-tag="${esc(t)}" ${movTagsEscondidas().has(t)?'':'checked'}>${esc(t)}</label><span data-mov-tag-saldo="${esc(t)}">${movTagSaldo(t)}</span></div>`).join('');
 function movLayoutMenu(){
  const aberto=movMenu==='layout',ligado=Object.values(movFiltrar).some(movFiltroLigado);
  const linha=c=>{
   const k=c.key==='estoque'&&movTagFixa()?'':movFiltrar[c.key],on=!!k&&movFiltroLigado(k),quadro=!!k&&movFiltrarAbertos.has(c.key),texto=on?'Filtro ligado':'Filtrar';
   const link=k?`<button type="button" class="p2-layout-link${on?' is-on':''}" data-mov-filtrar="${c.key}" aria-expanded="${quadro}" aria-label="${texto}: ${esc(c.label)}">${texto}</button>`:'';
-  return `<div class="p2-layout-row" data-mov-coluna-row="${c.key}"><label><input type="checkbox" data-mov-coluna="${c.key}" ${movColunaVista(c.key)?'checked':''}>${esc(c.label)}</label>${link}</div>${c.key==='estoque'?movLayoutTags():''}${quadro?`<div class="p2-layout-filter" data-mov-filtrar-box="${c.key}" role="group" aria-label="Filtrar ${esc(c.label)}">${movOpcoesTopo(k)}<div class="p2-layout-values" data-mov-rola="${c.key}">${movOpcoesCaixas(k)}</div></div>`:''}`;
+  return `<div class="p2-layout-row" data-mov-coluna-row="${c.key}">${ordemAlca(MOV_ORDEM,c.key)}<label><input type="checkbox" data-mov-coluna="${c.key}" ${movColunaVista(c.key)?'checked':''}>${esc(c.label)}</label>${link}</div>${c.key==='estoque'?movLayoutTags():''}${quadro?`<div class="p2-layout-filter" data-mov-filtrar-box="${c.key}" role="group" aria-label="Filtrar ${esc(c.label)}">${movOpcoesTopo(k)}<div class="p2-layout-values" data-mov-rola="${c.key}">${movOpcoesCaixas(k)}</div></div>`:''}`;
  };
- const menu=aberto?`<div class="catalog-bar-menu p2-layout-menu lst-menu" data-mov-menu-box="layout" data-mov-rola="layout" role="group" aria-label="Layout"><div class="catalog-bar-menu-head"><button type="button" data-mov-colunas-todas>Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-mov-colunas-limpar>Limpar</button></div><div class="p2-layout-options">${movColunas.map(linha).join('')}</div></div>`:'';
+ const menu=aberto?`<div class="catalog-bar-menu p2-layout-menu lst-menu" data-mov-menu-box="layout" data-mov-rola="layout" role="group" aria-label="Layout"><div class="catalog-bar-menu-head"><button type="button" data-mov-colunas-todas>Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-mov-colunas-limpar>Limpar</button>${ordemOriginal(MOV_ORDEM)}</div><div class="p2-layout-options">${ordemLista(MOV_ORDEM).map(linha).join('')}</div></div>`:'';
  return `<div class="catalog-bar-filter" data-mov-menu-wrap><button type="button" class="catalog-bar-button${ligado?' is-filtered':''}" data-mov-menu="layout" aria-haspopup="true" aria-expanded="${aberto}" title="Escolher as colunas que a lista mostra">Layout${catalogBarIcons.down}</button>${menu}</div>`;
 }
 // O contador: a lista filtrada inteira, sempre pelo total da linha. M-386: o pedido que está em duas linhas conta uma vez.
@@ -488,7 +491,7 @@ function movSoRender(){
 
 // Foco: guardado antes de cada desenho (a tela inteira é refeita) e devolvido depois — também no
 // redesenho de cada minuto. Quem digita na busca não perde o texto nem o cursor.
-const MOV_FOCO=['data-mov-q','data-mov-menu','data-mov-opcao','data-mov-todas','data-mov-nenhuma','data-mov-coluna','data-mov-coluna-tag','data-mov-filtrar','data-mov-colunas-todas','data-mov-colunas-limpar','data-mov-atalho','data-mov-data','data-mov-data-limpar','data-mov-excel','data-mov-atualizar','data-mov-pagina','data-mov-abrir','data-mov-tag','data-mov-total','data-mov-conferir','data-mov-travada','data-mov-retry','data-mov-quadro-retry'];
+const MOV_FOCO=['data-mov-q','data-mov-menu','data-mov-opcao','data-mov-todas','data-mov-nenhuma','data-mov-coluna','data-mov-coluna-tag','data-mov-filtrar','data-mov-colunas-todas','data-mov-colunas-limpar','data-mov-ordem-original','data-mov-atalho','data-mov-data','data-mov-data-limpar','data-mov-excel','data-mov-atualizar','data-mov-pagina','data-mov-abrir','data-mov-tag','data-mov-total','data-mov-conferir','data-mov-travada','data-mov-retry','data-mov-quadro-retry'];
 function movFocoAgora(){
  const el=document.activeElement;if(!el||el===document.body||!el.getAttribute)return null;
  const attr=MOV_FOCO.find(a=>el.hasAttribute(a));if(!attr)return null;

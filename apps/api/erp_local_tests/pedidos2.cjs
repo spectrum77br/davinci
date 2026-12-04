@@ -35,6 +35,8 @@ async function setup(opts={}){
  let pai=null;if('tema' in opts){pai=new JSDOM('<!doctype html><html><body></body></html>',{url:'http://127.0.0.1:8765/erp-pedidos'});doms.add(pai);if(opts.tema)pai.window.document.documentElement.setAttribute('data-tema',opts.tema);Object.defineProperty(w,'parent',{value:pai.window,configurable:true});}
  // `hold`: caminhos cuja resposta fica presa desde a abertura (para ver a tela antes de chegarem).
  for(const p of opts.hold||[])f.hold(p);
+ // `guardado`: o que o navegador da pessoa já tinha (as escolhas do Layout).
+ for(const [k,v] of Object.entries(opts.guardado||{}))w.localStorage.setItem(k,v);
  w.eval(code);
  await settle();
  const e={dom,w,d,f,downloads};
@@ -430,12 +432,12 @@ test('M-257: one function only — the Data shortcuts and the day count are defi
  assert.equal(duas.diasAntes.length,2);assert.equal(duas.atalhos.length,2);
 });
 
-test('M-177: Layout has the 20 columns A–Z (the 10 of M-177 and Logística, of 03/12, off; Previsão de entrega and Status na plataforma, of 01/12, on), shows them in screen order with the asked widths, and one line per item',async()=>{
+test('M-177: Layout has the 20 columns in table order (M-469; the 10 of M-177 and Logística, of 03/12, off; Previsão de entrega and Status na plataforma, of 01/12, on), shows them in screen order with the asked widths, and one line per item',async()=>{
  const e=await setup({labels:true}),d=e.d;
  const box=e.menu('layout');
  assert.deepEqual([...box.querySelectorAll('[data-pv-layout-row]')].map(r=>[r.querySelector('label').textContent,r.querySelector('input').checked]),[
-  ['Centro de custo',false],['CEP',false],['Chamado',false],['Cliente',true],['Conta',true],['Data',true],['Envio',true],['Etiqueta',false],['Logística',false],['Número',false],['Previsão de entrega',true],['Produtos',false],
-  ['Produtos categoria',false],['Produtos condições',false],['Rastreamento',false],['Situação',true],['SKU',false],['Status na plataforma',true],['Tag de envio',false],['Total (R$)',true]]);
+  ['Data',true],['Cliente',true],['Total (R$)',true],['Situação',true],['Status na plataforma',true],['Envio',true],['Logística',false],['Previsão de entrega',true],['Conta',true],['Número',false],['Produtos',false],['SKU',false],
+  ['Produtos categoria',false],['Produtos condições',false],['Centro de custo',false],['Tag de envio',false],['CEP',false],['Etiqueta',false],['Rastreamento',false],['Chamado',false]]);
  // "Filtrar" nas novas menos CEP, e na Logística (03/12/2026: o filtro dela saiu da barra); as de antes filtram pela barra.
  assert.deepEqual([...box.querySelectorAll('[data-pv-layout-filter]')].map(b=>b.dataset.pvLayoutFilter).sort(),['centro_custo','chamado','etiqueta','logistica','produtos','produtos_categoria','produtos_condicoes','rastreamento','sku','tag_envio']);
  d.querySelector('[data-pv-layout-all]').click();await settle();await settle();
@@ -474,6 +476,98 @@ test('M-177: Layout has the 20 columns A–Z (the 10 of M-177 and Logística, of
  // O clique na lista fechou o Layout; Limpar desmarca todas as colunas (Pedido marketplace e a caixinha ficam).
  assert.equal(d.querySelector('[data-pv-menu-box]'),null);
  e.menu('layout');d.querySelector('[data-pv-layout-none]').click();await settle();assert.deepEqual(e.headers(),['','Pedido marketplace']);
+});
+
+// M-469 (04/12/2026): a ordem das colunas pelo Layout, com a função comum da M-466 (app.js; o arrasto em si está no
+// ui.cjs). O jsdom não tem tela: o menu ganha aqui linhas de 24px, uma embaixo da outra.
+const M469_ORDEM='erp.pedidos2.colunas_ordem',M469_COLUNAS='erp.pedidos2.colunas',M469_PRODUTOS='["cost","condicao"]';
+const m469Fabrica=['data','cliente','total','situacao','status','envio','logistica','previsao_entrega','conta','numero','produtos','sku','produtos_categoria','produtos_condicoes','centro_custo','tag_envio','cep','etiqueta','rastreamento','chamado'];
+const m469Antes=(chave,de)=>{const r=m469Fabrica.filter(k=>k!==chave);r.splice(r.indexOf(de),0,chave);return r;};
+async function m469(opts={}){
+ const e=await setup({...opts,guardado:{'erp.produtos2.colunas_ordem':M469_PRODUTOS,...opts.guardado}}),{w,d}=e;
+ w.HTMLElement.prototype.getBoundingClientRect=function(){
+  const lista=this.closest('.p2-layout-menu')?.querySelector('.p2-layout-options');let linha=this;
+  while(linha&&linha!==lista&&linha.parentElement!==lista)linha=linha.parentElement;
+  const i=lista&&linha&&linha!==lista?[...lista.children].indexOf(linha):-1,n=lista?.children.length||0;
+  const top=i<0?0:24*i+Number(/,\s*(-?[\d.]+)px\)/.exec(linha.style.transform)?.[1]||0),height=i<0?24*n:24;
+  return {top,height,bottom:top+height,left:0,right:256,width:256,x:0,y:top};
+ };
+ e.layout=()=>d.querySelector('[data-pv-menu-box="layout"]')||e.menu('layout');
+ e.linhas=()=>[...e.layout().querySelectorAll('[data-pv-layout-row]')].map(l=>l.dataset.pvLayoutRow);
+ e.alca=k=>e.layout().querySelector(`[data-pv-ordem="${k}"]`);e.nome=k=>e.alca(k).nextElementSibling;
+ e.ponteiro=(tipo,alvo,y)=>alvo.dispatchEvent(new w.PointerEvent(tipo,{bubbles:true,cancelable:true,pointerId:1,buttons:tipo==='pointerup'?0:1,clientX:50,clientY:y}));
+ const meio=el=>el.getBoundingClientRect().top+12;
+ e.pega=(alvo,sobre)=>{e.ponteiro('pointerdown',alvo,meio(alvo));e.ponteiro('pointermove',alvo,meio(e.alca(sobre)));};
+ // Solta, e o navegador manda o clique em seguida (aqui, no nome da coluna Data).
+ e.solta=async()=>{e.ponteiro('pointerup',d.body,0);e.nome('data').click();await wait(5);};
+ e.leva=async(alvo,sobre)=>{e.pega(alvo,sobre);await e.solta();};
+ e.guardado=()=>w.localStorage.getItem(M469_ORDEM);
+ e.colunas=()=>[...d.querySelectorAll('table.pv-grid th[data-column]')].map(th=>th.dataset.column);
+ e.excel=async()=>{d.querySelector('[data-pv-excel]').click();await settle();return e.calls('/api/erp-local/store-sales/excel').at(-1).body.colunas;};
+ return e;
+}
+
+test('M-469: Conta dragged before Data — menu, titles, widths, cells and Excel follow at once; the box and Pedido marketplace stay first; no new reading; page, selection, filters and the open menu stay; the other keys are untouched',async()=>{
+ const e=await m469({guardado:{[M469_COLUNAS]:'{"cliente":false,"total":false,"produtos":true}'}}),{d,w}=e;
+ assert.deepEqual(e.linhas(),m469Fabrica);assert.equal(e.guardado(),null,'abrir não grava');
+ assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Situação','Status','Envio','Prev. entrega','Conta','Produtos']);
+ assert.deepEqual([...e.layout().querySelectorAll(':scope > .catalog-bar-menu-head button')].map(b=>[b.textContent,b.type]),[['Marcar todas','button'],['Limpar','button'],['Ordem original','button']]);
+ assert.doesNotMatch(e.layout().outerHTML,/\s(style|on\w+)=/);
+ d.querySelector('[data-pv-page="1"]').click();await settle();e.change(e.row('261130KQCTTCRB').querySelector('[data-pv-pick]'),true);
+ e.layout().scrollTop=90;d.querySelector('[data-pv-frame]').scrollLeft=40;d.querySelector('[data-pv-frame]').dispatchEvent(new w.Event('scroll'));
+ const largura=()=>Object.fromEntries([...d.querySelectorAll('table.pv-grid thead th')].map((th,i)=>[th.textContent,d.querySelectorAll('table.pv-grid col')[i].className]));
+ const antes=largura(),fica=()=>[e.f.calls.length,d.querySelector('[data-pv-count]').textContent,d.querySelector('.pv-pager span').textContent,d.querySelectorAll('[data-pv-pick]:checked').length,d.querySelector('[data-pv-menu="situacao"]').textContent,w.localStorage.getItem(M469_COLUNAS),w.localStorage.getItem('erp.produtos2.colunas_ordem')],igual=fica();
+ await e.leva(e.alca('conta'),'data');
+ const ordem=['conta',...m469Fabrica.filter(k=>k!=='conta')];
+ assert.deepEqual(e.headers(),['','Pedido marketplace','Conta','Data','Situação','Status','Envio','Prev. entrega','Produtos']);
+ assert.deepEqual(largura(),antes,'a largura vai com a coluna');assert.equal(d.querySelector('table.pv-grid col:last-child').className,'pv-col-resto');
+ assert.equal(e.cell('261130KQCTTCRB','Conta').title,'Shopee · vortan');assert.equal(e.cell('261130KQCTTCRB','Data').textContent,'29/11/2026');
+ assert.deepEqual([e.linhas(),JSON.parse(e.guardado())],[ordem,ordem]);
+ assert.deepEqual(fica(),igual);assert.equal(e.layout().scrollTop,90,'a rolagem do menu');assert.equal(d.querySelector('[data-pv-frame]').scrollLeft,40);
+ assert.ok(d.querySelector('[data-pv-column="data"]').checked,'o clique de soltar não desmarca');assert.ok(!d.querySelector('[data-pv-menu="layout"]').classList.contains('is-filtered'),'a ordem não acende o Layout');
+ d.querySelector('[data-pv-picks-clear]').click();assert.deepEqual(await e.excel(),['pedido_marketplace','conta','data','situacao','previsao_entrega','produtos']);
+ // A escondida guarda o lugar; recarregar mantém.
+ e.nome('conta').click();assert.equal(e.colunas()[0],'data');e.nome('conta').click();assert.equal(e.colunas()[0],'conta');
+ const outra=await m469({guardado:{...w.localStorage}});assert.deepEqual([outra.headers(),outra.linhas()],[e.headers(),ordem]);
+});
+
+test('M-469: by the name too; "Filtrar" and its box never drag and walk with the row; Esc, pointercancel and a redraw in the middle change nothing and keep the menu open',async()=>{
+ const e=await m469(),{d,w}=e,naMao=()=>d.querySelectorAll('.ordem-levantada,.ordem-traco').length;
+ const quadro=e.filter('sku');
+ for(const alvo of [d.querySelector('[data-pv-column="sku"]'),d.querySelector('[data-pv-layout-filter="sku"]'),quadro.querySelector('label'),quadro.querySelector('[data-pv-skuq]')]){e.pega(alvo,'data');assert.equal(naMao(),0);e.ponteiro('pointerup',alvo,0);}
+ const esc=()=>e.key(d.body,'Escape'),igual=texto=>assert.deepEqual([naMao(),e.linhas(),e.guardado()],[0,m469Fabrica,null],texto);
+ e.pega(e.nome('sku'),'data');assert.equal(naMao(),2);const menu=e.layout();
+ // Uma leitura que chega no meio do arrasto espera.
+ w.eval('pvRender()');assert.equal(e.layout(),menu);assert.equal(naMao(),2);
+ esc();assert.equal(e.layout(),menu,'o Esc não fecha o menu');await e.solta();igual('Esc');assert.notEqual(e.layout(),menu,'o desenho que esperou sai depois');
+ e.pega(e.alca('sku'),'data');e.ponteiro('pointercancel',d.body,0);igual('pointercancel');
+ const valores=()=>d.querySelector('[data-pv-layout-box="sku"] .p2-layout-values');e.type(d.querySelector('[data-pv-skuq]'),'mala');valores().scrollTop=30;
+ await e.leva(e.nome('sku'),'data');assert.deepEqual(e.linhas(),m469Antes('sku','data'));
+ assert.equal(d.querySelector('[data-pv-layout-row="sku"]').nextElementSibling,d.querySelector('[data-pv-layout-box="sku"]'),'o Filtrar aberto anda junto');
+ assert.equal(valores().scrollTop,30,'com a rolagem dele');e.type(d.querySelector('[data-pv-skuq]'),'kit');assert.equal(valores().scrollTop,0,'a busca nova volta ao alto');
+ esc();assert.equal(d.querySelector('[data-pv-menu-box]'),null,'sem arrasto, o Esc fecha o menu');
+});
+
+test('M-469: before the first state the redraw also waits for the drop, and the order is already the saved one',async()=>{
+ const e=await m469({hold:['/api/erp-local/state'],guardado:{[M469_ORDEM]:JSON.stringify(m469Antes('total','data'))}}),{d,w}=e;
+ assert.equal(e.colunas()[0],'total');
+ const menu=e.layout();e.pega(e.alca('conta'),'total');w.eval('pvSemEstado()');assert.equal(e.layout(),menu);
+ await e.solta();assert.equal(e.colunas()[0],'conta');assert.equal(d.querySelectorAll('tr[data-pv-row]').length,5);
+});
+
+test('M-469: reading the order (unknown and repeated out, a missing one after the one before it, broken = factory, nothing written); Marcar todas and Limpar keep it; "Ordem original" clears only its key',async()=>{
+ for(const [texto,ordem] of [['{',m469Fabrica],['{"a":1}',m469Fabrica],['["chamado","pedido_marketplace","conta","chamado"]',m469Antes('chamado','conta')],[JSON.stringify(m469Antes('conta','data').filter(k=>k!=='chamado')),m469Antes('conta','data')]]){
+  const e=await m469({guardado:{[M469_ORDEM]:texto}});assert.deepEqual(e.linhas(),ordem,texto);assert.equal(e.guardado(),texto,'ler não grava');
+ }
+ const e=await m469(),{d,w}=e;await e.leva(e.alca('chamado'),'data');const ordem=e.guardado();assert.deepEqual(JSON.parse(ordem),m469Antes('chamado','data'));
+ for(const b of ['none','all']){e.layout().querySelector(`[data-pv-layout-${b}]`).click();assert.equal(e.guardado(),ordem);assert.equal(e.linhas()[0],'chamado');}
+ await settle();e.nome('cep').click();const colunas=w.localStorage.getItem(M469_COLUNAS),leituras=e.f.calls.length,botao=e.layout().querySelector('[data-pv-ordem-original]');
+ botao.focus();botao.click();
+ assert.deepEqual([e.guardado(),e.linhas(),e.colunas()],[null,m469Fabrica,m469Fabrica.filter(k=>k!=='cep')]);
+ assert.deepEqual([w.localStorage.getItem(M469_COLUNAS),w.localStorage.getItem('erp.produtos2.colunas_ordem'),e.f.calls.length],[colunas,M469_PRODUTOS,leituras]);
+ assert.ok(d.activeElement.matches('[data-pv-ordem-original]'),'menu aberto, foco no botão');
+ // Sem cópia da função da M-466: a tela só chama.
+ assert.doesNotMatch(fs.readFileSync(path.join(assets,'pedidos2.js'),'utf8'),/Arraste para mudar|Ordem original|ordem-levantada|ordem-traco|pointerdown/);
 });
 
 test('M-177: "Filtrar" in the Layout sends each filter (categories, tags, label, tracking, cost center and conditions as SKUs, chamado as numbers, Produtos/SKU by search) and lights the Layout even with the column off',async()=>{

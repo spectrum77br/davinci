@@ -305,9 +305,8 @@ function excelDownload(){
 // margem; a escolha guardada com a chave min_margin é ignorada, como toda chave que não está aqui);
 // "Foto" passa a se chamar "Fotos" (a chave photo continua). M-128: Fotos com 90px e Embalagem com 100px.
 // M-200 (30/11/2026): a Condição (não a Condição de venda) vira a 1ª coluna, logo depois da Descrição, e
-// vem ligada no padrão; as outras seguem na ordem de antes. A ordem é sempre a desta lista, também para
-// quem já guardou a sua escolha (o que fica guardado é só ligada/desligada de cada chave); o menu Layout
-// segue a mesma ordem, com o "Filtrar" da Condição junto.
+// vem ligada no padrão; as outras seguem na ordem de antes; o menu Layout segue a mesma ordem, com o
+// "Filtrar" da Condição junto.
 // Modelo da mala (30/11/2026): "Modelo" entra nas colunas do PADRÃO (quem nunca mexeu no Layout passa a
 // vê-la; a escolha já guardada neste navegador continua valendo, ligada ou desligada) e fica com 130px no
 // lugar de 90px: cabia "ABS" e "PP", e o modelo nosso da mala é mais comprido ("Brilho Listrada P1").
@@ -333,6 +332,9 @@ const p2ListColumns=[
  ['certificado','Certificado','Certificado',110],['composicao','Composição','Composição',110],['dimensoes','Dimensões','Dimensões',190],
  ['duimp','DUIMP','DUIMP',80],['formato','Formato','Formato',100],['garantia','Garantia','Garantia',100],
 ].map(([key,label,head,width])=>({key,label,head,width}));
+// M-466 (04/12/2026): a ordem é a da pessoa (app.js, ordemLista), arrastando a linha no Layout; a de fábrica é esta.
+// Estoque leva as tags, que só trocam entre si; caixinha, Descrição e o Total ficam parados.
+const P2_ORDEM={attr:'data-layout-ordem',colunas:['erp.produtos2.colunas_ordem',()=>p2ListColumns],tags:['erp.produtos2.tags_ordem',()=>p2StockTags()],desenhar:foco=>{render();p2Refocus(foco);}};
 const p2ListDefault=new Set(['condicao','produto_modelo','cor','code','model','cost','stock']),P2_CHECK_COL=32,P2_DESC_MIN=280;
 // M-363: as colunas de dentro do Estoque — uma por tag de Cadastros (A–Z) e o Total, com as larguras do
 // .p2-col-tag e do .p2-col-total. Sem as tags (DaVinci sem resposta): uma coluna só, a de antes.
@@ -349,7 +351,7 @@ function p2TagsSet(tags,shown){
  const fora=p2TagsEscondidas();for(const t of tags)shown?fora.delete(t):fora.add(t);
  try{localStorage.setItem(P2_TAGS_KEY,JSON.stringify([...fora]));}catch(_){}
 }
-const p2TagShown=t=>!p2TagsEscondidas().has(t),p2StockCols=()=>{const tags=p2StockTags();return tags.length?[...tags.filter(p2TagShown),'Total']:[];};
+const p2TagShown=t=>!p2TagsEscondidas().has(t),p2StockCols=()=>{const tags=ordemLista(P2_ORDEM,'tags');return tags.length?[...tags.filter(p2TagShown),'Total']:[];};
 const p2ColumnWidth=c=>{const n=c.key==='stock'?p2StockCols().length:0;return n?(n-1)*P2_TAG_COL+P2_TOTAL_COL:c.width;};
 // A coluna do código aberto no resumo está escondida? (product-stock.js, sideStockSync)
 function p2TagSumiu(sku){
@@ -365,7 +367,7 @@ function p2TagSaldos(){
 }
 function p2LayoutTags(){
  const saldos=p2TagSaldos();
- return p2StockTags().map(t=>`<div class="p2-layout-row p2-layout-tag"><label><input type="checkbox" data-layout-tag="${esc(t)}" ${p2TagShown(t)?'checked':''}>${esc(t)}</label><span data-layout-tag-saldo="${esc(t)}">${qty(saldos[t])}</span></div>`).join('');
+ return ordemLista(P2_ORDEM,'tags').map(t=>`<div class="p2-layout-row p2-layout-tag">${ordemAlca(P2_ORDEM,t,'tags')}<label><input type="checkbox" data-layout-tag="${esc(t)}" ${p2TagShown(t)?'checked':''}>${esc(t)}</label><span data-layout-tag-saldo="${esc(t)}">${qty(saldos[t])}</span></div>`).join('');
 }
 // Guardado como {chave: true/false} das opções que existiam ao gravar: opção nova (ou nunca gravada)
 // segue o padrão. Lido na primeira vez que a lista desenha; sem navegador que guarde, vale o padrão.
@@ -390,7 +392,7 @@ function p2ColumnSet(keys,shown){
  p2ColumnShown('');for(const key of keys)p2ColumnChoice[key]=shown;
  try{localStorage.setItem(P2_COLUMNS_KEY,JSON.stringify(Object.fromEntries([...p2ListColumns.map(c=>[c.key,p2ColumnShown(c.key)]),...P2_COLUMNS_FORA.filter(k=>k in p2ColumnChoice).map(k=>[k,p2ColumnChoice[k]])])));}catch(_){}
 }
-const p2VisibleColumns=()=>p2ListColumns.filter(c=>p2ColumnShown(c.key));
+const p2VisibleColumns=()=>ordemLista(P2_ORDEM).filter(c=>p2ColumnShown(c.key));
 // M-255 (02/12/2026): "Tabela de estoque", a caixinha no fim do Layout (depois de todas as colunas). Não é
 // coluna: fica fora de p2ListColumns, do Excel e de erp.produtos2.colunas, "Marcar todas" e "Limpar" não
 // mexem nela e ela não acende o Layout. Ligada, o quadro de estoque da direita fica sempre (como antes);
@@ -925,12 +927,12 @@ function productLayoutMenu(){
  const row=c=>{
   const filter=P2_CHECK_FILTERS.includes(c.key)||P2_BAR_FILTERS.includes(c.key)||P2_NUMBER_FILTERS.includes(c.key)||P2_RANGE_FILTERS.includes(c.key),on=filter&&p2FilterOn(c.key),expanded=filter&&p2LayoutOpen.has(c.key);
   const link=filter?`<button type="button" class="p2-layout-link${on?' is-on':''}" data-layout-filter="${c.key}" aria-expanded="${expanded}" aria-label="${on?'Filtro ligado':'Filtrar'}: ${esc(c.label)}">${on?'Filtro ligado':'Filtrar'}</button>`:'';
-  return `<div class="p2-layout-row" data-layout-row="${c.key}"><label><input type="checkbox" data-layout-column="${c.key}" ${p2ColumnShown(c.key)?'checked':''}>${esc(c.label)}</label>${link}</div>${c.key==='stock'?p2LayoutTags():''}${expanded?p2FilterBox(c.key):''}`;
+  return `<div class="p2-layout-row" data-layout-row="${c.key}">${ordemAlca(P2_ORDEM,c.key)}<label><input type="checkbox" data-layout-column="${c.key}" ${p2ColumnShown(c.key)?'checked':''}>${esc(c.label)}</label>${link}</div>${c.key==='stock'?p2LayoutTags():''}${expanded?p2FilterBox(c.key):''}`;
  };
  // M-255: depois das colunas, um traço fino e a caixinha "Tabela de estoque", igual às das colunas, sem
  // "Filtrar" e com atributo próprio (não é data-layout-column).
  const sideTable=open?`<div class="p2-layout-extra"><div class="p2-layout-row"><label><input type="checkbox" data-layout-tabela-estoque ${p2SideTableOn()?'checked':''}>Tabela de estoque</label></div></div>`:'';
- const menu=open?`<div class="catalog-bar-menu p2-layout-menu" data-bar-menu-box="layout" role="group" aria-label="Layout"><div class="catalog-bar-menu-head"><button type="button" data-layout-all>Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-layout-none>Limpar</button></div><div class="p2-layout-options">${p2ListColumns.map(row).join('')}</div>${sideTable}</div>`:'';
+ const menu=open?`<div class="catalog-bar-menu p2-layout-menu" data-bar-menu-box="layout" role="group" aria-label="Layout"><div class="catalog-bar-menu-head"><button type="button" data-layout-all>Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-layout-none>Limpar</button>${ordemOriginal(P2_ORDEM)}</div><div class="p2-layout-options">${ordemLista(P2_ORDEM).map(row).join('')}</div>${sideTable}</div>`:'';
  return `<div class="catalog-bar-filter" data-bar-menu-wrap><button type="button" class="catalog-bar-button${p2LayoutFiltered()?' is-filtered':''}" data-bar-menu="layout" aria-haspopup="true" aria-expanded="${open}" title="Escolher as colunas que a lista mostra">Layout${catalogBarIcons.down}</button>${menu}</div>`;
 }
 

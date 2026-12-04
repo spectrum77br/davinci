@@ -62,6 +62,115 @@ function periodoDoAtalho(chave) {const atalho=PERIODO_ATALHOS.find(a=>a[0]===cha
 // As caixinhas, uma por linha, para ir dentro de um .catalog-bar-options (a regra das outras caixinhas da
 // barra), com o atributo de cada tela (o clique não cai no filtro de outro menu) e no máximo uma marcada.
 const periodoCaixinhas = (attr,marcado) => PERIODO_ATALHOS.map(([chave,texto])=>`<label><input type="checkbox" ${attr}="${chave}" ${marcado===chave?'checked':''}>${esc(texto)}</label>`).join('');
+// M-466 (04/12/2026): a ordem das colunas pelo menu Layout. Uma função só para as telas do ERP (o teste "uma função
+// só" do ui.cjs não deixa passar cópia); elas carregam antes do app.js: só chamar dentro de funções. Cada tela tem um
+// objeto com:
+//   attr      o atributo dela: a alça da coluna leva attr="<chave>"; a da tag, attr-tag="<tag>"; o botão, attr-original
+//   colunas   [chave no navegador, () => a lista de fábrica], só com as que se movem (as paradas ficam fora)
+//   tags      o mesmo, para as tags de dentro do Estoque (opcional; só trocam entre si)
+//   desenhar  o redesenho da caixinha de coluna, sem reler dados nem voltar à 1ª página
+// ordemLista(tela) é a lista na ordem da pessoa: menu, tabela e Excel leem dela; as tags, ordemLista(tela,'tags').
+const ordemId=item=>item.key??item,ordemAttr=(tela,nivel)=>tela.attr+(nivel==='tags'?'-tag':'');
+const ordemLidas={},ordemTelas={};
+// A que falta no guardado entra logo depois da que vem antes dela na fábrica; estragado = fábrica. Ler não grava.
+function ordemLista(tela,nivel='colunas'){
+  const [chave,fabrica]=tela[nivel],itens=fabrica();
+  if(!(chave in ordemLidas)){ordemLidas[chave]=null;try{ordemLidas[chave]=JSON.parse(localStorage.getItem(chave));}catch(_){}}
+  if(!Array.isArray(ordemLidas[chave]))return itens;
+  const por=new Map(itens.map(item=>[ordemId(item),item])),ids=[...new Set(ordemLidas[chave])].filter(id=>por.has(id));
+  itens.forEach((item,i)=>{const id=ordemId(item);if(!ids.includes(id))ids.splice(i?ids.indexOf(ordemId(itens[i-1]))+1:0,0,id);});
+  return ids.map(id=>por.get(id));
+}
+// ids=null volta à ordem de fábrica.
+function ordemGuardar(tela,nivel,ids){
+  const [chave]=tela[nivel];ordemLidas[chave]=ids;
+  try{if(ids)localStorage.setItem(chave,JSON.stringify(ids));else localStorage.removeItem(chave);}catch(_){}
+}
+// A alça vai na linha do menu (.p2-layout-row), logo antes do <label>; o botão, no fim do alto ("Marcar todas · Limpar").
+function ordemAlca(tela,id,nivel='colunas'){
+  ordemTelas[tela.attr]=tela;
+  return `<i class="ordem-alca" ${ordemAttr(tela,nivel)}="${esc(id)}" title="Arraste para mudar a ordem"></i>`;
+}
+const ordemOriginal=tela=>`<span aria-hidden="true">·</span><button type="button" class="ordem-original" ${tela.attr}-original>Ordem original</button>`;
+// O arrasto: pela alça, na hora; pelo nome, depois de 4px (no toque, só pela alça: no nome, o dedo rola o menu).
+// Do aperto até soltar, o redesenho da tela espera (render): o menu nasce de novo a cada um. Desenho que não passa pelo
+// render: "if(ordemEspera())return;" no começo.
+let ordemArrasto=null,ordemPendente=false,ordemSemClique=false;
+const ordemEspera=()=>ordemPendente=!!ordemArrasto;
+function ordemDesenhar(tela){tela.desenhar();if(ordemPendente)render();}
+function ordemLevantar(){
+  const a=ordemArrasto;
+  a.lista=a.linha.parentElement;a.menu=a.linha.closest('.p2-layout-menu');
+  a.alcas=[...a.lista.querySelectorAll(`[${a.attr}]`)];a.de=a.em=a.alcas.indexOf(a.alca);a.dy=0;
+  a.traco=document.createElement('div');a.traco.className='ordem-traco';a.menu.append(a.traco);
+  a.linha.classList.add('ordem-levantada');a.alca.setPointerCapture?.(a.ponteiro);
+  document.activeElement?.blur(); // o redesenho devolveria o foco, e o menu rolaria até ele
+  ordemSemClique=true;a.relogio=setInterval(ordemRolar,16);
+}
+// A linha segue o ponteiro sem sair da lista; o traço fica no vão mais perto da borda dela, do lado para onde vai (6px
+// para fora: não risca o nome). O vão é sempre o alto de uma linha, nunca entre a coluna e o "Filtrar" ou as tags dela,
+// ou o fim da lista.
+function ordemMover(){
+  const a=ordemArrasto;if(!a.linha.isConnected){ordemFim(false);return;}
+  const lista=a.lista.getBoundingClientRect(),linha=a.linha.getBoundingClientRect(),inicio=linha.top-a.dy;
+  const alto=Math.max(lista.top,Math.min(lista.bottom-linha.height,a.y-a.pegada));
+  a.dy=alto-inicio;a.linha.style.transform=`translate(6px,${a.dy}px)`;
+  const vaos=a.alcas.map(x=>x===a.alca?inicio:x.parentElement.getBoundingClientRect().top),borda=a.dy>0?alto+linha.height+6:alto-6;
+  vaos.push(a.nivel==='tags'?vaos.at(-1)+linha.height:lista.bottom);
+  a.em=vaos.reduce((perto,y,i)=>Math.abs(y-borda)<Math.abs(vaos[perto]-borda)?i:perto,0);
+  a.traco.hidden=a.em===a.de||a.em===a.de+1;
+  a.traco.style.top=`${vaos[a.em]-a.menu.getBoundingClientRect().top-a.menu.clientTop+a.menu.scrollTop}px`;
+}
+function ordemRolar(){
+  // Só para o lado em que o ponteiro foi: a linha apertada parada na borda não rola o menu.
+  const a=ordemArrasto,menu=a.menu.getBoundingClientRect(),foi=a.y-a.y0;
+  if(foi<-4&&a.y<Math.max(menu.top,0)+24)a.menu.scrollTop-=6;else if(foi>4&&a.y>Math.min(menu.bottom,innerHeight)-24)a.menu.scrollTop+=6;
+  ordemMover();
+}
+function ordemFim(solta){
+  const a=ordemArrasto;ordemArrasto=null;
+  if(a.traco){
+    clearInterval(a.relogio);a.traco.remove();a.linha.classList.remove('ordem-levantada');a.linha.style.transform='';
+    if(solta&&a.linha.isConnected&&!a.traco.hidden){
+      const ids=a.alcas.map(x=>x.getAttribute(a.attr)),[id]=ids.splice(a.de,1);ids.splice(a.em-(a.em>a.de),0,id);
+      ordemGuardar(a.tela,a.nivel,ids);ordemDesenhar(a.tela);return;
+    }
+  }
+  // O desenho que esperou sai depois do clique (o clique simples no nome ainda marca a caixinha).
+  if(ordemPendente)setTimeout(()=>{if(ordemPendente)ordemDesenhar(a.tela);},0);
+}
+document.addEventListener('pointerdown',e=>{
+  if(ordemArrasto)ordemFim(false);
+  ordemSemClique=false;
+  const naAlca=e.target.closest?.('.ordem-alca'),alca=naAlca||e.target.closest?.('label')?.previousElementSibling;
+  if(!alca?.matches('.ordem-alca')||e.button||!naAlca&&(e.pointerType==='touch'||e.target.matches('input')))return;
+  for(const tela of Object.values(ordemTelas))for(const nivel of ['colunas','tags']){
+    const attr=ordemAttr(tela,nivel),linha=alca.parentElement;
+    if(alca.hasAttribute(attr))ordemArrasto={tela,nivel,attr,alca,linha,ponteiro:e.pointerId,x:e.clientX,y:e.clientY,y0:e.clientY,pegada:e.clientY-linha.getBoundingClientRect().top};
+  }
+  if(naAlca&&ordemArrasto){e.preventDefault();ordemLevantar();ordemMover();}
+});
+document.addEventListener('pointermove',e=>{
+  const a=ordemArrasto;if(!a||e.pointerId!==a.ponteiro)return;
+  if(!e.buttons)ordemSemClique=false; // soltou onde a tela não viu
+  if(!e.buttons||!a.linha.isConnected){ordemFim(false);return;}
+  if(!a.traco&&Math.hypot(e.clientX-a.x,e.clientY-a.y)<4)return;
+  a.y=e.clientY;if(!a.traco)ordemLevantar();ordemMover();
+});
+document.addEventListener('pointerup',e=>{
+  if(e.pointerId===ordemArrasto?.ponteiro)ordemFim(true);
+  if(ordemSemClique)setTimeout(()=>{ordemSemClique=false;},0);
+});
+document.addEventListener('pointercancel',e=>{if(e.pointerId===ordemArrasto?.ponteiro)ordemFim(false);ordemSemClique=false;});
+// O clique de soltar não marca a caixinha nem fecha o menu, e o Esc no meio só cancela o arrasto: na captura da janela,
+// antes dos ouvintes de cada tela.
+addEventListener('click',e=>{if(ordemSemClique){ordemSemClique=false;e.preventDefault();e.stopImmediatePropagation();}},true);
+addEventListener('keydown',e=>{if(e.key==='Escape'&&ordemArrasto?.traco){e.preventDefault();e.stopImmediatePropagation();ordemFim(false);}},true);
+document.addEventListener('click',e=>{
+  const tela=Object.values(ordemTelas).find(t=>e.target.closest?.(`[${t.attr}-original]`));if(!tela)return;
+  for(const nivel of ['colunas','tags'])if(tela[nivel])ordemGuardar(tela,nivel,null);
+  tela.desenhar(`[${tela.attr}-original]`);
+});
 const badge = status => `<span class="badge ${['reserved','received','paid'].includes(status)?'good':['open','partial'].includes(status)?'warn':'dim'}">${esc(statusNames[status]||status)}</span>`;
 const empty = (columns, message) => `<tr><td colspan="${columns}" class="empty">${esc(message)}</td></tr>`;
 const options = (items, selected) => items.map(i=>`<option value="${esc(i.id||i.sku)}" ${(i.id||i.sku)===selected?'selected':''}>${esc(i.name)}${i.sku?' · '+esc(i.sku):''}</option>`).join('');
@@ -208,6 +317,7 @@ async function flowAction(action,payload={}){
 }
 
 function render() {
+  if(ordemEspera())return; // M-466: com uma linha do Layout na mão, o desenho espera soltar
   // M-258: só a aba Movimentação (product-movement.js, movSoRender), nada do state.
   if(erpNivel==='movimentacao'){movSoRender();return;}
   const [title,sub]=titles[page];

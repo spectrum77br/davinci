@@ -25,7 +25,7 @@
 const PXA_PAGE=100,PXA_NOME_WIDTH=260,PXA_COLUMNS_KEY='erp.produtos2.produto_anuncio.colunas';
 // As plataformas da tabela de Lojas, A–Z, sem Presencial (M-164 item 3; as mesmas 10 do ERP).
 const PXA_PLATFORMS=Object.entries(ANU_PLATFORMS).sort((a,b)=>a[1].localeCompare(b[1],'pt-BR'));
-// Colunas do Layout, na ordem da tabela, com a largura em px (a mesma do .pxa-col-… do
+// Colunas do Layout, na ordem de fábrica, com a largura em px (a mesma do .pxa-col-… do
 // bling-layout.css). "Nome do produto" (260px) fica fora: é sempre a primeira e fica fixa ao rolar.
 const pxaColumns=[
  ...[['cor','Cor',100],['sku','Código do anúncio',160],['categoria','Categoria',140],['categoria_venda','Categoria de venda',140],['condicao','Condição',100],['estoque','Estoque',90]].map(([key,label,width])=>({key,label,width})),
@@ -41,6 +41,8 @@ function pxaColumnSet(keys,shown){
  pxaColumnShown('');for(const key of keys)pxaColumnChoice[key]=shown;
  try{localStorage.setItem(PXA_COLUMNS_KEY,JSON.stringify(Object.fromEntries(pxaColumns.map(c=>[c.key,pxaColumnShown(c.key)]))));}catch(_){}
 }
+// M-467 (04/12/2026): a ordem da pessoa, como na aba Anúncios; o Nome do produto fica parado no começo.
+const PXA_ORDEM={...ANU_ORDEM,colunas:['erp.produtos2.produto_anuncio.colunas_ordem',()=>pxaColumns]};
 
 // Filtros: cada um guarda o que foi DESMARCADO (tudo marcado = sem filtro; nada marcado = nenhuma
 // linha). Plataforma, Contas e Equipes são os botões da barra; os outros, o "Filtrar" do Layout: Cor,
@@ -161,7 +163,7 @@ const pxaLines=(r,plataforma,byPlatform)=>(byPlatform.get(plataforma)||[]).filte
 // As colunas à vista: as marcadas no Layout, sem as plataformas desmarcadas em Plataforma.
 function pxaShownColumns(){
  const platOn=lstFilterOn(pxaTab,'plataforma'),plats=new Set(lstChecked(pxaTab,'plataforma'));
- return pxaColumns.filter(c=>pxaColumnShown(c.key)&&(!c.plataforma||!platOn||plats.has(c.plataforma)));
+ return ordemLista(PXA_ORDEM).filter(c=>pxaColumnShown(c.key)&&(!c.plataforma||!platOn||plats.has(c.plataforma)));
 }
 // A lista filtrada, na ordem do ERP (A–Z por Nome do produto). Plataforma, Contas e Equipes deixam só
 // os produtos com anúncio vinculado numa conta à vista — quando eles tiram alguma conta: desmarcar só
@@ -226,8 +228,8 @@ function productAdsPage(){
 }
 
 // M-164 item 8: o Excel leva a lista inteira como está (busca, filtros e Layout): uma linha por produto
-// e, depois das colunas do Layout, uma coluna por conta à vista (das plataformas à vista, A–Z) com a
-// quantidade; sem anúncio vinculado na conta, a célula fica vazia.
+// e as colunas na ordem da tela (M-467); cada plataforma vira, no lugar dela, uma coluna por conta à vista
+// (A–Z) com a quantidade; sem anúncio vinculado na conta, a célula fica vazia.
 function pxaExcelValue(key,r){
  if(key==='sku')return r.base||'';
  if(key==='estoque')return anuNum(r.estoque);
@@ -237,17 +239,17 @@ function pxaExcel(){
  if(!pxaData){message(pxaError||'A lista ainda está carregando.',true);return;}
  const visible=pxaVisible(),byPlatform=pxaByPlatform(visible),matches=pxaMatches(visible,byPlatform);
  if(!matches.length){message('Nenhum produto nesta seleção.',true);return;}
- const cols=pxaShownColumns(),fixed=cols.filter(c=>!c.plataforma),accounts=cols.filter(c=>c.plataforma).flatMap(c=>byPlatform.get(c.plataforma)||[]);
- const header=['Nome do produto',...fixed.map(c=>c.label),...accounts.map(a=>`${String(a.conta).trim()} · ${pxaPlatformName(a.plataforma)}`)];
- const rows=matches.map(r=>[r.nome||'',...fixed.map(c=>pxaExcelValue(c.key,r)),...accounts.map(a=>{const c=r.contas[a.integration_id];return c?anuNum(c.numero):null;})]);
- const widths=[Math.round(PXA_NOME_WIDTH/7),...fixed.map(c=>Math.max(8,Math.round(c.width/7))),...accounts.map(()=>20)];
+ const cols=pxaShownColumns().flatMap(c=>c.plataforma?(byPlatform.get(c.plataforma)||[]).map(a=>({...c,conta:a.integration_id,label:`${String(a.conta).trim()} · ${pxaPlatformName(a.plataforma)}`})):c);
+ const header=['Nome do produto',...cols.map(c=>c.label)];
+ const rows=matches.map(r=>[r.nome||'',...cols.map(c=>c.conta?anuNum(r.contas[c.conta]?.numero):pxaExcelValue(c.key,r))]);
+ const widths=[PXA_NOME_WIDTH,...cols.map(c=>c.width)].map(px=>Math.max(8,Math.round(px/7)));
  xlsxDownload(`produto-x-anuncio-${localDay()}.xlsx`,xlsxWorkbook('Produto x Anúncio',header,rows,{widths}));
  message(`Planilha com ${plural(matches.length,'produto','produtos')} baixada.`);
 }
 
 // A aba no formato de lstT() (listings-tab.js): a barra, o Layout e os cliques são os da aba Anúncios.
 const pxaTab={
- escopo:'produto_anuncio',barId:'produto-anuncio-bar',columns:pxaColumns,filterNames:pxaFilterNames,off:pxaOff,
+ escopo:'produto_anuncio',barId:'produto-anuncio-bar',ordem:PXA_ORDEM,get columns(){return ordemLista(PXA_ORDEM);},filterNames:pxaFilterNames,off:pxaOff,
  // O "Filtrar" do Layout: os textos, o Estoque e as plataformas com conta (sem conta: "—", sem filtro).
  get layoutFilters(){
   const out=Object.fromEntries([...PXA_TEXT_FILTERS,'estoque'].map(k=>[k,[k]]));

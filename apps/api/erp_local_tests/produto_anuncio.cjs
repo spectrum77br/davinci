@@ -607,3 +607,57 @@ test('M-238: inside DaVinci the Produto x Anúncio grid has the theme header, no
  // Larguras e alinhamento de antes: a soma das colunas (não estica até a moldura), o nome à esquerda.
  assert.equal(css(table).minWidth,px);assert.equal(css(nome).textAlign,'left');assert.equal(css(cor).textAlign,'center');
 });
+
+// M-467 (04/12/2026): a ordem das colunas pelo Layout (a função comum do app.js; o arrasto está testado no ui.cjs e no
+// anuncios.cjs). Aqui, as linhas do menu têm 24px, uma embaixo da outra.
+const ORDEM='erp.produtos2.produto_anuncio.colunas_ordem';
+const FABRICA=['cor','sku','categoria','categoria_venda','condicao','estoque',...PLATS.map(([id])=>`plat_${id}`)];
+async function ordemPagina(guardado=null){
+ const e=await setup(),{w,d}=e;if(guardado!==null)w.localStorage.setItem(ORDEM,guardado);
+ w.HTMLElement.prototype.getBoundingClientRect=function(){
+  const lista=this.closest('.p2-layout-menu')?.querySelector('.p2-layout-options'),r=(top,height)=>({top,height,bottom:top+height,left:0,right:256,width:256});
+  if(!lista||this===lista||!lista.contains(this))return lista?r(0,24*lista.children.length):r(0,0);
+  let linha=this;while(linha.parentElement!==lista)linha=linha.parentElement;
+  return r(24*[...lista.children].indexOf(linha)+Number(/,\s*(-?[\d.]+)px\)/.exec(linha.style.transform)?.[1]||0),24);
+ };
+ await e.open();e.menu('layout');
+ e.ordem=()=>[...d.querySelectorAll('[data-lst-layout-row]')].map(l=>l.dataset.lstLayoutRow);
+ e.leva=async(k,sobre)=>{
+  const alca=x=>d.querySelector(`[data-lst-ordem="${x}"]`),meio=x=>alca(x).getBoundingClientRect().top+12,y=meio(sobre);
+  const ponteiro=(tipo,alvo,y)=>alvo.dispatchEvent(new w.PointerEvent(tipo,{bubbles:true,cancelable:true,pointerId:1,buttons:tipo==='pointerup'?0:1,clientX:50,clientY:y}));
+  ponteiro('pointerdown',alca(k),meio(k));ponteiro('pointermove',alca(k),y);ponteiro('pointerup',d.body,y);d.querySelector('[data-lst-column=cor]').closest('label').click();await wait(5);
+ };
+ return e;
+}
+
+test('M-467: Shopee after Cor, Nome do produto always first; off and on in Plataforma it comes back there; the Excel has its accounts in the same place, with the widths; the live stock finds the cells',async()=>{
+ const e=await ordemPagina(),{d,w}=e;
+ assert.equal(d.querySelectorAll('[data-lst-layout-row]>.ordem-alca:first-child+label').length,16,'o Nome do produto fica fora');
+ const leituras=e.f.calls.length;await e.leva('plat_shopee','sku');
+ const titulos=['Nome do produto','Cor','Shopee','Código do anúncio','Categoria','Categoria de venda','Condição','Estoque',...PLAT_NAMES.filter(n=>n!=='Shopee')];
+ assert.deepEqual(e.headers(),titulos);assert.deepEqual(e.lines('dg088','Shopee'),[['barbosa','1.221']]);assert.equal(e.f.calls.length,leituras);
+ assert.deepEqual(JSON.parse(w.localStorage.getItem(ORDEM)),['cor','plat_shopee',...FABRICA.filter(k=>!['cor','plat_shopee'].includes(k))]);
+ assert.equal(w.localStorage.getItem('erp.produtos2.anuncios.colunas_ordem'),null);assert.ok(d.querySelector('[data-lst-column=cor]').checked);
+ assert.ok(!d.querySelector('[data-lst-menu=layout]').classList.contains('is-filtered'),'a ordem não acende o Layout');
+ // O botão Plataforma tira e devolve a coluna no lugar dela.
+ e.menu('plataforma');e.change(e.option('plataforma','shopee'),false);await settle();assert.deepEqual(e.headers(),titulos.filter(n=>n!=='Shopee'));
+ e.change(e.option('plataforma','shopee'),true);await settle();assert.deepEqual(e.headers(),titulos);
+ // O Excel: as contas da Shopee (A–Z) depois da Cor.
+ w.eval('xlsxWorkbook=(...a)=>a;xlsxDownload=(nome,a)=>{window.__planilha=a;}');d.querySelector('[data-lst-excel]').click();
+ const [,cabeca,linhas,{widths}]=w.__planilha;
+ assert.deepEqual([...cabeca],['Nome do produto','Cor','Atlas · Shopee','ATV · Shopee','barbosa · Shopee','mega · Shopee','vortan · Shopee','Código do anúncio','Categoria','Categoria de venda','Condição','Estoque','kia · Amazon','nexus · Amazon','VR · Amazon','VR · Magalu','atlas · Mercado Livre','fiore · Mercado Livre','Mini · TikTok']);
+ assert.deepEqual([...linhas[0]],['Celular DG088','Azul',null,null,1221,null,null,'dg088','Celular','Celular','Salvado, Avulso',1221,null,null,null,null,null,null,1]);
+ assert.deepEqual([...widths],[37,14,20,20,20,20,20,23,20,20,14,13,20,20,20,20,20,20,20]);
+ // O saldo ao vivo troca a célula certa.
+ Object.assign(e.f.rows[0],{estoque:1200,contas:{...e.f.rows[0].contas,'sh-barbosa':conta(1200)}});w.pxaSaldoMudou(['dg088.sp']);await wait(20);
+ assert.deepEqual([e.text('dg088','Estoque'),e.lines('dg088','Shopee')],['1.200',[['barbosa','1.200']]]);
+});
+
+test('M-467: a platform missing from the saved order comes after the one before it; "Ordem original" goes back to the factory order and clears only the key of this tab',async()=>{
+ const e=await ordemPagina(JSON.stringify(['plat_shopee','cor','xx',...FABRICA.filter(k=>!['cor','plat_shopee','plat_temu'].includes(k))])),{d,w}=e;
+ assert.deepEqual(e.ordem().slice(0,3),['plat_shopee','plat_temu','cor']);assert.deepEqual(e.headers().slice(0,4),['Nome do produto','Shopee','Temu','Cor']);
+ w.localStorage.setItem('erp.produtos2.anuncios.colunas_ordem','["situacao"]');e.change(d.querySelector('[data-lst-column=sku]'),false);
+ d.querySelector('[data-lst-ordem-original]').click();
+ assert.deepEqual([e.ordem(),w.localStorage.getItem(ORDEM),w.localStorage.getItem('erp.produtos2.anuncios.colunas_ordem')],[FABRICA,null,'["situacao"]']);
+ assert.deepEqual(e.headers(),['Nome do produto','Cor','Categoria','Categoria de venda','Condição','Estoque',...PLAT_NAMES]);
+});

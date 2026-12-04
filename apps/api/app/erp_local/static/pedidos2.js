@@ -73,8 +73,10 @@ const pvColumns=[
 const PV_PICK_COL=34,PV_NUMBER_COL=214;
 const pvDefault=new Set(['data','cliente','total','situacao','status','envio','previsao_entrega','conta']);
 const PV_SO_NA_TELA=new Set(['status','envio','logistica']);
-// O Layout em A–Z (pt-BR); as dez novas começam desmarcadas. A escolha fica neste navegador.
-const pvLayoutColumns=()=>[...pvColumns].sort((a,b)=>pvAZ(a.label,b.label));
+// M-469 (04/12/2026): o Layout, a tabela e o Excel na ordem da pessoa (app.js, ordemLista), arrastando a linha no Layout;
+// a de fábrica é a de pvColumns. Caixinha e Pedido marketplace ficam parados. A escolha fica neste navegador.
+const PV_ORDEM={attr:'data-pv-ordem',colunas:['erp.pedidos2.colunas_ordem',()=>pvColumns],desenhar:()=>pvRender()};
+const pvLayoutColumns=()=>ordemLista(PV_ORDEM);
 const PV_COLUMNS_KEY='erp.pedidos2.colunas';
 let pvColumnChoice=null;
 function pvShown(key){
@@ -85,7 +87,7 @@ function pvColumnSet(keys,shown){
  pvShown('');for(const key of keys)pvColumnChoice[key]=shown;
  try{localStorage.setItem(PV_COLUMNS_KEY,JSON.stringify(Object.fromEntries(pvColumns.map(c=>[c.key,pvShown(c.key)]))));}catch(_){}
 }
-const pvVisible=()=>pvColumns.filter(c=>pvShown(c.key));
+const pvVisible=()=>pvLayoutColumns().filter(c=>pvShown(c.key));
 
 // ─── Filtros ─────────────────────────────────────────────────────────────────────────────────────
 // Barra (contrato §8): guardam o que está MARCADO; nada marcado (ou tudo) = sem filtro. Situação abre
@@ -592,9 +594,9 @@ function pvLayoutMenu(){
  const row=c=>{
   const filter=PV_FILTERABLE.has(c.key),on=filter&&pvLayoutOn(c.key),expanded=filter&&pvLayoutOpen.has(c.key);
   const link=filter?`<button type="button" class="p2-layout-link${on?' is-on':''}" data-pv-layout-filter="${c.key}" aria-expanded="${expanded}" aria-label="${on?'Filtro ligado':'Filtrar'}: ${esc(c.label)}">${on?'Filtro ligado':'Filtrar'}</button>`:'';
-  return `<div class="p2-layout-row" data-pv-layout-row="${c.key}"><label${c.key==='logistica'?pvTip(PV_LOGISTICA_DICA):''}><input type="checkbox" data-pv-column="${c.key}" ${pvShown(c.key)?'checked':''}>${esc(c.label)}</label>${link}</div>${expanded?pvLayoutBox(c.key):''}`;
+  return `<div class="p2-layout-row" data-pv-layout-row="${c.key}">${ordemAlca(PV_ORDEM,c.key)}<label${c.key==='logistica'?pvTip(PV_LOGISTICA_DICA):''}><input type="checkbox" data-pv-column="${c.key}" ${pvShown(c.key)?'checked':''}>${esc(c.label)}</label>${link}</div>${expanded?pvLayoutBox(c.key):''}`;
  };
- const menu=open?`<div class="catalog-bar-menu p2-layout-menu lst-menu pv-menu" data-pv-menu-box="layout" role="group" aria-label="Layout"><div class="catalog-bar-menu-head"><button type="button" data-pv-layout-all>Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-pv-layout-none>Limpar</button></div><div class="p2-layout-options">${pvLayoutColumns().map(row).join('')}</div></div>`:'';
+ const menu=open?`<div class="catalog-bar-menu p2-layout-menu lst-menu pv-menu" data-pv-menu-box="layout" role="group" aria-label="Layout"><div class="catalog-bar-menu-head"><button type="button" data-pv-layout-all>Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-pv-layout-none>Limpar</button>${ordemOriginal(PV_ORDEM)}</div><div class="p2-layout-options">${pvLayoutColumns().map(row).join('')}</div></div>`:'';
  return `<div class="catalog-bar-filter" data-pv-menu-wrap><button type="button" class="catalog-bar-button${pvLayoutFiltered()?' is-filtered':''}" data-pv-menu="layout" aria-haspopup="true" aria-expanded="${open}" title="Escolher as colunas que a lista mostra">Layout${catalogBarIcons.down}</button>${menu}</div>`;
 }
 function pvCount(){
@@ -763,8 +765,9 @@ function storeSalesPage(){
 }
 
 // ─── Desenho, foco e rolagem ─────────────────────────────────────────────────────────────────────
-// Redesenha mantendo o foco (e o cursor) onde a pessoa estava, a rolagem da página e a da moldura.
-const PV_FOCUS_ATTRS=['data-pv-focus','data-pv-option','data-pv-column','data-pv-layout-filter','data-pv-all','data-pv-none','data-pv-lall','data-pv-lnone','data-pv-lvalue','data-pv-skuopt','data-pv-menu','data-pv-page','data-pv-pick','data-pv-pick-all','data-pv-layout-all','data-pv-layout-none','data-pv-excel','data-pv-refresh','data-pv-data-clear','data-pv-data-atalho'];
+// Redesenha mantendo o foco (e o cursor) onde a pessoa estava, a rolagem da página, a da moldura e as do Layout: a do
+// menu e a de cada "Filtrar" aberto (busca nova de Produtos ou SKU volta ao alto).
+const PV_FOCUS_ATTRS=['data-pv-focus','data-pv-option','data-pv-column','data-pv-layout-filter','data-pv-all','data-pv-none','data-pv-lall','data-pv-lnone','data-pv-lvalue','data-pv-skuopt','data-pv-menu','data-pv-page','data-pv-pick','data-pv-pick-all','data-pv-layout-all','data-pv-layout-none','data-pv-ordem-original','data-pv-excel','data-pv-refresh','data-pv-data-clear','data-pv-data-atalho'];
 const pvSel=v=>String(v).replace(/["\\]/g,'\\$&');
 function pvFocusOf(el){
  if(!el||el===document.body||!el.getAttribute||!el.closest?.('#content'))return '';
@@ -779,6 +782,7 @@ let pvFrameLeft=0;
 // barra e a tabela aparecem na hora, dizendo "Carregando os pedidos…", e enchem quando a lista chega
 // (~0,5 s). Quando o estado chega, o desenho de sempre (render) assume, com o mesmo conteúdo.
 function pvSemEstado(){
+ if(ordemEspera())return; // M-466: com uma linha do Layout na mão, o desenho espera soltar
  if(!pvNaTela())return;
  document.body.dataset.ordersView='store';
  content.innerHTML=storeSalesPage();
@@ -789,7 +793,9 @@ function pvRender(){
  const a=document.activeElement,selector=pvFocusOf(a);let pos=null;
  if(selector&&a.dataset.pvFocus)try{pos=[a.selectionStart,a.selectionEnd];}catch(_){}
  const typed=selector&&a.matches?.(PV_QUERY_BOX)?a.value:null,y=window.scrollY;
+ const rolagens=['[data-pv-menu-box="layout"]',...a?.matches?.('[data-pv-skuq]')?[]:[...pvLayoutOpen].map(k=>`[data-pv-layout-box="${k}"] .p2-layout-values`)].map(s=>[s,document.querySelector(s)?.scrollTop]);
  if(state)render();else pvSemEstado();
+ for(const [s,top] of rolagens){const el=document.querySelector(s);if(el&&top)el.scrollTop=top;}
  if(window.scrollY!==y)try{window.scrollTo(0,y);}catch(_){}
  if(!selector)return;
  const el=document.querySelector(selector);if(!el||el.disabled)return;

@@ -20,7 +20,7 @@ const productViews=[['listings','Anúncios'],['product_ads','Produto x Anúncio'
 const productViewOn=id=>productsView===id||(id==='listings'&&productsView==='flex');
 function productViewTabs(){if(typeof flexAcessoEnsure==='function')flexAcessoEnsure();return `<div id="products-view-tabs" class="reference-tabs products-view-tabs" role="tablist" aria-label="Produtos e anúncios">${productViews.map(([id,label])=>`<button type="button" role="tab" data-products-view="${id}" aria-selected="${productViewOn(id)}" class="${productViewOn(id)?'active':''}">${label}</button>`).join('')}</div>`;}
 
-// Colunas na ordem do pedido (M-162 item 5): chave, nome (no Layout e no cabeçalho) e largura em px
+// Colunas na ordem de fábrica (M-162 item 5): chave, nome (no Layout e no cabeçalho) e largura em px
 // (a mesma do .lst-col-<chave> do bling-layout.css). Abre com 9: sem Equipe e sem os dois nomes. A
 // Situação tem 120 (eram 100) desde 30/11: "Nada a vincular" não cabia inteiro. M-274 (03/12/2026): "Código do
 // anúncio" e "Código do produto" no lugar de "SKU do…" (cabeçalho, Layout e Excel); as chaves não mudam.
@@ -40,7 +40,9 @@ function anuColumnSet(keys,shown){
  anuColumnShown('');for(const key of keys)anuColumnChoice[key]=shown;
  try{localStorage.setItem(ANU_COLUMNS_KEY,JSON.stringify(Object.fromEntries(anuColumns.map(c=>[c.key,anuColumnShown(c.key)]))));}catch(_){}
 }
-const anuVisibleColumns=()=>anuColumns.filter(c=>anuColumnShown(c.key));
+// M-467 (04/12/2026): a ordem das colunas é a da pessoa, pelo menu Layout (app.js, ordemLista): tabela, Layout e Excel.
+const ANU_ORDEM={attr:'data-lst-ordem',colunas:['erp.produtos2.anuncios.colunas_ordem',()=>anuColumns],desenhar:foco=>{anuRender();anuRefocus(foco);}};
+const anuVisibleColumns=()=>ordemLista(ANU_ORDEM).filter(c=>anuColumnShown(c.key));
 
 // Filtros: cada um guarda o que foi DESMARCADO (tudo marcado = sem filtro; nada marcado = nenhuma
 // linha, sem perguntar ao ERP). Plataforma, Contas e Equipes são os botões da barra e também o
@@ -286,7 +288,8 @@ function anuPager(){return lstPager(anuOffset,Number(anuData?.total||0),ANU_PAGE
 // Anúncios e Produto x Anúncio (produto-anuncio.js) desenham a barra e o Layout com as MESMAS funções
 // e tratam os mesmos cliques (data-lst-…); só uma das duas está na tela por vez. O que muda fica no
 // objeto da aba, que lstT() devolve (anuTab aqui, pxaTab lá):
-//   escopo e barId; columns [{key,label,width}] do Layout, shown(key) e set(keys,marcadas) (a escolha
+//   escopo e barId; ordem (M-467: a que o columns segue);
+//   columns [{key,label,width}] do Layout, shown(key) e set(keys,marcadas) (a escolha
 //   fica neste navegador); filterNames, off ({chave: Set do que foi DESMARCADO}), options(chave) →
 //   [[valor,texto]], layoutFilters ({coluna: [chaves do "Filtrar"]}) e, se a aba tiver, neutral
 //   ({chave: [o desmarcado que vale como "sem filtro"]}); query() e search(texto);
@@ -390,9 +393,9 @@ function lstLayoutMenu(t){
  const row=c=>{
   const keys=t.layoutFilters[c.key],on=!!keys&&keys.some(k=>lstFilterOn(t,k)),expanded=!!keys&&anuLayoutOpen.has(c.key);
   const link=keys?`<button type="button" class="p2-layout-link${on?' is-on':''}" data-lst-layout-filter="${c.key}" aria-expanded="${expanded}" aria-label="${on?'Filtro ligado':'Filtrar'}: ${esc(c.label)}">${on?'Filtro ligado':'Filtrar'}</button>`:'';
-  return `<div class="p2-layout-row" data-lst-layout-row="${c.key}"><label><input type="checkbox" data-lst-column="${c.key}" ${t.shown(c.key)?'checked':''}>${esc(c.label)}</label>${link}</div>${expanded?lstLayoutBox(t,c.key):''}`;
+  return `<div class="p2-layout-row" data-lst-layout-row="${c.key}">${ordemAlca(t.ordem,c.key)}<label><input type="checkbox" data-lst-column="${c.key}" ${t.shown(c.key)?'checked':''}>${esc(c.label)}</label>${link}</div>${expanded?lstLayoutBox(t,c.key):''}`;
  };
- const menu=open?`<div class="catalog-bar-menu p2-layout-menu lst-menu" data-lst-menu-box="layout" role="group" aria-label="Layout"><div class="catalog-bar-menu-head"><button type="button" data-lst-layout-all>Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-lst-layout-none>Limpar</button></div><div class="p2-layout-options">${t.columns.map(row).join('')}</div></div>`:'';
+ const menu=open?`<div class="catalog-bar-menu p2-layout-menu lst-menu" data-lst-menu-box="layout" role="group" aria-label="Layout"><div class="catalog-bar-menu-head"><button type="button" data-lst-layout-all>Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-lst-layout-none>Limpar</button>${ordemOriginal(t.ordem)}</div><div class="p2-layout-options">${t.columns.map(row).join('')}</div></div>`:'';
  return `<div class="catalog-bar-filter" data-lst-menu-wrap><button type="button" class="catalog-bar-button${lstLayoutFiltered(t)?' is-filtered':''}" data-lst-menu="layout" aria-haspopup="true" aria-expanded="${open}" title="Escolher as colunas que a lista mostra">Layout${catalogBarIcons.down}</button>${menu}</div>`;
 }
 // A barra: Buscar | Plataforma | Contas | Equipes | Layout | Excel | Atualizar | contador. `atualizar` é
@@ -405,7 +408,7 @@ function lstBar(t,count,atualizar){
 function lstFilterChanged(t,focus){t.changed();anuRender();anuRefocus(focus);}
 // A aba Anúncios no formato de lstT().
 const anuTab={
- escopo:'anuncios',barId:'anuncios-bar',columns:anuColumns,filterNames:anuFilterNames,layoutFilters:anuLayoutFilters,off:anuOff,neutral:ANU_NEUTRO,codes:anuCodigos,
+ escopo:'anuncios',barId:'anuncios-bar',ordem:ANU_ORDEM,get columns(){return ordemLista(ANU_ORDEM);},filterNames:anuFilterNames,layoutFilters:anuLayoutFilters,off:anuOff,neutral:ANU_NEUTRO,codes:anuCodigos,
  options:anuOptions,shown:anuColumnShown,set:anuColumnSet,
  query:()=>anuQuery,search(value){anuQuery=value;anuOffset=0;if(anuOnTab())anuRender();},
  changed(){anuOffset=0;},page(step){anuOffset=Math.max(0,anuOffset+ANU_PAGE*step);},
@@ -464,7 +467,7 @@ async function anuExcel(){
   if(!r.ok||!d||!Array.isArray(d.rows))throw new Error(d?.message||'Não foi possível montar a planilha.');
   const rows=d.rows.map(anuWithOverlay);
   if(!rows.length){message('Nenhum anúncio nesta seleção.',true);return;}
-  // Com a Situação na planilha e algum "Nada a vincular" nela, o Motivo vai ao lado.
+  // Com a Situação na planilha e algum "Nada a vincular" nela, o Motivo vai no fim.
   const sheet=cols.some(c=>c.key==='situacao')&&rows.some(r=>r.motivo)?[...cols,{key:'motivo',label:'Motivo',width:240}]:cols;
   xlsxDownload(`anuncios-${localDay()}.xlsx`,xlsxWorkbook('Anúncios',sheet.map(c=>c.label),rows.map(row=>sheet.map(c=>anuExcelValue(c.key,row))),{widths:sheet.map(c=>Math.max(8,Math.round(c.width/7)))}));
   message(`Planilha com ${plural(rows.length,'anúncio','anúncios')} baixada.`);
@@ -931,7 +934,7 @@ async function anuVirtualSave(pop,{enter=false,focus=enter}={}){
 // ─── Desenho, foco e eventos ─────────────────────────────────────────────────────────────────────
 // Redesenha mantendo o foco (e o cursor) onde a pessoa estava: um campo (data-lst-focus), uma caixa
 // de um menu ou um botão da aba. A resposta do ERP chega depois e redesenha de novo: o foco fica.
-const ANU_FOCUS_ATTRS=['data-lst-focus','data-lst-option','data-lst-cod','data-lst-column','data-lst-layout-filter','data-lst-all','data-lst-none','data-lst-layout-all','data-lst-layout-none','data-lst-menu','data-lst-anchor','data-lst-page','data-lst-excel','data-lst-fora-mostrar','data-lst-fora-voltar','data-lst-vinc-item','data-atualizar-modo','data-atualizar-conta','data-atualizar-menu','data-atualizar-go'];
+const ANU_FOCUS_ATTRS=['data-lst-focus','data-lst-option','data-lst-cod','data-lst-column','data-lst-layout-filter','data-lst-all','data-lst-none','data-lst-layout-all','data-lst-layout-none','data-lst-ordem-original','data-lst-menu','data-lst-anchor','data-lst-page','data-lst-excel','data-lst-fora-mostrar','data-lst-fora-voltar','data-lst-vinc-item','data-atualizar-modo','data-atualizar-conta','data-atualizar-menu','data-atualizar-go'];
 function anuFocusOf(el){
  if(!el||el===document.body||!el.getAttribute)return '';
  const attr=ANU_FOCUS_ATTRS.find(a=>el.hasAttribute(a));if(!attr)return '';

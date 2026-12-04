@@ -617,6 +617,19 @@ html[data-tema] .p2-side .p2-moves:not(.p2-parts) .p2-col-qty{width:52px}
 .catalog-bar .p2-layout-menu label[hidden]{display:none}
 /* M-294 (02/12/2026): no "Filtrar" da Prioridade, as tags ficam dentro de "Com prioridade", com recuo de 26px. */
 .catalog-bar .p2-layout-menu label.p2-layout-sub{padding-left:26px}
+/* M-466 (04/12/2026): a ordem das colunas pelo Layout (app.js, ordemLista) — a alça no recuo do menu, sem mudar a linha;
+   a linha levantada (o fundo dela vai 8px à esquerda, até embaixo da alça) e o traço de onde ela entra. */
+.ordem-alca{flex:none;align-self:stretch;position:relative;width:12px;margin:0 -12px 0 -8px;opacity:0;cursor:grab;touch-action:none}
+.ordem-alca::before{content:"";position:absolute;left:3px;top:50%;width:6px;height:12px;margin-top:-6px;background:conic-gradient(at 1px 1px,transparent 75%,rgb(107,114,128) 0) 0 0/3px 4px}
+:hover>.ordem-alca,.ordem-levantada>.ordem-alca{opacity:1}
+/* Sem o :active, o Chrome joga o toque na caixinha ao lado. */
+.ordem-alca:active{cursor:grabbing}
+.ordem-alca+label{-webkit-user-select:none;user-select:none}
+.p2-layout-options>.ordem-levantada{position:relative;z-index:2;background:var(--tema-cabecalho);box-shadow:-8px 0 var(--tema-cabecalho),0 4px 12px rgba(15,23,41,.18)}
+.ordem-traco{position:absolute;left:8px;right:8px;z-index:3;height:2px;margin-top:-1px;background:var(--tema-forte);pointer-events:none}
+.catalog-bar-menu-head:has(>.ordem-original){gap:6px;white-space:nowrap}
+/* Com a barra de rolagem sempre à vista (15px), a linha do alto encosta nela: sem rolar para o lado. */
+.p2-layout-menu:has(.ordem-original){overflow-x:hidden}
 /* M-371 (03/12/2026): embaixo de Estoque, uma linha por tag de envio (recuo de 24px, o saldo à direita) e, embaixo
    delas, o quadro do filtro (recuo de 4px): 40px para Geral e as tags e três colunas iguais. O mesmo quadro no botão
    Estoque da barra (256px) e no Excel (750px, a coluna dele mais larga, para os títulos caberem); o menu rola. */
