@@ -40,12 +40,13 @@ const transpile = (codigo) => ts.transpileModule(codigo, { compilerOptions: { ta
 {
   const script = compileScript(descriptor, { id: 'pricing-tab', inlineTemplate: false })
   for (const b of ['TABS', 'ABAS_DE_CIMA', 'abasVisiveis', 'abaDeCima', 'podeTarefas', 'verTarefas', 'verResumo', 'podeConferencia',
-    'departamentosDasTarefas', 'departamentoAtualNome']) {
+    'departamentosDasTarefas']) {
     assert.ok(script.bindings[b], `${b} no script`)
   }
   // M-395: o contador de Tarefas saiu inteiro (nada mais o lê). 04/12/2026: o id do
   // departamento aberto também (as Tarefas e o Resumo recebem a lista de todos).
-  for (const b of ['totalTarefas', 'carregarTotalTarefas', 'DEPT_ICONS', 'segmentoAtualId']) {
+  // M-427: e o nome dele (só o aviso da Conferência o lia).
+  for (const b of ['totalTarefas', 'carregarTotalTarefas', 'DEPT_ICONS', 'segmentoAtualId', 'departamentoAtualNome']) {
     assert.ok(!script.bindings[b], `${b} saiu`)
   }
   const t = compileTemplate({ source: tpl, filename, id: 'pricing-tab', compilerOptions: { isTS: true } })
@@ -150,15 +151,13 @@ assert.match(fs.readFileSync(path.resolve(__dirname, '../composables/useCan.ts')
     { id: 'raiz-ele', parent_id: null, slug: 'eletro', name: 'Eletro' },
   ])
   const DEPARTMENTS = Vue.ref([{ value: 'celular', label: 'Celular' }, { value: 'eletro', label: 'Eletro' }, { value: 'mala', label: 'Mala' }])
-  const dept = Vue.ref('celular')
-  const department = Vue.computed(() => dept.value)
   const codigo = [
-    pegar('departamentoAtualNome'),
     pegar('departamentosDasTarefas'),
-    'return { departamentosDasTarefas, departamentoAtualNome }',
+    'return { departamentosDasTarefas }',
   ].join('\n')
-  const s = new Function('computed', 'allSegments', 'department', 'DEPARTMENTS', transpile(codigo))(
-    Vue.computed, allSegments, department, DEPARTMENTS,
+  // Sem o departamento aberto: a lista não depende dele (nenhuma tarefa some ao trocar de botão).
+  const s = new Function('computed', 'allSegments', 'DEPARTMENTS', transpile(codigo))(
+    Vue.computed, allSegments, DEPARTMENTS,
   )
   // Todos os botões de departamento, na ordem deles, com a raiz de cada um (o segment_id das
   // contas, para criar a tarefa); quem não tem a raiz em /api/segments fica sem o id.
@@ -167,11 +166,6 @@ assert.match(fs.readFileSync(path.resolve(__dirname, '../composables/useCan.ts')
     { slug: 'eletro', nome: 'Eletro', segmentId: 'raiz-ele' },
     { slug: 'mala', nome: 'Mala', segmentId: '' },
   ])
-  assert.equal(s.departamentoAtualNome.value, 'Celular')
-  dept.value = 'eletro'
-  assert.equal(s.departamentoAtualNome.value, 'Eletro')
-  // A lista não depende do departamento aberto (nenhuma tarefa some ao trocar de botão).
-  assert.deepEqual(s.departamentosDasTarefas.value.map((d) => d.slug), ['celular', 'eletro', 'mala'])
   // Sem /api/segments (quem vê a Tabela sem a permissão segmentos): sem o id da raiz, mas
   // com o slug, que é com o que as listas leem.
   allSegments.value = []
@@ -315,8 +309,8 @@ assert.match(fs.readFileSync(path.resolve(__dirname, '../composables/useCan.ts')
   const iResumo = tpl.indexOf(`<section v-else-if="tab === 'resumo'">`)
   const iFat = tpl.indexOf(`<FaturamentoPainel v-else-if="tab === 'faturamento'" embutido />`)
   assert.ok(iTabela > 0 && iConf > iTabela && iTarefas > iConf && iResumo > iTarefas && iFat > iResumo, 'na corrente v-if, antes do Faturamento')
-  // A Conferência: o departamento aberto (o slug do ?dept=) e o nome do botão dele.
-  assert.match(tpl.slice(iConf, iTarefas), /^<section v-else-if="tab === 'conferencia'">\s*<PrecosConferencia :departamento="department" :departamento-nome="departamentoAtualNome" \/>\s*<\/section>/)
+  // A Conferência: o departamento aberto (o slug do ?dept=) e todos, para o Layout dela (M-427).
+  assert.match(tpl.slice(iConf, iTarefas), /^<section v-else-if="tab === 'conferencia'">\s*<PrecosConferencia :departamento="department" :centros="departamentosDasTarefas" \/>\s*<\/section>/)
   // Tarefas e Resumo: todos os departamentos (o filtro Departamento ▾ é de dentro).
   assert.match(tpl.slice(iTarefas, iResumo), /^<section v-else-if="tab === 'tarefas'">\s*<PrecosTarefas :departamentos="departamentosDasTarefas" \/>\s*<\/section>/,
     'M-395: sem o @mudou (ele só relia o "Tarefas (N)")')
@@ -335,7 +329,7 @@ assert.match(fs.readFileSync(path.resolve(__dirname, '../composables/useCan.ts')
   const resumo = fs.readFileSync(path.resolve(__dirname, '../components/PrecosResumo.vue'), 'utf8')
   assert.match(resumo, /departamentos\?: /, 'o Resumo também recebe a lista')
   const conf = fs.readFileSync(path.resolve(__dirname, '../components/PrecosConferencia.vue'), 'utf8')
-  assert.match(conf, /defineProps<\{ departamento\?: string; departamentoNome\?: string \}>\(\)/)
+  assert.match(conf, /defineProps<\{ departamento\?: string; centros: \{ slug: string; nome: string; segmentId: string \}\[\] \}>\(\)/)
 }
 
 // ---------------------------------------------------------------- trocar de aba e de departamento

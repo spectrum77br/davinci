@@ -3,7 +3,7 @@
 //  - 1ª fileira: a plataforma, uma por vez: Shopee | Mercado Livre | Amazon | TikTok;
 //  - 2ª fileira: Resumo | Horário | Conferência; trocar a plataforma mantém a escolhida;
 //  - os links antigos (?conf=, com ou sem ?execucao= e ?horario=) abrem a plataforma certa;
-//  - departamento sem conferência mostra só o aviso.
+//  - o departamento aberto (qualquer centro de custo) vai para o relatório.
 // Roda o <script setup> de verdade (rota e roteador de mentira) e desenha o template no
 // servidor. O que cada aba mostra (e o TikTok sem chamada nenhuma) está no
 // marketing-conferencia-sfc.cjs; as fileiras de cima e as permissões, no
@@ -21,7 +21,7 @@ const transpile = (source) => ts.transpileModule(source, {
 }).outputText
 const ler = (rel) => fs.readFileSync(path.join(__dirname, '..', rel), 'utf8')
 
-// A lib de verdade (as plataformas e o grupo do departamento).
+// A lib de verdade (as plataformas).
 const L = {}
 new Function('exports', 'require', transpile(ler('lib/conferencia.ts')))(L, () => { throw new Error('lib sem import') })
 
@@ -33,17 +33,18 @@ assert.deepEqual(compilado.errors, [])
 const mod = {}
 new Function('exports', 'require', transpile(compilado.code))(mod, require)
 
-const NOMES = ['ABAS_PLATAFORMA', 'SUB_ABAS', 'plataforma', 'subAba', 'semConferencia', 'abrirPlataforma', 'abrirSubAba']
+const NOMES = ['ABAS_PLATAFORMA', 'SUB_ABAS', 'plataforma', 'subAba', 'abrirPlataforma', 'abrirSubAba']
 const script = transpile(descriptor.scriptSetup.content.replace(/^import [\s\S]*?from '[^']+'\n/gm, ''))
-function montar({ query = {}, departamento = 'celular', departamentoNome = 'Celular' } = {}) {
+const CENTROS = ['celular', 'eletro', 'mala'].map((slug) => ({ slug, nome: slug, segmentId: '' }))
+function montar({ query = {}, departamento = 'celular' } = {}) {
   const route = { query: { ...query } }
   const trocas = []
   const router = { replace: (r) => { trocas.push(r.query); route.query = r.query } }
-  const props = Vue.reactive({ departamento, departamentoNome })
+  const props = Vue.reactive({ departamento, centros: CENTROS })
   const s = new Function(
-    'ref', 'computed', 'defineProps', 'useRoute', 'useRouter', 'grupoDoDepartamento', 'PLATAFORMAS',
+    'ref', 'defineProps', 'useRoute', 'useRouter', 'PLATAFORMAS',
     `${script}\nreturn { ${NOMES.join(', ')} }`,
-  )(Vue.ref, Vue.computed, () => props, () => route, () => router, L.grupoDoDepartamento, L.PLATAFORMAS)
+  )(Vue.ref, () => props, () => route, () => router, L.PLATAFORMAS)
   return { s, trocas, props }
 }
 
@@ -51,8 +52,11 @@ async function desenhar({ s, props }) {
   const app = Vue.createSSRApp({ setup: () => ({ ...s, ...Vue.toRefs(props) }), render: mod.render })
   app.config.warnHandler = (msg) => { throw new Error(msg) }
   app.component('MarketingConferencia', {
-    props: ['plataforma', 'aba', 'departamento'],
-    setup: (p) => () => Vue.h('section', { 'data-relatorio': `${p.plataforma}/${p.aba}/${p.departamento}` }),
+    props: ['plataforma', 'aba', 'departamento', 'centros'],
+    setup: (p) => () => {
+      assert.deepEqual(p.centros, CENTROS, 'os centros de custo da Tabela de Preços')
+      return Vue.h('section', { 'data-relatorio': `${p.plataforma}/${p.aba}/${p.departamento}` })
+    },
   })
   return (await renderToString(app)).replace(/<!--[\s\S]*?-->/g, '')
 }
@@ -106,12 +110,11 @@ const fileira = (html, dado) => {
   threema.s.abrirPlataforma('ml', [])
   assert.deepEqual([threema.s.plataforma.value, threema.trocas], ['ml', [{ execucao: 'e-ml', conf: 'ml' }]])
 
-  // Departamento que não é Celular, Eletro nem Mala (centro de custo novo): só o aviso.
+  // Centro de custo novo: as mesmas abas (M-427).
   t.props.departamento = 'brinquedos'
-  t.props.departamentoNome = 'Brinquedos'
   html = await desenhar(t)
-  assert.doesNotMatch(html, /data-relatorio|aba-padrao/)
-  assert.match(html, /A Conferência é de Celular, Eletro e Mala: Brinquedos não tem conferência\./)
+  assert.equal(fileira(html, 'data-abas-plataforma').length, 4)
+  assert.ok(html.includes('data-relatorio="shopee/conferencia/brinquedos"'))
 
   console.log('pricing-conferencia-sfc: ok')
 })().catch((e) => {

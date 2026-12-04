@@ -32,11 +32,8 @@
  *
  * 04/12/2026 (pedido do Marco): a Conferência saiu do Marketing e virou a
  * sub-aba "Conferência" da Tabela de Preços (pages/pricing/[tab].vue,
- * /pricing/conferencia), que é por departamento. Com `departamento` (o slug do
- * ?dept=), o Resumo mostra só a coluna do grupo dele por semana (Celular, Eletro
- * ou Mala — os mesmos números da coluna dele na planilha de 4, sem o Geral) e o
- * Excel pede ?grupo= ao servidor. Sem
- * `departamento`, a planilha de 4 colunas. A permissão é a mesma (`marketing`).
+ * /pricing/conferencia), que é por departamento. A permissão é a mesma
+ * (`marketing`).
  *
  * 04/12/2026 (M-425): a plataforma (Shopee | Mercado Livre | Amazon | TikTok) e
  * o que aparece dela (Resumo | Horário | Conferência) são abas, montadas pelo
@@ -44,12 +41,18 @@
  * (quem recebe fica em Cadastros › Envios Threema), Recalcular, o título e os
  * avisos de baixo. O Resumo mostra o semanal pronto mais novo da plataforma (ou
  * o relatório do link, ?execucao=); a rodada coletando não troca a tabela. O
- * TikTok ainda não existe no servidor: mostra tudo "—" e não chama rota nenhuma.
+ * TikTok ainda não tem relatório no servidor: mostra tudo "—".
+ *
+ * 04/12/2026 (M-427): a barra Layout | Excel | Atualizar | "Atualizado em". O
+ * Layout escolhe os centros de custo (abre só com o departamento aberto na Tabela
+ * de Preços) e o modo de exibição; o Atualizar, por plataforma ou Geral, ficou no
+ * lugar do Tipo e do Gerar agora.
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
-  AlertTriangle, Ban, ChevronRight, FileCode, FileJson, FileSpreadsheet, FileText, Loader2, Play,
+  AlertTriangle, Ban, ChevronDown, ChevronRight, Download, FileCode, FileJson, FileText, Loader2, RefreshCw,
 } from 'lucide-vue-next'
+import { PopoverClose, PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { apiErrMsg } from '~/lib/apiError'
 import {
   ERROS_CONFERENCIA, GRUPOS_PLANILHA,
@@ -63,17 +66,18 @@ import { isoToday } from '~/lib/date'
 // Quem monta é o components/PrecosConferencia.vue, que tem as abas:
 //  - plataforma: a aba aberta (trocou, a tela troca para o relatório da nova);
 //  - aba: o que mostrar dela;
-//  - departamento: o aberto na Tabela de Preços (o slug do ?dept=).
+//  - departamento: o aberto na Tabela de Preços (o slug do ?dept=);
+//  - centros: os botões de departamento dela, A–Z: os centros de custo do Layout
+//    (sem /api/segments, a lista fixa da página, sem o segmentId).
+type Centro = { slug: string; nome: string; segmentId: string }
 const props = defineProps<{
   plataforma: Plataforma | 'tiktok'
   aba: 'resumo' | 'horario' | 'conferencia'
   departamento?: string
+  centros: Centro[]
 }>()
 // O relatório do link é de outro marketplace: quem monta abre a aba dele.
 const emit = defineEmits<{ 'outra-plataforma': [p: Plataforma] }>()
-// O grupo do relatório que este departamento mostra; null = a planilha inteira
-// (sem departamento).
-const grupo = computed(() => grupoDoDepartamento(props.departamento))
 
 const { api } = useApi()
 const toasts = useToasts()
@@ -82,7 +86,7 @@ const route = useRoute()
 const router = useRouter()
 
 // O prefixo continua o da Shopee (o router é um só): o marketplace vai no
-// ?plataforma= da lista, do "Gerar agora" e das contas.
+// ?plataforma= da lista e das contas.
 const BASE = '/api/marketing/conferencia-shopee'
 // Enquanto coleta, relê a cada 20 s (contrato da tela).
 const INTERVALO_ACOMPANHAMENTO = 20_000
@@ -99,7 +103,7 @@ const PILL_TOM: Record<string, string> = {
 }
 const ROTULO_GRUPO: Record<string, string> = { celular: 'Celular', eletro: 'Eletro', mala: 'Mala' }
 const FORMATOS: { fmt: Formato; rotulo: string; icone: any; dica: string }[] = [
-  { fmt: 'xlsx', rotulo: 'Excel', icone: FileSpreadsheet, dica: 'Planilha com as 4 semanas' },
+  { fmt: 'xlsx', rotulo: 'Excel', icone: Download, dica: 'Planilha com as 4 semanas' },
   { fmt: 'csv', rotulo: 'CSV', icone: FileText, dica: 'Separado por ";" com vírgula decimal (abre no Excel)' },
   { fmt: 'md', rotulo: 'MD', icone: FileText, dica: 'Texto (Markdown)' },
   { fmt: 'json', rotulo: 'JSON', icone: FileJson, dica: 'Dados brutos do relatório' },
@@ -111,25 +115,48 @@ const FORMATOS_NA_TELA = FORMATOS.filter((f) => f.fmt === 'xlsx')
 
 // Quem coleta em cada marketplace, nas frases da tela: na Shopee é o robô do
 // Mac pelo AdsPower; no ML e na Amazon é o servidor, pelas APIs e pelo Bling.
-const COLETA_TXT: Record<Plataforma, { confirmar: string; iniciada: string; andamento: string }> = {
-  shopee: {
-    confirmar: 'O robô do Mac abre o perfil de cada conta no AdsPower, uma de cada vez.',
-    iniciada: 'O robô do Mac vai passar conta por conta. Esta tela acompanha sozinha.',
-    andamento: 'O robô do Mac abre uma conta por vez.',
-  },
-  ml: {
-    confirmar: 'O servidor lê as vendas e o Ads do Mercado Livre pela API, conta por conta (sem abrir o AdsPower). '
-      + 'Afiliados ficam "não coletado" nesta versão.',
-    iniciada: 'O servidor vai passar conta por conta (vendas e Ads pela API). Esta tela acompanha sozinha.',
-    andamento: 'O servidor lê uma conta por vez: vendas e Ads pela API do Mercado Livre.',
-  },
-  amazon: {
-    confirmar: 'O servidor lê as vendas, conta por conta (sem abrir o AdsPower). '
-      + 'O Ads da Amazon fica "aguardando acesso" até a API de Ads ser liberada.',
-    iniciada: 'O servidor vai passar conta por conta (vendas). Esta tela acompanha sozinha.',
-    andamento: 'O servidor lê uma conta por vez: só as vendas (o Ads da Amazon ainda aguarda acesso).',
-  },
+const COLETA_TXT: Record<Plataforma, string> = {
+  shopee: 'O robô do Mac abre uma conta por vez.',
+  ml: 'O servidor lê uma conta por vez: vendas e Ads pela API do Mercado Livre.',
+  amazon: 'O servidor lê uma conta por vez: só as vendas (o Ads da Amazon ainda aguarda acesso).',
 }
+
+// ---------- Layout: os centros de custo marcados e o modo de exibição (M-427)
+// Valem para as 4 plataformas e as 3 abas; recarregar a página volta ao padrão.
+
+const slugsMarcados = ref<string[]>([])
+const centrosMarcados = computed(() => props.centros.filter((c) => slugsMarcados.value.includes(c.slug)))
+const filtroLigado = computed(() => centrosMarcados.value.length < props.centros.length)
+
+function marcarCentros(quais: Centro[]) {
+  slugsMarcados.value = quais.map((c) => c.slug)
+}
+// Só o departamento aberto na Tabela de Preços; sem ele na lista, todos.
+watch(() => props.departamento, (slug) => {
+  const dele = props.centros.filter((c) => c.slug === slug)
+  marcarCentros(dele.length ? dele : props.centros)
+}, { immediate: true })
+
+type Modo = 'diario' | 'semanal' | 'quinzenal' | 'mensal'
+const MODOS: { chave: Modo; rotulo: string }[] = [
+  { chave: 'diario', rotulo: 'Diário' },
+  { chave: 'mensal', rotulo: 'Mensal' },
+  { chave: 'quinzenal', rotulo: 'Quinzenal' },
+  { chave: 'semanal', rotulo: 'Semanal' },
+]
+const modo = ref<Modo>('semanal')
+
+// A linha do Layout com as opções à vista (uma por vez).
+const linhaAberta = ref<'centros' | 'modo' | null>(null)
+function abrirLinha(l: 'centros' | 'modo') {
+  linhaAberta.value = linhaAberta.value === l ? null : l
+}
+
+// O grupo do relatório, com um centro só marcado.
+const grupo = computed(() => {
+  const [c, outro] = centrosMarcados.value
+  return outro ? null : grupoDoDepartamento(c?.slug)
+})
 
 // ---------- o relatório do Resumo
 
@@ -236,7 +263,6 @@ watch(() => props.plataforma, () => {
   execucoes.value = []
   detalhe.value = null
   carregandoDetalhe.value = false
-  andamentoAberto.value = false
   void iniciar(pedida)
 })
 
@@ -244,7 +270,6 @@ watch(() => props.plataforma, () => {
 
 const emAndamento = computed(() => execucoes.value.find((e) => e.status === 'coletando') ?? null)
 const andamento = ref<DetalheExecucao | null>(null)
-const andamentoAberto = ref(false)
 const coletas = computed<Coleta[]>(() => andamento.value?.coletas ?? [])
 
 let timer: number | undefined
@@ -271,7 +296,6 @@ watch(() => emAndamento.value?.id, acompanhar)
 /** A rodada acabou: o semanal que ficou pronto passa a ser o da tabela; parcial e cancelada, não. */
 function terminou({ execucao }: DetalheExecucao) {
   execucoes.value = execucoes.value.map((e) => (e.id === execucao.id ? execucao : e))
-  andamentoAberto.value = false
   if (execucao.status !== 'pronto') return
   if (execucao.tipo === 'semanal') return semanalNovo()
   toasts.success('Conferência pronta', 'É parcial: o Resumo continua na última semana fechada.')
@@ -330,53 +354,42 @@ function detalheColeta(c: Coleta): string {
   return partes.join(' · ')
 }
 
-// ---------- ações: gerar, cancelar
+// ---------- Atualizar (M-424): uma plataforma ou Geral, com o Tipo decidido pelo servidor
 
-const tipoNovo = ref<'semanal' | 'parcial'>('semanal')
-const gerando = ref(false)
-const cancelando = ref(false)
+const OPCOES_ATUALIZAR = [
+  { chave: 'amazon', rotulo: 'Amazon' },
+  { chave: 'geral', rotulo: 'Geral' },
+  { chave: 'ml', rotulo: 'Mercado Livre' },
+  { chave: 'shopee', rotulo: 'Shopee' },
+  { chave: 'tiktok', rotulo: 'TikTok' },
+]
+const AVISO_DA_SITUACAO = { iniciada: 'success', ja_atualizando: 'warning', sem_leitura: 'warning', erro: 'error' } as const
+const atualizando = ref(false)
 
-// Só o 409 de "já tem uma coletando": o 409 de nenhuma loja ativa
-// (conferencia_sem_contas) tem outra causa e cai na frase dele.
-function erroJaColetando(e: any): boolean {
-  return e?.data?.detail?.code === 'conferencia_em_andamento'
-}
-
-async function gerar() {
-  const p = props.plataforma
-  if (gerando.value || p === 'tiktok') return
-  const txt = COLETA_TXT[p]
-  const qual = tipoNovo.value === 'parcial' ? 'parcial (domingo até ontem)' : 'da semana fechada (domingo a sábado)'
-  if (!window.confirm(
-    `Gerar agora a conferência ${infoPlataforma(p).da} ${qual}?\n\n${txt.confirmar} `
-    + 'Num domingo a parcial vira semanal (ainda não tem dia na semana).',
-  )) return
-  gerando.value = true
+async function atualizar(qual: string) {
+  if (atualizando.value) return
+  atualizando.value = true
   try {
-    // ?plataforma= como na lista e nas contas; o corpo leva o mesmo valor.
-    await api(`${BASE}/execucoes?plataforma=${p}`, {
-      method: 'POST', body: { tipo: tipoNovo.value, plataforma: p },
-    })
-    toasts.success('Conferência iniciada', txt.iniciada)
-    await verAndamento(p)
+    // Uma linha por plataforma pedida, com a mensagem pronta.
+    const linhas = await api<{ situacao: keyof typeof AVISO_DA_SITUACAO; mensagem: string }[]>(
+      `${BASE}/atualizar`, { method: 'POST', body: { plataforma: qual } },
+    )
+    for (const l of linhas) toasts[AVISO_DA_SITUACAO[l.situacao]](l.mensagem)
+    // A rodada nova da plataforma aberta aparece no andamento.
+    if (props.plataforma !== 'tiktok') await reler()
   } catch (e: any) {
-    if (erroJaColetando(e)) {
-      toasts.warning('Já tem uma conferência coletando', 'Espere ela terminar ou cancele antes de gerar outra.')
-      await verAndamento(p)
-    } else {
-      toasts.error('Não consegui gerar a conferência', apiErrMsg(e, ERROS_CONFERENCIA))
-    }
+    toasts.error('Não consegui atualizar', apiErrMsg(e, ERROS_CONFERENCIA))
   } finally {
-    gerando.value = false
+    atualizando.value = false
   }
 }
 
-/** Abre o andamento da rodada que está coletando (se a pessoa continua na plataforma dela). */
-async function verAndamento(p: Plataforma) {
-  if (p !== props.plataforma) return
-  await reler()
-  if (p === props.plataforma) andamentoAberto.value = true
-}
+// A hora dos números da tabela, e não a da última rodada (a parcial não entra nela).
+const atualizadoEm = computed(() => `Atualizado em ${dataHoraBr(rel.value?.gerado_em) || '—'}`)
+
+// ---------- a rodada coletando: cancelar
+
+const cancelando = ref(false)
 
 async function cancelar() {
   const e = emAndamento.value
@@ -468,13 +481,29 @@ function semanasFechadas(): SemanaPeriodo[] {
 
 // As linhas, colunas, textos e cores já prontos. Sem relatório semanal pronto (e no
 // TikTok), a mesma tabela com tudo "—".
-const planilha = computed(() => planilhaResumo(
-  rel.value ?? { semanas: semanasFechadas(), grupos: [], geral: { contas: 0, sem_dados: 0, semanas: [] } },
-  grupo.value,
-))
-// Quantas colunas cada semana tem: 4 (Celular · Eletro · Mala · Geral) ou 1 (a do departamento).
+// Só as colunas dos centros marcados. O Geral soma todos: com algum desmarcado, sai. Centro
+// que o relatório não tem (novo): "—".
+const planilha = computed(() => {
+  const p = planilhaResumo(
+    rel.value ?? { semanas: semanasFechadas(), grupos: [], geral: { contas: 0, sem_dados: 0, semanas: [] } },
+  )
+  if (!p) return p
+  const grupos: { chave: string; rotulo: string }[] = centrosMarcados.value.map((c) => ({ chave: c.slug, rotulo: c.nome }))
+  if (!filtroLigado.value) grupos.push({ chave: 'geral', rotulo: 'Geral' })
+  const colunas = grupos.map((g) => p.grupos.findIndex((x) => x.chave === g.chave))
+  return {
+    ...p,
+    grupos,
+    linhas: p.linhas.map((l) => ({
+      ...l,
+      valores: l.valores.map((semana) => colunas.map((i) => semana[i] ?? '—')),
+      variacoes: colunas.map((i) => l.variacoes[i] ?? { texto: '—', cor: 'cinza' as const }),
+    })),
+  }
+})
+// Quantas colunas cada semana tem: os centros marcados (e o Geral, com todos).
 const colunasPorBloco = computed(() => planilha.value?.grupos.length ?? 0)
-// Blocos de 4 colunas no 2º cabeçalho: uma por semana + a Variação.
+// Blocos de colunas no 2º cabeçalho: uma por semana + a Variação.
 const blocosCab = computed(() => (planilha.value ? planilha.value.semanas.length + 1 : 0))
 
 // ---------- contas (quem entra, grupo e nome)
@@ -617,78 +646,144 @@ function salvarNome(c: ContaConferencia) {
 </script>
 
 <template>
-  <div class="conferencia min-w-0 space-y-5">
-    <template v-if="aba === 'resumo'">
-      <!-- Excel, Cancelar, Tipo e Gerar agora: até a barra nova (M-427) -->
-      <div v-if="rel || (canEdit && plataforma !== 'tiktok')" class="flex flex-wrap items-center gap-2">
-        <template v-if="rel">
-          <Button
-            v-for="f in FORMATOS_NA_TELA" :key="f.fmt"
-            size="sm" variant="outline" class="h-8"
-            :title="f.dica" :disabled="!!baixando"
-            @click="baixar(f.fmt)"
+  <div class="conferencia min-w-0 space-y-3">
+    <!-- a barra das 4 plataformas e das 3 abas (M-427), no desenho da barra da Tabela de Preços -->
+    <div class="flex flex-wrap items-center gap-2" data-barra-conferencia>
+      <PopoverRoot @update:open="linhaAberta = null">
+        <PopoverTrigger as-child>
+          <button
+            type="button"
+            class="btn btn-sm h-7 py-0"
+            :class="filtroLigado && 'border-primary bg-primary text-primary-foreground hover:bg-primary hover:text-primary-foreground'"
+            data-acao="layout"
           >
-            <Loader2 v-if="baixando === f.fmt" class="mr-1 size-3.5 animate-spin" />
-            <component :is="f.icone" v-else class="mr-1 size-3.5" />
-            {{ f.rotulo }}
-          </Button>
-        </template>
-        <div v-if="canEdit && plataforma !== 'tiktok'" class="ml-auto flex flex-wrap items-center gap-2">
-          <Button
-            v-if="emAndamento"
-            size="sm" variant="outline" class="h-8 text-red-600 dark:text-red-400"
-            :disabled="cancelando" @click="cancelar"
+            Layout
+            <ChevronDown class="ml-1 size-3" />
+          </button>
+        </PopoverTrigger>
+        <PopoverPortal>
+          <PopoverContent
+            side="bottom" align="start" :side-offset="4" :collision-padding="8"
+            class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 text-xs shadow-lg"
+            data-menu-layout
           >
-            <Loader2 v-if="cancelando" class="mr-1 size-3.5 animate-spin" />
-            <Ban v-else class="mr-1 size-3.5" />
-            Cancelar
-          </Button>
-          <label class="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-            Tipo
-            <select
-              v-model="tipoNovo"
-              class="h-8 rounded-md border bg-background px-2 text-sm text-foreground"
-              aria-label="Tipo da conferência a gerar"
-            >
-              <option value="semanal">semana fechada (dom–sáb)</option>
-              <option value="parcial">parcial (dom até ontem)</option>
-            </select>
-          </label>
-          <Button size="sm" class="h-8" :disabled="gerando" @click="gerar">
-            <Loader2 v-if="gerando" class="mr-1 size-3.5 animate-spin" />
-            <Play v-else class="mr-1 size-3.5" />
-            Gerar agora
-          </Button>
-        </div>
-      </div>
+            <div class="flex h-6 items-center justify-between gap-2 rounded px-1 hover:bg-muted/50">
+              Centro de custo
+              <button
+                type="button"
+                class="text-[11px] text-primary hover:underline" :class="filtroLigado ? 'font-bold' : 'font-medium'"
+                :aria-expanded="linhaAberta === 'centros'"
+                @click="abrirLinha('centros')"
+              >
+                {{ filtroLigado ? 'Filtro ligado' : 'Filtrar' }}
+              </button>
+            </div>
+            <div v-if="linhaAberta === 'centros'" class="mx-1 mb-1 rounded border-[0.75px] bg-gray-50 px-1.5 py-1">
+              <div class="flex h-6 items-center gap-2">
+                <button type="button" class="text-primary hover:underline" @click="marcarCentros(centros)">Marcar todas</button>
+                <span class="text-muted-foreground">·</span>
+                <button type="button" class="text-primary hover:underline" @click="marcarCentros([])">Limpar</button>
+              </div>
+              <label v-for="c in centros" :key="c.slug" class="flex h-6 cursor-pointer items-center gap-2">
+                <input v-model="slugsMarcados" type="checkbox" class="size-4 shrink-0 accent-primary" :value="c.slug">
+                <span class="truncate">{{ c.nome }}</span>
+              </label>
+            </div>
+            <template v-if="aba === 'resumo'">
+              <div class="flex h-6 items-center justify-between gap-2 rounded px-1 hover:bg-muted/50">
+                Modo de exibição
+                <button
+                  type="button" class="text-[11px] font-bold text-primary hover:underline"
+                  :aria-expanded="linhaAberta === 'modo'"
+                  @click="abrirLinha('modo')"
+                >
+                  {{ MODOS.find((m) => m.chave === modo)?.rotulo }}
+                </button>
+              </div>
+              <div v-if="linhaAberta === 'modo'" class="mx-1 mb-1 rounded border-[0.75px] bg-gray-50 px-1.5 py-1">
+                <!-- escolha única: clicar na marcada não desmarca -->
+                <label v-for="m in MODOS" :key="m.chave" class="flex h-6 cursor-pointer items-center gap-2">
+                  <input
+                    type="checkbox" class="size-4 shrink-0 accent-primary" :checked="modo === m.chave"
+                    @change="modo = m.chave; ($event.target as HTMLInputElement).checked = true"
+                  >
+                  {{ m.rotulo }}
+                </label>
+              </div>
+            </template>
+          </PopoverContent>
+        </PopoverPortal>
+      </PopoverRoot>
 
-      <!-- aviso: tem coleta andando e o andamento está fechado -->
-      <div
-        v-if="emAndamento && !andamentoAberto"
-        class="flex flex-wrap items-center gap-2 rounded-md border border-primary/30 bg-primary/5 px-3 py-2 text-xs"
-      >
-        <Loader2 class="size-3.5 shrink-0 animate-spin text-primary" />
-        <span>Tem uma conferência coletando agora (começou {{ dataHoraBr(emAndamento.criado_em) }}).</span>
-        <button class="font-medium text-primary underline-offset-2 hover:underline" @click="andamentoAberto = true">
-          Ver andamento
+      <template v-if="aba === 'resumo'">
+        <button
+          v-for="f in FORMATOS_NA_TELA" :key="f.fmt"
+          type="button" class="btn btn-sm h-7 py-0"
+          :title="f.dica" :disabled="!rel || !!baixando"
+          @click="baixar(f.fmt)"
+        >
+          <Loader2 v-if="baixando === f.fmt" class="mr-1 size-4 animate-spin" />
+          <component :is="f.icone" v-else class="mr-1 size-4" />
+          {{ f.rotulo }}
         </button>
-      </div>
+      </template>
 
+      <PopoverRoot v-if="canEdit">
+        <PopoverTrigger as-child>
+          <button type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="atualizando" data-acao="atualizar">
+            <Loader2 v-if="atualizando" class="mr-1 size-4 animate-spin" />
+            <RefreshCw v-else class="mr-1 size-4" />
+            Atualizar
+            <ChevronDown class="ml-1 size-3" />
+          </button>
+        </PopoverTrigger>
+        <PopoverPortal>
+          <PopoverContent
+            side="bottom" align="start" :side-offset="4" :collision-padding="8"
+            class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 text-xs shadow-lg"
+            data-menu-atualizar
+          >
+            <!-- no celular, 40px como os outros botões do site: o toque já começa a coleta -->
+            <PopoverClose
+              v-for="o in OPCOES_ATUALIZAR" :key="o.chave"
+              class="flex h-6 w-full items-center rounded px-1 hover:bg-muted/50 max-lg:h-10"
+              @click="atualizar(o.chave)"
+            >
+              {{ o.rotulo }}
+            </PopoverClose>
+          </PopoverContent>
+        </PopoverPortal>
+      </PopoverRoot>
+
+      <span v-if="aba === 'resumo'" class="text-xs text-muted-foreground" data-atualizado-em>{{ atualizadoEm }}</span>
+    </div>
+
+    <template v-if="aba === 'resumo'">
       <!-- andamento da coleta -->
-      <section v-if="andamento && andamentoAberto && plataforma !== 'tiktok'" class="space-y-3 rounded-xl border bg-card p-4">
-        <div class="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+      <section v-if="andamento && plataforma !== 'tiktok'" class="space-y-3 rounded-xl border bg-card p-4">
+        <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
           <h3 class="text-sm font-semibold">Coletando as contas</h3>
           <span class="text-xs text-muted-foreground">
             {{ concluidas }} de {{ coletas.length }} concluídas · {{ tituloRelatorio(andamento.execucao.semanas, plataforma) }}
           </span>
           <span class="text-xs text-muted-foreground">· atualiza sozinho a cada 20 s</span>
+          <button
+            v-if="canEdit"
+            type="button" class="btn btn-sm ml-auto h-7 py-0 text-red-600 dark:text-red-400"
+            :disabled="cancelando" @click="cancelar"
+          >
+            <Loader2 v-if="cancelando" class="mr-1 size-3.5 animate-spin" />
+            <Ban v-else class="mr-1 size-3.5" />
+            Cancelar
+          </button>
         </div>
-        <p class="text-xs text-muted-foreground">{{ COLETA_TXT[plataforma].andamento }} {{ prazosTxt }}</p>
+        <p class="text-xs text-muted-foreground">{{ COLETA_TXT[plataforma] }} {{ prazosTxt }}</p>
         <div class="h-1.5 overflow-hidden rounded-full bg-muted">
           <div class="h-full rounded-full bg-primary transition-all" :style="{ width: `${pctConcluidas}%` }" />
         </div>
-        <!-- 02/12/2026 (M-239): tabela no padrão do tema (.tabela-padrao) com UMA moldura, a de fora -->
-        <div class="overflow-x-auto rounded border-[0.75px]">
+        <!-- 02/12/2026 (M-239): tabela no padrão do tema (.tabela-padrao) com UMA moldura, a de fora.
+             Baixa (rola por dentro): fica aberta a coleta inteira, sem empurrar o Resumo -->
+        <div class="max-h-52 overflow-x-auto rounded border-[0.75px]">
           <table class="tabela-padrao apoio w-full min-w-[560px]">
             <thead>
               <tr>
@@ -741,13 +836,14 @@ function salvarNome(c: ContaConferencia) {
       <div v-else class="transition-opacity" :class="carregandoDetalhe && 'pointer-events-none opacity-60'">
         <!-- RESUMO no formato da planilha antiga do dono (07/10/2026, "mais ou menos
              desse jeito"): categoria + sub-rótulo, cada semana (da mais velha pra mais
-             nova) com Celular · Eletro · Mala · Geral (M-23), e a Variação no fim.
+             nova) com os centros marcados (M-427), e a Variação no fim.
              Larga: rola pro lado com as duas colunas de rótulo paradas. -->
-        <div v-if="planilha" class="planilha overflow-x-auto rounded border-[0.75px]" :class="colunasPorBloco === 1 && 'um-grupo'">
+        <p v-if="planilha && !colunasPorBloco" class="text-sm text-muted-foreground">Nenhum centro de custo marcado no Layout.</p>
+        <div v-else-if="planilha" class="planilha overflow-x-auto rounded border-[0.75px]" :class="['', 'um-grupo', 'dois-grupos'][colunasPorBloco]">
           <table class="tabela-padrao" aria-label="Resumo da conferência por semana e grupo">
             <thead>
               <tr>
-                <th class="rotulo-cab" colspan="2" :rowspan="colunasPorBloco > 1 ? 2 : 1" scope="col">Métrica</th>
+                <th class="rotulo-cab" colspan="2" rowspan="2" scope="col">Métrica</th>
                 <!-- o texto num span "parado": no celular a célula mesclada (4 colunas) é mais
                      larga que o que sobra ao lado das colunas de rótulo, e a data centrada
                      ficava fora da tela, em cima de números sem semana -->
@@ -761,8 +857,7 @@ function salvarNome(c: ContaConferencia) {
                   <span class="semana-txt">{{ planilha.variacao }}</span>
                 </th>
               </tr>
-              <!-- com um grupo só (por departamento) o nome dele é o botão no alto da página: sem a 2ª linha -->
-              <tr v-if="colunasPorBloco > 1">
+              <tr>
                 <template v-for="b in blocosCab" :key="b">
                   <th
                     v-for="g in planilha.grupos" :key="`${b}-${g.chave}`"
@@ -1036,8 +1131,11 @@ function salvarNome(c: ContaConferencia) {
 .planilha:not(.um-grupo) tbody td:nth-of-type(4n + 1) {
   padding-left: calc(0.6rem + 16px);
 }
-/* por departamento (04/12/2026): uma coluna por semana, já separadas — sem o recuo de
-   grupo, e a coluna com largura para o número não encostar no vizinho */
+/* dois centros marcados (M-427): a 1ª de cada 2 células */
+.planilha.dois-grupos thead tr:nth-child(2) > th:nth-of-type(2n + 1),
+.planilha.dois-grupos tbody td:nth-of-type(2n + 1) { padding-left: calc(0.6rem + 16px); }
+/* um centro só: uma coluna por semana, já separadas — sem o recuo de grupo, e a coluna com
+   largura para o número não encostar no vizinho */
 .planilha.um-grupo th.semana-cab,
 .planilha.um-grupo td { min-width: 8.5rem; }
 
@@ -1099,7 +1197,9 @@ function salvarNome(c: ContaConferencia) {
   .planilha td { padding: 0.35rem 0.45rem; }
   .planilha:not(.um-grupo) thead th.semana-cab,
   .planilha:not(.um-grupo) thead tr:nth-child(2) > th:nth-of-type(4n + 1),
-  .planilha:not(.um-grupo) tbody td:nth-of-type(4n + 1) { padding-left: calc(0.45rem + 16px); }
+  .planilha:not(.um-grupo) tbody td:nth-of-type(4n + 1),
+  .planilha.dois-grupos thead tr:nth-child(2) > th:nth-of-type(2n + 1),
+  .planilha.dois-grupos tbody td:nth-of-type(2n + 1) { padding-left: calc(0.45rem + 16px); }
   .planilha .sub { white-space: normal; }
   /* data à esquerda, grudada só pela esquerda, e o "Variação (…)" quebrando em
      linhas: mais largo que o que sobra da tela, ele escorregava pra baixo das

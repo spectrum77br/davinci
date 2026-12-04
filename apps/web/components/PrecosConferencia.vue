@@ -7,11 +7,12 @@
 // O endereço guarda a plataforma no ?conf= (a Shopee não escreve nada; "ml"
 // continua abrindo o Mercado Livre, como nos links do Threema). O relatório do
 // link (?execucao=) e a conta do Horário (?horario=) saem quando a plataforma muda.
-import { computed, ref } from 'vue'
-import { grupoDoDepartamento, PLATAFORMAS, type Plataforma } from '~/lib/conferencia'
+import { ref } from 'vue'
+import { PLATAFORMAS, type Plataforma } from '~/lib/conferencia'
 
-// O departamento aberto na Tabela de Preços (o slug do ?dept=) e o nome do botão dele.
-const props = defineProps<{ departamento?: string; departamentoNome?: string }>()
+// Da Tabela de Preços: o departamento aberto (o slug do ?dept=), que é o centro de custo que abre
+// marcado, e todos os botões de departamento, que são os centros de custo do Layout.
+defineProps<{ departamento?: string; centros: { slug: string; nome: string; segmentId: string }[] }>()
 
 // O TikTok ainda não existe no servidor: entra só nesta lista, não no PLATAFORMAS da lib.
 type PlataformaDaTela = Plataforma | 'tiktok'
@@ -25,9 +26,6 @@ const SUB_ABAS: { chave: SubAba; rotulo: string }[] = [
 
 const route = useRoute()
 const router = useRouter()
-
-// Departamento que não é Celular, Eletro nem Mala (centro de custo novo): não tem conferência.
-const semConferencia = computed(() => !!props.departamento && !grupoDoDepartamento(props.departamento))
 
 /** A plataforma do ?conf=; sem nada (ou valor estranho), a Shopee. Link com mais de uma ("shopee,ml"): a primeira. */
 function plataformaDoLink(): PlataformaDaTela {
@@ -60,41 +58,33 @@ function abrirSubAba(s: SubAba) {
 <template>
   <!-- As fileiras a 50px uma da outra (34px + 16px), como as da Tabela de Preços em cima delas -->
   <div class="min-w-0 space-y-4" data-conferencia-precos>
-    <div
-      v-if="semConferencia"
-      class="rounded-md border p-6 text-center text-sm text-muted-foreground" data-sem-conferencia
-    >
-      A Conferência é de Celular, Eletro e Mala: {{ departamentoNome || 'este departamento' }} não tem conferência.
+    <div class="abas-padrao" data-abas-plataforma>
+      <button
+        v-for="p in ABAS_PLATAFORMA"
+        :key="p.chave"
+        type="button"
+        class="aba-padrao"
+        :class="plataforma === p.chave && 'aba-ativa'"
+        @click="abrirPlataforma(p.chave)"
+      >
+        {{ p.rotulo }}
+      </button>
     </div>
-    <template v-else>
-      <div class="abas-padrao" data-abas-plataforma>
-        <button
-          v-for="p in ABAS_PLATAFORMA"
-          :key="p.chave"
-          type="button"
-          class="aba-padrao"
-          :class="plataforma === p.chave && 'aba-ativa'"
-          @click="abrirPlataforma(p.chave)"
-        >
-          {{ p.rotulo }}
-        </button>
-      </div>
-      <div class="abas-padrao" data-sub-abas>
-        <button
-          v-for="s in SUB_ABAS"
-          :key="s.chave"
-          type="button"
-          class="aba-padrao"
-          :class="subAba === s.chave && 'aba-ativa'"
-          @click="abrirSubAba(s.chave)"
-        >
-          {{ s.rotulo }}
-        </button>
-      </div>
-      <MarketingConferencia
-        :plataforma="plataforma" :aba="subAba" :departamento="departamento"
-        @outra-plataforma="(p) => abrirPlataforma(p, [])"
-      />
-    </template>
+    <div class="abas-padrao" data-sub-abas>
+      <button
+        v-for="s in SUB_ABAS"
+        :key="s.chave"
+        type="button"
+        class="aba-padrao"
+        :class="subAba === s.chave && 'aba-ativa'"
+        @click="abrirSubAba(s.chave)"
+      >
+        {{ s.rotulo }}
+      </button>
+    </div>
+    <MarketingConferencia
+      :plataforma="plataforma" :aba="subAba" :departamento="departamento" :centros="centros"
+      @outra-plataforma="(p) => abrirPlataforma(p, [])"
+    />
   </div>
 </template>

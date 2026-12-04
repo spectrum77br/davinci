@@ -519,16 +519,12 @@ const department = computed<DeptKey>({
   },
 })
 
-// O nome do botão do departamento aberto (a Conferência mostra no aviso do
-// departamento sem conferência).
-const departamentoAtualNome = computed(
-  () => DEPARTMENTS.value.find((d) => d.value === department.value)?.label ?? '',
-)
 // Os departamentos para as Tarefas e o Resumo (04/12/2026: as duas subiram e
-// mostram todos, com o filtro Departamento ▾): o slug do botão, com que as
-// listas leem — quem vê a Tabela de Preços sem a permissão segmentos não lê
-// /api/segments e fica sem o id —, o nome do botão e o id da raiz em
-// /api/segments (o segment_id das contas, para criar a tarefa).
+// mostram todos, com o filtro Departamento ▾) e para o Layout da Conferência
+// (M-427): o slug do botão, com que as listas leem — quem vê a Tabela de Preços
+// sem a permissão segmentos não lê /api/segments e fica sem o id —, o nome do
+// botão e o id da raiz em /api/segments (o segment_id das contas, para criar a
+// tarefa).
 const departamentosDasTarefas = computed(() => DEPARTMENTS.value.map((d) => ({
   slug: d.value,
   nome: d.label,
@@ -6543,7 +6539,8 @@ function tabelaBadgeClass(p: PricingProduct): string {
 // recusaria). No Faturamento, só os departamentos e as contas, que os botões
 // "Celular (N contas)" mostram; produtos e integrações são das sub-abas.
 // 04/12/2026: Tarefas e Resumo (botões de cima, como o Faturamento) também só
-// precisam dos departamentos; a Conferência (sub-aba) lê tudo dela sozinha.
+// precisam dos departamentos. A Conferência (sub-aba) também: são os centros de
+// custo do Layout dela (M-427); o resto ela lê sozinha.
 if (podePrecos.value) {
   await loadSegments()
   await loadAccounts()
@@ -6551,6 +6548,9 @@ if (podePrecos.value) {
     await loadProducts()
     await loadIntegrations()
   }
+} else if (tab.value === 'conferencia') {
+  // Quem só vê a Conferência.
+  await loadSegments()
 }
 
 // Status do MEGA pra pílula do topo: uma vez por visita à aba Produtos e só
@@ -9988,10 +9988,10 @@ watch(department, async () => {
     </section>
 
     <!-- ============================================ CONFERÊNCIA -->
-    <!-- 04/12/2026: o relatório que era Marketing › Conferência, só com os
-         números do departamento aberto (Celular, Eletro ou Mala). -->
+    <!-- 04/12/2026: o relatório que era Marketing › Conferência; abre com os
+         números do departamento aberto (os outros, no Layout dela). -->
     <section v-else-if="tab === 'conferencia'">
-      <PrecosConferencia :departamento="department" :departamento-nome="departamentoAtualNome" />
+      <PrecosConferencia :departamento="department" :centros="departamentosDasTarefas" />
     </section>
 
     <!-- ============================================ TAREFAS e RESUMO -->
