@@ -197,13 +197,14 @@ function resto() {
   for (const [rel, re] of [
     ['pages/nf-cadastros.vue', /<th class="px-3 py-2 text-left">Observação<\/th>/],
     ['pages/nf-cadastros.vue', /<th class="px-3 py-2 text-left">Regra<\/th>/],
-    // M-444: cada coluna com o v-if do Layout ▾.
-    ['pages/store-info.vue', /<th v-if="vis\('shipping_address'\)" class="px-2 py-2 w-32 text-left">End\. Envio<\/th>\s*<th v-if="vis\('return_address'\)" class="px-2 py-2 w-32 text-left whitespace-nowrap">End\. Devolução<\/th>\s*<th v-if="vis\('flex_tag'\)" class="px-2 py-2 min-w-\[70px\]">Flex<\/th>\s*<th v-if="vis\('observation'\)" class="px-2 py-2 min-w-\[160px\] text-left">Obs<\/th>/],
+    // M-472: um laço só, na ordem do Layout ▾; a largura e o lado de cada título estão na lista de colunas.
+    ['pages/store-info.vue', /<th v-for="c in colunasVisiveis" :key="c\.chave" class="px-2 py-2" :class="c\.th" :title="c\.dica">\{\{ c\.rotulo \}\}<\/th>/],
     ['pages/companies/index.vue', /<th class="px-3 py-2 text-left">obs<\/th>/],
     ['pages/redes-sociais.vue', /v-for="col in MARCA_TEXT_COLS"\s+:key="col\.key"\s+class="px-2 py-2 text-left"/],
     ['pages/admin/segments.vue', /class="px-3 py-2 w-64 text-left"\s+title="Vai na nota/],
     ['pages/sincronizacoes.vue', /<th class="px-3 py-2\.5 text-left">Erro<\/th>/],
   ]) assert.match(tpl(rel), re, `${rel}: cabeçalho do texto comprido à esquerda`)
+  assert.match(ler('pages/store-info.vue'), /rotulo: 'End\. Envio', th: 'w-32 text-left' \},\s*\{ chave: 'return_address', rotulo: 'End\. Devolução', th: 'w-32 text-left whitespace-nowrap' \},\s*\{ chave: 'flex_tag', rotulo: 'Flex', th: 'min-w-\[70px\] text-center' \},\s*\{ chave: 'observation', rotulo: 'Obs', th: 'min-w-\[160px\] text-left' \}/)
   {
     // Empresas: o campo de edição das colunas do centro escreve no centro (Empresa e obs à esquerda).
     const comp = tpl('pages/companies/index.vue')

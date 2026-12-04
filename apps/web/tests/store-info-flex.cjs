@@ -8,7 +8,7 @@ const ts = require('typescript')
 const Vue = require('vue')
 const { renderToString } = require('vue/server-renderer')
 const { parse, compileScript, compileTemplate } = require('vue/compiler-sfc')
-const { registrarTopo } = require('./topo-cadastros.cjs')
+const { registrarTopo, pecaDaOrdem } = require('./topo-cadastros.cjs')
 const filename = path.resolve(__dirname, '../pages/store-info.vue')
 const { descriptor, errors } = parse(fs.readFileSync(filename, 'utf8'), { filename })
 assert.deepEqual(errors, [])
@@ -75,6 +75,7 @@ async function mount({ admin = true, tags = ['.cd', '.sp'], contas = CONTAS, err
     if (name === '~/lib/apiError') return libErros
     if (name === 'reka-ui') return new Proxy({}, { get: (_, nome) => (nome === 'PopoverPortal' ? { render: () => null } : { setup: (_p, { slots }) => () => slots.default?.() }) })
     if (name === '~/lib/menuCelula') return { vMenuCelula: {} }
+    if (name === '~/composables/useOrdemColunas') return pecaDaOrdem()
     if (name === 'lucide-vue-next') return new Proxy({}, { get: () => ({ render: () => Vue.h('i') }) })
     return require(name)
   }
@@ -113,7 +114,7 @@ async function run() {
   const { state: s, linha, clicar, ouvintes } = adm
   let html = await adm.render()
   // coluna e as 27 colunas (M-446: com o Banco) em todas as linhas inteiras
-  assert.match(html, /End\. Devolução<\/th><th class="px-2 py-2 min-w-\[70px\]">Flex<\/th><th[^>]*>Obs<\/th>/)
+  assert.match(html, /End\. Devolução<\/th><th class="px-2 py-2 min-w-\[70px\] text-center">Flex<\/th><th[^>]*>Obs<\/th>/)
   assert.doesNotMatch(html, /End\. Dev\./)
   const colunas = html.match(/<thead[\s\S]*?<\/thead>/)[0].match(/<th /g).length
   assert.equal(colunas, 27)

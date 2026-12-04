@@ -6,7 +6,7 @@ const ts = require('typescript')
 const Vue = require('vue')
 const { renderToString } = require('vue/server-renderer')
 const { parse, compileScript, compileTemplate } = require('vue/compiler-sfc')
-const { registrarTopo } = require('./topo-cadastros.cjs')
+const { registrarTopo, pecaDaOrdem } = require('./topo-cadastros.cjs')
 const filename = path.resolve(__dirname, '../pages/store-info.vue')
 const { descriptor, errors } = parse(fs.readFileSync(filename, 'utf8'), { filename })
 assert.deepEqual(errors, [])
@@ -65,6 +65,7 @@ async function mount(admin = false, { clipboardError = null } = {}) {
     if (name === '~/lib/apiError') return libErros
     if (name === 'reka-ui') return new Proxy({}, { get: (_, nome) => (nome === 'PopoverPortal' ? { render: () => null } : { setup: (_p, { slots }) => () => slots.default?.() }) })
     if (name === '~/lib/menuCelula') return { vMenuCelula: {} }
+    if (name === '~/composables/useOrdemColunas') return pecaDaOrdem()
     if (name === 'lucide-vue-next') return new Proxy({}, { get: () => ({ render: () => Vue.h('i') }) })
     return require(name)
   }

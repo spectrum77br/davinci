@@ -15,7 +15,7 @@ const assert = require('node:assert/strict')
 const Vue = require('vue')
 const { renderToString } = require('vue/server-renderer')
 const { parse, compileScript, compileTemplate } = require('vue/compiler-sfc')
-const { registrarTopo, nav, ler, transpile } = require('./topo-cadastros.cjs')
+const { registrarTopo, nav, ler, transpile, pecaDaOrdem } = require('./topo-cadastros.cjs')
 
 // ═══════════════════════════════════════════════ dados falsos
 const marca = (i, extra = {}) => ({
@@ -98,6 +98,7 @@ async function tela(qual, { user = ADMIN, legendas = [legenda(1), legenda(2, { a
     if (n === 'vue') return { ...Vue, withAsyncContext: (f) => [f(), () => {}], onMounted: globais.onMounted, onUnmounted: () => {}, onBeforeUnmount: () => {} }
     if (n === 'lucide-vue-next') return new Proxy({}, { get: (_, icone) => ({ render: () => Vue.h('i', { 'data-icone': icone }) }) })
     if (n === 'reka-ui') return new Proxy({}, { get: (_, nome) => caixa(nome.replace(/[A-Z]/g, (l, i) => (i ? '-' : '') + l.toLowerCase())) })
+    if (n === '~/composables/useOrdemColunas') return pecaDaOrdem()
     return n.startsWith('~/') ? lib(n) : require(n)
   }
   for (const nome of ['useCan', 'useIsAdmin']) {

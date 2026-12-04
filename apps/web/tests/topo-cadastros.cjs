@@ -30,4 +30,16 @@ function registrarTopo(app, { user, rota }) {
   }
   app.component('NuxtLink', { props: ['to'], setup: (p, { slots }) => () => Vue.h('a', { href: p.to }, slots.default?.()) })
 }
-module.exports = { registrarTopo, nav, ler, transpile }
+
+// M-472: a ordem das colunas do Layout ▾ (composables/useOrdemColunas.ts), a peça comum DE VERDADE,
+// uma por página. Sem `onMounted`, fica na ordem de fábrica (a guardada só é lida ao montar).
+const libOrdem = {}
+new Function('exports', transpile(ler('lib/ordemColunas.ts')))(libOrdem)
+const fonteDaOrdem = transpile(ler('composables/useOrdemColunas.ts'))
+function pecaDaOrdem({ onMounted = () => {}, localStorage } = {}) {
+  const peca = {}
+  const requerer = (n) => ({ vue: { ...Vue, onMounted, onBeforeUnmount: () => {} }, '~/lib/ordemColunas': libOrdem, '~/assets/css/ordemColunas.css': {} })[n]
+  new Function('exports', 'require', 'localStorage', fonteDaOrdem)(peca, requerer, localStorage)
+  return peca
+}
+module.exports = { registrarTopo, nav, ler, transpile, pecaDaOrdem }

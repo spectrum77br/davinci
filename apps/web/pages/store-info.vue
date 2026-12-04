@@ -3,6 +3,7 @@ import { ORDEM_CATEGORIAS, ordenarCategorias } from '~/lib/categorias'
 import { vMenuCelula } from '~/lib/menuCelula'
 import { apiErrMsg } from '~/lib/apiError'
 import { EM_BRANCO, caixasLigado, nomeEscondido, opcoesDeNomes, passaCaixas, type OpcaoFiltro } from '~/lib/importacaoFiltros'
+import { useOrdemColunas } from '~/composables/useOrdemColunas'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { Plus, RefreshCw, Search, Trash2, X, Check, Loader2, Eye, EyeOff, Copy, ExternalLink, AlertCircle, Unlink, Link2, Archive, ArchiveRestore, ChevronDown } from 'lucide-vue-next'
 
@@ -452,34 +453,38 @@ async function removeExcecao(row: StoreInfo, idx: number) {
 // Layout ▾, como o do Consórcio: as caixinhas das colunas, na ordem e com o nome do cabeçalho (a
 // última, a dos botões, não entra), e o "Filtrar" de cada uma. Vale na tabela, nas Arquivadas e no
 // cartão do celular.
-type ColunaLayout = { chave: string; rotulo: string }
+// Na ordem de fábrica (a do "Ordem original"). `th`: a largura e o lado do título; `dica`: a dele.
+type ColunaLayout = { chave: string; rotulo: string; th: string; dica?: string }
 const COLUNAS: ColunaLayout[] = [
-  { chave: 'platform', rotulo: 'Plataforma' },
-  { chave: 'account_name', rotulo: 'Conta' },
-  { chave: 'nf_faturador_id', rotulo: 'Faturador' },
-  { chave: 'nf_faturador_produto_id', rotulo: 'Faturador produto' },
-  { chave: 'nf_etiqueta_id', rotulo: 'Etiqueta' },
-  { chave: 'etiqueta_horarios', rotulo: 'Horário Etiqueta' },
-  { chave: 'nf_impressao_id', rotulo: 'Impressão' },
-  { chave: 'cpf_name', rotulo: 'Responsável' },
-  { chave: 'commercial_team', rotulo: 'Equipe' },
-  { chave: 'server', rotulo: 'Servidor' },
-  { chave: 'cnpj', rotulo: 'CNPJ' },
-  { chave: 'banco', rotulo: 'Banco' },
-  { chave: 'email', rotulo: 'E-mail' },
-  { chave: 'phone', rotulo: 'Fone' },
-  { chave: 'password', rotulo: 'Senha' },
-  { chave: 'shipping_address', rotulo: 'End. Envio' },
-  { chave: 'return_address', rotulo: 'End. Devolução' },
-  { chave: 'flex_tag', rotulo: 'Flex' },
-  { chave: 'observation', rotulo: 'Obs' },
-  { chave: 'departments', rotulo: 'Tipo' },
-  { chave: 'has_pricing', rotulo: 'Tab. Preço' },
-  { chave: 'has_integration', rotulo: 'Integração' },
-  { chave: 'bling_store_id', rotulo: 'Bling ID' },
-  { chave: 'upseseller', rotulo: 'Upseller' },
-  { chave: 'uf_restrictions', rotulo: 'Restrição' },
-  { chave: 'excecoes', rotulo: 'Exceções' },
+  { chave: 'platform', rotulo: 'Plataforma', th: 'min-w-[110px] text-left' },
+  { chave: 'account_name', rotulo: 'Conta', th: 'min-w-[120px] text-center' },
+  { chave: 'nf_faturador_id', rotulo: 'Faturador', th: 'min-w-[120px] text-center' },
+  { chave: 'nf_faturador_produto_id', rotulo: 'Faturador produto', th: 'min-w-[120px] text-center',
+    dica: 'Faturador que emite a NF PRODUTO desta conta (a regra de emissão é programada depois)' },
+  { chave: 'nf_etiqueta_id', rotulo: 'Etiqueta', th: 'min-w-[110px] text-center' },
+  { chave: 'etiqueta_horarios', rotulo: 'Horário Etiqueta', th: 'min-w-[120px] text-center',
+    dica: 'Horários (BRT) em que as etiquetas desta conta são impressas. Vazio = contínuo.' },
+  { chave: 'nf_impressao_id', rotulo: 'Impressão', th: 'min-w-[110px] text-center' },
+  { chave: 'cpf_name', rotulo: 'Responsável', th: 'min-w-[140px] text-center' },
+  { chave: 'commercial_team', rotulo: 'Equipe', th: 'min-w-[130px] text-center',
+    dica: 'É a equipe que vê a conta: trocar aqui muda quem a vê em Pedidos, Produtos, Preços, Logística e Faturamento. O Atendimento é por pessoa (Usuários › Contas no atendimento).' },
+  { chave: 'server', rotulo: 'Servidor', th: 'min-w-[80px] text-center' },
+  { chave: 'cnpj', rotulo: 'CNPJ', th: 'min-w-[140px] text-center' },
+  { chave: 'banco', rotulo: 'Banco', th: 'min-w-[110px] text-center' },
+  { chave: 'email', rotulo: 'E-mail', th: 'min-w-[180px] text-center' },
+  { chave: 'phone', rotulo: 'Fone', th: 'min-w-[120px] text-center' },
+  { chave: 'password', rotulo: 'Senha', th: 'min-w-[120px] text-center' },
+  { chave: 'shipping_address', rotulo: 'End. Envio', th: 'w-32 text-left' },
+  { chave: 'return_address', rotulo: 'End. Devolução', th: 'w-32 text-left whitespace-nowrap' },
+  { chave: 'flex_tag', rotulo: 'Flex', th: 'min-w-[70px] text-center' },
+  { chave: 'observation', rotulo: 'Obs', th: 'min-w-[160px] text-left' },
+  { chave: 'departments', rotulo: 'Tipo', th: 'min-w-[110px] text-center' },
+  { chave: 'has_pricing', rotulo: 'Tab. Preço', th: 'w-20 text-center' },
+  { chave: 'has_integration', rotulo: 'Integração', th: 'w-20 text-center' },
+  { chave: 'bling_store_id', rotulo: 'Bling ID', th: 'min-w-[110px] text-center' },
+  { chave: 'upseseller', rotulo: 'Upseller', th: 'w-20 text-center' },
+  { chave: 'uf_restrictions', rotulo: 'Restrição', th: 'min-w-[140px] text-center' },
+  { chave: 'excecoes', rotulo: 'Exceções', th: 'min-w-[100px] text-center' },
 ]
 
 // As colunas escondidas ficam neste navegador (guarda as ESCONDIDAS, pelo código: coluna nova nasce à
@@ -501,7 +506,18 @@ function mostrarColuna(chave: string, sim: boolean) {
 function marcarColunas(sim: boolean) {
   colunasOcultas.value = sim ? [] : COLUNAS.map((c) => c.chave)
 }
-const colunasVisiveis = computed(() => COLUNAS.filter((c) => vis(c.chave)))
+
+// M-472: a ordem das colunas (marcadas ou não), arrastando a linha no Layout ▾; fica neste
+// navegador, numa chave junto da das escondidas. Marcar e desmarcar não mexem nela.
+const {
+  lista: colunasOrdenadas,
+  original: ordemOriginal,
+  pegar: pegarColuna,
+  classe: classeDaColuna,
+  estilo: estiloDaColuna,
+  dica: dicaDaAlca,
+} = useOrdemColunas(COLUNAS, { chave: 'storeInfo.colunasOrdem' })
+const colunasVisiveis = computed(() => colunasOrdenadas.value.filter((c) => vis(c.chave)))
 // + 1: a coluna dos botões (sem título), sempre à vista. É o colSpan das linhas de grupo, de
 // "carregando…" e de nenhuma conta.
 const totalColunas = computed(() => colunasVisiveis.value.length + 1)
@@ -1302,7 +1318,9 @@ await load()
         </div>
         <!-- Layout ▾ (M-444), como o do Consórcio: as caixinhas das colunas (lembradas neste
              navegador) e o "Filtrar" de cada uma, com o quadro logo abaixo. Filtro ligado: botão
-             cheio na cor do tema. O menu abre alinhado à esquerda do botão, sem sair da tela. -->
+             cheio na cor do tema. O menu abre alinhado à esquerda do botão, sem sair da tela.
+             Arrastar a linha muda a ordem das colunas (M-472); a caixa aberta do Filtrar anda junto
+             (o mesmo bloco). -->
         <PopoverRoot>
           <PopoverTrigger as-child>
             <button
@@ -1325,14 +1343,23 @@ await load()
               data-menu-layout
               class="z-[70] w-64 max-w-[calc(100vw-16px)] max-h-[var(--reka-popover-content-available-height)] overflow-y-auto rounded-md border bg-background p-2 shadow-lg"
             >
-              <div class="flex h-6 items-center gap-2 px-1 text-xs">
+              <div class="flex h-6 items-center gap-[6px] whitespace-nowrap px-1 text-xs">
                 <button type="button" class="text-primary hover:underline" data-layout-colunas="marcar-todas" @click="marcarColunas(true)">Marcar todas</button>
                 <span class="text-muted-foreground">·</span>
                 <button type="button" class="text-primary hover:underline" data-layout-colunas="limpar" @click="marcarColunas(false)">Limpar</button>
+                <span class="text-muted-foreground">·</span>
+                <button type="button" class="text-primary hover:underline" data-layout-colunas="ordem-original" @click="ordemOriginal()">Ordem original</button>
               </div>
               <div class="border-t pt-1">
-                <template v-for="c in COLUNAS" :key="c.chave">
-                  <div class="flex h-6 items-center gap-2 rounded px-1 text-xs hover:bg-muted/50" :data-layout-item="c.chave">
+                <div
+                  v-for="c in colunasOrdenadas"
+                  :key="c.chave"
+                  :class="classeDaColuna(c.chave)"
+                  :style="estiloDaColuna(c.chave)"
+                  :data-ordem-item="c.chave"
+                >
+                  <div class="ordem-linha flex h-6 items-center gap-2 rounded px-1 text-xs hover:bg-muted/50" :data-layout-item="c.chave" @pointerdown="pegarColuna(c.chave, $event)">
+                    <span class="ordem-alca" :title="dicaDaAlca" aria-hidden="true"></span>
                     <label class="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
                       <input
                         type="checkbox"
@@ -1392,7 +1419,7 @@ await load()
                       </label>
                     </div>
                   </div>
-                </template>
+                </div>
               </div>
             </PopoverContent>
           </PopoverPortal>
@@ -1501,33 +1528,8 @@ await load()
         <thead class="sticky top-0 z-10">
           <tr>
             <!-- M-444: cada coluna some quando desmarcada no Layout ▾ (a dos botões fica sempre).
-                 Conta, Senha e Tipo: título no centro, como as células, também na 1ª coluna à vista. -->
-            <th v-if="vis('platform')" class="px-2 py-2 min-w-[110px]">Plataforma</th>
-            <th v-if="vis('account_name')" class="px-2 py-2 min-w-[120px] text-center">Conta</th>
-            <th v-if="vis('nf_faturador_id')" class="px-2 py-2 min-w-[120px]">Faturador</th>
-            <th v-if="vis('nf_faturador_produto_id')" class="px-2 py-2 min-w-[120px]" title="Faturador que emite a NF PRODUTO desta conta (a regra de emissão é programada depois)">Faturador produto</th>
-            <th v-if="vis('nf_etiqueta_id')" class="px-2 py-2 min-w-[110px]">Etiqueta</th>
-            <th v-if="vis('etiqueta_horarios')" class="px-2 py-2 min-w-[120px]" title="Horários (BRT) em que as etiquetas desta conta são impressas. Vazio = contínuo.">Horário Etiqueta</th>
-            <th v-if="vis('nf_impressao_id')" class="px-2 py-2 min-w-[110px]">Impressão</th>
-            <th v-if="vis('cpf_name')" class="px-2 py-2 min-w-[140px]">Responsável</th>
-            <th v-if="vis('commercial_team')" class="px-2 py-2 min-w-[130px]" title="É a equipe que vê a conta: trocar aqui muda quem a vê em Pedidos, Produtos, Preços, Logística e Faturamento. O Atendimento é por pessoa (Usuários › Contas no atendimento).">Equipe</th>
-            <th v-if="vis('server')" class="px-2 py-2 min-w-[80px]">Servidor</th>
-            <th v-if="vis('cnpj')" class="px-2 py-2 min-w-[140px]">CNPJ</th>
-            <th v-if="vis('banco')" class="px-2 py-2 min-w-[110px]">Banco</th>
-            <th v-if="vis('email')" class="px-2 py-2 min-w-[180px]">E-mail</th>
-            <th v-if="vis('phone')" class="px-2 py-2 min-w-[120px]">Fone</th>
-            <th v-if="vis('password')" class="px-2 py-2 min-w-[120px] text-center">Senha</th>
-            <th v-if="vis('shipping_address')" class="px-2 py-2 w-32 text-left">End. Envio</th>
-            <th v-if="vis('return_address')" class="px-2 py-2 w-32 text-left whitespace-nowrap">End. Devolução</th>
-            <th v-if="vis('flex_tag')" class="px-2 py-2 min-w-[70px]">Flex</th>
-            <th v-if="vis('observation')" class="px-2 py-2 min-w-[160px] text-left">Obs</th>
-            <th v-if="vis('departments')" class="px-2 py-2 min-w-[110px] text-center">Tipo</th>
-            <th v-if="vis('has_pricing')" class="px-2 py-2 w-20">Tab. Preço</th>
-            <th v-if="vis('has_integration')" class="px-2 py-2 w-20">Integração</th>
-            <th v-if="vis('bling_store_id')" class="px-2 py-2 min-w-[110px]">Bling ID</th>
-            <th v-if="vis('upseseller')" class="px-2 py-2 w-20">Upseller</th>
-            <th v-if="vis('uf_restrictions')" class="px-2 py-2 min-w-[140px]">Restrição</th>
-            <th v-if="vis('excecoes')" class="px-2 py-2 min-w-[100px]">Exceções</th>
+                 M-472: na ordem do Layout ▾, cada uma com a largura, o lado e a dica dela. -->
+            <th v-for="c in colunasVisiveis" :key="c.chave" class="px-2 py-2" :class="c.th" :title="c.dica">{{ c.rotulo }}</th>
             <th class="px-2 py-2 w-12"></th>
           </tr>
         </thead>
@@ -1581,10 +1583,13 @@ await load()
               <td :colspan="totalColunas" class="px-3 py-1.5 text-left text-[11px] font-bold tracking-[0.55px] text-muted-foreground border-b border-border">{{ tituloGrupo(group) }}</td>
             </tr>
           <tr v-for="row in group.rows" :id="`store-row-${row.id}`" :key="row.id">
-            <!-- platform -->
+            <!-- M-472: uma célula por coluna à vista, na ordem do Layout ▾, cada uma com o desenho dela.
+                 O lado (text-left, text-center) vai escrito: na .tabela-padrao a 1ª célula, seja
+                 qual for, iria para a esquerda. -->
+            <template v-for="c in colunasVisiveis" :key="c.chave">
             <td
-              v-if="vis('platform')"
-              class="px-2 py-1.5"
+              v-if="c.chave === 'platform'"
+              class="px-2 py-1.5 text-left"
               :class="{
                 'cursor-pointer': canEdit, 'select-text': !canEdit,
                 'ring-2 ring-blue-500 ring-inset bg-background': isEditing(row.id, 'platform'),
@@ -1605,8 +1610,8 @@ await load()
             </td>
             <!-- account_name + integration link -->
             <td
-              v-if="vis('account_name')"
-              class="px-2 py-1.5"
+              v-else-if="c.chave === 'account_name'"
+              class="px-2 py-1.5 text-center"
               :class="{
                 'cursor-pointer': canEdit, 'select-text': !canEdit,
                 'ring-2 ring-blue-500 ring-inset bg-background': isEditing(row.id, 'account_name'),
@@ -1643,8 +1648,8 @@ await load()
                  antiga coluna "Frete"). Select inline igual ao de plataforma;
                  conta com 2+ tipos abre popover com um select POR TIPO (0228). -->
             <td
-              v-if="vis('nf_faturador_id')"
-              class="px-2 py-1.5 relative"
+              v-else-if="c.chave === 'nf_faturador_id'"
+              class="px-2 py-1.5 relative text-center"
               :class="{
                 'cursor-pointer': canEdit, 'select-text': !canEdit,
                 'ring-2 ring-blue-500 ring-inset bg-background':
@@ -1736,8 +1741,8 @@ await load()
             <!-- Faturador produto: quem emite a NF PRODUTO da loja (mesma
                  lista de faturadores; a regra de emissão vem depois). -->
             <td
-              v-if="vis('nf_faturador_produto_id')"
-              class="px-2 py-1.5"
+              v-else-if="c.chave === 'nf_faturador_produto_id'"
+              class="px-2 py-1.5 text-center"
               :class="{
                 'cursor-pointer': canEdit, 'select-text': !canEdit,
                 'ring-2 ring-blue-500 ring-inset bg-background': isEditing(row.id, 'nf_faturador_produto_id'),
@@ -1760,8 +1765,8 @@ await load()
               </span>
             </td>
             <td
-              v-if="vis('nf_etiqueta_id')"
-              class="px-2 py-1.5"
+              v-else-if="c.chave === 'nf_etiqueta_id'"
+              class="px-2 py-1.5 text-center"
               :class="{
                 'cursor-pointer': canEdit, 'select-text': !canEdit,
                 'ring-2 ring-blue-500 ring-inset bg-background': isEditing(row.id, 'nf_etiqueta_id'),
@@ -1786,8 +1791,8 @@ await load()
             <!-- Horário Etiqueta: texto simples, sem caixinha (M-445); o clique do administrador abre o
                  editor dos horários. -->
             <td
-              v-if="vis('etiqueta_horarios')"
-              class="px-1 py-1"
+              v-else-if="c.chave === 'etiqueta_horarios'"
+              class="px-1 py-1 text-center"
               :class="{ 'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(row.id, 'etiqueta_horarios') }"
             >
               <component :is="canEdit ? 'button' : 'span'"
@@ -1802,8 +1807,8 @@ await load()
             <!-- Impressão (0544): o tipo PRINCIPAL (o que o robô da NF usa) e, embaixo, os
                  ADICIONAIS da conta ("+ flex"). O clique abre o popover, como o do Faturador. -->
             <td
-              v-if="vis('nf_impressao_id')"
-              class="px-2 py-1.5 relative"
+              v-else-if="c.chave === 'nf_impressao_id'"
+              class="px-2 py-1.5 relative text-center"
               :class="{
                 'cursor-pointer': canEdit, 'select-text': !canEdit,
                 'ring-2 ring-blue-500 ring-inset bg-background': canEdit && impPopoverFor === row.id,
@@ -1874,36 +1879,31 @@ await load()
               </div>
             </td>
             <!-- text field: cpf_name (responsável) -->
-            <template
-              v-for="f in ['cpf_name']"
-              :key="f"
+            <td
+              v-else-if="c.chave === 'cpf_name'"
+              class="px-2 py-1.5 text-center"
+              :class="{
+                'cursor-pointer': canEdit, 'select-text': !canEdit,
+                'ring-2 ring-blue-500 ring-inset bg-background': isEditing(row.id, 'cpf_name'),
+                'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(row.id, 'cpf_name'),
+              }"
+              @click="!isEditing(row.id, 'cpf_name') && startEdit(row, 'cpf_name')"
             >
-              <td
-                v-if="vis(f)"
-                class="px-2 py-1.5"
-                :class="{
-                  'cursor-pointer': canEdit, 'select-text': !canEdit,
-                  'ring-2 ring-blue-500 ring-inset bg-background': isEditing(row.id, f),
-                  'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(row.id, f),
-                }"
-                @click="!isEditing(row.id, f) && startEdit(row, f)"
-              >
-                <input
-                  v-if="isEditing(row.id, f)"
-                  :ref="setEditInputRef"
-                  v-model="editValue" type="text"
-                  class="w-full text-xs bg-transparent outline-none"
-                  @blur="commitEdit" @keydown.enter.prevent="commitEdit" @keydown.escape.prevent="cancelEdit"
-                />
-                <span v-else :class="{ 'text-muted-foreground': textoOuTraco((row as any)[f]) === '—' }">
-                  {{ textoOuTraco((row as any)[f]) }}
-                </span>
-              </td>
-            </template>
+              <input
+                v-if="isEditing(row.id, 'cpf_name')"
+                :ref="setEditInputRef"
+                v-model="editValue" type="text"
+                class="w-full text-xs bg-transparent outline-none"
+                @blur="commitEdit" @keydown.enter.prevent="commitEdit" @keydown.escape.prevent="cancelEdit"
+              />
+              <span v-else :class="{ 'text-muted-foreground': textoOuTraco(row.cpf_name) === '—' }">
+                {{ textoOuTraco(row.cpf_name) }}
+              </span>
+            </td>
             <!-- Equipe da loja (1, 2, 3): decide quem vê a loja. -->
             <td
-              v-if="vis('commercial_team')"
-              class="px-2 py-1.5"
+              v-else-if="c.chave === 'commercial_team'"
+              class="px-2 py-1.5 text-center"
               :class="{
                 'cursor-pointer': canEdit, 'select-text': !canEdit,
                 'ring-2 ring-blue-500 ring-inset bg-background': isEditing(row.id, 'commercial_team'),
@@ -1926,50 +1926,45 @@ await load()
                 {{ rotuloEquipeLoja(row.commercial_team) }}
               </span>
             </td>
-            <!-- text fields: server / cnpj / email / phone (e o Banco, logo depois do CNPJ). O 2º clique do duplo
-                 clique não abre a edição: numa opção do menu do Banco, ele cai na conta de baixo. -->
-            <template
-              v-for="f in ['server', 'cnpj', 'email', 'phone']"
-              :key="f"
+            <!-- text fields: server / cnpj / email / phone. O 2º clique do duplo clique não abre a
+                 edição: numa opção do menu do Banco, ele cai na conta de baixo. -->
+            <td
+              v-else-if="['server', 'cnpj', 'email', 'phone'].includes(c.chave)"
+              class="px-2 py-1.5 text-center"
+              :class="{
+                'cursor-pointer': canEdit, 'select-text': !canEdit,
+                'ring-2 ring-blue-500 ring-inset bg-background': isEditing(row.id, c.chave),
+                'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(row.id, c.chave),
+              }"
+              @click="$event.detail < 2 && !isEditing(row.id, c.chave) && startEdit(row, c.chave)"
             >
-              <td
-                v-if="vis(f)"
-                class="px-2 py-1.5"
-                :class="{
-                  'cursor-pointer': canEdit, 'select-text': !canEdit,
-                  'ring-2 ring-blue-500 ring-inset bg-background': isEditing(row.id, f),
-                  'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(row.id, f),
-                }"
-                @click="$event.detail < 2 && !isEditing(row.id, f) && startEdit(row, f)"
-              >
-                <input
-                  v-if="isEditing(row.id, f)"
-                  :ref="setEditInputRef"
-                  v-model="editValue" type="text"
-                  class="w-full text-xs bg-transparent outline-none text-center"
-                  @blur="commitEdit" @keydown.enter.prevent="commitEdit" @keydown.escape.prevent="cancelEdit"
-                />
-                <span v-else :class="{ 'text-muted-foreground': textoOuTraco((row as any)[f]) === '—' }">
-                  {{ textoOuTraco((row as any)[f]) }}
-                </span>
-              </td>
-              <!-- Banco (M-446): só o nome; o menu fica fora da tabela. -->
-              <td
-                v-if="f === 'cnpj' && vis('banco')"
-                class="px-2 py-1.5"
-                :class="{
-                  'cursor-pointer': bancoAbre(row), 'select-text': !bancoAbre(row),
-                  'ring-2 ring-primary ring-inset': bancoMenu?.id === row.id,
-                  'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(row.id, 'banco_id'),
-                }"
-                data-banco-celula
-                @click="abrirBanco(row, $event)"
-              >
-                <span :class="{ 'text-muted-foreground': textoOuTraco(row.banco_nome) === '—' }">{{ textoOuTraco(row.banco_nome) }}</span>
-              </td>
-            </template>
+              <input
+                v-if="isEditing(row.id, c.chave)"
+                :ref="setEditInputRef"
+                v-model="editValue" type="text"
+                class="w-full text-xs bg-transparent outline-none text-center"
+                @blur="commitEdit" @keydown.enter.prevent="commitEdit" @keydown.escape.prevent="cancelEdit"
+              />
+              <span v-else :class="{ 'text-muted-foreground': textoOuTraco((row as any)[c.chave]) === '—' }">
+                {{ textoOuTraco((row as any)[c.chave]) }}
+              </span>
+            </td>
+            <!-- Banco (M-446): só o nome; o menu fica fora da tabela. -->
+            <td
+              v-else-if="c.chave === 'banco'"
+              class="px-2 py-1.5 text-center"
+              :class="{
+                'cursor-pointer': bancoAbre(row), 'select-text': !bancoAbre(row),
+                'ring-2 ring-primary ring-inset': bancoMenu?.id === row.id,
+                'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(row.id, 'banco_id'),
+              }"
+              data-banco-celula
+              @click="abrirBanco(row, $event)"
+            >
+              <span :class="{ 'text-muted-foreground': textoOuTraco(row.banco_nome) === '—' }">{{ textoOuTraco(row.banco_nome) }}</span>
+            </td>
             <!-- password -->
-            <td v-if="vis('password')" class="px-2 py-1.5">
+            <td v-else-if="c.chave === 'password'" class="px-2 py-1.5 text-center">
               <div class="flex items-center justify-center gap-1 group">
                 <span
                   class="truncate flex-1 text-center"
@@ -2014,7 +2009,7 @@ await load()
             </td>
             <!-- Full address copy is available to every reader, without opening an editor. -->
             <td
-              v-if="vis('shipping_address')"
+              v-else-if="c.chave === 'shipping_address'"
               class="px-2 py-1.5 max-w-[140px] text-left"
               :class="{
                 'cursor-pointer': canEdit, 'select-text': !canEdit,
@@ -2043,7 +2038,7 @@ await load()
             </td>
             <!-- return_address (compact: truncate + tooltip) -->
             <td
-              v-if="vis('return_address')"
+              v-else-if="c.chave === 'return_address'"
               class="px-2 py-1.5 max-w-[140px] text-left"
               :class="{
                 'cursor-pointer': canEdit, 'select-text': !canEdit,
@@ -2072,8 +2067,8 @@ await load()
             </td>
             <!-- Flex (M-357): a tag de envio da conta; o menu fica fora da tabela. -->
             <td
-              v-if="vis('flex_tag')"
-              class="px-2 py-1.5"
+              v-else-if="c.chave === 'flex_tag'"
+              class="px-2 py-1.5 text-center"
               :class="{
                 'cursor-pointer': flexAbre(row), 'select-text': !flexAbre(row),
                 'ring-2 ring-primary ring-inset': flexMenu?.id === row.id,
@@ -2086,7 +2081,7 @@ await load()
             </td>
             <!-- observation -->
             <td
-              v-if="vis('observation')"
+              v-else-if="c.chave === 'observation'"
               class="px-2 py-1.5 text-left"
               :class="{
                 'cursor-pointer': canEdit, 'select-text': !canEdit,
@@ -2108,8 +2103,8 @@ await load()
             </td>
             <!-- Tipo: classificação da loja; clique para selecionar os tipos. -->
             <td
-              v-if="vis('departments')"
-              class="px-1 py-1 relative"
+              v-else-if="c.chave === 'departments'"
+              class="px-1 py-1 relative text-center"
               :class="{ 'ring-2 ring-blue-500 ring-inset bg-background': canEdit && tipoPopoverFor === row.id }"
               :title="canEdit ? 'Vincular departamentos' : ''"
               @click.stop="openTipoPopover(row.id)"
@@ -2158,7 +2153,7 @@ await load()
               </div>
             </td>
             <!-- Tab. Preço -->
-            <td v-if="vis('has_pricing')" class="px-1 py-1">
+            <td v-else-if="c.chave === 'has_pricing'" class="px-1 py-1 text-center">
               <span
                 class="inline-block px-1.5 py-0.5 rounded border text-[10px] font-semibold"
                 :class="row.has_pricing
@@ -2169,7 +2164,7 @@ await load()
               </span>
             </td>
             <!-- Integração -->
-            <td v-if="vis('has_integration')" class="px-1 py-1">
+            <td v-else-if="c.chave === 'has_integration'" class="px-1 py-1 text-center">
               <span
                 class="inline-block px-1.5 py-0.5 rounded border text-[10px] font-semibold"
                 :class="row.has_integration
@@ -2184,8 +2179,8 @@ await load()
                  but the whole <td> is the click target so a row with no
                  value is still trivially editable. -->
             <td
-              v-if="vis('bling_store_id')"
-              class="px-2 py-1.5"
+              v-else-if="c.chave === 'bling_store_id'"
+              class="px-2 py-1.5 text-center"
               :class="{
                 'cursor-pointer': canEdit, 'select-text': !canEdit,
                 'ring-2 ring-blue-500 ring-inset bg-background': isEditing(row.id, 'bling_store_id'),
@@ -2208,7 +2203,7 @@ await load()
             </td>
             <!-- UpseSeller — matches Tab.Preço/Integração badge style. Click cycles
                  null → Sim → Não → null. -->
-            <td v-if="vis('upseseller')" class="px-1 py-1">
+            <td v-else-if="c.chave === 'upseseller'" class="px-1 py-1 text-center">
               <component :is="canEdit ? 'button' : 'span'"
                 :type="canEdit ? 'button' : undefined"
                 class="inline-block px-1.5 py-0.5 rounded border text-[10px] font-semibold transition-colors"
@@ -2220,7 +2215,7 @@ await load()
             </td>
             <!-- UF — compact badge showing count; click opens popover anchored
                  to the badge (not inside the cell to avoid clipping). -->
-            <td v-if="vis('uf_restrictions')" class="px-1 py-1">
+            <td v-else-if="c.chave === 'uf_restrictions'" class="px-1 py-1 text-center">
               <component :is="canEdit ? 'button' : 'span'"
                 :type="canEdit ? 'button' : undefined"
                 class="inline-block px-1.5 py-0.5 rounded border text-[10px] font-semibold transition-colors"
@@ -2236,7 +2231,7 @@ await load()
               </component>
             </td>
             <!-- Exceções — badge com contagem de regras; popover editor. -->
-            <td v-if="vis('excecoes')" class="px-1 py-1">
+            <td v-else-if="c.chave === 'excecoes'" class="px-1 py-1 text-center">
               <component :is="canEdit ? 'button' : 'span'"
                 :type="canEdit ? 'button' : undefined"
                 class="inline-block px-1.5 py-0.5 rounded border text-[10px] font-semibold transition-colors"
@@ -2251,6 +2246,7 @@ await load()
                   : '—' }}
               </component>
             </td>
+            </template>
             <!-- actions: arquivar/ativar + delete -->
             <td class="px-1 py-1 whitespace-nowrap">
               <button

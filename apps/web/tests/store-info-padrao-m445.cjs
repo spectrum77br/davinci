@@ -11,7 +11,7 @@ const assert = require('node:assert/strict')
 const Vue = require('vue')
 const { renderToString } = require('vue/server-renderer')
 const { parse, compileScript, compileTemplate } = require('vue/compiler-sfc')
-const { registrarTopo, ler, transpile } = require('./topo-cadastros.cjs')
+const { registrarTopo, ler, transpile, pecaDaOrdem } = require('./topo-cadastros.cjs')
 
 const REL = 'pages/store-info.vue'
 const { descriptor, errors } = parse(ler(REL), { filename: REL })
@@ -68,6 +68,7 @@ async function mount({ admin = true } = {}) {
   const requireMock = (name) => {
     if (name === 'vue') return { ...Vue, withAsyncContext: (fn) => [fn(), () => {}] }
     if (name === '~/lib/menuCelula') return { vMenuCelula: {} }
+    if (name === '~/composables/useOrdemColunas') return pecaDaOrdem()
     if (name.startsWith('~/lib/')) return lib(name)
     if (name === 'lucide-vue-next') return new Proxy({}, { get: (_, icone) => ({ render: () => Vue.h('i', { 'data-icone': icone }) }) })
     if (name === 'reka-ui') return new Proxy({}, { get: (_, nome) => (nome === 'PopoverPortal' ? { render: () => null } : { setup: (_p, { slots }) => () => slots.default?.() }) })

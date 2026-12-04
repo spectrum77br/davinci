@@ -6,7 +6,7 @@ const assert = require('node:assert/strict')
 const Vue = require('vue')
 const { renderToString } = require('vue/server-renderer')
 const { parse, compileScript, compileTemplate } = require('vue/compiler-sfc')
-const { registrarTopo, ler, transpile } = require('./topo-cadastros.cjs')
+const { registrarTopo, ler, transpile, pecaDaOrdem } = require('./topo-cadastros.cjs')
 
 const REL = 'pages/store-info.vue'
 const { descriptor, errors } = parse(ler(REL), { filename: REL })
@@ -84,6 +84,7 @@ async function mount({ admin = true, guardado = '', semServidor = false, erroLis
   const requireMock = (name) => {
     if (name === 'vue') return { ...Vue, withAsyncContext: (fn) => [fn(), () => {}] }
     if (name === '~/lib/menuCelula') return { vMenuCelula: {} }
+    if (name === '~/composables/useOrdemColunas') return pecaDaOrdem()
     if (name.startsWith('~/lib/')) return lib(name)
     if (name === 'lucide-vue-next') return new Proxy({}, { get: () => ({ render: () => Vue.h('i') }) })
     // Os menus desenhados no lugar; só o do Banco leva a marca dele.
@@ -326,7 +327,7 @@ const VAZIO = 'Nenhum banco cadastrado para a empresa deste CNPJ'
     const chaves = p.s.COLUNAS.map((c) => c.chave)
     assert.equal(chaves[chaves.indexOf('cnpj') + 1], 'banco')
     assert.equal(p.s.vis('banco'), true)
-    assert.match(await p.html(), /data-layout-item="banco"><label[^>]*><input type="checkbox"[^>]* checked><span[^>]*>Banco<\/span><\/label><button[^>]*data-layout-filtrar="banco">/)
+    assert.match(await p.html(), /data-layout-item="banco"><span class="ordem-alca"[^>]*><\/span><label[^>]*><input type="checkbox"[^>]* checked><span[^>]*>Banco<\/span><\/label><button[^>]*data-layout-filtrar="banco">/)
     assert.deepEqual(p.s.opcoes.banco.map((o) => o.rotulo), ['Itaú', 'Nubank', '(em branco)'])
     p.s.marcarValor('banco', '', false)
     await tick()

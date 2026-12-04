@@ -13,14 +13,17 @@
 //  - só as colunas escondidas ficam no navegador (chave estragada ignorada); recarregar limpa os filtros;
 //  - a busca ou o filtro que muda enquanto o Tipo grava vale; título no centro onde a célula é no centro;
 //  - o cartão do celular segue o Layout; cores só pelo tema (Amarelo e Azul).
+// M-472 (04/12/2026): a ordem das colunas, arrastando a linha no Layout ▾ (com a peça comum de verdade,
+// composables/useOrdemColunas.ts; as regras dela em tests/ordem-colunas.cjs).
 const assert = require('node:assert/strict')
 const Vue = require('vue')
 const { renderToString } = require('vue/server-renderer')
 const { parse, compileScript, compileTemplate } = require('vue/compiler-sfc')
-const { registrarTopo, ler, transpile } = require('./topo-cadastros.cjs')
+const { registrarTopo, ler, transpile, pecaDaOrdem } = require('./topo-cadastros.cjs')
 
 const REL = 'pages/store-info.vue'
 const CHAVE = 'storeInfo.colunasOcultas'
+const CHAVE_ORDEM = 'storeInfo.colunasOrdem'
 const { descriptor, errors } = parse(ler(REL), { filename: REL })
 assert.deepEqual(errors, [])
 const compiled = compileScript(descriptor, { id: 'store-m444' })
@@ -59,13 +62,15 @@ function lib(nome) {
 }
 const tick = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r)) }
 
-async function mount({ admin = true, guardado, contas = ATIVAS } = {}) {
+async function mount({ admin = true, guardado, ordemGuardada, contas = ATIVAS } = {}) {
   const banco = structuredClone(contas), arquivadas = structuredClone(ARQUIVADAS)
   const calls = [], montados = []
-  const armazenado = new Map(guardado === undefined ? [] : [[CHAVE, guardado]])
+  const armazenado = new Map([[CHAVE, guardado], [CHAVE_ORDEM, ordemGuardada]].filter(([, v]) => v !== undefined))
+  let ordem // o que a peça da ordem deu à tela (o `mover` é o soltar do arrasto)
   const localStorage = {
     getItem: (k) => (armazenado.has(k) ? armazenado.get(k) : null),
     setItem: (k, v) => { armazenado.set(k, String(v)) },
+    removeItem: (k) => { armazenado.delete(k) },
   }
   const auth = Vue.reactive({ user: { role: admin ? 'admin' : 'user', status: 'active', permissions: { lojas_info: { view: true } } } })
   const globals = {
@@ -86,6 +91,7 @@ async function mount({ admin = true, guardado, contas = ATIVAS } = {}) {
       }
       if (url.startsWith('/api/pricing/store-info')) return structuredClone(url.includes('archived=true') ? arquivadas : banco)
       if (url === '/api/produto-cadastros/listas') return { tags_envio: ['.sp'] }
+      if (url === '/api/nf-cadastro/faturadores') return [{ id: 'f1', nome: 'Faturador Um' }]
       return []
     } }),
     confirm: () => true, navigator: { clipboard: { writeText: async () => {} } },
@@ -96,6 +102,10 @@ async function mount({ admin = true, guardado, contas = ATIVAS } = {}) {
   const requireMock = (name) => {
     if (name === 'vue') return { ...Vue, withAsyncContext: (fn) => [fn(), () => {}] }
     if (name === '~/lib/menuCelula') return { vMenuCelula: {} }
+    if (name === '~/composables/useOrdemColunas') {
+      const peca = pecaDaOrdem({ onMounted: globals.onMounted, localStorage })
+      return { useOrdemColunas: (...a) => (ordem = peca.useOrdemColunas(...a)) }
+    }
     if (name.startsWith('~/lib/')) return lib(name)
     if (name === 'lucide-vue-next') return new Proxy({}, { get: (_, icone) => ({ render: () => Vue.h('i', { 'data-icone': icone }) }) })
     // O menu do Layout ▾ desenhado aberto, no lugar (popover-root, popover-content…).
@@ -117,7 +127,7 @@ async function mount({ admin = true, guardado, contas = ATIVAS } = {}) {
     app.component('Button', { setup: (_p, { slots }) => () => Vue.h('button', slots.default?.()) })
     return (await renderToString(app)).replace(/<!--[\s\S]*?-->/g, '')
   }
-  return { s, html, calls, armazenado, banco }
+  return { s, html, calls, armazenado, banco, ordem }
 }
 
 // ═══════════════════════════════════════════════ leitura do HTML
@@ -131,6 +141,7 @@ const ordemDe = (h) => [...barraDe(h).matchAll(/data-(?:acao|campo)="([^"]+)"/g)
 const menuDe = (h) => h.slice(h.indexOf('<popover-content>'), h.indexOf('</popover-content>'))
 const classeDe = (h, acao) => new RegExp(`<button type="button" class="([^"]*)"[^>]*data-acao="${acao}"`).exec(h)?.[1]
 const celulasDaLinha = (h, id) => (h.match(new RegExp(`<tr id="store-row-${id}"[\\s\\S]*?</tr>`))[0].match(/<td[\s>]/g) || []).length
+const itensDe = (h) => [...menuDe(h).matchAll(/data-layout-item="([^"]+)"[\s\S]*?<span class="truncate">([^<]*)<\/span>/g)]
 const rotulos = (s, chave) => s.opcoes[chave].map((o) => o.rotulo)
 
 ;(async () => {
@@ -152,12 +163,12 @@ const rotulos = (s, chave) => s.opcoes[chave].map((o) => o.rotulo)
     // O cabeçalho de hoje (26 colunas, com o Banco da M-446, + a dos botões) e o menu com as mesmas, na ordem, sem a dos botões.
     assert.deepEqual(cabecalho(h), [...TITULOS, ''])
     const menu = menuDe(h)
-    const itens = [...menu.matchAll(/data-layout-item="([^"]+)"[\s\S]*?<span class="truncate">([^<]*)<\/span>/g)]
+    const itens = itensDe(h)
     assert.deepEqual(itens.map((m) => m[2]), TITULOS, 'as colunas na ordem e com o nome do cabeçalho')
     assert.deepEqual(itens.map((m) => m[1]), s.COLUNAS.map((c) => c.chave))
     assert.equal(s.COLUNAS.length, 26, 'a coluna dos botões não entra')
     assert.equal((menu.match(/<input type="checkbox" class="size-4 shrink-0 accent-primary" checked>/g) || []).length, 26, 'tudo marcado')
-    assert.match(menu, /^<popover-content><div class="flex h-6 items-center gap-2 px-1 text-xs"><button[^>]*>Marcar todas<\/button><span[^>]*>·<\/span><button[^>]*>Limpar<\/button>/, 'no alto: Marcar todas · Limpar')
+    assert.match(menu, /^<popover-content><div class="flex h-6 items-center gap-\[6px\] whitespace-nowrap px-1 text-xs"><button[^>]*>Marcar todas<\/button><span[^>]*>·<\/span><button[^>]*>Limpar<\/button><span[^>]*>·<\/span><button type="button" class="text-primary hover:underline" data-layout-colunas="ordem-original">Ordem original<\/button><\/div>/, 'no alto, numa linha, 6px entre eles: Marcar todas · Limpar · Ordem original')
     assert.equal((menu.match(/data-layout-filtrar="[^"]+">\s*Filtrar\s*</g) || []).length, 26, '"Filtrar" em cada coluna')
 
     // Quem só vê: a mesma barra sem a Nova conta, com o Layout.
@@ -223,7 +234,7 @@ const rotulos = (s, chave) => s.opcoes[chave].map((o) => o.rotulo)
     assert.equal(celulasDaLinha(h, 'ml-a'), 26)
     assert.doesNotMatch(h, /<dt>CNPJ<\/dt>/, 'sem o CNPJ no cartão')
     assert.match(h, /<dt>E-mail<\/dt>/)
-    assert.match(menuDe(h), /data-layout-item="cnpj"[^>]*><label[^>]*><input type="checkbox" class="size-4 shrink-0 accent-primary"><span/, 'caixinha desmarcada')
+    assert.match(menuDe(h), /data-layout-item="cnpj"[^>]*><span class="ordem-alca"[^>]*><\/span><label[^>]*><input type="checkbox" class="size-4 shrink-0 accent-primary"><span/, 'caixinha desmarcada')
     assert.equal(p.armazenado.get(CHAVE), 'cnpj', 'no navegador, só as escondidas')
     assert.deepEqual([...p.armazenado.keys()], [CHAVE], 'os filtros não ficam')
 
@@ -393,6 +404,151 @@ const rotulos = (s, chave) => s.opcoes[chave].map((o) => o.rotulo)
     assert.match(css, /\.btn-primary\s+\{ @apply bg-primary text-primary-foreground border-primary/)
     for (const tema of ['amarelo', 'azul']) {
       assert.match(css, new RegExp(`\\[data-tema="${tema}"\\] \\{[^}]*--primary: [^;]+;[^}]*--primary-foreground: [^;]+;`), `${tema}: a cor do tema`)
+    }
+  }
+
+  // ─────────────── 9) a ordem das colunas (M-472)
+  {
+    const trs = (h) => [...h.matchAll(/<tr id="store-row-[\s\S]*?<\/tr>/g)].map((m) => m[0])
+    const partes = (h, tag) => h.match(new RegExp(`<${tag}[\\s>][\\s\\S]*?</${tag}>`, 'g'))
+    const ths = (h) => partes(h.match(/<thead[\s\S]*?<\/thead>/)[0], 'th')
+    const cartao = (h) => h.slice(h.indexOf('<section'), h.indexOf('</section>'))
+    const linhaNova = (h) => h.match(/<tr class="bg-blue-50\/40[\s\S]*?<\/tr>/)[0]
+    const lado = (celula) => /^<t[hd] class="[^"]*\btext-(left|center)\b/.exec(celula)?.[1]
+    // Uma conta com um valor em cada coluna, para nenhuma célula se confundir com outra.
+    const CHEIA = conta('cheia', 'shopee', {
+      commercial_team: 2, server: 'srv-1', cnpj: CNPJ1, banco_id: 'b1', banco_nome: 'Itaú', email: 'cheia@exemplo.test', phone: '1199', cpf_name: 'Ana',
+      has_password: true, shipping_address: 'Rua A', return_address: 'Rua B', flex_tag: '.sp', observation: 'obs', bling_store_id: '77', upseseller: true,
+      uf_restrictions: ['AC'], excecoes: [{ tipo: 'sku', termos: ['x'] }], etiqueta_horarios: '10:00', nf_faturador_produto_id: 'f1',
+    })
+    const contas = [...ATIVAS, CHEIA]
+
+    // De fábrica: a célula e o título de cada coluna, o mesmo lado nos dois (só 4 à esquerda).
+    const f = await mount({ contas })
+    const FABRICA = f.s.COLUNAS.map((c) => c.chave)
+    f.s.openAdd()
+    const hf = await f.html()
+    assert.deepEqual([...f.armazenado.keys()], [], 'abrir a tela não grava')
+    const titulo = Object.fromEntries(ths(hf).map((th, i) => [FABRICA[i] ?? 'botoes', th]))
+    const celulas = Object.fromEntries(trs(hf).map((tr) => [/store-row-([^"]+)/.exec(tr)[1], partes(tr, 'td')]))
+    for (const tds of Object.values(celulas)) {
+      assert.equal(tds.length, 27)
+      assert.deepEqual(tds.slice(0, 26).map(lado), FABRICA.map((c) => lado(titulo[c])))
+    }
+    assert.deepEqual(FABRICA.filter((c) => lado(titulo[c]) === 'left'), ['platform', 'shipping_address', 'return_address', 'observation'])
+    assert.equal(new Set(celulas.cheia).size, 27, 'nenhuma célula igual a outra')
+
+    // Confere a tela inteira numa ordem: menu, cabeçalho e células, 1 para 1; o resto, como de fábrica.
+    const confere = (h, ordem, visiveis = ordem) => {
+      assert.deepEqual(itensDe(h).map((m) => m[1]), ordem)
+      assert.deepEqual(ths(h), [...visiveis, 'botoes'].map((c) => titulo[c]), 'cada título com o nome, a dica, a largura e o lado')
+      for (const tr of trs(h)) {
+        const id = /store-row-([^"]+)/.exec(tr)[1]
+        assert.deepEqual(partes(tr, 'td'), [...visiveis.map((c) => celulas[id][FABRICA.indexOf(c)]), celulas[id][26]], `${id}: 1 para 1, as ações no fim`)
+      }
+    }
+    confere(hf, FABRICA)
+
+    // O exemplo do pedido: Banco solto depois de Conta. Na hora, sem reler o servidor; grava só ao soltar.
+    const p = await mount({ contas })
+    const { s, armazenado, ordem, html } = p
+    s.openAdd()
+    s.search = 'a'
+    s.alternarQuadro('banco')
+    await tick()
+    const lidas = p.calls.length
+    const BANCO_2 = ['platform', 'account_name', 'banco', ...FABRICA.filter((c) => !['platform', 'account_name', 'banco'].includes(c))]
+    ordem.mover('banco', 'nf_faturador_id', FABRICA)
+    let h = await html()
+    confere(h, BANCO_2)
+    assert.deepEqual(cabecalho(h).slice(0, 4), ['Plataforma', 'Conta', 'Banco', 'Faturador'])
+    assert.equal(cabecalho(h)[cabecalho(h).indexOf('CNPJ') + 1], 'E-mail')
+    for (const tr of trs(h)) assert.match(partes(tr, 'td')[2], /^<td [^>]*data-banco-celula/, 'o Banco é uma célula própria')
+    assert.deepEqual([p.calls.length, s.search, [...armazenado]], [lidas, 'a', [[CHAVE_ORDEM, JSON.stringify(BANCO_2)]]])
+    // A caixa aberta do Filtrar anda com a linha (o mesmo bloco); a alça fora do label; só a linha arrasta.
+    const blocos = menuDe(h).split('data-ordem-item="').slice(1)
+    assert.deepEqual(blocos.filter((b) => b.includes('data-quadro=')).map((b) => b.match(/^\w+/)[0]), ['banco'])
+    for (const b of blocos) assert.match(b, /^\w+"><div class="ordem-linha flex h-6 [^"]*" data-layout-item="\w+"><span class="ordem-alca" title="Arraste para mudar a ordem" aria-hidden="true"><\/span><label /)
+    assert.equal((descriptor.template.content.match(/@pointerdown=/g) || []).length, 1)
+    // Ordem própria não acende o Layout.
+    assert.equal(s.layoutLigado, false)
+    assert.equal(classeDe(h, 'layout'), 'btn btn-sm h-7 py-0')
+    // Nova conta, grupos e cartões: como de fábrica.
+    s.search = ''
+    await tick()
+    const igualAFabrica = (h) => {
+      assert.equal(linhaNova(h), linhaNova(hf), 'Nova conta: Plataforma e Conta nas 2 primeiras células, a larga e os botões')
+      assert.deepEqual(grupos(h), grupos(hf), 'grupos em A–Z, na largura toda')
+      assert.equal(cartao(h), cartao(hf), 'os cartões do celular')
+      assert.deepEqual(linhas(h), linhas(hf))
+    }
+    igualAFabrica(await html())
+
+    // Esconder, mostrar, Limpar e Marcar todas não mudam a ordem: a escondida guarda o lugar.
+    s.mostrarColuna('banco', false)
+    await tick()
+    confere(await html(), BANCO_2, BANCO_2.filter((c) => c !== 'banco'))
+    s.mostrarColuna('banco', true)
+    await tick()
+    confere(await html(), BANCO_2)
+    s.marcarColunas(false)
+    await tick()
+    h = await html()
+    assert.deepEqual([cabecalho(h), itensDe(h).map((m) => m[1])], [[''], BANCO_2])
+    s.marcarColunas(true)
+    await tick()
+    confere(await html(), BANCO_2)
+    assert.equal(armazenado.get(CHAVE_ORDEM), JSON.stringify(BANCO_2))
+
+    // Plataforma no fim: antes das ações; a Nova conta segue com ela na 1ª célula.
+    ordem.mover('platform', null, BANCO_2)
+    const GUARDADA = [...BANCO_2.slice(1), 'platform']
+    h = await html()
+    confere(h, GUARDADA)
+    igualAFabrica(h)
+    assert.deepEqual(cabecalho(h).slice(-2), ['Plataforma', ''])
+
+    // Recarregar: igual (com as escondidas de antes); quem só vê também. No celular, o modo Tabela segue a ordem.
+    const r = await mount({ contas, ordemGuardada: JSON.stringify(GUARDADA), guardado: 'cnpj' })
+    r.s.mobileTableView = true
+    confere(await r.html(), GUARDADA, GUARDADA.filter((c) => c !== 'cnpj'))
+    const leitor = await mount({ admin: false, ordemGuardada: JSON.stringify(GUARDADA) })
+    assert.deepEqual(cabecalho(await leitor.html()), [...GUARDADA.map((c) => TITULOS[FABRICA.indexOf(c)]), ''])
+    // Arquivadas: a mesma tabela e a mesma ordem.
+    r.s.toggleArchivedView()
+    await tick()
+    h = await r.html()
+    assert.deepEqual(linhas(h).sort(), ['velha', 'velha-ml'])
+    assert.deepEqual(ths(h), [...GUARDADA.filter((c) => c !== 'cnpj'), 'botoes'].map((c) => titulo[c]))
+    assert.ok(trs(h).every((tr) => partes(tr, 'td').length === 26 && limpa(partes(tr, 'td')[0]).startsWith('velha')), 'a Conta em 1º')
+
+    // Ordem original: a de fábrica, sem a chave nova; caixinhas e filtros ficam.
+    r.s.toggleArchivedView()
+    r.s.marcarValor('platform', 'Amazon', false)
+    await tick()
+    r.s.ordemOriginal()
+    h = await r.html()
+    confere(h, FABRICA, FABRICA.filter((c) => c !== 'cnpj'))
+    assert.deepEqual([[...r.armazenado], r.s.colunasOcultas, r.s.filtros.platform], [[[CHAVE, 'cnpj']], ['cnpj'], ['Amazon']])
+
+    // Guardada sem o "banco": ele entra depois do CNPJ. Estragada: a de fábrica. Desconhecida e repetida saem. Ler não grava.
+    const semBanco = [...FABRICA].reverse().filter((c) => c !== 'banco')
+    const comBanco = semBanco.flatMap((c) => (c === 'cnpj' ? ['cnpj', 'banco'] : [c]))
+    for (const [texto, esperada] of [
+      [JSON.stringify(semBanco), comBanco], ['{{{', FABRICA], ['cnpj,email', FABRICA],
+      [JSON.stringify(['coluna_velha', ...GUARDADA, 'banco']), GUARDADA],
+    ]) {
+      const e = await mount({ contas, ordemGuardada: texto })
+      confere(await e.html(), esperada)
+      assert.deepEqual([...e.armazenado], [[CHAVE_ORDEM, texto]])
+    }
+
+    // A peça é a comum: nada dela copiado na tela. As cores dela são do tema (Amarelo e Azul têm as suas).
+    assert.doesNotMatch(ler(REL), /draggable|@drag|pointermove|pointerup|Arraste para|ordem-alca \{/)
+    const temas = ler('assets/css/globals.css')
+    for (const cor of ['--primary', '--tema-cabecalho']) {
+      assert.ok(ler('assets/css/ordemColunas.css').includes(`hsl(var(${cor}))`), cor)
+      for (const tema of ['amarelo', 'azul']) assert.match(temas, new RegExp(`\\[data-tema="${tema}"\\] \\{[^}]*${cor}: `), `${tema}: ${cor}`)
     }
   }
   console.log('store-info-layout-m444: ok')
