@@ -182,6 +182,15 @@ test("dia sem venda é zero, não traço", async () => {
   ]);
 });
 
+test("VR antes da primeira venda de afiliado: a semana vem sem categorias e é zero", async () => {
+  const trocar = (rota: string) => (rota.endsWith("/decomposition/get") ? { data: { segments: [{ dimension_type: 3 }] } } : undefined);
+  const r = await ler({ job: { de: "2026-08-02", ate: "2026-08-08" }, trocar });
+  assert.deepEqual([r.status, r.erro], ["ok", null]);
+  assert.deepEqual(r.dados!.dias.map((d) => [d.afiliados!.total.vendas, d.afiliados!.itens]), Array(7).fill([0, []]));
+  // Com venda no dia, faltar a lista é leitura errada.
+  assert.equal((await ler({ trocar })).status, "parcial");
+});
+
 test("31 dias: as semanas cobrem o período sem repetir, e só voltam os dias pedidos", async () => {
   const r = await ler({ job: { de: "2026-11-02", ate: "2026-12-02" } });
   assert.deepEqual([r.status, r.dias.length, r.dias[0].dia, r.dias[30].dia], ["ok", 31, "2026-12-02", "2026-11-02"]);

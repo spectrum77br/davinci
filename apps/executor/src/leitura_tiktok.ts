@@ -112,7 +112,8 @@ async function lerAfiliados(
     const ticket = reais(m.average_order_value?.amount);
     const itens: Item[] | null =
       categorias &&
-      categorias.dimension_split_metrics_list
+      // Semana sem nenhuma venda de afiliado vem sem a lista.
+      (categorias.dimension_split_metrics_list ?? [])
         .map((c: any) => ({
           chave: String(c.product_category_id),
           vendas: numero(doDia(c.time_split_metrics_list, dia).affiliate_gmv.amount),
