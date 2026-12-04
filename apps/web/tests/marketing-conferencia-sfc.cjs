@@ -416,7 +416,7 @@ const CONTAS = [
 // ---------------------------------------------------------------- script setup com tudo falso
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
 const semImports = (s) => s.replace(/^import[\s\S]*?from\s+'[^']+'\s*$/gm, '')
-const ICONES = ['AlertTriangle', 'Ban', 'ChevronRight', 'Clock', 'FileCode', 'FileJson', 'FileSpreadsheet', 'FileText', 'Loader2', 'Play']
+const ICONES = ['AlertTriangle', 'Ban', 'ChevronRight', 'FileCode', 'FileJson', 'FileSpreadsheet', 'FileText', 'Loader2', 'Play']
 const NOMES_L = Object.keys(L)
 const RETORNO = `return {
   execucoes, carregando, erro, detalhe, carregandoDetalhe, rel, iniciar,

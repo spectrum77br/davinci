@@ -631,6 +631,52 @@ async def test_horario_de_outra_loja_nao_casa_pelo_nome(client, db, admin):
     assert await _horario(client, "shopee") == [("Kia", "Celular", None, None)]
 
 
+async def test_horario_de_outra_integracao_nao_casa_pelo_nome(client, db, admin, make_user):
+    """Amazon: o cadastro da Nexus foi renomeado para "Vortan", o nome da conta de Ads de outra
+    loja. ML: a conta de Ads "fiore" é de uma integração e a Fiore de Contas, de outra."""
+    i_vortan, i_nexus, i_velha, i_nova = [
+        await _integracao(db, make_user, nome) for nome in ("vortan", "nexus", "velha", "nova")
+    ]
+    conf = await _conf(db, "amazon", Vortan=("celular", i_nexus.id, True))
+    conf["Vortan"].conta_key = "nexus"
+    await em_contas(db, admin, "amazon", "Nexus", "Celular", integration_id=i_nexus.id)
+    await em_contas(db, admin, "amazon", "Loja A", "Celular", integration_id=i_vortan.id)
+    vortan = await _ads(db, "vortan", "amazon", integration_id=i_vortan.id)
+    assert await _horario(client, "amazon") == [
+        ("Loja A", "Celular", None, str(vortan.id)),
+        ("Vortan", "Celular", None, None),
+    ]
+    await em_contas(db, admin, "ml", "Fiore", "Celular", integration_id=i_nova.id)
+    await _ads(db, "fiore", "ml", integration_id=i_velha.id)
+    assert await _horario(client, "ml") == [("Fiore", "Celular", None, None)]
+
+
+async def test_horario_shopee_o_perfil_do_adspower_vence_o_nome(client, db, admin):
+    conf = await _conf(
+        db,
+        Aguiar=("celular", "k-aguiar", True),
+        Lucas=("celular", "k-lucas", True),
+        Mega=("celular", "k-mega", True),
+        Victor=("celular", "k-victor", True),
+    )
+    for nome in conf:
+        await em_contas(db, admin, "shopee", nome, "Celular")
+    await _ads(db, "Victor", adspower_user_id="k-outro")
+    victor = await _ads(db, "Victor MEI", adspower_user_id="k-victor")
+    lucas = await _ads(db, "Lucas MEI", adspower_user_id="k-lucas")
+    await _ads(db, "Mega", adspower_user_id="k-mega-velho")
+    # O vínculo gravado continua valendo mais que o perfil.
+    aguiar = await _ads(
+        db, "Aguiar", adspower_user_id="k-novo", conferencia_conta_id=conf["Aguiar"].id
+    )
+    assert await _horario(client, "shopee") == [
+        ("Aguiar", "Celular", None, str(aguiar.id)),
+        ("Lucas", "Celular", None, str(lucas.id)),
+        ("Mega", "Celular", None, None),
+        ("Victor", "Celular", None, str(victor.id)),
+    ]
+
+
 async def test_horario_permissao_e_plataforma(client, db, make_user, auth_as):
     auth_as(await make_user(permissions={"marketing": {"view": False}}))
     assert (await client.get(API_HORARIO, params={"platform": "tiktok"})).status_code == 403

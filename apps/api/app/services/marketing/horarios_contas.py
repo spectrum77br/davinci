@@ -142,7 +142,7 @@ def resolver_vinculos(
     sem = [a for a in ads if a.id not in saida]
 
     candidatos: list[tuple[UUID, UUID]] = []
-    if plataforma == "ml":
+    if plataforma != "shopee":
         por_integracao: dict[UUID, list[UUID]] = defaultdict(list)
         for c in livres:
             if c.integration_id is not None:
@@ -166,8 +166,7 @@ def resolver_vinculos(
             if chave in nomes_todas:
                 alvo = chave
             else:
-                # JLAS e KIA só mudaram de nome na Shopee.
-                alvo = APELIDOS.get(chave, "") if plataforma == "shopee" else ""
+                alvo = APELIDOS.get(chave, "")
             candidatos += [(a.id, cid) for cid in por_nome.get(alvo, [])]
     for a_id, c_id in _um_para_um(candidatos).items():
         saida[a_id] = da_plataforma[c_id]
@@ -384,6 +383,18 @@ async def contas_dos_horarios(session: AsyncSession, plataforma: str) -> dict[st
 # ───────────────────────────────────────────────────────────── a aba Horário (M-428)
 
 
+def _mesma_loja(a: MarketingAccount, t: ContaTabela) -> bool | None:
+    """Pelo perfil do AdsPower (é nele que o robô do Mac liga e desliga) ou, sem ele, pela
+    integração. None = um dos lados não tem nem um nem outro."""
+    perfil = t.conta.adspower_user_id if t.conta else None
+    if a.adspower_user_id and perfil:
+        return a.adspower_user_id == perfil
+    integracoes = {t.integration_id, t.conta.integration_id if t.conta else None} - {None}
+    if a.integration_id and integracoes:
+        return a.integration_id in integracoes
+    return None
+
+
 def casar_horarios(
     tabelas: Sequence[ContaTabela],
     ads: Sequence[MarketingAccount],
@@ -392,13 +403,19 @@ def casar_horarios(
 ) -> dict[int, UUID]:
     """Posição em `tabelas` → a conta de Ads dela (o horário é da conta de Ads).
 
-    Vale o vínculo com a conta da Conferência. Só quem não tem vínculo é achado
-    pela integração, depois pelo nome e por fim pelo apelido, um-para-um."""
+    Vale o vínculo gravado com a conta da Conferência. Só quem não tem é achado
+    pelo perfil ou pela integração, depois pelo vínculo achado na hora, pelo nome
+    e por fim pelo apelido, um-para-um. O nome nunca liga duas lojas diferentes."""
     da_conferencia = {t.conta.id: i for i, t in enumerate(tabelas) if t.conta is not None}
+    gravados = {
+        a.id: a.conferencia_conta_id
+        for a in ads
+        if a.id in vinculos and vinculos[a.id].id == a.conferencia_conta_id
+    }
     achados = {
-        ads_id: da_conferencia[conta.id]
-        for ads_id, conta in vinculos.items()
-        if conta.id in da_conferencia
+        ads_id: da_conferencia[conta_id]
+        for ads_id, conta_id in gravados.items()
+        if conta_id in da_conferencia
     }
     apelidos = APELIDOS_HORARIO if plataforma == "shopee" else {}
 
@@ -409,17 +426,21 @@ def casar_horarios(
         return apelidos.get(nome, nome)
 
     for casa in (
-        lambda a, t: a.integration_id is not None and a.integration_id == t.integration_id,
-        lambda a, t: chave_nome(a.name) in nomes(t),
-        lambda a, t: apelido(chave_nome(a.name)) in {apelido(n) for n in nomes(t)},
+        _mesma_loja,
+        lambda a, t: a.id in vinculos and vinculos[a.id] is t.conta,
+        lambda a, t: a.id not in vinculos and chave_nome(a.name) in nomes(t),
+        lambda a, t: (
+            a.id not in vinculos
+            and apelido(chave_nome(a.name)) in {apelido(n) for n in nomes(t)}
+        ),
     ):
         livres = set(range(len(tabelas))) - set(achados.values())
         achados |= _um_para_um(
             (a.id, i)
             for a in ads
-            if a.id not in vinculos and a.id not in achados
+            if a.id not in gravados and a.id not in achados
             for i in livres
-            if casa(a, tabelas[i])
+            if _mesma_loja(a, tabelas[i]) is not False and casa(a, tabelas[i])
         )
     return {i: ads_id for ads_id, i in achados.items()}
 
