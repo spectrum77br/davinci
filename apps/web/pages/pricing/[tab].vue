@@ -7,6 +7,7 @@ import {
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { isoToday } from '~/lib/date'
 import { gerarXlsx, TIPO_XLSX, type CelulaPlanilha } from '~/lib/planilhaXlsx'
+import { useOrdemColunas } from '~/composables/useOrdemColunas'
 import {
   MOTIVO_ANUNCIO, cartoesDaGrade, celulaComparavel, divergenciasDaConferencia, margemDaResposta,
   tipoSemAnuncio, variacoesDaPergunta,
@@ -167,7 +168,7 @@ const AJUDA_TABELA = {
       itens: [
         { termo: 'Buscar', texto: 'procura o produto por SKU ou nome.' },
         { termo: 'Plataforma e Contas', texto: 'escolhem quais colunas aparecem.' },
-        { termo: 'Layout', texto: 'mostra ou esconde as colunas (7d, 30d, Categoria de venda, Condição, Condição de venda, Estoque, Kit, Produto modelo e Reposição) e filtra as linhas por 7d, 30d, Categoria de venda, Condição, Condição de venda, Estoque, Pendências, Produto modelo e Reposição; as colunas ficam lembradas neste navegador.' },
+        { termo: 'Layout', texto: 'mostra ou esconde as colunas (7d, 30d, Categoria de venda, Condição, Condição de venda, Estoque, Kit, Produto modelo e Reposição) e filtra as linhas por 7d, 30d, Categoria de venda, Condição, Condição de venda, Estoque, Pendências, Produto modelo e Reposição; as colunas ficam lembradas neste navegador. Arraste a linha da coluna para mudar a ordem; Ordem original volta como era.' },
         // M-290 (02/12/2026): o "Filtrar" do Kit (só administrador, só Celular) tira contas, não linhas.
         { termo: 'Filtro por kit (ADM)', texto: 'em Layout › Kit › Filtrar, mostra só as contas dos kits marcados (Celular).' },
         { termo: 'Excel', texto: 'baixa todas as colunas e contas; as linhas seguem a busca e os filtros do Layout.' },
@@ -608,39 +609,46 @@ const ocultarCondicao = ref(false)
 const ocultarModelo = ref(false)
 const ocultarCategoriaVenda = ref(false)
 const ocultarCondicaoVenda = ref(false)
-// A Condição de venda (coluna, caixinha, "Filtrar" e Excel) só existe para o
-// administrador — a mesma checagem do "Reposição [N] dias" e da "Margem" da
-// barra (isAdmin); para os outros a caixa lembrada não conta.
-const condicaoVendaNaGrade = computed(() => isAdmin.value && !ocultarCondicaoVenda.value)
-// As caixas do menu Layout são "mostrar" (marcada = aparece). Itens em A–Z,
-// com "7d" antes de "30d" (M-195/M-196): 7d, 30d, Categoria de venda,
-// Condição, Condição de venda (ADM), Estoque, Kit (só Celular), Pendências,
-// Produto modelo e Reposição (M-289). `coluna` = tem a caixa da coluna
-// (Pendências não tem coluna, só "Filtrar"); `filtro` = tem "Filtrar".
-type ColunaLayout = 'v7' | 'v30' | 'condicao' | 'modelo' | 'categoriaVenda' | 'condicaoVenda' | 'estoque' | 'kit' | 'reposicao'
+// As colunas do menu Layout, na ordem de fábrica (a da tabela). As caixas são "mostrar"
+// (marcada = aparece). Pendências não tem coluna, só "Filtrar".
+type ColunaLayout = 'condicao' | 'modelo' | 'categoriaVenda' | 'condicaoVenda' | 'estoque' | 'v7' | 'v30' | 'reposicao' | 'kit'
+const COLUNAS_LAYOUT: { chave: ColunaLayout; rotulo: string; largura: number }[] = [
+  { chave: 'condicao', rotulo: 'Condição', largura: LARGURA_CONDICAO },
+  { chave: 'modelo', rotulo: 'Produto modelo', largura: LARGURA_MODELO },
+  { chave: 'categoriaVenda', rotulo: 'Categoria de venda', largura: LARGURA_CATEGORIA_VENDA },
+  { chave: 'condicaoVenda', rotulo: 'Condição de venda', largura: LARGURA_CONDICAO_VENDA },
+  { chave: 'estoque', rotulo: 'Estoque', largura: LARGURA_FIXA },
+  { chave: 'v7', rotulo: '7d', largura: LARGURA_FIXA },
+  { chave: 'v30', rotulo: '30d', largura: LARGURA_FIXA },
+  { chave: 'reposicao', rotulo: 'Reposição', largura: LARGURA_REPOSICAO },
+  { chave: 'kit', rotulo: 'Kit', largura: LARGURA_FIXA }, // a de cada custo de kit
+]
+// M-476 (04/12/2026): a ordem das colunas, arrastando a linha no Layout ▾ (peça comum, M-470);
+// fica neste navegador, uma para os 3 departamentos. Marcar e desmarcar não mexem nela.
+const CHAVE_COLUNAS_ORDEM = 'precos.colunasOrdem'
+const {
+  lista: colunasOrdenadas,
+  original: ordemOriginal,
+  pegar: pegarColuna,
+  classe: classeDaColuna,
+  estilo: estiloDaColuna,
+  dica: dicaDaAlca,
+} = useOrdemColunas(COLUNAS_LAYOUT, { chave: CHAVE_COLUNAS_ORDEM })
+// As colunas que a pessoa tem: a Condição de venda (coluna, caixinha, "Filtrar" e Excel) só existe
+// para o administrador — a mesma checagem do "Reposição [N] dias" e da "Margem" da barra (isAdmin);
+// para os outros a caixa lembrada não conta. Kit só no Celular (Mala e Eletro não têm kits).
+const colunasDoLayout = computed(() => colunasOrdenadas.value.filter((c) =>
+  (c.chave !== 'condicaoVenda' || isAdmin.value) && (c.chave !== 'kit' || department.value === 'celular')))
+// Os itens do menu: as colunas na ordem da tabela e, no fim, Pendências. `coluna` = tem a caixa da
+// coluna; `filtro` = tem "Filtrar". M-290 (02/12/2026): o Kit só ganha "Filtrar" (os kits de
+// Cadastros › Produtos composição) quando o filtro existe — administrador, Celular e
+// kits_cadastrados não vazio no /grid (filtroKitExiste); senão fica só a caixinha.
 type ItemLayout = { chave: ColunaLayout | 'pendencias'; rotulo: string; coluna: boolean; filtro: FiltroLinha | null }
-const itensLayout = computed<ItemLayout[]>(() => {
-  const itens: ItemLayout[] = [
-    { chave: 'v7', rotulo: '7d', coluna: true, filtro: 'v7' },
-    { chave: 'v30', rotulo: '30d', coluna: true, filtro: 'v30' },
-    { chave: 'condicao', rotulo: 'Condição', coluna: true, filtro: 'condicao' },
-    { chave: 'modelo', rotulo: 'Produto modelo', coluna: true, filtro: 'modelo' },
-    { chave: 'categoriaVenda', rotulo: 'Categoria de venda', coluna: true, filtro: 'categoriaVenda' },
-    { chave: 'estoque', rotulo: 'Estoque', coluna: true, filtro: 'estoque' },
-    { chave: 'pendencias', rotulo: 'Pendências', coluna: false, filtro: 'pendencias' },
-    { chave: 'reposicao', rotulo: 'Reposição', coluna: true, filtro: 'reposicao' },
-  ]
-  // M-289: Condição de venda só para o administrador (para os outros o item não existe).
-  if (isAdmin.value) itens.push({ chave: 'condicaoVenda', rotulo: 'Condição de venda', coluna: true, filtro: 'condicaoVenda' })
-  // Kit só no Celular (Mala e Eletro não têm kits). M-290 (02/12/2026): ganha
-  // "Filtrar" (os kits de Cadastros › Produtos composição) só quando o filtro
-  // existe — administrador, Celular e kits_cadastrados não vazio no /grid
-  // (filtroKitExiste); senão fica como antes, só a caixinha.
-  if (department.value === 'celular') {
-    itens.push({ chave: 'kit', rotulo: 'Kit', coluna: true, filtro: filtroKitExiste.value ? 'kit' : null })
-  }
-  return itens.sort((a, b) => a.rotulo.localeCompare(b.rotulo, 'pt-BR', { sensitivity: 'base', numeric: true }))
-})
+const itensLayout = computed<ItemLayout[]>(() => [
+  ...colunasDoLayout.value.map(({ chave, rotulo }) => (
+    { chave, rotulo, coluna: true, filtro: chave === 'kit' && !filtroKitExiste.value ? null : chave })),
+  { chave: 'pendencias', rotulo: 'Pendências', coluna: false, filtro: 'pendencias' },
+])
 const OCULTAR_COLUNA: Record<ColunaLayout, { value: boolean }> = {
   v7: ocultar7d,
   v30: ocultar30d,
@@ -677,31 +685,19 @@ const kitsNaGrade = computed<number[]>(() => {
   const marcados = kitsMarcadosFiltro.value
   return marcados ? todos.filter((k) => marcados.has(k)) : todos
 })
+// M-476: as colunas do menu à vista, na ordem. O colunasFixas, a linha 3 do cabeçalho e as células
+// andam por esta lista: a posição (left) de cada fixa acompanha a ordem.
+const colunasNaGrade = computed(() => colunasDoLayout.value.filter((c) => colunaLayoutVisivel(c.chave)))
+// Descrição sempre no começo e custo (Mala e Eletro) no fim. Só as visíveis: as que saem fazem as da
+// direita encostar, e o colspan das 2 linhas de cima (colunasFixas.length) conta só elas. O Kit anda
+// inteiro: os custos à vista (kitsNaGrade, M-290), encostados.
 const colunasFixas = computed(() => {
   const colunas: [string, number][] = [['produto', LARGURA_PRODUTO]]
-  // M-195: Condição logo depois da Descrição (antes Produto, M-289 02/12/2026);
-  // as fixas da direita andam 72px.
-  if (!ocultarCondicao.value) colunas.push(['condicao', LARGURA_CONDICAO])
-  // M-289: Produto modelo (112px), Categoria de venda (100px) e Condição de
-  // venda (88px, só ADM) logo depois da Condição; as da direita andam junto e
-  // o colspan das 2 linhas de cima (colunasFixas.length) conta só as visíveis.
-  if (!ocultarModelo.value) colunas.push(['modelo', LARGURA_MODELO])
-  if (!ocultarCategoriaVenda.value) colunas.push(['categoriaVenda', LARGURA_CATEGORIA_VENDA])
-  if (condicaoVendaNaGrade.value) colunas.push(['condicaoVenda', LARGURA_CONDICAO_VENDA])
-  // M-196: Estoque, 7d, 30d e Reposição, cada uma com a sua caixa; as que
-  // saem fazem as da direita (kits ou custo) encostar: o left de cada uma é
-  // recalculado aqui, e o template tira os th/td junto.
-  if (!ocultarEstoque.value) colunas.push(['estoque', LARGURA_FIXA])
-  if (!ocultar7d.value) colunas.push(['v7', LARGURA_FIXA])
-  if (!ocultar30d.value) colunas.push(['v30', LARGURA_FIXA])
-  if (!ocultarReposicao.value) colunas.push(['reposicao', LARGURA_REPOSICAO])
-  if (department.value === 'celular') {
-    // M-290: só os kits à vista (a lista de kitsNaGrade), encostados; o
-    // colspan das 2 linhas de cima (colunasFixas.length) conta só esses.
-    for (const k of kitsNaGrade.value) colunas.push([`kit${k}`, LARGURA_FIXA])
-  } else {
-    colunas.push(['custo', LARGURA_FIXA])
+  for (const { chave, largura } of colunasNaGrade.value) {
+    if (chave === 'kit') for (const k of kitsNaGrade.value) colunas.push([`kit${k}`, largura])
+    else colunas.push([chave, largura])
   }
+  if (department.value !== 'celular') colunas.push(['custo', LARGURA_FIXA])
   let left = 0
   return colunas.map(([chave, largura]) => {
     const coluna = { chave, largura, left }
@@ -6029,7 +6025,7 @@ function estadoDoNumero(f: FiltroNumero): EstadoMapa {
   }
 }
 const avisoFiltroSemNumero = computed(() => {
-  // Na ordem do Layout (A–Z): 7d, 30d, Estoque, Reposição.
+  // Em A–Z: 7d, 30d, Estoque, Reposição.
   const ligados = (Object.keys(NOMES_FILTRO_NUMERO) as FiltroNumero[]).filter((f) => filtroLinhaLigado(f))
   const nomes = (estado: EstadoMapa) => ligados.filter((f) => estadoDoNumero(f) === estado).map((f) => NOMES_FILTRO_NUMERO[f])
   const juntar = (l: string[]) => (l.length > 1 ? `${l.slice(0, -1).join(', ')} e ${l[l.length - 1]}` : l[0])
@@ -9014,7 +9010,9 @@ watch(department, async () => {
              modelo, Categoria de venda e Condição de venda (ADM) com caixinha e
              "Filtrar"; o menu rola quando não cabe na tela. M-290 (02/12/2026):
              o Kit ganha "Filtrar" (só ADM, Celular, com kits cadastrados em
-             Produtos composição): as mesmas caixinhas, mas tira contas. -->
+             Produtos composição): as mesmas caixinhas, mas tira contas. M-476
+             (04/12/2026): itens na ordem da tabela (Pendências no fim); arrastar
+             a linha muda a ordem das colunas e "Ordem original" volta como era. -->
         <PopoverRoot @update:open="aoAbrirFecharLayout">
           <PopoverTrigger as-child>
             <button
@@ -9040,13 +9038,24 @@ watch(department, async () => {
             >
               <!-- Só a caixa, o nome e o "Filtrar" (M-61): a explicação fica na Ajuda ("?").
                    M-196: no alto, "Marcar todas · Limpar" só das colunas. -->
-              <div class="flex h-6 items-center gap-2 px-1 text-xs">
+              <div class="flex h-6 items-center gap-[6px] whitespace-nowrap px-1 text-xs">
                 <button type="button" class="text-primary hover:underline" data-acao="layout-marcar-todas" @click="marcarColunasLayout(true)">Marcar todas</button>
                 <span class="text-muted-foreground">·</span>
                 <button type="button" class="text-primary hover:underline" data-acao="layout-limpar" @click="marcarColunasLayout(false)">Limpar</button>
+                <span class="text-muted-foreground">·</span>
+                <button type="button" class="text-primary hover:underline" data-acao="layout-ordem-original" @click="ordemOriginal()">Ordem original</button>
               </div>
-              <template v-for="item in itensLayout" :key="item.chave">
-                <div class="flex h-6 items-center gap-2 rounded px-1 text-xs hover:bg-muted/50" :data-layout-item="item.chave">
+              <!-- M-476: cada coluna num bloco (a linha e a caixa aberta do Filtrar dela andam
+                   juntas); Pendências, que não é coluna, fica sem alça nem arrasto. -->
+              <div
+                v-for="item in itensLayout"
+                :key="item.chave"
+                :class="item.coluna ? classeDaColuna(item.chave) : undefined"
+                :style="item.coluna ? estiloDaColuna(item.chave) : undefined"
+                :data-ordem-item="item.coluna ? item.chave : undefined"
+              >
+                <div class="flex h-6 items-center gap-2 rounded px-1 text-xs hover:bg-muted/50" :data-layout-item="item.chave" :class="item.coluna ? 'ordem-linha' : undefined" @pointerdown="item.coluna && pegarColuna(item.chave, $event)">
+                  <span v-if="item.coluna" class="ordem-alca" :title="dicaDaAlca" aria-hidden="true" />
                   <label v-if="item.coluna" class="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
                     <input
                       type="checkbox"
@@ -9145,7 +9154,7 @@ watch(department, async () => {
                     </div>
                   </template>
                 </div>
-              </template>
+              </div>
             </PopoverContent>
           </PopoverPortal>
         </PopoverRoot>
@@ -9555,76 +9564,79 @@ watch(department, async () => {
               <!-- M-289 (02/12/2026): o título "Produto" virou "Descrição", como a
                    tabela Estoque (o nome, a dica e a busca não mudaram). -->
               <th class="sticky left-0 bg-background h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px] z-30" :style="estiloFixa('produto')">Descrição</th>
-              <!-- Condição (M-195, 30/11/2026): logo depois da Descrição (antes
-                   Produto, M-289 02/12/2026), 72px
-                   fixos, fundo branco opaco, sem linha vertical, centralizada;
-                   some com "Condição" desmarcada no Layout. -->
-              <th
-                v-if="!ocultarCondicao"
-                class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] z-30"
-                :style="estiloFixa('condicao')"
-                title="Condição do produto, a mesma da tela Estoque. Linha com mais de um código mostra todas; passe o mouse na célula para ver a de cada código."
-                data-coluna="condicao"
-              >Condição</th>
-              <!-- M-289 (02/12/2026): Produto modelo (112px), Categoria de venda
-                   (100px) e Condição de venda (88px, só ADM) logo depois da
-                   Condição, com as classes e a largura travada dela, sem linha
-                   vertical. Cabeçalho sem dica, até 2 linhas de 12px (quebra só
-                   entre palavras): o line-height de 12px vai no div de dentro,
-                   porque o da .tabela-padrao (14px, no th) vence a classe do th. -->
-              <th
-                v-if="!ocultarModelo"
-                class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] z-30"
-                :style="estiloFixa('modelo')"
-                data-coluna="modelo"
-              ><div class="line-clamp-2 leading-[12px]">Produto modelo</div></th>
-              <th
-                v-if="!ocultarCategoriaVenda"
-                class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] z-30"
-                :style="estiloFixa('categoriaVenda')"
-                data-coluna="categoriaVenda"
-              ><div class="line-clamp-2 leading-[12px]">Categoria de venda</div></th>
-              <th
-                v-if="condicaoVendaNaGrade"
-                class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] z-30"
-                :style="estiloFixa('condicaoVenda')"
-                data-coluna="condicaoVenda"
-              ><div class="line-clamp-2 leading-[12px]">Condição de venda</div></th>
-              <!-- Estoque, 7d, 30d e Reposição: cada uma some com a sua caixa
-                   desmarcada no Layout (M-196; o left das colunas presas vem de
-                   colunasFixas). -->
-              <th
-                v-if="!ocultarEstoque"
-                class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-foreground z-30"
-                :style="estiloFixa('estoque')"
-                title="Estoque no Bling. Celular: soma de todos os lotes do produto (ci, pi, ra, sa, sp e cd), sem kits e sem usados. Mala/eletro: o SKU de cada cor. Passe o mouse no número para ver as parcelas."
-              >Estoque</th>
-              <th v-if="!ocultar7d" class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-foreground z-30" :style="estiloFixa('v7')" :title="tituloVendas('ok', 7)">7d</th>
-              <th v-if="!ocultar30d" class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-foreground z-30" :style="estiloFixa('v30')" :title="tituloVendas('ok', 30)">30d</th>
-              <th
-                v-if="!ocultarReposicao"
-                class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-foreground z-30"
-                :style="estiloFixa('reposicao')"
-                :title="`${formulaReposicao}. Negativo = falta: é quanto comprar. Positivo = sobra. Linha com várias cores ou voltagens: conta item a item e soma só as faltas. Linha de conjunto/kit: — (a compra é pelos avulsos). Não desconta o que já está em lote aberto na Importação.`"
-                data-coluna="reposicao"
-              >Reposição</th>
-              <!-- Celular mostra os 8 kits (pedido do Eduardo 2026-08-24;
-                   antes parava no kit 4); "Kit" desmarcado no Layout esconde todos.
-                   M-290 (02/12/2026): kitsNaGrade é a lista dos kits à vista —
-                   com o "Filtrar" do Kit ligado, só os marcados. -->
-              <template v-if="department === 'celular'">
+              <!-- M-476 (04/12/2026): as colunas do Layout ▾ na ordem da pessoa
+                   (colunasNaGrade), cada uma com o seu th; as células seguem a
+                   mesma lista. Fora dela, a Descrição e o custo. -->
+              <template v-for="col in colunasNaGrade" :key="col.chave">
+                <!-- Condição (M-195, 30/11/2026): logo depois da Descrição (antes
+                     Produto, M-289 02/12/2026), 72px
+                     fixos, fundo branco opaco, sem linha vertical, centralizada;
+                     some com "Condição" desmarcada no Layout. -->
                 <th
-                  v-for="k in kitsNaGrade" :key="`gridkith-${k}`"
+                  v-if="col.chave === 'condicao'"
                   class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] z-30"
-                  :style="estiloFixa(`kit${k}`)"
-                  :title="kitTitulo(k)"
-                >
-                  kit {{ k }}
-                </th>
+                  :style="estiloFixa('condicao')"
+                  title="Condição do produto, a mesma da tela Estoque. Linha com mais de um código mostra todas; passe o mouse na célula para ver a de cada código."
+                  data-coluna="condicao"
+                >Condição</th>
+                <!-- M-289 (02/12/2026): Produto modelo (112px), Categoria de venda
+                     (100px) e Condição de venda (88px, só ADM) logo depois da
+                     Condição, com as classes e a largura travada dela, sem linha
+                     vertical. Cabeçalho sem dica, até 2 linhas de 12px (quebra só
+                     entre palavras): o line-height de 12px vai no div de dentro,
+                     porque o da .tabela-padrao (14px, no th) vence a classe do th. -->
+                <th
+                  v-else-if="col.chave === 'modelo'"
+                  class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] z-30"
+                  :style="estiloFixa('modelo')"
+                  data-coluna="modelo"
+                ><div class="line-clamp-2 leading-[12px]">Produto modelo</div></th>
+                <th
+                  v-else-if="col.chave === 'categoriaVenda'"
+                  class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] z-30"
+                  :style="estiloFixa('categoriaVenda')"
+                  data-coluna="categoriaVenda"
+                ><div class="line-clamp-2 leading-[12px]">Categoria de venda</div></th>
+                <th
+                  v-else-if="col.chave === 'condicaoVenda'"
+                  class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] z-30"
+                  :style="estiloFixa('condicaoVenda')"
+                  data-coluna="condicaoVenda"
+                ><div class="line-clamp-2 leading-[12px]">Condição de venda</div></th>
+                <!-- Estoque, 7d, 30d e Reposição: cada uma some com a sua caixa
+                     desmarcada no Layout (M-196; o left das colunas presas vem de
+                     colunasFixas). -->
+                <th
+                  v-else-if="col.chave === 'estoque'"
+                  class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-foreground z-30"
+                  :style="estiloFixa('estoque')"
+                  title="Estoque no Bling. Celular: soma de todos os lotes do produto (ci, pi, ra, sa, sp e cd), sem kits e sem usados. Mala/eletro: o SKU de cada cor. Passe o mouse no número para ver as parcelas."
+                >Estoque</th>
+                <th v-else-if="col.chave === 'v7'" class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-foreground z-30" :style="estiloFixa('v7')" :title="tituloVendas('ok', 7)">7d</th>
+                <th v-else-if="col.chave === 'v30'" class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-foreground z-30" :style="estiloFixa('v30')" :title="tituloVendas('ok', 30)">30d</th>
+                <th
+                  v-else-if="col.chave === 'reposicao'"
+                  class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-foreground z-30"
+                  :style="estiloFixa('reposicao')"
+                  :title="`${formulaReposicao}. Negativo = falta: é quanto comprar. Positivo = sobra. Linha com várias cores ou voltagens: conta item a item e soma só as faltas. Linha de conjunto/kit: — (a compra é pelos avulsos). Não desconta o que já está em lote aberto na Importação.`"
+                  data-coluna="reposicao"
+                >Reposição</th>
+                <!-- Celular mostra os 8 kits (pedido do Eduardo 2026-08-24;
+                     antes parava no kit 4); "Kit" desmarcado no Layout esconde todos.
+                     M-290 (02/12/2026): kitsNaGrade é a lista dos kits à vista —
+                     com o "Filtrar" do Kit ligado, só os marcados. -->
+                <template v-else-if="col.chave === 'kit'">
+                  <th
+                    v-for="k in kitsNaGrade" :key="`gridkith-${k}`"
+                    class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] z-30"
+                    :style="estiloFixa(`kit${k}`)"
+                    :title="kitTitulo(k)"
+                  >
+                    kit {{ k }}
+                  </th>
+                </template>
               </template>
-              <template v-else>
-                <th class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] z-30" :style="estiloFixa('custo')">custo</th>
-              </template>
+              <th v-if="department !== 'celular'" class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] z-30" :style="estiloFixa('custo')">custo</th>
               <th
                 v-for="acc in gridAccounts"
                 :key="`lt-${acc.id}`"
@@ -9666,132 +9678,135 @@ watch(department, async () => {
               <td class="sticky left-0 bg-background px-2 py-1 text-xs whitespace-nowrap z-10" :style="estiloFixa('produto')">
                 <div class="text-xs truncate max-w-[200px]" :title="`${prod.sku} — ${prod.name}`">{{ prod.name }}</div>
               </td>
-              <!-- Condição (M-195): o texto da linha (A–Z, ", "; sem nenhuma "—")
-                   numa linha só, cortado com "…"; a dica mostra a de cada código. -->
-              <td
-                v-if="!ocultarCondicao"
-                class="sticky bg-background px-1 py-1 text-center text-xs text-foreground z-10"
-                :style="estiloFixa('condicao')"
-                :title="tituloCondicao(prod)"
-                data-coluna="condicao"
-              >
-                <div class="w-16 truncate">{{ textoCondicao(prod) }}</div>
-              </td>
-              <!-- M-289 (02/12/2026): Produto modelo, Categoria de venda e Condição
-                   de venda (só ADM), como a Condição: valor do /grid (vários com
-                   ", "; vazio "—") numa linha só, cortado com "…" na largura da
-                   coluna menos 8px; a dica por código (na Categoria, o nome inteiro). -->
-              <td
-                v-if="!ocultarModelo"
-                class="sticky bg-background px-1 py-1 text-center text-xs text-foreground z-10"
-                :style="estiloFixa('modelo')"
-                :title="tituloModelo(prod)"
-                data-coluna="modelo"
-              >
-                <div class="w-[104px] truncate">{{ textoModelo(prod) }}</div>
-              </td>
-              <td
-                v-if="!ocultarCategoriaVenda"
-                class="sticky bg-background px-1 py-1 text-center text-xs text-foreground z-10"
-                :style="estiloFixa('categoriaVenda')"
-                :title="textoCategoriaVenda(prod)"
-                data-coluna="categoriaVenda"
-              >
-                <div class="w-[92px] truncate">{{ textoCategoriaVenda(prod) }}</div>
-              </td>
-              <td
-                v-if="condicaoVendaNaGrade"
-                class="sticky bg-background px-1 py-1 text-center text-xs text-foreground z-10"
-                :style="estiloFixa('condicaoVenda')"
-                :title="tituloCondicaoVenda(prod)"
-                data-coluna="condicaoVenda"
-              >
-                <div class="w-[80px] truncate">{{ textoCondicaoVenda(prod) }}</div>
-              </td>
-              <!-- Estoque, 7d, 30d e Reposição: cada uma some com a sua caixa no Layout (M-196).
-                   M-198 (30/11/2026): letra preta em tudo (0, negativo, "—" e "…"
-                   também). M-237 (02/12/2026): saíram o verde e o negrito; fundo
-                   branco opaco (bg-background: a coluna é fixa). -->
-              <!-- Sticky: Estoque (soma dos lotes no celular; balão com as parcelas) -->
-              <td
-                v-if="!ocultarEstoque"
-                class="sticky bg-background px-1 py-1 text-center text-xs text-foreground z-10"
-                :style="estiloFixa('estoque')"
-                :title="tituloEstoque(prod.id)"
-              >
-                {{ estoqueEstado === 'carregando' ? '…' : estoqueEstado === 'erro' ? '—' : stockMap[prod.id] ?? 0 }}
-              </td>
-              <!-- Sticky: 7d sales -->
-              <td
-                v-if="!ocultar7d"
-                class="sticky bg-background px-1 py-1 text-center text-xs text-foreground z-10"
-                :style="estiloFixa('v7')"
-                :title="tituloVendas(vendas7Estado, 7)"
-              >
-                {{ textoVendas(vendas7Estado, salesMap7d[prod.id]) }}
-              </td>
-              <!-- Sticky: 30d sales -->
-              <td
-                v-if="!ocultar30d"
-                class="sticky bg-background px-1 py-1 text-center text-xs text-foreground z-10"
-                :style="estiloFixa('v30')"
-                :title="tituloVendas(vendasEstado, 30)"
-              >
-                {{ textoVendas(vendasEstado, salesMap30d[prod.id]) }}
-              </td>
-              <!-- Sticky: Reposição = estoque − vendas 30d × prazo ÷ 30 (negativo = comprar) -->
-              <td
-                v-if="!ocultarReposicao"
-                class="sticky bg-background px-1 py-1 text-center text-xs text-foreground z-10"
-                :style="estiloFixa('reposicao')"
-                :title="tituloReposicao(prod.id)"
-                data-coluna="reposicao"
-              >
-                {{ textoReposicao(prod.id) }}
-              </td>
-              <!-- Sticky cost: kits (celular, somem com "Kit" desmarcado no Layout;
-                   M-290: com o filtro por kit, só os dos kits marcados) ou custo -->
-              <template v-if="department === 'celular'">
+              <!-- M-476: na mesma ordem do cabeçalho (colunasNaGrade). -->
+              <template v-for="col in colunasNaGrade" :key="col.chave">
+                <!-- Condição (M-195): o texto da linha (A–Z, ", "; sem nenhuma "—")
+                     numa linha só, cortado com "…"; a dica mostra a de cada código. -->
                 <td
-                  v-for="k in kitsNaGrade" :key="`gridkit-${k}`"
-                  class="sticky bg-background px-1 py-1 text-center text-xs z-10 cursor-pointer"
-                  :class="[
-                    isEditing(prod.id, `cost_kit${k}`) ? 'ring-2 ring-blue-500 ring-inset' : '',
-                    isFlashed(prod.id, `cost_kit${k}`) ? 'bg-emerald-50 dark:bg-emerald-900/20' : '',
-                  ]"
-                  :style="estiloFixa(`kit${k}`)"
-                  @click="canEditProdutos && !isEditing(prod.id, `cost_kit${k}`) && startEditProduct(prod as any, `cost_kit${k}`)"
+                  v-if="col.chave === 'condicao'"
+                  class="sticky bg-background px-1 py-1 text-center text-xs text-foreground z-10"
+                  :style="estiloFixa('condicao')"
+                  :title="tituloCondicao(prod)"
+                  data-coluna="condicao"
                 >
-                  <input
-                    v-if="isEditing(prod.id, `cost_kit${k}`)"
-                    :ref="setEditInputRef"
-                    v-model="editValue" type="text" inputmode="decimal"
-                    class="w-full text-xs bg-transparent outline-none text-center"
-                    @blur="commitEditProduct" @keydown.enter.prevent="commitEditProduct" @keydown.escape.prevent="cancelEdit"
-                  />
-                  <span v-else>{{ (prod as any)[`cost_kit${k}`] != null ? Number((prod as any)[`cost_kit${k}`]).toFixed(0) : '—' }}</span>
+                  <div class="w-16 truncate">{{ textoCondicao(prod) }}</div>
                 </td>
-              </template>
-              <template v-else>
+                <!-- M-289 (02/12/2026): Produto modelo, Categoria de venda e Condição
+                     de venda (só ADM), como a Condição: valor do /grid (vários com
+                     ", "; vazio "—") numa linha só, cortado com "…" na largura da
+                     coluna menos 8px; a dica por código (na Categoria, o nome inteiro). -->
                 <td
-                  class="sticky bg-background text-blue-700 font-bold px-1 py-1 text-center text-xs z-10 cursor-pointer"
-                  :class="[
-                    isEditing(prod.id, 'cost_kit1') ? 'ring-2 ring-blue-500 ring-inset' : '',
-                    isFlashed(prod.id, 'cost_kit1') ? 'bg-emerald-50 dark:bg-emerald-900/20' : '',
-                  ]"
-                  :style="estiloFixa('custo')"
-                  @click="canEditProdutos && !isEditing(prod.id, 'cost_kit1') && startEditProduct(prod as any, 'cost_kit1')"
+                  v-else-if="col.chave === 'modelo'"
+                  class="sticky bg-background px-1 py-1 text-center text-xs text-foreground z-10"
+                  :style="estiloFixa('modelo')"
+                  :title="tituloModelo(prod)"
+                  data-coluna="modelo"
                 >
-                  <input
-                    v-if="isEditing(prod.id, 'cost_kit1')"
-                    :ref="setEditInputRef"
-                    v-model="editValue" type="text" inputmode="decimal"
-                    class="w-full text-xs bg-transparent outline-none text-center"
-                    @blur="commitEditProduct" @keydown.enter.prevent="commitEditProduct" @keydown.escape.prevent="cancelEdit"
-                  />
-                  <span v-else>{{ Number(prod.cost_kit1 || 0).toFixed(0) }}</span>
+                  <div class="w-[104px] truncate">{{ textoModelo(prod) }}</div>
                 </td>
+                <td
+                  v-else-if="col.chave === 'categoriaVenda'"
+                  class="sticky bg-background px-1 py-1 text-center text-xs text-foreground z-10"
+                  :style="estiloFixa('categoriaVenda')"
+                  :title="textoCategoriaVenda(prod)"
+                  data-coluna="categoriaVenda"
+                >
+                  <div class="w-[92px] truncate">{{ textoCategoriaVenda(prod) }}</div>
+                </td>
+                <td
+                  v-else-if="col.chave === 'condicaoVenda'"
+                  class="sticky bg-background px-1 py-1 text-center text-xs text-foreground z-10"
+                  :style="estiloFixa('condicaoVenda')"
+                  :title="tituloCondicaoVenda(prod)"
+                  data-coluna="condicaoVenda"
+                >
+                  <div class="w-[80px] truncate">{{ textoCondicaoVenda(prod) }}</div>
+                </td>
+                <!-- Estoque, 7d, 30d e Reposição: cada uma some com a sua caixa no Layout (M-196).
+                     M-198 (30/11/2026): letra preta em tudo (0, negativo, "—" e "…"
+                     também). M-237 (02/12/2026): saíram o verde e o negrito; fundo
+                     branco opaco (bg-background: a coluna é fixa). -->
+                <!-- Sticky: Estoque (soma dos lotes no celular; balão com as parcelas) -->
+                <td
+                  v-else-if="col.chave === 'estoque'"
+                  class="sticky bg-background px-1 py-1 text-center text-xs text-foreground z-10"
+                  :style="estiloFixa('estoque')"
+                  :title="tituloEstoque(prod.id)"
+                >
+                  {{ estoqueEstado === 'carregando' ? '…' : estoqueEstado === 'erro' ? '—' : stockMap[prod.id] ?? 0 }}
+                </td>
+                <!-- Sticky: 7d sales -->
+                <td
+                  v-else-if="col.chave === 'v7'"
+                  class="sticky bg-background px-1 py-1 text-center text-xs text-foreground z-10"
+                  :style="estiloFixa('v7')"
+                  :title="tituloVendas(vendas7Estado, 7)"
+                >
+                  {{ textoVendas(vendas7Estado, salesMap7d[prod.id]) }}
+                </td>
+                <!-- Sticky: 30d sales -->
+                <td
+                  v-else-if="col.chave === 'v30'"
+                  class="sticky bg-background px-1 py-1 text-center text-xs text-foreground z-10"
+                  :style="estiloFixa('v30')"
+                  :title="tituloVendas(vendasEstado, 30)"
+                >
+                  {{ textoVendas(vendasEstado, salesMap30d[prod.id]) }}
+                </td>
+                <!-- Sticky: Reposição = estoque − vendas 30d × prazo ÷ 30 (negativo = comprar) -->
+                <td
+                  v-else-if="col.chave === 'reposicao'"
+                  class="sticky bg-background px-1 py-1 text-center text-xs text-foreground z-10"
+                  :style="estiloFixa('reposicao')"
+                  :title="tituloReposicao(prod.id)"
+                  data-coluna="reposicao"
+                >
+                  {{ textoReposicao(prod.id) }}
+                </td>
+                <!-- Sticky cost: kits (celular, somem com "Kit" desmarcado no Layout;
+                     M-290: com o filtro por kit, só os dos kits marcados) -->
+                <template v-else-if="col.chave === 'kit'">
+                  <td
+                    v-for="k in kitsNaGrade" :key="`gridkit-${k}`"
+                    class="sticky bg-background px-1 py-1 text-center text-xs z-10 cursor-pointer"
+                    :class="[
+                      isEditing(prod.id, `cost_kit${k}`) ? 'ring-2 ring-blue-500 ring-inset' : '',
+                      isFlashed(prod.id, `cost_kit${k}`) ? 'bg-emerald-50 dark:bg-emerald-900/20' : '',
+                    ]"
+                    :style="estiloFixa(`kit${k}`)"
+                    @click="canEditProdutos && !isEditing(prod.id, `cost_kit${k}`) && startEditProduct(prod as any, `cost_kit${k}`)"
+                  >
+                    <input
+                      v-if="isEditing(prod.id, `cost_kit${k}`)"
+                      :ref="setEditInputRef"
+                      v-model="editValue" type="text" inputmode="decimal"
+                      class="w-full text-xs bg-transparent outline-none text-center"
+                      @blur="commitEditProduct" @keydown.enter.prevent="commitEditProduct" @keydown.escape.prevent="cancelEdit"
+                    />
+                    <span v-else>{{ (prod as any)[`cost_kit${k}`] != null ? Number((prod as any)[`cost_kit${k}`]).toFixed(0) : '—' }}</span>
+                  </td>
+                </template>
               </template>
+              <!-- Sticky cost: custo (Mala e Eletro), sempre no fim das fixas -->
+              <td
+                v-if="department !== 'celular'"
+                class="sticky bg-background text-blue-700 font-bold px-1 py-1 text-center text-xs z-10 cursor-pointer"
+                :class="[
+                  isEditing(prod.id, 'cost_kit1') ? 'ring-2 ring-blue-500 ring-inset' : '',
+                  isFlashed(prod.id, 'cost_kit1') ? 'bg-emerald-50 dark:bg-emerald-900/20' : '',
+                ]"
+                :style="estiloFixa('custo')"
+                @click="canEditProdutos && !isEditing(prod.id, 'cost_kit1') && startEditProduct(prod as any, 'cost_kit1')"
+              >
+                <input
+                  v-if="isEditing(prod.id, 'cost_kit1')"
+                  :ref="setEditInputRef"
+                  v-model="editValue" type="text" inputmode="decimal"
+                  class="w-full text-xs bg-transparent outline-none text-center"
+                  @blur="commitEditProduct" @keydown.enter.prevent="commitEditProduct" @keydown.escape.prevent="cancelEdit"
+                />
+                <span v-else>{{ Number(prod.cost_kit1 || 0).toFixed(0) }}</span>
+              </td>
               <!-- Account cells (M-3, 17/11/2026): preço sempre em preto + cartão
                    vermelho. Saíram o "?", o disquete (preço manual), o ⊘, o NA, o
                    SV, o cadeado e as cores; fica a linha "(!) anúncio X" embaixo

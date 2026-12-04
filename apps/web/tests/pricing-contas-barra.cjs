@@ -406,7 +406,7 @@ assert.match(barra, /data-menu-layout-contas[\s\S]*?v-for="c in opcoesLayoutCont
   assert.doesNotMatch(menuContas, /text-\[11px\]/)
   assert.deepEqual([...menuTabela.matchAll(/text-\[11px\]/g)].length, 1, 'só o link Filtrar com 11px')
   assert.match(menuContas, /type="checkbox"[\s\S]*?\/>\s*<span>\{\{ c\.rotulo \}\}<\/span>\s*<\/label>/)
-  // M-195/M-196: os itens da Tabela vêm de itensLayout (A–Z), caixa + nome.
+  // M-195/M-196: os itens da Tabela vêm de itensLayout (na ordem da tabela, M-476), caixa + nome.
   assert.match(menuTabela, /v-for="item in itensLayout"[\s\S]*?:data-campo="`layout-\$\{item\.chave\}`"[\s\S]*?\/>\s*<span class="truncate">\{\{ item\.rotulo \}\}<\/span>\s*<\/label>/)
   assert.ok(P.COLUNAS_LAYOUT_CONTAS.every((c) => !('dica' in c)), 'as opções do Layout de Contas não têm mais descrição')
 }

@@ -308,8 +308,8 @@ async function principal() {
       'Reposição (ADM)', 'Margem (ADM)'])
     // M-196 (30/11/2026): os textos exatos do Layout e do Excel.
     const texto = (sec, termo) => secao(sec).itens.find((i) => i.termo === termo).texto
-    // M-289 (02/12/2026): as três colunas novas nas duas listas, em A–Z.
-    assert.equal(texto('Barra de botões', 'Layout'), 'mostra ou esconde as colunas (7d, 30d, Categoria de venda, Condição, Condição de venda, Estoque, Kit, Produto modelo e Reposição) e filtra as linhas por 7d, 30d, Categoria de venda, Condição, Condição de venda, Estoque, Pendências, Produto modelo e Reposição; as colunas ficam lembradas neste navegador.')
+    // M-289 (02/12/2026): as três colunas novas nas duas listas, em A–Z. M-476 (04/12/2026): a frase da ordem, no fim.
+    assert.equal(texto('Barra de botões', 'Layout'), 'mostra ou esconde as colunas (7d, 30d, Categoria de venda, Condição, Condição de venda, Estoque, Kit, Produto modelo e Reposição) e filtra as linhas por 7d, 30d, Categoria de venda, Condição, Condição de venda, Estoque, Pendências, Produto modelo e Reposição; as colunas ficam lembradas neste navegador. Arraste a linha da coluna para mudar a ordem; Ordem original volta como era.')
     assert.equal(texto('Barra de botões', 'Filtro por kit (ADM)'),
       'em Layout › Kit › Filtrar, mostra só as contas dos kits marcados (Celular).')
     assert.equal(texto('Barra de botões', 'Excel'), 'baixa todas as colunas e contas; as linhas seguem a busca e os filtros do Layout.')

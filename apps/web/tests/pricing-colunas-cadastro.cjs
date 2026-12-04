@@ -45,6 +45,11 @@ function modulo(nomes, ctx, expor, extra = '') {
   assert.deepEqual(invisiveis.map((c) => c.codePointAt(0).toString(16)), [], 'sem caractere invisível no [tab].vue')
 }
 
+// M-476 (04/12/2026): as colunas do menu Layout na ordem de fábrica (a ordem mudada: pricing-ordem-colunas.cjs).
+const { COLUNAS_LAYOUT } = modulo(['LARGURA_FIXA', 'LARGURA_REPOSICAO', 'LARGURA_CONDICAO', 'LARGURA_MODELO', 'LARGURA_CATEGORIA_VENDA',
+  'LARGURA_CONDICAO_VENDA', 'COLUNAS_LAYOUT'], {}, ['COLUNAS_LAYOUT'])
+const colunasOrdenadas = ref(COLUNAS_LAYOUT)
+
 // ---------- 1) texto e dica das células (vários com ", "; vazio e /grid sem o campo = "—")
 {
   const m = modulo(['textoModelo', 'tituloModelo', 'textoCategoriaVenda', 'textoCondicaoVenda', 'tituloCondicaoVenda'], {},
@@ -88,9 +93,10 @@ const ocultos = (o = {}) => ({
 {
   const montar = ({ admin = true, dept = 'celular', ...oc } = {}) => modulo(
     ['LARGURA_PRODUTO', 'LARGURA_FIXA', 'LARGURA_REPOSICAO', 'LARGURA_CONDICAO', 'LARGURA_MODELO', 'LARGURA_CATEGORIA_VENDA',
-      'LARGURA_CONDICAO_VENDA', 'condicaoVendaNaGrade', 'colunasFixas', 'colunaFixaPorChave', 'COLUNAS_LARGURA_EXATA', 'estiloFixa'],
+      'LARGURA_CONDICAO_VENDA', 'colunasDoLayout', 'OCULTAR_COLUNA', 'colunaLayoutVisivel', 'colunasNaGrade', 'colunasFixas',
+      'colunaFixaPorChave', 'COLUNAS_LARGURA_EXATA', 'estiloFixa'],
     // M-290 (02/12/2026): kitsNaGrade é a lista dos kits à vista.
-    { ...ocultos(oc), isAdmin: ref(admin), department: ref(dept), kitsNaGrade: ref([1]) },
+    { ...ocultos(oc), colunasOrdenadas, isAdmin: ref(admin), department: ref(dept), kitsNaGrade: ref([1]) },
     ['colunasFixas', 'estiloFixa'],
   )
   const pos = (m) => m.colunasFixas.value.map((c) => `${c.chave}@${c.left}`)
@@ -125,16 +131,16 @@ const ocultos = (o = {}) => ({
   console.log('pricing-colunas-cadastro: colunas fixas ok')
 }
 
-// ---------- 3) Layout: itens em A–Z, caixas lembradas, Condição de venda só ADM
+// ---------- 3) Layout: itens na ordem da tabela (M-476; antes em A–Z), caixas lembradas, Condição de venda só ADM
 {
   const o = ocultos()
   const department = ref('celular')
   const isAdmin = ref(true)
-  const m = modulo(['itensLayout', 'OCULTAR_COLUNA', 'colunaLayoutVisivel', 'mostrarColunaLayout', 'marcarColunasLayout'],
-    { ...o, department, isAdmin, filtroKitExiste: ref(false) }, ['itensLayout', 'colunaLayoutVisivel', 'mostrarColunaLayout', 'marcarColunasLayout'])
+  const m = modulo(['colunasDoLayout', 'itensLayout', 'OCULTAR_COLUNA', 'colunaLayoutVisivel', 'mostrarColunaLayout', 'marcarColunasLayout'],
+    { ...o, department, isAdmin, filtroKitExiste: ref(false), colunasOrdenadas }, ['itensLayout', 'colunaLayoutVisivel', 'mostrarColunaLayout', 'marcarColunasLayout'])
   const rotulos = () => m.itensLayout.value.map((i) => i.rotulo)
-  assert.deepEqual(rotulos(), ['7d', '30d', 'Categoria de venda', 'Condição', 'Condição de venda', 'Estoque', 'Kit', 'Pendências',
-    'Produto modelo', 'Reposição'])
+  assert.deepEqual(rotulos(), ['Condição', 'Produto modelo', 'Categoria de venda', 'Condição de venda', 'Estoque', '7d', '30d', 'Reposição',
+    'Kit', 'Pendências'])
   for (const chave of ['modelo', 'categoriaVenda', 'condicaoVenda']) {
     const item = m.itensLayout.value.find((i) => i.chave === chave)
     assert.equal(item.coluna, true, `${chave}: caixinha`)
@@ -151,7 +157,7 @@ const ocultos = (o = {}) => ({
   assert.ok(Object.values(o).every((r) => r.value === false))
   // Equipe: o item Condição de venda não existe (nem caixinha nem "Filtrar"); Limpar não mexe na caixa dela.
   isAdmin.value = false
-  assert.deepEqual(rotulos(), ['7d', '30d', 'Categoria de venda', 'Condição', 'Estoque', 'Kit', 'Pendências', 'Produto modelo', 'Reposição'])
+  assert.deepEqual(rotulos(), ['Condição', 'Produto modelo', 'Categoria de venda', 'Estoque', '7d', '30d', 'Reposição', 'Kit', 'Pendências'])
   m.marcarColunasLayout(false)
   assert.equal(o.ocultarCondicaoVenda.value, false)
   assert.equal(o.ocultarModelo.value, true)
@@ -159,8 +165,8 @@ const ocultos = (o = {}) => ({
   // Mala/Eletro: sem Kit, com as três.
   isAdmin.value = true
   department.value = 'mala'
-  assert.deepEqual(rotulos(), ['7d', '30d', 'Categoria de venda', 'Condição', 'Condição de venda', 'Estoque', 'Pendências', 'Produto modelo',
-    'Reposição'])
+  assert.deepEqual(rotulos(), ['Condição', 'Produto modelo', 'Categoria de venda', 'Condição de venda', 'Estoque', '7d', '30d', 'Reposição',
+    'Pendências'])
   // Chaves novas, uma por coluna (precos.ocultar…), lidas e gravadas no onMounted.
   assert.match(setup, /const CHAVE_OCULTAR_MODELO = 'precos\.ocultarModelo'/)
   assert.match(setup, /const CHAVE_OCULTAR_CATEGORIA_VENDA = 'precos\.ocultarCategoriaVenda'/)
@@ -551,9 +557,9 @@ assert.equal(prodsMala.filter((p) => p.modelo_nomes.length).length, 32)
   assert.ok(tds.every((p) => p > 0))
   assert.deepEqual(tds, [...tds].sort((a, b) => a - b), 'células na ordem')
   const COLUNAS = [
-    ['modelo', 'v-if="!ocultarModelo"', 'Produto modelo', '{{ textoModelo(prod) }}', ':title="tituloModelo(prod)"', 'w-[104px]'],
-    ['categoriaVenda', 'v-if="!ocultarCategoriaVenda"', 'Categoria de venda', '{{ textoCategoriaVenda(prod) }}', ':title="textoCategoriaVenda(prod)"', 'w-[92px]'],
-    ['condicaoVenda', 'v-if="condicaoVendaNaGrade"', 'Condição de venda', '{{ textoCondicaoVenda(prod) }}', ':title="tituloCondicaoVenda(prod)"', 'w-[80px]'],
+    ['modelo', `v-else-if="col.chave === 'modelo'"`, 'Produto modelo', '{{ textoModelo(prod) }}', ':title="tituloModelo(prod)"', 'w-[104px]'],
+    ['categoriaVenda', `v-else-if="col.chave === 'categoriaVenda'"`, 'Categoria de venda', '{{ textoCategoriaVenda(prod) }}', ':title="textoCategoriaVenda(prod)"', 'w-[92px]'],
+    ['condicaoVenda', `v-else-if="col.chave === 'condicaoVenda'"`, 'Condição de venda', '{{ textoCondicaoVenda(prod) }}', ':title="tituloCondicaoVenda(prod)"', 'w-[80px]'],
   ]
   for (const [chave, vif, rotulo, valor, dica, largura] of COLUNAS) {
     const th = abre(cab, `estiloFixa('${chave}')`, 'th')
@@ -562,7 +568,7 @@ assert.equal(prodsMala.filter((p) => p.modelo_nomes.length).length, 32)
       `data-coluna="${chave}"`]) assert.ok(th.includes(c), `th ${chave}: ${c}`)
     assert.doesNotMatch(th, /title=|border-l|whitespace-nowrap|truncate/, `th ${chave}: sem dica, sem linha vertical, quebra entre palavras`)
     // Até 2 linhas de 12px: o line-height no div de dentro (o 14px da .tabela-padrao vence a classe do th).
-    assert.ok(cab.includes(`data-coluna="${chave}"\n              ><div class="line-clamp-2 leading-[12px]">${rotulo}</div></th>`), `th ${chave}: até 2 linhas`)
+    assert.ok(cab.includes(`data-coluna="${chave}"\n                ><div class="line-clamp-2 leading-[12px]">${rotulo}</div></th>`), `th ${chave}: até 2 linhas`)
     const iTd = corpo.indexOf(valor)
     const td = corpo.slice(corpo.lastIndexOf('<td', iTd), iTd)
     for (const c of [vif, 'class="sticky bg-background px-1 py-1 text-center text-xs text-foreground z-10"', `estiloFixa('${chave}')`, dica,
@@ -600,7 +606,7 @@ assert.equal(prodsMala.filter((p) => p.modelo_nomes.length).length, 32)
   const out = compileTemplate({ source: tpl, filename, id: 'pricing-tab', compilerOptions: { isTS: true, bindingMetadata: script.bindings } })
   assert.deepEqual(out.errors, [], 'template compila')
   for (const b of ['textoModelo', 'tituloModelo', 'textoCategoriaVenda', 'textoCondicaoVenda', 'tituloCondicaoVenda', 'ocultarModelo',
-    'ocultarCategoriaVenda', 'condicaoVendaNaGrade', 'opcoesNaCaixa', 'temBuscaFiltroModelo', 'buscaFiltroModelo', 'textoPisoCondicaoVenda',
+    'ocultarCategoriaVenda', 'colunasNaGrade', 'opcoesNaCaixa', 'temBuscaFiltroModelo', 'buscaFiltroModelo', 'textoPisoCondicaoVenda',
     'definirPisoCondicaoVenda']) {
     assert.ok(script.bindings[b], `${b} exposto ao template`)
   }

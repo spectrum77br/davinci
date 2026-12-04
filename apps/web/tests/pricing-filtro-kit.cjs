@@ -40,6 +40,11 @@ function modulo(nomes, ctx, expor) {
   return new Function(...chaves, `${corpo}\nreturn { ${expor.join(', ')} }`)(ref, computed, ...Object.values(ctx))
 }
 
+// M-476 (04/12/2026): as colunas do menu Layout na ordem de fábrica (a ordem mudada: pricing-ordem-colunas.cjs).
+const { COLUNAS_LAYOUT } = modulo(['LARGURA_FIXA', 'LARGURA_REPOSICAO', 'LARGURA_CONDICAO', 'LARGURA_MODELO', 'LARGURA_CATEGORIA_VENDA',
+  'LARGURA_CONDICAO_VENDA', 'COLUNAS_LAYOUT'], {}, ['COLUNAS_LAYOUT'])
+const colunasOrdenadas = ref(COLUNAS_LAYOUT)
+
 // ---------- o exemplo do pedido (Celular, 02/12/2026): 43 colunas de conta
 // Kit 1 ao Kit 8: 20, 5, 3, 2, 1, 3, 7 e 2 (catálogo: atlas no 1, fiore no 7).
 let seq = 0
@@ -98,9 +103,9 @@ const NOMES = [
   'produtosDaBuscaOrdenados', 'filteredGridProducts',
   // menu Layout e colunas fixas (custos de kit)
   'KIT_COUNT_BY_DEPT', 'kitCount', 'LARGURA_PRODUTO', 'LARGURA_FIXA', 'LARGURA_REPOSICAO', 'LARGURA_CONDICAO', 'LARGURA_MODELO',
-  'LARGURA_CATEGORIA_VENDA', 'LARGURA_CONDICAO_VENDA', 'condicaoVendaNaGrade', 'itensLayout', 'OCULTAR_COLUNA', 'colunaLayoutVisivel',
-  'mostrarColunaLayout', 'marcarColunasLayout', 'kitsNaGrade', 'colunasFixas', 'colunaFixaPorChave', 'COLUNAS_LARGURA_EXATA',
-  'estiloFixa',
+  'LARGURA_CATEGORIA_VENDA', 'LARGURA_CONDICAO_VENDA', 'colunasDoLayout', 'itensLayout', 'OCULTAR_COLUNA', 'colunaLayoutVisivel',
+  'mostrarColunaLayout', 'marcarColunasLayout', 'kitsNaGrade', 'colunasNaGrade', 'colunasFixas', 'colunaFixaPorChave',
+  'COLUNAS_LARGURA_EXATA', 'estiloFixa',
   // Atualizar ▾ (não mexe: segue as contas da tela) e Excel (leva todas as contas)
   'contasMarcadasAtualizar', 'contasDoAtualizar', 'motivoAtualizarBloqueado', 'enviarPrecoDasContas', 'executarAtualizar',
   'textoCondicao', 'textoModelo', 'textoCategoriaVenda', 'textoCondicaoVenda', 'handleExportExcel',
@@ -127,6 +132,7 @@ function montar({ contas = CONTAS, kits = KITS_DO_EXEMPLO, semCampo = false, adm
     stockMap: ref({}), salesMap7d: ref({}), salesMap30d: ref({}), reposicaoDe: () => null, reposicoes: ref(new Map()),
     ocultarCondicao: ref(false), ocultarModelo: ref(false), ocultarCategoriaVenda: ref(false), ocultarCondicaoVenda: ref(false),
     ocultarEstoque: ref(false), ocultar7d: ref(false), ocultar30d: ref(false), ocultarReposicao: ref(false), ocultarKits: ref(false),
+    colunasOrdenadas,
     // Atualizar ▾
     painelAtualizarAberto: ref(true), atualizarPlanilha: ref(false), atualizarConferir: ref(true), atualizarAnuncio: ref(true),
     atualizarModoContas: ref('geral'), atualizarContasMarcadas: ref(new Set()), atualizando: ref(false), atualizandoEtapa: ref(''),
@@ -160,9 +166,9 @@ const grupos = (f) => f.accountGroups.value.map((g) => `${g.label}: ${g.accounts
   const f = montar()
   assert.equal(f.filtroKitExiste.value, true)
   assert.deepEqual(f.itensLayout.value.find((i) => i.chave === 'kit'), { chave: 'kit', rotulo: 'Kit', coluna: true, filtro: 'kit' })
-  // Na ordem do Layout: …, Estoque, Kit, Pendências, Produto modelo, Reposição.
-  assert.deepEqual(f.itensLayout.value.map((i) => i.rotulo), ['7d', '30d', 'Categoria de venda', 'Condição', 'Condição de venda',
-    'Estoque', 'Kit', 'Pendências', 'Produto modelo', 'Reposição'])
+  // Na ordem da tabela (M-476, 04/12/2026; antes em A–Z): …, Reposição, Kit e, no fim, Pendências.
+  assert.deepEqual(f.itensLayout.value.map((i) => i.rotulo), ['Condição', 'Produto modelo', 'Categoria de venda', 'Condição de venda',
+    'Estoque', '7d', '30d', 'Reposição', 'Kit', 'Pendências'])
   // Equipe (não ADM): o /grid manda kits_cadastrados [] e nenhum kit_number; mesmo que mandasse, o filtro não existe.
   const equipe = montar({ admin: false, contas: CONTAS.map((a) => ({ ...a, kit_number: null })) })
   assert.equal(equipe.filtroKitExiste.value, false)

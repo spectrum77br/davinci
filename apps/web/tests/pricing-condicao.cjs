@@ -48,6 +48,11 @@ function modulo(nomes, ctx, expor) {
   return new Function(...chaves, `${corpo}\nreturn { ${expor.join(', ')} }`)(ref, computed, ...Object.values(ctx))
 }
 
+// M-476 (04/12/2026): as colunas do menu Layout na ordem de fábrica (a ordem mudada: pricing-ordem-colunas.cjs).
+const { COLUNAS_LAYOUT } = modulo(['LARGURA_FIXA', 'LARGURA_REPOSICAO', 'LARGURA_CONDICAO', 'LARGURA_MODELO', 'LARGURA_CATEGORIA_VENDA',
+  'LARGURA_CONDICAO_VENDA', 'COLUNAS_LAYOUT'], {}, ['COLUNAS_LAYOUT'])
+const colunasOrdenadas = ref(COLUNAS_LAYOUT)
+
 // ---------- 1) o texto e a dica da célula
 {
   const m = modulo(['textoCondicao', 'tituloCondicao'], {}, ['textoCondicao', 'tituloCondicao'])
@@ -67,13 +72,15 @@ function modulo(nomes, ctx, expor) {
 {
   const montar = ({ oculta = false, estoque = true, dept = 'celular', kits = 8 } = {}) => modulo(
     ['LARGURA_PRODUTO', 'LARGURA_FIXA', 'LARGURA_REPOSICAO', 'LARGURA_CONDICAO', 'LARGURA_MODELO', 'LARGURA_CATEGORIA_VENDA',
-      'LARGURA_CONDICAO_VENDA', 'colunasFixas', 'colunaFixaPorChave', 'COLUNAS_LARGURA_EXATA', 'estiloFixa'],
+      'LARGURA_CONDICAO_VENDA', 'colunasDoLayout', 'OCULTAR_COLUNA', 'colunaLayoutVisivel', 'colunasNaGrade', 'colunasFixas',
+      'colunaFixaPorChave', 'COLUNAS_LARGURA_EXATA', 'estiloFixa'],
     {
       ocultarCondicao: ref(oculta), ocultarEstoque: ref(!estoque), ocultar7d: ref(!estoque), ocultar30d: ref(!estoque),
       // M-290 (02/12/2026): kitsNaGrade virou a lista dos kits à vista (era a quantidade).
       ocultarReposicao: ref(!estoque), department: ref(dept), kitsNaGrade: ref(Array.from({ length: kits }, (_, i) => i + 1)),
       // M-289 (02/12/2026): as três colunas novas escondidas aqui (o teste delas é o pricing-colunas-cadastro.cjs).
-      ocultarModelo: ref(true), ocultarCategoriaVenda: ref(true), condicaoVendaNaGrade: ref(false),
+      ocultarModelo: ref(true), ocultarCategoriaVenda: ref(true), ocultarCondicaoVenda: ref(true), isAdmin: ref(false),
+      ocultarKits: ref(false), colunasOrdenadas,
     },
     ['colunasFixas', 'estiloFixa'],
   )
@@ -180,22 +187,23 @@ function montarFiltro(produtos, cadastradas = ['Avulso', 'Novo', 'Salvado']) {
   console.log('pricing-condicao: números do pedido ok')
 }
 
-// ---------- 4) Layout: o item Condição (A–Z), a caixa lembrada e o "Filtrar"
+// ---------- 4) Layout: o item Condição (na ordem da tabela), a caixa lembrada e o "Filtrar"
 {
   const ocultarCondicao = ref(false)
   const ocultarEstoque = ref(false)
   const ocultarKits = ref(false)
   const department = ref('celular')
-  const m = modulo(['itensLayout', 'OCULTAR_COLUNA', 'colunaLayoutVisivel', 'mostrarColunaLayout'],
+  const m = modulo(['colunasDoLayout', 'itensLayout', 'OCULTAR_COLUNA', 'colunaLayoutVisivel', 'mostrarColunaLayout'],
     { ocultarCondicao, ocultarEstoque, ocultarKits, department, ocultar7d: ref(false), ocultar30d: ref(false), ocultarReposicao: ref(false),
       // M-289 (02/12/2026): as três colunas novas.
       ocultarModelo: ref(false), ocultarCategoriaVenda: ref(false), ocultarCondicaoVenda: ref(false), isAdmin: ref(false),
       // M-290 (02/12/2026): sem o "Filtrar" do Kit (equipe).
-      filtroKitExiste: ref(false) },
+      filtroKitExiste: ref(false), colunasOrdenadas },
     ['itensLayout', 'colunaLayoutVisivel', 'mostrarColunaLayout'])
   const rotulos = () => m.itensLayout.value.map((i) => i.rotulo)
   assert.ok(rotulos().includes('Condição'))
-  assert.deepEqual(rotulos(), [...rotulos()].sort((a, b) => a.localeCompare(b, 'pt-BR', { numeric: true })), 'A–Z')
+  // M-476 (04/12/2026): na ordem da tabela, Pendências no fim (antes em A–Z).
+  assert.deepEqual(rotulos(), ['Condição', 'Produto modelo', 'Categoria de venda', 'Estoque', '7d', '30d', 'Reposição', 'Kit', 'Pendências'])
   assert.equal(m.itensLayout.value.find((i) => i.chave === 'condicao').filtro, 'condicao', 'Condição tem "Filtrar"')
   assert.equal(m.colunaLayoutVisivel('condicao'), true, 'começa marcada')
   m.mostrarColunaLayout('condicao', false)
@@ -265,7 +273,7 @@ function montarFiltro(produtos, cadastradas = ['Avulso', 'Novo', 'Salvado']) {
   const entre = cab.slice(thProduto, thCond).replace(/<!--[\s\S]*?-->/g, '')
   assert.equal((entre.match(/<th\b/g) || []).length, 1, 'nenhuma coluna entre Produto e Condição')
   const th = cab.slice(cab.lastIndexOf('<th', thCond), thCond)
-  for (const c of ['v-if="!ocultarCondicao"', 'sticky', 'bg-background', 'h-6', 'text-center', 'text-[11px] font-semibold leading-[14px]', "estiloFixa('condicao')"]) {
+  for (const c of [`v-if="col.chave === 'condicao'"`, 'sticky', 'bg-background', 'h-6', 'text-center', 'text-[11px] font-semibold leading-[14px]', "estiloFixa('condicao')"]) {
     assert.ok(th.includes(c), `th da Condição: ${c}`)
   }
   assert.doesNotMatch(th, /border-l/, 'sem linha vertical')
@@ -273,7 +281,7 @@ function montarFiltro(produtos, cadastradas = ['Avulso', 'Novo', 'Salvado']) {
   const iTd = corpo.indexOf('{{ textoCondicao(prod) }}')
   assert.ok(iTd > 0)
   const td = corpo.slice(corpo.lastIndexOf('<td', iTd), iTd)
-  for (const c of ['v-if="!ocultarCondicao"', 'sticky bg-background', 'text-center', 'text-xs', 'text-foreground', "estiloFixa('condicao')", ':title="tituloCondicao(prod)"', 'class="w-16 truncate"']) {
+  for (const c of [`v-if="col.chave === 'condicao'"`, 'sticky bg-background', 'text-center', 'text-xs', 'text-foreground', "estiloFixa('condicao')", ':title="tituloCondicao(prod)"', 'class="w-16 truncate"']) {
     assert.ok(td.includes(c), `td da Condição: ${c}`)
   }
   assert.doesNotMatch(td, /border-l|font-bold|font-semibold|rounded|bg-(green|blue|amber|teal)/, 'sem negrito nem selo, branca')

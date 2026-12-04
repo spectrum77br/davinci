@@ -125,12 +125,15 @@ function colunas({ admin = true, dept = 'celular' } = {}) {
   const ctx = {
     ocultarCondicao: ref(false), ocultarEstoque: ref(false), ocultar7d: ref(false), ocultar30d: ref(false), ocultarReposicao: ref(false),
     ocultarModelo: ref(false), ocultarCategoriaVenda: ref(false), ocultarCondicaoVenda: ref(false),
+    ocultarKits: ref(false),
     fixasSoltas: ref(false), // tela larga (a estreita: pricing-fixas-tela-estreita.cjs)
     isAdmin: ref(admin), department: ref(dept), kitsNaGrade: ref(dept === 'celular' ? [1, 2, 3, 4, 5, 6, 7, 8] : []),
   }
   const nomes = ['LARGURA_PRODUTO', 'LARGURA_FIXA', 'LARGURA_REPOSICAO', 'LARGURA_CONDICAO', 'LARGURA_MODELO', 'LARGURA_CATEGORIA_VENDA',
-    'LARGURA_CONDICAO_VENDA', 'condicaoVendaNaGrade', 'colunasFixas', 'colunaFixaPorChave', 'COLUNAS_LARGURA_EXATA', 'estiloFixa']
-  const corpoJs = nomes.map(declaracao).join('\n')
+    'LARGURA_CONDICAO_VENDA', 'COLUNAS_LAYOUT', 'colunasDoLayout', 'OCULTAR_COLUNA', 'colunaLayoutVisivel', 'colunasNaGrade',
+    'colunasFixas', 'colunaFixaPorChave', 'COLUNAS_LARGURA_EXATA', 'estiloFixa']
+  // M-476 (04/12/2026): as colunas na ordem de fábrica (a ordem mudada: pricing-ordem-colunas.cjs).
+  const corpoJs = `${nomes.map(declaracao).join('\n')}\nconst colunasOrdenadas = ref(COLUNAS_LAYOUT)`
   return new Function('ref', 'computed', ...Object.keys(ctx), `${corpoJs}\nreturn { colunasFixas, estiloFixa }`)(
     ref, computed, ...Object.values(ctx))
 }
