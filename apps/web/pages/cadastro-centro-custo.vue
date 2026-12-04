@@ -209,10 +209,10 @@ async function confirmarExclusao() {
 </script>
 
 <template>
-  <div class="space-y-[13px]">
+  <div class="space-y-4 lg:-mb-[3px]">
     <!-- M-413 (03/12/2026): o topo de Cadastros (components/CadastrosTopo.vue): o título
          "Cadastros", as duas fileiras e a barra. Saiu o título "Centro de custo" (a fileira já diz
-         qual é). A raiz com 13px entre os blocos: a moldura da tabela fica 13px abaixo da barra. -->
+         qual é). -->
     <CadastrosTopo>
       <CadastrosSubAbas />
       <!-- M-153: Atualizar (o botão de recarga de antes, mesmo efeito) | + Novo cadastro, no tamanho da barra

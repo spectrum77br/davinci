@@ -48,9 +48,8 @@
 // vira aviso e some da URL. A partner_key segue a mesma blindagem do token:
 // só no v-model do sub-modal, zerada ao fechar/sair, nunca em log/URL/title.
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { TABS_CADASTROS } from '~/lib/navGroups'
 import {
-  AlertCircle, BadgeCheck, Check, Copy, ExternalLink, Eye, EyeOff, Loader2, Pencil, Plug, Plus, RefreshCw, Send, Trash2, Unlink, X,
+  AlertCircle, BadgeCheck, Check, Copy, ExternalLink, Eye, EyeOff, Loader2, Pencil, Plug, Plus, RefreshCw, Search, Send, Trash2, Unlink, X,
 } from 'lucide-vue-next'
 import {
   PLATAFORMAS, PLATAFORMAS_DE_LOJA, PLATAFORMA_LABELS, VERIFICACAO_GUIA, VERIFICACAO_LABELS, VERIFICACAO_STATUS, fmtFone,
@@ -1428,57 +1427,57 @@ await load()
 </script>
 
 <template>
-  <div class="space-y-4">
-    <RouteTabs :tabs="TABS_CADASTROS" />
-    <CadastrosSubAbas />
-    <!-- M-149: título "Redes sociais" sem a frase de baixo; barra no padrão da Tabela de
-         Preços (btn btn-sm h-7 py-0, como Cadastros › Produtos): busca | Todas as marcas |
-         Como verificar | + Nova conta | Atualizar (o antigo "recarregar", mesmo efeito). -->
-    <PageHeader title="Redes sociais">
-      <template #actions>
-        <div class="flex flex-wrap items-center gap-2" data-barra-redes>
+  <div class="space-y-4 lg:-mb-[3px]">
+    <!-- M-414 (03/12/2026): o topo de Cadastros (components/CadastrosTopo.vue). Barra da esquerda:
+         busca de 384 × 28px com a lupa (em tela menor, a largura que couber) | Todas as marcas |
+         Como verificar | Atualizar | + Nova conta. -->
+    <CadastrosTopo>
+      <CadastrosSubAbas />
+      <template #barra>
+        <div class="relative flex-1 min-w-[200px] max-w-sm" data-campo-busca>
+          <Search class="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
           <input
             v-model="search"
-            placeholder="buscar marca, @conta, e-mail ou fone…"
+            placeholder="buscar marca, @conta, e-mail ou fone..."
             aria-label="buscar marca, @conta, e-mail ou fone"
-            class="h-7 w-60 border rounded px-2 py-0 text-sm bg-background placeholder:text-muted-foreground"
+            class="h-7 w-full rounded border border-input bg-background pl-7 pr-2 py-0 text-sm"
             data-campo="busca"
           />
-          <button
-            type="button"
-            class="btn btn-sm h-7 py-0"
-            :class="soComContas ? 'btn-ghost' : 'btn-primary'"
-            :title="soComContas ? 'mostrar também as marcas sem nenhuma conta' : 'mostrar só as marcas que já têm conta'"
-            data-acao="todas-marcas"
-            @click="soComContas = !soComContas"
-          >
-            {{ soComContas ? 'Todas as marcas' : 'Só com contas' }}
-          </button>
-          <button
-            type="button"
-            class="btn btn-sm h-7 py-0"
-            title="Meta Verified: o que ter em mãos e onde pedir"
-            data-acao="como-verificar"
-            @click="showGuia = true"
-          >
-            <BadgeCheck class="size-4 mr-1" /> Como verificar
-          </button>
-          <button
-            v-if="canEdit"
-            type="button"
-            class="btn btn-sm btn-primary h-7 py-0"
-            :disabled="!grid?.rows.length"
-            data-acao="nova-conta"
-            @click="openCreate()"
-          >
-            <Plus class="size-4 mr-1" /> Nova conta
-          </button>
-          <button type="button" class="btn btn-sm btn-ghost h-7 py-0" :disabled="loading" data-acao="atualizar" @click="load">
-            <RefreshCw class="size-4 mr-1" :class="{ 'animate-spin': loading }" /> Atualizar
-          </button>
         </div>
+        <button
+          type="button"
+          class="btn btn-sm h-7 py-0"
+          :class="soComContas ? 'btn-ghost' : 'btn-primary'"
+          :title="soComContas ? 'mostrar também as marcas sem nenhuma conta' : 'mostrar só as marcas que já têm conta'"
+          data-acao="todas-marcas"
+          @click="soComContas = !soComContas"
+        >
+          {{ soComContas ? 'Todas as marcas' : 'Só com contas' }}
+        </button>
+        <button
+          type="button"
+          class="btn btn-sm h-7 py-0"
+          title="Meta Verified: o que ter em mãos e onde pedir"
+          data-acao="como-verificar"
+          @click="showGuia = true"
+        >
+          <BadgeCheck class="size-4 mr-1" /> Como verificar
+        </button>
+        <button type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="loading" data-acao="atualizar" @click="load">
+          <RefreshCw class="size-4 mr-1" :class="{ 'animate-spin': loading }" /> Atualizar
+        </button>
+        <button
+          v-if="canEdit"
+          type="button"
+          class="btn btn-sm btn-primary h-7 py-0"
+          :disabled="!grid?.rows.length"
+          data-acao="nova-conta"
+          @click="openCreate()"
+        >
+          <Plus class="size-4 mr-1" /> Nova conta
+        </button>
       </template>
-    </PageHeader>
+    </CadastrosTopo>
 
     <div v-if="error" class="rounded border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm text-destructive flex items-center gap-2">
       <AlertCircle class="h-4 w-4" /> {{ error }}
@@ -1490,8 +1489,10 @@ await load()
          opaca), células brancas 12px/400 pretas na letra do sistema (Senha e a 2ª linha também),
          tudo no centro e à esquerda só a Marca e a Obs (texto comprido), sem linha vertical; uma
          moldura só, a de fora (0,75px, raio 4px). Saíram a borda, o fundo cinza, o hover da
-         linha, o negrito, o mono e o alinhamento próprios, que venciam os comuns. -->
-    <div class="rounded border-[0.75px] overflow-auto max-h-[calc(100vh-220px)]" data-tabela-redes>
+         linha, o negrito, o mono e o alinhamento próprios, que venciam os comuns.
+         M-414 (03/12/2026): só a moldura muda — 13px abaixo da barra; a partir de 1024px rola por
+         dentro com o cabeçalho parado, até calc(100vh − 290px) e nunca menos de 240px. -->
+    <div class="rounded border-[0.75px] overflow-x-auto lg:overflow-auto lg:max-h-[max(240px,calc(100vh-290px))]" data-tabela-redes>
       <table class="tabela-padrao w-full text-xs border-collapse">
         <thead class="sticky top-0 z-10">
           <tr>

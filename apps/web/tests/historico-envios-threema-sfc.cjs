@@ -98,7 +98,7 @@ function montar(rel, responder, query = {}) {
   assert.match(fonte, /route\.query\.ver === 'threema' \? 'threema' : 'alteracoes'/, 'a lista certa pelo endereço')
   assert.match(fonte, /\['alteracoes', 'Alterações'\], \['threema', 'Envios Threema'\]/, 'a alternância')
   assert.match(fonte, /if \(v === 'threema'\) query\.ver = 'threema'\s*\n\s*else delete query\.ver/, 'trocar mexe só no ?ver')
-  assert.match(fonte, /<HistoricoEnviosThreema v-if="ver === 'threema'" \/>\s*\n\s*<template v-else>/, 'Envios Threema no lugar das Alterações')
+  assert.match(fonte, /<HistoricoEnviosThreema v-if="ver === 'threema'">[\s\S]*?<\/HistoricoEnviosThreema>\s*\n\s*<div v-else\b/, 'Envios Threema no lugar das Alterações')
   // a porta da página continua a mesma (só quem foi liberado no Histórico)
   assert.match(fonte, /if \(auth\.user\?\.historico !== true\) \{/)
 }

@@ -22,7 +22,6 @@
 // (POST /preview, que não grava nada), quem escreve vê o estrago antes de
 // salvar. Depois não dá: post não se edita.
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import { TABS_CADASTROS } from '~/lib/navGroups'
 import { apiErrMsg, MARCAS_ERROS } from '~/lib/apiError'
 import {
   AlertCircle, AlertTriangle, Eye, Loader2, Pencil, Plus, RefreshCw, Trash2, X,
@@ -305,7 +304,6 @@ const erro = ref('')
 
 const marcaAtual = computed<Marca | null>(() => marcas.value.find((m) => m.id === marcaSel.value) ?? null)
 const separadas = computed(() => separaVariacoes(lista.value))
-const totalAtivas = computed(() => lista.value.filter((m) => m.ativo).length)
 
 async function carregarMarcas() {
   try {
@@ -589,29 +587,23 @@ async function remover(m: LegendaModelo) {
 
 <template>
   <div class="space-y-4">
-    <RouteTabs :tabs="TABS_CADASTROS" />
-    <PageHeader
-      title="Legendas"
-      description="Biblioteca de legendas do robô de postagem: um padrão por marca e, quando vale a pena, variações por produto."
-    >
-      <template #actions>
-        <select
-          v-model="marcaSel"
-          class="h-9 rounded-md border bg-background px-2 text-sm"
-          aria-label="Marca"
-          :disabled="!marcas.length"
-        >
+    <!-- M-415 (03/12/2026): o topo de Cadastros (components/CadastrosTopo.vue), sem o título, a
+         frase e a linha "N variação(ões)". Barra da esquerda: marca | Atualizar (o antigo
+         "recarregar") | + Nova variação. -->
+    <CadastrosTopo>
+      <template #barra>
+        <select v-model="marcaSel" class="h-7 rounded border border-input bg-background px-2 py-0 text-xs" aria-label="Marca" :disabled="!marcas.length" data-campo="marca">
           <option v-if="!marcas.length" value="">sem marcas</option>
           <option v-for="m in marcas" :key="m.id" :value="m.id">{{ m.nome }}</option>
         </select>
-        <Button size="sm" variant="ghost" :disabled="loading" @click="recarregar">
-          <RefreshCw class="size-4 mr-1" :class="{ 'animate-spin': loading }" /> recarregar
-        </Button>
-        <Button v-if="canEdit" size="sm" :disabled="!marcaSel" @click="abrirCriar(null)">
+        <button type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="loading" data-acao="atualizar" @click="recarregar">
+          <RefreshCw class="size-4 mr-1" :class="{ 'animate-spin': loading }" /> Atualizar
+        </button>
+        <button v-if="canEdit" type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="!marcaSel" data-acao="nova-variacao" @click="abrirCriar(null)">
           <Plus class="size-4 mr-1" /> Nova variação
-        </Button>
+        </button>
       </template>
-    </PageHeader>
+    </CadastrosTopo>
 
     <p v-if="erro" role="alert" class="text-sm text-destructive flex items-center gap-2">
       <AlertCircle class="size-4 shrink-0" /> {{ erro }}
@@ -619,11 +611,6 @@ async function remover(m: LegendaModelo) {
     <p v-if="marcasDegradado" class="text-xs text-amber-600 flex items-center gap-2">
       <AlertTriangle class="size-4 shrink-0" />
       Sem permissão em Cadastros › Marcas: aparecem só as marcas que já têm alguma legenda.
-    </p>
-
-    <p v-if="loaded && marcaSel" class="text-xs text-muted-foreground">
-      {{ lista.length }} variação(ões) cadastrada(s) · {{ totalAtivas }} ativa(s).
-      O robô sorteia entre as ativas a que saiu há mais tempo naquela conta, pra o mesmo texto não repetir.
     </p>
 
     <div v-if="loading && !lista.length" class="rounded-lg border p-8 text-center text-sm text-muted-foreground">

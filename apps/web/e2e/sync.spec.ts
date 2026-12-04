@@ -4,7 +4,7 @@ test.describe('Sync flow', () => {
   test('sincronizacoes page renders', async ({ page }) => {
     await page.goto('/sincronizacoes')
     await expect(
-      page.getByRole('heading', { name: /sincroniza/i })
+      page.getByRole('heading', { name: 'Cadastros' })
     ).toBeVisible()
   })
 

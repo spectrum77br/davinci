@@ -177,49 +177,48 @@ function alternar(l: Lote) {
 
 <template>
   <div>
-    <div class="flex flex-wrap items-center gap-2 mb-3">
-      <div class="relative">
-        <Search class="absolute left-2.5 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
+    <!-- M-417 (03/12/2026): a barra no padrão de Cadastros (da esquerda, 28px, 13px até a moldura);
+         o slot `acoes` é o "Quem pode ver" do Histórico. -->
+    <div class="flex min-w-0 flex-wrap items-center gap-2 mb-[13px]" data-barra>
+      <div class="relative flex-1 min-w-[200px] max-w-sm" data-campo-busca>
+        <Search class="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
         <input
           v-model="busca"
-          class="h-9 w-72 max-w-full rounded-md border bg-background pl-8 pr-3 text-sm"
+          class="h-7 w-full rounded border border-input bg-background pl-7 pr-2 py-0 text-sm"
           placeholder="pessoa, assunto da mensagem…"
         />
       </div>
-      <select v-model.number="dias" class="h-9 rounded-md border bg-background px-2 text-sm" title="Até quantos dias para trás">
+      <select v-model.number="dias" class="h-7 rounded border border-input bg-background px-2 py-0 text-xs" title="Até quantos dias para trás">
         <option :value="1">Período: hoje</option>
         <option :value="7">Período: 7 dias</option>
         <option :value="30">Período: 30 dias</option>
         <option :value="90">Período: 90 dias</option>
         <option :value="180">Período: 180 dias</option>
       </select>
-      <select v-model="envio" class="h-9 max-w-[18rem] rounded-md border bg-background px-2 text-sm" title="Qual envio">
+      <select v-model="envio" class="h-7 max-w-[18rem] rounded border border-input bg-background px-2 py-0 text-xs" title="Qual envio">
         <option value="">Envio: todos</option>
         <option v-if="envio && !enviosConhecidos.some((e) => e.chave === envio)" :value="envio">Envio: {{ envio }}</option>
         <option v-for="e in enviosConhecidos" :key="e.chave" :value="e.chave">
           {{ e.painel ? `${e.painel} › ${e.nome}` : e.nome }}
         </option>
       </select>
-      <select v-model="resultado" class="h-9 rounded-md border bg-background px-2 text-sm" title="Chegou para todos ou alguém ficou sem">
+      <select v-model="resultado" class="h-7 rounded border border-input bg-background px-2 py-0 text-xs" title="Chegou para todos ou alguém ficou sem">
         <option value="">Resultado: todos</option>
         <option value="ok">Resultado: todos receberam</option>
         <option value="falhou">Resultado: com falha</option>
       </select>
-      <select v-model="origem" class="h-9 rounded-md border bg-background px-2 text-sm" title="Automático (robô) ou disparado por alguém">
+      <select v-model="origem" class="h-7 rounded border border-input bg-background px-2 py-0 text-xs" title="Automático (robô) ou disparado por alguém">
         <option value="">Origem: todas</option>
         <option value="automatico">Origem: automático</option>
         <option value="manual">Origem: botão</option>
         <option value="teste">Origem: teste</option>
       </select>
-      <button v-if="temFiltro" class="text-sm text-muted-foreground underline" @click="limparFiltros">limpar filtros</button>
-      <button
-        class="inline-flex items-center gap-1.5 h-9 rounded-md border bg-background px-3 text-sm hover:bg-muted"
-        :disabled="carregando"
-        @click="carregar"
-      >
-        <RefreshCw class="size-4" :class="{ 'animate-spin': carregando }" /> atualizar
+      <button v-if="temFiltro" class="text-xs text-muted-foreground underline" @click="limparFiltros">limpar filtros</button>
+      <slot name="acoes" />
+      <button type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="carregando" data-acao="atualizar" @click="carregar">
+        <RefreshCw class="size-4 mr-1" :class="{ 'animate-spin': carregando }" /> Atualizar
       </button>
-      <span class="ml-auto text-sm text-muted-foreground">{{ de }}–{{ ate }} de {{ total.toLocaleString('pt-BR') }}</span>
+      <span class="text-xs text-muted-foreground whitespace-nowrap" data-contador>{{ de }}–{{ ate }} de {{ total.toLocaleString('pt-BR') }}</span>
     </div>
 
     <div v-if="erro" class="mb-3 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950/30 dark:text-red-300">{{ erro }}</div>
@@ -229,9 +228,9 @@ function alternar(l: Lote) {
          cor do tema, células brancas 12px/400 pretas (a 2ª linha também), tudo no centro (o Quando
          também: é data), só o traço horizontal. Recuos de antes (12px × 10px). A linha aberta (os
          destinatários) fica como está: é de uma célula só. -->
-    <div class="rounded border-[0.75px] bg-card overflow-x-auto">
+    <div class="rounded border-[0.75px] bg-card overflow-x-auto lg:overflow-auto lg:max-h-[max(240px,calc(100vh-340px))]">
       <table class="tabela-padrao w-full text-sm">
-        <thead>
+        <thead class="sticky top-0 z-10">
           <tr>
             <th class="px-3 py-2.5 whitespace-nowrap text-center">Quando</th>
             <th class="px-3 py-2.5">Envio</th>

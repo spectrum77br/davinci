@@ -1437,8 +1437,7 @@ const girando = computed(() => carregandoLista.value || tela.carregando.value)
       <!-- 01/10/2026: "nova nota fixa" e "nota avulsa" ficam só no topo da página
            (Eduardo: "precisa ir lá pra cima do lado de nota avulsa"). -->
       <p v-if="canEdit" class="text-sm text-muted-foreground">
-        Use <span class="font-medium text-foreground">+ nova nota fixa</span> lá em cima, ao lado de
-        <span class="font-medium text-foreground">nota avulsa</span>.
+        Use <span class="font-medium text-foreground">+ nova nota fixa</span> lá em cima.
       </p>
       <div v-if="mostrarPrimeirosPassos" class="mx-auto mt-6 max-w-md rounded-lg border bg-background p-3 text-left">
         <NfseChecklist

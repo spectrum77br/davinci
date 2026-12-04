@@ -6,11 +6,12 @@ const ts = require('typescript')
 const Vue = require('vue')
 const { renderToString } = require('vue/server-renderer')
 const { parse, compileScript, compileTemplate } = require('vue/compiler-sfc')
+const { registrarTopo } = require('./topo-cadastros.cjs')
 const filename = path.resolve(__dirname, '../pages/store-info.vue')
 const { descriptor, errors } = parse(fs.readFileSync(filename, 'utf8'), { filename })
 assert.deepEqual(errors, [])
 const compiled = compileScript(descriptor, { id: 'store-admin-only' })
-const template = compileTemplate({ source: descriptor.template.content, filename, id: 'store-admin-only', compilerOptions: { bindingMetadata: compiled.bindings } })
+const template = compileTemplate({ source: descriptor.template.content, filename, id: 'store-admin-only', compilerOptions: { bindingMetadata: compiled.bindings, comments: false } })
 assert.deepEqual(template.errors, [])
 const transpile = (value) => ts.transpileModule(value, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText
 const store = {
@@ -53,8 +54,8 @@ async function mount(admin = false, { clipboardError = null } = {}) {
   new Function('exports', transpile(fs.readFileSync(path.resolve(__dirname, '../lib/categorias.ts'), 'utf8')))(libCategorias)
   const requireMock = (name) => {
     if (name === 'vue') return { ...Vue, withAsyncContext: (fn) => [fn(), () => {}] }
-    if (name === '~/lib/navGroups') return { TABS_CADASTROS: [] }
     if (name === '~/lib/categorias') return libCategorias
+    if (name === '~/lib/menuCelula') return { vMenuCelula: {} }
     if (name === 'lucide-vue-next') return new Proxy({}, { get: () => ({ render: () => Vue.h('i') }) })
     return require(name)
   }
@@ -70,8 +71,8 @@ async function mount(admin = false, { clipboardError = null } = {}) {
       return vnodeTree
     } }
     const app = Vue.createSSRApp(component)
-    app.component('RouteTabs', { render: () => Vue.h('nav') })
-    app.component('PageHeader', { props: ['title', 'description'], setup: (props, { slots }) => () => Vue.h('header', [Vue.h('h1', props.title), Vue.h('p', props.description), slots.actions?.()]) })
+    // M-415: o topo de Cadastros de verdade (o título, as abas e a barra).
+    registrarTopo(app, { user: auth.user, rota: '/store-info' })
     app.component('Button', { props: ['disabled', 'size', 'variant'], setup: (props, { slots }) => () => Vue.h('button', { disabled: props.disabled }, slots.default?.()) })
     return renderToString(app)
   }

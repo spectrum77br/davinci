@@ -404,10 +404,10 @@ async function confirmarExclusao() {
 </script>
 
 <template>
-  <div class="space-y-[13px]">
+  <div class="space-y-4 lg:-mb-[3px]">
     <!-- M-413 (03/12/2026): o topo de Cadastros (components/CadastrosTopo.vue): o título
          "Cadastros", as duas fileiras e a barra. Saiu o título "Pedidos transições" (a fileira já
-         diz qual é). A raiz com 13px entre os blocos: a moldura da tabela fica 13px abaixo da barra. -->
+         diz qual é). -->
     <CadastrosTopo>
       <CadastrosSubAbas />
       <!-- Layout | Excel | Atualizar | + Novo cadastro, no tamanho da barra do molde (btn btn-sm
@@ -449,7 +449,7 @@ async function confirmarExclusao() {
               :side-offset="4"
               :collision-padding="8"
               data-menu-layout
-              class="z-[70] max-w-[calc(100vw-16px)] max-h-[calc(100vh-16px)] overflow-y-auto rounded-md border bg-background p-2 shadow-lg"
+              class="z-[70] max-w-[calc(100vw-16px)] max-h-[var(--reka-popover-content-available-height)] overflow-y-auto rounded-md border bg-background p-2 shadow-lg"
             >
               <!-- Sem largura para os seis filtros lado a lado, eles descem para a linha de baixo
                    (no celular, um embaixo do outro). -->

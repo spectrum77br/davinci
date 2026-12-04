@@ -33,12 +33,11 @@ import { computed, onBeforeUnmount, onMounted, provide, ref, unref, watch, type 
 import { onBeforeRouteLeave, type LocationQuery, type LocationQueryRaw } from 'vue-router'
 import { TooltipProvider } from 'reka-ui'
 import {
-  BookUser, Building2, CheckCircle2, FilePlus2, FileText, FlaskConical, Loader2, Lock, Plus, ReceiptText, RotateCcw, Send,
-  ShieldAlert, ShoppingCart,
+  BookUser, Building2, CheckCircle2, FilePlus2, FileText, FlaskConical, Loader2, Lock, Plus, RotateCcw, Send,
+  ShieldAlert,
 } from 'lucide-vue-next'
 import { Button } from '~/components/ui/button'
 import { SENHA_EXTRA_TRAVA } from '~/composables/useSenhaExtra'
-import { TABS_CADASTROS } from '~/lib/navGroups'
 import {
   erroApi, fmtMes, itemReenvio, LOTE_NFSE, MAX_LOTE_ARQUIVOS, mesAtual, mesValido, NFSE_API, NFSE_TELA, plural, prestadorPorId,
   STATUS_PARA_RESOLVER,
@@ -924,9 +923,10 @@ const opcoesAbas = computed(() => [
   },
 ])
 
+// M-417 (03/12/2026): a 2ª fileira do topo de Cadastros, sem símbolo.
 const opcoesArea = [
-  { id: 'servico', rotulo: 'Emissão de Serviço', icone: ReceiptText },
-  { id: 'compra', rotulo: 'Compra', icone: ShoppingCart },
+  { id: 'servico', rotulo: 'Emissão de Serviço' },
+  { id: 'compra', rotulo: 'Compra' },
 ]
 const areaModel = computed({
   get: () => area.value as string,
@@ -1061,19 +1061,35 @@ onBeforeRouteLeave(() => {
 
 <template>
   <TooltipProvider :delay-duration="300">
-    <div class="space-y-5">
-      <RouteTabs :tabs="TABS_CADASTROS" />
-
-      <SenhaExtraTrava v-if="!trava.token.value" titulo="Contabilidade" :trava="trava" :minutos="30" />
-      <template v-else>
-      <SenhaExtraRenovar :trava="trava" />
-      <PageHeader
-        title="Contabilidade"
-        :description="area === 'compra'
-          ? 'Compras das empresas do grupo (embalagem e outros produtos) das contas Bling de NF, com base no faturamento do mês.'
-          : 'Notas fiscais de serviço (NFS-e) das empresas do grupo, emitidas pela NFE.io.'"
-      >
-        <template #actions>
+    <div class="space-y-4">
+      <!-- M-417 (03/12/2026): o topo de Cadastros (components/CadastrosTopo.vue): "Cadastros" e a 1ª
+           fileira; SÓ depois da senha (v-if: antes nem são montadas), Emissão de Serviço | Compra e a
+           barra numa linha. Saíram o título Contabilidade e a frase. -->
+      <CadastrosTopo>
+        <NfseSegmentado v-if="trava.token.value" v-model="areaModel" :opcoes="opcoesArea" padrao />
+        <template v-if="trava.token.value" #barra>
+          <button v-if="canEdit && area === 'servico'" type="button" class="btn btn-sm h-7 py-0" data-acao="nota-avulsa" @click="abrirAvulsa({ competencia: mes })">
+            <FilePlus2 class="mr-1 size-4" aria-hidden="true" /> nota avulsa
+          </button>
+          <button type="button" class="btn btn-sm h-7 py-0" title="tranca a página de novo nesta aba" data-acao="bloquear" @click="bloquear">
+            <Lock class="mr-1 size-4" aria-hidden="true" /> bloquear
+          </button>
+          <button
+            type="button"
+            class="btn btn-sm btn-primary h-7 py-0"
+            :disabled="carregando || relendoNfeio"
+            :title="canEdit ? 'relê da NFE.io todas as empresas ligadas e recarrega a tela' : 'recarrega a tela'"
+            data-acao="atualizar"
+            @click="atualizarTudo()"
+          >
+            <RotateCcw class="mr-1 size-4" :class="(carregando || relendoNfeio) && 'animate-spin'" aria-hidden="true" />
+            {{ relendoNfeio ? 'relendo a NFE.io…' : 'Atualizar' }}
+          </button>
+          <!-- 01/10/2026 (Eduardo: "ele precisa ir lá pra cima do lado de nota avulsa, e
+               precisa aparecer em emitir do mês"): saiu do cartão "Notas fixas". -->
+          <button v-if="canEdit && area === 'servico'" type="button" class="btn btn-sm btn-primary h-7 py-0" data-acao="nova-nota-fixa" @click="abrirModelo()">
+            <Plus class="mr-1 size-4" aria-hidden="true" /> nova nota fixa
+          </button>
           <NfseDica v-if="area === 'servico'" :texto="seloServidor.dica" lado="bottom">
             <span
               tabindex="0"
@@ -1090,34 +1106,12 @@ onBeforeRouteLeave(() => {
               {{ seloServidor.texto }}
             </span>
           </NfseDica>
-          <Button
-            size="sm"
-            variant="outline"
-            :disabled="carregando || relendoNfeio"
-            :title="canEdit ? 'relê da NFE.io todas as empresas ligadas e recarrega a tela' : 'recarrega a tela'"
-            @click="atualizarTudo()"
-          >
-            <RotateCcw class="mr-1.5 size-4" :class="(carregando || relendoNfeio) && 'animate-spin'" aria-hidden="true" />
-            {{ relendoNfeio ? 'relendo a NFE.io…' : 'atualizar' }}
-          </Button>
-          <!-- 01/10/2026 (Eduardo: "ele precisa ir lá pra cima do lado de nota avulsa, e
-               precisa aparecer em emitir do mês"): saiu do cartão "Notas fixas". -->
-          <Button v-if="canEdit && area === 'servico'" size="sm" variant="outline" @click="abrirModelo()">
-            <Plus class="mr-1.5 size-4" aria-hidden="true" />
-            nova nota fixa
-          </Button>
-          <Button v-if="canEdit && area === 'servico'" size="sm" variant="outline" @click="abrirAvulsa({ competencia: mes })">
-            <FilePlus2 class="mr-1.5 size-4" aria-hidden="true" />
-            nota avulsa
-          </Button>
-          <Button size="sm" variant="ghost" title="tranca a página de novo nesta aba" @click="bloquear">
-            <Lock class="mr-1.5 size-4" aria-hidden="true" />
-            bloquear
-          </Button>
         </template>
-      </PageHeader>
+      </CadastrosTopo>
 
-      <NfseSegmentado v-model="areaModel" :opcoes="opcoesArea" />
+      <SenhaExtraTrava v-if="!trava.token.value" titulo="Contabilidade" :trava="trava" :minutos="30" />
+      <template v-else>
+      <SenhaExtraRenovar :trava="trava" />
 
       <KeepAlive>
         <ContabilidadeCompra v-if="area === 'compra'" />

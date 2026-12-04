@@ -413,10 +413,9 @@ async function submitResolve() {
 </script>
 
 <template>
-  <div class="space-y-[13px]">
+  <div class="space-y-4 lg:-mb-[3px]">
     <!-- M-413 (03/12/2026): o topo de Cadastros (components/CadastrosTopo.vue): o título
-         "Cadastros", as duas fileiras e a barra. Saiu o título com o nome da sub-aba. A raiz com
-         13px entre os blocos: a moldura da tabela fica 13px abaixo da barra. -->
+         "Cadastros", as duas fileiras e a barra. Saiu o título com o nome da sub-aba. -->
     <CadastrosTopo>
       <CadastrosSubAbas />
       <!-- M-148: busca código / ID, Atualizar e + Novo cadastro no tamanho da barra da Tabela de
@@ -424,7 +423,7 @@ async function submitResolve() {
            lupa (em tela menor, a largura que couber) | Atualizar | + Novo cadastro (os dois cheios
            na cor do tema) | "N cadastro(s)" por último, 12px cinza. -->
       <template #barra>
-        <div class="relative w-96 max-w-full" data-campo-busca>
+        <div class="relative flex-1 min-w-[200px] max-w-sm" data-campo-busca>
           <Search class="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
           <input
             v-model="search"

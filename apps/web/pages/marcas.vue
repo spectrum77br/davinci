@@ -13,7 +13,7 @@
 // esses campos.
 //
 // Tela no molde de store-info.vue: tabela com edição inline por clique
-// simples, PageHeader com recarregar/busca/toggle, modal de criar/editar
+// simples, barra com busca/toggle/atualizar, modal de criar/editar
 // (cadastros/index.vue). Senha NUNCA vem na listagem (`has_senha` só diz se
 // existe): o olho busca em GET /api/marcas/{id}/senha, que exige edit e fica
 // no log do backend. Regras de higiene da senha (SPEC v2): revela só no
@@ -39,11 +39,12 @@
 // inteiro da classe ("18" acha a 18; "1" não acha a 18), como o servidor (routers/marcas.py).
 // Letras do padrão de Cadastros › Produtos (P-135): cabeçalho 11px/600, células 12px, linhas de
 // 32px, moldura com raio 4px, barra com botões btn-sm de 28px e busca de 28px com letra 14px.
-import { TABS_CADASTROS } from '~/lib/navGroups'
+// M-414 (03/12/2026): o topo é o de Cadastros (CadastrosTopo): "Cadastros" em cima, sem o nome da
+// sub-aba; a barra numa linha, da esquerda: busca | Inativas | Atualizar | + Nova marca.
 import { apiErrMsg, MARCAS_ERROS } from '~/lib/apiError'
 import { isoToday } from '~/lib/date'
 import { fmtFone, type InpiStatus } from '~/lib/redesSociais'
-import { AlertCircle, Archive, Check, Copy, Eye, EyeOff, Loader2, Pencil, Plus, RefreshCw, Trash2, Upload, X } from 'lucide-vue-next'
+import { AlertCircle, Archive, Check, Copy, Eye, EyeOff, Loader2, Pencil, Plus, RefreshCw, Search, Trash2, Upload, X } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 
 definePageMeta({
@@ -757,41 +758,42 @@ async function removeLogo() {
 </script>
 
 <template>
-  <div class="space-y-4">
-    <RouteTabs :tabs="TABS_CADASTROS" />
-    <CadastrosSubAbas />
-    <!-- M-150: sem a frase de baixo do título. Barra: busca | Inativas | + Nova marca | Atualizar,
-         no tamanho da barra de Cadastros › Produtos (btn btn-sm h-7 py-0; busca h-7 com letra 14px). -->
-    <PageHeader title="Marcas">
-      <template #actions>
-        <div class="flex flex-wrap items-center gap-2" data-barra-marcas>
+  <div class="space-y-4 lg:-mb-[3px]">
+    <!-- M-414 (03/12/2026): o topo de Cadastros (components/CadastrosTopo.vue). Barra da esquerda:
+         busca de 384 × 28px com a lupa (em tela menor, a largura que couber) | Inativas (ligado =
+         cheio na cor do tema) | Atualizar | + Nova marca. -->
+    <CadastrosTopo>
+      <CadastrosSubAbas />
+      <template #barra>
+        <div class="relative flex-1 min-w-[200px] max-w-sm" data-campo-busca>
+          <Search class="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
           <input
             v-model="search"
             type="text"
             placeholder="buscar marca, domínio"
-            class="h-7 w-56 rounded border border-input bg-background px-2 py-0 text-sm"
+            class="h-7 w-full rounded border border-input bg-background pl-7 pr-2 py-0 text-sm"
             data-campo="busca"
           />
-          <button
-            type="button"
-            class="btn btn-sm h-7 py-0"
-            :class="{ 'btn-primary': showInativas }"
-            :disabled="loading"
-            :title="showInativas ? 'Voltar às marcas ativas' : 'Ver marcas inativas'"
-            data-acao="inativas"
-            @click="toggleInativas"
-          >
-            <Archive class="size-4 mr-1" /> {{ showInativas ? 'Ativas' : 'Inativas' }}
-          </button>
-          <button v-if="canEdit" type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="showModal" data-acao="nova-marca" @click="openNew">
-            <Plus class="size-4 mr-1" /> Nova marca
-          </button>
-          <button type="button" class="btn btn-sm h-7 py-0" :disabled="loading" data-acao="atualizar" @click="load">
-            <RefreshCw class="size-4 mr-1" :class="{ 'animate-spin': loading }" /> Atualizar
-          </button>
         </div>
+        <button
+          type="button"
+          class="btn btn-sm h-7 py-0"
+          :class="{ 'btn-primary': showInativas }"
+          :disabled="loading"
+          :title="showInativas ? 'Voltar às marcas ativas' : 'Ver marcas inativas'"
+          data-acao="inativas"
+          @click="toggleInativas"
+        >
+          <Archive class="size-4 mr-1" /> {{ showInativas ? 'Ativas' : 'Inativas' }}
+        </button>
+        <button type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="loading" data-acao="atualizar" @click="load">
+          <RefreshCw class="size-4 mr-1" :class="{ 'animate-spin': loading }" /> Atualizar
+        </button>
+        <button v-if="canEdit" type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="showModal" data-acao="nova-marca" @click="openNew">
+          <Plus class="size-4 mr-1" /> Nova marca
+        </button>
       </template>
-    </PageHeader>
+    </CadastrosTopo>
 
     <div v-if="error" class="rounded border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm text-destructive flex items-center gap-2">
       <AlertCircle class="h-4 w-4" /> {{ error }}
@@ -805,8 +807,10 @@ async function removeLogo() {
          no centro e só a 1ª coluna (Marca) à esquerda, sem linha vertical; uma moldura só, a de
          fora (0,75px, raio 4px). Saíram a borda, o fundo cinza, o hover, o negrito, o cinza e o
          alinhamento próprios das células, que venciam os comuns. Ficam o contorno azul de
-         edição, o verde ao gravar, a validade vermelha/âmbar e os selos de Ativo. -->
-    <div class="rounded border-[0.75px] overflow-auto max-h-[calc(100vh-220px)]">
+         edição, o verde ao gravar, a validade vermelha/âmbar e os selos de Ativo.
+         M-414 (03/12/2026): só a moldura muda — 13px abaixo da barra; a partir de 1024px rola por
+         dentro com o cabeçalho parado, até calc(100vh − 290px) e nunca menos de 240px. -->
+    <div class="rounded border-[0.75px] overflow-x-auto lg:overflow-auto lg:max-h-[max(240px,calc(100vh-290px))]">
       <table class="tabela-padrao w-full text-sm border-collapse">
         <thead class="sticky top-0 z-10">
           <tr>

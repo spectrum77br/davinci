@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { TABS_CADASTROS } from '~/lib/navGroups'
 import { ORDEM_CATEGORIAS, ordenarCategorias } from '~/lib/categorias'
-import { Plus, RefreshCw, Trash2, X, Check, Loader2, Eye, EyeOff, Copy, ExternalLink, AlertCircle, Unlink, Link2, Archive, ArchiveRestore } from 'lucide-vue-next'
+import { vMenuCelula } from '~/lib/menuCelula'
+import { Plus, RefreshCw, Search, Trash2, X, Check, Loader2, Eye, EyeOff, Copy, ExternalLink, AlertCircle, Unlink, Link2, Archive, ArchiveRestore } from 'lucide-vue-next'
 
 definePageMeta({
   // `/store-info.` (trailing period) shows up consistently in prod logs —
@@ -1042,39 +1042,38 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
 </script>
 
 <template>
-  <div class="stores-page min-w-0 space-y-4">
-    <RouteTabs :tabs="TABS_CADASTROS" />
-    <PageHeader
-      title="Contas"
-      :description="canEdit && mobileTableView ? 'Cadastros completos das contas — clique em qualquer célula para editar' : 'Cadastros completos das contas'"
-    >
-      <template #actions>
-        <select v-model="filterPlatform" aria-label="Filtrar plataforma das contas" class="border rounded px-2 py-1 text-sm bg-background">
+  <div class="stores-page min-w-0 space-y-4 lg:-mb-[3px]">
+    <!-- M-415 (03/12/2026): o topo de Cadastros (components/CadastrosTopo.vue), sem o título e a
+         frase da tela. Barra da esquerda: busca | Todas plataformas | Arquivadas (ligado = cheio na
+         cor do tema) | Atualizar (o antigo "recarregar") | + Nova conta. -->
+    <CadastrosTopo>
+      <template #barra>
+        <div class="relative flex-1 min-w-[200px] max-w-sm" data-campo-busca>
+          <Search class="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+          <input
+            v-model="search"
+            type="text"
+            placeholder="buscar conta, CPF, e-mail, CNPJ..."
+            aria-label="Buscar conta"
+            class="h-7 w-full rounded border border-input bg-background pl-7 pr-2 py-0 text-sm"
+            data-campo="busca"
+          />
+        </div>
+        <select v-model="filterPlatform" aria-label="Filtrar plataforma das contas" class="h-7 rounded border border-input bg-background px-2 py-0 text-xs" data-campo="plataforma">
           <option value="all">Todas plataformas</option>
           <option v-for="p in PLATFORMS" :key="p.value" :value="p.value">{{ p.label }}</option>
         </select>
-        <input
-          v-model="search"
-          placeholder="buscar conta, CPF, e-mail, CNPJ…"
-          aria-label="Buscar conta"
-          class="border rounded px-2 py-1 text-sm bg-background w-full sm:w-64"
-        />
-        <Button size="sm" variant="ghost" :disabled="loading" @click="load">
-          <RefreshCw class="size-4 mr-1" :class="{ 'animate-spin': loading }" /> recarregar
-        </Button>
-        <Button
-          size="sm"
-          :variant="archivedView ? 'default' : 'ghost'"
-          :disabled="loading"
-          @click="toggleArchivedView"
-        >
+        <button type="button" class="btn btn-sm h-7 py-0" :class="{ 'btn-primary': archivedView }" :disabled="loading" data-acao="arquivadas" @click="toggleArchivedView">
           <Archive class="size-4 mr-1" /> {{ archivedView ? 'Ativas' : 'Arquivadas' }}
-        </Button>
-        <Button v-if="canEdit && !archivedView" size="sm" :disabled="showAdd" @click="mobileTableView = true; openAdd()">
+        </button>
+        <button type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="loading" data-acao="atualizar" @click="load">
+          <RefreshCw class="size-4 mr-1" :class="{ 'animate-spin': loading }" /> Atualizar
+        </button>
+        <button v-if="canEdit && !archivedView" type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="showAdd" data-acao="nova-conta" @click="mobileTableView = true; openAdd()">
           <Plus class="size-4 mr-1" /> Nova conta
-        </Button>
+        </button>
       </template>
-    </PageHeader>
+    </CadastrosTopo>
 
     <div v-if="error" class="rounded border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm text-destructive flex items-center gap-2">
       <AlertCircle class="h-4 w-4" /> {{ error }}
@@ -1158,8 +1157,10 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
          a Plataforma e os textos compridos (endereços e Obs), sem linha vertical; uma moldura só,
          a de fora (0,75px, raio 4px). Saíram a borda, o fundo cinza, o hover e a letra próprios
          das células, que venciam os comuns. Ficam a linha nova (azul, com os campos dela), o
-         contorno azul de edição, o verde ao gravar, os selos e a linha-título de cada grupo. -->
-    <div class="rounded border-[0.75px] overflow-auto max-h-[65dvh] lg:max-h-[calc(100vh-220px)]" :class="mobileTableView ? 'block' : 'hidden lg:block'" role="region" aria-label="Dados das contas" tabindex="0">
+         contorno azul de edição, o verde ao gravar, os selos e a linha-título de cada grupo.
+         M-415 (03/12/2026): só a moldura muda — 13px abaixo da barra; a partir de 1024px, até
+         calc(100vh − 240px) e nunca menos de 240px (no telefone, os 65dvh de antes). -->
+    <div class="rounded border-[0.75px] overflow-auto max-h-[65dvh] lg:max-h-[max(240px,calc(100vh-240px))]" :class="mobileTableView ? 'block' : 'hidden lg:block'" role="region" aria-label="Dados das contas" tabindex="0">
       <table class="tabela-padrao w-full text-sm border-collapse">
         <thead class="sticky top-0 z-10">
           <tr>
@@ -1333,7 +1334,8 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
                 <!-- popover: um select por tipo + o Padrão (regra única) -->
                 <div
                   v-if="canEdit && fatPopoverFor === row.id"
-                  class="absolute z-20 mt-1 left-1/2 -translate-x-1/2 w-56 rounded-md border bg-popover p-2 shadow-lg text-left space-y-1.5"
+                  v-menu-celula
+                  class="fixed z-50 w-56 max-h-[calc(100dvh-16px)] overflow-y-auto rounded-md border bg-popover p-2 shadow-lg text-left space-y-1.5"
                   @click.stop
                 >
                   <div v-for="d in fatTipos(row)" :key="d">
@@ -1475,7 +1477,8 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
               </div>
               <div
                 v-if="canEdit && impPopoverFor === row.id"
-                class="absolute z-20 mt-1 left-1/2 -translate-x-1/2 w-56 rounded-md border bg-popover p-2 shadow-lg text-left space-y-1.5"
+                v-menu-celula
+                class="fixed z-50 w-56 max-h-[calc(100dvh-16px)] overflow-y-auto rounded-md border bg-popover p-2 shadow-lg text-left space-y-1.5"
                 data-imp-popover
                 @click.stop
               >
@@ -1763,7 +1766,8 @@ async function copyAddress(row: StoreInfo, field: 'shipping_address' | 'return_a
               <!-- popover -->
               <div
                 v-if="canEdit && tipoPopoverFor === row.id"
-                class="absolute z-20 mt-1 left-1/2 -translate-x-1/2 w-36 rounded-md border bg-popover p-2 shadow-lg text-left"
+                v-menu-celula
+                class="fixed z-50 w-36 max-h-[calc(100dvh-16px)] overflow-y-auto rounded-md border bg-popover p-2 shadow-lg text-left"
                 @click.stop
               >
                 <label

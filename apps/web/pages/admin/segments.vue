@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { TABS_CADASTROS } from '~/lib/navGroups'
 import { ordenarCategorias } from '~/lib/categorias'
 import { AlertCircle, Check, ChevronDown, ChevronRight, Loader2, Plus, RefreshCw, Trash2, X } from 'lucide-vue-next'
 
@@ -425,18 +424,19 @@ async function removeSpecial(sd: SpecialDate) {
 </script>
 
 <template>
-  <div class="space-y-4">
-    <RouteTabs :tabs="TABS_CADASTROS" />
-    <PageHeader title="Segmentos">
-      <template #actions>
-        <Button size="sm" variant="ghost" :disabled="loading" @click="load">
-          <RefreshCw class="size-4 mr-1" :class="{ 'animate-spin': loading }" /> recarregar
-        </Button>
-        <Button v-if="canEdit" size="sm" @click="openAdd(null)">
+  <div class="space-y-4 lg:-mb-[3px]">
+    <!-- M-415 (03/12/2026): o topo de Cadastros (components/CadastrosTopo.vue), sem o título da
+         tela. Barra da esquerda: Atualizar (o antigo "recarregar") | + Novo segmento raiz. -->
+    <CadastrosTopo>
+      <template #barra>
+        <button type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="loading" data-acao="atualizar" @click="load">
+          <RefreshCw class="size-4 mr-1" :class="{ 'animate-spin': loading }" /> Atualizar
+        </button>
+        <button v-if="canEdit" type="button" class="btn btn-sm btn-primary h-7 py-0" data-acao="novo-segmento" @click="openAdd(null)">
           <Plus class="size-4 mr-1" /> Novo segmento raiz
-        </Button>
+        </button>
       </template>
-    </PageHeader>
+    </CadastrosTopo>
 
     <div v-if="error" class="rounded border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm text-destructive flex items-center gap-2">
       <AlertCircle class="h-4 w-4" /> {{ error }}
@@ -446,8 +446,10 @@ async function removeSpecial(sd: SpecialDate) {
          linha com o mouse na cor do tema, células brancas 12px/400 pretas, tudo no centro e à
          esquerda só o Nome e a coluna da DUIMP (texto comprido), sem linha vertical; uma moldura
          só, a de fora (0,75px, raio 4px). Saíram o fundo, a borda, o negrito, o cinza e o
-         alinhamento próprios do cabeçalho e das células (SegmentRow), que venciam os comuns. -->
-    <div class="rounded border-[0.75px] overflow-auto max-h-[calc(100vh-220px)]">
+         alinhamento próprios do cabeçalho e das células (SegmentRow), que venciam os comuns.
+         M-415 (03/12/2026): só a moldura muda — 13px abaixo da barra; a partir de 1024px rola por
+         dentro com o cabeçalho parado, até calc(100vh − 240px) e nunca menos de 240px. -->
+    <div class="rounded border-[0.75px] overflow-x-auto lg:overflow-auto lg:max-h-[max(240px,calc(100vh-240px))]">
       <table class="tabela-padrao w-full text-sm border-collapse">
         <thead class="sticky top-0 z-10">
           <tr>

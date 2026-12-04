@@ -173,7 +173,7 @@ function resto() {
     assert.match(comp, /font-sans text-primary hover:bg-accent/)
     assert.match(comp, /class="text-primary hover:underline" @click="verSenhaProxy\(\)"/)
     assert.match(comp, /class="text-primary hover:underline" @click="proxySenhaVista = null"/)
-    assert.match(comp, /<h1 class="text-xl lg:text-\[22px\] font-semibold tracking-\[-0\.55px\]">Empresas<\/h1>/)
+    assert.doesNotMatch(comp, /<h1\b/, 'M-417: o título é o do topo de Cadastros')
   }
   {
     const si = ler('pages/store-info.vue')
@@ -243,7 +243,6 @@ function resto() {
   for (const [rel, h1] of [
     ['pages/nf-cadastros.vue', 'NF — Cadastros'],
     ['pages/nf-faturamento.vue', 'Painel de Faturamento \\(NF\\)'],
-    ['pages/integrations.vue', 'Integrações'],
   ]) {
     assert.match(tpl(rel), new RegExp(`<h1 class="text-\\[22px\\] font-semibold tracking-\\[-0\\.55px\\]">${h1}</h1>`), `${rel}: título 22px/600`)
   }

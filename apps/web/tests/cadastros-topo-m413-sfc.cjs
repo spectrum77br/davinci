@@ -115,8 +115,28 @@ function fileiras(h) {
     assert.deepEqual(f[1].abas.filter((a) => a.ativa).map((a) => a.nome), ['Contas e-mail'])
     const i = ['>Cadastros</h1>', 'aria-label="Seções desta área"', 'aria-label="Sub-abas de Cadastros"', 'data-cadastros-barra'].map((t) => h.indexOf(t))
     assert.ok(i.every((x, k) => x > 0 && (k === 0 || x > i[k - 1])), 'título | 1ª fileira | 2ª fileira | barra')
-    assert.match(h, /<div class="flex min-w-0 flex-wrap items-center gap-2" data-cadastros-barra[^>]*><button data-acao="atualizar">Atualizar<\/button><span data-contador="">3 cadastros<\/span><\/div>/, 'a barra numa linha, da esquerda, 8px, quebra se não couber')
+    assert.match(h, /<div class="flex min-w-0 flex-wrap items-center gap-2" data-cadastros-barra[^>]*><button data-acao="atualizar">Atualizar<\/button><span data-contador(?:="")?>3 cadastros<\/span><\/div>/, 'a barra numa linha, da esquerda, 8px, quebra se não couber')
     assert.equal((h.match(/<h1\b/g) || []).length, 1, '"Cadastros" uma vez')
+  }
+
+  // ─────────────── 2b) as outras telas de Cadastros (M-414 a M-417): sem a 2ª fileira, com a 3ª, e a
+  // barra que só existe depois da senha. Com barra, o topo puxa 3px (13px até a moldura); sem, 16px.
+  {
+    usuario = { role: 'admin', status: 'active' }
+    rota = '/integrations'
+    const bt = () => Vue.h('button', null, 'Atualizar')
+    const raiz = (h) => /^<div class="([^"]*)"/.exec(h)[1]
+    const uma = await html({ barra: bt })
+    assert.equal(fileiras(uma).length, 1, 'sem 2ª fileira')
+    assert.match(uma, /<\/nav><div class="[^"]*" data-cadastros-barra[^>]*><button>Atualizar/, 'a barra logo depois da 1ª fileira')
+    assert.match(raiz(uma), /(^| )-mb-\[3px\]( |$)/, 'com barra: 13px até a moldura')
+    const tres = await html({ default: () => [Vue.h(RouteTabs, { tabs: nav.TABS_INTEGRACOES }), Vue.h('div', { class: 'abas-padrao', 'data-terceira': '' })], barra: bt })
+    const i = ['>Cadastros</h1>', 'aria-label="Seções desta área"', 'data-terceira', 'data-cadastros-barra'].map((x) => tres.indexOf(x))
+    assert.ok(i.every((x, k) => x > 0 && (k === 0 || x > i[k - 1])), 'título | fileiras | 3ª fileira | barra')
+    assert.equal(fileiras(tres).length, 2)
+    const sem = await html({ barra: undefined })
+    assert.doesNotMatch(sem, /data-cadastros-barra|Atualizar/, 'antes da senha: a barra nem é montada')
+    assert.doesNotMatch(raiz(sem), /-mb-/, 'sem barra: 16px até o conteúdo')
   }
 
   // ─────────────── 3) as medidas (janela de 2133)
@@ -134,7 +154,7 @@ function fileiras(h) {
     assert.equal(linha, 27.5, 'linha 27,5px')
     assert.equal(Math.round(fonte * -0.025 * 100) / 100, -0.55, '−0,55px')
     // Os espaços: gap-4 (16px) entre título, fileiras e barra; o título com +4px (sm:mb-1) = 20px.
-    assert.match(t, /<div class="cadastros-topo flex flex-col gap-4" data-cadastros-topo>/)
+    assert.match(t, /<div class="cadastros-topo flex flex-col gap-4" :class="\{ '-mb-\[3px\]': \$slots\.barra \}" data-cadastros-topo>/)
     assert.match(t, /<div class="cadastros-topo-linha flex min-w-0 items-center gap-2 sm:mb-1">/)
     assert.match(t, /<div v-if="\$slots\.barra" class="flex min-w-0 flex-wrap items-center gap-2" data-cadastros-barra>/)
     // A aba de 34px (globals.css, .aba-padrao) e o botão de 28px (h-7).
@@ -145,7 +165,7 @@ function fileiras(h) {
     ys.push(ys[0] + linha + 16 + 4) // 1ª fileira
     ys.push(ys[1] + aba + 16) // 2ª fileira
     ys.push(ys[2] + aba + 16) // barra
-    ys.push(ys[3] + 28 + 13) // tabela
+    ys.push(ys[3] + 28 + 16 - 3) // tabela: os 16px do space-y-4 da página menos os 3 do topo
     assert.deepEqual(ys, [80, 127.5, 177.5, 227.5, 268.5], 'título 80 → 127,5 → 177,5 → 227,5 → 268,5')
     // Telefone deitado: o mesmo aperto do PageHeader (18px).
     const estilo = parse(ler('components/CadastrosTopo.vue')).descriptor.styles.map((s) => s.content).join('\n')
@@ -173,15 +193,13 @@ function fileiras(h) {
     const doPedido = nav.TABS_CADASTROS_GRUPO.filter((t) => !['Marcas', 'Redes sociais'].includes(t.label)).map((t) => t.to)
     assert.equal(subabas.length, 12, '12 sub-abas')
     assert.deepEqual([...subabas].sort(), [...doPedido].sort(), 'as 14 menos Marcas e Redes sociais')
-    // Marcas e Redes sociais ficam como estão.
-    for (const rel of ['pages/marcas.vue', 'pages/redes-sociais.vue']) assert.doesNotMatch(ler(rel), /CadastrosTopo/, rel)
   }
   for (const [rel, { novo, barra, moldura }] of Object.entries(PAGINAS)) {
     const fonte = ler(rel)
     const { descriptor } = parse(fonte)
     const t = descriptor.template.content
     // O topo primeiro, com a 2ª fileira; sem título próprio ("Cadastros" uma vez, o do topo).
-    assert.match(t, /^\s*<div class="space-y-\[13px\]">\s*(<!--[\s\S]*?-->\s*)?<CadastrosTopo>\s*<CadastrosSubAbas \/>/, `${rel}: o topo primeiro`)
+    assert.match(t, /^\s*<div class="space-y-4 lg:-mb-\[3px\]">\s*(<!--[\s\S]*?-->\s*)?<CadastrosTopo>\s*<CadastrosSubAbas \/>/, `${rel}: o topo primeiro`)
     assert.doesNotMatch(t, /<RouteTabs\b|<PageHeader\b|<h1\b/, `${rel}: sem outra fileira nem outro título`)
     assert.doesNotMatch(descriptor.scriptSetup.content, /TABS_CADASTROS|const titulo\b/, `${rel}: sem o título com o nome da sub-aba`)
     // A barra: na ordem do pedido, 28px; Atualizar e + Novo cadastro cheios na cor do tema, com os
@@ -201,7 +219,7 @@ function fileiras(h) {
     assert.doesNotMatch(fonte, /PopoverAnchor/, `${rel}: sem âncora`)
     if (barra.includes('layout')) {
       assert.match(b, /<PopoverTrigger as-child>\s*<button\s+type="button"[\s\S]{0,300}data-acao="layout"/)
-      assert.match(b, /<PopoverPortal>\s*<PopoverContent\s+side="bottom"\s+align="start"\s+:side-offset="4"\s+:collision-padding="8"\s+data-menu-layout\s+class="z-\[70\] max-w-\[calc\(100vw-16px\)\] max-h-\[calc\(100vh-16px\)\] overflow-y-auto/, `${rel}: menu alinhado à esquerda, dentro da tela`)
+      assert.match(b, /<PopoverPortal>\s*<PopoverContent\s+side="bottom"\s+align="start"\s+:side-offset="4"\s+:collision-padding="8"\s+data-menu-layout\s+class="z-\[70\] max-w-\[calc\(100vw-16px\)\] max-h-\[var\(--reka-popover-content-available-height\)\] overflow-y-auto/, `${rel}: menu alinhado à esquerda, dentro da tela`)
     }
     // A moldura: 0,75px, raio 4px; a partir de 1024px rola por dentro (cabeçalho parado), até
     // 100vh − 290px e nunca menos de 240px; abaixo disso, a página rola. Largura de antes.

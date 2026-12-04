@@ -4,7 +4,6 @@
 // Layout ▾. Quem vê o quê é do SERVIDOR (ADM só administrador; equipe só as
 // lojas dela + o pessoal); a tela só mostra o que a API devolve. Filtros,
 // busca e paginação valem para todos os alertas (não só os mais recentes).
-import { TABS_CADASTROS, TABS_INTEGRACOES } from '~/lib/navGroups'
 import { Bell, Check, ChevronDown, Search } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import type { AlertItem, FiltrosAlertas, LeituraAlertas, OpcoesAlertas } from '~/composables/useAlerts'
@@ -224,164 +223,164 @@ await carregar()
 </script>
 
 <template>
-  <div class="space-y-5">
-    <RouteTabs :tabs="TABS_CADASTROS" />
-    <RouteTabs :tabs="TABS_INTEGRACOES" sub />
-    <PageHeader title="Alertas" description="Eventos que pedem atenção — anúncio com falha, banido ou em revisão, avisos do sistema e tarefas.">
-      <template #actions>
-        <Button size="sm" variant="outline" :disabled="naoLidos === 0 || loading" @click="onMarkAllRead">
-          marcar todos lidos
-        </Button>
+  <div class="space-y-4 lg:-mb-[3px]">
+    <!-- M-417 (03/12/2026): o topo de Cadastros (components/IntegracoesTopo.vue). Quem não vê a aba
+         Integrações (abriu pelo sino) segue com o título e a frase. -->
+    <IntegracoesTopo titulo="Alertas" frase="Eventos que pedem atenção — anúncio com falha, banido ou em revisão, avisos do sistema e tarefas.">
+      <!-- Barra (M-19): no padrão da Tabela de Preços — campo e botões com 28px
+           (h-7), popovers com caixas e "Marcar todas · Limpar".
+           M-241 (02/12/2026): nos 3 popovers, caixinhas (accent-primary) e os links
+           "Marcar todas · Limpar" (text-primary) na cor do tema, como em Cadastros. -->
+      <template #barra>
+        <div class="relative flex-1 min-w-[200px] max-w-sm">
+          <Search class="absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+          <input
+            v-model="busca"
+            placeholder="Buscar por SKU, conta ou aviso…"
+            class="h-7 border rounded pl-7 pr-2 py-0 text-sm bg-background w-full"
+            data-campo="alertas-busca"
+          />
+        </div>
+
+        <!-- Equipe ▾: ADM, 101, 102, 103, Pessoal — só o que a pessoa pode ver. -->
+        <PopoverRoot>
+          <PopoverTrigger as-child>
+            <button type="button" class="btn btn-sm h-7 py-0" data-filtro="equipe" title="Escolher as equipes que a lista mostra">
+              {{ rotuloEquipeBotao }}
+              <ChevronDown class="h-3 w-3 ml-1" />
+            </button>
+          </PopoverTrigger>
+          <PopoverPortal>
+            <PopoverContent side="bottom" align="start" :side-offset="4" :collision-padding="8" class="z-[70] w-56 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg">
+              <div class="flex items-center gap-2 px-1 pb-1 text-xs">
+                <button type="button" class="text-primary hover:underline" @click="marcarEquipes(true)">Marcar todas</button>
+                <span class="text-muted-foreground">·</span>
+                <button type="button" class="text-primary hover:underline" @click="marcarEquipes(false)">Limpar</button>
+              </div>
+              <div class="max-h-72 overflow-y-auto border-t pt-1">
+                <label v-for="v in op.equipes" :key="v" class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50">
+                  <input
+                    type="checkbox"
+                    class="size-4 accent-primary"
+                    :checked="!equipesDesmarcadas.includes(v)"
+                    :data-equipe="v"
+                    @change="equipesDesmarcadas = alternar(equipesDesmarcadas, v, ($event.target as HTMLInputElement).checked)"
+                  />
+                  {{ rotuloEquipeFiltro(v) }}
+                </label>
+              </div>
+            </PopoverContent>
+          </PopoverPortal>
+        </PopoverRoot>
+
+        <!-- Plataforma ▾ -->
+        <PopoverRoot>
+          <PopoverTrigger as-child>
+            <button type="button" class="btn btn-sm h-7 py-0" data-filtro="plataforma" title="Escolher as plataformas que a lista mostra">
+              {{ rotuloPlataformaBotao }}
+              <ChevronDown class="h-3 w-3 ml-1" />
+            </button>
+          </PopoverTrigger>
+          <PopoverPortal>
+            <PopoverContent side="bottom" align="start" :side-offset="4" :collision-padding="8" class="z-[70] w-56 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg">
+              <div class="flex items-center gap-2 px-1 pb-1 text-xs">
+                <button type="button" class="text-primary hover:underline" @click="marcarPlataformas(true)">Marcar todas</button>
+                <span class="text-muted-foreground">·</span>
+                <button type="button" class="text-primary hover:underline" @click="marcarPlataformas(false)">Limpar</button>
+              </div>
+              <div class="max-h-72 overflow-y-auto border-t pt-1">
+                <label v-for="p in op.plataformas" :key="p" class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50">
+                  <input
+                    type="checkbox"
+                    class="size-4 accent-primary"
+                    :checked="!plataformasDesmarcadas.includes(p)"
+                    :data-plataforma="p"
+                    @change="plataformasDesmarcadas = alternar(plataformasDesmarcadas, p, ($event.target as HTMLInputElement).checked)"
+                  />
+                  {{ rotuloPlataforma(p) }}
+                </label>
+                <p v-if="!op.plataformas.length" class="px-1 py-1 text-[11px] text-muted-foreground">Nenhum alerta de anúncio.</p>
+              </div>
+            </PopoverContent>
+          </PopoverPortal>
+        </PopoverRoot>
+
+        <!-- Contas ▾: quem é de equipe só vê as contas da equipe (servidor). -->
+        <PopoverRoot>
+          <PopoverTrigger as-child>
+            <button type="button" class="btn btn-sm h-7 py-0" data-filtro="contas" title="Escolher as contas que a lista mostra">
+              {{ rotuloContasBotao }}
+              <ChevronDown class="h-3 w-3 ml-1" />
+            </button>
+          </PopoverTrigger>
+          <PopoverPortal>
+            <PopoverContent side="bottom" align="start" :side-offset="4" :collision-padding="8" class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg">
+              <div class="relative px-1 pb-1">
+                <Search class="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+                <input v-model="buscaConta" placeholder="Buscar conta…" class="h-7 w-full border rounded pl-7 pr-2 text-sm bg-background" data-campo="contas-busca" />
+              </div>
+              <div class="flex items-center gap-2 px-1 pb-1 text-xs">
+                <button type="button" class="text-primary hover:underline" @click="marcarContas(true)">Marcar todas</button>
+                <span class="text-muted-foreground">·</span>
+                <button type="button" class="text-primary hover:underline" @click="marcarContas(false)">Limpar</button>
+              </div>
+              <div class="max-h-72 overflow-y-auto border-t pt-1">
+                <label v-for="c in contasBuscadas" :key="c.id" class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50">
+                  <input
+                    type="checkbox"
+                    class="size-4 accent-primary"
+                    :checked="!contasDesmarcadas.includes(c.id)"
+                    :data-conta="c.id"
+                    @change="contasDesmarcadas = alternar(contasDesmarcadas, c.id, ($event.target as HTMLInputElement).checked)"
+                  />
+                  <span class="truncate">{{ c.nome }}</span>
+                  <span class="ml-auto shrink-0 text-[11px] text-muted-foreground">{{ rotuloPlataforma(c.plataforma) }}</span>
+                </label>
+                <p v-if="!contasBuscadas.length" class="px-1 py-1 text-[11px] text-muted-foreground">
+                  {{ buscaConta.trim() ? 'Nenhuma conta encontrada.' : 'Nenhuma conta com alerta.' }}
+                </p>
+              </div>
+            </PopoverContent>
+          </PopoverPortal>
+        </PopoverRoot>
+
+        <!-- Layout ▾: Todos, Não lidos, Lidos. -->
+        <PopoverRoot>
+          <PopoverTrigger as-child>
+            <button type="button" class="btn btn-sm h-7 py-0" data-acao="layout" title="Mostrar os não lidos, os lidos ou todos">
+              Layout
+              <ChevronDown class="h-3 w-3 ml-1" />
+            </button>
+          </PopoverTrigger>
+          <PopoverPortal>
+            <PopoverContent side="bottom" align="start" :side-offset="4" :collision-padding="8" class="z-[70] w-48 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg">
+              <label class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50">
+                <input v-model="layoutTodos" type="checkbox" class="size-4 accent-primary" data-campo="layout-todos" />
+                Todos
+              </label>
+              <label class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50">
+                <input v-model="mostrarNaoLidos" type="checkbox" class="size-4 accent-primary" data-campo="layout-nao-lidos" />
+                Não lidos
+              </label>
+              <label class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50">
+                <input v-model="mostrarLidos" type="checkbox" class="size-4 accent-primary" data-campo="layout-lidos" />
+                Lidos
+              </label>
+            </PopoverContent>
+          </PopoverPortal>
+        </PopoverRoot>
       </template>
-    </PageHeader>
-
-    <!-- Barra (M-19): no padrão da Tabela de Preços — campo e botões com 28px
-         (h-7), popovers com caixas e "Marcar todas · Limpar".
-         M-241 (02/12/2026): nos 3 popovers, caixinhas (accent-primary) e os links
-         "Marcar todas · Limpar" (text-primary) na cor do tema, como em Cadastros. -->
-    <div class="flex flex-wrap items-center gap-2">
-      <div class="relative flex-1 min-w-[200px] max-w-sm">
-        <Search class="absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
-        <input
-          v-model="busca"
-          placeholder="Buscar por SKU, conta ou aviso…"
-          class="h-7 border rounded pl-7 pr-2 py-0 text-sm bg-background w-full"
-          data-campo="alertas-busca"
-        />
-      </div>
-
-      <!-- Equipe ▾: ADM, 101, 102, 103, Pessoal — só o que a pessoa pode ver. -->
-      <PopoverRoot>
-        <PopoverTrigger as-child>
-          <button type="button" class="btn btn-sm h-7 py-0" data-filtro="equipe" title="Escolher as equipes que a lista mostra">
-            {{ rotuloEquipeBotao }}
-            <ChevronDown class="h-3 w-3 ml-1" />
-          </button>
-        </PopoverTrigger>
-        <PopoverPortal>
-          <PopoverContent side="bottom" align="start" :side-offset="4" :collision-padding="8" class="z-[70] w-56 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg">
-            <div class="flex items-center gap-2 px-1 pb-1 text-xs">
-              <button type="button" class="text-primary hover:underline" @click="marcarEquipes(true)">Marcar todas</button>
-              <span class="text-muted-foreground">·</span>
-              <button type="button" class="text-primary hover:underline" @click="marcarEquipes(false)">Limpar</button>
-            </div>
-            <div class="max-h-72 overflow-y-auto border-t pt-1">
-              <label v-for="v in op.equipes" :key="v" class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50">
-                <input
-                  type="checkbox"
-                  class="size-4 accent-primary"
-                  :checked="!equipesDesmarcadas.includes(v)"
-                  :data-equipe="v"
-                  @change="equipesDesmarcadas = alternar(equipesDesmarcadas, v, ($event.target as HTMLInputElement).checked)"
-                />
-                {{ rotuloEquipeFiltro(v) }}
-              </label>
-            </div>
-          </PopoverContent>
-        </PopoverPortal>
-      </PopoverRoot>
-
-      <!-- Plataforma ▾ -->
-      <PopoverRoot>
-        <PopoverTrigger as-child>
-          <button type="button" class="btn btn-sm h-7 py-0" data-filtro="plataforma" title="Escolher as plataformas que a lista mostra">
-            {{ rotuloPlataformaBotao }}
-            <ChevronDown class="h-3 w-3 ml-1" />
-          </button>
-        </PopoverTrigger>
-        <PopoverPortal>
-          <PopoverContent side="bottom" align="start" :side-offset="4" :collision-padding="8" class="z-[70] w-56 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg">
-            <div class="flex items-center gap-2 px-1 pb-1 text-xs">
-              <button type="button" class="text-primary hover:underline" @click="marcarPlataformas(true)">Marcar todas</button>
-              <span class="text-muted-foreground">·</span>
-              <button type="button" class="text-primary hover:underline" @click="marcarPlataformas(false)">Limpar</button>
-            </div>
-            <div class="max-h-72 overflow-y-auto border-t pt-1">
-              <label v-for="p in op.plataformas" :key="p" class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50">
-                <input
-                  type="checkbox"
-                  class="size-4 accent-primary"
-                  :checked="!plataformasDesmarcadas.includes(p)"
-                  :data-plataforma="p"
-                  @change="plataformasDesmarcadas = alternar(plataformasDesmarcadas, p, ($event.target as HTMLInputElement).checked)"
-                />
-                {{ rotuloPlataforma(p) }}
-              </label>
-              <p v-if="!op.plataformas.length" class="px-1 py-1 text-[11px] text-muted-foreground">Nenhum alerta de anúncio.</p>
-            </div>
-          </PopoverContent>
-        </PopoverPortal>
-      </PopoverRoot>
-
-      <!-- Contas ▾: quem é de equipe só vê as contas da equipe (servidor). -->
-      <PopoverRoot>
-        <PopoverTrigger as-child>
-          <button type="button" class="btn btn-sm h-7 py-0" data-filtro="contas" title="Escolher as contas que a lista mostra">
-            {{ rotuloContasBotao }}
-            <ChevronDown class="h-3 w-3 ml-1" />
-          </button>
-        </PopoverTrigger>
-        <PopoverPortal>
-          <PopoverContent side="bottom" align="start" :side-offset="4" :collision-padding="8" class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg">
-            <div class="relative px-1 pb-1">
-              <Search class="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
-              <input v-model="buscaConta" placeholder="Buscar conta…" class="h-7 w-full border rounded pl-7 pr-2 text-sm bg-background" data-campo="contas-busca" />
-            </div>
-            <div class="flex items-center gap-2 px-1 pb-1 text-xs">
-              <button type="button" class="text-primary hover:underline" @click="marcarContas(true)">Marcar todas</button>
-              <span class="text-muted-foreground">·</span>
-              <button type="button" class="text-primary hover:underline" @click="marcarContas(false)">Limpar</button>
-            </div>
-            <div class="max-h-72 overflow-y-auto border-t pt-1">
-              <label v-for="c in contasBuscadas" :key="c.id" class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50">
-                <input
-                  type="checkbox"
-                  class="size-4 accent-primary"
-                  :checked="!contasDesmarcadas.includes(c.id)"
-                  :data-conta="c.id"
-                  @change="contasDesmarcadas = alternar(contasDesmarcadas, c.id, ($event.target as HTMLInputElement).checked)"
-                />
-                <span class="truncate">{{ c.nome }}</span>
-                <span class="ml-auto shrink-0 text-[11px] text-muted-foreground">{{ rotuloPlataforma(c.plataforma) }}</span>
-              </label>
-              <p v-if="!contasBuscadas.length" class="px-1 py-1 text-[11px] text-muted-foreground">
-                {{ buscaConta.trim() ? 'Nenhuma conta encontrada.' : 'Nenhuma conta com alerta.' }}
-              </p>
-            </div>
-          </PopoverContent>
-        </PopoverPortal>
-      </PopoverRoot>
-
-      <!-- Layout ▾: Todos, Não lidos, Lidos. -->
-      <PopoverRoot>
-        <PopoverTrigger as-child>
-          <button type="button" class="btn btn-sm h-7 py-0" data-acao="layout" title="Mostrar os não lidos, os lidos ou todos">
-            Layout
-            <ChevronDown class="h-3 w-3 ml-1" />
-          </button>
-        </PopoverTrigger>
-        <PopoverPortal>
-          <PopoverContent side="bottom" align="start" :side-offset="4" :collision-padding="8" class="z-[70] w-48 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg">
-            <label class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50">
-              <input v-model="layoutTodos" type="checkbox" class="size-4 accent-primary" data-campo="layout-todos" />
-              Todos
-            </label>
-            <label class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50">
-              <input v-model="mostrarNaoLidos" type="checkbox" class="size-4 accent-primary" data-campo="layout-nao-lidos" />
-              Não lidos
-            </label>
-            <label class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50">
-              <input v-model="mostrarLidos" type="checkbox" class="size-4 accent-primary" data-campo="layout-lidos" />
-              Lidos
-            </label>
-          </PopoverContent>
-        </PopoverPortal>
-      </PopoverRoot>
-
-      <span class="ml-auto text-xs text-muted-foreground" data-contagem>
-        {{ naoLidos.toLocaleString('pt-BR') }} não lidos · {{ total.toLocaleString('pt-BR') }} total
-      </span>
-    </div>
+      <template #acoes>
+        <button type="button" class="btn btn-sm h-7 py-0" :disabled="naoLidos === 0 || loading" data-acao="marcar-lidos" @click="onMarkAllRead">
+          marcar todos lidos
+        </button>
+      </template>
+      <template #contador>
+        <span class="text-xs text-muted-foreground whitespace-nowrap" data-contagem>
+          {{ naoLidos.toLocaleString('pt-BR') }} não lidos · {{ total.toLocaleString('pt-BR') }} total
+        </span>
+      </template>
+    </IntegracoesTopo>
 
     <p v-if="erro" class="text-sm text-red-600">{{ erro }}</p>
 
@@ -389,8 +388,9 @@ await carregar()
          M-241 (02/12/2026): no padrão do tema (.tabela-padrao, globals.css): cabeçalho e linha com
          o mouse na cor do tema, células brancas 12px/400 pretas, tudo no centro (o Quando também:
          é data) e à esquerda só o Aviso e o Detalhe (textos compridos), só o traço horizontal;
-         uma moldura só, a de fora (0,75px, raio 4px). O Aviso não lido segue em negrito. -->
-    <div class="overflow-auto rounded border-[0.75px] max-h-[70vh]">
+         uma moldura só, a de fora (0,75px, raio 4px). O Aviso não lido segue em negrito. M-417: a
+         partir de 1024px rola por dentro, até o pé da tela. -->
+    <div class="rounded border-[0.75px] overflow-x-auto lg:overflow-auto lg:max-h-[max(240px,calc(100vh-290px))]">
       <table class="tabela-padrao w-full text-xs border-collapse">
         <thead class="sticky top-0 z-10">
           <tr>

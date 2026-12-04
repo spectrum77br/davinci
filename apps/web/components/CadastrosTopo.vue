@@ -12,16 +12,24 @@
 //   3. as outras fileiras (slot padrão — ex.: <CadastrosSubAbas />), 16px entre elas;
 //   4. a barra da tela (slot `barra`), 16px abaixo da última fileira: numa linha, da esquerda, 8px
 //      entre os itens; sem caber, quebra a linha.
-// Os espaços são daqui (flex + gap), então não somam com o space-y da página: a página que usa este
-// topo não põe mais RouteTabs nem PageHeader, e o que vem embaixo (a moldura da tabela) fica 13px
-// abaixo da barra (space-y-[13px] na raiz da página).
+// Os espaços são daqui (flex + gap) e não somam com os das fileiras nem com o space-y da página. Na
+// página que usa este topo (M-414 a M-417 também):
+//   - ele é o primeiro da raiz, que é `space-y-4 lg:-mb-[3px]`; sem RouteTabs de TABS_CADASTROS, sem
+//     PageHeader e sem h1. Com barra, o que vem embaixo fica a 13px dela (os 16 do space-y-4 menos 3
+//     daqui); sem barra, a 16px das abas;
+//   - as outras fileiras (nenhuma, uma ou mais) vão direto no slot padrão, sem margem própria;
+//   - barra que depende de algo (da senha, por exemplo): `<template v-if="liberado" #barra>`;
+//   - a moldura da tabela que rola por dentro: `rounded border-[0.75px] overflow-x-auto
+//     lg:overflow-auto lg:max-h-[max(240px,calc(100vh-290px))]` (duas fileiras; com uma, 240px no
+//     lugar dos 290), com o thead `sticky top-0 z-10`. O `lg:-mb-[3px]` da raiz é para a página não
+//     rolar 3px junto com a tabela (a barra de rolagem dela roubaria 10px da 2ª fileira).
 // RouteTabs, CadastrosSubAbas, PageHeader e o .abas-padrao do globals.css NÃO mudam: cada fileira
 // segue mostrando só as abas que a pessoa vê e some com uma só.
 import { TABS_CADASTROS } from '~/lib/navGroups'
 </script>
 
 <template>
-  <div class="cadastros-topo flex flex-col gap-4" data-cadastros-topo>
+  <div class="cadastros-topo flex flex-col gap-4" :class="{ '-mb-[3px]': $slots.barra }" data-cadastros-topo>
     <div class="cadastros-topo-linha flex min-w-0 items-center gap-2 sm:mb-1">
       <h1 class="cadastros-topo-titulo text-xl sm:text-[22px] font-semibold tracking-tight leading-tight">Cadastros</h1>
       <slot name="ajuda" />

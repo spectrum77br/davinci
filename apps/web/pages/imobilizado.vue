@@ -6,7 +6,6 @@
 // edit = cadastrar/editar; delete = dar baixa. Item nunca é excluído.
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { isoToday } from '~/lib/date'
-import { TABS_CADASTROS } from '~/lib/navGroups'
 import {
   CAMPO_LABELS, STATUS_LABELS, errosDaApi, filtrarPessoas, formatBRL, lerValor, textoHistorico, valorParaCampo,
   type ImobilizadoHistorico, type ImobilizadoItem, type ImobilizadoLista, type Pessoa,
@@ -222,35 +221,40 @@ function dataHoraBR(iso: string | null | undefined): string {
 </script>
 
 <template>
-  <div class="space-y-4">
-    <RouteTabs :tabs="TABS_CADASTROS" />
-    <PageHeader
-      :title="veTudo ? 'Imobilizado' : 'Meus itens do imobilizado'"
-      :description="veTudo ? 'Bens da empresa: o que temos, quanto vale e quem responde por cada item.' : 'Bens da empresa que estão sob a sua responsabilidade.'"
-    >
-      <template #actions>
-        <Button size="sm" variant="ghost" :disabled="carregando" @click="carregar">
-          <RefreshCw class="size-4 mr-1" :class="{ 'animate-spin': carregando }" /> recarregar
-        </Button>
-        <Button v-if="podeEditar" size="sm" @click="novo"><Plus class="size-4 mr-1" /> Novo item</Button>
+  <div class="space-y-4 lg:-mb-[3px]">
+    <!-- M-415 (03/12/2026): o topo de Cadastros (components/CadastrosTopo.vue), sem o título e a
+         frase da tela. Barra da esquerda: busca | responsável | status | Atualizar (o antigo
+         "recarregar") | + Novo item; a linha dos filtros veio para cá. -->
+    <CadastrosTopo>
+      <template #barra>
+        <div class="relative flex-1 min-w-[200px] max-w-sm" data-campo-busca>
+          <Search class="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+          <input
+            v-model="filtros.busca"
+            type="text"
+            placeholder="Buscar por número ou descrição"
+            aria-label="Buscar por número ou descrição"
+            class="h-7 w-full rounded border border-input bg-background pl-7 pr-2 py-0 text-sm"
+            data-campo="busca"
+          />
+        </div>
+        <select v-if="veTudo" v-model="filtros.responsavel_id" aria-label="Responsável" class="h-7 rounded border border-input bg-background px-2 py-0 text-xs" data-campo="responsavel">
+          <option value="">Todos os responsáveis</option>
+          <option v-for="p in pessoas" :key="p.id" :value="p.id">{{ p.nome }}{{ p.ativo === false ? ' (inativo)' : '' }}</option>
+        </select>
+        <select v-model="filtros.status" aria-label="Status" class="h-7 rounded border border-input bg-background px-2 py-0 text-xs" data-campo="status">
+          <option value="ativo">Ativos</option>
+          <option value="baixado">Baixados</option>
+          <option value="todos">Todos</option>
+        </select>
+        <button type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="carregando" data-acao="atualizar" @click="carregar">
+          <RefreshCw class="size-4 mr-1" :class="{ 'animate-spin': carregando }" /> Atualizar
+        </button>
+        <button v-if="podeEditar" type="button" class="btn btn-sm btn-primary h-7 py-0" data-acao="novo-item" @click="novo">
+          <Plus class="size-4 mr-1" /> Novo item
+        </button>
       </template>
-    </PageHeader>
-
-    <div class="flex flex-wrap items-end gap-2">
-      <div class="relative w-full sm:w-72">
-        <Search class="size-4 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
-        <Input v-model="filtros.busca" class="pl-8 h-9" placeholder="Buscar por número ou descrição" aria-label="Buscar por número ou descrição" />
-      </div>
-      <select v-if="veTudo" v-model="filtros.responsavel_id" aria-label="Responsável" class="h-9 rounded-md border bg-background px-2 text-sm w-full sm:w-56">
-        <option value="">Todos os responsáveis</option>
-        <option v-for="p in pessoas" :key="p.id" :value="p.id">{{ p.nome }}{{ p.ativo === false ? ' (inativo)' : '' }}</option>
-      </select>
-      <select v-model="filtros.status" aria-label="Status" class="h-9 rounded-md border bg-background px-2 text-sm w-full sm:w-40">
-        <option value="ativo">Ativos</option>
-        <option value="baixado">Baixados</option>
-        <option value="todos">Todos</option>
-      </select>
-    </div>
+    </CadastrosTopo>
 
     <p v-if="erro" role="alert" class="text-sm text-destructive flex items-center gap-2"><AlertCircle class="size-4" /> {{ erro }}</p>
     <p v-if="aviso" role="status" class="text-sm text-emerald-600 flex items-center gap-2"><Check class="size-4" /> {{ aviso }}</p>
@@ -260,10 +264,12 @@ function dataHoraBR(iso: string | null | undefined): string {
          (Número sem mono), tudo no centro (o Número também: é número) e à esquerda só a
          Descrição (texto comprido), só o traço horizontal; negrito só no total; uma moldura só,
          a de fora (0,75px, raio 4px). Saíram o fundo, o traço, o hover, o mono e o alinhamento
-         próprios, que venciam os comuns. -->
-    <div class="rounded border-[0.75px] overflow-auto">
+         próprios, que venciam os comuns.
+         M-415 (03/12/2026): só a moldura muda — 13px abaixo da barra; a partir de 1024px rola por
+         dentro com o cabeçalho parado, até calc(100vh − 240px) e nunca menos de 240px. -->
+    <div class="rounded border-[0.75px] overflow-x-auto lg:overflow-auto lg:max-h-[max(240px,calc(100vh-240px))]">
       <table class="tabela-padrao w-full text-sm">
-        <thead><tr>
+        <thead class="sticky top-0 z-10"><tr>
           <th class="px-3 py-3 whitespace-nowrap text-center">Número</th>
           <th class="px-3 py-3 min-w-[220px] text-left">Descrição</th>
           <th class="px-3 py-3 whitespace-nowrap">Valor</th>

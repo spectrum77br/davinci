@@ -266,7 +266,7 @@ return { LEGENDA_MAX, PREVIEW_DEBOUNCE_MS, PLACEHOLDERS, LEGENDA_ERROS, EXEMPLO_
 // ---------------------------------------------------------------- script setup
 const pageScript = script.replace(/^import[\s\S]*?from\s+'[^']+'\s*$/gm, '')
 const exportsForTest = `return {
-  marcas, marcaSel, marcasDegradado, lista, loading, loaded, erro, marcaAtual, separadas, totalAtivas,
+  marcas, marcaSel, marcasDegradado, lista, loading, loaded, erro, marcaAtual, separadas,
   carregarMarcas, carregarLista, recarregar,
   produtos, produtoBusca, produtosLoading, produtosBloqueado, buscarProdutos, produtoOptions,
   modalAberto, editando, form, saving, modalErr, modo, avisos,
@@ -421,7 +421,7 @@ async function run() {
     assert.deepEqual(s.lista.value.map((x) => x.id), ['l1', 'l2'], 'só as variações da marca escolhida')
     assert.deepEqual(s.separadas.value.padrao.map((x) => x.id), ['l1'])
     assert.deepEqual(s.separadas.value.produtos.map((g) => g.label), ['Cafeteira Elétrica (dg017)'])
-    assert.equal(s.totalAtivas.value, 2)
+    assert.equal(s.lista.value.filter((x) => x.ativo).length, 2, 'as duas ativas (M-415: a linha com a contagem saiu da tela)')
     assert.equal(s.erro.value, '')
     assert.equal(s.loaded.value, true)
     // Nada de produtos antes de abrir o modal: a lista de produtos é de outra

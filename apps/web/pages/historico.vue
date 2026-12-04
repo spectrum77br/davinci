@@ -7,7 +7,6 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { ArrowRight, History, RefreshCw, Search, UserCheck, X } from 'lucide-vue-next'
 import { isoDateBrt, isoDaysAgo, isoToday } from '~/lib/date'
-import { TABS_CADASTROS, TABS_INTEGRACOES } from '~/lib/navGroups'
 
 definePageMeta({
   middleware: [
@@ -257,104 +256,113 @@ async function mudarAcesso(p: PessoaAcesso, ev: Event) {
 </script>
 
 <template>
-  <div>
-    <div class="space-y-4 mb-5">
-      <RouteTabs :tabs="TABS_CADASTROS" />
-      <RouteTabs :tabs="TABS_INTEGRACOES" sub />
-    </div>
-    <PageHeader
-      title="Histórico"
-      :description="ver === 'threema'
+  <div class="space-y-4 lg:-mb-[3px]">
+    <!-- M-417 (03/12/2026): o topo de Cadastros (components/IntegracoesTopo.vue): "Cadastros", as três
+         fileiras e a barra. Nos Envios Threema a barra é a do painel deles, no mesmo lugar. -->
+    <IntegracoesTopo
+      titulo="Histórico"
+      :frase="ver === 'threema'
         ? 'Cada mensagem que o DaVinci mandou pelo Threema: quando, de qual envio, quem disparou, para quem e se chegou.'
         : 'O que as pessoas mudaram no DaVinci: quem, quando, em qual tela e o valor de antes e de depois. Robôs não entram; senhas nunca aparecem.'"
     >
-      <template #actions>
+      <!-- M-241 (02/12/2026): Alterações | Envios Threema no padrão das abas do tema (globals.css:
+           .abas-padrao, .aba-padrao e .aba-ativa): botões de 34px, a ativa na cor do tema. -->
+      <template #fileira>
+        <div class="abas-padrao" role="tablist" aria-label="O que mostrar no Histórico">
+          <button
+            v-for="o in ([['alteracoes', 'Alterações'], ['threema', 'Envios Threema']] as const)"
+            :key="o[0]"
+            type="button"
+            role="tab"
+            class="aba-padrao"
+            :aria-selected="ver === o[0]"
+            :class="{ 'aba-ativa': ver === o[0] }"
+            @click="trocarVer(o[0])"
+          >
+            {{ o[1] }}
+          </button>
+        </div>
+      </template>
+      <template v-if="ver === 'alteracoes'" #barra>
+        <div class="relative flex-1 min-w-[200px] max-w-sm" data-campo-busca>
+          <Search class="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+          <input
+            v-model="busca"
+            class="h-7 w-full rounded border border-input bg-background pl-7 pr-2 py-0 text-sm"
+            placeholder="SKU, empresa, pessoa, pedido…"
+          />
+        </div>
+        <select v-model.number="dias" class="h-7 rounded border border-input bg-background px-2 py-0 text-xs" title="Até quantos dias para trás">
+          <option :value="1">Período: hoje</option>
+          <option :value="7">Período: 7 dias</option>
+          <option :value="30">Período: 30 dias</option>
+          <option :value="90">Período: 90 dias</option>
+          <option :value="366">Período: 1 ano</option>
+        </select>
+        <select v-model="tela" class="h-7 rounded border border-input bg-background px-2 py-0 text-xs" title="Em qual tela a pessoa estava">
+          <option value="">Tela: todas</option>
+          <option v-for="t in telasConhecidas" :key="t" :value="t">{{ t }}</option>
+        </select>
+        <select v-model="ator" class="h-7 rounded border border-input bg-background px-2 py-0 text-xs" title="Quem fez">
+          <option value="">Quem: todos</option>
+          <option v-for="p in pessoasConhecidas" :key="p.id" :value="p.id">{{ p.nome }}</option>
+        </select>
+        <select v-model="tipo" class="h-7 rounded border border-input bg-background px-2 py-0 text-xs" title="Criou, alterou, excluiu, ou ação que não muda cadastro (ex. enviar preço)">
+          <option value="">Tipo: tudo</option>
+          <option value="criou">Tipo: criou</option>
+          <option value="alterou">Tipo: alterou</option>
+          <option value="excluiu">Tipo: excluiu</option>
+          <option value="acao">Tipo: ações (enviar, sincronizar, ver senha)</option>
+        </select>
+        <button v-if="temFiltro" class="text-xs text-muted-foreground underline" @click="limparFiltros">limpar filtros</button>
+      </template>
+      <template v-if="ver === 'alteracoes'" #acoes>
         <button
           v-if="podeGerenciar"
-          class="inline-flex items-center gap-1.5 h-9 rounded-md border bg-background px-3 text-sm hover:bg-muted"
+          type="button"
+          class="btn btn-sm h-7 py-0"
           title="Escolher quais admins podem ver o Histórico"
+          data-acao="quem-pode-ver"
           @click="abrirAcesso"
         >
-          <UserCheck class="size-4" /> Quem pode ver
+          <UserCheck class="size-4 mr-1" /> Quem pode ver
         </button>
-        <button
-          v-if="ver === 'alteracoes'"
-          class="inline-flex items-center gap-1.5 h-9 rounded-md border bg-background px-3 text-sm hover:bg-muted"
-          :disabled="carregando"
-          @click="carregar"
-        >
-          <RefreshCw class="size-4" :class="{ 'animate-spin': carregando }" /> atualizar
+        <button type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="carregando" data-acao="atualizar" @click="carregar">
+          <RefreshCw class="size-4 mr-1" :class="{ 'animate-spin': carregando }" /> Atualizar
         </button>
       </template>
-    </PageHeader>
+      <template v-if="ver === 'alteracoes'" #contador>
+        <span class="text-xs text-muted-foreground whitespace-nowrap" data-contador>{{ de }}–{{ ate }} de {{ total.toLocaleString('pt-BR') }}</span>
+      </template>
+    </IntegracoesTopo>
 
-    <!-- M-241 (02/12/2026): Alterações | Envios Threema no padrão das abas do tema (globals.css:
-         .abas-padrao, .aba-padrao e .aba-ativa): botões de 34px, a ativa na cor do tema. -->
-    <div class="mb-3">
-      <div class="abas-padrao" role="tablist" aria-label="O que mostrar no Histórico">
+    <HistoricoEnviosThreema v-if="ver === 'threema'">
+      <template #acoes>
         <button
-          v-for="o in ([['alteracoes', 'Alterações'], ['threema', 'Envios Threema']] as const)"
-          :key="o[0]"
+          v-if="podeGerenciar"
           type="button"
-          role="tab"
-          class="aba-padrao"
-          :aria-selected="ver === o[0]"
-          :class="{ 'aba-ativa': ver === o[0] }"
-          @click="trocarVer(o[0])"
+          class="btn btn-sm h-7 py-0"
+          title="Escolher quais admins podem ver o Histórico"
+          data-acao="quem-pode-ver"
+          @click="abrirAcesso"
         >
-          {{ o[1] }}
+          <UserCheck class="size-4 mr-1" /> Quem pode ver
         </button>
-      </div>
-    </div>
+      </template>
+    </HistoricoEnviosThreema>
 
-    <HistoricoEnviosThreema v-if="ver === 'threema'" />
-
-    <template v-else>
-    <div class="flex flex-wrap items-center gap-2 mb-3">
-      <div class="relative">
-        <Search class="absolute left-2.5 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
-        <input
-          v-model="busca"
-          class="h-9 w-72 rounded-md border bg-background pl-8 pr-3 text-sm"
-          placeholder="SKU, empresa, pessoa, pedido…"
-        />
-      </div>
-      <select v-model.number="dias" class="h-9 rounded-md border bg-background px-2 text-sm" title="Até quantos dias para trás">
-        <option :value="1">Período: hoje</option>
-        <option :value="7">Período: 7 dias</option>
-        <option :value="30">Período: 30 dias</option>
-        <option :value="90">Período: 90 dias</option>
-        <option :value="366">Período: 1 ano</option>
-      </select>
-      <select v-model="tela" class="h-9 rounded-md border bg-background px-2 text-sm" title="Em qual tela a pessoa estava">
-        <option value="">Tela: todas</option>
-        <option v-for="t in telasConhecidas" :key="t" :value="t">{{ t }}</option>
-      </select>
-      <select v-model="ator" class="h-9 rounded-md border bg-background px-2 text-sm" title="Quem fez">
-        <option value="">Quem: todos</option>
-        <option v-for="p in pessoasConhecidas" :key="p.id" :value="p.id">{{ p.nome }}</option>
-      </select>
-      <select v-model="tipo" class="h-9 rounded-md border bg-background px-2 text-sm" title="Criou, alterou, excluiu, ou ação que não muda cadastro (ex. enviar preço)">
-        <option value="">Tipo: tudo</option>
-        <option value="criou">Tipo: criou</option>
-        <option value="alterou">Tipo: alterou</option>
-        <option value="excluiu">Tipo: excluiu</option>
-        <option value="acao">Tipo: ações (enviar, sincronizar, ver senha)</option>
-      </select>
-      <button v-if="temFiltro" class="text-sm text-muted-foreground underline" @click="limparFiltros">limpar filtros</button>
-      <span class="ml-auto text-sm text-muted-foreground">{{ de }}–{{ ate }} de {{ total.toLocaleString('pt-BR') }}</span>
-    </div>
-
+    <div v-else>
     <div v-if="erro" class="mb-3 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700">{{ erro }}</div>
 
     <!-- M-241 (02/12/2026): sai a .table-card (a moldura fica: uma só, 0,75px, raio 4px) e a tabela
          vai para o padrão do tema (.tabela-padrao, globals.css): cabeçalho e linha com o mouse na
          cor do tema, células brancas 12px/400 pretas (a 2ª linha também), tudo no centro (o Quando
          também: é data) e à esquerda o O que e o Antes → Depois (textos compridos), só o traço
-         horizontal. Recuos de antes (12px × 10px). O antes riscado e as cores do verbo ficam. -->
-    <div class="rounded border-[0.75px] bg-card overflow-x-auto">
+         horizontal. Recuos de antes (12px × 10px). O antes riscado e as cores do verbo ficam.
+         M-417: a partir de 1024px rola por dentro, com o cabeçalho parado (três fileiras: 340px). -->
+    <div class="rounded border-[0.75px] bg-card overflow-x-auto lg:overflow-auto lg:max-h-[max(240px,calc(100vh-340px))]">
       <table class="tabela-padrao w-full text-sm">
-        <thead>
+        <thead class="sticky top-0 z-10">
           <tr>
             <th class="px-3 py-2.5 whitespace-nowrap text-center">Quando</th>
             <th class="px-3 py-2.5">Quem</th>
@@ -413,7 +421,7 @@ async function mudarAcesso(p: PessoaAcesso, ev: Event) {
       <button class="h-8 w-8 rounded border disabled:opacity-40" :disabled="pagina >= paginas" @click="pagina++">›</button>
       <button class="h-8 w-8 rounded border disabled:opacity-40" :disabled="pagina >= paginas" @click="pagina = paginas">»</button>
     </div>
-    </template>
+    </div>
 
     <!-- Gaveta do detalhe -->
     <Teleport to="body">

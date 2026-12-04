@@ -21,7 +21,6 @@
 // gravar (usa o valor novo). Letras do padrão (cabeçalho 11px/600, células 12px,
 // linhas de 34px, campos e botões de 24px).
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import { TABS_CADASTROS } from '~/lib/navGroups'
 import { apiErrMsg, MARCAS_ERROS } from '~/lib/apiError'
 import { MARCA_EMAIL_TIPO_LABELS, type MarcaEmailTipo } from '~/lib/redesSociais'
 import { AlertCircle, Check, ClipboardCopy, Code, Copy, Loader2, RefreshCw, Wand2 } from 'lucide-vue-next'
@@ -92,7 +91,7 @@ async function load() {
     rascunhos.value = Object.fromEntries(grid.value.rows.map(r => [r.marca.id, rascunhoDe(r)]))
     sites.value = Object.fromEntries(grid.value.rows.map(r => [r.marca.id, r.marca.site ?? '']))
     loaded.value = true
-    // "recarregar" também refaz a prévia (o cadastro da marca pode ter mudado;
+    // "Atualizar" também refaz a prévia (o cadastro da marca pode ter mudado;
     // a prévia que falhou tenta de novo).
     agendarAssinatura()
   } catch (e) { error.value = apiErrMsg(e, MARCAS_ERROS) }
@@ -287,14 +286,16 @@ async function copiarAssinaturaHtml() {
 
 <template>
   <div class="space-y-4">
-    <RouteTabs :tabs="TABS_CADASTROS" />
-    <PageHeader title="E-mails das marcas" description="Os endereços do Tuta de cada marca com redes sociais: SAC e Admin (o que não é do SAC cai no Admin).">
-      <template #actions>
-        <Button size="sm" variant="ghost" :disabled="loading" @click="load">
-          <RefreshCw class="size-4 mr-1" :class="{ 'animate-spin': loading }" /> recarregar
-        </Button>
+    <!-- M-415 (03/12/2026): o topo de Cadastros (components/CadastrosTopo.vue), sem o título e a
+         frase da tela; na barra, só o Atualizar (o antigo "recarregar"). As notas ficam 10px abaixo
+         da tabela e a Assinatura, 20px abaixo delas. -->
+    <CadastrosTopo>
+      <template #barra>
+        <button type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="loading" data-acao="atualizar" @click="load">
+          <RefreshCw class="size-4 mr-1" :class="{ 'animate-spin': loading }" /> Atualizar
+        </button>
       </template>
-    </PageHeader>
+    </CadastrosTopo>
     <p v-if="error" role="alert" class="text-sm text-destructive flex items-center gap-2"><AlertCircle class="size-4" /> {{ error }}</p>
     <p v-if="success" role="status" class="text-sm text-emerald-600 flex items-center gap-2"><Check class="size-4" /> {{ success }}</p>
     <!-- M-150: Marca | Empresa | Site | SAC | Admin | botões. Células com recuo 4px 8px, linhas
@@ -382,12 +383,12 @@ async function copiarAssinaturaHtml() {
         </tbody>
       </table>
     </div>
-    <div class="space-y-1 text-xs text-muted-foreground">
+    <div class="!mt-2.5 space-y-1 text-xs text-muted-foreground">
       <p>Só aparecem as marcas com conta em <NuxtLink to="/cadastros/redes-sociais" class="underline">Redes Sociais</NuxtLink>. Para incluir outra marca, cadastre a conta dela lá.</p>
       <p>Os endereços são criados no Tuta (Configurações → E-mail). Aqui fica só o cadastro: o DaVinci não cria endereço nem envia e-mail por eles. Deixe vazio e salve para apagar.</p>
     </div>
 
-    <section v-if="sigRow" class="space-y-3 pt-2" aria-labelledby="sig-titulo">
+    <section v-if="sigRow" class="!mt-5 space-y-3" aria-labelledby="sig-titulo">
       <div>
         <h2 id="sig-titulo" class="text-lg font-semibold">Assinatura</h2>
         <p class="text-sm text-muted-foreground">Escolha a marca e a caixa, confira a prévia e copie para colar no Tuta. O logo vem do site da marca.</p>

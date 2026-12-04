@@ -8,7 +8,8 @@
 // (tela e janela; nenhum deles vai em gravação nenhuma); INPI em texto simples
 // com menu de duas caixinhas de escolha única; Classe = classes do INPI 1–45
 // (até 6) num menu de caixinhas que grava a lista inteira a cada clique; barra
-// busca | Inativas | + Nova marca | Atualizar e as letras do padrão.
+// e as letras do padrão.
+// M-414 (03/12/2026): o topo de Cadastros e a barra busca | Inativas | Atualizar | + Nova marca.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -43,29 +44,31 @@ new Function('exports', 'require', transpile(compiled.code))({}, require)
   assert.doesNotMatch(tpl, /sac_senha|whatsapp_verificacao/, 'senha das redes e verificação do Zap NÃO são desta aba')
 }
 
-// M-150: sem a frase de baixo do título; barra busca | Inativas | + Nova marca | Atualizar, no
-// tamanho da barra de Cadastros › Produtos; a janela sem Empresa, Site, Classe, Função, Tipo e Obs.
+// M-150: sem a frase de baixo do título; a janela sem Empresa, Site, Classe, Função, Tipo e Obs.
+// M-414 (03/12/2026): o topo de Cadastros no lugar das fileiras e do título próprios; a barra dele,
+// da esquerda: busca | Inativas | Atualizar | + Nova marca (a tela montada com o topo de verdade
+// está em cadastros-topo-m414-m415-sfc.cjs).
 {
   const tpl = descriptor.template.content
-  assert.match(tpl, /<PageHeader title="Marcas">/, 'título "Marcas" sem description')
-  assert.doesNotMatch(tpl, /Marcas da operação/, 'saiu a frase de baixo do título')
+  assert.match(tpl, /<CadastrosTopo>\s*<CadastrosSubAbas \/>\s*<template #barra>/, 'o topo de Cadastros, com a 2ª fileira e a barra')
+  assert.doesNotMatch(tpl, /<PageHeader|<RouteTabs|Marcas da operação/, 'sem título próprio nem frase embaixo')
   assert.doesNotMatch(tpl, /recarregar/, '"recarregar" virou "Atualizar"')
-  const barra = tpl.slice(tpl.indexOf('data-barra-marcas'), tpl.indexOf('</PageHeader>'))
-  const ordem = ['placeholder="buscar marca, domínio"', 'data-acao="inativas"', 'data-acao="nova-marca"', 'data-acao="atualizar"']
+  const barra = tpl.slice(tpl.indexOf('<template #barra>'), tpl.indexOf('</CadastrosTopo>'))
+  const ordem = ['placeholder="buscar marca, domínio"', 'data-acao="inativas"', 'data-acao="atualizar"', 'data-acao="nova-marca"']
   const pos = ordem.map((x) => barra.indexOf(x))
   assert.ok(pos.every((p) => p > 0), 'as quatro peças da barra')
-  assert.deepEqual([...pos].sort((a, b) => a - b), pos, 'busca | Inativas | + Nova marca | Atualizar')
-  assert.match(barra, /class="h-7 w-56 rounded border border-input bg-background px-2 py-0 text-sm"/, 'busca de 28px, letra 14px, raio 4px')
+  assert.deepEqual([...pos].sort((a, b) => a - b), pos, 'busca | Inativas | Atualizar | + Nova marca')
+  assert.match(barra, /class="h-7 w-full rounded border border-input bg-background pl-7 pr-2 py-0 text-sm"/, 'busca de 28px, letra 14px, raio 4px, com a lupa')
   assert.equal((barra.match(/class="btn btn-sm[^"]*h-7 py-0"/g) || []).length, 3, 'os três botões btn-sm de 28px')
-  assert.match(barra, /class="btn btn-sm btn-primary h-7 py-0"[^>]*data-acao="nova-marca"/, '+ Nova marca no azul principal')
-  assert.ok(barra.indexOf('Atualizar') > barra.indexOf('Nova marca'), 'Atualizar no fim')
+  assert.match(barra, /class="btn btn-sm btn-primary h-7 py-0"[^>]*data-acao="nova-marca"/, '+ Nova marca na cor do tema')
+  assert.match(barra, /class="btn btn-sm btn-primary h-7 py-0"[^>]*data-acao="atualizar"/, 'Atualizar na cor do tema')
   // M-241 (02/12/2026): tabela no padrão do tema (.tabela-padrao): o cabeçalho só com o recuo
   // (letra, cor e fundo vêm da classe comum); uma moldura só, por fora (0,75px, raio 4px);
   // linhas de 32px sem hover próprio (o da classe comum pinta a linha inteira).
   assert.match(tpl, /<table class="tabela-padrao w-full text-sm border-collapse">/)
   assert.match(tpl, /<thead class="sticky top-0 z-10">/, 'sem o fundo cinza no thead')
   assert.match(tpl, /<th\s+v-for="col in COLS"\s+:key="col\.key"\s+class="px-2 py-2"\s+:class="col\.th"/)
-  assert.match(tpl, /<div class="rounded border-\[0\.75px\] overflow-auto max-h-\[calc\(100vh-220px\)\]">/)
+  assert.match(tpl, /<div class="rounded border-\[0\.75px\] overflow-x-auto lg:overflow-auto lg:max-h-\[max\(240px,calc\(100vh-290px\)\)\]">/, 'M-414: rola por dentro a partir de 1024px')
   assert.match(tpl, /class="h-8" :data-marca="row\.nome"/)
   const corpo = tpl.slice(tpl.indexOf('<tbody>'), tpl.indexOf('</tbody>'))
   for (const td of corpo.match(/<td\b[^>]*>/g)) {

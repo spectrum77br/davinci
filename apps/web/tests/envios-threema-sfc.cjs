@@ -13,6 +13,8 @@
 //  - a gaveta: o detalhe e os últimos envios, só leitura do não migrado
 //    (com onde mudar), as regras do item 1 com a marcada, e o link do
 //    Histórico só para quem o vê.
+// M-416 (03/12/2026): a página usa o topo de Cadastros (CadastrosTopo e RouteTabs de verdade): sem o
+// título Threema, a frase e as contagens; a barra numa linha e a emergência como botão.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -57,18 +59,28 @@ const lib = requerer('~/lib/enviosThreema')
 const semComentarios = (html) => html.replace(/<!--[\s\S]*?-->/g, '')
 const esperar = () => new Promise((r) => setTimeout(r, 0))
 
-// O PageHeader de verdade (cabeçalho igual ao das outras abas de Cadastros).
+// O topo de Cadastros de verdade (M-416), com a fileira de abas de verdade.
+let usuarioAtual = null
+const GLOBAIS = {
+  useAuthStore: () => ({ user: usuarioAtual }),
+  useRoute: () => ({ path: '/envios-threema' }),
+  useState: (_, ini) => Vue.ref(ini()),
+}
 function componente(rel) {
   const { descriptor } = sfc(rel)
   const script = compileScript(descriptor, { id: path.basename(rel), inlineTemplate: true })
   const mod = { exports: {} }
-  new Function('require', 'module', 'exports', transpile(script.content))(requerer, mod, mod.exports)
+  new Function('require', 'module', 'exports', ...Object.keys(GLOBAIS), transpile(script.content))(requerer, mod, mod.exports, ...Object.values(GLOBAIS))
   return mod.exports.default
 }
-const PAGE_HEADER = componente('../components/PageHeader.vue')
+const TOPO = {
+  CadastrosTopo: componente('../components/CadastrosTopo.vue'),
+  RouteTabs: componente('../components/RouteTabs.vue'),
+  NuxtLink: { props: ['to'], setup: (p, { slots }) => () => Vue.h('a', { href: p.to }, slots.default?.()) },
+}
 
 // O setup de verdade fora de um app e o HTML de um app SSR com o MESMO estado.
-function montar(rel, { responder, props = {}, query = {}, user = { role: 'admin' } }) {
+function montar(rel, { responder, props = {}, query = {}, user = { role: 'admin' }, confirmar = () => true }) {
   const { descriptor, filename } = sfc(rel)
   const script = compileScript(descriptor, { id: path.basename(rel), inlineTemplate: false })
   const tpl = compileTemplate({ source: descriptor.template.content, filename, id: path.basename(rel), compilerOptions: { isTS: true, bindingMetadata: script.bindings } })
@@ -77,11 +89,13 @@ function montar(rel, { responder, props = {}, query = {}, user = { role: 'admin'
   montadosAtual = montados
   const route = Vue.reactive({ query: { ...query } })
   const emitidos = []
+  const expostos = {}
   const g = {
     definePageMeta: () => {},
     useRoute: () => route,
     useRouter: () => ({ replace: ({ query: q }) => { route.query = { ...q } } }),
     useAuthStore: () => ({ user }),
+    confirm: (t) => confirmar(t),
     useApi: () => ({
       api: async (url, opts = {}) => {
         chamadas.push({ url, method: opts.method || 'GET', query: { ...(opts.query || {}) }, body: opts.body })
@@ -96,16 +110,17 @@ function montar(rel, { responder, props = {}, query = {}, user = { role: 'admin'
   new Function('require', 'module', 'exports', transpile(tpl.code))(requerer, tmod, tmod.exports)
   const comp = mod.exports.default
   const propsReativas = Vue.reactive({ ...props })
-  const bruto = comp.setup(propsReativas, { emit: (n, ...a) => emitidos.push([n, ...a]), expose: () => {}, attrs: {}, slots: {} })
+  const bruto = comp.setup(propsReativas, { emit: (n, ...a) => emitidos.push([n, ...a]), expose: (e) => Object.assign(expostos, e), attrs: {}, slots: {} })
   const estado = Vue.proxyRefs(bruto)
   const filho = { ...comp, render: tmod.exports.render, setup: () => bruto }
   async function html() {
     const a = Vue.createSSRApp({ render: () => Vue.h(filho, { ...propsReativas }) })
     a.config.warnHandler = () => {}
-    a.component('PageHeader', PAGE_HEADER)
+    usuarioAtual = user
+    for (const [n, c] of Object.entries(TOPO)) a.component(n, c)
     return semComentarios(await renderToString(a))
   }
-  return { html, estado, chamadas, route, props: propsReativas, emitidos, async montar() { for (const fn of montados) await fn(); await esperar() } }
+  return { html, estado, chamadas, route, props: propsReativas, emitidos, expostos, async montar() { for (const fn of montados) await fn(); await esperar() } }
 }
 
 // ---------------------------------------------------------------- dados falsos
@@ -201,22 +216,38 @@ const LISTA = {
 
 ;(async () => {
   // ---------------------------------------------------------------- a página
-  const { fonte } = sfc('../pages/envios-threema.vue')
+  const { fonte, descriptor: pagina } = sfc('../pages/envios-threema.vue')
   assert.match(fonte, /definePageMeta\(\{ middleware: \['admin'\] \}\)/, 'só admin')
-  assert.match(fonte, /<RouteTabs :tabs="TABS_CADASTROS" \/>/)
-  assert.match(fonte, /<PageHeader title="Threema" :description="descricao">/, 'cabeçalho igual ao das abas vizinhas')
+  // M-416: o topo de Cadastros no lugar da fileira e do PageHeader próprios.
+  assert.match(pagina.template.content, /^\s*<div>\s*<!--[\s\S]*?-->\s*<div class="space-y-4">\s*<!--[\s\S]*?-->\s*<CadastrosTopo>/, 'o topo é o primeiro da tela')
+  assert.doesNotMatch(pagina.template.content, /<RouteTabs\b|<PageHeader\b|<h1\b/)
   {
     const m = montar('../pages/envios-threema.vue', { responder: () => LISTA })
     await m.montar()
     assert.equal(m.chamadas.length, 1)
     assert.deepEqual(m.chamadas[0], { url: '/api/threema/envios', method: 'GET', query: {}, body: undefined })
     let html = await m.html()
-    assert.match(html, /<h1 class="page-header-title[^"]*">Threema<\/h1>/)
-    assert.match(html, /page-header-description[^>]*>[^<]*60 envios · 0 lendo daqui/)
-    assert.match(html, /Emergência: voltar todos para a configuração antiga/)
-    assert.match(html, /Desligada\. Os envios migrados leem a lista daqui\./)
-    // por painel, na ordem
-    const paineis = [...html.matchAll(/<h2 class="text-sm font-semibold text-muted-foreground">([^<]+)<\/h2>/g)].map((x) => x[1])
+    // M-416: "Cadastros" uma vez, sem o título Threema, a frase e as contagens
+    assert.deepEqual([...html.matchAll(/<h1\b[^>]*>([^<]*)<\/h1>/g)].map((x) => x[1]), ['Cadastros'])
+    assert.doesNotMatch(html, /Cada aviso que sai pelo Threema|lendo daqui ·|60 envios|page-header/)
+    // título | 1ª fileira (Threema acesa) | Envios, Grupos, Contatos externos | barra
+    const ordem = ['>Cadastros</h1>', 'aria-label="Seções desta área"', 'aria-label="Seções do Threema"', 'data-cadastros-barra'].map((t) => html.indexOf(t))
+    assert.ok(ordem.every((x, k) => x > 0 && (k === 0 || x > ordem[k - 1])), String(ordem))
+    assert.match(html, /href="\/envios-threema" class="aba-padrao shrink-0 aba-ativa" aria-current="page">Threema/)
+    assert.deepEqual([...html.matchAll(/<button type="button" class="aba-padrao[^>]*>([^<]*)<\/button>/g)].map((x) => x[1]), ['Envios', 'Grupos', 'Contatos externos'], 'abas sem símbolo e sem contagem')
+    // a barra: busca | três menus | Ligar a emergência | Atualizar; menus de 28px/12px, botões de 28px
+    const barra = html.slice(html.indexOf('data-cadastros-barra'), html.indexOf('<h2'))
+    const itens = ['placeholder="envio, pessoa, remetente..."', 'Painel: todos', 'Onde roda: todos', 'Situação: todas', '>Ligar a emergência<', 'data-acao="atualizar"'].map((t) => barra.indexOf(t))
+    assert.ok(itens.every((x, k) => x > 0 && (k === 0 || x > itens[k - 1])), String(itens))
+    assert.match(barra, /<div class="relative flex-1 min-w-\[200px\] max-w-sm" data-campo-busca[^>]*><i data-icone="Search"/, 'busca de 384px com a lupa')
+    assert.equal((barra.match(/<select class="h-7 rounded border border-input bg-background px-2 py-0 text-xs"/g) || []).length, 3)
+    assert.match(barra, /class="btn btn-sm btn-primary h-7 py-0" data-acao="atualizar"><i data-icone="RefreshCw"[^>]*><\/i> Atualizar\s*<\/button>/, 'Atualizar cheio na cor do tema')
+    assert.doesNotMatch(html, /recarregar|data-filtro-pessoa|limpar filtros/)
+    // a emergência desligada: o botão comum, com o texto da caixa na dica; a caixa saiu
+    assert.match(barra, /<button type="button" class="btn btn-sm h-7 py-0" title="Emergência: voltar todos para a configuração antiga\. Desligada\. Os envios migrados leem a lista daqui\." data-acao="emergencia">Ligar a emergência<\/button>/)
+    assert.doesNotMatch(html.replace(/title="[^"]*"/g, ''), /Emergência: voltar todos|Os envios migrados leem/, 'o texto só na dica')
+    // por painel, na ordem; o nome do bloco 13px/600 cinza, 6px até a moldura
+    const paineis = [...html.matchAll(/<h2 class="mb-1\.5 text-\[13px\] font-semibold text-muted-foreground">([^<]+)<\/h2>/g)].map((x) => x[1])
     assert.deepEqual(paineis, ['Logística', 'Devoluções', 'Pedidos'])
     // faixas e quem recebe
     assert.match(html, /data-faixa="legado"[^>]*>Usa a configuração antiga: NF_SEM_ESTOQUE/)
@@ -295,14 +326,70 @@ const LISTA = {
     assert.ok(!/data-carregando/.test(await m.html()))
   }
   {
-    // emergência ligada: a caixa fica vermelha e diz quem ligou
-    const m = montar('../pages/envios-threema.vue', {
-      responder: () => ({ ...LISTA, emergencia: { usar_legado: true, alterado_por: 'Fulano', alterado_em: null, env_desligado: false } }),
-    })
+    // emergência ligada: antes só a caixa avisava; agora o botão fica cheio e a dica diz quem ligou
+    const botao = async (emergencia) => {
+      const m = montar('../pages/envios-threema.vue', { responder: () => ({ ...LISTA, emergencia }) })
+      await m.montar()
+      return /<button type="button" class="([^"]*)" title="([^"]*)" data-acao="emergencia">([^<]*)</.exec(await m.html()).slice(1)
+    }
+    assert.deepEqual(await botao({ usar_legado: true, alterado_por: 'Fulano', alterado_em: null, env_desligado: false }), [
+      'btn btn-sm h-7 py-0 btn-primary',
+      'Emergência: voltar todos para a configuração antiga. LIGADA por Fulano: todos os envios usam a configuração antiga.',
+      'Desligar a emergência',
+    ])
+    const servidor = await botao({ usar_legado: false, alterado_por: null, alterado_em: null, env_desligado: true })
+    assert.equal(servidor[0], 'btn btn-sm h-7 py-0 btn-primary')
+    assert.match(servidor[1], /Ligada pelo servidor \(só o técnico desliga\): todos usam a configuração antiga\. THREEMA_CADASTRO_ATIVO=false no servidor\./)
+    assert.equal(servidor[2], 'Ligar a emergência', 'o texto do botão é o de antes')
+  }
+  {
+    // a chave é de verdade: pergunta antes de ligar e de desligar; Cancelar não muda nada
+    for (const usar_legado of [false, true]) {
+      const perguntas = []
+      let resposta = false
+      const m = montar('../pages/envios-threema.vue', {
+        responder: () => ({ ...LISTA, emergencia: { ...LISTA.emergencia, usar_legado } }),
+        confirmar: (t) => { perguntas.push(t); return resposta },
+      })
+      await m.montar()
+      await m.estado.alternarEmergencia()
+      assert.match(perguntas[0], usar_legado ? /^Desligar a emergência\? / : /^Ligar a emergência\? /)
+      assert.ok(m.chamadas.every((c) => c.method === 'GET'), 'Cancelar não manda nada')
+      resposta = true
+      await m.estado.alternarEmergencia()
+      assert.deepEqual(m.chamadas.filter((c) => c.method !== 'GET').map((c) => [c.url, c.body]), [['/api/threema/emergencia', { usar_legado: !usar_legado }]])
+    }
+  }
+  {
+    // quem não pode: a tela é só de admin (o middleware) e, sem a lista, não há botão da emergência
+    const m = montar('../pages/envios-threema.vue', { responder: () => { throw new Error('403') }, user: { role: 'user', status: 'active' } })
     await m.montar()
     const html = await m.html()
-    assert.match(html, /border-red-300 bg-red-50/)
-    assert.match(html, /LIGADA<span> por Fulano<\/span>: todos os envios usam a configuração antiga\./)
+    assert.doesNotMatch(html, /data-acao="emergencia"/)
+    assert.match(html, /Não deu para carregar os envios do Threema/)
+  }
+  {
+    // Grupos e Contatos externos: o mesmo topo; a emergência também, antes do Novo grupo (que só
+    // existe em Grupos); a busca e os menus são só de Envios
+    for (const [aba, rotulos] of [['grupos', ['Ligar a emergência', 'Novo grupo']], ['contatos', ['Ligar a emergência']]]) {
+      const m = montar('../pages/envios-threema.vue', { responder: () => LISTA, query: { aba } })
+      await m.montar()
+      const html = await m.html()
+      assert.equal((html.match(/<h1\b/g) || []).length, 1)
+      const barra = html.slice(html.indexOf('data-cadastros-barra'))
+      assert.deepEqual([...barra.matchAll(/<button\b[^>]*data-acao="[^"]*"[^>]*>([\s\S]*?)<\/button>/g)].map((x) => x[1].replace(/<[^>]*>/g, '').trim()), rotulos, aba)
+      assert.doesNotMatch(barra, /<select|<input/, aba)
+    }
+    // o Novo grupo da barra abre o formulário do painel
+    const g = montar('../components/EnviosThreemaGrupos.vue', { responder: () => ({ usuarios: [], grupos: [], contatos: [] }) })
+    await g.montar()
+    assert.doesNotMatch(await g.html(), /data-form-grupo|novo-grupo/)
+    g.expostos.novo()
+    assert.match(await g.html(), /data-form-grupo/)
+    const m = montar('../pages/envios-threema.vue', { responder: () => LISTA, query: { aba: 'grupos' } })
+    assert.match(pagina.template.content, /<EnviosThreemaGrupos v-if="aba === 'grupos'" ref="grupos" @mudou="carregar" \/>/)
+    assert.match(pagina.template.content, /data-acao="novo-grupo" @click="grupos\?\.novo\(\)"/)
+    assert.ok('grupos' in m.estado)
   }
 
   // ---------------------------------------------------------------- a gaveta

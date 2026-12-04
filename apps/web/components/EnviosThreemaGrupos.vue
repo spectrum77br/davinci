@@ -5,7 +5,7 @@
 // o usam — por isso cada um mostra "usado em N envios". Grupo em uso não se
 // apaga (a API responde 409 com a lista). Só admin.
 import { computed, onMounted, reactive, ref } from 'vue'
-import { Pencil, Plus, Trash2 } from 'lucide-vue-next'
+import { Pencil, Trash2 } from 'lucide-vue-next'
 import type { GrupoOut, Pessoas, RefSel } from '~/lib/enviosThreema'
 
 const emit = defineEmits<{ (e: 'mudou'): void }>()
@@ -40,6 +40,8 @@ function novo() {
   aberto.value = true
   erro.value = null
 }
+// M-416 (03/12/2026): o botão "Novo grupo" fica na barra da tela (pages/envios-threema.vue).
+defineExpose({ novo })
 function editar(g: GrupoOut) {
   Object.assign(form, {
     id: g.id,
@@ -98,15 +100,10 @@ function usadoEm(g: GrupoOut): string {
 
 <template>
   <div class="space-y-3">
-    <div class="flex flex-wrap items-center gap-2">
-      <p class="flex-1 text-sm text-muted-foreground" data-texto-grupos>
-        Mudar um grupo muda na hora quem recebe em todos os envios do DaVinci que o usam. Nos
-        envios do Mac, só passa a valer quando o Mac ler o Cadastro (até lá eles usam a lista do Mac).
-      </p>
-      <button type="button" class="inline-flex h-9 items-center gap-1 rounded-md border px-3 text-sm hover:bg-muted" data-acao="novo-grupo" @click="novo">
-        <Plus class="size-4" /> Novo grupo
-      </button>
-    </div>
+    <p class="text-sm text-muted-foreground" data-texto-grupos>
+      Mudar um grupo muda na hora quem recebe em todos os envios do DaVinci que o usam. Nos
+      envios do Mac, só passa a valer quando o Mac ler o Cadastro (até lá eles usam a lista do Mac).
+    </p>
     <p v-if="erro" class="rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950/30 dark:text-red-300" data-erro>{{ erro }}</p>
     <p v-if="msg" class="rounded-md border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm text-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-300">{{ msg }}</p>
 

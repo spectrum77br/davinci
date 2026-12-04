@@ -1,0 +1,33 @@
+// Apoio dos testes das telas de Cadastros (M-414/M-415, 03/12/2026): o topo DE VERDADE
+// (CadastrosTopo, RouteTabs e CadastrosSubAbas) para montar a página por SSR. Sozinho não testa nada.
+// Uso: const { registrarTopo } = require('./topo-cadastros.cjs'); registrarTopo(app, { user, rota })
+const fs = require('node:fs')
+const path = require('node:path')
+const ts = require('typescript')
+const Vue = require('vue')
+const { parse, compileScript } = require('vue/compiler-sfc')
+
+const ler = (rel) => fs.readFileSync(path.resolve(__dirname, '..', rel), 'utf8')
+const transpile = (src) => ts.transpileModule(src, {
+  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+}).outputText
+const nav = {}
+new Function('exports', 'require', transpile(ler('lib/navGroups.ts')))(nav, require)
+
+function registrarTopo(app, { user, rota }) {
+  // Os globais do Nuxt que o RouteTabs usa.
+  const globais = { useAuthStore: () => ({ user }), useRoute: () => ({ path: rota }), useState: () => Vue.ref(0) }
+  const requerer = (n) => {
+    if (n === 'vue') return Vue
+    if (n === '~/lib/navGroups') return nav
+    throw new Error(`import inesperado no topo: ${n}`)
+  }
+  for (const nome of ['CadastrosTopo', 'RouteTabs', 'CadastrosSubAbas']) {
+    const { descriptor } = parse(ler(`components/${nome}.vue`), { filename: `${nome}.vue` })
+    const mod = { exports: {} }
+    new Function('require', 'module', 'exports', ...Object.keys(globais), transpile(compileScript(descriptor, { id: nome, inlineTemplate: true }).content))(requerer, mod, mod.exports, ...Object.values(globais))
+    app.component(nome, mod.exports.default)
+  }
+  app.component('NuxtLink', { props: ['to'], setup: (p, { slots }) => () => Vue.h('a', { href: p.to }, slots.default?.()) })
+}
+module.exports = { registrarTopo, nav, ler, transpile }

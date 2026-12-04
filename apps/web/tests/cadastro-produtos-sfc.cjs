@@ -155,7 +155,7 @@ const script = descriptor.scriptSetup.content
   // M-413: o topo de Cadastros (título "Cadastros", a 1ª fileira dentro dele) e a 2ª fileira no
   // lugar das outras fileiras; a página não põe mais RouteTabs nem PageHeader (o nome da sub-aba
   // não se repete).
-  assert.match(tpl, /^\s*<div class="space-y-\[13px\]">\s*(<!--[\s\S]*?-->\s*)?<CadastrosTopo>\s*<CadastrosSubAbas \/>/, 'o topo primeiro, com a 2ª fileira')
+  assert.match(tpl, /^\s*<div class="space-y-4 lg:-mb-\[3px\]">\s*(<!--[\s\S]*?-->\s*)?<CadastrosTopo>\s*<CadastrosSubAbas \/>/, 'o topo primeiro, com a 2ª fileira')
   assert.doesNotMatch(tpl, /<RouteTabs\b|<PageHeader\b/, 'sem RouteTabs nem PageHeader na página')
   assert.doesNotMatch(script, /const titulo\b|TABS_CADASTROS/, 'sem o título com o nome da sub-aba')
   const acoes = tpl.slice(tpl.indexOf('<template #barra>'), tpl.indexOf('</template>', tpl.indexOf('<template #barra>')))

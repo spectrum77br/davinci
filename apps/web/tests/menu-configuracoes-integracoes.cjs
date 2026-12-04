@@ -245,11 +245,11 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
 // ═══════════════════════════════════════════════ páginas: barras de abas e a MESMA trava de antes
 {
   const pagina = (rel) => ler(`../pages/${rel}`)
-  for (const p of ['integrations.vue', 'sincronizacoes.vue', 'alertas.vue', 'historico.vue']) {
-    const s = pagina(p)
-    assert.match(s, /import \{ TABS_CADASTROS, TABS_INTEGRACOES \} from '~\/lib\/navGroups'/, p)
-    assert.match(s, /<RouteTabs :tabs="TABS_CADASTROS" \/>\s*<RouteTabs :tabs="TABS_INTEGRACOES" sub \/>/, `${p}: Cadastros e, embaixo, Integrações`)
+  // M-417 (03/12/2026): a 1ª fileira vem do topo de Cadastros; embaixo, Integrações.
+  for (const p of ['pages/integrations.vue', 'components/IntegracoesTopo.vue']) {
+    assert.match(pagina(`../${p}`), /<CadastrosTopo[^>]*>\s*<RouteTabs :tabs="TABS_INTEGRACOES" sub \/>/, `${p}: Cadastros e, embaixo, Integrações`)
   }
+  for (const p of ['sincronizacoes.vue', 'alertas.vue', 'historico.vue']) assert.match(pagina(p), /<IntegracoesTopo\s+titulo="/, p)
   for (const p of ['users/index.vue', 'permissoes.vue', 'tarefas.vue']) {
     const s = pagina(p)
     assert.match(s, /<RouteTabs :tabs="TABS_CONFIGURACOES" \/>\s*<RouteTabs :tabs="TABS_USUARIOS" sub \/>/, `${p}: Configurações e, embaixo, Usuários`)
@@ -263,7 +263,7 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
   assert.match(pagina('users/[id].vue'), /definePageMeta\(\{ middleware: \['admin'\] \}\)/)
   assert.match(pagina('permissoes.vue'), /definePageMeta\(\{ middleware: \['admin'\] \}\)/)
   assert.match(pagina('envios-threema.vue'), /definePageMeta\(\{ middleware: \['admin'\] \}\)/)
-  assert.match(pagina('envios-threema.vue'), /<RouteTabs :tabs="TABS_CADASTROS" \/>/)
+  assert.match(pagina('envios-threema.vue'), /<CadastrosTopo>/, 'M-416: a 1ª fileira vem do topo de Cadastros')
   assert.match(pagina('configuracoes.vue'), /permission: \{ resource: 'configuracoes', action: 'view' \}/)
   assert.match(pagina('integrations.vue'), /permission: \{ resource: 'integracoes', action: 'view' \}/)
   assert.match(pagina('sincronizacoes.vue'), /permission: \{ resource: 'sincronizacoes', action: 'view' \}/)

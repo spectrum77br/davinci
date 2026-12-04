@@ -578,7 +578,7 @@ async function sincronizacoesAtualizar() {
   }, (id) => (id === '~/lib/navGroups' ? { TABS_CADASTROS: [], TABS_INTEGRACOES: [] } : require(id))).default
   component.render = tela.render
   const app = Vue.createSSRApp(component)
-  for (const nome of ['PageHeader', 'StatCard', 'Button', 'RouteTabs']) {
+  for (const nome of ['StatCard', 'Button', 'IntegracoesTopo']) {
     app.component(nome, { setup: (_, { slots }) => () => Vue.h('div', slots.default?.()) })
   }
   await renderToString(app)
@@ -759,7 +759,7 @@ async function consertosDaRevisao() {
   }, (id) => (id === '~/lib/navGroups' ? { TABS_CADASTROS: [], TABS_INTEGRACOES: [] } : require(id))).default
   component.render = tela.render
   const app = Vue.createSSRApp(component)
-  for (const nome of ['PageHeader', 'StatCard', 'Button', 'RouteTabs']) {
+  for (const nome of ['StatCard', 'Button', 'IntegracoesTopo']) {
     app.component(nome, { setup: (_, { slots }) => () => Vue.h('div', slots.default?.()) })
   }
   await renderToString(app)

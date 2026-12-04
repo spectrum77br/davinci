@@ -17,8 +17,7 @@
 // servidor migrado e o do Mac); Grupos e Contatos externos nas abas; e o
 // botão de emergência, que volta TODOS os envios para a configuração antiga.
 import { computed, onMounted, ref, watch } from 'vue'
-import { MessageSquare, RefreshCw, Search, ShieldAlert, X } from 'lucide-vue-next'
-import { TABS_CADASTROS } from '~/lib/navGroups'
+import { MessageSquare, Plus, RefreshCw, Search, X } from 'lucide-vue-next'
 import {
   FREQUENCIA, ONDE_RODA, SITUACAO, classeFaixa, porRegraTexto, quemRecebeTexto, roboDesligado, ultimoEnvioTexto,
   type Envio, type Lista,
@@ -102,14 +101,6 @@ const porPainel = computed(() => {
   return grupos
 })
 
-const migrados = computed(() => (lista.value?.envios ?? []).filter((e) => e.migrado).length)
-const descricao = computed(() => {
-  const base = 'Cada aviso que sai pelo Threema: o que é, quando sai, quem recebe e se chegou.'
-  if (!lista.value) return base
-  return `${base} ${lista.value.total} envios · ${migrados.value} lendo daqui · `
-    + 'os demais usam a configuração antiga (faixa âmbar).'
-})
-
 // Abas da página: Envios | Grupos | Contatos externos (no endereço, ?aba=).
 const ABAS = [['envios', 'Envios'], ['grupos', 'Grupos'], ['contatos', 'Contatos externos']] as const
 type Aba = (typeof ABAS)[number][0]
@@ -148,6 +139,20 @@ async function alternarEmergencia() {
     mudandoEmergencia.value = false
   }
 }
+// M-416 (03/12/2026): a caixa da emergência saiu do alto; o texto dela é a dica do botão. Ligada
+// (aqui ou pelo servidor), o botão fica cheio na cor do tema: antes só a caixa avisava.
+const emergenciaLigada = computed(() => !!(lista.value?.emergencia.usar_legado || lista.value?.emergencia.env_desligado))
+const dicaEmergencia = computed(() => {
+  const e = lista.value?.emergencia
+  const situacao = e?.usar_legado
+    ? `LIGADA${e.alterado_por ? ` por ${e.alterado_por}` : ''}: todos os envios usam a configuração antiga.`
+    : e?.env_desligado
+      ? 'Ligada pelo servidor (só o técnico desliga): todos usam a configuração antiga. THREEMA_CADASTRO_ATIVO=false no servidor.'
+      : 'Desligada. Os envios migrados leem a lista daqui.'
+  return `Emergência: voltar todos para a configuração antiga. ${situacao}`
+})
+// M-416: o "Novo grupo" da aba Grupos fica na barra; quem abre o formulário é o painel dela.
+const grupos = ref<{ novo: () => void } | null>(null)
 const contagem = computed(() => lista.value?.contagem ?? ({} as Record<string, number>))
 
 // Descrição longa: "ver mais" por linha.
@@ -175,105 +180,89 @@ function fechar() {
     <!-- A gaveta fica FORA do space-y-4: senão ganha o margin-top de 16 px e o
          topo da tela fica sem escurecer. -->
     <div class="space-y-4">
-      <RouteTabs :tabs="TABS_CADASTROS" />
-
-      <PageHeader title="Threema" :description="descricao">
-        <template v-if="lista" #actions>
-          <div
-            class="rounded-md border px-3 py-2 text-sm max-w-md"
-            :class="lista.emergencia.usar_legado || lista.emergencia.env_desligado
-              ? 'border-red-300 bg-red-50 text-red-800 dark:bg-red-950/30 dark:text-red-300'
-              : 'bg-muted/30'"
-          >
-            <div class="flex items-center gap-2 font-medium">
-              <ShieldAlert class="size-4" />
-              Emergência: voltar todos para a configuração antiga
+      <!-- M-416 (03/12/2026): o topo de Cadastros (components/CadastrosTopo.vue): "Cadastros", a 1ª
+           fileira, Envios | Grupos | Contatos externos e a barra numa linha. Saíram o título
+           Threema, a frase, as contagens e a caixa da emergência (virou botão da barra). -->
+      <CadastrosTopo>
+        <!-- M-241 (02/12/2026): as seções no padrão das abas do tema (globals.css: .abas-padrao,
+             .aba-padrao e .aba-ativa): botões de 34px, a ativa na cor do tema; sem o sublinhado. -->
+        <nav class="abas-padrao" aria-label="Seções do Threema">
+          <button
+            v-for="[k, rotulo] in ABAS"
+            :key="k"
+            type="button"
+            class="aba-padrao"
+            :class="{ 'aba-ativa': aba === k }"
+            :aria-current="aba === k ? 'page' : undefined"
+            @click="trocarAba(k)"
+          >{{ rotulo }}</button>
+        </nav>
+        <template v-if="aba !== 'contatos' || lista" #barra>
+          <template v-if="aba === 'envios'">
+            <div class="relative flex-1 min-w-[200px] max-w-sm" data-campo-busca>
+              <Search class="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+              <input
+                v-model="busca"
+                class="h-7 w-full rounded border border-input bg-background pl-7 pr-2 py-0 text-sm"
+                placeholder="envio, pessoa, remetente..."
+              />
             </div>
-            <p class="mt-0.5 text-xs">
-              <template v-if="lista.emergencia.usar_legado">
-                LIGADA<span v-if="lista.emergencia.alterado_por"> por {{ lista.emergencia.alterado_por }}</span>:
-                todos os envios usam a configuração antiga.
-              </template>
-              <template v-else-if="lista.emergencia.env_desligado">
-                <span title="THREEMA_CADASTRO_ATIVO=false no servidor">Ligada pelo servidor (só o técnico desliga)</span>:
-                todos usam a configuração antiga.
-              </template>
-              <template v-else>Desligada. Os envios migrados leem a lista daqui.</template>
-            </p>
-            <button
-              type="button"
-              class="mt-1 h-7 rounded-md border bg-background px-2 text-xs hover:bg-muted disabled:opacity-50"
-              :disabled="mudandoEmergencia"
-              data-acao="emergencia"
-              @click="alternarEmergencia"
-            >{{ lista.emergencia.usar_legado ? 'Desligar a emergência' : 'Ligar a emergência' }}</button>
-          </div>
+            <select v-model="painel" class="h-7 rounded border border-input bg-background px-2 py-0 text-xs" title="Painel">
+              <option value="">Painel: todos</option>
+              <option v-for="p in lista?.paineis ?? []" :key="p" :value="p">{{ p }}</option>
+            </select>
+            <select v-model="ondeRoda" class="h-7 rounded border border-input bg-background px-2 py-0 text-xs" title="Onde roda">
+              <option value="">Onde roda: todos</option>
+              <option v-for="(rotulo, k) in ONDE_RODA" :key="k" :value="k">{{ rotulo }}</option>
+            </select>
+            <select v-model="situacao" class="h-7 rounded border border-input bg-background px-2 py-0 text-xs" title="Situação">
+              <option value="">Situação: todas</option>
+              <option v-for="(s, k) in SITUACAO" :key="k" :value="k">
+                {{ s.rotulo }} ({{ contagem[k] ?? 0 }})
+              </option>
+            </select>
+            <span v-if="pessoa" class="inline-flex items-center gap-1 rounded-full border px-2 py-1 text-xs" data-filtro-pessoa>
+              Só os envios de {{ lista?.pessoa?.nome || 'uma pessoa' }}
+              <span class="text-muted-foreground">(fora os do Mac, que ainda usam a lista de lá)</span>
+              <button type="button" aria-label="tirar o filtro da pessoa" @click="tirarDoEndereco('pessoa')">
+                <X class="size-3" />
+              </button>
+            </span>
+            <button v-if="temFiltro" type="button" class="text-xs text-muted-foreground underline" @click="limparFiltros">
+              limpar filtros
+            </button>
+          </template>
+          <button
+            v-if="lista"
+            type="button"
+            class="btn btn-sm h-7 py-0"
+            :class="{ 'btn-primary': emergenciaLigada }"
+            :title="dicaEmergencia"
+            :disabled="mudandoEmergencia"
+            data-acao="emergencia"
+            @click="alternarEmergencia"
+          >{{ lista.emergencia.usar_legado ? 'Desligar a emergência' : 'Ligar a emergência' }}</button>
+          <button
+            v-if="aba === 'envios'"
+            type="button"
+            class="btn btn-sm btn-primary h-7 py-0"
+            :disabled="carregando"
+            data-acao="atualizar"
+            @click="carregar"
+          >
+            <RefreshCw class="size-4 mr-1" :class="{ 'animate-spin': carregando }" /> Atualizar
+          </button>
+          <button v-if="aba === 'grupos'" type="button" class="btn btn-sm btn-primary h-7 py-0" data-acao="novo-grupo" @click="grupos?.novo()">
+            <Plus class="size-4 mr-1" /> Novo grupo
+          </button>
         </template>
-      </PageHeader>
+      </CadastrosTopo>
 
       <div v-if="erro" class="rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950/30 dark:text-red-300">{{ erro }}</div>
 
-      <!-- M-241 (02/12/2026): as seções no padrão das abas do tema (globals.css: .abas-padrao,
-           .aba-padrao e .aba-ativa): botões de 34px, a ativa na cor do tema; sem o sublinhado. -->
-      <nav class="abas-padrao" aria-label="Seções do Threema">
-        <button
-          v-for="[k, rotulo] in ABAS"
-          :key="k"
-          type="button"
-          class="aba-padrao"
-          :class="{ 'aba-ativa': aba === k }"
-          :aria-current="aba === k ? 'page' : undefined"
-          @click="trocarAba(k)"
-        >{{ rotulo }}</button>
-      </nav>
-
-      <EnviosThreemaGrupos v-if="aba === 'grupos'" @mudou="carregar" />
+      <EnviosThreemaGrupos v-if="aba === 'grupos'" ref="grupos" @mudou="carregar" />
       <EnviosThreemaContatos v-else-if="aba === 'contatos'" @mudou="carregar" />
       <template v-else>
-        <div class="flex flex-wrap items-center gap-2">
-          <div class="relative">
-            <Search class="absolute left-2.5 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
-            <input
-              v-model="busca"
-              class="h-9 w-72 max-w-full rounded-md border bg-background pl-8 pr-3 text-sm"
-              placeholder="envio, pessoa, remetente…"
-            />
-          </div>
-          <select v-model="painel" class="h-9 rounded-md border bg-background px-2 text-sm" title="Painel">
-            <option value="">Painel: todos</option>
-            <option v-for="p in lista?.paineis ?? []" :key="p" :value="p">{{ p }}</option>
-          </select>
-          <select v-model="ondeRoda" class="h-9 rounded-md border bg-background px-2 text-sm" title="Onde roda">
-            <option value="">Onde roda: todos</option>
-            <option v-for="(rotulo, k) in ONDE_RODA" :key="k" :value="k">{{ rotulo }}</option>
-          </select>
-          <select v-model="situacao" class="h-9 rounded-md border bg-background px-2 text-sm" title="Situação">
-            <option value="">Situação: todas</option>
-            <option v-for="(s, k) in SITUACAO" :key="k" :value="k">
-              {{ s.rotulo }} ({{ contagem[k] ?? 0 }})
-            </option>
-          </select>
-          <span v-if="pessoa" class="inline-flex items-center gap-1 rounded-full border px-2 py-1 text-xs" data-filtro-pessoa>
-            Só os envios de {{ lista?.pessoa?.nome || 'uma pessoa' }}
-            <span class="text-muted-foreground">(fora os do Mac, que ainda usam a lista de lá)</span>
-            <button type="button" aria-label="tirar o filtro da pessoa" @click="tirarDoEndereco('pessoa')">
-              <X class="size-3" />
-            </button>
-          </span>
-          <button v-if="temFiltro" type="button" class="text-sm text-muted-foreground underline" @click="limparFiltros">
-            limpar filtros
-          </button>
-          <button
-            type="button"
-            class="inline-flex items-center gap-1.5 h-9 rounded-md border bg-background px-3 text-sm hover:bg-muted"
-            :disabled="carregando"
-            @click="carregar"
-          >
-            <RefreshCw class="size-4" :class="{ 'animate-spin': carregando }" /> atualizar
-          </button>
-        </div>
-
-
         <p v-if="carregando && !lista" class="rounded-md border py-10 text-center text-sm text-muted-foreground" data-carregando>
           Carregando envios…
         </p>
@@ -283,8 +272,11 @@ function fechar() {
           Nenhum envio com esses filtros.
         </div>
 
-        <section v-for="g in porPainel" :key="g.painel" class="space-y-2">
-          <h2 class="text-sm font-semibold text-muted-foreground">{{ g.painel }}</h2>
+        <!-- M-416 (03/12/2026): o nome do bloco 13px/600 cinza, 13px abaixo do bloco de cima e 6px
+             acima da moldura. Sem altura máxima: a página rola. -->
+        <div v-if="porPainel.length" class="space-y-[13px]">
+        <section v-for="g in porPainel" :key="g.painel">
+          <h2 class="mb-1.5 text-[13px] font-semibold text-muted-foreground">{{ g.painel }}</h2>
           <!-- M-241 (02/12/2026): sai a .table-card (a moldura fica: uma só, 0,75px, raio 4px) e a
                tabela vai para o padrão do tema (.tabela-padrao, globals.css): cabeçalho e linha com
                o mouse na cor do tema (a coluna Ações, fixa, também, e segue opaca, sem o traço do
@@ -380,7 +372,7 @@ function fechar() {
             </table>
           </div>
         </section>
-
+        </div>
       </template>
 
     </div>

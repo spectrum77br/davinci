@@ -100,7 +100,8 @@ assert.equal(f.rotuloFiltro('Contas', ['x', 'y'], []), 'Contas')
 
 // ---------- 5) a marcação: barra e tabela no padrão da Tabela de Preços
 const limpo = tpl.replace(/\s+/g, ' ')
-assert.ok(limpo.includes('class="flex flex-wrap items-center gap-2"'), 'barra flex-wrap gap-2')
+// M-417 (03/12/2026): a barra vai no topo de Cadastros (components/IntegracoesTopo.vue).
+assert.match(limpo, /<IntegracoesTopo titulo="Alertas" [^>]*>(?:(?!<\/IntegracoesTopo>).)*<template #barra> <div class="relative flex-1 min-w-\[200px\] max-w-sm">/, 'a barra no topo, com a busca primeiro')
 assert.ok(limpo.includes('placeholder="Buscar por SKU, conta ou aviso…"'))
 assert.ok(limpo.includes('placeholder="Buscar conta…"'))
 for (const filtro of ['equipe', 'plataforma', 'contas']) {
@@ -112,7 +113,7 @@ for (const caixa of ['Todos', 'Não lidos', 'Lidos']) assert.ok(new RegExp(`/> $
 assert.ok(limpo.includes('não lidos · {{ total.toLocaleString'))
 // M-241 (02/12/2026): no padrão do tema (.tabela-padrao): uma moldura só (0,75px, raio 4px); o
 // cabeçalho (11px/700 na cor do tema) e a linha com o mouse vêm da classe comum.
-assert.ok(limpo.includes('class="overflow-auto rounded border-[0.75px] max-h-[70vh]"'))
+assert.ok(limpo.includes('class="rounded border-[0.75px] overflow-x-auto lg:overflow-auto lg:max-h-[max(240px,calc(100vh-290px))]"'))
 assert.ok(limpo.includes('<table class="tabela-padrao w-full text-xs border-collapse">'))
 assert.ok(limpo.includes('<thead class="sticky top-0 z-10"> <tr>'))
 assert.ok(limpo.includes('class="h-[34px]" data-linha-alerta'))
@@ -126,7 +127,7 @@ assert.ok(limpo.includes(':title="a.message || \'\'"'))
 // Saíram os selects antigos.
 assert.ok(!limpo.includes('todas severidades'))
 assert.ok(!limpo.includes('somente não lidos'))
-// "marcar todos lidos" continua no cabeçalho.
+// "marcar todos lidos" continua, agora na barra.
 assert.ok(limpo.includes('marcar todos lidos'))
 
 console.log('alertas-tabela: ok')

@@ -144,20 +144,23 @@ assert.match(tpl, /@click\.stop="startEdit\(row, 'whatsapp_verificacao_status'\)
   assert.match(thead, /v-for="p in PLATAFORMAS"[\s\S]*?w-\[128px\] min-w-\[128px\]/, 'colunas de rede com a mesma largura')
 }
 
-// M-149: título sem a frase de baixo; barra no padrão (btn btn-sm h-7), Atualizar no fim.
+// M-149: título sem a frase de baixo; barra no padrão (btn btn-sm h-7).
+// M-414 (03/12/2026): o topo de Cadastros no lugar das fileiras e do título próprios; a barra dele,
+// da esquerda: busca | Todas as marcas | Como verificar | Atualizar | + Nova conta (a tela montada com
+// o topo de verdade está em cadastros-topo-m414-m415-sfc.cjs).
 {
-  assert.match(tpl, /<PageHeader title="Redes sociais">/, 'título "Redes sociais" sem description')
-  assert.ok(!/Como na planilha/.test(tpl), 'sem a frase "Como na planilha: …"')
-  const barra = tpl.slice(tpl.indexOf('data-barra-redes'), tpl.indexOf('</PageHeader>'))
-  const ordem = ['data-campo="busca"', 'data-acao="todas-marcas"', 'data-acao="como-verificar"', 'data-acao="nova-conta"', 'data-acao="atualizar"']
+  assert.match(tpl, /<CadastrosTopo>\s*<CadastrosSubAbas \/>\s*<template #barra>/, 'o topo de Cadastros, com a 2ª fileira e a barra')
+  assert.ok(!/<PageHeader|<RouteTabs|Como na planilha/.test(tpl), 'sem título próprio nem a frase "Como na planilha: …"')
+  const barra = tpl.slice(tpl.indexOf('<template #barra>'), tpl.indexOf('</CadastrosTopo>'))
+  const ordem = ['data-campo="busca"', 'data-acao="todas-marcas"', 'data-acao="como-verificar"', 'data-acao="atualizar"', 'data-acao="nova-conta"']
     .map((s) => barra.indexOf(s))
   assert.ok(ordem.every((p) => p >= 0), `itens da barra presentes: ${ordem}`)
-  assert.deepEqual([...ordem].sort((a, b) => a - b), ordem, 'busca | Todas as marcas | Como verificar | + Nova conta | Atualizar')
-  assert.match(barra, /placeholder="buscar marca, @conta, e-mail ou fone…"/, 'dica da busca igual')
-  assert.match(barra, /class="h-7 w-60 border rounded px-2 py-0 text-sm/, 'busca com 28px, letra 14px, raio 4px')
+  assert.deepEqual([...ordem].sort((a, b) => a - b), ordem, 'busca | Todas as marcas | Como verificar | Atualizar | + Nova conta')
+  assert.match(barra, /placeholder="buscar marca, @conta, e-mail ou fone\.\.\."/, 'dica da busca como no pedido (M-414)')
+  assert.match(barra, /class="h-7 w-full rounded border border-input bg-background pl-7 pr-2 py-0 text-sm"/, 'busca com 28px, letra 14px, raio 4px, com a lupa')
   assert.equal((barra.match(/class="btn btn-sm[^"]*h-7 py-0"/g) || []).length, 4, 'quatro botões de 28px')
-  assert.match(barra, /class="btn btn-sm btn-primary h-7 py-0"[\s\S]*?Nova conta/, '+ Nova conta azul (principal)')
-  assert.match(barra, /@click="load"[\s\S]*?Atualizar/, 'Atualizar recarrega a grade (o antigo "recarregar")')
+  assert.match(barra, /class="btn btn-sm btn-primary h-7 py-0"[^>]*data-acao="nova-conta"[\s\S]*?Nova conta/, '+ Nova conta na cor do tema')
+  assert.match(barra, /class="btn btn-sm btn-primary h-7 py-0"[^>]*data-acao="atualizar"[^>]*@click="load"[\s\S]*?Atualizar/, 'Atualizar recarrega a grade (o antigo "recarregar")')
   assert.ok(!/recarregar\s*</.test(barra), 'sem o botão "recarregar"')
 }
 
@@ -178,7 +181,7 @@ assert.match(tpl, /@click\.stop="startEdit\(row, 'whatsapp_verificacao_status'\)
   // M-241 (02/12/2026): sem o hover próprio da linha (o da .tabela-padrao pinta a linha inteira,
   // a Marca fixa também) e uma moldura só, por fora (0,75px, raio 4px).
   assert.match(tpl, /class="h-8 align-top"/, 'linhas de 32px')
-  assert.match(tpl, /class="rounded border-\[0\.75px\] overflow-auto/, 'moldura de 0,75px com raio de 4px')
+  assert.match(tpl, /class="rounded border-\[0\.75px\] overflow-x-auto lg:overflow-auto lg:max-h-\[max\(240px,calc\(100vh-290px\)\)\]"/, 'moldura de 0,75px com raio de 4px (M-414: rola por dentro a partir de 1024px)')
   assert.match(tpl, /<table class="tabela-padrao w-full text-xs border-collapse">/)
   assert.match(tpl, /<th class="px-2 py-2 min-w-\[150px\] sticky left-0 z-20">Marca<\/th>/, 'Marca fixa, fundo da classe comum')
   assert.match(tpl, /<td class="px-2 py-1\.5 sticky left-0 z-\[1\] bg-background">/, 'Marca fixa e opaca')

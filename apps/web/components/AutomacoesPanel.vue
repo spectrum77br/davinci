@@ -153,13 +153,14 @@ async function removeAutomacao() {
 
 <template>
   <div class="space-y-4">
-    <div class="flex flex-wrap items-center gap-3">
-      <Button size="sm" variant="ghost" :disabled="loading" @click="refresh">
-        <RefreshCw class="size-4 mr-1" /> recarregar
-      </Button>
-      <Button v-if="canEdit" size="sm" class="ml-auto" @click="openNew">
+    <!-- M-417 (03/12/2026): a barra no padrão da tela Integrações (da esquerda, 28px). -->
+    <div class="flex min-w-0 flex-wrap items-center gap-2" data-barra>
+      <button type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="loading" data-acao="atualizar" @click="refresh">
+        <RefreshCw class="size-4 mr-1" /> Atualizar
+      </button>
+      <button v-if="canEdit" type="button" class="btn btn-sm btn-primary h-7 py-0" @click="openNew">
         <Plus class="size-4 mr-1" /> Nova automação
-      </Button>
+      </button>
     </div>
 
     <p class="text-sm text-muted-foreground">

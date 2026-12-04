@@ -42,9 +42,10 @@ assert.doesNotMatch(descriptor.template.content + descriptor.scriptSetup.content
   assert.match(menu, /type="checkbox" class="size-4 shrink-0 accent-primary"/, 'caixinha de 16px na cor do tema')
   assert.doesNotMatch(menu, /Marcar todas|Limpar/)
   assert.doesNotMatch(tpl.slice(tpl.indexOf('data-coluna="empresa"'), tpl.indexOf('data-coluna="site"')), /Chevron/, 'Empresa sem seta')
-  // Fica: a frase do título, o recarregar e os textos de baixo.
-  assert.match(tpl, /<PageHeader title="E-mails das marcas" description="Os endereços do Tuta/)
-  assert.match(tpl, /recarregar/)
+  // M-415 (03/12/2026): o topo de Cadastros no lugar do título e da frase; "recarregar" virou
+  // Atualizar, na barra; ficam os textos de baixo.
+  assert.match(tpl, /<CadastrosTopo>\s*<template #barra>\s*<button type="button" class="btn btn-sm btn-primary h-7 py-0"[^>]*data-acao="atualizar"[^>]*>[\s\S]*?Atualizar\s*<\/button>\s*<\/template>\s*<\/CadastrosTopo>/)
+  assert.doesNotMatch(tpl.replace(/<!--[\s\S]*?-->/g, ''), /<PageHeader|<RouteTabs|recarregar|Os endereços do Tuta/)
   assert.match(tpl, /Os endereços são criados no Tuta/)
 }
 const script = descriptor.scriptSetup.content.replace(/^import.*$/gm, '')

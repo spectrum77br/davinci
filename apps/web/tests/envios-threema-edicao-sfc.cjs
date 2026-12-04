@@ -66,9 +66,11 @@ function componente(rel) {
   return mod.exports.default
 }
 const SELETOR = componente('../components/EnviosThreemaSeletor.vue')
-const PAGE_HEADER = componente('../components/PageHeader.vue')
+// M-416 (03/12/2026): o topo de Cadastros desenha as fileiras e a barra (o de verdade está travado
+// em tests/envios-threema-sfc.cjs).
+const TOPO = { setup: (_, { slots }) => () => Vue.h('div', [slots.default?.(), slots.barra?.()]) }
 
-function montar(rel, { responder, props = {}, query = {}, user = { role: 'admin' }, componentes = { EnviosThreemaSeletor: SELETOR, PageHeader: PAGE_HEADER } }) {
+function montar(rel, { responder, props = {}, query = {}, user = { role: 'admin' }, componentes = { EnviosThreemaSeletor: SELETOR, CadastrosTopo: TOPO } }) {
   const { descriptor, filename } = sfc(rel)
   const script = compileScript(descriptor, { id: path.basename(rel), inlineTemplate: false })
   const tpl = compileTemplate({ source: descriptor.template.content, filename, id: path.basename(rel), compilerOptions: { isTS: true, bindingMetadata: script.bindings } })

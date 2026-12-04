@@ -148,7 +148,7 @@ const script = descriptor.scriptSetup.content
   assert.match(script, /definePageMeta\(\{\s*path: '\/cadastros\/pedidos-transicoes',\s*middleware: \['permission'\],\s*permission: \{ resource: 'cadastro_produtos', action: 'view' \},\s*\}\)/)
   // M-413: o topo de Cadastros (título "Cadastros" + 1ª fileira) com a 2ª fileira e a barra; sem
   // RouteTabs nem PageHeader (saiu o título "Pedidos transições").
-  assert.match(tpl, /^\s*<div class="space-y-\[13px\]">\s*(<!--[\s\S]*?-->\s*)?<CadastrosTopo>\s*<CadastrosSubAbas \/>/, 'o topo com as duas fileiras')
+  assert.match(tpl, /^\s*<div class="space-y-4 lg:-mb-\[3px\]">\s*(<!--[\s\S]*?-->\s*)?<CadastrosTopo>\s*<CadastrosSubAbas \/>/, 'o topo com as duas fileiras')
   assert.doesNotMatch(tpl, /<RouteTabs\b|<PageHeader\b/)
   assert.doesNotMatch(script, /TABS_CADASTROS|PopoverAnchor/)
   // Nenhum texto novo cita o sistema de hoje nem diz "loja".

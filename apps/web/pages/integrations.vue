@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { TABS_CADASTROS, TABS_INTEGRACOES } from '~/lib/navGroups'
+import { TABS_INTEGRACOES } from '~/lib/navGroups'
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { SquarePen, Plus, RefreshCw, Trash2, Zap, Search, KeyRound } from 'lucide-vue-next'
 
@@ -377,50 +377,50 @@ const tab = ref<'integracoes' | 'automacoes'>(
 
 <template>
   <div class="integrations-page min-w-0 space-y-4">
-    <RouteTabs :tabs="TABS_CADASTROS" />
-    <RouteTabs :tabs="TABS_INTEGRACOES" sub />
-    <!-- M-241 (02/12/2026): título da tela 22px/600, −0,55px (como o PageHeader) e as abas
-         Integrações | Automações no padrão das abas do tema (globals.css: .abas-padrao,
-         .aba-padrao e .aba-ativa): botões de 34px, a ativa na cor do tema; sem o sublinhado. -->
-    <h1 class="text-[22px] font-semibold tracking-[-0.55px]">Integrações</h1>
-
-    <div class="abas-padrao">
-      <button
-        class="aba-padrao"
-        :class="{ 'aba-ativa': tab === 'integracoes' }"
-        @click="tab = 'integracoes'"
-      >
-        Integrações
-      </button>
-      <button
-        class="aba-padrao"
-        :class="{ 'aba-ativa': tab === 'automacoes' }"
-        @click="tab = 'automacoes'"
-      >
-        Automações
-      </button>
-    </div>
-
-    <template v-if="tab === 'integracoes'">
-    <div class="integration-toolbar grid grid-cols-2 items-center gap-2 sm:flex sm:flex-wrap sm:gap-3">
-      <Button size="sm" variant="ghost" :disabled="loading" @click="refresh">
-        <RefreshCw class="size-4 mr-1" /> recarregar
-      </Button>
-      <div class="integration-search relative col-span-2 row-start-1 min-w-0 w-full sm:ml-auto sm:w-72">
-        <Search class="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
-        <input
-          v-model="filter"
-          type="search"
-          placeholder="filtrar integrações…"
-          aria-label="Filtrar integrações"
-          class="w-full h-9 rounded-lg border bg-muted/40 pl-9 pr-3 text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:bg-background"
-        />
+    <!-- M-417 (03/12/2026): o topo de Cadastros (components/CadastrosTopo.vue): "Cadastros", as três
+         fileiras e a barra numa linha. Saiu o título Integrações (o nome já está nas abas). -->
+    <CadastrosTopo>
+      <RouteTabs :tabs="TABS_INTEGRACOES" sub />
+      <!-- M-241 (02/12/2026): Integrações | Automações no padrão das abas do tema (globals.css:
+           .abas-padrao, .aba-padrao e .aba-ativa): botões de 34px, a ativa na cor do tema. -->
+      <div class="abas-padrao">
+        <button
+          class="aba-padrao"
+          :class="{ 'aba-ativa': tab === 'integracoes' }"
+          @click="tab = 'integracoes'"
+        >
+          Integrações
+        </button>
+        <button
+          class="aba-padrao"
+          :class="{ 'aba-ativa': tab === 'automacoes' }"
+          @click="tab = 'automacoes'"
+        >
+          Automações
+        </button>
       </div>
-      <Button v-if="canEdit" size="sm" @click="showNew = true">
-        <Plus class="size-4 mr-1" /> Nova (manual)
-      </Button>
-    </div>
+      <template v-if="tab === 'integracoes'" #barra>
+        <div class="relative flex-1 min-w-[200px] max-w-sm" data-campo-busca>
+          <Search class="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+          <input
+            v-model="filter"
+            type="search"
+            placeholder="filtrar integrações..."
+            aria-label="Filtrar integrações"
+            class="h-7 w-full rounded border border-input bg-background pl-7 pr-2 py-0 text-sm"
+          />
+        </div>
+        <button type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="loading" data-acao="atualizar" @click="refresh">
+          <RefreshCw class="size-4 mr-1" /> Atualizar
+        </button>
+        <button v-if="canEdit" type="button" class="btn btn-sm btn-primary h-7 py-0" data-acao="nova-integracao" @click="showNew = true">
+          <Plus class="size-4 mr-1" /> Nova (manual)
+        </button>
+      </template>
+    </CadastrosTopo>
 
+    <!-- 16px da barra ao primeiro grupo (o topo tira 3px quando há barra). -->
+    <div v-if="tab === 'integracoes'" class="space-y-4 pt-[3px]">
     <div v-if="oauthBanner" class="text-sm text-green-400 border border-green-500/40 rounded p-2">
       {{ oauthBanner }}
     </div>
@@ -576,7 +576,7 @@ const tab = ref<'integracoes' | 'automacoes'>(
       @created="refresh"
       @updated="refresh"
     />
-    </template>
+    </div>
 
     <AutomacoesPanel v-else />
   </div>
@@ -584,7 +584,6 @@ const tab = ref<'integracoes' | 'automacoes'>(
 
 <style scoped>
 @media (max-width: 639px) {
-  .integration-toolbar > button { min-width: 0; min-height: 2.5rem; }
   .integration-actions :deep(button) { min-height: 2.5rem; height: auto; max-width: 100%; white-space: normal; }
   .integration-actions :deep(button svg) { flex-shrink: 0; }
   .integration-error { white-space: normal; overflow-wrap: anywhere; }

@@ -70,7 +70,7 @@ const script = descriptor.scriptSetup.content
   assert.match(script, /path: '\/cadastros\/centro-custo',/)
   // M-413: o topo de Cadastros (título "Cadastros" + 1ª fileira) com a 2ª fileira e a barra; sem
   // RouteTabs nem PageHeader na página (saiu o título "Centro de custo").
-  assert.match(tpl, /^\s*<div class="space-y-\[13px\]">\s*(<!--[\s\S]*?-->\s*)?<CadastrosTopo>\s*<CadastrosSubAbas \/>/)
+  assert.match(tpl, /^\s*<div class="space-y-4 lg:-mb-\[3px\]">\s*(<!--[\s\S]*?-->\s*)?<CadastrosTopo>\s*<CadastrosSubAbas \/>/)
   assert.doesNotMatch(tpl, /<RouteTabs\b|<PageHeader\b/)
   assert.doesNotMatch(script, /TABS_CADASTROS/)
   const acoes = tpl.slice(tpl.indexOf('<template #barra>'), tpl.indexOf('</template>', tpl.indexOf('<template #barra>')))

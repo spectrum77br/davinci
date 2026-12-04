@@ -93,7 +93,7 @@ function aoMudarProdutos() {
     </NfseAviso>
 
     <NfseAviso v-if="semEmpresas" tom="perigo" titulo="Não carregou a lista de empresas do grupo">
-      Sem ela não dá para escolher quem compra. Use o botão "atualizar" lá em cima.
+      Sem ela não dá para escolher quem compra. Use o botão "Atualizar" lá em cima.
     </NfseAviso>
 
     <NfseSegmentado v-model="abaModel" :opcoes="opcoesAbas" tamanho="sm" />

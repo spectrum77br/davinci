@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { TABS_CADASTROS } from '~/lib/navGroups'
 import type { IpCelularAlvo } from '~/lib/ipCelular'
+import { vMenuCelula } from '~/lib/menuCelula'
 import { fmtPct } from '~/lib/nfse'
 import { PCT_EMPRESA_DICA, lerPctEmpresa, pctNormal, pctParaCampo } from '~/lib/percentualEmpresa'
 import { ref, computed, reactive, watch, nextTick } from 'vue'
-import { Plus, RefreshCw, X, ExternalLink, Trash2, Lock, SlidersHorizontal, ShieldCheck, KeyRound, Download, Pencil, Upload, Eye, EyeOff, Smartphone } from 'lucide-vue-next'
+import { Plus, RefreshCw, Search, X, ExternalLink, Trash2, Lock, SlidersHorizontal, ShieldCheck, KeyRound, Download, Pencil, Upload, Eye, EyeOff, Smartphone } from 'lucide-vue-next'
 import {
   MARKETPLACES,
   MARKETPLACE_SHORT,
@@ -1448,48 +1448,56 @@ async function toggleMarketplaceEnabled(row: GridRow, mk: Marketplace) {
 </script>
 
 <template>
-  <div class="companies-page min-w-0 space-y-4">
-    <RouteTabs :tabs="TABS_CADASTROS" />
-    <SenhaExtraTrava v-if="!trava.token.value" titulo="Empresas" :trava="trava" />
-    <template v-else>
-    <div class="flex items-center gap-2 lg:gap-3 flex-wrap">
-      <!-- M-241 (02/12/2026): título da tela 22px/600, −0,55px (como o PageHeader). -->
-      <h1 class="text-xl lg:text-[22px] font-semibold tracking-[-0.55px]">Empresas</h1>
-      <Button size="sm" variant="ghost" :disabled="loading" @click="refresh">
-        <RefreshCw class="size-4 mr-1" /> recarregar
-      </Button>
-      <Button size="sm" variant="ghost" title="tranca a página de novo nesta aba" @click="bloquear">
-        <Lock class="size-4 mr-1" /> bloquear
-      </Button>
-      <div class="company-filters ml-auto grid w-full grid-cols-[minmax(0,1fr)_auto] gap-2 lg:flex lg:w-auto lg:flex-wrap">
-        <Input v-model="search" aria-label="Buscar empresa" placeholder="Buscar empresa, conta ou CNPJ" class="min-w-0 w-full lg:w-64" />
-        <Button size="sm" variant="outline" class="lg:hidden" :aria-expanded="showMobileFilters" aria-controls="company-filter-fields" @click="showMobileFilters = !showMobileFilters">
+  <div class="companies-page min-w-0 space-y-4 lg:-mb-[3px]">
+    <!-- M-417 (03/12/2026): o topo de Cadastros (components/CadastrosTopo.vue): "Cadastros", a 1ª
+         fileira e, SÓ depois da senha (v-if: antes ela nem é montada), a barra numa linha. Saiu o
+         título Empresas. No celular os filtros seguem atrás do botão Filtros. -->
+    <CadastrosTopo>
+      <template v-if="trava.token.value" #barra>
+        <div class="relative flex-1 min-w-[200px] max-w-sm" data-campo-busca>
+          <Search class="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+          <input
+            v-model="search"
+            type="text"
+            aria-label="Buscar empresa"
+            placeholder="Buscar empresa, conta ou CNPJ"
+            class="h-7 w-full rounded border border-input bg-background pl-7 pr-2 py-0 text-sm"
+          />
+        </div>
+        <button type="button" class="btn btn-sm h-7 py-0 lg:hidden" :aria-expanded="showMobileFilters" aria-controls="company-filter-fields" @click="showMobileFilters = !showMobileFilters">
           <SlidersHorizontal class="size-4 mr-1" /> Filtros
           <span v-if="filterUf || filterMk || filterResponsavel || filterContabilidade" class="ml-1 size-2 rounded-full bg-primary" aria-label="Filtros ativos" />
-        </Button>
-        <div id="company-filter-fields" class="company-filter-fields col-span-2 grid grid-cols-2 gap-2 lg:contents" :class="{ 'hidden': !showMobileFilters }">
-          <Input v-model="filterUf" aria-label="Filtrar por UF" placeholder="UF" class="min-w-0 w-full lg:w-20" />
-          <select v-model="filterMk" aria-label="Filtrar por marketplace" class="min-w-0 border rounded px-2 text-sm bg-background">
+        </button>
+        <div id="company-filter-fields" class="grid basis-full grid-cols-2 gap-2 lg:contents" :class="{ 'hidden': !showMobileFilters }">
+          <input v-model="filterUf" type="text" aria-label="Filtrar por UF" placeholder="UF" class="h-7 min-w-0 w-full rounded border border-input bg-background px-2 py-0 text-xs lg:w-20" />
+          <select v-model="filterMk" aria-label="Filtrar por marketplace" class="h-7 min-w-0 rounded border border-input bg-background px-2 py-0 text-xs">
             <option value="">todos marketplaces</option>
             <option v-for="mk in marketplaceOptions" :key="mk" :value="mk">{{ MARKETPLACE_SHORT[mk] }}</option>
           </select>
-          <select v-model="filterResponsavel" aria-label="Filtrar por responsável" class="min-w-0 border rounded px-2 text-sm bg-background">
+          <select v-model="filterResponsavel" aria-label="Filtrar por responsável" class="h-7 min-w-0 rounded border border-input bg-background px-2 py-0 text-xs">
             <option value="">todos responsáveis</option>
             <option v-for="r in responsaveisOpts" :key="r" :value="r">{{ r }}</option>
           </select>
-          <select v-model="filterContabilidade" aria-label="Filtrar por contabilidade" class="min-w-0 border rounded px-2 text-sm bg-background">
+          <select v-model="filterContabilidade" aria-label="Filtrar por contabilidade" class="h-7 min-w-0 rounded border border-input bg-background px-2 py-0 text-xs">
             <option value="">todas contabilidades</option>
             <option v-for="c in contabilidadeOpts" :key="c.valor" :value="c.valor">
               {{ c.valor === SEM_CONTABILIDADE ? 'sem contabilidade' : c.valor }} ({{ c.total }})
             </option>
           </select>
         </div>
-        <Button v-if="canEdit" size="sm" class="col-span-2" @click="showNew = true">
+        <button type="button" class="btn btn-sm h-7 py-0" title="tranca a página de novo nesta aba" data-acao="bloquear" @click="bloquear">
+          <Lock class="size-4 mr-1" /> Bloquear
+        </button>
+        <button type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="loading" data-acao="atualizar" @click="refresh">
+          <RefreshCw class="size-4 mr-1" /> Atualizar
+        </button>
+        <button v-if="canEdit" type="button" class="btn btn-sm btn-primary h-7 py-0" data-acao="nova-empresa" @click="showNew = true">
           <Plus class="size-4 mr-1" /> Nova empresa
-        </Button>
-      </div>
-    </div>
-
+        </button>
+      </template>
+    </CadastrosTopo>
+    <SenhaExtraTrava v-if="!trava.token.value" titulo="Empresas" :trava="trava" />
+    <template v-else>
     <div v-if="error" class="text-sm text-red-500">erro: {{ error }}</div>
 
     <div class="flex flex-wrap items-center justify-between gap-2 lg:hidden">
@@ -1550,10 +1558,14 @@ async function toggleMarketplaceEnabled(row: GridRow, mk: Marketplace) {
          Saíram o fundo, a sombra, o traço, o hover da linha e das células, o negrito e o mono
          próprios, que venciam os comuns. Ficam o sublinhado azul de edição, o IP repetido em
          vermelho e os selos das plataformas. Os campos de edição das colunas do centro também
-         escrevem no centro (o texto não pula para a esquerda ao editar). -->
-    <div class="companies-table min-w-0 rounded border-[0.75px] overflow-auto overscroll-x-contain max-h-[calc(100vh-220px)]" :class="mobileTableView ? 'block' : 'hidden lg:block'" role="region" aria-label="Empresas e marketplaces" tabindex="0">
+         escrevem no centro (o texto não pula para a esquerda ao editar).
+         M-417: rola por dentro até o pé da tela (abaixo de 1024px, os 65dvh de antes); o balão da
+         loja fica solto da rolagem (v-menu-celula), para não ser cortado na última linha nem na
+         última coluna, e some com a célula. O cabeçalho (z-20) passa por cima da coluna parada
+         (z-10) ao rolar. -->
+    <div class="companies-table min-w-0 rounded border-[0.75px] overflow-auto overscroll-x-contain max-h-[65dvh] lg:max-h-[max(240px,calc(100vh-240px))]" :class="mobileTableView ? 'block' : 'hidden lg:block'" role="region" aria-label="Empresas e marketplaces" tabindex="0">
       <table class="tabela-padrao w-full text-sm">
-        <thead class="sticky top-0 z-10">
+        <thead class="sticky top-0 z-20">
           <tr>
             <th class="px-3 py-2 sticky left-0 z-20">Empresa</th>
             <th class="px-3 py-2">UF</th>
@@ -2157,8 +2169,9 @@ async function toggleMarketplaceEnabled(row: GridRow, mk: Marketplace) {
                 </span>
                 <div
                   v-if="cellPopoverFor === `${row.company.id}:${mk}`"
+                  v-menu-celula
                   data-cell-popover
-                  class="absolute z-30 mt-1 left-1/2 -translate-x-1/2 w-56 rounded-md border bg-popover p-2 shadow-lg text-left text-xs"
+                  class="fixed z-[45] w-56 max-h-[calc(100dvh-16px)] overflow-y-auto rounded-md border bg-popover p-2 shadow-lg text-left text-xs"
                   @click.stop
                 >
                   <div class="px-1 pb-2 border-b border-border space-y-0.5">
@@ -2625,8 +2638,6 @@ async function toggleMarketplaceEnabled(row: GridRow, mk: Marketplace) {
 .registry-card-data dt { color: hsl(var(--muted-foreground)); }
 .registry-card-data dd { margin-top: .25rem; overflow-wrap: anywhere; }
 @media (max-width: 1023px) {
-  .company-filters :deep(input), .company-filters select, .company-filters :deep(button) { min-height: 2.5rem; }
-  .companies-table { max-height: 65dvh; }
   .companies-table > table { min-width: 90rem; }
   .companies-table :is(th, td):first-child { width: 10.5rem; min-width: 10.5rem; max-width: 10.5rem; padding-inline: .5rem; }
   .company-name { white-space: normal; overflow-wrap: anywhere; font-size: .75rem; line-height: 1.2rem; }

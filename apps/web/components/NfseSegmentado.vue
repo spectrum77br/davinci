@@ -4,7 +4,8 @@
 // trocam de opção. Contador neutro (cinza) ou de atenção (âmbar; some no 0).
 // Nunca quebra em duas linhas: sem espaço, a faixa rola para o lado (e a
 // opção escolhida fica à vista). O tamanho "sm" tem a altura dos campos (h-9)
-// para alinhar nas barras de filtro.
+// para alinhar nas barras de filtro. `padrao` (M-417, 03/12/2026) = as abas do tema (globals.css:
+// .abas-padrao), para a fileira Emissão de Serviço | Compra no topo de Cadastros.
 import { nextTick, onMounted, ref, watch, type Component } from 'vue'
 
 type Opcao = {
@@ -21,8 +22,9 @@ const props = withDefaults(
     modelValue: string
     opcoes: Opcao[]
     tamanho?: 'md' | 'sm'
+    padrao?: boolean
   }>(),
-  { tamanho: 'md' },
+  { tamanho: 'md', padrao: false },
 )
 
 const emit = defineEmits<{ (e: 'update:modelValue', v: string): void }>()
@@ -78,7 +80,8 @@ function teclas(ev: KeyboardEvent, i: number) {
   <div
     ref="faixa"
     role="tablist"
-    class="flex w-fit max-w-full gap-1 overflow-x-auto rounded-md bg-muted/40 p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+    class="max-w-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+    :class="padrao ? 'abas-padrao flex-nowrap' : 'flex w-fit gap-1 rounded-md bg-muted/40 p-1'"
   >
     <button
       v-for="(o, i) in opcoes"
@@ -87,8 +90,9 @@ function teclas(ev: KeyboardEvent, i: number) {
       role="tab"
       :aria-selected="modelValue === o.id"
       :tabindex="modelValue === o.id ? 0 : -1"
-      class="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-      :class="[
+      class="shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      :class="padrao ? ['aba-padrao', { 'aba-ativa': modelValue === o.id }] : [
+        'inline-flex items-center gap-1.5 whitespace-nowrap rounded transition-colors',
         tamanho === 'sm' ? 'px-2.5 py-1.5 text-xs' : 'px-3 py-1.5 text-sm',
         modelValue === o.id
           ? 'bg-background font-medium shadow-sm'

@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { TABS_CADASTROS, TABS_INTEGRACOES } from '~/lib/navGroups'
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { RefreshCw, Activity, AlertCircle, CheckCircle2, Clock } from 'lucide-vue-next'
 
@@ -174,16 +173,31 @@ function fmtPayloadHint(j: Job): string {
 </script>
 
 <template>
-  <div class="space-y-5">
-    <RouteTabs :tabs="TABS_CADASTROS" />
-    <RouteTabs :tabs="TABS_INTEGRACOES" sub />
-    <PageHeader title="Sincronizações" description="Jobs em execução e histórico recente. Atualiza a cada 5s.">
-      <template #actions>
-        <Button size="sm" variant="outline" @click="refresh">
-          <RefreshCw class="size-4 mr-1.5" :class="loading ? 'animate-spin' : ''" /> recarregar
-        </Button>
+  <div class="space-y-4 lg:-mb-[3px]">
+    <!-- M-417 (03/12/2026): o topo de Cadastros (components/IntegracoesTopo.vue), com os menus, o
+         Atualizar e a contagem na barra; título e frase só para quem não vê a aba Integrações. -->
+    <IntegracoesTopo titulo="Sincronizações" frase="Jobs em execução e histórico recente. Atualiza a cada 5s.">
+      <template #barra>
+        <select v-model="filterType" class="h-7 rounded border border-input bg-background px-2 py-0 text-xs" @change="page = 1; refresh()">
+          <option value="">todos os tipos</option>
+          <option v-for="t in TYPE_OPTIONS" :key="t" :value="t">{{ fmtType(t) }}</option>
+        </select>
+        <select v-model="filterStatus" class="h-7 rounded border border-input bg-background px-2 py-0 text-xs" @change="page = 1; refresh()">
+          <option value="">todos os status</option>
+          <option v-for="s in STATUS_OPTIONS" :key="s" :value="s">{{ s }}</option>
+        </select>
       </template>
-    </PageHeader>
+      <template #acoes>
+        <button type="button" class="btn btn-sm btn-primary h-7 py-0" data-acao="atualizar" @click="refresh">
+          <RefreshCw class="size-4 mr-1" :class="loading ? 'animate-spin' : ''" /> Atualizar
+        </button>
+      </template>
+      <template #contador>
+        <span class="text-xs text-muted-foreground whitespace-nowrap" data-contador>
+          {{ items.length }} de {{ total }} jobs · pág {{ page }}/{{ totalPages }}
+        </span>
+      </template>
+    </IntegracoesTopo>
 
     <div v-if="error" class="rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700">
       {{ error }}
@@ -197,28 +211,15 @@ function fmtPayloadHint(j: Job): string {
       <StatCard label="Cancelado (24h)" :value="stats.cancelled" :icon="AlertCircle" tone="warning" />
     </div>
 
-    <div class="flex flex-wrap gap-2 items-center">
-      <select v-model="filterType" class="h-9 rounded-md border bg-background px-2 text-sm" @change="page = 1; refresh()">
-        <option value="">todos os tipos</option>
-        <option v-for="t in TYPE_OPTIONS" :key="t" :value="t">{{ fmtType(t) }}</option>
-      </select>
-      <select v-model="filterStatus" class="h-9 rounded-md border bg-background px-2 text-sm" @change="page = 1; refresh()">
-        <option value="">todos os status</option>
-        <option v-for="s in STATUS_OPTIONS" :key="s" :value="s">{{ s }}</option>
-      </select>
-      <span class="ml-auto text-xs text-muted-foreground">
-        {{ items.length }} de {{ total }} jobs · pág {{ page }}/{{ totalPages }}
-      </span>
-    </div>
-
     <!-- M-241 (02/12/2026): sai a .table-card (a moldura fica: uma só, 0,75px, raio 4px) e a tabela
          vai para o padrão do tema (.tabela-padrao, globals.css): cabeçalho e linha com o mouse na
          cor do tema, células brancas 12px/400 pretas, tudo no centro e à esquerda só o Tipo e o
          Erro (texto comprido), só o traço horizontal. Recuos de antes (12px × 10px); o erro segue
-         vermelho e o status no selo. -->
-    <div class="rounded border-[0.75px] bg-card overflow-hidden">
+         vermelho e o status no selo. M-417: a partir de 1024px rola por dentro, com o cabeçalho
+         parado. -->
+    <div class="rounded border-[0.75px] bg-card overflow-x-auto lg:overflow-auto lg:max-h-[max(240px,calc(100vh-290px))]">
       <table class="tabela-padrao w-full">
-        <thead>
+        <thead class="sticky top-0 z-10">
           <tr>
             <th class="px-3 py-2.5">Tipo</th>
             <th class="px-3 py-2.5">Detalhe</th>
