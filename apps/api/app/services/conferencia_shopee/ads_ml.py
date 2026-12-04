@@ -1,7 +1,8 @@
 """O Ads do Mercado Livre por dia, dividido entre os centros de custo (M-426, migration 0564).
 
 Mora em marketing_gasto_dia, nunca em conferencia_dia (M-433). O total do dia é da coleta do
-Marketing (ml_sync, de 30 em 30 min). Aqui ele se divide entre os centros da conta, em `por_centro`:
+Marketing (ml_sync, de 30 em 30 min). Aqui ele é relido e se divide entre os centros da conta, em
+`por_centro`:
 
     {"<id da raiz do centro>": {"gasto_ads": 10.5, "vendas_ads": 99.9, "impressoes": 900,
                                 "cliques": 9, "unidades": 1}, "0": {"cliques": 2}}
@@ -9,13 +10,15 @@ Marketing (ml_sync, de 30 em 30 min). Aqui ele se divide entre os centros da con
   • Só conta com mais de um centro e dia fechado, com número. O ML revê a venda do dia por duas
     semanas: se o total muda, a divisão deixa de fechar, não vale mais e é refeita.
   • Pelo produto de cada anúncio, com a busca da Conferência semanal (coletores/ml.py).
-  • A soma é o total do dia: o que os anúncios não somam fica em "0" (só da conta).
-  • Falhou: o dia fica sem divisão. O total não é tocado.
+  • A soma é o total do dia: o que os anúncios não somam fica em "0" (só da conta), e o dia é
+    dividido de novo na próxima rodada.
+  • Falhou, ou faltou a lista de itens de um anúncio: o dia fica como estava, para a próxima rodada.
 """
 
 from __future__ import annotations
 
 import time
+from collections import Counter
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
@@ -36,6 +39,7 @@ from app.services.conferencia_shopee.coletores import Semana
 from app.services.conferencia_shopee.coletores import ml as coletor_ml
 from app.services.conferencia_shopee.contas_tabela import ContaTabela, contas_com_tabela
 from app.services.conferencia_shopee.historico import CENTRO_SO_CONTA
+from app.services.departamento import departamento_do_centro
 from app.services.marketing import ml_sync
 from app.services.marketing.gasto_dia import ads_do_dia, completar_dias
 from app.services.ml_ads import ML_ADS_MAX_DIAS, MLAdsClient, MLAdsSemPermissaoError, hoje_brt
@@ -51,8 +55,9 @@ METRICAS = {
     "unidades": "pedidos",
 }
 _EM_REAIS = ("gasto_ads", "vendas_ads")
-# Os dias fechados que a coleta de 30 em 30 min relê.
-DIAS_DA_RODADA = 6
+# Mais que os 6 dias fechados da coleta de 30 em 30 min: ela ainda muda um dia depois da última
+# rodada dele.
+DIAS_DA_RODADA = 14
 
 
 @dataclass(frozen=True)
@@ -72,7 +77,7 @@ class Dia:
         return (
             self.total.keys() == METRICAS.keys()
             and any(self.total.values())
-            and any(self.partes(m) is None for m in METRICAS)
+            and any((p := self.partes(m)) is None or p.get(CENTRO_SO_CONTA) for m in METRICAS)
         )
 
 
@@ -119,6 +124,7 @@ def dividir(
 ) -> dict[str, dict[str, float | int]]:
     """O `por_centro` de um dia, pelos anúncios dele. PURA."""
     centros = {str(c.id): dict.fromkeys(METRICAS, Decimal(0)) for c in conta.centros}
+    tem_mala = any(departamento_do_centro(c.nome) == "mala" for c in conta.centros)
     for anuncio in anuncios:
         sku = anuncio.get("sku")
         # Sem SKU: pelo título, como na semana.
@@ -127,6 +133,8 @@ def dividir(
             if sku
             else classificacao.classificar(anuncio["item_id"], anuncio["nome"], {}, {})[0]
         )
+        if tem_mala and not sku and not eletro:
+            continue  # o título não separa Mala de Celular: fica só da conta
         centro = centros[str(vendas._centro_do_item(conta, sku, eletro))]
         for metrica, campo in METRICAS.items():
             centro[metrica] += Decimal(str(round(anuncio[campo], 2)))
@@ -159,7 +167,7 @@ async def _dividir_dias(
     dias: Mapping[date, Dia],
     prazo: float,
 ) -> dict[date, dict[str, Any]]:
-    """As colunas da divisão de cada dia, para gravar; o que falhou volta a nulo."""
+    """As colunas da divisão, para gravar, dos dias que deram certo."""
     semanas = {d: Semana(d, d) for d in sorted(dias)}
     saida: dict[Semana, dict[str, Any]] = {s: {"avisos": []} for s in semanas.values()}
     avisos: list[str] = []
@@ -173,9 +181,9 @@ async def _dividir_dias(
     agora = datetime.now(UTC)
     return {
         dia: {"por_centro": dividir(conta, anuncios[s], dias[dia].total), "separado_em": agora}
-        if s in anuncios
-        else {"por_centro": None, "separado_em": None}
         for dia, s in semanas.items()
+        # "family:777": o grupo veio sem a lista de itens, e só pelo título o eletro vira Celular.
+        if s in anuncios and not any(":" in a["item_id"] for a in anuncios[s])
     }
 
 
@@ -187,6 +195,7 @@ async def _atualizar_conta(
     hoje: date,
     *,
     reler: bool,
+    refazer: bool,
     gravar: bool,
 ) -> dict[str, Any]:
     ate = hoje - timedelta(days=1)
@@ -199,37 +208,58 @@ async def _atualizar_conta(
     ).scalar_one_or_none()
     if integ is None:
         return {"erro": "conta de Ads sem integração no ar"}
-    dias = {dia: gravado for (_, dia), gravado in (await ler(session, [ads_id], de, ate)).items()}
+    dias = {
+        dia: replace(gravado, por_centro=None) if refazer else gravado
+        for (_, dia), gravado in (await ler(session, [ads_id], de, ate)).items()
+    }
     await session.commit()  # nenhuma transação aberta durante as chamadas ao ML
     # Na simulação o cliente não renova o token.
     client = ml_sync._client(session, integ, simular=not gravar)
     chamadas = [0]
     coletor_ml._contar_chamadas(client, chamadas)
 
-    mudar: dict[date, dict[str, Any]] = {}
-    if reler:
-        lidos = await client.fetch_daily_metrics(date_from=de, date_to=ate, hoje=hoje)
-        for dia in dias.keys() & lidos.keys():
-            mudar[dia] = ads_do_dia(lidos[dia])
-            dias[dia] = replace(dias[dia], total=dias[dia].total | mudar[dia])
-    faltam = {dia: d for dia, d in dias.items() if len(conta.centros) > 1 and d.falta_dividir}
+    def a_dividir() -> dict[date, Dia]:
+        return {dia: d for dia, d in dias.items() if len(conta.centros) > 1 and d.falta_dividir}
+
+    # O total é relido junto com os anúncios: fora da janela da coleta, a venda gravada é velha.
+    if a_reler := dias if reler else a_dividir():
+        lidos = await client.fetch_daily_metrics(
+            date_from=min(a_reler), date_to=max(a_reler), hoje=hoje
+        )
+        totais = {dia: ads_do_dia(lidos[dia]) for dia in a_reler.keys() & lidos.keys()}
+        dias |= {dia: replace(dias[dia], total=dias[dia].total | t) for dia, t in totais.items()}
+        if gravar:
+            # Já, e não no fim: se a divisão parar no meio, o que foi lido não se perde.
+            await completar_dias(session, ads_id, totais)
+            await session.commit()
+    faltam = a_dividir()
+    divididos: dict[date, dict[str, Any]] = {}
+    erro = {}
     if faltam:
         prazo = float("inf") if reler else time.monotonic() + coletor_ml.PRAZO_ITENS_S
         da_conta = replace(conta, integration_id=integ.id)
-        divididos = await _dividir_dias(session, client, da_conta, faltam, prazo)
-        for dia, colunas in divididos.items():
-            mudar[dia] = mudar.get(dia, {}) | colunas
-    if gravar and mudar:
-        await completar_dias(session, ads_id, mudar)
-    por_centro = [p for m in mudar.values() if (p := m.get("por_centro"))]
+        try:
+            divididos = await _dividir_dias(session, client, da_conta, faltam, prazo)
+        except Exception as e:  # noqa: BLE001 — só a divisão cai
+            logger.warning("ads_ml_divisao_parou", conta=conta.nome, erro=coletor_ml._motivo(e))
+            erro = {"erro": "a divisão entre os centros parou no meio: rode de novo"}
+    if gravar and divididos:
+        await completar_dias(session, ads_id, divididos)
     return {
         "dias": len(dias),
         "faltavam": len(faltam),
-        "divididos": len(por_centro),
+        "divididos": len(divididos),
         "chamadas": chamadas[0],
-        # O gasto que os anúncios não explicam: no Resumo, o dia fica sem Celular e Eletro.
-        "so_da_conta": sum(p.get(CENTRO_SO_CONTA, {}).get("gasto_ads", 0) for p in por_centro),
-        "gasto_dividido": sum(n.get("gasto_ads", 0) for p in por_centro for n in p.values()),
+        # Em quantos dias os anúncios não somam o total: neles, Celular e Eletro ficam "—".
+        "sem_fechar": dict(
+            Counter(
+                metrica
+                for colunas in divididos.values()
+                for metrica, sobra in colunas["por_centro"].get(CENTRO_SO_CONTA, {}).items()
+                if sobra
+            )
+        ),
+        **erro,
     }
 
 
@@ -237,23 +267,32 @@ async def atualizar(
     dias: int = DIAS_DA_RODADA,
     *,
     reler: bool = False,
+    refazer: bool = False,
     gravar: bool = True,
     agora: datetime | None = None,
 ) -> list[dict[str, Any]]:
     """Divide o que falta nos últimos `dias` fechados (o que já está dividido não chama o ML).
 
     `reler` é a carga do que passou (scripts/ads_ml_dia_carga.py): relê antes, em todas as contas, a
-    venda, as impressões, os cliques e as unidades. O `gasto_ads` nunca muda."""
+    venda, as impressões, os cliques e as unidades. `refazer` divide também o que já está dividido.
+    O `gasto_ads` nunca muda."""
     hoje = hoje_brt(agora)
     de = hoje - timedelta(days=min(dias, ML_ADS_MAX_DIAS - 1))
     async with session_scope() as s:
-        contas = [c for c in await contas_com_tabela(s, "ml") if c.marcada]
+        contas = [
+            # Centro novo: sem número até o histórico por dia (resumo._conhecidos).
+            replace(c, centros=tuple(x for x in c.centros if departamento_do_centro(x.nome)))
+            for c in await contas_com_tabela(s, "ml")
+            if c.marcada
+        ]
         das_contas = await contas_de_ads(s, [c for c in contas if reler or len(c.centros) > 1])
     saida = []
     for ads_id, conta in das_contas.items():
         try:
             async with session_scope() as s:
-                r = await _atualizar_conta(s, ads_id, conta, de, hoje, reler=reler, gravar=gravar)
+                r = await _atualizar_conta(
+                    s, ads_id, conta, de, hoje, reler=reler, refazer=refazer, gravar=gravar
+                )
         except MLAdsSemPermissaoError:
             r = {"sem_ads": True}
         except Exception as e:  # noqa: BLE001 — uma conta não para as outras

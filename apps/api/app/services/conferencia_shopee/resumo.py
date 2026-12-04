@@ -28,7 +28,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from itertools import chain
@@ -358,8 +358,16 @@ async def _ads_ml_por_dia(
             continue
         conta = dona[linha.account_id]
         gravado = gravados.get((linha.account_id, dia), ads_ml.Dia({}, None))
-        total = {c: getattr(linha, c) for c in ("gasto_ads", "impressoes", "cliques")}
-        for coluna, valor in (total | gravado.total).items():
+        # Impressões e cliques são os de marketing_metrics, que toda coleta grava; a divisão só vale
+        # se fecha com eles.
+        total = {
+            "gasto_ads": linha.gasto_ads,
+            **gravado.total,
+            "impressoes": linha.impressoes,
+            "cliques": linha.cliques,
+        }
+        gravado = replace(gravado, total=total)
+        for coluna, valor in total.items():
             partes = gravado.partes(coluna) if len(conta.centros) > 1 else None
             do_dia = por_dia[(conta.conta.id, (ADS, _ADS_ML_POR_DIA[coluna]))][dia]
             for centro, parte in (partes or {historico.CENTRO_SO_CONTA: valor}).items():

@@ -146,9 +146,10 @@ roda à mão, num contêiner avulso da api. Dia fora dos 90 dias fica como está
 
 **Ads por dia e por centro de custo (M-426, migration 0564):** a coleta grava também, em `marketing_gasto_dia`, a
 venda, as impressões, os cliques e as unidades do dia (`gasto_ads` não muda). O cron `marketing_ads_ml_centros`
-(10:47, 13:47 e 17:47 BRT) divide os 6 últimos dias fechados entre os centros, só na conta com mais de um centro e
-só no dia que falta ou mudou. O Resumo da Conferência lê daí. Os dias de antes entram uma vez, com a carga abaixo
-(só simula sem `--gravar`; a simulação não renova token):
+(10:47, 13:47 e 17:47 BRT) divide os 14 últimos dias fechados entre os centros, só na conta com mais de um centro e
+só no dia que falta, mudou ou não fechou. O Resumo da Conferência lê daí. Os dias de antes entram uma vez, com a
+carga abaixo (só simula sem `--gravar`; a simulação não renova token; `--refazer` divide também o que já estava
+dividido). Se o código antigo voltar ao ar, rode a carga de novo depois: ele não grava essas colunas.
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.prod.yml run -T --rm --no-deps api \

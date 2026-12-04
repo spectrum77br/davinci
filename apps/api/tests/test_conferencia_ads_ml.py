@@ -1,10 +1,11 @@
 """O Ads do Mercado Livre por dia e por centro de custo (continuação da M-426, migration 0564).
 
   • o exemplo do pedido (prévia, foto 4), da coleta ao Resumo;
-  • a conta de um centro não pede anúncio;
-  • a soma que não fecha vai para "0" (só da conta) e vira "—" nos dois centros;
-  • a divisão que falhou deixa o dia nulo, e só ele é pedido de novo;
-  • o dia regravado com outro total não usa a divisão velha;
+  • a conta de um centro (ou de um e um centro novo) não pede anúncio;
+  • a soma que não fecha vai para "0" (só da conta), vira "—" nos dois centros e é refeita;
+  • a divisão que falhou, ou sem a lista de itens, deixa o dia como estava, para a próxima rodada;
+  • o dia regravado com outro total não usa a divisão velha, mesmo depois da janela da coleta;
+  • anúncio sem SKU em conta que tem Mala: só da conta;
   • banco sem a 0564: coleta, gasto e Resumo como antes;
   • a carga do que passou só simula, e o `gasto_ads` nunca muda.
 Rede falsa (a de test_conferencia_coletores, no formato da doc do ML); valores inventados.
@@ -14,12 +15,13 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from uuid import uuid4
 
 import httpx
 import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, select, text, update
 
 import app.services.marketing.ml_sync as ml_sync
 import app.services.ml_ads as ml_ads_mod
@@ -34,6 +36,7 @@ from app.models import (
     UserRole,
 )
 from app.services.conferencia_shopee import ads_ml
+from app.services.conferencia_shopee.contas_tabela import Centro, ContaTabela
 from tests.test_conferencia_coletores import FakeML, _AsyncClientReal, _grupo, _metr
 from tests.test_conferencia_m423 import _loja, _pedido
 from tests.test_conferencia_resumo import NADA, _numeros, _rodada, _ver
@@ -117,9 +120,9 @@ async def fiore(db, make_user, fake_ml):
     return loja
 
 
-async def _coletar(db, loja) -> None:
+async def _coletar(db, loja, agora=AGORA) -> None:
     """A coleta normal do Marketing (a de 30 em 30 min)."""
-    r = await ml_sync.sync_ml_integration(db, loja.integration_id, agora=AGORA)
+    r = await ml_sync.sync_ml_integration(db, loja.integration_id, agora=agora)
     assert r["status"] == "ok", r
 
 
@@ -150,10 +153,10 @@ async def test_exemplo_do_pedido(db, fiore, fake_ml):
     }
 
     (r,) = await ads_ml.atualizar(agora=AGORA)
-    assert (r["conta"], r["faltavam"], r["divididos"], r["so_da_conta"]) == ("Fiore", 3, 3, 0)
-    # O dia zerado não é pedido; os itens do kit, uma vez só.
+    assert (r["conta"], r["faltavam"], r["divididos"], r["sem_fechar"]) == ("Fiore", 3, 3, {})
+    # O dia zerado não é pedido; o total e os itens do kit, uma vez só.
     assert _dias_pedidos(fake_ml) == ["2026-11-30", "2026-12-01", "2026-12-02"]
-    assert r["chamadas"] == 5
+    assert r["chamadas"] == 6
     r = await _ver(db, "ml", "diario")
     celular = {chave: colunas["Celular"] for chave, colunas in r["linha"].items()}
     assert celular["invest_ads"] == [0.0, 40.0, 50.25, 70.0]
@@ -175,9 +178,10 @@ async def test_exemplo_do_pedido(db, fiore, fake_ml):
     assert len(fake_ml.feitos) == feitas
 
 
-async def test_conta_de_um_centro_nao_pede_os_anuncios(db, make_user, fake_ml):
+@pytest.mark.parametrize("centros", [("Celular",), ("Celular", "Brinquedos")])
+async def test_conta_de_um_centro_nao_pede_os_anuncios(db, make_user, fake_ml, centros):
     dono = await make_user(role=UserRole.ADMIN)
-    kia = await _loja(db, dono, "ml", "Kia", "Celular", bling="L1")
+    kia = await _loja(db, dono, "ml", "Kia", *centros, bling="L1")
     await _rodada(db, "ml", datetime(2026, 12, 2, 17, tzinfo=UTC), Kia=_numeros(afiliados=None))
     for dia in (D29, D30, D1, D2):
         _dia(fake_ml, dia, _metr(1000, 100, 10.0, 90.0, 2))
@@ -187,6 +191,8 @@ async def test_conta_de_um_centro_nao_pede_os_anuncios(db, make_user, fake_ml):
     r = await _ver(db, "ml", "diario")
     assert r["linha"]["vendas_ads"]["Celular"] == [90.0] * 4
     assert r["linha"]["conversao_ads"]["Celular"] == [2.0] * 4
+    # Centro novo: "—" até o histórico por dia.
+    assert all(r["linha"]["invest_ads"][centro] == NADA for centro in centros[1:])
 
 
 async def test_soma_que_nao_fecha_fica_so_na_conta(db, fiore, fake_ml):
@@ -199,6 +205,15 @@ async def test_soma_que_nao_fecha_fica_so_na_conta(db, fiore, fake_ml):
         _capinha(5000, 500, 50.25, 0.0, 1), _kit(100, 10, 10.25, 80.0, 1),
     ]  # fmt: skip
     await _coletar(db, fiore)
+    certo = fake_ml.grupos["2026-12-02"]
+    fake_ml.grupos["2026-12-02"] = []  # 02/12: o total já existe, os anúncios ainda não
+    (r,) = await ads_ml.atualizar(agora=AGORA)
+    assert r["sem_fechar"] == {
+        "cliques": 2, "unidades": 2, "gasto_ads": 1, "vendas_ads": 1, "impressoes": 1,
+    }  # fmt: skip
+    r = await _ver(db, "ml", "diario")
+    assert r["linha"]["invest_ads"]["Celular"] == [0.0, 40.0, 50.25, None]
+    fake_ml.grupos["2026-12-02"] = certo
     await ads_ml.atualizar(agora=AGORA)
     celular, eletro = await _celular_e_eletro(db)
     dias = await _dias(db)
@@ -248,6 +263,75 @@ async def test_falha_na_divisao_deixa_o_dia_nulo(db, fiore, fake_ml):
     assert r["linha"]["invest_ads"]["Celular"] == [0.0, 40.0, 50.25, 70.0]
 
 
+async def test_grupo_sem_a_lista_de_itens_fica_para_a_proxima(db, fiore, fake_ml):
+    certo, fake_ml.anuncios["12"] = fake_ml.anuncios["12"], (500, {"error": "internal_error"})
+    await _coletar(db, fiore)
+    (r,) = await ads_ml.atualizar(agora=AGORA)
+    assert (r["faltavam"], r["divididos"]) == (3, 0)
+    r = await _ver(db, "ml", "diario")
+    assert r["linha"]["invest_ads"]["Eletro"] == [0.0, None, None, None]
+    fake_ml.anuncios["12"] = certo
+    await ads_ml.atualizar(agora=AGORA)
+    r = await _ver(db, "ml", "diario")
+    assert r["linha"]["invest_ads"]["Eletro"] == [0.0, 10.0, 10.25, 10.0]
+
+
+async def test_total_muda_depois_da_ultima_rodada_da_coleta(db, fiore, fake_ml):
+    await _coletar(db, fiore)
+    await ads_ml.atualizar(agora=AGORA)
+    # 06/12 à noite, a última vez que a coleta lê 30/11; de manhã o ML mudou a venda de novo.
+    for venda, rodar in (
+        (350.0, _coletar(db, fiore, datetime(2026, 12, 7, 2, 35, tzinfo=UTC))),
+        (400.0, ads_ml.atualizar(agora=datetime(2026, 12, 7, 13, 47, tzinfo=UTC))),
+    ):
+        _dia(
+            fake_ml, D30, _metr(900, 100, 50.0, venda, 4),
+            _capinha(700, 80, 40.0, venda - 100, 3), _kit(200, 20, 10.0, 100.0, 1),
+        )  # fmt: skip
+        fake_ml.feitos.clear()
+        await rodar
+    assert _dias_pedidos(fake_ml) == ["2026-11-30"]
+    r = await _ver(db, "ml", "diario")
+    assert r["linha"]["vendas_ads"] == {
+        "Celular": [0.0, 300.0, 0.0, 150.0],
+        "Eletro": [0.0, 100.0, 80.0, 0.0],
+        "Geral": [0.0, 400.0, 80.0, 150.0],
+    }
+
+
+async def test_leitura_parcial_de_codigo_antigo(db, fiore, fake_ml):
+    """O código antigo fecha o dia só em marketing_metrics: o número parcial não vale."""
+    await _coletar(db, fiore)
+    await ads_ml.atualizar(agora=AGORA)
+    g = MarketingGastoDia
+    await db.execute(update(g).where(g.dia == D2).values(impressoes=100, cliques=1))
+    await db.commit()
+    r = await _ver(db, "ml", "diario")
+    assert r["linha"]["impressoes_ads"]["Geral"][3] == 7100
+    assert r["linha"]["impressoes_ads"]["Celular"][3] == 7000
+
+
+async def test_sem_sku_em_conta_que_tem_mala():
+    celular, eletro, mala = (Centro(uuid4(), nome) for nome in ("Celular", "Eletro", "Mala"))
+    numeros = {"gasto": 10.0, "vendas": 0.0, "impressoes": 5, "cliques": 1, "pedidos": 0}
+    anuncios = [
+        {"item_id": "MLB1", "nome": "Mala de Viagem Bordo", **numeros},
+        {"item_id": "MLB2", "nome": "Air Fryer 5L", **numeros},
+    ]
+    total = {
+        "gasto_ads": Decimal(20), "vendas_ads": Decimal(0), "impressoes": 10, "cliques": 2,
+        "unidades": 0,
+    }  # fmt: skip
+
+    def gasto(*centros: Centro) -> dict:
+        conta = ContaTabela("ml", None, "X", None, centros, None)
+        partes = ads_ml.dividir(conta, anuncios, total)
+        return {centro: n["gasto_ads"] for centro, n in partes.items()}
+
+    assert gasto(celular, eletro) == {str(celular.id): 10.0, str(eletro.id): 10.0}
+    assert gasto(eletro, mala) == {str(eletro.id): 10.0, str(mala.id): 0.0, "0": 10.0}
+
+
 async def test_dia_regravado_refaz_a_divisao(db, fiore, fake_ml):
     await _coletar(db, fiore)
     await ads_ml.atualizar(agora=AGORA)
@@ -261,6 +345,12 @@ async def test_dia_regravado_refaz_a_divisao(db, fiore, fake_ml):
     assert r["linha"]["vendas_ads"]["Celular"] == [0.0, None, 0.0, 150.0]
     assert r["linha"]["vendas_ads"]["Geral"] == [0.0, 350.0, 80.0, 150.0]
     assert r["linha"]["invest_ads"]["Celular"] == [0.0, 40.0, 50.25, 70.0]  # o gasto não mudou
+    # A rodada que falha não apaga o que ainda vale.
+    fake_ml.grupos_erro["2026-11-30"] = (500, {"error": "internal_error"})
+    await ads_ml.atualizar(agora=AGORA)
+    r = await _ver(db, "ml", "diario")
+    assert r["linha"]["invest_ads"]["Celular"] == [0.0, 40.0, 50.25, 70.0]
+    fake_ml.grupos_erro.clear()
     fake_ml.feitos.clear()
     await ads_ml.atualizar(agora=AGORA)
     assert _dias_pedidos(fake_ml) == ["2026-11-30"]
@@ -334,6 +424,16 @@ async def test_carga_do_que_passou(db, fiore, fake_ml):
     assert (simulado["dias"], simulado["divididos"]) == (2, 2)
     assert {d.vendas_ads for d in (await _dias(db)).values()} == {None}
 
+    # O ML recusa o token no meio da divisão: o total lido fica gravado.
+    fake_ml.grupos_erro["2026-11-30"] = (401, {"error": "unauthorized"})
+    fake_ml.token = (400, {"error": "invalid_grant"})
+    (parou,) = await ads_ml.atualizar(90, reler=True, agora=AGORA)
+    assert parou["erro"] == "a divisão entre os centros parou no meio: rode de novo"
+    assert [(d.vendas_ads, d.por_centro) for _, d in sorted((await _dias(db)).items())] == [
+        (Decimal(30), None), (Decimal(300), None),
+    ]  # fmt: skip
+    fake_ml.grupos_erro.clear()
+
     assert await ads_ml.atualizar(90, reler=True, agora=AGORA) == [simulado]
     dias = await _dias(db)
     assert sorted(dias) == [velho, D30]  # dia sem linha não é criado
@@ -342,8 +442,10 @@ async def test_carga_do_que_passou(db, fiore, fake_ml):
     celular, _ = await _celular_e_eletro(db)
     assert dias[velho].por_centro["0"] == {"gasto_ads": 11.0}  # não fecha com o gasto gravado
     assert dias[velho].por_centro[celular]["vendas_ads"] == 30.0
-    # De novo: relê o total e não divide nada.
-    assert (await ads_ml.atualizar(90, reler=True, agora=AGORA))[0]["faltavam"] == 0
+    # De novo: só o dia que não fechou; com `refazer`, todos.
+    assert (await ads_ml.atualizar(90, reler=True, agora=AGORA))[0]["faltavam"] == 1
+    (r,) = await ads_ml.atualizar(90, reler=True, refazer=True, agora=AGORA)
+    assert (r["faltavam"], r["sem_fechar"]) == (2, {"gasto_ads": 1})
 
 
 async def test_rodada_do_worker(db, fiore, monkeypatch):
