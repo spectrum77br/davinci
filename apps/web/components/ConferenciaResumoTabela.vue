@@ -1,0 +1,201 @@
+<script setup lang="ts">
+// Conferência › Resumo: a tabela (M-429). 10 métricas × os 4 últimos períodos do modo, cada um com
+// os centros marcados (e o Geral, com 2 ou mais), e a Variação do último sobre o anterior. Os
+// números vêm prontos do servidor; os textos, as cores e as larguras, do lib/conferenciaResumo.ts.
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useResizeObserver } from '@vueuse/core'
+import { AlertTriangle } from 'lucide-vue-next'
+import { apiErrMsg } from '~/lib/apiError'
+import {
+  colunasDoResumo, corVariacao, medidasDoResumo, textoValor, textoVariacao,
+  type ModoResumo, type PlataformaResumo, type RespostaResumo,
+} from '~/lib/conferenciaResumo'
+
+const props = defineProps<{
+  plataforma: PlataformaResumo
+  modo: ModoResumo
+  /** Ids dos centros marcados; [] = nenhum; sem a prop = todos. */
+  centros?: string[]
+}>()
+// O "Atualizado em …" da barra acima da tabela.
+const emit = defineEmits<{ atualizado: [texto: string] }>()
+
+const { api } = useApi()
+
+const CORES = { verde: 'text-emerald-600', vermelho: 'text-red-600', nenhuma: '' }
+
+const dados = ref<RespostaResumo | null>(null)
+const lendo = ref(false)
+const erro = ref<string | null>(null)
+
+// Texto (e não a lista) para só ler de novo quando muda de verdade.
+const consulta = computed(() => new URLSearchParams({
+  plataforma: props.plataforma, modo: props.modo, ...(props.centros && { centros: props.centros.join() }),
+}).toString())
+
+// A consulta da tabela que está na tela.
+const naTela = ref('')
+function mostrar(r: RespostaResumo | null, q = '') {
+  dados.value = r
+  naTela.value = q
+  emit('atualizado', r?.atualizado_texto ?? 'Atualizado em —')
+}
+
+// Só a última leitura pedida vale: resposta atrasada de outra aba ou modo não entra na tela.
+let leitura = 0
+async function ler() {
+  const esta = ++leitura
+  const q = consulta.value
+  // De outra plataforma nada fica à vista; de outro modo ou centro, fica apagada até a nova chegar.
+  if (dados.value?.plataforma !== props.plataforma) mostrar(null)
+  erro.value = null
+  lendo.value = true
+  try {
+    const r = await api<RespostaResumo>(`/api/marketing/conferencia-shopee/resumo?${q}`)
+    if (esta === leitura) mostrar(r, q)
+  } catch (e) {
+    // Releitura que falhou: a tabela já lida continua valendo.
+    if (esta !== leitura || naTela.value === q) return
+    mostrar(null)
+    erro.value = apiErrMsg(e, { forbidden: 'Sem permissão para ver o Marketing.' })
+  } finally {
+    if (esta === leitura) lendo.value = false
+  }
+}
+onMounted(ler)
+watch(consulta, ler)
+onBeforeUnmount(() => { leitura++ })
+// Quem monta relê quando uma atualização termina.
+defineExpose({ ler })
+
+const colunas = computed(() => colunasDoResumo(dados.value?.centros ?? []))
+
+// ---------- larguras
+
+const moldura = ref<HTMLElement | null>(null)
+const disponivel = ref(0)
+useResizeObserver(moldura, ([m]) => { disponivel.value = m.contentRect.width })
+
+let pincel: CanvasRenderingContext2D | null = null
+const medidas = computed(() => {
+  if (!dados.value || !moldura.value || !disponivel.value) return null
+  pincel ??= document.createElement('canvas').getContext('2d')!
+  const { fontFamily } = getComputedStyle(moldura.value)
+  return medidasDoResumo(dados.value, disponivel.value, (texto, letra, negrito) => {
+    pincel!.font = `${negrito ? 700 : 400} ${letra}px ${fontFamily}`
+    return pincel!.measureText(texto).width
+  })
+})
+
+// Rolando de lado, abre no fim (o período mais novo e a Variação); redimensionar não mexe.
+// O nextTick espera as larguras irem para a tela: antes delas não há o que rolar.
+watch(() => !!medidas.value && naTela.value, async (aberta) => {
+  await nextTick()
+  if (aberta && moldura.value) moldura.value.scrollLeft = moldura.value.scrollWidth
+})
+</script>
+
+<template>
+  <div
+    v-if="erro"
+    class="space-y-2 rounded-md border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-700"
+  >
+    <p class="flex items-center gap-1.5">
+      <AlertTriangle class="size-4 shrink-0" /> Não consegui carregar o Resumo agora.
+    </p>
+    <div class="flex flex-wrap items-center gap-3">
+      <button class="btn btn-sm" @click="ler()">Tentar de novo</button>
+      <span class="break-all text-[11px] opacity-80">{{ erro }}</span>
+    </div>
+  </div>
+
+  <div v-else-if="!dados" class="space-y-2" aria-busy="true">
+    <div v-for="i in 11" :key="i" class="h-[34px] animate-pulse rounded-md bg-muted/40" />
+  </div>
+
+  <div
+    v-else ref="moldura"
+    class="max-h-[70vh] overflow-auto rounded border transition-opacity"
+    :class="lendo && 'pointer-events-none opacity-60'" :aria-busy="lendo"
+  >
+    <table
+      class="tabela-padrao resumo" :class="medidas?.letra === 11 && 'letra-menor'" aria-label="Resumo da conferência"
+      :style="{ width: medidas?.largura ? `${medidas.largura}px` : '100%', '--grupo': `${medidas?.grupo}px`, '--metrica': `${medidas?.metrica}px` }"
+    >
+      <colgroup v-if="medidas">
+        <col :style="medidas.largura ? { width: `${medidas.metrica}px` } : undefined">
+        <template v-for="p in dados.periodos.length" :key="p">
+          <col v-for="(w, i) in medidas.periodo" :key="i" :style="{ width: `${w}px` }">
+        </template>
+        <col v-for="(w, i) in medidas.variacao" :key="i" :style="{ width: `${w}px` }">
+      </colgroup>
+      <thead class="sticky top-0 z-20">
+        <tr class="h-6">
+          <th class="metrica" :rowspan="colunas.length ? 2 : 1" scope="col">Métrica</th>
+          <template v-if="colunas.length">
+            <th
+              v-for="rotulo in [...dados.periodos.map((p) => p.rotulo), dados.variacao_rotulo]" :key="rotulo"
+              :colspan="colunas.length" class="inicio" scope="colgroup"
+            >
+              <span class="periodo">{{ rotulo }}</span>
+            </th>
+          </template>
+          <!-- nenhum centro marcado: só a Métrica -->
+          <th v-else />
+        </tr>
+        <tr v-if="colunas.length" class="h-6">
+          <template v-for="g in dados.periodos.length + 1" :key="g">
+            <th v-for="(c, i) in colunas" :key="c.id" :class="!i && 'inicio'" scope="col">{{ c.nome }}</th>
+          </template>
+        </tr>
+      </thead>
+      <tbody>
+        <tr v-for="l in dados.linhas" :key="l.chave" class="h-[34px]">
+          <th class="metrica bg-white" scope="row">{{ l.rotulo }}</th>
+          <template v-for="(v, p) in l.valores" :key="p">
+            <td v-for="(c, i) in colunas" :key="c.id" :class="{ inicio: !i, 'font-bold': c.id === 'geral' }">
+              {{ textoValor(v[c.id], l.tipo) }}
+            </td>
+          </template>
+          <td
+            v-for="(c, i) in colunas" :key="c.id"
+            :class="[{ inicio: !i, 'font-bold': c.id === 'geral' }, CORES[corVariacao(l.variacao.valores[c.id], l.variacao.unidade, l.bom)]]"
+          >
+            {{ textoVariacao(l.variacao.valores[c.id], l.variacao.unidade) }}
+          </td>
+          <td v-if="!colunas.length" />
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</template>
+
+<style scoped>
+/* O que a .tabela-padrao não faz: as colunas com a largura do lib/conferenciaResumo.ts (o recuo do
+   texto já está nela) e a Métrica parada. "separate" para o traço da coluna parada ir junto. */
+.resumo {
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.resumo th,
+.resumo td { padding: 0; white-space: nowrap; }
+.resumo .inicio { padding-left: var(--grupo); }
+.resumo .metrica {
+  position: sticky;
+  left: 0;
+  z-index: 10;
+  padding-left: 8px;
+  text-align: left;
+  white-space: normal;
+  line-height: 14px;
+}
+/* O nome do período não some ao rolar de lado enquanto houver coluna dele à vista. */
+.resumo .periodo {
+  display: inline-block;
+  position: sticky;
+  left: calc(var(--metrica) + 8px);
+  right: 8px;
+}
+.resumo.letra-menor > tbody > tr > :is(th, td) { font-size: 11px; }
+</style>
