@@ -17,6 +17,11 @@
 //    busca "código / ID" | Atualizar | + Novo cadastro (já no tipo da sub-aba); sem "todos tipos",
 //    a caixa "provedor" e a opção "domínio"; letras do padrão; plataformas com a mesma largura;
 //  - os nomes do Histórico para os caminhos novos.
+//  - M-413 (03/12/2026): as 12 telas do pedido (as 7 de Produtos, as 3 Contas, Centro de custo e
+//    Pedidos transições) com o CadastrosTopo (título "Cadastros" + 1ª fileira) e a 2ª fileira dentro
+//    dele; Marcas e Redes sociais como antes. Nas Contas, a barra da esquerda: busca "código / ID"
+//    de 384px com lupa | Atualizar | + Novo cadastro | "N cadastros"; o HTML com o CadastrosTopo de
+//    verdade: "Cadastros" uma vez, sem o nome da sub-aba como título.
 // Cadastros › Produtos (as cinco sub-abas de produtos), Centro de custo e Pedidos transições têm os
 // testes deles (cadastro-produtos-sfc.cjs, cadastro-centro-custo-sfc.cjs,
 // cadastro-pedidos-transicoes-sfc.cjs). Só dados FALSOS; nenhuma rede.
@@ -128,19 +133,30 @@ const SUBABAS = [
   assert.doesNotMatch(cfg, /'\/cadastros': \{ redirect/, '/cadastros depende de quem entra: é página')
 
   // As telas que já existiam ficam no mesmo arquivo, no caminho novo, com a permissão de antes
-  // e as duas fileiras (a do grupo logo abaixo da primeira).
-  for (const [arquivo, caminho, recurso] of [
-    ['marcas.vue', '/cadastros/marcas', 'marcas'],
-    ['redes-sociais.vue', '/cadastros/redes-sociais', 'redes_sociais'],
-    ['cadastro-centro-custo.vue', '/cadastros/centro-custo', 'cadastro_produtos'],
+  // e as duas fileiras (a do grupo logo abaixo da primeira). M-413: nas do pedido, a 1ª fileira
+  // vem do CadastrosTopo (com o título "Cadastros") e a 2ª vai dentro dele; Marcas e Redes sociais
+  // (fora do pedido) seguem como antes.
+  for (const [arquivo, caminho, recurso, comTopo] of [
+    ['marcas.vue', '/cadastros/marcas', 'marcas', false],
+    ['redes-sociais.vue', '/cadastros/redes-sociais', 'redes_sociais', false],
+    ['cadastro-centro-custo.vue', '/cadastros/centro-custo', 'cadastro_produtos', true],
     // M-172: a tela nova, no mesmo formato.
-    ['cadastro-pedidos-transicoes.vue', '/cadastros/pedidos-transicoes', 'cadastro_produtos'],
+    ['cadastro-pedidos-transicoes.vue', '/cadastros/pedidos-transicoes', 'cadastro_produtos', true],
   ]) {
     const s = ler(`../pages/${arquivo}`)
     assert.match(s, new RegExp(`definePageMeta\\(\\{[\\s\\S]{0,250}path: '${caminho.replace(/\//g, '\\/')}',\\s*middleware: \\['permission'\\],\\s*permission: \\{ resource: '${recurso}', action: 'view' \\},\\s*\\}\\)`), arquivo)
-    assert.match(s, /<RouteTabs :tabs="TABS_CADASTROS" \/>\s*<CadastrosSubAbas \/>/, `${arquivo}: as duas fileiras`)
+    if (comTopo) assert.match(s, /<CadastrosTopo>\s*<CadastrosSubAbas \/>/, `${arquivo}: as duas fileiras no topo de Cadastros`)
+    else assert.match(s, /<RouteTabs :tabs="TABS_CADASTROS" \/>\s*<CadastrosSubAbas \/>/, `${arquivo}: as duas fileiras`)
   }
-  assert.match(ler('../pages/cadastro-produtos.vue'), /<RouteTabs :tabs="TABS_CADASTROS" \/>\s*<CadastrosSubAbas \/>/)
+  // M-413: as páginas das 12 sub-abas do pedido — o topo de Cadastros, sem RouteTabs nem PageHeader.
+  for (const arquivo of ['cadastro-produtos.vue', 'cadastros/lojas.vue', 'cadastro-centro-custo.vue', 'cadastro-pedidos-transicoes.vue']) {
+    const t = parse(ler(`../pages/${arquivo}`)).descriptor.template.content
+    assert.equal((t.match(/<CadastrosTopo>/g) || []).length, 1, `${arquivo}: um topo`)
+    assert.match(t, /<CadastrosTopo>\s*<CadastrosSubAbas \/>/, `${arquivo}: a 2ª fileira no topo`)
+    assert.doesNotMatch(t, /<RouteTabs\b|<PageHeader\b/, `${arquivo}: sem RouteTabs nem PageHeader`)
+    assert.match(t, /^\s*<div class="space-y-\[13px\]">/, `${arquivo}: 13px até a moldura`)
+    assert.match(t, /<template #barra>/, `${arquivo}: a barra no topo`)
+  }
 
   // O vue-router de verdade com o caminho de cada página (definePageMeta.path; /cadastros é o
   // index): cada uma das 14 sub-abas abre exatamente uma página, com o :aba certo, e caminho
@@ -244,16 +260,21 @@ const lojasTpl = lojasSfc.template.content
   assert.match(s, /const TIPOS = \['fone', 'email', 'servidor'\]/, 'sem "domínio" no Tipo')
   assert.doesNotMatch(lojasTpl, /todos tipos|placeholder="provedor"|filterTipo|filterProvedor|dominio/, 'saíram "todos tipos", a caixa "provedor" e "domínio"')
   assert.doesNotMatch(lojasTpl, /recarregar/, '"recarregar" virou "Atualizar"')
-  assert.match(lojasTpl, /<RouteTabs :tabs="TABS_CADASTROS" \/>\s*<CadastrosSubAbas \/>\s*<PageHeader :title="titulo">/)
-  // A barra: N cadastro(s) | busca | Atualizar | + Novo cadastro, no padrão da Tabela de Preços.
-  const barra = lojasTpl.slice(lojasTpl.indexOf('data-barra-lojas'), lojasTpl.indexOf('</template>', lojasTpl.indexOf('data-barra-lojas')))
-  const ordem = ['data-contador', 'placeholder="código / ID"', '> Atualizar', '> Novo cadastro'].map((t) => barra.indexOf(t))
-  assert.ok(ordem.every((i, k) => i > 0 && (k === 0 || i > ordem[k - 1])), 'N cadastro(s), busca, Atualizar, + Novo cadastro')
-  assert.match(barra, /<span class="text-xs text-muted-foreground whitespace-nowrap" data-contador>\{\{ contador \}\}<\/span>/, 'contador 12px cinza')
-  assert.match(barra, /class="h-7 w-56 rounded border border-input bg-background px-2 py-0 text-sm"/, 'busca 28px, letra 14px')
-  assert.match(barra, /<button class="btn btn-sm btn-ghost h-7 py-0" :disabled="loading" data-acao="atualizar" @click="refresh">/)
+  // M-413: o topo de Cadastros com a 2ª fileira; sem o título com o nome da sub-aba.
+  assert.match(lojasTpl, /<CadastrosTopo>\s*<CadastrosSubAbas \/>/)
+  assert.doesNotMatch(lojasTpl, /<RouteTabs\b|<PageHeader\b/)
+  assert.doesNotMatch(s, /const titulo\b|TABS_CADASTROS/, 'sem o título com o nome da sub-aba')
+  // A barra (M-413): busca | Atualizar | + Novo cadastro | N cadastro(s), da esquerda.
+  const barra = lojasTpl.slice(lojasTpl.indexOf('<template #barra>'), lojasTpl.indexOf('</template>', lojasTpl.indexOf('<template #barra>')))
+  assert.ok(barra.length > 0)
+  const ordem = ['placeholder="código / ID"', '> Atualizar', '> Novo cadastro', 'data-contador'].map((t) => barra.indexOf(t))
+  assert.ok(ordem.every((i, k) => i > 0 && (k === 0 || i > ordem[k - 1])), 'busca, Atualizar, + Novo cadastro, N cadastro(s)')
+  assert.match(barra, /<span class="text-xs text-muted-foreground whitespace-nowrap" data-contador>\{\{ contador \}\}<\/span>\s*$/, 'contador 12px cinza, por último')
+  // Busca de 384 × 28px com a lupa; em tela menor, a largura que couber (max-w-full).
+  assert.match(barra, /<div class="relative w-96 max-w-full" data-campo-busca>\s*<Search class="pointer-events-none absolute left-2 top-1\/2 h-3\.5 w-3\.5 -translate-y-1\/2 text-muted-foreground" \/>\s*<input\s+v-model="search"\s+type="text"\s+placeholder="código \/ ID"\s+class="h-7 w-full rounded border border-input bg-background pl-7 pr-2 py-0 text-sm"/, 'busca 384 × 28px com lupa')
+  assert.match(barra, /<button class="btn btn-sm btn-primary h-7 py-0" :disabled="loading" data-acao="atualizar" @click="refresh">\s*<RefreshCw/, 'Atualizar cheio na cor do tema')
   assert.match(barra, /<button v-if="canEdit" class="btn btn-sm btn-primary h-7 py-0" data-acao="novo-cadastro" @click="abrirNovo">\s*<Plus /)
-  assert.doesNotMatch(barra, /<Button\b|<Input\b|<select/, 'só botões e busca do padrão')
+  assert.doesNotMatch(barra, /<Button\b|<Input\b|<select|btn-ghost/, 'só botões e busca do padrão')
   // Tabela (M-241, 02/12/2026): no padrão do tema (.tabela-padrao) — cabeçalho e linha com o mouse
   // na cor do tema, células 12px/400 pretas na letra do sistema (Código também, sem mono), sem
   // linha vertical; linhas h-8; uma moldura só, por fora (0,75px, raio 4px).
@@ -261,7 +282,9 @@ const lojasTpl = lojasSfc.template.content
   assert.deepEqual(ths.map((m) => m[1].trim()), ['Provedor', 'Código', 'ID', '{{ MARKETPLACE_SHORT[mk] }}', 'Ações'], 'sem a coluna Tipo')
   for (const m of ths) assert.match(m[0], /class="px-2 py-2"/, 'cabeçalho só com o recuo (letra e cor da classe comum)')
   assert.match(lojasTpl, /<thead class="sticky top-0 z-10">/)
-  assert.match(lojasTpl, /<div class="rounded border-\[0\.75px\] overflow-auto max-h-\[calc\(100vh-220px\)\]">/)
+  // M-413: rola por dentro (cabeçalho parado) só a partir de 1024px, até 100vh − 290px e nunca
+  // menos de 240px; abaixo disso, a página rola (só a rolagem de lado fica na moldura).
+  assert.match(lojasTpl, /<div class="rounded border-\[0\.75px\] overflow-x-auto lg:overflow-auto lg:max-h-\[max\(240px,calc\(100vh-290px\)\)\]">/)
   assert.match(lojasTpl, /<tr v-for="row in filteredRows"[^>]*class="h-8"/)
   const corpoLojas = lojasTpl.slice(lojasTpl.indexOf('<tbody>'), lojasTpl.indexOf('</tbody>'))
   for (const td of corpoLojas.match(/<td\b[^>]*>/g)) {
@@ -278,6 +301,15 @@ const lojasTpl = lojasSfc.template.content
 const PageHeader = (() => {
   const { descriptor } = parse(ler('../components/PageHeader.vue'))
   const script = compileScript(descriptor, { id: 'ph', inlineTemplate: true })
+  const mod = { exports: {} }
+  new Function('require', 'module', 'exports', transpile(script.content))(requerer, mod, mod.exports)
+  return mod.exports.default
+})()
+// M-413: o CadastrosTopo DE VERDADE (não uma caixa vazia): o título, as fileiras e a barra.
+const CadastrosTopo = (() => {
+  const { descriptor, errors } = parse(ler('../components/CadastrosTopo.vue'), { filename: 'CadastrosTopo.vue' })
+  assert.deepEqual(errors, [])
+  const script = compileScript(descriptor, { id: 'ct', inlineTemplate: true })
   const mod = { exports: {} }
   new Function('require', 'module', 'exports', transpile(script.content))(requerer, mod, mod.exports)
   return mod.exports.default
@@ -336,6 +368,7 @@ async function lojas({ aba = 'lojas-email', role = 'admin', permissions = {}, re
     const a = Vue.createSSRApp({ render: () => Vue.h(Vue.Suspense, null, { default: () => Vue.h(raiz) }) })
     a.config.warnHandler = () => {}
     a.component('PageHeader', PageHeader)
+    a.component('CadastrosTopo', CadastrosTopo)
     for (const n of ['RouteTabs', 'CadastrosSubAbas', 'Button', 'Input', 'Label']) {
       a.component(n, { inheritAttrs: false, setup: (_, { slots }) => () => Vue.h('span', { 'data-stub': n }, slots.default?.()) })
     }
@@ -352,7 +385,9 @@ async function lojas({ aba = 'lojas-email', role = 'admin', permissions = {}, re
 }
 
 ;(async () => {
-  // Cada sub-aba: só as linhas do tipo dela (domínio em nenhuma), título = nome da sub-aba.
+  // Cada sub-aba: só as linhas do tipo dela (domínio em nenhuma). M-413: o título é "Cadastros"
+  // (uma vez, 22px/600, linha 27,5px, −0,55px), sem o nome da sub-aba; a barra da esquerda antes
+  // da tabela, com o contador por último.
   for (const [aba, titulo, codigos] of [
     ['lojas-email', 'Contas e-mail', ['sac@marca.com.br', 'vendas@marca.com.br']],
     ['lojas-celular', 'Contas celular', ['11987654321', '11912345678', '11900000000']],
@@ -360,11 +395,17 @@ async function lojas({ aba = 'lojas-email', role = 'admin', permissions = {}, re
   ]) {
     const { estado, calls, html } = await lojas({ aba })
     assert.deepEqual(calls.map((c) => c.url), ['/api/cadastros/grid', '/api/stores', '/api/companies'], 'os mesmos pedidos de antes')
-    assert.equal(estado.titulo, titulo)
+    assert.equal(estado.titulo, undefined, 'sem o título com o nome da sub-aba')
     assert.deepEqual(estado.filteredRows.map((r) => r.cadastro.codigo), codigos)
     assert.equal(estado.contador, `${codigos.length} ${codigos.length === 1 ? 'cadastro' : 'cadastros'}`)
     const h = await html()
-    assert.match(h, new RegExp(`<h1 class="page-header-title text-xl sm:text-\\[22px\\] font-semibold[^"]*">${titulo}</h1>`), 'título 22px/600')
+    assert.equal((h.match(/<h1\b/g) || []).length, 1, 'um título só')
+    assert.match(h, /<h1 class="cadastros-topo-titulo text-xl sm:text-\[22px\] font-semibold tracking-tight leading-tight"[^>]*>Cadastros<\/h1>/, 'título "Cadastros" 22px/600')
+    assert.ok(!h.includes(`>${titulo}</h1>`) && !h.includes('page-header'), 'o nome da sub-aba não se repete')
+    assert.ok(h.indexOf('>Cadastros</h1>') < h.indexOf('data-stub="RouteTabs"') && h.indexOf('data-stub="RouteTabs"') < h.indexOf('data-stub="CadastrosSubAbas"'), 'título, 1ª e 2ª fileiras')
+    const barraH = h.slice(h.indexOf('data-cadastros-barra'), h.indexOf('<table'))
+    const ordemH = ['data-campo="busca"', 'data-acao="atualizar"', 'data-acao="novo-cadastro"', 'data-contador'].map((t) => barraH.indexOf(t))
+    assert.ok(ordemH.every((i, k) => i > 0 && (k === 0 || i > ordemH[k - 1])), 'busca | Atualizar | + Novo cadastro | contador')
     assert.ok(!h.includes('marca.com.br<') || aba === 'lojas-email', 'domínio fora')
     assert.doesNotMatch(h, />Tipo</, 'sem a coluna Tipo')
     assert.match(h, /data-contador>(\d+) cadastros?<\/span>/)

@@ -76,6 +76,12 @@
 //    preenchida (sem espaço nas pontas), o lápis só quando mudou (vazia = null); Excel com "Cidade"
 //    depois do Nome; Layout sem filtro novo; outros cadastros iguais; sem `tag_com_cidade` na
 //    resposta, tudo como antes.
+//  - M-413: o topo é o CadastrosTopo (título "Cadastros", as duas fileiras e a barra); sem
+//    RouteTabs nem PageHeader na página e sem o título com o nome da sub-aba; barra Layout | Excel |
+//    Atualizar | + Novo cadastro com Atualizar e Novo cadastro cheios na cor do tema; o menu do
+//    Layout abre alinhado à esquerda do botão (sem âncora); a moldura rola por dentro só a partir
+//    de 1024px (max(240px, 100vh − 290px)). No HTML de verdade (o CadastrosTopo de verdade
+//    registrado), "Cadastros" uma vez e o + Novo cadastro só para o administrador.
 // Só dados FALSOS; nenhuma rede.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -146,10 +152,14 @@ const script = descriptor.scriptSetup.content
   assert.match(script, /permission: \{ resource: 'cadastro_produtos', action: 'view' \}/)
   // M-148: uma página para as sub-abas (sete desde a M-208); o caminho diz qual.
   assert.match(script, /path: '\/cadastros\/:aba\(produtos-categoria\|produtos-composicao\|produtos-condicoes\|produtos-cor\|produtos-modelo\|tag-envio\|categoria-venda\)',/)
-  assert.match(tpl, /<RouteTabs :tabs="TABS_CADASTROS" \/>\s*<CadastrosSubAbas \/>/, 'primeira fileira e, embaixo, a do grupo Cadastros')
-  assert.match(tpl, /<PageHeader :title="titulo">/, 'título = nome da sub-aba, sem descrição')
-  assert.doesNotMatch(tpl, /<PageHeader[^>]*description/)
-  const acoes = tpl.slice(tpl.indexOf('<template #actions>'), tpl.indexOf('</template>', tpl.indexOf('<template #actions>')))
+  // M-413: o topo de Cadastros (título "Cadastros", a 1ª fileira dentro dele) e a 2ª fileira no
+  // lugar das outras fileiras; a página não põe mais RouteTabs nem PageHeader (o nome da sub-aba
+  // não se repete).
+  assert.match(tpl, /^\s*<div class="space-y-\[13px\]">\s*(<!--[\s\S]*?-->\s*)?<CadastrosTopo>\s*<CadastrosSubAbas \/>/, 'o topo primeiro, com a 2ª fileira')
+  assert.doesNotMatch(tpl, /<RouteTabs\b|<PageHeader\b/, 'sem RouteTabs nem PageHeader na página')
+  assert.doesNotMatch(script, /const titulo\b|TABS_CADASTROS/, 'sem o título com o nome da sub-aba')
+  const acoes = tpl.slice(tpl.indexOf('<template #barra>'), tpl.indexOf('</template>', tpl.indexOf('<template #barra>')))
+  assert.ok(acoes.length > 0, 'a barra vai no slot do topo')
   // M-105: Excel | Atualizar | + Novo cadastro, todos no tamanho da barra da Tabela de Preços
   // (btn btn-sm h-7 py-0), cada um com a cor de antes. M-148: saiu o + Novo tipo.
   assert.doesNotMatch(acoes, /recarregar/, '"recarregar" virou "Atualizar"')
@@ -157,7 +167,9 @@ const script = descriptor.scriptSetup.content
   assert.doesNotMatch(tpl, /\/> Novo tipo|novo-tipo|abrirTipo|renomear-tipo|data-janela="tipos"/, 'sem + Novo tipo nem a janela dele')
   assert.doesNotMatch(script, /\/api\/produto-cadastros\/tipos/, 'a tela não cria nem renomeia tipo')
   // M-106 junto: o Layout ▾ abre a barra (Layout | Excel | Atualizar | + Novo cadastro).
-  const barra = acoes.slice(acoes.indexOf('data-barra-cadastros'), acoes.indexOf('</PopoverAnchor>'))
+  // M-413: a barra são os botões antes do menu do Layout (o espaço e a quebra vêm do CadastrosTopo).
+  const barra = acoes.slice(0, acoes.indexOf('<PopoverPortal>'))
+  assert.ok(barra.length > 0)
   const ordem = ['Layout', '> Excel', '> Atualizar', '> Novo cadastro'].map((t) => barra.indexOf(t))
   assert.ok(ordem.every((i, k) => i > 0 && (k === 0 || i > ordem[k - 1])), 'Layout, Excel, Atualizar, + Novo cadastro')
   const botoes = [...barra.matchAll(/<button\b[^>]*>/g)].map((m) => m[0])
@@ -165,8 +177,10 @@ const script = descriptor.scriptSetup.content
   for (const b of botoes) assert.match(b, /class="btn btn-sm (btn-ghost |btn-primary )?h-7 py-0"/, 'btn btn-sm h-7 py-0')
   assert.match(acoes, /<button\s+class="btn btn-sm h-7 py-0"\s+:disabled="!linhasDaAba\.length"\s+title="Baixar todas as informações desta tabela"\s+data-acao="excel"\s+@click="baixarExcel"\s*>\s*<Download class="h-4 w-4 mr-1" \/> Excel/, 'Excel como o da Tabela de Preços')
   assert.doesNotMatch(barra.slice(barra.indexOf('data-acao="excel"') - 200, barra.indexOf('data-acao="excel"')), /v-if/, 'Excel para quem vê a tela (como o Atualizar)')
-  assert.match(acoes, /<button class="btn btn-sm btn-ghost h-7 py-0" :disabled="loading" data-acao="atualizar" @click="load">\s*<RefreshCw[^>]*\/> Atualizar/, 'Atualizar faz o mesmo de antes')
-  assert.match(acoes, /<button v-if="isAdmin" class="btn btn-sm btn-primary h-7 py-0" data-acao="novo-cadastro" @click="abrirCadastro\(\)">\s*<Plus /, 'Novo cadastro azul e só admin')
+  // M-413: Atualizar cheio na cor do tema (era sem fundo), com o mesmo efeito e o mesmo símbolo.
+  assert.match(acoes, /<button class="btn btn-sm btn-primary h-7 py-0" :disabled="loading" data-acao="atualizar" @click="load">\s*<RefreshCw[^>]*\/> Atualizar/, 'Atualizar faz o mesmo de antes, cheio na cor do tema')
+  assert.doesNotMatch(acoes, /btn-ghost/)
+  assert.match(acoes, /<button v-if="isAdmin" class="btn btn-sm btn-primary h-7 py-0" data-acao="novo-cadastro" @click="abrirCadastro\(\)">\s*<Plus /, 'Novo cadastro na cor do tema e só admin')
   // M-148: Nome | Ações; na Categoria de venda, Centro de custo | Nome | Ações. Sem Tabela nem Tipo.
   // M-208: a Estrutura entre Nome e Ações, só na Produtos composição.
   // M-323: "Obedece a margem mínima" entre Nome e Ações, só na Categoria de venda (abaComMargem).
@@ -189,8 +203,10 @@ const script = descriptor.scriptSetup.content
   assert.match(ths[1][0], /:class="abaComCentro \? 'px-1' : 'px-2'"/, 'Nome: sem Centro de custo, é a 1ª coluna (px-2)')
   assert.match(ths[4][0], /class="h-6 px-1 py-0 align-middle whitespace-nowrap"/, 'Estrutura')
   assert.match(ths[5][0], /class="h-6 px-1 py-0 align-middle whitespace-nowrap w-20"/, 'Ações (largura de antes)')
-  // A moldura: uma só, por fora (0,75px, raio 4px); a largura não muda (max-w-3xl).
-  assert.match(tpl, /<div class="rounded border-\[0\.75px\] overflow-auto max-h-\[calc\(100vh-220px\)\] max-w-3xl">\s*<table class="tabela-padrao w-full text-sm border-collapse">/)
+  // A moldura: uma só, por fora (0,75px, raio 4px); a largura não muda (max-w-3xl). M-413: rola por
+  // dentro (cabeçalho parado) só a partir de 1024px, até 100vh − 290px e nunca menos de 240px.
+  assert.match(tpl, /<div class="rounded border-\[0\.75px\] overflow-x-auto lg:overflow-auto lg:max-h-\[max\(240px,calc\(100vh-290px\)\)\] max-w-3xl">\s*<table class="tabela-padrao w-full text-sm border-collapse">/)
+  assert.doesNotMatch(tpl, /100vh-220px/, 'saiu a altura de antes')
   assert.doesNotMatch(tpl, /rounded-lg overflow-auto/, 'saiu o rounded-lg')
   // M-106: as linhas da tela são as que passam nos filtros do Layout.
   const linha = tpl.slice(tpl.indexOf('<tr v-for="c in cadastrosVisiveis"'), tpl.indexOf('</tr>', tpl.indexOf('<tr v-for="c in cadastrosVisiveis"')))
@@ -202,8 +218,11 @@ const script = descriptor.scriptSetup.content
     // --primary-foreground), não mais só a borda azul.
     assert.match(acoes, /<button\s+type="button"\s+class="btn btn-sm h-7 py-0"\s+:class="\{ 'border-primary bg-primary text-primary-foreground hover:bg-primary\/90 hover:text-primary-foreground': filtroLigado \}"\s+data-acao="layout"\s*>\s*Layout\s*<ChevronDown class="h-3 w-3 ml-1" \/>\s*<\/button>/)
     assert.doesNotMatch(acoes, /border-blue-400/)
-    assert.match(acoes, /<PopoverAnchor as-child>/, 'menu ancorado na barra')
-    assert.match(acoes, /align="end"/, 'alinhado à direita da barra')
+    // M-413: sem âncora (o próprio botão Layout) e alinhado à esquerda dele, sem sair da tela.
+    assert.doesNotMatch(tpl, /PopoverAnchor/, 'menu preso no botão Layout')
+    assert.doesNotMatch(script, /PopoverAnchor/)
+    assert.match(acoes, /side="bottom"\s+align="start"\s+:side-offset="4"\s+:collision-padding="8"\s+data-menu-layout/, 'alinhado à esquerda do botão')
+    assert.doesNotMatch(acoes, /align="end"/)
     assert.match(acoes, /data-menu-layout[\s\S]{0,40}class="z-\[70\] max-w-\[calc\(100vw-16px\)\][^"]*rounded-md border bg-background p-2 shadow-lg"/)
     assert.match(acoes, /class="flex flex-col gap-3 sm:flex-row"/, 'sem largura, um embaixo do outro')
     assert.match(acoes, /class="px-1 pb-1 text-\[11px\] font-semibold">\{\{ f\.titulo \}\}/)
@@ -308,7 +327,7 @@ const factory = new AsyncFunction(
   'ref', 'computed', 'definePageMeta', 'useApi', 'useAuthStore', 'useRoute', 'TABS_CADASTROS', 'TABS_CADASTROS_GRUPO', 'isoToday',
   transpile(pageScript, ts.ModuleKind.ESNext) + `\nreturn {
     tipos, cadastros, error, load, isAdmin, linhasExcel, baixarExcel,
-    subAba, titulo, abaEhVenda, abaComCentro, linhasDaAba, colunas, cadEhCategoria, centrosDaCategoria,
+    subAba, abaEhVenda, abaComCentro, linhasDaAba, colunas, cadEhCategoria, centrosDaCategoria,
     abaComEstrutura, cadTemCentro, cadEhComposicao, cadEstrutura, exemploNome,
     cadAberto, cadTipo, cadNome, cadErro, cadAviso, abrirCadastro, salvarCadastro,
     excluindo, excluirUso, excluirErro, pedirExclusao, confirmarExclusao,
@@ -413,7 +432,17 @@ const paginaSfc = (() => {
   }
   const tmod = { exports: {} }
   new Function('require', 'module', 'exports', transpile(tp.code))(requerer, tmod, tmod.exports)
-  return { codigo: transpile(sc.content), requerer, render: tmod.exports.render, vazio }
+  // M-413: o CadastrosTopo DE VERDADE (não uma caixa vazia): o título, as fileiras e a barra.
+  const topo = (() => {
+    const arq = path.join(__dirname, '../components/CadastrosTopo.vue')
+    const { descriptor: d, errors: e } = parse(fs.readFileSync(arq, 'utf8'), { filename: arq })
+    assert.deepEqual(e, [])
+    const s = compileScript(d, { id: 'cad-topo', inlineTemplate: true })
+    const m = { exports: {} }
+    new Function('require', 'module', 'exports', transpile(s.content))(requerer, m, m.exports)
+    return m.exports.default
+  })()
+  return { codigo: transpile(sc.content), requerer, render: tmod.exports.render, vazio, topo }
 })()
 
 async function paginaHtml({ aba, role = 'admin', extra = [], comCidade = false } = {}) {
@@ -435,13 +464,15 @@ async function paginaHtml({ aba, role = 'admin', extra = [], comCidade = false }
   const comp = { ...mod.exports.default, render: paginaSfc.render }
   const a = Vue.createSSRApp({ render: () => Vue.h(Vue.Suspense, null, { default: () => Vue.h(comp) }) })
   a.config.warnHandler = () => {}
+  a.component('CadastrosTopo', paginaSfc.topo)
   for (const n of ['RouteTabs', 'CadastrosSubAbas', 'PageHeader', 'Button']) a.component(n, paginaSfc.vazio(n))
   return (await renderToString(a)).replace(/<!--[\s\S]*?-->/g, '')
 }
 
 ;(async () => {
-  // M-148: cada sub-aba mostra só as linhas do tipo dela, em A–Z, com o título = nome da sub-aba;
-  // nem "Tipo de conta" nem o tipo feito à mão (sem chave) aparecem em nenhuma.
+  // M-148: cada sub-aba mostra só as linhas do tipo dela, em A–Z; nem "Tipo de conta" nem o tipo
+  // feito à mão (sem chave) aparecem em nenhuma. M-413: o título é "Cadastros" (o nome da sub-aba
+  // não se repete; a fileira diz qual é).
   {
     const esperado = {
       'produtos-categoria': ['acessórios', 'Celular'],
@@ -453,10 +484,10 @@ async function paginaHtml({ aba, role = 'admin', extra = [], comCidade = false }
       'categoria-venda': ['Apple', 'Diversos', 'Queima de estoque', 'Regular'],
     }
     const vistos = new Set()
-    for (const [rota, titulo, chave] of SUBABAS) {
+    for (const [rota, , chave] of SUBABAS) {
       const { p } = await pagina({ aba: rota })
       assert.equal(p.subAba.value, rota)
-      assert.equal(p.titulo.value, titulo, 'título = nome da sub-aba')
+      assert.equal(p.titulo, undefined, 'M-413: sem o título com o nome da sub-aba')
       assert.deepEqual(p.linhasDaAba.value.map((c) => c.nome), esperado[rota], rota)
       assert.ok(p.linhasDaAba.value.every((c) => c.tipo_chave === chave))
       assert.deepEqual(p.cadastrosVisiveis.value, p.linhasDaAba.value, 'sem filtro: todas as linhas da sub-aba')
@@ -1060,7 +1091,7 @@ async function paginaHtml({ aba, role = 'admin', extra = [], comCidade = false }
   // na ordem (Kit 2 antes de Kit 10), "—" sem estrutura; Layout e Excel com as mesmas colunas
   {
     const { p } = await pagina({ role: 'user', aba: 'produtos-composicao' })
-    assert.equal(p.titulo.value, 'Produtos composição')
+    assert.equal(p.subAba.value, 'produtos-composicao')
     assert.deepEqual(p.linhasDaAba.value.map((c) => [c.centro_custo, c.nome, c.estrutura]), [
       ['Celular', 'Kit 1', '+a001'],
       ['Celular', 'Kit 2', '+a003'],
@@ -1089,7 +1120,7 @@ async function paginaHtml({ aba, role = 'admin', extra = [], comCidade = false }
   // M-208: Produtos modelo — Centro de custo | Nome (M1 … M6, ME1, P1), sem Estrutura
   {
     const { p } = await pagina({ role: 'user', aba: 'produtos-modelo' })
-    assert.equal(p.titulo.value, 'Produtos modelo')
+    assert.equal(p.subAba.value, 'produtos-modelo')
     assert.equal(p.colunas.value, 3)
     assert.deepEqual(p.linhasExcel(), [
       ['Centro de custo', 'Nome'],
@@ -1281,12 +1312,31 @@ async function paginaHtml({ aba, role = 'admin', extra = [], comCidade = false }
       }
     }
 
+    // M-413: o topo de verdade nas sete sub-abas — "Cadastros" uma vez, primeiro na página, sem o
+    // nome da sub-aba como título; a 1ª fileira e a 2ª dentro do topo, nesta ordem; a barra Layout |
+    // Excel | Atualizar | + Novo cadastro antes da moldura; o + Novo cadastro só do administrador.
+    for (const [aba, nome] of SUBABAS) {
+      for (const role of ['admin', 'user']) {
+        const h = await paginaHtml({ aba, role })
+        assert.equal((h.match(/<h1\b/g) || []).length, 1, `${aba}: um título só`)
+        assert.match(h, /<h1 class="cadastros-topo-titulo text-xl sm:text-\[22px\] font-semibold tracking-tight leading-tight"[^>]*>Cadastros<\/h1>/, `${aba}: "Cadastros"`)
+        assert.ok(h.indexOf('>Cadastros</h1>') < h.indexOf('data-stub="RouteTabs"'), 'título primeiro')
+        assert.ok(h.indexOf('data-stub="RouteTabs"') < h.indexOf('data-stub="CadastrosSubAbas"'), '1ª e 2ª fileiras')
+        assert.ok(!h.includes(`>${nome}</h1>`), `${aba}: o nome da sub-aba não se repete`)
+        assert.doesNotMatch(h, /page-header/, 'sem o PageHeader')
+        const barra = h.slice(h.indexOf('data-cadastros-barra'), h.indexOf('<table'))
+        const ordem = ['data-acao="layout"', 'data-acao="excel"', 'data-acao="atualizar"'].map((t) => barra.indexOf(t))
+        assert.ok(ordem.every((i, k) => i > 0 && (k === 0 || i > ordem[k - 1])), `${aba}: Layout | Excel | Atualizar`)
+        assert.equal(barra.includes('data-acao="novo-cadastro"'), role === 'admin', `${aba}: + Novo cadastro só do administrador`)
+        assert.ok(h.indexOf('data-cadastros-barra') < h.indexOf('<table'), 'a barra antes da tabela')
+      }
+    }
     // Produtos modelo
     {
       const h = await paginaHtml({ aba: 'produtos-modelo' })
       cab(h)
       semBorda(h)
-      assert.match(h, /<div class="rounded border-\[0\.75px\] overflow-auto max-h-\[calc\(100vh-220px\)\] max-w-3xl">/)
+      assert.match(h, /<div class="rounded border-\[0\.75px\] overflow-x-auto lg:overflow-auto lg:max-h-\[max\(240px,calc\(100vh-290px\)\)\] max-w-3xl">/)
       const t = ths(h)
       assert.deepEqual(t.map((x) => x.texto), ['Centro de custo', 'Nome', 'Ações'])
       assert.ok(esquerda(t[0].cls), 'Centro de custo à esquerda')
@@ -1403,7 +1453,7 @@ async function paginaHtml({ aba, role = 'admin', extra = [], comCidade = false }
         assert.ok(esquerda(cd.tds[0].cls) && centro(cd.tds[1].cls), '".cd" à esquerda, "Saltinho" no centro')
         assert.ok(!cd.tds[1].cls.includes('text-xs') && !cd.tds[1].cls.includes('font-medium'), '12px/400 da classe comum')
         assert.equal(linhaHtml(h, '.sp').tds[1].texto, '—', 'vazia: "—"')
-        assert.match(h, /<div class="rounded border-\[0\.75px\] overflow-auto max-h-\[calc\(100vh-220px\)\] max-w-3xl">/, 'a largura não muda')
+        assert.match(h, /<div class="rounded border-\[0\.75px\] overflow-x-auto lg:overflow-auto lg:max-h-\[max\(240px,calc\(100vh-290px\)\)\] max-w-3xl">/, 'a largura não muda')
       }
       for (const aba of ['produtos-cor', 'produtos-composicao', 'categoria-venda']) {
         const o = await paginaHtml({ aba, extra, comCidade: true })

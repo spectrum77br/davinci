@@ -18,7 +18,9 @@
 // venda. Desmarcar só sem categoria de venda, conta ou linha; recusado, a mensagem do servidor
 // aparece e a caixinha volta marcada. As linhas ficam em A–Z (só na tela). Barra: Atualizar (mesmo
 // efeito do botão de antes) | + Novo cadastro, no tamanho da barra de Cadastros › Produtos.
-import { TABS_CADASTROS } from '~/lib/navGroups'
+// M-413 (Harry 03/12/2026): o topo é o de Cadastros (components/CadastrosTopo.vue): título
+// "Cadastros", as duas fileiras e a barra Atualizar | + Novo cadastro, da esquerda. Saiu o título
+// "Centro de custo". A tabela é a de antes; só a moldura muda.
 import { AlertCircle, Loader2, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-vue-next'
 
 definePageMeta({
@@ -207,23 +209,24 @@ async function confirmarExclusao() {
 </script>
 
 <template>
-  <div class="space-y-4">
-    <RouteTabs :tabs="TABS_CADASTROS" />
-    <CadastrosSubAbas />
-    <PageHeader title="Centro de custo">
+  <div class="space-y-[13px]">
+    <!-- M-413 (03/12/2026): o topo de Cadastros (components/CadastrosTopo.vue): o título
+         "Cadastros", as duas fileiras e a barra. Saiu o título "Centro de custo" (a fileira já diz
+         qual é). A raiz com 13px entre os blocos: a moldura da tabela fica 13px abaixo da barra. -->
+    <CadastrosTopo>
+      <CadastrosSubAbas />
       <!-- M-153: Atualizar (o botão de recarga de antes, mesmo efeito) | + Novo cadastro, no tamanho da barra
-           de Cadastros › Produtos (btn btn-sm h-7 py-0: 12px, peso 500, 28px, raio 8px). -->
-      <template #actions>
-        <div class="flex flex-wrap items-center gap-2" data-barra-centros>
-          <button class="btn btn-sm btn-ghost h-7 py-0" :disabled="loading" data-acao="atualizar" @click="load">
-            <RefreshCw class="size-4 mr-1" :class="{ 'animate-spin': loading }" /> Atualizar
-          </button>
-          <button v-if="isAdmin" class="btn btn-sm btn-primary h-7 py-0" data-acao="novo-cadastro" @click="abrirCadastro()">
-            <Plus class="size-4 mr-1" /> Novo cadastro
-          </button>
-        </div>
+           de Cadastros › Produtos (btn btn-sm h-7 py-0: 12px, peso 500, 28px, raio 8px). M-413: da
+           esquerda, os dois cheios na cor do tema. -->
+      <template #barra>
+        <button class="btn btn-sm btn-primary h-7 py-0" :disabled="loading" data-acao="atualizar" @click="load">
+          <RefreshCw class="size-4 mr-1" :class="{ 'animate-spin': loading }" /> Atualizar
+        </button>
+        <button v-if="isAdmin" class="btn btn-sm btn-primary h-7 py-0" data-acao="novo-cadastro" @click="abrirCadastro()">
+          <Plus class="size-4 mr-1" /> Novo cadastro
+        </button>
       </template>
-    </PageHeader>
+    </CadastrosTopo>
 
     <div v-if="error" class="rounded border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm text-destructive flex items-center gap-2">
       <AlertCircle class="h-4 w-4" /> {{ error }}
@@ -238,8 +241,11 @@ async function confirmarExclusao() {
          M-136: "Tabela de contas" (só texto, sem clique) antes de Ações. Vazio (centro sem raiz)
          aparece como "—". M-153: "Tabela de Preços" entre Nome e Tabela de contas, com 144px e a
          caixinha de 16px no meio; Nome e Tabela de contas dividem o resto em partes iguais
-         (table-fixed: as colunas sem largura no colgroup ficam com a mesma). -->
-    <div class="rounded border-[0.75px] overflow-auto max-h-[calc(100vh-220px)] max-w-3xl">
+         (table-fixed: as colunas sem largura no colgroup ficam com a mesma).
+         M-413 (03/12/2026): só a moldura muda — 13px abaixo da barra; a partir de 1024px rola por
+         dentro com o cabeçalho parado, até calc(100vh − 290px) e nunca menos de 240px; abaixo
+         disso a página rola. -->
+    <div class="rounded border-[0.75px] overflow-x-auto lg:overflow-auto lg:max-h-[max(240px,calc(100vh-290px))] max-w-3xl">
       <table class="tabela-padrao w-full table-fixed text-sm border-collapse">
         <colgroup>
           <col />

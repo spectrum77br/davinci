@@ -146,13 +146,18 @@ const tpl = descriptor.template.content
 const script = descriptor.scriptSetup.content
 {
   assert.match(script, /definePageMeta\(\{\s*path: '\/cadastros\/pedidos-transicoes',\s*middleware: \['permission'\],\s*permission: \{ resource: 'cadastro_produtos', action: 'view' \},\s*\}\)/)
-  assert.match(tpl, /<RouteTabs :tabs="TABS_CADASTROS" \/>\s*<CadastrosSubAbas \/>\s*<PageHeader title="Pedidos transições">/, 'as duas fileiras e o título, sem frase')
-  assert.doesNotMatch(tpl, /<PageHeader[^>]*description/)
+  // M-413: o topo de Cadastros (título "Cadastros" + 1ª fileira) com a 2ª fileira e a barra; sem
+  // RouteTabs nem PageHeader (saiu o título "Pedidos transições").
+  assert.match(tpl, /^\s*<div class="space-y-\[13px\]">\s*(<!--[\s\S]*?-->\s*)?<CadastrosTopo>\s*<CadastrosSubAbas \/>/, 'o topo com as duas fileiras')
+  assert.doesNotMatch(tpl, /<RouteTabs\b|<PageHeader\b/)
+  assert.doesNotMatch(script, /TABS_CADASTROS|PopoverAnchor/)
   // Nenhum texto novo cita o sistema de hoje nem diz "loja".
   assert.doesNotMatch(fonte, /bling|loja/i)
   // A barra: Layout | Excel | Atualizar | + Novo cadastro, todos btn btn-sm h-7 py-0.
-  const acoes = tpl.slice(tpl.indexOf('<template #actions>'), tpl.indexOf('</template>', tpl.indexOf('<template #actions>')))
-  const barra = acoes.slice(acoes.indexOf('data-barra-transicoes'), acoes.indexOf('</PopoverAnchor>'))
+  const acoes = tpl.slice(tpl.indexOf('<template #barra>'), tpl.indexOf('</template>', tpl.indexOf('<template #barra>')))
+  assert.ok(acoes.length > 0, 'a barra no slot do topo')
+  // M-413: a barra são os botões antes do menu do Layout (o espaço e a quebra vêm do CadastrosTopo).
+  const barra = acoes.slice(0, acoes.indexOf('<PopoverPortal>'))
   const ordem = ['Layout', '> Excel', '> Atualizar', '> Novo cadastro'].map((t) => barra.indexOf(t))
   assert.ok(ordem.every((i, k) => i > 0 && (k === 0 || i > ordem[k - 1])), 'Layout, Excel, Atualizar, + Novo cadastro')
   const botoes = [...barra.matchAll(/<button\b[^>]*>/g)].map((m) => m[0])
@@ -162,11 +167,14 @@ const script = descriptor.scriptSetup.content
   assert.match(barra, /<button\s+type="button"\s+class="btn btn-sm h-7 py-0"\s+:class="\{ 'border-primary bg-primary text-primary-foreground hover:bg-primary\/90 hover:text-primary-foreground': filtroLigado \}"\s+data-acao="layout"\s*>\s*Layout\s*<ChevronDown class="h-3 w-3 ml-1" \/>/, 'Layout ▾ cheio na cor do tema quando filtra')
   assert.doesNotMatch(barra, /border-blue-400/)
   assert.match(barra, /<button\s+class="btn btn-sm h-7 py-0"\s+:disabled="!linhas\.length"\s+title="Baixar todas as informações desta tabela"\s+data-acao="excel"\s+@click="baixarExcel"\s*>\s*<Download class="h-4 w-4 mr-1" \/> Excel/)
-  assert.match(barra, /<button class="btn btn-sm btn-ghost h-7 py-0" :disabled="loading" data-acao="atualizar" @click="load">\s*<RefreshCw[^>]*\/> Atualizar/)
-  assert.match(barra, /<button v-if="podeEditar" class="btn btn-sm btn-primary h-7 py-0" data-acao="novo-cadastro" @click="abrirCadastro\(\)">\s*<Plus /, '+ Novo cadastro azul, só para quem mexe')
-  // O menu do Layout: o do molde.
-  assert.match(acoes, /<PopoverAnchor as-child>/)
-  assert.match(acoes, /align="end"/)
+  // M-413: Atualizar cheio na cor do tema (o mesmo efeito e o mesmo símbolo).
+  assert.match(barra, /<button class="btn btn-sm btn-primary h-7 py-0" :disabled="loading" data-acao="atualizar" @click="load">\s*<RefreshCw[^>]*\/> Atualizar/)
+  assert.doesNotMatch(barra, /btn-ghost/)
+  assert.match(barra, /<button v-if="podeEditar" class="btn btn-sm btn-primary h-7 py-0" data-acao="novo-cadastro" @click="abrirCadastro\(\)">\s*<Plus /, '+ Novo cadastro na cor do tema, só para quem mexe')
+  // O menu do Layout: o do molde. M-413: preso no botão (sem âncora), alinhado à esquerda dele.
+  assert.doesNotMatch(tpl, /PopoverAnchor/)
+  assert.match(acoes, /side="bottom"\s+align="start"\s+:side-offset="4"\s+:collision-padding="8"\s+data-menu-layout/)
+  assert.doesNotMatch(acoes, /align="end"/)
   assert.match(acoes, /data-menu-layout[\s\S]{0,40}class="z-\[70\] max-w-\[calc\(100vw-16px\)\][^"]*rounded-md border bg-background p-2 shadow-lg"/)
   assert.match(acoes, /class="px-1 pb-1 text-\[11px\] font-semibold">\{\{ f\.titulo \}\}/)
   // M-241: Marcar todas · Limpar na cor do tema (text-primary = --tema-texto); caixinhas accent-primary.
@@ -183,7 +191,9 @@ const script = descriptor.scriptSetup.content
   ])
   for (const m of ths) assert.match(m[0], /<th class="px-2 py-2">/, 'cabeçalho só com o recuo (letra, cor e alinhamento da classe comum)')
   assert.match(tpl, /<thead class="sticky top-0 z-10">/, 'sem o fundo cinza')
-  assert.match(tpl, /<div class="rounded border-\[0\.75px\] overflow-auto max-h-\[calc\(100vh-220px\)\] max-w-5xl" data-tabela-transicoes>/, 'uma moldura só, por fora')
+  // M-413: rola por dentro (cabeçalho parado) só a partir de 1024px, até 100vh − 290px e nunca
+  // menos de 240px.
+  assert.match(tpl, /<div class="rounded border-\[0\.75px\] overflow-x-auto lg:overflow-auto lg:max-h-\[max\(240px,calc\(100vh-290px\)\)\] max-w-5xl" data-tabela-transicoes>/, 'uma moldura só, por fora')
   // Simetria: table-fixed; as duas situações sem largura (dividem o resto); as três ações iguais.
   assert.match(tpl, /<table class="tabela-padrao w-full min-w-\[840px\] table-fixed text-sm border-collapse">/)
   const cols = [...tpl.matchAll(/<col\b([^>]*)\/>/g)].map((m) => m[1].trim())
@@ -235,6 +245,15 @@ const PageHeader = (() => {
   new Function('require', 'module', 'exports', transpile(s.content))(requerer, mod, mod.exports)
   return mod.exports.default
 })()
+// M-413: o CadastrosTopo DE VERDADE (não uma caixa vazia): o título, as fileiras e a barra.
+const CadastrosTopo = (() => {
+  const { descriptor: d, errors: e } = parse(ler('../components/CadastrosTopo.vue'), { filename: 'CadastrosTopo.vue' })
+  assert.deepEqual(e, [])
+  const s = compileScript(d, { id: 'ct', inlineTemplate: true })
+  const mod = { exports: {} }
+  new Function('require', 'module', 'exports', transpile(s.content))(requerer, mod, mod.exports)
+  return mod.exports.default
+})()
 const semComentarios = (html) => html.replace(/<!--[\s\S]*?-->/g, '')
 
 async function pagina({ role = 'admin', respostas = {}, lista = LISTA, podeEditar = role === 'admin' } = {}) {
@@ -276,6 +295,7 @@ async function pagina({ role = 'admin', respostas = {}, lista = LISTA, podeEdita
     const a = Vue.createSSRApp({ render: () => Vue.h(Vue.Suspense, null, { default: () => Vue.h(raiz) }) })
     a.config.warnHandler = () => {}
     a.component('PageHeader', PageHeader)
+    a.component('CadastrosTopo', CadastrosTopo)
     for (const n of ['RouteTabs', 'CadastrosSubAbas']) {
       a.component(n, { inheritAttrs: false, setup: (_, { slots }) => () => Vue.h('span', { 'data-stub': n }, slots.default?.()) })
     }
@@ -315,8 +335,18 @@ const tabelaDe = (h) => h.slice(h.indexOf('data-tabela-transicoes'), h.indexOf('
     assert.equal(estado.podeEditar, true)
     assert.deepEqual(estado.transicoesVisiveis, estado.linhas, 'sem filtro: todas')
     const h = await html()
-    assert.match(h, /<h1 class="page-header-title text-xl sm:text-\[22px\] font-semibold[^"]*">Pedidos transições<\/h1>/, 'título 22px/600')
-    assert.doesNotMatch(h, /page-header-description/, 'sem frase')
+    // M-413: o título é "Cadastros" (uma vez, 22px/600), sem o nome da sub-aba nem frase; a barra
+    // Layout | Excel | Atualizar | + Novo cadastro antes da moldura.
+    assert.equal((h.match(/<h1\b/g) || []).length, 1, 'um título só')
+    assert.match(h, /<h1 class="cadastros-topo-titulo text-xl sm:text-\[22px\] font-semibold tracking-tight leading-tight"[^>]*>Cadastros<\/h1>/, 'título "Cadastros" 22px/600')
+    assert.ok(!h.includes('>Pedidos transições</h1>'), 'o nome da sub-aba não se repete')
+    assert.doesNotMatch(h, /page-header/, 'sem o PageHeader e sem frase')
+    assert.ok(h.indexOf('>Cadastros</h1>') < h.indexOf('data-stub="RouteTabs"') && h.indexOf('data-stub="RouteTabs"') < h.indexOf('data-stub="CadastrosSubAbas"'), 'título, 1ª e 2ª fileiras')
+    {
+      const barraH = h.slice(h.indexOf('data-cadastros-barra'), h.indexOf('data-tabela-transicoes'))
+      const ordemH = ['data-acao="layout"', 'data-acao="excel"', 'data-acao="atualizar"', 'data-acao="novo-cadastro"'].map((t) => barraH.indexOf(t))
+      assert.ok(ordemH.every((i, k) => i > 0 && (k === 0 || i > ordemH[k - 1])), 'Layout | Excel | Atualizar | + Novo cadastro')
+    }
     const tab = tabelaDe(h)
     const linhasHtml = [...tab.matchAll(/<tr class="h-8"[^>]*data-transicao="([^"]+)"/g)].map((m) => m[1].replace(/&gt;/g, '>'))
     assert.deepEqual(linhasHtml, pares(estado.linhas), 'as 38 na tela, na ordem')

@@ -101,10 +101,13 @@
 // M-361 (03/12/2026): na Tag de envio, "Cidade" (de onde a tag sai) na tabela, no Excel, no Novo
 // cadastro e no lápis. Só com `tag_com_cidade` na lista (a tabela já no banco); sem ele, tudo como
 // antes.
-import { TABS_CADASTROS, TABS_CADASTROS_GRUPO } from '~/lib/navGroups'
+// M-413 (Harry 03/12/2026): o topo é o de Cadastros (components/CadastrosTopo.vue): título
+// "Cadastros", as duas fileiras e a barra Layout | Excel | Atualizar | + Novo cadastro, da esquerda
+// (Atualizar e Novo cadastro cheios na cor do tema; o menu do Layout abre alinhado à esquerda do
+// botão). Saiu o título com o nome da sub-aba. A tabela é a de antes; só a moldura muda.
 import { isoToday } from '~/lib/date'
 import { AlertCircle, ChevronDown, Download, Loader2, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-vue-next'
-import { PopoverAnchor, PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
+import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 
 definePageMeta({
   path: '/cadastros/:aba(produtos-categoria|produtos-composicao|produtos-condicoes|produtos-cor|produtos-modelo|tag-envio|categoria-venda)',
@@ -199,9 +202,6 @@ const abaComCentro = computed(() => abaEhVenda.value || CHAVES_COM_CENTRO.includ
 const abaComEstrutura = computed(() => chaveDaAba.value === CHAVE_COMPOSICAO)
 // A ordem da sub-aba: A–Z; na Produtos composição e na Produtos modelo, com o número na ordem.
 const ordemDaAba = computed(() => (CHAVES_NUMERO_NA_ORDEM.includes(chaveDaAba.value) ? azNumero : az))
-const titulo = computed(
-  () => TABS_CADASTROS_GRUPO.find((t) => t.to === `/cadastros/${subAba.value}`)?.label ?? 'Produtos',
-)
 
 const tipos = ref<Tipo[]>([])
 const cadastros = ref<Cadastro[]>([])
@@ -748,52 +748,51 @@ async function confirmarExclusao() {
 </script>
 
 <template>
-  <div class="space-y-4">
-    <RouteTabs :tabs="TABS_CADASTROS" />
-    <CadastrosSubAbas />
-    <!-- M-148: o título é o nome da sub-aba (Produtos categoria, Tag de envio, Categoria de venda…). -->
-    <PageHeader :title="titulo">
+  <div class="space-y-[13px]">
+    <!-- M-413 (03/12/2026): o topo de Cadastros (components/CadastrosTopo.vue): o título
+         "Cadastros", a 1ª fileira, a 2ª (o grupo Cadastros) e a barra. Saiu o título com o nome da
+         sub-aba (a fileira já diz qual é). A raiz com 13px entre os blocos: a moldura da tabela
+         fica 13px abaixo da barra. -->
+    <CadastrosTopo>
+      <CadastrosSubAbas />
       <!-- M-105: Excel | Atualizar | Novo cadastro, no tamanho da barra da Tabela de Preços
-           (btn btn-sm h-7 py-0); cada botão com a cor de antes (Atualizar sem fundo, Novo
-           cadastro azul). M-148: saiu o "+ Novo tipo". -->
-      <template #actions>
+           (btn btn-sm h-7 py-0). M-148: saiu o "+ Novo tipo". M-413: a barra da esquerda, 8px
+           entre os botões; Atualizar e Novo cadastro cheios na cor do tema. -->
+      <template #barra>
         <!-- M-106: o Layout ▾ fica no começo da barra. O menu dele só filtra linhas (uma lista
-             de caixinhas por coluna da sub-aba) e abre alinhado à direita da barra (âncora). -->
+             de caixinhas por coluna da sub-aba). M-413: abre alinhado à esquerda do botão (sem
+             âncora: o próprio botão), sem sair da tela (collision-padding). -->
         <PopoverRoot>
-          <PopoverAnchor as-child>
-            <div class="flex flex-wrap items-center gap-2" data-barra-cadastros>
-              <PopoverTrigger as-child>
-                <button
-                  type="button"
-                  class="btn btn-sm h-7 py-0"
-                  :class="{ 'border-primary bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground': filtroLigado }"
-                  data-acao="layout"
-                >
-                  Layout
-                  <ChevronDown class="h-3 w-3 ml-1" />
-                </button>
-              </PopoverTrigger>
-              <button
-                class="btn btn-sm h-7 py-0"
-                :disabled="!linhasDaAba.length"
-                title="Baixar todas as informações desta tabela"
-                data-acao="excel"
-                @click="baixarExcel"
-              >
-                <Download class="h-4 w-4 mr-1" /> Excel
-              </button>
-              <button class="btn btn-sm btn-ghost h-7 py-0" :disabled="loading" data-acao="atualizar" @click="load">
-                <RefreshCw class="size-4 mr-1" :class="{ 'animate-spin': loading }" /> Atualizar
-              </button>
-              <button v-if="isAdmin" class="btn btn-sm btn-primary h-7 py-0" data-acao="novo-cadastro" @click="abrirCadastro()">
-                <Plus class="size-4 mr-1" /> Novo cadastro
-              </button>
-            </div>
-          </PopoverAnchor>
+          <PopoverTrigger as-child>
+            <button
+              type="button"
+              class="btn btn-sm h-7 py-0"
+              :class="{ 'border-primary bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground': filtroLigado }"
+              data-acao="layout"
+            >
+              Layout
+              <ChevronDown class="h-3 w-3 ml-1" />
+            </button>
+          </PopoverTrigger>
+          <button
+            class="btn btn-sm h-7 py-0"
+            :disabled="!linhasDaAba.length"
+            title="Baixar todas as informações desta tabela"
+            data-acao="excel"
+            @click="baixarExcel"
+          >
+            <Download class="h-4 w-4 mr-1" /> Excel
+          </button>
+          <button class="btn btn-sm btn-primary h-7 py-0" :disabled="loading" data-acao="atualizar" @click="load">
+            <RefreshCw class="size-4 mr-1" :class="{ 'animate-spin': loading }" /> Atualizar
+          </button>
+          <button v-if="isAdmin" class="btn btn-sm btn-primary h-7 py-0" data-acao="novo-cadastro" @click="abrirCadastro()">
+            <Plus class="size-4 mr-1" /> Novo cadastro
+          </button>
           <PopoverPortal>
             <PopoverContent
               side="bottom"
-              align="end"
+              align="start"
               :side-offset="4"
               :collision-padding="8"
               data-menu-layout
@@ -846,7 +845,7 @@ async function confirmarExclusao() {
           </PopoverPortal>
         </PopoverRoot>
       </template>
-    </PageHeader>
+    </CadastrosTopo>
 
     <div v-if="error" class="rounded border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm text-destructive flex items-center gap-2">
       <AlertCircle class="h-4 w-4" /> {{ error }}
@@ -868,8 +867,11 @@ async function confirmarExclusao() {
          12px/400 pretas na letra do sistema (Estrutura também, sem mono), tudo no centro e só a
          1ª coluna à esquerda, só o traço horizontal; uma moldura só, a de fora (0,75px, raio
          4px). Saíram o fundo, a letra, o alinhamento, o traço de cima e o hover próprios, que
-         venciam os comuns. Alturas (24px e 34px) e recuos de antes. -->
-    <div class="rounded border-[0.75px] overflow-auto max-h-[calc(100vh-220px)] max-w-3xl">
+         venciam os comuns. Alturas (24px e 34px) e recuos de antes.
+         M-413 (03/12/2026): só a moldura muda — 13px abaixo da barra; a partir de 1024px rola por
+         dentro com o cabeçalho parado, até calc(100vh − 290px) e nunca menos de 240px; abaixo
+         disso a página rola (aqui só a rolagem de lado, se faltar largura). -->
+    <div class="rounded border-[0.75px] overflow-x-auto lg:overflow-auto lg:max-h-[max(240px,calc(100vh-290px))] max-w-3xl">
       <table class="tabela-padrao w-full text-sm border-collapse">
         <thead class="sticky top-0 z-10">
           <tr>

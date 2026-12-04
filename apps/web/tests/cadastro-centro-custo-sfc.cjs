@@ -13,6 +13,9 @@
 // M-153 (Harry 28/11/2026): coluna "Tabela de Preços" (caixinha) entre Nome e Tabela de contas;
 // Celular, Eletro e Mala marcados e travados; só admin marca/desmarca (grava na hora; recusado, a
 // caixinha volta); linhas em A–Z; barra Atualizar | + Novo cadastro no tamanho de Cadastros › Produtos.
+// M-413 (03/12/2026): o topo é o CadastrosTopo (título "Cadastros", as duas fileiras e a barra
+// Atualizar | + Novo cadastro, os dois cheios na cor do tema); saiu o título "Centro de custo"; a
+// moldura rola por dentro só a partir de 1024px.
 // Só dados FALSOS; nenhuma rede.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -65,14 +68,20 @@ const script = descriptor.scriptSetup.content
   assert.match(script, /permission: \{ resource: 'cadastro_produtos', action: 'view' \}/)
   // M-148: a página mora em /cadastros/centro-custo, com a segunda fileira (grupo Cadastros) embaixo da primeira.
   assert.match(script, /path: '\/cadastros\/centro-custo',/)
-  assert.match(tpl, /<RouteTabs :tabs="TABS_CADASTROS" \/>\s*<CadastrosSubAbas \/>/)
-  assert.match(tpl, /<PageHeader title="Centro de custo">/, 'título, sem descrição')
-  assert.doesNotMatch(tpl, /<PageHeader[^>]*description/)
-  const acoes = tpl.slice(tpl.indexOf('<template #actions>'), tpl.indexOf('</template>', tpl.indexOf('<template #actions>')))
+  // M-413: o topo de Cadastros (título "Cadastros" + 1ª fileira) com a 2ª fileira e a barra; sem
+  // RouteTabs nem PageHeader na página (saiu o título "Centro de custo").
+  assert.match(tpl, /^\s*<div class="space-y-\[13px\]">\s*(<!--[\s\S]*?-->\s*)?<CadastrosTopo>\s*<CadastrosSubAbas \/>/)
+  assert.doesNotMatch(tpl, /<RouteTabs\b|<PageHeader\b/)
+  assert.doesNotMatch(script, /TABS_CADASTROS/)
+  const acoes = tpl.slice(tpl.indexOf('<template #barra>'), tpl.indexOf('</template>', tpl.indexOf('<template #barra>')))
+  assert.ok(acoes.length > 0, 'a barra no slot do topo')
   // M-153: "recarregar" virou "Atualizar" (mesmo efeito); botões btn-sm de 28px (12px/500, raio 8px).
   assert.doesNotMatch(tpl, /recarregar/)
   assert.ok(acoes.indexOf('Atualizar') > 0 && acoes.indexOf('Atualizar') < acoes.indexOf('Novo cadastro'), 'Atualizar, + Novo cadastro')
-  assert.match(acoes, /<button class="btn btn-sm btn-ghost h-7 py-0" :disabled="loading" data-acao="atualizar" @click="load">/)
+  // M-413: só os dois botões, Atualizar cheio na cor do tema (como o Novo cadastro).
+  assert.equal((acoes.match(/<button\b/g) || []).length, 2)
+  assert.match(acoes, /<button class="btn btn-sm btn-primary h-7 py-0" :disabled="loading" data-acao="atualizar" @click="load">\s*<RefreshCw/)
+  assert.doesNotMatch(acoes, /btn-ghost/)
   assert.doesNotMatch(tpl, /Novo tipo/, 'sem + Novo tipo')
   assert.match(acoes, /<button v-if="isAdmin" class="btn btn-sm btn-primary h-7 py-0" data-acao="novo-cadastro"/, 'Novo cadastro azul e só admin')
   const ths = [...tpl.matchAll(/<th\b[^>]*>([^<]*)<\/th>/g)]
@@ -125,9 +134,9 @@ const script = descriptor.scriptSetup.content
   }
   // M-241 (02/12/2026): esta tabela e a de Cadastros › Produtos no mesmo padrão do tema: uma
   // moldura só, por fora (0,75px, raio 4px), e o thead sem fundo próprio (o cabeçalho vem da
-  // .tabela-padrao).
+  // .tabela-padrao). M-413: rola por dentro só a partir de 1024px (max(240px, 100vh − 290px)).
   for (const trecho of [
-    '<div class="rounded border-[0.75px] overflow-auto max-h-[calc(100vh-220px)] max-w-3xl">',
+    '<div class="rounded border-[0.75px] overflow-x-auto lg:overflow-auto lg:max-h-[max(240px,calc(100vh-290px))] max-w-3xl">',
     '<thead class="sticky top-0 z-10">',
   ]) {
     assert.ok(tpl.includes(trecho), trecho)

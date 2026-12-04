@@ -21,10 +21,13 @@
 // Letras do padrão (M-172 item 8): título 22px/600 (PageHeader); botões 12px/500, 28px; cabeçalho
 // 11px/600 em cinza-claro; célula 12px; linha 32px; caixinha 16px; moldura a do molde; janela:
 // título 16px/600, rótulos 11px/600, campos 28px; menu do campo 256px.
-import { TABS_CADASTROS } from '~/lib/navGroups'
+// M-413 (Harry 03/12/2026): o topo é o de Cadastros (components/CadastrosTopo.vue): título
+// "Cadastros", as duas fileiras e a barra Layout | Excel | Atualizar | + Novo cadastro, da esquerda
+// (Atualizar e Novo cadastro cheios na cor do tema; o menu do Layout abre alinhado à esquerda do
+// botão). Saiu o título "Pedidos transições". A tabela é a de antes; só a moldura muda.
 import { isoToday } from '~/lib/date'
 import { AlertCircle, ChevronDown, Download, Loader2, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-vue-next'
-import { PopoverAnchor, PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
+import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 
 definePageMeta({
   path: '/cadastros/pedidos-transicoes',
@@ -401,49 +404,48 @@ async function confirmarExclusao() {
 </script>
 
 <template>
-  <div class="space-y-4">
-    <RouteTabs :tabs="TABS_CADASTROS" />
-    <CadastrosSubAbas />
-    <PageHeader title="Pedidos transições">
+  <div class="space-y-[13px]">
+    <!-- M-413 (03/12/2026): o topo de Cadastros (components/CadastrosTopo.vue): o título
+         "Cadastros", as duas fileiras e a barra. Saiu o título "Pedidos transições" (a fileira já
+         diz qual é). A raiz com 13px entre os blocos: a moldura da tabela fica 13px abaixo da barra. -->
+    <CadastrosTopo>
+      <CadastrosSubAbas />
       <!-- Layout | Excel | Atualizar | + Novo cadastro, no tamanho da barra do molde (btn btn-sm
-           h-7 py-0: 12px, peso 500, 28px). O menu do Layout só filtra linhas e abre alinhado à
-           direita da barra (âncora). -->
-      <template #actions>
+           h-7 py-0: 12px, peso 500, 28px). O menu do Layout só filtra linhas. M-413: a barra da
+           esquerda; Atualizar e Novo cadastro cheios na cor do tema; o menu abre alinhado à
+           esquerda do botão (sem âncora: o próprio botão), sem sair da tela. -->
+      <template #barra>
         <PopoverRoot>
-          <PopoverAnchor as-child>
-            <div class="flex flex-wrap items-center gap-2" data-barra-transicoes>
-              <PopoverTrigger as-child>
-                <button
-                  type="button"
-                  class="btn btn-sm h-7 py-0"
-                  :class="{ 'border-primary bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground': filtroLigado }"
-                  data-acao="layout"
-                >
-                  Layout
-                  <ChevronDown class="h-3 w-3 ml-1" />
-                </button>
-              </PopoverTrigger>
-              <button
-                class="btn btn-sm h-7 py-0"
-                :disabled="!linhas.length"
-                title="Baixar todas as informações desta tabela"
-                data-acao="excel"
-                @click="baixarExcel"
-              >
-                <Download class="h-4 w-4 mr-1" /> Excel
-              </button>
-              <button class="btn btn-sm btn-ghost h-7 py-0" :disabled="loading" data-acao="atualizar" @click="load">
-                <RefreshCw class="size-4 mr-1" :class="{ 'animate-spin': loading }" /> Atualizar
-              </button>
-              <button v-if="podeEditar" class="btn btn-sm btn-primary h-7 py-0" data-acao="novo-cadastro" @click="abrirCadastro()">
-                <Plus class="size-4 mr-1" /> Novo cadastro
-              </button>
-            </div>
-          </PopoverAnchor>
+          <PopoverTrigger as-child>
+            <button
+              type="button"
+              class="btn btn-sm h-7 py-0"
+              :class="{ 'border-primary bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground': filtroLigado }"
+              data-acao="layout"
+            >
+              Layout
+              <ChevronDown class="h-3 w-3 ml-1" />
+            </button>
+          </PopoverTrigger>
+          <button
+            class="btn btn-sm h-7 py-0"
+            :disabled="!linhas.length"
+            title="Baixar todas as informações desta tabela"
+            data-acao="excel"
+            @click="baixarExcel"
+          >
+            <Download class="h-4 w-4 mr-1" /> Excel
+          </button>
+          <button class="btn btn-sm btn-primary h-7 py-0" :disabled="loading" data-acao="atualizar" @click="load">
+            <RefreshCw class="size-4 mr-1" :class="{ 'animate-spin': loading }" /> Atualizar
+          </button>
+          <button v-if="podeEditar" class="btn btn-sm btn-primary h-7 py-0" data-acao="novo-cadastro" @click="abrirCadastro()">
+            <Plus class="size-4 mr-1" /> Novo cadastro
+          </button>
           <PopoverPortal>
             <PopoverContent
               side="bottom"
-              align="end"
+              align="start"
               :side-offset="4"
               :collision-padding="8"
               data-menu-layout
@@ -497,7 +499,7 @@ async function confirmarExclusao() {
           </PopoverPortal>
         </PopoverRoot>
       </template>
-    </PageHeader>
+    </CadastrosTopo>
 
     <div v-if="error" class="rounded border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm text-destructive flex items-center gap-2">
       <AlertCircle class="h-4 w-4" /> {{ error }}
@@ -513,8 +515,11 @@ async function confirmarExclusao() {
          linha com o mouse na cor do tema, células brancas 12px/400 pretas, tudo no centro e só a
          Situação de origem à esquerda, sem linha vertical; uma moldura só, a de fora (0,75px, raio
          4px); as caixinhas na cor do tema (accent-primary). Saíram a borda, o fundo cinza, o
-         hover e o alinhamento próprios das células, que venciam os comuns. -->
-    <div class="rounded border-[0.75px] overflow-auto max-h-[calc(100vh-220px)] max-w-5xl" data-tabela-transicoes>
+         hover e o alinhamento próprios das células, que venciam os comuns.
+         M-413 (03/12/2026): só a moldura muda — 13px abaixo da barra; a partir de 1024px rola por
+         dentro com o cabeçalho parado, até calc(100vh − 290px) e nunca menos de 240px; abaixo
+         disso a página rola (aqui só a rolagem de lado dos 840px). -->
+    <div class="rounded border-[0.75px] overflow-x-auto lg:overflow-auto lg:max-h-[max(240px,calc(100vh-290px))] max-w-5xl" data-tabela-transicoes>
       <table class="tabela-padrao w-full min-w-[840px] table-fixed text-sm border-collapse">
         <colgroup>
           <col data-coluna="origem" />
