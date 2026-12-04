@@ -95,7 +95,7 @@ for (const cls of [
 
 // ---------------------------------------------------------------- script setup com tudo falso
 const semImports = (s) => s.replace(/^import[\s\S]*?from\s+'[^']+'\s*$/gm, '')
-const ICONES = ['AlertTriangle', 'Loader2', 'RefreshCw']
+const ICONES = ['AlertTriangle', 'Loader2']
 const apiError = {}
 new Function('exports', transpile(fs.readFileSync(path.join(__dirname, '../lib/apiError.ts'), 'utf8')))(apiError)
 const RETORNO = `return {
@@ -293,7 +293,7 @@ async function run() {
       'KFA | Mala | R$ 5.495,03',
       'Victor | Celular, Eletro | R$ 0,00 | vermelho',
     ])
-    assert.match(texto(html), /^Atualizar 6 contas Conta Centro de custo Saldo Ads Aguiar /)
+    assert.match(texto(html), /^Conta Centro de custo Saldo Ads Aguiar /)
     assert.ok(texto(html).includes('Aguiar Saldo Ads R$ 4.192,51 · clique nas horas para ligar/desligar 0 1 2'), 'em cima do mapa')
 
     // A grade: seg 18–21 ligadas (fim 22 fora); dom 22→2 vira a meia-noite.
@@ -390,7 +390,7 @@ async function run() {
       const x = await montar({ plataforma })
       const html = await tracos(x, plataforma)
       assert.deepEqual(linhas(html), [linha])
-      assert.ok(texto(html).startsWith('Atualizar 1 conta Conta'))
+      assert.ok(texto(html).startsWith('Conta Centro de custo'))
       assert.deepEqual(urls(x.calls), [`GET /api/marketing/horarios?platform=${plataforma}`])
     }
   }
@@ -405,19 +405,29 @@ async function run() {
     props.centros = ['c-mala']
     await esperarTudo()
     assert.deepEqual([nomes(), s.conta.value.nome], [['KFA'], 'KFA'])
+    // O link vai junto: o F5 abre a conta que está na tela, não a escondida.
+    assert.equal(t.route.query.horario, 'kfa')
     assert.deepEqual(urls(t.calls).slice(-2), ['GET /api/marketing/schedules/kfa', 'GET /api/marketing/schedules/kfa/heatmap'])
     assert.ok(linhas(await renderizar(t))[0].startsWith('KFA | Mala'))
     props.centros = ['c-eletro', 'c-mala']
     await esperarTudo()
-    assert.equal(s.conta.value.nome, 'Fiore')
+    assert.deepEqual([s.conta.value.nome, t.route.query.horario], ['Fiore', 'fiore'])
     props.centros = []
     await esperarTudo()
     const html = await renderizar(t)
-    assert.match(texto(html), /^Atualizar 0 contas .* Nenhuma conta\.$/, 'nenhum centro marcado: nem conta nem mapa')
+    assert.match(texto(html), /^Conta Centro de custo Saldo Ads Nenhuma conta\.$/, 'nenhum centro marcado: nem conta nem mapa')
     props.centros = undefined
     await esperarTudo()
     assert.equal(nomes().length, 6, 'sem a prop: todos os centros')
     assert.deepEqual(t.totais, [null, 6, 1, 6, 0, 6])
+    // Voltar ao Horário com a escolhida escondida: o link também é o da conta à vista.
+    const volta = await montar({ centros: ['c-mala'], nuxt: t.nuxt })
+    assert.deepEqual([volta.s.conta.value.nome, volta.route.query.horario], ['KFA', 'kfa'])
+    // Sem conta escolhida, o Layout não escreve no link.
+    const sem = await montar()
+    sem.props.centros = ['c-mala']
+    await esperarTudo()
+    assert.deepEqual(sem.routerCalls, [])
   }
 
   // O `ler` (Atualizar): relê as contas e o mapa, na conta escolhida; se falhar, avisa e a lista fica.

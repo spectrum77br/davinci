@@ -27,6 +27,11 @@ export interface RespostaResumo {
   }[]
 }
 
+/** Os parâmetros da rota do Resumo e do Excel dele. Sem `centros` = todos; [] = nenhum. */
+export function consultaDoResumo(plataforma: PlataformaResumo, modo: ModoResumo, centros?: string[]): string {
+  return new URLSearchParams({ plataforma, modo, ...(centros && { centros: centros.join() }) }).toString()
+}
+
 /** 1234.5 → "1.234,50" (sem "R$"), 1442815 → "1.442.815", 0.27 → "0,27%"; null → "—". */
 export function textoValor(v: number | null | undefined, tipo: Tipo): string {
   if (tipo === 'dinheiro') return dinheiro(v).replace('R$ ', '')

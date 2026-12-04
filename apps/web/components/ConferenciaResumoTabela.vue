@@ -7,7 +7,7 @@ import { useResizeObserver } from '@vueuse/core'
 import { AlertTriangle } from 'lucide-vue-next'
 import { apiErrMsg } from '~/lib/apiError'
 import {
-  colunasDoResumo, corVariacao, medidasDoResumo, textoValor, textoVariacao,
+  colunasDoResumo, consultaDoResumo, corVariacao, medidasDoResumo, textoValor, textoVariacao,
   type ModoResumo, type PlataformaResumo, type RespostaResumo,
 } from '~/lib/conferenciaResumo'
 
@@ -29,9 +29,7 @@ const lendo = ref(false)
 const erro = ref<string | null>(null)
 
 // Texto (e não a lista) para só ler de novo quando muda de verdade.
-const consulta = computed(() => new URLSearchParams({
-  plataforma: props.plataforma, modo: props.modo, ...(props.centros && { centros: props.centros.join() }),
-}).toString())
+const consulta = computed(() => consultaDoResumo(props.plataforma, props.modo, props.centros))
 
 // A consulta da tabela que está na tela.
 const naTela = ref('')

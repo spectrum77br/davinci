@@ -104,12 +104,6 @@ const fileira = (html, dado) => {
     ['shopee,ml', 'shopee'], ['ml,amazon', 'ml'], ['nenhuma', 'shopee'], ['coisa', 'shopee'],
   ]) assert.equal(montar({ query: { conf } }).s.plataforma.value, plataforma, `?conf=${conf}`)
 
-  // Link do Threema de um relatório de outra plataforma: abre a aba dela e o relatório fica no endereço.
-  assert.match(descriptor.template.content, /@outra-plataforma="\(p\) => abrirPlataforma\(p, \[\]\)"/)
-  const threema = montar({ query: { execucao: 'e-ml' } })
-  threema.s.abrirPlataforma('ml', [])
-  assert.deepEqual([threema.s.plataforma.value, threema.trocas], ['ml', [{ execucao: 'e-ml', conf: 'ml' }]])
-
   // Centro de custo novo: as mesmas abas (M-427).
   t.props.departamento = 'brinquedos'
   html = await desenhar(t)

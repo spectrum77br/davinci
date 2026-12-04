@@ -21,7 +21,7 @@ let fila: Promise<unknown> = Promise.resolve()
  * a lista inteira, só com marketing:edit) e as cores em /schedules/{id}/heatmap.
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { AlertTriangle, Loader2, RefreshCw } from 'lucide-vue-next'
+import { AlertTriangle, Loader2 } from 'lucide-vue-next'
 import { apiErrMsg } from '~/lib/apiError'
 
 type PlataformaHorario = 'shopee' | 'ml' | 'amazon' | 'tiktok'
@@ -87,11 +87,19 @@ const conta = computed(() =>
   linhas.value.find((c) => chave(c) === escolhidas.value[props.plataforma]) ?? linhas.value[0] ?? null)
 const contaId = computed(() => conta.value?.horario_id ?? null)
 
-/** A conta fica lembrada e vai para o link (?horario=). */
+/** O link (?horario=) leva a conta que está na tela: é nela que o F5 abre. */
+function escreverLink() {
+  if (conta.value) void router.replace({ query: { ...route.query, horario: chave(conta.value) } })
+}
+/** A conta fica lembrada e vai para o link. */
 function escolherConta(c: Conta) {
   escolhidas.value = { ...escolhidas.value, [props.plataforma]: chave(c) }
-  void router.replace({ query: { ...route.query, horario: chave(c) } })
+  escreverLink()
 }
+// O Layout escondeu a escolhida (ou a trouxe de volta).
+watch(() => props.centros, () => {
+  if (route.query.horario) escreverLink()
+})
 
 // Trocou de plataforma no meio da leitura: a lista velha não escreve na tela.
 let geracaoContas = 0
@@ -320,14 +328,6 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="min-w-0 space-y-4">
-    <!-- até a barra nova (M-427), que usa o evento `contas` e o `ler` -->
-    <div class="flex items-center gap-2">
-      <button type="button" class="btn btn-sm btn-primary h-7 py-0" @click="ler">
-        <RefreshCw class="mr-1 size-4" /> Atualizar
-      </button>
-      <span v-if="total != null" class="text-xs text-muted-foreground">{{ total === 1 ? '1 conta' : `${total} contas` }}</span>
-    </div>
-
     <div
       v-if="erroContas"
       class="flex flex-wrap items-center gap-3 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400"

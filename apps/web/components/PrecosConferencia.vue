@@ -5,8 +5,8 @@
 // Trocar a plataforma mantém a segunda. O conteúdo é do MarketingConferencia.vue.
 //
 // O endereço guarda a plataforma no ?conf= (a Shopee não escreve nada; "ml"
-// continua abrindo o Mercado Livre, como nos links do Threema). O relatório do
-// link (?execucao=) e a conta do Horário (?horario=) saem quando a plataforma muda.
+// continua abrindo o Mercado Livre, como nos links do Threema). O ?execucao= deles
+// e a conta do Horário (?horario=) saem quando a plataforma muda.
 import { ref } from 'vue'
 import { PLATAFORMAS, type Plataforma } from '~/lib/conferencia'
 
@@ -36,13 +36,13 @@ const plataforma = ref<PlataformaDaTela>(plataformaDoLink())
 // O link com a conta do Horário abre nele.
 const subAba = ref<SubAba>(route.query.horario ? 'horario' : 'resumo')
 
-/** Troca a plataforma e o ?conf=, tirando do endereço o que era da outra (`tirar`). */
-function abrirPlataforma(p: PlataformaDaTela, tirar = ['execucao', 'horario', 'seg']) {
+/** Troca a plataforma e o ?conf=, tirando do endereço o que era da outra. */
+function abrirPlataforma(p: PlataformaDaTela) {
   if (p === plataforma.value) return
   plataforma.value = p
   const query: Record<string, any> = { ...route.query, conf: p }
   if (p === 'shopee') delete query.conf
-  for (const k of tirar) delete query[k]
+  for (const k of ['execucao', 'horario', 'seg']) delete query[k]
   void router.replace({ query })
 }
 
@@ -82,9 +82,6 @@ function abrirSubAba(s: SubAba) {
         {{ s.rotulo }}
       </button>
     </div>
-    <MarketingConferencia
-      :plataforma="plataforma" :aba="subAba" :departamento="departamento" :centros="centros"
-      @outra-plataforma="(p) => abrirPlataforma(p, [])"
-    />
+    <MarketingConferencia :plataforma="plataforma" :aba="subAba" :departamento="departamento" :centros="centros" />
   </div>
 </template>

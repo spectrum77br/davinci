@@ -1,47 +1,13 @@
 <script setup lang="ts">
 /**
- * Marketing › Conferência Shopee (06/10/2026).
+ * Tabela de Preços › Conferência (nasceu em Marketing, em 06/10/2026): a barra e o
+ * conteúdo da aba aberta. As abas (a plataforma e Resumo | Horário | Conferência) são
+ * do components/PrecosConferencia.vue. A permissão é a `marketing`.
  *
- * O relatório que o conferencia.js montava à mão, agora no DaVinci: o robô do
- * Mac coleta loja por loja (segunda e quarta, as duas com a semana fechada de
- * domingo a sábado — até 30/10/2026 era terça semanal e quinta parcial, semana
- * segunda a domingo) e o servidor congela o relatório quando a última loja chega. Esta
- * aba LÊ esse relatório congelado (contrato §5) — as contas, os "—" e as cores
- * das variações saem de lib/conferencia.ts, que segue as mesmas regras do
- * Excel/CSV/MD/HTML e do Threema. Enquanto uma rodada coleta, a tela relê a cada
- * 20 s, só com a aba visível e montada.
- *
- * 07/10/2026: o Resumo virou a planilha antiga do dono ("mais ou menos desse
- * jeito"): métrica × (semana × Celular/Eletro/Mala/Geral — ordem da M-23,
- * 23/11/2026), semanas da mais velha pra mais nova, e o bloco Variação
- * (semana atual × anterior) no fim.
- * As linhas e colunas saem de planilhaResumo() (lib/conferencia.ts), o mesmo
- * desenho do Excel e do HTML.
- *
- * 07/10/2026 (tarde): o mesmo relatório para o Mercado Livre e a Amazon — um
- * por marketplace, escolhido no seletor Shopee | Mercado Livre | Amazon (vai
- * pra URL como ?conf=ml / ?conf=amazon; sem nada = Shopee). No ML e na Amazon
- * quem coleta é o servidor (vendas do Bling + Ads pela API), sem AdsPower. O
- * que o marketplace não dá vem em `relatorio.estados` e a célula mostra "não
- * coletado" / "não se aplica" / "aguardando acesso" numa pílula cinza, no
- * lugar do "—" (que continua sendo "faltou o dado").
- *
- * 08/10/2026: as abas Mercado Livre e Shopee da página saíram; o heatmap de
- * horários de cada uma veio pra cá (MarketingHorarios), embaixo do relatório
- * do mesmo marketplace.
- *
- * 04/12/2026 (pedido do Marco): a Conferência saiu do Marketing e virou a
- * sub-aba "Conferência" da Tabela de Preços (pages/pricing/[tab].vue,
- * /pricing/conferencia), que é por departamento. A permissão é a mesma
- * (`marketing`).
- *
- * 04/12/2026 (M-425): a plataforma (Shopee | Mercado Livre | Amazon | TikTok) e
- * o que aparece dela (Resumo | Horário | Conferência) são abas, montadas pelo
- * components/PrecosConferencia.vue. Saíram o menu Relatório, o botão do Threema
- * (quem recebe fica em Cadastros › Envios Threema), Recalcular, o título e os
- * avisos de baixo. O Resumo mostra o semanal pronto mais novo da plataforma (ou
- * o relatório do link, ?execucao=); a rodada coletando não troca a tabela. O
- * TikTok ainda não tem relatório no servidor: mostra tudo "—".
+ *  - Resumo: a tabela é do ConferenciaResumoTabela (M-429); aqui, o andamento da
+ *    rodada que está coletando, relido a cada 20 s só com a aba do navegador à vista;
+ *  - Horário: o MarketingHorarios (M-428);
+ *  - Conferência: as contas (quem entra, grupo e nome).
  *
  * 04/12/2026 (M-427): a barra Layout | Excel | Atualizar | "Atualizado em". O
  * Layout escolhe os centros de custo (abre só com o departamento aberto na Tabela
@@ -49,69 +15,47 @@
  * lugar do Tipo e do Gerar agora.
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import {
-  AlertTriangle, Ban, ChevronDown, ChevronRight, Download, FileCode, FileJson, FileText, Loader2, RefreshCw,
-} from 'lucide-vue-next'
+import { Ban, ChevronDown, ChevronRight, Download, Loader2, RefreshCw } from 'lucide-vue-next'
 import { PopoverClose, PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { apiErrMsg } from '~/lib/apiError'
 import {
   ERROS_CONFERENCIA, GRUPOS_PLANILHA,
-  coletaTerminou, dataHoraBr, ddmm, grupoDoDepartamento, horaBr, infoPlataforma, nomeArquivo, nomeDoCabecalho,
-  planilhaResumo, plataformaValida, rotuloStatusColeta, tituloRelatorio, tomStatusColeta,
-  type Coleta, type ContaConferencia, type Cor, type DetalheExecucao, type ExecucaoResumo, type Formato,
-  type IntegracaoConferencia, type Plataforma, type SemanaPeriodo,
+  coletaTerminou, contasTxt, ddmm, horaBr, infoPlataforma, nomeDoCabecalho,
+  rotuloStatusColeta, tituloRelatorio, tomStatusColeta,
+  type Coleta, type ContaConferencia, type DetalheExecucao, type ExecucaoResumo,
+  type IntegracaoConferencia, type Plataforma,
 } from '~/lib/conferencia'
-import { isoToday } from '~/lib/date'
+import { consultaDoResumo, type ModoResumo, type PlataformaResumo } from '~/lib/conferenciaResumo'
 
 // Quem monta é o components/PrecosConferencia.vue, que tem as abas:
-//  - plataforma: a aba aberta (trocou, a tela troca para o relatório da nova);
+//  - plataforma: a aba aberta (trocou, a tela troca para a nova);
 //  - aba: o que mostrar dela;
 //  - departamento: o aberto na Tabela de Preços (o slug do ?dept=);
 //  - centros: os botões de departamento dela, A–Z: os centros de custo do Layout
 //    (sem /api/segments, a lista fixa da página, sem o segmentId).
 type Centro = { slug: string; nome: string; segmentId: string }
 const props = defineProps<{
-  plataforma: Plataforma | 'tiktok'
+  plataforma: PlataformaResumo
   aba: 'resumo' | 'horario' | 'conferencia'
   departamento?: string
   centros: Centro[]
 }>()
-// O relatório do link é de outro marketplace: quem monta abre a aba dele.
-const emit = defineEmits<{ 'outra-plataforma': [p: Plataforma] }>()
 
 const { api } = useApi()
 const toasts = useToasts()
 const canEdit = useCan('marketing', 'edit')
-const route = useRoute()
-const router = useRouter()
 
 // O prefixo continua o da Shopee (o router é um só): o marketplace vai no
 // ?plataforma= da lista e das contas.
 const BASE = '/api/marketing/conferencia-shopee'
 // Enquanto coleta, relê a cada 20 s (contrato da tela).
 const INTERVALO_ACOMPANHAMENTO = 20_000
-const ID_VALIDO = /^[0-9a-f-]{36}$/i
 
 // Classes por extenso pro Tailwind enxergar (lib/ não é varrido).
-const COR: Record<Cor, string> = {
-  verde: 'text-emerald-600 dark:text-emerald-400',
-  vermelho: 'text-red-600 dark:text-red-400',
-  cinza: 'text-muted-foreground',
-}
 const PILL_TOM: Record<string, string> = {
   ok: 'pill-success', alerta: 'pill-warning', erro: 'pill-danger', andamento: 'pill-info', neutro: 'pill-muted',
 }
 const ROTULO_GRUPO: Record<string, string> = { celular: 'Celular', eletro: 'Eletro', mala: 'Mala' }
-const FORMATOS: { fmt: Formato; rotulo: string; icone: any; dica: string }[] = [
-  { fmt: 'xlsx', rotulo: 'Excel', icone: Download, dica: 'Planilha com as 4 semanas' },
-  { fmt: 'csv', rotulo: 'CSV', icone: FileText, dica: 'Separado por ";" com vírgula decimal (abre no Excel)' },
-  { fmt: 'md', rotulo: 'MD', icone: FileText, dica: 'Texto (Markdown)' },
-  { fmt: 'json', rotulo: 'JSON', icone: FileJson, dica: 'Dados brutos do relatório' },
-  { fmt: 'html', rotulo: 'HTML', icone: FileCode, dica: 'Abre o relatório numa aba nova (dá pra imprimir)' },
-]
-// Na tela só o Excel (pedido de 07/10/2026: "só o resumo"). Os outros formatos
-// seguem na API para quem precisar dos dados.
-const FORMATOS_NA_TELA = FORMATOS.filter((f) => f.fmt === 'xlsx')
 
 // Quem coleta em cada marketplace, nas frases da tela: na Shopee é o robô do
 // Mac pelo AdsPower; no ML e na Amazon é o servidor, pelas APIs e pelo Bling.
@@ -124,9 +68,13 @@ const COLETA_TXT: Record<Plataforma, string> = {
 // ---------- Layout: os centros de custo marcados e o modo de exibição (M-427)
 // Valem para as 4 plataformas e as 3 abas; recarregar a página volta ao padrão.
 
+// O Resumo, o Horário e o Excel filtram pelo id: sem /api/segments não há filtro.
+const temIds = computed(() => props.centros.every((c) => c.segmentId))
 const slugsMarcados = ref<string[]>([])
-const centrosMarcados = computed(() => props.centros.filter((c) => slugsMarcados.value.includes(c.slug)))
+const centrosMarcados = computed(() =>
+  props.centros.filter((c) => !temIds.value || slugsMarcados.value.includes(c.slug)))
 const filtroLigado = computed(() => centrosMarcados.value.length < props.centros.length)
+const idsMarcados = computed(() => (temIds.value ? centrosMarcados.value.map((c) => c.segmentId) : undefined))
 
 function marcarCentros(quais: Centro[]) {
   slugsMarcados.value = quais.map((c) => c.slug)
@@ -136,15 +84,17 @@ watch(() => props.departamento, (slug) => {
   const dele = props.centros.filter((c) => c.slug === slug)
   marcarCentros(dele.length ? dele : props.centros)
 }, { immediate: true })
+// Só o link de uma conta (ou o F5 nela) abre a tela já no Horário: com todos os centros, senão a
+// conta do link podia ficar fora da lista e o mapa aberto seria o de outra.
+if (props.aba === 'horario') marcarCentros(props.centros)
 
-type Modo = 'diario' | 'semanal' | 'quinzenal' | 'mensal'
-const MODOS: { chave: Modo; rotulo: string }[] = [
+const MODOS: { chave: ModoResumo; rotulo: string }[] = [
   { chave: 'diario', rotulo: 'Diário' },
   { chave: 'mensal', rotulo: 'Mensal' },
   { chave: 'quinzenal', rotulo: 'Quinzenal' },
   { chave: 'semanal', rotulo: 'Semanal' },
 ]
-const modo = ref<Modo>('semanal')
+const modo = ref<ModoResumo>('semanal')
 
 // A linha do Layout com as opções à vista (uma por vez).
 const linhaAberta = ref<'centros' | 'modo' | null>(null)
@@ -152,167 +102,81 @@ function abrirLinha(l: 'centros' | 'modo') {
   linhaAberta.value = linhaAberta.value === l ? null : l
 }
 
-// O grupo do relatório, com um centro só marcado.
-const grupo = computed(() => {
-  const [c, outro] = centrosMarcados.value
-  return outro ? null : grupoDoDepartamento(c?.slug)
-})
+// ---------- o Resumo ou o Horário aberto, e o texto cinza da barra de cada um
 
-// ---------- o relatório do Resumo
-
-const execucoes = ref<ExecucaoResumo[]>([])
-const listaCarregada = ref(false)
-const erro = ref<string | null>(null)
-const detalhe = ref<DetalheExecucao | null>(null)
-const carregandoDetalhe = ref(false)
-
-const rel = computed(() => detalhe.value?.relatorio ?? null)
-// A primeira leitura da plataforma (o TikTok não tem o que ler).
-const carregando = computed(() =>
-  props.plataforma !== 'tiktok' && !detalhe.value && (!listaCarregada.value || carregandoDetalhe.value))
-
-// O semanal pronto mais novo da plataforma (parcial e coletando não entram na tabela).
-const semanalPronto = computed(() => execucoes.value.find((e) => e.status === 'pronto' && e.tipo === 'semanal')?.id)
-
-/** A lista das rodadas da plataforma aberta; false = não deu (ou trocou de plataforma no caminho). */
-async function carregarLista(): Promise<boolean> {
-  const p = props.plataforma
-  try {
-    const r = await api<ExecucaoResumo[]>(`${BASE}/execucoes?limite=30&plataforma=${p}`)
-    if (desmontado || p !== props.plataforma) return false
-    const antes = semanalPronto.value
-    execucoes.value = Array.isArray(r) ? r : []
-    // Na releitura: ficou pronto um semanal que a tela ainda não conhecia.
-    if (listaCarregada.value && semanalPronto.value && semanalPronto.value !== antes) semanalNovo()
-    return true
-  } catch (e: any) {
-    if (p === props.plataforma) erro.value = apiErrMsg(e, ERROS_CONFERENCIA)
-    return false
-  }
-}
-
-// Relatório pedido duas vezes seguidas: a resposta velha pode chegar depois da
-// nova. Só a última chamada escreve na tela.
-let geracao = 0
-// O relatório do link que é de outro marketplace, até a aba dele abrir.
-let linkDeOutra = ''
-
-function mostrarSemanal() {
-  if (semanalPronto.value) void carregarRelatorio(semanalPronto.value)
-}
-
-/** Ficou pronto um semanal com a tela aberta: passa a ser o da tabela, no lugar até do relatório do link. */
-function semanalNovo() {
-  toasts.success('Conferência pronta', 'O Resumo já mostra a semana nova.')
-  const { execucao: doLink, ...query } = route.query
-  if (doLink) void router.replace({ query })
-  mostrarSemanal()
-}
-
-async function carregarRelatorio(id: string, doLink = false) {
-  const minha = ++geracao
-  carregandoDetalhe.value = true
-  erro.value = null
-  try {
-    const r = await api<DetalheExecucao>(`${BASE}/execucoes/${encodeURIComponent(id)}`)
-    if (minha !== geracao) return
-    const dele = plataformaValida(r.execucao?.plataforma)
-    if (doLink && dele && dele !== props.plataforma) {
-      linkDeOutra = id
-      return emit('outra-plataforma', dele)
-    }
-    if (doLink && !r.relatorio) return mostrarSemanal()
-    detalhe.value = r
-  } catch (e: any) {
-    if (minha !== geracao) return
-    // Link de uma rodada que não existe mais: o semanal mais novo no lugar.
-    if (doLink && e?.statusCode === 404) return mostrarSemanal()
-    detalhe.value = null
-    erro.value = apiErrMsg(e, ERROS_CONFERENCIA)
-  } finally {
-    if (minha === geracao) carregandoDetalhe.value = false
-  }
-}
-
-/** `pedida`: o relatório do link (?execucao=, o do aviso do Threema). */
-async function iniciar(pedida = String(route.query.execucao || '')) {
-  const p = props.plataforma
-  erro.value = null
-  listaCarregada.value = false
-  if (p === 'tiktok') return
-  const leu = await carregarLista()
-  // Trocou de plataforma enquanto lia: quem manda agora é o iniciar() da nova.
-  if (p !== props.plataforma) return
-  listaCarregada.value = true
-  if (leu) void (ID_VALIDO.test(pedida) ? carregarRelatorio(pedida, true) : mostrarSemanal())
-}
-
-/** Relê a lista; se a tela estava em "Não consegui carregar", começa de novo. */
-async function reler() {
-  if (erro.value && !detalhe.value) await iniciar()
-  else await carregarLista()
-}
-
-// Trocou a aba da plataforma: tudo da outra sai da tela (lista, relatório,
-// andamento) e entra o semanal mais novo desta, ou o relatório do link que
-// trouxe a pessoa para cá.
-watch(() => props.plataforma, () => {
-  const pedida = linkDeOutra
-  linkDeOutra = ''
-  geracao++
-  execucoes.value = []
-  detalhe.value = null
-  carregandoDetalhe.value = false
-  void iniciar(pedida)
-})
+const aberta = ref<{ ler: () => unknown } | null>(null)
+const atualizadoEm = ref('')
+const contasNoHorario = ref<number | null>(null)
 
 // ---------- a rodada coletando (relê a cada 20 s, só com a aba visível)
 
-const emAndamento = computed(() => execucoes.value.find((e) => e.status === 'coletando') ?? null)
+const rodada = ref<string | null>(null)
 const andamento = ref<DetalheExecucao | null>(null)
 const coletas = computed<Coleta[]>(() => andamento.value?.coletas ?? [])
+
+// Só a última leitura pedida vale: a atrasada apagaria a rodada que acabou de começar.
+let leituraRodada = 0
+/** A rodada que está coletando na plataforma aberta (o TikTok ainda não tem). */
+async function acharRodada() {
+  const minha = ++leituraRodada
+  const p = props.plataforma
+  if (p === 'tiktok') return
+  try {
+    const r = await api<ExecucaoResumo[]>(`${BASE}/execucoes?limite=30&plataforma=${p}`)
+    if (!desmontado && minha === leituraRodada) rodada.value = r.find((e) => e.status === 'coletando')?.id ?? null
+  } catch {
+    // Só o andamento não aparece: a tabela é lida à parte.
+  }
+}
 
 let timer: number | undefined
 let desmontado = false
 async function acompanhar() {
   window.clearTimeout(timer)
-  const id = emAndamento.value?.id
+  const id = rodada.value
   if (andamento.value?.execucao.id !== id) andamento.value = null
   if (!id || document.visibilityState === 'hidden') return
   try {
     const r = await api<DetalheExecucao>(`${BASE}/execucoes/${encodeURIComponent(id)}`)
-    if (desmontado || id !== emAndamento.value?.id) return
+    if (desmontado || id !== rodada.value) return
     if (r.execucao.status !== 'coletando') return terminou(r)
     andamento.value = r
   } catch {
     // Falhou uma releitura: a próxima resolve.
-    if (desmontado || id !== emAndamento.value?.id) return
+    if (desmontado || id !== rodada.value) return
   }
   window.clearTimeout(timer)
   timer = window.setTimeout(acompanhar, INTERVALO_ACOMPANHAMENTO)
 }
-watch(() => emAndamento.value?.id, acompanhar)
+watch(rodada, acompanhar)
 
-/** A rodada acabou: o semanal que ficou pronto passa a ser o da tabela; parcial e cancelada, não. */
+/** A rodada acabou: a aba aberta relê os números. */
 function terminou({ execucao }: DetalheExecucao) {
-  execucoes.value = execucoes.value.map((e) => (e.id === execucao.id ? execucao : e))
-  if (execucao.status !== 'pronto') return
-  if (execucao.tipo === 'semanal') return semanalNovo()
-  toasts.success('Conferência pronta', 'É parcial: o Resumo continua na última semana fechada.')
+  rodada.value = null
+  if (execucao.status === 'pronto') toasts.success('Conferência pronta')
+  void aberta.value?.ler()
 }
 
-/** Voltou para a aba do navegador ou para o Resumo: lê na hora o que mudou enquanto ninguém olhava. */
+/** A rodada da agenda pode ter começado (ou acabado) enquanto ninguém olhava. */
+function verRodada() {
+  void (rodada.value ? acompanhar() : acharRodada())
+}
+/** Voltou para a aba do navegador. */
 function voltou() {
-  if (emAndamento.value) void acompanhar()
-  // Nada coletando: a rodada da agenda pode ter começado (ou acabado) depois de a tela abrir.
-  else if (listaCarregada.value && document.visibilityState !== 'hidden') void reler()
+  if (document.visibilityState === 'hidden') return
+  verRodada()
+  if (props.aba === 'resumo') void aberta.value?.ler()
 }
 watch(() => props.aba, (a) => {
-  if (a === 'resumo') voltou()
+  if (a === 'resumo') verRodada()
+})
+watch(() => props.plataforma, () => {
+  rodada.value = null
+  void acharRodada()
 })
 onMounted(() => {
   document.addEventListener('visibilitychange', voltou)
-  void iniciar()
+  void acharRodada()
 })
 onBeforeUnmount(() => {
   desmontado = true
@@ -376,7 +240,8 @@ async function atualizar(qual: string) {
     )
     for (const l of linhas) toasts[AVISO_DA_SITUACAO[l.situacao]](l.mensagem)
     // A rodada nova da plataforma aberta aparece no andamento.
-    if (props.plataforma !== 'tiktok') await reler()
+    await acharRodada()
+    void aberta.value?.ler()
   } catch (e: any) {
     toasts.error('Não consegui atualizar', apiErrMsg(e, ERROS_CONFERENCIA))
   } finally {
@@ -384,22 +249,19 @@ async function atualizar(qual: string) {
   }
 }
 
-// A hora dos números da tabela, e não a da última rodada (a parcial não entra nela).
-const atualizadoEm = computed(() => `Atualizado em ${dataHoraBr(rel.value?.gerado_em) || '—'}`)
-
 // ---------- a rodada coletando: cancelar
 
 const cancelando = ref(false)
 
 async function cancelar() {
-  const e = emAndamento.value
-  if (!e || cancelando.value) return
+  const id = rodada.value
+  if (!id || cancelando.value) return
   if (!window.confirm('Cancelar esta conferência? As contas que ainda não foram coletadas ficam de fora e não sai relatório.')) return
   cancelando.value = true
   try {
-    await api(`${BASE}/execucoes/${encodeURIComponent(e.id)}/cancelar`, { method: 'POST' })
+    await api(`${BASE}/execucoes/${encodeURIComponent(id)}/cancelar`, { method: 'POST' })
     toasts.success('Conferência cancelada')
-    await reler()
+    await acharRodada()
   } catch (err: any) {
     toasts.error('Não consegui cancelar', apiErrMsg(err, ERROS_CONFERENCIA))
   } finally {
@@ -407,9 +269,9 @@ async function cancelar() {
   }
 }
 
-// ---------- arquivos
+// ---------- Excel: a tabela do Resumo como está na tela (M-430)
 
-const baixando = ref<Formato | null>(null)
+const baixando = ref(false)
 
 // Com responseType 'blob', o erro da API também chega como Blob: lê o JSON dele.
 async function lerErroDeArquivo(e: any): Promise<any> {
@@ -435,76 +297,24 @@ function salvarBlob(arquivo: Blob, nome: string) {
   window.setTimeout(() => URL.revokeObjectURL(href), 60_000)
 }
 
-async function baixar(fmt: Formato) {
-  const d = detalhe.value
-  if (!d?.relatorio || baixando.value) return
-  const rotulo = FORMATOS.find((f) => f.fmt === fmt)?.rotulo ?? fmt
-  // O HTML abre numa aba nova, aberta JÁ no clique: depois do await o
-  // navegador trata como pop-up e bloqueia.
-  const aba = fmt === 'html' ? window.open('', '_blank') : null
-  // Por departamento, o Excel é o da tela: só a coluna do grupo (?grupo=).
-  const g = fmt === 'xlsx' ? grupo.value : null
-  let nome = nomeArquivo(d.relatorio.semanas, fmt, props.plataforma, g)
-  baixando.value = fmt
+async function baixarExcel() {
+  baixando.value = true
+  let nome = 'conferencia.xlsx'
   try {
-    const blob = await api<Blob>(`${BASE}/execucoes/${encodeURIComponent(d.execucao.id)}/arquivo/${fmt}${g ? `?grupo=${g}` : ''}`, {
+    const q = consultaDoResumo(props.plataforma, modo.value, idsMarcados.value)
+    const arquivo = await api<Blob>(`${BASE}/resumo.xlsx?${q}`, {
       responseType: 'blob',
       onResponse({ response }: { response: Response }) {
-        if (response.ok) nome = nomeDoCabecalho(response.headers.get('Content-Disposition')) || nome
+        nome = nomeDoCabecalho(response.headers.get('Content-Disposition')) || nome
       },
     })
-    if (aba && !aba.closed) {
-      const href = URL.createObjectURL(new Blob([blob], { type: 'text/html;charset=utf-8' }))
-      aba.location.href = href
-      window.setTimeout(() => URL.revokeObjectURL(href), 60_000)
-    } else {
-      // Pop-up bloqueado: o HTML vem como arquivo, igual aos outros.
-      salvarBlob(blob, nome)
-    }
+    salvarBlob(arquivo, nome)
   } catch (e: any) {
-    aba?.close()
-    toasts.error(`Não deu para baixar o ${rotulo}`, apiErrMsg(await lerErroDeArquivo(e), ERROS_CONFERENCIA))
+    toasts.error('Não deu para baixar o Excel', apiErrMsg(await lerErroDeArquivo(e), ERROS_CONFERENCIA))
   } finally {
-    baixando.value = null
+    baixando.value = false
   }
 }
-
-// ---------- a planilha do Resumo
-
-/** As 4 últimas semanas fechadas (domingo a sábado), da mais nova para a mais velha, como no relatório. */
-function semanasFechadas(): SemanaPeriodo[] {
-  const hoje = new Date(`${isoToday()}T00:00:00Z`)
-  const dia = (atras: number) => new Date(hoje.getTime() - atras * 86_400_000).toISOString().slice(0, 10)
-  const sabado = hoje.getUTCDay() + 1 // há quantos dias foi o último sábado (no sábado, o da semana passada)
-  return [0, 7, 14, 21].map((n) => ({ inicio: dia(sabado + n + 6), fim: dia(sabado + n) }))
-}
-
-// As linhas, colunas, textos e cores já prontos. Sem relatório semanal pronto (e no
-// TikTok), a mesma tabela com tudo "—".
-// Só as colunas dos centros marcados. O Geral soma todos: com algum desmarcado, sai. Centro
-// que o relatório não tem (novo): "—".
-const planilha = computed(() => {
-  const p = planilhaResumo(
-    rel.value ?? { semanas: semanasFechadas(), grupos: [], geral: { contas: 0, sem_dados: 0, semanas: [] } },
-  )
-  if (!p) return p
-  const grupos: { chave: string; rotulo: string }[] = centrosMarcados.value.map((c) => ({ chave: c.slug, rotulo: c.nome }))
-  if (!filtroLigado.value) grupos.push({ chave: 'geral', rotulo: 'Geral' })
-  const colunas = grupos.map((g) => p.grupos.findIndex((x) => x.chave === g.chave))
-  return {
-    ...p,
-    grupos,
-    linhas: p.linhas.map((l) => ({
-      ...l,
-      valores: l.valores.map((semana) => colunas.map((i) => semana[i] ?? '—')),
-      variacoes: colunas.map((i) => l.variacoes[i] ?? { texto: '—', cor: 'cinza' as const }),
-    })),
-  }
-})
-// Quantas colunas cada semana tem: os centros marcados (e o Geral, com todos).
-const colunasPorBloco = computed(() => planilha.value?.grupos.length ?? 0)
-// Blocos de colunas no 2º cabeçalho: uma por semana + a Variação.
-const blocosCab = computed(() => (planilha.value ? planilha.value.semanas.length + 1 : 0))
 
 // ---------- contas (quem entra, grupo e nome)
 
@@ -646,7 +456,7 @@ function salvarNome(c: ContaConferencia) {
 </script>
 
 <template>
-  <div class="conferencia min-w-0 space-y-3">
+  <div class="min-w-0 space-y-3">
     <!-- a barra das 4 plataformas e das 3 abas (M-427), no desenho da barra da Tabela de Preços -->
     <div class="flex flex-wrap items-center gap-2" data-barra-conferencia>
       <PopoverRoot @update:open="linhaAberta = null">
@@ -670,7 +480,7 @@ function salvarNome(c: ContaConferencia) {
             <div class="flex h-6 items-center justify-between gap-2 rounded px-1 hover:bg-muted/50">
               Centro de custo
               <button
-                type="button"
+                v-if="temIds" type="button"
                 class="text-[11px] text-primary hover:underline" :class="filtroLigado ? 'font-bold' : 'font-medium'"
                 :aria-expanded="linhaAberta === 'centros'"
                 @click="abrirLinha('centros')"
@@ -715,18 +525,15 @@ function salvarNome(c: ContaConferencia) {
         </PopoverPortal>
       </PopoverRoot>
 
-      <template v-if="aba === 'resumo'">
-        <button
-          v-for="f in FORMATOS_NA_TELA" :key="f.fmt"
-          type="button" class="btn btn-sm h-7 py-0"
-          :title="f.dica" :disabled="!rel || !!baixando"
-          @click="baixar(f.fmt)"
-        >
-          <Loader2 v-if="baixando === f.fmt" class="mr-1 size-4 animate-spin" />
-          <component :is="f.icone" v-else class="mr-1 size-4" />
-          {{ f.rotulo }}
-        </button>
-      </template>
+      <button
+        v-if="aba === 'resumo'"
+        type="button" class="btn btn-sm h-7 py-0" :disabled="baixando"
+        @click="baixarExcel"
+      >
+        <Loader2 v-if="baixando" class="mr-1 size-4 animate-spin" />
+        <Download v-else class="mr-1 size-4" />
+        Excel
+      </button>
 
       <PopoverRoot v-if="canEdit">
         <PopoverTrigger as-child>
@@ -756,6 +563,7 @@ function salvarNome(c: ContaConferencia) {
       </PopoverRoot>
 
       <span v-if="aba === 'resumo'" class="text-xs text-muted-foreground" data-atualizado-em>{{ atualizadoEm }}</span>
+      <span v-else-if="aba === 'horario' && contasNoHorario != null" class="text-xs text-muted-foreground">{{ contasTxt(contasNoHorario) }}</span>
     </div>
 
     <template v-if="aba === 'resumo'">
@@ -815,112 +623,18 @@ function salvarNome(c: ContaConferencia) {
         </div>
       </section>
 
-      <!-- a tabela, com a primeira carga e o erro no lugar dela -->
-      <div v-if="carregando" class="space-y-2" aria-busy="true">
-        <div v-for="i in 8" :key="i" class="h-9 animate-pulse rounded-md bg-muted/40" />
-      </div>
-
-      <div
-        v-else-if="erro && !detalhe"
-        class="space-y-2 rounded-md border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-700 dark:text-amber-400"
-      >
-        <p class="flex items-center gap-1.5">
-          <AlertTriangle class="size-4 shrink-0" /> Não consegui carregar a conferência agora.
-        </p>
-        <div class="flex flex-wrap items-center gap-3">
-          <button class="btn btn-sm" @click="iniciar()">Tentar de novo</button>
-          <span class="break-all text-[11px] opacity-80">{{ erro }}</span>
-        </div>
-      </div>
-
-      <div v-else class="transition-opacity" :class="carregandoDetalhe && 'pointer-events-none opacity-60'">
-        <!-- RESUMO no formato da planilha antiga do dono (07/10/2026, "mais ou menos
-             desse jeito"): categoria + sub-rótulo, cada semana (da mais velha pra mais
-             nova) com os centros marcados (M-427), e a Variação no fim.
-             Larga: rola pro lado com as duas colunas de rótulo paradas. -->
-        <p v-if="planilha && !colunasPorBloco" class="text-sm text-muted-foreground">Nenhum centro de custo marcado no Layout.</p>
-        <div v-else-if="planilha" class="planilha overflow-x-auto rounded border-[0.75px]" :class="['', 'um-grupo', 'dois-grupos'][colunasPorBloco]">
-          <table class="tabela-padrao" aria-label="Resumo da conferência por semana e grupo">
-            <thead>
-              <tr>
-                <th class="rotulo-cab" colspan="2" rowspan="2" scope="col">Métrica</th>
-                <!-- o texto num span "parado": no celular a célula mesclada (4 colunas) é mais
-                     larga que o que sobra ao lado das colunas de rótulo, e a data centrada
-                     ficava fora da tela, em cima de números sem semana -->
-                <th
-                  v-for="s in planilha.semanas" :key="s.indice"
-                  :colspan="colunasPorBloco" scope="colgroup" class="semana-cab whitespace-nowrap"
-                >
-                  <span class="semana-txt">{{ s.rotulo }}</span>
-                </th>
-                <th :colspan="colunasPorBloco" scope="colgroup" class="semana-cab whitespace-nowrap">
-                  <span class="semana-txt">{{ planilha.variacao }}</span>
-                </th>
-              </tr>
-              <tr>
-                <template v-for="b in blocosCab" :key="b">
-                  <th
-                    v-for="g in planilha.grupos" :key="`${b}-${g.chave}`"
-                    scope="col" class="grupo-cab whitespace-nowrap" :class="g.chave === 'geral' && 'geral'"
-                  >
-                    {{ g.rotulo }}
-                  </th>
-                </template>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="(l, k) in planilha.linhas" :key="l.chave">
-                <th
-                  v-if="l.span" :rowspan="l.span" scope="rowgroup"
-                  class="cat" :class="k + l.span >= planilha.linhas.length && 'ultima'"
-                >
-                  {{ l.categoria }}
-                </th>
-                <th scope="row" class="sub">{{ l.sub }}</th>
-                <!-- métrica que este marketplace não dá ("não coletado", "não se aplica",
-                     "aguardando acesso"): a linha inteira com o texto numa pílula cinza, no
-                     lugar do número e do "—" -->
-                <template v-if="l.estado">
-                  <template v-for="(sem, i) in l.valores" :key="i">
-                    <td
-                      v-for="(v, j) in sem" :key="j"
-                      class="estado" :class="planilha.grupos[j]?.chave === 'geral' && 'geral'"
-                    >
-                      <span class="pill-muted">{{ v }}</span>
-                    </td>
-                  </template>
-                  <td
-                    v-for="(v, j) in l.variacoes" :key="`var-${j}`"
-                    class="var estado" :class="planilha.grupos[j]?.chave === 'geral' && 'geral'"
-                  >
-                    <span class="pill-muted">{{ v.texto }}</span>
-                  </td>
-                </template>
-                <template v-else>
-                  <template v-for="(sem, i) in l.valores" :key="i">
-                    <td
-                      v-for="(v, j) in sem" :key="j"
-                      class="num" :class="planilha.grupos[j]?.chave === 'geral' && 'geral'"
-                    >
-                      {{ v }}
-                    </td>
-                  </template>
-                  <td
-                    v-for="(v, j) in l.variacoes" :key="`var-${j}`"
-                    class="var" :class="[COR[v.cor], planilha.grupos[j]?.chave === 'geral' && 'geral']"
-                  >
-                    {{ v.texto }}
-                  </td>
-                </template>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
+      <ConferenciaResumoTabela
+        ref="aberta" :plataforma="plataforma" :modo="modo" :centros="idsMarcados"
+        @atualizado="atualizadoEm = $event"
+      />
     </template>
 
     <!-- HORÁRIO: as contas e o mapa dos anúncios de cada uma -->
-    <MarketingHorarios v-else-if="aba === 'horario'" :plataforma="plataforma" />
+    <MarketingHorarios
+      v-else-if="aba === 'horario'"
+      ref="aberta" :plataforma="plataforma" :centros="idsMarcados"
+      @contas="contasNoHorario = $event"
+    />
 
     <!-- CONFERÊNCIA: as contas, quem entra, em que grupo e com que nome (só quem edita) -->
     <p v-else-if="!canEdit" class="rounded-md border p-6 text-center text-sm text-muted-foreground">
@@ -1070,23 +784,6 @@ function salvarNome(c: ContaConferencia) {
 </template>
 
 <style scoped>
-/* Planilha do Resumo (07/10/2026: categoria + sub-rótulo, semanas lado a lado, as duas
-   colunas de rótulo paradas ao rolar pro lado).
-   02/12/2026 (M-239): no padrão do tema (.tabela-padrao, globals.css): cabeçalho e linha com
-   o mouse na cor do tema, células brancas, sem linha vertical (no lugar da de grupo, 16px no
-   início de cada semana) e UMA moldura, a de fora. Saíram o azul-marinho do cabeçalho, o bege
-   dos rótulos e do Geral, a grade, a listra, o hover próprio e o escuro (o conteúdo não fica
-   mais escuro). Aqui só ficou o que a classe comum não faz: colunas paradas, recuo, largura. */
-.conferencia {
-  /* largura da coluna da categoria = onde a 2ª coluna parada começa */
-  --conf-cat-w: 6.5rem;
-  /* largura da 2ª coluna parada: cat + sub = onde a data da semana gruda */
-  --conf-sub-w: 11rem;
-}
-@media (max-width: 639px) {
-  .conferencia { --conf-cat-w: 5.75rem; --conf-sub-w: 6.5rem; }
-}
-
 /* ── tabelas de apoio (lojas coletando, contas): só o recuo das células ── */
 .apoio > thead > tr > th { padding: 0.45rem 0.6rem; }
 .apoio > tbody > tr > td { padding: 0.4rem 0.6rem; }
@@ -1107,109 +804,5 @@ function salvarNome(c: ContaConferencia) {
   background: #fff;
   border-color: hsl(var(--ring));
   outline: none;
-}
-
-/* ── a planilha do Resumo ──
-   border-collapse: separate (cada célula com a sua borda embaixo): com "collapse" a borda
-   das colunas paradas fica pra trás ao rolar pro lado. */
-.planilha table {
-  border-collapse: separate;
-  border-spacing: 0;
-  min-width: 100%;
-}
-.planilha th,
-.planilha td {
-  padding: 0.4rem 0.6rem;
-  white-space: nowrap;
-}
-/* a última categoria (2 linhas) encosta na moldura: sem o traço de baixo */
-.planilha tbody .cat.ultima { border-bottom-width: 0; }
-/* 16px no início de cada semana (e da Variação), no lugar da linha de grupo: no cabeçalho
-   a data e o 1º grupo; no corpo a 1ª de cada 4 células de número (os rótulos são th) */
-.planilha:not(.um-grupo) thead th.semana-cab,
-.planilha:not(.um-grupo) thead tr:nth-child(2) > th:nth-of-type(4n + 1),
-.planilha:not(.um-grupo) tbody td:nth-of-type(4n + 1) {
-  padding-left: calc(0.6rem + 16px);
-}
-/* dois centros marcados (M-427): a 1ª de cada 2 células */
-.planilha.dois-grupos thead tr:nth-child(2) > th:nth-of-type(2n + 1),
-.planilha.dois-grupos tbody td:nth-of-type(2n + 1) { padding-left: calc(0.6rem + 16px); }
-/* um centro só: uma coluna por semana, já separadas — sem o recuo de grupo, e a coluna com
-   largura para o número não encostar no vizinho */
-.planilha.um-grupo th.semana-cab,
-.planilha.um-grupo td { min-width: 8.5rem; }
-
-/* corpo: números no centro; negrito só na coluna Geral */
-.planilha td.num,
-.planilha td.var { font-variant-numeric: tabular-nums; }
-.planilha td.geral { font-weight: 700; }
-/* "Métrica" e os rótulos à esquerda */
-.planilha thead th.rotulo-cab,
-.planilha tbody th { text-align: left; }
-.planilha tbody th.cat { vertical-align: middle; }
-
-/* as duas colunas de rótulo ficam paradas ao rolar pro lado: sem sombra, fundo branco
-   opaco (o que passa por baixo não aparece) e, com o mouse, a cor do tema como a linha
-   (o rótulo de 2 linhas pinta com o mouse em qualquer uma das duas) */
-.planilha .rotulo-cab,
-.planilha .cat,
-.planilha .sub {
-  position: sticky;
-  z-index: 1;
-}
-.planilha tbody th { background-color: #fff; }
-.planilha tbody tr:hover > th,
-.planilha tbody tr:has(+ tr:hover) > th[rowspan="2"] {
-  background-color: hsl(var(--tema-cabecalho));
-}
-.planilha .rotulo-cab {
-  left: 0;
-  z-index: 2;
-}
-.planilha .cat {
-  left: 0;
-  width: var(--conf-cat-w);
-  min-width: var(--conf-cat-w);
-  max-width: var(--conf-cat-w);
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.planilha .sub {
-  left: var(--conf-cat-w);
-  width: var(--conf-sub-w);
-  min-width: var(--conf-sub-w);
-  max-width: var(--conf-sub-w);
-}
-/* A data da semana (e o "Variação (…)") fica à vista enquanto o bloco dela
-   estiver na tela: gruda logo depois das 2 colunas paradas e não passa da
-   borda direita. No desktop, com a tabela no começo, fica centrada como na
-   planilha. */
-.planilha .semana-txt {
-  display: inline-block;
-  position: sticky;
-  left: calc(var(--conf-cat-w) + var(--conf-sub-w) + 0.6rem);
-  right: 0.6rem;
-}
-@media (max-width: 639px) {
-  /* celular: células mais justas e "% investimento / vendas" em 2 linhas, pra as
-     duas colunas paradas não comerem a tela dos números */
-  .planilha th,
-  .planilha td { padding: 0.35rem 0.45rem; }
-  .planilha:not(.um-grupo) thead th.semana-cab,
-  .planilha:not(.um-grupo) thead tr:nth-child(2) > th:nth-of-type(4n + 1),
-  .planilha:not(.um-grupo) tbody td:nth-of-type(4n + 1),
-  .planilha.dois-grupos thead tr:nth-child(2) > th:nth-of-type(2n + 1),
-  .planilha.dois-grupos tbody td:nth-of-type(2n + 1) { padding-left: calc(0.45rem + 16px); }
-  .planilha .sub { white-space: normal; }
-  /* data à esquerda, grudada só pela esquerda, e o "Variação (…)" quebrando em
-     linhas: mais largo que o que sobra da tela, ele escorregava pra baixo das
-     colunas paradas no fim da rolagem e só o fim aparecia */
-  .planilha thead th.semana-cab { text-align: left; }
-  .planilha .semana-txt {
-    left: calc(var(--conf-cat-w) + var(--conf-sub-w) + 0.45rem);
-    right: auto;
-    max-width: 6.5rem;
-    white-space: normal;
-  }
 }
 </style>
