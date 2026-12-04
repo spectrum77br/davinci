@@ -92,10 +92,14 @@ saldo) também vira linha em `pedido_alteracoes`, a lista ALTERAÇÕES do painel
 do pedido ("Prioridade .sp: dg010.pi → dg010.sp · Trocado pelo sistema",
 usuário "Sistema"), uma por item trocado e só depois do PUT que deu certo —
 ver `tag_da_prioridade` e `_registrar_alteracao`.
-M-360 (03/12/2026): as regras por dia e horário do produto ainda não trocam nada.
-Com PRIORIDADE_REGRAS_MODO em "observar", a rodada de 2 minutos anota o que viu
-(`_anotar`) e, depois das trocas gravadas, services/prioridade_regras_robo registra
-onde as regras deixariam cada item.
+M-360 (03/12/2026): as regras por dia e horário do produto. Com
+PRIORIDADE_REGRAS_MODO em "observar", nada é trocado por elas: a rodada de 2 minutos
+anota o que viu (`_anotar`) e, depois das trocas gravadas,
+services/prioridade_regras_robo registra onde as regras deixariam cada item.
+M-367 (03/12/2026): em "ativo", o pedido que entrou a partir de
+PRIORIDADE_REGRAS_DESDE e tem produto com 2º ou específica troca pela conta das
+regras (`prioridade_regras_robo.da_volta`) no lugar da `_decidir_pedido`; o Flex, a
+trava de vai e vem, o PUT e o que se grava depois dele são os mesmos. Nasce desligado.
 """
 
 from __future__ import annotations
@@ -172,6 +176,11 @@ _JANELA_ANTI_VOLTA = timedelta(minutes=60)
 # Marca, no cache da rodada, a consulta que falhou (não repete o GET nesta
 # rodada — em 429 isso só pioraria). Comparado por identidade.
 _FALHOU: dict = {"__consulta_falhou__": True}
+
+
+# O mapa vazio de quando a leitura falhou, para o modo "ativo" não o tomar por "ninguém preencheu".
+# Comparado por identidade.
+_MAPA_NAO_LIDO: dict[str, str] = {}
 
 
 class _ConsultaFalhouError(Exception):
@@ -586,7 +595,7 @@ async def _mapa_prioridades(session: AsyncSession) -> dict[str, str]:
             rows = (await session.execute(consulta)).all()
     except DBAPIError as exc:
         logger.error("prioridade_estoque_mapa_falhou", erro=str(exc)[:300])
-        return {}
+        return _MAPA_NAO_LIDO
     mapa: dict[str, str] = {}
     for base, prio in rows:
         chave = (base or "").strip().lower()
@@ -598,7 +607,9 @@ async def _mapa_prioridades(session: AsyncSession) -> dict[str, str]:
 
 async def _desfaz_troca_recente(session: AsyncSession, numero: str, trocas: list[dict]) -> bool:
     """Alguma destas trocas desfaz uma que o próprio robô fez neste pedido há
-    menos de `_JANELA_ANTI_VOLTA`? (ci→sp agora depois de sp→ci há 10 min)."""
+    menos de `_JANELA_ANTI_VOLTA`? (ci→sp agora depois de sp→ci há 10 min).
+    M-367: a troca pelas regras, que têm mais de duas tags, também não volta
+    passando por outra (sp→ci, ci→ra e agora ra→sp)."""
     desde = datetime.now(UTC) - _JANELA_ANTI_VOLTA
     feitas = (
         await session.execute(
@@ -613,8 +624,11 @@ async def _desfaz_troca_recente(session: AsyncSession, numero: str, trocas: list
     recentes = {
         ((antigo or "").strip().lower(), (novo or "").strip().lower()) for antigo, novo in feitas
     }
+    deixados = {antigo for antigo, _novo in recentes}
     return any(
-        (t["alvo"].strip().lower(), t["antigo"].strip().lower()) in recentes for t in trocas
+        (t["alvo"].strip().lower(), t["antigo"].strip().lower()) in recentes
+        or ("regra" in t and t["alvo"].strip().lower() in deixados)
+        for t in trocas
     )
 
 
@@ -1322,12 +1336,15 @@ def tag_da_prioridade(troca: dict, mapa: dict[str, str], *, flex: bool) -> str |
     PRIORIDADE do número — a tag do código novo é a prioridade do número (no kit, a do número da
     1ª peça, a mesma base com que o robô decide) e o pedido não é Flex. None nas outras trocas do
     robô (Flex, pedido num estoque só levado a outro estoque, lote irmão com saldo): essas seguem
-    sem linha, como antes. PURA."""
+    sem linha, como antes. M-367: na troca pela conta das regras (`regra` na troca), vale a tag de
+    qualquer regra do número, a específica ou as da geral. PURA."""
     if flex or troca.get("flex"):
         return None
     antes, depois = analisa_codigo(troca.get("antigo")), analisa_codigo(troca.get("alvo"))
     if antes is None or depois is None:
         return None
+    if "regra" in troca:
+        return depois[1] if troca["regra"] else None
     prioridade = mapa.get(antes[0])
     return depois[1] if prioridade and depois[1] == prioridade else None
 
@@ -1448,8 +1465,9 @@ async def _aplicar_prioridade_estoque(
     substituir_item = bool(get_settings().prioridade_substitui_item)
     estoque_unico = bool(getattr(get_settings(), "prioridade_pedido_estoque_unico", True))
     flex_ligado = flex_config.pedido_no_sp()
+    regras_ativas = get_settings().prioridade_regras == "ativo"
     mapa = await _mapa_prioridades(session)
-    if not mapa and not estoque_unico and not flex_ligado:
+    if not mapa and not estoque_unico and not flex_ligado and not regras_ativas:
         return summary  # ninguém preencheu Prioridade — no-op barato
 
     q = select(
@@ -1507,8 +1525,20 @@ async def _aplicar_prioridade_estoque(
                 summary.setdefault("adiados_envio", []).append(n)
                 por_pedido.pop(n, None)
             logger.info("prioridade_estoque_esperando_tipo_envio", pedidos=sorted(esperando))
+    # M-367: em "ativo", os pedidos que as regras por dia e horário decidem nesta volta.
+    regras = None
+    if regras_ativas:
+        # Import tardio: prioridade_regras_robo importa este módulo.
+        from app.services.prioridade_regras_robo import da_volta
+
+        normais = {n: itens for n, itens in por_pedido.items() if n not in flex}
+        regras = await da_volta(session, normais, mapa)
     if not mapa and not estoque_unico:
-        por_pedido = {n: itens for n, itens in por_pedido.items() if n in flex}
+        por_pedido = {
+            n: itens
+            for n, itens in por_pedido.items()
+            if n in flex or (regras is not None and n in regras.entradas)
+        }
     if not por_pedido:
         return summary
     # Pedido Flex PRIMEIRO, todos, antes de qualquer pedido normal (a ordem
@@ -1581,6 +1611,19 @@ async def _aplicar_prioridade_estoque(
                     prod = alvo_cache.get(_chave(chave))
                     if prod and prod.get("stock") is not None:
                         descontos.descontar(prod, qtd)
+            elif regras is not None and numero in regras.entradas:
+                trocas = await regras.trocas(
+                    client,
+                    alvo_cache,
+                    numero=numero,
+                    bling_id=int(bling_id),
+                    qtd_por_codigo=qtd_por_codigo,
+                    estoque_unico=estoque_unico,
+                    summary=summary,
+                    descontos=descontos,
+                    existentes=existentes,
+                    reserva=dict(reserva),
+                )
             else:
                 trocas = await _decidir_pedido(
                     client,
@@ -1825,7 +1868,7 @@ async def _aplicar_prioridade_estoque(
 async def prioridade_estoque_sweep() -> dict:
     """Sweep próprio (cron do worker): sessão e commit próprios, serializado
     por advisory lock transacional — dois workers nunca varrem juntos."""
-    vistos: list[tuple] | None = [] if get_settings().prioridade_regras == "observar" else None
+    vistos: list[tuple] | None = None if get_settings().prioridade_regras == "desligado" else []
     marca = _RODADA.set(vistos)
     try:
         async with session_scope() as session:

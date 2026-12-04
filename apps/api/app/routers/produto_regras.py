@@ -163,7 +163,8 @@ ficou parada: o PATCH da Tabela que a manda recebe 400 `prioridade_pelo_estoque`
 
 M-356 (03/12/2026, migration 0555): as REGRAS DE PRIORIDADE do produto, a geral com a ordem das
 tags e as específicas por dia e horário (services/produto_prioridade_regras). O robô da prioridade
-ainda não troca por elas: continua só com `prioridade_estoque`, que é o 1º da regra geral.
+só troca por elas com a chave `prioridade_regras_modo` em "ativo" (M-367); antes disso, continua só
+com `prioridade_estoque`, que é o 1º da regra geral.
 - GET /api/produto-regras/{sku}/prioridade-regras: quem lê o cadastro lê as regras, pelo número (o
   kit, as da 1ª peça): `opcoes` (A–Z: tag, ativo, disponivel), `geral` ([".sp", ".ci"]),
   `especificas` (id, dias, de, ate, tag), `versao`, `modo`, `pode_editar` e `motivo` ("kit",

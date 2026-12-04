@@ -3,8 +3,8 @@ específicas, por dia e horário.
 
 Pedido do dono (03/12/2026): "Em prioridade, precisamos criar regras. Uma regra geral que define a
 prioridade por tag de envio ou regras específicas que definam horários e dias." O robô da prioridade
-ainda não troca por elas, só registra o que mudariam (M-360, services/prioridade_regras_robo): quem
-troca continua sendo `produto_regras.prioridade_estoque`.
+só troca por elas com a chave em "ativo" (M-367); em "observar" ele registra o que mudariam (M-360,
+services/prioridade_regras_robo) e quem troca é `produto_regras.prioridade_estoque`.
 
 * O NÚMERO: as regras valem para o código em todas as tags (a019.cd = a019.ci), pela mesma chave da
   Prioridade (`produto_regras.sku_base`). O kit mostra as do número da 1ª peça, só para ler.

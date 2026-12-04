@@ -109,6 +109,7 @@ from sqlalchemy import delete, func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import get_settings
 from app.models import (
     BlingOrder,
     MargemAudit,
@@ -2030,7 +2031,9 @@ async def _tirar_do_espelho(session: AsyncSession, p: PedidoNoSistema, codigo: s
     POSIÇÃO: sem isto, a linha que sobe ficaria com a decisão e o id da que saiu."""
     linhas = (
         await session.execute(
-            select(BlingOrder.id, BlingOrder.item_index, BlingOrder.item_codigo)
+            select(
+                BlingOrder.id, BlingOrder.item_index, BlingOrder.item_codigo, BlingOrder.created_at
+            )
             .where(BlingOrder.bling_id == int(p.bling_id))
             .order_by(BlingOrder.item_index)
         )
@@ -2051,6 +2054,17 @@ async def _tirar_do_espelho(session: AsyncSession, p: PedidoNoSistema, codigo: s
                 update(BlingOrder)
                 .where(BlingOrder.id == r.id)
                 .values(item_index=posicao)
+                .execution_options(synchronize_session=False)
+            )
+    # M-367: em "ativo", a hora em que o pedido entrou (a da linha mais antiga) decide a regra de
+    # prioridade dele: se ela saiu com o item, passa para o que ficou.
+    if ficam and get_settings().prioridade_regras == "ativo":
+        entrou = min(r.created_at for r in linhas)
+        if all(r.created_at > entrou for r in ficam):
+            await session.execute(
+                update(BlingOrder)
+                .where(BlingOrder.id == ficam[0].id)
+                .values(created_at=entrou)
                 .execution_options(synchronize_session=False)
             )
 

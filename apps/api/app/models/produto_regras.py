@@ -102,8 +102,9 @@ de Preços (`pricing_products.prioridade_estoque`) ficou parada e não vale mais
 M-356 (03/12/2026, migration 0555): `produto_prioridade_regras`, as regras de prioridade do produto
 (a geral, com a ordem das tags, e as específicas por dia e horário), e `prioridade_regras_registro`,
 o que elas mudariam em cada pedido. São tabelas próprias: nada muda em `produto_regras`, e o 1º da
-regra geral continua sendo `prioridade_estoque`. O robô da prioridade ainda não troca pelas regras:
-no máximo registra o que elas mudariam (M-360, services/prioridade_regras_robo).
+regra geral continua sendo `prioridade_estoque`. O robô da prioridade só troca pelas regras com a
+chave em "ativo" (M-367); em "observar" ele registra o que elas mudariam (M-360,
+services/prioridade_regras_robo).
 """
 
 from datetime import date, datetime, time
@@ -401,8 +402,8 @@ class ProdutoPrioridadeRegra(Base):
 
     As tags vão sem o ponto, como `produto_regras.prioridade_estoque` ("sp"). Quem grava é a rota
     PUT /api/produto-regras/{sku}/prioridade-regras (services/produto_prioridade_regras, com a
-    trava por número); o robô da prioridade não troca por elas. `sku` é a cópia gerada do sku_base
-    para o Histórico mostrar o produto."""
+    trava por número); o robô da prioridade só troca por elas com a chave em "ativo" (M-367). `sku`
+    é a cópia gerada do sku_base para o Histórico mostrar o produto."""
 
     __tablename__ = "produto_prioridade_regras"
     __table_args__ = (
@@ -450,8 +451,9 @@ class PrioridadeRegraRegistro(Base):
 
     `sku` é o código do item na 1ª vez que o robô o viu (não a cópia do sku_base, como nas outras
     tabelas daqui); `entrada_em` é a hora em que o pedido entrou, também a da 1ª vez; `tag_hoje` e
-    `tag_regras` são a tag em que a conta de hoje e a das regras deixariam o item, e `regra` é o
-    texto da regra que valeu. No kit, `sku_base` é o código inteiro sem as tags."""
+    `tag_regras` são a tag em que a conta de hoje e a das regras deixariam o item (com a chave em
+    "ativo", a segunda é a tag em que ele ficou), e `regra` é o texto da regra que valeu. No kit,
+    `sku_base` é o código inteiro sem as tags."""
 
     __tablename__ = "prioridade_regras_registro"
     __table_args__ = (Index("ix_prioridade_regras_registro_entrada_em", "entrada_em"),)

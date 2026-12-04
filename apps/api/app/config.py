@@ -1,5 +1,7 @@
+from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -1160,10 +1162,15 @@ class Settings(BaseSettings):
     #   desligado  o padrão: as regras não são lidas;
     #   observar   a troca segue a de sempre e, depois dela, a rodada de 2 minutos registra onde as
     #              regras deixariam cada item (tabela prioridade_regras_registro);
-    #   ativo      até a parte 2 (M-367), o mesmo que observar.
+    #   ativo      M-367: os pedidos que entraram a partir de `prioridade_regras_desde` trocam pelas
+    #              regras; os de antes e o produto só com o 1º, como sempre. O registro continua.
     # Nasce DESLIGADA e só muda com o ok do dono. Sem botão na tela: PRIORIDADE_REGRAS_MODO no .env
     # (o mesmo da api e dos workers), recriando os dois.
     prioridade_regras_modo: str = "desligado"
+    # M-367: de quando em diante o "ativo" vale, na hora de São Paulo: "2026-12-07T08:00" (ou com
+    # espaço no lugar do T). Vazia ou inválida: o "ativo" vale como observar. Pôr alguns minutos à
+    # frente, igual na api e no worker: ligar não troca pedido já separado.
+    prioridade_regras_desde: str = ""
 
     # Flex por anúncio (procedimento-flex.md + Flex_analise_02-10-2026.md):
     # o Flex (ML Envios Flex / Shopee Entrega Direta) só fica ligado no
@@ -1367,10 +1374,23 @@ class Settings(BaseSettings):
 
     @property
     def prioridade_regras(self) -> str:
-        """`prioridade_regras_modo` como vale agora: "desligado" ou "observar" (o "ativo" também,
-        até a parte 2)."""
-        ligada = self.prioridade_regras_modo.strip().lower() in ("observar", "ativo")
-        return "observar" if ligada else "desligado"
+        """`prioridade_regras_modo` como vale agora: "desligado", "observar" ou "ativo" (este só com
+        `prioridade_regras_desde` válida; sem ela, "observar")."""
+        modo = self.prioridade_regras_modo.strip().lower()
+        if modo == "ativo" and self.prioridade_regras_inicio is None:
+            return "observar"
+        return modo if modo in ("observar", "ativo") else "desligado"
+
+    @property
+    def prioridade_regras_inicio(self) -> datetime | None:
+        """`prioridade_regras_desde` com o fuso de São Paulo. None: vazia ou inválida (a data sem a
+        hora também: valeria para os pedidos desde a meia-noite)."""
+        texto = self.prioridade_regras_desde.strip().replace("T", " ")
+        try:
+            quando = datetime.strptime(texto, "%Y-%m-%d %H:%M")
+        except ValueError:
+            return None
+        return quando.replace(tzinfo=ZoneInfo("America/Sao_Paulo"))
 
 
 @lru_cache

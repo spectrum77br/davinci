@@ -1,19 +1,24 @@
-"""O robô da prioridade e as regras por dia e horário do produto (M-360): a conta e o registro.
+"""O robô da prioridade e as regras por dia e horário do produto (M-360 e M-367): a conta, a troca e
+o registro.
 
 Pedido do dono (03/12/2026): "numa regra específica, vou poder enviar para uma tag de envio, um
 produto em determinada hora e depois de determinada hora enviar para outro tag de envio." Vale a
-hora em que o pedido ENTROU; a específica vale mais que a geral; sem estoque na 1ª tag, a 2ª. Começa
-só registrando: nada daqui troca pedido.
+hora em que o pedido ENTROU; a específica vale mais que a geral; sem estoque na 1ª tag, a 2ª. A
+chave (`prioridade_regras_modo`) nasce desligada; em "observar", nada daqui troca pedido.
 
 * A CONTA (`decidir`): onde as regras deixam cada item de um pedido e qual regra valeu. Não lê o
   banco e só conhece o saldo pelo `client` e pelo `cache` que recebe, como as contas de hoje
-  (services/prioridade_estoque), que ela usa: com os da rodada, a mesma conta serve para trocar de
-  verdade (parte 2, M-367).
+  (services/prioridade_estoque), que ela usa: com os da rodada, a mesma conta troca de verdade.
+* TROCAR (`da_volta`, só em "ativo"): quais pedidos da volta seguem as regras (os que entraram a
+  partir de `prioridade_regras_desde` e têm produto com 2º ou específica) e as trocas de cada um. A
+  hora em que o pedido entrou é guardada antes da troca, que pode recriar a linha dele.
 * OBSERVAR (`observar`): depois das trocas gravadas da rodada de 2 minutos, refaz a rodada numa
   cópia dos saldos de antes delas e grava, em `prioridade_regras_registro`, onde a conta de hoje e
   a das regras deixariam cada item. O produto só com o 1º (ou sem nada) e o pedido Flex ficam fora
   do registro, mas o que a conta de hoje dá a eles sai da cópia. O pedido sem o saldo lido entra no
-  registro só com o que é da 1ª vez (o código e a hora), e a conta fica para a próxima rodada.
+  registro só com o que é da 1ª vez (o código e a hora), e a conta fica para a próxima rodada. Em
+  "ativo", a tag das regras é aquela em que o item ficou (no pedido de antes do desde também, sem
+  regra), e o que se calcula é onde a conta de hoje deixaria o pedido que as regras decidiram.
 """
 
 from __future__ import annotations
@@ -27,19 +32,30 @@ from itertools import islice, zip_longest
 from typing import NamedTuple
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import and_, delete, func, select
+import structlog
+from sqlalchemy import and_, case, delete, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.db import session_scope
-from app.models import BlingOrder, PrioridadeRegraRegistro, Product, ProdutoPrioridadeRegra
+from app.models import (
+    AlertSeverity,
+    BlingOrder,
+    MargemAudit,
+    PrioridadeRegraRegistro,
+    Product,
+    ProdutoPrioridadeRegra,
+)
 from app.services import nf_emissao_gerar
 from app.services import prioridade_estoque as prio
 from app.services import produto_prioridade as pprio
+from app.services.alerts import avisar_administradores
 from app.services.estoque_familia import LOTES_DE_VENDA, irmaos
 from app.services.prioridade_estoque_movimentos import pecas_que_mudam
 from app.services.produto_prioridade_regras import Regras, _de_linhas
+
+logger = structlog.get_logger()
 
 _SP = ZoneInfo("America/Sao_Paulo")
 SEM_REGRA = "—"
@@ -54,10 +70,16 @@ _CONSULTA_S = 10
 
 @dataclass(frozen=True)
 class Destino:
-    """Onde a conta das regras deixa um item e a regra que valeu ("—": nenhuma)."""
+    """Onde a conta das regras deixa um item e a regra que valeu ("—": nenhuma). `estoque_unico`: a
+    tag, quando o pedido inteiro ficou num estoque só."""
 
     codigo: str
     regra: str = SEM_REGRA
+    estoque_unico: str | None = None
+
+
+def _alem_do_1o(r: Regras) -> bool:
+    return len(r.geral) > 1 or bool(r.especificas)
 
 
 def com_regras(codigo: str, regras: Mapping[str, Regras]) -> bool:
@@ -65,7 +87,7 @@ def com_regras(codigo: str, regras: Mapping[str, Regras]) -> bool:
     conta de hoje."""
     info = prio.analisa_codigo(codigo)
     r = regras.get(info[0]) if info else None
-    return r is not None and (len(r.geral) > 1 or bool(r.especificas))
+    return r is not None and _alem_do_1o(r)
 
 
 def tentativas(
@@ -126,8 +148,9 @@ async def decidir(
         plano = await _estoque_so(client, cache, itens, tags, existentes, reserva, chegada)
         if plano is not None:
             alvos = {t["antigo"]: t["alvo"] for t in plano["trocas"]}
+            unico = plano["estoque"]
             for cod, regra in tags.items():
-                destinos[cod] = Destino(alvos.get(cod, cod), regra.get(plano["estoque"], SEM_REGRA))
+                destinos[cod] = Destino(alvos.get(cod, cod), regra.get(unico, SEM_REGRA), unico)
             return destinos
 
     # Item a item: a primeira tag das regras com saldo para a quantidade inteira; sem nenhuma, a
@@ -189,9 +212,13 @@ async def _estoque_so(
     return plano if plano and plano.get("estoque") else None
 
 
-async def ler_regras(session: AsyncSession) -> dict[str, Regras]:
-    """As regras de todos os números, como o GET lê as de um (o 1º é a prioridade de hoje)."""
-    primeiras = await prio._mapa_prioridades(session)
+async def ler_regras(
+    session: AsyncSession, primeiras: Mapping[str, str] | None = None
+) -> dict[str, Regras]:
+    """As regras de todos os números, como o GET lê as de um. O 1º é a prioridade de hoje
+    (`primeiras`, se quem chama já a leu)."""
+    if primeiras is None:
+        primeiras = await prio._mapa_prioridades(session)
     linhas: dict[str, list[ProdutoPrioridadeRegra]] = defaultdict(list)
     for r in (await session.execute(select(ProdutoPrioridadeRegra))).scalars():
         linhas[r.sku_base].append(r)
@@ -201,11 +228,169 @@ async def ler_regras(session: AsyncSession) -> dict[str, Regras]:
     }
 
 
+async def _simples_ativas(session: AsyncSession, regras: Mapping[str, Regras]) -> set[str]:
+    """As tags das regras em que cada número existe, simples e ativo."""
+    simples = {b + tag for b, r in regras.items() for tag in r.tags}
+    return {c for c, p in (await pprio._do_cadastro(session, simples)).items() if p.opcao}
+
+
+# ---------------------------------------------------------------- trocar (só em "ativo")
+
+
+@dataclass(frozen=True)
+class Volta:
+    """Os pedidos que nesta volta não seguem a conta de hoje, com a hora em que cada um entrou
+    (None: não deu para guardá-la). `regras` None: não foram lidas."""
+
+    entradas: Mapping[str, datetime | None]
+    regras: Mapping[str, Regras] | None = None
+    ativas: Collection[str] = ()
+
+    async def trocas(
+        self,
+        client,
+        cache: dict,
+        *,
+        numero: str,
+        bling_id: int,
+        qtd_por_codigo: dict[str, int],
+        estoque_unico: bool,
+        summary: dict,
+        descontos: prio._Descontos,
+        existentes: set[str],
+        reserva: dict[str, int],
+    ) -> list[dict]:
+        """As trocas de UM pedido, como as de `prioridade_estoque._decidir_pedido`, e a `regra` que
+        levou o item à tag nova (None: nenhuma, como na irmã com saldo). `_ConsultaFalhouError`: o
+        pedido fica para a próxima volta."""
+        if self.regras is None:
+            # Ninguém troca. O pedido num estoque sem a peça espera: o check de estoque da NF o
+            # mandaria para Aguardando Cancelamento com peça em outro.
+            for cod in qtd_por_codigo:
+                info = prio.analisa_codigo(cod)
+                if info is not None and info[1] in LOTES_DE_VENDA:
+                    if await prio._lote_atual_nao_cobre(client, cache, cod):
+                        raise prio._ConsultaFalhouError(cod)
+            return []
+        entrada = self.entradas[numero]
+        if entrada is None:
+            raise prio._ConsultaFalhouError("hora de entrada não guardada")
+        destinos = await decidir(
+            client,
+            cache,
+            qtd_por_codigo=qtd_por_codigo,
+            entrada=entrada,
+            regras=self.regras,
+            ativas=self.ativas,
+            estoque_unico=estoque_unico,
+            existentes=existentes,
+            reserva=reserva,
+        )
+        summary["avaliados"] += len(destinos)
+        trocas: list[dict] = []
+        for cod, d in destinos.items():
+            if prio.analisa_codigo(d.codigo) == prio.analisa_codigo(cod):
+                continue
+            alvo = cache[prio._chave(d.codigo)]
+            trocas.append(
+                {
+                    "antigo": cod,
+                    "alvo": d.codigo,
+                    "alvo_id": int(alvo["id"]),
+                    "alvo_nome": alvo.get("name"),
+                    "qtd": qtd_por_codigo[cod],
+                    "necessaria": await prio._lote_atual_nao_cobre(client, cache, cod),
+                    "regra": d.regra if d.regra != SEM_REGRA else None,
+                    "estoque_unico": d.estoque_unico,
+                }
+            )
+            descontos.descontar(alvo, qtd_por_codigo[cod])
+        # O item que muda só conta na tag nova depois do PUT que deu certo (`observar`).
+        mudam = {t["antigo"] for t in trocas}
+        prio._anotar(
+            "regras", bling_id, {c: Destino(c) if c in mudam else d for c, d in destinos.items()}
+        )
+        return trocas
+
+
+async def da_volta(
+    session: AsyncSession, pedidos: Mapping[str, list], mapa: Mapping[str, str]
+) -> Volta:
+    """Quais dos `pedidos` (número → linhas, sem os Flex) as regras decidem nesta volta. `mapa`: o
+    de `_mapa_prioridades`. Sem as tabelas no banco, nenhum: todos seguem a conta de hoje.
+
+    Não lidas as regras, ninguém troca: a conta de hoje mandaria os da tarde para a 1ª tag."""
+    agora = datetime.now(UTC)
+    inicio = get_settings().prioridade_regras_inicio
+    assert inicio is not None  # sem ela, o modo não é "ativo"
+    try:
+        async with session.begin_nested():
+            if not await _tabelas_no_banco(session):
+                return Volta({})
+            if mapa is prio._MAPA_NAO_LIDO:
+                raise RuntimeError("a prioridade dos produtos não foi lida")
+            regras = await ler_regras(session, mapa)
+            vistos = [
+                _Pedido(n, int(linhas[0].bling_id), _quantidades(linhas), [], False, {})
+                for n, linhas in pedidos.items()
+                if any(com_regras(x.item_codigo, regras) for x in linhas)
+            ]
+            if not vistos:
+                return Volta({})
+            # A conta de hoje não olha o cadastro: o produto só com o 1º, no pedido de um com
+            # regras, também não.
+            ativas = await _simples_ativas(session, regras)
+            ativas |= {b + t for b, r in regras.items() if not _alem_do_1o(r) for t in r.geral}
+    except Exception as exc:  # noqa: BLE001 — o Flex segue
+        logger.error("prioridade_regras_nao_lidas", erro=repr(exc)[:300])
+        await avisar_administradores(
+            "Regras de prioridade não lidas: nenhum pedido trocado pela prioridade.",
+            severity=AlertSeverity.ERROR,
+            dedupe_key=f"prioridade_regras_nao_lidas:{agora.astimezone(_SP):%Y-%m-%dT%H}",
+        )
+        prio._RODADA.set(None)  # a volta sem as regras fica fora do registro
+        return Volta(dict.fromkeys(pedidos))
+
+    horas: dict[int, datetime | None] = {p.bling_id: None for p in vistos}
+    novas: list[dict] = []
+    try:
+        async with session.begin_nested():
+            entradas = await _entradas(session, list(horas), agora)
+            guardadas = await _guardadas(session, list(horas))
+        horas = {i: entradas[i].hora for i in horas}
+        novas = [
+            {**linha, "entrada_em": horas[p.bling_id], "visto_em": agora}
+            for p in vistos
+            for linha in _linhas(p, None, {}, regras)
+            if (p.bling_id, linha["sku_base"]) not in guardadas
+        ]
+        if novas:
+            await _gravar(novas)
+    except Exception as exc:  # noqa: BLE001 — os sem a hora guardada ficam para a próxima volta
+        horas |= {linha["bling_id"]: None for linha in novas}
+        logger.warning("prioridade_regras_entrada_nao_guardada", erro=repr(exc)[:300])
+    seguem = {p.numero: horas[p.bling_id] for p in vistos}
+    return Volta({n: h for n, h in seguem.items() if h is None or h >= inicio}, regras, ativas)
+
+
+def _quantidades(linhas: Iterable) -> dict[str, int]:
+    soma: Counter = Counter()
+    for x in linhas:
+        soma[x.item_codigo] += int(x.item_quantidade or 1)
+    return dict(soma)
+
+
+async def _guardadas(session: AsyncSession, bling_ids: list[int]) -> set[tuple[int, str]]:
+    r = PrioridadeRegraRegistro
+    linhas = await session.execute(select(r.bling_id, r.sku_base).where(r.bling_id.in_(bling_ids)))
+    return {(bling_id, base) for bling_id, base in linhas}
+
+
 # ---------------------------------------------------------------- observar
 
 
 class _Pedido(NamedTuple):
-    """Um pedido da rodada, como prioridade_estoque o anotou. `trocas`: as da conta de hoje."""
+    """Um pedido da rodada, como prioridade_estoque o anotou. `trocas`: as da conta que valeu."""
 
     numero: str
     bling_id: int
@@ -264,12 +449,22 @@ async def observar(vistos: list[tuple]) -> None:
     pedidos: list[_Pedido] = []
     lidos: dict[str, dict | None] = {}
     trocado: Counter = Counter()
+    ativo = get_settings().prioridade_regras == "ativo"
+    pelas_regras: dict[int, dict[str, Destino]] = {}  # os pedidos que as regras decidiram
+    ficaram: dict[int, dict[str, Destino]] = {}  # onde os itens estão, depois das trocas feitas
     for tipo, *dados in vistos:
         if tipo == "pedido":
-            pedidos.append(_Pedido(*dados))
-        elif tipo == "trocas":
+            pedidos.append(p := _Pedido(*dados))
+            ficaram[p.bling_id] = {c: Destino(c) for c in p.itens}
+            ficaram[p.bling_id] |= pelas_regras.get(p.bling_id, {})
+        elif tipo == "regras":
+            bling_id, destinos = dados
+            pelas_regras[bling_id] = destinos
+        elif tipo == "trocas":  # do último pedido
             for t in dados[0]:
                 _trocar(trocado, t["antigo"], t["alvo"], t["qtd"])
+                destino = Destino(t["alvo"], t.get("regra") or SEM_REGRA)
+                ficaram[pedidos[-1].bling_id][t["antigo"]] = destino
         else:
             chave, prod = dados
             if chave not in lidos:
@@ -292,13 +487,17 @@ async def observar(vistos: list[tuple]) -> None:
         entradas = await _entradas(session, [p.bling_id for p in observados], visto_em)
         # Com mais códigos do que cabe numa rodada, ninguém fica para trás.
         na_vez = sorted(
-            (p for p in observados if p.bling_id in entradas),
+            (
+                p
+                for p in observados
+                if p.bling_id in entradas and (p.bling_id in pelas_regras or not ativo)
+            ),
             key=lambda p: entradas[p.bling_id].vez,
         )
         codigos = list(dict.fromkeys(c for p in na_vez for c in _codigos(p.itens)))
         ativos, existentes = await _ativos(session, codigos)
-        simples = {b + tag for b, r in regras.items() for tag in r.tags}
-        ativas = {c for c, p in (await pprio._do_cadastro(session, simples)).items() if p.opcao}
+        ativas = await _simples_ativas(session, regras)
+        chegaram = await _chegaram(session, [p for p in pedidos if p.bling_id in pelas_regras])
         client = await nf_emissao_gerar._bling_client_opt(session)
 
     consultar: dict[str, int] = {}
@@ -316,39 +515,91 @@ async def observar(vistos: list[tuple]) -> None:
     for c, saldo in saldos.items():
         lidos[c] = _antes({"id": ativos[c], "sku": c, "stock": saldo}, trocado[c])
 
-    # Na ordem do robô (o pedido Flex primeiro, depois do mais antigo para o mais novo).
     copia = _Copia(lidos)
+    # A conta de hoje parte de onde o pedido chegou, não de onde as regras já o puseram.
+    for i, p in enumerate(pedidos):
+        if (chegou := chegaram.get(p.bling_id)) is not None:
+            itens: Counter = Counter()
+            for cod, veio in chegou.items():
+                _trocar(copia.saiu, cod, veio, p.itens[cod])
+                itens[veio] += p.itens[cod]
+            ficou = ficaram[p.bling_id]
+            ficaram[p.bling_id] = {veio: ficou[cod] for cod, veio in chegou.items()}
+            pedidos[i] = p._replace(itens=dict(itens), trocas=[])
+
+    # Na ordem do robô (o pedido Flex primeiro, depois do mais antigo para o mais novo).
     linhas: list[dict] = []
     for p in pedidos:
-        hoje = {t["antigo"]: t["alvo"] for t in p.trocas}
-        ficam = hoje
+        hoje: dict[str, str] | None = {t["antigo"]: t["alvo"] for t in p.trocas}
+        deixa = hoje
         if (entrada := entradas.get(p.bling_id)) is not None:
-            destinos: dict[str, Destino] = {}
+            destinos = ficaram[p.bling_id] if ativo else {}
             try:
-                destinos = await decidir(
-                    None,
-                    copia,
-                    qtd_por_codigo=p.itens,
-                    entrada=entrada.hora,
-                    regras=regras,
-                    ativas=ativas,
-                    estoque_unico=get_settings().prioridade_pedido_estoque_unico,
-                    existentes=existentes,
-                    reserva=p.reserva,
-                    chegada=entrada.chegada,
-                )
+                if p.bling_id in pelas_regras:
+                    deixa = hoje = await _conta_de_hoje(p, copia, regras, existentes)
+                elif not ativo:
+                    destinos = await decidir(
+                        None,
+                        copia,
+                        qtd_por_codigo=p.itens,
+                        entrada=entrada.hora,
+                        regras=regras,
+                        ativas=ativas,
+                        estoque_unico=get_settings().prioridade_pedido_estoque_unico,
+                        existentes=existentes,
+                        reserva=p.reserva,
+                        chegada=entrada.chegada,
+                    )
+                    deixa = {cod: d.codigo for cod, d in destinos.items()}
             except prio._ConsultaFalhouError:
-                pass  # sem saldo lido: a conta fica para a próxima rodada
-            else:
-                ficam = {cod: d.codigo for cod, d in destinos.items()}
+                hoje = None  # sem saldo lido: a conta fica para a próxima rodada
             linhas += [
                 {**linha, "entrada_em": entrada.hora, "visto_em": visto_em}
                 for linha in _linhas(p, hoje, destinos, regras)
             ]
-        for cod, alvo in ficam.items():
+        for cod, alvo in deixa.items():
             _trocar(copia.saiu, cod, alvo, p.itens[cod])
     if linhas:
         await _gravar(linhas)
+
+
+async def _chegaram(session: AsyncSession, pedidos: Iterable[_Pedido]) -> dict[int, dict[str, str]]:
+    """O código em que cada item de agora entrou, antes das trocas deste robô: o registro só guarda
+    o dos números com regras, e o pedido num estoque só leva os outros junto."""
+    chegaram = {p.bling_id: {cod: cod for cod in p.itens} for p in pedidos}
+    if not chegaram:
+        return {}
+    a = MargemAudit
+    for bling_id, antigo, novo in await session.execute(
+        select(a.bling_id, a.valor_antigo, a.valor_novo)
+        .where(a.bling_id.in_([str(i) for i in chegaram]), a.origem == "prioridade_estoque")
+        .order_by(a.created_at.desc())
+    ):
+        itens = chegaram[int(bling_id)]
+        for cod, veio in itens.items():
+            if prio._chave(veio) == prio._chave(novo):
+                itens[cod] = antigo
+    return chegaram
+
+
+async def _conta_de_hoje(
+    p: _Pedido, copia: _Copia, regras: Mapping[str, Regras], existentes: set[str]
+) -> dict[str, str]:
+    """As trocas que a conta de hoje (`_decidir_pedido`) faria no pedido que as regras decidiram.
+    Nada é trocado: no log dela, o pedido sai marcado."""
+    trocas = await prio._decidir_pedido(
+        None,
+        {c: copia[c] for c in _codigos(p.itens)},
+        numero=f"{p.numero} (só a conta)",
+        qtd_por_codigo=p.itens,
+        mapa={b: r.geral[0][1:] for b, r in regras.items() if r.geral},
+        estoque_unico=get_settings().prioridade_pedido_estoque_unico,
+        summary=Counter(),
+        descontos=prio._Descontos(),
+        existentes=existentes,
+        reserva=p.reserva,
+    )
+    return {t["antigo"]: t["alvo"] for t in trocas}
 
 
 def _antes(prod: dict | None, saiu: int) -> dict | None:
@@ -445,13 +696,13 @@ async def _consultar(client, ids: Mapping[str, int]) -> dict[str, float]:
 
 def _linhas(
     p: _Pedido,
-    hoje: Mapping[str, str],
+    hoje: Mapping[str, str] | None,
     destinos: Mapping[str, Destino],
     regras: Mapping[str, Regras],
 ) -> list[dict]:
     """As linhas do registro de um pedido: uma por número com regras (no kit, o código inteiro sem
-    as tags). O mesmo número em duas tags no pedido vira uma linha só. Sem `destinos` (a conta não
-    terminou), só o que é da 1ª vez."""
+    as tags). O mesmo número em duas tags no pedido vira uma linha só. Sem `hoje` (a conta de hoje
+    não terminou) ou sem `destinos` (a das regras), o que é dela fica vazio."""
     por_numero: dict[str, list[str]] = defaultdict(list)
     for cod in p.itens:
         if com_regras(cod, regras):
@@ -470,7 +721,7 @@ def _linhas(
             "numero": p.numero,
             "sku": codigos[0],
             "quantidade": sum(p.itens[c] for c in codigos),
-            "tag_hoje": tags(hoje.get(c, c) for c in codigos) if destinos else None,
+            "tag_hoje": tags(hoje.get(c, c) for c in codigos) if hoje is not None else None,
             "tag_regras": tags(destinos[c].codigo for c in codigos) if destinos else None,
             "regra": junto(destinos[c].regra for c in codigos) if destinos else None,
         }
@@ -480,17 +731,21 @@ def _linhas(
 
 async def _gravar(linhas: list[dict]) -> None:
     """Sempre na mesma ordem e só por cima do visto antes: duas rodadas que se encontram aqui não
-    travam uma à outra nem a atrasada apaga a nova. A linha sem a conta só entra se não houver
-    outra."""
+    travam uma à outra nem a atrasada apaga a nova. A linha sem a conta das regras só entra se não
+    houver outra; a sem a de hoje não apaga a que já estava lá nem conta como vista."""
     r = PrioridadeRegraRegistro
     stmt = pg_insert(r).values(sorted(linhas, key=lambda x: (x["bling_id"], x["sku_base"])))
+    nova = stmt.excluded
     async with session_scope() as session:
         await session.execute(
             stmt.on_conflict_do_update(
                 index_elements=[r.bling_id, r.sku_base],
-                set_={c: stmt.excluded[c] for c in ("tag_hoje", "tag_regras", "regra", "visto_em")},
-                where=and_(
-                    stmt.excluded.tag_regras.is_not(None), r.visto_em < stmt.excluded.visto_em
-                ),
+                set_={
+                    "tag_hoje": func.coalesce(nova.tag_hoje, r.tag_hoje),
+                    "tag_regras": nova.tag_regras,
+                    "regra": nova.regra,
+                    "visto_em": case((nova.tag_hoje.is_(None), r.visto_em), else_=nova.visto_em),
+                },
+                where=and_(nova.tag_regras.is_not(None), r.visto_em < nova.visto_em),
             )
         )
