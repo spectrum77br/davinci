@@ -89,8 +89,8 @@ from app.schemas.pricing import (
 )
 from app.schemas.products import JobCreatedOut
 from app.security.cipher import decrypt, encrypt
+from app.services import bancos, garantia_prazo, store_info_flex
 from app.services import centros_custo as centros_svc
-from app.services import garantia_prazo, store_info_flex
 from app.services.certificacao_produto import (
     MODELO_SO_LEITURA,
     Certificacao,
@@ -3298,8 +3298,10 @@ def _store_info_out(
     integration_name_match: bool = False,
     impressoes_extras: list[UUID] | None = None,
     flex_tags: dict[UUID, str] | None = None,
+    nomes_bancos: dict[UUID, str] | None = None,
 ) -> StoreInfoOut:
     out = StoreInfoOut.model_validate(row)
+    out.banco_nome = (nomes_bancos or {}).get(row.id)
     if flex_tags is not None:  # None = não lido (ou a tabela ainda não existe): sai sem o campo
         out.flex_tag = flex_tags.get(row.id)
     out.nf_impressao_extra_ids = [
@@ -3340,6 +3342,7 @@ async def list_store_info(
     classifications = await resolve_store_departments(session, user, rows)
     extras = await _impressoes_extras(session, [r.id for r in rows])
     flex_tags = await store_info_flex.tags_das_contas(session, [r.id for r in rows])
+    nomes_bancos = await bancos.nomes_das_contas(session, [r.id for r in rows])
 
     # Legacy fallback for stores identified by account name and platform.
     # Both store_info.platform and integrations.platform use short codes (ml,
@@ -3364,6 +3367,7 @@ async def list_store_info(
                 r, classification.departments,
                 has_pricing=classification.has_pricing, integration_name_match=has_integ,
                 impressoes_extras=extras.get(r.id), flex_tags=flex_tags,
+                nomes_bancos=nomes_bancos,
             )
         )
     return out_list
@@ -3421,6 +3425,7 @@ async def patch_store_info(
     mexe_extras = "nf_impressao_extra_ids" in data
     extras_pedidos: list[UUID] = data.pop("nf_impressao_extra_ids", None) or []
     await _confere_impressoes(session, extras_pedidos)
+    await bancos.conferir_conta(session, row, data)
     # A tag do Flex (M-357, migration 0557): também em tabela à parte, fora do setattr.
     await store_info_flex.aplicar_patch(session, row, data)
     if "platform" in data:
@@ -3493,6 +3498,7 @@ async def patch_store_info(
         integration_name_match=has_integ,
         impressoes_extras=(await _impressoes_extras(session, [row.id])).get(row.id),
         flex_tags=await store_info_flex.tags_das_contas(session, [row.id]),
+        nomes_bancos=await bancos.nomes_das_contas(session, [row.id]),
     )
 
 
@@ -3565,7 +3571,7 @@ async def archive_store_info(
         store_info_id=str(store_info_id),
         integration_id=str(integ.id) if integ else None,
     )
-    return _store_info_out(row)
+    return _store_info_out(row, nomes_bancos=await bancos.nomes_das_contas(session, [row.id]))
 
 
 @router.post("/store-info/{store_info_id}/unarchive", response_model=StoreInfoOut)
@@ -3602,7 +3608,8 @@ async def unarchive_store_info(
         integration_id=str(integ.id) if integ else None,
     )
     return _store_info_out(
-        row, departments=depts, has_pricing=has_pricing, integration_name_match=has_integ
+        row, departments=depts, has_pricing=has_pricing, integration_name_match=has_integ,
+        nomes_bancos=await bancos.nomes_das_contas(session, [row.id]),
     )
 
 
@@ -3699,7 +3706,8 @@ async def set_store_info_department(
         await session.refresh(info)
         depts, has_pricing, has_integ = await _compute_store_info_badges(session, user, info)
         return _store_info_out(
-            info, departments=depts, has_pricing=has_pricing, integration_name_match=has_integ
+            info, departments=depts, has_pricing=has_pricing, integration_name_match=has_integ,
+            nomes_bancos=await bancos.nomes_das_contas(session, [info.id]),
         )
     row = await _ensure_store_pricing_account(session, user, info, sid, body.department)
     await session.commit()

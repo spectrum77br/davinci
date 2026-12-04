@@ -836,6 +836,8 @@ class StoreInfoPatch(BaseModel):
     nf_impressao_extra_ids: list[UUID] | None = Field(default=None, max_length=20)
     # A tag de envio do Flex (M-357, migration 0557): ".sp" ou null. Também em tabela à parte.
     flex_tag: str | None = None
+    # O banco da conta (M-440), só da empresa com o mesmo CNPJ; null tira.
+    banco_id: UUID | None = None
     etiqueta_horarios: str | None = None
     etiqueta_sabado_horario: str | None = None
     etiqueta_sabado_tags: str | None = None
@@ -856,6 +858,9 @@ class StoreInfoOut(StoreInfoBase):
     # A tag de envio do Flex (M-357, migration 0557). Só sai quando a rota a lê: sem a tabela no
     # banco, a resposta é a de antes (ver _sem_flex_nao_lido).
     flex_tag: str | None = None
+    # O banco da conta (M-440): só o nome, sem agência e conta.
+    banco_id: UUID | None = None
+    banco_nome: str | None = None
     # Computed fields (mirroring the SSH "Tipo / Tab.Preço / Integração" badges)
     departments: list[str] = []
     has_pricing: bool = False

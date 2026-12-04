@@ -6,6 +6,7 @@ As recusas são frases prontas para a tela (`detail` em texto), sempre sem a ag�
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from typing import Any
 from uuid import UUID
 
@@ -24,6 +25,8 @@ TEXTOS = ("banco", "agencia", "conta")
 MSG_EMPRESA = "Escolha uma empresa cadastrada"
 MSG_VAZIO = "Preencha banco, agência e conta"
 MSG_REPETIDO = "Esse banco já está cadastrado para essa empresa"
+MSG_OUTRO_CNPJ = "Esse banco não é da empresa do CNPJ desta conta"
+MSG_TROCA_CNPJ = "Tire o banco desta conta antes de trocar o CNPJ"
 
 
 def ler_uuid(v: Any) -> UUID | None:
@@ -56,6 +59,36 @@ async def bancos_do_cnpj(session: AsyncSession, cnpj: str | None) -> list[Banco]
         return []
     da_empresa = func.regexp_replace(func.coalesce(Company.cnpj, ""), r"\D", "", "g") == digitos
     return [banco for banco, _ in await listar(session, da_empresa)]
+
+
+async def nomes_das_contas(session: AsyncSession, store_ids: Sequence[UUID]) -> dict[UUID, str]:
+    """{conta: nome do banco}, só das que têm."""
+    linhas = await session.execute(
+        select(StoreInfo.id, Banco.banco)
+        .join(Banco, Banco.id == StoreInfo.banco_id)
+        .where(StoreInfo.id.in_(store_ids))
+    )
+    return dict(linhas.tuples().all())
+
+
+async def prender(session: AsyncSession, banco_id: UUID) -> Banco | None:
+    """O banco escolhido (None = não existe). Até o commit ele não muda nem é excluído."""
+    trava = {"read": True, "key_share": True}
+    return await session.get(Banco, banco_id, with_for_update=trava)
+
+
+async def conferir_conta(session: AsyncSession, row: StoreInfo, data: dict[str, Any]) -> None:
+    """PATCH da conta: o banco tem de ser da empresa do CNPJ que fica gravado. Só confere quando o
+    banco ou os números do CNPJ mudam."""
+    banco_id = data.get("banco_id", row.banco_id)
+    cnpj = data.get("cnpj", row.cnpj)
+    trocou_banco = banco_id != row.banco_id
+    if banco_id is None or not (trocou_banco or digitos_cnpj(cnpj) != digitos_cnpj(row.cnpj)):
+        return
+    if trocou_banco:
+        await prender(session, banco_id)
+    if all(b.id != banco_id for b in await bancos_do_cnpj(session, cnpj)):
+        raise HTTPException(400, MSG_OUTRO_CNPJ if trocou_banco else MSG_TROCA_CNPJ)
 
 
 async def obter(session: AsyncSession, banco_id: UUID) -> Banco:
