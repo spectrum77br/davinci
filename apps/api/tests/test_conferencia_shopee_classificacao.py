@@ -77,8 +77,34 @@ def test_sem_vinculo_e_sem_categoria_vale_o_titulo(nome):
 def test_titulo_que_nao_casa_nao_e_eletro():
     assert cl.classificar("4", "Capinha iPhone 15", {}, {}) == (False, "nenhuma")
     assert cl.classificar("4", None, {}, {}) == (False, "nenhuma")
-    # Anúncio sem item (da loja): só o título decide.
+    # Anúncio sem item (de grupo, da loja): só o nome do anúncio decide — nem
+    # vínculo nem categoria entram (M-422).
     assert cl.classificar(None, "Air fryer da loja", {}, {}) == (True, "titulo")
+    assert cl.classificar(None, "Eletro - grupo", {"None": 100013}, {"None": False}) == (
+        True,
+        "nome",
+    )
+
+
+@pytest.mark.parametrize(
+    ("nome", "esperado"),
+    [
+        ("Eletro - grupo", (True, "nome")),
+        ("ELETRO grupo 2", (True, "nome")),
+        ("  Elétro - grupo  ", (True, "nome")),  # sem acento e sem espaço nas pontas
+        ("Celular G1 - 5 anuncios", (False, "nome")),
+        ("Celular air fryer", (False, "nome")),  # começa com "celular": Celular
+        ("Air Fryer 5L", (True, "titulo")),
+        ("Grupo cafeteira", (True, "titulo")),
+        ("Loja", (False, "nenhuma")),
+        ("Grupo eletro", (False, "nenhuma")),  # "eletro" só vale no começo
+        ("", (False, "nenhuma")),
+        (None, (False, "nenhuma")),
+    ],
+)
+def test_anuncio_sem_item_pelo_nome(nome, esperado):
+    assert cl.classificar_sem_item(nome) == esperado
+    assert cl.classificar(None, nome, {}, {}) == esperado
 
 
 def test_categorias_por_item_pega_a_primeira_de_qualquer_semana():

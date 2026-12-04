@@ -414,7 +414,60 @@ def test_vinculo_do_davinci_manda_na_divisao_e_gera_divergencia():
 
 def test_ads_sem_item_fica_em_celular_e_aparece_na_lista():
     rel = relatorio_exemplo()
-    assert rel["nao_atribuido_ads"] == [{"conta": "Barbosa", "gasto": 10.0}]
+    # "Anúncio da loja" (sem sinal no nome) fica em Celular; a lista soma as 4
+    # semanas (M-422): R$ 10,00 em cada.
+    assert rel["nao_atribuido_ads"] == [{"conta": "Barbosa", "gasto": 40.0}]
+    assert _linha(rel, "celular", "Barbosa")["semanas"][0]["invest_ads"] == 60.0  # 100 − 40
+
+
+# M-422: anúncios de Ads sem item_id (grupo, loja) e um com item_id cujo nome
+# começa com "Eletro" (com item, o nome não manda: vale a regra de sempre).
+_ADS_GRUPOS = (
+    (None, "Eletro - grupo", 100, 20.0, 200.0, 2, 1),
+    (None, "ELETRO grupo 2", 100, 5.0, 50.0, 1, 0),
+    (None, "Celular G1 - 5 anuncios", 100, 30.0, 300.0, 3, 1),
+    (None, "Air Fryer 5L", 100, 7.0, 70.0, 1, 1),
+    (None, "Loja", 100, 8.0, 80.0, 1, 0),
+    ("9", "Eletro - anúncio com item", 100, 30.0, 100.0, 2, 0),
+)
+
+
+def test_ads_sem_item_vai_para_eletro_pelo_nome_do_anuncio():
+    semanas = _quatro(ads=(600, 100.0, 800.0, 10, 3), ads_itens=_ADS_GRUPOS)
+    rel = montar_relatorio(
+        execucao(),
+        [coleta("Aguiar", "celular", dados(semanas)),
+         coleta("Inova", "mala", dados(_quatro(ads=(600, 100.0, 800.0, 10, 3),
+                                               ads_itens=_ADS_GRUPOS)))],
+        gerado_em=GERADO,
+    )
+    cel = _linha(rel, "celular", "Aguiar")["semanas"][0]
+    ele = _linha(rel, "eletro", "Aguiar")["semanas"][0]
+    # Eletro: "Eletro - grupo" + "ELETRO grupo 2" + "Air Fryer 5L" (título).
+    assert (ele["invest_ads"], ele["vendas_ads"], ele["impressoes"]) == (32.0, 320.0, 300)
+    assert (ele["cliques_ads"], ele["pedidos_ads"]) == (4, 2)
+    # Celular = total − Eletro: "Celular G1…", "Loja" e o item 9 (com item_id
+    # o nome "Eletro…" não decide; sem vínculo, categoria nem título → Celular).
+    assert (cel["invest_ads"], cel["vendas_ads"], cel["impressoes"]) == (68.0, 480.0, 300)
+    assert (cel["cliques_ads"], cel["pedidos_ads"]) == (6, 1)
+    # Mala não se divide: tudo em Mala, nada em Eletro nem na lista.
+    assert _linha(rel, "mala", "Inova")["semanas"][0]["invest_ads"] == 100.0
+    assert [x["conta"] for x in _grupo(rel, "eletro")["linhas"]] == ["Aguiar"]
+    # Geral não muda: a conta inteira das duas lojas.
+    assert rel["geral"]["semanas"][0]["invest_ads"] == 200.0
+    assert rel["geral"]["semanas"][0]["vendas_ads"] == 1600.0
+    # Na lista só o que ficou em Celular sem sinal no nome ("Loja"), 4 semanas.
+    assert rel["nao_atribuido_ads"] == [{"conta": "Aguiar", "gasto": 32.0}]
+
+
+def test_lista_nao_atribuido_soma_as_4_semanas():
+    semanas = [semana(0), semana(1),
+               semana(2, ads_itens=((None, "Loja", 5000, 12.5, 800.0, 10, 3),)),
+               semana(3)]
+    rel = montar_relatorio(execucao(), [coleta("Mini", "celular", dados(semanas))],
+                           gerado_em=GERADO)
+    # Antes só a 1ª semana entrava e a lista saía vazia.
+    assert rel["nao_atribuido_ads"] == [{"conta": "Mini", "gasto": 12.5}]
 
 
 # ───────────────────────────────────────────────────────────── totais

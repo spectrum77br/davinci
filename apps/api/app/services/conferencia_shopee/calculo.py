@@ -11,7 +11,10 @@ Por conta e semana:
   • total da conta: afiliados (vendas, comissão, cliques, pedidos), Ads
     (vendas, gasto, impressões, cliques, pedidos) e vendas pagas;
   • parte eletro: as mesmas métricas somadas só nos itens eletro
-    (classificacao.classificar, item a item);
+    (classificacao.classificar, item a item); anúncio de Ads sem item_id
+    (grupo, loja, GMV Max) pelo nome do anúncio (classificar_sem_item,
+    M-422) — o que fica em Celular sem sinal no nome vai para a lista
+    `nao_atribuido_ads` (gasto das 4 semanas, por conta);
   • Mala → uma linha em Mala com o total. Celular → linha em Celular com
     total − eletro (seção que veio vazia continua vazia) e linha em Eletro
     com a parte eletro, só se a conta teve algum valor eletro > 0 em alguma
@@ -495,8 +498,11 @@ class _Classificador:
         Amazon): vale depois do mapa do DaVinci e antes da categoria e do
         título."""
         if item_id is None:
-            # Ads sem item (anúncio da loja, GMV Max): fica em Celular.
-            return False
+            # Ads sem item (anúncio de grupo, da loja, GMV Max — M-422): o
+            # nome do anúncio decide ("Eletro - grupo" → Eletro); sem sinal,
+            # fica em Celular.
+            eletro, _ = classificacao.classificar_sem_item(str(nome) if nome else None)
+            return eletro
         chave = str(item_id)
         if chave not in self._cache:
             if chave not in self.mapa and isinstance(marca, bool):
@@ -789,7 +795,7 @@ def montar_relatorio(
 
         if classificador is not None:
             divergencias.extend(_divergencias(nome, dados, classificador))
-            gasto = _gasto_sem_item(dados, semanas_exec[0] if semanas_exec else None)
+            gasto = _gasto_sem_item(dados, semanas_exec)
             if gasto and "invest_ads" not in estados:
                 nao_atribuido.append({"conta": nome, "gasto": float(meio_para_cima(gasto, 2))})
 
@@ -887,16 +893,21 @@ def _divergencias(conta: str, dados: Mapping, classificador: _Classificador) -> 
     return saida
 
 
-def _gasto_sem_item(dados: Mapping, s1: Mapping | None) -> float:
-    """Gasto de Ads da S1 sem item (anúncio da loja, GMV Max): fica em Celular."""
-    if s1 is None:
-        return 0.0
-    semana = _semana_dos_dados(dados, s1) or {}
-    return sum(
-        _num(it.get("gasto")) or 0.0
-        for it in _lista(semana.get("ads_itens"))
-        if isinstance(it, Mapping) and it.get("item_id") is None
-    )
+def _gasto_sem_item(dados: Mapping, semanas: Sequence[Mapping]) -> float:
+    """Gasto de Ads sem item (anúncio de grupo, da loja, GMV Max) das 4
+    semanas que ficou em Celular por falta de sinal no nome (M-422: o nome
+    não começa com "eletro" nem com "celular" e não casa com TITULO_ELETRO)."""
+    total = 0.0
+    for sem in semanas:
+        semana = _semana_dos_dados(dados, sem) or {}
+        for it in _lista(semana.get("ads_itens")):
+            if not isinstance(it, Mapping) or it.get("item_id") is not None:
+                continue
+            nome = it.get("nome")
+            _, origem = classificacao.classificar_sem_item(str(nome) if nome else None)
+            if origem == "nenhuma":
+                total += _num(it.get("gasto")) or 0.0
+    return total
 
 
 def notas(

@@ -460,7 +460,8 @@ def test_markdown_compacto():
                    "## Vendas por conta", "| Celular | Luno ⚠️ perfil Firefox, o robô não abre |",
                    "## Avisos", "Sem dados: Luno (perfil Firefox, o robô não abre)",
                    "Afiliados incompletos: Barbosa (até 02/10)",
-                   "Gasto de Ads sem produto (ficou em Celular): Barbosa R$ 10,00", "## Notas"):
+                   # M-422: as 4 semanas (R$ 10,00 em cada).
+                   "Gasto de Ads sem produto (ficou em Celular): Barbosa R$ 40,00", "## Notas"):
         assert trecho in md, trecho
     assert "Saldo Ads |" not in md
     # M-23 (23/11/2026): as tabelas na ordem Celular, Eletro, Mala, Geral.

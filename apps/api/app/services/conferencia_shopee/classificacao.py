@@ -16,6 +16,12 @@ na seção Eletro (Celular = total − eletro). A decisão, nesta ordem:
   3. Sem vínculo e sem categoria: o título (sem diferenciar maiúscula nem
      acento), pela regex `TITULO_ELETRO`.
 
+Anúncio de Ads SEM item_id (de grupo, da loja, GMV Max — M-422, 04/12/2026):
+não tem vínculo nem categoria; só o nome do anúncio decide
+(`classificar_sem_item`): começa com "eletro" → eletro; começa com "celular"
+→ não é; senão, a regex `TITULO_ELETRO`; senão, não é (e vai para a lista
+"não atribuído" do relatório).
+
 O caminho até o vínculo: `conferencia_shopee_conta.conta_key` → `store_info`
 (Shopee, não arquivada, account_name em minúsculas) → `pricing_accounts`
 (`store_info_id` → `integration_id`; é a ÚNICA ponte confiável — o
@@ -60,7 +66,7 @@ TITULO_ELETRO = re.compile(
     r"air ?fryer|airfryer|fritadeira|cafeteira|slush|cookware|panela|smart ?cook|sorvet"
 )
 
-ORIGENS = ("davinci", "categoria", "titulo", "nenhuma")
+ORIGENS = ("davinci", "categoria", "titulo", "nome", "nenhuma")
 
 
 def sem_acento(texto: str | None) -> str:
@@ -101,14 +107,33 @@ def classificar(
     mapa_davinci: Mapping[str, bool],
 ) -> tuple[bool, str]:
     """(é eletro?, de onde saiu a decisão: davinci | categoria | titulo |
-    nenhuma). `mapa_davinci` é o da CONTA (item_id → eletro?), só com os
-    itens vinculados; `categoria_id_por_item` também é da conta."""
-    chave = str(item_id) if item_id is not None else None
-    if chave is not None and chave in mapa_davinci:
+    nome | nenhuma). `mapa_davinci` é o da CONTA (item_id → eletro?), só com
+    os itens vinculados; `categoria_id_por_item` também é da conta. Sem
+    item_id, só o nome decide (`classificar_sem_item`)."""
+    if item_id is None:
+        return classificar_sem_item(nome)
+    chave = str(item_id)
+    if chave in mapa_davinci:
         return bool(mapa_davinci[chave]), "davinci"
-    if chave is not None and chave in categoria_id_por_item:
+    if chave in categoria_id_por_item:
         return categoria_id_por_item[chave] in CATEGORIAS_ELETRO, "categoria"
     if nome and TITULO_ELETRO.search(sem_acento(nome)):
+        return True, "titulo"
+    return False, "nenhuma"
+
+
+def classificar_sem_item(nome: str | None) -> tuple[bool, str]:
+    """Anúncio de Ads sem item_id (grupo, loja, GMV Max): (é eletro?, origem
+    nome | titulo | nenhuma), pelo nome do anúncio em minúsculas, sem acento
+    e sem espaço nas pontas — "Eletro - grupo" → eletro; "Celular G1 - 5
+    anuncios" → não; "Air Fryer 5L" → eletro (TITULO_ELETRO); "Loja" → não
+    (origem nenhuma: fica na lista "não atribuído")."""
+    texto = sem_acento(nome).strip()
+    if texto.startswith("eletro"):
+        return True, "nome"
+    if texto.startswith("celular"):
+        return False, "nome"
+    if texto and TITULO_ELETRO.search(texto):
         return True, "titulo"
     return False, "nenhuma"
 
