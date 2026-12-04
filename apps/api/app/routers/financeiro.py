@@ -22,7 +22,7 @@ import httpx
 import structlog
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Response, UploadFile, status
 from fastapi.responses import FileResponse
-from sqlalchemy import desc, select, text
+from sqlalchemy import ColumnElement, desc, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import undefer
@@ -31,6 +31,8 @@ from app.config import get_settings
 from app.db import get_session
 from app.deps.auth import require_admin, require_permission
 from app.models import (
+    Banco,
+    Company,
     DNPConfig,
     DNPProduto,
     FinanceiroConsorcio,
@@ -73,6 +75,7 @@ from app.schemas.financeiro import (
     ValuationUnlockOut,
 )
 from app.security import senha_extra
+from app.services import bancos
 from app.services.bling_situacoes import SITUACOES_ENVIADO_ETIQUETA_STR
 from app.services.certificacao_produto import (
     Retrato,
@@ -97,22 +100,47 @@ _BRASILAPI_NCM = "https://brasilapi.com.br/api/ncm/v1/{codigo}"
 # ── Consórcio ──────────────────────────────────────────────────────────
 
 
+async def _consorcios(session: AsyncSession, *filtros: ColumnElement[bool]) -> list[ConsorcioOut]:
+    """As cotas na ordem da tela, com o nome do banco escolhido e o apelido da empresa dele."""
+    linhas = await session.execute(
+        select(FinanceiroConsorcio, Banco.banco, Company.apelido)
+        .outerjoin(Banco, Banco.id == FinanceiroConsorcio.banco_id)
+        .outerjoin(Company, Company.id == Banco.company_id)
+        .where(*filtros)
+        .order_by(
+            FinanceiroConsorcio.emp.asc().nulls_last(),
+            FinanceiroConsorcio.grupo.asc().nulls_last(),
+            FinanceiroConsorcio.cota.asc().nulls_last(),
+            FinanceiroConsorcio.created_at.asc(),
+        )
+        .execution_options(populate_existing=True)
+    )
+    saida = []
+    for row, banco, empresa in linhas:
+        out = ConsorcioOut.model_validate(row, from_attributes=True)
+        out.banco_nome, out.banco_empresa = banco, empresa
+        saida.append(out)
+    return saida
+
+
+async def _gravar_consorcio(
+    session: AsyncSession, row: FinanceiroConsorcio, body: ConsorcioPatch
+) -> ConsorcioOut:
+    if body.banco_id and await bancos.prender(session, body.banco_id) is None:
+        raise HTTPException(400, "Esse banco não está cadastrado na aba Banco")
+    for k, v in body.model_dump(exclude_unset=True).items():
+        setattr(row, k, v)
+    session.add(row)
+    await session.commit()
+    return (await _consorcios(session, FinanceiroConsorcio.id == row.id))[0]
+
+
 @router.get("/consorcio", response_model=list[ConsorcioOut])
 async def list_consorcio(
     session: Annotated[AsyncSession, Depends(get_session)],
     _u: Annotated[User, Depends(require_permission("financeiro_consorcio", "view"))],
 ) -> list[ConsorcioOut]:
-    rows = (
-        await session.execute(
-            select(FinanceiroConsorcio).order_by(
-                FinanceiroConsorcio.emp.asc().nulls_last(),
-                FinanceiroConsorcio.grupo.asc().nulls_last(),
-                FinanceiroConsorcio.cota.asc().nulls_last(),
-                FinanceiroConsorcio.created_at.asc(),
-            )
-        )
-    ).scalars().all()
-    return [ConsorcioOut.model_validate(r, from_attributes=True) for r in rows]
+    return await _consorcios(session)
 
 
 @router.post("/consorcio", response_model=ConsorcioOut, status_code=status.HTTP_201_CREATED)
@@ -121,11 +149,7 @@ async def create_consorcio(
     session: Annotated[AsyncSession, Depends(get_session)],
     _u: Annotated[User, Depends(require_permission("financeiro_consorcio", "edit"))],
 ) -> ConsorcioOut:
-    row = FinanceiroConsorcio(**body.model_dump(exclude_unset=True))
-    session.add(row)
-    await session.commit()
-    await session.refresh(row)
-    return ConsorcioOut.model_validate(row, from_attributes=True)
+    return await _gravar_consorcio(session, FinanceiroConsorcio(), body)
 
 
 @router.patch("/consorcio/{row_id}", response_model=ConsorcioOut)
@@ -142,11 +166,7 @@ async def patch_consorcio(
     ).scalar_one_or_none()
     if row is None:
         raise HTTPException(404, detail={"code": "consorcio_not_found"})
-    for k, v in body.model_dump(exclude_unset=True).items():
-        setattr(row, k, v)
-    await session.commit()
-    await session.refresh(row)
-    return ConsorcioOut.model_validate(row, from_attributes=True)
+    return await _gravar_consorcio(session, row, body)
 
 
 @router.delete("/consorcio/{row_id}", status_code=status.HTTP_204_NO_CONTENT)

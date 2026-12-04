@@ -26,6 +26,10 @@ class ConsorcioOut(BaseModel):
     obs: str | None = None
     imposto1_manual: Decimal | None = None
     banco: str | None = None
+    # O banco escolhido da aba Banco (M-441), sem agência e conta.
+    banco_id: UUID | None = None
+    banco_nome: str | None = None
+    banco_empresa: str | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -47,6 +51,7 @@ class ConsorcioPatch(BaseModel):
     imposto1_manual: Decimal | None = Field(default=None, ge=0, max_digits=14, decimal_places=2)
     # Texto livre (M-396): sem espaço nas pontas; vazio apaga.
     banco: str | None = None
+    banco_id: UUID | None = None  # null tira
 
     @field_validator("banco")
     @classmethod
