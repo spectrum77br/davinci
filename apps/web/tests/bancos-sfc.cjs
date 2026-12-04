@@ -2,6 +2,8 @@
 // Cadastros › Banco (M-443, 04/12/2026): a página de verdade (script e template), com a API de
 // mentira e o topo de Cadastros. Só dados FALSOS; nenhuma rede. A aba (só de administrador, em 1º em
 // A–Z, com o item Cadastros do menu aceso) está em menu-configuracoes-integracoes.cjs.
+// M-471 (04/12/2026): a ordem das colunas, arrastando a linha no Layout ▾ (com a peça comum de
+// verdade, composables/useOrdemColunas.ts; as regras dela em tests/ordem-colunas.cjs).
 const assert = require('node:assert/strict')
 const Vue = require('vue')
 const { renderToString } = require('vue/server-renderer')
@@ -19,6 +21,9 @@ const desenho = transpile(template.code)
 
 const lib = {}
 new Function('exports', transpile(ler('lib/importacaoFiltros.ts')))(lib)
+const libOrdem = {}
+new Function('exports', transpile(ler('lib/ordemColunas.ts')))(libOrdem)
+const pecaDaOrdem = transpile(ler('composables/useOrdemColunas.ts'))
 // Menus fechados não aparecem: o de empresa só quando `aberto`; o Layout ▾, sempre.
 const caixa = { inheritAttrs: false, setup: (_, { slots, attrs }) => () => Vue.h('span', { class: attrs.class, disabled: attrs.disabled }, slots.default?.()) }
 const popover = { props: { open: { default: true } }, setup: (p, { slots }) => { Vue.provide('aberto', () => p.open); return () => slots.default?.() } }
@@ -56,12 +61,19 @@ async function pagina(bancos = BANCOS(), { guardado = {}, confirma = true, recus
   }
   const globais = {
     definePageMeta: () => {}, useApi: () => ({ api }), confirm: (t) => { chamadas.push(['confirm', t]); return confirma },
-    localStorage: { getItem: (k) => guardado[k] ?? null, setItem: (k, v) => { guardado[k] = v } },
+    localStorage: { getItem: (k) => guardado[k] ?? null, setItem: (k, v) => { guardado[k] = v }, removeItem: (k) => { delete guardado[k] } },
   }
+  // A peça da ordem, uma por página; `ordem` = o que ela deu à tela (o `mover` é o soltar do arrasto).
+  let ordem
   const requerer = (n) => {
-    if (n === 'vue') return { ...Vue, withAsyncContext: (f) => [f(), () => {}], onMounted: (f) => montados.push(f) }
+    if (n === 'vue') return { ...Vue, withAsyncContext: (f) => [f(), () => {}], onMounted: (f) => montados.push(f), onBeforeUnmount: () => {} }
+    if (n === '~/composables/useOrdemColunas') {
+      const peca = {}
+      new Function('exports', 'require', 'localStorage', pecaDaOrdem)(peca, requerer, globais.localStorage)
+      return { useOrdemColunas: (...a) => (ordem = peca.useOrdemColunas(...a)) }
+    }
     if (n === 'lucide-vue-next') return new Proxy({}, { get: (_, icone) => ({ render: () => Vue.h('i', { 'data-icone': String(icone) }) }) })
-    return { 'reka-ui': reka, '~/lib/importacaoFiltros': lib }[n] ?? require(n)
+    return { 'reka-ui': reka, '~/lib/importacaoFiltros': lib, '~/lib/ordemColunas': libOrdem, '~/assets/css/ordemColunas.css': {} }[n] ?? require(n)
   }
   const mod = { exports: {} }
   new Function('require', 'module', 'exports', ...Object.keys(globais), codigo)(requerer, mod, mod.exports, ...Object.values(globais))
@@ -79,7 +91,7 @@ async function pagina(bancos = BANCOS(), { guardado = {}, confirma = true, recus
   }
   const campo = () => ({ target: { value: '', defaultValue: '', blur() {} } })
   return {
-    p, chamadas, servidor, guardado, html, assentar,
+    p, chamadas, servidor, guardado, html, assentar, ordem,
     row: (id) => p.bancos.find((b) => b.id === id),
     // Entrar numa célula, digitar (sem `valor`, nada) e sair dela (Enter também sai do campo).
     entrar(id, coluna) { const e = campo(); p.preencher(this.row(id), coluna, e); return e },
@@ -359,6 +371,99 @@ const item = (h, coluna) => texto(h.split(`data-layout-item="${coluna}">`)[1])
     assert.deepEqual(outra.p.colunasOcultas, ['banco'])
     outra.p.marcarColunas(true)
     assert.equal(titulos(await outra.html()).length, 5)
+  }
+
+  // ─────────────── ordem das colunas (M-471)
+  {
+    const CHAVE = 'bancos.colunasOrdem'
+    const FABRICA = ['empresa', 'banco', 'agencia', 'conta']
+    const NOVA = ['empresa', 'conta', 'banco', 'agencia']
+    const noMenu = (h) => [...h.matchAll(/data-layout-item="(\w+)"/g)].map((m) => m[1])
+    const celulas = (h) => [...tabela(h).matchAll(/<tr data-linha="[\s\S]*?<\/tr>/g)].map((tr) => [...tr[0].matchAll(/data-celula="(\w+)"/g)].map((m) => m[1]).join())
+
+    // O exemplo do pedido: Conta solta antes de Banco. Menu, cabeçalho e células na hora, sem reler.
+    const t = await pagina()
+    const { p, guardado, ordem, html } = t
+    assert.deepEqual([noMenu(await html()), guardado], [FABRICA, {}], 'abrir a tela não grava')
+    p.alternarQuadro('conta')
+    p.busca = 'a'
+    const lidas = t.chamadas.length
+    ordem.mover('conta', 'banco', FABRICA)
+    let h = await html()
+    assert.deepEqual([noMenu(h), titulos(h)], [NOVA, ['Empresa', 'Conta', 'Banco', 'Agência', '']])
+    assert.deepEqual(celulas(h), Array(3).fill(NOVA.join()))
+    assert.deepEqual(corpo(h)[0], ['atlas', '56789-0', 'Itaú', '1234', ''])
+    for (const tr of tabela(h).split('<tr data-linha').slice(1)) assert.ok(tr.lastIndexOf('data-celula=') < tr.indexOf('title="Excluir"'), 'as ações no fim')
+    assert.deepEqual([t.chamadas.length, p.busca, guardado], [lidas, 'a', { [CHAVE]: JSON.stringify(NOVA) }])
+    // A caixa aberta do Filtrar anda com a linha (o mesmo bloco); a ordem não acende o Layout.
+    const blocos = h.split('data-menu-layout')[1].split('</table>')[0].split('data-ordem-item="').slice(1)
+    assert.deepEqual(blocos.map((b) => [b.match(/^\w+/)[0], b.match(/data-quadro="(\w+)"/)?.[1]]), [['empresa', undefined], ['conta', 'conta'], ['banco', undefined], ['agencia', undefined]])
+    assert.equal(p.layoutLigado, false)
+    assert.doesNotMatch(h, /bg-primary text-primary-foreground[^"]*"[^>]*data-acao="layout"/)
+    // A alça fora do label, com a dica; o arrasto começa só na linha (o quadro do Filtrar fica fora dela).
+    for (const b of blocos) assert.match(b, /^\w+"><div class="ordem-linha [^"]*" data-layout-item="\w+"><span class="ordem-alca" title="Arraste para mudar a ordem" aria-hidden="true"><\/span><label /)
+    assert.equal((tpl.match(/@pointerdown=/g) || []).length, 1)
+    // No alto, numa linha, 6px entre eles.
+    assert.match(h, /<div class="flex h-6 items-center gap-\[6px\] whitespace-nowrap [^"]*"><button type="button"[^>]*>Marcar todas<\/button><span[^>]*>·<\/span><button type="button"[^>]*>Limpar<\/button><span[^>]*>·<\/span><button type="button" class="text-primary hover:underline" data-acao="layout-ordem-original">Ordem original<\/button><\/div>/)
+
+    // Esconder, mostrar, Marcar todas e Limpar não mudam a ordem: a coluna volta para o lugar dela.
+    p.mostrarColuna('banco', false)
+    h = await html()
+    assert.deepEqual([titulos(h), noMenu(h)], [['Empresa', 'Conta', 'Agência', ''], NOVA])
+    p.mostrarColuna('banco', true)
+    assert.deepEqual(titulos(await html()), ['Empresa', 'Conta', 'Banco', 'Agência', ''])
+    p.marcarColunas(false)
+    h = await html()
+    assert.deepEqual([titulos(h), noMenu(h)], [[''], NOVA])
+    p.marcarColunas(true)
+    assert.deepEqual(titulos(await html()), ['Empresa', 'Conta', 'Banco', 'Agência', ''])
+    assert.equal(guardado[CHAVE], JSON.stringify(NOVA))
+
+    // Recarregar mantém. Linha nova: as 4, mesmo escondidas, na ordem; o digitado anda com a coluna.
+    const r = await pagina(BANCOS(), { guardado: { [CHAVE]: JSON.stringify(NOVA), 'bancos.colunasOcultas': 'agencia' } })
+    assert.deepEqual(titulos(await r.html()), ['Empresa', 'Conta', 'Banco', ''])
+    r.p.abrirNovo()
+    h = await r.html()
+    assert.deepEqual([...tabela(h).matchAll(/placeholder="([^"]+)"/g)].map((m) => m[1]), ['Conta *', 'Banco *', 'Agência *'])
+    assert.deepEqual([corpo(h)[0][0], corpo(h)[0].at(-1)], ['Escolher empresa *', 'Salvar Cancelar'])
+    Object.assign(r.p.novo, { banco: 'Itaú', agencia: '1234', conta: '56789-0' })
+    const digitado = async () => [...tabela(await r.html()).split('data-linha="novo"')[1].split('</tr>')[0].matchAll(/data-celula="(\w+)"[^>]*>(?:<input[^>]* value="([^"]*)")?/g)].map((m) => [m[1], m[2]])
+    assert.deepEqual(await digitado(), [['empresa', undefined], ['conta', '56789-0'], ['banco', 'Itaú'], ['agencia', '1234']])
+    r.ordem.mover('empresa', null, NOVA)
+    assert.deepEqual(await digitado(), [['conta', '56789-0'], ['banco', 'Itaú'], ['agencia', '1234'], ['empresa', undefined]])
+    // A Empresa leva o menu e o alinhamento dela.
+    h = await r.html()
+    for (const tag of ['th', 'td']) {
+      const lados = [...tabela(h).matchAll(new RegExp(`<${tag} class="[^"]*\\btext-(left|center)\\b`, 'g'))].map((m) => m[1])
+      assert.deepEqual(lados.slice(0, 4), ['center', 'center', 'center', 'left'], tag)
+    }
+    assert.equal(corpo(h)[0][3], 'Escolher empresa *')
+
+    // Ordem original: a de fábrica, sem a chave nova; caixinhas, filtros e o digitado ficam.
+    r.p.marcarValor('banco', r.p.opcoes.banco[0].valor, false)
+    r.p.ordemOriginal()
+    assert.deepEqual((await digitado()).map((c) => c[0]), FABRICA)
+    assert.deepEqual([r.guardado, r.p.colunasOcultas, r.p.filtros.banco.length, r.p.novo.conta], [{ 'bancos.colunasOcultas': 'agencia' }, ['agencia'], 1, '56789-0'])
+
+    // Guardada estragada, com desconhecida, repetida ou faltando.
+    for (const [texto, esperada] of [
+      ['{{{', FABRICA], ['', FABRICA], ['"conta"', FABRICA], ['{"conta":1}', FABRICA],
+      ['["conta","coluna_velha","conta","empresa","banco","agencia"]', ['conta', 'empresa', 'banco', 'agencia']],
+      ['["conta","empresa"]', ['conta', 'empresa', 'banco', 'agencia']],
+      ['["conta","banco"]', ['empresa', 'conta', 'banco', 'agencia']],
+    ]) {
+      const e = await pagina(BANCOS(), { guardado: { [CHAVE]: texto } })
+      assert.deepEqual([noMenu(await e.html()), e.guardado], [esperada, { [CHAVE]: texto }], texto)
+    }
+
+    // A peça é a comum: nada dela copiado na tela. As cores dela são do tema (Amarelo e Azul têm as suas).
+    assert.deepEqual(descriptor.styles, [])
+    assert.doesNotMatch(ler('pages/bancos.vue'), /draggable|@drag|pointermove|pointerup|Arraste para/)
+    const temas = ler('assets/css/globals.css')
+    for (const cor of ['--primary', '--tema-cabecalho']) {
+      assert.ok(ler('assets/css/ordemColunas.css').includes(`hsl(var(${cor}))`), cor)
+      for (const tema of ['amarelo', 'azul']) assert.match(temas, new RegExp(`\\[data-tema="${tema}"\\] \\{[^}]*${cor}: `), `${tema}: ${cor}`)
+    }
   }
 
   console.log('bancos-sfc: ok')

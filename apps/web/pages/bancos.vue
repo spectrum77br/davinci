@@ -5,6 +5,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { AlertCircle, ChevronDown, Plus, RefreshCw, Search, Trash2 } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { EM_BRANCO, caixasLigado, chaveNome, nomeEscondido, opcoesDeNomes, passaBusca, passaCaixas, semAcento, type OpcaoFiltro } from '~/lib/importacaoFiltros'
+import { useOrdemColunas } from '~/composables/useOrdemColunas'
 
 definePageMeta({ middleware: ['admin'] })
 
@@ -15,6 +16,7 @@ const ROTA = '/api/bancos'
 // `empresa` é o apelido, só para mostrar; o que se grava é o company_id.
 type Banco = { id: string, company_id: string | null, empresa: string, banco: string, agencia: string, conta: string }
 type Empresa = { id: string, apelido: string }
+// Na ordem de fábrica (a do "Ordem original").
 const COLUNAS = [
   { chave: 'empresa', rotulo: 'Empresa' },
   { chave: 'banco', rotulo: 'Banco' },
@@ -159,8 +161,19 @@ function mostrarColuna(chave: string, sim: boolean) {
 function marcarColunas(sim: boolean) {
   colunasOcultas.value = sim ? [] : COLUNAS.map((c) => c.chave)
 }
+
+// M-471: a ordem das colunas (marcadas ou não), arrastando a linha no Layout ▾; fica neste
+// navegador, numa chave junto da das escondidas. Marcar e desmarcar não mexem nela.
+const {
+  lista: colunasOrdenadas,
+  original: ordemOriginal,
+  pegar: pegarColuna,
+  classe: classeDaColuna,
+  estilo: estiloDaColuna,
+  dica: dicaDaAlca,
+} = useOrdemColunas(COLUNAS, { chave: 'bancos.colunasOrdem' })
 // A linha nova precisa das 4, mesmo as escondidas.
-const colunasVisiveis = computed(() => COLUNAS.filter((c) => novo.value || !colunasOcultas.value.includes(c.chave)))
+const colunasVisiveis = computed(() => colunasOrdenadas.value.filter((c) => novo.value || !colunasOcultas.value.includes(c.chave)))
 
 // Lido só depois de montar (no servidor não há localStorage).
 onMounted(() => {
@@ -242,7 +255,8 @@ await naFila(carregar)
           />
         </div>
         <!-- Layout ▾ como o do Consórcio: as caixinhas das colunas e o "Filtrar" de cada uma, com o
-             quadro logo abaixo. Filtro ligado: botão cheio na cor do tema. -->
+             quadro logo abaixo. Filtro ligado: botão cheio na cor do tema. Arrastar a linha muda a
+             ordem das colunas; a caixa aberta do Filtrar anda junto (o mesmo bloco). -->
         <PopoverRoot>
           <PopoverTrigger as-child>
             <button
@@ -265,14 +279,23 @@ await naFila(carregar)
               data-menu-layout
               class="z-[70] max-h-[var(--reka-popover-content-available-height)] w-64 max-w-[calc(100vw-16px)] overflow-y-auto rounded-md border bg-background p-2 shadow-lg"
             >
-              <div class="flex h-6 items-center gap-2 px-1 text-xs">
+              <div class="flex h-6 items-center gap-[6px] whitespace-nowrap px-1 text-xs">
                 <button type="button" class="text-primary hover:underline" data-acao="layout-marcar-todas" @click="marcarColunas(true)">Marcar todas</button>
                 <span class="text-muted-foreground">·</span>
                 <button type="button" class="text-primary hover:underline" data-acao="layout-limpar" @click="marcarColunas(false)">Limpar</button>
+                <span class="text-muted-foreground">·</span>
+                <button type="button" class="text-primary hover:underline" data-acao="layout-ordem-original" @click="ordemOriginal()">Ordem original</button>
               </div>
               <div class="border-t pt-1">
-                <template v-for="c in COLUNAS" :key="c.chave">
-                  <div class="flex h-6 items-center gap-2 rounded px-1 text-xs hover:bg-muted/50" :data-layout-item="c.chave">
+                <div
+                  v-for="c in colunasOrdenadas"
+                  :key="c.chave"
+                  :class="classeDaColuna(c.chave)"
+                  :style="estiloDaColuna(c.chave)"
+                  :data-ordem-item="c.chave"
+                >
+                  <div class="ordem-linha flex h-6 items-center gap-2 rounded px-1 text-xs hover:bg-muted/50" :data-layout-item="c.chave" @pointerdown="pegarColuna(c.chave, $event)">
+                    <span class="ordem-alca" :title="dicaDaAlca" aria-hidden="true"></span>
                     <label class="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
                       <input
                         type="checkbox"
@@ -326,7 +349,7 @@ await naFila(carregar)
                       </label>
                     </div>
                   </div>
-                </template>
+                </div>
               </div>
             </PopoverContent>
           </PopoverPortal>
