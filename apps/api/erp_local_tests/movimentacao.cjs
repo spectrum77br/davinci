@@ -32,8 +32,8 @@ function linha(sku,o={}){
  return {sku,nome:o.nome??`Produto ${sku}`,descricao:o.descricao??o.nome??`Produto ${sku}`,produto_modelo:o.produto_modelo??null,cor:o.cor??null,
   categoria:o.categoria===undefined?'Celular':o.categoria,situacao:o.situacao??'Ativo',tag:o.tag===undefined?'.sp':o.tag,
   entrada:o.entrada??0,saida:o.saida??0,saldo:o.saldo??0,reserva:o.reserva??0,conferido:!!o.conferido,conferido_por:o.conferido?'harry potter':null,conferido_em:o.conferido?'2026-12-02T12:00:00-03:00':null,
-  // M-379: o que o servidor diz de cada código (sem o `o.numero`, como na resposta sem os cadastros).
-  ...(o.numero?{numero:o.numero,tag_envio:o.tag_envio??null,condicao:o.condicao??null}:{})};
+  // M-379 a M-381: o que o servidor diz de cada código (sem o `o.numero`, a resposta de antes delas).
+  ...(o.numero?{numero:o.numero,tag_envio:o.tag_envio??null,condicao:o.condicao??null,pedidos_enviados:o.enviados??[],pedidos_conferidos:o.conferidos??[]}:{})};
 }
 // As linhas fora de ordem (a tela ordena por Código, com o número na ordem) e 120 de enchimento (2 páginas).
 function linhas(de,ate){
@@ -148,14 +148,14 @@ test('M-256 itens 1, 2, 3 e 5: a aba depois de Produtos, só a rota da lista, a 
  assert.ok(d.querySelector('[data-mov-atualizar]').classList.contains('catalog-bar-primary'));
  assert.equal(d.querySelectorAll('[data-mov-excel] svg').length,1,'Excel sem a seta');
  assert.equal(e.count(),'125 produtos · 0 conferidos');
- // A tabela: Descrição à esquerda e as 10 do centro (M-383); por Código, com o número na ordem.
- assert.deepEqual(e.heads(),['Descrição','Produto modelo','Cor','Condição','Código','Total','Entrada','Saída','Saldo','Reserva','Conferido']);
+ // A tabela: Descrição à esquerda e as 12 do centro (M-383 e M-386); por Código, com o número na ordem.
+ assert.deepEqual(e.heads(),['Descrição','Produto modelo','Cor','Condição','Código','Total','Entrada','Saída','Saldo','Reserva','Pedidos enviados','Pedidos conferidos','Conferido']);
  assert.deepEqual(e.skus().slice(0,6),['a001.ci','a001.pi','b001.8','b001.12','c900','f0']);
  assert.equal(e.skus()[15],'f10','f10 depois de f9');
- assert.equal(d.querySelector('table.mov-grid').style.minWidth,'1054px','240 da Descrição + 814 das colunas');
+ assert.equal(d.querySelector('table.mov-grid').style.minWidth,'1214px','240 da Descrição + 974 das colunas');
  assert.ok(d.querySelector('table.mov-grid').classList.contains('p2-list'),'o visual da lista Produtos');
  // Vazio e zero "—", menos o Saldo; a Descrição sem clique e com o nome inteiro na dica.
- assert.deepEqual([...e.row('b001.12').children].map(td=>td.textContent),['Mala B001 12','—','—','—','b001.12','0','—','—','0','—','']);
+ assert.deepEqual([...e.row('b001.12').children].map(td=>td.textContent),['Mala B001 12','—','—','—','b001.12','0','—','—','0','—','','',''],'sem os pedidos na resposta: vazia, nunca "—"');
  assert.deepEqual(['Descrição','Produto modelo','Cor','Entrada','Saída','Saldo','Reserva'].map(h=>e.text('a001.ci',h)),['Fone A001','A001','Preto','—','11','423','1']);
  assert.equal(e.cell('a001.ci','Descrição').getAttribute('title'),'Fone A001 Preto .ci');
  assert.equal(e.cell('a001.ci','Descrição').querySelector('button,a'),null);
@@ -384,22 +384,23 @@ test('M-256 item 8: Conferido — num dia grava (trava ao enviar), vários dias 
 test('M-256 itens 3 e 9: filtros com as opções das linhas, busca, Layout (chave própria) e Excel da lista filtrada',async()=>{
  const e=await setup(),{d,w,t}=e;await e.entrar();
  const opcoes=()=>[...d.querySelectorAll('[data-mov-menu-box] .catalog-bar-options label')].map(l=>[l.textContent,l.querySelector('input').checked]);
- await e.menu('tag');
- assert.deepEqual(opcoes(),[['.ci',true],['.pi',true],['.sp',true],['Sem tag',true]]);
- assert.deepEqual([...d.querySelectorAll('[data-mov-menu-box=tag] .catalog-bar-menu-head button')].map(b=>b.textContent),['Marcar todas','Limpar']);
- d.querySelector('[data-mov-menu-box=tag] .catalog-bar-options label:nth-child(3) input').click();await settle();
- assert.equal(d.querySelector('[data-mov-menu=tag]').textContent,'Tags (3)');
- assert.equal(e.count(),'5 produtos · 0 conferidos');assert.ok(d.querySelector('[data-mov-menu-box=tag]'),'o menu continua aberto');
- d.querySelector('[data-mov-nenhuma=tag]').click();await settle();
- assert.equal(e.count(),'0 produtos · 0 conferidos');assert.match(d.querySelector('table.mov-grid tbody').textContent,/Nenhum produto corresponde à pesquisa\./);
- d.querySelector('[data-mov-todas=tag]').click();await settle();
+ // M-388: o Tags lista só as tags de envio da resposta (aqui, nenhuma).
+ await e.menu('tag');assert.equal(d.querySelector('[data-mov-menu-box=tag] .catalog-bar-options').textContent,'Nenhuma opção.');
+ await e.menu('categoria');
+ assert.deepEqual(opcoes(),[['Acessórios',true],['Celular',true],['Mala',true],['Sem categoria',true]]);
+ assert.deepEqual([...d.querySelectorAll('[data-mov-menu-box=categoria] .catalog-bar-menu-head button')].map(b=>b.textContent),['Marcar todas','Limpar']);
+ d.querySelector('[data-mov-menu-box=categoria] .catalog-bar-options label:nth-child(2) input').click();await settle();
+ assert.equal(d.querySelector('[data-mov-menu=categoria]').textContent,'Categoria (3)');
+ assert.equal(e.count(),'5 produtos · 0 conferidos');assert.ok(d.querySelector('[data-mov-menu-box=categoria]'),'o menu continua aberto');
+ d.querySelector('[data-mov-nenhuma=categoria]').click();await settle();
+ assert.match(e.count(),/^0 produtos · 0 conferidos/);assert.match(d.querySelector('table.mov-grid tbody').textContent,/Nenhum produto corresponde à pesquisa\./);
+ d.querySelector('[data-mov-todas=categoria]').click();await settle();
  // Estoque pelo Saldo.
  await e.menu('estoque');
  assert.deepEqual(opcoes().map(o=>o[0]),['Negativo','Positivo','Zerado']);
  for(const v of ['P','Z'])d.querySelector(`[data-mov-opcao=estoque][value=${v}]`).click();
  await settle();assert.deepEqual(e.skus(),['c900']);
  d.querySelector('[data-mov-todas=estoque]').click();await settle();
- await e.menu('categoria');assert.deepEqual(opcoes().map(o=>o[0]),['Acessórios','Celular','Mala','Sem categoria']);
  await e.menu('situacao');assert.deepEqual(opcoes().map(o=>o[0]),['Ativo']);
  // Clique fora fecha o menu.
  d.body.click();assert.equal(d.querySelector('[data-mov-menu-box]'),null);
@@ -407,28 +408,29 @@ test('M-256 itens 3 e 9: filtros com as opções das linhas, busca, Layout (chav
  const q=d.querySelector('[data-mov-q]');q.focus();q.value='fone';q.dispatchEvent(new w.Event('input',{bubbles:true}));
  await wait(300);await settle();
  assert.deepEqual(e.skus(),['a001.ci','a001.pi']);assert.equal(d.activeElement,d.querySelector('[data-mov-q]'),'o foco fica na busca');
- // Layout: "Marcar todas · Limpar" e as 10 colunas, todas ligadas, sem "Filtrar".
+ // Layout: "Marcar todas · Limpar" e as 12 colunas, todas ligadas. M-387 e M-388: o "Filtrar" nas oito que têm filtro.
  await e.menu('layout');
  const lay=d.querySelector('[data-mov-menu-box=layout]');
  assert.deepEqual([...lay.querySelectorAll('.catalog-bar-menu-head button')].map(b=>b.textContent),['Marcar todas','Limpar']);
  assert.deepEqual([...lay.querySelectorAll('[data-mov-coluna]')].map(i=>[i.parentElement.textContent,i.checked]),
-  [['Produto modelo',true],['Cor',true],['Condição',true],['Código (SKU)',true],['Estoque',true],['Entrada',true],['Saída',true],['Saldo',true],['Reserva',true],['Conferido',true]]);
- assert.equal(lay.querySelector('.p2-layout-link'),null,'sem "Filtrar"');
+  [['Produto modelo',true],['Cor',true],['Condição',true],['Código (SKU)',true],['Estoque',true],['Entrada',true],['Saída',true],['Saldo',true],['Reserva',true],['Pedidos enviados',true],['Pedidos conferidos',true],['Conferido',true]]);
+ assert.deepEqual([...lay.querySelectorAll('.p2-layout-link')].map(b=>`${b.textContent} ${b.closest('[data-mov-coluna-row]').dataset.movColunaRow}`),
+  ['cor','condicao','estoque','entrada','saida','saldo','reserva','conferido'].map(k=>'Filtrar '+k));
  await e.change(d.querySelector('[data-mov-coluna=cor]'),false);
- assert.ok(!e.heads().includes('Cor'));assert.equal(d.querySelector('table.mov-grid').style.minWidth,'966px');
- assert.deepEqual(JSON.parse(w.localStorage.getItem('erp.produtos2.movimentacao.colunas')),{produto_modelo:true,cor:false,condicao:true,code:true,estoque:true,entrada:true,saida:true,saldo:true,reserva:true,conferido:true});
+ assert.ok(!e.heads().includes('Cor'));assert.equal(d.querySelector('table.mov-grid').style.minWidth,'1126px');
+ assert.deepEqual(JSON.parse(w.localStorage.getItem('erp.produtos2.movimentacao.colunas')),{produto_modelo:true,cor:false,condicao:true,code:true,estoque:true,entrada:true,saida:true,saldo:true,reserva:true,pedidos_enviados:true,pedidos_conferidos:true,conferido:true});
  assert.equal(w.localStorage.getItem('erp.produtos2.colunas'),null,'a chave da lista Produtos não muda');
  d.querySelector('[data-mov-colunas-limpar]').click();await settle();assert.deepEqual(e.heads(),['Descrição']);
- d.querySelector('[data-mov-colunas-todas]').click();await settle();assert.equal(e.heads().length,11);
+ d.querySelector('[data-mov-colunas-todas]').click();await settle();assert.equal(e.heads().length,13);
  await e.change(d.querySelector('[data-mov-coluna=produto_modelo]'),false);
- // Excel: a lista filtrada (a busca vale), nas colunas à vista. M-383: por código e com as colunas de antes
- // (Condição e Estoque, à vista na tela, só entram no pedido do Excel).
+ // Excel: a lista filtrada (a busca vale), nas colunas à vista. Sem as tags de envio e os pedidos na resposta: só o
+ // Total, e as duas colunas vazias (nunca 0).
  d.querySelector('[data-mov-excel]').click();await settle();
  assert.deepEqual(plain(t.baixados),['movimentacao-2026-12-02.xlsx']);
  const [aba,cab,lin]=plain(t.planilhas[0]);
  assert.equal(aba,'Movimentação');
- assert.deepEqual(cab,['Descrição','Cor','Código','Entrada','Saída','Saldo','Reserva','Conferido']);
- assert.deepEqual(lin,[['Fone A001','Preto','a001.ci',0,11,423,1,'Não'],['Fone A001','Preto','a001.pi',7,4,30,0,'Não']]);
+ assert.deepEqual(cab,['Descrição','Cor','Condição','Código','Total','Entrada','Saída','Saldo','Reserva','Pedidos enviados','Pedidos conferidos','Conferido']);
+ assert.deepEqual(lin,[['Fone A001','Preto','','a001.ci',422,0,11,423,1,null,null,'Não'],['Fone A001','Preto','','a001.pi',30,7,4,30,0,null,null,'Não']]);
  assert.equal(e.notice(),'Planilha com 2 produtos baixada.');
 });
 
@@ -455,18 +457,18 @@ test('M-256: o clique não vaza (nem para as outras abas, nem delas para cá); r
  const outras=f.calls.slice(desde).map(c=>c.path).filter(p=>!p.startsWith('/api/estoque/movimentacao'));
  assert.deepEqual(outras,[],'só as rotas da Movimentação');
  // Redesenho de cada minuto (mesmo dia): não relê; o menu, o quadro e o foco ficam.
- await e.menu('tag');
- const caixa=d.querySelector('[data-mov-opcao=tag][value=".pi"]');caixa.focus();
+ await e.menu('categoria');
+ const caixa=d.querySelector('[data-mov-opcao=categoria][value=Mala]');caixa.focus();
  const lidas=e.leituras().length;
  await t.refresh();await settle();
  assert.equal(e.leituras().length,lidas);
- assert.ok(d.querySelector('[data-mov-menu-box=tag]'),'o menu continua aberto');
+ assert.ok(d.querySelector('[data-mov-menu-box=categoria]'),'o menu continua aberto');
  assert.ok(e.quadro(),'o quadro continua aberto');
- assert.equal(d.activeElement,d.querySelector('[data-mov-opcao=tag][value=".pi"]'),'o foco continua na caixinha');
+ assert.equal(d.activeElement,d.querySelector('[data-mov-opcao=categoria][value=Mala]'),'o foco continua na caixinha');
  assert.notEqual(d.activeElement,caixa,'(é a caixinha nova do desenho novo)');
  // Escape fecha o menu e devolve o foco ao botão.
  d.activeElement.dispatchEvent(new e.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
- assert.equal(d.querySelector('[data-mov-menu-box]'),null);assert.equal(d.activeElement,d.querySelector('[data-mov-menu=tag]'));
+ assert.equal(d.querySelector('[data-mov-menu-box]'),null);assert.equal(d.activeElement,d.querySelector('[data-mov-menu=categoria]'));
  // Na aba Produtos: a mesma barra e nada da Movimentação; voltar relê (ao entrar), sem quadro aberto.
  d.querySelector('[data-products-view=products]').click();await settle();
  assert.deepEqual(barraProdutos(),antes);assert.equal(d.getElementById('movimentacao-bar'),null);
@@ -568,10 +570,13 @@ function produtos(){
   ...Array.from({length:120},(_,i)=>linha(`f${i}.ci`,{numero:`f${i}`,tag:'.ci',tag_envio:'.ci',saldo:1})),
  ];
 }
+// M-386: o fim do contador sem nenhum pedido no período.
+const SEM=' · 0 pedidos enviados · 0 pedidos conferidos';
 // A tela já na aba, com a resposta de hoje; `so`: só estas tags de envio (quem só vê algumas).
 async function setupProdutos(prepara){
  const e=await setup(),{d,f}=e;f.tags=TAGS;f.mudar=produtos;prepara?.(e);await e.entrar();
- e.linha=n=>e.heads().map((h,i)=>[h,e.row(n).children[i].textContent]).filter(([h])=>!['Descrição','Conferido'].includes(h)).map(([,v])=>v).join(' | ');
+ e.linha=n=>e.heads().map((h,i)=>[h,e.row(n).children[i].textContent]).filter(([h])=>!['Descrição','Pedidos enviados','Pedidos conferidos','Conferido'].includes(h)).map(([,v])=>v).join(' | ');
+ e.pedidos=n=>['Pedidos enviados','Pedidos conferidos'].map(h=>e.text(n,h)).join(' | ');
  e.numeros=n=>['Código','Entrada','Saída','Saldo','Reserva'].map(h=>e.text(n,h)).join(' | ');
  e.clicar=async(n,head)=>{e.cell(n,head).querySelector('button').click();await settle();};
  e.clicadas=()=>[...d.querySelectorAll('td.is-clicada')].map(td=>td.title);
@@ -586,16 +591,16 @@ async function setupProdutos(prepara){
 
 test('M-383: uma linha por produto, com Condição, as tags de envio e o Total (dois andares no cabeçalho)',async()=>{
  const e=await setupProdutos(),{d}=e;
- assert.deepEqual(e.heads(),['Descrição','Produto modelo','Cor','Condição','Código',...TAGS,'Total','Entrada','Saída','Saldo','Reserva','Conferido']);
+ assert.deepEqual(e.heads(),['Descrição','Produto modelo','Cor','Condição','Código',...TAGS,'Total','Entrada','Saída','Saldo','Reserva','Pedidos enviados','Pedidos conferidos','Conferido']);
  const [cima,baixo]=[...d.querySelectorAll('table.mov-grid thead tr')].map(tr=>[...tr.children]);
- assert.deepEqual(cima.map(th=>[th.textContent,th.rowSpan,th.colSpan]),[['Descrição',2,1],['Produto modelo',2,1],['Cor',2,1],['Condição',2,1],['Código',2,1],['Estoque',1,7],['Entrada',2,1],['Saída',2,1],['Saldo',2,1],['Reserva',2,1],['Conferido',2,1]]);
+ assert.deepEqual(cima.map(th=>[th.textContent,th.rowSpan,th.colSpan]),[['Descrição',2,1],['Produto modelo',2,1],['Cor',2,1],['Condição',2,1],['Código',2,1],['Estoque',1,7],['Entrada',2,1],['Saída',2,1],['Saldo',2,1],['Reserva',2,1],['Pedidos enviados',2,1],['Pedidos conferidos',2,1],['Conferido',2,1]]);
  assert.deepEqual(baixo.map(th=>th.textContent),[...TAGS,'Total']);
- assert.equal(d.querySelector('table.mov-grid').style.minWidth,`${240+118+88+88+104+6*50+64+4*68+80}px`);
+ assert.equal(d.querySelector('table.mov-grid').style.minWidth,`${240+118+88+88+104+6*50+64+4*68+3*80}px`);
  assert.equal(d.querySelectorAll('table.mov-grid col').length,e.heads().length);
  // A ordem de hoje, a linha no lugar do 1º código; a página e o contador contam produtos (131 códigos).
  assert.deepEqual(e.skus().slice(0,6),['a001','a006','a020','a030.us','a040','f0']);
  assert.equal(d.querySelector('.mov-pager span').textContent,'1–100 de 126');assert.equal(e.skus().length,100);
- assert.equal(e.count(),'126 produtos · 1 conferido');
+ assert.equal(e.count(),'126 produtos · 1 conferido'+SEM);
  // a001: Descrição do 1º código; Produto modelo e Cor do 1º que tem; o resto, a soma.
  assert.equal(e.text('a001','Descrição'),'Fone A001');
  assert.equal(e.linha('a001'),'A001 | Preto | Novo | a001 | 200 | 414 | — | 477 | 488 | 195 | 1.774 | 1 | 41 | 1.780 | 6');
@@ -612,25 +617,20 @@ test('M-383: uma linha por produto, com Condição, as tags de envio e o Total (
  d.querySelector('[data-mov-pagina="1"]').click();await settle();
  assert.equal(e.skus().at(-1),'zabs-01');assert.equal(e.text('zabs-01','Código'),'zABS-01','as letras do código');
  assert.equal(d.querySelector('.mov-pager span').textContent,'101–126 de 126');
- // O Excel continua por código, com as colunas de antes.
- await e.buscar('a001');d.querySelector('[data-mov-excel]').click();await settle();
- const [,cab,lin]=plain(e.t.planilhas.at(-1));
- assert.deepEqual(cab,['Descrição','Produto modelo','Cor','Código','Entrada','Saída','Saldo','Reserva','Conferido']);
- assert.deepEqual(lin.map(l=>[l[3],l[5],l[8]]),[['a001.cd',0,'Não'],['a001.ci',10,'Sim'],['a001.pi',8,'Sim'],['a001.ra',5,'Não'],['a001.sp',18,'Sim']]);
 });
 
 test('M-383: Layout guardado antes ganha Condição e Estoque à vista; esconder os dois; sem tags_envio, cada código na sua linha',async()=>{
  const CHAVE='erp.produtos2.movimentacao.colunas';
  const e=await setupProdutos(({w})=>w.localStorage.setItem(CHAVE,JSON.stringify({produto_modelo:false,cor:true,code:true,entrada:true,saida:true,saldo:true,reserva:false,conferido:true}))),{d,w}=e;
- assert.deepEqual(e.heads(),['Descrição','Cor','Condição','Código',...TAGS,'Total','Entrada','Saída','Saldo','Conferido']);
+ assert.deepEqual(e.heads(),['Descrição','Cor','Condição','Código',...TAGS,'Total','Entrada','Saída','Saldo','Pedidos enviados','Pedidos conferidos','Conferido']);
  await e.clicar('a001','.sp');assert.deepEqual(e.clicadas(),['a001.sp']);
  await e.menu('layout');
  await e.change(d.querySelector('[data-mov-coluna=condicao]'),false);assert.ok(!e.heads().includes('Condição'));
  // Sem o Estoque, um andar só; a tag clicada volta ao total (e mostrar de novo não a devolve).
  await e.change(d.querySelector('[data-mov-coluna=estoque]'),false);
- assert.deepEqual(e.heads(),['Descrição','Cor','Código','Entrada','Saída','Saldo','Conferido']);
+ assert.deepEqual(e.heads(),['Descrição','Cor','Código','Entrada','Saída','Saldo','Pedidos enviados','Pedidos conferidos','Conferido']);
  assert.equal(d.querySelectorAll('table.mov-grid thead tr').length,1);assert.equal(d.querySelector('table.mov-grid thead [rowspan]'),null);
- assert.equal(d.querySelector('table.mov-grid').style.minWidth,`${240+88+104+3*68+80}px`);
+ assert.equal(d.querySelector('table.mov-grid').style.minWidth,`${240+88+104+3*68+3*80}px`);
  assert.equal(e.text('a001','Código'),'a001');
  assert.deepEqual([JSON.parse(w.localStorage.getItem(CHAVE)).condicao,JSON.parse(w.localStorage.getItem(CHAVE)).estoque],[false,false]);
  await e.change(d.querySelector('[data-mov-coluna=estoque]'),true);
@@ -639,7 +639,7 @@ test('M-383: Layout guardado antes ganha Condição e Estoque à vista; esconder
  e.f.tags=[];e.f.mudar=()=>produtos().map(r=>({...r,numero:r.sku,tag_envio:null,condicao:null}));await e.atualizar();
  assert.deepEqual(e.heads().slice(2,5),['Código','Total','Entrada']);
  assert.deepEqual(e.skus().slice(0,6),['a001.cd','a001.ci','a001.pi','a001.ra','a001.sp','a006']);
- assert.equal(e.text('a001.sp','Total'),'195');assert.equal(e.count(),'131 produtos · 4 conferidos');
+ assert.equal(e.text('a001.sp','Total'),'195');assert.equal(e.count(),'131 produtos · 4 conferidos'+SEM);
  assert.ok(e.caixa('a001.cd').dataset.movConferir==='a001.cd'&&!e.caixa('a001.cd').disabled);
 });
 
@@ -670,8 +670,8 @@ test('M-384: a tag clicada fica em página, busca, filtro, redesenho de minuto, 
  // O botão Estoque e o contador olham o total da linha.
  await e.opcao('estoque','Z');fica('filtro');await e.todas('estoque');
  // Um filtro que tira só o código clicado: a linha mostra o total do que ficou; sem o filtro, a tag volta.
- await e.opcao('tag','.sp');assert.equal(e.numeros('a001'),'a001 | — | 23 | 1.584 | 5');assert.equal(e.text('a001','.sp'),'—');assert.deepEqual(e.clicadas(),[]);
- await e.todas('tag');fica('sem o filtro');
+ await e.clicar('a040','.sp');await e.opcao('situacao','Inativo');assert.equal(e.numeros('a040'),'a040 | — | — | 3 | —');assert.equal(e.text('a040','.sp'),'—');fica('a linha que não mudou');
+ await e.todas('situacao');assert.deepEqual(e.clicadas(),['a001.sp','a040.sp']);await e.clicar('a040','Total');
  await t.refresh();await settle();fica('redesenho de cada minuto');
  await e.atualizar();fica('Atualizar');
  f.hold=p=>p==='/api/estoque/movimentacao';
@@ -764,20 +764,20 @@ test('M-385: Conferido — traço, tique e vazia no total, travado; a tag clicad
  assert.deepEqual([e.caixa('a001').disabled,e.caixa('a001').hasAttribute('aria-disabled'),e.caixa('a001').title],[false,false,'']);
  await e.clicar('a001','.cd');assert.equal(e.marca('a001'),'vazia');e.caixa('a001').click();await settle();
  assert.deepEqual(posts(),[['a001.cd','2026-12-02','true']]);assert.equal(e.marca('a001'),'tique');
- assert.equal(e.count(),'126 produtos · 1 conferido','o contador olha o total, não a tag clicada');
+ assert.equal(e.count(),'126 produtos · 1 conferido'+SEM,'o contador olha o total, não a tag clicada');
  await e.clicar('a001','Total');assert.equal(e.marca('a001'),'traço');
- await e.clicar('a001','.ra');e.caixa('a001').click();await settle();assert.equal(e.count(),'126 produtos · 2 conferidos');
+ await e.clicar('a001','.ra');e.caixa('a001').click();await settle();assert.equal(e.count(),'126 produtos · 2 conferidos'+SEM);
  await e.clicar('a001','Total');assert.equal(e.marca('a001'),'tique');assert.equal(e.caixa('a001').getAttribute('aria-disabled'),'true');
  e.caixa('a001').click();await settle();assert.equal(e.marca('a001'),'tique');
  // Desmarcar pela tag; o POST que falha volta e avisa.
  await e.clicar('a001','.ra');e.caixa('a001').click();await settle();assert.deepEqual(posts().at(-1),['a001.ra','2026-12-02','false']);
- assert.equal(e.count(),'126 produtos · 1 conferido');
+ assert.equal(e.count(),'126 produtos · 1 conferido'+SEM);
  f.checkStatus=500;e.caixa('a001').click();await settle();assert.equal(e.marca('a001'),'vazia');assert.equal(e.notice(),'erro');f.checkStatus=200;
  // Um código só: direto. Um código só no Total: marcada a .sp, o traço fica (o outro se marca no Controle de Estoque).
  e.caixa('a006').click();await settle();assert.equal(posts().at(-1)[0],'a006');
  await e.clicar('a040','.sp');e.caixa('a040').click();await settle();await e.clicar('a040','Total');assert.equal(e.marca('a040'),'traço');
  e.f.mudar=()=>produtos().map(r=>({...r,conferido:false}));await e.atualizar();assert.equal(e.marca('a001'),'vazia');
- assert.equal(e.count(),'126 produtos · 0 conferidos');
+ assert.equal(e.count(),'126 produtos · 0 conferidos'+SEM);
  // Vários dias: a dica de hoje, travada, com o traço; com a tag clicada também.
  e.f.mudar=produtos;await e.menu('data');await e.change(d.querySelector('[data-mov-atalho="7"]'),true);
  for(const tag of ['Total','.sp']){await e.clicar('a001',tag);assert.deepEqual([e.caixa('a001').disabled,e.caixa('a001').title,e.cell('a001','Conferido').title],[true,'Escolha um dia para conferir','Escolha um dia para conferir']);}
@@ -818,11 +818,11 @@ test('M-385: busca em qualquer código da linha (ela vem inteira); Tags, Categor
  const e=await setupProdutos(),{d}=e;
  for(const q of ['a001.sp','A001','a001 preto .ra','fone a001 .pi']){await e.buscar(q);assert.deepEqual(e.skus(),['a001'],q);assert.equal(e.text('a001','Total'),'1.774',q);}
  await e.buscar('cabo sem tag');assert.deepEqual(e.skus(),['a040']);assert.equal(e.text('a040','Total'),'9');
- assert.equal(e.count(),'1 produto · 0 conferidos');await e.buscar('');
- // As opções de Tags são as de hoje (a tag de cada código). Só .ci, .pi e .sp: a linha conta só eles.
- await e.menu('tag');assert.deepEqual([...d.querySelectorAll('[data-mov-opcao=tag]')].map(i=>i.parentElement.textContent),['.cd','.ci','.pi','.ra','.sp','Sem tag']);
+ assert.equal(e.count(),'1 produto · 0 conferidos'+SEM);await e.buscar('');
+ // M-388: as opções de Tags são as tags de envio. Sem a .cd e a .ra: a linha conta só as outras, sem as colunas delas.
+ await e.menu('tag');assert.deepEqual([...d.querySelectorAll('[data-mov-opcao=tag]')].map(i=>i.parentElement.textContent),TAGS);
  await e.opcao('tag','.cd');await e.opcao('tag','.ra');
- assert.equal(e.linha('a001'),'A001 | Preto | Novo | a001 | — | 414 | — | 477 | — | 195 | 1.086 | 1 | 36 | 1.092 | 6');
+ assert.equal(e.linha('a001'),'A001 | Preto | Novo | a001 | 414 | — | 477 | 195 | 1.086 | 1 | 36 | 1.092 | 6');
  assert.equal(e.text('a001','Descrição'),'Fone A001 .ci','o 1º código que ficou');
  assert.equal(e.marca('a001'),'tique','todos os que ficaram');assert.equal(e.row('a020'),null,'sem nenhum, a linha sai');
  // A busca olha os códigos que a linha levou.
@@ -838,6 +838,290 @@ test('M-385: busca em qualquer código da linha (ela vem inteira); Tags, Categor
  await e.opcao('categoria','Acessórios');assert.equal(e.row('a001'),null);await e.todas('categoria');
  // Estoque: pelo Saldo da linha (o a020 zerado, o zABS-01 negativo).
  await e.opcao('estoque','P');assert.deepEqual(e.skus(),['a020','zabs-01']);
+});
+
+// ─── M-386 e M-387 (03/12/2026): Pedidos enviados e conferidos; os filtros do Layout ───────────────────────
+// O a001 do pedido: 39 enviados (o 116 saiu por duas tags), 25 conferidos (.sp e .pi). O 116 também está no a006.
+const numeros=(de,n)=>Array.from({length:n},(_,i)=>String(de+i));
+const PEDIDOS={'a001.sp':[numeros(100,17),numeros(100,17)],'a001.ci':[numeros(200,10),[]],'a001.ra':[[...numeros(300,4),'116'],[]],'a001.pi':[numeros(400,8),numeros(400,8)],
+ a006:[['116','900'],[]],'a040.sp':[['901'],['901']]};
+const comPedidos=(o=PEDIDOS)=>produtos().map(r=>o[r.sku]?{...r,pedidos_enviados:o[r.sku][0],pedidos_conferidos:o[r.sku][1]}:r);
+
+test('M-386: Pedidos enviados e conferidos — o total sem repetir, a tag clicada, um código, "—"; o contador sem repetir entre as linhas',async()=>{
+ const e=await setupProdutos(({f})=>{f.mudar=()=>comPedidos();}),{d,f}=e,TUDO='126 produtos · 1 conferido · 41 pedidos enviados · 26 pedidos conferidos';
+ assert.equal(e.pedidos('a001'),'39 | 25','o pedido que saiu por duas tags conta uma vez');
+ assert.equal(e.pedidos('a006'),'2 | —');assert.equal(e.pedidos('a020'),'— | —');
+ assert.equal(e.count(),TUDO,'o 116, que está no a001 e no a006, conta uma vez (somando as linhas daria 42)');
+ for(const h of ['Pedidos enviados','Pedidos conferidos']){const td=e.cell('a001',h);assert.ok(td.classList.contains('p2-num'));assert.equal(td.querySelector('button,a'),null,'sem clique');}
+ // A tag clicada: só o código dela; o contador continua no total da linha.
+ for(const [tag,v] of [['.sp','17 | 17'],['.ci','10 | —'],['.ra','5 | —'],['.cd','— | —']]){await e.clicar('a001',tag);assert.equal(e.pedidos('a001'),v,tag);assert.equal(e.count(),TUDO);}
+ await e.clicar('a001','Total');assert.equal(e.pedidos('a001'),'39 | 25');
+ // O contador segue os filtros e a busca, em todas as páginas; no singular também.
+ await e.buscar('a040');assert.equal(e.count(),'1 produto · 0 conferidos · 1 pedido enviado · 1 pedido conferido');await e.buscar('');
+ await e.opcao('tag','.sp');assert.equal(e.pedidos('a001'),'23 | 8');assert.equal(e.count(),'123 produtos · 0 conferidos · 24 pedidos enviados · 8 pedidos conferidos');await e.todas('tag');
+ d.querySelector('[data-mov-pagina="1"]').click();await settle();assert.equal(e.count(),TUDO);d.querySelector('[data-mov-pagina="-1"]').click();await settle();
+ // Layout: as duas depois de Reserva; esconder não muda o contador (nem vai para o Excel).
+ await e.menu('layout');await e.change(d.querySelector('[data-mov-coluna=pedidos_enviados]'),false);
+ assert.deepEqual(e.heads().slice(-3),['Reserva','Pedidos conferidos','Conferido']);assert.equal(e.count(),TUDO);
+ d.querySelector('[data-mov-excel]').click();await settle();assert.deepEqual(plain(e.t.planilhas.at(-1))[1].slice(-3),['Reserva','Pedidos conferidos','Conferido']);
+ // Vários dias e um dia sem pedido nenhum.
+ f.mudar=(rows,p)=>p.de===p.ate?produtos():comPedidos();
+ await e.menu('data');await e.change(d.querySelector('[data-mov-atalho="7"]'),true);assert.equal(e.text('a001','Pedidos conferidos'),'25');assert.equal(e.count(),TUDO);
+ await e.change(d.querySelector('[data-mov-atalho="7"]'),false);assert.equal(e.text('a001','Pedidos conferidos'),'—');assert.equal(e.count(),'126 produtos · 1 conferido'+SEM);
+ // Resposta sem os dois campos: vazias, nunca "—"; o contador, sem eles.
+ f.mudar=()=>produtos().map(({pedidos_enviados,pedidos_conferidos,...r})=>r);await e.atualizar();
+ assert.equal(e.text('a001','Pedidos conferidos'),'');assert.equal(e.count(),'126 produtos · 1 conferido');
+});
+
+// A tela com o servidor que guarda as marcas dela (os enviados do código marcado viram conferidos) e a espera da
+// releitura depois do Conferido encurtada; `releu` espera por ela.
+async function setupMarcas(){
+ const e=await setupProdutos(({w,f})=>{
+  const orig=w.setTimeout;w.setTimeout=(fn,ms,...a)=>orig(fn,ms===1000?200:ms,...a);
+  f.mudar=()=>{const m=new Map(f.calls.filter(c=>c.path==='/api/estoque/check').map(c=>[c.params.reference_id,c.params.conferido==='true']));
+   return comPedidos().map(r=>m.has(r.sku)?{...r,conferido:m.get(r.sku),pedidos_conferidos:m.get(r.sku)?r.pedidos_enviados:[]}:r);};
+ });
+ e.releu=async()=>{await wait(260);await settle();};
+ return e;
+}
+test('M-386 item 5: depois do último Conferido, uma releitura só, em silêncio — página, busca, filtros, menu, quadro e tag clicada ficam',async()=>{
+ const e=await setupMarcas(),{d,f}=e;
+ // Dois cliques seguidos, o 2º com o 1º ainda indo: a caixinha muda na hora e nada é relido até o último terminar.
+ await e.opcao('situacao','Inativo');await e.clicar('a001','.ci');await e.abrir('a001','Saída');
+ f.hold=p=>p==='/api/estoque/check';
+ e.caixa('a006').click();e.caixa('a001').click();await settle();
+ assert.deepEqual([e.marca('a006'),e.marca('a001')],['tique','vazia']);
+ f.pending.shift().soltar();await e.releu();assert.equal(e.leituras().length,1,'ainda falta um');
+ f.hold=null;f.pending.shift().soltar();await settle();
+ await e.menu('categoria');const linha=e.row('a006'),quadro=e.quadro(),menu=d.querySelector('[data-mov-menu-box]');
+ await e.releu();assert.equal(e.leituras().length,2,'uma só');
+ assert.deepEqual([e.pedidos('a006'),e.pedidos('a001')],['2 | 2','10 | —'],'o a006 pelo total, o a001 na .ci');
+ assert.equal(e.count(),'126 produtos · 2 conferidos · 40 pedidos enviados · 26 pedidos conferidos','o 116 já estava na conta');
+ assert.equal(e.row('a006'),linha,'sem redesenhar');assert.equal(e.quadro(),quadro);assert.ok(menu&&d.querySelector('[data-mov-menu-box]')===menu);
+ assert.deepEqual(e.clicadas(),['a001.ci']);assert.equal(d.querySelector('[data-mov-menu=situacao]').textContent,'Situação (1)');
+ // Um clique logo depois do outro (o 1º já gravado): também uma releitura só.
+ e.caixa('a006').click();await settle();e.caixa('a001').click();await settle();await e.releu();
+ assert.equal(e.leituras().length,3);assert.deepEqual([e.pedidos('a006'),e.pedidos('a001')],['2 | —','10 | 10']);
+ // Na 2ª página com busca: ficam.
+ await e.todas('situacao');await e.buscar('f');d.querySelector('[data-mov-pagina="1"]').click();await settle();const pagina=d.querySelector('.mov-pager span').textContent;
+ e.caixa('f119').click();await settle();await e.releu();
+ assert.equal(e.leituras().length,4);assert.equal(d.querySelector('.mov-pager span').textContent,pagina);assert.match(pagina,/^101–/);assert.equal(d.querySelector('[data-mov-q]').value,'f');
+});
+test('M-386 item 5: a releitura atrasada é ignorada; a lista que vinha no meio da marca relê depois; a que falha não muda nada',async()=>{
+ const e=await setupMarcas(),{d,f}=e,lista=p=>p==='/api/estoque/movimentacao';
+ // A releitura da 1ª marca chega depois da releitura da 2ª.
+ f.hold=lista;e.caixa('a006').click();await settle();await e.releu();assert.equal(f.pending.length,1);
+ e.caixa('a006').click();await settle();await e.releu();assert.equal(f.pending.length,2);
+ f.pending[1].soltar();await settle();assert.equal(e.pedidos('a006'),'2 | —');
+ f.pending[0].soltar();await settle();assert.equal(e.pedidos('a006'),'2 | —','a de antes não vale');
+ // O Atualizar saiu antes da marca: a resposta dele vem sem ela; a releitura vem depois.
+ f.pending.length=0;await e.atualizar();e.caixa('a006').click();await settle();await e.releu();
+ assert.equal(f.pending.length,1,'com a lista ainda vindo, espera');
+ f.hold=null;f.pending[0].soltar();await settle();assert.deepEqual([e.marca('a006'),e.pedidos('a006')],['tique','2 | —']);
+ await e.releu();assert.equal(e.pedidos('a006'),'2 | 2');
+ // Sem resposta: fica o que estava, sem aviso nem erro no lugar da lista.
+ f.listaStatus=503;e.caixa('a006').click();await settle();await e.releu();
+ assert.deepEqual([e.marca('a006'),e.pedidos('a006')],['vazia','2 | 2']);assert.equal(d.querySelector('[data-mov-erro]'),null);
+ f.listaStatus=200;
+ // Outro período antes da releitura: a lista dele é a que vale.
+ e.caixa('a006').click();await e.menu('data');await e.change(d.querySelector('[data-mov-atalho="7"]'),true);await e.releu();
+ assert.equal(e.ultima().de,'2026-11-26');assert.equal(e.caixa('a006').disabled,true);
+});
+test('M-386 item 5: a releitura do Conferido não deixa o quadro aberto com os lançamentos de antes (os códigos da automática vão com ela)',async()=>{
+ const e=await setupMarcas(),{f}=e,lista=p=>p==='/api/estoque/movimentacao';
+ // A rota leve avisa cada mudança uma vez só; sem `ja`, a automática espera os 15 s dela.
+ const mudou=async ja=>{if(ja)e.t.relerJa();e.w.eval("movSaldoMudou(['a001.ci'])");await wait(5);await settle();};
+ await e.clicar('a001','.ci');await e.abrir('a001','Saída');let quadros=e.quadros().length;
+ // O a001.ci mudou e a automática ainda não respondeu quando sai a do Conferido do a006: nas duas ordens de chegada.
+ for(const ordem of [[0,1],[1,0]]){
+  f.hold=lista;await mudou(true);e.caixa('a006').click();await settle();await e.releu();assert.equal(f.pending.length,2);
+  f.hold=null;for(const i of ordem){f.pending[i].soltar();await settle();}
+  assert.equal(e.quadros().length,++quadros,`chegada ${ordem}: relido uma vez`);f.pending.length=0;
+ }
+ // O que já foi relido não é de novo.
+ e.caixa('a006').click();await settle();await e.releu();assert.equal(e.quadros().length,quadros);
+ // O a001.ci muda com o Atualizar ainda vindo, e o a006 é conferido.
+ f.hold=lista;await e.atualizar();quadros=e.quadros().length;await mudou();
+ e.caixa('a006').click();await settle();await e.releu();assert.equal(f.pending.length,1,'com a lista ainda vindo, espera');
+ f.hold=null;f.pending.pop().soltar();await settle();await e.releu();assert.equal(e.quadros().length,quadros+1);
+});
+test('M-386 item 6: a releitura automática troca também os Pedidos enviados, os conferidos e o contador (o Conferido não)',async()=>{
+ const e=await setupProdutos(({f})=>{f.mudar=()=>comPedidos();}),{f}=e,veio=await releitura(e);
+ await e.clicar('a001','.ci');const tr=e.row('a001');
+ f.mudar=()=>comPedidos({...PEDIDOS,'a001.ci':[numeros(200,11),['200']],'a001.sp':[numeros(100,18),[]]}).map(r=>r.sku==='a001.ci'?{...r,conferido:false}:r);await veio(['a001.ci']);
+ assert.equal(e.row('a001'),tr);assert.equal(e.pedidos('a001'),'11 | 1','a tag clicada');assert.equal(e.marca('a001'),'tique');
+ assert.equal(e.count(),'126 produtos · 1 conferido · 43 pedidos enviados · 10 pedidos conferidos');
+ await e.clicar('a001','Total');assert.equal(e.pedidos('a001'),'41 | 9');
+});
+
+// Os "Filtrar" do Layout: abre (e o menu, se preciso) e lê o quadro de uma coluna.
+function comFiltros(e){
+ const {d}=e;
+ e.link=k=>d.querySelector(`[data-mov-filtrar=${k}]`);e.box=k=>d.querySelector(`[data-mov-filtrar-box=${k}]`);
+ e.filtrar=async k=>{if(!d.querySelector('[data-mov-menu-box=layout]'))await e.menu('layout');if(!e.box(k)){e.link(k).click();await settle();}return e.box(k);};
+ e.opcoes=async k=>[...(await e.filtrar(k)).querySelectorAll('.p2-layout-values label')].map(l=>`${l.textContent}${l.querySelector('input').checked?'':' (não)'}`).join(' | ');
+ e.marcar=async(k,...textos)=>{for(const t of textos){[...(await e.filtrar(k)).querySelectorAll('.p2-layout-values label')].find(l=>l.textContent===t).querySelector('input').click();await settle();}};
+ e.so=async(k,...textos)=>{(await e.filtrar(k)).querySelector('[data-mov-nenhuma]').click();await settle();await e.marcar(k,...textos);};
+ e.limpo=async k=>{(await e.filtrar(k)).querySelector('[data-mov-todas]').click();await settle();};
+ e.cheios=()=>[...d.querySelectorAll('#movimentacao-bar .is-filtered')].map(b=>b.dataset.movMenu).join(' ');
+ return e;
+}
+test('M-387: o "Filtrar" de Cor, Condição, Entrada, Saída, Saldo, Reserva e Conferido — quadro, opções, Limpar, Marcar todas e o filtro ligado',async()=>{
+ const e=comFiltros(await setupProdutos()),{d}=e;
+ await e.menu('layout');
+ assert.deepEqual([...d.querySelectorAll('[data-mov-coluna]')].map(i=>i.parentElement.textContent),['Produto modelo','Cor','Condição','Código (SKU)','Estoque','Entrada','Saída','Saldo','Reserva','Pedidos enviados','Pedidos conferidos','Conferido']);
+ assert.equal(d.querySelector('.p2-layout-filter'),null,'fechados ao abrir o menu');
+ // Clicar abre embaixo da linha; de novo, fecha; vários abertos; sair do menu fecha todos.
+ e.link('cor').click();await settle();assert.equal(e.box('cor').previousElementSibling.dataset.movColunaRow,'cor');
+ e.link('cor').click();await settle();assert.equal(e.box('cor'),null);
+ assert.equal(await e.opcoes('cor'),'Preto | (em branco)','o texto da célula: a Cor do 1º código que tem');
+ assert.equal(await e.opcoes('condicao'),'Avulso, Novo, Salvado | Novo | (em branco)');
+ for(const k of ['entrada','saida','saldo','reserva'])assert.equal(await e.opcoes(k),'Negativo | Positivo | Zerado',k);
+ assert.equal(await e.opcoes('conferido'),'Não | Sim');assert.equal(d.querySelectorAll('.p2-layout-filter').length,7);
+ assert.deepEqual([...e.box('cor').querySelectorAll('.catalog-bar-menu-head button')].map(b=>b.textContent),['Marcar todas','Limpar']);
+ await e.menu('layout');await e.menu('layout');assert.equal(d.querySelector('.p2-layout-filter'),null);
+ // Uma opção, duas e "(em branco)"; Limpar deixa a lista vazia; Marcar todas volta.
+ assert.equal(e.cheios(),'data');
+ await e.so('condicao','Novo');assert.deepEqual(e.skus(),['a001']);
+ assert.deepEqual([e.link('condicao').textContent,e.link('condicao').classList.contains('is-on'),e.link('cor').textContent],['Filtro ligado',true,'Filtrar']);assert.equal(e.cheios(),'data layout');
+ await e.marcar('condicao','Avulso, Novo, Salvado');assert.deepEqual(e.skus(),['a001','a040']);
+ await e.marcar('condicao','Novo','(em branco)');assert.equal(e.row('a001'),null);assert.match(e.count(),/^125 produtos/);
+ await e.so('condicao');assert.deepEqual(e.skus(),[]);assert.match(e.count(),/^0 produtos/);assert.match(d.querySelector('table.mov-grid tbody').textContent,/Nenhum produto/);
+ assert.equal(await e.opcoes('condicao'),'Avulso, Novo, Salvado (não) | Novo (não) | (em branco) (não)','as opções são as da lista inteira');
+ await e.limpo('condicao');assert.match(e.count(),/^126 produtos/);assert.equal(e.cheios(),'data');assert.equal(e.link('condicao').textContent,'Filtrar');
+ await e.so('cor','Preto');assert.deepEqual(e.skus(),['a001']);await e.limpo('cor');
+ // Pelo sinal do número da linha ("—" é Zerado).
+ await e.so('entrada','Positivo');assert.deepEqual(e.skus(),['a001']);await e.limpo('entrada');
+ await e.so('saida','Positivo');assert.deepEqual(e.skus(),['a001','a006','a040']);await e.so('saida','Negativo');assert.deepEqual(e.skus(),[]);await e.limpo('saida');
+ await e.so('reserva','Positivo');assert.deepEqual(e.skus(),['a001','a006','a040']);
+ // Dois juntos; o Zerado da Reserva com o Saldo negativo.
+ await e.so('reserva','Zerado');await e.so('saldo','Negativo');assert.deepEqual(e.skus(),['zabs-01']);await e.limpo('reserva');await e.limpo('saldo');
+ // Conferido: Sim só com todos os códigos; o traço é Não.
+ assert.equal(e.marca('a001'),'traço');await e.so('conferido','Sim');assert.deepEqual(e.skus(),['zabs-01']);
+ await e.so('conferido','Não');assert.ok(e.row('a001'));assert.match(e.count(),/^125 produtos · 0 conferidos/);await e.limpo('conferido');
+});
+test('M-387: Saldo e o botão Estoque são o mesmo filtro; Categoria e Situação também ficam cheios; página 1; coluna escondida, tag clicada e recarregar',async()=>{
+ const CHAVE='erp.produtos2.movimentacao.colunas',e=comFiltros(await setupProdutos()),{d,w}=e;
+ // Pelo Layout, o botão Estoque muda junto; pelo botão, o Layout também.
+ await e.marcar('saldo','Zerado');assert.equal(d.querySelector('[data-mov-menu=estoque]').textContent,'Estoque (2)');assert.equal(e.cheios(),'estoque data layout');
+ await e.opcao('estoque','Z');assert.equal(e.cheios(),'data');await e.opcao('estoque','N');
+ assert.equal(await e.opcoes('saldo'),'Negativo (não) | Positivo | Zerado');assert.equal(e.link('saldo').textContent,'Filtro ligado');await e.limpo('saldo');
+ // Categoria e Situação ficam cheios (sem o Layout); M-388: o Tags, com o Layout.
+ await e.opcao('categoria','Mala');assert.equal(e.cheios(),'categoria data');await e.opcao('situacao','Inativo');assert.equal(e.cheios(),'categoria situacao data');
+ await e.todas('categoria');await e.todas('situacao');await e.opcao('tag','.sp');assert.equal(e.cheios(),'tag data layout');await e.todas('tag');
+ // Filtrar volta à página 1.
+ d.querySelector('[data-mov-pagina="1"]').click();await settle();await e.marcar('reserva','Negativo');assert.match(d.querySelector('.mov-pager span').textContent,/^1–100/);await e.limpo('reserva');
+ // A linha filtrada continua mostrando a tag clicada; o filtro olha o total dela (o a001.ci não tem Entrada).
+ await e.clicar('a001','.ci');await e.so('entrada','Positivo');assert.deepEqual(e.skus(),['a001']);assert.deepEqual(e.clicadas(),['a001.ci']);assert.equal(e.text('a001','Entrada'),'—');
+ // A coluna escondida não desliga o filtro dela; o Layout guarda só as colunas; o Excel segue o filtro.
+ await e.change(d.querySelector('[data-mov-coluna=entrada]'),false);assert.deepEqual(e.skus(),['a001']);assert.equal(e.link('entrada').textContent,'Filtro ligado');
+ d.querySelector('[data-mov-excel]').click();await settle();assert.equal(plain(e.t.planilhas.at(-1))[2].length,1);
+ const salvo=w.localStorage.getItem(CHAVE);assert.deepEqual(Object.entries(JSON.parse(salvo)).filter(([,v])=>v!==true),[['entrada',false]]);
+ assert.equal(Object.keys(w.localStorage).filter(k=>k.includes('movimentacao')).length,1);
+ const novo=comFiltros(await setupProdutos(({w})=>w.localStorage.setItem(CHAVE,salvo)));
+ assert.ok(!novo.heads().includes('Entrada'));assert.match(novo.count(),/^126 produtos/);assert.equal(novo.cheios(),'data','recarregou: sem filtro');
+ // O filtro que reduz a linha muda o texto da célula: o texto novo também é uma opção.
+ assert.equal(await novo.opcoes('condicao'),'Avulso, Novo, Salvado | Novo | (em branco)');
+ await novo.opcao('situacao','Ativo');assert.equal(await novo.opcoes('condicao'),'Avulso, Novo, Salvado | Avulso, Salvado | Novo | (em branco)');
+ await novo.so('condicao');assert.deepEqual(novo.skus(),[]);await novo.marcar('condicao','Avulso, Salvado');assert.deepEqual(novo.skus(),['a040']);
+ // O Conferido marcado com "Não" no filtro sai da lista na hora; recusado, volta.
+ await novo.todas('situacao');await novo.limpo('condicao');await novo.so('conferido','Não');
+ novo.f.hold=p=>p==='/api/estoque/check';novo.f.checkStatus=500;novo.caixa('a006').click();await settle();assert.equal(novo.row('a006'),null);
+ novo.f.hold=null;novo.f.pending.pop().soltar();await settle();assert.ok(novo.row('a006'));assert.equal(novo.marca('a006'),'vazia');
+});
+test('M-387: o redesenho não volta ao topo o menu Layout nem as caixinhas de um "Filtrar"; o foco fica na caixinha',async()=>{
+ const e=comFiltros(await setupProdutos()),{d}=e;await e.filtrar('cor');await e.filtrar('conferido');
+ const rola=()=>[d.querySelector('[data-mov-menu-box=layout]').scrollTop,e.box('cor').querySelector('.p2-layout-values').scrollTop];
+ d.querySelector('[data-mov-menu-box=layout]').scrollTop=90;e.box('cor').querySelector('.p2-layout-values').scrollTop=30;
+ const i=e.box('conferido').querySelector('input');i.focus();i.click();await settle();
+ assert.notEqual(e.box('conferido').querySelector('input'),i);assert.equal(d.activeElement,e.box('conferido').querySelector('input'));assert.deepEqual(rola(),[90,30]);
+ await e.t.refresh();await settle();assert.deepEqual(rola(),[90,30]);assert.equal(e.leituras().length,1);
+ await e.menu('layout');await e.menu('layout');assert.equal(d.querySelector('[data-mov-menu-box=layout]').scrollTop,0,'aberto de novo: do alto');
+});
+
+// ─── M-388 e M-389 (03/12/2026): o filtro por tag de envio (Layout e botão Tags), as tags no Layout e o Excel ───────
+test('M-388: filtro por tag — uma, duas, todas e nenhuma, pelo Layout e pelo botão Tags; tudo conta só as tags marcadas',async()=>{
+ const e=comFiltros(await setupProdutos(({f})=>{f.mudar=()=>comPedidos();})),{d,w}=e,TUDO=e.count();
+ const tags=()=>d.querySelector('[data-mov-menu=tag]').textContent,colunas=()=>e.heads().slice(5,e.heads().indexOf('Entrada')).join(' ');
+ // Embaixo das tags, o quadro com uma caixinha por tag, todas marcadas.
+ assert.equal(await e.opcoes('estoque'),TAGS.join(' | '));
+ assert.equal(e.box('estoque').previousElementSibling.querySelector('[data-mov-coluna-tag]').dataset.movColunaTag,'.sp','depois da última tag');
+ assert.deepEqual([e.link('estoque').textContent,tags(),e.cheios()],['Filtrar','Tags','data']);
+ // Só a .sp, da 2ª página: volta à 1ª; um código na linha, com o Código sem a tag; o que só aparece no Total sai.
+ d.querySelector('[data-mov-pagina="1"]').click();await settle();await e.so('estoque','.sp');
+ assert.match(d.querySelector('.mov-pager span').textContent,/^1–3 de 3/);assert.deepEqual(e.skus(),['a001','a040','zabs-01']);
+ assert.deepEqual([e.link('estoque').textContent,e.link('estoque').classList.contains('is-on'),tags(),e.cheios()],['Filtro ligado',true,'Tags (1)','tag data layout']);
+ assert.equal(colunas(),'.sp Total');assert.equal(d.querySelector('table.mov-grid thead [data-column=estoque]').colSpan,2);
+ assert.equal(d.querySelector('table.mov-grid').style.minWidth,`${240+118+88+88+104+50+64+4*68+3*80}px`);assert.equal(d.querySelectorAll('table.mov-grid col').length,e.heads().length);
+ assert.equal(e.linha('a001'),'— | — | Novo | a001 | 195 | 195 | 1 | 18 | 196 | 1');assert.equal(e.pedidos('a001'),'17 | 17');
+ assert.equal(e.linha('a040'),'— | — | Avulso, Salvado | a040 | 6 | 6 | — | 6 | 10 | 4','sem o código que só aparece no Total');
+ assert.equal(e.count(),'3 produtos · 2 conferidos · 18 pedidos enviados · 18 pedidos conferidos');
+ // Conferido e lançamentos, direto; o número da tag mostra o código exato.
+ assert.equal(e.marca('a001'),'tique');assert.equal(e.caixa('a001').dataset.movConferir,'a001.sp');assert.equal(e.caixa('a001').hasAttribute('aria-disabled'),false);
+ await e.abrir('a001','Saída');assert.equal(e.quadros().at(-1).params.sku,'a001.sp');await e.abrir('a001','Saída');
+ await e.clicar('a001','.sp');assert.equal(e.text('a001','Código'),'a001.sp');
+ // O botão Tags é o mesmo estado: mais a .ci; os outros filtros olham a linha reduzida.
+ await e.opcao('tag','.ci');assert.equal(tags(),'Tags (2)');assert.equal(colunas(),'.ci .sp Total');assert.match(e.count(),/^123 produtos/);
+ assert.equal(e.text('a001','Código'),'a001.sp','a tag clicada continua');await e.clicar('a001','Total');
+ assert.equal(e.linha('a001'),'A001 | Preto | Novo | a001 | 414 | 195 | 609 | 1 | 28 | 610 | 1');assert.equal(e.pedidos('a001'),'27 | 17');
+ assert.equal(await e.opcoes('estoque'),'.cd (não) | .ci | .dv (não) | .pi (não) | .ra (não) | .sp');
+ await e.so('conferido','Sim');assert.deepEqual(e.skus(),['a001','zabs-01'],'a .ci e a .sp estão ticadas');await e.limpo('conferido');
+ // A tag clicada que sai do filtro: a linha volta ao total das marcadas (e marcar de novo não a devolve).
+ await e.clicar('a001','.ci');await e.marcar('estoque','.ci');assert.equal(e.numeros('a001'),'a001 | 1 | 18 | 196 | 1');assert.deepEqual(e.clicadas(),[]);
+ await e.marcar('estoque','.ci');assert.equal(e.numeros('a001'),'a001 | 1 | 28 | 610 | 1');
+ // Nenhuma: a lista vazia; todas: tudo de volta, com o que só aparece no Total.
+ await e.so('estoque');assert.deepEqual([e.skus().length,tags(),colunas()],[0,'Tags (0)','Total']);assert.match(d.querySelector('table.mov-grid tbody').textContent,/Nenhum produto/);
+ await e.todas('tag');assert.equal(e.count(),TUDO);assert.equal(e.cheios(),'data');assert.ok(e.row('a030.us'));assert.equal(e.linha('a001'),'A001 | Preto | Novo | a001 | 200 | 414 | — | 477 | 488 | 195 | 1.774 | 1 | 41 | 1.780 | 6');
+ // Não é guardado; sem as tags na resposta, o filtro não vale.
+ await e.so('estoque','.sp');assert.equal(Object.keys(w.localStorage).some(k=>k.includes('movimentacao')),false);
+ e.f.tags=[];await e.atualizar();assert.match(e.count(),/^131 produtos/);
+});
+test('M-388: as tags no Layout — o saldo da lista inteira, a caixinha só da coluna, Estoque escondido, Marcar todas e Limpar, recarregar e tag nova',async()=>{
+ const CHAVE='erp.produtos2.movimentacao.tags_escondidas',e=comFiltros(await setupProdutos()),{d,w}=e;
+ const tags=(x=e)=>[...x.d.querySelectorAll('.p2-layout-tag')].map(l=>`${l.querySelector('label').textContent} ${l.querySelector('[data-mov-tag-saldo]').textContent}${l.querySelector('input').checked?'':' (não)'}`).join(' | ');
+ const caixa=async(t,on)=>{await e.change(d.querySelector(`[data-mov-coluna-tag="${t}"]`),on);},SALDOS='.cd 935 | .ci 534 | .dv 0 | .pi 477 | .ra 488 | .sp 199';
+ const total=()=>['Total','Entrada','Saída','Saldo','Reserva'].map(h=>e.text('a001',h)).join(' '),TOTAL='1.774 1 41 1.780 6';
+ await e.menu('layout');assert.equal(tags(),SALDOS);assert.equal(d.querySelector('[data-mov-coluna-row=estoque]').nextElementSibling.className,'p2-layout-row p2-layout-tag');
+ // Sem busca nem filtro.
+ await e.buscar('a040');await e.so('estoque','.sp');assert.equal(tags(),SALDOS);await e.limpo('estoque');await e.buscar('');
+ // Esconder a .sp: só a coluna dela (a linha que a mostrava volta ao total); não filtra nem liga filtro.
+ await e.clicar('a001','.sp');await e.menu('layout');const i=d.querySelector('[data-mov-coluna-tag=".sp"]');i.focus();await caixa('.sp',false);
+ assert.ok(!e.heads().includes('.sp'));assert.deepEqual([total(),e.text('a001','Código'),e.cheios()],[TOTAL,'a001','data']);assert.match(e.count(),/^126 produtos/);
+ assert.equal(d.activeElement,d.querySelector('[data-mov-coluna-tag=".sp"]'));assert.deepEqual(JSON.parse(w.localStorage.getItem(CHAVE)),['.sp']);
+ // Com o filtro ligado: escondida, ela continua filtrando; as outras só voltam com o filtro.
+ await e.so('estoque','.sp','.ci');assert.deepEqual(e.heads().slice(5,7),['.ci','Total']);assert.equal(e.text('a001','Total'),'609');
+ await caixa('.sp',true);assert.deepEqual(e.heads().slice(5,8),['.ci','.sp','Total']);await caixa('.ra',false);await caixa('.ra',true);assert.ok(!e.heads().includes('.ra'));
+ // O Estoque escondido leva as tags e o Total; o filtro continua.
+ await e.change(d.querySelector('[data-mov-coluna=estoque]'),false);assert.ok(!e.heads().some(h=>TAGS.includes(h)||h==='Total'));
+ assert.equal(e.text('a001','Saldo'),'610');assert.equal(e.link('estoque').textContent,'Filtro ligado');assert.equal(tags(),SALDOS);await e.limpo('estoque');
+ // "Marcar todas · Limpar" do alto valem também para elas.
+ d.querySelector('[data-mov-colunas-limpar]').click();await settle();assert.equal(tags().match(/\(não\)/g).length,6);
+ await e.change(d.querySelector('[data-mov-coluna=estoque]'),true);assert.deepEqual(e.heads(),['Descrição','Total']);
+ d.querySelector('[data-mov-colunas-todas]').click();await settle();assert.equal(tags(),SALDOS);assert.equal(e.heads().length,19);
+ // Recarregar: a escondida fica, e a tag nova nasce à vista.
+ await caixa('.dv',false);const salvo=w.localStorage.getItem(CHAVE);
+ const novo=await setupProdutos(({w,f})=>{w.localStorage.setItem(CHAVE,salvo);f.tags=[...TAGS,'.zz'];});assert.deepEqual(novo.heads().slice(5,12),['.cd','.ci','.pi','.ra','.sp','.zz','Total']);
+ // O saldo acompanha a releitura automática, como as células.
+ const veio=await releitura(novo);await novo.menu('layout');const menu=novo.d.querySelector('[data-mov-menu-box]');
+ novo.f.mudar=()=>produtos().map(r=>r.sku==='a001.sp'?{...r,saldo:206}:r);await veio(['a001.sp']);
+ assert.match(tags(novo),/\.dv 0 \(não\).*\.sp 209 \| \.zz 0$/);assert.equal(novo.d.querySelector('[data-mov-menu-box]'),menu,'sem redesenhar');
+});
+test('M-389: Excel — uma linha por produto, sempre o total dela, as tags como colunas e os números como número',async()=>{
+ const e=comFiltros(await setupProdutos(({f})=>{f.mudar=()=>comPedidos();})),{d}=e;
+ const excel=async()=>{d.querySelector('[data-mov-excel]').click();await settle();const [aba,cab,lin]=plain(e.t.planilhas.at(-1));assert.equal(aba,'Movimentação');return {cab,lin,de:n=>lin.find(l=>l[cab.indexOf('Código')]===n)};};
+ // Com a tag clicada numa linha, sai o total; as colunas e as linhas da tela, na ordem dela, em todas as páginas.
+ await e.clicar('a001','.sp');let x=await excel();
+ assert.deepEqual(x.cab,e.heads());assert.equal(x.lin.length,126);assert.deepEqual(x.lin.slice(0,5).map(l=>l[4]),e.skus().slice(0,5));
+ assert.deepEqual(x.de('a001'),['Fone A001','A001','Preto','Novo','a001',200,414,0,477,488,195,1774,1,41,1780,6,39,25,'Não'],'o traço é "Não"');
+ assert.deepEqual(x.de('a040').slice(2),['','Avulso, Novo, Salvado','a040',0,0,0,0,0,6,9,0,6,13,4,1,1,'Não']);
+ assert.deepEqual(x.de('zABS-01').slice(-5),[-2,0,0,0,'Sim'],'o Código como na tela');
+ assert.equal(e.notice(),'Planilha com 126 produtos baixada.');assert.equal(e.t.baixados.at(-1),'movimentacao-2026-12-02.xlsx');
+ // Só a .sp no filtro: a coluna e os números dela.
+ await e.so('estoque','.sp');x=await excel();assert.deepEqual(x.cab.slice(4,8),['Código','.sp','Total','Entrada']);assert.equal(x.lin.length,3);
+ assert.deepEqual(x.de('a001').slice(4),['a001',195,195,1,18,196,1,17,17,'Sim']);await e.limpo('estoque');
+ // Filtro do Layout, tag e coluna escondidas.
+ await e.so('conferido','Sim');await e.change(d.querySelector('[data-mov-coluna-tag=".ci"]'),false);await e.change(d.querySelector('[data-mov-coluna=reserva]'),false);
+ x=await excel();assert.deepEqual(x.lin.map(l=>l[4]),['zABS-01']);assert.deepEqual(x.cab,e.heads());assert.ok(!x.cab.includes('.ci')&&!x.cab.includes('Reserva'));
 });
 
 // ─── M-258: atrás do portão, o /me decide; quem não é administrador vê só a Movimentação das suas tags ───
@@ -922,17 +1206,20 @@ test('M-258 item 8: sem "editar", o Conferido mostra a marca e fica travado (nad
 // M-383 a M-385: quem só vê uma tag recebe só os códigos dela (o servidor corta) e só a coluna dela: a linha, o Total e
 // as somas são do código da pessoa. Sem "editar", a dica dela vem antes das outras duas.
 test('M-383/384/385: usuário de uma tag — só a coluna, o Total e o Conferido do código dele; sem "editar", a dica de hoje vem primeiro',async()=>{
- const prepara=f=>{f.tags=['.pi'];f.mudar=()=>produtos().filter(r=>r.sku.endsWith('.pi'));};
+ const prepara=f=>{f.tags=['.pi'];f.mudar=()=>comPedidos().filter(r=>r.sku.endsWith('.pi'));};
  const e=await setupPortao(EU,{prepara}),{d,w,f}=e;
- assert.deepEqual(e.heads(),['Descrição','Produto modelo','Cor','Condição','Código','.pi','Total','Entrada','Saída','Saldo','Reserva','Conferido']);
+ assert.deepEqual(e.heads(),['Descrição','Produto modelo','Cor','Condição','Código','.pi','Total','Entrada','Saída','Saldo','Reserva','Pedidos enviados','Pedidos conferidos','Conferido']);
  const valores=()=>[...e.row('a001').children].slice(4,11).map(td=>td.textContent).join(' | ');
- assert.equal(valores(),'a001 | 477 | 477 | — | 8 | 482 | 5');assert.equal(e.count(),'1 produto · 1 conferido');
+ assert.equal(valores(),'a001 | 477 | 477 | — | 8 | 482 | 5');assert.equal(e.count(),'1 produto · 1 conferido · 8 pedidos enviados · 8 pedidos conferidos');
  assert.ok(!/\.(cd|ci|ra|sp)\b/.test(d.getElementById('content').innerHTML),'nada das outras tags');
  e.cell('a001','.pi').querySelector('button').click();await settle();assert.equal(valores(),'a001.pi | 477 | 477 | — | 8 | 482 | 5');
  e.cell('a001','Total').querySelector('button').click();await settle();assert.equal(valores(),'a001 | 477 | 477 | — | 8 | 482 | 5');
  e.cell('a001','Saída').querySelector('button').click();await settle();assert.equal(f.calls.at(-1).params.sku,'a001.pi');
  const caixa=()=>e.cell('a001','Conferido').querySelector('input');caixa().click();await settle();
  assert.deepEqual(f.calls.filter(c=>c.method==='POST').map(c=>[c.params.reference_id,c.params.conferido]),[['a001.pi','false']]);
+ // M-386: a releitura depois do Conferido também vale para quem só tem esta aba.
+ const lidas=()=>f.calls.filter(c=>c.path==='/api/estoque/movimentacao').length,antes=lidas();f.mudar=()=>comPedidos({'a001.pi':[numeros(400,8),[]]}).filter(r=>r.sku.endsWith('.pi'));
+ await wait(1100);await settle();assert.equal(lidas(),antes+1);assert.deepEqual(['Pedidos enviados','Pedidos conferidos'].map(h=>e.cell('a001',h).textContent),['8','—']);
  assert.ok(e.caminhos().every(c=>PERMITIDAS.includes(c)),JSON.stringify(e.caminhos()));
  // Duas tags, sem "editar" e com vários dias: "Sem permissão para conferir", travada, com o traço.
  const s=await setupPortao({...EU,stock_tags:['pi','ra'],permissions:{controle_estoque:{view:true,edit:false}}},{prepara:f=>{f.tags=['.pi','.ra'];f.mudar=()=>produtos().filter(r=>/\.(pi|ra)$/.test(r.sku));}});
@@ -941,6 +1228,12 @@ test('M-383/384/385: usuário de uma tag — só a coluna, o Total e o Conferido
  s.d.querySelector('[data-mov-menu=data]').click();await settle();const sete=s.d.querySelector('[data-mov-atalho="7"]');sete.checked=true;sete.dispatchEvent(new s.w.Event('change',{bubbles:true}));await settle();
  assert.deepEqual(ver(),[true,'Sem permissão para conferir',true]);
  assert.equal(s.cell('a001','Total').textContent,'965');
+ // M-388: com uma tag, o botão Tags travado e o Estoque sem o "Filtrar" (a tag e o saldo dela ficam); com duas, com ele.
+ for(const [x,tags] of [[e,['.pi']],[s,['.pi','.ra']]]){
+  x.d.querySelector('[data-mov-menu=layout]').click();await settle();
+  assert.deepEqual([...x.d.querySelectorAll('[data-mov-coluna-tag]')].map(i=>i.dataset.movColunaTag),tags);assert.equal(!!x.d.querySelector('[data-mov-filtrar=estoque]'),tags.length>1);assert.ok(x.d.querySelector('[data-mov-filtrar=saldo]'));
+ }
+ assert.ok(d.querySelector('[data-mov-tag-fixa]'));assert.equal(s.d.querySelector('[data-mov-menu=tag]').textContent,'Tags');
 });
 
 test('M-258 item 9: perdeu o acesso (403/401) — a lista e o quadro somem, com o aviso e sem "Tentar de novo"',async()=>{

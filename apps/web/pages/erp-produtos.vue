@@ -155,16 +155,21 @@ const AJUDA_CADASTRO = {
     },
   ],
 }
-// M-256 (02/12/2026): a aba Movimentação (data-products-tab="movimentacao") tem a ajuda dela, com as
-// duas frases do pedido.
+// M-256 (02/12/2026): a aba Movimentação (data-products-tab="movimentacao") tem a ajuda dela. M-389
+// (03/12/2026): os itens da linha por produto, na ordem da tela.
 const AJUDA_MOVIMENTACAO = {
   titulo: 'Movimentação',
   conteudo: [
     {
       titulo: 'Como ler a lista',
       itens: [
-        { termo: 'Entrada e Saída', texto: 'clique para ver quem lançou e os pedidos' },
+        { termo: 'Estoque', texto: 'o disponível de cada tag de envio; Total soma as tags. Clique no número para ver só aquela tag; clique no Total para voltar.' },
+        { termo: 'Entrada e Saída', texto: 'clique para ver quem lançou e os pedidos; na linha com várias tags, clique antes na tag.' },
         { termo: 'Saldo e Reserva', texto: 'os de agora' },
+        { termo: 'Pedidos enviados', texto: 'pedidos das saídas do período.' },
+        { termo: 'Pedidos conferidos', texto: 'só conta o pedido se o Conferido do código foi marcado no mesmo dia da saída.' },
+        { termo: 'Conferido', texto: 'na linha com várias tags, clique na tag para conferir; o traço diz que só parte foi conferida.' },
+        { termo: 'Layout', texto: 'o Filtrar escolhe o que aparece na lista. Em Estoque, cada tag de envio mostra o saldo; o Filtrar de Estoque escolhe as tags e as contas passam a ser só delas.' },
       ],
     },
   ],

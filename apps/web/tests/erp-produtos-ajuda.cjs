@@ -159,11 +159,16 @@ async function principal() {
     const AJUDA = constante('AJUDA_LISTA')
     const CADASTRO = constante('AJUDA_CADASTRO')
     const MOVIMENTACAO = constante('AJUDA_MOVIMENTACAO')
-    // M-256: a ajuda própria da aba Movimentação, com as duas frases do pedido (o travessão é do painel).
+    // M-256: a ajuda própria da aba Movimentação. M-389: o texto exato do pedido, na ordem (o travessão é do painel).
     assert.equal(MOVIMENTACAO.titulo, 'Movimentação', 'o painel diz "Ajuda · Movimentação"')
     assert.deepEqual(MOVIMENTACAO.conteudo, [{ titulo: 'Como ler a lista', itens: [
-      { termo: 'Entrada e Saída', texto: 'clique para ver quem lançou e os pedidos' },
+      { termo: 'Estoque', texto: 'o disponível de cada tag de envio; Total soma as tags. Clique no número para ver só aquela tag; clique no Total para voltar.' },
+      { termo: 'Entrada e Saída', texto: 'clique para ver quem lançou e os pedidos; na linha com várias tags, clique antes na tag.' },
       { termo: 'Saldo e Reserva', texto: 'os de agora' },
+      { termo: 'Pedidos enviados', texto: 'pedidos das saídas do período.' },
+      { termo: 'Pedidos conferidos', texto: 'só conta o pedido se o Conferido do código foi marcado no mesmo dia da saída.' },
+      { termo: 'Conferido', texto: 'na linha com várias tags, clique na tag para conferir; o traço diz que só parte foi conferida.' },
+      { termo: 'Layout', texto: 'o Filtrar escolhe o que aparece na lista. Em Estoque, cada tag de envio mostra o saldo; o Filtrar de Estoque escolhe as tags e as contas passam a ser só delas.' },
     ] }])
     assert.ok(!/Bling/.test(JSON.stringify(MOVIMENTACAO)), 'sem citar o Bling')
     assert.equal(AJUDA.titulo, 'Estoque', 'o painel diz "Ajuda · Estoque"')

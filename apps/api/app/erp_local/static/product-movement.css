@@ -16,11 +16,13 @@
 .mov-grid .mov-col-tag{width:50px}
 .mov-grid .mov-col-estoque{width:64px}
 .mov-grid .mov-col-entrada,.mov-grid .mov-col-saida,.mov-grid .mov-col-saldo,.mov-grid .mov-col-reserva{width:68px}
-.mov-grid .mov-col-conferido{width:80px}
+.mov-grid .mov-col-pedidos_enviados,.mov-grid .mov-col-pedidos_conferidos,.mov-grid .mov-col-conferido{width:80px}
 /* 2px de recuo lateral nas colunas de menos de 90px; o cabeçalho mede 48px também sem o Estoque à vista (um
    andar só), como na lista Produtos; só o Total em 700. */
 .mov-grid>thead>tr>th.mov-fina,.mov-grid>tbody>tr>td.mov-fina{padding-left:2px;padding-right:2px}
 .mov-grid>thead>tr:only-child{height:48px}
+/* M-386 (03/12/2026): "Pedidos enviados" e "Pedidos conferidos" em duas linhas. */
+.mov-grid>thead>tr>th[data-column^=pedidos]{white-space:normal}
 .mov-grid .mov-total .p2-stock{font-weight:700}
 /* M-385: a caixinha travada do total de vários códigos (aria-disabled) fica na cor do tema. */
 .mov-grid .mov-conferido input{vertical-align:middle;cursor:pointer}
@@ -48,6 +50,9 @@
 .mov-quadro-titulo>[data-mov-quadro-total]{flex:none}
 .mov-quadro>tbody>tr.mov-quadro-erro>td{white-space:normal}
 .mov-quadro .lst-erro{margin:0}
+
+/* M-386: no celular o contador quebra linha (senão a tela inteira rola para o lado). */
+.mov-list .catalog-bar-count{white-space:normal}
 
 /* Páginas (Anterior / Próxima), as mesmas da lista Produtos (.product-list .p2-pager). */
 .mov-list .reference-pager.p2-pager{font-family:ui-sans-serif,system-ui,sans-serif,"Apple Color Emoji","Segoe UI Emoji","Segoe UI Symbol","Noto Color Emoji";font-size:12px;font-weight:400;line-height:16px;color:rgb(107,114,128)}

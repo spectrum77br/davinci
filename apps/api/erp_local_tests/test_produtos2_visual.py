@@ -1358,11 +1358,15 @@ def test_m256_larguras_iguais_no_css_e_no_js():
     css = MOV_CSS.read_text(encoding="utf-8")
     js = (STATIC / "product-movement.js").read_text(encoding="utf-8")
     colunas = dict(re.findall(r"\['(\w+)','[^']*','[^']*',(\d+)\]", js.split("const movColunas=[", 1)[1].split("].map(", 1)[0]))
-    # M-383 (03/12/2026): entram Condição e Estoque (as tags de envio, 50px cada, e o Total, 64px).
+    # M-383 (03/12/2026): entram Condição e Estoque (as tags de envio, 50px cada, e o Total, 64px). M-386: e os
+    # Pedidos enviados e conferidos, 80px, com o título em duas linhas.
     assert colunas == {
         "produto_modelo": "118", "cor": "88", "condicao": "88", "code": "104", "estoque": "64",
-        "entrada": "68", "saida": "68", "saldo": "68", "reserva": "68", "conferido": "80",
+        "entrada": "68", "saida": "68", "saldo": "68", "reserva": "68", "pedidos_enviados": "80", "pedidos_conferidos": "80", "conferido": "80",
     }
+    assert _regra(css, ".mov-grid>thead>tr>th[data-column^=pedidos]") == "white-space:normal"
+    # M-386: o contador, mais comprido, quebra linha na tela estreita; só nesta aba.
+    assert _regra(css, ".mov-list .catalog-bar-count") == "white-space:normal"
     for chave, largura in colunas.items():
         assert re.search(rf"\.mov-grid \.mov-col-{chave}[,{{][^}}]*width:{largura}px", css), chave
     assert "MOV_TAG_COL=50" in js and _regra(css, ".mov-grid .mov-col-tag") == "width:50px"
