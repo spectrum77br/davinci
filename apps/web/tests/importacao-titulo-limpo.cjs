@@ -48,16 +48,16 @@ const tlCasos=[
  ['z3005','leite em po danone neoforte 400g AVULSO','',['Avulso'],'leite em po danone neoforte 400g'],
  ['i001',tlBobina,'',[],tlBobina],
 ];
-// O que NÃO pode sair: campo Cor vazio, outra cor no campo, condição não marcada; e o que o campo guarda
+// O que NÃO pode sair: campo Cor vazio, outra cor no campo (o AVULSO sai sempre, M-462); e o que o campo guarda
 // sem o título dizer (o selo e a busca valem do mesmo jeito). `null` na Cor = o DaVinci não respondeu
 // por esse produto (ignorado).
 const tlOutros=[
  ['dg116.sp','Uranyx A17 Pro Max 12.128 - Vermelho','',[],'Uranyx A17 Pro Max 12.128 - Vermelho'],
  ['dg117.sp','Uranyx A17 Pro Max 12.128 - Azul','Azul Escuro',[],'Uranyx A17 Pro Max 12.128 - Azul'],
- ['z3006','Uranyx C2 16.128 - Dourado AVULSO','Dourado',['Novo'],'Uranyx C2 16.128 AVULSO'],
+ ['z3006','Uranyx C2 16.128 - Dourado AVULSO','Dourado',['Novo'],'Uranyx C2 16.128'],
  ['z3007','Capa lisa','Preto',['Avulso'],'Capa lisa'],
  ['z3008','Película de vidro','Azul Índigo',['Salvado'],'Película de vidro'],
- ['x.semresp','Sem resposta - Preto AVULSO',null,[],'Sem resposta - Preto AVULSO'],
+ ['x.semresp','Sem resposta - Preto AVULSO',null,[],'Sem resposta - Preto'],
 ];
 const tlTodos=[...tlCasos,...tlOutros];
 
@@ -93,13 +93,11 @@ test('Título limpo: the rule — only what the Cor and the Condição already k
  assert.equal(limpo('Mala X - Azul Tiffany','Tiffany',[]).texto,'Mala X - Azul Tiffany','o sentido contrário não vale');
  assert.equal(limpo('Mala X - Burgundy','Bordo',[]).texto,'Mala X - Burgundy','o sentido contrário não vale');
  assert.equal(limpo('Mala X - Bordo Tiffany','Burgundy',[]).texto,'Mala X - Bordo Tiffany','depois do traço é o texto inteiro');
- // AVULSO / SALVADO só saem com a condição marcada; a de uma condição não marcada fica onde estava.
- assert.deepEqual(lido('Uranyx C2 4+256 Roxo AVULSO','Roxo',[]),['Uranyx C2 4+256 AVULSO',true,false]);
- assert.deepEqual(lido('Uranyx C2 4+256 Roxo AVULSO','Roxo',['Novo','Salvado']),['Uranyx C2 4+256 AVULSO',true,false],'Salvado não tira AVULSO');
- assert.deepEqual(lido('Fone Uranyx UFB10 - Branco AVULSO','',['Novo']),['Fone Uranyx UFB10 - Branco AVULSO',false,false]);
- assert.deepEqual(lido(tlMala,'',['Avulso']),['Mala Lisa M2 tamanho 20 - Cinza Escuro (DT - DTLG014 - DT14) SALVADO',false,true]);
- // M-201 (30/11/2026): "AVULSO SALVADO" é Salvado — com só Salvado marcado, o AVULSO junto do SALVADO
- // no fim sai também (antes voltava: "… (DT - DTLG014 - DT14) AVULSO"); sozinho, sem SALVADO, fica.
+ // M-462 (04/12/2026): o AVULSO sai sempre, com qualquer condição ou nenhuma; o SALVADO só com Salvado marcado.
+ for(const condicoes of [[],['Novo'],['Salvado'],null])assert.deepEqual(lido('Uranyx C2 4+256 Roxo AVULSO','Roxo',condicoes),['Uranyx C2 4+256',true,true],`dg1000.pi, ${condicoes}`);
+ assert.deepEqual(lido('Fone Uranyx UFB10 - Branco AVULSO','',['Novo']),['Fone Uranyx UFB10 - Branco',false,true]);
+ assert.deepEqual(lido('Uranyx P1 4+256 Branco AVULSO AVULSO','Branco',['Novo']),['Uranyx P1 4+256',true,true],'z2830: repetido também');
+ assert.deepEqual(lido(tlMala,'',[]),['Mala Lisa M2 tamanho 20 - Cinza Escuro (DT - DTLG014 - DT14) SALVADO',false,true]);
  assert.deepEqual(lido(tlMala,'',['Salvado']),['Mala Lisa M2 tamanho 20 - Cinza Escuro (DT - DTLG014 - DT14)',false,true]);
  assert.deepEqual(lido('Uranyx F110L 8.128 - Preto AVULSO SALVADO','Preto',['Salvado']),['Uranyx F110L 8.128',true,true],'z2819 com só Salvado: como na prévia');
  assert.deepEqual(lido('Uranyx F105 12.64 - Preto + cartão 64GB AVULSO SALVADO AVULSO SALVADO','Preto',['Salvado']),['Uranyx F105 12.64 + cartão 64GB',true,true],'z2814: as palavras repetidas também');
@@ -110,7 +108,7 @@ test('Título limpo: the rule — only what the Cor and the Condição already k
  assert.deepEqual(lido('Mala X - Preto AVULSO (DT - 1)','Preto',['Avulso']),['Mala X (DT - 1)',true,true],'a palavra antes do parêntese também sai');
  // O traço que não é cor: o lote só perde AVULSO SALVADO, com qualquer Cor no campo; a bobina, nada.
  assert.deepEqual(lido(tlLote,'Preto',['Avulso','Salvado']),['Lote ABS zABS-03 - 2 Mala 28 + 2 Mala 24 + 1 Frasqueira 12',false,true]);
- assert.deepEqual(lido(tlLote,'Preto',[]),[tlLote,false,false]);
+ assert.deepEqual(lido(tlLote,'Preto',[]),['Lote ABS zABS-03 - 2 Mala 28 + 2 Mala 24 + 1 Frasqueira 12 SALVADO',false,true]);
  assert.deepEqual(lido(tlBobina,'Preto',['Avulso','Salvado']),[tlBobina,false,false]);
  // A mesma cor escrita de outro jeito: feminino, sem acento, maiúsculas — depois do traço ou no fim.
  for(const [titulo,campo] of [['Branca','Branco'],['Preta','Preto'],['Amarela','Amarelo'],['Vermelha','Vermelho'],['Roxa','Roxo'],['Dourada','Dourado'],['Cinza Escura','Cinza Escuro']]){
@@ -213,7 +211,7 @@ test('Modelo da mala: the title rule — only what the China fields already keep
  assert.equal(limpo('Mala Executivo ME1 tamanho 20 - Preto (DT - DTLG197E - DT02 - Duplo)','Preto',[],{modelo:'DT-LG197E',cor:'DT02',fornecedor:'DT Luggage'}).texto,'Mala Executivo ME1 tamanho 20 (Duplo)');
  const avulsa='Mala Lisa M2 tamanho 20 - Cinza Escuro (DT - DTLG014 - DT14) AVULSO SALVADO',china14={...mmLisa,cor:'DT14'};
  assert.deepEqual(lido(avulsa,'Cinza Escuro',['Avulso','Salvado'],china14),['Mala Lisa M2 tamanho 20',true,true,true]);
- assert.deepEqual(lido(avulsa,'',[],china14),['Mala Lisa M2 tamanho 20 - Cinza Escuro AVULSO SALVADO',false,false,true]);
+ assert.deepEqual(lido(avulsa,'',[],china14),['Mala Lisa M2 tamanho 20 - Cinza Escuro SALVADO',false,true,true]);
  assert.deepEqual(lido(avulsa,'',['Avulso'],china14),['Mala Lisa M2 tamanho 20 - Cinza Escuro SALVADO',false,true,true]);
  // Não é o parêntese do fornecedor, não está no fim ou não há parêntese: nada sai (nem os dois espaços).
  for(const nome of ['Caixa 360x230x470 ONDA C REF 18 (nova)',mmNomeMe2,'Kit 6 Malas Lisa M2  - Preto','Kit Malas Lisa M2 tamanho 12.18 Polegadas - Roxa','(DT - DTLG014 - DT17)',''])

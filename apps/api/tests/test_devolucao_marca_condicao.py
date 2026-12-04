@@ -2,10 +2,9 @@
 
 services/devolution_stock_return, nos caminhos que criam produto no Bling:
 
-- z000N(.<tag>) com condição efetiva Novo → nome + " AVULSO" (como sempre) e a Condição "Avulso"
-  marcada no Produtos 2; Usado → " AVULSO SALVADO" e só "Salvado" (M-201, 30/11/2026: uma
-  condição só; "AVULSO SALVADO" no nome é Salvado) — também quando o Usado vem do Trocado ou da
-  Manutenção;
+- z000N(.<tag>) com condição efetiva Novo → nome + " AVULSO" (como sempre) e a Condição "Novo"
+  (M-462; antes, Avulso) marcada no Produtos 2; Usado → " AVULSO SALVADO" e só "Salvado" (M-201,
+  30/11/2026: uma condição só) — também quando o Usado vem do Trocado ou da Manutenção;
 - o original que JÁ é salvado (Salvado no campo; ou, sem condição marcada, SALVADO/AVARIAD* no
   nome que o z clona) voltando como Novo: o z nasce Salvado — o campo não pode desmentir o nome
   que a própria devolução escreveu;
@@ -128,7 +127,7 @@ def _wire(monkeypatch, fake: _Bling) -> _Bling:
 
 @pytest_asyncio.fixture
 async def cena(db: AsyncSession, make_user):
-    """A lista de tags, as cores Vermelho e Preto e as três condições; dg019 (o original dos
+    """A lista de tags, as cores Vermelho e Preto e as duas condições; dg019 (o original dos
     testes) com a cor Vermelho no campo, gravada por uma das tags."""
     admin = await make_user(role=UserRole.ADMIN)
     tag = ProdutoCadastroTipo(nome="Tag de envio", chave=CHAVE_TAG_ENVIO)
@@ -139,7 +138,7 @@ async def cena(db: AsyncSession, make_user):
     db.add_all(ProdutoCadastro(tipo_id=tag.id, nome=t) for t in TAGS)
     vermelho = ProdutoCadastro(tipo_id=cor.id, nome="Vermelho")
     preto = ProdutoCadastro(tipo_id=cor.id, nome="Preto")
-    condicoes = {n: ProdutoCadastro(tipo_id=cond.id, nome=n) for n in ("Avulso", "Novo", "Salvado")}
+    condicoes = {n: ProdutoCadastro(tipo_id=cond.id, nome=n) for n in ("Novo", "Salvado")}
     db.add_all([vermelho, preto, *condicoes.values()])
     await db.flush()
     db.add(ProdutoRegra(sku_base="dg019", cor_id=vermelho.id))
@@ -186,7 +185,7 @@ async def _cores(db: AsyncSession) -> dict[str, str]:
 # ================================================================ z000N criado pelo modal
 
 
-async def test_novo_cria_o_z_com_avulso_no_nome_e_marca_avulso(db, cena, monkeypatch):
+async def test_novo_cria_o_z_com_avulso_no_nome_e_marca_novo(db, cena, monkeypatch):
     fake = _wire(monkeypatch, _Bling())
     sr = await dsr.return_product_to_bling_stock(db, _linha(estoque_nova_tag="sp"))
     assert sr["ok"] and sr["action"] == "product_created_avulso", sr
@@ -194,10 +193,10 @@ async def test_novo_cria_o_z_com_avulso_no_nome_e_marca_avulso(db, cena, monkeyp
     # O sufixo no nome continua sendo escrito como hoje.
     assert fake.criados == [{"sku": "z0001.sp", "name": f"{TITULO_ORIGINAL} AVULSO", "id": 990001}]
     assert fake.entradas == [{"pid": 990001, "qty": 1, "op": "E"}]
-    # A Condição do código novo, pela chave (z0001.sp → z0001): só Avulso.
-    assert await _marcadas(db) == [("z0001", "Avulso")]
+    # A Condição do código novo, pela chave (z0001.sp → z0001): só Novo.
+    assert await _marcadas(db) == [("z0001", "Novo")]
     leitor = await pc.carregar_leitor(db)
-    assert leitor.eh_avulso("z0001.sp") and not leitor.eh_salvado("z0001.sp", "x AVULSO SALVADO")
+    assert not leitor.eh_salvado("z0001.sp", "x AVULSO SALVADO")
     # O original não foi marcado.
     assert not leitor.marcado("dg019.ra")
 
@@ -208,7 +207,6 @@ async def test_usado_cria_o_z_com_avulso_salvado_e_marca_so_salvado(db, cena, mo
     sr = await dsr.return_product_to_bling_stock(db, row)
     assert sr["ok"] and sr["sku"] == "z0001", sr
     assert fake.criados[0]["name"] == f"{TITULO_ORIGINAL} AVULSO SALVADO"
-    # M-201: uma condição só — o nome diz AVULSO SALVADO, que é Salvado.
     assert await _marcadas(db) == [("z0001", "Salvado")]
 
 
@@ -230,7 +228,7 @@ async def test_usado_que_vem_do_trocado_e_da_manutencao_tambem_marca_salvado(db,
     )
     sr = await dsr.return_product_to_bling_stock(db, manutencao)
     assert sr["ok"] and sr["sku"] == "z0002.sp", sr
-    # Trocado com o item voltando Novo: só Avulso.
+    # Trocado com o item voltando Novo: só Novo.
     novo = _linha(
         condicao_produto="Trocado",
         troca_sku="dg019.ra",
@@ -247,7 +245,7 @@ async def test_usado_que_vem_do_trocado_e_da_manutencao_tambem_marca_salvado(db,
     assert await _marcadas(db) == [
         ("z0001", "Salvado"),
         ("z0002", "Salvado"),
-        ("z0003", "Avulso"),
+        ("z0003", "Novo"),
     ]
     # A cor veio do item que voltou (o troca_sku dg019), não do sku da linha (a001).
     assert await _cores(db) == {
@@ -263,12 +261,12 @@ async def test_usado_que_vem_do_trocado_e_da_manutencao_tambem_marca_salvado(db,
 
 async def test_original_salvado_no_campo_voltando_novo_o_z_nasce_salvado(db, cena, monkeypatch):
     """Achado da revisão: o nome do z é clonado do original e pode já dizer SALVADO. Devolução
-    Novo de um z salvado: o nome sai "… AVULSO SALVADO AVULSO" e o campo marcava só Avulso — como
+    Novo de um z salvado: o nome sai "… AVULSO SALVADO AVULSO" e o campo não marcava Salvado — como
     o campo vence, a unidade deixava de ser salvado. Agora o Salvado do original é herdado (só
     ele, desde a M-201; o original com as duas, de antes, fica como está)."""
     db.add_all(
         ProdutoRegraCondicao(sku_base="z0050", condicao_id=cena.cond[n].id)
-        for n in ("Avulso", "Salvado")
+        for n in ("Novo", "Salvado")
     )
     await db.commit()
     fake = _wire(monkeypatch, _Bling(nome=TITULO_SALVADO))
@@ -279,7 +277,7 @@ async def test_original_salvado_no_campo_voltando_novo_o_z_nasce_salvado(db, cen
     assert nome == f"{TITULO_SALVADO} AVULSO"  # o sufixo continua sendo escrito como hoje
     assert await _marcadas(db) == [
         ("z0001", "Salvado"),
-        ("z0050", "Avulso"),
+        ("z0050", "Novo"),
         ("z0050", "Salvado"),
     ]
     # O campo e o nome que a devolução escreveu dizem a mesma coisa.
@@ -322,13 +320,13 @@ async def test_original_salvado_no_campo_com_o_titulo_ja_limpo_o_z_nasce_salvado
 async def test_original_com_condicao_marcada_sem_salvado_vale_o_campo_dele(db, cena, monkeypatch):
     """A regra de transição vale para o original: com condição marcada vale o campo. A pessoa
     desmarcou o Salvado do z0050 (o nome antigo ainda diz SALVADO) → o z novo não herda."""
-    db.add(ProdutoRegraCondicao(sku_base="z0050", condicao_id=cena.cond["Avulso"].id))
+    db.add(ProdutoRegraCondicao(sku_base="z0050", condicao_id=cena.cond["Novo"].id))
     await db.commit()
     _wire(monkeypatch, _Bling(nome=TITULO_SALVADO))
     with capture_logs() as logs:
         sr = await dsr.return_product_to_bling_stock(db, _linha(sku="z0050", estoque_nova_tag="-"))
     assert sr["ok"] and sr["sku"] == "z0001", sr
-    assert await _marcadas(db) == [("z0001", "Avulso"), ("z0050", "Avulso")]
+    assert await _marcadas(db) == [("z0001", "Novo"), ("z0050", "Novo")]
     marcada = [x for x in logs if x["event"] == "devolution_stock_condicao_marcada"]
     assert [x["salvado_do_original"] for x in marcada] == [False]
 
@@ -381,7 +379,7 @@ async def test_original_sem_cor_nao_inventa_cor_e_kit_usa_a_cor_do_kit(db, cena,
     )
     assert sr["ok"] and sr["sku"] == "z0003.sp", sr
     assert (await _cores(db))["z0003"] == "Preto"
-    assert await _marcadas(db) == [("z0001", "Avulso"), ("z0002", "Avulso"), ("z0003", "Avulso")]
+    assert await _marcadas(db) == [("z0001", "Novo"), ("z0002", "Novo"), ("z0003", "Novo")]
 
 
 # ================================================================ a falha não derruba
@@ -409,7 +407,7 @@ async def test_falha_na_marcacao_nao_derruba_a_volta_ao_estoque(db, cena, monkey
 
 
 async def test_sem_as_condicoes_no_cadastro_avisa_e_segue(db, cena, monkeypatch):
-    """Banco sem Avulso/Salvado em Cadastros › Produtos: nada a marcar, a volta segue (e a cor,
+    """Banco sem Novo/Salvado em Cadastros › Produtos: nada a marcar, a volta segue (e a cor,
     que não depende disso, é copiada)."""
     _wire(monkeypatch, _Bling())
     for c in cena.cond.values():
@@ -471,7 +469,7 @@ async def test_usado_sem_destino_cria_o_z_salvado(db, cena, monkeypatch):
 
 async def test_modal_antigo_base_us_marca_e_base_tag_de_envio_nao(db, cena, monkeypatch):
     fake = _wire(monkeypatch, _Bling())
-    # dg019.sp é o MESMO produto (chave dg019) em outra tag: marcar Avulso marcaria todas as tags.
+    # dg019.sp é o MESMO produto (chave dg019) em outra tag: marcar marcaria todas as tags.
     with capture_logs() as logs:
         sr = await dsr.return_product_to_bling_stock(db, _linha(estoque_suffix="sp"))
     assert sr["ok"] and sr["action"] == "product_created_suffix" and sr["sku"] == "dg019.sp", sr
@@ -553,7 +551,7 @@ async def test_devolucao_lancada_pela_pessoa_fica_no_historico_com_ela(
     assert r.status_code == 201, r.text
     out = r.json()
     assert out["estoque_status"] == "ok" and out["bling_stock_result"]["sku"] == "z0001.sp"
-    assert await _marcadas(db) == [("z0001", "Avulso")]
+    assert await _marcadas(db) == [("z0001", "Novo")]
     quem = (await db.execute(select(ProdutoRegraCondicao.criado_por))).scalars().all()
     assert quem == [cena.admin.id]
     regra = await db.get(ProdutoRegra, "z0001", populate_existing=True)

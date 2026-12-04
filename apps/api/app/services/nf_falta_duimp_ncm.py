@@ -31,7 +31,7 @@ nem o cinza do cadastro). A da Importação e a do segmento NÃO contam (por iss
 observação, mesmo igual ao do segmento ou ao da Importação (caso das malas); só espaço não vale.
 A "Obs DUIMP" do faturador não é olhada.
 
-NCM — de toda peça (Novo, Avulso, Salvado ou sem condição). Falta se o NCM do produto (pelo código
+NCM — de toda peça (Novo, Salvado ou sem condição). Falta se o NCM do produto (pelo código
 sem a tag) está vazio; o da Importação não conta. É lido pela porta do NCM do produto
 (services/nf_ncm.ncm_por_chave e produtos_com_ncm): aqui só se pergunta SE o produto tem NCM — o
 NCM não vai a nota nem a etiqueta por este caminho.

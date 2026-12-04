@@ -27,9 +27,10 @@ A REGRA (a do Eduardo; calibrada com as 16 trocas feitas à mão de 02/09 a
            celular `dg` com a mesma especificação e a mesma marca 5G, de
            outra linha. Apple e eletro não têm nível 2.
   Em todos: ativo (`situacao` 'A'; NULL é desconhecido e fica de fora, como
-  no robô de lote), o mesmo `formato` (kit × simples), os mesmos acessórios
-  e o mesmo AVULSO. Ficam de fora o salvado (`z*`, "salvad"/"avariad" no
-  nome), o `fake.` e o kit com lotes misturados.
+  no robô de lote), o mesmo `formato` (kit × simples) e os mesmos
+  acessórios (M-462: a palavra AVULSO no nome não conta mais). Ficam de
+  fora o salvado (`z*`, "salvad"/"avariad" no nome), o `fake.` e o kit com
+  lotes misturados.
 
 O TAMANHO da mala é o número do SKU. Dois nomes valem o mesmo tamanho só
 com a prova da Tabela de Preços (`_tamanhos_iguais`): os dois SKUs na MESMA
@@ -129,7 +130,6 @@ _FOLGA = 1e-9
 _RE_MALA_UM_TAMANHO = re.compile(r"^b\d+\.(\d+)$")
 
 _RE_DESCARTE = re.compile(r"salvad|avariad", re.I)
-_RE_AVULSO = re.compile(r"avulso", re.I)
 _RE_5G = re.compile(r"5g", re.I)
 # RAM.ROM do nome do aparelho: "12.64", "4+64", "12.64+64" (≠ "12.64").
 _RE_SPEC = re.compile(r"\d+\s*[.+]\s*\d+(?:\s*\+\s*\d+)?")
@@ -171,7 +171,6 @@ class ProdutoTroca:
     spec: str | None
     nome_modelo: str | None
     g5: bool
-    avulso: bool
     descartado: bool
 
 
@@ -265,7 +264,7 @@ def chaves(
     `nome_aparelho` = o nome do aparelho (o simples do principal no mesmo
     lote) — sem ele, o nome sem o " + acessório". Devolve: sku (minúsculas),
     lote, semlote, main, acess, fam, linha_id, linha_nome, modelo, spec,
-    nome_modelo, g5, avulso, formato e `descartado` (salvado, avariado,
+    nome_modelo, g5, formato e `descartado` (salvado, avariado,
     `z*`, `fake.` ou kit com lotes misturados).
     """
     low = (sku or "").strip().lower()
@@ -289,7 +288,6 @@ def chaves(
         "spec": None,
         "nome_modelo": None,
         "g5": False,
-        "avulso": bool(_RE_AVULSO.search(nome)),
         "formato": (formato or "").strip().upper() or None,
         "descartado": (
             not low
@@ -503,7 +501,6 @@ def montar_catalogo(
             spec=k["spec"],
             nome_modelo=k["nome_modelo"],
             g5=k["g5"],
-            avulso=k["avulso"],
             descartado=k["descartado"],
         )
     por_familia: dict[str, list[ProdutoTroca]] = {}
@@ -557,13 +554,12 @@ def _original(cat: Catalogo, sku: str | None) -> ProdutoTroca | None:
         spec=k["spec"],
         nome_modelo=k["nome_modelo"],
         g5=k["g5"],
-        avulso=k["avulso"],
         descartado=k["descartado"],
     )
 
 
 def _serve(o: ProdutoTroca, c: ProdutoTroca) -> bool:
-    """O comum a todos os níveis: ativo, a mesma família, formato, acessórios e AVULSO."""
+    """O comum a todos os níveis: ativo, a mesma família, formato e acessórios."""
     return (
         c.ativo
         and not c.descartado
@@ -571,7 +567,6 @@ def _serve(o: ProdutoTroca, c: ProdutoTroca) -> bool:
         and c.fam == o.fam
         and c.formato == o.formato
         and c.acess == o.acess
-        and c.avulso == o.avulso
     )
 
 

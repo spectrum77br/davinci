@@ -1,14 +1,14 @@
 """A carga da Cor e da Condição do Produtos 2 (30/11/2026): scripts/produto_cor_condicao_carga.
 
 - EM SECO (o padrão) só lê: nenhum comando de escrita vai ao banco e nada muda.
-- As regras: (a) todo código que a Devolução criou recebe Avulso — ou só Salvado quando a devolução
-  é Usado (M-201: uma condição só) — também o que não está ativo; (b) produto ativo com AVULSO /
-  SALVADO / AVARIAD* no título (M-201: AVULSO + SALVADO é só Salvado);
-  (c) sem condição e sem sinal não grava nada (Novo não entra em massa); (d) Cor só para produto
+- As regras: (a) todo código que a Devolução criou recebe Novo — ou só Salvado quando a devolução
+  é Usado (M-201: uma condição só) — também o que não está ativo; (b) produto ativo com SALVADO /
+  AVARIAD* no título recebe Salvado (M-462: AVULSO no título não marca nada);
+  (c) sem condição e sem sinal não grava nada; (d) Cor só para produto
   ativo sem cor: a do título, e o kit sem cor no título herda a da peça principal; nunca troca.
 - `--commit` grava exatamente o que o seco mostrou e rodar de novo não grava nada (idempotente).
 - `--so` restringe aos códigos do arquivo.
-- As dúvidas: z sem sinal; AVULSO em código que não é z; cor do campo diferente da do título; e
+- As dúvidas: z sem sinal; cor do campo diferente da do título; e
   o código criado como outra tag do mesmo produto (não marcado).
 - Produto que JÁ tem condição marcada: vale o campo — a carga não acrescenta o que o título ou a
   devolução dizem (nem desfaz o que a pessoa desmarcou), só lista a dúvida; desde a M-201 (uma
@@ -81,7 +81,7 @@ PRODUTOS = [
     ("z0001.sp", "Uranyx C2 4+256 Roxo AVULSO", "A"),
     ("z0002", "Mala Lisa M2 tamanho 20 - Cinza Escuro (DT - DTLG014 - DT14) AVULSO SALVADO", "A"),
     ("z0003", "Fone Uranyx UFB10 - Branco", "A"),  # z sem sinal: dúvida
-    ("a050.ra", "leite em po danone neoforte 400g AVULSO", "A"),  # AVULSO fora do z: dúvida
+    ("a050.ra", "leite em po danone neoforte 400g AVULSO", "A"),  # M-462: AVULSO não marca nada
     ("b001.12", "Kit Malas Listrada M1 tamanho 12.24 Polegadas - Branca", "A"),
     ("dg050.ra", "Uranyx F105 12.64 - Preto + cartão 64GB", "A"),  # campo Azul × título Preto
     ("dg019.ra+a020.ra", "Kit Uranyx A17 + Capa", "A"),  # kit: a cor do título da peça
@@ -105,29 +105,27 @@ DEVOLUCOES = [
 ]
 
 PROPOSTAS = {
-    "a050.ra": (["avulso"], None),
     "a060.ra": (["salvado"], None),
     "b001.12": ([], "Branco"),
     "dg019.ra": ([], "Vermelho"),
     "dg019.ra+a020.ra": ([], "Vermelho"),
     "dg060.ra+a020.ra": ([], "Dourado"),
     "dg070.sp": ([], "Verde"),
-    "z0001.sp": (["avulso"], "Roxo"),
-    "z0002": (["salvado"], "Cinza Escuro"),  # M-201: AVULSO SALVADO no título = só Salvado
+    "z0001.sp": (["novo"], "Roxo"),
+    "z0002": (["salvado"], "Cinza Escuro"),
     "z0003": ([], "Branco"),
     "z0004": (["salvado"], None),
     "z0011.sp": (["salvado"], None),  # M-201: devolução Usado = só Salvado
-    "z0012": (["avulso"], None),
+    "z0012": (["novo"], None),
 }
 
 MARCADAS = [
-    ("a050", "Avulso"),
     ("a060", "Salvado"),
-    ("z0001", "Avulso"),
+    ("z0001", "Novo"),
     ("z0002", "Salvado"),
     ("z0004", "Salvado"),
     ("z0011", "Salvado"),
-    ("z0012", "Avulso"),
+    ("z0012", "Novo"),
 ]
 
 CORES_ANTES = {"dg050": "Azul", "dg060": "Dourado"}
@@ -154,7 +152,7 @@ async def cena(db: AsyncSession, make_user):
     await db.flush()
     db.add_all(ProdutoCadastro(tipo_id=tag.id, nome=t) for t in TAGS)
     cores = {c: ProdutoCadastro(tipo_id=cor.id, nome=c) for c in CORES}
-    condicoes = {n: ProdutoCadastro(tipo_id=cond.id, nome=n) for n in ("Avulso", "Novo", "Salvado")}
+    condicoes = {n: ProdutoCadastro(tipo_id=cond.id, nome=n) for n in ("Novo", "Salvado")}
     db.add_all([*cores.values(), *condicoes.values()])
     await db.flush()
     # Cor que já está no campo: dg050 (diferente da do título) e dg060 (a peça de um kit).
@@ -257,18 +255,18 @@ async def test_em_seco_nao_grava_nada_e_mostra_o_plano(db: AsyncSession, cena):
 async def test_as_regras_do_plano(db: AsyncSession, cena):
     plano = await carga.planejar(db)
     por_sku = {linha.sku: linha for linha in plano.linhas}
-    # (a) a devolução criou: Avulso; Usado → só Salvado (M-201); vale para o que não está ativo.
+    # (a) a devolução criou: Novo; Usado → só Salvado (M-201); vale para o que não está ativo.
     assert por_sku["z0001.sp"].origem_condicao == ["devolução criou o código"]
     assert por_sku["z0011.sp"].nome is None
     assert por_sku["z0011.sp"].origem_condicao == ["devolução: condição Usado"]
-    assert por_sku["z0012"].condicoes == ["avulso"]  # excluído no Bling, mas a devolução criou
+    assert por_sku["z0012"].condicoes == ["novo"]  # excluído no Bling, mas a devolução criou
     assert "z0099" not in por_sku  # entrada em produto existente não é criação
-    # (b) o título do produto ATIVO (AVULSO SALVADO = só Salvado); o inativo sem devolução fora.
+    # (b) o título do produto ATIVO; o inativo sem devolução fora.
     assert por_sku["z0004"].origem_condicao == ["título diz SALVADO"]
     assert por_sku["a060.ra"].condicoes == ["salvado"]  # AVARIADA
     assert "z0010" not in por_sku
-    # (c) sem sinal: nada de condição — "Novo" nunca é proposto.
-    assert all("novo" not in linha.condicoes for linha in plano.linhas)
+    # (c) sem sinal: nada de condição (AVULSO no título não é sinal).
+    assert "a050.ra" not in por_sku
     for sem_sinal in ("dg019.ra", "b001.12", "z0003", "dg070.sp"):
         assert por_sku[sem_sinal].condicoes == [], sem_sinal
     assert "ins01" not in por_sku and "dg019.sp" not in por_sku
@@ -279,25 +277,24 @@ async def test_as_regras_do_plano(db: AsyncSession, cena):
     assert por_sku["dg050.ra"].cor is None  # já tem cor no campo: nunca troca
     # (f) as dúvidas.
     assert {linha.sku: linha.duvidas for linha in plano.duvidas} == {
-        "a050.ra": ["AVULSO em código que não é z"],
         "dg050.ra": ["cor do campo diferente da do título (campo: Azul; título: Preto)"],
         "dg070.sp": ["a devolução criou outra tag do mesmo produto: não marquei"],
-        "z0003": ["código z sem AVULSO no título e sem devolução"],
+        "z0003": ["código z sem SALVADO no título e sem devolução"],
     }
     assert plano.nao_achados == [] and plano.sem_cadastro == []
     assert dict(plano.totais) == {
         "produtos ativos": 14,
         "códigos criados pela devolução": 4,
         "códigos criados pela devolução que não são produto ativo": 2,
-        "condição Avulso a marcar": 3,
+        "condição Novo a marcar": 2,
         "condição Salvado a marcar": 4,
-        "produtos ativos sem condição e sem sinal (nada gravado)": 9,
+        "produtos ativos sem condição e sem sinal (nada gravado)": 10,
         "produtos ativos sem cor no campo e sem cor no título": 4,
         "cor a gravar": 8,
         "cor a gravar: do título": 6,
         "cor a gravar: da peça principal do kit": 2,
         "cor igual à de outra tag do mesmo produto (uma gravação só)": 1,
-        "linhas com dúvida": 4,
+        "linhas com dúvida": 3,
     }
 
 
@@ -324,15 +321,15 @@ async def test_commit_grava_o_que_o_seco_mostrou_e_e_idempotente(db: AsyncSessio
     assert saida[0] == "CARGA (--commit): gravando Cor e Condição do Produtos 2"
     assert _propostas(plano) == PROPOSTAS
     assert dict(feito) == {
-        "condição Avulso marcada": 3,
+        "condição Novo marcada": 2,
         "condição Salvado marcada": 4,
-        "produtos com condição marcada agora": 7,
+        "produtos com condição marcada agora": 6,
         "cor gravada": 8,
     }
     assert saida[-5:] == [
         "\nGravado:",
-        "  produtos com condição marcada agora: 7",
-        "  condição Avulso marcada: 3",
+        "  produtos com condição marcada agora: 6",
+        "  condição Novo marcada: 2",
         "  condição Salvado marcada: 4",
         "  cor gravada: 8",
     ]
@@ -340,10 +337,9 @@ async def test_commit_grava_o_que_o_seco_mostrou_e_e_idempotente(db: AsyncSessio
     assert await _cores(db) == CORES_DEPOIS  # a cor do campo de dg050 (Azul) não foi trocada
     # O sistema passa a responder pelo campo — e igual ao que o título dizia.
     leitor = await pc.carregar_leitor(db)
-    assert not leitor.eh_avulso("z0002") and leitor.eh_salvado("z0002")  # uma só (M-201)
-    assert leitor.eh_avulso("z0001.ra") and not leitor.eh_salvado("z0001.ra", "x SALVADO")
+    assert leitor.eh_salvado("z0002") and not leitor.eh_salvado("z0001.ra", "x SALVADO")
     assert not leitor.marcado("dg019.ra") and leitor.cor("dg019.pi") == "Vermelho"
-    assert not leitor.marcado("dg070.ra")  # a outra tag do mesmo produto não virou avulso
+    assert not leitor.marcado("dg070.ra")  # a outra tag do mesmo produto não foi marcada
 
     # De novo, em seco e gravando: nada a propor, nada gravado, o banco igual.
     plano2, feito2 = await carga.rodar(db, commit=False, saida=lambda _t: None)
@@ -353,20 +349,20 @@ async def test_commit_grava_o_que_o_seco_mostrou_e_e_idempotente(db: AsyncSessio
     assert _propostas(plano3) == {}
     assert sum(feito3.values()) == 0
     assert not {"INSERT", "UPDATE", "DELETE"} & set(comandos.sql), Counter(comandos.sql)
-    assert plano3.totais["condição Avulso já marcada"] == 3
+    assert plano3.totais["condição Novo já marcada"] == 2
     assert plano3.totais["condição Salvado já marcada"] == 4
     assert plano3.totais["cor a gravar"] == 0
     assert await _marcadas(db) == MARCADAS
     assert await _cores(db) == CORES_DEPOIS
     # As dúvidas continuam sendo mostradas (são para a pessoa olhar).
     com_duvida = sorted(linha.sku for linha in plano3.duvidas)
-    assert com_duvida == ["a050.ra", "dg050.ra", "dg070.sp", "z0003"]
+    assert com_duvida == ["dg050.ra", "dg070.sp", "z0003"]
 
 
 async def test_so_acrescenta_nao_desmarca_o_que_a_pessoa_marcou(db: AsyncSession, cena):
-    # A pessoa já marcou z0003 (z sem sinal) como Novo e z0002 como Avulso, e pôs Preto no z0001.
+    # A pessoa já marcou z0003 (z sem sinal) como Novo e z0002 também, e pôs Preto no z0001.
     db.add(ProdutoRegraCondicao(sku_base="z0003", condicao_id=cena.cond["Novo"].id))
-    db.add(ProdutoRegraCondicao(sku_base="z0002", condicao_id=cena.cond["Avulso"].id))
+    db.add(ProdutoRegraCondicao(sku_base="z0002", condicao_id=cena.cond["Novo"].id))
     db.add(ProdutoRegra(sku_base="z0001", cor_id=cena.cores["Preto"].id))
     await db.commit()
     plano, feito = await carga.rodar(db, commit=True, saida=lambda _t: None)
@@ -376,7 +372,7 @@ async def test_so_acrescenta_nao_desmarca_o_que_a_pessoa_marcou(db: AsyncSession
     assert por_sku["z0002"].cor == "Cinza Escuro"  # a cor não depende da condição
     assert por_sku["z0002"].duvidas == [
         "condição do campo diferente da do título/devolução: o campo fica (uma só), não marquei"
-        " (campo: Avulso; faltaria: Salvado [título diz SALVADO])"
+        " (campo: Novo; faltaria: Salvado [título diz SALVADO])"
     ]
     assert "z0003" not in {linha.sku for linha in plano.duvidas}  # já tem condição: sem dúvida
     assert por_sku["z0001.sp"].cor is None
@@ -384,10 +380,10 @@ async def test_so_acrescenta_nao_desmarca_o_que_a_pessoa_marcou(db: AsyncSession
         "cor do campo diferente da do título (campo: Preto; título: Roxo)"
     ]
     marcadas = await _marcadas(db)
-    assert ("z0003", "Novo") in marcadas and ("z0003", "Avulso") not in marcadas
-    assert ("z0002", "Avulso") in marcadas and ("z0002", "Salvado") not in marcadas
+    assert ("z0003", "Novo") in marcadas
+    assert ("z0002", "Novo") in marcadas and ("z0002", "Salvado") not in marcadas
     assert (await _cores(db))["z0001"] == "Preto"
-    assert feito["condição Avulso marcada"] == 3 and feito["condição Salvado marcada"] == 3
+    assert feito["condição Novo marcada"] == 2 and feito["condição Salvado marcada"] == 3
     assert feito["cor gravada"] == 7
     assert plano.totais["condição do título/devolução fora do campo (não marcada)"] == 1
 
@@ -397,14 +393,14 @@ async def test_com_condicao_marcada_vale_o_campo_a_carga_so_lista_a_duvida(db: A
     pode mudar essa resposta com o que o título (regra b) ou a devolução (regra a) dizem, nem
     desfazer numa nova rodada o que a pessoa desmarcou. M-201: nem com o código na lista do
     `--so` (uma condição só por produto: a pessoa troca no cadastro)."""
-    titulo = "Uranyx C2 4+256 Roxo AVULSO"
+    titulo = "Uranyx C2 4+256 Roxo SALVADO"
     db.add(Product(user_id=cena.dono.id, sku="dg1000.pi", name=titulo, situacao="A"))
-    # dg1000: título AVULSO, a pessoa marcou só Novo.
+    # dg1000: título SALVADO, a pessoa marcou Novo.
     db.add(ProdutoRegraCondicao(sku_base="dg1000", condicao_id=cena.cond["Novo"].id))
-    # z0002: título AVULSO SALVADO, a pessoa deixou só Avulso (desmarcou o Salvado).
-    db.add(ProdutoRegraCondicao(sku_base="z0002", condicao_id=cena.cond["Avulso"].id))
-    # z0011: a devolução (Usado) criou; a pessoa deixou só Avulso.
-    db.add(ProdutoRegraCondicao(sku_base="z0011", condicao_id=cena.cond["Avulso"].id))
+    # z0002: título AVULSO SALVADO, a pessoa trocou por Novo.
+    db.add(ProdutoRegraCondicao(sku_base="z0002", condicao_id=cena.cond["Novo"].id))
+    # z0011: a devolução (Usado) criou; a pessoa trocou por Novo.
+    db.add(ProdutoRegraCondicao(sku_base="z0011", condicao_id=cena.cond["Novo"].id))
     # z0004: título AVULSO SALVADO, com uma condição criada na tela (sem chave fixa).
     outra = ProdutoCadastro(tipo_id=cena.cond["Novo"].tipo_id, nome="Vitrine")
     db.add(outra)
@@ -413,7 +409,7 @@ async def test_com_condicao_marcada_vale_o_campo_a_carga_so_lista_a_duvida(db: A
     await db.commit()
     antes = await _marcadas(db)
     leitor = await pc.carregar_leitor(db)
-    assert not leitor.eh_avulso("dg1000.pi", titulo)  # o campo (Novo) vence o título
+    assert not leitor.eh_salvado("dg1000.pi", titulo)  # o campo (Novo) vence o título
 
     saida: list[str] = []
     plano, feito = await carga.rodar(db, commit=True, saida=saida.append)
@@ -423,16 +419,15 @@ async def test_com_condicao_marcada_vale_o_campo_a_carga_so_lista_a_duvida(db: A
     )
     assert por_sku["dg1000.pi"].condicoes == []
     assert por_sku["dg1000.pi"].duvidas == [
-        f"{nao_marquei} (campo: Novo; faltaria: Avulso [título diz AVULSO])",
-        "AVULSO em código que não é z",
+        f"{nao_marquei} (campo: Novo; faltaria: Salvado [título diz SALVADO])"
     ]
     assert por_sku["z0002"].condicoes == []
     assert por_sku["z0002"].duvidas == [
-        f"{nao_marquei} (campo: Avulso; faltaria: Salvado [título diz SALVADO])"
+        f"{nao_marquei} (campo: Novo; faltaria: Salvado [título diz SALVADO])"
     ]
     assert por_sku["z0011.sp"].condicoes == []
     assert por_sku["z0011.sp"].duvidas == [
-        f"{nao_marquei} (campo: Avulso; faltaria: Salvado [devolução: condição Usado])"
+        f"{nao_marquei} (campo: Novo; faltaria: Salvado [devolução: condição Usado])"
     ]
     assert por_sku["z0004"].condicoes == []
     assert por_sku["z0004"].duvidas == [
@@ -440,8 +435,8 @@ async def test_com_condicao_marcada_vale_o_campo_a_carga_so_lista_a_duvida(db: A
     ]
     assert plano.totais["condição do título/devolução fora do campo (não marcada)"] == 4
     assert (
-        f"  dg1000.pi: {nao_marquei} (campo: Novo; faltaria: Avulso [título diz AVULSO]);"
-        f" AVULSO em código que não é z — {titulo}"
+        f"  dg1000.pi: {nao_marquei} (campo: Novo; faltaria: Salvado [título diz SALVADO])"
+        f" — {titulo}"
     ) in saida
     # A saída diz o que fazer (e só aparece quando há esse tipo de dúvida).
     como_trocar = (
@@ -455,11 +450,11 @@ async def test_com_condicao_marcada_vale_o_campo_a_carga_so_lista_a_duvida(db: A
     for intacto in ("dg1000", "z0002", "z0004", "z0011"):
         assert [m for m in marcadas if m[0] == intacto] == [m for m in antes if m[0] == intacto]
     leitor = await pc.carregar_leitor(db)
-    assert not leitor.eh_avulso("dg1000.pi", titulo)
-    assert leitor.eh_avulso("z0002") and not leitor.eh_salvado("z0002", "x AVULSO SALVADO")
+    assert not leitor.eh_salvado("dg1000.pi", titulo)
+    assert not leitor.eh_salvado("z0002", "x AVULSO SALVADO")
     assert not leitor.eh_salvado("z0011.sp")
     # O que não tinha condição nenhuma continua entrando normalmente.
-    assert ("z0001", "Avulso") in marcadas and ("a060", "Salvado") in marcadas
+    assert ("z0001", "Novo") in marcadas and ("a060", "Salvado") in marcadas
 
     # Nova rodada: continua sem gravar (não desfaz o que a pessoa desmarcou) e a dúvida fica.
     plano2, feito2 = await carga.rodar(db, commit=True, saida=lambda _t: None)
@@ -473,7 +468,7 @@ async def test_com_condicao_marcada_vale_o_campo_a_carga_so_lista_a_duvida(db: A
     assert _propostas(plano3) == {}
     assert como_trocar in saida
     assert [linha.duvidas for linha in plano3.linhas] == [
-        [f"{nao_marquei} (campo: Avulso; faltaria: Salvado [título diz SALVADO])"]
+        [f"{nao_marquei} (campo: Novo; faltaria: Salvado [título diz SALVADO])"]
     ]
     assert sum(feito3.values()) == 0
     assert await _marcadas(db) == marcadas
@@ -612,9 +607,9 @@ async def test_sem_as_condicoes_no_cadastro_avisa_e_nao_marca(db: AsyncSession, 
     await db.commit()
     saida: list[str] = []
     plano, feito = await carga.rodar(db, commit=True, saida=saida.append)
-    assert plano.sem_cadastro == ["Avulso", "Salvado"]
+    assert plano.sem_cadastro == ["Novo", "Salvado"]
     assert any(
-        t.startswith("\nATENÇÃO: não existe em Cadastros › Produtos a condição Avulso / Salvado")
+        t.startswith("\nATENÇÃO: não existe em Cadastros › Produtos a condição Novo / Salvado")
         for t in saida
     )
     assert await _marcadas(db) == []

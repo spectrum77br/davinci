@@ -507,19 +507,19 @@ test('M-164: the table is exactly as wide as Nome plus the visible columns, so t
  assert.equal(table().style.width,'350px','Nome 260 + Estoque 90, sem espalhar a sobra da moldura');
 });
 
-// Título limpo (30/11/2026): o Nome do produto sem a cor e sem AVULSO/SALVADO quando a Cor e a Condição
-// que a própria linha mostra (as do membro ativo de menor SKU) já guardam isso. O nome inteiro (o do
+// Título limpo (30/11/2026): o Nome do produto sem a cor e sem SALVADO quando a Cor e a Condição
+// que a própria linha mostra (as do membro ativo de menor SKU) já guardam isso; o AVULSO sai sempre (M-462). O nome inteiro (o do
 // Bling) fica na dica, na busca e no Excel.
-test('Título limpo: Nome do produto drops the colour and AVULSO/SALVADO only when the Cor and the Condição of the row keep them; the full name stays in the tip, the search and the Excel',async()=>{
+test('Título limpo: Nome do produto drops AVULSO always and the colour and SALVADO only when the Cor and the Condição of the row keep them; the full name stays in the tip, the search and the Excel',async()=>{
  const e=await setup(),d=e.d,w=e.w;
  const nomes={
   // dg088.sp: Cor Azul, Condição Salvado e Avulso.
   dg088:'Uranyx F105 12.64 - Azul + cartão 64GB AVULSO SALVADO AVULSO SALVADO',
-  // dg088.ci+a001.ci: Cor Preto (outra cor) e nenhuma condição: nada sai.
+  // dg088.ci+a001.ci: Cor Preto (outra cor) e nenhuma condição: sai só o AVULSO.
   'dg088+a001':'Uranyx A17 Pro Max 12.128 - Vermelho + Relogio AVULSO',
-  // a015: sem Cor, Condição Avulso: sai só o AVULSO.
+  // a015: sem Cor: sai só o AVULSO.
   a015:'Fone Uranyx UFB10 - Branco AVULSO',
-  // x1.ci: o DaVinci não respondeu por ele: nada sai.
+  // x1.ci: o DaVinci não respondeu por ele: sai só o AVULSO.
   x1:'Mala Lisa M2 tamanho 20 - Cinza Escuro (DT - DTLG014 - DT14) AVULSO SALVADO',
  };
  for(const r of e.f.rows)r.nome=nomes[r.base];
@@ -527,10 +527,10 @@ test('Título limpo: Nome do produto drops the colour and AVULSO/SALVADO only wh
  const nome=base=>e.row(base).children[0];
  assert.equal(nome('dg088').textContent,'Uranyx F105 12.64 + cartão 64GB');
  assert.equal(e.text('dg088','Cor'),'Azul');assert.equal(e.text('dg088','Condição'),'Salvado, Avulso','a cor e a condição estão nas colunas da linha');
- assert.equal(nome('dg088+a001').textContent,nomes['dg088+a001'],'Cor Preto no campo e Vermelho no título: fica; Avulso não marcado: fica');
+ assert.equal(nome('dg088+a001').textContent,'Uranyx A17 Pro Max 12.128 - Vermelho + Relogio','Cor Preto no campo e Vermelho no título: fica; o AVULSO sai sem condição marcada');
  assert.equal(e.text('dg088+a001','Cor'),'Preto');assert.equal(e.text('dg088+a001','Condição'),'—');
- assert.equal(nome('a015').textContent,'Fone Uranyx UFB10 - Branco','sem Cor no campo a cor fica; o AVULSO sai (Avulso marcado)');
- assert.equal(nome('x1').textContent,nomes.x1,'sem resposta do DaVinci: o nome inteiro');
+ assert.equal(nome('a015').textContent,'Fone Uranyx UFB10 - Branco','sem Cor no campo a cor fica; o AVULSO sai');
+ assert.equal(nome('x1').textContent,'Mala Lisa M2 tamanho 20 - Cinza Escuro (DT - DTLG014 - DT14) SALVADO','sem resposta do DaVinci: o nome só sem o AVULSO');
  // A dica é sempre o nome inteiro, e a célula continua a do Nome (fixa, à esquerda).
  for(const base of Object.keys(nomes)){assert.equal(nome(base).title,nomes[base],base);assert.equal(nome(base).className,'lst-name pxa-nome');}
  // A busca continua pelo nome inteiro: "azul" e "salvado" não estão mais na tela do dg088, e acham.
@@ -548,12 +548,13 @@ test('Título limpo: Nome do produto drops the colour and AVULSO/SALVADO only wh
  assert.deepEqual(coluna.slice(1).sort(),Object.values(nomes).sort());
 });
 
-// Revisão de 30/11, achado 2: nesta aba não há selo — a cor e AVULSO/SALVADO só saem do nome com a
+// Revisão de 30/11, achado 2: nesta aba não há selo — a cor e SALVADO só saem do nome com a
 // coluna Cor / Condição À VISTA no Layout (o que a linha mostra). Com a coluna desligada, o que ela
-// mostraria fica no nome; antes, a linha ficava sem Azul, sem Avulso e sem Salvado em lugar nenhum.
+// mostraria fica no nome; antes, a linha ficava sem Azul e sem Salvado em lugar nenhum. O AVULSO sai sempre (M-462).
 test('Título limpo: with Cor and/or Condição off in the Layout, what the column would show stays in the Nome do produto',async()=>{
  const e=await setup(),d=e.d;
  const inteiro='Uranyx F105 12.64 - Azul + cartão 64GB AVULSO SALVADO AVULSO SALVADO',fone='Fone Uranyx UFB10 - Branco AVULSO';
+ const semAvulso='Uranyx F105 12.64 - Azul + cartão 64GB SALVADO SALVADO',foneLimpo='Fone Uranyx UFB10 - Branco';
  for(const r of e.f.rows)if(r.base==='dg088')r.nome=inteiro;else if(r.base==='a015')r.nome=fone;
  await e.open();
  const nome=base=>e.row(base).children[0].textContent;
@@ -561,26 +562,26 @@ test('Título limpo: with Cor and/or Condição off in the Layout, what the colu
  assert.equal(nome('dg088'),'Uranyx F105 12.64 + cartão 64GB','as duas colunas à vista: o título limpo');
  assert.equal(nome('a015'),'Fone Uranyx UFB10 - Branco');
  d.querySelector('[data-lst-menu=layout]').click();
- // As duas desligadas: o nome inteiro.
+ // As duas desligadas: o nome inteiro, só sem o AVULSO.
  await coluna('cor',false);await coluna('condicao',false);
  assert.deepEqual(e.headers().filter(h=>h==='Cor'||h==='Condição'),[]);
- assert.equal(nome('dg088'),inteiro);assert.equal(nome('a015'),fone);
- assert.deepEqual([...e.row('dg088').children].slice(0,5).map(td=>td.textContent),[inteiro,'dg088','Celular','Celular','1.221']);
- // Só a Condição à vista: AVULSO/SALVADO saem (a coluna diz), a cor fica.
+ assert.equal(nome('dg088'),semAvulso);assert.equal(nome('a015'),foneLimpo);
+ assert.deepEqual([...e.row('dg088').children].slice(0,5).map(td=>td.textContent),[semAvulso,'dg088','Celular','Celular','1.221']);
+ // Só a Condição à vista: SALVADO sai (a coluna diz), a cor fica.
  await coluna('condicao',true);
  assert.equal(nome('dg088'),'Uranyx F105 12.64 - Azul + cartão 64GB');assert.equal(e.text('dg088','Condição'),'Salvado, Avulso');
  assert.equal(nome('a015'),'Fone Uranyx UFB10 - Branco');
- // Só a Cor à vista: a cor sai (a coluna diz), AVULSO/SALVADO ficam.
+ // Só a Cor à vista: a cor sai (a coluna diz), SALVADO fica.
  await coluna('condicao',false);await coluna('cor',true);
- assert.equal(nome('dg088'),'Uranyx F105 12.64 + cartão 64GB AVULSO SALVADO AVULSO SALVADO');assert.equal(e.text('dg088','Cor'),'Azul');
- assert.equal(nome('a015'),fone,'sem Cor no campo e sem a coluna Condição: nada sai');
+ assert.equal(nome('dg088'),'Uranyx F105 12.64 + cartão 64GB SALVADO SALVADO');assert.equal(e.text('dg088','Cor'),'Azul');
+ assert.equal(nome('a015'),foneLimpo,'sem Cor no campo: a cor fica');
  // As duas de volta: o título limpo. A dica é sempre o nome inteiro.
  await coluna('condicao',true);
  assert.equal(nome('dg088'),'Uranyx F105 12.64 + cartão 64GB');assert.equal(e.row('dg088').children[0].title,inteiro);
- // "Limpar" do Layout (nenhuma coluna): o nome inteiro; "Marcar todas": limpo de novo.
+ // "Limpar" do Layout (nenhuma coluna): o nome inteiro, só sem o AVULSO; "Marcar todas": limpo de novo.
  d.querySelector('[data-lst-layout-none]').click();await settle();
  assert.deepEqual(e.headers(),['Nome do produto']);
- assert.equal(nome('dg088'),inteiro);assert.equal(nome('a015'),fone);assert.equal(e.row('dg088').children[0].title,inteiro);
+ assert.equal(nome('dg088'),semAvulso);assert.equal(nome('a015'),foneLimpo);assert.equal(e.row('dg088').children[0].title,inteiro);
  d.querySelector('[data-lst-layout-all]').click();await settle();
  assert.equal(nome('dg088'),'Uranyx F105 12.64 + cartão 64GB');assert.equal(nome('a015'),'Fone Uranyx UFB10 - Branco');
 });

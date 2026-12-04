@@ -53,7 +53,7 @@
 // bloqueia e a janela só avisa, sem Excluir). Diferente da Categoria, renomear a cor em uso pode:
 // o produto guarda o id da cor e passa a mostrar o nome novo.
 // M-122 (Harry 28/11/2026): tipo novo "Condição" (Tabela "Produtos 2"), criado pela migration 0522
-// JÁ com Avulso, Novo e Salvado; são as caixinhas do campo Condição do cadastro do Produtos 2 (o
+// JÁ com Avulso (saiu na M-462), Novo e Salvado; são as caixinhas do campo Condição do cadastro do Produtos 2 (o
 // produto pode ter mais de uma). Nada muda nesta tela: as mesmas regras da Cor (condição em uso não
 // sai — o GET /uso bloqueia; renomear pode).
 // M-148 (Harry 28/11/2026): Cadastros virou grupo e esta tela virou CINCO sub-abas dele, uma por

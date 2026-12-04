@@ -5,12 +5,10 @@
 // tituloLimpo(nome, corNome, condicoesNomes) → {texto, tirouCor, tirouCondicao}. Função pura (não lê a
 // tela nem o state), usada pela lista de Produtos (product-list.js, catalog.js) e pela aba Produto x
 // Anúncio (produto-anuncio.js). Só tira do título o que o campo JÁ guarda — nunca esconde informação:
-//  a) do FIM saem as palavras AVULSO e SALVADO/AVARIADO (repetidas também) só das condições que o
-//     produto tem marcadas (Avulso → AVULSO; Salvado → SALVADO e AVARIADO). A palavra de uma condição
-//     que não está marcada fica onde estava, e o parêntese final (o do fornecedor) fica no fim.
-//     M-201 (30/11/2026): "AVULSO SALVADO" é a condição Salvado (uma só) — com Salvado marcado, o
-//     AVULSO que vem junto de SALVADO/AVARIADO no fim também sai (z2819 "… - Preto AVULSO SALVADO"
-//     com Cor Preto e só Salvado → "Uranyx F110L 8.128"); o AVULSO sozinho, sem SALVADO, fica;
+//  a) do FIM saem as palavras SALVADO e AVARIADO (repetidas também) só com a condição Salvado marcada;
+//     sem ela ficam onde estavam, e o parêntese final (o do fornecedor) fica no fim.
+//     M-462 (04/12/2026): não existe mais produto avulso — o AVULSO do fim sai sempre, com qualquer
+//     condição ou sem nenhuma (dg1000.pi "Uranyx C2 4+256 Roxo AVULSO" → "Uranyx C2 4+256");
 //  b) a cor sai só com o campo Cor preenchido E o texto do título dizendo essa MESMA cor (sem acento,
 //     sem diferenciar maiúsculas, aceitando o feminino: Branca = Branco, Cinza Escura = Cinza Escuro).
 //     Onde está a cor: depois do último " - " da parte antes do primeiro " + "; só quando essa parte
@@ -43,8 +41,8 @@
 // só esses pares: o campo já guarda a cor, nada se esconde; "Verde Tiffany" continua não sendo "Azul
 // Tiffany", e a Cor "Tiffany" (se um dia existir) não tira "Azul Tiffany" do título.
 const tituloNorm=v=>String(v??'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/\s+/g,' ').trim();
-// As palavras que cada condição tira do título (a chave é o nome da condição, sem acento e minúsculo).
-const TITULO_CONDICOES={avulso:['AVULSO'],salvado:['SALVADO','AVARIADO']};
+// As palavras que a condição tira do título (a chave é o nome dela, sem acento e minúsculo); AVULSO sai sempre.
+const TITULO_CONDICOES={salvado:['SALVADO','AVARIADO']};
 // Chave = a Cor do campo; valores = os outros nomes que o título usa; os dois sem acento e minúsculos.
 const TITULO_COR_APELIDOS={'azul tiffany':['tiffany'],burgundy:['bordo']};
 const TITULO_COND_FIM=/\s+(AVULSO|SALVADO|AVARIADO)$/i,TITULO_PAREN_FIM=/\s*\([^()]*\)$/;
@@ -75,16 +73,15 @@ function tituloMesmaCor(texto,cor){
 function tituloLimpo(nome,corNome,condicoesNomes,china){
  const original=String(nome??''),igual={texto:original,tirouCor:false,tirouCondicao:false,tirouChina:false};
  const cor=tituloNorm(corNome),marcadas=new Set((Array.isArray(condicoesNomes)?condicoesNomes:[]).map(tituloNorm));
- const tira=new Set(Object.keys(TITULO_CONDICOES).filter(k=>marcadas.has(k)).flatMap(k=>TITULO_CONDICOES[k]));
+ const tira=new Set(['AVULSO',...Object.keys(TITULO_CONDICOES).filter(k=>marcadas.has(k)).flatMap(k=>TITULO_CONDICOES[k])]);
  const comChina=!!china&&typeof china==='object'&&!!(tituloChave(china.modelo)||tituloChave(china.cor));
- if(!cor&&!tira.size&&!comChina)return igual;
- let t=original.replace(/\s+/g,' ').trim(),tirouCor=false,tirouCondicao=false,tirouChina=false,tirouSalvado=false,paren=false;
+ let t=original.replace(/\s+/g,' ').trim(),tirouCor=false,tirouCondicao=false,tirouChina=false,paren=false;
  // O fim do título, de trás para a frente: as palavras de condição ("… (fornecedor) AVULSO SALVADO" ou
  // "… AVULSO (fornecedor)") e UM parêntese. `fim` guarda, na ordem do título, o que volta para o fim.
  const fim=[];
  for(;;){
   let m=TITULO_COND_FIM.exec(t);
-  if(m){const w=m[1].toUpperCase();if(tira.has(w)){tirouCondicao=true;if(w!=='AVULSO')tirouSalvado=true;}else fim.unshift(m[1]);t=t.slice(0,m.index);continue;}
+  if(m){if(tira.has(m[1].toUpperCase()))tirouCondicao=true;else fim.unshift(m[1]);t=t.slice(0,m.index);continue;}
   m=paren?null:TITULO_PAREN_FIM.exec(t);
   if(m){
    paren=true;let texto=m[0].trim();
@@ -95,8 +92,6 @@ function tituloLimpo(nome,corNome,condicoesNomes,china){
   }
   break;
  }
- // M-201: com Salvado marcado e o SALVADO/AVARIADO tirado, o AVULSO do mesmo fim ("AVULSO SALVADO") sai junto.
- if(tirouSalvado)for(let i=fim.length-1;i>=0;i--)if(/^AVULSO$/i.test(fim[i]))fim.splice(i,1);
  if(cor){
   const mais=t.indexOf(' + '),principal=mais<0?t:t.slice(0,mais),resto=mais<0?'':t.slice(mais),traco=principal.lastIndexOf(' - ');
   let sem=null;

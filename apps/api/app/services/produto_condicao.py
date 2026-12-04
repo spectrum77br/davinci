@@ -1,38 +1,39 @@
-"""Cor e Condição (Avulso / Novo / Salvado) do produto pelo CAMPO, num lugar só (30/11/2026).
+"""Cor e Condição (Novo / Salvado) do produto pelo CAMPO, num lugar só (30/11/2026).
 
 Pedido do Eduardo: a tela "Produtos 2" passa a valer em paralelo com o Bling (o Bling continua
-mandando no cadastro e no nome do produto), e a COR e a marca AVULSO/SALVADO deixam de depender do
-TÍTULO: moram nos campos que já existem —
+mandando no cadastro e no nome do produto), e a COR e a marca SALVADO deixam de depender do TÍTULO:
+moram nos campos que já existem —
 
   • Cor      = `produto_regras.cor_id` → `produto_cadastros` (tipo de chave 'cor', M-107);
-  • Condição = `produto_regra_condicoes` (sku_base × condicao_id, M-122), com os três nomes que
-    nascem com o tipo de chave 'condicao': Avulso, Novo e Salvado.
+  • Condição = `produto_regra_condicoes` (sku_base × condicao_id, M-122), com os dois nomes
+    do tipo de chave 'condicao': Novo e Salvado.
+
+M-462 (04/12/2026; dono: "Não existe mais produtos avulso"): a condição Avulso saiu do cadastro
+(migration 0566) e a palavra AVULSO no nome do produto não marca mais nada.
 
 A chave é sempre o `sku_base` (o código sem a tag de envio, `produto_regras.sku_base`): dg019.ra
 e dg019.sp dividem a Cor e a Condição; o kit (dg019.ra+a020.ra → dg019+a020) tem as suas.
 
 O que mora aqui:
 
-* `chave_da_condicao(nome)` — as três condições têm chave FIXA ('avulso', 'novo', 'salvado'),
-  reconhecida pelo NOME do cadastro normalizado (sem acento, minúsculas, sem espaços nas pontas).
-  Por isso esses três nomes não trocam nem saem (routers/produto_cadastros, 409
+* `chave_da_condicao(nome)` — as duas condições têm chave FIXA ('novo', 'salvado'), reconhecida
+  pelo NOME do cadastro normalizado (sem acento, minúsculas, sem espaços nas pontas).
+  Por isso esses dois nomes não trocam nem saem (routers/produto_cadastros, 409
   `condicao_nome_fixo`); outras condições continuam livres e não têm chave.
 
 * `carregar_leitor(session)` → `LeitorProduto`: lido UMA vez por operação (três consultas, nunca
   uma por produto) e perguntado quantas vezes for preciso: `condicoes(sku)`, `marcado(sku)`,
-  `cor(sku)`, `eh_avulso(sku, nome)` e `eh_salvado(sku, nome)`. Desde a M-195 também
-  `nomes(sku)`: os nomes marcados, A–Z, como o Produtos 2 mostra (a coluna Condição da Tabela de
-  Preços usa este; ele NÃO olha o título, porque a lista do Produtos 2 também não olha).
+  `cor(sku)` e `eh_salvado(sku, nome)`. Desde a M-195 também `nomes(sku)`: os nomes marcados,
+  A–Z, como o Produtos 2 mostra (a coluna Condição da Tabela de Preços usa este; ele NÃO
+  olha o título, porque a lista do Produtos 2 também não olha).
 
   REGRA DE TRANSIÇÃO (enquanto os campos não estão todos preenchidos — no dia em que isto foi ao
   ar a Condição tinha 0 linhas em produção):
     - SE o produto tem ALGUMA condição marcada (qualquer uma, também as criadas na tela), vale o
-      campo: é avulso só se "Avulso" está marcado, é salvado só se "Salvado" está marcado — o
-      título não é olhado;
-    - SE não tem nenhuma, vale a regra pelo nome (`condicao_pelo_nome`): SALVADO ou AVARIAD*
-      (avariado, avariada…) = Salvado; AVULSO = Avulso; palavra inteira, sem diferenciar
-      maiúsculas. M-201 (30/11/2026): com AVULSO E SALVADO/AVARIAD* no nome é SÓ Salvado ("não
-      existe condição avulso salvado"); "Novo" nunca sai do nome.
+      campo: é salvado só se "Salvado" está marcado — o título não é olhado;
+    - SE não tem nenhuma, vale a regra pelo nome (`nome_diz_salvado`): SALVADO ou AVARIAD*
+      (avariado, avariada…) = Salvado; palavra inteira, sem diferenciar maiúsculas; "Novo" nunca
+      sai do nome.
 
 * `ler_titulo(nome, cores)` — leitor PURO do título do Bling (a mesma regra conferida contra os
   2.374 produtos ativos em 30/11): o título sem a cor e sem AVULSO/SALVADO, a cor (o nome oficial
@@ -54,9 +55,9 @@ O que mora aqui:
   há pedido, então fica só o `criado_por`/`atualizado_por` (o `ator`, que pode ser None).
 
 * `marcar_produto_criado` — o que a Devolução faz quando cria um código novo
-  (services/devolution_stock_return): marca Avulso — ou, desde a M-201, SÓ Salvado quando voltou
-  como usado OU quando o produto original já é salvado (o nome do código novo diz "AVULSO
-  SALVADO", que pela regra do nome é Salvado) — e copia a Cor do produto original.
+  (services/devolution_stock_return): marca Novo (M-462; antes, Avulso) — ou SÓ Salvado quando
+  voltou como usado OU quando o produto original já é salvado (o nome do código novo continua
+  dizendo SALVADO) — e copia a Cor do produto original.
 """
 
 from __future__ import annotations
@@ -77,14 +78,13 @@ from app.services.produto_cadastros import ordem as ordem_nome
 from app.services.produto_regras import base_valida, sku_base
 from app.services.sku_tag_envio import tags_de_envio
 
-# --------------------------------------------------------------- as três chaves fixas
+# --------------------------------------------------------------- as duas chaves fixas
 
-CHAVE_AVULSO = "avulso"
 CHAVE_NOVO = "novo"
 CHAVE_SALVADO = "salvado"
-CHAVES = (CHAVE_AVULSO, CHAVE_NOVO, CHAVE_SALVADO)
-# Como os três nascem escritos (migration 0522); só para mensagem.
-NOMES_FIXOS = {CHAVE_AVULSO: "Avulso", CHAVE_NOVO: "Novo", CHAVE_SALVADO: "Salvado"}
+CHAVES = (CHAVE_NOVO, CHAVE_SALVADO)
+# Como os dois nascem escritos (migration 0522); só para mensagem.
+NOMES_FIXOS = {CHAVE_NOVO: "Novo", CHAVE_SALVADO: "Salvado"}
 
 
 def normalizar(texto: str | None) -> str:
@@ -96,44 +96,21 @@ def normalizar(texto: str | None) -> str:
 
 
 def chave_da_condicao(nome: str | None) -> str | None:
-    """'avulso', 'novo' ou 'salvado' quando o NOME do cadastro é um dos três (sem olhar acento,
-    maiúsculas nem espaços nas pontas); qualquer outro nome → None."""
+    """'novo' ou 'salvado' quando o NOME do cadastro é um dos dois (sem olhar acento, maiúsculas
+    nem espaços nas pontas); qualquer outro nome → None."""
     k = normalizar(nome)
     return k if k in CHAVES else None
 
 
 # --------------------------------------------------------------- a regra pelo nome
 
-_RE_AVULSO = re.compile(r"\bAVULSO\b", re.IGNORECASE)
 _RE_SALVADO = re.compile(r"\b(?:SALVADO|AVARIAD\w*)\b", re.IGNORECASE)
 
 
-def nome_tem_avulso(nome: str | None) -> bool:
-    """Só a PALAVRA AVULSO (inteira, em qualquer lugar do nome, sem diferenciar maiúsculas). Não é a
-    regra: "… AVULSO SALVADO" tem a palavra e é Salvado (`condicao_pelo_nome`)."""
-    return bool(_RE_AVULSO.search(nome or ""))
-
-
 def nome_diz_salvado(nome: str | None) -> bool:
-    """A palavra SALVADO ou AVARIAD* (avariado, avariada…), inteira, sem diferenciar maiúsculas."""
+    """A palavra SALVADO ou AVARIAD* (avariado, avariada…), inteira, sem diferenciar maiúsculas. É a
+    única condição que sai do nome (M-462: AVULSO não diz mais nada)."""
     return bool(_RE_SALVADO.search(nome or ""))
-
-
-def nome_diz_avulso(nome: str | None) -> bool:
-    """O nome diz Avulso: a palavra AVULSO SEM SALVADO/AVARIAD* (M-201, 30/11/2026: com as duas
-    palavras o produto é só Salvado)."""
-    return nome_tem_avulso(nome) and not nome_diz_salvado(nome)
-
-
-def condicao_pelo_nome(nome: str | None) -> str | None:
-    """A condição que o NOME diz, uma só (M-201): SALVADO ou AVARIAD* → 'salvado' (também com
-    AVULSO junto: "AVULSO SALVADO" é Salvado); só AVULSO → 'avulso'; nenhuma das palavras → None.
-    "Novo" nunca sai do nome."""
-    if nome_diz_salvado(nome):
-        return CHAVE_SALVADO
-    if nome_tem_avulso(nome):
-        return CHAVE_AVULSO
-    return None
 
 
 # --------------------------------------------------------------- o leitor (campo)
@@ -146,7 +123,7 @@ class LeitorProduto:
     Tudo pela chave `sku_base`: perguntar por dg019.ra ou por dg019.sp dá a mesma resposta."""
 
     tags: tuple[str, ...]
-    # sku_base → as chaves fixas marcadas (só 'avulso'/'novo'/'salvado').
+    # sku_base → as chaves fixas marcadas (só 'novo'/'salvado').
     chaves_por_base: Mapping[str, frozenset[str]]
     # sku_base com ALGUMA condição marcada (também as criadas na tela, que não têm chave).
     marcados: frozenset[str]
@@ -162,7 +139,7 @@ class LeitorProduto:
         return sku_base(sku, self.tags)
 
     def condicoes(self, sku: str | None) -> frozenset[str]:
-        """As chaves fixas marcadas no produto; vazio se nenhuma das três está marcada."""
+        """As chaves fixas marcadas no produto; vazio se nenhuma das duas está marcada."""
         return self.chaves_por_base.get(self.base(sku), frozenset())
 
     def marcado(self, sku: str | None) -> bool:
@@ -177,13 +154,6 @@ class LeitorProduto:
     def cor(self, sku: str | None) -> str | None:
         """O nome da cor do produto no campo, ou None (nada vem do título)."""
         return self.cor_por_base.get(self.base(sku))
-
-    def eh_avulso(self, sku: str | None, nome: str | None = None) -> bool:
-        """Avulso? Com condição marcada vale o campo; sem nenhuma, o `nome` (AVULSO sem
-        SALVADO/AVARIAD*: com as duas palavras é só Salvado, M-201)."""
-        if self.marcado(sku):
-            return CHAVE_AVULSO in self.condicoes(sku)
-        return nome_diz_avulso(nome)
 
     def eh_salvado(self, sku: str | None, nome: str | None = None) -> bool:
         """Salvado? Com condição marcada vale o campo; sem nenhuma, SALVADO/AVARIAD* no `nome`."""
@@ -239,8 +209,8 @@ async def carregar_leitor(
 
 
 async def nomes_das_condicoes(session: AsyncSession) -> list[str]:
-    """M-195: os nomes do tipo Condição de Cadastros › Produtos (Avulso, Novo, Salvado e os
-    criados na tela), A–Z como o Produtos 2 ordena. Uma consulta; só leitura."""
+    """M-195: os nomes do tipo Condição de Cadastros › Produtos (Novo, Salvado e os criados
+    na tela), A–Z como o Produtos 2 ordena. Uma consulta; só leitura."""
     nomes = (
         await session.execute(
             select(ProdutoCadastro.nome)
@@ -377,7 +347,7 @@ def ler_titulo(nome: str | None, cores: Iterable[str] | CoresDoTitulo) -> Titulo
 @dataclass(frozen=True)
 class Cadastros:
     """O que a escrita confere, lido de uma vez (`carregar_cadastros`): a lista de tags (para a
-    chave), o id de cada uma das três condições e as cores oficiais."""
+    chave), o id de cada uma das duas condições e as cores oficiais."""
 
     tags: tuple[str, ...]
     # chave fixa → id do cadastro do tipo Condição com esse nome (só as que existem).
@@ -528,13 +498,13 @@ async def marcar_condicao(
     *,
     cadastros: Cadastros | None = None,
 ) -> Marcacao:
-    """Marca no produto (pela chave `sku_base`) a condição pedida ('avulso', 'novo' ou 'salvado')
-    SE ele ainda não tem nenhuma (M-201: uma só por produto). SÓ ACRESCENTA: a que já está fica —
+    """Marca no produto (pela chave `sku_base`) a condição pedida ('novo' ou 'salvado') SE ele
+    ainda não tem nenhuma (M-201: uma só por produto). SÓ ACRESCENTA: a que já está fica —
     a mesma (`ja_tinha`) ou outra (`motivo="ja_tem_outra"`, nada gravado); nada é desmarcado. Com a
     mesma trava do PUT /api/produto-regras/{sku} (`gravar_condicoes`).
 
     `ator` = o id da pessoa (vai em `criado_por`) ou None. NÃO faz commit. Código que não serve de
-    chave (vazio, peça vazia) → `motivo="codigo_invalido"`. Chave que não é uma das três →
+    chave (vazio, peça vazia) → `motivo="codigo_invalido"`. Chave que não é uma das duas →
     ValueError (erro de quem chamou)."""
     if chave not in CHAVES:
         raise ValueError(f"condição sem chave fixa: {chave}")
@@ -653,19 +623,19 @@ async def marcar_produto_criado(
 ) -> ProdutoCriadoMarcado:
     """A Devolução acabou de criar `sku_novo` (z0093, z0093.sp…) para a unidade que voltou de
     `sku_original`: marca a Condição do código novo — UMA só (M-201, 30/11/2026): Salvado ou, se
-    não, Avulso — e copia a Cor do produto original, se ele tem cor no campo e o novo não.
+    não, Novo (M-462; antes, Avulso) — e copia a Cor do produto original, se ele tem cor no campo
+    e o novo não.
 
-    Salvado (no lugar do Avulso; antes da M-201 eram os dois) quando a unidade voltou como usada
-    (`salvado`) OU quando o produto ORIGINAL já é salvado: a devolução "Novo" de um z salvado
-    continua sendo um salvado (e o nome do código novo, clonado do original, continua dizendo
-    SALVADO — o campo não pode desmentir o nome que a própria devolução escreveu; "AVULSO
-    SALVADO" no nome é Salvado). O original é lido pela REGRA DE TRANSIÇÃO de sempre
+    Salvado quando a unidade voltou como usada (`salvado`) OU quando o produto ORIGINAL já é
+    salvado: a devolução "Novo" de um z salvado continua sendo um salvado (e o nome do código novo,
+    clonado do original, continua dizendo SALVADO — o campo não pode desmentir o nome que a própria
+    devolução escreveu). O original é lido pela REGRA DE TRANSIÇÃO de sempre
     (`LeitorProduto.eh_salvado`): com alguma condição marcada vale o campo dele; sem nenhuma, a
     palavra SALVADO/AVARIAD* em `nome_original` (o nome que o código novo clonou).
 
     Tudo pela chave `sku_base`. Quando o código novo tem a MESMA chave do original (o modal antigo
     que cria `base.<tag de envio>`: x001.ra → x001.sp) é o mesmo produto em outra tag: NADA é
-    marcado (marcar Avulso ali marcaria todas as tags do produto de linha) e a Cor já é a mesma.
+    marcado (marcar ali marcaria todas as tags do produto de linha) e a Cor já é a mesma.
     NÃO faz commit; quem chama decide (e segura a falha: isto nunca pode derrubar a volta ao
     estoque)."""
     cad = cadastros or await carregar_cadastros(session)
@@ -684,7 +654,7 @@ async def marcar_produto_criado(
         if original is not None
         else nome_diz_salvado(nome_original)
     )
-    chave = CHAVE_SALVADO if salvado or do_original else CHAVE_AVULSO
+    chave = CHAVE_SALVADO if salvado or do_original else CHAVE_NOVO
     marcacao = await marcar_condicao(session, sku_novo, chave, ator, cadastros=cad)
     cor: CorGravada | None = None
     nome_cor = original.cor(sku_original) if original is not None else None

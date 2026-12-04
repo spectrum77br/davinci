@@ -9,8 +9,8 @@
 // resultado. Mudou lá, muda aqui (e o teste avisa).
 //
 // tituloLimpo(nome, corNome, condicoesNomes, china) → {texto, tirouCor, tirouCondicao, tirouChina}:
-//  a) do FIM saem as palavras AVULSO e SALVADO/AVARIADO (repetidas também) só das condições marcadas
-//     (Avulso → AVULSO; Salvado → SALVADO e AVARIADO); "AVULSO SALVADO" com Salvado marcado sai inteiro;
+//  a) do FIM saem a palavra AVULSO, sempre (M-462: não existe mais produto avulso), e SALVADO/AVARIADO
+//     (repetidas também) só com a condição Salvado marcada;
 //  b) a cor sai só com o campo Cor preenchido E o título dizendo essa MESMA cor (sem acento, sem
 //     maiúsculas, aceitando o feminino): depois do último " - " da parte antes do primeiro " + " (o
 //     texto inteiro) ou, sem " - ", a(s) última(s) palavra(s) dela; apelidos: "Tiffany" (Azul Tiffany) e
@@ -27,8 +27,8 @@ export type TituloLimpo = { texto: string; tirouCor: boolean; tirouCondicao: boo
 export const tituloNorm = (v: unknown): string =>
   String(v ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim()
 
-// As palavras que cada condição tira do título (a chave é o nome da condição, sem acento e minúsculo).
-const TITULO_CONDICOES: Record<string, string[]> = { avulso: ['AVULSO'], salvado: ['SALVADO', 'AVARIADO'] }
+// As palavras que a condição tira do título (a chave é o nome dela, sem acento e minúsculo); AVULSO sai sempre.
+const TITULO_CONDICOES: Record<string, string[]> = { salvado: ['SALVADO', 'AVARIADO'] }
 // Chave = a Cor do campo; valores = os outros nomes que o título usa; os dois sem acento e minúsculos.
 const TITULO_COR_APELIDOS: Record<string, string[]> = { 'azul tiffany': ['tiffany'], burgundy: ['bordo'] }
 const TITULO_COND_FIM = /\s+(AVULSO|SALVADO|AVARIADO)$/i
@@ -79,15 +79,13 @@ export function tituloLimpo(
   const igual: TituloLimpo = { texto: original, tirouCor: false, tirouCondicao: false, tirouChina: false }
   const cor = tituloNorm(corNome)
   const marcadas = new Set((Array.isArray(condicoesNomes) ? condicoesNomes : []).map(tituloNorm))
-  const tira = new Set(Object.keys(TITULO_CONDICOES).filter((k) => marcadas.has(k)).flatMap((k) => TITULO_CONDICOES[k]))
+  const tira = new Set(['AVULSO', ...Object.keys(TITULO_CONDICOES).filter((k) => marcadas.has(k)).flatMap((k) => TITULO_CONDICOES[k])])
   const daChina = (china && typeof china === 'object' ? china : null) as ChinaTitulo | null
   const comChina = !!daChina && !!(tituloChave(daChina.modelo) || tituloChave(daChina.cor))
-  if (!cor && !tira.size && !comChina) return igual
   let t = original.replace(/\s+/g, ' ').trim()
   let tirouCor = false
   let tirouCondicao = false
   let tirouChina = false
-  let tirouSalvado = false
   let paren = false
   // O fim do título, de trás para a frente: as palavras de condição ("… (fornecedor) AVULSO SALVADO" ou
   // "… AVULSO (fornecedor)") e UM parêntese. `fim` guarda, na ordem do título, o que volta para o fim.
@@ -95,11 +93,8 @@ export function tituloLimpo(
   for (;;) {
     let m = TITULO_COND_FIM.exec(t)
     if (m) {
-      const w = m[1].toUpperCase()
-      if (tira.has(w)) {
-        tirouCondicao = true
-        if (w !== 'AVULSO') tirouSalvado = true
-      } else fim.unshift(m[1])
+      if (tira.has(m[1].toUpperCase())) tirouCondicao = true
+      else fim.unshift(m[1])
       t = t.slice(0, m.index)
       continue
     }
@@ -115,8 +110,6 @@ export function tituloLimpo(
     }
     break
   }
-  // M-201: com Salvado marcado e o SALVADO/AVARIADO tirado, o AVULSO do mesmo fim ("AVULSO SALVADO") sai junto.
-  if (tirouSalvado) for (let i = fim.length - 1; i >= 0; i--) if (/^AVULSO$/i.test(fim[i])) fim.splice(i, 1)
   if (cor) {
     const mais = t.indexOf(' + ')
     const principal = mais < 0 ? t : t.slice(0, mais)

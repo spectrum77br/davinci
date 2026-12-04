@@ -51,7 +51,7 @@ Enquanto a entrada não está ok, o item NÃO conta como resolvido na situação
 pedido (o pedido não vai para Resolvido com o produto fora do estoque).
 
 Cor e Condição pelo campo (30/11/2026): o código que a devolução CRIA (z000N,
-z000N.<tag>, base.us) já nasce com a Condição marcada no Produtos 2 — Avulso, ou
+z000N.<tag>, base.us) já nasce com a Condição marcada no Produtos 2 — Novo, ou
 SÓ Salvado (M-201, 30/11/2026: uma condição só) quando voltou como usado OU quando
 o produto original já é salvado (o nome clonado dele continua dizendo SALVADO) — e
 com a Cor do produto original (`_marcar_condicao_do_criado` →
@@ -1550,7 +1550,7 @@ async def _marcar_condicao_do_criado(
     nome_original: str | None = None,
 ) -> None:
     """Cor e Condição pelo campo (30/11/2026): o código que a devolução acabou de
-    CRIAR ganha a Condição (Avulso; ou só Salvado quando voltou como usado — M-201,
+    CRIAR ganha a Condição (Novo; ou só Salvado quando voltou como usado — M-201,
     uma condição só) e a Cor do produto original, pela chave sku_base
     (services/produto_condicao).
 
@@ -1589,7 +1589,7 @@ async def _marcar_condicao_do_criado(
             logger.info("devolution_stock_condicao_mesma_chave", sku_novo=sku_novo, **ctx)
             return
         if marcacao is not None and (marcacao.motivo or marcacao.sem_cadastro):
-            # Código que não serve de chave, Avulso/Salvado fora de Cadastros › Produtos ou
+            # Código que não serve de chave, Novo/Salvado fora de Cadastros › Produtos ou
             # (M-201) o código já tinha outra condição: uma só, a que está fica.
             logger.warning(
                 "devolution_stock_condicao_incompleta",
@@ -1664,7 +1664,7 @@ async def _create_z_product(
     # ANTES da entrada (15/10): o webhook de estoque só grava o movimento de
     # produto que já está em products — a conferência precisa dele.
     await _ensure_local_product(session, pid, ctx)
-    # 30/11/2026: o z já nasce com UMA condição (M-201: Avulso; só Salvado quando
+    # 30/11/2026: o z já nasce com UMA condição (M-201: Novo; só Salvado quando
     # Usado) e com a Cor do original no Produtos 2. Antes da entrada: se ela
     # falhar, o produto existe e a nova tentativa entra por "destino existente",
     # que não marca.

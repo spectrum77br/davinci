@@ -433,7 +433,7 @@ async def _componentes(
 
 async def _cd_e_salvado(session: AsyncSession, sku: str) -> bool:
     """M-310: o produto .cd `sku` é um SALVADO? Vale a Condição GRAVADA no produto (Cadastros ›
-    Produtos, pela chave do cadastro; nunca o nome): Salvado → sim; Avulso ou Novo → não. Sem
+    Produtos, pela chave do cadastro; nunca o nome): Salvado → sim; Novo → não. Sem
     Condição (ou só uma criada na tela), ou se a leitura falhar, vale o código: z + número .cd e
     zABS-NN/zPP-NN .cd (services/departamento.salvado_com_tag). Só lê, num SAVEPOINT."""
     from app.services import produto_condicao as pcond
@@ -449,7 +449,7 @@ async def _cd_e_salvado(session: AsyncSession, sku: str) -> bool:
     marcadas = leitor.condicoes(sku)
     if pcond.CHAVE_SALVADO in marcadas:
         return True
-    if marcadas & {pcond.CHAVE_AVULSO, pcond.CHAVE_NOVO}:
+    if pcond.CHAVE_NOVO in marcadas:
         return False
     return pelo_codigo
 

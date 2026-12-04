@@ -185,7 +185,7 @@ async function principal() {
     // M-200: a Condição, logo depois da Descrição, com o texto exato do pedido; nada de selo Avulso/Salvado
     // nem de Bling na lista.
     assert.equal(secao('Como ler a lista').itens.find((i) => i.termo === 'Condição').texto,
-      'fica logo depois da Descrição: Avulso, Novo ou Salvado.')
+      'fica logo depois da Descrição: Novo ou Salvado.')
     assert.ok(!/selo Avulso|selo "Avulso"|Bling/.test(JSON.stringify(AJUDA)), 'sem o selo ao lado do nome e sem citar o Bling')
     // M-231: Incluir logo depois de Configuração, com o texto exato do pedido.
     assert.deepEqual(termos('Barra de botões'), ['Buscar', 'Estoque, Tags, Categoria e Situação', 'Layout', 'Excel', 'Atualizar',
@@ -304,14 +304,14 @@ async function principal() {
       'Esta tela é só para administradores.',
     ])
     // M-201: o texto exato da Condição (uma só); o "aceita mais de uma" saiu.
-    assert.equal(item('Condição'), 'grava na hora; uma só: Avulso, Novo ou Salvado (as de Cadastros › Produtos condições).')
+    assert.equal(item('Condição'), 'grava na hora; uma só: Novo ou Salvado (as de Cadastros › Produtos condições).')
     assert.ok(!JSON.stringify(CADASTRO).includes('aceita mais de uma'), 'o texto antigo da Condição saiu')
     const tudoC = JSON.stringify(CADASTRO)
     assert.ok(!JSON.stringify(CADASTRO).includes('só leitura; vêm da Tabela de Preços e do certificado do produto'), 'o texto antigo saiu')
     for (const trecho of ['É só um aviso: nada é recusado', 'Em branco, vale o da linha da Tabela de Preços',
       'fica guardada aqui e grava ao sair do campo', 'pede confirmação, porque muda o preço da linha inteira',
       'Fica travada em produto sem linha ou quando o Centro de custo é de outro departamento',
-      'O que se salva vale para todas as tags', 'uma só: Avulso, Novo ou Salvado (as de Cadastros › Produtos condições)',
+      'O que se salva vale para todas as tags', 'uma só: Novo ou Salvado (as de Cadastros › Produtos condições)',
       'abre uma janela própria', 'duas linhas também podem dividir uma pasta', 'valem para o mesmo código em qualquer tag.']) {
       assert.ok(tudoC.includes(trecho), `o cadastro fala de: ${trecho}`)
     }

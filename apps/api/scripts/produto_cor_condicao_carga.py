@@ -1,6 +1,6 @@
-"""Carga da Cor e da Condição (Avulso / Salvado) do Produtos 2 — EM SECO por padrão (30/11/2026).
+"""Carga da Cor e da Condição (Novo / Salvado) do Produtos 2 — EM SECO por padrão (30/11/2026).
 
-A Cor e a marca AVULSO/SALVADO deixam de depender do TÍTULO do produto e passam a morar nos
+A Cor e a marca SALVADO deixam de depender do TÍTULO do produto e passam a morar nos
 campos do Produtos 2 (services/produto_condicao): Cor = `produto_regras.cor_id`; Condição =
 `produto_regra_condicoes`, pela chave `sku_base` (o código sem a tag de envio: dg019.ra e dg019.sp
 dividem). Em produção a Cor já está em 2.245 dos 2.374 produtos ativos e a Condição tem 0 linhas.
@@ -14,17 +14,17 @@ no campo, ela NÃO é marcada (senão cada nova rodada desfaria o que a pessoa e
 sai em "Dúvidas". M-201 (30/11/2026): UMA condição só por produto — nem o `--so` acrescenta uma
 segunda (a pessoa troca no cadastro). É o mesmo tratamento da cor.
 
-Regras (M-201: uma condição por código, a do nome é `produto_condicao.condicao_pelo_nome`):
+Regras (M-201: uma condição por código; M-462, 04/12/2026: não existe mais a condição Avulso e a
+palavra AVULSO no título não marca nada):
   (a) todo código que a Devolução CRIOU (`devolutions.estoque_mov_action` LIKE 'product_created%')
-      recebe Avulso — ou SÓ Salvado quando a devolução é `condicao_produto = 'Usado'`. Vale também
+      recebe Novo — ou SÓ Salvado quando a devolução é `condicao_produto = 'Usado'`. Vale também
       para o código que hoje não está ativo (a Devolução de hoje marca na criação, ativo ou não).
       Exceção: código criado com a MESMA chave do produto original (base.<tag de envio>, o modal
       antigo) é o mesmo produto em outra tag — não é marcado e sai em "Dúvidas".
-  (b) produto ATIVO cujo título diz SALVADO ou AVARIAD* recebe Salvado (também com AVULSO junto:
-      "AVULSO SALVADO" é só Salvado); só AVULSO recebe Avulso (palavra inteira, sem diferenciar
-      maiúsculas). Com (a) e (b) dizendo condições diferentes, Salvado ganha.
-  (c) produto ativo sem nenhuma condição e sem sinal: NADA é gravado ("Novo" não é gravado em
-      massa; quem marca Novo é a pessoa, no cadastro).
+  (b) produto ATIVO cujo título diz SALVADO ou AVARIAD* recebe Salvado (palavra inteira, sem
+      diferenciar maiúsculas). Com (a) e (b) dizendo condições diferentes, Salvado ganha.
+  (c) produto ativo sem nenhuma condição e sem sinal: NADA é gravado (quem marca Novo é a
+      pessoa, no cadastro).
   (d) Cor só para produto ATIVO SEM cor no campo: a do título (`produto_condicao.ler_titulo`, só
       cor da lista oficial); kit (código com "+") sem cor no título herda a da peça principal (a
       primeira peça do código: a cor do campo dela ou, sem ela, a do título dela). Nunca troca.
@@ -34,10 +34,10 @@ Regras (M-201: uma condição por código, a do nome é `produto_condicao.condic
       cadastro); o kit não herda de peça principal nessa situação.
   (e) `--so <arquivo>` restringe aos códigos listados (um por linha; linha vazia e "#" são
       ignorados). É assim que o dono aprova: a lista dos códigos que ele conferiu.
-  (f) no fim saem os totais e as linhas com DÚVIDA: código z sem sinal; AVULSO em código que não
-      é z; cor do campo diferente da do título (a do campo fica); condição do campo diferente da
-      do título/devolução (a do campo fica, uma só); e o que este script não marcou por segurança
-      (mesma chave do original; tags do mesmo produto com cores diferentes).
+  (f) no fim saem os totais e as linhas com DÚVIDA: código z sem sinal; cor do campo
+      diferente da do título (a do campo fica); condição do campo diferente da do título/devolução
+      (a do campo fica, uma só); e o que este script não marcou por segurança (mesma chave do
+      original; tags do mesmo produto com cores diferentes).
 
 Idempotente: rodar de novo depois de gravar não grava nada.
 
@@ -78,8 +78,7 @@ from app.services.produto_regras import base_valida, sku_base
 
 ROTULO = pcond.NOMES_FIXOS
 
-DUVIDA_Z_SEM_SINAL = "código z sem AVULSO no título e sem devolução"
-DUVIDA_AVULSO_NAO_Z = "AVULSO em código que não é z"
+DUVIDA_Z_SEM_SINAL = "código z sem SALVADO no título e sem devolução"
 DUVIDA_COR_DIFERENTE = "cor do campo diferente da do título"
 DUVIDA_MESMA_CHAVE = "a devolução criou outra tag do mesmo produto: não marquei"
 DUVIDA_COR_ENTRE_TAGS = "tags do mesmo produto com cores diferentes no título: não gravei"
@@ -116,7 +115,7 @@ class Plano:
     totais: Counter
     # Códigos do --so que não são produto ativo nem foram criados pela devolução.
     nao_achados: list[str] = field(default_factory=list)
-    # Avulso/Salvado que não existem em Cadastros › Produtos (nada pode ser marcado com eles).
+    # Novo/Salvado que não existem em Cadastros › Produtos (nada pode ser marcado com eles).
     sem_cadastro: list[str] = field(default_factory=list)
 
     @property
@@ -247,8 +246,6 @@ async def planejar(session: AsyncSession, so: Iterable[str] | None = None) -> Pl
         linha = Linha(sku=sku, base=base, nome=nome)
         eh_z = codigo.startswith("z")
         chaves: dict[str, str] = {}  # chave → de onde veio (a primeira origem fica)
-        # AVULSO na devolução ou no título (mesmo quando a condição é Salvado): o aviso do não-z.
-        sinal_avulso = nome is not None and pcond.nome_tem_avulso(nome)
 
         # (a) a devolução criou o código
         devolucoes = criados.get(codigo, [])
@@ -259,17 +256,12 @@ async def planejar(session: AsyncSession, so: Iterable[str] | None = None) -> Pl
             if base in originais:
                 linha.duvidas.append(DUVIDA_MESMA_CHAVE)
             elif any(cond == "Usado" for cond, _, _ in devolucoes):
-                sinal_avulso = True
                 chaves.setdefault(pcond.CHAVE_SALVADO, "devolução: condição Usado")
             else:
-                sinal_avulso = True
-                chaves.setdefault(pcond.CHAVE_AVULSO, "devolução criou o código")
-        # (b) o título do produto ativo (M-201: "AVULSO SALVADO" é só Salvado)
-        pelo_nome = pcond.condicao_pelo_nome(nome) if nome is not None else None
-        if pelo_nome == pcond.CHAVE_SALVADO:
+                chaves.setdefault(pcond.CHAVE_NOVO, "devolução criou o código")
+        # (b) o título do produto ativo
+        if pcond.nome_diz_salvado(nome):
             chaves.setdefault(pcond.CHAVE_SALVADO, "título diz SALVADO")
-        elif pelo_nome == pcond.CHAVE_AVULSO:
-            chaves.setdefault(pcond.CHAVE_AVULSO, "título diz AVULSO")
         # Uma só (M-201): a devolução e o título dizendo condições diferentes → Salvado ganha.
         if pcond.CHAVE_SALVADO in chaves:
             chaves = {pcond.CHAVE_SALVADO: chaves[pcond.CHAVE_SALVADO]}
@@ -303,8 +295,6 @@ async def planejar(session: AsyncSession, so: Iterable[str] | None = None) -> Pl
             totais["produtos ativos sem condição e sem sinal (nada gravado)"] += 1
             if eh_z:
                 linha.duvidas.append(DUVIDA_Z_SEM_SINAL)
-        if sinal_avulso and not eh_z:
-            linha.duvidas.append(DUVIDA_AVULSO_NAO_Z)
 
         # (d) a cor: só produto ativo sem cor no campo (decidida por chave, lá em cima)
         if nome is not None:
@@ -351,7 +341,7 @@ async def planejar(session: AsyncSession, so: Iterable[str] | None = None) -> Pl
     totais["linhas com dúvida"] = sum(1 for linha in linhas if linha.duvidas)
     sem_cadastro = [
         ROTULO[c]
-        for c in (pcond.CHAVE_AVULSO, pcond.CHAVE_SALVADO)
+        for c in pcond.CHAVES
         if c not in cad.condicao_ids and any(c in linha.condicoes for linha in linhas)
     ]
     return Plano(linhas, totais, nao_achados, sem_cadastro)
@@ -447,7 +437,7 @@ async def rodar(
         saida("\nGravado:")
         for nome in (
             "produtos com condição marcada agora",
-            f"condição {ROTULO[pcond.CHAVE_AVULSO]} marcada",
+            f"condição {ROTULO[pcond.CHAVE_NOVO]} marcada",
             f"condição {ROTULO[pcond.CHAVE_SALVADO]} marcada",
             "cor gravada",
         ):
@@ -460,7 +450,7 @@ async def rodar(
 def _argumentos(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(
         prog="produto_cor_condicao_carga",
-        description="Carga da Cor e da Condição (Avulso/Salvado) do Produtos 2 (seco por padrão).",
+        description="Carga da Cor e da Condição (Novo/Salvado) do Produtos 2 (seco por padrão).",
     )
     p.add_argument("--commit", action="store_true", help="grava (sem ele, nada é gravado)")
     p.add_argument("--so", metavar="ARQUIVO", help="só os códigos do arquivo (um por linha)")

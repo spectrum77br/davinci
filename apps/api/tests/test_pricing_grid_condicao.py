@@ -240,7 +240,7 @@ async def test_leitor_nomes_e_a_linha_pura(db: AsyncSession, cena):
     # Pela chave: dg020.ra e dg020.sp são o mesmo produto.
     assert leitor.nomes("dg020.ra") == ("Avulso", "Vitrine") == leitor.nomes("DG020.sp")
     assert leitor.nomes("dg021") == ()
-    assert leitor.condicoes("dg020") == frozenset({"avulso"}), "chaves fixas não mudaram"
+    assert leitor.condicoes("dg020") == frozenset(), "nenhuma das duas é de chave fixa (M-462)"
     assert await pc.nomes_das_condicoes(db) == ["Avulso", "Novo", "Salvado", "Vitrine"]
     linha = condicao_da_linha(leitor, "dg021,dg020,dg019")
     assert linha.nomes == ("Avulso", "Novo", "Vitrine")

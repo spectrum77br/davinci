@@ -8,7 +8,7 @@ paga o mesmo. O que estes testes seguram:
 
 - as CHAVES: linha + especificação do celular (12.64+64 ≠ 12.64), o código
   M/P/ME e o tamanho da mala, a voltagem do eletro, o 5G que só está no
-  nome da linha (WP60), o AVULSO e o que fica fora (salvado, `z*`,
+  nome da linha (WP60) e o que fica fora (salvado, `z*`,
   `fake.`, kit com lotes misturados, situação que não é 'A', NULL inclusive);
 - o TAMANHO da mala: `.10` = `.8` só com a prova da Tabela de Preços (a
   "ABS 8"); a P5 de 16" não vira a de 14" sem essa prova;
@@ -114,7 +114,7 @@ def test_chaves_celular_linha_e_especificacao():
     assert (k["fam"], k["modelo"], k["spec"], k["formato"]) == (CELULAR, "L1", "12.64", "E")
     # O nome do modelo sem a cor e sem o acessório (o nível 1 sem linha).
     assert k["nome_modelo"] == "uranyx a17 pro max 12.64"
-    assert (k["g5"], k["avulso"], k["descartado"]) == (False, False, False)
+    assert (k["g5"], k["descartado"]) == (False, False)
     # RAM.ROM + expansão é OUTRA especificação.
     mais = chaves("dg099.ci", "Uranyx X 12.64+64 - Preto", "S")
     assert mais["spec"] == "12.64.64" != k["spec"]
@@ -166,9 +166,7 @@ def test_chaves_5g_no_nome_da_linha():
     assert chaves("dg018.pi", "Uranyx F109 5G 24.256 - Preto", "S")["g5"] is True
 
 
-def test_chaves_avulso_e_descartados():
-    assert chaves("dg1040.pi", "Uranyx C51 6+128 Roxo AVULSO", "S")["avulso"] is True
-    assert chaves("dg1041.pi", "Uranyx C51 6+128 Roxo", "S")["avulso"] is False
+def test_chaves_descartados():
     for sku, nome in (
         ("z0167.mala", "Mala salvado"),
         ("fake.dg057.ci", "Uranyx A17"),
@@ -496,7 +494,7 @@ def test_exclui_salvado_inativo_fake_e_lote_misturado():
     assert "fica fora da troca" in ts.motivo_sem_sugestao(cat, "dg056.ci")
 
 
-def test_mesmo_formato_acessorios_e_avulso():
+def test_mesmo_formato_e_acessorios_e_avulso_no_nome_nao_conta():
     linhas = [_linha("C51", "Oukitel C51 6+128 AVULSO", ["dg1004", "dg1040", "dg1041"])]
     produtos = [
         _prod("dg1040.pi", "Uranyx C51 6+128 Roxo AVULSO", 450, 0),
@@ -506,7 +504,8 @@ def test_mesmo_formato_acessorios_e_avulso():
         _prod("dg1004.pi+x", "Uranyx C51 6+128 Preto AVULSO (kit)", 450, 3, formato="E"),
     ]
     cat = montar_catalogo(produtos, [], linhas)
-    assert _skus(sugerir(cat, "dg1040.pi", 1)) == ["dg1004.pi"]
+    # M-462: a palavra AVULSO no nome não separa mais os produtos.
+    assert _skus(sugerir(cat, "dg1040.pi", 1)) == ["dg1004.pi", "dg1041.pi"]
 
 
 def test_ordem():

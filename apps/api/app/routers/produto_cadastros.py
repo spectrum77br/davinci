@@ -67,19 +67,19 @@ mostrar o nome novo (item 13 do pedido). GET /cores: as cores (id e nome, em ord
 para o menu do campo Cor do cadastro do Produtos 2 — qualquer pessoa logada e ativa, como /listas.
 
 M-122 (28/11/2026, migration 0522): o tipo "Condição" (chave 'condicao', Tabela "Produtos 2"), que
-já nasce com Avulso, Novo e Salvado, segue as regras da Cor: só administrador mexe; nome repetido
+tem Novo e Salvado (M-462), segue as regras da Cor: só administrador mexe; nome repetido
 no tipo é recusado; condição em uso (produtos com a marca em `produto_regra_condicoes`, contados no
 próprio DaVinci) NÃO sai nem muda de tipo (409 `condicao_em_uso`, com quantos usam; o FK RESTRICT
 segura a corrida da lixeira); renomear pode (o produto guarda o id). GET /condicoes: as condições
 (id e nome, A–Z), para o menu de caixinhas do campo Condição — qualquer pessoa logada e ativa.
 
-30/11/2026 (Cor e Condição pelo campo): Avulso, Novo e Salvado passam a ser procurados pelo NOME
+30/11/2026 (Cor e Condição pelo campo): Novo e Salvado passam a ser procurados pelo NOME
 (services/produto_condicao.chave_da_condicao: sem acento, maiúsculas nem espaços nas pontas) — a
-Devolução marca sozinha e o sistema pergunta "é avulso? é salvado?" por eles. Por isso esses três
+Devolução marca sozinha e o sistema pergunta "é novo? é salvado?" por eles. Por isso esses dois
 não trocam de nome, não saem e não mudam de tipo, com ou sem produto usando (409
 `condicao_nome_fixo`; o GET /uso já avisa a lixeira com `bloqueia`); só a grafia pode mudar
-("avulso" → "Avulso"). E nenhuma outra condição passa a se chamar como um deles com outra grafia
-("Avulsó": 409 `condicao_nome_reservado`). Criar, renomear e excluir as OUTRAS condições continua
+("salvado" → "Salvado"). E nenhuma outra condição passa a se chamar como um deles com outra grafia
+("Sálvado": 409 `condicao_nome_reservado`). Criar, renomear e excluir as OUTRAS condições continua
 como antes (o molde é o dos nomes procurados da Categoria de venda,
 services/categorias_venda.NOMES_PROCURADOS).
 
@@ -717,16 +717,16 @@ def _msg_condicao_em_uso(n: int, nome: str) -> str:
 
 
 def _msg_condicao_fixa(nome: str) -> str:
-    """30/11/2026: por que Avulso, Novo e Salvado não trocam de nome nem saem."""
+    """30/11/2026: por que Novo e Salvado não trocam de nome nem saem."""
     return (
         f"A condição “{nome}” não pode ser renomeada nem excluída: o sistema usa esta condição "
-        "pelo nome (é por ele que sabe o que é avulso, novo e salvado, e a Devolução marca "
+        "pelo nome (é por ele que sabe o que é novo e o que é salvado, e a Devolução marca "
         "sozinha). Para outro nome, crie uma condição nova."
     )
 
 
 def _conferir_condicao_fixa(tipo: ProdutoCadastroTipo, nome: str) -> None:
-    """Avulso, Novo e Salvado (services/produto_condicao) não deixam de existir no tipo
+    """Novo e Salvado (services/produto_condicao) não deixam de existir no tipo
     Condição: excluir, trocar de tipo ou trocar o nome por outro é recusado, com ou sem uso."""
     if tipo.chave == CHAVE_CONDICAO and pcond.chave_da_condicao(nome):
         raise HTTPException(
@@ -738,7 +738,7 @@ def _conferir_condicao_fixa(tipo: ProdutoCadastroTipo, nome: str) -> None:
 async def _conferir_condicao_reservada(
     session: AsyncSession, tipo: ProdutoCadastroTipo, nome: str, menos: UUID | None = None
 ) -> None:
-    """Nenhuma OUTRA condição passa a ter o nome de uma das três com outra grafia ("Avulsó",
+    """Nenhuma OUTRA condição passa a ter o nome de uma das duas com outra grafia ("Sálvado",
     que o índice único não vê): o sistema acharia duas com a mesma chave. A primeira (num banco
     sem a carga da 0522) pode ser criada."""
     chave = pcond.chave_da_condicao(nome) if tipo.chave == CHAVE_CONDICAO else None
@@ -814,7 +814,7 @@ async def _uso(
         # M-122: a condição do produto mora no DaVinci, pelo id (como a cor).
         n = await produtos_com_condicao(session, cadastro_id)
         if pcond.chave_da_condicao(nome):
-            # 30/11/2026: Avulso, Novo e Salvado não saem nem com zero produtos (a lixeira só
+            # 30/11/2026: Novo e Salvado não saem nem com zero produtos (a lixeira só
             # avisa, sem Excluir).
             return UsoOut(
                 regra=CHAVE_CONDICAO, produtos=n, bloqueia=True, mensagem=_msg_condicao_fixa(nome)
@@ -880,7 +880,7 @@ async def _pode_tirar(
     cadastro_id: UUID | None = None,
 ) -> None:
     """O nome deixa de existir no tipo (excluir, renomear, trocar de tipo): confere o uso."""
-    # 30/11/2026: Avulso, Novo e Salvado não saem (antes do uso: nem vale desmarcar nos produtos).
+    # 30/11/2026: Novo e Salvado não saem (antes do uso: nem vale desmarcar nos produtos).
     _conferir_condicao_fixa(tipo, nome)
     uso = await _uso(tipo, nome, session, cadastro_id)
     if uso.regra == CHAVE_COR and uso.bloqueia:
@@ -1280,8 +1280,8 @@ async def editar(
     ):
         return _cadastro_out(cad, antes, centro_nome, cidade_atual)
     mudou_tipo = depois.id != antes.id
-    # 30/11/2026: Avulso, Novo e Salvado não trocam de nome nem de tipo (o sistema os procura
-    # pelo nome). Só a grafia passa ("avulso" → "Avulso"): a chave continua a mesma.
+    # 30/11/2026: Novo e Salvado não trocam de nome nem de tipo (o sistema os procura
+    # pelo nome). Só a grafia passa ("salvado" → "Salvado"): a chave continua a mesma.
     if mudou_tipo or pcond.chave_da_condicao(nome) != pcond.chave_da_condicao(cad.nome):
         _conferir_condicao_fixa(antes, cad.nome)
     await _sem_repetir_nome(session, depois, nome, menos=cad.id, centro_id=cad.centro_custo_id)

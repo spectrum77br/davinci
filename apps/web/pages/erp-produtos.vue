@@ -31,7 +31,7 @@ const AJUDA_LISTA = {
       titulo: 'Como ler a lista',
       itens: [
         { termo: 'Descrição', texto: 'nome do produto; clique para abrir o cadastro.' },
-        { termo: 'Condição', texto: 'fica logo depois da Descrição: Avulso, Novo ou Salvado.' },
+        { termo: 'Condição', texto: 'fica logo depois da Descrição: Novo ou Salvado.' },
         { termo: 'Custo', texto: 'custo do produto; "—" quer dizer sem custo.' },
         { termo: 'Estoque', texto: 'o disponível de cada tag de envio (no kit, quantos dá para montar); Total soma as tags; clique no número para ver os lançamentos no quadro ao lado (no kit, as peças dele).' },
         { termo: 'Fotos e Embalagem', texto: 'colunas que se ligam no Layout; o selo ("3 fotos", "2 arquivos") abre a janela de arquivos e "—" quer dizer sem arquivo.' },
@@ -118,7 +118,7 @@ const AJUDA_CADASTRO = {
         { termo: 'Prioridade', texto: 'o sistema envia primeiro a tag escolhida, se tiver estoque, e troca o produto nos pedidos Em aberto. Só em produto simples com o mesmo número em outra tag; vale para o número inteiro.' },
         // M-372 (03/12/2026): a janela das regras.
         { termo: 'Regras de prioridade', texto: 'a geral dá a ordem das tags; a específica vale mais, nos dias e horários marcados, pela hora em que o pedido entrou. Sai pela primeira tag com estoque.' },
-        { termo: 'Condição', texto: 'grava na hora; uma só: Avulso, Novo ou Salvado (as de Cadastros › Produtos condições).' },
+        { termo: 'Condição', texto: 'grava na hora; uma só: Novo ou Salvado (as de Cadastros › Produtos condições).' },
         { termo: 'Condição de venda', texto: 'regra especial de margem do produto; abre uma janela própria.' },
         // M-276 (02/12/2026): o NCM digitado, entre Condição de venda e DUIMP padrão (a ordem da tela).
         { termo: 'NCM', texto: 'o administrador digita os 8 números; grava ao sair do campo e vale em todas as tags. Em branco, mostra em cinza o do cadastro fiscal (só informa). A nota só usa este NCM nos faturadores liberados para isso.' },

@@ -199,8 +199,8 @@ function pxaCell(col,r,byPlatform){
  return `<td class="pxa-plat">${lines.map(({a,c})=>{const n=anuNum(c.numero);return `<div class="pxa-conta" data-pxa-conta="${esc(a.integration_id)}" title="${esc(pxaAccountTip(a,c))}"><span class="pxa-conta-nome">${esc(String(a.conta).trim())}</span><span class="pxa-conta-n">${n===null?ANU_DASH:qty(n)}</span></div>`;}).join('')}</td>`;
 }
 // O Nome do produto: o título limpo pelo que a linha mostra; na dica, o nome inteiro (o do Bling), como
-// sempre foi. comCor / comCondicao = a coluna está à vista no Layout: desligada, a cor (ou AVULSO/
-// SALVADO) não apareceria em mais nenhum lugar da linha, então fica no nome.
+// sempre foi. comCor / comCondicao = a coluna está à vista no Layout: desligada, a cor (ou SALVADO)
+// não apareceria em mais nenhum lugar da linha, então fica no nome. O AVULSO sai sempre (M-462).
 function pxaNameCell(r,comCor,comCondicao){
  const nome=String(r.nome??'').trim(),titulo=tituloLimpo(nome,comCor?r.cor:'',comCondicao?r.condicoes:[]).texto;
  return `<td class="lst-name pxa-nome"${anuTip(nome)}>${titulo?esc(titulo):ANU_DASH}</td>`;

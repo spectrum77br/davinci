@@ -324,7 +324,7 @@ async def _condicoes(db: AsyncSession) -> dict[str, ProdutoCadastro]:
     db.add_all([tipo_tag, tipo])
     await db.flush()
     db.add_all(ProdutoCadastro(tipo_id=tipo_tag.id, nome=t) for t in TAGS)
-    cond = {n: ProdutoCadastro(tipo_id=tipo.id, nome=n) for n in ("Avulso", "Novo", "Salvado")}
+    cond = {n: ProdutoCadastro(tipo_id=tipo.id, nome=n) for n in ("Novo", "Salvado")}
     db.add_all(cond.values())
     await db.flush()
     return cond
@@ -341,14 +341,14 @@ async def test_atendimento_rotulo_do_cd_salvado(db, make_user):
     cond = await _condicoes(db)
     for sku in ("z2817.cd", "z2818.cd", "dg053.cd", "dg054.cd", "z2825.us", "zABS-07.cd"):
         db.add(Product(user_id=dono.id, sku=sku, name=f"Nome {sku}", stock=1, min_stock=0))
-    db.add(ProdutoRegraCondicao(sku_base="z2818", condicao_id=cond["Avulso"].id))
+    db.add(ProdutoRegraCondicao(sku_base="z2818", condicao_id=cond["Novo"].id))
     db.add(ProdutoRegraCondicao(sku_base="dg053", condicao_id=cond["Salvado"].id))
     await db.commit()
 
     # z….cd sem Condição: o código diz salvado.
     assert (await _rotulos(db, "z2817.cd", cd_salvado=True))["cd"] == painel.ROTULO_CD_SALVADO
     assert (await _rotulos(db, "zABS-07.cd", cd_salvado=True))["cd"] == painel.ROTULO_CD_SALVADO
-    # z….cd com Condição Avulso: o texto de hoje.
+    # z….cd com Condição Novo: o texto de hoje.
     assert (await _rotulos(db, "z2818.cd", cd_salvado=True))["cd"] == HOJE_CD
     # .cd com Condição Salvado gravada.
     assert (await _rotulos(db, "dg053.cd", cd_salvado=True))["cd"] == painel.ROTULO_CD_SALVADO

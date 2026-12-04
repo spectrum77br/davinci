@@ -22,6 +22,8 @@
   guardada; o Histórico registra cada marca e desmarca com o nome.
 - POST /api/produto-regras/lista: `condicao_ids`/`condicao_nomes` de cada produto, com número fixo
   de consultas.
+- Migration 0566 (M-462): o Avulso sai do cadastro. Os testes acima continuam com ele: hoje é uma
+  condição comum (sem trava), como outra criada na tela.
 Só dados FALSOS; nenhuma rede.
 """
 
@@ -49,6 +51,7 @@ from app.historico import sql as historico_sql
 from app.models import (
     Base,
     HistoricoAlteracao,
+    Product,
     ProdutoCadastro,
     ProdutoCadastroTipo,
     ProdutoRegra,
@@ -548,14 +551,12 @@ async def test_lista_traz_as_condicoes_de_cada_produto_sem_consulta_por_produto(
 
 # ================================================================ migration 0522
 
-_MIGRATION = (
-    Path(__file__).resolve().parent.parent / "alembic" / "versions" / "0522_produto_condicao.py"
-)
+_VERSOES = Path(__file__).resolve().parent.parent / "alembic" / "versions"
 _TABELA = "produto_regra_condicoes"
 
 
-def _carregar():
-    spec = importlib.util.spec_from_file_location("migration_0522", _MIGRATION)
+def _carregar(arquivo: str = "0522_produto_condicao.py"):
+    spec = importlib.util.spec_from_file_location(f"migration_{arquivo[:4]}", _VERSOES / arquivo)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
@@ -801,3 +802,66 @@ async def test_migration_0522_usa_o_tipo_condicao_criado_pela_tela(db: AsyncSess
         await db.rollback()
         await db.execute(text(f'DROP SCHEMA IF EXISTS "{rascunho}" CASCADE'))
         await db.commit()
+
+
+# ================================================================ migration 0566 (M-462)
+
+
+async def test_migration_0566_avulso_vira_novo_ou_salvado_e_sai_do_cadastro(
+    client, auth_as, db: AsyncSession, cena
+):
+    mod = _carregar("0566_condicao_sem_avulso.py")
+    mod.SCHEMA = TEST_SCHEMA
+    # O mesmo nome em outro tipo fica.
+    db.add(ProdutoCadastro(tipo_id=cena.tipo_cor.id, nome="Avulso"))
+    db.add_all(
+        Product(user_id=cena.admin.id, sku=sku, name=nome)
+        for sku, nome in (
+            ("z2822", "leite em po AVULSO"),
+            ("z2829", "Uranyx WP35S AVULSO SALVADO"),
+            ("Z2830.sp", "Mala avariada AVULSO"),
+            ("z28311", "Outro produto SALVADO"),  # não é o z2831
+            ("z2832", "Uranyx Marine SALVADO"),
+        )
+    )
+    db.add_all(
+        ProdutoRegraCondicao(sku_base=base, condicao_id=c.id)
+        for base, c in (
+            ("z2822", cena.avulso),
+            ("z2829", cena.avulso),
+            ("z2830", cena.avulso),
+            ("z2831", cena.avulso),
+            # Já tinha outra (de antes da M-201): só perde o Avulso.
+            ("z2832", cena.avulso),
+            ("z2832", cena.novo),
+            ("z0001", cena.salvado),
+        )
+    )
+    await db.commit()
+    avulso_id = cena.avulso.id
+
+    await _passo(db, mod, "upgrade")
+    esperado = [
+        ("z0001", "Salvado"),
+        ("z2822", "Novo"),
+        ("z2829", "Salvado"),
+        ("z2830", "Salvado"),
+        ("z2831", "Novo"),
+        ("z2832", "Novo"),
+    ]
+    assert await _marcadas(db) == esperado
+    auth_as(cena.admin)
+    menu = (await client.get(f"{CADS}/condicoes")).json()["condicoes"]
+    assert [c["nome"] for c in menu] == ["Novo", "Salvado"]
+    assert ("Cor", "cor", "Avulso,Vermelho") in await _tipos(db, TEST_SCHEMA)
+    # O Histórico antigo continua dizendo "Avulso" (e não o id).
+    antiga = HistoricoAlteracao(tabela=_TABELA, operacao="D", antes={"condicao_id": str(avulso_id)})
+    assert "Avulso" in (await leitura.nomes_de_fk(db, [antiga])).values()
+
+    # Sem o cadastro (subir de novo): nada. Descer: o nome volta, sem produto.
+    await _passo(db, mod, "upgrade")
+    await _passo(db, mod, "downgrade")
+    await _passo(db, mod, "downgrade")
+    assert await _marcadas(db) == esperado
+    menu = (await client.get(f"{CADS}/condicoes")).json()["condicoes"]
+    assert [c["nome"] for c in menu] == ["Avulso", "Novo", "Salvado"]
