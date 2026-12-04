@@ -21,13 +21,28 @@
 // inteira e a Conta em até 3 linhas; a linha de 34px cresce com o texto.
 // M-349 (03/12/2026): Frequência sem 12x e 24x no menu; "1x por semana" com o dia, só
 // quando o servidor devolve dia_da_semana; a célula e o Excel sem o fim de semana.
+// 04/12/2026 (pedido do Marco): "Tarefas" subiu para a linha dos departamentos (ao lado de
+// Faturamento) e deixou de ser de um departamento só: com `departamentos` a tela lê as
+// tarefas de cada um (as mesmas rotas, uma leitura por departamento) e mostra todas juntas,
+// com o filtro Departamento ▾ e a coluna Departamento (na tarefa nova, o departamento é a
+// 1ª escolha: as plataformas e as contas do menu são as dele). A tarefa continua sendo de
+// UM departamento no banco (segment_id), e o "Todas (N)" das células conta as do dela. No
+// mesmo pedido o título da coluna "Cobrança" virou "Informativo" (tela, Layout e Excel;
+// o campo do banco e os textos do menu não mudaram). Sem `departamentos`, um só
+// (segmentId/departamento/departamentoNome), como era.
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { AlertCircle, Check, ChevronDown, Download, Loader2, Plus, Search, Trash2, X } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { isoToday } from '~/lib/date'
 import { gerarXlsx, TIPO_XLSX, type CelulaPlanilha } from '~/lib/planilhaXlsx'
 
-const props = defineProps<{ segmentId: string; departamentoNome: string; departamento?: string }>()
+type DepartamentoDasTarefas = { slug: string; nome: string; segmentId: string }
+const props = defineProps<{
+  segmentId?: string
+  departamentoNome?: string
+  departamento?: string
+  departamentos?: DepartamentoDasTarefas[]
+}>()
 // 'mudou': depois de criar ou excluir (o [tab].vue relê o "Tarefas (N)").
 const emit = defineEmits<{ (e: 'mudou'): void }>()
 
@@ -36,12 +51,14 @@ const { api } = useApi()
 const podeEditar = useIsAdmin()
 
 type CobrancaTipo = 'plataforma' | 'equipe' | 'usuario'
-type Campo = 'plataformas' | 'contas' | 'tarefa' | 'frequencia' | 'cobranca'
+type Campo = 'departamento' | 'plataformas' | 'contas' | 'tarefa' | 'frequencia' | 'cobranca'
 // equipe = o rótulo da coluna Equipe da aba Contas ("1", "1 / 2" ou null).
 type ContaDaTarefa = { id: string; nome: string; plataforma: string; equipe: string | null }
 type Usuario = { id: string; nome: string }
 type Tarefa = {
   id: string
+  // De qual departamento da tela a tarefa veio (a chave de `deptos`; posta aqui na leitura).
+  depto: string
   segment_id: string
   plataformas: string[]
   contas: ContaDaTarefa[]
@@ -68,6 +85,8 @@ type Opcoes = {
 type Linha = {
   id: string
   nova: boolean
+  // O departamento da linha (a chave de `deptos`); '' na nova sem escolha.
+  depto: string
   plataformas: string[]
   contas: ContaDaTarefa[]
   tarefa: string
@@ -153,20 +172,72 @@ function textoCobranca(tipo: CobrancaTipo | null, usuario: Usuario | null, vazio
 }
 
 // tarefas-<departamento>-<data>.xlsx, como o contas-<departamento>-<data>.xlsx da
-// aba Contas (o departamento em minúsculas, sem acento).
+// aba Contas (o departamento em minúsculas, sem acento). Com mais de um
+// departamento na tela (04/12/2026), sem o nome: tarefas-<data>.xlsx.
 function nomeArquivoExcel(departamento: string, dia: string): string {
-  const slug = departamento
+  const slug = (departamento || '')
     .normalize('NFD')
     .replace(/[̀-ͯ]/g, '')
     .trim()
     .toLowerCase()
     .replace(/\s+/g, '-')
-  return `tarefas-${slug}-${dia}.xlsx`
+  return slug ? `tarefas-${slug}-${dia}.xlsx` : `tarefas-${dia}.xlsx`
+}
+
+// ------------------------------------------------------------ departamentos
+// Os departamentos da tela: a lista de `departamentos` ou, sem ela, o único de
+// segmentId/departamento. A chave é o slug (ou, sem ele, o id da raiz).
+type Depto = { chave: string; slug: string; nome: string; segmentId: string }
+const deptos = computed<Depto[]>(() => {
+  if (props.departamentos) {
+    return props.departamentos
+      .filter((d) => d.slug || d.segmentId)
+      .map((d) => ({ chave: d.slug || d.segmentId, slug: d.slug, nome: d.nome, segmentId: d.segmentId }))
+  }
+  const chave = props.departamento || props.segmentId || ''
+  if (!chave) return []
+  return [{ chave, slug: props.departamento || '', nome: props.departamentoNome || '', segmentId: props.segmentId || '' }]
+})
+// Mais de um: aparecem o filtro Departamento ▾ e a coluna Departamento.
+const variosDeptos = computed(() => deptos.value.length > 1)
+
+function deptoPorChave(chave: string): Depto | undefined {
+  return deptos.value.find((d) => d.chave === chave)
+}
+
+function nomeDoDepto(chave: string): string {
+  return deptoPorChave(chave)?.nome ?? ''
 }
 
 // ------------------------------------------------------------------ dados
 const tarefas = ref<Tarefa[]>([])
-const opcoes = ref<Opcoes | null>(null)
+// O que os menus oferecem em cada departamento (GET /tarefas/opcoes dele).
+const opcoesPorDepto = ref<Record<string, Opcoes>>({})
+// As de todos juntas: os rótulos das plataformas, a conta pelo id e os usuários
+// e as equipes da Cobrança (os mesmos em todo departamento). O que é DO
+// departamento (as plataformas e as contas do menu, o "Todas (N)") sai de opcoesDe.
+const opcoes = computed<Opcoes | null>(() => {
+  const lista = deptos.value.map((d) => opcoesPorDepto.value[d.chave]).filter((o): o is Opcoes => !!o)
+  if (!lista.length) return null
+  if (lista.length === 1) return lista[0]
+  const plataformas = new Map<string, { valor: string; rotulo: string }>()
+  const contas = new Map<string, ContaDaTarefa>()
+  for (const o of lista) {
+    for (const p of o.plataformas) if (!plataformas.has(p.valor)) plataformas.set(p.valor, p)
+    for (const c of o.contas) if (!contas.has(c.id)) contas.set(c.id, c)
+  }
+  return {
+    plataformas: Array.from(plataformas.values()),
+    contas: Array.from(contas.values()),
+    usuarios: lista.find((o) => o.usuarios.length)?.usuarios ?? [],
+    equipes: lista.find((o) => o.equipes.length)?.equipes ?? [],
+  }
+})
+// As opções de UM departamento; com um departamento só na tela, as dele.
+function opcoesDe(depto?: string): Opcoes | null {
+  if (depto && opcoesPorDepto.value[depto]) return opcoesPorDepto.value[depto]
+  return variosDeptos.value ? null : opcoes.value
+}
 const carregando = ref(true)
 const erro = ref('')
 
@@ -177,34 +248,57 @@ function textoErro(e: any, padrao: string): string {
 }
 
 // O departamento na busca: o slug do ?dept= ou, sem ele, o id da raiz.
-function consultaDepartamento(): string {
-  if (props.departamento) return `?dept=${encodeURIComponent(props.departamento)}`
-  if (props.segmentId) return `?segment_id=${encodeURIComponent(props.segmentId)}`
+function consultaDepartamento(d: Depto): string {
+  if (d.slug) return `?dept=${encodeURIComponent(d.slug)}`
+  if (d.segmentId) return `?segment_id=${encodeURIComponent(d.segmentId)}`
   return ''
 }
 
-// Resposta de um departamento anterior ainda no ar é descartada.
+// Resposta de um departamento anterior ainda no ar é descartada. Uma leitura
+// por departamento (lista e opções), todas ao mesmo tempo; a que falhar mostra
+// o erro e as outras entram.
 let seqCarga = 0
 async function carregar() {
-  const qs = consultaDepartamento()
+  const lista = deptos.value
   const minha = ++seqCarga
-  if (!qs) {
+  if (!lista.length) {
     tarefas.value = []
-    opcoes.value = null
+    opcoesPorDepto.value = {}
     carregando.value = false
     return
   }
   carregando.value = true
   erro.value = ''
-  const [lista, op] = await Promise.allSettled([
-    api<Tarefa[]>(`/api/pricing/tarefas${qs}`),
-    api<Opcoes>(`/api/pricing/tarefas/opcoes${qs}`),
-  ])
+  const respostas = await Promise.all(lista.map((d) => {
+    const qs = consultaDepartamento(d)
+    return Promise.allSettled([
+      api<Tarefa[]>(`/api/pricing/tarefas${qs}`),
+      api<Opcoes>(`/api/pricing/tarefas/opcoes${qs}`),
+    ])
+  }))
   if (minha !== seqCarga) return
-  if (lista.status === 'fulfilled') tarefas.value = lista.value
-  else erro.value = textoErro(lista.reason, 'load_failed')
-  if (op.status === 'fulfilled') opcoes.value = op.value
-  else if (!erro.value) erro.value = textoErro(op.reason, 'load_failed')
+  const todas: Tarefa[] = []
+  const porDepto: Record<string, Opcoes> = {}
+  let falha = ''
+  let algumaLista = false
+  respostas.forEach(([tar, op], i) => {
+    const d = lista[i]
+    if (tar.status === 'fulfilled') {
+      algumaLista = true
+      for (const t of tar.value) todas.push({ ...t, depto: d.chave })
+    } else if (!falha) {
+      falha = textoErro(tar.reason, 'load_failed')
+    }
+    if (op.status === 'fulfilled') porDepto[d.chave] = op.value
+    else if (!falha) falha = textoErro(op.reason, 'load_failed')
+  })
+  // Leitura que falhou não apaga o que já estava na tela.
+  if (algumaLista) {
+    const lidos = new Set(lista.filter((_, i) => respostas[i][0].status === 'fulfilled').map((d) => d.chave))
+    tarefas.value = [...tarefas.value.filter((t) => !lidos.has(t.depto) && !!deptoPorChave(t.depto)), ...todas]
+  }
+  opcoesPorDepto.value = { ...opcoesPorDepto.value, ...porDepto }
+  erro.value = falha
   carregando.value = false
 }
 
@@ -225,12 +319,18 @@ function chaveOrdem(t: Tarefa): string {
   return t.plataformas.map(rotuloPlataforma).sort(comparar).join(', ')
 }
 
+// Com vários departamentos: primeiro o departamento (A–Z, a ordem dos botões), depois como era.
 const tarefasOrdenadas = computed(() =>
-  tarefas.value.slice().sort((a, b) => comparar(chaveOrdem(a), chaveOrdem(b)) || comparar(a.tarefa, b.tarefa)),
+  tarefas.value.slice().sort((a, b) =>
+    comparar(nomeDoDepto(a.depto), nomeDoDepto(b.depto))
+    || comparar(chaveOrdem(a), chaveOrdem(b))
+    || comparar(a.tarefa, b.tarefa)),
 )
 
 // --------------------------------------------------------------- filtros
 const busca = ref('')
+// Departamento ▾ (04/12/2026): guarda os DESMARCADOS, como os outros (vazio = todos).
+const deptosDesmarcados = ref<string[]>([])
 const plataformasDesmarcadas = ref<string[]>([])
 // Contas ▾: pelo nome da conta, como na aba Contas ("atlas" vale para a atlas
 // de todas as plataformas). Guarda o nome (minúsculo) DESMARCADO.
@@ -260,6 +360,12 @@ const opcoesFiltroContas = computed<{ valor: string; rotulo: string }[]>(() => {
   return Array.from(porChave, ([valor, rotulo]) => ({ valor, rotulo })).sort((x, y) => comparar(x.rotulo, y.rotulo))
 })
 
+// "Departamento (2)": com filtro parcial, o botão mostra quantos estão marcados.
+const rotuloFiltroDeptos = computed(() => {
+  const marcados = deptos.value.filter((d) => !deptosDesmarcados.value.includes(d.chave)).length
+  return marcados < deptos.value.length ? `Departamento (${marcados})` : 'Departamento'
+})
+
 // "Contas (2)": com filtro parcial, o botão mostra quantas estão marcadas.
 const rotuloFiltroContas = computed(() => {
   const total = opcoesFiltroContas.value.length
@@ -273,23 +379,34 @@ const tarefasVisiveis = computed(() => {
   const q = busca.value.trim().toLocaleLowerCase('pt-BR')
   const pd = plataformasDesmarcadas.value
   const nd = nomesDesmarcados.value
+  const dd = deptosDesmarcados.value
   return tarefasOrdenadas.value.filter((t) => {
+    if (dd.length && dd.includes(t.depto)) return false
     if (pd.length && t.plataformas.length && t.plataformas.every((p) => pd.includes(p))) return false
     if (nd.length && t.contas.length && t.contas.every((c) => nd.includes(chaveNome(c.nome)))) return false
     if (!q) return true
-    return [t.tarefa, ...t.plataformas.map(rotuloPlataforma), ...t.contas.map((c) => c.nome)]
+    return [t.tarefa, nomeDoDepto(t.depto), ...t.plataformas.map(rotuloPlataforma), ...t.contas.map((c) => c.nome)]
       .some((s) => (s || '').toLocaleLowerCase('pt-BR').includes(q))
   })
 })
 
 // ---------------------------------------------------------------- Layout
 // Plataforma sempre; as outras, em A–Z, lembradas neste navegador.
-const COLUNAS_LAYOUT = [
-  { chave: 'cobranca', rotulo: 'Cobrança' },
+// 04/12/2026: a coluna "Cobrança" passou a se chamar "Informativo" (só o título:
+// a chave guardada no navegador e o campo do banco continuam `cobranca`); e, com
+// vários departamentos na tela, entra a coluna Departamento.
+const COLUNAS_FIXAS = [
   { chave: 'conta', rotulo: 'Conta' },
   { chave: 'frequencia', rotulo: 'Frequência' },
+  { chave: 'cobranca', rotulo: 'Informativo' },
   { chave: 'tarefa', rotulo: 'Tarefa' },
 ]
+const COLUNA_DEPARTAMENTO = { chave: 'departamento', rotulo: 'Departamento' }
+const COLUNAS_LAYOUT = computed(() =>
+  (variosDeptos.value ? [...COLUNAS_FIXAS, COLUNA_DEPARTAMENTO] : COLUNAS_FIXAS)
+    .slice()
+    .sort((a, b) => comparar(a.rotulo, b.rotulo)),
+)
 const CHAVE_COLUNAS_OCULTAS = 'precos.tarefas.colunasOcultas'
 // Guarda as DESMARCADAS: vazio = tudo à mostra (o começo).
 const colunasOcultas = ref<string[]>([])
@@ -299,12 +416,12 @@ function mostra(chave: string): boolean {
 }
 
 function lerColunasOcultas(texto: string | null): string[] {
-  const validas = new Set(COLUNAS_LAYOUT.map((c) => c.chave))
+  const validas = new Set([...COLUNAS_FIXAS, COLUNA_DEPARTAMENTO].map((c) => c.chave))
   return (texto || '').split(',').map((s) => s.trim()).filter((s) => validas.has(s))
 }
 
 function marcarColunas(marcar: boolean) {
-  colunasOcultas.value = marcar ? [] : COLUNAS_LAYOUT.map((c) => c.chave)
+  colunasOcultas.value = marcar ? [] : COLUNAS_LAYOUT.value.map((c) => c.chave)
 }
 
 // Na tabela: com a linha nova aberta, todas aparecem (ela só salva com tudo
@@ -314,12 +431,13 @@ function naTela(chave: string): boolean {
 }
 
 // Plataforma, as que estão na tela e a lixeira.
-const totalColunas = computed(() => 2 + COLUNAS_LAYOUT.filter((c) => naTela(c.chave)).length)
+const totalColunas = computed(() => 2 + COLUNAS_LAYOUT.value.filter((c) => naTela(c.chave)).length)
 
 // ----------------------------------------------------------------- textos
-function textoPlataformas(lista: string[], vazio = '—'): string {
+// `depto`: o departamento da linha — o "Todas (N)" conta as plataformas DELE.
+function textoPlataformas(lista: string[], vazio = '—', depto?: string): string {
   if (!lista.length) return vazio
-  const todas = opcoes.value?.plataformas ?? []
+  const todas = opcoesDe(depto)?.plataformas ?? []
   if (todas.length > 1 && todas.every((o) => lista.includes(o.valor))) return `Todas (${todas.length})`
   return lista.map(rotuloPlataforma).sort(comparar).join(', ')
 }
@@ -331,8 +449,8 @@ function tituloPlataformas(lista: string[]): string | undefined {
 // A Plataforma na célula, inteira (M-347): o texto de textoPlataformas em pedaços que não
 // quebram por dentro ("Amazon,", "ML,", "Shopee"); a linha só quebra entre os nomes.
 // "Todas (N)" e o vazio são um pedaço só.
-function pedacosPlataformas(lista: string[], vazio = '—'): string[] {
-  const texto = textoPlataformas(lista, vazio)
+function pedacosPlataformas(lista: string[], vazio = '—', depto?: string): string[] {
+  const texto = textoPlataformas(lista, vazio, depto)
   if (!lista.length || texto.startsWith('Todas (')) return [texto]
   const nomes = lista.map(rotuloPlataforma).sort(comparar)
   return nomes.map((n, i) => (i < nomes.length - 1 ? `${n},` : n))
@@ -421,17 +539,18 @@ function crescer(ev: Event) {
 
 // As contas que o menu Conta oferece: só as das plataformas escolhidas, A–Z
 // (com várias plataformas, "Amazon · atlas").
-function contasDisponiveis(plataformas: string[]): { conta: ContaDaTarefa; rotulo: string }[] {
+// `depto`: o departamento da linha — só as contas DELE.
+function contasDisponiveis(plataformas: string[], depto?: string): { conta: ContaDaTarefa; rotulo: string }[] {
   const varias = plataformas.length > 1
-  return (opcoes.value?.contas ?? [])
+  return (opcoesDe(depto)?.contas ?? [])
     .filter((c) => plataformas.includes(c.plataforma))
     .map((c) => ({ conta: c, rotulo: varias ? `${rotuloPlataforma(c.plataforma)} · ${c.nome}` : c.nome }))
     .sort((a, b) => comparar(a.rotulo, b.rotulo))
 }
 
-function textoContas(plataformas: string[], contas: ContaDaTarefa[], vazio = '—'): string {
+function textoContas(plataformas: string[], contas: ContaDaTarefa[], vazio = '—', depto?: string): string {
   if (!contas.length) return vazio
-  const disponiveis = contasDisponiveis(plataformas)
+  const disponiveis = contasDisponiveis(plataformas, depto)
   if (disponiveis.length > 1 && disponiveis.every((d) => contas.some((c) => c.id === d.conta.id))) {
     return `Todas (${disponiveis.length})`
   }
@@ -470,6 +589,8 @@ const rodapeCobranca = computed(() => {
 const novaAberta = ref(false)
 const salvandoNova = ref(false)
 const nova = reactive({
+  // O departamento da tarefa nova (a chave de `deptos`); com um só na tela, é ele.
+  depto: '',
   plataformas: [] as string[],
   conta_ids: [] as string[],
   tarefa: '',
@@ -482,7 +603,8 @@ const nova = reactive({
 
 // Salva só com tudo preenchido.
 const novaCompleta = computed(() =>
-  nova.plataformas.length > 0
+  !!deptoPorChave(nova.depto)?.segmentId
+  && nova.plataformas.length > 0
   && nova.conta_ids.length > 0
   && nova.tarefa.trim() !== ''
   && nova.vezes_por_dia != null
@@ -490,8 +612,24 @@ const novaCompleta = computed(() =>
   && (nova.cobranca_tipo !== 'usuario' || !!nova.cobranca_usuario_id),
 )
 
+// O departamento em que a tarefa nova nasce: o único da tela ou, com o filtro
+// Departamento ▾ num só, esse; senão a pessoa escolhe na linha.
+function deptoInicialDaNova(): string {
+  const marcados = deptos.value.filter((d) => !deptosDesmarcados.value.includes(d.chave))
+  return marcados.length === 1 ? marcados[0].chave : ''
+}
+
+// Na linha nova: trocar o departamento zera as plataformas e as contas (são dele).
+function escolherDepartamentoDaNova(chave: string) {
+  if (nova.depto === chave) return
+  nova.depto = chave
+  nova.plataformas = []
+  nova.conta_ids = []
+}
+
 function abrirNova() {
   if (!podeEditar.value) return
+  nova.depto = deptoInicialDaNova()
   nova.plataformas = []
   nova.conta_ids = []
   nova.tarefa = ''
@@ -516,8 +654,9 @@ async function salvarNova() {
   if (!podeEditar.value || !novaCompleta.value || salvandoNova.value) return
   salvandoNova.value = true
   try {
+    const depto = nova.depto
     const corpo: Record<string, unknown> = {
-      segment_id: props.segmentId,
+      segment_id: deptoPorChave(depto)?.segmentId,
       plataformas: nova.plataformas,
       conta_ids: nova.conta_ids,
       tarefa: nova.tarefa.trim(),
@@ -528,9 +667,10 @@ async function salvarNova() {
     if (nova.cobranca_tipo === 'usuario') corpo.cobranca_usuario_id = nova.cobranca_usuario_id
     // M-349: com a chave no servidor, o dia vai junto (null na diária); sem ela, não vai.
     if (temDiaDaSemana.value) corpo.dia_da_semana = ehSemanal(nova.dia_da_semana) ? nova.dia_da_semana : null
-    const criada = await api<Tarefa>('/api/pricing/tarefas', { method: 'POST', body: corpo })
+    const criada = { ...(await api<Tarefa>('/api/pricing/tarefas', { method: 'POST', body: corpo })), depto }
     if (!tarefas.value.some((t) => t.id === criada.id)) tarefas.value.push(criada)
     // Filtros que a esconderiam voltam a ficar marcados para ela aparecer.
+    deptosDesmarcados.value = deptosDesmarcados.value.filter((d) => d !== depto)
     plataformasDesmarcadas.value = plataformasDesmarcadas.value.filter((p) => !criada.plataformas.includes(p))
     const nomes = new Set(criada.contas.map((c) => chaveNome(c.nome)))
     nomesDesmarcados.value = nomesDesmarcados.value.filter((n) => !nomes.has(n))
@@ -550,6 +690,7 @@ const linhas = computed<Linha[]>(() => {
     out.push({
       id: NOVA,
       nova: true,
+      depto: nova.depto,
       plataformas: nova.plataformas,
       contas: nova.conta_ids.map(contaPorId).filter((c): c is ContaDaTarefa => !!c),
       tarefa: nova.tarefa,
@@ -564,6 +705,7 @@ const linhas = computed<Linha[]>(() => {
     out.push({
       id: t.id,
       nova: false,
+      depto: t.depto,
       plataformas: t.plataformas,
       contas: t.contas,
       tarefa: t.tarefa,
@@ -601,9 +743,10 @@ function estaVerde(id: string, campo: Campo): boolean {
 const filas = new Map<string, Promise<void>>()
 const ultimos = new Map<string, number>()
 
+// A resposta do servidor não traz o departamento da tela: fica o que a linha já tinha.
 function substituir(t: Tarefa) {
   const i = tarefas.value.findIndex((x) => x.id === t.id)
-  if (i >= 0) tarefas.value[i] = t
+  if (i >= 0) tarefas.value[i] = { ...t, depto: tarefas.value[i].depto }
 }
 
 function gravar(id: string, campo: Campo, corpo: Record<string, unknown>): Promise<void> {
@@ -645,7 +788,7 @@ function alternarMenu(id: string, campo: Campo, aberto: boolean) {
 
 // Plataforma: as que têm conta no departamento (e as que a linha já tem), A–Z.
 function opcoesPlataformaDa(l: Linha): { valor: string; rotulo: string }[] {
-  const valores = ordenarPlataformas([...(opcoes.value?.plataformas ?? []).map((o) => o.valor), ...l.plataformas])
+  const valores = ordenarPlataformas([...(opcoesDe(l.depto)?.plataformas ?? []).map((o) => o.valor), ...l.plataformas])
   return valores.map((valor) => ({ valor, rotulo: rotuloPlataforma(valor) }))
 }
 
@@ -693,7 +836,7 @@ function alternarConta(l: Linha, id: string) {
 }
 
 function marcarContas(l: Linha, marcar: boolean) {
-  mudarContas(l, marcar ? contasDisponiveis(l.plataformas).map((d) => d.conta.id) : [])
+  mudarContas(l, marcar ? contasDisponiveis(l.plataformas, l.depto).map((d) => d.conta.id) : [])
 }
 
 // Frequência e Cobrança são de uma escolha: a caixa marcada não desmarca
@@ -895,15 +1038,18 @@ async function excluir(l: Linha) {
 // vista (Layout), com o texto da célula; vazio fica em branco, não "—".
 function linhasExcel(): CelulaPlanilha[][] {
   const semTraco = (s: string) => (s === '—' ? '' : s)
-  const cab: CelulaPlanilha[] = ['Plataforma']
+  // Com vários departamentos, a coluna Departamento na frente (como na tela).
+  const comDepto = variosDeptos.value && mostra('departamento')
+  const cab: CelulaPlanilha[] = comDepto ? ['Departamento', 'Plataforma'] : ['Plataforma']
   if (mostra('conta')) cab.push('Conta')
   if (mostra('tarefa')) cab.push('Tarefa')
   if (mostra('frequencia')) cab.push('Frequência')
-  if (mostra('cobranca')) cab.push('Cobrança')
+  if (mostra('cobranca')) cab.push('Informativo')
   const out: CelulaPlanilha[][] = [cab]
   for (const t of tarefasVisiveis.value) {
-    const l: CelulaPlanilha[] = [semTraco(textoPlataformas(t.plataformas))]
-    if (mostra('conta')) l.push(semTraco(textoContas(t.plataformas, t.contas)))
+    const l: CelulaPlanilha[] = comDepto ? [nomeDoDepto(t.depto)] : []
+    l.push(semTraco(textoPlataformas(t.plataformas, '—', t.depto)))
+    if (mostra('conta')) l.push(semTraco(textoContas(t.plataformas, t.contas, '—', t.depto)))
     if (mostra('tarefa')) l.push(t.tarefa)
     if (mostra('frequencia')) l.push(semTraco(textoFrequencia(t.vezes_por_dia, t.dia_da_semana)))
     if (mostra('cobranca')) l.push(semTraco(textoCobranca(t.cobranca_tipo, t.cobranca_usuario)))
@@ -919,7 +1065,9 @@ function exportarExcel() {
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
-  a.download = nomeArquivoExcel(props.departamentoNome, isoToday())
+  // O nome do departamento só quando o arquivo é de um (o único da tela ou o do filtro).
+  const marcados = deptos.value.filter((d) => !deptosDesmarcados.value.includes(d.chave))
+  a.download = nomeArquivoExcel(marcados.length === 1 ? marcados[0].nome : '', isoToday())
   a.click()
   URL.revokeObjectURL(url)
 }
@@ -928,16 +1076,17 @@ function exportarExcel() {
 // Trocar de departamento: os filtros voltam tudo marcado e nada aberto fica.
 // A chave é o slug (o id da raiz chega depois de /api/segments e não relê).
 watch(
-  () => props.departamento || props.segmentId,
+  () => deptos.value.map((d) => d.chave).join('|'),
   () => {
     busca.value = ''
+    deptosDesmarcados.value = []
     plataformasDesmarcadas.value = []
     nomesDesmarcados.value = []
     menu.value = null
     cancelarTarefa()
     novaAberta.value = false
     tarefas.value = []
-    opcoes.value = null
+    opcoesPorDepto.value = {}
     void carregar()
   },
 )
@@ -974,6 +1123,53 @@ onMounted(() => {
           data-campo="busca-tarefas"
         />
       </div>
+      <!-- Departamento ▾ (04/12/2026): só com mais de um departamento na tela; no molde
+           dos outros filtros (caixas de marcar, "Marcar todos · Limpar"). -->
+      <PopoverRoot v-if="variosDeptos">
+        <PopoverTrigger as-child>
+          <button
+            type="button"
+            class="btn btn-sm h-7 py-0"
+            :class="{ 'border-primary bg-primary font-medium text-primary-foreground hover:bg-primary hover:text-primary-foreground': deptosDesmarcados.length }"
+            data-filtro-departamento
+          >
+            {{ rotuloFiltroDeptos }}
+            <ChevronDown class="h-3 w-3 ml-1" />
+          </button>
+        </PopoverTrigger>
+        <PopoverPortal>
+          <PopoverContent
+            side="bottom"
+            align="start"
+            :side-offset="4"
+            :collision-padding="8"
+            data-menu-departamento
+            class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg"
+          >
+            <div class="flex items-center gap-2 px-1 pb-1 text-xs">
+              <button type="button" class="text-primary hover:underline" @click="deptosDesmarcados = []">Marcar todos</button>
+              <span class="text-muted-foreground">·</span>
+              <button type="button" class="text-primary hover:underline" @click="deptosDesmarcados = deptos.map((d) => d.chave)">Limpar</button>
+            </div>
+            <div class="max-h-72 overflow-y-auto border-t pt-1">
+              <label
+                v-for="d in deptos"
+                :key="d.chave"
+                class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50"
+              >
+                <input
+                  type="checkbox"
+                  class="size-4 accent-primary"
+                  :checked="!deptosDesmarcados.includes(d.chave)"
+                  :data-campo="`filtro-departamento-${d.chave}`"
+                  @change="deptosDesmarcados = alternarNaLista(deptosDesmarcados, d.chave)"
+                />
+                <span class="truncate">{{ d.nome }}</span>
+              </label>
+            </div>
+          </PopoverContent>
+        </PopoverPortal>
+      </PopoverRoot>
       <PopoverRoot>
         <PopoverTrigger as-child>
           <button
@@ -1137,11 +1333,12 @@ onMounted(() => {
       <table class="tabela-padrao w-full text-xs border-collapse" data-tabela-tarefas>
         <thead class="sticky top-0 bg-background z-10">
           <tr>
+            <th v-if="variosDeptos && naTela('departamento')" class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px] w-[110px] min-w-[110px] max-w-[110px]" data-coluna="departamento">Departamento</th>
             <th class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px] w-[150px] min-w-[150px] max-w-[150px]" data-coluna="plataforma">Plataforma</th>
             <th v-if="naTela('conta')" class="h-6 px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] w-[130px] min-w-[130px] max-w-[130px]" data-coluna="conta">Conta</th>
             <th v-if="naTela('tarefa')" class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px] min-w-[240px]" data-coluna="tarefa">Tarefa</th>
             <th v-if="naTela('frequencia')" class="h-6 px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] w-[215px] min-w-[215px] max-w-[215px]" data-coluna="frequencia">Frequência</th>
-            <th v-if="naTela('cobranca')" class="h-6 px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] w-[200px] min-w-[200px] max-w-[200px]" data-coluna="cobranca">Cobrança</th>
+            <th v-if="naTela('cobranca')" class="h-6 px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] w-[200px] min-w-[200px] max-w-[200px]" data-coluna="cobranca">Informativo</th>
             <th class="h-6 px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] w-16" data-coluna="lixeira"></th>
           </tr>
         </thead>
@@ -1159,6 +1356,28 @@ onMounted(() => {
             :class="l.nova ? 'bg-blue-50/40 dark:bg-blue-900/10' : ''"
             :data-linha-tarefa="l.nova ? 'nova' : l.id"
           >
+            <!-- Departamento (04/12/2026, só com vários na tela): o da tarefa (não muda
+                 depois de criada); na nova, a 1ª escolha — as plataformas e as contas
+                 dos menus são as dele. -->
+            <td
+              v-if="variosDeptos && naTela('departamento')"
+              class="px-2 py-1 text-xs text-left w-[110px] min-w-[110px] max-w-[110px]"
+              data-coluna="departamento"
+            >
+              <select
+                v-if="l.nova"
+                :value="l.depto"
+                class="h-6 w-full rounded border bg-background px-1 text-xs"
+                :class="{ 'text-muted-foreground': !l.depto }"
+                aria-label="Departamento da tarefa"
+                data-celula="departamento"
+                @change="escolherDepartamentoDaNova(($event.target as HTMLSelectElement).value)"
+              >
+                <option value="" disabled>— escolha —</option>
+                <option v-for="d in deptos" :key="d.chave" :value="d.chave">{{ d.nome }}</option>
+              </select>
+              <span v-else data-leitura="departamento">{{ nomeDoDepto(l.depto) || '—' }}</span>
+            </td>
             <!-- Plataforma: várias; as que têm conta no departamento, A–Z. Inteira,
                  quebrando só entre os nomes (M-347). -->
             <td
@@ -1178,7 +1397,7 @@ onMounted(() => {
                     :class="{ 'text-muted-foreground': l.nova && !l.plataformas.length }"
                     :title="tituloPlataformas(l.plataformas)"
                     data-celula="plataformas"
-                  ><template v-for="(p, i) in pedacosPlataformas(l.plataformas, vazioDa(l))" :key="i">{{ i ? ' ' : '' }}<span class="whitespace-nowrap">{{ p }}</span></template></button>
+                  ><template v-for="(p, i) in pedacosPlataformas(l.plataformas, vazioDa(l), l.depto)" :key="i">{{ i ? ' ' : '' }}<span class="whitespace-nowrap">{{ p }}</span></template></button>
                 </PopoverTrigger>
                 <PopoverPortal>
                   <PopoverContent
@@ -1213,7 +1432,7 @@ onMounted(() => {
                   </PopoverContent>
                 </PopoverPortal>
               </PopoverRoot>
-              <div v-else :title="tituloPlataformas(l.plataformas)" data-leitura="plataformas"><template v-for="(p, i) in pedacosPlataformas(l.plataformas)" :key="i">{{ i ? ' ' : '' }}<span class="whitespace-nowrap">{{ p }}</span></template></div>
+              <div v-else :title="tituloPlataformas(l.plataformas)" data-leitura="plataformas"><template v-for="(p, i) in pedacosPlataformas(l.plataformas, '—', l.depto)" :key="i">{{ i ? ' ' : '' }}<span class="whitespace-nowrap">{{ p }}</span></template></div>
             </td>
 
             <!-- Conta: várias; só as das plataformas escolhidas, A–Z. Até 3 linhas e
@@ -1236,7 +1455,7 @@ onMounted(() => {
                     :class="{ 'text-muted-foreground': l.nova && !l.contas.length }"
                     :title="tituloContas(l.plataformas, l.contas)"
                     data-celula="contas"
-                  ><span class="line-clamp-3 [overflow-wrap:anywhere]">{{ textoContas(l.plataformas, l.contas, vazioDa(l)) }}</span></button>
+                  ><span class="line-clamp-3 [overflow-wrap:anywhere]">{{ textoContas(l.plataformas, l.contas, vazioDa(l), l.depto) }}</span></button>
                 </PopoverTrigger>
                 <PopoverPortal>
                   <PopoverContent
@@ -1255,7 +1474,7 @@ onMounted(() => {
                     </div>
                     <div class="max-h-72 overflow-y-auto border-t pt-1">
                       <label
-                        v-for="d in contasDisponiveis(l.plataformas)"
+                        v-for="d in contasDisponiveis(l.plataformas, l.depto)"
                         :key="d.conta.id"
                         class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50"
                       >
@@ -1272,7 +1491,7 @@ onMounted(() => {
                   </PopoverContent>
                 </PopoverPortal>
               </PopoverRoot>
-              <div v-else class="line-clamp-3 [overflow-wrap:anywhere]" :title="tituloContas(l.plataformas, l.contas)" data-leitura="contas">{{ textoContas(l.plataformas, l.contas) }}</div>
+              <div v-else class="line-clamp-3 [overflow-wrap:anywhere]" :title="tituloContas(l.plataformas, l.contas)" data-leitura="contas">{{ textoContas(l.plataformas, l.contas, '—', l.depto) }}</div>
             </td>
 
             <!-- Tarefa (M-347): inteira, à esquerda; o nome em negrito e um item por

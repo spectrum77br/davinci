@@ -28,13 +28,47 @@
 // Visual da sub-aba Tabela de Preços (M-198): cabeçalho branco de 24px com
 // 11px/600; linhas de 34px só com o traço de cima; 12px; sem linhas verticais
 // e sem linhas de grupo.
+//
+// 04/12/2026 (pedido do Marco): o Resumo subiu com as Tarefas para a linha dos
+// departamentos (ao lado de Faturamento) e deixou de ser de um departamento só:
+// com `departamentos` a tela lê o resumo de cada um (a mesma rota, uma leitura
+// por departamento, com a mesma Data e o mesmo Erro) e mostra todas as linhas
+// juntas, com o filtro Departamento ▾ (guarda o DESMARCADO, como os outros) e
+// a coluna Departamento. As linhas são as mesmas de antes — nada some e nada
+// soma diferente; só deixaram de ficar separadas por botão. Sem
+// `departamentos`, um só (segmentId/departamento/departamentoNome), como era.
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { AlertCircle, Check, ChevronDown, Download, RefreshCw, Search } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { isoToday } from '~/lib/date'
 import { gerarXlsx, TIPO_XLSX, type CelulaPlanilha } from '~/lib/planilhaXlsx'
 
-const props = defineProps<{ segmentId: string; departamentoNome: string; departamento?: string }>()
+type DepartamentoDoResumo = { slug: string; nome: string; segmentId: string }
+const props = defineProps<{
+  segmentId?: string
+  departamentoNome?: string
+  departamento?: string
+  departamentos?: DepartamentoDoResumo[]
+}>()
+
+// Os departamentos da tela: a lista de `departamentos` ou, sem ela, o único de
+// segmentId/departamento. A chave é o slug (ou, sem ele, o id da raiz).
+type Depto = { chave: string; slug: string; nome: string; segmentId: string }
+const deptos = computed<Depto[]>(() => {
+  if (props.departamentos) {
+    return props.departamentos
+      .filter((d) => d.slug || d.segmentId)
+      .map((d) => ({ chave: d.slug || d.segmentId, slug: d.slug, nome: d.nome, segmentId: d.segmentId }))
+  }
+  const chave = props.departamento || props.segmentId || ''
+  if (!chave) return []
+  return [{ chave, slug: props.departamento || '', nome: props.departamentoNome || '', segmentId: props.segmentId || '' }]
+})
+// Mais de um: aparecem o filtro Departamento ▾ e a coluna Departamento.
+const variosDeptos = computed(() => deptos.value.length > 1)
+function nomeDoDepto(chave: string | undefined): string {
+  return deptos.value.find((d) => d.chave === chave)?.nome ?? ''
+}
 
 const { api } = useApi()
 const toast = useToasts()
@@ -43,6 +77,8 @@ const toast = useToasts()
 // gravada no disparo; equipe "1", "1 / 2" ou null.
 type ResumoOut = {
   id: string
+  // De qual departamento da tela a linha veio (a chave de `deptos`; posta aqui na leitura).
+  depto?: string
   lote_id: string
   tarefa_id: string | null
   conta_id: string | null
@@ -363,7 +399,8 @@ function textoDoErro(e: any): string {
 
 async function carregar() {
   const seq = ++seqCarga
-  if (!props.departamento && !props.segmentId) {
+  const lista = deptos.value
+  if (!lista.length) {
     linhas.value = []
     cortado.value = false
     carregando.value = false
@@ -372,17 +409,21 @@ async function carregar() {
   carregando.value = true
   erroCarga.value = null
   try {
-    // O departamento: o slug do ?dept= ou, sem ele, o id da raiz.
-    const qs = new URLSearchParams(props.departamento ? { dept: props.departamento } : { segment_id: props.segmentId })
     const intervalo = intervaloDaData(escolhaData.value, isoToday(), periodoDe.value, periodoAte.value)
-    if (intervalo.de) qs.set('de', intervalo.de)
-    if (intervalo.ate) qs.set('ate', intervalo.ate)
     const erro = erroDaBusca(filtrosLinhas.value.erro)
-    if (erro) qs.set('erro', erro)
-    const res = await api<ResumoLista>(`/api/pricing/resumo?${qs.toString()}`)
+    // Uma leitura por departamento (o slug do ?dept= ou, sem ele, o id da raiz),
+    // todas com a mesma Data e o mesmo Erro; as linhas entram juntas.
+    const respostas = await Promise.all(lista.map((d) => {
+      const qs = new URLSearchParams(d.slug ? { dept: d.slug } : { segment_id: d.segmentId })
+      if (intervalo.de) qs.set('de', intervalo.de)
+      if (intervalo.ate) qs.set('ate', intervalo.ate)
+      if (erro) qs.set('erro', erro)
+      return api<ResumoLista>(`/api/pricing/resumo?${qs.toString()}`)
+    }))
     if (seq !== seqCarga) return
-    linhas.value = res?.linhas ?? []
-    cortado.value = !!res?.cortado
+    linhas.value = respostas.flatMap((res, i) => (res?.linhas ?? []).map((l) => ({ ...l, depto: lista[i].chave })))
+    // O teto do servidor é por departamento: basta um cortar para avisar.
+    cortado.value = respostas.some((res) => !!res?.cortado)
   } catch (e: any) {
     if (seq !== seqCarga) return
     linhas.value = []
@@ -393,6 +434,12 @@ async function carregar() {
   }
 }
 
+// Departamento ▾ (04/12/2026): guarda os DESMARCADOS (vazio = todos).
+const deptosDesmarcados = ref<string[]>([])
+const rotuloFiltroDeptos = computed(() => {
+  const marcados = deptos.value.filter((d) => !deptosDesmarcados.value.includes(d.chave)).length
+  return marcados < deptos.value.length ? `Departamento (${marcados})` : 'Departamento'
+})
 const plataformasDesmarcadas = ref<string[]>([])
 const contasDesmarcadas = ref<string[]>([])
 const equipesDesmarcadas = ref<string[]>([])
@@ -427,7 +474,12 @@ function marcarContas(marcar: boolean) {
     : Array.from(new Set([...contasDesmarcadas.value, ...visiveis]))
 }
 
-const linhasFiltradas = computed(() => filtrarLinhas(linhasOrdenadas.value, {
+// O Departamento ▾ tira as linhas dos desmarcados antes dos outros filtros.
+const linhasDosDeptos = computed(() => {
+  const dd = deptosDesmarcados.value
+  return dd.length ? linhasOrdenadas.value.filter((l) => !dd.includes(l.depto ?? '')) : linhasOrdenadas.value
+})
+const linhasFiltradas = computed(() => filtrarLinhas(linhasDosDeptos.value, {
   plataformas: plataformasDesmarcadas.value,
   contas: contasDesmarcadas.value,
   equipes: equipesDesmarcadas.value,
@@ -437,8 +489,9 @@ const linhasFiltradas = computed(() => filtrarLinhas(linhasOrdenadas.value, {
 // Trocar de departamento: Erro = Sim de novo (zerar próprio) e Plataforma,
 // Contas e Equipes tudo marcado (as opções são do departamento). A Data fica.
 // A chave é o slug (o id da raiz chega depois de /api/segments e não relê).
-watch(() => props.departamento || props.segmentId, () => {
+watch(() => deptos.value.map((d) => d.chave).join('|'), () => {
   zerarFiltrosResumo()
+  deptosDesmarcados.value = []
   plataformasDesmarcadas.value = []
   contasDesmarcadas.value = []
   equipesDesmarcadas.value = []
@@ -510,7 +563,8 @@ async function gravarMelhoria() {
     })
     rascunhos.delete(id)
     const i = linhas.value.findIndex((x) => x.id === id)
-    if (i >= 0 && nova) linhas.value[i] = nova
+    // A resposta não traz o departamento da tela: fica o que a linha já tinha.
+    if (i >= 0 && nova) linhas.value[i] = { ...nova, depto: linhas.value[i].depto }
     piscarGravada(id)
   } catch (e: any) {
     l.melhoria = antes
@@ -522,15 +576,23 @@ async function gravarMelhoria() {
 // ---------------------------------------------------------------- Excel
 // As linhas da tela (com os filtros) e as colunas à vista, na ordem da tela.
 // Sem equipe fica em branco (não "—"); Melhoria só nas linhas com erro.
-function linhasExcel(rows: ResumoOut[], mostra: (c: ColunaResumo) => boolean): CelulaPlanilha[][] {
+// `departamentoDe` (04/12/2026): com vários departamentos na tela, a coluna
+// Departamento na frente (como na tela).
+function linhasExcel(
+  rows: ResumoOut[],
+  mostra: (c: ColunaResumo) => boolean,
+  departamentoDe?: ((l: ResumoOut) => string) | null,
+): CelulaPlanilha[][] {
   const semTraco = (s: string) => (s === '—' ? '' : s)
   const cab: CelulaPlanilha[] = ['Plataforma', 'Conta', 'Equipe', 'Tarefa', 'Data e hora']
+  if (departamentoDe) cab.unshift('Departamento')
   if (mostra('resumo')) cab.push('Resumo')
   if (mostra('erro')) cab.push('Erro')
   if (mostra('melhoria')) cab.push('Melhoria')
   const out: CelulaPlanilha[][] = [cab]
   for (const l of rows) {
     const linha: CelulaPlanilha[] = [
+      ...(departamentoDe ? [departamentoDe(l)] : []),
       rotuloPlataforma(l.plataforma),
       l.conta || '',
       semTraco(textoEquipe(l.equipe)),
@@ -554,12 +616,19 @@ function slugDepartamento(nome: string): string {
 
 function exportarExcel() {
   if (!linhasFiltradas.value.length) return
-  const bytes = gerarXlsx(linhasExcel(linhasFiltradas.value, mostraColuna), 'Resumo')
+  const bytes = gerarXlsx(
+    linhasExcel(linhasFiltradas.value, mostraColuna, variosDeptos.value ? (l) => nomeDoDepto(l.depto) : null),
+    'Resumo',
+  )
   const blob = new Blob([bytes as BlobPart], { type: TIPO_XLSX })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
-  a.download = `resumo-${slugDepartamento(props.departamentoNome)}-${isoToday()}.xlsx`
+  // O nome do departamento só quando o arquivo é de um (o único da tela ou o do filtro).
+  const marcados = deptos.value.filter((d) => !deptosDesmarcados.value.includes(d.chave))
+  a.download = marcados.length === 1
+    ? `resumo-${slugDepartamento(marcados[0].nome)}-${isoToday()}.xlsx`
+    : `resumo-${isoToday()}.xlsx`
   a.click()
   URL.revokeObjectURL(url)
 }
@@ -595,6 +664,52 @@ onMounted(() => {
          Atualizar … à direita "N linha(s)". Sem busca e sem botões à direita.
          Tudo com 28px (h-7), como a barra da aba Contas. -->
     <div class="flex flex-wrap items-center gap-2" data-barra-resumo>
+      <!-- Departamento ▾ (04/12/2026): só com mais de um departamento na tela. -->
+      <PopoverRoot v-if="variosDeptos">
+        <PopoverTrigger as-child>
+          <button
+            type="button"
+            class="btn btn-sm h-7 py-0"
+            :class="{ 'border-primary bg-primary font-medium text-primary-foreground hover:bg-primary hover:text-primary-foreground': deptosDesmarcados.length }"
+            data-filtro-departamento
+          >
+            {{ rotuloFiltroDeptos }}
+            <ChevronDown class="h-3 w-3 ml-1" />
+          </button>
+        </PopoverTrigger>
+        <PopoverPortal>
+          <PopoverContent
+            side="bottom"
+            align="start"
+            :side-offset="4"
+            :collision-padding="8"
+            data-menu-departamento
+            class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg"
+          >
+            <div class="flex items-center gap-2 px-1 pb-1 text-xs">
+              <button type="button" class="text-primary hover:underline" @click="deptosDesmarcados = []">Marcar todos</button>
+              <span class="text-muted-foreground">·</span>
+              <button type="button" class="text-primary hover:underline" @click="deptosDesmarcados = deptos.map((d) => d.chave)">Limpar</button>
+            </div>
+            <div class="max-h-72 overflow-y-auto border-t pt-1">
+              <label
+                v-for="d in deptos"
+                :key="d.chave"
+                class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50"
+              >
+                <input
+                  type="checkbox"
+                  class="size-4 accent-primary"
+                  :checked="!deptosDesmarcados.includes(d.chave)"
+                  :data-campo="`filtro-departamento-${d.chave}`"
+                  @change="deptosDesmarcados = alternarNaLista(deptosDesmarcados, d.chave)"
+                />
+                <span class="truncate">{{ d.nome }}</span>
+              </label>
+            </div>
+          </PopoverContent>
+        </PopoverPortal>
+      </PopoverRoot>
       <!-- Plataforma ▾ (como na aba Contas). -->
       <PopoverRoot>
         <PopoverTrigger as-child>
@@ -915,6 +1030,7 @@ onMounted(() => {
           <!-- Cabeçalho: 24px (h-6), 11px, peso 600, linha de 14px; Plataforma,
                Tarefa, Resumo e Melhoria à esquerda, como o conteúdo; as outras no centro. -->
           <tr>
+            <th v-if="variosDeptos" class="h-6 w-[100px] px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px]" data-coluna="departamento">Departamento</th>
             <th class="h-6 w-[100px] px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px]" data-coluna="plataforma">Plataforma</th>
             <th class="h-6 w-[110px] px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px]" data-coluna="conta">Conta</th>
             <th class="h-6 w-[70px] px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px]" data-coluna="equipe">Equipe</th>
@@ -933,6 +1049,9 @@ onMounted(() => {
             class="h-[34px] border-t"
             data-linha-resumo
           >
+            <td v-if="variosDeptos" class="px-2 py-1 text-left" data-coluna="departamento">
+              <div class="truncate">{{ nomeDoDepto(l.depto) || '—' }}</div>
+            </td>
             <td class="px-2 py-1 text-left">
               <div class="truncate">{{ rotuloPlataforma(l.plataforma) }}</div>
             </td>

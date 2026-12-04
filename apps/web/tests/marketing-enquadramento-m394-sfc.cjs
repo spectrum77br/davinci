@@ -1,12 +1,14 @@
 // node tests/marketing-enquadramento-m394-sfc.cjs — M-394 (03/12/2026, Prévia 86 aprovada pelo
 // dono, fotos 2, 7 e 8): Marketing no enquadramento da Tabela de Preços.
 //  - título só "Marketing" pelo PageHeader (22px/600, linha 27,5px, −0,55px), sem símbolo;
-//  - as cinco abas só com o nome (sem símbolo e sem contagem), na ordem de antes, cada uma
-//    com a permissão de antes e abrindo o mesmo conteúdo de antes;
+//  - as abas só com o nome (sem símbolo e sem contagem), na ordem de antes, cada uma com a
+//    permissão de antes e abrindo o mesmo conteúdo de antes. Desde 04/12/2026 são quatro: a
+//    Conferência virou sub-aba da Tabela de Preços (tests/pricing-conferencia-sfc.cjs);
 //  - a mesma raiz da Tabela de Preços (space-y-4): título em 80, abas em 127,5 e o conteúdo da
 //    aba em 177,5 (20px do título às abas, 16px das abas ao conteúdo);
-//  - nenhum dos cinco componentes põe folga em cima do seu primeiro bloco (Criativos e
-//    Roteiros: os campos de arquivo escondidos têm o atributo `hidden`, que o space-y-3 pula).
+//  - nenhum dos componentes põe folga em cima do seu primeiro bloco (Criativos e Roteiros: os
+//    campos de arquivo escondidos têm o atributo `hidden`, que o space-y-3 pula). A
+//    Conferência segue na conta: na Tabela de Preços ela também é o primeiro bloco da aba.
 // Sem navegador: a conta das medidas sai das classes (Tailwind 3) e do globals.css.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -31,7 +33,6 @@ function renderDe(rel, source) {
 }
 
 const ABAS = [
-  ['conferencia', 'Conferência', 'canConferencia'],
   ['criativos', 'Criativos', 'canCriativos'],
   ['roteiros', 'Roteiros', 'canCriativos'],
   ['desempenho', 'Desempenho', 'canCriativos'],
@@ -51,16 +52,18 @@ assert.ok(!tpl.includes('<h1'), 'título pelo PageHeader, não escrito na págin
 // Mesma raiz e mesmo cabeçalho da Tabela de Preços.
 const precos = semComentario(sfc('pages/pricing/[tab].vue').template.content)
 assert.match(precos, /^\s*<div class="space-y-4">\s*<PageHeader title="Tabela de Preços" \/>/, 'molde: a Tabela de Preços')
-assert.match(tpl, /^\s*<div class="space-y-4">\s*<PageHeader title="Marketing" \/>\s*<div v-if="canConferencia \|\| canCriativos \|\| canLives" class="flex max-w-full">\s*<div class="abas-padrao">/,
+assert.match(tpl, /^\s*<div class="space-y-4">\s*<PageHeader title="Marketing" \/>\s*<div v-if="canCriativos \|\| canLives" class="flex max-w-full">\s*<div class="abas-padrao">/,
   'raiz space-y-4, título sem description e as abas logo embaixo, sem margem própria')
 
-// A fileira: só os cinco botões, só com o nome (sem componente dentro e sem contagem).
+// A fileira: só os quatro botões, só com o nome (sem componente dentro e sem contagem).
 const iAbas = tpl.indexOf('<div class="abas-padrao">')
 const fileira = tpl.slice(iAbas, tpl.indexOf('</div>', iAbas))
 const botoes = [...fileira.matchAll(/<button v-if="(\w+)"\s+class="aba-padrao"\s+:class="aba === '(\w+)' && 'aba-ativa'"\s+@click="aba = '(\w+)'">\s*([^<]*?)\s*<\/button>/g)]
-assert.deepEqual(botoes.map((m) => [m[2], m[4], m[1]]), ABAS.map(([a, nome, perm]) => [a, nome, perm]), 'as cinco abas, na ordem de antes, só com o nome e a permissão de antes')
+assert.deepEqual(botoes.map((m) => [m[2], m[4], m[1]]), ABAS.map(([a, nome, perm]) => [a, nome, perm]), 'as quatro abas, na ordem de antes, só com o nome e a permissão de antes')
 assert.ok(botoes.every((m) => m[2] === m[3]), 'cada botão abre a própria aba')
 assert.ok(!/<[A-Z]|\{\{/.test(fileira), 'nenhum símbolo nem contagem dentro das abas')
+assert.ok(!/canConferencia|MarketingConferencia|Confer[êe]ncia<|'conferencia'/.test(tpl) && !script.includes('canConferencia'),
+  'a Conferência não é mais aba daqui (é a sub-aba da Tabela de Preços)')
 
 // ------------------------------------------------------------------ medidas (janela larga)
 {
@@ -86,7 +89,7 @@ assert.ok(!/<[A-Z]|\{\{/.test(fileira), 'nenhum símbolo nem contagem dentro das
   assert.equal(topoAbas + alturaAba + espacoRaiz, 177.5, 'conteúdo da aba em 177,5')
 }
 
-// ------------------------------------------------------------------ os cinco componentes
+// ------------------------------------------------------------------ os componentes
 // Nada de folga em cima do primeiro bloco visível: a raiz sem margem/recuo de cima, e o que vem
 // antes dele (campos de arquivo escondidos) com o atributo `hidden` (o space-y pula [hidden]).
 {
@@ -107,10 +110,14 @@ assert.ok(!/<[A-Z]|\{\{/.test(fileira), 'nenhum símbolo nem contagem dentro das
     }
     assert.ok(!/(^|\s)(m|p)(t|y)?-\S+/.test(classe(filhos[i])), `${rel}: primeiro bloco sem margem/recuo em cima`)
   }
-  // Conferência: a fileira Shopee | Mercado Livre | Amazon é o primeiro bloco (vai para 177,5) e sem símbolo.
+  // Conferência (agora dentro da Tabela de Preços): o primeiro bloco é a barra do relatório,
+  // sem fileira própria de marketplaces (a plataforma é o filtro de caixinha da barra).
   const conf = semComentario(sfc('components/MarketingConferencia.vue').template.content)
-  assert.match(conf, /^\s*<div class="conferencia min-w-0 space-y-5">\s*<div class="abas-padrao" role="tablist" aria-label="Marketplace da conferência">\s*<button[^>]*>\s*\{\{ p\.rotulo \}\}\s*<\/button>\s*<\/div>/,
-    'Conferência: a fileira dos marketplaces primeiro, só com o nome')
+  assert.match(conf, /^\s*<div class="conferencia min-w-0 space-y-5">\s*<div class="flex flex-wrap items-center gap-2">/,
+    'Conferência: a barra do relatório primeiro')
+  assert.ok(!conf.includes('role="tablist"'), 'Conferência: sem a fileira Shopee | Mercado Livre | Amazon')
+  const precosConf = semComentario(sfc('components/PrecosConferencia.vue').template.content)
+  assert.match(precosConf, /^\s*<div class="min-w-0 space-y-5" data-conferencia-precos>/, 'Conferência da Tabela de Preços: raiz sem folga em cima')
 }
 
 // ------------------------------------------------------------------ tela renderizada
@@ -121,19 +128,18 @@ assert.ok(!/<[A-Z]|\{\{/.test(fileira), 'nenhum símbolo nem contagem dentro das
   const stub = (aba) => ({ inheritAttrs: false, render: () => Vue.h('section', { 'data-aba': aba }) })
   const renderizar = async (aba, perms) => {
     const app = Vue.createSSRApp({
-      setup: () => ({ aba, focoRoteiro: null, abrirRoteiro: () => {}, canConferencia: false, canCriativos: false, canLives: false, ...perms }),
+      setup: () => ({ aba, focoRoteiro: null, abrirRoteiro: () => {}, canCriativos: false, canLives: false, ...perms }),
       render: renderPagina,
     })
     app.config.warnHandler = () => {}
     app.component('PageHeader', PageHeader)
-    app.component('MarketingConferencia', stub('conferencia'))
     app.component('MarketingCriativos', stub('criativos'))
     app.component('MarketingRoteiros', stub('roteiros'))
     app.component('MarketingDesempenho', stub('desempenho'))
     app.component('MarketingLives', stub('lives'))
     return renderToString(app)
   }
-  const todas = { canConferencia: true, canCriativos: true, canLives: true }
+  const todas = { canCriativos: true, canLives: true }
   for (const [a, nome] of ABAS) {
     const html = semComentario(await renderizar(a, todas))
     assert.ok(!html.includes('<svg'), `${a}: título e abas sem svg`)
@@ -143,13 +149,12 @@ assert.ok(!/<[A-Z]|\{\{/.test(fileira), 'nenhum símbolo nem contagem dentro das
     assert.match(h1[0][1], /sm:text-\[22px\] font-semibold tracking-tight leading-tight/)
     assert.ok(!html.includes('page-header-description'), `${a}: sem a linha de descrição`)
     const nomes = [...html.matchAll(/<button class="([^"]*)">([^<]*)<\/button>/g)]
-    assert.deepEqual(nomes.map((m) => m[2].trim()), ABAS.map((x) => x[1]), `${a}: as cinco abas, só o nome`)
+    assert.deepEqual(nomes.map((m) => m[2].trim()), ABAS.map((x) => x[1]), `${a}: as quatro abas, só o nome`)
     assert.deepEqual(nomes.filter((m) => m[1].split(' ').includes('aba-ativa')).map((m) => m[2].trim()), [nome], `${a}: a aberta marcada`)
     assert.deepEqual([...html.matchAll(/data-aba="(\w+)"/g)].map((m) => m[1]), [a], `${a}: abre o mesmo conteúdo de antes`)
   }
   // Quem vê cada aba segue igual.
   const so = async (aba, perms) => [...semComentario(await renderizar(aba, perms)).matchAll(/<button class="[^"]*">([^<]*)<\/button>/g)].map((m) => m[1].trim())
-  assert.deepEqual(await so('conferencia', { canConferencia: true }), ['Conferência'])
   assert.deepEqual(await so('criativos', { canCriativos: true, canLives: true }), ['Criativos', 'Roteiros', 'Desempenho', 'Lives'])
   assert.deepEqual(await so('lives', { canLives: true }), ['Lives'])
   console.log('marketing-enquadramento-m394: ok')

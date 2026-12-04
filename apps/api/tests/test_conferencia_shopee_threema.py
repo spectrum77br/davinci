@@ -247,7 +247,7 @@ async def test_link_do_excel_so_daquela_execucao_e_por_7_dias():
                   f"{ate}.", f".{assinatura}", f"{ate}.{assinatura}\udcff"):
         assert not ta.confere_excel(eid, torto, AGORA), torto
     assert ta.link_davinci(eid) == (
-        f"https://davinci.teste/marketing?aba=conferencia&execucao={eid}"
+        f"https://davinci.teste/pricing/conferencia?execucao={eid}"
     )
 
 
@@ -312,7 +312,7 @@ async def test_manda_uma_vez_so(db, enviados):
     link = next(linha for linha in msg.split("\n") if linha.startswith("📎 Excel: "))
     assert ta.confere_excel(ex.id, link.split("t=", 1)[1], AGORA)
     assert msg.endswith(
-        f"🔗 No DaVinci: https://davinci.teste/marketing?aba=conferencia&execucao={ex.id}"
+        f"🔗 No DaVinci: https://davinci.teste/pricing/conferencia?execucao={ex.id}"
     )
     await db.refresh(ex)
     assert ex.threema_enviado_em == AGORA

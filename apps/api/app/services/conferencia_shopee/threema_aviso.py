@@ -141,8 +141,10 @@ def link_excel(execucao_id: UUID | str, agora: datetime) -> str:
 
 
 def link_davinci(execucao_id: UUID | str, plataforma: str | None = None) -> str:
+    # 04/12/2026: a Conferência mora em Tabela de Preços › Conferência (o
+    # endereço antigo, /marketing?aba=conferencia, ainda leva para lá).
     conf = "" if (plataforma or plataformas.PADRAO) == plataformas.PADRAO else f"&conf={plataforma}"
-    return f"{_base()}/marketing?aba=conferencia{conf}&execucao={execucao_id}"
+    return f"{_base()}/pricing/conferencia?execucao={execucao_id}{conf}"
 
 
 # ─────────────────────────────────────────────── mensagem

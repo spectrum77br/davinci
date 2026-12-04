@@ -7,6 +7,10 @@
 // funções e computeds reais do componente (sem DOM; API de mentira) com o
 // exemplo do pedido (Celular: 10 linhas, 4 com erro) e confere o template;
 // compila o SFC inteiro no fim.
+// 04/12/2026 (pedido do Marco): o Resumo subiu com as Tarefas para a linha dos departamentos
+// e mostra o de TODOS (prop `departamentos`: uma leitura por departamento, as mesmas linhas
+// juntas), com o filtro Departamento ▾ e a coluna Departamento. Com um departamento só (as
+// props de antes) é a tela de antes.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -157,7 +161,7 @@ const EXEMPLO = [
     'aoAbrirFecharLayout', 'zerarFiltrosResumo',
     'ROTULO_PLATAFORMA', 'rotuloPlataforma', 'compararAZ', 'ordenarLinhas', 'SEM_EQUIPE', 'chaveConta', 'chavesEquipe',
     'filtrarLinhas', 'linhas', 'linhasOrdenadas', 'plataformasDesmarcadas', 'contasDesmarcadas', 'equipesDesmarcadas',
-    'linhasFiltradas']
+    'deptosDesmarcados', 'linhasDosDeptos', 'linhasFiltradas']
   let buscas = 0
   const m = modulo(nomes, { carregar: async () => { buscas++ } }, nomes.filter((x) => !['ITENS_LAYOUT', 'OPCOES_FILTRO'].includes(x)))
   m.linhas.value = EXEMPLO
@@ -227,8 +231,8 @@ const EXEMPLO = [
 {
   const st = source.statements.find((s) => ts.isExpressionStatement(s) && ts.isCallExpression(s.expression)
     && s.expression.expression.getText(source) === 'watch'
-    && s.expression.arguments[0].getText(source) === '() => props.departamento || props.segmentId')
-  assert.ok(st, 'watch no departamento (o slug; o id da raiz chega depois e não relê)')
+    && s.expression.arguments[0].getText(source) === "() => deptos.value.map((d) => d.chave).join('|')")
+  assert.ok(st, 'watch nos departamentos da tela (o slug; o id da raiz chega depois e não relê)')
   const texto = st.getText(source)
   assert.match(texto, /zerarFiltrosResumo\(\)/)
   assert.doesNotMatch(texto, /zerarFiltrosLinhas/, 'não usa o zerar da Tabela')
@@ -237,7 +241,7 @@ const EXEMPLO = [
   const props = { segmentId: 'seg-celular', departamentoNome: 'Celular' }
   const nomes = ['OPCOES_FILTRO', 'filtrosIniciais', 'filtrosLinhas', 'filtroLayoutAberto', 'marcarOpcaoFiltro',
     'erroDaBusca', 'zerarFiltrosResumo', 'plataformasDesmarcadas', 'contasDesmarcadas', 'equipesDesmarcadas', 'buscaContas',
-    'editandoId', 'textoMelhoria', 'desistirMelhoria', 'linhas', 'cortado']
+    'editandoId', 'textoMelhoria', 'desistirMelhoria', 'linhas', 'cortado', 'deptos', 'deptosDesmarcados']
   const m = modulo(nomes, {
     props,
     watch: (fonte, fn) => { assert.equal(fonte(), 'seg-celular'); cb = fn },
@@ -248,6 +252,7 @@ const EXEMPLO = [
   m.plataformasDesmarcadas.value = ['amazon']
   m.contasDesmarcadas.value = ['kia']
   m.equipesDesmarcadas.value = ['sem']
+  m.deptosDesmarcados.value = ['seg-celular']
   m.buscaContas.value = 'ki'
   m.editandoId.value = 'r1'
   m.linhas.value = EXEMPLO
@@ -256,7 +261,7 @@ const EXEMPLO = [
   cb()
   assert.deepEqual([...m.filtrosLinhas.value.erro], ['nao'], 'volta para Erro = Sim')
   assert.equal(m.filtroLayoutAberto.value, null)
-  assert.deepEqual([m.plataformasDesmarcadas.value, m.contasDesmarcadas.value, m.equipesDesmarcadas.value], [[], [], []])
+  assert.deepEqual([m.plataformasDesmarcadas.value, m.contasDesmarcadas.value, m.equipesDesmarcadas.value, m.deptosDesmarcados.value], [[], [], [], []])
   assert.equal(m.buscaContas.value, '')
   assert.equal(m.editandoId.value, null, 'o campo da Melhoria aberto fecha')
   assert.deepEqual(m.linhas.value, [], 'nada do departamento anterior fica na tela')
@@ -289,7 +294,7 @@ async function main() {
   const urls = []
   let resposta = { linhas: EXEMPLO, cortado: false }
   const nomes = ['diasAntes', 'intervaloDaData', 'escolhaData', 'periodoDe', 'periodoAte', 'linhas', 'cortado',
-    'carregando', 'erroCarga', 'seqCarga', 'textoDoErro', 'filtrosIniciais', 'filtrosLinhas', 'erroDaBusca', 'carregar']
+    'carregando', 'erroCarga', 'seqCarga', 'textoDoErro', 'filtrosIniciais', 'filtrosLinhas', 'erroDaBusca', 'carregar', 'deptos']
   const ctx = {
     props: { segmentId: 'seg-celular' },
     isoToday: () => hoje,
@@ -341,6 +346,60 @@ async function main() {
     await m.carregar()
     assert.equal(urls.length, antes)
     console.log('pricing-resumo: data ok')
+  }
+
+  // 04/12/2026: todos os departamentos — a mesma rota, uma leitura por departamento, com a
+  // mesma Data e o mesmo Erro; as linhas entram juntas (nenhuma some), cada uma com o dela.
+  {
+    const DEPTOS = [
+      { slug: 'celular', nome: 'Celular', segmentId: 'seg-celular' },
+      { slug: 'eletro', nome: 'Eletro', segmentId: 'seg-eletro' },
+      { slug: 'mala', nome: 'Mala', segmentId: '' },
+    ]
+    const pedidos = []
+    const porDepto = {
+      celular: { linhas: EXEMPLO, cortado: false },
+      eletro: { linhas: [linha('E', '09:00', 'Ads do Eletro', 'aguiar', '1', true)], cortado: false },
+      mala: { linhas: [linha('M', '08:00', 'Cupom da Mala', 'Poofy', '3', false)], cortado: true },
+    }
+    const ctxT = {
+      props: { departamentos: DEPTOS },
+      isoToday: () => hoje,
+      api: async (url) => { pedidos.push(url); return porDepto[qs(url).dept] },
+    }
+    const nomesT = [...nomes, 'variosDeptos', 'nomeDoDepto', 'deptosDesmarcados', 'rotuloFiltroDeptos', 'linhasOrdenadas', 'linhasDosDeptos',
+      'linhasFiltradas', 'plataformasDesmarcadas', 'contasDesmarcadas', 'equipesDesmarcadas', 'ROTULO_PLATAFORMA', 'rotuloPlataforma',
+      'compararAZ', 'ordenarLinhas', 'SEM_EQUIPE', 'chaveConta', 'chavesEquipe', 'filtrarLinhas', 'OPCOES_FILTRO']
+    const t = modulo(nomesT, ctxT, nomesT.filter((x) => x !== 'OPCOES_FILTRO'))
+    assert.equal(t.variosDeptos.value, true)
+    t.escolhaData.value = 'dias7'
+    await t.carregar()
+    assert.deepEqual(pedidos.map(qs), [
+      { dept: 'celular', de: '2026-11-25', ate: hoje, erro: 'true' },
+      { dept: 'eletro', de: '2026-11-25', ate: hoje, erro: 'true' },
+      { dept: 'mala', de: '2026-11-25', ate: hoje, erro: 'true' },
+    ])
+    assert.equal(t.linhas.value.length, 12, 'as 10 do Celular + a do Eletro + a da Mala')
+    assert.deepEqual(t.linhas.value.map((l) => l.depto), [...EXEMPLO.map(() => 'celular'), 'eletro', 'mala'])
+    assert.deepEqual(t.linhas.value.map(({ depto, ...l }) => l), [...EXEMPLO, ...porDepto.eletro.linhas, ...porDepto.mala.linhas],
+      'as mesmas linhas de antes, só juntas')
+    assert.equal(t.cortado.value, true, 'o teto do servidor é por departamento: basta um cortar para avisar')
+    assert.equal(t.nomeDoDepto('eletro'), 'Eletro')
+    // Departamento ▾ (guarda os desmarcados): tira só as linhas daquele departamento.
+    t.filtrosLinhas.value = { erro: new Set() }
+    assert.equal(t.linhasFiltradas.value.length, 12)
+    assert.equal(t.rotuloFiltroDeptos.value, 'Departamento')
+    t.deptosDesmarcados.value = ['celular']
+    assert.deepEqual(t.linhasFiltradas.value.map((l) => [l.depto, l.conta]), [['eletro', 'aguiar'], ['mala', 'Poofy']])
+    assert.equal(t.rotuloFiltroDeptos.value, 'Departamento (2)')
+    t.deptosDesmarcados.value = ['celular', 'eletro', 'mala']
+    assert.equal(t.linhasFiltradas.value.length, 0)
+    t.deptosDesmarcados.value = []
+    // O Excel com a coluna Departamento na frente (a tela com vários).
+    const comDepto = P.linhasExcel(t.linhasFiltradas.value.slice(-2), () => true, (l) => t.nomeDoDepto(l.depto))
+    assert.deepEqual(comDepto[0].slice(0, 3), ['Departamento', 'Plataforma', 'Conta'])
+    assert.deepEqual(comDepto.slice(1).map((l) => l.slice(0, 3)).sort(), [['Eletro', 'Amazon', 'aguiar'], ['Mala', 'Amazon', 'Poofy']])
+    console.log('pricing-resumo: todos os departamentos ok')
   }
 }
 
@@ -459,17 +518,22 @@ async function main() {
   assert.equal(P.slugDepartamento('Celular'), 'celular')
   assert.equal(P.slugDepartamento('Eletrônicos Casa'), 'eletronicos-casa')
   const exportar = declaracao('exportarExcel')
-  assert.match(exportar, /linhasExcel\(linhasFiltradas\.value, mostraColuna\)/)
-  assert.match(exportar, /gerarXlsx\(linhasExcel\(linhasFiltradas\.value, mostraColuna\), 'Resumo'\)/)
-  assert.match(exportar, /a\.download = `resumo-\$\{slugDepartamento\(props\.departamentoNome\)\}-\$\{isoToday\(\)\}\.xlsx`/)
+  // 04/12/2026: com vários departamentos na tela, a coluna Departamento na frente; o nome do
+  // departamento no arquivo só quando ele é de um (o único da tela ou o do filtro).
+  assert.match(exportar, /gerarXlsx\(\s*linhasExcel\(linhasFiltradas\.value, mostraColuna, variosDeptos\.value \? \(l\) => nomeDoDepto\(l\.depto\) : null\),\s*'Resumo',?\s*\)/)
+  assert.match(exportar, /const marcados = deptos\.value\.filter\(\(d\) => !deptosDesmarcados\.value\.includes\(d\.chave\)\)/)
+  assert.match(exportar, /a\.download = marcados\.length === 1\s*\? `resumo-\$\{slugDepartamento\(marcados\[0\]\.nome\)\}-\$\{isoToday\(\)\}\.xlsx`\s*: `resumo-\$\{isoToday\(\)\}\.xlsx`/)
+  // Sem a função do departamento (um só na tela), o Excel de antes.
+  assert.deepEqual(P.linhasExcel(rows, () => true, null)[0], tudo[0])
   console.log('pricing-resumo: excel ok')
 }
 
 // ---------- 9) template: barra, textos exatos, colunas, visual
 {
   const barra = tpl.slice(tpl.indexOf('data-barra-resumo'), tpl.indexOf('data-tabela-resumo'))
-  // Ordem: Plataforma | Contas | Equipes | Data | Layout | Excel | Atualizar … "N linha(s)".
-  const ordem = ['data-filtro-plataforma', 'data-filtro-contas', 'data-filtro-equipe', 'data-filtro-data',
+  // Ordem: (Departamento, só com vários) | Plataforma | Contas | Equipes | Data | Layout | Excel |
+  // Atualizar … "N linha(s)".
+  const ordem = ['data-filtro-departamento', 'data-filtro-plataforma', 'data-filtro-contas', 'data-filtro-equipe', 'data-filtro-data',
     'data-acao="layout-resumo"', 'data-acao="excel-resumo"', 'data-acao="atualizar-resumo"', 'data-contador']
   const pos = ordem.map((o) => barra.indexOf(o))
   assert.ok(pos.every((p) => p > 0), 'todos os botões na barra')
@@ -487,7 +551,14 @@ async function main() {
     assert.match(bloco, />Marcar todas<\/button>\s*<span class="text-muted-foreground">·<\/span>\s*<button [\s\S]*?">Limpar<\/button>/, menu)
   }
   // M-237 (02/12/2026): filtro ligado cheio na cor do tema (antes só a borda azul).
-  assert.equal(barra.split("'border-primary bg-primary font-medium text-primary-foreground hover:bg-primary hover:text-primary-foreground'").length - 1, 4, 'Plataforma, Contas, Equipes e Data')
+  assert.equal(barra.split("'border-primary bg-primary font-medium text-primary-foreground hover:bg-primary hover:text-primary-foreground'").length - 1, 5, 'Departamento (04/12/2026), Plataforma, Contas, Equipes e Data')
+  {
+    // Departamento ▾ no molde dos outros: "Marcar todos · Limpar" e as caixas.
+    const i = barra.indexOf('data-menu-departamento')
+    const bloco = barra.slice(i, barra.indexOf('</PopoverContent>', i))
+    assert.match(bloco, />Marcar todos<\/button>\s*<span class="text-muted-foreground">·<\/span>\s*<button [\s\S]*?">Limpar<\/button>/)
+    assert.match(bloco, /v-for="d in deptos"[\s\S]*?type="checkbox"\s+class="size-4 accent-primary"\s+:checked="!deptosDesmarcados\.includes\(d\.chave\)"/)
+  }
   assert.doesNotMatch(barra, /border-blue-400|text-blue-700/)
   // Data: "Escolha uma." no alto, as caixinhas das 6 opções, Período com de … até ….
   const iData = barra.indexOf('data-menu-data')
@@ -513,7 +584,12 @@ async function main() {
   // Tabela: colunas, larguras e alinhamentos.
   const tabela = tpl.slice(tpl.indexOf('data-tabela-resumo'))
   const cab = tabela.slice(tabela.indexOf('<thead'), tabela.indexOf('</thead>'))
-  const ths = [...cab.matchAll(/<th([^>]*)>([^<]*)<\/th>/g)].map((m) => ({ attrs: m[1], texto: m[2] }))
+  const thsTodos = [...cab.matchAll(/<th([^>]*)>([^<]*)<\/th>/g)].map((m) => ({ attrs: m[1], texto: m[2] }))
+  // 04/12/2026: a coluna Departamento na frente, só com mais de um departamento na tela
+  // (100px, à esquerda, o mesmo cabeçalho); as outras são as de antes.
+  assert.equal(thsTodos[0].texto, 'Departamento')
+  assert.match(thsTodos[0].attrs, /^ v-if="variosDeptos" class="h-6 w-\[100px\] px-2 py-0 align-middle text-left text-\[11px\] font-semibold leading-\[14px\]" data-coluna="departamento"$/)
+  const ths = thsTodos.slice(1)
   assert.deepEqual(ths.map((t) => t.texto), ['Plataforma', 'Conta', 'Equipe', 'Tarefa', 'Data e hora', 'Resumo', 'Erro', 'Melhoria'])
   const largura = (t) => (/ w-\[(\d+)px\]/.exec(t.attrs) || [])[1] ?? null
   assert.deepEqual(ths.map(largura), ['100', '110', '70', null, '130', null, '60', '230'])
@@ -533,7 +609,9 @@ async function main() {
   assert.equal((tabela.match(/<tr/g) || []).length, 2, 'cabeçalho e linha de dado; sem linha de grupo')
   const corpo = tabela.slice(tabela.indexOf('<tbody>'), tabela.indexOf('</tbody>'))
   const tds = [...corpo.matchAll(/<td\b([^>]*)>/g)].map((m) => m[1])
-  assert.deepEqual(tds.map((a) => (/text-(left|center)/.exec(a) || [])[1]), ['left', 'center', 'center', 'left', 'center', 'left', 'center', 'left'])
+  // (a 1ª é a do Departamento, só com vários na tela.)
+  assert.match(tds[0], /^ v-if="variosDeptos" class="px-2 py-1 text-left" data-coluna="departamento"$/)
+  assert.deepEqual(tds.slice(1).map((a) => (/text-(left|center)/.exec(a) || [])[1]), ['left', 'center', 'center', 'left', 'center', 'left', 'center', 'left'])
   // Tarefa e Resumo numa linha, cortados com "…", inteiros ao passar o mouse.
   assert.match(corpo, /<div class="truncate" :title="l\.tarefa">\{\{ l\.tarefa \}\}<\/div>/)
   assert.match(corpo, /<div class="truncate" :title="l\.resumo \|\| undefined">/)
@@ -568,8 +646,17 @@ async function main() {
     'textoDataHora', 'textoEquipe', 'rotuloPlataforma', 'mostraColuna', 'mostrarColuna', 'marcarColunasLayout']) {
     assert.ok(script.bindings[b], `${b} exposto ao template`)
   }
-  // Props do contrato: segmentId e departamentoNome, mais o slug do ?dept= (departamento).
-  assert.match(setup, /defineProps<\{ segmentId: string; departamentoNome: string; departamento\?: string \}>\(\)/)
+  // Props do contrato: segmentId e departamentoNome, mais o slug do ?dept= (departamento);
+  // ou `departamentos`, a lista de todos (04/12/2026).
+  assert.match(setup, /type DepartamentoDoResumo = \{ slug: string; nome: string; segmentId: string \}/)
+  assert.match(setup, /defineProps<\{\s*segmentId\?: string\s*departamentoNome\?: string\s*departamento\?: string\s*departamentos\?: DepartamentoDoResumo\[\]\s*\}>\(\)/)
+  for (const b of ['deptos', 'variosDeptos', 'nomeDoDepto', 'deptosDesmarcados', 'rotuloFiltroDeptos']) {
+    assert.ok(script.bindings[b], `${b} exposto ao template`)
+  }
+  // A coluna e o filtro só com mais de um departamento na tela.
+  assert.match(tpl, /<PopoverRoot v-if="variosDeptos">[\s\S]*?data-filtro-departamento/)
+  assert.match(tpl, /<th v-if="variosDeptos"[^>]*data-coluna="departamento">Departamento<\/th>/)
+  assert.match(tpl, /<td v-if="variosDeptos"[^>]*data-coluna="departamento">\s*<div class="truncate">\{\{ nomeDoDepto\(l\.depto\) \|\| '—' \}\}<\/div>/)
 }
 console.log('pricing-resumo: ok')
 }

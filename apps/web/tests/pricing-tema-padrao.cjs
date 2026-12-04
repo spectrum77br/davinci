@@ -38,13 +38,16 @@ const tp = ler('pages/pricing/[tab].vue')
   const iDep = tpl.indexOf('Department pills')
   const dep = tpl.slice(iDep, tpl.indexOf('<!-- ============================================ Sub-tabs', iDep))
   assert.match(dep, /<div class="abas-padrao">/)
-  assert.equal((dep.match(/class="aba-padrao"/g) || []).length, 2, 'departamentos e Faturamento')
-  assert.match(dep, /:class="tab !== 'faturamento' && department === d\.value \? 'aba-ativa' : ''"/)
-  assert.match(dep, /:class="tab === 'faturamento' \? 'aba-ativa' : ''"/)
+  // 04/12/2026: Tarefas e Resumo subiram para esta fileira, ao lado do Faturamento.
+  assert.equal((dep.match(/class="aba-padrao"/g) || []).length, 4, 'departamentos, Faturamento, Tarefas e Resumo')
+  assert.match(dep, /:class="!abaDeCima && department === d\.value \? 'aba-ativa' : ''"/)
+  for (const aba of ['faturamento', 'tarefas', 'resumo']) {
+    assert.match(dep, new RegExp(`:class="tab === '${aba}' \\? 'aba-ativa' : ''"`), aba)
+  }
   assert.doesNotMatch(dep, /hover:bg-muted|rounded-md border px-3/, 'sem as classes próprias de antes')
   const iSub = tpl.indexOf('<!-- ============================================ Sub-tabs')
   const sub = tpl.slice(iSub, tpl.indexOf('<!-- ============================================ CONTAS', iSub))
-  assert.match(sub, /<div v-if="tab !== 'faturamento'" class="abas-padrao">/)
+  assert.match(sub, /<div v-if="!abaDeCima" class="abas-padrao">/)
   assert.match(sub, /class="aba-padrao"\s*:class="tab === t\.key \? 'aba-ativa' : ''"/)
   assert.doesNotMatch(sub, /bg-muted\/40|w-fit|shadow-sm|text-muted-foreground/, 'sem fundo em volta')
   // M-395 (03/12/2026): as abas só com o nome — sem ícone e sem contagem, nas duas fileiras.
@@ -139,7 +142,8 @@ const pt = ler('components/PrecosTarefas.vue')
   for (const c of ['plataformas\\.length', 'contas\\.length', 'vezes', 'cobrancaTipo']) {
     assert.match(t, new RegExp(`'text-muted-foreground': l\\.nova && !l\\.${c}`), `${c}: cinza só na linha nova`)
   }
-  assert.equal(pt.tpl.split(LIGADO).length - 1, 2)
+  // 04/12/2026: + o filtro Departamento ▾ (as Tarefas mostram todos os departamentos).
+  assert.equal(pt.tpl.split(LIGADO).length - 1, 3, 'Departamento, Plataforma e Contas')
   assert.doesNotMatch(pt.tpl, /border-blue-400|text-blue-700/)
 }
 const pr = ler('components/PrecosResumo.vue')
@@ -148,7 +152,7 @@ const pr = ler('components/PrecosResumo.vue')
   assert.match(t, /^<table class="tabela-padrao w-full min-w-\[1000px\] table-fixed text-xs border-collapse">/)
   assert.doesNotMatch(t, HOVERS_VELHOS)
   assert.match(t, /class="truncate text-muted-foreground" data-escreva-melhoria>Escreva a melhoria</, '"Escreva a melhoria" cinza fica')
-  assert.equal(pr.tpl.split(LIGADO).length - 1, 4, 'Plataforma, Contas, Equipes e Data')
+  assert.equal(pr.tpl.split(LIGADO).length - 1, 5, 'Departamento (04/12/2026), Plataforma, Contas, Equipes e Data')
   assert.ok(pr.tpl.includes(LAYOUT_LIGADO), 'Layout do Resumo cheio')
   assert.doesNotMatch(pr.tpl, /border-blue-400|text-blue-700/)
 }

@@ -416,7 +416,7 @@ async def test_pessoas_e_envios_da_pessoa(db, monkeypatch, client, make_user, au
     # aviso diz onde tirar.
     conf = por[K.MARKETING_CONFERENCIA_SHOPEE]
     assert conf["via"] == "legado" and conf["unico"] is False
-    assert conf["onde"] == "Marketing › Conferência › quem recebe"
+    assert conf["onde"] == "Tabela de Preços › Conferência › quem recebe"
     assert por[K.LOGISTICA_INFORMAR]["unico"] is False
     assert uso["total"] == len(uso["envios"]) and uso["unicos"] == 0
     assert uso["pela_configuracao_antiga"] == uso["total"]

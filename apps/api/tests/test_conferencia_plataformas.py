@@ -325,7 +325,10 @@ def test_amazon_no_excel_e_no_threema():
     assert msg.startswith("📊 Conferência Amazon — 27/09 a 03/10/2026")
     assert "invest. aguardando acesso · % s/ vendas aguardando acesso" in msg
     assert "conf=amazon" in msg
-    assert ta.link_davinci("abc", "shopee").endswith("/marketing?aba=conferencia&execucao=abc")
+    # 04/12/2026: a Conferência mora em Tabela de Preços › Conferência.
+    assert ta.link_davinci("abc", "shopee").endswith("/pricing/conferencia?execucao=abc")
+    link_amazon = ta.link_davinci("abc", "amazon")
+    assert link_amazon.endswith("/pricing/conferencia?execucao=abc&conf=amazon")
 
 
 def test_relatorio_antigo_sem_plataforma_e_shopee():

@@ -4,6 +4,10 @@
 // sub-abas (Tabela de Preços · Contas · Produtos) somem enquanto ele está
 // escolhido; o link antigo /faturamento redireciona (tests/faturamento-tipos.cjs).
 // Executa o middleware real da página e confere o template e o menu.
+// 04/12/2026 (pedido do Marco): Tarefas e Resumo subiram para a linha do
+// Faturamento (as sub-abas somem nos três) e a Conferência, que era do
+// Marketing, é sub-aba daqui na permissão dela (`marketing`): quem só a tem
+// entra direto nela e quem não a tem não a abre.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -27,10 +31,11 @@ const navigateTo = (to, opts) => { navegacoes.push({ to, opts }); return to.path
 const { META } = new Function('navigateTo', 'useAuthStore',
   `${compiled.outputText}\nreturn { META }`)(navigateTo, () => ({ user: usuario }))
 
-// Entra quem tem a Tabela de Preços OU o Faturamento (o 'permission' confere).
+// Entra quem tem a Tabela de Preços, o Faturamento OU a Conferência (o 'permission' confere).
 assert.deepEqual(META.permissionAny, [
   { resource: 'tabela_precos', action: 'view' },
   { resource: 'faturamento', action: 'view' },
+  { resource: 'marketing', action: 'view' },
 ])
 const iPerm = META.middleware.indexOf('permission')
 assert.ok(iPerm >= 0)
@@ -57,6 +62,25 @@ for (const tab of ['tabela', 'contas', 'produtos']) {
   assert.equal(ir(tab, fat), '/pricing/faturamento', 'only Faturamento → straight to it')
 }
 assert.equal(ir('faturamento', fat), undefined)
+// A Conferência (`marketing`): quem só tem ela cai nela de qualquer aba e não abre mais nada;
+// quem não tem e abre o link dela cai no que pode ver. Tarefas e Resumo seguem da Tabela de Preços.
+const conf = { marketing: { view: true } }
+assert.equal(ir('conferencia', {}, 'admin'), undefined, 'admin opens /pricing/conferencia')
+assert.equal(ir('conferencia', conf), undefined)
+assert.equal(ir('conferencia', { ...precos, ...conf }), undefined)
+for (const tab of ['tabela', 'contas', 'produtos', 'tarefas', 'resumo', 'faturamento']) {
+  assert.equal(ir(tab, conf), '/pricing/conferencia', `only Conferência → straight to it (${tab})`)
+  if (tab !== 'faturamento') assert.equal(ir(tab, { ...precos, ...conf }), undefined, `${tab}: Tabela de Preços + Conferência`)
+}
+assert.equal(ir('conferencia', precos), '/pricing/tabela', 'without Conferência → Tabela de Preços')
+assert.equal(ir('conferencia', ambos), '/pricing/tabela')
+assert.equal(ir('conferencia', fat), '/pricing/faturamento', 'only Faturamento → stays out of the Conferência')
+assert.equal(ir('faturamento', { ...fat, ...conf }), undefined)
+assert.equal(ir('tabela', { ...fat, ...conf }), '/pricing/faturamento')
+for (const tab of ['tarefas', 'resumo']) {
+  assert.equal(ir(tab, precos), undefined)
+  assert.equal(ir(tab, fat), '/pricing/faturamento', `${tab}: only Faturamento stays out`)
+}
 
 // O botão: na linha dos departamentos, depois deles (Eletro), sem número.
 const tpl = descriptor.template.content
@@ -72,21 +96,25 @@ assert.match(botao, />\s*Faturamento\s*$/, 'just the name, no count')
 assert.doesNotMatch(botao, /<Coins|<component|\d/, 'no icon, no number')
 // M-237 (02/12/2026): abas do tema (.aba-padrao; a escolhida, .aba-ativa).
 assert.match(botao, /class="aba-padrao"\s*:class="tab === 'faturamento' \? 'aba-ativa' : ''"/, 'same tab style as the departments')
-assert.match(linha, /:class="tab !== 'faturamento' && department === d\.value/, 'no department lit while Faturamento is open')
-assert.match(linha, /<template v-if="podePrecos">/, 'departments are for whoever sees the Tabela de Preços')
-// As sub-abas somem no Faturamento; a tela é a de antes.
-assert.match(tpl, /<!-- ============================================ Sub-tabs -->[\s\S]*?<div v-if="tab !== 'faturamento'" class="abas-padrao">/)
+assert.match(setup, /const ABAS_DE_CIMA: Tab\[\] = \['faturamento', 'tarefas', 'resumo'\]/)
+assert.match(setup, /const abaDeCima = computed\(\(\) => ABAS_DE_CIMA\.includes\(tab\.value\)\)/)
+assert.match(linha, /:class="!abaDeCima && department === d\.value/, 'no department lit while Faturamento (or Tarefas/Resumo) is open')
+assert.match(linha, /<template v-if="podePrecos \|\| podeConferencia">/, 'departments are for whoever sees the Tabela de Preços (or only the Conferência)')
+// As sub-abas somem no Faturamento (e nas Tarefas e no Resumo); a tela é a de antes.
+assert.match(tpl, /<!-- ============================================ Sub-tabs -->[\s\S]*?<div v-if="!abaDeCima" class="abas-padrao">/)
 assert.match(tpl, /<\/section>\s*(<!--[\s\S]*?-->\s*)*<FaturamentoPainel v-else-if="tab === 'faturamento'" embutido \/>/,
   'Faturamento panel closes the v-if chain of the sections')
-// Escolher um departamento com o Faturamento aberto volta para a Tabela.
-assert.match(setup, /if \(tab\.value === 'faturamento'\) \{\s*router\.push\(\{ path: '\/pricing\/tabela', query: \{ \.\.\.route\.query, dept: v \} \}\)/)
-// Quem só tem Faturamento não carrega a Tabela de Preços.
-assert.match(setup, /if \(podePrecos\.value\) \{\s*await loadSegments\(\)\s*await loadAccounts\(\)\s*if \(tab\.value !== 'faturamento'\) \{\s*await loadProducts\(\)\s*await loadIntegrations\(\)/)
+// Escolher um departamento com o Faturamento aberto volta para a Tabela (quem só vê a
+// Conferência, para ela: a 1ª sub-aba que a pessoa vê).
+assert.match(setup, /if \(abaDeCima\.value\) \{\s*const destino = abasVisiveis\.value\[0\]\?\.key \?\? 'tabela'\s*router\.push\(\{ path: `\/pricing\/\$\{destino\}`, query: \{ \.\.\.queryPara\(destino\), dept: v \} \}\)/)
+// Quem só tem Faturamento não carrega a Tabela de Preços; Tarefas, Resumo e Conferência não
+// carregam produtos nem integrações.
+assert.match(setup, /if \(podePrecos\.value\) \{\s*await loadSegments\(\)\s*await loadAccounts\(\)\s*if \(!abaDeCima\.value && tab\.value !== 'conferencia'\) \{\s*await loadProducts\(\)\s*await loadIntegrations\(\)/)
 
 // /pricing (sem aba) deixa entrar quem /pricing/[tab] deixa: o redirecionamento
 // para /pricing/tabela leva quem só tem Faturamento ao Faturamento (acima).
 const indice = fs.readFileSync(path.resolve(__dirname, '../pages/pricing/index.vue'), 'utf8')
-assert.match(indice, /permissionAny: \[\s*\{ resource: 'tabela_precos', action: 'view' \},\s*\{ resource: 'faturamento', action: 'view' \},\s*\]/)
+assert.match(indice, /permissionAny: \[\s*\{ resource: 'tabela_precos', action: 'view' \},\s*\{ resource: 'faturamento', action: 'view' \},\s*\{ resource: 'marketing', action: 'view' \},\s*\]/)
 assert.doesNotMatch(indice, /permission: \{/, 'not only tabela_precos any more')
 assert.match(indice, /navigateTo\('\/pricing\/tabela'/)
 

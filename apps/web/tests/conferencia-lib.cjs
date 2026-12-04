@@ -577,4 +577,127 @@ assert.equal(L.coletaTerminou('expirada'), true)
 assert.equal(L.rotuloStatusExecucao('pronto'), 'pronto')
 assert.equal(L.ERROS_CONFERENCIA.conferencia_em_andamento.includes('coletando'), true)
 
+// ---------------------------------------------------------------- 04/12/2026: Conferência na Tabela de Preços
+// Por departamento (só a coluna dele, sem o Geral) e a plataforma por caixinha (o ?conf=).
+{
+  const SEM4 = [
+    { inicio: '2026-11-22', fim: '2026-11-28' }, { inicio: '2026-11-15', fim: '2026-11-21' },
+    { inicio: '2026-11-08', fim: '2026-11-14' }, { inicio: '2026-11-01', fim: '2026-11-07' },
+  ]
+  const sem = (base, over = {}) => ({
+    vendas_afiliados: 1000 * base, vendas_ads: 500 * base, saldo_ads: 77 * base, impressoes: 10000 * base,
+    invest_afiliados: 50 * base, invest_ads: 25 * base, pct: 7.5 + base, vendas: 1500 * base,
+    cliques_afiliados: 400 * base, pedidos_afiliados: 10 * base, conversao_afiliados: 2.5,
+    cliques_ads: 200 * base, pedidos_ads: 5 * base, conversao_ads: 2.5, ...over,
+  })
+  const tot = (semanas) => ({ contas: 1, sem_dados: 0, semanas })
+  const lin = (conta) => ({ conta, semanas: [] })
+  const rel = {
+    semanas: SEM4,
+    grupos: [
+      { chave: 'mala', rotulo: 'Mala', linhas: [lin('Poofy'), lin('KFA')], total: tot([sem(4), sem(3), sem(2), sem(1)]) },
+      { chave: 'celular', rotulo: 'Celular', linhas: [lin('Aguiar'), lin('Atlas')], total: tot([sem(20), sem(19), sem(18), sem(17)]) },
+      { chave: 'eletro', rotulo: 'Eletro', linhas: [], total: tot([sem(0.5, { vendas_ads: null }), {}, sem(0.25), sem(0.125)]) },
+    ],
+    geral: tot([sem(24.5), sem(22), sem(20.25), sem(18.125)]),
+    estados: {},
+    contas_sem_dados: [{ conta: 'Atlas', motivo: 'deslogada' }, { conta: 'KFA', motivo: 'erro' }, { conta: 'Sumida', motivo: 'erro' }],
+    afiliados_incompletos: [{ conta: 'Aguiar', semanas: ['22/11–28/11'] }, { conta: 'Poofy', semanas: ['22/11–28/11'] }],
+  }
+  const cheia = L.planilhaResumo(rel)
+  assert.deepEqual(cheia.grupos.map((g) => g.chave), L.GRUPOS_PLANILHA.map((g) => g.chave), 'sem departamento: a planilha de sempre')
+  assert.equal(cheia.grupos.length, 4, 'os três grupos e o Geral')
+  assert.deepEqual(L.planilhaResumo(rel, null), cheia)
+  assert.deepEqual(L.planilhaResumo(rel, undefined), cheia)
+  for (const grupo of ['celular', 'eletro', 'mala']) {
+    const so = L.planilhaResumo(rel, grupo)
+    const i = cheia.grupos.findIndex((g) => g.chave === grupo)
+    // Só a coluna do departamento (sem o Geral), com o mesmo desenho de linhas e semanas.
+    assert.deepEqual(so.grupos.map((g) => g.chave), [grupo])
+    assert.equal(so.grupos[0].rotulo, L.rotuloGrupo(grupo))
+    assert.deepEqual(so.semanas, cheia.semanas)
+    assert.equal(so.variacao, cheia.variacao)
+    assert.deepEqual(so.linhas.map((l) => [l.chave, l.categoria, l.sub, l.span, l.estado]), cheia.linhas.map((l) => [l.chave, l.categoria, l.sub, l.span, l.estado]))
+    // Os números são EXATAMENTE os da coluna dele na planilha de 4 colunas (valores e variação).
+    so.linhas.forEach((l, k) => {
+      assert.deepEqual(l.valores, cheia.linhas[k].valores.map((semana) => [semana[i]]), `${grupo}/${l.chave}: valores`)
+      assert.deepEqual(l.variacoes, [cheia.linhas[k].variacoes[i]], `${grupo}/${l.chave}: variação`)
+    })
+  }
+  // Não mistura: o Celular não leva número da Mala nem do Geral.
+  const va = (grupo) => L.planilhaResumo(rel, grupo).linhas.find((l) => l.chave === 'vendas_afiliados').valores.at(-1)
+  assert.deepEqual([va('celular'), va('eletro'), va('mala')], [['R$ 20.000,00'], ['R$ 500,00'], ['R$ 4.000,00']])
+  // Eletro: semana sem nada e métrica sem número continuam "—" (nunca 0).
+  const ele = L.planilhaResumo(rel, 'eletro')
+  assert.deepEqual(ele.linhas.find((l) => l.chave === 'vendas_ads').valores.at(-1), ['—'])
+  assert.deepEqual(ele.linhas.find((l) => l.chave === 'vendas_afiliados').valores.at(-2), ['—'])
+  // Métrica com estado (ML/Amazon): o texto do estado na coluna do departamento também.
+  const comEstado = L.planilhaResumo({ ...rel, estados: { vendas_afiliados: 'nao_coletado' } }, 'mala')
+  const linhaEstado = comEstado.linhas.find((l) => l.chave === 'vendas_afiliados')
+  assert.deepEqual(linhaEstado.valores, [['não coletado'], ['não coletado'], ['não coletado'], ['não coletado']])
+  assert.deepEqual(linhaEstado.variacoes.map((v) => v.texto), ['não coletado'])
+  // Grupo que não existe no relatório: a coluna dele toda em "—".
+  const semEletro = L.planilhaResumo({ ...rel, grupos: rel.grupos.filter((g) => g.chave !== 'eletro') }, 'eletro')
+  assert.ok(semEletro.linhas.every((l) => l.valores.every((v) => v.length === 1 && v[0] === '—')))
+
+  // O departamento da Tabela de Preços (o slug do ?dept=) → o grupo; outro departamento não tem conferência.
+  assert.deepEqual(['celular', 'eletro', 'mala'].map(L.grupoDoDepartamento), ['celular', 'eletro', 'mala'])
+  for (const v of ['geral', 'Celular', '', null, undefined, 'outro', 3]) assert.equal(L.grupoDoDepartamento(v), null, String(v))
+  assert.deepEqual(['celular', 'eletro', 'mala'].map(L.rotuloGrupo), ['Celular', 'Eletro', 'Mala'])
+  assert.equal(L.rotuloGrupo(null), '')
+  // Eletro não é conta: sai dos produtos de eletro das contas de Celular.
+  assert.deepEqual(['celular', 'eletro', 'mala'].map(L.grupoDasContas), ['celular', 'celular', 'mala'])
+
+  // Avisos por departamento: só as contas de onde saem os números dele; conta que não está em
+  // linha nenhuma continua no aviso (sumir com um aviso seria pior).
+  const nomes = (a) => [a.semDados.map((c) => c.conta), a.afiliadosIncompletos.map((c) => c.conta)]
+  assert.deepEqual(nomes(L.avisosDoGrupo(rel)), [['Atlas', 'KFA', 'Sumida'], ['Aguiar', 'Poofy']], 'sem departamento: todos')
+  assert.deepEqual(nomes(L.avisosDoGrupo(rel, 'celular')), [['Atlas', 'Sumida'], ['Aguiar']])
+  assert.deepEqual(nomes(L.avisosDoGrupo(rel, 'eletro')), [['Atlas', 'Sumida'], ['Aguiar']], 'Eletro = as contas de Celular')
+  assert.deepEqual(nomes(L.avisosDoGrupo(rel, 'mala')), [['KFA', 'Sumida'], ['Poofy']])
+  assert.deepEqual(nomes(L.avisosDoGrupo(null, 'mala')), [[], []])
+  assert.deepEqual(nomes(L.avisosDoGrupo({ grupos: rel.grupos }, 'mala')), [[], []], 'relatório antigo, sem as listas')
+
+  // O arquivo do departamento: conferencia-<plataforma>-<grupo>-<S1>.<ext> (o mesmo do servidor).
+  assert.equal(L.nomeArquivo(SEM4, 'xlsx', 'shopee', 'celular'), 'conferencia-shopee-celular-2026-11-22_2026-11-28.xlsx')
+  assert.equal(L.nomeArquivo(SEM4, 'xlsx', 'ml', 'mala'), 'conferencia-ml-mala-2026-11-22_2026-11-28.xlsx')
+  assert.equal(L.nomeArquivo([], 'xlsx', 'amazon', 'eletro'), 'conferencia-amazon-eletro.xlsx')
+  assert.equal(L.nomeArquivo(SEM4, 'xlsx', 'shopee', null), 'conferencia-shopee-2026-11-22_2026-11-28.xlsx', 'sem grupo, o nome de antes')
+}
+
+// O filtro "Plataforma ▾" (caixinhas, no lugar da fileira Shopee | Mercado Livre | Amazon) e o ?conf=.
+{
+  assert.equal(L.NENHUMA_PLATAFORMA, 'nenhuma')
+  assert.deepEqual(L.PLATAFORMAS.map((p) => p.chave), ['shopee', 'ml', 'amazon'])
+  // Sempre na ordem de sempre, sem repetir e só as que existem.
+  assert.deepEqual(L.plataformasEmOrdem(['amazon', 'shopee', 'amazon', 'tiktok', null]), ['shopee', 'amazon'])
+  assert.deepEqual(L.plataformasEmOrdem([]), [])
+  // O que o endereço marca: sem nada (ou valor estranho) só a Shopee, a de sempre.
+  for (const v of [undefined, null, '', 'tiktok', 'conferencia', ',', []]) assert.deepEqual(L.plataformasDoLink(v), ['shopee'], JSON.stringify(v))
+  assert.deepEqual(L.plataformasDoLink('shopee'), ['shopee'])
+  assert.deepEqual(L.plataformasDoLink('ml'), ['ml'], 'o link do Threema e os antigos (?conf=ml) continuam valendo')
+  assert.deepEqual(L.plataformasDoLink('amazon'), ['amazon'])
+  assert.deepEqual(L.plataformasDoLink('ml,shopee'), ['shopee', 'ml'])
+  assert.deepEqual(L.plataformasDoLink(' amazon , ml ,x'), ['ml', 'amazon'])
+  assert.deepEqual(L.plataformasDoLink('shopee,ml,amazon'), ['shopee', 'ml', 'amazon'])
+  assert.deepEqual(L.plataformasDoLink(['ml', 'amazon']), ['ml', 'amazon'], '?conf= repetido no endereço')
+  assert.deepEqual(L.plataformasDoLink('nenhuma'), [], '"Limpar": nenhuma marcada')
+  // O que vai para o endereço: só a Shopee não escreve nada.
+  assert.equal(L.linkDasPlataformas(['shopee']), undefined)
+  assert.equal(L.linkDasPlataformas(['ml']), 'ml')
+  assert.equal(L.linkDasPlataformas(['amazon', 'shopee']), 'shopee,amazon')
+  assert.equal(L.linkDasPlataformas(['amazon', 'ml', 'shopee']), 'shopee,ml,amazon')
+  assert.equal(L.linkDasPlataformas([]), 'nenhuma')
+  // Ida e volta: o que se escreve é o que se lê.
+  for (const m of [[], ['shopee'], ['ml'], ['amazon'], ['shopee', 'ml'], ['shopee', 'amazon'], ['ml', 'amazon'], ['shopee', 'ml', 'amazon']]) {
+    assert.deepEqual(L.plataformasDoLink(L.linkDasPlataformas(m)), m, m.join('+') || 'nenhuma')
+  }
+  // O botão do filtro.
+  assert.equal(L.rotuloFiltroPlataformas(['shopee']), 'Plataforma: Shopee')
+  assert.equal(L.rotuloFiltroPlataformas(['ml']), 'Plataforma: Mercado Livre')
+  assert.equal(L.rotuloFiltroPlataformas(['amazon', 'shopee']), 'Plataforma (2)')
+  assert.equal(L.rotuloFiltroPlataformas([]), 'Plataforma (0)')
+  assert.equal(L.rotuloFiltroPlataformas(['shopee', 'ml', 'amazon']), 'Plataforma', 'todas: só o nome, como os outros filtros')
+}
+
 console.log('conferencia-lib: ok')

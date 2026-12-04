@@ -187,9 +187,14 @@ def _nome_arquivo_base(rel: Mapping) -> str:
     return f"{base}-{s['inicio']}_{s['fim']}" if s else base
 
 
-def nome_arquivo(rel: Mapping, ext: str) -> str:
-    """conferencia-<shopee | ml | amazon>-<S1.inicio>_<S1.fim>.<ext>."""
-    return f"{_nome_arquivo_base(rel)}.{ext}"
+def nome_arquivo(rel: Mapping, ext: str, grupo: str | None = None) -> str:
+    """conferencia-<shopee | ml | amazon>-<S1.inicio>_<S1.fim>.<ext>; com `grupo`
+    (o Excel de um departamento, 04/12/2026), conferencia-<shopee>-<celular>-….<ext>."""
+    if grupo_valido(grupo) is None:
+        return f"{_nome_arquivo_base(rel)}.{ext}"
+    base = f"conferencia-{plataformas.SLUG_ARQUIVO[plataformas.de(rel)]}-{grupo}"
+    s = (rel.get("semanas") or [None])[0]
+    return f"{base}-{s['inicio']}_{s['fim']}.{ext}" if s else f"{base}.{ext}"
 
 
 # ───────────────────────────────────────────────────────────── a planilha
@@ -202,6 +207,44 @@ GRUPOS_PLANILHA: tuple[tuple[str, str], ...] = (
     *((chave, ROTULO_GRUPO[chave]) for chave in ORDEM_CATEGORIAS),
     ("geral", "Geral"),
 )
+
+
+# ── por departamento (04/12/2026) ───────────────────────────────────────────
+# A Conferência virou sub-aba da Tabela de Preços, que é por departamento
+# (Celular · Eletro · Mala): a tela mostra só a coluna do grupo dele e o Excel
+# baixado ali (`?grupo=`) é a mesma planilha só com essa coluna, sem o Geral. O
+# relatório guardado, o CSV/MD/JSON/HTML e o Excel do aviso do Threema
+# continuam inteiros.
+
+
+def grupo_valido(grupo: str | None) -> str | None:
+    """`celular` | `eletro` | `mala`; qualquer outra coisa (None, "geral") → None."""
+    return grupo if grupo in ROTULO_GRUPO else None
+
+
+def colunas_planilha(grupo: str | None = None) -> tuple[tuple[str, str], ...]:
+    """As colunas de cada semana: as 4 de sempre ou, com `grupo`, só a dele."""
+    g = grupo_valido(grupo)
+    return GRUPOS_PLANILHA if g is None else ((g, ROTULO_GRUPO[g]),)
+
+
+def contas_do_grupo(rel: Mapping, grupo: str | None) -> set[str] | None:
+    """Os nomes das contas que NÃO entram nos avisos de um grupo (as do outro
+    grupo de contas); None = sem grupo, todas entram. Eletro não é conta: sai
+    dos produtos de eletro das contas de Celular, então os avisos dele são os
+    de Celular. Conta que não está em linha nenhuma continua no aviso."""
+    g = grupo_valido(grupo)
+    if g is None:
+        return None
+    dele = "mala" if g == "mala" else "celular"
+    outro = "celular" if dele == "mala" else "mala"
+    nomes: dict[str, set[str]] = {dele: set(), outro: set()}
+    for gr in rel.get("grupos") or []:
+        if isinstance(gr, Mapping) and gr.get("chave") in nomes:
+            nomes[gr["chave"]] = {
+                lin.get("conta") for lin in gr.get("linhas") or [] if isinstance(lin, Mapping)
+            }
+    return nomes[outro] - nomes[dele]
 
 
 def grupos_em_ordem(rel: Mapping) -> list[Mapping]:
@@ -242,15 +285,16 @@ def rotulo_variacao(rel: Mapping) -> str:
     return f"Variação ({_rotulo_semana(sem[0])} × {_rotulo_semana(sem[1])})"
 
 
-def _totais_planilha(rel: Mapping) -> list[Mapping | None]:
-    """O total de Celular, Eletro e Mala e o Geral, na ordem das colunas."""
+def _totais_planilha(rel: Mapping, grupo: str | None = None) -> list[Mapping | None]:
+    """O total de Celular, Eletro e Mala e o Geral, na ordem das colunas (com
+    `grupo`, só o dele)."""
     grupos = {g.get("chave"): g.get("total") for g in rel.get("grupos") or []
               if isinstance(g, Mapping)}
     return [rel.get("geral") if chave == "geral" else grupos.get(chave)
-            for chave, _ in GRUPOS_PLANILHA]
+            for chave, _ in colunas_planilha(grupo)]
 
 
-def planilha(rel: Mapping) -> dict[str, Any]:
+def planilha(rel: Mapping, grupo: str | None = None) -> dict[str, Any]:
     """O Resumo no desenho da planilha, com os NÚMEROS (quem escreve formata):
 
     {"semanas": [{"indice" (0 = S1), "rotulo": "07/09 a 13/09"}] da mais velha
@@ -266,13 +310,17 @@ def planilha(rel: Mapping) -> dict[str, Any]:
     Grupo, semana ou métrica que o relatório não tem (relatório de antes de
     07/10/2026 não tem cliques/pedidos/conversão) → None ("—"), nunca 0.
     Linha com estado (ML/Amazon): valores None e a variação com o texto do
-    estado (cinza) — quem escreve põe o texto do estado nas células."""
+    estado (cinza) — quem escreve põe o texto do estado nas células.
+
+    Com `grupo` (o Excel de um departamento): uma coluna só por semana, a dele
+    — os mesmos números da coluna dele na planilha de 4."""
+    colunas = colunas_planilha(grupo)
     estados_rel = estados(rel)
     periodos = [s for s in (rel.get("semanas") or []) if isinstance(s, Mapping)][:4]
     semanas = [{"indice": i, "rotulo": semana_planilha(s)} for i, s in enumerate(periodos)]
     semanas.reverse()
     totais = [(t or {}).get("semanas") if isinstance(t, Mapping) else None
-              for t in _totais_planilha(rel)]
+              for t in _totais_planilha(rel, grupo)]
     linhas = []
     for k, (categoria, sub, chave) in enumerate(LINHAS_PLANILHA):
         span = 0
@@ -283,14 +331,14 @@ def planilha(rel: Mapping) -> dict[str, Any]:
         m = METRICA.get(chave) if chave else None
         estado = estados_rel.get(chave or plataformas.IMPRESSOES_AFILIADOS)
         if estado is not None:
-            valores = [[None] * len(GRUPOS_PLANILHA) for _ in semanas]
+            valores = [[None] * len(colunas) for _ in semanas]
             variacoes = [
                 {"texto": texto_estado(estado), "direcao": None, "cor": "cinza"}
-                for _ in GRUPOS_PLANILHA
+                for _ in colunas
             ]
         elif m is None:
-            valores = [[None] * len(GRUPOS_PLANILHA) for _ in semanas]
-            variacoes = [dict(_SEM_VARIACAO) for _ in GRUPOS_PLANILHA]
+            valores = [[None] * len(colunas) for _ in semanas]
+            variacoes = [dict(_SEM_VARIACAO) for _ in colunas]
         else:
             valores = [[_valor(t, s["indice"], m["chave"]) for t in totais] for s in semanas]
             # p.p. com 2 casas, como o % da planilha ("▼ 0,01 p.p."): com 1 casa
@@ -314,7 +362,7 @@ def planilha(rel: Mapping) -> dict[str, Any]:
         )
     return {
         "semanas": semanas,
-        "grupos": [{"chave": c, "rotulo": r} for c, r in GRUPOS_PLANILHA],
+        "grupos": [{"chave": c, "rotulo": r} for c, r in colunas],
         "variacao": rotulo_variacao(rel),
         "linhas": linhas,
     }
@@ -326,22 +374,23 @@ def _texto_planilha(v: float | None, tipo: str | None, estado: str | None = None
     return "—" if v is None or tipo is None else formatar_planilha(v, tipo)
 
 
-def _avisos_curtos(rel: Mapping) -> list[str]:
-    """Só o que muda a leitura do resumo: contas sem dados e afiliados incompletos."""
+def _avisos_curtos(rel: Mapping, grupo: str | None = None) -> list[str]:
+    """Só o que muda a leitura do resumo: contas sem dados e afiliados incompletos.
+    Com `grupo`, só as contas de onde saem os números dele (`contas_do_grupo`)."""
+    fora = contas_do_grupo(rel, grupo) or set()
+    de_onde = " (contas de Celular, de onde sai o Eletro)" if grupo == "eletro" else ""
+    sem_dados = [c for c in rel.get("contas_sem_dados") or [] if c.get("conta") not in fora]
+    incompletos = [c for c in rel.get("afiliados_incompletos") or [] if c.get("conta") not in fora]
     saida = []
-    if rel.get("contas_sem_dados"):
+    if sem_dados:
         saida.append(
-            "Sem dados: "
-            + ", ".join(
-                f"{c['conta']} ({_status(c.get('status'))})" for c in rel["contas_sem_dados"]
-            )
+            f"Sem dados{de_onde}: "
+            + ", ".join(f"{c['conta']} ({_status(c.get('status'))})" for c in sem_dados)
         )
-    if rel.get("afiliados_incompletos"):
+    if incompletos:
         saida.append(
-            "Afiliados incompletos: "
-            + ", ".join(
-                f"{c['conta']} (até {_ddmm(c['ate'])})" for c in rel["afiliados_incompletos"]
-            )
+            f"Afiliados incompletos{de_onde}: "
+            + ", ".join(f"{c['conta']} (até {_ddmm(c['ate'])})" for c in incompletos)
         )
     return saida
 
@@ -449,6 +498,8 @@ def _celula_variacao(ws, linha: int, col: int, var: Mapping, bege: bool, estado:
 def _tabela_planilha(ws, p: Mapping) -> int:
     """Escreve a planilha a partir de `_LIN_CAB`; devolve a última linha."""
     n = len(p["grupos"])
+    # O bege é da coluna Geral (a última das 4); a planilha de um grupo não tem.
+    geral = [g["chave"] == "geral" for g in p["grupos"]]
     cab1, cab2 = _LIN_CAB, _LIN_CAB + 1
     _mesclar_cab(ws, cab1, 1, _COLS_ROTULO, None)
     _mesclar_cab(ws, cab2, 1, _COLS_ROTULO, "Métrica")
@@ -477,17 +528,19 @@ def _tabela_planilha(ws, p: Mapping) -> int:
         for b, valores in enumerate(lin["valores"]):
             for j, v in enumerate(valores):
                 _celula_valor(ws, r, _COLS_ROTULO + 1 + b * n + j, v, lin["tipo"],
-                              bege=j == n - 1, estado=estado)
+                              bege=geral[j], estado=estado)
         col_var = _COLS_ROTULO + 1 + len(lin["valores"]) * n
         for j, var in enumerate(lin["variacoes"]):
-            _celula_variacao(ws, r, col_var + j, var, bege=j == n - 1, estado=estado is not None)
+            _celula_variacao(ws, r, col_var + j, var, bege=geral[j], estado=estado is not None)
     return primeira + len(p["linhas"]) - 1
 
 
-def _dados_graficos(ws, rel: Mapping, linha: int) -> dict[str, tuple[int, int]]:
+def _dados_graficos(
+    ws, rel: Mapping, linha: int, grupo: str | None = None
+) -> dict[str, tuple[int, int]]:
     """Os números dos 2 gráficos (semana mais antiga → mais recente);
     devolve {métrica: (linha do cabeçalho, última linha)}."""
-    totais = _totais_planilha(rel)
+    totais = _totais_planilha(rel, grupo)
     semanas = [s for s in (rel.get("semanas") or []) if isinstance(s, Mapping)][:4]
     ws.cell(linha, 1, "Dados dos gráficos (da semana mais antiga para a mais recente)").font = (
         _NEGRITO
@@ -496,7 +549,7 @@ def _dados_graficos(ws, rel: Mapping, linha: int) -> dict[str, tuple[int, int]]:
     blocos = {}
     for chave, titulo_bloco in (("vendas", "Vendas"), ("pct", "% investimento / vendas")):
         _cab(ws, linha, 1, titulo_bloco)
-        for j, (_, rot) in enumerate(GRUPOS_PLANILHA, 2):
+        for j, (_, rot) in enumerate(colunas_planilha(grupo), 2):
             _cab(ws, linha, j, rot)
         inicio = linha
         for i in reversed(range(len(semanas))):
@@ -516,27 +569,32 @@ def _dados_graficos(ws, rel: Mapping, linha: int) -> dict[str, tuple[int, int]]:
     return blocos
 
 
-def _aba_resumo(wb: Workbook, rel: Mapping) -> None:
+def _aba_resumo(wb: Workbook, rel: Mapping, grupo: str | None = None) -> None:
     ws = wb.active
     ws.title = "Resumo"
-    p = planilha(rel)
-    ws.cell(1, 1, f"{titulo(rel)} ({tipo_texto(rel)})").font = _TITULO
+    grupo = grupo_valido(grupo)
+    colunas = colunas_planilha(grupo)
+    p = planilha(rel, grupo)
+    # Por departamento, o nome dele no título (como a pílula ao lado do título na tela).
+    do_grupo = f" · {ROTULO_GRUPO[grupo]}" if grupo else ""
+    ws.cell(1, 1, f"{titulo(rel)}{do_grupo} ({tipo_texto(rel)})").font = _TITULO
     ws.cell(2, 1, _subtitulo(rel, com_tipo=False)).font = _NORMAL
     ultima = _tabela_planilha(ws, p)
 
     # Só os avisos curtos, logo abaixo da tabela.
     linha = ultima + 2
-    for aviso in _avisos_curtos(rel):
+    for aviso in _avisos_curtos(rel, grupo):
         ws.cell(linha, 1, f"⚠️ {aviso}").font = _AVISO
         linha += 1
 
     # Os 2 gráficos ABAIXO da tabela (lado a lado, sem cobrir nada) e, embaixo
     # deles, os números que eles usam.
     linha_graficos = linha + 1
-    blocos = _dados_graficos(ws, rel, linha_graficos + _LINHAS_GRAFICO)
+    blocos = _dados_graficos(ws, rel, linha_graficos + _LINHAS_GRAFICO, grupo)
+    de_quem = f"— {ROTULO_GRUPO[grupo]}" if grupo else "por grupo"
     for chave, nome_grafico, formato, ancora in (
-        ("vendas", "Vendas por grupo", '"R$" #,##0', "A"),
-        ("pct", "% investimento / vendas por grupo", "0.0%", "G"),
+        ("vendas", f"Vendas {de_quem}", '"R$" #,##0', "A"),
+        ("pct", f"% investimento / vendas {de_quem}", "0.0%", "G"),
     ):
         inicio, fim = blocos[chave]
         if fim <= inicio:
@@ -548,14 +606,15 @@ def _aba_resumo(wb: Workbook, rel: Mapping) -> None:
         grafico.y_axis.majorGridlines = None
         grafico.x_axis.delete = False
         grafico.y_axis.delete = False
-        dados = Reference(ws, min_col=2, max_col=1 + len(GRUPOS_PLANILHA), min_row=inicio,
+        dados = Reference(ws, min_col=2, max_col=1 + len(colunas), min_row=inicio,
                           max_row=fim)
         grafico.add_data(dados, titles_from_data=True)
         grafico.set_categories(Reference(ws, min_col=1, min_row=inicio + 1, max_row=fim))
         ws.add_chart(grafico, f"{ancora}{linha_graficos}")
 
-    n_dados = (len(p["semanas"]) + 1) * len(GRUPOS_PLANILHA)
-    for j, largura in enumerate([14, 24, *[15] * n_dados], 1):
+    n_dados = (len(p["semanas"]) + 1) * len(colunas)
+    # Com uma coluna por semana, mais larga: a última leva "Variação (… × …)".
+    for j, largura in enumerate([14, 24, *[15 if grupo is None else 20] * n_dados], 1):
         ws.column_dimensions[get_column_letter(j)].width = largura
     # As 2 colunas de rótulo e os 2 cabeçalhos ficam parados ao rolar.
     ws.freeze_panes = ws.cell(_LIN_CAB + 2, _COLS_ROTULO + 1)
@@ -566,12 +625,14 @@ def _aba_resumo(wb: Workbook, rel: Mapping) -> None:
     ws.sheet_properties.pageSetUpPr.fitToPage = True
 
 
-def excel(rel: Mapping) -> BytesIO:
+def excel(rel: Mapping, grupo: str | None = None) -> BytesIO:
     """Só a aba Resumo, no desenho da planilha do dono (07/10/2026), com os 2
     gráficos embaixo. O detalhe por loja segue no sistema (JSON/CSV e o
-    próprio relatório guardado)."""
+    próprio relatório guardado). Com `grupo` (04/12/2026, o Excel baixado na
+    Tabela de Preços › Conferência de um departamento): a mesma planilha só
+    com a coluna dele, como a tela."""
     wb = Workbook()
-    _aba_resumo(wb, rel)
+    _aba_resumo(wb, rel, grupo)
     buf = BytesIO()
     wb.save(buf)
     buf.seek(0)

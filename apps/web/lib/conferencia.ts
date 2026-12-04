@@ -243,6 +243,47 @@ export function rotuloPlataforma(p: unknown): string {
   return infoPlataforma(p).rotulo
 }
 
+// ---------- filtro "Plataforma ▾" da Conferência (04/12/2026, Marco)
+// No lugar da fileira de botões Shopee | Mercado Livre | Amazon: caixinhas de
+// marcar, como os filtros do Estoque e das Tarefas. Cada plataforma marcada
+// mostra o relatório dela, um embaixo do outro.
+
+/** O ?conf= de nenhuma plataforma marcada ("Limpar"). */
+export const NENHUMA_PLATAFORMA = 'nenhuma'
+
+/** As plataformas da lista, sem repetir, na ordem de sempre (Shopee, Mercado Livre, Amazon). */
+export function plataformasEmOrdem(lista: readonly unknown[]): Plataforma[] {
+  return PLATAFORMAS.map((p) => p.chave).filter((c) => lista.includes(c))
+}
+
+/**
+ * As plataformas marcadas, lidas do ?conf=: sem nada (ou valor estranho) → só
+ * a Shopee, a de sempre; "ml" → só o Mercado Livre (links antigos e do
+ * Threema); "shopee,ml" → as duas; "nenhuma" → nenhuma.
+ */
+export function plataformasDoLink(v: unknown): Plataforma[] {
+  const texto = Array.isArray(v) ? v.join(',') : String(v ?? '')
+  if (texto === NENHUMA_PLATAFORMA) return []
+  const marcadas = plataformasEmOrdem(texto.split(',').map((x) => x.trim()))
+  return marcadas.length ? marcadas : ['shopee']
+}
+
+/** O ?conf= das plataformas marcadas; só a Shopee não escreve nada (undefined). */
+export function linkDasPlataformas(marcadas: readonly Plataforma[]): string | undefined {
+  const emOrdem = plataformasEmOrdem(marcadas)
+  if (!emOrdem.length) return NENHUMA_PLATAFORMA
+  if (emOrdem.length === 1 && emOrdem[0] === 'shopee') return undefined
+  return emOrdem.join(',')
+}
+
+/** O botão do filtro: "Plataforma: Shopee" (uma), "Plataforma (2)" (algumas ou nenhuma), "Plataforma" (todas). */
+export function rotuloFiltroPlataformas(marcadas: readonly Plataforma[]): string {
+  const emOrdem = plataformasEmOrdem(marcadas)
+  if (emOrdem.length === PLATAFORMAS.length) return 'Plataforma'
+  if (emOrdem.length === 1) return `Plataforma: ${rotuloPlataforma(emOrdem[0])}`
+  return `Plataforma (${emOrdem.length})`
+}
+
 // ── estados das métricas que o marketplace não dá (07/10/2026) ──────────
 
 // Chave do próprio objeto: "constructor" ou "toString" vindos da API não podem
@@ -648,8 +689,11 @@ export function rotuloExecucao(e: ExecucaoResumo): string {
  * (conferencia-shopee-…, conferencia-ml-…, conferencia-amazon-…). Sem plataforma = Shopee,
  * o nome de antes. Só vale quando a resposta não traz o Content-Disposition.
  */
-export function nomeArquivo(semanas: SemanaPeriodo[] | null | undefined, fmt: Formato, plataforma?: unknown): string {
-  const base = `conferencia-${plataformaValida(plataforma) ?? 'shopee'}`
+export function nomeArquivo(
+  semanas: SemanaPeriodo[] | null | undefined, fmt: Formato, plataforma?: unknown, grupo?: string | null,
+): string {
+  // Com o grupo (Conferência por departamento, 04/12/2026): conferencia-shopee-celular-….xlsx.
+  const base = `conferencia-${plataformaValida(plataforma) ?? 'shopee'}${grupo ? `-${grupo}` : ''}`
   const s1 = semanas?.[0]
   return s1 ? `${base}-${s1.inicio}_${s1.fim}.${fmt}` : `${base}.${fmt}`
 }
@@ -775,12 +819,17 @@ export interface Planilha {
  */
 export function planilhaResumo(
   rel: (Pick<Relatorio, 'semanas' | 'grupos' | 'geral'> & Partial<Pick<Relatorio, 'estados'>>) | null | undefined,
+  soGrupo?: ChaveGrupo | null,
 ): Planilha | null {
   if (!rel) return null
   const periodos = (Array.isArray(rel.semanas) ? rel.semanas : []).slice(0, 4)
   const semanas = periodos.map((s, indice) => ({ indice, rotulo: semanaPlanilha(s) })).reverse()
   const grupos = Array.isArray(rel.grupos) ? rel.grupos : []
-  const totais = GRUPOS_PLANILHA.map((g) =>
+  // 04/12/2026: na Tabela de Preços a Conferência é de UM departamento — só a
+  // coluna dele em cada semana (e na Variação), sem o Geral. Os números são os
+  // mesmos da coluna dele na planilha de 4 colunas (o total do grupo).
+  const colunas = soGrupo ? GRUPOS_PLANILHA.filter((g) => g.chave === soGrupo) : GRUPOS_PLANILHA
+  const totais = colunas.map((g) =>
     g.chave === 'geral' ? rel.geral : grupos.find((x) => x?.chave === g.chave)?.total,
   )
   const semanaDe = (t: TotalGrupo | null | undefined, i: number) => (Array.isArray(t?.semanas) ? t.semanas[i] : undefined)
@@ -819,10 +868,60 @@ export function planilhaResumo(
   })
   return {
     semanas,
-    grupos: GRUPOS_PLANILHA.map((g) => ({ ...g })),
+    grupos: colunas.map((g) => ({ ...g })),
     variacao: rotuloVariacaoPlanilha(periodos),
     linhas,
   }
+}
+
+// ── Conferência por departamento (Tabela de Preços, 04/12/2026) ─────────
+//
+// A Conferência saiu do Marketing e virou sub-aba da Tabela de Preços, que é
+// por departamento (Celular · Eletro · Mala): cada um mostra só os números do
+// grupo dele. O relatório congelado continua o mesmo (os três grupos + Geral).
+
+/** O grupo da Conferência de um departamento da Tabela de Preços (o slug do ?dept=); outro → null. */
+export function grupoDoDepartamento(slug: unknown): ChaveGrupo | null {
+  return slug === 'celular' || slug === 'eletro' || slug === 'mala' ? slug : null
+}
+
+/**
+ * De que grupo de CONTAS saem os números de um grupo: Eletro não é conta — sai
+ * dos produtos de eletro das contas de Celular (calculo.py). Então conta de
+ * Celular sem dados também deixa o Eletro incompleto.
+ */
+export function grupoDasContas(grupo: ChaveGrupo): 'celular' | 'mala' {
+  return grupo === 'mala' ? 'mala' : 'celular'
+}
+
+/**
+ * Os avisos ("Sem dados", "Afiliados incompletos") de UM grupo: só as contas
+ * de onde saem os números dele. A conta é achada pelo nome nas linhas do grupo
+ * (o aviso do relatório só tem o nome); conta que não está em linha nenhuma
+ * fica no aviso — sumir com um aviso seria pior que mostrar um a mais.
+ */
+export function avisosDoGrupo(
+  rel: (Pick<Relatorio, 'grupos'> & Partial<Pick<Relatorio, 'contas_sem_dados' | 'afiliados_incompletos'>>) | null | undefined,
+  grupo?: ChaveGrupo | null,
+): { semDados: Relatorio['contas_sem_dados']; afiliadosIncompletos: Relatorio['afiliados_incompletos'] } {
+  const semDados = Array.isArray(rel?.contas_sem_dados) ? rel.contas_sem_dados : []
+  const afiliadosIncompletos = Array.isArray(rel?.afiliados_incompletos) ? rel.afiliados_incompletos : []
+  if (!rel || !grupo) return { semDados, afiliadosIncompletos }
+  const grupos = Array.isArray(rel.grupos) ? rel.grupos : []
+  const nomesDe = (chave: string) =>
+    new Set((grupos.find((g) => g?.chave === chave)?.linhas ?? []).map((l) => l.conta))
+  const dele = nomesDe(grupoDasContas(grupo))
+  const doOutro = nomesDe(grupoDasContas(grupo) === 'mala' ? 'celular' : 'mala')
+  const entra = (conta: string) => dele.has(conta) || !doOutro.has(conta)
+  return {
+    semDados: semDados.filter((c) => entra(c.conta)),
+    afiliadosIncompletos: afiliadosIncompletos.filter((c) => entra(c.conta)),
+  }
+}
+
+/** "Celular" / "Eletro" / "Mala" (o rótulo da coluna na planilha). */
+export function rotuloGrupo(grupo: ChaveGrupo | null | undefined): string {
+  return GRUPOS_PLANILHA.find((g) => g.chave === grupo)?.rotulo ?? ''
 }
 
 // ---------- fim helpers puros

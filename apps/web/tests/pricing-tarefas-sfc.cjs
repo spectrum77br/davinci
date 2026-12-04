@@ -8,6 +8,10 @@
 // os horários (09:00 + k × 24 ÷ vezes), o que cada clique grava (PATCH), o "Adicionar
 // Tarefa" (só com tudo preenchido), a lixeira com confirmação, o Layout, o Excel
 // (tarefas-<departamento>-<data>.xlsx) e que quem não é administrador só lê.
+// 04/12/2026 (pedido do Marco): "Tarefas" subiu para a linha dos departamentos e mostra as de
+// TODOS (prop `departamentos`), com o filtro Departamento ▾ e a coluna Departamento; e o
+// título da coluna "Cobrança" virou "Informativo" (tela, Layout e Excel). Com um departamento
+// só (as props de antes) a tela é a de antes — o caso de todos está no fim.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -35,7 +39,9 @@ new Function('exports', 'require', transpile(tpl.code))(renderizado, require)
 // Props e evento (o [tab].vue passa segment-id, departamento — o slug do ?dept= — e
 // departamento-nome e ouve 'mudou').
 const setup = descriptor.scriptSetup.content
-assert.match(setup, /const props = defineProps<\{ segmentId: string; departamentoNome: string; departamento\?: string \}>\(\)/)
+// 04/12/2026: ou `departamentos` (a lista de todos; "Tarefas" subiu para a linha de cima).
+assert.match(setup, /type DepartamentoDasTarefas = \{ slug: string; nome: string; segmentId: string \}/)
+assert.match(setup, /const props = defineProps<\{\s*segmentId\?: string\s*departamentoNome\?: string\s*departamento\?: string\s*departamentos\?: DepartamentoDasTarefas\[\]\s*\}>\(\)/)
 assert.match(setup, /const emit = defineEmits<\{ \(e: 'mudou'\): void \}>\(\)/)
 // O Excel pelo mesmo gerador da aba Contas.
 assert.match(setup, /^import \{ gerarXlsx, TIPO_XLSX, type CelulaPlanilha \} from '~\/lib\/planilhaXlsx'$/m)
@@ -62,6 +68,9 @@ const NOMES = [
   // M-349
   'DIAS_DA_SEMANA', 'ehSemanal', 'temDiaDaSemana', 'vezesDoMenu', 'vezesMarcada', 'rodapeFrequencia', 'notaFrequencia',
   'escolherSemanal', 'escolherDia',
+  // 04/12/2026: todos os departamentos
+  'deptos', 'variosDeptos', 'deptosDesmarcados', 'rotuloFiltroDeptos', 'nomeDoDepto', 'deptoPorChave', 'opcoesPorDepto',
+  'opcoesDe', 'escolherDepartamentoDaNova', 'deptoInicialDaNova', 'COLUNAS_FIXAS', 'COLUNA_DEPARTAMENTO',
 ]
 
 function armazenamento(inicial = {}) {
@@ -71,10 +80,10 @@ function armazenamento(inicial = {}) {
 
 const settle = () => new Promise(setImmediate)
 
-function montar({ admin = true, segmentId = 'seg-cel', departamentoNome = 'Celular', departamento, confirmar = true, ls } = {}) {
+function montar({ admin = true, segmentId = 'seg-cel', departamentoNome = 'Celular', departamento, departamentos, confirmar = true, ls } = {}) {
   const calls = []
   const api = (url, opts = {}) => new Promise((resolve, reject) => calls.push({ url, opts, resolve, reject }))
-  const props = Vue.reactive({ segmentId, departamentoNome, departamento })
+  const props = Vue.reactive(departamentos ? { departamentos } : { segmentId, departamentoNome, departamento })
   const emitidos = []
   const mounted = []
   const planilhas = []
@@ -347,8 +356,11 @@ async function run() {
     const ths = [...thead.matchAll(/<th class="([^"]*)" data-coluna="(\w+)">([^<]*)<\/th>/g)].map((m) => [m[2], m[3], m[1]])
     assert.deepEqual(ths.map(([c, t]) => [c, t]), [
       ['plataforma', 'Plataforma'], ['conta', 'Conta'], ['tarefa', 'Tarefa'], ['frequencia', 'Frequência'],
-      ['cobranca', 'Cobrança'], ['lixeira', ''],
+      ['cobranca', 'Informativo'], ['lixeira', ''],
     ])
+    // 04/12/2026: com um departamento só, sem o filtro e sem a coluna Departamento.
+    assert.equal(s.variosDeptos.value, false)
+    assert.doesNotMatch(html, /data-filtro-departamento|data-menu-departamento|data-coluna="departamento"/)
     for (const [c, , cls] of ths) {
       assert.match(cls, /(^| )h-6 px-2 py-0 align-middle /, `${c}: 24px`)
       assert.match(cls, /text-\[11px\] font-semibold leading-\[14px\]/, `${c}: 11px/600`)
@@ -779,15 +791,17 @@ async function run() {
   {
     const ls = armazenamento({ 'precos.tarefas.colunasOcultas': 'frequencia,coisa' })
     const { s, planilhas, baixados } = await carregado({ ls })
-    assert.deepEqual(s.COLUNAS_LAYOUT.map((c) => c.rotulo), ['Cobrança', 'Conta', 'Frequência', 'Tarefa'], 'A–Z, sem Plataforma')
+    // 04/12/2026: "Cobrança" virou "Informativo" (só o título; a chave guardada segue `cobranca`).
+    assert.deepEqual(s.COLUNAS_LAYOUT.value.map((c) => [c.chave, c.rotulo]),
+      [['conta', 'Conta'], ['frequencia', 'Frequência'], ['cobranca', 'Informativo'], ['tarefa', 'Tarefa']], 'A–Z, sem Plataforma')
     assert.equal(s.CHAVE_COLUNAS_OCULTAS, 'precos.tarefas.colunasOcultas')
     assert.deepEqual(s.colunasOcultas.value, ['frequencia'], 'lembrado neste navegador (só chaves válidas)')
     let html = await render(s)
     assert.doesNotMatch(html.slice(html.indexOf('<thead'), html.indexOf('</thead>')), /Frequência/)
     const menu = html.slice(html.indexOf('data-menu-layout-tarefas'), html.lastIndexOf('<button', html.indexOf('data-acao="excel-tarefas"')))
-    assert.equal(semTags(menu).replace(/^[^>]*> ?/, ''), 'Marcar todas · Limpar Cobrança Conta Frequência Tarefa')
+    assert.equal(semTags(menu).replace(/^[^>]*> ?/, ''), 'Marcar todas · Limpar Conta Frequência Informativo Tarefa')
     assert.deepEqual(caixasDe(menu, 'data-campo'),
-      [['layout-tarefas-cobranca', true], ['layout-tarefas-conta', true], ['layout-tarefas-frequencia', false], ['layout-tarefas-tarefa', true]])
+      [['layout-tarefas-conta', true], ['layout-tarefas-frequencia', false], ['layout-tarefas-cobranca', true], ['layout-tarefas-tarefa', true]])
     s.marcarColunas(true)
     await settle()
     assert.equal(ls.store['precos.tarefas.colunasOcultas'], '')
@@ -795,7 +809,7 @@ async function run() {
     await settle()
     assert.equal(ls.store['precos.tarefas.colunasOcultas'], 'cobranca')
     html = await render(s)
-    assert.doesNotMatch(html.slice(html.indexOf('<thead'), html.indexOf('</thead>')), /Cobrança/)
+    assert.doesNotMatch(html.slice(html.indexOf('<thead'), html.indexOf('</thead>')), /Informativo|Cobrança/)
     assert.equal(s.totalColunas.value, 5)
 
     // Excel: linhas da tela (com filtros) e colunas à vista, texto da célula.
@@ -812,7 +826,7 @@ async function run() {
     s.plataformasDesmarcadas.value = []
     assert.deepEqual(s.linhasExcel()[3], ['ML', 'forpaper', 'Ajustar estoque', '6x ao dia', 'Plataforma'])
     // M-348: Cobrança no Excel com os nomes curtos da célula.
-    assert.deepEqual(s.linhasExcel().map((r) => r[4]), ['Cobrança', 'Equipes', 'heisenberg', 'Plataforma'])
+    assert.deepEqual(s.linhasExcel().map((r) => r[4]), ['Informativo', 'Equipes', 'heisenberg', 'Plataforma'])
     {
       // Usuário que não está mais na lista: só o nome gravado na tarefa.
       const t2 = s.tarefas.value.find((t) => t.id === 't2')
@@ -1434,6 +1448,189 @@ async function run() {
     calls[0].resolve(tarefa({ id: 't11', contas: [conta('a-kia')], tarefa: 'cupom', dia_da_semana: 0 }))
     await settle()
     assert.equal(s.novaAberta.value, false)
+  }
+
+  // ------------------------------------------------ 04/12/2026: todos os departamentos juntos
+  // "Tarefas" na linha de cima: uma leitura por departamento (as mesmas rotas), todas as
+  // tarefas na tela (nenhuma some), o filtro Departamento ▾ e a coluna Departamento.
+  {
+    const DEPTOS = [
+      { slug: 'celular', nome: 'Celular', segmentId: 'seg-cel' },
+      { slug: 'eletro', nome: 'Eletro', segmentId: 'seg-ele' },
+      { slug: 'mala', nome: 'Mala', segmentId: 'seg-mala' },
+    ]
+    const C_ELE = [
+      { id: 'e-aguiar', nome: 'aguiar', plataforma: 'shopee', equipe: '1' },
+      { id: 'e-nexus', nome: 'nexus', plataforma: 'shopee', equipe: '2' },
+    ]
+    const C_MALA = [
+      { id: 'x-poofy', nome: 'Poofy', plataforma: 'amazon', equipe: '3' },
+      { id: 'x-kfa', nome: 'KFA', plataforma: 'shopee', equipe: '3' },
+    ]
+    const OP_ELE = { ...OPCOES, plataformas: [{ valor: 'shopee', rotulo: 'Shopee' }], contas: C_ELE }
+    const OP_MALA = { ...OPCOES, plataformas: [{ valor: 'amazon', rotulo: 'Amazon' }, { valor: 'shopee', rotulo: 'Shopee' }], contas: C_MALA }
+    const TE = () => tarefa({ id: 'te', segment_id: 'seg-ele', plataformas: ['shopee'], contas: C_ELE, tarefa: 'Ads do Eletro', cobranca_tipo: 'plataforma' })
+    const TM = () => tarefa({ id: 'tm', segment_id: 'seg-mala', plataformas: ['amazon'], contas: [C_MALA[0]], tarefa: 'Cupom da Mala' })
+    const URLS = [
+      '/api/pricing/tarefas?dept=celular', '/api/pricing/tarefas/opcoes?dept=celular',
+      '/api/pricing/tarefas?dept=eletro', '/api/pricing/tarefas/opcoes?dept=eletro',
+      '/api/pricing/tarefas?dept=mala', '/api/pricing/tarefas/opcoes?dept=mala',
+    ]
+    async function todos(opcoes = {}) {
+      const m = montar({ departamentos: DEPTOS, ...opcoes })
+      m.mounted[0]()
+      assert.deepEqual(m.calls.map((c) => c.url), URLS, 'as rotas de antes, uma leitura por departamento')
+      const respostas = [[T1(), T2(), T3()], OPCOES, [TE()], OP_ELE, [TM()], OP_MALA]
+      m.calls.forEach((c, i) => c.resolve(respostas[i]))
+      await settle()
+      m.calls.length = 0
+      return m
+    }
+
+    const { s, calls, planilhas, baixados, emitidos } = await todos()
+    assert.equal(s.variosDeptos.value, true)
+    assert.deepEqual(s.deptos.value.map((d) => [d.chave, d.nome, d.segmentId]),
+      [['celular', 'Celular', 'seg-cel'], ['eletro', 'Eletro', 'seg-ele'], ['mala', 'Mala', 'seg-mala']])
+    // Nenhuma tarefa some: as 3 do Celular + a do Eletro + a da Mala, cada uma com o departamento dela.
+    assert.deepEqual(s.tarefasVisiveis.value.map((t) => [t.id, t.depto]),
+      [['t1', 'celular'], ['t2', 'celular'], ['t3', 'celular'], ['te', 'eletro'], ['tm', 'mala']],
+      'por departamento (A–Z) e, dentro dele, a ordem de antes')
+    let html = await render(s)
+    const barra = html.slice(html.indexOf('data-barra-tarefas'), html.indexOf('data-tabela-tarefas'))
+    assert.match(semTags(barra), /\b5 tarefa\(s\)/)
+    // Departamento ▾: antes de Plataforma ▾, no molde dos outros (caixas, "Marcar todos · Limpar").
+    assert.ok(barra.indexOf('data-filtro-departamento') > 0 && barra.indexOf('data-filtro-departamento') < barra.indexOf('data-filtro-plataforma'))
+    const menuDepto = barra.slice(barra.indexOf('data-menu-departamento'), barra.indexOf('data-filtro-plataforma'))
+    assert.match(semTags(menuDepto), /Marcar todos · Limpar Celular Eletro Mala/)
+    assert.deepEqual(caixasDe(menuDepto, 'data-campo'),
+      [['filtro-departamento-celular', true], ['filtro-departamento-eletro', true], ['filtro-departamento-mala', true]])
+    assert.equal(s.rotuloFiltroDeptos.value, 'Departamento')
+    // Colunas: Departamento na frente; "Informativo" no lugar de "Cobrança".
+    const thead = html.slice(html.indexOf('<thead'), html.indexOf('</thead>'))
+    assert.deepEqual([...thead.matchAll(/<th class="[^"]*" data-coluna="(\w+)">([^<]*)<\/th>/g)].map((m) => [m[1], m[2]]), [
+      ['departamento', 'Departamento'], ['plataforma', 'Plataforma'], ['conta', 'Conta'], ['tarefa', 'Tarefa'],
+      ['frequencia', 'Frequência'], ['cobranca', 'Informativo'], ['lixeira', ''],
+    ])
+    assert.equal(s.totalColunas.value, 7)
+    // Cada linha com o departamento dela; o "Todas (N)" conta as contas do departamento DELA.
+    assert.deepEqual(textosDasCelulas(html, 'te').filter(([c]) => c !== 'tarefa'), [
+      ['departamento', 'Eletro'], ['plataforma', 'Shopee'], ['conta', 'Todas (2)'], ['frequencia', '1x ao dia'], ['cobranca', 'Plataforma'],
+    ])
+    assert.deepEqual(textosDasCelulas(html, 'tm').slice(0, 3), [['departamento', 'Mala'], ['plataforma', 'Amazon'], ['conta', 'Poofy']])
+    assert.deepEqual(textosDasCelulas(html, 't1').slice(0, 3), [['departamento', 'Celular'], ['plataforma', 'Amazon'], ['conta', 'Todas (5)']])
+    // Os menus de uma linha oferecem só o que é do departamento dela.
+    const linha = (id) => s.linhas.value.find((l) => l.id === id)
+    assert.deepEqual(s.opcoesPlataformaDa(linha('te')).map((o) => o.valor), ['shopee'])
+    assert.deepEqual(s.contasDisponiveis(['shopee'], 'eletro').map((d) => d.conta.id), ['e-aguiar', 'e-nexus'])
+    assert.deepEqual(s.contasDisponiveis(['shopee'], 'mala').map((d) => d.conta.id), ['x-kfa'])
+    assert.deepEqual(s.contasDisponiveis(['shopee'], 'celular').map((d) => d.conta.id), ['s-atlas', 's-kia'])
+
+    // O filtro: desmarcar tira só as tarefas daquele departamento; a busca acha pelo nome dele.
+    s.deptosDesmarcados.value = ['celular']
+    assert.deepEqual(s.tarefasVisiveis.value.map((t) => t.id), ['te', 'tm'])
+    assert.equal(s.rotuloFiltroDeptos.value, 'Departamento (2)')
+    html = await render(s)
+    assert.match(html, /class="btn btn-sm h-7 py-0 border-primary bg-primary[^"]*"[^>]*data-filtro-departamento/, 'filtro parcial: botão aceso')
+    s.deptosDesmarcados.value = ['celular', 'eletro', 'mala']
+    assert.deepEqual(s.tarefasVisiveis.value, [])
+    s.deptosDesmarcados.value = []
+    s.busca.value = 'eletro'
+    assert.deepEqual(s.tarefasVisiveis.value.map((t) => t.id), ['te'])
+    s.busca.value = ''
+
+    // Layout: Departamento entra na lista (A–Z) e some da tela quando desmarcado.
+    assert.deepEqual(s.COLUNAS_LAYOUT.value.map((c) => c.rotulo), ['Conta', 'Departamento', 'Frequência', 'Informativo', 'Tarefa'])
+    // Excel: Departamento na frente; sem um departamento só, o arquivo sai sem o nome.
+    s.exportarExcel()
+    assert.deepEqual(baixados, ['tarefas-2026-12-01.xlsx'])
+    assert.deepEqual(planilhas[0].linhas[0], ['Departamento', 'Plataforma', 'Conta', 'Tarefa', 'Frequência', 'Informativo'])
+    assert.deepEqual(planilhas[0].linhas.slice(1).map((l) => [l[0], l[1], l[2]]), [
+      ['Celular', 'Amazon', 'Todas (5)'], ['Celular', 'Amazon, Shopee', 'kia, kia, vortan'], ['Celular', 'ML', 'forpaper'],
+      ['Eletro', 'Shopee', 'Todas (2)'], ['Mala', 'Amazon', 'Poofy'],
+    ])
+    s.deptosDesmarcados.value = ['celular', 'mala']
+    s.exportarExcel()
+    assert.equal(baixados[1], 'tarefas-eletro-2026-12-01.xlsx', 'com o filtro num departamento só, o nome dele')
+    assert.deepEqual(planilhas[1].linhas.map((l) => l[0]), ['Departamento', 'Eletro'])
+    s.colunasOcultas.value = ['departamento']
+    assert.deepEqual(s.linhasExcel()[0], ['Plataforma', 'Conta', 'Tarefa', 'Frequência', 'Informativo'], 'coluna desmarcada no Layout sai do Excel')
+    html = await render(s)
+    assert.doesNotMatch(html.slice(html.indexOf('<thead'), html.indexOf('</thead>')), /Departamento/)
+    s.colunasOcultas.value = []
+
+    // Tarefa nova: com o filtro num departamento só, nasce nele; o POST leva a raiz DELE.
+    const l0 = () => s.linhas.value[0]
+    s.abrirNova()
+    assert.equal(s.nova.depto, 'eletro')
+    s.fecharNova()
+    s.deptosDesmarcados.value = []
+    s.abrirNova()
+    assert.equal(s.nova.depto, '', 'com todos na tela, a pessoa escolhe')
+    html = await render(s)
+    const celDepto = celulaHtml(html, 'nova', 'departamento')
+    assert.match(celDepto, /<select[^>]*aria-label="Departamento da tarefa"[^>]*data-celula="departamento"/)
+    assert.deepEqual([...celDepto.matchAll(/<option[^>]*>([^<]*)<\/option>/g)].map((m) => m[1]), ['— escolha —', 'Celular', 'Eletro', 'Mala'])
+    assert.deepEqual(s.opcoesPlataformaDa(l0()), [], 'sem departamento, nenhuma plataforma no menu')
+    s.escolherDepartamentoDaNova('mala')
+    assert.deepEqual(s.opcoesPlataformaDa(l0()).map((o) => o.valor), ['amazon', 'shopee'])
+    s.alternarPlataforma(l0(), 'shopee')
+    s.marcarContas(l0(), true)
+    assert.deepEqual(s.nova.conta_ids, ['x-kfa'], 'só as contas da Mala')
+    // Trocar o departamento zera as plataformas e as contas (eram do outro).
+    s.escolherDepartamentoDaNova('eletro')
+    assert.deepEqual([s.nova.plataformas, s.nova.conta_ids], [[], []])
+    s.alternarPlataforma(l0(), 'shopee')
+    s.alternarConta(l0(), 'e-aguiar')
+    s.nova.tarefa = 'Conferir o Eletro'
+    s.escolherVezes(l0(), 1)
+    s.escolherCobranca(l0(), 'equipe')
+    assert.equal(s.novaCompleta.value, true)
+    s.deptosDesmarcados.value = ['eletro']
+    const p = s.salvarNova()
+    assert.equal(calls[0].url, '/api/pricing/tarefas')
+    assert.deepEqual(calls[0].opts.body, {
+      segment_id: 'seg-ele', plataformas: ['shopee'], conta_ids: ['e-aguiar'], tarefa: 'Conferir o Eletro',
+      vezes_por_dia: 1, fim_de_semana: false, cobranca_tipo: 'equipe',
+    })
+    calls[0].resolve(tarefa({ id: 'tn', segment_id: 'seg-ele', plataformas: ['shopee'], contas: [C_ELE[0]], tarefa: 'Conferir o Eletro' }))
+    await p
+    assert.equal(s.tarefas.value.find((t) => t.id === 'tn').depto, 'eletro')
+    assert.deepEqual(s.deptosDesmarcados.value, [], 'o filtro que a esconderia volta a ficar marcado')
+    assert.deepEqual(emitidos, ['mudou'])
+    assert.equal(s.tarefasVisiveis.value.length, 6)
+    // Sem a raiz do departamento (quem não lê /api/segments), a tarefa nova não salva.
+    {
+      const m = await todos({ departamentos: DEPTOS.map((d) => ({ ...d, segmentId: '' })) })
+      m.s.abrirNova()
+      m.s.escolherDepartamentoDaNova('mala')
+      m.s.alternarPlataforma(m.s.linhas.value[0], 'amazon')
+      m.s.alternarConta(m.s.linhas.value[0], 'x-poofy')
+      m.s.nova.tarefa = 'x'
+      m.s.escolherVezes(m.s.linhas.value[0], 1)
+      m.s.escolherCobranca(m.s.linhas.value[0], 'equipe')
+      assert.equal(m.s.novaCompleta.value, false)
+    }
+
+    // Gravar numa linha (PATCH) não tira a tarefa do departamento dela.
+    calls.length = 0
+    s.escolherVezes(linha('tm'), 2)
+    await settle()
+    assert.equal(calls[0].url, '/api/pricing/tarefas/tm')
+    calls[0].resolve(TM())
+    await settle()
+    assert.equal(s.tarefas.value.find((t) => t.id === 'tm').depto, 'mala')
+
+    // Um departamento que falha na leitura mostra o erro; os outros entram.
+    {
+      const m = montar({ departamentos: DEPTOS })
+      m.mounted[0]()
+      const respostas = [[T1()], OPCOES, null, OP_ELE, [TM()], OP_MALA]
+      m.calls.forEach((c, i) => (respostas[i] ? c.resolve(respostas[i]) : c.reject({ data: { detail: 'falhou' } })))
+      await settle()
+      assert.deepEqual(m.s.tarefas.value.map((t) => [t.id, t.depto]), [['t1', 'celular'], ['tm', 'mala']])
+      assert.ok(m.s.erro.value, 'o erro aparece')
+      assert.equal(m.s.carregando.value, false)
+    }
   }
 
   console.log('pricing-tarefas-sfc: ok')

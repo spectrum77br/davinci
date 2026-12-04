@@ -171,6 +171,83 @@ def test_excel_estilo_da_planilha():
                 assert c.number_format in ("0.00%", "0.0%"), c.coordinate
 
 
+def test_excel_de_um_grupo_e_a_coluna_dele_na_planilha_inteira():
+    """04/12/2026: a Conferência é sub-aba da Tabela de Preços (por departamento).
+    O Excel com `grupo` tem UMA coluna por semana — os mesmos números da coluna
+    dele na planilha de 4 —, sem o Geral, com o nome dele no título e no arquivo."""
+    rel, _, inteiro = _excel()
+    wi = inteiro["Resumo"]
+    for j, (grupo, rotulo) in enumerate((("celular", "Celular"), ("eletro", "Eletro"),
+                                         ("mala", "Mala"))):
+        wb = load_workbook(io.BytesIO(saida.excel(rel, grupo).getvalue()))
+        ws = wb["Resumo"]
+        assert ws["A1"].value == (
+            f"Conferência Shopee — 27/09 a 03/10/2026 · {rotulo} (semana fechada)"
+        )
+        # Uma coluna por semana (da mais velha para a mais nova) e a Variação.
+        assert [ws.cell(4, 3 + b).value for b in range(5)] == [*SEMANAS_ANTIGA_PRIMEIRO, VARIACAO]
+        assert [ws.cell(5, c).value for c in range(3, 8)] == [rotulo] * 5
+        assert ws.cell(4, 8).value is None and ws.cell(5, 8).value is None
+        # Célula por célula igual à coluna do grupo na planilha de 4 (valor e formato).
+        for r in range(6, 16):
+            for b in range(5):
+                um, quatro = ws.cell(r, 3 + b), wi.cell(r, 3 + 4 * b + j)
+                assert um.value == quatro.value, (grupo, r, b)
+                assert um.number_format == quatro.number_format, (grupo, r, b)
+        # Sem a coluna Geral: nenhum número bege (o bege fica só nos rótulos).
+        assert not any(ws.cell(r, c).fill.fgColor.rgb.endswith(BEGE)
+                       for r in range(6, 16) for c in range(3, 8))
+        assert ws["C6"].value == _total(rel, grupo, 3, "vendas_afiliados")
+        assert ws["F15"].value == _total(rel, grupo, 0, "vendas")
+        # Os gráficos e os dados deles: só a série do grupo.
+        titulo = next(r for r in range(1, ws.max_row + 1)
+                      if str(ws.cell(r, 1).value or "").startswith("Dados dos gráficos"))
+        assert [ws.cell(titulo + 1, c).value for c in range(1, 4)] == ["Vendas", rotulo, None]
+        assert len(ws._charts) == 2
+        assert saida.nome_arquivo(rel, "xlsx", grupo) == (
+            f"conferencia-shopee-{grupo}-2026-09-27_2026-10-03.xlsx"
+        )
+    # Sem grupo (ou com um que não existe): a planilha e o nome de sempre.
+    assert saida.excel(rel, "geral").getvalue()[:4] == b"PK\x03\x04"
+    assert saida.planilha(rel, "geral") == saida.planilha(rel) == saida.planilha(rel, None)
+    assert saida.nome_arquivo(rel, "xlsx", "geral") == saida.nome_arquivo(rel, "xlsx")
+    assert [g["chave"] for g in saida.planilha(rel, "mala")["grupos"]] == ["mala"]
+
+
+def test_avisos_de_um_grupo_so_com_as_contas_dele():
+    """Os avisos do Excel de um departamento: só as contas de onde saem os números
+    dele. Eletro não é conta (sai das contas de Celular): leva os avisos de Celular."""
+    rel = copy.deepcopy(relatorio_exemplo())
+    nomes = {g["chave"]: [lin["conta"] for lin in g["linhas"]] for g in rel["grupos"]}
+    so_celular = next(n for n in nomes["celular"] if n not in nomes["mala"])
+    so_mala = next(n for n in nomes["mala"] if n not in nomes["celular"])
+    rel["contas_sem_dados"] = [
+        {"conta": so_celular, "status": "deslogada", "erro": None},
+        {"conta": so_mala, "status": "deslogada", "erro": None},
+        {"conta": "Conta Sem Linha", "status": "deslogada", "erro": None},
+    ]
+    rel["afiliados_incompletos"] = [
+        {"conta": so_celular, "ate": "2026-10-02"}, {"conta": so_mala, "ate": "2026-10-01"},
+    ]
+
+    def avisos(grupo):
+        return saida._avisos_curtos(rel, grupo)
+
+    assert len(avisos(None)) == 2 and so_celular in avisos(None)[0] and so_mala in avisos(None)[0]
+    cel, mala, eletro = avisos("celular"), avisos("mala"), avisos("eletro")
+    assert so_celular in cel[0] and so_mala not in cel[0] and "Conta Sem Linha" in cel[0]
+    assert so_celular in cel[1] and so_mala not in cel[1]
+    assert so_mala in mala[0] and so_celular not in mala[0] and "Conta Sem Linha" in mala[0]
+    assert so_mala in mala[1] and so_celular not in mala[1]
+    assert eletro[0].startswith("Sem dados (contas de Celular, de onde sai o Eletro): ")
+    assert eletro[0].split(": ", 1)[1] == cel[0].split(": ", 1)[1]
+    assert eletro[1].split(": ", 1)[1] == cel[1].split(": ", 1)[1]
+    # Grupo só com aviso do outro: nenhuma linha de aviso.
+    rel["contas_sem_dados"] = [{"conta": so_mala, "status": "deslogada", "erro": None}]
+    rel["afiliados_incompletos"] = []
+    assert avisos("celular") == [] and len(avisos("mala")) == 1
+
+
 def test_excel_avisos_curtos_e_graficos_abaixo_da_tabela():
     _, _, wb = _excel()
     ws = wb["Resumo"]

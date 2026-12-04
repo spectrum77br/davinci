@@ -507,6 +507,18 @@ async def test_arquivos(client, db, admin):
     assert (await client.get(f"{base}/json")).json() == pronta.relatorio
     assert (await client.get(f"{base}/html")).text.lower().startswith("<!doctype html>")
     assert (await client.get(f"{base}/pdf")).status_code == 422
+    # 04/12/2026: ?grupo= (Tabela de Preços › Conferência de um departamento) —
+    # só no Excel, com o grupo no nome; os outros formatos seguem inteiros.
+    r = await client.get(f"{base}/xlsx?grupo=mala")
+    assert r.status_code == 200 and r.content[:2] == b"PK"
+    assert r.headers["content-disposition"] == (
+        'attachment; filename="conferencia-shopee-mala-2026-09-27_2026-10-03.xlsx"'
+    )
+    assert r.content != (await client.get(f"{base}/xlsx")).content
+    r = await client.get(f"{base}/json?grupo=mala")
+    assert r.json() == pronta.relatorio
+    assert "conferencia-shopee-2026-09-27" in r.headers["content-disposition"]
+    assert (await client.get(f"{base}/xlsx?grupo=geral")).status_code == 422
 
 
 async def test_excel_pelo_link_sem_login(client, db, auth_as):

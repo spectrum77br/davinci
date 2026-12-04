@@ -1,7 +1,10 @@
 // Run from apps/web: node tests/marketing-conferencia-sfc.cjs
 //
-// Marketing › Conferência (06/10/2026; ML e Amazon desde 07/10/2026):
-// components/MarketingConferencia.vue, a aba em pages/marketing.vue e o contexto do Threema.
+// Conferência (06/10/2026; ML e Amazon desde 07/10/2026):
+// components/MarketingConferencia.vue e o contexto do Threema. Desde 04/12/2026 ela é a
+// sub-aba "Conferência" da Tabela de Preços (components/PrecosConferencia.vue monta um
+// destes por plataforma marcada no filtro "Plataforma ▾" — tests/pricing-conferencia-sfc.cjs);
+// aqui também o que sobrou em pages/marketing.vue (as 4 abas e os endereços antigos).
 //
 // Trava o que a tela promete:
 //  - abre no último relatório PRONTO, ou no ?execucao= do link do Threema
@@ -19,10 +22,13 @@
 //    Threema é só de admin e, desde a tarefa 16 (F2/C9e), é o atalho de
 //    Cadastros › Envios Threema: mostra quem recebe o aviso do marketplace
 //    aberto (cada um é um envio), sem lista para marcar nem "Salvar";
-//  - um relatório por marketplace (07/10/2026): Shopee | Mercado Livre | Amazon
-//    em cima, ?conf= na URL, ?plataforma= na API, o relatório aberto por link
-//    leva a tela pro marketplace dele, e o que o marketplace não dá aparece
-//    como "não coletado" / "não se aplica" / "aguardando acesso" numa pílula.
+//  - um relatório por marketplace (07/10/2026): o marketplace do bloco vem de
+//    quem monta (`plataformaFixa`), ?plataforma= na API, o relatório aberto por
+//    link que é de outro marketplace avisa quem monta (`outra-plataforma`), e o
+//    que o marketplace não dá aparece como "não coletado" / "não se aplica" /
+//    "aguardando acesso" numa pílula;
+//  - dentro de um departamento (04/12/2026) a planilha só tem a coluna dele e o
+//    Excel sai com `?grupo=`.
 // Só dados FALSOS aqui; nenhuma rede.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -65,7 +71,7 @@ for (const trecho of [
   '`${BASE}/execucoes?plataforma=${p}`, {\n      method: \'POST\', body: { tipo: tipoNovo.value, plataforma: p },',
   '/recalcular`, { method: \'POST\' }',
   '/cancelar`, { method: \'POST\' }',
-  '/arquivo/${fmt}`',
+  "/arquivo/${fmt}${g ? `?grupo=${g}` : ''}`",
   '`${BASE}/contas?plataforma=${p}`',
   '`${BASE}/contas/${encodeURIComponent(c.id)}`, { method: \'PUT\', body: campos }',
 ]) assert.ok(script.includes(trecho), `endpoint: ${trecho}`)
@@ -103,11 +109,21 @@ assert.match(script, /const chaveThreema = computed\(\(\) => CHAVE_THREEMA\[plat
   assert.ok(!/A seleção|Quem está marcado|Sem ninguém marcado|contexto-auto|enviar-com-auto/.test(m), 'nada de lista para salvar')
 }
 assert.match(modal.script, /\| 'conferencia_shopee'/, 'contexto no union do modal')
-// Um relatório por marketplace (07/10/2026): o seletor em cima, ?conf= na URL.
-assert.match(tpl, /role="tablist" aria-label="Marketplace da conferência"/, 'seletor de marketplace')
-assert.match(tpl, /v-for="p in PLATAFORMAS" :key="p\.chave"\s+role="tab" :aria-selected="plataforma === p\.chave"/)
-assert.match(tpl, /@click="trocarPlataforma\(p\.chave\)"/)
-assert.match(script, /const plataforma = ref<Plataforma>\(plataformaValida\(route\.query\.conf\) \?\? 'shopee'\)/, 'lê ?conf=')
+// Um relatório por marketplace (07/10/2026). 04/12/2026: a fileira de botões Shopee |
+// Mercado Livre | Amazon saiu; o marketplace do bloco vem de quem monta (o filtro
+// "Plataforma ▾" de PrecosConferencia), que também cuida do ?conf=.
+assert.ok(!/role="tablist"|v-for="p in PLATAFORMAS"|@click="trocarPlataforma/.test(tpl), 'sem a fileira de botões de marketplace')
+assert.ok(!/\bPLATAFORMAS\b/.test(script), 'a lista de marketplaces é do filtro')
+assert.match(script, /const props = defineProps<\{\s*plataformaFixa\?: Plataforma\s*departamento\?: string\s*semLink\?: boolean\s*comTitulo\?: boolean\s*\}>\(\)/, 'props do bloco')
+assert.match(script, /const emit = defineEmits<\{ 'outra-plataforma': \[p: Plataforma\] \}>\(\)/)
+assert.match(script, /const plataforma = ref<Plataforma>\(props\.plataformaFixa \?\? plataformasDoLink\(route\.query\.conf\)\[0\] \?\? 'shopee'\)/, 'o do bloco; sem ele, o primeiro do ?conf=')
+assert.match(script, /watch\(\(\) => props\.plataformaFixa, \(p\) => \{\s*if \(p\) trocarPlataforma\(p\)\s*\}\)/, 'a prop trocou: a tela troca')
+assert.ok(!/queryComPlataforma|delete query\.conf|conf: p/.test(script.replace(/^\s*\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '')), 'o ?conf= não é escrito aqui')
+// O nome do marketplace na frente da barra só com mais de um na tela; o filtro entra pelo slot, ao lado do Tipo.
+assert.match(tpl, /<h3 v-if="comTitulo" class="text-sm font-semibold" data-plataforma-conferencia>\{\{ plat\.rotulo \}\}<\/h3>/)
+assert.match(tpl, /<div class="ml-auto flex flex-wrap items-center gap-2">\s*<!--[^>]*-->\s*<slot name="filtro" \/>\s*<template v-if="canEdit">\s*<label[^>]*>\s*Tipo/, 'o filtro fica ao lado do Tipo')
+// O lado do relatório encolhe antes de a barra quebrar (o filtro e o Tipo na mesma linha).
+assert.match(tpl, /<div class="flex min-w-\[min\(100%,20rem\)\] flex-1 items-center gap-2">\s*<label class="inline-flex min-w-0 items-center gap-1\.5 text-xs text-muted-foreground">\s*Relatório/)
 // Um aviso (e um envio) por marketplace; a descrição diz qual está aberto.
 assert.match(tpl, /contexto="conferencia_shopee"[\s\S]{0,250}:descricao="`[^`]*Conferência \$\{plat\.da\}[^`]*Shopee, Mercado Livre e Amazon são envios separados/)
 // Semana domingo a sábado; roda segunda e quarta às 13:30, as duas com a semana fechada
@@ -132,13 +148,15 @@ for (const trecho of [
   'tituloRelatorio(rel.semanas, plataformaAberta)', 'comparadoCom(rel.semanas)', 'gerado em', // título
   '<div v-if="planilha" class="planilha overflow-x-auto', // a planilha, com rolagem pro lado
   'v-for="(l, k) in planilha.linhas"', 'Métrica',
-  'Sem dados:', 'Afiliados incompletos:', // avisos que mudam a leitura
+  'Sem dados{{ deOndeSaiTxt }}:', 'Afiliados incompletos{{ deOndeSaiTxt }}:', // avisos que mudam a leitura
   'Nenhum relatório {{ plat.da }} ainda', // estado vazio
   'Não consegui carregar a conferência agora.', // erro
   'animate-pulse', // esqueleto
   'Contas da conferência',
 ]) assert.ok(tpl.includes(trecho), `na tela: ${trecho}`)
-assert.match(script, /const planilha = computed\(\(\) => planilhaResumo\(rel\.value\)\)/, 'planilha sai da lib')
+assert.match(script, /const grupo = computed\(\(\) => grupoDoDepartamento\(props\.departamento\)\)/, 'o grupo é o do departamento aberto')
+assert.match(script, /const planilha = computed\(\(\) => planilhaResumo\(rel\.value, grupo\.value\)\)/, 'planilha sai da lib, só com a coluna do departamento')
+assert.match(script, /const avisos = computed\(\(\) => avisosDoGrupo\(rel\.value, grupo\.value\)\)/, 'avisos só das contas do departamento')
 for (const fora of [
   'v-for="c in cartoes"', 'Por conta', 'v-for="g in tabelas"', 'Gasto de Ads sem produto',
   'quatroSemanas', 'vs semana anterior', 'vs média 3 sem.',
@@ -182,7 +200,11 @@ assert.equal(rolagens, tabelas, 'toda tabela dentro de overflow-x-auto')
   assert.match(estilo, /\.planilha thead th\.rotulo-cab,\s*\.planilha tbody th \{ text-align: left; \}/, '"Métrica" e rótulos à esquerda')
   assert.ok(!/text-align: right/.test(semComentario), 'números no centro')
   // 16px no início de cada semana, no lugar da linha de grupo
-  assert.match(estilo, /\.planilha thead th\.semana-cab,\s*\.planilha thead tr:nth-child\(2\) > th:nth-of-type\(4n \+ 1\),\s*\.planilha tbody td:nth-of-type\(4n \+ 1\) \{\s*padding-left: calc\(0\.6rem \+ 16px\);/)
+  // (04/12/2026: só na planilha de 4 colunas por semana; com a coluna do departamento
+  // sozinha — .um-grupo — não há grupo para separar, e a coluna ganha largura mínima)
+  assert.match(estilo, /\.planilha:not\(\.um-grupo\) thead th\.semana-cab,\s*\.planilha:not\(\.um-grupo\) thead tr:nth-child\(2\) > th:nth-of-type\(4n \+ 1\),\s*\.planilha:not\(\.um-grupo\) tbody td:nth-of-type\(4n \+ 1\) \{\s*padding-left: calc\(0\.6rem \+ 16px\);/)
+  assert.match(estilo, /\.planilha\.um-grupo th\.semana-cab,\s*\.planilha\.um-grupo td \{ min-width: 8\.5rem; \}/)
+  assert.match(tpl, /<div v-if="planilha" class="planilha overflow-x-auto rounded border-\[0\.75px\]" :class="colunasPorBloco === 1 && 'um-grupo'">/)
   assert.match(estilo, /\.planilha \.rotulo-cab,\s*\.planilha \.cat,\s*\.planilha \.sub \{\s*position: sticky;/, 'colunas de rótulo paradas')
   assert.match(estilo, /\.planilha \.sub \{[^}]*left: var\(--conf-cat-w\);/, 'a 2ª para depois da 1ª')
   assert.match(estilo, /\.planilha \.cat \{[^}]*left: 0;[^}]*width: var\(--conf-cat-w\);/)
@@ -200,21 +222,20 @@ for (const m of tpl.matchAll(/(?<!dark:)\btext-(?:emerald|red|amber)-\d00\b(?![^
 }
 
 // ---------------------------------------------------------------- página: as abas
-// 08/10/2026: as abas Mercado Livre e Shopee (painéis de Ads) saíram; ficaram
-// Conferência | Criativos | Roteiros | Desempenho, e a Conferência é a padrão.
-// 03/11/2026: entrou a aba Lives (gravação das lives), na permissão de Criativos.
+// 08/10/2026: as abas Mercado Livre e Shopee (painéis de Ads) saíram. 03/11/2026: entrou a
+// aba Lives. 04/12/2026 (Marco): a Conferência saiu do Marketing e virou a sub-aba
+// "Conferência" da Tabela de Preços; aqui ficam Criativos | Roteiros | Desempenho | Lives e
+// os endereços antigos da Conferência levam para /pricing/conferencia.
 {
   const s = pagina.script
   const t = pagina.tpl
-  assert.match(s, /type Aba = 'conferencia' \| 'criativos' \| 'roteiros' \| 'desempenho' \| 'lives'\n/, 'só as 5 abas')
-  assert.match(s, /const canConferencia = useCan\('marketing', 'view'\)/, 'permissão da aba')
+  assert.match(s, /type Aba = 'criativos' \| 'roteiros' \| 'desempenho' \| 'lives'\n/, 'só as 4 abas')
   assert.match(s, /const canCriativos = useCan\('marketing_criativos', 'view'\)/, 'permissão de Criativos')
-  assert.match(s, /if \(!canCriativos\.value && !canConferencia\.value && !canLives\.value\) await navigateTo\('\/403'\)/, 'guarda 403 (quem só tem Lives entra)')
-  // ?aba= lido no setup e escrito na troca; ?execucao, ?conf, ?horario e ?seg saem fora da Conferência.
+  assert.match(s, /if \(!canCriativos\.value && !canLives\.value\) await navigateTo\('\/403'\)/, 'guarda 403 (quem só tem Lives entra)')
+  // ?aba= lido no setup e escrito na troca.
   assert.match(s, /const aba = ref<Aba>\(abaDaUrl\(\) \?\? abaPadrao\(\)\)/, 'lê ?aba=, senão o padrão')
-  assert.match(s, /if \(a !== 'conferencia'\) \{\s*delete query\.execucao\s*delete query\.conf\s*delete query\.horario\s*delete query\.seg\s*\}/, 'execucao, conf, horario e seg só na aba')
-  assert.match(s, /void router\.replace\(\{ query \}\)/, 'escreve a aba na URL')
-  // Nada dos painéis de Ads sobrou na página (nem rede, nem polling, nem estado).
+  assert.match(s, /watch\(aba, \(a\) => \{\s*void router\.replace\(\{ query: \{ \.\.\.route\.query, aba: a \} \}\)\s*\}\)/, 'escreve a aba na URL')
+  // Nada da Conferência nem dos painéis de Ads sobrou na página (nem rede, nem estado).
   // Comentários contam a história; o que vale é o código e a tela.
   const codigo = s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
   const tela = t.replace(/<!--[\s\S]*?-->/g, '')
@@ -222,28 +243,25 @@ for (const m of tpl.matchAll(/(?<!dark:)\btext-(?:emerald|red|amber)-\d00\b(?![^
     'plataformaAds', '/api/marketing/metrics/summary', '/api/marketing/timeseries', '/api/marketing/credit-alerts',
     '/api/marketing/agent/status', '/api/marketing/trigger-all', '/schedule`', '/commands`', '/schedules/',
     'setInterval', 'summary', 'timeseries', 'heatmap', 'scheduleState', 'creditAlerts', 'agentPresence',
-    'flashBusy', 'executorBadge', 'canAds', 'emOutraAba',
+    'flashBusy', 'executorBadge', 'canAds', 'emOutraAba', 'canConferencia', "useCan('marketing', 'view')",
   ]) assert.ok(!codigo.includes(fora), `página sem: ${fora}`)
   for (const fora of [
     'Mercado Livre', 'Shopee', 'Heatmap', 'Agenda automática', 'Oferta Relâmpago', 'Alertas de crédito',
     'Evolução', 'Executor local', 'rodar ciclo agora', 'recarregar', "platform = p",
-  ]) assert.ok(!tela.includes(fora), `aba removida não aparece: ${fora}`)
-  // Um botão por aba, cada um com a permissão de antes; a Conferência primeiro.
+    'Conferência', 'MarketingConferencia', 'PrecosConferencia',
+  ]) assert.ok(!tela.includes(fora), `não aparece mais no Marketing: ${fora}`)
+  // Um botão por aba, cada um com a permissão de antes; Criativos primeiro.
   const botoes = [...t.matchAll(/<button v-if="(\w+)"[\s\S]*?@click="aba = '(\w+)'">/g)].map((m) => `${m[2]}:${m[1]}`)
-  assert.deepEqual(botoes, ['conferencia:canConferencia', 'criativos:canCriativos', 'roteiros:canCriativos', 'desempenho:canCriativos', 'lives:canLives'])
-  // M-394: a aba só com o nome, sem símbolo na frente.
-  assert.match(t, /<button v-if="canConferencia"[\s\S]{0,400}@click="aba = 'conferencia'">\s*Conferência\s*<\/button>/, 'botão da aba')
-  assert.ok(!t.includes('Conferência Shopee'), 'a aba não diz mais só Shopee')
-  assert.match(t, /<MarketingConferencia v-if="aba === 'conferencia' && canConferencia" \/>/, 'render da aba')
-  assert.match(t, /<MarketingCriativos\s+v-else-if="aba === 'criativos' && canCriativos"\s+@abrir-roteiro="abrirRoteiro"/)
+  assert.deepEqual(botoes, ['criativos:canCriativos', 'roteiros:canCriativos', 'desempenho:canCriativos', 'lives:canLives'])
+  assert.match(t, /<MarketingCriativos\s+v-if="aba === 'criativos' && canCriativos"\s+@abrir-roteiro="abrirRoteiro"/)
   assert.match(t, /<MarketingRoteiros\s+v-else-if="aba === 'roteiros' && canCriativos"\s+ref="roteirosEl"\s+:foco="focoRoteiro"/)
   assert.match(t, /<MarketingDesempenho v-else-if="aba === 'desempenho' && canCriativos" \/>/)
-  assert.match(t, /<div v-if="canConferencia \|\| canCriativos \|\| canLives" class="flex max-w-full">/, 'barra de abas pra quem vê alguma')
+  assert.match(t, /<div v-if="canCriativos \|\| canLives" class="flex max-w-full">/, 'barra de abas pra quem vê alguma')
   // 02/12/2026 (M-239): abas no padrão do tema (.abas-padrao quebra a fileira no celular),
   // cada uma .aba-padrao e a aberta .aba-ativa; sem o fundo cinza em volta. Título 22px/600.
   assert.match(t, /<div class="abas-padrao">/)
   assert.ok(!t.includes('bg-muted/40') && !t.includes('bg-background shadow-sm'), 'sem o fundo cinza nem a aba branca antiga')
-  for (const a of ['conferencia', 'criativos', 'roteiros', 'desempenho', 'lives']) {
+  for (const a of ['criativos', 'roteiros', 'desempenho', 'lives']) {
     assert.match(t, new RegExp(`class="aba-padrao"\\s+:class="aba === '${a}' && 'aba-ativa'"\\s+@click="aba = '${a}'"`), `aba ${a}`)
   }
   // M-394: o título pelo PageHeader, como na Tabela de Preços (22px/600, sem símbolo).
@@ -252,42 +270,67 @@ for (const m of tpl.matchAll(/(?<!dark:)\btext-(?:emerald|red|amber)-\d00\b(?![^
   // abaDaUrl e abaPadrao de verdade, com permissões falsas.
   const ini = s.indexOf('function abaDaUrl')
   const corpo = transpile(s.slice(ini, s.indexOf('const aba = ref')), ts.ModuleKind.ESNext)
-  const aba = (q, perms) => new Function('route', 'canCriativos', 'canConferencia', `${corpo}; return abaDaUrl() ?? abaPadrao()`)(
-    { query: q }, { value: !!perms.criativos }, { value: !!perms.conferencia },
+  const aba = (q, perms) => new Function('route', 'canCriativos', 'canLives', `${corpo}; return abaDaUrl() ?? abaPadrao()`)(
+    { query: q }, { value: !!perms.criativos }, { value: !!perms.criativos || !!perms.lives },
   )
-  assert.equal(aba({}, { conferencia: true, criativos: true }), 'conferencia', 'padrão de quem vê o Marketing')
-  assert.equal(aba({}, { criativos: true }), 'criativos', 'padrão de quem só tem Criativos')
-  assert.equal(aba({ aba: 'conferencia' }, { conferencia: true }), 'conferencia')
-  assert.equal(aba({ aba: 'conferencia' }, { criativos: true }), 'criativos', 'sem permissão cai no padrão')
+  assert.equal(aba({}, { criativos: true }), 'criativos', 'padrão: Criativos')
+  assert.equal(aba({}, { lives: true }), 'lives', 'quem só tem Lives cai nela')
   assert.equal(aba({ aba: 'roteiros' }, { criativos: true }), 'roteiros')
-  assert.equal(aba({ aba: 'roteiros' }, { conferencia: true }), 'conferencia', 'Roteiros sem permissão cai no padrão')
-  assert.equal(aba({ aba: 'ml' }, { conferencia: true }), 'conferencia', 'link antigo do ML cai na Conferência')
-  assert.equal(aba({ aba: 'shopee' }, { conferencia: true, criativos: true }), 'conferencia', 'link antigo da Shopee cai na Conferência')
-  assert.equal(aba({ aba: 'shopee' }, { criativos: true }), 'criativos', 'link antigo sem permissão cai no padrão')
-  assert.equal(aba({ aba: 'qualquer' }, { conferencia: true }), 'conferencia')
+  assert.equal(aba({ aba: 'roteiros' }, { lives: true }), 'lives', 'Roteiros sem permissão cai no padrão')
+  assert.equal(aba({ aba: 'lives' }, { criativos: true }), 'lives')
+  for (const velha of ['conferencia', 'ml', 'shopee', 'qualquer']) {
+    assert.equal(aba({ aba: velha }, { criativos: true }), 'criativos', `?aba=${velha} não é mais aba daqui`)
+  }
 
-  // O middleware da página: link antigo vira ?aba=conferencia (+ ?conf=ml no ML) antes de montar.
+  // O middleware da página: os endereços da Conferência levam para /pricing/conferencia
+  // (antes de montar), com o relatório, o marketplace e a conta dos Horários do link.
   const mIni = s.indexOf('middleware: [')
   assert.ok(mIni > 0, 'página tem o middleware dos links antigos')
   const mFim = s.indexOf('\n  ],', mIni)
   const lista = transpile(`const lista = [${s.slice(mIni + 'middleware: ['.length, mFim)}\n]`, ts.ModuleKind.ESNext)
-  const mw = new Function('navigateTo', `${lista}; return lista[0]`)(
-    (alvo, opts) => ({ alvo, opts }),
+  const mwDe = (user) => new Function('navigateTo', 'useAuthStore', `${lista}; return lista[0]`)(
+    (alvo, opts) => ({ alvo, opts }), () => ({ user }),
   )
-  assert.deepEqual(mw({ path: '/marketing', query: { aba: 'ml' }, hash: '' }),
-    { alvo: { path: '/marketing', query: { aba: 'conferencia', conf: 'ml' }, hash: '' }, opts: { replace: true } })
-  assert.deepEqual(mw({ path: '/marketing', query: { aba: 'shopee', conf: 'amazon', x: '1' }, hash: '#h' }),
-    { alvo: { path: '/marketing', query: { aba: 'conferencia', x: '1' }, hash: '#h' }, opts: { replace: true } })
-  for (const q of [{}, { aba: 'conferencia', conf: 'ml' }, { aba: 'criativos' }]) {
-    assert.equal(mw({ path: '/marketing', query: q, hash: '' }), undefined, `sem redirecionar: ${JSON.stringify(q)}`)
+  const com = (...recursos) => ({ role: 'user', permissions: Object.fromEntries(recursos.map((r) => [r, { view: true }])) })
+  const ID = '11111111-1111-4111-8111-111111111111'
+  const admin = mwDe({ role: 'admin', permissions: {} })
+  // o link do aviso do Threema (o de antes de 04/12/2026)
+  assert.deepEqual(admin({ path: '/marketing', query: { aba: 'conferencia', execucao: ID }, hash: '' }),
+    { alvo: { path: '/pricing/conferencia', query: { execucao: ID }, hash: '' }, opts: { replace: true } })
+  assert.deepEqual(admin({ path: '/marketing', query: { aba: 'conferencia', conf: 'ml', execucao: ID, horario: 'h1', seg: 'mala' }, hash: '#h' }),
+    { alvo: { path: '/pricing/conferencia', query: { conf: 'ml', execucao: ID, horario: 'h1' }, hash: '#h' }, opts: { replace: true } },
+    'o segmento dos Horários agora é o departamento: o ?seg= sai')
+  // os mais antigos: ?aba=ml e ?aba=shopee
+  assert.deepEqual(admin({ path: '/marketing', query: { aba: 'ml' }, hash: '' }),
+    { alvo: { path: '/pricing/conferencia', query: { conf: 'ml' }, hash: '' }, opts: { replace: true } })
+  assert.deepEqual(admin({ path: '/marketing', query: { aba: 'shopee', conf: 'amazon', x: '1' }, hash: '' }),
+    { alvo: { path: '/pricing/conferencia', query: { x: '1' }, hash: '' }, opts: { replace: true } })
+  // as abas que ficaram não saem do lugar
+  for (const q of [{}, { aba: 'criativos' }, { aba: 'lives' }, { aba: 'qualquer' }]) {
+    assert.equal(admin({ path: '/marketing', query: q, hash: '' }), undefined, `sem redirecionar: ${JSON.stringify(q)}`)
   }
+  // quem só tem `marketing` (a Conferência): aqui não sobrou aba, a tela dele é lá
+  const soConferencia = mwDe(com('marketing'))
+  assert.deepEqual(soConferencia({ path: '/marketing', query: {}, hash: '' }),
+    { alvo: { path: '/pricing/conferencia', query: {}, hash: '' }, opts: { replace: true } })
+  assert.deepEqual(soConferencia({ path: '/marketing', query: { aba: 'criativos' }, hash: '' }),
+    { alvo: { path: '/pricing/conferencia', query: {}, hash: '' }, opts: { replace: true } })
+  // quem tem `marketing` e alguma aba daqui só sai pelo endereço da Conferência
+  const osDois = mwDe(com('marketing', 'marketing_lives'))
+  assert.equal(osDois({ path: '/marketing', query: {}, hash: '' }), undefined)
+  assert.equal(osDois({ path: '/marketing', query: { aba: 'conferencia' }, hash: '' }).alvo.path, '/pricing/conferencia')
+  // quem NÃO tem `marketing` fica aqui (lá o middleware o devolveria), e sem login também
+  const semMarketing = mwDe(com('marketing_criativos'))
+  assert.equal(semMarketing({ path: '/marketing', query: { aba: 'conferencia', execucao: ID }, hash: '' }), undefined)
+  assert.equal(mwDe(null)({ path: '/marketing', query: { aba: 'ml' }, hash: '' }), undefined)
 }
 
 // ---------------------------------------------------------------- Conferência: os horários embaixo
 {
   // Shopee e ML têm o heatmap; a Amazon não. Fora da cadeia de estados do relatório
   // (aparece mesmo sem relatório) e antes das contas da conferência.
-  const tag = '<MarketingHorarios v-if="plataforma === \'shopee\' || plataforma === \'ml\'" :plataforma="plataforma" />'
+  // 04/12/2026: o segmento é o do departamento aberto e, com mais de uma plataforma na tela, sem link.
+  const tag = '<MarketingHorarios\n      v-if="plataforma === \'shopee\' || plataforma === \'ml\'"\n      :plataforma="plataforma" :segmento-fixo="grupo" :sem-link="semLink"\n    />'
   const pos = tpl.indexOf(tag)
   assert.ok(pos > 0, 'Conferência renderiza os horários')
   assert.ok(pos > tpl.indexOf('Afiliados incompletos:'), 'embaixo do relatório')
@@ -410,13 +453,14 @@ const RETORNO = `return {
   exec, rel, coletas, opcoes, emAndamento, concluidas, pctConcluidas, prazosTxt, detalheColeta,
   escolher, recarregar, carregarDetalhe,
   tipoNovo, gerando, gerar, recalcular, cancelar, podeAgir, baixar, baixando,
-  planilha, blocosCab, semDadosTxt, afiliadosIncompletosTxt,
+  planilha, blocosCab, colunasPorBloco, grupo, deOndeSaiTxt, semDadosTxt, afiliadosIncompletosTxt,
   contasAberto, contas, contasOrdenadas, contasErro, nomes, salvarConta, salvarNome, salvandoConta,
   isAdmin, informarAberto, chaveThreema, COR,
   plataforma, plat, plataformaAberta, trocarPlataforma, contasPorIntegracao, semVinculo, COLETA_TXT,
   lojas, integracoes, versaoContas, salvarLoja, salvarIntegracao, usadaPor,
 }`
 const fabrica = new AsyncFunction(
+  'defineProps', 'defineEmits',
   'computed', 'onBeforeUnmount', 'onMounted', 'ref', 'watch',
   'useApi', 'useToasts', 'useCan', 'useAuthStore', 'useRoute', 'useRouter', 'apiErrMsg',
   'window', 'document', 'URL', 'Blob',
@@ -444,10 +488,16 @@ const esperar = () => new Promise(setImmediate)
 
 // `lista` = a da Shopee; `listas` = a dos outros marketplaces ({ ml: [...] }).
 // Array ou função (que pode devolver uma Promise, pra segurar a resposta).
+// `plataforma`, `departamento`, `semLink`: as props que o PrecosConferencia passa
+// (o marketplace do bloco, o departamento aberto e "mais de uma plataforma na tela");
+// `props` volta reativo, para trocar o marketplace do bloco montado.
 async function montar({
   lista = LISTA, listas = {}, detalhes = {}, query = {}, canEdit = true, admin = true, confirmar = true,
   post, contasResp = CONTAS, contasPlat = {}, integracoesPlat = {}, put, listaErro = null, arquivo,
+  plataforma, departamento, semLink = false,
 } = {}) {
+  const props = Vue.reactive({ plataformaFixa: plataforma, departamento, semLink, comTitulo: semLink })
+  const emitidos = []
   const calls = []
   const toastLog = []
   const routerCalls = []
@@ -470,7 +520,7 @@ async function montar({
       const l = lst[1] === 'shopee' ? lista : (listas[lst[1]] ?? [])
       return Promise.resolve(typeof l === 'function' ? l() : l)
     }
-    const arq = new RegExp(`^${BASE}/execucoes/([^/]+)/arquivo/(\\w+)$`).exec(url)
+    const arq = new RegExp(`^${BASE}/execucoes/([^/]+)/arquivo/(\\w+)(?:\\?grupo=\\w+)?$`).exec(url)
     if (m === 'GET' && arq) {
       if (arquivo) return arquivo(arq[1], arq[2], opts)
       opts.onResponse?.({ response: { ok: true, headers: { get: (h) => (h === 'Content-Disposition' ? `attachment; filename="srv-${arq[2]}.${arq[2]}"` : null) } } })
@@ -525,6 +575,7 @@ async function montar({
   }
   const urlFalso = { createObjectURL: (b) => { objetos.push(b); return `blob:falso/${objetos.length}` }, revokeObjectURL: () => {} }
   const s = await fabrica(
+    () => props, () => (...a) => { emitidos.push(a) },
     Vue.computed, (fn) => desmontados.push(fn), (fn) => montados.push(fn), Vue.ref, Vue.watch,
     () => ({ api }), () => toasts,
     (_r, acao) => Vue.ref(acao === 'view' ? true : canEdit),
@@ -540,6 +591,9 @@ async function montar({
   await esperar()
   return {
     s, calls, toastLog, routerCalls, confirms, abas, ancoras, relogio, documento, ouvintes, objetos, route,
+    props, emitidos,
+    // O que o PrecosConferencia faz ao trocar a plataforma do bloco: muda a prop (o watch troca a tela).
+    trocar: async (p) => { props.plataformaFixa = p; await Vue.nextTick() },
     desmontar: () => desmontados.forEach((fn) => fn()),
   }
 }
@@ -567,7 +621,7 @@ const renderTrecho = (() => {
   return mod.render
 })()
 function renderPlanilha(s) {
-  const estado = { planilha: s.planilha, blocosCab: s.blocosCab, COR: s.COR }
+  const estado = { planilha: s.planilha, blocosCab: s.blocosCab, colunasPorBloco: s.colunasPorBloco, COR: s.COR }
   return renderToString(Vue.createSSRApp({ setup: () => estado, render: renderTrecho }))
 }
 
@@ -939,6 +993,7 @@ async function run() {
 
   // ════════════════════ Mercado Livre e Amazon (07/10/2026) ════════════════════
   await plataformas()
+  await porDepartamento()
 
   console.log('marketing-conferencia-sfc: ok')
 }
@@ -1044,20 +1099,93 @@ function htmlContas(s) {
   return renderToString(app)
 }
 
-async function plataformas() {
-  // Trocar de marketplace: o da Shopee sai todo, entra o último pronto do ML.
+// 04/12/2026 (Marco): na Tabela de Preços cada departamento vê só os números dele —
+// a coluna dele da planilha (sem o Geral), os avisos das contas dele e o Excel dele.
+async function porDepartamento() {
+  const inteira = (await montar({ detalhes: DET })).s.planilha.value
+  assert.deepEqual(inteira.grupos.map((g) => g.chave), ['celular', 'eletro', 'mala', 'geral'], 'sem departamento: a planilha inteira')
+  const coluna = { celular: 0, eletro: 1, mala: 2 }
+  for (const dep of ['celular', 'eletro', 'mala']) {
+    const t = await montar({ detalhes: DET, plataforma: 'shopee', departamento: dep })
+    const { s } = t
+    assert.equal(s.grupo.value, dep)
+    const p = s.planilha.value
+    assert.deepEqual(p.grupos.map((g) => g.chave), [dep], `${dep}: só a coluna dele (sem o Geral)`)
+    assert.equal(s.colunasPorBloco.value, 1)
+    assert.deepEqual(p.semanas, inteira.semanas, 'as mesmas semanas')
+    assert.equal(p.variacao, inteira.variacao)
+    assert.equal(p.linhas.length, inteira.linhas.length, 'as mesmas linhas')
+    // Cada célula é a da coluna do departamento na planilha inteira (a do Marketing de antes).
+    p.linhas.forEach((l, k) => {
+      const li = inteira.linhas[k]
+      assert.deepEqual([l.categoria, l.sub, l.estado, l.span], [li.categoria, li.sub, li.estado, li.span])
+      assert.deepEqual(l.valores, li.valores.map((sem) => [sem[coluna[dep]]]), `${dep} · ${li.categoria} ${li.sub}`)
+      assert.deepEqual(l.variacoes, [li.variacoes[coluna[dep]]])
+    })
+    // O desenho: uma linha de cabeçalho (o nome do grupo está no título), uma célula por
+    // semana e a variação, nada em negrito de "Geral".
+    const html = await renderPlanilha(s)
+    assert.ok(html.includes('class="planilha overflow-x-auto rounded border-[0.75px] um-grupo"'), 'classe da planilha de um grupo')
+    assert.equal((html.split('<tbody>')[0].match(/<tr/g) || []).length, 1, 'sem a 2ª linha do cabeçalho')
+    assert.ok(!html.includes('grupo-cab') && !/class="[^"]*\bgeral\b/.test(html), 'sem nome de grupo nem coluna Geral')
+    assert.match(html, /<th class="rotulo-cab" colspan="2" rowspan="1" scope="col">Métrica<\/th>/)
+    assert.equal((html.split('<tbody>')[0].match(/colspan="1" scope="colgroup"/g) || []).length, 5, '4 semanas + a Variação, uma coluna cada')
+    const linhasHtml = html.split('<tbody>')[1].split('</tr>').filter((x) => x.includes('<td'))
+    assert.equal(linhasHtml.length, 10)
+    for (const l of linhasHtml) assert.equal((l.match(/<td/g) || []).length, 5, '4 semanas + a variação')
+    // O Excel do departamento: ?grupo= na rota (o servidor monta só a coluna dele).
+    await s.baixar('xlsx')
+    assert.ok(t.calls.some((c) => c.url === `${BASE}/execucoes/${ID_PRONTO}/arquivo/xlsx?grupo=${dep}`), `${dep}: Excel com ?grupo=`)
+    // Os outros formatos (a API continua servindo) saem inteiros.
+    await s.baixar('json')
+    assert.ok(t.calls.some((c) => c.url === `${BASE}/execucoes/${ID_PRONTO}/arquivo/json`))
+  }
+  // Sem Content-Disposition, o nome que o servidor daria ao Excel do departamento.
   {
-    const t = await montar({ detalhes: TODOS, listas: LISTAS, query: { aba: 'conferencia', execucao: ID_PRONTO } })
+    const t = await montar({ detalhes: DET, plataforma: 'shopee', departamento: 'mala', arquivo: () => Promise.resolve(new Blob(['x'])) })
+    await t.s.baixar('xlsx')
+    assert.equal(t.ancoras.at(-1).download, 'conferencia-shopee-mala-2026-09-28_2026-10-04.xlsx')
+  }
+  // Avisos: só as contas de onde saem os números do departamento. No relatório falso,
+  // Alfa e Beta são contas de Mala e Gama é de Celular (e é de onde sai o Eletro).
+  {
+    const de = async (dep) => (await montar({ detalhes: DET, plataforma: 'shopee', departamento: dep })).s
+    const mala = await de('mala')
+    assert.equal(mala.semDadosTxt.value, 'Beta (perfil Firefox, o robô não abre)')
+    assert.equal(mala.afiliadosIncompletosTxt.value, 'Alfa (até 03/10)')
+    assert.equal(mala.deOndeSaiTxt.value, '')
+    const celular = await de('celular')
+    assert.equal(celular.semDadosTxt.value, '', 'conta de Mala não avisa no Celular')
+    assert.equal(celular.afiliadosIncompletosTxt.value, '')
+    const eletro = await de('eletro')
+    assert.equal(eletro.semDadosTxt.value, '')
+    assert.equal(eletro.deOndeSaiTxt.value, ' (contas de Celular, de onde sai o Eletro)')
+    // Conta de Celular sem dados: avisa no Celular e no Eletro (que sai dela), não na Mala.
+    const rel = relatorio({ contas_sem_dados: [{ conta: 'Gama', status: 'erro', erro: 'x' }, { conta: 'Nova', status: 'erro', erro: 'y' }] })
+    const det = { ...DET, [ID_PRONTO]: { ...detalhe(ID_PRONTO, 'pronto'), relatorio: rel } }
+    const com = async (dep) => (await montar({ detalhes: det, plataforma: 'shopee', departamento: dep })).s.semDadosTxt.value
+    assert.match(await com('celular'), /^Gama \(.*\), Nova \(/)
+    assert.match(await com('eletro'), /^Gama \(.*\), Nova \(/)
+    // "Nova" não está em linha de grupo nenhum: fica no aviso (sumir seria pior).
+    assert.match(await com('mala'), /^Nova \(/)
+  }
+}
+
+async function plataformas() {
+  // O marketplace do bloco trocou (quem monta mudou o `plataformaFixa`): o da Shopee
+  // sai todo, entra o último pronto do ML. O endereço (?conf=) é de quem monta.
+  {
+    const t = await montar({ detalhes: TODOS, listas: LISTAS, plataforma: 'shopee', query: { execucao: ID_PRONTO } })
     const { s } = t
     assert.equal(s.selecionada.value, ID_PRONTO)
     const antes = t.calls.length
     assert.equal(s.chaveThreema.value, 'marketing.conferencia_shopee')
-    s.trocarPlataforma('ml')
+    await t.trocar('ml')
     assert.equal(s.plataforma.value, 'ml')
     // o atalho do Threema mostra quem recebe o aviso do ML (outro envio)
     assert.equal(s.chaveThreema.value, 'marketing.conferencia_ml')
     assert.equal(s.detalhe.value, null, 'o relatório da Shopee sai na hora')
-    assert.deepEqual(t.routerCalls.at(-1), { query: { aba: 'conferencia', conf: 'ml' } }, '?conf=ml na URL; a execução da Shopee sai')
+    assert.equal(t.routerCalls.length, 0, 'o bloco não escreve o ?conf= (é de quem monta)')
     await esperar()
     await esperar()
     assert.deepEqual(urls(t.calls.slice(antes)), [`GET ${LISTA_URL('ml')}`, `GET ${BASE}/execucoes/${ID_ML}`], 'lista e relatório do ML')
@@ -1096,9 +1224,10 @@ async function plataformas() {
     await s.baixar('xlsx')
     assert.ok(t.calls.some((c) => c.url === `${BASE}/execucoes/${ID_ML}/arquivo/xlsx`))
 
-    // De volta pra Shopee: o ?conf= sai da URL e volta o último pronto da Shopee.
-    s.trocarPlataforma('shopee')
-    assert.deepEqual(t.routerCalls.at(-1), { query: { aba: 'conferencia' } })
+    // De volta pra Shopee: volta o último pronto da Shopee (o ?execucao= do link era da
+    // primeira abertura: na troca não vale mais).
+    await t.trocar('shopee')
+    assert.equal(t.routerCalls.length, 0)
     await esperar()
     await esperar()
     assert.equal(s.selecionada.value, ID_PRONTO)
@@ -1109,19 +1238,8 @@ async function plataformas() {
     assert.equal(t.calls.length, n)
   }
 
-  // A conta e o segmento dos Horários (?horario=, ?seg=) eram do marketplace de
-  // antes: saem na troca feita pela pessoa (o ?seg da Shopee não abre o ML).
-  {
-    const query = { aba: 'conferencia', execucao: ID_PRONTO, horario: 'conta-shopee', seg: 'celular' }
-    const t = await montar({ detalhes: TODOS, listas: LISTAS, query })
-    t.s.trocarPlataforma('ml')
-    assert.deepEqual(t.routerCalls.at(-1), { query: { aba: 'conferencia', conf: 'ml' } }, 'sem ?horario/?seg da Shopee')
-    await esperar()
-    await esperar()
-    t.route.query = { ...t.route.query, horario: 'conta-ml', seg: 'mala' }
-    t.s.trocarPlataforma('amazon')
-    assert.deepEqual(t.routerCalls.at(-1), { query: { aba: 'conferencia', conf: 'amazon' } }, 'nem na Amazon')
-  }
+  // (A limpeza do ?execucao=, ?horario= e ?seg= na troca feita pela pessoa é do
+  // PrecosConferencia: tests/pricing-conferencia-sfc.cjs.)
 
   // ?conf=amazon abre direto na Amazon: afiliados "não se aplica", Ads "aguardando acesso".
   {
@@ -1148,25 +1266,42 @@ async function plataformas() {
     assert.equal(t2.calls[0].url, LISTA_URL('shopee'))
   }
 
-  // Link do Threema de um relatório do ML sem ?conf=: a tela vai pro ML sozinha,
-  // sem ler o relatório de novo, e o seletor passa a ser o do ML.
+  // Link do Threema de um relatório do ML aberto no bloco da Shopee (sem ?conf=): o
+  // bloco avisa quem monta (`outra-plataforma`), que passa a marcar o ML; aqui nada
+  // muda de lugar (nem o endereço: o link continua com o relatório).
   {
-    const t = await montar({ detalhes: TODOS, listas: LISTAS, query: { aba: 'conferencia', execucao: ID_ML_VELHO } })
+    const t = await montar({ detalhes: TODOS, listas: LISTAS, plataforma: 'shopee', query: { execucao: ID_ML_VELHO } })
     const { s } = t
     assert.equal(s.selecionada.value, ID_ML_VELHO)
-    assert.equal(s.plataforma.value, 'ml', 'foi pro marketplace do relatório')
-    assert.deepEqual(t.routerCalls.at(-1), { query: { aba: 'conferencia', execucao: ID_ML_VELHO, conf: 'ml' } }, 'a URL ganha o ?conf=, o link continua')
+    assert.deepEqual(t.emitidos, [['outra-plataforma', 'ml']], 'avisou o marketplace do relatório')
+    assert.equal(s.plataforma.value, 'shopee', 'o bloco não troca sozinho')
+    assert.equal(t.routerCalls.length, 0, 'nem mexe no endereço')
     await esperar()
-    assert.deepEqual(urls(t.calls), [`GET ${LISTA_URL('shopee')}`, `GET ${BASE}/execucoes/${ID_ML_VELHO}`, `GET ${LISTA_URL('ml')}`])
-    assert.deepEqual(s.opcoes.value.map((e) => e.id), [ID_ML, ID_ML_VELHO])
-    assert.equal(s.exec.value.id, ID_ML_VELHO)
-    // O link com a conta dos Horários do ML (?horario=, ?seg=): ir pro ML sozinho não tira.
-    const t1 = await montar({ detalhes: TODOS, listas: LISTAS, query: { aba: 'conferencia', execucao: ID_ML_VELHO, horario: 'conta-ml', seg: 'mala' } })
-    assert.deepEqual(t1.routerCalls.at(-1), { query: { aba: 'conferencia', execucao: ID_ML_VELHO, horario: 'conta-ml', seg: 'mala', conf: 'ml' } })
-    // Com o ?conf= certo no link, nada muda de lugar.
-    const t2 = await montar({ detalhes: TODOS, listas: LISTAS, query: { aba: 'conferencia', conf: 'ml', execucao: ID_ML_VELHO } })
+    assert.deepEqual(urls(t.calls), [`GET ${LISTA_URL('shopee')}`, `GET ${BASE}/execucoes/${ID_ML_VELHO}`])
+    assert.equal(s.plataformaAberta.value, 'ml', 'os textos do que está aberto são os do ML')
+    // O bloco do ML que quem monta abre em seguida (o link continua com o relatório):
+    // lê a lista do ML e o relatório do link, sem avisar nem escrever nada.
+    const t2 = await montar({ detalhes: TODOS, listas: LISTAS, plataforma: 'ml', query: { conf: 'ml', execucao: ID_ML_VELHO } })
     assert.equal(t2.routerCalls.length, 0)
+    assert.deepEqual(t2.emitidos, [])
     assert.deepEqual(urls(t2.calls), [`GET ${LISTA_URL('ml')}`, `GET ${BASE}/execucoes/${ID_ML_VELHO}`])
+    assert.deepEqual(t2.s.opcoes.value.map((e) => e.id), [ID_ML, ID_ML_VELHO])
+    assert.equal(t2.s.exec.value.id, ID_ML_VELHO)
+  }
+
+  // Mais de uma plataforma na tela (`semLink`): o relatório não vem do endereço nem vai para ele.
+  {
+    const t = await montar({ detalhes: TODOS, listas: LISTAS, plataforma: 'ml', semLink: true, query: { conf: 'shopee,ml', execucao: ID_PRONTO } })
+    assert.equal(t.s.selecionada.value, ID_ML, 'o ?execucao= (de outra plataforma) não é lido: abre o último pronto')
+    assert.deepEqual(t.emitidos, [])
+    t.s.escolher(ID_ML_VELHO)
+    await esperar()
+    assert.equal(t.s.selecionada.value, ID_ML_VELHO)
+    assert.equal(t.routerCalls.length, 0, 'a escolha não vai para o endereço')
+    // com uma só, vai (como sempre)
+    const t1 = await montar({ detalhes: TODOS, listas: LISTAS, plataforma: 'ml', query: { conf: 'ml' } })
+    t1.s.escolher(ID_ML_VELHO)
+    assert.deepEqual(t1.routerCalls.at(-1), { query: { conf: 'ml', execucao: ID_ML_VELHO } })
   }
 
   // Execução sem o campo plataforma (API antiga) na aba do ML: vale a aba.
@@ -1220,7 +1355,6 @@ async function plataformas() {
     await esperar()
     assert.equal(t3.s.detalhe.value, null, 'relatório da Shopee descartado')
     assert.equal(t3.s.plataforma.value, 'ml', 'continua no ML')
-    assert.equal(t3.routerCalls.at(-1).query.conf, 'ml')
     soltarListaMl()
     await esperar()
     await esperar()

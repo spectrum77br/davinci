@@ -459,10 +459,13 @@ async def cancelar_execucao(
     return await _detalhe(session, ex)
 
 
-def _arquivo(rel: dict, fmt: str) -> Response:
+def _arquivo(rel: dict, fmt: str, grupo: str | None = None) -> Response:
     ext, media = _ARQUIVOS[fmt]
+    # `grupo` só vale no Excel (o da tela por departamento); os outros formatos
+    # são os dados inteiros do relatório.
+    grupo = grupo if fmt == "xlsx" else None
     if fmt == "xlsx":
-        conteudo: bytes | str = saida.excel(rel).getvalue()
+        conteudo: bytes | str = saida.excel(rel, grupo).getvalue()
     elif fmt == "csv":
         conteudo = saida.csv(rel)
     elif fmt == "md":
@@ -477,7 +480,9 @@ def _arquivo(rel: dict, fmt: str) -> Response:
         content=conteudo,
         media_type=media,
         headers={
-            "Content-Disposition": f'attachment; filename="{saida.nome_arquivo(rel, ext)}"'
+            "Content-Disposition": (
+                f'attachment; filename="{saida.nome_arquivo(rel, ext, grupo)}"'
+            )
         },
     )
 
@@ -495,9 +500,12 @@ async def arquivo_execucao(
     fmt: Literal["xlsx", "csv", "md", "json", "html"],
     session: Annotated[AsyncSession, Depends(get_session)],
     _u: Annotated[User, Depends(_ver)],
+    grupo: Literal["celular", "eletro", "mala"] | None = Query(None),
 ) -> Response:
-    """O relatório congelado em arquivo (o HTML é uma página só, tema claro)."""
-    return _arquivo(await _relatorio(session, execucao_id), fmt)
+    """O relatório congelado em arquivo (o HTML é uma página só, tema claro).
+    `?grupo=` (04/12/2026, só no Excel): a planilha de um departamento da Tabela
+    de Preços — só a coluna dele, como a tela mostra."""
+    return _arquivo(await _relatorio(session, execucao_id), fmt, grupo)
 
 
 @router.get("/execucoes/{execucao_id}/excel/link")

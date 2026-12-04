@@ -38,6 +38,19 @@
  * 08/10/2026: as abas Mercado Livre e Shopee da página saíram; o heatmap de
  * horários de cada uma veio pra cá (MarketingHorarios), embaixo do relatório
  * do mesmo marketplace.
+ *
+ * 04/12/2026 (pedido do Marco): a Conferência saiu do Marketing e virou a
+ * sub-aba "Conferência" da Tabela de Preços (pages/pricing/[tab].vue,
+ * /pricing/conferencia), que é por departamento. Com `departamento` (o slug do
+ * ?dept=), a tela mostra só o grupo dele: uma coluna por semana (a de Celular,
+ * Eletro ou Mala — os mesmos números da coluna dele na planilha de 4), sem o
+ * Geral; os avisos "Sem dados" / "Afiliados incompletos" só com as contas de
+ * onde saem os números dele (Eletro sai das contas de Celular); o Excel pede
+ * ?grupo= ao servidor (a mesma planilha, só com a coluna dele); e os Horários
+ * abrem no segmento dele, sem os botões de segmento. O marketplace, o seletor
+ * de relatório, "Gerar agora", as contas da conferência e o Threema são do
+ * relatório inteiro: não mudam com o departamento. A permissão é a mesma
+ * (`marketing`). Sem `departamento`, a planilha de 4 colunas de antes.
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
@@ -46,13 +59,33 @@ import {
 } from 'lucide-vue-next'
 import { apiErrMsg } from '~/lib/apiError'
 import {
-  ERROS_CONFERENCIA, GRUPOS_PLANILHA, PLATAFORMAS,
-  coletaTerminou, comparadoCom, dataHoraBr, ddmm, horaBr,
-  nomeArquivo, nomeDoCabecalho, planilhaResumo, plataformaValida, rotuloExecucao,
+  ERROS_CONFERENCIA, GRUPOS_PLANILHA,
+  avisosDoGrupo, coletaTerminou, comparadoCom, dataHoraBr, ddmm, grupoDoDepartamento, horaBr,
+  nomeArquivo, nomeDoCabecalho, planilhaResumo, plataformaValida, plataformasDoLink, rotuloExecucao, rotuloGrupo,
   infoPlataforma, rotuloStatusColeta, rotuloStatusExecucao, tituloRelatorio, tomStatusColeta,
   type Coleta, type ContaConferencia, type Cor, type DetalheExecucao, type ExecucaoResumo, type Formato,
   type IntegracaoConferencia, type Plataforma,
 } from '~/lib/conferencia'
+
+// Quem monta é o components/PrecosConferencia.vue (04/12/2026): um destes por
+// plataforma marcada no filtro "Plataforma ▾", um embaixo do outro.
+//  - plataformaFixa: o marketplace deste bloco (quem escolhe é o filtro; se
+//    mudar com o bloco montado, a tela troca para o relatório do novo);
+//  - departamento: o aberto na Tabela de Preços (o slug do ?dept=);
+//  - semLink: com mais de uma plataforma na tela, o relatório e a conta dos
+//    Horários não vão para o endereço (?execucao=, ?horario=) nem saem dele;
+//  - comTitulo: o nome do marketplace na frente da barra (mais de um na tela).
+const props = defineProps<{
+  plataformaFixa?: Plataforma
+  departamento?: string
+  semLink?: boolean
+  comTitulo?: boolean
+}>()
+// O relatório do link é de outro marketplace: quem monta troca a plataforma marcada.
+const emit = defineEmits<{ 'outra-plataforma': [p: Plataforma] }>()
+// O grupo do relatório que este departamento mostra; null = a planilha inteira
+// (sem departamento).
+const grupo = computed(() => grupoDoDepartamento(props.departamento))
 
 const { api } = useApi()
 const toasts = useToasts()
@@ -119,8 +152,8 @@ const COLETA_TXT: Record<Plataforma, { confirmar: string; iniciada: string; anda
 
 // ---------- marketplace (Shopee | Mercado Livre | Amazon)
 
-// ?conf=ml abre direto no Mercado Livre (F5, link). Valor estranho → Shopee.
-const plataforma = ref<Plataforma>(plataformaValida(route.query.conf) ?? 'shopee')
+// O deste bloco; sem ele, a primeira marcada do ?conf= (valor estranho → Shopee).
+const plataforma = ref<Plataforma>(props.plataformaFixa ?? plataformasDoLink(route.query.conf)[0] ?? 'shopee')
 // Os textos do marketplace escolhido ("Mercado Livre", "do Mercado Livre"…).
 const plat = computed(() => infoPlataforma(plataforma.value))
 
@@ -189,9 +222,9 @@ async function carregarDetalhe(id: string, silencioso = false) {
     }
     erroDetalhe.value = null
     // Link do Threema de um relatório do ML aberto na Shopee (ou ao contrário):
-    // a tela vai pro marketplace dele, sem perder o relatório já carregado.
+    // o filtro passa a marcar o marketplace dele (o link continua com o relatório).
     const dele = plataformaValida(r.execucao?.plataforma) ?? plataformaValida(r.relatorio?.plataforma)
-    if (dele && dele !== plataforma.value) adotarPlataforma(dele)
+    if (dele && dele !== plataforma.value) emit('outra-plataforma', dele)
     // Acompanhando a coleta e ela terminou: a lista (seletor e aviso) muda junto.
     if (antes?.id === id && antes.status === 'coletando' && r.execucao?.status !== 'coletando') {
       void carregarLista()
@@ -215,32 +248,16 @@ watch(selecionada, (id) => {
   else detalhe.value = null
 })
 
-/** Escolha da pessoa (seletor, "ver andamento", execução nova): vira link. */
+/** Escolha da pessoa (seletor, "ver andamento", execução nova): vira link (com uma plataforma só na tela). */
 function escolher(id: string) {
   selecionada.value = id
-  void router.replace({ query: { ...route.query, execucao: id } })
+  if (!props.semLink) void router.replace({ query: { ...route.query, execucao: id } })
 }
 
 /**
- * ?conf= da URL: o marketplace (Shopee não escreve nada, é o padrão). Na troca
- * feita pela pessoa (`semExecucao`) saem também a conta e o segmento dos
- * Horários (?horario=, ?seg=): eram do marketplace de antes — o Horários do
- * novo abre no lembrado dele e põe no link se for preciso.
- */
-function queryComPlataforma(p: Plataforma, semExecucao: boolean): Record<string, any> {
-  const query: Record<string, any> = { ...route.query, conf: p }
-  if (p === 'shopee') delete query.conf
-  if (semExecucao) {
-    delete query.execucao
-    delete query.horario
-    delete query.seg
-  }
-  return query
-}
-
-/**
- * A pessoa trocou o marketplace: tudo do outro sai da tela (lista, relatório,
- * acompanhamento, contas) e entra o último relatório pronto deste.
+ * O marketplace deste bloco mudou (quem monta trocou o `plataformaFixa`): tudo
+ * do outro sai da tela (lista, relatório, acompanhamento, contas) e entra o
+ * último relatório pronto deste. O endereço (?conf=) é de quem monta.
  */
 function trocarPlataforma(p: Plataforma) {
   if (p === plataforma.value) return
@@ -256,20 +273,15 @@ function trocarPlataforma(p: Plataforma) {
   detalhe.value = null
   erroDetalhe.value = null
   carregandoDetalhe.value = false
-  void router.replace({ query: queryComPlataforma(p, true) })
   void iniciar('')
 }
+watch(() => props.plataformaFixa, (p) => {
+  if (p) trocarPlataforma(p)
+})
 
-/** O relatório aberto é de outro marketplace (link): só o seletor e a lista acompanham. */
-function adotarPlataforma(p: Plataforma) {
-  plataforma.value = p
-  void router.replace({ query: queryComPlataforma(p, false) })
-  void carregarLista()
-}
-
-// `pedida`: o ?execucao= do link; na troca de marketplace, nenhuma (a URL
-// ainda pode estar com a do outro enquanto o router.replace não termina).
-async function iniciar(pedida = String(route.query.execucao || '')) {
+// `pedida`: o ?execucao= do link; na troca de marketplace e com mais de uma
+// plataforma na tela, nenhuma (o endereço não guarda o relatório de cada uma).
+async function iniciar(pedida = props.semLink ? '' : String(route.query.execucao || '')) {
   const p = plataforma.value
   carregandoLista.value = true
   const lista = await carregarLista()
@@ -482,10 +494,12 @@ async function baixar(fmt: Formato) {
   // O HTML abre numa aba nova, aberta JÁ no clique: depois do await o
   // navegador trata como pop-up e bloqueia.
   const aba = fmt === 'html' ? window.open('', '_blank') : null
-  let nome = nomeArquivo(d.relatorio.semanas, fmt, plataformaAberta.value)
+  // Por departamento, o Excel é o da tela: só a coluna do grupo (?grupo=).
+  const g = fmt === 'xlsx' ? grupo.value : null
+  let nome = nomeArquivo(d.relatorio.semanas, fmt, plataformaAberta.value, g)
   baixando.value = fmt
   try {
-    const blob = await api<Blob>(`${BASE}/execucoes/${encodeURIComponent(d.execucao.id)}/arquivo/${fmt}`, {
+    const blob = await api<Blob>(`${BASE}/execucoes/${encodeURIComponent(d.execucao.id)}/arquivo/${fmt}${g ? `?grupo=${g}` : ''}`, {
       responseType: 'blob',
       onResponse({ response }: { response: Response }) {
         if (response.ok) nome = nomeDoCabecalho(response.headers.get('Content-Disposition')) || nome
@@ -511,7 +525,9 @@ async function baixar(fmt: Formato) {
 
 // A planilha do Resumo (linhas, colunas, textos e cores já prontos). Relatório
 // de antes de 07/10 não tem cliques/pedidos/conversão: essas linhas saem "—".
-const planilha = computed(() => planilhaResumo(rel.value))
+const planilha = computed(() => planilhaResumo(rel.value, grupo.value))
+// Quantas colunas cada semana tem: 4 (Celular · Eletro · Mala · Geral) ou 1 (a do departamento).
+const colunasPorBloco = computed(() => planilha.value?.grupos.length ?? 0)
 // O marketplace do que está aberto: o que o relatório (ou a execução) diz; sem
 // o campo — relatório de antes de 07/10, que é da Shopee —, o do seletor.
 const plataformaAberta = computed<Plataforma>(() =>
@@ -519,12 +535,16 @@ const plataformaAberta = computed<Plataforma>(() =>
 // Blocos de 4 colunas no 2º cabeçalho: uma por semana + a Variação.
 const blocosCab = computed(() => (planilha.value ? planilha.value.semanas.length + 1 : 0))
 
+// Por departamento, só as contas de onde saem os números dele (avisosDoGrupo).
+const avisos = computed(() => avisosDoGrupo(rel.value, grupo.value))
 const semDadosTxt = computed(() =>
-  (rel.value?.contas_sem_dados ?? []).map((c) => `${c.conta} (${rotuloStatusColeta(c.status, plataformaAberta.value)})`).join(', '),
+  avisos.value.semDados.map((c) => `${c.conta} (${rotuloStatusColeta(c.status, plataformaAberta.value)})`).join(', '),
 )
 const afiliadosIncompletosTxt = computed(() =>
-  (rel.value?.afiliados_incompletos ?? []).map((a) => `${a.conta} (até ${ddmm(a.ate)})`).join(', '),
+  avisos.value.afiliadosIncompletos.map((a) => `${a.conta} (até ${ddmm(a.ate)})`).join(', '),
 )
+// Eletro não é conta: os avisos dele são das contas de Celular.
+const deOndeSaiTxt = computed(() => (grupo.value === 'eletro' ? ' (contas de Celular, de onde sai o Eletro)' : ''))
 
 // ---------- contas (quem entra, grupo e nome)
 
@@ -674,45 +694,39 @@ const informarAberto = ref(false)
 
 <template>
   <div class="conferencia min-w-0 space-y-5">
-    <!-- qual marketplace: um relatório por marketplace (07/10/2026). 02/12/2026 (M-239):
-         abas no padrão do tema (.abas-padrao/.aba-padrao/.aba-ativa, globals.css). -->
-    <div class="abas-padrao" role="tablist" aria-label="Marketplace da conferência">
-      <button
-        v-for="p in PLATAFORMAS" :key="p.chave"
-        role="tab" :aria-selected="plataforma === p.chave"
-        class="aba-padrao"
-        :class="plataforma === p.chave && 'aba-ativa'"
-        @click="trocarPlataforma(p.chave)"
-      >
-        {{ p.rotulo }}
-      </button>
-    </div>
-
-    <!-- barra de cima: qual relatório, situação, gerar e Threema -->
+    <!-- barra de cima: qual relatório, situação, gerar e Threema; com mais de uma
+         plataforma na tela, o nome do marketplace na frente -->
     <div class="flex flex-wrap items-center gap-2">
-      <label class="inline-flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-        Relatório
-        <select
-          v-model="selecionada"
-          class="h-8 min-w-0 max-w-[min(24rem,70vw)] rounded-md border bg-background px-2 text-sm text-foreground"
-          aria-label="Escolher o relatório"
-          :disabled="!opcoes.length"
-          @change="(e) => escolher((e.target as HTMLSelectElement).value)"
+      <h3 v-if="comTitulo" class="text-sm font-semibold" data-plataforma-conferencia>{{ plat.rotulo }}</h3>
+      <!-- o lado do relatório encolhe (o seletor corta o texto, até uns 10rem) antes
+           de a barra quebrar: o filtro e o Tipo ficam na mesma linha dele enquanto couber -->
+      <div class="flex min-w-[min(100%,20rem)] flex-1 items-center gap-2">
+        <label class="inline-flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+          Relatório
+          <select
+            v-model="selecionada"
+            class="h-8 min-w-0 max-w-[min(24rem,70vw)] rounded-md border bg-background px-2 text-sm text-foreground"
+            aria-label="Escolher o relatório"
+            :disabled="!opcoes.length"
+            @change="(e) => escolher((e.target as HTMLSelectElement).value)"
+          >
+            <option v-if="!opcoes.length" :value="null">nenhum ainda</option>
+            <option v-for="e in opcoes" :key="e.id" :value="e.id">{{ rotuloExecucao(e) }}</option>
+          </select>
+        </label>
+        <span v-if="exec" class="shrink-0" :class="PILL_EXECUCAO[exec.status] ?? 'pill-muted'">{{ rotuloStatusExecucao(exec.status) }}</span>
+        <button
+          class="btn btn-sm btn-ghost shrink-0 px-1.5"
+          title="recarregar" aria-label="recarregar"
+          :disabled="recarregando || carregandoLista"
+          @click="recarregar"
         >
-          <option v-if="!opcoes.length" :value="null">nenhum ainda</option>
-          <option v-for="e in opcoes" :key="e.id" :value="e.id">{{ rotuloExecucao(e) }}</option>
-        </select>
-      </label>
-      <span v-if="exec" :class="PILL_EXECUCAO[exec.status] ?? 'pill-muted'">{{ rotuloStatusExecucao(exec.status) }}</span>
-      <button
-        class="btn btn-sm btn-ghost px-1.5"
-        title="recarregar" aria-label="recarregar"
-        :disabled="recarregando || carregandoLista"
-        @click="recarregar"
-      >
-        <RefreshCw class="size-3.5" :class="(recarregando || carregandoDetalhe) && 'animate-spin'" />
-      </button>
+          <RefreshCw class="size-3.5" :class="(recarregando || carregandoDetalhe) && 'animate-spin'" />
+        </button>
+      </div>
       <div class="ml-auto flex flex-wrap items-center gap-2">
+        <!-- o filtro "Plataforma ▾" (PrecosConferencia põe na barra do primeiro relatório) -->
+        <slot name="filtro" />
         <template v-if="canEdit">
           <label class="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
             Tipo
@@ -900,6 +914,8 @@ const informarAberto = ref(false)
         <header class="space-y-1">
           <h2 class="flex flex-wrap items-center gap-2 text-lg font-semibold">
             {{ tituloRelatorio(rel.semanas, plataformaAberta) }}
+            <!-- o departamento da Tabela de Preços: os números abaixo são só dele -->
+            <span v-if="grupo" class="pill-info" data-grupo-conferencia>{{ rotuloGrupo(grupo) }}</span>
             <span :class="rel.tipo === 'parcial' ? 'pill-warning' : 'pill-muted'">
               {{ rel.tipo === 'parcial' ? 'semana parcial' : 'semana fechada' }}
             </span>
@@ -914,25 +930,26 @@ const informarAberto = ref(false)
              desse jeito"): categoria + sub-rótulo, cada semana (da mais velha pra mais
              nova) com Celular · Eletro · Mala · Geral (M-23), e a Variação no fim.
              Larga: rola pro lado com as duas colunas de rótulo paradas. -->
-        <div v-if="planilha" class="planilha overflow-x-auto rounded border-[0.75px]">
+        <div v-if="planilha" class="planilha overflow-x-auto rounded border-[0.75px]" :class="colunasPorBloco === 1 && 'um-grupo'">
           <table class="tabela-padrao" aria-label="Resumo da conferência por semana e grupo">
             <thead>
               <tr>
-                <th class="rotulo-cab" colspan="2" rowspan="2" scope="col">Métrica</th>
+                <th class="rotulo-cab" colspan="2" :rowspan="colunasPorBloco > 1 ? 2 : 1" scope="col">Métrica</th>
                 <!-- o texto num span "parado": no celular a célula mesclada (4 colunas) é mais
                      larga que o que sobra ao lado das colunas de rótulo, e a data centrada
                      ficava fora da tela, em cima de números sem semana -->
                 <th
                   v-for="s in planilha.semanas" :key="s.indice"
-                  colspan="4" scope="colgroup" class="semana-cab whitespace-nowrap"
+                  :colspan="colunasPorBloco" scope="colgroup" class="semana-cab whitespace-nowrap"
                 >
                   <span class="semana-txt">{{ s.rotulo }}</span>
                 </th>
-                <th colspan="4" scope="colgroup" class="semana-cab whitespace-nowrap">
+                <th :colspan="colunasPorBloco" scope="colgroup" class="semana-cab whitespace-nowrap">
                   <span class="semana-txt">{{ planilha.variacao }}</span>
                 </th>
               </tr>
-              <tr>
+              <!-- com um grupo só (por departamento) o nome dele está no título: sem a 2ª linha -->
+              <tr v-if="colunasPorBloco > 1">
                 <template v-for="b in blocosCab" :key="b">
                   <th
                     v-for="g in planilha.grupos" :key="`${b}-${g.chave}`"
@@ -997,8 +1014,8 @@ const informarAberto = ref(false)
           v-if="semDadosTxt || afiliadosIncompletosTxt"
           class="space-y-0.5 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400"
         >
-          <p v-if="semDadosTxt"><span class="font-medium">Sem dados:</span> {{ semDadosTxt }}</p>
-          <p v-if="afiliadosIncompletosTxt"><span class="font-medium">Afiliados incompletos:</span> {{ afiliadosIncompletosTxt }}</p>
+          <p v-if="semDadosTxt"><span class="font-medium">Sem dados{{ deOndeSaiTxt }}:</span> {{ semDadosTxt }}</p>
+          <p v-if="afiliadosIncompletosTxt"><span class="font-medium">Afiliados incompletos{{ deOndeSaiTxt }}:</span> {{ afiliadosIncompletosTxt }}</p>
         </div>
       </div>
     </div>
@@ -1006,7 +1023,10 @@ const informarAberto = ref(false)
     <!-- horários dos anúncios (08/10/2026): o heatmap que ficou das abas Shopee e
          Mercado Livre, embaixo do relatório do mesmo marketplace — aparece mesmo
          sem relatório. A Amazon não tem. -->
-    <MarketingHorarios v-if="plataforma === 'shopee' || plataforma === 'ml'" :plataforma="plataforma" />
+    <MarketingHorarios
+      v-if="plataforma === 'shopee' || plataforma === 'ml'"
+      :plataforma="plataforma" :segmento-fixo="grupo" :sem-link="semLink"
+    />
 
     <!-- contas: quem entra, em que grupo e com que nome (só quem edita) -->
     <section v-if="canEdit" class="rounded-xl border bg-card">
@@ -1220,11 +1240,15 @@ const informarAberto = ref(false)
 .planilha tbody .cat.ultima { border-bottom-width: 0; }
 /* 16px no início de cada semana (e da Variação), no lugar da linha de grupo: no cabeçalho
    a data e o 1º grupo; no corpo a 1ª de cada 4 células de número (os rótulos são th) */
-.planilha thead th.semana-cab,
-.planilha thead tr:nth-child(2) > th:nth-of-type(4n + 1),
-.planilha tbody td:nth-of-type(4n + 1) {
+.planilha:not(.um-grupo) thead th.semana-cab,
+.planilha:not(.um-grupo) thead tr:nth-child(2) > th:nth-of-type(4n + 1),
+.planilha:not(.um-grupo) tbody td:nth-of-type(4n + 1) {
   padding-left: calc(0.6rem + 16px);
 }
+/* por departamento (04/12/2026): uma coluna por semana, já separadas — sem o recuo de
+   grupo, e a coluna com largura para o número não encostar no vizinho */
+.planilha.um-grupo th.semana-cab,
+.planilha.um-grupo td { min-width: 8.5rem; }
 
 /* corpo: números no centro; negrito só na coluna Geral */
 .planilha td.num,
@@ -1282,9 +1306,9 @@ const informarAberto = ref(false)
      duas colunas paradas não comerem a tela dos números */
   .planilha th,
   .planilha td { padding: 0.35rem 0.45rem; }
-  .planilha thead th.semana-cab,
-  .planilha thead tr:nth-child(2) > th:nth-of-type(4n + 1),
-  .planilha tbody td:nth-of-type(4n + 1) { padding-left: calc(0.45rem + 16px); }
+  .planilha:not(.um-grupo) thead th.semana-cab,
+  .planilha:not(.um-grupo) thead tr:nth-child(2) > th:nth-of-type(4n + 1),
+  .planilha:not(.um-grupo) tbody td:nth-of-type(4n + 1) { padding-left: calc(0.45rem + 16px); }
   .planilha .sub { white-space: normal; }
   /* data à esquerda, grudada só pela esquerda, e o "Variação (…)" quebrando em
      linhas: mais largo que o que sobra da tela, ele escorregava pra baixo das

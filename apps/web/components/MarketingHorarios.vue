@@ -38,9 +38,14 @@ import { AlertTriangle, Clock, Loader2 } from 'lucide-vue-next'
 import { apiErrMsg } from '~/lib/apiError'
 
 type PlataformaHorario = 'shopee' | 'ml'
-const props = defineProps<{ plataforma: PlataformaHorario }>()
-
 type Segmento = 'mala' | 'celular' | 'eletro'
+// 04/12/2026: dentro da Tabela de Preços › Conferência o segmento é o do
+// departamento aberto (`segmentoFixo`): os botões de segmento somem, a lista é
+// só a dele e o link guarda só a conta (?horario=; o ?dept= já diz o segmento).
+// `semLink` (04/12/2026): com mais de uma plataforma na tela da Conferência, a
+// conta aberta não vai para o endereço (?horario=) nem sai dele; fica só a lembrança.
+const props = defineProps<{ plataforma: PlataformaHorario; segmentoFixo?: Segmento | null; semLink?: boolean }>()
+
 type Conta = {
   id: string
   name: string
@@ -144,8 +149,15 @@ function escolhaInicial(
 ): { seg: Segmento; id: string | null } {
   const achar = (id: unknown) => (typeof id === 'string' && id ? todas.find((c) => c.id === id) : undefined)
   const primeira = (seg: Segmento) => todas.find((c) => noSegmento(c, seg))?.id ?? null
-  const segUrl = segmentoValido(route.query.seg)
-  const daUrl = achar(String(route.query.horario || ''))
+  // Segmento fixo (o departamento da Tabela de Preços): a conta do link ou a
+  // lembrada, se for dele; senão a primeira dele.
+  const fixo = props.segmentoFixo
+  if (fixo) {
+    const candidatas = [achar(horarioDoLink()), comLembranca ? achar(lembradas.value[p]) : undefined]
+    return { seg: fixo, id: candidatas.find((c) => c && noSegmento(c, fixo))?.id ?? primeira(fixo) }
+  }
+  const segUrl = props.semLink ? null : segmentoValido(route.query.seg)
+  const daUrl = achar(horarioDoLink())
   if (daUrl) return { seg: segUrl && noSegmento(daUrl, segUrl) ? segUrl : daUrl.segmento, id: daUrl.id }
   const segLembrado = comLembranca ? (segmentosLembrados.value[p] ?? null) : null
   const lembrada = comLembranca ? achar(lembradas.value[p]) : undefined
@@ -157,13 +169,32 @@ function escolhaInicial(
   return { seg, id: primeira(seg) }
 }
 
+/** A conta do ?horario=; com `semLink`, o endereço não diz nada. */
+function horarioDoLink(): string {
+  return props.semLink ? '' : String(route.query.horario || '')
+}
+
 function nomeLimpo(n: unknown): string {
   return String(n ?? '').replace(/[\s\u200b-\u200d\u2060\ufeff]+/g, ' ').trim()
 }
 
 function lembrar(p: PlataformaHorario, seg: Segmento, id: string | null) {
-  segmentosLembrados.value = { ...segmentosLembrados.value, [p]: seg }
+  // Com o segmento fixo, quem escolhe o segmento é o departamento: não fica lembrado.
+  if (!props.segmentoFixo) segmentosLembrados.value = { ...segmentosLembrados.value, [p]: seg }
   if (id) lembradas.value = { ...lembradas.value, [p]: id }
+}
+
+/** O link com a conta e o segmento (?horario=, ?seg=); com o segmento fixo, sem o ?seg=. */
+function queryDoLink(seg: Segmento, id: string | null): Record<string, any> {
+  const query: Record<string, any> = { ...route.query, seg }
+  if (props.segmentoFixo) delete query.seg
+  if (id) query.horario = id
+  else delete query.horario
+  return query
+}
+/** Põe no endereço o que está na tela; com `semLink`, não escreve. */
+function porNoLink(seg: Segmento, id: string | null) {
+  if (!props.semLink) void router.replace({ query: queryDoLink(seg, id) })
 }
 
 // Trocou de marketplace no meio da leitura: a lista velha não escreve na tela.
@@ -192,12 +223,7 @@ async function carregarContas() {
     // na tela, pra F5 e link copiado abrirem o mesmo. Abrir pelo link, ou sem
     // link nem lembrança, não escreve nada.
     const doLink = escolhaInicial(contas.value, p, false)
-    if (doLink.seg !== seg || doLink.id !== id) {
-      const query: Record<string, any> = { ...route.query, seg }
-      if (id) query.horario = id
-      else delete query.horario
-      void router.replace({ query })
-    }
+    if (doLink.seg !== seg || doLink.id !== id) porNoLink(seg, id)
   } catch (e: any) {
     if (minha !== geracaoContas) return
     erroContas.value = apiErrMsg(e)
@@ -214,11 +240,20 @@ function escolherSegmento(seg: Segmento) {
   const id = atual && noSegmento(atual, seg) ? atual.id : (lista.value[0]?.id ?? null)
   contaId.value = id
   lembrar(props.plataforma, seg, id)
-  const query: Record<string, any> = { ...route.query, seg }
-  if (id) query.horario = id
-  else delete query.horario
-  void router.replace({ query })
+  porNoLink(seg, id)
 }
+
+// Trocou o departamento na Tabela de Preços: a lista passa a ser a do segmento
+// dele, na conta aberta se ela for dele, senão na primeira.
+watch(() => props.segmentoFixo, (fixo) => {
+  if (!fixo || !contasCarregadas.value || fixo === segmento.value) return
+  segmento.value = fixo
+  const atual = conta.value
+  const id = atual && noSegmento(atual, fixo) ? atual.id : (lista.value[0]?.id ?? null)
+  contaId.value = id
+  lembrar(props.plataforma, fixo, id)
+  porNoLink(fixo, id)
+})
 
 /** Clique na conta da lista: fica lembrada e vai pro link (?horario= e ?seg=). */
 function escolherConta(id: string) {
@@ -227,7 +262,7 @@ function escolherConta(id: string) {
   if (!noSegmento(c, segmento.value)) segmento.value = c.segmento
   contaId.value = id
   lembrar(props.plataforma, segmento.value, id)
-  void router.replace({ query: { ...route.query, horario: id, seg: segmento.value } })
+  porNoLink(segmento.value, id)
 }
 
 // ---------- saldo de Ads (só Shopee)
@@ -472,14 +507,14 @@ onMounted(() => {
     <div class="flex flex-wrap items-center gap-x-2 gap-y-2">
       <Clock class="size-4 shrink-0 text-primary" />
       <h2 class="text-base font-semibold">Horários dos anúncios</h2>
-      <span class="text-xs text-muted-foreground">— escolha o segmento e clique na conta</span>
+      <span class="text-xs text-muted-foreground">{{ segmentoFixo ? '— clique na conta' : '— escolha o segmento e clique na conta' }}</span>
       <div class="ml-auto flex min-w-0 items-center gap-2">
         <span v-if="salvando > 0" class="inline-flex items-center gap-1 text-xs text-muted-foreground">
           <Loader2 class="size-3.5 animate-spin" /> salvando…
         </span>
         <!-- 02/12/2026 (M-239): abas no padrão do tema (.abas-padrao/.aba-padrao/.aba-ativa, globals.css) -->
         <div
-          v-if="contas.length > 0"
+          v-if="contas.length > 0 && !segmentoFixo"
           class="abas-padrao"
           role="tablist"
           aria-label="Segmento das contas"

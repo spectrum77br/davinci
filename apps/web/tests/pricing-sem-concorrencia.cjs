@@ -38,10 +38,11 @@ const navigateTo = (to, opts) => { navegacoes.push({ to, opts }); return 'redire
 const useAuthStore = () => ({ user: { role: 'admin', permissions: {} } })
 const { TABS, META } = new Function('navigateTo', 'useAuthStore', `${compiled.outputText}\nreturn { TABS, META }`)(navigateTo, useAuthStore)
 
-// As abas dos departamentos (M-219/M-222, 01/12/2026: + Tarefas e Resumo; a
-// Concorrência continua fora — tests/pricing-tarefas-subaba.cjs confere as novas).
-assert.deepEqual(TABS.map((t) => t.label), ['Tabela de Preços', 'Contas', 'Produtos', 'Tarefas', 'Resumo'])
-assert.deepEqual(TABS.map((t) => t.key), ['tabela', 'contas', 'produtos', 'tarefas', 'resumo'])
+// As abas dos departamentos (04/12/2026: Tarefas e Resumo subiram para a linha de cima e
+// entrou a Conferência; a Concorrência continua fora — tests/pricing-tarefas-subaba.cjs
+// confere as fileiras).
+assert.deepEqual(TABS.map((t) => t.label), ['Tabela de Preços', 'Contas', 'Produtos', 'Conferência'])
+assert.deepEqual(TABS.map((t) => t.key), ['tabela', 'contas', 'produtos', 'conferencia'])
 
 // A permissão da página: Tabela de Preços (ou, desde o item 6, Faturamento).
 assert.deepEqual(META.permissionAny[0], { resource: 'tabela_precos', action: 'view' })
@@ -57,7 +58,7 @@ assert.deepEqual(navegacoes, [{
   to: { path: '/pricing/tabela', query: { dept: 'mala' }, hash: '' }, opts: { replace: true },
 }])
 navegacoes.length = 0
-for (const tab of ['tabela', 'contas', 'produtos']) {
+for (const tab of ['tabela', 'contas', 'produtos', 'conferencia', 'tarefas', 'resumo']) {
   assert.equal(redireciona({ params: { tab }, query: {}, hash: '' }), undefined, `/pricing/${tab} is untouched`)
 }
 assert.deepEqual(navegacoes, [])

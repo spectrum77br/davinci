@@ -35,8 +35,9 @@ const conta = (txt, re) => (txt.match(re) || []).length
 
 // ------------------------------------------------------------------ abas
 const ABAS = {
-  'pages/marketing.vue': 5,
-  'components/MarketingConferencia.vue': 1, // v-for das plataformas
+  // 04/12/2026: a Conferência saiu do Marketing (4 abas) e virou sub-aba da Tabela de Preços;
+  // a fileira Shopee | Mercado Livre | Amazon dela deu lugar ao filtro de caixinha "Plataforma ▾".
+  'pages/marketing.vue': 4,
   'components/MarketingRoteiros.vue': 3,
   'components/MarketingDesempenho.vue': 3, // Todas as marcas, v-for das marcas, v-for dos dias
   'components/MarketingDesempenhoVideos.vue': 1,
@@ -82,9 +83,10 @@ for (const rel of ['pages/conciliacao.vue', 'pages/financeiro/consorcio.vue', 'c
   }
 }
 
-// ------------------------------------------------------------------ Marketing › Conferência
+// ------------------------------------------------------------------ Conferência (era Marketing › Conferência)
 {
   const t = tplDe('components/MarketingConferencia.vue')
+  assert.ok(!t.includes('abas-padrao') && !t.includes('role="tablist"'), 'sem fileira de abas: a plataforma é o filtro de caixinha')
   assert.equal(conta(t, /<table class="tabela-padrao/g), 3, 'lojas coletando, planilha e contas na .tabela-padrao')
   assert.equal(conta(t, /overflow-x-auto rounded border-\[0\.75px\]/g), 3, 'UMA moldura, a de fora')
   assert.ok(!t.includes('table-card'), 'sem .table-card')

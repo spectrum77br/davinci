@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 
-// Abas: Conferência | Criativos | Roteiros | Desempenho | Lives.
+// Abas: Criativos | Roteiros | Desempenho | Lives.
 //
 // 08/10/2026: as abas Mercado Livre e Shopee (os painéis de Ads: tabelas de
 // 7/30 dias, gráfico Evolução, agenda automática, Oferta Relâmpago, alertas de
@@ -9,11 +9,17 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 // heatmap de horários ficou, dentro da Conferência, embaixo do relatório do
 // mesmo marketplace (components/MarketingHorarios.vue).
 //
-// Permissões: "marketing" (view) = Conferência; "marketing_criativos" = abas
-// Criativos, Roteiros e Desempenho. A aba Roteiros pendura no MESMO recurso de
-// Criativos (migration 0299): recurso novo nasceria False pra todo mundo menos
-// admin, e não existe migration de backfill de permissão neste repositório.
-// Pelo mesmo motivo a Conferência pendura em "marketing". A aba Lives
+// 04/12/2026 (pedido do Marco): a Conferência saiu daqui e virou a sub-aba
+// "Conferência" da Tabela de Preços (/pricing/conferencia, por departamento),
+// com os Horários junto. A permissão dela continua `marketing` (view). Os
+// endereços antigos (?aba=conferencia, ?aba=ml, ?aba=shopee — o link do aviso
+// do Threema é ?aba=conferencia&execucao=<id>) levam para lá pelo middleware
+// abaixo, e quem só tem `marketing` também (aqui não sobrou aba para ele).
+//
+// Permissões: "marketing_criativos" = abas Criativos, Roteiros e Desempenho.
+// A aba Roteiros pendura no MESMO recurso de Criativos (migration 0299):
+// recurso novo nasceria False pra todo mundo menos admin, e não existe
+// migration de backfill de permissão neste repositório. A aba Lives
 // (03/11/2026, gravação das lives da Shopee/TikTok) também fica em Criativos.
 const canCriativos = useCan('marketing_criativos', 'view')
 // 03/12/2026: `marketing_lives` abre SÓ a aba Lives (londres, marrocos e israel
@@ -21,26 +27,19 @@ const canCriativos = useCan('marketing_criativos', 'view')
 // tem Criativos continua vendo a aba Lives como antes.
 const canLivesSo = useCan('marketing_lives', 'view')
 const canLives = computed(() => canCriativos.value || canLivesSo.value)
-const canConferencia = useCan('marketing', 'view')
 const route = useRoute()
 const router = useRouter()
 
-type Aba = 'conferencia' | 'criativos' | 'roteiros' | 'desempenho' | 'lives'
-// ?aba= abre a aba direto (o aviso do Threema manda pra ?aba=conferencia&execucao=<id>).
-// Aba que a pessoa não pode ver cai no padrão. Os links antigos ?aba=ml e
-// ?aba=shopee caem na Conferência (o middleware abaixo já trocou pra
-// ?aba=conferencia, com ?conf=ml no Mercado Livre).
+type Aba = 'criativos' | 'roteiros' | 'desempenho' | 'lives'
+// ?aba= abre a aba direto. Aba que a pessoa não pode ver cai no padrão.
 function abaDaUrl(): Aba | null {
   const q = String(route.query.aba || '')
-  if ((q === 'conferencia' || q === 'ml' || q === 'shopee') && canConferencia.value) return 'conferencia'
   if ((q === 'criativos' || q === 'roteiros' || q === 'desempenho') && canCriativos.value) return q
   if (q === 'lives' && canLives.value) return 'lives'
   return null
 }
-// Quem vê o Marketing abre na Conferência; quem só tem Criativos, em Criativos.
+// Abre em Criativos; quem só tem a permissão de Lives cai direto nela.
 function abaPadrao(): Aba {
-  if (canConferencia.value) return 'conferencia'
-  // Quem só tem a permissão de Lives cai direto nela.
   return canCriativos.value ? 'criativos' : canLives.value ? 'lives' : 'criativos'
 }
 const aba = ref<Aba>(abaDaUrl() ?? abaPadrao())
@@ -56,35 +55,41 @@ function abrirRoteiro(id: string) {
 }
 
 onMounted(async () => {
-  if (!canCriativos.value && !canConferencia.value && !canLives.value) await navigateTo('/403')
+  if (!canCriativos.value && !canLives.value) await navigateTo('/403')
 })
 
-// A aba vai pra URL (?aba=), pra dar F5 e mandar link. O id da execução, o
-// marketplace da Conferência (?conf=ml) e a conta e o segmento dos horários
-// (?horario=, ?seg=) só valem lá dentro: saem junto quando a aba muda.
+// A aba vai pra URL (?aba=), pra dar F5 e mandar link.
 watch(aba, (a) => {
-  const query: Record<string, any> = { ...route.query, aba: a }
-  if (a !== 'conferencia') {
-    delete query.execucao
-    delete query.conf
-    delete query.horario
-    delete query.seg
-  }
-  void router.replace({ query })
+  void router.replace({ query: { ...route.query, aba: a } })
 })
 
 definePageMeta({
-  // Links antigos das abas removidas: ?aba=ml → Conferência do Mercado Livre;
-  // ?aba=shopee → Conferência da Shopee. Troca a URL antes da tela montar,
-  // porque a Conferência lê o ?conf= uma vez só, quando nasce.
+  // 04/12/2026: a Conferência mora em /pricing/conferencia. Os endereços dela
+  // daqui levam para lá, com o que o link trazia (o relatório ?execucao=, o
+  // marketplace ?conf= e a conta dos Horários ?horario=):
+  //  - ?aba=conferencia (o link do aviso do Threema) e os mais antigos ?aba=ml
+  //    (Conferência do Mercado Livre) e ?aba=shopee (da Shopee);
+  //  - /marketing sem aba (ou com uma que a pessoa não vê) para quem só tem a
+  //    permissão `marketing`: aqui não sobrou aba para ele, a tela dele é lá.
+  // Quem não tem `marketing` e abre um link velho da Conferência fica aqui, na
+  // aba padrão dele (lá o middleware o devolveria).
   middleware: [
     (to) => {
-      const velha = to.query.aba
-      if (velha !== 'ml' && velha !== 'shopee') return
-      const query: Record<string, any> = { ...to.query, aba: 'conferencia' }
+      const u = useAuthStore().user
+      const admin = u?.role === 'admin'
+      const tem = (r: string) => admin || (u?.permissions as any)?.[r]?.view === true
+      if (!u || !tem('marketing')) return
+      const velha = String(to.query.aba || '')
+      const daConferencia = velha === 'conferencia' || velha === 'ml' || velha === 'shopee'
+      const temAbaAqui = tem('marketing_criativos') || tem('marketing_lives')
+      if (!daConferencia && temAbaAqui) return
+      const query: Record<string, any> = { ...to.query }
+      delete query.aba
+      // O segmento dos Horários agora é o departamento (?dept=).
+      delete query.seg
       if (velha === 'ml') query.conf = 'ml'
-      else delete query.conf
-      return navigateTo({ path: to.path, query, hash: to.hash }, { replace: true })
+      else if (velha === 'shopee') delete query.conf
+      return navigateTo({ path: '/pricing/conferencia', query, hash: to.hash }, { replace: true })
     },
   ],
 })
@@ -97,20 +102,13 @@ definePageMeta({
          as abas), sem símbolo. As abas só com o nome; 16px delas até o conteúdo da aba. -->
     <PageHeader title="Marketing" />
 
-    <!-- Abas: cada uma aparece conforme a permissão (marketing / marketing_criativos). -->
+    <!-- Abas: cada uma aparece conforme a permissão (marketing_criativos / marketing_lives). -->
     <!-- 02/12/2026 (M-239): abas no padrão do tema (.abas-padrao/.aba-padrao/.aba-ativa,
          globals.css): botões de 34px, a ativa na cor do tema, sem o fundo cinza em volta. -->
-    <div v-if="canConferencia || canCriativos || canLives" class="flex max-w-full">
+    <div v-if="canCriativos || canLives" class="flex max-w-full">
       <div class="abas-padrao">
-        <!-- Conferência: o relatório semanal Celular · Eletro · Mala de segunda e
-             quarta, um por marketplace (Shopee | Mercado Livre | Amazon lá dentro),
-             com os horários dos anúncios da Shopee e do Mercado Livre embaixo. -->
-        <button v-if="canConferencia"
-          class="aba-padrao"
-          :class="aba === 'conferencia' && 'aba-ativa'"
-          @click="aba = 'conferencia'">
-          Conferência
-        </button>
+        <!-- A Conferência (o relatório semanal Celular · Eletro · Mala) saiu daqui em
+             04/12/2026: é a sub-aba "Conferência" da Tabela de Preços. -->
         <button v-if="canCriativos"
           class="aba-padrao"
           :class="aba === 'criativos' && 'aba-ativa'"
@@ -143,9 +141,8 @@ definePageMeta({
       </div>
     </div>
 
-    <MarketingConferencia v-if="aba === 'conferencia' && canConferencia" />
     <MarketingCriativos
-      v-else-if="aba === 'criativos' && canCriativos"
+      v-if="aba === 'criativos' && canCriativos"
       @abrir-roteiro="abrirRoteiro"
     />
     <MarketingRoteiros

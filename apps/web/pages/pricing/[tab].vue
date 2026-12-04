@@ -30,24 +30,31 @@ definePageMeta({
     // Mala (ordem da M-23), em /pricing/faturamento. Quem só tem a permissão
     // Faturamento entra direto nele (sem os departamentos); quem não tem Faturamento e
     // abre o link dele cai na Tabela de Preços.
+    // 04/12/2026: a Conferência (antes Marketing › Conferência) é a sub-aba
+    // /pricing/conferencia e continua na permissão `marketing`. Quem só tem
+    // ela entra direto nela e não vê mais nada da Tabela de Preços; quem não a
+    // tem e abre o link dela cai no que pode ver.
     (to) => {
       const u = useAuthStore().user
       if (!u || u.role === 'admin') return
-      const tem = (r: 'tabela_precos' | 'faturamento') => u.permissions?.[r]?.view === true
+      const tem = (r: 'tabela_precos' | 'faturamento' | 'marketing') => u.permissions?.[r]?.view === true
       const query = to.query
-      if (to.params.tab === 'faturamento' && !tem('faturamento')) {
-        return navigateTo({ path: '/pricing/tabela', query }, { replace: true })
-      }
-      if (to.params.tab !== 'faturamento' && !tem('tabela_precos')) {
-        return navigateTo({ path: '/pricing/faturamento', query }, { replace: true })
-      }
+      const ir = (tab: string) => navigateTo({ path: `/pricing/${tab}`, query }, { replace: true })
+      // Para onde vai quem não pode ver a aba pedida: a 1ª que ele vê.
+      const outra = tem('tabela_precos') ? 'tabela' : tem('faturamento') ? 'faturamento' : 'conferencia'
+      const tab = to.params.tab
+      if (tab === 'conferencia') return tem('marketing') ? undefined : ir(outra)
+      if (tab === 'faturamento') return tem('faturamento') ? undefined : ir(outra)
+      if (!tem('tabela_precos')) return ir(outra)
     },
   ],
   // Até 13/11/2026 só tabela_precos. O Faturamento saiu do menu e virou botão
-  // daqui, então quem tinha só Faturamento continua chegando nele.
+  // daqui, então quem tinha só Faturamento continua chegando nele. 04/12/2026:
+  // o mesmo para quem só tem a Conferência (`marketing`).
   permissionAny: [
     { resource: 'tabela_precos', action: 'view' },
     { resource: 'faturamento', action: 'view' },
+    { resource: 'marketing', action: 'view' },
   ],
 })
 
@@ -59,20 +66,39 @@ definePageMeta({
 // depois dela; as duas são componentes (PrecosTarefas e
 // PrecosResumo), por departamento como as outras.
 // M-395 (03/12/2026): as abas só com o nome — sem símbolo e sem contagem.
-type Tab = 'tabela' | 'contas' | 'produtos' | 'tarefas' | 'resumo' | 'faturamento'
+// 04/12/2026 (pedido do Marco): "Tarefas" e "Resumo" subiram para a linha dos
+// departamentos, ao lado de "Faturamento" (o Resumo se baseia nas Tarefas e sobe
+// junto): como ele, não são de um departamento — mostram as tarefas de todos,
+// com o filtro Departamento ▾ dentro — e as sub-abas somem enquanto um dos três
+// está escolhido. No lugar delas entrou a sub-aba "Conferência" (o relatório
+// que era Marketing › Conferência), por departamento como as outras.
+type Tab = 'tabela' | 'contas' | 'produtos' | 'conferencia' | 'tarefas' | 'resumo' | 'faturamento'
 
 const TABS: { key: Tab; label: string }[] = [
   { key: 'tabela', label: 'Tabela de Preços' },
   { key: 'contas', label: 'Contas' },
   { key: 'produtos', label: 'Produtos' },
-  { key: 'tarefas', label: 'Tarefas' },
-  { key: 'resumo', label: 'Resumo' },
+  { key: 'conferencia', label: 'Conferência' },
 ]
+// Os botões da linha de cima que não são departamento (e não têm sub-abas).
+const ABAS_DE_CIMA: Tab[] = ['faturamento', 'tarefas', 'resumo']
 
+// Quem vê o quê na linha dos botões: os departamentos (e as sub-abas Tabela de
+// Preços, Contas e Produtos) são da Tabela de Preços; o botão Faturamento, da
+// permissão Faturamento.
+const podePrecos = useCan('tabela_precos', 'view')
+const podeFaturamento = useCan('faturamento', 'view')
 // Tarefas só para quem tem o ver da permissão tabela_precos_tarefas (admin
-// sempre); o Resumo, para todos que veem a Tabela de Preços (a página já pede).
+// sempre); o Resumo, para todos que veem a Tabela de Preços. As duas regras
+// são as de antes de subirem (eram sub-abas, então já pediam a Tabela de Preços).
 const podeTarefas = useCan('tabela_precos_tarefas', 'view')
-const abasVisiveis = computed(() => TABS.filter((t) => t.key !== 'tarefas' || podeTarefas.value))
+const verTarefas = computed(() => podePrecos.value && podeTarefas.value)
+const verResumo = computed(() => podePrecos.value)
+// A Conferência continua na permissão dela (`marketing`, a mesma da API): quem
+// via em Marketing › Conferência vê aqui, e quem vê a Tabela de Preços sem ela
+// não ganha a aba.
+const podeConferencia = useCan('marketing', 'view')
+const abasVisiveis = computed(() => TABS.filter((t) => (t.key === 'conferencia' ? podeConferencia.value : podePrecos.value)))
 
 const route = useRoute()
 const router = useRouter()
@@ -82,12 +108,27 @@ const tab = computed<Tab>(() => {
   const t = route.params.tab as string
   if (t === 'faturamento') return 'faturamento'
   // /pricing/tarefas sem a permissão cai na Tabela, como uma aba que não existe.
-  return (abasVisiveis.value.find((x) => x.key === t)?.key ?? 'tabela') as Tab
+  if (t === 'tarefas' && verTarefas.value) return 'tarefas'
+  if (t === 'resumo' && verResumo.value) return 'resumo'
+  // Aba que não existe (ou que a pessoa não vê): a 1ª que ela vê.
+  return (abasVisiveis.value.find((x) => x.key === t)?.key ?? abasVisiveis.value[0]?.key ?? 'tabela') as Tab
 })
+// Um botão da linha de cima que não é departamento está escolhido: nenhum
+// departamento fica marcado e as sub-abas somem.
+const abaDeCima = computed(() => ABAS_DE_CIMA.includes(tab.value))
+
+// O que só vale dentro da Conferência (o marketplace, o relatório aberto e a
+// conta dos Horários): sai do link junto com ela.
+const SO_DA_CONFERENCIA = ['conf', 'execucao', 'horario', 'seg']
+function queryPara(t: Tab): Record<string, any> {
+  const query: Record<string, any> = { ...route.query }
+  if (t !== 'conferencia') for (const k of SO_DA_CONFERENCIA) delete query[k]
+  return query
+}
 
 function setTab(t: Tab) {
   // Preserve the active department (?dept=) when switching sub-tabs.
-  router.push({ path: `/pricing/${t}`, query: { ...route.query } })
+  router.push({ path: `/pricing/${t}`, query: queryPara(t) })
 }
 
 // Ajuda da tela (M-18, 23/11/2026): o "?" da barra do topo abre este texto num
@@ -216,11 +257,6 @@ const AJUDA_CONTAS = {
   ],
 }
 useAjuda(() => (tab.value === 'tabela' ? AJUDA_TABELA : tab.value === 'contas' ? AJUDA_CONTAS : null))
-
-// Quem vê o quê na linha dos botões: os departamentos (e as sub-abas) são da
-// Tabela de Preços; o botão Faturamento, da permissão Faturamento.
-const podePrecos = useCan('tabela_precos', 'view')
-const podeFaturamento = useCan('faturamento', 'view')
 
 const canEditContas = useCan('tabela_precos_contas', 'edit')
 const canDeleteContas = useCan('tabela_precos_contas', 'delete')
@@ -471,27 +507,33 @@ const department = computed<DeptKey>({
     return DEPARTMENTS.value.some((d) => d.value === v) ? v : 'celular'
   },
   set(v) {
-    // Com o Faturamento aberto, escolher um departamento volta para a Tabela
-    // de Preços daquele departamento.
-    if (tab.value === 'faturamento') {
-      router.push({ path: '/pricing/tabela', query: { ...route.query, dept: v } })
+    // Com o Faturamento, as Tarefas ou o Resumo abertos, escolher um
+    // departamento volta para a Tabela de Preços daquele departamento (quem só
+    // vê a Conferência, para ela).
+    if (abaDeCima.value) {
+      const destino = abasVisiveis.value[0]?.key ?? 'tabela'
+      router.push({ path: `/pricing/${destino}`, query: { ...queryPara(destino), dept: v } })
       return
     }
     router.replace({ path: route.path, query: { ...route.query, dept: v } })
   },
 })
 
-// O departamento aberto para as sub-abas Tarefas e Resumo (M-219/M-222): o
-// slug do ?dept= (department), com que as listas leem — quem vê a Tabela de
-// Preços sem a permissão segmentos não lê /api/segments e fica sem o id —, o
-// id da raiz em /api/segments (o segment_id das contas, para criar a tarefa)
-// e o nome do botão.
-const segmentoAtualId = computed(
-  () => allSegments.value.find((s) => s.parent_id === null && s.slug === department.value)?.id ?? '',
-)
+// O nome do botão do departamento aberto (a Conferência mostra no aviso do
+// departamento sem conferência).
 const departamentoAtualNome = computed(
   () => DEPARTMENTS.value.find((d) => d.value === department.value)?.label ?? '',
 )
+// Os departamentos para as Tarefas e o Resumo (04/12/2026: as duas subiram e
+// mostram todos, com o filtro Departamento ▾): o slug do botão, com que as
+// listas leem — quem vê a Tabela de Preços sem a permissão segmentos não lê
+// /api/segments e fica sem o id —, o nome do botão e o id da raiz em
+// /api/segments (o segment_id das contas, para criar a tarefa).
+const departamentosDasTarefas = computed(() => DEPARTMENTS.value.map((d) => ({
+  slug: d.value,
+  nome: d.label,
+  segmentId: allSegments.value.find((s) => s.parent_id === null && s.slug === d.value)?.id ?? '',
+})))
 
 // M-395 (03/12/2026): saiu o "Tarefas (N)" — a leitura da lista de tarefas ao
 // abrir a página só servia a esse número. A aba aparece pela permissão
@@ -6500,10 +6542,12 @@ function tabelaBadgeClass(p: PricingProduct): string {
 // Quem só tem Faturamento não carrega nada da Tabela de Preços (a API
 // recusaria). No Faturamento, só os departamentos e as contas, que os botões
 // "Celular (N contas)" mostram; produtos e integrações são das sub-abas.
+// 04/12/2026: Tarefas e Resumo (botões de cima, como o Faturamento) também só
+// precisam dos departamentos; a Conferência (sub-aba) lê tudo dela sozinha.
 if (podePrecos.value) {
   await loadSegments()
   await loadAccounts()
-  if (tab.value !== 'faturamento') {
+  if (!abaDeCima.value && tab.value !== 'conferencia') {
     await loadProducts()
     await loadIntegrations()
   }
@@ -6652,13 +6696,14 @@ watch(department, async () => {
          escolhida na cor do tema. Saíram as classes próprias (e o hover).
          M-395 (03/12/2026): só o nome — sem símbolo e sem o número de contas. -->
     <div class="abas-padrao">
-      <template v-if="podePrecos">
+      <!-- 04/12/2026: quem só tem a Conferência (`marketing`) também escolhe o departamento dela. -->
+      <template v-if="podePrecos || podeConferencia">
         <button
           v-for="d in DEPARTMENTS"
           :key="d.value"
           type="button"
           class="aba-padrao"
-          :class="tab !== 'faturamento' && department === d.value ? 'aba-ativa' : ''"
+          :class="!abaDeCima && department === d.value ? 'aba-ativa' : ''"
           @click="department = d.value"
         >
           {{ d.label }}
@@ -6677,13 +6722,37 @@ watch(department, async () => {
       >
         Faturamento
       </button>
+      <!-- Tarefas e Resumo (04/12/2026): subiram das sub-abas para cá, ao lado
+           do Faturamento. Tarefas pela permissão tabela_precos_tarefas; o
+           Resumo, para quem vê a Tabela de Preços (as regras de antes). -->
+      <button
+        v-if="verTarefas"
+        type="button"
+        class="aba-padrao"
+        :class="tab === 'tarefas' ? 'aba-ativa' : ''"
+        data-botao-tarefas
+        @click="tab !== 'tarefas' && setTab('tarefas')"
+      >
+        Tarefas
+      </button>
+      <button
+        v-if="verResumo"
+        type="button"
+        class="aba-padrao"
+        :class="tab === 'resumo' ? 'aba-ativa' : ''"
+        data-botao-resumo
+        @click="tab !== 'resumo' && setTab('resumo')"
+      >
+        Resumo
+      </button>
     </div>
 
     <!-- ============================================ Sub-tabs -->
-    <!-- São dos departamentos: somem enquanto o Faturamento está escolhido. -->
+    <!-- São dos departamentos: somem enquanto o Faturamento, as Tarefas ou o
+         Resumo estão escolhidos. -->
     <!-- M-237 (02/12/2026): no mesmo padrão das abas de cima, sem o fundo em
          volta. M-395 (03/12/2026): só o nome — sem símbolo e sem contagem. -->
-    <div v-if="tab !== 'faturamento'" class="abas-padrao">
+    <div v-if="!abaDeCima" class="abas-padrao">
       <button
         v-for="t in abasVisiveis"
         :key="t.key"
@@ -9918,17 +9987,22 @@ watch(department, async () => {
       </PopoverRoot>
     </section>
 
+    <!-- ============================================ CONFERÊNCIA -->
+    <!-- 04/12/2026: o relatório que era Marketing › Conferência, só com os
+         números do departamento aberto (Celular, Eletro ou Mala). -->
+    <section v-else-if="tab === 'conferencia'">
+      <PrecosConferencia :departamento="department" :departamento-nome="departamentoAtualNome" />
+    </section>
+
     <!-- ============================================ TAREFAS e RESUMO -->
-    <!-- M-219/M-222 (01/12/2026): cada uma é um componente; aqui só a chamada. -->
+    <!-- M-219/M-222 (01/12/2026): cada uma é um componente; aqui só a chamada.
+         04/12/2026: botões da linha de cima, com as tarefas de todos os
+         departamentos (o filtro Departamento ▾ fica dentro de cada uma). -->
     <section v-else-if="tab === 'tarefas'">
-      <PrecosTarefas
-        :segment-id="segmentoAtualId"
-        :departamento="department"
-        :departamento-nome="departamentoAtualNome"
-      />
+      <PrecosTarefas :departamentos="departamentosDasTarefas" />
     </section>
     <section v-else-if="tab === 'resumo'">
-      <PrecosResumo :segment-id="segmentoAtualId" :departamento="department" :departamento-nome="departamentoAtualNome" />
+      <PrecosResumo :departamentos="departamentosDasTarefas" />
     </section>
 
     <!-- ============================================ FATURAMENTO -->

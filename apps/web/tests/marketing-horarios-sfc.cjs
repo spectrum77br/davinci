@@ -62,7 +62,10 @@ for (const trecho of [
   '`/api/marketing/schedules/${id}`, {\n        method: \'PUT\',\n        body: blocks,',
 ]) assert.ok(script.includes(trecho), `endpoint: ${trecho}`)
 assert.match(script, /const canEdit = useCan\('marketing', 'edit'\)/, 'clique atrás de marketing:edit (o PUT pede edit)')
-assert.match(script, /defineProps<\{ plataforma: PlataformaHorario \}>\(\)/)
+// 04/12/2026: dentro da Tabela de Preços › Conferência o segmento é o do departamento
+// aberto (`segmentoFixo`) e, com mais de uma plataforma na tela, a conta não vai para o
+// endereço (`semLink`).
+assert.match(script, /defineProps<\{ plataforma: PlataformaHorario; segmentoFixo\?: Segmento \| null; semLink\?: boolean \}>\(\)/)
 assert.match(script, /type PlataformaHorario = 'shopee' \| 'ml'/, 'só Shopee e Mercado Livre (Amazon não tem mapa)')
 assert.ok(!/localStorage|sessionStorage|document\.cookie/.test(script + tpl), 'sem armazenamento do navegador')
 {
@@ -169,6 +172,7 @@ const HEATMAPS = {
 async function montar({
   plataforma = 'shopee', canEdit = true, query = {}, contas = CONTAS, schedules = SCHEDULES, heatmaps = HEATMAPS,
   put, nuxt = new Map(), contasErro, mapaErro, eletro = ELETRO,
+  segmentoFixo, semLink = false,
 } = {}) {
   const calls = []
   const toastLog = []
@@ -219,7 +223,7 @@ async function montar({
   }
   const f = (kind) => (...a) => toastLog.push([kind, ...a])
   const toasts = { success: f('success'), error: f('error'), warning: f('warning'), info: f('info') }
-  const props = Vue.reactive({ plataforma })
+  const props = Vue.reactive({ plataforma, segmentoFixo, semLink })
   const s = await fabrica(
     Vue.computed, (fn) => montados.push(fn), Vue.ref, Vue.watch,
     () => ({ api }), () => toasts,
@@ -255,7 +259,11 @@ function linhas(html) {
 
 /** A tela inteira, renderizada (SSR) com o estado do componente. */
 function renderizar(t) {
-  const estado = { ...t.s, plataforma: Vue.computed(() => t.props.plataforma) }
+  const estado = {
+    ...t.s,
+    plataforma: Vue.computed(() => t.props.plataforma),
+    segmentoFixo: Vue.computed(() => t.props.segmentoFixo),
+  }
   const app = Vue.createSSRApp({ setup: () => estado, render })
   for (const n of ICONES) app.component(n, { render: () => Vue.h('svg', { 'data-icone': n }) })
   return renderToString(app)
@@ -840,6 +848,73 @@ async function run() {
     const v = await montar({ nuxt: nuxt3, contas: semEletro, query: { horario: 'ml2', aba: 'conferencia' } })
     assert.deepEqual([v.s.segmento.value, v.s.contaId.value], ['eletro', null])
     assert.deepEqual(v.routerCalls, [{ query: { aba: 'conferencia', seg: 'eletro' } }])
+  }
+
+  // 04/12/2026 (Marco): dentro da Tabela de Preços › Conferência o segmento é o do
+  // departamento aberto (`segmentoFixo`): a lista é só a dele, sem os botões de segmento,
+  // e o link guarda só a conta (?horario=; o ?dept= já diz o segmento).
+  {
+    const nomes = (t) => t.s.lista.value.map((c) => c.id)
+    // Celular: beta e zeta (A–Z); Eletro: quem vende eletro (beta); Mala: alfa.
+    const celular = await montar({ segmentoFixo: 'celular', query: { dept: 'celular' } })
+    assert.deepEqual([celular.s.segmento.value, nomes(celular), celular.s.contaId.value], ['celular', ['beta', 'zeta'], 'beta'])
+    const eletro = await montar({ segmentoFixo: 'eletro', query: { dept: 'eletro' } })
+    assert.deepEqual([eletro.s.segmento.value, nomes(eletro), eletro.s.contaId.value], ['eletro', ['beta'], 'beta'])
+    const mala = await montar({ segmentoFixo: 'mala', query: { dept: 'mala' } })
+    assert.deepEqual([mala.s.segmento.value, nomes(mala), mala.s.contaId.value], ['mala', ['alfa'], 'alfa'])
+    assert.deepEqual(urls(mala.calls), [
+      'GET /api/marketing/horarios/contas?platform=shopee',
+      'GET /api/marketing/schedules/alfa',
+      'GET /api/marketing/schedules/alfa/heatmap',
+    ], 'puxa o mapa da conta aberta')
+    assert.deepEqual(mala.routerCalls, [], 'abrir não escreve no endereço')
+    assert.equal(mala.nuxt.has('marketing:horarios-segmento') ? mala.nuxt.get('marketing:horarios-segmento').value.shopee : undefined, undefined, 'o segmento fixo não fica lembrado')
+    // A tela: sem os botões de segmento, só a lista do departamento, e o subtítulo curto.
+    const html = await renderizar(mala)
+    assert.ok(!/role="tab"/.test(html), 'sem os botões Celular | Eletro | Mala')
+    assert.ok(html.includes('— clique na conta') && !html.includes('escolha o segmento'))
+    assert.deepEqual(linhas(html).map((l) => l.nome), ['alfa malas'])
+    assert.ok(html.includes('Contas de Mala (1)'))
+    // Clique na conta: o link guarda a conta, sem o ?seg=.
+    celular.s.escolherConta('zeta')
+    await esperarTudo()
+    assert.deepEqual(celular.route.query, { dept: 'celular', horario: 'zeta' })
+    // F5 no link: abre a conta dele; conta de outro departamento no link não vale.
+    const f5 = await montar({ segmentoFixo: 'celular', query: { dept: 'celular', horario: 'zeta' } })
+    assert.equal(f5.s.contaId.value, 'zeta')
+    assert.deepEqual(f5.routerCalls, [])
+    const outro = await montar({ segmentoFixo: 'mala', query: { dept: 'mala', horario: 'zeta', seg: 'celular' } })
+    assert.deepEqual([outro.s.segmento.value, outro.s.contaId.value], ['mala', 'alfa'], 'o ?seg= e a conta de Celular não abrem na Mala')
+    // A pessoa trocou o departamento: a lista passa a ser a dele, na primeira conta.
+    celular.props.segmentoFixo = 'mala'
+    await esperarTudo()
+    assert.deepEqual([celular.s.segmento.value, nomes(celular), celular.s.contaId.value], ['mala', ['alfa'], 'alfa'])
+    assert.deepEqual(celular.route.query, { dept: 'celular', horario: 'alfa' }, 'a conta nova vai para o link (o ?dept= é da página)')
+    // Celular → Eletro com a conta aberta vendendo eletro: fica nela.
+    const fica = await montar({ segmentoFixo: 'celular' })
+    assert.equal(fica.s.contaId.value, 'beta')
+    fica.props.segmentoFixo = 'eletro'
+    await esperarTudo()
+    assert.deepEqual([fica.s.segmento.value, fica.s.contaId.value], ['eletro', 'beta'])
+    // No ML também: Mala = ml1, Celular = ml2.
+    const ml = await montar({ plataforma: 'ml', segmentoFixo: 'mala', query: { conf: 'ml' } })
+    assert.deepEqual([nomes(ml), ml.s.contaId.value], [['ml1'], 'ml1'])
+  }
+
+  // Mais de uma plataforma na tela (`semLink`): a conta não vem do endereço nem vai para ele.
+  {
+    const t = await montar({ segmentoFixo: 'celular', semLink: true, query: { conf: 'shopee,ml', horario: 'zeta' } })
+    assert.equal(t.s.contaId.value, 'beta', 'o ?horario= não é lido: a primeira do departamento')
+    t.s.escolherConta('zeta')
+    await esperarTudo()
+    assert.equal(t.s.contaId.value, 'zeta')
+    t.props.segmentoFixo = 'mala'
+    await esperarTudo()
+    assert.equal(t.s.contaId.value, 'alfa')
+    assert.deepEqual(t.routerCalls, [], 'nada escrito no endereço')
+    assert.deepEqual(t.route.query, { conf: 'shopee,ml', horario: 'zeta' })
+    // a lembrança continua valendo (a última conta vista neste marketplace)
+    assert.equal(t.nuxt.get('marketing:horarios-conta')?.value?.shopee ?? [...t.nuxt.values()].map((r) => r.value.shopee).find((x) => x === 'alfa'), 'alfa')
   }
 
   terminou = true
