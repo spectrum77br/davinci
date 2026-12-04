@@ -6,7 +6,7 @@ centros pedidos). De onde vem cada número:
   • Vendas no período: ML, Amazon e TikTok = os pedidos (vendas.py); Shopee = só o robô do Mac.
   • Shopee e Ads do ML no modo semanal: o relatório semanal, conta a conta (o mais novo que tem o
     número da semana).
-  • Ads do ML nos outros modos: o Ads por dia do Marketing (só investimento, impressões e cliques).
+  • Ads do ML nos outros modos: o Ads por dia do Marketing, dividido entre os centros (ads_ml.py).
   • Todo o resto: o histórico por dia (historico.py). Sem linha lá, sem número aqui.
 
 Quando não há número (null, a tela mostra "—"):
@@ -45,8 +45,7 @@ from app.models import (
     Segment,
     StoreInfo,
 )
-from app.services import faturamento_contas
-from app.services.conferencia_shopee import calculo, historico, plataformas, vendas
+from app.services.conferencia_shopee import ads_ml, calculo, historico, plataformas, vendas
 from app.services.conferencia_shopee.classificacao import sem_acento
 from app.services.conferencia_shopee.coletores import vendas_bling
 from app.services.conferencia_shopee.contas_lidas import situacao_das_contas
@@ -69,7 +68,14 @@ GERAL = "geral"
 VENDA_SEPARADA_DESDE = date(2026, 10, 24)
 # O Ads por dia do ML foi relido até aqui (os 90 dias que ele guarda); antes, não vale.
 ADS_ML_DESDE = date(2026, 9, 5)
-_ADS_ML_POR_DIA = {"investimento": "spend", "impressoes": "impressions", "cliques": "clicks"}
+# Como o Ads por dia do ML (ads_ml.METRICAS) se chama aqui: a conversão dele é unidades ÷ cliques.
+_ADS_ML_POR_DIA = {
+    "gasto_ads": "investimento",
+    "vendas_ads": "vendas",
+    "impressoes": "impressoes",
+    "cliques": "cliques",
+    "unidades": "pedidos",
+}
 
 # (canal, métrica), como no histórico.
 Medida = tuple[str, str]
@@ -325,20 +331,20 @@ async def _ads_ml_por_dia(
     periodos: Sequence[Periodo],
     sem_ads: Iterable[UUID],
 ) -> tuple[Numeros, list[datetime]]:
-    """O Ads por dia do ML (só o total da conta) e a hora da última coleta dele."""
-    das_lojas = await faturamento_contas.contas_ads_das_lojas(
-        session, await faturamento_contas.integracoes_das_lojas(session)
-    )
-    dona = {
-        ads: conta_id
-        for conta_id, conta in contas.items()
-        for ads in das_lojas.get(conta.store_info_id, [])
-    }
+    """O Ads por dia do ML e a hora da última coleta dele."""
+    dona = await ads_ml.contas_de_ads(session, contas.values())
+    gravados = await ads_ml.ler(session, dona, periodos[0].inicio, periodos[-1].fim)
     m = MarketingMetric
     por_dia: PorDia = defaultdict(lambda: defaultdict(lambda: defaultdict(Decimal)))
     for linha in (
         await session.execute(
-            select(m.account_id, m.timestamp, m.spend, m.impressions, m.clicks).where(
+            select(
+                m.account_id,
+                m.timestamp,
+                m.spend.label("gasto_ads"),
+                m.impressions.label("impressoes"),
+                m.clicks.label("cliques"),
+            ).where(
                 m.account_id.in_(dona),
                 # A linha do dia: 12:00 UTC, intensity 0.
                 m.intensity == 0,
@@ -350,11 +356,16 @@ async def _ads_ml_por_dia(
         dia = linha.timestamp.astimezone(UTC).date()
         if dia < ADS_ML_DESDE:
             continue
-        conta_id = dona[linha.account_id]
-        for metrica, coluna in _ADS_ML_POR_DIA.items():
-            por_dia[(conta_id, (ADS, metrica))][dia][_conhecidos(contas[conta_id])] += Decimal(
-                str(getattr(linha, coluna))
-            )
+        conta = dona[linha.account_id]
+        gravado = gravados.get((linha.account_id, dia), ads_ml.Dia({}, None))
+        total = {c: getattr(linha, c) for c in ("gasto_ads", "impressoes", "cliques")}
+        for coluna, valor in (total | gravado.total).items():
+            partes = gravado.partes(coluna) if len(conta.centros) > 1 else None
+            do_dia = por_dia[(conta.conta.id, (ADS, _ADS_ML_POR_DIA[coluna]))][dia]
+            for centro, parte in (partes or {historico.CENTRO_SO_CONTA: valor}).items():
+                so_conta = centro == historico.CENTRO_SO_CONTA
+                donos = _conhecidos(conta) if so_conta else frozenset({UUID(centro)})
+                do_dia[donos] += Decimal(str(parte))
     lido_em = (
         await session.execute(
             select(func.max(MarketingAccount.sync_ok_em)).where(MarketingAccount.id.in_(dona))

@@ -616,7 +616,10 @@ async def test_migration_0507_cria_o_que_o_modelo_declara_copia_e_o_downgrade_de
         await db.commit()
         da_migration = await _estrutura(db, r, "marketing_gasto_dia")
         assert da_migration["colunas"]
-        assert da_migration == await _estrutura(db, schema_model, "marketing_gasto_dia")
+        do_model = await _estrutura(db, schema_model, "marketing_gasto_dia")
+        # As seis últimas são da 0564 (Ads do ML por dia).
+        do_model["colunas"] = do_model["colunas"][:-6]
+        assert da_migration == do_model
         copiadas = (
             await db.execute(
                 text(

@@ -59,7 +59,12 @@ from app.services.marketing.alerts import (
     record_sync_success,
 )
 from app.services.marketing.bling_revenue import BlingRevenue, get_bling_revenue
-from app.services.marketing.gasto_dia import ORIGEM_ML, gravar_gasto_dos_dias
+from app.services.marketing.gasto_dia import (
+    ORIGEM_ML,
+    ads_do_dia,
+    completar_dias,
+    gravar_gasto_dos_dias,
+)
 from app.services.ml_ads import (
     ML_ADS_MAX_DIAS,
     MLAdsClient,
@@ -614,6 +619,7 @@ async def sync_ml_integration(
         dias=_gastos_lidos(plano),
         origem=ORIGEM_ML,
     )
+    await completar_dias(session, account.id, {d: ads_do_dia(m) for d, m in ads.items()})
 
     integration.last_ads_sync_at = agora_utc
     integration.last_error = None
@@ -846,6 +852,7 @@ async def _backfill_uma(
             dias=_gastos_lidos(plano),
             origem=ORIGEM_ML,
         )
+        await completar_dias(session, account_id, {d: ads_do_dia(m) for d, m in ads.items()})
     if simular:
         await session.rollback()
     else:

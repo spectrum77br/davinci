@@ -144,6 +144,19 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml exec -T api \
 de uma conta de Marketing do ML e regrava `marketing_metrics` e `marketing_gasto_dia`. Não tem rota nem agenda:
 roda à mão, num contêiner avulso da api. Dia fora dos 90 dias fica como está.
 
+**Ads por dia e por centro de custo (M-426, migration 0564):** a coleta grava também, em `marketing_gasto_dia`, a
+venda, as impressões, os cliques e as unidades do dia (`gasto_ads` não muda). O cron `marketing_ads_ml_centros`
+(10:47, 13:47 e 17:47 BRT) divide os 6 últimos dias fechados entre os centros, só na conta com mais de um centro e
+só no dia que falta ou mudou. O Resumo da Conferência lê daí. Os dias de antes entram uma vez, com a carga abaixo
+(só simula sem `--gravar`; a simulação não renova token):
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.prod.yml run -T --rm --no-deps api \
+  python -m scripts.ads_ml_dia_carga            # simulação
+docker compose -f docker-compose.yml -f docker-compose.prod.yml run -T --rm --no-deps api \
+  python -m scripts.ads_ml_dia_carga --gravar
+```
+
 ## 6. Pendências e o que NÃO mudou
 
 - **Checagem ao vivo não feita**: a chamada de leitura à API do ML em produção (07/10/2026) foi bloqueada

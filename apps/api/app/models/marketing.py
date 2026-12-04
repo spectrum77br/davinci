@@ -284,6 +284,9 @@ class MarketingGastoDia(Base):
       mexe nela.
     - `origem`: quem gravou — 'ml_ads', 'shopee_ads' ou 'marketing_metrics'
       (a cópia que a 0507 fez das linhas diárias que já existiam).
+    - Só no ML (M-426, migration 0564; nulo = não lido): `vendas_ads`, `impressoes`,
+      `cliques` e `unidades` do dia; `por_centro`, esse total dividido entre os
+      centros de custo, e `separado_em` (services/conferencia_shopee/ads_ml.py).
     Sem linha no dia = sem dado (a tela mostra "—", nunca R$ 0,00 inventado).
     """
 
@@ -305,6 +308,12 @@ class MarketingGastoDia(Base):
     atualizado_em: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("now()")
     )
+    vendas_ads: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    impressoes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    cliques: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    unidades: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    por_centro: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
+    separado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 class MarketingDecision(Base, TimestampMixin):
     __tablename__ = "marketing_decisions"

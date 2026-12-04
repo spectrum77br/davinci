@@ -813,6 +813,19 @@ async def marketing_full_sync(ctx: dict) -> None:
     (logger.warning if falhou else logger.info)("marketing_full_sync", **summary)
 
 
+async def marketing_ads_ml_centros(ctx: dict) -> None:
+    """Ads do Mercado Livre por centro de custo (M-426): divide os dias fechados que faltam, só nas
+    contas de mais de um centro. Cron próprio, e não dentro do `marketing_full_sync`: a divisão pede
+    os anúncios de cada dia e atrasaria a coleta de 30 em 30 min. Sem nada a dividir, só lê o
+    banco."""
+    if not _settings.enable_marketing:
+        return
+    from app.services.conferencia_shopee import ads_ml
+
+    contas = await ads_ml.atualizar()
+    logger.info("marketing_ads_ml_centros", contas=contas)
+
+
 async def marketing_shopee_tick(ctx: dict) -> None:
     """Every 5 min: sync ONE Shopee shop (the one with the oldest
     `last_ads_sync_at`). Designed around Shopee's per-partner Ads
@@ -6674,6 +6687,15 @@ class WorkerSettings:
         # Marketing: pull live ML + Amazon ad data every half-hour at :05
         # and :35 (Shopee is NOT included — see marketing_shopee_tick).
         cron(marketing_full_sync, minute={5, 35}, run_at_startup=False),
+        # 10:47, 13:47 e 17:47 BRT: o ML fecha o dia às 10:00 e a coleta acima já passou duas
+        # vezes. A primeira divide; as outras só o que falhou ou mudou.
+        cron(
+            marketing_ads_ml_centros,
+            hour={13, 16, 20},
+            minute=47,
+            run_at_startup=False,
+            timeout=1800,
+        ),
         # Marketing: schedule reconciler (BRT windows → outbox) every minute.
         # Runs HERE on the always-on central server because it only WRITES to
         # the marketing_commands outbox — no marketplace API call — so it isn't

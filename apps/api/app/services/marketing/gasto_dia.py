@@ -12,6 +12,9 @@ o gasto de um dia).
 Afiliados: não há coleta. `gasto_afiliados` fica NULL e a gravação de Ads
 nunca mexe nela.
 
+O ML grava também a venda, as impressões, os cliques e as unidades do dia (M-426,
+migration 0564), à parte: sem essas colunas no banco, o gasto é gravado igual.
+
 A gravação é um extra da coleta: roda num SAVEPOINT e, se falhar (ex.: código
 novo no ar antes da migration — o deploy não roda migration), só registra no
 log; o resto da coleta (gasto de hoje, campanhas, ACOS) segue.
@@ -19,18 +22,20 @@ log; o resto da coleta (gasto de hoje, campanhas, ACOS) segue.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
+from typing import Any
 from uuid import UUID
 
 import structlog
-from sqlalchemy import func
+from sqlalchemy import func, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.marketing import MarketingGastoDia
+from app.services.ml_ads import MLDailyMetric
 
 logger = structlog.get_logger()
 
@@ -97,3 +102,39 @@ async def gravar_gasto_dos_dias(
         )
         return 0
     return len(linhas)
+
+
+def ads_do_dia(m: MLDailyMetric) -> dict[str, Any]:
+    """As colunas da 0564 de um dia do ML."""
+    return {
+        "vendas_ads": _reais(m.revenue),
+        "impressoes": m.impressions,
+        "cliques": m.clicks,
+        "unidades": m.units,
+    }
+
+
+async def completar_dias(
+    session: AsyncSession, account_id: UUID, dias: Mapping[date, Mapping[str, Any]]
+) -> int:
+    """Grava estas colunas nos dias que já têm linha; não cria dia nem toca nas
+    outras. Devolve quantos gravou (0 também se falhou: fica no log, quem chama
+    segue)."""
+    g = MarketingGastoDia
+    gravados = 0
+    try:
+        async with session.begin_nested():
+            for dia, valores in sorted(dias.items()):
+                r = await session.execute(
+                    update(g)
+                    .where(g.marketing_account_id == account_id, g.dia == dia)
+                    .values(**valores)
+                )
+                gravados += r.rowcount
+    except SQLAlchemyError as e:
+        logger.warning(
+            "marketing_gasto_dia_nao_completado",
+            account_id=str(account_id), dias=len(dias), erro=str(e)[:300],
+        )
+        return 0
+    return gravados
