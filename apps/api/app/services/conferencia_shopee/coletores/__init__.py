@@ -50,6 +50,7 @@ Devolve os números no MESMO formato que o executor da Shopee manda
         …
       ],
       "avisos": ["…"],
+      "sem_ads": true,                               # só conta sem Ads na plataforma
     }
 
 Regras do formato (as mesmas da Shopee — calculo.montar_relatorio):

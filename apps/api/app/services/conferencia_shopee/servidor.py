@@ -136,8 +136,10 @@ def _faltou_secao(
     numeros: Mapping[str, Any], semanas: Sequence[coletores.Semana], plataforma: str
 ) -> bool:
     """Alguma semana da rodada que não veio, ou veio sem uma seção que a
-    plataforma tem de trazer."""
+    plataforma tem de trazer (conta sem Ads, `sem_ads`, não deve a seção `ads`)."""
     esperadas = plataformas.SECOES_ESPERADAS.get(plataforma, ())
+    if numeros.get("sem_ads") is True:
+        esperadas = tuple(secao for secao in esperadas if secao != "ads")
     vindas = {
         (s.get("inicio"), s.get("fim")): s
         for s in numeros.get("semanas") or []

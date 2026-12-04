@@ -15,6 +15,11 @@ https://developers.mercadolivre.com.br/pt_br/product-ads-para-catalogo-e-user-pr
                 (traz também nome/status/budget das campanhas; o caminho
                  /marketplace/..., não documentado, só completa o que faltar)
 
+Campanha excluída (M-421, 04/12/2026): sem filtro, o campaigns/search só traz
+as ativas e pausadas, e o gasto de uma campanha excluída some do dia em que ela
+rodou. Toda leitura de métricas pede `filters[status]` com todos os status
+(TODOS_OS_STATUS); a excluída volta com status `error`.
+
 Resposta paginada só vale COMPLETA (todas as páginas até o `paging.total`):
 página repetida, página vazia antes do total ou total que muda no meio =
 MLAdsError 'paginacao_incompleta' — nunca dado parcial gravado como o dia.
@@ -72,6 +77,12 @@ ML_ADS_METRICAS = (
     "cost,prints,clicks,direct_amount,indirect_amount,total_amount,units_quantity"
 )
 
+# Todas as campanhas, inclusive as excluídas (conferido no ML em 04/12/2026 com
+# o painel da Forpaper). Só `deleted` responde 404 quando não há nenhuma.
+TODOS_OS_STATUS = {"filters[status]": "active,paused,error,deleted"}
+# Como o ML devolve a campanha excluída.
+_STATUS_EXCLUIDA = ("error", "deleted")
+
 # Página do campaigns/search (o padrão do ML é 50) e teto de páginas por
 # chamada lógica — passar disso é resposta estranha, não "mais dados".
 _LIMITE_PAGINA = 50
@@ -122,6 +133,10 @@ class MLCampaign:
     clicks: int
     acos: float | None  # gasto ÷ vendas atribuídas pelo ML × 100
     revenue: float = 0.0  # total_amount (vendas atribuídas aos anúncios)
+
+    @property
+    def excluida(self) -> bool:
+        return self.status in _STATUS_EXCLUIDA
 
 
 @dataclass(slots=True)
@@ -579,6 +594,7 @@ class MLAdsClient(MercadoLivreClient):
                     "date_to": fim.isoformat(),
                     "metrics": ML_ADS_METRICAS,
                     "aggregation_type": "DAILY",
+                    **TODOS_OS_STATUS,
                 },
             )
             for day, m in parse_metricas_diarias(rows, path=path, hoje=hoje).items():
@@ -607,6 +623,7 @@ class MLAdsClient(MercadoLivreClient):
                 "date_from": date_from.isoformat(),
                 "date_to": date_to.isoformat(),
                 "metrics": ML_ADS_METRICAS,
+                **TODOS_OS_STATUS,
             },
         )
         return parse_metricas_campanhas(rows, path=path)
@@ -630,7 +647,8 @@ class MLAdsClient(MercadoLivreClient):
         )
         incompletas = [
             cid for cid, m in metrics_by_id.items()
-            if not m.get("name") or not m.get("status") or m.get("budget") is None
+            if str(m.get("status") or "").lower() not in _STATUS_EXCLUIDA
+            and (not m.get("name") or not m.get("status") or m.get("budget") is None)
         ]
         meta_by_id: dict[str, dict] = {}
         if incompletas:

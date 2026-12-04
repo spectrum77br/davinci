@@ -26,6 +26,11 @@ A coleta de Ads do Mercado Livre (gasto, impressões, cliques e vendas pelos an�
 | Campanhas: nome, status, orçamento (`budget`) e números (7 dias) | o mesmo `campaigns/search`, sem `aggregation_type` | `Api-Version: 2` |
 | Só complemento, se faltar nome/status/orçamento | `GET /marketplace/advertising/MLB/advertisers/{ADV}/product_ads/campaigns/search` (caminho antigo, **não documentado**; falha nele não derruba a coleta) | `Api-Version: 1` |
 
+**Campanhas excluídas (M-421, 04/12/2026):** sem filtro, o `campaigns/search` só devolve as ativas e pausadas.
+As duas leituras mandam `filters[status]=active,paused,error,deleted`, e o gasto da campanha excluída fica no dia
+em que ela rodou (ela volta com status `error`). Ela **não** entra na lista de campanhas do Marketing, de onde
+saem as ordens de pausar, religar e mudar o orçamento.
+
 Campos lidos: `cost` = gasto (R$), `prints` = impressões, `clicks` = cliques, `total_amount` = vendas
 atribuídas aos anúncios (diretas + indiretas, janela de 14 dias do ML), `units_quantity` = unidades.
 Limites do ML: só **90 dias para trás**; os números do dia fecham às **10:00 BRT do dia seguinte** (o dia de
@@ -51,7 +56,8 @@ No log do worker, `marketing_full_sync` agora traz a contagem por estado (`ml_ok
 (resposta completa: todas as páginas até o `paging.total`). Dia que o ML não trouxe fica como estava e sai
 no aviso `ml_ads_avisos` do log (e em `avisos.dias_sem_dado_ml` no retorno/simulação) — o dia de hoje não
 conta, o ML só fecha no dia seguinte. Agora a rodada também **cria** a linha dos dias da janela que ainda
-não existiam (uma linha por dia, 12:00 UTC, `intensity=0`, como antes).
+não existiam (uma linha por dia, 12:00 UTC, `intensity=0`, como antes) — só dos dias que o ML trouxe: dia sem
+leitura fica sem linha, nunca com zero (M-421).
 
 **Uma linha por dia, sempre:** a 0381 cria a chave única `uq_marketing_metrics_conta_dia` (conta + dia, só
 nas linhas diárias `intensity=0`). Cron e backfill gravando a mesma conta ao mesmo tempo ficam em fila
@@ -133,6 +139,10 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml exec -T api \
 - Conta com erro (ou sem permissão) não tem nenhum número alterado e não impede as outras.
 - Sai com código 1 se alguma conta deu `erro`.
 - Cada dia que passar sem rodar perde 1 dia de histórico recuperável (o ML só guarda 90 dias).
+
+**Reler uma conta só (M-421):** `ml_sync.reler_ml_ads(session, conta_id, de, ate, simular=…)` relê os dias pedidos
+de uma conta de Marketing do ML e regrava `marketing_metrics` e `marketing_gasto_dia`. Não tem rota nem agenda:
+roda à mão, num contêiner avulso da api. Dia fora dos 90 dias fica como está.
 
 ## 6. Pendências e o que NÃO mudou
 

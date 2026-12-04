@@ -35,9 +35,13 @@ só COMPLETA, erro nunca vira zero):
     tempo) ou sem vínculo: eletro pelo título do anúncio.
   • Falhou a busca por anúncio de uma semana: a semana fica SEM `ads_itens` e
     o cálculo põe o Ads inteiro dela em Celular, com aviso (decisão do dono).
-  • Conta sem Publicidade / token sem o escopo / API fora: `ads` fica de fora
-    (o relatório mostra "—", a coleta vira `parcial`) e o motivo vai nos
-    avisos. Nunca zero no lugar de erro.
+  • Campanha excluída entra no dia em que rodou (M-421): o total da conta pede
+    todos os status e o `ad_groups/search` já traz os grupos delas.
+  • Conta sem Mercado Ads (o ML não tem anunciante dela, ex.: Atlas): não é
+    erro. A coleta vai com `sem_ads: true`, sem a seção `ads` e sem aviso.
+  • Token sem o escopo / API fora: `ads` fica de fora (o relatório mostra "—",
+    a coleta vira `parcial`) e o motivo vai nos avisos. Nunca zero no lugar de
+    erro.
 
 Token: o cliente é o mesmo do Marketing (`ml_sync._client`): o refresh_token
 renovado se grava numa sessão própria NA HORA (uso único no ML), então o
@@ -152,15 +156,18 @@ async def collect(
         avisos.append(SEM_LOJA)
 
     contador = [0]
-    tem_ads = False
+    tem_ads = sem_ads = False
     if conta.integration_id is None:
         avisos.append(SEM_INTEGRACAO)
     else:
-        tem_ads = await _coletar_ads(
-            session, conta, semanas, saida, avisos, contador, prazo=t0 + PRAZO_ITENS_S
-        )
+        try:
+            tem_ads = await _coletar_ads(
+                session, conta, semanas, saida, avisos, contador, prazo=t0 + PRAZO_ITENS_S
+            )
+        except MLAdsSemPermissaoError:
+            sem_ads = True
 
-    if not tem_vendas and not tem_ads:
+    if not tem_vendas and not tem_ads and not sem_ads:
         raise ColetorError("; ".join(avisos) or "nada coletado")
     duracao = round(time.monotonic() - t0, 1)
     logger.info(
@@ -170,6 +177,7 @@ async def collect(
         duracao_s=duracao,
         vendas=tem_vendas,
         ads=tem_ads,
+        sem_ads=sem_ads,
         avisos=len(avisos),
     )
     return {
@@ -178,6 +186,7 @@ async def collect(
         "chamadas": contador[0],
         "semanas": [saida[s] for s in semanas],
         "avisos": avisos,
+        **({"sem_ads": True} if sem_ads else {}),
     }
 
 
@@ -236,7 +245,7 @@ async def _coletar_ads(
     prazo: float,
 ) -> bool:
     """Põe `ads` (e, no Celular, `ads_itens`) nas semanas. True se ao menos
-    uma semana ficou com o Ads."""
+    uma semana ficou com o Ads. Conta sem Mercado Ads: MLAdsSemPermissaoError."""
     integ = await session.get(Integration, conta.integration_id)
     if integ is None:
         avisos.append("Ads: a integração ligada a esta conta não existe mais — Ads não coletados")
@@ -271,7 +280,9 @@ async def _coletar_ads(
         diario = await client.fetch_daily_metrics(
             date_from=min(s.inicio for s in dentro), date_to=max(s.fim for s in dentro), hoje=hoje
         )
-    except (MLAdsScopeError, MLAdsSemPermissaoError) as e:
+    except MLAdsSemPermissaoError:
+        raise
+    except MLAdsScopeError as e:
         avisos.append(
             f"Ads: a conta não tem permissão de Publicidade no Mercado Livre ({e.code}) — Ads não "
             "coletados"

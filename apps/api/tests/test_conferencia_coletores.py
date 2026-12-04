@@ -594,20 +594,36 @@ async def test_ml_conta_de_mala_nao_busca_anuncio_por_anuncio(db, dono, fake_ml)
     assert fake_ml.chamadas("ad_groups") == [] and d["avisos"] == []
 
 
-async def test_ml_sem_permissao_de_publicidade_fica_sem_ads(db, dono, fake_ml):
+async def test_ml_conta_sem_mercado_ads_nao_e_erro(db, dono, fake_ml):
+    """M-421 (Atlas): o ML não tem anunciante da conta."""
     integ = await _cenario(db, dono)
     fake_ml.anunciante = (404, {"message": "No permissions found for user_id 123",
                                 "error": "not_found", "status": 404})
     d = await coletor_ml.collect(_conta(integ["kia"]), SEMANAS, session=db)
     assert all("ads" not in s and "ads_itens" not in s for s in d["semanas"])
     assert _semana(d, S1)["vendas"]["valor"] == 430.0
-    assert d["avisos"] == [
-        "Ads: a conta não tem permissão de Publicidade no Mercado Livre (sem_permissao) — Ads não "
-        "coletados"
-    ]
+    assert d["sem_ads"] is True and d["avisos"] == []
     # No relatório: "—" (None), nunca zero.
     rel = await _relatorio(db, [("Kia", "celular", d)])
     assert _linha(rel, "celular", "Kia")["semanas"][0]["invest_ads"] is None
+
+
+async def test_ml_token_sem_o_escopo_de_anuncios_continua_problema(db, dono, fake_ml):
+    integ = await _cenario(db, dono)
+    fake_ml.diario_erro = (403, {"message": "forbidden", "error": "forbidden", "status": 403})
+    d = await coletor_ml.collect(_conta(integ["kia"]), SEMANAS, session=db)
+    assert "sem_ads" not in d and all("ads" not in s for s in d["semanas"])
+    assert d["avisos"] == [
+        "Ads: a conta não tem permissão de Publicidade no Mercado Livre (scope_missing) — Ads não "
+        "coletados"
+    ]
+
+
+async def test_ml_total_da_conta_pede_as_campanhas_excluidas(db, dono, fake_ml):
+    integ = await _cenario(db, dono)
+    await coletor_ml.collect(_conta(integ["kia"]), SEMANAS, session=db)
+    status = fake_ml.chamadas("campaigns/search")[0].url.params["filters[status]"]
+    assert set(status.split(",")) == {"active", "paused", "error", "deleted"}
 
 
 @pytest.mark.parametrize(
@@ -776,18 +792,19 @@ async def test_job_do_servidor_com_o_coletor_do_ml(db, dono, fake_ml):
     assert rel["geral"]["semanas"][0]["invest_ads"] == 140.0
 
 
-async def test_job_do_servidor_ml_sem_permissao_fica_parcial(db, dono, fake_ml):
+async def test_job_do_servidor_ml_conta_sem_mercado_ads_fica_ok(db, dono, fake_ml):
     integ = await _cenario(db, dono)
     await _contas_db(db, "ml", integ)
     fake_ml.anunciante = (404, {"message": "No permissions found for user_id 1"})
     ml = await fila.criar_execucao(db, "semanal", "agenda", None, AGORA, plataforma="ml")
     await db.commit()
     await servidor.coletar_execucao(ml.id, relogio=lambda: AGORA)
-    assert {c.status for c in await coletas_de(db, ml.id)} == {"parcial"}
+    coletas = await coletas_de(db, ml.id)
+    assert {(c.status, c.erro) for c in coletas} == {("ok", None)}
+    assert all(c.dados["sem_ads"] is True for c in coletas)
     await db.refresh(ml)
     kia = _linha(ml.relatorio, "celular", "Kia")
     assert kia["semanas"][0]["invest_ads"] is None and kia["semanas"][0]["vendas"] == 50.0
-    assert any("permissão de Publicidade" in a for a in kia["avisos"])
 
 
 async def test_job_do_servidor_com_o_coletor_da_amazon(db, dono):

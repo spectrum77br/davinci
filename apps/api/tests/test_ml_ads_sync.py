@@ -24,6 +24,7 @@ import json
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -779,21 +780,21 @@ async def test_backfill_e_idempotente(db, make_user, fake_ml, bling):
     integ = await _integracao(db, make_user)
     r1 = await ml_sync_mod.backfill_ml_ads(db, dias=10, simular=False, agora=AGORA)
     assert r1[0]["status"] == "ok", r1
-    # 10 dias: 7 com dado do ML + 3 que o ML não trouxe (nascem zerados).
-    assert r1[0]["totais"]["criar"] == 10
+    # 10 dias: 7 com dado do ML + 3 que o ML não trouxe (ficam sem linha, M-421).
+    assert (r1[0]["totais"]["criar"], r1[0]["totais"]["sem_leitura"]) == (7, 3)
     assert r1[0]["avisos"]["dias_sem_dado_ml"] == ["2026-09-28", "2026-09-29", "2026-09-30"]
     # A chamada pediu os 10 dias numa vez só.
     diario = [r for r in fake_ml.feitos if r.url.params.get("aggregation_type") == "DAILY"]
     assert diario[-1].url.params["date_from"] == "2026-09-28"
 
     r2 = await ml_sync_mod.backfill_ml_ads(db, dias=10, simular=False, agora=AGORA)
-    assert r2[0]["totais"]["iguais"] == 10
+    assert r2[0]["totais"]["iguais"] == 7
     assert r2[0]["totais"]["criar"] == r2[0]["totais"]["atualizar"] == 0
     acc = (await db.execute(
         select(MarketingAccount).where(MarketingAccount.integration_id == integ.id)
     )).scalar_one()
     linhas = await _linhas(db, acc.id)
-    assert len(linhas) == 10
+    assert sorted(linhas) == [INICIO + timedelta(days=i) for i in range(7)]
     assert linhas[INICIO].spend == 95.12
 
 
@@ -829,7 +830,7 @@ async def test_backfill_apply_grava_o_historico_m22_e_simulacao_nao(
     assert r[0]["status"] == "ok", r
     linhas = await _linhas(db, acc_id)
     hist = await _historico(db, acc_id)
-    assert len(linhas) == 10
+    assert len(linhas) == 7
     assert sorted(hist) == sorted(linhas)
     for dia, linha in linhas.items():
         assert hist[dia].gasto_ads == Decimal(str(round(linha.spend, 2))), dia
@@ -872,6 +873,154 @@ async def test_backfill_erro_numa_conta_nao_mexe_e_segue(db, make_user, fake_ml,
     assert r[0]["status"] == "erro"
     n = (await db.execute(select(func.count()).select_from(MarketingMetric))).scalar_one()
     assert n == 0
+
+
+# ─── campanhas excluídas e releitura de uma conta (M-421, 04/12/2026) ─────
+
+
+def _com_excluida(corpo: dict, linha: dict):
+    """O ML de verdade: sem pedir todos os status, a campanha excluída some."""
+
+    def rota(request: httpx.Request) -> tuple[int, dict]:
+        q = request.url.params
+        pedidos = (q.get("filters[status]") or "active,paused").split(",")
+        linhas = corpo["results"] + ([linha] if {"error", "deleted"} <= set(pedidos) else [])
+        de, ate = q["date_from"], q["date_to"]
+        linhas = [r for r in linhas if de <= r.get("date", ate) <= ate]
+        return 200, {"paging": {"total": len(linhas)}, "results": linhas}
+
+    return rota
+
+
+@pytest.fixture
+def excluida(fake_ml) -> None:
+    """Uma campanha excluída que gastou 50,00 em 02/10."""
+    metricas = {"cost": 50.0, "prints": 900, "clicks": 9, "total_amount": 300.0,
+                "units_quantity": 2}
+    fake_ml.diario = _com_excluida(
+        _fx("metricas_diarias.json"), {"date": "2026-10-02", **metricas}
+    )
+    fake_ml.campanhas = _com_excluida(
+        _fx("campanhas_metricas.json"),
+        {"id": 333333, "name": "Excluída", "status": "error", "metrics": metricas},
+    )
+
+
+async def test_campanha_excluida_entra_no_gasto_do_dia(db, make_user, fake_ml, bling, excluida):
+    antes = {r["date"]: r["cost"] for r in _fx("metricas_diarias.json")["results"]}
+    integ = await _integracao(db, make_user)
+    r = await ml_sync_mod.sync_ml_integration(db, integ.id, agora=AGORA)
+    assert r["status"] == "ok", r
+    # As duas somas (por dia e por campanha) pedem os mesmos status.
+    assert "divergencia_campanhas" not in r["avisos"], r["avisos"]
+    acc = (await db.execute(
+        select(MarketingAccount).where(MarketingAccount.integration_id == integ.id)
+    )).scalar_one()
+    linhas, hist = await _linhas(db, acc.id), await _historico(db, acc.id)
+    for dia, gasto in antes.items():
+        esperado = round(gasto + (50.0 if dia == "2026-10-02" else 0.0), 2)
+        d = date.fromisoformat(dia)
+        assert linhas[d].spend == esperado
+        assert hist[d].gasto_ads == Decimal(str(esperado))
+    # A excluída não vira campanha: é da lista que saem as ordens ao ML.
+    nomes = (await db.execute(
+        select(MarketingCampaign.external_id).where(MarketingCampaign.account_id == acc.id)
+    )).scalars().all()
+    assert sorted(nomes) == ["111111", "222222"]
+    assert fake_ml.chamadas("/marketplace/advertising/") == []
+
+
+async def test_dia_novo_sem_leitura_fica_sem_linha(db, make_user, fake_ml, bling):
+    integ = await _integracao(db, make_user)
+    corpo = _fx("metricas_diarias.json")
+    corpo["results"] = [r for r in corpo["results"] if r["date"] != "2026-10-03"]
+    corpo["results"][0].update(cost=0.0, prints=0, clicks=0, total_amount=0.0)
+    corpo["paging"]["total"] = len(corpo["results"])
+    fake_ml.diario = (200, corpo)
+    assert (await ml_sync_mod.sync_ml_integration(db, integ.id, agora=AGORA))["status"] == "ok"
+    acc = (await db.execute(
+        select(MarketingAccount).where(MarketingAccount.integration_id == integ.id)
+    )).scalar_one()
+    linhas, hist = await _linhas(db, acc.id), await _historico(db, acc.id)
+    assert date(2026, 10, 3) not in linhas and date(2026, 10, 3) not in hist
+    # Zero que o ML respondeu é zero.
+    assert linhas[INICIO].spend == 0.0 and hist[INICIO].gasto_ads == Decimal("0.00")
+
+
+async def _conta_ml(db, integ: Integration | None, **campos) -> MarketingAccount:
+    acc = MarketingAccount(**{
+        "integration_id": integ.id if integ else None, "name": "conta", "platform": "ml",
+        "department": "mala", "acos_target": 7.0, "agent_enabled": False, **campos,
+    })
+    db.add(acc)
+    await db.commit()
+    return acc
+
+
+async def test_releitura_regrava_so_os_dias_da_conta(db, make_user, fake_ml, bling, excluida):
+    integ = await _integracao(db, make_user)
+    acc = await _conta_ml(db, integ)
+    outra = await _conta_ml(db, None, name="shopee", platform="shopee")
+    velho = AGORA.date() - timedelta(days=120)
+    for conta, dia in ((acc, velho), (acc, INICIO), (acc, date(2026, 10, 5)), (outra, INICIO)):
+        db.add(MarketingMetric(
+            account_id=conta.id, timestamp=_ts(dia), spend=1.0, revenue=0.0, impressions=1,
+            clicks=1, orders=0, acos=None, intensity=0,
+        ))
+        db.add(MarketingGastoDia(
+            marketing_account_id=conta.id, dia=dia, gasto_ads=Decimal("1"), origem="teste",
+        ))
+    await db.commit()
+    r = await ml_sync_mod.reler_ml_ads(db, acc.id, velho, date(2026, 10, 3), agora=AGORA)
+    assert r["status"] == "ok", r
+    # O início foi trazido para os 90 dias que o ML guarda.
+    assert fake_ml.diarias()[0].url.params["date_from"] == "2026-07-10"
+    linhas, hist = await _linhas(db, acc.id), await _historico(db, acc.id)
+    assert sorted(linhas) == sorted(hist) == [
+        velho, INICIO, date(2026, 10, 2), date(2026, 10, 3), date(2026, 10, 5)
+    ]
+    assert linhas[INICIO].spend == 95.12 and hist[INICIO].gasto_ads == Decimal("95.12")
+    assert linhas[velho].spend == linhas[date(2026, 10, 5)].spend == 1.0
+    assert hist[velho].gasto_ads == hist[date(2026, 10, 5)].gasto_ads == Decimal("1")
+    assert (await _linhas(db, outra.id))[INICIO].spend == 1.0
+    assert (await _historico(db, outra.id))[INICIO].origem == "teste"
+
+
+async def test_releitura_com_erro_nao_mexe_no_que_havia(db, make_user, fake_ml, bling):
+    acc = await _conta_ml(db, await _integracao(db, make_user))
+    db.add(MarketingMetric(
+        account_id=acc.id, timestamp=_ts(INICIO), spend=7.0, revenue=0.0, impressions=1,
+        clicks=1, orders=0, acos=None, intensity=0,
+    ))
+    await db.commit()
+    acc_id = acc.id
+    fake_ml.diario = (500, {"message": "fora", "error": "internal_error"})
+    r = await ml_sync_mod.reler_ml_ads(db, acc_id, INICIO, HOJE, agora=AGORA)
+    assert (r["status"], r["code"]) == ("erro", "internal_error")
+    linhas = await _linhas(db, acc_id)
+    assert list(linhas) == [INICIO] and linhas[INICIO].spend == 7.0
+    assert await _historico(db, acc_id) == {}
+
+
+async def test_releitura_so_de_conta_do_ml_que_existe(db, make_user, fake_ml, bling):
+    shopee = await _conta_ml(db, None, name="s", platform="shopee")
+    orfa = await _conta_ml(db, None, name="o")
+    arquivada = await _conta_ml(
+        db, await _integracao(db, make_user, arquivada=True), name="a"
+    )
+    ok = await _conta_ml(db, await _integracao(db, make_user, nome="kfa"), name="k")
+    antigo = HOJE - timedelta(days=200)
+    casos = [
+        (shopee.id, INICIO, "not_ml"),
+        (orfa.id, INICIO, "conta_sem_integracao"),
+        (arquivada.id, INICIO, "integracao_arquivada"),
+        (uuid4(), INICIO, "conta_nao_existe"),
+        (ok.id, antigo, "fora_dos_90_dias"),
+    ]
+    for conta_id, dia, motivo in casos:
+        r = await ml_sync_mod.reler_ml_ads(db, conta_id, dia, dia, agora=AGORA)
+        assert r == {"status": "skipped", "reason": motivo}
+    assert fake_ml.feitos == []
 
 
 # ─── token renovado nunca se perde (refresh_token do ML é de uso único) ───

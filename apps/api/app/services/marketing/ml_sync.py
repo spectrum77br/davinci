@@ -292,8 +292,9 @@ def planejar_dia(
     """O que a linha diária desse dia deve ficar, sem tocar no banco.
 
     - Gasto/impressões/cliques: do ML quando o ML trouxe o dia; senão o que
-      já estava gravado (nunca zera um dia guardado por falta de dado); dia
-      novo sem dado do ML nasce zerado.
+      já estava gravado (nunca zera um dia guardado por falta de dado). Dia
+      novo que o ML não trouxe fica SEM linha (`acao` "sem_leitura"; M-421):
+      zero gravado é só o zero que o ML respondeu.
     - Faturamento: Bling do dia (fonte da casa, "faturável"); loja sem Bling
       mapeado cai nas vendas atribuídas pelo próprio ML.
     - ACOS = gasto ÷ faturamento × 100 (definição do operador); None sem
@@ -327,7 +328,7 @@ def planejar_dia(
         "acos": acos,
     }
     if existente is None:
-        acao = "criar"
+        acao = "criar" if ads is not None else "sem_leitura"
     elif existente == depois:
         acao = "igual"
     else:
@@ -354,7 +355,8 @@ async def _gravar_dias(
     simular: bool,
 ) -> list[dict]:
     """Uma linha diária por dia de [inicio, fim] (cria ou atualiza; nunca
-    apaga). Idempotente: rodar de novo com a mesma resposta não muda nada.
+    apaga; dia que o ML não trouxe e nunca foi gravado fica sem linha).
+    Idempotente: rodar de novo com a mesma resposta não muda nada.
     `simular=True` só devolve o plano.
 
     Duas gravações da MESMA conta ao mesmo tempo (cron :05/:35 + backfill
@@ -382,7 +384,7 @@ async def _gravar_dias(
         if day in repetidas:
             p["linha_repetida"] = True
         plano.append(p)
-        if gravar and p["acao"] != "igual":
+        if gravar and p["acao"] not in ("igual", "sem_leitura"):
             d = p["depois"]
             if row is None:
                 valores = {
@@ -414,12 +416,23 @@ async def _gravar_dias(
     return plano
 
 
+def _gastos_lidos(plano: list[dict]) -> list[tuple[date, float]]:
+    """O gasto dos dias que o ML trouxe, para o histórico por dia. Dia sem
+    leitura fica de fora: lá vale o que já estava gravado, ou nada."""
+    return [
+        (date.fromisoformat(p["dia"]), p["depois"]["spend"])
+        for p in plano
+        if p["fonte_gasto"] == "ml"
+    ]
+
+
 def _totais(plano: list[dict]) -> dict:
     return {
         "dias": len(plano),
         "criar": sum(1 for p in plano if p["acao"] == "criar"),
         "atualizar": sum(1 for p in plano if p["acao"] == "atualizar"),
         "iguais": sum(1 for p in plano if p["acao"] == "igual"),
+        "sem_leitura": sum(1 for p in plano if p["acao"] == "sem_leitura"),
         "gasto": round(sum(p["depois"]["spend"] for p in plano), 2),
         "impressoes": sum(p["depois"]["impressions"] for p in plano),
         "cliques": sum(p["depois"]["clicks"] for p in plano),
@@ -443,7 +456,7 @@ def _avisos(
     não muda o estado da conta):
 
     - `dias_sem_dado_ml`: dias já fechados que a resposta COMPLETA do ML não
-      trouxe — neles ficou o que estava gravado (ou 0, se não havia linha).
+      trouxe — neles ficou o que estava gravado (ou nada, se não havia linha).
     - `linhas_repetidas`: dias com 2+ linhas diárias (banco sem a 0379).
     - `divergencia_campanhas`: a soma do gasto por dia ≠ a soma do gasto por
       campanha na mesma janela (as duas vêm do mesmo campaigns/search; se
@@ -598,7 +611,7 @@ async def sync_ml_integration(
     await gravar_gasto_dos_dias(
         session,
         account_id=account.id,
-        dias=[(date.fromisoformat(p["dia"]), p["depois"]["spend"]) for p in plano],
+        dias=_gastos_lidos(plano),
         origem=ORIGEM_ML,
     )
 
@@ -732,6 +745,51 @@ async def backfill_ml_ads(
     return out
 
 
+async def reler_ml_ads(
+    session: AsyncSession,
+    conta_id: UUID,
+    de: date,
+    ate: date,
+    *,
+    simular: bool = False,
+    agora: datetime | None = None,
+) -> dict[str, Any]:
+    """Relê no Mercado Livre os dias de `de` a `ate` de UMA conta de Marketing e
+    regrava as linhas dela em marketing_metrics e marketing_gasto_dia (M-421).
+
+    Só conta do ML que já existe: não cria conta e não toca nas outras
+    plataformas. Dia fora dos 90 dias que o ML guarda, ou que ele não trouxe,
+    fica como está. Erro não grava nada (motivo no retorno e no log).
+
+    Roda à mão: nenhuma rota, agenda ou subida do servidor chama isto."""
+    acc = await session.get(MarketingAccount, conta_id)
+    if acc is None:
+        return {"status": "skipped", "reason": "conta_nao_existe"}
+    if acc.platform != "ml":
+        return {"status": "skipped", "reason": "not_ml"}
+    integration = await session.get(Integration, acc.integration_id) if acc.integration_id else None
+    if integration is None:
+        return {"status": "skipped", "reason": "conta_sem_integracao"}
+    if integration.archived_at is not None:
+        return {"status": "skipped", "reason": "integracao_arquivada"}
+    hoje = hoje_brt(agora)
+    inicio = max(de, hoje - timedelta(days=ML_ADS_MAX_DIAS - 1))
+    fim = min(ate, hoje)
+    if inicio > fim:
+        return {"status": "skipped", "reason": "fora_dos_90_dias"}
+    nome = acc.name
+    r = await _backfill_uma(
+        session, integration.id, inicio=inicio, fim=fim, simular=simular, hoje=hoje
+    )
+    if r["status"] != SYNC_OK:
+        logger.warning(
+            "ml_ads_releitura_nao_gravada",
+            account_id=str(conta_id), name=nome, status=r["status"],
+            motivo=r.get("reason") or f"{r.get('code')}: {r.get('message')}",
+        )
+    return r
+
+
 async def _backfill_uma(
     session: AsyncSession,
     integration_id: UUID,
@@ -739,7 +797,9 @@ async def _backfill_uma(
     inicio: date,
     fim: date,
     simular: bool,
+    hoje: date | None = None,
 ) -> dict[str, Any]:
+    hoje = hoje or fim
     integration = await session.get(Integration, integration_id)
     if integration is None:
         return {"status": "skipped", "reason": "integracao_sumiu"}
@@ -752,7 +812,7 @@ async def _backfill_uma(
         account_id = account.id if account is not None else None
     client = _client(session, integration, simular=simular)
     try:
-        ads = await client.fetch_daily_metrics(date_from=inicio, date_to=fim, hoje=fim)
+        ads = await client.fetch_daily_metrics(date_from=inicio, date_to=fim, hoje=hoje)
     except (MLAdsError, httpx.HTTPError, RuntimeError) as e:
         sem_permissao = isinstance(e, MLAdsScopeError | MLAdsSemPermissaoError)
         code, msg = (e.code, e.message) if sem_permissao else _codigo_mensagem(e)
@@ -774,7 +834,7 @@ async def _backfill_uma(
     )
     avisos = _avisos(
         integration_id=integration_id, nome=integration.name, ads=ads,
-        inicio=inicio, fim=fim, hoje=fim, plano=plano,
+        inicio=inicio, fim=fim, hoje=hoje, plano=plano,
     )
     if not simular and account_id is not None:
         # M-22 (revisão 24/11/2026): o que o backfill regrava vai também ao
@@ -783,7 +843,7 @@ async def _backfill_uma(
         await gravar_gasto_dos_dias(
             session,
             account_id=account_id,
-            dias=[(date.fromisoformat(p["dia"]), p["depois"]["spend"]) for p in plano],
+            dias=_gastos_lidos(plano),
             origem=ORIGEM_ML,
         )
     if simular:
@@ -824,7 +884,10 @@ async def _upsert_campaigns(
 ) -> None:
     """Campanhas com as métricas dos últimos 7 dias (igual à Shopee):
     gasto, impressões, vendas atribuídas pelo ML (total_amount) e o ACOS do
-    próprio ML (gasto ÷ vendas atribuídas)."""
+    próprio ML (gasto ÷ vendas atribuídas).
+
+    Campanha excluída só conta no gasto do dia (M-421). Fora desta lista, que
+    também é de onde saem as ordens de pausar, religar e mudar o orçamento."""
     existing = (
         await session.execute(
             select(MarketingCampaign).where(MarketingCampaign.account_id == account_id)
@@ -832,6 +895,8 @@ async def _upsert_campaigns(
     ).scalars().all()
     by_ext = {c.external_id: c for c in existing if c.external_id}
     for camp in campaigns:
+        if camp.excluida:
+            continue
         ext_id = str(camp.campaign_id)
         status = _map_ml_status(camp.status)
         row = by_ext.get(ext_id)

@@ -125,6 +125,9 @@ class ColetaDadosV1(_Forma):
     login: _LoginLoja | None = None
     login_auto_usado: bool | None = None
     saldo_ads: _Numero = None
+    # M-421 (04/12/2026): a conta não tem Ads nesta plataforma. Não é erro nem
+    # falta de leitura: as semanas vêm sem a seção `ads`.
+    sem_ads: bool | None = None
     afiliados_ultimo_dia: str | None = None
     semanas: list[_SemanaDados]
     avisos: list[str] | None = None
