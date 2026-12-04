@@ -62,7 +62,8 @@ const ROTULO_GRUPO: Record<string, string> = { celular: 'Celular', eletro: 'Elet
 const COLETA_TXT: Record<Plataforma, string> = {
   shopee: 'O robô do Mac abre uma conta por vez.',
   ml: 'O servidor lê uma conta por vez: vendas e Ads pela API do Mercado Livre.',
-  amazon: 'O servidor lê uma conta por vez: só as vendas (o Ads da Amazon ainda aguarda acesso).',
+  amazon: 'O servidor lê uma conta por vez: as vendas e o Ads já lido pelo robô do Mac.',
+  tiktok: 'O robô do Mac lê afiliados e Ads, uma conta por vez; depois o servidor soma as vendas.',
 }
 
 // ---------- Layout: os centros de custo marcados e o modo de exibição (M-427)
@@ -116,11 +117,10 @@ const coletas = computed<Coleta[]>(() => andamento.value?.coletas ?? [])
 
 // Só a última leitura pedida vale: a atrasada apagaria a rodada que acabou de começar.
 let leituraRodada = 0
-/** A rodada que está coletando na plataforma aberta (o TikTok ainda não tem). */
+/** A rodada que está coletando na plataforma aberta. */
 async function acharRodada() {
   const minha = ++leituraRodada
   const p = props.plataforma
-  if (p === 'tiktok') return
   try {
     const r = await api<ExecucaoResumo[]>(`${BASE}/execucoes?limite=30&plataforma=${p}`)
     if (!desmontado && minha === leituraRodada) rodada.value = r.find((e) => e.status === 'coletando')?.id ?? null
@@ -544,7 +544,7 @@ function salvarNome(c: ContaConferencia) {
 
     <template v-if="aba === 'resumo'">
       <!-- andamento da coleta -->
-      <section v-if="andamento && plataforma !== 'tiktok'" class="space-y-3 rounded-xl border bg-card p-4">
+      <section v-if="andamento" class="space-y-3 rounded-xl border bg-card p-4">
         <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
           <h3 class="text-sm font-semibold">Coletando as contas</h3>
           <span class="text-xs text-muted-foreground">

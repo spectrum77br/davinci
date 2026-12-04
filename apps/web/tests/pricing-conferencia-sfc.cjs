@@ -5,7 +5,7 @@
 //  - os links antigos (?conf=, com ou sem ?execucao= e ?horario=) abrem a plataforma certa;
 //  - o departamento aberto (qualquer centro de custo) vai para o relatório.
 // Roda o <script setup> de verdade (rota e roteador de mentira) e desenha o template no
-// servidor. O que cada aba mostra (e o TikTok sem chamada nenhuma) está no
+// servidor. O que cada aba mostra está no
 // marketing-conferencia-sfc.cjs; as fileiras de cima e as permissões, no
 // pricing-tarefas-subaba.cjs e no pricing-faturamento.cjs.
 const assert = require('node:assert/strict')
@@ -33,7 +33,7 @@ assert.deepEqual(compilado.errors, [])
 const mod = {}
 new Function('exports', 'require', transpile(compilado.code))(mod, require)
 
-const NOMES = ['ABAS_PLATAFORMA', 'SUB_ABAS', 'plataforma', 'subAba', 'abrirPlataforma', 'abrirSubAba']
+const NOMES = ['PLATAFORMAS', 'SUB_ABAS', 'plataforma', 'subAba', 'abrirPlataforma', 'abrirSubAba']
 const script = transpile(descriptor.scriptSetup.content.replace(/^import [\s\S]*?from '[^']+'\n/gm, ''))
 const CENTROS = ['celular', 'eletro', 'mala'].map((slug) => ({ slug, nome: slug, segmentId: '' }))
 function montar({ query = {}, departamento = 'celular' } = {}) {

@@ -410,18 +410,19 @@ assert.equal(L.contasTxt(null), '0 contas')
 // relatorio.estados e a planilha mostra o texto do estado na linha inteira.
 {
   assert.deepEqual(L.PLATAFORMAS.map((p) => [p.chave, p.rotulo]), [
-    ['shopee', 'Shopee'], ['ml', 'Mercado Livre'], ['amazon', 'Amazon'],
+    ['shopee', 'Shopee'], ['ml', 'Mercado Livre'], ['amazon', 'Amazon'], ['tiktok', 'TikTok'],
   ], 'ordem do seletor da tela')
   assert.equal(L.plataformaValida('ml'), 'ml')
   assert.equal(L.plataformaValida('amazon'), 'amazon')
   assert.equal(L.plataformaValida('shopee'), 'shopee')
-  for (const lixo of ['', 'ML', 'tiktok', 'constructor', '__proto__', 'toString', null, undefined, 1, ['ml'], {}]) {
+  for (const lixo of ['', 'ML', 'temu', 'constructor', '__proto__', 'toString', null, undefined, 1, ['ml'], {}]) {
     assert.equal(L.plataformaValida(lixo), null, `plataforma inválida: ${String(lixo)}`)
   }
   assert.equal(L.rotuloPlataforma('ml'), 'Mercado Livre')
   // Com o artigo certo (a tela escreve "Nenhum relatório da Amazon", "bloqueada pelo Mercado Livre").
   assert.deepEqual(L.PLATAFORMAS.map((p) => [p.da, p.pela]), [
     ['da Shopee', 'pela Shopee'], ['do Mercado Livre', 'pelo Mercado Livre'], ['da Amazon', 'pela Amazon'],
+    ['do TikTok', 'pelo TikTok'],
   ])
   assert.equal(L.infoPlataforma('amazon').da, 'da Amazon')
   assert.equal(L.infoPlataforma('xyz').chave, 'shopee', 'desconhecida = Shopee')
@@ -542,7 +543,7 @@ assert.equal(L.nomeArquivo([], 'csv'), 'conferencia-shopee.csv')
 assert.equal(L.nomeArquivo(SEMANAS, 'xlsx', 'ml'), 'conferencia-ml-2026-09-28_2026-10-04.xlsx')
 assert.equal(L.nomeArquivo(SEMANAS, 'html', 'amazon'), 'conferencia-amazon-2026-09-28_2026-10-04.html')
 assert.equal(L.nomeArquivo([], 'csv', 'amazon'), 'conferencia-amazon.csv')
-assert.equal(L.nomeArquivo(SEMANAS, 'md', 'tiktok'), 'conferencia-shopee-2026-09-28_2026-10-04.md', 'desconhecida = Shopee')
+assert.equal(L.nomeArquivo(SEMANAS, 'md', 'temu'), 'conferencia-shopee-2026-09-28_2026-10-04.md', 'desconhecida = Shopee')
 assert.equal(L.nomeArquivo(SEMANAS, 'md', '../x'), 'conferencia-shopee-2026-09-28_2026-10-04.md', 'nada de fora entra no nome')
 assert.equal(L.nomeDoCabecalho('attachment; filename="conferencia-shopee-2026-09-28_2026-10-04.csv"'), 'conferencia-shopee-2026-09-28_2026-10-04.csv')
 assert.equal(L.nomeDoCabecalho('attachment; filename=relatorio.md'), 'relatorio.md')

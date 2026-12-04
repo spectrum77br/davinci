@@ -17,8 +17,7 @@
 //    montada; acabou, a aba aberta relê os números;
 //  - só quem edita atualiza, cancela e mexe nas contas;
 //  - a Conferência (M-431) é a lista das contas com tabela em Contas, com as colunas do Layout e o
-//    filtro de Centro de custo do Resumo; marcar uma conta sem cadastro cria o cadastro;
-//  - o TikTok não pede rodada.
+//    filtro de Centro de custo do Resumo; marcar uma conta sem cadastro cria o cadastro.
 // Só dados FALSOS aqui; nenhuma rede.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -764,8 +763,7 @@ async function layout() {
       const texto = textoDe(await desenhar(x, { menus: true }))
       const esperado = `Layout${antes} Centro de custo Filtro ligado${meio} Atualizar Amazon Geral Mercado Livre Shopee TikTok${fim}`
       assert.equal(texto.slice(0, esperado.length), esperado)
-      // O TikTok ainda não tem rodada no servidor.
-      if (plataforma === 'tiktok') assert.ok(!x.calls.some((c) => c.url.includes('/execucoes')))
+      assert.ok(x.calls.some((c) => c.url.includes(`/execucoes?limite=30&plataforma=${plataforma}`)))
     }
   }
 
@@ -794,8 +792,8 @@ async function plataformas() {
     const t = await montar({ plataforma: 'ml', detalhes: { [ID_NOVO]: detalhe(ID_NOVO, 'coletando') }, listas: doMl })
     assert.match(textoDe(await desenhar(t)), /Coletando as contas .* O servidor lê uma conta por vez/)
     assert.deepEqual(t.relogio.pendentes().map((x) => x.ms), [20000])
-    assert.deepEqual(Object.keys(t.s.COLETA_TXT), ['shopee', 'ml', 'amazon'])
-    assert.ok(!/AdsPower|robô do Mac/.test(t.s.COLETA_TXT.amazon + t.s.COLETA_TXT.ml))
+    assert.deepEqual(Object.keys(t.s.COLETA_TXT), ['shopee', 'ml', 'amazon', 'tiktok'])
+    assert.ok(!/AdsPower|robô do Mac/.test(t.s.COLETA_TXT.ml))
   }
 
   // Trocou no meio do acompanhamento: o andamento da Shopee sai, o timer para e entra a rodada da nova.
@@ -1044,7 +1042,7 @@ async function contas() {
   // A lista não veio: erro com Tentar de novo.
   const semLista = await abrir({ contas: { shopee: () => Promise.reject({ statusCode: 500 }) } })
   assert.match(textoDe(await desenhar(semLista)), /^Layout Atualizar Não consegui carregar as contas .* Tentar de novo$/)
-  // As do TikTok vêm marcadas e sem cadastro; mudar a caixinha é recusado pelo servidor.
+  // O servidor recusou a caixinha: ela volta.
   const tk = await abrir({
     plataforma: 'tiktok', contas: { tiktok: [conta('Jlas', ['Celular'], { id: null, plataforma: 'tiktok' })] },
     criar: () => Promise.reject({ statusCode: 409, data: { detail: 'O TikTok ainda não está liberado na Conferência' } }),

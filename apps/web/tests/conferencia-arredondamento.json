@@ -75,7 +75,8 @@
   "plataformas": [
     ["shopee", "Shopee"],
     ["ml", "Mercado Livre"],
-    ["amazon", "Amazon"]
+    ["amazon", "Amazon"],
+    ["tiktok", "TikTok"]
   ],
   "estados": [
     ["nao_coletado", "não coletado"],

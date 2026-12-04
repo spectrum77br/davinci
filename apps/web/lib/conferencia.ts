@@ -43,7 +43,7 @@ export type ChaveMetrica =
   | 'pedidos_ads'
   | 'conversao_ads'
 export type ChaveGrupo = 'mala' | 'celular' | 'eletro'
-export type Plataforma = 'shopee' | 'ml' | 'amazon'
+export type Plataforma = 'shopee' | 'ml' | 'amazon' | 'tiktok'
 /**
  * Métrica que o marketplace não dá (contrato de 07/10/2026, `relatorio.estados`):
  * a célula mostra o estado, não um número nem o "—".
@@ -162,7 +162,7 @@ export interface ContaConferencia {
   /** null = conta de Contas ainda sem cadastro na conferência (marcar cria, pelo store_info_id). */
   id: string | null
   store_info_id: string | null
-  plataforma: Plataforma | 'tiktok'
+  plataforma: Plataforma
   /** Só a Shopee abre perfil no AdsPower; no ML e na Amazon é null. */
   adspower_user_id: string | null
   nome: string
@@ -183,6 +183,7 @@ export type Formato = 'xlsx' | 'csv' | 'md' | 'json' | 'html'
 export const ERROS_CONFERENCIA: Record<string, string> = {
   conferencia_em_andamento: 'Já tem uma conferência coletando. Espere ela terminar ou cancele antes de gerar outra.',
   conferencia_sem_contas: 'Nenhuma conta ativa — ative ao menos uma em Contas antes de gerar.',
+  conferencia_sem_leitura: 'O TikTok ainda não tem leitura.',
   conferencia_link_invalido: 'Link do Excel vencido ou inválido — baixe pela aba Conferência no DaVinci.',
   conferencia_nao_encontrada: 'Essa conferência não existe mais.',
   execucao_nao_encontrada: 'Essa conferência não existe mais.',
@@ -219,6 +220,7 @@ export const PLATAFORMAS: InfoPlataforma[] = [
   { chave: 'shopee', rotulo: 'Shopee', da: 'da Shopee', pela: 'pela Shopee' },
   { chave: 'ml', rotulo: 'Mercado Livre', da: 'do Mercado Livre', pela: 'pelo Mercado Livre' },
   { chave: 'amazon', rotulo: 'Amazon', da: 'da Amazon', pela: 'pela Amazon' },
+  { chave: 'tiktok', rotulo: 'TikTok', da: 'do TikTok', pela: 'pelo TikTok' },
 ]
 
 /** "ml" → 'ml'; qualquer outra coisa (vazio, "ML", "constructor"…) → null. */

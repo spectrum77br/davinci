@@ -14,9 +14,6 @@ import { PLATAFORMAS, type Plataforma } from '~/lib/conferencia'
 // marcado, e todos os botões de departamento, que são os centros de custo do Layout.
 defineProps<{ departamento?: string; centros: { slug: string; nome: string; segmentId: string }[] }>()
 
-// O TikTok ainda não existe no servidor: entra só nesta lista, não no PLATAFORMAS da lib.
-type PlataformaDaTela = Plataforma | 'tiktok'
-const ABAS_PLATAFORMA: { chave: PlataformaDaTela; rotulo: string }[] = [...PLATAFORMAS, { chave: 'tiktok', rotulo: 'TikTok' }]
 type SubAba = 'resumo' | 'horario' | 'conferencia'
 const SUB_ABAS: { chave: SubAba; rotulo: string }[] = [
   { chave: 'resumo', rotulo: 'Resumo' },
@@ -28,16 +25,16 @@ const route = useRoute()
 const router = useRouter()
 
 /** A plataforma do ?conf=; sem nada (ou valor estranho), a Shopee. Link com mais de uma ("shopee,ml"): a primeira. */
-function plataformaDoLink(): PlataformaDaTela {
+function plataformaDoLink(): Plataforma {
   const pedidas = String(route.query.conf ?? '').split(',')
-  return ABAS_PLATAFORMA.find((p) => pedidas.includes(p.chave))?.chave ?? 'shopee'
+  return PLATAFORMAS.find((p) => pedidas.includes(p.chave))?.chave ?? 'shopee'
 }
-const plataforma = ref<PlataformaDaTela>(plataformaDoLink())
+const plataforma = ref<Plataforma>(plataformaDoLink())
 // O link com a conta do Horário abre nele.
 const subAba = ref<SubAba>(route.query.horario ? 'horario' : 'resumo')
 
 /** Troca a plataforma e o ?conf=, tirando do endereço o que era da outra. */
-function abrirPlataforma(p: PlataformaDaTela) {
+function abrirPlataforma(p: Plataforma) {
   if (p === plataforma.value) return
   plataforma.value = p
   const query: Record<string, any> = { ...route.query, conf: p }
@@ -60,7 +57,7 @@ function abrirSubAba(s: SubAba) {
   <div class="min-w-0 space-y-4" data-conferencia-precos>
     <div class="abas-padrao" data-abas-plataforma>
       <button
-        v-for="p in ABAS_PLATAFORMA"
+        v-for="p in PLATAFORMAS"
         :key="p.chave"
         type="button"
         class="aba-padrao"
