@@ -67,7 +67,13 @@ from tests.test_conferencia_shopee_calculo import coleta as coleta_calc
 from tests.test_conferencia_shopee_calculo import dados as dados_shopee
 from tests.test_conferencia_shopee_calculo import execucao as execucao_calc
 from tests.test_conferencia_shopee_calculo import semana as semana_shopee
-from tests.test_conferencia_shopee_fila import AGORA, coletas_de, dados_loja, semear_contas
+from tests.test_conferencia_shopee_fila import (
+    AGORA,
+    coletas_de,
+    dados_loja,
+    em_contas,
+    semear_contas,
+)
 
 API = "/api/marketing/conferencia-shopee"
 SEMANAS = periodos.semanas("semanal", AGORA.date())
@@ -375,6 +381,9 @@ async def contas_servidor(
     }
     db.add_all(contas.values())
     await db.commit()
+    # A Nexus não tem tabela em Contas: fora da lista e da coleta (M-423).
+    await em_contas(db, dono, plataforma, "Kia")
+    await em_contas(db, dono, plataforma, "KFA", "Mala")
     return contas
 
 
@@ -519,7 +528,7 @@ async def test_job_do_servidor_parcial_e_erros_por_conta(db, dono, coletor_falso
     for nome, grupo in (("Lenta", "celular"), ("Torta", "celular"), ("Pifou", "mala"),
                         ("Curta", "mala")):
         db.add(ConferenciaShopeeConta(plataforma="ml", nome=nome, grupo=grupo, conta_key=nome))
-    await db.commit()
+        await em_contas(db, dono, "ml", nome, grupo.capitalize())
     respostas["Kia"] = numeros(SEMANAS, ads=False)  # Ads sem permissão
     respostas["KFA"] = coletores.ColetorError("integração sem o Ads ligado")
 
@@ -649,9 +658,9 @@ async def test_rotas_por_plataforma(client, db, dono, admin, fila_arq):
     assert [e["plataforma"] for e in (await client.get(f"{API}/execucoes")).json()] == ["shopee"]
 
     contas = (await client.get(f"{API}/contas?plataforma=ml")).json()
-    # Ordem da lista: (ordem, nome) — Kia e Nexus são 0, KFA é 1.
+    # Ordem da lista: (ordem, nome) — Kia é 0, KFA é 1.
     assert [(c["nome"], c["integracao_nome"], c["bling_loja_id"]) for c in contas] == [
-        ("Kia", "kia", "204713113"), ("Nexus", None, None), ("KFA", "kfa", "204438129"),
+        ("Kia", "kia", "204713113"), ("KFA", "kfa", "204438129"),
     ]
     assert [c["nome"] for c in (await client.get(f"{API}/contas")).json()] == ["Ana"]
 

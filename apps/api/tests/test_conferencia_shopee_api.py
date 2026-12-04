@@ -588,6 +588,8 @@ async def test_contas_listar_e_editar(client, db, admin):
         "integration_id": None, "integracao_nome": None, "integracao_arquivada": None,
         "bling_loja_id": None, "nome": "Caio", "grupo": "celular", "ativo": True, "ordem": 0,
         "conta_key": "caio", "observacao": None,
+        # M-423: conta que não casou com a aba Contas.
+        "sem_cadastro": False, "centros_custo": [], "store_info_id": None,
     }
     url = f"{API}/contas/{contas['Bia'].id}"
     r = await client.put(url, json={"nome": "  Bia Nova ", "grupo": "mala", "ativo": False,

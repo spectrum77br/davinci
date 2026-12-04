@@ -122,7 +122,8 @@ async def criar_execucao(
     plataforma: str = plataformas.PADRAO,
 ) -> ConferenciaShopeeExecucao:
     """Uma rodada nova da plataforma com uma coleta `pendente` por loja ativa
-    DELA.
+    DELA (no ML e na Amazon, só as que têm tabela na aba Contas da Tabela de
+    Preços: M-423, 04/12/2026; a Shopee segue a lista inteira).
 
     `conferencia_em_andamento` se outra da MESMA plataforma ainda coleta (a
     trava de transação, uma por plataforma, impede dois cliques simultâneos
@@ -157,6 +158,12 @@ async def criar_execucao(
             )
         )
     ).scalars().all()
+    if plataformas.do_servidor(plataforma):
+        # Import tardio: contas_tabela chega aqui de volta pelo Faturamento.
+        from app.services.conferencia_shopee.contas_tabela import contas_com_tabela
+
+        com_tabela = {t.conta.id for t in await contas_com_tabela(session, plataforma) if t.conta}
+        contas = [c for c in contas if c.id in com_tabela]
     if not contas:
         raise FilaError("conferencia_sem_contas")
 

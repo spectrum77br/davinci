@@ -1,10 +1,9 @@
 """Conferência — os coletores do SERVIDOR (Mercado Livre e Amazon), 07/10/2026.
 
 O que fica travado:
-  • Vendas (ML e Amazon): itens dos pedidos do Bling da loja na semana, pelo
-    dia do pedido em Brasília, valor dos produtos SEM frete (itemvalor ×
-    quantidade), sem os cancelados (12 e `excluido`) — "Em digitação" e
-    situação vazia entram; linha sem SKU fica pelo nome; marca de eletro pelo
+  • Vendas (ML e Amazon): os pedidos da loja na semana, pelo dia do pedido em
+    Brasília, só as situações do Faturamento e pelo valor do pedido, dividido
+    entre os itens (M-423); linha sem SKU fica pelo nome; marca de eletro pelo
     SKU do DaVinci; semana sem pedido = R$ 0,00 de verdade — menos quando o
     espelho do Bling parou (semana depois do pedido mais novo de qualquer
     loja) ou a loja nunca teve pedido (loja errada em Contas): aí "—" com
@@ -67,7 +66,7 @@ from app.services.conferencia_shopee import (
 from app.services.conferencia_shopee.coletores import amazon as coletor_amazon
 from app.services.conferencia_shopee.coletores import ml as coletor_ml
 from app.services.conferencia_shopee.coletores import vendas_bling
-from tests.test_conferencia_shopee_fila import AGORA, coletas_de
+from tests.test_conferencia_shopee_fila import AGORA, coletas_de, em_contas
 
 # A semana vai de domingo a sábado; a agenda semanal roda às segundas.
 HOJE = date(2026, 10, 5)  # segunda; AGORA = 13:30 BRT → S1 = dom 27/09 a sáb 03/10
@@ -233,11 +232,14 @@ async def dono(db: AsyncSession) -> User:
 
 
 def _pedido(bling_id: int, dia: datetime, itens: list[tuple], *, loja: str = LOJA_KIA,
-            situacao: str | None = "6", total: str = "999.90") -> list[BlingOrder]:
-    """Um pedido do Bling = uma linha por item: (SKU, descrição, valor, qtd)."""
+            situacao: str | None = "6", total: str | None = None) -> list[BlingOrder]:
+    """Um pedido do Bling = uma linha por item: (SKU, descrição, valor, qtd). Sem
+    `total`, o pedido vale a soma dos itens (item sem valor = pedido sem valor)."""
+    if total is None and all(valor is not None for _, _, valor, _ in itens):
+        total = str(sum(valor * (qtd or 1) for _, _, valor, qtd in itens))
     return [
         BlingOrder(bling_id=bling_id, item_index=i, numero=str(bling_id), data=dia, loja=loja,
-                   situacao=situacao, total=Decimal(total), item_codigo=sku,
+                   situacao=situacao, total=total and Decimal(total), item_codigo=sku,
                    item_descricao=descricao,
                    itemvalor=None if valor is None else Decimal(str(valor)),
                    item_quantidade=qtd)
@@ -281,26 +283,29 @@ async def _cenario(db: AsyncSession, dono: User) -> dict[str, Any]:
         link("MLB4", "dg099.sp"),
     ])
     pedidos = [
-        # S1 (dom 27/09 a sáb 03/10): capinha + 2 air fryers (o total do
-        # pedido tem frete: não entra).
+        # S1 (dom 27/09 a sáb 03/10): capinha + 2 air fryers.
         *_pedido(1001, _dia_brt(date(2026, 9, 29)),
                  [("uaf001", "Air Fryer 4L", 150, 2), ("dg053.sp", "Capinha", 50, 1)]),
         *_pedido(1002, _dia_brt(date(2026, 9, 30)), [("dg053.sp", "Capinha", 100, 1)],
                  situacao="12"),  # cancelado
         *_pedido(1003, _dia_brt(date(2026, 9, 30)), [("dg053.sp", "Capinha", 100, 1)],
                  situacao="excluido"),
-        # Sábado 23:30 em Brasília (domingo 02:30 UTC): ainda é S1. "Em
-        # digitação" entra. Sem SKU → pelo nome; sem quantidade → 1.
+        # "Em digitação" e situação vazia também não contam no Faturamento.
+        *_pedido(1008, _dia_brt(date(2026, 9, 30)), [("dg053.sp", "Capinha", 100, 1)],
+                 situacao="21"),
+        *_pedido(1009, _dia_brt(date(2026, 9, 30)), [("dg053.sp", "Capinha", 100, 1)],
+                 situacao=None),
+        # Sábado 23:30 em Brasília (domingo 02:30 UTC): ainda é S1. Sem SKU →
+        # pelo nome; sem quantidade → 1.
         *_pedido(1004, _dia_brt(date(2026, 10, 3), 23, 30),
-                 [(None, "Fritadeira Air Fryer avulsa", 80, None)], situacao="21"),
+                 [(None, "Fritadeira Air Fryer avulsa", 80, None)], situacao="15"),
         # Domingo 00:00 em Brasília: já é a semana seguinte (fora).
         *_pedido(1005, _dia_brt(date(2026, 10, 4)), [("dg053.sp", "Capinha", 70, 1)]),
         # Outra loja: fora.
         *_pedido(1006, _dia_brt(date(2026, 9, 29)), [("dg053.sp", "Capinha", 40, 1)],
                  loja="999"),
-        # Situação vazia entra; linha sem valor conta R$ 0,00 (com aviso).
-        *_pedido(1007, _dia_brt(date(2026, 10, 1)), [("dg099.sp", "Panela", None, 1)],
-                 situacao=None),
+        # Pedido sem valor conta R$ 0,00 (com aviso).
+        *_pedido(1007, _dia_brt(date(2026, 10, 1)), [("dg099.sp", "Panela", None, 1)]),
         # S2 (dom 20/09 a sáb 26/09): entregue.
         *_pedido(2001, _dia_brt(date(2026, 9, 22)), [("dg053.sp", "Capinha", 200, 1)],
                  situacao="83953"),
@@ -372,7 +377,7 @@ async def test_vendas_do_bling_por_semana(db, dono):
     sem_sku = itens["(sem SKU) Fritadeira Air Fryer avulsa"]
     assert "sku" not in sem_sku and "eletro" not in sem_sku and sem_sku["unidades"] == 1
     assert v[S1]["avisos"] == [
-        "Vendas: 1 linha de item sem valor no Bling (contadas como R$ 0,00)",
+        "Vendas: 1 pedido sem valor (contados como R$ 0,00)",
         "Vendas: 1 linha sem SKU no Bling — o eletro dessas sai pelo nome do produto",
     ]
     # Maior valor primeiro.
@@ -389,7 +394,7 @@ async def test_vendas_do_bling_por_semana(db, dono):
 async def test_vendas_da_parcial_so_os_dias_do_trecho(db, dono):
     await _cenario(db, dono)
     # Pedido de HOJE (quarta 30/09, 00:00 em Brasília): fora da parcial.
-    db.add_all(_pedido(1008, _dia_brt(date(2026, 9, 30)), [("dg053.sp", "Capinha", 60, 1)]))
+    db.add_all(_pedido(1010, _dia_brt(date(2026, 9, 30)), [("dg053.sp", "Capinha", 60, 1)]))
     await db.commit()
     # Quarta 30/09: S1 = dom 27/09 a ter 29/09 — o pedido de hoje, o de 01/10
     # e o de sábado ficam de fora.
@@ -528,7 +533,7 @@ async def test_ml_coleta_vendas_ads_e_anuncios(db, dono, fake_ml):
         "— o eletro deles saiu pelo título",
     ]
     assert s1["avisos"][:2] == [
-        "Vendas: 1 linha de item sem valor no Bling (contadas como R$ 0,00)",
+        "Vendas: 1 pedido sem valor (contados como R$ 0,00)",
         "Vendas: 1 linha sem SKU no Bling — o eletro dessas sai pelo nome do produto",
     ]
     # anunciante 1 + DAILY 1 + 4 buscas por semana + 2 grupos FAMILY (1 vez cada).
@@ -761,7 +766,9 @@ async def test_ml_sem_ligacoes(db, dono, fake_ml):
 # ───────────────────────────────────────────────────────────── ponta a ponta
 
 
-async def _contas_db(db: AsyncSession, plataforma: str, integ: dict | None) -> None:
+async def _contas_db(
+    db: AsyncSession, dono: User, plataforma: str, integ: dict | None
+) -> None:
     db.add_all([
         ConferenciaShopeeConta(
             plataforma=plataforma, nome="Kia", grupo="celular", conta_key="kia", ordem=0,
@@ -770,12 +777,13 @@ async def _contas_db(db: AsyncSession, plataforma: str, integ: dict | None) -> N
             plataforma=plataforma, nome="KFA", grupo="mala", conta_key="kfa", ordem=1,
             integration_id=integ["kfa"].id if integ else None, bling_loja_id=LOJA_KFA),
     ])
-    await db.commit()
+    await em_contas(db, dono, plataforma, "Kia", "Celular", "Eletro")
+    await em_contas(db, dono, plataforma, "KFA", "Mala")
 
 
 async def test_job_do_servidor_com_o_coletor_do_ml(db, dono, fake_ml):
     integ = await _cenario(db, dono)
-    await _contas_db(db, "ml", integ)
+    await _contas_db(db, dono, "ml", integ)
     fake_ml.anuncios["14"] = [{"item_id": "MLB9", "title": "Fritadeira"}]  # sem vínculo
     ml = await fila.criar_execucao(db, "semanal", "agenda", None, AGORA, plataforma="ml")
     await db.commit()
@@ -794,7 +802,7 @@ async def test_job_do_servidor_com_o_coletor_do_ml(db, dono, fake_ml):
 
 async def test_job_do_servidor_ml_conta_sem_mercado_ads_fica_ok(db, dono, fake_ml):
     integ = await _cenario(db, dono)
-    await _contas_db(db, "ml", integ)
+    await _contas_db(db, dono, "ml", integ)
     fake_ml.anunciante = (404, {"message": "No permissions found for user_id 1"})
     ml = await fila.criar_execucao(db, "semanal", "agenda", None, AGORA, plataforma="ml")
     await db.commit()
@@ -809,10 +817,10 @@ async def test_job_do_servidor_ml_conta_sem_mercado_ads_fica_ok(db, dono, fake_m
 
 async def test_job_do_servidor_com_o_coletor_da_amazon(db, dono):
     await _cenario(db, dono)
-    await _contas_db(db, "amazon", None)
+    await _contas_db(db, dono, "amazon", None)
     db.add(ConferenciaShopeeConta(plataforma="amazon", nome="Poofy", grupo="mala",
                                   conta_key="poofy", ordem=2))  # ativa sem loja: erro
-    await db.commit()
+    await em_contas(db, dono, "amazon", "Poofy", "Mala")
     amz = await fila.criar_execucao(db, "semanal", "agenda", None, AGORA, plataforma="amazon")
     await db.commit()
     await servidor.coletar_execucao(amz.id, relogio=lambda: AGORA)

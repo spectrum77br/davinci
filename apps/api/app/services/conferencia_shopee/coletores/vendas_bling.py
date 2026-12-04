@@ -1,28 +1,20 @@
-"""Vendas da Conferência no Mercado Livre e na Amazon: os itens dos pedidos do Bling.
+"""Vendas da Conferência no Mercado Livre e na Amazon: os pedidos do Bling.
 
-Decisão do dono (07/10/2026): "Vendas" do ML e da Amazon = as linhas de item
-dos pedidos do Bling da loja na semana, que o DaVinci já espelha em
-`davinci.bling_orders` (uma linha por item; a mesma tabela da aba
-Faturamento). Nenhuma chamada a API: só leitura do banco.
+Decisão do dono (04/12/2026, M-423): "Vendas" do ML e da Amazon = o valor do
+PEDIDO, um a um, igual à aba Faturamento — os pedidos da loja na semana que o
+DaVinci já espelha em `davinci.bling_orders` (uma linha por item). Até então era
+o preço de tabela dos itens, sem os descontos (07/10/2026). Nenhuma chamada a
+API: só leitura do banco.
 
   • Loja: `bling_orders.loja` = o `bling_loja_id` da conta (lista de contas da
     Conferência).
   • Semana: o dia do pedido no fuso de Brasília (`bling_orders.data`), a
     mesma data que a aba Faturamento usa.
-  • Valor: `itemvalor × item_quantidade` de cada linha — o valor de TABELA dos
-    produtos: SEM o frete e SEM tirar os descontos/promoções do pedido (o
-    `total` do pedido tem frete e desconto; a soma das linhas é o
-    `totalprodutos`, conferido em 295 de 295 pedidos na semana 28/09–04/10).
-    O `bling_orders` não guarda o desconto do pedido; a nota do relatório diz
-    que o número pode ficar acima do que o cliente pagou (Amazon KFA,
-    28/09–04/10: R$ 9.156 nos itens × R$ 8.566,30 nos totais).
-    Linha sem quantidade conta 1; linha sem valor conta R$ 0,00 e a semana
-    ganha um aviso.
-  • Fora: pedido CANCELADO na hora da coleta — situação 12 (Cancelado) e
-    `excluido` (o pedido sumiu do Bling). Todo o resto entra, inclusive "Em
-    digitação" (na Amazon é pedido normal com etiqueta emitida) e devolução
-    em andamento. Por isso refazer uma semana antiga pode dar outro número
-    (o pedido cancelado depois sai).
+  • Pedidos e valor: vendas.itens_vendidos — só as situações que contam no
+    Faturamento na hora da coleta (por isso refazer uma semana antiga pode dar
+    outro número: o pedido cancelado depois sai); o total do pedido, dividido
+    entre os itens na proporção do preço deles. Pedido sem valor conta R$ 0,00
+    e a semana ganha um aviso.
   • Itens: agrupados pelo SKU da linha (`item_codigo`), que é o SKU do
     DaVinci; `item_id` = o SKU. Linha sem SKU vira "(sem SKU) <descrição>" —
     o eletro dela sai pelo nome (classificacao.TITULO_ELETRO).
@@ -53,22 +45,21 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Sequence
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import Date, case, cast, func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import BlingOrder
-from app.services.conferencia_shopee import classificacao
+from app.services.conferencia_shopee import classificacao, vendas
 from app.services.conferencia_shopee.coletores import Semana
 from app.services.conferencia_shopee.periodos import FUSO
 
-# Situações do Bling que tiram o pedido das Vendas (cancelado na hora da
-# coleta). "excluido" é a marca do DaVinci para o pedido apagado no Bling.
+# O pedido cancelado não conta como "o último da loja" no aviso de loja sem
+# venda. "excluido" é a marca do DaVinci para o pedido apagado no Bling.
 SITUACOES_FORA = ("12", "excluido")
-_FUSO_SQL = "America/Sao_Paulo"
 SEM_SKU = "(sem SKU)"
 _CENTAVO = Decimal("0.01")
 
@@ -138,61 +129,39 @@ async def vendas_por_semana(
         return {}
     loja = str(loja).strip()
     da_loja: list[str] = [] if avisos_loja is None else avisos_loja
-    de = datetime.combine(min(s.inicio for s in semanas), time(0), tzinfo=FUSO)
-    ate = datetime.combine(max(s.fim for s in semanas) + timedelta(days=1), time(0), tzinfo=FUSO)
-    dia = cast(func.timezone(_FUSO_SQL, BlingOrder.data), Date)
-    linhas = (
-        await session.execute(
-            select(
-                dia.label("dia"),
-                BlingOrder.id,
-                BlingOrder.bling_id,
-                BlingOrder.item_codigo,
-                BlingOrder.item_descricao,
-                BlingOrder.itemvalor,
-                BlingOrder.item_quantidade,
-            ).where(
-                BlingOrder.loja == loja,
-                BlingOrder.data >= de,
-                BlingOrder.data < ate,
-                _nao_cancelado(),
-            )
-        )
-    ).all()
+    linhas = await vendas.itens_vendidos(
+        session, [loja], min(s.inicio for s in semanas), max(s.fim for s in semanas)
+    )
 
     valor: dict[Semana, Decimal] = defaultdict(Decimal)
     pedidos: dict[Semana, set[str]] = defaultdict(set)
-    sem_valor: dict[Semana, int] = defaultdict(int)
+    sem_valor: dict[Semana, set[str]] = defaultdict(set)
     sem_sku: dict[Semana, int] = defaultdict(int)
     # (semana, item_id) → agregados do item.
     itens: dict[Semana, dict[str, dict[str, Any]]] = defaultdict(dict)
-    for dia_pedido, linha_id, bling_id, codigo, descricao, item_valor, quantidade in linhas:
-        semana = _semana_do_dia(dia_pedido, semanas) if dia_pedido is not None else None
+    for linha in linhas:
+        semana = _semana_do_dia(linha.dia, semanas)
         if semana is None:
             continue  # dia fora das semanas (parcial de quarta: qua–sáb de cada semana)
-        pedido = str(bling_id) if bling_id is not None else f"linha:{linha_id}"
-        if item_valor is None:
-            sem_valor[semana] += 1
-        v = Decimal(str(item_valor or 0)) * Decimal(quantidade if quantidade is not None else 1)
-        sku = (codigo or "").strip()
-        nome = (descricao or "").strip()
-        if sku:
-            item_id = sku
+        if linha.total is None:
+            sem_valor[semana].add(linha.pedido)
+        if linha.sku:
+            item_id = linha.sku
         else:
             sem_sku[semana] += 1
-            item_id = f"{SEM_SKU} {nome}".strip()[:120]
+            item_id = f"{SEM_SKU} {linha.nome or ''}".strip()[:120]
         item = itens[semana].get(item_id)
         if item is None:
-            item = {"item_id": item_id, "sku": sku or None, "nome": nome or None,
+            item = {"item_id": item_id, "sku": linha.sku, "nome": linha.nome,
                     "valor": Decimal(0), "pedidos": set(), "unidades": 0}
             itens[semana][item_id] = item
-        elif not item["nome"] and nome:
-            item["nome"] = nome
-        item["valor"] += v
-        item["pedidos"].add(pedido)
-        item["unidades"] += quantidade if quantidade is not None else 1
-        valor[semana] += v
-        pedidos[semana].add(pedido)
+        elif not item["nome"] and linha.nome:
+            item["nome"] = linha.nome
+        item["valor"] += linha.valor
+        item["pedidos"].add(linha.pedido)
+        item["unidades"] += linha.unidades
+        valor[semana] += linha.valor
+        pedidos[semana].add(linha.pedido)
 
     eletro: dict[str, bool] = {}
     if marcar_eletro:
@@ -262,8 +231,8 @@ async def vendas_por_semana(
         avisos = []
         if sem_valor[s]:
             avisos.append(
-                f"Vendas: {_plural(sem_valor[s], 'linha', 'linhas')} de item sem valor no Bling "
-                "(contadas como R$ 0,00)"
+                f"Vendas: {_plural(len(sem_valor[s]), 'pedido', 'pedidos')} sem valor "
+                "(contados como R$ 0,00)"
             )
         if sem_sku[s]:
             avisos.append(

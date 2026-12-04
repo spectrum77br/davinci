@@ -90,11 +90,10 @@ SECOES_ESPERADAS: dict[str, tuple[str, ...]] = {
 }
 
 _NOTA_VENDAS_BLING = (
-    "Vendas: itens dos pedidos do Bling da loja na semana (pela data do pedido, a mesma da "
-    "aba Faturamento), pelo valor de tabela dos produtos (valor do item × quantidade): sem "
-    "frete e SEM tirar os descontos e promoções do pedido — pode ficar acima do que o "
-    "cliente pagou. Pedidos cancelados na hora da coleta ficam de fora; por isso uma semana "
-    "antiga refeita pode mudar (cancelamento depois)."
+    "Vendas: o valor dos pedidos da loja na semana, igual à aba Faturamento (pela data do "
+    "pedido, só os que estão em aberto, em andamento ou entregues na hora da coleta; por isso "
+    "uma semana antiga refeita pode mudar, com cancelamento depois). Pedido com produtos de "
+    "Celular e de Eletro se divide pelo preço dos itens."
 )
 _NOTA_ELETRO_SKU = (
     "Eletro: pelo SKU de cada item (a lista de eletro do DaVinci: SKU, categoria do Bling "

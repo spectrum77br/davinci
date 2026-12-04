@@ -20,10 +20,16 @@ Tela (Marketing ver/editar):
   POST /execucoes/{id}/cancelar             para a rodada (editar)
   GET  /execucoes/{id}/arquivo/{fmt}        xlsx | csv | md | json | html
   GET  /execucoes/{id}/excel/link?t=…       o Excel do Threema, SEM login
-  GET  /contas?plataforma= · PUT /contas/{id}
+  GET  /contas?plataforma=&sem_cadastro= · PUT /contas/{id}
                                             a lista de lojas (PUT: editar)
+  POST /contas                              põe na conferência a conta da aba
+                                            Contas sem cadastro aqui (editar)
   GET  /contas/integracoes?plataforma=      integrações do DaVinci para ligar
                                             uma conta do ML/Amazon
+
+A lista (M-423, 04/12/2026) = as contas com tabela na aba Contas da Tabela de
+Preços (contas_tabela.py), com o TikTok só para ver; na Shopee fica também a
+conta que não casou com Contas, porque o robô do Mac segue coletando todas.
 
 `plataforma` = shopee (padrão) | ml | amazon. ML e Amazon são coletados pelo
 SERVIDOR (services/conferencia_shopee/servidor.py): "Gerar agora" cria a
@@ -45,7 +51,7 @@ from uuid import UUID
 import structlog
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field, ValidationError, field_validator
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -57,6 +63,7 @@ from app.models import (
     ConferenciaShopeeConta,
     ConferenciaShopeeExecucao,
     Integration,
+    StoreInfo,
     User,
 )
 from app.services.conferencia_shopee import (
@@ -69,7 +76,9 @@ from app.services.conferencia_shopee import (
     servidor,
     threema_aviso,
 )
+from app.services.conferencia_shopee.contas_tabela import ContaTabela, contas_com_tabela
 from app.services.conferencia_shopee.dados import ColetaDadosV1, ConfereDados, limpar_dias
+from app.services.departamento import departamento_do_centro
 
 # Reexportado: o modelo do ColetaDados morava aqui até 07/10/2026.
 __all__ = ["ColetaDadosV1", "router"]
@@ -98,6 +107,8 @@ _STATUS_HTTP = {
 }
 
 Plataforma = Literal["shopee", "ml", "amazon"]
+# A lista de contas tem também o TikTok, só para ver: sem cadastro no banco.
+PlataformaContas = Plataforma | Literal["tiktok"]
 
 _ARQUIVOS: dict[str, tuple[str, str]] = {
     # fmt → (extensão, media type)
@@ -290,9 +301,12 @@ def _coleta_out(c: ConferenciaShopeeColeta) -> dict[str, Any]:
     }
 
 
-def _conta_out(c: ConferenciaShopeeConta, integracao: Integration | None = None) -> dict[str, Any]:
+def _conta_out(
+    c: ConferenciaShopeeConta, integracao: Integration | None, tabela: ContaTabela | None
+) -> dict[str, Any]:
     """`integracao_nome`: o que a tela mostra no ML/Amazon no lugar do perfil
-    do AdsPower (a Shopee continua com `adspower_user_id`)."""
+    do AdsPower (a Shopee continua com `adspower_user_id`). `tabela`: a conta
+    na aba Contas (None = não casou) — os centros de custo e a loja são dela."""
     return {
         "id": c.id,
         "plataforma": c.plataforma,
@@ -309,6 +323,9 @@ def _conta_out(c: ConferenciaShopeeConta, integracao: Integration | None = None)
         "ordem": c.ordem,
         "conta_key": c.conta_key,
         "observacao": c.observacao,
+        "sem_cadastro": c.id is None,
+        "centros_custo": [centro.nome for centro in tabela.centros] if tabela else [],
+        "store_info_id": tabela.store_info_id if tabela else None,
     }
 
 
@@ -573,12 +590,51 @@ def mascarar_link_no_access_log() -> None:
 # ─── lista de lojas ───────────────────────────────────────────────────
 
 
+def _conta_nova(tabela: ContaTabela) -> ConferenciaShopeeConta:
+    """O cadastro de uma conta da aba Contas que ainda não tem um (só o POST grava)."""
+    grupos = {departamento_do_centro(c.nome) for c in tabela.centros}
+    return ConferenciaShopeeConta(
+        plataforma=tabela.plataforma,
+        nome=tabela.nome,
+        grupo="celular" if grupos & {"celular", "eletro"} else "mala",
+        ativo=tabela.marcada,
+        ordem=0,
+    )
+
+
+async def _tabela_da_conta(
+    session: AsyncSession, conta: ConferenciaShopeeConta
+) -> ContaTabela | None:
+    """A conta da aba Contas a que este cadastro se liga."""
+    tabelas = await contas_com_tabela(session, conta.plataforma)
+    return next((t for t in tabelas if t.conta is not None and t.conta.id == conta.id), None)
+
+
+async def _ligacoes_de_contas(session: AsyncSession, tabela: ContaTabela | None) -> dict[str, Any]:
+    """ML/Amazon: a integração e a loja da conta na aba Contas — é delas que o servidor lê o Ads e
+    as vendas."""
+    if tabela is None or not plataformas.do_servidor(tabela.plataforma):
+        return {}
+    loja = await session.get(StoreInfo, tabela.store_info_id) if tabela.store_info_id else None
+    return {
+        "integration_id": tabela.integration_id,
+        "bling_loja_id": loja.bling_store_id if loja is not None else None,
+    }
+
+
 @router.get("/contas")
 async def listar_contas(
     session: Annotated[AsyncSession, Depends(get_session)],
     _u: Annotated[User, Depends(_ver)],
-    plataforma: Plataforma = "shopee",
+    plataforma: PlataformaContas = "shopee",
+    sem_cadastro: bool = False,
 ) -> list[dict]:
+    """As contas com tabela na aba Contas. Com `?sem_cadastro=true` vêm também,
+    no fim, as que ainda não têm cadastro aqui: `id` null (marcar = POST
+    /contas). A tela de hoje não pede, porque guarda cada linha pelo id; a nova
+    (M-431) tem de pedir. No TikTok ninguém tem cadastro: vêm sempre."""
+    tabelas = await contas_com_tabela(session, plataforma)
+    por_conta = {t.conta.id: t for t in tabelas if t.conta is not None}
     linhas = (
         await session.execute(
             select(ConferenciaShopeeConta, Integration)
@@ -587,7 +643,15 @@ async def listar_contas(
         )
     ).all()
     linhas = sorted(linhas, key=lambda r: (r[0].ordem, classificacao.sem_acento(r[0].nome)))
-    return [_conta_out(c, i) for c, i in linhas]
+    return [
+        _conta_out(c, i, por_conta.get(c.id))
+        for c, i in linhas
+        if plataforma == "shopee" or c.id in por_conta
+    ] + [
+        _conta_out(_conta_nova(t), None, t)
+        for t in tabelas
+        if t.conta is None and (sem_cadastro or plataforma == "tiktok")
+    ]
 
 
 @router.get("/contas/integracoes")
@@ -646,6 +710,63 @@ class ContaIn(BaseModel):
         return v
 
 
+class ContaNovaIn(BaseModel):
+    plataforma: PlataformaContas
+    # A "Conta no DaVinci": a loja, como veio na lista.
+    store_info_id: UUID
+
+
+@router.post("/contas")
+async def criar_conta(
+    body: ContaNovaIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    u: Annotated[User, Depends(_editar)],
+) -> dict:
+    """Põe na conferência uma conta da aba Contas que ainda não tem cadastro
+    aqui. Clicar duas vezes (ou duas pessoas juntas) não cria outra: a que já
+    existe só é marcada."""
+    if body.plataforma not in plataformas.PLATAFORMAS:
+        raise HTTPException(409, detail="O TikTok ainda não está liberado na Conferência")
+    await session.execute(
+        text("SELECT pg_advisory_xact_lock(hashtext(:k))"),
+        {"k": f"conferencia_conta:{body.plataforma}"},
+    )
+    tabelas = await contas_com_tabela(session, body.plataforma)
+    tabela = next((t for t in tabelas if t.store_info_id == body.store_info_id), None)
+    if tabela is None:
+        raise HTTPException(404, detail={"code": "conta_nao_encontrada"})
+    if tabela.conta is not None:
+        return await editar_conta(tabela.conta.id, ContaIn(ativo=True), session, u)
+    conta = _conta_nova(tabela)
+    conta.ativo = True
+    loja = await session.get_one(StoreInfo, body.store_info_id)
+    conta.conta_key = loja.account_name.strip().lower()
+    for campo, valor in (await _ligacoes_de_contas(session, tabela)).items():
+        setattr(conta, campo, valor)
+    session.add(conta)
+    return await _gravar_conta(session, conta, tabela)
+
+
+async def _gravar_conta(
+    session: AsyncSession, conta: ConferenciaShopeeConta, tabela: ContaTabela | None
+) -> dict:
+    try:
+        await session.commit()
+    except IntegrityError as e:
+        await session.rollback()
+        if is_unique_violation(e):
+            # Dois salvando ao mesmo tempo: o único parcial diz qual ligação bateu.
+            loja = "bling_loja_id" in str(e.orig)
+            codigo = "loja_bling_em_uso" if loja else "integracao_em_uso"
+            raise HTTPException(409, detail={"code": codigo}) from e
+        raise
+    await session.refresh(conta)
+    integracao = (
+        await session.get(Integration, conta.integration_id) if conta.integration_id else None
+    )
+    return _conta_out(conta, integracao, tabela)
+
+
 @router.put("/contas/{conta_id}")
 async def editar_conta(
     conta_id: UUID,
@@ -662,7 +783,9 @@ async def editar_conta(
     a loja do Bling também não pode estar em outra conta da plataforma
     (`loja_bling_em_uso` — contaria as mesmas vendas duas vezes); conta ativa
     precisa das duas ligações (`conta_sem_integracao`, `conta_sem_loja_bling`)
-    — sem elas a coleta do servidor não tem de onde ler."""
+    — sem elas a coleta do servidor não tem de onde ler. Ao marcar, as que
+    faltam saem da aba Contas (M-423); conta que nem lá tem (Amazon Atlas)
+    entra assim mesmo e a coleta diz o que falta."""
     conta = await session.get(ConferenciaShopeeConta, conta_id)
     if conta is None:
         raise HTTPException(404, detail={"code": "conta_nao_encontrada"})
@@ -670,7 +793,9 @@ async def editar_conta(
     servidor_ = plataformas.do_servidor(conta.plataforma)
     if not servidor_ and campos & {"integration_id", "bling_loja_id"}:
         raise HTTPException(422, detail={"code": "campo_so_ml_amazon"})
-    integracao: Integration | None = None
+    # Antes de mexer na conta: o autoflush destas consultas gravaria metade.
+    tabela = await _tabela_da_conta(session, conta)
+    ligacoes = await _ligacoes_de_contas(session, tabela)
     if "integration_id" in campos and body.integration_id is not None:
         integracao = await session.get(Integration, body.integration_id)
         if integracao is None or str(integracao.platform) != conta.plataforma:
@@ -700,23 +825,14 @@ async def editar_conta(
         conta.integration_id = body.integration_id
     if "bling_loja_id" in campos:
         conta.bling_loja_id = body.bling_loja_id
-    if servidor_ and conta.ativo and conta.integration_id is None:
-        await session.rollback()
-        raise HTTPException(422, detail={"code": "conta_sem_integracao"})
-    if servidor_ and conta.ativo and not conta.bling_loja_id:
-        await session.rollback()
-        raise HTTPException(422, detail={"code": "conta_sem_loja_bling"})
-    try:
-        await session.commit()
-    except IntegrityError as e:
-        await session.rollback()
-        if is_unique_violation(e):
-            # Dois salvando ao mesmo tempo: o único parcial diz qual ligação bateu.
-            loja = "bling_loja_id" in str(e.orig)
-            codigo = "loja_bling_em_uso" if loja else "integracao_em_uso"
-            raise HTTPException(409, detail={"code": codigo}) from e
-        raise
-    await session.refresh(conta)
-    if integracao is None and conta.integration_id is not None:
-        integracao = await session.get(Integration, conta.integration_id)
-    return _conta_out(conta, integracao)
+    if servidor_ and conta.ativo:
+        for campo, codigo in (
+            ("integration_id", "conta_sem_integracao"),
+            ("bling_loja_id", "conta_sem_loja_bling"),
+        ):
+            if campo not in campos and not getattr(conta, campo):
+                setattr(conta, campo, ligacoes.get(campo))
+            if not getattr(conta, campo) and (tabela is None or campo in campos):
+                await session.rollback()
+                raise HTTPException(422, detail={"code": codigo})
+    return await _gravar_conta(session, conta, tabela)

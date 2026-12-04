@@ -273,6 +273,6 @@ async def test_tiktok_grava_no_banco_e_a_rota_recusa(client, db, make_user, auth
     )
     await db.commit()
     auth_as(await make_user(role=UserRole.ADMIN))
-    for rota in ("contas", "execucoes"):
-        r = await client.get(f"{API}/{rota}", params={"plataforma": "tiktok"})
-        assert r.status_code == 422, rota
+    # A lista de contas tem o TikTok, só para ver (M-423); as rodadas, não.
+    r = await client.get(f"{API}/execucoes", params={"plataforma": "tiktok"})
+    assert r.status_code == 422

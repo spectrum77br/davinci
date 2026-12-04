@@ -1,9 +1,8 @@
 """Coletor da Amazon da Conferência (07/10/2026) — no servidor, sem AdsPower.
 
 Interface: coletores/__init__.py. Nesta versão a Amazon tem só VENDAS: os
-itens dos pedidos do Bling da loja (coletores/vendas_bling.py — pela data do
-pedido, valor de tabela sem frete e sem os descontos do pedido, sem os
-cancelados na hora da coleta; eletro pelo SKU). As
+pedidos do Bling da loja (coletores/vendas_bling.py — pela data e pelo valor do
+pedido, como na aba Faturamento; eletro pelo SKU). As
 lojas do Bling da Amazon foram conferidas no dossiê de 07/10/2026: KFA
 204438129, Kia 204713113, Poofy 206099015 (Nexus 206064394, desativada).
 

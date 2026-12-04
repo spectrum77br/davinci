@@ -244,17 +244,20 @@ faltou uma semana ou uma seção que a plataforma tem de trazer (ML: Vendas e Ad
 
 **Contas.** Não têm perfil do AdsPower: cada uma é ligada à **integração do DaVinci** (pelo nome,
 na migration; depois, em Contas) e à **loja do Bling** de onde saem as Vendas. Conta sem uma das
-duas ligações fica desativada, com a observação do que falta.
+duas ligações fica desativada, com a observação do que falta. Desde 04/12/2026 (M-423) só aparece na
+lista e só é coletada a conta com tabela na aba Contas da Tabela de Preços
+(`services/conferencia_shopee/contas_tabela.py`); o cadastro das outras fica no banco. Na Shopee só a
+lista segue Contas: a coleta do robô do Mac é a de antes.
 
 | Marketplace | Mala | Celular (eletro separado) | Desativadas de início |
 |---|---|---|---|
 | Mercado Livre | Marquezini, Forpaper, KFA, Poofy | Jlas 2, KFA 2, Inova, Barbosa, Injox, Aguiar, Aguiar 2, Kia, Velasco, Victor MEI, Mega, Dream 2, Zorvex, Mini, Vita | Atlas, Fiore, VR (contas novas, sem integração ainda), Jlas, Eron, Lucas MEI, Counhago |
 | Amazon | KFA (loja Bling 204438129), Poofy (206099015) | Kia (204713113) | Nexus (206064394) |
 
-**Vendas** (ML e Amazon): itens dos pedidos do Bling da semana, pela data do pedido (a mesma da aba
-Faturamento), valor de tabela dos produtos — **sem frete** e **sem** tirar os descontos e promoções do
-pedido (pode ficar acima do que o cliente pagou; na Amazon KFA, 28/09–04/10, R$ 9.156 nos itens
-contra R$ 8.566,30 nos totais dos pedidos) —, sem os pedidos que estão cancelados na hora da coleta.
+**Vendas** (ML e Amazon, desde 04/12/2026, M-423): o **valor dos pedidos** do Bling da semana, com os
+mesmos pedidos da aba Faturamento (situação e data). O total do pedido se divide entre os itens pelo
+preço deles, e as partes somam o total ao centavo. Até então era o preço de tabela dos itens; relatório
+já gerado não muda.
 **Eletro** pelo SKU de cada item (a lista de eletro do DaVinci: SKU, categoria do Bling "Eletro…" ou
 segmento Eletro), refeito a cada cálculo — "Recalcular" pega categoria nova do produto.
 
@@ -299,11 +302,10 @@ rodada.
 
 - linhas de item de `bling_orders` com `loja` = a loja do Bling da conta;
 - semana pelo dia do pedido (`data`) em Brasília — a mesma data da aba Faturamento;
-- valor = `itemvalor × item_quantidade` (os produtos, **sem frete** e sem os descontos/promoções do
-  pedido — o `bling_orders` não guarda o desconto; a soma das linhas é o `totalprodutos` do
-  pedido); linha sem quantidade conta 1; linha sem valor conta R$ 0,00 e a semana ganha aviso;
-- fora: situação **12 (Cancelado)** e `excluido` na hora da coleta. Todo o resto entra — "Em
-  digitação" (na Amazon é pedido normal com etiqueta), situação vazia, devolução em andamento;
+- valor = o `total` do pedido (uma vez por pedido), dividido entre os itens na proporção de
+  `itemvalor × item_quantidade`; pedido sem valor conta R$ 0,00 e a semana ganha aviso;
+- só as situações que contam no Faturamento na hora da coleta (`services/faturamento_pedidos.py`:
+  em aberto, em andamento e entregue);
 - item = o SKU da linha (`item_codigo`, que é o SKU do DaVinci); linha sem SKU vira
   "(sem SKU) <descrição>" e o eletro dela sai pelo nome;
 - zero só quando dá para confiar nele (falha do Bling nunca vira R$ 0,00):

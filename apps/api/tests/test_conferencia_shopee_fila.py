@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 import app.db as _db
 from app.models import (
+    CentroCusto,
     ConferenciaShopeeColeta,
     ConferenciaShopeeConta,
     ConferenciaShopeeSaldo,
@@ -77,6 +78,26 @@ async def semear_contas(
     db.add_all(contas.values())
     await db.commit()
     return contas
+
+
+async def em_contas(
+    db: AsyncSession, user: User, plataforma: str, nome: str, *centros: str, **campos
+) -> None:
+    """A conta na aba Contas da Tabela de Preços, com uma tabela por centro de
+    custo — sem ela, o ML e a Amazon não coletam (M-423, 04/12/2026)."""
+    for centro in centros or ("Celular",):
+        cc = (
+            await db.execute(select(CentroCusto).where(CentroCusto.nome == centro))
+        ).scalar_one_or_none()
+        if cc is None:
+            raiz = Segment(name=centro, slug=centro.lower())
+            db.add(raiz)
+            await db.flush()
+            cc = CentroCusto(nome=centro, segment_id=raiz.id, fixo=True, tabela_precos=True)
+            db.add(cc)
+        db.add(PricingAccount(user_id=user.id, name=nome, segment_id=cc.segment_id,
+                              platform=PricingPlatform[plataforma.upper()], **campos))
+    await db.commit()
 
 
 def dados_loja(

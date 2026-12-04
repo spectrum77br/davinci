@@ -77,6 +77,7 @@ from app.schemas.faturamento import FaturamentoLinha, FaturamentoOut, MargemReal
 from app.services import departamento as dep_svc
 from app.services import faturamento_contas as contas_svc
 from app.services import faturamento_margem as margem_svc
+from app.services.faturamento_pedidos import filtros_faturaveis
 from app.services.store_departments import resolve_store_departments
 
 router = APIRouter(prefix="/api/faturamento", tags=["faturamento"])
@@ -93,14 +94,6 @@ class FaturamentoEquipesOut(FaturamentoOut):
     # 30/10/2026: as equipes com nome (Londres/Israel/Marrocos) AO LADO de
     # `teams`, que segue só com os números — quem lê a lista antiga não quebra.
     equipes: list[EquipeFaturamento] = []
-
-
-# Bling situação IDs que contam pro faturamento da empresa:
-#   '6'     → Em aberto
-#   '15'    → Em andamento
-#   '83953' → Entregue
-# Demais status (etiqueta gerada, em rota, devolução, cancelado…) são ignorados.
-_SITUACOES_FATURAVEIS = ("6", "15", "83953")
 
 
 async def _agg_do_departamento(session: AsyncSession, department: str, filtros: tuple):
@@ -324,11 +317,7 @@ async def list_faturamento(
     # another request creates a store between these two queries.
     scope_clauses.append(StoreInfo.id.in_(list(departments_by_store)))
 
-    filtros_pedido = (
-        BlingOrder.situacao.in_(_SITUACOES_FATURAVEIS),
-        BlingOrder.data >= start,
-        BlingOrder.data < end,
-    )
+    filtros_pedido = filtros_faturaveis(start, end)
     if department is None:
         # ETAPA 1 — pedidos do período: dedup por bling_id (bling_orders tem
         # uma linha por item, `total` repete) e agrega por loja Bling (pedidos

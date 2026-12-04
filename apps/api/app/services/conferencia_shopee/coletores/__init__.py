@@ -68,10 +68,9 @@ Regras do formato (as mesmas da Shopee — calculo.montar_relatorio):
     pôs no item; senão o título (`nome`). Sem nada disso: não é eletro.
     `item_id` é a chave do item dentro da seção (vendas: o SKU; Ads do ML: o
     MLB…). Item de Ads sem anúncio (`item_id` None) fica em Celular.
-  • Vendas (ML e Amazon, decisão do dono 07/10/2026): itens dos pedidos do
-    Bling da semana (pela data do pedido, a mesma da aba Faturamento), valor
-    de tabela dos produtos (SEM frete e sem os descontos do pedido), sem os
-    pedidos cancelados na hora da coleta.
+  • Vendas (ML e Amazon, decisão do dono 04/12/2026): o valor dos pedidos do
+    Bling da semana, com os mesmos pedidos da aba Faturamento; o total de cada
+    pedido se divide entre os itens pelo preço deles.
 
 Erros:
   • a loja inteira falhou → `raise ColetorError("mensagem em pt-BR")` (a coleta
