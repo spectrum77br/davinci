@@ -26,6 +26,7 @@ import {
   type Plataforma,
 } from '~/lib/conferencia'
 import { consultaDoResumo, type ModoResumo, type PlataformaResumo } from '~/lib/conferenciaResumo'
+import { useOrdemColunas } from '~/composables/useOrdemColunas'
 
 // Quem monta é o components/PrecosConferencia.vue, que tem as abas:
 //  - plataforma: a aba aberta (trocou, a tela troca para a nova);
@@ -320,9 +321,29 @@ async function baixarExcel() {
 
 // ---------- Conferência: as contas com tabela em Contas (M-431)
 
-// As caixinhas do Layout, A–Z como nos outros da Tabela de Preços (a 1ª fica na linha do Filtrar).
-const COLUNAS = ['Centro de custo', 'Conferência', 'Conta', 'Observação', 'Perfil']
+// As colunas, na ordem de fábrica (a do "Ordem original"). M-480 (04/12/2026): arrastando a linha no
+// Layout (peça comum, M-470), elas mudam de lugar. A ordem fica só na memória, como as caixinhas, que
+// não mexem nela.
+const COLUNAS = ['Conta', 'Centro de custo', 'Conferência', 'Perfil', 'Observação']
+// A largura e o lado de cada uma. No celular a Observação não fica parada: cobriria as outras.
+const CLASSE_COLUNA: Record<string, string> = {
+  Conta: 'w-[240px] text-left max-sm:w-[130px]',
+  'Centro de custo': 'w-[200px] text-center',
+  Conferência: 'w-[160px] text-center',
+  Perfil: 'w-[200px] text-center',
+  Observação: 'text-center max-sm:static',
+}
+const {
+  lista: colunasOrdenadas,
+  original: ordemOriginal,
+  pegar: pegarColuna,
+  classe: classeDaColuna,
+  estilo: estiloDaColuna,
+  dica: dicaDaAlca,
+} = useOrdemColunas(COLUNAS, { chave: null, chaveDe: (c) => c })
 const colunas = ref([...COLUNAS])
+// O cabeçalho e as linhas andam por esta lista.
+const colunasNaTela = computed(() => colunasOrdenadas.value.filter((c) => colunas.value.includes(c)))
 
 const contas = ref<ContaConferencia[] | null>(null)
 const contasErro = ref<string | null>(null)
@@ -437,43 +458,56 @@ function salvarNome(c: ContaConferencia) {
             class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 text-xs shadow-lg"
             data-menu-layout
           >
-            <div v-if="aba === 'conferencia'" class="flex h-6 items-center gap-2 px-1">
+            <div v-if="aba === 'conferencia'" class="flex h-6 items-center gap-[6px] whitespace-nowrap px-1">
               <button type="button" class="text-primary hover:underline" @click="colunas = [...COLUNAS]">Marcar todas</button>
               <span class="text-muted-foreground">·</span>
               <button type="button" class="text-primary hover:underline" @click="colunas = []">Limpar</button>
+              <span class="text-muted-foreground">·</span>
+              <button type="button" class="text-primary hover:underline" @click="ordemOriginal()">Ordem original</button>
             </div>
-            <div class="flex h-6 items-center justify-between gap-2 rounded px-1 hover:bg-muted/50">
-              <label v-if="aba === 'conferencia'" class="flex cursor-pointer items-center gap-2">
-                <input v-model="colunas" type="checkbox" class="size-4 shrink-0 accent-primary" value="Centro de custo">
-                Centro de custo
-              </label>
-              <template v-else>Centro de custo</template>
-              <button
-                v-if="temIds" type="button"
-                class="text-[11px] text-primary hover:underline" :class="filtroLigado ? 'font-bold' : 'font-medium'"
-                :aria-expanded="linhaAberta === 'centros'"
-                @click="abrirLinha('centros')"
+            <!-- M-480: na Conferência, as colunas na ordem da tabela, cada uma num bloco que se arrasta
+                 (a caixa aberta dos centros vai junto). No Resumo e no Horário, só o Centro de custo, parado. -->
+            <div
+              v-for="col in aba === 'conferencia' ? colunasOrdenadas : ['Centro de custo']"
+              :key="col"
+              :class="aba === 'conferencia' && classeDaColuna(col)"
+              :style="estiloDaColuna(col)"
+              :data-ordem-item="aba === 'conferencia' ? col : undefined"
+            >
+              <div
+                class="flex h-6 items-center justify-between gap-2 rounded px-1 hover:bg-muted/50"
+                :class="aba === 'conferencia' && 'ordem-linha'"
+                @pointerdown="aba === 'conferencia' && pegarColuna(col, $event)"
               >
-                {{ filtroLigado ? 'Filtro ligado' : 'Filtrar' }}
-              </button>
-            </div>
-            <div v-if="linhaAberta === 'centros'" class="mx-1 mb-1 rounded border-[0.75px] bg-gray-50 px-1.5 py-1">
-              <div class="flex h-6 items-center gap-2">
-                <button type="button" class="text-primary hover:underline" @click="marcarCentros(centros)">Marcar todas</button>
-                <span class="text-muted-foreground">·</span>
-                <button type="button" class="text-primary hover:underline" @click="marcarCentros([])">Limpar</button>
+                <template v-if="aba === 'conferencia'">
+                  <span class="ordem-alca" :title="dicaDaAlca" aria-hidden="true" />
+                  <label class="flex h-full flex-1 cursor-pointer items-center gap-2">
+                    <input v-model="colunas" type="checkbox" class="size-4 shrink-0 accent-primary" :value="col">
+                    {{ col }}
+                  </label>
+                </template>
+                <template v-else>{{ col }}</template>
+                <button
+                  v-if="col === 'Centro de custo' && temIds" type="button"
+                  class="text-[11px] text-primary hover:underline" :class="filtroLigado ? 'font-bold' : 'font-medium'"
+                  :aria-expanded="linhaAberta === 'centros'"
+                  @click="abrirLinha('centros')"
+                >
+                  {{ filtroLigado ? 'Filtro ligado' : 'Filtrar' }}
+                </button>
               </div>
-              <label v-for="c in centros" :key="c.slug" class="flex h-6 cursor-pointer items-center gap-2">
-                <input v-model="slugsMarcados" type="checkbox" class="size-4 shrink-0 accent-primary" :value="c.slug">
-                <span class="truncate">{{ c.nome }}</span>
-              </label>
+              <div v-if="col === 'Centro de custo' && linhaAberta === 'centros'" class="mx-1 mb-1 rounded border-[0.75px] bg-gray-50 px-1.5 py-1">
+                <div class="flex h-6 items-center gap-2">
+                  <button type="button" class="text-primary hover:underline" @click="marcarCentros(centros)">Marcar todas</button>
+                  <span class="text-muted-foreground">·</span>
+                  <button type="button" class="text-primary hover:underline" @click="marcarCentros([])">Limpar</button>
+                </div>
+                <label v-for="c in centros" :key="c.slug" class="flex h-6 cursor-pointer items-center gap-2">
+                  <input v-model="slugsMarcados" type="checkbox" class="size-4 shrink-0 accent-primary" :value="c.slug">
+                  <span class="truncate">{{ c.nome }}</span>
+                </label>
+              </div>
             </div>
-            <template v-if="aba === 'conferencia'">
-              <label v-for="c in COLUNAS.slice(1)" :key="c" class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50">
-                <input v-model="colunas" type="checkbox" class="size-4 shrink-0 accent-primary" :value="c">
-                {{ c }}
-              </label>
-            </template>
             <template v-if="aba === 'resumo'">
               <div class="flex h-6 items-center justify-between gap-2 rounded px-1 hover:bg-muted/50">
                 Modo de exibição
@@ -632,11 +666,8 @@ function salvarNome(c: ContaConferencia) {
       <table class="tabela-padrao w-full table-fixed" :class="colunas.includes('Observação') && 'min-w-[1100px]'" aria-label="Contas da conferência">
         <thead class="sticky top-0 z-10">
           <tr>
-            <th v-if="colunas.includes('Conta')" class="sticky left-0 w-[240px] px-2 py-2 max-sm:w-[130px]">Conta</th>
-            <th v-if="colunas.includes('Centro de custo')" class="w-[200px] px-2 py-2">Centro de custo</th>
-            <th v-if="colunas.includes('Conferência')" class="w-[160px] px-2 py-2">Conferência</th>
-            <th v-if="colunas.includes('Perfil')" class="w-[200px] px-2 py-2">Perfil</th>
-            <th v-if="colunas.includes('Observação')" class="px-2 py-2">Observação</th>
+            <!-- a 1ª coluna à vista (aqui e nas linhas) fica parada ao rolar para o lado -->
+            <th v-for="(col, i) in colunasNaTela" :key="col" class="px-2 py-2" :class="[CLASSE_COLUNA[col], i === 0 && 'sticky left-0']">{{ col }}</th>
           </tr>
         </thead>
         <tbody>
@@ -644,32 +675,32 @@ function salvarNome(c: ContaConferencia) {
             <td :colspan="colunas.length" class="h-[34px] text-center">—</td>
           </tr>
           <tr v-for="c in contasVisiveis" :key="chaveConta(c)" class="h-[34px]">
-            <!-- parada ao rolar para o lado: no celular, a caixinha fica com o nome da conta -->
-            <td v-if="colunas.includes('Conta')" class="sticky left-0 bg-background px-2 py-1">
-              <!-- sem cadastro não tem nome para trocar -->
-              <template v-if="!c.id">{{ c.nome }}</template>
+            <td v-for="(col, i) in colunasNaTela" :key="col" class="px-2 py-1" :class="[CLASSE_COLUNA[col], i === 0 && 'sticky left-0 bg-background']">
+              <template v-if="col === 'Conta'">
+                <!-- sem cadastro não tem nome para trocar -->
+                <template v-if="!c.id">{{ c.nome }}</template>
+                <input
+                  v-else-if="editando === c.id" v-model="nomeNovo"
+                  class="w-full rounded bg-background px-1 outline-none ring-1 ring-ring"
+                  maxlength="60" aria-label="Conta"
+                  @vue:mounted="focar"
+                  @keydown.enter="($event.target as HTMLInputElement).blur()"
+                  @keydown.esc="editando = null"
+                  @blur="salvarNome(c)"
+                >
+                <button v-else type="button" class="block w-full truncate text-left" @click="abrirNome(c)">{{ c.nome }}</button>
+              </template>
+              <template v-else-if="col === 'Centro de custo'">{{ c.centros_custo.join(', ') || '—' }}</template>
               <input
-                v-else-if="editando === c.id" v-model="nomeNovo"
-                class="w-full rounded bg-background px-1 outline-none ring-1 ring-ring"
-                maxlength="60" aria-label="Conta"
-                @vue:mounted="focar"
-                @keydown.enter="($event.target as HTMLInputElement).blur()"
-                @keydown.esc="editando = null"
-                @blur="salvarNome(c)"
-              >
-              <button v-else type="button" class="block w-full truncate text-left" @click="abrirNome(c)">{{ c.nome }}</button>
-            </td>
-            <td v-if="colunas.includes('Centro de custo')" class="px-2 py-1">{{ c.centros_custo.join(', ') || '—' }}</td>
-            <td v-if="colunas.includes('Conferência')" class="px-2 py-1">
-              <input
+                v-else-if="col === 'Conferência'"
                 :key="versaoContas"
                 type="checkbox" class="size-4 align-middle accent-primary" :aria-label="`${c.nome} na conferência`"
                 :checked="c.ativo" :disabled="marcando.includes(chaveConta(c)) || !(c.id || c.store_info_id)"
                 @change="marcar(c)"
               >
+              <template v-else-if="col === 'Perfil'">{{ c.adspower_user_id || '—' }}</template>
+              <template v-else-if="col === 'Observação'">{{ c.observacao_coleta || '—' }}</template>
             </td>
-            <td v-if="colunas.includes('Perfil')" class="px-2 py-1">{{ c.adspower_user_id || '—' }}</td>
-            <td v-if="colunas.includes('Observação')" class="px-2 py-1">{{ c.observacao_coleta || '—' }}</td>
           </tr>
         </tbody>
       </table>

@@ -17,7 +17,9 @@
 //    montada; acabou, a aba aberta relê os números;
 //  - só quem edita atualiza, cancela e mexe nas contas;
 //  - a Conferência (M-431) é a lista das contas com tabela em Contas, com as colunas do Layout e o
-//    filtro de Centro de custo do Resumo; marcar uma conta sem cadastro cria o cadastro.
+//    filtro de Centro de custo do Resumo; marcar uma conta sem cadastro cria o cadastro;
+//  - nela, arrastar a linha no Layout muda a ordem das colunas (M-480), só na memória, com a peça
+//    comum de verdade (composables/useOrdemColunas.ts; as regras dela em ordem-colunas.cjs).
 // Só dados FALSOS aqui; nenhuma rede.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -245,14 +247,9 @@ const raizTela = parse(`<template>${tpl}</template>`).descriptor.template.ast.ch
   assert.ok(resumo.includes('<ConferenciaResumoTabela') && resumo.includes('Coletando as contas'))
   // O Resumo e o Horário no mesmo ref: o Atualizar relê o que está aberto.
   for (const aberta of [resumo, horario]) assert.ok(aberta.includes('ref="aberta"'))
-  // As contas: 240 (130 no celular), 200, 160 e 200px e a Observação com o resto; linha de 34px, cabeçalho parado, a
-  // tabela até 38px do fim da janela (406 = 368 até ela + 38), como no pedido.
-  assert.deepEqual([...contas.matchAll(/<th v-if="colunas\.includes\('([^']+)'\)" class="([^"]*)">([^<]+)<\/th>/g)].map((m) => [m[1] === m[3] && m[1], m[2]]), [
-    ['Conta', 'sticky left-0 w-[240px] px-2 py-2 max-sm:w-[130px]'], ['Centro de custo', 'w-[200px] px-2 py-2'], ['Conferência', 'w-[160px] px-2 py-2'],
-    ['Perfil', 'w-[200px] px-2 py-2'], ['Observação', 'px-2 py-2'],
-  ])
+  // As contas: linha de 34px, cabeçalho parado, a tabela até 38px do fim da janela (406 = 368 até ela + 38), como
+  // no pedido. A ordem, a largura, o lado e a coluna parada estão em ordemDasColunas.
   assert.match(contas, /max-h-\[max\(320px,calc\(100vh-406px\)\)\] overflow-auto[\s\S]*<thead class="sticky top-0 z-10">[\s\S]*class="h-\[34px\]"/)
-  assert.match(contas, /<td v-if="colunas\.includes\('Conta'\)" class="sticky left-0 bg-background /, 'a Conta parada: no celular a caixinha fica com o nome')
   assert.match(contas, /type="checkbox" class="size-4 align-middle accent-primary"/)
   assert.match(contas, /v-else-if="editando === c\.id" v-model="nomeNovo"[\s\S]*?@keydown\.esc="editando = null"\s+@blur="salvarNome\(c\)"/)
   assert.ok(!script.includes('/api/marketing/schedules') && !script.includes('/api/marketing/accounts'), 'a Conferência não lê os horários: o componente lê')
@@ -263,6 +260,9 @@ const L = {}
 new Function('exports', transpile(fs.readFileSync(path.join(__dirname, '../lib/conferencia.ts'), 'utf8')))(L)
 const R = {}
 new Function('exports', 'require', transpile(fs.readFileSync(path.join(__dirname, '../lib/conferenciaResumo.ts'), 'utf8')))(R, () => L)
+const libDaOrdem = {}
+new Function('exports', transpile(fs.readFileSync(path.join(__dirname, '../lib/ordemColunas.ts'), 'utf8')))(libDaOrdem)
+const pecaDaOrdem = transpile(fs.readFileSync(path.join(__dirname, '../composables/useOrdemColunas.ts'), 'utf8'))
 const apiError = {}
 new Function('exports', transpile(fs.readFileSync(path.join(__dirname, '../lib/apiError.ts'), 'utf8')))(apiError)
 
@@ -316,14 +316,15 @@ const RETORNO = `return {
   rodada, andamento, coletas, concluidas, pctConcluidas, prazosTxt, detalheColeta, aberta, atualizadoEm, contasNoHorario,
   temIds, slugsMarcados, centrosMarcados, idsMarcados, filtroLigado, marcarCentros, MODOS, modo, linhaAberta, abrirLinha,
   OPCOES_ATUALIZAR, atualizar, atualizando, cancelar, cancelando, baixarExcel, baixando,
-  COLUNAS, colunas, contas, contasVisiveis, contador, contasErro, carregarContas, chaveConta,
+  COLUNAS, CLASSE_COLUNA, colunas, colunasNaTela, colunasOrdenadas, ordemOriginal, pegarColuna, classeDaColuna, estiloDaColuna, dicaDaAlca,
+  contas, contasVisiveis, contador, contasErro, carregarContas, chaveConta,
   editando, nomeNovo, abrirNome, focar, salvarNome, marcar, marcando, versaoContas,
   canEdit, COLETA_TXT, PILL_TOM, ROTULO_GRUPO,
 }`
 const fabrica = new AsyncFunction(
   'defineProps',
   'computed', 'onBeforeUnmount', 'onMounted', 'ref', 'watch',
-  'useApi', 'useToasts', 'useCan', 'apiErrMsg', 'consultaDoResumo',
+  'useApi', 'useToasts', 'useCan', 'apiErrMsg', 'consultaDoResumo', 'useOrdemColunas',
   'window', 'document', 'URL', 'Blob',
   ...ICONES, ...NOMES_L,
   transpile(semImports(script), ts.ModuleKind.ESNext) + '\n' + RETORNO,
@@ -346,6 +347,9 @@ function relogioFalso() {
   }
 }
 const esperar = () => new Promise(setImmediate)
+
+// O que a peça da ordem lê ou grava no navegador, em todas as telas montadas.
+const noNavegador = []
 
 // `lista` = a da Shopee; `listas` = a dos outros marketplaces ({ ml: [...] }).
 // Array ou função (que pode devolver uma Promise, pra segurar a resposta).
@@ -414,13 +418,18 @@ async function montar({
     clearTimeout: relogio.clearTimeout,
     confirm: (msg) => { confirms.push(msg); return confirmar },
   }
+  const peca = {}
+  let ordem
+  new Function('exports', 'require', 'localStorage', pecaDaOrdem)(peca, (n) => (
+    n === 'vue' ? { ...Vue, onMounted: (fn) => montados.push(fn), onBeforeUnmount: (fn) => desmontados.push(fn) } : n === '~/lib/ordemColunas' ? libDaOrdem : {}),
+  new Proxy({}, { get: (_, k) => { noNavegador.push(k); return () => null } }))
   const urlFalso = { createObjectURL: () => 'blob:falso', revokeObjectURL: () => {} }
   const s = await fabrica(
     () => props,
     Vue.computed, (fn) => desmontados.push(fn), (fn) => montados.push(fn), Vue.ref, Vue.watch,
     () => ({ api }), () => toasts,
     (_r, acao) => Vue.ref(acao === 'view' ? true : canEdit),
-    apiError.apiErrMsg, R.consultaDoResumo,
+    apiError.apiErrMsg, R.consultaDoResumo, (...a) => (ordem = peca.useOrdemColunas(...a)),
     janela, documento, urlFalso, Blob,
     ...ICONES.map((n) => ({ name: n, render: () => null })), ...NOMES_L.map((n) => L[n]),
   )
@@ -435,6 +444,8 @@ async function montar({
     // O que o PrecosConferencia faz ao trocar a aba da plataforma: muda a prop (o watch troca a tela).
     trocar: async (p) => { props.plataforma = p; await Vue.nextTick() },
     desmontar: () => desmontados.forEach((fn) => fn()),
+    // Soltar a linha `col` do Layout logo antes da `antesDe` (null = depois da última).
+    soltar: (col, antesDe) => ordem.mover(col, antesDe, s.colunasOrdenadas.value),
   }
 }
 const urls = (calls) => calls.map((c) => `${c.opts?.method || 'GET'} ${c.url}`)
@@ -686,6 +697,8 @@ async function run() {
   await plataformas()
   await layout()
   await contas()
+  await ordemDasColunas()
+  assert.deepEqual(noNavegador, [], 'nada lido nem gravado no navegador')
 
   console.log('marketing-conferencia-sfc: ok')
 }
@@ -748,19 +761,21 @@ async function layout() {
   assert.match(textoDe(await menu(t)), /Modo de exibição Mensal/)
 
   // A barra nas 4 plataformas e nas 3 abas: Excel, Modo e "Atualizado em" só no Resumo; "N contas" no Horário;
-  // na Conferência, as colunas no Layout (a do Centro de custo na linha do Filtrar) e o contador.
+  // na Conferência, as colunas no Layout (na ordem da tabela, M-480) e o contador. A alça só nela.
   for (const plataforma of ['shopee', 'ml', 'amazon', 'tiktok']) {
     for (const [aba, antes, meio, fim] of [
       ['resumo', '', ' Modo de exibição Semanal Excel', ` Atualizado em — ConferenciaResumoTabela/${plataforma}/semanal/s-Mala`],
       ['horario', '', '', ` 1 conta MarketingHorarios/${plataforma}/s-Mala`],
-      ['conferencia', ' Marcar todas · Limpar', ' Conferência Conta Observação Perfil', ' 0 contas · 0 na conferência Conta Centro de custo'],
+      ['conferencia', ' Marcar todas · Limpar · Ordem original Conta', ' Conferência Perfil Observação', ' 0 contas · 0 na conferência Conta Centro de custo'],
     ]) {
       const x = await montar({ plataforma, lista: [], departamento: 'mala' })
       x.props.aba = aba
       await esperar()
       x.s.atualizadoEm.value = 'Atualizado em —'
       x.s.contasNoHorario.value = 1
-      const texto = textoDe(await desenhar(x, { menus: true }))
+      const html = await desenhar(x, { menus: true })
+      const texto = textoDe(html)
+      assert.equal(/ordem-|Arraste/.test(html), aba === 'conferencia')
       const esperado = `Layout${antes} Centro de custo Filtro ligado${meio} Atualizar Amazon Geral Mercado Livre Shopee TikTok${fim}`
       assert.equal(texto.slice(0, esperado.length), esperado)
       assert.ok(x.calls.some((c) => c.url.includes(`/execucoes?limite=30&plataforma=${plataforma}`)))
@@ -1073,6 +1088,107 @@ async function contas() {
   await esperar()
   await esperar()
   assert.deepEqual(nomes(m), ['Kia'])
+}
+
+// M-480: arrastar a linha no Layout muda a ordem das colunas da Conferência.
+async function ordemDasColunas() {
+  const FABRICA = ['Conta', 'Centro de custo', 'Conferência', 'Perfil', 'Observação']
+  const CELULAS = { Conta: 'Vita', 'Centro de custo': 'Celular', Conferência: '', Perfil: 'p1', Observação: 'deslogada' }
+  const vita = {
+    id: 'v', store_info_id: 'l', plataforma: 'shopee', nome: 'Vita', grupo: 'celular', centros_custo: ['Celular'],
+    ativo: true, observacao_coleta: 'deslogada', adspower_user_id: 'p1',
+  }
+  const abrir = (over = {}) => montar({ aba: 'conferencia', lista: [], contas: { shopee: [vita] }, ...over })
+  const celulas = (html, tag) => [...html.matchAll(new RegExp(`<${tag} class="([^"]*)"[^>]*>([\\s\\S]*?)</${tag}>`, 'g'))]
+    .map((m) => ({ classe: m[1].split(' '), texto: textoDe(m[2]), html: m[2] }))
+  // Menu, cabeçalho e linha com as colunas `naTela` (`noMenu`: todas, marcadas ou não), a 1ª parada e só ela.
+  async function confere(t, naTela, onde, noMenu = naTela) {
+    const html = await desenhar(t, { menus: true })
+    const [menu, tabela] = html.split('<table ')
+    const itens = menu.split('</dialog>')[0].split(/<div class="ordem-item"[^>]* data-ordem-item=/).slice(1)
+    assert.deepEqual(itens.map((i) => /^"([^"]+)"/.exec(i)[1]), noMenu, `${onde}: menu`)
+    assert.deepEqual(itens.map((i) => / checked/.test(/<input[^>]*>/.exec(i)[0])), noMenu.map((c) => naTela.includes(c)), `${onde}: caixinhas`)
+    const [th, td] = [celulas(tabela, 'th'), celulas(tabela, 'td')]
+    assert.deepEqual(th.map((c) => c.texto), naTela, `${onde}: cabeçalho`)
+    assert.deepEqual(td.map((c) => c.texto), naTela.map((c) => CELULAS[c]), `${onde}: linha`)
+    for (const linha of [th, td]) {
+      linha.forEach((c, i) => {
+        assert.equal(c.classe.includes('sticky') && c.classe.includes('left-0'), i === 0, `${onde}: parada ${naTela[i]}`)
+        assert.ok(c.classe.includes(naTela[i] === 'Conta' ? 'text-left' : 'text-center'), `${onde}: lado ${naTela[i]}`)
+      })
+    }
+    assert.ok(td[0].classe.includes('bg-background'), `${onde}: a parada com fundo`)
+    assert.equal(tabela.includes('min-w-[1100px]'), naTela.includes('Observação'), `${onde}: largura`)
+    return { html, itens, th, td }
+  }
+
+  // Sem arrastar: a de hoje, com as larguras de hoje.
+  const t = await abrir()
+  const { th } = await confere(t, FABRICA, 'de fábrica')
+  assert.deepEqual(th.map((c) => c.classe.filter((x) => /w-/.test(x)).join(' ')), ['w-[240px] max-sm:w-[130px]', 'w-[200px]', 'w-[160px]', 'w-[200px]', ''])
+
+  // Os exemplos do pedido. Nada é relido, e a ordem mexida não acende o Layout.
+  const lidas = t.calls.length
+  t.soltar('Observação', 'Centro de custo')
+  await confere(t, ['Conta', 'Observação', 'Centro de custo', 'Conferência', 'Perfil'], 'Observação em 2º')
+  t.soltar('Observação', 'Conta') // larga demais para ficar parada no celular
+  const larga = await confere(t, ['Observação', 'Conta', 'Centro de custo', 'Conferência', 'Perfil'], 'Observação em 1º')
+  for (const linha of [larga.th, larga.td]) assert.deepEqual(linha.map((c) => c.classe.includes('max-sm:static')), [true, false, false, false, false])
+  t.s.ordemOriginal()
+  t.soltar('Perfil', 'Conta')
+  const nova = ['Perfil', 'Conta', 'Centro de custo', 'Conferência', 'Observação']
+  const { html, td } = await confere(t, nova, 'Perfil em 1º')
+  assert.match(td[1].html, /^\s*<button type="button" class="block w-full truncate text-left">Vita</, 'o nome continua editável')
+  assert.match(td[3].html, /<input type="checkbox"[^>]* aria-label="Vita na conferência" checked/)
+  assert.doesNotMatch(/<button[^>]*data-acao="layout"[^>]*>/.exec(html)[0], /bg-primary/)
+  assert.equal(t.calls.length, lidas, 'sem reler o servidor')
+
+  // Marcar e desmarcar não mexem na ordem: a escondida guarda o lugar, e a 1ª à vista é a parada.
+  t.s.colunas.value = ['Observação', 'Conferência', 'Centro de custo']
+  await confere(t, ['Centro de custo', 'Conferência', 'Observação'], 'sem Perfil e Conta', nova)
+  t.s.colunas.value = []
+  const vazia = textoDe(await desenhar(t))
+  assert.match(vazia, /1 conta · 1 na conferência Nenhuma coluna marcada no Layout\.$/)
+  t.s.colunas.value = [...t.s.COLUNAS]
+  await confere(t, nova, 'Marcar todas')
+
+  // Ordem original: a de fábrica; as caixinhas e o filtro ficam. Sem conta no filtro, o traço tem a largura da tabela.
+  t.s.colunas.value = ['Perfil', 'Conta']
+  t.s.slugsMarcados.value = ['celular']
+  t.s.ordemOriginal()
+  await confere(t, ['Conta', 'Perfil'], 'Ordem original', FABRICA)
+  assert.deepEqual(t.s.slugsMarcados.value, ['celular'])
+  t.s.slugsMarcados.value = ['mala']
+  assert.match(await desenhar(t), /<td colspan="2" class="h-\[34px\] text-center">—<\/td>/)
+
+  // Trocar de aba e de plataforma não mexe na ordem; aberta de novo (a página recarregada), a de fábrica.
+  t.s.marcarCentros(CENTROS)
+  t.s.colunas.value = [...t.s.COLUNAS]
+  t.soltar('Conta', null)
+  t.props.aba = 'resumo'
+  await t.trocar('ml')
+  t.props.aba = 'conferencia'
+  await t.trocar('shopee')
+  await esperar()
+  await esperar()
+  await confere(t, [...FABRICA.slice(1), 'Conta'], 'ida e volta')
+  await confere(await abrir(), FABRICA, 'recarregada')
+
+  // O menu: três botões numa linha (6px entre eles); a alça fora do label; no Centro de custo, o Filtrar e a caixa
+  // dos centros no mesmo bloco, onde ele estiver. Amarelo e Azul: só as cores do tema.
+  const m = await abrir()
+  m.soltar('Centro de custo', null)
+  m.s.abrirLinha('centros')
+  const menu = await confere(m, ['Conta', 'Conferência', 'Perfil', 'Observação', 'Centro de custo'], 'Centro de custo no fim')
+  assert.match(menu.html, /<div class="flex h-6 items-center gap-\[6px\] whitespace-nowrap px-1"><button/)
+  assert.match(menu.html, /<button type="button" class="text-primary hover:underline">Ordem original<\/button>/)
+  for (const i of menu.itens) {
+    assert.match(i, /^"[^"]+"><div class="[^"]*\bordem-linha"><span class="ordem-alca" title="Arraste para mudar a ordem" aria-hidden="true"><\/span><label /)
+    assert.doesNotMatch(i, /(text|bg|border)-(blue|yellow|amber|green|red)-\d/)
+  }
+  assert.deepEqual(menu.itens.map((i) => textoDe(`<${i}`)),
+    ['Conta', 'Conferência', 'Perfil', 'Observação', 'Centro de custo Filtrar Marcar todas · Limpar Celular Eletro Mala'])
+  assert.match(tpl, /@pointerdown="aba === 'conferencia' && pegarColuna\(col, \$event\)"/)
 }
 
 run().catch((e) => {
