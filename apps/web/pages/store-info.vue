@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ORDEM_CATEGORIAS, ordenarCategorias } from '~/lib/categorias'
 import { vMenuCelula } from '~/lib/menuCelula'
+import { apiErrMsg } from '~/lib/apiError'
 import { EM_BRANCO, caixasLigado, nomeEscondido, opcoesDeNomes, passaCaixas, type OpcaoFiltro } from '~/lib/importacaoFiltros'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { Plus, RefreshCw, Search, Trash2, X, Check, Loader2, Eye, EyeOff, Copy, ExternalLink, AlertCircle, Unlink, Link2, Archive, ArchiveRestore, ChevronDown } from 'lucide-vue-next'
@@ -35,6 +36,9 @@ type StoreInfo = {
   account_name: string | null
   server: string | null
   cnpj: string | null
+  // M-446: o banco da conta (só o nome); ausentes = a API ainda não tem o banco.
+  banco_id?: string | null
+  banco_nome?: string | null
   email: string | null
   observation: string | null
   shipping_address: string | null
@@ -273,9 +277,10 @@ async function updateField(row: StoreInfo, field: keyof StoreInfo, value: unknow
       body,
     })
     Object.assign(row, updated)
+    error.value = null // a recusa de antes já foi resolvida
     flash(row.id, String(field))
-  } catch (e: any) {
-    error.value = e?.data?.detail?.code || e?.message || 'erro'
+  } catch (e) {
+    error.value = apiErrMsg(e)
   }
 }
 
@@ -460,6 +465,7 @@ const COLUNAS: ColunaLayout[] = [
   { chave: 'commercial_team', rotulo: 'Equipe' },
   { chave: 'server', rotulo: 'Servidor' },
   { chave: 'cnpj', rotulo: 'CNPJ' },
+  { chave: 'banco', rotulo: 'Banco' },
   { chave: 'email', rotulo: 'E-mail' },
   { chave: 'phone', rotulo: 'Fone' },
   { chave: 'password', rotulo: 'Senha' },
@@ -533,6 +539,7 @@ function textoCelula(row: StoreInfo, chave: string): string {
     case 'nf_impressao_id':
       return [nfLabel(impressoes.value, row.nf_impressao_id), ...impExtrasLabels(row).map((l) => `+ ${l}`)].join(' ')
     case 'commercial_team': return rotuloEquipeLoja(row.commercial_team)
+    case 'banco': return textoOuTraco(row.banco_nome)
     case 'password': return row.has_password ? '••••••••' : '—'
     case 'flex_tag': return flexLabel(row)
     case 'departments':
@@ -763,9 +770,10 @@ async function commitEdit() {
       body: payload,
     })
     Object.assign(row, updated)
+    error.value = null // só depois de gravar: a faixa sumindo no meio do clique tiraria a célula do lugar
     flash(id, field)
-  } catch (e: any) {
-    error.value = e?.data?.detail?.code || e?.message || 'erro'
+  } catch (e) {
+    error.value = apiErrMsg(e)
   } finally {
     cancelEdit()
   }
@@ -1114,6 +1122,45 @@ async function escolherFlex(row: StoreInfo, tag: string) {
   flexBusy.value.delete(row.id)
 }
 
+// ==================================== Banco da conta (M-446)
+// Escolha única entre os bancos da empresa do CNPJ da conta: quem filtra é a API, e a lista é lida a
+// cada abertura (o CNPJ pode ter mudado).
+const bancoMenu = ref<{ id: string; celula: HTMLElement; opcoes: { id: string | null; banco: string }[]; aviso: string } | null>(null)
+const bancoBusy = new Set<string>()
+
+function bancoAbre(row: StoreInfo): boolean {
+  return canEdit.value && row.banco_id !== undefined
+}
+
+const bancoRow = computed(() => items.value.find((r) => r.id === bancoMenu.value?.id) || null)
+
+async function abrirBanco(row: StoreInfo, ev: MouseEvent) {
+  if (ev.detail > 1) return // o 2º clique na opção do menu cai na célula de baixo
+  const mesma = bancoMenu.value?.id === row.id
+  bancoMenu.value = null
+  if (mesma || !bancoAbre(row) || bancoBusy.has(row.id)) return
+  bancoMenu.value = { id: row.id, celula: ev.currentTarget as HTMLElement, opcoes: [], aviso: 'Carregando…' }
+  const menu = bancoMenu.value
+  // O CNPJ digitado logo antes do clique ainda está sendo gravado: a lista espera por ele.
+  if (editing.value) await new Promise<void>((pronto) => { watch(editing, () => pronto(), { once: true }) })
+  try {
+    const bancos = await api<{ id: string; banco: string }[]>(`/api/bancos/opcoes?conta=${row.id}`)
+    menu.opcoes = [{ id: null, banco: '—' }, ...bancos]
+    menu.aviso = bancos.length ? '' : 'Nenhum banco cadastrado para a empresa deste CNPJ'
+  } catch (e) {
+    menu.aviso = apiErrMsg(e)
+  }
+}
+
+async function escolherBanco(row: StoreInfo, escolhido: string | null) {
+  bancoMenu.value = null
+  const novo = escolhido === row.banco_id ? null : escolhido // clicar no marcado desmarca
+  if (novo === row.banco_id) return
+  bancoBusy.add(row.id)
+  await updateField(row, 'banco_id', novo)
+  bancoBusy.delete(row.id)
+}
+
 async function toggleDepartment(row: StoreInfo, slug: string, input: HTMLInputElement) {
   if (!canEdit.value) { input.checked = row.departments.includes(slug); return }
   const key = `${row.id}:${slug}`
@@ -1205,6 +1252,7 @@ watch(canEdit, (allowed) => {
   fatPopoverFor.value = null
   impPopoverFor.value = null
   fecharFlex()
+  bancoMenu.value = null
 }, { flush: 'sync' })
 
 async function copyText(text: string) {
@@ -1395,6 +1443,7 @@ await load()
               <summary class="cursor-pointer py-2 text-xs font-medium">Ver detalhes da conta</summary>
               <dl class="store-card-data grid gap-3 pt-2 text-xs">
                 <div v-if="vis('cnpj')"><dt>CNPJ</dt><dd>{{ row.cnpj || '—' }}</dd></div>
+                <div v-if="vis('banco')"><dt>Banco</dt><dd>{{ textoOuTraco(row.banco_nome) }}</dd></div>
                 <div v-if="vis('email')"><dt>E-mail</dt><dd>{{ row.email || '—' }}</dd></div>
                 <div v-if="vis('phone')"><dt>Fone</dt><dd>{{ row.phone || '—' }}</dd></div>
                 <div v-if="vis('password')"><dt>Senha</dt><dd>{{ row.has_password ? (revealed.has(row.id) ? revealedPasswords.get(row.id) || '••••' : '••••••••') : 'Não cadastrada' }}</dd><div v-if="row.has_password" class="mt-1 flex flex-wrap gap-2"><Button size="sm" variant="outline" @click="toggleReveal(row.id)">{{ revealed.has(row.id) ? 'Ocultar senha' : 'Mostrar senha' }}</Button><Button size="sm" variant="outline" @click="copyPassword(row.id)">{{ copiedId === row.id ? 'Copiada' : 'Copiar senha' }}</Button></div></div>
@@ -1447,7 +1496,7 @@ await load()
          contorno azul de edição, o verde ao gravar, os selos e a linha-título de cada grupo.
          M-415 (03/12/2026): só a moldura muda — 13px abaixo da barra; a partir de 1024px, até
          calc(100vh − 240px) e nunca menos de 240px (no telefone, os 65dvh de antes). -->
-    <div class="rounded border-[0.75px] overflow-auto max-h-[65dvh] lg:max-h-[max(240px,calc(100vh-240px))]" :class="mobileTableView ? 'block' : 'hidden lg:block'" role="region" aria-label="Dados das contas" tabindex="0">
+    <div class="rounded border-[0.75px] overflow-auto max-h-[65dvh] lg:max-h-[max(240px,calc(100vh-240px))]" :class="mobileTableView ? 'block' : 'hidden lg:block'" role="region" aria-label="Dados das contas" tabindex="0" @scroll.passive="bancoMenu = null">
       <table class="tabela-padrao w-full text-sm border-collapse">
         <thead class="sticky top-0 z-10">
           <tr>
@@ -1464,6 +1513,7 @@ await load()
             <th v-if="vis('commercial_team')" class="px-2 py-2 min-w-[130px]" title="É a equipe que vê a conta: trocar aqui muda quem a vê em Pedidos, Produtos, Preços, Logística e Faturamento. O Atendimento é por pessoa (Usuários › Contas no atendimento).">Equipe</th>
             <th v-if="vis('server')" class="px-2 py-2 min-w-[80px]">Servidor</th>
             <th v-if="vis('cnpj')" class="px-2 py-2 min-w-[140px]">CNPJ</th>
+            <th v-if="vis('banco')" class="px-2 py-2 min-w-[110px]">Banco</th>
             <th v-if="vis('email')" class="px-2 py-2 min-w-[180px]">E-mail</th>
             <th v-if="vis('phone')" class="px-2 py-2 min-w-[120px]">Fone</th>
             <th v-if="vis('password')" class="px-2 py-2 min-w-[120px] text-center">Senha</th>
@@ -1876,7 +1926,8 @@ await load()
                 {{ rotuloEquipeLoja(row.commercial_team) }}
               </span>
             </td>
-            <!-- text fields: server / cnpj / email / phone -->
+            <!-- text fields: server / cnpj / email / phone (e o Banco, logo depois do CNPJ). O 2º clique do duplo
+                 clique não abre a edição: numa opção do menu do Banco, ele cai na conta de baixo. -->
             <template
               v-for="f in ['server', 'cnpj', 'email', 'phone']"
               :key="f"
@@ -1889,7 +1940,7 @@ await load()
                   'ring-2 ring-blue-500 ring-inset bg-background': isEditing(row.id, f),
                   'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(row.id, f),
                 }"
-                @click="!isEditing(row.id, f) && startEdit(row, f)"
+                @click="$event.detail < 2 && !isEditing(row.id, f) && startEdit(row, f)"
               >
                 <input
                   v-if="isEditing(row.id, f)"
@@ -1901,6 +1952,20 @@ await load()
                 <span v-else :class="{ 'text-muted-foreground': textoOuTraco((row as any)[f]) === '—' }">
                   {{ textoOuTraco((row as any)[f]) }}
                 </span>
+              </td>
+              <!-- Banco (M-446): só o nome; o menu fica fora da tabela. -->
+              <td
+                v-if="f === 'cnpj' && vis('banco')"
+                class="px-2 py-1.5"
+                :class="{
+                  'cursor-pointer': bancoAbre(row), 'select-text': !bancoAbre(row),
+                  'ring-2 ring-primary ring-inset': bancoMenu?.id === row.id,
+                  'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(row.id, 'banco_id'),
+                }"
+                data-banco-celula
+                @click="abrirBanco(row, $event)"
+              >
+                <span :class="{ 'text-muted-foreground': textoOuTraco(row.banco_nome) === '—' }">{{ textoOuTraco(row.banco_nome) }}</span>
               </td>
             </template>
             <!-- password -->
@@ -2242,6 +2307,38 @@ await load()
         {{ t }}
       </label>
     </div>
+
+    <!-- Banco (M-446): os bancos da empresa do CNPJ da conta, escolha única. O clique na própria célula
+         fecha pelo abrirBanco; por isso o foco que sai do menu não fecha (o clique reabriria). -->
+    <PopoverRoot :open="!!bancoMenu" @update:open="bancoMenu = null">
+      <PopoverPortal>
+        <PopoverContent
+          :reference="bancoMenu?.celula"
+          side="bottom"
+          align="start"
+          :collision-padding="8"
+          hide-when-detached
+          aria-label="Banco da conta"
+          data-banco-menu
+          class="z-50 w-64 max-w-[calc(100vw-16px)] max-h-[var(--reka-popover-content-available-height)] overflow-y-auto rounded-[8px] border bg-popover p-2 text-xs shadow-lg outline-none"
+          @focus-outside.prevent
+          @interact-outside="bancoMenu?.celula.contains($event.target as Node) && $event.preventDefault()"
+        >
+          <template v-if="bancoMenu && bancoRow">
+            <label v-for="o in bancoMenu.opcoes" :key="o.id ?? ''" class="flex h-6 cursor-pointer items-center gap-2" :title="o.banco">
+              <input
+                type="checkbox"
+                class="size-4 shrink-0 accent-primary"
+                :checked="o.id === bancoRow.banco_id"
+                @change="escolherBanco(bancoRow, o.id)"
+              >
+              <span class="truncate">{{ o.banco }}</span>
+            </label>
+            <p v-if="bancoMenu.aviso" class="break-words py-1 text-muted-foreground">{{ bancoMenu.aviso }}</p>
+          </template>
+        </PopoverContent>
+      </PopoverPortal>
+    </PopoverRoot>
 
     <!-- UF multi-select popover — rendered outside the table to escape its
          overflow-clipping. Centered overlay; click outside or "fechar" to

@@ -65,10 +65,14 @@ async function mount({ admin = true, tags = ['.cd', '.sp'], contas = CONTAS, err
   // M-444: os filtros do Layout ▾ (a lib de verdade) e o menu dele fechado (PopoverPortal não desenha).
   const libFiltros = {}
   new Function('exports', transpile(fs.readFileSync(path.resolve(__dirname, '../lib/importacaoFiltros.ts'), 'utf8')))(libFiltros)
+  // M-446: a mensagem da recusa (a lib de verdade).
+  const libErros = {}
+  new Function('exports', transpile(fs.readFileSync(path.resolve(__dirname, '../lib/apiError.ts'), 'utf8')))(libErros)
   const requireMock = (name) => {
     if (name === 'vue') return { ...Vue, withAsyncContext: (fn) => [fn(), () => {}] }
     if (name === '~/lib/categorias') return libCategorias
     if (name === '~/lib/importacaoFiltros') return libFiltros
+    if (name === '~/lib/apiError') return libErros
     if (name === 'reka-ui') return new Proxy({}, { get: (_, nome) => (nome === 'PopoverPortal' ? { render: () => null } : { setup: (_p, { slots }) => () => slots.default?.() }) })
     if (name === '~/lib/menuCelula') return { vMenuCelula: {} }
     if (name === 'lucide-vue-next') return new Proxy({}, { get: () => ({ render: () => Vue.h('i') }) })
@@ -108,16 +112,16 @@ async function run() {
   const adm = await mount()
   const { state: s, linha, clicar, ouvintes } = adm
   let html = await adm.render()
-  // coluna e as 26 colunas em todas as linhas inteiras
+  // coluna e as 27 colunas (M-446: com o Banco) em todas as linhas inteiras
   assert.match(html, /End\. Devolução<\/th><th class="px-2 py-2 min-w-\[70px\]">Flex<\/th><th[^>]*>Obs<\/th>/)
   assert.doesNotMatch(html, /End\. Dev\./)
   const colunas = html.match(/<thead[\s\S]*?<\/thead>/)[0].match(/<th /g).length
-  assert.equal(colunas, 26)
-  // M-444: grupo, carregando… e nenhuma conta ocupam as colunas à vista (26 com todas).
+  assert.equal(colunas, 27)
+  // M-444: grupo, carregando… e nenhuma conta ocupam as colunas à vista (27 com todas).
   const inteiras = [...descriptor.template.content.matchAll(/:colspan="(\w+)"/g)].map((m) => m[1])
   assert.deepEqual(inteiras, ['totalColunas', 'totalColunas', 'larguraNovaConta', 'totalColunas'], 'carregando…, nenhuma conta, conta nova e grupo')
   assert.doesNotMatch(descriptor.template.content, /colSpan="\d+"/, 'nenhum colSpan fixo')
-  assert.equal(s.totalColunas, 26)
+  assert.equal(s.totalColunas, 27)
   s.showAdd = true
   const nova = (await adm.render()).match(/<tr class="bg-blue-50\/40[\s\S]*?<\/tr>/)[0]
   const largura = [...nova.matchAll(/<td(?: colspan="(\d+)")?/g)].reduce((t, m) => t + Number(m[1] || 1), 0)
@@ -230,6 +234,6 @@ async function run() {
   ruim.clicar('atlas')
   assert.equal(ruim.state.flexMenu.id, 'atlas', 'dá para tentar de novo')
 
-  console.log('store-info flex: tag na célula e no cartão; menu só em ML e Shopee e só do admin; escolha única no PATCH; fecha sem mudar; 26 colunas.')
+  console.log('store-info flex: tag na célula e no cartão; menu só em ML e Shopee e só do admin; escolha única no PATCH; fecha sem mudar; 27 colunas.')
 }
 run().catch((error) => { console.error(error); process.exit(1) })

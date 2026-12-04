@@ -122,7 +122,7 @@ const celulas = (h, id) => h.match(new RegExp(`<tr id="store-row-${id}"[\\s\\S]*
     const TODOS = ['ALIEXPRESS · 1 CONTA', 'IFOOD · 1 CONTA', 'ML · 7 CONTAS', 'PRESENCIAL · 2 CONTAS']
     assert.deepEqual(grupos(h), TODOS, 'um texto só, com o nome da coluna Plataforma')
     assert.deepEqual(cartoes(h), TODOS, 'o título do grupo no celular também')
-    const classe = /<tr class="bg-muted\/60"><td colspan="26" class="([^"]*)"/.exec(h)[1]
+    const classe = /<tr class="bg-muted\/60"><td colspan="27" class="([^"]*)"/.exec(h)[1]
     // Recuo 12px × 6px, à esquerda, 11px, 700, 0,55px, cinza.
     assert.equal(classe, 'px-3 py-1.5 text-left text-[11px] font-bold tracking-[0.55px] text-muted-foreground border-b border-border')
 
@@ -199,7 +199,7 @@ const celulas = (h, id) => h.match(new RegExp(`<tr id="store-row-${id}"[\\s\\S]*
   // ─────────────── 5) o "—" é só da tela: o campo abre com o valor gravado; sair sem digitar não grava
   {
     for (const [id, chave, gravado] of [['ml-b', 'observation', ''], ['ml-b', 'cnpj', '-'], ['ml-b', 'bling_store_id', '-'], ['ml-c', 'cpf_name', '']]) {
-      ;(await p.celula(id, chave)).td.props.onClick()
+      ;(await p.celula(id, chave)).td.props.onClick({ detail: 1 })
       await tick()
       const { dentro } = await p.celula(id, chave)
       assert.equal(s.editValue, gravado, `${chave}: abre com o valor gravado`)
