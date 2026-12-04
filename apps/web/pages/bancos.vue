@@ -422,6 +422,7 @@ await naFila(carregar)
                 v-else-if="!row.id"
                 v-model="row[c.chave]"
                 type="text"
+                maxlength="200"
                 autocomplete="off"
                 :readonly="salvando"
                 :placeholder="`${c.rotulo} *`"
@@ -434,6 +435,7 @@ await naFila(carregar)
                 <label class="absolute inset-0 flex cursor-text items-center px-0.5">
                   <input
                     type="text"
+                    maxlength="200"
                     autocomplete="off"
                     :aria-label="c.rotulo"
                     class="h-6 w-full rounded border border-ring bg-background px-1 text-center text-xs opacity-0 outline-none focus:opacity-100"
