@@ -133,8 +133,21 @@ const PLATFORMS = [
   { value: 'netshoes', label: 'Netshoes' },
 ].sort((a, b) => a.label.localeCompare(b.label, 'pt-BR'))
 
+// M-445 (04/12/2026): célula de texto vazia ou "-" mostra "—". Só na tela: o valor gravado não muda.
+function textoOuTraco(v: string | null | undefined): string {
+  const t = String(v ?? '').trim()
+  return !t || t === '-' ? '—' : t
+}
+
+// M-445: nome todo em minúsculas ("presencial") ganha a primeira maiúscula; "ML" e "AliExpress" ficam.
 function platformLabel(p: string) {
-  return PLATFORMS.find((x) => x.value === normPlatform(p))?.label ?? p
+  const nome = textoOuTraco(PLATFORMS.find((x) => x.value === normPlatform(p))?.label ?? p)
+  return nome === nome.toLocaleLowerCase('pt-BR') ? nome.charAt(0).toLocaleUpperCase('pt-BR') + nome.slice(1) : nome
+}
+
+// M-445: a linha de grupo ("ML · 7 CONTAS"), com o mesmo nome da coluna Plataforma.
+function tituloGrupo(g: { platform: string; count: number }): string {
+  return `${platformLabel(g.platform)} · ${g.count} conta${g.count === 1 ? '' : 's'}`.toLocaleUpperCase('pt-BR')
 }
 
 // M-23 (23/11/2026): categorias em ordem alfabética (Celular, Eletro, Mala),
@@ -212,7 +225,7 @@ function integrationFor(row: StoreInfo): IntegrationRef | null {
 
 function nfLabel(list: NfRef[], id: string | null): string {
   if (!id) return '—'
-  return list.find((x) => x.id === id)?.label ?? '—'
+  return textoOuTraco(list.find((x) => x.id === id)?.label)
 }
 
 function availableIntegrationsFor(row: StoreInfo): IntegrationRef[] {
@@ -361,6 +374,9 @@ const TAG_OPTIONS: { slug: string; label: string }[] = [
 ]
 function tagsSabadoDe(row: StoreInfo): string[] {
   return (row.etiqueta_sabado_tags || '').split(',').map((s) => s.trim()).filter(Boolean)
+}
+function textoHorario(row: StoreInfo): string {
+  return textoOuTraco(row.etiqueta_horarios || 'contínuo')
 }
 // O sábado na célula de quem só vê ('' = sem sábado).
 function textoSabado(row: StoreInfo): string {
@@ -513,7 +529,7 @@ function textoCelula(row: StoreInfo, chave: string): string {
     case 'nf_faturador_produto_id': return nfLabel(faturadores.value, row.nf_faturador_produto_id)
     case 'nf_etiqueta_id': return nfLabel(etiquetas.value, row.nf_etiqueta_id)
     case 'etiqueta_horarios':
-      return [row.etiqueta_horarios || 'contínuo', canEdit.value ? '' : textoSabado(row)].filter(Boolean).join(', ')
+      return [textoHorario(row), canEdit.value ? '' : textoSabado(row)].filter(Boolean).join(', ')
     case 'nf_impressao_id':
       return [nfLabel(impressoes.value, row.nf_impressao_id), ...impExtrasLabels(row).map((l) => `+ ${l}`)].join(' ')
     case 'commercial_team': return rotuloEquipeLoja(row.commercial_team)
@@ -685,7 +701,7 @@ async function startEdit(row: StoreInfo, field: string) {
 const EQUIPES_DA_LOJA = [1, 2, 3] as const
 
 function rotuloEquipeLoja(n: number | null | undefined): string {
-  return n == null ? 'Sem equipe' : `Equipe ${n}`
+  return n == null ? '—' : `Equipe ${n}`
 }
 
 function cancelEdit() {
@@ -722,7 +738,7 @@ async function commitEdit() {
     // O Atendimento (conversas, e-mails, Garantia) é por PESSOA desde a 0440
     // e não acompanha — o aviso diz isso.
     const loja = row.account_name || row.platform
-    const antes = rotuloEquipeLoja(row.commercial_team)
+    const antes = row.commercial_team == null ? 'Sem equipe' : rotuloEquipeLoja(row.commercial_team)
     const depois = rotuloEquipeLoja(nova)
     const aviso = nova == null
       ? `Tirar a equipe da conta "${loja}" (${antes})? Os vendedores de equipe deixam de ver esta conta em Pedidos, Produtos, Preços, Logística e Faturamento.\n\nO Atendimento (conversas, e-mails, Garantia) é por pessoa e não muda: ajuste em Usuários › Contas no atendimento.`
@@ -734,7 +750,8 @@ async function commitEdit() {
   } else if (field === 'password') {
     payload.password = raw || null
   } else {
-    payload[field] = raw || null
+    // M-445: o "—" é só da tela: nunca é gravado.
+    payload[field] = raw === '—' ? null : raw || null
   }
 
   try {
@@ -1354,7 +1371,7 @@ await load()
       <p v-if="loading && !items.length" class="text-sm text-muted-foreground" role="status">Carregando contas…</p>
       <p v-else-if="!sorted.length" class="rounded-lg border p-4 text-sm text-muted-foreground">Nenhuma conta encontrada.</p>
       <div v-for="group in groups" :key="group.platform" class="space-y-2">
-        <h2 class="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{{ platformLabel(group.platform) }} · {{ group.count }} conta{{ group.count === 1 ? '' : 's' }}</h2>
+        <h2 class="text-[11px] font-bold leading-4 tracking-[0.55px] text-muted-foreground">{{ tituloGrupo(group) }}</h2>
         <div class="store-cards grid min-w-0 gap-3">
           <article v-for="row in group.rows" :key="row.id" class="store-card min-w-0 rounded-xl border bg-card p-3">
             <div class="flex items-start justify-between gap-2">
@@ -1505,12 +1522,7 @@ await load()
           <!-- platform groups: header + rows -->
           <template v-for="group in groups" :key="group.platform">
             <tr class="bg-muted/60">
-              <td :colspan="totalColunas" class="px-3 py-2 text-xs font-bold uppercase tracking-wide text-foreground/80 border-b border-border">
-                {{ group.platform }}
-                <span class="font-normal text-muted-foreground normal-case">
-                  {{ group.count }} conta{{ group.count > 1 ? 's' : '' }}
-                </span>
-              </td>
+              <td :colspan="totalColunas" class="px-3 py-1.5 text-left text-[11px] font-bold tracking-[0.55px] text-muted-foreground border-b border-border">{{ tituloGrupo(group) }}</td>
             </tr>
           <tr v-for="row in group.rows" :id="`store-row-${row.id}`" :key="row.id">
             <!-- platform -->
@@ -1715,7 +1727,8 @@ await load()
                 {{ nfLabel(etiquetas, row.nf_etiqueta_id) }}
               </span>
             </td>
-            <!-- Horário Etiqueta — badge com os horários; popover escolhe da lista. -->
+            <!-- Horário Etiqueta: texto simples, sem caixinha (M-445); o clique do administrador abre o
+                 editor dos horários. -->
             <td
               v-if="vis('etiqueta_horarios')"
               class="px-1 py-1"
@@ -1723,13 +1736,10 @@ await load()
             >
               <component :is="canEdit ? 'button' : 'span'"
                 :type="canEdit ? 'button' : undefined"
-                class="inline-block px-1.5 py-0.5 rounded border text-[10px] font-semibold transition-colors"
-                :class="row.etiqueta_horarios
-                  ? 'bg-blue-500/15 text-blue-400 border-blue-500/40'
-                  : 'bg-muted/40 text-muted-foreground border-border'"
+                :class="{ 'text-muted-foreground': textoHorario(row) === '—' }"
                 @click="canEdit && toggleHorPopover(row.id)"
               >
-                {{ row.etiqueta_horarios || 'contínuo' }}
+                {{ textoHorario(row) }}
               </component>
               <p v-if="!canEdit && textoSabado(row)" class="mt-1 select-text">{{ textoSabado(row) }}</p>
             </td>
@@ -1829,8 +1839,8 @@ await load()
                   class="w-full text-xs bg-transparent outline-none"
                   @blur="commitEdit" @keydown.enter.prevent="commitEdit" @keydown.escape.prevent="cancelEdit"
                 />
-                <span v-else :class="{ 'text-muted-foreground': !((row as any)[f]) }">
-                  {{ (row as any)[f] || '—' }}
+                <span v-else :class="{ 'text-muted-foreground': textoOuTraco((row as any)[f]) === '—' }">
+                  {{ textoOuTraco((row as any)[f]) }}
                 </span>
               </td>
             </template>
@@ -1882,8 +1892,8 @@ await load()
                   class="w-full text-xs bg-transparent outline-none text-center"
                   @blur="commitEdit" @keydown.enter.prevent="commitEdit" @keydown.escape.prevent="cancelEdit"
                 />
-                <span v-else :class="{ 'text-muted-foreground': !((row as any)[f]) }">
-                  {{ (row as any)[f] || '—' }}
+                <span v-else :class="{ 'text-muted-foreground': textoOuTraco((row as any)[f]) === '—' }">
+                  {{ textoOuTraco((row as any)[f]) }}
                 </span>
               </td>
             </template>
@@ -2021,8 +2031,8 @@ await load()
                 class="w-full text-xs bg-transparent outline-none"
                 @blur="commitEdit" @keydown.enter.prevent="commitEdit" @keydown.escape.prevent="cancelEdit"
               />
-              <span v-else :class="{ 'text-muted-foreground': !row.observation }">
-                {{ row.observation || '—' }}
+              <span v-else :class="{ 'text-muted-foreground': textoOuTraco(row.observation) === '—' }">
+                {{ textoOuTraco(row.observation) }}
               </span>
             </td>
             <!-- Tipo: classificação da loja; clique para selecionar os tipos. -->
@@ -2122,8 +2132,8 @@ await load()
               />
               <span
                 v-else
-                :class="{ 'text-muted-foreground': !row.bling_store_id }"
-              >{{ row.bling_store_id || '—' }}</span>
+                :class="{ 'text-muted-foreground': textoOuTraco(row.bling_store_id) === '—' }"
+              >{{ textoOuTraco(row.bling_store_id) }}</span>
             </td>
             <!-- UpseSeller — matches Tab.Preço/Integração badge style. Click cycles
                  null → Sim → Não → null. -->

@@ -273,7 +273,7 @@ const DICA = { marcas: 'buscar marca, domínio', redes: 'buscar marca, @conta, e
     const h = await p.html()
     assert.match(h, /class="btn btn-sm btn-primary h-7 py-0"[^>]*data-acao="arquivadas"[^>]*>[\s\S]*?Ativas/, 'ligado: a mesma cor, "Ativas"')
     assert.doesNotMatch(ordemDe(h).join(), /nova-conta/, 'nas arquivadas, sem + Nova conta (como antes)')
-    assert.match(h, /1 contas?</, 'o telefone segue com o contador')
+    assert.match(h, /1 conta arquivada</, 'o telefone segue com o contador')
     assert.match(p.template, /aria-label="Contas por plataforma"/, 'e com os cartões')
 
     // Faturador por tipo, Impressão e Tipo: presos à janela, não à célula.

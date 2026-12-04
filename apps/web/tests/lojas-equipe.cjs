@@ -28,8 +28,9 @@ assert.deepEqual([...EQUIPES_DA_LOJA], [1, 2, 3])
 assert.equal(rotuloEquipeLoja(1), 'Equipe 1')
 assert.equal(rotuloEquipeLoja(2), 'Equipe 2')
 assert.equal(rotuloEquipeLoja(3), 'Equipe 3')
-assert.equal(rotuloEquipeLoja(null), 'Sem equipe')
-assert.equal(rotuloEquipeLoja(undefined), 'Sem equipe')
+// M-445 (04/12/2026): sem equipe = "—" (o menu de edição e o aviso da troca seguem "Sem equipe").
+assert.equal(rotuloEquipeLoja(null), '—')
+assert.equal(rotuloEquipeLoja(undefined), '—')
 
 const tpl = descriptor.template.content
 // As três opções saem de EQUIPES_DA_LOJA; nada de "Equipe 1/2" escrito à mão.
@@ -44,6 +45,7 @@ const inicio = script.indexOf("} else if (field === 'commercial_team') {")
 const ramo = script.slice(inicio, script.indexOf("} else if (field === 'password') {", inicio))
 assert.ok(inicio > 0 && ramo.length > 0, 'commercial_team branch found')
 assert.match(ramo, /cancelEdit\(\)\s*\n\s*if \(!confirm\(aviso\)\) return/)
+assert.match(ramo, /row\.commercial_team == null \? 'Sem equipe'/)
 assert.match(ramo, /passa a aparecer para a \$\{depois\}/)
 // O aviso não promete o Atendimento (por pessoa desde a 0440).
 assert.match(ramo, /O Atendimento \(conversas, e-mails, Garantia\) é por pessoa e não muda/)

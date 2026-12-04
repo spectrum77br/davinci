@@ -181,7 +181,8 @@ function resto() {
     assert.equal((si.match(/class="px-2 py-1 rounded bg-primary text-primary-foreground hover:bg-primary\/90"/g) || []).length, 3)
     assert.match(si, /<tr v-if="canEdit && showAdd" class="bg-blue-50\/40 dark:bg-blue-900\/10">/, 'a linha nova fica (azul)')
     // M-444: a linha-título do grupo ocupa as colunas à vista do Layout ▾ (26 com todas).
-    assert.match(si, /<tr class="bg-muted\/60">\s*<td :colspan="totalColunas" class="px-3 py-2 text-xs font-bold uppercase/, 'a linha-título do grupo fica (nas colunas à vista)')
+    // M-445: com a letra da linha de grupo do padrão (11px, negrito, cinza).
+    assert.match(si, /<tr class="bg-muted\/60">\s*<td :colspan="totalColunas" class="px-3 py-1\.5 text-left text-\[11px\] font-bold/, 'a linha-título do grupo fica (nas colunas à vista)')
     // Os cinco popovers da tabela (Tipo, UF/Restrição, Horário/Sábado, desde a 0544 os tipos
     // adicionais da Impressão e, desde a M-357, o Flex, de 16px) com a caixinha na cor do tema.
     assert.equal((si.match(/type="checkbox"\s+class="accent-primary( size-4)?"/g) || []).length, 5, 'caixinhas dos 5 popovers na cor do tema')

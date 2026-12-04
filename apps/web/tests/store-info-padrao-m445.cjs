@@ -1,0 +1,241 @@
+// Run from apps/web: node tests/store-info-padrao-m445.cjs
+// M-445 (dono, 04/12/2026): Cadastros › Contas no padrão das tabelas. A página de verdade (setup + HTML de
+// SSR) com a API falsa; só dados FALSOS, nenhuma rede. Trava:
+//  - a linha de grupo: "NOME · N CONTAS" ("1 CONTA"), com o nome da coluna Plataforma, as medidas do padrão
+//    e o número das contas à vista (busca e Filtrar), mesmo com a Plataforma escondida;
+//  - Horário Etiqueta sem caixinha (o do sábado também); o clique do administrador abre o editor;
+//  - "presencial" vira "Presencial"; Equipe e célula de texto vazias (ou "-") mostram "—", só na tela:
+//    o campo abre com o valor gravado e sair sem digitar não grava;
+//  - igual nas Arquivadas e no cartão do celular; cores só pelo tema (Amarelo e Azul).
+const assert = require('node:assert/strict')
+const Vue = require('vue')
+const { renderToString } = require('vue/server-renderer')
+const { parse, compileScript, compileTemplate } = require('vue/compiler-sfc')
+const { registrarTopo, ler, transpile } = require('./topo-cadastros.cjs')
+
+const REL = 'pages/store-info.vue'
+const { descriptor, errors } = parse(ler(REL), { filename: REL })
+assert.deepEqual(errors, [])
+const compiled = compileScript(descriptor, { id: 'store-m445' })
+const template = compileTemplate({ source: descriptor.template.content, filename: REL, id: 'store-m445', compilerOptions: { bindingMetadata: compiled.bindings, comments: false } })
+assert.deepEqual(template.errors, [])
+
+// ═══════════════════════════════════════════════ dados falsos
+const conta = (id, platform, extra = {}) => ({
+  id, platform, account_name: id, user_id: null, departments: ['celular'], has_password: false, has_pricing: true, has_integration: false,
+  integration_id: null, nf_faturador_id: null, nf_faturador_por_tipo: null, nf_faturador_produto_id: null, nf_etiqueta_id: null,
+  nf_impressao_id: null, nf_impressao_extra_ids: [], etiqueta_horarios: null, etiqueta_sabado_horario: null, etiqueta_sabado_tags: null,
+  uf_restrictions: [], excecoes: [], commercial_team: 1, flex_tag: null, cpf_name: null, server: null, cnpj: null, email: null, phone: null,
+  shipping_address: null, return_address: null, observation: null, bling_store_id: null, upseseller: null, archived_at: null, ...extra,
+})
+const ATIVAS = [
+  // 7 do Mercado Livre ("ml" e "mercadolivre" são a mesma plataforma).
+  conta('ml-a', 'mercadolivre', { etiqueta_horarios: '10:00, 15:00', etiqueta_sabado_horario: '11:00', etiqueta_sabado_tags: 'ci' }),
+  conta('ml-b', 'ml', { commercial_team: null, cnpj: '-', bling_store_id: '-', shipping_address: '-', etiqueta_horarios: '-' }),
+  ...['ml-c', 'ml-d', 'ml-e', 'ml-f', 'ml-g'].map((id) => conta(id, 'mercadolivre')),
+  conta('ali-a', 'aliexpress'),
+  conta('if-a', 'iFood'),
+  conta('pr-a', 'presencial', { observation: 'Balcão' }),
+  conta('pr-b', 'presencial'),
+]
+const ARQUIVADAS = [conta('velha', 'presencial', { commercial_team: null, cnpj: '-', archived_at: '2026-11-01' })]
+
+// ═══════════════════════════════════════════════ a página de verdade
+const libs = {}
+function lib(nome) {
+  if (!libs[nome]) new Function('exports', 'require', transpile(ler(`${nome.replace('~/', '')}.ts`)))(libs[nome] = {}, require)
+  return libs[nome]
+}
+const tick = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r)) }
+
+async function mount({ admin = true } = {}) {
+  const banco = structuredClone(ATIVAS)
+  const calls = [], avisos = []
+  const auth = Vue.reactive({ user: { role: admin ? 'admin' : 'user', status: 'active', permissions: { lojas_info: { view: true } } } })
+  const globals = {
+    ref: Vue.ref, reactive: Vue.reactive, computed: Vue.computed, watch: Vue.watch, nextTick: Vue.nextTick,
+    onMounted: () => {}, onBeforeUnmount: () => {}, definePageMeta: () => {},
+    useIsAdmin: () => Vue.computed(() => auth.user.role === 'admin'), useAuthStore: () => auth, useCan: () => Vue.computed(() => true),
+    useApi: () => ({ api: async (url, options = {}) => {
+      if (options.method) calls.push([options.method, url, options.body])
+      if (options.method === 'PATCH') return structuredClone(Object.assign(banco.find((x) => url.endsWith(`/${x.id}`)), options.body))
+      if (url.startsWith('/api/pricing/store-info')) return structuredClone(url.includes('archived=true') ? ARQUIVADAS : banco)
+      return url === '/api/produto-cadastros/listas' ? { tags_envio: ['.sp'] } : []
+    } }),
+    confirm: (texto) => { avisos.push(texto); return true }, navigator: {}, setTimeout: () => 1,
+    document: { addEventListener() {}, removeEventListener() {}, getElementById: () => null },
+  }
+  const requireMock = (name) => {
+    if (name === 'vue') return { ...Vue, withAsyncContext: (fn) => [fn(), () => {}] }
+    if (name === '~/lib/menuCelula') return { vMenuCelula: {} }
+    if (name.startsWith('~/lib/')) return lib(name)
+    if (name === 'lucide-vue-next') return new Proxy({}, { get: (_, icone) => ({ render: () => Vue.h('i', { 'data-icone': icone }) }) })
+    if (name === 'reka-ui') return new Proxy({}, { get: (_, nome) => (nome === 'PopoverPortal' ? { render: () => null } : { setup: (_p, { slots }) => () => slots.default?.() }) })
+    return require(name)
+  }
+  const mod = { exports: {} }
+  new Function('require', 'module', 'exports', ...Object.keys(globals), transpile(compiled.content))(requireMock, mod, mod.exports, ...Object.values(globals))
+  const raw = await mod.exports.default.setup({}, { expose() {}, emit() {}, attrs: {}, slots: {} })
+  await tick()
+  const s = Vue.proxyRefs(raw)
+  let arvore
+  async function html() {
+    const t = { exports: {} }
+    new Function('require', 'module', 'exports', transpile(template.code))(requireMock, t, t.exports)
+    const app = Vue.createSSRApp({ ...mod.exports.default, setup: () => raw, render(...a) { return (arvore = t.exports.render.apply(this, a)) } })
+    app.config.warnHandler = () => {}
+    registrarTopo(app, { user: auth.user, rota: '/store-info' })
+    app.component('Button', { setup: (_p, { slots }) => () => Vue.h('button', slots.default?.()) })
+    return (await renderToString(app)).replace(/<!--[\s\S]*?-->/g, '')
+  }
+  // A célula de uma conta pela coluna (todas à vista) e o clique ou a saída do que está dentro dela.
+  async function celula(id, chave) {
+    await html()
+    const achar = (no, quer, achados = []) => {
+      if (!no || typeof no !== 'object') return achados
+      if (quer(no)) achados.push(no)
+      if (Array.isArray(no.children)) for (const f of no.children) achar(f, quer, achados)
+      return achados
+    }
+    const [linha] = achar(arvore, (n) => n.type === 'tr' && n.props?.id === `store-row-${id}`)
+    const td = achar(linha, (n) => n.type === 'td')[s.COLUNAS.findIndex((c) => c.chave === chave)]
+    return { td, dentro: (evento) => achar(td, (n) => n !== td && n.props?.[evento])[0].props[evento]() }
+  }
+  return { s, html, celula, calls, avisos }
+}
+
+// ═══════════════════════════════════════════════ leitura do HTML
+const limpa = (h) => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+const grupos = (h) => [...h.matchAll(/<tr class="bg-muted\/60"><td colspan="\d+"[^>]*>([^<]*)<\/td><\/tr>/g)].map((m) => m[1])
+const cartoes = (h) => [...h.matchAll(/<h2 [^>]*>([^<]*)<\/h2>/g)].map((m) => m[1])
+const celulas = (h, id) => h.match(new RegExp(`<tr id="store-row-${id}"[\\s\\S]*?</tr>`))[0].match(/<td[\s\S]*?<\/td>/g)
+
+;(async () => {
+  const p = await mount()
+  const { s } = p
+  const col = (chave) => s.COLUNAS.findIndex((c) => c.chave === chave)
+  const texto = (h, id, chave) => limpa(celulas(h, id)[col(chave)])
+  let h = await p.html()
+
+  // ─────────────── 1) a linha de grupo: "NOME · N CONTAS", na ordem de hoje
+  {
+    const TODOS = ['ALIEXPRESS · 1 CONTA', 'IFOOD · 1 CONTA', 'ML · 7 CONTAS', 'PRESENCIAL · 2 CONTAS']
+    assert.deepEqual(grupos(h), TODOS, 'um texto só, com o nome da coluna Plataforma')
+    assert.deepEqual(cartoes(h), TODOS, 'o título do grupo no celular também')
+    const classe = /<tr class="bg-muted\/60"><td colspan="26" class="([^"]*)"/.exec(h)[1]
+    // Recuo 12px × 6px, à esquerda, 11px, 700, 0,55px, cinza.
+    assert.equal(classe, 'px-3 py-1.5 text-left text-[11px] font-bold tracking-[0.55px] text-muted-foreground border-b border-border')
+
+    // O número é o das contas à vista: busca e Filtrar.
+    s.search = 'ml-a'
+    await tick()
+    assert.deepEqual(grupos(await p.html()), ['ML · 1 CONTA'])
+    s.search = ''
+    s.marcarValores('platform', false)
+    s.marcarValor('platform', 'ML', true)
+    s.marcarValor('account_name', 'ml-g', false)
+    await tick()
+    assert.deepEqual(grupos(await p.html()), ['ML · 6 CONTAS'])
+    s.marcarValor('account_name', 'ml-g', true)
+    s.mostrarColuna('platform', false)
+    await tick()
+    assert.deepEqual(grupos(await p.html()), ['ML · 7 CONTAS'], 'com a Plataforma escondida, o mesmo nome')
+    s.mostrarColuna('platform', true)
+    s.marcarValores('platform', true)
+    await tick()
+  }
+
+  // ─────────────── 2) Plataforma: só o nome todo em minúsculas ganha a maiúscula
+  {
+    assert.deepEqual(['pr-a', 'ml-a', 'ml-b', 'ali-a', 'if-a'].map((id) => texto(h, id, 'platform')), ['Presencial', 'ML', 'ML', 'AliExpress', 'iFood'])
+    assert.deepEqual(s.opcoes.platform.map((o) => o.rotulo), ['AliExpress', 'iFood', 'ML', 'Presencial'], 'o Filtrar usa o texto da célula')
+    assert.match(limpa(h), /pr-a Presencial · Equipe 1/, 'o cartão do celular também')
+  }
+
+  // ─────────────── 3) Horário Etiqueta: texto simples, sem caixinha; o clique do administrador abre o editor
+  {
+    for (const [id, quer] of [['ml-a', '10:00, 15:00'], ['ml-c', 'contínuo'], ['ml-b', '—']]) {
+      const c = celulas(h, id)[col('etiqueta_horarios')]
+      assert.equal(limpa(c), quer)
+      assert.doesNotMatch(c, /border|rounded|\bbg-|text-\[|font-|truncate/, 'sem caixinha, borda ou fundo, na letra da célula')
+    }
+    ;(await p.celula('ml-a', 'etiqueta_horarios')).dentro('onClick')
+    assert.equal(s.openHorRowId, 'ml-a')
+    assert.match(await p.html(), /type="time"/, 'o mesmo editor')
+    s.openHorRowId = null
+
+    // Quem não é administrador só vê, com o sábado embaixo, também sem caixinha.
+    const leitor = await mount({ admin: false })
+    const so = celulas(await leitor.html(), 'ml-a')[col('etiqueta_horarios')]
+    assert.equal(limpa(so), '10:00, 15:00 Sábado: 11:00 · ci')
+    assert.doesNotMatch(so, /<button|border|rounded|\bbg-|truncate/)
+    ;(await leitor.celula('ml-a', 'etiqueta_horarios')).dentro('onClick')
+    assert.equal(leitor.s.openHorRowId, null)
+  }
+
+  // ─────────────── 4) Equipe e células de texto vazias (ou "-"): "—"
+  {
+    assert.equal(texto(h, 'ml-b', 'commercial_team'), '—')
+    assert.equal(texto(h, 'ml-a', 'commercial_team'), 'Equipe 1')
+    for (const chave of ['cnpj', 'bling_store_id', 'observation', 'cpf_name', 'server', 'email', 'phone']) assert.equal(texto(h, 'ml-b', chave), '—', chave)
+    assert.equal(texto(h, 'pr-a', 'observation'), 'Balcão')
+    assert.deepEqual(s.opcoes.commercial_team.map((o) => o.rotulo), ['Equipe 1', '(em branco)'])
+    assert.deepEqual(s.opcoes.cnpj.map((o) => o.rotulo), ['(em branco)'])
+    // Células com ícone ou botão próprio: como hoje.
+    assert.match(celulas(h, 'ml-b')[col('shipping_address')], />\s*-\s*<\/span><button[^>]*aria-label="Copiar endereço de envio"/)
+    assert.match(celulas(h, 'ml-b')[col('upseseller')], /<button[^>]*class="inline-block px-1\.5 py-0\.5 rounded border[^>]*>\s*—/)
+    assert.equal(texto(h, 'ml-b', 'has_integration'), '✕ Não')
+
+    // O menu de edição da Equipe e o aviso da troca seguem com "Sem equipe".
+    ;(await p.celula('ml-b', 'commercial_team')).td.props.onClick()
+    await tick()
+    assert.match(celulas(await p.html(), 'ml-b')[col('commercial_team')], /<option value>Sem equipe<\/option>/)
+    s.editValue = '2'
+    await s.commitEdit()
+    assert.match(p.avisos[0], /de Sem equipe para Equipe 2/)
+    assert.deepEqual(p.calls.splice(0).map((c) => c[2]), [{ commercial_team: 2 }])
+  }
+
+  // ─────────────── 5) o "—" é só da tela: o campo abre com o valor gravado; sair sem digitar não grava
+  {
+    for (const [id, chave, gravado] of [['ml-b', 'observation', ''], ['ml-b', 'cnpj', '-'], ['ml-b', 'bling_store_id', '-'], ['ml-c', 'cpf_name', '']]) {
+      ;(await p.celula(id, chave)).td.props.onClick()
+      await tick()
+      const { dentro } = await p.celula(id, chave)
+      assert.equal(s.editValue, gravado, `${chave}: abre com o valor gravado`)
+      await dentro('onBlur')
+      assert.equal(s.editing, null)
+      assert.deepEqual(p.calls, [], `${chave}: sair sem digitar não manda PATCH`)
+    }
+    // Nem digitado o "—" é gravado.
+    const linha = s.items.find((r) => r.id === 'ml-b')
+    await s.startEdit(linha, 'observation')
+    s.editValue = '—'
+    await s.commitEdit()
+    assert.deepEqual(p.calls.splice(0).map((c) => c[2]), [{ observation: null }])
+  }
+
+  // ─────────────── 6) nas Arquivadas, igual
+  {
+    s.toggleArchivedView()
+    await tick()
+    h = await p.html()
+    assert.deepEqual(grupos(h), ['PRESENCIAL · 1 CONTA'])
+    assert.deepEqual(['platform', 'etiqueta_horarios', 'commercial_team', 'cnpj'].map((c) => texto(h, 'velha', c)), ['Presencial', 'contínuo', '—', '—'])
+  }
+
+  // ─────────────── 7) temas: o cinza da linha de grupo é o comum, igual no Amarelo e no Azul
+  {
+    const css = ler('assets/css/globals.css')
+    const [, m, sat, l] = /:root[^{]*\{[^}]*--muted-foreground: (\d+) (\d+)% (\d+)%;/.exec(css).map(Number)
+    const canal = (n) => {
+      const k = (n + m / 30) % 12, a = (sat / 100) * Math.min(l / 100, 1 - l / 100)
+      return Math.round(255 * (l / 100 - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))))
+    }
+    assert.deepEqual([canal(0), canal(8), canal(4)], [107, 114, 128])
+    for (const tema of ['amarelo', 'azul']) {
+      assert.doesNotMatch(new RegExp(`\\[data-tema="${tema}"\\] \\{([^}]*)\\}`).exec(css)[1], /--muted/, `${tema}: o mesmo cinza`)
+    }
+  }
+  console.log('store-info-padrao-m445: ok')
+})().catch((e) => { console.error(e); process.exit(1) })
