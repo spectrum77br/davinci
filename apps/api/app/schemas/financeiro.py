@@ -25,6 +25,7 @@ class ConsorcioOut(BaseModel):
     fundo_reserva: str | None = None
     obs: str | None = None
     imposto1_manual: Decimal | None = None
+    banco: str | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -44,6 +45,13 @@ class ConsorcioPatch(BaseModel):
     obs: str | None = None
     # null volta ao automático (1% do crédito); 0 zera.
     imposto1_manual: Decimal | None = Field(default=None, ge=0, max_digits=14, decimal_places=2)
+    # Texto livre (M-396): sem espaço nas pontas; vazio apaga.
+    banco: str | None = None
+
+    @field_validator("banco")
+    @classmethod
+    def _banco_aparado(cls, v: str | None) -> str | None:
+        return (v or "").strip() or None
 
 
 # ── Suprimentos ────────────────────────────────────────────────────────

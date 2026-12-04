@@ -41,6 +41,8 @@ class FinanceiroConsorcio(Base, TimestampMixin):
     # Imposto 1% digitado na tela (0447). NULL = automático (1% do crédito nas
     # cotas com lance, calculado na tela); 0 = zerado à mão.
     imposto1_manual: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), nullable=True)
+    # Banco da cota (0559), texto livre digitado na tela. NULL = sem banco.
+    banco: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 # Valores do Certificado (sempre em minúsculas; '' ou NULL = sem certificado).
