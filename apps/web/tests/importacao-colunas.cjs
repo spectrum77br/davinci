@@ -64,6 +64,7 @@ const LIBS = {
   // M-281 (02/12/2026): o Excel da lista e as regras da barra nova.
   '~/lib/planilhaXlsx': lib('../lib/planilhaXlsx.ts'),
   '~/lib/importacaoFiltros': lib('../lib/importacaoFiltros.ts'),
+  '~/composables/useOrdemColunas': require('./topo-cadastros.cjs').pecaDaOrdem(), // M-473
   // M-275 (02/12/2026): as regras do painel do lote (a página usa as contas da entrada de estoque).
   '~/lib/importacaoLote': lib('../lib/importacaoLote.ts'),
   '~/utils/reposicao': REPOSICAO,

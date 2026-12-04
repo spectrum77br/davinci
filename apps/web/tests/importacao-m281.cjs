@@ -18,6 +18,8 @@
 //  - sem linhas ("Nenhum produto com esse filtro. Limpar filtro", limpa tudo), sem lote;
 //  - os dois arquivos do Excel ▾ (a lista da tela, .xlsx feito aqui, e o do lote, do servidor);
 //  - menu aberto segura a releitura automática;
+//  - M-473 (04/12/2026): a ordem das colunas pelo Layout ▾ (a peça comum, composables/useOrdemColunas.ts,
+//    de verdade; as regras dela em ordem-colunas.cjs; o arrasto com o ponteiro, em importacao-m410.cjs);
 //  - os EXEMPLOS do pedido: Celular 68 (Positivo 51, Zerado 17; Cor 12 nomes, Laranja 6, 6 em branco;
 //    Custo Igual a 630: 4, Maior que 600: 54; 30d Maior que 100: 9; Falta 17, Sobra 51; "a17 pro max":
 //    8) e Mala 371 (modelo 16 nomes e 13 em branco; fabricante 17 e 17; sem Lotes fechados, "371
@@ -30,6 +32,7 @@ const Vue = require('vue')
 const { renderToString } = require('vue/server-renderer')
 const { parse, compileScript, compileTemplate } = require('vue/compiler-sfc')
 const { JSDOM } = require('jsdom')
+const { pecaDaOrdem } = require('./topo-cadastros.cjs')
 
 const transpile = (src) => ts.transpileModule(src, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, esModuleInterop: true },
@@ -54,6 +57,23 @@ const LIBS = {
   // M-275 (02/12/2026): as regras do painel do lote (a página usa as contas da entrada de estoque).
   '~/lib/importacaoLote': lib('../lib/importacaoLote.ts'),
   '~/utils/reposicao': lib('../utils/reposicao.ts'),
+}
+
+// M-473: a peça da ordem, uma por página; `ordem` = o que ela deu à tela (o `mover` é o soltar do
+// arrasto) e o `montar`, que lê a guardada. `navegador` = o localStorage só dela.
+let ordem
+let navegador = {}
+LIBS['~/composables/useOrdemColunas'] = {
+  useOrdemColunas(...a) {
+    let montar
+    const peca = pecaDaOrdem({
+      onMounted: (fn) => { montar = fn },
+      localStorage: { getItem: (k) => navegador[k] ?? null, setItem: (k, v) => { navegador[k] = v }, removeItem: (k) => { delete navegador[k] } },
+    })
+    ordem = peca.useOrdemColunas(...a)
+    ordem.montar = montar
+    return ordem
+  },
 }
 
 // Ícones e o Popover do reka-ui como dublês: o menu aparece no HTML, no lugar (sempre aberto).
@@ -435,9 +455,9 @@ const LOTES_CELULAR = [lote('ag299', 'ag299'), lote('ag300', 'AG300', { taxa: nu
     assert.equal(mEst.querySelector('input[type="search"]'), null, 'sem busca no Estoque')
     // Layout ▾: "Marcar todas · Limpar" e as caixinhas marcadas; "Filtrar" em todas menos Código e Lotes fechados.
     const mLay = menu(doc, 'layout')
-    assert.deepEqual(partes(mLay.children[0]), MARCAR_LIMPAR)
+    assert.deepEqual(partes(mLay.children[0]), [...MARCAR_LIMPAR, '·', 'Ordem original'])
     const itens = [...mLay.querySelectorAll('[data-layout-item]')]
-    assert.deepEqual(itens.map((i) => texto(i.firstElementChild)), ['Produto modelo', 'Produto modelo fabricante', 'Cor', 'Código', 'Custo', 'Estoque', '30d', 'Reposição', 'Lote', 'Lotes fechados'])
+    assert.deepEqual(itens.map((i) => texto(i.querySelector('label, div'))), ['Produto modelo', 'Produto modelo fabricante', 'Cor', 'Código', 'Custo', 'Estoque', '30d', 'Reposição', 'Lote', 'Lotes fechados'])
     assert.ok(itens.every((i) => i.querySelector('input[type="checkbox"]').checked), 'começam marcadas')
     assert.deepEqual(itens.map((i) => i.querySelector('[data-filtrar]') ? texto(i.querySelector('[data-filtrar]')) : null),
       ['Filtrar', 'Filtrar', 'Filtrar', null, 'Filtrar', 'Filtrar', 'Filtrar', 'Filtrar', 'Filtrar', null])
@@ -766,6 +786,116 @@ const LOTES_CELULAR = [lote('ag299', 'ag299'), lote('ag300', 'AG300', { taxa: nu
     estado.search = 'a17'
     estado.zerarFiltros()
     assert.deepEqual([estado.filtroLigado('cor'), estado.filtroLigado('custo'), estado.filtrosAbertos.length, estado.search], [false, false, 0, 'a17'])
+  }
+
+  // ══════════════════════════════════ M-473: a ordem das colunas (Celular e Eletro)
+  {
+    const CHAVE = 'importacao.colunasOrdem'
+    const FABRICA = ['produto_modelo', 'produto_modelo_fabricante', 'cor', 'codigo', 'custo', 'estoque', 'vendas_30d', 'reposicao']
+    // EXEMPLO: Custo arrastado para depois de Produto modelo.
+    const NOVA = ['produto_modelo', 'custo', 'produto_modelo_fabricante', 'cor', 'codigo', 'estoque', 'vendas_30d', 'reposicao']
+    const FIM = ['lote', 'lotes_fechados']
+    const rotulos = (chaves) => chaves.map((c) => F.COLUNAS_LAYOUT.find((x) => x.chave === c).rotulo)
+    const naTela = (chaves) => ['Descrição', ...rotulos(chaves), 'DUIMP', 'NCM']
+    const noMenu = (d) => [...menu(d, 'layout').querySelectorAll('[data-layout-item]')].map((i) => i.dataset.layoutItem)
+    const titulos = (d) => grade(d).esquerda.map(texto)
+    // O título e a célula (inteiros: largura, classe, dica e conteúdo) de cada coluna da esquerda.
+    const retrato = (d) => {
+      const g = grade(d)
+      return Object.fromEntries(g.esquerda.map((th, i) => [texto(th), [th.outerHTML, g.corpo[0].children[i].outerHTML]]))
+    }
+    const P = produto('p1', {
+      nome_estoque: 'Uranyx A17 12.128 - Laranja', produto_modelo: 'A17', produto_modelo_fabricante: 'PP-1', cor: 'Laranja',
+      codigo_estoque: 'dg053.ci', custo_bling: '630.00', estoque_bling: 78, vendas_30d: 325, duimp: '26BR1', ncm: '8517',
+      lote_quantidades: { a1: 93 },
+    })
+    const VALOR = { produto_modelo: 'A17', produto_modelo_fabricante: 'PP-1', cor: 'Laranja', codigo: 'dg053.ci', custo: 630, estoque: 78, vendas_30d: 325 }
+    for (const [cat, doLote, repor] of [['celular', ['Quant', 'Valor', 'Custo'], -247], ['eletro', ['Quant', 'Total'], -572]]) {
+      navegador = {}
+      const pagina = { cat, produtos: [{ ...P, categoria: cat }], lotes: [lote('a1', 'AG299')] }
+      const { doc, estado, chamadas, deNovo } = await abrir(pagina)
+      ordem.montar()
+      let d = await deNovo()
+      assert.deepEqual([noMenu(d), titulos(d), titulos(doc), navegador], [[...FABRICA, ...FIM], naTela(FABRICA), naTela(FABRICA), {}], `${cat}: sem chave, a ordem de hoje; abrir não grava`)
+      const antes = retrato(d)
+
+      // Soltar: menu, títulos, células e Excel na hora, sem reler nada; a busca, o filtro e o painel ficam.
+      estado.search = 'a17'
+      soMarcadas(estado, 'estoque', 'positivo')
+      estado.alternarPainelLote(estado.lotes[0])
+      const lidas = chamadas.length
+      ordem.mover('custo', 'produto_modelo_fabricante', FABRICA)
+      d = await deNovo()
+      assert.deepEqual([noMenu(d), titulos(d)], [[...NOVA, ...FIM], naTela(NOVA)], `${cat}: EXEMPLO`)
+      assert.deepEqual(retrato(d), antes, `${cat}: cada célula sob o seu título, como era`)
+      assert.deepEqual([...grade(d).corpo[0].children].slice(0, 8).map(texto), ['Uranyx A17 12.128', 'A17', '630,00', 'PP-1', 'Laranja', 'dg053.ci', '78', '325'])
+      assert.deepEqual(grade(d).lotes, ['AG299'])
+      const excel = estado.linhasExcelLista()
+      assert.deepEqual(excel[0], [...naTela(NOVA), ...doLote.map((x) => `AG299 ${x}`)], `${cat}: Excel igual`)
+      assert.deepEqual(excel[1].slice(0, 12), ['Uranyx A17 12.128', ...NOVA.map((c) => VALOR[c] ?? repor), '26BR1', '8517', 93])
+      assert.deepEqual([chamadas.length, estado.search, estado.filtroLigado('estoque'), estado.painelLoteId], [lidas, 'a17', true, 'a1'])
+      assert.deepEqual(navegador, { [CHAVE]: JSON.stringify(NOVA) }, 'só as 8 chaves, na ordem da tela')
+
+      // Só as 8 têm alça (fora do label, com a dica) e arrastam; a caixa aberta do Filtrar anda com a linha.
+      estado.alternarFiltroAberto('custo')
+      d = await deNovo()
+      const blocos = [...menu(d, 'layout').children[1].children]
+      assert.deepEqual(blocos.map((b) => b.dataset.ordemItem ?? null), [...NOVA, null, null])
+      for (const b of blocos) {
+        const movel = b.hasAttribute('data-ordem-item')
+        const linha = b.firstElementChild
+        assert.equal(linha.classList.contains('ordem-linha'), movel)
+        assert.equal(b.querySelectorAll('.ordem-alca').length, movel ? 1 : 0)
+        if (movel) assert.deepEqual([linha.firstElementChild.className, linha.firstElementChild.title], ['ordem-alca', 'Arraste para mudar a ordem'])
+      }
+      assert.ok(blocos[1].querySelector('[data-caixa-filtro="custo"]'))
+      estado.alternarFiltroAberto('custo')
+
+      // A ordem não acende o Layout; as caixinhas não mudam a ordem: a coluna volta para o lugar dela.
+      estado.limparFiltro()
+      assert.ok(!cheio(botao(await deNovo(), 'layout')))
+      estado.mostrarColuna('custo', false)
+      d = await deNovo()
+      assert.deepEqual([titulos(d), noMenu(d)], [naTela(NOVA.filter((c) => c !== 'custo')), [...NOVA, ...FIM]])
+      estado.mostrarColuna('custo', true)
+      assert.deepEqual(titulos(await deNovo()), naTela(NOVA))
+      estado.marcarColunasLayout(false)
+      d = await deNovo()
+      assert.deepEqual([titulos(d), noMenu(d)], [['Descrição', 'DUIMP', 'NCM'], [...NOVA, ...FIM]])
+      estado.marcarColunasLayout(true)
+      assert.deepEqual([titulos(await deNovo()), navegador[CHAVE]], [naTela(NOVA), JSON.stringify(NOVA)])
+
+      // Recarregar mantém, nos 3 departamentos (a mesma chave). Ordem original: a de hoje, sem a chave;
+      // as caixinhas e os filtros ficam.
+      const outra = await abrir({ ...pagina, cat: 'mala', produtos: [{ ...P, categoria: 'mala' }] })
+      ordem.montar()
+      assert.deepEqual(titulos(await outra.deNovo()), naTela(NOVA))
+      outra.estado.mostrarColuna('cor', false)
+      soMarcadas(outra.estado, 'estoque', 'positivo')
+      navegador['importacao.colunasOcultas'] = 'cor'
+      outra.estado.ordemOriginal()
+      d = await outra.deNovo()
+      assert.deepEqual([noMenu(d), titulos(d)], [[...FABRICA, ...FIM], naTela(FABRICA.filter((c) => c !== 'cor'))])
+      assert.deepEqual([navegador, outra.estado.colunasOcultas, outra.estado.filtroLigado('estoque')], [{ 'importacao.colunasOcultas': 'cor' }, ['cor'], true])
+    }
+
+    // Guardada estragada, com desconhecida, repetida ou faltando (Lote e Descrição não entram); ler não grava.
+    for (const [guardada, esperada] of [
+      ['{{{', FABRICA], ['', FABRICA], ['"custo"', FABRICA], ['{"custo":1}', FABRICA],
+      [JSON.stringify(['lote', 'coluna_velha', 'descricao', ...NOVA, 'custo']), NOVA],
+      [JSON.stringify(NOVA.filter((c) => c !== 'cor' && c !== 'produto_modelo')), NOVA],
+    ]) {
+      navegador = { [CHAVE]: guardada }
+      const { deNovo } = await abrir({ cat: 'celular', produtos: [P], lotes: [] })
+      ordem.montar()
+      const d = await deNovo()
+      assert.deepEqual([noMenu(d), titulos(d), navegador], [[...esperada, ...FIM], naTela(esperada), { [CHAVE]: guardada }], guardada)
+    }
+    navegador = {}
+
+    // No alto, numa linha, 6px entre eles. A peça é a comum: nada dela copiado na tela.
+    assert.match(TPL, /<div class="flex h-6 items-center gap-\[6px\] whitespace-nowrap [^"]*">\s*<button type="button"[^>]*>Marcar todas<\/button>\s*<span[^>]*>·<\/span>\s*<button type="button"[^>]*>Limpar<\/button>\s*<span[^>]*>·<\/span>\s*<button type="button" class="text-primary hover:underline" data-acao="layout-ordem-original" @click="ordemOriginal\(\)">Ordem original<\/button>\s*<\/div>/)
+    assert.doesNotMatch(TPL + SCRIPT, /draggable|@drag|pointermove|pointerup|Arraste para/)
   }
 
   // ══════════════════════════════════ os dois arquivos do Excel ▾

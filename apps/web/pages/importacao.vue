@@ -57,6 +57,9 @@
 //
 // M-411 (03/12/2026): Resumo, Cotação e Frete com a barra e a tabela no lugar e no
 // padrão da sub-aba Importação; datas em dd/mm/aaaa.
+//
+// M-473 (04/12/2026): a ordem das 8 colunas do Layout (de Produto modelo a Reposição)
+// muda arrastando a linha no menu, com a peça comum (composables/useOrdemColunas.ts).
 import { computed, onMounted, reactive, ref, toRaw, watch } from 'vue'
 import {
   Pencil, Plus, Trash2, Search, Download, X, AlertCircle, ChevronDown,
@@ -76,6 +79,7 @@ import {
   type FiltroNomes, type FiltroNumero, type OpcaoFiltro,
 } from '~/lib/importacaoFiltros'
 import { lerValor, stockPending, stockProcessed, textoData, type LoteImportacao } from '~/lib/importacaoLote'
+import { useOrdemColunas } from '~/composables/useOrdemColunas'
 import { calcularReposicao, explicarReposicao, type ResultadoReposicao } from '~/utils/reposicao'
 
 definePageMeta({
@@ -179,27 +183,34 @@ const isCelular = computed(() => categoria.value === 'celular')
 // Estoque (GET /products, M-270) e são só leitura; Estoque, 30d e Reposição
 // como antes. Depois delas, DUIMP e NCM (até o pedido que as tira) e os
 // lotes. Saíram Produto e SKU digitados (eram modelo_bling e sku).
-const COLUNAS_ESQUERDA = [
-  { chave: 'descricao', rotulo: 'Descrição', largura: 230 },
-  { chave: 'produto_modelo', rotulo: 'Produto modelo', largura: 92 },
-  { chave: 'produto_modelo_fabricante', rotulo: 'Produto modelo fabricante', largura: 112 },
-  { chave: 'cor', rotulo: 'Cor', largura: 92 },
-  { chave: 'codigo', rotulo: 'Código', largura: 84 },
-  { chave: 'custo', rotulo: 'Custo', largura: 62 },
-  { chave: 'estoque', rotulo: 'Estoque', largura: 60 },
-  { chave: 'vendas_30d', rotulo: '30d', largura: 44 },
-  { chave: 'reposicao', rotulo: 'Reposição', largura: 74 },
-] as const
-type ChaveColuna = (typeof COLUNAS_ESQUERDA)[number]['chave']
+// M-473 (04/12/2026): a Descrição é sempre a 1ª; as 8 do Layout ▾ (nome e
+// "Filtrar" em COLUNAS_LAYOUT, na ordem de fábrica) mudam de lugar por lá.
+const COLUNA_DESCRICAO = { chave: 'descricao', rotulo: 'Descrição', largura: 230 } as const
+const LARGURAS = {
+  produto_modelo: 92,
+  produto_modelo_fabricante: 112,
+  cor: 92,
+  codigo: 84,
+  custo: 62,
+  estoque: 60,
+  vendas_30d: 44,
+  reposicao: 74,
+} as const
+type ChaveMovel = keyof typeof LARGURAS
+type ChaveColuna = 'descricao' | ChaveMovel
+const ehMovel = (chave: ChaveLayout): chave is ChaveMovel => chave in LARGURAS
+const COLUNAS_MOVEIS = COLUNAS_LAYOUT.flatMap((c) =>
+  ehMovel(c.chave) ? [{ ...c, chave: c.chave, largura: LARGURAS[c.chave] }] : [])
 // width + min-width juntos em TODAS as colunas: a largura é a mínima e, sobrando
 // espaço na moldura, a sobra se reparte na proporção delas (M-409, 03/12/2026:
 // DUIMP e NCM também; sem width, ficavam com a sobra inteira).
 function larguraColuna(px: number): Record<string, string> {
   return { width: `${px}px`, minWidth: `${px}px` }
 }
-// M-281 (02/12/2026): as que o Layout ▾ deixa à vista (a Descrição nunca sai).
+// M-281 (02/12/2026): as que o Layout ▾ deixa à vista (a Descrição nunca sai), na
+// ordem dele (M-473): cabeçalho, células e Excel saem daqui.
 const colunasEsquerdaVisiveis = computed(() =>
-  COLUNAS_ESQUERDA.filter((c) => c.chave === 'descricao' || mostraColuna(c.chave)))
+  [COLUNA_DESCRICAO, ...colunasOrdenadas.value.filter((c) => mostraColuna(c.chave))])
 // Cabeçalho em 2 linhas (M-279): na 1ª, as colunas da esquerda (ocupam as
 // duas) e o nome de cada lote; na 2ª, Quant | Valor | Custo (Celular) ou
 // Quant | Total (Eletro e Mala). Sem lote, uma linha só, com as da esquerda.
@@ -605,6 +616,18 @@ onMounted(() => {
     } catch { /* vale só nesta visita */ }
   })
 })
+// M-473: a ordem das 8 colunas (marcadas ou não), arrastando a linha no menu; fica
+// neste navegador, uma chave só para os 3 departamentos. As caixinhas não mexem nela.
+const {
+  lista: colunasOrdenadas,
+  original: ordemOriginal,
+  pegar: pegarColuna,
+  classe: classeDaColuna,
+  estilo: estiloDaColuna,
+  dica: dicaDaAlca,
+} = useOrdemColunas(COLUNAS_MOVEIS, { chave: 'importacao.colunasOrdem' })
+// O menu: as 8 na ordem da tabela e, no fim, Lote e Lotes fechados (não são coluna: paradas).
+const itensLayout = computed(() => [...colunasOrdenadas.value, ...COLUNAS_LAYOUT.filter((c) => !ehMovel(c.chave))])
 
 const visibleLotes = computed(() => lotes.value.filter((l) => mostraColuna('lotes_fechados') || l.is_aberto))
 
@@ -2271,7 +2294,9 @@ watch(tab, () => fecharPainelLote())
              "Filtrar" de cada uma, menos Código e Lotes fechados; a caixa do
              filtro abre logo abaixo e várias podem ficar abertas (o menu rola
              por dentro). No visual do Layout do Estoque › Produtos. M-410: no
-             "Lote", o nome também abre e fecha a caixa (só a caixinha marca). -->
+             "Lote", o nome também abre e fecha a caixa (só a caixinha marca).
+             M-473: arrastar a linha muda a ordem das colunas; a caixa aberta do
+             Filtrar anda junto (o mesmo bloco). Lote e Lotes fechados não arrastam. -->
         <PopoverRoot :open="menuLayoutAberto" @update:open="(v: boolean) => (menuLayoutAberto = v)">
           <PopoverTrigger as-child>
             <button
@@ -2296,14 +2321,28 @@ watch(tab, () => fecharPainelLote())
               class="z-[70] w-64 max-w-[calc(100vw-16px)] overflow-y-auto rounded-md border bg-background p-2 shadow-lg"
               style="max-height: max(240px, var(--reka-popover-content-available-height))"
             >
-              <div class="flex h-6 items-center gap-2 px-1 text-xs">
+              <div class="flex h-6 items-center gap-[6px] whitespace-nowrap px-1 text-xs">
                 <button type="button" class="text-primary hover:underline" data-acao="layout-marcar-todas" @click="marcarColunasLayout(true)">Marcar todas</button>
                 <span class="text-muted-foreground">·</span>
                 <button type="button" class="text-primary hover:underline" data-acao="layout-limpar" @click="marcarColunasLayout(false)">Limpar</button>
+                <span class="text-muted-foreground">·</span>
+                <button type="button" class="text-primary hover:underline" data-acao="layout-ordem-original" @click="ordemOriginal()">Ordem original</button>
               </div>
               <div class="border-t pt-1">
-                <template v-for="c in COLUNAS_LAYOUT" :key="c.chave">
-                  <div class="flex h-6 items-center gap-2 rounded px-1 text-xs hover:bg-muted/50" :data-layout-item="c.chave">
+                <div
+                  v-for="c in itensLayout"
+                  :key="c.chave"
+                  :class="ehMovel(c.chave) ? classeDaColuna(c.chave) : undefined"
+                  :style="estiloDaColuna(c.chave)"
+                  :data-ordem-item="ehMovel(c.chave) ? c.chave : undefined"
+                >
+                  <div
+                    class="flex h-6 items-center gap-2 rounded px-1 text-xs hover:bg-muted/50"
+                    :class="{ 'ordem-linha': ehMovel(c.chave) }"
+                    :data-layout-item="c.chave"
+                    @pointerdown="ehMovel(c.chave) && pegarColuna(c.chave, $event)"
+                  >
+                    <span v-if="ehMovel(c.chave)" class="ordem-alca" :title="dicaDaAlca" aria-hidden="true"></span>
                     <component :is="c.chave === 'lote' ? 'div' : 'label'" class="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
                       <input
                         type="checkbox"
@@ -2388,7 +2427,7 @@ watch(tab, () => fecharPainelLote())
                       </label>
                     </template>
                   </div>
-                </template>
+                </div>
               </div>
             </PopoverContent>
           </PopoverPortal>
@@ -2603,24 +2642,27 @@ watch(tab, () => fecharPainelLote())
                  única que gruda ao rolar para o lado (fundo branco opaco). Estoque,
                  30d e Reposição como antes; DUIMP, NCM e os campos dos lotes se
                  digitam. M-281 (02/12/2026): cada coluna da esquerda (menos a
-                 Descrição) só com a caixinha dela marcada no Layout. -->
+                 Descrição) só com a caixinha dela marcada no Layout; M-473: na
+                 ordem dele, cada célula embaixo do título dela. -->
             <tr v-for="row in filteredProducts" :key="row.id" :data-produto="row.id">
-              <td class="col-descricao sticky left-0 bg-background z-10" :style="larguraColuna(230)" :title="row.nome_estoque || undefined">
-                <div class="texto-corte">{{ descricaoDaLinha(row) || '—' }}</div>
-              </td>
-              <td v-if="mostraColuna('produto_modelo')"><div class="texto-corte" :title="row.produto_modelo || undefined">{{ row.produto_modelo || '—' }}</div></td>
-              <td v-if="mostraColuna('produto_modelo_fabricante')"><div class="texto-corte" :title="row.produto_modelo_fabricante || undefined">{{ row.produto_modelo_fabricante || '—' }}</div></td>
-              <td v-if="mostraColuna('cor')"><div class="texto-corte" :title="row.cor || undefined">{{ row.cor || '—' }}</div></td>
-              <td v-if="mostraColuna('codigo')"><div class="texto-corte" :title="row.codigo_estoque || undefined">{{ row.codigo_estoque || '—' }}</div></td>
-              <td v-if="mostraColuna('custo')" class="whitespace-nowrap">{{ textoCusto(row) }}</td>
               <!-- Estoque e 30d vêm da API, só leitura: Estoque = o do código
                    (no Celular, a soma das tags — o balão lista cada uma); 30d =
                    vendas dos últimos 30 dias (0 é dado: não vendeu). Reposição =
                    a conta com o prazo da barra de filtros, feita aqui
                    (reposicaoDe); negativa em vermelho. -->
-              <td v-if="mostraColuna('estoque')" :title="tituloEstoque(row)">{{ row.estoque_bling ?? '—' }}</td>
-              <td v-if="mostraColuna('vendas_30d')">{{ row.vendas_30d ?? '—' }}</td>
-              <td v-if="mostraColuna('reposicao')" :class="classeReposicao(row)" :title="tituloReposicao(row)">{{ textoReposicao(row) }}</td>
+              <template v-for="col in colunasEsquerdaVisiveis" :key="col.chave">
+                <td v-if="col.chave === 'descricao'" class="col-descricao sticky left-0 bg-background z-10" :style="larguraColuna(col.largura)" :title="row.nome_estoque || undefined">
+                  <div class="texto-corte">{{ descricaoDaLinha(row) || '—' }}</div>
+                </td>
+                <td v-else-if="col.chave === 'produto_modelo'"><div class="texto-corte" :title="row.produto_modelo || undefined">{{ row.produto_modelo || '—' }}</div></td>
+                <td v-else-if="col.chave === 'produto_modelo_fabricante'"><div class="texto-corte" :title="row.produto_modelo_fabricante || undefined">{{ row.produto_modelo_fabricante || '—' }}</div></td>
+                <td v-else-if="col.chave === 'cor'"><div class="texto-corte" :title="row.cor || undefined">{{ row.cor || '—' }}</div></td>
+                <td v-else-if="col.chave === 'codigo'"><div class="texto-corte" :title="row.codigo_estoque || undefined">{{ row.codigo_estoque || '—' }}</div></td>
+                <td v-else-if="col.chave === 'custo'" class="whitespace-nowrap">{{ textoCusto(row) }}</td>
+                <td v-else-if="col.chave === 'estoque'" :title="tituloEstoque(row)">{{ row.estoque_bling ?? '—' }}</td>
+                <td v-else-if="col.chave === 'vendas_30d'">{{ row.vendas_30d ?? '—' }}</td>
+                <td v-else-if="col.chave === 'reposicao'" :class="classeReposicao(row)" :title="tituloReposicao(row)">{{ textoReposicao(row) }}</td>
+              </template>
               <td><input class="cell-input" :value="row.duimp ?? ''" :disabled="!canEdit"
                 placeholder="26BR0000000000-0"
                 @input="(e) => scheduleSave(row, 'duimp', (e.target as HTMLInputElement).value)" /></td>

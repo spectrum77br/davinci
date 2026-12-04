@@ -9,7 +9,8 @@
 //  - com a busca e a Reposição; "Limpar filtro"; trocar de departamento zera;
 //  - zerar a Quant digitando: a linha não some (nem com o lote mudando por fora); some na releitura;
 //  - a coluna que sai da tela com gravação pendente grava antes;
-//  - os dois Excel; o painel do lote continua, com o cursor no campo dele.
+//  - os dois Excel; o painel do lote continua, com o cursor no campo dele;
+//  - M-473 (04/12/2026): arrastar a linha do Layout com o ponteiro, com os lotes relidos no meio.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -21,6 +22,7 @@ for (const n of ['window', 'document', 'Document', 'ShadowRoot', 'Element', 'HTM
   'SVGElement', 'Node', 'Text', 'Comment', 'Event', 'MouseEvent', 'FocusEvent', 'localStorage']) {
   globalThis[n] = n === 'window' ? window : window[n]
 }
+for (const n of ['getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame']) globalThis[n] = window[n].bind(window)
 const ts = require('typescript')
 const Vue = require('vue')
 const { parse, compileScript, compileTemplate, compileStyle } = require('vue/compiler-sfc')
@@ -42,6 +44,7 @@ const LIBS = {
   '~/lib/tituloLimpo': lib('../lib/tituloLimpo.ts'),
   '~/lib/planilhaXlsx': lib('../lib/planilhaXlsx.ts'),
   '~/lib/importacaoFiltros': F,
+  '~/composables/useOrdemColunas': require('./topo-cadastros.cjs').pecaDaOrdem({ onMounted: Vue.onMounted, localStorage }), // M-473
   '~/lib/importacaoLote': lib('../lib/importacaoLote.ts'),
   '~/utils/reposicao': lib('../utils/reposicao.ts'),
 }
@@ -468,6 +471,72 @@ const TODAS = ['AG001', 'AG232', 'AG299', 'AG300', 'I30']
     assert.deepEqual([lista.length, lista[0].at(-1), excel(), $('[data-excel-modo="lote"]').disabled], [1, 'NCM', [], true])
     await clicar($('[data-acao="lote-marcar-todas"]'))
     assert.deepEqual(excel(), ['l001', 'l232', 'l299', 'l300', 'i30'])
+  }
+
+  // ══════════════════════════════════ M-473: arrastar a linha do Layout, com os lotes relidos no meio
+  {
+    const { estado, servidor, chamadas, avisos } = await abrir()
+    const CHAVE = 'importacao.colunasOrdem'
+    const noMenu = () => [...document.querySelectorAll('[data-layout-item]')].map((l) => l.dataset.layoutItem)
+    const titulos = () => [...document.querySelectorAll('.estoque-grid thead tr:first-child > th:not(.lote-nome)')].map(texto)
+    const FABRICA = noMenu()
+    const linha = (c) => $(`[data-layout-item="${c}"]`)
+    // Cada linha do menu com 24px, na ordem em que estão.
+    window.Element.prototype.getBoundingClientRect = function () {
+      const i = [...(this.parentElement?.children ?? [])].indexOf(this)
+      return { top: i * 24, height: 24, bottom: i * 24 + 24, left: 0, right: 240, width: 240 }
+    }
+    const meio = (c) => noMenu().indexOf(c) * 24 + 12
+    const ponteiro = async (alvo, tipo, y) => {
+      const e = new window.MouseEvent(tipo, { bubbles: true, cancelable: true, clientX: 10, clientY: y, button: 0 })
+      alvo.dispatchEvent(Object.assign(e, { pointerId: 1, isPrimary: true }))
+      await tick()
+    }
+    const traco = () => document.querySelector('.ordem-traco-antes')?.dataset.ordemItem
+
+    estado.search = 'c0'
+    await clicar($('[data-lote-nome="l299"]'))
+    await clicar(linha('custo').querySelector('[data-filtrar]'))
+    const digitada = quant('c00', 'l300')
+    assert.ok(digitada)
+    const [busca, antes] = [linhas(), linha('custo')]
+    // Pela alça, na hora; o traço mostra onde entra; até soltar, nada muda nem grava.
+    await ponteiro(linha('custo').querySelector('.ordem-alca'), 'pointerdown', meio('custo'))
+    await ponteiro(window, 'pointermove', meio('produto_modelo_fabricante') - 4)
+    assert.deepEqual([traco(), noMenu(), localStorage.getItem(CHAVE)], ['produto_modelo_fabricante', FABRICA, null])
+    // Um lote fecha e a lista dos lotes é relida (a cada 4 s): o arrasto segue, na mesma linha.
+    Object.assign(servidor.celular.lotes[0], { is_aberto: false, fechamento: '2026-12-04' })
+    await estado.loadLotesOnly()
+    await tick()
+    assert.deepEqual([estado.lotes[0].is_aberto, linha('custo') === antes, traco()], [false, true, 'produto_modelo_fabricante'])
+    await ponteiro(window, 'pointerup', meio('produto_modelo_fabricante') - 4)
+    const NOVA = ['produto_modelo', 'custo', 'produto_modelo_fabricante', 'cor', 'codigo', 'estoque', 'vendas_30d', 'reposicao']
+    assert.deepEqual([noMenu(), localStorage.getItem(CHAVE)], [[...NOVA, 'lote', 'lotes_fechados'], JSON.stringify(NOVA)])
+    assert.deepEqual(titulos(), ['Descrição', 'Produto modelo', 'Custo', 'Produto modelo fabricante', 'Cor', 'Código', 'Estoque', '30d', 'Reposição', 'DUIMP', 'NCM'])
+    // A caixa do Filtrar foi junto; as linhas da tabela são as mesmas, com a busca, o painel e as caixinhas.
+    assert.equal($('[data-caixa-filtro="custo"]').previousElementSibling, linha('custo'))
+    assert.deepEqual([quant('c00', 'l300') === digitada, linhas(), estado.painelLoteId, estado.colunasOcultas, chamadas], [true, busca, 'l299', [], []])
+
+    // Esc no meio: nada muda. Lote e Lotes fechados não arrastam, e soltar embaixo deles põe no fim das 8.
+    await ponteiro(linha('cor').querySelector('.ordem-alca'), 'pointerdown', meio('cor'))
+    await ponteiro(window, 'pointermove', 2)
+    window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await ponteiro(window, 'pointerup', 2)
+    for (const c of ['lote', 'lotes_fechados']) {
+      await ponteiro(linha(c), 'pointerdown', meio(c))
+      await ponteiro(window, 'pointermove', 2)
+      assert.equal(document.querySelector('.ordem-levantada'), null)
+      await ponteiro(window, 'pointerup', 2)
+    }
+    assert.equal(localStorage.getItem(CHAVE), JSON.stringify(NOVA))
+    await ponteiro(linha('produto_modelo').querySelector('label span'), 'pointerdown', meio('produto_modelo'))
+    await ponteiro(window, 'pointermove', meio('lotes_fechados'))
+    await ponteiro(window, 'pointermove', meio('lotes_fechados') + 1)
+    await ponteiro(window, 'pointerup', meio('lotes_fechados') + 1)
+    assert.deepEqual(noMenu(), [...NOVA.slice(1), 'produto_modelo', 'lote', 'lotes_fechados'])
+    assert.deepEqual(titulos().slice(-3), ['Produto modelo', 'DUIMP', 'NCM'])
+    await clicar($('[data-acao="layout-ordem-original"]'))
+    assert.deepEqual([noMenu(), localStorage.getItem(CHAVE), avisos], [FABRICA, null, []])
   }
 
   console.log('importacao-m410: Layout › Lote, filtro pelos lotes em aberto (um, dois, todos, nenhum, Mala), renomear, criar, fechar, excluir, digitar, gravar antes, Excel e painel ok')

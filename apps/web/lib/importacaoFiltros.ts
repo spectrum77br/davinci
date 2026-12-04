@@ -53,7 +53,7 @@ export const FILTROS_NOMES: ReadonlyArray<FiltroNomes> = ['produto_modelo', 'pro
 export const FILTROS_NUMERO: ReadonlyArray<FiltroDeNumero> = ['custo', 'vendas_30d']
 export const FILTROS_CAIXAS: ReadonlyArray<FiltroCaixas> = [...FILTROS_NOMES, 'estoque', 'reposicao', 'lote']
 
-// O Layout ▾: as caixinhas, nesta ordem (a das colunas na tela), começam marcadas. A Descrição não sai;
+// O Layout ▾: as caixinhas, nesta ordem (a de fábrica das colunas), começam marcadas. A Descrição não sai;
 // DUIMP e NCM (enquanto existirem) ficam fora. M-410 (03/12/2026): "Lote" são as colunas dos lotes em
 // aberto (antes, não saíam). "Filtrar" em todas, menos Código e Lotes fechados. O rótulo do campo do
 // número: "R$" no Custo, "Vendas" no 30d.

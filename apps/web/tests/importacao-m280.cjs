@@ -56,6 +56,7 @@ const LIBS = {
   '~/lib/tituloLimpo': lib('../lib/tituloLimpo.ts'),
   '~/lib/planilhaXlsx': PLANILHA,
   '~/lib/importacaoFiltros': F,
+  '~/composables/useOrdemColunas': require('./topo-cadastros.cjs').pecaDaOrdem(), // M-473
   '~/lib/importacaoLote': L,
   '~/lib/importacaoAbaLote': A,
   '~/utils/reposicao': lib('../utils/reposicao.ts'),
