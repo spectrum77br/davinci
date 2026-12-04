@@ -168,7 +168,7 @@ async function principal() {
       { termo: 'Pedidos enviados', texto: 'pedidos das saídas do período.' },
       { termo: 'Pedidos conferidos', texto: 'só conta o pedido se o Conferido do código foi marcado no mesmo dia da saída.' },
       { termo: 'Conferido', texto: 'na linha com várias tags, clique na tag para conferir; o traço diz que só parte foi conferida.' },
-      { termo: 'Layout', texto: 'o Filtrar escolhe o que aparece na lista. Em Estoque, cada tag de envio mostra o saldo; o Filtrar de Estoque escolhe as tags e as contas passam a ser só delas.' },
+      { termo: 'Layout', texto: 'o Filtrar escolhe o que aparece na lista. Em Estoque, cada tag de envio mostra o saldo; o Filtrar de Estoque escolhe as tags e as contas passam a ser só delas. Arraste a linha da coluna para mudar a ordem; Ordem original volta como era.' },
     ] }])
     assert.ok(!/Bling/.test(JSON.stringify(MOVIMENTACAO)), 'sem citar o Bling')
     assert.equal(AJUDA.titulo, 'Estoque', 'o painel diz "Ajuda · Estoque"')
@@ -199,8 +199,9 @@ async function principal() {
     // M-229: o Layout diz que as seis colunas novas começam desmarcadas (o texto exato do pedido).
     // M-255: e, no fim, a frase da caixinha "Tabela de estoque" (o texto exato do pedido).
     // M-294: a Prioridade entra nas que começam desmarcadas.
+    // M-481: e termina dizendo como mudar a ordem das colunas.
     assert.equal(secao('Barra de botões').itens.find((i) => i.termo === 'Layout').texto,
-      'escolhe as colunas (fica lembrado neste navegador) e, em "Filtrar", filtra por coluna. Certificado, Composição, Dimensões, DUIMP, Formato, Garantia e Prioridade começam desmarcadas. Tabela de estoque deixa o quadro da direita sempre na tela; desligada, ele aparece ao clicar no estoque e some no segundo clique. Em Estoque, cada tag de envio mostra o saldo; o Filtrar vale para o Total (Geral) ou para uma tag.')
+      'escolhe as colunas (fica lembrado neste navegador) e, em "Filtrar", filtra por coluna. Certificado, Composição, Dimensões, DUIMP, Formato, Garantia e Prioridade começam desmarcadas. Tabela de estoque deixa o quadro da direita sempre na tela; desligada, ele aparece ao clicar no estoque e some no segundo clique. Em Estoque, cada tag de envio mostra o saldo; o Filtrar vale para o Total (Geral) ou para uma tag. Arraste a linha da coluna para mudar a ordem; Ordem original volta como era.')
     // M-371: o Excel segue o filtro do Estoque (é o mesmo da tela) e nenhum outro. M-460: só ativos, uma linha por
     // número, e o Custo do composto.
     assert.equal(secao('Barra de botões').itens.find((i) => i.termo === 'Excel').texto,
@@ -209,7 +210,7 @@ async function principal() {
     assert.deepEqual(secao('Passo a passo').itens, [
       'Busque o produto pelo código ou pelo nome.',
       'Se precisar, filtre por Estoque, Tags, Categoria ou Situação.',
-      'Em Layout, marque as colunas que quer ver.',
+      'Em Layout, marque as colunas que quer ver. Arraste a linha da coluna para mudar a ordem; Ordem original volta como era.',
       'Clique no nome para abrir o cadastro.',
       'Clique no número do estoque para ver os lançamentos.',
     ])

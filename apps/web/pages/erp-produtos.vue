@@ -43,7 +43,7 @@ const AJUDA_LISTA = {
       itens: [
         { termo: 'Buscar', texto: 'procura por código (SKU), nome ou EAN.' },
         { termo: 'Estoque, Tags, Categoria e Situação', texto: 'filtram a lista e podem ser usados juntos. Tags é a tag de envio: o fim do código ou, sem tag no código, a Tag de envio do cadastro.' },
-        { termo: 'Layout', texto: 'escolhe as colunas (fica lembrado neste navegador) e, em "Filtrar", filtra por coluna. Certificado, Composição, Dimensões, DUIMP, Formato, Garantia e Prioridade começam desmarcadas. Tabela de estoque deixa o quadro da direita sempre na tela; desligada, ele aparece ao clicar no estoque e some no segundo clique. Em Estoque, cada tag de envio mostra o saldo; o Filtrar vale para o Total (Geral) ou para uma tag.' },
+        { termo: 'Layout', texto: 'escolhe as colunas (fica lembrado neste navegador) e, em "Filtrar", filtra por coluna. Certificado, Composição, Dimensões, DUIMP, Formato, Garantia e Prioridade começam desmarcadas. Tabela de estoque deixa o quadro da direita sempre na tela; desligada, ele aparece ao clicar no estoque e some no segundo clique. Em Estoque, cada tag de envio mostra o saldo; o Filtrar vale para o Total (Geral) ou para uma tag. Arraste a linha da coluna para mudar a ordem; Ordem original volta como era.' },
         { termo: 'Excel', texto: 'baixa a lista em Excel, uma linha por número, como na tela. Leva só os ativos, ou o que estiver marcado em Situação; o que baixar é escolhido no próprio menu (não segue a busca nem os filtros da tela, só o do Estoque). No produto composto, o Custo é a soma das peças.' },
         { termo: 'Atualizar', texto: 'lê de novo os produtos, o estoque e as colunas que vêm do DaVinci.' },
         { termo: 'Configuração', texto: 'altera de uma vez, nos produtos marcados, Categoria, Preço ou Tag. O Preço daqui é um preço interno do cadastro: não muda os anúncios nem a Tabela de Preços. Trocar a Tag muda o código do produto.' },
@@ -58,7 +58,7 @@ const AJUDA_LISTA = {
       itens: [
         'Busque o produto pelo código ou pelo nome.',
         'Se precisar, filtre por Estoque, Tags, Categoria ou Situação.',
-        'Em Layout, marque as colunas que quer ver.',
+        'Em Layout, marque as colunas que quer ver. Arraste a linha da coluna para mudar a ordem; Ordem original volta como era.',
         'Clique no nome para abrir o cadastro.',
         'Clique no número do estoque para ver os lançamentos.',
       ],
@@ -172,7 +172,7 @@ const AJUDA_MOVIMENTACAO = {
         { termo: 'Pedidos enviados', texto: 'pedidos das saídas do período.' },
         { termo: 'Pedidos conferidos', texto: 'só conta o pedido se o Conferido do código foi marcado no mesmo dia da saída.' },
         { termo: 'Conferido', texto: 'na linha com várias tags, clique na tag para conferir; o traço diz que só parte foi conferida.' },
-        { termo: 'Layout', texto: 'o Filtrar escolhe o que aparece na lista. Em Estoque, cada tag de envio mostra o saldo; o Filtrar de Estoque escolhe as tags e as contas passam a ser só delas.' },
+        { termo: 'Layout', texto: 'o Filtrar escolhe o que aparece na lista. Em Estoque, cada tag de envio mostra o saldo; o Filtrar de Estoque escolhe as tags e as contas passam a ser só delas. Arraste a linha da coluna para mudar a ordem; Ordem original volta como era.' },
       ],
     },
   ],
