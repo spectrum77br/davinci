@@ -50,6 +50,22 @@ test('M-354: the number is the code without the tag of each piece — the same c
   for(const [codigo,esperado] of casos)assert.equal(e.erp(`numeroDoCodigo(${JSON.stringify(codigo)},numeroTags(${JSON.stringify(tags)}))`),esperado,`${codigo} com ${JSON.stringify(tags)}`);
 });
 
+// M-463 (04/12/2026): a tag de um código, com o campo Tag de envio do cadastro (`gravadas`): os casos do servidor.
+test('M-463: the tag of a code — the end of the code, then the Tag de envio field, then .cd for luggage and eletro (tag_envio_casos.json)',async()=>{
+ const e=await setup([]),{tags,casos}=JSON.parse(fs.readFileSync(path.join(__dirname,'tag_envio_casos.json'),'utf8'));
+ for(const {codigo,categoria,gravadas,tag,escrita} of casos)
+  assert.deepEqual(JSON.parse(e.erp(`JSON.stringify((c=>[c.tag,c.escrita])(numeroLer(...${JSON.stringify([codigo,categoria,tags,gravadas])})))`)),[tag||'',escrita],`${codigo} com ${JSON.stringify(gravadas)}`);
+});
+test('M-463: a code without tag counts in the tag of its field — the column, the summary and the sum; the code with the tag written and the number stay as they are',async()=>{
+ const e=await setup([produto('z0218',[5,1]),produto('z0218.sp',[2,0]),produto('z2827.us',[1,0]),produto('z1',[3,0]),produto('z1.dv',[4,0])]);
+ assert.deepEqual([e.grupo('z0218').tags,e.resumo('z0218')],[{'.sp':'z0218.sp'},'—'],'sem o campo, só no Total');
+ e.erp(`catalogLists={...catalogLists,tags_produtos:{'z0218':'.dv','z2827.us':'.dv','z1':'.dv'}}`);
+ assert.deepEqual([e.grupo('z0218').tags,e.grupo('z0218').saldos,e.grupo('z0218').total],[{'.dv':'z0218','.sp':'z0218.sp'},{'.dv':[5,1,4],'.sp':[2,0,2]},[7,1,6]]);
+ assert.deepEqual([e.grupo('z2827.us').numero,e.grupo('z2827.us').tags],['z2827.us',{'.dv':'z2827.us'}]);
+ assert.deepEqual([e.grupo('z1').tags,e.grupo('z1').total],[{'.dv':'z1.dv'},[7,0,7]],'com outro código na tag, fica o que a traz escrita');
+ assert.deepEqual(['z0218','z0218.sp','z2827.us'].map(e.resumo),['.dv','.sp','.dv']);
+});
+
 test('M-354: one group per number with the code, Estoque, Reservado and Disponível of each tag and of the Total, in the order of the list',async()=>{
  const e=await setup([
   produto('dg054.ci',[118,0]),produto('b025.12',[84,0],{category:{id:'c3'}}),produto('DG054.SP',[160,8]),

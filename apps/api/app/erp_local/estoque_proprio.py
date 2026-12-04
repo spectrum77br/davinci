@@ -455,6 +455,9 @@ def _retag_plan(db, body):
             reason = "inativo ou excluído"
         elif tag_of(sku, tags) == tag:
             reason = "já tem a tag"
+        elif sku.lower().startswith("z") and not tag_of(sku, tags):
+            # M-463: o código z fica sem tag; a dele é um campo do cadastro.
+            reason = "sem tag no código: mude a Tag de envio no cadastro"
         elif sku in used:
             reason = f"peça do kit {used[sku]}: o código do kit não muda junto"
         else:

@@ -330,45 +330,81 @@ def test_a_transfer_is_refused_with_the_reason_of_each_line(cut, erp):
     assert refused.value.status == 409 and balance(erp, "a001.cd") == (2, 0)
 
 
+def test_a_code_without_tag_is_a_lot_and_its_sale_takes_its_own_balance(cut, erp):
+    # M-463: z0218 (Tag de envio .dv no cadastro) é o mesmo número de z0218.sp. A tela manda o
+    # destino sem a tag e a observação pronta: aqui só se lê a tag do fim do código.
+    product(erp, "z0218", units=5)
+    product(erp, "z0218.sp")
+    for key, origin, target, extra, note in (
+        ("t1", "z0218", "z0218.sp", {"tag_destino": ".sp"}, "dv --> sp"),
+        ("t2", "z0218.sp", "z0218", {}, "sp --> dv · volta"),
+    ):
+        line = {"origem": origin, "destino": target, "quantidade": 2, **extra}
+        done = erp.command(
+            key,
+            "stock.own.transfer",
+            {"linhas": [line], "observacao": note, "tags": [*TAGS, ".dv"]},
+        )
+        assert (done["estado"], done["observacao"]) == ("ok", note)
+    assert balance(erp, "z0218") == (5, 0) and balance(erp, "z0218.sp") == (0, 0)
+    order = erp.command(
+        "v1",
+        "order.import",
+        {
+            "channel": "local",
+            "store": "demo",
+            "external_id": "1",
+            "depot": "geral",
+            "items": [{"sku": "z0218", "quantity": "1", "unit_price": "10.00"}],
+        },
+    )
+    assert balance(erp, "z0218") == (5, 1)
+    erp.command("v2", "order.ship", {"id": order["id"]})
+    assert balance(erp, "z0218") == (4, 0) and balance(erp, "z0218.sp") == (0, 0)
+
+
 # ---- Trocar a tag
 
 
 def test_the_tag_changes_the_code_here_and_tells_nobody(cut, erp):
-    product(erp, "z2827", units=1)
-    product(erp, "z9.us")
-    product(erp, "z9")
+    product(erp, "b2827", units=1)
+    product(erp, "b9.us")
+    product(erp, "b9")
+    product(erp, "z0218", units=5)
     body = {
-        "skus": ["z2827", "demo.fone", "demo.kit", "nada", "z2827", "z9"],
+        "skus": ["b2827", "demo.fone", "demo.kit", "nada", "b2827", "b9", "z0218"],
         "tag": "us",
         "tags": TAGS,
     }
     preview = estoque_proprio.retag_preview(erp, body)
-    assert (preview["alterar"], preview["pular"]) == (1, 5)
+    assert (preview["alterar"], preview["pular"]) == (1, 6)
     assert [(i["sku"], i["novo"], i["acao"]) for i in preview["itens"]][0] == (
-        "z2827",
-        "z2827.us",
+        "b2827",
+        "b2827.us",
         "alterar",
     )
     reasons = {i["sku"]: i["motivo"] for i in preview["itens"][1:]}
     assert reasons["demo.fone"] == "peça do kit demo.kit: o código do kit não muda junto"
     assert reasons["demo.kit"].startswith("kit")
     assert reasons["nada"] == "não encontrado"
-    assert reasons["z2827"] == "repetido na lista"
-    assert reasons["z9"] == "já existe: use Transferir no estoque"
+    assert reasons["b2827"] == "repetido na lista"
+    assert reasons["b9"] == "já existe: use Transferir no estoque"
+    assert reasons["z0218"] == "sem tag no código: mude a Tag de envio no cadastro"
     with erp.connection() as db:
-        assert db.execute("SELECT 1 FROM products WHERE sku='z2827'").fetchone()
+        assert db.execute("SELECT 1 FROM products WHERE sku='b2827'").fetchone()
     done = erp.command("g1", "product.retag", body)
-    assert (done["ok"], done["pulado"], done["falhou"]) == (1, 5, 0)
+    assert (done["ok"], done["pulado"], done["falhou"]) == (1, 6, 0)
     assert done["itens"][0] | {"motivo": None} == {
-        "sku": "z2827",
-        "novo": "z2827.us",
+        "sku": "b2827",
+        "novo": "b2827.us",
         "motivo": None,
         "estado": "ok",
         "situacao": "ok",
     }
-    assert balance(erp, "z2827.us") == (1, 0) and balance(erp, "z2827") is None
+    assert balance(erp, "b2827.us") == (1, 0) and balance(erp, "b2827") is None
+    assert balance(erp, "z0218") == (5, 0)
     with erp.connection() as db:
-        assert not db.execute("SELECT 1 FROM products WHERE sku='z2827'").fetchone()
+        assert not db.execute("SELECT 1 FROM products WHERE sku='b2827'").fetchone()
         # DaVinci is not told (it would rename its own row while Bling keeps the old code).
         assert (
             db.execute(
@@ -376,10 +412,10 @@ def test_the_tag_changes_the_code_here_and_tells_nobody(cut, erp):
             ).fetchone()[0]
             == 0
         )
-    again = estoque_proprio.retag_preview(erp, {"skus": ["z2827.us"], "tag": ".us", "tags": TAGS})
+    again = estoque_proprio.retag_preview(erp, {"skus": ["b2827.us"], "tag": ".us", "tags": TAGS})
     assert again["itens"][0]["motivo"] == "já tem a tag"
-    back = estoque_proprio.retag_preview(erp, {"skus": ["z2827.us"], "tag": ".cd", "tags": TAGS})
-    assert back["itens"][0]["novo"] == "z2827.cd"
+    back = estoque_proprio.retag_preview(erp, {"skus": ["b2827.us"], "tag": ".cd", "tags": TAGS})
+    assert back["itens"][0]["novo"] == "b2827.cd"
 
 
 def test_the_tag_list_comes_from_the_screen_and_is_required(cut, erp):

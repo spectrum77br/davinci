@@ -18,15 +18,20 @@ function numeroTags(lista=catalogLists?catalogListOf('tags_envio'):[]){return [.
 const numeroCategoria=p=>String(catalogCategoryNamesOf().get(p.category?.id)||'').trim();
 // O que o código diz, peça por peça ("+" separa):
 //  numero: sem a tag de cada peça (só sai tag do cadastro: b025.12, z2817.mala e z2827.us ficam inteiros);
-//  tag: a que TODAS as peças têm (`escrita`) ou, sem tag nenhuma, a padrão da mala e do eletro;
+//  tag: a que TODAS as peças têm (`escrita`); sem tag nenhuma, a do campo Tag de envio do cadastro (M-463:
+//   `gravadas`, {'z0218':'.dv'}; nunca no kit com "+") ou a padrão da mala e do eletro;
 //  misto: tags diferentes, ou só parte das peças com tag — fica sem tag, só no Total;
-//  fim: o fim fora do cadastro (ponto e duas letras, como .us), que também deixa o código só no Total.
-function numeroLer(sku,categoria='',tags=numeroTags()){
+//  fim: o fim fora do cadastro (ponto e duas letras, como .us), que sem o campo também deixa o código só no Total.
+// Os mesmos casos da Movimentação, no servidor: erp_local_tests/tag_envio_casos.json.
+function numeroLer(sku,categoria='',tags=numeroTags(),gravadas=catalogLists?.tags_produtos){
  const pecas=String(sku??'').toLowerCase().split('+').map(t=>{const peca=t.trim(),tag=p2TagOf(peca,tags);return {numero:peca.slice(0,peca.length-tag.length),tag,fim:tag?'':peca.match(/.(\.[a-z]{2})$/)?.[1]||''};});
  const comum=k=>pecas.every(p=>p[k]===pecas[0][k])?pecas[0][k]:'';
- const tag=comum('tag'),misto=!tag&&pecas.some(p=>p.tag),padrao=!tag&&!misto&&!pecas.some(p=>p.fim)&&/^(mala|eletro)/i.test(categoria)&&tags.includes(NUMERO_TAG_PADRAO);
- return {numero:pecas.map(p=>p.numero).join('+'),tag:padrao?NUMERO_TAG_PADRAO:tag,escrita:!!tag,misto,fim:misto?'':comum('fim')};
+ const tag=comum('tag'),misto=!tag&&pecas.some(p=>p.tag),campo=!tag&&pecas.length===1&&tags.find(t=>t===gravadas?.[pecas[0].numero])||'';
+ const padrao=!tag&&!misto&&!pecas.some(p=>p.fim)&&/^(mala|eletro)/i.test(categoria)&&tags.includes(NUMERO_TAG_PADRAO);
+ return {numero:pecas.map(p=>p.numero).join('+'),tag:tag||campo||(padrao?NUMERO_TAG_PADRAO:''),escrita:!!tag,misto,fim:misto||campo?'':comum('fim')};
 }
+// M-463: a tag do campo Tag de envio, só no código que não termina em tag.
+function numeroTagGravada(sku){const c=numeroLer(sku);return c.escrita?'':c.tag;}
 const numeroDoCodigo=(sku,tags=numeroTags())=>numeroLer(sku,'',tags).numero;
 // M-363: o mesmo número com as letras como o código escreve (zABS-01.sp → zABS-01), para a tela.
 const numeroEscrito=(sku,tags=numeroTags())=>String(sku??'').split('+').map(t=>{const peca=t.trim();return peca.slice(0,peca.length-p2TagOf(peca,tags).length);}).join('+');

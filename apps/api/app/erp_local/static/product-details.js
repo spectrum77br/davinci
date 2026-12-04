@@ -1032,7 +1032,7 @@ function loadP2CatCentros(sku){
   .then(d=>{if(p2CatCentrosSku===sku)p2CatCentros=p2CategoriasComCentro(d);},()=>{if(p2CatCentrosSku===sku)p2CatCentros=null;})
   .finally(()=>{if(editingProduct===sku)refreshProductMenuCells();});
 }
-const p2MenuLabels={composicao:'Composição',produto_modelo:'Produto modelo',cor:'Cor',formato:'Formato',certificado:'Certificado',centro_custo:'Centro de custo',categoria:'Categoria',categoria_venda:'Categoria de venda',prioridade:'Prioridade',condicao:'Condição',tipo_estoque:'Tipo de estoque'};
+const p2MenuLabels={composicao:'Composição',produto_modelo:'Produto modelo',cor:'Cor',formato:'Formato',certificado:'Certificado',centro_custo:'Centro de custo',categoria:'Categoria',categoria_venda:'Categoria de venda',prioridade:'Prioridade',condicao:'Condição',tipo_estoque:'Tipo de estoque',tag_envio:'Tag de envio'};
 const p2OnlyInform=new Set(['formato','tipo_estoque']);
 const P2_CONDICAO_NOTA='Só as condições cadastradas em Cadastros › Produtos condições.';
 // M-204: `topo` = o aviso no alto (acima das notas) e `nota2` = a nota logo abaixo da nota de hoje;
@@ -1127,6 +1127,15 @@ function p2CorValue(product,d,busy){
  if(d)return d.cor?{text:d.cor}:{text:'—',empty:true};
  return {text:busy?'…':'—',empty:true};
 }
+// M-463 (04/12/2026): Tag de envio do produto simples que não a traz no fim do código (z0218): a tag em que o estoque
+// dele conta, guardada no DaVinci. No molde da Cor, em cima da tabela da aba Envio; o código que termina em tag não tem
+// a caixa. Em branco, em cinza, a padrão da mala e do eletro. Sem as tags ou com o DaVinci de antes, sem a caixa.
+function productTagEnvio(product){
+ const {d,busy,lock}=productMenuInfo(product),m=p2Menu,lida=numeroLer(product.sku,numeroCategoria(product),numeroTags(),{});
+ if(product.kind!=='simple'||String(product.sku).includes('+')||lida.escrita||!numeroTags().length||!(d?Object.hasOwn(d,'tag_envio'):catalogLists.tags_produtos))return '';
+ const gravada=d?d.tag_envio:numeroTagGravada(product.sku),value=m.busy&&m.campo==='tag_envio'&&m.sku===product.sku&&m.escolha||{text:gravada||lida.tag||'—',grey:!gravada};
+ return `<div class="product-head-cell catalog-bar-filter">${p2MenuBox('tag_envio',{...value,title:`A tag em que o estoque do ${product.sku} conta.`,lock,busy,arrow:false})}</div>`;
+}
 // Condição: a marcada (M-201: uma só; o produto que ainda tem duas, de antes, mostra as duas na ordem do
 // DaVinci, A–Z, por vírgula); nenhuma = "—" em cinza. Enquanto grava, a caixa já mostra a troca; depois,
 // o que o DaVinci devolveu (falhou: o que era).
@@ -1216,6 +1225,7 @@ async function p2Options(campo,sku){
   // Centro sem cadastro: só a frase (sem a nota do alto).
   return opcoes.length?{opcoes,topo,nota:`${cfg.so(centro.nome)}.`}:{opcoes,topo,vazio:cfg.nenhum(centro.nome)};
  }
+ if(campo==='tag_envio'){const marcada=productRulesData[sku]?.data?.tag_envio;return {opcoes:numeroTags().map(t=>({value:t,label:t,checked:t===marcada}))};}
  if(campo==='condicao'){
   const data=await p2Get('/api/produto-cadastros/condicoes'),marcadas=new Set((productRulesData[sku]?.data?.condicao_ids||[]).map(String));
   // M-201: em A–Z (o DaVinci já manda assim; a tela garante).
@@ -1385,6 +1395,19 @@ async function p2ChooseCor(sku,d,value){
  if(p2Menu.campo==='cor'&&p2Menu.sku===sku)p2Close(false);
  refreshProductMenuCells();refreshProductRulesCells();
 }
+// M-463: Tag de envio — como a Cor. Gravou, as tags são relidas: o estoque muda de tag na hora.
+async function p2ChooseTagEnvio(sku,d,value){
+ const novo=value===d.tag_envio?null:value;
+ p2Menu.escolha={text:novo||'—',grey:!novo};
+ p2Busy(true);
+ try{
+  const data=await rulesRequest('PUT',rulesUrl(sku),{tag_envio:novo});productRulesData[sku]={state:'ok',data};productRulesChanged=true;
+  message(data.tag_envio?`Tag de envio de ${sku}: ${data.tag_envio}.`:`${sku} ficou sem Tag de envio.`);
+  loadCatalogLists();
+ }catch(e){message(e.message,true);}
+ if(p2Menu.campo==='tag_envio'&&p2Menu.sku===sku)p2Close(false);
+ refreshProductMenuCells();refreshProductRulesCells();
+}
 // M-211: Composição e Produto modelo — marcar outra troca; desmarcar a escolhida tira (a Composição volta
 // à reconhecida pelo código, se houver). A composição só reconhecida, marcada de novo ou desmarcada, não
 // grava nada. Grava na hora e fecha o menu: a caixa mostra o que o DaVinci tem (falhou: o que era).
@@ -1429,7 +1452,7 @@ function productEnvio(product){
  const grupo=envioGrupo(product),saldos=envioSaldos(grupo),prioridade=envioPrioridade(product,grupo);
  const numeros=tag=>ENVIO_SALDOS.map(k=>`<td data-envio-saldo="${k}">${qty(saldos[tag]?.[k])}</td>`).join('');
  const linhas=numeroTags().map(tag=>{const c=grupo?.tags[tag];return `<tr data-envio-tag="${esc(tag)}"${c?` data-envio-sku="${esc(c.sku)}"`:''}><td>${esc(tag)}</td>${numeros(tag)}${envioPrioridadeCelula(tag,prioridade)}</tr>`;});
- return `<div class="p2-envio-faixa">${prioridade.livre?'<button type="button" class="p2-envio-link" data-regras-abrir>Regras de prioridade</button>':''}</div><div class="p2-envio-moldura"><table class="p2-envio"><thead><tr>${['Tag de envio','Estoque','Reservado','Disponível','Prioridade'].map(t=>`<th scope="col">${t}</th>`).join('')}</tr></thead><tbody>${linhas.join('')}</tbody><tfoot><tr data-envio-tag=""><td>Total</td>${numeros('')}<td>—</td></tr></tfoot></table></div>`;
+ return `${productTagEnvio(product)}<div class="p2-envio-faixa">${prioridade.livre?'<button type="button" class="p2-envio-link" data-regras-abrir>Regras de prioridade</button>':''}</div><div class="p2-envio-moldura"><table class="p2-envio"><thead><tr>${['Tag de envio','Estoque','Reservado','Disponível','Prioridade'].map(t=>`<th scope="col">${t}</th>`).join('')}</tr></thead><tbody>${linhas.join('')}</tbody><tfoot><tr data-envio-tag=""><td>Total</td>${numeros('')}<td>—</td></tr></tfoot></table></div>`;
 }
 // O lançamento e a atualização ao vivo trocam só os números, no lugar (stockPaintSkus).
 function envioPintar(skus){
@@ -1657,6 +1680,7 @@ function p2Choose(value){
  if(p2OnlyInform.has(campo))return;
  if(!campo||sku!==editingProduct||p2Menu.busy||p2Menu.state!=='ok'||!d?.pode_editar)return;
  if(campo==='cor')p2ChooseCor(sku,d,value);
+ else if(campo==='tag_envio')p2ChooseTagEnvio(sku,d,value);
  else if(p2PorCentro(campo))p2ChoosePorCentro(campo,sku,d,value);
  else if(campo==='certificado')p2ChooseCertificado(sku,d,value);
  else if(campo==='condicao')p2ChooseCondicao(sku,d,value);

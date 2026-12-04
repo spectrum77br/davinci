@@ -190,19 +190,24 @@ window.addEventListener('message',e=>{if(e.origin!==location.origin||e.data?.tip
 // Destinos do Transferir: simples (sem componentes), ativos, mesma base e tag diferente. O servidor
 // confere de novo (mesma_numeracao). Sem nenhum, o botão fica desligado ("Não há outro lote").
 const transferReceives=p=>p.kind==='simple'&&!hasComposition(p)&&productStatusOf(p)==='active';
+// M-463: a tag do lote é a do fim do código; sem ela, a do campo Tag de envio (z0218 é o lote .dv de z0218.sp).
+const transferTag=sku=>skuTag(sku)||numeroTagGravada(sku);
 function transferTargets(origin){
- const base=skuBase(origin.sku),tag=skuTag(origin.sku);
- return state.products.filter(p=>p.sku!==origin.sku&&transferReceives(p)&&skuBase(p.sku)===base&&skuTag(p.sku)!==tag).sort((a,b)=>a.sku.localeCompare(b.sku,'pt-BR'));
+ const base=skuBase(origin.sku),tag=transferTag(origin.sku);
+ return state.products.filter(p=>p.sku!==origin.sku&&transferReceives(p)&&skuBase(p.sku)===base&&transferTag(p.sku)!==tag).sort((a,b)=>a.sku.localeCompare(b.sku,'pt-BR'));
 }
 // M-233 (02/12/2026): a janela escolhe a TAG de destino. As tags da lista Tag de envio (Cadastros ›
 // Produtos) em A–Z, menos a do produto, cada uma com o código que o servidor monta (codigo_com_tag: a
 // numeração como está + a tag; a001.cd + .sp = a001.sp) e o produto da lista com esse código: o lote
 // que pode receber (o mesmo de transferTargets), o que existe mas não pode (inativo, kit, excluído) ou
-// nenhum. O servidor confere tudo de novo (M-232).
+// nenhum. O servidor confere tudo de novo (M-232). Sem produto com a tag no código, vale o código sem tag que
+// tem a tag no campo (M-463).
 function transferTagOptions(origin){
- const own=skuTag(origin.sku),code=String(origin.sku).trim(),stem=own?code.slice(0,-own.length):code;
+ const own=transferTag(origin.sku),escrita=skuTag(origin.sku),code=String(origin.sku).trim(),stem=escrita?code.slice(0,-escrita.length):code,gravada=numeroTagGravada(stem);
+ const sameCode=sku=>state.products.filter(p=>String(p.sku).trim().toLowerCase()===sku.toLowerCase());
  return catalogListOf('tags_envio').filter(t=>String(t).trim().toLowerCase()!==own).map(tag=>{
-  const sku=stem+String(tag).trim().toLowerCase(),same=state.products.filter(p=>String(p.sku).trim().toLowerCase()===sku.toLowerCase());
+  const fim=String(tag).trim().toLowerCase(),sku=stem+fim;let same=sameCode(sku);
+  if(!same.length&&fim===gravada)same=sameCode(stem);
   return {tag,sku:same[0]?.sku||sku,target:same.find(transferReceives)||null,exists:same.length>0};
  });
 }
@@ -453,7 +458,7 @@ const transferAvailable=form=>form.dataset.available===''?null:Number(form.datas
 // Trocou a tag: a observação vazia vira o par; a que começa com o par da tag anterior troca só o par;
 // outro texto fica como está (o servidor põe o par na frente). "Escolha a tag" não mexe em nada.
 function transferTagChanged(form){
- const chosen=transferChosen(form),par=chosen&&transferPar(skuTag(form.dataset.sku),chosen.tag);if(!par)return;
+ const chosen=transferChosen(form),par=chosen&&transferPar(transferTag(form.dataset.sku),chosen.tag);if(!par)return;
  const field=form.querySelector('[name=observacao]'),text=field.value,rest=text.trimStart(),old=form.dataset.par||'';
  if(!text.trim())field.value=par;
  else if(old&&rest.toLowerCase().startsWith(old))field.value=par+rest.slice(old.length);
@@ -466,7 +471,7 @@ function transferPreview(form){
  const box=form.querySelector('[data-transfer-preview]');if(!box)return;
  const chosen=transferChosen(form),[quantidade]=sideQuantity(form,transferAvailable(form));
  if(!chosen||!quantidade){box.hidden=true;box.innerHTML='';return;}
- const note=transferNote(form.querySelector('[name=observacao]').value,transferPar(skuTag(form.dataset.sku),chosen.tag));
+ const note=transferNote(form.querySelector('[name=observacao]').value,transferPar(transferTag(form.dataset.sku),chosen.tag));
  const row=(sku,what,before,sign)=>{
   const text=`${sku}: ${what} de ${qty(quantidade)}${note?` · ${note}`:''}`;
   return `<div class="p2-transfer-row"><span class="p2-transfer-what" title="${esc(text)}">${esc(sku)}: ${what} de <strong>${qty(quantidade)}</strong>${note?` · ${esc(note)}`:''}</span><span class="p2-transfer-balance">${qty(before)} → ${qty(before===null?null:before+sign*quantidade)}</span></div>`;
@@ -480,10 +485,13 @@ async function submitTransfer(form){
  if(sideStockBusy){sideStockWait(form);return;}
  const chosen=transferChosen(form);if(!chosen){sideDialogError(form,'Escolha a tag de destino.');return;}
  const [quantidade,problem]=sideQuantity(form,transferAvailable(form));if(problem){sideDialogError(form,problem);return;}
- const f=new FormData(form),text=String(f.get('observacao')||'').trim();
+ const f=new FormData(form),text=String(f.get('observacao')||'').trim(),par=transferPar(transferTag(form.dataset.sku),chosen.tag);
  // O limite do servidor (500 letras, já com o par na frente): a mesma recusa, sem ir até ele.
- if([...transferNote(text,transferPar(skuTag(form.dataset.sku),chosen.tag))].length>500){sideDialogError(form,'A observação pode ter até 500 letras.');return;}
- const linhas=[{origem:form.dataset.sku,destino:chosen.destino,quantidade,tag_destino:chosen.tag}],observacao=text||null;
+ if([...transferNote(text,par)].length>500){sideDialogError(form,'A observação pode ter até 500 letras.');return;}
+ // M-463: o servidor só lê a tag do fim do código. Para o código sem tag vai só o destino (com a tag, ele procuraria
+ // z0218.dv); e, se um dos dois não tem tag no código, a observação já sai com o par na frente.
+ const tag_destino=skuTag(chosen.destino)?{tag_destino:chosen.tag}:{},observacao=(skuTag(form.dataset.sku)&&skuTag(chosen.destino)?text:transferNote(text,par))||null;
+ const linhas=[{origem:form.dataset.sku,destino:chosen.destino,quantidade,...tag_destino}];
  const url='/api/estoque/transferencias',body={linhas,observacao,mesma_numeracao:true},dialog=form.closest('dialog'),scope=dialog?.dataset.idemScope;
  const signature=davinciSignature(url,body),repeat=actionKeyPending(signature,scope),meta={};
  sideStockBusy=true;sideDialogBusy(form,true,'Lançando…');
@@ -508,7 +516,7 @@ async function submitTransfer(form){
   // M-300 item 1: só com os dois lados lançados (saída da origem e entrada no destino) a linha aparece:
   // a origem diminui, o destino aumenta, a Observação é a da transferência ("cd --> sp", sem nome).
   const line=(r.linhas||[]).find(l=>String(l.origem||'').toLowerCase()===form.dataset.sku.toLowerCase())||(r.linhas||[])[0];
-  if(r.estado==='ok'&&line?.saida_status==='ok'&&line?.entrada_status==='ok')await stockLaunched(key,transferDone(),{numero:Number.isInteger(r.numero)?`T${r.numero}`:'',data:meta.date,nota:String(r.observacao??'').trim()||transferNote(text,transferPar(skuTag(form.dataset.sku),chosen.tag))});
+  if(r.estado==='ok'&&line?.saida_status==='ok'&&line?.entrada_status==='ok')await stockLaunched(key,transferDone(),{numero:Number.isInteger(r.numero)?`T${r.numero}`:'',data:meta.date,nota:String(r.observacao??'').trim()||transferNote(text,par)});
   else if(['ok','andamento'].includes(r.estado)){provDropPaint(key);await afterStockWrite(transferDone());}
   else{provDropPaint(key);await afterStockWrite((r.linhas||[]).map(l=>l.texto).filter(Boolean).join(' ')||'Confira a transferência em Controle de Estoque.',true);}
  }catch(error){provFailed(key,url,body,scope,form);sideStockFailed(form,error);}
