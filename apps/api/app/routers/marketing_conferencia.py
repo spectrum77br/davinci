@@ -11,6 +11,8 @@ horários da Shopee; vazio = fechado):
                                             do ColetaDados v1 conferida → 422)
 
 Tela (Marketing ver/editar):
+  GET  /resumo?plataforma=&modo=&centros=   os 4 últimos períodos fechados, por
+                                            centro de custo (M-426)
   GET  /execucoes?plataforma=               as últimas rodadas da plataforma
   POST /execucoes?plataforma=               "Gerar agora" (editar)
   GET  /atualizar                           coletando? e fim da última pronta
@@ -72,6 +74,7 @@ from app.services.conferencia_shopee import (
     classificacao,
     fila,
     plataformas,
+    resumo,
     saida,
     servidor,
     threema_aviso,
@@ -351,6 +354,19 @@ async def _detalhe(session: AsyncSession, ex: ConferenciaShopeeExecucao) -> dict
         # Enquanto coleta, a tela mostra o andamento (relatório ainda não há).
         "relatorio": ex.relatorio if ex.status != "coletando" else None,
     }
+
+
+@router.get("/resumo")
+async def ver_resumo(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _u: Annotated[User, Depends(_ver)],
+    plataforma: PlataformaContas = "shopee",
+    modo: Literal["diario", "semanal", "quinzenal", "mensal"] = "semanal",
+    centros: str | None = None,
+) -> dict[str, Any]:
+    """O Resumo (M-426). `centros`: ids separados por vírgula; sem o parâmetro,
+    todos; vazio, nenhum."""
+    return await resumo.montar(session, plataforma, modo, centros, _agora())
 
 
 @router.get("/execucoes")

@@ -16,6 +16,8 @@ peças de cálculo são PURAS (sem banco, sem relógio), testadas sozinhas:
                   (o Resumo no desenho da planilha do dono, 07/10/2026).
   centros       — que centro de custo a Conferência aceita (M-433).
   historico     — os números de cada dia, por conta, centro e canal (M-433).
+  contas_lidas  — quando cada conta foi lida e por que falhou (M-426).
+  resumo        — as 10 linhas nos 4 últimos períodos fechados (M-426).
 
 Mercado Livre e Amazon (07/10/2026) usam as mesmas peças:
   plataformas   — o perfil de cada marketplace (rótulo, estados das células
