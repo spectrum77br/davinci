@@ -1912,11 +1912,14 @@ function filaDropClass(i: number): string {
 
 <template>
   <div class="space-y-3">
+    <!-- M-394 (03/12/2026): o atributo `hidden` tira o campo escondido da conta do space-y-3
+         (o filtro abaixo deixava de ganhar 12px em cima). Só a folga de cima muda. -->
     <input
       ref="fileInput"
       type="file"
       accept="image/*,video/*"
       multiple
+      hidden
       class="hidden"
       @change="onFilePicked"
     >

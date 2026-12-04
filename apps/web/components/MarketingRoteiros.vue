@@ -720,9 +720,11 @@ async function recusarPedido(r: Requisicao) {
 
 <template>
   <div class="space-y-3">
-    <input ref="refInput" type="file" accept=".jpg,.jpeg,.png,.webp,.gif,.pdf" multiple class="hidden" @change="onRefEscolhida">
-    <input ref="pImgInput" type="file" accept=".jpg,.jpeg,.png,.webp,.gif" multiple class="hidden" @change="onArquivoEscolhido">
-    <input ref="pVozInput" type="file" accept=".mp3,.m4a,.wav,.aac,.ogg" class="hidden" @change="onArquivoEscolhido">
+    <!-- M-394 (03/12/2026): o atributo `hidden` tira os campos escondidos da conta do space-y-3
+         (as abas de baixo deixavam de ganhar 12px em cima). Só a folga de cima muda. -->
+    <input ref="refInput" type="file" accept=".jpg,.jpeg,.png,.webp,.gif,.pdf" multiple hidden class="hidden" @change="onRefEscolhida">
+    <input ref="pImgInput" type="file" accept=".jpg,.jpeg,.png,.webp,.gif" multiple hidden class="hidden" @change="onArquivoEscolhido">
+    <input ref="pVozInput" type="file" accept=".mp3,.m4a,.wav,.aac,.ogg" hidden class="hidden" @change="onArquivoEscolhido">
 
     <!-- seções. 02/12/2026 (M-239): abas no padrão do tema (.abas-padrao/.aba-padrao/.aba-ativa, globals.css): ícone e contador na letra da aba -->
     <div class="flex flex-wrap items-center gap-2">

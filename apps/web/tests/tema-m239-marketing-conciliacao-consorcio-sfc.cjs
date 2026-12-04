@@ -71,7 +71,8 @@ for (const [rel, n] of Object.entries(ABAS)) {
 }
 
 // ------------------------------------------------------------------ títulos e caixinhas
-assert.match(tplDe('pages/marketing.vue'), /<h1 class="text-\[22px\] font-semibold">Marketing<\/h1>/)
+// M-394: o título do Marketing vem do PageHeader (22px/600), igual ao da Tabela de Preços.
+assert.match(tplDe('pages/marketing.vue'), /<PageHeader title="Marketing" \/>/)
 assert.match(tplDe('pages/financeiro/consorcio.vue'), /<h1 class="text-\[22px\] font-semibold">Consórcio<\/h1>/)
 for (const rel of ['pages/conciliacao.vue', 'pages/financeiro/consorcio.vue', 'components/MarketingCriativos.vue', 'components/MarketingConferencia.vue']) {
   const t = tplDe(rel)

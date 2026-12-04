@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import { BarChart3, Clapperboard, ClipboardCheck, NotebookPen, Radio, TrendingUp } from 'lucide-vue-next'
 
 // Abas: Conferência | Criativos | Roteiros | Desempenho | Lives.
 //
@@ -92,12 +91,11 @@ definePageMeta({
 </script>
 
 <template>
-  <div class="space-y-5">
-    <div class="flex items-center gap-2">
-      <BarChart3 class="h-6 w-6 text-primary" />
-      <!-- 02/12/2026 (M-239): título da tela 22px/600 -->
-      <h1 class="text-[22px] font-semibold">Marketing</h1>
-    </div>
+  <div class="space-y-4">
+    <!-- M-394 (03/12/2026): o enquadramento da Tabela de Preços (pages/pricing/[tab].vue):
+         raiz space-y-4 e o título pelo PageHeader (22px/600, linha 27,5px, −0,55px, 20px até
+         as abas), sem símbolo. As abas só com o nome; 16px delas até o conteúdo da aba. -->
+    <PageHeader title="Marketing" />
 
     <!-- Abas: cada uma aparece conforme a permissão (marketing / marketing_criativos). -->
     <!-- 02/12/2026 (M-239): abas no padrão do tema (.abas-padrao/.aba-padrao/.aba-ativa,
@@ -111,21 +109,18 @@ definePageMeta({
           class="aba-padrao"
           :class="aba === 'conferencia' && 'aba-ativa'"
           @click="aba = 'conferencia'">
-          <ClipboardCheck class="size-3.5" />
           Conferência
         </button>
         <button v-if="canCriativos"
           class="aba-padrao"
           :class="aba === 'criativos' && 'aba-ativa'"
           @click="aba = 'criativos'">
-          <Clapperboard class="size-3.5" />
           Criativos
         </button>
         <button v-if="canCriativos"
           class="aba-padrao"
           :class="aba === 'roteiros' && 'aba-ativa'"
           @click="aba = 'roteiros'">
-          <NotebookPen class="size-3.5" />
           Roteiros
         </button>
         <!-- Desempenho: o que os vídeos JÁ PUBLICADOS renderam. Pendura na
@@ -135,7 +130,6 @@ definePageMeta({
           class="aba-padrao"
           :class="aba === 'desempenho' && 'aba-ativa'"
           @click="aba = 'desempenho'">
-          <TrendingUp class="size-3.5" />
           Desempenho
         </button>
         <!-- Lives: o cadastro das lives que o robô do Mac grava. Aparece também
@@ -144,7 +138,6 @@ definePageMeta({
           class="aba-padrao"
           :class="aba === 'lives' && 'aba-ativa'"
           @click="aba = 'lives'">
-          <Radio class="size-3.5" />
           Lives
         </button>
       </div>

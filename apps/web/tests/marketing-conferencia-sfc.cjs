@@ -231,7 +231,8 @@ for (const m of tpl.matchAll(/(?<!dark:)\btext-(?:emerald|red|amber)-\d00\b(?![^
   // Um botão por aba, cada um com a permissão de antes; a Conferência primeiro.
   const botoes = [...t.matchAll(/<button v-if="(\w+)"[\s\S]*?@click="aba = '(\w+)'">/g)].map((m) => `${m[2]}:${m[1]}`)
   assert.deepEqual(botoes, ['conferencia:canConferencia', 'criativos:canCriativos', 'roteiros:canCriativos', 'desempenho:canCriativos', 'lives:canLives'])
-  assert.match(t, /<button v-if="canConferencia"[\s\S]{0,400}aba = 'conferencia'[\s\S]{0,200}<ClipboardCheck class="size-3\.5" \/>\s*Conferência\s*<\/button>/, 'botão da aba')
+  // M-394: a aba só com o nome, sem símbolo na frente.
+  assert.match(t, /<button v-if="canConferencia"[\s\S]{0,400}@click="aba = 'conferencia'">\s*Conferência\s*<\/button>/, 'botão da aba')
   assert.ok(!t.includes('Conferência Shopee'), 'a aba não diz mais só Shopee')
   assert.match(t, /<MarketingConferencia v-if="aba === 'conferencia' && canConferencia" \/>/, 'render da aba')
   assert.match(t, /<MarketingCriativos\s+v-else-if="aba === 'criativos' && canCriativos"\s+@abrir-roteiro="abrirRoteiro"/)
@@ -245,7 +246,8 @@ for (const m of tpl.matchAll(/(?<!dark:)\btext-(?:emerald|red|amber)-\d00\b(?![^
   for (const a of ['conferencia', 'criativos', 'roteiros', 'desempenho', 'lives']) {
     assert.match(t, new RegExp(`class="aba-padrao"\\s+:class="aba === '${a}' && 'aba-ativa'"\\s+@click="aba = '${a}'"`), `aba ${a}`)
   }
-  assert.match(t, /<h1 class="text-\[22px\] font-semibold">Marketing<\/h1>/)
+  // M-394: o título pelo PageHeader, como na Tabela de Preços (22px/600, sem símbolo).
+  assert.match(t, /<PageHeader title="Marketing" \/>/)
 
   // abaDaUrl e abaPadrao de verdade, com permissões falsas.
   const ini = s.indexOf('function abaDaUrl')
