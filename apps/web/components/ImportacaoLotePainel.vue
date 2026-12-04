@@ -690,14 +690,15 @@ defineExpose({ gravarPendente })
 
 <style scoped>
 /* M-275 (02/12/2026): 318px à direita da grade, que encolhe (a página põe os dois lado a lado);
- * em tela estreita, por cima da grade. Rolagem própria, da altura da grade. Só traço horizontal
+ * em tela estreita, por cima da grade. Rolagem própria, da altura da grade (M-409, 03/12/2026: quem
+ * põe os dois lado a lado diz a altura em --altura-grade). Só traço horizontal
  * (o cinza das tabelas, rgb(229,231,235)); cores do tema no alto. */
 .painel-lote {
   position: relative;
   width: 318px;
   min-width: 318px;
   flex-shrink: 0;
-  max-height: calc(100vh - 220px);
+  max-height: var(--altura-grade, calc(100vh - 220px));
   overflow-y: auto;
   border: 0.75px solid rgb(229, 231, 235);
   border-radius: 4px;

@@ -138,11 +138,14 @@ assert.ok(!corposDe('.dark').some((c) => c.includes('box-shadow')), 'nenhuma som
   assert.match(tpl, /:class="\{ 'aba-ativa': abaLote \}"/)
   assert.match(tpl, /:class="\{ 'aba-ativa': tab === t \}"/)
   assert.doesNotMatch(tpl, /bg-muted\/40 p-1|bg-background shadow-sm font-medium|bg-card border hover:bg-muted/, 'sem as abas antigas')
-  assert.match(tpl, /<h1 class="text-\[22px\] font-semibold">Importação<\/h1>/, 'título 22px/600')
+  // M-409 (03/12/2026): o título é o PageHeader (o da Tabela de Preços), o 1º da página e um só; as
+  // abas sem símbolo e sem contagem; o enquadramento está em tests/importacao-m409.cjs.
+  assert.match(tpl, /^\s*<div ref="raiz" class="space-y-4 lg:-mb-\[3px\]">\s*<PageHeader title="Importação" \/>\s*<div class="abas-padrao">/, 'o título em cima das abas')
+  assert.doesNotMatch(tpl, /<h1\b/, 'um título só')
   // As 5 tabelas de dados (Importação, Resumo, Cotação Eletro/Mala, Cotação
   // Celular, Frete) com a .tabela-padrao e uma moldura só (0,75px, raio 4px).
   assert.equal((tpl.match(/<table class="tabela-padrao /g) || []).length, 5, '5 tabelas no padrão')
-  assert.equal((tpl.match(/<div class="border-\[0\.75px\] rounded overflow-(x-)?auto"/g) || []).length, 5, 'uma moldura só, a de fora')
+  assert.equal((tpl.match(/<div class="(moldura-aba (moldura-frete )?)?border-\[0\.75px\] rounded overflow-auto"/g) || []).length, 5, 'uma moldura só, a de fora')
   assert.doesNotMatch(tpl, /class="border rounded-md overflow/, 'sem a moldura antiga')
   // Na origem: sem listra, hover âmbar, cabeçalho verde, border-l, cor de lote.
   assert.doesNotMatch(tpl, /even:bg-muted|hover:bg-amber-50|bg-emerald-800|uppercase tracking-wide">/, 'sem listra, hover âmbar e cabeçalho verde')
@@ -161,14 +164,14 @@ assert.ok(!corposDe('.dark').some((c) => c.includes('box-shadow')), 'nenhuma som
   assert.match(tpl, /<td class="lote-quant-cell lote-inicio">/)
   assert.match(estilo, /\.grid-table th\.lote-inicio,\s*\.grid-table td\.lote-inicio \{\s*padding-left: 16px;/)
   // M-279 (02/12/2026): larguras do lote (Quant 74 + os 16 do começo = 90, Valor
-  // 62, Custo ou Total 90) e alturas: cabeçalho 24 + 22 (sem lote, 46), linha 27.
+  // 62, Custo ou Total 90) e alturas: cabeçalho 24 + 22 (sem lote, 46), linha 34 (M-409; era 27).
   assert.match(estilo, /\.col-quant \{\s*width: 90px;\s*min-width: 90px;\s*\}/)
   assert.match(estilo, /\.col-valor \{\s*width: 62px;\s*min-width: 62px;\s*\}/)
   assert.match(estilo, /\.col-custo,\s*\.col-total \{\s*width: 90px;\s*min-width: 90px;\s*\}/)
   assert.match(estilo, /\.estoque-grid > thead > tr\.cab-1 \{\s*height: 24px;\s*\}/)
   assert.match(estilo, /\.estoque-grid > thead > tr\.cab-2 \{\s*height: 22px;\s*\}/)
   assert.match(estilo, /\.estoque-grid > thead > tr\.cab-unica \{\s*height: 46px;\s*\}/)
-  assert.match(estilo, /\.estoque-grid > tbody > tr \{\s*height: 27px;\s*\}/)
+  assert.match(estilo, /\.estoque-grid > tbody > tr \{\s*height: 34px;\s*\}/)
   // Sem traço entre as 2 linhas do cabeçalho (a regra da M-268, repetida aqui):
   // o de baixo do nome do lote na cor do cabeçalho.
   assert.match(estilo, /\.estoque-grid > thead > tr\.cab-1 > th\.lote-nome \{\s*border-bottom-color: hsl\(var\(--tema-cabecalho\)\);\s*\}/)
@@ -205,7 +208,7 @@ assert.ok(!corposDe('.dark').some((c) => c.includes('box-shadow')), 'nenhuma som
   // Negativo vermelho sem negrito; negrito só no Total do Resumo.
   assert.match(codigoFonte, /return r && r\.valor < 0 \? '!text-red-700 dark:!text-red-400' : ''/)
   assert.deepEqual(tabelas.match(/font-(semibold|bold)/g), ['font-semibold'], 'negrito só numa linha das tabelas')
-  assert.match(tabelas, /<tr class="font-semibold">\s*<td colspan="2" class="text-center">Total<\/td>/, 'a do Total do Resumo')
+  assert.match(tabelas, /<tr class="font-semibold">\s*<td colspan="2">Total<\/td>/, 'a do Total do Resumo (M-411: à esquerda)')
   // M-281 (02/12/2026): "mostrar lotes fechados" e o "reposição:" saíram da
   // barra (viraram a caixinha "Lotes fechados" e o "Filtrar" da Reposição do
   // Layout ▾). M-279: sem o "Criar produto" (e a janela dele) e sem o Recarregar.
@@ -326,6 +329,7 @@ async function abrir({ cat, produtos, lotes, auth = ADMIN }) {
   })
   // A aba Certificações é o componente da tela do menu (testado à parte).
   const vazio = { render: () => null }
+  app.component('PageHeader', { props: ['title'], render() { return Vue.h('h1', this.title) } })
   app.component('CertificacoesPainel', vazio)
   // M-281: as caixas dos filtros (testadas em tests/importacao-m281.cjs).
   app.component('ImportacaoCaixas', vazio)
@@ -340,6 +344,7 @@ async function abrir({ cat, produtos, lotes, auth = ADMIN }) {
   // Renderiza de novo o MESMO estado (depois de mexer nele).
   const deNovo = async () => {
     const app2 = Vue.createSSRApp({ ...C, setup: () => caixa.estado })
+    app2.component('PageHeader', { props: ['title'], render() { return Vue.h('h1', this.title) } })
     app2.component('CertificacoesPainel', { props: ['embutido'], render: () => Vue.h('div', { 'data-certificacoes': '' }) })
     app2.component('ImportacaoCaixas', { render: () => null })
     app2.component('ImportacaoLotePainel', { render: () => null })
@@ -507,8 +512,8 @@ const VERMELHO = '!text-red-700'
     // M-281 (02/12/2026): o "reposição:" (select) saiu; a Reposição filtra
     // pelo "Filtrar" do Layout ▾ (Falta, Sem dado, Sobra, como antes).
     assert.ok(![...doc.querySelectorAll('select')].some((s) => s.closest('label')?.textContent.includes('reposição:')), 'sem o select reposição')
-    // Campo "Reposição [60] dias" na barra: logo depois do Excel ▾ e antes de
-    // "N produtos · N lotes", com a conta no balão.
+    // Campo "Reposição [60] dias" na barra: logo depois do Excel ▾ e antes do
+    // "+ Criar lote" e de "N produtos · N lotes" (M-409), com a conta no balão.
     const prazo = doc.querySelector('[data-prazo-reposicao]')
     assert.ok(prazo, 'campo Reposição')
     // O compilador do Vue tira o espaço entre <span> e <input>: confere os
@@ -517,7 +522,8 @@ const VERMELHO = '!text-red-700'
     assert.equal(prazo.querySelector('input').value, '60')
     assert.equal(prazo.title, fixas[8].title, 'balão com a mesma conta da coluna')
     assert.equal(prazo.previousElementSibling?.getAttribute('data-acao'), 'excel', 'logo depois do Excel ▾')
-    assert.equal(texto(prazo.nextElementSibling), '7 produtos · 2 lotes', 'antes da contagem')
+    assert.equal(texto(prazo.nextElementSibling), 'Criar lote')
+    assert.equal(texto(prazo.nextElementSibling.nextElementSibling), '7 produtos · 2 lotes', 'a contagem no fim')
     const skus = () => estado.filteredProducts.map((p) => p.sku)
     const reposicao = (...marcadas) => estado.definirDesmarcadas('reposicao', ['falta', 'sem_dado', 'sobra'].filter((v) => !marcadas.includes(v)))
     assert.equal(estado.filteredProducts.length, CELULAR.length, 'todos = a lista inteira')
@@ -683,7 +689,7 @@ const VERMELHO = '!text-red-700'
     const { doc, estado, chamadas, deNovo } = await abrir({ cat: undefined, produtos: CELULAR, lotes: [] })
     // Sem ?cat= abre no Celular, como a Tabela de Preços.
     assert.equal(estado.categoria, 'celular')
-    const cats = botoes(doc).filter((b) => /^(Celular|Mala|Eletro) \(/.test(b)).map((b) => b.split(' ')[0])
+    const cats = botoes(doc).filter((b) => /^(Celular|Mala|Eletro)$/.test(b))
     assert.deepEqual(cats, ['Celular', 'Eletro', 'Mala'], 'M-23: ordem alfabética')
     assert.ok(!chamadas.some((c) => c.url.startsWith('/api/importacao/kit')), 'nada da aba Kit é carregado')
     const abas = (d) => botoes(d).filter((b) => ['Importação', 'Resumo', 'Cotação', 'Certificações', 'Frete', 'Kit'].includes(b))
@@ -707,10 +713,10 @@ const VERMELHO = '!text-red-700'
     const comCert = { isAdmin: false, user: { role: 'user', permissions: { importacao: { view: true }, financeiro_suprimentos: { view: true } } } }
     const { doc: d4 } = await abrir({ cat: 'mala', produtos: [], lotes: [], auth: comCert })
     assert.deepEqual(abas(d4), ['Importação', 'Resumo', 'Cotação', 'Certificações'])
-    // M-280 (02/12/2026): a aba "Lote (14)" à direita de Mala, igual às outras; o número é o
-    // totais.lotes do resumo dos lotes, lido com os outros contadores.
+    // M-280 (02/12/2026): a aba "Lote" à direita de Mala, igual às outras. M-409 (03/12/2026): sem
+    // contagem nenhuma; o resumo dos lotes continua lido (o rodapé do painel usa).
     const fileira = [...doc.querySelector('.abas-padrao').children]
-    assert.deepEqual(fileira.map(texto), [`Celular (${CELULAR.length})`, 'Eletro (0)', `Mala (${MALA.length})`, 'Lote (14)'])
+    assert.deepEqual(fileira.map(texto), ['Celular', 'Eletro', 'Mala', 'Lote'])
     assert.ok(fileira.every((b) => b.classList.contains('aba-padrao')))
     assert.ok(chamadas.some((c) => c.url === '/api/importacao/lotes/resumo'), 'lido com os contadores')
   }
@@ -726,6 +732,23 @@ const VERMELHO = '!text-red-700'
     assert.deepEqual(fileira.map((b) => b.classList.contains('aba-ativa')), [false, false, false, true], 'só a Lote acesa')
     assert.equal(doc.querySelectorAll('.abas-padrao').length, 1, 'sem sub-abas')
     assert.equal(doc.querySelector('table.estoque-grid'), null)
+  }
+
+  // ═════════════════════ M-410 (03/12/2026): a linha "Lote" do Layout, entre Reposição e Lotes
+  // fechados, nasce marcada, também para quem já tem Layout guardado (o filtro: importacao-m410.cjs)
+  {
+    const { COLUNAS_LAYOUT, lerColunasOcultas } = LIBS['~/lib/importacaoFiltros']
+    assert.deepEqual(COLUNAS_LAYOUT.map((c) => c.chave),
+      ['produto_modelo', 'produto_modelo_fabricante', 'cor', 'codigo', 'custo', 'estoque', 'vendas_30d', 'reposicao', 'lote', 'lotes_fechados'])
+    const lotes = [lote('ab', 'AG300'), lote('fe', 'AG232', { is_aberto: false, fechamento: '2026-09-01' })]
+    const { estado, deNovo } = await abrir({ cat: 'celular', produtos: CELULAR, lotes })
+    const nomes = async () => [...(await deNovo()).querySelectorAll('table.estoque-grid th.lote-nome')].map(texto)
+    assert.deepEqual(await nomes(), ['AG300', 'AG232'])
+    // Quem tinha clicado em "Limpar" antes (as 9 caixinhas de então): os lotes em aberto continuam.
+    estado.colunasOcultas = lerColunasOcultas('produto_modelo,produto_modelo_fabricante,cor,codigo,custo,estoque,vendas_30d,reposicao,lotes_fechados')
+    assert.deepEqual(await nomes(), ['AG300'])
+    estado.colunasOcultas = lerColunasOcultas('lote')
+    assert.deepEqual(await nomes(), ['AG232'], 'guardada desmarcada: só os fechados')
   }
 
   console.log('Importação: colunas Descrição…Reposição, cabeçalho em 2 linhas, sem Recarregar ok')

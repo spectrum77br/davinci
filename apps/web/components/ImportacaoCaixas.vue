@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Caixas de marcar de um filtro da Importação — M-281 (02/12/2026): o Estoque ▾ da barra e, no
-// Layout ▾, o "Filtrar" do Produto modelo, do Produto modelo fabricante, da Cor, do Estoque e da
-// Reposição. No visual do Layout do Estoque › Produtos: "Marcar todas · Limpar" no alto e as caixas
+// Layout ▾, o "Filtrar" do Produto modelo, do Produto modelo fabricante, da Cor, do Estoque, da
+// Reposição e do Lote (M-410: sem nenhuma caixa, o texto `vazio`). No visual do Layout do Estoque › Produtos: "Marcar todas · Limpar" no alto e as caixas
 // (12px, linhas de 24px, caixinha de 16px na cor do tema), com rolagem depois de 168px.
 // Guarda as DESMARCADAS (v-model:desmarcadas): tudo marcado = []; nome novo entra marcado.
 // Com mais de 8 nomes (sem contar o "(em branco)") e `placeholderBusca`, a busca no alto ("Buscar
@@ -16,6 +16,7 @@ const props = defineProps<{
   opcoes: ReadonlyArray<OpcaoFiltro>
   desmarcadas: ReadonlyArray<string>
   placeholderBusca?: string
+  vazio?: string
 }>()
 const emit = defineEmits<{ 'update:desmarcadas': [valor: string[]] }>()
 
@@ -70,6 +71,7 @@ function marcarTodas(sim: boolean) {
         />
         <span class="truncate" :title="o.rotulo">{{ o.rotulo }}</span>
       </label>
+      <div v-if="vazio && !opcoes.length" class="flex h-6 items-center px-1 text-xs text-muted-foreground">{{ vazio }}</div>
     </div>
   </div>
 </template>

@@ -46,10 +46,20 @@
 // ser departamento: nenhuma rota recebe categoria=lote (abaLote). O número da aba
 // é o totais.lotes de GET /lotes/resumo, lido com os outros contadores (sem
 // número se falhar); com a aba aberta, quem lê é o componente.
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+//
+// M-409 (03/12/2026): no enquadramento da Tabela de Preços — "Importação" em cima
+// de tudo (PageHeader), em todas as abas; as duas fileiras de abas sem símbolo nem
+// contagem; a página sem recuo próprio; a barra numa linha, com o "+ Criar lote" e
+// a contagem logo depois do prazo.
+//
+// M-410 (03/12/2026): o Layout ganhou "Lote" (as colunas dos lotes em aberto), com
+// "Filtrar" pelos lotes em aberto: só as colunas e os produtos dos marcados.
+//
+// M-411 (03/12/2026): Resumo, Cotação e Frete com a barra e a tabela no lugar e no
+// padrão da sub-aba Importação; datas em dd/mm/aaaa.
+import { computed, onMounted, reactive, ref, toRaw, watch } from 'vue'
 import {
-  Pencil, Plus, Trash2, Search, Download, X, AlertCircle,
-  Briefcase, Zap, Smartphone, ChevronDown, Package,
+  Pencil, Plus, Trash2, Search, Download, X, AlertCircle, ChevronDown,
 } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { ordenarCategorias } from '~/lib/categorias'
@@ -59,13 +69,13 @@ import { tituloLimpo } from '~/lib/tituloLimpo'
 import { gerarXlsx, TIPO_XLSX, type CelulaPlanilha } from '~/lib/planilhaXlsx'
 import {
   CHAVE_COLUNAS_OCULTAS, COLUNAS_LAYOUT, COMPARACOES, FILTROS_CAIXAS, FILTROS_NOMES,
-  OPCOES_ESTOQUE, OPCOES_REPOSICAO, PLACEHOLDER_BUSCA, ROTULO_NUMERO,
+  OPCOES_ESTOQUE, OPCOES_REPOSICAO, PLACEHOLDER_BUSCA, ROTULO_NUMERO, SEM_LOTE_ABERTO,
   caixasLigado, chaveEstoque, chaveNome, chaveReposicao, lerColunasOcultas, nomeArquivoLista,
-  numeroLigado, numeroOuVazio, opcoesDeNomes, passaBusca, passaCaixas, passaNumero, textoContagem,
+  numeroLigado, numeroOuVazio, opcoesDeLotes, opcoesDeNomes, passaBusca, passaCaixas, passaNumero, textoContagem,
   type ChaveFiltro, type ChaveLayout, type Comparacao, type FiltroCaixas, type FiltroDeNumero,
   type FiltroNomes, type FiltroNumero, type OpcaoFiltro,
 } from '~/lib/importacaoFiltros'
-import { lerValor, stockPending, stockProcessed, type LoteImportacao } from '~/lib/importacaoLote'
+import { lerValor, stockPending, stockProcessed, textoData, type LoteImportacao } from '~/lib/importacaoLote'
 import { calcularReposicao, explicarReposicao, type ResultadoReposicao } from '~/utils/reposicao'
 
 definePageMeta({
@@ -114,12 +124,12 @@ const tab = ref<Tab>('mala')
 // ── Categoria (selector top-level, espelha /pricing/tabela) ───────────
 // Mesma ordem e mesmo padrão da Tabela de Preços (Eduardo, 05/11/2026). Desde
 // a M-23 (23/11/2026) a ordem é a alfabética de todas as telas: Celular,
-// Eletro, Mala (lib/categorias.ts). Continua abrindo em Celular.
+// Eletro, Mala (lib/categorias.ts). Continua abrindo em Celular. M-409: sem ícone.
 type Categoria = 'mala' | 'eletro' | 'celular'
 const CATEGORIAS = ordenarCategorias([
-  { key: 'celular' as const, label: 'Celular', icon: Smartphone },
-  { key: 'eletro' as const, label: 'Eletro', icon: Zap },
-  { key: 'mala' as const, label: 'Mala', icon: Briefcase },
+  { key: 'celular' as const, label: 'Celular' },
+  { key: 'eletro' as const, label: 'Eletro' },
+  { key: 'mala' as const, label: 'Mala' },
 ], (c) => c.key)
 // A aba Kit saiu em 05/11/2026 e a Certificações (a mesma tela do menu
 // Suprimentos › Certificações) entrou no lugar dela, nas três categorias.
@@ -140,8 +150,10 @@ const categoria = ref<Categoria>(
 )
 // M-280 (02/12/2026): a aba "Lote" (?cat=lote) não é departamento: `categoria`
 // fica no último departamento aberto (Celular ao entrar direto pela aba Lote) e
-// nada é lido dele enquanto ela está aberta. totalLotes = o número da aba (null
-// = sem número: ainda não leu ou a leitura falhou).
+// nada é lido dele enquanto ela está aberta. totalLotes = quantos lotes há (null
+// = ainda não leu ou a leitura falhou). M-409 (03/12/2026): nem ele nem a contagem
+// dos departamentos (countByCategoria) aparecem mais nas abas; as leituras ficam: a
+// categoria-counts também cria as linhas novas (M-270).
 const abaLote = ref(route.query.cat === 'lote')
 const totalLotes = ref<number | null>(null)
 // 02/12/2026: os produtos e a quantidade de cada lote (id), do mesmo resumo
@@ -179,15 +191,11 @@ const COLUNAS_ESQUERDA = [
   { chave: 'reposicao', rotulo: 'Reposição', largura: 74 },
 ] as const
 type ChaveColuna = (typeof COLUNAS_ESQUERDA)[number]['chave']
-// width + min-width juntos: em table-layout:auto a sobra de largura da
-// tabela não vai para estas colunas.
+// width + min-width juntos em TODAS as colunas: a largura é a mínima e, sobrando
+// espaço na moldura, a sobra se reparte na proporção delas (M-409, 03/12/2026:
+// DUIMP e NCM também; sem width, ficavam com a sobra inteira).
 function larguraColuna(px: number): Record<string, string> {
   return { width: `${px}px`, minWidth: `${px}px` }
-}
-// Texto das colunas só de leitura: cortado com "…" na largura da coluna
-// (menos os 3px de cada lado da célula), numa linha só (a linha tem 27px).
-function corteColuna(px: number): Record<string, string> {
-  return { maxWidth: `${px - 6}px` }
 }
 // M-281 (02/12/2026): as que o Layout ▾ deixa à vista (a Descrição nunca sai).
 const colunasEsquerdaVisiveis = computed(() =>
@@ -197,7 +205,7 @@ const colunasEsquerdaVisiveis = computed(() =>
 // Quant | Total (Eletro e Mala). Sem lote, uma linha só, com as da esquerda.
 // DI, Abertura…Adicional, Fechar, a lixeira e o selo do lote saíram daqui:
 // estão no painel do lote (M-275).
-const rowspanCabecalho = computed(() => (visibleLotes.value.length ? 2 : undefined))
+const rowspanCabecalho = computed(() => (lotesNaTela.value.length ? 2 : undefined))
 const podeVerCertificacoes = computed(() =>
   auth.isAdmin || Boolean(auth.user?.permissions?.financeiro_suprimentos?.view))
 const availableSubtabs = computed(() =>
@@ -569,11 +577,11 @@ const search = ref('')
 
 // ── Layout ▾ (M-281, 02/12/2026) ─────────────────────────────────
 // Caixinhas Produto modelo, Produto modelo fabricante, Cor, Código, Custo,
-// Estoque, 30d, Reposição e Lotes fechados (lib/importacaoFiltros.ts,
+// Estoque, 30d, Reposição, Lote (M-410) e Lotes fechados (lib/importacaoFiltros.ts,
 // COLUNAS_LAYOUT): começam marcadas; a escolha fica neste navegador, uma chave
-// só para os 3 departamentos (guarda as desmarcadas). Descrição e os lotes
-// abertos não saem; DUIMP e NCM ficam fora do Layout. "Lotes fechados" é o
-// "mostrar lotes fechados" de antes (que saiu da barra).
+// só para os 3 departamentos (guarda as desmarcadas). A Descrição não sai; DUIMP
+// e NCM ficam fora do Layout. "Lote" são as colunas dos lotes em aberto; "Lotes
+// fechados" é o "mostrar lotes fechados" de antes (que saiu da barra).
 const colunasOcultas = ref<ChaveLayout[]>([])
 function mostraColuna(chave: string): boolean {
   return !colunasOcultas.value.includes(chave as ChaveLayout)
@@ -622,9 +630,12 @@ const opcoesNomes = computed<Record<FiltroNomes, OpcaoFiltro[]>>(() => ({
   produto_modelo_fabricante: opcoesDeNomes(products.value.map((p) => p.produto_modelo_fabricante)),
   cor: opcoesDeNomes(products.value.map((p) => p.cor)),
 }))
+// M-410: os lotes em aberto do departamento, as caixas do filtro Lote.
+const opcoesLote = computed(() => opcoesDeLotes(lotes.value))
 function opcoesDoFiltro(f: ChaveFiltro): readonly OpcaoFiltro[] {
   if (f === 'estoque') return OPCOES_ESTOQUE
   if (f === 'reposicao') return OPCOES_REPOSICAO
+  if (f === 'lote') return opcoesLote.value
   return ehFiltroNomes(f) ? opcoesNomes.value[f] : []
 }
 function desmarcadasDe(f: ChaveFiltro): string[] {
@@ -669,10 +680,51 @@ function zerarFiltros() {
 function chaveDaLinha(p: Product, f: FiltroCaixas): string | null {
   if (f === 'estoque') return chaveEstoque(p.estoque_bling)
   if (f === 'reposicao') return chaveReposicao(reposicaoDe(p)?.valor)
+  // Lote: a linha cabe em vários; '' = passa (id de lote nunca é vazio).
+  if (f === 'lote') return linhasDosLotes.value?.has(p.id) ? '' : null
   return chaveNome(p[f])
 }
 const custoDaLinha = (p: Product): number | null =>
   p.custo_bling == null || p.custo_bling === '' ? null : Number(p.custo_bling)
+
+// ── Filtro Lote (M-410, 03/12/2026) ───────────────────────────────
+// Os lotes com coluna na tela (e no Excel ▾): dos visibleLotes, os em aberto com a
+// caixinha "Lote" marcada no Layout; com o filtro ligado, só os marcados nele (os
+// fechados também saem).
+const lotesNaTela = computed(() => visibleLotes.value.filter((l) => l.is_aberto
+  ? mostraColuna('lote') && !desmarcadasDe('lote').includes(l.id)
+  : !filtroLigado('lote')))
+// Filtrada, com um lote só (ou nenhum), a tabela não estica.
+const gradeJusta = computed(() => filtroLigado('lote') && lotesNaTela.value.length <= 1)
+// As linhas que passam: com Quant diferente de zero em algum lote marcado (null =
+// filtro desligado). Só são refeitas quando o filtro muda ou os produtos são relidos
+// (toRaw: digitar uma Quant não refaz), e a linha do cursor fica: ninguém perde a
+// linha em que está digitando.
+const lotesMarcados = computed(() => filtroLigado('lote')
+  ? opcoesLote.value.map((o) => o.valor).filter((id) => !desmarcadasDe('lote').includes(id)).join(' ')
+  : null)
+const linhasDosLotes = computed<Set<string> | null>(() => {
+  if (lotesMarcados.value == null) return null
+  const ids = lotesMarcados.value.split(' ')
+  const doCursor = typeof document === 'undefined' ? undefined
+    : document.activeElement?.closest<HTMLElement>('tr[data-produto]')?.dataset.produto
+  return new Set(toRaw(products.value).map((p) => toRaw(p))
+    .filter((p) => p.id === doCursor || ids.some((id) => Number(p.lote_quantidades?.[id] || 0) !== 0))
+    .map((p) => p.id))
+})
+// Antes de redesenhar:
+//  - lote que fecha ou some sai das caixas; se nenhum marcado sobrar por isso (ou
+//    nenhum lote em aberto), o filtro zera;
+//  - a coluna que sai da tela com gravação pendente grava antes.
+watch([opcoesLote, lotesNaTela], (_agora, [opcoesAntes, naTelaAntes]) => {
+  const marcado = (o: OpcaoFiltro) => !desmarcadasDe('lote').includes(o.valor)
+  const agora = opcoesLote.value
+  if (desmarcadasDe('lote').length && (!agora.length || (opcoesAntes.some(marcado) && !agora.some(marcado)))) {
+    definirDesmarcadas('lote', [])
+  }
+  const ficam = new Set(lotesNaTela.value.map((l) => l.id))
+  gravarCelulasDosLotes(naTelaAntes.map((l) => l.id).filter((id) => !ficam.has(id)))
+})
 
 // Colunas da grade da aba Importação: as da esquerda (as mesmas nas três
 // categorias) + duimp e ncm + as de cada lote (Celular: quant | valor |
@@ -682,7 +734,7 @@ const COLUNAS_DUIMP_NCM = 2
 // M-281: só as colunas da esquerda à vista (Layout).
 const colunasGrade = computed(() =>
   colunasEsquerdaVisiveis.value.length + COLUNAS_DUIMP_NCM
-  + visibleLotes.value.length * (isCelular.value ? 3 : 2),
+  + lotesNaTela.value.length * (isCelular.value ? 3 : 2),
 )
 
 // ── Painel do lote (o nome do lote abre e fecha) ──────────────────
@@ -754,7 +806,7 @@ function escolherLoteExcel(id: string) {
   excelLoteId.value = id
 }
 const podeBaixarExcel = computed(() =>
-  excelModo.value === 'lista' || visibleLotes.value.some((l) => l.id === excelLoteId.value))
+  excelModo.value === 'lista' || lotesNaTela.value.some((l) => l.id === excelLoteId.value))
 async function baixarExcel() {
   if (!podeBaixarExcel.value || exportandoLote.value) return
   if (excelModo.value === 'lista') baixarListaExcel()
@@ -792,7 +844,7 @@ function celulaExcel(row: Product, chave: ChaveColuna): CelulaPlanilha {
 }
 function linhasExcelLista(): CelulaPlanilha[][] {
   const colunas = colunasEsquerdaVisiveis.value
-  const lts = visibleLotes.value
+  const lts = lotesNaTela.value
   const cab: CelulaPlanilha[] = [...colunas.map((c) => c.rotulo), 'DUIMP', 'NCM']
   for (const l of lts) {
     const nome = l.nome.toUpperCase()
@@ -1049,6 +1101,20 @@ function custoBRL(prod: Product, lote: Lote): number | null {
 // gravação da Cotação pendente, e a releitura automática espera.
 const _cotacaoSaveTimers: Record<string, ReturnType<typeof setTimeout>> = {}
 
+// M-411 (03/12/2026): o valor dos campos que gravam ao sair (na grade, Valor e Custo do
+// lote; M-409). A resposta do campo de antes redesenha a tela, e o :value comum apagava
+// o que se digitava no seguinte.
+const vValor = {
+  getSSRProps: ({ value }: { value: unknown }) => ({ value: String(value ?? '') }), // o HTML do servidor
+  beforeMount(el: HTMLInputElement, { value }: { value: unknown }) {
+    el.value = String(value ?? '')
+  },
+  updated(el: HTMLInputElement, { value, oldValue }: { value: unknown; oldValue: unknown }) {
+    if (document.activeElement === el && el.value !== String(oldValue ?? '')) return
+    if (el.value !== String(value ?? '')) el.value = String(value ?? '')
+  },
+}
+
 function scheduleSaveCotacaoParam<K extends keyof CotacaoParams>(field: K, value: string) {
   // Aceita inputs em formato BR (vírgula) ou decimal puro.
   const normalized = String(value).replace(',', '.').trim()
@@ -1056,15 +1122,17 @@ function scheduleSaveCotacaoParam<K extends keyof CotacaoParams>(field: K, value
   if (n == null || !Number.isFinite(n)) return
   ;(cotacaoParams.value as any)[field] = n
   const key = `param_${String(field)}`
+  const qs = catQs() // M-411: o departamento de quando se digitou, não o de quando grava
   if (_cotacaoSaveTimers[key]) clearTimeout(_cotacaoSaveTimers[key])
   _cotacaoSaveTimers[key] = setTimeout(async () => {
     delete _cotacaoSaveTimers[key]
     try {
       const out = await api<CotacaoParams>(
-        `/api/importacao/cotacao/params?${catQs()}`,
+        `/api/importacao/cotacao/params?${qs}`,
         { method: 'PATCH', body: { [field]: n } },
       )
-      cotacaoParams.value = out
+      // M-411: só o campo que gravou (o seguinte pode estar esperando a vez dele).
+      cotacaoParams.value = { ...cotacaoParams.value, [field]: out[field] }
     } catch (e: any) {
       errorText.value = `Falha ao salvar ${String(field)}: ${e?.data?.detail?.code || 'erro'}`
     }
@@ -1382,13 +1450,33 @@ async function drenarDestinos() {
   }
 }
 
+// M-410 (03/12/2026): as gravações das células dos lotes (Quant, Valor e Custo) que
+// esperam os 0,4 s (a chave é a do saveTimers): a coluna que vai sair da tela grava
+// antes. Valor e Custo só entram aqui ao sair do campo: com o cursor nele, sai (só os
+// da grade: os campos do painel do lote têm o mesmo data-lote, e o painel continua).
+const celulasPendentes = new Map<string, { loteId: string; gravar: () => void }>()
+function adiarCelula(key: string, loteId: string, persistir: () => unknown) {
+  if (saveTimers[key]) clearTimeout(saveTimers[key])
+  const gravar = () => {
+    clearTimeout(saveTimers[key])
+    celulasPendentes.delete(key)
+    void persistir()
+  }
+  celulasPendentes.set(key, { loteId, gravar })
+  saveTimers[key] = setTimeout(gravar, 400)
+}
+function gravarCelulasDosLotes(ids: string[]) {
+  if (!ids.length || typeof document === 'undefined') return
+  const campo = document.activeElement as HTMLElement | null
+  if (campo?.dataset?.lote && ids.includes(campo.dataset.lote) && campo.closest('tr[data-produto]')) campo.blur()
+  for (const c of [...celulasPendentes.values()]) if (ids.includes(c.loteId)) c.gravar()
+}
+
 // ── Mala: lote item (qty cell) ────────────────────────────────────
 function scheduleLoteItem(prod: Product, loteId: string, qty: number) {
   // Optimistic local update of the dict the FE renders from.
   prod.lote_quantidades = { ...prod.lote_quantidades, [loteId]: qty }
-  const key = `item_${prod.id}_${loteId}`
-  if (saveTimers[key]) clearTimeout(saveTimers[key])
-  saveTimers[key] = setTimeout(() => { void persistLoteItem(prod, loteId, qty) }, 400)
+  adiarCelula(`item_${prod.id}_${loteId}`, loteId, () => persistLoteItem(prod, loteId, qty))
 }
 async function persistLoteItem(prod: Product, loteId: string, qty: number) {
   const key = `item_${prod.id}_${loteId}`
@@ -1463,9 +1551,9 @@ function scheduleLoteItemValor(prod: Product, loteId: string, raw: string, alvo?
   const novo = lido
   // Optimistic update.
   prod.lote_valores_usd = { ...(prod.lote_valores_usd || {}), [loteId]: novo }
+  if (alvo) alvo.value = textoValorLote(novo) // Enter: com o cursor ainda nele, o v-valor não escreve
   const key = `item_valor_${prod.id}_${loteId}`
-  if (saveTimers[key]) clearTimeout(saveTimers[key])
-  saveTimers[key] = setTimeout(async () => {
+  adiarCelula(key, loteId, async () => {
     delete saveTimers[key]
     const qty = prod.lote_quantidades?.[loteId] || 0
     try {
@@ -1480,7 +1568,7 @@ function scheduleLoteItemValor(prod: Product, loteId: string, raw: string, alvo?
     } catch (e: any) {
       errorText.value = `Falha ao salvar valor USD: ${e?.data?.detail?.code || 'erro'}`
     }
-  }, 400)
+  })
 }
 // Aba Importação Celular: custo BRL manual por (produto, lote) — usado
 // só em lotes sem taxa/frete (ex: i48, acessórios em massa). Persiste
@@ -1500,9 +1588,9 @@ function scheduleLoteItemCustoManual(prod: Product, loteId: string, raw: string,
   }
   const novo = lido
   prod.lote_custos_manuais = { ...(prod.lote_custos_manuais || {}), [loteId]: novo }
+  if (alvo) alvo.value = textoCustoManual(novo)
   const key = `item_custo_${prod.id}_${loteId}`
-  if (saveTimers[key]) clearTimeout(saveTimers[key])
-  saveTimers[key] = setTimeout(async () => {
+  adiarCelula(key, loteId, async () => {
     delete saveTimers[key]
     try {
       // O PATCH endpoint é por item_id, não por (lote, product). Precisamos
@@ -1528,7 +1616,7 @@ function scheduleLoteItemCustoManual(prod: Product, loteId: string, raw: string,
     } catch (e: any) {
       errorText.value = `Falha ao salvar custo manual: ${e?.data?.detail?.code || 'erro'}`
     }
-  }, 400)
+  })
 }
 // Aba Importação Celular: cache de variantes de SKU por item_id. Lazy
 // load no focus do dropdown (POR ITEM, porque o "prefixo base" muda
@@ -2052,10 +2140,17 @@ watch(tab, () => fecharPainelLote())
 </script>
 
 <template>
-  <div ref="raiz" class="space-y-3 p-4">
-    <!-- Selector top-level de categoria (Celular / Eletro / Mala — M-23).
-         M-240 (02/12/2026): abas no padrão do tema (.abas-padrao/.aba-padrao/
-         .aba-ativa, do globals.css); ícone e contador na letra da aba. -->
+  <!-- M-409 (03/12/2026): o enquadramento da Tabela de Preços (pages/pricing/[tab].vue):
+       sem recuo próprio, o título em cima e 16px entre as fileiras (20 depois do título).
+       Os −3px embaixo: a tabela na altura cheia (calc(100vh − 290px), em 268,5) passava
+       2,5px da janela com o recuo do <main>, e a página ganhava barra de rolagem. -->
+  <div ref="raiz" class="space-y-4 lg:-mb-[3px]">
+    <PageHeader title="Importação" />
+
+    <!-- Selector top-level de categoria (Celular / Eletro / Mala — M-23) e a aba Lote
+         (M-280: o resumo de todos os lotes, ?cat=lote, sem ser departamento). M-240
+         (02/12/2026): abas no padrão do tema (.abas-padrao/.aba-padrao/.aba-ativa, do
+         globals.css). M-409: sem símbolo e sem contagem. -->
     <div class="abas-padrao">
       <button
         v-for="cat in CATEGORIAS"
@@ -2065,13 +2160,8 @@ watch(tab, () => fecharPainelLote())
         :class="{ 'aba-ativa': !abaLote && categoria === cat.key }"
         @click="setCategoria(cat.key)"
       >
-        <component :is="cat.icon" class="size-4" />
-        {{ cat.label }} ({{ countByCategoria[cat.key] ?? 0 }})
+        {{ cat.label }}
       </button>
-      <!-- M-280 (02/12/2026): aba "Lote (14)", com ícone de caixa, à direita de
-           Mala e igual às outras: o resumo de todos os lotes (?cat=lote, sem ser
-           departamento). O número é o totais.lotes do resumo; sem número se a
-           leitura falhar. -->
       <button
         type="button"
         class="aba-padrao"
@@ -2079,37 +2169,32 @@ watch(tab, () => fecharPainelLote())
         data-aba="lote"
         @click="abrirAbaLote"
       >
-        <Package class="size-4" />
-        Lote<template v-if="totalLotes != null"> ({{ totalLotes }})</template>
+        Lote
       </button>
     </div>
 
-    <!-- M-280 (02/12/2026): com a aba Lote aberta, só ela (título "Lote", barra e
-         tabela, em components/ImportacaoLotes.vue): sem sub-abas, sem "+ Criar
-         lote" e sem nada do departamento. Ela devolve o número da aba (`total`). -->
+    <!-- M-280 (02/12/2026): com a aba Lote aberta, só ela (barra e tabela, em
+         components/ImportacaoLotes.vue): sem sub-abas, sem "+ Criar lote" e sem
+         nada do departamento. Ela devolve quantos lotes há (`total`). -->
     <ImportacaoLotes v-if="abaLote" @total="(n: number | null) => (totalLotes = n)" />
 
     <template v-else>
-    <!-- Header + tab nav. M-240 (02/12/2026): título 22px/600 e as sub-abas
-         no padrão do tema, sem o fundo cinza em volta. -->
-    <div class="flex flex-wrap items-center gap-3">
-      <h1 class="text-[22px] font-semibold">Importação</h1>
-      <div class="abas-padrao">
-        <button
-          v-for="t in availableSubtabs"
-          :key="t"
-          type="button"
-          class="aba-padrao"
-          :class="{ 'aba-ativa': tab === t }"
-          @click="tab = t"
-        >
-          {{ subtabLabel(t) }}
-        </button>
-      </div>
-      <!-- M-279 (02/12/2026): o Recarregar saiu de todas as sub-abas; a tela
-           se relê sozinha a cada 60 s (releituraAutomatica). M-281 (02/12/2026):
-           o "Exportar lote…" e o "Excel" do alto saíram de todas as sub-abas:
-           viraram o Excel ▾ da barra da sub-aba Importação. -->
+    <!-- As sub-abas, no padrão do tema (M-240, 02/12/2026), numa fileira só delas
+         (M-409: o título subiu). M-279 (02/12/2026): o Recarregar saiu de todas; a
+         tela se relê sozinha a cada 60 s (releituraAutomatica). M-281 (02/12/2026):
+         o "Exportar lote…" e o "Excel" do alto viraram o Excel ▾ da barra da
+         sub-aba Importação. -->
+    <div class="abas-padrao">
+      <button
+        v-for="t in availableSubtabs"
+        :key="t"
+        type="button"
+        class="aba-padrao"
+        :class="{ 'aba-ativa': tab === t }"
+        @click="tab = t"
+      >
+        {{ subtabLabel(t) }}
+      </button>
     </div>
 
     <!-- 02/12/2026: o aviso some quando a tela se relê inteira (releituraAutomatica)
@@ -2129,16 +2214,17 @@ watch(tab, () => fecharPainelLote())
     </div>
 
     <!-- ─── TAB MALA ─────────────────────────────────────────────── -->
-    <div v-if="tab === 'mala'" class="space-y-2">
+    <div v-if="tab === 'mala'" class="space-y-[13px]">
       <!-- Barra (M-281, 02/12/2026), sem a moldura cinza de antes, no padrão da
-           Tabela de Preços (tudo com 28px): [Buscar por SKU ou nome...] (300px)
-           [Estoque ▾] [Layout ▾] [Excel ▾] "Reposição [N] dias" "68 produtos · 3
-           lotes" (os à vista) e, à direita, [+ Criar lote] (quem edita). Em tela
-           estreita, quebra a linha. Saíram "mostrar lotes fechados" (é a caixinha
-           "Lotes fechados" do Layout) e o "reposição:" (é o "Filtrar" da
-           Reposição no Layout). Botão com filtro ligado: cheio na cor do tema. -->
+           Tabela de Preços (tudo com 28px): [Buscar por SKU ou nome...] (384px; em
+           tela menor, a largura que couber) [Estoque ▾] [Layout ▾] [Excel ▾]
+           "Reposição [N] dias" [+ Criar lote] (quem edita) e "68 produtos · 4 lotes"
+           (os à vista), tudo da esquerda, com 8px (M-409, 03/12/2026). Não cabendo,
+           quebra a linha. Saíram "mostrar lotes fechados" (é a caixinha "Lotes
+           fechados" do Layout) e o "reposição:" (é o "Filtrar" da Reposição no
+           Layout). Botão com filtro ligado: cheio na cor do tema. -->
       <div class="flex flex-wrap items-center gap-2" data-barra-importacao>
-        <div class="relative w-[300px] max-w-full">
+        <div class="relative flex-1 min-w-[200px] max-w-sm">
           <Search class="absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
           <input
             v-model="search"
@@ -2184,7 +2270,8 @@ watch(tab, () => fecharPainelLote())
         <!-- Layout ▾: as caixinhas das colunas (lembradas neste navegador) e o
              "Filtrar" de cada uma, menos Código e Lotes fechados; a caixa do
              filtro abre logo abaixo e várias podem ficar abertas (o menu rola
-             por dentro). No visual do Layout do Estoque › Produtos. -->
+             por dentro). No visual do Layout do Estoque › Produtos. M-410: no
+             "Lote", o nome também abre e fecha a caixa (só a caixinha marca). -->
         <PopoverRoot :open="menuLayoutAberto" @update:open="(v: boolean) => (menuLayoutAberto = v)">
           <PopoverTrigger as-child>
             <button
@@ -2207,7 +2294,7 @@ watch(tab, () => fecharPainelLote())
               :collision-padding="8"
               data-menu-layout
               class="z-[70] w-64 max-w-[calc(100vw-16px)] overflow-y-auto rounded-md border bg-background p-2 shadow-lg"
-              style="max-height: max(240px, calc(100vh - 120px))"
+              style="max-height: max(240px, var(--reka-popover-content-available-height))"
             >
               <div class="flex h-6 items-center gap-2 px-1 text-xs">
                 <button type="button" class="text-primary hover:underline" data-acao="layout-marcar-todas" @click="marcarColunasLayout(true)">Marcar todas</button>
@@ -2217,16 +2304,25 @@ watch(tab, () => fecharPainelLote())
               <div class="border-t pt-1">
                 <template v-for="c in COLUNAS_LAYOUT" :key="c.chave">
                   <div class="flex h-6 items-center gap-2 rounded px-1 text-xs hover:bg-muted/50" :data-layout-item="c.chave">
-                    <label class="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                    <component :is="c.chave === 'lote' ? 'div' : 'label'" class="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
                       <input
                         type="checkbox"
                         class="size-4 shrink-0 accent-primary"
                         :checked="mostraColuna(c.chave)"
+                        :aria-label="c.chave === 'lote' ? c.rotulo : undefined"
                         :data-campo="`layout-${c.chave}`"
                         @change="mostrarColuna(c.chave, ($event.target as HTMLInputElement).checked)"
                       />
-                      <span class="truncate">{{ c.rotulo }}</span>
-                    </label>
+                      <button
+                        v-if="c.chave === 'lote'"
+                        type="button"
+                        class="flex-1 truncate text-left"
+                        data-nome-lote
+                        :aria-expanded="filtroAberto('lote') ? 'true' : 'false'"
+                        @click="alternarFiltroAberto('lote')"
+                      >{{ c.rotulo }}</button>
+                      <span v-else class="truncate">{{ c.rotulo }}</span>
+                    </component>
                     <button
                       v-if="c.filtro"
                       type="button"
@@ -2250,6 +2346,7 @@ watch(tab, () => fecharPainelLote())
                       :opcoes="opcoesDoFiltro(c.filtro)"
                       :desmarcadas="desmarcadasDe(c.filtro)"
                       :placeholder-busca="placeholderDe(c.filtro)"
+                      :vazio="c.filtro === 'lote' ? SEM_LOTE_ABERTO : undefined"
                       @update:desmarcadas="(v: string[]) => definirDesmarcadas(c.filtro!, v)"
                     />
                     <!-- Custo e 30d: Igual a (já marcado), Maior que ou Menor que e
@@ -2327,22 +2424,22 @@ watch(tab, () => fecharPainelLote())
                 />
                 A lista como está na tela
               </label>
-              <label class="flex h-6 items-center gap-2 rounded px-1 text-xs hover:bg-muted/50" :class="visibleLotes.length ? 'cursor-pointer' : 'cursor-not-allowed text-muted-foreground'">
+              <label class="flex h-6 items-center gap-2 rounded px-1 text-xs hover:bg-muted/50" :class="lotesNaTela.length ? 'cursor-pointer' : 'cursor-not-allowed text-muted-foreground'">
                 <input
                   type="radio"
                   class="size-4 shrink-0 accent-primary"
                   name="importacao-excel-modo"
                   value="lote"
                   :checked="excelModo === 'lote'"
-                  :disabled="!visibleLotes.length"
+                  :disabled="!lotesNaTela.length"
                   data-excel-modo="lote"
                   @change="excelModo = 'lote'"
                 />
                 Um lote
               </label>
-              <div v-if="visibleLotes.length" class="ml-6 max-h-48 overflow-y-auto" role="radiogroup" aria-label="Lote">
+              <div v-if="lotesNaTela.length" class="ml-6 max-h-48 overflow-y-auto" role="radiogroup" aria-label="Lote">
                 <label
-                  v-for="l in visibleLotes"
+                  v-for="l in lotesNaTela"
                   :key="`excel-${l.id}`"
                   class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 text-xs hover:bg-muted/50"
                 >
@@ -2385,39 +2482,38 @@ watch(tab, () => fecharPainelLote())
           <input
             type="number"
             min="0"
-            class="h-7 w-16 border rounded px-2 text-right bg-background"
+            class="campo-barra h-7 w-14 border rounded px-2 text-center bg-background"
             v-model.number="config.tempo_reposicao"
             :disabled="!canEdit"
             @change="saveConfig('tempo_reposicao')"
           />
           <span class="text-muted-foreground">dias</span>
         </label>
-        <span class="text-xs text-muted-foreground" data-contagem>{{ textoContagem(filteredProducts.length, visibleLotes.length) }}</span>
         <!-- M-279 (02/12/2026): o "+ Criar produto" saiu (as linhas vêm do Estoque). -->
         <button
           v-if="canEdit"
           type="button"
-          class="btn btn-sm btn-primary h-7 py-0 ml-auto"
+          class="btn btn-sm btn-primary h-7 py-0"
           data-acao="criar-lote"
           @click="addLote"
         >
           <Plus class="h-4 w-4 mr-1" /> Criar lote
         </button>
+        <span class="text-xs text-muted-foreground" data-contagem>{{ textoContagem(filteredProducts.length, lotesNaTela.length) }}</span>
       </div>
 
-      <!-- max-height + overflow:auto cria um container de scroll próprio
-           pra tabela. Sem isso, position:sticky nas células do cabeçalho
-           não tem âncora (overflow-x:auto sozinho não estabelece um
-           contexto de scroll vertical funcional). 100vh − 220px deixa
-           espaço pro header da página + barra de parâmetros.
+      <!-- A tabela rola por dentro da moldura (altura máxima em .grade-e-painel, a
+           partir de 1024px de largura; M-409), com o cabeçalho e a Descrição
+           parados (position: sticky precisa da rolagem vertical aqui). Em tela
+           estreita, quem rola é a página.
            M-240 (02/12/2026): tabela no padrão do tema (.tabela-padrao) e uma
            moldura só, a de fora (0,75px, raio 4px).
            M-275 (02/12/2026): a grade e o painel do lote lado a lado
            (.grade-e-painel): aberto, a grade encolhe e o painel (318px) fica à
            direita; em tela estreita, o painel fica por cima da grade. -->
       <div class="grade-e-painel">
-      <div class="border-[0.75px] rounded overflow-auto" style="max-height: calc(100vh - 220px)">
-        <table class="tabela-padrao grid-table estoque-grid text-xs border-collapse">
+      <div class="border-[0.75px] rounded overflow-auto">
+        <table class="tabela-padrao grid-table estoque-grid text-xs border-collapse" :class="{ 'grade-justa': gradeJusta }">
           <thead class="thead-sticky">
             <!-- M-279 (02/12/2026): cabeçalho em 2 linhas, sem traço entre elas
                  (a regra da M-268 no globals.css: o traço de dentro do cabeçalho
@@ -2428,8 +2524,9 @@ watch(tab, () => fecharPainelLote())
                  Valor | Custo (Celular) ou Quant | Total (Eletro e Mala). Sem
                  lote, uma linha só. DI, Abertura…Adicional, Fechar, a lixeira e o
                  selo do lote saíram: estão no painel. Só a Descrição gruda ao
-                 rolar para o lado (z-30: por cima das outras do cabeçalho). -->
-            <tr :class="visibleLotes.length ? 'cab-1' : 'cab-unica'">
+                 rolar para o lado (z-30: por cima das outras do cabeçalho).
+                 M-409: o título "Descrição" à esquerda, em cima do texto. -->
+            <tr :class="lotesNaTela.length ? 'cab-1' : 'cab-unica'">
               <!-- M-281: só as colunas que o Layout deixa à vista. -->
               <th
                 v-for="col in colunasEsquerdaVisiveis"
@@ -2445,10 +2542,10 @@ watch(tab, () => fecharPainelLote())
                    produto (migration 0226), digitado à mão, depois da DUIMP:
                    usado pelo faturador com "NCM do produto de importação".
                    As duas como hoje, até o pedido que as tira. -->
-              <th :rowspan="rowspanCabecalho" class="col-head" style="min-width: 140px">DUIMP</th>
-              <th :rowspan="rowspanCabecalho" class="col-head" style="min-width: 76px">NCM</th>
+              <th :rowspan="rowspanCabecalho" class="col-head" :style="larguraColuna(140)">DUIMP</th>
+              <th :rowspan="rowspanCabecalho" class="col-head" :style="larguraColuna(76)">NCM</th>
               <th
-                v-for="lote in visibleLotes"
+                v-for="lote in lotesNaTela"
                 :key="`lote-nome-${lote.id}`"
                 :colspan="isCelular ? 3 : 2"
                 class="lote-nome lote-inicio"
@@ -2464,9 +2561,9 @@ watch(tab, () => fecharPainelLote())
                 >{{ lote.nome }}</button>
               </th>
             </tr>
-            <tr v-if="visibleLotes.length" class="cab-2">
+            <tr v-if="lotesNaTela.length" class="cab-2">
               <!-- Sub-cabeçalho de cada lote, em cima das células do corpo. -->
-              <template v-for="lote in visibleLotes" :key="`lote-rh-${lote.id}`">
+              <template v-for="lote in lotesNaTela" :key="`lote-rh-${lote.id}`">
                 <th class="col-quant lote-inicio">Quant</th>
                 <template v-if="isCelular">
                   <th class="col-valor">Valor</th>
@@ -2509,12 +2606,12 @@ watch(tab, () => fecharPainelLote())
                  Descrição) só com a caixinha dela marcada no Layout. -->
             <tr v-for="row in filteredProducts" :key="row.id" :data-produto="row.id">
               <td class="col-descricao sticky left-0 bg-background z-10" :style="larguraColuna(230)" :title="row.nome_estoque || undefined">
-                <div class="texto-corte" :style="corteColuna(230)">{{ descricaoDaLinha(row) || '—' }}</div>
+                <div class="texto-corte">{{ descricaoDaLinha(row) || '—' }}</div>
               </td>
-              <td v-if="mostraColuna('produto_modelo')"><div class="texto-corte" :style="corteColuna(92)" :title="row.produto_modelo || undefined">{{ row.produto_modelo || '—' }}</div></td>
-              <td v-if="mostraColuna('produto_modelo_fabricante')"><div class="texto-corte" :style="corteColuna(112)" :title="row.produto_modelo_fabricante || undefined">{{ row.produto_modelo_fabricante || '—' }}</div></td>
-              <td v-if="mostraColuna('cor')"><div class="texto-corte" :style="corteColuna(92)" :title="row.cor || undefined">{{ row.cor || '—' }}</div></td>
-              <td v-if="mostraColuna('codigo')"><div class="texto-corte" :style="corteColuna(84)" :title="row.codigo_estoque || undefined">{{ row.codigo_estoque || '—' }}</div></td>
+              <td v-if="mostraColuna('produto_modelo')"><div class="texto-corte" :title="row.produto_modelo || undefined">{{ row.produto_modelo || '—' }}</div></td>
+              <td v-if="mostraColuna('produto_modelo_fabricante')"><div class="texto-corte" :title="row.produto_modelo_fabricante || undefined">{{ row.produto_modelo_fabricante || '—' }}</div></td>
+              <td v-if="mostraColuna('cor')"><div class="texto-corte" :title="row.cor || undefined">{{ row.cor || '—' }}</div></td>
+              <td v-if="mostraColuna('codigo')"><div class="texto-corte" :title="row.codigo_estoque || undefined">{{ row.codigo_estoque || '—' }}</div></td>
               <td v-if="mostraColuna('custo')" class="whitespace-nowrap">{{ textoCusto(row) }}</td>
               <!-- Estoque e 30d vêm da API, só leitura: Estoque = o do código
                    (no Celular, a soma das tags — o balão lista cada uma); 30d =
@@ -2534,7 +2631,7 @@ watch(tab, () => fecharPainelLote())
                    sub-headers. Mala: 2 cells (quant + total). Celular:
                    3 cells (quant + valor USD editável + custo BRL
                    computed via custoBRL(prod, lote)). -->
-              <template v-for="lote in visibleLotes" :key="`cell-${row.id}-${lote.id}`">
+              <template v-for="lote in lotesNaTela" :key="`cell-${row.id}-${lote.id}`">
                 <td class="lote-quant-cell lote-inicio">
                   <div class="quant-cell-wrap">
                     <input
@@ -2572,8 +2669,8 @@ watch(tab, () => fecharPainelLote())
                   <!-- Valor (US$) no formato pt-BR ("90,00"); grava ao sair. -->
                   <td>
                     <input
-                      inputmode="decimal" class="cell-input"
-                      :value="textoValorLote(row.lote_valores_usd?.[lote.id])"
+                      v-valor="textoValorLote(row.lote_valores_usd?.[lote.id])"
+                      inputmode="decimal" class="cell-input" :data-lote="lote.id"
                       :disabled="!canEdit"
                       @change="(e) => scheduleLoteItemValor(row, lote.id, (e.target as HTMLInputElement).value, e.target as HTMLInputElement)"
                     />
@@ -2588,9 +2685,9 @@ watch(tab, () => fecharPainelLote())
                   </td>
                   <td v-else>
                     <input
+                      v-valor="textoCustoManual(row.lote_custos_manuais?.[lote.id])"
                       inputmode="decimal"
-                      class="cell-input" placeholder="0,00"
-                      :value="textoCustoManual(row.lote_custos_manuais?.[lote.id])"
+                      class="cell-input" placeholder="0,00" :data-lote="lote.id"
                       :disabled="!canEdit"
                       @change="(e) => scheduleLoteItemCustoManual(row, lote.id, (e.target as HTMLInputElement).value, e.target as HTMLInputElement)"
                     />
@@ -2624,11 +2721,17 @@ watch(tab, () => fecharPainelLote())
     </div>
 
     <!-- ─── TAB RESUMO ───────────────────────────────────────────── -->
-    <div v-if="tab === 'resumo'" class="space-y-2">
-      <div class="flex items-center gap-2">
-        <button v-if="canEdit" class="inline-flex items-center gap-1 rounded-md bg-primary text-primary-foreground px-3 py-1 text-sm hover:opacity-90"
-          @click="addingResumo = !addingResumo">
-          <Plus class="size-3" /> Incluir lançamento
+    <!-- M-411 (03/12/2026): Resumo, Cotação e Frete com a barra (28px, da esquerda) e a
+         tabela (.moldura-aba) no lugar das da sub-aba Importação. -->
+    <div v-if="tab === 'resumo'" class="space-y-[13px]">
+      <div class="flex min-h-[28px] flex-wrap items-center gap-2" data-barra="resumo">
+        <button
+          v-if="canEdit"
+          type="button"
+          class="btn btn-sm btn-primary h-7 py-0"
+          @click="addingResumo = !addingResumo"
+        >
+          <Plus class="h-4 w-4 mr-1" /> Incluir lançamento
         </button>
         <span class="text-xs text-muted-foreground">{{ resumo.items.length }} lançamento(s)</span>
       </div>
@@ -2648,26 +2751,26 @@ watch(tab, () => fecharPainelLote())
 
       <!-- M-240 (02/12/2026): .tabela-padrao (cabeçalho na cor do tema, célula
            branca 12px/400, sem listra nem linha vertical) e uma moldura só.
-           Tudo no centro; Obs (texto comprido) à esquerda; negrito só no Total. -->
-      <div class="border-[0.75px] rounded overflow-x-auto">
+           Tudo no centro, menos a Data (1ª coluna); negrito só no Total. -->
+      <div class="moldura-aba border-[0.75px] rounded overflow-auto">
         <table class="tabela-padrao grid-table w-full text-xs border-collapse">
-          <thead>
+          <thead class="thead-sticky">
             <tr>
-              <th class="text-center w-32">Data</th>
+              <th class="w-32">Data</th>
               <th class="w-28">Lote</th>
               <th class="w-40">Saldo (R$)</th>
-              <th class="text-left">Obs</th>
+              <th>Obs</th>
               <th v-if="canDelete" class="w-8"></th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="row in resumo.items" :key="row.id">
-              <td class="text-center">{{ row.data }}</td>
+              <td>{{ textoData(row.data) }}</td>
               <td>{{ row.lote_nome || '—' }}</td>
               <td class="whitespace-nowrap" :class="Number(row.saldo) < 0 ? 'text-emerald-700' : ''">
                 {{ fmtMoney(row.saldo) }}
               </td>
-              <td class="text-left">{{ row.obs || '' }}</td>
+              <td>{{ row.obs || '—' }}</td>
               <td v-if="canDelete">
                 <button class="text-muted-foreground hover:text-destructive" @click="removeResumo(row)">
                   <Trash2 class="size-3" />
@@ -2677,7 +2780,7 @@ watch(tab, () => fecharPainelLote())
           </tbody>
           <tfoot>
             <tr class="font-semibold">
-              <td colspan="2" class="text-center">Total</td>
+              <td colspan="2">Total</td>
               <td class="whitespace-nowrap">{{ fmtMoney(resumo.total) }}</td>
               <td :colspan="canDelete ? 2 : 1"></td>
             </tr>
@@ -2695,35 +2798,37 @@ watch(tab, () => fecharPainelLote())
          Coluna fixa de produto à esquerda (rowspan=6). Per-célula upsert
          direto (PUT /cotacao/valores) — célula vazia em todos os 3 campos
          é deletada server-side. -->
-    <div v-if="tab === 'cotacao' && categoria !== 'celular'" class="space-y-2">
-      <div class="flex flex-wrap items-center gap-2 bg-muted/30 border rounded-md px-3 py-2 text-xs">
-        <span class="text-muted-foreground">
-          {{ cotacao.produtos.length }} produto(s) · {{ cotacao.fabricantes.length }} fabricante(s)
-        </span>
+    <div v-if="tab === 'cotacao' && categoria !== 'celular'" class="space-y-[13px]">
+      <div class="flex min-h-[28px] flex-wrap items-center gap-2" data-barra="cotacao">
         <button
           v-if="canEdit"
-          class="ml-auto inline-flex items-center gap-1 rounded-md bg-primary text-primary-foreground px-2.5 py-1 hover:opacity-90 disabled:opacity-50"
+          type="button"
+          class="btn btn-sm btn-primary h-7 py-0"
           :disabled="addingCotProd"
           @click="addCotProduto"
         >
-          <Plus class="size-3" /> Incluir Produto
+          <Plus class="h-4 w-4 mr-1" /> Incluir Produto
         </button>
         <button
           v-if="canEdit"
-          class="inline-flex items-center gap-1 rounded-md border px-2.5 py-1 hover:bg-muted disabled:opacity-50"
+          type="button"
+          class="btn btn-sm h-7 py-0"
           :disabled="addingCotFab"
           @click="addCotFabricante"
         >
-          <Plus class="size-3" /> Criar Fabricante
+          <Plus class="h-4 w-4 mr-1" /> Criar Fabricante
         </button>
+        <span class="text-xs text-muted-foreground">
+          {{ cotacao.produtos.length }} produto(s) · {{ cotacao.fabricantes.length }} fabricante(s)
+        </span>
       </div>
 
       <!-- M-240 (02/12/2026): .tabela-padrao e uma moldura só; sem border-l
            por fabricante (o começo de cada um é marcado por 16px de espaço,
            .fab-inicio); nome do fabricante sem maiúsculas forçadas. -->
-      <div class="border-[0.75px] rounded overflow-x-auto">
+      <div class="moldura-aba border-[0.75px] rounded overflow-auto">
         <table class="tabela-padrao cot-table text-xs border-collapse">
-          <thead>
+          <thead class="thead-sticky">
             <!-- Row 1: nome do fabricante -->
             <tr>
               <th rowspan="6" class="cot-prod-head">Produto</th>
@@ -2753,7 +2858,7 @@ watch(tab, () => fecharPainelLote())
             <!-- Rows 2..5: obs1..obs4 -->
             <tr v-for="i in 4" :key="`obs-row-${i}`">
               <template v-for="fab in cotacao.fabricantes" :key="`fab-obs${i}-${fab.id}`">
-                <td colspan="3" class="cot-fab-obs fab-inicio text-left">
+                <td colspan="3" class="cot-fab-obs fab-inicio">
                   <input
                     class="cot-input"
                     :value="(fab as any)[`obs${i}`] ?? ''"
@@ -2835,63 +2940,67 @@ watch(tab, () => fecharPainelLote())
          Pra celular, calcula previsto = usd*(1+frete)*câmbio + adic
          em tempo real, sem persistir. Params globais editáveis no
          topo + tabela 115 produtos com 3 inputs por linha. -->
-    <div v-if="tab === 'cotacao' && categoria === 'celular'" class="space-y-3">
-      <div class="border rounded-md p-3 bg-muted/30 text-xs">
-        <div class="text-[10px] uppercase tracking-wide text-muted-foreground mb-2 font-semibold">
-          Parâmetros da fórmula (salvam ao sair do campo)
-        </div>
-        <div class="grid grid-cols-2 md:grid-cols-5 gap-3">
-          <label class="flex flex-col gap-1">
-            <span class="text-[10px] text-muted-foreground">Taxa USD→BRL</span>
-            <input
-              type="number" step="0.0001" min="0"
-              class="h-7 border rounded px-2 bg-background text-right"
-              :value="cotacaoParams.taxa_cambio" :disabled="!canEdit"
-              @change="(e) => scheduleSaveCotacaoParam('taxa_cambio', (e.target as HTMLInputElement).value)"
-            />
-          </label>
-          <label class="flex flex-col gap-1">
-            <span class="text-[10px] text-muted-foreground">Adicional (R$)</span>
-            <input
-              type="number" step="0.01" min="0"
-              class="h-7 border rounded px-2 bg-background text-right"
-              :value="cotacaoParams.adicional" :disabled="!canEdit"
-              @change="(e) => scheduleSaveCotacaoParam('adicional', (e.target as HTMLInputElement).value)"
-            />
-          </label>
-          <label class="flex flex-col gap-1">
-            <span class="text-[10px] text-muted-foreground">Frete regular (0–1)</span>
-            <input
-              type="number" step="0.0001" min="0" max="1"
-              class="h-7 border rounded px-2 bg-background text-right"
-              :value="cotacaoParams.frete_regular_pct" :disabled="!canEdit"
-              @change="(e) => scheduleSaveCotacaoParam('frete_regular_pct', (e.target as HTMLInputElement).value)"
-            />
-          </label>
-          <label class="flex flex-col gap-1">
-            <span class="text-[10px] text-muted-foreground">Frete swap (0–1)</span>
-            <input
-              type="number" step="0.0001" min="0" max="1"
-              class="h-7 border rounded px-2 bg-background text-right"
-              :value="cotacaoParams.frete_swap_pct" :disabled="!canEdit"
-              @change="(e) => scheduleSaveCotacaoParam('frete_swap_pct', (e.target as HTMLInputElement).value)"
-            />
-          </label>
-          <label class="flex flex-col gap-1">
-            <span class="text-[10px] text-muted-foreground">Frete acessórios (0–1)</span>
-            <input
-              type="number" step="0.0001" min="0" max="1"
-              class="h-7 border rounded px-2 bg-background text-right"
-              :value="cotacaoParams.frete_acessorios_pct" :disabled="!canEdit"
-              @change="(e) => scheduleSaveCotacaoParam('frete_acessorios_pct', (e.target as HTMLInputElement).value)"
-            />
-          </label>
-        </div>
+    <div v-if="tab === 'cotacao' && categoria === 'celular'" class="space-y-[13px]">
+      <div
+        class="flex min-h-[28px] flex-wrap items-center gap-2"
+        data-barra="cotacao"
+        title="Parâmetros da fórmula (salvam ao sair do campo)"
+      >
+        <label class="inline-flex items-center gap-1 text-xs">
+          <span class="text-muted-foreground">Taxa USD→BRL</span>
+          <input
+            v-valor="cotacaoParams.taxa_cambio"
+            type="number" step="0.0001" min="0"
+            class="campo-barra h-7 w-[72px] border rounded px-2 text-center bg-background"
+            :disabled="!canEdit"
+            @change="(e) => scheduleSaveCotacaoParam('taxa_cambio', (e.target as HTMLInputElement).value)"
+          />
+        </label>
+        <label class="inline-flex items-center gap-1 text-xs">
+          <span class="text-muted-foreground">Adicional (R$)</span>
+          <input
+            v-valor="cotacaoParams.adicional"
+            type="number" step="0.01" min="0"
+            class="campo-barra h-7 w-[72px] border rounded px-2 text-center bg-background"
+            :disabled="!canEdit"
+            @change="(e) => scheduleSaveCotacaoParam('adicional', (e.target as HTMLInputElement).value)"
+          />
+        </label>
+        <label class="inline-flex items-center gap-1 text-xs">
+          <span class="text-muted-foreground">Frete regular (0–1)</span>
+          <input
+            v-valor="cotacaoParams.frete_regular_pct"
+            type="number" step="0.0001" min="0" max="1"
+            class="campo-barra h-7 w-[72px] border rounded px-2 text-center bg-background"
+            :disabled="!canEdit"
+            @change="(e) => scheduleSaveCotacaoParam('frete_regular_pct', (e.target as HTMLInputElement).value)"
+          />
+        </label>
+        <label class="inline-flex items-center gap-1 text-xs">
+          <span class="text-muted-foreground">Frete swap (0–1)</span>
+          <input
+            v-valor="cotacaoParams.frete_swap_pct"
+            type="number" step="0.0001" min="0" max="1"
+            class="campo-barra h-7 w-[72px] border rounded px-2 text-center bg-background"
+            :disabled="!canEdit"
+            @change="(e) => scheduleSaveCotacaoParam('frete_swap_pct', (e.target as HTMLInputElement).value)"
+          />
+        </label>
+        <label class="inline-flex items-center gap-1 text-xs">
+          <span class="text-muted-foreground">Frete acessórios (0–1)</span>
+          <input
+            v-valor="cotacaoParams.frete_acessorios_pct"
+            type="number" step="0.0001" min="0" max="1"
+            class="campo-barra h-7 w-[72px] border rounded px-2 text-center bg-background"
+            :disabled="!canEdit"
+            @change="(e) => scheduleSaveCotacaoParam('frete_acessorios_pct', (e.target as HTMLInputElement).value)"
+          />
+        </label>
       </div>
 
       <!-- M-240 (02/12/2026): .tabela-padrao e uma moldura só; tudo no centro,
            menos o Produto (1ª coluna); campos como texto. -->
-      <div class="border-[0.75px] rounded overflow-auto" style="max-height: calc(100vh - 320px)">
+      <div class="moldura-aba border-[0.75px] rounded overflow-auto">
         <table class="tabela-padrao grid-table w-full text-xs border-collapse">
           <thead class="thead-sticky">
             <tr>
@@ -2913,18 +3022,18 @@ watch(tab, () => fecharPainelLote())
             </tr>
             <tr v-for="prod in products" :key="prod.id">
               <td>{{ prod.modelo_bling || '—' }}</td>
-              <td>{{ prod.sku }}</td>
+              <td>{{ prod.sku || '—' }}</td>
               <td>
                 <input
-                  type="number" step="0.01" class="cell-input"
-                  :value="prod.valor_brl_realizado ?? ''" :disabled="!canEdit"
+                  v-valor="prod.valor_brl_realizado"
+                  type="number" step="0.01" class="cell-input" :disabled="!canEdit"
                   @change="(e) => scheduleSaveCotacaoProduto(prod, 'valor_brl_realizado', (e.target as HTMLInputElement).value)"
                 />
               </td>
               <td>
                 <input
-                  type="number" step="0.01" class="cell-input"
-                  :value="prod.valor_usd ?? ''" :disabled="!canEdit"
+                  v-valor="prod.valor_usd"
+                  type="number" step="0.01" class="cell-input" :disabled="!canEdit"
                   @change="(e) => scheduleSaveCotacaoProduto(prod, 'valor_usd', (e.target as HTMLInputElement).value)"
                 />
               </td>
@@ -2958,7 +3067,7 @@ watch(tab, () => fecharPainelLote())
          Agrega items dos lotes + ajustes manuais. `valor_unit` e
          `frete_pct` derivam de ImportProduct (aba Cotação) — não há
          input por linha aqui exceto o checkbox `pago`. -->
-    <div v-if="tab === 'frete' && categoria === 'celular'" class="space-y-3">
+    <div v-if="tab === 'frete' && categoria === 'celular'" class="space-y-[13px]">
       <!-- Cards de resumo no topo. -->
       <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
         <div class="border rounded-md p-3 bg-amber-50 dark:bg-amber-900/20">
@@ -2978,7 +3087,7 @@ watch(tab, () => fecharPainelLote())
       </div>
 
       <!-- Filtros + botão de ajuste. -->
-      <div class="flex flex-wrap items-center gap-2 bg-muted/30 border rounded-md px-3 py-2 text-xs">
+      <div class="flex min-h-[28px] flex-wrap items-center gap-2 text-xs" data-barra="frete">
         <label class="inline-flex items-center gap-1">
           <span class="text-muted-foreground">Transportadora:</span>
           <select
@@ -2989,22 +3098,23 @@ watch(tab, () => fecharPainelLote())
             <option v-for="t in frete.transportadoras" :key="t" :value="t">{{ t }}</option>
           </select>
         </label>
-        <label class="inline-flex items-center gap-1 ml-2">
+        <label class="inline-flex items-center gap-1">
           <input type="checkbox" class="accent-primary" v-model="freteOcultaPagos" @change="reloadFrete" />
           <span>oculta pagos</span>
         </label>
         <button
           v-if="canEdit"
-          class="ml-auto inline-flex items-center gap-1 rounded-md bg-primary text-primary-foreground px-2.5 py-1 hover:opacity-90"
+          type="button"
+          class="btn btn-sm btn-primary h-7 py-0"
           @click="openCreateAjuste"
         >
-          <Plus class="size-3" /> Ajuste manual
+          <Plus class="h-4 w-4 mr-1" /> Ajuste manual
         </button>
       </div>
 
       <!-- M-240 (02/12/2026): .tabela-padrao e uma moldura só; tudo no centro,
-           menos Transportadora (1ª coluna, nome) e Modelo (texto comprido). -->
-      <div class="border-[0.75px] rounded overflow-auto" style="max-height: calc(100vh - 360px)">
+           menos Transportadora (1ª coluna). -->
+      <div class="moldura-aba moldura-frete border-[0.75px] rounded overflow-auto">
         <table class="tabela-padrao grid-table w-full text-xs border-collapse">
           <thead class="thead-sticky">
             <tr>
@@ -3012,7 +3122,7 @@ watch(tab, () => fecharPainelLote())
               <th>Lote</th>
               <th>Abertura</th>
               <th>Fechamento</th>
-              <th class="text-left">Modelo</th>
+              <th>Modelo</th>
               <th>Qtd</th>
               <th>Valor unit. (US$)</th>
               <th>Total (US$)</th>
@@ -3036,9 +3146,9 @@ watch(tab, () => fecharPainelLote())
             <tr v-for="r in frete.rows" :key="`${r.kind}-${r.id}`">
               <td>{{ r.transportadora || '—' }}</td>
               <td>{{ r.lote_nome || (r.kind === 'ajuste' ? '(ajuste)' : '—') }}</td>
-              <td>{{ r.abertura || '—' }}</td>
-              <td>{{ r.fechamento || (r.kind === 'item' ? 'Pendente' : '—') }}</td>
-              <td class="text-left">
+              <td>{{ textoData(r.abertura) }}</td>
+              <td>{{ r.kind === 'item' && !r.fechamento ? 'Pendente' : textoData(r.fechamento) }}</td>
+              <td>
                 <span v-if="r.modelo_bling">{{ r.modelo_bling }}</span>
                 <span v-else>{{ r.obs || '(sem modelo)' }}</span>
               </td>
@@ -3046,7 +3156,7 @@ watch(tab, () => fecharPainelLote())
               <td class="whitespace-nowrap">{{ r.valor_unit == null ? '—' : fmtUsd(r.valor_unit) }}</td>
               <td class="whitespace-nowrap">{{ r.total == null ? '—' : fmtUsd(r.total) }}</td>
               <td>
-                <span v-if="r.frete_pct != null">{{ (Number(r.frete_pct) * 100).toFixed(1) }}%</span>
+                <span v-if="r.frete_pct != null">{{ (Number(r.frete_pct) * 100).toFixed(1).replace('.', ',') }}%</span>
                 <span v-else>—</span>
               </td>
               <!-- Saldo aparece como projeção (lote aberto) ou débito
@@ -3177,10 +3287,17 @@ watch(tab, () => fecharPainelLote())
   width: auto;
   min-width: 100%;
 }
+/* M-410 (03/12/2026): filtrada por lote, com um só (ou nenhum), fica na largura das
+ * colunas; a moldura, na largura toda. */
+.estoque-grid.grade-justa {
+  min-width: 0;
+}
 /* M-275 (02/12/2026): a grade e o painel do lote (318px, componente
  * ImportacaoLotePainel) lado a lado. A grade (o 1º filho, a moldura com a
  * rolagem) ocupa o resto e encolhe quando o painel abre; em tela estreita o
- * painel fica por cima dela (regra no componente; daí o position: relative). */
+ * painel fica por cima dela (regra no componente; daí o position: relative).
+ * M-409 (03/12/2026): a partir de 1024px de largura, a grade rola por dentro e o
+ * painel abre na mesma altura (--altura-grade, lida lá). */
 .grade-e-painel {
   position: relative;
   display: flex;
@@ -3191,11 +3308,38 @@ watch(tab, () => fecharPainelLote())
   flex: 1 1 0%;
   min-width: 0;
 }
+@media (min-width: 1024px) {
+  .grade-e-painel {
+    --altura-grade: max(240px, calc(100vh - 290px));
+  }
+  .grade-e-painel > :first-child {
+    max-height: var(--altura-grade);
+  }
+}
+/* M-411 (03/12/2026): a moldura da tabela do Resumo, da Cotação e do Frete (esta embaixo
+ * dos dois quadros) rola por dentro, como a grade acima; linha de 34px. */
+@media (min-width: 1024px) {
+  .moldura-aba {
+    max-height: max(240px, calc(100vh - 290px));
+  }
+  .moldura-frete {
+    max-height: max(240px, calc(100vh - 410px));
+  }
+}
+.moldura-aba > table > :is(tbody, tfoot) > tr {
+  height: 34px;
+}
 /* Recuo lateral de 3px; a borda é a da .tabela-padrao (só o traço de baixo). */
 .grid-table th,
 .grid-table td {
   padding: 2px 3px;
   vertical-align: middle;
+}
+/* M-411: a 1ª coluna, à esquerda, com 8px (menos a linha de aviso, de uma célula só; na
+ * Cotação de Eletro e Mala, o campo já dá os 8px). */
+.moldura-aba > .grid-table > * > tr > :first-child:not(:only-child),
+.cot-table th.cot-prod-head {
+  padding-left: 8px;
 }
 /* Começo de cada lote (rótulos, Quant do sub-cabeçalho e Quant do corpo):
  * 16px de espaço no lugar da linha vertical. */
@@ -3248,17 +3392,21 @@ select.cell-input {
   opacity: 1;
   background: transparent;
 }
-/* Sem as setinhas dos campos de número (tabela e Cotação). M-279: os campos
- * do lote saíram do cabeçalho (estão no painel do lote). */
+/* Sem as setinhas dos campos de número (tabela, Cotação e, na barra, o prazo da Reposição
+ * e os parâmetros da Cotação, M-409 e M-411: com elas o número saía do centro). M-279: os campos do lote saíram do
+ * cabeçalho (estão no painel do lote). */
 .cell-input::-webkit-outer-spin-button,
 .cell-input::-webkit-inner-spin-button,
 .cot-input::-webkit-outer-spin-button,
-.cot-input::-webkit-inner-spin-button {
+.cot-input::-webkit-inner-spin-button,
+.campo-barra::-webkit-outer-spin-button,
+.campo-barra::-webkit-inner-spin-button {
   -webkit-appearance: none;
   margin: 0;
 }
 .cell-input[type='number'],
-.cot-input[type='number'] {
+.cot-input[type='number'],
+.campo-barra {
   -moz-appearance: textfield;
   appearance: textfield;
 }
@@ -3267,7 +3415,7 @@ select.cell-input {
  * 1ª linha: as colunas da esquerda (rowspan 2) e o nome de cada lote; 2ª:
  * Quant | Valor | Custo (Celular) ou Quant | Total (Eletro e Mala). Alturas
  * da prévia: 24 + 22 (sem lote, a linha única tem as duas: 46); linha do
- * corpo 27. Cor, letra (11px/700), centro e quebra só entre palavras vêm da
+ * corpo 34 (M-409, 03/12/2026; era 27). Cor, letra (11px/700), centro e quebra só entre palavras vêm da
  * .tabela-padrao; o traço entre as duas linhas some pela regra da M-268. */
 .col-head {
   vertical-align: middle;
@@ -3282,7 +3430,7 @@ select.cell-input {
   height: 46px;
 }
 .estoque-grid > tbody > tr {
-  height: 27px;
+  height: 34px;
 }
 /* Sem traço entre as 2 linhas: o de baixo do nome do lote fica na cor do
  * cabeçalho. É a regra da M-268 (globals.css), repetida aqui para valer
@@ -3301,18 +3449,21 @@ select.cell-input {
   white-space: nowrap;
 }
 /* Texto das colunas só de leitura numa linha só, cortado com "…" na largura
- * da coluna (max-width no style, da largura da prévia). A Descrição é a única
- * coluna que gruda ao rolar para o lado (sticky left-0 no template; fundo
- * opaco: o do cabeçalho em cima, o branco, bg-background, no corpo) e fica à
- * esquerda. */
+ * da coluna (M-409: a de verdade, com a sobra; width 0 + min-width 100% = o texto
+ * não alarga a coluna). A Descrição é a única coluna que gruda ao rolar para o
+ * lado (sticky left-0 no template; fundo opaco: o do cabeçalho em cima, o branco,
+ * bg-background, no corpo) e fica à esquerda, título e texto, com 8px de recuo. */
 .texto-corte {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  margin: 0 auto;
+  width: 0;
+  min-width: 100%;
 }
-.estoque-grid tbody td.col-descricao .texto-corte {
-  margin: 0;
+.estoque-grid th.col-descricao,
+.estoque-grid td.col-descricao {
+  padding-left: 8px;
+  text-align: left;
 }
 /* Sub-cabeçalho do lote, no centro, com a largura da prévia: Quant 74 (+ os
  * 16 do começo do lote = 90), Valor 62, Custo ou Total 90. width + min-width
@@ -3414,9 +3565,15 @@ select.cell-input {
 .cot-table td.fab-inicio {
   padding-left: 16px;
 }
+/* M-411: as 6 linhas do cabeçalho ficam paradas, e o traço (da cor delas) entre uma e outra
+ * não acompanhava a rolagem: apareciam riscos brancos. */
+.cot-table > thead > tr:not(:last-child) > :not([rowspan]) {
+  border-bottom: 0;
+}
 .cot-prod-head {
   width: 200px;
   min-width: 200px;
+  text-align: left; /* M-411 */
   /* Sticky left so the produto column stays visible when scrolling
    * horizontally through many fabricantes. Fundo opaco: o do cabeçalho
    * da .tabela-padrao. */
@@ -3436,7 +3593,7 @@ select.cell-input {
 .cot-fab-name {
   min-width: 240px;
 }
-/* obs do fabricante: dado (400), sem fundo, à esquerda (texto comprido). */
+/* obs do fabricante: dado (400), sem fundo. */
 .cot-fab-obs {
   font-weight: 400;
 }

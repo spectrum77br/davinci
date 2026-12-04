@@ -35,6 +35,8 @@
 // linhas verticais, cabeçalho branco, tudo centralizado menos Produto) e as
 // células viraram texto simples; clicar abre o campo, que grava ao dar Enter ou
 // sair (Esc desiste) e só quando o valor mudou. O que é gravado não mudou.
+// M-412 (03/12/2026): dentro da Importação (`embutido`), sem o título, a barra toda
+// da esquerda e a tabela rolando por dentro. Em Suprimentos, tudo como era.
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ChevronDown, Download, ExternalLink, Loader2, Paperclip, Plus, RefreshCw, Trash2, X } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
@@ -814,11 +816,11 @@ function rowStatusClass(row: Row): string {
 </script>
 
 <template>
-  <div class="space-y-3" :class="{ 'p-4': !embutido }">
+  <div class="space-y-3" :class="embutido ? 'lg:space-y-[13px]' : 'p-4'">
     <!-- Barra no padrão da Tabela de Preços (M-66/M-67): título, Layout ▾,
          Excel, Atualizar ▾ e, à direita, o botão de criar linha. -->
     <div class="flex flex-wrap items-center gap-2" data-barra-certificacoes>
-      <h1 class="mr-1 text-xl font-semibold">Certificações</h1>
+      <h1 v-if="!embutido" class="mr-1 text-xl font-semibold">Certificações</h1>
       <!-- Layout ▾: mostra/esconde Modelo, Número, Valor e Situação oficial.
            Só a caixa e o nome; lembrado neste navegador. -->
       <PopoverRoot>
@@ -927,6 +929,7 @@ function rowStatusClass(row: Row): string {
         v-if="canEdit"
         type="button"
         class="btn btn-sm h-7 py-0 btn-primary ml-auto"
+        :class="{ '!ml-0': embutido }"
         data-acao="nova-certificacao"
         :disabled="busy"
         @click="addRow"
@@ -974,7 +977,7 @@ function rowStatusClass(row: Row): string {
       </article>
       <p v-if="!loading && !rows.length" class="py-6 text-center text-sm text-muted-foreground">Nenhuma certificação cadastrada.</p>
     </section>
-    <div class="border-[0.75px] rounded overflow-x-auto" :class="mobileTableMode ? '' : 'hidden lg:block'">
+    <div class="border-[0.75px] rounded overflow-x-auto" :class="[mobileTableMode ? '' : 'hidden lg:block', { 'moldura-embutida': embutido }]">
       <!-- M-144: letras da Tabela de Preços só nesta tabela (os cartões ficam
            como estavam); larguras mínimas em Produto, Modelo, Nome comercial,
            Número e Valor (sem espaço, a tabela rola para o lado).
@@ -1205,6 +1208,18 @@ function rowStatusClass(row: Row): string {
 .grid-table th,
 .grid-table td {
   white-space: nowrap;
+}
+/* M-412 (03/12/2026): só dentro da Importação, a partir de 1024px de largura: rola por dentro, com o
+   cabeçalho parado, na altura das outras tabelas da página. */
+@media (min-width: 1024px) {
+  .moldura-embutida {
+    max-height: max(240px, calc(100vh - 290px));
+  }
+  .moldura-embutida thead {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+  }
 }
 /* Situação oficial: numa linha só (M-144); sem espaço, a tabela rola para o lado. */
 .grid-table .official-status-cell {

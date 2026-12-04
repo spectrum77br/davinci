@@ -205,6 +205,7 @@ async function abrir({ cat, produtos, lotes, auth = ADMIN }) {
       return s
     },
   })
+  app.component('PageHeader', { props: ['title'], render() { return Vue.h('h1', this.title) } })
   app.component('CertificacoesPainel', { render: () => null })
   // M-281: as caixas dos filtros (testadas em tests/importacao-m281.cjs).
   app.component('ImportacaoCaixas', { render: () => null })
@@ -218,6 +219,7 @@ async function abrir({ cat, produtos, lotes, auth = ADMIN }) {
   assert.equal(caixa.estado.errorText, null, `${cat}: loadAll sem erro`)
   const deNovo = async () => {
     const app2 = Vue.createSSRApp({ ...C, setup: () => caixa.estado })
+    app2.component('PageHeader', { props: ['title'], render() { return Vue.h('h1', this.title) } })
     app2.component('CertificacoesPainel', { props: ['embutido'], render: () => Vue.h('div', { 'data-certificacoes': '' }) })
     app2.component('ImportacaoCaixas', { render: () => null })
     app2.component('ImportacaoLotePainel', { props: ['lote'], render() { return Vue.h('aside', { 'data-painel-lote': this.lote.id }) } })
@@ -300,8 +302,9 @@ const ROTULOS = ['Descrição', 'Produto modelo', 'Produto modelo fabricante', '
     assert.equal(texto(linhaDe(corpo, 'z900').children[0]), '—', 'sem nome no Estoque')
     assert.ok(!linhaDe(corpo, 'z900').children[0].hasAttribute('title'), 'sem nome, sem dica')
     // Descrição à esquerda, numa linha só com "…" (o corte na largura da coluna).
+    // M-409: a de verdade (com a sobra), no estilo (.texto-corte), sem largura máxima na célula.
     const corte = a17.children[0].querySelector('.texto-corte')
-    assert.equal(corte.style.maxWidth, '224px')
+    assert.equal(corte.style.maxWidth, '')
     // Custo: "630,00" sem R$; 0 é "0,00"; vazio "—".
     assert.equal(texto(linhaDe(corpo, 'a001').children[5]), '0,00')
     assert.equal(texto(linhaDe(corpo, 'z900').children[5]), '—')
@@ -635,7 +638,8 @@ const ROTULOS = ['Descrição', 'Produto modelo', 'Produto modelo fabricante', '
     // 02/12/2026: o Custo digitado também.
     const campoCusto = ELEMENTOS.find((el) => el.tag === 'input' && /scheduleLoteItemCustoManual/.test(diretiva(el, 'on', 'change')?.exp?.content || ''))
     assert.match(diretiva(campoCusto, 'on', 'change').exp.content, /scheduleLoteItemCustoManual\(row, lote\.id, \(e\.target as HTMLInputElement\)\.value, e\.target as HTMLInputElement\)/)
-    assert.equal(diretiva(campoCusto, 'bind', 'value').exp.content, 'textoCustoManual(row.lote_custos_manuais?.[lote.id])')
+    // M-409 (03/12/2026): pelo v-valor (a resposta da Quant não apaga o que se digita nele).
+    assert.equal(diretiva(campoCusto, 'valor').exp.content, 'textoCustoManual(row.lote_custos_manuais?.[lote.id])')
     assert.doesNotMatch(SCRIPT, /parseBRNumber|lerNumero\(/, 'Valor e Custo pela leitura estrita (lerValor)')
 
     const lotes = [lote('ag299', 'AG299'), lote('ag232', 'AG232', { fechamento: '2026-09-01', is_aberto: false })]

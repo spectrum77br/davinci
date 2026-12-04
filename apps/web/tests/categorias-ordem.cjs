@@ -157,7 +157,7 @@ for (const [rel, ancora, esperado] of [
     const fileira = tpl.slice(tpl.indexOf('<div class="abas-padrao">'), tpl.indexOf('</div>', tpl.indexOf('data-aba="lote"')))
     assert.ok(fileira.indexOf('v-for="cat in CATEGORIAS"') >= 0 && fileira.indexOf('v-for="cat in CATEGORIAS"') < fileira.indexOf('data-aba="lote"'),
       'Importação: a aba Lote depois de Celular, Eletro e Mala')
-    assert.match(fileira, /<Package class="size-4" \/>\s*Lote/)
+    assert.match(fileira, />\s*Lote\s*<\/button>\s*$/, 'M-409 (03/12/2026): só o nome, sem símbolo')
   }
   // Horários: abre na primeira opção (Celular), não mais em Mala.
   const hor = ler('components/MarketingHorarios.vue')

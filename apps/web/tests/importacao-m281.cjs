@@ -12,7 +12,8 @@
 //    vírgula decimal, ponto milhar; vazio ou inválido = sem filtro), Reposição (Falta, Sem dado, Sobra);
 //  - juntos (e), com a coluna escondida, linha sem número, tudo marcado / nada marcado;
 //  - Layout: as caixinhas (começam marcadas), Descrição com a cor (e o trecho do fabricante) de volta,
-//    Lotes fechados, "Filtrar" em todas menos Código e Lotes fechados, várias caixas abertas;
+//    Lote (M-410, 03/12/2026: o filtro por lote está em importacao-m410.cjs) e Lotes fechados, "Filtrar"
+//    em todas menos Código e Lotes fechados, várias caixas abertas;
 //  - o que fica guardado (as colunas, uma chave para os 3 departamentos) e o que não (os filtros);
 //  - sem linhas ("Nenhum produto com esse filtro. Limpar filtro", limpa tudo), sem lote;
 //  - os dois arquivos do Excel ▾ (a lista da tela, .xlsx feito aqui, e o do lote, do servidor);
@@ -174,6 +175,7 @@ async function abrir({ cat, produtos, lotes, auth = ADMIN }) {
   const caixa = { estado: null }
   const avisos = []
   const registrar = (app) => {
+    app.component('PageHeader', { props: ['title'], render() { return Vue.h('h1', this.title) } })
     app.component('CertificacoesPainel', { props: ['embutido'], render: () => Vue.h('div', { 'data-certificacoes': '' }) })
     app.component('ImportacaoCaixas', CAIXAS.C)
     // M-275: o painel do lote (testado em tests/importacao-m275.cjs).
@@ -325,7 +327,7 @@ const LOTES_CELULAR = [lote('ag299', 'ag299'), lote('ag300', 'AG300', { taxa: nu
     assert.equal(F.nomeEscondido({ valor: 'Azul Tiffany', rotulo: 'Azul Tiffany' }, 'AZU'), false)
     assert.equal(F.nomeEscondido({ valor: '', rotulo: '(em branco)' }, 'azu'), false, '"(em branco)" fica')
     // Layout: as caixinhas, na ordem; "Filtrar" em todas menos Código e Lotes fechados.
-    assert.deepEqual(F.COLUNAS_LAYOUT.map((c) => c.rotulo), ['Produto modelo', 'Produto modelo fabricante', 'Cor', 'Código', 'Custo', 'Estoque', '30d', 'Reposição', 'Lotes fechados'])
+    assert.deepEqual(F.COLUNAS_LAYOUT.map((c) => c.rotulo), ['Produto modelo', 'Produto modelo fabricante', 'Cor', 'Código', 'Custo', 'Estoque', '30d', 'Reposição', 'Lote', 'Lotes fechados'])
     assert.deepEqual(F.COLUNAS_LAYOUT.filter((c) => !c.filtro).map((c) => c.chave), ['codigo', 'lotes_fechados'])
     assert.equal(F.CHAVE_COLUNAS_OCULTAS, 'importacao.colunasOcultas')
     assert.deepEqual(F.lerColunasOcultas('cor, lotes_fechados,xyz,cor,descricao,duimp'), ['cor', 'lotes_fechados'], 'só as do Layout (Descrição e DUIMP não)')
@@ -381,7 +383,7 @@ const LOTES_CELULAR = [lote('ag299', 'ag299'), lote('ag300', 'AG300', { taxa: nu
   {
     assert.doesNotMatch(TPL + SCRIPT, /showClosedLotes|mostrar lotes fechados|reposicaoFiltro|reposição:|loteExport|Exportar lote/, 'saíram "mostrar lotes fechados", "reposição:" e "Exportar lote…"')
     // A barra da sub-aba Importação (as das outras sub-abas não mudam).
-    const barraTpl = TPL.slice(TPL.indexOf('data-barra-importacao'), TPL.indexOf('class="border-[0.75px] rounded overflow-auto" style="max-height: calc(100vh - 220px)"'))
+    const barraTpl = TPL.slice(TPL.indexOf('data-barra-importacao'), TPL.indexOf('class="grade-e-painel"'))
     assert.ok(barraTpl.length > 1000, 'achou a barra')
     assert.doesNotMatch(TPL.slice(TPL.indexOf("v-if=\"tab === 'mala'\""), TPL.indexOf('data-barra-importacao')), /bg-muted\/30 border rounded-md px-3 py-2/, 'barra sem a moldura cinza')
     // Os três menus pelo estado (seguram a releitura) e o Excel zera a escolha ao abrir.
@@ -407,22 +409,23 @@ const LOTES_CELULAR = [lote('ag299', 'ag299'), lote('ag300', 'AG300', { taxa: nu
   // ══════════════════════════════════ Celular (68): barra, cada filtro, juntos, Layout
   {
     const { doc, estado, deNovo } = await abrir({ cat: 'celular', produtos: celular68(), lotes: LOTES_CELULAR })
-    // Barra: na ordem, sem moldura; busca 300px e 28px; Criar lote à direita.
+    // Barra: na ordem, sem moldura; busca 384px e 28px; M-409 (03/12/2026): tudo da esquerda, o Criar
+    // lote depois do prazo e a contagem no fim.
     const b = barra(doc)
     assert.ok(!/bg-muted|rounded-md|border\b/.test(b.className), 'sem a moldura cinza')
     assert.ok(b.classList.contains('flex-wrap'), 'em tela estreita, quebra a linha')
     const pecas = [...b.children].filter((el) => ![...el.attributes].some((a) => a.name.startsWith('data-menu-')))
     assert.deepEqual(pecas.map((el) => el.getAttribute('data-acao') || el.getAttribute('data-contagem') != null && 'contagem' || (el.hasAttribute('data-prazo-reposicao') && 'reposicao') || (el.querySelector('input[type="search"]') && 'busca')),
-      ['busca', 'estoque', 'layout', 'excel', 'reposicao', 'contagem', 'criar-lote'])
+      ['busca', 'estoque', 'layout', 'excel', 'reposicao', 'criar-lote', 'contagem'])
     const busca = b.querySelector('input[type="search"]')
     assert.equal(busca.placeholder, 'Buscar por SKU ou nome...')
     assert.ok(busca.classList.contains('h-7'), '28px')
-    assert.ok(pecas[0].classList.contains('w-[300px]') && pecas[0].classList.contains('max-w-full'), '300px')
+    assert.ok(['flex-1', 'min-w-[200px]', 'max-w-sm'].every((c) => pecas[0].classList.contains(c)), '384px (em tela menor, a largura que couber)')
     assert.deepEqual(pecas.slice(1, 4).map(texto), ['Estoque', 'Layout', 'Excel'])
     for (const p of pecas.slice(1, 4)) assert.ok(p.classList.contains('h-7') && !cheio(p), `${texto(p)}: 28px, sem filtro`)
-    assert.equal(texto(pecas[5]), '68 produtos · 3 lotes')
-    assert.equal(texto(pecas[6]), 'Criar lote')
-    assert.ok(pecas[6].classList.contains('ml-auto'), 'Criar lote à direita')
+    assert.equal(texto(pecas[5]), 'Criar lote')
+    assert.equal(texto(pecas[6]), '68 produtos · 3 lotes')
+    assert.ok(pecas.every((p) => !p.classList.contains('ml-auto')), 'nada empurrado para a direita')
     assert.doesNotMatch(texto(doc.body), /mostrar lotes fechados|reposição:|Exportar lote/)
     // Estoque ▾: "Marcar todas · Limpar", Negativo, Positivo, Zerado (todas marcadas).
     const mEst = menu(doc, 'estoque')
@@ -434,10 +437,10 @@ const LOTES_CELULAR = [lote('ag299', 'ag299'), lote('ag300', 'AG300', { taxa: nu
     const mLay = menu(doc, 'layout')
     assert.deepEqual(partes(mLay.children[0]), MARCAR_LIMPAR)
     const itens = [...mLay.querySelectorAll('[data-layout-item]')]
-    assert.deepEqual(itens.map((i) => texto(i.querySelector('label'))), ['Produto modelo', 'Produto modelo fabricante', 'Cor', 'Código', 'Custo', 'Estoque', '30d', 'Reposição', 'Lotes fechados'])
+    assert.deepEqual(itens.map((i) => texto(i.firstElementChild)), ['Produto modelo', 'Produto modelo fabricante', 'Cor', 'Código', 'Custo', 'Estoque', '30d', 'Reposição', 'Lote', 'Lotes fechados'])
     assert.ok(itens.every((i) => i.querySelector('input[type="checkbox"]').checked), 'começam marcadas')
     assert.deepEqual(itens.map((i) => i.querySelector('[data-filtrar]') ? texto(i.querySelector('[data-filtrar]')) : null),
-      ['Filtrar', 'Filtrar', 'Filtrar', null, 'Filtrar', 'Filtrar', 'Filtrar', 'Filtrar', null])
+      ['Filtrar', 'Filtrar', 'Filtrar', null, 'Filtrar', 'Filtrar', 'Filtrar', 'Filtrar', 'Filtrar', null])
     assert.doesNotMatch(texto(mLay), /Descrição|DUIMP|NCM/, 'Descrição, DUIMP e NCM fora do Layout')
     assert.ok(mLay.getAttribute('style').includes('max-height') && mLay.classList.contains('overflow-y-auto'), 'o menu rola por dentro')
     // Excel ▾: "Baixar em Excel", a lista (marcada) e "Um lote" com os lotes à vista; "Baixar".
@@ -624,13 +627,14 @@ const LOTES_CELULAR = [lote('ag299', 'ag299'), lote('ag300', 'AG300', { taxa: nu
     assert.deepEqual(grade(d).lotes, ['ag299', 'AG300'])
     assert.equal(texto(barra(d).querySelector('[data-contagem]')), '68 produtos · 2 lotes')
     assert.deepEqual([...menu(d, 'excel').querySelectorAll('[data-excel-lote]')].map((r) => r.value), ['ag299', 'ag300'])
-    // Limpar (Layout): só a Descrição, DUIMP, NCM e os lotes abertos; Marcar todas volta tudo.
+    // Limpar (Layout): só a Descrição, DUIMP e NCM (M-410: os lotes abertos também saem, pela caixinha
+    // "Lote"); Marcar todas volta tudo.
     estado.marcarColunasLayout(false)
     d = await deNovo()
     g = grade(d)
     assert.deepEqual(g.esquerda.map(texto), ['Descrição', 'DUIMP', 'NCM'])
-    assert.deepEqual(g.lotes, ['ag299', 'AG300'], 'os lotes abertos não saem')
-    assert.equal(g.corpo[0].children.length, 3 + 2 * 3)
+    assert.deepEqual(g.lotes, [])
+    assert.equal(g.corpo[0].children.length, 3)
     estado.marcarColunasLayout(true)
     assert.deepEqual(estado.colunasOcultas, [])
     assert.deepEqual(grade(await deNovo()).lotes, ['ag299', 'AG300', 'AG232'])

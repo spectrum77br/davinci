@@ -5,10 +5,10 @@
 // número e botão do PDF, o mesmo na Simulação.
 //
 // A página (pages/importacao.vue) só abre a aba (?cat=lote, sem ser departamento: nenhuma rota recebe
-// categoria=lote) e mostra o número dela ("Lote (14)"), que vem daqui (`total`, o totais.lotes da rota)
-// quando esta aba lê. Aqui: título "Lote", a barra e a tabela.
-//  - Barra: [Buscar lote...] [Centro de custo ▾] [Situação ▾] [Layout ▾] [Excel] e, à direita, "14
-//    lotes" (os que estão na tela). Menus com "Marcar todas · Limpar" (as caixas da M-281,
+// categoria=lote) e recebe daqui quantos lotes há (`total`, o totais.lotes da rota) quando esta aba lê.
+// Aqui: a barra e a tabela (M-409, 03/12/2026: sem o título "Lote"; o da página, "Importação", vale).
+//  - Barra: [Buscar lote...] [Centro de custo ▾] [Situação ▾] [Layout ▾] [Excel] "14 lotes" (os que
+//    estão na tela; M-412, 03/12/2026: tudo da esquerda). Menus com "Marcar todas · Limpar" (as caixas da M-281,
 //    ImportacaoCaixas.vue); nada marcado = nenhuma linha; filtro ligado = botão cheio na cor do tema.
 //    O Layout (as colunas, menos Lote) fica neste navegador; busca e filtros não.
 //  - Tabela (.tabela-padrao, cabeçalho de uma linha, tudo no centro e Lote à esquerda): Lote | Centro
@@ -42,7 +42,7 @@ import {
   nomeDoLote, perguntaPagamento, stockPending, temPdf, textoValor, type LoteImportacao, type TipoPdf,
 } from '~/lib/importacaoLote'
 
-// O número da aba ("Lote (14)"): o totais.lotes da rota; null = a leitura falhou (sem número).
+// Quantos lotes há: o totais.lotes da rota; null = a leitura falhou. (Sem número na aba desde a M-409.)
 const emit = defineEmits<{ total: [n: number | null] }>()
 
 // ── API: as gravações (do painel e das janelas) contadas enquanto estão no ar ──
@@ -427,14 +427,13 @@ defineExpose({ releituraAutomatica, motivoParaPular, passoVigia })
 </script>
 
 <template>
-  <div ref="raiz" class="space-y-2" data-aba-lote>
-    <h1 class="text-[22px] font-semibold">Lote</h1>
-
-    <!-- Barra no padrão da sub-aba Importação (M-281), tudo com 28px: [Buscar lote...] [Centro de
-         custo ▾] [Situação ▾] [Layout ▾] [Excel] e, à direita, "14 lotes" (os da tela). Em tela
-         estreita, quebra a linha. Filtro ligado: botão cheio na cor do tema. -->
+  <div ref="raiz" class="space-y-[13px]" data-aba-lote>
+    <!-- Barra no padrão da sub-aba Importação (M-281), tudo com 28px, da esquerda, com 8px (M-412,
+         03/12/2026): [Buscar lote...] (384px; em tela menor, a largura que couber) [Centro de custo ▾]
+         [Situação ▾] [Layout ▾] [Excel] "14 lotes" (os da tela). Em tela estreita, quebra a linha.
+         Filtro ligado: botão cheio na cor do tema. -->
     <div class="flex flex-wrap items-center gap-2" data-barra-lotes>
-      <div class="relative w-[300px] max-w-full">
+      <div class="relative flex-1 min-w-[200px] max-w-sm">
         <Search class="absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
         <input
           v-model="busca"
@@ -528,7 +527,7 @@ defineExpose({ releituraAutomatica, motivoParaPular, passoVigia })
             :collision-padding="8"
             data-menu-layout-lotes
             class="z-[70] w-56 max-w-[calc(100vw-16px)] overflow-y-auto rounded-md border bg-background p-2 shadow-lg"
-            style="max-height: max(240px, calc(100vh - 120px))"
+            style="max-height: max(240px, var(--reka-popover-content-available-height))"
           >
             <div class="flex h-6 items-center gap-2 px-1 text-xs">
               <button type="button" class="text-primary hover:underline" data-acao="layout-lotes-marcar-todas" @click="marcarColunas(true)">Marcar todas</button>
@@ -558,7 +557,7 @@ defineExpose({ releituraAutomatica, motivoParaPular, passoVigia })
       <button type="button" class="btn btn-sm h-7 py-0" data-acao="excel-lotes" title="Baixar a lista da tela em Excel" @click="baixarExcel">
         <Download class="h-4 w-4 mr-1" /> Excel
       </button>
-      <span class="ml-auto text-xs text-muted-foreground" data-contagem-lotes>{{ textoContagemLotes(linhas.length) }}</span>
+      <span class="text-xs text-muted-foreground" data-contagem-lotes>{{ textoContagemLotes(linhas.length) }}</span>
     </div>
 
     <!-- 02/12/2026: o aviso some quando a lista se relê inteira, ou no X. -->
@@ -579,7 +578,7 @@ defineExpose({ releituraAutomatica, motivoParaPular, passoVigia })
     <!-- A tabela e o painel do lote lado a lado: aberto, a tabela encolhe e o painel (318px) fica à
          direita; em tela estreita, por cima dela (regra no painel). -->
     <div class="lotes-e-painel">
-      <div class="border-[0.75px] rounded overflow-auto" style="max-height: calc(100vh - 220px)" data-moldura-lotes>
+      <div class="border-[0.75px] rounded overflow-auto" data-moldura-lotes>
         <table class="tabela-padrao tabela-lotes text-xs border-collapse">
           <thead class="thead-fixo">
             <tr>
@@ -734,7 +733,9 @@ defineExpose({ releituraAutomatica, motivoParaPular, passoVigia })
 <style scoped>
 /* M-280 (02/12/2026): a tabela e o painel do lote (318px, ImportacaoLotePainel) lado a lado, como a
  * grade da sub-aba Importação. A tabela (o 1º filho, a moldura com a rolagem) ocupa o resto e encolhe
- * quando o painel abre; em tela estreita o painel fica por cima (regra no componente dele). */
+ * quando o painel abre; em tela estreita o painel fica por cima (regra no componente dele).
+ * M-412 (03/12/2026): a partir de 1024px de largura, a tabela rola por dentro e o painel abre na mesma
+ * altura (--altura-grade, lida lá), como na grade; uma fileira de abas a menos, 50px a mais. */
 .lotes-e-painel {
   position: relative;
   display: flex;
@@ -744,6 +745,23 @@ defineExpose({ releituraAutomatica, motivoParaPular, passoVigia })
 .lotes-e-painel > :first-child {
   flex: 1 1 0%;
   min-width: 0;
+}
+@media (min-width: 1024px) {
+  .lotes-e-painel {
+    --altura-grade: max(240px, calc(100vh - 240px));
+  }
+  .lotes-e-painel > :first-child {
+    max-height: var(--altura-grade);
+  }
+}
+/* Em tela estreita a página rola: o painel, por cima da tabela (a conta é a largura dele e o vão),
+ * acompanha a rolagem; senão, aberto por um lote de baixo, ficava fora da tela. */
+@media (max-width: 1023px) {
+  .lotes-e-painel > .painel-lote {
+    position: sticky;
+    top: 64px;
+    margin-left: -330px;
+  }
 }
 /* Cor, letra, centro, traço e linha com o mouse vêm da .tabela-padrao (Lote à esquerda: a 1ª
  * coluna). Aqui só larguras, recuo e o cabeçalho parado ao rolar para baixo. */
@@ -756,8 +774,12 @@ defineExpose({ releituraAutomatica, motivoParaPular, passoVigia })
   padding: 2px 6px;
   vertical-align: middle;
 }
+.tabela-lotes th:first-child,
+.tabela-lotes td:first-child {
+  padding-left: 8px;
+}
 .tabela-lotes > tbody > tr {
-  height: 27px;
+  height: 34px;
 }
 .thead-fixo {
   position: sticky;
@@ -773,7 +795,7 @@ defineExpose({ releituraAutomatica, motivoParaPular, passoVigia })
   position: sticky;
   bottom: 0;
   z-index: 10;
-  height: 27px;
+  height: 34px;
   font-weight: 700;
   background-color: hsl(var(--tema-cabecalho));
   color: hsl(var(--tema-cabecalho-texto));

@@ -11,6 +11,8 @@
 //  - filtro de número (Custo, 30d): Igual a (já marcado), Maior que ou Menor que e o valor; Maior e
 //    Menor não incluem o igual; vazio ou inválido = sem filtro; vírgula é decimal, ponto é milhar;
 //  - linha sem número não passa em filtro de número nem no Estoque ligado;
+//  - Lote (M-410, 03/12/2026): uma caixa por lote em aberto, pelo id; passa a linha com Quant em algum
+//    lote marcado (a página diz quem passa; opcoesDeLotes, aqui, diz as caixas);
 //  - filtros e busca juntos (e), mesmo com a coluna escondida.
 
 export type OpcaoFiltro = { valor: string; rotulo: string }
@@ -42,19 +44,20 @@ export const OPCOES_REPOSICAO: ReadonlyArray<OpcaoFiltro> = [
 ]
 
 // Os filtros da barra e do Layout. 'nomes' = caixas com os nomes do departamento; 'caixas' = caixas
-// fixas; 'numero' = Igual a / Maior que / Menor que e o valor.
-export type ChaveFiltro = 'produto_modelo' | 'produto_modelo_fabricante' | 'cor' | 'custo' | 'estoque' | 'vendas_30d' | 'reposicao'
+// fixas (no Lote, os lotes em aberto); 'numero' = Igual a / Maior que / Menor que e o valor.
+export type ChaveFiltro = 'produto_modelo' | 'produto_modelo_fabricante' | 'cor' | 'custo' | 'estoque' | 'vendas_30d' | 'reposicao' | 'lote'
 export type FiltroNomes = 'produto_modelo' | 'produto_modelo_fabricante' | 'cor'
-export type FiltroCaixas = FiltroNomes | 'estoque' | 'reposicao'
+export type FiltroCaixas = FiltroNomes | 'estoque' | 'reposicao' | 'lote'
 export type FiltroDeNumero = 'custo' | 'vendas_30d'
 export const FILTROS_NOMES: ReadonlyArray<FiltroNomes> = ['produto_modelo', 'produto_modelo_fabricante', 'cor']
 export const FILTROS_NUMERO: ReadonlyArray<FiltroDeNumero> = ['custo', 'vendas_30d']
-export const FILTROS_CAIXAS: ReadonlyArray<FiltroCaixas> = [...FILTROS_NOMES, 'estoque', 'reposicao']
+export const FILTROS_CAIXAS: ReadonlyArray<FiltroCaixas> = [...FILTROS_NOMES, 'estoque', 'reposicao', 'lote']
 
-// O Layout ▾: as caixinhas, nesta ordem (a das colunas na tela), começam marcadas. Descrição e os
-// lotes abertos não saem; DUIMP e NCM (enquanto existirem) ficam fora. "Filtrar" em todas, menos
-// Código e Lotes fechados. O rótulo do campo do número: "R$" no Custo, "Vendas" no 30d.
-export type ChaveLayout = 'produto_modelo' | 'produto_modelo_fabricante' | 'cor' | 'codigo' | 'custo' | 'estoque' | 'vendas_30d' | 'reposicao' | 'lotes_fechados'
+// O Layout ▾: as caixinhas, nesta ordem (a das colunas na tela), começam marcadas. A Descrição não sai;
+// DUIMP e NCM (enquanto existirem) ficam fora. M-410 (03/12/2026): "Lote" são as colunas dos lotes em
+// aberto (antes, não saíam). "Filtrar" em todas, menos Código e Lotes fechados. O rótulo do campo do
+// número: "R$" no Custo, "Vendas" no 30d.
+export type ChaveLayout = 'produto_modelo' | 'produto_modelo_fabricante' | 'cor' | 'codigo' | 'custo' | 'estoque' | 'vendas_30d' | 'reposicao' | 'lote' | 'lotes_fechados'
 export const COLUNAS_LAYOUT: ReadonlyArray<{ chave: ChaveLayout; rotulo: string; filtro: ChaveFiltro | null }> = [
   { chave: 'produto_modelo', rotulo: 'Produto modelo', filtro: 'produto_modelo' },
   { chave: 'produto_modelo_fabricante', rotulo: 'Produto modelo fabricante', filtro: 'produto_modelo_fabricante' },
@@ -64,6 +67,7 @@ export const COLUNAS_LAYOUT: ReadonlyArray<{ chave: ChaveLayout; rotulo: string;
   { chave: 'estoque', rotulo: 'Estoque', filtro: 'estoque' },
   { chave: 'vendas_30d', rotulo: '30d', filtro: 'vendas_30d' },
   { chave: 'reposicao', rotulo: 'Reposição', filtro: 'reposicao' },
+  { chave: 'lote', rotulo: 'Lote', filtro: 'lote' },
   { chave: 'lotes_fechados', rotulo: 'Lotes fechados', filtro: null },
 ]
 export const ROTULO_NUMERO: Record<FiltroDeNumero, string> = { custo: 'R$', vendas_30d: 'Vendas' }
@@ -157,6 +161,13 @@ export function opcoesDeNomes(valores: Iterable<unknown>): OpcaoFiltro[] {
   }
   const az = [...vistos].sort((a, b) => ORDEM_NOMES.compare(a, b) || (a < b ? -1 : a > b ? 1 : 0))
   return [...az.map((n) => ({ valor: n, rotulo: n })), ...(branco ? [{ valor: EM_BRANCO, rotulo: ROTULO_EM_BRANCO }] : [])]
+}
+
+// M-410: as caixas do filtro Lote: os lotes em aberto, na ordem das colunas, com o nome em maiúsculas.
+// Cada caixa é um lote, pelo id (dois com o mesmo nome aparecem duas vezes).
+export const SEM_LOTE_ABERTO = 'Nenhum lote em aberto'
+export function opcoesDeLotes(lotes: ReadonlyArray<{ id: string; nome: string; is_aberto: boolean }>): OpcaoFiltro[] {
+  return lotes.filter((l) => l.is_aberto).map((l) => ({ valor: l.id, rotulo: l.nome.toUpperCase() }))
 }
 
 // A busca de dentro da caixa só esconde nomes (o "(em branco)" fica); marcas e "Marcar todas ·

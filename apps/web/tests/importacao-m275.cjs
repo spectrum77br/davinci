@@ -1151,7 +1151,7 @@ const tick = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve()
       'on:fechar': 'fecharPainelLote',
     })
     // A grade e o painel lado a lado; o que saiu da página (janela do pagamento, anexar/baixar).
-    assert.match(TPL, /<div class="grade-e-painel">\s*<div class="border-\[0\.75px\] rounded overflow-auto" style="max-height: calc\(100vh - 220px\)">/)
+    assert.match(TPL, /<div class="grade-e-painel">\s*<div class="border-\[0\.75px\] rounded overflow-auto">/)
     assert.doesNotMatch(TPL + SCRIPT, /diPagModal|lancarDiPagamento|anexarDi|baixarPdfLote|schedulePatchLote|\bpersistLote\b|onFretePctChange|\bremoveLote\b|\bfecharLote\b/, 'as funções do lote estão no painel')
     assert.doesNotMatch(TPL, /Lançar no Bling|Pagamento da DI/)
     const estilo = semComentario(descriptor.styles.map((s) => s.content).join('\n')).replace(/\s+/g, ' ')
@@ -1233,6 +1233,7 @@ const tick = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve()
     const caixa = {}
     const vueAvisos = []
     const registrar = (app) => {
+      app.component('PageHeader', { props: ['title'], render() { return Vue.h('h1', this.title) } })
       app.component('CertificacoesPainel', { render: () => null })
       app.component('ImportacaoCaixas', { render: () => null })
       // M-280: a aba Lote (testada em tests/importacao-m280.cjs).

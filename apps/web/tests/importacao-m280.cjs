@@ -13,9 +13,9 @@
 //     (abre, fecha, troca; o que muda nele aparece na linha e no Total; excluir), botões do PDF (com
 //     e sem arquivo, só ver; abrem a janela, não o painel; inserida a DUIMP, a oferta do pagamento),
 //     a releitura de 60 s e cada pulo, e os avisos (Carregando…, falhou, vazio, filtro);
-//  3. a página (pages/importacao.vue, Vue SSR): a aba "Lote (14)" à direita de Mala, ?cat=lote sem
-//     ser departamento (nenhuma chamada com categoria=lote), o número lido com os contadores (sem
-//     número se falhar), a volta para os departamentos e a releitura da página com a aba aberta.
+//  3. a página (pages/importacao.vue, Vue SSR): a aba "Lote" à direita de Mala, ?cat=lote sem
+//     ser departamento (nenhuma chamada com categoria=lote), o resumo lido com os contadores (M-409:
+//     sem número na aba), a volta para os departamentos e a releitura da página com a aba aberta.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -405,8 +405,8 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
     await tick()
     assert.deepEqual(vueAvisos, [], 'sem aviso do Vue')
     assert.deepEqual(chamadas.slice(-1).map((c) => `${c.metodo} ${c.url}`), ['GET /api/importacao/lotes/resumo'])
-    assert.equal(texto(raiz.querySelector('h1')), 'Lote', 'título "Lote"')
-    // Barra: [Buscar lote...] [Centro de custo ▾] [Situação ▾] [Layout ▾] [Excel] e, à direita, "14 lotes".
+    assert.equal(raiz.querySelector('h1'), null, 'M-409: sem título próprio (o da página, "Importação", vale)')
+    // Barra: [Buscar lote...] [Centro de custo ▾] [Situação ▾] [Layout ▾] [Excel] "14 lotes".
     const barra = raiz.querySelector('[data-barra-lotes]')
     const pecas = [...barra.children].filter((el) => ![...el.attributes].some((a) => a.name.startsWith('data-menu-')))
     assert.deepEqual(pecas.map((el) => el.getAttribute('data-acao') || (el.hasAttribute('data-contagem-lotes') && 'contagem') || (el.querySelector('input[type="search"]') && 'busca')),
@@ -414,7 +414,7 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
     assert.equal(barra.querySelector('input[type="search"]').placeholder, 'Buscar lote...')
     assert.deepEqual(pecas.slice(1, 5).map(texto), ['Centro de custo', 'Situação', 'Layout', 'Excel'])
     assert.equal(contagem(), '14 lotes')
-    assert.ok(pecas.at(-1).classList.contains('ml-auto'), 'a contagem à direita')
+    assert.ok(!barra.querySelector('.ml-auto'), 'M-412: tudo da esquerda, a contagem logo depois do Excel')
     assert.ok(barra.classList.contains('flex-wrap'))
     // Sem sub-abas, sem "+ Criar lote", sem Exportar lote…, Recarregar.
     assert.doesNotMatch(texto(raiz), /Criar lote|Exportar lote|Recarregar|Importação|Resumo|Cotação|Certificações|Frete\b(?! %)/)
@@ -1076,6 +1076,7 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
       const vueAvisos = []
       const aba = { emitir: null, montagens: 0 }
       const registrar = (app) => {
+        app.component('PageHeader', { props: ['title'], render() { return Vue.h('h1', this.title) } })
         app.component('CertificacoesPainel', { render: () => null })
         app.component('ImportacaoCaixas', { render: () => null })
         app.component('ImportacaoLotePainel', { render: () => null })
@@ -1108,23 +1109,21 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
       assert.equal(aba.montagens, 1)
       // As abas: Celular, Eletro, Mala e Lote (à direita de Mala), iguais; só a Lote acesa.
       const bs = abas(doc)
-      assert.deepEqual(bs.map(texto), ['Celular (68)', 'Eletro (19)', 'Mala (371)', 'Lote'], 'sem número até a aba ler')
+      assert.deepEqual(bs.map(texto), ['Celular', 'Eletro', 'Mala', 'Lote'], 'M-409: sem contagem')
       assert.ok(bs.every((b) => b.classList.contains('aba-padrao')))
       assert.deepEqual(bs.map((b) => b.classList.contains('aba-ativa')), [false, false, false, true])
       assert.equal(bs[3].getAttribute('data-aba'), 'lote')
-      assert.equal(bs[3].querySelectorAll('i').length, 1, 'com ícone (de caixa)')
-      // Sem sub-abas, sem o título "Importação", sem "+ Criar lote" nem nada do departamento.
+      assert.equal(doc.querySelectorAll('.abas-padrao i').length, 0, 'M-409: sem símbolo')
+      // Sem sub-abas, sem "+ Criar lote" nem nada do departamento; o título é o da página (M-409).
       assert.equal(doc.querySelectorAll('.abas-padrao').length, 1, 'sem sub-abas')
-      assert.equal(doc.querySelector('h1'), null)
+      assert.deepEqual([...doc.querySelectorAll('h1')].map(texto), ['Importação'])
       assert.equal(doc.querySelector('[data-barra-importacao]'), null)
       assert.equal(doc.querySelector('table'), null)
-      // O número vem da aba (totais.lotes).
+      // Quantos lotes há vem da aba (totais.lotes); M-409: não aparece no nome dela.
       aba.emitir('total', 14)
+      assert.equal(estado.totalLotes, 14)
       let d = await deNovo()
-      assert.equal(texto(abas(d)[3]), 'Lote (14)')
-      aba.emitir('total', null)
-      d = await deNovo()
-      assert.equal(texto(abas(d)[3]), 'Lote', 'sem número se falhar')
+      assert.equal(texto(abas(d)[3]), 'Lote')
       // A releitura da página com a aba aberta: só o contador dos departamentos.
       let n = chamadasPagina.length
       assert.equal(await estado.releituraAutomatica(), 'relida')
@@ -1136,12 +1135,12 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
       assert.equal(estado.abaLote, false)
       assert.deepEqual(trocas, ['celular'], '?cat=celular')
       assert.ok(chamadasPagina.slice(n).includes('GET /api/importacao/products?categoria=celular'), 'o departamento é lido')
-      assert.ok(chamadasPagina.slice(n).includes('GET /api/importacao/lotes/resumo'), 'o número da aba, com os contadores')
+      assert.ok(chamadasPagina.slice(n).includes('GET /api/importacao/lotes/resumo'), 'o resumo dos lotes, com os contadores')
       assert.equal(estado.totalLotes, 14)
       d = await deNovo()
       assert.deepEqual(abas(d).map((b) => b.classList.contains('aba-ativa')), [true, false, false, false])
-      assert.equal(texto(abas(d)[3]), 'Lote (14)')
-      assert.ok(d.querySelector('h1') && texto(d.querySelector('h1')) === 'Importação')
+      assert.equal(texto(abas(d)[3]), 'Lote')
+      assert.deepEqual([...d.querySelectorAll('h1')].map(texto), ['Importação'])
       assert.equal(d.querySelector('[data-aba-lote]'), null)
       // De novo para a aba Lote: ?cat=lote; o painel do lote da grade fecha.
       estado.painelLoteId = 'x'
@@ -1155,15 +1154,16 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
       assert.equal(estado.categoria, 'mala')
       assert.ok(chamadasPagina.every((c) => !/categoria=lote/.test(c)), 'nenhuma chamada com categoria=lote')
     }
-    // Pelo departamento: o número da aba é lido com os outros contadores; falhou, sem número (o resto segue).
+    // Pelo departamento: o resumo dos lotes é lido com os contadores; falhou, o resto segue.
     {
       const { doc, estado, chamadasPagina } = await abrirPagina({ cat: 'eletro' })
       assert.ok(chamadasPagina.includes('GET /api/importacao/lotes/resumo'))
-      assert.equal(texto(abas(doc)[3]), 'Lote (14)')
+      assert.equal(texto(abas(doc)[3]), 'Lote')
+      assert.equal(estado.totalLotes, 14)
       assert.equal(estado.abaLote, false)
       const falhou = await abrirPagina({ cat: 'mala', falharResumo: true })
       assert.equal(falhou.estado.totalLotes, null)
-      assert.equal(texto(abas(falhou.doc)[3]), 'Lote', 'sem número se falhar')
+      assert.equal(texto(abas(falhou.doc)[3]), 'Lote')
       assert.equal(falhou.estado.errorText, null, 'o resto segue')
       assert.ok(falhou.doc.querySelector('table.estoque-grid'))
       // Na releitura, também com os contadores (falhou: fica o de antes).
