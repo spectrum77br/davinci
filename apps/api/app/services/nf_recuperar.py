@@ -20,7 +20,8 @@ garante que nada fica pra trás depois que entrou. Três frentes por tick:
      anda e ele sairia da janela de 7 dias: o que ELE segurou (o aviso "Nota
      parada" do pedido, criado depois da marca 'processando') continua sendo
      conferido além da janela (`_segurados_fora_da_janela`) e volta sozinho
-     depois do cadastro.
+     depois do cadastro. M-406: quem espera a DUIMP do produto que não deu para
+     ler também não ocupa as vagas (`_cortar_vagas`).
 
 O teto de tentativas usa `NfCommand.attempts`, que o /agent/lease incrementa
 a cada reivindicação — 3 leases = 3 execuções, sem migration.
@@ -215,11 +216,9 @@ async def _dones_recentes(session, actions: tuple[str, ...]) -> dict[str, NfComm
     return mapa
 
 
-async def _orfaos_de(
-    session, status_col, actions: tuple[str, ...], *, limite: int | None = _MAX_POR_TICK
-) -> list[str]:
-    """Pedidos 'processando' na etapa SEM nenhum comando ativo que os cubra. `limite=None` =
-    todos (sem o teto do tick: quem corta é quem chama, depois de tirar os segurados)."""
+async def _orfaos_de(session, status_col, actions: tuple[str, ...]) -> list[str]:
+    """Pedidos 'processando' na etapa SEM nenhum comando ativo que os cubra: todos, sem o teto do
+    tick (`_cortar_vagas`)."""
     from app.routers.nf import _em_fila
 
     cutoff = datetime.now(UTC) - _ORFAO_JANELA
@@ -236,7 +235,17 @@ async def _orfaos_de(
     ativos: set[str] = set()
     for action in actions:
         ativos |= await _em_fila(session, action)
-    return [n for n in numeros if n not in ativos][:limite]
+    return [n for n in numeros if n not in ativos]
+
+
+async def _cortar_vagas(
+    session, orfaos: list[str], com_rastro: dict[str, NfCommand], *, etiqueta: bool = False
+) -> list[str]:
+    """O teto do tick, depois de tirar os SEM rastro que esperam a DUIMP do produto (M-406, item 5):
+    eles ficam como estão, sem tomar a vaga dos outros, e voltam na passada seguinte."""
+    sem_rastro = [n for n in orfaos if n not in com_rastro]
+    esperam = await nf_emissao_gerar.esperam_a_duimp(session, sem_rastro, etiqueta=etiqueta)
+    return [n for n in orfaos if n not in esperam][:_MAX_POR_TICK]
 
 
 async def _segurados_fora_da_janela(session, actions: tuple[str, ...]) -> list[str]:
@@ -329,7 +338,7 @@ async def _tirar_segurados(
         if soltos:
             summary["soltos_fora_da_janela_duimp_ncm"] = len(soltos)
             logger.info("nf_recuperar_orfao_antigo_solto", pedidos=soltos)
-    return [*(n for n in orfaos if n not in presos), *soltos][:_MAX_POR_TICK]
+    return [*(n for n in orfaos if n not in presos), *soltos]
 
 
 async def _reenfileirar_orfaos(session, summary: dict) -> None:
@@ -344,15 +353,10 @@ async def _reenfileirar_orfaos(session, summary: dict) -> None:
     from app.services import nf_falta_duimp_ncm
 
     # --- Etapa FATURAMENTO -------------------------------------------------
-    # M-302: com alguma chave da falta de DUIMP/NCM ligada, o corte das vagas vem depois de tirar
-    # os segurados (`_tirar_segurados`); desligadas (como nascem), tudo como antes.
+    # M-302: com alguma chave da falta de DUIMP/NCM ligada, os segurados saem antes do corte das
+    # vagas (`_tirar_segurados`); desligadas (como nascem), tudo como antes.
     modos = nf_falta_duimp_ncm.modos_em_vigor()
-    orfaos = await _orfaos_de(
-        session,
-        NfFaturamento.status_faturamento,
-        _ETAPA_FATURAMENTO,
-        limite=_MAX_POR_TICK if modos.desligadas else None,
-    )
+    orfaos = await _orfaos_de(session, NfFaturamento.status_faturamento, _ETAPA_FATURAMENTO)
     # M-302: o que ele segurou e passou da janela de 7 dias segue conferido (só com chave ligada).
     antigos = (
         [] if modos.desligadas else await _segurados_fora_da_janela(session, _ETAPA_FATURAMENTO)
@@ -361,6 +365,7 @@ async def _reenfileirar_orfaos(session, summary: dict) -> None:
         import_done = await _dones_recentes(session, ("import_avulsa",))
         if not modos.desligadas:
             orfaos = await _tirar_segurados(session, orfaos, import_done, modos, summary, antigos)
+        orfaos = await _cortar_vagas(session, orfaos, import_done)
         regerar: list[str] = []
         for n in orfaos:
             done = import_done.get(n)
@@ -382,7 +387,9 @@ async def _reenfileirar_orfaos(session, summary: dict) -> None:
             else:
                 regerar.append(n)
         if regerar:
-            res = await nf_emissao_gerar.gerar_por_faturador(session, regerar)
+            res, _esperam = await nf_emissao_gerar.gerar_os_que_podem(
+                nf_emissao_gerar.gerar_por_faturador, session, regerar
+            )
             for p in res.pulados:
                 await _marcar_faturamento(
                     session, [p.numero], status_txt="erro", erro=p.motivo
@@ -427,6 +434,7 @@ async def _reenfileirar_orfaos(session, summary: dict) -> None:
         dones = await _dones_recentes(
             session, ("import_etiqueta", "emitir_nf_upseller")
         )
+        orfaos = await _cortar_vagas(session, orfaos, dones, etiqueta=True)
         sem_rastro: list[str] = []
         for n in orfaos:
             done = dones.get(n)

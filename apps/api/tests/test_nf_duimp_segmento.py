@@ -784,7 +784,7 @@ async def test_m277_tem_duimp_da_lista(db: AsyncSession, cena_m277, chaves, clie
 async def test_m277_conferencia_so_diferentes_e_totais(db: AsyncSession, cena_m277, chaves):
     from app.services import nf_duimp_conferencia as conf
 
-    abas = await conf.conferir(db)
+    abas = (await conf.conferir(db))[:2]  # as da M-407: test_nf_duimp_conferencia_m407.py
     assert [a.titulo for a in abas] == ["Produto primeiro", "Kit pelas peças"]
     # ativos (os 18 da cena menos o inativo e o excluído) + os da Importação fora do
     # Estoque (x300.pi, dg115.pi, b005.12)
@@ -834,14 +834,9 @@ async def test_m277_conferencia_so_diferentes_e_totais(db: AsyncSession, cena_m2
         "Peças",
     )
 
-    # com a 1ª chave já ligada, "hoje" é ela: a 1ª aba fica vazia
+    # M-407: "hoje" é sempre a regra com as chaves desligadas: ligar não muda o resultado
     chaves(produto_primeiro=True)
-    um, dois = await conf.conferir(db)
-    assert um.diferentes == ()
-    assert [lin.codigo for lin in dois.diferentes] == [
-        "b002.12.18",
-        "dg115.sp+a003.sp+a004.sp",
-    ]
+    assert (await conf.conferir(db))[:2] == abas
 
 
 async def test_m277_conferencia_rota_excel_e_so_leitura(
@@ -868,17 +863,17 @@ async def test_m277_conferencia_rota_excel_e_so_leitura(
     )
     assert 'filename="duimp_conferencia_' in r.headers["content-disposition"]
     wb = load_workbook(io.BytesIO(r.content))
-    assert wb.sheetnames == ["Produto primeiro", "Kit pelas peças"]
-    ws = wb["Produto primeiro"]
-    assert ws.cell(1, 1).value == "21 produtos conferidos · 16 iguais · 5 diferentes"
-    assert [c.value for c in ws[2]] == [
+    assert wb.sheetnames[:2] == ["Produto primeiro", "Kit pelas peças"]
+    ws = wb["Produto primeiro"]  # M-407: a regra em vigor na 1ª linha
+    assert ws.cell(2, 1).value == "21 produtos conferidos · 16 iguais · 5 diferentes"
+    assert [c.value for c in ws[3]] == [
         "Código", "Descrição", "DUIMP de hoje", "De onde vem hoje", "DUIMP depois",
         "De onde vem depois",
     ]
-    assert [c.value for c in ws[4]] == [
+    assert [c.value for c in ws[5]] == [
         "dg053.ci", "Produto dg053.ci", _IMP_DG053, "Importação", _PROD_DG053, "Produto",
     ]
-    assert ws.max_row == 2 + 5
+    assert ws.max_row == 3 + 5
     assert wb["Kit pelas peças"].max_row == 2 + 7
     assert await contagem() == antes  # nada gravado
 
@@ -930,20 +925,21 @@ async def test_m277_get_do_cadastro_segue_a_chave(
 
 async def test_m277_comando_da_conferencia(cena_m277, tmp_path, capsys):
     """O comando que a equipe roda no container (scripts/nf_duimp_conferencia): conexão
-    somente-leitura, o resumo das duas abas na saída e o mesmo Excel da rota."""
+    somente-leitura, o resumo das abas na saída e o mesmo Excel da rota."""
     from openpyxl import load_workbook
 
     from scripts import nf_duimp_conferencia as comando
 
     saida = tmp_path / "conferencia.xlsx"
-    assert await comando._rodar(comando.argparse.Namespace(saida=str(saida))) == 0
+    args = comando.argparse.Namespace(saida=str(saida), resumo=False)
+    assert await comando._rodar(args) == 0
     texto = capsys.readouterr().out
-    assert "Regra em vigor: Produto primeiro desligada, Kit pelas peças desligada." in texto
+    assert "Regra em vigor: com a Importação" in texto
     assert "Produto primeiro: 21 produtos conferidos · 16 iguais · 5 diferentes" in texto
     assert "Kit pelas peças: 21 produtos conferidos · 14 iguais · 7 diferentes" in texto
     assert "dg053.ci\tProduto dg053.ci\t" in texto
     wb = load_workbook(saida)
-    assert wb.sheetnames == ["Produto primeiro", "Kit pelas peças"]
+    assert wb.sheetnames[:2] == ["Produto primeiro", "Kit pelas peças"]
     assert wb["Kit pelas peças"].max_row == 2 + 7
 
 
@@ -1310,7 +1306,7 @@ async def test_m284_conferencia_virgula_so_separador_e_limite(
     from scripts import nf_duimp_conferencia as comando
 
     # 21 produtos ativos + os da Importação fora do Estoque (x601+x602, k700.9, b005.12)
-    um, dois = await conf.conferir(db)
+    um, dois, *_ = await conf.conferir(db)
     assert um.resumo == "24 produtos conferidos · 23 iguais · 1 diferentes"
     assert [lin.codigo for lin in um.diferentes] == ["dg115.sp+a019.sp"]
     assert [lin.valores() for lin in dois.diferentes] == [
@@ -1341,7 +1337,7 @@ async def test_m284_conferencia_virgula_so_separador_e_limite(
 
     # o texto "depois" que não cabe na observação da nota: a linha marcada (em vermelho)
     monkeypatch.setattr(g, "LIMITE_OBSERVACAO", len(f"{_D_A019}, {_D_A020}") - 1)
-    um, dois = await conf.conferir(db)
+    um, dois, *_ = await conf.conferir(db)
     marcadas = [lin.codigo for lin in dois.diferentes if lin.passa_do_limite]
     assert marcadas == ["a019.sp+a020.sp", "dg115.sp+a003.sp+a004.sp"]
     limite = g.LIMITE_OBSERVACAO
@@ -1360,10 +1356,9 @@ async def test_m284_conferencia_virgula_so_separador_e_limite(
     saida: list[str] = []
     comando.imprimir([um, dois], saida.append)
     assert sum("(não cabe na observação da nota)" in s for s in saida) == 2
-    # com as duas já ligadas, "hoje" é a vírgula: nada muda
+    # M-407: com as duas já ligadas, "hoje" segue a regra com as chaves desligadas
     chaves(produto_primeiro=True, kit_pelas_pecas=True)
-    um, dois = await conf.conferir(db)
-    assert dois.diferentes == () and dois.so_separador == 0
+    assert (await conf.conferir(db))[:2] == [um, dois]
 
 
 def test_m284_duimp_das_pecas_sobrevive_a_copia_e_ao_pickle():

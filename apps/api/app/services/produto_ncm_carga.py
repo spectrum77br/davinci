@@ -36,7 +36,9 @@ REGRAS (item 5 a 7 do pedido):
    (nf_emissao_gerar._duimp_por_sku), e o NCM do produto não é lido por ninguém. O GRAVAR confere
    isso: calcula a DUIMP da nota/etiqueta de todos os códigos do Estoque com o código sem a tag
    (ou uma peça) carregado, antes e depois de gravar, na mesma transação; qualquer diferença
-   desfaz tudo e diz quais códigos mudariam.
+   desfaz tudo e diz quais códigos mudariam. M-406: com a "Só o produto" (NF_DUIMP_SO_PRODUTO)
+   ligada, a nota lê a do produto e a DUIMP nova a mudaria: fica de fora, com "DUIMP mudaria a
+   nota" na Situação (`deixar_duimp_de_fora`).
 O Histórico (Sistema › Histórico) não mostra a carga: ele registra pedidos de pessoas (como as
 cargas de Cor/Condição e da M-210). `atualizado_por` fica vazio e `atualizado_em` = agora.
 
@@ -160,6 +162,7 @@ DUIMP_CARREGADA = "DUIMP carregada"
 DUIMP_A_CARREGAR = "DUIMP a carregar"
 DUIMP_JA = "DUIMP já no produto"
 SEM_DUIMP = "Sem DUIMP na Importação"
+DUIMP_MUDARIA_NOTA = "DUIMP mudaria a nota"  # M-406: só com a "Só o produto" ligada
 SEPARADOR = " · "
 VAZIO = "—"
 # O caractere de controle (\x00–\x08, \x0b, \x0c, \x0e–\x1f), que o Excel não aceita, no relatório.
@@ -597,6 +600,23 @@ def _juntar_segmento(plano: Plano, fatos: Sequence[FatoSegmento]) -> None:
         plano.linhas_segmento.append(LinhaSegmento(f, copia, motivos or [verbo]))
 
 
+def deixar_duimp_de_fora(plano: Plano) -> None:
+    """M-406: com a "Só o produto" (NF_DUIMP_SO_PRODUTO) a nota lê a DUIMP do produto, e a nova
+    mudaria a nota: ela não é gravada e a Situação diz (o NCM segue). Desligada, nada muda."""
+    from app.services import nf_emissao_gerar as nf
+
+    if not nf.regra_duimp_em_vigor().so_produto:
+        return
+    plano.duimp.clear()
+    plano.segmento.clear()
+    for ls in plano.linhas_segmento or []:
+        if ls.copia:
+            ls.copia, ls.situacao = False, [DUIMP_MUDARIA_NOTA]
+    entrou = (DUIMP_CARREGADA, DUIMP_A_CARREGAR)
+    for ln in plano.linhas:
+        ln.situacao = [DUIMP_MUDARIA_NOTA if x in entrou else x for x in ln.situacao]
+
+
 def _situacao(
     ln: Linha,
     *,
@@ -830,7 +850,8 @@ async def duimp_da_nota(session: AsyncSession, skus: set[str]) -> dict[str, str]
     """A DUIMP que a nota e a etiqueta levam hoje para cada código (a mesma função das duas)."""
     from app.services import nf_emissao_gerar as nf
 
-    return await nf._duimp_por_sku(session, skus)
+    com_origem = await nf.duimp_com_origem(session, skus, nf.regra_duimp_em_vigor())
+    return {s: texto for s, (texto, _origem) in com_origem.items()}
 
 
 async def gravar(
@@ -858,6 +879,7 @@ async def gravar(
         await travar_segmentos(session)
         fatos = await ler_fatos_segmento(session, itens, regras, cadastro, tags)
     plano = planejar(itens, regras, cadastro, tags, gravado=True, fatos_segmento=fatos)
+    deixar_duimp_de_fora(plano)
     davinci = (await session.execute(select(Product.sku).where(Product.sku.is_not(None)))).scalars()
     skus = skus_da_nota(plano, [*cadastro.por_sku, *davinci], tags)
     antes = await duimp_da_nota(session, skus)
@@ -1027,6 +1049,7 @@ async def rodar(
             else None
         )
         plano = planejar(itens, regras, cadastro, tags, gravado=False, fatos_segmento=fatos)
+        deixar_duimp_de_fora(plano)
         await session.rollback()
         salvar_planilha(plano, quando, saida)
         imprimir(plano, saida, escrever)

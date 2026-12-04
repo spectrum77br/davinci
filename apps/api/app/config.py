@@ -1082,11 +1082,9 @@ class Settings(BaseSettings):
     # no dia em que rodar a carga da M-273 de novo e a conferência
     # (GET /api/nf-cadastro/duimp/conferencia.xlsx) e só com a lista vazia ou com o ok do dono nela.
     # Desligar volta à regra de antes na hora (recriar api e workers).
-    # Só ligar depois do patch do GET em routers/produto_regras.py (_saida → nf.duimp_do_cadastro,
-    # com o campo duimp_herdada_origem): sem ele, o cinza e a dica do cadastro do produto continuam
-    # na regra de antes e dizem o contrário do que a nota faz. O patch entra no mesmo deploy da
-    # M-273 (~/DaVinci/relatorios/mudancas_02dez/m277_produto_regras_get.patch); com ele, tirar o
-    # xfail de tests/test_nf_duimp_segmento.py::test_m277_get_do_cadastro_segue_a_chave.
+    # O cinza e a dica do cadastro do produto seguem a chave: o GET de routers/produto_regras.py já
+    # usa nf_emissao_gerar.duimp_do_cadastro (duimp_herdada, duimp_herdada_origem e
+    # duimp_importacao).
     # NF_DUIMP_PRODUTO_PRIMEIRO: a DUIMP padrão do próprio produto (no kit, a do kit) vence a da
     # Importação; sem ela, a regra de antes.
     nf_duimp_produto_primeiro: bool = False
@@ -1094,10 +1092,31 @@ class Settings(BaseSettings):
     # (a composição), cada peça pela regra do produto simples. Muda a decisão da M-74. M-284
     # (02/12/2026): o dono deu o ok ("se o produto for composto envie a duimp de todos os
     # produtos [...]"): as DUIMPs das peças num texto só, a igual uma vez, as diferentes com ", ".
-    # Continua DESLIGADA ao publicar; liga com a de cima, nas mesmas condições (carga, conferência
-    # e o patch do GET). A etiqueta quebra na ", " a linha do kit que não cabe
+    # Continua DESLIGADA ao publicar; liga com a de cima, nas mesmas condições (carga e
+    # conferência). A etiqueta quebra na ", " a linha do kit que não cabe
     # (nf_etiqueta_transform._linhas_duimp).
     nf_duimp_kit_pelas_pecas: bool = False
+    # M-406 (03/12/2026) — NF_DUIMP_SO_PRODUTO: a nota, a etiqueta e o cinza do cadastro leem a
+    # DUIMP só do produto do Estoque (nf_emissao_gerar._duimp_so_produto), sem a Importação; a
+    # última reserva segue sendo o texto do segmento. Nasce DESLIGADA, sem botão, como as de cima.
+    # Com ela ligada:
+    #   - NF_DUIMP_PRODUTO_PRIMEIRO não é consultada e NF_DUIMP_KIT_PELAS_PECAS decide só o
+    #     separador das peças do kit: desligada " | ", ligada ", " (M-284). Desligada, as duas
+    #     valem como está escrito nelas;
+    #   - quem lê as chaves da M-277 fora da nota, da etiqueta e do cadastro não muda: a coluna e o
+    #     filtro DUIMP do Estoque (duimp_tem). O bloqueio da M-301/M-308 não lê chave nenhuma daqui;
+    #   - a conferência (nf_duimp_conferencia) mostra o que ela muda na nota, ligada ou não (M-407);
+    #   - a trava da troca de código (importacao_estoque.duimp_igual) compara sempre pela regra COM
+    #     a Importação, ligada ou não;
+    #   - na carga (produto_ncm_carga, "nota igual") a DUIMP nova mudaria a nota: a do código fica
+    #     de fora e o relatório diz "DUIMP mudaria a nota" (o NCM segue);
+    #   - falha ao ler a DUIMP ou a composição, ou nenhum produto com DUIMP no banco, não é "sem
+    #     DUIMP": o pedido que depende dela não é emitido na passada (nf_emissao_gerar.
+    #     DuimpNaoLidaError) e a etiqueta falha;
+    #   - o kit sem "+" no código cuja composição ainda não veio do Bling (kit novo: o robô lê aos
+    #     domingos) espera do mesmo jeito, até ela entrar ou alguém digitar a DUIMP no kit. Antes de
+    #     ligar, ele aparece na conferência, na aba "Só o produto", sem texto ("Some").
+    nf_duimp_so_produto: bool = False
 
     # M-301 (02/12/2026): a falta de DUIMP (peça Novo) ou de NCM (toda peça) no produto do pedido
     # segura a nota (services/nf_falta_duimp_ncm; quem segura é o pedido M-302). Uma chave por

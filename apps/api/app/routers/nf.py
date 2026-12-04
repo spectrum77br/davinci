@@ -11,6 +11,7 @@ import base64
 import json
 import re
 import secrets
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, NamedTuple
 from uuid import UUID
@@ -785,23 +786,31 @@ async def gerar_planilha_faturamento(
     Bling — que se importa no destino como venda avulsa (desacoplada do
     intermediador). Pedidos sem faturador/sem itens não entram no arquivo; o
     total e os pulados (com motivo) vão em headers `X-Pedidos-*`. 422 se
-    nenhum pedido pôde ser gerado.
+    nenhum pedido pôde ser gerado. M-406: o que espera a DUIMP do produto que não
+    deu para ler também sai nos pulados, sem marca.
 
     M-302: o pedido que falta a DUIMP ou o NCM no produto (chave em "ativo") sai ANTES do
     gerador, sem marca, nos pulados {numero, motivo, bloqueado: true} — no 422 e no cabeçalho."""
     sep = await nf_segurar_duimp_ncm.separar(session, body.numeros)
     if sep.avisou:
         await session.commit()  # o aviso por hora da regra (esta rota não grava mais nada)
-    res = await nf_emissao_gerar.gerar_planilha(session, sep.livres)
-    pulados = sep.pulados + [{"numero": p.numero, "motivo": p.motivo} for p in res.pulados]
+    res, esperam = await nf_emissao_gerar.gerar_os_que_podem(
+        nf_emissao_gerar.gerar_planilha, session, sep.livres
+    )
+    pulados = (
+        sep.pulados
+        + [{"numero": p.numero, "motivo": p.motivo} for p in res.pulados]
+        + [{"numero": n, "motivo": m} for n, m in esperam.items()]
+    )
     if not res.pedidos_ok:
         raise HTTPException(
             422,
             detail={"code": "nf_nenhum_pedido_gerado", "pulados": pulados},
         )
     # Motivo tem acento → header precisa ser ASCII-safe (base64 do JSON). O teto só quando a regra
-    # da M-302 segurou alguém; sem bloqueado (chaves desligadas, inclusive), os bytes de hoje.
-    pulados_b64 = _pulados_no_cabecalho(pulados, cortar=bool(sep.bloqueados))
+    # da M-302 (ou a espera da DUIMP, M-406) segurou alguém; sem isso (chaves desligadas,
+    # inclusive), os bytes de hoje.
+    pulados_b64 = _pulados_no_cabecalho(pulados, cortar=bool(sep.bloqueados or esperam))
     fname = nf_emissao_gerar.nome_arquivo()
     headers = {
         "Content-Disposition": f'attachment; filename="{fname}"',
@@ -1968,7 +1977,13 @@ async def _enfileirar_etiqueta_ml(
     encadeada quando este import fechar 'ok'."""
     if not numeros:
         return 0
-    res = await nf_emissao_gerar.gerar_etiqueta_upseller(session, numeros)
+    res, esperam = await nf_emissao_gerar.gerar_os_que_podem(
+        nf_emissao_gerar.gerar_etiqueta_upseller, session, numeros
+    )
+    if esperam:
+        # M-406, item 5: sem a DUIMP lida, esta importação espera. 'processando' sem comando é o
+        # que o recuperador refaz na passada seguinte; o /result de quem chamou fica gravado.
+        await _marcar_etiqueta(session, sorted(esperam), status_txt="processando", erro=None)
     for bloco in res.blocos:
         session.add(
             NfCommand(
@@ -2010,7 +2025,8 @@ async def enfileirar_importacao(
     M-302: o pedido que falta a DUIMP ou o NCM no produto (chave em "ativo"; vale também para o
     Em aberto com "erro") sai ANTES de tudo — da prioridade, que escreve no pedido, e da
     conferência de estoque —, sem marca, nos pulados {numero, motivo, bloqueado: true}. Os
-    outros seguem; nenhum saiu: o 422 de hoje, com a lista."""
+    outros seguem; nenhum saiu: o 422 de hoje, com a lista. M-406: o que espera a DUIMP do produto
+    que não deu para ler também sai nos pulados, sem marca."""
     # M-302: a falta de DUIMP/NCM (chaves desligadas: tudo livre, sem consulta).
     sep = await nf_segurar_duimp_ncm.separar(session, body.numeros)
     if sep.avisou:
@@ -2121,15 +2137,19 @@ async def enfileirar_importacao(
         for n in candidatos
         if n not in sem_estoque and n not in adiados_estoque and n not in duvidas
     ]
-    res = (
-        await nf_emissao_gerar.gerar_por_faturador(session, numeros)
+    res, esperam = (
+        await nf_emissao_gerar.gerar_os_que_podem(
+            nf_emissao_gerar.gerar_por_faturador, session, numeros
+        )
         if numeros
-        else nf_emissao_gerar.ResultadoPorFaturador(blocos=[], pulados=[])
+        else (nf_emissao_gerar.ResultadoPorFaturador(blocos=[], pulados=[]), {})
     )
     pulados = sep.pulados + pulados_adiados + pulados_estoque + [
         {"numero": p.numero, "motivo": p.motivo} for p in res.pulados
-    ]
+    ] + [{"numero": n, "motivo": m} for n, m in esperam.items()]
     if not res.blocos:
+        if esperam:
+            await session.commit()  # a troca pela prioridade já foi ao Bling: a cópia fica com ela
         raise HTTPException(
             422,
             detail={"code": "nf_nenhum_pedido_gerado", "pulados": pulados},
@@ -2519,7 +2539,8 @@ async def _duimp_do_pedido(session: AsyncSession, numero: str | None) -> str | N
     """DUIMPs dos itens do pedido (mesma fonte da observação da NF 100%,
     `nf_emissao_gerar._duimp_por_sku`: com as chaves da M-277 desligadas,
     `import_products.duimp` por SKU, a DUIMP padrão do produto e, sem elas, o
-    texto do segmento — 0488; com a "Produto primeiro", a do produto antes),
+    texto do segmento — 0488; com a "Produto primeiro", a do produto antes; com
+    a "Só o produto", M-406, sem a Importação, e o erro ao ler sobe),
     sem repetir, na ordem dos itens, juntas como na observação
     (`nf_emissao_gerar.juntar_itens`; com a "Kit pelas peças", M-284, o kit com
     as DUIMPs das peças separadas por ", "). Nada → None (etiqueta sai sem a
@@ -2547,10 +2568,10 @@ async def _duimp_do_pedido(session: AsyncSession, numero: str | None) -> str | N
 
 def _duimp_quebra_na_virgula() -> bool:
     """M-284: a etiqueta quebra na ", " a linha do kit que não cabe
-    (`nf_etiqueta_transform._linhas_duimp`) só com a "Kit pelas peças" ligada
-    (as duas chaves da M-277), quando o kit vem com as DUIMPs das peças
+    (`nf_etiqueta_transform._linhas_duimp`) só com a "Kit pelas peças" valendo
+    (`RegraDuimp.com_virgula`), quando o kit vem com as DUIMPs das peças
     separadas por ", ". Desligada (como nasce), a etiqueta fica como antes."""
-    return nf_emissao_gerar.regra_duimp_em_vigor().pelas_pecas
+    return nf_emissao_gerar.regra_duimp_em_vigor().com_virgula
 
 
 @router.get("/duimp/conferencia.xlsx")
@@ -2560,10 +2581,11 @@ async def duimp_conferencia(
 ) -> StreamingResponse:
     """M-277: conferência "hoje × depois" da DUIMP da nota, só administrador e
     SÓ LEITURA (transação somente-leitura, desfeita no fim): Excel com as abas
-    "Produto primeiro" e "Kit pelas peças" — a regra em vigor × cada chave
-    ligada, só os produtos que mudam (services/nf_duimp_conferencia). Rodar
-    antes de ligar cada chave (config.py: NF_DUIMP_PRODUTO_PRIMEIRO e
-    NF_DUIMP_KIT_PELAS_PECAS)."""
+    "Produto primeiro" e "Kit pelas peças" (as chaves desligadas × as da M-277
+    ligadas) e, da M-407, "Só o produto", "Pedidos" e "Segmento" (o que a chave
+    da M-406 mudaria na nota): services/nf_duimp_conferencia. Rodar antes de
+    ligar cada chave (config.py: NF_DUIMP_PRODUTO_PRIMEIRO,
+    NF_DUIMP_KIT_PELAS_PECAS e NF_DUIMP_SO_PRODUTO)."""
     await session.execute(text("SET TRANSACTION READ ONLY"))
     try:
         abas = await nf_duimp_conferencia.conferir(session)
@@ -3014,13 +3036,27 @@ async def nf_agent_etiqueta_lote(
     # Pedidos Temu do lote — só consultado se alguma fatia vier sem declaração
     # (ou sem itens do Bling).
     temu_por_pedido: dict[str, nf_etiqueta_temu.PedidoTemu] | None = None
+    so_produto = nf_emissao_gerar.regra_duimp_em_vigor().so_produto
     for fatia, numero, nome in casadas:
         rodape = ler_picking(fatia.pdf)  # na fatia CRUA, antes do transform
+        try:
+            # M-406: com a "Só o produto", a DUIMP que não deu para ler deixa de fora só esta
+            # etiqueta (o savepoint salva as outras); desligada, o erro sobe como antes.
+            async with session.begin_nested() if so_produto else nullcontext():
+                duimp = await _duimp_do_pedido(session, numero)
+        except Exception as exc:
+            if not so_produto:
+                raise
+            logger.exception("nf_etiqueta_lote_duimp_nao_lida", pedido=numero)
+            nao_lida = isinstance(exc, nf_emissao_gerar.DuimpNaoLidaError)
+            erro = str(exc) if nao_lida else nf_emissao_gerar.DUIMP_NAO_LIDA
+            falhas.append({"numero": numero, "erro": erro})
+            continue
         try:
             transformado = transformar_etiqueta(
                 fatia.pdf,
                 (nome or "").strip() or None,
-                duimp=await _duimp_do_pedido(session, numero),
+                duimp=duimp,
                 quebrar_na_virgula=_duimp_quebra_na_virgula(),
                 pedido=numero,
             )

@@ -387,9 +387,13 @@ async def run_auto_enfileirar_nf() -> dict:
         #     nascem "desligado" — aí nada é consultado). Também ANTES do corte das vagas e SEM
         #     marca, como o CEP: o bloqueado volta sozinho na passada depois do cadastro e não toma
         #     a vaga dos novos; o sino avisa todo pedido que o Painel mostra bloqueado.
-        numeros = (await nf_segurar_duimp_ncm.conferir_no_robo(session, numeros, summary))[
-            :_MAX_POR_TICK
-        ]
+        numeros = await nf_segurar_duimp_ncm.conferir_no_robo(session, numeros, summary)
+        # 1f) M-406: a DUIMP do produto que não dá para ler agora (chave NF_DUIMP_SO_PRODUTO, nasce
+        #     desligada: nada é consultado). Também antes do corte e sem marca.
+        esperam = await nf_emissao_gerar.esperam_a_duimp(session, numeros)
+        if esperam:
+            summary["duimp_nao_lida"] = len(esperam)
+        numeros = [n for n in numeros if n not in esperam][:_MAX_POR_TICK]
         summary["candidatos"] = len(numeros)
 
         # Helpers do endpoint manual — mesma regra, mesmo comportamento.
@@ -637,7 +641,14 @@ async def run_auto_enfileirar_nf() -> dict:
             if n not in restantes
         ]
         uniao = restantes + list(dict.fromkeys(pend_numeros))
-        res = await nf_emissao_gerar.gerar_por_faturador(session, uniao)
+        res, esperam = await nf_emissao_gerar.gerar_os_que_podem(
+            nf_emissao_gerar.gerar_por_faturador, session, uniao
+        )
+        if esperam:
+            # M-406: a DUIMP não lida depois do 1f, ou a de um pendente. Quem depende dela volta na
+            # passada seguinte; o comando pendente dele fica como está (planilha pronta).
+            summary["duimp_nao_lida"] = summary.get("duimp_nao_lida", 0) + len(esperam)
+            pendings = [c for c in pendings if esperam.keys().isdisjoint(c.numeros or [])]
 
         # Pulado (ex. loja sem faturador que escapou do filtro) vira 'erro' de
         # uma vez — sem isso o mesmo pedido voltaria a cada tick pra sempre.

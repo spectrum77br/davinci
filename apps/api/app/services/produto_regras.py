@@ -325,6 +325,12 @@ async def duimp_padrao_dos_produtos(session: AsyncSession, skus: set[str]) -> di
     return out
 
 
+async def algum_produto_com_duimp(session: AsyncSession) -> bool:
+    """Algum produto tem DUIMP padrão no banco inteiro? (Uma consulta; só espaço não conta.)"""
+    tem = select(ProdutoRegra.sku_base).where(func.btrim(ProdutoRegra.duimp_padrao) != "")
+    return bool(await session.scalar(select(tem.exists())))
+
+
 async def regra(session: AsyncSession, base: str) -> ProdutoRegra | None:
     return await session.get(ProdutoRegra, base)
 
