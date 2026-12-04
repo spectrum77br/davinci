@@ -202,12 +202,12 @@ export const ERROS_CONFERENCIA: Record<string, string> = {
   conta_nao_encontrada: 'Essa conta não existe mais.',
   // ML e Amazon: conta que entra na conferência precisa da integração e da loja do Bling.
   conta_sem_integracao: 'Ligue a integração do DaVinci antes de colocar a conta na conferência — sem ela não tem de onde ler o Ads.',
-  conta_sem_loja_bling: 'Informe a loja do Bling antes de colocar a conta na conferência — sem ela não tem de onde ler as vendas.',
-  conta_sem_vinculo: 'Conta do Mercado Livre ou da Amazon só entra na conferência ligada a uma integração do DaVinci e a uma loja do Bling.',
+  conta_sem_loja_bling: 'Informe a loja antes de colocar a conta na conferência — sem ela não tem de onde ler as vendas.',
+  conta_sem_vinculo: 'Conta do Mercado Livre ou da Amazon só entra na conferência ligada a uma integração do DaVinci e a uma loja.',
   integracao_invalida: 'Essa integração não é deste marketplace (ou não existe mais).',
   integracao_em_uso: 'Essa integração já está ligada a outra conta da conferência.',
-  loja_bling_em_uso: 'Essa loja do Bling já está ligada a outra conta deste marketplace — as vendas dela contariam duas vezes.',
-  campo_so_ml_amazon: 'Integração e loja do Bling só valem para contas do Mercado Livre e da Amazon.',
+  loja_bling_em_uso: 'Essa loja já está ligada a outra conta deste marketplace — as vendas dela contariam duas vezes.',
+  campo_so_ml_amazon: 'Integração e loja só valem para contas do Mercado Livre e da Amazon.',
   plataforma_invalida: 'Marketplace desconhecido.',
   forbidden: 'Sem permissão para isso (Marketing › editar).',
 }
@@ -241,47 +241,6 @@ export function infoPlataforma(p: unknown): InfoPlataforma {
 /** 'ml' → "Mercado Livre"; desconhecida → "Shopee". */
 export function rotuloPlataforma(p: unknown): string {
   return infoPlataforma(p).rotulo
-}
-
-// ---------- filtro "Plataforma ▾" da Conferência (04/12/2026, Marco)
-// No lugar da fileira de botões Shopee | Mercado Livre | Amazon: caixinhas de
-// marcar, como os filtros do Estoque e das Tarefas. Cada plataforma marcada
-// mostra o relatório dela, um embaixo do outro.
-
-/** O ?conf= de nenhuma plataforma marcada ("Limpar"). */
-export const NENHUMA_PLATAFORMA = 'nenhuma'
-
-/** As plataformas da lista, sem repetir, na ordem de sempre (Shopee, Mercado Livre, Amazon). */
-export function plataformasEmOrdem(lista: readonly unknown[]): Plataforma[] {
-  return PLATAFORMAS.map((p) => p.chave).filter((c) => lista.includes(c))
-}
-
-/**
- * As plataformas marcadas, lidas do ?conf=: sem nada (ou valor estranho) → só
- * a Shopee, a de sempre; "ml" → só o Mercado Livre (links antigos e do
- * Threema); "shopee,ml" → as duas; "nenhuma" → nenhuma.
- */
-export function plataformasDoLink(v: unknown): Plataforma[] {
-  const texto = Array.isArray(v) ? v.join(',') : String(v ?? '')
-  if (texto === NENHUMA_PLATAFORMA) return []
-  const marcadas = plataformasEmOrdem(texto.split(',').map((x) => x.trim()))
-  return marcadas.length ? marcadas : ['shopee']
-}
-
-/** O ?conf= das plataformas marcadas; só a Shopee não escreve nada (undefined). */
-export function linkDasPlataformas(marcadas: readonly Plataforma[]): string | undefined {
-  const emOrdem = plataformasEmOrdem(marcadas)
-  if (!emOrdem.length) return NENHUMA_PLATAFORMA
-  if (emOrdem.length === 1 && emOrdem[0] === 'shopee') return undefined
-  return emOrdem.join(',')
-}
-
-/** O botão do filtro: "Plataforma: Shopee" (uma), "Plataforma (2)" (algumas ou nenhuma), "Plataforma" (todas). */
-export function rotuloFiltroPlataformas(marcadas: readonly Plataforma[]): string {
-  const emOrdem = plataformasEmOrdem(marcadas)
-  if (emOrdem.length === PLATAFORMAS.length) return 'Plataforma'
-  if (emOrdem.length === 1) return `Plataforma: ${rotuloPlataforma(emOrdem[0])}`
-  return `Plataforma (${emOrdem.length})`
 }
 
 // ── estados das métricas que o marketplace não dá (07/10/2026) ──────────

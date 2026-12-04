@@ -445,14 +445,11 @@ const leve = (extra = {}) => ({
     assert.equal(modaisDenuncia.length, 2)
     assert.match(modaisDenuncia[0], /contexto="denuncia_robo"\s+chave="denuncia\.robo_precisa_alguem"\s+somente-cadastro/)
     assert.match(modaisDenuncia[1], /contexto="denuncia_relatorio"\s+chave="denuncia\.relatorio_diario"\s+somente-cadastro/)
-    // Marketing › Conferência (C9e, 45 a 47): um envio por marketplace — a
-    // chave do marketplace aberto, só quem recebe
+    // Conferência (C9e, 45 a 47): um envio por marketplace. Na tela não aparece mais
+    // quem recebe (M-425): é só em Cadastros › Envios Threema
     const conferencia = fs.readFileSync(path.resolve(__dirname, '../components/MarketingConferencia.vue'), 'utf8')
-    const modaisConferencia = conferencia.match(/<InformarThreemaModal[\s\S]*?\/>/g)
-    assert.equal(modaisConferencia.length, 1)
-    assert.match(modaisConferencia[0], /contexto="conferencia_shopee"\s+:chave="chaveThreema"\s+somente-cadastro/)
+    assert.ok(!conferencia.includes('InformarThreemaModal'))
     for (const chave of ['marketing.conferencia_shopee', 'marketing.conferencia_ml', 'marketing.conferencia_amazon']) {
-      assert.ok(conferencia.includes(`'${chave}'`), `no mapa do marketplace: ${chave}`)
       assert.ok(catalogo.includes(`= "${chave}"`), `chave do catálogo: ${chave}`)
     }
     // Margem (C10b): os avisos na hora do robô (25 a 27) e o Informar (28),
@@ -471,10 +468,9 @@ const leve = (extra = {}) => ({
     const manual = fs.readFileSync(path.resolve(__dirname, '../components/MargemManualModal.vue'), 'utf8')
     assert.ok(!/escolhe quem recebe/.test(manual), 'o manual não promete escolher quem recebe')
     assert.match(manual, /só por admin, em Cadastros › Threema/)
-    for (const modal of [...modaisChamados, ...modaisDenuncia, ...modaisConferencia, ...modaisMargem]) {
+    for (const modal of [...modaisChamados, ...modaisDenuncia, ...modaisMargem]) {
       assert.ok(!/Sem ninguém salvo|Sem ninguém marcado/.test(modal), 'sem promessa da lista antiga')
     }
-    assert.ok(!/contexto-auto|enviar-com-auto|A seleção|Quem está marcado/.test(modaisConferencia[0]), 'nada de lista para salvar')
     for (const modal of [...modais, ...modaisEstoque, ...modaisDevolucoes, ...modaisChamados, ...modaisDenuncia, ...modaisMargem]) {
       assert.ok(!/contexto-auto|enviar-com-auto|A seleção|Quem está marcado/.test(modal), 'nada de lista para salvar')
       for (const [, chave] of modal.matchAll(/chave(?:-auto)?="([^"]+)"/g)) {

@@ -103,7 +103,6 @@ for (const cls of [
 ]) assert.ok(script.includes(`'${cls}'`), `classe por extenso: ${cls}`)
 
 // ---------------------------------------------------------------- script setup com tudo falso
-const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
 const semImports = (s) => s.replace(/^import[\s\S]*?from\s+'[^']+'\s*$/gm, '')
 const ICONES = ['AlertTriangle', 'Clock', 'Loader2']
 const apiError = {}
@@ -115,12 +114,16 @@ const RETORNO = `return {
   schedules, heatmap, mapaDe, erroMapa, carregarMapa, mapaPronto, scheduleSet, alvoAcos,
   heatmapCellClass, heatmapTooltip, toggleScheduleCell, salvando,
 }`
-const fabrica = new AsyncFunction(
-  'computed', 'onMounted', 'ref', 'watch',
-  'useApi', 'useToasts', 'useCan', 'useRoute', 'useRouter', 'useState', 'apiErrMsg', 'defineProps',
-  ...ICONES,
-  transpile(semImports(script), ts.ModuleKind.ESNext) + '\n' + RETORNO,
-)
+// Uma página aberta: o <script> comum (a fila de gravação) vale para todas as telas montadas nela.
+const abrirPagina = () => new Function(`${transpile(descriptor.script.content, ts.ModuleKind.ESNext)}
+return async function (
+  computed, onBeforeUnmount, onMounted, ref, watch,
+  useApi, useToasts, useCan, useRoute, useRouter, useState, apiErrMsg, defineProps,
+  ${ICONES.join(', ')},
+) {
+${transpile(semImports(script), ts.ModuleKind.ESNext)}
+${RETORNO}
+}`)()
 
 const esperar = () => new Promise(setImmediate)
 const esperarTudo = async () => { for (let i = 0; i < 6; i++) await esperar() }
@@ -172,12 +175,13 @@ const HEATMAPS = {
 async function montar({
   plataforma = 'shopee', canEdit = true, query = {}, contas = CONTAS, schedules = SCHEDULES, heatmaps = HEATMAPS,
   put, nuxt = new Map(), contasErro, mapaErro, eletro = ELETRO,
-  segmentoFixo, semLink = false,
+  segmentoFixo, semLink = false, pagina = abrirPagina(),
 } = {}) {
   const calls = []
   const toastLog = []
   const routerCalls = []
   const montados = []
+  const desmontados = []
   const route = { query: { ...query } }
   const servidor = Object.fromEntries(Object.entries(schedules).map(([k, v]) => [k, typeof v === 'function' ? v : JSON.parse(JSON.stringify(v))]))
   let seq = 0
@@ -224,8 +228,8 @@ async function montar({
   const f = (kind) => (...a) => toastLog.push([kind, ...a])
   const toasts = { success: f('success'), error: f('error'), warning: f('warning'), info: f('info') }
   const props = Vue.reactive({ plataforma, segmentoFixo, semLink })
-  const s = await fabrica(
-    Vue.computed, (fn) => montados.push(fn), Vue.ref, Vue.watch,
+  const s = await pagina(
+    Vue.computed, (fn) => desmontados.push(fn), (fn) => montados.push(fn), Vue.ref, Vue.watch,
     () => ({ api }), () => toasts,
     (recurso, acao) => {
       assert.equal(recurso, 'marketing')
@@ -243,7 +247,7 @@ async function montar({
   )
   for (const fn of montados) fn()
   await esperarTudo()
-  return { s, props, calls, toastLog, routerCalls, route, servidor, nuxt }
+  return { s, props, calls, toastLog, routerCalls, route, servidor, nuxt, desmontar: () => desmontados.forEach((fn) => fn()) }
 }
 const urls = (calls) => calls.map((c) => `${c.opts?.method || 'GET'} ${c.url}`)
 const puts = (calls) => calls.filter((c) => c.opts?.method === 'PUT')
@@ -559,6 +563,47 @@ async function run() {
     assert.ok(t.s.scheduleSet.value.has('2-10'), 'o clique salvo continua na tela')
     assert.deepEqual(t.servidor.alfa.map((x) => `${x.day_of_week}-${x.start_hour}`).sort(),
       [...t.s.scheduleSet.value].sort(), 'tela = servidor')
+  }
+
+  // M-425: clicou nas horas, foi ao Resumo e voltou antes de salvar. A tela nova (outra
+  // montagem) só lê o servidor depois desses cliques: o seguinte não apaga nenhuma hora.
+  {
+    const pagina = abrirPagina()
+    const fila = []
+    let salvas = []
+    const put = (id, body) => { const h = segurada(); fila.push(() => { salvas = body; h.resolve(body) }); return h.p }
+    const opcoes = { pagina, put, query: { seg: 'mala' }, schedules: { alfa: () => Promise.resolve(salvas) } }
+    const t = await montar(opcoes)
+    t.s.toggleScheduleCell(0, 8)
+    t.s.toggleScheduleCell(0, 9)
+    await esperarTudo()
+    t.desmontar()
+    const t2 = await montar(opcoes)
+    assert.equal(t2.s.mapaPronto.value, false, 'espera os cliques da tela de antes')
+    for (let i = 0; i < 2; i++) {
+      fila[i]()
+      await esperarTudo()
+    }
+    const horas = () => salvas.map((b) => b.start_hour).sort((a, b) => a - b)
+    assert.deepEqual([...t2.s.scheduleSet.value].sort(), ['0-8', '0-9'])
+    t2.s.toggleScheduleCell(0, 15)
+    await esperarTudo()
+    fila[2]()
+    await esperarTudo()
+    assert.deepEqual(horas(), [8, 9, 15], 'nenhuma hora some')
+  }
+
+  // Saiu do Horário com a lista de contas ainda vindo: ela não põe o ?horario= no endereço.
+  {
+    const nuxt = new Map()
+    const antes = await montar({ nuxt })
+    antes.s.escolherConta('zeta')
+    const lenta = segurada()
+    const t = await montar({ nuxt, contas: { ...CONTAS, shopee: () => lenta.p } })
+    t.desmontar()
+    lenta.resolve(CONTAS.shopee)
+    await esperarTudo()
+    assert.deepEqual(t.routerCalls, [])
   }
 
   // Trocou de conta com o mapa da outra ainda vindo: a resposta velha não escreve.

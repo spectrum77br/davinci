@@ -8,17 +8,8 @@
  * segunda a domingo) e o servidor congela o relatório quando a última loja chega. Esta
  * aba LÊ esse relatório congelado (contrato §5) — as contas, os "—" e as cores
  * das variações saem de lib/conferencia.ts, que segue as mesmas regras do
- * Excel/CSV/MD/HTML e do Threema.
- *
- * Três decisões de tela:
- * 1. Abre no último relatório PRONTO (ou no ?execucao= do link do Threema). Uma
- *    coleta em andamento aparece num aviso em cima — abrir nela mostraria uma
- *    lista de lojas no lugar dos números da semana.
- * 2. Enquanto a execução coleta, a lista de lojas relê a cada 20 s, só com a
- *    aba visível e montada: ninguém precisa recarregar pra ver chegar.
- * 3. Conta sem dados continua contada, com o motivo (deslogada, Firefox,
- *    bloqueada…) no aviso embaixo da tabela: o total do grupo não pode parecer
- *    completo sem estar.
+ * Excel/CSV/MD/HTML e do Threema. Enquanto uma rodada coleta, a tela relê a cada
+ * 20 s, só com a aba visível e montada.
  *
  * 07/10/2026: o Resumo virou a planilha antiga do dono ("mais ou menos desse
  * jeito"): métrica × (semana × Celular/Eletro/Mala/Geral — ordem da M-23,
@@ -42,46 +33,43 @@
  * 04/12/2026 (pedido do Marco): a Conferência saiu do Marketing e virou a
  * sub-aba "Conferência" da Tabela de Preços (pages/pricing/[tab].vue,
  * /pricing/conferencia), que é por departamento. Com `departamento` (o slug do
- * ?dept=), a tela mostra só o grupo dele: uma coluna por semana (a de Celular,
- * Eletro ou Mala — os mesmos números da coluna dele na planilha de 4), sem o
- * Geral; os avisos "Sem dados" / "Afiliados incompletos" só com as contas de
- * onde saem os números dele (Eletro sai das contas de Celular); o Excel pede
- * ?grupo= ao servidor (a mesma planilha, só com a coluna dele); e os Horários
- * abrem no segmento dele, sem os botões de segmento. O marketplace, o seletor
- * de relatório, "Gerar agora", as contas da conferência e o Threema são do
- * relatório inteiro: não mudam com o departamento. A permissão é a mesma
- * (`marketing`). Sem `departamento`, a planilha de 4 colunas de antes.
+ * ?dept=), o Resumo mostra só a coluna do grupo dele por semana (Celular, Eletro
+ * ou Mala — os mesmos números da coluna dele na planilha de 4, sem o Geral), o
+ * Excel pede ?grupo= ao servidor e os Horários abrem no segmento dele. Sem
+ * `departamento`, a planilha de 4 colunas. A permissão é a mesma (`marketing`).
+ *
+ * 04/12/2026 (M-425): a plataforma (Shopee | Mercado Livre | Amazon | TikTok) e
+ * o que aparece dela (Resumo | Horário | Conferência) são abas, montadas pelo
+ * components/PrecosConferencia.vue. Saíram o menu Relatório, o botão do Threema
+ * (quem recebe fica em Cadastros › Envios Threema), Recalcular, o título e os
+ * avisos de baixo. O Resumo mostra o semanal pronto mais novo da plataforma (ou
+ * o relatório do link, ?execucao=); a rodada coletando não troca a tabela. O
+ * TikTok ainda não existe no servidor: mostra tudo "—" e não chama rota nenhuma.
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
-  AlertTriangle, Ban, Bell, ChevronRight, FileCode, FileJson, FileSpreadsheet, FileText,
-  Inbox, Loader2, Play, RefreshCw, RotateCcw,
+  AlertTriangle, Ban, ChevronRight, Clock, FileCode, FileJson, FileSpreadsheet, FileText, Loader2, Play,
 } from 'lucide-vue-next'
 import { apiErrMsg } from '~/lib/apiError'
 import {
   ERROS_CONFERENCIA, GRUPOS_PLANILHA,
-  avisosDoGrupo, coletaTerminou, comparadoCom, dataHoraBr, ddmm, grupoDoDepartamento, horaBr,
-  nomeArquivo, nomeDoCabecalho, planilhaResumo, plataformaValida, plataformasDoLink, rotuloExecucao, rotuloGrupo,
-  infoPlataforma, rotuloStatusColeta, rotuloStatusExecucao, tituloRelatorio, tomStatusColeta,
+  coletaTerminou, dataHoraBr, ddmm, grupoDoDepartamento, horaBr, infoPlataforma, nomeArquivo, nomeDoCabecalho,
+  planilhaResumo, plataformaValida, rotuloStatusColeta, tituloRelatorio, tomStatusColeta,
   type Coleta, type ContaConferencia, type Cor, type DetalheExecucao, type ExecucaoResumo, type Formato,
-  type IntegracaoConferencia, type Plataforma,
+  type IntegracaoConferencia, type Plataforma, type SemanaPeriodo,
 } from '~/lib/conferencia'
+import { isoToday } from '~/lib/date'
 
-// Quem monta é o components/PrecosConferencia.vue (04/12/2026): um destes por
-// plataforma marcada no filtro "Plataforma ▾", um embaixo do outro.
-//  - plataformaFixa: o marketplace deste bloco (quem escolhe é o filtro; se
-//    mudar com o bloco montado, a tela troca para o relatório do novo);
-//  - departamento: o aberto na Tabela de Preços (o slug do ?dept=);
-//  - semLink: com mais de uma plataforma na tela, o relatório e a conta dos
-//    Horários não vão para o endereço (?execucao=, ?horario=) nem saem dele;
-//  - comTitulo: o nome do marketplace na frente da barra (mais de um na tela).
+// Quem monta é o components/PrecosConferencia.vue, que tem as abas:
+//  - plataforma: a aba aberta (trocou, a tela troca para o relatório da nova);
+//  - aba: o que mostrar dela;
+//  - departamento: o aberto na Tabela de Preços (o slug do ?dept=).
 const props = defineProps<{
-  plataformaFixa?: Plataforma
+  plataforma: Plataforma | 'tiktok'
+  aba: 'resumo' | 'horario' | 'conferencia'
   departamento?: string
-  semLink?: boolean
-  comTitulo?: boolean
 }>()
-// O relatório do link é de outro marketplace: quem monta troca a plataforma marcada.
+// O relatório do link é de outro marketplace: quem monta abre a aba dele.
 const emit = defineEmits<{ 'outra-plataforma': [p: Plataforma] }>()
 // O grupo do relatório que este departamento mostra; null = a planilha inteira
 // (sem departamento).
@@ -90,10 +78,6 @@ const grupo = computed(() => grupoDoDepartamento(props.departamento))
 const { api } = useApi()
 const toasts = useToasts()
 const canEdit = useCan('marketing', 'edit')
-// Quem recebe no Threema: o botão é só de admin (a porta do Informar
-// `conferencia_shopee`, routers/informar.py).
-const auth = useAuthStore()
-const isAdmin = computed(() => auth.user?.role === 'admin')
 const route = useRoute()
 const router = useRouter()
 
@@ -112,9 +96,6 @@ const COR: Record<Cor, string> = {
 }
 const PILL_TOM: Record<string, string> = {
   ok: 'pill-success', alerta: 'pill-warning', erro: 'pill-danger', andamento: 'pill-info', neutro: 'pill-muted',
-}
-const PILL_EXECUCAO: Record<string, string> = {
-  coletando: 'pill-info', pronto: 'pill-success', cancelado: 'pill-muted',
 }
 const ROTULO_GRUPO: Record<string, string> = { celular: 'Celular', eletro: 'Eletro', mala: 'Mala' }
 const FORMATOS: { fmt: Formato; rotulo: string; icone: any; dica: string }[] = [
@@ -137,210 +118,182 @@ const COLETA_TXT: Record<Plataforma, { confirmar: string; iniciada: string; anda
     andamento: 'O robô do Mac abre uma conta por vez.',
   },
   ml: {
-    confirmar: 'O servidor lê as vendas do Bling e o Ads do Mercado Livre pela API, conta por conta (sem abrir o AdsPower). '
+    confirmar: 'O servidor lê as vendas e o Ads do Mercado Livre pela API, conta por conta (sem abrir o AdsPower). '
       + 'Afiliados ficam "não coletado" nesta versão.',
-    iniciada: 'O servidor vai passar conta por conta (vendas do Bling e Ads pela API). Esta tela acompanha sozinha.',
-    andamento: 'O servidor lê uma conta por vez: vendas do Bling e Ads pela API do Mercado Livre.',
+    iniciada: 'O servidor vai passar conta por conta (vendas e Ads pela API). Esta tela acompanha sozinha.',
+    andamento: 'O servidor lê uma conta por vez: vendas e Ads pela API do Mercado Livre.',
   },
   amazon: {
-    confirmar: 'O servidor lê as vendas do Bling, conta por conta (sem abrir o AdsPower). '
+    confirmar: 'O servidor lê as vendas, conta por conta (sem abrir o AdsPower). '
       + 'O Ads da Amazon fica "aguardando acesso" até a API de Ads ser liberada.',
-    iniciada: 'O servidor vai passar conta por conta (vendas do Bling). Esta tela acompanha sozinha.',
-    andamento: 'O servidor lê uma conta por vez: vendas do Bling (o Ads da Amazon ainda aguarda acesso).',
+    iniciada: 'O servidor vai passar conta por conta (vendas). Esta tela acompanha sozinha.',
+    andamento: 'O servidor lê uma conta por vez: só as vendas (o Ads da Amazon ainda aguarda acesso).',
   },
 }
 
-// ---------- marketplace (Shopee | Mercado Livre | Amazon)
-
-// O deste bloco; sem ele, a primeira marcada do ?conf= (valor estranho → Shopee).
-const plataforma = ref<Plataforma>(props.plataformaFixa ?? plataformasDoLink(route.query.conf)[0] ?? 'shopee')
-// Os textos do marketplace escolhido ("Mercado Livre", "do Mercado Livre"…).
-const plat = computed(() => infoPlataforma(plataforma.value))
-
-// ---------- lista de execuções e a escolhida
+// ---------- o relatório do Resumo
 
 const execucoes = ref<ExecucaoResumo[]>([])
 const listaCarregada = ref(false)
-const carregandoLista = ref(false)
 const erro = ref<string | null>(null)
-const selecionada = ref<string | null>(null)
 const detalhe = ref<DetalheExecucao | null>(null)
 const carregandoDetalhe = ref(false)
-const erroDetalhe = ref<string | null>(null)
-const recarregando = ref(false)
 
-const exec = computed(() => detalhe.value?.execucao ?? null)
 const rel = computed(() => detalhe.value?.relatorio ?? null)
-const coletas = computed<Coleta[]>(() => detalhe.value?.coletas ?? [])
-// Execução aberta por link e mais velha que as 30 da lista: entra no seletor também.
-const opcoes = computed<ExecucaoResumo[]>(() => {
-  const e = exec.value
-  if (!e || execucoes.value.some((x) => x.id === e.id)) return execucoes.value
-  return [e, ...execucoes.value]
-})
-const emAndamento = computed(() => execucoes.value.find((e) => e.status === 'coletando') ?? null)
+// A primeira leitura da plataforma (o TikTok não tem o que ler).
+const carregando = computed(() =>
+  props.plataforma !== 'tiktok' && !detalhe.value && (!listaCarregada.value || carregandoDetalhe.value))
 
-async function carregarLista(): Promise<ExecucaoResumo[] | null> {
-  // Trocou de marketplace no meio do caminho: a lista velha não escreve na tela.
-  const p = plataforma.value
+// O semanal pronto mais novo da plataforma (parcial e coletando não entram na tabela).
+const semanalPronto = computed(() => execucoes.value.find((e) => e.status === 'pronto' && e.tipo === 'semanal')?.id)
+
+/** A lista das rodadas da plataforma aberta; false = não deu (ou trocou de plataforma no caminho). */
+async function carregarLista(): Promise<boolean> {
+  const p = props.plataforma
   try {
     const r = await api<ExecucaoResumo[]>(`${BASE}/execucoes?limite=30&plataforma=${p}`)
-    if (p !== plataforma.value) return null
+    if (desmontado || p !== props.plataforma) return false
+    const antes = semanalPronto.value
     execucoes.value = Array.isArray(r) ? r : []
-    erro.value = null
-    return execucoes.value
+    // Na releitura: ficou pronto um semanal que a tela ainda não conhecia.
+    if (listaCarregada.value && semanalPronto.value && semanalPronto.value !== antes) semanalNovo()
+    return true
   } catch (e: any) {
-    if (p !== plataforma.value) return null
-    erro.value = apiErrMsg(e, ERROS_CONFERENCIA)
-    return null
+    if (p === props.plataforma) erro.value = apiErrMsg(e, ERROS_CONFERENCIA)
+    return false
   }
 }
 
-/** Link do Threema (?execucao=) manda; senão o último pronto; senão o mais novo. */
-function escolhaPadrao(lista: ExecucaoResumo[], pedida: string): string | null {
-  if (ID_VALIDO.test(pedida)) return pedida
-  return (lista.find((e) => e.status === 'pronto') ?? lista[0])?.id ?? null
-}
-
-// Seleção trocada duas vezes seguidas: a resposta velha pode chegar depois da
+// Relatório pedido duas vezes seguidas: a resposta velha pode chegar depois da
 // nova. Só a última chamada escreve na tela.
 let geracao = 0
-async function carregarDetalhe(id: string, silencioso = false) {
+// O relatório do link que é de outro marketplace, até a aba dele abrir.
+let linkDeOutra = ''
+
+function mostrarSemanal() {
+  if (semanalPronto.value) void carregarRelatorio(semanalPronto.value)
+}
+
+/** Ficou pronto um semanal com a tela aberta: passa a ser o da tabela, no lugar até do relatório do link. */
+function semanalNovo() {
+  toasts.success('Conferência pronta', 'O Resumo já mostra a semana nova.')
+  const { execucao: doLink, ...query } = route.query
+  if (doLink) void router.replace({ query })
+  mostrarSemanal()
+}
+
+async function carregarRelatorio(id: string, doLink = false) {
   const minha = ++geracao
-  if (!silencioso) {
-    carregandoDetalhe.value = true
-    erroDetalhe.value = null
-  }
+  carregandoDetalhe.value = true
+  erro.value = null
   try {
     const r = await api<DetalheExecucao>(`${BASE}/execucoes/${encodeURIComponent(id)}`)
     if (minha !== geracao) return
-    const antes = detalhe.value?.execucao
-    detalhe.value = {
-      execucao: r.execucao,
-      coletas: Array.isArray(r.coletas) ? r.coletas : [],
-      relatorio: r.relatorio ?? null,
+    const dele = plataformaValida(r.execucao?.plataforma)
+    if (doLink && dele && dele !== props.plataforma) {
+      linkDeOutra = id
+      return emit('outra-plataforma', dele)
     }
-    erroDetalhe.value = null
-    // Link do Threema de um relatório do ML aberto na Shopee (ou ao contrário):
-    // o filtro passa a marcar o marketplace dele (o link continua com o relatório).
-    const dele = plataformaValida(r.execucao?.plataforma) ?? plataformaValida(r.relatorio?.plataforma)
-    if (dele && dele !== plataforma.value) emit('outra-plataforma', dele)
-    // Acompanhando a coleta e ela terminou: a lista (seletor e aviso) muda junto.
-    if (antes?.id === id && antes.status === 'coletando' && r.execucao?.status !== 'coletando') {
-      void carregarLista()
-      if (r.execucao?.status === 'pronto') toasts.success('Conferência pronta', 'O relatório da semana já está na tela.')
-    }
+    if (doLink && !r.relatorio) return mostrarSemanal()
+    detalhe.value = r
   } catch (e: any) {
-    // A releitura do acompanhamento falhar não apaga a tela: a próxima resolve.
-    if (minha !== geracao || silencioso) return
-    erroDetalhe.value = apiErrMsg(e, ERROS_CONFERENCIA)
+    if (minha !== geracao) return
+    // Link de uma rodada que não existe mais: o semanal mais novo no lugar.
+    if (doLink && e?.statusCode === 404) return mostrarSemanal()
     detalhe.value = null
+    erro.value = apiErrMsg(e, ERROS_CONFERENCIA)
   } finally {
-    if (minha === geracao) {
-      carregandoDetalhe.value = false
-      agendarAcompanhamento()
-    }
+    if (minha === geracao) carregandoDetalhe.value = false
   }
 }
 
-watch(selecionada, (id) => {
-  if (id) void carregarDetalhe(id)
-  else detalhe.value = null
-})
-
-/** Escolha da pessoa (seletor, "ver andamento", execução nova): vira link (com uma plataforma só na tela). */
-function escolher(id: string) {
-  selecionada.value = id
-  if (!props.semLink) void router.replace({ query: { ...route.query, execucao: id } })
-}
-
-/**
- * O marketplace deste bloco mudou (quem monta trocou o `plataformaFixa`): tudo
- * do outro sai da tela (lista, relatório, acompanhamento, contas) e entra o
- * último relatório pronto deste. O endereço (?conf=) é de quem monta.
- */
-function trocarPlataforma(p: Plataforma) {
-  if (p === plataforma.value) return
-  plataforma.value = p
-  // Resposta do marketplace de antes que ainda chegar não escreve mais nada.
-  geracao++
-  window.clearTimeout(timer)
-  timer = undefined
-  execucoes.value = []
-  listaCarregada.value = false
+/** `pedida`: o relatório do link (?execucao=, o do aviso do Threema). */
+async function iniciar(pedida = String(route.query.execucao || '')) {
+  const p = props.plataforma
   erro.value = null
-  selecionada.value = null
-  detalhe.value = null
-  erroDetalhe.value = null
-  carregandoDetalhe.value = false
-  void iniciar('')
+  listaCarregada.value = false
+  if (p === 'tiktok') return
+  const leu = await carregarLista()
+  // Trocou de plataforma enquanto lia: quem manda agora é o iniciar() da nova.
+  if (p !== props.plataforma) return
+  listaCarregada.value = true
+  if (leu) void (ID_VALIDO.test(pedida) ? carregarRelatorio(pedida, true) : mostrarSemanal())
 }
-watch(() => props.plataformaFixa, (p) => {
-  if (p) trocarPlataforma(p)
+
+/** Relê a lista; se a tela estava em "Não consegui carregar", começa de novo. */
+async function reler() {
+  if (erro.value && !detalhe.value) await iniciar()
+  else await carregarLista()
+}
+
+// Trocou a aba da plataforma: tudo da outra sai da tela (lista, relatório,
+// andamento) e entra o semanal mais novo desta, ou o relatório do link que
+// trouxe a pessoa para cá.
+watch(() => props.plataforma, () => {
+  const pedida = linkDeOutra
+  linkDeOutra = ''
+  geracao++
+  execucoes.value = []
+  detalhe.value = null
+  carregandoDetalhe.value = false
+  andamentoAberto.value = false
+  void iniciar(pedida)
 })
 
-// `pedida`: o ?execucao= do link; na troca de marketplace e com mais de uma
-// plataforma na tela, nenhuma (o endereço não guarda o relatório de cada uma).
-async function iniciar(pedida = props.semLink ? '' : String(route.query.execucao || '')) {
-  const p = plataforma.value
-  carregandoLista.value = true
-  const lista = await carregarLista()
-  // Trocou de marketplace enquanto lia: quem manda agora é o iniciar() do novo.
-  if (p !== plataforma.value) return
-  carregandoLista.value = false
-  listaCarregada.value = true
-  if (!lista) return
-  selecionada.value = escolhaPadrao(lista, pedida)
-}
+// ---------- a rodada coletando (relê a cada 20 s, só com a aba visível)
 
-async function recarregar() {
-  if (recarregando.value) return
-  recarregando.value = true
-  try {
-    const lista = await carregarLista()
-    listaCarregada.value = true
-    if (selecionada.value) await carregarDetalhe(selecionada.value)
-    else if (lista) selecionada.value = escolhaPadrao(lista, '')
-  } finally {
-    recarregando.value = false
-  }
-}
-
-// ---------- acompanhamento enquanto coleta (20 s, só com a aba visível)
+const emAndamento = computed(() => execucoes.value.find((e) => e.status === 'coletando') ?? null)
+const andamento = ref<DetalheExecucao | null>(null)
+const andamentoAberto = ref(false)
+const coletas = computed<Coleta[]>(() => andamento.value?.coletas ?? [])
 
 let timer: number | undefined
 let desmontado = false
-function visivel(): boolean {
-  return typeof document === 'undefined' || document.visibilityState !== 'hidden'
-}
-function agendarAcompanhamento() {
+async function acompanhar() {
   window.clearTimeout(timer)
-  timer = undefined
-  const e = exec.value
-  if (desmontado || !visivel() || !e || e.status !== 'coletando' || e.id !== selecionada.value) return
-  timer = window.setTimeout(() => {
-    timer = undefined
-    if (!desmontado && selecionada.value) void carregarDetalhe(selecionada.value, true)
-  }, INTERVALO_ACOMPANHAMENTO)
-}
-function aoMudarVisibilidade() {
-  if (!visivel()) {
-    window.clearTimeout(timer)
-    timer = undefined
-    return
+  const id = emAndamento.value?.id
+  if (andamento.value?.execucao.id !== id) andamento.value = null
+  if (!id || document.visibilityState === 'hidden') return
+  try {
+    const r = await api<DetalheExecucao>(`${BASE}/execucoes/${encodeURIComponent(id)}`)
+    if (desmontado || id !== emAndamento.value?.id) return
+    if (r.execucao.status !== 'coletando') return terminou(r)
+    andamento.value = r
+  } catch {
+    // Falhou uma releitura: a próxima resolve.
+    if (desmontado || id !== emAndamento.value?.id) return
   }
-  // Voltou pra aba: lê na hora (o que mudou enquanto ninguém olhava) e reagenda.
-  if (exec.value?.status === 'coletando' && selecionada.value) void carregarDetalhe(selecionada.value, true)
+  window.clearTimeout(timer)
+  timer = window.setTimeout(acompanhar, INTERVALO_ACOMPANHAMENTO)
+}
+watch(() => emAndamento.value?.id, acompanhar)
+
+/** A rodada acabou: o semanal que ficou pronto passa a ser o da tabela; parcial e cancelada, não. */
+function terminou({ execucao }: DetalheExecucao) {
+  execucoes.value = execucoes.value.map((e) => (e.id === execucao.id ? execucao : e))
+  andamentoAberto.value = false
+  if (execucao.status !== 'pronto') return
+  if (execucao.tipo === 'semanal') return semanalNovo()
+  toasts.success('Conferência pronta', 'É parcial: o Resumo continua na última semana fechada.')
 }
 
+/** Voltou para a aba do navegador ou para o Resumo: lê na hora o que mudou enquanto ninguém olhava. */
+function voltou() {
+  if (emAndamento.value) void acompanhar()
+  // Nada coletando: a rodada da agenda pode ter começado (ou acabado) depois de a tela abrir.
+  else if (listaCarregada.value && document.visibilityState !== 'hidden') void reler()
+}
+watch(() => props.aba, (a) => {
+  if (a === 'resumo') voltou()
+})
 onMounted(() => {
-  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', aoMudarVisibilidade)
+  document.addEventListener('visibilitychange', voltou)
   void iniciar()
 })
 onBeforeUnmount(() => {
   desmontado = true
   window.clearTimeout(timer)
-  if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', aoMudarVisibilidade)
+  document.removeEventListener('visibilitychange', voltou)
 })
 
 const concluidas = computed(() => coletas.value.filter((c) => coletaTerminou(c.status)).length)
@@ -348,7 +301,7 @@ const pctConcluidas = computed(() =>
   coletas.value.length ? Math.round((concluidas.value / coletas.value.length) * 100) : 0,
 )
 const prazosTxt = computed(() => {
-  const e = exec.value
+  const e = andamento.value?.execucao
   if (!e) return ''
   const frases: string[] = []
   if (e.esperar_afiliados_ate && e.afiliados_ate) {
@@ -377,13 +330,10 @@ function detalheColeta(c: Coleta): string {
   return partes.join(' · ')
 }
 
-// ---------- ações: gerar, recalcular, cancelar
+// ---------- ações: gerar, cancelar
 
 const tipoNovo = ref<'semanal' | 'parcial'>('semanal')
-// Recalcular (pronto) e Cancelar (coletando): só quem edita, só quando cabe.
-const podeAgir = computed(() => canEdit.value && (exec.value?.status === 'pronto' || exec.value?.status === 'coletando'))
 const gerando = ref(false)
-const recalculando = ref(false)
 const cancelando = ref(false)
 
 // Só o 409 de "já tem uma coletando": o 409 de nenhuma loja ativa
@@ -393,8 +343,8 @@ function erroJaColetando(e: any): boolean {
 }
 
 async function gerar() {
-  if (gerando.value) return
-  const p = plataforma.value
+  const p = props.plataforma
+  if (gerando.value || p === 'tiktok') return
   const txt = COLETA_TXT[p]
   const qual = tipoNovo.value === 'parcial' ? 'parcial (domingo até ontem)' : 'da semana fechada (domingo a sábado)'
   if (!window.confirm(
@@ -404,22 +354,15 @@ async function gerar() {
   gerando.value = true
   try {
     // ?plataforma= como na lista e nas contas; o corpo leva o mesmo valor.
-    const r = await api<any>(`${BASE}/execucoes?plataforma=${p}`, {
+    await api(`${BASE}/execucoes?plataforma=${p}`, {
       method: 'POST', body: { tipo: tipoNovo.value, plataforma: p },
     })
     toasts.success('Conferência iniciada', txt.iniciada)
-    const lista = await carregarLista()
-    // Trocou de marketplace enquanto gerava: a nova fica na lista do outro.
-    if (p !== plataforma.value) return
-    const novo = r?.id ?? r?.execucao?.id ?? lista?.find((x) => x.status === 'coletando')?.id
-    if (novo) escolher(String(novo))
+    await verAndamento(p)
   } catch (e: any) {
     if (erroJaColetando(e)) {
       toasts.warning('Já tem uma conferência coletando', 'Espere ela terminar ou cancele antes de gerar outra.')
-      const lista = await carregarLista()
-      if (p !== plataforma.value) return
-      const andando = lista?.find((x) => x.status === 'coletando')
-      if (andando) escolher(andando.id)
+      await verAndamento(p)
     } else {
       toasts.error('Não consegui gerar a conferência', apiErrMsg(e, ERROS_CONFERENCIA))
     }
@@ -428,30 +371,22 @@ async function gerar() {
   }
 }
 
-async function recalcular() {
-  const e = exec.value
-  if (!e || recalculando.value) return
-  recalculando.value = true
-  try {
-    await api(`${BASE}/execucoes/${encodeURIComponent(e.id)}/recalcular`, { method: 'POST' })
-    await carregarDetalhe(e.id)
-    toasts.success('Relatório recalculado', 'Com os dados já coletados — nenhuma conta foi aberta de novo.')
-  } catch (err: any) {
-    toasts.error('Não consegui recalcular', apiErrMsg(err, ERROS_CONFERENCIA))
-  } finally {
-    recalculando.value = false
-  }
+/** Abre o andamento da rodada que está coletando (se a pessoa continua na plataforma dela). */
+async function verAndamento(p: Plataforma) {
+  if (p !== props.plataforma) return
+  await reler()
+  if (p === props.plataforma) andamentoAberto.value = true
 }
 
 async function cancelar() {
-  const e = exec.value
+  const e = emAndamento.value
   if (!e || cancelando.value) return
   if (!window.confirm('Cancelar esta conferência? As contas que ainda não foram coletadas ficam de fora e não sai relatório.')) return
   cancelando.value = true
   try {
     await api(`${BASE}/execucoes/${encodeURIComponent(e.id)}/cancelar`, { method: 'POST' })
     toasts.success('Conferência cancelada')
-    await Promise.all([carregarLista(), carregarDetalhe(e.id)])
+    await reler()
   } catch (err: any) {
     toasts.error('Não consegui cancelar', apiErrMsg(err, ERROS_CONFERENCIA))
   } finally {
@@ -496,7 +431,7 @@ async function baixar(fmt: Formato) {
   const aba = fmt === 'html' ? window.open('', '_blank') : null
   // Por departamento, o Excel é o da tela: só a coluna do grupo (?grupo=).
   const g = fmt === 'xlsx' ? grupo.value : null
-  let nome = nomeArquivo(d.relatorio.semanas, fmt, plataformaAberta.value, g)
+  let nome = nomeArquivo(d.relatorio.semanas, fmt, props.plataforma, g)
   baixando.value = fmt
   try {
     const blob = await api<Blob>(`${BASE}/execucoes/${encodeURIComponent(d.execucao.id)}/arquivo/${fmt}${g ? `?grupo=${g}` : ''}`, {
@@ -521,34 +456,30 @@ async function baixar(fmt: Formato) {
   }
 }
 
-// ---------- relatório
+// ---------- a planilha do Resumo
 
-// A planilha do Resumo (linhas, colunas, textos e cores já prontos). Relatório
-// de antes de 07/10 não tem cliques/pedidos/conversão: essas linhas saem "—".
-const planilha = computed(() => planilhaResumo(rel.value, grupo.value))
+/** As 4 últimas semanas fechadas (domingo a sábado), da mais nova para a mais velha, como no relatório. */
+function semanasFechadas(): SemanaPeriodo[] {
+  const hoje = new Date(`${isoToday()}T00:00:00Z`)
+  const dia = (atras: number) => new Date(hoje.getTime() - atras * 86_400_000).toISOString().slice(0, 10)
+  const sabado = hoje.getUTCDay() + 1 // há quantos dias foi o último sábado (no sábado, o da semana passada)
+  return [0, 7, 14, 21].map((n) => ({ inicio: dia(sabado + n + 6), fim: dia(sabado + n) }))
+}
+
+// As linhas, colunas, textos e cores já prontos. Sem relatório semanal pronto (e no
+// TikTok), a mesma tabela com tudo "—".
+const planilha = computed(() => planilhaResumo(
+  rel.value ?? { semanas: semanasFechadas(), grupos: [], geral: { contas: 0, sem_dados: 0, semanas: [] } },
+  grupo.value,
+))
 // Quantas colunas cada semana tem: 4 (Celular · Eletro · Mala · Geral) ou 1 (a do departamento).
 const colunasPorBloco = computed(() => planilha.value?.grupos.length ?? 0)
-// O marketplace do que está aberto: o que o relatório (ou a execução) diz; sem
-// o campo — relatório de antes de 07/10, que é da Shopee —, o do seletor.
-const plataformaAberta = computed<Plataforma>(() =>
-  plataformaValida(rel.value?.plataforma) ?? plataformaValida(exec.value?.plataforma) ?? plataforma.value)
 // Blocos de 4 colunas no 2º cabeçalho: uma por semana + a Variação.
 const blocosCab = computed(() => (planilha.value ? planilha.value.semanas.length + 1 : 0))
 
-// Por departamento, só as contas de onde saem os números dele (avisosDoGrupo).
-const avisos = computed(() => avisosDoGrupo(rel.value, grupo.value))
-const semDadosTxt = computed(() =>
-  avisos.value.semDados.map((c) => `${c.conta} (${rotuloStatusColeta(c.status, plataformaAberta.value)})`).join(', '),
-)
-const afiliadosIncompletosTxt = computed(() =>
-  avisos.value.afiliadosIncompletos.map((a) => `${a.conta} (até ${ddmm(a.ate)})`).join(', '),
-)
-// Eletro não é conta: os avisos dele são das contas de Celular.
-const deOndeSaiTxt = computed(() => (grupo.value === 'eletro' ? ' (contas de Celular, de onde sai o Eletro)' : ''))
-
 // ---------- contas (quem entra, grupo e nome)
 
-const contasAberto = ref(false)
+const contasAberto = ref(true)
 const contas = ref<ContaConferencia[] | null>(null)
 const contasCarregando = ref(false)
 const contasErro = ref<string | null>(null)
@@ -576,47 +507,53 @@ const contasOrdenadas = computed(() => [...(contas.value ?? [])].sort((a, b) =>
 ))
 
 async function carregarContas() {
-  const p = plataforma.value
+  const p = props.plataforma
+  if (p === 'tiktok') {
+    contas.value = []
+    return
+  }
   contasCarregando.value = true
   contasErro.value = null
   if (p !== 'shopee') void carregarIntegracoes(p)
   try {
     const r = await api<ContaConferencia[]>(`${BASE}/contas?plataforma=${p}`)
-    if (p !== plataforma.value) return
-    contas.value = Array.isArray(r) ? r : []
+    if (p !== props.plataforma) return
+    // Conta sem cadastro na conferência vem sem id (M-423): não dá para editar aqui, fica fora até a M-431.
+    contas.value = (Array.isArray(r) ? r : []).filter((c) => c.id)
     nomes.value = Object.fromEntries(contas.value.map((c) => [c.id, c.nome]))
     lojas.value = Object.fromEntries(contas.value.map((c) => [c.id, c.bling_loja_id ?? '']))
   } catch (e: any) {
-    if (p === plataforma.value) contasErro.value = apiErrMsg(e, ERROS_CONFERENCIA)
+    if (p === props.plataforma) contasErro.value = apiErrMsg(e, ERROS_CONFERENCIA)
   } finally {
-    if (p === plataforma.value) contasCarregando.value = false
+    if (p === props.plataforma) contasCarregando.value = false
   }
 }
 async function carregarIntegracoes(p: Plataforma) {
   try {
     const r = await api<IntegracaoConferencia[]>(`${BASE}/contas/integracoes?plataforma=${p}`)
-    if (p === plataforma.value) integracoes.value = Array.isArray(r) ? r : []
+    if (p === props.plataforma) integracoes.value = Array.isArray(r) ? r : []
   } catch {
     // Sem a lista, a tela mostra só o nome da integração ligada (sem o select).
   }
 }
-watch(contasAberto, (aberto) => {
-  if (aberto && !contas.value && !contasCarregando.value) void carregarContas()
-})
+const contasNaTela = computed(() => props.aba === 'conferencia' && contasAberto.value && canEdit.value)
+watch(contasNaTela, (naTela) => {
+  if (naTela && !contas.value && !contasCarregando.value) void carregarContas()
+}, { immediate: true })
 // Cada marketplace tem as suas contas: trocou, as do outro saem (e as deste
-// entram, se a seção estiver aberta).
-watch(plataforma, () => {
+// entram, se a lista estiver na tela).
+watch(() => props.plataforma, () => {
   contas.value = null
   nomes.value = {}
   lojas.value = {}
   integracoes.value = null
   contasErro.value = null
   contasCarregando.value = false
-  if (contasAberto.value) void carregarContas()
+  if (contasNaTela.value) void carregarContas()
 })
 // No ML e na Amazon a conta vem de uma integração do DaVinci (não de um perfil
 // do AdsPower): é ela que a tabela mostra.
-const contasPorIntegracao = computed(() => plataforma.value !== 'shopee')
+const contasPorIntegracao = computed(() => props.plataforma === 'ml' || props.plataforma === 'amazon')
 /**
  * Conta do ML/Amazon sem a integração do DaVinci ou sem a loja do Bling não tem
  * de onde ler (Ads / vendas): não dá pra colocar na conferência.
@@ -639,7 +576,8 @@ async function salvarConta(c: ContaConferencia, campos: CamposConta) {
   try {
     const r = await api<ContaConferencia>(`${BASE}/contas/${encodeURIComponent(c.id)}`, { method: 'PUT', body: campos })
     const nova: ContaConferencia = r && typeof r === 'object' && 'id' in r ? r : { ...c, ...campos }
-    contas.value = (contas.value ?? []).map((x) => (x.id === c.id ? nova : x))
+    // Trocou de plataforma enquanto salvava: a lista da outra ainda não foi lida e continua assim.
+    if (contas.value) contas.value = contas.value.map((x) => (x.id === c.id ? nova : x))
     nomes.value = { ...nomes.value, [c.id]: nova.nome }
     lojas.value = { ...lojas.value, [c.id]: nova.bling_loja_id ?? '' }
     toasts.success('Conta salva', `${nova.nome}: vale a partir da próxima conferência.`)
@@ -662,7 +600,7 @@ function salvarLoja(c: ContaConferencia) {
   const v = (lojas.value[c.id] ?? '').trim()
   if (v && !/^\d{1,20}$/.test(v)) {
     lojas.value = { ...lojas.value, [c.id]: c.bling_loja_id ?? '' }
-    toasts.error('Loja do Bling inválida', 'O id da loja do Bling é só número (ex.: 204438129).')
+    toasts.error('Id da loja inválido', 'O id da loja é só número (ex.: 204438129).')
     return
   }
   if (v !== (c.bling_loja_id ?? '')) void salvarConta(c, { bling_loja_id: v || null })
@@ -676,58 +614,35 @@ function salvarNome(c: ContaConferencia) {
   if (n !== c.nome) void salvarConta(c, { nome: n })
 }
 
-// ---------- Threema
-
-// Tarefa 16 (F2/C9e): cada marketplace é um envio de Cadastros › Envios
-// Threema — quem recebe e o liga/desliga ficam lá (só admin altera). O botão
-// "Quem recebe no Threema" virou atalho: mostra quem recebe o aviso do
-// marketplace aberto (a lista antiga `conferencia_shopee` dos três ficou
-// congelada no servidor como reserva de emergência).
-const CHAVE_THREEMA: Record<Plataforma, string> = {
-  shopee: 'marketing.conferencia_shopee',
-  ml: 'marketing.conferencia_ml',
-  amazon: 'marketing.conferencia_amazon',
-}
-const chaveThreema = computed(() => CHAVE_THREEMA[plataforma.value])
-const informarAberto = ref(false)
 </script>
 
 <template>
   <div class="conferencia min-w-0 space-y-5">
-    <!-- barra de cima: qual relatório, situação, gerar e Threema; com mais de uma
-         plataforma na tela, o nome do marketplace na frente -->
-    <div class="flex flex-wrap items-center gap-2">
-      <h3 v-if="comTitulo" class="text-sm font-semibold" data-plataforma-conferencia>{{ plat.rotulo }}</h3>
-      <!-- o lado do relatório encolhe (o seletor corta o texto, até uns 10rem) antes
-           de a barra quebrar: o filtro e o Tipo ficam na mesma linha dele enquanto couber -->
-      <div class="flex min-w-[min(100%,20rem)] flex-1 items-center gap-2">
-        <label class="inline-flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-          Relatório
-          <select
-            v-model="selecionada"
-            class="h-8 min-w-0 max-w-[min(24rem,70vw)] rounded-md border bg-background px-2 text-sm text-foreground"
-            aria-label="Escolher o relatório"
-            :disabled="!opcoes.length"
-            @change="(e) => escolher((e.target as HTMLSelectElement).value)"
+    <template v-if="aba === 'resumo'">
+      <!-- Excel, Cancelar, Tipo e Gerar agora: até a barra nova (M-427) -->
+      <div v-if="rel || (canEdit && plataforma !== 'tiktok')" class="flex flex-wrap items-center gap-2">
+        <template v-if="rel">
+          <Button
+            v-for="f in FORMATOS_NA_TELA" :key="f.fmt"
+            size="sm" variant="outline" class="h-8"
+            :title="f.dica" :disabled="!!baixando"
+            @click="baixar(f.fmt)"
           >
-            <option v-if="!opcoes.length" :value="null">nenhum ainda</option>
-            <option v-for="e in opcoes" :key="e.id" :value="e.id">{{ rotuloExecucao(e) }}</option>
-          </select>
-        </label>
-        <span v-if="exec" class="shrink-0" :class="PILL_EXECUCAO[exec.status] ?? 'pill-muted'">{{ rotuloStatusExecucao(exec.status) }}</span>
-        <button
-          class="btn btn-sm btn-ghost shrink-0 px-1.5"
-          title="recarregar" aria-label="recarregar"
-          :disabled="recarregando || carregandoLista"
-          @click="recarregar"
-        >
-          <RefreshCw class="size-3.5" :class="(recarregando || carregandoDetalhe) && 'animate-spin'" />
-        </button>
-      </div>
-      <div class="ml-auto flex flex-wrap items-center gap-2">
-        <!-- o filtro "Plataforma ▾" (PrecosConferencia põe na barra do primeiro relatório) -->
-        <slot name="filtro" />
-        <template v-if="canEdit">
+            <Loader2 v-if="baixando === f.fmt" class="mr-1 size-3.5 animate-spin" />
+            <component :is="f.icone" v-else class="mr-1 size-3.5" />
+            {{ f.rotulo }}
+          </Button>
+        </template>
+        <div v-if="canEdit && plataforma !== 'tiktok'" class="ml-auto flex flex-wrap items-center gap-2">
+          <Button
+            v-if="emAndamento"
+            size="sm" variant="outline" class="h-8 text-red-600 dark:text-red-400"
+            :disabled="cancelando" @click="cancelar"
+          >
+            <Loader2 v-if="cancelando" class="mr-1 size-3.5 animate-spin" />
+            <Ban v-else class="mr-1 size-3.5" />
+            Cancelar
+          </Button>
           <label class="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
             Tipo
             <select
@@ -744,127 +659,31 @@ const informarAberto = ref(false)
             <Play v-else class="mr-1 size-3.5" />
             Gerar agora
           </Button>
-        </template>
-        <Button v-if="isAdmin" size="sm" variant="outline" class="h-8" @click="informarAberto = true">
-          <Bell class="mr-1 size-3.5" /> Quem recebe no Threema
-        </Button>
-      </div>
-    </div>
-
-    <!-- aviso: tem coleta andando e a tela está em outro relatório -->
-    <div
-      v-if="emAndamento && emAndamento.id !== selecionada"
-      class="flex flex-wrap items-center gap-2 rounded-md border border-primary/30 bg-primary/5 px-3 py-2 text-xs"
-    >
-      <Loader2 class="size-3.5 shrink-0 animate-spin text-primary" />
-      <span>Tem uma conferência coletando agora (começou {{ dataHoraBr(emAndamento.criado_em) }}).</span>
-      <button class="font-medium text-primary underline-offset-2 hover:underline" @click="escolher(emAndamento.id)">
-        Ver andamento
-      </button>
-    </div>
-
-    <!-- arquivos e ações do relatório escolhido -->
-    <div v-if="exec && (rel || podeAgir)" class="flex flex-wrap items-center gap-2">
-      <template v-if="rel">
-        <span class="text-xs text-muted-foreground">Baixar:</span>
-        <Button
-          v-for="f in FORMATOS_NA_TELA" :key="f.fmt"
-          size="sm" variant="outline" class="h-8"
-          :title="f.dica" :disabled="!!baixando"
-          @click="baixar(f.fmt)"
-        >
-          <Loader2 v-if="baixando === f.fmt" class="mr-1 size-3.5 animate-spin" />
-          <component :is="f.icone" v-else class="mr-1 size-3.5" />
-          {{ f.rotulo }}
-        </Button>
-      </template>
-      <div v-if="podeAgir" class="ml-auto flex items-center gap-2">
-        <Button
-          v-if="exec.status === 'pronto'"
-          size="sm" variant="outline" class="h-8"
-          title="Refaz o cálculo com os dados já coletados (não abre conta nenhuma)"
-          :disabled="recalculando" @click="recalcular"
-        >
-          <Loader2 v-if="recalculando" class="mr-1 size-3.5 animate-spin" />
-          <RotateCcw v-else class="mr-1 size-3.5" />
-          Recalcular
-        </Button>
-        <Button
-          v-if="exec.status === 'coletando'"
-          size="sm" variant="outline" class="h-8 text-red-600 dark:text-red-400"
-          :disabled="cancelando" @click="cancelar"
-        >
-          <Loader2 v-if="cancelando" class="mr-1 size-3.5 animate-spin" />
-          <Ban v-else class="mr-1 size-3.5" />
-          Cancelar
-        </Button>
-      </div>
-    </div>
-
-    <!-- estados: primeira carga, erro, nada ainda -->
-    <div
-      v-if="(carregandoLista && !listaCarregada) || (carregandoDetalhe && !detalhe)"
-      class="space-y-3" aria-busy="true"
-    >
-      <div class="h-6 w-80 max-w-full animate-pulse rounded-md bg-muted/40" />
-      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <div v-for="i in 4" :key="i" class="h-24 animate-pulse rounded-xl bg-muted/40" />
-      </div>
-      <div class="space-y-2">
-        <div v-for="i in 4" :key="i" class="h-12 animate-pulse rounded-md bg-muted/40" />
-      </div>
-    </div>
-
-    <div
-      v-else-if="(erro && !execucoes.length) || (erroDetalhe && !detalhe)"
-      class="space-y-2 rounded-md border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-700 dark:text-amber-400"
-    >
-      <p class="flex items-center gap-1.5">
-        <AlertTriangle class="size-4 shrink-0" /> Não consegui carregar a conferência agora.
-      </p>
-      <div class="flex flex-wrap items-center gap-3">
-        <button class="btn btn-sm" @click="recarregar">Tentar de novo</button>
-        <span class="break-all text-[11px] opacity-80">{{ erroDetalhe || erro }}</span>
-      </div>
-    </div>
-
-    <div
-      v-else-if="listaCarregada && !opcoes.length"
-      class="space-y-2 rounded-md border p-6 text-center text-sm text-muted-foreground"
-    >
-      <Inbox class="mx-auto size-6" />
-      <p class="font-medium text-foreground">Nenhum relatório {{ plat.da }} ainda</p>
-      <p>
-        A conferência roda segunda e quarta às 13:30, sempre com a semana fechada (domingo a sábado), quando a agenda está ligada.
-        <template v-if="canEdit">Dá para gerar uma agora pelo botão <b>Gerar agora</b>.</template>
-      </p>
-    </div>
-
-    <div
-      v-else-if="exec"
-      class="space-y-6 transition-opacity"
-      :class="carregandoDetalhe && 'pointer-events-none opacity-60'"
-    >
-      <!-- andamento da coleta (ou as lojas de uma execução cancelada) -->
-      <section
-        v-if="exec.status === 'coletando' || (!rel && coletas.length)"
-        class="space-y-3 rounded-xl border bg-card p-4"
-      >
-        <div class="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-          <h3 class="text-sm font-semibold">
-            {{ exec.status === 'coletando' ? 'Coletando as contas' : 'Coleta das contas desta conferência' }}
-          </h3>
-          <span class="text-xs text-muted-foreground">
-            {{ concluidas }} de {{ coletas.length }} concluídas · {{ tituloRelatorio(exec.semanas, plataformaAberta) }}
-          </span>
-          <span v-if="exec.status === 'coletando'" class="text-xs text-muted-foreground">· atualiza sozinho a cada 20 s</span>
         </div>
-        <p v-if="exec.status === 'coletando'" class="text-xs text-muted-foreground">
-          {{ COLETA_TXT[plataformaAberta].andamento }} {{ prazosTxt }}
-        </p>
-        <p v-else-if="exec.status === 'cancelado'" class="text-xs text-muted-foreground">
-          Conferência cancelada — não saiu relatório.
-        </p>
+      </div>
+
+      <!-- aviso: tem coleta andando e o andamento está fechado -->
+      <div
+        v-if="emAndamento && !andamentoAberto"
+        class="flex flex-wrap items-center gap-2 rounded-md border border-primary/30 bg-primary/5 px-3 py-2 text-xs"
+      >
+        <Loader2 class="size-3.5 shrink-0 animate-spin text-primary" />
+        <span>Tem uma conferência coletando agora (começou {{ dataHoraBr(emAndamento.criado_em) }}).</span>
+        <button class="font-medium text-primary underline-offset-2 hover:underline" @click="andamentoAberto = true">
+          Ver andamento
+        </button>
+      </div>
+
+      <!-- andamento da coleta -->
+      <section v-if="andamento && andamentoAberto && plataforma !== 'tiktok'" class="space-y-3 rounded-xl border bg-card p-4">
+        <div class="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+          <h3 class="text-sm font-semibold">Coletando as contas</h3>
+          <span class="text-xs text-muted-foreground">
+            {{ concluidas }} de {{ coletas.length }} concluídas · {{ tituloRelatorio(andamento.execucao.semanas, plataforma) }}
+          </span>
+          <span class="text-xs text-muted-foreground">· atualiza sozinho a cada 20 s</span>
+        </div>
+        <p class="text-xs text-muted-foreground">{{ COLETA_TXT[plataforma].andamento }} {{ prazosTxt }}</p>
         <div class="h-1.5 overflow-hidden rounded-full bg-muted">
           <div class="h-full rounded-full bg-primary transition-all" :style="{ width: `${pctConcluidas}%` }" />
         </div>
@@ -889,7 +708,7 @@ const informarAberto = ref(false)
                 <td>
                   <span :class="PILL_TOM[tomStatusColeta(c.status)]">
                     <Loader2 v-if="c.status === 'coletando'" class="size-3 animate-spin" />
-                    {{ rotuloStatusColeta(c.status, plataformaAberta) }}
+                    {{ rotuloStatusColeta(c.status, plataforma) }}
                   </span>
                 </td>
                 <td class="max-w-[24rem] text-left">
@@ -901,31 +720,25 @@ const informarAberto = ref(false)
         </div>
       </section>
 
-      <div
-        v-else-if="!rel"
-        class="rounded-md border p-6 text-center text-sm text-muted-foreground"
-      >
-        Esta conferência terminou sem relatório.
-        <template v-if="canEdit && exec.status === 'pronto'"> Tente <b>Recalcular</b>.</template>
+      <!-- a tabela, com a primeira carga e o erro no lugar dela -->
+      <div v-if="carregando" class="space-y-2" aria-busy="true">
+        <div v-for="i in 8" :key="i" class="h-9 animate-pulse rounded-md bg-muted/40" />
       </div>
 
-      <!-- ═══════════════════════ RELATÓRIO ═══════════════════════ -->
-      <div v-if="rel" class="space-y-6">
-        <header class="space-y-1">
-          <h2 class="flex flex-wrap items-center gap-2 text-lg font-semibold">
-            {{ tituloRelatorio(rel.semanas, plataformaAberta) }}
-            <!-- o departamento da Tabela de Preços: os números abaixo são só dele -->
-            <span v-if="grupo" class="pill-info" data-grupo-conferencia>{{ rotuloGrupo(grupo) }}</span>
-            <span :class="rel.tipo === 'parcial' ? 'pill-warning' : 'pill-muted'">
-              {{ rel.tipo === 'parcial' ? 'semana parcial' : 'semana fechada' }}
-            </span>
-          </h2>
-          <p class="text-xs text-muted-foreground">
-            {{ comparadoCom(rel.semanas) }}<template v-if="rel.gerado_em"> · gerado em {{ dataHoraBr(rel.gerado_em) }}</template>
-            <template v-if="rel.origem === 'manual'"> · gerado pelo botão</template>
-          </p>
-        </header>
+      <div
+        v-else-if="erro && !detalhe"
+        class="space-y-2 rounded-md border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-700 dark:text-amber-400"
+      >
+        <p class="flex items-center gap-1.5">
+          <AlertTriangle class="size-4 shrink-0" /> Não consegui carregar a conferência agora.
+        </p>
+        <div class="flex flex-wrap items-center gap-3">
+          <button class="btn btn-sm" @click="iniciar()">Tentar de novo</button>
+          <span class="break-all text-[11px] opacity-80">{{ erro }}</span>
+        </div>
+      </div>
 
+      <div v-else class="transition-opacity" :class="carregandoDetalhe && 'pointer-events-none opacity-60'">
         <!-- RESUMO no formato da planilha antiga do dono (07/10/2026, "mais ou menos
              desse jeito"): categoria + sub-rótulo, cada semana (da mais velha pra mais
              nova) com Celular · Eletro · Mala · Geral (M-23), e a Variação no fim.
@@ -948,7 +761,7 @@ const informarAberto = ref(false)
                   <span class="semana-txt">{{ planilha.variacao }}</span>
                 </th>
               </tr>
-              <!-- com um grupo só (por departamento) o nome dele está no título: sem a 2ª linha -->
+              <!-- com um grupo só (por departamento) o nome dele é o botão no alto da página: sem a 2ª linha -->
               <tr v-if="colunasPorBloco > 1">
                 <template v-for="b in blocosCab" :key="b">
                   <th
@@ -1008,28 +821,33 @@ const informarAberto = ref(false)
             </tbody>
           </table>
         </div>
-
-        <!-- só os avisos que mudam a leitura -->
-        <div
-          v-if="semDadosTxt || afiliadosIncompletosTxt"
-          class="space-y-0.5 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400"
-        >
-          <p v-if="semDadosTxt"><span class="font-medium">Sem dados{{ deOndeSaiTxt }}:</span> {{ semDadosTxt }}</p>
-          <p v-if="afiliadosIncompletosTxt"><span class="font-medium">Afiliados incompletos{{ deOndeSaiTxt }}:</span> {{ afiliadosIncompletosTxt }}</p>
-        </div>
       </div>
-    </div>
+    </template>
 
-    <!-- horários dos anúncios (08/10/2026): o heatmap que ficou das abas Shopee e
-         Mercado Livre, embaixo do relatório do mesmo marketplace — aparece mesmo
-         sem relatório. A Amazon não tem. -->
-    <MarketingHorarios
-      v-if="plataforma === 'shopee' || plataforma === 'ml'"
-      :plataforma="plataforma" :segmento-fixo="grupo" :sem-link="semLink"
-    />
+    <!-- HORÁRIO: o mapa dos anúncios (08/10/2026). A Amazon e o TikTok não têm: o cabeçalho e uma linha "—" -->
+    <template v-else-if="aba === 'horario'">
+      <MarketingHorarios
+        v-if="plataforma === 'shopee' || plataforma === 'ml'"
+        :plataforma="plataforma" :segmento-fixo="grupo"
+      />
+      <section v-else class="min-w-0 space-y-3 rounded-xl border bg-card p-4" aria-label="Horários dos anúncios">
+        <h2 class="flex items-center gap-2 text-base font-semibold">
+          <Clock class="size-4 shrink-0 text-primary" /> Horários dos anúncios
+        </h2>
+        <div class="overflow-x-auto rounded border-[0.75px]">
+          <table class="tabela-padrao w-full" aria-label="Horários">
+            <thead><tr><th v-for="h in 24" :key="h" scope="col" class="px-1 py-1.5">{{ h - 1 }}</th></tr></thead>
+            <tbody><tr><td v-for="h in 24" :key="h" class="px-1 py-1.5">—</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+    </template>
 
-    <!-- contas: quem entra, em que grupo e com que nome (só quem edita) -->
-    <section v-if="canEdit" class="rounded-xl border bg-card">
+    <!-- CONFERÊNCIA: as contas, quem entra, em que grupo e com que nome (só quem edita) -->
+    <p v-else-if="!canEdit" class="rounded-md border p-6 text-center text-sm text-muted-foreground">
+      Só quem edita o Marketing vê as contas da conferência.
+    </p>
+    <section v-else class="rounded-xl border bg-card">
       <button
         class="flex w-full flex-wrap items-center gap-x-2 gap-y-0.5 px-4 py-3 text-left text-sm font-semibold"
         :aria-expanded="contasAberto"
@@ -1037,14 +855,14 @@ const informarAberto = ref(false)
       >
         <ChevronRight class="size-4 shrink-0 transition-transform" :class="contasAberto && 'rotate-90'" />
         Contas da conferência
-        <span class="text-xs font-normal text-muted-foreground">{{ plat.rotulo }} · quem entra, em que grupo e com que nome</span>
+        <span class="text-xs font-normal text-muted-foreground">{{ plataforma === 'tiktok' ? 'TikTok' : infoPlataforma(plataforma).rotulo }} · quem entra, em que grupo e com que nome</span>
       </button>
       <div v-if="contasAberto" class="space-y-2 border-t p-4">
         <p class="text-xs text-muted-foreground">
           Vale a partir da próxima conferência — relatório já gerado não muda. Eletro não é conta: sai dos produtos de
           eletro das contas de Celular.
           <template v-if="contasPorIntegracao">
-            Cada conta {{ plat.da }} lê o Ads da integração do DaVinci e as vendas da loja do Bling; sem as duas
+            Cada conta {{ infoPlataforma(plataforma).da }} lê o Ads da integração do DaVinci e as vendas da loja; sem as duas
             ligadas, a conta não entra.
           </template>
         </p>
@@ -1067,7 +885,7 @@ const informarAberto = ref(false)
                 <th>Entra na conferência</th>
                 <template v-if="contasPorIntegracao">
                   <th>Integração no DaVinci</th>
-                  <th>Loja no Bling</th>
+                  <th>Loja</th>
                 </template>
                 <template v-else>
                   <th>Perfil AdsPower</th>
@@ -1077,7 +895,7 @@ const informarAberto = ref(false)
             </thead>
             <tbody>
               <tr v-if="!contasOrdenadas.length">
-                <td colspan="5" class="py-4 text-center text-muted-foreground">Nenhuma conta cadastrada.</td>
+                <td colspan="5" class="py-4 text-center text-muted-foreground">{{ plataforma === 'tiktok' ? '—' : 'Nenhuma conta cadastrada.' }}</td>
               </tr>
               <tr v-for="c in contasOrdenadas" :key="`${c.id}:${versaoContas}`" :class="!c.ativo && 'text-muted-foreground'">
                 <td>
@@ -1107,7 +925,7 @@ const informarAberto = ref(false)
                   <label
                     class="inline-flex items-center gap-1.5"
                     :class="semVinculo(c) && !c.ativo ? 'cursor-not-allowed' : 'cursor-pointer'"
-                    :title="semVinculo(c) && !c.ativo ? 'Falta ligar a integração do DaVinci e a loja do Bling: sem elas não tem de onde ler os números' : undefined"
+                    :title="semVinculo(c) && !c.ativo ? 'Falta ligar a integração do DaVinci e a loja: sem elas não tem de onde ler os números' : undefined"
                   >
                     <input
                       type="checkbox" class="size-4 accent-primary"
@@ -1152,7 +970,7 @@ const informarAberto = ref(false)
                       v-model="lojas[c.id]"
                       class="campo-celula h-8 w-28 px-2"
                       inputmode="numeric" maxlength="20" placeholder="id da loja"
-                      aria-label="Id da loja no Bling"
+                      aria-label="Id da loja"
                       :disabled="salvandoConta === c.id"
                       @keydown.enter="($event.target as HTMLInputElement).blur()"
                       @change="salvarLoja(c)"
@@ -1169,17 +987,6 @@ const informarAberto = ref(false)
         </div>
       </div>
     </section>
-
-    <!-- Atalho de Cadastros › Envios Threema (tarefa 16, F2/C9e): quem recebe o
-         aviso do marketplace aberto; escolher e ligar/desligar, só admin, lá. -->
-    <InformarThreemaModal
-      :open="informarAberto"
-      contexto="conferencia_shopee"
-      :chave="chaveThreema"
-      somente-cadastro
-      :descricao="`Manda no Threema o resumo da Conferência ${plat.da} quando ela termina (segunda e quarta à tarde quando a agenda está ligada): vendas, investimento e % s/ vendas de Celular, Eletro, Mala e Geral, as contas sem dados e o link do Excel. Shopee, Mercado Livre e Amazon são envios separados, cada um na sua mensagem e com o seu liga/desliga.`"
-      @close="informarAberto = false"
-    />
   </div>
 </template>
 

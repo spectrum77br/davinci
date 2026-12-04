@@ -1,3 +1,10 @@
+<script lang="ts">
+// A fila de gravação é do arquivo, não da tela montada: quem clica nas horas, sai do Horário
+// e volta logo só lê o servidor depois desses cliques salvos (M-425; sem isso, o clique
+// seguinte apagava as horas que ainda estavam indo).
+let fila: Promise<unknown> = Promise.resolve()
+</script>
+
 <script setup lang="ts">
 /**
  * Marketing › Conferência › Horários dos anúncios (08/10/2026).
@@ -33,7 +40,7 @@
  * PUT com a lista inteira, só com marketing:edit) e as cores em
  * /schedules/{id}/heatmap.
  */
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { AlertTriangle, Clock, Loader2 } from 'lucide-vue-next'
 import { apiErrMsg } from '~/lib/apiError'
 
@@ -325,7 +332,7 @@ let geracaoMapa = 0
 // Cliques rápidos: a tela muda na hora e os PUTs saem um atrás do outro, cada
 // um com a lista inteira daquele momento — o último a chegar no servidor é o
 // do último clique (a aba antiga mandava em paralelo e podia perder um clique).
-let fila: Promise<unknown> = Promise.resolve()
+// A `fila` fica no <script> de cima.
 let ultimoClique = 0
 // PUTs que falharam, por conta. Os cliques que esperavam na fila atrás de um que
 // falhou foram montados em cima da hora que não salvou (salvariam ela assim
@@ -499,6 +506,10 @@ watch(() => props.plataforma, () => {
 })
 onMounted(() => {
   void carregarContas()
+})
+// Saiu da tela com a lista ainda vindo: a resposta atrasada não escreve o ?horario= no endereço.
+onBeforeUnmount(() => {
+  geracaoContas++
 })
 </script>
 

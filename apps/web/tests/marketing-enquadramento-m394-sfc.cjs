@@ -110,14 +110,13 @@ assert.ok(!/canConferencia|MarketingConferencia|Confer[êe]ncia<|'conferencia'/.
     }
     assert.ok(!/(^|\s)(m|p)(t|y)?-\S+/.test(classe(filhos[i])), `${rel}: primeiro bloco sem margem/recuo em cima`)
   }
-  // Conferência (agora dentro da Tabela de Preços): o primeiro bloco é a barra do relatório,
-  // sem fileira própria de marketplaces (a plataforma é o filtro de caixinha da barra).
+  // Conferência (agora dentro da Tabela de Preços, M-425): as duas fileiras de abas são do
+  // PrecosConferencia, a 50px uma da outra (34px + 16px); no Resumo, a barra do relatório primeiro.
   const conf = semComentario(sfc('components/MarketingConferencia.vue').template.content)
-  assert.match(conf, /^\s*<div class="conferencia min-w-0 space-y-5">\s*<div class="flex flex-wrap items-center gap-2">/,
+  assert.match(conf, /^\s*<div class="conferencia min-w-0 space-y-5">\s*<template v-if="aba === 'resumo'">\s*<div v-if="[^"]*" class="flex flex-wrap items-center gap-2">/,
     'Conferência: a barra do relatório primeiro')
-  assert.ok(!conf.includes('role="tablist"'), 'Conferência: sem a fileira Shopee | Mercado Livre | Amazon')
   const precosConf = semComentario(sfc('components/PrecosConferencia.vue').template.content)
-  assert.match(precosConf, /^\s*<div class="min-w-0 space-y-5" data-conferencia-precos>/, 'Conferência da Tabela de Preços: raiz sem folga em cima')
+  assert.match(precosConf, /^\s*<div class="min-w-0 space-y-4" data-conferencia-precos>/, 'Conferência da Tabela de Preços: raiz sem folga em cima')
 }
 
 // ------------------------------------------------------------------ tela renderizada

@@ -578,7 +578,7 @@ assert.equal(L.rotuloStatusExecucao('pronto'), 'pronto')
 assert.equal(L.ERROS_CONFERENCIA.conferencia_em_andamento.includes('coletando'), true)
 
 // ---------------------------------------------------------------- 04/12/2026: Conferência na Tabela de Preços
-// Por departamento (só a coluna dele, sem o Geral) e a plataforma por caixinha (o ?conf=).
+// Por departamento (só a coluna dele, sem o Geral).
 {
   const SEM4 = [
     { inicio: '2026-11-22', fim: '2026-11-28' }, { inicio: '2026-11-15', fim: '2026-11-21' },
@@ -663,41 +663,6 @@ assert.equal(L.ERROS_CONFERENCIA.conferencia_em_andamento.includes('coletando'),
   assert.equal(L.nomeArquivo(SEM4, 'xlsx', 'ml', 'mala'), 'conferencia-ml-mala-2026-11-22_2026-11-28.xlsx')
   assert.equal(L.nomeArquivo([], 'xlsx', 'amazon', 'eletro'), 'conferencia-amazon-eletro.xlsx')
   assert.equal(L.nomeArquivo(SEM4, 'xlsx', 'shopee', null), 'conferencia-shopee-2026-11-22_2026-11-28.xlsx', 'sem grupo, o nome de antes')
-}
-
-// O filtro "Plataforma ▾" (caixinhas, no lugar da fileira Shopee | Mercado Livre | Amazon) e o ?conf=.
-{
-  assert.equal(L.NENHUMA_PLATAFORMA, 'nenhuma')
-  assert.deepEqual(L.PLATAFORMAS.map((p) => p.chave), ['shopee', 'ml', 'amazon'])
-  // Sempre na ordem de sempre, sem repetir e só as que existem.
-  assert.deepEqual(L.plataformasEmOrdem(['amazon', 'shopee', 'amazon', 'tiktok', null]), ['shopee', 'amazon'])
-  assert.deepEqual(L.plataformasEmOrdem([]), [])
-  // O que o endereço marca: sem nada (ou valor estranho) só a Shopee, a de sempre.
-  for (const v of [undefined, null, '', 'tiktok', 'conferencia', ',', []]) assert.deepEqual(L.plataformasDoLink(v), ['shopee'], JSON.stringify(v))
-  assert.deepEqual(L.plataformasDoLink('shopee'), ['shopee'])
-  assert.deepEqual(L.plataformasDoLink('ml'), ['ml'], 'o link do Threema e os antigos (?conf=ml) continuam valendo')
-  assert.deepEqual(L.plataformasDoLink('amazon'), ['amazon'])
-  assert.deepEqual(L.plataformasDoLink('ml,shopee'), ['shopee', 'ml'])
-  assert.deepEqual(L.plataformasDoLink(' amazon , ml ,x'), ['ml', 'amazon'])
-  assert.deepEqual(L.plataformasDoLink('shopee,ml,amazon'), ['shopee', 'ml', 'amazon'])
-  assert.deepEqual(L.plataformasDoLink(['ml', 'amazon']), ['ml', 'amazon'], '?conf= repetido no endereço')
-  assert.deepEqual(L.plataformasDoLink('nenhuma'), [], '"Limpar": nenhuma marcada')
-  // O que vai para o endereço: só a Shopee não escreve nada.
-  assert.equal(L.linkDasPlataformas(['shopee']), undefined)
-  assert.equal(L.linkDasPlataformas(['ml']), 'ml')
-  assert.equal(L.linkDasPlataformas(['amazon', 'shopee']), 'shopee,amazon')
-  assert.equal(L.linkDasPlataformas(['amazon', 'ml', 'shopee']), 'shopee,ml,amazon')
-  assert.equal(L.linkDasPlataformas([]), 'nenhuma')
-  // Ida e volta: o que se escreve é o que se lê.
-  for (const m of [[], ['shopee'], ['ml'], ['amazon'], ['shopee', 'ml'], ['shopee', 'amazon'], ['ml', 'amazon'], ['shopee', 'ml', 'amazon']]) {
-    assert.deepEqual(L.plataformasDoLink(L.linkDasPlataformas(m)), m, m.join('+') || 'nenhuma')
-  }
-  // O botão do filtro.
-  assert.equal(L.rotuloFiltroPlataformas(['shopee']), 'Plataforma: Shopee')
-  assert.equal(L.rotuloFiltroPlataformas(['ml']), 'Plataforma: Mercado Livre')
-  assert.equal(L.rotuloFiltroPlataformas(['amazon', 'shopee']), 'Plataforma (2)')
-  assert.equal(L.rotuloFiltroPlataformas([]), 'Plataforma (0)')
-  assert.equal(L.rotuloFiltroPlataformas(['shopee', 'ml', 'amazon']), 'Plataforma', 'todas: só o nome, como os outros filtros')
 }
 
 console.log('conferencia-lib: ok')
