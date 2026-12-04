@@ -101,6 +101,12 @@ class BlingComReserva:
         return body
 
 
+@pytest.fixture(autouse=True, params=["desligado", "observar"])
+def _tag_por_conta(request, monkeypatch):
+    """M-373: com a tag por conta fora de "ativo", tudo aqui é igual."""
+    monkeypatch.setattr(get_settings(), "flex_tag_por_conta", request.param)
+
+
 @pytest.fixture
 def cenario(db: AsyncSession, monkeypatch):
     """Robô com a configuração de produção (substitui item, pedido num estoque

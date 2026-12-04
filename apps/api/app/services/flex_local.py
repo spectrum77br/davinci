@@ -24,7 +24,7 @@ from __future__ import annotations
 import re
 import time
 import unicodedata
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -76,9 +76,11 @@ class TagsEmUso:
     resto_no_local: bool = False
     so_desligam: frozenset[UUID] = frozenset()  # nestas, nada é ligado
     liberadas: Mapping[UUID, datetime] = field(default_factory=dict)  # por um administrador
+    entrou: Mapping[UUID, datetime] = field(default_factory=dict)  # quando a conta entrou em uso
 
 
 _PADRAO = LocalFlex()
+NAO_LIDAS = TagsEmUso()  # ainda não deu para ler nenhuma conta (comparado por identidade)
 _cache: tuple[float, LocalFlex] | None = None
 # O local de UMA rodada (motor, emergência, robô de prioridade): fixado no
 # começo dela e usado até o fim — trocar o local no meio da rodada não pode
@@ -112,6 +114,12 @@ def fixar(local: LocalFlex) -> Iterator[LocalFlex]:
         _da_rodada.reset(token)
 
 
+def trocar(local: LocalFlex) -> None:
+    """Dentro de um `fixar`, que desfaz no fim: daqui em diante vale ESTE (o robô de prioridade, de
+    um pedido para o outro, M-373)."""
+    _da_rodada.set(local)
+
+
 def cidade() -> str:
     return atual().cidade
 
@@ -131,6 +139,31 @@ def sem_tag_em_uso(integracao: UUID) -> bool:
     """A chave está valendo e a conta não tem tag em uso: o robô não mexe nela (M-370)."""
     em_uso = atual().contas
     return em_uso is not None and not (em_uso.resto_no_local or integracao in em_uso.contas)
+
+
+def pedido_por_conta() -> bool:
+    """O pedido Flex novo é gravado com a tag em uso da conta dele (M-373)? Com a chave da tag por
+    conta fora de "ativo", ou "ativo" valendo como "observar", não."""
+    em_uso = atual().contas
+    return em_uso is not None and not em_uso.resto_no_local
+
+
+def dos_textos(integracao: UUID | None = None) -> LocalFlex:
+    """A cidade e a tag que os textos dizem: as do local de saída ou, com a tag por conta valendo
+    (M-373), as da conta; sem `integracao`, as de todas as contas em uso ("sp e .cd")."""
+    em_uso = atual().contas
+    if em_uso is None or em_uso.resto_no_local:
+        return atual()
+    tags = [em_uso.contas.get(integracao)] if integracao else em_uso.contas.values()
+    usadas = {(t.cidade or f".{t.lote}", t.lote) for t in tags if t}
+    if not usadas:
+        return atual()
+    return LocalFlex(_lista({c for c, _ in usadas}), _lista({x for _, x in usadas}, "."))
+
+
+def _lista(itens: Iterable[str], antes: str = "") -> str:
+    *resto, ultimo = sorted(itens)
+    return f"{f', {antes}'.join(resto)} e {antes}{ultimo}" if resto else ultimo
 
 
 def em_outra_tag() -> frozenset[UUID]:
@@ -193,7 +226,7 @@ async def carregar(*, forcar: bool = False) -> LocalFlex:
     from app.services import flex_tag_em_uso
 
     if novo:  # se não der para ler, não se sabe de nenhuma conta: o robô não mexe
-        local = replace(local, contas=TagsEmUso())
+        local = replace(local, contas=NAO_LIDAS)
     local = replace(local, contas=await flex_tag_em_uso.ler(local))
     _cache = (_cache[0] if _cache else -_VALIDADE_S, local)
     return local

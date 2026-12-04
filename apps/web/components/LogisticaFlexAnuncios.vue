@@ -59,6 +59,9 @@ type FlexConta = {
   flex_origem_cep: string | null
   flex_origem_cidade: string | null
   flex_origem_ok: boolean | null
+  // M-373: a tag em uso da conta e a cidade dela (só com a tag por conta valendo).
+  tag?: string
+  cidade?: string
   flex_lido_em: string | null
   flex_erro: string | null
   // Descoberta (ML): todos os anúncios da conta, e os que o DaVinci não conhecia.
@@ -86,6 +89,8 @@ type FlexConfig = {
   // De onde o motoboy do Flex sai (cidade como o ML mostra + lote do estoque
   // de lá) — editável por admin; o robô só mexe na conta que sai dessa cidade.
   local: { cidade: string; lote: string; atualizado_em: string | null; atualizado_por: string | null } | null
+  cidade?: string
+  lote?: string
   pode_alterar_local: boolean
   cidades_vistas: string[]
   lotes: string[]
@@ -326,8 +331,17 @@ onBeforeUnmount(() => {
 // ficam em "Como o sistema decide", à direita.)
 // Local de saída do Flex (cidade + lote). Até a configuração chegar, o de
 // fábrica — os textos nunca ficam sem cidade.
-const localCidade = computed(() => config.value?.local?.cidade || 'São Bernardo do Campo')
-const localLote = computed(() => config.value?.local?.lote || 'sp')
+const saidaCidade = computed(() => config.value?.local?.cidade || 'São Bernardo do Campo')
+const saidaLote = computed(() => config.value?.local?.lote || 'sp')
+// M-373: com a tag por conta valendo, o servidor manda as cidades e as tags das contas para os
+// textos (e a de cada conta); senão, são as do local de saída.
+const localCidade = computed(() => config.value?.cidade || saidaCidade.value)
+const localLote = computed(() => config.value?.lote || saidaLote.value)
+function daConta(id: string): { cidade: string; lote: string } {
+  const c = config.value?.contas.find((x) => x.id === id && x.tag)
+  return { cidade: c?.cidade || saidaCidade.value, lote: c?.tag || saidaLote.value }
+}
+const cidadesDe = (contas: { id: string }[]) => [...new Set(contas.map((c) => daConta(c.id).cidade))].join(' e ')
 const modoDesligado = computed(() => !config.value || config.value.modo === 'desligado')
 
 function nomePlataforma(p: string | null | undefined): string {
@@ -359,12 +373,12 @@ function flexDaConta(c: FlexConta): { texto: string; cls: string; title: string 
   if (c.flex_ativo === true && c.flex_origem_ok === false)
     return {
       texto: c.flex_origem_cidade
-        ? `Flex ativo, mas a saída é em ${c.flex_origem_cidade || '?'}${c.flex_origem_cep ? ` (CEP ${cepTexto(c.flex_origem_cep)})` : ''} — fora de ${localCidade.value}`
+        ? `Flex ativo, mas a saída é em ${c.flex_origem_cidade || '?'}${c.flex_origem_cep ? ` (CEP ${cepTexto(c.flex_origem_cep)})` : ''} — fora de ${daConta(c.id).cidade}`
         : 'Flex ativo, mas ainda não deu para ler de onde ele sai',
       cls: 'text-rose-700 dark:text-rose-400 font-medium',
       title:
         (c.flex_origem_cidade
-          ? `O motoboy do Flex sai de ${localCidade.value}: troque o endereço do Flex desta conta no painel do Mercado Livre (ou o local de saída, acima).`
+          ? `O motoboy do Flex sai de ${daConta(c.id).cidade}: troque o endereço do Flex desta conta no painel do Mercado Livre (ou o local de saída, acima).`
           : 'O sistema lê de novo na próxima rodada.') +
         ` Até lá o sistema não mexe nos anúncios dela. Conferido ${fmtDesde(c.flex_lido_em)}.`,
     }
@@ -373,7 +387,7 @@ function flexDaConta(c: FlexConta): { texto: string; cls: string; title: string 
       texto: loja
         ? 'Entrega Direta ligada na conta'
         : c.flex_origem_ok === true
-          ? `Flex ativo na conta · saída em ${c.flex_origem_cidade || localCidade.value}`
+          ? `Flex ativo na conta · saída em ${c.flex_origem_cidade || daConta(c.id).cidade}`
           : 'Flex ativo na conta',
       cls: 'text-emerald-700 dark:text-emerald-400',
       title: `Conferido ${fmtDesde(c.flex_lido_em)}.`,
@@ -431,7 +445,7 @@ const gruposContas = computed<GrupoConta[]>(() => {
     fora: {
       chave: 'fora',
       titulo: 'Saída do Flex em outra cidade',
-      acao: `Troque o endereço do Flex para ${cidade} no painel do Mercado Livre e clique em Sincronizar Flex.`,
+      acao: '',
       cor: 'bg-rose-500',
       contas: [],
     },
@@ -482,9 +496,10 @@ const gruposContas = computed<GrupoConta[]>(() => {
     } else if (c.flex_origem_ok === false) {
       g.lendo!.contas.push(item(''))
     } else {
-      g.prontas!.contas.push(item(`Mercado Livre · saída em ${c.flex_origem_cidade || cidade}`))
+      g.prontas!.contas.push(item(`Mercado Livre · saída em ${c.flex_origem_cidade || daConta(c.id).cidade}`))
     }
   }
+  g.fora!.acao = `Troque o endereço do Flex para ${cidadesDe(g.fora!.contas)} no painel do Mercado Livre e clique em Sincronizar Flex.`
   // Prontas sempre aparece (mesmo com 0: é a meta); os outros, só com conta.
   return Object.values(g).filter((x) => x.chave === 'prontas' || x.contas.length)
 })
@@ -739,7 +754,7 @@ const localForm = ref({ cidade: '', lote: 'sp' })
 const sugestoesCidades = computed(() => {
   const out: string[] = []
   const chave = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim()
-  for (const c of [localCidade.value, ...(config.value?.cidades_vistas || []), 'São Bernardo do Campo']) {
+  for (const c of [saidaCidade.value, ...(config.value?.cidades_vistas || []), 'São Bernardo do Campo']) {
     if (c && !out.some((o) => chave(o) === chave(c))) out.push(c)
   }
   return out
@@ -778,7 +793,7 @@ function contasNaCidade(cidade: string): number {
 }
 function abrirLocal() {
   quadroAberto.value = true
-  localForm.value = { cidade: localCidade.value, lote: localLote.value }
+  localForm.value = { cidade: saidaCidade.value, lote: saidaLote.value }
   editandoLocal.value = true
 }
 async function salvarLocal() {
@@ -788,7 +803,7 @@ async function salvarLocal() {
     toasts.error('Local de saída', ERRO_LOCAL.cidade_vazia!)
     return
   }
-  if (cidade === localCidade.value && lote === localLote.value) {
+  if (cidade === saidaCidade.value && lote === saidaLote.value) {
     editandoLocal.value = false
     return
   }
@@ -800,7 +815,7 @@ async function salvarLocal() {
         'Confira se o nome está igual ao do Mercado Livre (use uma das sugestões da lista).'
       : `\n\n${naCidade} conta(s) do Mercado Livre já saem dessa cidade.`
   const ok = confirm(
-    `Trocar o local de saída do Flex?\n\nDe: ${localCidade.value} (estoque .${localLote.value})\n` +
+    `Trocar o local de saída do Flex?\n\nDe: ${saidaCidade.value} (estoque .${saidaLote.value})\n` +
       `Para: ${cidade} (estoque .${lote})\n\n` +
       'O sistema passa a contar as peças desse estoque e só mexe nas contas cuja saída do Flex ' +
       'no Mercado Livre for nessa cidade. Os anúncios das outras contas ficam como estão.' +
@@ -811,7 +826,7 @@ async function salvarLocal() {
   try {
     const r = await api<{ ligados_fora?: number | null }>('/api/flex/local', {
       method: 'PUT',
-      body: { cidade, lote, cidade_antes: localCidade.value, lote_antes: localLote.value },
+      body: { cidade, lote, cidade_antes: saidaCidade.value, lote_antes: saidaLote.value },
     })
     toasts.success('Local de saída trocado', `${cidade} · estoque .${lote}`)
     if (r?.ligados_fora)
@@ -869,7 +884,7 @@ async function aprovar(a: FlexAnuncio) {
   const conta = a.conta || 'conta'
   const pergunta = a.recusa
     ? `Tentar ligar o Flex de novo no anúncio ${a.external_id} (${conta})?\n\nA plataforma recusou antes: ${a.recusa}`
-    : `Ligar o Flex no anúncio ${a.external_id} (${conta})?\n\nPeças livres em ${localCidade.value} (.${localLote.value}): ${a.saldo_sp ?? '—'}.`
+    : `Ligar o Flex no anúncio ${a.external_id} (${conta})?\n\nPeças livres em ${daConta(a.integration_id).cidade} (.${daConta(a.integration_id).lote}): ${a.saldo_sp ?? '—'}.`
   const aviso = c?.pode_escrever
     ? '\n\nO sistema confere o anúncio e o saldo no Bling e liga em seguida. Se ele estiver no meio de uma conferência, a ligação entra na fila e sai em 1–2 minutos.'
     : '\n\nModo "só observando": a aprovação fica registrada, mas nada muda na plataforma.'
@@ -1286,7 +1301,7 @@ function querInfo(a: FlexAnuncio): { texto: string; cls: string; title: string }
     return {
       ...DESEJADO.desligado!,
       cls: `${DESEJADO.desligado!.cls} opacity-60`,
-      title: `Só ${a.saldo_sp} peça(s) em ${localCidade.value} — precisa de ${n} para ligar (e a conta ainda não está pronta: ${motivoConta(a)})`,
+      title: `Só ${a.saldo_sp} peça(s) em ${daConta(a.integration_id).cidade} — precisa de ${n} para ligar (e a conta ainda não está pronta: ${motivoConta(a)})`,
     }
   }
   return { ...desejadoInfo(a), title: a.motivo_claro || a.motivo || '' }
@@ -1373,7 +1388,7 @@ const agirItens = computed<AgirFlex[]>(() => {
   // antes filtrava a lista por "conta não pronta" e, sem anúncio do ML com
   // peça, mostrava os da Shopee.
   const fora = gruposContas.value.find((g) => g.chave === 'fora')?.contas || []
-  if (fora.length) out.push({ chave: 'fora', dot: 'bg-amber-500', titulo: `${fora.length} conta(s) do ML saem de outra cidade`, detalhe: `trocar a saída do Flex para ${localCidade.value} no painel do ML`, acao: 'Ver', fazer: () => abrirGrupoContas('fora') })
+  if (fora.length) out.push({ chave: 'fora', dot: 'bg-amber-500', titulo: `${fora.length} conta(s) do ML saem de outra cidade`, detalhe: `trocar a saída do Flex para ${cidadesDe(fora)} no painel do ML`, acao: 'Ver', fazer: () => abrirGrupoContas('fora') })
   const shopee = gruposContas.value.find((g) => g.chave === 'shopee')?.contas || []
   if (shopee.length) out.push({ chave: 'shopee', dot: 'bg-slate-400', titulo: `${shopee.length} conta(s) Shopee sem Entrega Direta`, detalhe: 'ligar no Seller Center e clicar Sincronizar Flex', acao: 'Ver', fazer: () => abrirGrupoContas('shopee') })
   if (r.sem_controle) {
@@ -1897,7 +1912,7 @@ defineExpose({ recarregar: carregarTudo })
             </div>
             <div class="grid grid-cols-2 gap-x-3 gap-y-1">
               <div><span class="text-muted-foreground">Família:</span> {{ familiasTexto(a) }}</div>
-              <div><span class="text-muted-foreground">Peças em {{ localCidade }}:</span> <span :class="saldoCls(a)">{{ a.saldo_sp ?? '—' }}</span></div>
+              <div><span class="text-muted-foreground">Peças em {{ daConta(a.integration_id).cidade }}:</span> <span :class="saldoCls(a)">{{ a.saldo_sp ?? '—' }}</span></div>
               <div class="col-span-2">
                 <span class="text-muted-foreground">Na plataforma: </span>
                 <span :class="divergente(a) ? 'font-medium text-amber-700 dark:text-amber-400' : ''">{{ observadoTexto(a) }}</span>
@@ -1989,7 +2004,7 @@ defineExpose({ recarregar: carregarTudo })
           </div>
           <!-- Local de saída do Flex (cidade + lote) — editável por admin -->
           <div v-if="config" class="border-b px-3 py-1.5 text-xs" data-flex-local>
-            <span class="text-muted-foreground">Saída do Flex:</span>{{ ' ' }}<b>{{ localCidade }}</b> · estoque <b>.{{ localLote }}</b>
+            <span class="text-muted-foreground">Saída do Flex:</span>{{ ' ' }}<b>{{ saidaCidade }}</b> · estoque <b>.{{ saidaLote }}</b>
             <button
               v-if="config.pode_alterar_local && canEdit && !editandoLocal"
               type="button"

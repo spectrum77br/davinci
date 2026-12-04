@@ -103,6 +103,7 @@ from app.services import (
     flex_envio,
     flex_local,
     flex_motor,
+    flex_pedido_tag,
     flex_tag_em_uso,
     flex_textos,
 )
@@ -210,7 +211,7 @@ async def acesso(
     `logistica.edit`, a mesma régua das rotas que mexem). A aba Flex do
     Produtos 2 (o ERP dentro do DaVinci) mostra os botões só com isso; quem
     manda é sempre a rota, que confere de novo."""
-    local = flex_local.atual()
+    local = flex_local.dos_textos()
     perm = (getattr(user, "permissions", None) or {}).get("logistica") or {}
     pode_agir = bool(user is not None and (user.role == UserRole.ADMIN or perm.get("edit", False)))
     return {"ok": True, "cidade": local.cidade, "lote": local.lote, "pode_agir": pode_agir}
@@ -321,6 +322,7 @@ async def config(session: Sessao, user: Ver) -> FlexConfigOut:
         else {}
     )
     contas = []
+    por_conta = flex_local.pedido_por_conta()
     for i in ids:
         integ = permitidas.get(i)
         c = linhas.get(i)
@@ -336,6 +338,7 @@ async def config(session: Sessao, user: Ver) -> FlexConfigOut:
             if conta_flex is not None and c.plataforma == "ml" and c.flex_ativo
             else None
         )
+        tag = flex_local.dos_textos(i) if por_conta and flex_local.da_conta(i) else None
         contas.append(
             FlexContaOut(
                 id=i,
@@ -350,6 +353,8 @@ async def config(session: Sessao, user: Ver) -> FlexConfigOut:
                 flex_origem_cep=c.origem_cep if c else None,
                 flex_origem_cidade=c.origem_cidade if c else None,
                 flex_origem_ok=origem_ok,
+                tag=tag.lote if tag else None,
+                cidade=tag.cidade if tag else None,
                 flex_lido_em=c.lido_em if c else None,
                 flex_erro=c.erro if c else None,
                 descoberta_em=c.descoberta_em if c else None,
@@ -380,6 +385,8 @@ async def config(session: Sessao, user: Ver) -> FlexConfigOut:
         intervalo_min=max(1, int(s.flex_intervalo_min or 15)),
         pedido_no_sp=flex_config.pedido_no_sp(),
         local=await _local_out(session, flex_local.atual()),
+        cidade=flex_local.dos_textos().cidade if por_conta else None,
+        lote=flex_local.dos_textos().lote if por_conta else None,
         pode_alterar_local=_pode_alterar_local(user),
         cidades_vistas=sorted(vistas, key=flex_local.normalizar_cidade),
         lotes=list(flex_local.LOTES),
@@ -540,7 +547,9 @@ def _anuncio_out(
     out = FlexAnuncioOut.model_validate(est)
     out.conta = conta
     out.titulo = titulo
-    out.motivo_claro = flex_textos.motivo_claro(est.motivo)
+    out.motivo_claro = flex_textos.motivo_claro(
+        est.motivo, flex_local.dos_textos(est.integration_id)
+    )
     if permitidas is not None and est.integration_id not in _aprovaveis(permitidas):
         # Conta fora de flex_contas: ninguém aprova (nem o motor regrava) —
         # "esperando aprovação" ali seria um aviso que nada limpa.
@@ -1316,6 +1325,12 @@ async def pedidos(
     out: list[FlexPedidoOut] = []
     # Conta com a saída do Flex em outra cidade (12/11/2026): não espera acerto.
     fora = await flex_local.contas_fora_do_local(session) if linhas else frozenset()
+    # M-373: o pedido gravado com a tag da conta. Se a chave já voltou, só a cidade ainda é a dela.
+    gravadas = await flex_pedido_tag.gravadas(session, {fp.bling_id: fp.lote for fp, _ in linhas})
+    cidades = await flex_pedido_tag.cidades(session) if any(gravadas.values()) else {}
+    por_conta = flex_local.pedido_por_conta()
+    da_conta = gravadas if por_conta else {}
+    do_local = flex_local.cidade() if por_conta else None
     for fp, nome in linhas:
         info = itens.get(fp.bling_id, {})
         skus = info.get("skus", [])
@@ -1325,7 +1340,7 @@ async def pedidos(
             fp.acertado_em,
             skus,
             fp.lote,
-            do_local=fp.integration_id not in fora,
+            do_local=da_conta.get(fp.bling_id, fp.integration_id not in fora),
             alerta=fp.alerta,
         )
         # O banco trouxe largo (`_saiu_sem_sp`); aqui só fica o que espera
@@ -1350,6 +1365,9 @@ async def pedidos(
                 detectado_em=fp.detectado_em,
                 no_sp=fp.no_sp,
                 lote=fp.lote or "sp",
+                cidade=(
+                    cidades.get(fp.lote, f".{fp.lote}") if gravadas.get(fp.bling_id) else do_local
+                ),
                 alerta=fp.alerta,
                 situacao=info.get("situacao"),
                 skus=skus,
@@ -1380,7 +1398,13 @@ async def acertado(bling_id: int, session: Sessao, user: Agir) -> FlexAcertoOut:
         )
     ).all()
     situacao = itens[0][0] if itens else None
-    do_local = fp.integration_id not in await flex_local.contas_fora_do_local(session)
+    fora = await flex_local.contas_fora_do_local(session)
+    gravadas = (  # M-373: com a tag por conta valendo, o pedido gravado com a da conta
+        await flex_pedido_tag.gravadas(session, {bling_id: fp.lote})
+        if flex_local.pedido_por_conta()
+        else {}
+    )
+    do_local = gravadas.get(bling_id, fp.integration_id not in fora)
     if not flex_motor.acerto_pendente(
         situacao,
         fp.no_sp,

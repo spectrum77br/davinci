@@ -125,6 +125,7 @@ from app.services import (
     cep_loja,
     chamados_melhor_envio_abrir,
     flex_nao_entregue,
+    flex_pedido_tag,
     logistica_amazon,
     logistica_amazon_bling,
     logistica_amazon_canal,
@@ -371,6 +372,7 @@ def _to_out(
     tracken_linha: LogisticaTracken | None = None,
     cliente_bling: str | None = None,
     ceps: cep_loja.CepsDoPedido | None = None,
+    flex_saida: dict[str, str] | None = None,
 ) -> LogisticaOut:
     """`rules` = candidatas da aba Status que casam a chave deste pedido (máquina
     de estados). A regra ATIVA (desambiguada pela situação atual do Bling) alimenta
@@ -410,6 +412,7 @@ def _to_out(
         servico_envio=c.servico_envio,
         envio_tipo=c.envio_tipo if _ver_flex.get() else None,
         envio_flex=c.envio_flex if _ver_flex.get() else None,
+        flex_saida=flex_saida,
         tracken=_tracken_out(tracken_linha) if _ver_flex.get() else None,
         cep_divergente=_cep_divergente_out(ceps) if _ver_flex.get() else None,
         postagem_data=c.postagem_data,
@@ -1219,6 +1222,10 @@ async def list_logistica(
     nomes_bling = await _nomes_bling_map(session, rows)
     # Aba Flex: CEP do Bling × CEP da entrega que a loja diz.
     ceps_flex = await _ceps_flex_map(session, rows)
+    # M-373: de onde sai cada pedido Flex, com a tag por conta valendo.
+    saidas = await flex_pedido_tag.saidas(
+        session, {c.pedido_bling for c in rows if c.envio_flex and _ver_flex.get()}
+    )
     out: list[LogisticaOut] = []
     for c in rows:
         assinatura = logistica_rules.assinatura_para(c.plataforma, c.meli_status or {})
@@ -1239,6 +1246,7 @@ async def list_logistica(
                 tracken_linha=trackens_map.get(c.id),
                 cliente_bling=nomes_bling.get((c.pedido_bling or "").strip()),
                 ceps=ceps_flex.get((c.pedido_bling or "").strip()),
+                flex_saida=saidas.get(c.pedido_bling),
             )
         )
     return out

@@ -57,6 +57,7 @@ function flexFake(opts={}){
   // a cada consulta ([status, corpo] ou uma função do corpo enviado); `alvos`: o que a tela deve consultar.
   alvos:[],alvosResp:null,tracken:null,resultadoResp:null,avisados:0,nePreview:{},nePreviewResp:null,neResp:null,situacaoPrev:{},situacaoResp:null,
   mensagemPrev:null,mensagemResp:null,threemaResp:null,rastreioResp:null,chamadoMlResp:null,motorResp:null,motorStatus:[],opcoesResp:null,sugestaoResp:null,salvarResp:null,removerResp:null,excelResp:null};
+ opts.antes?.(st); // o que muda antes da primeira leitura
  const n=()=>st.config.n_liga;
  const filtra=q=>st.anuncios.filter(a=>{
   if(q.get('plataforma')&&a.plataforma!==q.get('plataforma'))return false;

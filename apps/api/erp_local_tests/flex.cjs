@@ -894,3 +894,19 @@ test('M-382: Anúncios Flex dentro do DaVinci — o contorno de foco dos cartõe
   for(const b of botoes)assert.equal(b.matches(regra),dentro,`${tema||'sozinho'}: ${b.textContent}`);
  }
 });
+
+test('M-373: com a tag por conta valendo, os textos do Flex dizem a cidade e a tag da conta (ou do pedido); sem ela, os de sempre',async()=>{
+ const tags={'c-atlas':['cd','Araçariguama'],'c-fiore':['sp','São Bernardo do Campo'],'c-atv':['cd','Araçariguama']};
+ const antes=st=>{Object.assign(st.config,{cidade:'Araçariguama e São Bernardo do Campo',lote:'cd e .sp'});for(const c of st.config.contas)if(tags[c.id])[c.tag,c.cidade]=tags[c.id];
+  st.config.contas.find(c=>c.id==='c-atlas').flex_origem_cidade='Piracicaba';st.config.contas.find(c=>c.id==='c-atlas').flex_origem_ok=false;st.pedidosSemPeca[0].cidade='Araçariguama';};
+ const e=await setup({aba:'anuncios',antes}),d=e.d;
+ assert.match(d.querySelector('.fx-cartao-nome').textContent,/^Com peça em Araçariguama e São Bernardo do Campo/);
+ d.querySelector('[data-fx-grupo="fora"] button')?.click();await settle();
+ assert.match(d.body.textContent,/Troque o endereço do Flex para Araçariguama e São Bernardo do Campo no painel/);
+ // O "alterar" continua no local de saída.
+ assert.match(d.querySelector('[data-fx-local]').textContent,/^Saída do Flex: São Bernardo do Campo · estoque \.sp alterar$/);
+ d.querySelector('[data-fx-local-alterar]').click();await settle();assert.equal(d.querySelector('[data-fx-local-cidade]').value,'São Bernardo do Campo');
+ const p=await setup({aba:'pedidos',antes});
+ assert.match(p.d.querySelector('tr[data-fp-row="l-1"]').textContent,/sem peça em Araçariguama/);
+ const base=await setup({aba:'pedidos'});assert.match(base.d.querySelector('tr[data-fp-row="l-1"]').textContent,/sem peça em São Bernardo do Campo/);
+});

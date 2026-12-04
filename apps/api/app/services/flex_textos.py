@@ -355,8 +355,12 @@ _REGRAS: list[tuple[re.Pattern[str], Callable[[re.Match[str]], str]]] = [
 ]
 
 
-def motivo_claro(motivo: str | None) -> str | None:
-    """O motivo do motor numa frase para o dono. Desconhecido: como veio."""
+def motivo_claro(motivo: str | None, local: flex_local.LocalFlex | None = None) -> str | None:
+    """O motivo do motor numa frase para o dono. Desconhecido: como veio. `local`: de onde a conta
+    sai (`flex_local.dos_textos`)."""
+    if local is not None:
+        with flex_local.fixar(local):
+            return motivo_claro(motivo)
     if motivo is None:
         return None
     texto = motivo.strip()

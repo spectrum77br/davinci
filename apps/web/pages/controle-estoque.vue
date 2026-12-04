@@ -42,6 +42,11 @@ onMounted(async () => {
     // sem o Flex para este usuário: o selo nem aparece
   }
 })
+// M-373: com a tag por conta valendo, cada pedido traz a cidade e a tag dele.
+function flexSelo(row: { flex_saida?: { cidade: string; lote: string } }): string {
+  const { cidade, lote } = row.flex_saida || flexLocal.value
+  return `Envio Flex: sai de ${cidade} (estoque .${lote}) e é entregue no mesmo dia ou no dia seguinte. Separe a peça do .${lote}.`
+}
 const auth = useAuthStore()
 
 // ── Types ─────────────────────────────────────────────────────────────
@@ -125,6 +130,7 @@ type PedidoRow = {
   // São Bernardo (lote .sp) e é entregue no mesmo dia ou no seguinte — selo
   // "Flex" ao lado da loja. Grão de pedido (todas as linhas iguais).
   flex?: boolean
+  flex_saida?: { cidade: string; lote: string }
 }
 type PedidoVideo = { link: string; salvo_em: string | null; salvo_por: string | null }
 type EnvioRow = {
@@ -3030,7 +3036,7 @@ async function conferirTodos() {
               <span
                 v-if="row.flex"
                 class="ml-1 inline-block px-1.5 py-px rounded border border-violet-300 bg-violet-50 text-[9px] font-semibold text-violet-800 dark:border-violet-700 dark:bg-violet-950/40 dark:text-violet-300"
-                :title="`Envio Flex: sai de ${flexLocal.cidade} (estoque .${flexLocal.lote}) e é entregue no mesmo dia ou no dia seguinte. Separe a peça do .${flexLocal.lote}.`"
+                :title="flexSelo(row)"
               >Flex</span>
               <!-- Horário de corte ("despachar até" do marketplace). Só em
                    pedido não enviado; some sozinho quando o envio confirma. -->

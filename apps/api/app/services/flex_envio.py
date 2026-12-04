@@ -46,13 +46,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.models import BlingOrder, FlexPedido, Logistica
-from app.services import flex_local, logistica_rules
+from app.services import flex_local, flex_pedido_tag, logistica_rules
 from app.services.bling_situacoes import (
     SITUACAO_ATENDIDO,
     SITUACAO_CANCELADO,
     SITUACAO_EM_ANDAMENTO,
 )
-from app.services.estoque_familia import lote_de
+from app.services.estoque_familia import LOTES_DE_VENDA, lote_de
 
 logger = structlog.get_logger()
 
@@ -233,10 +233,17 @@ SITUACOES_JA_SAIU = (
 )
 
 
-def item_no_sp(codigo: str | None, lote: str | None = None) -> bool:
+def item_no_sp(
+    codigo: str | None, lote: str | None = None, tag: flex_local.LocalFlex | None = None
+) -> bool:
     """O item já sai do lote do Flex (o do local de saída da aba Flex — .sp de
     fábrica)? Todos os pedaços com lote são esse (kit `dg053.sp+a001` também
-    conta; pedaço sem lote não decide). O nome ficou do tempo do .sp fixo."""
+    conta; pedaço sem lote não decide). O nome ficou do tempo do .sp fixo.
+    M-373: o pedido gravado com a tag da conta sai dela (`tag`, ou a fixada)."""
+    tag = tag or flex_local.atual()
+    if isinstance(tag, flex_local.TagDaConta) and tag.lote not in LOTES_DE_VENDA:
+        achado = flex_pedido_tag.na_tag(codigo, tag)
+        return achado is None or (not isinstance(achado, str) and achado[0] == tag.lote)
     pedacos = [p.strip() for p in (codigo or "").lower().split("+") if p.strip()]
     lotes = {lote_de(p) for p in pedacos}
     lotes.discard(None)
@@ -250,6 +257,8 @@ async def _no_sp_por_pedido(
     espelho do Bling)."""
     if not bling_ids:
         return {}
+    # M-373: só o pedido de conta tem tag que não é lote de venda.
+    tags = await flex_pedido_tag.tags(session, {*lotes.values()} - LOTES_DE_VENDA)
     itens: dict[int, list[str | None]] = defaultdict(list)
     rows = await session.execute(
         select(BlingOrder.bling_id, BlingOrder.item_codigo).where(
@@ -259,10 +268,11 @@ async def _no_sp_por_pedido(
     for bid, codigo in rows.all():
         if bid is not None:
             itens[int(bid)].append(codigo)
-    return {
-        bid: bool(cods) and all(item_no_sp(c, lotes.get(bid)) for c in cods)
-        for bid, cods in itens.items()
-    }
+    out = {}
+    for bid, cods in itens.items():
+        lote = lotes.get(bid)
+        out[bid] = bool(cods) and all(item_no_sp(c, lote, tags.get(lote)) for c in cods)
+    return out
 
 
 async def registrar_envios(session: AsyncSession, lidos: Iterable[EnvioLido]) -> dict[str, int]:
@@ -310,6 +320,8 @@ async def registrar_pedidos_flex(session: AsyncSession, lidos: Iterable[EnvioLid
             )
         ).all()
     }
+    abertos: dict[int, str] = {}
+    novos = dict(flex)
     for bid, lote in (
         await session.execute(
             select(FlexPedido.bling_id, FlexPedido.lote).where(
@@ -317,8 +329,18 @@ async def registrar_pedidos_flex(session: AsyncSession, lidos: Iterable[EnvioLid
             )
         )
     ).all():
+        novos.pop(int(bid))
         if situacao.get(int(bid), "") in SITUACOES_JA_SAIU:
             lotes[int(bid)] = lote or agora_lote
+        else:
+            abertos[int(bid)] = lote
+    # M-373: o pedido novo pode ser da tag da conta, e o gravado com ela fica nela. O da conta que
+    # não saía da cidade da tag é conferido de novo, como um novo.
+    da_conta = await flex_pedido_tag.gravadas(session, abertos)
+    lotes.update({bid: abertos[bid] for bid, sim in da_conta.items() if sim})
+    novos.update({bid: flex[bid] for bid, sim in da_conta.items() if not sim})
+    pela_conta = await flex_pedido_tag.dos_novos(session, novos.values())
+    lotes.update({bid: tag for bid, tag in pela_conta.items() if tag})
     no_sp = await _no_sp_por_pedido(session, flex.keys(), lotes)
     valores = [
         {
@@ -333,6 +355,10 @@ async def registrar_pedidos_flex(session: AsyncSession, lidos: Iterable[EnvioLid
         }
         for e in flex.values()
     ]
+    if pela_conta:
+        for v in valores:
+            bid = v["bling_id"]
+            v["tag_da_conta"] = bool(pela_conta[bid]) if bid in pela_conta else None
     stmt = pg_insert(FlexPedido).values(valores)
     novo = stmt.excluded
     # Leitura que veio sem um campo (ex.: o ML só lê o prazo uma vez) não
@@ -346,6 +372,8 @@ async def registrar_pedidos_flex(session: AsyncSession, lidos: Iterable[EnvioLid
         "prazo": func.coalesce(novo.prazo, FlexPedido.prazo),
         "no_sp": novo.no_sp,
     }
+    if pela_conta:
+        mudar["tag_da_conta"] = func.coalesce(novo.tag_da_conta, FlexPedido.tag_da_conta)
     stmt = stmt.on_conflict_do_update(
         index_elements=[FlexPedido.bling_id],
         set_={**mudar, "atualizado_em": func.now()},

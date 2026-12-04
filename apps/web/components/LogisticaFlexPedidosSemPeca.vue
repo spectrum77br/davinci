@@ -3,6 +3,7 @@ export type FlexPedidoSemPeca = {
   bling_id: number
   numero: string | null
   lote?: string
+  cidade?: string
   plataforma: string
   conta: string | null
   numeroloja: string | null

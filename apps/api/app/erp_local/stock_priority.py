@@ -7,6 +7,7 @@ item, price and quantity never change: only the physical lot of exit does.
 """
 
 import json
+import os
 from collections import Counter, defaultdict
 from decimal import Decimal
 
@@ -21,6 +22,13 @@ CREATE TABLE IF NOT EXISTS stock_priority_rules (
 COMMANDS = {"stock.priority.rule", "order.stock_priority"}
 FLEX_LOT = "sp"
 REASON = "Prioridade de estoque: "
+
+
+def flex_lot():
+    """The lot every Flex order leaves from, or None: with DaVinci's lot per account in force, each
+    order leaves from the lot recorded on it (M-373), which this copy does not have."""
+    per_account = os.environ.get("FLEX_TAG_POR_CONTA", "").strip().lower() == "ativo"
+    return None if per_account else FLEX_LOT
 
 
 def lot_of(sku):
@@ -48,7 +56,9 @@ def in_lot(sku, current, target):
 
 def _flex_demand(erp, db, excluding):
     """Units in the Flex lot already promised to Flex orders that have not moved there yet."""
-    demand = defaultdict(Decimal)
+    demand, leaves_from = defaultdict(Decimal), flex_lot()
+    if not leaves_from:
+        return demand  # Flex orders stay in the lot they already hold
     for row in db.execute("SELECT id,data FROM documents WHERE kind='order' AND status='reserved'"):
         if row["id"] == excluding:
             continue
@@ -57,9 +67,9 @@ def _flex_demand(erp, db, excluding):
             continue
         for item in data.get("fulfillment_items", data["items"]):
             current = lot_of(item["sku"])
-            if not current or current == FLEX_LOT:
+            if not current or current == leaves_from:
                 continue
-            target = in_lot(item["sku"], current, FLEX_LOT)
+            target = in_lot(item["sku"], current, leaves_from)
             if not db.execute("SELECT 1 FROM products WHERE sku=?", (target,)).fetchone():
                 continue
             parts = erp.requirements(db, [{"sku": target, "quantity": item["quantity"]}])
@@ -156,9 +166,12 @@ def plan(erp, db, identifier):
         }
 
     if flex:
+        leaves_from = flex_lot()
+        if not leaves_from:
+            return result("keep", "flex_tag_da_conta")
         targets = {}
         for line in lines:
-            found = coverage(line, FLEX_LOT)
+            found = coverage(line, leaves_from)
             if not found:
                 return {**result("alert", "flex_sem_estoque"), "alert": True}
             targets[line["index"]] = found[0]
@@ -405,9 +418,10 @@ def preferred_order(lines, mapping, available=None, flex=False):
         return sku if current == target else in_lot(sku, current, target)
 
     if flex:
-        if any(not lot_of(sku) for sku in kept):
+        leaves_from = flex_lot()
+        if not leaves_from or any(not lot_of(sku) for sku in kept):
             return kept
-        moved = [toward(sku, FLEX_LOT) for sku in kept]
+        moved = [toward(sku, leaves_from) for sku in kept]
         if all(covers(t, q) for t, (_, q) in zip(moved, lines, strict=True)):
             return moved
         return kept

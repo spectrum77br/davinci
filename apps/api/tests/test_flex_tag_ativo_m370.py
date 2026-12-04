@@ -730,11 +730,11 @@ async def test_ativo_vale_como_observar(c, db, caso):  # noqa: F811
     assert not await _avisos(db)
 
 
-def test_a_constante_nasce_falsa():
+def test_a_constante_do_pedido_por_conta():
     from pathlib import Path
 
     codigo = Path(flex_config.__file__).read_text()
-    assert "\nFLEX_PEDIDO_POR_CONTA = False\n" in codigo
+    assert "\nFLEX_PEDIDO_POR_CONTA = True\n" in codigo  # M-373
 
 
 async def test_conta_em_outra_tag_com_o_pedido_ainda_por_local(c, db):  # noqa: F811

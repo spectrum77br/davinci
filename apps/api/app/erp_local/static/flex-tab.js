@@ -96,8 +96,13 @@ let fxMarcados=new Set(),fxAprovando=new Set(),fxLote=null,fxSincronizando=false
 let fxEmergencia=null,fxEmergenciaTimer=null,fxBuscaTimer=null,fxTimer=null,fxRecargas=[];
 let fxGruposAbertos=new Set(),fxGrupoDestaque='',fxDestaqueTimer=null;
 let fxLocalForm=null,fxAjusteForm=null;
-const fxCidade=()=>fxCfg?.local?.cidade||flexAcesso.cidade||'São Bernardo do Campo';
-const fxLoteLocal=()=>fxCfg?.local?.lote||flexAcesso.lote||'sp';
+// O local de saída (o "alterar"). Nos textos, com a tag por conta valendo (M-373), a cidade e a tag são
+// as da conta (`id`) ou, sem ela, as de todas: o servidor só as manda nesse caso.
+const fxLocal=()=>({cidade:fxCfg?.local?.cidade||flexAcesso.cidade||'São Bernardo do Campo',lote:fxCfg?.local?.lote||flexAcesso.lote||'sp'});
+const fxDaConta=id=>fxContas().find(c=>c.id===id&&c.tag);
+const fxCidade=id=>(id?fxDaConta(id):fxCfg)?.cidade||fxLocal().cidade;
+const fxLoteLocal=id=>(id?fxDaConta(id)?.tag:fxCfg?.lote)||fxLocal().lote;
+const fxCidades=contas=>fxNomes([...new Set(contas.map(c=>fxCidade(c.id)))]);
 const fxPodeAgir=()=>flexAcesso.podeAgir===true;
 const fxModoDesligado=()=>!fxCfg||fxCfg.modo==='desligado';
 const fxContas=()=>fxCfg?.contas||[];
@@ -155,7 +160,7 @@ const fxContasProntas=()=>new Set(fxContas().filter(c=>c.existe&&c.flex_ativo===
 const fxContaPronta=a=>fxContasProntas().has(a.integration_id);
 const fxCep=ceps=>(ceps||'').split(',').filter(Boolean).map(c=>c.length===8?`${c.slice(0,5)}-${c.slice(5)}`:c).join(', ');
 function fxFlexDaConta(c){
- const loja=c.plataforma==='shopee',cidade=fxCidade();
+ const loja=c.plataforma==='shopee',cidade=fxCidade(c.id);
  if(c.flex_ativo===true&&c.flex_origem_ok===false)return {texto:c.flex_origem_cidade?`Flex ativo, mas a saída é em ${c.flex_origem_cidade}${c.flex_origem_cep?` (CEP ${fxCep(c.flex_origem_cep)})`:''} — fora de ${cidade}`:'Flex ativo, mas ainda não deu para ler de onde ele sai',
   title:(c.flex_origem_cidade?`O motoboy do Flex sai de ${cidade}: troque o endereço do Flex desta conta no painel do Mercado Livre (ou o local de saída, acima).`:'O sistema lê de novo na próxima rodada.')+` Até lá o sistema não mexe nos anúncios dela. Conferido ${fxDesde(c.flex_lido_em)}.`};
  if(c.flex_ativo===true)return {texto:loja?'Entrega Direta ligada na conta':c.flex_origem_ok===true?`Flex ativo na conta · saída em ${c.flex_origem_cidade||cidade}`:'Flex ativo na conta',title:`Conferido ${fxDesde(c.flex_lido_em)}.`};
@@ -171,7 +176,7 @@ const FX_SEM_FLEX={out:'saiu do Flex',pending:'aguardando o ML',sem_assinatura:'
 function fxGruposContas(){
  const cidade=fxCidade(),g={
   prontas:{chave:'prontas',titulo:'Prontas',cor:'verde',acao:`O sistema controla o Flex dos anúncios destas contas: Mercado Livre com a saída do Flex em ${cidade} e contas da Shopee com a Entrega Direta ligada.`,contas:[]},
-  fora:{chave:'fora',titulo:'Saída do Flex em outra cidade',cor:'vermelho',acao:`Troque o endereço do Flex para ${cidade} no painel do Mercado Livre e clique em Sincronizar Flex.`,contas:[]},
+  fora:{chave:'fora',titulo:'Saída do Flex em outra cidade',cor:'vermelho',acao:'',contas:[]},
   lendo:{chave:'lendo',titulo:'Ainda lendo de onde o Flex sai',cor:'ambar',acao:'O sistema confere de novo na próxima rodada (até 15 min).',contas:[]},
   sem_flex:{chave:'sem_flex',titulo:'Sem Flex no Mercado Livre',cor:'cinza',acao:'Se quiser Flex nelas: ative o Envios Flex no painel do Mercado Livre.',contas:[]},
   erro:{chave:'erro',titulo:'Não deu para conferir',cor:'ambar',acao:'Reconecte a conta em Integrações.',contas:[]},
@@ -185,8 +190,9 @@ function fxGruposContas(){
   else if(c.flex_ativo===false)g.sem_flex.contas.push(item(FX_SEM_FLEX[c.flex_status||'']||c.flex_status||''));
   else if(c.flex_origem_ok===false&&c.flex_origem_cidade)g.fora.contas.push(item(`sai de ${c.flex_origem_cidade}`));
   else if(c.flex_origem_ok===false)g.lendo.contas.push(item(''));
-  else g.prontas.contas.push(item(`Mercado Livre · saída em ${c.flex_origem_cidade||cidade}`));
+  else g.prontas.contas.push(item(`Mercado Livre · saída em ${c.flex_origem_cidade||fxCidade(c.id)}`));
  }
+ g.fora.acao=`Troque o endereço do Flex para ${fxCidades(g.fora.contas)} no painel do Mercado Livre e clique em Sincronizar Flex.`;
  // Prontas sempre aparece (mesmo com 0: é a meta); os outros, só com conta.
  return Object.values(g).filter(x=>x.chave==='prontas'||x.contas.length);
 }
@@ -249,7 +255,7 @@ function fxQuer(a){
  const n=fxCfg?.n_liga??3,temPeca=(a.saldo_sp??-1)>=n,pronta=fxContaPronta(a),[t,c]=FX_DESEJADO[a.desejado]||[a.desejado,'cinza'];
  if(temPeca&&(!pronta||fxShopeeSoLeitura(a)))return {texto:'Pode ter Flex',cor:'verde',apagado:!pronta,title:pronta?'Tem peça para ter Flex — ligar é à mão no Seller Center':`Tem peça para ter Flex quando a conta ficar pronta (${fxMotivoConta(a)})`};
  if(temPeca&&fxEmPromocao(a))return {texto:'Pode ter Flex',cor:'verde',title:'Pode ter Flex — a Shopee só recusou por causa da promoção: tire o anúncio da promoção no Seller Center e clique em Tentar novamente.'};
- if(!pronta&&a.saldo_sp!==null&&a.saldo_sp!==undefined&&a.saldo_sp<n)return {texto:'Flex desligado',cor:'cinza',apagado:true,title:`Só ${a.saldo_sp} peça(s) em ${fxCidade()} — precisa de ${n} para ligar (e a conta ainda não está pronta: ${fxMotivoConta(a)})`};
+ if(!pronta&&a.saldo_sp!==null&&a.saldo_sp!==undefined&&a.saldo_sp<n)return {texto:'Flex desligado',cor:'cinza',apagado:true,title:`Só ${a.saldo_sp} peça(s) em ${fxCidade(a.integration_id)} — precisa de ${n} para ligar (e a conta ainda não está pronta: ${fxMotivoConta(a)})`};
  return {texto:t,cor:c,title:a.motivo_claro||a.motivo||''};
 }
 // A coluna Ação: o botão, uma etiqueta ou um texto.
@@ -306,7 +312,7 @@ function fxAgir(){
  if(r.aguardando)out.push({chave:'aguardando',cor:'ambar',titulo:`Esperando sua aprovação · ${r.aguardando}`,detalhe:'o sistema quer ligar o Flex',cartao:'aguardando'});
  if(r.desligar)out.push({chave:'desligar',cor:'vermelho',titulo:`Ligados sem peça · ${r.desligar}`,detalhe:fxCfg?.pode_escrever?'o sistema desliga sozinho':'desligar (o sistema está só observando)',cartao:'desligar'});
  const fora=grupos.find(g=>g.chave==='fora')?.contas||[];
- if(fora.length)out.push({chave:'fora',cor:'ambar',titulo:`${fora.length} conta(s) do ML saem de outra cidade`,detalhe:`trocar a saída do Flex para ${fxCidade()} no painel do ML`,grupo:'fora'});
+ if(fora.length)out.push({chave:'fora',cor:'ambar',titulo:`${fora.length} conta(s) do ML saem de outra cidade`,detalhe:`trocar a saída do Flex para ${fxCidades(fora)} no painel do ML`,grupo:'fora'});
  const shopee=grupos.find(g=>g.chave==='shopee')?.contas||[];
  if(shopee.length)out.push({chave:'shopee',cor:'cinza',titulo:`${shopee.length} conta(s) Shopee sem Entrega Direta`,detalhe:'ligar no Seller Center e clicar Sincronizar Flex',grupo:'shopee'});
  if(r.sem_controle){
@@ -378,7 +384,7 @@ async function fxAprovar(k){
  const conta=a.conta||'conta',escreve=!!fxCfg?.pode_escrever;
  const ok=await fxConfirmar(a.recusa?'Tentar ligar o Flex de novo?':'Ligar o Flex neste anúncio?',[
   `Anúncio ${a.external_id} (${conta}).`,
-  a.recusa?`A plataforma recusou antes: ${a.recusa}`:`Peças livres em ${fxCidade()} (.${fxLoteLocal()}): ${a.saldo_sp??'—'}.`,
+  a.recusa?`A plataforma recusou antes: ${a.recusa}`:`Peças livres em ${fxCidade(a.integration_id)} (.${fxLoteLocal(a.integration_id)}): ${a.saldo_sp??'—'}.`,
   escreve?'O sistema confere o anúncio e o saldo no Bling e liga em seguida. Se ele estiver no meio de uma conferência, a ligação entra na fila e sai em 1–2 minutos.':'Modo "só observando": a aprovação fica registrada, mas nada muda na plataforma.',
  ],a.recusa||fxAprovadoSemLigar(a)?'Tentar novamente':'Ligar o Flex');
  if(!ok)return;
@@ -469,13 +475,13 @@ async function fxRetomarEmergencia(){
 const fxChaveCidade=t=>String(t||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().trim().replace(/\s*(?:[-/,(]\s*)[a-z]{2}\)?\s*$/,'').replace(/[^0-9a-z]+/g,' ').trim();
 function fxSugestoesCidades(){
  const out=[],k=t=>String(t).normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().trim();
- for(const c of [fxCidade(),...(fxCfg?.cidades_vistas||[]),'São Bernardo do Campo'])if(c&&!out.some(o=>k(o)===k(c)))out.push(c);
+ for(const c of [fxLocal().cidade,...(fxCfg?.cidades_vistas||[]),'São Bernardo do Campo'])if(c&&!out.some(o=>k(o)===k(c)))out.push(c);
  return out;
 }
 const fxContasNaCidade=cidade=>{const alvo=fxChaveCidade(cidade);return fxContas().filter(c=>c.flex_ativo===true&&c.plataforma==='ml'&&!!c.flex_origem_cidade&&c.flex_origem_cidade.split(',').every(x=>fxChaveCidade(x)===alvo)).length;};
 async function fxSalvarLocal(){
  const f=fxLocalForm;if(!f||f.salvando)return;
- const cidade=String(f.cidade||'').trim(),lote=f.lote,antes=fxCidade(),loteAntes=fxLoteLocal();
+ const cidade=String(f.cidade||'').trim(),lote=f.lote,{cidade:antes,lote:loteAntes}=fxLocal();
  if(!cidade){fxAviso('Local de saída',FX_ERRO_LOCAL.cidade_vazia,true);return;}
  if(cidade===antes&&lote===loteAntes){fxLocalForm=null;fxRender();return;}
  const na=fxContasNaCidade(cidade);
@@ -617,7 +623,7 @@ function fxContasHtml(){
  if(c){
   const f=fxLocalForm;
   const form=f?`<div class="fx-form" data-fx-local-form><label>Cidade de onde o motoboy sai<input data-fx-local-cidade data-fx-focus="local-cidade" list="fx-local-cidades" maxlength="100" value="${esc(f.cidade)}" ${f.salvando?'disabled':''}><datalist id="fx-local-cidades">${fxSugestoesCidades().map(x=>`<option value="${esc(x)}"></option>`).join('')}</datalist></label><label>Estoque (lote) de lá<select data-fx-local-lote ${f.salvando?'disabled':''}>${(c.lotes||[]).map(l=>`<option value="${esc(l)}" ${l===f.lote?'selected':''}>.${esc(l)}</option>`).join('')}</select></label><div class="fx-form-botoes"><button type="button" class="fx-botao is-primario" data-fx-local-salvar ${f.salvando?'disabled':''}>${f.salvando?'Salvando…':'Salvar'}</button><button type="button" class="fx-botao" data-fx-local-cancelar ${f.salvando?'disabled':''}>Cancelar</button></div><p class="fx-nota">A cidade é a que o Mercado Livre mostra na saída do Flex de cada conta. Ao salvar, o sistema conta as peças do estoque escolhido e só mexe nas contas cuja saída do Flex for nessa cidade. Vale na próxima conferência (até ${c.intervalo_min} min) ou ao clicar em Sincronizar Flex.</p></div>`:'';
-  local=`<div class="fx-local" data-fx-local><span class="fx-cinza-texto">Saída do Flex:</span> <strong>${esc(fxCidade())}</strong> · estoque <strong>.${esc(fxLoteLocal())}</strong>${c.pode_alterar_local&&age&&!f?' <button type="button" class="lst-link" data-fx-local-alterar>alterar</button>':''}${c.local?.atualizado_por?`<span class="fx-nota">trocado por ${esc(c.local.atualizado_por)} ${esc(fxDesde(c.local.atualizado_em))}</span>`:''}${form}</div>`;
+  local=`<div class="fx-local" data-fx-local><span class="fx-cinza-texto">Saída do Flex:</span> <strong>${esc(fxLocal().cidade)}</strong> · estoque <strong>.${esc(fxLocal().lote)}</strong>${c.pode_alterar_local&&age&&!f?' <button type="button" class="lst-link" data-fx-local-alterar>alterar</button>':''}${c.local?.atualizado_por?`<span class="fx-nota">trocado por ${esc(c.local.atualizado_por)} ${esc(fxDesde(c.local.atualizado_em))}</span>`:''}${form}</div>`;
  }
  const grupos=fxGruposContas().map(g=>{
   const aberto=fxGruposAbertos.has(g.chave);
@@ -727,7 +733,7 @@ document.addEventListener('click',e=>{
  const aprovar=e.target.closest('[data-fx-aprovar]');if(aprovar){fxAprovar(aprovar.dataset.fxAprovar);return;}
  const pagina=e.target.closest('[data-fx-pagina]');
  if(pagina){if(pagina.disabled)return;fxPagina=Math.max(1,fxPagina+Number(pagina.dataset.fxPagina));fxCarregarAnuncios();return;}
- if(e.target.closest('[data-fx-local-alterar]')){fxGruposAbertos=new Set(fxGruposAbertos);fxLocalForm={cidade:fxCidade(),lote:fxLoteLocal(),salvando:false};fxRender();document.querySelector('[data-fx-local-cidade]')?.focus();return;}
+ if(e.target.closest('[data-fx-local-alterar]')){fxGruposAbertos=new Set(fxGruposAbertos);fxLocalForm={...fxLocal(),salvando:false};fxRender();document.querySelector('[data-fx-local-cidade]')?.focus();return;}
  if(e.target.closest('[data-fx-local-cancelar]')){if(!fxLocalForm?.salvando){fxLocalForm=null;fxRender();}return;}
  if(e.target.closest('[data-fx-local-salvar]')){fxSalvarLocal();return;}
  if(e.target.closest('[data-fx-ajustes-alterar]')){fxAbrirAjustes();return;}

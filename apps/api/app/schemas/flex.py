@@ -7,6 +7,10 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 
+def _nulo(valor: Any) -> bool:
+    return valor is None
+
+
 class FlexContaOut(BaseModel):
     """Uma conta de `flex_contas`. `existe=False`: o id não é de uma conta
     ML/Shopee ativa (digitado errado, arquivada, outra plataforma).
@@ -36,6 +40,10 @@ class FlexContaOut(BaseModel):
     flex_origem_cep: str | None = None
     flex_origem_cidade: str | None = None
     flex_origem_ok: bool | None = None
+    # M-373: a tag em uso da conta, sem o ponto, e a cidade dela; só vêm com a tag por conta valendo
+    # (sem elas, a tela diz as do local de saída).
+    tag: str | None = Field(default=None, exclude_if=_nulo)
+    cidade: str | None = Field(default=None, exclude_if=_nulo)
     flex_lido_em: datetime | None = None
     flex_erro: str | None = None
     # Descoberta dos anúncios da conta (ML): quando, se leu tudo, quantos
@@ -141,6 +149,9 @@ class FlexConfigOut(BaseModel):
     # Local de saída do Flex (editável por admin) e as cidades de saída que
     # o motor leu nas contas (sugestões para trocar).
     local: FlexLocalOut | None = None
+    # M-373: com a tag por conta valendo, as cidades e as tags de todas as contas, para os textos.
+    cidade: str | None = Field(default=None, exclude_if=_nulo)
+    lote: str | None = Field(default=None, exclude_if=_nulo)
     pode_alterar_local: bool = False
     cidades_vistas: list[str] = []
     lotes: list[str] = []
@@ -329,6 +340,8 @@ class FlexPedidoOut(BaseModel):
     no_sp: bool
     # O lote do local de saída deste pedido (flex_pedido.lote).
     lote: str = "sp"
+    # M-373: de onde o pedido sai, com a tag por conta valendo (a da tag gravada nele).
+    cidade: str | None = Field(default=None, exclude_if=_nulo)
     alerta: str | None = None
     situacao: str | None = None
     skus: list[str] = []

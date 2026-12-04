@@ -1295,6 +1295,13 @@ async def calcular_saldos(
         chave = r.bling_product_id if r.bling_product_id is not None else r.id
         por_sku[r.sku][chave] = int(r.stock or 0)
 
+    sai_daqui = (
+        or_(FlexPedido.integration_id.is_(None), FlexPedido.integration_id.notin_(list(fora)))
+        if fora
+        else true()
+    )
+    if flex_local.pedido_por_conta():  # M-373: o gravado com a tag da conta sai dela
+        sai_daqui = func.coalesce(FlexPedido.tag_da_conta, sai_daqui)
     corte = _agora() - _JANELA_PEDIDOS
     situacao = func.coalesce(BlingOrder.situacao, "")
     itens = await session.execute(
@@ -1305,12 +1312,7 @@ async def calcular_saldos(
             # Só os pedidos do lote do local de agora: o que saiu de outro
             # local (antes de uma troca) não tira peça deste estoque.
             FlexPedido.lote == lote,
-            or_(
-                FlexPedido.integration_id.is_(None),
-                FlexPedido.integration_id.notin_(list(fora)),
-            )
-            if fora
-            else true(),
+            sai_daqui,
             or_(
                 and_(FlexPedido.detectado_em >= corte, situacao.notin_(_SITUACOES_FECHADAS)),
                 and_(

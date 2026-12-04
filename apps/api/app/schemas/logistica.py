@@ -239,6 +239,8 @@ class LogisticaOut(BaseModel):
     # lido. Alimenta a aba Flex e o selo "Flex" nas abas ML/Shopee. Só leitura.
     envio_tipo: str | None = None
     envio_flex: bool | None = None
+    # M-373: a cidade e a tag de onde o pedido Flex sai; só vem com a tag por conta valendo.
+    flex_saida: dict[str, str] | None = Field(default=None, exclude_if=lambda v: v is None)
     # Coluna "Tracken" da aba Flex (13/11/2026): a transportadora do Flex.
     tracken: TrackenOut | None = None
     # Aba Flex (30/11/2026): só quando o CEP do Bling difere do da entrega.

@@ -38,10 +38,10 @@ MODO_OBSERVAR = "observar"
 # Modos em que o DaVinci pode ESCREVER na plataforma (só nas contas
 # permitidas, respeitando o teto por rodada).
 MODOS_QUE_ESCREVEM = frozenset({"piloto", "ativo"})
-# M-370: a chave da tag por conta (`tag_por_conta`) valendo. Enquanto o pedido Flex não for pela tag
-# da conta (outro pedido, que passa a constante para True), "ativo" vale como "observar".
+# M-370: a chave da tag por conta (`tag_por_conta`) valendo. O pedido Flex também vai pela tag da
+# conta (M-373); sem isso, "ativo" vale como "observar". Não liga nada.
 TAG_ATIVO = "ativo"
-FLEX_PEDIDO_POR_CONTA = False
+FLEX_PEDIDO_POR_CONTA = True
 # Espera da NF pelo tipo de envio quando o pedido Flex vai para o .sp e o .env
 # não diz outra (config.py: "volta a 10 junto com ele").
 ESPERA_ENVIO_PADRAO_MIN = 10

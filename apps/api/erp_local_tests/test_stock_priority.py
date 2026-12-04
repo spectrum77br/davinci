@@ -165,6 +165,29 @@ def test_sweep_serves_flex_before_older_normal_orders(erp):
     assert lots_of(erp, flex) == ["a.sp"] and lots_of(erp, normal) == ["a.ci"]
 
 
+@pytest.mark.parametrize("key", ["", "desligado", "observar", "ativo"])
+def test_flex_with_the_lot_per_account(erp, monkeypatch, key):
+    """M-373: with DaVinci's lot per account in force, this copy does not know the order's lot: it
+    moves no Flex order and holds nothing back for them. With the key off, nothing changes."""
+    monkeypatch.setenv("FLEX_TAG_POR_CONTA", key)
+    stocked(erp, "a.ci", 5)
+    stocked(erp, "a.sp", 1)
+    rule(erp, "a", "sp")
+    flex, normal = sell(erp, "a.ci", flex=True), sell(erp, "a.ci")
+    held = key != "ativo"
+    available = {"a.sp": 1, "a.ci": 5}
+    read = stock_priority.preferred_order([("a.ci", 1)], {}, available, flex=True)
+    assert read == (["a.sp"] if held else ["a.ci"])
+    if held:
+        assert go(erp, normal)["decision"] == "keep" and lots_of(erp, normal) == ["a.ci"]
+        assert go(erp, flex)["reason"] == "flex" and lots_of(erp, flex) == ["a.sp"]
+    else:
+        result = go(erp, flex)
+        assert result["decision"] == "keep" and not result["alert"]
+        assert lots_of(erp, flex) == ["a.ci"]
+        assert go(erp, normal)["decision"] == "move" and lots_of(erp, normal) == ["a.sp"]
+
+
 def test_robot_does_not_flip_a_swap_it_already_made(erp):
     stocked(erp, "a.ci", 5)
     stocked(erp, "a.sp", 5)

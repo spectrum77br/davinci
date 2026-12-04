@@ -186,6 +186,8 @@ type Logistica = {
   // Entrega Direta") e se é Flex. null = ainda não lido. Selo "Flex".
   envio_tipo?: string | null
   envio_flex?: boolean | null
+  // M-373: a cidade e a tag de onde o pedido sai (só com a tag por conta valendo).
+  flex_saida?: { cidade: string; lote: string }
   // Coluna "Tracken" da aba Flex (13/11/2026): o que a transportadora do Flex
   // (TRACKen) diz do pacote. Só vem para quem vê o Flex.
   tracken?: TrackenInfo | null
@@ -534,6 +536,7 @@ function comTracken(nova: Logistica, velha: Logistica | undefined): Logistica {
     : nova
   // O aviso do CEP (30/11/2026) também só vem na lista.
   if (!out.cep_divergente && velha?.cep_divergente) out = { ...out, cep_divergente: velha.cep_divergente }
+  if (velha?.flex_saida) out = { ...out, flex_saida: velha.flex_saida }
   return !out.cliente_nome && velha?.cliente_nome ? { ...out, cliente_nome: velha.cliente_nome } : out
 }
 function trackenCor(c: Logistica): string {
@@ -899,7 +902,7 @@ const agirItens = computed<AgirItem[]>(() => {
     out.push({ chave: `grave-${c.id}`, dot: 'bg-red-600', titulo: `${pedidoDe(c)} · ${c.volta_localizacao || 'ocorrência grave'}`, detalhe: `${c.conta || '—'} · pacote da devolução`, acao: 'Abrir', linha: c })
   }
   for (const c of base.filter((r) => flexAlerta(r)).slice(0, 2)) {
-    out.push({ chave: `flex-${c.id}`, dot: 'bg-red-600', titulo: `${pedidoDe(c)} · Flex sem peça em ${flexLocal.value.cidade}`, detalhe: flexAlerta(c) || '', acao: 'Abrir', linha: c })
+    out.push({ chave: `flex-${c.id}`, dot: 'bg-red-600', titulo: `${pedidoDe(c)} · Flex sem peça em ${flexCidade(c)}`, detalhe: flexAlerta(c) || '', acao: 'Abrir', linha: c })
   }
   for (const c of base.filter((r) => r.suspensao_status === 'falhou').slice(0, 2)) {
     out.push({ chave: `susp-${c.id}`, dot: 'bg-red-600', titulo: `${pedidoDe(c)} · suspensão falhou`, detalhe: resumoDetalheRobo(c.suspensao_detalhe) || 'tentar de novo', acao: 'Abrir', linha: c })
@@ -1003,12 +1006,13 @@ async function carregarResumoFlex() {
 function flexAlerta(c: Logistica): string | null {
   return (c.pedido_bling && flexAlertas.value[c.pedido_bling]) || null
 }
-const flexSeloTituloBase = computed(
-  () =>
-    `Envio Flex: sai de ${flexLocal.value.cidade} (estoque .${flexLocal.value.lote}) e é entregue no mesmo dia ou no dia seguinte (Mercado Livre Envios Flex / Shopee Entrega Direta).`,
-)
+// De onde sai o pedido do aviso (M-373: com a tag por conta valendo, a cidade vem nele).
+function flexCidade(c: Logistica): string {
+  return flexPedidosSemPeca.value.find((p) => p.numero === c.pedido_bling)?.cidade || flexLocal.value.cidade
+}
 function flexSeloTitulo(c: Logistica): string {
-  const base = flexSeloTituloBase.value
+  const { cidade, lote } = c.flex_saida || flexLocal.value
+  const base = `Envio Flex: sai de ${cidade} (estoque .${lote}) e é entregue no mesmo dia ou no dia seguinte (Mercado Livre Envios Flex / Shopee Entrega Direta).`
   return c.envio_tipo ? `${base}\nTipo de envio na plataforma: ${c.envio_tipo}` : base
 }
 // Clique num pedido do quadro "sem peça em SP": a lista de Pedidos Flex já
@@ -3549,7 +3553,7 @@ async function aplicarStatusBling(c: Logistica) {
                       class="rounded border border-violet-300 bg-violet-50 px-1 text-[10px] font-semibold text-violet-800 dark:border-violet-700 dark:bg-violet-950/40 dark:text-violet-300"
                       :title="flexSeloTitulo(c)"
                     >Flex</span>
-                    <div v-if="flexAlerta(c)" class="text-[10.5px] font-medium text-rose-700 dark:text-rose-400" :title="flexAlerta(c) || ''">sem peça em {{ flexLocal.cidade }}</div>
+                    <div v-if="flexAlerta(c)" class="text-[10.5px] font-medium text-rose-700 dark:text-rose-400" :title="flexAlerta(c) || ''">sem peça em {{ flexCidade(c) }}</div>
                   </td>
                   <td v-if="ehFlexTab" class="px-1.5 py-1.5" :title="c.cliente_nome || undefined">
                     <div class="line-clamp-2 break-words leading-tight">{{ c.cliente_nome || '—' }}</div>
@@ -3772,7 +3776,7 @@ async function aplicarStatusBling(c: Logistica) {
                 </div>
                 <div class="mt-0.5 text-muted-foreground">Pedido na plataforma: <span class="select-all font-mono text-foreground">{{ raioRow.pedido_marketplace || '—' }}</span></div>
                 <div v-if="raioRow.cliente_nome" class="text-muted-foreground">Cliente: <span class="text-foreground">{{ raioRow.cliente_nome }}</span></div>
-                <div v-if="flexAlerta(raioRow)" class="mt-0.5 font-medium text-rose-700 dark:text-rose-400">Flex sem peça em {{ flexLocal.cidade }}: {{ flexAlerta(raioRow) }}</div>
+                <div v-if="flexAlerta(raioRow)" class="mt-0.5 font-medium text-rose-700 dark:text-rose-400">Flex sem peça em {{ flexCidade(raioRow) }}: {{ flexAlerta(raioRow) }}</div>
               </div>
 
               <section>
@@ -4112,7 +4116,7 @@ async function aplicarStatusBling(c: Logistica) {
                 · {{ c.conta || '—' }}
               </div>
               <div v-if="flexAlerta(c)" class="text-[11px] font-medium text-rose-700 dark:text-rose-400">
-                Flex sem peça em {{ flexLocal.cidade }}: {{ flexAlerta(c) }}
+                Flex sem peça em {{ flexCidade(c) }}: {{ flexAlerta(c) }}
               </div>
               <div v-if="c.produtos && c.produtos.length" class="text-xs mt-0.5 space-y-0.5">
                 <div v-for="(p, pi) in c.produtos" :key="pi" class="min-w-0">

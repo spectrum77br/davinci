@@ -114,7 +114,7 @@ from uuid import UUID
 
 import httpx
 import structlog
-from sqlalchemy import func, select, text, update
+from sqlalchemy import and_, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -141,6 +141,7 @@ from app.services import (
     flex_config,
     flex_envio,
     flex_local,
+    flex_pedido_tag,
     nf_emissao_gerar,
 )
 from app.services.advisory_lock import SYNC_NAMESPACE
@@ -885,7 +886,7 @@ def _reservado(sku: str, reserva: dict[str, int] | None) -> int:
     return max((int(reserva.get(p, 0)) for p in pecas), default=0)
 
 
-def _reserva_flex(qtd_por_codigo: dict[str, int]) -> Counter:
+def _reserva_flex(qtd_por_codigo: dict[str, int], lote: str | None = None) -> Counter:
     """As peças do .sp que um pedido Flex SEM peça suficiente precisa (cada
     pedaço com lote de venda que ainda não está no .sp, pela quantidade).
 
@@ -895,12 +896,13 @@ def _reserva_flex(qtd_por_codigo: dict[str, int]) -> Counter:
     Bernardo for para um pedido que podia sair do CI, separar em SP deixa de
     ser opção."""
     reserva: Counter = Counter()
+    lote = lote or _lote_flex()
     for cod, qtd in qtd_por_codigo.items():
         for pedaco in (cod or "").lower().split("+"):
             p = pedaco.strip()
             tag = _tag_de(p) if p else None
-            if tag in estoque_familia.LOTES_DE_VENDA and tag != _lote_flex():
-                reserva[f"{p[: -(len(tag) + 1)]}.{_lote_flex()}"] += int(qtd or 1)
+            if tag in estoque_familia.LOTES_DE_VENDA and tag != lote:
+                reserva[f"{p[: -(len(tag) + 1)]}.{lote}"] += int(qtd or 1)
     return reserva
 
 
@@ -911,28 +913,35 @@ async def _reserva_flex_fora_da_rodada(
     (o gancho do enfileirar só traz os seus pedidos): os que estão em aberto
     com o aviso gravado (`flex_pedido.alerta`) e ainda fora do .sp — só das
     contas cujo Flex sai do local (`flex_local.contas_do_local`)."""
-    if not do_local:
+    por_conta = flex_local.pedido_por_conta()
+    if not do_local and not por_conta:
         return Counter()
+    vai = FlexPedido.integration_id.in_(list(do_local))
+    colunas = [BlingOrder.numero, BlingOrder.item_codigo, BlingOrder.item_quantidade]
+    if por_conta:  # M-373: cada pedido segura a peça na tag gravada nele
+        da_lista = FlexPedido.integration_id.in_(flex_config.contas())
+        vai = and_(func.coalesce(FlexPedido.tag_da_conta, vai), da_lista)
+        colunas.append(FlexPedido.lote)
     rows = await session.execute(
-        select(BlingOrder.numero, BlingOrder.item_codigo, BlingOrder.item_quantidade)
+        select(*colunas)
         .join(FlexPedido, FlexPedido.bling_id == BlingOrder.bling_id)
         .where(
             FlexPedido.alerta.is_not(None),
             FlexPedido.no_sp.is_(False),
-            FlexPedido.integration_id.in_(list(do_local)),
+            vai,
             BlingOrder.situacao == _SITUACAO_EM_ABERTO,
             BlingOrder.item_codigo.is_not(None),
         )
     )
-    por_pedido: dict[str, dict[str, int]] = {}
-    for numero, cod, qtd in rows.all():
+    por_pedido: dict[tuple[str, ...], dict[str, int]] = {}
+    for numero, cod, qtd, *lote in rows.all():
         if numero in numeros:
             continue
-        itens = por_pedido.setdefault(numero, {})
+        itens = por_pedido.setdefault((numero, *lote), {})
         itens[cod] = itens.get(cod, 0) + int(qtd or 1)
     reserva: Counter = Counter()
-    for itens in por_pedido.values():
-        reserva.update(_reserva_flex(itens))
+    for (_numero, *lote), itens in por_pedido.items():
+        reserva.update(_reserva_flex(itens, *lote))
     return reserva
 
 
@@ -1108,12 +1117,22 @@ async def _decidir_flex(client, cache: dict, *, qtd_por_codigo: dict[str, int]) 
         pedido dividem (o fone a001.sp) conferida pela soma — a régua de
         `_lote_com_saldo`/`_cobertura`, que é quem calcula.
     Consulta ao Bling que falha levanta `_ConsultaFalhouError`: o pedido fica
-    para a próxima rodada, como qualquer outro."""
+    para a próxima rodada, como qualquer outro. O ".sp" acima é o do local de
+    saída ou a tag da conta gravada no pedido (M-373)."""
     itens: list[tuple[str, str, str, int]] = []
     faltas: list[str] = []
+    tag_flex = flex_local.atual()
     for cod, qtd in qtd_por_codigo.items():
         low = (cod or "").strip().lower()
         pedacos = [p.strip() for p in low.split("+") if p.strip()]
+        if tag_flex.lote not in estoque_familia.LOTES_DE_VENDA and not low.startswith("fake."):
+            # M-373: só o pedido Flex gravado com a tag da conta vai para a .cd ou a .dv.
+            achado = flex_pedido_tag.na_tag(cod, tag_flex)
+            if isinstance(achado, str):
+                faltas.append(f"{achado} — trocar à mão")
+            elif achado:
+                itens.append((cod, low, achado[0], int(qtd)))
+            continue
         if low.startswith("fake.") or not any(_tag_de(p) for p in pedacos):
             continue
         info = analisa_codigo(cod)
@@ -1502,18 +1521,34 @@ async def _aplicar_prioridade_estoque(
     # decidir — os outros nem consultam o Bling.
     flex: dict[str, _PedidoFlex] = {}
     do_local: frozenset = frozenset()
+    tag_do_pedido: dict[str, flex_local.TagDaConta | None] = {}
     if flex_ligado:
         flex = await _pedidos_flex(session, por_pedido)
+        flex_pedido_tag.anotar_previstas({n: pf.integration_id for n, pf in flex.items()})
         # Só o pedido Flex de conta cuja saída do Flex é no local vai para o
         # lote dele (Vinicius, 12/11/2026: as contas do ML com Flex saem de
         # Piracicaba). O de outra cidade — ou de conta que não se sabe — segue
         # como pedido normal: a peça não sai de São Bernardo.
         do_local = await flex_local.contas_do_local(session)
-        fora = sorted(n for n, pf in flex.items() if pf.integration_id not in do_local)
+        # M-373: o gravado com a tag da conta vai para ela.
+        da_conta = await flex_pedido_tag.gravadas(
+            session, {pf.bling_id: pf.lote for pf in flex.values() if pf.existe}
+        )
+        liberadas = flex_config.contas()
+        vai = {
+            n
+            for n, pf in flex.items()
+            if da_conta.get(pf.bling_id, pf.integration_id in do_local)
+            and pf.integration_id in liberadas
+        }
+        fora = sorted(flex.keys() - vai)
         if fora:
             summary["flex_outro_local"] = fora
             logger.info("prioridade_estoque_flex_outro_local", pedidos=fora)
-            flex = {n: pf for n, pf in flex.items() if pf.integration_id in do_local}
+            flex = {n: pf for n, pf in flex.items() if n in vai}
+        com_tag = {n: pf.lote for n, pf in flex.items() if da_conta.get(pf.bling_id)}
+        tags = await flex_pedido_tag.tags(session, {*com_tag.values()})
+        tag_do_pedido = {n: tags[lote] for n, lote in com_tag.items()}
         # Pedido ML/Shopee recém-chegado sem o tipo de envio lido: pode ser
         # Flex — fica para a próxima rodada (o enfileirar também o segura).
         esperando = await _esperando_tipo_envio(
@@ -1576,7 +1611,10 @@ async def _aplicar_prioridade_estoque(
     # troca planejada pra dois pedidos do mesmo tick não contarem a mesma peça.
     alvo_cache: dict[str, dict | None] = {}
 
+    da_rodada = flex_local.atual()
     for numero, itens in por_pedido.items():
+        if tag_do_pedido:  # M-373: no pedido gravado com a tag da conta, ela é o local
+            flex_local.trocar(tag_do_pedido.get(numero) or da_rodada)
         bling_id = itens[0].bling_id
         # Mesmo SKU em mais de uma linha do pedido = soma as quantidades.
         qtd_por_codigo: dict[str, int] = {}
@@ -1590,6 +1628,8 @@ async def _aplicar_prioridade_estoque(
         descontos = _Descontos()
         faltas_flex: list[str] = []
         try:
+            if tag_do_pedido.get(numero, da_rodada) is None:
+                raise _ConsultaFalhouError("códigos sem tag do .cd")
             if pf is not None and numero in flex_na_fila and not all(
                 flex_envio.item_no_sp(c) for c in qtd_por_codigo
             ):

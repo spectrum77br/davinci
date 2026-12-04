@@ -42,6 +42,7 @@ from app.services import (
     flex_config,
     flex_local,
     flex_motor,
+    flex_pedido_tag,
     store_info_flex,
     tag_cidade,
 )
@@ -389,6 +390,7 @@ async def observar() -> None:
             if not await _no_ar(s, StoreInfoFlex, ProdutoTagCidade, FlexTagConta, FlexTagLeitura):
                 return
             contas = await calcular(s)
+            flex_pedido_tag.prever(contas)
             if all(c.tag is None for c in contas):
                 return
             agora = flex_motor._agora()

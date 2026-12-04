@@ -912,6 +912,7 @@ async def list_estoque_pedidos(
     # Só para quem vê o Flex (`flex_config.pode_ver`); os outros não veem o selo.
     from app.services import flex_config as _flex_config
     from app.services import flex_envio as _flex_envio
+    from app.services import flex_pedido_tag as _flex_pedido_tag
 
     flex_bling_ids = (
         await _flex_envio.bling_ids_flex(
@@ -919,6 +920,9 @@ async def list_estoque_pedidos(
         )
         if _flex_config.pode_ver(user)
         else set()
+    )
+    flex_saidas = await _flex_pedido_tag.saidas(
+        session, {o.numero for o in orders if o.bling_id in flex_bling_ids}
     )
     # Prazo do ML de agência que saiu da AGENDA DA CONTA (dono, 30/11/2026):
     # o "vendido até / envie até" do dia vira a dica do "envio dd/mm hh:mm".
@@ -1001,6 +1005,7 @@ async def list_estoque_pedidos(
             ),
             # Envio Flex (ML Envios Flex / Shopee Entrega Direta): selo na tela.
             "flex": bool(o.bling_id) and o.bling_id in flex_bling_ids,
+            **({"flex_saida": flex_saidas[o.numero]} if o.numero in flex_saidas else {}),
             # Pede vídeo da embalagem (mais de 1 unidade no pedido) e o link
             # já salvo (null = ainda sem vídeo). Grão de pedido: todas as
             # linhas do mesmo pedido mostram o mesmo.

@@ -222,13 +222,14 @@ async def vigia_flex_run(session: AsyncSession, *, agora: datetime | None = None
                 .all()
             )
         titulos = await _titulos(session, [(e.integration_id, e.external_id) for e in presos])
-        cidade = flex_local.atual().cidade
         for e in presos:
             tipo = tipo_do_erro(e.ultimo_erro)
             tentativas = int(e.tentativas or 0)
             if tipo == TIPO_OUTRO and tentativas < minimas:
                 continue  # erro passageiro: a próxima rodada tenta de novo
             integ = prontas[e.integration_id]
+            local = flex_local.dos_textos(e.integration_id)
+            cidade = local.cidade
             conta = (integ.name or "").strip()
             plat = "Shopee" if e.plataforma == "shopee" else "Mercado Livre"
             canal = "Entrega Direta" if e.plataforma == "shopee" else "Flex"
@@ -248,7 +249,8 @@ async def vigia_flex_run(session: AsyncSession, *, agora: datetime | None = None
                 conta=conta,
                 detalhe=(
                     f"Anúncio {e.external_id} ({conta}, {plat}) está com {canal} LIGADO, mas o "
-                    f"sistema quer desligado: {flex_textos.motivo_claro(e.motivo) or e.motivo}. "
+                    "sistema quer desligado: "
+                    f"{flex_textos.motivo_claro(e.motivo, local) or e.motivo}. "
                     f"Peças livres em {cidade}: "
                     f"{e.saldo_sp if e.saldo_sp is not None else 'sem estoque conhecido'}. "
                     f"O robô do Flex tentou desligar {tentativas} vez(es) e a {plat} recusou: "

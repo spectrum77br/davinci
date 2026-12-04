@@ -16,13 +16,20 @@ from typing import Any, NamedTuple
 from uuid import UUID
 
 import structlog
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import redis_client
 from app.db import session_scope
 from app.historico.contexto import DESMARCAR_TRANSACAO
-from app.models import FlexAnuncioEstado, FlexLog, ProdutoCadastro, StoreInfo, StoreInfoFlex
+from app.models import (
+    FlexAnuncioEstado,
+    FlexLog,
+    FlexPedido,
+    ProdutoCadastro,
+    StoreInfo,
+    StoreInfoFlex,
+)
 from app.services import alerts, flex_config, flex_local, flex_motor, flex_tag_conta
 from app.services.flex_local import LocalFlex, TagDaConta, TagsEmUso
 from app.services.flex_tag_conta import TAG_DO_CODIGO_SEM_TAG, ContaTag, SemTag
@@ -33,6 +40,8 @@ logger = structlog.get_logger()
 
 # Quanto vale a última leitura boa dos códigos do .cd (`_ler_codigos_do_cd`).
 _CODIGOS_DO_CD_VALEM = timedelta(days=7)
+
+_ENTRADA = "antes: None"  # o fim do motivo da linha de `flex_log` em que a conta entrou em uso
 
 
 # ---- As tags em uso ----------------------------------------------------------------
@@ -52,7 +61,7 @@ async def ler(local: LocalFlex) -> TagsEmUso | None:
 async def _em_uso(session: AsyncSession, local: LocalFlex) -> TagsEmUso | None:
     if not await tabela_no_ar(session):
         return None
-    vale = flex_config.FLEX_PEDIDO_POR_CONTA
+    vale = flex_config.FLEX_PEDIDO_POR_CONTA and await _pedido_aceita_a_tag(session)
     linhas = (
         await session.execute(
             select(
@@ -113,6 +122,7 @@ async def _em_uso(session: AsyncSession, local: LocalFlex) -> TagsEmUso | None:
         liberadas={
             t.integracao: t.liberada for t in trocas if t.liberada and t.integracao in contas
         },
+        entrou={t.integracao: t.entrou for t in trocas if t.entrou},
     )
 
 
@@ -121,12 +131,25 @@ class _Troca(NamedTuple):
     integracao: UUID
     tag: TagDaConta | None  # None = passou a "—"
     liberada: datetime | None  # quando, se foi um administrador
+    entrou: datetime | None  # quando, se a conta não tinha tag em uso
+
+
+async def _pedido_aceita_a_tag(session: AsyncSession) -> bool:
+    """A 0560 já rodou neste banco? Com a lista fixa, o pedido Flex não guarda a tag da conta."""
+    tabela = FlexPedido.__table__
+    sql = text(
+        "SELECT NOT EXISTS (SELECT 1 FROM pg_constraint"
+        " WHERE conname = 'ck_flex_pedido_lote' AND conrelid = to_regclass(:tabela))"
+    )
+    nome = f'"{tabela.schema}".{tabela.name}'
+    return bool((await session.execute(sql, {"tabela": nome})).scalar_one())
 
 
 async def _trocas(session: AsyncSession) -> list[_Troca]:
     """As linhas de `flex_log` que são da conta, não de um anúncio (o índice começa por ela), da
     mais velha à mais nova. Em `sku`, a conta e, se não passou a "—", a tag e a cidade."""
-    colunas = (FlexLog.integration_id, FlexLog.sku, FlexLog.acao, FlexLog.criado_em)
+    log = FlexLog
+    colunas = (log.integration_id, log.sku, log.acao, log.criado_em, log.motivo)
     linhas = await session.execute(
         select(*colunas)
         .where(
@@ -137,11 +160,13 @@ async def _trocas(session: AsyncSession) -> list[_Troca]:
         .order_by(FlexLog.id)
     )
     out: list[_Troca] = []
-    for iid, sku, acao, em in linhas:
+    for iid, sku, acao, em, motivo in linhas:
         loja, _, em_uso = sku.partition(" ")
         tag, _, cidade = em_uso.partition(" ")
         da_conta = TagDaConta(cidade=cidade, lote=tag.lstrip(".")) if tag else None
-        out.append(_Troca(UUID(loja), iid, da_conta, em if acao == "aprovar" else None))
+        liberada = em if acao == "aprovar" else None
+        entrou = em if (motivo or "").endswith(_ENTRADA) else None
+        out.append(_Troca(UUID(loja), iid, da_conta, liberada, entrou))
     return out
 
 
@@ -292,11 +317,12 @@ async def _acertar(session: AsyncSession, local: LocalFlex) -> set[UUID]:
     return nao_lidas
 
 
-async def _ler_codigos_do_cd() -> tuple[SemTag, bool]:
+async def _ler_codigos_do_cd(kits: bool | None = None) -> tuple[SemTag, bool]:
     """Os códigos sem tag que são o próprio produto no .cd, e se deu para ler agora; senão, os da
     última rodada, que o Redis guarda (o worker reinicia a cada publicação). Nenhum, ou metade dos
-    de antes, não é mudança: é leitura que falhou, a não ser que dure `_CODIGOS_DO_CD_VALEM`."""
-    kits = flex_config.kits()
+    de antes, não é mudança: é leitura que falhou, a não ser que dure `_CODIGOS_DO_CD_VALEM`.
+    `kits`: com eles (o padrão é a chave "Kits entram")."""
+    kits = flex_config.kits() if kits is None else kits
     chave = f"flex:codigos_do_cd:{'com' if kits else 'sem'}_kits"
     antes: SemTag = frozenset(), frozenset()
     try:

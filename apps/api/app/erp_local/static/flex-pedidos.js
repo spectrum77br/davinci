@@ -47,6 +47,8 @@ const fpEscondido=c=>!!c.acao_resolvido&&!c.acao_monitorar&&!fpProblemaSemChamad
 const fpCorreios=r=>{const t=String(r||'').trim().toUpperCase();return t.length>=4&&t.endsWith('BR');};
 const fpLeituraVelha=c=>{const d=fxData(c.localizacao_at);return !!d&&(Date.now()-d.getTime())/86400000>FP_PARADO_DIAS;};
 const fpAlerta=c=>(c.pedido_bling&&fpAlertas[c.pedido_bling])||null;
+// De onde sai o pedido do aviso (M-373: com a tag por conta valendo, a cidade vem nele).
+const fpCidade=c=>fpSemPeca.find(p=>String(p.numero)===String(c.pedido_bling))?.cidade||fxCidade();
 function fpNoCartao(c,k){
  switch(k){
   case 'sem_regra':return fpPrecisaAtencao(c);
@@ -224,7 +226,7 @@ function fpLinha(c){
  const regra=`<td class="fx-centro">${atencao?fxChip('sem regra Flex','ambar'):c.acao_monitorar?fxChip('monitorar','azul'):'<span class="fx-cinza-texto">—</span>'}</td>`;
  return `<tr data-fp-row="${esc(c.id)}"${cls?` class="${cls}"`:''}${atencao?' title="Pedido Flex sem regra na aba Status para esta combinação"':''}><td class="fx-centro fx-cinza-texto"${fxTip(fpDia(c.data))}>${esc(fpDia(c.data).slice(0,5))}</td><td class="fx-centro pv-mono fp-forte">${esc(c.pedido_bling||'—')}</td>`
   +`<td class="fx-centro pv-mono fp-plataforma-numero"${fxTip(c.pedido_marketplace)}>${c.pedido_marketplace?`<span>${esc(c.pedido_marketplace)}</span>${fpCopiar(c.pedido_marketplace,'o número do pedido na plataforma')}`:'—'}</td>`
-  +`<td class="fx-centro"><span class="fx-conta-nome"${fxTip(c.conta)}>${esc(c.conta||'—')}</span>${alerta?`<span class="fp-sem-peca"${fxTip(alerta)}>sem peça em ${esc(fxCidade())}</span>`:''}</td><td${fxTip(c.cliente_nome)}><span class="fp-duas-linhas">${esc(c.cliente_nome||'—')}</span></td>`
+  +`<td class="fx-centro"><span class="fx-conta-nome"${fxTip(c.conta)}>${esc(c.conta||'—')}</span>${alerta?`<span class="fp-sem-peca"${fxTip(alerta)}>sem peça em ${esc(fpCidade(c))}</span>`:''}</td><td${fxTip(c.cliente_nome)}><span class="fp-duas-linhas">${esc(c.cliente_nome||'—')}</span></td>`
   +`<td${fxTip(fpProdutoTitulo(c))}>${skus}</td><td${fxTip(fpProdutoTitulo(c))}>${nomes}</td>${status}<td class="fx-centro">${c.status_bling?`<span class="fp-situacao fp-${fpSituacaoCor(c.status_bling)}"${fxTip(c.status_bling)}>${esc(c.status_bling)}</span>`:'<span class="fx-cinza-texto">—</span>'}</td>${fpTrackenCelula(c)}${chamado}${regra}<td class="pv-resto" aria-hidden="true"></td></tr>`;
 }
 function fpTabela(linhas){
@@ -246,7 +248,7 @@ function fpAgirHtml(){
  const sem=base.filter(fpProblemaSemChamado);
  if(sem.length)out.push({chave:'problemas_sem_chamado',cor:'vermelho',grave:true,titulo:`Problemas sem chamado · ${sem.length}`,detalhe:`ninguém olhando · ${lista(sem)}`,cartao:'problemas_sem_chamado'});
  for(const c of base.filter(r=>r.volta_grave).slice(0,3))out.push({chave:`grave-${c.id}`,cor:'vermelho',titulo:`${pedido(c)} · ${c.volta_localizacao||'ocorrência grave'}`,detalhe:`${c.conta||'—'} · pacote da devolução`,linha:c.id});
- for(const c of base.filter(r=>fpAlerta(r)).slice(0,2))out.push({chave:`flex-${c.id}`,cor:'vermelho',titulo:`${pedido(c)} · Flex sem peça em ${fxCidade()}`,detalhe:fpAlerta(c)||'',linha:c.id});
+ for(const c of base.filter(r=>fpAlerta(r)).slice(0,2))out.push({chave:`flex-${c.id}`,cor:'vermelho',titulo:`${pedido(c)} · Flex sem peça em ${fpCidade(c)}`,detalhe:fpAlerta(c)||'',linha:c.id});
  const grupo=(k,cor,titulo,detalhe)=>{const rs=base.filter(c=>fpNoCartao(c,k));if(rs.length)out.push({chave:k,cor,titulo:`${titulo} · ${rs.length}`,detalhe,cartao:k});};
  grupo('sem_regra','ambar','Sem regra','combinação nova: decidir na aba Status');
  grupo('divergencia','ambar','Divergência','a plataforma e o rastreio dizem coisas diferentes');
@@ -259,7 +261,7 @@ function fpAgirHtml(){
 function fpRaioCorpo(c){
  const campo=(rotulo,valor)=>`<div class="fp-campo"><span class="fx-cinza-texto">${rotulo}</span> ${valor}</div>`,secao=(titulo,corpo,attr='')=>`<section class="fp-secao" ${attr}><h4>${titulo}</h4>${corpo}</section>`;
  const alerta=fpAlerta(c),linhas=fpStatusLinhas(c),chave=fpChave(c),t=c.tracken,volta=c.volta_rastreio||c.volta_localizacao;
- const topo=`<div class="fp-raio-topo"><strong>${esc(c.conta||'—')}</strong> <span class="fx-cinza-texto">· ${esc(c.plataforma||'—')} · ${esc(fpDia(c.data))}</span>${campo('Pedido na plataforma:',c.pedido_marketplace?`<span class="pv-mono">${esc(c.pedido_marketplace)}</span>${fpCopiar(c.pedido_marketplace,'o número do pedido na plataforma')}`:'—')}${c.cliente_nome?campo('Cliente:',esc(c.cliente_nome)):''}${alerta?`<p class="fx-vermelho-texto is-forte">Flex sem peça em ${esc(fxCidade())}: ${esc(alerta)}</p>`:''}</div>`;
+ const topo=`<div class="fp-raio-topo"><strong>${esc(c.conta||'—')}</strong> <span class="fx-cinza-texto">· ${esc(c.plataforma||'—')} · ${esc(fpDia(c.data))}</span>${campo('Pedido na plataforma:',c.pedido_marketplace?`<span class="pv-mono">${esc(c.pedido_marketplace)}</span>${fpCopiar(c.pedido_marketplace,'o número do pedido na plataforma')}`:'—')}${c.cliente_nome?campo('Cliente:',esc(c.cliente_nome)):''}${alerta?`<p class="fx-vermelho-texto is-forte">Flex sem peça em ${esc(fpCidade(c))}: ${esc(alerta)}</p>`:''}</div>`;
  const produtos=secao('Produtos',(c.produtos||[]).length?c.produtos.map(p=>`<div class="fp-produto"><span>${esc(p.nome||'—')}${p.quantidade&&p.quantidade>1?` ×${qty(p.quantidade)}`:''}</span><span class="pv-mono fx-cinza-texto">${esc(p.sku||'—')}</span></div>`).join(''):'<span class="fx-cinza-texto">—</span>');
  const status=secao('Status na plataforma',(linhas.length?`<div class="pv-status-linhas">${linhas.map(l=>`<div class="pv-status-linha"><span class="pv-status-quando"${l.aprox?' title="Data aproximada: a plataforma não informa a hora exata deste campo"':''}><span class="pv-status-aprox">${l.aprox?'~':''}</span>${esc(l.quando||'—')}</span><span class="pv-status-oque"><span class="fx-cinza-texto">${esc(l.rotulo||'')}:</span> ${esc(l.valor??'—')}</span></div>`).join('')}</div>${linhas.some(l=>l.aprox)?'<p class="fx-nota">~ data aproximada: a plataforma não informa a hora exata deste campo.</p>':''}`:`<div>${esc(chave||'—')}</div>`)
   +(chave?`<p class="fx-nota fp-chave">Chave: ${esc(chave)}${fpCopiar(chave,'a chave (para colar na aba Status)')}</p>`:'')+(c.status_lido_em?`<p class="fx-nota" title="Última consulta à plataforma: ${esc(fxDataHora(c.status_lido_em))}">lido ${esc(fxDesde(c.status_lido_em))}</p>`:'')

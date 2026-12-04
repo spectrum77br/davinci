@@ -98,10 +98,7 @@ class FlexPedido(Base):
     """Pedido de venda cujo envio é Flex, por `bling_id` (um pedido do Bling)."""
 
     __tablename__ = "flex_pedido"
-    __table_args__ = (
-        CheckConstraint(_in("plataforma", FLEX_PLATAFORMAS), name="plataforma"),
-        CheckConstraint(_in("lote", FLEX_LOTES), name="lote"),
-    )
+    __table_args__ = (CheckConstraint(_in("plataforma", FLEX_PLATAFORMAS), name="plataforma"),)
 
     bling_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
     plataforma: Mapped[str] = mapped_column(Text, nullable=False)
@@ -136,6 +133,9 @@ class FlexPedido(Base):
     # saiu fica com o seu: trocar o local depois não muda o acerto dele.
     # `no_sp` quer dizer "já no lote DESTE pedido" (o nome é do tempo do .sp).
     lote: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'sp'"))
+    # M-373 (0560): o lote é a tag da conta? Vazio = o do local de saída; falso = a conta não sai da
+    # cidade da tag dela (services/flex_pedido_tag). `deferred`: o resto não lê a coluna.
+    tag_da_conta: Mapped[bool | None] = mapped_column(Boolean, nullable=True, deferred=True)
     # Aviso para a operação: o .sp não cobre o pedido Flex e o robô de
     # prioridade NÃO o trocou de lote (services/prioridade_estoque). Volta a
     # NULL quando o pedido vai para o .sp.

@@ -48,7 +48,7 @@ from app.db import session_scope
 from app.models import BlingOrder, Integration, IntegrationPlatform
 from app.models.company import Store
 from app.security.cipher import decrypt_json, encrypt_json
-from app.services import cep_loja, flex_config, flex_envio, ml_agenda_envio
+from app.services import cep_loja, flex_config, flex_envio, flex_local, ml_agenda_envio
 from app.services.advisory_lock import SYNC_NAMESPACE
 from app.services.amazon_shipment_status import (
     AMAZON_EASYSHIP_SAIU,
@@ -510,7 +510,6 @@ async def run_check_marketplace_shipped_orders() -> dict[str, int]:
             summary["shipped_found"] += len(shipped_bling_ids)
             summary["errors"] += len(query_errors)
             lidos_loja = _envios_lidos(integration, envios, cand_by_id, deadlines)
-            envios_lidos.extend(lidos_loja)
             # Pedido Flex na MESMA transação do prazo logo abaixo: o robô de
             # prioridade e a NF automática esperam o pedido ML/Shopee novo até
             # ele ter prazo ou tipo de envio (prioridade_estoque.
@@ -527,6 +526,14 @@ async def run_check_marketplace_shipped_orders() -> dict[str, int]:
                     logger.warning(
                         "shipment_check_flex_pedido_falhou", loja=loja, err=str(e)[:200]
                     )
+                    if flex_local.pedido_por_conta():
+                        # M-373: com o prazo ou o tipo de envio, e sem `flex_pedido`, o pedido
+                        # iria para outra tag como um normal. Os dois ficam para o minuto seguinte.
+                        for lido in lidos_loja:
+                            if lido.envio_flex:
+                                deadlines.pop(lido.bling_id, None)
+                        lidos_loja = [x for x in lidos_loja if not x.envio_flex]
+            envios_lidos.extend(lidos_loja)
             # CEP da entrega que a loja diz (ML/Shopee, da MESMA leitura) na
             # MESMA transação do prazo logo abaixo: a NF automática segura o
             # pedido cujo CEP da loja difere do Bling e espera o recém-chegado
