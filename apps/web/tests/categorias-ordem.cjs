@@ -198,17 +198,19 @@ for (const [rel, ancora, esperado] of [
   const TYPE_HEADERS = ref({})
   const allSegments = ref([])
   const load = new Function(
-    'api', 'allSegments', 'DEPTS_FORA_DA_BARRA', 'DEPARTMENTS', 'DEPT_ICONS', 'Tags', 'TYPE_HEADERS',
+    'api', 'allSegments', 'DEPTS_FORA_DA_BARRA', 'DEPARTMENTS', 'TYPE_HEADERS',
     'TYPE_HEADERS_FALLBACK', 'ordenarCategorias', codigo,
   )(
     async (url) => { assert.equal(url, '/api/segments'); return rows },
-    allSegments, new Set(['catalogo']), DEPARTMENTS, {}, 'Tags', TYPE_HEADERS, {}, C.ordenarCategorias,
+    allSegments, new Set(['catalogo']), DEPARTMENTS, TYPE_HEADERS, {}, C.ordenarCategorias,
   )
   await load()
   assert.deepEqual(DEPARTMENTS.value.map((d) => d.label), ['Brinquedos', 'Celular', 'Eletro', 'Mala', 'Nova'],
     'Tabela de Preços: A–Z — o centro novo no lugar dele, Celular, Eletro, Mala (e o Faturamento é um botão depois deles)')
   assert.deepEqual(DEPARTMENTS.value.map((d) => !!d.semLinhas), [true, false, false, false, false], 'M-153: o do centro novo abre sem linhas')
-  assert.equal(DEPARTMENTS.value[0].icon, 'Tags', 'ícone genérico')
+  // M-395 (03/12/2026): o centro novo entra só com o nome, sem o símbolo Tags.
+  assert.deepEqual(DEPARTMENTS.value[0], { value: 'brinquedos', label: 'Brinquedos', semLinhas: true }, 'só o nome, sem ícone')
+  assert.ok(DEPARTMENTS.value.every((d) => !('icon' in d)), 'nenhum botão com ícone')
   assert.deepEqual(TYPE_HEADERS.value.mala, ['Acessórios', '12"'], 'os tipos da Mala continuam no sort_order')
   assert.deepEqual(rows.map((r) => r.id).slice(0, 3), ['r-cel', 'r-mala', 'r-ele'], 'a resposta da API não é mexida')
   const pricing = fonte

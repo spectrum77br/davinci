@@ -2,8 +2,7 @@
 import {
   Plus, Trash2, RefreshCw, X, AlertCircle, Loader2,
   Check, Link2, Copy, Minus,
-  Smartphone, Briefcase, Zap, DollarSign, Settings2, Upload, Coins,
-  ChevronDown, Download, Search, Tags, Camera, FolderPlus, ListChecks, FileText,
+  ChevronDown, Download, Search, Tags, Camera, FolderPlus,
 } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { isoToday } from '~/lib/date'
@@ -56,17 +55,18 @@ definePageMeta({
 // e a permissão tabela_precos_concorrencia continuam, só a aba some.
 // 'faturamento' não é sub-aba: é o botão da linha dos departamentos, e as
 // sub-abas (TABS) somem enquanto ele está escolhido.
-// M-219/M-222 (01/12/2026): "Tarefas (N)" depois de "Produtos (N)" e "Resumo"
-// (sem contador) depois dela; as duas são componentes (PrecosTarefas e
+// M-219/M-222 (01/12/2026): "Tarefas" depois de "Produtos" e "Resumo"
+// depois dela; as duas são componentes (PrecosTarefas e
 // PrecosResumo), por departamento como as outras.
+// M-395 (03/12/2026): as abas só com o nome — sem símbolo e sem contagem.
 type Tab = 'tabela' | 'contas' | 'produtos' | 'tarefas' | 'resumo' | 'faturamento'
 
-const TABS: { key: Tab; label: string; icon: any }[] = [
-  { key: 'tabela', label: 'Tabela de Preços', icon: DollarSign },
-  { key: 'contas', label: 'Contas', icon: Settings2 },
-  { key: 'produtos', label: 'Produtos', icon: Upload },
-  { key: 'tarefas', label: 'Tarefas', icon: ListChecks },
-  { key: 'resumo', label: 'Resumo', icon: FileText },
+const TABS: { key: Tab; label: string }[] = [
+  { key: 'tabela', label: 'Tabela de Preços' },
+  { key: 'contas', label: 'Contas' },
+  { key: 'produtos', label: 'Produtos' },
+  { key: 'tarefas', label: 'Tarefas' },
+  { key: 'resumo', label: 'Resumo' },
 ]
 
 // Tarefas só para quem tem o ver da permissão tabela_precos_tarefas (admin
@@ -240,14 +240,8 @@ const podeEnviarPreco = useCan('tabela_precos', 'edit')
 const isAdmin = useIsAdmin()
 
 // Departments + their subtypes are loaded from /api/segments at boot.
-// Icon mapping is by slug — unknown slugs fall back to a generic Tags icon.
+// M-395 (03/12/2026): o botão é só o nome, sem símbolo (saiu o DEPT_ICONS).
 type DeptKey = string
-
-const DEPT_ICONS: Record<string, any> = {
-  celular: Smartphone,
-  mala: Briefcase,
-  eletro: Zap,
-}
 
 // Categorias que não aparecem mais na barra. "Catálogo" saiu em 06/10/2026:
 // o catálogo do ML virou o grupo "ML Catálogo" dentro de cada categoria
@@ -258,14 +252,14 @@ const DEPTS_FORA_DA_BARRA = new Set(['catalogo'])
 // M-23 (23/11/2026): os botões em ordem alfabética — Celular, Eletro, Mala —
 // e o Faturamento depois deles (lib/categorias.ts, a lista de todas as telas).
 const DEPARTMENTS_FALLBACK = [
-  { value: 'celular', label: 'Celular', icon: Smartphone },
-  { value: 'eletro', label: 'Eletro', icon: Zap },
-  { value: 'mala', label: 'Mala', icon: Briefcase },
+  { value: 'celular', label: 'Celular' },
+  { value: 'eletro', label: 'Eletro' },
+  { value: 'mala', label: 'Mala' },
 ]
 
 // M-153: `semLinhas` = o botão de um centro de custo novo (marcado em Cadastros › Centro de custo):
 // etapa 1, a tabela dele abre sem linhas e sem "Adicionar Produto" (o servidor recusa a linha).
-const DEPARTMENTS = ref<{ value: string; label: string; icon: any; semLinhas?: boolean }[]>([...DEPARTMENTS_FALLBACK])
+const DEPARTMENTS = ref<{ value: string; label: string; semLinhas?: boolean }[]>([...DEPARTMENTS_FALLBACK])
 
 // "Queima de estoque" saiu da Mala em 07/10/2026 (segmento desativado; era o
 // último tipo, os outros não mudam de posição).
@@ -308,7 +302,7 @@ async function loadSegments() {
     // Mala), não o sort_order do banco (Celular, Mala, Eletro). M-153
     // (28/11/2026): TODOS os botões em A–Z pelo nome — o centro de custo novo
     // marcado em Cadastros › Centro de custo entra no lugar dele ("Brinquedos"
-    // antes de "Celular"), igual aos outros, com o ícone genérico. Os TIPOS de
+    // antes de "Celular"), igual aos outros, só com o nome (M-395). Os TIPOS de
     // cada categoria (as colunas/slots) continuam no sort_order — isso é dado.
     const roots = rows
       .filter((r) => r.parent_id === null && r.active && !DEPTS_FORA_DA_BARRA.has(r.slug))
@@ -318,7 +312,6 @@ async function loadSegments() {
     DEPARTMENTS.value = roots.map((r) => ({
       value: r.slug,
       label: r.name,
-      icon: DEPT_ICONS[r.slug] ?? Tags,
       semLinhas: !!r.fora_do_produto,
     }))
 
@@ -500,27 +493,9 @@ const departamentoAtualNome = computed(
   () => DEPARTMENTS.value.find((d) => d.value === department.value)?.label ?? '',
 )
 
-// "Tarefas (N)" (M-219): N = quantas tarefas o departamento aberto tem
-// (GET /api/pricing/tarefas?dept=). Relê ao trocar de departamento e quando a
-// aba Tarefas cria ou exclui uma ('mudou'). Sem número até a primeira leitura.
-const totalTarefas = ref<number | null>(null)
-let seqTotalTarefas = 0
-async function carregarTotalTarefas() {
-  const dept = department.value
-  const minha = ++seqTotalTarefas
-  if (!podeTarefas.value || !dept) {
-    totalTarefas.value = null
-    return
-  }
-  try {
-    const lista = await api<unknown[]>(`/api/pricing/tarefas?dept=${encodeURIComponent(dept)}`)
-    if (minha === seqTotalTarefas) totalTarefas.value = lista.length
-  } catch {
-    if (minha === seqTotalTarefas) totalTarefas.value = null
-  }
-}
-onMounted(() => { void carregarTotalTarefas() })
-watch(department, () => { void carregarTotalTarefas() })
+// M-395 (03/12/2026): saiu o "Tarefas (N)" — a leitura da lista de tarefas ao
+// abrir a página só servia a esse número. A aba aparece pela permissão
+// tabela_precos_tarefas (podeTarefas) e a lista é lida pelo PrecosTarefas.
 
 // Quantas colunas de kit cada departamento mostra na aba Produtos
 // (celular vai até kit 8; mala e eletro usam só o kit 1).
@@ -6674,7 +6649,8 @@ watch(department, async () => {
     <!-- ============================================ Department pills -->
     <!-- M-237 (02/12/2026): abas no padrão do tema (.abas-padrao / .aba-padrao /
          .aba-ativa, do globals.css): 34px, 14px/400, borda cinza, branca; a
-         escolhida na cor do tema. Saíram as classes próprias (e o hover). -->
+         escolhida na cor do tema. Saíram as classes próprias (e o hover).
+         M-395 (03/12/2026): só o nome — sem símbolo e sem o número de contas. -->
     <div class="abas-padrao">
       <template v-if="podePrecos">
         <button
@@ -6685,13 +6661,12 @@ watch(department, async () => {
           :class="tab !== 'faturamento' && department === d.value ? 'aba-ativa' : ''"
           @click="department = d.value"
         >
-          <component :is="d.icon" class="h-4 w-4" />
-          {{ d.label }} ({{ accountsByDept[d.value]?.length ?? 0 }} contas)
+          {{ d.label }}
         </button>
       </template>
       <!-- Faturamento (13/11/2026): saiu do menu e virou este botão, depois das
            categorias (desde a M-23, 23/11/2026: Celular, Eletro, Mala). Sem
-           número, como era o item do menu. -->
+           número, como era o item do menu; sem símbolo desde a M-395. -->
       <button
         v-if="podeFaturamento"
         type="button"
@@ -6700,7 +6675,6 @@ watch(department, async () => {
         data-botao-faturamento
         @click="tab !== 'faturamento' && setTab('faturamento')"
       >
-        <Coins class="h-4 w-4" />
         Faturamento
       </button>
     </div>
@@ -6708,7 +6682,7 @@ watch(department, async () => {
     <!-- ============================================ Sub-tabs -->
     <!-- São dos departamentos: somem enquanto o Faturamento está escolhido. -->
     <!-- M-237 (02/12/2026): no mesmo padrão das abas de cima, sem o fundo em
-         volta; o contador na mesma letra da aba. -->
+         volta. M-395 (03/12/2026): só o nome — sem símbolo e sem contagem. -->
     <div v-if="tab !== 'faturamento'" class="abas-padrao">
       <button
         v-for="t in abasVisiveis"
@@ -6718,17 +6692,7 @@ watch(department, async () => {
         :class="tab === t.key ? 'aba-ativa' : ''"
         @click="setTab(t.key)"
       >
-        <component :is="t.icon" class="h-4 w-4" />
         {{ t.label }}
-        <span v-if="t.key === 'contas'">
-          ({{ accountsCurrent.length }})
-        </span>
-        <span v-else-if="t.key === 'produtos'">
-          ({{ productsByDept[department]?.length ?? 0 }})
-        </span>
-        <span v-else-if="t.key === 'tarefas' && totalTarefas != null" data-contador-tarefas>
-          ({{ totalTarefas }})
-        </span>
       </button>
     </div>
 
@@ -9961,7 +9925,6 @@ watch(department, async () => {
         :segment-id="segmentoAtualId"
         :departamento="department"
         :departamento-nome="departamentoAtualNome"
-        @mudou="carregarTotalTarefas"
       />
     </section>
     <section v-else-if="tab === 'resumo'">

@@ -26,7 +26,6 @@ const meta = source.statements.find((s) => ts.isExpressionStatement(s)
 assert.ok(meta, 'definePageMeta exists')
 
 const codigo = [
-  'const DollarSign = "DollarSign", Settings2 = "Settings2", Upload = "Upload", ListChecks = "ListChecks", FileText = "FileText"',
   pegar('TABS'),
   `const META = ${meta.expression.arguments[0].getText(source)}`,
 ].join('\n')

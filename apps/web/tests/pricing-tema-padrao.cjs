@@ -46,9 +46,10 @@ const tp = ler('pages/pricing/[tab].vue')
   const sub = tpl.slice(iSub, tpl.indexOf('<!-- ============================================ CONTAS', iSub))
   assert.match(sub, /<div v-if="tab !== 'faturamento'" class="abas-padrao">/)
   assert.match(sub, /class="aba-padrao"\s*:class="tab === t\.key \? 'aba-ativa' : ''"/)
-  assert.doesNotMatch(sub, /bg-muted\/40|w-fit|shadow-sm|text-muted-foreground/, 'sem fundo em volta; contador na letra da aba')
-  assert.match(sub, /<component :is="t\.icon" class="h-4 w-4" \/>/, 'o ícone fica')
-  assert.match(sub, /<span v-else-if="t\.key === 'tarefas' && totalTarefas != null" data-contador-tarefas>/)
+  assert.doesNotMatch(sub, /bg-muted\/40|w-fit|shadow-sm|text-muted-foreground/, 'sem fundo em volta')
+  // M-395 (03/12/2026): as abas só com o nome — sem ícone e sem contagem, nas duas fileiras.
+  assert.doesNotMatch(sub, /<component|<span|data-contador-tarefas|totalTarefas/, 'sub-abas sem ícone e sem contador')
+  assert.doesNotMatch(dep, /<component|<Coins|contas\)|accountsByDept/, 'categorias e Faturamento sem ícone e sem contagem')
 
   // 2) As 3 tabelas da página com .tabela-padrao; as de janela ficam como estão.
   const contas = tabelaDe(tpl, '<!-- ============================================ CONTAS')

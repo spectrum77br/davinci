@@ -1,14 +1,13 @@
 // Run from apps/web: node tests/pricing-tarefas-subaba.cjs
 // M-219/M-222 (01/12/2026): as sub-abas novas da Tabela de Preços no pages/pricing/[tab].vue.
-// "Tarefas (N)" (ícone ListChecks) logo depois de "Produtos (N)", só para quem tem o ver de
-// tabela_precos_tarefas (admin sempre); "Resumo" (ícone de documento, sem contador) depois
-// dela, para todos que veem a Tabela de Preços. /pricing/tarefas sem a permissão cai na
-// Tabela, como uma aba que não existe. N = quantas tarefas o departamento aberto tem
-// (GET /api/pricing/tarefas?dept=, o slug: quem vê a Tabela sem a permissão segmentos não lê
-// /api/segments e fica sem o id da raiz), relido ao trocar de departamento e no 'mudou'.
+// "Tarefas" logo depois de "Produtos", só para quem tem o ver de tabela_precos_tarefas
+// (admin sempre); "Resumo" depois dela, para todos que veem a Tabela de Preços.
+// /pricing/tarefas sem a permissão cai na Tabela, como uma aba que não existe.
+// M-395 (03/12/2026): as abas são só o nome — sem símbolo e sem contagem; saiu o
+// "Tarefas (N)" e, com ele, a leitura de /api/pricing/tarefas ao abrir a página.
 // O [tab].vue só chama <PrecosTarefas> e <PrecosResumo>; as outras sub-abas não mudam.
-// Executa os trechos reais da página (TABS, abas visíveis, aba aberta, departamento e
-// contador) e compila o SFC inteiro.
+// Executa os trechos reais da página (TABS, abas visíveis, aba aberta, departamento) e
+// compila o SFC inteiro.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -35,8 +34,12 @@ const transpile = (codigo) => ts.transpileModule(codigo, { compilerOptions: { ta
 // ---------------------------------------------------------------- o SFC inteiro compila
 {
   const script = compileScript(descriptor, { id: 'pricing-tab', inlineTemplate: false })
-  for (const b of ['TABS', 'abasVisiveis', 'podeTarefas', 'segmentoAtualId', 'departamentoAtualNome', 'totalTarefas', 'carregarTotalTarefas']) {
+  for (const b of ['TABS', 'abasVisiveis', 'podeTarefas', 'segmentoAtualId', 'departamentoAtualNome']) {
     assert.ok(script.bindings[b], `${b} no script`)
+  }
+  // M-395: o contador de Tarefas saiu inteiro (nada mais o lê).
+  for (const b of ['totalTarefas', 'carregarTotalTarefas', 'DEPT_ICONS']) {
+    assert.ok(!script.bindings[b], `${b} saiu`)
   }
   const t = compileTemplate({ source: tpl, filename, id: 'pricing-tab', compilerOptions: { isTS: true } })
   assert.deepEqual(t.errors, [])
@@ -44,8 +47,14 @@ const transpile = (codigo) => ts.transpileModule(codigo, { compilerOptions: { ta
 
 // ---------------------------------------------------------------- TABS e o tipo Tab
 assert.match(setup, /^type Tab = 'tabela' \| 'contas' \| 'produtos' \| 'tarefas' \| 'resumo' \| 'faturamento'$/m)
-assert.match(setup, /ChevronDown, Download, Search, Tags, Camera, FolderPlus, ListChecks, FileText,\n\} from 'lucide-vue-next'/,
-  'ícones ListChecks (Tarefas) e FileText (documento, Resumo), do lucide como os vizinhos')
+// M-395: os ícones que só serviam às abas saíram do import (o Tags fica: é usado na grade).
+{
+  const imp = setup.slice(0, setup.indexOf("} from 'lucide-vue-next'"))
+  for (const n of ['Smartphone', 'Briefcase', 'Zap', 'DollarSign', 'Settings2', 'Upload', 'Coins', 'ListChecks', 'FileText']) {
+    assert.doesNotMatch(imp, new RegExp(`\\b${n}\\b`), `${n} saiu do import`)
+  }
+  assert.match(imp, /\bTags\b/)
+}
 
 function abas(user, tabDaRota) {
   const useCan = (recurso, acao) => Vue.computed(() => {
@@ -54,7 +63,6 @@ function abas(user, tabDaRota) {
     return user.permissions?.[recurso]?.[acao] === true
   })
   const codigo = [
-    'const DollarSign = "DollarSign", Settings2 = "Settings2", Upload = "Upload", ListChecks = "ListChecks", FileText = "FileText"',
     pegar('TABS'),
     pegar('podeTarefas'),
     pegar('abasVisiveis'),
@@ -66,13 +74,13 @@ function abas(user, tabDaRota) {
 
 {
   const { TABS } = abas({ role: 'admin' }, 'tabela')
-  assert.deepEqual(TABS.map((t) => [t.key, t.label, t.icon]), [
-    ['tabela', 'Tabela de Preços', 'DollarSign'],
-    ['contas', 'Contas', 'Settings2'],
-    ['produtos', 'Produtos', 'Upload'],
-    ['tarefas', 'Tarefas', 'ListChecks'],
-    ['resumo', 'Resumo', 'FileText'],
-  ], 'as três de antes iguais; Tarefas depois de Produtos e Resumo depois de Tarefas')
+  assert.deepEqual(TABS, [
+    { key: 'tabela', label: 'Tabela de Preços' },
+    { key: 'contas', label: 'Contas' },
+    { key: 'produtos', label: 'Produtos' },
+    { key: 'tarefas', label: 'Tarefas' },
+    { key: 'resumo', label: 'Resumo' },
+  ], 'mesma ordem; só a chave e o nome (M-395: sem ícone)')
 }
 const ADMIN = { role: 'admin', permissions: {} }
 const COM = { role: 'user', permissions: { tabela_precos: { view: true }, tabela_precos_tarefas: { view: true } } }
@@ -95,7 +103,7 @@ for (const k of ['contas', 'produtos']) assert.equal(abas(SEM, k).tab.value, k)
 assert.match(setup, /const podeTarefas = useCan\('tabela_precos_tarefas', 'view'\)/)
 assert.match(fs.readFileSync(path.resolve(__dirname, '../composables/useCan.ts'), 'utf8'), /\| 'tabela_precos_tarefas'/)
 
-// ---------------------------------------------------------------- departamento e contador
+// ---------------------------------------------------------------- departamento (o que vai ao PrecosTarefas)
 {
   const allSegments = Vue.ref([
     { id: 'raiz-cel', parent_id: null, slug: 'celular', name: 'Celular' },
@@ -105,73 +113,26 @@ assert.match(fs.readFileSync(path.resolve(__dirname, '../composables/useCan.ts')
   const DEPARTMENTS = Vue.ref([{ value: 'celular', label: 'Celular' }, { value: 'eletro', label: 'Eletro' }])
   const dept = Vue.ref('celular')
   const department = Vue.computed(() => dept.value)
-  const calls = []
-  const api = (url) => new Promise((resolve, reject) => calls.push({ url, resolve, reject }))
-  const montados = []
-  const pode = Vue.ref(true)
   const codigo = [
     pegar('segmentoAtualId'),
     pegar('departamentoAtualNome'),
-    pegar('totalTarefas'),
-    'let seqTotalTarefas = 0',
-    pegar('carregarTotalTarefas'),
-    "onMounted(() => { void carregarTotalTarefas() })\nwatch(department, () => { void carregarTotalTarefas() })",
-    'return { segmentoAtualId, departamentoAtualNome, totalTarefas, carregarTotalTarefas }',
+    'return { segmentoAtualId, departamentoAtualNome }',
   ].join('\n')
-  assert.ok(setup.includes("let seqTotalTarefas = 0\nasync function carregarTotalTarefas() {"))
-  assert.ok(setup.includes("onMounted(() => { void carregarTotalTarefas() })\nwatch(department, () => { void carregarTotalTarefas() })"),
-    'lê ao montar e ao trocar de departamento')
-  const s = new Function('computed', 'ref', 'watch', 'onMounted', 'allSegments', 'department', 'DEPARTMENTS', 'api', 'podeTarefas', transpile(codigo))(
-    Vue.computed, Vue.ref, Vue.watch, (fn) => montados.push(fn), allSegments, department, DEPARTMENTS, api, Vue.computed(() => pode.value),
+  const s = new Function('computed', 'allSegments', 'department', 'DEPARTMENTS', transpile(codigo))(
+    Vue.computed, allSegments, department, DEPARTMENTS,
   )
-  const settle = () => new Promise(setImmediate)
-  ;(async () => {
-    assert.equal(s.segmentoAtualId.value, 'raiz-cel', 'a raiz do departamento (o segment_id das contas)')
-    assert.equal(s.departamentoAtualNome.value, 'Celular')
-    assert.equal(s.totalTarefas.value, null, 'sem número até a primeira leitura')
-    montados[0]()
-    assert.equal(calls[0].url, '/api/pricing/tarefas?dept=celular')
-    calls[0].resolve([{}, {}, {}])
-    await settle()
-    assert.equal(s.totalTarefas.value, 3)
-    // Troca de departamento: relê; a resposta velha não sobrescreve.
-    s.carregarTotalTarefas()
-    dept.value = 'eletro'
-    await settle()
-    assert.equal(s.departamentoAtualNome.value, 'Eletro')
-    assert.equal(calls[2].url, '/api/pricing/tarefas?dept=eletro')
-    calls[2].resolve([{}])
-    calls[1].resolve([{}, {}, {}, {}])
-    await settle()
-    assert.equal(s.totalTarefas.value, 1, 'vale a do departamento aberto')
-    // Erro: sem número.
-    s.carregarTotalTarefas()
-    calls[3].reject(new Error('fora do ar'))
-    await settle()
-    assert.equal(s.totalTarefas.value, null)
-    // Sem a permissão: não pede nada.
-    pode.value = false
-    const antes = calls.length
-    await s.carregarTotalTarefas()
-    assert.equal(calls.length, antes)
-    assert.equal(s.totalTarefas.value, null)
-    // Sem /api/segments (quem vê a Tabela sem a permissão segmentos): sem o id da raiz,
-    // mas o número vem pelo slug.
-    pode.value = true
-    allSegments.value = []
-    dept.value = 'mala'
-    await settle()
-    assert.equal(s.segmentoAtualId.value, '')
-    assert.equal(calls.length, antes + 1)
-    assert.equal(calls[antes].url, '/api/pricing/tarefas?dept=mala')
-    calls[antes].resolve([{}, {}])
-    await settle()
-    assert.equal(s.totalTarefas.value, 2)
-    console.log('pricing-tarefas-subaba: ok')
-  })().catch((e) => {
-    console.error(e)
-    process.exit(1)
-  })
+  assert.equal(s.segmentoAtualId.value, 'raiz-cel', 'a raiz do departamento (o segment_id das contas)')
+  assert.equal(s.departamentoAtualNome.value, 'Celular')
+  dept.value = 'eletro'
+  assert.equal(s.departamentoAtualNome.value, 'Eletro')
+  // Sem /api/segments (quem vê a Tabela sem a permissão segmentos): sem o id da raiz.
+  allSegments.value = []
+  dept.value = 'mala'
+  assert.equal(s.segmentoAtualId.value, '')
+  // M-395: a página não lê mais /api/pricing/tarefas (era só para o "Tarefas (N)");
+  // quem lê a lista é o PrecosTarefas, ao abrir a aba.
+  assert.doesNotMatch(setup, /\/api\/pricing\/tarefas/, 'a página não pede as tarefas ao abrir')
+  assert.doesNotMatch(setup, /totalTarefas|carregarTotalTarefas|seqTotalTarefas/)
 }
 
 // ---------------------------------------------------------------- a fileira das sub-abas
@@ -181,12 +142,85 @@ assert.match(fs.readFileSync(path.resolve(__dirname, '../composables/useCan.ts')
   // M-237 (02/12/2026): a fileira das abas do tema (.abas-padrao), sem o fundo em volta.
   assert.match(fileira, /<div v-if="tab !== 'faturamento'" class="abas-padrao">\s*<button\s*v-for="t in abasVisiveis"/,
     'a fileira mostra só as abas que a pessoa pode ver')
-  const spans = [...fileira.matchAll(/<span v-(?:else-)?if="([^"]*)"[^>]*>\s*([^<]*?)\s*<\/span>/g)].map((m) => [m[1], m[2]])
-  assert.deepEqual(spans, [
-    ["t.key === 'contas'", '({{ accountsCurrent.length }})'],
-    ["t.key === 'produtos'", '({{ productsByDept[department]?.length ?? 0 }})'],
-    ["t.key === 'tarefas' && totalTarefas != null", '({{ totalTarefas }})'],
-  ], 'Contas e Produtos como antes; Tarefas (N) depois; Tabela de Preços e Resumo sem contador')
+  // M-395 (03/12/2026): só o nome — saíram o ícone e os três <span> das contagens.
+  const semComentarios = fileira.replace(/<!--[\s\S]*?-->/g, '')
+  assert.doesNotMatch(semComentarios, /<span|<component|data-contador-tarefas|accountsCurrent|productsByDept|totalTarefas/)
+  assert.match(semComentarios, /@click="setTab\(t\.key\)"\s*>\s*\{\{ t\.label \}\}\s*<\/button>/)
+}
+
+// ---------------------------------------------------------------- M-395: as duas fileiras desenhadas
+// Desenha (SSR) as duas fileiras de verdade do template, com TABS/abasVisiveis/tab reais,
+// em Celular, Eletro, Mala e no Faturamento, para quem vê e quem não vê Tarefas: nenhuma
+// aba com símbolo (svg) ou com número — nem no texto, nem em dica (title) ou leitor de tela
+// (aria-label).
+{
+  const ini = tpl.indexOf('<!-- ============================================ Department pills -->')
+  const fim = tpl.indexOf('<!-- ============================================ CONTAS -->')
+  assert.ok(ini > 0 && fim > ini)
+  const trecho = tpl.slice(ini, fim)
+  // Nenhum ícone nem contagem nas fileiras (texto do template).
+  const semComentarios = trecho.replace(/<!--[\s\S]*?-->/g, '')
+  assert.doesNotMatch(semComentarios, /<component|<Coins|<[A-Z][A-Za-z0-9]*[\s/>]|\.icon\b|accountsByDept|contas\)|<span/,
+    'sem símbolo nem contagem nas duas fileiras')
+  const compilado = compileTemplate({ source: `<div>${trecho}</div>`, filename, id: 'abas-m395' })
+  assert.deepEqual(compilado.errors, [])
+  const mod = {}
+  new Function('exports', 'require', ts.transpileModule(compilado.code, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  }).outputText)(mod, require)
+  const { renderToString } = require('vue/server-renderer')
+  const DEPTS = [{ value: 'celular', label: 'Celular' }, { value: 'eletro', label: 'Eletro' }, { value: 'mala', label: 'Mala' }]
+
+  async function desenhar(user, tabDaRota, department) {
+    const { abasVisiveis, tab } = abas(user, tabDaRota)
+    const app = Vue.createSSRApp({
+      setup: () => ({
+        podePrecos: true, podeFaturamento: true, DEPARTMENTS: DEPTS, department, tab: tab.value, abasVisiveis: abasVisiveis.value,
+        setTab: () => {},
+      }),
+      render: mod.render,
+    })
+    const html = (await renderToString(app)).replace(/<!--[\s\S]*?-->/g, '')
+    const botoes = [...html.matchAll(/<button([^>]*)>([\s\S]*?)<\/button>/g)].map((m) => ({ attrs: m[1], texto: m[2].trim() }))
+    return { html, botoes }
+  }
+  const textos = (botoes) => botoes.map((b) => b.texto)
+
+  ;(async () => {
+    for (const dept of ['celular', 'eletro', 'mala']) {
+      for (const [user, comTarefas] of [[ADMIN, true], [COM, true], [SEM, false]]) {
+        for (const aba of ['tabela', 'contas', 'produtos', 'tarefas', 'resumo']) {
+          const { html, botoes } = await desenhar(user, aba, dept)
+          const sub = comTarefas
+            ? ['Tabela de Preços', 'Contas', 'Produtos', 'Tarefas', 'Resumo']
+            : ['Tabela de Preços', 'Contas', 'Produtos', 'Resumo']
+          assert.deepEqual(textos(botoes), ['Celular', 'Eletro', 'Mala', 'Faturamento', ...sub], `${dept}/${aba}: só os nomes`)
+          assert.doesNotMatch(html, /<svg|<i\b|<span/, `${dept}/${aba}: sem símbolo`)
+          for (const b of botoes) {
+            assert.doesNotMatch(b.texto, /\d/, `${dept}/${aba}: "${b.texto}" sem número`)
+            assert.doesNotMatch(b.attrs, /\b(title|aria-label|aria-description|data-contador-tarefas)=/, `${dept}/${aba}: sem dica nem texto de leitor de tela`)
+          }
+          // A aba aberta continua acesa (a de Tarefas sem a permissão cai na Tabela).
+          const NOME = { tabela: 'Tabela de Preços', contas: 'Contas', produtos: 'Produtos', tarefas: 'Tarefas', resumo: 'Resumo' }
+          const aberta = !comTarefas && aba === 'tarefas' ? 'Tabela de Preços' : NOME[aba]
+          const acesas = botoes.filter((b) => /aba-ativa/.test(b.attrs)).map((b) => b.texto)
+          assert.deepEqual(acesas, [{ celular: 'Celular', eletro: 'Eletro', mala: 'Mala' }[dept], aberta], `${dept}/${aba}: abas acesas`)
+          for (const b of botoes) assert.match(b.attrs, /class="aba-padrao/, 'o padrão do tema (.aba-padrao)')
+        }
+      }
+    }
+    // Faturamento: só a 1ª fileira, só os nomes, Faturamento aceso.
+    for (const user of [ADMIN, SEM]) {
+      const { html, botoes } = await desenhar(user, 'faturamento', 'celular')
+      assert.deepEqual(textos(botoes), ['Celular', 'Eletro', 'Mala', 'Faturamento'], 'Faturamento: sem as sub-abas')
+      assert.doesNotMatch(html, /<svg|<i\b|<span|\d/)
+      assert.deepEqual(botoes.filter((b) => /aba-ativa/.test(b.attrs)).map((b) => b.texto), ['Faturamento'])
+    }
+    console.log('pricing-tarefas-subaba: ok')
+  })().catch((e) => {
+    console.error(e)
+    process.exit(1)
+  })
 }
 
 // ---------------------------------------------------------------- as duas chamadas
@@ -196,7 +230,8 @@ assert.match(fs.readFileSync(path.resolve(__dirname, '../composables/useCan.ts')
   const iResumo = tpl.indexOf(`<section v-else-if="tab === 'resumo'">`)
   const iFat = tpl.indexOf(`<FaturamentoPainel v-else-if="tab === 'faturamento'" embutido />`)
   assert.ok(iTabela > 0 && iTarefas > iTabela && iResumo > iTarefas && iFat > iResumo, 'na corrente v-if, antes do Faturamento')
-  assert.match(tpl.slice(iTarefas, iResumo), /^<section v-else-if="tab === 'tarefas'">\s*<PrecosTarefas\s+:segment-id="segmentoAtualId"\s+:departamento="department"\s+:departamento-nome="departamentoAtualNome"\s+@mudou="carregarTotalTarefas"\s*\/>\s*<\/section>/)
+  assert.match(tpl.slice(iTarefas, iResumo), /^<section v-else-if="tab === 'tarefas'">\s*<PrecosTarefas\s+:segment-id="segmentoAtualId"\s+:departamento="department"\s+:departamento-nome="departamentoAtualNome"\s*\/>\s*<\/section>/,
+    'M-395: sem o @mudou (ele só relia o "Tarefas (N)")')
   assert.match(tpl.slice(iResumo, iFat), /^<section v-else-if="tab === 'resumo'">\s*<PrecosResumo :segment-id="segmentoAtualId" :departamento="department" :departamento-nome="departamentoAtualNome" \/>\s*<\/section>/)
   assert.equal((tpl.match(/<PrecosTarefas\b/g) || []).length, 1)
   assert.equal((tpl.match(/<PrecosResumo\b/g) || []).length, 1)

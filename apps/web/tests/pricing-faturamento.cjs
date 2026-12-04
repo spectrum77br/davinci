@@ -67,7 +67,9 @@ const iFat = linha.indexOf('data-botao-faturamento')
 assert.ok(iDepts > 0 && iFat > iDepts, 'Faturamento comes after the department buttons')
 const botao = linha.slice(linha.lastIndexOf('<button', iFat), linha.indexOf('</button>', iFat))
 assert.match(botao, /v-if="podeFaturamento"/)
-assert.match(botao, /<Coins class="h-4 w-4" \/>\s*Faturamento\s*$/, 'just the name, no count')
+// M-395 (03/12/2026): só o nome — sem o símbolo (Coins) e sem número.
+assert.match(botao, />\s*Faturamento\s*$/, 'just the name, no count')
+assert.doesNotMatch(botao, /<Coins|<component|\d/, 'no icon, no number')
 // M-237 (02/12/2026): abas do tema (.aba-padrao; a escolhida, .aba-ativa).
 assert.match(botao, /class="aba-padrao"\s*:class="tab === 'faturamento' \? 'aba-ativa' : ''"/, 'same tab style as the departments')
 assert.match(linha, /:class="tab !== 'faturamento' && department === d\.value/, 'no department lit while Faturamento is open')
