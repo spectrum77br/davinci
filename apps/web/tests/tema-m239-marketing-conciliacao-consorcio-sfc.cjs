@@ -73,7 +73,7 @@ for (const [rel, n] of Object.entries(ABAS)) {
 // ------------------------------------------------------------------ títulos e caixinhas
 // M-394: o título do Marketing vem do PageHeader (22px/600), igual ao da Tabela de Preços.
 assert.match(tplDe('pages/marketing.vue'), /<PageHeader title="Marketing" \/>/)
-assert.match(tplDe('pages/financeiro/consorcio.vue'), /<h1 class="text-\[22px\] font-semibold">Consórcio<\/h1>/)
+assert.match(tplDe('pages/financeiro/consorcio.vue'), /<PageHeader title="Consórcio" \/>/) // M-401: o título da Tabela de Preços
 for (const rel of ['pages/conciliacao.vue', 'pages/financeiro/consorcio.vue', 'components/MarketingCriativos.vue', 'components/MarketingConferencia.vue']) {
   const t = tplDe(rel)
   // cada <input ... type="checkbox|radio"> (de uma ou várias linhas) tem accent-primary
@@ -255,21 +255,20 @@ assert.match(tplDe('components/ConciliacaoResumo.vue'), /:aria-selected="d\.dia 
     {
       const rel2 = 'pages/financeiro/consorcio.vue'
       const t2 = tplDe(rel2)
-      assert.match(t2, /<div class="rounded border-\[0\.75px\] overflow-x-auto">\s*<table class="grid-table tabela-padrao w-full border-collapse">/, 'moldura única')
-      for (const f of ['bg-emerald-800', 'uppercase', 'tracking-wide', 'even:bg-', 'hover:bg-amber', 'class="calc', 'cell-input text-right']) {
+      // 03/12/2026 (M-401 a M-405): cabeçalho e células saem da lista de colunas (nomes, larguras e
+      // alinhamento em tests/consorcio-filtros-imposto-sfc.cjs); o campo só aparece no foco.
+      assert.match(t2, /<div class="[^"]*\boverflow-auto rounded border-\[0\.75px\][^"]*" data-moldura>\s*<table class="tabela-padrao w-full border-collapse">/, 'moldura única')
+      for (const f of ['bg-emerald-800', 'uppercase', 'tracking-wide', 'even:bg-', 'hover:bg-amber', 'class="calc', 'text-right']) {
         assert.ok(!t2.includes(f), `Consórcio sem ${f}`)
       }
-      assert.match(t2, /<th class="text-center">Crédito<\/th>\s*<th>Emp<\/th>/, 'Crédito no centro; sem maiúsculas digitadas')
-      assert.match(t2, /<th>NF<\/th>/, 'NF fica')
-      assert.match(t2, /<td class="text-left">[\s\S]*?<input class="cell-input text-left" style="min-width: 10rem" :value="row\.obs/, 'Obs à esquerda')
-      assert.match(t2, /<th>Fundo reserva<\/th>\s*<th class="text-left">Obs<\/th>/, 'M-268: cabeçalho Obs à esquerda, em cima do texto')
-      assert.equal(conta(t2, /<th class="text-left">/g), 1, 'M-268: só o Obs vai para a esquerda')
+      assert.match(ler(rel2), /const COLUNAS: Coluna\[\] = \[\s*\{ chave: 'banco', rotulo: 'Banco',[^\n]*\n\s*\{ chave: 'credito', rotulo: 'Crédito',/, 'Banco é a primeira')
+      assert.equal(conta(t2, /c\.chave === 'obs' \? 'text-left' : 'text-center'/g), 2, 'M-268: só a Observação vai para a esquerda (título e célula)')
       const css2 = semComentario(estiloDe(rel2))
       assert.ok(!/:global\(\.dark\)|\.dark\b/.test(css2), 'sem o escuro próprio')
       assert.ok(!/td\.calc|254 252 232|border: 1px solid hsl\(var\(--border\)\)|font-weight: 600/.test(css2), 'sem cinza, creme, grade e negrito')
-      assert.match(css2, /\.cell-input \{[^}]*border: 1px solid transparent;[^}]*background: transparent;[^}]*font-size: 12px;[^}]*text-align: center;[^}]*appearance: none;/)
+      assert.match(css2, /\.cell-input \{[^}]*opacity: 0;[^}]*font-size: 12px;[^}]*text-align: inherit;[^}]*appearance: none;/, 'fora do foco, só o texto da célula')
       assert.match(css2, /\.cell-input::-webkit-inner-spin-button,\s*\.cell-input::-webkit-outer-spin-button \{\s*-webkit-appearance: none;/, 'sem seta')
-      assert.match(css2, /\.cell-input:focus \{[^}]*border-color: hsl\(var\(--ring\)\);/, 'caixinha só no foco')
+      assert.match(css2, /\.cell-input:focus \{[^}]*height: 24px;[^}]*border: 0\.75px solid hsl\(var\(--ring\)\);[^}]*border-radius: 4px;[^}]*opacity: 1;/, 'caixinha só no foco')
       assert.deepEqual(compileStyle({ source: estiloDe(rel2), filename: rel2, id: 'data-v-x', scoped: true }).errors, [])
     }
     console.log('tema-m239-marketing-conciliacao-consorcio: ok')

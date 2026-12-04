@@ -1,20 +1,38 @@
 // Run from apps/web: node tests/consorcio-filtros-imposto-sfc.cjs
-// Consórcio (03/11/2026): filtros Grupo ou cota / Alienação / Empresa (uma ou mais) e a
-// coluna Imposto 1% (1% do crédito nas cotas com lance, igual ao 7%), que
-// desconta do Crédito líq. e aceita um valor digitado (0 zera; em branco volta
-// ao automático). O auto-save manda num PATCH só os campos editados da linha.
+// Consórcio. 03/11/2026: Imposto 1% (1% do crédito nas cotas com lance, igual ao 7%),
+// que desconta do Crédito líquido e aceita um valor digitado (0 zera; em branco volta ao
+// automático); o auto-save manda num PATCH só os campos editados da linha.
+// 03/12/2026 (M-401 a M-405): enquadramento da Tabela de Preços, busca por extenso, valores
+// com R$ e caixinha só no foco, Layout ▾ (colunas e "Filtrar" em 11 delas) e a coluna Banco.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 const ts = require('typescript')
 const vue = require('vue')
-const { parse } = require('vue/compiler-sfc')
+const { renderToString } = require('vue/server-renderer')
+const { parse, compileTemplate, compileStyle } = require('vue/compiler-sfc')
 
 const filename = path.resolve(__dirname, '../pages/financeiro/consorcio.vue')
 const { descriptor, errors } = parse(fs.readFileSync(filename, 'utf8'), { filename })
 assert.deepEqual(errors, [])
 const script = descriptor.scriptSetup.content
 const tpl = descriptor.template.content
+const transpilar = (fonte, module) => {
+  const r = ts.transpileModule(fonte, { compilerOptions: { target: ts.ScriptTarget.ES2022, module }, reportDiagnostics: true })
+  assert.deepEqual(r.diagnostics, [])
+  return r.outputText
+}
+
+// As regras de filtro que vêm da Importação (lib/importacaoFiltros.ts), as de verdade.
+const lib = {}
+new Function('exports', transpilar(fs.readFileSync(path.resolve(__dirname, '../lib/importacaoFiltros.ts'), 'utf8'), ts.ModuleKind.CommonJS))(lib)
+
+// O template vira função de desenhar; os nomes que ele usa saem do script.
+const desenho = compileTemplate({ source: tpl, filename, id: 'consorcio' })
+assert.deepEqual(desenho.errors, [])
+const modulo = {}
+new Function('exports', 'require', transpilar(desenho.code, ts.ModuleKind.CommonJS))(modulo, require)
+const NOMES_DO_TEMPLATE = [...desenho.code.matchAll(/_ctx\.(\w+)/g)].map((m) => m[1])
 
 // O script inteiro roda com o Vue de verdade; só saem os imports, o
 // definePageMeta, os composables do Nuxt e o await load() do fim.
@@ -25,172 +43,218 @@ const semNuxt = script
   .replace('const auth = useAuthStore()', '')
   .replace(/^await load\(\)$/m, '')
 assert.doesNotMatch(semNuxt, /useApi|useAuthStore|definePageMeta|await load\(\)/)
-const compiled = ts.transpileModule(semNuxt, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022 }, reportDiagnostics: true,
-})
-assert.deepEqual(compiled.diagnostics, [])
-const EXPORTA = [
-  'load', 'rows', 'linhasVisiveis', 'filtroGrupoCota', 'filtroAlienacao', 'filtroEmpresas', 'filtrando',
-  'opcoesEmpresa', 'opcoesAlienacao', 'limparFiltros', 'alternarEmpresa', 'todasAsEmpresas', 'rotuloEmpresas', 'scheduleSave', 'persist', 'addRow', 'removeRow',
-  'errorText', 'saveTimers', 'SEM_VALOR', 'imposto7', 'imposto1', 'imposto1Automatico', 'creditoLiquido',
-  'valorDigitadoImposto1', 'valorNumerico', 'empresaDaLinha', 'passaNosFiltros',
-]
-const montar = new Function('api', 'auth', 'confirm', 'computed', 'reactive', 'ref', 'watch',
-  `${compiled.outputText}\nreturn { ${EXPORTA.join(', ')} }`)
+const EXPORTA = [...new Set([
+  ...NOMES_DO_TEMPLATE, 'load', 'rows', 'scheduleSave', 'persist', 'removeRow', 'imposto7', 'imposto1Automatico', 'creditoLiquido',
+  'devedor', 'finalizado', 'lerNumero', 'empresaDaLinha', 'passaNaBusca', 'gravarAntesDeSair', 'digitando', 'COLUNAS',
+])]
+const DE_FORA = { ...vue, ...lib }
+delete DE_FORA.default
+const NOMES_DE_FORA = [...new Set([...script.matchAll(/^import \{([^}]*)\} from '(?:vue|~\/lib\/importacaoFiltros)'$/gm)]
+  .flatMap((m) => m[1].split(',').map((n) => n.trim()).filter((n) => n && !n.startsWith('type '))))].filter((n) => !/^on[A-Z]/.test(n))
+const montar = new Function('api', 'auth', 'confirm', 'localStorage', 'window', 'document', 'onMounted', 'onBeforeUnmount', ...NOMES_DE_FORA,
+  `${transpilar(semNuxt, ts.ModuleKind.ESNext)}\nreturn { ${EXPORTA.join(', ')} }`)
 
 const linha = (o) => ({
-  id: 'x', credito: null, emp: null, grupo: null, cota: null, alienacao: '', nf: null, parc_a_pagar: null,
+  id: 'x', banco: null, credito: null, emp: null, grupo: null, cota: null, alienacao: '', nf: null, parc_a_pagar: null,
   lance: null, valor_parc: null, atualizado: null, fundo_reserva: null, obs: null, imposto1_manual: null, ...o,
 })
-function pagina(dados) {
+const ADMIN = { isAdmin: true, user: null }
+const documento = { activeElement: null } // o campo em foco
+function pagina(dados, { auth = ADMIN, guardado = {} } = {}) {
   const chamadas = []
+  const montados = []
+  const saidas = []
+  const servidor = { dados, aoLer: null, aoGravar: null }
   let novo = 100
   const api = async (url, opts = {}) => {
     chamadas.push({ url, method: opts.method || 'GET', body: opts.body })
     if (opts.method === 'POST') return linha({ id: String(novo++), emp: '', alienacao: '' })
+    if (opts.method === 'PATCH') return (await servidor.aoGravar?.(opts.body)) ?? {}
     if (opts.method) return {}
-    return JSON.parse(JSON.stringify(dados))
+    const copia = JSON.parse(JSON.stringify(servidor.dados))
+    await servidor.aoLer?.()
+    return copia
   }
-  const p = montar(api, { isAdmin: true, user: null }, () => true, vue.computed, vue.reactive, vue.ref, vue.watch)
-  return { p, chamadas, patches: () => chamadas.filter((c) => c.method === 'PATCH') }
+  const armazem = { getItem: (k) => guardado[k] ?? null, setItem: (k, v) => { guardado[k] = v } }
+  const janela = { addEventListener() {}, removeEventListener() {} }
+  const p = montar(api, auth, () => true, armazem, janela, documento, (f) => montados.push(f), (f) => saidas.push(f), ...NOMES_DE_FORA.map((n) => DE_FORA[n]))
+  return {
+    p, chamadas, guardado, servidor,
+    patches: () => chamadas.filter((c) => c.method === 'PATCH'),
+    montar: () => montados.forEach((f) => f()),
+    sair: () => saidas.forEach((f) => f()),
+  }
 }
 const dormir = (ms) => new Promise((r) => setTimeout(r, ms))
 const centavos = (n) => Math.round(n * 100) / 100
+const reais = (t) => t.replace(/ /g, ' ')
+
+// Digitar numa célula como o navegador faz: um evento por tecla (ou colar) e, ao sair, o blur.
+function celula(p, id, chave) {
+  const c = p.COLUNAS.find((x) => x.chave === chave)
+  const row = () => p.rows.value.find((r) => r.id === id)
+  const campo = { value: p.textoParaDigitar(row(), c), validity: { badInput: false } }
+  return {
+    campo,
+    texto: () => reais(p.textoDaCelula(row(), c)),
+    naTela: () => p.digitandoEm(row(), c)?.texto ?? p.textoParaDigitar(row(), c),
+    digitar(valor, badInput = false) {
+      campo.value = valor
+      campo.validity.badInput = badInput
+      documento.activeElement = { blur: this.sair }
+      p.aoDigitar(row(), c, { type: 'input', target: campo })
+    },
+    sair() {
+      documento.activeElement = null
+      p.aoSair(row(), c, { type: 'blur', target: campo })
+    },
+  }
+}
+
+const passa = (s) => ({ inheritAttrs: false, render() { return this.$slots.default?.() }, name: s })
+async function desenhar(p) {
+  const app = vue.createSSRApp({ setup: () => Object.fromEntries(NOMES_DO_TEMPLATE.map((n) => [n, p[n]])), render: modulo.render })
+  for (const n of ['PopoverRoot', 'PopoverTrigger', 'PopoverPortal', 'PopoverContent']) app.component(n, passa(n))
+  for (const n of ['ChevronDown', 'Plus', 'RefreshCw', 'Search', 'Trash2']) app.component(n, { render: () => null })
+  app.component('PageHeader', { props: ['title'], render() { return vue.h('h1', this.title) } })
+  return renderToString(app)
+}
+const entre = (h, a, b) => h.slice(h.indexOf(a), h.indexOf(b, h.indexOf(a)))
+const textos = (h, tag) => [...h.matchAll(new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)</${tag}>`, 'g'))].map((m) => m[1].replace(/<[^>]+>/g, '').trim())
+
+const NOMES = ['Banco', 'Crédito', 'Empresa', 'Grupo', 'Cota', 'Alienação', 'NF', 'Parcela a pagar', 'Lance', 'Imposto 7%', 'Imposto 1%',
+  'Valor parc.', 'Devedor', 'Atualizado', 'Finalizado', 'Crédito líquido', 'Fundo de reserva', 'Observação']
+const LARGURAS = [72, 96, 72, 52, 52, 88, 92, 64, 92, 84, 84, 84, 96, 80, 80, 96, 64, 190]
 
 ;(async () => {
   const { p: f } = pagina([])
 
-  // ── Imposto 1% e Crédito líq. ──
-  // Cota 1513/1245 da produção: 125.472,00 de crédito, lance 62.925,00 (a API manda texto).
-  const kia = linha({ credito: '125472.00', lance: '62925.00' })
+  // ── Imposto 1% e Crédito líquido ──
+  const kia = linha({ credito: '125472.00', lance: '62925.00' }) // a API manda texto
   assert.equal(centavos(f.imposto7(kia)), 8783.04)
   assert.equal(centavos(f.imposto1Automatico(kia)), 1254.72)
   assert.equal(centavos(f.imposto1(kia)), 1254.72)
   assert.equal(centavos(f.creditoLiquido(kia)), 52509.24) // 53.763,96 sem o 1%
-  // Digitado: 0 zera (o líquido volta a 53.763,96); outro valor vale no lugar do 1%.
   for (const zero of [0, '0.00', '0']) {
     const l = { ...kia, imposto1_manual: zero }
     assert.equal(f.imposto1(l), 0)
     assert.equal(centavos(f.creditoLiquido(l)), 53763.96)
   }
   assert.equal(centavos(f.creditoLiquido({ ...kia, imposto1_manual: '1141.80' })), 52622.16)
-  // Vazio = automático.
   for (const auto of [null, undefined, '', ' ']) assert.equal(centavos(f.imposto1({ ...kia, imposto1_manual: auto })), 1254.72)
-  // Sem lance (a contemplar, LOCAGIL): sem 7%, sem 1% automático, sem Crédito líq. — como antes.
+  // Sem lance: sem 7%, sem 1% automático, sem Crédito líquido — como antes.
   for (const lance of [null, 0, -5, '0.00']) {
     const l = linha({ credito: '42092.00', lance })
-    assert.equal(f.imposto7(l), null)
-    assert.equal(f.imposto1Automatico(l), null)
-    assert.equal(f.imposto1(l), null)
-    assert.equal(f.creditoLiquido(l), null)
+    assert.deepEqual([f.imposto7(l), f.imposto1Automatico(l), f.imposto1(l), f.creditoLiquido(l)], [null, null, null, null])
     assert.equal(f.creditoLiquido({ ...l, imposto1_manual: 0 }), null)
   }
-  // O que a célula salva.
-  assert.equal(f.valorDigitadoImposto1(''), null)
-  assert.equal(f.valorDigitadoImposto1('  '), null)
-  assert.equal(f.valorDigitadoImposto1('0'), 0)
-  assert.equal(f.valorDigitadoImposto1('1141.8'), 1141.8)
-  assert.equal(f.valorDigitadoImposto1('-1'), undefined)
-  assert.equal(f.valorDigitadoImposto1('abc'), undefined)
-  // Número incompleto ("1141." no meio da digitação) não salva nada: antes
-  // apagava a célula e "500.00" virava 5000.
-  const evento = (value, badInput) => ({ target: { value, validity: { badInput } } })
-  assert.equal(f.valorNumerico(evento('', true)), undefined)
-  assert.equal(f.valorNumerico(evento('', false)), '')
-  assert.equal(f.valorNumerico(evento('1141.0', false)), '1141.0')
 
-  // ── Empresa: as grafias da mesma EMP viram uma ──
+  // ── A leitura do número digitado ou colado (M-403) ──
+  for (const [texto, valor] of [
+    ['R$ 131.042,96', 131042.96], ['R$ 131.042,96', 131042.96], ['131042,96', 131042.96], ['131042.96', 131042.96], ['131.042', 131042],
+    ['R$ 1.234,56', 1234.56], ['1234.56', 1234.56], ['1.234', 1234], ['1.234.567', 1234567], ['1.234.567,8', 1234567.8], ['1.5', 1.5], ['0', 0], ['0,00', 0],
+    [',5', 0.5], ['5,', 5], ['-5,10', -5.1], ['1,005', 1.01], ['', null], ['   ', null],
+    ['abc', undefined], ['12a', undefined], ['R$', undefined], ['-', undefined], ['1,234.56', undefined], ['1,2,3', undefined], ['9'.repeat(30), undefined],
+  ]) assert.equal(f.lerNumero(texto), valor, JSON.stringify(texto))
+
+  // ── Busca (M-401/M-405) ──
   for (const e of ['Kia', 'KIA', 'KIa', 'Kia ', ' kia']) assert.equal(f.empresaDaLinha(e), 'KIA')
   assert.equal(f.empresaDaLinha(null), '')
-  assert.equal(f.empresaDaLinha('   '), '')
+  const a = linha({ banco: 'Itaú Unibanco', emp: 'Kia ', grupo: 1654, cota: 566, alienacao: 'a contemplar', nf: 'NF 123 262', obs: 'Contemplação paga em 27/10/2026' })
+  for (const t of ['itau', 'UNIBANCO', 'kia', 'KIA', ' 165 ', '654', '566', 'CONTEMPLAR', '123 26', 'contemplacao', '27/10/2026', '/10/2026', '']) assert.ok(f.passaNaBusca(a, t), t)
+  for (const t of ['1655', 'caixa', '27/11/2026', '—']) assert.ok(!f.passaNaBusca(a, t), t)
+  for (const t of ['1654/566', '1654 / 566', ' 1654/5 ', '1654/', '1654 /']) assert.ok(f.passaNaBusca(a, t), t)
+  for (const t of ['165/566', '1654/66', '654/', '1654/5667']) assert.ok(!f.passaNaBusca(a, t), t)
+  const semCota = linha({ grupo: 1654 })
+  assert.ok(f.passaNaBusca(semCota, '1654/') && !f.passaNaBusca(semCota, '1654/5'))
+  // Campo vazio não casa com nada.
+  for (const t of ['1', 'null', '—', 'undefined']) assert.ok(!f.passaNaBusca(linha({}), t), t)
 
-  // ── passaNosFiltros ──
-  const todas = { grupoCota: '', alienacao: '', empresas: [] }
-  const filtro = (o) => ({ ...todas, ...o })
-  const a = linha({ emp: 'Kia ', grupo: 1654, cota: 566, alienacao: 'a contemplar' })
-  const b = linha({ emp: 'LOCAGIL', grupo: 2122, cota: 261, alienacao: 'pago' })
-  const c = linha({ emp: '', alienacao: '' })
-  assert.ok([a, b, c].every((r) => f.passaNosFiltros(r, todas)))
-  assert.ok(f.passaNosFiltros(a, filtro({ grupoCota: '1654' })))
-  assert.ok(f.passaNosFiltros(a, filtro({ grupoCota: '566' })))
-  assert.ok(f.passaNosFiltros(a, filtro({ grupoCota: ' 165 ' })))
-  assert.ok(!f.passaNosFiltros(b, filtro({ grupoCota: '1654' })))
-  assert.ok(!f.passaNosFiltros(c, filtro({ grupoCota: '1' })))
-  assert.ok(f.passaNosFiltros(a, filtro({ grupoCota: '1654/566' })))
-  assert.ok(f.passaNosFiltros(a, filtro({ grupoCota: '1654 / 5' })))
-  assert.ok(!f.passaNosFiltros(a, filtro({ grupoCota: '165/566' })))
-  assert.ok(!f.passaNosFiltros(a, filtro({ grupoCota: '1654/66' })))
-  assert.ok(f.passaNosFiltros(c, filtro({ grupoCota: 'abc' })))
-  assert.ok(f.passaNosFiltros(b, filtro({ alienacao: 'pago' })))
-  assert.ok(!f.passaNosFiltros(a, filtro({ alienacao: 'pago' })))
-  assert.ok(f.passaNosFiltros(c, filtro({ alienacao: f.SEM_VALOR })))
-  assert.ok(f.passaNosFiltros(linha({ alienacao: null }), filtro({ alienacao: f.SEM_VALOR })))
-  assert.ok(!f.passaNosFiltros(a, filtro({ alienacao: f.SEM_VALOR })))
-  // Empresa: uma ou mais.
-  assert.ok(f.passaNosFiltros(a, filtro({ empresas: ['KIA'] })))
-  assert.ok(!f.passaNosFiltros(b, filtro({ empresas: ['KIA'] })))
-  assert.ok(f.passaNosFiltros(b, filtro({ empresas: ['KIA', 'LOCAGIL'] })))
-  assert.ok(f.passaNosFiltros(a, filtro({ empresas: ['KIA', 'LOCAGIL'] })))
-  assert.ok(!f.passaNosFiltros(c, filtro({ empresas: ['KIA', 'LOCAGIL'] })))
-  assert.ok(f.passaNosFiltros(c, filtro({ empresas: [f.SEM_VALOR] })))
-  assert.ok(f.passaNosFiltros(c, filtro({ empresas: ['LOCAGIL', f.SEM_VALOR] })))
-  assert.ok(!f.passaNosFiltros(a, filtro({ empresas: [f.SEM_VALOR] })))
-  assert.ok(f.passaNosFiltros(a, filtro({ grupoCota: '1654', alienacao: 'a contemplar', empresas: ['KIA'] })))
-  assert.ok(!f.passaNosFiltros(a, filtro({ grupoCota: '1654', alienacao: 'pago', empresas: ['KIA'] })))
-
-  // ── A página de verdade: filtros, linha que não some, linha nova ──
+  // ── A página: busca, filtros do Layout, linha que não some, linha nova ──
   const dados = [
-    linha({ id: '1', emp: 'Kia ', grupo: 1654, cota: 566, alienacao: null }),
-    linha({ id: '2', emp: 'LOCAGIL', grupo: 2122, cota: 261, alienacao: 'pago' }),
-    linha({ id: '3', emp: 'KIA', grupo: 1524, cota: 4926, alienacao: 'pago' }),
-    linha({ id: '4', emp: 'VELASCO', grupo: 1654, cota: 466, alienacao: 'a contemplar' }),
+    linha({ id: '1', emp: 'Kia ', grupo: 1654, cota: 566, alienacao: null, fundo_reserva: '10%', parc_a_pagar: 10, valor_parc: '100.10', atualizado: '2026-01-10' }),
+    linha({ id: '2', emp: 'LOCAGIL', grupo: 2122, cota: 261, alienacao: 'pago', fundo_reserva: '2.5%', parc_a_pagar: 20, valor_parc: '100.00', atualizado: '2026-02-10', credito: '10000.00', lance: '1000.00' }),
+    linha({ id: '3', emp: 'KIA', grupo: 1524, cota: 4926, alienacao: 'pago', fundo_reserva: '3%', obs: 'ver depois' }),
+    linha({ id: '4', emp: 'VELASCO', grupo: 1654, cota: 466, alienacao: 'a contemplar', fundo_reserva: '', parc_a_pagar: 30, valor_parc: '100.00', atualizado: '2026-03-10' }),
   ]
-  const { p, chamadas, patches } = pagina(dados)
-  const ids = () => p.linhasVisiveis.value.map((r) => r.id).join(',')
+  const { p, chamadas, patches, montar: montarTela, guardado, servidor } = pagina(dados)
+  const ids = async () => { await vue.nextTick(); return p.linhasVisiveis.value.map((r) => r.id).join(',') }
+  const col = (chave) => p.COLUNAS.find((c) => c.chave === chave)
   await p.load()
-  assert.equal(ids(), '1,2,3,4')
-  assert.equal(p.filtrando.value, false)
-  assert.equal(p.rotuloEmpresas.value, 'Todas')
-  assert.deepEqual(p.opcoesEmpresa.value, { nomes: ['KIA', 'LOCAGIL', 'VELASCO'], semEmpresa: false })
-  assert.deepEqual(p.opcoesAlienacao.value, ['pago', 'ag. repasse', 'a contemplar'])
-  // Marcar várias empresas: aparecem as linhas de qualquer uma; o rótulo acompanha.
-  p.alternarEmpresa('VELASCO'); p.alternarEmpresa('KIA'); await vue.nextTick()
-  assert.deepEqual(p.filtroEmpresas.value, ['KIA', 'VELASCO']) // na ordem da lista
-  assert.equal(p.rotuloEmpresas.value, 'KIA, VELASCO')
-  assert.equal(ids(), '1,3,4')
-  p.alternarEmpresa('LOCAGIL'); await vue.nextTick()
-  assert.equal(p.rotuloEmpresas.value, '3 empresas')
-  assert.equal(ids(), '1,2,3,4')
-  p.alternarEmpresa('VELASCO'); p.alternarEmpresa('LOCAGIL'); await vue.nextTick() // desmarca
-  assert.deepEqual(p.filtroEmpresas.value, ['KIA'])
-  assert.equal(p.rotuloEmpresas.value, 'KIA')
-  assert.equal(ids(), '1,3')
-  assert.equal(p.filtrando.value, true)
-  // Trocar a EMP de uma linha filtrada não a tira da tela no meio da edição...
-  p.scheduleSave(p.rows.value[0], 'emp', 'LOCAGIL'); await vue.nextTick()
-  assert.equal(ids(), '1,3')
-  // ...e a linha nova aparece mesmo com o filtro.
-  await p.addRow(); await vue.nextTick()
-  assert.equal(ids(), '100,1,3')
-  p.filtroAlienacao.value = 'pago'; await vue.nextTick() // mexer no filtro recalcula
-  assert.equal(ids(), '3')
-  p.filtroAlienacao.value = p.SEM_VALOR; p.todasAsEmpresas(); await vue.nextTick()
-  assert.equal(ids(), '100,1')
-  assert.equal(p.rotuloEmpresas.value, 'Todas')
-  // "Sem empresa" marcado junto com outra: a linha nova (em branco) aparece.
-  p.filtroAlienacao.value = ''; p.alternarEmpresa(p.SEM_VALOR); p.alternarEmpresa('LOCAGIL'); await vue.nextTick()
-  assert.deepEqual(p.filtroEmpresas.value, ['LOCAGIL', p.SEM_VALOR])
-  assert.equal(p.rotuloEmpresas.value, 'LOCAGIL, Sem empresa')
-  assert.equal(p.opcoesEmpresa.value.semEmpresa, true)
-  assert.equal(ids(), '100,1,2') // a 1 virou LOCAGIL na edição acima
-  p.limparFiltros(); await vue.nextTick()
-  assert.deepEqual(p.filtroEmpresas.value, [])
-  assert.equal(ids(), '100,1,2,3,4')
-  // Recarregar reaplica o filtro escolhido.
-  p.filtroGrupoCota.value = '2122'; await vue.nextTick()
+  assert.equal(await ids(), '1,2,3,4')
+  assert.equal(p.layoutLigado.value, false)
+  const valores = (chave) => p.opcoes.value[chave].map((o) => o.rotulo)
+  assert.deepEqual(valores('emp'), ['KIA', 'LOCAGIL', 'VELASCO'])
+  assert.deepEqual(valores('grupo'), ['1524', '1654', '2122'])
+  assert.deepEqual(valores('cota'), ['261', '466', '566', '4926'])
+  assert.deepEqual(valores('fundo_reserva'), ['2.5%', '3%', '10%', '(em branco)'])
+  assert.deepEqual(valores('alienacao'), ['a contemplar', 'pago', '(em branco)'])
+  assert.deepEqual(valores('obs'), ['ver depois', '(em branco)'])
+
+  // Empresa: "Kia " e "KIA" saem juntas; a busca soma; a linha editada não some.
+  p.marcarValor('emp', 'LOCAGIL', false)
+  p.marcarValor('emp', 'VELASCO', false)
+  assert.equal(await ids(), '1,3')
+  assert.ok(p.filtroLigado(col('emp')) && p.layoutLigado.value)
+  p.busca.value = '1654'
+  assert.equal(await ids(), '1')
+  p.busca.value = ''
+  assert.equal(await ids(), '1,3')
+  p.scheduleSave(p.rows.value[0], 'emp', 'LOCAGIL')
+  assert.equal(await ids(), '1,3')
+  p.busca.value = '  ' // espaço não é busca: não refaz a lista
+  assert.equal(await ids(), '1,3')
+  await p.addRow() // a linha nova aparece mesmo com filtro, com Banco vazio
+  assert.equal(await ids(), '100,1,3')
+  assert.equal(p.textoDaCelula(p.rows.value[0], col('banco')), '—')
+  p.mostrarColuna('emp', false) // coluna escondida não desliga o filtro
+  assert.equal(await ids(), '100,1,3')
+  assert.ok(p.layoutLigado.value)
+  p.marcarValor('alienacao', '', false) // mexer num filtro refaz a lista (a 1 virou LOCAGIL)
+  assert.equal(await ids(), '3')
+  p.marcarValores('emp', true)
+  p.marcarValores('alienacao', true)
+  assert.equal(await ids(), '100,1,2,3,4')
+  assert.equal(p.layoutLigado.value, false) // coluna escondida e busca não acendem o botão
+  p.mostrarColuna('emp', true)
+  p.marcarValores('fundo_reserva', false) // nenhuma marcada: nenhuma linha
+  assert.equal(await ids(), '')
+  p.marcarValor('fundo_reserva', '', true) // "(em branco)"
+  assert.equal(await ids(), '100,4')
+  p.marcarValores('fundo_reserva', true)
+
+  // Números: Igual a, Maior que, Menor que e "Sem preenchimento", pelo valor da tela.
+  const filtrar = async (chave, o) => {
+    const antes = { ...p.filtros[chave] }
+    Object.assign(p.filtros[chave], o)
+    const r = await ids()
+    Object.assign(p.filtros[chave], antes)
+    await vue.nextTick()
+    return r
+  }
+  assert.equal(await filtrar('devedor', { igual: '1.001,00' }), '1')
+  assert.equal(await filtrar('devedor', { igual: 'R$ 2.000,00' }), '2')
+  assert.equal(await filtrar('devedor', { maior: '1001', menor: '3.000' }), '2') // os dois valem; o igual fica fora
+  assert.equal(await filtrar('devedor', { igual: 'abc' }), '100,1,2,3,4')
+  assert.equal(await filtrar('parc_a_pagar', { maior: '10' }), '2,4')
+  assert.equal(await filtrar('parc_a_pagar', { vazio: true, igual: '10' }), '100,3') // os campos são ignorados
+  assert.equal(await filtrar('parc_a_pagar', { menor: '15' }), '1') // linha sem valor não passa
+  assert.equal(await filtrar('credito_liquido', { vazio: true }), '100,1,3,4')
+  assert.equal(await filtrar('credito_liquido', { igual: '8.200,00' }), '2') // 10.000 − (1.000 + 700 + 100)
+  // Datas: os dois dias contam; ano pela metade não filtra.
+  assert.equal(await filtrar('atualizado', { de: '2026-02-10', ate: '2026-03-10' }), '2,4')
+  assert.equal(await filtrar('atualizado', { ate: '2026-01-10' }), '1')
+  assert.equal(await filtrar('atualizado', { ate: '0002-01-10' }), '100,1,2,3,4')
+  assert.equal(await filtrar('atualizado', { vazio: true, de: '2026-01-01' }), '100,3')
+  assert.equal(await filtrar('finalizado', { de: '2026-11-06', ate: '2026-11-06' }), '1') // 10/01 + 300 dias
+  assert.equal(p.layoutLigado.value, false)
+
+  // Atualizar relê com a busca e os filtros mantidos.
+  p.busca.value = '2122/'
   await p.load()
-  assert.equal(ids(), '2')
-  p.limparFiltros(); await vue.nextTick()
+  assert.equal(await ids(), '2')
+  p.busca.value = ''
+  await vue.nextTick()
 
   // ── Auto-save: Crédito, Tab, Lance, Imposto 1% em menos de 500 ms = um PATCH com os três ──
   await dormir(600)
@@ -208,53 +272,266 @@ const centavos = (n) => Math.round(n * 100) / 100
   l3.alienacao = 'ag. repasse'
   await p.persist(l3, 'alienacao')
   await dormir(650)
-  assert.deepEqual(patches(), [{ url: '/api/financeiro/consorcio/3', method: 'PATCH', body: { obs: '1% pago', alienacao: 'ag. repasse' } }])
-  // Apagar o 1% manda null (volta ao automático).
+  assert.deepEqual(patches().map((c) => c.body), [{ obs: '1% pago', alienacao: 'ag. repasse' }])
+  // As 4 opções, A–Z; o "—" vai como '' (a trava do banco de dados).
+  assert.deepEqual(p.ALIENACAO_OPTIONS, ['', 'a contemplar', 'ag. repasse', 'pago'])
+
+  // ── Digitar na célula (M-403) ──
+  const gravou = async (ms = 650) => { await dormir(ms); const r = patches().map((c) => c.body); chamadas.length = 0; return r }
   chamadas.length = 0
-  p.scheduleSave(l3, 'imposto1_manual', null)
-  await dormir(650)
-  assert.deepEqual(patches().map((c) => c.body), [{ imposto1_manual: null }])
+  let c = celula(p, '2', 'credito')
+  assert.deepEqual([c.texto(), c.campo.value], ['R$ 10.000,00', '10000,00']) // sem foco; na caixinha
+  c.sair() // clicar e sair não grava
+  assert.deepEqual(await gravou(), [])
+  for (const [colado, mostra, valor] of [['R$ 1.234,56', 'R$ 1.234,56', 1234.56], ['1234.57', 'R$ 1.234,57', 1234.57], ['1.234', 'R$ 1.234,00', 1234], ['0', 'R$ 0,00', 0], ['', '—', null], ['131042,96', 'R$ 131.042,96', 131042.96]]) {
+    c = celula(p, '2', 'credito')
+    c.digitar(colado)
+    assert.equal(c.naTela(), colado) // o texto fica como foi digitado até sair
+    c.sair() // antes de 0,5 s
+    assert.equal(c.texto(), mostra)
+    assert.deepEqual(await gravou(), [{ credito: valor }])
+  }
+  c = celula(p, '2', 'credito')
+  c.digitar('abc')
+  c.sair()
+  assert.deepEqual([c.texto(), c.campo.value, await gravou()], ['R$ 131.042,96', '131042,96', []])
+  // "12a" não vira 12: volta o valor de antes, também no servidor.
+  c.digitar('12')
+  assert.deepEqual(await gravou(), [{ credito: 12 }])
+  c.digitar('12a')
+  c.sair()
+  assert.equal(c.texto(), 'R$ 131.042,96')
+  assert.deepEqual(await gravou(), [{ credito: 131042.96 }])
+  // Imposto 1% cinza: abre vazia, clicar e sair não grava, 0 zera, apagar volta ao cinza, negativo não grava.
+  c = celula(p, '2', 'imposto1_manual')
+  assert.deepEqual([c.texto(), c.campo.value], ['R$ 1.310,43', ''])
+  c.sair()
+  assert.deepEqual(await gravou(), [])
+  c.digitar('0')
+  c.sair()
+  assert.deepEqual([c.texto(), c.campo.value, await gravou()], ['R$ 0,00', '0', [{ imposto1_manual: 0 }]])
+  c.digitar('-1')
+  c.sair()
+  assert.deepEqual([c.texto(), await gravou()], ['R$ 0,00', []])
+  c.digitar('')
+  c.sair()
+  assert.deepEqual([c.texto(), await gravou()], ['R$ 1.310,43', [{ imposto1_manual: null }]])
+  // Número e data incompletos (o navegador dá valor vazio) não apagam a célula.
+  c = celula(p, '2', 'grupo')
+  c.digitar('', true)
+  c.sair()
+  assert.deepEqual([c.texto(), await gravou()], ['2122', []])
+  c = celula(p, '2', 'atualizado')
+  assert.deepEqual([c.texto(), c.campo.value], ['10/02/2026', '2026-02-10'])
+  c.digitar('', true)
+  c.digitar('0002-02-10')
+  c.sair()
+  assert.deepEqual([c.texto(), c.campo.value, await gravou()], ['10/02/2026', '2026-02-10', []])
+  c.digitar('2026-04-13')
+  c.sair()
+  assert.deepEqual([c.texto(), await gravou()], ['13/04/2026', [{ atualizado: '2026-04-13' }]])
+  // Apagar a data parte por parte: o navegador só avisa na primeira (incompleta); grava ao sair.
+  c.digitar('', true)
+  c.campo.validity.badInput = false
+  c.sair()
+  assert.deepEqual([c.texto(), await gravou()], ['—', [{ atualizado: null }]])
+
+  // ── Banco (M-405): texto livre, no mesmo PATCH do vizinho; apagar volta ao "—" ──
+  const banco = celula(p, '2', 'banco')
+  banco.digitar('Itaú')
+  banco.sair()
+  celula(p, '2', 'nf').digitar('NF 9')
+  assert.deepEqual(await gravou(), [{ banco: 'Itaú', nf: 'NF 9' }])
+  p.busca.value = 'ITAU'
+  assert.equal(await ids(), '2')
+  banco.digitar('')
+  banco.sair()
+  assert.deepEqual([banco.texto(), await ids(), await gravou()], ['—', '2', [{ banco: '' }]]) // não some da tela
+  p.busca.value = ''
+
+  // ── A resposta do servidor não troca o que se digita, e nada se perde no Atualizar ──
+  servidor.aoLer = () => { c = celula(p, '4', 'credito'); c.digitar('777') } // digitado com a leitura no caminho
+  const obs = celula(p, '4', 'obs')
+  obs.digitar('nota nova')
+  obs.sair()
+  await p.load() // antes dos 0,5 s: grava a nota e só então lê
+  assert.deepEqual(chamadas.map((x) => x.body ?? x.method), [{ obs: 'nota nova' }, 'GET'])
+  assert.equal(c.naTela(), '777')
+  c.sair()
+  assert.equal(c.texto(), 'R$ 777,00')
+  assert.deepEqual((await gravou()).at(-1), { credito: 777 })
+  // Digitado enquanto o Atualizar ainda espera uma gravação: também fica.
+  let soltar
+  const segurar = () => { servidor.aoGravar = () => new Promise((r) => { soltar = r; servidor.aoGravar = null }) }
+  segurar()
+  servidor.aoLer = null
+  celula(p, '1', 'nf').digitar('NF 1')
+  const leitura = p.load()
+  await dormir(10)
+  celula(p, '2', 'obs').digitar('BBB')
+  celula(p, '2', 'obs').sair()
+  soltar()
+  await leitura
+  assert.equal(celula(p, '2', 'obs').texto(), 'BBB')
+  celula(p, '2', 'nf').digitar('CCC')
+  celula(p, '2', 'nf').sair()
+  assert.deepEqual((await gravou()).at(-1), { obs: 'BBB', nf: 'CCC' })
+  // Digitando na linha que deixa de passar na busca: o Atualizar não a tira da tela.
+  p.busca.value = 'velasco'
+  assert.equal(await ids(), '4')
+  servidor.aoLer = () => { c = celula(p, '4', 'emp'); c.digitar('FI') }
+  await p.load()
+  assert.equal(await ids(), '4')
+  c.sair()
+  servidor.aoLer = null
+  await p.load()
+  assert.equal(await ids(), '4') // o servidor falso não guarda: volta VELASCO
+  p.busca.value = ''
+  await vue.nextTick()
+  servidor.aoLer = () => { throw new Error('fora do ar') }
+  await p.load() // a leitura falhou: as linhas ficam, com o aviso
+  assert.equal(p.errorText.value, 'fora do ar')
+  assert.equal(p.rows.value.length, 4)
+  servidor.aoLer = null
+  // Uma gravação por vez na linha: a mais velha nunca chega depois da mais nova.
+  chamadas.length = 0
+  segurar()
+  void p.persist(p.rows.value[0], 'obs')
+  await dormir(10)
+  void p.persist(p.rows.value[0], 'nf')
+  await dormir(10)
+  assert.equal(patches().length, 1)
+  soltar()
+  await dormir(10)
+  assert.equal(patches().length, 2)
+  // Na fila, o valor que vai é o da tela na hora de enviar, mesmo se o Atualizar trocou as linhas.
+  chamadas.length = 0
+  segurar()
+  const velha = p.rows.value[0]
+  void p.persist(velha, 'obs')
+  await dormir(10)
+  p.scheduleSave(velha, 'nf', 'NF 7')
+  void p.persist(velha)
+  p.rows.value = p.rows.value.map((r) => ({ ...r }))
+  p.scheduleSave(p.rows.value[0], 'nf', 'NF 8')
+  soltar()
+  assert.deepEqual((await gravou()).slice(1), [{ nf: 'NF 8' }])
+  // Fechar a aba ou trocar de tela antes dos 0,5 s grava na hora, uma vez só: também o que
+  // espera na fila da linha e a data apagada com o campo ainda aberto.
+  celula(p, '4', 'nf').digitar('NF 10')
+  p.gravarAntesDeSair()
+  assert.deepEqual(patches().map((x) => x.body), [{ nf: 'NF 10' }])
+  assert.equal((await gravou()).length, 1)
+  segurar()
+  void p.persist(p.rows.value[0], 'obs')
+  await dormir(10)
+  p.scheduleSave(p.rows.value[0], 'lance', 66)
+  await dormir(550)
+  assert.equal(patches().length, 1)
+  p.gravarAntesDeSair()
+  assert.deepEqual(patches().slice(1).map((x) => x.body), [{ lance: 66 }])
+  soltar()
+  assert.equal((await gravou()).length, 2)
+  c = celula(p, '4', 'atualizado')
+  c.digitar('', true)
+  c.campo.validity.badInput = false
+  p.gravarAntesDeSair()
+  assert.deepEqual(patches().map((x) => x.body), [{ atualizado: null }])
   // Excluir a linha com edição pendente não manda PATCH depois.
   chamadas.length = 0
-  p.scheduleSave(l3, 'obs', 'x')
-  await p.removeRow(l3)
+  p.scheduleSave(p.rows.value[2], 'obs', 'x')
+  await p.removeRow(p.rows.value[2])
   await dormir(650)
-  assert.deepEqual(chamadas.map((c) => c.method), ['DELETE'])
-  assert.equal(p.errorText.value, null)
+  assert.deepEqual(chamadas.map((x) => x.method), ['DELETE'])
+  // Os de antes (grafias, contas) seguem: a falha de gravar avisa.
+  servidor.aoGravar = () => { throw new Error('x') }
+  celula(p, '4', 'nf').digitar('NF 11')
+  await dormir(650)
+  assert.match(p.errorText.value, /^Falha ao salvar nf/)
+  // Com o servidor de volta, digitar o mesmo valor grava.
+  servidor.aoGravar = null
+  chamadas.length = 0
+  celula(p, '4', 'nf').digitar('NF 11')
+  assert.deepEqual(await gravou(), [{ nf: 'NF 11' }])
 
-  // ── Tela ──
-  // 02/12/2026 (M-239): cabeçalho no padrão do tema (.tabela-padrao): tudo no centro, sem alinhamento próprio.
-  assert.match(tpl, /<th>Imposto 7%<\/th>\s*<th data-coluna-imposto1>Imposto 1%<\/th>/)
-  // A célula do 1% é editável: em branco mostra o automático em cinza (placeholder).
-  const celula = tpl.slice(tpl.indexOf('data-imposto1'), tpl.indexOf('</td>', tpl.indexOf('data-imposto1')))
-  assert.match(celula, /:value="row\.imposto1_manual \?\? ''"/)
-  assert.match(celula, /:placeholder="fmtMoney\(imposto1Automatico\(row\)\)"/)
-  assert.match(celula, /:disabled="!canEdit"/)
-  assert.match(celula, /valorDigitadoImposto1\(/)
-  assert.match(celula, /if \(v !== undefined\) scheduleSave\(row, 'imposto1_manual', v\)/)
-  assert.match(tpl, /<span[^>]*data-dica-imposto1>\s*Imposto 1%: em branco calcula sozinho/)
-  // Toda célula de número passa pela trava do número incompleto.
-  const numericos = tpl.split('<input type="number"').slice(1).map((t) => t.slice(0, t.indexOf('/>')))
-  assert.equal(numericos.length, 7)
-  for (const n of numericos) assert.match(n, /@input="\(e\) => \{[\s\S]*valorNumerico\(e\)/)
-  assert.doesNotMatch(tpl, /Number\(\(e\.target as HTMLInputElement\)\.value\)/)
-  // Cabeçalho e linha com o mesmo número de colunas; o colspan acompanha.
-  const ths = (tpl.match(/<th\b/g) || []).length
-  const tds = (tpl.slice(tpl.indexOf('<tr v-for="row in linhasVisiveis"')).match(/<td\b/g) || []).length
-  assert.equal(ths, 18)
-  assert.equal(tds, 18)
-  assert.equal((tpl.match(/:colspan="canDelete \? 18 : 17"/g) || []).length, 2)
-  assert.match(tpl, /<tr v-for="row in linhasVisiveis" :key="row\.id"/)
-  assert.doesNotMatch(tpl, /v-for="row in rows"/)
-  // Os três filtros, rotulados.
-  assert.match(tpl, /<span class="text-muted-foreground">Grupo ou cota<\/span>\s*<input\s+v-model="filtroGrupoCota"/)
-  assert.match(tpl, /<span class="text-muted-foreground">Alienação<\/span>\s*<select v-model="filtroAlienacao"/)
-  // Empresa: botão que abre a lista de caixinhas (uma ou mais).
-  assert.match(tpl, /<span class="text-muted-foreground">Empresa<\/span>[\s\S]*?<PopoverRoot>\s*<PopoverTrigger as-child>\s*<button[^>]*data-filtro-empresa/)
-  assert.match(tpl, /<input type="checkbox"[^>]*:checked="filtroEmpresas\.includes\(e\)" @change="alternarEmpresa\(e\)"/)
-  assert.match(tpl, /:checked="filtroEmpresas\.includes\(SEM_VALOR\)" @change="alternarEmpresa\(SEM_VALOR\)"/)
-  assert.match(tpl, /\{\{ rotuloEmpresas \}\}/)
-  assert.doesNotMatch(tpl, /v-model="filtroEmpresa"/)
+  // ── Colunas escondidas, neste navegador ──
+  montarTela()
+  p.mostrarColuna('banco', false)
+  p.mostrarColuna('credito', false)
+  await vue.nextTick()
+  assert.equal(guardado['consorcio.colunasOcultas'], 'banco,credito')
+  for (const [texto, ocultas] of [['nf,coluna_velha,,x', ['nf']], ['{{{', []], ['', []]]) {
+    const q = pagina(dados, { guardado: { 'consorcio.colunasOcultas': texto } })
+    q.montar()
+    assert.deepEqual(q.p.colunasOcultas.value, ocultas, texto)
+    assert.ok(q.p.colunasVisiveis.value[0].chave === 'banco') // quem já tinha escolha guardada vê a Banco
+  }
+
+  // ── A tela desenhada ──
+  const t = pagina(dados)
+  await t.p.load()
+  let h = await desenhar(t.p)
+  assert.deepEqual(textos(entre(h, '<thead', '</thead>'), 'th'), [...NOMES, ''])
+  assert.deepEqual([...entre(h, '<thead', '</thead>').matchAll(/style="width:(\d+)px;min-width:(\d+)px;?"/g)].map((m) => [Number(m[1]), Number(m[2])]), LARGURAS.map((l) => [l, l]))
+  // A coluna cresce com o valor (R$ 10.024,00 saía "R$ 10.024,…"); só Banco e Observação cortam.
+  assert.doesNotMatch(tpl, /table-fixed/)
+  for (const m of h.matchAll(/<td class="([^"]*)"[^>]*data-celula="(\w+)"/g)) {
+    const corta = ['banco', 'obs'].includes(m[2])
+    assert.deepEqual([m[1].includes('max-w-0'), m[1].includes('whitespace-nowrap')], [corta, !corta], m[2])
+  }
+  assert.match(h, /<th[^>]*title="Em branco calcula sozinho \(1% do crédito, em cinza\)\. Digite 0 para zerar\."[^>]*>Imposto 1%</)
+  // Tudo no centro por classe, menos a Observação (título e células).
+  const alinhadas = (tag) => [...h.matchAll(new RegExp(`<${tag} class="[^"]*\\btext-(left|center)\\b[^"]*"[^>]*data-(?:coluna|celula)="(\\w+)"`, 'g'))]
+  for (const tag of ['th', 'td']) {
+    assert.equal(alinhadas(tag).length, 18 * (tag === 'th' ? 1 : 4))
+    for (const m of alinhadas(tag)) assert.equal(m[1], m[2] === 'obs' ? 'left' : 'center', m[2])
+  }
+  // Linha 2: o texto de cada célula; o campo editável está sempre lá, com o valor puro.
+  const linhaDe = (n) => h.split('<tr').slice(1).filter((x) => x.includes('data-celula'))[n]
+  assert.deepEqual([...linhaDe(1).matchAll(/<span class="block truncate[^"]*">([^<]*)</g)].map((m) => reais(m[1])),
+    ['—', 'R$ 10.000,00', 'LOCAGIL', '2122', '261', 'pago', '—', '20', 'R$ 1.000,00', 'R$ 700,00', 'R$ 100,00', 'R$ 100,00', 'R$ 2.000,00', '10/02/2026', '03/10/2027', 'R$ 8.200,00', '2.5%', '—'])
+  assert.match(linhaDe(1), /<span class="block truncate text-muted-foreground">R\$.100,00</, '1% automático em cinza')
+  assert.match(linhaDe(1), /value="10000,00"/)
+  assert.equal((linhaDe(1).match(/<(input|select)\b/g) || []).length, 14)
+  assert.match(h, /placeholder="Buscar por grupo, cota, empresa, NF ou observação\.\.\."/)
+  assert.deepEqual(textos(entre(h, 'data-barra-consorcio', '<table'), 'button').filter((x) => ['Layout', 'Atualizar', 'Nova linha'].includes(x)), ['Layout', 'Atualizar', 'Nova linha'])
+  for (const fora of ['Recarregar', 'Limpar filtros', 'Todas<', 'Bling', '4 linhas']) assert.ok(!h.includes(fora), fora)
+  // Layout: 18 caixinhas na ordem da tabela; "Filtrar" em 11.
+  const itens = h.split('data-layout-item="').slice(1)
+  assert.deepEqual(itens.map((x) => textos(x.slice(0, x.indexOf('</label>')), 'span')[0]), NOMES)
+  assert.deepEqual(itens.map((x, i) => [NOMES[i], />\s*Filtrar\s*</.test(x)]).filter((x) => x[1]).map((x) => x[0]),
+    ['Empresa', 'Grupo', 'Cota', 'Alienação', 'Parcela a pagar', 'Devedor', 'Atualizado', 'Finalizado', 'Crédito líquido', 'Fundo de reserva', 'Observação'])
+  // Quadro com mais de 12 valores ganha a busca.
+  t.p.alternarQuadro('cota')
+  assert.doesNotMatch(await desenhar(t.p), /placeholder="Buscar\.\.\."/)
+  t.p.rows.value = Array.from({ length: 13 }, (_, i) => linha({ id: `c${i}`, cota: i + 1 }))
+  assert.match(await desenhar(t.p), /placeholder="Buscar\.\.\."/)
+  // "Nenhuma linha": o colspan conta as colunas à vista.
+  t.p.busca.value = 'xyz'
+  await vue.nextTick()
+  assert.match(await desenhar(t.p), /<td colspan="19"[^>]*>\s*Nenhuma linha\s*<\/td>/)
+  t.p.mostrarColuna('banco', false)
+  t.p.mostrarColuna('credito', false)
+  h = await desenhar(t.p)
+  assert.match(h, /<td colspan="17"/)
+  assert.deepEqual(textos(entre(h, '<thead', '</thead>'), 'th').slice(0, 2), ['Empresa', 'Grupo'])
+  // Sem excluir: sem a lixeira. Sem editar: só texto, sem campo e sem Nova linha.
+  const perm = (edit) => ({ isAdmin: false, user: { permissions: { financeiro_consorcio: { view: true, edit } } } })
+  for (const [edit, campos] of [[true, 14 * 4], [false, 0]]) {
+    const q = pagina(dados, { auth: perm(edit) })
+    await q.p.load()
+    h = await desenhar(q.p)
+    const tabela = entre(h, '<table', '</table>')
+    assert.equal((tabela.match(/<(input|select)\b/g) || []).length, campos)
+    assert.ok(!tabela.includes('Excluir linha'))
+    assert.equal(h.includes('data-acao="nova-linha"'), edit)
+    assert.equal(textos(entre(h, '<thead', '</thead>'), 'th').length, 18)
+    assert.ok(reais(tabela).includes('R$ 10.000,00'))
+  }
+
+  // ── No código da tela ──
+  assert.match(tpl, /@wheel\.passive="soltarNaRodinha\(c, \$event\)"/) // a rodinha trocava o número
+  assert.deepEqual(compileStyle({ source: descriptor.styles[0].content, filename, id: 'data-v-x', scoped: true }).errors, [])
   // O load() roda no fim do setup, depois de declarados os filtros.
   assert.match(script, /\nawait load\(\)\n$/)
   console.log('consorcio-filtros-imposto: ok')

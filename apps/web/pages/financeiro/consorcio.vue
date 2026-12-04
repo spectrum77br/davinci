@@ -1,11 +1,14 @@
 <script setup lang="ts">
 // Consórcio — planilha editável inline com auto-save (debounce 500ms).
-// Toda célula vira input ao clicar; campos calculados (IMPOSTO 7%,
-// DEVEDOR, FINALIZADO, CRÉDITO líquido) ficam read-only. O IMPOSTO 1% é
-// calculado, mas aceita um valor digitado (0 zera).
-import { computed, reactive, ref, watch } from 'vue'
-import { ChevronDown, Plus, RefreshCw, Trash2, X } from 'lucide-vue-next'
+// M-401 a M-405 (03/12/2026): no enquadramento da Tabela de Preços, com busca por
+// extenso, Layout ▾ (colunas e "Filtrar") e a coluna Banco. Toda célula é texto
+// simples (valores com R$, datas em dd/mm/aaaa) e o campo só aparece no foco;
+// campos calculados (Imposto 7%, Devedor, Finalizado, Crédito líquido) ficam
+// read-only. O Imposto 1% é calculado, mas aceita um valor digitado (0 zera).
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { ChevronDown, Plus, RefreshCw, Search, Trash2 } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
+import { EM_BRANCO, caixasLigado, chaveNome, nomeEscondido, opcoesDeNomes, passaBusca, passaCaixas, semAcento, type OpcaoFiltro } from '~/lib/importacaoFiltros'
 
 definePageMeta({
   middleware: ['permission'],
@@ -26,6 +29,7 @@ const canDelete = computed(() => {
 
 type Row = {
   id: string
+  banco: string | null
   credito: number | null
   emp: string | null
   grupo: number | null
@@ -41,42 +45,133 @@ type Row = {
   imposto1_manual: number | null  // null = automático (1% do crédito)
 }
 
+// ── Colunas ───────────────────────────────────────────────────────────
+// Na ordem da tela. `largura` é a mínima (px): a coluna cresce com o valor, menos a que
+// `corta` o texto comprido. `tipo` = editável (sem ele, calculada); a chave das editáveis é
+// o campo que vai para o servidor. `filtro` = o quadro do "Filtrar" no Layout ▾.
+type Coluna = {
+  chave: string
+  rotulo: string
+  largura: number
+  tipo?: 'texto' | 'numero' | 'reais' | 'data' | 'lista'
+  filtro?: 'caixas' | 'numero' | 'data'
+  corta?: boolean
+  dica?: string
+}
+const COLUNAS: Coluna[] = [
+  { chave: 'banco', rotulo: 'Banco', largura: 72, tipo: 'texto', corta: true },
+  { chave: 'credito', rotulo: 'Crédito', largura: 96, tipo: 'reais' },
+  { chave: 'emp', rotulo: 'Empresa', largura: 72, tipo: 'texto', filtro: 'caixas' },
+  { chave: 'grupo', rotulo: 'Grupo', largura: 52, tipo: 'numero', filtro: 'caixas' },
+  { chave: 'cota', rotulo: 'Cota', largura: 52, tipo: 'numero', filtro: 'caixas' },
+  { chave: 'alienacao', rotulo: 'Alienação', largura: 88, tipo: 'lista', filtro: 'caixas' },
+  { chave: 'nf', rotulo: 'NF', largura: 92, tipo: 'texto' },
+  { chave: 'parc_a_pagar', rotulo: 'Parcela a pagar', largura: 64, tipo: 'numero', filtro: 'numero' },
+  { chave: 'lance', rotulo: 'Lance', largura: 92, tipo: 'reais' },
+  { chave: 'imposto7', rotulo: 'Imposto 7%', largura: 84 },
+  {
+    chave: 'imposto1_manual', rotulo: 'Imposto 1%', largura: 84, tipo: 'reais',
+    dica: 'Em branco calcula sozinho (1% do crédito, em cinza). Digite 0 para zerar.',
+  },
+  { chave: 'valor_parc', rotulo: 'Valor parc.', largura: 84, tipo: 'reais' },
+  { chave: 'devedor', rotulo: 'Devedor', largura: 96, filtro: 'numero' },
+  { chave: 'atualizado', rotulo: 'Atualizado', largura: 80, tipo: 'data', filtro: 'data' },
+  { chave: 'finalizado', rotulo: 'Finalizado', largura: 80, filtro: 'data' },
+  { chave: 'credito_liquido', rotulo: 'Crédito líquido', largura: 96, filtro: 'numero' },
+  { chave: 'fundo_reserva', rotulo: 'Fundo de reserva', largura: 64, tipo: 'texto', filtro: 'caixas' },
+  { chave: 'obs', rotulo: 'Observação', largura: 190, tipo: 'texto', filtro: 'caixas', corta: true },
+]
+
+// As colunas escondidas ficam neste navegador (guarda as ESCONDIDAS: coluna nova nasce à vista).
+const CHAVE_COLUNAS_OCULTAS = 'consorcio.colunasOcultas'
+function lerColunasOcultas(texto: string | null): string[] {
+  return (texto ?? '').split(',').filter((chave) => COLUNAS.some((c) => c.chave === chave))
+}
+const colunasOcultas = ref<string[]>([])
+function mostrarColuna(chave: string, sim: boolean) {
+  const resto = colunasOcultas.value.filter((c) => c !== chave)
+  colunasOcultas.value = sim ? resto : [...resto, chave]
+}
+function marcarColunas(sim: boolean) {
+  colunasOcultas.value = sim ? [] : COLUNAS.map((c) => c.chave)
+}
+const colunasVisiveis = computed(() => COLUNAS.filter((c) => !colunasOcultas.value.includes(c.chave)))
+
+// Lido só depois de montar (no servidor não há localStorage).
+onMounted(() => {
+  try {
+    colunasOcultas.value = lerColunasOcultas(localStorage.getItem(CHAVE_COLUNAS_OCULTAS))
+  } catch { /* navegador sem armazenamento: tudo à vista */ }
+  watch(colunasOcultas, (v) => {
+    try {
+      localStorage.setItem(CHAVE_COLUNAS_OCULTAS, v.join(','))
+    } catch { /* vale só nesta visita */ }
+  })
+  window.addEventListener('pagehide', gravarAntesDeSair)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('pagehide', gravarAntesDeSair)
+  gravarAntesDeSair()
+})
+
+// ── Leitura e gravação ────────────────────────────────────────────────
 const rows = ref<Row[]>([])
 const loading = ref(false)
 const errorText = ref<string | null>(null)
 // id -> timer pendente do auto-save. Permite cancelar quando o user
 // digita rápido na mesma célula.
-const saveTimers = reactive<Record<string, ReturnType<typeof setTimeout>>>({})
+const saveTimers: Record<string, ReturnType<typeof setTimeout>> = {}
 // id -> campos editados que ainda não foram salvos. O PATCH leva todos: antes
 // só ia o último, e editar o Crédito e logo em seguida o Lance perdia o Crédito.
 const camposPendentes: Record<string, Set<keyof Row>> = {}
+// id -> gravação em andamento. Uma por vez em cada linha: a mais velha nunca
+// chega depois da mais nova.
+const gravacoes: Record<string, Promise<void>> = {}
+// id -> campos editados desde o último Atualizar (a espera das gravações conta): a
+// resposta dele é mais velha que eles e não os troca.
+let editadosNaLeitura: Record<string, Set<keyof Row>> = {}
 
-const ALIENACAO_OPTIONS = ['', 'pago', 'ag. repasse', 'a contemplar']
+const ALIENACAO_OPTIONS = ['', 'a contemplar', 'ag. repasse', 'pago']
 
 async function load() {
   loading.value = true
   errorText.value = null
+  editadosNaLeitura = {}
+  for (const row of rows.value) void persist(row)
+  await Promise.all(Object.values(gravacoes))
   try {
     const r = await api<Row[]>('/api/financeiro/consorcio')
+    const naTela = new Map(rows.value.map((row) => [row.id, row]))
     // Coerce alienacao null → '' so the <select v-model> matches the
     // empty-string option ("—") explicitly. Without this, the select
     // would render the first option visually but row.alienacao would
     // stay null — and the SSR-rendered HTML for `<select :value=>` had
     // no way to encode the selected option, so on F5 the dropdown
     // appeared empty until the user re-clicked it.
-    rows.value = r.map((row) => ({ ...row, alienacao: row.alienacao ?? '' }))
+    rows.value = r.map((row) => ({
+      ...row,
+      alienacao: row.alienacao ?? '',
+      ...Object.fromEntries([...(editadosNaLeitura[row.id] ?? [])].map((c) => [c, naTela.get(row.id)?.[c]])),
+    }))
   } catch (e: any) {
+    // As linhas que já estavam na tela ficam (podem ter uma célula sendo digitada).
     errorText.value = e?.data?.detail?.code || e?.message || 'erro'
-    rows.value = []
   } finally {
     aplicarFiltros()
+    // A linha em que se digita fica à vista, com o campo aberto.
+    if (digitando.value) idsVisiveis.value.add(digitando.value.id)
     loading.value = false
   }
 }
 
+function marcarEditado(row: Row, field: keyof Row) {
+  ;(camposPendentes[row.id] ??= new Set()).add(field)
+  ;(editadosNaLeitura[row.id] ??= new Set()).add(field)
+}
+
 function scheduleSave(row: Row, field: keyof Row, value: any) {
   ;(row as any)[field] = value
-  ;(camposPendentes[row.id] ??= new Set()).add(field)
+  marcarEditado(row, field)
   if (saveTimers[row.id]) clearTimeout(saveTimers[row.id])
   saveTimers[row.id] = setTimeout(() => {
     void persist(row)
@@ -86,18 +181,39 @@ function scheduleSave(row: Row, field: keyof Row, value: any) {
 // Salva os campos pendentes da linha (e `field`, quando vem do select da
 // alienação, que salva na hora) num PATCH só.
 async function persist(row: Row, field?: keyof Row) {
-  if (saveTimers[row.id]) clearTimeout(saveTimers[row.id])
-  delete saveTimers[row.id]
-  const campos = camposPendentes[row.id] ?? new Set<keyof Row>()
-  delete camposPendentes[row.id]
-  if (field) campos.add(field)
-  if (campos.size === 0) return
+  if (field) marcarEditado(row, field)
+  gravacoes[row.id] = (gravacoes[row.id] ?? Promise.resolve()).then(() => enviar(row.id))
+  await gravacoes[row.id]
+}
+
+function tirarPendentes(id: string): Set<keyof Row> | undefined {
+  clearTimeout(saveTimers[id])
+  delete saveTimers[id]
+  const campos = camposPendentes[id]
+  delete camposPendentes[id]
+  return campos
+}
+
+// Os campos só saem dos pendentes aqui, na vez deles: o gravarAntesDeSair acha os que ainda
+// esperam a gravação anterior. A linha é a de agora (o Atualizar troca os objetos).
+// keepalive: a gravação termina mesmo se a aba for fechada no meio.
+async function enviar(id: string) {
+  const campos = tirarPendentes(id)
+  const row = rows.value.find((r) => r.id === id)
+  if (!campos || !row) return
+  const body = Object.fromEntries([...campos].map((c) => [c, row[c]]))
   try {
-    const body: Record<string, any> = Object.fromEntries([...campos].map((c) => [c, row[c]]))
-    await api(`/api/financeiro/consorcio/${row.id}`, { method: 'PATCH', body })
+    await api(`/api/financeiro/consorcio/${id}`, { method: 'PATCH', body, keepalive: true })
   } catch (e: any) {
-    errorText.value = `Falha ao salvar ${[...campos].join(', ')}: ${e?.data?.detail?.code || 'erro'}`
+    errorText.value = `Falha ao salvar ${Object.keys(body).join(', ')}: ${e?.data?.detail?.code || 'erro'}`
   }
+}
+
+// Fechar a aba, recarregar ou ir para outra tela antes dos 0,5 s: salva na hora.
+// Sai do campo primeiro: a data apagada no teclado só é lida no blur.
+function gravarAntesDeSair() {
+  if (digitando.value) (document.activeElement as HTMLElement | null)?.blur()
+  for (const row of rows.value) void enviar(row.id)
 }
 
 async function addRow() {
@@ -118,9 +234,7 @@ async function removeRow(row: Row) {
   if (!confirm('Excluir esta linha?')) return
   try {
     await api(`/api/financeiro/consorcio/${row.id}`, { method: 'DELETE' })
-    clearTimeout(saveTimers[row.id])
-    delete saveTimers[row.id]
-    delete camposPendentes[row.id]
+    tirarPendentes(row.id)
     rows.value = rows.value.filter((r) => r.id !== row.id)
   } catch (e: any) {
     errorText.value = e?.data?.detail?.code || 'erro_delete'
@@ -142,26 +256,11 @@ function imposto1Automatico(row: Row): number | null {
   return numOrZero(row.credito) * 0.01
 }
 // O valor digitado (0 inclusive) vale no lugar do automático.
+function imposto1Digitado(row: Row): boolean {
+  return row.imposto1_manual != null && String(row.imposto1_manual).trim() !== ''
+}
 function imposto1(row: Row): number | null {
-  if (row.imposto1_manual != null && String(row.imposto1_manual).trim() !== '') {
-    return numOrZero(row.imposto1_manual)
-  }
-  return imposto1Automatico(row)
-}
-// Texto de um <input type="number">, ou undefined enquanto o número está
-// incompleto ("1141." no meio da digitação: o navegador dá valor vazio). Salvar
-// ali apagava a célula, o Vue reescrevia o campo sem o ponto e "500.00" virava
-// 5000 (achado na revisão de 03/11; valia para todas as células de número).
-function valorNumerico(e: Event): string | undefined {
-  const input = e.target as HTMLInputElement
-  return input.validity?.badInput ? undefined : input.value
-}
-// Célula do Imposto 1%: vazia = volta ao automático (null); número ≥ 0 = digitado;
-// negativo ou inválido = não salva (undefined).
-function valorDigitadoImposto1(texto: string): number | null | undefined {
-  if (texto.trim() === '') return null
-  const n = Number(texto)
-  return Number.isFinite(n) && n >= 0 ? n : undefined
+  return imposto1Digitado(row) ? numOrZero(row.imposto1_manual) : imposto1Automatico(row)
 }
 function devedor(row: Row): number {
   return numOrZero(row.parc_a_pagar) * numOrZero(row.valor_parc)
@@ -179,353 +278,421 @@ function creditoLiquido(row: Row): number | null {
   return numOrZero(row.credito) - (numOrZero(row.lance) + (imposto7(row) ?? 0) + (imposto1(row) ?? 0))
 }
 
-function fmtMoney(n: number | null): string {
-  if (n == null) return ''
-  return n.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+// ── O que a célula mostra ─────────────────────────────────────────────
+const VAZIO = '—'
+const REAIS = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' })
+function fmtMoney(n: number | string | null | undefined): string {
+  return n == null || n === '' ? '' : REAIS.format(Number(n))
 }
 
-const totalRows = computed(() => rows.value.length)
+const CALCULADAS: Record<string, (row: Row) => string | null> = {
+  imposto7: (row) => fmtMoney(imposto7(row)),
+  imposto1_manual: (row) => fmtMoney(imposto1(row)),
+  devedor: (row) => fmtMoney(devedor(row)),
+  finalizado,
+  credito_liquido: (row) => fmtMoney(creditoLiquido(row)),
+}
+function valorDaCelula(row: Row, c: Coluna): string {
+  return String(row[c.chave as keyof Row] ?? '')
+}
+function textoDaCelula(row: Row, c: Coluna): string {
+  const calculada = CALCULADAS[c.chave]
+  if (calculada) return calculada(row) || VAZIO
+  const valor = valorDaCelula(row, c)
+  if (c.tipo === 'reais') return fmtMoney(valor) || VAZIO
+  if (c.tipo === 'data') return valor.split('-').reverse().join('/') || VAZIO
+  return valor.trim() || VAZIO
+}
+// O texto cortado aparece inteiro com o mouse em cima.
+function dicaDaCelula(row: Row, c: Coluna): string | undefined {
+  if (c.chave === 'imposto1_manual') return 'Em branco: 1% do crédito, automático. Digite 0 para zerar.'
+  return (c.corta && valorDaCelula(row, c).trim()) || undefined
+}
 
-// ── Filtros ───────────────────────────────────────────────────────────
-// "" (ou nenhuma empresa marcada) = todas; SEM_VALOR = só as linhas com a célula vazia.
-const SEM_VALOR = '__sem__'
+// ── O que se digita ───────────────────────────────────────────────────
+// "R$ 131.042,96", "131042.96" e "131.042" viram número (em centavos inteiros, como o
+// servidor guarda). Vazio = null; o que não é número = undefined. Sem vírgula, um ponto só
+// com 1 ou 2 algarismos depois é decimal; nos outros casos o ponto é milhar.
+function lerNumero(texto: string): number | null | undefined {
+  if (!texto.trim()) return null
+  let t = texto.replace(/R\$|\s/gi, '')
+  if (/^[^,]*,[^,.]*$/.test(t)) t = t.replace(/\./g, '').replace(',', '.')
+  else if (!/^-?\d*\.\d{1,2}$/.test(t)) t = t.replace(/\./g, '')
+  return /^-?(\d{1,12}(\.\d*)?|\.\d+)$/.test(t) ? Number(`${Math.round(Number(`${t}e2`))}e-2`) : undefined
+}
+// Data pela metade no teclado ("0002-04-13", ainda no começo do ano) não é data.
+function dataCompleta(texto: string): boolean {
+  return texto >= '1900'
+}
+// O valor que a célula grava; undefined = ainda não é um valor, não grava. `badInput`: número
+// ou data incompletos, em que o navegador dá valor vazio (salvar ali apagava a célula e
+// "500.00" virava 5000: achado na revisão de 03/11).
+function lerCelula(c: Coluna, campo: HTMLInputElement): string | number | null | undefined {
+  if (campo.validity?.badInput) return undefined
+  const texto = campo.value
+  if (c.tipo === 'numero') return Number(texto) || null
+  if (c.tipo === 'data') return texto === '' ? null : dataCompleta(texto) ? texto : undefined
+  if (c.tipo !== 'reais') return texto
+  const n = lerNumero(texto)
+  return c.chave === 'imposto1_manual' && n != null && n < 0 ? undefined : n
+}
+
+// A célula em que se digita: até sair dela, o campo fica com o texto como foi digitado
+// (nem a resposta do servidor o troca). `antes` = o valor que ela tinha.
+const digitando = ref<{ id: string, chave: string, texto: string, antes: any } | null>(null)
+function digitandoEm(row: Row, c: Coluna) {
+  const d = digitando.value
+  return d?.id === row.id && d.chave === c.chave ? d : null
+}
+function textoParaDigitar(row: Row, c: Coluna): string {
+  const valor = valorDaCelula(row, c)
+  return c.tipo === 'reais' ? valor.replace('.', ',') : valor
+}
+function aoDigitar(row: Row, c: Coluna, e: Event) {
+  const campo = e.target as HTMLInputElement
+  const chave = c.chave as keyof Row
+  const d = digitandoEm(row, c)
+  const antes = d ? d.antes : row[chave]
+  digitando.value = { id: row.id, chave: c.chave, texto: campo.value, antes }
+  // O que não é um valor não grava: a célula volta ao que tinha antes de se digitar nela.
+  const lido = lerCelula(c, campo)
+  const valor = lido === undefined ? antes : lido
+  // Digitar de novo o mesmo valor grava de novo (a gravação anterior pode ter falhado).
+  if (valor !== row[chave] || (lido !== undefined && e.type === 'input')) scheduleSave(row, chave, valor)
+}
+function aoSair(row: Row, c: Coluna, e: Event) {
+  // Relê o campo: apagar a data parte por parte só avisa na primeira (ainda incompleta).
+  if (digitandoEm(row, c)) aoDigitar(row, c, e)
+  digitando.value = null
+  ;(e.target as HTMLInputElement).value = textoParaDigitar(row, c)
+}
+// Rolar a tabela com o mouse em cima do campo de número trocava o número: sai do campo antes.
+function soltarNaRodinha(c: Coluna, e: Event) {
+  if (c.tipo === 'numero') (e.target as HTMLElement).blur()
+}
+
+// ── Busca e filtros ───────────────────────────────────────────────────
+const busca = ref('')
+const CAMPOS_DA_BUSCA = ['banco', 'emp', 'grupo', 'cota', 'alienacao', 'nf', 'obs'] as const
+
+// "1654/566" é o grupo 1654 com a cota começando por 566, e "1654/", o grupo 1654;
+// o resto procura o texto em qualquer posição de cada campo.
+function passaNaBusca(row: Row, texto: string): boolean {
+  const grupoCota = /^\s*(\d+)\s*\/\s*(\d*)\s*$/.exec(texto)
+  if (grupoCota) return String(row.grupo ?? '') === grupoCota[1] && String(row.cota ?? '').startsWith(grupoCota[2]!)
+  return passaBusca(CAMPOS_DA_BUSCA.map((c) => row[c]), texto)
+}
 
 // "Kia", "KIA" e "Kia " são a mesma empresa.
 function empresaDaLinha(emp: string | null | undefined): string {
   return (emp ?? '').trim().toUpperCase()
 }
 
-type Filtros = { grupoCota: string, alienacao: string, empresas: string[] }
+// O "Filtrar" de cada coluna. Caixas: guarda as desmarcadas (tudo marcado = sem filtro; valor
+// novo entra marcado). Número e data: os campos preenchidos valem juntos; `vazio` = só as
+// linhas sem o valor. Não ficam guardados: recarregar a página limpa.
+const filtros = reactive(Object.fromEntries(COLUNAS.filter((c) => c.filtro).map((c) => [c.chave, {
+  desmarcadas: [] as string[], igual: '', maior: '', menor: '', de: '', ate: '', vazio: false,
+}])))
+const COMPARACOES = [['igual', 'Igual a'], ['maior', 'Maior que'], ['menor', 'Menor que']] as const
+const PERIODO = [['de', 'De'], ['ate', 'Até']] as const
 
-// Grupo ou cota: um número procura nos dois ("1654" acha o grupo 1654 e a
-// cota 1654); "1654/566" é o grupo 1654 com a cota começando por 566.
-function passaNosFiltros(row: Row, f: Filtros): boolean {
-  const numeros = f.grupoCota.match(/\d+/g) ?? []
-  if (numeros.length === 1) {
-    const [n] = numeros
-    if (![row.grupo, row.cota].some((v) => v != null && String(v).includes(n!))) return false
-  } else if (numeros.length > 1) {
-    if (String(row.grupo ?? '') !== numeros[0] || !String(row.cota ?? '').startsWith(numeros[1]!)) return false
+function chaveDaCaixa(row: Row, c: Coluna): string {
+  return c.chave === 'emp' ? empresaDaLinha(row.emp) : chaveNome(row[c.chave as keyof Row])
+}
+// Os valores de todas as linhas, A–Z e "(em branco)" por último; Grupo, Cota e Fundo de
+// reserva ("2.5%") pelo número.
+const opcoes = computed<Record<string, OpcaoFiltro[]>>(() => Object.fromEntries(
+  COLUNAS.filter((c) => c.filtro === 'caixas').map((c) => {
+    const lista = opcoesDeNomes(rows.value.map((row) => chaveDaCaixa(row, c)))
+    if (!['grupo', 'cota', 'fundo_reserva'].includes(c.chave)) return [c.chave, lista]
+    const numero = (o: OpcaoFiltro) => {
+      const n = Number.parseFloat(o.valor.replace(',', '.'))
+      return Number.isNaN(n) ? (o.valor === EM_BRANCO ? 2e9 : 1e9) : n
+    }
+    return [c.chave, lista.sort((a, b) => numero(a) - numero(b))]
+  }),
+))
+
+function filtroLigado(c: Coluna): boolean {
+  const f = filtros[c.chave]
+  if (!f) return false
+  if (c.filtro === 'caixas') return caixasLigado(f.desmarcadas, opcoes.value[c.chave]!)
+  return f.vazio || [f.igual, f.maior, f.menor].some((t) => lerNumero(t) != null) || [f.de, f.ate].some(dataCompleta)
+}
+const layoutLigado = computed(() => COLUNAS.some(filtroLigado))
+
+// Número e data filtram pelo que a célula mostra (calculados também, até os centavos).
+function passaNoFiltro(row: Row, c: Coluna): boolean {
+  const f = filtros[c.chave]!
+  if (c.filtro === 'caixas') return passaCaixas(chaveDaCaixa(row, c), f.desmarcadas, opcoes.value[c.chave]!)
+  const texto = textoDaCelula(row, c)
+  if (f.vazio || texto === VAZIO) return f.vazio && texto === VAZIO
+  if (c.filtro === 'data') {
+    const dia = texto.split('/').reverse().join('-')
+    return (!dataCompleta(f.de) || dia >= f.de) && (!dataCompleta(f.ate) || dia <= f.ate)
   }
-  if (f.alienacao) {
-    const a = row.alienacao ?? ''
-    if (f.alienacao === SEM_VALOR ? a !== '' : a !== f.alienacao) return false
-  }
-  // Empresa: uma ou mais (Eduardo, 03/11); a linha passa se for de qualquer uma.
-  if (f.empresas.length) {
-    const e = empresaDaLinha(row.emp)
-    if (!f.empresas.includes(e === '' ? SEM_VALOR : e)) return false
-  }
-  return true
+  const valor = lerNumero(texto)!
+  const [igual, maior, menor] = [f.igual, f.maior, f.menor].map(lerNumero)
+  return (igual == null || valor === igual) && (maior == null || valor > maior) && (menor == null || valor < menor)
 }
 
-const filtroGrupoCota = ref('')
-const filtroAlienacao = ref('')
-const filtroEmpresas = ref<string[]>([])
-const filtrando = computed(() =>
-  Boolean(filtroGrupoCota.value.trim() || filtroAlienacao.value || filtroEmpresas.value.length))
-
-// Quem aparece é decidido quando o filtro muda (ou ao recarregar), não a cada
-// tecla: trocar a EMP ou a alienação de uma linha não a faz sumir da tela.
+// Quem aparece é decidido quando a busca ou um filtro muda (ou ao atualizar), não a cada
+// tecla: trocar a empresa ou a alienação de uma linha não a faz sumir da tela.
 const idsVisiveis = ref(new Set<string>())
 function aplicarFiltros() {
-  const f = { grupoCota: filtroGrupoCota.value, alienacao: filtroAlienacao.value, empresas: filtroEmpresas.value }
-  idsVisiveis.value = new Set(rows.value.filter((r) => passaNosFiltros(r, f)).map((r) => r.id))
+  const ligados = COLUNAS.filter(filtroLigado)
+  idsVisiveis.value = new Set(rows.value
+    .filter((row) => passaNaBusca(row, busca.value) && ligados.every((c) => passaNoFiltro(row, c)))
+    .map((row) => row.id))
 }
-watch([filtroGrupoCota, filtroAlienacao, filtroEmpresas], aplicarFiltros)
+watch(() => JSON.stringify([semAcento(busca.value), filtros]), aplicarFiltros)
 const linhasVisiveis = computed(() => rows.value.filter((r) => idsVisiveis.value.has(r.id)))
 
-function limparFiltros() {
-  filtroGrupoCota.value = ''
-  filtroAlienacao.value = ''
-  filtroEmpresas.value = []
+// Quadros do "Filtrar" abertos no Layout ▾ (vários de uma vez): chave -> a busca de dentro dele.
+const quadros = reactive<Record<string, string>>({})
+function alternarQuadro(chave: string) {
+  if (chave in quadros) delete quadros[chave]
+  else quadros[chave] = ''
 }
-
-// Opções vêm das linhas; a escolhida continua na lista mesmo sem linha.
-const opcoesEmpresa = computed(() => {
-  const nomes = new Set(rows.value.map((r) => empresaDaLinha(r.emp)))
-  for (const e of filtroEmpresas.value) if (e !== SEM_VALOR) nomes.add(e)
-  return {
-    nomes: [...nomes].filter(Boolean).sort((a, b) => a.localeCompare(b, 'pt-BR')),
-    semEmpresa: nomes.has('') || filtroEmpresas.value.includes(SEM_VALOR),
-  }
-})
-// Marca/desmarca uma empresa (array novo: o watch dos filtros vê a troca).
-function alternarEmpresa(e: string) {
-  const marcadas = filtroEmpresas.value.includes(e)
-    ? filtroEmpresas.value.filter((x) => x !== e)
-    : [...filtroEmpresas.value, e]
-  const ordem = [...opcoesEmpresa.value.nomes, SEM_VALOR]
-  filtroEmpresas.value = ordem.filter((o) => marcadas.includes(o))
+const VALORES_SEM_BUSCA = 12
+function temBusca(chave: string): boolean {
+  return opcoes.value[chave]!.filter((o) => o.valor !== EM_BRANCO).length > VALORES_SEM_BUSCA
 }
-function todasAsEmpresas() {
-  filtroEmpresas.value = []
+function marcarValor(chave: string, valor: string, sim: boolean) {
+  const f = filtros[chave]!
+  const resto = f.desmarcadas.filter((v) => v !== valor)
+  f.desmarcadas = sim ? resto : [...resto, valor]
 }
-// "Todas", "KIA", "KIA, LOCAGIL" ou "3 empresas".
-const rotuloEmpresas = computed(() => {
-  const nomes = filtroEmpresas.value.map((e) => (e === SEM_VALOR ? 'Sem empresa' : e))
-  if (nomes.length === 0) return 'Todas'
-  return nomes.length <= 2 ? nomes.join(', ') : `${nomes.length} empresas`
-})
-const opcoesAlienacao = computed(() => {
-  const valores = new Set(ALIENACAO_OPTIONS.filter(Boolean))
-  for (const r of rows.value) if (r.alienacao) valores.add(r.alienacao)
-  if (filtroAlienacao.value && filtroAlienacao.value !== SEM_VALOR) valores.add(filtroAlienacao.value)
-  return [...valores]
-})
+function marcarValores(chave: string, sim: boolean) {
+  filtros[chave]!.desmarcadas = sim ? [] : opcoes.value[chave]!.map((o) => o.valor)
+}
 
 // Depois dos filtros: o load() já aplica o filtro nas linhas que chegam.
 await load()
 </script>
 
 <template>
-  <div class="space-y-3 p-4">
-    <div class="flex flex-wrap items-center gap-3">
-      <div class="flex items-center gap-2">
-        <!-- 02/12/2026 (M-239): título da tela 22px/600 -->
-        <h1 class="text-[22px] font-semibold">Consórcio</h1>
-        <span class="text-xs text-muted-foreground" data-contagem>
-          <template v-if="filtrando">{{ linhasVisiveis.length }} de </template>{{ totalRows }} {{ totalRows === 1 ? 'linha' : 'linhas' }}
-        </span>
+  <!-- M-401 (03/12/2026): no enquadramento da Tabela de Preços. -->
+  <div>
+    <PageHeader title="Consórcio" />
+
+    <!-- Barra (28px): busca | Layout ▾ | Atualizar | Nova linha. Tela estreita: quebra a linha. -->
+    <div class="flex flex-wrap items-center gap-2" data-barra-consorcio>
+      <div class="relative w-[384px] max-w-full">
+        <Search class="absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+        <input
+          v-model="busca"
+          autocomplete="off"
+          placeholder="Buscar por grupo, cota, empresa, NF ou observação..."
+          aria-label="Buscar por grupo, cota, empresa, NF ou observação"
+          data-busca
+          class="h-7 w-full rounded border bg-background py-0 pl-7 pr-1 text-sm"
+        />
       </div>
-      <button
-        class="ml-auto inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm hover:bg-muted disabled:opacity-50"
-        :disabled="loading"
-        @click="load"
-      >
+      <!-- Layout ▾ (M-404): as caixinhas das colunas (lembradas neste navegador) e o "Filtrar"
+           de 11 delas, com o quadro logo abaixo. Filtro ligado: botão cheio na cor do tema. -->
+      <PopoverRoot>
+        <PopoverTrigger as-child>
+          <button
+            type="button"
+            class="btn btn-sm h-7 py-0"
+            :class="layoutLigado ? 'border-primary bg-primary text-primary-foreground hover:bg-primary hover:text-primary-foreground' : ''"
+            data-acao="layout"
+            :title="layoutLigado ? 'Escolher as colunas e filtrar as linhas (há filtro ligado)' : 'Escolher as colunas e filtrar as linhas'"
+          >
+            Layout
+            <ChevronDown class="ml-1 h-3 w-3" />
+          </button>
+        </PopoverTrigger>
+        <PopoverPortal>
+          <PopoverContent
+            side="bottom"
+            align="start"
+            :side-offset="4"
+            :collision-padding="8"
+            data-menu-layout
+            class="z-[70] w-64 max-w-[calc(100vw-16px)] overflow-y-auto rounded-md border bg-background p-2 shadow-lg"
+            style="max-height: min(max(160px, calc(100vh - 290px)), var(--reka-popover-content-available-height))"
+          >
+            <div class="flex h-6 items-center gap-2 px-1 text-xs">
+              <button type="button" class="text-primary hover:underline" data-acao="layout-marcar-todas" @click="marcarColunas(true)">Marcar todas</button>
+              <span class="text-muted-foreground">·</span>
+              <button type="button" class="text-primary hover:underline" data-acao="layout-limpar" @click="marcarColunas(false)">Limpar</button>
+            </div>
+            <div class="border-t pt-1">
+              <template v-for="c in COLUNAS" :key="c.chave">
+                <div class="flex h-6 items-center gap-2 rounded px-1 text-xs hover:bg-muted/50" :data-layout-item="c.chave">
+                  <label class="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                    <input
+                      type="checkbox"
+                      class="size-4 shrink-0 accent-primary"
+                      :checked="!colunasOcultas.includes(c.chave)"
+                      @change="mostrarColuna(c.chave, ($event.target as HTMLInputElement).checked)"
+                    />
+                    <span class="truncate">{{ c.rotulo }}</span>
+                  </label>
+                  <button
+                    v-if="c.filtro"
+                    type="button"
+                    class="ml-auto shrink-0 text-[11px] text-primary hover:underline"
+                    :class="filtroLigado(c) ? 'font-bold' : 'font-medium'"
+                    :aria-expanded="c.chave in quadros"
+                    :aria-label="`${filtroLigado(c) ? 'Filtro ligado' : 'Filtrar'}: ${c.rotulo}`"
+                    @click="alternarQuadro(c.chave)"
+                  >
+                    {{ filtroLigado(c) ? 'Filtro ligado' : 'Filtrar' }}
+                  </button>
+                </div>
+                <div
+                  v-if="c.filtro && c.chave in quadros"
+                  class="mx-1 mb-1 rounded border-[0.75px] bg-gray-50 px-1.5 py-1 text-xs"
+                  :data-quadro="c.chave"
+                >
+                  <template v-if="c.filtro === 'caixas'">
+                    <input
+                      v-if="temBusca(c.chave)"
+                      v-model="quadros[c.chave]"
+                      type="text"
+                      autocomplete="off"
+                      placeholder="Buscar..."
+                      :aria-label="`Buscar em ${c.rotulo}`"
+                      class="h-6 w-full rounded border bg-background px-1.5 text-xs"
+                    />
+                    <div class="flex h-6 items-center gap-2">
+                      <button type="button" class="text-primary hover:underline" @click="marcarValores(c.chave, true)">Marcar todas</button>
+                      <span class="text-muted-foreground">·</span>
+                      <button type="button" class="text-primary hover:underline" @click="marcarValores(c.chave, false)">Limpar</button>
+                    </div>
+                    <div class="max-h-[132px] overflow-y-auto">
+                      <label
+                        v-for="o in opcoes[c.chave]"
+                        v-show="!nomeEscondido(o, quadros[c.chave] ?? '')"
+                        :key="o.valor"
+                        class="flex h-6 cursor-pointer items-center gap-2"
+                        :title="o.rotulo"
+                      >
+                        <input
+                          type="checkbox"
+                          class="size-4 shrink-0 accent-primary"
+                          :checked="!filtros[c.chave]!.desmarcadas.includes(o.valor)"
+                          @change="marcarValor(c.chave, o.valor, ($event.target as HTMLInputElement).checked)"
+                        />
+                        <span class="truncate">{{ o.rotulo }}</span>
+                      </label>
+                    </div>
+                  </template>
+                  <template v-else>
+                    <label
+                      v-for="[campo, nome] in (c.filtro === 'data' ? PERIODO : COMPARACOES)"
+                      :key="campo"
+                      class="flex h-7 items-center justify-between gap-2"
+                    >
+                      {{ nome }}
+                      <input
+                        v-model="filtros[c.chave]![campo]"
+                        :type="c.filtro === 'data' ? 'date' : 'text'"
+                        :inputmode="c.filtro === 'data' ? undefined : 'decimal'"
+                        :max="c.filtro === 'data' ? '9999-12-31' : undefined"
+                        autocomplete="off"
+                        :disabled="filtros[c.chave]!.vazio"
+                        class="h-6 rounded border bg-background px-1.5 text-xs disabled:opacity-50"
+                        :class="c.filtro === 'data' ? 'w-[10.4em]' : 'w-[124px]'"
+                      />
+                    </label>
+                    <label class="flex h-6 cursor-pointer items-center gap-2">
+                      <input v-model="filtros[c.chave]!.vazio" type="checkbox" class="size-4 shrink-0 accent-primary" />
+                      Sem preenchimento
+                    </label>
+                  </template>
+                </div>
+              </template>
+            </div>
+          </PopoverContent>
+        </PopoverPortal>
+      </PopoverRoot>
+      <button type="button" class="btn btn-sm btn-primary h-7 gap-1.5 py-0" :disabled="loading" data-acao="atualizar" @click="load">
         <RefreshCw class="size-3.5" :class="{ 'animate-spin': loading }" />
-        Recarregar
+        Atualizar
       </button>
-      <button
-        v-if="canEdit"
-        class="inline-flex items-center gap-1.5 rounded-md bg-primary text-primary-foreground px-3 py-1.5 text-sm hover:opacity-90"
-        @click="addRow"
-      >
+      <button v-if="canEdit" type="button" class="btn btn-sm btn-primary h-7 gap-1.5 py-0" data-acao="nova-linha" @click="addRow">
         <Plus class="size-3.5" /> Nova linha
       </button>
     </div>
 
-    <div class="flex flex-wrap items-end gap-3 text-xs">
-      <label class="flex flex-col gap-1">
-        <span class="text-muted-foreground">Grupo ou cota</span>
-        <input
-          v-model="filtroGrupoCota"
-          data-filtro-grupo-cota
-          inputmode="numeric"
-          placeholder="ex.: 1654 ou 1654/566"
-          class="border rounded px-2 py-1 text-sm bg-background h-8 w-44"
-        />
-      </label>
-      <label class="flex flex-col gap-1">
-        <span class="text-muted-foreground">Alienação</span>
-        <select v-model="filtroAlienacao" data-filtro-alienacao class="border rounded px-2 py-1 text-sm bg-background h-8">
-          <option value="">Todas</option>
-          <option v-for="a in opcoesAlienacao" :key="a" :value="a">{{ a }}</option>
-          <option :value="SEM_VALOR">Sem alienação</option>
-        </select>
-      </label>
-      <div class="flex flex-col gap-1">
-        <span class="text-muted-foreground">Empresa</span>
-        <!-- Uma ou mais empresas: abre a lista para marcar; nenhuma marcada = todas. -->
-        <PopoverRoot>
-          <PopoverTrigger as-child>
-            <button
-              type="button"
-              data-filtro-empresa
-              title="Escolha uma ou mais empresas"
-              class="inline-flex items-center justify-between gap-2 border rounded px-2 py-1 text-sm bg-background h-8 min-w-[6rem] max-w-[16rem]"
-            >
-              <span class="truncate">{{ rotuloEmpresas }}</span>
-              <ChevronDown class="size-3.5 shrink-0 opacity-60" />
-            </button>
-          </PopoverTrigger>
-          <PopoverPortal>
-            <PopoverContent
-              side="bottom"
-              align="start"
-              :side-offset="4"
-              :collision-padding="8"
-              data-lista-empresas
-              class="z-[70] w-56 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg"
-            >
-              <div class="mb-1 flex items-center px-1 text-[11px] font-medium text-muted-foreground">
-                Marque uma ou mais
-                <button
-                  v-if="filtroEmpresas.length"
-                  type="button"
-                  class="ml-auto font-normal underline hover:text-foreground"
-                  @click="todasAsEmpresas"
-                >todas</button>
-              </div>
-              <label
-                v-for="e in opcoesEmpresa.nomes"
-                :key="e"
-                class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50"
-              >
-                <input type="checkbox" class="size-4 accent-primary" :checked="filtroEmpresas.includes(e)" @change="alternarEmpresa(e)" />
-                {{ e }}
-              </label>
-              <label
-                v-if="opcoesEmpresa.semEmpresa"
-                class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50"
-              >
-                <input type="checkbox" class="size-4 accent-primary" :checked="filtroEmpresas.includes(SEM_VALOR)" @change="alternarEmpresa(SEM_VALOR)" />
-                Sem empresa
-              </label>
-              <div class="mt-1 border-t px-1 pt-1 text-[11px] text-muted-foreground">
-                Nenhuma marcada = todas. Esc ou clicar fora fecha.
-              </div>
-            </PopoverContent>
-          </PopoverPortal>
-        </PopoverRoot>
-      </div>
-      <button
-        v-if="filtrando"
-        data-limpar-filtros
-        class="inline-flex items-center gap-1 rounded-md border px-2 h-8 text-sm hover:bg-muted"
-        @click="limparFiltros"
-      >
-        <X class="size-3.5" /> Limpar filtros
-      </button>
-      <span class="ml-auto self-end text-muted-foreground" data-dica-imposto1>
-        Imposto 1%: em branco calcula sozinho (1% do crédito, em cinza). Digite 0 para zerar.
-      </span>
-    </div>
+    <div v-if="errorText" class="mt-2 text-sm text-destructive">erro: {{ errorText }}</div>
 
-    <div v-if="errorText" class="text-sm text-destructive">erro: {{ errorText }}</div>
-
-    <!-- 02/12/2026 (M-239): tabela no padrão do tema (.tabela-padrao): saíram o verde do cabeçalho,
-         a grade, a listra, o creme dos campos e o cinza das calculadas; tudo no centro (Obs à
-         esquerda); UMA moldura, a de fora (0,75px, raio 4px; hoje era dupla). -->
-    <div class="rounded border-[0.75px] overflow-x-auto">
-      <table class="grid-table tabela-padrao w-full border-collapse">
-        <colgroup>
-          <!-- Larguras explícitas: EMP/Grupo/Cota são identificadores
-               curtos (até 4 chars) então recebem o mínimo confortável;
-               Alienação cabe textos como "ag. Repasse" e "a contemplar"
-               sem quebrar linha. As demais colunas seguem auto-fit. -->
-          <col />              <!-- Crédito -->
-          <col style="width: 48px" />  <!-- EMP -->
-          <col style="width: 60px" />  <!-- Grupo -->
-          <col style="width: 60px" />  <!-- Cota -->
-          <col style="width: 140px" /> <!-- Alienação -->
-        </colgroup>
-        <thead>
+    <!-- M-239/M-402: tabela no padrão do tema (.tabela-padrao), UMA moldura (a de fora). No computador
+         ela rola por dentro, com o cabeçalho preso; as larguras são mínimas e a sobra se reparte. -->
+    <div class="mt-[13px] overflow-auto rounded border-[0.75px] scroll-pt-10 lg:max-h-[max(240px,calc(100vh-194px))]" data-moldura>
+      <table class="tabela-padrao w-full border-collapse">
+        <thead class="sticky top-0 z-10">
           <tr>
-            <th class="text-center">Crédito</th>
-            <th>Emp</th>
-            <th>Grupo</th>
-            <th>Cota</th>
-            <th>Alienação</th>
-            <th>NF</th>
-            <th>Parc a pagar</th>
-            <th>Lance</th>
-            <th>Imposto 7%</th>
-            <th data-coluna-imposto1>Imposto 1%</th>
-            <th>Valor parc.</th>
-            <th>Devedor</th>
-            <th>Atualizado</th>
-            <th>Finalizado</th>
-            <th>Crédito líq.</th>
-            <th>Fundo reserva</th>
-            <th class="text-left">Obs</th>
-            <th v-if="canDelete" class="w-8"></th>
+            <th
+              v-for="c in colunasVisiveis"
+              :key="c.chave"
+              class="h-[34px] px-1.5 py-[5px]"
+              :class="c.chave === 'obs' ? 'text-left' : 'text-center'"
+              :style="{ width: `${c.largura}px`, minWidth: `${c.largura}px` }"
+              :title="c.dica"
+              :data-coluna="c.chave"
+            >{{ c.rotulo }}</th>
+            <th v-if="canDelete" class="h-[34px] w-8 min-w-8 px-0"></th>
           </tr>
         </thead>
         <tbody>
-          <tr v-if="!loading && rows.length === 0">
-            <td :colspan="canDelete ? 18 : 17" class="py-6 text-center text-muted-foreground">
-              Nenhuma linha. Clique em "Nova linha" para começar.
-            </td>
-          </tr>
-          <tr v-else-if="!loading && linhasVisiveis.length === 0">
-            <td :colspan="canDelete ? 18 : 17" class="py-6 text-center text-muted-foreground">
-              Nenhuma linha com esses filtros.
+          <tr v-if="!linhasVisiveis.length">
+            <td :colspan="colunasVisiveis.length + (canDelete ? 1 : 0) || 1" class="py-6 text-center text-muted-foreground">
+              {{ loading ? 'Carregando...' : 'Nenhuma linha' }}
             </td>
           </tr>
           <tr v-for="row in linhasVisiveis" :key="row.id">
-            <td class="text-center">
-              <input type="number" step="0.01" class="cell-input" style="min-width: 5.5rem"
-                :value="row.credito ?? ''" :disabled="!canEdit"
-                @input="(e) => { const v = valorNumerico(e); if (v !== undefined) scheduleSave(row, 'credito', Number(v) || null) }" />
+            <td
+              v-for="c in colunasVisiveis"
+              :key="c.chave"
+              class="relative h-[34px] px-1.5 py-0"
+              :class="[c.chave === 'obs' ? 'text-left' : 'text-center', c.corta ? 'max-w-0' : 'whitespace-nowrap']"
+              :title="dicaDaCelula(row, c)"
+              :data-celula="c.chave"
+            >
+              <!-- O Imposto 1% calculado sozinho fica em cinza. -->
+              <span
+                class="block truncate"
+                :class="{ 'text-muted-foreground': c.chave === 'imposto1_manual' && !imposto1Digitado(row) && imposto1(row) != null }"
+              >{{ textoDaCelula(row, c) }}</span>
+              <!-- O campo está sempre aqui, por cima do texto; só aparece no foco (.cell-input). -->
+              <template v-if="canEdit && c.tipo">
+                <!-- v-model (instead of :value+@change) so SSR renders
+                     <option selected> correctly. The previous :value
+                     binding only set the DOM property after hydration,
+                     making the dropdown appear empty until the user
+                     interacted with it. -->
+                <select
+                  v-if="c.tipo === 'lista'"
+                  v-model="row.alienacao"
+                  class="cell-input"
+                  :aria-label="c.rotulo"
+                  @change="persist(row, 'alienacao')"
+                >
+                  <option v-for="o in ALIENACAO_OPTIONS" :key="o" :value="o">{{ o || VAZIO }}</option>
+                </select>
+                <input
+                  v-else
+                  class="cell-input"
+                  :type="c.tipo === 'numero' ? 'number' : c.tipo === 'data' ? 'date' : 'text'"
+                  :inputmode="c.tipo === 'reais' ? 'decimal' : undefined"
+                  :max="c.tipo === 'data' ? '9999-12-31' : undefined"
+                  autocomplete="off"
+                  :aria-label="c.rotulo"
+                  :value="digitandoEm(row, c)?.texto ?? textoParaDigitar(row, c)"
+                  @input="aoDigitar(row, c, $event)"
+                  @blur="aoSair(row, c, $event)"
+                  @wheel.passive="soltarNaRodinha(c, $event)"
+                />
+              </template>
             </td>
-            <td>
-              <input class="cell-input" :value="row.emp ?? ''" :disabled="!canEdit"
-                @input="(e) => scheduleSave(row, 'emp', (e.target as HTMLInputElement).value)" />
-            </td>
-            <td>
-              <input type="number" class="cell-input"
-                :value="row.grupo ?? ''" :disabled="!canEdit"
-                @input="(e) => { const v = valorNumerico(e); if (v !== undefined) scheduleSave(row, 'grupo', Number(v) || null) }" />
-            </td>
-            <td>
-              <input type="number" class="cell-input"
-                :value="row.cota ?? ''" :disabled="!canEdit"
-                @input="(e) => { const v = valorNumerico(e); if (v !== undefined) scheduleSave(row, 'cota', Number(v) || null) }" />
-            </td>
-            <td>
-              <!-- v-model (instead of :value+@change) so SSR renders
-                   <option selected> correctly. The previous :value
-                   binding only set the DOM property after hydration,
-                   making the dropdown appear empty until the user
-                   interacted with it. -->
-              <select class="cell-input" v-model="row.alienacao" :disabled="!canEdit"
-                @change="() => persist(row, 'alienacao')">
-                <option v-for="o in ALIENACAO_OPTIONS" :key="o" :value="o">{{ o || '—' }}</option>
-              </select>
-            </td>
-            <td>
-              <input class="cell-input" style="min-width: 4.5rem" :value="row.nf ?? ''" :disabled="!canEdit"
-                @input="(e) => scheduleSave(row, 'nf', (e.target as HTMLInputElement).value)" />
-            </td>
-            <td>
-              <input type="number" class="cell-input"
-                :value="row.parc_a_pagar ?? ''" :disabled="!canEdit"
-                @input="(e) => { const v = valorNumerico(e); if (v !== undefined) scheduleSave(row, 'parc_a_pagar', Number(v) || null) }" />
-            </td>
-            <td>
-              <input type="number" step="0.01" class="cell-input" style="min-width: 5.5rem"
-                :value="row.lance ?? ''" :disabled="!canEdit"
-                @input="(e) => { const v = valorNumerico(e); if (v !== undefined) scheduleSave(row, 'lance', Number(v) || null) }" />
-            </td>
-            <td>{{ fmtMoney(imposto7(row)) }}</td>
-            <td>
-              <!-- Em branco = automático (o 1% aparece em cinza); 0 ou outro valor = digitado. -->
-              <input type="number" step="0.01" min="0" class="cell-input" style="min-width: 5.5rem" data-imposto1
-                :value="row.imposto1_manual ?? ''" :placeholder="fmtMoney(imposto1Automatico(row))"
-                :disabled="!canEdit" title="Em branco: 1% do crédito, automático. Digite 0 para zerar."
-                @input="(e) => {
-                  const texto = valorNumerico(e)
-                  const v = texto === undefined ? undefined : valorDigitadoImposto1(texto)
-                  if (v !== undefined) scheduleSave(row, 'imposto1_manual', v)
-                }" />
-            </td>
-            <td>
-              <input type="number" step="0.01" class="cell-input"
-                :value="row.valor_parc ?? ''" :disabled="!canEdit"
-                @input="(e) => { const v = valorNumerico(e); if (v !== undefined) scheduleSave(row, 'valor_parc', Number(v) || null) }" />
-            </td>
-            <td>{{ fmtMoney(devedor(row)) }}</td>
-            <td>
-              <input type="date" class="cell-input" :value="row.atualizado ?? ''" :disabled="!canEdit"
-                @input="(e) => scheduleSave(row, 'atualizado', (e.target as HTMLInputElement).value || null)" />
-            </td>
-            <td>{{ finalizado(row) ?? '—' }}</td>
-            <td>{{ fmtMoney(creditoLiquido(row)) }}</td>
-            <td>
-              <input class="cell-input" :value="row.fundo_reserva ?? ''" :disabled="!canEdit"
-                placeholder="ex: 2.5%"
-                @input="(e) => scheduleSave(row, 'fundo_reserva', (e.target as HTMLInputElement).value)" />
-            </td>
-            <td class="text-left">
-              <!-- Largura mínima (aqui, na NF, no Crédito e no Lance): com a coluna
-                   Imposto 1% as células editáveis encolhiam e cortavam o texto
-                   ("1% = 1141,80 pago 27/10", "NF87 254"). Tela estreita rola para o lado. -->
-              <input class="cell-input text-left" style="min-width: 10rem" :value="row.obs ?? ''" :disabled="!canEdit"
-                @input="(e) => scheduleSave(row, 'obs', (e.target as HTMLInputElement).value)" />
-            </td>
-            <td v-if="canDelete" class="text-center">
-              <button class="text-muted-foreground hover:text-destructive" :title="'Excluir linha'" @click="removeRow(row)">
+            <td v-if="canDelete" class="h-[34px] p-0 text-center">
+              <button type="button" class="align-middle hover:text-destructive" title="Excluir linha" @click="removeRow(row)">
                 <Trash2 class="size-3.5" />
               </button>
             </td>
@@ -537,43 +704,42 @@ await load()
 </template>
 
 <style scoped>
-/* Visual de planilha: células compactas.
-   02/12/2026 (M-239): no padrão do tema (.tabela-padrao, globals.css): saíram o verde do
-   cabeçalho, a grade, a listra, o hover âmbar, o creme dos campos (.cell-input), o cinza das
-   calculadas (.calc) e o escuro próprio. Digitado e calculado em preto 12px; o Imposto 1%
-   calculado sozinho segue cinza (é o placeholder do campo: a nota acima da tabela cita). */
-.grid-table th,
-.grid-table td {
-  padding: 2px 5px;
-  white-space: nowrap;
-}
-/* Campo: texto simples, no centro, sem seta; a caixinha só aparece no foco. */
+/* M-403 (03/12/2026): fora do foco a célula é só texto; o campo fica por cima dela, invisível
+   (clicar na célula e Tab caem nele), e no foco vira a caixinha. */
 .cell-input {
+  position: absolute;
+  inset: 0;
   width: 100%;
-  border: 1px solid transparent;
-  border-radius: 2px;
-  background: transparent;
-  padding: 2px 4px;
+  height: 100%;
+  padding: 0 4px;
+  opacity: 0;
   font-size: 12px;
-  color: inherit;
-  text-align: center;
-  text-align-last: center;
+  text-align: inherit;
   appearance: none;
   -moz-appearance: textfield;
+  cursor: text;
 }
-.cell-input.text-left { text-align: left; text-align-last: left; }
+.cell-input:focus {
+  z-index: 1;
+  inset: 4.5px 2px;
+  width: calc(100% - 4px);
+  height: 24px;
+  border: 0.75px solid hsl(var(--ring));
+  border-radius: 4px;
+  outline: none;
+  background: #fff;
+  opacity: 1;
+}
+/* A data inteira e o calendário não cabem na coluna: a caixinha passa um pouco para os lados. */
+.cell-input[type='date']:focus {
+  inset: 4.5px auto auto 50%;
+  width: 9.4em;
+  max-width: none;
+  transform: translateX(-50%);
+}
 .cell-input::-webkit-inner-spin-button,
 .cell-input::-webkit-outer-spin-button {
   -webkit-appearance: none;
   margin: 0;
-}
-.cell-input:focus {
-  outline: none;
-  border-color: hsl(var(--ring));
-  background: #fff;
-}
-.cell-input:disabled {
-  cursor: not-allowed;
-  background: transparent;
 }
 </style>
