@@ -244,3 +244,31 @@ class ListingVariation(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("now()")
     )
+
+
+class AnuncioExcluido(Base):
+    """M-465 (migration 0568): anúncio inativo apagado da base. As leituras o pulam enquanto a loja
+    disser que ele está inativo ou encerrado (services/anuncios_inativos)."""
+
+    __tablename__ = "anuncios_excluidos"
+
+    integration_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("integrations.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    # O id do anúncio como as leituras e o vínculo usam (na Amazon, o SKU da loja).
+    external_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    platform: Mapped[IntegrationPlatform] = mapped_column(
+        _enum(IntegrationPlatform, "integration_platform"),
+        nullable=False,
+    )
+    sku: Mapped[str | None] = mapped_column(Text, nullable=True)
+    titulo: Mapped[str | None] = mapped_column(Text, nullable=True)
+    excluido_em: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+    # Voltou a ficar vivo na loja: saiu da lista (a linha fica, com a cópia).
+    voltou_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # As linhas apagadas: [{"tabela": "product_links", "linha": {…}}, …].
+    dados: Mapped[list] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))

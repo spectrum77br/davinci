@@ -53,6 +53,7 @@ from sqlalchemy import text
 
 from app.config import get_settings
 from app.models import IntegrationPlatform
+from app.services.anuncios_inativos import ChavesExcluidas, chaves_excluidas
 
 logger = structlog.get_logger()
 
@@ -364,6 +365,9 @@ class ColetorVariacoes:
         # ML: itens que já vieram pelo corpo inteiro (`ver_corpo_ml`); as
         # linhas normalizadas deles (que pulam a variação sem SKU) não contam.
         self._corpos_ml: set[str] = set()
+        # M-465: os anúncios apagados da base nesta conta e as linhas inativas deles que vieram.
+        self._excluidos: ChavesExcluidas | None = None
+        self._puladas: dict[str, list[dict]] = {}
 
     # ---- quem lê diz como terminou
 
@@ -456,6 +460,13 @@ class ColetorVariacoes:
         chave = (linha["external_id"], linha.get("variation_id") or "")
         if chave in self._vistos:
             return
+        ext = linha["external_id"]
+        if self._excluidos and await self._excluidos.pular(ext, linha.get("status")):
+            self._puladas.setdefault(ext, []).append(linha)
+            return
+        for pulada in self._puladas.pop(ext, ()):
+            # Uma variação viva basta: o anúncio volta com todas.
+            await self._guardar(pulada)
         self._vistos.add(chave)
         self._buffer[chave] = linha
         if len(self._buffer) >= LOTE:
@@ -472,6 +483,7 @@ class ColetorVariacoes:
         try:
             async with session_scope() as db:
                 await db.execute(text("SET LOCAL lock_timeout = '5s'"))
+                self._excluidos = await chaves_excluidas(db, self.integration_id)
                 # Leitura que nunca fechou (processo morto): fecha como erro.
                 await db.execute(
                     text(

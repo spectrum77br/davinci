@@ -2074,6 +2074,8 @@ def _tiktok_status_to_listing(status: str | None) -> str:
         return "active"
     if s == "SELLER_DEACTIVATED":
         return "paused"
+    if s == "PENDING":  # em revisão no TikTok (M-465)
+        return "under_review"
     if s in ("FROZEN", "FREEZE", "PLATFORM_DEACTIVATED", "DELETED"):
         return "closed"
     return "inactive"

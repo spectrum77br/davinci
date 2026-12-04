@@ -37,6 +37,7 @@ from app.models import (
     ProductLink,
 )
 from app.security.cipher import decrypt_json, encrypt_json
+from app.services.anuncios_inativos import ChavesExcluidas, chaves_excluidas, tem_excluidos
 from app.services.anuncios_variacoes import coletor_de_leitura, leitura_inteira
 from app.services.auto_link import _magalu_sku_key, _SkuIndex
 from app.services.marketplaces.carrefour import CarrefourClient
@@ -115,6 +116,7 @@ async def _upsert_listing(
     norm: dict[str, Any],
     criar_encerrado: bool = True,
     manter_tipo_ml: bool = False,
+    excluidos: ChavesExcluidas | None = None,
 ) -> str:
     """Returns 'created' | 'updated' | 'skipped'.
 
@@ -132,9 +134,14 @@ async def _upsert_listing(
     ML não é garantida, trocava premium ↔ clássico a cada clique) e a linha
     nova entra MAIS VELHA que as outras do mesmo SKU (a de tipo NULL nunca
     passa na frente). A Flex e a vigia usam `imported_at`, que continua
-    mudando."""
+    mudando.
+
+    `excluidos` (M-465): o anúncio apagado da base fica de fora ('skipped')
+    enquanto a loja disser que está inativo ou encerrado."""
     external_id = (norm.get("external_id") or "").strip()
     if not external_id:
+        return "skipped"
+    if excluidos and await excluidos.pular(external_id, norm.get("status")):
         return "skipped"
 
     existing = (
@@ -402,6 +409,14 @@ async def _create_product_links_for_matched(
     if integration_ids is not None:
         so_contas = "AND l.integration_id = ANY(CAST(:so_contas AS uuid[]))"
         params["so_contas"] = [str(i) for i in integration_ids]
+    sem_excluidos = ""
+    if await tem_excluidos(session):
+        # M-465: anúncio apagado da base e ainda inativo não ganha vínculo.
+        sem_excluidos = f"""AND NOT (l.status IN ('inactive', 'closed') AND EXISTS (
+                  SELECT 1 FROM "{schema}".anuncios_excluidos ae
+                  WHERE ae.integration_id = l.integration_id
+                    AND ae.external_id = l.external_id
+                    AND ae.voltou_em IS NULL))"""
     sql = sa_text(
         f"""
         WITH src AS (
@@ -454,6 +469,7 @@ async def _create_product_links_for_matched(
               -- vínculo é a varredura diária (auto_link), lendo a conta ao vivo.
               AND l.imported_at >= NOW() - INTERVAL '2 days'
               {so_contas}
+              {sem_excluidos}
         )
         INSERT INTO "{schema}".product_links (
             id, user_id, product_id, integration_id, store_id, platform,
@@ -644,9 +660,10 @@ async def run_import_listings(
             integ.id, integ.platform, origem="importar", job_id=job_id
         ) as coletor:
             lendo = coletor.espelhar(client)
+            excluidos = await chaves_excluidas(session, integ.id)
             async for norm in lendo.list_listings(**kwargs):
                 outcome = await _upsert_listing(
-                    session, user_id=user_id, integ=integ, norm=norm
+                    session, user_id=user_id, integ=integ, norm=norm, excluidos=excluidos
                 )
                 summary[outcome] += 1
                 job.processed = (job.processed or 0) + 1
@@ -744,6 +761,7 @@ async def importar_anuncios_conta(
         integ.id, integ.platform, origem=origem, job_id=job_id
     ) as coletor:
         lendo = coletor.espelhar(client)
+        excluidos = await chaves_excluidas(session, integ.id)
         async for norm in lendo.list_listings():
             resultado = await _upsert_listing(
                 session,
@@ -752,6 +770,7 @@ async def importar_anuncios_conta(
                 norm=norm,
                 criar_encerrado=False,
                 manter_tipo_ml=True,
+                excluidos=excluidos,
             )
             ext = (norm.get("external_id") or "").strip()
             if not ext or ext not in vistos:

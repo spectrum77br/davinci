@@ -197,7 +197,13 @@ from app.models.juridico import (
     JuridicoPedido,
     JuridicoProcesso,
 )
-from app.models.listing import Listing, ListingLeitura, ListingRequest, ListingVariation
+from app.models.listing import (
+    AnuncioExcluido,
+    Listing,
+    ListingLeitura,
+    ListingRequest,
+    ListingVariation,
+)
 from app.models.logistica import (
     Logistica,
     LogisticaMensagemCliente,
@@ -405,6 +411,7 @@ __all__ = [
     "NfseTomador",
     "Alert",
     "AlertaLeitura",
+    "AnuncioExcluido",
     "AtendimentoAgenteReplay",
     "AtendimentoAutomacaoRegistro",
     "AtendimentoAutomacaoRegra",

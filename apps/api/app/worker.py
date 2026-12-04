@@ -5614,7 +5614,8 @@ async def varredura_vinculos(ctx: dict) -> None:
     - MOVE o vínculo cujo anúncio trocou de SKU (dg053.ci → dg053.sp);
     - cria o vínculo que falta (anúncio vendendo sem vínculo);
     - marca como MORTO o anúncio encerrado/excluído e revive o que voltou;
-    - apaga o vínculo morto há mais de 30 dias.
+    - apaga o vínculo morto há mais de 30 dias;
+    - com ANUNCIOS_INATIVOS_APAGAR ligado, apaga os anúncios inativos (M-465).
     Eduardo, 28/09/2026: "estamos deixando links mortos" / "fica travado no
     link velho e não muda, fazendo ficar sem estoque".
 
@@ -5623,7 +5624,7 @@ async def varredura_vinculos(ctx: dict) -> None:
     criar o job; os dois juntos dobravam a leitura no ML (429) e moviam os
     mesmos vínculos ao mesmo tempo. Sem vaga em 1 h, o Vincular fica para
     amanhã (a limpeza dos mortos roda igual)."""
-    from app.services import vinculo_saude
+    from app.services import anuncios_inativos, vinculo_saude
     from app.services.advisory_lock import massa_ocupada_para_robo
 
     loop = asyncio.get_running_loop()
@@ -5683,6 +5684,14 @@ async def varredura_vinculos(ctx: dict) -> None:
     limite = datetime.now(UTC) - timedelta(days=vinculo_saude.DIAS_ATE_REMOVER)
     removidos = await vinculo_saude.apagar_mortos_em_lotes(antes_de=limite)
     logger.info("vinculos_mortos_removidos", quantidade=removidos)
+
+    if _settings.anuncios_inativos_apagar:
+        try:
+            resumo = await anuncios_inativos.apagar()
+        except Exception:  # noqa: BLE001 — não derruba a varredura; amanhã tenta de novo
+            logger.exception("anuncios_inativos_falhou")
+        else:
+            logger.info("anuncios_inativos_apagados", **resumo)
 
 
 # Conferência automática da Tabela de Preços (03/12/2026): de 2 em 2 h, das

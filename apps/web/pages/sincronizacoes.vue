@@ -146,6 +146,10 @@ function fmtPayloadHint(j: Job): string {
     const n = Array.isArray(p.integration_ids) ? p.integration_ids.length : 0
     return `Atualizar: ${n} conta${n === 1 ? '' : 's'}`
   }
+  // M-465: a limpeza dos anúncios inativos, no fim da varredura das 10h.
+  if (p.trigger === 'anuncios_inativos') {
+    return `Anúncios inativos: ${r.apagados ?? 0} apagados · ${r.ficaram ?? 0} ficaram`
+  }
   if (j.type === 'import_listings') {
     return `integ ${(p.integration_id as string | undefined)?.slice(0, 8) ?? '?'}`
   }

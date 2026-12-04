@@ -1004,6 +1004,7 @@ def test_tiktok_status_e_pagina_de_100():
     assert _tiktok_status_to_listing("PLATFORM_DEACTIVATED") == "closed"
     assert _tiktok_status_to_listing("SELLER_DEACTIVATED") == "paused"
     assert _tiktok_status_to_listing("LIVE") == "active"
+    assert _tiktok_status_to_listing("PENDING") == "under_review"
     padrao = inspect.signature(tt_mod.TikTokClient.list_listings).parameters["page_size"]
     assert padrao.default == 100
 

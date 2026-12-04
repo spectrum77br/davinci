@@ -1192,6 +1192,11 @@ class Settings(BaseSettings):
     # esta ligada.
     estoque_familia_redireciona: bool = False
 
+    # M-465: a varredura das 10h apaga os anúncios inativos da base
+    # (services/anuncios_inativos). Nasce DESLIGADA: só com o ok do dono.
+    # Set via ANUNCIOS_INATIVOS_APAGAR no .env.
+    anuncios_inativos_apagar: bool = False
+
     # Prioridade de estoque: como o robô troca o SKU do pedido no Bling.
     # False (hoje) = EDITA o item; o Bling guarda a composição antiga colada
     # nesse item e baixa o kit velho, por isso o robô compensa com POST

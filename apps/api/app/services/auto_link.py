@@ -37,6 +37,7 @@ from app.models import (
 )
 from app.security.cipher import decrypt_json, encrypt_json
 from app.services import vinculo_saude
+from app.services.anuncios_inativos import chaves_excluidas
 from app.services.anuncios_variacoes import (
     ColetorVariacoes,
     coletor_de_leitura,
@@ -48,7 +49,7 @@ from app.services.marketplaces.magalu import MagaluClient
 from app.services.marketplaces.ml import MercadoLivreClient
 from app.services.marketplaces.shopee import ShopeeClient
 from app.services.marketplaces.temu import TemuClient
-from app.services.marketplaces.tiktok import TikTokClient
+from app.services.marketplaces.tiktok import TikTokClient, _tiktok_status_to_listing
 from app.services.vinculo_manual import chaves_desfeitas, eh_manual
 
 logger = structlog.get_logger()
@@ -398,6 +399,7 @@ async def _link_tiktok_integration(
         existing_by_key[(link.external_id or "", link.variation_id or "")] = link
     # M-158: chaves desfeitas à mão nesta conta (o automático não as refaz).
     desfeitos = await chaves_desfeitas(session, integ.id)
+    excluidos = await chaves_excluidas(session, integ.id)
 
     creds = decrypt_json(integ.credentials) if integ.credentials else {}
 
@@ -538,6 +540,10 @@ async def _link_tiktok_integration(
                 if key in desfeitos:
                     # M-158: desfeito à mão — só volta se alguém escolher o produto.
                     desfeito_a_mao += 1
+                    continue
+                if await excluidos.pular(product_id, _tiktok_status_to_listing(tp.get("status"))):
+                    # M-465: inativo apagado da base — só volta vivo na loja.
+                    mortos_nao_criados += 1
                     continue
                 if _morto_pelo_status(IntegrationPlatform.TIKTOK, tp.get("status")):
                     mortos_nao_criados += 1
@@ -803,6 +809,7 @@ async def _link_via_listings(
                 existing_keys.add((base, model))
     # M-158: chaves desfeitas à mão nesta conta (o automático não as refaz).
     desfeitos = await chaves_desfeitas(session, integ.id)
+    excluidos = await chaves_excluidas(session, integ.id)
 
     pending: list[ProductLink] = []
     created = 0
@@ -930,6 +937,10 @@ async def _link_via_listings(
             if key in desfeitos:
                 # M-158: desfeito à mão — só volta se alguém escolher o produto.
                 desfeito_a_mao += 1
+                continue
+            if await excluidos.pular(external_id, listing.get("status")):
+                # M-465: inativo apagado da base — só volta vivo na loja.
+                mortos_nao_criados += 1
                 continue
             if _morto_pelo_status(platform, listing.get("status")):
                 # Anúncio já encerrado no marketplace: não vira vínculo novo.
@@ -1095,6 +1106,7 @@ async def _link_amazon_integration(
         existing_by_key[(link.external_id or "", link.variation_id or "")] = link
     # M-158: chaves desfeitas à mão nesta conta (o automático não as refaz).
     desfeitos = await chaves_desfeitas(session, integ.id)
+    excluidos = await chaves_excluidas(session, integ.id)
 
     pending: list[ProductLink] = []
     created = 0
@@ -1166,6 +1178,10 @@ async def _link_amazon_integration(
             if key in desfeitos:
                 # M-158: desfeito à mão — só volta se alguém escolher o produto.
                 desfeito_a_mao += 1
+                continue
+            if await excluidos.pular(external_id, listing.get("status")):
+                # M-465: inativo apagado da base — só volta vivo na loja.
+                mortos_nao_criados += 1
                 continue
             # A Amazon não tem status de morto na tabela (inativo é sem
             # estoque); fica a mesma regra das outras para quando tiver.
