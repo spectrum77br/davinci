@@ -13,7 +13,7 @@ services/prioridade_regras_robo) e quem troca é `produto_regras.prioridade_esto
   fora (o menu do cadastro), a leitura usa a nova e tira a repetida; sem ela, a geral é vazia.
 * AS ESPECÍFICAS: dias (0 = segunda), das/às (hora de São Paulo; as duas pontas contam) e uma tag.
   Duas do mesmo número nunca se cruzam.
-* AS OPÇÕES: as tags de venda (services/produto_prioridade.tags_de_venda) em que o número existe
+* AS OPÇÕES: as tags (services/produto_prioridade.tags_de_prioridade) em que o número existe
   simples e ativo, A–Z, com o disponível do DaVinci. A guardada que ficou de fora (inativada, tag
   que saiu do cadastro) continua, com `ativo` false, só para tirar.
 * A GRAVAÇÃO (`gravar`): tudo ou nada, só a linha que mudou (a regra que não mudou e a tag que já
@@ -187,7 +187,7 @@ def numero_do(sku: str, tags: Sequence[str]) -> Numero | None:
 
 
 def _sem_outra_tag(ativas: dict[str, int], regras: Regras) -> bool:
-    """Menos de duas tags de venda e nada guardado (mala, eletro, sem tag, .us)."""
+    """Menos de duas tags de prioridade e nada guardado (mala, eletro, sem tag, .us)."""
     return len(ativas) < 2 and not regras.tags
 
 
@@ -199,7 +199,7 @@ async def ler(session: AsyncSession, numero: Numero, tags: Sequence[str], *, adm
         )
     ).scalar_one_or_none()
     regras = _de_linhas(primeira, await _linhas(session, numero.base))
-    ativas = await pprio.disponivel_por_tag(session, numero.base, pprio.tags_de_venda(tags))
+    ativas = await pprio.disponivel_por_tag(session, numero.base, pprio.tags_de_prioridade(tags))
     fora = _sem_outra_tag(ativas, regras)
     motivo = (
         MOTIVO_KIT
@@ -358,14 +358,14 @@ async def gravar(
     atuais = _de_linhas(primeira, linhas)
     if versao != atuais.versao():
         raise RegrasMudaramError
-    vendas = pprio.tags_de_venda(tags)
-    ativas = await pprio.disponivel_por_tag(session, numero.base, vendas)
+    destinos = pprio.tags_de_prioridade(tags)
+    ativas = await pprio.disponivel_por_tag(session, numero.base, destinos)
     if _sem_outra_tag(ativas, atuais):
         raise PrioridadeRecusadaError(pprio.CODE_FORA, pprio.MSG_FORA)
 
     def conferir(tag: str) -> None:
-        """Tag de venda com o número simples e ativo nela."""
-        pprio.exigir_tag_de_venda(tag, vendas)
+        """Tag de prioridade com o número simples e ativo nela."""
+        pprio.exigir_tag_de_venda(tag, destinos)
         pprio.exigir_ativo(numero.base + tag, tag in ativas)
 
     nova_geral = _geral_pedida(geral)

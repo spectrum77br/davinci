@@ -29,7 +29,7 @@ linha → departamento) serve o Resumo e a lista (`mapa_das_linhas`).
 
 O item que decide é o APARELHO Uranyx da garantia (`item_principal`): uma
 garantia conta uma vez só. O SKU vale sem o LOTE de estoque (`dg053.sp+a001.sp`
-→ `dg053`), pela regra do sistema (`estoque_familia.lote_de`: só as tags de
+→ `dg053`), pela regra do sistema (`estoque_familia.lote_do_pedido`: só as tags de
 lote; número e "4l" não são lote — `uaf001m1.110` e `uaf001m1.220` são
 produtos diferentes).
 
@@ -72,7 +72,7 @@ from app.models.refund import Refund
 from app.models.segment import Segment
 from app.services import garantia as svc
 from app.services.categorias_ordem import ordenar_categorias
-from app.services.estoque_familia import lote_de
+from app.services.estoque_familia import lote_do_pedido
 
 # Os departamentos (04/11/2026: "celular, mala e eletro"). A ordem DESTE dict
 # é o desempate da linha que divide as vendas entre dois departamentos (veja
@@ -682,7 +682,7 @@ def produto_base(sku: str | None) -> str:
     """A 1ª peça sem o lote de estoque: `dg053.sp+a001.sp` → `dg053`;
     `uaf001m1.110` → `uaf001m1.110` (voltagem não é lote). PURA."""
     peca = (sku or "").strip().lower().split("+", 1)[0]
-    lote = lote_de(peca)
+    lote = lote_do_pedido(peca)
     return peca[: -(len(lote) + 1)] if lote else peca
 
 

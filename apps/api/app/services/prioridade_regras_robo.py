@@ -145,13 +145,25 @@ async def decidir(
             tags[cod] = tentativas(base, regras.get(base, Regras()), entrada, ativas)
 
     if estoque_unico and len(itens) > 1:
-        plano = await _estoque_so(client, cache, itens, tags, existentes, reserva, chegada)
+        # M-463: como na conta de hoje, o item com o .dv em 1º vai para lá sozinho, se houver peça;
+        # sem ela, vale a tag seguinte dele.
+        juntos = []
+        for item in itens:
+            if next(iter(tags[item[0]]), None) == "dv":
+                if await prio._cobertura(client, cache, [item], "dv", reserva):
+                    continue
+                del tags[item[0]]["dv"]
+            juntos.append(item)
+        deles = {item[0]: tags[item[0]] for item in juntos}
+        plano = None
+        if len(juntos) > 1:
+            plano = await _estoque_so(client, cache, juntos, deles, existentes, reserva, chegada)
         if plano is not None:
             alvos = {t["antigo"]: t["alvo"] for t in plano["trocas"]}
             unico = plano["estoque"]
-            for cod, regra in tags.items():
+            for cod, regra in deles.items():
                 destinos[cod] = Destino(alvos.get(cod, cod), regra.get(unico, SEM_REGRA), unico)
-            return destinos
+            itens = [item for item in itens if item not in juntos]
 
     # Item a item: a primeira tag das regras com saldo para a quantidade inteira; sem nenhuma, a
     # atual e as irmãs, como hoje. Cada tag precisa cobrir também o que os itens anteriores do
@@ -186,7 +198,7 @@ async def _estoque_so(
     (o estoque em que já está, o que tem mais peça). None: item a item."""
     atuais = set(chegada) or {tag for _cod, _base, tag, _qtd in itens}
     for nivel in zip_longest(*tags.values()):
-        votos = Counter(t for t in nivel if t)
+        votos = Counter(t for t in nivel if t in LOTES_DE_VENDA)
         for n in sorted(set(votos.values()), reverse=True):
             viaveis = [
                 plano
@@ -494,7 +506,7 @@ async def observar(vistos: list[tuple]) -> None:
             ),
             key=lambda p: entradas[p.bling_id].vez,
         )
-        codigos = list(dict.fromkeys(c for p in na_vez for c in _codigos(p.itens)))
+        codigos = list(dict.fromkeys(c for p in na_vez for c in _codigos(p.itens, regras)))
         ativos, existentes = await _ativos(session, codigos)
         ativas = await _simples_ativas(session, regras)
         chegaram = await _chegaram(session, [p for p in pedidos if p.bling_id in pelas_regras])
@@ -589,7 +601,7 @@ async def _conta_de_hoje(
     Nada é trocado: no log dela, o pedido sai marcado."""
     trocas = await prio._decidir_pedido(
         None,
-        {c: copia[c] for c in _codigos(p.itens)},
+        {c: copia[c] for c in _codigos(p.itens, regras)},
         numero=f"{p.numero} (só a conta)",
         qtd_por_codigo=p.itens,
         mapa={b: r.geral[0][1:] for b, r in regras.items() if r.geral},
@@ -614,13 +626,15 @@ async def _tabelas_no_banco(session: AsyncSession) -> bool:
     return None not in (await session.execute(select(*map(func.to_regclass, nomes)))).one()
 
 
-def _codigos(itens: Collection[str]) -> list[str]:
-    """Os códigos de que a conta pode precisar: cada item nas tags de venda e, no kit, as peças."""
+def _codigos(itens: Collection[str], regras: Mapping[str, Regras]) -> list[str]:
+    """Os códigos de que a conta pode precisar: cada item nas tags de venda e nas das regras dele e,
+    no kit, as peças."""
     codigos: list[str] = []
     for cod in itens:
         info = prio.analisa_codigo(cod)
         if info is not None and info[1] in LOTES_DE_VENDA:
-            for lote in sorted(LOTES_DE_VENDA):
+            das_regras = {tag[1:] for tag in regras.get(info[0], Regras()).tags}
+            for lote in sorted(LOTES_DE_VENDA | das_regras):
                 alvo = prio._chave(prio.sku_alvo(cod, info[1], lote))
                 codigos += [alvo, *alvo.split("+")]
     return codigos
@@ -712,7 +726,7 @@ def _linhas(
         return ", ".join(dict.fromkeys(valores))
 
     def tags(codigos: Iterable[str]) -> str:
-        return junto(info[1] for c in codigos if (info := prio.analisa_codigo(c)))
+        return junto(info[1] for c in codigos if (info := prio.onde_ficou(c)))
 
     return [
         {

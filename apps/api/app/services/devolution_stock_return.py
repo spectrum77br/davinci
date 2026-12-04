@@ -333,7 +333,7 @@ def _sku_base(sku: str) -> str:
     `x001.sp` → `x001`; `x001` → `x001`."""
     if "." in sku:
         head, tail = sku.rsplit(".", 1)
-        if tail.lower() in _SUFFIX_TAGS:
+        if tail.lower() in (*_SUFFIX_TAGS, "dv"):  # dv: a prioridade pode ter trocado (M-463)
             return head
     return sku
 

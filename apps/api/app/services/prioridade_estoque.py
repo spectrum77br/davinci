@@ -259,11 +259,11 @@ def _tag_de(pedaco: str) -> str | None:
 def _base_de(pedaco: str) -> str:
     """Pedaço sem o sufixo de tag, lowercase (dg053.CI → dg053)."""
     p = pedaco.strip().lower()
-    tag = _tag_de(p)
+    tag = estoque_familia.lote_do_pedido(p)
     return p[: -(len(tag) + 1)] if tag else p
 
 
-def analisa_codigo(codigo: str | None) -> tuple[str, str] | None:
+def analisa_codigo(codigo: str | None, lote=_tag_de) -> tuple[str, str] | None:
     """(base_para_lookup, tag_atual) do SKU do item, ou None se não dá pra
     trocar: sem sufixo de tag, kit com tags misturadas (conservador) ou
     SKU fake."""
@@ -271,12 +271,18 @@ def analisa_codigo(codigo: str | None) -> tuple[str, str] | None:
     if not low or low.startswith("fake."):
         return None
     pedacos = [p.strip() for p in low.split("+") if p.strip()]
-    tags = {t for t in (_tag_de(p) for p in pedacos) if t}
+    tags = {t for t in (lote(p) for p in pedacos) if t}
     if len(tags) != 1:
         return None
     tag = next(iter(tags))
-    base = next(_base_de(p) for p in pedacos if _tag_de(p))
+    base = next(_base_de(p) for p in pedacos if lote(p))
     return base, tag
+
+
+def onde_ficou(codigo: str | None) -> tuple[str, str] | None:
+    """`analisa_codigo` que também lê o .dv, para onde a prioridade pode ter levado o item (M-463).
+    Só para dizer onde ele está: o que já está no .dv o robô não tira de lá."""
+    return analisa_codigo(codigo) or analisa_codigo(codigo, estoque_familia.lote_do_pedido)
 
 
 def sku_alvo(codigo: str, tag_atual: str, prioridade: str) -> str:
@@ -491,6 +497,14 @@ async def _plano_estoque_unico(
         return None
 
     prios = {cod: mapa.get(base) for cod, base, _t, _q in itens}
+    # M-463: o item com peça no .dv vai para lá sozinho (a regra item a item) e o resto fica num
+    # estoque só; sem peça no .dv, é como se o produto não tivesse prioridade.
+    for item in [i for i in itens if prios[i[0]] == "dv"]:
+        if await _cobertura(client, cache, [item], "dv", reserva):
+            itens.remove(item)
+        prios[item[0]] = None
+    if len(itens) < 2:
+        return None
     if any(p and p not in estoque_familia.LOTES_DE_VENDA for p in prios.values()):
         # Prioridade em CD/usado: fora do que esta regra sabe decidir.
         return None
@@ -573,8 +587,8 @@ async def _mapa_prioridades(session: AsyncSession) -> dict[str, str]:
     desmarcou (NULL), não troca mais. A coluna antiga da Tabela de Preços
     (`pricing_products.prioridade_estoque`) NÃO é lida, nem de reserva.
     Conflito não existe mais (uma linha por número). `.us` e `.cd` nunca são
-    prioridade: o banco só aceita ci/pi/ra/sa/sp (CHECK da 0551) e o filtro
-    por LOTES_DE_VENDA abaixo segura qualquer outra coisa.
+    prioridade: o banco só aceita ci/dv/pi/ra/sa/sp (CHECK da 0569; o .dv é da
+    M-463) e o filtro por LOTES_DE_PRIORIDADE abaixo segura qualquer outra coisa.
 
     Revisão da M-293 (02/12/2026): a leitura vai num SAVEPOINT. Se o banco
     recusar (a coluna da 0551 ainda não existe — migração que falhou calada
@@ -601,7 +615,7 @@ async def _mapa_prioridades(session: AsyncSession) -> dict[str, str]:
     for base, prio in rows:
         chave = (base or "").strip().lower()
         tag = (prio or "").strip().lower()
-        if chave and "+" not in chave and tag in estoque_familia.LOTES_DE_VENDA:
+        if chave and "+" not in chave and tag in estoque_familia.LOTES_DE_PRIORIDADE:
             mapa[chave] = tag
     return mapa
 
@@ -1095,7 +1109,9 @@ def _n(valor: float | None) -> str:
     return str(int(valor)) if float(valor).is_integer() else f"{valor:g}"
 
 
-async def _decidir_flex(client, cache: dict, *, qtd_por_codigo: dict[str, int]) -> dict:
+async def _decidir_flex(
+    client, cache: dict, *, qtd_por_codigo: dict[str, int], mapa: dict[str, str] | None = None
+) -> dict:
     """Planeja o pedido Flex (sem PUT): TODOS os itens com lote vão para o .sp,
     ou nenhum vai.
 
@@ -1108,7 +1124,8 @@ async def _decidir_flex(client, cache: dict, *, qtd_por_codigo: dict[str, int]) 
 
     Cada item:
       * sem lote no SKU (malas `b…`, eletro `u…`) ou `fake.`: não existe .sp
-        para ele — fica como está e não decide;
+        para ele — fica como está e não decide (M-463: levado ao .dv pela
+        prioridade do número, no `mapa`, é falta);
       * lote fora dos de venda (`.us` usado, `.cd`) ou kit com lotes
         misturados: falta. `sku_alvo` viraria o usado em novo (a017.us →
         a017.sp) — é o filtro por LOTES_DE_VENDA que a análise pede;
@@ -1134,6 +1151,10 @@ async def _decidir_flex(client, cache: dict, *, qtd_por_codigo: dict[str, int]) 
                 itens.append((cod, low, achado[0], int(qtd)))
             continue
         if low.startswith("fake.") or not any(_tag_de(p) for p in pedacos):
+            if (info := onde_ficou(low)) and (mapa or {}).get(info[0]) == info[1]:
+                faltas.append(
+                    f"{cod}: o lote .{info[1]} não tem .{_lote_flex()} equivalente — trocar à mão"
+                )
             continue
         info = analisa_codigo(cod)
         if info is None:
@@ -1359,7 +1380,7 @@ def tag_da_prioridade(troca: dict, mapa: dict[str, str], *, flex: bool) -> str |
     qualquer regra do número, a específica ou as da geral. PURA."""
     if flex or troca.get("flex"):
         return None
-    antes, depois = analisa_codigo(troca.get("antigo")), analisa_codigo(troca.get("alvo"))
+    antes, depois = analisa_codigo(troca.get("antigo")), onde_ficou(troca.get("alvo"))
     if antes is None or depois is None:
         return None
     if "regra" in troca:
@@ -1629,7 +1650,7 @@ async def _aplicar_prioridade_estoque(
         faltas_flex: list[str] = []
         try:
             if tag_do_pedido.get(numero, da_rodada) is None:
-                raise _ConsultaFalhouError("códigos sem tag do .cd")
+                raise _ConsultaFalhouError("códigos sem tag no Flex")
             if pf is not None and numero in flex_na_fila and not all(
                 flex_envio.item_no_sp(c) for c in qtd_por_codigo
             ):
@@ -1643,7 +1664,7 @@ async def _aplicar_prioridade_estoque(
                 # Pedido Flex: o mapa, o estoque único e os irmãos não entram.
                 summary["flex_pedidos"] = summary.get("flex_pedidos", 0) + 1
                 plano_flex = await _decidir_flex(
-                    client, alvo_cache, qtd_por_codigo=qtd_por_codigo
+                    client, alvo_cache, qtd_por_codigo=qtd_por_codigo, mapa=mapa
                 )
                 faltas_flex = plano_flex["faltas"]
                 trocas = plano_flex["trocas"]

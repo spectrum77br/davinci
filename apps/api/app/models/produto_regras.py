@@ -98,6 +98,7 @@ se o número existe ativo na tag escolhida é a rota (services/produto_prioridad
 (02/12/2026): é ela que o robô da prioridade lê para trocar o item do pedido Em aberto
 (services/prioridade_estoque._mapa_prioridades, só as preenchidas e sem "+"); a da linha da Tabela
 de Preços (`pricing_products.prioridade_estoque`) ficou parada e não vale mais.
+M-463 (04/12/2026, migration 0569): o banco aceita também o dv (LOTES_DE_PRIORIDADE).
 
 M-356 (03/12/2026, migration 0555): `produto_prioridade_regras`, as regras de prioridade do produto
 (a geral, com a ordem das tags, e as específicas por dia e horário), e `prioridade_regras_registro`,
@@ -176,12 +177,12 @@ MODELO_MAX = 120
 PRODUTO_MODELO_FABRICANTE_MAX = 60
 # M-452 (migration 0565): o link de Vídeos medidas, sem contar os espaços das pontas.
 VIDEOS_MEDIDAS_URL_MAX = 500
-# M-292 (migration 0551): a Prioridade de estoque, a tag de venda sem o ponto. FIXOS: a migration
-# 0551 escreve o mesmo tamanho e o mesmo CHECK (as tags são os LOTES_DE_VENDA de
-# services/estoque_familia, em ordem A–Z; o teste confere).
+# M-292 (migration 0551): a Prioridade de estoque, a tag de venda sem o ponto. M-463 (0569): e o dv.
+# FIXOS: a 0551 escreve o mesmo tamanho e a 0569 o mesmo CHECK (as tags são os LOTES_DE_PRIORIDADE
+# de services/estoque_familia, em ordem A–Z; o teste confere).
 PRIORIDADE_ESTOQUE_MAX = 2
-PRIORIDADE_ESTOQUE_TAGS = ("ci", "pi", "ra", "sa", "sp")
-CHECK_PRIORIDADE_ESTOQUE = "prioridade_estoque IN ('ci', 'pi', 'ra', 'sa', 'sp')"
+PRIORIDADE_ESTOQUE_TAGS = ("ci", "dv", "pi", "ra", "sa", "sp")
+CHECK_PRIORIDADE_ESTOQUE = "prioridade_estoque IN ('ci', 'dv', 'pi', 'ra', 'sa', 'sp')"
 # M-186 (migration 0533): o EAN digitado, só algarismos (8, 12, 13 ou 14; GTIN-8/12/13/14). A rota
 # confere o dígito verificador; o CHECK só garante o formato. FIXO: a migration 0533 escreve o mesmo
 # texto.
@@ -395,12 +396,12 @@ class ProdutoRegraCondicao(Base):
 
 
 # M-356 (migration 0555): as regras de prioridade por produto. FIXOS: a migration 0555 escreve os
-# mesmos textos (as tags são as de PRIORIDADE_ESTOQUE_TAGS; o teste confere).
+# mesmos textos, e a 0569 o das tags (as de PRIORIDADE_ESTOQUE_TAGS; o teste confere).
 PRIORIDADE_REGRA_GERAL = "geral"
 PRIORIDADE_REGRA_ESPECIFICA = "especifica"
 CHECK_PRIORIDADE_REGRA_TIPO = "tipo IN ('geral', 'especifica')"
 CHECK_PRIORIDADE_REGRA_TAGS = (
-    "cardinality(tags) >= 1 AND tags <@ ARRAY['ci', 'pi', 'ra', 'sa', 'sp']::text[]"
+    "cardinality(tags) >= 1 AND tags <@ ARRAY['ci', 'dv', 'pi', 'ra', 'sa', 'sp']::text[]"
 )
 # A geral não tem dia nem hora; a específica tem os três e uma tag só.
 CHECK_PRIORIDADE_REGRA_FORMA = (

@@ -20,6 +20,7 @@ from alembic.operations import Operations
 from sqlalchemy import delete, event, func, select, text, update
 from structlog.testing import capture_logs
 
+from app import redis_client
 from app.config import get_settings
 from app.models import (
     Alert,
@@ -46,6 +47,7 @@ from app.services import (
 )
 from app.services import prioridade_estoque as prio
 from tests.test_flex_deteccao import _loja_ml_com_pedido_flex
+from tests.test_flex_tag_ativo_m370 import _Redis
 from tests.test_flex_tag_conta_m365 import SBC, Cenario, c  # noqa: F401 — c é a fixture
 from tests.test_prioridade_flex import BlingComReserva
 
@@ -139,6 +141,7 @@ async def mesa(c, db, monkeypatch):  # noqa: F811
         return bling
 
     monkeypatch.setattr(nf_emissao_gerar, "_bling_client_opt", cliente)
+    monkeypatch.setattr(redis_client, "redis", _Redis())
     _mapa(monkeypatch, {})
     flex_local.limpar_cache()
     yield Mesa(c, db, bling)
@@ -560,10 +563,10 @@ async def test_sem_os_codigos_do_cd_o_pedido_espera(mesa, monkeypatch):
     await mesa.vender("1002", "lojapi", "dg010.sp")
     await mesa.ler()
 
-    async def nenhum(kits=None):
+    async def nenhum(lote, kits=None):
         return (frozenset(), frozenset()), False
 
-    monkeypatch.setattr(flex_tag_em_uso, "_ler_codigos_do_cd", nenhum)
+    monkeypatch.setattr(flex_tag_em_uso, "_ler_codigos_sem_tag", nenhum)
     resumo = await mesa.rodada(ler=False)
     assert resumo["adiados"] == ["1001"] and resumo["consulta_falhou"] == 1
     assert mesa.bling.puts == [("1002", ["dg010.pi"])]

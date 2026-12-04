@@ -31,6 +31,7 @@ from app.models import (
     StoreInfoFlex,
 )
 from app.services import alerts, flex_config, flex_local, flex_motor, flex_tag_conta
+from app.services.estoque_familia import LOTES_DE_VENDA
 from app.services.flex_local import LocalFlex, TagDaConta, TagsEmUso
 from app.services.flex_tag_conta import TAG_DO_CODIGO_SEM_TAG, ContaTag, SemTag
 from app.services.sku_tag_envio import tags_de_envio
@@ -38,8 +39,8 @@ from app.services.store_info_flex import ROTULOS, tabela_no_ar, tags_das_contas
 
 logger = structlog.get_logger()
 
-# Quanto vale a última leitura boa dos códigos do .cd (`_ler_codigos_do_cd`).
-_CODIGOS_DO_CD_VALEM = timedelta(days=7)
+# Quanto vale a última leitura boa dos códigos sem tag (`_ler_codigos_sem_tag`).
+_CODIGOS_VALEM = timedelta(days=7)
 
 _ENTRADA = "antes: None"  # o fim do motivo da linha de `flex_log` em que a conta entrou em uso
 
@@ -263,19 +264,19 @@ async def da_rodada(
             logger.warning("flex_tag_em_uso_nao_acertou", erro=str(exc)[:200])
             em_uso = replace(em_uso, so_desligam=frozenset(em_uso.contas))
             onde, falhou = set(), True
-    do_cd = {i for i, t in em_uso.contas.items() if f".{t.lote}" == TAG_DO_CODIGO_SEM_TAG}
-    if do_cd:
-        (sem_tag, sem_composicao), leu = await _ler_codigos_do_cd()
+    for lote in sorted({t.lote for t in em_uso.contas.values()} - LOTES_DE_VENDA):
+        da_tag = {i for i, t in em_uso.contas.items() if t.lote == lote}
+        (sem_tag, sem_composicao), leu = await _ler_codigos_sem_tag(lote)
         com_codigos = {
             i: replace(em_uso.contas[i], sem_tag=sem_tag, sem_composicao=sem_composicao)
-            for i in do_cd
+            for i in da_tag
         }
         em_uso = replace(em_uso, contas={**em_uso.contas, **com_codigos})
         if not leu:
-            em_uso = replace(em_uso, so_desligam=em_uso.so_desligam | do_cd)
-            onde.add("contas em .cd")
-        if not sem_tag:  # sem eles, quase toda mala do .cd pareceria fora da tag
-            contas = frozenset(contas) - do_cd
+            em_uso = replace(em_uso, so_desligam=em_uso.so_desligam | da_tag)
+            onde.add(f"contas em .{lote}")
+        if not (leu or sem_tag):  # sem eles, quase toda mala do .cd pareceria fora da tag
+            contas = frozenset(contas) - da_tag
     if not em_uso.contas:
         contas = frozenset()
     if falhou or onde or not em_uso.contas:
@@ -317,26 +318,27 @@ async def _acertar(session: AsyncSession, local: LocalFlex) -> set[UUID]:
     return nao_lidas
 
 
-async def _ler_codigos_do_cd(kits: bool | None = None) -> tuple[SemTag, bool]:
-    """Os códigos sem tag que são o próprio produto no .cd, e se deu para ler agora; senão, os da
-    última rodada, que o Redis guarda (o worker reinicia a cada publicação). Nenhum, ou metade dos
-    de antes, não é mudança: é leitura que falhou, a não ser que dure `_CODIGOS_DO_CD_VALEM`.
-    `kits`: com eles (o padrão é a chave "Kits entram")."""
+async def _ler_codigos_sem_tag(lote: str, kits: bool | None = None) -> tuple[SemTag, bool]:
+    """Os códigos sem tag que são o próprio produto no lote (.cd, .dv), e se deu para ler agora;
+    senão, os da última rodada, que o Redis guarda (o worker reinicia a cada publicação). No .cd,
+    nenhum, ou metade dos de antes, não é mudança: é leitura que falhou, a não ser que dure
+    `_CODIGOS_VALEM`. `kits`: com eles (o padrão é a chave "Kits entram")."""
     kits = flex_config.kits() if kits is None else kits
-    chave = f"flex:codigos_do_cd:{'com' if kits else 'sem'}_kits"
+    da_tag = f".{lote}"
+    chave = f"flex:codigos_do_{lote}:{'com' if kits else 'sem'}_kits"
     antes: SemTag = frozenset(), frozenset()
     try:
         if guardados := await redis_client.redis.get(chave):
             sem_tag, sem_composicao = json.loads(guardados)
             antes = frozenset(sem_tag), frozenset(sem_composicao)
         async with session_scope() as s:
-            lidos = await flex_tag_conta._sem_tag(s, kits=kits)
-        if len(lidos[0]) * 2 > len(antes[0]):
+            lidos = await flex_tag_conta._sem_tag(s, kits=kits, da_tag=da_tag)
+        if da_tag != TAG_DO_CODIGO_SEM_TAG or len(lidos[0]) * 2 > len(antes[0]):
             guardar = json.dumps([sorted(codigos) for codigos in lidos])
-            await redis_client.redis.set(chave, guardar, ex=_CODIGOS_DO_CD_VALEM)
+            await redis_client.redis.set(chave, guardar, ex=_CODIGOS_VALEM)
             return lidos, True
     except Exception as exc:  # noqa: BLE001 — valem os da última rodada
-        logger.warning("flex_tag_em_uso_codigos_do_cd", erro=str(exc)[:200])
+        logger.warning("flex_tag_em_uso_codigos_sem_tag", lote=lote, erro=str(exc)[:200])
     return antes, False
 
 

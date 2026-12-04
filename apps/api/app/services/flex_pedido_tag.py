@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import BlingOrder, FlexPedido, ProdutoCadastro
 from app.models.produto_cadastro import ProdutoTagCidade
 from app.services import flex_config, flex_local
+from app.services.estoque_familia import LOTES_DE_VENDA
 from app.services.flex_local import TagDaConta
 from app.services.sku_tag_envio import tags_de_envio
 
@@ -144,7 +145,8 @@ async def saidas(
 
 async def tags(session: AsyncSession, lotes: Collection[str]) -> dict[str, TagDaConta | None]:
     """Cada tag gravada, no lugar do local de saída (`flex_local`): a cidade para os textos e, na
-    .cd, os códigos sem tag que já são o produto dela. None = não deu para ler esses códigos."""
+    .cd e na .dv, os códigos sem tag que já são o produto dela. None = não deu para ler esses
+    códigos."""
     if not lotes:
         return {}
     from app.services import flex_tag_em_uso  # importa o robô do Flex, que importa quem chama
@@ -154,10 +156,10 @@ async def tags(session: AsyncSession, lotes: Collection[str]) -> dict[str, TagDa
     out: dict[str, TagDaConta | None] = {
         lote: TagDaConta(onde.get(lote) or f".{lote}", lote, contas=em_uso) for lote in lotes
     }
-    do_cd = flex_tag_em_uso.TAG_DO_CODIGO_SEM_TAG.lstrip(".")
-    if tag := out.get(do_cd):
-        (sem_tag, _), _ = await flex_tag_em_uso._ler_codigos_do_cd(kits=True)
-        out[do_cd] = replace(tag, sem_tag=sem_tag) if sem_tag else None
+    for lote, tag in out.items():
+        if tag and lote not in LOTES_DE_VENDA:
+            (sem_tag, _), leu = await flex_tag_em_uso._ler_codigos_sem_tag(lote, kits=True)
+            out[lote] = replace(tag, sem_tag=sem_tag) if leu or sem_tag else None
     return out
 
 

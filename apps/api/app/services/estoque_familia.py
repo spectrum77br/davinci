@@ -30,6 +30,9 @@ from app.services.sku_tags import SUFFIX_TAGS
 
 # Só estes lotes entram na conta do que é publicado.
 LOTES_DE_VENDA = frozenset({"ci", "ra", "sa", "pi", "sp"})
+# M-463: para onde a prioridade pode levar o item do pedido. O .dv só vale quando a pessoa o escolhe
+# no produto e fica FORA da conta dos anúncios.
+LOTES_DE_PRIORIDADE = LOTES_DE_VENDA | {"dv"}
 
 
 def lote_de(pedaco: str) -> str | None:
@@ -42,6 +45,16 @@ def lote_de(pedaco: str) -> str | None:
         return None
     tail = pedaco.rsplit(".", 1)[1].strip().lower()
     return tail if tail in SUFFIX_TAGS else None
+
+
+def lote_do_pedido(pedaco: str) -> str | None:
+    """`lote_de` do código que está num PEDIDO, que a prioridade pode ter levado ao .dv (M-463)."""
+    return lote_de(pedaco) or ("dv" if pedaco.strip().lower().endswith(".dv") else None)
+
+
+def familia_do_pedido(sku: str | None) -> str | None:
+    """`chave_familia` do código que está num PEDIDO: no .dv, a mesma de qualquer outro lote."""
+    return chave_familia(sku) or chave_familia((sku or "").lower().replace(".dv", ".sp"))
 
 
 def familia_ligada(sku: str | None) -> bool:

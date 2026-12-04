@@ -818,11 +818,11 @@ def _pecas_do_sku(sku: str) -> list[str]:
 
 
 def _candidatos_da_peca(peca: str) -> list[str]:
-    """A peça e, se ela termina num lote (.ci/.pi/.ra/.sa/.sp/.us/.cd), a peça
+    """A peça e, se ela termina num lote (.ci/.dv/.pi/.ra/.sa/.sp/.us/.cd), a peça
     sem ele."""
-    from app.services.estoque_familia import lote_de
+    from app.services.estoque_familia import lote_do_pedido
 
-    if lote_de(peca):
+    if lote_do_pedido(peca):
         return [peca, peca.rsplit(".", 1)[0]]
     return [peca]
 

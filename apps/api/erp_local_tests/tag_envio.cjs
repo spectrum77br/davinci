@@ -129,3 +129,8 @@ test('M-463: a tag written in capitals in Cadastros (.DV) filters the code witho
  assert.equal(passam(['.CD','.sp','__sem']),'z0218');
  assert.equal(passam(['.DV','.sp','__sem']),'b025.12');
 });
+
+test('M-463: the filter of Prioridade offers .dv when the Estoque has a code in it',async()=>{
+ const e=await setup([produto('dg010.ci',5),produto('dg010.dv',1),produto('a1.cd',3)]);
+ assert.equal(e.erp('p2PrioridadeOptions().map(([v])=>v).filter(v=>v.startsWith(".")).join()'),'.ci,.dv');
+});

@@ -26,7 +26,7 @@ from app.models import (
 )
 from app.security.cipher import decrypt_json, encrypt_json
 from app.services.bling_situacoes import SITUACAO_CANCELADO
-from app.services.estoque_familia import chave_familia
+from app.services.estoque_familia import familia_do_pedido
 from app.services.marketplaces.amazon import AmazonClient
 from app.services.marketplaces.factory import client_for
 from app.services.marketplaces.ml import MercadoLivreClient
@@ -1281,7 +1281,7 @@ def _ml_chaves_de_sku(skus: Iterable[str]) -> set[str]:
     duas linhas → Margem -38% e o robô reprovou um pedido de ~25%)."""
     chaves = {s.lower() for s in skus}
     for s in list(chaves):
-        familia = chave_familia(s)
+        familia = familia_do_pedido(s)
         if familia:
             chaves.add(familia)
     return chaves

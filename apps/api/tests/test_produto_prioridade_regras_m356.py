@@ -50,7 +50,7 @@ ROTA = "/api/produto-regras"
 TAGS = (".cd", ".ci", ".dv", ".pi", ".ra", ".sa", ".sp")
 SEMANA = [0, 1, 2, 3, 4]
 MSG_FORA = "Só produto simples com o mesmo número em outra tag."
-MSG_TAG = "Escolha uma tag de venda: .ci, .pi, .ra, .sa ou .sp."
+MSG_TAG = "Escolha uma tag de venda: .ci, .dv, .pi, .ra, .sa ou .sp."
 MSG_MUDARAM = "As regras mudaram. Confira e clique em Fechar de novo."
 _RAIZ = Path(__file__).resolve().parent.parent
 _MIGRATION = _RAIZ / "alembic" / "versions" / "0555_prioridade_regras.py"
@@ -630,7 +630,12 @@ async def test_0555_igual_ao_modelo_checks_e_desce(db: AsyncSession):
             for tabela in (mod.REGRAS, mod.REGISTRO):
                 novo = await _catalogo(db, rascunho, tabela)
                 assert novo["colunas"], tabela
-                assert novo == await _catalogo(db, do_modelo, tabela), tabela
+                # O 'dv' do modelo é da 0569 (M-463).
+                vivo = await _catalogo(db, do_modelo, tabela)
+                vivo["constraints"] = [
+                    (nome, regra.replace("'dv'::text, ", "")) for nome, regra in vivo["constraints"]
+                ]
+                assert novo == vivo, tabela
             if _volta == 0:
                 await _checks(db, f'"{rascunho}".{mod.REGRAS}')
             await (await db.connection()).run_sync(_rodar, "downgrade")

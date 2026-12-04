@@ -146,15 +146,15 @@ M-292 (02/12/2026, migration 0551): a PRIORIDADE DE ESTOQUE do produto (`priorid
 tag de venda sem o ponto), pela mesma chave sku_base (.sp gravada no a019.ci vale também no a019.pi
 e no a019.ra); as regras moram em services/produto_prioridade:
 - GET e resposta do PUT: `prioridade_estoque` ("sp"; null sem registro e no produto que já é da
-  tag) e `prioridade_opcoes` (as OUTRAS tags de venda em que o número existe simples e ativo, A–Z:
-  {tag, sku, estoque, ativo}; a guardada sem produto ativo vem com ativo false e estoque null, só
-  para desmarcar). Só produto simples com tag de venda no fim; no resto (kit, z2826, .us, .cd,
+  tag) e `prioridade_opcoes` (as OUTRAS tags de prioridade em que o número existe simples e ativo,
+  A–Z: {tag, sku, estoque, ativo}; a guardada sem produto ativo vem com ativo false e estoque null,
+  só para desmarcar). Só produto simples com tag de venda no fim; no resto (kit, z2826, .us, .cd,
   fora do cadastro), null e [].
 - PUT {prioridade_estoque}: "sp", ".sp" ou "SP" guardam "sp"; null ou "" tiram; só administrador,
   com Histórico, cria o registro como a Cor. Recusas 400, nada gravado: `prioridade_fora` ("Só
   produto simples com o mesmo número em outra tag."), `prioridade_tag_invalida` ("Escolha uma tag
-  de venda: .ci, .pi, .ra, .sa ou .sp."), `prioridade_tag_do_produto` ("Escolha uma tag diferente
-  da deste produto.") e `prioridade_sem_ativo` ("Não há dg054.ra ativo no Estoque.").
+  de venda: .ci, .dv, .pi, .ra, .sa ou .sp."), `prioridade_tag_do_produto` ("Escolha uma tag
+  diferente da deste produto.") e `prioridade_sem_ativo` ("Não há dg054.ra ativo no Estoque.").
 - POST /lista: `prioridade_estoque` de cada código pela mesma regra, e null no produto inativo.
 M-293 (02/12/2026): é ela que o robô da prioridade lê (services/prioridade_estoque): marcou, a
 rodada seguinte (a cada 2 min) troca os pedidos Em aberto dos últimos 7 dias; desmarcou, não troca

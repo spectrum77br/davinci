@@ -835,10 +835,10 @@ function p2PrioridadeDoNumero(p,propria){
  return todas.find(t=>t&&t!==P2_SEM_PRIORIDADE)||todas.find(Boolean)||propria;
 }
 // O filtro: "Com prioridade" e, dentro (recuo de 26px), as tags de venda (as de Cadastros › Tag de envio
-// que são de venda — .ci, .pi, .ra, .sa, .sp — e que algum produto da lista tem, mais alguma que a lista do
+// que a prioridade aceita — .ci, .dv, .pi, .ra, .sa, .sp — e que algum produto da lista tem, mais alguma que a lista do
 // DaVinci tenha devolvido), em A–Z; "Sem prioridade" (as linhas "—") sempre; "(em branco)" só se houver
 // produto sem resposta. "Com prioridade" marca ou desmarca todas as tags e fica marcada com uma marcada.
-const P2_PRIORIDADE_VENDA=['.ci','.pi','.ra','.sa','.sp'],P2_SEM_PRIORIDADE='—';
+const P2_PRIORIDADE_VENDA=['.ci','.dv','.pi','.ra','.sa','.sp'],P2_SEM_PRIORIDADE='—';
 function p2PrioridadeOptions(){
  const vistos=p2FilterValues('prioridade');
  return p2ValuesCache.prioridade_opcoes??=(()=>{

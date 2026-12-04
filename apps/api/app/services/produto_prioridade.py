@@ -11,6 +11,8 @@ para o número inteiro — .sp gravada no a019.ci vale também no a019.pi e no a
 * TAG DE VENDA = as tags da lista "Tag de envio" de Cadastros › Produtos (services/sku_tag_envio)
   cujo lote está em LOTES_DE_VENDA (services/estoque_familia: ci, pi, ra, sa, sp) — hoje .ci .pi .ra
   .sa .sp; o .cd fica fora (e o .us nem é tag de envio).
+* TAG DE PRIORIDADE (M-463, 04/12/2026) = as de venda e o .dv, que só entra como DESTINO: o dg010.ci
+  pode ir para o .dv; o dg010.dv não tem prioridade própria, como o .cd.
 * QUEM PODE TER: produto SIMPLES — código sem "+", no cadastro (`products`, sem contar a linha
   excluída, situação E) com formato S ou vazio (a convenção do Estoque,
   routers/estoque._active_simple_product_clauses: o formato vazio é o do produto recém-importado) —
@@ -20,7 +22,7 @@ para o número inteiro — .sp gravada no a019.ci vale também no a019.pi e no a
 * ATIVO = situação A ou vazia (02/12/2026): a mesma convenção do formato vazio acima e do Controle
   de Estoque — o produto que o Estoque mostra como ativo vale como ativo aqui também, nas opções,
   na conferência do PUT e na lista. Situação I (inativo) e E (excluído) não são ativos.
-* AS OPÇÕES: as OUTRAS tags de venda em que o número existe simples e ATIVO, A–Z:
+* AS OPÇÕES: as OUTRAS tags de prioridade em que o número existe simples e ATIVO, A–Z:
   {tag: ".sp", sku: "dg054.sp" (o código como está no cadastro), estoque: 155 (`products.stock`, o
   disponível do Estoque; 0 também aparece), ativo: true}. Sem diferenciar maiúscula; código repetido
   em `products` (dois donos, maiúscula diferente) sai uma vez só. A tag GUARDADA que ficou sem
@@ -31,9 +33,9 @@ para o número inteiro — .sp gravada no a019.ci vale também no a019.pi e no a
 * A GRAVAÇÃO (`conferir`, do PUT): "sp", ".sp" ou "SP" guardam "sp"; null ou "" tiram. Tag com 0 em
   estoque pode. Recusas (`PrioridadeRecusadaError`, a rota devolve 400 no formato `_erro` e nada é
   gravado), nesta ordem: produto fora da regra acima ("Só produto simples com o mesmo número em
-  outra tag.", também para null: no a019.cd o null apagaria a do a019.ci); não é tag de venda
-  ("Escolha uma tag de venda: .ci, .pi, .ra, .sa ou .sp."); a tag do próprio produto ("Escolha uma
-  tag diferente da deste produto."); sem produto simples e ativo nela ("Não há dg054.ra ativo no
+  outra tag.", também para null: no a019.cd o null apagaria a do a019.ci); não é tag de prioridade
+  ("Escolha uma tag de venda: .ci, .dv, .pi, .ra, .sa ou .sp."); a tag do próprio produto ("Escolha
+  uma tag diferente da deste produto."); sem produto simples e ativo nela ("Não há dg054.ra ativo no
   Estoque." — também a guardada que ficou inativa: ela só sai).
 * A LISTA (`da_lista`): o valor de cada código pela mesma regra, e null no produto que não está
   ativo; no máximo UMA leitura de `products` para a lista inteira (nenhuma quando nada está
@@ -64,7 +66,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Product
 from app.models.produto_regras import PRIORIDADE_ESTOQUE_TAGS
-from app.services.estoque_familia import LOTES_DE_VENDA
+from app.services.estoque_familia import LOTES_DE_PRIORIDADE, LOTES_DE_VENDA
 from app.services.sku_tag_envio import tag_do_sku, tags_de_envio
 
 MSG_FORA = "Só produto simples com o mesmo número em outra tag."
@@ -92,21 +94,22 @@ class PrioridadeRecusadaError(Exception):
 
 def tags_de_venda(tags: Iterable[str]) -> list[str]:
     """As tags de venda (com o ponto), A–Z: as da lista "Tag de envio" cujo lote está em
-    LOTES_DE_VENDA (e no CHECK do banco). Com a lista de hoje: .ci .pi .ra .sa .sp."""
-    return sorted(
-        {
-            t
-            for t in tags
-            if t.startswith(".") and t[1:] in LOTES_DE_VENDA and t[1:] in PRIORIDADE_ESTOQUE_TAGS
-        }
-    )
+    LOTES_DE_VENDA. Com a lista de hoje: .ci .pi .ra .sa .sp."""
+    return sorted({t for t in tags if t.startswith(".") and t[1:] in LOTES_DE_VENDA})
 
 
-def msg_tag_invalida(vendas: Sequence[str]) -> str:
-    """ "Escolha uma tag de venda: .ci, .pi, .ra, .sa ou .sp." (as tags de venda de agora)."""
-    if not vendas:
+def tags_de_prioridade(tags: Iterable[str]) -> list[str]:
+    """Para onde a prioridade pode mandar (com o ponto), A–Z: as de venda e o .dv, se estiverem na
+    lista "Tag de envio" e no CHECK do banco."""
+    aceitas = LOTES_DE_PRIORIDADE.intersection(PRIORIDADE_ESTOQUE_TAGS)
+    return sorted({t for t in tags if t.startswith(".") and t[1:] in aceitas})
+
+
+def msg_tag_invalida(destinos: Sequence[str]) -> str:
+    """ "Escolha uma tag de venda: .ci, .dv, .pi, .ra, .sa ou .sp." (as de prioridade de agora)."""
+    if not destinos:
         return "Escolha uma tag de venda."
-    lista = vendas[0] if len(vendas) == 1 else f"{', '.join(vendas[:-1])} ou {vendas[-1]}"
+    lista = destinos[0] if len(destinos) == 1 else f"{', '.join(destinos[:-1])} ou {destinos[-1]}"
     return f"Escolha uma tag de venda: {lista}."
 
 
@@ -227,17 +230,17 @@ async def do_produto(
     (pelo sku_base; None sem registro). Uma leitura de `products` (nenhuma fora da regra pelo
     nome)."""
     lista_tags = list(tags) if tags is not None else await tags_de_envio(session)
-    vendas = tags_de_venda(lista_tags)
-    cod = partir(sku, lista_tags, vendas)
+    cod = partir(sku, lista_tags, tags_de_venda(lista_tags))
     if cod is None:
         return Prioridade()
-    cadastro = await _do_cadastro(session, {cod.com(t) for t in vendas})
+    destinos = tags_de_prioridade(lista_tags)
+    cadastro = await _do_cadastro(session, {cod.com(t) for t in destinos})
     proprio = cadastro.get(cod.com(cod.tag))
     if proprio is None or not proprio.pode_ter:
         return Prioridade()
     opcoes = [
         Opcao(tag=t, sku=linha.sku, estoque=linha.estoque, ativo=True)
-        for t in vendas
+        for t in destinos
         if t != cod.tag and (linha := cadastro.get(cod.com(t))) is not None and linha.opcao
     ]
     tag_guardada = f".{guardada}" if guardada else None
@@ -257,21 +260,21 @@ def tag_pedida(valor: str) -> str:
 
 
 async def disponivel_por_tag(
-    session: AsyncSession, numero: str, vendas: Sequence[str]
+    session: AsyncSession, numero: str, destinos: Sequence[str]
 ) -> dict[str, int]:
-    """As tags de venda em que o número existe simples e ativo, A–Z, com o disponível dele."""
-    cadastro = await _do_cadastro(session, {numero + t for t in vendas})
+    """As tags (`destinos`) em que o número existe simples e ativo, A–Z, com o disponível dele."""
+    cadastro = await _do_cadastro(session, {numero + t for t in destinos})
     return {
         t: linha.estoque
-        for t in sorted(vendas)
+        for t in sorted(destinos)
         if (linha := cadastro.get(numero + t)) is not None and linha.opcao
     }
 
 
-def exigir_tag_de_venda(tag: str | None, vendas: Sequence[str]) -> str:
-    """A tag pedida (".sp") é de venda; senão, `PrioridadeRecusadaError`."""
-    if tag is None or tag not in vendas:
-        raise PrioridadeRecusadaError(CODE_TAG_INVALIDA, msg_tag_invalida(vendas))
+def exigir_tag_de_venda(tag: str | None, destinos: Sequence[str]) -> str:
+    """A tag pedida (".sp") é das de prioridade; senão, `PrioridadeRecusadaError`."""
+    if tag is None or tag not in destinos:
+        raise PrioridadeRecusadaError(CODE_TAG_INVALIDA, msg_tag_invalida(destinos))
     return tag
 
 
@@ -285,15 +288,15 @@ async def conferir(session: AsyncSession, sku: str, valor: object) -> str | None
     """A prioridade que o PUT grava ("sp"; None = sem prioridade), ou `PrioridadeRecusadaError`
     (nada é gravado). Ver as recusas, na ordem, no topo do módulo."""
     tags = await tags_de_envio(session)
-    vendas = tags_de_venda(tags)
-    cod = partir(sku, tags, vendas)
-    cadastro = await _do_cadastro(session, {cod.com(t) for t in vendas}) if cod else {}
+    destinos = tags_de_prioridade(tags)
+    cod = partir(sku, tags, tags_de_venda(tags))
+    cadastro = await _do_cadastro(session, {cod.com(t) for t in destinos}) if cod else {}
     proprio = cadastro.get(cod.com(cod.tag)) if cod else None
     if cod is None or proprio is None or not proprio.pode_ter:
         raise PrioridadeRecusadaError(CODE_FORA, MSG_FORA)
     if valor is None or (isinstance(valor, str) and not valor.strip()):
         return None
-    tag = exigir_tag_de_venda(tag_pedida(valor) if isinstance(valor, str) else None, vendas)
+    tag = exigir_tag_de_venda(tag_pedida(valor) if isinstance(valor, str) else None, destinos)
     if tag == cod.tag:
         raise PrioridadeRecusadaError(CODE_TAG_DO_PRODUTO, MSG_TAG_DO_PRODUTO)
     alvo = cadastro.get(cod.com(tag))

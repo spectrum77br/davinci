@@ -43,10 +43,12 @@ from app.services import (
     flex_local,
     flex_motor,
     flex_pedido_tag,
+    produto_tag_envio,
     store_info_flex,
     tag_cidade,
 )
 from app.services.advisory_lock import SYNC_NAMESPACE
+from app.services.estoque_familia import LOTES_DE_VENDA
 from app.services.flex_motor import DESLIGADO, LIGADO
 from app.services.garantia_resumo import departamento_da_categoria
 from app.services.marketplaces import flex_api
@@ -143,11 +145,15 @@ async def _no_ar(session: AsyncSession, *modelos: type) -> bool:
     return bool(r.scalar_one())
 
 
-async def _sem_tag(session: AsyncSession, *, kits: bool) -> SemTag:
-    """Os códigos sem tag que são o próprio produto no .cd: ativos, com a Categoria começando por
-    Mala ou Eletro (a regra do Estoque). Kit sem "+" (b002.12.18): só com todas as peças do .cd. O
-    segundo grupo são os kits, também no primeiro, de que não se sabe a composição."""
+async def _sem_tag(
+    session: AsyncSession, *, kits: bool, da_tag: str = TAG_DO_CODIGO_SEM_TAG
+) -> SemTag:
+    """Os códigos sem tag que são o próprio produto em `da_tag`: os ativos com ela na Tag de envio
+    do cadastro (M-463) e, no .cd, os sem nenhuma, com a Categoria começando por Mala ou Eletro (a
+    regra do Estoque). Kit sem "+" (b002.12.18): só com todas as peças do .cd. O segundo grupo são
+    os kits, também no primeiro, de que não se sabe a composição."""
     tags = await tags_de_envio(session)
+    gravadas = await produto_tag_envio.tags_gravadas(session)
     linhas = await session.execute(
         select(
             Product.bling_product_id,
@@ -166,11 +172,18 @@ async def _sem_tag(session: AsyncSession, *, kits: bool) -> SemTag:
     simples: set[str] = set()
     compostos: dict[int, str] = {}
     for pid, sku, formato, categoria in linhas.all():
-        if sku.endswith(TAG_DO_CODIGO_SEM_TAG):  # com a tag renomeada também
+        if sku.endswith(da_tag):  # com a tag renomeada também
             do_cd.add(pid)
-        if tag_do_sku(sku, tags) or _FIM_DE_TAG.search(sku):
+        if tag_do_sku(sku, tags):
             continue
-        if departamento_da_categoria(categoria) not in ("mala", "eletro"):
+        if do_cadastro := produto_tag_envio.tag_gravada(sku, tags, gravadas):
+            if do_cadastro != da_tag:
+                continue
+        elif (
+            da_tag != TAG_DO_CODIGO_SEM_TAG
+            or _FIM_DE_TAG.search(sku)
+            or departamento_da_categoria(categoria) not in ("mala", "eletro")
+        ):
             continue
         if formato == "E":
             compostos[pid] = sku
@@ -345,8 +358,9 @@ async def calcular(session: AsyncSession, so: UUID | None = None) -> list[ContaT
     prontos: dict[UUID, tuple[AnuncioTag, ...]] = {}
     for tag in {c.tag: c for c in vale}.values():
         lote = _tag(tag)
-        if tag.tag == TAG_DO_CODIGO_SEM_TAG:
-            lote = _tag(tag, await _sem_tag(session, kits=cfg.kits))
+        if lote.lote not in LOTES_DE_VENDA:
+            da_tag = f".{lote.lote}"
+            lote = _tag(tag, await _sem_tag(session, kits=cfg.kits, da_tag=da_tag))
         do_lote = {c.integration_id for c in vale if c.tag == tag.tag}
         lista = [a for iid in do_lote for a in da_conta[iid]]
         saldos = await flex_motor.calcular_saldos(

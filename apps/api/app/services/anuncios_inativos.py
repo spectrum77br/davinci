@@ -208,7 +208,7 @@ def _candidatos():
 
 def _sku(sku: str | None) -> str:
     """O SKU sem o lote: o robô da prioridade troca o lote do item (dg053.ci → dg053.sp)."""
-    return estoque_familia.chave_familia(sku) or (sku or "").strip().lower()
+    return estoque_familia.familia_do_pedido(sku) or (sku or "").strip().lower()
 
 
 async def _pedidos_abertos(

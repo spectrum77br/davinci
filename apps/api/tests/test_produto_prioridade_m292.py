@@ -24,6 +24,7 @@ Só dados FALSOS; nenhuma rede.
 from __future__ import annotations
 
 import importlib.util
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -50,7 +51,7 @@ from app.models import produto_regras as modelo_regras
 from app.models.produto_cadastro import CHAVE_COR, CHAVE_TAG_ENVIO
 from app.security.jwt import issue_session_token
 from app.services import produto_prioridade as pprio
-from app.services.estoque_familia import LOTES_DE_VENDA
+from app.services.estoque_familia import LOTES_DE_PRIORIDADE
 from tests.conftest import TEST_SCHEMA
 
 pytestmark = pytest.mark.asyncio
@@ -58,9 +59,9 @@ pytestmark = pytest.mark.asyncio
 ROTA = "/api/produto-regras"
 CAMPO = "prioridade_estoque"
 OPCOES = "prioridade_opcoes"
-TAGS = (".cd", ".ci", ".pi", ".ra", ".sa", ".sp")
+TAGS = (".cd", ".ci", ".dv", ".pi", ".ra", ".sa", ".sp")
 MSG_FORA = "Só produto simples com o mesmo número em outra tag."
-MSG_TAG = "Escolha uma tag de venda: .ci, .pi, .ra, .sa ou .sp."
+MSG_TAG = "Escolha uma tag de venda: .ci, .dv, .pi, .ra, .sa ou .sp."
 MSG_PROPRIA = "Escolha uma tag diferente da deste produto."
 _RAIZ = Path(__file__).resolve().parent.parent
 _MIGRATION = _RAIZ / "alembic" / "versions" / "0551_produto_regras_prioridade.py"
@@ -589,13 +590,15 @@ def test_tags_de_venda_sao_lotes_de_venda_cruzados_com_a_tag_de_envio():
     # Sem a .sa no cadastro, a mensagem acompanha; tag sem ponto ou estranha não conta.
     assert pprio.tags_de_venda([".ci", ".sp", ".cd", "ra", ".us", ".mala"]) == [".ci", ".sp"]
     assert pprio.msg_tag_invalida([".ci", ".sp"]) == "Escolha uma tag de venda: .ci ou .sp."
-    assert pprio.msg_tag_invalida(pprio.tags_de_venda(TAGS)) == MSG_TAG
-    # O CHECK do banco são os LOTES_DE_VENDA, A–Z.
-    assert modelo_regras.PRIORIDADE_ESTOQUE_TAGS == tuple(sorted(LOTES_DE_VENDA))
+    # M-463: e o .dv, só como destino.
+    assert pprio.tags_de_prioridade(TAGS) == [".ci", ".dv", ".pi", ".ra", ".sa", ".sp"]
+    assert pprio.msg_tag_invalida(pprio.tags_de_prioridade(TAGS)) == MSG_TAG
+    # O CHECK do banco são os LOTES_DE_PRIORIDADE, A–Z.
+    assert modelo_regras.PRIORIDADE_ESTOQUE_TAGS == tuple(sorted(LOTES_DE_PRIORIDADE))
     vendas = pprio.tags_de_venda(TAGS)
     assert pprio.partir(" DG054.CI ", TAGS, vendas) == pprio.Codigo("dg054", ".ci")
     assert pprio.partir("b001.12.sp", TAGS, vendas) == pprio.Codigo("b001.12", ".sp")
-    for fora in ("a019.cd", "z2826", "dg010.pi+a020.pi", "dg054.us", "", None, ".sp"):
+    for fora in ("a019.cd", "dg010.dv", "z2826", "dg010.pi+a020.pi", "dg054.us", "", None, ".sp"):
         assert pprio.partir(fora, TAGS, vendas) is None, fora
 
 
@@ -626,11 +629,10 @@ def test_0551_depois_da_0547_e_uma_ponta_so():
     abaixo = {r.revision for r in script.iterate_revisions(mod.revision, "base")}
     assert "0547_estoque_saidas" in abaixo
     assert mod.down_revision in abaixo and mod.down_revision != mod.revision
-    assert (mod.TAMANHO, mod.CHECK_PRIORIDADE_ESTOQUE) == (
-        modelo_regras.PRIORIDADE_ESTOQUE_MAX,
-        modelo_regras.CHECK_PRIORIDADE_ESTOQUE,
-    )
-    assert mod.TAMANHO == 2
+    assert mod.TAMANHO == modelo_regras.PRIORIDADE_ESTOQUE_MAX == 2
+    # O 'dv' do modelo é da 0569 (M-463).
+    antes = modelo_regras.CHECK_PRIORIDADE_ESTOQUE.replace("'dv', ", "")
+    assert mod.CHECK_PRIORIDADE_ESTOQUE == antes
 
 
 async def _estrutura(db: AsyncSession, schema: str) -> dict:
@@ -703,8 +705,12 @@ async def test_migration_0551_sobe_igual_ao_modelo_vazia_validada_e_desce(db: As
         assert [(n, v) for n, _, v in feito["restricoes"]] == [
             ("ck_produto_regras_prioridade_estoque", True)
         ]
-        # Igual ao modelo (o create_all dos testes), com o CHECK já validado.
-        assert feito == await _estrutura(db, modelo)
+        # Igual ao modelo (o create_all dos testes), com o CHECK já validado. O 'dv' é da 0569.
+        do_modelo = await _estrutura(db, modelo)
+        do_modelo["restricoes"] = [
+            (n, re.sub(r"'dv'::[a-z ]+, ", "", d), v) for n, d, v in do_modelo["restricoes"]
+        ]
+        assert feito == do_modelo
         # Sem carga: a linha de antes fica sem prioridade e o resto igual.
         assert (
             await db.execute(text(f"SELECT sku_base, duimp_padrao, modelo, {CAMPO} FROM {tabela}"))

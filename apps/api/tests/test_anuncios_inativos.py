@@ -314,6 +314,15 @@ async def test_fica_com_pedido_em_aberto_da_conta(db: AsyncSession, user: User):
     assert {k for k, v in motivos.items() if v is None} == {"3", "4", "5", "6"}
 
 
+async def test_fica_com_pedido_que_a_prioridade_levou_ao_dv(db: AsyncSession, user: User):
+    integ = await _integ(db, user, P.MAGALU)
+    for ext, sku in (("1", "dg053.ci"), ("2", "dg054.dv"), ("3", "dg055.ci")):
+        await _anuncio(db, integ, ext, sku=sku)
+    await _pedido(db, loja="777", item_codigo="dg053.dv")
+    await _pedido(db, loja="777", item_codigo="DG054.dv")
+    assert await _motivos() == {"1": ai.FICA_PEDIDO, "2": ai.FICA_PEDIDO, "3": None}
+
+
 async def test_conta_sem_loja_do_bling_olha_todos_os_pedidos(db: AsyncSession, user: User):
     await _anuncio(db, await _integ(db, user, P.MAGALU), "1", sku="b01")
     await _pedido(db, loja="777", item_codigo="b01")
