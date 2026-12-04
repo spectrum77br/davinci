@@ -249,6 +249,11 @@ async def criar_execucao(
         origem=origem,
         contas=len(ordenadas),
     )
+    if origem == "manual":
+        # O Atualizar também pede a leitura do robô do Mac. Import tardio: leituras usa a fila.
+        from app.services.conferencia_shopee import leituras
+
+        await leituras.abrir(session, plataforma, agora)
     return execucao
 
 

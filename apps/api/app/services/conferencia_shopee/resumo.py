@@ -528,7 +528,7 @@ async def montar(
         lidas = {
             conta_id
             for conta_id, s in situacoes.items()
-            if s.em_dia
+            if s.na_rodada
             or any(i <= periodos[-1].fim and f >= periodos[0].inicio for i, f in s.semanas)
         }
     sem_ads = [i for i in lidas if situacoes[i].sem_ads]
@@ -556,7 +556,7 @@ async def montar(
             )
 
     contas_lidas = [por_id[i] for i in lidas]
-    lidos_em = [*horas, *(s.lida_em for i, s in situacoes.items() if i in lidas and s.lida_em)]
+    lidos_em = [*horas, *(s.rodada_em for i, s in situacoes.items() if i in lidas and s.rodada_em)]
     atualizado_em = no_fuso(max(lidos_em)) if lidos_em else None
     sem_leitura = frozenset().union(*map(_todos, contas)) - frozenset().union(
         *map(_todos, contas_lidas)

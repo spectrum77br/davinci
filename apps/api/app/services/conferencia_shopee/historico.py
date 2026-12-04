@@ -33,7 +33,7 @@ from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from uuid import UUID
 
-from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy import and_, case, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -148,6 +148,29 @@ async def gravar(
             stmt.on_conflict_do_update(index_elements=list(_CHAVE), set_=novos)
         )
     return len(prontas)
+
+
+async def soltar(
+    session: AsyncSession,
+    plataforma: str,
+    conta_id: UUID,
+    dia: date,
+    canal: str,
+    metricas: Collection[str],
+    centros: Collection[str],
+) -> None:
+    """Antes de regravar um dia: os números podem ter mudado de centro (a conta ganhou ou perdeu um,
+    ou o total passou a existir só para ela). Nas `metricas` relidas, os `centros` que vão ser
+    gravados voltam a "não lido" e o número que sobrou em outro centro vira 0; senão somaria em
+    dobro. O resto da linha fica como está. Não faz commit."""
+    d = ConferenciaDia
+    sobrou = d.centro.not_in(centros)
+    await session.execute(
+        update(d)
+        .where(d.plataforma == plataforma, d.conta_id == conta_id, d.dia == dia, d.canal == canal)
+        .values({m: case((sobrou & getattr(d, m).is_not(None), 0)) for m in metricas})
+        .execution_options(synchronize_session=False)
+    )
 
 
 async def ler(

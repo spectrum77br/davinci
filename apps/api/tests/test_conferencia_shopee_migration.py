@@ -330,12 +330,21 @@ async def test_migration_bate_com_o_model_semeia_e_o_downgrade_desfaz(db: AsyncS
         } <= nomes
         # O UNIQUE de antes virou os dois parciais por plataforma.
         assert "uq_conferencia_shopee_conta_adspower_user_id" not in nomes
-        assert da_migration["colunas"] == do_model["colunas"]
-        # Menos os três CHECK que a 0561 trocou (test_conferencia_dia_migration confere com ela).
+        # Menos o que a 0561 e a 0563 mudaram (test_conferencia_dia_migration confere com elas).
+        mudadas = {
+            ("conferencia_shopee_coleta", c) for c in ("execucao_id", "leitura", "de", "ate")
+        }
+        assert [c for c in da_migration["colunas"] if tuple(c[:2]) not in mudadas] == [
+            c for c in do_model["colunas"] if tuple(c[:2]) not in mudadas
+        ]
         trocados = {
             "ck_conferencia_shopee_conta_grupo",
             "ck_conferencia_shopee_conta_plataforma",
             "ck_conferencia_shopee_execucao_plataforma",
+            "ck_conferencia_shopee_coleta_leitura",
+            "ck_conferencia_shopee_coleta_rodada_ou_leitura",
+            # O Postgres 18 lista o NOT NULL como restrição.
+            "conferencia_shopee_coleta_execucao_id_not_null",
         }
         assert [c for c in da_migration["constraints"] if c[1] not in trocados] == [
             c for c in do_model["constraints"] if c[1] not in trocados

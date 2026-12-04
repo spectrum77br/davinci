@@ -21,7 +21,7 @@ O que fica travado:
     sem tempo → sem os itens, totais intactos; conta de Mala nem busca;
   • ponta a ponta pelo job do servidor (`servidor.coletar_execucao`, coletor
     de verdade): coleta `ok`/`parcial`, relatório com Eletro separado, Amazon
-    com Ads "aguardando acesso".
+    com o Ads somado do histórico (M-436).
 
 Rede: httpx.MockTransport com respostas no formato da doc oficial do ML
 (developers.mercadolivre.com.br/pt_br/product-ads-para-catalogo-e-user-products-leitura)
@@ -44,12 +44,14 @@ import app.services.marketing.ml_sync as ml_sync_mod
 import app.services.ml_ads as ml_ads_mod
 from app.models import (
     BlingOrder,
+    ConferenciaShopeeColeta,
     ConferenciaShopeeConta,
     Integration,
     IntegrationPlatform,
     Product,
     ProductCategory,
     ProductLink,
+    Segment,
     User,
     UserRole,
     UserStatus,
@@ -60,6 +62,7 @@ from app.services.conferencia_shopee import (
     coletores,
     dados,
     fila,
+    historico,
     periodos,
     servidor,
 )
@@ -815,9 +818,38 @@ async def test_job_do_servidor_ml_conta_sem_mercado_ads_fica_ok(db, dono, fake_m
     assert kia["semanas"][0]["invest_ads"] is None and kia["semanas"][0]["vendas"] == 50.0
 
 
+async def _ads_no_historico(db: AsyncSession, nome: str, por_centro: dict[str, dict]) -> None:
+    """O mesmo Ads em todos os dias das 4 semanas, por centro de custo ("0" = só da conta)."""
+    conta = (
+        await db.execute(
+            select(ConferenciaShopeeConta).filter_by(plataforma="amazon", nome=nome)
+        )
+    ).scalar_one()
+    ids = {n: str(i) for i, n in await db.execute(select(Segment.id, Segment.slug))}
+    await historico.gravar(db, [
+        historico.Linha(
+            plataforma="amazon", conta_id=conta.id, dia=S4.inicio + timedelta(days=i),
+            centro=ids.get(centro, centro), canal=historico.ADS, lido_em=AGORA, fonte="teste",
+            **numeros,
+        )
+        for centro, numeros in por_centro.items()
+        for i in range((S1.fim - S4.inicio).days + 1)
+    ])
+    await db.commit()
+
+
+def _do_dia(investimento: str, vendas: int) -> dict[str, Any]:
+    return {"investimento": Decimal(investimento), "vendas": vendas, "impressoes": 100,
+            "cliques": 10, "pedidos": 1}
+
+
 async def test_job_do_servidor_com_o_coletor_da_amazon(db, dono):
     await _cenario(db, dono)
     await _contas_db(db, dono, "amazon", None)
+    await _ads_no_historico(db, "Kia", {
+        "celular": _do_dia("3", 20), "eletro": _do_dia("2", 10), "0": _do_dia("0.5", 0),
+    })
+    await _ads_no_historico(db, "KFA", {"mala": _do_dia("4", 40)})
     db.add(ConferenciaShopeeConta(plataforma="amazon", nome="Poofy", grupo="mala",
                                   conta_key="poofy", ordem=2))  # ativa sem loja: erro
     await em_contas(db, dono, "amazon", "Poofy", "Mala")
@@ -829,13 +861,72 @@ async def test_job_do_servidor_com_o_coletor_da_amazon(db, dono):
     assert status["Poofy"] == ("erro", coletor_amazon.SEM_LOJA)
     await db.refresh(amz)
     rel = amz.relatorio
-    assert rel["plataforma"] == "amazon" and rel["estados"]["invest_ads"] == "aguardando_acesso"
+    assert rel["plataforma"] == "amazon" and "invest_ads" not in rel["estados"]
     eletro = _linha(rel, "eletro", "Kia")["semanas"][0]
     celular = _linha(rel, "celular", "Kia")["semanas"][0]
     assert (eletro["vendas"], celular["vendas"]) == (380.0, 50.0)
-    assert celular["invest_ads"] is None and celular["pct"] is None
-    assert _linha(rel, "mala", "KFA")["semanas"][0]["vendas"] == 300.0
+    # 7 dias; o gasto sem SKU (0,50 por dia) fica em Celular.
+    assert (eletro["invest_ads"], eletro["vendas_ads"]) == (14.0, 70.0)
+    assert (celular["invest_ads"], celular["vendas_ads"]) == (24.5, 140.0)
+    assert celular["pct"] == 49.0
+    kfa = _linha(rel, "mala", "KFA")["semanas"][0]
+    assert (kfa["vendas"], kfa["invest_ads"], kfa["cliques_ads"]) == (300.0, 28.0, 70)
     assert [c["conta"] for c in rel["contas_sem_dados"]] == ["Poofy"]
+
+
+async def test_amazon_sem_ads_lido_diz_o_motivo_e_sem_conta_de_ads_nao_e_erro(db, dono):
+    await _cenario(db, dono)
+    await _contas_db(db, dono, "amazon", None)
+    contas = {
+        c.nome: c
+        for c in (await db.execute(select(ConferenciaShopeeConta))).scalars()
+    }
+
+    def leitura(nome: str, status: str, erro: str | None, dias: int | None, **dados_) -> None:
+        db.add(ConferenciaShopeeColeta(
+            leitura="diaria", conta_id=contas[nome].id, nome=nome, grupo=contas[nome].grupo,
+            de=S2.inicio, ate=S1.fim, status=status, erro=erro, dados=dados_ or None,
+            concluido_em=None if dias is None else AGORA - timedelta(days=dias),
+        ))
+
+    # O motivo é o da última terminada (a que está na fila, não); se tem Ads, diz a última que leu.
+    leitura("Kia", "ok", None, 1, sem_ads=False)
+    leitura("Kia", "deslogada", "conta deslogada no perfil", 0, sem_ads=False)
+    leitura("Kia", "pendente", None, None)
+    leitura("KFA", "ok", None, 1, sem_ads=True)
+    leitura("KFA", "perfil_em_uso", "perfil aberto por outra pessoa", 0, sem_ads=False)
+    await db.commit()
+    amz = await fila.criar_execucao(db, "semanal", "agenda", None, AGORA, plataforma="amazon")
+    await db.commit()
+    await servidor.coletar_execucao(amz.id, relogio=lambda: AGORA)
+    kia, kfa = sorted(await coletas_de(db, amz.id), key=lambda c: c.nome, reverse=True)
+    assert (kia.status, kia.erro) == ("parcial", "Ads: conta deslogada no perfil")
+    assert (kfa.status, kfa.erro) == ("ok", None)
+    ads = [a for s in kia.dados["semanas"] for a in s["avisos"] if a.startswith("Ads")]
+    # A leitura cobriu S1 e S2: só elas levam o motivo dela.
+    assert ads[:2] == ["Ads: conta deslogada no perfil"] * 2
+    assert ads[2:] == [f"Ads: {coletor_amazon.SEM_LEITURA}"] * 2
+    assert "sem_ads" not in kia.dados and kfa.dados["sem_ads"] is True
+    assert "parcial" not in kia.dados
+    assert not any(a.startswith("Ads") for s in kfa.dados["semanas"] for a in s["avisos"])
+    await db.refresh(amz)
+    for grupo, conta in (("celular", "Kia"), ("mala", "KFA")):
+        linha = _linha(amz.relatorio, grupo, conta)["semanas"][0]
+        assert linha["invest_ads"] is None and linha["vendas"], conta
+
+
+async def test_amazon_so_com_o_gasto_do_ads_fica_parcial_com_o_motivo(db, dono):
+    """A Poofy deslogada: o console mostra só o gasto (item 7 da M-436)."""
+    await _cenario(db, dono)
+    await _contas_db(db, dono, "amazon", None)
+    await _ads_no_historico(db, "Kia", {"celular": {"investimento": Decimal(3)}})
+    await _ads_no_historico(db, "KFA", {"mala": _do_dia("4", 40)})
+    amz = await fila.criar_execucao(db, "semanal", "agenda", None, AGORA, plataforma="amazon")
+    await db.commit()
+    await servidor.coletar_execucao(amz.id, relogio=lambda: AGORA)
+    assert {c.nome: (c.status, c.erro) for c in await coletas_de(db, amz.id)} == {
+        "Kia": ("parcial", f"Ads: {coletor_amazon.SEM_LEITURA}"), "KFA": ("ok", None),
+    }
 
 
 async def test_amazon_coletor_direto(db, dono):

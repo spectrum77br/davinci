@@ -161,11 +161,8 @@ def test_perfil_das_plataformas():
     }
     assert ml["saldo_ads"] == "nao_se_aplica" and "pct" not in ml
     amazon = plataformas.estados("amazon")
-    assert amazon["vendas_afiliados"] == "nao_se_aplica"
-    assert {k for k, v in amazon.items() if v == "aguardando_acesso"} == {
-        "vendas_ads", "impressoes", "conversao_ads", "invest_ads", "cliques_ads", "pedidos_ads",
-        "pct",
-    }
+    # Desde a M-436 o Ads da Amazon tem número: só os afiliados e o saldo ficam de fora.
+    assert set(amazon) == set(ml) and set(amazon.values()) == {"nao_se_aplica"}
     # Toda chave de estado é uma métrica ou a linha sem métrica da planilha.
     for est in plataformas.ESTADOS.values():
         assert set(est) <= {*calculo.CHAVES, plataformas.IMPRESSOES_AFILIADOS}
@@ -220,21 +217,17 @@ def test_ml_afiliados_nao_coletado_mesmo_que_a_coleta_mande():
     assert not any("Central do Vendedor da Shopee" in n for n in rel["notas"])
 
 
-def test_amazon_ads_aguardando_e_afiliados_nao_se_aplica():
-    rel = rel_servidor("amazon")
+def test_amazon_com_ads_e_afiliados_nao_se_aplica():
+    rel = rel_servidor("amazon", afiliados=True)
     kfa = _linha(rel, "mala", "KFA")["semanas"][0]
-    assert kfa["vendas"] == 1000.0
-    for c in ("vendas_ads", "impressoes", "invest_ads", "cliques_ads", "pedidos_ads",
-              "conversao_ads", "pct", "vendas_afiliados", "invest_afiliados"):
+    assert (kfa["vendas"], kfa["invest_ads"], kfa["pct"]) == (1000.0, 50.0, 5.0)
+    for c in ("vendas_afiliados", "invest_afiliados", "cliques_afiliados", "saldo_ads"):
         assert kfa[c] is None, c
         assert rel["geral"]["semanas"][0][c] is None
-    assert rel["estados"]["pct"] == "aguardando_acesso"
-    assert _linha(rel, "eletro", "Kia")["semanas"][0]["vendas"] == 300.0
-    assert any("aguardando acesso" in n for n in rel["notas"])
-    # Ads que veio mesmo assim (sem os anúncios por item) não vira aviso.
-    rel = rel_servidor("amazon", ads_itens=False)
-    assert _linha(rel, "celular", "Kia")["avisos"] == []
-    assert rel["nao_atribuido_ads"] == []
+    eletro = _linha(rel, "eletro", "Kia")["semanas"][0]
+    assert (eletro["vendas"], eletro["invest_ads"]) == (300.0, 20.0)
+    assert rel["geral"]["semanas"][0]["invest_ads"] == 100.0
+    assert not any("aguardando acesso" in n for n in rel["notas"])
 
 
 def test_parcial_traz_o_trecho_comparado_na_nota_da_plataforma():
@@ -326,10 +319,10 @@ def test_amazon_no_excel_e_no_threema():
     rel = rel_servidor("amazon")
     ws = load_workbook(saida.excel(rel)).active
     valores = [c.value for row in ws.iter_rows() for c in row]
-    assert "aguardando acesso" in valores and "não se aplica" in valores
+    assert "aguardando acesso" not in valores and "não se aplica" in valores
     msg = ta.texto(rel, "https://x/excel", ta.link_davinci("abc", "amazon"))
     assert msg.startswith("📊 Conferência Amazon — 27/09 a 03/10/2026")
-    assert "invest. aguardando acesso · % s/ vendas aguardando acesso" in msg
+    assert "invest. Ads R$ 100 (afiliados não se aplica)" in msg
     assert "conf=amazon" in msg
     # 04/12/2026: a Conferência mora em Tabela de Preços › Conferência.
     assert ta.link_davinci("abc", "shopee").endswith("/pricing/conferencia?execucao=abc")

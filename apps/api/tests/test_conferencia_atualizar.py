@@ -400,6 +400,7 @@ async def test_agenda_continua_shopee_ml_e_amazon():
         for c in worker.WorkerSettings.cron_jobs
         if c.name.startswith("cron:conferencia_") and c.name.endswith("_agenda")
     }
+    agenda.pop("cron:conferencia_leituras_agenda")  # não é rodada: leituras do robô do Mac
     assert agenda == {
         f"cron:conferencia_{p}_agenda": ({0, 2}, 16, 30) for p in ("shopee", "ml", "amazon")
     }

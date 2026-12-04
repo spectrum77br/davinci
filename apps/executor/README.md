@@ -154,6 +154,27 @@ cada dia que o Faturamento usa; menos de 7 vem com o motivo logo abaixo
 Teste automático das partes puras e da coleta com uma Shopee falsa (sem
 AdsPower): `npm test`.
 
+## Leituras por dia (mesma fila `conferencia`, desde 04/12/2026)
+
+Ads da Amazon, afiliados do Mercado Livre e TikTok não têm API: `src/leitura.ts`
+lê a página logada de cada conta, do dia mais novo para o mais antigo, e o
+DaVinci guarda no histórico. Só **lê**, e nunca digita senha nem clica em Entrar.
+
+- **Uma conta por vez**, e só sem loja da Shopee na fila nem rodando. Enquanto
+  ela é lida, nenhuma loja da Shopee começa; o limite é 15 min por conta.
+- Os dias já lidos vão mesmo que a conta caia no login ou o Mac durma no meio.
+- Cada plataforma é um leitor em `LEITORES`. Os status são os da tabela acima,
+  menos `aguardando_afiliados`.
+- **Amazon** (`leitura_amazon.ts`): repete a consulta que o console de anúncios já faz, um dia por vez.
+  Não cria relatório. Conta sem Ads não é erro e o robô não segue para o cadastro.
+
+Teste manual de uma conta, **sem o DaVinci** (nada é enviado):
+
+```bash
+npm start -- --teste-leitura <plataforma> <adspower_user_id> 2026-11-22 2026-11-28
+#   --json saida.json  grava o resultado completo, com os itens
+```
+
 ## Por que roda no Mac (e não na nuvem)
 
 A API oficial de Ads da Shopee está bloqueada pela cota de partner → só dá para
@@ -270,6 +291,8 @@ O diretório `~/marionete` pode ficar como backup; ele não é mais usado.
 | `src/adspower.ts` | Local API do AdsPower (transplantado do marionete) |
 | `src/shopee.ts` | **núcleo** da automação calibrada (transplantado do marionete) |
 | `src/conferencia.ts` | Conferência Shopee: abre o perfil, confere o login, coleta uma loja |
+| `src/leitura.ts` | Leituras por dia das outras plataformas: uma conta por vez |
+| `src/leitura_amazon.ts` | Ads da Amazon, pelo console de anúncios |
 | `src/conferencia_util.ts` | Conferência: datas, dinheiro, chamadas e payload (puro, testado) |
 | `test/*.test.ts` | `npm test` — Conferência sem AdsPower (respostas sintéticas) |
 

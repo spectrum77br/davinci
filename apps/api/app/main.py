@@ -485,6 +485,7 @@ if settings.enable_marketing:
     # prod boots even when marketing_* tables don't exist on the DB.
     from app.routers import marketing as marketing_router
     from app.routers import marketing_conferencia as marketing_conferencia_router
+    from app.routers import marketing_conferencia_leituras as marketing_conferencia_leituras_router
     from app.routers import marketing_creatives as marketing_creatives_router
     from app.routers import marketing_legendas as marketing_legendas_router
     from app.routers import marketing_lives as marketing_lives_router
@@ -516,6 +517,7 @@ if settings.enable_marketing:
     # Excel que vai no Threema leva o token na query: fora do access log.
     app.include_router(marketing_conferencia_router.router)
     marketing_conferencia_router.mascarar_link_no_access_log()
+    app.include_router(marketing_conferencia_leituras_router.router)
 
 
 @app.get("/api/health")

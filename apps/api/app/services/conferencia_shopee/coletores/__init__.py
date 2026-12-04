@@ -51,6 +51,7 @@ Devolve os números no MESMO formato que o executor da Shopee manda
       ],
       "avisos": ["…"],
       "sem_ads": true,                               # só conta sem Ads na plataforma
+      "parcial": "…",                                # faltou número: o motivo, para o `erro`
     }
 
 Regras do formato (as mesmas da Shopee — calculo.montar_relatorio):
@@ -87,8 +88,8 @@ testes usam um falso); sem registro, `obter` importa `coletores.<plataforma>`
 e usa a função `collect` de lá.
 
 Os coletores (07/10/2026): `ml.py` (Vendas do Bling + Ads do ML, total e
-anúncio a anúncio), `amazon.py` (Vendas do Bling; Ads aguardando o acesso) e a
-peça comum `vendas_bling.py` (os itens dos pedidos do Bling da loja na semana).
+anúncio a anúncio), `amazon.py` (Vendas do Bling e o Ads do histórico) e a peça
+comum `vendas_bling.py` (os itens dos pedidos do Bling da loja na semana).
 """
 
 from __future__ import annotations

@@ -187,8 +187,9 @@ async def _coletar_conta(
             erro=str(e)[:300],
         )
         return "erro", fila.ERRO_DADOS_INVALIDOS, None
-    status = "parcial" if _faltou_secao(numeros, semanas, conta.plataforma) else "ok"
-    return status, None, numeros
+    motivo = numeros.pop("parcial", None)
+    faltou = motivo or _faltou_secao(numeros, semanas, conta.plataforma)
+    return "parcial" if faltou else "ok", motivo, numeros
 
 
 async def _reservar(

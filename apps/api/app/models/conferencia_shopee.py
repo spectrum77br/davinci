@@ -31,6 +31,10 @@ Migration 0561 (M-433, 04/12/2026): o banco aceita o TikTok (a rota e o coletor
 ainda não: services/conferencia_shopee/plataformas.py), o grupo da conta deixa
 de ser lista fixa e nasce `conferencia_dia`, o histórico por dia (da máquina,
 também fora do Histórico).
+
+Migration 0563 (M-436, 04/12/2026): a coleta pode não ter rodada. É a leitura
+do robô do Mac que enche o histórico por dia (services/conferencia_shopee/
+leituras.py).
 """
 
 from __future__ import annotations
@@ -83,6 +87,8 @@ CONFERENCIA_COLETA_STATUS = (
     "erro",
     "expirada",
 )
+# A coleta sem rodada: a leitura de todo dia, ou a carga do passado.
+CONFERENCIA_LEITURAS = ("diaria", "carga")
 # O histórico por dia (`conferencia_dia`). Centro que não é um id: 0 = número
 # só da conta; -1 = venda fora dos centros.
 CONFERENCIA_DIA_CENTROS_ESPECIAIS = ("0", "-1")
@@ -149,7 +155,8 @@ class ConferenciaShopeeConta(Base):
     plataforma: Mapped[str] = mapped_column(
         Text, nullable=False, default="shopee", server_default=text("'shopee'")
     )
-    # Só da Shopee (o executor abre a loja por ele); NULL no ML e na Amazon.
+    # O perfil que o robô do Mac abre: a Shopee nas rodadas; as outras, só na
+    # leitura diária (leituras.py).
     adspower_user_id: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Nome exibido no relatório (KIA aparece como Fiore, JLAS como Atlas).
     nome: Mapped[str] = mapped_column(Text, nullable=False)
@@ -247,25 +254,38 @@ class ConferenciaShopeeExecucao(Base):
 
 
 class ConferenciaShopeeColeta(Base):
-    """Uma loja numa rodada: item da fila do executor e os números crus."""
+    """Uma loja numa rodada: item da fila do executor e os números crus. Sem
+    rodada (`execucao_id` NULL) é uma leitura do robô do Mac: os números dela
+    vão para `conferencia_dia`."""
 
     __tablename__ = "conferencia_shopee_coleta"
     __table_args__ = (
         CheckConstraint(_in("status", CONFERENCIA_COLETA_STATUS), name="status"),
+        CheckConstraint(_in("leitura", CONFERENCIA_LEITURAS), name="leitura"),
+        # Ou tem rodada, ou tem leitura, de e ate.
+        CheckConstraint(
+            "num_nonnulls(leitura, de, ate) = CASE WHEN execucao_id IS NULL THEN 3 ELSE 0 END",
+            name="rodada_ou_leitura",
+        ),
         Index("ix_conferencia_shopee_coleta_execucao_id", "execucao_id"),
         Index("ix_conferencia_shopee_coleta_status_disponivel_apos", "status", "disponivel_apos"),
     )
 
     id: Mapped[UUID] = _uuid_pk()
-    execucao_id: Mapped[UUID] = mapped_column(
+    execucao_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
         ForeignKey(
             "conferencia_shopee_execucao.id",
             ondelete="CASCADE",
             name="fk_conferencia_shopee_coleta_execucao",
         ),
-        nullable=False,
+        nullable=True,
     )
+    # Só na leitura sem rodada: diaria | carga e os dias que ela cobre (os dois
+    # incluídos).
+    leitura: Mapped[str | None] = mapped_column(Text, nullable=True)
+    de: Mapped[date | None] = mapped_column(Date, nullable=True)
+    ate: Mapped[date | None] = mapped_column(Date, nullable=True)
     # SET NULL: a loja apagada da lista não leva junto o histórico; os nomes
     # abaixo são a foto do momento da rodada.
     conta_id: Mapped[UUID | None] = mapped_column(
@@ -277,7 +297,7 @@ class ConferenciaShopeeColeta(Base):
         ),
         nullable=True,
     )
-    # Só da Shopee; NULL nas coletas do ML e da Amazon (servidor).
+    # O perfil que o robô do Mac abre (Shopee e leituras).
     adspower_user_id: Mapped[str | None] = mapped_column(Text, nullable=True)
     nome: Mapped[str] = mapped_column(Text, nullable=False)
     grupo: Mapped[str] = mapped_column(Text, nullable=False)

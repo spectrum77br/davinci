@@ -262,7 +262,8 @@ worker), sem AdsPower e sem o Mac: o executor do Mac (`/agent/lease`) só recebe
 Shopee) só com `CONFERENCIA_ML_CRON=true` / `CONFERENCIA_AMAZON_CRON=true` (desligadas de fábrica).
 O job pega as lojas uma a uma (3 tentativas, 10 min por loja); se a rodada parar (Redis fora,
 worker reiniciado), o varredor de 10 em 10 min põe o job na fila de novo. A coleta é `parcial` quando
-faltou uma semana ou uma seção que a plataforma tem de trazer (ML: Vendas e Ads; Amazon: Vendas).
+faltou uma semana ou uma seção que a plataforma tem de trazer (Vendas e Ads), ou um número do Ads da
+Amazon.
 
 **Contas.** Não têm perfil do AdsPower: cada uma é ligada à **integração do DaVinci** (pelo nome,
 na migration; depois, em Contas) e à **loja do Bling** de onde saem as Vendas. Conta sem uma das
@@ -294,7 +295,7 @@ inteiro em Celular (com aviso).
 |---|---|
 | **não coletado** | afiliados do ML (Venda com Afiliados não tem API; a leitura do painel pelo AdsPower vem depois) |
 | **não se aplica** | afiliados da Amazon; Saldo Ads no ML e na Amazon (os dois cobram depois) |
-| **aguardando acesso** | Ads da Amazon e o % investimento / vendas dela, até a API de Anúncios da Amazon ser conectada |
+| **aguardando acesso** | nada hoje; só nos relatórios da Amazon de antes de 04/12/2026 |
 
 O relatório guarda `plataforma` e `estados` (`{métrica: estado}`; a linha "Impressões afiliados"
 usa a chave `impressoes_afiliados`). A célula com estado fica sem número em toda linha, total e Geral
@@ -364,6 +365,18 @@ Chamadas por loja de Celular: anunciante (1) + DAILY (1) + 4 buscas de grupos (1
 grupos) + 1 por grupo FAMILY/CATALOG com movimento. O token renovado no meio é gravado na hora
 (o refresh_token do ML é de uso único).
 
-**Amazon** (`coletores/amazon.py`): só Vendas por enquanto; sem loja do Bling ligada a coleta vira
-`erro`. Quando a API de Anúncios da Amazon for conectada, o Ads entra no mesmo coletor (relatório
-`spAdvertisedProduct` diário por SKU anunciado — o SKU da Amazon é o do DaVinci).
+**Amazon** (`coletores/amazon.py`): Vendas do Bling e, desde 04/12/2026 (M-436), o Ads somado do
+histórico por dia. Sem loja do Bling ligada a coleta vira `erro`.
+
+- O robô do Mac lê o Ads todo dia no console de anúncios da conta
+  (`apps/executor/src/leitura_amazon.ts`): todas as campanhas, um dia por consulta, 14 dias até ontem.
+  Conta com mais de um centro de custo é dividida pelo SKU do anúncio; o que não tem SKU fica em
+  Celular no relatório.
+- A rodada não abre a Amazon nem espera a leitura. Semana com um dia sem leitura: Ads "—", e a coleta
+  vira `parcial` com o motivo no `erro`. Conta sem Ads na Amazon não é erro (`sem_ads`).
+- No Faturamento, o Ads entra no Investimento da loja pelas semanas fechadas das rodadas.
+- Para ligar, tudo entre duas rodadas das 13:30 (sem a carga, o relatório e o Threema saem com o Ads
+  em branco): publicar o servidor, atualizar o robô do Mac, testar com `--teste-leitura` um dia da Kia
+  (68 anúncios, duas páginas) e um de agosto (sem anúncio), gravar os perfis e abrir a carga com
+  `scripts/conferencia_leituras.py`, conferir os meses e só então pôr a Amazon em
+  `CONFERENCIA_LEITURAS`.

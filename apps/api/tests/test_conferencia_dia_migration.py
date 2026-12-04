@@ -1,9 +1,10 @@
-"""A migration 0561 (M-433: TikTok, grupo sem lista fixa e o histórico por dia da Conferência).
+"""As migrations 0561 (M-433: TikTok, grupo sem lista fixa e o histórico por dia da Conferência) e
+0563 (M-436: a leitura do robô do Mac, uma coleta sem rodada).
 
 O conftest monta o schema de teste pelo `create_all` do model, nunca pela migration. Aqui a 0377, a
-0382 e a 0561 rodam de verdade num schema rascunho: as tabelas `conferencia_*` têm de sair iguais às
-do model, sem mudar conta, rodada nem relatório. A volta para e avisa se houver linha do TikTok ou
-de centro de custo novo; sem elas, volta exatamente ao que era.
+0382, a 0561 e a 0563 rodam de verdade num schema rascunho: as tabelas `conferencia_*` têm de sair
+iguais às do model, sem mudar conta, rodada nem relatório. A volta para e avisa se houver linha que
+a versão de antes não aceita; sem elas, volta exatamente ao que era.
 """
 
 # ruff: noqa: S608
@@ -15,13 +16,19 @@ import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.historico import sql as hsql
 from app.models import Base
 from tests.test_conferencia_shopee_migration import _VERSOES, _carregar, _preparar_rascunho
 
-_NA_ORDEM = ("0377_conferencia_shopee", "0382_conferencia_plataformas", "0561_conferencia_dia")
+_NA_ORDEM = (
+    "0377_conferencia_shopee",
+    "0382_conferencia_plataformas",
+    "0561_conferencia_dia",
+    "0563_conferencia_leitura",
+)
 
 
 async def _catalogo(db: AsyncSession, schema: str) -> dict[str, list[tuple]]:
@@ -51,7 +58,7 @@ async def test_sobe_igual_ao_model_e_desce(db: AsyncSession) -> None:
     modelo = Base.metadata.schema
     r = f"{modelo}_mig0561"
     migrations = {nome: _carregar(_VERSOES / f"{nome}.py") for nome in _NA_ORDEM}
-    nova = migrations["0561_conferencia_dia"]
+    nova, leitura = migrations["0561_conferencia_dia"], migrations["0563_conferencia_leitura"]
     assert (nova.revision, nova.down_revision) == ("0561_conferencia_dia", "0560_flex_pedido_tag")
 
     def _rodar(conn, mod, passo: str) -> None:
@@ -93,8 +100,38 @@ async def test_sobe_igual_ao_model_e_desce(db: AsyncSession) -> None:
         assert len(contas_e_rodadas[0]) > 20
 
         await rodar(nova, "upgrade")
-        assert await _catalogo(db, r) == await _catalogo(db, modelo)
+        com_a_0561 = await _catalogo(db, r)
         assert await dados() == contas_e_rodadas
+
+        # ── a 0563, com uma coleta de antes dela ─────────────────────────────
+        coleta = f'INSERT INTO "{r}".conferencia_shopee_coleta'
+        await sql(
+            f"{coleta} (execucao_id, nome, grupo)"
+            f" SELECT id, 'Ana', 'mala' FROM \"{r}\".conferencia_shopee_execucao"
+        )
+        await rodar(leitura, "upgrade")
+        assert await _catalogo(db, r) == await _catalogo(db, modelo)
+        for campos, valores in (
+            ("nome, grupo", "'X', 'mala'"),
+            ("nome, grupo, leitura, de", "'X', 'mala', 'diaria', '2026-12-01'"),
+            ("nome, grupo, leitura, de, ate", "'X', 'mala', 'x', '2026-12-01', '2026-12-02'"),
+        ):
+            with pytest.raises(IntegrityError, match="rodada_ou_leitura|coleta_leitura"):
+                await sql(f"{coleta} ({campos}) VALUES ({valores})")
+            await db.rollback()
+        with pytest.raises(IntegrityError, match="rodada_ou_leitura"):
+            await sql(f"UPDATE \"{r}\".conferencia_shopee_coleta SET leitura = 'diaria'")
+        await db.rollback()
+        await sql(
+            f"{coleta} (nome, grupo, leitura, de, ate)"
+            " VALUES ('X', 'mala', 'diaria', '2026-12-01', '2026-12-02')"
+        )
+        with pytest.raises(RuntimeError, match=r"não desce: há 1 leitura\(s\)"):
+            await rodar(leitura, "downgrade")
+        await db.rollback()
+        await sql(f'DELETE FROM "{r}".conferencia_shopee_coleta WHERE execucao_id IS NULL')
+        await rodar(leitura, "downgrade")
+        assert await _catalogo(db, r) == com_a_0561
 
         # ── a volta para e avisa, uma linha de cada vez ──────────────────────
         conta = contas_e_rodadas[0][0][0]
@@ -136,7 +173,6 @@ async def test_sobe_igual_ao_model_e_desce(db: AsyncSession) -> None:
                 {"p": "shopee", "c": conta, "centro": str(raiz_nova)},
             ),
         ]
-        com_a_0561 = await _catalogo(db, r)
         for aviso, comando, valores in casos:
             await sql(comando, **valores)
             with pytest.raises(RuntimeError, match=f"não desce.*{aviso}[^;]*: 1\\)"):

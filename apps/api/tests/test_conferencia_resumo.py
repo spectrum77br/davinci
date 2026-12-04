@@ -641,6 +641,29 @@ async def test_ml_linha_zerada_de_conta_sem_ads_nao_trava(db, admin):
         assert (await _ver(db, "ml", modo))["linha"]["invest_ads"]["Celular"] == [0.0] * 4
 
 
+async def test_ads_deslogado_nao_tira_a_conta_das_vendas(db, admin):
+    """A leitura diária do Ads (M-436) falhou; a rodada, que é das vendas, não."""
+    await _loja(db, admin, "amazon", "Kia", "Celular", bling="L1")
+    rodada = datetime(2026, 12, 2, 17, tzinfo=UTC)
+    await _rodada(db, "amazon", rodada, Kia=_numeros(ads=None, afiliados=None))
+    await _pedido(db, 1, "L1", "1000.00", ("dg053.sp", "1000.00", 1), dia=date(2026, 12, 1))
+    antes = await _ver(db, "amazon", "diario")
+    conta = (await db.execute(select(ConferenciaShopeeConta))).scalar_one()
+    for dia, status in ((20, "ok"), (27, "deslogada")):
+        dia = date(2026, 11, dia)
+        db.add(
+            ConferenciaShopeeColeta(
+                leitura="diaria", conta_id=conta.id, nome="Kia", grupo="celular", de=dia, ate=dia,
+                status=status, concluido_em=datetime(2026, 11, dia.day, tzinfo=UTC),
+            )
+        )
+    await db.commit()
+    depois = await _ver(db, "amazon", "diario")
+    assert depois == antes
+    assert depois["linha"]["vendas_periodo"]["Geral"] == [0.0, 0.0, 1000.0, 0.0]
+    assert depois["atualizado_em"] == "2026-12-02T14:00:00-03:00"
+
+
 async def test_venda_sem_loja_do_bling_ou_com_o_bling_parado(db, admin):
     await _loja(db, admin, "ml", "Kia", "Celular", bling="L1")
     await _loja(db, admin, "ml", "Vortan", "Mala", bling="L2")

@@ -382,6 +382,11 @@ class Settings(BaseSettings):
     # CONFERENCIA_ML_THREEMA=true / CONFERENCIA_AMAZON_THREEMA=true.
     conferencia_ml_threema: bool = False
     conferencia_amazon_threema: bool = False
+    # As leituras do robô do Mac que enchem o histórico por dia (M-435 a M-437,
+    # 04/12/2026): a hora (Brasília) em que a de cada plataforma abre, todo dia.
+    # Vazia, ou sem a plataforma, nada é lido, nem pelo Atualizar. A API e o
+    # worker leem na SUBIDA. CONFERENCIA_LEITURAS="amazon=08:00;tiktok=15:15;ml=15:30"
+    conferencia_leituras: str = ""
 
     # ─── Robô de postagem dos criativos (Marketing × Redes Sociais) ───────
     # `marketing_postagem_commit` é a TRAVA, no espírito do SELECTORS_

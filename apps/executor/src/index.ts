@@ -39,6 +39,7 @@ import * as temuExtrato from "./temu_extrato";
 import * as davinci from "./davinci";
 import { coletarConferencia, type JobConferencia, type ResultadoConferencia } from "./conferencia";
 import { periodoConferencia, resumoConferencia } from "./conferencia_util";
+import { testeLeitura, umaLeitura } from "./leitura";
 import type { LeasedCommand, LeasedLogisticaCommand } from "./davinci";
 
 const VERSION = "1.3.0";
@@ -352,10 +353,14 @@ function acoesLogistica(): string[] {
 const MAX_RESULTADO_CONFERENCIA = 2_900_000;
 let adspowerForaAvisado = false;
 
-/** Entrega o resultado da loja. Rede/5xx: tenta de novo (a coleta levou
- *  minutos; perder por um soluço do servidor faria abrir o perfil de novo).
- *  Grande demais: manda só o status, sem os dados. */
-async function entregarConferencia(job: JobConferencia, r: ResultadoConferencia): Promise<boolean> {
+/** Entrega o resultado da loja (`enviar` = a rota dela). Rede/5xx: tenta de
+ *  novo (a coleta levou minutos; perder por um soluço do servidor faria abrir
+ *  o perfil de novo). Grande demais: manda só o status, sem os dados. */
+async function entregarConferencia<Dados>(
+  quem: string,
+  r: ResultadoConferencia<Dados>,
+  enviar: (corpo: ResultadoConferencia<Dados>) => Promise<void>
+): Promise<boolean> {
   let corpo = r;
   const tamanho = Buffer.byteLength(JSON.stringify(corpo));
   if (tamanho > MAX_RESULTADO_CONFERENCIA) {
@@ -363,7 +368,7 @@ async function entregarConferencia(job: JobConferencia, r: ResultadoConferencia)
   }
   for (let tentativa = 1; tentativa <= 3; tentativa++) {
     try {
-      await davinci.resultadoConferencia(job.coleta_id, corpo);
+      await enviar(corpo);
       return true;
     } catch (err: any) {
       const msg = String(err?.message || err);
@@ -375,17 +380,17 @@ async function entregarConferencia(job: JobConferencia, r: ResultadoConferencia)
       // desatualizado?). Fecha a loja como erro em vez de deixar a coleta
       // presa até o lease vencer e abrir o perfil de novo.
       if (err instanceof davinci.DavinciHttpError && err.status === 422 && corpo.dados) {
-        log.error(`conferência ${job.conta}: o DaVinci recusou os números: ${msg}`);
+        log.error(`${quem}: o DaVinci recusou os números: ${msg}`);
         corpo = { status: "erro", erro: `o DaVinci recusou os números desta loja (422): ${msg.slice(0, 300)}`, dados: null };
         continue;
       }
       if (err instanceof davinci.DavinciHttpError && err.status < 500) {
-        log.error(`conferência ${job.conta}: o DaVinci recusou o resultado: ${msg}`);
+        log.error(`${quem}: o DaVinci recusou o resultado: ${msg}`);
         return false;
       }
       if (tentativa === 3) {
         log.error(
-          `conferência ${job.conta}: não consegui entregar o resultado (${msg}) — ` +
+          `${quem}: não consegui entregar o resultado (${msg}) — ` +
             "o DaVinci devolve a loja pra fila sozinho em 20 min"
         );
         return false;
@@ -405,7 +410,9 @@ async function rodarConferencia(job: JobConferencia): Promise<void> {
   } catch (err: any) {
     r = { status: "erro", erro: String(err?.message || err).slice(0, 500), dados: null };
   }
-  const entregue = await entregarConferencia(job, r);
+  const entregue = await entregarConferencia(`conferência ${job.conta}`, r, (corpo) =>
+    davinci.resultadoConferencia(job.coleta_id, corpo)
+  );
   const d = r.dados;
   const msg =
     `conferência ${job.conta} → ${r.status}` +
@@ -444,7 +451,13 @@ async function encherConferencia(): Promise<void> {
         log.warn(`lease conferência falhou: ${String(err?.message || err)}`);
         return;
       }
-      if (!job) return;
+      if (!job) {
+        // Nenhuma loja da Shopee na fila nem rodando: lê UMA conta das outras
+        // plataformas. A trava segue ligada (nenhuma loja começa junto) e, no
+        // fim, a Shopee vem primeiro de novo.
+        if (conferenciasRodando || !(await umaLeitura(entregarConferencia))) return;
+        continue;
+      }
       conferenciasRodando++;
       void rodarConferencia(job).finally(() => {
         conferenciasRodando--;
@@ -615,6 +628,11 @@ async function main(): Promise<void> {
   const k = process.argv.indexOf("--teste-conferencia");
   if (k >= 0) {
     await testeConferencia(process.argv[k + 1] || "");
+    return;
+  }
+  const l = process.argv.indexOf("--teste-leitura");
+  if (l >= 0) {
+    await testeLeitura(process.argv.slice(l + 1));
     return;
   }
   log.info(

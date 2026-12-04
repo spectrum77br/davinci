@@ -15,7 +15,7 @@ Regras (os números do pedido entre parênteses):
    que somam exatamente esse total (calculo.montar_relatorio: Celular = total
    − eletro), então somar as duas linhas = ler o total (item 2).
 2. Métrica com estado na plataforma (plataformas.ESTADOS: afiliados do ML "não
-   coletado", Ads da Amazon "aguardando acesso"…) não tem número, como na
+   coletado", afiliados da Amazon "não se aplica"…) não tem número, como na
    tela. Quando o estado sair, o número entra sozinho, sem pedido novo (item 4).
 3. Quais coletas: só rodada `semanal` que não foi cancelada (a `parcial` do
    "Gerar agora" e as canceladas ficam de fora) e toda coleta já encerrada da
@@ -213,17 +213,22 @@ def _semanas_da_execucao(bruto: Any) -> list[tuple[date, date]]:
     return out
 
 
-async def _semanas_das_coletas(
-    session: AsyncSession, ids: Iterable[UUID]
-) -> list[tuple[UUID, _Semana]]:
-    """As semanas guardadas nas coletas — só as datas, os dois totais e o dia a
-    dia, cortados no banco: as listas de itens (o grosso do JSON) não vêm."""
+def _cada_semana() -> Any:
+    """Uma linha por semana dos `dados` da coleta (coluna `value`)."""
     semanas = ConferenciaShopeeColeta.dados["semanas"]
     lista = case(
         (func.jsonb_typeof(semanas) == "array", semanas),
         else_=literal([], type_=JSONB),
     )
-    s = func.jsonb_array_elements(lista).table_valued(column("value", JSONB)).lateral("s")
+    return func.jsonb_array_elements(lista).table_valued(column("value", JSONB)).lateral("s")
+
+
+async def _semanas_das_coletas(
+    session: AsyncSession, ids: Iterable[UUID]
+) -> list[tuple[UUID, _Semana]]:
+    """As semanas guardadas nas coletas — só as datas, os dois totais e o dia a
+    dia, cortados no banco: as listas de itens (o grosso do JSON) não vêm."""
+    s = _cada_semana()
     v = s.c.value
     linhas = (
         await session.execute(
@@ -266,25 +271,26 @@ async def _primeiro_dia_das_contas(
     session: AsyncSession, contas: Sequence[UUID]
 ) -> dict[UUID, date]:
     """Conta → o 1º dia coberto pela rodada semanal mais antiga em que ela tem
-    coleta com número (para o "parcial": o período começar antes disso)."""
+    coleta com número (para o "parcial": o período começar antes disso). Na
+    Amazon, o da semana mais antiga com Ads: até 04/12/2026 a rodada só tinha as
+    Vendas, e a primeira com Ads pode ter só parte das semanas."""
     if not contas:
         return {}
+    execucao, coleta = ConferenciaShopeeExecucao, ConferenciaShopeeColeta
+    com_numero = (
+        coleta.conta_id.in_(list(contas)),
+        coleta.status.in_(_STATUS_COM_NUMERO),
+        coleta.dados.is_not(None),
+        execucao.tipo == "semanal",
+        execucao.status != "cancelado",
+    )
     linhas = (
         await session.execute(
-            select(ConferenciaShopeeColeta.conta_id, ConferenciaShopeeExecucao.semanas)
-            .join(
-                ConferenciaShopeeExecucao,
-                ConferenciaShopeeExecucao.id == ConferenciaShopeeColeta.execucao_id,
-            )
-            .where(
-                ConferenciaShopeeColeta.conta_id.in_(list(contas)),
-                ConferenciaShopeeColeta.status.in_(_STATUS_COM_NUMERO),
-                ConferenciaShopeeColeta.dados.is_not(None),
-                ConferenciaShopeeExecucao.tipo == "semanal",
-                ConferenciaShopeeExecucao.status != "cancelado",
-            )
-            .distinct(ConferenciaShopeeColeta.conta_id)
-            .order_by(ConferenciaShopeeColeta.conta_id, ConferenciaShopeeExecucao.criado_em)
+            select(coleta.conta_id, execucao.semanas)
+            .join(execucao, execucao.id == coleta.execucao_id)
+            .where(*com_numero, execucao.plataforma != "amazon")
+            .distinct(coleta.conta_id)
+            .order_by(coleta.conta_id, execucao.criado_em)
         )
     ).all()
     out: dict[UUID, date] = {}
@@ -292,6 +298,20 @@ async def _primeiro_dia_das_contas(
         inicios = [ini for ini, _ in _semanas_da_execucao(semanas)]
         if inicios:
             out[conta_id] = min(inicios)
+    s = _cada_semana()
+    semana = s.c.value
+    for conta_id, inicio in await session.execute(
+        select(coleta.conta_id, func.min(semana["inicio"].astext))
+        .join(execucao, execucao.id == coleta.execucao_id)
+        .join(s, true())
+        .where(
+            *com_numero,
+            execucao.plataforma == "amazon",
+            func.jsonb_typeof(semana["ads"]["gasto"]) == "number",
+        )
+        .group_by(coleta.conta_id)
+    ):
+        out[conta_id] = date.fromisoformat(inicio)
     return out
 
 

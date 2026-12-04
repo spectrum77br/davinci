@@ -85,31 +85,54 @@ export type StatusConferencia =
   | "erro";
 
 /** Corpo de POST /agent/coletas/{id}/resultado. */
-export interface ResultadoConferencia {
+export interface ResultadoConferencia<Dados = u.ColetaDados> {
   status: StatusConferencia;
   erro: string | null;
-  dados: u.ColetaDados | null;
+  dados: Dados | null;
 }
 
 const SELLER = "https://seller.shopee.com.br";
-const TIMEOUT_FETCH_MS = 45_000; // dentro da página
+export const TIMEOUT_FETCH_MS = 45_000; // dentro da página
 const TIMEOUT_CHAMADA_MS = 60_000; // do lado do Node (page.evaluate travado)
-const FALHAS_SEGUIDAS_MAX = 5;
+export const FALHAS_SEGUIDAS_MAX = 5;
 
 /** As esperas passam por aqui só pra o teste (test/conferencia_coleta.test.ts)
  *  rodar sem as pausas de verdade. */
-export const _ritmo = { sleep: (ms: number) => new Promise<void>((r) => setTimeout(r, ms)) };
+export const _ritmo = {
+  sleep: (ms: number) => new Promise<void>((r) => setTimeout(r, ms)),
+  conexaoMs: 30_000, // o Chrome do perfil responder à conexão
+  leituraMs: 17 * 60_000, // uma leitura que travou (o limite dela é 15 min; ver leitura.ts)
+};
 const sleep = (ms: number) => _ritmo.sleep(ms);
 
 /** Para a loja inteira (bloqueio, login, Mac dormiu, login que não deu
- *  pra conferir). */
-class Parada extends Error {
+ *  pra conferir, perfil que não abriu). */
+export class Parada extends Error {
   constructor(
-    readonly status: "bloqueada" | "deslogada" | "interrompida" | "erro",
+    readonly status: Exclude<StatusConferencia, "ok" | "aguardando_afiliados">,
     msg: string
   ) {
     super(msg);
     this.name = "Parada";
+  }
+}
+
+/** O status e o motivo do que parou a loja. */
+export function falhaDe(e: any): { status: Parada["status"]; erro: string } {
+  if (e instanceof Parada) return { status: e.status, erro: e.message };
+  return { status: "erro", erro: String(e?.message || e).slice(0, 500) };
+}
+
+/** Espera até `ms`; passou, Parada com o motivo. Quem chama larga a promessa. */
+export async function comPrazo<T>(promessa: Promise<T>, ms: number, motivo: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const prazo = new Promise<never>((_, falhar) => {
+    timer = setTimeout(() => falhar(new Parada("erro", motivo)), ms);
+  });
+  try {
+    return await Promise.race([promessa, prazo]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -121,14 +144,19 @@ class FalhaSecao extends Error {
   }
 }
 
-/** As chamadas de UMA loja: ritmo, contagem, prazo e relógio. */
-class Sessao {
+/** As chamadas de UMA loja: ritmo, contagem, prazo e relógio. `limiteMs` = o
+ *  tempo da loja inteira (as leituras de leitura.ts têm; a Shopee, não). */
+export class Sessao {
   chamadas = 0;
+  private readonly inicio = Date.now();
   private fimUltima = Date.now();
   private falhasSeguidas = 0;
   private desistiu = false;
 
-  constructor(private readonly page: Page) {}
+  constructor(
+    private readonly page: Page,
+    private readonly limiteMs = Infinity
+  ) {}
 
   /** Reinicia a régua do relógio depois de um passo que não é chamada
    *  (navegação, login) — esses têm prazo próprio. */
@@ -136,25 +164,40 @@ class Sessao {
     this.fimUltima = Date.now();
   }
 
+  conferirPrazo(): void {
+    if (Date.now() - this.inicio > this.limiteMs) {
+      throw new Parada("parcial", `a leitura passou de ${this.limiteMs / 60_000} min`);
+    }
+  }
+
   /** Faz a chamada e devolve a resposta crua (sem classificar). */
   async bruto(req: u.Req, exigirCentral = true): Promise<u.RespostaPagina> {
+    return this.avaliar(u.scriptChamada(req, TIMEOUT_FETCH_MS), () => {
+      if (!exigirCentral || u.naCentral(this.page.url())) return;
+      const url = this.page.url();
+      if (u.urlPedeVerificacao(url)) throw new Parada("bloqueada", "a Shopee abriu uma tela de verificação no meio da coleta");
+      throw new Parada("deslogada", "a página saiu da Central do Vendedor (caiu no login?)");
+    });
+  }
+
+  /** Roda na página um script que faz UMA chamada e devolve RespostaPagina:
+   *  pausa antes, prazo de 60 s e relógio. `conferir` roda logo antes e lança
+   *  Parada se a página saiu do lugar. */
+  async avaliar(script: string, conferir: () => void): Promise<u.RespostaPagina> {
     const planejado = this.chamadas > 0 ? u.pausaAleatoria() : 0;
     if (planejado) await sleep(planejado);
     const gap = Date.now() - this.fimUltima;
     if (u.relogioPulou(planejado, gap)) {
       throw new Parada("interrompida", `o relógio pulou ${Math.round(gap / 60_000)} min entre dois passos (o Mac dormiu?)`);
     }
-    if (exigirCentral && !u.naCentral(this.page.url())) {
-      const url = this.page.url();
-      if (u.urlPedeVerificacao(url)) throw new Parada("bloqueada", "a Shopee abriu uma tela de verificação no meio da coleta");
-      throw new Parada("deslogada", "a página saiu da Central do Vendedor (caiu no login?)");
-    }
+    this.conferirPrazo();
+    conferir();
     const t0 = Date.now();
     let timer: NodeJS.Timeout | undefined;
     let r: u.RespostaPagina;
     try {
       r = (await Promise.race([
-        this.page.evaluate(u.scriptChamada(req, TIMEOUT_FETCH_MS)) as Promise<u.RespostaPagina>,
+        this.page.evaluate(script) as Promise<u.RespostaPagina>,
         new Promise<u.RespostaPagina>((res) => {
           timer = setTimeout(() => res({ status: -1, erro: `sem resposta em ${TIMEOUT_CHAMADA_MS / 1000} s` }), TIMEOUT_CHAMADA_MS);
         }),
@@ -193,7 +236,7 @@ class Sessao {
 }
 
 /** Roda uma seção; falha comum vira aviso + null, Parada sobe. */
-async function secao<T>(avisos: string[], rotulo: string, fn: () => Promise<T>): Promise<T | null> {
+export async function secao<T>(avisos: string[], rotulo: string, fn: () => Promise<T>): Promise<T | null> {
   try {
     return await fn();
   } catch (e: any) {
@@ -650,25 +693,24 @@ async function comRetentativa<T>(fn: () => Promise<T>, vezes = 3): Promise<T> {
   }
 }
 
-/** puppeteer.connect com uma segunda chance (o Chrome do perfil às vezes
- *  ainda está subindo). */
-async function conectar(ws: string): Promise<Browser> {
-  try {
-    return await puppeteer.connect({ browserWSEndpoint: ws, defaultViewport: null });
-  } catch {
-    await sleep(3000);
-    return await puppeteer.connect({ browserWSEndpoint: ws, defaultViewport: null });
+/** puppeteer.connect com outra chance (o Chrome do perfil às vezes ainda
+ *  está subindo) e com prazo: Chrome travado aceita a conexão e não responde. */
+async function conectar(ws: string, vezes: number): Promise<Browser> {
+  for (let i = 1; ; i++) {
+    const conexao = puppeteer.connect({ browserWSEndpoint: ws, defaultViewport: null });
+    try {
+      return await comPrazo(conexao, _ritmo.conexaoMs, "o navegador do perfil abriu e não respondeu");
+    } catch (e) {
+      void conexao.then((b) => b.disconnect()).catch(() => undefined); // respondeu tarde
+      if (i >= vezes) throw e;
+      await sleep(3000);
+    }
   }
 }
 
-/** Coleta UMA loja e devolve o corpo do resultado. Não lança: qualquer
- *  imprevisto vira status "erro". */
-export async function coletarConferencia(job: JobConferencia): Promise<ResultadoConferencia> {
-  const invalido = u.validarJob(job);
-  if (invalido) return { status: "erro", erro: invalido, dados: null };
-  if (Date.now() > Date.parse(job.corte)) return { status: "erro", erro: "fora do horário (corte)", dados: null };
-
-  const uid = job.adspower_user_id;
+/** Abre o perfil do AdsPower, roda `fn` numa aba nova e fecha só o que abriu.
+ *  Perfil em uso, que não abre ou que não aceita automação → Parada. */
+export async function comPerfil<T>(uid: string, fn: (page: Page) => Promise<T>, conexoes = 2): Promise<T> {
   const cafe = manterAcordado();
   let abrimos = false;
   let browser: Browser | null = null;
@@ -684,11 +726,9 @@ export async function coletarConferencia(job: JobConferencia): Promise<Resultado
         emUso = await comRetentativa(() => adspower.active(uid));
       }
     } catch (e: any) {
-      return { status: "erro", erro: `AdsPower não respondeu: ${String(e?.message || e).slice(0, 200)}`, dados: null };
+      throw new Parada("erro", `AdsPower não respondeu: ${String(e?.message || e).slice(0, 200)}`);
     }
-    if (emUso) {
-      return { status: "perfil_em_uso", erro: "perfil aberto por outra pessoa — tento de novo depois", dados: null };
-    }
+    if (emUso) throw new Parada("perfil_em_uso", "perfil aberto por outra pessoa — tento de novo depois");
 
     let ws: string;
     try {
@@ -700,34 +740,29 @@ export async function coletarConferencia(job: JobConferencia): Promise<Resultado
       // Chromium (Firefox). O perfil abriu por nossa causa → fecha no finally.
       if (/ws\.puppeteer/.test(msg)) {
         abrimos = true;
-        return { status: "sem_automacao", erro: `o perfil não aceita automação (núcleo Firefox?): ${msg}`, dados: null };
+        throw new Parada("sem_automacao", `o perfil não aceita automação (núcleo Firefox?): ${msg}`);
       }
       if (/another (device|computer|user)|other device|being used|in use|em uso|outro (dispositivo|computador|usu)/i.test(msg)) {
-        return { status: "perfil_em_uso", erro: `perfil em uso noutra máquina: ${msg}`, dados: null };
+        throw new Parada("perfil_em_uso", `perfil em uso noutra máquina: ${msg}`);
       }
-      return { status: "erro", erro: `AdsPower não abriu o perfil: ${msg}`, dados: null };
+      throw new Parada("erro", `AdsPower não abriu o perfil: ${msg}`);
     }
 
     try {
-      browser = await conectar(ws);
+      browser = await conectar(ws, conexoes);
     } catch (e: any) {
-      return {
-        status: "sem_automacao",
-        erro: `o perfil não aceita automação (núcleo Firefox?): ${String(e?.message || e).slice(0, 200)}`,
-        dados: null,
-      };
+      if (e instanceof Parada) throw e;
+      const msg = String(e?.message || e).slice(0, 200);
+      throw new Parada("sem_automacao", `o perfil não aceita automação (núcleo Firefox?): ${msg}`);
     }
     const versao = await browser.version().catch(() => "");
     if (/firefox/i.test(versao)) {
-      return { status: "sem_automacao", erro: `o perfil usa ${versao} (só Chromium é automatizado)`, dados: null };
+      throw new Parada("sem_automacao", `o perfil usa ${versao} (só Chromium é automatizado)`);
     }
     page = await browser.newPage();
-    return await coletarNaPagina(job, page);
-  } catch (e: any) {
-    if (e instanceof Parada) return { status: e.status, erro: e.message, dados: null };
-    return { status: "erro", erro: String(e?.message || e).slice(0, 500), dados: null };
+    return await fn(page);
   } finally {
-    if (page) await page.close().catch(() => undefined);
+    if (page) await comPrazo(page.close(), _ritmo.conexaoMs, "a aba não fechou").catch(() => undefined);
     if (browser) await browser.disconnect().catch(() => undefined);
     // NUNCA browser.close(): quem fecha o perfil é o AdsPower — e só o que
     // NÓS abrimos.
@@ -740,5 +775,18 @@ export async function coletarConferencia(job: JobConferencia): Promise<Resultado
       }
     }
     if (cafe) cafe.kill();
+  }
+}
+
+/** Coleta UMA loja e devolve o corpo do resultado. Não lança: qualquer
+ *  imprevisto vira status "erro". */
+export async function coletarConferencia(job: JobConferencia): Promise<ResultadoConferencia> {
+  const invalido = u.validarJob(job);
+  if (invalido) return { status: "erro", erro: invalido, dados: null };
+  if (Date.now() > Date.parse(job.corte)) return { status: "erro", erro: "fora do horário (corte)", dados: null };
+  try {
+    return await comPerfil(job.adspower_user_id, (page) => coletarNaPagina(job, page));
+  } catch (e) {
+    return { ...falhaDe(e), dados: null };
   }
 }

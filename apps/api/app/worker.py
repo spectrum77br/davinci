@@ -3925,8 +3925,8 @@ async def conferencia_ml_agenda(ctx: dict) -> None:
 
 async def conferencia_amazon_agenda(ctx: dict) -> None:
     """Conferência da Amazon (07/10/2026): igual à do Mercado Livre, com a chave
-    `conferencia_amazon_cron`. Por enquanto só Vendas (pedidos do Bling): o Ads fica
-    "aguardando acesso"."""
+    `conferencia_amazon_cron`. Vendas dos pedidos do Bling e Ads do histórico, que o robô do Mac
+    enche (leituras.py)."""
     await _conferencia_servidor_agenda("amazon", _settings.conferencia_amazon_cron)
 
 
@@ -3937,6 +3937,17 @@ async def conferencia_coletar_servidor(ctx: dict, execucao_id: str) -> dict:
     from app.services.conferencia_shopee import servidor
 
     return await servidor.coletar_execucao(UUID(execucao_id))
+
+
+async def conferencia_leituras_agenda(ctx: dict) -> None:
+    """Conferência: de 10 em 10 min, abre as leituras do robô do Mac cuja hora chegou
+    (services/conferencia_shopee/leituras.py; chave CONFERENCIA_LEITURAS, vazia = nada)."""
+    if not (_settings.enable_marketing and _settings.conferencia_leituras):
+        return
+    from app.services.conferencia_shopee import leituras
+
+    async with session_scope() as s:
+        await leituras.abrir_do_dia(s, datetime.now(UTC))
 
 
 async def denuncia_robo_aviso_tick(ctx: dict) -> None:
@@ -6563,6 +6574,8 @@ class WorkerSettings:
             run_at_startup=False,
             timeout=120,
         ),
+        # Leituras do robô do Mac (M-435 a M-437): só banco; a hora de cada uma está na chave.
+        cron(conferencia_leituras_agenda, minute=_TEN_MIN, run_at_startup=False, timeout=120),
         # Prazo das rodadas + fechamento de rodada esquecida + reenvio do Threema (só banco) +
         # re-enfileirar rodada do ML/Amazon parada.
         cron(
@@ -7534,6 +7547,7 @@ __all__ = [
     "conferencia_amazon_agenda",
     "conferencia_coletar_servidor",
     "conferir_precos_run",
+    "conferencia_leituras_agenda",
     "conferencia_ml_agenda",
     "conferencia_shopee_agenda",
     "conferencia_shopee_diaria",

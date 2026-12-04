@@ -15,8 +15,9 @@ espalhado pelo cálculo e pelos arquivos:
                               depois);
       - `nao_se_aplica`     — não existe na plataforma (afiliados da Amazon;
                               Saldo Ads no ML e na Amazon, que cobram depois);
-      - `aguardando_acesso` — existe, mas falta o acesso (Ads da Amazon, até a
-                              API de Anúncios ser conectada).
+      - `aguardando_acesso` — existe, mas falta o acesso. Nenhuma métrica usa hoje;
+                              fica para os relatórios antigos (era o Ads da Amazon
+                              até 04/12/2026).
     A chave é a da métrica (calculo.METRICAS) ou `impressoes_afiliados` (a linha
     da planilha que não tem métrica). Célula com estado sai sem número em toda
     linha, total e Geral; a tela, o Excel, o HTML, o MD e o CSV escrevem o texto
@@ -63,7 +64,6 @@ _AFILIADOS = (
     "cliques_afiliados",
     "pedidos_afiliados",
 )
-_ADS = ("vendas_ads", "impressoes", "conversao_ads", "invest_ads", "cliques_ads", "pedidos_ads")
 
 ESTADOS: dict[str, dict[str, str]] = {
     # A Shopee fica como foi aprovada em 07/10/2026 (impressões de afiliados "—").
@@ -74,10 +74,7 @@ ESTADOS: dict[str, dict[str, str]] = {
     },
     "amazon": {
         **dict.fromkeys(_AFILIADOS, NAO_SE_APLICA),
-        **dict.fromkeys(_ADS, AGUARDANDO_ACESSO),
         "saldo_ads": NAO_SE_APLICA,
-        # Sem Ads e sem afiliados não há investimento para dividir.
-        "pct": AGUARDANDO_ACESSO,
     },
 }
 
@@ -86,7 +83,7 @@ ESTADOS: dict[str, dict[str, str]] = {
 SECOES_ESPERADAS: dict[str, tuple[str, ...]] = {
     "shopee": ("afiliados", "ads", "vendas"),
     "ml": ("vendas", "ads"),
-    "amazon": ("vendas",),
+    "amazon": ("vendas", "ads"),
 }
 
 _NOTA_VENDAS_BLING = (
@@ -127,13 +124,16 @@ NOTAS: dict[str, tuple[str, ...]] = {
         "Saldo Ads: não existe no Mercado Livre (o Product Ads é cobrado depois, na fatura).",
     ),
     "amazon": (
-        "Fonte: pedidos do Bling no DaVinci (Vendas), lidos pelo servidor — sem AdsPower.",
+        "Fonte: pedidos do Bling no DaVinci (Vendas) e o console de anúncios da Amazon (Ads), "
+        "lido todo dia pelo robô do Mac no perfil de cada conta.",
         _NOTA_VENDAS_BLING,
-        "Ads (Vendas Ads, Impressões, Conversão e Invest. Ads) e o % investimento / vendas: "
-        "\"aguardando acesso\" até a API de Anúncios da Amazon ser conectada.",
+        "Ads: todas as campanhas (Products, Brands e Display), somadas dia a dia. Semana com um "
+        "dia sem leitura fica \"—\". A Amazon atribui a venda ao anúncio até 14 dias depois do "
+        "clique: a semana mais recente ainda cresce depois do relatório.",
         "Afiliados: não se aplica na Amazon (o programa de Associados é pago pela própria "
-        "Amazon).",
-        _NOTA_ELETRO_SKU,
+        "Amazon). Por isso o % investimento / vendas é só o investimento em Ads.",
+        _NOTA_PCT,
+        _NOTA_ELETRO_SKU + " No Ads, o SKU é o do anúncio; anúncio sem SKU fica em Celular.",
         "Saldo Ads: não existe na Amazon (os anúncios são cobrados depois).",
     ),
 }

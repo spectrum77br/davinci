@@ -14,8 +14,10 @@ Cobre:
     (item 6, campo `dias`) vale quando cobre todos os dias da semana no período,
     pedaço a pedaço; semanas segunda–domingo (até 30/10) e domingo–sábado não
     contam o mesmo dia duas vezes;
-  * ML: o Ads por dia do Marketing vence o da Conferência; afiliados do ML e
-    Ads da Amazon têm estado na Conferência → sem número;
+  * ML: o Ads por dia do Marketing vence o da Conferência; os afiliados do ML e
+    da Amazon têm estado na Conferência → sem número;
+  * Amazon: o Ads entra pela Conferência desde a M-436; as rodadas de antes só
+    tinham Vendas e não contam para o "parcial";
   * a conta da Conferência vai para a loja pela chave interna (bling_loja_id,
     conta_key, integração), nunca pelo nome da tela;
   * sem coleta com número: "—" (None), nunca zero;
@@ -234,8 +236,8 @@ async def _novembro(db: AsyncSession) -> tuple[Cena, dict]:
     - marquezini ML: Ads por dia no Marketing (7.442,49) E Ads na Conferência
       do ML (9.999): vale o por dia; afiliados do ML "não coletado";
     - barbosa ML: sem Ads por dia; a Conferência do ML (pela loja do Bling);
-    - kfa Amazon: coleta com número de Ads, mas Ads da Amazon "aguardando
-      acesso" → "—"."""
+    - kfa Amazon: a rodada de 16/11 só tem Vendas (antes da M-436) e a de 23/11
+      tem o Ads."""
     dono = await _usuario(db)
     c = Cena(db, dono)
     lj = {}
@@ -316,9 +318,15 @@ async def _novembro(db: AsyncSession) -> tuple[Cena, dict]:
         plataforma="ml",
     )  # fmt: skip
     await c.rodada(
+        _quando("2026-11-16"),
+        [W2, W1, W_OUT, W_OUT2],
+        [(kfa, "ok", _dados(*(_semana(w) for w in (W2, W1, W_OUT, W_OUT2))))],
+        plataforma="amazon",
+    )
+    await c.rodada(
         _quando("2026-11-23"),
         [W3, W2, W1, W_OUT],
-        [(kfa, "ok", _dados(_semana(W3, None, 50.0)))],
+        [(kfa, "ok", _dados(_semana(W3, 9.0, 50.0), *(_semana(w) for w in (W2, W1, W_OUT))))],
         plataforma="amazon",
     )
     # Ads por dia do Marketing (ML).
@@ -382,7 +390,7 @@ async def test_novembro_shopee_pela_conferencia_e_ml_pelo_ads_por_dia(
     # A conta chamada "mega" na tela, com a chave "atv": vai para a atv.
     assert (atv["investimento_afiliados"], atv["investimento_ads"]) == (67.0, 6.5)
 
-    for nome in ("victor", "semconta", "kfa"):
+    for nome in ("victor", "semconta"):
         linha = linhas[str(lj[nome].id)]
         assert linha["investimento"] is None, f"{nome}: sem dado é '—', nunca zero"
         assert linha["investimento_afiliados"] is None
@@ -400,9 +408,14 @@ async def test_novembro_shopee_pela_conferencia_e_ml_pelo_ads_por_dia(
     # Sem Ads por dia: o Ads da Conferência do ML (ligada pela loja do Bling).
     assert (barbosa["investimento_afiliados"], barbosa["investimento_ads"]) == (None, 600.5)
 
+    kfa = linhas[str(lj["kfa"].id)]
+    assert (kfa["investimento_afiliados"], kfa["investimento_ads"]) == (None, 50.0)
+    # Só uma semana da rodada tem Ads: o número é dela, não do período inteiro.
+    assert (kfa["investimento_desde"], kfa["investimento_parcial"]) == ("2026-11-15", True)
+
     # Margem e Investimento por loja: a Margem (M-37) vai usar só o pedaço de Ads.
     total = sum(it["investimento"] or 0 for it in linhas.values())
-    assert round(total, 2) == round(8430.57 + 73.5 + 7442.49 + 600.5, 2)
+    assert round(total, 2) == round(8430.57 + 73.5 + 7442.49 + 600.5 + 50, 2)
 
 
 @pytest.mark.asyncio

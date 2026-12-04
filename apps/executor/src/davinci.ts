@@ -3,6 +3,7 @@
  *  o token não bater (ou se estiver vazio nas settings dele). */
 import { cfg } from "./config";
 import type { JobConferencia, ResultadoConferencia } from "./conferencia";
+import type { JobLeitura, ResultadoLeitura } from "./leitura";
 
 /** Um comando entregue por /agent/lease, já enriquecido com o perfil AdsPower
  *  que o executor precisa abrir. */
@@ -177,6 +178,26 @@ export async function resultadoConferencia(
   await post(
     `/api/marketing/conferencia-shopee/agent/coletas/${encodeURIComponent(coletaId)}/resultado`,
     body,
+    120_000
+  );
+}
+
+/** Leituras por dia (M-435 a M-437): reivindica UMA conta. null = nada a ler
+ *  agora (fila vazia, Shopee coletando, outra leitura em andamento ou pausa). */
+export async function leaseLeitura(agente: string): Promise<JobLeitura | null> {
+  const data = await post<{ job: JobLeitura | null }>(
+    "/api/marketing/conferencia-shopee/agent/leituras/lease",
+    { agente },
+    30_000
+  );
+  return data?.job ?? null;
+}
+
+/** Entrega os dias lidos de uma conta (mesmo limite de ~3 MB). */
+export async function resultadoLeitura(coletaId: string, r: ResultadoLeitura): Promise<void> {
+  await post(
+    `/api/marketing/conferencia-shopee/agent/leituras/${encodeURIComponent(coletaId)}/resultado`,
+    { status: r.status, erro: r.erro, ...r.dados },
     120_000
   );
 }

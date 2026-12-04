@@ -182,8 +182,9 @@ async def test_texto_do_ml_diz_que_o_investimento_e_so_do_ads():
         "Geral: vendas R$ 1.030 (▲ 442,1%) · invest. Ads R$ 182 (afiliados não coletado) · "
         "17,7% Ads s/ vendas (▼ 22,3 p.p.)",
     ]
-    # Amazon (as duas partes sem número): o estado no lugar, como antes.
-    rel = _rel(plataforma="amazon", estados=plataformas.estados("amazon"), grupos=[],
+    # Relatório antigo da Amazon (as duas partes sem número): o estado no lugar.
+    antigo = dict.fromkeys(("invest_ads", "pct"), "aguardando_acesso")
+    rel = _rel(plataforma="amazon", estados=plataformas.estados("amazon") | antigo, grupos=[],
                geral=_total(3, {**s1, "invest_ads": None, "pct": None}),
                contas_sem_dados=[], afiliados_incompletos=[])
     assert ta.texto(rel, "x", "y").splitlines()[1] == (
