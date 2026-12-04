@@ -17,10 +17,10 @@ rodadas terça e quinta).
 |---|---|---|
 | **Segunda** (`semanal`) | a semana fechada anterior, **domingo a sábado** | as 3 semanas domingo–sábado antes dela |
 | **Quarta** (`semanal`) | a **mesma** semana fechada da segunda, com os números já assentados (afiliados, cancelamentos) | idem |
-| Manual | escolhe `semanal` ou `parcial` (domingo até ontem; num domingo vira semanal) | idem |
+| Botão **Atualizar** | `semanal` enquanto a última semana fechada não tem rodada pronta; depois `parcial` (domingo até ontem; num domingo, semanal) | idem |
 
 As duas rodadas da agenda são semanais: o dono não quer pedaço de semana no relatório ("é pra ser
-semanal", 30/10/2026). A `parcial` ficou só no "Gerar agora".
+semanal", 30/10/2026). A `parcial` ficou só no botão Atualizar, que escolhe o tipo sozinho (M-424).
 
 Exemplos: segunda 02/11/2026 e quarta 04/11/2026 → S1 25/10–31/10, S2 18/10–24/10, S3 11/10–17/10,
 S4 04/10–10/10. Uma parcial manual na quarta 04/11 → S1 01/11–03/11, S2 25/10–27/10…
@@ -191,7 +191,7 @@ semanas[i].dias_motivos = ["Ads: …"]   # por que um lado ficou null (vazio qua
 ## 7. Como roda
 
 1. **Servidor (worker)**: segunda e quarta 16:30 UTC (= 13:30 BRT), se `CONFERENCIA_SHOPEE_CRON=true`, cria a
-   execução e uma coleta por conta ativa. O botão **Gerar agora** faz o mesmo.
+   execução e uma coleta por conta ativa. O botão **Atualizar** (uma plataforma ou Geral) faz o mesmo.
 2. **Executor do Mac** (`apps/executor/src/conferencia.ts`): pede uma coleta por vez e, para cada loja:
    - se o perfil já está aberto por alguém, devolve para o fim da fila (até 3 vezes) e **nunca fecha um perfil
      que não abriu**. As 3 voltas são só do perfil em uso: esperar os afiliados (abaixo) não gasta essa cota;
@@ -258,7 +258,7 @@ rodada ganharam `plataforma`, e há **uma rodada coletando por plataforma** (a d
 
 **Quem coleta.** ML e Amazon são coletados pelo **servidor** (job `conferencia_coletar_servidor` no
 worker), sem AdsPower e sem o Mac: o executor do Mac (`/agent/lease`) só recebe coleta da Shopee.
-"Gerar agora" cria a rodada e põe o job na fila na hora; a agenda (segunda e quarta 13:30 BRT, como a
+O botão Atualizar cria a rodada e põe o job na fila na hora; a agenda (segunda e quarta 13:30 BRT, como a
 Shopee) só com `CONFERENCIA_ML_CRON=true` / `CONFERENCIA_AMAZON_CRON=true` (desligadas de fábrica).
 O job pega as lojas uma a uma (3 tentativas, 10 min por loja); se a rodada parar (Redis fora,
 worker reiniciado), o varredor de 10 em 10 min põe o job na fila de novo. A coleta é `parcial` quando
