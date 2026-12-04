@@ -41,7 +41,7 @@ export type TotaisDoResumo = {
 }
 export type RespostaResumo = { items: LoteDoResumo[]; totais: TotaisDoResumo }
 
-// As colunas da tabela, na ordem da tela.
+// As colunas da tabela, na ordem de fábrica (M-474: muda pelo Layout ▾, menos a do Lote).
 export type ChaveColunaLote =
   | 'lote' | 'centro_custo' | 'situacao' | 'abertura' | 'fechamento' | 'prazo' | 'previsto' | 'realizado'
   | 'saldo' | 'produtos' | 'quantidade' | 'transportadora' | 'taxa' | 'frete_pct' | 'adicional' | 'duimp'
@@ -65,7 +65,7 @@ export const COLUNAS_LOTE: ReadonlyArray<{ chave: ChaveColunaLote; rotulo: strin
   { chave: 'duimp', rotulo: 'DUIMP', largura: 176 },
   { chave: 'simulacao', rotulo: 'Simulação', largura: 72 },
 ]
-// O Layout ▾: as colunas na ordem da tela, menos Lote (que nunca sai). Começam marcadas.
+// O Layout ▾: as colunas na ordem de fábrica, menos Lote (que nunca sai). Começam marcadas.
 export type ChaveLayoutLote = Exclude<ChaveColunaLote, 'lote'>
 export const COLUNAS_LAYOUT_LOTE = COLUNAS_LOTE.filter((c) => c.chave !== 'lote') as ReadonlyArray<{ chave: ChaveLayoutLote; rotulo: string; largura: number }>
 

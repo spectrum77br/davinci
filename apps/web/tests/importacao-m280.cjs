@@ -12,7 +12,9 @@
 //     242.787,18), filtros, Layout guardado (busca e filtros não), Total com filtro, Excel, painel
 //     (abre, fecha, troca; o que muda nele aparece na linha e no Total; excluir), botões do PDF (com
 //     e sem arquivo, só ver; abrem a janela, não o painel; inserida a DUIMP, a oferta do pagamento),
-//     a releitura de 60 s e cada pulo, e os avisos (Carregando…, falhou, vazio, filtro);
+//     a releitura de 60 s e cada pulo, e os avisos (Carregando…, falhou, vazio, filtro); e a ordem das
+//     colunas arrastando a linha no Layout (M-474, 04/12/2026; com a peça comum de verdade,
+//     composables/useOrdemColunas.ts; as regras dela em tests/ordem-colunas.cjs);
 //  3. a página (pages/importacao.vue, Vue SSR): a aba "Lote" à direita de Mala, ?cat=lote sem
 //     ser departamento (nenhuma chamada com categoria=lote), o resumo lido com os contadores (M-409:
 //     sem número na aba), a volta para os departamentos e a releitura da página com a aba aberta.
@@ -28,6 +30,7 @@ for (const n of ['window', 'document', 'Document', 'ShadowRoot', 'Element', 'HTM
   'FocusEvent', 'FormData', 'File', 'Blob', 'localStorage']) {
   globalThis[n] = n === 'window' ? window : window[n]
 }
+for (const n of ['getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame']) globalThis[n] = window[n].bind(window)
 const ts = require('typescript')
 const Vue = require('vue')
 const { renderToString } = require('vue/server-renderer')
@@ -56,7 +59,7 @@ const LIBS = {
   '~/lib/tituloLimpo': lib('../lib/tituloLimpo.ts'),
   '~/lib/planilhaXlsx': PLANILHA,
   '~/lib/importacaoFiltros': F,
-  '~/composables/useOrdemColunas': require('./topo-cadastros.cjs').pecaDaOrdem(), // M-473
+  '~/composables/useOrdemColunas': require('./topo-cadastros.cjs').pecaDaOrdem({ onMounted: Vue.onMounted, localStorage }), // M-473 e M-474
   '~/lib/importacaoLote': L,
   '~/lib/importacaoAbaLote': A,
   '~/utils/reposicao': lib('../utils/reposicao.ts'),
@@ -587,6 +590,220 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
     assert.doesNotMatch(conteudo, /AG299/, 'só as linhas à vista')
     clicar(acao('layout-lotes-marcar-todas'))
     await tick()
+  }
+
+  // ── M-474: a ordem das colunas, arrastando a linha no Layout ▾ ──
+  {
+    const CHAVE = 'importacao.lotes.colunasOrdem'
+    const OCULTAS = 'importacao.lotes.colunasOcultas'
+    const FABRICA = A.COLUNAS_LOTE.slice(1).map((c) => c.chave)
+    const antesDe = (chave, alvo, ordem = FABRICA) => ordem.filter((c) => c !== chave).flatMap((c) => (c === alvo ? [chave, c] : [c]))
+    const guardada = () => localStorage.getItem(CHAVE)
+    const menu = () => document.querySelector('[data-menu-layout-lotes]')
+    const noMenu = () => [...menu().querySelectorAll('[data-ordem-item]')].map((b) => b.dataset.ordemItem)
+    const bloco = (c) => menu().querySelector(`[data-ordem-item="${c}"]`)
+    const alca = (c) => bloco(c).querySelector('.ordem-alca')
+    const nome = (c) => bloco(c).querySelector('label > span')
+    const caixinha = (c) => document.querySelector(`[data-campo="layout-lotes-${c}"]`)
+    // As linhas que o Excel recebe.
+    const excel = () => {
+      const { gerarXlsx } = PLANILHA
+      const clickOriginal = window.HTMLAnchorElement.prototype.click
+      let linhasDele
+      PLANILHA.gerarXlsx = (ls) => { linhasDele = ls; return '' }
+      window.HTMLAnchorElement.prototype.click = () => {}
+      try { clicar(acao('excel-lotes')) } finally {
+        PLANILHA.gerarXlsx = gerarXlsx
+        window.HTMLAnchorElement.prototype.click = clickOriginal
+      }
+      return linhasDele
+    }
+    // Cada coluna da tela: o título, as células e o Total (inteiros: largura, classes, dicas e botões) e
+    // a coluna do Excel, pelo nome do título.
+    const retrato = () => {
+      const linhasDele = excel()
+      return Object.fromEntries([...tabela().querySelectorAll('thead th')].map((th, i) => [th.dataset.coluna, [
+        th.outerHTML, ...linhasTela().map((tr) => tr.children[i].outerHTML), total().children[i].outerHTML, ...linhasDele.map((l) => l[i]),
+      ]]))
+    }
+    let deFabrica
+    // A tela inteira numa ordem: menu, título, célula, Total e Excel, 1 para 1; o Lote sempre na frente.
+    const confere = (ordem, visiveis = ordem) => {
+      assert.deepEqual(noMenu(), ordem)
+      const agora = retrato()
+      assert.deepEqual(Object.keys(agora), ['lote', ...visiveis])
+      for (const c of Object.keys(agora)) assert.deepEqual(agora[c], deFabrica[c], c)
+      assert.ok([...linhasTela(), total()].every((tr) => tr.children.length === visiveis.length + 1))
+      assert.ok(linhasTela().every((tr) => tr.firstElementChild.querySelector('button.lote-link')), 'o link do Lote na 1ª')
+      assert.equal(texto(total().firstElementChild), 'Total')
+      if (visiveis.includes('duimp')) assert.ok(linhasTela().every((tr) => tr.children[visiveis.indexOf('duimp') + 1].querySelector('[data-pdf="duimp"]')))
+      if (visiveis.includes('simulacao')) assert.ok(linhasTela().every((tr) => tr.children[visiveis.indexOf('simulacao') + 1].querySelector('[data-pdf="simulacao"]')))
+    }
+    // Cada linha do menu com 24px, na ordem em que está; `solta` põe o ponteiro logo acima do meio do alvo.
+    const medida = window.Element.prototype.getBoundingClientRect
+    window.Element.prototype.getBoundingClientRect = function () {
+      const i = [...(this.parentElement?.children ?? [])].indexOf(this)
+      return { top: i * 24, height: 24, bottom: i * 24 + 24, left: 0, right: 240, width: 240 }
+    }
+    const meio = (c) => noMenu().indexOf(c) * 24 + 12
+    const ponteiro = async (alvo, tipo, y) => {
+      const e = new window.MouseEvent(tipo, { bubbles: true, cancelable: true, clientX: 10, clientY: y, button: 0 })
+      alvo.dispatchEvent(Object.assign(e, { pointerId: 1, isPrimary: true }))
+      await tick()
+    }
+    const levantada = () => menu().querySelector('.ordem-levantada')?.dataset.ordemItem
+    const traco = () => menu().querySelector('.ordem-traco-antes')?.dataset.ordemItem
+
+    localStorage.removeItem(CHAVE)
+    localStorage.removeItem(OCULTAS)
+    montar()
+    await tick()
+    deFabrica = retrato()
+    assert.equal(Object.keys(deFabrica).length, 17)
+    confere(FABRICA)
+    assert.equal(guardada(), null, 'abrir não grava')
+
+    // O menu: 256px; no alto, numa linha, 6px entre eles; cada coluna num div de 24px, com a alça e, ao
+    // lado, o label da caixinha. O Lote fica fora.
+    assert.ok(menu().classList.contains('w-64'))
+    const alto = menu().firstElementChild
+    assert.equal(alto.className, 'flex h-6 items-center gap-[6px] whitespace-nowrap px-1 text-xs')
+    assert.deepEqual([...alto.children].map(texto), ['Marcar todas', '·', 'Limpar', '·', 'Ordem original'])
+    assert.deepEqual([acao('layout-lotes-ordem-original').type, acao('layout-lotes-ordem-original').className], ['button', acao('layout-lotes-limpar').className])
+    for (const c of FABRICA) {
+      assert.equal(bloco(c).children.length, 1)
+      const linha = bloco(c).firstElementChild
+      assert.ok(linha.classList.contains('ordem-linha') && linha.classList.contains('h-6'))
+      assert.deepEqual([...linha.children].map((el) => el.tagName), ['SPAN', 'LABEL'])
+      assert.deepEqual([linha.firstElementChild.className, linha.firstElementChild.title], ['ordem-alca', 'Arraste para mudar a ordem'])
+      assert.ok(linha.lastElementChild.contains(caixinha(c)))
+    }
+
+    // EXEMPLO: Saldo para antes de Centro de custo, pela alça (na hora). Só muda ao soltar, sem reler o
+    // servidor; ficam a busca, o filtro, o painel e as linhas da tabela.
+    digitar(document.querySelector('[data-campo="busca-lote"]'), 'l')
+    caixa('situacao', 'aberto').click()
+    clicar(linhaDe('el02').querySelector('button.lote-link'))
+    await tick()
+    const [lidas, naTela, trDe] = [chamadas.length, ids(), linhaDe('el02')]
+    assert.deepEqual(naTela, ['el01', 'el02', 'ml25', 'ml26', 'ml27'])
+    await ponteiro(alca('saldo'), 'pointerdown', meio('saldo'))
+    assert.equal(levantada(), 'saldo')
+    await ponteiro(window, 'pointermove', meio('centro_custo') - 4)
+    assert.deepEqual([traco(), noMenu(), guardada()], ['centro_custo', FABRICA, null])
+    await ponteiro(window, 'pointerup', meio('centro_custo') - 4)
+    const NOVA = antesDe('saldo', 'centro_custo')
+    assert.deepEqual([noMenu(), guardada(), localStorage.getItem(OCULTAS)], [NOVA, JSON.stringify(NOVA), null])
+    assert.deepEqual(cabecalho(), ['Lote', 'Saldo', ...ROTULOS.slice(1).filter((r) => r !== 'Saldo')])
+    assert.deepEqual(celulas(linhaDe('el02')).slice(0, 4), ['EL02', '7.713,47', 'Eletro', 'Fechado'])
+    assert.deepEqual(celulas(total()).slice(0, 3), ['Total', '127.713,47', ''], 'a soma vai junto')
+    const planilha = excel()
+    assert.deepEqual([planilha[0], planilha.at(-1).slice(0, 3)], [cabecalho(), ['Total', 127713.47, '']], 'Excel igual')
+    assert.deepEqual([chamadas.length, ids(), linhaDe('el02') === trDe, painel().getAttribute('data-painel-lote')], [lidas, naTela, true, 'el02'])
+    clicar(acao('fechar-painel'))
+    digitar(document.querySelector('[data-campo="busca-lote"]'), '')
+    clicar(acao('situacao-marcar-todas'))
+    await tick()
+    confere(NOVA)
+
+    // Pelo nome: só depois de 4px, e o clique que vem ao soltar não marca; o clique simples marca, e a
+    // caixinha não arrasta.
+    await ponteiro(nome('duimp'), 'pointerdown', meio('duimp'))
+    await ponteiro(window, 'pointermove', meio('duimp') - 3)
+    assert.equal(levantada(), undefined)
+    await ponteiro(window, 'pointermove', meio('duimp') - 10)
+    assert.equal(levantada(), 'duimp')
+    await ponteiro(window, 'pointermove', meio('prazo') - 4)
+    const solto = ponteiro(window, 'pointerup', meio('prazo') - 4)
+    nome('duimp').click()
+    await solto
+    const DUAS = antesDe('duimp', 'prazo', NOVA)
+    assert.equal(caixinha('duimp').checked, true)
+    confere(DUAS)
+    await ponteiro(caixinha('taxa'), 'pointerdown', meio('taxa'))
+    await ponteiro(window, 'pointermove', 2)
+    assert.equal(levantada(), undefined)
+    await ponteiro(window, 'pointerup', 2)
+    await ponteiro(nome('taxa'), 'pointerdown', meio('taxa'))
+    await ponteiro(window, 'pointerup', meio('taxa'))
+    nome('taxa').click()
+    await tick()
+    assert.equal(caixinha('taxa').checked, false)
+    confere(DUAS, DUAS.filter((c) => c !== 'taxa'))
+
+    // Esc e o toque cancelado: nada muda.
+    for (const cancelar of [
+      () => window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })),
+      () => ponteiro(window, 'pointercancel', 2),
+    ]) {
+      await ponteiro(alca('prazo'), 'pointerdown', meio('prazo'))
+      await ponteiro(window, 'pointermove', 2)
+      assert.equal(traco(), 'saldo')
+      await cancelar()
+      await ponteiro(window, 'pointerup', 2)
+      assert.deepEqual([levantada(), noMenu(), guardada()], [undefined, DUAS, JSON.stringify(DUAS)])
+    }
+
+    // Caixinhas, Limpar e Marcar todas não mudam a ordem: a escondida guarda o lugar.
+    caixinha('taxa').click()
+    caixinha('saldo').click()
+    await tick()
+    confere(DUAS, DUAS.filter((c) => c !== 'saldo'))
+    caixinha('saldo').click()
+    await tick()
+    confere(DUAS)
+    clicar(acao('layout-lotes-limpar'))
+    await tick()
+    assert.deepEqual([cabecalho(), celulas(total()), noMenu()], [['Lote'], ['Total'], DUAS])
+    clicar(acao('layout-lotes-marcar-todas'))
+    await tick()
+    confere(DUAS)
+
+    // Recarregar: igual. O menu some no meio do arrasto: nada muda.
+    montar()
+    await tick()
+    confere(DUAS)
+    await ponteiro(alca('prazo'), 'pointerdown', meio('prazo'))
+    await ponteiro(window, 'pointermove', 2)
+    montar()
+    await ponteiro(window, 'pointerup', 2)
+    assert.equal(guardada(), JSON.stringify(DUAS))
+    confere(DUAS)
+
+    // Ordem original: a de fábrica, sem a chave; as caixinhas e os filtros ficam.
+    caixinha('saldo').click()
+    caixa('situacao', 'aberto').click()
+    await tick()
+    clicar(acao('layout-lotes-ordem-original'))
+    await tick()
+    assert.deepEqual([noMenu(), cabecalho()], [FABRICA, ROTULOS.filter((r) => r !== 'Saldo')])
+    assert.deepEqual([guardada(), localStorage.getItem(OCULTAS), ids()], [null, 'saldo', FECHADOS])
+    localStorage.removeItem(OCULTAS)
+
+    // Guardada estragada, com "lote", desconhecida, repetida ou faltando (EXEMPLO: só Simulação e
+    // DUIMP). Ler não grava.
+    for (const [valor, esperada] of [
+      ['{{{', FABRICA], ['', FABRICA], ['saldo,duimp', FABRICA], ['{"saldo":1}', FABRICA],
+      [JSON.stringify(['lote', 'coluna_velha', ...DUAS, 'saldo']), DUAS],
+      [JSON.stringify(DUAS.filter((c) => c !== 'centro_custo')), antesDe('centro_custo', 'saldo', DUAS)],
+      ['["simulacao","duimp"]', antesDe('simulacao', 'duimp')],
+    ]) {
+      localStorage.setItem(CHAVE, valor)
+      montar()
+      await tick()
+      confere(esperada)
+      assert.equal(guardada(), valor)
+    }
+    localStorage.removeItem(CHAVE)
+    window.Element.prototype.getBoundingClientRect = medida
+
+    // A peça é a comum: nada dela copiado na aba. As cores dela são do tema (Amarelo e Azul têm as suas).
+    assert.doesNotMatch(ler('../components/ImportacaoLotes.vue'), /draggable|@drag|pointermove|pointerup|Arraste para|\.ordem-/)
+    const temas = ler('../assets/css/globals.css')
+    for (const cor of ['--primary', '--tema-cabecalho']) {
+      assert.ok(ler('../assets/css/ordemColunas.css').includes(`hsl(var(${cor}))`), cor)
+      for (const tema of ['amarelo', 'azul']) assert.match(temas, new RegExp(`\\[data-tema="${tema}"\\] \\{[^}]*${cor}: `), `${tema}: ${cor}`)
+    }
   }
 
   // ── painel: abre, fecha e troca; a linha aberta; o que muda nele aparece na linha e no Total ──

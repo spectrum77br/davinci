@@ -10,7 +10,8 @@
 //  - Barra: [Buscar lote...] [Centro de custo ▾] [Situação ▾] [Layout ▾] [Excel] "14 lotes" (os que
 //    estão na tela; M-412, 03/12/2026: tudo da esquerda). Menus com "Marcar todas · Limpar" (as caixas da M-281,
 //    ImportacaoCaixas.vue); nada marcado = nenhuma linha; filtro ligado = botão cheio na cor do tema.
-//    O Layout (as colunas, menos Lote) fica neste navegador; busca e filtros não.
+//    O Layout (as colunas, menos Lote) fica neste navegador; busca e filtros não. M-474 (04/12/2026):
+//    arrastar a linha nele muda a ordem das colunas (a peça comum, composables/useOrdemColunas.ts).
 //  - Tabela (.tabela-padrao, cabeçalho de uma linha, tudo no centro e Lote à esquerda): Lote | Centro
 //    de custo | Situação | Abertura | Fechamento | Prazo | Valor previsto | Valor realizado | Saldo |
 //    Produtos | Quantidade | Transportadora | Taxa | Frete % | Adicional | DUIMP | Simulação, na ordem
@@ -41,6 +42,7 @@ import {
 import {
   nomeDoLote, perguntaPagamento, stockPending, temPdf, textoValor, type LoteImportacao, type TipoPdf,
 } from '~/lib/importacaoLote'
+import { useOrdemColunas } from '~/composables/useOrdemColunas'
 
 // Quantos lotes há: o totais.lotes da rota; null = a leitura falhou. (Sem número na aba desde a M-409.)
 const emit = defineEmits<{ total: [n: number | null] }>()
@@ -143,7 +145,19 @@ function mostrarColuna(chave: ChaveLayoutLote, sim: boolean) {
 function marcarColunas(sim: boolean) {
   colunasOcultas.value = sim ? [] : COLUNAS_LAYOUT_LOTE.map((c) => c.chave)
 }
-const colunasVisiveis = computed(() => COLUNAS_LOTE.filter((c) => mostra(c.chave)))
+// M-474: a ordem das 16 (marcadas ou não), arrastando a linha no menu; fica neste navegador. As
+// caixinhas não mexem nela.
+const {
+  lista: colunasOrdenadas,
+  original: ordemOriginal,
+  pegar: pegarColuna,
+  classe: classeDaColuna,
+  estilo: estiloDaColuna,
+  dica: dicaDaAlca,
+} = useOrdemColunas(COLUNAS_LAYOUT_LOTE, { chave: 'importacao.lotes.colunasOrdem' })
+// O Lote (a 1ª de COLUNAS_LOTE) parado na frente: cabeçalho, células, Total e Excel saem daqui.
+const colunasVisiveis = computed(() =>
+  [...COLUNAS_LOTE.slice(0, 1), ...colunasOrdenadas.value].filter((c) => mostra(c.chave)))
 function largura(px: number): Record<string, string> {
   return { width: `${px}px`, minWidth: `${px}px` }
 }
@@ -511,7 +525,8 @@ defineExpose({ releituraAutomatica, motivoParaPular, passoVigia })
         </PopoverPortal>
       </PopoverRoot>
       <!-- Layout ▾: as colunas na ordem da tela, menos Lote (começam marcadas; lembradas neste
-           navegador). No visual do Layout da sub-aba Importação. -->
+           navegador). No visual do Layout da sub-aba Importação. M-474: arrastar a linha muda a
+           ordem das colunas. -->
       <PopoverRoot :open="menuLayoutAberto" @update:open="(v: boolean) => (menuLayoutAberto = v)">
         <PopoverTrigger as-child>
           <button type="button" class="btn btn-sm h-7 py-0" data-acao="layout-lotes" title="Escolher as colunas da tabela">
@@ -526,29 +541,38 @@ defineExpose({ releituraAutomatica, motivoParaPular, passoVigia })
             :side-offset="4"
             :collision-padding="8"
             data-menu-layout-lotes
-            class="z-[70] w-56 max-w-[calc(100vw-16px)] overflow-y-auto rounded-md border bg-background p-2 shadow-lg"
+            class="z-[70] w-64 max-w-[calc(100vw-16px)] overflow-y-auto rounded-md border bg-background p-2 shadow-lg"
             style="max-height: max(240px, var(--reka-popover-content-available-height))"
           >
-            <div class="flex h-6 items-center gap-2 px-1 text-xs">
+            <div class="flex h-6 items-center gap-[6px] whitespace-nowrap px-1 text-xs">
               <button type="button" class="text-primary hover:underline" data-acao="layout-lotes-marcar-todas" @click="marcarColunas(true)">Marcar todas</button>
               <span class="text-muted-foreground">·</span>
               <button type="button" class="text-primary hover:underline" data-acao="layout-lotes-limpar" @click="marcarColunas(false)">Limpar</button>
+              <span class="text-muted-foreground">·</span>
+              <button type="button" class="text-primary hover:underline" data-acao="layout-lotes-ordem-original" @click="ordemOriginal()">Ordem original</button>
             </div>
             <div class="border-t pt-0.5">
-              <label
-                v-for="c in COLUNAS_LAYOUT_LOTE"
+              <div
+                v-for="c in colunasOrdenadas"
                 :key="c.chave"
-                class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 text-xs hover:bg-muted/50"
+                :class="classeDaColuna(c.chave)"
+                :style="estiloDaColuna(c.chave)"
+                :data-ordem-item="c.chave"
               >
-                <input
-                  type="checkbox"
-                  class="size-4 shrink-0 accent-primary"
-                  :checked="mostra(c.chave)"
-                  :data-campo="`layout-lotes-${c.chave}`"
-                  @change="mostrarColuna(c.chave, ($event.target as HTMLInputElement).checked)"
-                />
-                <span class="truncate">{{ c.rotulo }}</span>
-              </label>
+                <div class="ordem-linha h-6 rounded text-xs hover:bg-muted/50" @pointerdown="pegarColuna(c.chave, $event)">
+                  <span class="ordem-alca" :title="dicaDaAlca" aria-hidden="true"></span>
+                  <label class="flex h-6 cursor-pointer items-center gap-2 px-1">
+                    <input
+                      type="checkbox"
+                      class="size-4 shrink-0 accent-primary"
+                      :checked="mostra(c.chave)"
+                      :data-campo="`layout-lotes-${c.chave}`"
+                      @change="mostrarColuna(c.chave, ($event.target as HTMLInputElement).checked)"
+                    />
+                    <span class="truncate">{{ c.rotulo }}</span>
+                  </label>
+                </div>
+              </div>
             </div>
           </PopoverContent>
         </PopoverPortal>
@@ -612,74 +636,77 @@ defineExpose({ releituraAutomatica, motivoParaPular, passoVigia })
               :aria-selected="painelId === l.id ? 'true' : undefined"
               :class="{ 'linha-aberta': painelId === l.id }"
             >
-              <td>
-                <button
-                  type="button"
-                  class="lote-link uppercase underline"
-                  :aria-expanded="painelId === l.id ? 'true' : 'false'"
-                  :title="`Abrir ou fechar o painel do lote ${nomeDoLote(l)}`"
-                  :data-lote-nome="l.id"
-                  @click="alternarPainel(l)"
-                >{{ nomeDoLote(l) }}</button>
-              </td>
-              <td v-if="mostra('centro_custo')" class="whitespace-nowrap" :title="textoCentros(l) === '—' ? undefined : textoCentros(l)">{{ textoCentros(l) }}</td>
-              <td v-if="mostra('situacao')">{{ textoSituacao(l) }}</td>
-              <td v-if="mostra('abertura')" class="whitespace-nowrap">{{ textoDataLote(l.abertura) }}</td>
-              <td v-if="mostra('fechamento')" class="whitespace-nowrap">{{ textoDataLote(l.fechamento) }}</td>
-              <td v-if="mostra('prazo')">{{ textoPrazoLote(l) }}</td>
-              <td v-if="mostra('previsto')" class="whitespace-nowrap">{{ textoValor(l.previsto) }}</td>
-              <td v-if="mostra('realizado')" class="whitespace-nowrap">{{ textoRealizadoLote(l) }}</td>
-              <td v-if="mostra('saldo')" class="whitespace-nowrap">{{ textoSaldoLote(l) }}</td>
-              <td v-if="mostra('produtos')">{{ textoInteiro(l.produtos ?? 0) }}</td>
-              <td v-if="mostra('quantidade')">{{ textoInteiro(l.quantidade ?? 0) }}</td>
-              <td v-if="mostra('transportadora')" class="whitespace-nowrap">{{ textoTransportadora(l) }}</td>
-              <td v-if="mostra('taxa')">{{ textoTaxaLote(l) }}</td>
-              <td v-if="mostra('frete_pct')">{{ textoFreteLote(l) }}</td>
-              <td v-if="mostra('adicional')">{{ textoAdicionalLote(l) }}</td>
+              <!-- M-474: as células na ordem do Layout ▾, cada uma embaixo do título dela. -->
               <!-- DUIMP: o número e, ao lado, o botão do PDF, alinhados nas linhas. O botão abre a
                    janela do PDF (não o painel): selo "PDF" (tem arquivo) ou tracejado "+ PDF" (quem
                    grava); quem só vê, sem arquivo, "—". -->
-              <td v-if="mostra('duimp')">
-                <div class="duimp-celula">
-                  <span class="duimp-numero" :title="l.di_numero || undefined" data-duimp-numero>{{ textoDuimp(l) }}</span>
+              <template v-for="c in colunasVisiveis" :key="c.chave">
+                <td v-if="c.chave === 'lote'">
                   <button
-                    v-if="temPdf(l, 'duimp')"
+                    type="button"
+                    class="lote-link uppercase underline"
+                    :aria-expanded="painelId === l.id ? 'true' : 'false'"
+                    :title="`Abrir ou fechar o painel do lote ${nomeDoLote(l)}`"
+                    :data-lote-nome="l.id"
+                    @click="alternarPainel(l)"
+                  >{{ nomeDoLote(l) }}</button>
+                </td>
+                <td v-else-if="c.chave === 'centro_custo'" class="whitespace-nowrap" :title="textoCentros(l) === '—' ? undefined : textoCentros(l)">{{ textoCentros(l) }}</td>
+                <td v-else-if="c.chave === 'situacao'">{{ textoSituacao(l) }}</td>
+                <td v-else-if="c.chave === 'abertura'" class="whitespace-nowrap">{{ textoDataLote(l.abertura) }}</td>
+                <td v-else-if="c.chave === 'fechamento'" class="whitespace-nowrap">{{ textoDataLote(l.fechamento) }}</td>
+                <td v-else-if="c.chave === 'prazo'">{{ textoPrazoLote(l) }}</td>
+                <td v-else-if="c.chave === 'previsto'" class="whitespace-nowrap">{{ textoValor(l.previsto) }}</td>
+                <td v-else-if="c.chave === 'realizado'" class="whitespace-nowrap">{{ textoRealizadoLote(l) }}</td>
+                <td v-else-if="c.chave === 'saldo'" class="whitespace-nowrap">{{ textoSaldoLote(l) }}</td>
+                <td v-else-if="c.chave === 'produtos'">{{ textoInteiro(l.produtos ?? 0) }}</td>
+                <td v-else-if="c.chave === 'quantidade'">{{ textoInteiro(l.quantidade ?? 0) }}</td>
+                <td v-else-if="c.chave === 'transportadora'" class="whitespace-nowrap">{{ textoTransportadora(l) }}</td>
+                <td v-else-if="c.chave === 'taxa'">{{ textoTaxaLote(l) }}</td>
+                <td v-else-if="c.chave === 'frete_pct'">{{ textoFreteLote(l) }}</td>
+                <td v-else-if="c.chave === 'adicional'">{{ textoAdicionalLote(l) }}</td>
+                <td v-else-if="c.chave === 'duimp'">
+                  <div class="duimp-celula">
+                    <span class="duimp-numero" :title="l.di_numero || undefined" data-duimp-numero>{{ textoDuimp(l) }}</span>
+                    <button
+                      v-if="temPdf(l, 'duimp')"
+                      type="button"
+                      class="selo-pdf"
+                      :title="`Abrir o PDF da DUIMP do lote ${nomeDoLote(l)}`"
+                      data-pdf="duimp"
+                      @click="abrirPdf(l, 'duimp')"
+                    >PDF</button>
+                    <button
+                      v-else-if="podeEditar"
+                      type="button"
+                      class="selo-pdf-vazio"
+                      :title="`Inserir o PDF da DUIMP do lote ${nomeDoLote(l)}`"
+                      data-pdf="duimp"
+                      @click="abrirPdf(l, 'duimp')"
+                    >+ PDF</button>
+                    <span v-else class="sem-pdf" data-pdf-vazio="duimp">—</span>
+                  </div>
+                </td>
+                <td v-else-if="c.chave === 'simulacao'">
+                  <button
+                    v-if="temPdf(l, 'simulacao')"
                     type="button"
                     class="selo-pdf"
-                    :title="`Abrir o PDF da DUIMP do lote ${nomeDoLote(l)}`"
-                    data-pdf="duimp"
-                    @click="abrirPdf(l, 'duimp')"
+                    :title="`Abrir o PDF da Simulação do lote ${nomeDoLote(l)}`"
+                    data-pdf="simulacao"
+                    @click="abrirPdf(l, 'simulacao')"
                   >PDF</button>
                   <button
                     v-else-if="podeEditar"
                     type="button"
                     class="selo-pdf-vazio"
-                    :title="`Inserir o PDF da DUIMP do lote ${nomeDoLote(l)}`"
-                    data-pdf="duimp"
-                    @click="abrirPdf(l, 'duimp')"
+                    :title="`Inserir o PDF da Simulação do lote ${nomeDoLote(l)}`"
+                    data-pdf="simulacao"
+                    @click="abrirPdf(l, 'simulacao')"
                   >+ PDF</button>
-                  <span v-else class="sem-pdf" data-pdf-vazio="duimp">—</span>
-                </div>
-              </td>
-              <td v-if="mostra('simulacao')">
-                <button
-                  v-if="temPdf(l, 'simulacao')"
-                  type="button"
-                  class="selo-pdf"
-                  :title="`Abrir o PDF da Simulação do lote ${nomeDoLote(l)}`"
-                  data-pdf="simulacao"
-                  @click="abrirPdf(l, 'simulacao')"
-                >PDF</button>
-                <button
-                  v-else-if="podeEditar"
-                  type="button"
-                  class="selo-pdf-vazio"
-                  :title="`Inserir o PDF da Simulação do lote ${nomeDoLote(l)}`"
-                  data-pdf="simulacao"
-                  @click="abrirPdf(l, 'simulacao')"
-                >+ PDF</button>
-                <span v-else data-pdf-vazio="simulacao">—</span>
-              </td>
+                  <span v-else data-pdf-vazio="simulacao">—</span>
+                </td>
+              </template>
             </tr>
           </tbody>
           <!-- Total das linhas da tela: Valor previsto, Valor realizado, Saldo (soma dos saldos) e
