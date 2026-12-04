@@ -5,6 +5,8 @@
 // 03/12/2026 (M-401 a M-405): enquadramento da Tabela de Preços, busca por extenso, valores
 // com R$ e caixinha só no foco, Layout ▾ (colunas e "Filtrar" em 11 delas) e a coluna Banco.
 // 04/12/2026 (M-447): o Banco é escolhido no menu da célula, pela lista da aba Banco.
+// 04/12/2026 (M-470): a ordem das colunas, arrastando a linha no Layout ▾ (com o composable de
+// verdade, composables/useOrdemColunas.ts; as regras dele em tests/ordem-colunas.cjs).
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -30,6 +32,21 @@ const lib = {}
 for (const arquivo of ['importacaoFiltros', 'apiError']) {
   new Function('exports', transpilar(fs.readFileSync(path.resolve(__dirname, `../lib/${arquivo}.ts`), 'utf8'), ts.ModuleKind.CommonJS))(lib)
 }
+// A ordem das colunas (M-470): a peça comum de verdade, uma por página (o onMounted dela é o da página).
+const libOrdem = {}
+new Function('exports', transpilar(fs.readFileSync(path.resolve(__dirname, '../lib/ordemColunas.ts'), 'utf8'), ts.ModuleKind.CommonJS))(libOrdem)
+const fonteDaOrdem = transpilar(fs.readFileSync(path.resolve(__dirname, '../composables/useOrdemColunas.ts'), 'utf8'), ts.ModuleKind.CommonJS)
+function pecaDaOrdem(montados, saidas, armazem) {
+  const exportados = {}
+  const requerer = (n) => {
+    if (n === 'vue') return { ...vue, onMounted: (f) => montados.push(f), onBeforeUnmount: (f) => saidas.push(f) }
+    if (n === '~/lib/ordemColunas') return libOrdem
+    if (n === '~/assets/css/ordemColunas.css') return {}
+    throw new Error(`import inesperado: ${n}`)
+  }
+  new Function('exports', 'require', 'localStorage', fonteDaOrdem)(exportados, requerer, armazem)
+  return exportados
+}
 
 // O template vira função de desenhar; os nomes que ele usa saem do script.
 const desenho = compileTemplate({ source: tpl, filename, id: 'consorcio' })
@@ -53,8 +70,9 @@ const EXPORTA = [...new Set([
 ])]
 const DE_FORA = { ...vue, ...lib }
 delete DE_FORA.default
-const NOMES_DE_FORA = [...new Set([...script.matchAll(/^import \{([^}]*)\} from '(?:vue|~\/lib\/\w+)'$/gm)]
+const NOMES_DE_FORA = [...new Set([...script.matchAll(/^import \{([^}]*)\} from '(?:vue|~\/lib\/\w+|~\/composables\/\w+)'$/gm)]
   .flatMap((m) => m[1].split(',').map((n) => n.trim()).filter((n) => n && !n.startsWith('type '))))].filter((n) => !/^on[A-Z]/.test(n))
+assert.ok(NOMES_DE_FORA.includes('useOrdemColunas'), 'a tela usa a peça comum')
 const montar = new Function('api', 'auth', 'confirm', 'localStorage', 'window', 'document', 'onMounted', 'onBeforeUnmount', ...NOMES_DE_FORA,
   `${transpilar(semNuxt, ts.ModuleKind.ESNext)}\nreturn { ${EXPORTA.join(', ')} }`)
 
@@ -82,9 +100,10 @@ function pagina(dados, { auth = ADMIN, guardado = {} } = {}) {
     await servidor.aoLer?.()
     return copia
   }
-  const armazem = { getItem: (k) => guardado[k] ?? null, setItem: (k, v) => { guardado[k] = v } }
+  const armazem = { getItem: (k) => guardado[k] ?? null, setItem: (k, v) => { guardado[k] = v }, removeItem: (k) => { delete guardado[k] } }
   const janela = { addEventListener() {}, removeEventListener() {} }
-  const p = montar(api, auth, () => true, armazem, janela, documento, (f) => montados.push(f), (f) => saidas.push(f), ...NOMES_DE_FORA.map((n) => DE_FORA[n]))
+  const fora = { ...DE_FORA, ...pecaDaOrdem(montados, saidas, armazem) }
+  const p = montar(api, auth, () => true, armazem, janela, documento, (f) => montados.push(f), (f) => saidas.push(f), ...NOMES_DE_FORA.map((n) => fora[n]))
   return {
     p, chamadas, guardado, servidor,
     patches: () => chamadas.filter((c) => c.method === 'PATCH'),
@@ -562,6 +581,92 @@ const LARGURAS = [72, 96, 72, 52, 52, 88, 92, 64, 92, 84, 84, 84, 96, 80, 80, 96
     assert.ok(q.p.colunasVisiveis.value[0].chave === 'banco') // quem já tinha escolha guardada vê a Banco
   }
 
+  // ── Ordem das colunas (M-470): arrastando a linha no Layout ▾, guardada neste navegador ──
+  {
+    const CHAVES = p.COLUNAS.map((x) => x.chave)
+    const nomeDe = (chave) => NOMES[CHAVES.indexOf(chave)]
+    const naOrdem = (q) => q.p.colunasOrdenadas.value.map((x) => x.chave)
+    const doMenu = (html) => html.split('data-layout-item="').slice(1).map((x) => x.slice(0, x.indexOf('"')))
+    // Sem ordem guardada: a de fábrica. Abrir a tela (e o menu, que aqui sempre se desenha) não grava nada.
+    const q = pagina(dados)
+    q.montar()
+    await q.p.load()
+    const h0 = await desenhar(q.p)
+    assert.deepEqual([naOrdem(q), doMenu(h0)], [CHAVES, CHAVES])
+    assert.deepEqual(Object.keys(q.guardado), [])
+    // Guardada estragada (ou não lista): a de fábrica.
+    for (const texto of ['{{{', '', '"obs"', 'null', '{"obs":1}']) {
+      const e = pagina(dados, { guardado: { 'consorcio.colunasOrdem': texto } })
+      e.montar()
+      assert.deepEqual(naOrdem(e), CHAVES, texto)
+    }
+
+    // O exemplo do pedido: Observação solta antes de Banco (com a NF escondida).
+    const guardada = ['obs', ...CHAVES.filter((x) => x !== 'obs')]
+    const o = pagina(dados, { guardado: { 'consorcio.colunasOrdem': JSON.stringify(guardada), 'consorcio.colunasOcultas': 'nf' } })
+    assert.deepEqual(naOrdem(o), CHAVES) // antes de montar (no servidor): a de fábrica
+    o.montar()
+    await o.p.load()
+    const h1 = await desenhar(o.p)
+    const visiveis = guardada.filter((x) => x !== 'nf')
+    // Menu: a lista inteira (a escondida também); cabeçalho e células: as visíveis, nessa ordem.
+    assert.deepEqual(doMenu(h1), guardada)
+    const cabecalho = entre(h1, '<thead', '</thead>')
+    assert.deepEqual(textos(cabecalho, 'th'), [...visiveis.map(nomeDe), '']) // a lixeira por último
+    assert.deepEqual([...cabecalho.matchAll(/style="width:(\d+)px;[^"]*"[^>]*data-coluna="(\w+)"/g)].map((m) => [m[2], Number(m[1])]),
+      visiveis.map((x) => [x, LARGURAS[CHAVES.indexOf(x)]]))
+    const linhasTabela = entre(h1, '<tbody', '</tbody>').split('<tr').slice(1)
+    assert.equal(linhasTabela.length, 4)
+    for (const tr of linhasTabela) {
+      assert.deepEqual([...tr.matchAll(/data-celula="(\w+)"/g)].map((m) => m[1]), visiveis)
+      assert.ok(tr.lastIndexOf('data-celula=') < tr.indexOf('title="Excluir linha"'), 'a lixeira no fim')
+    }
+    // Cada uma com o alinhamento de hoje (só a Observação à esquerda), agora em 1º.
+    const alinhadas1 = [...h1.matchAll(/<(th|td) class="[^"]*\btext-(left|center)\b[^"]*"[^>]*data-(?:coluna|celula)="(\w+)"/g)]
+    assert.equal(alinhadas1.length, 17 * 5)
+    for (const m of alinhadas1) assert.equal(m[2], m[3] === 'obs' ? 'left' : 'center', m[3])
+    // A ordem não acende o Layout.
+    assert.equal(o.p.layoutLigado.value, false)
+    assert.doesNotMatch(h1, /bg-primary text-primary-foreground[^"]*"[^>]*data-acao="layout"/)
+    // No alto: Marcar todas · Limpar · Ordem original, numa linha, 6px entre eles.
+    assert.match(h1, /<div class="flex h-6 items-center gap-\[6px\] whitespace-nowrap px-1 text-xs"><button type="button" class="text-primary hover:underline" data-acao="layout-marcar-todas">Marcar todas<\/button><span class="text-muted-foreground">·<\/span><button type="button" class="text-primary hover:underline" data-acao="layout-limpar">Limpar<\/button><span class="text-muted-foreground">·<\/span><button type="button" class="text-primary hover:underline" data-acao="layout-ordem-original">Ordem original<\/button><\/div>/)
+    assert.equal((h1.match(/<span class="ordem-alca" title="Arraste para mudar a ordem" aria-hidden="true"><\/span>/g) || []).length, 18)
+    // Recarregar a página mantém.
+    const recarregada = pagina(dados, { guardado: { ...o.guardado } })
+    recarregada.montar()
+    assert.deepEqual(naOrdem(recarregada), guardada)
+
+    // Ordem original: a de fábrica e só a chave nova sai; caixinhas e filtros ficam.
+    o.p.marcarValor('emp', 'KIA', false)
+    await vue.nextTick()
+    o.p.ordemOriginal()
+    await vue.nextTick()
+    assert.deepEqual(naOrdem(o), CHAVES)
+    assert.deepEqual(o.guardado, { 'consorcio.colunasOcultas': 'nf' })
+    assert.deepEqual([o.p.colunasOcultas.value, o.p.filtros.emp.desmarcadas, o.p.layoutLigado.value], [['nf'], ['KIA'], true])
+    const h2 = await desenhar(o.p)
+    assert.deepEqual(textos(entre(h2, '<thead', '</thead>'), 'th'), [...NOMES.filter((n) => n !== 'NF'), ''])
+    assert.deepEqual(doMenu(h2), CHAVES)
+
+    // Marcar, desmarcar, Marcar todas e Limpar não mexem na ordem (nem na guardada).
+    const r = pagina(dados, { guardado: { 'consorcio.colunasOrdem': JSON.stringify(guardada) } })
+    r.montar()
+    for (const passo of [
+      () => r.p.mostrarColuna('obs', false), () => r.p.marcarColunas(false), () => r.p.marcarColunas(true),
+      () => r.p.mostrarColuna('banco', false), () => r.p.mostrarColuna('banco', true),
+    ]) {
+      passo()
+      await vue.nextTick()
+      assert.deepEqual(naOrdem(r), guardada)
+    }
+    assert.equal(r.guardado['consorcio.colunasOrdem'], JSON.stringify(guardada))
+    assert.deepEqual(r.p.colunasVisiveis.value.map((x) => x.chave), guardada)
+    // O desenho do arrasto mora na peça comum (assets/css/ordemColunas.css), não aqui; sem o draggable do molde.
+    assert.doesNotMatch(descriptor.styles.map((s) => s.content).join('\n'), /ordem-/)
+    assert.doesNotMatch(tpl, /draggable|@drag/)
+    assert.match(tpl, /@pointerdown="pegarColuna\(c\.chave, \$event\)"/)
+  }
+
   // ── A tela desenhada ──
   const t = pagina(dados)
   await t.p.load()
@@ -591,9 +696,11 @@ const LARGURAS = [72, 96, 72, 52, 52, 88, 92, 64, 92, 84, 84, 84, 96, 80, 80, 96
   assert.match(h, /placeholder="Buscar por grupo, cota, empresa, NF ou observação\.\.\."/)
   assert.deepEqual(textos(entre(h, 'data-barra-consorcio', '<table'), 'button').filter((x) => ['Layout', 'Atualizar', 'Nova linha'].includes(x)), ['Layout', 'Atualizar', 'Nova linha'])
   for (const fora of ['Recarregar', 'Limpar filtros', 'Todas<', 'Bling', '4 linhas']) assert.ok(!h.includes(fora), fora)
-  // Layout: 18 caixinhas na ordem da tabela; "Filtrar" em 11.
+  // Layout: 18 caixinhas na ordem da tabela; "Filtrar" em 11. Sem ordem guardada, a de fábrica;
+  // cada linha com a alça (M-470) antes do label, fora dele.
   const itens = h.split('data-layout-item="').slice(1)
-  assert.deepEqual(itens.map((x) => textos(x.slice(0, x.indexOf('</label>')), 'span')[0]), NOMES)
+  assert.deepEqual(itens.map((x) => textos(x.slice(x.indexOf('<label'), x.indexOf('</label>')), 'span')[0]), NOMES)
+  for (const x of itens) assert.match(x, /^\w+"><span class="ordem-alca" title="Arraste para mudar a ordem" aria-hidden="true"><\/span><label /)
   assert.deepEqual(itens.map((x, i) => [NOMES[i], />\s*Filtrar\s*</.test(x)]).filter((x) => x[1]).map((x) => x[0]),
     ['Empresa', 'Grupo', 'Cota', 'Alienação', 'Parcela a pagar', 'Devedor', 'Atualizado', 'Finalizado', 'Crédito líquido', 'Fundo de reserva', 'Observação'])
   // Quadro com mais de 12 valores ganha a busca.

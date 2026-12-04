@@ -1,0 +1,75 @@
+// Ordem das colunas de uma tabela, mudada arrastando a linha no menu Layout ▾ (M-470, 04/12/2026).
+// Aqui só as regras, sem tela nem navegador: a peça que arrasta, mostra e grava é o
+// composables/useOrdemColunas.ts. A tela guarda neste navegador a lista inteira das chaves das
+// colunas (marcadas ou não), em JSON, numa chave só dela (ex.: "consorcio.colunasOrdem").
+
+/** O que lê o que está guardado (o localStorage, ou um de mentira nos testes). */
+export type Armazem = { getItem(chave: string): string | null }
+
+/**
+ * A ordem guardada (texto JSON) sobre a de fábrica. Coluna desconhecida ou repetida sai; coluna
+ * nova (que a lista guardada não tem) entra logo após a que vem antes dela na fábrica, ou no
+ * começo. Sem texto ou estragado = a de fábrica.
+ */
+export function lerOrdem(texto: string | null | undefined, fabrica: readonly string[]): string[] {
+  let lida: unknown = null
+  try {
+    lida = texto ? JSON.parse(texto) : null
+  } catch { /* estragado: a de fábrica */ }
+  if (!Array.isArray(lida)) return [...fabrica]
+  const ordem: string[] = []
+  for (const chave of lida) {
+    if (typeof chave === 'string' && fabrica.includes(chave) && !ordem.includes(chave)) ordem.push(chave)
+  }
+  // Na ordem da fábrica: a anterior de uma nova já está na lista (guardada ou recém-posta).
+  fabrica.forEach((chave, i) => {
+    if (ordem.includes(chave)) return
+    const anterior = i > 0 ? ordem.indexOf(fabrica[i - 1]!) : -1
+    ordem.splice(anterior + 1, 0, chave)
+  })
+  return ordem
+}
+
+/** A ordem desta tela: sem chave (só na memória) ou sem armazém (navegador sem localStorage) = a de fábrica. */
+export function ordemGuardada(chave: string | null | undefined, fabrica: readonly string[], armazem?: Armazem | null): string[] {
+  if (!chave || !armazem) return [...fabrica]
+  try {
+    return lerOrdem(armazem.getItem(chave), fabrica)
+  } catch {
+    return [...fabrica]
+  }
+}
+
+/**
+ * Leva `chave` para antes de `antesDe`. `antesDe` null = no fim do menu: logo após a última linha
+ * dele (`noMenu`), antes das colunas que não aparecem no menu (só ADM, de outro departamento...),
+ * que ficam no lugar. Sem `noMenu`, todas estão no menu. Chave fora da lista: nada muda.
+ */
+export function moverColuna(ordem: readonly string[], chave: string, antesDe: string | null, noMenu?: readonly string[]): string[] {
+  if (!ordem.includes(chave) || chave === antesDe) return [...ordem]
+  const resto = ordem.filter((c) => c !== chave)
+  let lugar: number
+  if (antesDe != null) {
+    lugar = resto.indexOf(antesDe)
+    if (lugar < 0) return [...ordem]
+  } else if (noMenu) {
+    const ultima = resto.reduce((u, c, i) => (noMenu.includes(c) ? i : u), -1)
+    lugar = ultima < 0 ? ordem.indexOf(chave) : ultima + 1
+  } else {
+    lugar = resto.length
+  }
+  resto.splice(lugar, 0, chave)
+  return resto
+}
+
+export function mesmaOrdem(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((c, i) => c === b[i])
+}
+
+/**
+ * Onde o traço do arrasto entra: antes da 1ª linha (de cima para baixo) cujo meio está abaixo do
+ * ponteiro (`y`, na vertical da tela). null = depois da última.
+ */
+export function alvoDoTraco(linhas: readonly { chave: string, meio: number }[], y: number): string | null {
+  return linhas.find((l) => l.meio > y)?.chave ?? null
+}

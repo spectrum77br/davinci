@@ -6,11 +6,13 @@
 // campos calculados (Imposto 7%, Devedor, Finalizado, Crédito líquido) ficam
 // read-only. O Imposto 1% é calculado, mas aceita um valor digitado (0 zera).
 // M-447 (04/12/2026): o Banco é escolhido entre os da aba Banco, não mais digitado.
+// M-470 (04/12/2026): a ordem das colunas muda arrastando a linha no Layout ▾ (peça comum).
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ChevronDown, Plus, RefreshCw, Search, Trash2 } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { apiErrMsg } from '~/lib/apiError'
 import { EM_BRANCO, caixasLigado, chaveNome, nomeEscondido, opcoesDeNomes, passaBusca, passaCaixas, semAcento, type OpcaoFiltro } from '~/lib/importacaoFiltros'
+import { useOrdemColunas } from '~/composables/useOrdemColunas'
 
 definePageMeta({
   middleware: ['permission'],
@@ -50,7 +52,7 @@ type Row = {
 }
 
 // ── Colunas ───────────────────────────────────────────────────────────
-// Na ordem da tela. `largura` é a mínima (px): a coluna cresce com o valor, menos a que
+// Na ordem de fábrica (a do "Ordem original"). `largura` é a mínima (px): a coluna cresce com o valor, menos a que
 // `corta` o texto comprido. `tipo` = editável (sem ele, calculada); a chave das editáveis é
 // o campo que vai para o servidor (menos a do Banco: ver o bloco dele). `filtro` = o quadro
 // do "Filtrar" no Layout ▾.
@@ -100,7 +102,19 @@ function mostrarColuna(chave: string, sim: boolean) {
 function marcarColunas(sim: boolean) {
   colunasOcultas.value = sim ? [] : COLUNAS.map((c) => c.chave)
 }
-const colunasVisiveis = computed(() => COLUNAS.filter((c) => !colunasOcultas.value.includes(c.chave)))
+
+// M-470: a ordem das colunas (marcadas ou não), arrastando a linha no Layout ▾; fica neste
+// navegador, numa chave junto da das escondidas. Marcar e desmarcar não mexem nela.
+const CHAVE_COLUNAS_ORDEM = 'consorcio.colunasOrdem'
+const {
+  lista: colunasOrdenadas,
+  original: ordemOriginal,
+  pegar: pegarColuna,
+  classe: classeDaColuna,
+  estilo: estiloDaColuna,
+  dica: dicaDaAlca,
+} = useOrdemColunas(COLUNAS, { chave: CHAVE_COLUNAS_ORDEM })
+const colunasVisiveis = computed(() => colunasOrdenadas.value.filter((c) => !colunasOcultas.value.includes(c.chave)))
 
 // Lido só depois de montar (no servidor não há localStorage).
 onMounted(() => {
@@ -559,7 +573,8 @@ await load()
         />
       </div>
       <!-- Layout ▾ (M-404): as caixinhas das colunas (lembradas neste navegador) e o "Filtrar"
-           de 11 delas, com o quadro logo abaixo. Filtro ligado: botão cheio na cor do tema. -->
+           de 11 delas, com o quadro logo abaixo. Filtro ligado: botão cheio na cor do tema.
+           M-470: arrastar a linha muda a ordem das colunas; "Ordem original" volta a de fábrica. -->
       <PopoverRoot>
         <PopoverTrigger as-child>
           <button
@@ -583,14 +598,25 @@ await load()
             class="z-[70] w-64 max-w-[calc(100vw-16px)] overflow-y-auto rounded-md border bg-background p-2 shadow-lg"
             style="max-height: min(max(160px, calc(100vh - 290px)), var(--reka-popover-content-available-height))"
           >
-            <div class="flex h-6 items-center gap-2 px-1 text-xs">
+            <div class="flex h-6 items-center gap-[6px] whitespace-nowrap px-1 text-xs">
               <button type="button" class="text-primary hover:underline" data-acao="layout-marcar-todas" @click="marcarColunas(true)">Marcar todas</button>
               <span class="text-muted-foreground">·</span>
               <button type="button" class="text-primary hover:underline" data-acao="layout-limpar" @click="marcarColunas(false)">Limpar</button>
+              <span class="text-muted-foreground">·</span>
+              <button type="button" class="text-primary hover:underline" data-acao="layout-ordem-original" @click="ordemOriginal()">Ordem original</button>
             </div>
+            <!-- M-470: a lista na ordem da tabela; arrastar a linha (pela alça ou pelo nome) muda a
+                 ordem. A caixa aberta do Filtrar anda junto com a linha (o mesmo bloco). -->
             <div class="border-t pt-1">
-              <template v-for="c in COLUNAS" :key="c.chave">
-                <div class="flex h-6 items-center gap-2 rounded px-1 text-xs hover:bg-muted/50" :data-layout-item="c.chave">
+              <div
+                v-for="c in colunasOrdenadas"
+                :key="c.chave"
+                :class="classeDaColuna(c.chave)"
+                :style="estiloDaColuna(c.chave)"
+                :data-ordem-item="c.chave"
+              >
+                <div class="ordem-linha flex h-6 items-center gap-2 rounded px-1 text-xs hover:bg-muted/50" :data-layout-item="c.chave" @pointerdown="pegarColuna(c.chave, $event)">
+                  <span class="ordem-alca" :title="dicaDaAlca" aria-hidden="true"></span>
                   <label class="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
                     <input
                       type="checkbox"
@@ -674,7 +700,7 @@ await load()
                     </label>
                   </template>
                 </div>
-              </template>
+              </div>
             </div>
           </PopoverContent>
         </PopoverPortal>

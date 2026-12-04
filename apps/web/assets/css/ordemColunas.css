@@ -1,0 +1,71 @@
+/* M-470 (04/12/2026): a ordem das colunas no menu Layout ▾, arrastando a linha. Vale para todas
+   as tabelas que usam o composables/useOrdemColunas.ts (que traz este arquivo): só aqui. */
+
+/* A linha da coluna no menu: arrastar pelo nome não seleciona o texto. */
+.ordem-linha {
+  position: relative;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* A alça: 6×12px, pontos de 1px a cada 3×4px, no recuo esquerdo da linha (fora do label, sem
+   ocupar lugar: a linha segue com 24px e o menu com 256px). Aparece com o mouse na linha e no
+   arrasto; no toque, sempre. */
+.ordem-alca {
+  position: absolute;
+  top: 50%;
+  left: -6px;
+  width: 6px;
+  height: 12px;
+  margin-top: -6px;
+  background: conic-gradient(at 1px 1px, transparent 75%, rgb(107, 114, 128) 0) 0 0 / 3px 4px;
+  cursor: grab;
+  touch-action: none;
+  opacity: 0;
+}
+.ordem-linha:hover > .ordem-alca,
+.ordem-levantada .ordem-alca {
+  opacity: 1;
+}
+@media (hover: none) {
+  .ordem-alca {
+    opacity: 1;
+  }
+}
+
+/* O bloco da coluna (a linha e a caixa aberta do Filtrar dela). */
+.ordem-item {
+  position: relative;
+}
+
+/* A linha levantada, por cima das outras, na cor do cabeçalho (mesmo com o mouse em cima). */
+.ordem-levantada {
+  z-index: 2;
+  border-radius: 4px;
+  background-color: hsl(var(--tema-cabecalho));
+  box-shadow: 0 4px 12px rgba(15, 23, 41, 0.18);
+  cursor: grabbing;
+}
+.ordem-levantada > .ordem-linha,
+.ordem-levantada > .ordem-linha:hover {
+  background-color: hsl(var(--tema-cabecalho));
+}
+
+/* O traço de 2px onde a coluna entra: antes da linha, ou depois da última. */
+.ordem-traco-antes::before,
+.ordem-traco-depois::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 1;
+  height: 2px;
+  background-color: hsl(var(--primary));
+  pointer-events: none;
+}
+.ordem-traco-antes::before {
+  top: -1px;
+}
+.ordem-traco-depois::after {
+  bottom: -1px;
+}
