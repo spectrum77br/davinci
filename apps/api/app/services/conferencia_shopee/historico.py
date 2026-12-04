@@ -21,7 +21,8 @@ Ler (de e até inclusive):
     linhas = await historico.ler(session, "tiktok", [conta.id], de, ate)
 
 None = não lido (a tela mostra "—"); 0 = lido e zero. Dia que nunca foi lido
-fica sem linha.
+fica sem linha. O que já foi gravado só volta a "não lido" a pedido
+(`so_lidas=False`).
 """
 
 from __future__ import annotations
@@ -32,7 +33,7 @@ from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -86,29 +87,39 @@ def _numero(metrica: str, valor: Decimal | float | None) -> Decimal | int | None
 
 
 async def gravar(
-    session: AsyncSession, linhas: Iterable[Linha], *, so_lidas: bool = False
+    session: AsyncSession, linhas: Iterable[Linha], *, so_lidas: bool = True
 ) -> int:
     """Grava as linhas em lote e devolve quantas. Não faz commit.
 
     Linha que já existe (mesma plataforma, conta, dia, centro e canal) é
-    substituída, nunca duplicada: as 6 métricas passam a ser as que vieram, e a
-    que veio None fica None.
+    regravada, nunca duplicada: SÓ as métricas que vieram com número; a que veio
+    None fica como estava (releitura só do gasto não apaga as vendas). `lido_em`
+    e `fonte` só mudam se vieram todos os números que a linha já tinha: a data é
+    a da última leitura completa. Linha sem número nenhum não grava nada.
 
-    `so_lidas=True`: regrava SÓ as métricas que vieram com número; a que veio
-    None fica como estava (releitura só do gasto não apaga as vendas). Linha sem
-    número nenhum não grava nada.
+    `so_lidas=False`: as 6 métricas passam a ser as que vieram, e a que veio None
+    volta a "não lido". É para o dia lido inteiro em que um número mudou de
+    centro (o total que só existe para a conta passa a CENTRO_SO_CONTA, e
+    Celular e Eletro voltam a None; ou o contrário).
 
     Linha que não veio não é mexida: quem relê o dia manda 0 para o centro que
     ficou sem movimento.
 
-    ValueError, sem gravar nada: a mesma chave duas vezes, ou centro que não é
-    CENTRO_SO_CONTA, CENTRO_FORA nem um centro aceito (centros.raizes_aceitas)."""
+    Aqui se arredonda cada número sozinho (R$ com 2 casas, contagem inteira).
+    Quem reparte um total entre centros arredonda antes, e o último centro é o
+    total menos os outros; senão as partes não somam o total.
+
+    ValueError, sem gravar nada: a mesma chave duas vezes; centro que não é
+    CENTRO_SO_CONTA, CENTRO_FORA nem um centro aceito (centros.raizes_aceitas);
+    Ads do Mercado Livre."""
     aceitos = {CENTRO_SO_CONTA, CENTRO_FORA, *await centros.raizes_aceitas(session)}
     valores: dict[tuple, dict] = {}
     for linha in linhas:
         numeros = {m: _numero(m, getattr(linha, m)) for m in METRICAS}
         if so_lidas and all(n is None for n in numeros.values()):
             continue
+        if linha.plataforma == "ml" and linha.canal == ADS:
+            raise ValueError("o Ads do Mercado Livre não vem para o histórico da Conferência")
         centro = str(linha.centro)
         if centro not in aceitos:
             raise ValueError(f"centro de custo não aceito na Conferência: {centro}")
@@ -125,21 +136,16 @@ async def gravar(
     prontas = [valores[c] for c in sorted(valores)]
     for i in range(0, len(prontas), _LOTE):
         stmt = pg_insert(ConferenciaDia).values(prontas[i : i + _LOTE])
-        novos = {
-            m: func.coalesce(stmt.excluded[m], getattr(ConferenciaDia, m))
-            if so_lidas
-            else stmt.excluded[m]
-            for m in METRICAS
-        }
+        novos = {c: stmt.excluded[c] for c in (*METRICAS, "lido_em", "fonte")}
+        if so_lidas:
+            atual = {c: getattr(ConferenciaDia, c) for c in novos}
+            # Vieram todos os números que a linha já tinha?
+            completa = and_(*(or_(novos[m].is_not(None), atual[m].is_(None)) for m in METRICAS))
+            novos = {m: func.coalesce(novos[m], atual[m]) for m in METRICAS} | {
+                c: case((completa, novos[c]), else_=atual[c]) for c in ("lido_em", "fonte")
+            }
         await session.execute(
-            stmt.on_conflict_do_update(
-                index_elements=list(_CHAVE),
-                set_={
-                    **novos,
-                    "lido_em": stmt.excluded.lido_em,
-                    "fonte": stmt.excluded.fonte,
-                },
-            )
+            stmt.on_conflict_do_update(index_elements=list(_CHAVE), set_=novos)
         )
     return len(prontas)
 

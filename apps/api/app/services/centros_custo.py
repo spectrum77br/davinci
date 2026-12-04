@@ -14,7 +14,8 @@ M-153 (Harry 28/11/2026), etapa 1 — a caixinha "Tabela de Preços" (`centros_c
   raiz ATIVA em Segmentos com o nome do centro e grava `segment_id` (o centro vira botão na Tabela
   de Preços e aceita categoria de venda); nome já usado por outra raiz é recusado;
 - desmarcar (e a lixeira de um centro novo marcado): só sem categoria de venda (nem desativada),
-  conta na aba Contas ou linha na Tabela de Preços; aceito, limpa `segment_id` e apaga a raiz vazia;
+  conta na aba Contas ou linha na Tabela de Preços, e sem conta nem dia gravado na Conferência
+  (M-433); aceito, limpa `segment_id` e apaga a raiz vazia;
 - TRAVAS (`segmentos_fora_do_produto` / `recusar_fora_do_produto`): a raiz de centro não fixo e os
   filhos dela não vão para o produto da tela Produtos (`products.segment_id`) nem para a linha da
   Tabela de Preços (`pricing_products.segment_id`) — o segmento do produto vence a Tabela de Preços
@@ -27,11 +28,13 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
     CentroCusto,
+    ConferenciaDia,
+    ConferenciaShopeeConta,
     PricingAccount,
     PricingProduct,
     Product,
@@ -492,10 +495,24 @@ async def uso_na_tabela(session: AsyncSession, raiz_id: UUID) -> UsoNaTabela:
     )
 
 
+async def usado_na_conferencia(session: AsyncSession, raiz_id: UUID) -> bool:
+    """M-433: a Conferência guarda o id da raiz em texto, sem FK (o grupo da conta e o histórico por
+    dia). Apagada a raiz, os dois ficariam com um id que não existe, e marcar de novo criaria
+    outro."""
+    raiz = str(raiz_id)
+    q = select(
+        or_(
+            exists().where(ConferenciaShopeeConta.grupo == raiz),
+            exists().where(ConferenciaDia.centro == raiz),
+        )
+    )
+    return bool((await session.execute(q)).scalar_one())
+
+
 async def tirar_da_tabela(session: AsyncSession, centro: CentroCusto) -> None:
     """Fim da raiz de um centro novo (desmarcar e a lixeira): confere que não há categoria de venda
-    (nem desativada), conta nem linha; limpa `segment_id` e apaga a raiz vazia. Quem chama faz o
-    commit (uma operação só)."""
+    (nem desativada), conta nem linha, nem uso na Conferência; limpa `segment_id` e apaga a raiz
+    vazia. Quem chama faz o commit (uma operação só)."""
     if centro.segment_id is None:
         centro.tabela_precos = False
         return
@@ -511,6 +528,13 @@ async def tirar_da_tabela(session: AsyncSession, centro: CentroCusto) -> None:
             contas=uso.contas,
             linhas=uso.linhas,
             produtos=uso.produtos,
+        )
+    if await usado_na_conferencia(session, centro.segment_id):
+        raise _recusa(
+            status.HTTP_409_CONFLICT,
+            "centro_em_uso_na_conferencia",
+            f"“{centro.nome}” não pode sair da Tabela de Preços: a Conferência tem conta ou "
+            "números já gravados neste centro de custo.",
         )
     raiz = await session.get(Segment, centro.segment_id)
     centro.segment_id = None

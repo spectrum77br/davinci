@@ -59,7 +59,6 @@ from app.models import (
 )
 from app.services.conferencia_shopee import (
     calculo,
-    centros,
     classificacao,
     fila,
     plataformas,
@@ -588,8 +587,7 @@ async def listar_integracoes(
 
 class ContaIn(BaseModel):
     nome: str | None = Field(default=None, max_length=80)
-    # "mala", "celular" ou o id de um centro de custo (centros.conferir_grupo).
-    grupo: str | None = Field(default=None, max_length=40)
+    grupo: Literal["mala", "celular"] | None = None
     ativo: bool | None = None
     ordem: int | None = Field(default=None, ge=0, le=9999)
     observacao: str | None = Field(default=None, max_length=500)
@@ -631,9 +629,6 @@ async def editar_conta(
     a loja do Bling). Vale da PRÓXIMA rodada em diante: a rodada guarda a foto
     do nome e do grupo de cada loja.
 
-    Grupo: "mala", "celular" ou o id de um centro de custo ativo com a caixinha
-    "Tabela de Preços"; outro valor é recusado (`grupo_invalido`).
-
     ML/Amazon: a integração tem de ser da mesma plataforma
     (`integracao_invalida`) e não estar em outra conta (`integracao_em_uso`);
     a loja do Bling também não pode estar em outra conta da plataforma
@@ -644,10 +639,6 @@ async def editar_conta(
     if conta is None:
         raise HTTPException(404, detail={"code": "conta_nao_encontrada"})
     campos = body.model_fields_set
-    if body.grupo is not None:
-        body.grupo = await centros.conferir_grupo(session, body.grupo)
-        if body.grupo is None:
-            raise HTTPException(422, detail={"code": "grupo_invalido"})
     servidor_ = plataformas.do_servidor(conta.plataforma)
     if not servidor_ and campos & {"integration_id", "bling_loja_id"}:
         raise HTTPException(422, detail={"code": "campo_so_ml_amazon"})

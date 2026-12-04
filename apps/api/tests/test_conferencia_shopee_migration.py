@@ -331,7 +331,15 @@ async def test_migration_bate_com_o_model_semeia_e_o_downgrade_desfaz(db: AsyncS
         # O UNIQUE de antes virou os dois parciais por plataforma.
         assert "uq_conferencia_shopee_conta_adspower_user_id" not in nomes
         assert da_migration["colunas"] == do_model["colunas"]
-        assert da_migration["constraints"] == do_model["constraints"]
+        # Menos os três CHECK que a 0561 trocou (test_conferencia_dia_migration confere com ela).
+        trocados = {
+            "ck_conferencia_shopee_conta_grupo",
+            "ck_conferencia_shopee_conta_plataforma",
+            "ck_conferencia_shopee_execucao_plataforma",
+        }
+        assert [c for c in da_migration["constraints"] if c[1] not in trocados] == [
+            c for c in do_model["constraints"] if c[1] not in trocados
+        ]
         assert da_migration["indices"] == do_model["indices"]
 
         defs = {nome: d for _, nome, d in da_migration["indices"]}

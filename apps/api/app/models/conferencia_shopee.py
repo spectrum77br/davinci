@@ -372,6 +372,7 @@ class ConferenciaDia(Base):
     unidades: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     # R$: o gasto em Ads ou a comissão de afiliados.
     investimento: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), nullable=True)
-    # A última leitura que gravou a linha e de onde ela veio.
+    # A última leitura que trouxe todos os números da linha e de onde ela veio
+    # (a que só trouxe parte deles não muda a data: historico.gravar).
     lido_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     fonte: Mapped[str] = mapped_column(Text, nullable=False)

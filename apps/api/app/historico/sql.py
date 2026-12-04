@@ -482,13 +482,13 @@ def a_cobrir(nomes: list[str]) -> list[str]:
     return [n for n in nomes if not EXCLUIDAS.search(n)]
 
 
-# Só as tabelas do rateio (tarefa 14) e o registro do robô da prioridade (M-356) perdem o
-# gatilho sozinhos: entraram na EXCLUIDAS junto com a criação. Outras tabelas da
-# EXCLUIDAS que hoje estão com o gatilho na produção (organizar_ocultos/organizar_previas
-# e mail_bridge_identities, conferido no dump de 19/11) ficam como estão: tirar delas
-# muda o Histórico de outra tela e precisa do OK do dono, item a item.
+# Só as tabelas do rateio (tarefa 14), o registro do robô da prioridade (M-356) e o histórico por
+# dia da Conferência (M-433) perdem o gatilho sozinhos: entraram na EXCLUIDAS junto com a criação.
+# Outras tabelas da EXCLUIDAS que hoje estão com o gatilho na produção
+# (organizar_ocultos/organizar_previas e mail_bridge_identities, conferido no dump de 19/11) ficam
+# como estão: tirar delas muda o Histórico de outra tela e precisa do OK do dono, item a item.
 _TIRAR_GATILHO = re.compile(
-    r"^(conciliacao_rateio(s|_origens|_partes)|prioridade_regras_registro)$"
+    r"^(conciliacao_rateio(s|_origens|_partes)|prioridade_regras_registro|conferencia_dia)$"
 )
 
 

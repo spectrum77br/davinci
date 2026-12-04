@@ -3,6 +3,10 @@
 Sem lista fixa: vale todo centro ativo com a caixinha "Tabela de Preços" em
 Cadastros › Centro de custo. Centro novo entra sem migration. O id é o da RAIZ
 em Segmentos (`centros_custo.segment_id`), não o da linha do centro.
+
+O relatório de hoje só entende os grupos "mala" e "celular": por isso a rota da
+conta (PUT /contas/{id}) continua só com os dois. `conferir_grupo` é para quem
+gravar conta de centro novo.
 """
 
 from __future__ import annotations

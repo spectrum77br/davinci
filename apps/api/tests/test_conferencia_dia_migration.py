@@ -167,3 +167,5 @@ async def test_sobe_igual_ao_model_e_desce(db: AsyncSession) -> None:
 
 def test_fica_fora_do_historico_de_alteracoes():
     assert hsql.a_cobrir(["conferencia_dia"]) == []
+    # Se um worker com o código de antes pôs o gatilho, o novo tira.
+    assert hsql.a_descobrir(["conferencia_dia"]) == ["conferencia_dia"]

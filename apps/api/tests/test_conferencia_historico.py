@@ -2,9 +2,11 @@
 
 - gravar e ler por plataforma, contas, de e até; regravar o dia (também os centros 0 e -1) não
   duplica; None fica None e 0 fica 0;
-- `so_lidas`: reler só o gasto não apaga as vendas já gravadas;
+- reler só o gasto não apaga as vendas já gravadas nem muda a data da última leitura completa;
+  `so_lidas=False` troca a linha inteira;
 - centro de custo com a caixinha "Tabela de Preços" vale sem migration (no histórico e no grupo da
-  conta); sem ela, recusado; "mala" e "celular" como sempre;
+  conta); sem ela, recusado; "mala" e "celular" como sempre; em uso na Conferência, a caixinha não
+  desmarca;
 - o banco aceita o TikTok; a rota continua recusando.
 Só dados FALSOS.
 """
@@ -17,7 +19,8 @@ from decimal import Decimal
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import func, select
+from fastapi import HTTPException
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 
 from app.models import (
@@ -30,6 +33,7 @@ from app.models import (
     UserRole,
 )
 from app.routers import marketing_conferencia as mc
+from app.services import centros_custo
 from app.services.conferencia_shopee import centros, historico
 
 pytestmark = pytest.mark.asyncio
@@ -132,7 +136,7 @@ async def test_gravar_ler_e_regravar_nao_duplica(db, raizes, contas):
     # Reler o dia inteiro (centros 0 e -1 também) substitui: nem duplica nem soma.
     depois = LIDO + timedelta(days=1)
     relidas = [replace(x, vendas=5, impressoes=None, lido_em=depois) for x in linhas]
-    await historico.gravar(db, relidas)
+    await historico.gravar(db, relidas, so_lidas=False)
     await db.commit()
     assert await _total(db) == 5
     for x in await historico.ler(db, "tiktok", [mini.id, poofy.id], DIA, DIA):
@@ -151,22 +155,37 @@ async def test_ler_filtra_plataforma_contas_e_periodo(db, raizes, contas):
     assert await historico.ler(db, "tiktok", [], dias[0], dias[3]) == []
 
 
-async def test_so_lidas_nao_apaga_o_que_ja_esta_gravado(db, raizes, contas):
+async def test_releitura_parcial_nao_apaga_o_que_ja_esta_gravado(db, raizes, contas):
     caio, celular = contas["Caio"], raizes["celular"].id
     ads = _linha(caio, celular, canal=historico.ADS, vendas=100, cliques=9, investimento=10)
     await historico.gravar(db, [ads])
 
-    so_gasto = replace(ads, vendas=None, cliques=None, investimento=0, fonte="releitura")
-    nada = _linha(caio, raizes["eletro"].id, canal=historico.ADS)
-    assert await historico.gravar(db, [so_gasto, nada], so_lidas=True) == 1
-    (x,) = await historico.ler(db, "shopee", [caio.id], DIA, DIA)
-    assert (x.vendas, x.cliques, x.pedidos) == (100, 9, None)
-    assert (x.investimento, x.fonte) == (0, "releitura")
+    async def lida() -> historico.Linha:
+        (x,) = await historico.ler(db, "shopee", [caio.id], DIA, DIA)
+        return x
 
-    # Sem o parâmetro, o que não veio volta a "não lido".
-    await historico.gravar(db, [so_gasto])
-    (x,) = await historico.ler(db, "shopee", [caio.id], DIA, DIA)
-    assert (x.vendas, x.cliques, x.investimento) == (None, None, 0)
+    depois = LIDO + timedelta(days=5)
+    so_gasto = replace(
+        ads, vendas=None, cliques=None, investimento=0, lido_em=depois, fonte="releitura"
+    )
+    nada = _linha(caio, raizes["eletro"].id, canal=historico.ADS)
+    assert await historico.gravar(db, [so_gasto, nada]) == 1
+    x = await lida()
+    assert (x.vendas, x.cliques, x.pedidos, x.investimento) == (100, 9, None, 0)
+    # As vendas são da leitura de antes: a data e a fonte também.
+    assert (x.lido_em, x.fonte) == (LIDO, "teste")
+
+    # Vieram todos os números que a linha já tinha (e mais um): a data muda.
+    await historico.gravar(db, [replace(so_gasto, vendas=90, cliques=0, pedidos=2)])
+    x = await lida()
+    assert (x.vendas, x.cliques, x.pedidos, x.investimento) == (90, 0, 2, 0)
+    assert (x.lido_em, x.fonte) == (depois, "releitura")
+
+    # `so_lidas=False`: o que não veio volta a "não lido".
+    await historico.gravar(db, [replace(so_gasto, fonte="inteira")], so_lidas=False)
+    x = await lida()
+    assert (x.vendas, x.cliques, x.pedidos, x.investimento) == (None, None, None, 0)
+    assert x.fonte == "inteira"
 
 
 async def test_lote_grande(db, raizes, contas):
@@ -185,6 +204,8 @@ async def test_centro_que_nao_vale_nao_grava_nada(db, raizes, contas):
             await historico.gravar(db, [boa, replace(boa, centro=ruim)])
     with pytest.raises(ValueError, match="linha repetida"):
         await historico.gravar(db, [boa, replace(boa, vendas=2)])
+    with pytest.raises(ValueError, match="Ads do Mercado Livre"):
+        await historico.gravar(db, [boa, replace(boa, plataforma="ml", canal=historico.ADS)])
     assert await _total(db) == 0
     # O centro novo com a caixinha vale sem migration.
     assert await historico.gravar(db, [replace(boa, centro=raizes["brinquedos"].id)]) == 1
@@ -216,19 +237,28 @@ async def test_conferir_grupo(db, raizes):
         assert await grupo(valor) is None, valor
 
 
-async def test_put_da_conta_aceita_o_centro_novo(client, db, make_user, auth_as, raizes, contas):
-    auth_as(await make_user(role=UserRole.ADMIN))
-    url = f"{API}/contas/{contas['Caio'].id}"
-    novo = str(raizes["brinquedos"].id)
-    r = await client.put(url, json={"grupo": novo})
-    assert (r.status_code, r.json()["grupo"]) == (200, novo), r.text
-    r = await client.put(url, json={"grupo": str(raizes["papelaria"].id)})
-    assert (r.status_code, r.json()["detail"]["code"]) == (422, "grupo_invalido")
-    r = await client.put(url, json={"grupo": "mala"})
-    assert (r.status_code, r.json()["grupo"]) == (200, "mala")
-    # Sem o grupo (ou nulo), fica como está.
-    r = await client.put(url, json={"grupo": None, "ordem": 3})
-    assert (r.json()["grupo"], r.json()["ordem"]) == ("mala", 3)
+async def test_a_caixinha_nao_desmarca_com_uso_na_conferencia(db, raizes, contas):
+    caio, novo = contas["Caio"], raizes["brinquedos"].id
+    centro = (
+        await db.execute(select(CentroCusto).where(CentroCusto.segment_id == novo))
+    ).scalar_one()
+
+    async def recusado() -> None:
+        with pytest.raises(HTTPException) as e:
+            await centros_custo.desmarcar_tabela_precos(db, centro)
+        assert e.value.detail["code"] == "centro_em_uso_na_conferencia"
+        assert (centro.segment_id, centro.tabela_precos) == (novo, True)
+
+    caio.grupo = await centros.conferir_grupo(db, str(novo))
+    await db.commit()
+    await recusado()
+    caio.grupo = "celular"
+    await historico.gravar(db, [_linha(caio, novo, vendas=1)])
+    await db.commit()
+    await recusado()
+    await db.execute(delete(ConferenciaDia))
+    await centros_custo.desmarcar_tabela_precos(db, centro)
+    assert (centro.segment_id, centro.tabela_precos) == (None, False)
 
 
 async def test_tiktok_grava_no_banco_e_a_rota_recusa(client, db, make_user, auth_as, contas):
