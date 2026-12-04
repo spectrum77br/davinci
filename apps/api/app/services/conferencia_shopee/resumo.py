@@ -12,11 +12,13 @@ centros pedidos). De onde vem cada número:
 Quando não há número (null, a tela mostra "—"):
 
   • conta sem leitura nos 4 períodos: fora de todas as linhas (lista `fora`);
-  • número que a conta tem em alguns períodos e não em outros: onde faltou, null no centro dela e no
-    Geral. Período com parte dos dias é período sem número;
-  • número que a conta não tem em período nenhum (afiliados da Amazon, conta sem Ads): ela não entra
-    na linha e não trava o Geral. No Ads do ML a falta é de leitura e trava, menos a conta sem
-    Mercado Ads, que vale 0;
+  • número que faltou numa conta lida naquele canal (afiliados ou Ads): onde faltou, null no centro
+    dela e no Geral. Período com parte dos dias é período sem número;
+  • conta sem número nenhum do canal nos 4 períodos (afiliados da Amazon): não entra nas linhas dele
+    e não trava o Geral. No Ads do ML a falta é de leitura e trava, menos a conta sem Mercado Ads,
+    que vale 0;
+  • venda dos pedidos: conta sem loja do Bling e período que acaba depois do último pedido do Bling;
+  • centro não lido em conta lida: null nele; o Geral, com a conta inteira, segue;
   • centro com conta e nenhuma lida: null no Geral;
   • número só da conta inteira, em conta de dois centros: null nos dois, e no Geral só com os dois
     pedidos.
@@ -29,6 +31,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
+from itertools import chain
 from typing import Any
 from uuid import UUID
 
@@ -40,10 +43,12 @@ from app.models import (
     MarketingAccount,
     MarketingMetric,
     Segment,
+    StoreInfo,
 )
 from app.services import faturamento_contas
 from app.services.conferencia_shopee import calculo, historico, plataformas, vendas
 from app.services.conferencia_shopee.classificacao import sem_acento
+from app.services.conferencia_shopee.coletores import vendas_bling
 from app.services.conferencia_shopee.contas_lidas import situacao_das_contas
 from app.services.conferencia_shopee.contas_tabela import ContaTabela, contas_com_tabela
 from app.services.conferencia_shopee.historico import ADS, AFILIADOS, PERIODO
@@ -103,12 +108,14 @@ LINHAS: tuple[tuple[str, str, str, str, Medida], ...] = (
 
 # De quem é um número: um centro, ou todos os da conta quando ele só existe para ela inteira.
 Donos = frozenset[UUID]
-# Uma parte da soma; None = devia haver número e não há.
+# Uma parte do número de uma conta; None = devia haver número e não há.
 Parte = tuple[Donos, Decimal | None]
 # (conta, medida) → dia → partes do dia.
-PorDia = dict[tuple[UUID, Medida], dict[date, dict[Donos, Decimal]]]
-# (conta, medida) → as partes de cada período; None = período sem número.
-Numeros = dict[tuple[UUID, Medida], Sequence[Mapping[Donos, Decimal] | None]]
+PorDia = dict[tuple[UUID, Medida], dict[date, dict[Donos, Decimal | None]]]
+# (conta, medida) → as partes de cada período.
+Numeros = dict[tuple[UUID, Medida], list[list[Parte]]]
+# Um período: medida → conta → partes. A venda dos pedidos vem somada, sem conta.
+DoPeriodo = dict[Medida, dict[UUID | None, list[Parte]]]
 
 
 # ───────────────────────────────────────────────────────────── períodos
@@ -173,35 +180,57 @@ def _separar_zeros(partes: Mapping[Donos, Decimal]) -> dict[Donos, Decimal]:
     return dict(saida)
 
 
-def _fechar(por_dia: PorDia, exigidos: Sequence[Sequence[date]]) -> Numeros:
-    """Soma os dias de cada período; faltou um dos `exigidos`, o período fica sem número."""
+def _fechar(
+    por_dia: PorDia,
+    contas: Mapping[UUID, ContaTabela],
+    exigidos: Sequence[Sequence[date]],
+    sem_ads: Iterable[UUID] = (),
+) -> Numeros:
+    """Soma os dias de cada período; faltou um dos `exigidos`, o período fica sem número. A conta de
+    `sem_ads` vale 0 no Ads depois do último dia em que teve algum."""
+    for conta_id in sem_ads:
+        do_ads = [por_dia[(conta_id, (ADS, metrica))] for metrica in historico.METRICAS]
+        ultimo = max(
+            (d for dias in do_ads for d, partes in dias.items() if any(partes.values())),
+            default=date.min,
+        )
+        for dias in do_ads:
+            for d in chain(*exigidos):
+                if d > ultimo:
+                    dias.setdefault(d, {_conhecidos(contas[conta_id]): Decimal(0)})
     saida: Numeros = {}
-    for chave, dias in por_dia.items():
-        periodos: list[dict[Donos, Decimal] | None] = []
+    for (conta_id, medida), dias in por_dia.items():
+        periodos: list[list[Parte]] = []
         for exigido in exigidos:
             if any(d not in dias for d in exigido):
-                periodos.append(None)
+                periodos.append([(_todos(contas[conta_id]), None)])
                 continue
             soma: dict[Donos, Decimal] = defaultdict(Decimal)
+            faltam: set[Donos] = set()
             for d in exigido:
                 for donos, valor in dias[d].items():
-                    soma[donos] += valor
-            periodos.append(_separar_zeros(soma))
-        saida[chave] = periodos
+                    if valor is None:
+                        faltam.add(donos)
+                    else:
+                        soma[donos] += valor
+            periodos.append([*_separar_zeros(soma).items(), *((donos, None) for donos in faltam)])
+        saida[(conta_id, medida)] = periodos
     return saida
 
 
-def _partes_da_linha(conta: ContaTabela, grupos: Mapping[str, Decimal]) -> dict[Donos, Decimal]:
-    """Os grupos do relatório (mala, celular, eletro) nos centros da conta. Só a conta de Celular e
-    Eletro vem separada; sem a linha Celular, o relatório não separou."""
+def _partes_da_linha(
+    conta: ContaTabela, grupos: Mapping[str, Decimal | None]
+) -> dict[Donos, Decimal]:
+    """Os grupos do relatório (mala, celular, eletro) nos centros da conta. Ele só separa o eletro;
+    o resto é de Celular e, se a conta tiver, de Mala. Sem um dos dois números, não separou."""
     centros = {departamento_do_centro(c.nome): c.id for c in conta.centros}
-    if "celular" in grupos and "celular" in centros and "eletro" in centros:
-        return {
-            frozenset({centros["celular"]}): grupos["celular"],
-            # Sem a linha Eletro: a conta não teve nada de eletro.
-            frozenset({centros["eletro"]}): grupos.get("eletro", Decimal(0)),
-        }
-    return {_conhecidos(conta): sum(grupos.values(), Decimal(0))}
+    celular = grupos.get("celular")
+    # Sem a linha Eletro: a conta não teve nada de eletro.
+    eletro = grupos.get("eletro", Decimal(0))
+    if {"celular", "eletro"} <= centros.keys() and celular is not None and eletro is not None:
+        do_eletro = frozenset({centros["eletro"]})
+        return {_conhecidos(conta) - do_eletro: celular, do_eletro: eletro}
+    return {_conhecidos(conta): sum((v for v in grupos.values() if v is not None), Decimal(0))}
 
 
 async def _dos_relatorios(
@@ -209,6 +238,7 @@ async def _dos_relatorios(
     plataforma: str,
     contas: Mapping[UUID, ContaTabela],
     semanas: Sequence[Periodo],
+    sem_ads: Iterable[UUID],
 ) -> Numeros:
     """Os números das semanas, conta a conta, dos relatórios semanais prontos."""
     e = ConferenciaShopeeExecucao
@@ -232,7 +262,7 @@ async def _dos_relatorios(
             i = posicao.get((semana.inicio.isoformat(), semana.fim.isoformat()))
             if i is None:
                 continue
-            achados: dict[tuple[UUID, Medida], dict[str, Decimal]] = defaultdict(dict)
+            achados: dict[tuple[UUID, Medida], dict[str, Decimal | None]] = defaultdict(dict)
             for grupo in rel["grupos"]:
                 for linha in grupo["linhas"]:
                     conta_id = UUID(linha["conta_id"]) if linha["conta_id"] else None
@@ -240,14 +270,20 @@ async def _dos_relatorios(
                         continue
                     for chave, medida in _DO_RELATORIO.items():
                         valor = linha["semanas"][i].get(chave)
-                        if valor is not None:
-                            achados[(conta_id, medida)][grupo["chave"]] = Decimal(str(valor))
+                        grupos = achados[(conta_id, medida)]
+                        grupos[grupo["chave"]] = None if valor is None else Decimal(str(valor))
+                        # A conta pode não ter a linha Eletro e ter eletro que não se separou.
+                        itens = calculo._NOME_SECAO[calculo._SECOES[chave][2]]
+                        aviso = f"{rel['semanas'][i]['rotulo']}: sem os itens de {itens} "
+                        if any(a.startswith(aviso) for a in linha["avisos"]):
+                            grupos["eletro"] = None
             for (conta_id, medida), grupos in achados.items():
                 # O relatório mais novo vem primeiro: o que ele não tem sai do anterior.
-                por_semana[(conta_id, medida)].setdefault(
-                    semana.inicio, _partes_da_linha(contas[conta_id], grupos)
-                )
-    return _fechar(por_semana, [[s.inicio] for s in semanas])
+                if any(v is not None for v in grupos.values()):
+                    por_semana[(conta_id, medida)].setdefault(
+                        semana.inicio, _partes_da_linha(contas[conta_id], grupos)
+                    )
+    return _fechar(por_semana, contas, [[s.inicio] for s in semanas], sem_ads)
 
 
 async def _do_historico(
@@ -258,40 +294,36 @@ async def _do_historico(
 ) -> tuple[Numeros, list[datetime]]:
     """Os números do histórico por dia e as horas em que foram lidos."""
     por_dia: PorDia = defaultdict(lambda: defaultdict(lambda: defaultdict(Decimal)))
-    # Os centros que vieram sem número no dia.
-    vazios: dict[tuple[UUID, Medida, date], set[UUID]] = defaultdict(set)
     lidos = []
     for linha in await historico.ler(
         session, plataforma, list(contas), periodos[0].inicio, periodos[-1].fim
     ):
         lidos.append(linha.lido_em)
+        if linha.centro == historico.CENTRO_FORA:  # nunca no Geral
+            continue
         if linha.centro == historico.CENTRO_SO_CONTA:
             donos = _todos(contas[linha.conta_id])
-        elif linha.centro == historico.CENTRO_FORA:
-            donos = frozenset()
         else:
             donos = frozenset({UUID(str(linha.centro))})
         for metrica in historico.METRICAS:
-            medida = (linha.canal, metrica)
             valor = getattr(linha, metrica)
             if valor is not None:
-                por_dia[(linha.conta_id, medida)][linha.dia][donos] += valor
-            elif linha.centro != historico.CENTRO_SO_CONTA:
-                vazios[(linha.conta_id, medida, linha.dia)] |= donos
-    for (conta_id, medida), dias in por_dia.items():
-        for dia, partes in list(dias.items()):
-            # Dia lido: o centro sem linha não teve movimento; com a linha vazia, não foi lido.
-            faltam = _todos(contas[conta_id]).difference(*partes)
-            if faltam & vazios[(conta_id, medida, dia)]:
-                del dias[dia]
-                continue
-            partes.pop(frozenset(), None)  # fora dos centros: nunca no Geral
-            partes |= {frozenset({c}): Decimal(0) for c in faltam}
-    return _fechar(por_dia, [p.dias for p in periodos]), lidos
+                por_dia[(linha.conta_id, (linha.canal, metrica))][linha.dia][donos] += valor
+    for (conta_id, _), dias in por_dia.items():
+        for partes in dias.values():
+            # Quem grava manda 0 no centro sem movimento: centro sem número não foi lido.
+            com_numero = frozenset().union(*(donos for donos in partes if len(donos) == 1))
+            if com_numero:
+                faltam = _todos(contas[conta_id]) - com_numero
+                partes |= {frozenset({c}): None for c in faltam}
+    return _fechar(por_dia, contas, [p.dias for p in periodos]), lidos
 
 
 async def _ads_ml_por_dia(
-    session: AsyncSession, contas: Mapping[UUID, ContaTabela], periodos: Sequence[Periodo]
+    session: AsyncSession,
+    contas: Mapping[UUID, ContaTabela],
+    periodos: Sequence[Periodo],
+    sem_ads: Iterable[UUID],
 ) -> tuple[Numeros, list[datetime]]:
     """O Ads por dia do ML (só o total da conta) e a hora da última coleta dele."""
     das_lojas = await faturamento_contas.contas_ads_das_lojas(
@@ -328,84 +360,95 @@ async def _ads_ml_por_dia(
             select(func.max(MarketingAccount.sync_ok_em)).where(MarketingAccount.id.in_(dona))
         )
     ).scalar_one()
-    return _fechar(por_dia, [p.dias for p in periodos]), [lido_em] if lido_em else []
+    numeros = _fechar(por_dia, contas, [p.dias for p in periodos], sem_ads)
+    return numeros, [lido_em] if lido_em else []
 
 
 async def _dos_pedidos(
-    session: AsyncSession, plataforma: str, contas: Sequence[ContaTabela], periodo: Periodo
-) -> list[Parte]:
-    """Vendas no período pelos pedidos (ML, Amazon e TikTok)."""
-    por_centro = await vendas.vendas_por_centro(
-        session, plataforma, contas, periodo.inicio, periodo.fim
+    session: AsyncSession,
+    plataforma: str,
+    contas: Sequence[ContaTabela],
+    periodos: Sequence[Periodo],
+    celular_e_eletro: Donos,
+) -> list[dict[UUID | None, list[Parte]]]:
+    """Vendas no período pelos pedidos (ML, Amazon e TikTok), de cada período."""
+    ultimo_pedido = await vendas_bling.ultimo_dia_do_espelho(session)
+    com_loja = set(
+        (
+            await session.execute(
+                select(StoreInfo.id).where(
+                    StoreInfo.id.in_([c.store_info_id for c in contas]),
+                    StoreInfo.bling_store_id.is_not(None),
+                )
+            )
+        ).scalars()
     )
+    sem_loja = {c.conta.id: [(_todos(c), None)] for c in contas if c.store_info_id not in com_loja}
     departamento = {c.id: departamento_do_centro(c.nome) for conta in contas for c in conta.centros}
-    juntos: Donos = frozenset()
-    if periodo.inicio < VENDA_SEPARADA_DESDE:
-        juntos = frozenset(c for c, dep in departamento.items() if dep in ("celular", "eletro"))
-    partes: dict[Donos, Decimal] = defaultdict(Decimal)
-    for centro, valor in por_centro.items():
-        # Centro novo em conta de outro centro sai zerado: a divisão dos itens não o conhece.
-        if valor or departamento[centro]:
-            partes[juntos if centro in juntos else frozenset({centro})] += valor
-    return list(_separar_zeros(partes).items())
+    saida: list[dict[UUID | None, list[Parte]]] = []
+    for periodo in periodos:
+        if ultimo_pedido is None or periodo.fim > ultimo_pedido:
+            saida.append({None: [(frozenset(departamento), None)]})
+            continue
+        juntos = celular_e_eletro if periodo.inicio < VENDA_SEPARADA_DESDE else frozenset()
+        por_centro = await vendas.vendas_por_centro(
+            session, plataforma, contas, periodo.inicio, periodo.fim
+        )
+        partes: list[Parte] = [
+            (juntos if centro in juntos else frozenset({centro}), valor)
+            for centro, valor in por_centro.items()
+            # Centro novo em conta de outro centro sai zerado: a divisão dos itens não o conhece.
+            if valor or departamento[centro]
+        ]
+        saida.append({None: partes, **sem_loja})
+    return saida
 
 
 # ───────────────────────────────────────────────────────────── contas
 
 
-def _soma(partes: Iterable[Parte], centros: Donos) -> Decimal | None:
-    """A soma do que é destes centros. None: nada é deles, faltou número, ou há número que também é
-    de um centro que ficou de fora."""
-    total = None
-    for donos, valor in partes:
-        if donos.isdisjoint(centros):
-            continue
-        if valor is None or not donos <= centros:
-            return None
-        total = (total or Decimal(0)) + valor
-    return total
+def _da_conta(partes: Sequence[Parte], centros: Donos) -> Decimal | None:
+    """O número de uma conta nestes centros (0 se nada é deles). None: faltou número, ou há número
+    que também é de um centro que ficou de fora."""
+    dentro = [(donos, valor) for donos, valor in partes if not donos.isdisjoint(centros)]
+    valores = [valor for _, valor in dentro if valor is not None]
+    # Com a conta inteira dentro, o centro não lido não falta: o que é dele está nos outros dela.
+    inteira = valores and len(dentro) == len(partes)
+    if any(not donos <= centros or (valor is None and not inteira) for donos, valor in dentro):
+        return None
+    return sum(valores, Decimal(0))
 
 
-def _partes_do_periodo(
-    numeros: Numeros, contas: Mapping[UUID, ContaTabela], i: int
-) -> dict[Medida, list[Parte]]:
-    """medida → as partes do período `i`, com os pedidos e cliques da conversão à parte: só de quem
-    tem os dois e cliques > 0."""
-    saida: dict[Medida, list[Parte]] = defaultdict(list)
-    for (conta_id, medida), periodos in numeros.items():
-        partes = periodos[i]
-        saida[medida] += [(_todos(contas[conta_id]), None)] if partes is None else partes.items()
-        canal, metrica = medida
-        cliques = numeros.get((conta_id, (canal, "cliques")))
-        if metrica != "pedidos" or cliques is None:
-            continue
-        if partes is None or cliques[i] is None:
-            saida[(canal, "conversao")].append((_todos(contas[conta_id]), None))
-            continue
-        for donos, n in cliques[i].items():
-            pedidos = _soma(partes.items(), donos)
-            if n > 0 and pedidos is not None:
-                saida[(canal, "conversao")].append((donos, n))
-                saida[(canal, "conversao_pedidos")].append((donos, pedidos))
-    return saida
+def _soma(contas: Iterable[Sequence[Parte]], centros: Donos) -> Decimal | None:
+    """A soma das contas que têm algo destes centros. None: nenhuma tem, ou faltou número."""
+    valores = [
+        _da_conta(partes, centros)
+        for partes in contas
+        if any(not donos.isdisjoint(centros) for donos, _ in partes)
+    ]
+    return None if not valores or None in valores else sum(valores, Decimal(0))
 
 
-def _valor(medida: Medida, partes: Mapping[Medida, list[Parte]], centros: Donos) -> Decimal | None:
+def _valor(medida: Medida, partes: DoPeriodo, centros: Donos) -> Decimal | None:
     """O número de uma linha nestes centros, sem arredondar."""
     canal, metrica = medida
     if metrica == "conversao":
-        return calculo.conversao_de(
-            _soma(partes.get((canal, "conversao_pedidos"), []), centros),
-            _soma(partes.get(medida, []), centros),
-        )
+        # Só entra a conta com clique nestes centros.
+        cliques = {
+            conta: dela
+            for conta, dela in partes[(canal, "cliques")].items()
+            if _da_conta(dela, centros) != 0
+        }
+        pedidos = [partes[(canal, "pedidos")][conta] for conta in cliques]
+        return calculo.conversao_de(_soma(pedidos, centros), _soma(cliques.values(), centros))
     if metrica == "pct":
         invest = [
-            *partes.get((AFILIADOS, "investimento"), []),
-            *partes.get((ADS, "investimento"), []),
+            *partes[(AFILIADOS, "investimento")].values(),
+            *partes[(ADS, "investimento")].values(),
         ]
-        com_invest = frozenset(c for c in centros if any(c in donos for donos, _ in invest))
-        return calculo.pct_de(_soma(invest, centros), _soma(partes.get(VENDAS, []), com_invest))
-    return _soma(partes.get(medida, []), centros)
+        com_invest = centros & frozenset(chain(*(donos for dela in invest for donos, _ in dela)))
+        return calculo.pct_de(_soma(invest, centros), _soma(partes[VENDAS].values(), com_invest))
+    return _soma(partes[medida].values(), centros)
 
 
 def variacao(ultimo: Decimal | None, anterior: Decimal | None, tipo: str) -> float | None:
@@ -441,7 +484,7 @@ async def montar(
     # Os centros da barra da Tabela de Preços: "Catálogo" não é um deles.
     raizes = (
         await session.execute(
-            select(Segment.id, Segment.name).where(
+            select(Segment.id, Segment.name, Segment.slug).where(
                 Segment.parent_id.is_(None), Segment.active.is_(True), Segment.slug != "catalogo"
             )
         )
@@ -460,36 +503,38 @@ async def montar(
     ]
     por_id = {c.conta.id: c for c in contas if c.conta is not None}
     situacoes = await situacao_das_contas(session, plataforma, list(por_id), hoje)
+    lidas: set[UUID] = set()
+    if plataforma != "shopee":
+        # A venda sai dos pedidos, de qualquer dia: basta a conta estar sendo lida.
+        lidas = {
+            conta_id
+            for conta_id, s in situacoes.items()
+            if s.em_dia
+            or any(i <= periodos[-1].fim and f >= periodos[0].inicio for i, f in s.semanas)
+        }
+    sem_ads = [i for i in lidas if situacoes[i].sem_ads]
     numeros: Numeros = {}
     horas: list[datetime] = []
     if modo == "semanal" and plataforma in ("shopee", "ml"):
-        numeros |= await _dos_relatorios(session, plataforma, por_id, periodos)
+        numeros |= await _dos_relatorios(session, plataforma, por_id, periodos, sem_ads)
     elif plataforma == "ml":
-        ads, horas = await _ads_ml_por_dia(session, por_id, periodos)
+        ads, horas = await _ads_ml_por_dia(session, por_id, periodos, sem_ads)
         numeros |= ads
     if (plataforma, modo) != ("shopee", "semanal"):
         do_dia, lidos = await _do_historico(session, plataforma, por_id, periodos)
         numeros |= do_dia
         horas += lidos
 
-    lidas = {conta_id for conta_id, _ in numeros}
-    if plataforma != "shopee":
-        # A venda sai dos pedidos, de qualquer dia: basta a conta estar sendo lida.
-        lidas |= {
-            conta_id
-            for conta_id, s in situacoes.items()
-            if s.em_dia
-            or any(i <= periodos[-1].fim and f >= periodos[0].inicio for i, f in s.semanas)
-        }
-    if plataforma == "ml":
-        metricas = ("vendas", "impressoes", "cliques", "pedidos", "investimento")
-        for conta_id in lidas:
-            sem_ads = conta_id in situacoes and situacoes[conta_id].sem_ads
-            partes = (
-                _separar_zeros({_conhecidos(por_id[conta_id]): Decimal(0)}) if sem_ads else None
+    canais = {(conta_id, canal) for conta_id, (canal, _) in numeros}
+    lidas |= {conta_id for conta_id, _ in canais}
+    # O que toda conta lida tem de ter: a venda e, no ML, o Ads.
+    sempre = (PERIODO, ADS) if plataforma == "ml" else (PERIODO,)
+    canais |= {(conta_id, canal) for conta_id in lidas for canal in sempre}
+    for conta_id, canal in canais:
+        for metrica in historico.METRICAS:
+            numeros.setdefault(
+                (conta_id, (canal, metrica)), [[(_todos(por_id[conta_id]), None)]] * N_PERIODOS
             )
-            for metrica in metricas if modo == "semanal" else _ADS_ML_POR_DIA:
-                numeros.setdefault((conta_id, (ADS, metrica)), [partes] * N_PERIODOS)
 
     contas_lidas = [por_id[i] for i in lidas]
     lidos_em = [*horas, *(s.lida_em for i, s in situacoes.items() if i in lidas and s.lida_em)]
@@ -498,12 +543,19 @@ async def montar(
         *map(_todos, contas_lidas)
     )
     colunas = {**{str(r.id): frozenset({r.id}) for r in pedidos}, GERAL: todos}
-    partes_por_periodo = []
-    for i, periodo in enumerate(periodos):
-        do_periodo = _partes_do_periodo(numeros, por_id, i)
-        if plataforma != "shopee":
-            do_periodo[VENDAS] = await _dos_pedidos(session, plataforma, contas_lidas, periodo)
+    partes_por_periodo: list[DoPeriodo] = []
+    for i in range(N_PERIODOS):
+        do_periodo: DoPeriodo = defaultdict(dict)
+        for (conta_id, medida), dela in numeros.items():
+            do_periodo[medida][conta_id] = dela[i]
         partes_por_periodo.append(do_periodo)
+    if plataforma != "shopee":
+        celular_e_eletro = frozenset(r.id for r in raizes if r.slug in ("celular", "eletro"))
+        dos_pedidos = await _dos_pedidos(
+            session, plataforma, contas_lidas, periodos, celular_e_eletro
+        )
+        for do_periodo, venda in zip(partes_por_periodo, dos_pedidos, strict=True):
+            do_periodo[VENDAS] = venda
 
     linhas = []
     for chave, rotulo, tipo, bom, medida in LINHAS:

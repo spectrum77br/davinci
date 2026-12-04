@@ -6,6 +6,8 @@
   • ML e Amazon: venda dos pedidos (antes de 24/10, Celular e Eletro juntos), Ads por dia do ML,
     conta sem Mercado Ads = 0;
   • o histórico por dia liga sozinho (Shopee por dia, TikTok); período com parte dos dias = null;
+  • eletro que o relatório não separou, conta sem loja do Bling e Bling parado = null, nunca 0;
+  • conversão: pedidos ÷ cliques conta a conta, só de quem teve clique;
   • centro novo, nenhum centro, 403.
 Só dados FALSOS.
 """
@@ -17,10 +19,11 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from app.config import get_settings
 from app.models import (
+    BlingOrder,
     ConferenciaShopeeColeta,
     ConferenciaShopeeConta,
     ConferenciaShopeeExecucao,
@@ -50,9 +53,11 @@ def _monta_router():
 
 
 @pytest.fixture
-async def admin(make_user, auth_as, monkeypatch):
+async def admin(db, make_user, auth_as, monkeypatch):
     monkeypatch.setattr(mc, "_agora", lambda: AGORA)
     monkeypatch.setattr(get_settings(), "conferencia_shopee_threema", False)
+    # O Bling está em dia: há pedido de ontem, de uma loja qualquer.
+    await _pedido(db, 999, "outra", "1.00", ("dg053.sp", "1.00", 1), dia=date(2026, 12, 2))
     u = await make_user(role=UserRole.ADMIN)
     auth_as(u)
     return u
@@ -327,6 +332,92 @@ async def test_shopee_conta_que_faltou_e_conta_de_fora(db, admin):
     assert domingo["linha"]["vendas_periodo"]["Mala"] == [200.0, 200.0, 200.0, None]
 
 
+def _itens_ads(eletro: dict, **resto) -> list[dict]:
+    return [
+        {"item_id": "1", "nome": "Air Fryer", "categoria_id": 100010, **eletro},
+        {"item_id": "2", "nome": "Capinha", "categoria_id": 100013, **resto},
+    ]
+
+
+async def test_shopee_eletro_que_o_relatorio_nao_separou(db, admin):
+    await _loja(db, admin, "shopee", "Barbosa", "Celular", "Eletro")
+
+    def semana(i, *sem_itens):
+        s = _numeros(vendas=1000.0, eletro=300.0, afiliados=None)(i)
+        s["ads_itens"] = _itens_ads({"gasto": 20.0, "vendas": 100.0, "impressoes": 0})
+        return {**s, **dict.fromkeys(sem_itens)}
+
+    # Na semana mais nova, os itens do Ads não vieram.
+    quarta = datetime(2026, 12, 2, 17, tzinfo=UTC)
+    await _rodada(db, "shopee", quarta, Barbosa=lambda i: semana(i, *([] if i else ["ads_itens"])))
+    r = await _ver(db)
+    assert r["linha"]["invest_ads"] == {
+        "Celular": [30.0, 30.0, 30.0, None],
+        "Eletro": [20.0, 20.0, 20.0, None],
+        "Geral": [50.0] * 4,
+    }
+    assert r["var"]["invest_ads"] == {"Celular": None, "Eletro": None, "Geral": 0.0}
+    assert r["linha"]["pct_investimento"]["Eletro"] == [6.67, 6.67, 6.67, None]
+    assert r["linha"]["pct_investimento"]["Geral"] == [5.0] * 4
+    # Semana nenhuma com itens: a conta fica sem a linha Eletro no relatório.
+    await _rodada(
+        db,
+        "shopee",
+        quarta + timedelta(hours=1),
+        Barbosa=lambda i: semana(i, "ads_itens", "vendas_itens"),
+    )
+    r = await _ver(db)
+    for chave, total in (("vendas_periodo", 1000.0), ("invest_ads", 50.0)):
+        assert r["linha"][chave] == {"Celular": NADA, "Eletro": NADA, "Geral": [total] * 4}
+
+
+async def test_shopee_conta_dos_tres_centros_so_separa_o_eletro(db, admin):
+    await _loja(db, admin, "shopee", "Barbosa", "Celular", "Eletro", "Mala")
+    await _rodada(
+        db,
+        "shopee",
+        datetime(2026, 12, 2, 17, tzinfo=UTC),
+        Barbosa=_numeros(vendas=1000.0, eletro=300.0),
+    )
+    assert (await _ver(db))["linha"]["vendas_periodo"] == {
+        "Celular": NADA,
+        "Eletro": [300.0] * 4,
+        "Mala": NADA,
+        "Geral": [1000.0] * 4,
+    }
+
+
+async def test_shopee_conversao_conta_a_conta(db, admin):
+    for nome in ("Barbosa", "Aguiar", "Kia"):
+        await _loja(db, admin, "shopee", nome, "Celular", "Eletro")
+
+    def semana(pedidos, cliques, eletro):
+        s = _numeros(ads=(5000, cliques, 50.0, 400.0, pedidos), afiliados=None)(0)
+        return lambda i: {**s, "ads_itens": _itens_ads(eletro)}
+
+    quarta = datetime(2026, 12, 2, 17, tzinfo=UTC)
+    # 2 pedidos de eletro sem clique: no Geral contam, a conta teve clique.
+    barbosa = semana(4, 100, {"gasto": 1.0, "cliques": 0, "pedidos": 2})
+    await _rodada(db, "shopee", quarta, Barbosa=barbosa)
+    r = await _ver(db)
+    assert r["linha"]["conversao_ads"] == {
+        "Celular": [2.0] * 4,
+        "Eletro": NADA,
+        "Geral": [4.0] * 4,
+    }
+    # Mais pedidos de eletro que o total da conta: só o Geral sabe.
+    await _rodada(
+        db,
+        "shopee",
+        quarta + timedelta(hours=1),
+        Aguiar=semana(1, 100, {"gasto": 1.0, "cliques": 10, "pedidos": 9}),
+        Kia=semana(5, 10, {"gasto": 0.0, "cliques": 0, "pedidos": 0}),
+        Barbosa=semana(0, 0, {"gasto": 0.0, "cliques": 0, "pedidos": 0}),
+    )
+    r = await _ver(db)
+    assert r["linha"]["conversao_ads"] == {"Celular": NADA, "Eletro": NADA, "Geral": [5.45] * 4}
+
+
 async def test_shopee_por_dia_espera_o_historico(db, admin):
     await _loja(db, admin, "shopee", "Barbosa", "Celular", "Eletro")
     await _rodada(db, "shopee", datetime(2026, 12, 2, 17, tzinfo=UTC), Barbosa=_numeros())
@@ -365,7 +456,7 @@ async def test_shopee_por_dia_espera_o_historico(db, admin):
     r = await _ver(db, "shopee", "diario")
     assert r["linha"]["vendas_periodo"] == {
         "Celular": [None, None, 64451.33, 85710.67],
-        "Eletro": [None, None, 0.0, 0.0],  # dia lido, sem movimento
+        "Eletro": NADA,  # centro sem linha não foi lido; a conta inteira, sim
         "Geral": [None, None, 64451.33, 85710.67],
     }
     assert r["var"]["vendas_periodo"]["Geral"] == 33.0
@@ -374,6 +465,15 @@ async def test_shopee_por_dia_espera_o_historico(db, admin):
     assert r["linha"]["pct_investimento"]["Geral"] == [None, None, None, 3.55]
     assert r["linha"]["conversao_afiliados"]["Geral"] == [None, None, None, 0.0]
     assert r["fora"] == []
+    # A linha vazia é igual a nenhuma; com 0 gravado, é zero.
+    eletro = (await db.execute(select(Segment.id).where(Segment.name == "Eletro"))).scalar_one()
+    for vendas, esperado in ((None, None), (0, 0.0)):
+        linha = dia(2, historico.PERIODO, eletro, vendas=vendas)
+        await historico.gravar(db, [linha], so_lidas=False)
+        await db.commit()
+        ultimo = (await _ver(db, "shopee", "diario"))["linha"]["vendas_periodo"]
+        assert ultimo["Eletro"][-1] == esperado
+        assert ultimo["Celular"][-1] == ultimo["Geral"][-1] == 85710.67
     # Quinzena com parte dos dias: sem número.
     quinzena = await _ver(db, "shopee", "quinzenal", agora=datetime(2026, 12, 16, 15, tzinfo=UTC))
     assert quinzena["linha"]["vendas_periodo"]["Geral"] == NADA
@@ -506,6 +606,126 @@ async def test_ml_conta_sem_leitura_do_ads_fica_com_traco(db, admin):
         assert r["linha"]["pct_investimento"]["Celular"] == NADA
 
 
+async def test_ml_conta_que_perdeu_o_ads_vale_0_dali_em_diante(db, admin):
+    kia = await _loja(db, admin, "ml", "Kia", "Celular", bling="L1")
+    luno = await _loja(db, admin, "ml", "Luno", "Celular", bling="L2")
+    com_ads = _numeros(afiliados=None)
+    await _rodada(db, "ml", datetime(2026, 11, 25, 17, tzinfo=UTC), Kia=com_ads, Luno=com_ads)
+    await _rodada(
+        db,
+        "ml",
+        datetime(2026, 12, 2, 17, tzinfo=UTC),
+        sem_ads=("Kia",),
+        Kia=_numeros(ads=None, afiliados=None),
+        Luno=com_ads,
+    )
+    assert (await _ver(db, "ml"))["linha"]["invest_ads"]["Geral"] == [100.0, 100.0, 100.0, 50.0]
+    # Por dia: o gasto até 30/11 fica; antes dele, dia sem linha não é zero.
+    await _ads_por_dia(db, kia, "Kia", d30=(7, 70, 1))
+    um = (1, 10, 1)
+    await _ads_por_dia(db, luno, "Luno", d29=um, d30=um, d1=um, d2=um)
+    assert (await _ver(db, "ml", "diario"))["linha"]["invest_ads"]["Geral"] == [None, 8.0, 1.0, 1.0]
+
+
+async def test_ml_linha_zerada_de_conta_sem_ads_nao_trava(db, admin):
+    conta = await _loja(db, admin, "ml", "Marquezini", "Celular", bling="L1")
+    await _rodada(
+        db,
+        "ml",
+        datetime(2026, 12, 2, 17, tzinfo=UTC),
+        sem_ads=("Marquezini",),
+        Marquezini=_numeros(ads=None, afiliados=None),
+    )
+    await _ads_por_dia(db, conta, "Marquezini", d30=(0, 0, 0))
+    for modo in resumo.MODOS:
+        assert (await _ver(db, "ml", modo))["linha"]["invest_ads"]["Celular"] == [0.0] * 4
+
+
+async def test_venda_sem_loja_do_bling_ou_com_o_bling_parado(db, admin):
+    await _loja(db, admin, "ml", "Kia", "Celular", bling="L1")
+    await _loja(db, admin, "ml", "Vortan", "Mala", bling="L2")
+    lida = _numeros(afiliados=None)
+    await _rodada(db, "ml", datetime(2026, 12, 2, 17, tzinfo=UTC), Kia=lida, Vortan=lida)
+    await _pedido(db, 1, "L1", "1000.00", ("dg053.sp", "1000.00", 1), dia=date(2026, 12, 1))
+    r = await _ver(db, "ml", "diario")
+    assert r["linha"]["vendas_periodo"]["Geral"] == [0.0, 0.0, 1000.0, 0.0]
+    # A Luno é lida, mas a loja dela não tem o número do Bling: não dá para somar.
+    await _loja(db, admin, "ml", "Luno", "Celular")
+    await _rodada(db, "ml", AGORA, Kia=lida, Vortan=lida, Luno=lida)
+    r = await _ver(db, "ml")
+    assert r["linha"]["vendas_periodo"] == {"Celular": NADA, "Mala": [0.0] * 4, "Geral": NADA}
+    assert r["linha"]["pct_investimento"]["Celular"] == NADA
+    assert r["fora"] == []
+    # O último pedido que o Bling mandou é de 01/12, de loja nenhuma depois.
+    await db.execute(delete(BlingOrder).where(BlingOrder.bling_id == 999))
+    await db.commit()
+    r = await _ver(db, "ml", "diario", "Mala")
+    assert r["linha"]["vendas_periodo"]["Geral"] == [0.0, 0.0, 0.0, None]
+    assert r["var"]["vendas_periodo"]["Geral"] is None
+    await db.execute(delete(BlingOrder))
+    await db.commit()
+    assert (await _ver(db, "ml", "diario", "Mala"))["linha"]["vendas_periodo"]["Mala"] == NADA
+
+
+async def _ads_da_amazon(db, conta: str, centro: str, *dias: int, **metricas) -> None:
+    """O Ads da Amazon no histórico; `centro` "0" = só da conta. Dia 29 e 30 são de novembro."""
+    c = ConferenciaShopeeConta
+    conta_id = (await db.execute(select(c.id).where(c.nome == conta))).scalar_one()
+    ids = dict((await db.execute(select(Segment.name, Segment.id))).all())
+    await historico.gravar(
+        db,
+        [
+            historico.Linha(
+                plataforma="amazon",
+                conta_id=conta_id,
+                dia=date(2026, 11 if n > 20 else 12, n),
+                centro=ids.get(centro, centro),
+                canal=historico.ADS,
+                lido_em=AGORA,
+                fonte="teste",
+                **metricas,
+            )
+            for n in dias
+        ],
+    )
+    await db.commit()
+
+
+async def test_amazon_anuncio_sem_sku_conta_uma_vez_na_conversao(db, admin):
+    await _loja(db, admin, "amazon", "Kia", "Celular", "Eletro", bling="A1")
+    dias = (29, 30, 1, 2)
+    await _ads_da_amazon(db, "Kia", "Celular", *dias, cliques=30, pedidos=1)
+    await _ads_da_amazon(db, "Kia", "Eletro", *dias, cliques=20, pedidos=1)
+    await _ads_da_amazon(db, "Kia", historico.CENTRO_SO_CONTA, *dias, cliques=5, pedidos=1)
+    await _ads_da_amazon(db, "Kia", historico.CENTRO_SO_CONTA, 2, cliques=5, pedidos=0)
+    r = await _ver(db, "amazon", "diario")
+    assert r["linha"]["conversao_ads"] == {
+        "Celular": NADA,
+        "Eletro": NADA,
+        "Geral": [5.45, 5.45, 5.45, 3.64],
+    }
+
+
+async def test_amazon_ads_lido_pela_metade(db, admin):
+    for nome in ("KFA", "Poofy"):
+        await _loja(db, admin, "amazon", nome, "Mala", bling=nome)
+    # Sem Ads nenhum: não trava.
+    await _loja(db, admin, "amazon", "VR", "Mala", bling="VR")
+    await _rodada(db, "amazon", AGORA, VR=_numeros(ads=None, afiliados=None))
+    inteira = {"vendas": 1000, "impressoes": 9000, "cliques": 100, "pedidos": 3}
+    await _ads_da_amazon(db, "KFA", "Mala", 29, 30, 1, 2, 3, investimento=50, **inteira)
+    await _ads_da_amazon(db, "Poofy", "Mala", 29, investimento=20, **inteira)
+    await _ads_da_amazon(db, "Poofy", "Mala", 30, 1, 2, 3, investimento=20)
+    metade = ("vendas_ads", "impressoes_ads", "conversao_ads")
+    for agora, completo in ((AGORA, 1), (AGORA + timedelta(days=1), 0)):
+        r = await _ver(db, "amazon", "diario", agora=agora)
+        assert r["linha"]["invest_ads"]["Geral"] == [70.0] * 4
+        for chave in metade:
+            valores = r["linha"][chave]["Geral"]
+            assert valores == r["linha"][chave]["Mala"]
+            assert [v is None for v in valores] == [not completo, True, True, True]
+
+
 async def test_venda_antes_de_24_10_junta_celular_e_eletro(db, admin):
     await _loja(db, admin, "amazon", "Atlas", "Celular", "Eletro", bling="A1")
     await _loja(db, admin, "amazon", "Vortan", "Mala", bling="A2")
@@ -521,8 +741,8 @@ async def test_venda_antes_de_24_10_junta_celular_e_eletro(db, admin):
         await _pedido(db, 20 + mes, "A2", "50.00", ("b001.24", "50.00", 1), dia=date(2026, mes, 10))
     r = await _ver(db, "amazon", "mensal")
     assert r["linha"]["vendas_periodo"] == {
-        "Celular": [None, 0.0, None, 400.0],
-        "Eletro": [None, 0.0, None, 0.0],
+        "Celular": [None, None, None, 400.0],
+        "Eletro": [None, None, None, 0.0],
         "Mala": [50.0] * 4,
         "Geral": [150.0, 50.0, 350.0, 450.0],
     }
@@ -533,6 +753,20 @@ async def test_venda_antes_de_24_10_junta_celular_e_eletro(db, admin):
     # A Amazon ainda não tem Ads nem afiliados: "—", sem travar as vendas.
     assert r["linha"]["invest_ads"]["Geral"] == NADA
     assert r["linha"]["pct_investimento"]["Geral"] == NADA
+
+
+async def test_venda_antes_de_24_10_nao_depende_dos_centros_pedidos(db, admin):
+    await _loja(db, admin, "amazon", "Atlas", "Celular", bling="A1")
+    await _loja(db, admin, "amazon", "Vita", "Eletro", bling="A2")
+    lida = _numeros(ads=None, afiliados=None)
+    await _rodada(db, "amazon", datetime(2026, 12, 2, 17, tzinfo=UTC), Atlas=lida, Vita=lida)
+    for mes in (10, 11):
+        await _pedido(db, mes, "A1", "100.00", ("dg053.sp", "1.00", 1), dia=date(2026, mes, 10))
+        await _pedido(db, 20 + mes, "A2", "50.00", ("uaf1", "1.00", 1), dia=date(2026, mes, 10))
+    for centros in ((), ("Celular",), ("Celular", "Eletro")):
+        vendas = (await _ver(db, "amazon", "mensal", *centros))["linha"]["vendas_periodo"]
+        assert vendas["Celular"][2:] == [None, 100.0]
+        assert vendas["Geral"][2:] == ([None, 100.0] if len(centros) == 1 else [150.0, 150.0])
 
 
 async def test_centro_novo(client, db, admin):
