@@ -556,14 +556,15 @@ async function testeTiktok(conta: string, pedido: string): Promise<void> {
   console.log(JSON.stringify(r, null, 1));
 }
 
-/** `npm start -- --teste-conferencia k1dkeaxv [--parcial] [--login-auto]
- *  [--json saida.json]`: coleta UMA loja pelo perfil do AdsPower com as
+/** `npm start -- --teste-conferencia k1dkeaxv [--parcial] [--dia AAAA-MM-DD]
+ *  [--login-auto] [--json saida.json]`: coleta UMA loja pelo perfil do AdsPower com as
  *  semanas de agora (semanal, ou parcial com --parcial) e imprime o resumo —
  *  sem o DaVinci, nada é enviado. Não espera os afiliados do último dia (só
- *  avisa). Sem --login-auto, loja deslogada não leva clique no Entrar. */
+ *  avisa). Sem --login-auto, loja deslogada não leva clique no Entrar. Com
+ *  --dia, lê só aquele dia, como a leitura diária (M-434). */
 async function testeConferencia(uid: string): Promise<void> {
   if (!uid || uid.startsWith("--")) {
-    console.error("uso: npm start -- --teste-conferencia <adspower_user_id> [--parcial] [--login-auto] [--json arquivo]");
+    console.error("uso: npm start -- --teste-conferencia <adspower_user_id> [--parcial] [--dia AAAA-MM-DD] [--login-auto] [--json arquivo]");
     process.exitCode = 2;
     return;
   }
@@ -583,6 +584,13 @@ async function testeConferencia(uid: string): Promise<void> {
     tentativa: 1,
   };
   console.log(`teste ${p.tipo}: ${p.semanas.map((s) => `${s.inicio}..${s.fim}`).join(" | ")}`);
+  const d = process.argv.indexOf("--dia");
+  if (d >= 0) {
+    job.semanas = [];
+    job.por_dia = [{ dia: process.argv[d + 1], canais: ["ads", "afiliados", "periodo"] }];
+    job.por_item = true;
+    console.log(`só o dia ${process.argv[d + 1]}`);
+  }
   if (!(await adspower.garantirAberto())) {
     console.error("AdsPower não responde (a Local API está ligada?)");
     process.exitCode = 1;

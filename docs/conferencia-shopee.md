@@ -213,6 +213,28 @@ semanas[i].dias_motivos = ["Ads: …"]   # por que um lado ficou null (vazio qua
    num não faz o outro receber de novo). Se os números de uma loja já guardados derrubarem o cálculo, só
    ela fica sem dados ("erro") e a rodada fecha com o resto.
 
+### 7.1 Por dia, para o histórico (M-434, 04/12/2026)
+
+Com `CONFERENCIA_SHOPEE_DIARIA=true` (API e worker) e o robô do Mac novo, cada conta também é lida **por
+dia** e gravada em `conferencia_dia`, por centro de custo, com a mesma divisão do relatório:
+
+- **segunda, quarta e Atualizar**: a própria rodada lê, depois das semanas, os dias da semana do relatório
+  e o dia anterior. A soma dos dias é a semana do relatório;
+- **outros dias, 13:30**: uma leitura só do dia anterior, com os mesmos prazos. Não tem relatório, não
+  aparece na tela, no Excel nem no Threema e fica fora do Faturamento. Se alguém pedir uma rodada no
+  meio, ela passa na frente;
+- **o que faltou desde domingo** (loja deslogada, afiliados que não saíram, leitura que não aconteceu)
+  vai junto na leitura ou rodada seguinte;
+- **carga do passado**: `python -m scripts.conferencia_shopee_carga --gravar`, das 22:30 às 05:00. Enquanto
+  ela roda, as outras plataformas não leem nada. Rodar de novo pede só o que falta.
+
+Cliques de afiliados: a lista de produtos de um dia só traz os que tiveram pedido. Por isso o total de cliques
+do dia é dividido entre Celular e Eletro na proporção da semana do relatório. Na leitura diária, a proporção
+é a das 4 semanas já gravadas da conta.
+
+O que a Shopee não deu não é gravado, e o dia já gravado fica como estava. O motivo vai no `erro` da coleta,
+depois de "Por dia:". Código: `services/conferencia_shopee/por_dia.py`.
+
 ## 8. Diferenças em relação ao documento original
 
 | Documento | Aqui | Por quê |

@@ -21,7 +21,10 @@
  *   6. 4 semanas × (afiliados, itens de afiliados, Ads, anúncios, vendas por
  *      dia) + saldo de Ads, uma chamada por vez com 1,2–1,8 s de pausa, de
  *      dentro da página logada (fetch com os cookies da própria sessão);
- *   7. fecha a nossa aba, desconecta e fecha o perfil (fomos nós que abrimos).
+ *   7. os dias que o servidor pediu, um a um, pro histórico (M-434, 04/12/2026):
+ *      por último, pra um bloqueio aqui não custar os números da semana. Há job
+ *      só de dias, sem semana nenhuma (leitura diária e carga);
+ *   8. fecha a nossa aba, desconecta e fecha o perfil (fomos nós que abrimos).
  *
  * Só LÊ: nenhuma chamada muda nada na Shopee. Tokens da sessão nunca saem da
  * página (do /api/v2/login/ só voltam username, shopid e shop_name).
@@ -55,12 +58,16 @@ export interface JobConferencia {
   conta: string;
   adspower_user_id: string;
   grupo: string; // "mala" | "celular"
-  semanas: u.Semana[]; // 4, índice 0 = S1 (a mais recente)
+  semanas: u.Semana[]; // 4, índice 0 = S1 (a mais recente); nenhuma = só os dias
   afiliados_ate: string; // YYYY-MM-DD: último dia de afiliados que precisa estar publicado
   esperar_afiliados_ate: string;
   corte: string;
   login_auto: boolean;
   tentativa: number;
+  /** M-434: dias a ler um a um. Sem isso, a coleta é a de sempre. */
+  por_dia?: u.DiaPedido[];
+  /** Ler também produtos e anúncios de cada dia (conta de dois centros). */
+  por_item?: boolean;
 }
 
 /** Finais: ok, parcial, deslogada, sem_automacao, bloqueada, interrompida,
@@ -367,15 +374,20 @@ async function anunciosAds(s: Sessao, sem: u.Semana, avisos: string[]): Promise<
   return itens;
 }
 
+type Vendas = { totais: u.VendasTotais; itens: u.VendaItem[] };
+
 /** Vendas pagas por produto, um dia de cada vez, somadas na semana. Um dia
- *  que falha derruba a semana inteira (soma pela metade engana). */
+ *  que falha derruba a semana inteira (soma pela metade engana). `porDia`
+ *  guarda cada dia lido, pra ninguém pedir de novo. */
 async function vendasDaSemana(
   s: Sessao,
   sem: u.Semana,
-  avisos: string[]
-): Promise<{ totais: u.VendasTotais; itens: u.VendaItem[] }> {
+  avisos: string[],
+  porDia?: Map<string, Vendas>
+): Promise<Vendas> {
   const acc = new Map<string, u.VendaItem>();
   for (const dia of u.diasDaSemana(sem)) {
+    const doDia = new Map<string, u.VendaItem>();
     let vistos = 0;
     let total = 0;
     for (let pagina = 1; ; pagina++) {
@@ -384,13 +396,87 @@ async function vendasDaSemana(
       if (!result || typeof result !== "object") throw new u.ErroFormato(`vendas de ${u.ddmm(dia)} sem result`);
       const items = Array.isArray(result.items) ? result.items : [];
       u.acumularVendas(acc, items);
+      u.acumularVendas(doDia, items);
       vistos += items.length;
       total = Number(result.total) || 0;
       if (!u.continuarPaginando(vistos, total, pagina, u.MAX_PAGINAS_VENDAS, items.length)) break;
     }
     if (vistos < total) avisos.push(`vendas de ${u.ddmm(dia)}: só ${vistos} de ${total} produtos`);
+    porDia?.set(dia, u.vendasDoAcumulado(doDia));
   }
   return u.vendasDoAcumulado(acc);
+}
+
+// ---------------------------------------------------------------------------
+// Os dias, um a um (M-434)
+// ---------------------------------------------------------------------------
+
+/** Até que dia a Shopee já publicou os afiliados: a lista dos 7 dias até o
+ *  último pedido. Lista vazia = loja sem afiliados, nada a esperar. */
+async function afiliadosPublicadosAte(s: Sessao, ultimo: string): Promise<string> {
+  const data = (await s.json(u.reqSellerDaily({ inicio: u.somarDias(ultimo, -6), fim: ultimo })))?.data;
+  return u.ultimoDiaAfiliados(data?.list) ?? ultimo;
+}
+
+/** Lê os dias do job. Bloqueio, login perdido, Mac dormindo ou afiliados que
+ *  ainda não saíram param aqui e voltam em `parada`, com o que já foi lido. */
+async function lerDias(
+  job: JobConferencia,
+  s: Sessao,
+  vendasLidas: Map<string, Vendas>
+): Promise<{ dias: u.SemanaDados[]; parada: { status: StatusConferencia; erro: string } | null }> {
+  const dias: u.SemanaDados[] = [];
+  const pedidos = job.por_dia ?? [];
+  const ultimo = pedidos.filter((p) => p.canais.includes("afiliados")).map((p) => p.dia).sort().pop();
+  try {
+    let publicado = "";
+    if (ultimo) {
+      publicado = (await secao([], "afiliados", () => afiliadosPublicadosAte(s, ultimo))) ?? "";
+      const espera = !job.semanas.length && Date.now() < Date.parse(job.esperar_afiliados_ate);
+      if (espera && publicado && publicado < job.afiliados_ate) {
+        const erro = `afiliados publicados só até ${u.ddmm(publicado)}; falta ${u.ddmm(job.afiliados_ate)}`;
+        return { dias, parada: { status: "aguardando_afiliados", erro } };
+      }
+    }
+    for (const { dia, canais } of pedidos) {
+      const sem = { inicio: dia, fim: dia };
+      const d = u.semanaVazia(sem);
+      dias.push(d);
+      if (canais.includes("ads")) {
+        d.ads = await secao(d.avisos, "Ads", async () =>
+          u.adsDoAgregado((await s.json(u.reqAdsAgregado(sem)))?.data?.report_aggregate)
+        );
+        if (job.por_item && d.ads) {
+          d.ads_itens = u.semMovimento(d.ads)
+            ? []
+            : await secao(d.avisos, "anúncios de Ads", () => anunciosAds(s, sem, d.avisos));
+        }
+      }
+      if (canais.includes("afiliados")) {
+        if (dia > publicado) {
+          d.avisos.push("afiliados: a Shopee não publicou (ou não disse até que dia publicou)");
+        } else {
+          d.afiliados = await secao(d.avisos, "afiliados", async () =>
+            u.afiliadosDoDaily((await s.json(u.reqSellerDaily(sem)))?.data).totais
+          );
+          if (job.por_item && d.afiliados) {
+            d.afiliados_itens = u.semMovimento(d.afiliados)
+              ? []
+              : await secao(d.avisos, "itens de afiliados", () => itensAfiliados(s, sem, d.avisos));
+          }
+        }
+      }
+      if (canais.includes("periodo")) {
+        const vendas = vendasLidas.get(dia) ?? (await secao(d.avisos, "vendas", () => vendasDaSemana(s, sem, d.avisos)));
+        d.vendas = vendas ? vendas.totais : null;
+        d.vendas_itens = vendas ? vendas.itens : null;
+      }
+    }
+  } catch (e) {
+    if (!(e instanceof Parada)) throw e;
+    return { dias, parada: { status: e.status, erro: e.message } };
+  }
+  return { dias, parada: null };
 }
 
 // ---------------------------------------------------------------------------
@@ -417,7 +503,25 @@ async function coletarLoja(job: JobConferencia, page: Page): Promise<ResultadoCo
   const { login, autoUsado } = await garantirLogin(job, page, s);
   log.info(`conferência ${job.conta}: logada como ${login.username}${autoUsado ? " (Entrar clicado)" : ""}`);
 
+  if (!job.semanas.length) {
+    const { dias, parada } = await lerDias(job, s, new Map());
+    const dados = u.montarDados({
+      inicioMs,
+      fimMs: Date.now(),
+      chamadas: s.chamadas,
+      login,
+      loginAutoUsado: autoUsado,
+      saldo: null,
+      ultimoDia: null,
+      semanas: [],
+      avisos: [],
+    });
+    dados.por_dia = dias;
+    return { status: parada?.status ?? u.statusDosDias(dias), erro: parada?.erro ?? null, dados };
+  }
+
   const avisos: string[] = [];
+  const vendasLidas = new Map<string, Vendas>();
   const semanas = job.semanas.map(u.semanaVazia);
   // O `data` cru do seller_daily e do get_time_graph de cada semana fica
   // guardado pro dia a dia (M-36 item 6, 24/11/2026) — sem chamada nova.
@@ -463,7 +567,7 @@ async function coletarLoja(job: JobConferencia, page: Page): Promise<ResultadoCo
       return u.adsDoAgregado(graficoAds[w]?.report_aggregate);
     });
     sd.ads_itens = await secao(sd.avisos, "anúncios de Ads", () => anunciosAds(s, sem, sd.avisos));
-    const vendas = await secao(sd.avisos, "vendas", () => vendasDaSemana(s, sem, sd.avisos));
+    const vendas = await secao(sd.avisos, "vendas", () => vendasDaSemana(s, sem, sd.avisos, vendasLidas));
     sd.vendas = vendas ? vendas.totais : null;
     sd.vendas_itens = vendas ? vendas.itens : null;
 
@@ -490,6 +594,19 @@ async function coletarLoja(job: JobConferencia, page: Page): Promise<ResultadoCo
     u.saldoDaCarteira((await s.json(u.REQ_CARTEIRA))?.data)
   );
 
+  let dias: u.SemanaDados[] | undefined;
+  if (job.por_dia?.length) {
+    const lidos = await lerDias(job, s, vendasLidas);
+    dias = lidos.dias;
+    if (lidos.parada) {
+      log.warn(`conferência ${job.conta}: parou no meio dos dias: ${lidos.parada.erro}`);
+      // Parou antes do primeiro dia: o motivo vai nele assim mesmo.
+      const [{ dia }] = job.por_dia;
+      if (!dias.length) dias.push(u.semanaVazia({ inicio: dia, fim: dia }));
+      dias.at(-1)!.avisos.push(lidos.parada.erro);
+    }
+  }
+
   const dados = u.montarDados({
     inicioMs,
     fimMs: Date.now(),
@@ -502,6 +619,7 @@ async function coletarLoja(job: JobConferencia, page: Page): Promise<ResultadoCo
     avisos,
   });
   const { status, erro } = u.statusDaColeta(dados);
+  if (dias) dados.por_dia = dias;
   return { status, erro, dados };
 }
 

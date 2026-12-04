@@ -122,6 +122,15 @@ export interface ColetaDados {
   afiliados_ultimo_dia: string | null;
   semanas: SemanaDados[];
   avisos: string[];
+  /** M-434 (04/12/2026): os dias pedidos pelo servidor, cada um no formato de
+   *  uma semana de um dia só. Vão pro histórico, não pro relatório. */
+  por_dia?: SemanaDados[];
+}
+
+/** Um dia que o servidor quer no histórico (M-434) e as partes dele. */
+export interface DiaPedido {
+  dia: string; // YYYY-MM-DD
+  canais: ("ads" | "afiliados" | "periodo")[];
 }
 
 /** Resposta num formato que não dá pra ler (campo faltando, lista que não é
@@ -1026,17 +1035,32 @@ export function statusDaColeta(d: ColetaDados): { status: "ok" | "parcial" | "er
   return { status: "parcial", erro: `${nulas} de ${secoes.length} partes sem dados — ver avisos` };
 }
 
+/** Nada aconteceu no dia: não há produto nem anúncio pra ler. */
+export function semMovimento(totais: AfiliadosTotais | AdsTotais): boolean {
+  return Object.values(totais).every((n) => !n);
+}
+
+/** O status da leitura só de dias (M-434): os motivos estão nos avisos. */
+export function statusDosDias(dias: SemanaDados[]): "ok" | "parcial" | "erro" {
+  if (dias.every((d) => !d.avisos.length)) return "ok";
+  return dias.some((d) => d.afiliados || d.ads || d.vendas) ? "parcial" : "erro";
+}
+
 /** Confere o job antes de abrir qualquer perfil. null = ok. */
 export function validarJob(job: {
   adspower_user_id?: unknown;
   semanas?: unknown;
+  por_dia?: unknown;
   afiliados_ate?: unknown;
   esperar_afiliados_ate?: unknown;
   corte?: unknown;
 }): string | null {
   if (!job.adspower_user_id || typeof job.adspower_user_id !== "string") return "job sem adspower_user_id";
   const sem = job.semanas as Semana[] | undefined;
-  if (!Array.isArray(sem) || sem.length !== 4) return "job sem as 4 semanas";
+  const dias = job.por_dia as DiaPedido[] | undefined;
+  const soDias = Array.isArray(dias) && dias.length > 0;
+  if (!Array.isArray(sem) || (sem.length !== 4 && !(soDias && sem.length === 0))) return "job sem as 4 semanas";
+  if (soDias && dias.some((d) => !YMD.test(String(d?.dia)) || !Array.isArray(d.canais))) return "job com dia inválido";
   for (const s of sem) {
     if (!s || !YMD.test(String(s.inicio)) || !YMD.test(String(s.fim)) || s.inicio > s.fim) {
       return `semana inválida no job: ${JSON.stringify(s)}`;
@@ -1087,6 +1111,13 @@ export function resumoConferencia(status: string, erro: string | null, d: Coleta
     for (const m of s.dias_motivos || []) out.push(`  dia a dia: ${m}`);
     for (const a of s.avisos) out.push(`  aviso: ${a}`);
   });
+  for (const x of d.por_dia || []) {
+    out.push(
+      `${ddmm(x.inicio)}: Ads ${brl(x.ads?.vendas)}, gasto ${brl(x.ads?.gasto)} (${x.ads_itens?.length ?? "—"} anúncios)` +
+        ` · afiliados ${brl(x.afiliados?.vendas)} (${x.afiliados_itens?.length ?? "—"} itens) · vendas ${brl(x.vendas?.valor)}`
+    );
+    for (const a of x.avisos) out.push(`  aviso: ${a}`);
+  }
   for (const a of d.avisos) out.push(`aviso: ${a}`);
   return out.join("\n");
 }

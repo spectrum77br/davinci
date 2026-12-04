@@ -41,7 +41,7 @@ async def situacao_das_contas(
     ultima_rodada = (
         await session.execute(
             select(e.id)
-            .where(e.plataforma == plataforma, e.status == "pronto")
+            .where(e.plataforma == plataforma, e.status == "pronto", ~fila.SO_DIAS)
             .order_by(e.criado_em.desc())
             .limit(1)
         )
@@ -56,6 +56,7 @@ async def situacao_das_contas(
                 c.status.not_in(fila.NA_FILA),
                 c.concluido_em.is_not(None),
                 e.status != "cancelado",
+                ~fila.SO_DIAS,
             )
             .order_by(c.concluido_em.desc())
         )

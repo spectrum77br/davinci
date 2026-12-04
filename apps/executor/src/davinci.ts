@@ -161,7 +161,7 @@ export async function heartbeatLogistica(payload: HeartbeatPayload): Promise<voi
 export async function leaseConferencia(agente: string): Promise<JobConferencia | null> {
   const data = await post<{ job: JobConferencia | null }>(
     "/api/marketing/conferencia-shopee/agent/lease",
-    { agente },
+    { agente, por_dia: true }, // este robô sabe ler por dia (M-434)
     30_000
   );
   return data?.job ?? null;

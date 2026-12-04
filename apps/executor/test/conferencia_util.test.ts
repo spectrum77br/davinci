@@ -476,6 +476,12 @@ test("validarJob recusa job torto antes de abrir perfil", () => {
   };
   assert.equal(u.validarJob(ok), null);
   assert.match(u.validarJob({ ...ok, semanas: p.semanas.slice(0, 3) }) || "", /4 semanas/);
+  // M-434: sem semana nenhuma, só com dias para ler.
+  const dias = [{ dia: "2026-10-04", canais: ["ads"] }];
+  assert.match(u.validarJob({ ...ok, semanas: [] }) || "", /4 semanas/);
+  assert.equal(u.validarJob({ ...ok, semanas: [], por_dia: dias }), null);
+  assert.equal(u.validarJob({ ...ok, por_dia: dias }), null);
+  assert.match(u.validarJob({ ...ok, por_dia: [{ dia: "ontem", canais: ["ads"] }] }) || "", /dia inválido/);
   assert.match(u.validarJob({ ...ok, adspower_user_id: "" }) || "", /adspower_user_id/);
   assert.match(u.validarJob({ ...ok, corte: "amanhã" }) || "", /corte/);
   assert.match(

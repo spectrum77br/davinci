@@ -122,14 +122,17 @@ async def atualizar(
 
 async def situacao(session: AsyncSession) -> list[dict[str, Any]]:
     """Das plataformas do menu: se está coletando agora e o fim da última
-    rodada pronta, de qualquer Tipo (None = nunca)."""
+    rodada pronta, de qualquer Tipo (None = nunca). A leitura só dos dias não é
+    rodada."""
     ex = ConferenciaShopeeExecucao
     linhas = await session.execute(
         select(
             ex.plataforma,
             func.bool_or(ex.status == "coletando"),
             func.max(ex.finalizado_em).filter(ex.status == "pronto"),
-        ).group_by(ex.plataforma)
+        )
+        .where(~fila.SO_DIAS)
+        .group_by(ex.plataforma)
     )
     por_plataforma = {p: (andando, fim) for p, andando, fim in linhas}
     saida = []

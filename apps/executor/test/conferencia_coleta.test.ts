@@ -471,3 +471,127 @@ test("tela de login fora da Shopee (portal do proxy) → deslogada, nenhum cliqu
   assert.match(r.erro || "", /não é da Shopee \(portal-do-proxy\.example\.net\)/);
   assert.equal(f.cliques.length, 0);
 });
+
+// ---------------------------------------------------------------------------
+// Os dias, um a um, pro histórico (M-434)
+// ---------------------------------------------------------------------------
+const TUDO: u.DiaPedido["canais"] = ["ads", "afiliados", "periodo"];
+const ITENS = ["/api/pas/v1/homepage/query/", "/api/v3/affiliateplatform/dashboard/seller_item_detail"];
+
+test("rodada com dias: as semanas não mudam e as vendas já lidas não são pedidas de novo", async () => {
+  const semDias = await coletarNaPagina(job, paginaFalsa({ ultimoPublicado: "2026-10-04", logada: true }).page);
+  job.por_item = true;
+  job.por_dia = ["2026-10-04", ...u.diasDaSemana(P.semanas[0]).reverse()].map((dia) => ({ dia, canais: TUDO }));
+  const f = paginaFalsa({ ultimoPublicado: "2026-10-04", logada: true });
+  const r = await coletarNaPagina(job, f.page);
+  assert.equal(r.status, "ok", r.erro || "");
+  assert.deepEqual(r.dados!.semanas, semDias.dados!.semanas);
+  const dias = r.dados!.por_dia!;
+  assert.deepEqual(dias.map((d) => d.inicio), job.por_dia.map((p) => p.dia));
+  for (const d of dias) {
+    assert.equal(d.fim, d.inicio);
+    assert.deepEqual(d.ads, { impressoes: 900, cliques: 30, gasto: 45, vendas: 600, pedidos: 3 });
+    assert.equal(d.ads_itens!.length, 3);
+    assert.equal(d.afiliados!.cliques, 1800);
+    assert.equal(d.afiliados_itens!.length, 25);
+    assert.deepEqual(d.vendas, { valor: 15.1, pedidos: 2 });
+    assert.deepEqual(d.avisos, []);
+  }
+  // 28 dias das semanas + só o dia anterior.
+  assert.equal(f.chamadas.filter((c) => c === "/api/mydata/v4/product/performance/").length, 29);
+});
+
+test("a Shopee bloqueia no meio dos dias → a semana sai inteira e o motivo fica no dia", async () => {
+  job.por_item = true;
+  job.por_dia = ["2026-10-04", "2026-10-03", "2026-10-02"].map((dia) => ({ dia, canais: TUDO }));
+  const f = paginaFalsa({
+    ultimoPublicado: "2026-10-04",
+    logada: true,
+    falhar: (path, body) =>
+      path === ITENS[0] && body.start_time === u.epochInicioDia("2026-10-03") ? { status: 403, texto: "" } : null,
+  });
+  const r = await coletarNaPagina(job, f.page);
+  assert.equal(r.status, "ok");
+  assert.equal(r.erro, null);
+  assert.ok(r.dados!.semanas.every((s) => s.ads && s.vendas && !s.avisos.length));
+  assert.deepEqual(r.dados!.por_dia!.map((d) => d.inicio), ["2026-10-04", "2026-10-03"]);
+  assert.deepEqual(r.dados!.por_dia![1].avisos, ["a Shopee recusou (HTTP 403)"]);
+  assert.equal(r.dados!.por_dia![1].ads_itens, null);
+  assert.equal(f.chamadas.at(-1), ITENS[0], "parou na hora");
+});
+
+test("a Shopee bloqueia antes do primeiro dia → a semana sai inteira e o motivo não se perde", async () => {
+  job.por_dia = ["2026-10-04", "2026-10-03"].map((dia) => ({ dia, canais: TUDO }));
+  const f = paginaFalsa({
+    ultimoPublicado: "2026-10-04",
+    logada: true,
+    falhar: (path, q) =>
+      path === "/api/v3/affiliateplatform/dashboard/seller_daily" && Number(q.start_time) === u.epochInicioDia("2026-09-28")
+        ? { status: 403, texto: "" }
+        : null,
+  });
+  const r = await coletarNaPagina(job, f.page);
+  assert.equal(r.status, "ok");
+  assert.deepEqual(r.dados!.por_dia!.map((d) => [d.inicio, d.ads, d.avisos]), [["2026-10-04", null, ["a Shopee recusou (HTTP 403)"]]]);
+});
+
+test("só o dia anterior: espera os afiliados; passou do prazo, lê o resto e não inventa zero", async () => {
+  job.semanas = [];
+  job.afiliados_ate = "2026-10-04";
+  job.por_dia = [{ dia: "2026-10-04", canais: TUDO }];
+  job.por_item = true;
+  let f = paginaFalsa({ ultimoPublicado: "2026-10-03", logada: true });
+  let r = await coletarNaPagina(job, f.page);
+  assert.equal(r.status, "aguardando_afiliados");
+  assert.equal(f.chamadas.length, 2);
+
+  job.esperar_afiliados_ate = new Date(Date.now() - 1000).toISOString();
+  r = await coletarNaPagina(job, paginaFalsa({ ultimoPublicado: "2026-10-03", logada: true }).page);
+  assert.equal(r.status, "parcial");
+  let [dia] = r.dados!.por_dia!;
+  assert.equal(dia.afiliados, null);
+  assert.equal(dia.afiliados_itens, null);
+  assert.match(dia.avisos.join(), /afiliados: a Shopee não publicou/);
+  assert.equal(dia.ads!.gasto, 45);
+
+  f = paginaFalsa({ ultimoPublicado: "2026-10-04", logada: true });
+  r = await coletarNaPagina(job, f.page);
+  assert.equal(r.status, "ok");
+  assert.deepEqual(r.dados!.semanas, []);
+  [dia] = r.dados!.por_dia!;
+  assert.equal(dia.afiliados!.vendas, 700);
+  assert.ok(!f.chamadas.includes("/api/pas/v1/wallet/get/"), "o saldo é da rodada");
+});
+
+test("conta de um centro só não lê produto nem anúncio; cada dia lê só o que foi pedido", async () => {
+  job.semanas = [];
+  job.por_dia = [
+    { dia: "2026-10-04", canais: ["afiliados"] },
+    { dia: "2026-08-10", canais: ["ads"] },
+  ];
+  const f = paginaFalsa({ ultimoPublicado: "2026-10-04", logada: true });
+  const r = await coletarNaPagina(job, f.page);
+  assert.equal(r.status, "ok");
+  assert.deepEqual(r.dados!.por_dia!.map((d) => [d.ads === null, d.afiliados === null, d.vendas === null]), [
+    [true, false, true],
+    [false, true, true],
+  ]);
+  assert.ok(!f.chamadas.some((c) => ITENS.includes(c)));
+});
+
+test("leitura só de dias bloqueada → o status é o do bloqueio, com os dias já lidos", async () => {
+  job.semanas = [];
+  job.por_dia = ["2026-10-04", "2026-10-03"].map((dia) => ({ dia, canais: ["ads"] }));
+  const f = paginaFalsa({
+    ultimoPublicado: "2026-10-04",
+    logada: true,
+    falhar: (path, body) =>
+      path === "/api/pas/v1/report/get_time_graph/" && body.start_time === u.epochInicioDia("2026-10-03")
+        ? { status: 429, texto: "" }
+        : null,
+  });
+  const r = await coletarNaPagina(job, f.page);
+  assert.equal(r.status, "bloqueada");
+  assert.match(r.erro || "", /429/);
+  assert.equal(r.dados!.por_dia![0].ads!.gasto, 45);
+});

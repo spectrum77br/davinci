@@ -364,6 +364,11 @@ class Settings(BaseSettings):
     # "Entrar" (decisão do usuário, 06/10/2026). Código ou captcha nunca: a
     # loja fica "deslogada". CONFERENCIA_SHOPEE_LOGIN_AUTO=false desliga.
     conferencia_shopee_login_auto: bool = True
+    # M-434 (04/12/2026): a Shopee lida por DIA, para o histórico. Com true, as
+    # rodadas leem também os dias da semana e o dia anterior, e nos outros dias
+    # abre uma leitura só do dia anterior (13:30 BRT). Precisa do robô do Mac
+    # novo. A API e o worker leem na SUBIDA. CONFERENCIA_SHOPEE_DIARIA=true.
+    conferencia_shopee_diaria: bool = False
     # Conferência do Mercado Livre e da Amazon (07/10/2026): o mesmo relatório,
     # coletado pelo SERVIDOR (pedidos do Bling + API de Anúncios do ML; sem
     # AdsPower). A agenda (segunda/quarta 13:30 BRT, como a Shopee) só cria a

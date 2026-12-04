@@ -38,6 +38,11 @@ vai até 17:30–18:00 e não pode segurar a do ML). O `lease` do executor do Ma
 só entrega coleta da SHOPEE; as do ML e da Amazon são pegas pelo job do
 servidor (`lease_servidor`, servidor.py), uma a uma, com as mesmas regras de
 tentativa e de coleta largada.
+
+Leitura só dos dias (M-434, 04/12/2026, por_dia.py): usa a mesma fila, mas a
+execução tem UM período em `semanas` (a rodada tem 4) e fecha sem relatório —
+por isso não aparece na tela, no Threema, no Excel nem no Faturamento. Só vai
+para o robô que sabe ler por dia, e nunca segura uma rodada.
 """
 
 from __future__ import annotations
@@ -52,6 +57,7 @@ from uuid import UUID
 import structlog
 from sqlalchemy import ColumnElement, and_, func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.models import (
     ConferenciaShopeeColeta,
@@ -96,6 +102,12 @@ ERRO_PRAZO = "não coletada até o prazo"
 ERRO_CANCELADA = "conferência cancelada"
 ERRO_DADOS_INVALIDOS = "os números desta loja vieram num formato que o relatório não lê"
 
+# No `erro` da coleta, o que faltou no histórico por dia. Vem no fim: o relatório corta aqui.
+POR_DIA = "Por dia: "
+ERRO_DIAS = "os números vieram num formato que o histórico não lê"
+# A execução que só lê dias (não é rodada): um período em vez de 4 semanas.
+SO_DIAS = func.jsonb_array_length(ConferenciaShopeeExecucao.semanas) == 1
+
 _TRAVA_CRIAR = "conferencia_shopee_criar"
 _LISTAS_DE_ITENS = ("afiliados_itens", "ads_itens", "vendas_itens")
 # Quem pega as coletas do ML e da Amazon (o `agente` da coleta).
@@ -110,7 +122,31 @@ class FilaError(Exception):
         super().__init__(code)
 
 
+def so_dias(execucao: ConferenciaShopeeExecucao) -> bool:
+    """`SO_DIAS` de uma execução já carregada."""
+    return len(execucao.semanas) == 1
+
+
 # ───────────────────────────────────────────────────────────── criar
+
+
+async def _parar_leitura_dos_dias(
+    session: AsyncSession, plataforma: str, agora: datetime
+) -> None:
+    """A rodada passa na frente da leitura só dos dias (ela também traz o dia anterior)."""
+    lendo = (
+        await session.execute(
+            select(ConferenciaShopeeExecucao).where(
+                ConferenciaShopeeExecucao.status == "coletando",
+                ConferenciaShopeeExecucao.plataforma == plataforma,
+                SO_DIAS,
+            )
+            # Travada: a que está fechando neste instante já não vem, e não há o que parar.
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if lendo is not None:
+        await cancelar(session, lendo, agora)
 
 
 async def criar_execucao(
@@ -120,6 +156,8 @@ async def criar_execucao(
     criado_por: str | None,
     agora: datetime,
     plataforma: str = plataformas.PADRAO,
+    *,
+    plano: Mapping[str, Any] | None = None,
 ) -> ConferenciaShopeeExecucao:
     """Uma rodada nova da plataforma com uma coleta `pendente` por loja ativa
     DELA (no ML e na Amazon, só as que têm tabela na aba Contas da Tabela de
@@ -128,7 +166,9 @@ async def criar_execucao(
     `conferencia_em_andamento` se outra da MESMA plataforma ainda coleta (a
     trava de transação, uma por plataforma, impede dois cliques simultâneos
     de criarem duas); `conferencia_sem_contas` se nenhuma loja dela está
-    ativa. As semanas e os prazos são os mesmos para as três plataformas."""
+    ativa. As semanas e os prazos são os mesmos para as três plataformas.
+
+    `plano`: o da leitura só dos dias (por_dia.py) no lugar do da rodada."""
     if tipo not in periodos.TIPOS:
         raise FilaError("tipo_invalido")
     if origem not in CONFERENCIA_ORIGENS:
@@ -138,6 +178,8 @@ async def criar_execucao(
     await session.execute(
         text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"{_TRAVA_CRIAR}:{plataforma}"}
     )
+    if plano is None:
+        await _parar_leitura_dos_dias(session, plataforma, agora)
     andando = (
         await session.execute(
             select(ConferenciaShopeeExecucao.id)
@@ -167,7 +209,7 @@ async def criar_execucao(
     if not contas:
         raise FilaError("conferencia_sem_contas")
 
-    plano = periodos.planejar(tipo, agora)
+    plano = plano or periodos.planejar(tipo, agora)
     execucao = ConferenciaShopeeExecucao(
         plataforma=plataforma,
         tipo=plano["tipo"],
@@ -243,6 +285,7 @@ async def _reservar(
     *,
     servidor: bool,
     execucao_id: UUID | None = None,
+    le_dias: bool = False,
 ) -> tuple[ConferenciaShopeeColeta | None, ConferenciaShopeeExecucao | None, set[UUID]]:
     """A próxima coleta da fila, já marcada `coletando` (tentativa + 1), e as
     execuções com coleta encerrada por "muitas tentativas".
@@ -277,6 +320,21 @@ async def _reservar(
     ]
     if execucao_id is not None:
         filtros.append(ConferenciaShopeeColeta.execucao_id == execucao_id)
+    if not le_dias:
+        filtros.append(~SO_DIAS)
+    # A carga tem várias partes da mesma conta, e o perfil dela só abre uma vez.
+    outra = aliased(ConferenciaShopeeColeta)
+    filtros.append(
+        ~select(outra.id)
+        .where(
+            outra.execucao_id == ConferenciaShopeeColeta.execucao_id,
+            outra.conta_id == ConferenciaShopeeColeta.conta_id,
+            outra.id != ConferenciaShopeeColeta.id,
+            outra.status == "coletando",
+            outra.claimed_at >= limite_stale,
+        )
+        .exists()
+    )
     while True:
         linha = (
             await session.execute(
@@ -329,18 +387,34 @@ async def _reservar(
 
 
 async def lease(
-    session: AsyncSession, agente: str, agora: datetime, *, login_auto: bool = True
+    session: AsyncSession,
+    agente: str,
+    agora: datetime,
+    *,
+    login_auto: bool = True,
+    le_dias: bool = False,
 ) -> tuple[dict[str, Any] | None, set[UUID]]:
     """(job | None, execuções com coleta encerrada por "muitas tentativas").
 
     Só coleta da SHOPEE: as do ML e da Amazon não têm perfil do AdsPower e
     são do job do servidor. A segunda parte é para quem chama fechar essas
     execuções DEPOIS do commit (fechar_se_terminou trava a execução; aqui só
-    a coleta)."""
-    coleta, execucao, esgotadas = await _reservar(session, agente, agora, servidor=False)
+    a coleta).
+
+    `le_dias`: o robô sabe ler por dia e a leitura está ligada; sem isso o job
+    é o de sempre."""
+    coleta, execucao, esgotadas = await _reservar(
+        session, agente, agora, servidor=False, le_dias=le_dias
+    )
     if coleta is None or execucao is None:
         return None, esgotadas
-    return job(coleta, execucao, login_auto), esgotadas
+    trabalho = job(coleta, execucao, login_auto)
+    if le_dias:
+        # Import tardio: por_dia usa esta fila.
+        from app.services.conferencia_shopee import por_dia
+
+        trabalho |= await por_dia.pedido(session, coleta, execucao)
+    return trabalho, esgotadas
 
 
 async def lease_servidor(
@@ -444,6 +518,26 @@ def _pode_reagendar(
     return True
 
 
+async def _guardar_dias(
+    session: AsyncSession,
+    coleta: ConferenciaShopeeColeta,
+    execucao: ConferenciaShopeeExecucao,
+    dados: Mapping[str, Any],
+    dias: Any,
+    agora: datetime,
+) -> str | None:
+    """Os dias no histórico, e por que algum número ficou de fora. Dia torto não derruba os
+    números da semana."""
+    from app.services.conferencia_shopee import por_dia
+
+    try:
+        async with session.begin_nested():
+            return await por_dia.guardar(session, coleta, execucao, dados, dias, agora)
+    except Exception:
+        logger.exception("conferencia_shopee_dias_falhou", conta=coleta.nome)
+        return ERRO_DIAS
+
+
 async def registrar_resultado(
     session: AsyncSession,
     coleta_id: UUID,
@@ -497,11 +591,19 @@ async def registrar_resultado(
     if status == "aguardando_afiliados":
         final = "erro"
         erro = erro or ERRO_AFILIADOS_NO_CORTE
+    if isinstance(dados, Mapping):
+        dados = dict(dados)
+        dias = dados.pop("por_dia", None)  # vão para o histórico, não para a coleta
+        motivo = None
+        if dias and execucao is not None:
+            motivo = await _guardar_dias(session, coleta, execucao, dados, dias, agora)
+        if motivo:
+            erro = _erro(" · ".join(filter(None, (erro, POR_DIA + motivo))))
     coleta.status = final
     coleta.erro = erro
     coleta.concluido_em = agora
     if isinstance(dados, Mapping):
-        coleta.dados = dict(dados)
+        coleta.dados = dados
         valor = _saldo(dados)
         # Saldo de Ads é da Shopee (a chave do histórico é o perfil); o ML e a
         # Amazon não têm.
@@ -641,7 +743,7 @@ async def montar(
                 "nome": coleta.nome,
                 "grupo": coleta.grupo,
                 "status": coleta.status,
-                "erro": coleta.erro,
+                "erro": _erro((coleta.erro or "").partition(POR_DIA)[0].rstrip(" ·")),
                 "dados": coleta.dados,
             }
         )
@@ -673,8 +775,10 @@ async def montar(
 async def finalizar(
     session: AsyncSession, execucao: ConferenciaShopeeExecucao, agora: datetime
 ) -> ConferenciaShopeeExecucao:
-    """Calcula e congela o relatório; a execução vira `pronto`."""
-    execucao.relatorio = await montar(session, execucao, agora)
+    """Calcula e congela o relatório; a execução vira `pronto`. A que só leu
+    dias fica sem relatório (e, sem ele, sem Threema e sem Excel)."""
+    if not so_dias(execucao):
+        execucao.relatorio = await montar(session, execucao, agora)
     execucao.status = "pronto"
     execucao.finalizado_em = agora
     await session.flush()
@@ -863,7 +967,7 @@ async def recalcular(
     """Refaz o relatório com os `dados` guardados (regra nova, vínculo novo
     no DaVinci). Só de execução pronta; `finalizado_em` não muda."""
     travada = await _travar(session, execucao.id)
-    if travada is None or travada.status != "pronto":
+    if travada is None or travada.status != "pronto" or so_dias(travada):
         raise FilaError("conferencia_nao_pronta")
     travada.relatorio = await montar(session, travada, agora)
     await session.flush()

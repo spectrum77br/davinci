@@ -101,6 +101,8 @@ Para cada loja (`src/conferencia.ts`):
    mandar, vai `null` (nunca 0) e a loja continua `ok`. A soma dos cliques
    por item NÃO bate com o total (são contas diferentes da Shopee): o
    servidor divide o total na proporção dos itens para separar Eletro.
+   Com a leitura por dia ligada no DaVinci (M-434), lê depois os dias pedidos,
+   um a um (umas 35 chamadas a mais); bloqueio aí não perde as semanas.
 7. Fecha a aba, desconecta e fecha o perfil (`adspower.stop`), e espera o
    AdsPower largar o perfil (até 20 s).
 
@@ -138,6 +140,7 @@ Teste manual de uma loja, **sem o DaVinci** (nada é enviado):
 ```bash
 npm start -- --teste-conferencia k1dkeaxv            # semana fechada
 npm start -- --teste-conferencia k1dkeaxv --parcial  # dom até ontem
+npm start -- --teste-conferencia k1dkeaxv --dia 2026-12-02  # um dia só, como a leitura diária
 #   --login-auto       deixa clicar em "Entrar" se a loja estiver deslogada
 #   --json saida.json  grava o resultado completo
 ```

@@ -154,6 +154,8 @@ async def _require_agent_token(
 class LeaseIn(BaseModel):
     # O nome é cortado em 100 no serviço: nome comprido não pode travar o executor.
     agente: str = "executor"
+    # M-434: o robô sabe ler por dia (o de antes de 04/12/2026 não manda).
+    por_dia: bool = False
 
 
 # ColetaDados versao 1 (contrato §4; apps/executor/src/conferencia_util.ts): a
@@ -192,8 +194,13 @@ async def agent_lease(
     """Uma loja para o executor coletar agora; `{"job": null}` = nada (sem
     rodada coletando, lojas adiadas para depois, ou passou do corte)."""
     agora = _agora()
+    s = get_settings()
     job, esgotadas = await fila.lease(
-        session, body.agente, agora, login_auto=get_settings().conferencia_shopee_login_auto
+        session,
+        body.agente,
+        agora,
+        login_auto=s.conferencia_shopee_login_auto,
+        le_dias=body.por_dia and s.conferencia_shopee_diaria,
     )
     await session.commit()
     # Loja encerrada por "muitas tentativas" pode ter sido a última da rodada.
@@ -381,7 +388,7 @@ async def listar_execucoes(
     execucoes = (
         await session.execute(
             select(ConferenciaShopeeExecucao)
-            .where(ConferenciaShopeeExecucao.plataforma == plataforma)
+            .where(ConferenciaShopeeExecucao.plataforma == plataforma, ~fila.SO_DIAS)
             .order_by(ConferenciaShopeeExecucao.criado_em.desc())
             .limit(limite)
         )

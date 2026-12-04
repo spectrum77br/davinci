@@ -223,7 +223,7 @@ async def ultima_execucao(
         await session.execute(
             select(e)
             .options(defer(e.relatorio))
-            .where(e.plataforma == plataforma, e.status == "pronto")
+            .where(e.plataforma == plataforma, e.status == "pronto", ~fila.SO_DIAS)
             .order_by(e.criado_em.desc(), e.id.desc())
             .limit(1)
         )

@@ -3831,6 +3831,23 @@ async def conferencia_shopee_agenda(ctx: dict) -> None:
     logger.info("conferencia_shopee_agenda", execucao=str(ex.id), tipo=ex.tipo)
 
 
+async def conferencia_shopee_diaria(ctx: dict) -> None:
+    """Conferência Shopee (M-434): 13:30 BRT dos dias sem rodada, abre a leitura do dia anterior,
+    que só enche o histórico (por_dia.py). Só com `conferencia_shopee_diaria`. Já tem uma rodada
+    coletando: pula, porque ela também traz o dia anterior."""
+    if not (_settings.enable_marketing and _settings.conferencia_shopee_diaria):
+        return
+    from app.services.conferencia_shopee import fila, por_dia
+
+    async with session_scope() as s:
+        try:
+            ex = await por_dia.abrir_diaria(s, datetime.now(UTC))
+        except fila.FilaError as e:
+            logger.info("conferencia_shopee_diaria_pulou", motivo=e.code)
+            return
+    logger.info("conferencia_shopee_diaria", execucao=str(ex.id))
+
+
 async def conferencia_shopee_varrer(ctx: dict) -> None:
     """Conferência Shopee: de 10 em 10 min e a cada restart — rodada que passou do prazo (corte
     + 30 min) marca o que sobrou como `expirada` e fecha o relatório com o que chegou; rodada sem
@@ -6506,6 +6523,15 @@ class WorkerSettings:
             run_at_startup=False,
             timeout=120,
         ),
+        # A leitura do dia anterior, nos dias sem rodada (M-434).
+        cron(
+            conferencia_shopee_diaria,
+            weekday={1, 3, 4, 5, 6},
+            hour=16,
+            minute=30,
+            run_at_startup=False,
+            timeout=120,
+        ),
         # Conferência ML e Amazon (07/10/2026): a mesma agenda, coleta no servidor; chaves
         # CONFERENCIA_ML_CRON / CONFERENCIA_AMAZON_CRON (desligadas de fábrica).
         cron(
@@ -7488,6 +7514,7 @@ __all__ = [
     "conferir_precos_run",
     "conferencia_ml_agenda",
     "conferencia_shopee_agenda",
+    "conferencia_shopee_diaria",
     "conferencia_shopee_varrer",
     "daily_sync_scheduler",
     "failed_jobs_alert_scan",
