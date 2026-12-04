@@ -176,7 +176,8 @@ def _momento(v: Any) -> datetime | None:
 # p2TituloOf com as colunas Cor e Produto modelo à vista e sem Condição (o nome sem a cor e sem o
 # que os dados da China já guardam no parêntese do fornecedor). As regras estão comentadas lá.
 
-_TITULO_CONDICOES = {"avulso": ("AVULSO",), "salvado": ("SALVADO", "AVARIADO")}
+# M-462: o AVULSO do fim sai sempre; estas, só com a condição marcada.
+_TITULO_CONDICOES = {"salvado": ("SALVADO", "AVARIADO")}
 _TITULO_COR_APELIDOS = {"azul tiffany": ("tiffany",), "burgundy": ("bordo",)}
 _TITULO_COND_FIM = re.compile(r"\s+(AVULSO|SALVADO|AVARIADO)$", re.IGNORECASE)
 _TITULO_PAREN_FIM = re.compile(r"\s*\([^()]*\)$")
@@ -238,23 +239,18 @@ def titulo_limpo(
     original = "" if nome is None else str(nome)
     cor = titulo_norm(cor_nome)
     marcadas = {titulo_norm(c) for c in condicoes or []}
-    tira = {w for k, ws in _TITULO_CONDICOES.items() if k in marcadas for w in ws}
+    tira = {"AVULSO", *(w for k, ws in _TITULO_CONDICOES.items() if k in marcadas for w in ws)}
     com_china = isinstance(china, dict) and bool(
         _chave(china.get("modelo")) or _chave(china.get("cor"))
     )
-    if not cor and not tira and not com_china:
-        return original
     t = re.sub(r"\s+", " ", original).strip()
-    tirou_cor = tirou_condicao = tirou_china = tirou_salvado = paren = False
+    tirou_cor = tirou_condicao = tirou_china = paren = False
     fim: list[str] = []
     while True:
         m = _TITULO_COND_FIM.search(t)
         if m:
-            w = m.group(1).upper()
-            if w in tira:
+            if m.group(1).upper() in tira:
                 tirou_condicao = True
-                if w != "AVULSO":
-                    tirou_salvado = True
             else:
                 fim.insert(0, m.group(1))
             t = t[: m.start()]
@@ -272,8 +268,6 @@ def titulo_limpo(
             t = t[: m.start()]
             continue
         break
-    if tirou_salvado:
-        fim = [x for x in fim if not re.fullmatch("AVULSO", x, re.IGNORECASE)]
     if cor:
         mais = t.find(" + ")
         principal, resto = (t, "") if mais < 0 else (t[:mais], t[mais:])
@@ -636,8 +630,8 @@ async def lista(
     for (p, no_erp), (numero, _, _), tag_envio in zip(escolhidos, leituras, na_tag, strict=True):
         nome = (no_erp or {}).get("nome") or p.name or None
         c = cadastros.get(p.sku)
-        # p2TituloOf com Cor e Produto modelo à vista, sem Condição; em dúvida, o nome.
-        descricao = (titulo_limpo(nome, c.cor, [], c.china) if c else nome) if nome else None
+        # p2TituloOf com Cor e Produto modelo à vista, sem Condição; em dúvida, só sem o AVULSO.
+        descricao = titulo_limpo(nome, c.cor if c else None, [], c.china if c else None)
         marca = conferidos.get(p.sku)
         reserva = int(p.reserved_stock or 0)
         # M-380: pelo código como o ERP o guarda (o mesmo das somas); sem ele, nenhum.

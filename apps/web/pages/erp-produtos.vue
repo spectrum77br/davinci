@@ -17,6 +17,7 @@ definePageMeta({ middleware: ['erp'] })
 // M-294 (02/12/2026): o item Layout diz que a coluna Prioridade também começa desmarcada.
 // M-363 (03/12/2026): a coluna Tag de envio saiu da lista; o item Estoque fala das tags lado a lado e do Total.
 // M-371 (03/12/2026): o item Layout ganha, no fim, a frase das tags e do filtro do Estoque; o Excel segue esse filtro.
+// M-463 (04/12/2026): a Tag de envio do produto sem tag no código, no filtro Tags e no item Envio do cadastro.
 const AJUDA_LISTA = {
   titulo: 'Estoque',
   conteudo: [
@@ -41,7 +42,7 @@ const AJUDA_LISTA = {
       titulo: 'Barra de botões',
       itens: [
         { termo: 'Buscar', texto: 'procura por código (SKU), nome ou EAN.' },
-        { termo: 'Estoque, Tags, Categoria e Situação', texto: 'filtram a lista e podem ser usados juntos. Tags é a tag de envio (o fim do código).' },
+        { termo: 'Estoque, Tags, Categoria e Situação', texto: 'filtram a lista e podem ser usados juntos. Tags é a tag de envio: o fim do código ou, sem tag no código, a Tag de envio do cadastro.' },
         { termo: 'Layout', texto: 'escolhe as colunas (fica lembrado neste navegador) e, em "Filtrar", filtra por coluna. Certificado, Composição, Dimensões, DUIMP, Formato, Garantia e Prioridade começam desmarcadas. Tabela de estoque deixa o quadro da direita sempre na tela; desligada, ele aparece ao clicar no estoque e some no segundo clique. Em Estoque, cada tag de envio mostra o saldo; o Filtrar vale para o Total (Geral) ou para uma tag.' },
         { termo: 'Excel', texto: 'baixa a lista em Excel, uma linha por número, como na tela. Leva só os ativos, ou o que estiver marcado em Situação; o que baixar é escolhido no próprio menu (não segue a busca nem os filtros da tela, só o do Estoque). No produto composto, o Custo é a soma das peças.' },
         { termo: 'Atualizar', texto: 'lê de novo os produtos, o estoque e as colunas que vêm do DaVinci.' },
@@ -113,7 +114,7 @@ const AJUDA_CADASTRO = {
         { termo: 'Centro de custo e Categoria', texto: 'gravam na hora, ao escolher no menu.' },
         { termo: 'Categoria de venda', texto: 'é a da linha da Tabela de Preços: pede confirmação, porque muda o preço da linha inteira. Fica travada em produto sem linha ou quando o Centro de custo é de outro departamento.' },
         // M-366 (03/12/2026): a aba Envio, com uma linha por tag, no lugar do item Tag de envio; M-369: o resumo com o mouse.
-        { termo: 'Envio', texto: 'o estoque de cada tag; Total soma todas. O que se salva vale para todas as tags. Passe o mouse na tag para ver o resumo e lançar Entrada, Saída ou Transferir.' },
+        { termo: 'Envio', texto: 'o estoque de cada tag; Total soma todas. O que se salva vale para todas as tags. Passe o mouse na tag para ver o resumo e lançar Entrada, Saída ou Transferir. No produto sem tag no código (ex.: z0218), a Tag de envio, em cima da tabela, diz em qual tag o estoque dele conta; só o administrador muda, e o código continua igual.' },
         // M-294 (02/12/2026): a Prioridade, logo depois (a ordem da tela).
         { termo: 'Prioridade', texto: 'o sistema envia primeiro a tag escolhida, se tiver estoque, e troca o produto nos pedidos Em aberto. Só em produto simples com o mesmo número em outra tag; vale para o número inteiro.' },
         // M-372 (03/12/2026): a janela das regras.

@@ -28,7 +28,7 @@ async function loadCatalogLists(){
  try{
   const r=await fetch('/api/produto-cadastros/listas',{credentials:'same-origin',headers:{Accept:'application/json'}});
   const d=r.ok?await r.json():null;
-  if(d&&Array.isArray(d.categorias)&&Array.isArray(d.tags_envio))next={categorias:d.categorias.map(String),tags_envio:d.tags_envio.map(String)};
+  if(d&&Array.isArray(d.categorias)&&Array.isArray(d.tags_envio))next={categorias:d.categorias.map(String),tags_envio:d.tags_envio.map(String),tags_produtos:d.tags_produtos};
  }catch(_){}
  if(!next||JSON.stringify(next)===JSON.stringify(catalogLists))return;
  p2TagsTrocam(next);
@@ -72,39 +72,6 @@ function productAvailable(p){const rows=(p.balances||[]).filter(b=>b.in_total!==
 // da conferência do servidor no Transferir (mesma numeração, tag diferente).
 function skuTag(sku){const s=String(sku).toLowerCase();return catalogListOf('tags_envio').map(t=>String(t).toLowerCase()).filter(t=>t&&s.endsWith(t)).sort((a,b)=>b.length-a.length)[0]||'';}
 function skuBase(sku){const s=String(sku).toLowerCase(),t=skuTag(s);return t?s.slice(0,-t.length):s;}
-// Tag de envio dos filtros e do Excel (30/11/2026): os avulsos e salvados (códigos z criados pela
-// Devolução: z2823, z2817.mala, zABS-01…) não têm tag no código e apareciam com "—". Agora:
-//  1) o código termina numa tag da lista → a tag de verdade, como sempre (z2819.sa continua ".sa");
-//  2) senão, a Condição do produto (a do DaVinci, condicao_nomes) tem Salvado → "salvado" (vale para
-//     o "Avulso, Salvado": avulso salvado vai para salvado);
-//  3) senão, tem Avulso → "avulso";
-//  4) senão "—", como antes.
-// O nome da condição é comparado sem acento e sem diferenciar maiúsculas (tituloNorm, product-title.js).
-// "avulso" e "salvado" vão SEM ponto, para não parecer tag de código, e NÃO entram na lista oficial de
-// tags. Nada é gravado e o código não muda: é só o que o filtro Tags da barra e o Excel escrevem (a coluna
-// Tag de envio saiu na M-363). O "Alterar em massa › Tag", a aba Envio do cadastro
-// e o Transferir continuam só com as tags reais (catalogListOf / p2TagOf / skuTag). Sem resposta do
-// DaVinci não há condição: fica a tag real ou "—", e a lista se acerta quando a resposta chega.
-// P2_TAG_CONDICOES na ordem em que valem (Salvado ganha do Avulso).
-const P2_TAG_CONDICOES=['salvado','avulso'];
-function p2TagCondicao(condicoesNomes){
- const nomes=new Set((Array.isArray(condicoesNomes)?condicoesNomes:[]).map(tituloNorm));
- return P2_TAG_CONDICOES.find(c=>nomes.has(c))||'';
-}
-// As opções a mais do filtro Tags (e da coluna Tag do menu Excel): "avulso" e "salvado", em A–Z, só
-// quando há produto na lista (sem os excluídos) que cai nelas. Guardadas até mudar a lista de
-// produtos, a resposta do DaVinci ou a lista de tags.
-let catalogTagExtra=[],catalogTagExtraFrom=[];
-function catalogTagExtras(){
- const from=[state?.products,p2Rules.produtos,catalogLists];
- if(from.some((v,i)=>v!==catalogTagExtraFrom[i])){
-  catalogTagExtraFrom=from;
-  const seen=new Set();
-  for(const p of state?.products||[])if(productStatusOf(p)!=='deleted')for(const k of productFilterKeys(p,'tag'))seen.add(k);
-  catalogTagExtra=[...P2_TAG_CONDICOES].sort().filter(c=>seen.has(c));
- }
- return catalogTagExtra;
-}
 // M-139 (28/11/2026): as palavras do Estoque viraram Negativo / Positivo / Zerado (antes "Menor que
 // zero", "Maior que zero", "Igual a zero") nos três lugares que usam esta lista: o botão Estoque da
 // barra, o "Filtrar" da linha Estoque do Layout e a coluna Estoque do menu Excel. A ordem e as chaves
@@ -114,15 +81,17 @@ const P2_TIPOS=[['N','Negativo'],['P','Positivo'],['Z','Zerado']],p2EstoqueLinha
 function catalogFilterOptions(key){
  if(key==='stock')return p2EstoqueLinhas().flatMap(([l,nome])=>P2_TIPOS.map(([t,tipo])=>[`${l}|${t}`,`${nome}: ${tipo}`]));
  if(key==='situation')return [['active','Ativo'],['inactive','Inativo']];
- if(key==='tag'){const tags=catalogListOf('tags_envio');return [...tags.map(t=>[t,t]),...catalogTagExtras().filter(c=>!tags.includes(c)).map(c=>[c,c]),[CATALOG_NONE,'Sem tag']];}
+ if(key==='tag')return [...catalogListOf('tags_envio').map(t=>[t,t]),[CATALOG_NONE,'Sem tag']];
  return [...catalogListOf('categorias').map(c=>[c,c]),[CATALOG_NONE,'Sem categoria']];
 }
+// A tag como está escrita em Cadastros (.DV), a da opção do filtro; as do product-number.js são minúsculas.
+const p2TagNaLista=tag=>catalogListOf('tags_envio').find(t=>t.trim().toLowerCase()===tag);
 // Em que fatia de cada filtro o produto cai (o Estoque é o quadro da M-371, p2EstoquePassa). Tag: o fim do SKU (dg105.sp e dg105.sp+a001.sp têm .sp); sem tag no
-// código, "salvado" ou "avulso" pela Condição do produto (p2TagCondicao), senão Sem tag. Categoria:
+// código, a Tag de envio do cadastro (M-463, numeroTagGravada), senão Sem tag. Categoria:
 // a que o produto já tem na base do ERP, pelo nome; nome fora da lista = Sem categoria.
 function productFilterKeys(p,key,categoryNames){
  if(key==='situation')return [productStatusOf(p)];
- if(key==='tag'){const sku=String(p.sku).toLowerCase(),hits=catalogListOf('tags_envio').filter(t=>t&&sku.endsWith(t.toLowerCase()));return hits.length?hits:[p2TagCondicao(p2Rules.produtos[p.sku]?.condicao_nomes)||CATALOG_NONE];}
+ if(key==='tag'){const sku=String(p.sku).toLowerCase(),hits=catalogListOf('tags_envio').filter(t=>t&&sku.endsWith(t.toLowerCase()));return hits.length?hits:[p2TagNaLista(numeroTagGravada(sku))||CATALOG_NONE];}
  const name=String(categoryNames.get(p.category?.id)||'').toLowerCase(),hit=name&&catalogListOf('categorias').find(c=>c.toLowerCase()===name);
  return [hit||CATALOG_NONE];
 }
@@ -174,7 +143,7 @@ function p2ListKeys(p,key,categoryNames){
  const keys=productFilterKeys(p,key,categoryNames),grupo=key==='tag'?p2Grupo(p):null;
  if(!grupo)return keys;
  const c=grupo.codigos.find(c=>c.sku===p.sku);
- return c.tag&&!c.escrita?[...keys,c.tag]:keys;
+ return c.tag&&!c.escrita?[...keys,p2TagNaLista(c.tag)]:keys;
 }
 // M-116: e nos filtros por coluna do menu Layout (p2LayoutPasses), junto com a busca e a barra.
 function productFilterMatches(p,categoryNames=catalogCategoryNamesOf()){return productPassesSlices(p,catalogUnchecked,categoryNames,p2ListKeys)&&p2LayoutPasses(p);}
@@ -303,11 +272,11 @@ function excelEstoque({grupo,p}){
  return [...p2StockTags().map(t=>saldos.tags[t]),saldos.total].map(s=>s?.disponivel??'—');
 }
 // As tags do número, como nas colunas de estoque (com tag filtrando no Estoque, só as dos códigos que a linha leva);
-// sem tag escrita no código, também "salvado" ou "avulso" (p2TagCondicao).
+// sem nenhuma, "—" (M-463).
 function excelTags({grupo,codigos},names){
  const daLinha=p2EstoqueFiltro()?.some(([tag])=>tag);
- const tags=grupo?grupo.codigos.filter(c=>!daLinha||codigos.some(p=>p.sku===c.sku)).flatMap(c=>[c.tag,c.escrita?'':p2TagCondicao(p2Rules.produtos[c.sku]?.condicao_nomes)]):codigos.flatMap(p=>productFilterKeys(p,'tag',names));
- return [...new Set(tags)].filter(t=>t&&t!==CATALOG_NONE).sort().join(' ');
+ const tags=grupo?grupo.codigos.filter(c=>!daLinha||codigos.some(p=>p.sku===c.sku)).map(c=>c.tag):codigos.flatMap(p=>productFilterKeys(p,'tag',names));
+ return [...new Set(tags)].filter(t=>t&&t!==CATALOG_NONE).sort().join(' ')||'—';
 }
 // As colunas do arquivo não dependem do Layout: a Descrição sai sempre limpa (sem o que as colunas Cor, Condição,
 // Modelo China e Cor China já dizem) e o nome inteiro fica em "Nome no Bling".
@@ -1187,7 +1156,9 @@ async function p2CopyPick(c,sku){
  try{
   const r=await davinciPost('/api/produtos-copiar/previa',{sku:c.sku});
   if(seq!==c.seq||!c.dialog.isConnected)return;
-  c.tags=(Array.isArray(r.tags)?r.tags:[]).filter(t=>t&&t.tag).slice().sort((a,b)=>String(a.tag).localeCompare(String(b.tag),'pt-BR'));c.prazo=r.prazo_min??null;
+  // M-463: a tag que o número já tem pelo campo Tag de envio (z0218 é o .dv) não fica livre.
+  const semTag=numeroDoCodigo(c.sku),gravada=transferTagGravada(semTag);
+  c.tags=(Array.isArray(r.tags)?r.tags:[]).filter(t=>t&&t.tag).map(t=>t.tag===gravada&&t.situacao==='livre'?{...t,situacao:semTag===c.sku.toLowerCase()?'tag de hoje':'já existe'}:t).sort((a,b)=>String(a.tag).localeCompare(String(b.tag),'pt-BR'));c.prazo=r.prazo_min??null;
   p2CopyDraw(c);
  }catch(error){if(seq===c.seq&&c.dialog.isConnected)p2CopyError(c,error.message);}
 }

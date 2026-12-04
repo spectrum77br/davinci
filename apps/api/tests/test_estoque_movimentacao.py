@@ -303,8 +303,8 @@ async def test_lista_campos_somas_saldo_e_conferido(db, client, auth_as, erp, ce
     # M-379: a Condição do cadastro; celular sem tag no código: só no Total.
     assert (z["condicao"], z["numero"], z["tag_envio"]) == ("Salvado", "z2825", None)
     assert (b009["numero"], b009["tag_envio"], b009["condicao"]) == ("b009", ".pi", None)
-    # Sem a Condição: só a cor sai do título.
-    assert z["descricao"] == "Uranyx A17 Pro Max 8.256 AVULSO SALVADO"
+    # Sem a Condição: a cor e o AVULSO (M-462) saem do título; o SALVADO fica.
+    assert z["descricao"] == "Uranyx A17 Pro Max 8.256 SALVADO"
     # Vários dias: a saída do dia 2 entra; a marca de 30/11 de outra pessoa não é a mais nova.
     r = await _pegar(client, "", de="2026-11-30", ate="2026-12-02")
     a001 = next(x for x in r.json()["data"] if x["sku"] == "a001.ci")
@@ -550,6 +550,8 @@ async def test_cadastros_nao_lidos(client, auth_as, erp, cena, monkeypatch):
         ("b009.pi", "b009.pi", None, None),
         ("z2825", "z2825", None, None),
     ]
+    # M-462: sem o cadastro, o nome só sem o AVULSO.
+    assert corpo["data"][-1]["descricao"] == "Uranyx A17 Pro Max 8.256 - Preto SALVADO"
 
 
 @pytest.mark.asyncio
@@ -1272,8 +1274,14 @@ CASOS_JS = [
     ),
     (
         ("Uranyx F110L 8.128 - Preto AVULSO SALVADO", "Preto", [], None),
-        "Uranyx F110L 8.128 AVULSO SALVADO",
+        "Uranyx F110L 8.128 SALVADO",
     ),
+    # M-462: o AVULSO do fim sai sempre, com qualquer condição ou nenhuma; no meio do nome, fica.
+    (("Uranyx C2 4+256 Roxo AVULSO", "Roxo", ["Novo"], None), "Uranyx C2 4+256"),
+    (("Fone Uranyx UFB10 - Branco AVULSO", None, [], None), "Fone Uranyx UFB10 - Branco"),
+    (("Uranyx P1 4+256 Branco avulso AVULSO", "Branco", [], None), "Uranyx P1 4+256"),
+    (("Mala X - Preto AVULSO (DT - 1) SALVADO", "Preto", [], None), "Mala X (DT - 1) SALVADO"),
+    (("Parafuso AVULSO de mala", None, [], None), "Parafuso AVULSO de mala"),
     (("Mala Listrada M1 Tiffany", "Azul Tiffany", [], None), "Mala Listrada M1"),
     (("Mala Sorriso M6 - Bordô", "Burgundy", [], None), "Mala Sorriso M6"),
     (

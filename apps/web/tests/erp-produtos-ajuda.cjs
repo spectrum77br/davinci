@@ -222,7 +222,7 @@ async function principal() {
     const tudo = JSON.stringify(AJUDA)
     for (const trecho of ['"—\\" quer dizer sem custo', 'no kit, quantos dá para montar', 'no kit, as peças dele',
       '(\\"3 fotos\\", \\"2 arquivos\\")', 'código (SKU), nome ou EAN',
-      'Tags é a tag de envio (o fim do código)', 'fica lembrado neste navegador', 'não segue a busca nem os filtros da tela',
+      'Tags é a tag de envio: o fim do código ou, sem tag no código, a Tag de envio do cadastro', 'fica lembrado neste navegador', 'não segue a busca nem os filtros da tela',
       'não muda os anúncios nem a Tabela de Preços', 'Trocar a Tag muda o código do produto', '(até 100)',
       'a seleção continua ao trocar de página',
       'Produto com estoque ou que faz parte de kit ativo ou inativo nunca é excluído']) {
@@ -266,8 +266,8 @@ async function principal() {
       'grava na hora; uma só, das cadastradas para o centro de custo do produto (Cadastros › Produtos composição). No kit, vem sozinha quando o código bate com a estrutura.',
       'grava na hora; um só, dos cadastrados para o centro de custo do produto (Cadastros › Produtos modelo).',
     ])
-    // M-366: o texto exato do pedido.
-    assert.equal(item('Envio'), 'o estoque de cada tag; Total soma todas. O que se salva vale para todas as tags. Passe o mouse na tag para ver o resumo e lançar Entrada, Saída ou Transferir.')
+    // M-366: o texto exato do pedido. M-463: e, no fim, a Tag de envio do produto sem tag no código.
+    assert.equal(item('Envio'), 'o estoque de cada tag; Total soma todas. O que se salva vale para todas as tags. Passe o mouse na tag para ver o resumo e lançar Entrada, Saída ou Transferir. No produto sem tag no código (ex.: z0218), a Tag de envio, em cima da tabela, diz em qual tag o estoque dele conta; só o administrador muda, e o código continua igual.')
     // M-294: a Prioridade logo depois (a ordem da tela), com o texto exato do pedido.
     assert.equal(item('Prioridade'), 'o sistema envia primeiro a tag escolhida, se tiver estoque, e troca o produto nos pedidos Em aberto. Só em produto simples com o mesmo número em outra tag; vale para o número inteiro.')
     // M-372: as regras, depois da Prioridade, com o texto exato do pedido.

@@ -4653,7 +4653,7 @@ test('M-110: Características keeps only MARKETING; DUN, price lists, complement
  d.querySelector('nav [data-page=products]').click();d.querySelector('[data-edit-product]').click();
  const form=d.querySelector('#product-edit-form');
  for(const gone of ['#product-dun-body','[name=dun_code]','[data-dun-add]','#product-tags','[name=product_tag_input]','[name=external_link]','[name=video_url]','[name=notes]','[data-rich-editor=complementary_html]','[data-product-price-lists]','[data-product-details-history]','.product-history-action','.product-fold','[name=product_category]'])assert.equal(form.querySelector(gone),null,gone);
- assert.doesNotMatch(form.textContent,/Código DUN|Listas de preço|Descrição complementar|Link Externo|Vídeo|Observações|Histórico do cadastro|Pedidos registrados preservam|Peso anterior/);
+ assert.doesNotMatch(form.textContent,/Código DUN|Listas de preço|Descrição complementar|Link Externo|Vídeo(?!s medidas)|Observações|Histórico do cadastro|Pedidos registrados preservam|Peso anterior/);
  // Fica a Descrição curta, igual a hoje (o editor limpa o que não é texto).
  assert.equal(d.querySelector('[data-rich-editor=short_description_html] [data-rich-body] img'),null);
  fecharCadastro(d,{mexe:true});await ticks();
@@ -5065,8 +5065,8 @@ test('M-41/M-460: Excel menu opens with everything but Inativo checked, and the 
  assert.deepEqual(file.rows.slice(1).map(r=>r[0]),['dg019.ra','dg019.sp','dg019.ci','dg019.ra+a001.ra','dg108.ra','dg020.sp','a001.sp','z2819','x.serv'],'lista inteira, sem o excluído');
  assert.deepEqual(file.rows[1],['dg019.ra',p2Name,null,null,'Celular','Simples','.ra',null,'Ativo',630,95,p2Name]);
  assert.deepEqual(file.rows[3],['dg019.ci','Uranyx F105 CI',null,null,'Celular','Simples','.ci',null,'Inativo',0,2,'Uranyx F105 CI']);
- assert.deepEqual(file.rows[8],['z2819','Sem tag',null,null,null,'Simples',null,null,'Ativo','—',0,'Sem tag'],'sem categoria, sem tag, sem custo');
- assert.deepEqual(file.rows[9],['x.serv','Conserto',null,null,null,'—',null,null,'Ativo','—','—','Conserto'],'serviço: "—", como na lista');
+ assert.deepEqual(file.rows[8],['z2819','Sem tag',null,null,null,'Simples','—',null,'Ativo','—',0,'Sem tag'],'sem categoria, sem tag, sem custo');
+ assert.deepEqual(file.rows[9],['x.serv','Conserto',null,null,null,'—','—',null,'Ativo','—','—','Conserto'],'serviço: "—", como na lista');
  assert.match(file.files['xl/worksheets/sheet1.xml'],/<c r="J2" s="5"><v>630<\/v><\/c>/,'o formato de dinheiro na coluna Custo');
  assert.equal(d.querySelector('[data-bar-menu-box=excel]'),null,'Baixar fecha o menu');
  // Reabre sempre com tudo marcado (menos o Inativo) e a caixa dos selecionados desmarcada.
@@ -6483,10 +6483,10 @@ test('Título limpo: the Excel has the clean Descrição plus Cor, Condição an
   const r=linha(sku);
   assert.deepEqual([r[1],r[2],r[3],r[11]],[esperado,cor||null,condicoes.join(', ')||null,nome],sku);
  }
- // Tag de envio pela Condição (30/11/2026): sem tag no código, o Avulso + Salvado sai com "salvado" na coluna Tag.
- assert.deepEqual(linha('z3001'),['z3001','Mala Lisa M2 tamanho 20 (DT - DTLG014 - DT14)','Cinza Escuro','Avulso, Salvado',null,'Simples','salvado',null,'Ativo','—',5,tlMala]);
+ // M-463: sem tag no código nem no cadastro, "—" na coluna Tags (a Condição não vale como tag).
+ assert.deepEqual(linha('z3001'),['z3001','Mala Lisa M2 tamanho 20 (DT - DTLG014 - DT14)','Cinza Escuro','Avulso, Salvado',null,'Simples','—',null,'Ativo','—',5,tlMala]);
  assert.deepEqual(linha('dg120.sp'),['dg120.sp','Uranyx A18 Pro Max - S5 Edition 16.128','Laranja',null,null,'Simples','.sp',null,'Ativo','—',5,'Uranyx A18 Pro Max - S5 Edition 16.128 - Laranja']);
- assert.deepEqual(linha('x.semresp'),['x.semresp','Sem resposta - Preto',null,null,null,'Simples',null,null,'Ativo','—',5,'Sem resposta - Preto AVULSO'],'sem resposta do DaVinci: o nome sem o AVULSO e as duas colunas vazias');
+ assert.deepEqual(linha('x.semresp'),['x.semresp','Sem resposta - Preto',null,null,null,'Simples','—',null,'Ativo','—',5,'Sem resposta - Preto AVULSO'],'sem resposta do DaVinci: o nome sem o AVULSO e as duas colunas vazias');
  // As colunas do arquivo não dependem do Layout: sem a Cor e sem a Condição na tela, o arquivo é o mesmo.
  const antes=file.rows;
  e.column('cor',false);e.column('condicao',false);
@@ -7041,15 +7041,15 @@ test('Modelo da mala/M-212: the Excel has Produto modelo, Modelo do certificado,
  assert.deepEqual(file.rows.slice(1).map(r=>r[0]),mmCasos.map(c=>c[0]));
  const linha=sku=>file.rows.find(r=>r[0]===sku);
  // M-212: "Produto modelo" logo antes de "Modelo do certificado", o que as colunas da
- // lista mostram, vazias no lugar do "—" (como a Tag); Modelo China e Cor China depois.
+ // lista mostram, vazias no lugar do "—"; Modelo China e Cor China depois.
  for(const [sku,nome,cor,modelo,,china,esperado] of mmCasos)
   assert.deepEqual([linha(sku)[1],linha(sku)[2],linha(sku)[11],linha(sku)[12]??null,linha(sku)[13]??null,linha(sku)[14]??null,linha(sku)[15]??null],[esperado,cor||null,nome,modelo,mmCertificado[sku]||null,mmTemChina(china)?china.modelo:null,mmTemChina(china)?china.cor:null],sku);
- assert.deepEqual(linha('b002.18'),['b002.18','Mala Lisa M2 tamanho 18','Roxo',null,null,'Simples',null,null,'Ativo','—',5,'Mala Lisa M2 tamanho 18 - Roxa (DT - DTLG014 - DT17)','M2 Lisa',null,'DT-LG014','DT17']);
+ assert.deepEqual(linha('b002.18'),['b002.18','Mala Lisa M2 tamanho 18','Roxo',null,null,'Simples','—',null,'Ativo','—',5,'Mala Lisa M2 tamanho 18 - Roxa (DT - DTLG014 - DT17)','M2 Lisa',null,'DT-LG014','DT17']);
  assert.deepEqual(linha('b111.24').slice(11),[mmNomeOnda,'P7 Onda',null,'ppb810','grey blue'],'como a Importação guarda');
- assert.deepEqual(linha('bp001'),['bp001','Mochila','Bege',null,null,'Simples',null,null,'Ativo','—',5,'Mochila - Bege',null,null,'mochila','bege'],'sem modelo: as duas colunas vazias');
+ assert.deepEqual(linha('bp001'),['bp001','Mochila','Bege',null,null,'Simples','—',null,'Ativo','—',5,'Mochila - Bege',null,null,'mochila','bege'],'sem modelo: as duas colunas vazias');
  assert.deepEqual(linha('dg115.ci'),['dg115.ci','Uranyx A17 Pro Max 12.128','Vermelho',null,null,'Simples','.ci',null,'Ativo','—',5,'Uranyx A17 Pro Max 12.128 - Vermelho',null,'USM003'],'celular: só o Modelo do certificado, o que a coluna da lista mostra');
  assert.deepEqual(linha('x.semresp').slice(12),[],'sem resposta do DaVinci: sem Produto modelo e sem o ABS da linha no Modelo do certificado');
- assert.deepEqual(linha('a075'),['a075','Chaveiro Poofy',null,null,null,'Simples',null,null,'Ativo','—',5,'Chaveiro Poofy'],'acessório: as quatro vazias');
+ assert.deepEqual(linha('a075'),['a075','Chaveiro Poofy',null,null,null,'Simples','—',null,'Ativo','—',5,'Chaveiro Poofy'],'acessório: as quatro vazias');
  assert.match(file.files['xl/worksheets/sheet1.xml'],/<col min="13" max="13" width="20" customWidth="1"\/>/);
  assert.match(file.files['xl/worksheets/sheet1.xml'],/<col min="14" max="14" width="22" customWidth="1"\/>/);
  assert.match(file.files['xl/worksheets/sheet1.xml'],/<col min="16" max="16" width="16" customWidth="1"\/>/);
@@ -7059,194 +7059,39 @@ test('Modelo da mala/M-212: the Excel has Produto modelo, Modelo do certificado,
  file=await e.download();assert.deepEqual(file.rows,antes);
 });
 
-// Tag de envio pela Condição (30/11/2026): os avulsos e salvados (códigos z criados pela Devolução) não
-// têm tag no código e apareciam com "—" na coluna Tag de envio. Agora, sem tag no código, a lista
-// mostra "salvado" (Condição com Salvado, também o "Avulso, Salvado") ou "avulso" (só Avulso), sem
-// ponto; a tag de verdade continua ganhando. Vale na célula, no Filtrar do Layout, no filtro Tags da
-// barra e no Excel. Nada é gravado: o "Alterar em massa › Tag" e a caixa do cadastro seguem só com as
-// tags reais. [código, título no Bling, Condições no DaVinci (null = ele não respondeu por esse
-// produto), a Tag de envio que a lista mostra].
-const tagCasos=[
- ['z2823','Uranyx C2 16.128 - Dourado AVULSO',['Avulso'],'avulso'],
- ['z2817.mala','Mala Lisa M2 tamanho 20 - Cinza AVULSO SALVADO',['Avulso','Salvado'],'salvado'],
- ['zABS-01','Lote ABS zABS-01 - 2 Mala 28 SALVADO',['Salvado'],'salvado'],
- ['z2819.sa','Uranyx C68 Plus 24.512 - Azul AVULSO',['Avulso'],'.sa'],
- ['z2820.sp','Fone Uranyx UFB10 - Branco AVULSO SALVADO',['Avulso','Salvado'],'.sp'],
- ['z2900','Capa lisa',['Novo'],'—'],
- ['z2901','Película de vidro',[],'—'],
- ['z2902','Sem resposta AVULSO',null,'—'],
- ['dg115.ci','Uranyx A17 Pro Max 12.128 - Vermelho',[],'.ci'],
-];
-const tagOficiais=['.cd','.ci','.pi','.ra','.sa','.sp'];
-// O que a lista mostrava antes (e mostra sem a resposta do DaVinci): a tag do código ou "—".
-const tagAntes=casos=>casos.map(c=>[c[0],c[3].startsWith('.')?c[3]:'—']);
-// lista(body, resposta): no lugar da resposta de sempre do POST /api/produto-regras/lista (uma promessa
-// segura a resposta); e.condicoes muda o que o DaVinci guarda (vale na próxima leitura).
-async function tagCondPage({casos=tagCasos,lista,beforeOpen,tags}={}){
- const none={cor_id:null,cor:null,condicao_ids:[],margem_min:null,margem_min_herdada:null,centro_custo:null,centro_custo_herdado:null,tem_linha:false,categoria_venda:null,categoria_venda_ativa:null,modelo:null,certificado_numero:null,condicao_resumo:'—',condicao_vigente:false,condicao_piso:null,fotos_count:null,videos_count:null,embalagens_count:null};
- const condicoes=Object.fromEntries(casos.filter(c=>c[2]!==null).map(c=>[c[0],c[2]]));
- const resposta=body=>({body:{produtos:Object.fromEntries(body.produtos.filter(i=>condicoes[i.sku]).map(i=>[i.sku,{...none,sku_base:i.sku,condicao_nomes:condicoes[i.sku]}])),ignorados:body.produtos.filter(i=>!condicoes[i.sku]).map(i=>i.sku),pode_editar:true}});
- const e=await listPage({products:casos.map(([sku,name],i)=>lp(sku,name,{position:100-i})),categories:[],beforeOpen,routes:{
-  ...tags?{'/api/produto-cadastros/listas':{body:{categorias:[],tags_envio:tags}}}:{},
-  '/api/produto-regras/lista':lista?body=>lista(body,resposta):resposta,
-  '/api/produto-regras/*':(_,call)=>{const sku=decodeURIComponent(call.path.slice('/api/produto-regras/'.length)),nomes=condicoes[sku]||[];return {body:regrasDg115({sku,sku_base:sku,condicao_ids:nomes.map(n=>`K-${n.slice(0,2).toUpperCase()}`),condicao_nomes:nomes})};},
- }});
- e.condicoes=condicoes;
- // M-363: a coluna saiu; a regra continua no filtro Tags da barra e no Excel (productFilterKeys).
- e.tag=sku=>e.dom.window.productFilterKeys({sku},'tag').join(' ').replace('__sem','—');e.tags=()=>casos.map(c=>[c[0],e.tag(c[0])]);
- return e;
-}
-const tagColunaLigada=win=>win.localStorage.setItem('erp.produtos2.colunas','{"tag":true}');
-
-test('Tag de envio pela Condição: the rule — the real tag first, then Salvado, then Avulso, else "—"; names without accent or case',async()=>{
- const {dom}=await setup(),condicao=dom.window.eval('p2TagCondicao');
- // M-363: a coluna saiu; a regra do filtro Tags e do Excel é esta (a tag do código e, sem ela, a condição).
- const tag=(sku,nomes,tags=tagOficiais)=>dom.window.p2TagOf(sku,tags)||condicao(nomes)||'—';
- // Os exemplos do pedido, com a lista oficial dada (função pura) e com a de Cadastros › Produtos (a padrão).
- for(const tags of [tagOficiais,undefined]){
-  assert.equal(tag('z2823',['Avulso'],tags),'avulso','z sem tag + Avulso');
-  assert.equal(tag('z2817.mala',['Avulso','Salvado'],tags),'salvado','avulso salvado vai para salvado');
-  assert.equal(tag('z2817.mala',['Salvado','Avulso'],tags),'salvado','em qualquer ordem');
-  assert.equal(tag('zABS-01',['Salvado'],tags),'salvado');
-  assert.equal(tag('z2819.sa',['Avulso'],tags),'.sa','a tag de verdade ganha');
-  assert.equal(tag('Z2819.SA',['Avulso','Salvado'],tags),'.sa','também do Salvado, e com o código em maiúsculas');
-  assert.equal(tag('z2900',['Novo'],tags),'—','produto Novo sem tag');
-  assert.equal(tag('z2901',[],tags),'—','sem condição');
-  assert.equal(tag('dg115.ci',[],tags),'.ci');assert.equal(tag('dg105.sp+a001.sp',['Novo'],tags),'.sp');
- }
- for(const vazio of [null,undefined,'','Avulso',{0:'Avulso'}])assert.equal(tag('z2902',vazio,tagOficiais),'—',`sem lista de condições (${JSON.stringify(vazio)})`);
- // O nome da condição: sem acento e sem diferenciar maiúsculas; é o NOME inteiro, não um pedaço dele.
- assert.equal(tag('z1',['AVULSO'],tagOficiais),'avulso');assert.equal(tag('z1',['  salvado '],tagOficiais),'salvado');
- assert.equal(tag('z1',['Avúlso','Novo'],tagOficiais),'avulso');assert.equal(tag('z1',['Novo','SALVÁDO','avulso'],tagOficiais),'salvado');
- assert.equal(tag('z1',['Avulsos'],tagOficiais),'—');assert.equal(tag('z1',['Não salvado'],tagOficiais),'—');assert.equal(tag('z1',[null,7,''],tagOficiais),'—');
- // A lista de tags é a que for dada: com ".us" cadastrada, z2819.us tem tag; sem ela, vale a condição.
- assert.equal(tag('z2819.us',['Avulso'],['.us']),'.us');assert.equal(tag('z2819.us',['Avulso'],['.sp']),'avulso');assert.equal(tag('z2819.us',['Avulso'],[]),'avulso');
- // Escritos sem ponto, para não parecer tag de código; e só a condição (o que os filtros usam).
- assert.deepEqual([condicao(['Avulso']),condicao(['Avulso','Salvado']),condicao(['Novo']),condicao([]),condicao(null)],['avulso','salvado','','','']);
-});
-
-test('M-363: the Tag de envio column left the list and the Layout (with its Filtrar) — who had it on keeps the saved choice, the code and the Condição stay as they are',async()=>{
- const e=await tagCondPage({beforeOpen:tagColunaLigada}),d=e.document;
+test('M-363: the Tag de envio column left the list and the Layout (with its Filtrar) — who had it on keeps the saved choice',async()=>{
+ const e=await listPage({beforeOpen:win=>win.localStorage.setItem('erp.produtos2.colunas','{"tag":true}')}),d=e.document,guardada=()=>JSON.parse(e.dom.window.localStorage.getItem('erp.produtos2.colunas')).tag;
  assert.deepEqual(e.heads(),['','Descrição','Condição','Produto modelo','Cor','Código','Modelo do certificado','Custo','Estoque']);
  assert.equal(e.layout().querySelector('[data-layout-row=tag],[data-layout-column=tag],[data-layout-filter=tag]'),null);
  assert.doesNotMatch(e.layout().textContent,/Tag de envio/);assert.equal(d.querySelector('.product-list .p2-col-tag'),null);
- assert.deepEqual(e.tags(),tagCasos.map(c=>[c[0],c[3]]),'a regra do filtro Tags e do Excel continua');
- assert.equal(e.text('z2823','code'),'z2823');assert.equal(e.text('z2817.mala','code'),'z2817.mala');
- assert.deepEqual(['z2823','z2817.mala','z2819.sa','z2900'].map(s=>e.text(s,'condicao')),['Avulso','Avulso, Salvado','Avulso','Novo']);
- e.column('cor',false);assert.equal(JSON.parse(e.dom.window.localStorage.getItem('erp.produtos2.colunas')).tag,true,'mexer no Layout não apaga a escolha guardada');
- e.layout().querySelector('[data-layout-none]').click();assert.equal(JSON.parse(e.dom.window.localStorage.getItem('erp.produtos2.colunas')).tag,true);
+ e.column('cor',false);assert.equal(guardada(),true,'mexer no Layout não apaga a escolha guardada');
+ e.layout().querySelector('[data-layout-none]').click();assert.equal(guardada(),true);
 });
 
-test('Tag de envio pela Condição: until the DaVinci answers, the cell shows what it showed (the real tag or "—") and then updates; Atualizar keeps it while it reads again',async()=>{
- const espera=[];
- const e=await tagCondPage({lista:(body,resposta)=>new Promise(ok=>espera.push(()=>ok(resposta(body)))),beforeOpen:tagColunaLigada}),d=e.document;
- assert.equal(espera.length,1,'a lista pediu as condições e a resposta ainda não chegou');
- assert.deepEqual(e.tags(),tagAntes(tagCasos),'primeira etapa: como antes');
- assert.deepEqual(menuLabels(d,'tag'),[...tagOficiais,'Sem tag']);
- espera.shift()();await tick(8);
- assert.deepEqual(e.tags(),tagCasos.map(c=>[c[0],c[3]]),'a resposta chegou: a lista se acerta sozinha');
- assert.deepEqual(menuLabels(d,'tag'),[...tagOficiais,'avulso','salvado','Sem tag']);
- // Atualizar: enquanto relê, fica o que já estava na tela; a resposta nova troca só o que mudou.
- e.condicoes.z2823=['Avulso','Salvado'];e.condicoes.z2900=['Avulso'];
- d.querySelector('#catalog-search [data-products-refresh]').click();await tick(10);
- assert.equal(espera.length,1,'releu');
- assert.deepEqual(e.tags(),tagCasos.map(c=>[c[0],c[3]]),'lendo de novo: nada pisca');
- espera.shift()();await tick(8);
- assert.equal(e.tag('z2823'),'salvado');assert.equal(e.tag('z2900'),'avulso');assert.equal(e.tag('z2819.sa'),'.sa');
- // Sem o DaVinci (fora do ar ou sem permissão): a tag do código ou "—", e nenhuma opção a mais.
- for(const status of [403,503]){
-  const off=await tagCondPage({lista:()=>({status,body:{}}),beforeOpen:tagColunaLigada});
-  assert.deepEqual(off.tags(),tagAntes(tagCasos),String(status));
-  assert.deepEqual(menuLabels(off.document,'tag'),[...tagOficiais,'Sem tag']);
- }
-});
-
-test('Tag de envio pela Condição: the Tags filter of the bar adds up with the Condição of the Layout (M-363: the Tag filter left the Layout)',async()=>{
- const e=await tagCondPage(),d=e.document,todos=tagCasos.map(c=>c[0]),so=labels=>onlyThese(e.dom,d,'tag',labels);
- so(['salvado']);
- assert.deepEqual(listed(d),['z2817.mala','zABS-01'],'só os salvados (o z2820.sp tem Salvado, mas a tag dele é .sp)');
- so(['avulso']);assert.deepEqual(listed(d),['z2823']);
- so(['avulso','salvado']);assert.deepEqual(listed(d),['z2823','z2817.mala','zABS-01']);
- so(['Sem tag']);assert.deepEqual(listed(d),['z2900','z2901','z2902'],'só quem não tem tag nem condição Avulso / Salvado');
- so(['.sa','.sp']);assert.deepEqual(listed(d),['z2819.sa','z2820.sp']);
- so(['salvado']);d.body.click();e.only('condicao',['Avulso']);assert.deepEqual(listed(d),['z2817.mala']);
- allOf(d,'tag');d.body.click();e.all('condicao');assert.deepEqual(listed(d),todos);
-});
-
-test('Tag de envio pela Condição: the Tags filter of the bar gains "avulso" and "salvado" only when there are such products; "Sem tag" keeps the rest',async()=>{
- const e=await tagCondPage(),d=e.document,dom=e.dom;
- assert.deepEqual(menuLabels(d,'tag'),[...tagOficiais,'avulso','salvado','Sem tag'],'as tags oficiais, as duas a mais e o Sem tag por último');
- assert.ok([...openMenu(d,'tag').querySelectorAll('input[type=checkbox]')].every(i=>i.checked),'tudo marcado: a lista inteira');
- assert.deepEqual(listed(d),tagCasos.map(c=>c[0]));assert.equal(barButton(d,'tag').textContent.trim(),'Tags');
- for(const [labels,expected] of [
-  [['salvado'],['z2817.mala','zABS-01']],
-  [['avulso'],['z2823']],
-  [['Sem tag'],['z2900','z2901','z2902']],
-  [['.sa'],['z2819.sa']],
-  [['.sp','salvado'],['z2817.mala','zABS-01','z2820.sp']],
- ]){
-  onlyThese(dom,d,'tag',labels);
-  assert.deepEqual(listed(d),expected,labels.join(' + '));
-  assert.equal(barButton(d,'tag').textContent.trim(),`Tags (${labels.length})`);assert.equal(railCount(d),String(expected.length));
-  allOf(d,'tag');
- }
- // Limpar = nada passa; com a busca e com o Layout, somam.
- openMenu(d,'tag').querySelector('[data-catalog-none="tag"]').click();assert.deepEqual(listed(d),[]);assert.equal(barButton(d,'tag').textContent.trim(),'Tags (0)');
- onlyThese(dom,d,'tag',['salvado']);searchFor(dom,d,'mala');assert.deepEqual(listed(d),['z2817.mala','zABS-01']);
- searchFor(dom,d,'avulso');assert.deepEqual(listed(d),['z2817.mala'],'a busca pela condição Avulso, dentro dos salvados');
- searchFor(dom,d,'');allOf(d,'tag');
- assert.ok(!d.querySelector('[data-bar-menu=layout]').classList.contains('is-filtered'),'o Tags da barra não acende o Layout');
- // Um avulso e nenhum salvado na lista: "avulso" entra, "salvado" não.
- const so=await tagCondPage({casos:[tagCasos[0],tagCasos[8]]});
- assert.deepEqual(menuLabels(so.document,'tag'),[...tagOficiais,'avulso','Sem tag']);
- onlyThese(so.dom,so.document,'tag',['Sem tag']);assert.deepEqual(listed(so.document),[],'o avulso saiu do Sem tag');
- // Ninguém avulso ou salvado sem tag: o filtro de sempre (a lista oficial + Sem tag).
- const nenhum=await tagCondPage({casos:tagCasos.slice(3)});
- assert.deepEqual(menuLabels(nenhum.document,'tag'),[...tagOficiais,'Sem tag']);
- onlyThese(nenhum.dom,nenhum.document,'tag',['Sem tag']);assert.deepEqual(listed(nenhum.document),['z2900','z2901','z2902']);
-});
-
-test('Tag de envio pela Condição: the Excel has "salvado" / "avulso" in the Tags column, and its Tag choice offers them too',async()=>{
- // O `only` do excelPage é o do menu Excel; o do Layout (listPage) fica guardado antes.
- const page=await tagCondPage(),filtrarLayout=page.only,e=await excelPage(page);
- let file=await e.download();
- assert.deepEqual(file.rows[0],excelTitulos());
- // A coluna Tags do arquivo: com a célula vazia no lugar do "—" (como sempre foi).
- assert.deepEqual(file.rows.slice(1).map(r=>[r[0],r[6]]),tagCasos.map(c=>[c[0],c[3]==='—'?null:c[3]]));
- assert.deepEqual(file.rows.find(r=>r[0]==='z2817.mala'),['z2817.mala','Mala Lisa M2 tamanho 20 - Cinza',null,'Avulso, Salvado',null,'Simples','salvado',null,'Ativo','—',5,'Mala Lisa M2 tamanho 20 - Cinza AVULSO SALVADO']);
- assert.deepEqual(file.rows.find(r=>r[0]==='z2819.sa').slice(3,7),['Avulso',null,'Simples','.sa']);
- // "Ou escolha o que baixar": a coluna Tag com as mesmas opções do filtro Tags da barra.
- assert.deepEqual([...e.openExcel().querySelectorAll('[data-excel-column=tag] label')].map(l=>l.textContent.trim()),[...tagOficiais,'avulso','salvado','Sem tag']);
- e.only('tag',['salvado']);file=await e.download();
- assert.deepEqual(file.rows.slice(1).map(r=>[r[0],r[6]]),[['z2817.mala','salvado'],['zABS-01','salvado']]);
- e.only('tag',['avulso','Sem tag']);file=await e.download();
- assert.deepEqual(file.rows.slice(1).map(r=>[r[0],r[6]]),[['z2823','avulso'],['z2900',null],['z2901',null],['z2902',null]]);
- // Não depende da tela: com a lista filtrada, o arquivo é o mesmo.
- const inteiro=(await e.download()).rows;
- filtrarLayout('condicao',['Salvado']);assert.deepEqual(listed(e.document),['z2817.mala','zABS-01','z2820.sp']);
- assert.deepEqual((await e.download()).rows,inteiro);
-});
-
-test('Tag de envio pela Condição: "Alterar em massa › Tag" and the Envio table of the cadastro (M-366) keep only the real tags, and nothing is written',async()=>{
- const e=await tagCondPage({beforeOpen:tagColunaLigada,tags:tagOficiais}),d=e.document;
- assert.equal(e.tag('z2823'),'avulso');assert.equal(e.tag('z2817.mala'),'salvado');
- // Alterar em massa › Tag: é troca de CÓDIGO — só a lista oficial, com ou sem itens marcados.
- const abrir=()=>{if(!d.querySelector('[data-bar-menu-box=config]'))d.querySelector('[data-bar-menu=config]').click();return d.querySelector('[data-bar-menu-box=config]');};
- const opcoes=()=>[...abrir().querySelectorAll('[data-bulk-field="tag.value"] option')].map(o=>[o.value,o.textContent]);
- assert.deepEqual(opcoes(),tagOficiais.map(t=>[t,t]));
- d.body.click();e.pick('z2823');e.pick('z2817.mala');
- assert.deepEqual(opcoes(),tagOficiais.map(t=>[t,t]));assert.equal(abrir().querySelector('[data-bulk-field="tag.value"]').value,'.cd');
- assert.doesNotMatch(abrir().textContent,/avulso|salvado/i);
- d.body.click();
- // O cadastro do z2823: Condição Avulso e, na aba Envio, só as tags de verdade, todas "—" (o número, só no Total).
- d.querySelector('[data-edit-product="z2823"]').click();await tick(10);
- const caixa=campo=>d.querySelector(`#product-edit-form [data-campo=${campo}] [data-p2-menu]`);
- assert.equal(caixa('condicao').textContent,'Avulso');assert.deepEqual(envioM366(d).map(l=>l[0]),[...tagOficiais,'Total']);assert.deepEqual([...new Set(envioM366(d).slice(0,-1).flatMap(l=>l.slice(1)))],['—']);
- d.getElementById('product-edit-cancel').click();await tick(8);
- assert.equal(e.tag('z2823'),'avulso','de volta à lista, igual');
- // Nada gravado: nenhum comando ao ERP e, no DaVinci, só leituras (a lista é um POST de leitura).
- assert.equal(e.requests.length,0);
- assert.deepEqual(e.calls.filter(c=>c.method!=='GET'&&c.path!=='/api/produto-regras/lista').map(c=>[c.method,c.path]),[]);
+// M-463 (04/12/2026): o código sem tag conta na Tag de envio do cadastro (tags_produtos); sem ela, "Sem tag" no filtro
+// e "—" no Excel. Até aqui, a Condição dava as tags "avulso" e "salvado".
+test('M-463: z0218 counts in the Tag de envio of its cadastro — stock columns, Tags filter and Excel; without it, "Sem tag" and "—"; the Condição is not a tag',async()=>{
+ const listas={categorias:['Celular','Mala'],tags_envio:m363Tags};
+ const products=[m363P('dg057.sp',3),m363P('z0218',5),m363P('z0218.sp',2),m363P('z2900',1),m363P('zabs-01',4,m363Mala)];
+ const c=await excelPage(await m363Page({products,routes:{
+  '/api/produto-cadastros/listas':()=>({body:structuredClone(listas)}),
+  '/api/produto-regras/lista':body=>({body:{produtos:Object.fromEntries(body.produtos.map(i=>[i.sku,{sku_base:i.sku,condicao_ids:['K-SA'],condicao_nomes:['Salvado']}])),ignorados:[],pode_editar:true}}),
+ }})),{dom,document:d}=c,titulos=excelTitulos(...m460Tags);
+ const filtro=tag=>{onlyThese(dom,d,'tag',[tag]);const skus=listed(d);allOf(d,'tag');d.body.click();return skus;};
+ const excel=async()=>(await c.download()).rows.slice(1).map(r=>['Código','Tags','.cd','.dv','.sp','Total'].map(t=>r[titulos.indexOf(t)]));
+ const opcoes=[...m460Tags,'Sem tag'];
+ assert.deepEqual(menuLabels(d,'tag'),opcoes,'sem "avulso" e "salvado", mesmo com Salvado na Condição');
+ assert.deepEqual([...c.openExcel().querySelectorAll('[data-excel-column=tag] label')].map(l=>l.textContent.trim()),opcoes);
+ // O DaVinci de antes (sem tags_produtos): só no Total.
+ assert.deepEqual(c.saldos('z0218'),['—','—','—','—','—','2','7']);
+ assert.deepEqual([filtro('.dv'),filtro('Sem tag')],[[],['z0218','z2900','zabs-01']]);
+ assert.deepEqual(await excel(),[['dg057','.sp','—','—',3,3],['z0218','.sp','—','—',2,7],['z2900','—','—','—','—',1],['zabs-01','.cd',4,'—','—',4]]);
+ // Com o campo, relido ao voltar ao quadro: o z0218 no .dv; o z0218.sp e o dg057.sp seguem o fim do código.
+ listas.tags_produtos={z0218:'.dv'};dom.window.dispatchEvent(new dom.window.Event('focus'));await tick(8);
+ assert.deepEqual(c.saldos('z0218'),['—','—','5','—','—','2','7']);
+ assert.deepEqual([filtro('.dv'),filtro('.sp'),filtro('Sem tag')],[['z0218'],['dg057.sp','z0218.sp'],['z2900','zabs-01']]);
+ assert.deepEqual(await excel(),[['dg057','.sp','—','—',3,3],['z0218','.dv .sp','—',5,2,7],['z2900','—','—','—','—',1],['zabs-01','.cd',4,'—','—',4]]);
+ c.only('tag',['.dv']);assert.deepEqual((await excel()).map(r=>r[0]),['z0218']);
 });
 
 test('M-42/M-254: the stock number opens the product stock on the right, without leaving the list, and says nothing of Bling',async()=>{
@@ -9777,7 +9622,7 @@ test('M-294/M-366/M-372: .ci as 1º in the rules of dg054 swaps the .sp for the 
  assert.deepEqual(file.rows[0].slice(6,9),['Tags','Prioridade','Situação']);
  const linha=codigo=>file.rows.find(r=>r[0]===codigo)?.slice(6,9);
  assert.deepEqual(['dg054','dg053','dg010+a020','dg099','z2826'].map(linha),[
-  ['.ci .sp','.ci','Ativo'],['.ci .sp','.sp','Ativo'],['.pi',null,'Ativo'],['.ci .sp',null,'Ativo'],[null,null,'Ativo']],'a tag ou vazia ("—" e sem resposta); no dg099, o .ci inativo também está nas Tags');
+  ['.ci .sp','.ci','Ativo'],['.ci .sp','.sp','Ativo'],['.pi',null,'Ativo'],['.ci .sp',null,'Ativo'],['—',null,'Ativo']],'a Prioridade ou vazia ("—" e sem resposta); no dg099, o .ci inativo também está nas Tags');
 });
 
 test('M-372: a send without an answer that had been saved — leaving with "Não salvar" re-reads the list, also when the 409 already confirmed it',async()=>{

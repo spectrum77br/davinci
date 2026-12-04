@@ -190,8 +190,13 @@ window.addEventListener('message',e=>{if(e.origin!==location.origin||e.data?.tip
 // Destinos do Transferir: simples (sem componentes), ativos, mesma base e tag diferente. O servidor
 // confere de novo (mesma_numeracao). Sem nenhum, o botão fica desligado ("Não há outro lote").
 const transferReceives=p=>p.kind==='simple'&&!hasComposition(p)&&productStatusOf(p)==='active';
-// M-463: a tag do lote é a do fim do código; sem ela, a do campo Tag de envio (z0218 é o lote .dv de z0218.sp).
-const transferTag=sku=>skuTag(sku)||numeroTagGravada(sku);
+// M-463: a tag do lote é a do fim do código; sem ela, a do campo Tag de envio (z0218 é o lote .dv de z0218.sp), se
+// outro código do número não ocupa a tag (com z0218.dv na lista, z0218 fica sem tag e pode ser juntado a ele).
+function transferTagGravada(sku){
+ const code=String(sku).trim().toLowerCase(),tag=numeroTagGravada(code),dono=tag&&produtosPorNumero().porCodigo.get(code)?.tags[tag]?.sku;
+ return dono&&String(dono).trim().toLowerCase()===code?tag:'';
+}
+const transferTag=sku=>skuTag(sku)||transferTagGravada(sku);
 function transferTargets(origin){
  const base=skuBase(origin.sku),tag=transferTag(origin.sku);
  return state.products.filter(p=>p.sku!==origin.sku&&transferReceives(p)&&skuBase(p.sku)===base&&transferTag(p.sku)!==tag).sort((a,b)=>a.sku.localeCompare(b.sku,'pt-BR'));
@@ -200,14 +205,12 @@ function transferTargets(origin){
 // Produtos) em A–Z, menos a do produto, cada uma com o código que o servidor monta (codigo_com_tag: a
 // numeração como está + a tag; a001.cd + .sp = a001.sp) e o produto da lista com esse código: o lote
 // que pode receber (o mesmo de transferTargets), o que existe mas não pode (inativo, kit, excluído) ou
-// nenhum. O servidor confere tudo de novo (M-232). Sem produto com a tag no código, vale o código sem tag que
-// tem a tag no campo (M-463).
+// nenhum. O servidor confere tudo de novo (M-232). Na tag do campo do código sem tag, vale ele (M-463).
 function transferTagOptions(origin){
- const own=transferTag(origin.sku),escrita=skuTag(origin.sku),code=String(origin.sku).trim(),stem=escrita?code.slice(0,-escrita.length):code,gravada=numeroTagGravada(stem);
+ const own=transferTag(origin.sku),escrita=skuTag(origin.sku),code=String(origin.sku).trim(),stem=escrita?code.slice(0,-escrita.length):code,gravada=transferTagGravada(stem);
  const sameCode=sku=>state.products.filter(p=>String(p.sku).trim().toLowerCase()===sku.toLowerCase());
  return catalogListOf('tags_envio').filter(t=>String(t).trim().toLowerCase()!==own).map(tag=>{
-  const fim=String(tag).trim().toLowerCase(),sku=stem+fim;let same=sameCode(sku);
-  if(!same.length&&fim===gravada)same=sameCode(stem);
+  const fim=String(tag).trim().toLowerCase(),sku=stem+fim,same=sameCode(fim===gravada?stem:sku);
   return {tag,sku:same[0]?.sku||sku,target:same.find(transferReceives)||null,exists:same.length>0};
  });
 }
