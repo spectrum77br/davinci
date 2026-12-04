@@ -330,10 +330,10 @@ async def test_conta_sem_cadastro_e_tiktok(client, db, admin, make_user, auth_as
     assert await _lista(client, "amazon") == {
         "Atlas": "Nunca atualizado — conta fora da conferência"
     }
-    (mini,) = (await client.get(f"{API}/contas?plataforma=tiktok")).json()
+    (mini,) = (await client.get(f"{API}/contas?plataforma=tiktok&sem_cadastro=true")).json()
     assert (mini["centros_custo"], mini["observacao_coleta"]) == (
         ["Celular", "Eletro"],
-        "Nunca atualizado",
+        "Nunca atualizado — conta fora da conferência",
     )
     auth_as(await make_user(role=UserRole.USER, permissions={}))
     assert (await client.get(f"{API}/contas?plataforma=tiktok")).status_code == 403

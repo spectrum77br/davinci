@@ -109,10 +109,13 @@ ColetaDados = dict[str, Any]
 
 
 class ColetorError(Exception):
-    """A loja inteira falhou: a mensagem (pt-BR) vai para o `erro` da coleta."""
+    """A loja inteira falhou: a mensagem (pt-BR) vai para o `erro` da coleta.
+    `aguardando_afiliados` no lugar de `erro`: a loja volta para a fila em 10 min (o TikTok espera
+    a leitura do robô do Mac)."""
 
-    def __init__(self, mensagem: str):
+    def __init__(self, mensagem: str, status: str = "erro"):
         self.mensagem = mensagem
+        self.status = status
         super().__init__(mensagem)
 
 
@@ -141,7 +144,7 @@ class ContaColeta:
     coleta_id: UUID
     execucao_id: UUID
     conta_id: UUID | None
-    plataforma: str  # ml | amazon
+    plataforma: str  # ml | amazon | tiktok
     nome: str
     grupo: str  # mala | celular
     integration_id: UUID | None

@@ -7,7 +7,7 @@
 - centro de custo com a caixinha "Tabela de Preços" vale sem migration (no histórico e no grupo da
   conta); sem ela, recusado; "mala" e "celular" como sempre; em uso na Conferência, a caixinha não
   desmarca;
-- o banco aceita o TikTok; a rota continua recusando.
+- o banco e a rota aceitam o TikTok.
 Só dados FALSOS.
 """
 
@@ -261,7 +261,7 @@ async def test_a_caixinha_nao_desmarca_com_uso_na_conferencia(db, raizes, contas
     assert (centro.segment_id, centro.tabela_precos) == (None, False)
 
 
-async def test_tiktok_grava_no_banco_e_a_rota_recusa(client, db, make_user, auth_as, contas):
+async def test_tiktok_grava_no_banco_e_a_rota_mostra(client, db, make_user, auth_as, contas):
     db.add_all(
         [
             ConferenciaShopeeExecucao(
@@ -273,6 +273,5 @@ async def test_tiktok_grava_no_banco_e_a_rota_recusa(client, db, make_user, auth
     )
     await db.commit()
     auth_as(await make_user(role=UserRole.ADMIN))
-    # A lista de contas tem o TikTok, só para ver (M-423); as rodadas, não.
     r = await client.get(f"{API}/execucoes", params={"plataforma": "tiktok"})
-    assert r.status_code == 422
+    assert [e["plataforma"] for e in r.json()] == ["tiktok"]

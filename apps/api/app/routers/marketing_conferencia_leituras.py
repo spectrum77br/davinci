@@ -88,6 +88,8 @@ class ResultadoIn(BaseModel):
     erro: str | None = None
     # A conta não tem Ads na plataforma: não é erro.
     sem_ads: bool = False
+    # O número da loja que a página abriu: leitura com a loja errada não grava nada.
+    loja: str | None = Field(default=None, max_length=40)
     avisos: list[str] = []
     dias: list[Dia] = []
 

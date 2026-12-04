@@ -30,7 +30,13 @@ from sqlalchemy import and_, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.models import ConferenciaShopeeColeta, ConferenciaShopeeConta, ConferenciaShopeeExecucao
+from app.models import (
+    ConferenciaShopeeColeta,
+    ConferenciaShopeeConta,
+    ConferenciaShopeeExecucao,
+    Integration,
+)
+from app.security.cipher import decrypt_json
 from app.services.conferencia_shopee import (
     calculo,
     centros,
@@ -43,6 +49,7 @@ from app.services.conferencia_shopee import (
 from app.services.conferencia_shopee.coletores import Semana
 from app.services.conferencia_shopee.coletores.ml import _skus_dos_itens
 from app.services.conferencia_shopee.contas_tabela import ContaTabela, contas_com_tabela
+from app.services.marketplaces.tiktok import TikTokClient
 
 logger = structlog.get_logger()
 
@@ -55,6 +62,8 @@ CARGA_DAS, CARGA_ATE = time(19), time(5)
 FONTE = "robo_mac"
 ERRO_SEM_PERFIL = "conta sem perfil do AdsPower"
 ERRO_FORA_DA_LISTA = "conta fora da conferência"
+ERRO_OUTRA_LOJA = "o perfil abriu a loja de outra conta"
+ERRO_LOJA_SEM_CONFERIR = "não deu para conferir se a loja do perfil é a da conta"
 
 
 def horas() -> dict[str, time]:
@@ -145,7 +154,10 @@ async def abrir(session: AsyncSession, plataforma: str, agora: datetime) -> int:
 
 async def abrir_do_dia(session: AsyncSession, agora: datetime) -> dict[str, int]:
     """A agenda (worker, de 10 em 10 min): abre as plataformas cuja hora já passou hoje e que ainda
-    não têm leitura diária criada depois dela. {plataforma: quantas contas}."""
+    não têm leitura diária criada depois dela. {plataforma: quantas contas}.
+
+    O TikTok não tem a agenda das 13:30: segunda e quarta a rodada dele nasce aqui, antes das
+    leituras que ela espera (coletores/tiktok). Quem põe o job dela na fila é o varredor."""
     hoje = periodos.no_fuso(agora).date()
     abertas = {}
     for plataforma, hora in horas().items():
@@ -164,8 +176,15 @@ async def abrir_do_dia(session: AsyncSession, agora: datetime) -> dict[str, int]
                 .limit(1)
             )
         ).first()
-        if ja_abriu is None:
-            abertas[plataforma] = await abrir(session, plataforma, agora)
+        if ja_abriu is not None:
+            continue
+        tipo = periodos.tipo_da_agenda(hoje)
+        if plataforma == "tiktok" and tipo:
+            try:
+                await fila.criar_execucao(session, tipo, "agenda", None, agora, plataforma)
+            except fila.FilaError as e:
+                logger.info("conferencia_agenda_pulou", plataforma=plataforma, motivo=e.code)
+        abertas[plataforma] = await abrir(session, plataforma, agora)
     return abertas
 
 
@@ -340,6 +359,49 @@ async def _gravar_dias(
     return [f"{motivo}: {', '.join(quais)}" for motivo, quais in motivos.items()], status
 
 
+async def loja_da_conta(session: AsyncSession, tabela: ContaTabela) -> str | None:
+    """O número da loja que o TikTok liberou na integração da conta; None = não deu para saber."""
+    if tabela.integration_id is None:
+        return None
+    integracao = await session.get_one(Integration, tabela.integration_id)
+    try:
+        c = decrypt_json(integracao.credentials)
+        loja = await TikTokClient.fetch_shop_info(c["access_token"], c["app_key"], c["app_secret"])
+        return str(loja["id"])
+    except Exception as e:  # noqa: BLE001
+        # Só o tipo: a mensagem pode trazer o endereço, com o token.
+        logger.warning("conferencia_loja_sem_resposta", conta=tabela.nome, erro=type(e).__name__)
+        return None
+
+
+async def _erro_da_loja(
+    session: AsyncSession, coleta: ConferenciaShopeeColeta, tabela: ContaTabela, loja: str
+) -> str | None:
+    """Por que a loja que a página abriu não serve. A já conferida nesta conta (`dados.loja`) passa
+    direto; a primeira tem de ser a da integração."""
+    c = ConferenciaShopeeColeta
+    conferida = (
+        await session.execute(
+            select(c.id)
+            .where(
+                c.leitura.is_not(None),
+                c.conta_id == coleta.conta_id,
+                c.dados["loja"].astext == loja,
+            )
+            .limit(1)
+        )
+    ).first()
+    if conferida is not None:
+        return None
+    certa = await loja_da_conta(session, tabela)
+    if certa is None:
+        return ERRO_LOJA_SEM_CONFERIR
+    if certa == loja:
+        return None
+    logger.warning("conferencia_loja_trocada", conta=tabela.nome, aberta=loja, certa=certa)
+    return ERRO_OUTRA_LOJA
+
+
 async def registrar(
     session: AsyncSession,
     coleta_id: UUID,
@@ -349,6 +411,7 @@ async def registrar(
     avisos: Sequence[str],
     dias: Sequence[Mapping[str, Any]],
     agora: datetime,
+    loja: str | None = None,
 ) -> ConferenciaShopeeColeta:
     """Grava os dias que vieram (também os de uma leitura que falhou no meio) e encerra a coleta.
     `perfil_em_uso` volta para a fila em 10 min, até 3 vezes.
@@ -376,8 +439,11 @@ async def registrar(
         raise ValueError("dia fora do período pedido")
 
     tabela = (await _contas(session, conta.plataforma)).get(conta.id)
-    if tabela is None:
-        status, motivos = "erro", [ERRO_FORA_DA_LISTA]
+    recusa = ERRO_FORA_DA_LISTA if tabela is None else None
+    if tabela is not None and loja:
+        recusa = await _erro_da_loja(session, coleta, tabela, loja)
+    if recusa:
+        status, motivos, loja, sem_ads = "erro", [recusa], None, False
     else:
         motivos, gravou = await _gravar_dias(session, tabela, dias, agora)
         status = gravou if status == "ok" else status
@@ -390,7 +456,11 @@ async def registrar(
         coleta.tentativas = max(0, coleta.tentativas - 1)  # adiar não gasta tentativa
     else:
         coleta.status, coleta.concluido_em = status, agora
-        coleta.dados = {"sem_ads": sem_ads, "avisos": list(avisos)}
+        coleta.dados = {
+            "sem_ads": sem_ads,
+            "avisos": list(avisos),
+            **({"loja": loja} if loja else {}),
+        }
     coleta.erro = "; ".join(filter(None, [(erro or "").strip(), *motivos]))[:2000] or None
     await session.flush()
     logger.info(

@@ -17,7 +17,7 @@ from app.services import ouvidoria, threema
 from app.services import threema_catalogo as cat
 from app.services.threema_catalogo import CATALOGO, ENVIOS, K
 
-# Foto congelada das 61 chaves. Renomear uma chave exige migração com UPDATE
+# Foto congelada das 62 chaves. Renomear uma chave exige migração com UPDATE
 # no registro (e no cadastro, quando existir) e uma entrada em RENOMEADAS.
 CHAVES = {
     "logistica.mensagem_regra",
@@ -67,6 +67,7 @@ CHAVES = {
     "marketing.conferencia_shopee",
     "marketing.conferencia_ml",
     "marketing.conferencia_amazon",
+    "marketing.conferencia_tiktok",
     "pedidos.correcao_dia_envio",
     "controle_estoque.hermes_estoque_negativo",
     "chamados.frete_ml_relatorio_noite",
@@ -135,6 +136,7 @@ REMETENTES = {
     K.MARKETING_CONFERENCIA_SHOPEE: "chamados",
     K.MARKETING_CONFERENCIA_ML: "chamados",
     K.MARKETING_CONFERENCIA_AMAZON: "chamados",
+    K.MARKETING_CONFERENCIA_TIKTOK: "chamados",
     K.TABELA_PRECOS_TAREFA: "margem",
 }
 
@@ -145,8 +147,8 @@ def _gerenciados_servidor():
 
 def test_constantes_tem_formato_e_nao_repetem():
     const = cat.constantes()
-    assert len(const) == 61
-    assert len(set(const.values())) == 61
+    assert len(const) == 62
+    assert len(set(const.values())) == 62
     for nome, chave in const.items():
         assert re.fullmatch(r"[a-z_]+\.[a-z0-9_]+", chave), chave
         assert len(chave) <= 60, chave
@@ -156,7 +158,7 @@ def test_constantes_tem_formato_e_nao_repetem():
 
 def test_foto_congelada_das_chaves():
     assert set(CATALOGO) == CHAVES
-    assert len(ENVIOS) == len(CATALOGO) == 61
+    assert len(ENVIOS) == len(CATALOGO) == 62
     # Toda constante aponta para um envio e todo envio tem constante.
     assert set(cat.constantes().values()) == set(CATALOGO)
     # Renomeada aponta para chave que existe e não é ela mesma.
@@ -173,7 +175,7 @@ def test_contagem_por_onde_roda():
     def n(onde, gerenciado):
         return sum(1 for d in ENVIOS if d.onde_roda == onde and d.gerenciado is gerenciado)
 
-    assert n("servidor", True) == 48  # 47 + a cobrança das Tarefas (M-220)
+    assert n("servidor", True) == 49  # 47 + Tarefas (M-220) + Conferência do TikTok (M-435)
     assert n("servidor", False) == 1  # a fila sem consumidor
     assert n("externo", False) == 1  # o job do Hermes
     assert n("mac", True) == 9
@@ -313,6 +315,8 @@ MIGRADOS = [
     K.MARKETING_CONFERENCIA_SHOPEE,
     K.MARKETING_CONFERENCIA_ML,
     K.MARKETING_CONFERENCIA_AMAZON,
+    # M-435 (04/12/2026): nasce no Cadastro, sem ninguém
+    K.MARKETING_CONFERENCIA_TIKTOK,
     # M-220 (01/12/2026): a cobrança da Tabela de Preços › Tarefas nasce no Cadastro
     K.TABELA_PRECOS_TAREFA,
 ]
@@ -391,6 +395,7 @@ def test_ao_desligar_dos_migrados_e_o_comportamento_real_do_ponto():
         K.MARKETING_CONFERENCIA_SHOPEE: "descarta",
         K.MARKETING_CONFERENCIA_ML: "descarta",
         K.MARKETING_CONFERENCIA_AMAZON: "descarta",
+        K.MARKETING_CONFERENCIA_TIKTOK: "descarta",
         # 29 a 42: o `avisar_pendentes` desligado não carimba as ocorrências;
         # ao religar, as pendentes saem numa mensagem só
         **{c: "acumula" for c in MIGRADOS if c.startswith("ouvidoria.")},
@@ -429,9 +434,12 @@ def test_fontes_do_legado_existem():
                 assert dep.alvo in ouvidoria.ROBOS, (d.chave, dep.alvo)
             else:
                 assert dep.alvo in threema._CONTEXTOS, (d.chave, dep.alvo)
-        if d.gerenciado and d.onde_roda == "servidor" and d.chave != K.TABELA_PRECOS_TAREFA:
-            # Todo envio gerenciado do servidor sabe de onde vem a lista de hoje (menos a
-            # cobrança das Tarefas, M-220: nasceu no Cadastro e quem recebe vem da tarefa).
+        if d.chave in (K.TABELA_PRECOS_TAREFA, K.MARKETING_CONFERENCIA_TIKTOK):
+            # Nasceram no Cadastro: quem recebe a cobrança das Tarefas vem da tarefa (M-220), e a
+            # Conferência do TikTok fica sem ninguém até o dono escolher (M-435).
+            assert lg == cat.Legado(), d.chave
+        elif d.gerenciado and d.onde_roda == "servidor":
+            # Todo envio gerenciado do servidor sabe de onde vem a lista de hoje.
             assert lg.envs or lg.informar or lg.robo or lg.usuario_nome or lg.regra_status
 
 

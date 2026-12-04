@@ -327,6 +327,8 @@ async def gasto_da_conferencia(
     contas: dict[UUID, _ContaNoPeriodo] = {}
     for lista in contas_por_loja.values():
         for c in lista:
+            if c.plataforma == "tiktok":
+                continue  # o TikTok não entra no Faturamento (M-435)
             estados = plataformas.estados(c.plataforma)
             comps = tuple(k for k in COMPONENTES if _METRICA[k] not in estados)
             if comps:

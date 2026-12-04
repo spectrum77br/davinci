@@ -6,6 +6,7 @@
 
 `contas`: o perfil do AdsPower de cada conta (os dos pedidos) e o cadastro das contas do TikTok.
 Conta que não está na aba Contas da Tabela de Preços, ou sem cadastro na Conferência, só é avisada.
+No TikTok mostra também o número da loja da integração: o robô só grava se a página for dessa loja.
 
 `carga`: põe na fila uma leitura por conta e mês. Elas saem de noite, depois das diárias, mesmo com
 a chave CONFERENCIA_LEITURAS vazia. Rodar de novo não repete o que já foi lido; `--refazer` repete.
@@ -25,7 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import session_scope
 from app.deps.team_scope import _chave_da_conta
-from app.routers.marketing_conferencia import _conta_nova
+from app.routers.marketing_conferencia import _conta_nova, _ligacoes_de_contas
 from app.services.conferencia_shopee import leituras
 from app.services.conferencia_shopee.contas_tabela import contas_com_tabela
 
@@ -78,9 +79,10 @@ async def contas(session: AsyncSession) -> list[str]:
             elif conta is None and plataforma != "tiktok":
                 resultado = "SEM cadastro na Conferência (marcar a caixinha)"
             elif conta is None:
-                # Sem integração nem loja do Bling: o Faturamento não passa a somar o TikTok.
                 conta = _conta_nova(tabela)
                 conta.ativo, conta.adspower_user_id = True, perfil
+                for campo, valor in (await _ligacoes_de_contas(session, tabela)).items():
+                    setattr(conta, campo, valor)
                 session.add(conta)
                 resultado = f"cadastrada, perfil {perfil}"
             elif conta.adspower_user_id == perfil:
@@ -88,6 +90,9 @@ async def contas(session: AsyncSession) -> list[str]:
             else:
                 resultado = f"perfil {conta.adspower_user_id or 'vazio'} → {perfil}"
                 conta.adspower_user_id = perfil
+            if plataforma == "tiktok" and tabela is not None:
+                loja = await leituras.loja_da_conta(session, tabela)
+                resultado += f", loja {loja or 'SEM RESPOSTA do TikTok'}"
             feito.append(f"{plataforma} · {nome}: {resultado}")
     await session.flush()
     return feito

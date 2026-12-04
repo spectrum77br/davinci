@@ -151,8 +151,8 @@ def rel_servidor(plataforma: str, **kw) -> dict:
 
 
 def test_perfil_das_plataformas():
-    assert plataformas.PLATAFORMAS == ("shopee", "ml", "amazon")
-    assert plataformas.SERVIDOR == ("ml", "amazon")
+    assert plataformas.PLATAFORMAS == ("shopee", "ml", "amazon", "tiktok")
+    assert plataformas.SERVIDOR == ("ml", "amazon", "tiktok")
     assert plataformas.estados("shopee") == {}
     ml = plataformas.estados("ml")
     assert {k for k, v in ml.items() if v == "nao_coletado"} == {
@@ -163,13 +163,18 @@ def test_perfil_das_plataformas():
     amazon = plataformas.estados("amazon")
     # Desde a M-436 o Ads da Amazon tem número: só os afiliados e o saldo ficam de fora.
     assert set(amazon) == set(ml) and set(amazon.values()) == {"nao_se_aplica"}
+    # O TikTok (M-435) tem afiliados e Ads, como a Shopee; só o saldo não é lido.
+    assert plataformas.estados("tiktok") == {"saldo_ads": "nao_coletado"}
+    tiktok = {"plataforma": "tiktok", "semanas": [{"inicio": "2026-11-22", "fim": "2026-11-28"}]}
+    assert saida.titulo(tiktok) == "Conferência TikTok — 22/11 a 28/11/2026"
+    assert saida.nome_arquivo(tiktok, "xlsx") == "conferencia-tiktok-2026-11-22_2026-11-28.xlsx"
     # Toda chave de estado é uma métrica ou a linha sem métrica da planilha.
     for est in plataformas.ESTADOS.values():
         assert set(est) <= {*calculo.CHAVES, plataformas.IMPRESSOES_AFILIADOS}
         assert set(est.values()) <= set(plataformas.ESTADOS_VALIDOS)
     assert plataformas.valida(None) == "shopee" and plataformas.valida(" ML ") == "ml"
     with pytest.raises(ValueError):
-        plataformas.valida("tiktok")
+        plataformas.valida("magalu")
     assert plataformas.de({}) == "shopee" and plataformas.de({"plataforma": "xx"}) == "shopee"
 
 
@@ -439,7 +444,7 @@ async def test_uma_rodada_coletando_por_plataforma(db, dono):
         await fila.criar_execucao(db, "semanal", "agenda", None, AGORA, plataforma="amazon")
     await db.rollback()
     with pytest.raises(fila.FilaError, match="plataforma_invalida"):
-        await fila.criar_execucao(db, "semanal", "agenda", None, AGORA, plataforma="tiktok")
+        await fila.criar_execucao(db, "semanal", "agenda", None, AGORA, plataforma="magalu")
 
 
 async def test_lease_do_mac_so_shopee_e_o_do_servidor_so_ml_amazon(db, dono):

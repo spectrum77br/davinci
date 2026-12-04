@@ -320,6 +320,28 @@ loja para duas contas, deixa só na primeira da lista (a outra entra desativada,
 Código: `services/conferencia_shopee/plataformas.py` (o perfil de cada marketplace),
 `servidor.py` (o job), `coletores/` (a interface; um módulo por marketplace).
 
+**TikTok** (desde 04/12/2026, M-435): o mesmo relatório. Afiliados e Ads (GMV Max) não têm API: o robô
+do Mac lê o painel da loja no perfil do AdsPower de cada conta (`apps/executor/src/leitura_tiktok.ts`),
+31 dias até ontem, e o histórico guarda por dia. Vendas = pedidos do Bling, como nas outras.
+
+- **Agenda:** a hora está em `CONFERENCIA_LEITURAS` (`tiktok=15:15`), todo dia. Segunda e quarta nasce
+  também a rodada, e o Atualizar põe as duas. Nos outros dias é só a leitura: sem relatório e sem
+  Threema.
+- **A rodada espera a leitura** até 30 min antes do corte (17:00) e fecha com o que o histórico tem.
+  Semana com um dia sem leitura: "—", com o motivo nos avisos.
+- **Conta sem Ads no TikTok** (Jlas, Poofy): Ads "—" e coleta `ok`, com `sem_ads`. **Deslogada:** `erro`
+  "conta deslogada no perfil", até alguém entrar no perfil; o robô não digita senha.
+- **Ontem fica "—" nos afiliados:** o TikTok só fecha o dia no dia seguinte, e a leitura de amanhã traz.
+  Por isso a rodada `parcial` do Atualizar sai sem afiliados na semana em andamento, com o motivo.
+- **Página de outra loja:** a loja que a página abre tem de ser a da integração da conta (a API do TikTok
+  diz qual é). Se não for, a leitura é `erro` e nada é gravado. A loja já conferida fica em `dados.loja`.
+- **Ligar:** `python -m scripts.conferencia_leituras contas` cadastra as contas com perfil (ensaio; grava
+  com `--gravar`) e `… carga tiktok 2026-08-01 2026-11-30` lê o passado, de noite. Sem a hora na chave, o
+  Atualizar responde "ainda não tem leitura" e não cria rodada.
+- **Threema:** envio próprio, sem ninguém. Para alguém receber:
+  `python -m app.services.threema_envios semear --fatia F2 --chaves marketing.conferencia_tiktok --aplicar`
+  e escolher as pessoas em Cadastros › Envios Threema. O Faturamento não soma o TikTok.
+
 ### 9.1 Como cada número é lido (coletores do servidor)
 
 Tudo no servidor, sem AdsPower; nenhum número de `marketing_metrics` entra (o ML lá ficou zerado de

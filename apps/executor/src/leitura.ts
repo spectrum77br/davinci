@@ -28,6 +28,7 @@ import {
 } from "./conferencia";
 import { lerAmazon } from "./leitura_amazon";
 import { lerMl } from "./leitura_ml";
+import { lerTiktok } from "./leitura_tiktok";
 
 /** Uma leitura entregue por POST /agent/leituras/lease. */
 export interface JobLeitura {
@@ -69,6 +70,7 @@ export interface DiaLido {
 
 export interface DadosLeitura {
   sem_ads: boolean;
+  loja?: string;
   avisos: string[];
   dias: ({ dia: string } & DiaLido)[];
 }
@@ -82,6 +84,8 @@ export type ResultadoLeitura = ResultadoConferencia<DadosLeitura>;
  *  - Outro erro em `lerDia` → só aquele dia fica sem leitura.
  *  - Só uma parte do dia falhou → o bloco vai null e o motivo entra em `avisos` (`secao` faz isso).
  *  - `semAds` = a conta não tem Ads na plataforma: não é erro. Sem `lerDia`, não há o que ler.
+ *  - `loja` = o número da loja que a página abriu. O DaVinci recusa os dias se ela não for a da conta.
+ *  - `fim` roda depois do último dia: lança ali a Parada que só atingiu uma parte da leitura.
  *  - Chamar a página por `s.avaliar`; depois de navegar, `s.marcar()`.
  */
 export type Leitor = (
@@ -89,10 +93,10 @@ export type Leitor = (
   page: Page,
   s: Sessao,
   avisos: string[]
-) => Promise<{ semAds?: boolean; lerDia?: (dia: string) => Promise<DiaLido> }>;
+) => Promise<{ semAds?: boolean; loja?: string; lerDia?: (dia: string) => Promise<DiaLido>; fim?: () => void }>;
 
 /** Cada leitor mora em leitura_<plataforma>.ts, que importa daqui só tipos (`import type`). */
-export const LEITORES: Record<string, Leitor | undefined> = { amazon: lerAmazon, ml: lerMl };
+export const LEITORES: Record<string, Leitor | undefined> = { amazon: lerAmazon, ml: lerMl, tiktok: lerTiktok };
 
 const LIMITE_MS = 15 * 60_000; // uma conta
 // Logo depois de abrir o perfil o Chrome recusa a conexão por alguns segundos.
@@ -107,8 +111,9 @@ export async function lerNaPagina(ler: Leitor, job: JobLeitura, page: Page): Pro
   let falha: ReturnType<typeof falhaDe> | null = null;
   try {
     const s = new Sessao(page, LIMITE_MS);
-    const { semAds, lerDia } = await ler(job, page, s, dados.avisos);
+    const { semAds, loja, lerDia, fim } = await ler(job, page, s, dados.avisos);
     dados.sem_ads = semAds === true;
+    if (loja) dados.loja = loja;
     let seguidas = 0;
     for (let dia = job.ate; lerDia && dia >= job.de; dia = u.somarDias(dia, -1)) {
       s.conferirPrazo();
@@ -119,6 +124,7 @@ export async function lerNaPagina(ler: Leitor, job: JobLeitura, page: Page): Pro
         throw new Parada("parcial", `${seguidas} dias seguidos sem leitura — ${dados.avisos.at(-1)}`);
       }
     }
+    fim?.();
   } catch (e) {
     falha = falhaDe(e);
   }

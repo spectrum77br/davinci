@@ -1,4 +1,4 @@
-"""A coleta do SERVIDOR da Conferência — Mercado Livre e Amazon (07/10/2026).
+"""A coleta do SERVIDOR da Conferência — Mercado Livre e Amazon (07/10/2026) e TikTok (M-435).
 
 A Shopee passa loja por loja no executor do Mac (AdsPower). O ML e a Amazon
 passam AQUI, no worker, sem AdsPower: os números vêm dos pedidos do Bling no
@@ -164,7 +164,7 @@ async def _coletar_conta(
         async with session_scope() as s:
             numeros = await asyncio.wait_for(coletor(conta, semanas, session=s), timeout=limite_s)
     except coletores.ColetorError as e:
-        return "erro", e.mensagem, None
+        return e.status, e.mensagem, None
     except TimeoutError:
         return "erro", f"{ERRO_TEMPO} ({int(limite_s // 60)} min)", None
     except Exception as e:  # coletor com defeito: a loja vira erro, a rodada segue

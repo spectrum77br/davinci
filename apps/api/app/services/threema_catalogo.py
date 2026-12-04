@@ -19,7 +19,8 @@ São 60 envios (levantamento de 17–18/11/2026, `docs` da tarefa 16):
   pausado, e 72, o robô do Tuta fora do cron).
 
 Depois do levantamento: a cobrança da Tabela de Preços › Tarefas (M-220,
-01/12/2026), do servidor, que já nasce lendo o Cadastro (61 envios).
+01/12/2026), e a Conferência do TikTok (M-435, 04/12/2026), do servidor, que já nascem
+lendo o Cadastro (62 envios).
 
 As chaves são CONSTANTES (`K.LOGISTICA_VIGIA_AUTOMACAO`): um erro de digitação
 vira erro no import (AttributeError), nunca um KeyError engolido num aviso.
@@ -128,6 +129,7 @@ class K:
     MARKETING_CONFERENCIA_SHOPEE = "marketing.conferencia_shopee"
     MARKETING_CONFERENCIA_ML = "marketing.conferencia_ml"
     MARKETING_CONFERENCIA_AMAZON = "marketing.conferencia_amazon"
+    MARKETING_CONFERENCIA_TIKTOK = "marketing.conferencia_tiktok"
     PEDIDOS_CORRECAO_DIA_ENVIO = "pedidos.correcao_dia_envio"
     CONTROLE_ESTOQUE_HERMES_ESTOQUE_NEGATIVO = "controle_estoque.hermes_estoque_negativo"
     # Tabela de Preços (M-220, 01/12/2026)
@@ -589,6 +591,7 @@ def _demais() -> list[EnvioDef]:
         (K.MARKETING_CONFERENCIA_SHOPEE, "Shopee", "conferencia_shopee_threema"),
         (K.MARKETING_CONFERENCIA_ML, "Mercado Livre", "conferencia_ml_threema"),
         (K.MARKETING_CONFERENCIA_AMAZON, "Amazon", "conferencia_amazon_threema"),
+        (K.MARKETING_CONFERENCIA_TIKTOK, "TikTok", None),
     ):
         conferencia.append(
             E(
@@ -599,7 +602,11 @@ def _demais() -> list[EnvioDef]:
                 # Desligado, a rodada não é carimbada: religado em até 6 h
                 # (JANELA_REENVIO), o varredor ainda manda; depois disso, o
                 # aviso daquela rodada se perde.
-                L(informar=("conferencia_shopee",), grupo=G_CONFERENCIA, interruptor_env=env),
+                # O TikTok (M-435) nasce sem ninguém até o dono escolher: a lista das outras
+                # mandaria para quem recebe a Shopee.
+                L(informar=("conferencia_shopee",), grupo=G_CONFERENCIA, interruptor_env=env)
+                if env
+                else L(),
                 fatia="F2", leitura="informar:conferencia_shopee", migrado=True,
             )
         )

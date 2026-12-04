@@ -1,0 +1,27 @@
+{
+ "core_performance": [
+  {"time_descriptor":{"start_time":1795316400,"end_time":1795402800},"metrics":{"affiliate_gmv":{"amount":"6334.54"},"estimated_commission":{"amount":"262.14"},"average_order_value":{"amount":"2111.51"}}},
+  {"time_descriptor":{"start_time":1795402800,"end_time":1795489200},"metrics":{"affiliate_gmv":{"amount":"1611.57"},"estimated_commission":{"amount":"74.16"},"average_order_value":{"amount":"805.78"}}},
+  {"time_descriptor":{"start_time":1795489200,"end_time":1795575600},"metrics":{"affiliate_gmv":{"amount":"6751.76"},"estimated_commission":{"amount":"293.29"},"average_order_value":{"amount":"964.54"}}},
+  {"time_descriptor":{"start_time":1795575600,"end_time":1795662000},"metrics":{"affiliate_gmv":{"amount":"6391.23"},"estimated_commission":{"amount":"289.39"},"average_order_value":{"amount":"913.03"}}},
+  {"time_descriptor":{"start_time":1795662000,"end_time":1795748400},"metrics":{"affiliate_gmv":{"amount":"2160.3"},"estimated_commission":{"amount":"0"},"average_order_value":{"amount":"2160.3"}}},
+  {"time_descriptor":{"start_time":1795748400,"end_time":1795834800},"metrics":{"affiliate_gmv":{"amount":"17166.67"},"estimated_commission":{"amount":"574.05"},"average_order_value":{"amount":"1009.8"}}},
+  {"time_descriptor":{"start_time":1795834800,"end_time":1795921200},"metrics":{"affiliate_gmv":{"amount":"8529.49"},"estimated_commission":{"amount":"336.64"},"average_order_value":{"amount":"1066.19"}}}
+ ],
+ "trafego": {
+  "2026-11-22":[{"meta":{"channel_type":3},"stats":{"product_impression_pv":"55426","product_click_pv":"6889"}},{"meta":{"channel_type":4},"stats":{"product_impression_pv":"60203","product_click_pv":"2065"}},{"meta":{"channel_type":2},"stats":{"product_impression_pv":"32","product_click_pv":"1"}},{"meta":{"channel_type":1},"stats":{"product_impression_pv":"85","product_click_pv":"1"}}],
+  "2026-11-23":[{"meta":{"channel_type":4},"stats":{"product_impression_pv":"61237","product_click_pv":"1949"}},{"meta":{"channel_type":3},"stats":{"product_impression_pv":"41261","product_click_pv":"4894"}},{"meta":{"channel_type":2},"stats":{"product_impression_pv":"29","product_click_pv":"0"}},{"meta":{"channel_type":1},"stats":{"product_impression_pv":"34","product_click_pv":"0"}}],
+  "2026-11-24":[{"meta":{"channel_type":3},"stats":{"product_impression_pv":"54584","product_click_pv":"5421"}},{"meta":{"channel_type":4},"stats":{"product_impression_pv":"48244","product_click_pv":"1916"}},{"meta":{"channel_type":2},"stats":{"product_impression_pv":"47","product_click_pv":"0"}},{"meta":{"channel_type":1},"stats":{"product_impression_pv":"167","product_click_pv":"7"}}],
+  "2026-11-25":[{"meta":{"channel_type":3},"stats":{"product_impression_pv":"36219","product_click_pv":"4268"}},{"meta":{"channel_type":1},"stats":{"product_impression_pv":"77","product_click_pv":"1"}},{"meta":{"channel_type":2},"stats":{"product_impression_pv":"28","product_click_pv":"3"}},{"meta":{"channel_type":4},"stats":{"product_impression_pv":"55785","product_click_pv":"2420"}}],
+  "2026-11-26":[{"meta":{"channel_type":4},"stats":{"product_impression_pv":"49559","product_click_pv":"2046"}},{"meta":{"channel_type":3},"stats":{"product_impression_pv":"34862","product_click_pv":"3964"}},{"meta":{"channel_type":2},"stats":{"product_impression_pv":"35","product_click_pv":"4"}},{"meta":{"channel_type":1},"stats":{"product_impression_pv":"22","product_click_pv":"0"}}],
+  "2026-11-27":[{"meta":{"channel_type":3},"stats":{"product_impression_pv":"55276","product_click_pv":"5884"}},{"meta":{"channel_type":4},"stats":{"product_impression_pv":"48169","product_click_pv":"2137"}},{"meta":{"channel_type":1},"stats":{"product_impression_pv":"186","product_click_pv":"0"}},{"meta":{"channel_type":2},"stats":{"product_impression_pv":"15","product_click_pv":"1"}}],
+  "2026-11-28":[{"meta":{"channel_type":3},"stats":{"product_impression_pv":"61187","product_click_pv":"6790"}},{"meta":{"channel_type":4},"stats":{"product_impression_pv":"48142","product_click_pv":"2078"}},{"meta":{"channel_type":2},"stats":{"product_impression_pv":"26","product_click_pv":"2"}},{"meta":{"channel_type":1},"stats":{"product_impression_pv":"137","product_click_pv":"4"}}]
+ },
+ "ads": {"categories":["2026-11-08","2026-11-09","2026-11-10","2026-11-11","2026-11-12","2026-11-13","2026-11-14"],"series":[
+  {"name":"cost","data":["0.00","12.98","18.57","20.00","16.48","20.00","20.00"]},
+  {"name":"onsite_roi2_shopping_sku","data":["0","0","4","3","0","3","1"]},
+  {"name":"onsite_roi2_shopping_value","data":["0.00","0.00","0.00","0.00","0.00","0.00","17083.34"]},
+  {"name":"show_cnt","data":["0","517","1213","1493","1890","1752","2671"]},
+  {"name":"click_cnt","data":["0","31","86","103","124","98","106"]}
+ ]}
+}

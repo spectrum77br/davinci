@@ -7,7 +7,7 @@ O que fica travado:
     é a da tela do Faturamento, conta a conta; desmarcada fora da soma; centro sem pedido = 0, sem
     conta = fora; Shopee = erro;
   • a lista: só conta de Contas com tabela (a sem tabela continua no banco); sem cadastro vem com id
-    null e entra pelo POST, uma vez só; TikTok só para ver (409); 403 sem editar;
+    null e entra pelo POST, uma vez só; 403 sem editar;
   • a coleta: ML e Amazon só com tabela; Shopee, a lista inteira, como sempre.
 """
 
@@ -229,7 +229,7 @@ async def test_desmarcada_fora_da_soma_e_centro_sem_pedido_e_zero(db, admin):
 
 
 async def test_tiktok_soma_o_valor_pago_e_shopee_e_erro(db, admin):
-    await _loja(db, admin, "tiktok", "Mini", "Celular", bling="31", cadastro=False)
+    await _loja(db, admin, "tiktok", "Mini", "Celular", bling="31")
     await _pedido(db, 1, "31", "749.75", ("dg053.sp", "1901.00", 1))
     assert await _vendas(db, "tiktok") == {"Celular": Decimal("749.75")}
     with pytest.raises(ValueError, match="a venda da Shopee vem do robô do Mac"):
@@ -309,24 +309,22 @@ async def test_conta_sem_cadastro_entra_pelo_post_uma_vez_so(client, db, admin):
     assert (r.status_code, r.json()["detail"]["code"]) == (404, "conta_nao_encontrada")
 
 
-async def test_tiktok_so_para_ver(client, db, admin):
+async def test_tiktok_entra_como_as_outras(client, db, admin):
+    """M-435: o TikTok deixou de ser "só para ver"."""
     loja = await _loja(db, admin, "tiktok", "Mini", "Celular", bling="31", cadastro=False)
+    assert (await client.get(f"{API}/contas?plataforma=tiktok")).json() == []
+    r = await client.post(
+        f"{API}/contas", json={"plataforma": "tiktok", "store_info_id": str(loja.id)}
+    )
+    assert r.status_code == 200, r.text
     (conta,) = (await client.get(f"{API}/contas?plataforma=tiktok")).json()
     assert (conta["id"], conta["nome"], conta["ativo"], conta["centros_custo"]) == (
-        None,
+        r.json()["id"],
         "Mini",
         True,
         ["Celular"],
     )
-    r = await client.post(
-        f"{API}/contas", json={"plataforma": "tiktok", "store_info_id": str(loja.id)}
-    )
-    # Texto puro: a tela mostra o `detail` como vier.
-    assert (r.status_code, r.json()["detail"]) == (
-        409,
-        "O TikTok ainda não está liberado na Conferência",
-    )
-    assert (await client.get(f"{API}/execucoes?plataforma=tiktok")).status_code == 422
+    assert (await client.get(f"{API}/execucoes?plataforma=tiktok")).json() == []
 
 
 async def test_sem_permissao_de_editar_403(client, db, admin, make_user, auth_as):

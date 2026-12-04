@@ -33,7 +33,7 @@ from app.models import (
 )
 from app.models.pricing import CANAL_CATALOGO
 from app.services import faturamento_contas
-from app.services.conferencia_shopee import centros, plataformas
+from app.services.conferencia_shopee import centros
 
 # A plataforma da Conferência → como a aba Contas a chama.
 _EM_CONTAS = {
@@ -65,9 +65,7 @@ class ContaTabela:
 
     @property
     def marcada(self) -> bool:
-        """A caixinha "Conferência". O TikTok ainda não tem cadastro no banco: todas contam."""
-        if self.plataforma not in plataformas.PLATAFORMAS:
-            return True
+        """A caixinha "Conferência"."""
         return self.conta is not None and self.conta.ativo
 
 

@@ -5,8 +5,8 @@ contas, trava e prazos), só que o Tipo sai sozinho (`tipo_do_clique`). No Geral
 cada plataforma tem o seu commit: a que já está coletando, ou a que deu erro,
 não segura as outras.
 
-Quem tem leitura é a lista de `plataformas.PLATAFORMAS`: o TikTok responde
-`sem_leitura` até entrar nela, sem mudar nada aqui.
+O TikTok responde `sem_leitura`, sem criar rodada, enquanto a leitura dele não
+tem hora em CONFERENCIA_LEITURAS.
 """
 
 from __future__ import annotations
@@ -81,8 +81,6 @@ async def _atualizar_uma(
     session: AsyncSession, plataforma: str, criado_por: str | None, agora: datetime
 ) -> dict[str, Any]:
     artigo, nome = NOMES[plataforma]
-    if plataforma not in plataformas.PLATAFORMAS:
-        return _linha(plataforma, "sem_leitura", f"{artigo.upper()} {nome} ainda não tem leitura.")
     try:
         tipo = await tipo_do_clique(session, plataforma, agora)
         ex = await fila.criar_execucao(
@@ -98,6 +96,10 @@ async def _atualizar_uma(
                 "ja_atualizando",
                 f"{artigo.upper()} {nome} já está atualizando.",
                 andando,
+            )
+        if e.code == "conferencia_sem_leitura":
+            return _linha(
+                plataforma, "sem_leitura", f"{artigo.upper()} {nome} ainda não tem leitura."
             )
         # conferencia_sem_contas: a outra recusa possível aqui.
         return _linha(

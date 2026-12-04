@@ -38,6 +38,8 @@ semente pôs o mesmo grupo nos três). O título diz a plataforma
 (`&conf=ml`) e métrica com estado sai com o texto do estado ("invest.
 aguardando acesso") em vez de "—". Com UMA das partes do investimento sem
 número (ML: afiliados não coletados), a linha diz que o número é só do Ads.
+
+TikTok (M-435, 04/12/2026): sem chave no .env e sem ninguém até o dono escolher.
 """
 
 from __future__ import annotations
@@ -75,6 +77,7 @@ CHAVE_ENVIO = {
     "shopee": K.MARKETING_CONFERENCIA_SHOPEE,
     "ml": K.MARKETING_CONFERENCIA_ML,
     "amazon": K.MARKETING_CONFERENCIA_AMAZON,
+    "tiktok": K.MARKETING_CONFERENCIA_TIKTOK,
 }
 DESLIGADO = "aviso no Threema desligado"
 

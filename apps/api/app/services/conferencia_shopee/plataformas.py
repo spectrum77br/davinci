@@ -1,4 +1,4 @@
-"""O perfil de cada plataforma da Conferência: Shopee, Mercado Livre e Amazon.
+"""O perfil de cada plataforma da Conferência: Shopee, Mercado Livre, Amazon e TikTok.
 
 Decisões do dono (07/10/2026): o MESMO relatório (planilha Mala · Celular ·
 Eletro · Geral, mesmas semanas, mesmas regras) para as três, um por
@@ -6,8 +6,8 @@ marketplace. O que muda de uma para outra mora aqui — nada de `if plataforma`
 espalhado pelo cálculo e pelos arquivos:
 
   • rótulo ("Mercado Livre") e o pedaço do nome do arquivo;
-  • quem coleta: o executor do Mac (Shopee, pelo AdsPower) ou o servidor (ML
-    e Amazon, no worker — coletores/);
+  • quem coleta: o executor do Mac (Shopee, pelo AdsPower) ou o servidor (ML,
+    Amazon e TikTok, no worker — coletores/);
   • ESTADOS: células que não têm número por um motivo CONHECIDO, diferente do
     "—" (que quer dizer "a coleta falhou / não veio"):
       - `nao_coletado`      — existe, mas esta versão ainda não lê (afiliados do
@@ -33,15 +33,15 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-PLATAFORMAS = ("shopee", "ml", "amazon")
+PLATAFORMAS = ("shopee", "ml", "amazon", "tiktok")
 PADRAO = "shopee"
 # Coletadas no worker (coletores/); a Shopee é do executor do Mac.
-SERVIDOR = ("ml", "amazon")
+SERVIDOR = ("ml", "amazon", "tiktok")
 
-ROTULO = {"shopee": "Shopee", "ml": "Mercado Livre", "amazon": "Amazon"}
+ROTULO = {"shopee": "Shopee", "ml": "Mercado Livre", "amazon": "Amazon", "tiktok": "TikTok"}
 # conferencia-<slug>-<S1.inicio>_<S1.fim>.<ext> (o mesmo em lib/conferencia.ts;
 # casos em apps/web/tests/conferencia-arredondamento.json → "nomes_arquivo").
-SLUG_ARQUIVO = {"shopee": "shopee", "ml": "ml", "amazon": "amazon"}
+SLUG_ARQUIVO = {"shopee": "shopee", "ml": "ml", "amazon": "amazon", "tiktok": "tiktok"}
 
 NAO_COLETADO = "nao_coletado"
 NAO_SE_APLICA = "nao_se_aplica"
@@ -76,6 +76,7 @@ ESTADOS: dict[str, dict[str, str]] = {
         **dict.fromkeys(_AFILIADOS, NAO_SE_APLICA),
         "saldo_ads": NAO_SE_APLICA,
     },
+    "tiktok": {"saldo_ads": NAO_COLETADO},
 }
 
 # Seções do ColetaDados que a coleta do servidor tem de trazer em toda semana;
@@ -84,6 +85,7 @@ SECOES_ESPERADAS: dict[str, tuple[str, ...]] = {
     "shopee": ("afiliados", "ads", "vendas"),
     "ml": ("vendas", "ads"),
     "amazon": ("vendas", "ads"),
+    "tiktok": ("vendas", "afiliados", "ads"),
 }
 
 _NOTA_VENDAS_BLING = (
@@ -135,6 +137,20 @@ NOTAS: dict[str, tuple[str, ...]] = {
         _NOTA_PCT,
         _NOTA_ELETRO_SKU + " No Ads, o SKU é o do anúncio; anúncio sem SKU fica em Celular.",
         "Saldo Ads: não existe na Amazon (os anúncios são cobrados depois).",
+    ),
+    "tiktok": (
+        "Fonte: pedidos do Bling no DaVinci (Vendas) e o painel da loja no TikTok (Afiliados e "
+        "Ads), lido todo dia pelo robô do Mac no perfil de cada conta.",
+        _NOTA_VENDAS_BLING,
+        "Afiliados: a venda (com frete e com o que depois foi cancelado) e a comissão estimada. "
+        "A comissão não vem por categoria: se divide pela venda. Categoria que não é da conta "
+        "fica fora. Pedidos = venda ÷ ticket médio.",
+        "Ads: GMV Max. Semana com um dia sem leitura fica \"—\".",
+        _NOTA_PCT,
+        "Eletro: nas Vendas, pelo SKU de cada item; nos Afiliados, pela categoria do TikTok. O "
+        "Ads e as impressões, cliques e pedidos de afiliado só existem por conta: ficam inteiros "
+        "em Celular.",
+        "Saldo Ads: não é lido no TikTok.",
     ),
 }
 

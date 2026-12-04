@@ -3931,8 +3931,8 @@ async def conferencia_amazon_agenda(ctx: dict) -> None:
 
 
 async def conferencia_coletar_servidor(ctx: dict, execucao_id: str) -> dict:
-    """Conferência ML/Amazon: coleta as lojas que sobraram na fila da rodada, uma a uma, e fecha
-    o relatório (services/conferencia_shopee/servidor.py). Enfileirado pela criação (agenda ou
+    """Conferência ML/Amazon/TikTok: coleta as lojas que sobraram na fila da rodada, uma a uma, e
+    fecha o relatório (services/conferencia_shopee/servidor.py). Enfileirado pela criação (agenda ou
     "Gerar agora") e, se a rodada parou, pelo varredor. Rodar duas vezes não duplica nada."""
     from app.services.conferencia_shopee import servidor
 
@@ -3940,8 +3940,9 @@ async def conferencia_coletar_servidor(ctx: dict, execucao_id: str) -> dict:
 
 
 async def conferencia_leituras_agenda(ctx: dict) -> None:
-    """Conferência: de 10 em 10 min, abre as leituras do robô do Mac cuja hora chegou
-    (services/conferencia_shopee/leituras.py; chave CONFERENCIA_LEITURAS, vazia = nada)."""
+    """Conferência: de 10 em 10 min, abre as leituras do robô do Mac cuja hora chegou e, segunda e
+    quarta, a rodada do TikTok (services/conferencia_shopee/leituras.py; chave
+    CONFERENCIA_LEITURAS, vazia = nada)."""
     if not (_settings.enable_marketing and _settings.conferencia_leituras):
         return
     from app.services.conferencia_shopee import leituras

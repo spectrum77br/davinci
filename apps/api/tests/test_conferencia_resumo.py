@@ -850,7 +850,7 @@ async def test_centro_novo(client, db, admin):
 
 
 async def test_tiktok_tudo_null(client, db, admin):
-    await _loja(db, admin, "tiktok", "Mini", "Celular", cadastro=False)
+    await _loja(db, admin, "tiktok", "Mini", "Celular", bling="T1")
     for modo in resumo.MODOS:
         r = await client.get(f"{API}/resumo", params={"plataforma": "tiktok", "modo": modo})
         assert r.status_code == 200

@@ -30,10 +30,10 @@ Tela (Marketing ver/editar):
                                             uma conta do ML/Amazon
 
 A lista (M-423, 04/12/2026) = as contas com tabela na aba Contas da Tabela de
-Preços (contas_tabela.py), com o TikTok só para ver; na Shopee fica também a
-conta que não casou com Contas, porque o robô do Mac segue coletando todas.
+Preços (contas_tabela.py); na Shopee fica também a conta que não casou com
+Contas, porque o robô do Mac segue coletando todas.
 
-`plataforma` = shopee (padrão) | ml | amazon. ML e Amazon são coletados pelo
+`plataforma` = shopee (padrão) | ml | amazon | tiktok. As três últimas são do
 SERVIDOR (services/conferencia_shopee/servidor.py): "Gerar agora" cria a
 rodada e enfileira o job no worker. O executor do Mac (/agent/*) só recebe
 coleta da Shopee.
@@ -102,6 +102,7 @@ MAX_CORPO = 3 * 1024 * 1024
 _STATUS_HTTP = {
     "conferencia_em_andamento": 409,
     "conferencia_sem_contas": 409,
+    "conferencia_sem_leitura": 409,
     "conferencia_nao_pronta": 409,
     "conferencia_nao_coletando": 409,
     "coleta_ja_concluida": 409,
@@ -112,9 +113,7 @@ _STATUS_HTTP = {
     "status_invalido": 422,
 }
 
-Plataforma = Literal["shopee", "ml", "amazon"]
-# A lista de contas tem também o TikTok, só para ver: sem cadastro no banco.
-PlataformaContas = Plataforma | Literal["tiktok"]
+Plataforma = Literal["shopee", "ml", "amazon", "tiktok"]
 
 _ARQUIVOS: dict[str, tuple[str, str]] = {
     # fmt → (extensão, media type)
@@ -383,7 +382,7 @@ async def _detalhe(session: AsyncSession, ex: ConferenciaShopeeExecucao) -> dict
 async def ver_resumo(
     session: Annotated[AsyncSession, Depends(get_session)],
     _u: Annotated[User, Depends(_ver)],
-    plataforma: PlataformaContas = "shopee",
+    plataforma: Plataforma = "shopee",
     modo: Literal["diario", "semanal", "quinzenal", "mensal"] = "semanal",
     centros: str | None = None,
 ) -> dict[str, Any]:
@@ -478,8 +477,7 @@ async def criar_execucao(
 
 
 class AtualizarIn(BaseModel):
-    # O menu da tela, não o `Plataforma` das rodadas: tem o Geral, e o TikTok
-    # antes de ter leitura.
+    # O menu da tela, não o `Plataforma` das rodadas: tem o Geral.
     plataforma: Literal["amazon", "geral", "ml", "shopee", "tiktok"]
 
 
@@ -665,13 +663,13 @@ async def _ligacoes_de_contas(session: AsyncSession, tabela: ContaTabela | None)
 async def listar_contas(
     session: Annotated[AsyncSession, Depends(get_session)],
     _u: Annotated[User, Depends(_ver)],
-    plataforma: PlataformaContas = "shopee",
+    plataforma: Plataforma = "shopee",
     sem_cadastro: bool = False,
 ) -> list[dict]:
     """As contas com tabela na aba Contas. Com `?sem_cadastro=true` vêm também,
     no fim, as que ainda não têm cadastro aqui: `id` null (marcar = POST
     /contas). A tela de hoje não pede, porque guarda cada linha pelo id; a nova
-    (M-431) tem de pedir. No TikTok ninguém tem cadastro: vêm sempre."""
+    (M-431) tem de pedir."""
     tabelas = await contas_com_tabela(session, plataforma)
     por_conta = {t.conta.id: t for t in tabelas if t.conta is not None}
     linhas = (
@@ -690,7 +688,7 @@ async def listar_contas(
     ] + [
         _conta_out(_conta_nova(t), None, t, None)
         for t in tabelas
-        if t.conta is None and (sem_cadastro or plataforma == "tiktok")
+        if sem_cadastro and t.conta is None
     ]
 
 
@@ -698,7 +696,7 @@ async def listar_contas(
 async def listar_integracoes(
     session: Annotated[AsyncSession, Depends(get_session)],
     _u: Annotated[User, Depends(_ver)],
-    plataforma: Literal["ml", "amazon"] = "ml",
+    plataforma: Literal["ml", "amazon", "tiktok"] = "ml",
 ) -> list[dict]:
     """As integrações do DaVinci da plataforma, para ligar uma conta do
     ML/Amazon (`integration_id` no PUT). Arquivadas vêm marcadas, no fim."""
@@ -751,7 +749,7 @@ class ContaIn(BaseModel):
 
 
 class ContaNovaIn(BaseModel):
-    plataforma: PlataformaContas
+    plataforma: Plataforma
     # A "Conta no DaVinci": a loja, como veio na lista.
     store_info_id: UUID
 
@@ -765,8 +763,6 @@ async def criar_conta(
     """Põe na conferência uma conta da aba Contas que ainda não tem cadastro
     aqui. Clicar duas vezes (ou duas pessoas juntas) não cria outra: a que já
     existe só é marcada."""
-    if body.plataforma not in plataformas.PLATAFORMAS:
-        raise HTTPException(409, detail="O TikTok ainda não está liberado na Conferência")
     await session.execute(
         text("SELECT pg_advisory_xact_lock(hashtext(:k))"),
         {"k": f"conferencia_conta:{body.plataforma}"},

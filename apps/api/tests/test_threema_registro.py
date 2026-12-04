@@ -654,7 +654,7 @@ def test_todo_envio_gerenciado_do_servidor_tem_marca():
     usadas |= set(threema_aviso.CHAVE_ENVIO.values())
     usadas |= {c for r in ouvidoria.ROBOS if (c := chave_ouvidoria(r))}
     gerenciados = {d.chave for d in CATALOGO.values() if d.onde_roda == "servidor" and d.gerenciado}
-    assert len(gerenciados) == 48  # 47 + a cobrança das Tarefas (M-220)
+    assert len(gerenciados) == 49  # 47 + Tarefas (M-220) + Conferência do TikTok (M-435)
     assert gerenciados - usadas == set()
     # e nenhuma marca usa envio do Mac, externo ou informativo
     assert usadas - gerenciados == set()

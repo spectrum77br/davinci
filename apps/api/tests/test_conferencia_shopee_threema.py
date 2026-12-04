@@ -497,11 +497,12 @@ async def test_ml_e_amazon_tem_a_chave_propria_do_threema(db, enviados, _config)
     r = await ta.enviar_pendentes(db, AGORA)
     await db.commit()
     assert [x["execucao"] for x in r] == [str(shopee.id)]
-    assert await ta.plataformas_ligadas() == ["shopee"]
+    # O do TikTok não tem chave no .env: ligado, e sem ninguém (teste de baixo).
+    assert await ta.plataformas_ligadas() == ["shopee", "tiktok"]
     # Só a do ML ligada: vai só a do ML.
     _config("conferencia_shopee_threema", False)
     _config("conferencia_ml_threema", True)
-    assert await ta.plataformas_ligadas() == ["ml"]
+    assert await ta.plataformas_ligadas() == ["ml", "tiktok"]
     assert (await ta.enviar_pendente(db, amazon, AGORA))["motivo"] == (
         "aviso no Threema desligado"
     )
@@ -519,6 +520,20 @@ async def test_ml_e_amazon_tem_a_chave_propria_do_threema(db, enviados, _config)
     await db.refresh(recente)
     assert recente.threema_enviado_em is not None
     assert enviados[-1][0].startswith("📊 Conferência Amazon")
+
+
+async def test_tiktok_fica_pronto_e_nao_manda_para_ninguem(db, enviados):
+    """M-435: quem recebe a Shopee não recebe o TikTok; o dono escolhe em Envios Threema."""
+    await _cadastro(db)
+    tiktok = await _pronta(db, plataforma="tiktok", finalizado=datetime.now(UTC))
+    assert await ta.enviar_pendente(db, tiktok, AGORA) == {
+        "enviado": False,
+        "motivo": "ninguém cadastrado",
+    }
+    await db.commit()
+    await worker.conferencia_shopee_varrer({})
+    await db.refresh(tiktok)
+    assert enviados == [] and tiktok.threema_enviado_em is None
 
 
 async def test_varrer_sem_a_chave_do_threema_nao_manda(db, enviados, _config):

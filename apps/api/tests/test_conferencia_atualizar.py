@@ -3,9 +3,9 @@
 O que fica travado: cada plataforma põe só a SUA rodada, com o Tipo decidido
 sozinho (semanal sem a semana fechada pronta ou num domingo; parcial depois);
 já coletando, sem leitura e erro respondem 200 com a mensagem pronta; no Geral
-uma não segura a outra; o TikTok não grava nada até entrar na lista de
-plataformas; a Amazon só põe a rodada (sem mexer no Ads); as permissões; a
-agenda e o "Gerar agora" como antes.
+uma não segura a outra; o TikTok não grava nada com a leitura desligada e, com
+ela ligada, põe também a leitura do robô do Mac; a Amazon só põe a rodada (sem
+mexer no Ads); as permissões; a agenda e o "Gerar agora" como antes.
 
 O aviso no Threema uma vez por rodada está em test_conferencia_shopee_threema.
 """
@@ -20,7 +20,9 @@ import pytest
 from sqlalchemy import func, select
 
 from app import worker, worker_pool
+from app.config import get_settings
 from app.models import (
+    ConferenciaShopeeColeta,
     ConferenciaShopeeExecucao,
     MarketingMetric,
     User,
@@ -28,7 +30,7 @@ from app.models import (
     UserStatus,
 )
 from app.routers import marketing_conferencia as mc
-from app.services.conferencia_shopee import atualizar, fila, periodos, plataformas, servidor
+from app.services.conferencia_shopee import atualizar, fila, periodos, servidor
 from tests.test_conferencia_plataformas import contas_servidor
 from tests.test_conferencia_shopee_fila import coletas_de, semear_contas
 
@@ -84,7 +86,7 @@ async def editor(make_user, auth_as) -> User:
 
 @pytest.fixture
 async def contas(db) -> None:
-    """Conta ativa nas três plataformas que têm leitura."""
+    """Conta ativa em três plataformas; o TikTok fica sem nenhuma."""
     dono = User(
         open_id="email:conf-atualizar@davinci-test.com",
         email="conf-atualizar@davinci-test.com",
@@ -174,25 +176,50 @@ async def test_amazon_nao_grava_ads(client, db, contas, editor):
 
 
 async def test_tiktok_sem_leitura_nao_grava_nada(client, db, contas, editor, jobs):
-    assert await _clicar(client, "tiktok") == [
-        {
-            "plataforma": "tiktok",
-            "situacao": "sem_leitura",
-            "execucao_id": None,
-            "mensagem": "O TikTok ainda não tem leitura.",
-        }
-    ]
-    assert await _rodadas(db) == [] and jobs == []
+    """Com as contas cadastradas ou não: sem a hora da leitura no .env, a rodada nasceria vazia."""
+    for com_contas in (False, True):
+        if com_contas:
+            await contas_servidor(db, editor, "tiktok")
+        assert await _clicar(client, "tiktok") == [
+            {
+                "plataforma": "tiktok",
+                "situacao": "sem_leitura",
+                "execucao_id": None,
+                "mensagem": "O TikTok ainda não tem leitura.",
+            }
+        ]
+        r = await client.post(f"{API}/execucoes", json={"tipo": "semanal", "plataforma": "tiktok"})
+        assert (r.status_code, r.json()["detail"]["code"]) == (409, "conferencia_sem_leitura")
+        assert await _rodadas(db) == [] and jobs == []
 
 
-async def test_tiktok_segue_a_lista_de_plataformas(client, db, contas, editor, monkeypatch):
-    """Entrou na lista: passa a ir para a fila (aqui só falta a conta dele)."""
-    monkeypatch.setattr(plataformas, "PLATAFORMAS", (*plataformas.PLATAFORMAS, "tiktok"))
+async def test_tiktok_poe_a_rodada_e_a_leitura_do_robo(
+    client, db, contas, editor, jobs, monkeypatch
+):
+    """M-435: a rodada espera a leitura que nasceu com ela, dos 31 dias até ontem."""
+    monkeypatch.setattr(get_settings(), "conferencia_leituras", "tiktok=15:15")
     (linha,) = await _clicar(client, "tiktok")
     assert (linha["situacao"], linha["mensagem"]) == (
         "erro",
         "O TikTok não tem conta ativa na Conferência.",
     )
+    await contas_servidor(db, editor, "tiktok")
+    (linha,) = await _clicar(client, "tiktok")
+    (ex,) = await _rodadas(db)
+    assert (linha["situacao"], linha["mensagem"], linha["execucao_id"]) == (
+        "iniciada",
+        "Atualização do TikTok iniciada.",
+        str(ex.id),
+    )
+    assert jobs == [(servidor.JOB, str(ex.id))]
+    c = ConferenciaShopeeColeta
+    lidas = (await db.execute(select(c).where(c.leitura == "diaria").order_by(c.nome))).scalars()
+    assert [(x.nome, x.de, x.ate) for x in lidas] == [
+        ("KFA", date(2026, 11, 3), date(2026, 12, 3)),
+        ("Kia", date(2026, 11, 3), date(2026, 12, 3)),
+    ]
+    # Uma rodada do TikTok por vez.
+    assert (await _clicar(client, "tiktok"))[0]["situacao"] == "ja_atualizando"
 
 
 async def test_plataforma_desconhecida_422(client, db, editor):

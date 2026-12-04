@@ -250,13 +250,14 @@ async def test_ativo_nulo_segue_a_chave_do_env_e_o_cadastro_vence(db, monkeypatc
     await semeado(db, ML, joana)  # ativo NULL: a chave CONFERENCIA_ML_THREEMA (desligada)
     ex = await _pronta(db, plataforma="ml")
     assert (await ta.enviar_pendente(db, ex, AGORA))["motivo"] == "aviso no Threema desligado"
-    assert not await ta.ligado("ml") and await ta.plataformas_ligadas() == ["shopee"]
+    # o TikTok (M-435) não tem chave no .env: ligado, e sem ninguém até o dono escolher
+    assert not await ta.ligado("ml") and await ta.plataformas_ligadas() == ["shopee", "tiktok"]
     _liga_env(monkeypatch, "conferencia_ml_threema", True)
-    assert await ta.plataformas_ligadas() == ["shopee", "ml"]
+    assert await ta.plataformas_ligadas() == ["shopee", "ml", "tiktok"]
     # a chave da Shopee desligada no .env, mas ligada no Cadastro: vale o Cadastro
     _liga_env(monkeypatch, "conferencia_shopee_threema", False)
     await semeado(db, SHOPEE, joana, ativo=True)
-    assert await ta.plataformas_ligadas() == ["shopee", "ml"]
+    assert await ta.plataformas_ligadas() == ["shopee", "ml", "tiktok"]
     r = await ta.enviar_pendente(db, ex, AGORA)
     assert r["enviado"] is True
     assert _envios() == [(ML, "cadastro", "chamados", ["TSTJ0006"])]
@@ -340,10 +341,11 @@ async def test_portao_do_varredor_e_o_ativo_dos_tres_envios(db, monkeypatch):
     monkeypatch.setattr(ta, "enviar_pendentes", _conta)
     agora = datetime.now(UTC)
     ex_ml = await _pronta(db, plataforma="ml", finalizado=agora - timedelta(minutes=20))
-    # os três desligados (Shopee no Cadastro; ML e Amazon pela chave do .env):
+    # todos desligados (Shopee e TikTok no Cadastro; ML e Amazon pela chave do .env):
     # o varredor nem procura aviso pendente
     await semeado(db, SHOPEE, joana, ativo=False)
     await semeado(db, ML, joana)
+    await semeado(db, K.MARKETING_CONFERENCIA_TIKTOK, joana, ativo=False)
     await worker.conferencia_shopee_varrer({})
     assert chamadas == [] and _Fake.envios == []
     # o ML ligado SÓ no Cadastro (a chave do .env segue desligada): o varredor

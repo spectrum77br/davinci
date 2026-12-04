@@ -166,15 +166,22 @@ async def criar_execucao(
     `conferencia_em_andamento` se outra da MESMA plataforma ainda coleta (a
     trava de transação, uma por plataforma, impede dois cliques simultâneos
     de criarem duas); `conferencia_sem_contas` se nenhuma loja dela está
-    ativa. As semanas e os prazos são os mesmos para as três plataformas.
+    ativa; `conferencia_sem_leitura` se a leitura do TikTok está desligada. As
+    semanas e os prazos são os mesmos para todas as plataformas.
 
     `plano`: o da leitura só dos dias (por_dia.py) no lugar do da rodada."""
+    # Import tardio: leituras usa a fila.
+    from app.services.conferencia_shopee import leituras
+
     if tipo not in periodos.TIPOS:
         raise FilaError("tipo_invalido")
     if origem not in CONFERENCIA_ORIGENS:
         raise FilaError("origem_invalida")
     if plataforma not in plataformas.PLATAFORMAS:
         raise FilaError("plataforma_invalida")
+    # A rodada do TikTok só tem o que o robô do Mac lê: com ele desligado, nasceria vazia.
+    if plataforma == "tiktok" and plataforma not in leituras.horas():
+        raise FilaError("conferencia_sem_leitura")
     await session.execute(
         text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"{_TRAVA_CRIAR}:{plataforma}"}
     )
@@ -250,9 +257,7 @@ async def criar_execucao(
         contas=len(ordenadas),
     )
     if origem == "manual":
-        # O Atualizar também pede a leitura do robô do Mac. Import tardio: leituras usa a fila.
-        from app.services.conferencia_shopee import leituras
-
+        # O Atualizar também pede a leitura do robô do Mac.
         await leituras.abrir(session, plataforma, agora)
     return execucao
 

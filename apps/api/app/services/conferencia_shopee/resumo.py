@@ -602,7 +602,7 @@ async def montar(
     anterior, ultimo = (p.rotulo.replace(" a ", "–") for p in periodos[-2:])
     return {
         "plataforma": plataforma,
-        "plataforma_nome": {**plataformas.ROTULO, "tiktok": "TikTok"}[plataforma],
+        "plataforma_nome": plataformas.ROTULO[plataforma],
         "modo": modo,
         "modo_nome": MODOS[modo],
         "atualizado_em": atualizado_em.isoformat() if atualizado_em else None,

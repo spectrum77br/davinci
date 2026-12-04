@@ -272,8 +272,11 @@ _ANTES_DA_F4 = {
     K.LOGISTICA_MENSAGEM_REGRA: lambda db: P(get_settings().threema_recipients),
 }
 # A cobrança das Tarefas da Tabela de Preços (M-220) nasceu no Cadastro: não tem lista de
-# antes (quem recebe vem da tarefa, por `forcar_para`).
-_NASCEU_NO_CADASTRO = {K.TABELA_PRECOS_TAREFA: lambda db: []}
+# antes (quem recebe vem da tarefa, por `forcar_para`). A Conferência do TikTok (M-435)
+# também: fica sem ninguém até o dono escolher.
+_NASCEU_NO_CADASTRO = dict.fromkeys(
+    (K.TABELA_PRECOS_TAREFA, K.MARKETING_CONFERENCIA_TIKTOK), lambda db: []
+)
 _ANTES = {**_ANTES_DA_F1, **_ANTES_DA_F2, **_ANTES_DA_F3, **_ANTES_DA_F4, **_NASCEU_NO_CADASTRO}
 
 
@@ -314,6 +317,8 @@ async def _ativo_hoje(chave: str, db) -> bool:
         # margem_auto_hold._alertar_margem_alta antes da F3/C10b: a caixinha
         robo = await db.get(OuvidoriaRobo, "vigia_margem")
         return bool(ouvidoria.config_do_robo(robo, "vigia_margem").get("avisar_margem_alta", False))
+    if chave in _NASCEU_NO_CADASTRO:
+        return True
     if chave in threema_aviso.CHAVE_ENVIO.values():
         return _conferencia_ligada_antes_da_f2(chave)
     return True
@@ -323,12 +328,12 @@ GERENCIADOS = sorted(d.chave for d in ENVIOS if d.onde_roda == "servidor" and d.
 
 
 def test_a_paridade_cobre_todos_os_envios_gerenciados_do_servidor():
-    assert len(GERENCIADOS) == 48  # 47 + a cobrança das Tarefas (M-220)
+    assert len(GERENCIADOS) == 49  # 47 + Tarefas (M-220) + Conferência do TikTok (M-435)
     robos = {chave_ouvidoria(r) for r in ouvidoria.ROBOS} - {None}
     assert robos <= set(GERENCIADOS)
     # tudo que não é Ouvidoria tem o "hoje" na tabela de _hoje (KeyError lá)
     fora_da_ouvidoria = [c for c in GERENCIADOS if not c.startswith("ouvidoria.")]
-    assert len(fora_da_ouvidoria) == 48 - len(robos)
+    assert len(fora_da_ouvidoria) == 49 - len(robos)
 
 
 @pytest.mark.asyncio
