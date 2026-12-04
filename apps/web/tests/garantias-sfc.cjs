@@ -285,9 +285,8 @@ const mesmoPy = (a, b, msg) => {
   assert.deepEqual(L.barraPrazo({ fim: '2027-01-07', dias_total: 92, dias_restantes: 0, coberto_hoje: false }), { pct: 0, texto: 'terminou em 07/01/2027', nivel: 'acabou' })
   assert.match(L.barraPrazo(null).texto, /aguardando/)
 
-  // As classes de cor ficam nos componentes: o Tailwind não lê lib/ (o tema escuro sumia).
+  // As classes de cor ficam nos componentes (o Tailwind só passou a ler lib/ em 11/11/2026).
   assert.ok(!/(bg|text|border)-(emerald|amber|sky|red)-\d/.test(ler('../lib/garantias.ts')), 'nenhuma classe de cor em lib/')
-  assert.ok(!/['"]\.\/lib\//.test(ler('../tailwind.config.ts')), '(lib/ fora do content do Tailwind — por isso as cores ficam nos componentes)')
   for (const c of ['GarantiaStatus', 'GarantiaCobertura']) assert.match(ler(`../components/${c}.vue`), /dark:bg-emerald-500\/15/, `${c}: cor do tema escuro`)
   assert.match(ler('../components/GarantiaStatus.vue'), /sem_prazo: '[^']*dark:bg-orange-500\/15/, 'o "Prazo não cadastrado" com a cor do tema escuro')
   assert.match(ler('../components/GarantiaStatus.vue'), /sem_garantia: '[^']*dark:bg-slate-500\/15/, 'o "Sem garantia" com a cor do tema escuro')
