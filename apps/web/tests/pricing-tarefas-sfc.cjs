@@ -14,6 +14,9 @@
 // só (as props de antes) a tela é a de antes — o caso de todos está no fim.
 // M-478 (04/12/2026): arrastar a linha no Layout muda a ordem das colunas, com a peça comum de
 // verdade (composables/useOrdemColunas.ts; as regras dela em ordem-colunas.cjs).
+// M-502 (05/12/2026): a tarefa tem um ou mais centros de custo (segment_ids, M-501): o menu de
+// caixinhas na célula Centro de custo, plataformas e contas da soma dos centros, o menu Contas
+// separado por centro, uma leitura só da lista e o filtro por algum centro — casos (a)–(h) no fim.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -76,7 +79,10 @@ const NOMES = [
   'escolherSemanal', 'escolherDia',
   // 04/12/2026: todos os departamentos
   'deptos', 'variosDeptos', 'deptosDesmarcados', 'rotuloFiltroDeptos', 'nomeDoDepto', 'deptoPorChave', 'opcoesPorDepto',
-  'opcoesDe', 'escolherDepartamentoDaNova', 'deptoInicialDaNova',
+  'opcoesDe',
+  // M-502: um ou mais centros de custo por tarefa
+  'centrosAZ', 'textoCentros', 'centrosDaTarefa', 'chavePorCentro', 'gruposDeContas', 'mudarCentros', 'alternarCentro',
+  'marcarCentros', 'deptosIniciaisDaNova',
   // M-478
   'COLUNAS', 'colunasNaTela', 'ordemOriginal', 'pegarColuna', 'classeDaColuna', 'estiloDaColuna', 'dicaDaAlca',
 ]
@@ -144,7 +150,7 @@ function montar({ admin = true, segmentId = 'seg-cel', departamentoNome = 'Celul
   return { s, calls, props, emitidos, mounted, planilhas, baixados, perguntas, timers, armaz, soltar }
 }
 
-// Celular: Amazon com 5 contas, Shopee com 2, ML com 1.
+// Celular: Amazon com 5 contas, Shopee com 2, ML com 1. M-501: cada conta traz o centro dela.
 const CONTAS = [
   { id: 'a-atlas', nome: 'atlas', plataforma: 'amazon', equipe: '2' },
   { id: 'a-kia', nome: 'kia', plataforma: 'amazon', equipe: '1' },
@@ -154,7 +160,7 @@ const CONTAS = [
   { id: 's-atlas', nome: 'atlas', plataforma: 'shopee', equipe: '2' },
   { id: 's-kia', nome: 'kia', plataforma: 'shopee', equipe: '1' },
   { id: 'm-forpaper', nome: 'forpaper', plataforma: 'mercadolivre', equipe: '1 / 2' },
-]
+].map((c) => ({ ...c, segment_id: 'seg-cel' }))
 const conta = (id) => CONTAS.find((c) => c.id === id)
 const OPCOES = {
   plataformas: [
@@ -191,6 +197,8 @@ function tarefa(v = {}) {
     criado_por_nome: 'heisenberg',
     ultimo_disparo_em: null,
     ...v,
+    // M-501: os centros da tarefa (sem eles no fixture, o segment_id dela).
+    segment_ids: v.segment_ids ?? [v.segment_id ?? 'seg-cel'],
   }
 }
 const T1 = () => tarefa()
@@ -732,7 +740,7 @@ async function run() {
     assert.deepEqual(calls[0].opts, {
       method: 'POST',
       body: {
-        segment_id: 'seg-cel', plataformas: ['amazon'], conta_ids: ['a-kia'], tarefa: 'Revisar fotos',
+        segment_ids: ['seg-cel'], plataformas: ['amazon'], conta_ids: ['a-kia'], tarefa: 'Revisar fotos',
         vezes_por_dia: 2, fim_de_semana: false, cobranca_tipo: 'equipe',
       },
     })
@@ -752,7 +760,7 @@ async function run() {
     calls.length = 0
     void s.salvarNova()
     assert.deepEqual(calls[0].opts.body, {
-      segment_id: 'seg-cel', plataformas: ['mercadolivre'], conta_ids: ['m-forpaper'], tarefa: 'X',
+      segment_ids: ['seg-cel'], plataformas: ['mercadolivre'], conta_ids: ['m-forpaper'], tarefa: 'X',
       vezes_por_dia: 1, fim_de_semana: true, cobranca_tipo: 'usuario', cobranca_usuario_id: 'u-mar',
     })
     calls[0].reject({ data: { detail: 'Usuário sem Threema.' } })
@@ -1181,7 +1189,7 @@ async function run() {
     s.escolherCobranca(l0(), 'equipe')
     void s.salvarNova()
     assert.deepEqual(calls[0].opts.body, {
-      segment_id: 'seg-cel', plataformas: ['amazon'], conta_ids: ['a-kia'], tarefa: 'fotos',
+      segment_ids: ['seg-cel'], plataformas: ['amazon'], conta_ids: ['a-kia'], tarefa: 'fotos',
       vezes_por_dia: 8, fim_de_semana: false, cobranca_tipo: 'equipe',
     })
     calls[0].resolve(tarefa({ id: 't9', contas: [conta('a-kia')], tarefa: 'fotos', vezes_por_dia: 8 }))
@@ -1427,7 +1435,7 @@ async function run() {
     assert.deepEqual(calls[0].opts, {
       method: 'POST',
       body: {
-        segment_id: 'seg-cel', plataformas: ['amazon'], conta_ids: ['a-kia'], tarefa: 'ads',
+        segment_ids: ['seg-cel'], plataformas: ['amazon'], conta_ids: ['a-kia'], tarefa: 'ads',
         vezes_por_dia: 1, dia_da_semana: 5, fim_de_semana: false, cobranca_tipo: 'equipe',
       },
     })
@@ -1446,7 +1454,7 @@ async function run() {
     s.alternarFimDeSemana(l0())
     void s.salvarNova()
     assert.deepEqual(calls[0].opts.body, {
-      segment_id: 'seg-cel', plataformas: ['amazon'], conta_ids: ['a-kia'], tarefa: 'fotos',
+      segment_ids: ['seg-cel'], plataformas: ['amazon'], conta_ids: ['a-kia'], tarefa: 'fotos',
       vezes_por_dia: 3, dia_da_semana: null, fim_de_semana: true, cobranca_tipo: 'equipe',
     })
     calls[0].resolve(tarefa({ id: 't10', contas: [conta('a-kia')], tarefa: 'fotos', vezes_por_dia: 3, dia_da_semana: null, fim_de_semana: true }))
@@ -1463,7 +1471,7 @@ async function run() {
     assert.deepEqual(calls[0].opts, {
       method: 'POST',
       body: {
-        segment_id: 'seg-cel', plataformas: ['amazon'], conta_ids: ['a-kia'], tarefa: 'cupom',
+        segment_ids: ['seg-cel'], plataformas: ['amazon'], conta_ids: ['a-kia'], tarefa: 'cupom',
         vezes_por_dia: 1, dia_da_semana: 0, fim_de_semana: false, cobranca_tipo: 'equipe',
       },
     })
@@ -1473,8 +1481,9 @@ async function run() {
   }
 
   // ------------------------------------------------ 04/12/2026: todos os departamentos juntos
-  // "Tarefas" na linha de cima: uma leitura por departamento (as mesmas rotas), todas as
-  // tarefas na tela (nenhuma some), o filtro Departamento ▾ e a coluna Departamento.
+  // "Tarefas" na linha de cima: todas as tarefas na tela (nenhuma some), o filtro Centro de
+  // custo ▾ e a coluna Centro de custo. M-502: a lista numa leitura só, sem o centro (a M-501
+  // devolve cada tarefa uma vez, com os centros dela); as opções, uma leitura por centro.
   {
     const DEPTOS = [
       { slug: 'celular', nome: 'Celular', segmentId: 'seg-cel' },
@@ -1484,25 +1493,25 @@ async function run() {
     const C_ELE = [
       { id: 'e-aguiar', nome: 'aguiar', plataforma: 'shopee', equipe: '1' },
       { id: 'e-nexus', nome: 'nexus', plataforma: 'shopee', equipe: '2' },
-    ]
+    ].map((c) => ({ ...c, segment_id: 'seg-ele' }))
     const C_MALA = [
       { id: 'x-poofy', nome: 'Poofy', plataforma: 'amazon', equipe: '3' },
       { id: 'x-kfa', nome: 'KFA', plataforma: 'shopee', equipe: '3' },
-    ]
+    ].map((c) => ({ ...c, segment_id: 'seg-mala' }))
     const OP_ELE = { ...OPCOES, plataformas: [{ valor: 'shopee', rotulo: 'Shopee' }], contas: C_ELE }
     const OP_MALA = { ...OPCOES, plataformas: [{ valor: 'amazon', rotulo: 'Amazon' }, { valor: 'shopee', rotulo: 'Shopee' }], contas: C_MALA }
     const TE = () => tarefa({ id: 'te', segment_id: 'seg-ele', plataformas: ['shopee'], contas: C_ELE, tarefa: 'Ads do Eletro', cobranca_tipo: 'plataforma' })
     const TM = () => tarefa({ id: 'tm', segment_id: 'seg-mala', plataformas: ['amazon'], contas: [C_MALA[0]], tarefa: 'Cupom da Mala' })
     const URLS = [
-      '/api/pricing/tarefas?dept=celular', '/api/pricing/tarefas/opcoes?dept=celular',
-      '/api/pricing/tarefas?dept=eletro', '/api/pricing/tarefas/opcoes?dept=eletro',
-      '/api/pricing/tarefas?dept=mala', '/api/pricing/tarefas/opcoes?dept=mala',
+      '/api/pricing/tarefas',
+      '/api/pricing/tarefas/opcoes?dept=celular', '/api/pricing/tarefas/opcoes?dept=eletro', '/api/pricing/tarefas/opcoes?dept=mala',
     ]
     async function todos(opcoes = {}) {
       const m = montar({ departamentos: DEPTOS, ...opcoes })
       m.mounted[0]()
-      assert.deepEqual(m.calls.map((c) => c.url), URLS, 'as rotas de antes, uma leitura por departamento')
-      const respostas = [[T1(), T2(), T3()], OPCOES, [TE()], OP_ELE, [TM()], OP_MALA]
+      assert.deepEqual(m.calls.map((c) => c.url), URLS, 'M-502: a lista numa leitura só, sem o centro; as opções, uma por centro')
+      // O servidor devolve na ordem dele (plataformas, tarefa); a tela ordena pelo centro.
+      const respostas = [[TE(), T1(), TM(), T2(), T3()], OPCOES, OP_ELE, OP_MALA]
       m.calls.forEach((c, i) => c.resolve(respostas[i]))
       await settle()
       m.calls.length = 0
@@ -1513,10 +1522,10 @@ async function run() {
     assert.equal(s.variosDeptos.value, true)
     assert.deepEqual(s.deptos.value.map((d) => [d.chave, d.nome, d.segmentId]),
       [['celular', 'Celular', 'seg-cel'], ['eletro', 'Eletro', 'seg-ele'], ['mala', 'Mala', 'seg-mala']])
-    // Nenhuma tarefa some: as 3 do Celular + a do Eletro + a da Mala, cada uma com o departamento dela.
-    assert.deepEqual(s.tarefasVisiveis.value.map((t) => [t.id, t.depto]),
-      [['t1', 'celular'], ['t2', 'celular'], ['t3', 'celular'], ['te', 'eletro'], ['tm', 'mala']],
-      'por departamento (A–Z) e, dentro dele, a ordem de antes')
+    // Nenhuma tarefa some: as 3 do Celular + a do Eletro + a da Mala, cada uma com o centro dela.
+    assert.deepEqual(s.tarefasVisiveis.value.map((t) => [t.id, s.centrosDaTarefa(t)]),
+      [['t1', ['celular']], ['t2', ['celular']], ['t3', ['celular']], ['te', ['eletro']], ['tm', ['mala']]],
+      'por centro (A–Z) e, dentro dele, a ordem de antes')
     let html = await render(s)
     const barra = html.slice(html.indexOf('data-barra-tarefas'), html.indexOf('data-tabela-tarefas'))
     assert.match(semTags(barra), /\b5 tarefa\(s\)/)
@@ -1534,20 +1543,20 @@ async function run() {
       ['frequencia', 'Frequência'], ['cobranca', 'Informativo'], ['lixeira', ''],
     ])
     assert.equal(s.totalColunas.value, 7)
-    // Cada linha com o departamento dela; o "Todas (N)" conta as contas do departamento DELA.
+    // Cada linha com o centro dela; o "Todas (N)" conta as contas do centro DELA.
     assert.deepEqual(textosDasCelulas(html, 'te').filter(([c]) => c !== 'tarefa'), [
       ['departamento', 'Eletro'], ['plataforma', 'Shopee'], ['conta', 'Todas (2)'], ['frequencia', '1x ao dia'], ['cobranca', 'Plataforma'],
     ])
     assert.deepEqual(textosDasCelulas(html, 'tm').slice(0, 3), [['departamento', 'Mala'], ['plataforma', 'Amazon'], ['conta', 'Poofy']])
     assert.deepEqual(textosDasCelulas(html, 't1').slice(0, 3), [['departamento', 'Celular'], ['plataforma', 'Amazon'], ['conta', 'Todas (5)']])
-    // Os menus de uma linha oferecem só o que é do departamento dela.
+    // Os menus de uma linha oferecem só o que é do centro dela.
     const linha = (id) => s.linhas.value.find((l) => l.id === id)
     assert.deepEqual(s.opcoesPlataformaDa(linha('te')).map((o) => o.valor), ['shopee'])
-    assert.deepEqual(s.contasDisponiveis(['shopee'], 'eletro').map((d) => d.conta.id), ['e-aguiar', 'e-nexus'])
-    assert.deepEqual(s.contasDisponiveis(['shopee'], 'mala').map((d) => d.conta.id), ['x-kfa'])
-    assert.deepEqual(s.contasDisponiveis(['shopee'], 'celular').map((d) => d.conta.id), ['s-atlas', 's-kia'])
+    assert.deepEqual(s.contasDisponiveis(['shopee'], ['eletro']).map((d) => d.conta.id), ['e-aguiar', 'e-nexus'])
+    assert.deepEqual(s.contasDisponiveis(['shopee'], ['mala']).map((d) => d.conta.id), ['x-kfa'])
+    assert.deepEqual(s.contasDisponiveis(['shopee'], ['celular']).map((d) => d.conta.id), ['s-atlas', 's-kia'])
 
-    // O filtro: desmarcar tira só as tarefas daquele departamento; a busca acha pelo nome dele.
+    // O filtro: desmarcar tira só as tarefas daquele centro; a busca acha pelo nome dele.
     s.deptosDesmarcados.value = ['celular']
     assert.deepEqual(s.tarefasVisiveis.value.map((t) => t.id), ['te', 'tm'])
     assert.equal(s.rotuloFiltroDeptos.value, 'Centro de custo (2)')
@@ -1580,30 +1589,37 @@ async function run() {
     assert.doesNotMatch(html.slice(html.indexOf('<thead'), html.indexOf('</thead>')), /Centro de custo|Departamento/)
     s.colunasOcultas.value = []
 
-    // Tarefa nova: com o filtro num departamento só, nasce nele; o POST leva a raiz DELE.
+    // Tarefa nova: com o filtro num centro só, nasce nele; o POST leva a raiz DELE (M-502: em segment_ids).
     const l0 = () => s.linhas.value[0]
     s.abrirNova()
-    assert.equal(s.nova.depto, 'eletro')
+    assert.deepEqual(s.nova.deptos, ['eletro'])
     s.fecharNova()
     s.deptosDesmarcados.value = []
     s.abrirNova()
-    assert.equal(s.nova.depto, '', 'com todos na tela, a pessoa escolhe')
+    assert.deepEqual(s.nova.deptos, [], 'com todos na tela, a pessoa escolhe')
     html = await render(s)
+    // M-502: a célula é um menu de caixinhas (não mais o select), sem seta; "— escolha —" cinza.
     const celDepto = celulaHtml(html, 'nova', 'departamento')
-    assert.match(celDepto, /<select[^>]*aria-label="Centro de custo da tarefa"[^>]*data-celula="departamento"/)
+    assert.doesNotMatch(celDepto, /<select|<option|data-icone="ChevronDown"/)
+    assert.match(celDepto, /<button type="button" class="block w-full text-left text-muted-foreground" data-celula="departamento">— escolha —<\/button>/)
+    const menuCentro = menuDaLinha(html, 'nova', 'departamento')
+    assert.equal(desescapa(semTags(menuCentro)), 'Marcar todas · Limpar Celular Eletro Mala', 'no alto "Marcar todas · Limpar"; os centros A–Z')
+    assert.deepEqual(caixasDe(menuCentro, 'data-centro'), [['celular', false], ['eletro', false], ['mala', false]])
     // M-500: com vários na tela, nada visível com "Departamento" (texto nem aria-label).
     assert.doesNotMatch(html.replace(/<!--[\s\S]*?-->/g, ''), />[^<]*Departamento|aria-label="Departamento/)
-    assert.deepEqual([...celDepto.matchAll(/<option[^>]*>([^<]*)<\/option>/g)].map((m) => m[1]), ['— escolha —', 'Celular', 'Eletro', 'Mala'])
-    assert.deepEqual(s.opcoesPlataformaDa(l0()), [], 'sem departamento, nenhuma plataforma no menu')
-    s.escolherDepartamentoDaNova('mala')
+    assert.deepEqual(s.opcoesPlataformaDa(l0()), [], 'sem centro, nenhuma plataforma no menu')
+    s.alternarCentro(l0(), 'mala')
     assert.deepEqual(s.opcoesPlataformaDa(l0()).map((o) => o.valor), ['amazon', 'shopee'])
     s.alternarPlataforma(l0(), 'shopee')
     s.marcarContas(l0(), true)
     assert.deepEqual(s.nova.conta_ids, ['x-kfa'], 'só as contas da Mala')
-    // Trocar o departamento zera as plataformas e as contas (eram do outro).
-    s.escolherDepartamentoDaNova('eletro')
-    assert.deepEqual([s.nova.plataformas, s.nova.conta_ids], [[], []])
-    s.alternarPlataforma(l0(), 'shopee')
+    // M-502: marcar o Eletro junto soma (nada sai); desmarcar a Mala tira só o que era só dela.
+    s.alternarCentro(l0(), 'eletro')
+    assert.deepEqual([s.nova.deptos, s.nova.plataformas, s.nova.conta_ids], [['eletro', 'mala'], ['shopee'], ['x-kfa']])
+    assert.deepEqual(s.contasDisponiveis(['shopee'], l0().deptos).map((d) => d.conta.id), ['e-aguiar', 'x-kfa', 'e-nexus'])
+    s.alternarCentro(l0(), 'mala')
+    assert.deepEqual([s.nova.deptos, s.nova.plataformas, s.nova.conta_ids], [['eletro'], ['shopee'], []],
+      'a Shopee fica (o Eletro tem); a conta da Mala sai')
     s.alternarConta(l0(), 'e-aguiar')
     s.nova.tarefa = 'Conferir o Eletro'
     s.escolherVezes(l0(), 1)
@@ -1613,20 +1629,23 @@ async function run() {
     const p = s.salvarNova()
     assert.equal(calls[0].url, '/api/pricing/tarefas')
     assert.deepEqual(calls[0].opts.body, {
-      segment_id: 'seg-ele', plataformas: ['shopee'], conta_ids: ['e-aguiar'], tarefa: 'Conferir o Eletro',
+      segment_ids: ['seg-ele'], plataformas: ['shopee'], conta_ids: ['e-aguiar'], tarefa: 'Conferir o Eletro',
       vezes_por_dia: 1, fim_de_semana: false, cobranca_tipo: 'equipe',
     })
     calls[0].resolve(tarefa({ id: 'tn', segment_id: 'seg-ele', plataformas: ['shopee'], contas: [C_ELE[0]], tarefa: 'Conferir o Eletro' }))
     await p
-    assert.equal(s.tarefas.value.find((t) => t.id === 'tn').depto, 'eletro')
+    assert.deepEqual(s.centrosDaTarefa(s.tarefas.value.find((t) => t.id === 'tn')), ['eletro'])
     assert.deepEqual(s.deptosDesmarcados.value, [], 'o filtro que a esconderia volta a ficar marcado')
     assert.deepEqual(emitidos, ['mudou'])
     assert.equal(s.tarefasVisiveis.value.length, 6)
-    // Sem a raiz do departamento (quem não lê /api/segments), a tarefa nova não salva.
+    // Sem a raiz do centro (quem não lê /api/segments): as tarefas entram pelo centro das
+    // contas das opções (M-501), mas a tarefa nova não salva.
     {
       const m = await todos({ departamentos: DEPTOS.map((d) => ({ ...d, segmentId: '' })) })
+      assert.deepEqual(m.s.tarefasVisiveis.value.map((t) => [t.id, m.s.centrosDaTarefa(t)]),
+        [['t1', ['celular']], ['t2', ['celular']], ['t3', ['celular']], ['te', ['eletro']], ['tm', ['mala']]])
       m.s.abrirNova()
-      m.s.escolherDepartamentoDaNova('mala')
+      m.s.alternarCentro(m.s.linhas.value[0], 'mala')
       m.s.alternarPlataforma(m.s.linhas.value[0], 'amazon')
       m.s.alternarConta(m.s.linhas.value[0], 'x-poofy')
       m.s.nova.tarefa = 'x'
@@ -1635,24 +1654,36 @@ async function run() {
       assert.equal(m.s.novaCompleta.value, false)
     }
 
-    // Gravar numa linha (PATCH) não tira a tarefa do departamento dela.
+    // Gravar numa linha (PATCH) não tira a tarefa do centro dela.
     calls.length = 0
     s.escolherVezes(linha('tm'), 2)
     await settle()
     assert.equal(calls[0].url, '/api/pricing/tarefas/tm')
     calls[0].resolve(TM())
     await settle()
-    assert.equal(s.tarefas.value.find((t) => t.id === 'tm').depto, 'mala')
+    assert.deepEqual(s.centrosDaTarefa(s.tarefas.value.find((t) => t.id === 'tm')), ['mala'])
 
-    // Um departamento que falha na leitura mostra o erro; os outros entram.
+    // As opções de um centro que falham mostram o erro; a lista e as outras entram.
     {
       const m = montar({ departamentos: DEPTOS })
       m.mounted[0]()
-      const respostas = [[T1()], OPCOES, null, OP_ELE, [TM()], OP_MALA]
+      const respostas = [[T1(), TE(), TM()], OPCOES, null, OP_MALA]
       m.calls.forEach((c, i) => (respostas[i] ? c.resolve(respostas[i]) : c.reject({ data: { detail: 'falhou' } })))
       await settle()
-      assert.deepEqual(m.s.tarefas.value.map((t) => [t.id, t.depto]), [['t1', 'celular'], ['tm', 'mala']])
-      assert.ok(m.s.erro.value, 'o erro aparece')
+      assert.deepEqual(m.s.tarefasVisiveis.value.map((t) => [t.id, m.s.centrosDaTarefa(t)]),
+        [['t1', ['celular']], ['te', ['eletro']], ['tm', ['mala']]])
+      assert.deepEqual(Object.keys(m.s.opcoesPorDepto.value), ['celular', 'mala'])
+      assert.equal(m.s.erro.value, 'falhou')
+      assert.equal(m.s.carregando.value, false)
+    }
+    // A lista que falha mostra o erro e não apaga o que já estava na tela.
+    {
+      const m = await todos()
+      const p2 = m.s.carregar()
+      m.calls.forEach((c, i) => (i ? c.resolve([OPCOES, OP_ELE, OP_MALA][i - 1]) : c.reject({ data: { detail: 'falhou' } })))
+      await p2
+      assert.deepEqual(m.s.tarefasVisiveis.value.map((t) => t.id), ['t1', 't2', 't3', 'te', 'tm'])
+      assert.equal(m.s.erro.value, 'falhou')
       assert.equal(m.s.carregando.value, false)
     }
 
@@ -1767,6 +1798,291 @@ async function run() {
       }
       assert.doesNotMatch(menu, /(text|bg|border)-(blue|yellow|amber|green|red)-\d/, 'Amarelo e Azul: as cores do tema')
       assert.match(h, /<button type="button" class="btn btn-sm h-7 py-0" data-acao="layout-tarefas">/, 'a ordem própria não acende o Layout')
+    }
+  }
+
+  // ------------------------------------------------ M-502: um ou mais centros de custo por tarefa
+  // Pedido do dono (05/12/2026, Prévia 97): a linha "ads" com Celular e Eletro nas 4 plataformas
+  // = Contas "Todas (60)"; o menu Contas separado por centro. Casos (a)–(h) do pedido.
+  {
+    const DEPTOS = [
+      { slug: 'celular', nome: 'Celular', segmentId: 'seg-cel' },
+      { slug: 'eletro', nome: 'Eletro', segmentId: 'seg-ele' },
+      { slug: 'mala', nome: 'Mala', segmentId: 'seg-mala' },
+    ]
+    // Celular e Eletro: 30 contas cada nas 4 plataformas (Amazon 5, ML 8, Shopee 9, TikTok 8). A
+    // mesma loja nos dois centros são duas contas, cada uma com o centro dela (M-501).
+    const LOJAS = {
+      amazon: ['atlas', 'kia', 'nexus', 'VR', 'vortan'],
+      mercadolivre: Array.from({ length: 8 }, (_, i) => `ml${String(i + 1).padStart(2, '0')}`),
+      shopee: Array.from({ length: 9 }, (_, i) => `sp${String(i + 1).padStart(2, '0')}`),
+      tiktok: Array.from({ length: 8 }, (_, i) => `tt${String(i + 1).padStart(2, '0')}`),
+    }
+    const contasDo = (prefixo, segmento) => Object.entries(LOJAS).flatMap(([plataforma, nomes]) =>
+      nomes.map((nome) => ({ id: `${prefixo}-${plataforma}-${nome}`, nome, plataforma, equipe: '1', segment_id: segmento })))
+    const C_CEL = contasDo('cel', 'seg-cel')
+    const C_ELE = contasDo('ele', 'seg-ele')
+    // A Mala tem a Magalu, que nem o Celular nem o Eletro têm.
+    const C_MALA = [
+      { id: 'x-poofy', nome: 'Poofy', plataforma: 'amazon', equipe: '3', segment_id: 'seg-mala' },
+      { id: 'x-mag', nome: 'Poofy', plataforma: 'magalu', equipe: '3', segment_id: 'seg-mala' },
+    ]
+    assert.equal(C_CEL.length, 30)
+    assert.equal(C_ELE.length, 30)
+    const QUATRO = [
+      { valor: 'amazon', rotulo: 'Amazon' }, { valor: 'mercadolivre', rotulo: 'ML' },
+      { valor: 'shopee', rotulo: 'Shopee' }, { valor: 'tiktok', rotulo: 'TikTok' },
+    ]
+    const OP_CEL = { ...OPCOES, plataformas: QUATRO, contas: C_CEL }
+    const OP_ELE = { ...OPCOES, plataformas: QUATRO, contas: C_ELE }
+    const OP_MALA = { ...OPCOES, plataformas: [{ valor: 'amazon', rotulo: 'Amazon' }, { valor: 'magalu', rotulo: 'Magalu' }], contas: C_MALA }
+    const TODAS4 = ['amazon', 'mercadolivre', 'shopee', 'tiktok']
+    const ADS = (v = {}) => tarefa({ id: 'ads', segment_id: 'seg-ele', plataformas: TODAS4, contas: C_ELE, tarefa: 'ads', ...v })
+    const CEL = () => tarefa({ id: 'cel', plataformas: ['amazon'], contas: C_CEL.slice(0, 5), tarefa: 'Conferir preços' })
+    const MALA = () => tarefa({ id: 'mala', segment_id: 'seg-mala', plataformas: ['amazon'], contas: [C_MALA[0]], tarefa: 'Cupom da Mala' })
+    const URLS = [
+      '/api/pricing/tarefas',
+      '/api/pricing/tarefas/opcoes?dept=celular', '/api/pricing/tarefas/opcoes?dept=eletro', '/api/pricing/tarefas/opcoes?dept=mala',
+    ]
+    async function carga(lista = [ADS(), CEL(), MALA()], opcoes = {}) {
+      const m = montar({ departamentos: DEPTOS, ...opcoes })
+      m.mounted[0]()
+      // (d) uma leitura só da lista, sem o centro: a M-501 devolve cada tarefa uma vez.
+      assert.deepEqual(m.calls.map((c) => c.url), URLS)
+      const respostas = [lista, OP_CEL, OP_ELE, OP_MALA]
+      m.calls.forEach((c, i) => c.resolve(respostas[i]))
+      await settle()
+      m.calls.length = 0
+      return m
+    }
+    const nomesDoMenu = (trecho) => desescapa(semTags(trecho))
+
+    const { s, calls } = await carga()
+    const linha = (id) => s.linhas.value.find((l) => l.id === id)
+    let html = await render(s)
+    // (f) tarefa com um centro: igual a hoje — o nome do centro, "Todas (N)" das contas DELE e o
+    // menu Contas sem título de grupo.
+    assert.deepEqual(textosDasCelulas(html, 'ads').slice(0, 3), [['departamento', 'Eletro'], ['plataforma', 'Todas (4)'], ['conta', 'Todas (30)']])
+    assert.deepEqual(textosDasCelulas(html, 'cel').slice(0, 3), [['departamento', 'Celular'], ['plataforma', 'Amazon'], ['conta', 'Todas (5)']])
+    assert.doesNotMatch(menuDaLinha(html, 'ads', 'contas'), /data-grupo-contas/)
+    assert.match(nomesDoMenu(menuDaLinha(html, 'cel', 'contas')),
+      /^Só as contas da plataforma escolhida \(Amazon\)\. Marcar todas · Limpar atlas kia nexus vortan VR$/)
+    // A célula Centro de custo: o menu de caixinhas (256px, caixinha de 16px na cor do tema), sem seta.
+    const celCentro = celulaHtml(html, 'ads', 'departamento')
+    assert.match(celCentro, /^<td class="px-2 py-1 text-xs text-left w-\[110px\] min-w-\[110px\] max-w-\[110px\] cursor-pointer" data-coluna="departamento">/)
+    assert.doesNotMatch(celCentro, /data-icone="ChevronDown"|<select/)
+    assert.match(celCentro, /data-menu-celula="departamento" class="z-\[70\] w-64 max-w-\[calc\(100vw-16px\)\] rounded-lg border bg-background p-2 text-xs shadow-lg"/)
+    for (const cx of celCentro.match(/<input [^>]*>/g)) assert.match(cx, /^<input type="checkbox" class="size-4 shrink-0 accent-primary"/)
+    assert.deepEqual(caixasDe(celCentro, 'data-centro'), [['celular', false], ['eletro', true], ['mala', false]])
+
+    // (a) marcar o Celular além do Eletro: "Celular, Eletro"; plataformas e contas da soma.
+    s.alternarCentro(linha('ads'), 'celular')
+    await settle()
+    assert.deepEqual([calls[0].url, calls[0].opts], ['/api/pricing/tarefas/ads', { method: 'PATCH', body: { segment_ids: ['seg-cel', 'seg-ele'] } }],
+      'os centros A–Z; marcar não tira plataforma nem conta')
+    assert.deepEqual(linha('ads').deptos, ['celular', 'eletro'])
+    assert.equal(s.contasDisponiveis(TODAS4, linha('ads').deptos).length, 60, 'as contas oferecidas: 30 + 30')
+    assert.deepEqual(s.opcoesPlataformaDa(linha('ads')).map((o) => o.valor), TODAS4, 'cada plataforma uma vez')
+    assert.equal(s.textoPlataformas(TODAS4, '—', linha('ads').deptos), 'Todas (4)')
+    calls[0].resolve(ADS({ segment_id: 'seg-cel', segment_ids: ['seg-cel', 'seg-ele'] }))
+    await settle()
+    assert.equal(s.estaVerde('ads', 'departamento'), true, 'o verde de "gravado"')
+    calls.length = 0
+    s.marcarContas(linha('ads'), true)
+    await settle()
+    assert.equal(calls[0].opts.body.conta_ids.length, 60)
+    calls[0].resolve(ADS({ segment_id: 'seg-cel', segment_ids: ['seg-cel', 'seg-ele'], contas: [...C_CEL, ...C_ELE] }))
+    await settle()
+    calls.length = 0
+    html = await render(s)
+    assert.deepEqual(textosDasCelulas(html, 'ads').slice(0, 3), [['departamento', 'Celular, Eletro'], ['plataforma', 'Todas (4)'], ['conta', 'Todas (60)']])
+    assert.deepEqual(caixasDe(celulaHtml(html, 'ads', 'departamento'), 'data-centro'), [['celular', true], ['eletro', true], ['mala', false]])
+
+    // (b) o menu Contas com os grupos CELULAR e ELETRO (11px, negrito, cinza, maiúsculas) e,
+    // embaixo de cada um, as contas dele como hoje ("Amazon · atlas"), A–Z.
+    const menuContas = menuDaLinha(html, 'ads', 'contas')
+    const grupos = [...menuContas.matchAll(/<div class="([^"]*)" data-grupo-contas="(\w+)">([^<]*)<\/div>/g)].map((m) => [m[2], m[3], m[1]])
+    assert.deepEqual(grupos.map(([c, t]) => [c, t]), [['celular', 'Celular'], ['eletro', 'Eletro']])
+    for (const [, , cls] of grupos) assert.equal(cls, 'flex h-6 items-center px-1 text-[11px] font-bold uppercase text-muted-foreground')
+    const textoMenu = nomesDoMenu(menuContas)
+    assert.match(textoMenu, /^Só as contas das plataformas escolhidas\. Marcar todas · Limpar Celular Amazon · atlas Amazon · kia Amazon · nexus Amazon · vortan Amazon · VR ML · ml01 /)
+    assert.match(textoMenu, / TikTok · tt08 Eletro Amazon · atlas Amazon · kia /)
+    const caixasContas = caixasDe(menuContas, 'data-conta')
+    assert.equal(caixasContas.length, 60)
+    assert.ok(caixasContas.slice(0, 30).every(([id, marcada]) => id.startsWith('cel-') && marcada), 'as 30 do Celular primeiro')
+    assert.ok(caixasContas.slice(30).every(([id, marcada]) => id.startsWith('ele-') && marcada))
+    assert.equal(menuContas.match(/data-grupo-contas/g).length, 2, 'um título por centro, sem repetir')
+
+    // (d) nenhuma tarefa aparece duas vezes (a "ads" tem dois centros).
+    assert.deepEqual(s.tarefasVisiveis.value.map((t) => t.id), ['cel', 'ads', 'mala'], '"Celular", "Celular, Eletro", "Mala"')
+    assert.equal(html.split('data-linha-tarefa="ads"').length - 1, 1)
+    assert.match(semTags(html), /\b3 tarefa\(s\)/)
+
+    // (e) o filtro Centro de custo: a tarefa aparece se tiver algum dos centros marcados.
+    s.deptosDesmarcados.value = ['eletro', 'mala']
+    assert.deepEqual(s.tarefasVisiveis.value.map((t) => t.id), ['cel', 'ads'], 'só Celular: a "ads" (Celular e Eletro) aparece')
+    s.deptosDesmarcados.value = ['celular', 'mala']
+    assert.deepEqual(s.tarefasVisiveis.value.map((t) => t.id), ['ads'], 'só Eletro: também')
+    s.deptosDesmarcados.value = ['celular', 'eletro']
+    assert.deepEqual(s.tarefasVisiveis.value.map((t) => t.id), ['mala'])
+    s.deptosDesmarcados.value = []
+    s.busca.value = 'eletro'
+    assert.deepEqual(s.tarefasVisiveis.value.map((t) => t.id), ['ads'], 'a busca acha por qualquer centro da tarefa')
+    s.busca.value = ''
+
+    // (g) Excel: a coluna Centro de custo com os nomes separados por vírgula.
+    assert.deepEqual(s.linhasExcel().slice(0, 3).map((l) => l.slice(0, 4)), [
+      ['Centro de custo', 'Plataforma', 'Conta', 'Tarefa'],
+      ['Celular', 'Amazon', 'Todas (5)', 'Conferir preços'],
+      ['Celular, Eletro', 'Todas (4)', 'Todas (60)', 'ads'],
+    ])
+
+    // Quem não é administrador lê os nomes com vírgula.
+    {
+      const m = await carga([ADS({ segment_id: 'seg-cel', segment_ids: ['seg-cel', 'seg-ele'], contas: [...C_CEL, ...C_ELE] })], { admin: false })
+      const h = await render(m.s)
+      assert.match(linhaHtml(h, 'ads'), /<div title="Celular, Eletro" data-leitura="departamento">Celular, Eletro<\/div>/)
+      assert.deepEqual(textosDasCelulas(h, 'ads').slice(0, 3), [['departamento', 'Celular, Eletro'], ['plataforma', 'Todas (4)'], ['conta', 'Todas (60)']])
+      assert.doesNotMatch(h, /data-menu-celula/)
+    }
+
+    // (c) desmarcar o Celular: as contas dele saem antes de gravar e volta a "Todas (30)".
+    s.alternarCentro(linha('ads'), 'celular')
+    await settle()
+    assert.deepEqual(calls[0].opts.body, { segment_ids: ['seg-ele'] }, 'o Eletro tem as 4 plataformas: elas ficam')
+    assert.equal(s.tarefas.value.find((t) => t.id === 'ads').contas.length, 30)
+    html = await render(s)
+    assert.deepEqual(textosDasCelulas(html, 'ads').slice(0, 3), [['departamento', 'Eletro'], ['plataforma', 'Todas (4)'], ['conta', 'Todas (30)']])
+    assert.doesNotMatch(menuDaLinha(html, 'ads', 'contas'), /data-grupo-contas/, 'com um centro, sem título')
+    calls[0].resolve(ADS())
+    await settle()
+    calls.length = 0
+
+    // Item 4: desmarcar um centro tira as plataformas que só existiam nele (a Magalu da Mala) e
+    // as contas dele; a Amazon fica (o Eletro também tem).
+    {
+      const MIX = () => tarefa({
+        id: 'mix', segment_id: 'seg-ele', segment_ids: ['seg-ele', 'seg-mala'], plataformas: ['amazon', 'magalu', 'tiktok'],
+        contas: [C_MALA[0], C_MALA[1], C_ELE.find((c) => c.id === 'ele-tiktok-tt01'), C_ELE.find((c) => c.id === 'ele-amazon-kia')], tarefa: 'mix',
+      })
+      const m = await carga([MIX()])
+      const l = () => m.s.linhas.value.find((x) => x.id === 'mix')
+      assert.deepEqual(l().deptos, ['eletro', 'mala'])
+      assert.deepEqual(m.s.gruposDeContas(l()).map((g) => [g.titulo, g.contas.length]), [['Eletro', 13], ['Mala', 2]],
+        'Eletro: Amazon 5 + TikTok 8; Mala: Amazon e Magalu')
+      m.s.alternarCentro(l(), 'mala')
+      await settle()
+      assert.deepEqual(m.calls[0].opts.body, { segment_ids: ['seg-ele'], plataformas: ['amazon', 'tiktok'] })
+      const t = m.s.tarefas.value[0]
+      assert.deepEqual([t.plataformas, t.contas.map((c) => c.id)], [['amazon', 'tiktok'], ['ele-tiktok-tt01', 'ele-amazon-kia']])
+      // Na tarefa nova, o mesmo (sem gravar).
+      m.calls[0].resolve({ ...MIX(), segment_ids: ['seg-ele'], plataformas: ['amazon', 'tiktok'], contas: t.contas })
+      await settle()
+      m.calls.length = 0
+      m.s.abrirNova()
+      const n = () => m.s.linhas.value[0]
+      m.s.marcarCentros(n(), true)
+      assert.deepEqual(m.s.nova.deptos, ['celular', 'eletro', 'mala'])
+      m.s.marcarPlataformas(n(), true)
+      assert.deepEqual(m.s.nova.plataformas, ['amazon', 'magalu', 'mercadolivre', 'shopee', 'tiktok'])
+      m.s.marcarContas(n(), true)
+      assert.equal(m.s.nova.conta_ids.length, 62)
+      m.s.alternarCentro(n(), 'mala')
+      assert.deepEqual([m.s.nova.deptos, m.s.nova.plataformas, m.s.nova.conta_ids.length], [['celular', 'eletro'], ['amazon', 'mercadolivre', 'shopee', 'tiktok'], 60])
+      assert.equal(m.calls.length, 0, 'a nova não grava antes do ✓')
+      m.s.marcarCentros(n(), false)
+      assert.deepEqual([m.s.nova.deptos, m.s.nova.plataformas, m.s.nova.conta_ids], [[], [], []], 'Limpar na nova: nada fica')
+      assert.equal(m.s.novaCompleta.value, false, 'pelo menos um centro para gravar')
+    }
+
+    // Pelo menos um: na gravada, o último centro não sai (a caixa fica marcada) e aparece a frase
+    // do servidor; nada grava. Marcar outro grava e tira a frase.
+    {
+      const ev = { target: { checked: false } }
+      s.alternarCentro(linha('cel'), 'celular', ev)
+      assert.equal(ev.target.checked, true)
+      s.marcarCentros(linha('cel'), false)
+      await settle()
+      assert.equal(calls.length, 0)
+      assert.equal(s.erro.value, 'Escolha pelo menos um centro de custo.')
+      assert.deepEqual(linha('cel').deptos, ['celular'])
+      s.alternarCentro(linha('cel'), 'mala')
+      await settle()
+      assert.deepEqual(calls[0].opts.body, { segment_ids: ['seg-cel', 'seg-mala'] })
+      assert.equal(s.erro.value, '')
+      calls[0].resolve(tarefa({ ...CEL(), segment_ids: ['seg-cel', 'seg-mala'] }))
+      await settle()
+      calls.length = 0
+      // Marcar todas: os três, A–Z.
+      s.marcarCentros(linha('cel'), true)
+      await settle()
+      assert.deepEqual(calls[0].opts.body, { segment_ids: ['seg-cel', 'seg-ele', 'seg-mala'] })
+      calls[0].resolve(tarefa({ ...CEL(), segment_ids: ['seg-cel', 'seg-ele', 'seg-mala'] }))
+      await settle()
+      calls.length = 0
+      assert.equal(linha('cel').deptos.join(), 'celular,eletro,mala')
+    }
+
+    // Tarefa nova com dois centros: o POST leva os dois em segment_ids (A–Z), e as contas da soma.
+    {
+      const m = await carga()
+      m.s.deptosDesmarcados.value = ['celular']
+      m.s.abrirNova()
+      assert.deepEqual(m.s.nova.deptos, [], 'dois centros no filtro: a pessoa escolhe')
+      m.s.deptosDesmarcados.value = ['eletro', 'mala']
+      m.s.fecharNova()
+      m.s.abrirNova()
+      // (6) com um só centro no filtro, nasce nele.
+      assert.deepEqual(m.s.nova.deptos, ['celular'])
+      const n = () => m.s.linhas.value[0]
+      m.s.alternarCentro(n(), 'eletro')
+      m.s.marcarPlataformas(n(), true)
+      m.s.marcarContas(n(), true)
+      let h = await render(m.s)
+      assert.deepEqual(textosDasCelulas(h, 'nova').slice(0, 3), [['departamento', 'Celular, Eletro'], ['plataforma', 'Todas (4)'], ['conta', 'Todas (60)']])
+      assert.deepEqual(menuDaLinha(h, 'nova', 'contas').match(/data-grupo-contas="\w+"/g), ['data-grupo-contas="celular"', 'data-grupo-contas="eletro"'])
+      m.s.nova.tarefa = 'ads'
+      m.s.escolherVezes(n(), 1)
+      m.s.escolherCobranca(n(), 'equipe')
+      // O filtro só no Celular já mostra a nova (um dos centros dela está marcado): fica como está.
+      const p = m.s.salvarNova()
+      assert.deepEqual(m.calls[0].opts.body.segment_ids, ['seg-cel', 'seg-ele'])
+      assert.equal(m.calls[0].opts.body.conta_ids.length, 60)
+      assert.equal(m.calls[0].opts.body.segment_id, undefined, 'só segment_ids (a M-501)')
+      m.calls[0].resolve(ADS({ id: 'nova-ads', segment_id: 'seg-cel', segment_ids: ['seg-cel', 'seg-ele'], contas: [...C_CEL, ...C_ELE] }))
+      await p
+      assert.deepEqual(m.s.deptosDesmarcados.value, ['eletro', 'mala'])
+      assert.ok(m.s.tarefasVisiveis.value.some((t) => t.id === 'nova-ads'))
+      // Todos os centros dela desmarcados no filtro: voltam a ficar marcados para ela aparecer.
+      m.calls.length = 0
+      m.s.deptosDesmarcados.value = []
+      m.s.abrirNova()
+      m.s.alternarCentro(m.s.linhas.value[0], 'eletro')
+      m.s.alternarCentro(m.s.linhas.value[0], 'celular')
+      assert.deepEqual(m.s.nova.deptos, ['celular', 'eletro'], 'A–Z, na ordem que for marcado')
+      m.s.alternarPlataforma(m.s.linhas.value[0], 'amazon')
+      m.s.alternarConta(m.s.linhas.value[0], 'ele-amazon-kia')
+      m.s.nova.tarefa = 'outra'
+      m.s.escolherVezes(m.s.linhas.value[0], 1)
+      m.s.escolherCobranca(m.s.linhas.value[0], 'equipe')
+      m.s.deptosDesmarcados.value = ['celular', 'eletro']
+      const p2 = m.s.salvarNova()
+      m.calls[0].resolve(ADS({ id: 'outra', segment_id: 'seg-cel', segment_ids: ['seg-cel', 'seg-ele'], plataformas: ['amazon'], contas: [C_ELE[1]] }))
+      await p2
+      assert.deepEqual(m.s.deptosDesmarcados.value, [])
+      h = await render(m.s)
+      assert.equal(h.split('data-linha-tarefa="outra"').length - 1, 1)
+    }
+
+    // Centro fora da tela (não está na barra): não aparece; a tarefa só com ele não entra (como
+    // antes, quando a tela lia só os centros da barra). Servidor sem segment_ids: vale o segment_id.
+    {
+      const m = await carga([
+        ADS({ id: 'fora', segment_id: 'seg-catalogo', segment_ids: ['seg-catalogo'], contas: [] }),
+        ADS({ id: 'meio', segment_id: 'seg-catalogo', segment_ids: ['seg-catalogo', 'seg-mala'], contas: [] }),
+        { ...CEL(), id: 'antiga', segment_ids: undefined },
+      ])
+      assert.deepEqual(m.s.tarefasVisiveis.value.map((t) => [t.id, m.s.centrosDaTarefa(t)]), [['antiga', ['celular']], ['meio', ['mala']]])
     }
   }
 

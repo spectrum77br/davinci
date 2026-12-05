@@ -30,6 +30,15 @@
 // mesmo pedido o título da coluna "Cobrança" virou "Informativo" (tela, Layout e Excel;
 // o campo do banco e os textos do menu não mudaram). Sem `departamentos`, um só
 // (segmentId/departamento/departamentoNome), como era.
+// M-502 (05/12/2026, Prévia 97; pedido do dono): a tarefa tem UM OU MAIS centros de custo
+// (segment_ids, M-501). A célula Centro de custo, na nova e na gravada, é um menu de
+// caixinhas como os de Plataforma e Contas ("Marcar todas · Limpar", os centros A–Z, pelo
+// menos um para gravar) e mostra os nomes com vírgula ("Celular, Eletro"). Plataformas e
+// contas são as da soma dos centros marcados, e o "Todas (N)" também; o menu Contas vem
+// separado por centro (o nome como título). Desmarcar um centro tira o que só existia nele.
+// A lista é lida UMA vez, sem o centro (a M-501 devolve cada tarefa uma vez); as opções
+// continuam uma leitura por centro. O filtro Centro de custo ▾ mostra a tarefa que tem
+// algum dos marcados. Com um centro só, tudo como antes.
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { AlertCircle, Check, ChevronDown, Download, Loader2, Plus, Search, Trash2, X } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
@@ -54,13 +63,15 @@ const podeEditar = useIsAdmin()
 type CobrancaTipo = 'plataforma' | 'equipe' | 'usuario'
 type Campo = 'departamento' | 'plataformas' | 'contas' | 'tarefa' | 'frequencia' | 'cobranca'
 // equipe = o rótulo da coluna Equipe da aba Contas ("1", "1 / 2" ou null).
-type ContaDaTarefa = { id: string; nome: string; plataforma: string; equipe: string | null }
+// segment_id = o centro de custo da conta (M-501): a mesma loja em dois centros são duas contas.
+type ContaDaTarefa = { id: string; nome: string; plataforma: string; equipe: string | null; segment_id?: string | null }
 type Usuario = { id: string; nome: string }
 type Tarefa = {
   id: string
-  // De qual departamento da tela a tarefa veio (a chave de `deptos`; posta aqui na leitura).
-  depto: string
+  // M-502: os centros da tarefa (M-501), A–Z pelo nome; o segment_id é o 1º deles (o de
+  // antes, que o servidor ainda devolve). Os da tela saem de centrosDaTarefa.
   segment_id: string
+  segment_ids?: string[]
   plataformas: string[]
   contas: ContaDaTarefa[]
   tarefa: string
@@ -86,8 +97,8 @@ type Opcoes = {
 type Linha = {
   id: string
   nova: boolean
-  // O departamento da linha (a chave de `deptos`); '' na nova sem escolha.
-  depto: string
+  // M-502: os centros da linha (chaves de `deptos`), A–Z; [] na nova sem escolha.
+  deptos: string[]
   plataformas: string[]
   contas: ContaDaTarefa[]
   tarefa: string
@@ -210,15 +221,27 @@ function nomeDoDepto(chave: string): string {
   return deptoPorChave(chave)?.nome ?? ''
 }
 
+// M-502: os centros A–Z pelo nome — as opções do menu Centro de custo da linha.
+const centrosAZ = computed(() => deptos.value.slice().sort((a, b) => comparar(a.nome, b.nome)))
+
+// Só os centros da tela, A–Z, sem repetir.
+function ordenarCentros(chaves: string[]): string[] {
+  return centrosAZ.value.filter((d) => chaves.includes(d.chave)).map((d) => d.chave)
+}
+
+// "Celular, Eletro" (M-502): os nomes dos centros, com vírgula.
+function textoCentros(chaves: string[], vazio = '—'): string {
+  return chaves.length ? chaves.map(nomeDoDepto).join(', ') : vazio
+}
+
 // ------------------------------------------------------------------ dados
 const tarefas = ref<Tarefa[]>([])
 // O que os menus oferecem em cada departamento (GET /tarefas/opcoes dele).
 const opcoesPorDepto = ref<Record<string, Opcoes>>({})
-// As de todos juntas: os rótulos das plataformas, a conta pelo id e os usuários
-// e as equipes da Cobrança (os mesmos em todo departamento). O que é DO
-// departamento (as plataformas e as contas do menu, o "Todas (N)") sai de opcoesDe.
-const opcoes = computed<Opcoes | null>(() => {
-  const lista = deptos.value.map((d) => opcoesPorDepto.value[d.chave]).filter((o): o is Opcoes => !!o)
+
+// Várias opções numa só: as plataformas uma vez cada e as contas somadas (M-501: a conta é de
+// um centro só, então a soma não repete).
+function juntarOpcoes(lista: Opcoes[]): Opcoes | null {
   if (!lista.length) return null
   if (lista.length === 1) return lista[0]
   const plataformas = new Map<string, { valor: string; rotulo: string }>()
@@ -233,11 +256,49 @@ const opcoes = computed<Opcoes | null>(() => {
     usuarios: lista.find((o) => o.usuarios.length)?.usuarios ?? [],
     equipes: lista.find((o) => o.equipes.length)?.equipes ?? [],
   }
+}
+
+// As de todos juntas: os rótulos das plataformas, a conta pelo id e os usuários
+// e as equipes da Cobrança (os mesmos em todo departamento). O que é DOS centros
+// da linha (as plataformas e as contas do menu, o "Todas (N)") sai de opcoesDe.
+const opcoes = computed<Opcoes | null>(() =>
+  juntarOpcoes(deptos.value.map((d) => opcoesPorDepto.value[d.chave]).filter((o): o is Opcoes => !!o)))
+
+// As opções dos centros de uma linha, somadas (M-502: uma linha pode ter vários); com
+// um departamento só na tela, as dele.
+function opcoesDe(centros: string[] = []): Opcoes | null {
+  if (!variosDeptos.value) return opcoes.value
+  return juntarOpcoes(centros.map((c) => opcoesPorDepto.value[c]).filter((o): o is Opcoes => !!o))
+}
+
+// M-502: centro (o segment_id da raiz) → a chave dele na tela. O id que a página manda ou,
+// sem ele (quem vê a Tabela de Preços sem a permissão segmentos), o centro das contas que
+// /tarefas/opcoes daquele centro devolve (cada conta traz o dela, M-501).
+const chavePorCentro = computed(() => {
+  const mapa = new Map<string, string>()
+  for (const d of deptos.value) if (d.segmentId) mapa.set(d.segmentId, d.chave)
+  for (const d of deptos.value) {
+    for (const c of opcoesPorDepto.value[d.chave]?.contas ?? []) {
+      if (c.segment_id && !mapa.has(c.segment_id)) mapa.set(c.segment_id, d.chave)
+    }
+  }
+  return mapa
 })
-// As opções de UM departamento; com um departamento só na tela, as dele.
-function opcoesDe(depto?: string): Opcoes | null {
-  if (depto && opcoesPorDepto.value[depto]) return opcoesPorDepto.value[depto]
-  return variosDeptos.value ? null : opcoes.value
+
+// Os centros de uma tarefa gravada na tela (chaves de `deptos`, A–Z): os segment_ids dela
+// (sem eles, o segment_id). Centro fora da tela fica de fora. Com um centro só na tela,
+// é ele (a lista já veio só com as tarefas dele).
+function centrosDaTarefa(t: Pick<Tarefa, 'segment_id' | 'segment_ids'>): string[] {
+  if (!variosDeptos.value) return deptos.value.length ? [deptos.value[0].chave] : []
+  const ids = t.segment_ids?.length ? t.segment_ids : [t.segment_id]
+  return ordenarCentros(ids.map((id) => chavePorCentro.value.get(id) ?? ''))
+}
+
+// O centro de uma conta (chave de `deptos`): o segment_id dela ou, sem ele, o das opções em
+// que ela veio.
+function centroDaConta(c: ContaDaTarefa): string | undefined {
+  const pelaConta = c.segment_id ? chavePorCentro.value.get(c.segment_id) : undefined
+  return pelaConta ?? deptos.value.find((d) => opcoesPorDepto.value[d.chave]?.contas.some((x) => x.id === c.id))?.chave
 }
 const carregando = ref(true)
 const erro = ref('')
@@ -255,9 +316,11 @@ function consultaDepartamento(d: Depto): string {
   return ''
 }
 
-// Resposta de um departamento anterior ainda no ar é descartada. Uma leitura
-// por departamento (lista e opções), todas ao mesmo tempo; a que falhar mostra
-// o erro e as outras entram.
+// Resposta de um departamento anterior ainda no ar é descartada. M-502: a lista
+// numa leitura só — com vários centros na tela, sem o centro (a M-501 devolve
+// cada tarefa uma vez, com os centros dela); com um só, a dele, como antes — e
+// as opções, uma por centro (os menus e o "Todas (N)" somam as dos centros da
+// linha). Todas ao mesmo tempo; a que falhar mostra o erro e as outras entram.
 let seqCarga = 0
 async function carregar() {
   const lista = deptos.value
@@ -270,34 +333,21 @@ async function carregar() {
   }
   carregando.value = true
   erro.value = ''
-  const respostas = await Promise.all(lista.map((d) => {
-    const qs = consultaDepartamento(d)
-    return Promise.allSettled([
-      api<Tarefa[]>(`/api/pricing/tarefas${qs}`),
-      api<Opcoes>(`/api/pricing/tarefas/opcoes${qs}`),
-    ])
-  }))
+  const qsLista = variosDeptos.value ? '' : consultaDepartamento(lista[0])
+  const [tar, ...ops] = await Promise.allSettled([
+    api<Tarefa[]>(`/api/pricing/tarefas${qsLista}`),
+    ...lista.map((d) => api<Opcoes>(`/api/pricing/tarefas/opcoes${consultaDepartamento(d)}`)),
+  ])
   if (minha !== seqCarga) return
-  const todas: Tarefa[] = []
   const porDepto: Record<string, Opcoes> = {}
   let falha = ''
-  let algumaLista = false
-  respostas.forEach(([tar, op], i) => {
-    const d = lista[i]
-    if (tar.status === 'fulfilled') {
-      algumaLista = true
-      for (const t of tar.value) todas.push({ ...t, depto: d.chave })
-    } else if (!falha) {
-      falha = textoErro(tar.reason, 'load_failed')
-    }
-    if (op.status === 'fulfilled') porDepto[d.chave] = op.value
+  // Leitura que falhou não apaga o que já estava na tela.
+  if (tar.status === 'fulfilled') tarefas.value = tar.value
+  else falha = textoErro(tar.reason, 'load_failed')
+  ops.forEach((op, i) => {
+    if (op.status === 'fulfilled') porDepto[lista[i].chave] = op.value as Opcoes
     else if (!falha) falha = textoErro(op.reason, 'load_failed')
   })
-  // Leitura que falhou não apaga o que já estava na tela.
-  if (algumaLista) {
-    const lidos = new Set(lista.filter((_, i) => respostas[i][0].status === 'fulfilled').map((d) => d.chave))
-    tarefas.value = [...tarefas.value.filter((t) => !lidos.has(t.depto) && !!deptoPorChave(t.depto)), ...todas]
-  }
   opcoesPorDepto.value = { ...opcoesPorDepto.value, ...porDepto }
   erro.value = falha
   carregando.value = false
@@ -321,11 +371,18 @@ function chaveOrdem(t: Tarefa): string {
 }
 
 // Com vários departamentos: primeiro o departamento (A–Z, a ordem dos botões), depois como era.
+// M-502: pelos nomes dos centros da tarefa ("Celular" antes de "Celular, Eletro", que vem
+// antes de "Eletro"). Com vários na tela, a tarefa sem nenhum centro da tela não entra (a
+// tela de antes lia só os da barra).
 const tarefasOrdenadas = computed(() =>
-  tarefas.value.slice().sort((a, b) =>
-    comparar(nomeDoDepto(a.depto), nomeDoDepto(b.depto))
-    || comparar(chaveOrdem(a), chaveOrdem(b))
-    || comparar(a.tarefa, b.tarefa)),
+  tarefas.value
+    .map((t) => ({ t, centros: textoCentros(centrosDaTarefa(t), '') }))
+    .filter((x) => x.centros || !variosDeptos.value)
+    .sort((a, b) =>
+      comparar(a.centros, b.centros)
+      || comparar(chaveOrdem(a.t), chaveOrdem(b.t))
+      || comparar(a.t.tarefa, b.t.tarefa))
+    .map((x) => x.t),
 )
 
 // --------------------------------------------------------------- filtros
@@ -375,18 +432,20 @@ const rotuloFiltroContas = computed(() => {
 })
 
 // Uma tarefa sai pelo filtro quando TODAS as plataformas (ou contas) dela estão
-// desmarcadas; a que não tem nenhuma fica.
+// desmarcadas; a que não tem nenhuma fica. M-502: o mesmo no Centro de custo — a
+// tarefa fica se tiver algum dos centros marcados.
 const tarefasVisiveis = computed(() => {
   const q = busca.value.trim().toLocaleLowerCase('pt-BR')
   const pd = plataformasDesmarcadas.value
   const nd = nomesDesmarcados.value
   const dd = deptosDesmarcados.value
   return tarefasOrdenadas.value.filter((t) => {
-    if (dd.length && dd.includes(t.depto)) return false
+    const centros = centrosDaTarefa(t)
+    if (dd.length && centros.every((c) => dd.includes(c))) return false
     if (pd.length && t.plataformas.length && t.plataformas.every((p) => pd.includes(p))) return false
     if (nd.length && t.contas.length && t.contas.every((c) => nd.includes(chaveNome(c.nome)))) return false
     if (!q) return true
-    return [t.tarefa, nomeDoDepto(t.depto), ...t.plataformas.map(rotuloPlataforma), ...t.contas.map((c) => c.nome)]
+    return [t.tarefa, ...centros.map(nomeDoDepto), ...t.plataformas.map(rotuloPlataforma), ...t.contas.map((c) => c.nome)]
       .some((s) => (s || '').toLocaleLowerCase('pt-BR').includes(q))
   })
 })
@@ -449,10 +508,10 @@ const colunasNaTela = computed(() => colunasOrdenadas.value.filter((c) =>
 const totalColunas = computed(() => 2 + COLUNAS_LAYOUT.value.filter((c) => naTela(c.chave)).length)
 
 // ----------------------------------------------------------------- textos
-// `depto`: o departamento da linha — o "Todas (N)" conta as plataformas DELE.
-function textoPlataformas(lista: string[], vazio = '—', depto?: string): string {
+// `centros`: os da linha — o "Todas (N)" conta as plataformas DELES, cada uma uma vez (M-502).
+function textoPlataformas(lista: string[], vazio = '—', centros?: string[]): string {
   if (!lista.length) return vazio
-  const todas = opcoesDe(depto)?.plataformas ?? []
+  const todas = opcoesDe(centros)?.plataformas ?? []
   if (todas.length > 1 && todas.every((o) => lista.includes(o.valor))) return `Todas (${todas.length})`
   return lista.map(rotuloPlataforma).sort(comparar).join(', ')
 }
@@ -464,8 +523,8 @@ function tituloPlataformas(lista: string[]): string | undefined {
 // A Plataforma na célula, inteira (M-347): o texto de textoPlataformas em pedaços que não
 // quebram por dentro ("Amazon,", "ML,", "Shopee"); a linha só quebra entre os nomes.
 // "Todas (N)" e o vazio são um pedaço só.
-function pedacosPlataformas(lista: string[], vazio = '—', depto?: string): string[] {
-  const texto = textoPlataformas(lista, vazio, depto)
+function pedacosPlataformas(lista: string[], vazio = '—', centros?: string[]): string[] {
+  const texto = textoPlataformas(lista, vazio, centros)
   if (!lista.length || texto.startsWith('Todas (')) return [texto]
   const nomes = lista.map(rotuloPlataforma).sort(comparar)
   return nomes.map((n, i) => (i < nomes.length - 1 ? `${n},` : n))
@@ -554,18 +613,31 @@ function crescer(ev: Event) {
 
 // As contas que o menu Conta oferece: só as das plataformas escolhidas, A–Z
 // (com várias plataformas, "Amazon · atlas").
-// `depto`: o departamento da linha — só as contas DELE.
-function contasDisponiveis(plataformas: string[], depto?: string): { conta: ContaDaTarefa; rotulo: string }[] {
+// `centros`: os da linha — só as contas DELES, somadas (M-502).
+type ContaNoMenu = { conta: ContaDaTarefa; rotulo: string }
+function contasDisponiveis(plataformas: string[], centros?: string[]): ContaNoMenu[] {
   const varias = plataformas.length > 1
-  return (opcoesDe(depto)?.contas ?? [])
+  return (opcoesDe(centros)?.contas ?? [])
     .filter((c) => plataformas.includes(c.plataforma))
     .map((c) => ({ conta: c, rotulo: varias ? `${rotuloPlataforma(c.plataforma)} · ${c.nome}` : c.nome }))
     .sort((a, b) => comparar(a.rotulo, b.rotulo))
 }
 
-function textoContas(plataformas: string[], contas: ContaDaTarefa[], vazio = '—', depto?: string): string {
+// M-502: o menu Contas separado por centro (linha com mais de um): o nome do centro como
+// título e, embaixo, as contas dele como antes. Centro sem conta nas plataformas
+// escolhidas não aparece. Com um centro só, a lista de antes, sem título.
+function gruposDeContas(l: Linha): { chave: string; titulo: string; contas: ContaNoMenu[] }[] {
+  if (!variosDeptos.value || l.deptos.length <= 1) {
+    return [{ chave: l.deptos[0] ?? '', titulo: '', contas: contasDisponiveis(l.plataformas, l.deptos) }]
+  }
+  return l.deptos
+    .map((c) => ({ chave: c, titulo: nomeDoDepto(c), contas: contasDisponiveis(l.plataformas, [c]) }))
+    .filter((g) => g.contas.length)
+}
+
+function textoContas(plataformas: string[], contas: ContaDaTarefa[], vazio = '—', centros?: string[]): string {
   if (!contas.length) return vazio
-  const disponiveis = contasDisponiveis(plataformas, depto)
+  const disponiveis = contasDisponiveis(plataformas, centros)
   if (disponiveis.length > 1 && disponiveis.every((d) => contas.some((c) => c.id === d.conta.id))) {
     return `Todas (${disponiveis.length})`
   }
@@ -604,8 +676,8 @@ const rodapeCobranca = computed(() => {
 const novaAberta = ref(false)
 const salvandoNova = ref(false)
 const nova = reactive({
-  // O departamento da tarefa nova (a chave de `deptos`); com um só na tela, é ele.
-  depto: '',
+  // Os centros da tarefa nova (chaves de `deptos`, A–Z; M-502: um ou mais); com um só na tela, é ele.
+  deptos: [] as string[],
   plataformas: [] as string[],
   conta_ids: [] as string[],
   tarefa: '',
@@ -616,9 +688,10 @@ const nova = reactive({
   cobranca_usuario_id: null as string | null,
 })
 
-// Salva só com tudo preenchido.
+// Salva só com tudo preenchido (M-502: pelo menos um centro, cada um com a raiz).
 const novaCompleta = computed(() =>
-  !!deptoPorChave(nova.depto)?.segmentId
+  nova.deptos.length > 0
+  && nova.deptos.every((c) => !!deptoPorChave(c)?.segmentId)
   && nova.plataformas.length > 0
   && nova.conta_ids.length > 0
   && nova.tarefa.trim() !== ''
@@ -627,24 +700,16 @@ const novaCompleta = computed(() =>
   && (nova.cobranca_tipo !== 'usuario' || !!nova.cobranca_usuario_id),
 )
 
-// O departamento em que a tarefa nova nasce: o único da tela ou, com o filtro
-// Departamento ▾ num só, esse; senão a pessoa escolhe na linha.
-function deptoInicialDaNova(): string {
+// O centro em que a tarefa nova nasce: o único da tela ou, com o filtro
+// Centro de custo ▾ num só, esse; senão a pessoa escolhe na linha.
+function deptosIniciaisDaNova(): string[] {
   const marcados = deptos.value.filter((d) => !deptosDesmarcados.value.includes(d.chave))
-  return marcados.length === 1 ? marcados[0].chave : ''
-}
-
-// Na linha nova: trocar o departamento zera as plataformas e as contas (são dele).
-function escolherDepartamentoDaNova(chave: string) {
-  if (nova.depto === chave) return
-  nova.depto = chave
-  nova.plataformas = []
-  nova.conta_ids = []
+  return marcados.length === 1 ? [marcados[0].chave] : []
 }
 
 function abrirNova() {
   if (!podeEditar.value) return
-  nova.depto = deptoInicialDaNova()
+  nova.deptos = deptosIniciaisDaNova()
   nova.plataformas = []
   nova.conta_ids = []
   nova.tarefa = ''
@@ -669,9 +734,10 @@ async function salvarNova() {
   if (!podeEditar.value || !novaCompleta.value || salvandoNova.value) return
   salvandoNova.value = true
   try {
-    const depto = nova.depto
+    // M-502: os centros vão em segment_ids (a M-501), A–Z.
+    const centros = ordenarCentros(nova.deptos)
     const corpo: Record<string, unknown> = {
-      segment_id: deptoPorChave(depto)?.segmentId,
+      segment_ids: centros.map((c) => deptoPorChave(c)?.segmentId),
       plataformas: nova.plataformas,
       conta_ids: nova.conta_ids,
       tarefa: nova.tarefa.trim(),
@@ -682,10 +748,13 @@ async function salvarNova() {
     if (nova.cobranca_tipo === 'usuario') corpo.cobranca_usuario_id = nova.cobranca_usuario_id
     // M-349: com a chave no servidor, o dia vai junto (null na diária); sem ela, não vai.
     if (temDiaDaSemana.value) corpo.dia_da_semana = ehSemanal(nova.dia_da_semana) ? nova.dia_da_semana : null
-    const criada = { ...(await api<Tarefa>('/api/pricing/tarefas', { method: 'POST', body: corpo })), depto }
+    const criada = await api<Tarefa>('/api/pricing/tarefas', { method: 'POST', body: corpo })
     if (!tarefas.value.some((t) => t.id === criada.id)) tarefas.value.push(criada)
-    // Filtros que a esconderiam voltam a ficar marcados para ela aparecer.
-    deptosDesmarcados.value = deptosDesmarcados.value.filter((d) => d !== depto)
+    // Filtros que a esconderiam voltam a ficar marcados para ela aparecer (o Centro de
+    // custo só quando todos os dela estão desmarcados).
+    if (centros.every((c) => deptosDesmarcados.value.includes(c))) {
+      deptosDesmarcados.value = deptosDesmarcados.value.filter((d) => !centros.includes(d))
+    }
     plataformasDesmarcadas.value = plataformasDesmarcadas.value.filter((p) => !criada.plataformas.includes(p))
     const nomes = new Set(criada.contas.map((c) => chaveNome(c.nome)))
     nomesDesmarcados.value = nomesDesmarcados.value.filter((n) => !nomes.has(n))
@@ -705,7 +774,7 @@ const linhas = computed<Linha[]>(() => {
     out.push({
       id: NOVA,
       nova: true,
-      depto: nova.depto,
+      deptos: nova.deptos,
       plataformas: nova.plataformas,
       contas: nova.conta_ids.map(contaPorId).filter((c): c is ContaDaTarefa => !!c),
       tarefa: nova.tarefa,
@@ -720,7 +789,7 @@ const linhas = computed<Linha[]>(() => {
     out.push({
       id: t.id,
       nova: false,
-      depto: t.depto,
+      deptos: centrosDaTarefa(t),
       plataformas: t.plataformas,
       contas: t.contas,
       tarefa: t.tarefa,
@@ -758,10 +827,10 @@ function estaVerde(id: string, campo: Campo): boolean {
 const filas = new Map<string, Promise<void>>()
 const ultimos = new Map<string, number>()
 
-// A resposta do servidor não traz o departamento da tela: fica o que a linha já tinha.
+// M-502: a resposta traz os centros (segment_ids); a linha passa a ser a do servidor.
 function substituir(t: Tarefa) {
   const i = tarefas.value.findIndex((x) => x.id === t.id)
-  if (i >= 0) tarefas.value[i] = { ...t, depto: tarefas.value[i].depto }
+  if (i >= 0) tarefas.value[i] = t
 }
 
 function gravar(id: string, campo: Campo, corpo: Record<string, unknown>): Promise<void> {
@@ -801,9 +870,61 @@ function alternarMenu(id: string, campo: Campo, aberto: boolean) {
   }
 }
 
-// Plataforma: as que têm conta no departamento (e as que a linha já tem), A–Z.
+// M-502: os centros da linha (pelo menos um para gravar). Desmarcar um centro tira,
+// antes de gravar, as plataformas que só existiam nele e as contas dele (o servidor tira
+// as contas na mesma gravação, M-501). Na gravada o último não sai: a caixa fica marcada
+// e aparece a frase do servidor.
+const FRASE_SEM_CENTRO = 'Escolha pelo menos um centro de custo.'
+
+function mudarCentros(l: Linha, lista: string[], ev?: Event) {
+  const escolhidos = ordenarCentros(lista)
+  const saem = l.deptos.filter((c) => !escolhidos.includes(c))
+  const ficam = new Set((opcoesDe(escolhidos)?.plataformas ?? []).map((o) => o.valor))
+  const soDosQueSaem = new Set((opcoesDe(saem)?.plataformas ?? []).map((o) => o.valor).filter((p) => !ficam.has(p)))
+  const plataformas = l.plataformas.filter((p) => !soDosQueSaem.has(p))
+  const contaFica = (c: ContaDaTarefa) => plataformas.includes(c.plataforma) && !saem.includes(centroDaConta(c) ?? '')
+  if (l.nova) {
+    nova.deptos = escolhidos
+    nova.plataformas = plataformas
+    nova.conta_ids = nova.conta_ids.filter((id) => {
+      const c = contaPorId(id)
+      return !!c && contaFica(c)
+    })
+    return
+  }
+  const t = tarefaPorId(l.id)
+  if (!t) return
+  if (!escolhidos.length) {
+    manterMarcada(ev)
+    erro.value = FRASE_SEM_CENTRO
+    return
+  }
+  const ids = escolhidos.map((c) => deptoPorChave(c)?.segmentId ?? '')
+  // Sem a raiz de algum (quem não lê /api/segments) ou sem mudança, não grava.
+  if (ids.some((id) => !id) || escolhidos.join('|') === l.deptos.join('|')) return
+  if (erro.value === FRASE_SEM_CENTRO) erro.value = ''
+  t.segment_ids = ids
+  t.segment_id = ids[0]
+  const corpo: Record<string, unknown> = { segment_ids: ids }
+  if (plataformas.length !== t.plataformas.length) {
+    t.plataformas = plataformas
+    corpo.plataformas = plataformas
+  }
+  t.contas = t.contas.filter(contaFica)
+  void gravar(t.id, 'departamento', corpo)
+}
+
+function alternarCentro(l: Linha, chave: string, ev?: Event) {
+  mudarCentros(l, alternarNaLista(l.deptos, chave), ev)
+}
+
+function marcarCentros(l: Linha, marcar: boolean) {
+  mudarCentros(l, marcar ? centrosAZ.value.map((d) => d.chave) : [])
+}
+
+// Plataforma: as que têm conta nos centros da linha (e as que a linha já tem), A–Z.
 function opcoesPlataformaDa(l: Linha): { valor: string; rotulo: string }[] {
-  const valores = ordenarPlataformas([...(opcoesDe(l.depto)?.plataformas ?? []).map((o) => o.valor), ...l.plataformas])
+  const valores = ordenarPlataformas([...(opcoesDe(l.deptos)?.plataformas ?? []).map((o) => o.valor), ...l.plataformas])
   return valores.map((valor) => ({ valor, rotulo: rotuloPlataforma(valor) }))
 }
 
@@ -851,7 +972,7 @@ function alternarConta(l: Linha, id: string) {
 }
 
 function marcarContas(l: Linha, marcar: boolean) {
-  mudarContas(l, marcar ? contasDisponiveis(l.plataformas, l.depto).map((d) => d.conta.id) : [])
+  mudarContas(l, marcar ? contasDisponiveis(l.plataformas, l.deptos).map((d) => d.conta.id) : [])
 }
 
 // Frequência e Cobrança são de uma escolha: a caixa marcada não desmarca
@@ -1062,9 +1183,11 @@ function linhasExcel(): CelulaPlanilha[][] {
   if (mostra('cobranca')) cab.push('Informativo')
   const out: CelulaPlanilha[][] = [cab]
   for (const t of tarefasVisiveis.value) {
-    const l: CelulaPlanilha[] = comDepto ? [nomeDoDepto(t.depto)] : []
-    l.push(semTraco(textoPlataformas(t.plataformas, '—', t.depto)))
-    if (mostra('conta')) l.push(semTraco(textoContas(t.plataformas, t.contas, '—', t.depto)))
+    // M-502: os centros da tarefa com vírgula ("Celular, Eletro").
+    const centros = centrosDaTarefa(t)
+    const l: CelulaPlanilha[] = comDepto ? [textoCentros(centros, '')] : []
+    l.push(semTraco(textoPlataformas(t.plataformas, '—', centros)))
+    if (mostra('conta')) l.push(semTraco(textoContas(t.plataformas, t.contas, '—', centros)))
     if (mostra('tarefa')) l.push(t.tarefa)
     if (mostra('frequencia')) l.push(semTraco(textoFrequencia(t.vezes_por_dia, t.dia_da_semana)))
     if (mostra('cobranca')) l.push(semTraco(textoCobranca(t.cobranca_tipo, t.cobranca_usuario)))
@@ -1385,27 +1508,64 @@ onMounted(() => {
             :data-linha-tarefa="l.nova ? 'nova' : l.id"
           >
             <template v-for="col in colunasNaTela" :key="col.chave">
-            <!-- Departamento (04/12/2026, só com vários na tela): o da tarefa (não muda
-                 depois de criada); na nova, a 1ª escolha — as plataformas e as contas
-                 dos menus são as dele. -->
+            <!-- Centro de custo (04/12/2026, só com vários na tela). M-502: um ou mais, na
+                 nova e na gravada, num menu de caixinhas como o da Plataforma ("Marcar
+                 todas · Limpar", os centros A–Z); a célula mostra os nomes com vírgula.
+                 As plataformas e as contas dos menus são as dos centros marcados. -->
             <td
               v-if="col.chave === 'departamento'"
               class="px-2 py-1 text-xs text-left w-[110px] min-w-[110px] max-w-[110px]"
+              :class="{ 'bg-emerald-50 dark:bg-emerald-900/20': estaVerde(l.id, 'departamento'), 'cursor-pointer': podeEditar }"
               data-coluna="departamento"
             >
-              <select
-                v-if="l.nova"
-                :value="l.depto"
-                class="h-6 w-full rounded border bg-background px-1 text-xs"
-                :class="{ 'text-muted-foreground': !l.depto }"
-                aria-label="Centro de custo da tarefa"
-                data-celula="departamento"
-                @change="escolherDepartamentoDaNova(($event.target as HTMLSelectElement).value)"
+              <PopoverRoot
+                v-if="podeEditar"
+                :open="menuAberto(l.id, 'departamento')"
+                @update:open="alternarMenu(l.id, 'departamento', $event)"
               >
-                <option value="" disabled>— escolha —</option>
-                <option v-for="d in deptos" :key="d.chave" :value="d.chave">{{ d.nome }}</option>
-              </select>
-              <span v-else data-leitura="departamento">{{ nomeDoDepto(l.depto) || '—' }}</span>
+                <PopoverTrigger as-child>
+                  <button
+                    type="button"
+                    class="block w-full text-left"
+                    :class="{ 'text-muted-foreground': l.nova && !l.deptos.length }"
+                    :title="textoCentros(l.deptos, '') || undefined"
+                    data-celula="departamento"
+                  >{{ textoCentros(l.deptos, vazioDa(l)) }}</button>
+                </PopoverTrigger>
+                <PopoverPortal>
+                  <PopoverContent
+                    side="bottom"
+                    align="start"
+                    :side-offset="4"
+                    :collision-padding="8"
+                    data-menu-celula="departamento"
+                    class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-lg border bg-background p-2 text-xs shadow-lg"
+                  >
+                    <div class="flex h-6 items-center gap-2 px-1">
+                      <button type="button" class="text-primary hover:underline" @click="marcarCentros(l, true)">Marcar todas</button>
+                      <span class="text-muted-foreground">·</span>
+                      <button type="button" class="text-primary hover:underline" @click="marcarCentros(l, false)">Limpar</button>
+                    </div>
+                    <div class="max-h-72 overflow-y-auto border-t pt-1">
+                      <label
+                        v-for="d in centrosAZ"
+                        :key="d.chave"
+                        class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50"
+                      >
+                        <input
+                          type="checkbox"
+                          class="size-4 shrink-0 accent-primary"
+                          :checked="l.deptos.includes(d.chave)"
+                          :data-centro="d.chave"
+                          @change="alternarCentro(l, d.chave, $event)"
+                        />
+                        <span class="truncate">{{ d.nome }}</span>
+                      </label>
+                    </div>
+                  </PopoverContent>
+                </PopoverPortal>
+              </PopoverRoot>
+              <div v-else :title="textoCentros(l.deptos, '') || undefined" data-leitura="departamento">{{ textoCentros(l.deptos) }}</div>
             </td>
             <!-- Plataforma: várias; as que têm conta no departamento, A–Z. Inteira,
                  quebrando só entre os nomes (M-347). -->
@@ -1427,7 +1587,7 @@ onMounted(() => {
                     :class="{ 'text-muted-foreground': l.nova && !l.plataformas.length }"
                     :title="tituloPlataformas(l.plataformas)"
                     data-celula="plataformas"
-                  ><template v-for="(p, i) in pedacosPlataformas(l.plataformas, vazioDa(l), l.depto)" :key="i">{{ i ? ' ' : '' }}<span class="whitespace-nowrap">{{ p }}</span></template></button>
+                  ><template v-for="(p, i) in pedacosPlataformas(l.plataformas, vazioDa(l), l.deptos)" :key="i">{{ i ? ' ' : '' }}<span class="whitespace-nowrap">{{ p }}</span></template></button>
                 </PopoverTrigger>
                 <PopoverPortal>
                   <PopoverContent
@@ -1462,7 +1622,7 @@ onMounted(() => {
                   </PopoverContent>
                 </PopoverPortal>
               </PopoverRoot>
-              <div v-else :title="tituloPlataformas(l.plataformas)" data-leitura="plataformas"><template v-for="(p, i) in pedacosPlataformas(l.plataformas, '—', l.depto)" :key="i">{{ i ? ' ' : '' }}<span class="whitespace-nowrap">{{ p }}</span></template></div>
+              <div v-else :title="tituloPlataformas(l.plataformas)" data-leitura="plataformas"><template v-for="(p, i) in pedacosPlataformas(l.plataformas, '—', l.deptos)" :key="i">{{ i ? ' ' : '' }}<span class="whitespace-nowrap">{{ p }}</span></template></div>
             </td>
 
             <!-- Conta: várias; só as das plataformas escolhidas, A–Z. Até 3 linhas e
@@ -1485,7 +1645,7 @@ onMounted(() => {
                     :class="{ 'text-muted-foreground': l.nova && !l.contas.length }"
                     :title="tituloContas(l.plataformas, l.contas)"
                     data-celula="contas"
-                  ><span class="line-clamp-3 [overflow-wrap:anywhere]">{{ textoContas(l.plataformas, l.contas, vazioDa(l), l.depto) }}</span></button>
+                  ><span class="line-clamp-3 [overflow-wrap:anywhere]">{{ textoContas(l.plataformas, l.contas, vazioDa(l), l.deptos) }}</span></button>
                 </PopoverTrigger>
                 <PopoverPortal>
                   <PopoverContent
@@ -1502,26 +1662,35 @@ onMounted(() => {
                       <span class="text-muted-foreground">·</span>
                       <button type="button" class="text-primary hover:underline" @click="marcarContas(l, false)">Limpar</button>
                     </div>
+                    <!-- M-502: com mais de um centro na linha, separado por centro (o nome
+                         como título: 11px, negrito, cinza, maiúsculas). -->
                     <div class="max-h-72 overflow-y-auto border-t pt-1">
-                      <label
-                        v-for="d in contasDisponiveis(l.plataformas, l.depto)"
-                        :key="d.conta.id"
-                        class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50"
-                      >
-                        <input
-                          type="checkbox"
-                          class="size-4 shrink-0 accent-primary"
-                          :checked="l.contas.some((c) => c.id === d.conta.id)"
-                          :data-conta="d.conta.id"
-                          @change="alternarConta(l, d.conta.id)"
-                        />
-                        <span class="truncate">{{ d.rotulo }}</span>
-                      </label>
+                      <template v-for="g in gruposDeContas(l)" :key="g.chave">
+                        <div
+                          v-if="g.titulo"
+                          class="flex h-6 items-center px-1 text-[11px] font-bold uppercase text-muted-foreground"
+                          :data-grupo-contas="g.chave"
+                        >{{ g.titulo }}</div>
+                        <label
+                          v-for="d in g.contas"
+                          :key="d.conta.id"
+                          class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50"
+                        >
+                          <input
+                            type="checkbox"
+                            class="size-4 shrink-0 accent-primary"
+                            :checked="l.contas.some((c) => c.id === d.conta.id)"
+                            :data-conta="d.conta.id"
+                            @change="alternarConta(l, d.conta.id)"
+                          />
+                          <span class="truncate">{{ d.rotulo }}</span>
+                        </label>
+                      </template>
                     </div>
                   </PopoverContent>
                 </PopoverPortal>
               </PopoverRoot>
-              <div v-else class="line-clamp-3 [overflow-wrap:anywhere]" :title="tituloContas(l.plataformas, l.contas)" data-leitura="contas">{{ textoContas(l.plataformas, l.contas, '—', l.depto) }}</div>
+              <div v-else class="line-clamp-3 [overflow-wrap:anywhere]" :title="tituloContas(l.plataformas, l.contas)" data-leitura="contas">{{ textoContas(l.plataformas, l.contas, '—', l.deptos) }}</div>
             </td>
 
             <!-- Tarefa (M-347): inteira, à esquerda; o nome em negrito e um item por
