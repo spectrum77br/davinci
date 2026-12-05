@@ -646,7 +646,12 @@ async def test_lista_do_estoque_e_conferencia_nao_mudam(
         r = await client.post("/api/produto-regras/lista", json={"produtos": itens})
         assert r.status_code == 200, r.text
         abas = [repr(a) for a in await conferencia.conferir(db)]
-        return r.json(), await g.duimp_herdada_da_lista(db, _SKUS_M277), abas
+        # M-487: o `duimp_herdada` da lista é o cinza do cadastro (para o Excel), que segue a "Só
+        # o produto" como o GET; o resto da lista (o "tem DUIMP" incluído) não muda.
+        lista = r.json()
+        for v in lista["produtos"].values():
+            v.pop("duimp_herdada")
+        return lista, await g.duimp_herdada_da_lista(db, _SKUS_M277), abas
 
     for m277 in (
         {}, {"produto_primeiro": True}, {"produto_primeiro": True, "kit_pelas_pecas": True},

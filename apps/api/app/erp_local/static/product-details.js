@@ -364,7 +364,7 @@ function saveProductFabricante(input){
  if(typed===guardado){input.value=guardado;return;}
  productFabricanteSaving.add(sku);input.setAttribute('aria-busy','true');
  rulesRequest('PUT',rulesUrl(sku),{produto_modelo_fabricante:typed||null})
-  .then(data=>{productRulesData[sku]={state:'ok',data};const v=data.produto_modelo_fabricante;message(v?`Produto modelo fabricante de ${data.sku_base}: ${v}.`:`Produto modelo fabricante de ${data.sku_base} apagado.`);})
+  .then(data=>{productRulesData[sku]={state:'ok',data};productRulesChanged=true;const v=data.produto_modelo_fabricante;message(v?`Produto modelo fabricante de ${data.sku_base}: ${v}.`:`Produto modelo fabricante de ${data.sku_base} apagado.`);})
   .catch(e=>message(e.message,true))
   .finally(()=>{productFabricanteSaving.delete(sku);if(editingProduct===sku)refreshProductReferenceCells('produto_modelo_fabricante');});
 }
@@ -388,7 +388,7 @@ function saveProductEan(input){
  if(limpo.ean===null&&(d.ean??null)===null){input.value=efetivo;if(efetivo)message(`EAN de ${d.sku_base}: nada digitado; vale o da linha da Tabela de Preços (${efetivo}).`);return;}
  productEanSaving.add(sku);input.setAttribute('aria-busy','true');
  rulesRequest('PUT',rulesUrl(sku),{ean:limpo.ean})
-  .then(data=>{productRulesData[sku]={state:'ok',data};const aviso=typeof data.ean_aviso==='string'&&data.ean_aviso?' '+data.ean_aviso:'';message(limpo.ean?`EAN de ${data.sku_base}: ${data.ean_efetivo??limpo.ean}.${aviso}`:data.ean_efetivo?`EAN digitado de ${data.sku_base} apagado: vale o da linha da Tabela de Preços (${data.ean_efetivo}).`:`EAN digitado de ${data.sku_base} apagado.`);})
+  .then(data=>{productRulesData[sku]={state:'ok',data};productRulesChanged=true;const aviso=typeof data.ean_aviso==='string'&&data.ean_aviso?' '+data.ean_aviso:'';message(limpo.ean?`EAN de ${data.sku_base}: ${data.ean_efetivo??limpo.ean}.${aviso}`:data.ean_efetivo?`EAN digitado de ${data.sku_base} apagado: vale o da linha da Tabela de Preços (${data.ean_efetivo}).`:`EAN digitado de ${data.sku_base} apagado.`);})
   .catch(e=>message(e.message,true))
   .finally(()=>{productEanSaving.delete(sku);if(editingProduct===sku)refreshProductReferenceCells('ean');});
 }
@@ -635,7 +635,7 @@ function saveProductVideo(input){
  if(typed===productVideoLink(sku)){productVideoClose(input);return;}
  input.readOnly=true;input.setAttribute('aria-busy','true');
  rulesRequest('PUT',rulesUrl(sku),{videos_medidas_url:typed||null})
-  .then(data=>{productRulesData[sku]={state:'ok',data};message(`Vídeos medidas de ${data.sku_base}: link ${data.videos_medidas_url?'gravado':'apagado'}.`);productVideoClose(input);})
+  .then(data=>{productRulesData[sku]={state:'ok',data};productRulesChanged=true;message(`Vídeos medidas de ${data.sku_base}: link ${data.videos_medidas_url?'gravado':'apagado'}.`);productVideoClose(input);})
   .catch(e=>{message(e.message,true);input.readOnly=false;input.removeAttribute('aria-busy');if(!document.activeElement?.matches(':read-write'))input.focus();});
 }
 document.addEventListener('click',e=>{
@@ -790,7 +790,7 @@ function saveProductNcm(input){
  if(limpo.ncm===guardado){input.value=antes;return;}
  productNcmSaving.add(sku);input.setAttribute('aria-busy','true');
  rulesRequest('PUT',rulesUrl(sku),{ncm:limpo.ncm})
-  .then(data=>{productRulesData[sku]={state:'ok',data};const v=Object.hasOwn(data,'ncm')?data.ncm:limpo.ncm;message(v?`NCM de ${data.sku_base}: ${p2NcmTexto(p2NcmDigitos(v))}.`:`NCM de ${data.sku_base} apagado.`);})
+  .then(data=>{productRulesData[sku]={state:'ok',data};productRulesChanged=true;const v=Object.hasOwn(data,'ncm')?data.ncm:limpo.ncm;message(v?`NCM de ${data.sku_base}: ${p2NcmTexto(p2NcmDigitos(v))}.`:`NCM de ${data.sku_base} apagado.`);})
   .catch(e=>message(e.message,true))
   .finally(()=>{productNcmSaving.delete(sku);if(editingProduct===sku)refreshProductNcmCell(true);});
 }

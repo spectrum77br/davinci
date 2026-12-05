@@ -40,6 +40,8 @@ READ_POSTS = (
     "/api/erp-local/upseller-import/rodada-vazia",
     # Bling's own "Ocorrências", read from its screen and only stored here (bling_occurrences).
     "/api/erp-local/bling-ocorrencias",
+    # Produtos 2 › Excel (M-487): the Descrição curta of the rows, only read.
+    "/api/erp-local/products/descricoes-curtas",
 )
 READ_PREFIXES = ("/api/erp-local/store-sales/papers/",)
 # The only changes accepted while Bling owns the base, by exact path (M-45 and M-47, asked by the

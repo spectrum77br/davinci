@@ -265,12 +265,6 @@ function excelCusto(p){
  const soma=pecas.length&&pecas.every(f=>f.cost>0)?pecas.reduce((n,f)=>n+f.total,0):p.cost_price;
  const centavos=p2CostCents(soma);return centavos===null?'—':centavos/100;
 }
-// Os números das colunas de estoque da lista (todas as tags, mesmo as escondidas no Layout) e o Total. M-300: sem o
-// lançamento provisório da tela.
-function excelEstoque({grupo,p}){
- const saldos=grupo?numeroSaldos(grupo):{tags:{},total:{disponivel:productAvailable(p)}};
- return [...p2StockTags().map(t=>saldos.tags[t]),saldos.total].map(s=>s?.disponivel??'—');
-}
 // As tags do número, como nas colunas de estoque (com tag filtrando no Estoque, só as dos códigos que a linha leva);
 // sem nenhuma, "—" (M-463).
 function excelTags({grupo,codigos},names){
@@ -278,16 +272,67 @@ function excelTags({grupo,codigos},names){
  const tags=grupo?grupo.codigos.filter(c=>!daLinha||codigos.some(p=>p.sku===c.sku)).map(c=>c.tag):codigos.flatMap(p=>productFilterKeys(p,'tag',names));
  return [...new Set(tags)].filter(t=>t&&t!==CATALOG_NONE).sort().join(' ')||'—';
 }
+// M-487 (05/12/2026): todos os campos da ficha do produto, na ordem dos blocos dela, com o nome do bloco na linha de
+// cima do cabeçalho. O campo por código é o do 1º código ativo do número (`l.p`). As colunas que já iam no arquivo
+// (M-460) continuam com o mesmo valor; nas novas, vazio = "—" e, sem resposta do DaVinci, célula vazia (também
+// quando a resposta não traz o campo: um DaVinci de antes da M-487).
+const excelTexto=v=>String(v??'').trim();
+// "20.000" → 20; vazio ou zero = "—".
+const excelMedida=v=>{const n=p2Numero(v);return n>0?n:'—';};
+// "2 b001.12 + 1 b001.18", na ordem da aba Estrutura (só o composto tem a aba).
+function excelPecas(p){
+ if(p.kind!=='kit')return '—';
+ return p2StructureOrder(p.sku,productStructureOf(p).components||[]).map(c=>{const q=Number(p2Decimal(c.quantity));return `${Number.isFinite(q)?p2Casas(q,3):excelTexto(c.quantity)} ${c.sku}`;}).join(' + ')||'—';
+}
+// Estoque, Reservado e Disponível de cada tag e do Total, como a aba Envio (M-300: sem o lançamento provisório da tela).
+const excelSaldos=({grupo,p})=>grupo?numeroSaldos(grupo):{tags:{},total:numeroSaldo(p)};
+const EXCEL_ESQUERDA=new Set(['Descrição','Nome','DUIMP padrão','Peças','Descrição curta']);
+// [bloco, [[título, largura, valor(x)]]]. x = {l, p, c (as células da lista), r (a resposta do DaVinci), names, saldos,
+// descricoes}. `tags`: as do Cadastros, A–Z (com tag filtrando no Estoque, só ela).
+function excelBlocos(tags){
+ const tx=excelTexto,novo=(x,v)=>x.r?tx(v)||'—':'',contagem=(x,v)=>x.r?x.r.tem_linha?p2Count(v):'—':'';
+ const tem=(x,k)=>!!x.r&&Object.hasOwn(x.r,k),campo=(x,k)=>tem(x,k)?tx(x.r[k])||'—':'';
+ const medidas=P2_MEDIDAS.flatMap(([k,,real,anuncio])=>{const nome=k[0].toUpperCase()+k.slice(1),un=k==='peso'?'kg':'cm';return [[`${nome} real ${un}`,10,x=>excelMedida(x.p.details?.[real])],[`${nome} anúncio ${un}`,10,x=>x.r?excelMedida(x.r[anuncio]):'']];});
+ const saldo=(nome,de)=>[['Estoque','estoque'],['Reservado','reservado'],['Disponível','disponivel']].map(([t,k])=>[`${nome} ${t}`,10,x=>de(x)?.[k]??'—']);
+ return [
+  ['Descrição',[['Código',22,x=>x.l.grupo?numeroEscrito(x.p.sku):x.p.sku],['Descrição',60,x=>x.c.titulo],['Nome',60,x=>x.p.name],['Composição',14,x=>x.c.composicao],['Produto modelo',20,x=>x.c.produto_modelo],['Produto modelo fabricante',20,x=>tem(x,'produto_modelo_fabricante')?tx(x.r.produto_modelo_fabricante)||tx(x.r.china?.modelo)||'—':''],['Cor',14,x=>x.c.cor],['Formato',12,x=>x.c.formato],['Tags',24,x=>excelTags(x.l,x.names)],['Situação',10,x=>productStatusOf(x.p)==='inactive'?'Inativo':'Ativo']]],
+  ['Dimensões',medidas],
+  ['Certificado',[['EAN',16,x=>campo(x,'ean_efetivo')],['Certificado',14,x=>x.c.certificado],['Modelo do certificado',22,x=>x.c.model],['Número do certificado',20,x=>x.c.number||(x.r?'—':'')],['Validade do certificado',12,x=>novo(x,x.r?.certificado_validade)],['Garantia meses',10,x=>x.r?x.r.tem_linha?p2Numero(x.r.garantia_meses)??0:'—':'']]],
+  ['Venda',[['Centro de custo',16,x=>x.c.cost_center],['Categoria',16,x=>x.names.get(x.p.category?.id)||''],['Categoria de venda',18,x=>x.c.sale_category],['Condição',16,x=>x.c.condicao],['Custo',12,x=>excelCusto(x.p)],['Condição de venda',18,x=>x.c.special],['NCM',12,x=>campo(x,'ncm')],['DUIMP padrão',30,x=>tem(x,'duimp_padrao')?tx(x.r.duimp_padrao)||tx(x.r.duimp_herdada)||'—':'']]],
+  ['Envio',[['Tag de envio',10,x=>x.p.kind==='kit'||x.p.kind==='service'?'—':numeroTagGravada(x.p.sku)||'—'],['Prioridade',10,x=>{const v=x.c.chaves.prioridade[0];return v===P2_SEM_PRIORIDADE?'':v;}],...tags.flatMap(t=>saldo(t,x=>x.saldos.tags[t])),...saldo('Total',x=>x.saldos.total)]],
+  ['Especificações',[['Fotos',8,x=>contagem(x,x.r?.fotos_count)],['Vídeos',8,x=>contagem(x,x.r?.videos_count)],['Embalagem',10,x=>contagem(x,x.r?.embalagens_count)],['Fotos salvado',10,x=>tem(x,'fotos_salvado_count')?p2Count(x.r.fotos_salvado_count):''],['Fotos medidas',10,x=>!tem(x,'fotos_medidas_count')?'':x.p.kind==='service'?'—':p2Count(x.r.fotos_medidas_count)],['Vídeos medidas',10,x=>!tem(x,'videos_medidas_url')?'':x.p.kind!=='service'&&tx(x.r.videos_medidas_url)?'Sim':'—'],['Descrição curta',60,x=>x.descricoes?(x.descricoes[x.p.sku]||'—').slice(0,32767):'']]],
+  ['Estrutura',[['Peças',30,x=>excelPecas(x.p)]]],
+  ['Outros',[['Modelo China',16,x=>x.c.china?.modelo||''],['Cor China',16,x=>x.c.china?.cor||'']]],
+ ];
+}
+// M-487: a Descrição curta das linhas numa leitura só, na hora do Excel (o state leve não a traz). null = não deu.
+async function excelDescricoes(skus){
+ try{
+  const r=await fetch('/api/erp-local/products/descricoes-curtas',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-ERP-Local':'1'},body:JSON.stringify({skus:[...new Set(skus)]})});
+  const d=r.ok?await r.json():null;
+  return d?.descricoes&&typeof d.descricoes==='object'?d.descricoes:null;
+ }catch(_){return null;}
+}
 // As colunas do arquivo não dependem do Layout: a Descrição sai sempre limpa (sem o que as colunas Cor, Condição,
-// Modelo China e Cor China já dizem) e o nome inteiro fica em "Nome no Bling".
-function excelDownload(){
+// Modelo China e Cor China já dizem) e o nome inteiro fica em "Nome".
+let excelBaixando=false;
+async function excelDownload(){
+ if(excelBaixando)return;
  const linhas=excelLinhas();
  if(!linhas.length){message(excelOnlySelected?'Nenhum item marcado na lista.':'Nenhum produto atende a essa escolha.',true);return;}
- const names=catalogCategoryNamesOf(),tags=p2StockTags();
- const header=['Código','Descrição','Cor','Condição','Categoria','Formato','Tags','Prioridade','Situação','Custo',...tags,'Total','Nome no Bling','Produto modelo','Modelo do certificado','Modelo China','Cor China'];
- const sheet=linhas.map(l=>{const p=l.p,c=p2CellsOf(p),prioridade=c.chaves.prioridade[0];return [l.grupo?numeroEscrito(p.sku):p.sku,c.titulo,c.cor,c.condicao,names.get(p.category?.id)||'',c.formato,excelTags(l,names),prioridade===P2_SEM_PRIORIDADE?'':prioridade,productStatusOf(p)==='inactive'?'Inativo':'Ativo',excelCusto(p),...excelEstoque(l),p.name,c.produto_modelo,c.model,c.china?.modelo||'',c.china?.cor||''];});
- xlsxDownload(`produtos-${localDay()}.xlsx`,xlsxWorkbook('Produtos',header,sheet,{widths:[22,60,14,16,16,12,24,10,10,12,...tags.map(()=>8),10,60,20,22,16,16],money:[header.indexOf('Custo')],left:[header.indexOf('Descrição')]}));
- closeProductBarMenu();message(`Planilha com ${plural(linhas.length,'produto','produtos')} baixada.`);
+ excelBaixando=true;
+ try{
+  const names=catalogCategoryNamesOf(),filtro=(p2EstoqueFiltro()||[]).map(([t])=>t).filter(Boolean);
+  const blocos=excelBlocos(p2StockTags().filter(t=>!filtro.length||filtro.includes(t))),cols=blocos.flatMap(([,c])=>c),header=cols.map(([t])=>t);
+  const descricoes=await excelDescricoes(linhas.map(l=>l.p.sku));
+  // Com a lista do DaVinci com erro ou ainda chegando, as colunas dele saem vazias: o aviso diz.
+  const davinci=p2Rules.state==='ok';
+  const sheet=linhas.map(l=>{const x={l,p:l.p,c:p2CellsOf(l.p),r:p2Rules.produtos[l.p.sku],names,saldos:excelSaldos(l),descricoes};return cols.map(([,,valor])=>valor(x));});
+  xlsxDownload(`produtos-${localDay()}.xlsx`,xlsxWorkbook('Produtos',header,sheet,{widths:cols.map(([,w])=>w),money:[header.indexOf('Custo')],left:header.flatMap((t,i)=>EXCEL_ESQUERDA.has(t)?[i]:[]),grupos:blocos.map(([b,c])=>[b,c.length])}));
+  closeProductBarMenu();
+  const faltou=[davinci?'':'os campos do DaVinci',descricoes?'':'a Descrição curta'].filter(Boolean);
+  message(`Planilha com ${plural(linhas.length,'produto','produtos')} baixada${faltou.length?`, sem ${faltou.join(' e sem ')} (não consegui ler agora)`:''}.`,faltou.length>0);
+ }finally{excelBaixando=false;}
 }
 
 // M-113…M-116 (27/11/2026): as colunas da lista e o menu Layout ▾ (logo antes do Excel), no jeito
@@ -432,9 +477,9 @@ function p2ListHead(columns){
 // da lista (todas as páginas) de uma vez, com a linha da Tabela de Preços e a categoria de cada um
 // (as mesmas do GET do cadastro). Lido ao abrir a lista, no Atualizar, ao voltar do cadastro que
 // gravou Cor/Condição/DUIMP/Centro/Condição de venda/Modelo/Certificado/Categoria de venda
-// (M-229: também Composição, Produto modelo e as medidas do Anúncio)
-// (productRulesChanged, product-details.js) e quando a lista de produtos mudou (o state de cada
-// minuto só relê se mudou o que vai na chamada). Sem resposta, sem permissão ou produto ignorado:
+// (M-229: também Composição, Produto modelo e as medidas do Anúncio; M-487, pelo Excel: EAN, NCM,
+// Produto modelo fabricante e Vídeos medidas) (productRulesChanged, product-details.js) e quando a
+// lista de produtos mudou (o state de cada minuto só relê se mudou o que vai na chamada). Sem resposta, sem permissão ou produto ignorado:
 // as células ficam com "—".
 let p2Rules={key:null,state:'',produtos:{},seq:0,stale:false},p2RulesSeen=null;
 const P2_RULES_MAX=20000;
@@ -677,6 +722,17 @@ window.addEventListener('message',e=>{
  if(page!=='products'||editingProduct||productsView!=='products')return;
  if(document.activeElement?.matches?.('#catalog-search [name=query],[data-bar-menu-box] input:not([type=checkbox]):not([type=radio])'))return;
  render();
+});
+// M-487: o envio ou a recontagem de Fotos medidas e Fotos salvado (os quadros do produto, erp-midias-produto) troca a
+// contagem dos códigos daquele produto (sku_base), sem pedir a lista de novo: só o Excel a lê, nada a redesenhar.
+const P2_QUADRO_CONTAGEM={medidas:'fotos_medidas_count',salvado:'fotos_salvado_count'};
+window.addEventListener('message',e=>{
+ if(e.origin!==location.origin||window.parent===window||e.source!==window.parent)return;
+ const m=e.data||{},chave=Object.hasOwn(P2_QUADRO_CONTAGEM,String(m.quadro))?P2_QUADRO_CONTAGEM[m.quadro]:'';
+ if(m.tipo!=='erp-midias-produto'||!chave||!m.sku_base||!m.campos||typeof m.campos!=='object'||!Object.hasOwn(m.campos,'fotos_count'))return;
+ const next={...p2Rules.produtos};let changed=false;
+ for(const [sku,r] of Object.entries(next))if(r&&r.sku_base===m.sku_base&&Object.hasOwn(r,chave)){next[sku]={...r,[chave]:m.campos.fotos_count};changed=true;}
+ if(changed)p2Rules={...p2Rules,produtos:next};
 });
 
 // M-116: filtros por coluna no menu Layout. Cor, Categoria, Categoria de venda, Tag de envio e Centro

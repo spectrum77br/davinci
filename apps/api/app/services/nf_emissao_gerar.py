@@ -731,6 +731,29 @@ async def duimp_do_cadastro(session: AsyncSession, sku: str) -> DuimpCadastro:
     return DuimpCadastro(str(vale[0]), None, vale[1])
 
 
+async def duimp_herdada_do_cadastro_lista(
+    session: AsyncSession, skus: set[str]
+) -> dict[str, str]:
+    """M-487 (Excel do Produtos 2): o cinza do cadastro (`duimp_do_cadastro(...).herdada`) de
+    muitos códigos numa chamada só, pela mesma regra em vigor: {SKU minúsculo: texto}; sem cinza
+    fica de fora. Lê em lote: o número de consultas não cresce com a lista."""
+    skus = {s.strip().lower() for s in skus if s and s.strip()}
+    if not skus:
+        return {}
+    regra = regra_duimp_em_vigor()
+    if not regra.produto_primeiro and not regra.so_produto:
+        return await _texto_segmento_por_sku(session, skus)
+    if regra.so_produto:
+        mapa = await _duimp_so_produto(session, skus, regra, com_proprio=False)
+    else:
+        mapa = await _duimp_produto_primeiro(session, skus, regra, {})
+    return {
+        s: str(vale[0])
+        for s, vale in mapa.items()
+        if s in skus and vale and vale != KIT_NAO_LIDO
+    }
+
+
 async def duimp_herdada_da_lista(
     session: AsyncSession, skus: set[str]
 ) -> dict[str, str]:

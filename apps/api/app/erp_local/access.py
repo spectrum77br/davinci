@@ -56,8 +56,13 @@ PROFILES = {
 FOLLOW = "acompanhamento"
 OPERATE = "operacao"
 # Reading actions a follower may still run: labels, tracking and papers of the stores' sales,
-# and a fresh read of DaVinci's listings for Produtos 2 › Anúncios (M-161).
-FOLLOW_POSTS = ("/api/erp-local/store-sales/", "/api/erp-local/anuncios/releitura")
+# a fresh read of DaVinci's listings for Produtos 2 › Anúncios (M-161) and the Descrição curta of
+# the Produtos 2 Excel (M-487).
+FOLLOW_POSTS = (
+    "/api/erp-local/store-sales/",
+    "/api/erp-local/anuncios/releitura",
+    "/api/erp-local/products/descricoes-curtas",
+)
 # Changes made in mass from Produtos 2 › Configuração (M-45, M-47): administrators only, in
 # Cadastros (ROUTE_AREAS: /api/erp-local/catalog). They are the writes consulta lets through.
 ADMIN_ROUTES = (
@@ -98,6 +103,7 @@ ROUTE_AREAS = {
     "/api/erp-local/finance": "financeiro",
     "/api/erp-local/store-sales": "expedicao",
     "/api/erp-local/products/list": "cadastros",
+    "/api/erp-local/products/descricoes-curtas": "cadastros",
     "/api/erp-local/anuncios": "cadastros",
     "/api/erp-local/store-objects": "expedicao",
     "/api/erp-local/bling-objects": "expedicao",

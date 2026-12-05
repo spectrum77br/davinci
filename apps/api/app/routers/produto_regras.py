@@ -118,7 +118,8 @@ pode ter até 60 letras.", nada gravado); o que não é texto nem null é recusa
 também quebra de linha, tabulação ou outro caractere de controle no meio ("O texto não pode ter
 quebra de linha nem tabulação.", o critério do Modelo digitado). Não
 é o Produto modelo (menu), nem o Modelo do certificado, nem o `china.modelo` da Importação (que
-continua como está; nada é copiado de lá). A lista (POST /lista) e o Excel não o têm.
+continua como está; nada é copiado de lá). M-487: a lista (POST /lista) também o devolve, para o
+Excel do Produtos 2.
 
 M-273 (02/12/2026, migration 0550): o NCM do produto (`ncm`), pela mesma chave sku_base (vale para
 o código em todas as tags, dg053.ci = dg053.sp; o kit tem o seu e não herda das peças). O GET e a
@@ -128,8 +129,8 @@ services/produto_ncm: tira pontos, espaços e hífens; têm de sobrar 8 algarism
 "" ou null apagam; o resto (7 ou 9 números, letra, zeros, número em vez de texto) é recusado — 400
 `ncm_invalido`, "NCM inválido: use os 8 números, com ou sem pontos (ex.: 8517.13.00). Nada foi
 gravado." — e nada do mesmo PUT é gravado. Sem a chave, o NCM fica. Nada lê o campo por enquanto
-(nem a nota, que continua com o NCM do faturador, nem a etiqueta); a lista (POST /lista), a busca,
-o Layout e o Excel do Estoque não o têm. A carga única da Importação é
+(nem a nota, que continua com o NCM do faturador, nem a etiqueta); a busca e o Layout do Estoque
+não o têm (M-487: a lista, POST /lista, o devolve para o Excel). A carga única da Importação é
 services/produto_ncm_carga (só preenche o vazio). M-278: a nota só o lê no faturador com "NCM do
 produto" (desligado em todos ao publicar), por services/nf_ncm.
 
@@ -137,7 +138,9 @@ M-114…M-116 (27/11/2026): POST /api/produto-regras/lista — o que a LISTA do 
 todos os produtos numa chamada só (Cor, Centro de custo, Categoria de venda, Margem mínima,
 Condição especial, Foto, Embalagem), com as mesmas regras do cadastro (services/produto_regras.
 lista). É leitura (POST só porque leva a lista de códigos com a linha e a categoria de cada um);
-mesma permissão do GET de um produto.
+mesma permissão do GET de um produto. M-487 (05/12/2026): para o Excel, também `ean_efetivo`,
+`ncm`, `duimp_padrao`, `duimp_herdada`, `produto_modelo_fabricante`, `videos_medidas_url` e as fotos
+dos quadros (`fotos_salvado_count`, `fotos_medidas_count`), os mesmos valores do GET de um produto.
 
 O Histórico registra quem mudou, o antes e o depois pelo gatilho do banco (as duas tabelas são
 de negócio). Os nomes que aparecem lá ficam em historico/nomes.py.

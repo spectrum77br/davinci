@@ -151,6 +151,41 @@ def details(db, sku):
     return {"version": 0, **empty("active" if source_active else "inactive")}
 
 
+SHORT_DESCRIPTIONS_MAX = 20000
+TABLE_CELL_END = re.compile(r"</t[dh]\s*>", re.I)
+
+
+def short_descriptions(db, body):
+    """Produtos 2 › Excel (M-487): the Descrição curta of many codes in one read, as plain text,
+    only for the codes asked ({"skus": [...]}) that have one. The light product of the page's
+    state does not carry it; this is read only when the sheet is built."""
+    skus = (body or {}).get("skus")
+    if (
+        not isinstance(skus, list)
+        or len(skus) > SHORT_DESCRIPTIONS_MAX
+        or not all(isinstance(s, str) and 0 < len(s) <= 120 for s in skus)
+    ):
+        raise ERPError("invalid_skus", "Lista de códigos inválida.")
+    out = {}
+    for sku, html in db.execute(
+        "SELECT sku,json_extract(data,'$.short_description_html') FROM product_details "
+        "WHERE sku IN (SELECT value FROM json_each(?))",
+        (json.dumps(sorted(set(skus))),),
+    ):
+        # As células de uma tabela não grudam: um espaço depois de cada uma (some no fim da linha).
+        plain = (
+            "\n".join(
+                line.rstrip()
+                for line in rich_text.plain_text(TABLE_CELL_END.sub(r"\g<0> ", html)).split("\n")
+            ).strip()
+            if isinstance(html, str)
+            else ""
+        )
+        if plain:
+            out[sku] = plain
+    return {"descricoes": out}
+
+
 def history(db, sku):
     rows = [
         {**dict(r), "data": json.loads(r["data"])}

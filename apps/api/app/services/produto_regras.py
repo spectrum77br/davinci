@@ -46,6 +46,11 @@ Tudo o que o resto do sistema precisa saber das tabelas `produto_regras` e
 * M-292: a lista devolve também `prioridade_estoque` (a Prioridade de estoque guardada, pela regra
   do cadastro — services/produto_prioridade — e null no produto inativo), com no máximo UMA
   leitura de `products` a mais para a lista inteira.
+* M-487: a lista devolve também o que o Excel do Produtos 2 leva da ficha: `ean_efetivo`, `ncm`,
+  `duimp_padrao`, `duimp_herdada` (o cinza do cadastro), `produto_modelo_fabricante`,
+  `videos_medidas_url` e as fotos dos quadros Fotos salvado e Fotos medidas
+  (`fotos_salvado_count`, `fotos_medidas_count`), com os mesmos valores do GET de um produto e uma
+  leitura de `produto_midias` a mais para a lista inteira.
 * M-114…M-116: `lista` — o que a LISTA do Produtos 2 mostra de cada produto (Cor, Centro de
   custo, Categoria de venda, Margem mínima, Condição especial, Foto e Embalagem), para todos os
   produtos numa consulta só (sem uma chamada por produto), com as MESMAS regras do cadastro:
@@ -77,6 +82,7 @@ from app.models import (
     ProdutoCadastro,
     ProdutoCadastroTipo,
     ProdutoCondicaoEspecial,
+    ProdutoMidia,
     ProdutoRegra,
     ProdutoRegraCondicao,
     Segment,
@@ -618,6 +624,29 @@ async def _duimps_herdadas(session: AsyncSession, skus: Sequence[str]) -> dict[s
         return None
 
 
+async def _duimps_do_cadastro(
+    session: AsyncSession, skus: Sequence[str], herdadas: dict[str, str] | None
+) -> dict[str, str] | None:
+    """M-487: o cinza da DUIMP do cadastro (`duimp_herdada` do GET) de todos numa chamada só:
+    {SKU minúsculo: texto}. Com as chaves da DUIMP desligadas é o texto que a lista já leu
+    (`herdadas`); ligadas, lido à parte num savepoint. None = não deu para ler."""
+    from app.services import nf_emissao_gerar as nf
+
+    regra = nf.regra_duimp_em_vigor()
+    if not regra.produto_primeiro and not regra.so_produto:
+        return herdadas
+    try:
+        async with session.begin_nested():
+            return await nf.duimp_herdada_do_cadastro_lista(
+                session, {s.strip().lower() for s in skus if s and s.strip()}
+            )
+    except Exception as e:  # noqa: BLE001 — o cinza da DUIMP nunca derruba a lista
+        logger.warning(
+            "produto_lista_duimp_cadastro_falhou", err=type(e).__name__, msg=str(e)[:200]
+        )
+        return None
+
+
 def _duimp_tem(
     regra: ProdutoRegra | None, herdadas: dict[str, str] | None, sku: str
 ) -> bool | None:
@@ -645,11 +674,14 @@ async def lista(
     segmentos, as linhas da Tabela de Preços pedidas, a margem herdada em lote, (M-142) as
     certificações com a coluna SKU e os "nenhum" e os dados da China da Importação; (M-228) a
     DUIMP herdada, até 3 consultas para a lista inteira, num savepoint; (M-292) a Prioridade de
-    estoque, uma consulta de `products` (nenhuma sem prioridade guardada).
+    estoque, uma consulta de `products` (nenhuma sem prioridade guardada); (M-487) as fotos dos
+    quadros Fotos salvado e Fotos medidas, uma consulta, e o cinza da DUIMP do cadastro (com as
+    chaves da DUIMP ligadas, até 3 consultas num savepoint; desligadas, o mesmo texto da M-228).
     `escopo_linhas` = o filtro de quem pede nas linhas (`user_scope`, o mesmo da rota de
     Fotos/Embalagem)."""
     from app.services import produto_certificado as pc
     from app.services import produto_composicao as pcomp
+    from app.services import produto_ean as pe
     from app.services import produto_modelo_mala as pmm
     from app.services import produto_prioridade
     from app.services.certificacao_produto import carregar_ligacoes
@@ -736,6 +768,18 @@ async def lista(
     catalogo = await pcomp.carregar(session, tags)  # M-210: uma consulta para a lista inteira
     # M-228: a DUIMP herdada de todos numa chamada só (até 3 consultas, não cresce com a lista).
     duimps = await _duimps_herdadas(session, [item.sku for item, _ in validos])
+    # M-487: o cinza da DUIMP do cadastro e as fotos dos quadros (uma consulta para a lista toda).
+    cinzas = await _duimps_do_cadastro(session, [item.sku for item, _ in validos], duimps)
+    quadros = {
+        (b, q): n
+        for b, q, n in (
+            await session.execute(
+                select(ProdutoMidia.sku_base, ProdutoMidia.quadro, ProdutoMidia.fotos_count).where(
+                    ProdutoMidia.sku_base.in_(bases)
+                )
+            )
+        ).all()
+    }
 
     herdadas = await margens_herdadas(session, [item.sku for item, _ in validos])
     # M-292: a Prioridade de estoque de todos (no máximo uma consulta; nenhuma sem nada guardado).
@@ -859,6 +903,21 @@ async def lista(
             # M-292 (02/12/2026): a Prioridade de estoque ("sp"), pela regra do cadastro; None sem
             # prioridade, no kit, no produto que já é da tag e no inativo.
             "prioridade_estoque": prioridades.get(item.sku),
+            # M-487 (05/12/2026), para o Excel: os mesmos do GET de um produto. `duimp_herdada` =
+            # o cinza (None sem cinza ou sem leitura); as fotos dos quadros, None sem pasta ou
+            # nunca contadas.
+            "ean_efetivo": pe.efetivo(
+                regra.ean if regra is not None else None, pe.ean_da_linha(pp, item.sku)
+            ).valor,
+            "ncm": regra.ncm if regra is not None else None,
+            "duimp_padrao": regra.duimp_padrao if regra is not None else None,
+            "duimp_herdada": cinzas.get(item.sku.strip().lower()) if cinzas is not None else None,
+            "produto_modelo_fabricante": (
+                regra.produto_modelo_fabricante if regra is not None else None
+            ),
+            "videos_medidas_url": regra.videos_medidas_url if regra is not None else None,
+            "fotos_salvado_count": quadros.get((base, "salvado")),
+            "fotos_medidas_count": quadros.get((base, "medidas")),
         }
     return out, ignorados
 

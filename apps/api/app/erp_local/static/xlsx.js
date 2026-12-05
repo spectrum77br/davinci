@@ -28,15 +28,20 @@ const xlsxColumn=i=>(i>=26?xlsxColumn(Math.floor(i/26)-1):'')+String.fromCharCod
 // Uma aba: cabeçalho em negrito e congelado; null/'' = célula vazia; número = número (com
 // `money` na coluna, formato 1.234,56). widths: largura de cada coluna, em caracteres. `left`: as colunas à
 // esquerda, com as outras centralizadas (sem ele, o alinhamento de sempre do Excel).
-function xlsxWorkbook(sheet,header,rows,{widths=[],money=[],left=null}={}){
- const estilo=(c,s)=>{const n=left&&!left.includes(c)?s+3:s;return n?` s="${n}"`:'';};
+// M-487 (05/12/2026): `grupos` ([[nome, quantas colunas]]) põe uma linha acima do cabeçalho com o nome de cada
+// grupo, mesclado sobre as colunas dele; as duas linhas ficam congeladas e o cabeçalho todo centralizado.
+function xlsxWorkbook(sheet,header,rows,{widths=[],money=[],left=null,grupos=null}={}){
+ const estilo=(c,s,titulo)=>{const n=titulo&&grupos?4:left&&!left.includes(c)?s+3:s;return n?` s="${n}"`:'';};
  const cell=(v,c,r,bold)=>{
   if(v===null||v===undefined||v==='')return '';
   const ref=xlsxColumn(c)+r;
   if(typeof v==='number')return Number.isFinite(v)?`<c r="${ref}"${estilo(c,money.includes(c)?2:0)}><v>${v}</v></c>`:'';
-  return `<c r="${ref}" t="inlineStr"${estilo(c,bold?1:0)}><is><t xml:space="preserve">${xlsxText(v)}</t></is></c>`;
+  return `<c r="${ref}" t="inlineStr"${estilo(c,bold?1:0,bold)}><is><t xml:space="preserve">${xlsxText(v)}</t></is></c>`;
  };
- const data=[header,...rows].map((row,i)=>`<row r="${i+1}">${row.map((v,c)=>cell(v,c,i+1,i===0)).join('')}</row>`).join('');
+ const topo=grupos?[grupos.flatMap(([nome,n])=>[nome,...Array(Math.max(0,n-1)).fill(null)])]:[],titulos=topo.length+1;
+ const data=[...topo,header,...rows].map((row,i)=>`<row r="${i+1}">${row.map((v,c)=>cell(v,c,i+1,i<titulos)).join('')}</row>`).join('');
+ let de=0;const mescla=(grupos||[]).flatMap(([,n])=>{const ate=de+n-1,ref=`${xlsxColumn(de)}1:${xlsxColumn(ate)}1`;de+=n;return n>1?[`<mergeCell ref="${ref}"/>`]:[];});
+ const merges=mescla.length?`<mergeCells count="${mescla.length}">${mescla.join('')}</mergeCells>`:'';
  const cols=widths.length?`<cols>${widths.map((w,i)=>`<col min="${i+1}" max="${i+1}" width="${w}" customWidth="1"/>`).join('')}</cols>`:'';
  const xml='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
  const main='http://schemas.openxmlformats.org/spreadsheetml/2006/main',rel='http://schemas.openxmlformats.org/officeDocument/2006/relationships',pkg='http://schemas.openxmlformats.org/package/2006/relationships';
@@ -46,7 +51,7 @@ function xlsxWorkbook(sheet,header,rows,{widths=[],money=[],left=null}={}){
   ['xl/workbook.xml',xml+`<workbook xmlns="${main}" xmlns:r="${rel}"><sheets><sheet name="${xlsxText(sheet)}" sheetId="1" r:id="rId1"/></sheets></workbook>`],
   ['xl/_rels/workbook.xml.rels',xml+`<Relationships xmlns="${pkg}"><Relationship Id="rId1" Type="${rel}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${rel}/styles" Target="styles.xml"/></Relationships>`],
   ['xl/styles.xml',xml+`<styleSheet xmlns="${main}"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="6"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment horizontal="center"/></xf><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center"/></xf><xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="center"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`],
-  ['xl/worksheets/sheet1.xml',xml+`<worksheet xmlns="${main}"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>${cols}<sheetData>${data}</sheetData></worksheet>`],
+  ['xl/worksheets/sheet1.xml',xml+`<worksheet xmlns="${main}"><sheetViews><sheetView workbookViewId="0"><pane ySplit="${titulos}" topLeftCell="A${titulos+1}" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>${cols}<sheetData>${data}</sheetData>${merges}</worksheet>`],
  ]);
 }
 function xlsxDownload(name,bytes){

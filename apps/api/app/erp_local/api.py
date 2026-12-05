@@ -765,6 +765,15 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
             erp.product(db, sku)
             return {"sku": sku, "history": history(db, sku)}
 
+    @app.post("/api/erp-local/products/descricoes-curtas")
+    def product_short_descriptions(body: dict | None = Body(None)):
+        """Produtos 2 › Excel (M-487): the Descrição curta of the rows, in one read when the
+        sheet is built (never in the page's state). Only reads (consulta.READ_POSTS)."""
+        from app.erp_local.product_details import short_descriptions
+
+        with erp.connection() as db:
+            return short_descriptions(db, body)
+
     @app.get("/api/erp-local/products/{sku}/tax/history")
     def product_tax_history(sku: str):
         from app.erp_local.product_tax import history
