@@ -9,6 +9,9 @@ a melhoria que a pessoa escreve para o erro não voltar.
 
 As regras (validação, equipe da conta, o que a tela recebe) ficam em
 `services/precos_tarefas.py`; o disparo e a cobrança pelo Threema, no worker.
+
+M-501 (05/12/2026, migration 0573): a tarefa guarda um ou mais centros de custo
+(`PricingTarefaCentro`); contas, plataformas, cobrança e Resumo usam todos os marcados.
 """
 
 from datetime import datetime
@@ -80,6 +83,9 @@ class PricingTarefa(Base):
         server_default=text("gen_random_uuid()"),
     )
     # O departamento (Celular, Eletro, Mala), como a conta (`pricing_accounts.segment_id`).
+    # M-501 (05/12/2026, migration 0573): os centros da tarefa moram em
+    # `pricing_tarefa_centros` (um ou mais). Esta coluna fica só para compatibilidade: é
+    # gravada com o PRIMEIRO centro da lista, A–Z pelo nome (`services/precos_tarefas`).
     segment_id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True),
         ForeignKey("segments.id", ondelete="RESTRICT"),
@@ -133,6 +139,32 @@ class PricingTarefa(Base):
     )
 
 
+class PricingTarefaCentro(Base):
+    """Os centros de custo de uma tarefa (M-501, 05/12/2026, migration 0573): "cada linha
+    poderá ter mais de um centro de custo para selecionar plataforma e conta". Uma linha por
+    tarefa × centro (a raiz de `segments`, como `pricing_accounts.segment_id`); o par é a
+    chave. Apagar a tarefa apaga os centros dela (CASCADE); o centro com tarefa não se apaga
+    (RESTRICT, como `pricing_tarefas.segment_id`).
+
+    Tarefa sem nenhuma linha aqui (gravada direto no banco, fora da rota) vale com o
+    `pricing_tarefas.segment_id` como centro único (`services/precos_tarefas.centros_das_tarefas`).
+    """
+
+    __tablename__ = "pricing_tarefa_centros"
+    __table_args__ = (Index("ix_pricing_tarefa_centros_segment_id", "segment_id"),)
+
+    tarefa_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("pricing_tarefas.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    segment_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("segments.id", ondelete="RESTRICT"),
+        primary_key=True,
+    )
+
+
 class PricingTarefaResumo(Base):
     """Uma linha do Resumo (M-221): tarefa × conta × disparo. Plataforma, conta, tarefa e
     equipes são a FOTO da hora do disparo (a conta que muda de equipe depois não leva o
@@ -177,7 +209,9 @@ class PricingTarefaResumo(Base):
         ForeignKey("pricing_accounts.id", ondelete="SET NULL"),
         nullable=True,
     )
-    # O departamento da tarefa na hora do disparo.
+    # O departamento da tarefa na hora do disparo. Desde a M-501 (05/12/2026), a linha nova
+    # grava o centro da CONTA (`pricing_accounts.segment_id`): a tarefa pode ter vários. As
+    # linhas antigas ficam como estão.
     segment_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
         ForeignKey("segments.id", ondelete="SET NULL"),

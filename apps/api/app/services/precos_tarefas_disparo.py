@@ -33,6 +33,10 @@ aba Contas; conta arquivada ou excluída fica de fora):
   A–Z. A conta com duas equipes entra na linha de cada uma. Desde a M-346, o texto da
   tarefa sai um item por linha (`itens_da_tarefa`) e uma linha em branco antes das equipes;
   o texto gravado não muda.
+- Centros de custo (M-501, 05/12/2026): a cobrança usa as contas de TODOS os centros da
+  tarefa. Com mais de um centro, o nome do centro vai na linha: "Equipe 1 · Celular · Amazon:
+  kia, vortan" (equipe, centro e plataforma, nessa ordem, cada um A–Z). Com um centro só, o
+  texto é o de antes, letra por letra.
 - Sai por `threema_envios.enviar(K.TABELA_PRECOS_TAREFA, …)` (Cadastros › Envios Threema,
   "Tabela de Preços › Tarefas") com `forcar_para` = quem recebe, um destinatário por vez.
   NUNCA com a lista vazia: o `send_to_all([])` cai no THREEMA_RECIPIENTS do servidor
@@ -52,13 +56,14 @@ linha: um aviso dos administradores e um pessoal para cada um da equipe GRAVADA 
 vê a Tabela de Preços (`da_equipe_que_veem`; também em conta sem integração); sem equipe, só
 o dos administradores. "Escreva a melhoria", com plataforma, conta e tarefa (numa linha só,
 `tarefa_numa_linha`), e o link do
-Resumo no departamento da linha. Sai do sino quando a melhoria é escrita (rota do Resumo).
+Resumo no centro da linha — desde a M-501, o centro da CONTA. Sai do sino quando a melhoria é
+escrita (rota do Resumo).
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, time, timedelta
 from typing import Any
@@ -86,9 +91,10 @@ from app.services.alerts import emit_alert
 from app.services.precos_tarefas import (
     SP_TZ,
     ContaDaTarefa,
+    centros_das_tarefas,
     chave_aviso_melhoria,
     contas_da_tarefa,
-    contas_do_departamento,
+    contas_dos_centros,
     da_equipe_que_veem,
     linha_do_resumo,
     nome_do_usuario,
@@ -183,7 +189,8 @@ def horario_a_disparar(tarefa: Any, agora: datetime) -> datetime | None:
 @dataclass(frozen=True)
 class TarefaDoDisparo:
     """A tarefa como estava na hora do disparo, fora da sessão que a reservou (o envio e a
-    gravação correm depois do commit da reserva)."""
+    gravação correm depois do commit da reserva). `segment_ids` (M-501): os centros da
+    tarefa, A–Z pelo nome; vazio = só o `segment_id` (`centros`)."""
 
     id: UUID
     segment_id: UUID
@@ -192,9 +199,14 @@ class TarefaDoDisparo:
     tarefa: str
     cobranca_tipo: str
     cobranca_usuario_id: UUID | None
+    segment_ids: tuple[UUID, ...] = ()
+
+    @property
+    def centros(self) -> tuple[UUID, ...]:
+        return self.segment_ids or (self.segment_id,)
 
     @classmethod
-    def de(cls, t: PricingTarefa) -> TarefaDoDisparo:
+    def de(cls, t: PricingTarefa, centros: Iterable[UUID] = ()) -> TarefaDoDisparo:
         return cls(
             id=t.id,
             segment_id=t.segment_id,
@@ -203,6 +215,7 @@ class TarefaDoDisparo:
             tarefa=t.tarefa,
             cobranca_tipo=t.cobranca_tipo,
             cobranca_usuario_id=t.cobranca_usuario_id,
+            segment_ids=tuple(centros),
         )
 
 
@@ -211,7 +224,7 @@ async def _reservar(agora: datetime) -> list[tuple[TarefaDoDisparo, datetime]]:
     devolve quem disparar. Uma transação só, com FOR UPDATE SKIP LOCKED: a linha que outro
     worker está reservando fica com ele, e a que ele já reservou sai com o horário gravado
     (`horario_a_disparar` devolve None). O commit vem ANTES de qualquer envio."""
-    reservadas: list[tuple[TarefaDoDisparo, datetime]] = []
+    vencidas: list[tuple[PricingTarefa, datetime]] = []
     async with _db.session_scope() as s:
         tarefas = (
             (
@@ -234,7 +247,11 @@ async def _reservar(agora: datetime) -> list[tuple[TarefaDoDisparo, datetime]]:
             if alvo is None:
                 continue
             t.ultimo_disparo_em = alvo
-            reservadas.append((TarefaDoDisparo.de(t), alvo))
+            vencidas.append((t, alvo))
+        # Os centros (M-501) na mesma transação da reserva: a edição que troca os centros
+        # segura a linha da tarefa (FOR UPDATE), e a tarefa presa nem chega aqui.
+        centros = await centros_das_tarefas(s, [t for t, _ in vencidas]) if vencidas else {}
+        reservadas = [(TarefaDoDisparo.de(t, centros.get(t.id, ())), alvo) for t, alvo in vencidas]
     return reservadas
 
 
@@ -284,26 +301,35 @@ async def disparar(agora: datetime | None = None) -> dict[str, int]:
 _TODAS = object()
 
 
-def linhas_da_cobranca(contas: Sequence[ContaDaTarefa], *, equipe: Any = _TODAS) -> list[str]:
+def linhas_da_cobranca(
+    contas: Sequence[ContaDaTarefa], *, equipe: Any = _TODAS, com_centro: bool = False
+) -> list[str]:
     """Uma linha por equipe e plataforma: "Equipe 1 · Amazon: kia, vortan" (sem Equipe,
     "Equipe — · …"). Equipes em ordem numérica (sem Equipe por último), plataformas e
     contas A–Z. A conta com duas equipes entra na linha de cada uma. `equipe`: só as linhas
-    dela (a mensagem de uma equipe)."""
-    grupos: dict[tuple[int | None, str], list[str]] = {}
+    dela (a mensagem de uma equipe).
+
+    `com_centro` (M-501: a tarefa com mais de um centro de custo): uma linha por equipe,
+    centro e plataforma, com o nome do centro no meio — "Equipe 1 · Celular · Amazon: kia,
+    vortan"; centros A–Z dentro da equipe. Sem ele, as linhas de antes, letra por letra."""
+    grupos: dict[tuple[int | None, str, str], list[str]] = {}
     for c in contas:
+        centro = (c.centro or "—") if com_centro else ""
         for n in c.equipes or (None,):
             if equipe is not _TODAS and n != equipe:
                 continue
-            grupos.setdefault((n, rotulo_plataforma(c.plataforma)), []).append(c.nome)
+            grupos.setdefault((n, centro, rotulo_plataforma(c.plataforma)), []).append(c.nome)
 
-    def ordem(chave: tuple[int | None, str]) -> tuple[bool, int, str]:
-        n, plataforma = chave
-        return (n is None, n or 0, plataforma.casefold())
+    def ordem(chave: tuple[int | None, str, str]) -> tuple[bool, int, str, str]:
+        n, centro, plataforma = chave
+        return (n is None, n or 0, centro.casefold(), plataforma.casefold())
 
     return [
-        f"Equipe {'—' if n is None else n} · {plataforma}: "
+        f"Equipe {'—' if n is None else n} · "
+        + (f"{centro} · " if com_centro else "")
+        + f"{plataforma}: "
         + ", ".join(sorted(nomes, key=str.casefold))
-        for (n, plataforma), nomes in sorted(grupos.items(), key=lambda kv: ordem(kv[0]))
+        for (n, centro, plataforma), nomes in sorted(grupos.items(), key=lambda kv: ordem(kv[0]))
     ]
 
 
@@ -365,12 +391,18 @@ def tarefa_numa_linha(texto: str) -> str:
     return re.sub(r"\s*[\r\n]+\s*", " ", texto).strip()
 
 
-def texto_da_cobranca(tarefa: str, contas: Sequence[ContaDaTarefa], *, equipe: Any = _TODAS) -> str:
+def texto_da_cobranca(
+    tarefa: str,
+    contas: Sequence[ContaDaTarefa],
+    *,
+    equipe: Any = _TODAS,
+    com_centro: bool = False,
+) -> str:
     """A mensagem: "Tarefa: " e o primeiro item de `itens_da_tarefa`, os outros itens embaixo
-    (um por linha), uma linha em branco e as linhas de `linhas_da_cobranca`. Se a separação
-    quebrar ou não sobrar nada, a mensagem de antes: "Tarefa: <texto>" e as linhas, sem a
-    linha em branco (nunca derruba o disparo)."""
-    linhas = linhas_da_cobranca(contas, equipe=equipe)
+    (um por linha), uma linha em branco e as linhas de `linhas_da_cobranca` (`com_centro`:
+    com o nome do centro, M-501). Se a separação quebrar ou não sobrar nada, a mensagem de
+    antes: "Tarefa: <texto>" e as linhas, sem a linha em branco (nunca derruba o disparo)."""
+    linhas = linhas_da_cobranca(contas, equipe=equipe, com_centro=com_centro)
     try:
         itens = itens_da_tarefa(tarefa)
     except Exception as exc:  # noqa: BLE001 — a separação nunca derruba o disparo
@@ -422,14 +454,20 @@ def _motivo_do_usuario(u: User) -> str:
     return f"{nome} com Threema inválido"
 
 
+def _com_centro(tarefa: Any) -> bool:
+    """M-501: a tarefa com mais de um centro de custo cita o centro na cobrança."""
+    return len(getattr(tarefa, "centros", ()) or ()) > 1
+
+
 def _partes_da_cobranca(
     tarefa: TarefaDoDisparo,
     contas: Sequence[ContaDaTarefa],
     com_threema: Sequence[User],
     cobrado: User | None,
 ) -> list[_Parte]:
+    com_centro = _com_centro(tarefa)
     if tarefa.cobranca_tipo == COBRANCA_USUARIO:
-        texto = texto_da_cobranca(tarefa.tarefa, contas)
+        texto = texto_da_cobranca(tarefa.tarefa, contas, com_centro=com_centro)
         if cobrado is None:
             return [_Parte("usuario", list(contas), texto, [], motivo=MOTIVO_SEM_USUARIO)]
         if cobrado.id not in {u.id for u in com_threema}:
@@ -446,7 +484,7 @@ def _partes_da_cobranca(
             _Parte(
                 str(n),
                 dela,
-                texto_da_cobranca(tarefa.tarefa, dela, equipe=n),
+                texto_da_cobranca(tarefa.tarefa, dela, equipe=n, com_centro=com_centro),
                 list(para),
                 equipe=n,
                 motivo=None if para else f"ninguém da equipe {n} tem Threema",
@@ -458,7 +496,7 @@ def _partes_da_cobranca(
             _Parte(
                 "sem_equipe",
                 sem_equipe,
-                texto_da_cobranca(tarefa.tarefa, sem_equipe),
+                texto_da_cobranca(tarefa.tarefa, sem_equipe, com_centro=com_centro),
                 [],
                 motivo=MOTIVO_SEM_EQUIPE,
             )
@@ -522,18 +560,30 @@ def _resultado_da_conta(conta: ContaDaTarefa, partes: Sequence[_Parte]) -> Resul
     return ResultadoDaConta(conta=conta, ok=ok, resumo=resumo, detalhe="; ".join(problemas) or None)
 
 
+def _centro_da_parte(parte: _Parte, tarefa: Any) -> UUID | None:
+    """O centro do link do sino de uma parte (M-501): o das contas dela, se for um só; se a
+    parte junta contas de mais de um centro, o primeiro da tarefa (A–Z, o `segment_id`)."""
+    dela = {c.segment_id for c in parte.contas if c.segment_id is not None}
+    return next(iter(dela)) if len(dela) == 1 else tarefa.segment_id
+
+
 async def _avisar_quem_nao_tem_threema(
-    tarefa: TarefaDoDisparo, partes: Sequence[_Parte], alvo: datetime, departamento: str | None
+    tarefa: TarefaDoDisparo,
+    partes: Sequence[_Parte],
+    alvo: datetime,
+    slugs: Mapping[UUID | None, str | None],
 ) -> None:
     """A parte que não teve para quem ir (equipe sem ninguém com Threema válido, usuário sem
     Threema, conta sem Equipe) vai ao sino dos administradores, com o título do sino do
     Cadastro (`threema_envios._sino_ninguem`) e a cobrança que não saiu. Uma vez por tarefa,
-    parte e dia. Melhor esforço: o sino nunca derruba o disparo."""
+    parte e dia. Melhor esforço: o sino nunca derruba o disparo. O link do Resumo vai no
+    centro das contas da parte (`_centro_da_parte`, M-501)."""
     nome = CATALOGO[K.TABELA_PRECOS_TAREFA].nome
     dia = alvo.astimezone(SP_TZ).strftime("%Y%m%d")
     for p in partes:
         if p.para:
             continue
+        departamento = slugs.get(_centro_da_parte(p, tarefa))
         try:
             async with _db.session_scope() as s:
                 await emit_alert(
@@ -563,14 +613,18 @@ async def cobrar(
     sino dos administradores para o que não teve para quem ir e grava o Resumo. Tarefa sem
     nenhuma conta que ainda valha: nada a cobrar (sem mensagem e sem linha). `desligado`
     (o envio desligado no Cadastro): não manda nada e grava cada conta como "Não cobrada"
-    (`MOTIVO_DESLIGADO`), com erro "Sim"."""
+    (`MOTIVO_DESLIGADO`), com erro "Sim".
+
+    M-501: as contas são as de todos os centros da tarefa (`TarefaDoDisparo.centros`)."""
     async with _db.session_scope() as s:
-        contas = contas_da_tarefa(tarefa, await contas_do_departamento(s, tarefa.segment_id))
+        contas = contas_da_tarefa(tarefa, await contas_dos_centros(s, tarefa.centros))
         com_threema = await usuarios_com_threema(s)
         cobrado = None
         if tarefa.cobranca_tipo == COBRANCA_USUARIO and tarefa.cobranca_usuario_id is not None:
             cobrado = await s.get(User, tarefa.cobranca_usuario_id)
-        departamento = await slug_do_departamento(s, tarefa.segment_id)
+        slugs = await slugs_dos_centros(
+            s, [tarefa.segment_id, *tarefa.centros, *(c.segment_id for c in contas)]
+        )
     if not contas:
         logger.info("precos_tarefa_sem_contas", tarefa=str(tarefa.id))
         return []
@@ -582,18 +636,18 @@ async def cobrar(
                 ResultadoDaConta(c, ok=False, resumo=f"Não cobrada: {MOTIVO_DESLIGADO}")
                 for c in contas
             ],
-            departamento=departamento,
+            slugs=slugs,
         )
     partes = _partes_da_cobranca(tarefa, contas, com_threema, cobrado)
     for p in partes:
         if p.para:
             await _mandar(p)
-    await _avisar_quem_nao_tem_threema(tarefa, partes, alvo, departamento)
+    await _avisar_quem_nao_tem_threema(tarefa, partes, alvo, slugs)
     return await gravar_resultados(
         tarefa,
         executada_em=executada_em,
         resultados=[_resultado_da_conta(c, partes) for c in contas],
-        departamento=departamento,
+        slugs=slugs,
     )
 
 
@@ -619,6 +673,17 @@ async def slug_do_departamento(session: AsyncSession, segment_id: UUID | None) -
     return (
         await session.execute(select(Segment.slug).where(Segment.id == segment_id))
     ).scalar_one_or_none()
+
+
+async def slugs_dos_centros(
+    session: AsyncSession, ids: Iterable[UUID | None]
+) -> dict[UUID | None, str | None]:
+    """Centro → o slug do `?dept=` (`slug_do_departamento` de vários, numa leitura só)."""
+    lista = list({i for i in ids if i is not None})
+    if not lista:
+        return {}
+    rows = await session.execute(select(Segment.id, Segment.slug).where(Segment.id.in_(lista)))
+    return {r.id: r.slug for r in rows}
 
 
 def link_do_resumo(departamento: str | None) -> str:
@@ -689,7 +754,7 @@ async def gravar_resultados(
     executada_em: datetime,
     resultados: Sequence[ResultadoDaConta],
     lote_id: UUID | None = None,
-    departamento: str | None = None,
+    slugs: Mapping[UUID | None, str | None] | None = None,
 ) -> list[PricingTarefaResumo]:
     """O ponto de gravação do Resumo (M-221 item 2): uma linha por conta do disparo, com o
     mesmo lote e a mesma hora (`executada_em`), a foto da hora (`linha_do_resumo`) e, na
@@ -698,12 +763,17 @@ async def gravar_resultados(
 
     Cada conta numa transação só dela (molde `Rodada` de services/ouvidoria.py, mas por
     conta): a que quebra na gravação fica de fora e não desfaz as outras. `tarefa`: a
-    `PricingTarefa` ou a `TarefaDoDisparo`. `departamento`: o slug do link do aviso (lido
-    do banco se não vier). Devolve as linhas gravadas."""
+    `PricingTarefa` ou a `TarefaDoDisparo`. M-501: o link do aviso vai no centro gravado na
+    linha (o da CONTA); `slugs` = centro → slug do `?dept=` já lido (lido do banco se não
+    vier). Devolve as linhas gravadas."""
     lote = lote_id or uuid4()
-    if departamento is None:
+    centros_das_linhas = [
+        r.conta.segment_id if r.conta.segment_id is not None else tarefa.segment_id
+        for r in resultados
+    ]
+    if slugs is None or any(c not in slugs for c in centros_das_linhas):
         async with _db.session_scope() as s:
-            departamento = await slug_do_departamento(s, tarefa.segment_id)
+            slugs = {**(slugs or {}), **await slugs_dos_centros(s, centros_das_linhas)}
     gravadas: list[PricingTarefaResumo] = []
     for r in resultados:
         try:
@@ -720,7 +790,7 @@ async def gravar_resultados(
                 s.add(linha)
                 await s.flush()
                 if linha.erro:
-                    await avisar_melhoria(s, linha, departamento=departamento)
+                    await avisar_melhoria(s, linha, departamento=slugs.get(linha.segment_id))
             gravadas.append(linha)
         except Exception:  # noqa: BLE001 — uma conta não desfaz as outras
             logger.exception(

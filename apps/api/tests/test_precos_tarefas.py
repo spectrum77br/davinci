@@ -10,6 +10,7 @@ na equipe 1, israel na 2, marrocos na 3; mais um ativo sem Threema e um suspenso
 from __future__ import annotations
 
 import uuid
+from collections import Counter
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -26,6 +27,7 @@ from app.models import (
     PricingAccount,
     PricingPlatform,
     PricingTarefa,
+    PricingTarefaCentro,
     PricingTarefaResumo,
     Segment,
     StoreInfo,
@@ -228,6 +230,8 @@ async def test_cria_o_exemplo_do_pedido_e_a_lista_devolve_as_equipes(
     assert criada["criado_por_nome"] == "heisenberg"
     assert criada["ultimo_disparo_em"] is None
     assert criada["segment_id"] == str(c["celular"].id)
+    # M-501: só o segment_id (a tela de antes) vale como lista de um.
+    assert criada["segment_ids"] == [str(c["celular"].id)]
 
     r = await client.get("/api/pricing/tarefas", params={"segment_id": str(c["celular"].id)})
     assert r.status_code == 200
@@ -367,7 +371,12 @@ async def test_departamento_pelo_slug_do_dept(client: AsyncClient, auth_as, cena
     for url in ("/api/pricing/tarefas", "/api/pricing/tarefas/opcoes", "/api/pricing/resumo"):
         r = await client.get(url, params={"dept": "cel-1"})
         assert (r.status_code, r.json()["detail"]) == (400, {"code": "invalid_department"})
+    for url in ("/api/pricing/tarefas/opcoes", "/api/pricing/resumo"):
         assert (await client.get(url)).status_code == 422
+    # M-501: a lista sem nenhum dos dois devolve todas as tarefas (cada uma uma vez).
+    r = await client.get("/api/pricing/tarefas")
+    assert r.status_code == 200, r.text
+    assert [t["id"] for t in r.json()] == [criada["id"]]
 
 
 @pytest.mark.asyncio
@@ -866,3 +875,544 @@ async def test_linha_do_resumo_tira_a_foto_da_conta(db: AsyncSession, cenario):
         c["celular"].id,
     )
     assert linha.erro is False and linha.executada_em == quando
+
+
+# ------------------------------------------------------------------ Centros de custo (M-501)
+#
+# Pedido M-501 (05/12/2026): "Cada linha poderá ter mais de um centro de custo para selecionar
+# plataforma e conta." A tarefa guarda os centros em `pricing_tarefa_centros`; contas,
+# plataformas, cobrança e Resumo usam todos. O `segment_id` segue entrando e saindo (a tela de
+# hoje). A cobrança e o Resumo do disparo ficam em `test_precos_tarefas_disparo.py`; a 0573, em
+# `test_precos_tarefas_centros_migration.py`.
+
+
+@pytest_asyncio.fixture
+async def centros(db: AsyncSession, cenario) -> dict[str, Any]:
+    """O cenário da M-218 com contas também no Eletro — a kia (Amazon) e a mega (Shopee) com a
+    MESMA loja das do Celular (na produção a loja tem uma conta em cada centro: equipe 1), além
+    da eletro1 — e o Mala com uma Amazon (mala1, sem loja)."""
+    c = cenario
+    mala = Segment(name="Mala", slug="mala", sort_order=2)
+    db.add(mala)
+    await db.flush()
+
+    def conta(nome: str, plataforma: PricingPlatform, seg: Segment, loja=None) -> PricingAccount:
+        return PricingAccount(
+            user_id=c["admin"].id,
+            name=nome,
+            platform=plataforma,
+            segment_id=seg.id,
+            commission=Decimal("0.14"),
+            store_info_id=loja.id if loja is not None else None,
+        )
+
+    novas = {
+        "kia_e": conta("kia", PricingPlatform.AMAZON, c["eletro"], c["lojas"]["kia"]),
+        "mega_e": conta("mega", PricingPlatform.SHOPEE, c["eletro"], c["lojas"]["mega"]),
+        "mala1": conta("mala1", PricingPlatform.AMAZON, mala),
+    }
+    db.add_all(novas.values())
+    await db.commit()
+    c["contas"].update(novas)
+    c["mala"] = mala
+    return c
+
+
+def _sid(c: dict, *nomes: str) -> list[str]:
+    return [str(c[n].id) for n in nomes]
+
+
+async def _centros_gravados(db: AsyncSession, tarefa_id: str) -> set[uuid.UUID]:
+    # Sem expire_all: o cenário segue lendo os ids das contas (o SELECT já lê o gravado).
+    await db.commit()
+    return set(
+        (
+            await db.execute(
+                select(PricingTarefaCentro.segment_id).where(
+                    PricingTarefaCentro.tarefa_id == uuid.UUID(tarefa_id)
+                )
+            )
+        ).scalars()
+    )
+
+
+@pytest.mark.asyncio
+async def test_m501_cria_com_dois_centros_em_ordem_e_contas_dos_dois(
+    client: AsyncClient, auth_as, centros, db: AsyncSession
+):
+    c = centros
+    auth_as(c["admin"])
+    # Pedidos fora de ordem: a lista volta A–Z pelo nome (Celular, Eletro).
+    criada = await _criar(
+        client,
+        c,
+        segment_id=None,
+        segment_ids=_sid(c, "eletro", "celular"),
+        plataformas=["shopee", "amazon"],
+        conta_ids=_ids(c, "kia", "vortan", "kia_e", "eletro1", "mega_e"),
+    )
+    cel, ele = str(c["celular"].id), str(c["eletro"].id)
+    assert criada["segment_ids"] == [cel, ele]
+    assert criada["segment_id"] == cel  # o primeiro A–Z, só para compatibilidade
+    # Plataforma e nome A–Z; a mesma conta da loja nos dois centros, uma de cada centro.
+    assert [
+        (x["plataforma"], x["nome"], x["segment_id"], x["equipe"]) for x in criada["contas"]
+    ] == [
+        ("amazon", "eletro1", ele, "1"),
+        ("amazon", "kia", cel, "1"),
+        ("amazon", "kia", ele, "1"),
+        ("amazon", "vortan", cel, "1"),
+        ("shopee", "mega", ele, "1"),
+    ]
+    guardada = await db.get(PricingTarefa, uuid.UUID(criada["id"]))
+    await db.refresh(guardada)
+    assert guardada.segment_id == c["celular"].id
+    assert await _centros_gravados(db, criada["id"]) == {c["celular"].id, c["eletro"].id}
+
+    # Os dois juntos: vale o segment_ids (o segment_id sozinho é só para a tela de antes).
+    outra = await _criar(
+        client, c, segment_id=str(c["mala"].id), segment_ids=_sid(c, "celular", "eletro")
+    )
+    assert outra["segment_ids"] == [cel, ele]
+    # Repetido conta uma vez.
+    repetida = await _criar(client, c, segment_ids=_sid(c, "celular", "celular"))
+    assert repetida["segment_ids"] == [cel]
+    assert await _centros_gravados(db, repetida["id"]) == {c["celular"].id}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("centros_pedidos", "contas", "frase"),
+    [
+        ([], ("kia",), "Escolha pelo menos um centro de custo."),
+        (None, ("kia",), "Escolha pelo menos um centro de custo."),
+        (("celular", "folha"), ("kia",), "Centro de custo inválido."),
+        (("celular", "eletro"), ("kia", "mala1"), "Conta de outro centro de custo."),
+        (("celular",), ("kia", "kia_e"), "Conta de outro centro de custo."),
+        (("celular", "eletro"), ("kia", "velha"), "Conta arquivada."),
+    ],
+)
+async def test_m501_recusas_dos_centros_nao_gravam_nada(
+    client: AsyncClient, auth_as, centros, db: AsyncSession, centros_pedidos, contas, frase
+):
+    c = centros
+    auth_as(c["admin"])
+    folha = (await db.execute(select(Segment.id).where(Segment.slug == "cel-1"))).scalar_one()
+    corpo = _corpo(c, segment_id=None, conta_ids=_ids(c, *contas))
+    if centros_pedidos is not None:
+        corpo["segment_ids"] = [
+            str(folha) if n == "folha" else str(c[n].id) for n in centros_pedidos
+        ]
+    r = await client.post("/api/pricing/tarefas", json=corpo)
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"] == frase
+    assert await _quantas(db) == 0
+    assert (
+        await db.execute(select(func.count()).select_from(PricingTarefaCentro))
+    ).scalar_one() == 0
+
+
+@pytest.mark.asyncio
+async def test_m501_lista_sem_centro_uma_vez_so_e_com_centro_as_que_o_tem(
+    client: AsyncClient, auth_as, centros, db: AsyncSession
+):
+    """(c) Sem `dept`, cada tarefa uma vez só; com `dept` (ou `segment_id`), as que têm aquele
+    centro entre os seus."""
+    c = centros
+    auth_as(c["admin"])
+    dupla = await _criar(
+        client,
+        c,
+        segment_ids=_sid(c, "celular", "eletro"),
+        conta_ids=_ids(c, "kia", "kia_e"),
+        tarefa="dupla",
+    )
+    so_cel = await _criar(client, c, tarefa="so celular")  # a tela de hoje: só segment_id
+    so_ele = await _criar(
+        client, c, segment_id=str(c["eletro"].id), conta_ids=_ids(c, "eletro1"), tarefa="so eletro"
+    )
+    # Uma gravada direto no banco, sem linha em pricing_tarefa_centros (como o código de antes
+    # gravaria depois da 0573): vale com o segment_id como centro único.
+    antiga = PricingTarefa(
+        segment_id=c["eletro"].id,
+        plataformas=["amazon"],
+        conta_ids=[c["contas"]["eletro1"].id],
+        tarefa="antiga",
+        vezes_por_dia=1,
+        cobranca_tipo="equipe",
+    )
+    db.add(antiga)
+    await db.commit()
+
+    r = await client.get("/api/pricing/tarefas")
+    assert r.status_code == 200, r.text
+    ids = [t["id"] for t in r.json()]
+    assert len(ids) == len(set(ids)) == 4
+    assert set(ids) == {dupla["id"], so_cel["id"], so_ele["id"], str(antiga.id)}
+    por_id = {t["id"]: t for t in r.json()}
+    assert por_id[str(antiga.id)]["segment_ids"] == [str(c["eletro"].id)]
+    assert [x["nome"] for x in por_id[str(antiga.id)]["contas"]] == ["eletro1"]
+    assert [x["nome"] for x in por_id[dupla["id"]]["contas"]] == ["kia", "kia"]
+
+    async def lista(**params) -> set[str]:
+        r = await client.get("/api/pricing/tarefas", params=params)
+        assert r.status_code == 200, r.text
+        ids = [t["id"] for t in r.json()]
+        assert len(ids) == len(set(ids))
+        return set(ids)
+
+    assert await lista(dept="celular") == {dupla["id"], so_cel["id"]}
+    assert await lista(dept="eletro") == {dupla["id"], so_ele["id"], str(antiga.id)}
+    assert await lista(segment_id=str(c["eletro"].id)) == await lista(dept="eletro")
+    assert await lista(dept="mala") == set()
+    # Quem só vê (sem a cerca de equipe) lê igual.
+    auth_as(c["londres"])
+    assert await lista() == set(ids)
+
+
+@pytest_asyncio.fixture
+async def trinta_e_trinta(db: AsyncSession) -> dict[str, Any]:
+    """(b) A tarefa "ads" da prévia 97 com Celular e Eletro e as plataformas Amazon, ML, Shopee e
+    TikTok: em 05/12/2026 eram 30 contas em cada centro (Amazon 5, ML 2, Shopee 16, TikTok 7).
+    Aqui as mesmas contagens, com o que NÃO conta junto: a metade Premium do par do ML, a coluna
+    de catálogo, uma Amazon de loja arquivada, uma Magalu (outra plataforma) em cada centro e
+    duas Amazon no Mala."""
+    admin = _pessoa("heisenberg", role=UserRole.ADMIN)
+    so_ve = _pessoa(
+        "so ve",
+        vendas=[101],
+        permissions={"tabela_precos": VER, "tabela_precos_tarefas": VER},
+    )
+    db.add_all([admin, so_ve])
+    await db.flush()
+    segs = {
+        "celular": Segment(name="Celular", slug="celular", sort_order=0),
+        "eletro": Segment(name="Eletro", slug="eletro", sort_order=1),
+        "mala": Segment(name="Mala", slug="mala", sort_order=2),
+    }
+    db.add_all(segs.values())
+    arquivada = StoreInfo(
+        user_id=admin.id,
+        platform="amazon",
+        account_name="velha",
+        sales_team=101,
+        archived_at=datetime.now(UTC),
+    )
+    db.add(arquivada)
+    await db.flush()
+
+    def conta(nome: str, plataforma: str, seg: Segment, **kw) -> PricingAccount:
+        return PricingAccount(
+            user_id=admin.id,
+            name=nome,
+            platform=PricingPlatform(plataforma),
+            segment_id=seg.id,
+            commission=Decimal("0.14"),
+            **kw,
+        )
+
+    contas: list[PricingAccount] = []
+    bases: list[PricingAccount] = []
+    for chave in ("celular", "eletro"):
+        seg = segs[chave]
+        for plataforma, n in (("amazon", 5), ("shopee", 16), ("tiktok", 7)):
+            contas += [conta(f"{plataforma[:2]}{i}", plataforma, seg) for i in range(1, n + 1)]
+        par = uuid.uuid4()
+        m1 = conta("m1", "mercadolivre", seg, listing_type="ml classico", par_id=par)
+        contas += [
+            m1,
+            conta("m1", "mercadolivre", seg, listing_type="ml premium", par_id=par),
+            conta("m2", "mercadolivre", seg),
+            conta("g1", "magalu", seg),
+            conta("velha", "amazon", seg, store_info_id=arquivada.id),
+        ]
+        bases.append(m1)
+    contas += [conta(f"x{i}", "amazon", segs["mala"]) for i in (1, 2)]
+    db.add_all(contas)
+    await db.flush()
+    db.add_all(
+        PricingAccount(
+            user_id=admin.id,
+            name="m1",
+            platform=PricingPlatform.ML,
+            segment_id=b.segment_id,
+            canal=CANAL_CATALOGO,
+            conta_base_id=b.id,
+            listing_type="ml classico",
+        )
+        for b in bases
+    )
+    await db.commit()
+    return {"admin": admin, "so_ve": so_ve, **segs}
+
+
+ADS_PLATAFORMAS = ("amazon", "mercadolivre", "shopee", "tiktok")
+
+
+@pytest.mark.asyncio
+async def test_m501_ads_com_celular_e_eletro_oferece_60_contas_30_de_cada(
+    client: AsyncClient, auth_as, trinta_e_trinta
+):
+    t = trinta_e_trinta
+    cel, ele, mala = (str(t[n].id) for n in ("celular", "eletro", "mala"))
+    auth_as(t["admin"])
+
+    # Um centro: as opções de hoje (30 das 4 plataformas + a Magalu).
+    r = await client.get("/api/pricing/tarefas/opcoes", params={"segment_id": cel})
+    assert r.status_code == 200, r.text
+    assert len(r.json()["contas"]) == 31
+    # Os dois centros: a união (o "Todas (60)" da prévia).
+    r = await client.get(
+        "/api/pricing/tarefas/opcoes", params=[("segment_id", cel), ("segment_id", ele)]
+    )
+    assert r.status_code == 200, r.text
+    corpo = r.json()
+    assert [p["valor"] for p in corpo["plataformas"]] == [
+        "amazon",
+        "magalu",
+        "mercadolivre",
+        "shopee",
+        "tiktok",
+    ]
+    oferecidas = [x for x in corpo["contas"] if x["plataforma"] in ADS_PLATAFORMAS]
+    assert len(oferecidas) == 60
+    assert Counter(x["segment_id"] for x in oferecidas) == {cel: 30, ele: 30}
+    assert Counter((x["segment_id"], x["plataforma"]) for x in oferecidas) == {
+        (s, p): n
+        for s in (cel, ele)
+        for p, n in (("amazon", 5), ("mercadolivre", 2), ("shopee", 16), ("tiktok", 7))
+    }
+    assert len(corpo["contas"]) == 62
+    assert mala not in {x["segment_id"] for x in corpo["contas"]}
+    # Quem só vê lê as mesmas opções pelos slugs (`dept` repetido), sem usuários.
+    auth_as(t["so_ve"])
+    r = await client.get(
+        "/api/pricing/tarefas/opcoes", params=[("dept", "celular"), ("dept", "eletro")]
+    )
+    assert r.status_code == 200, r.text
+    assert [x["id"] for x in r.json()["contas"]] == [x["id"] for x in corpo["contas"]]
+    assert r.json()["usuarios"] == []
+
+    # A tarefa "ads" com "Todas (60)": a lista devolve as 60 (30 de cada centro).
+    auth_as(t["admin"])
+    r = await client.post(
+        "/api/pricing/tarefas",
+        json={
+            "segment_ids": [ele, cel],
+            "plataformas": list(ADS_PLATAFORMAS),
+            "conta_ids": [x["id"] for x in oferecidas],
+            "tarefa": "ads",
+            "vezes_por_dia": 1,
+            "cobranca_tipo": "equipe",
+        },
+    )
+    assert r.status_code == 201, r.text
+    ads = r.json()
+    assert ads["segment_ids"] == [cel, ele]
+    assert len(ads["contas"]) == 60
+    assert Counter(x["segment_id"] for x in ads["contas"]) == {cel: 30, ele: 30}
+    for dept in ("celular", "eletro"):
+        (lida,) = (await client.get("/api/pricing/tarefas", params={"dept": dept})).json()
+        assert lida["id"] == ads["id"] and len(lida["contas"]) == 60
+
+
+@pytest.mark.asyncio
+async def test_m501_tirar_um_centro_tira_as_contas_dele(
+    client: AsyncClient, auth_as, centros, db: AsyncSession
+):
+    """(d) Tirar o Celular tira as contas do Celular na mesma gravação."""
+    c = centros
+    auth_as(c["admin"])
+    cel, ele = str(c["celular"].id), str(c["eletro"].id)
+    criada = await _criar(
+        client,
+        c,
+        segment_ids=[cel, ele],
+        plataformas=["amazon", "shopee"],
+        conta_ids=_ids(c, "kia", "vortan", "mega", "kia_e", "mega_e", "eletro1"),
+    )
+    assert len(criada["contas"]) == 6
+    url = f"/api/pricing/tarefas/{criada['id']}"
+
+    r = await client.patch(url, json={"segment_ids": [ele]})
+    assert r.status_code == 200, r.text
+    assert (r.json()["segment_ids"], r.json()["segment_id"]) == ([ele], ele)
+    assert [(x["nome"], x["segment_id"]) for x in r.json()["contas"]] == [
+        ("eletro1", ele),
+        ("kia", ele),
+        ("mega", ele),
+    ]
+    guardada = await db.get(PricingTarefa, uuid.UUID(criada["id"]))
+    await db.refresh(guardada)
+    assert guardada.conta_ids == [c["contas"][n].id for n in ("kia_e", "mega_e", "eletro1")]
+    assert guardada.segment_id == c["eletro"].id
+    assert await _centros_gravados(db, criada["id"]) == {c["eletro"].id}
+
+    # Conta do centro que saiu: recusa e nada muda.
+    r = await client.patch(url, json={"conta_ids": _ids(c, "kia", "kia_e")})
+    assert (r.status_code, r.json()["detail"]) == (422, "Conta de outro centro de custo.")
+    for corpo, frase in (
+        ({"segment_ids": []}, "Escolha pelo menos um centro de custo."),
+        ({"segment_ids": None}, "Escolha pelo menos um centro de custo."),
+        ({"segment_id": None}, "Escolha pelo menos um centro de custo."),
+        ({"segment_ids": [ele, str(uuid.uuid4())]}, "Centro de custo inválido."),
+    ):
+        r = await client.patch(url, json=corpo)
+        assert (r.status_code, r.json()["detail"]) == (422, frase), corpo
+    assert await _centros_gravados(db, criada["id"]) == {c["eletro"].id}
+
+    # Centros e contas juntos, numa gravação.
+    r = await client.patch(
+        url, json={"segment_ids": [cel, ele], "conta_ids": _ids(c, "kia", "kia_e")}
+    )
+    assert r.status_code == 200, r.text
+    assert [(x["nome"], x["segment_id"]) for x in r.json()["contas"]] == [
+        ("kia", cel),
+        ("kia", ele),
+    ]
+    # Editar outro campo não mexe nos centros.
+    r = await client.patch(url, json={"tarefa": "Conferir os preços"})
+    assert r.json()["segment_ids"] == [cel, ele]
+    # Só o segment_id: vale como lista de um (o Eletro sai, a kia dele junto).
+    r = await client.patch(url, json={"segment_id": cel})
+    assert r.status_code == 200, r.text
+    assert (r.json()["segment_ids"], [x["segment_id"] for x in r.json()["contas"]]) == (
+        [cel],
+        [cel],
+    )
+    assert await _centros_gravados(db, criada["id"]) == {c["celular"].id}
+
+    # Centro e plataforma saindo juntos: as contas dos dois saem.
+    await client.patch(
+        url,
+        json={
+            "segment_ids": [cel, ele],
+            "conta_ids": _ids(c, "kia", "mega", "kia_e", "mega_e"),
+        },
+    )
+    r = await client.patch(url, json={"segment_ids": [cel], "plataformas": ["amazon"]})
+    assert [(x["plataforma"], x["nome"], x["segment_id"]) for x in r.json()["contas"]] == [
+        ("amazon", "kia", cel)
+    ]
+    guardada = await db.get(PricingTarefa, uuid.UUID(criada["id"]))
+    await db.refresh(guardada)
+    assert guardada.conta_ids == [c["contas"]["kia"].id]
+
+
+@pytest.mark.asyncio
+async def test_m501_a_tela_de_hoje_cria_lista_e_edita(
+    client: AsyncClient, auth_as, centros, db: AsyncSession
+):
+    """(g) O que a tela de hoje (PrecosTarefas.vue) manda e lê: cria com o `segment_id`, lê por
+    `?dept=` e `?segment_id=`, as opções de um departamento, e edita campo a campo sem mandar
+    centro. A resposta segue com tudo o que ela lê (mais `segment_ids`)."""
+    c = centros
+    auth_as(c["admin"])
+    corpo = {
+        "segment_id": str(c["celular"].id),
+        "plataformas": ["amazon"],
+        "conta_ids": _ids(c, "kia", "vortan"),
+        "tarefa": TAREFA,
+        "vezes_por_dia": 1,
+        "fim_de_semana": False,
+        "cobranca_tipo": "equipe",
+        "dia_da_semana": None,
+    }
+    r = await client.post("/api/pricing/tarefas", json=corpo)
+    assert r.status_code == 201, r.text
+    criada = r.json()
+    antes = {
+        "id",
+        "segment_id",
+        "plataformas",
+        "contas",
+        "tarefa",
+        "vezes_por_dia",
+        "fim_de_semana",
+        "dia_da_semana",
+        "cobranca_tipo",
+        "cobranca_usuario",
+        "ativo",
+        "criado_em",
+        "criado_por_nome",
+        "ultimo_disparo_em",
+    }
+    assert antes <= set(criada)
+    assert criada["segment_id"] == str(c["celular"].id)
+    assert {"id", "nome", "plataforma", "equipe"} <= set(criada["contas"][0])
+
+    for params in ({"dept": "celular"}, {"segment_id": str(c["celular"].id)}):
+        r = await client.get("/api/pricing/tarefas", params=params)
+        assert [t["id"] for t in r.json()] == [criada["id"]]
+        r = await client.get("/api/pricing/tarefas/opcoes", params=params)
+        assert r.status_code == 200 and len(r.json()["contas"]) == 7
+    assert (await client.get("/api/pricing/tarefas", params={"dept": "eletro"})).json() == []
+
+    url = f"/api/pricing/tarefas/{criada['id']}"
+    for corpo in (
+        {"plataformas": ["amazon", "shopee"]},
+        {"conta_ids": _ids(c, "kia", "mega")},
+        {"vezes_por_dia": 1, "dia_da_semana": 0},
+        {"fim_de_semana": True},
+        {"cobranca_tipo": "usuario", "cobranca_usuario_id": str(c["israel"].id)},
+        {"tarefa": "Conferir os preços"},
+    ):
+        r = await client.patch(url, json=corpo)
+        assert r.status_code == 200, (corpo, r.text)
+        assert r.json()["segment_id"] == str(c["celular"].id)
+        assert r.json()["segment_ids"] == [str(c["celular"].id)]
+    assert [x["nome"] for x in r.json()["contas"]] == ["kia", "mega"]
+    assert await _centros_gravados(db, criada["id"]) == {c["celular"].id}
+
+
+@pytest.mark.asyncio
+async def test_m501_linha_do_resumo_grava_o_centro_da_conta(db: AsyncSession, centros):
+    """(f) A linha nova do Resumo vai para o centro da CONTA, não o da tarefa (o segment_id
+    da tarefa é o Celular; a kia do Eletro vai para o Eletro)."""
+    c = centros
+    tarefa = PricingTarefa(
+        segment_id=c["celular"].id,
+        plataformas=["amazon"],
+        conta_ids=[c["contas"]["kia"].id, c["contas"]["kia_e"].id],
+        tarefa=TAREFA,
+        vezes_por_dia=1,
+        cobranca_tipo="equipe",
+    )
+    db.add(tarefa)
+    await db.flush()
+    db.add_all(
+        PricingTarefaCentro(tarefa_id=tarefa.id, segment_id=s.id)
+        for s in (c["celular"], c["eletro"])
+    )
+    await db.commit()
+    assert await svc.centros_da_tarefa(db, tarefa) == [c["celular"].id, c["eletro"].id]
+    todas = await svc.contas_dos_centros(db, [c["celular"].id, c["eletro"].id])
+    contas = svc.contas_da_tarefa(tarefa, todas)
+    assert [(x.nome, x.segment_id, x.centro) for x in contas] == [
+        ("kia", c["celular"].id, "Celular"),
+        ("kia", c["eletro"].id, "Eletro"),
+    ]
+    quando = datetime(2026, 12, 5, 12, 0, tzinfo=UTC)
+    linhas = [
+        svc.linha_do_resumo(
+            lote_id=uuid.uuid4(),
+            tarefa=tarefa,
+            conta=x,
+            executada_em=quando,
+            resumo="Cobrança enviada",
+            erro=False,
+        )
+        for x in contas
+    ]
+    assert [x.segment_id for x in linhas] == [c["celular"].id, c["eletro"].id]
+    # Conta montada à mão (sem centro): fica o da tarefa.
+    solta = svc.ContaDaTarefa(id=uuid.uuid4(), nome="solta", plataforma="amazon")
+    sem = svc.linha_do_resumo(
+        lote_id=uuid.uuid4(),
+        tarefa=tarefa,
+        conta=solta,
+        executada_em=quando,
+        resumo=None,
+        erro=True,
+    )
+    assert sem.segment_id == c["celular"].id

@@ -331,7 +331,7 @@ from app.models.pricing_conferencia import (
     PricingConferenciaMargem,
     PricingConferenciaMargemProduto,
 )
-from app.models.pricing_tarefa import PricingTarefa, PricingTarefaResumo
+from app.models.pricing_tarefa import PricingTarefa, PricingTarefaCentro, PricingTarefaResumo
 from app.models.prioridade_estoque_movimento import PrioridadeEstoqueMovimento
 from app.models.estoque_entrada import EstoqueEntrada
 from app.models.estoque_saida import EstoqueSaida
@@ -659,6 +659,7 @@ __all__ = [
     "PricingConferenciaMargemProduto",
     "PricingAdsConta",
     "PricingTarefa",
+    "PricingTarefaCentro",
     "PricingTarefaResumo",
     "PricingAdsProduto",
     "PricingGarantiaPrazo",

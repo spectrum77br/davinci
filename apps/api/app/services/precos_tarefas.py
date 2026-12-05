@@ -15,6 +15,12 @@
   `users.sales_teams`, como a aba Contas), o aviso do sino da linha (`chave_aviso_melhoria`,
   `da_equipe_que_veem`, `tirar_aviso_da_melhoria`), a linha nova do disparo
   (`linha_do_resumo`) e a limpeza dos 180 dias (`apagar_resumo_antigo`).
+- Centros de custo (M-501, 05/12/2026, migration 0573): a tarefa tem um ou mais
+  (`pricing_tarefa_centros`, `centros_das_tarefas`). As contas que ela alcança são a união das
+  contas de cada centro (`contas_dos_centros`: `contas_do_departamento` de cada um, juntas); a
+  conta de fora deles é recusada e, ao tirar um centro, as contas dele saem. O
+  `pricing_tarefas.segment_id` fica só para compatibilidade: o primeiro centro, A–Z pelo nome.
+  A linha nova do Resumo grava o centro da CONTA.
 """
 
 from __future__ import annotations
@@ -26,7 +32,7 @@ from typing import Any
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import delete, func, select, true
+from sqlalchemy import and_, delete, exists, func, not_, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -37,6 +43,7 @@ from app.models import (
     PricingAccount,
     PricingPlatform,
     PricingTarefa,
+    PricingTarefaCentro,
     PricingTarefaResumo,
     Segment,
     User,
@@ -90,6 +97,12 @@ PREFIXO_AVISO_MELHORIA = "precos_resumo:"
 FRASE_VEZES = "Vezes por dia: 1, 2, 3, 4, 6 ou 8."
 FRASE_DIA = "Dia da semana: 0 (segunda) a 6 (domingo)."
 FRASE_SEMANAL_1X = "1x por semana: vezes por dia tem de ser 1."
+# As frases do 422 dos centros de custo (M-501). "Centro de custo inválido." é a de antes
+# (`_centros_validos`, a mesma régua do departamento da tarefa); "Conta de outro centro de
+# custo." é a da M-500 (`_motivo_da_conta_fora`).
+FRASE_SEM_CENTRO = "Escolha pelo menos um centro de custo."
+FRASE_CENTRO_INVALIDO = "Centro de custo inválido."
+FRASE_CONTA_OUTRO_CENTRO = "Conta de outro centro de custo."
 
 
 class TarefaInvalidaError(ValueError):
@@ -142,12 +155,16 @@ async def equipes_das_contas(
 
 @dataclass(frozen=True)
 class ContaDaTarefa:
-    """Uma conta que a tarefa alcança, com as equipes de AGORA (1/2/3; vazia = sem equipe)."""
+    """Uma conta que a tarefa alcança, com as equipes de AGORA (1/2/3; vazia = sem equipe).
+    M-501: `segment_id` e `centro` = o centro de custo da conta (`pricing_accounts.segment_id`
+    e o nome dele); vazios só na conta montada à mão (um robô ou um teste)."""
 
     id: UUID
     nome: str
     plataforma: str
     equipes: tuple[int, ...] = ()
+    segment_id: UUID | None = None
+    centro: str | None = None
 
     @property
     def equipe(self) -> str | None:
@@ -155,12 +172,17 @@ class ContaDaTarefa:
 
     def out(self) -> ContaDaTarefaOut:
         return ContaDaTarefaOut(
-            id=self.id, nome=self.nome, plataforma=self.plataforma, equipe=self.equipe
+            id=self.id,
+            nome=self.nome,
+            plataforma=self.plataforma,
+            equipe=self.equipe,
+            segment_id=self.segment_id,
         )
 
 
-def _chave_conta(c: ContaDaTarefa) -> tuple[str, str]:
-    return (rotulo_plataforma(c.plataforma).lower(), c.nome.lower())
+def _chave_conta(c: ContaDaTarefa) -> tuple[str, str, str]:
+    # Plataforma e nome, A–Z; o centro só desempata (a mesma conta em dois centros, M-501).
+    return (rotulo_plataforma(c.plataforma).lower(), c.nome.lower(), (c.centro or "").casefold())
 
 
 def _ordem_tipo_ml(conta: PricingAccount) -> int:
@@ -194,37 +216,140 @@ async def contas_do_departamento(session: AsyncSession, segment_id: UUID) -> lis
     a coluna de catálogo e com o par do ML numa conta só — as contas da aba Contas (Celular
     em 01/12/2026: 37 em 9 plataformas). SEM a cerca de equipe: a tarefa é do departamento
     inteiro. Ordem: plataforma (rótulo) e nome, A–Z."""
+    return await contas_dos_centros(session, [segment_id])
+
+
+async def contas_dos_centros(session: AsyncSession, centros: Iterable[UUID]) -> list[ContaDaTarefa]:
+    """M-501: as contas de TODOS os centros marcados — as de `contas_do_departamento` de
+    cada centro, juntas (uma leitura só; o par Clássico/Premium do ML é tirado dentro de cada
+    centro, como antes). A mesma conta da loja em dois centros são duas contas (uma de cada
+    centro, cada uma com o seu `segment_id`): Celular + Eletro em Amazon, ML, Shopee e TikTok
+    davam 60 em 05/12/2026 (30 de cada). Ordem: plataforma (rótulo), nome e centro, A–Z."""
     from app.routers.pricing import _exclude_archived_accounts  # tardio, ver acima
 
+    ids = list(dict.fromkeys(centros))
+    if not ids:
+        return []
     stmt = select(PricingAccount).where(
-        PricingAccount.segment_id == segment_id, PricingAccount.canal == CANAL_KIT
+        PricingAccount.segment_id.in_(ids), PricingAccount.canal == CANAL_KIT
     )
-    linhas = _sem_a_metade_premium(
-        (await session.execute(_exclude_archived_accounts(stmt))).scalars().all()
-    )
+    por_centro: dict[UUID, list[PricingAccount]] = {}
+    for c in (await session.execute(_exclude_archived_accounts(stmt))).scalars().all():
+        por_centro.setdefault(c.segment_id, []).append(c)
+    linhas = [c for lista in por_centro.values() for c in _sem_a_metade_premium(lista)]
     equipes = await equipes_das_contas(session, linhas)
+    nomes = await nomes_dos_centros(session, ids)
     contas = [
         ContaDaTarefa(
             id=c.id,
             nome=c.name,
             plataforma=getattr(c.platform, "value", c.platform),
             equipes=equipes.get(c.id, ()),
+            segment_id=c.segment_id,
+            centro=nomes.get(c.segment_id),
         )
         for c in linhas
     ]
     return sorted(contas, key=_chave_conta)
 
 
-def contas_da_tarefa(
-    tarefa: PricingTarefa, do_departamento: Sequence[ContaDaTarefa]
-) -> list[ContaDaTarefa]:
-    """As contas da tarefa que ainda valem: escolhidas, entre as do departamento da tarefa
-    (`contas_do_departamento(session, tarefa.segment_id)`) e de uma das plataformas dela.
-    A arquivada, a excluída e a que mudou de plataforma ou de departamento ficam de fora.
-    É esta lista que a tela mostra e que o disparo cobra."""
+def contas_da_tarefa(tarefa: Any, dos_centros: Sequence[ContaDaTarefa]) -> list[ContaDaTarefa]:
+    """As contas da tarefa que ainda valem: escolhidas, entre as dos centros da tarefa
+    (`contas_dos_centros(session, <centros da tarefa>)`; antes da M-501, as do departamento)
+    e de uma das plataformas dela. A arquivada, a excluída e a que mudou de plataforma ou
+    foi para um centro fora da tarefa ficam de fora. É esta lista que a tela mostra e que o
+    disparo cobra."""
     ids = set(tarefa.conta_ids or ())
     plataformas = set(tarefa.plataformas or ())
-    return [c for c in do_departamento if c.id in ids and c.plataforma in plataformas]
+    return [c for c in dos_centros if c.id in ids and c.plataforma in plataformas]
+
+
+# ------------------------------------------------------------------ centros de custo (M-501)
+
+
+async def nomes_dos_centros(session: AsyncSession, ids: Iterable[UUID]) -> dict[UUID, str]:
+    """Centro → nome (`segments.name`)."""
+    lista = list(dict.fromkeys(ids))
+    if not lista:
+        return {}
+    rows = await session.execute(select(Segment.id, Segment.name).where(Segment.id.in_(lista)))
+    return {r.id: r.name or "" for r in rows}
+
+
+def em_ordem_de_nome(ids: Iterable[UUID], nomes: dict[UUID, str]) -> list[UUID]:
+    """Os centros A–Z pelo nome (sem repetir); o id desempata."""
+    return sorted(dict.fromkeys(ids), key=lambda i: (nomes.get(i, "").casefold(), str(i)))
+
+
+async def centros_das_tarefas(
+    session: AsyncSession, tarefas: Sequence[Any]
+) -> dict[UUID, list[UUID]]:
+    """Tarefa → os centros dela, A–Z pelo nome: as linhas de `pricing_tarefa_centros`. A
+    tarefa sem nenhuma linha (gravada direto no banco, ou pelo código de antes da M-501
+    depois da 0573) vale com o `segment_id` dela como centro único. Duas leituras, para
+    qualquer número de tarefas."""
+    ids = [t.id for t in tarefas if t.id is not None]
+    por_tarefa: dict[UUID, list[UUID]] = {}
+    if ids:
+        rows = await session.execute(
+            select(PricingTarefaCentro.tarefa_id, PricingTarefaCentro.segment_id).where(
+                PricingTarefaCentro.tarefa_id.in_(ids)
+            )
+        )
+        for tarefa_id, segment_id in rows:
+            por_tarefa.setdefault(tarefa_id, []).append(segment_id)
+    for t in tarefas:
+        if not por_tarefa.get(t.id) and t.segment_id is not None:
+            por_tarefa[t.id] = [t.segment_id]
+    nomes = await nomes_dos_centros(session, {s for lista in por_tarefa.values() for s in lista})
+    return {tid: em_ordem_de_nome(lista, nomes) for tid, lista in por_tarefa.items()}
+
+
+async def centros_da_tarefa(session: AsyncSession, tarefa: Any) -> list[UUID]:
+    """Os centros de UMA tarefa (`centros_das_tarefas`). A tarefa ainda sem id (em memória):
+    só o `segment_id`."""
+    if tarefa.id is None:
+        return [tarefa.segment_id] if tarefa.segment_id is not None else []
+    return (await centros_das_tarefas(session, [tarefa])).get(tarefa.id, [])
+
+
+def clausula_tarefas_do_centro(segment_id: UUID) -> ColumnElement[bool]:
+    """O WHERE das tarefas que têm o centro entre os seus (a lista `?dept=`), com a mesma
+    régua de `centros_das_tarefas`: a linha em `pricing_tarefa_centros` ou, na tarefa sem
+    nenhuma linha, o `segment_id`."""
+    alguma = exists().where(PricingTarefaCentro.tarefa_id == PricingTarefa.id)
+    deste = exists().where(
+        PricingTarefaCentro.tarefa_id == PricingTarefa.id,
+        PricingTarefaCentro.segment_id == segment_id,
+    )
+    return or_(deste, and_(not_(alguma), PricingTarefa.segment_id == segment_id))
+
+
+async def gravar_centros(session: AsyncSession, tarefa_id: UUID, centros: Sequence[UUID]) -> None:
+    """Deixa em `pricing_tarefa_centros` exatamente os `centros` da tarefa (tira os que
+    saíram, põe os novos). A tarefa já tem de estar no banco (flush); não faz commit."""
+    atuais = set(
+        (
+            await session.execute(
+                select(PricingTarefaCentro.segment_id).where(
+                    PricingTarefaCentro.tarefa_id == tarefa_id
+                )
+            )
+        ).scalars()
+    )
+    novos = list(dict.fromkeys(centros))
+    saem = atuais - set(novos)
+    if saem:
+        await session.execute(
+            delete(PricingTarefaCentro).where(
+                PricingTarefaCentro.tarefa_id == tarefa_id,
+                PricingTarefaCentro.segment_id.in_(list(saem)),
+            )
+        )
+    for segment_id in novos:
+        if segment_id not in atuais:
+            session.add(PricingTarefaCentro(tarefa_id=tarefa_id, segment_id=segment_id))
+    await session.flush()
 
 
 # ------------------------------------------------------------------ usuários da cobrança
@@ -301,14 +426,34 @@ def _plataformas(valores: Iterable[Any] | None) -> list[str]:
     return sorted(saida, key=lambda v: rotulo_plataforma(v).lower())
 
 
-async def _departamento_valido(session: AsyncSession, segment_id: UUID) -> None:
-    raiz = (
+def _centros_do_corpo(dados: dict[str, Any]) -> list[Any] | None:
+    """Os centros pedidos no corpo (M-501): `segment_ids` ou, sem ele, o `segment_id` sozinho
+    como lista de um. None = o corpo não fala de centro (a edição que não mexe nele); lista
+    vazia = falou, mas sem nenhum (null ou [])."""
+    if dados.get("segment_ids") is not None:
+        return list(dados["segment_ids"])
+    if dados.get("segment_id") is not None:
+        return [dados["segment_id"]]
+    if "segment_ids" in dados or "segment_id" in dados:
+        return []
+    return None
+
+
+async def _centros_validos(session: AsyncSession, pedidos: Sequence[Any]) -> list[UUID]:
+    """Confere os centros pedidos e os devolve A–Z pelo nome, sem repetir (o repetido conta
+    uma vez). Pelo menos um; cada um tem de ser uma raiz de `segments` (a régua de antes,
+    `_departamento_valido`: Celular, Eletro, Mala — o filho, não)."""
+    ids = list(dict.fromkeys(pedidos))
+    if not ids:
+        raise TarefaInvalidaError(FRASE_SEM_CENTRO)
+    rows = (
         await session.execute(
-            select(Segment.id).where(Segment.id == segment_id, Segment.parent_id.is_(None))
+            select(Segment.id, Segment.name).where(Segment.id.in_(ids), Segment.parent_id.is_(None))
         )
-    ).scalar_one_or_none()
-    if raiz is None:
-        raise TarefaInvalidaError("Centro de custo inválido.")
+    ).all()
+    if len(rows) != len(ids):
+        raise TarefaInvalidaError(FRASE_CENTRO_INVALIDO)
+    return em_ordem_de_nome(ids, {r.id: r.name or "" for r in rows})
 
 
 async def _usuario_valido(session: AsyncSession, user_id: UUID | None) -> None:
@@ -321,15 +466,18 @@ async def _usuario_valido(session: AsyncSession, user_id: UUID | None) -> None:
         raise TarefaInvalidaError("O usuário da cobrança precisa estar ativo e com Threema.")
 
 
-async def _motivo_da_conta_fora(session: AsyncSession, conta_id: UUID, segment_id: UUID) -> str:
-    """Por que a conta não está entre as que a tarefa pode escolher."""
+async def _motivo_da_conta_fora(
+    session: AsyncSession, conta_id: UUID, centros: Sequence[UUID]
+) -> str:
+    """Por que a conta não está entre as que a tarefa pode escolher (M-501: as dos centros
+    marcados, todos)."""
     from app.routers.pricing import _exclude_archived_accounts  # tardio, ver acima
 
     conta = await session.get(PricingAccount, conta_id)
     if conta is None or conta.canal != CANAL_KIT:
         return "Conta não encontrada."
-    if conta.segment_id != segment_id:
-        return "Conta de outro centro de custo."
+    if conta.segment_id not in set(centros):
+        return FRASE_CONTA_OUTRO_CENTRO
     viva = (
         await session.execute(
             _exclude_archived_accounts(
@@ -354,28 +502,38 @@ async def aplicar(
     *,
     nova: bool,
     agora: datetime | None = None,
-) -> None:
+) -> list[UUID] | None:
     """Confere `dados` (os campos enviados no corpo) e grava em `tarefa`; nada é gravado
     no banco aqui (o commit é da rota, que na edição trava a linha antes). Levanta
     `TarefaInvalidaError` na primeira regra quebrada.
+
+    Centros de custo (M-501): devolve os centros novos (A–Z pelo nome), que a rota grava em
+    `pricing_tarefa_centros` (`gravar_centros`) depois do flush da tarefa, ou None quando o
+    corpo não fala de centro (a edição que não mexe neles). Nova tarefa: `segment_ids` ou o
+    `segment_id` sozinho; pelo menos um, cada um uma raiz. `tarefa.segment_id` passa ao
+    primeiro da lista. As contas valem se forem de um dos centros (todos juntos); tirar um
+    centro (sem mandar as contas) tira as contas dele na mesma gravação.
 
     Regras (M-218 item 3 e M-345): tarefa não vazia; vezes por dia enviada só 1, 2, 3, 4, 6 ou
     8 (`VEZES_GRAVAVEIS`; o 12x/24x já gravado passa só regravando o mesmo valor, e a edição
     que não manda as vezes não esbarra nele); dia da semana null ou 0 a 6 (inteiro) e, na
     tarefa como fica, preenchido só com 1 vez por dia; cobrança só "plataforma", "equipe" ou
     "usuario"; no "usuario", o usuário ativo e com Threema; cada conta das plataformas
-    escolhidas, do departamento da tarefa e não arquivada. Tirar uma plataforma (sem mandar
+    escolhidas, de um dos centros da tarefa e não arquivada. Tirar uma plataforma (sem mandar
     as contas) tira as contas dela. Na edição só se confere o que veio: mudar o texto não
-    esbarra no usuário que perdeu o Threema. Nova tarefa: tudo é conferido e `segment_id` tem
-    de ser um departamento (raiz).
+    esbarra no usuário que perdeu o Threema. Nova tarefa: tudo é conferido.
 
     Trocar a frequência na edição (vezes ou dia: diária ↔ semanal, outro dia, outras vezes)
     nunca dispara para trás (M-345 item 7): `ultimo_disparo_em` passa ao maior entre o atual
     e o último horário já vencido da frequência nova (sem olhar o fim de semana; nunca
     recua), e vale o próximo horário. Regravar a mesma frequência não mexe."""
     frequencia_antes = (tarefa.vezes_por_dia, tarefa.dia_da_semana)
-    if nova:
-        await _departamento_valido(session, tarefa.segment_id)
+    centros_pedidos = _centros_do_corpo(dados)
+    centros_novos: list[UUID] | None = None
+    if nova or centros_pedidos is not None:
+        centros_novos = await _centros_validos(session, centros_pedidos or [])
+        # Só para compatibilidade (a tela de antes e quem lê a coluna): o primeiro A–Z.
+        tarefa.segment_id = centros_novos[0]
 
     if nova or "tarefa" in dados:
         texto = (dados.get("tarefa") or "").strip()
@@ -436,37 +594,47 @@ async def aplicar(
     if nova or "conta_ids" in dados:
         pedidas = list(dict.fromkeys(dados.get("conta_ids") or ()))
         if pedidas:
-            validas = {c.id: c for c in await contas_do_departamento(session, tarefa.segment_id)}
+            centros = (
+                centros_novos
+                if centros_novos is not None
+                else await centros_da_tarefa(session, tarefa)
+            )
+            validas = {c.id: c for c in await contas_dos_centros(session, centros)}
             for conta_id in pedidas:
                 conta = validas.get(conta_id)
                 if conta is None:
                     raise TarefaInvalidaError(
-                        await _motivo_da_conta_fora(session, conta_id, tarefa.segment_id)
+                        await _motivo_da_conta_fora(session, conta_id, centros)
                     )
                 if conta.plataforma not in plataformas:
                     raise TarefaInvalidaError("Conta fora das plataformas escolhidas.")
         tarefa.conta_ids = pedidas
-    elif "plataformas" in dados and tarefa.conta_ids:
-        # Tirar uma plataforma tira as contas dela na mesma gravação (e a conta que nem
-        # existe mais sai junto).
-        plataforma_de = dict(
-            (
+    elif ("plataformas" in dados or centros_novos is not None) and tarefa.conta_ids:
+        # Tirar uma plataforma tira as contas dela na mesma gravação; tirar um centro (M-501),
+        # as contas dele. A conta que nem existe mais sai junto.
+        da_conta = {
+            r.id: (getattr(r.platform, "value", r.platform), r.segment_id)
+            for r in (
                 await session.execute(
-                    select(PricingAccount.id, PricingAccount.platform).where(
-                        PricingAccount.id.in_(list(tarefa.conta_ids))
-                    )
+                    select(
+                        PricingAccount.id, PricingAccount.platform, PricingAccount.segment_id
+                    ).where(PricingAccount.id.in_(list(tarefa.conta_ids)))
                 )
             ).all()
-        )
+        }
+        olhar_plataforma = "plataformas" in dados
+        centros_ficam = set(centros_novos) if centros_novos is not None else None
         tarefa.conta_ids = [
             cid
             for cid in tarefa.conta_ids
-            if cid in plataforma_de
-            and getattr(plataforma_de[cid], "value", plataforma_de[cid]) in plataformas
+            if cid in da_conta
+            and (not olhar_plataforma or da_conta[cid][0] in plataformas)
+            and (centros_ficam is None or da_conta[cid][1] in centros_ficam)
         ]
 
     if not nova and (tarefa.vezes_por_dia, tarefa.dia_da_semana) != frequencia_antes:
         _nao_disparar_para_tras(tarefa, agora or datetime.now(UTC))
+    return centros_novos
 
 
 def _nao_disparar_para_tras(tarefa: PricingTarefa, agora: datetime) -> None:
@@ -486,11 +654,13 @@ def _nao_disparar_para_tras(tarefa: PricingTarefa, agora: datetime) -> None:
 async def tarefas_out(session: AsyncSession, tarefas: Sequence[PricingTarefa]) -> list[TarefaOut]:
     """As tarefas como a tela recebe (TarefaOut), ordenadas pelo rótulo das plataformas e
     depois pela tarefa, A–Z. Contas: só as que ainda valem (`contas_da_tarefa`), por
-    plataforma e nome, com a equipe da coluna Equipe da aba Contas."""
-    por_departamento: dict[UUID, list[ContaDaTarefa]] = {}
-    for t in tarefas:
-        if t.segment_id not in por_departamento:
-            por_departamento[t.segment_id] = await contas_do_departamento(session, t.segment_id)
+    plataforma e nome, com a equipe da coluna Equipe da aba Contas. M-501: `segment_ids` =
+    os centros da tarefa (A–Z pelo nome) e as contas são as de todos eles; o `segment_id` é o
+    gravado na tarefa (a tela de antes). Uma leitura de contas para todas as tarefas."""
+    centros = await centros_das_tarefas(session, tarefas)
+    todas_as_contas = await contas_dos_centros(
+        session, {s for lista in centros.values() for s in lista}
+    )
     ids_pessoas = {
         uid for t in tarefas for uid in (t.criado_por, t.cobranca_usuario_id) if uid is not None
     }
@@ -506,12 +676,16 @@ async def tarefas_out(session: AsyncSession, tarefas: Sequence[PricingTarefa]) -
     for t in tarefas:
         cobrado = pessoas.get(t.cobranca_usuario_id) if t.cobranca_usuario_id else None
         plataformas = sorted(t.plataformas or (), key=lambda v: rotulo_plataforma(v).lower())
+        seus = centros.get(t.id) or [t.segment_id]
+        deles = set(seus)
+        dos_centros = [c for c in todas_as_contas if c.segment_id in deles]
         saida.append(
             TarefaOut(
                 id=t.id,
                 segment_id=t.segment_id,
+                segment_ids=seus,
                 plataformas=plataformas,
-                contas=[c.out() for c in contas_da_tarefa(t, por_departamento[t.segment_id])],
+                contas=[c.out() for c in contas_da_tarefa(t, dos_centros)],
                 tarefa=t.tarefa,
                 vezes_por_dia=t.vezes_por_dia,
                 fim_de_semana=t.fim_de_semana,
@@ -540,14 +714,16 @@ async def tarefas_out(session: AsyncSession, tarefas: Sequence[PricingTarefa]) -
 
 
 async def opcoes(
-    session: AsyncSession, segment_id: UUID, *, com_usuarios: bool = True
+    session: AsyncSession, centros: UUID | Sequence[UUID], *, com_usuarios: bool = True
 ) -> TarefasOpcoesOut:
     """O que os menus da tela oferecem: as plataformas que têm conta no departamento (A–Z
     pelo rótulo), as contas (`contas_do_departamento`), os usuários com Threema (A–Z) e
     quem recebe por equipe (`equipes_da_cobranca`). As plataformas e as contas também dão
     o "Todas (N)" das células a quem só vê; `com_usuarios=False` (quem não é administrador,
-    que não abre o menu Cobrança) vem sem usuários e sem equipes."""
-    contas = await contas_do_departamento(session, segment_id)
+    que não abre o menu Cobrança) vem sem usuários e sem equipes. M-501: com mais de um
+    centro, a união das contas deles (`contas_dos_centros`), cada uma com o seu centro."""
+    lista = [centros] if isinstance(centros, UUID) else list(centros)
+    contas = await contas_dos_centros(session, lista)
     plataformas = sorted({c.plataforma for c in contas}, key=lambda v: rotulo_plataforma(v).lower())
     usuarios = await usuarios_com_threema(session) if com_usuarios else []
     return TarefasOpcoesOut(
@@ -688,16 +864,20 @@ def linha_do_resumo(
     erro_detalhe: str | None = None,
     modo: str | None = None,
 ) -> PricingTarefaResumo:
-    """A linha do Resumo de UMA conta num disparo, com a foto da hora (departamento,
+    """A linha do Resumo de UMA conta num disparo, com a foto da hora (centro de custo,
     plataforma, nome da conta, texto da tarefa e equipes 1/2/3). `executada_em` é o
     horário do disparo, o MESMO para todas as contas do lote (a ordem da tela depende
     disso). `modo` = o tipo de cobrança da tarefa, se não vier. Não grava: quem chama
-    faz `session.add` e o commit."""
+    faz `session.add` e o commit.
+
+    M-501 (05/12/2026): o centro gravado é o da CONTA (`pricing_accounts.segment_id`), não o
+    da tarefa — a tarefa com Celular e Eletro põe cada linha no Resumo do centro da conta. Só
+    a conta montada à mão, sem centro, fica com o da tarefa."""
     return PricingTarefaResumo(
         lote_id=lote_id,
         tarefa_id=tarefa.id,
         conta_id=conta.id,
-        segment_id=tarefa.segment_id,
+        segment_id=conta.segment_id if conta.segment_id is not None else tarefa.segment_id,
         plataforma=conta.plataforma,
         conta=conta.nome,
         tarefa=tarefa.tarefa,

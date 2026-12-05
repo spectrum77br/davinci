@@ -4,19 +4,25 @@ O departamento das listas vem por `segment_id` (a raiz) ou por `dept` (o slug do
 tela, a mesma régua do `/accounts`): quem vê a Tabela de Preços sem a permissão `segmentos`
 não lê /api/segments e não tem o id da raiz.
 
-Tarefas (tabela `pricing_tarefas`):
+Tarefas (tabela `pricing_tarefas`; os centros em `pricing_tarefa_centros`, M-501):
 - GET    /api/pricing/tarefas?segment_id=   — permissão `tabela_precos_tarefas` (view; admin
-  sempre). TODAS as tarefas do departamento, sem a cerca de equipe da Contas.
+  sempre). TODAS as tarefas do departamento, sem a cerca de equipe da Contas. M-501
+  (05/12/2026): com o centro (`segment_id` ou `dept`), as que têm aquele centro entre os
+  seus; sem nenhum dos dois, todas as tarefas, cada uma uma vez só.
 - GET    /api/pricing/tarefas/opcoes?segment_id= — o mesmo view: o que os menus oferecem e o
   total do "Todas (N)" das células; usuários e equipes da Cobrança só para o administrador.
-- POST   /api/pricing/tarefas               — só administrador (201).
-- PATCH  /api/pricing/tarefas/{id}          — só administrador; corpo parcial.
+  M-501: `segment_id` (ou `dept`) pode vir repetido — a união das contas dos centros.
+- POST   /api/pricing/tarefas               — só administrador (201). M-501: `segment_ids`
+  (ou o `segment_id` sozinho, a tela de antes).
+- PATCH  /api/pricing/tarefas/{id}          — só administrador; corpo parcial (M-501: troca
+  os centros com `segment_ids` ou `segment_id`).
 - DELETE /api/pricing/tarefas/{id}          — só administrador (204; a confirmação é na tela).
 Criar, editar e excluir são conferidos na rota (`require_admin`), como em /tarefas. As regras
 da M-218 (422 com frase curta) ficam em `services/precos_tarefas.aplicar`.
 
 Resumo (tabela `pricing_tarefas_resumo`, gravada pelo disparo do worker):
 - GET   /api/pricing/resumo?segment_id=&de=&ate=&erro= — permissão `tabela_precos` (view).
+  O centro é o GRAVADO na linha: desde a M-501, o da conta (a tarefa pode ter vários).
   Só as linhas cuja equipe GRAVADA é de quem vê (`users.sales_teams`, como a aba Contas;
   administrador e quem tem `tabela_precos_todas_contas` veem tudo). `erro` (true/false) filtra
   ANTES do teto: a tela abre com Erro = Sim e a pendência antiga não pode sumir atrás das
@@ -76,6 +82,19 @@ async def _departamento(session: AsyncSession, segment_id: UUID | None, dept: st
     )
 
 
+async def _centros_da_consulta(
+    session: AsyncSession, segment_ids: list[UUID] | None, depts: list[str] | None
+) -> list[UUID]:
+    """M-501: os centros das opções, com `segment_id` e `dept` repetidos (a união das contas
+    dos centros marcados). As mesmas regras de `_departamento`: o `segment_id` vale antes do
+    slug; slug que não é raiz, 400; nenhum dos dois, 422."""
+    if segment_ids:
+        return list(dict.fromkeys(segment_ids))
+    if depts:
+        return list(dict.fromkeys([await _departamento(session, None, d) for d in depts]))
+    return [await _departamento(session, None, None)]
+
+
 async def _tarefa(session: AsyncSession, tarefa_id: UUID, *, travar: bool = False) -> PricingTarefa:
     """`travar` (a edição, M-345): SELECT … FOR UPDATE e a linha relida do banco. O disparo
     reserva com FOR UPDATE SKIP LOCKED: enquanto a edição segura a linha, ele passa reto e a
@@ -104,12 +123,13 @@ async def listar_tarefas(
     segment_id: UUID | None = Query(None),
     dept: str | None = Query(None),
 ) -> list[TarefaOut]:
-    raiz = await _departamento(session, segment_id, dept)
-    rows = (
-        (await session.execute(select(PricingTarefa).where(PricingTarefa.segment_id == raiz)))
-        .scalars()
-        .all()
-    )
+    # M-501: com o centro, as tarefas que o têm entre os seus (a tela de antes lê um
+    # departamento por vez); sem ele, todas, uma vez só.
+    stmt = select(PricingTarefa)
+    if segment_id is not None or dept:
+        raiz = await _departamento(session, segment_id, dept)
+        stmt = stmt.where(svc.clausula_tarefas_do_centro(raiz))
+    rows = (await session.execute(stmt)).scalars().all()
     return await svc.tarefas_out(session, rows)
 
 
@@ -117,13 +137,13 @@ async def listar_tarefas(
 async def opcoes_das_tarefas(
     session: Annotated[AsyncSession, Depends(get_session)],
     user: Annotated[User, Depends(require_permission("tabela_precos_tarefas", "view"))],
-    segment_id: UUID | None = Query(None),
-    dept: str | None = Query(None),
+    segment_id: list[UUID] | None = Query(None),
+    dept: list[str] | None = Query(None),
 ) -> TarefasOpcoesOut:
     # Quem só vê recebe as plataformas e as contas (o "Todas (N)" das células, M-219 item 4);
     # os usuários e as equipes da Cobrança são do menu, que só o administrador abre.
-    raiz = await _departamento(session, segment_id, dept)
-    return await svc.opcoes(session, raiz, com_usuarios=user.role == UserRole.ADMIN)
+    centros = await _centros_da_consulta(session, segment_id, dept)
+    return await svc.opcoes(session, centros, com_usuarios=user.role == UserRole.ADMIN)
 
 
 @router.post("/tarefas", response_model=TarefaOut, status_code=status.HTTP_201_CREATED)
@@ -132,15 +152,23 @@ async def criar_tarefa(
     session: Annotated[AsyncSession, Depends(get_session)],
     admin: Annotated[User, Depends(require_admin)],
 ) -> TarefaOut:
-    t = PricingTarefa(segment_id=body.segment_id, criado_por=admin.id, ativo=True)
+    t = PricingTarefa(criado_por=admin.id, ativo=True)
     try:
-        await svc.aplicar(session, t, body.model_dump(), nova=True)
+        centros = await svc.aplicar(session, t, body.model_dump(), nova=True)
     except svc.TarefaInvalidaError as e:
         raise _recusa(e) from e
     session.add(t)
+    await session.flush()
+    # M-501: os centros depois da tarefa (a FK da ligação aponta para ela).
+    await svc.gravar_centros(session, t.id, centros or [t.segment_id])
     await session.commit()
     await session.refresh(t)
-    logger.info("precos_tarefa_criada", id=str(t.id), segment_id=str(t.segment_id))
+    logger.info(
+        "precos_tarefa_criada",
+        id=str(t.id),
+        segment_id=str(t.segment_id),
+        segment_ids=[str(c) for c in centros or ()],
+    )
     return (await svc.tarefas_out(session, [t]))[0]
 
 
@@ -153,10 +181,13 @@ async def editar_tarefa(
 ) -> TarefaOut:
     t = await _tarefa(session, tarefa_id, travar=True)
     try:
-        await svc.aplicar(session, t, body.model_dump(exclude_unset=True), nova=False)
+        centros = await svc.aplicar(session, t, body.model_dump(exclude_unset=True), nova=False)
     except svc.TarefaInvalidaError as e:
         await session.rollback()
         raise _recusa(e) from e
+    if centros is not None:
+        # M-501: trocou os centros (a linha da tarefa segue travada até o commit).
+        await svc.gravar_centros(session, t.id, centros)
     await session.commit()
     await session.refresh(t)
     return (await svc.tarefas_out(session, [t]))[0]

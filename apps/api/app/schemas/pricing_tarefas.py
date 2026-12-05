@@ -2,7 +2,12 @@
 devolvem (`routers/pricing_tarefas.py`). As regras ficam em `services/precos_tarefas.py`.
 
 Os corpos de criar e editar não travam valores aqui (vezes por dia, dia da semana, tipo de
-cobrança, plataformas): quem confere é o serviço, que recusa com 422 e uma frase curta em pt-BR."""
+cobrança, plataformas, centros): quem confere é o serviço, que recusa com 422 e uma frase curta em
+pt-BR.
+
+M-501 (05/12/2026): a tarefa tem um ou mais centros de custo (`segment_ids`). O `segment_id`
+continua entrando e saindo, para a tela de antes não quebrar: na entrada, sozinho, vale como
+lista de um; na saída, é o primeiro centro (A–Z pelo nome) gravado na tarefa."""
 
 from datetime import datetime
 from typing import Annotated, Any
@@ -26,6 +31,9 @@ class ContaDaTarefaOut(BaseModel):
     plataforma: str
     # O rótulo da coluna Equipe da aba Contas: "1", "1 / 2" ou None (sem equipe).
     equipe: str | None = None
+    # M-501: o centro de custo da conta (`pricing_accounts.segment_id`), para o menu de contas
+    # separado por centro. A tela de antes não lê.
+    segment_id: UUID | None = None
 
 
 class UsuarioDaCobrancaOut(BaseModel):
@@ -35,7 +43,10 @@ class UsuarioDaCobrancaOut(BaseModel):
 
 class TarefaOut(BaseModel):
     id: UUID
+    # O primeiro centro (A–Z pelo nome), gravado na tarefa só para compatibilidade (M-501).
     segment_id: UUID
+    # Os centros de custo da tarefa, A–Z pelo nome do centro (M-501). Sempre vem, com 1 ou mais.
+    segment_ids: list[UUID]
     plataformas: list[str]
     contas: list[ContaDaTarefaOut]
     tarefa: str
@@ -52,7 +63,10 @@ class TarefaOut(BaseModel):
 
 
 class TarefaCreate(BaseModel):
-    segment_id: UUID
+    # M-501: `segment_ids` (pelo menos um; repetido conta uma vez). Sem ele, o `segment_id`
+    # sozinho vale como lista de um (a tela de antes). Os dois juntos: vale o `segment_ids`.
+    segment_id: UUID | None = None
+    segment_ids: list[UUID] | None = None
     plataformas: list[str] = []
     conta_ids: list[UUID] = []
     tarefa: str | None = None
@@ -65,9 +79,14 @@ class TarefaCreate(BaseModel):
 
 
 class TarefaPatch(BaseModel):
-    """Só os campos enviados mudam (o `segment_id` não muda). Tirar uma plataforma tira as
-    contas dela na mesma gravação. `dia_da_semana`: ausente não mexe; null volta a diária."""
+    """Só os campos enviados mudam. Tirar uma plataforma tira as contas dela na mesma
+    gravação. `dia_da_semana`: ausente não mexe; null volta a diária.
 
+    M-501: os centros mudam com `segment_ids` (pelo menos um) ou, sem ele, com o `segment_id`
+    sozinho (lista de um). Tirar um centro tira as contas dele na mesma gravação."""
+
+    segment_id: UUID | None = None
+    segment_ids: list[UUID] | None = None
     plataformas: list[str] | None = None
     conta_ids: list[UUID] | None = None
     tarefa: str | None = None

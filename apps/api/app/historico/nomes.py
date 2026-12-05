@@ -588,6 +588,8 @@ TABELAS: dict[str, str] = {
     # M-218/M-221 (01/12/2026, migration 0542): as sub-abas Tarefas e Resumo.
     "pricing_tarefas": "Tarefa (Tabela de preços)",
     "pricing_tarefas_resumo": "Resumo das tarefas (Tabela de preços)",
+    # M-501 (05/12/2026, migration 0573): os centros de custo de cada tarefa.
+    "pricing_tarefa_centros": "Centro de custo da tarefa (Tabela de preços)",
     "store_info": "Conta (Cadastros › Contas)",
     # M-357 (03/12/2026, migration 0557): a coluna Flex (o nome da linha é o da conta).
     "store_info_flex": "Flex da conta (Cadastros › Contas)",

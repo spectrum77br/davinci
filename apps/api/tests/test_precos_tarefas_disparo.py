@@ -34,6 +34,7 @@ from app.models import (
     PricingAccount,
     PricingPlatform,
     PricingTarefa,
+    PricingTarefaCentro,
     PricingTarefaResumo,
     StoreInfo,
     User,
@@ -887,3 +888,251 @@ def test_o_worker_confere_a_cada_5_minutos():
     assert tique.minute == {0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55}
     assert tique.run_at_startup is False
     assert "cron:precos_resumo_limpeza" in por_nome
+
+
+# ------------------------------------------------------------------ centros de custo (M-501)
+#
+# A tarefa com mais de um centro: a cobrança usa as contas de todos e cita o centro; com um
+# centro só, o texto é o de antes, letra por letra. A linha do Resumo vai para o centro da CONTA
+# e o link do sino também.
+
+
+@pytest_asyncio.fixture
+async def ce(db: AsyncSession, c) -> dict[str, Any]:
+    """O cenário do disparo com contas também no Eletro, nas MESMAS lojas das do Celular (como
+    na produção): kia (equipe 1), atlas (equipe 2) e solta (sem equipe), além da eletro1
+    (equipe 1)."""
+
+    def conta(nome: str, base: str) -> PricingAccount:
+        return PricingAccount(
+            user_id=c["admin"].id,
+            name=nome,
+            platform=PricingPlatform.AMAZON,
+            segment_id=c["eletro"].id,
+            commission=Decimal("0.14"),
+            store_info_id=c["contas"][base].store_info_id,
+        )
+
+    novas = {"kia_e": conta("kia", "kia"), "atlas_e": conta("atlas", "atlas")}
+    novas["solta_e"] = conta("solta", "solta")
+    db.add_all(novas.values())
+    await db.commit()
+    c["contas"].update(novas)
+    return c
+
+
+async def _tarefa_nos_centros(
+    db: AsyncSession, c: dict, centros: tuple[str, ...] = ("celular", "eletro"), **kw
+) -> PricingTarefa:
+    """A tarefa de `_tarefa` (segment_id = Celular, o primeiro A–Z) com os centros gravados."""
+    t = await _tarefa(db, c, **kw)
+    db.add_all(PricingTarefaCentro(tarefa_id=t.id, segment_id=c[n].id) for n in centros)
+    await db.commit()
+    return t
+
+
+async def _linhas_por_centro(db: AsyncSession) -> dict[tuple[str, str], PricingTarefaResumo]:
+    """As linhas do Resumo por (conta, slug do centro gravado): a kia do Celular e a do Eletro
+    têm o mesmo nome."""
+    await db.commit()
+    from app.models import Segment
+
+    slug = dict((await db.execute(select(Segment.id, Segment.slug))).all())
+    stmt = select(PricingTarefaResumo).execution_options(populate_existing=True)
+    return {(r.conta, slug.get(r.segment_id)): r for r in (await db.execute(stmt)).scalars()}
+
+
+@pytest.mark.asyncio
+async def test_m501_cobranca_com_dois_centros_cita_o_centro(db: AsyncSession, ce):
+    """(e) Celular e Eletro: as contas dos dois, e o nome do centro em cada linha."""
+    c = ce
+    await _tarefa_nos_centros(
+        db, c, contas=("kia", "vortan", "atlas", "kia_e", "atlas_e", "eletro1")
+    )
+    out = await disparo.disparar(sp(1, 9, 1))
+    assert (out["cobradas"], out["falhas"]) == (1, 0)
+    equipe1 = (
+        f"Tarefa: {TAREFA}\n\n"
+        "Equipe 1 · Celular · Amazon: kia, vortan\n"
+        "Equipe 1 · Eletro · Amazon: eletro1, kia"
+    )
+    equipe2 = (
+        f"Tarefa: {TAREFA}\n\nEquipe 2 · Celular · Amazon: atlas\nEquipe 2 · Eletro · Amazon: atlas"
+    )
+    assert _mensagens() == {
+        ("HEISEN01",): equipe1,
+        ("LONDRE01",): equipe1,
+        ("ISRAEL01",): equipe2,
+    }
+    linhas = await _linhas_por_centro(db)
+    assert set(linhas) == {
+        ("kia", "celular"),
+        ("vortan", "celular"),
+        ("atlas", "celular"),
+        ("kia", "eletro"),
+        ("atlas", "eletro"),
+        ("eletro1", "eletro"),
+    }
+    assert len({x.lote_id for x in linhas.values()}) == 1
+    assert linhas[("kia", "eletro")].resumo == "Cobrança enviada à equipe 1 (heisenberg, londres)"
+    assert linhas[("atlas", "eletro")].resumo == "Cobrança enviada à equipe 2 (israel)"
+    assert {x.erro for x in linhas.values()} == {False}
+
+
+@pytest.mark.asyncio
+async def test_m501_usuario_escolhido_com_dois_centros_e_duas_plataformas(db: AsyncSession, ce):
+    """Uma mensagem só, para o usuário: equipe, centro e plataforma, cada um A–Z."""
+    c = ce
+    await _tarefa_nos_centros(
+        db,
+        c,
+        contas=("kia", "mega", "atlas", "kia_e", "solta_e"),
+        plataformas=("amazon", "shopee"),
+        tipo="usuario",
+        usuario=c["admin"],
+    )
+    await disparo.disparar(sp(1, 9, 1))
+    assert _mensagens() == {
+        ("HEISEN01",): (
+            f"Tarefa: {TAREFA}\n"
+            "\n"
+            "Equipe 1 · Celular · Amazon: kia\n"
+            "Equipe 1 · Celular · Shopee: mega\n"
+            "Equipe 1 · Eletro · Amazon: kia\n"
+            "Equipe 2 · Celular · Amazon: atlas\n"
+            "Equipe — · Eletro · Amazon: solta"
+        )
+    }
+
+
+@pytest.mark.asyncio
+async def test_m501_um_centro_texto_igual_ao_de_hoje(
+    db: AsyncSession, ce, client: AsyncClient, auth_as
+):
+    """(e) Com UM centro, a mensagem é a de antes da M-501, letra por letra — com a tarefa
+    criada pela rota (centro gravado em pricing_tarefa_centros) e com a de `segment_ids`."""
+    c = ce
+    auth_as(c["admin"])
+    for corpo in (
+        {"segment_id": str(c["celular"].id)},
+        {"segment_ids": [str(c["celular"].id)]},
+    ):
+        r = await client.post(
+            "/api/pricing/tarefas",
+            json={
+                **corpo,
+                "plataformas": ["amazon"],
+                "conta_ids": [str(c["contas"][n].id) for n in (*CINCO, "solta")],
+                "tarefa": TAREFA,
+                "vezes_por_dia": 1,
+                "cobranca_tipo": "usuario" if "segment_ids" in corpo else "equipe",
+                "cobranca_usuario_id": str(c["admin"].id) if "segment_ids" in corpo else None,
+            },
+        )
+        assert r.status_code == 201, r.text
+    await db.execute(text("UPDATE pricing_tarefas SET criado_em = :q"), {"q": sp(30, 8, mes=11)})
+    await db.commit()
+    await disparo.disparar(sp(1, 9, 1))
+    # As mesmas frases de `test_equipe_das_contas_o_exemplo_do_pedido` e de
+    # `test_usuario_escolhido_recebe_uma_mensagem_com_todas_as_linhas` (antes da M-501).
+    por_texto = sorted(t for _, t, _ in _Threema.envios)
+    assert por_texto == sorted(
+        [
+            "Tarefa: Corrigir os anúncios com pendência no DaVinci\n\n"
+            "Equipe 1 · Amazon: kia, vortan",
+            "Tarefa: Corrigir os anúncios com pendência no DaVinci\n\n"
+            "Equipe 1 · Amazon: kia, vortan",
+            "Tarefa: Corrigir os anúncios com pendência no DaVinci\n\n"
+            "Equipe 2 · Amazon: atlas, nexus, VR",
+            "Tarefa: Corrigir os anúncios com pendência no DaVinci\n"
+            "\n"
+            "Equipe 1 · Amazon: kia, vortan\n"
+            "Equipe 2 · Amazon: atlas, nexus, VR\n"
+            "Equipe — · Amazon: solta",
+        ]
+    )
+    # O texto sem centro, com as contas que já sabem o centro delas: igual ao de antes.
+    contas = await svc.contas_dos_centros(db, [c["celular"].id])
+    assert all(x.centro == "Celular" for x in contas)
+    sem_centro = [
+        svc.ContaDaTarefa(id=x.id, nome=x.nome, plataforma=x.plataforma, equipes=x.equipes)
+        for x in contas
+    ]
+    assert disparo.texto_da_cobranca(TAREFA, contas) == disparo.texto_da_cobranca(
+        TAREFA, sem_centro
+    )
+
+
+@pytest.mark.asyncio
+async def test_m501_resumo_e_sino_no_centro_da_conta(
+    db: AsyncSession, ce, client: AsyncClient, auth_as
+):
+    """(f) Cada linha nova no centro da SUA conta (não o da tarefa) e o link do sino com o
+    centro da conta; a linha antiga não muda."""
+    c = ce
+    israel = await db.get(User, c["israel"].id)
+    israel.threema = "X"  # a equipe 2 fica sem ninguém com Threema
+    antiga = PricingTarefaResumo(
+        lote_id=uuid.uuid4(),
+        conta_id=c["contas"]["atlas_e"].id,
+        segment_id=c["celular"].id,  # como o código de antes gravava: o centro da tarefa
+        plataforma="amazon",
+        conta="atlas",
+        tarefa=TAREFA,
+        equipes=[2],
+        executada_em=sp(30, 9, mes=11),
+        modo="equipe",
+        resumo="Cobrança enviada à equipe 2 (israel)",
+    )
+    db.add(antiga)
+    await db.commit()
+    t = await _tarefa_nos_centros(db, c, contas=("atlas", "kia_e", "atlas_e", "solta_e"))
+    await disparo.disparar(sp(1, 9, 1))
+
+    linhas = await _linhas_por_centro(db)
+    novas = {k: v for k, v in linhas.items() if v.id != antiga.id}
+    assert set(novas) == {
+        ("atlas", "celular"),
+        ("kia", "eletro"),
+        ("atlas", "eletro"),
+        ("solta", "eletro"),
+    }
+    assert {k: (v.segment_id, v.tarefa_id) for k, v in novas.items()} == {
+        ("atlas", "celular"): (c["celular"].id, t.id),
+        ("kia", "eletro"): (c["eletro"].id, t.id),
+        ("atlas", "eletro"): (c["eletro"].id, t.id),
+        ("solta", "eletro"): (c["eletro"].id, t.id),
+    }
+    # A linha antiga fica onde estava.
+    velha = await db.get(PricingTarefaResumo, antiga.id, populate_existing=True)
+    assert velha.segment_id == c["celular"].id
+
+    # O aviso "Escreva a melhoria": o link no centro da conta da linha.
+    slug_da_linha = {str(v.id): k[1] for k, v in novas.items()}
+    avisos = await _alertas(db, AlertType.TABELA_PRECOS_MELHORIA)
+    assert {a.payload["resumo_id"] for a in avisos} == {
+        str(novas[k].id) for k in (("atlas", "celular"), ("atlas", "eletro"), ("solta", "eletro"))
+    }
+    for a in avisos:
+        assert a.payload["link"] == f"/pricing/resumo?dept={slug_da_linha[a.payload['resumo_id']]}"
+    # O sino "ninguém recebe": a parte só do Eletro (solta) vai ao Eletro; a da equipe 2, com
+    # contas dos dois centros, vai ao primeiro da tarefa (Celular).
+    sinos = {a.dedupe_key.rsplit(":", 1)[1]: a for a in await _alertas(db, AlertType.GENERIC)}
+    assert set(sinos) == {"2", "sem_equipe"}
+    assert sinos["sem_equipe"].payload["link"] == "/pricing/resumo?dept=eletro"
+    assert sinos["2"].payload["link"] == "/pricing/resumo?dept=celular"
+    assert "Equipe 2 · Celular · Amazon: atlas\nEquipe 2 · Eletro · Amazon: atlas" in (
+        sinos["2"].message
+    )
+
+    # A rota do Resumo filtra pelo centro gravado: cada linha no Resumo do centro dela.
+    auth_as(c["admin"])
+
+    async def resumo(dept: str) -> list[tuple[str, str]]:
+        r = await client.get("/api/pricing/resumo", params={"dept": dept})
+        assert r.status_code == 200, r.text
+        return sorted((x["conta"], x["executada_em"][:10]) for x in r.json()["linhas"])
+
+    hoje = "2026-12-01"
+    assert await resumo("eletro") == [("atlas", hoje), ("kia", hoje), ("solta", hoje)]
+    assert await resumo("celular") == [("atlas", "2026-11-30"), ("atlas", hoje)]

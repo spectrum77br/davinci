@@ -615,6 +615,8 @@ _CLEANUP_TABLES = (
     # 0542 (M-218/M-221): o Resumo (FK SET NULL → tarefa, conta, segmento e users) e as
     # Tarefas (FK RESTRICT → segments, SET NULL → users): antes das contas e dos segmentos.
     "pricing_tarefas_resumo",
+    # 0573 (M-501): os centros da tarefa (CASCADE na tarefa, RESTRICT nos segmentos).
+    "pricing_tarefa_centros",
     "pricing_tarefas",
     # 0503 (M-12): o Ads da conta e do produto (CASCADE na conta e no produto).
     "pricing_ads_produto",
