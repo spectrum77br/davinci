@@ -876,20 +876,36 @@ function alternarMenu(id: string, campo: Campo, aberto: boolean) {
 // e aparece a frase do servidor.
 const FRASE_SEM_CENTRO = 'Escolha pelo menos um centro de custo.'
 
+// A célula mostra "Todas (N)" (e não os nomes)?
+function mostraTodas(texto: string): boolean {
+  return texto.startsWith('Todas (')
+}
+
+// M-502 (revisão, 05/12/2026): marcar outro centro numa linha cuja célula mostrava "Todas (N)"
+// deixa "Todas": na Plataforma entram as plataformas do centro novo; na Contas, as contas dele
+// nas plataformas da linha. Ex. do pedido (teste a): "ads" no Eletro com Contas "Todas (30)" +
+// Celular = "Todas (60)" na hora, sem abrir o menu Contas. Escolha parcial ("atlas, kia") fica
+// como está: as contas do centro novo a pessoa marca no menu, no grupo dele.
 function mudarCentros(l: Linha, lista: string[], ev?: Event) {
   const escolhidos = ordenarCentros(lista)
   const saem = l.deptos.filter((c) => !escolhidos.includes(c))
+  // Com os centros de antes: a célula mostrava "Todas (N)"?
+  const eramTodasPlataformas = mostraTodas(textoPlataformas(l.plataformas, '', l.deptos))
+  const eramTodasContas = mostraTodas(textoContas(l.plataformas, l.contas, '', l.deptos))
   const ficam = new Set((opcoesDe(escolhidos)?.plataformas ?? []).map((o) => o.valor))
   const soDosQueSaem = new Set((opcoesDe(saem)?.plataformas ?? []).map((o) => o.valor).filter((p) => !ficam.has(p)))
-  const plataformas = l.plataformas.filter((p) => !soDosQueSaem.has(p))
+  let plataformas = l.plataformas.filter((p) => !soDosQueSaem.has(p))
+  if (eramTodasPlataformas) plataformas = ordenarPlataformas([...plataformas, ...ficam])
   const contaFica = (c: ContaDaTarefa) => plataformas.includes(c.plataforma) && !saem.includes(centroDaConta(c) ?? '')
+  const contas = l.contas.filter(contaFica)
+  const entram = eramTodasContas
+    ? contasDisponiveis(plataformas, escolhidos).map((d) => d.conta).filter((c) => !contas.some((x) => x.id === c.id))
+    : []
+  contas.push(...entram)
   if (l.nova) {
     nova.deptos = escolhidos
     nova.plataformas = plataformas
-    nova.conta_ids = nova.conta_ids.filter((id) => {
-      const c = contaPorId(id)
-      return !!c && contaFica(c)
-    })
+    nova.conta_ids = contas.map((c) => c.id)
     return
   }
   const t = tarefaPorId(l.id)
@@ -906,11 +922,14 @@ function mudarCentros(l: Linha, lista: string[], ev?: Event) {
   t.segment_ids = ids
   t.segment_id = ids[0]
   const corpo: Record<string, unknown> = { segment_ids: ids }
-  if (plataformas.length !== t.plataformas.length) {
+  if (plataformas.length !== t.plataformas.length || plataformas.some((p) => !t.plataformas.includes(p))) {
     t.plataformas = plataformas
     corpo.plataformas = plataformas
   }
-  t.contas = t.contas.filter(contaFica)
+  // Conta que entrou vai na mesma gravação (o servidor confere que é dos centros e das
+  // plataformas); só saindo, o servidor tira sozinho (M-501) e as contas não vão.
+  if (entram.length) corpo.conta_ids = contas.map((c) => c.id)
+  t.contas = contas
   void gravar(t.id, 'departamento', corpo)
 }
 

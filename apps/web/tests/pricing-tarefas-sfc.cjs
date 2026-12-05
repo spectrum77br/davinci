@@ -17,6 +17,8 @@
 // M-502 (05/12/2026): a tarefa tem um ou mais centros de custo (segment_ids, M-501): o menu de
 // caixinhas na célula Centro de custo, plataformas e contas da soma dos centros, o menu Contas
 // separado por centro, uma leitura só da lista e o filtro por algum centro — casos (a)–(h) no fim.
+// Revisão: marcar outro centro numa célula "Todas (N)" deixa "Todas" (Eletro Todas (30) + Celular
+// = Todas (60) na hora, o teste (a) ao pé da letra); escolha parcial fica como está.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -1875,24 +1877,26 @@ async function run() {
     for (const cx of celCentro.match(/<input [^>]*>/g)) assert.match(cx, /^<input type="checkbox" class="size-4 shrink-0 accent-primary"/)
     assert.deepEqual(caixasDe(celCentro, 'data-centro'), [['celular', false], ['eletro', true], ['mala', false]])
 
-    // (a) marcar o Celular além do Eletro: "Celular, Eletro"; plataformas e contas da soma.
+    // (a) marcar o Celular além do Eletro: "Celular, Eletro" e, na hora (sem abrir o menu Contas),
+    // Contas "Todas (60)". Revisão (05/12/2026): a célula que mostrava "Todas (30)" continua
+    // "Todas" — as 30 do Celular nas 4 plataformas da linha entram na mesma gravação.
     s.alternarCentro(linha('ads'), 'celular')
     await settle()
-    assert.deepEqual([calls[0].url, calls[0].opts], ['/api/pricing/tarefas/ads', { method: 'PATCH', body: { segment_ids: ['seg-cel', 'seg-ele'] } }],
-      'os centros A–Z; marcar não tira plataforma nem conta')
+    assert.equal(calls.length, 1, 'uma gravação só')
+    assert.deepEqual([calls[0].url, calls[0].opts.method, Object.keys(calls[0].opts.body)], ['/api/pricing/tarefas/ads', 'PATCH', ['segment_ids', 'conta_ids']],
+      'as plataformas já eram as 4 do Celular: não vão')
+    assert.deepEqual(calls[0].opts.body.segment_ids, ['seg-cel', 'seg-ele'], 'os centros A–Z')
+    assert.deepEqual(calls[0].opts.body.conta_ids.slice().sort(), [...C_CEL, ...C_ELE].map((c) => c.id).sort(), 'as 30 do Eletro + as 30 do Celular')
     assert.deepEqual(linha('ads').deptos, ['celular', 'eletro'])
     assert.equal(s.contasDisponiveis(TODAS4, linha('ads').deptos).length, 60, 'as contas oferecidas: 30 + 30')
     assert.deepEqual(s.opcoesPlataformaDa(linha('ads')).map((o) => o.valor), TODAS4, 'cada plataforma uma vez')
     assert.equal(s.textoPlataformas(TODAS4, '—', linha('ads').deptos), 'Todas (4)')
-    calls[0].resolve(ADS({ segment_id: 'seg-cel', segment_ids: ['seg-cel', 'seg-ele'] }))
-    await settle()
-    assert.equal(s.estaVerde('ads', 'departamento'), true, 'o verde de "gravado"')
-    calls.length = 0
-    s.marcarContas(linha('ads'), true)
-    await settle()
-    assert.equal(calls[0].opts.body.conta_ids.length, 60)
+    html = await render(s)
+    assert.deepEqual(textosDasCelulas(html, 'ads').slice(0, 3), [['departamento', 'Celular, Eletro'], ['plataforma', 'Todas (4)'], ['conta', 'Todas (60)']],
+      'antes da resposta do servidor')
     calls[0].resolve(ADS({ segment_id: 'seg-cel', segment_ids: ['seg-cel', 'seg-ele'], contas: [...C_CEL, ...C_ELE] }))
     await settle()
+    assert.equal(s.estaVerde('ads', 'departamento'), true, 'o verde de "gravado"')
     calls.length = 0
     html = await render(s)
     assert.deepEqual(textosDasCelulas(html, 'ads').slice(0, 3), [['departamento', 'Celular, Eletro'], ['plataforma', 'Todas (4)'], ['conta', 'Todas (60)']])
@@ -2006,21 +2010,69 @@ async function run() {
       assert.equal(calls.length, 0)
       assert.equal(s.erro.value, 'Escolha pelo menos um centro de custo.')
       assert.deepEqual(linha('cel').deptos, ['celular'])
+      // A "cel" tem Contas "Todas (5)" (as 5 da Amazon do Celular): a Poofy da Amazon da Mala entra.
       s.alternarCentro(linha('cel'), 'mala')
       await settle()
-      assert.deepEqual(calls[0].opts.body, { segment_ids: ['seg-cel', 'seg-mala'] })
+      assert.deepEqual(calls[0].opts.body, { segment_ids: ['seg-cel', 'seg-mala'], conta_ids: [...C_CEL.slice(0, 5).map((c) => c.id), 'x-poofy'] })
       assert.equal(s.erro.value, '')
-      calls[0].resolve(tarefa({ ...CEL(), segment_ids: ['seg-cel', 'seg-mala'] }))
+      const CEL_MALA = [...C_CEL.slice(0, 5), C_MALA[0]]
+      calls[0].resolve(tarefa({ ...CEL(), segment_ids: ['seg-cel', 'seg-mala'], contas: CEL_MALA }))
       await settle()
       calls.length = 0
-      // Marcar todas: os três, A–Z.
+      assert.deepEqual(textosDasCelulas(await render(s), 'cel').slice(0, 3), [['departamento', 'Celular, Mala'], ['plataforma', 'Amazon'], ['conta', 'Todas (6)']])
+      // Marcar todas: os três, A–Z; as 5 da Amazon do Eletro entram. A Plataforma era só a Amazon
+      // (não "Todas"): fica só ela.
       s.marcarCentros(linha('cel'), true)
       await settle()
-      assert.deepEqual(calls[0].opts.body, { segment_ids: ['seg-cel', 'seg-ele', 'seg-mala'] })
-      calls[0].resolve(tarefa({ ...CEL(), segment_ids: ['seg-cel', 'seg-ele', 'seg-mala'] }))
+      assert.deepEqual(Object.keys(calls[0].opts.body), ['segment_ids', 'conta_ids'])
+      assert.deepEqual(calls[0].opts.body.segment_ids, ['seg-cel', 'seg-ele', 'seg-mala'])
+      assert.deepEqual(calls[0].opts.body.conta_ids.slice().sort(), [...CEL_MALA, ...C_ELE.slice(0, 5)].map((c) => c.id).sort())
+      calls[0].resolve(tarefa({ ...CEL(), segment_ids: ['seg-cel', 'seg-ele', 'seg-mala'], contas: [...CEL_MALA, ...C_ELE.slice(0, 5)] }))
       await settle()
       calls.length = 0
       assert.equal(linha('cel').deptos.join(), 'celular,eletro,mala')
+      assert.deepEqual(textosDasCelulas(await render(s), 'cel').slice(0, 3), [['departamento', 'Celular, Eletro, Mala'], ['plataforma', 'Amazon'], ['conta', 'Todas (11)']])
+    }
+
+    // Revisão (05/12/2026): escolha parcial de contas fica como está ao marcar outro centro (as
+    // contas do centro novo a pessoa marca no menu, no grupo dele); a Plataforma "Todas" ganha as
+    // plataformas do centro novo (a Magalu da Mala) e a Contas "Todas", as contas dele.
+    {
+      const PARCIAL = () => tarefa({
+        id: 'parcial', segment_id: 'seg-ele', plataformas: ['amazon', 'tiktok'],
+        contas: C_ELE.filter((c) => c.id === 'ele-amazon-atlas' || c.id === 'ele-amazon-kia'), tarefa: 'parcial',
+      })
+      const m = await carga([ADS(), PARCIAL()])
+      const l = (id) => m.s.linhas.value.find((x) => x.id === id)
+      let h = await render(m.s)
+      assert.deepEqual(textosDasCelulas(h, 'parcial').slice(0, 3), [['departamento', 'Eletro'], ['plataforma', 'Amazon, TikTok'], ['conta', 'atlas, kia']])
+      m.s.alternarCentro(l('parcial'), 'celular')
+      await settle()
+      assert.deepEqual(m.calls[0].opts.body, { segment_ids: ['seg-cel', 'seg-ele'] }, 'parcial: nem plataforma nem conta entram')
+      assert.deepEqual(m.s.tarefas.value.find((t) => t.id === 'parcial').contas.map((c) => c.id), ['ele-amazon-atlas', 'ele-amazon-kia'])
+      h = await render(m.s)
+      assert.deepEqual(textosDasCelulas(h, 'parcial').slice(0, 3), [['departamento', 'Celular, Eletro'], ['plataforma', 'Amazon, TikTok'], ['conta', 'atlas, kia']])
+      m.calls[0].resolve(PARCIAL())
+      await settle()
+      m.calls.length = 0
+
+      // "ads" (Eletro, Todas (4), Todas (30)) + Mala: Todas (5) com a Magalu e Todas (32) com as 2 da Mala.
+      m.s.alternarCentro(l('ads'), 'mala')
+      await settle()
+      const corpo = m.calls[0].opts.body
+      assert.deepEqual([corpo.segment_ids, corpo.plataformas], [['seg-ele', 'seg-mala'], ['amazon', 'magalu', 'mercadolivre', 'shopee', 'tiktok']])
+      assert.deepEqual(corpo.conta_ids.slice().sort(), [...C_ELE, ...C_MALA].map((c) => c.id).sort())
+      h = await render(m.s)
+      assert.deepEqual(textosDasCelulas(h, 'ads').slice(0, 3), [['departamento', 'Eletro, Mala'], ['plataforma', 'Todas (5)'], ['conta', 'Todas (32)']])
+      m.calls[0].resolve(ADS({ segment_ids: ['seg-ele', 'seg-mala'], plataformas: corpo.plataformas, contas: [...C_ELE, ...C_MALA] }))
+      await settle()
+      m.calls.length = 0
+      // Desmarcar a Mala: a Magalu e as contas dela saem (o servidor tira as contas sozinho).
+      m.s.alternarCentro(l('ads'), 'mala')
+      await settle()
+      assert.deepEqual(m.calls[0].opts.body, { segment_ids: ['seg-ele'], plataformas: TODAS4 })
+      h = await render(m.s)
+      assert.deepEqual(textosDasCelulas(h, 'ads').slice(0, 3), [['departamento', 'Eletro'], ['plataforma', 'Todas (4)'], ['conta', 'Todas (30)']])
     }
 
     // Tarefa nova com dois centros: o POST leva os dois em segment_ids (A–Z), e as contas da soma.
@@ -2035,10 +2087,14 @@ async function run() {
       // (6) com um só centro no filtro, nasce nele.
       assert.deepEqual(m.s.nova.deptos, ['celular'])
       const n = () => m.s.linhas.value[0]
-      m.s.alternarCentro(n(), 'eletro')
       m.s.marcarPlataformas(n(), true)
       m.s.marcarContas(n(), true)
       let h = await render(m.s)
+      assert.deepEqual(textosDasCelulas(h, 'nova').slice(0, 3), [['departamento', 'Celular'], ['plataforma', 'Todas (4)'], ['conta', 'Todas (30)']])
+      // Revisão (05/12/2026): na nova também — marcar o Eletro com "Todas (30)" já dá "Todas (60)".
+      m.s.alternarCentro(n(), 'eletro')
+      assert.equal(m.s.nova.conta_ids.length, 60)
+      h = await render(m.s)
       assert.deepEqual(textosDasCelulas(h, 'nova').slice(0, 3), [['departamento', 'Celular, Eletro'], ['plataforma', 'Todas (4)'], ['conta', 'Todas (60)']])
       assert.deepEqual(menuDaLinha(h, 'nova', 'contas').match(/data-grupo-contas="\w+"/g), ['data-grupo-contas="celular"', 'data-grupo-contas="eletro"'])
       m.s.nova.tarefa = 'ads'
