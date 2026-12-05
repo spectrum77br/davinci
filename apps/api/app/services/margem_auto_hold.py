@@ -110,6 +110,20 @@ volta pra pessoa.
 - O contador `reprovados` do `run` fica no retorno (sempre 0) pra quem lê os
   contadores (o "atualizar" da aba, logs) não quebrar.
 
+ITEM SEM MÍNIMA NÃO É LIBERADO (M-506, 05/12/2026 — o dono: "Não liberar e
+informar o porquê não está liberando"): o item sem categoria de venda, sem
+conta ligada em Tabela de Preços › Contas ou com a Margem mínima da conta vazia
+é margem baixa com QUALQUER margem, inclusive vazia (routers/margens.
+_ATTENTION_MARGEM_SQL): o robô segura como a margem baixa de sempre (pino
+'Pendente', auditoria de status) e a reavaliação não o solta (continua margem
+baixa, ou sem margem conhecida). Linha só "aguardando saldo" que tem esse
+motivo também é segurada. O recado e o Threema dizem o porquê depois da margem,
+no mesmo parêntese: "(margem 44%; loja X sem conta ligada em Tabela de Preços ›
+Contas para a categoria Celular › robusto)" e "Margem: 44% (loja ...)". O
+"Motivo:" do Threema, do Informar e do Vigia e o rodapé dizem "item sem margem
+mínima" (não "abaixo do mínimo": ele não tem mínima); com item abaixo da mínima
+no mesmo pedido, os dois.
+
 MARGEM FORA DO NORMAL (> 60%) SÓ AVISA (Eduardo 02/09): margem alta demais
 costuma ser custo errado no cadastro — o mesmo tick manda UM alerta por
 pedido no Threema (destinatários do margem_auto) e não toca no pedido.
@@ -305,20 +319,57 @@ def _motivo_recado(r: Mapping) -> str:
     """O motivo do RECADO nas Observações do Bling (02/12/2026): na margem
     baixa vai com os números — "margem 5% abaixo da mínima 10%" —, porque no
     Bling não há a linha "Margem: X (mínimo Y)" que o Threema tem. Os outros
-    motivos (saldo) ficam iguais ao `_motivo`."""
+    motivos (saldo) ficam iguais ao `_motivo`.
+
+    M-506 (05/12/2026): o item sem categoria de venda, sem conta ou sem Margem
+    mínima na conta é margem baixa sem mínima. As frases dele vão DEPOIS do
+    texto de margem, no mesmo parêntese, com "; ", sem repetir: "margem 44%;
+    loja ..." (só item com motivo: a margem sem "abaixo da mínima", porque não
+    há mínima) ou "margem 20% abaixo da mínima 25%; loja ..." (com item abaixo
+    da mínima também). Margem vazia: "margem em branco; loja ..."."""
+    frases = informar.frases_sem_minima(r.get("frases_sem_minima"))
     if r["margem_baixa"] and r["margem"] is not None and r["minima"] is not None:
         partes = [f"margem {_pct(r['margem'])} abaixo da mínima {_pct(r['minima'])}"]
-        resto = _motivo(False, bool(r["saldo_divergente"]), bool(r["saldo_pendente"]))
-        if resto != "pendente de análise":
-            partes.append(resto)
-        return " e ".join(partes)
-    return _motivo(bool(r["margem_baixa"]), bool(r["saldo_divergente"]), bool(r["saldo_pendente"]))
+    elif r["margem_baixa"] and frases:
+        margem = _pct(r["margem"]) if r["margem"] is not None else informar.MARGEM_EM_BRANCO
+        partes = [f"margem {margem}"]
+    else:
+        return _motivo(
+            bool(r["margem_baixa"]), bool(r["saldo_divergente"]), bool(r["saldo_pendente"])
+        )
+    resto = _motivo(False, bool(r["saldo_divergente"]), bool(r["saldo_pendente"]))
+    if resto != "pendente de análise":
+        partes.append(resto)
+    return "; ".join([" e ".join(partes), *frases])
 
 
-def _motivo(margem_baixa: bool, saldo_divergente: bool, saldo_pendente: bool) -> str:
+# M-506 (05/12/2026): o porquê curto do item em margem baixa só por falta de mínima (sem
+# categoria de venda, sem conta ou sem Margem mínima na conta) — ele não tem mínima, então
+# "margem abaixo do mínimo" contradizia a linha "Margem: 44% (loja ... sem conta ligada ...)".
+MOTIVO_SEM_MINIMA = "item sem margem mínima"
+
+
+def _motivo(
+    margem_baixa: bool,
+    saldo_divergente: bool,
+    saldo_pendente: bool,
+    *,
+    abaixo_da_minima: bool = True,
+    sem_minima: bool = False,
+) -> str:
+    """O motivo curto do hold (Threema "Motivo:", Informar, log do robô).
+
+    M-506 (05/12/2026): na margem baixa, `abaixo_da_minima` diz se algum item
+    está abaixo da mínima em número (o pedido tem mínima) e `sem_minima` se
+    algum está em margem baixa por falta de mínima (as frases). Só sem mínima →
+    "item sem margem mínima"; os dois → "margem abaixo do mínimo e item sem
+    margem mínima". Quem não passa os dois fica como antes."""
     partes = []
     if margem_baixa:
-        partes.append("margem abaixo do mínimo")
+        if abaixo_da_minima or not sem_minima:
+            partes.append("margem abaixo do mínimo")
+        if sem_minima:
+            partes.append(MOTIVO_SEM_MINIMA)
     if saldo_divergente:
         partes.append("saldo divergente")
     if saldo_pendente:
@@ -344,14 +395,18 @@ def _candidatos_sql() -> str:
         _LUCRO_OFICIAL_SQL,
         _MARGEM_MINIMA_SQL,
         _MARGEM_OFICIAL_SQL,
+        _MOTIVO_SEM_MINIMA_FRASE_SQL,
         NEEDS_ATTENTION_SQL,
     )
 
     # NOT _ATTENTION_SALDO_AGUARDANDO_SQL: linha de plataforma confiável
     # (ML/Shopee/TikTok) só aguardando o líquido real fica na aba, mas NÃO é
     # motivo de hold (ver docstring). A exclusão é por LINHA: um pedido misto
-    # ainda entra pelas linhas com gatilho real (margem baixa exige líquido
-    # presente, então nunca coexiste com "aguardando" na mesma linha).
+    # ainda entra pelas linhas com gatilho real. A margem baixa por número
+    # exige líquido presente e nunca coexiste com "aguardando" na mesma linha;
+    # a do item sem mínima (M-506, 05/12/2026: sem categoria de venda, sem
+    # conta ou sem Margem mínima na conta) vale com qualquer margem, inclusive
+    # vazia — essa linha segura mesmo aguardando o repasse ("não liberar").
     return f"""
         SELECT v.pedido_bling,
                MAX(v.bling_id)                  AS bling_id,
@@ -371,11 +426,23 @@ def _candidatos_sql() -> str:
                -- ×100: o snapshot guarda margens como FRAÇÃO (0.069 = 6,9%);
                -- a mensagem mostra em % como a aba faz. Margem/lucro
                -- OFICIAIS: real da plataforma; Amazon sem repasse → Bling.
-               MIN({_MARGEM_OFICIAL_SQL})
-                   FILTER (WHERE {_ATTENTION_MARGEM_SQL}) * 100 AS margem,
-               -- Mínima (M-497): a maior entre os itens em margem baixa.
+               -- M-506: a dos itens abaixo da mínima; sem nenhum, a dos itens
+               -- sem mínima (que podem ter margem vazia).
+               COALESCE(MIN({_MARGEM_OFICIAL_SQL})
+                            FILTER (WHERE {_ATTENTION_MARGEM_SQL}
+                                      AND ({_MARGEM_MINIMA_SQL}) IS NOT NULL),
+                        MIN({_MARGEM_OFICIAL_SQL})
+                            FILTER (WHERE {_ATTENTION_MARGEM_SQL})) * 100 AS margem,
+               -- Mínima (M-497): a maior entre os itens em margem baixa (o
+               -- item sem mínima, M-506, não entra: a dele é vazia).
                MAX({_MARGEM_MINIMA_SQL})
                    FILTER (WHERE {_ATTENTION_MARGEM_SQL}) * 100 AS minima,
+               -- M-506: as frases dos itens em margem baixa sem mínima, sem
+               -- repetir (o recado e o Threema as põem depois da margem).
+               array_agg(DISTINCT {_MOTIVO_SEM_MINIMA_FRASE_SQL})
+                   FILTER (WHERE {_ATTENTION_MARGEM_SQL}
+                             AND {_MOTIVO_SEM_MINIMA_FRASE_SQL} IS NOT NULL)
+                                                AS frases_sem_minima,
                SUM({_LUCRO_OFICIAL_SQL})        AS lucro,
                string_agg(DISTINCT NULLIF(btrim(v.produto), ''), '; ')
                                                 AS produto,
@@ -387,7 +454,7 @@ def _candidatos_sql() -> str:
         WHERE v.situacao = '{SITUACAO_EM_ABERTO}'
           AND v.bling_id IS NOT NULL
           AND NOT {_ATTENTION_FRETE_SQL}
-          AND NOT {_ATTENTION_SALDO_AGUARDANDO_SQL}
+          AND (NOT {_ATTENTION_SALDO_AGUARDANDO_SQL} OR {_ATTENTION_MARGEM_SQL})
           AND (v.bling_status_margem = 'Pendente'
                OR (v.bling_status_margem IS NULL AND {NEEDS_ATTENTION_SQL}))
         GROUP BY v.pedido_bling
@@ -645,10 +712,17 @@ async def _avisar_threema(
     if not await _pode_avisar(session, K.MARGEM_PEDIDO_SEGURADO):
         return
     pedido = str(r["pedido_bling"])
+    frases = informar.frases_sem_minima(r.get("frases_sem_minima"))
     if margem_baixa:
         cabecalho = "DaVinci — Margem: pedido segurado — aprovar?"
+        # M-506 (05/12/2026): o item sem mínima não está "abaixo da mínima" —
+        # o rodapé diz o mesmo porquê da linha "Motivo:".
+        por = " e ".join(
+            (["margem abaixo da mínima"] if r.get("minima") is not None or not frases else [])
+            + ([MOTIVO_SEM_MINIMA] if frases else [])
+        )
         rodape = (
-            "Segurado para análise por margem abaixo da mínima — situação movida para "
+            f"Segurado para análise por {por} — situação movida para "
             "Aguardando Cancelamento. Aprovar devolve o pedido ao fluxo.\n"
             # Link público assinado (services/aprovar_link.py): abre a página de
             # confirmação e aprova sem precisar logar.
@@ -674,6 +748,8 @@ async def _avisar_threema(
             # Só na pergunta da margem baixa (02/12/2026); o aviso do saldo
             # divergente fica como era.
             sku=r.get("sku") if margem_baixa else None,
+            # M-506: as frases do item sem mínima, na linha "Margem: X (...)".
+            frases_sem_minima=frases,
         ),
         cabecalho=cabecalho,
         rodape=rodape,
@@ -960,6 +1036,10 @@ async def run(
             bool(r["margem_baixa"]),
             bool(r["saldo_divergente"]),
             bool(r["saldo_pendente"]),
+            # M-506: a mínima do pedido só vem de item abaixo dela em número;
+            # as frases, de item sem mínima.
+            abaixo_da_minima=r.get("minima") is not None,
+            sem_minima=bool(informar.frases_sem_minima(r.get("frases_sem_minima"))),
         )
         try:
             segurou = await _hold_one(

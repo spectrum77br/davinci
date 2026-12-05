@@ -113,6 +113,27 @@ class MargemPedido(NamedTuple):
     # pelo robô) leva também o(s) SKU(s) — "pedido, conta, produto/SKU, margem
     # e mínima". Os demais avisos não passam e ficam iguais.
     sku: str | None = None
+    # M-506 (05/12/2026): por que itens em margem baixa ficaram sem mínima
+    # (sem categoria de venda, sem conta, sem Margem mínima na conta) — as
+    # frases de routers/margens._MOTIVO_SEM_MINIMA_FRASE_SQL, já sem repetir.
+    # Vão na linha da margem, depois do mínimo: "Margem: 44% (loja ...)".
+    frases_sem_minima: tuple[str, ...] = ()
+
+
+# M-506: a margem vazia de um item sem mínima, no lugar do número ("Margem: em
+# branco (loja ...)"), como a célula em branco da aba Margem.
+MARGEM_EM_BRANCO = "em branco"
+
+
+def frases_sem_minima(valor: Iterable[str | None] | None) -> tuple[str, ...]:
+    """As frases do item sem mínima (M-506) prontas para o texto: sem vazias e
+    sem repetir, na ordem em que vieram."""
+    out: list[str] = []
+    for f in valor or ():
+        frase = str(f or "").strip()
+        if frase and frase not in out:
+            out.append(frase)
+    return tuple(out)
 
 
 def _pct(v: float) -> str:
@@ -150,10 +171,17 @@ def mensagem_margem_pedido(
     if (p.sku or "").strip():
         linhas.append(f"SKU: {p.sku.strip()}")
     linhas.append(f"Motivo: {p.motivo}")
-    if p.margem is not None:
-        margem = f"Margem: {_pct(p.margem)}"
-        if p.minima is not None:
-            margem += f" (mínimo {_pct(p.minima)})"
+    # M-506 (05/12/2026): as frases do item sem mínima vão depois do mínimo, no
+    # mesmo parêntese, com "; ": "Margem: 44% (loja ...)" e "Margem: 20%
+    # (mínimo 25%; loja ...)". Com frase e margem vazia: "Margem: em branco (...)".
+    frases = frases_sem_minima(p.frases_sem_minima)
+    if p.margem is not None or frases:
+        numero = _pct(p.margem) if p.margem is not None else MARGEM_EM_BRANCO
+        dentro = [f"mínimo {_pct(p.minima)}"] if p.minima is not None else []
+        dentro.extend(frases)
+        margem = f"Margem: {numero}"
+        if dentro:
+            margem += f" ({'; '.join(dentro)})"
         linhas.append(margem)
     if p.lucro is not None:
         linhas.append(f"Lucro: {_moeda(p.lucro)}")

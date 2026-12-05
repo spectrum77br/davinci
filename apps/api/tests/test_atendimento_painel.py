@@ -71,6 +71,7 @@ from app.security.cipher import encrypt_json
 from app.services import links_shopee
 from app.services.atendimento import etiqueta_fatos, gravar, ia, painel, troca_sugestoes
 from app.services.atendimento.constantes import e_nota
+from tests.conftest import CategoriaDeVenda
 
 URL = "/api/atendimento"
 AGORA = datetime.now(UTC)
@@ -444,7 +445,12 @@ async def _linha_margem(
     margem_bling=None,
     minima=0.1,
     status=None,
+    categoria: CategoriaDeVenda | None = None,
 ):
+    """Uma linha-item no snapshot da Margem. `categoria` (M-506, 05/12/2026): categoria de venda
+    + conta do item (ajudante `categoria_de_venda` do conftest) — a mínima do item é a Margem
+    mínima da conta; `minima` só vai para v.margem_minima, que não decide mais. Sem ela o item
+    fica sem categoria de venda: sem mínima, em margem baixa, com o porquê."""
     await db.execute(
         text(
             """
@@ -453,10 +459,12 @@ async def _linha_margem(
                 situacao, situacao_nome, plataforma_bling, loja_nome, item_proportion,
                 margem_minima, bling_valorbase_item, bling_custo_produtos,
                 bling_margem_calculado, marketplace_liquido_base_margem_item,
-                bling_status_margem, data
+                bling_status_margem, data,
+                pricing_leaf_segment_id, pricing_account_id, pricing_account_name
             ) VALUES (
                 :id, :pedido, 9001, :sku, 'Produto', 1, '6', 'Em aberto', :plataforma,
-                'Loja', 1, :minima, :valorbase, :custo, :margem_bling, :liquido, :status, :data
+                'Loja', 1, :minima, :valorbase, :custo, :margem_bling, :liquido, :status, :data,
+                :categoria_id, :conta_id, :conta_nome
             )
             """
         ),
@@ -472,6 +480,9 @@ async def _linha_margem(
             "liquido": liquido,
             "status": status,
             "data": AGORA,
+            "categoria_id": None if categoria is None else categoria.categoria_id,
+            "conta_id": None if categoria is None else categoria.conta_id,
+            "conta_nome": None if categoria is None else categoria.conta,
         },
     )
     await db.commit()
@@ -516,7 +527,9 @@ def test_margem_final_e_a_da_coluna_margem():
     )
 
 
-async def test_margem_do_pedido_igual_a_aba_margem(db):
+async def test_margem_do_pedido_igual_a_aba_margem(db, categoria_de_venda):
+    # M-506 (05/12/2026): a mínima de 10% é a da conta da categoria de venda dos itens.
+    cat = await categoria_de_venda(minima_pct="10.00")
     # Amazon: saldo do Bling 150 sobre custo 100 = 50%.
     await _linha_margem(
         db,
@@ -527,11 +540,14 @@ async def test_margem_do_pedido_igual_a_aba_margem(db):
         valorbase=150,
         margem_bling=0.4,
         minima=0.1,
+        categoria=cat,
     )
     m = await painel.margem_do_pedido(db, "500", ver_lucro=True)
     assert m["na_margem"] is True
     assert m["margem"] == pytest.approx(0.5)
+    assert m["margem_minima"] == pytest.approx(0.1)
     assert m["abaixo_da_minima"] is False
+    assert m["motivos_sem_minima"] == []
     assert m["lucro"] == pytest.approx(50)
     assert m["status"] in ("Aprovado", "Pendente")
 
@@ -540,8 +556,10 @@ async def test_margem_do_pedido_igual_a_aba_margem(db):
     assert "lucro" not in sem_lucro and "lucro" not in sem_lucro["itens"][0]
 
     # Dois itens: Σlucro ÷ Σcusto; um ML sem repasse deixa o pedido em branco.
-    await _linha_margem(db, pedido="501", sku="b1", plataforma="ml", custo=100, liquido=130)
-    await _linha_margem(db, pedido="501", sku="b2", plataforma="ml", custo=100, liquido=None)
+    for sku, liquido in (("b1", 130), ("b2", None)):
+        await _linha_margem(
+            db, pedido="501", sku=sku, plataforma="ml", custo=100, liquido=liquido, categoria=cat
+        )
     m = await painel.margem_do_pedido(db, "501")
     itens = {i["sku"]: i for i in m["itens"]}
     assert itens["b1"]["margem"] == pytest.approx(0.3)

@@ -15,12 +15,18 @@ automaticamente"): margem abaixo da mínima também só SEGURA — pino 'Pendent
 a linha fica na aba Pendentes, o recado diz "segurado para análise (margem X%
 abaixo da mínima Y%)" e o Threema pergunta "aprovar?" com o link de
 aprovar (o de reprovar saiu em 04/12/2026). Os testes que antes esperavam 'Reprovado' foram trocados para o hold.
+
+M-506 (05/12/2026): item sem categoria de venda/conta/Margem mínima na conta
+não é liberado (o porquê tem teste próprio em
+test_margem_motivo_sem_minima_m506). Aqui o item semeado tem categoria
+marcada + conta com a mínima de sempre (fixture _categoria_de_venda_no_seed).
 """
 
 from __future__ import annotations
 
 import uuid
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 
 import httpx
 import pytest
@@ -31,10 +37,42 @@ from app.models import BlingOrder, ProdutoCondicaoEspecial, SituacaoBling
 from app.routers import margens as margens_router
 from app.services import margem_auto_hold
 from app.services.margem_audit import record_margem_audit
+from tests.conftest import CategoriaDeVenda
 
 pytestmark = pytest.mark.asyncio
 
 HOJE = date(2026, 8, 21)
+
+# M-506 (05/12/2026): onde o _seed_pedido acha o ajudante `categoria_de_venda` do conftest (na
+# sessão do teste, db.info) e as categorias que já criou no teste, por mínima.
+_FABRICA_CATEGORIA = "seed_pedido_categoria_de_venda"
+_CATEGORIAS_CRIADAS = "seed_pedido_categorias_criadas"
+
+
+@pytest.fixture(autouse=True)
+def _categoria_de_venda_no_seed(db: AsyncSession, categoria_de_venda) -> None:
+    """M-506 (05/12/2026): item sem categoria de venda (ou sem conta, ou com a Margem mínima da
+    conta vazia) não tem mínima e fica preso com o porquê (routers/margens.
+    _MOTIVO_SEM_MINIMA_SQL) — a mínima antiga (v.margem_minima) deixou de ser reserva. Estes
+    testes são de outra coisa (hold, recado, Threema, saldo, aprovação) e contam com o item com
+    mínima: o _seed_pedido grava a categoria marcada + a conta com Margem mínima = `minima` × 100
+    (10% → 10,00), pelo ajudante do conftest, e a mínima e o resultado seguem os de antes.
+    Quem importa o _seed_pedido pode importar esta fixture junto para ter o mesmo; sem ela, o
+    item fica sem categoria (motivo sem_categoria)."""
+    db.info[_FABRICA_CATEGORIA] = categoria_de_venda
+
+
+async def _categoria_do_seed(db: AsyncSession, minima: float) -> CategoriaDeVenda | None:
+    """A categoria marcada + conta com Margem mínima `minima` (fração: 0.10 → 10,00) — uma por
+    mínima em cada teste. None quando a fixture acima não está ligada (o item fica sem
+    categoria, como o módulo que importa o _seed_pedido sem ela gravava)."""
+    fabrica = db.info.get(_FABRICA_CATEGORIA)
+    if fabrica is None:
+        return None
+    criadas: dict[float, CategoriaDeVenda] = db.info.setdefault(_CATEGORIAS_CRIADAS, {})
+    if minima not in criadas:
+        criadas[minima] = await fabrica(minima_pct=Decimal(str(minima)) * 100)
+    return criadas[minima]
 
 
 def _http_error(status: int, body: str) -> httpx.HTTPStatusError:
@@ -121,24 +159,39 @@ async def _seed_pedido(
     lucro: float | None = None,
     data: datetime | None = None,
     leaf_segment_id: object = None,
+    categoria: CategoriaDeVenda | None = None,
     custo: float | None = None,
     margem_null: bool = False,
 ) -> None:
     """Uma linha em bling_orders + uma linha-item no snapshot verificar_margem.
 
-    margem_baixa → marketplace_margem 0.05 (5%) < margem_minima 0.10 (10%)
+    margem_baixa → marketplace_margem 0.05 (5%) < mínima 0.10 (10%)
     — o snapshot guarda FRAÇÃO, como em produção. `margem`/`minima` mudam os
     valores (ex.: margem=-0.05 pro auto-reprovo; margem=0.75 pro alerta de
-    margem fora do normal; minima=-0.15 pra régua da Queima de estoque).
+    margem fora do normal).
+    minima → M-506 (05/12/2026): a mínima do item vem da conta da categoria
+    de venda (M-497), não mais de v.margem_minima. Com a fixture
+    _categoria_de_venda_no_seed ligada, o item ganha a categoria marcada + a
+    conta com Margem mínima `minima` × 100 (só de 0 a 1: a conta aceita de 0
+    a 100%). `minima` continua gravada em v.margem_minima, que não decide.
     saldo_gap → valorbase 100 vs líquido 80 (divergência real > R$0,01).
     saldo_aguardando → valorbase presente e líquido NULL (não reconciliado).
     frete_estourado → frete plataforma 30 > frete anúncio 10.
     plataforma → 'amazon' por padrão (sujeita à triagem de saldo); use
     'ml'/'shopee' para exercitar a isenção do motivo saldo.
-    data/leaf_segment_id → data do pedido e categoria de venda do pedido.
+    data → data do pedido.
+    categoria → a categoria de venda e a conta do item (ajudante
+    `categoria_de_venda` do conftest), no lugar da de `minima`.
+    leaf_segment_id → só a categoria de venda, sem conta (sem `categoria`).
     custo → bling_custo_produtos (âncora Bling da margem — Amazon sem repasse).
     margem_null → marketplace_margem NULL (sem repasse real, como em produção).
     """
+    if categoria is None and leaf_segment_id is None:
+        categoria = await _categoria_do_seed(db, minima)
+    conta_id = conta_nome = None
+    if categoria is not None:
+        leaf_segment_id = categoria.categoria_id
+        conta_id, conta_nome = categoria.conta_id, categoria.conta
     # Catálogo id→nome (merge = idempotente entre seeds do mesmo teste): os
     # espelhos de situação também gravam situacao_nome via subselect daqui.
     await db.merge(SituacaoBling(id=6, nome="Em aberto"))
@@ -167,6 +220,7 @@ async def _seed_pedido(
                 marketplace_liquido_base_margem_item,
                 evento_frete_anuncio, marketplace_frete_real_cobrado_item,
                 data, pricing_leaf_segment_id,
+                pricing_account_id, pricing_account_name,
                 bling_custo_produtos
             )
             VALUES (
@@ -178,6 +232,7 @@ async def _seed_pedido(
                 :liquido,
                 :frete_anuncio, :frete_pago,
                 :data, :leaf_segment_id,
+                :conta_id, :conta_nome,
                 :custo
             )
             """
@@ -211,6 +266,8 @@ async def _seed_pedido(
             "leaf_segment_id": (
                 None if leaf_segment_id is None else str(leaf_segment_id)
             ),
+            "conta_id": None if conta_id is None else str(conta_id),
+            "conta_nome": conta_nome,
         },
     )
     await db.commit()
@@ -1265,10 +1322,29 @@ async def test_filtro_status_reprovado_mostra_o_que_a_triagem_esconde(
 
 
 async def test_margem_negativa_acima_da_minima_negativa_nao_segura(db: AsyncSession):
-    """Régua da Queima de estoque (mínima -15%): margem -11% ≥ -15% não é
-    pendência nenhuma (nada acontece); -20% < -15% segura (02/12/2026)."""
-    await _seed_pedido(db, pedido="401", bling_id=401, margem=-0.11, minima=-0.15)
-    await _seed_pedido(db, pedido="402", bling_id=402, margem=-0.20, minima=-0.15)
+    """Régua negativa (-15%): margem -11% ≥ -15% não é pendência nenhuma
+    (nada acontece); -20% < -15% segura (02/12/2026).
+
+    M-506 (05/12/2026): a régua era a mínima antiga da Queima de estoque
+    (v.margem_minima = -0,15), que não decide mais — a mínima é a da conta da
+    Tabela de Preços, que só aceita de 0 a 100%. A régua negativa que existe
+    hoje é o piso da Condição de venda do produto: piso -15% no período, com a
+    conta de 10% de sempre."""
+    db.add_all(
+        [
+            ProdutoCondicaoEspecial(
+                sku_base=f"sku-{pedido}",
+                pedido_de=date(2026, 8, 15),
+                pedido_ate=date(2026, 8, 25),
+                piso=Decimal("-0.15"),
+            )
+            for pedido in ("401", "402")
+        ]
+    )
+    await db.commit()
+    no_periodo = datetime(2026, 8, 21, 12, tzinfo=UTC)
+    await _seed_pedido(db, pedido="401", bling_id=401, margem=-0.11, data=no_periodo)
+    await _seed_pedido(db, pedido="402", bling_id=402, margem=-0.20, data=no_periodo)
     fake = FakeBling()
 
     res = await margem_auto_hold.run(db, client=fake, hoje=HOJE)

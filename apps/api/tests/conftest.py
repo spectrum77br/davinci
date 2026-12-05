@@ -9,6 +9,7 @@ connection via `server_settings`.
 import os
 import uuid
 from collections.abc import AsyncIterator, Callable
+from typing import NamedTuple
 
 import pytest
 import pytest_asyncio
@@ -783,6 +784,100 @@ async def _make_user(
 def make_user(db: AsyncSession):
     async def _f(**kwargs) -> User:
         return await _make_user(db, **kwargs)
+
+    return _f
+
+
+class CategoriaDeVenda(NamedTuple):
+    """O que `categoria_de_venda` cria: grave `categoria_id` em
+    verificar_margem.pricing_leaf_segment_id e `conta_id` em pricing_account_id (e `conta` em
+    pricing_account_name, que é o que a tela Margem mostra na coluna Conta)."""
+
+    centro_id: uuid.UUID
+    categoria_id: uuid.UUID
+    conta_id: uuid.UUID | None
+    centro: str
+    categoria: str
+    conta: str | None
+
+
+@pytest.fixture
+def categoria_de_venda(db: AsyncSession):
+    """Centro de custo (segmento raiz) + categoria de venda (filha dele) + conta da Tabela de
+    Preços › Contas, para dar margem mínima a um item da Margem.
+
+    M-506 (05/12/2026): item da Margem sem categoria de venda, sem conta (categoria marcada) ou
+    com a Margem mínima da conta vazia não é liberado (routers/margens._MOTIVO_SEM_MINIMA_SQL).
+    Teste que grava em verificar_margem e quer o item com mínima usa este ajudante. Tudo
+    explícito: nada de gatilho nem DEFAULT escondido na tabela.
+
+        cat = await categoria_de_venda(minima_pct="9.00")       # marcada, conta com 9,00
+        cat = await categoria_de_venda(obedece=False, conta=None)  # desmarcada: mínima 0
+        cat = await categoria_de_venda(minima_pct=None)          # conta sem Margem mínima
+        cat = await categoria_de_venda(conta=None, minima_pct=None)  # marcada, sem conta
+
+    `minima_pct` é a Margem mínima (%) da conta como a tela grava (25.00 = 25%); a mínima do item
+    na Margem é ela ÷ 100. Obrigatório de propósito (None = vazia). O centro de mesmo nome é
+    reaproveitado dentro do teste; categoria e conta são sempre novas. Sem `dono`, a conta fica
+    com um usuário criado na hora. Limpeza: segments e pricing_accounts estão no _wipe."""
+    from decimal import Decimal
+
+    from app.models import PricingAccount, PricingPlatform, Segment
+
+    raizes: dict[str, uuid.UUID] = {}
+    donos: list[User] = []
+
+    async def _f(
+        *,
+        minima_pct: Decimal | str | float | None,
+        centro: str = "Celular",
+        categoria: str = "robusto",
+        obedece: bool = True,
+        conta: str | None = "Conta Teste",
+        listing_type: str | None = None,
+        plataforma: PricingPlatform = PricingPlatform.SHOPEE,
+        dono: User | None = None,
+    ) -> CategoriaDeVenda:
+        sufixo = uuid.uuid4().hex[:8]
+        if centro not in raizes:
+            raiz = Segment(name=centro, slug=f"centro-{sufixo}")
+            db.add(raiz)
+            await db.flush()
+            raizes[centro] = raiz.id
+        cat = Segment(
+            name=categoria,
+            slug=f"categoria-{sufixo}",
+            parent_id=raizes[centro],
+            obedece_margem_minima=obedece,
+        )
+        db.add(cat)
+        await db.flush()
+        conta_id = None
+        if conta is not None:
+            if dono is None:
+                if not donos:
+                    donos.append(await _make_user(db))
+                dono = donos[0]
+            pa = PricingAccount(
+                user_id=dono.id,
+                name=conta,
+                platform=plataforma,
+                listing_type=listing_type,
+                segment_id=raizes[centro],
+                margem_minima_pct=None if minima_pct is None else Decimal(str(minima_pct)),
+            )
+            db.add(pa)
+            await db.flush()
+            conta_id = pa.id
+        await db.commit()
+        return CategoriaDeVenda(
+            centro_id=raizes[centro],
+            categoria_id=cat.id,
+            conta_id=conta_id,
+            centro=centro,
+            categoria=categoria,
+            conta=conta,
+        )
 
     return _f
 

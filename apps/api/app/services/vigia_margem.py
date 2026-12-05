@@ -90,7 +90,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import session_scope
 from app.models import OuvidoriaOcorrencia, OuvidoriaRobo, OuvidoriaRodada
-from app.services import margem_auto_hold, ouvidoria
+from app.services import informar, margem_auto_hold, ouvidoria
 from app.services.advisory_lock import SYNC_NAMESPACE
 from app.services.margem_auto_hold import (
     MARGEM_ALTA_LIMIAR,
@@ -218,6 +218,7 @@ def _segurados_sql() -> str:
         _LUCRO_OFICIAL_SQL,
         _MARGEM_MINIMA_SQL,
         _MARGEM_OFICIAL_SQL,
+        _MOTIVO_SEM_MINIMA_FRASE_SQL,
     )
 
     saldo = _saldo_como_em_aberto()
@@ -262,13 +263,36 @@ def _segurados_sql() -> str:
                                                     AS saldo_pendente,
                    -- ×100: o snapshot guarda margem como FRAÇÃO (0.069 =
                    -- 6,9%); o texto da ocorrência mostra em %, como a aba.
-                   MIN({_MARGEM_OFICIAL_SQL}) * 100 AS margem,
+                   -- M-506 (05/12/2026): com item em margem baixa, a margem
+                   -- é a dele, como o robô, o Threema e o Informar — a dos
+                   -- itens abaixo da mínima; sem nenhum, a dos itens sem
+                   -- mínima (pode ser vazia: "margem em branco"). Antes era a
+                   -- menor do pedido inteiro, e a frase do item sem conta
+                   -- saía ao lado do número de um item saudável. Sem item em
+                   -- margem baixa (segurado só por saldo), a menor do pedido.
+                   (CASE WHEN BOOL_OR({_ATTENTION_MARGEM_SQL})
+                         THEN COALESCE(
+                                  MIN({_MARGEM_OFICIAL_SQL})
+                                      FILTER (WHERE {_ATTENTION_MARGEM_SQL}
+                                                AND ({_MARGEM_MINIMA_SQL}) IS NOT NULL),
+                                  MIN({_MARGEM_OFICIAL_SQL})
+                                      FILTER (WHERE {_ATTENTION_MARGEM_SQL}))
+                         ELSE MIN({_MARGEM_OFICIAL_SQL}) END) * 100
+                                                    AS margem,
                    -- Mínima (M-497): a maior entre os itens em margem
                    -- baixa; sem item em margem baixa, a maior do pedido.
-                   COALESCE(MAX({_MARGEM_MINIMA_SQL})
-                                FILTER (WHERE {_ATTENTION_MARGEM_SQL}),
-                            MAX({_MARGEM_MINIMA_SQL})) * 100
+                   -- M-506: com item em margem baixa só por falta de mínima,
+                   -- fica vazia (a de um item saudável não é "o mínimo").
+                   (CASE WHEN BOOL_OR({_ATTENTION_MARGEM_SQL})
+                         THEN MAX({_MARGEM_MINIMA_SQL})
+                                  FILTER (WHERE {_ATTENTION_MARGEM_SQL})
+                         ELSE MAX({_MARGEM_MINIMA_SQL}) END) * 100
                                                     AS minima,
+                   -- M-506: as frases dos itens em margem baixa sem mínima.
+                   array_agg(DISTINCT {_MOTIVO_SEM_MINIMA_FRASE_SQL})
+                       FILTER (WHERE {_ATTENTION_MARGEM_SQL}
+                                 AND {_MOTIVO_SEM_MINIMA_FRASE_SQL} IS NOT NULL)
+                                                    AS frases_sem_minima,
                    SUM({_LUCRO_OFICIAL_SQL})        AS lucro,
                    string_agg(DISTINCT NULLIF(btrim(v.produto), ''), '; ')
                                                     AS produto
@@ -279,7 +303,7 @@ def _segurados_sql() -> str:
         SELECT h.pedido_bling, h.bling_id, h.segurado_em,
                n.pedido_marketplace, n.plataforma, n.conta,
                n.margem_baixa, n.saldo_divergente, n.saldo_pendente,
-               n.margem, n.minima, n.lucro, n.produto,
+               n.margem, n.minima, n.lucro, n.produto, n.frases_sem_minima,
                (n.pedido_bling IS NULL) AS sem_snapshot
         FROM hold h
         LEFT JOIN numeros n ON n.pedido_bling = h.pedido_bling
@@ -453,7 +477,15 @@ def motivo_do_hold(r: Any) -> str:
     do hold, quem for decidir precisa ver."""
     partes = []
     if r["margem_baixa"]:
-        partes.append("margem abaixo do mínimo")
+        # M-506 (05/12/2026): o item em margem baixa só por falta de mínima (sem
+        # categoria de venda, sem conta ou sem Margem mínima na conta) não está
+        # "abaixo do mínimo" — mesmo texto do robô (margem_auto_hold._motivo).
+        # A mínima do pedido só vem de item abaixo dela em número.
+        sem_minima = bool(informar.frases_sem_minima(r.get("frases_sem_minima")))
+        if r.get("minima") is not None or not sem_minima:
+            partes.append("margem abaixo do mínimo")
+        if sem_minima:
+            partes.append(margem_auto_hold.MOTIVO_SEM_MINIMA)
     if r["saldo_divergente"]:
         partes.append("saldo divergente")
     if r["saldo_pendente"]:
@@ -470,9 +502,18 @@ def detalhe_segurado(r: Any, *, horas: int) -> str:
         partes.append("sem dados de margem no snapshot")
         return " · ".join(partes) + "."
     partes.append(f"motivo: {motivo_do_hold(r)}")
-    if (margem := _pct(r["margem"])) is not None:
+    # M-506 (05/12/2026): as frases do item sem mínima vão depois do mínimo, no
+    # mesmo parêntese, com "; " — "margem 44% (loja ...)", "margem 20% (mínimo
+    # 25%; loja ...)"; com margem vazia, "margem em branco (loja ...)".
+    frases = informar.frases_sem_minima(r.get("frases_sem_minima"))
+    margem = _pct(r["margem"])
+    if margem is not None or frases:
         minima = _pct(r["minima"])
-        partes.append(f"margem {margem}" + (f" (mínimo {minima})" if minima else ""))
+        dentro = ([f"mínimo {minima}"] if minima else []) + list(frases)
+        partes.append(
+            f"margem {margem or informar.MARGEM_EM_BRANCO}"
+            + (f" ({'; '.join(dentro)})" if dentro else "")
+        )
     if (lucro := _reais(r["lucro"])) is not None:
         partes.append(f"lucro {lucro}")
     if produto := (r["produto"] or "").strip():
@@ -638,6 +679,8 @@ async def _conferir(
                     "motivo": motivo_do_hold(s) if not s["sem_snapshot"] else None,
                     "margem": _pct(s["margem"]),
                     "minima": _pct(s["minima"]),
+                    # M-506: por que itens em margem baixa ficaram sem mínima.
+                    "sem_minima": list(informar.frases_sem_minima(s["frases_sem_minima"])),
                     "lucro": _reais(s["lucro"]),
                     "produto": s["produto"],
                 },

@@ -47,6 +47,7 @@ from app.models import (
 from app.services import margem_auto_hold
 from app.services import ouvidoria as svc
 from app.services import vigia_margem as vm
+from tests.conftest import CategoriaDeVenda
 
 pytestmark = pytest.mark.asyncio
 
@@ -128,6 +129,7 @@ async def _seed_linha(
     loja: str | None = "Amazon kfa",
     produto: str = "Fone XPTO",
     pedido_marketplace: str | None = "MP-1",
+    categoria: CategoriaDeVenda | None = None,
 ) -> None:
     """Uma linha em bling_orders + a linha-item correspondente no snapshot.
 
@@ -135,6 +137,10 @@ async def _seed_linha(
     `saldo_gap` → valorbase 100 vs líquido 80 (divergência real > R$0,01),
     que é o motivo típico de um hold com pino 'Pendente' (margem baixa
     reprova direto desde 11/09).
+    `categoria` → M-506 (05/12/2026): categoria de venda + conta do item (ajudante
+    `categoria_de_venda` do conftest). A mínima do item é a Margem mínima da conta;
+    `minima` só vai para v.margem_minima, que não decide mais. Sem ela o item fica
+    sem categoria de venda (sem mínima, com o porquê no detalhe).
     """
     await db.merge(SituacaoBling(id=6, nome="Em aberto"))
     await db.merge(SituacaoBling(id=83955, nome="Aguardando Cancelamento"))
@@ -159,7 +165,8 @@ async def _seed_linha(
                 plataforma_bling, loja_nome, item_proportion,
                 bling_status_margem, marketplace_margem, margem_minima,
                 marketplace_lucro, bling_valorbase_item,
-                marketplace_liquido_base_margem_item
+                marketplace_liquido_base_margem_item,
+                pricing_leaf_segment_id, pricing_account_id, pricing_account_name
             )
             VALUES (
                 :id, :pedido, :pedido_mp, :bling_id,
@@ -167,7 +174,8 @@ async def _seed_linha(
                 :plataforma, :loja, 1,
                 :status, :margem, :minima,
                 :lucro, :valorbase,
-                :liquido
+                :liquido,
+                :categoria_id, :conta_id, :conta_nome
             )
             """
         ),
@@ -190,6 +198,11 @@ async def _seed_linha(
             "lucro": lucro,
             "valorbase": 100 if saldo_gap else None,
             "liquido": 80 if saldo_gap else None,
+            "categoria_id": None if categoria is None else str(categoria.categoria_id),
+            "conta_id": (
+                None if categoria is None or categoria.conta_id is None else str(categoria.conta_id)
+            ),
+            "conta_nome": None if categoria is None else categoria.conta,
         },
     )
     await db.commit()
@@ -265,8 +278,14 @@ async def _todas(db: AsyncSession, chave: str) -> list[OuvidoriaOcorrencia]:
 # ─── segurado sem decisão ──────────────────────────────────────────────────
 
 
-async def test_segurado_ha_mais_de_24h_abre_com_os_numeros_da_aba(db: AsyncSession):
-    await _seed_segurado(db, pedido="291670", bling_id=111, ha_horas=30, saldo_gap=True)
+async def test_segurado_ha_mais_de_24h_abre_com_os_numeros_da_aba(
+    db: AsyncSession, categoria_de_venda
+):
+    # M-506 (05/12/2026): a mínima de 10% é a da conta da categoria de venda do item.
+    cat = await categoria_de_venda(minima_pct="10.00")
+    await _seed_segurado(
+        db, pedido="291670", bling_id=111, ha_horas=30, saldo_gap=True, categoria=cat
+    )
 
     res = await vm.vigia_margem_run(db, agora=AGORA)
 

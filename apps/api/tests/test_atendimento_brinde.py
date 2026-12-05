@@ -808,9 +808,17 @@ async def test_quem_tem_a_promessa_pelo_estado_do_motor(db, make_user, monkeypat
         assert e.value.code == "sem_oferta"
 
 
-async def test_o_robo_ainda_julga_o_celular_com_o_brinde_aprovado(db, make_user, monkeypatch):
-    """O pino só na linha do brinde: o WHERE do robô é por LINHA, antes do BOOL_OR."""
+async def test_o_robo_ainda_julga_o_celular_com_o_brinde_aprovado(
+    db, make_user, monkeypatch, categoria_de_venda
+):
+    """O pino só na linha do brinde: o WHERE do robô é por LINHA, antes do BOOL_OR.
+
+    M-506 (05/12/2026): a mínima de 10% vem da categoria de venda marcada + conta com Margem
+    mínima 10,00. Sem categoria, o celular de margem boa do P2 teria o motivo sem_categoria e
+    viraria candidato do robô por isso, não pela margem."""
     from app.services import margem_auto_hold
+
+    cat = await categoria_de_venda(minima_pct="10")
 
     async def _retrato(pedido, *linhas):
         for sku, pino, margem in linhas:
@@ -818,12 +826,23 @@ async def test_o_robo_ainda_julga_o_celular_com_o_brinde_aprovado(db, make_user,
                 text(
                     "INSERT INTO verificar_margem (bling_order_item_id, pedido_bling, bling_id,"
                     " sku, situacao, situacao_nome, plataforma_bling, item_proportion,"
-                    " bling_status_margem, marketplace_margem, margem_minima, marketplace_lucro,"
-                    " marketplace_liquido_base_margem_item, bling_valorbase_item)"
+                    " bling_status_margem, marketplace_margem, marketplace_lucro,"
+                    " marketplace_liquido_base_margem_item, bling_valorbase_item,"
+                    " pricing_leaf_segment_id, pricing_account_id, pricing_account_name)"
                     " VALUES (:id, :p, 9, :sku,"
-                    " '6', 'Em aberto', 'shopee', 1, :pino, :m, 0.10, 1, 100, 100)"
+                    " '6', 'Em aberto', 'shopee', 1, :pino, :m, 1, 100, 100,"
+                    " :cat, :conta, :conta_nome)"
                 ),
-                {"id": str(uuid4()), "p": pedido, "sku": sku, "pino": pino, "m": margem},
+                {
+                    "id": str(uuid4()),
+                    "p": pedido,
+                    "sku": sku,
+                    "pino": pino,
+                    "m": margem,
+                    "cat": str(cat.categoria_id),
+                    "conta": str(cat.conta_id),
+                    "conta_nome": cat.conta,
+                },
             )
         await db.commit()
 

@@ -52,6 +52,9 @@ type MarketplaceRow = {
   margem_bling: number | null
   margem_pos_reembolso: number | null
   margem_minima: number | null
+  // M-506 (05/12/2026): item sem categoria de venda, sem conta ou sem Margem mínima na conta —
+  // a mínima vem vazia, o item fica em margem baixa e a frase diz o porquê (dica da célula).
+  motivo_sem_minima?: { codigo: string, frase: string } | null
   situacao_id: number | null
   situacao: string | null
   ajustes: number | null
@@ -835,6 +838,28 @@ async function setStatus(row: MarketplaceRow, value: MargensStatus) {
 
 // ---------- Sync Saldo Final (grava como final no Bling) ----------
 
+// O aviso do Saldo Efetivo que ficou Pendente. M-506 (05/12/2026): o item sem mínima (sem
+// categoria de venda, sem conta ou sem Margem mínima na conta) não aprova com margem nenhuma —
+// o aviso diz o porquê em vez de "abaixo da mínima —". `frases_sem_minima` traz as de TODOS os
+// itens do pedido que seguram: o item editado pode estar bom e outro do mesmo pedido, sem conta.
+type RespostaSaldo = {
+  status?: string | null
+  margem?: number | null
+  margem_minima?: number | null
+  motivo_sem_minima?: { frase: string } | null
+  frases_sem_minima?: string[] | null
+}
+function avisoPendente(inicio: string, res: RespostaSaldo): string {
+  const frases = res.frases_sem_minima?.length
+    ? res.frases_sem_minima
+    : (res.motivo_sem_minima?.frase ? [res.motivo_sem_minima.frase] : [])
+  const abaixo = res.margem != null && res.margem_minima != null && res.margem < res.margem_minima
+  const numero = `${inicio} Margem recalculada ${pct(res.margem)} ficou abaixo da mínima ${pct(res.margem_minima)} — pedido mantido como Pendente (sem aprovação automática).`
+  if (!frases.length) return numero
+  if (abaixo) return `${numero} Também: ${frases.join('; ')}.`
+  return `${inicio} Pedido mantido como Pendente (sem aprovação automática): ${frases.join('; ')}.`
+}
+
 const syncingSaldoFinal = ref<Set<string>>(new Set())
 function isSyncingSaldoFinal(id: string): boolean { return syncingSaldoFinal.value.has(id) }
 
@@ -845,7 +870,7 @@ async function syncFromSaldoFinal(row: MarketplaceRow, valorBase?: number) {
   syncingSaldoFinal.value.add(id)
   notice.value = null
   try {
-    const res = await api<{ status?: string; margem?: number | null; margem_minima?: number | null }>(
+    const res = await api<RespostaSaldo>(
       `/api/margens/marketplace/${encodeURIComponent(id)}/sync-saldo-final`,
       {
         method: 'POST',
@@ -856,7 +881,7 @@ async function syncFromSaldoFinal(row: MarketplaceRow, valorBase?: number) {
     // Saldo gravado, mas a margem recalculada não atingiu a mínima: não aprova
     // automaticamente, o pedido fica como Pendente para decisão manual.
     notice.value = res?.status === 'Pendente'
-      ? `Saldo gravado. Margem recalculada ${pct(res.margem)} ficou abaixo da mínima ${pct(res.margem_minima)} — pedido mantido como Pendente (sem aprovação automática).`
+      ? avisoPendente('Saldo gravado.', res)
       : null
     await reloadCurrent()
   } catch (e: any) {
@@ -933,13 +958,13 @@ async function salvarSaldoManual(row: MarketplaceRow, valor: number | null) {
   syncingSaldoFinal.value.add(id)
   notice.value = null
   try {
-    const res = await api<{ status?: string | null; margem?: number | null; margem_minima?: number | null }>(
+    const res = await api<RespostaSaldo>(
       `/api/margens/marketplace/${encodeURIComponent(id)}/saldo-manual`,
       { method: 'PUT', body: { valor } },
     )
     error.value = null
     notice.value = res?.status === 'Pendente'
-      ? `Saldo manual gravado. Margem recalculada ${pct(res.margem)} ficou abaixo da mínima ${pct(res.margem_minima)} — pedido mantido como Pendente (sem aprovação automática).`
+      ? avisoPendente('Saldo manual gravado.', res)
       : null
     await reloadCurrent()
   } catch (e: any) {
@@ -1550,7 +1575,11 @@ const rangeEnd = computed(() => Math.min(page.value * PAGE_SIZE, total.value))
             >
               {{ pct(margemFinal(r)) }}
             </td>
-            <td class="px-2 py-1 tabular-nums whitespace-nowrap" :class="!embutido && 'text-right text-muted-foreground bg-blue-50/40 dark:bg-blue-900/10'">
+            <td
+              class="px-2 py-1 tabular-nums whitespace-nowrap"
+              :class="[!embutido && 'text-right text-muted-foreground bg-blue-50/40 dark:bg-blue-900/10', r.motivo_sem_minima && 'cursor-help']"
+              :title="r.motivo_sem_minima?.frase || undefined"
+            >
               {{ pct(r.margem_minima) }}
               <span
                 v-if="r.data_especial"

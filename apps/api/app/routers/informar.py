@@ -542,6 +542,7 @@ async def _pedidos_margem(session: AsyncSession) -> list[informar.MargemPedido]:
         _LUCRO_OFICIAL_SQL,
         _MARGEM_MINIMA_SQL,
         _MARGEM_OFICIAL_SQL,
+        _MOTIVO_SEM_MINIMA_FRASE_SQL,
         _SITUACAO_TRIAGEM_SQL,
         NEEDS_ATTENTION_SQL,
         SITUACAO_REPROVADO,
@@ -563,11 +564,22 @@ async def _pedidos_margem(session: AsyncSession) -> list[informar.MargemPedido]:
                -- ×100: o snapshot guarda margens como FRAÇÃO (0.069 = 6,9%);
                -- a mensagem mostra em % como a aba faz. Margem/lucro
                -- OFICIAIS: real da plataforma; Amazon sem repasse → Bling.
-               MIN({_MARGEM_OFICIAL_SQL})
-                   FILTER (WHERE {_ATTENTION_MARGEM_SQL}) * 100 AS margem,
-               -- Mínima (M-497): a maior entre os itens em margem baixa.
+               -- M-506: a dos itens abaixo da mínima; sem nenhum, a dos itens
+               -- sem mínima (que podem ter margem vazia) — como o robô.
+               COALESCE(MIN({_MARGEM_OFICIAL_SQL})
+                            FILTER (WHERE {_ATTENTION_MARGEM_SQL}
+                                      AND ({_MARGEM_MINIMA_SQL}) IS NOT NULL),
+                        MIN({_MARGEM_OFICIAL_SQL})
+                            FILTER (WHERE {_ATTENTION_MARGEM_SQL})) * 100 AS margem,
+               -- Mínima (M-497): a maior entre os itens em margem baixa (o
+               -- item sem mínima, M-506, não entra: a dele é vazia).
                MAX({_MARGEM_MINIMA_SQL})
                    FILTER (WHERE {_ATTENTION_MARGEM_SQL}) * 100 AS minima,
+               -- M-506: as frases dos itens em margem baixa sem mínima.
+               array_agg(DISTINCT {_MOTIVO_SEM_MINIMA_FRASE_SQL})
+                   FILTER (WHERE {_ATTENTION_MARGEM_SQL}
+                             AND {_MOTIVO_SEM_MINIMA_FRASE_SQL} IS NOT NULL)
+                                                AS frases_sem_minima,
                SUM({_LUCRO_OFICIAL_SQL})        AS lucro,
                string_agg(DISTINCT NULLIF(btrim(v.produto), ''), '; ')
                                                 AS produto
@@ -598,11 +610,16 @@ async def _pedidos_margem(session: AsyncSession) -> list[informar.MargemPedido]:
                 bool(r["margem_baixa"]),
                 bool(r["saldo_divergente"]),
                 bool(r["saldo_pendente"]),
+                # M-506 (05/12/2026): item só sem mínima → "item sem margem
+                # mínima", não "margem abaixo do mínimo" (como o robô).
+                abaixo_da_minima=r["minima"] is not None,
+                sem_minima=bool(informar.frases_sem_minima(r["frases_sem_minima"])),
             ),
             margem=None if r["margem"] is None else float(r["margem"]),
             minima=None if r["minima"] is None else float(r["minima"]),
             lucro=None if r["lucro"] is None else float(r["lucro"]),
             produto=r["produto"],
+            frases_sem_minima=informar.frases_sem_minima(r["frases_sem_minima"]),
         )
         for r in rows
     ]

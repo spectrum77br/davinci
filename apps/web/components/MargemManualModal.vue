@@ -40,7 +40,7 @@ const emit = defineEmits<{ (e: 'close'): void }>()
         <section class="space-y-1">
           <h3 class="font-semibold">Por que um pedido fica Pendente</h3>
           <ul class="list-disc pl-5 space-y-1 text-muted-foreground">
-            <li><span class="font-medium text-foreground">Margem baixa</span> — a margem ficou abaixo da mínima do produto.</li>
+            <li><span class="font-medium text-foreground">Margem baixa</span> — a margem ficou abaixo da mínima, ou o item está sem mínima (sem categoria de venda, sem conta ou conta sem Margem mínima).</li>
             <li><span class="font-medium text-foreground">Saldo divergente</span> — o saldo do Bling e o da plataforma não batem (o Efetivo aparece R$ 0,00 até conciliar).</li>
             <li><span class="font-medium text-foreground">Aguardando saldo da plataforma</span> — ML, Shopee e TikTok só contam com o repasse REAL; enquanto ele não chega, o Efetivo fica em branco e o pedido espera.</li>
             <li><span class="font-medium text-foreground">Frete divergente</span> — o frete cobrado fugiu da regra da conta.</li>
@@ -50,10 +50,10 @@ const emit = defineEmits<{ (e: 'close'): void }>()
         <section class="space-y-1">
           <h3 class="font-semibold">De onde vem a margem mínima</h3>
           <ul class="list-disc pl-5 space-y-1 text-muted-foreground">
-            <li>Da <span class="font-medium text-foreground">Margem mín do próprio produto</span>, quando ela está preenchida no cadastro do produto (tela Estoque). Vale para todas as tags do mesmo código (dg019.ra, dg019.sp…); o kit tem a dele.</li>
-            <li>Produto em branco → a do <span class="font-medium text-foreground">cadastro do produto</span> na Precificação (segmento / categoria de venda).</li>
-            <li>SKU começando com <span class="font-medium text-foreground">"z"</span> sem cadastro = queima de estoque → usa a mínima do segmento <span class="font-medium text-foreground">Queima de estoque</span> (hoje −15%).</li>
-            <li>Sem cadastro nenhum → padrão de <span class="font-medium text-foreground">9%</span>.</li>
+            <!-- M-497 e M-506 (05/12/2026): a mínima vem da conta da Tabela de Preços; sem ela, o pedido não é liberado e diz o porquê. A mínima antiga (produto, Queima de estoque, 9%) não decide mais. -->
+            <li>Da <span class="font-medium text-foreground">Margem mínima da conta</span> em Tabela de Preços › Contas, pela categoria de venda do produto (25,00 = 25%; 0,00 = 0%).</li>
+            <li>Categoria de venda com <span class="font-medium text-foreground">"Obedece a margem mínima"</span> desmarcada → mínima 0%: aprova até 0%.</li>
+            <li>Produto <span class="font-medium text-foreground">sem categoria de venda</span>, loja <span class="font-medium text-foreground">sem conta ligada</span> para a categoria ou conta <span class="font-medium text-foreground">sem Margem mínima</span> → o pedido não é liberado com margem nenhuma: fica Pendente, a coluna Margem Mín. fica em branco e o motivo aparece ao parar o mouse nela, no recado das Observações e no Threema.</li>
             <li><span class="font-medium text-foreground">Condição de venda</span> do produto (tela Estoque, período pela data do pedido) ativa e margem dentro do piso dela → margem baixa não trava o pedido (aparece o selo na coluna Margem Mín.). Produto sem condição no dia do pedido não tem exceção.</li>
           </ul>
         </section>
@@ -66,7 +66,7 @@ const emit = defineEmits<{ (e: 'close'): void }>()
             <li>O robô <span class="font-medium text-foreground">não reprova sozinho</span>: na margem abaixo da mínima o aviso do Threema pergunta <span class="font-medium text-foreground">"aprovar?"</span>, com o link de aprovar pelo celular. Para reprovar, use a aba Margem. O link vale 7 dias e só age enquanto o pedido continua segurado sem decisão — se alguém já decidiu, a página só avisa quem.</li>
             <li>De hora em hora o robô revê os segurados por margem baixa: se o repasse da plataforma melhorou e a margem passou (mínima ou Condição de venda), ele mesmo aprova e avisa.</li>
             <li>Margem <span class="font-medium text-foreground">acima de 60%</span> → só manda um alerta no Threema (geralmente é custo errado no cadastro do produto), quando o alerta está ligado. Não mexe no pedido e avisa uma única vez.</li>
-            <li>O robô <span class="font-medium text-foreground">não segura</span>: divergência de <span class="font-medium text-foreground">frete</span> e o "aguardando saldo" de <span class="font-medium text-foreground">ML, Shopee e TikTok</span> — esses só esperam o repasse; quando ele chega, o pedido aprova sozinho ou vira pendente de margem.</li>
+            <li>O robô <span class="font-medium text-foreground">não segura</span>: divergência de <span class="font-medium text-foreground">frete</span> e o "aguardando saldo" de <span class="font-medium text-foreground">ML, Shopee e TikTok</span> — esses só esperam o repasse; quando ele chega, o pedido aprova sozinho ou vira pendente de margem. O item sem mínima é segurado mesmo esperando o repasse.</li>
           </ul>
         </section>
 

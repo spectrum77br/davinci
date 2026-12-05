@@ -242,6 +242,9 @@ def _margem_permissions() -> dict:
 
 # pedido → margem oficial; todos em 05/09/2026 (Em aberto, Amazon), categoria com mínima 15%. A
 # Condição de venda é a do produto vendido (sku-<pedido>, como o _seed_pedido do robô grava).
+# M-506 (05/12/2026): a mínima de 15% é a da conta (categoria marcada + conta com Margem mínima
+# 15,00, ajudante `categoria_de_venda` do conftest); a categoria sem conta não tem mínima e o item
+# ficaria preso por isso (sem_conta), inclusive o 749007.
 _PEDIDOS = {
     "749001": -0.20,  # Condição de venda SEM piso, vigente → libera
     "749002": 0.10,  # piso 10%, margem 10% → libera
@@ -257,23 +260,13 @@ _MARGEM_BAIXA = {"749004", "749005", "749006"}
 
 @pytest.mark.parametrize("com_tabela", [True, False], ids=["banco_de_hoje", "sem_a_tabela"])
 async def test_so_a_condicao_de_venda_do_produto_decide(
-    client, db: AsyncSession, make_user, auth_as, com_tabela
+    client, db: AsyncSession, make_user, auth_as, categoria_de_venda, com_tabela
 ):
     """Com a tabela no banco e condições do segmento que antes aprovavam TODOS estes pedidos
     (período na raiz, SKU na categoria), o resultado é o mesmo de sem a tabela: só a Condição de
     venda do produto decide — na tela, no filtro, no Excel e no robô que segura."""
     auth_as(await make_user(role=UserRole.ADMIN, permissions=_margem_permissions()))
-    raiz = Segment(name="Celular", slug=f"celular-{uuid.uuid4().hex[:6]}")
-    db.add(raiz)
-    await db.flush()
-    folha = Segment(
-        name="Regular",
-        slug=f"regular-{uuid.uuid4().hex[:6]}",
-        parent_id=raiz.id,
-        min_margin=Decimal("0.15"),
-    )
-    db.add(folha)
-    await db.flush()
+    cat = await categoria_de_venda(minima_pct="15.00", centro="Celular", categoria="Regular")
     setembro = {"pedido_de": date(2026, 9, 1), "pedido_ate": date(2026, 9, 10)}
     db.add_all(
         [
@@ -298,16 +291,18 @@ async def test_so_a_condicao_de_venda_do_produto_decide(
             margem=margem,
             minima=0.15,
             data=datetime(2026, 9, 5, 15, tzinfo=UTC),
-            leaf_segment_id=folha.id,
+            categoria=cat,
         )
     if com_tabela:
         await criar_tabela_de_hoje(db, TEST_SCHEMA)
     try:
         if com_tabela:
             await _condicao_do_segmento(
-                db, raiz.id, date_start=date(2026, 9, 1), date_end=date(2026, 9, 30)
+                db, cat.centro_id, date_start=date(2026, 9, 1), date_end=date(2026, 9, 30)
             )
-            await _condicao_do_segmento(db, folha.id, sku_contem="sku-", min_margin=Decimal("-1"))
+            await _condicao_do_segmento(
+                db, cat.categoria_id, sku_contem="sku-", min_margin=Decimal("-1")
+            )
 
         r = await client.get("/api/margens/marketplace?situacao=all&limit=500")
         assert r.status_code == 200, r.text

@@ -29,7 +29,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import MargemAudit, ProdutoCondicaoEspecial
 from app.services import margem_auto_hold, threema
-from tests.test_margem_auto_hold import FakeBling, _audits, _seed_pedido, _snapshot
+from tests.test_margem_auto_hold import (
+    FakeBling,
+    _audits,
+    # M-506 (05/12/2026): fixture autouse — o _seed_pedido daqui também grava o item com
+    # categoria de venda marcada + conta com a Margem mínima `minima` (0.18 → 18,00).
+    _categoria_de_venda_no_seed,  # noqa: F401
+    _seed_pedido,
+    _snapshot,
+)
 
 pytestmark = pytest.mark.asyncio
 

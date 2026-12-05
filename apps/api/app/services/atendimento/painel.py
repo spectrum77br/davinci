@@ -672,6 +672,7 @@ async def margem_do_pedido(
             "margem": None,
             "margem_minima": None,
             "abaixo_da_minima": None,
+            "motivos_sem_minima": [],
             "itens": [],
             "aviso": (
                 "Este pedido não está na tela de Margem (ela guarda só os pedidos recentes). "
@@ -691,13 +692,30 @@ async def margem_do_pedido(
             soma_lucro += lucro or 0.0
             soma_custo += custo
             com_margem += 1
+        # M-506 (05/12/2026): item sem categoria de venda, sem conta ou sem Margem mínima na
+        # conta — a mínima vem vazia e a frase vai no lugar do número. Ele acusa (abaixo da
+        # mínima) com qualquer margem, inclusive vazia, quando é margem baixa na aba (a
+        # Condição de venda do produto pode suspender, como na aba).
+        motivo = (
+            {
+                "codigo": r["motivo_sem_minima_codigo"],
+                "frase": r.get("motivo_sem_minima_frase") or "",
+            }
+            if r.get("motivo_sem_minima_codigo")
+            else None
+        )
+        if motivo is not None:
+            abaixo = bool(r.get("attention_margem"))
+        else:
+            abaixo = (m < (minima or 0.0)) if m is not None else None
         item = {
             "sku": r.get("sku"),
             "produto": r.get("produto"),
             "quantidade": r.get("quantidade"),
             "margem": m,
             "margem_minima": minima,
-            "abaixo_da_minima": (m < (minima or 0.0)) if m is not None else None,
+            "abaixo_da_minima": abaixo,
+            "motivo_sem_minima": motivo,
             "status": r.get("status"),
             "data_especial": bool(r.get("data_especial")),
             "aguardando_repasse": m is None
@@ -719,18 +737,35 @@ async def margem_do_pedido(
         if i["margem_minima"] is not None and r.get("attention_margem")
     ]
     minimas = minimas_baixa or [i["margem_minima"] for i in itens if i["margem_minima"] is not None]
+    # M-506: em margem baixa só por item sem mínima, a mínima do pedido fica vazia (a de um item
+    # saudável não é "a mínima"): a frase vai no lugar dela.
+    sem_minima_baixa = any(i["motivo_sem_minima"] and i["abaixo_da_minima"] for i in itens)
+    if sem_minima_baixa and not minimas_baixa:
+        minimas = []
     minima = max(minimas) if minimas else None
     status = min(
         (i["status"] for i in itens if i["status"] in _ORDEM_STATUS_MARGEM),
         key=lambda s: _ORDEM_STATUS_MARGEM[s],
         default=None,
     )
+    # M-506: o pedido acusa quando algum item sem mínima está em margem baixa (com qualquer
+    # margem); as frases (sem repetir) vão no lugar do número da mínima.
+    frases: list[str] = []
+    for i in itens:
+        frase = ((i["motivo_sem_minima"] or {}).get("frase") or "").strip()
+        if frase and frase not in frases:
+            frases.append(frase)
+    if sem_minima_baixa:
+        abaixo_pedido: bool | None = True
+    else:
+        abaixo_pedido = (margem < (minima or 0.0)) if margem is not None else None
     saida = {
         "na_margem": True,
         "status": status,
         "margem": margem,
         "margem_minima": minima,
-        "abaixo_da_minima": (margem < (minima or 0.0)) if margem is not None else None,
+        "abaixo_da_minima": abaixo_pedido,
+        "motivos_sem_minima": frases,
         "itens": itens,
         "aviso": (
             "Aguardando o repasse da plataforma: a Margem deixa em branco até ele chegar."

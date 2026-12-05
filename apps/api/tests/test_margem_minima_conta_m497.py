@@ -10,6 +10,9 @@ A mínima do item (routers/margens._MARGEM_MINIMA_SQL), em FRAÇÃO:
   b) categoria marcada → Margem mínima (%) da conta ÷ 100 (25,00 → 0,25; 0,00 → 0);
   c) sem categoria; marcada sem conta ou com a mínima da conta vazia; categoria ou conta apagada
      → a mínima de antes (verificar_margem.margem_minima).
+     M-506 (05/12/2026): (c) deixou de valer — a mínima vem VAZIA, o item ganha um motivo
+     (sem_categoria / sem_conta / sem_minima) e fica em margem baixa com qualquer margem
+     (tests/test_margem_motivo_sem_minima_m506.py cobre a regra nova inteira).
 Vale na tela, no Excel, no Saldo Efetivo, no robô que segura, no Informar, no Vigia e no painel
 do Atendimento; a mínima citada nos recados é a maior entre os itens em margem baixa.
 """
@@ -219,7 +222,8 @@ async def test_lista_e_excel_usam_a_minima_da_conta_e_da_categoria(
         db, pedido="312302", margem=0.20, segmento=marc, conta=c.conta25.id,
         sku="b001.12", minima_antiga=0.05,
     )
-    # (e) e o resto do caso (c) da regra: a mínima de antes.
+    # (e) e o resto do caso (c) da regra. M-506 (05/12/2026): não é mais a mínima de antes — a
+    # mínima vem vazia, o item ganha um motivo e fica em margem baixa com qualquer margem.
     await _linha(db, pedido="312401", margem=0.10, segmento=marc)  # marcada sem conta
     await _linha(db, pedido="312402", margem=0.08, segmento=marc, conta=c.conta_vazia.id)
     await _linha(db, pedido="312403", margem=0.10, conta=c.conta25.id)  # sem categoria
@@ -264,11 +268,12 @@ async def test_lista_e_excel_usam_a_minima_da_conta_e_da_categoria(
         "312203": (0.0, True, "Pendente"),
         "312301": (0.25, True, "Pendente"),
         "312302": (0.25, True, "Pendente"),
-        "312401": (0.09, False, "Aprovado"),
-        "312402": (0.09, True, "Pendente"),
-        "312403": (0.09, False, "Aprovado"),
-        "312404": (0.09, False, "Aprovado"),
-        "312405": (0.09, False, "Aprovado"),
+        # M-506: mínima vazia (None), margem baixa e Pendente, com o motivo.
+        "312401": (None, True, "Pendente"),
+        "312402": (None, True, "Pendente"),
+        "312403": (None, True, "Pendente"),
+        "312404": (None, True, "Pendente"),
+        "312405": (None, True, "Pendente"),
         "312406": (0.0, False, "Aprovado"),
         "312571": (0.25, True, "Pendente"),
         "312433": (0.35, True, "Pendente"),
@@ -277,10 +282,25 @@ async def test_lista_e_excel_usam_a_minima_da_conta_e_da_categoria(
     }
     for pedido, (minima, baixa, status) in esperado.items():
         it = linhas[pedido]
-        assert it["margem_minima"] is not None, pedido
-        assert it["margem_minima"] == pytest.approx(minima), pedido
+        if minima is None:
+            assert it["margem_minima"] is None, pedido
+            assert it["motivo_sem_minima"] is not None, pedido
+        else:
+            assert it["margem_minima"] is not None, pedido
+            assert it["margem_minima"] == pytest.approx(minima), pedido
+            assert it["motivo_sem_minima"] is None, pedido
         assert it["attention_margem"] is baixa, pedido
         assert it["status"] == status, pedido
+    # M-506: o motivo de cada item do antigo caso (c).
+    assert {p: linhas[p]["motivo_sem_minima"]["codigo"] for p in (
+        "312401", "312402", "312403", "312404", "312405"
+    )} == {
+        "312401": "sem_conta",
+        "312402": "sem_minima",
+        "312403": "sem_categoria",
+        "312404": "sem_categoria",
+        "312405": "sem_conta",
+    }
     assert linhas["312201"]["data_especial"] is True
     assert linhas["312202"]["data_especial"] is True
     assert linhas["312203"]["data_especial"] is False

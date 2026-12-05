@@ -489,11 +489,17 @@ async def test_informar_margem_enviar_lista_pendentes_com_motivo(
     auth_as,
     admin: User,
     monkeypatch: pytest.MonkeyPatch,
+    categoria_de_venda,
 ):
     """O relatório da Margem manda EXATAMENTE o que a aba Pendentes mostra,
     UMA MENSAGEM POR PEDIDO (dedup de itens) com conta, motivo, margem vs
     mínima e lucro somado; aprovado fica de fora e 'Pendente' gravado sem
-    gatilho vira "pendente de análise" sem linhas de número."""
+    gatilho vira "pendente de análise" sem linhas de número.
+
+    M-506 (05/12/2026): a mínima de 8% vem da categoria de venda marcada +
+    conta com Margem mínima 8,00 (a margem_minima da cópia não decide mais).
+    Sem categoria, cada item ganharia o motivo sem_categoria: o 402002 (15%)
+    entraria como margem baixa e o 402003 deixaria de ser "sem gatilho"."""
     from sqlalchemy import text
 
     from app.config import get_settings
@@ -501,6 +507,12 @@ async def test_informar_margem_enviar_lista_pendentes_com_motivo(
 
     await db.execute(text("DELETE FROM verificar_margem"))
     await db.commit()
+    cat = await categoria_de_venda(minima_pct="8")
+    categoria = {
+        "pricing_leaf_segment_id": str(cat.categoria_id),
+        "pricing_account_id": str(cat.conta_id),
+        "pricing_account_name": cat.conta,
+    }
     # Pendente por margem baixa (2 itens do MESMO pedido → uma mensagem só,
     # lucro somado: -10 + -5 = -15).
     for sku, lucro in (("sku-a", -10), ("sku-b", -5)):
@@ -514,8 +526,8 @@ async def test_informar_margem_enviar_lista_pendentes_com_motivo(
             situacao_nome="Em aberto",
             # Fração, como em produção: 0.02 = 2% (a query multiplica por 100).
             marketplace_margem=0.02,
-            margem_minima=0.08,
             marketplace_lucro=lucro,
+            **categoria,
         )
     # Sem gatilho nenhum → Aprovado derivado → fora do relatório.
     await _seed_margem(
@@ -527,7 +539,7 @@ async def test_informar_margem_enviar_lista_pendentes_com_motivo(
         situacao="6",
         situacao_nome="Em aberto",
         marketplace_margem=0.15,
-        margem_minima=0.08,
+        **categoria,
     )
     # 'Pendente' GRAVADO sem gatilho ativo (hold manual) → entra, motivo padrão.
     await _seed_margem(
@@ -537,6 +549,7 @@ async def test_informar_margem_enviar_lista_pendentes_com_motivo(
         situacao="6",
         situacao_nome="Em aberto",
         bling_status_margem="Pendente",
+        **categoria,
     )
 
     enviados: list[str] = []

@@ -75,14 +75,24 @@ class EstoqueOut(BaseModel):
     falhou: bool = False
 
 
+class MotivoSemMinimaItemOut(BaseModel):
+    """M-506 (05/12/2026): por que o item ficou sem margem mínima (sem_categoria, sem_conta,
+    sem_minima) e a frase que vai no lugar do número."""
+
+    codigo: str
+    frase: str
+
+
 class ItemMargemOut(BaseModel):
     sku: str | None = None
     produto: str | None = None
     quantidade: int | None = None
     # Fração (0.165 = 16,5%), como na aba Margem.
     margem: float | None = None
+    # Vazia no item sem mínima (M-506): ver `motivo_sem_minima`.
     margem_minima: float | None = None
     abaixo_da_minima: bool | None = None
+    motivo_sem_minima: MotivoSemMinimaItemOut | None = None
     status: str | None = None
     data_especial: bool = False
     aguardando_repasse: bool = False
@@ -97,6 +107,8 @@ class MargemOut(BaseModel):
     margem: float | None = None
     margem_minima: float | None = None
     abaixo_da_minima: bool | None = None
+    # M-506: as frases dos itens sem mínima, sem repetir (no lugar do número da mínima).
+    motivos_sem_minima: list[str] = Field(default_factory=list)
     lucro: float | None = None
     itens: list[ItemMargemOut] = Field(default_factory=list)
     aviso: str | None = None

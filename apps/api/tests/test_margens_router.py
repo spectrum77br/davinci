@@ -47,6 +47,17 @@ def _margem_permissions() -> dict:
     return {"margem": {"view": True, "edit": True, "delete": False}}
 
 
+def _categoria_params(cat) -> dict:
+    """Categoria de venda + conta (fixture `categoria_de_venda` do conftest) nas colunas da
+    cópia verificar_margem. M-506 (05/12/2026): a mínima do item vem só delas — sem categoria,
+    sem conta ou com a conta sem Margem mínima o item tem motivo e não é liberado."""
+    return {
+        "cat": str(cat.categoria_id),
+        "conta": None if cat.conta_id is None else str(cat.conta_id),
+        "conta_nome": cat.conta,
+    }
+
+
 async def test_list_margens_requires_view_permission(client, make_user, auth_as):
     user = await make_user(permissions={})
     auth_as(user)
@@ -605,6 +616,7 @@ async def test_marketplace_saldo_isenta_ml_shopee_e_ancora_efetivo_na_plataforma
     db: AsyncSession,
     make_user,
     auth_as,
+    categoria_de_venda,
 ):
     """ML/Shopee/TikTok: o saldo da PLATAFORMA é a fonte da verdade (Eduardo,
     01/09 em três tempos; a versão final é a da noite — "está aprovando tudo
@@ -617,9 +629,16 @@ async def test_marketplace_saldo_isenta_ml_shopee_e_ancora_efetivo_na_plataforma
         nunca o Bling) e a linha fica PENDENTE por "aguardando saldo da
         plataforma" (motivo 'saldo') — sem margem oficial, nada aprova às
         cegas. saldo_projetado agora é sempre False (projeção retirada).
+
+    M-506 (05/12/2026): item sem categoria de venda não é mais liberado (fica
+    Pendente pelo motivo sem_categoria). As três linhas ganham a categoria
+    marcada + conta com Margem mínima, como um produto cadastrado direito; a
+    margem oficial delas é vazia, então a mínima não acusa e o teste continua
+    falando só do saldo.
     """
     user = await make_user(permissions=_margem_permissions())
     auth_as(user)
+    cat = await categoria_de_venda(minima_pct="10")
     ml = BlingOrder(
         bling_id=987658, numero="123460", item_codigo="sku-ml", item_index=0, situacao="6",
     )
@@ -642,27 +661,36 @@ async def test_marketplace_saldo_isenta_ml_shopee_e_ancora_efetivo_na_plataforma
                 situacao, situacao_nome, plataforma_bling, item_proportion,
                 bling_valorbase_item, bling_custofrete_item, bling_taxacomissao_item,
                 marketplace_liquido_base_margem_item,
-                bling_status_margem
+                bling_status_margem,
+                pricing_leaf_segment_id, pricing_account_id, pricing_account_name
             )
             VALUES
                 (:ml, '123460', 987658, 'sku-ml',
                  '6', 'Em aberto', 'ml', 1,
                  6940, 0, 0,
                  7000,
-                 NULL),
+                 NULL,
+                 :cat, :conta, :conta_nome),
                 (:sh, '123461', 987659, 'sku-sh',
                  '6', 'Em aberto', 'shopee', 1,
                  150, 0, 30,
                  NULL,
-                 NULL),
+                 NULL,
+                 :cat, :conta, :conta_nome),
                 (:tk, '123462', 987660, 'sku-tk',
                  '6', 'Em aberto', 'tiktok', 1,
                  480, 0, 40,
                  NULL,
-                 NULL)
+                 NULL,
+                 :cat, :conta, :conta_nome)
             """
         ),
-        {"ml": str(ml.id), "sh": str(shopee.id), "tk": str(tiktok.id)},
+        {
+            "ml": str(ml.id),
+            "sh": str(shopee.id),
+            "tk": str(tiktok.id),
+            **_categoria_params(cat),
+        },
     )
     await db.commit()
 
@@ -702,6 +730,7 @@ async def test_marketplace_amazon_sem_repasse_decide_pela_margem_bling(
     db: AsyncSession,
     make_user,
     auth_as,
+    categoria_de_venda,
 ):
     """Amazon: o repasse só é publicado DEPOIS do envio (3-4 dias), então em
     triagem o líquido real nunca existe. Desde 15/09 (Vinicius: "aprovar sem
@@ -711,9 +740,14 @@ async def test_marketplace_amazon_sem_repasse_decide_pela_margem_bling(
       - 100 vs custo 95 → 5,3% < 10%: Pendente por margem baixa;
       - AliExpress (fora da exceção) com líquido NULL: continua Pendente por
         saldo (aguardando o repasse). Magalu entrou na exceção em 30/09 (sem
-        adaptador financeiro, o repasse nunca chega)."""
+        adaptador financeiro, o repasse nunca chega).
+
+    M-506 (05/12/2026): a mínima de 10% vem da categoria de venda marcada +
+    conta com Margem mínima 10,00 (a mínima de antes, margem_minima da cópia,
+    não decide mais; sem categoria o item ficaria Pendente pelo motivo)."""
     user = await make_user(permissions=_margem_permissions())
     auth_as(user)
+    cat = await categoria_de_venda(minima_pct="10")
     ok = BlingOrder(
         bling_id=987700, numero="124000", item_codigo="sku-ok", item_index=0, situacao="6",
     )
@@ -734,32 +768,41 @@ async def test_marketplace_amazon_sem_repasse_decide_pela_margem_bling(
                 bling_order_item_id, pedido_bling, bling_id, sku,
                 situacao, situacao_nome, plataforma_bling, item_proportion,
                 bling_valorbase_item, bling_custofrete_item, bling_taxacomissao_item,
-                bling_custo_produtos, margem_minima,
+                bling_custo_produtos,
                 marketplace_liquido_base_margem_item, marketplace_margem,
-                bling_status_margem
+                bling_status_margem,
+                pricing_leaf_segment_id, pricing_account_id, pricing_account_name
             )
             VALUES
                 (:ok, '124000', 987700, 'sku-ok',
                  '6', 'Em aberto', 'amazon', 1,
                  100, 0, 0,
-                 80, 0.10,
+                 80,
                  NULL, NULL,
-                 NULL),
+                 NULL,
+                 :cat, :conta, :conta_nome),
                 (:bx, '124001', 987701, 'sku-bx',
                  '6', 'Em aberto', 'amazon', 1,
                  100, 0, 0,
-                 95, 0.10,
+                 95,
                  NULL, NULL,
-                 NULL),
+                 NULL,
+                 :cat, :conta, :conta_nome),
                 (:mg, '124002', 987702, 'sku-mg',
                  '6', 'Em aberto', 'aliexpress', 1,
                  100, 0, 0,
-                 80, 0.10,
+                 80,
                  NULL, NULL,
-                 NULL)
+                 NULL,
+                 :cat, :conta, :conta_nome)
             """
         ),
-        {"ok": str(ok.id), "bx": str(baixa.id), "mg": str(aliexpress.id)},
+        {
+            "ok": str(ok.id),
+            "bx": str(baixa.id),
+            "mg": str(aliexpress.id),
+            **_categoria_params(cat),
+        },
     )
     await db.commit()
 
@@ -1000,11 +1043,17 @@ async def test_sync_saldo_final_approves_when_margin_clears_minimum(
     db: AsyncSession,
     make_user,
     auth_as,
+    categoria_de_venda,
 ):
     """Editar o Saldo Efetivo aprova automaticamente SÓ quando a margem
-    recalculada (a partir do novo saldo) atinge a mínima."""
+    recalculada (a partir do novo saldo) atinge a mínima.
+
+    M-506 (05/12/2026): a mínima de 20% vem da categoria de venda marcada +
+    conta com Margem mínima 20,00 — sem categoria o item tem motivo e o Saldo
+    Efetivo não aprova com margem nenhuma."""
     user = await make_user(permissions=_margem_permissions())
     auth_as(user)
+    cat = await categoria_de_venda(minima_pct="20")
     order = BlingOrder(
         bling_id=987660,
         numero="500001",
@@ -1022,17 +1071,19 @@ async def test_sync_saldo_final_approves_when_margin_clears_minimum(
                 bling_order_item_id, pedido_bling, bling_id, sku,
                 situacao, situacao_nome, plataforma_bling, item_proportion,
                 bling_valorbase_item, bling_custofrete_item, bling_taxacomissao_item,
-                bling_custo_produtos, margem_minima, ajustes, bling_status_margem
+                bling_custo_produtos, ajustes, bling_status_margem,
+                pricing_leaf_segment_id, pricing_account_id, pricing_account_name
             )
             VALUES (
                 :id, '500001', 987660, 'sku-ok',
                 '6', 'Em aberto', 'ml', 1,
                 100, 0, 0,
-                100, 0.20, 0, NULL
+                100, 0, NULL,
+                :cat, :conta, :conta_nome
             )
             """
         ),
-        {"id": str(order.id)},
+        {"id": str(order.id), **_categoria_params(cat)},
     )
     await db.commit()
 
@@ -1065,13 +1116,19 @@ async def test_sync_saldo_final_keeps_pending_when_margin_below_minimum(
     db: AsyncSession,
     make_user,
     auth_as,
+    categoria_de_venda,
 ):
     """Quando a margem recalculada fica ABAIXO da mínima, a edição do Saldo
     Efetivo NÃO aprova: o pedido é fixado como Pendente (bling_status_margem=
     'Pendente'), mesmo sem nenhum gatilho de atenção ativo — fecha o back-door
-    em que, resolvida a divergência de saldo, o pedido cairia em Aprovado."""
+    em que, resolvida a divergência de saldo, o pedido cairia em Aprovado.
+
+    M-506 (05/12/2026): a mínima de 20% vem da categoria de venda + conta
+    (sem ela o item ficaria Pendente pelo motivo sem_categoria e o teste
+    passaria sem provar a régua da margem)."""
     user = await make_user(permissions=_margem_permissions())
     auth_as(user)
+    cat = await categoria_de_venda(minima_pct="20")
     order = BlingOrder(
         bling_id=987661,
         numero="500002",
@@ -1091,17 +1148,19 @@ async def test_sync_saldo_final_keeps_pending_when_margin_below_minimum(
                 bling_order_item_id, pedido_bling, bling_id, sku,
                 situacao, situacao_nome, plataforma_bling, item_proportion,
                 bling_valorbase_item, bling_custofrete_item, bling_taxacomissao_item,
-                bling_custo_produtos, margem_minima, ajustes, bling_status_margem
+                bling_custo_produtos, ajustes, bling_status_margem,
+                pricing_leaf_segment_id, pricing_account_id, pricing_account_name
             )
             VALUES (
                 :id, '500002', 987661, 'sku-low',
                 '6', 'Em aberto', 'ml', 1,
                 100, 0, 0,
-                100, 0.20, 0, NULL
+                100, 0, NULL,
+                :cat, :conta, :conta_nome
             )
             """
         ),
-        {"id": str(order.id)},
+        {"id": str(order.id), **_categoria_params(cat)},
     )
     await db.commit()
 
@@ -1142,8 +1201,13 @@ async def test_sync_saldo_final_keeps_pending_when_margin_below_minimum(
 # test_produto_regras.py e test_margem_sem_condicao_segmento_m499.py.
 
 
-async def _seed_reprovados_por_situacao(db: AsyncSession) -> None:
-    """Dois reprovados: um Aguardando Cancelamento (83955), um Cancelado (12)."""
+async def _seed_reprovados_por_situacao(db: AsyncSession, categoria_de_venda) -> None:
+    """Dois reprovados: um Aguardando Cancelamento (83955), um Cancelado (12).
+
+    M-506 (05/12/2026): a mínima de 20% vem da categoria de venda marcada +
+    conta com Margem mínima 20,00 (a margem_minima da cópia não decide mais;
+    sem categoria a Margem Mínima sairia vazia no Excel)."""
+    cat = await categoria_de_venda(minima_pct="20")
     for numero, situacao, nome in (
         ("400001", "83955", "Aguardando Cancelamento"),
         ("400002", "12", "Cancelado"),
@@ -1165,13 +1229,15 @@ async def _seed_reprovados_por_situacao(db: AsyncSession) -> None:
                     bling_order_item_id, pedido_bling, bling_id, sku, produto,
                     situacao, situacao_nome, plataforma_bling, loja_nome,
                     item_proportion, bling_custo_produtos, bling_margem_calculado,
-                    margem_minima, bling_status_margem
+                    bling_status_margem,
+                    pricing_leaf_segment_id, pricing_account_id, pricing_account_name
                 )
                 VALUES (
                     :id, :numero, :bling_id, :sku, 'Capa teste',
                     :situacao, :nome, 'amazon', 'Amazon Kia',
                     1, 100, 0.05,
-                    0.2, 'Reprovado'
+                    'Reprovado',
+                    :cat, :conta, :conta_nome
                 )
                 """
             ),
@@ -1182,6 +1248,7 @@ async def _seed_reprovados_por_situacao(db: AsyncSession) -> None:
                 "sku": f"sku-{numero}",
                 "situacao": situacao,
                 "nome": nome,
+                **_categoria_params(cat),
             },
         )
     await db.commit()
@@ -1192,13 +1259,14 @@ async def test_marketplace_filtra_pela_situacao_do_bling(
     db: AsyncSession,
     make_user,
     auth_as,
+    categoria_de_venda,
 ):
     """Cairo (02/11): filtro pela Situação do Bling, ao lado de 'todos motivos'.
     As opções (`situacoes`) saem do recorte dos outros filtros e não encolhem
     quando uma situação é escolhida — senão o dropdown perdia as outras."""
     user = await make_user(permissions=_margem_permissions())
     auth_as(user)
-    await _seed_reprovados_por_situacao(db)
+    await _seed_reprovados_por_situacao(db, categoria_de_venda)
 
     todos = (await client.get("/api/margens/marketplace?status=Reprovado")).json()
     assert todos["total"] == 2
@@ -1217,6 +1285,7 @@ async def test_marketplace_excel_sai_com_o_filtro_da_tela(
     db: AsyncSession,
     make_user,
     auth_as,
+    categoria_de_venda,
 ):
     """Cairo (02/11): botão Excel — todas as linhas do filtro; Lucro só pra admin."""
     from io import BytesIO
@@ -1225,7 +1294,7 @@ async def test_marketplace_excel_sai_com_o_filtro_da_tela(
 
     from app.models import UserRole
 
-    await _seed_reprovados_por_situacao(db)
+    await _seed_reprovados_por_situacao(db, categoria_de_venda)
     url = (
         "/api/margens/marketplace/export.xlsx"
         "?status=Reprovado&situacao_bling=Aguardando%20Cancelamento"

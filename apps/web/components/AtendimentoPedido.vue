@@ -174,6 +174,8 @@ export type ItemMargem = {
   margem: number | null
   margem_minima: number | null
   abaixo_da_minima: boolean | null
+  // M-506 (05/12/2026): item sem categoria de venda, sem conta ou sem Margem mínima na conta.
+  motivo_sem_minima?: { codigo: string, frase: string } | null
   status: string | null
   data_especial: boolean
   aguardando_repasse: boolean
@@ -186,6 +188,8 @@ export type MargemPainel = {
   margem: number | null
   margem_minima: number | null
   abaixo_da_minima: boolean | null
+  // M-506: as frases dos itens sem mínima (no lugar do número da mínima).
+  motivos_sem_minima?: string[]
   lucro?: number | null
   itens: ItemMargem[]
   aviso: string | null
@@ -752,10 +756,15 @@ const STATUS_MARGEM_CLS: Record<string, string> = {
   Pendente: 'bg-amber-500/20 text-amber-800 dark:text-amber-300',
   Reprovado: 'bg-red-500/15 text-red-700 dark:text-red-300',
 }
-function margemCls(m: number | null | undefined, minima: number | null | undefined) {
+// M-506 (05/12/2026): `abaixo` vem da API — o item sem mínima em margem baixa acusa com qualquer
+// margem (a mínima dele vem vazia).
+function margemCls(m: number | null | undefined, minima: number | null | undefined, abaixo?: boolean | null) {
+  if (abaixo === true && (m === null || m === undefined || minima === null || minima === undefined)) return 'text-red-600 dark:text-red-400'
   if (m === null || m === undefined) return 'text-muted-foreground'
   return m >= (minima ?? 0) ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'
 }
+// As frases do item sem mínima (M-506), no lugar do número da mínima.
+const frasesSemMinima = computed(() => margemPedido.value?.motivos_sem_minima ?? [])
 // A Margem só mostra o lucro a admin; aqui vem só quando a API manda.
 const temLucro = computed(() => margemPedido.value?.lucro !== undefined && margemPedido.value?.lucro !== null)
 const linkMargem = computed(() => {
@@ -1282,20 +1291,26 @@ defineExpose({ mostrarDevolucao, mostrarReembolso })
           <template v-else-if="margemPedido.na_margem">
             <dl class="grid grid-cols-[1fr_auto] gap-x-3 gap-y-1 text-xs">
               <dt class="text-muted-foreground">Margem do pedido</dt>
-              <dd class="text-right font-semibold tabular-nums" :class="margemCls(margemPedido.margem, margemPedido.margem_minima)">{{ pct(margemPedido.margem) }}</dd>
+              <dd class="text-right font-semibold tabular-nums" :class="margemCls(margemPedido.margem, margemPedido.margem_minima, margemPedido.abaixo_da_minima)">{{ pct(margemPedido.margem) }}</dd>
               <template v-if="margemPedido.margem_minima !== null">
                 <dt class="text-muted-foreground">Mínima</dt>
                 <dd class="text-right tabular-nums text-muted-foreground">{{ pct(margemPedido.margem_minima) }}</dd>
               </template>
+              <!-- M-506: item sem mínima — a frase no lugar do número. -->
+              <template v-else-if="frasesSemMinima.length">
+                <dt class="text-muted-foreground">Mínima</dt>
+                <dd class="text-right text-muted-foreground">—</dd>
+              </template>
+              <dd v-for="(f, k) in frasesSemMinima" :key="`sem-minima-${k}`" class="col-span-2 text-[11px] text-red-600 dark:text-red-400">{{ f }}</dd>
               <template v-if="temLucro">
                 <dt class="text-muted-foreground">Lucro</dt>
-                <dd class="text-right tabular-nums" :class="margemCls(margemPedido.margem, margemPedido.margem_minima)">{{ fmtDinheiro(margemPedido.lucro ?? null, 'BRL') }}</dd>
+                <dd class="text-right tabular-nums" :class="margemCls(margemPedido.margem, margemPedido.margem_minima, margemPedido.abaixo_da_minima)">{{ fmtDinheiro(margemPedido.lucro ?? null, 'BRL') }}</dd>
               </template>
             </dl>
             <ul v-if="margemPedido.itens.length > 1" class="space-y-0.5 text-[11px]">
-              <li v-for="(mi, k) in margemPedido.itens" :key="`${mi.sku}-${k}`" class="flex items-center gap-1.5">
+              <li v-for="(mi, k) in margemPedido.itens" :key="`${mi.sku}-${k}`" class="flex items-center gap-1.5" :title="mi.motivo_sem_minima?.frase || undefined">
                 <span class="min-w-0 truncate font-mono text-muted-foreground">{{ mi.sku }}</span>
-                <span class="ml-auto tabular-nums" :class="margemCls(mi.margem, mi.margem_minima)">{{ pct(mi.margem) }}</span>
+                <span class="ml-auto tabular-nums" :class="margemCls(mi.margem, mi.margem_minima, mi.abaixo_da_minima)">{{ pct(mi.margem) }}</span>
               </li>
             </ul>
             <p v-if="margemPedido.aviso" class="text-[11px] text-muted-foreground">{{ margemPedido.aviso }}</p>

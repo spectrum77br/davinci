@@ -36,9 +36,10 @@ o 27 nasce sem linha nenhuma — calado mesmo com a caixinha marcada.
 from __future__ import annotations
 
 from datetime import date
+from decimal import Decimal
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from app.config import get_settings
 from app.models import (
@@ -168,18 +169,60 @@ def _envios() -> list[tuple]:
 
 # ─────────────────────────────────────── cada ponto pelo caminho real
 
+# M-506 (05/12/2026): item da Margem sem categoria de venda (ou sem conta, ou com a conta sem
+# Margem mínima) não é liberado — sem isso a reavaliação não soltava o 297401 e a margem alta
+# do 501 virava hold. Os pedidos daqui ganham a categoria de venda marcada + conta com a Margem
+# mínima que os seeds já usavam (10% no hold e na margem alta, 18% na reavaliação): a mínima e
+# o resultado esperados continuam os mesmos. O ajudante `categoria_de_venda` é fixture do
+# conftest e as funções daqui só recebem `db`: ele fica guardado aqui, um por teste.
+_CATEGORIAS: dict = {}
+
+
+@pytest.fixture(autouse=True)
+def _guarda_categoria_de_venda(categoria_de_venda):
+    _CATEGORIAS.clear()
+    _CATEGORIAS["criar"] = categoria_de_venda
+    yield
+    _CATEGORIAS.clear()
+
+
+async def _com_categoria(db, pedido: str, minima: float) -> None:
+    """Põe no item do pedido a categoria de venda marcada + a conta com Margem mínima `minima`
+    (fração, como nos seeds: 0.10 → 10,00 na conta). Uma categoria por mínima, no teste."""
+    chave = str(minima)
+    cat = _CATEGORIAS.get(chave)
+    if cat is None:
+        criar = _CATEGORIAS["criar"]
+        cat = _CATEGORIAS[chave] = await criar(minima_pct=Decimal(str(minima)) * 100)
+    await db.execute(
+        text(
+            "UPDATE verificar_margem SET pricing_leaf_segment_id = :cat,"
+            " pricing_account_id = :conta, pricing_account_name = :conta_nome"
+            " WHERE pedido_bling = :p"
+        ),
+        {
+            "cat": str(cat.categoria_id),
+            "conta": str(cat.conta_id),
+            "conta_nome": cat.conta,
+            "p": pedido,
+        },
+    )
+    await db.commit()
+
 
 async def _hold(db, pedido: str) -> dict:
     """Item 25: a rodada do robô segura um pedido com margem abaixo da
     mínima (desde 02/12/2026 não reprova: o aviso pergunta, com o link de
     aprovar pelo celular)."""
     await _seed_pedido(db, pedido=pedido, bling_id=int(pedido))
+    await _com_categoria(db, pedido, 0.10)
     return await margem_auto_hold.run(db, client=FakeBling(), hoje=HOJE)
 
 
 async def _reavaliacao(db, pedido: str) -> dict:
     """Item 26: a revisão libera um reprovado pelo robô cuja margem passou."""
     await _seed_reprovado(db, pedido=pedido, bling_id=int(pedido), margem=0.20)
+    await _com_categoria(db, pedido, 0.18)
     return await margem_auto_hold.reavaliar_reprovados(
         db, client=FakeBlingComSituacao(), hoje=HOJE_REAVALIACAO, agora=AGORA
     )
@@ -189,6 +232,7 @@ async def _alta(db, *pedidos: str) -> dict:
     """Item 27: pedidos Em aberto com margem acima de 60% na rodada."""
     for p in pedidos:
         await _seed_pedido(db, pedido=p, bling_id=int(p), margem_baixa=False, margem=0.75)
+        await _com_categoria(db, p, 0.10)
     return await margem_auto_hold.run(db, client=FakeBling(), hoje=HOJE)
 
 

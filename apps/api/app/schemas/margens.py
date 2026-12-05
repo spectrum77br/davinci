@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
 MargensStatus = Literal["Pendente", "Reprovado", "Aprovado"]
 ALLOWED_STATUS: tuple[MargensStatus, ...] = ("Pendente", "Reprovado", "Aprovado")
@@ -59,6 +59,17 @@ class MargensMarketplacePage(BaseModel):
     historico_disponivel: bool = False
 
 
+class MotivoSemMinimaOut(BaseModel):
+    """Por que o item ficou sem margem mínima (M-506, 05/12/2026) — e por isso não é liberado.
+
+    `codigo`: sem_categoria | sem_conta | sem_minima. `frase`: o texto para as pessoas, o mesmo do
+    recado das Observações, do Threema, do Informar e do Vigia (routers/margens.
+    _MOTIVO_SEM_MINIMA_FRASE_SQL)."""
+
+    codigo: Literal["sem_categoria", "sem_conta", "sem_minima"]
+    frase: str
+
+
 class MargensMarketplaceOut(BaseModel):
     """Per-item row from vw_conciliacao_margens_marketplace (last 30 days)."""
 
@@ -99,7 +110,11 @@ class MargensMarketplaceOut(BaseModel):
     margem: float | None = None
     margem_bling: float | None = None
     margem_pos_reembolso: float | None = None
+    # Vazia no item com motivo (M-506): ver `motivo_sem_minima`.
     margem_minima: float | None = None
+    # M-506 (05/12/2026): None quando o item tem mínima; senão o motivo (código e frase). A linha
+    # vem do SQL com `motivo_sem_minima_codigo` e `motivo_sem_minima_frase` (o validador junta).
+    motivo_sem_minima: MotivoSemMinimaOut | None = None
     situacao_id: int | None = None
     situacao: str | None = None
     ajustes: float | None = None
@@ -120,6 +135,21 @@ class MargensMarketplaceOut(BaseModel):
     # margem passa na regra especial) — o gatilho de margem baixa fica
     # suspenso. Frontend: badge "data especial" na coluna Margem Mín.
     data_especial: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def _junta_motivo_sem_minima(cls, data: object) -> object:
+        if isinstance(data, dict) and "motivo_sem_minima" not in data:
+            codigo = data.get("motivo_sem_minima_codigo")
+            if codigo:
+                data = {
+                    **data,
+                    "motivo_sem_minima": {
+                        "codigo": codigo,
+                        "frase": data.get("motivo_sem_minima_frase") or "",
+                    },
+                }
+        return data
 
 
 class SaldoRaioXItem(BaseModel):

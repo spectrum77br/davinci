@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, date, datetime
+from decimal import Decimal
 from typing import Annotated
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -287,21 +288,94 @@ _MARGEM_DATA_ESPECIAL_SQL = (
 #      abaixo disso fica Pendente;
 #   b) categoria marcada → Margem mínima (%) da conta ÷ 100 (25,00 → 0,25; 0,00 → 0, não vazio);
 #   c) o resto — sem categoria de venda; em (b), sem conta ou com a Margem mínima da conta vazia;
-#      categoria ou conta apagada (a linha some da tabela, a subconsulta volta vazia) — a mínima de
-#      antes (v.margem_minima: produto, categoria, Queima de estoque do código z, 9%).
-# Fora de (c) a mínima antiga não decide mais (código z e produto com mínima própria seguem a ou b).
+#      categoria ou conta apagada (a linha some da tabela, a subconsulta volta vazia) — VAZIA.
+#      M-506 (05/12/2026): até aqui (c) usava a mínima de antes (v.margem_minima: produto,
+#      categoria, Queima de estoque do código z, 9%) como reserva. O dono: "Não liberar e informar
+#      o porquê não está liberando" e "todos os produtos deverão estar com categoria de venda,
+#      centro de custo correto". A reserva saiu: a mínima antiga não decide mais nada (a coluna da
+#      view e da cópia ficam como estão) e o item de (c) ganha um motivo (_MOTIVO_SEM_MINIMA_SQL),
+#      que o deixa em margem baixa com qualquer margem (_ATTENTION_MARGEM_SQL).
+# Mínima vazia ⇔ item com motivo (os mesmos três casos).
 # Subconsultas escalares pela chave primária, só com o alias `v` — vale em qualquer consulta da
 # cópia (lista, Excel, robô, reavaliação, Informar, Vigia, painel do Atendimento).
 _MARGEM_MINIMA_SQL = (
-    "COALESCE("  # noqa: S608 — tabelas de _qualified_table, sem input do usuário
-    "(SELECT CASE WHEN mm_seg.obedece_margem_minima IS FALSE THEN 0::numeric"
+    "(SELECT CASE WHEN mm_seg.obedece_margem_minima IS FALSE THEN 0::numeric"  # noqa: S608
     "             ELSE (SELECT mm_pa.margem_minima_pct / 100"
     f"                  FROM {_PRICING_ACCOUNTS_TABLE} mm_pa"
     "                   WHERE mm_pa.id = v.pricing_account_id) END"
     f"  FROM {_SEGMENTS_TABLE} mm_seg"
-    "  WHERE mm_seg.id = v.pricing_leaf_segment_id),"
-    " v.margem_minima)"
+    "  WHERE mm_seg.id = v.pricing_leaf_segment_id)"
 )
+
+# Motivo do item sem mínima (M-506, 05/12/2026): o primeiro que valer, com a categoria de venda
+# (pricing_leaf_segment_id) e a conta (pricing_account_id) da cópia —
+#   sem_categoria: sem categoria de venda, ou a categoria foi apagada;
+#   sem_conta:     categoria com "Obedece a margem mínima" marcada e sem conta (ou conta apagada);
+#   sem_minima:    categoria marcada, conta achada e a Margem mínima (%) da conta vazia.
+# Categoria desmarcada nunca tem motivo (a mínima é 0); conta com 0,00 também não (0 é número).
+# Vazio (NULL) = o item tem mínima. A frase (_MOTIVO_SEM_MINIMA_FRASE_SQL) é a que vai para a API
+# (motivo_sem_minima), o recado das Observações, o Threema, o Informar, o Vigia e o painel do
+# Atendimento — escrita aqui, uma vez, para todos dizerem o mesmo.
+_MOTIVO_SEM_MINIMA_DE = (
+    " FROM (SELECT 1) ms_um"
+    f" LEFT JOIN {_SEGMENTS_TABLE} ms_seg ON ms_seg.id = v.pricing_leaf_segment_id"
+    f" LEFT JOIN {_PRICING_ACCOUNTS_TABLE} ms_pa ON ms_pa.id = v.pricing_account_id"
+)
+_MOTIVO_SEM_MINIMA_SQL = (
+    "(SELECT CASE WHEN ms_seg.id IS NULL THEN 'sem_categoria'"  # noqa: S608
+    "             WHEN ms_seg.obedece_margem_minima IS FALSE THEN NULL"
+    "             WHEN ms_pa.id IS NULL THEN 'sem_conta'"
+    "             WHEN ms_pa.margem_minima_pct IS NULL THEN 'sem_minima' END"
+    f"{_MOTIVO_SEM_MINIMA_DE})"
+)
+# "Conta da tela Margem": a mesma da coluna Conta da tela e do Excel (margem_xlsx._conta) — a
+# conta da Tabela de Preços com o tipo do anúncio, ou a loja quando a linha não tem conta.
+_CONTA_DA_TELA_SQL = (
+    "(CASE WHEN COALESCE(v.pricing_account_name, '') = ''"
+    "      THEN COALESCE(NULLIF(btrim(v.loja_nome), ''), '—')"
+    "      WHEN v.pricing_account_listing_type ~* 'premium'"
+    "      THEN v.pricing_account_name || ' premium'"
+    "      WHEN v.pricing_account_listing_type ~* 'cl[aá]ss?ico'"
+    "      THEN v.pricing_account_name || ' clássico'"
+    "      WHEN COALESCE(v.pricing_account_listing_type, '') <> ''"
+    "      THEN v.pricing_account_name || ' ' || v.pricing_account_listing_type"
+    "      ELSE v.pricing_account_name END)"
+)
+# Centro de custo = a raiz da árvore de segmentos da categoria de venda (Celular, Eletro, Mala).
+_CENTRO_DE_CUSTO_SQL = (
+    "(WITH RECURSIVE ms_sobe(id, parent_id, name, nivel) AS ("  # noqa: S608
+    f"   SELECT s.id, s.parent_id, s.name, 0 FROM {_SEGMENTS_TABLE} s WHERE s.id = ms_seg.id"
+    "   UNION ALL"
+    "   SELECT p.id, p.parent_id, p.name, ms_sobe.nivel + 1"
+    f"  FROM {_SEGMENTS_TABLE} p JOIN ms_sobe ON p.id = ms_sobe.parent_id"
+    "   WHERE ms_sobe.nivel < 20)"
+    " SELECT ms_sobe.name FROM ms_sobe WHERE ms_sobe.parent_id IS NULL LIMIT 1)"
+)
+_MOTIVO_SEM_MINIMA_FRASE_SQL = (
+    "(SELECT CASE"  # noqa: S608
+    "   WHEN ms_seg.id IS NULL"
+    "   THEN 'produto ' || COALESCE(NULLIF(btrim(v.sku), ''), '—')"
+    "        || ' sem categoria de venda na Tabela de Preços'"
+    "   WHEN ms_seg.obedece_margem_minima IS FALSE THEN NULL"
+    "   WHEN ms_pa.id IS NULL"
+    f"  THEN 'loja ' || {_CONTA_DA_TELA_SQL}"
+    "        || ' sem conta ligada em Tabela de Preços › Contas para a categoria '"
+    f"       || COALESCE({_CENTRO_DE_CUSTO_SQL}, '—') || ' › ' || ms_seg.name"
+    "   WHEN ms_pa.margem_minima_pct IS NULL"
+    f"  THEN 'conta ' || {_CONTA_DA_TELA_SQL}"
+    f"       || ' (' || COALESCE({_CENTRO_DE_CUSTO_SQL}, '—') || ')'"
+    "        || ' sem Margem mínima em Tabela de Preços › Contas' END"
+    f"{_MOTIVO_SEM_MINIMA_DE})"
+)
+
+
+def motivo_sem_minima(row: object) -> dict | None:
+    """{codigo, frase} do item sem mínima (M-506), lido das colunas `motivo_codigo` e
+    `motivo_frase` de uma linha; None quando o item tem mínima."""
+    codigo = getattr(row, "motivo_codigo", None) if row is not None else None
+    if not codigo:
+        return None
+    return {"codigo": str(codigo), "frase": str(getattr(row, "motivo_frase", None) or "")}
 
 # Margem baixa = margem abaixo da mínima configurada. Pedidos em "Aguardando
 # Devolução" (situação 83957) são excluídos: a venda está em processo de
@@ -310,10 +384,17 @@ _MARGEM_MINIMA_SQL = (
 # A Condição de venda do produto (bloco acima) suspende o gatilho no período.
 # Margem = _MARGEM_OFICIAL_SQL: real da plataforma; Amazon sem repasse →
 # âncora Bling (bloco acima). Mínima = _MARGEM_MINIMA_SQL (M-497), sem arredondar.
+# M-506 (05/12/2026): o item com motivo (_MOTIVO_SEM_MINIMA_SQL: sem categoria, sem conta ou sem
+# Margem mínima na conta) é margem baixa com QUALQUER margem oficial, inclusive vazia — a linha
+# fica Pendente, o robô segura, a reavaliação não solta e o Saldo Efetivo não aprova. A Condição
+# de venda do produto suspende este ramo como suspende o outro (sem piso libera; com piso, margem
+# vazia ou abaixo do piso segura — o EXISTS volta falso, nunca vazio). Toda a expressão é
+# verdadeiro/falso, nunca NULL (o NOT dos filtros "Aprovado" depende disso).
 _ATTENTION_MARGEM_SQL = (
-    f"({_MARGEM_OFICIAL_SQL} IS NOT NULL AND ({_MARGEM_MINIMA_SQL}) IS NOT NULL "
-    f" AND {_MARGEM_OFICIAL_SQL} < ({_MARGEM_MINIMA_SQL}) "
-    f" AND v.situacao IS DISTINCT FROM '{SITUACAO_AGUARDANDO_DEVOLUCAO}' "
+    f"(v.situacao IS DISTINCT FROM '{SITUACAO_AGUARDANDO_DEVOLUCAO}' "
+    f" AND (({_MARGEM_OFICIAL_SQL} IS NOT NULL AND ({_MARGEM_MINIMA_SQL}) IS NOT NULL "
+    f"       AND {_MARGEM_OFICIAL_SQL} < ({_MARGEM_MINIMA_SQL})) "
+    f"      OR ({_MOTIVO_SEM_MINIMA_SQL}) IS NOT NULL) "
     f" AND NOT {_MARGEM_DATA_ESPECIAL_SQL})"
 )
 _ATTENTION_FRETE_SQL = (
@@ -537,8 +618,13 @@ def _build_marketplace_items_sql(source_table: str, where_sql: str, *, paginate:
             -- (migration 0142): Perdimento (83956) não desconta o custo de
             -- novo, então a coluna armazenada já reflete a regra correta.
             v.bling_margem_calculado                             AS margem_bling,
-            -- Mínima do item pela conta/categoria de venda (M-497).
+            -- Mínima do item pela conta/categoria de venda (M-497). Vazia
+            -- quando o item tem motivo (M-506): sem categoria, sem conta ou
+            -- sem Margem mínima na conta — o schema junta código e frase em
+            -- `motivo_sem_minima`.
             {_MARGEM_MINIMA_SQL}                                 AS margem_minima,
+            {_MOTIVO_SEM_MINIMA_SQL}                             AS motivo_sem_minima_codigo,
+            {_MOTIVO_SEM_MINIMA_FRASE_SQL}                       AS motivo_sem_minima_frase,
             -- Margem Pós Reembolso = margem recalculada já com o reembolso da
             -- tabela refunds aplicado, sobre o Saldo Final coerente com o
             -- Efetivo exibido (_SALDO_FINAL_EFETIVO_SQL = efetivo + reembolso;
@@ -1404,6 +1490,8 @@ async def sync_bling_from_saldo_final(
             f"""
             SELECT
                 {_MARGEM_MINIMA_SQL} AS margem_minima,
+                {_MOTIVO_SEM_MINIMA_SQL} AS motivo_codigo,
+                {_MOTIVO_SEM_MINIMA_FRASE_SQL} AS motivo_frase,
                 {_MARGEM_DATA_ESPECIAL_SQL} AS data_especial,
                 COALESCE(
                     NULLIF(
@@ -1426,40 +1514,28 @@ async def sync_bling_from_saldo_final(
     margem_final = margin_row.margem_final if margin_row is not None else None
     margem_minima = margin_row.margem_minima if margin_row is not None else None
     data_especial = bool(margin_row.data_especial) if margin_row is not None else False
-    # Sem mínima cadastrada ou margem incalculável (sem custo) → não há critério
-    # para barrar: mantém o comportamento antigo (aprova). Espelha a triagem, que
-    # só marca "margem baixa" quando margem E mínima existem. A Condição de venda
-    # do produto (mesma expressão da triagem) também libera: se o gatilho não
-    # seguraria o pedido, a edição do Saldo Efetivo não segura.
-    clears_minimum = (
-        margem_minima is None
-        or margem_final is None
-        or margem_final >= margem_minima
-        or data_especial
+    motivo = motivo_sem_minima(margin_row)
+    # Margem incalculável (sem custo) → não há critério para barrar: mantém o
+    # comportamento antigo (aprova). A Condição de venda do produto (mesma
+    # expressão da triagem) também libera: se o gatilho não seguraria o pedido,
+    # a edição do Saldo Efetivo não segura.
+    # M-506 (05/12/2026): o item com motivo (sem categoria, sem conta ou sem
+    # Margem mínima na conta) não aprova sozinho com margem nenhuma — inclusive
+    # vazia —, como na triagem; só a Condição de venda o libera. A decisão vale
+    # para o PEDIDO inteiro, então um OUTRO item dele sem mínima também segura,
+    # e a decisão já gravada por uma pessoa não é desfeita por esse motivo
+    # (_status_do_saldo_efetivo).
+    result_status, frases_sem_minima = await _status_do_saldo_efetivo(
+        session,
+        user.id,
+        bling_order_item_id=bling_order_item_id,
+        pedido_bling=row.pedido_bling,
+        sku=row.sku,
+        margem_final=margem_final,
+        margem_minima=margem_minima,
+        data_especial=data_especial,
+        motivo=motivo,
     )
-
-    if clears_minimum:
-        # Margem ok → aprova o pedido no DaVinci (status='Aprovado',
-        # verificado=True). update_bling=False: o pedido já foi patcheado
-        # financeiramente acima, não mexemos na situação do Bling aqui.
-        await _apply_bling_decision_by_pedido(
-            session,
-            user.id,
-            pedido_bling=row.pedido_bling,
-            sku=row.sku,
-            new_status="Aprovado",
-            update_bling=False,
-        )
-        result_status = "Aprovado"
-    else:
-        # Margem abaixo da mínima → NÃO aprova automaticamente; o pedido
-        # fica/permanece Pendente para decisão manual (sem tocar no Bling).
-        await _mark_pedido_pendente_by_pedido(
-            session,
-            pedido_bling=row.pedido_bling,
-            sku=row.sku,
-        )
-        result_status = "Pendente"
     await session.commit()
 
     logger.info(
@@ -1480,6 +1556,11 @@ async def sync_bling_from_saldo_final(
         "status": result_status,
         "margem": None if margem_final is None else float(margem_final),
         "margem_minima": None if margem_minima is None else float(margem_minima),
+        # M-506: por que o item ficou sem mínima ({codigo, frase}); None com mínima.
+        "motivo_sem_minima": motivo,
+        # M-506: as frases dos itens do pedido (este e os outros) que seguram
+        # por falta de mínima — o aviso da tela diz o porquê com elas.
+        "frases_sem_minima": frases_sem_minima,
     }
 
 
@@ -1624,6 +1705,8 @@ async def put_saldo_manual(
             f"""
             SELECT
                 {_MARGEM_MINIMA_SQL} AS margem_minima,
+                {_MOTIVO_SEM_MINIMA_SQL} AS motivo_codigo,
+                {_MOTIVO_SEM_MINIMA_FRASE_SQL} AS motivo_frase,
                 {_MARGEM_DATA_ESPECIAL_SQL} AS data_especial,
                 CASE
                     WHEN COALESCE(v.bling_custo_produtos, 0) > 0
@@ -1642,30 +1725,21 @@ async def put_saldo_manual(
     margem_final = margin_row.margem_final if margin_row is not None else None
     margem_minima = margin_row.margem_minima if margin_row is not None else None
     data_especial = bool(margin_row.data_especial) if margin_row is not None else False
-    clears_minimum = (
-        margem_minima is None
-        or margem_final is None
-        or margem_final >= margem_minima
-        or data_especial
+    motivo = motivo_sem_minima(margin_row)
+    # M-506 (05/12/2026): item com motivo — este ou outro do mesmo pedido — não
+    # aprova sozinho, e a decisão gravada por uma pessoa não é desfeita por esse
+    # motivo (ver sync-saldo-final e _status_do_saldo_efetivo).
+    result_status, frases_sem_minima = await _status_do_saldo_efetivo(
+        session,
+        user.id,
+        bling_order_item_id=bling_order_item_id,
+        pedido_bling=row.pedido_bling,
+        sku=row.sku,
+        margem_final=margem_final,
+        margem_minima=margem_minima,
+        data_especial=data_especial,
+        motivo=motivo,
     )
-
-    if clears_minimum:
-        await _apply_bling_decision_by_pedido(
-            session,
-            user.id,
-            pedido_bling=row.pedido_bling,
-            sku=row.sku,
-            new_status="Aprovado",
-            update_bling=False,
-        )
-        result_status = "Aprovado"
-    else:
-        await _mark_pedido_pendente_by_pedido(
-            session,
-            pedido_bling=row.pedido_bling,
-            sku=row.sku,
-        )
-        result_status = "Pendente"
     await session.commit()
 
     logger.info(
@@ -1685,6 +1759,10 @@ async def put_saldo_manual(
         "status": result_status,
         "margem": None if margem_final is None else float(margem_final),
         "margem_minima": None if margem_minima is None else float(margem_minima),
+        # M-506: por que o item ficou sem mínima ({codigo, frase}); None com mínima.
+        "motivo_sem_minima": motivo,
+        # M-506: as frases dos itens do pedido que seguram por falta de mínima.
+        "frases_sem_minima": frases_sem_minima,
     }
 
 
@@ -2299,6 +2377,106 @@ async def _mark_pedido_pendente_by_pedido(
             pedido_bling=str(pedido_bling),
             error=str(e)[:200],
         )
+
+
+async def _frases_sem_minima_dos_outros_itens(
+    session: AsyncSession,
+    *,
+    bling_order_item_id: UUID,
+    pedido_bling: int | str | None,
+) -> list[str]:
+    """As frases dos OUTROS itens do pedido em margem baixa por falta de mínima
+    (M-506, 05/12/2026: sem categoria de venda, sem conta ou sem Margem mínima
+    na conta), sem repetir. Mesma régua do robô (_ATTENTION_MARGEM_SQL com
+    motivo): a Condição de venda do produto e o Aguardando Devolução suspendem."""
+    if pedido_bling is None:
+        return []
+    frases = (await session.execute(
+        text(
+            f"""
+            SELECT array_agg(DISTINCT {_MOTIVO_SEM_MINIMA_FRASE_SQL})
+                       FILTER (WHERE {_ATTENTION_MARGEM_SQL}
+                                 AND ({_MOTIVO_SEM_MINIMA_SQL}) IS NOT NULL)
+            FROM {_VERIFICAR_MARGEM_TABLE} v
+            WHERE v.pedido_bling = :pedido_bling
+              AND v.bling_order_item_id <> :id
+            """  # noqa: S608
+        ),
+        {"pedido_bling": str(pedido_bling), "id": str(bling_order_item_id)},
+    )).scalar()
+    return [str(f) for f in (frases or ()) if f]
+
+
+async def _status_do_saldo_efetivo(
+    session: AsyncSession,
+    actor_id: UUID,
+    *,
+    bling_order_item_id: UUID,
+    pedido_bling: int | str | None,
+    sku: str | None,
+    margem_final: Decimal | float | None,
+    margem_minima: Decimal | float | None,
+    data_especial: bool,
+    motivo: dict | None,
+) -> tuple[str, list[str]]:
+    """O status do pedido depois da edição do Saldo Efetivo (lápis que grava no
+    Bling e saldo manual de ML/Shopee/TikTok). Devolve (status, frases).
+
+    - Item editado com a margem recalculada ≥ mínima (ou sem critério, ou com a
+      Condição de venda) e nenhum OUTRO item do pedido sem mínima → Aprovado.
+    - Item editado abaixo da mínima (número) → Pendente, como sempre foi (a
+      edição mexeu na margem, a decisão volta para a pessoa).
+    - Só falta de mínima (M-506, 05/12/2026) — no item editado ou em outro item
+      do mesmo pedido: não aprova sozinho. A decisão vale para o pedido inteiro,
+      então aprovar pelo item saudável liberaria junto o item sem conta. Se uma
+      pessoa já decidiu (Aprovado ou Reprovado gravado), a decisão fica: o
+      motivo não mudou com o saldo, e desfazer faria o robô segurar de novo o
+      que ela aprovou ("Linha com decisão gravada não muda nem é segurada de
+      novo"). Sem decisão gravada → Pendente.
+    `frases`: as dos itens que seguram por falta de mínima (este e os outros),
+    sem repetir — o aviso da tela diz o porquê com elas."""
+    outros = await _frases_sem_minima_dos_outros_itens(
+        session, bling_order_item_id=bling_order_item_id, pedido_bling=pedido_bling
+    )
+    frases: list[str] = []
+    for f in ([motivo["frase"]] if motivo and not data_especial else []) + outros:
+        if f and f not in frases:
+            frases.append(f)
+    item_ok = data_especial or (
+        motivo is None
+        and (margem_minima is None or margem_final is None or margem_final >= margem_minima)
+    )
+
+    if item_ok and not outros:
+        # Margem ok → aprova o pedido no DaVinci (status='Aprovado',
+        # verificado=True). update_bling=False: o pedido já foi patcheado
+        # financeiramente, não mexemos na situação do Bling aqui.
+        await _apply_bling_decision_by_pedido(
+            session,
+            actor_id,
+            pedido_bling=pedido_bling,
+            sku=sku,
+            new_status="Aprovado",
+            update_bling=False,
+        )
+        return "Aprovado", frases
+
+    abaixo_por_numero = not item_ok and motivo is None
+    if not abaixo_por_numero and pedido_bling is not None:
+        order = await _find_bling_order_by_pedido(session, str(pedido_bling), sku)
+        if order is not None and (order.status or "") in ("Aprovado", "Reprovado"):
+            logger.info(
+                "saldo_efetivo_decisao_gravada_mantida",
+                pedido_bling=str(pedido_bling),
+                status=order.status,
+                frases_sem_minima=frases,
+            )
+            return str(order.status), frases
+
+    # Margem abaixo da mínima ou item sem mínima → NÃO aprova automaticamente;
+    # o pedido fica/permanece Pendente para decisão manual (sem tocar no Bling).
+    await _mark_pedido_pendente_by_pedido(session, pedido_bling=pedido_bling, sku=sku)
+    return "Pendente", frases
 
 
 async def _find_bling_order_by_pedido(
