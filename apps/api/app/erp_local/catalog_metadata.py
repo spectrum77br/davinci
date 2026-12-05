@@ -153,24 +153,16 @@ def _details_from(raw, skipped):
 
 
 def _tax_from(raw, skipped):
+    """M-489 (05/12/2026): only the origin and the NCM; the 12 fiscal fields that left the product
+    (CEST, approximate tax, item type, service code, TIPI exception, ST/ICMS values, fixed PIS and
+    COFINS, additional info and group) are not stored. Whether the sheet is loaded at all is
+    decided as before (an NCM, a service code or a CEST at the origin), so the origin and NCM
+    load does not change."""
     source = raw.get("tributacao") or {}
     fields = {
         "origin": str(source["origem"]) if source.get("origem") is not None else None,
         "ncm": source.get("ncm") or "",
-        "cest": source.get("cest") or "",
-        "item_type": source.get("spedTipoItem") or "",
-        "service_code": source.get("codigoListaServicos") or "",
-        "tipi_exception": source.get("codigoExcecaoTipi") or "",
-        "additional_info": source.get("dadosAdicionais") or "",
-        "approximate_tax_percent": _positive(source.get("percentualTributos")),
-        "icms_st_retention_base": _positive(source.get("valorBaseStRetencao")),
-        "icms_st_retention_value": _positive(source.get("valorStRetencao")),
-        "icms_substitute_value": _positive(source.get("valorICMSSubstituto")),
-        "pis_fixed_value": _positive(source.get("valorPisFixo")),
-        "cofins_fixed_value": _positive(source.get("valorCofinsFixo")),
     }
-    if fields["tipi_exception"] == "0":
-        fields["tipi_exception"] = ""
     kept = {}
     for field, value in fields.items():
         try:
@@ -179,7 +171,8 @@ def _tax_from(raw, skipped):
             skipped.append("tax." + field)
             continue
         kept[field] = value
-    return kept if kept.get("ncm") or kept.get("service_code") or kept.get("cest") else None
+    loads = kept.get("ncm") or source.get("codigoListaServicos") or source.get("cest")
+    return kept if loads else None
 
 
 def _load_categories(erp, rows):

@@ -267,6 +267,75 @@ def test_m488_removed_fields_answer_as_empty_never_500_and_old_bodies_are_accept
     assert product["details"]["version"] == 1  # the price change, nothing else stored
 
 
+# M-489 (05/12/2026): what GET /produtos/{id} answered in "tributacao" for a product with each of
+# the 12 fiscal fields that left the product empty.
+EMPTY_TAX = {
+    "cest": "",
+    "codigoListaServicos": "",
+    "spedTipoItem": "",
+    "percentualTributos": 0.0,
+    "valorBaseStRetencao": 0.0,
+    "valorStRetencao": 0.0,
+    "valorICMSSubstituto": 0.0,
+    "codigoExcecaoTipi": "",
+    "valorPisFixo": 0.0,
+    "valorCofinsFixo": 0.0,
+    "dadosAdicionais": "",
+}
+
+
+def test_m489_fiscal_fields_answer_as_empty_never_500_and_old_bodies_are_accepted(erp, monkeypatch):
+    """(c) The translator answers the same keys, as for a product with them empty, also for a sheet
+    stored before M-489 with values in them (never read, never a 500); NCM and origin as before. A
+    body in Bling's format with them (Importação, kit, Copiar, devolução) is accepted as before."""
+    old = {
+        "origin": "1",
+        "ncm": "85171300",
+        "cest": "2106400",
+        "item_type": "00",
+        "service_code": "01.01",
+        "approximate_tax_percent": "12.5000",
+        "icms_st_retention_base": "1.0000",
+        "icms_st_retention_value": "2.0000",
+        "icms_substitute_value": "3.0000",
+        "tipi_exception": "001",
+        "pis_fixed_value": "0.5000",
+        "cofins_fixed_value": "0.7000",
+        "additional_info": "Informação",
+        "product_group": "Grupo",
+    }
+    with erp.connection() as db:
+        db.execute(
+            "INSERT INTO product_tax VALUES ('demo.aparelho',2,?,'2026-11-05T00:00:00Z')",
+            (dumps(old),),
+        )
+    app = create_app(erp.database)
+    http = TestClient(app, base_url="http://127.0.0.1:8765", raise_server_exceptions=False)
+    monkeypatch.setenv(TOKEN_ENV, TOKEN)
+    headers = {"Authorization": "Bearer " + TOKEN}
+    listed = http.get("/api/erp-local/bling/v3/produtos", headers=headers).json()["data"]
+    part = next(p["id"] for p in listed if p["codigo"] == "demo.aparelho")
+    answer = http.get(f"/api/erp-local/bling/v3/produtos/{part}", headers=headers)
+    assert answer.status_code == 200
+    assert answer.json()["data"]["tributacao"] == {"origem": 1, "ncm": "8517.13.00", **EMPTY_TAX}
+    created = http.post(
+        "/api/erp-local/bling/v3/produtos",
+        json={
+            "codigo": "novo.m489",
+            "nome": "Novo",
+            "preco": 10,
+            "tributacao": {"origem": 2, "ncm": "4202.12.10", "cest": "2106400"},
+        },
+        headers=headers,
+    )
+    assert created.status_code == 201, created.text
+    again = http.get(
+        f"/api/erp-local/bling/v3/produtos/{created.json()['data']['id']}", headers=headers
+    )
+    assert again.status_code == 200
+    assert again.json()["data"]["tributacao"] == {"origem": 0, "ncm": "", **EMPTY_TAX}
+
+
 def test_origin_ids_are_kept_so_davinci_rows_stay_valid(erp, client):
     with erp.connection() as db:
         db.execute(

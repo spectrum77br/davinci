@@ -522,9 +522,9 @@
     {
       "id": "product_tax",
       "module": "Tributação no cadastro do produto",
-      "behavior": "Preserva origem, códigos, tipo do item, percentuais/valores informados e observações fiscais com versão/histórico, sem inferir origem nacional ou imposto zero. Pedido já salvo mantém a referência usada.",
+      "behavior": "Preserva origem e NCM com versão/histórico, sem inferir origem nacional ou imposto zero. Pedido já salvo mantém a referência usada.",
       "status": "partial",
-      "remaining": "Campos observados do produto, formatos, precisão, salvamento atômico, histórico e referência congelada testados. Validação de tabelas vigentes NCM/CEST/TIPI, regras por empresa/regime/operação, reforma tributária, cálculo, assinatura e autorização próprios ainda pendentes. Cadastro fiscal não equivale a emissão homologada.",
+      "remaining": "Origem e NCM, formatos, salvamento atômico, histórico e referência congelada testados. M-489 (05/12/2026): CEST, tributo aproximado, tipo do item, código de serviço, exceção TIPI, grupo, valores de ST e ICMS substituto, PIS/COFINS fixos e informações adicionais saíram do cadastro; a NF-e própria sai sem CEST e sem tributo aproximado. Validação de tabelas vigentes NCM, regras por empresa/regime/operação, reforma tributária, cálculo, assinatura e autorização próprios ainda pendentes. Cadastro fiscal não equivale a emissão homologada.",
       "assets": [
         {
           "path": "output/bling-rea-2026-11-05/assets/templates/form.produtos-1793218339.js",

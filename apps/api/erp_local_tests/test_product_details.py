@@ -765,9 +765,11 @@ def test_bling_read_fills_register_keeps_unknowns_and_never_touches_stock(erp):
     with erp.connection() as db:
         stored = db.execute("SELECT data FROM product_details WHERE sku='demo.aparelho'")
         assert not set(json.loads(stored.fetchone()[0])) & product_details.REMOVED_FIELDS
-    assert product["tax"]["data"]["ncm"] == "42021210"
-    assert product["tax"]["data"]["origin"] == "0"
-    assert product["tax"]["data"]["tipi_exception"] == ""
+    # M-489: CEST, TIPI, item type and the other fiscal fields that left are not stored.
+    assert product["tax"]["data"] == {"ncm": "42021210", "origin": "0"}
+    with erp.connection() as db:
+        stored = db.execute("SELECT data FROM product_tax WHERE sku='demo.aparelho'")
+        assert json.loads(stored.fetchone()[0]) == {"ncm": "42021210", "origin": "0"}
     assert product["category"]["path"][0]["name"] == "Malas"
     supplier = product["suppliers"]["rows"][0]
     assert supplier["contact"]["name"] == "Fornecedor Real" and supplier["code"] == "F-1"
@@ -778,6 +780,49 @@ def test_bling_read_fills_register_keeps_unknowns_and_never_touches_stock(erp):
         assert local_id(db, "category", 77) == product["category"]["id"]
     again = apply_bling_read(erp, rows)
     assert again["updated"] == 0 and again["refused"] == [] and again["already_imported"] == 1
+
+
+def test_m489_bling_read_stores_origin_and_ncm_only_and_loads_the_same_sheets(erp):
+    """4. Carga do Bling: none of the 12 fiscal fields is stored, whatever Bling has in them; the
+    origin and NCM load does not change (a sheet with only a CEST at the origin still brings the
+    origin, as before; one with nothing brings no sheet)."""
+    from app.erp_local.catalog_metadata import apply_bling_read
+
+    cheio = {
+        "origem": 1,
+        "ncm": "8517.13.00",
+        "cest": "21.064.00",
+        "spedTipoItem": "00",
+        "codigoListaServicos": "",
+        "codigoExcecaoTipi": "001",
+        "dadosAdicionais": "Informação",
+        "percentualTributos": 12.5,
+        "valorBaseStRetencao": 1,
+        "valorStRetencao": 2,
+        "valorICMSSubstituto": 3,
+        "valorPisFixo": 0.5,
+        "valorCofinsFixo": 0.7,
+    }
+    with_origin(erp, "demo.aparelho", 1001)
+    with_origin(erp, "demo.fone", 1002)
+    with_origin(erp, "demo.kit", 1003)
+    report = apply_bling_read(
+        erp,
+        [
+            bling_row(1001, tributacao=cheio),
+            bling_row(1002, tributacao={"origem": 2, "ncm": "", "cest": "2106400"}),
+            bling_row(1003, tributacao={"origem": 0, "ncm": "", "cest": ""}),
+        ],
+    )
+    assert report["refused"] == [] and report["skipped_fields"] == {}
+    with erp.connection() as db:
+        stored = {
+            r["sku"]: json.loads(r["data"]) for r in db.execute("SELECT sku,data FROM product_tax")
+        }
+    assert stored == {
+        "demo.aparelho": {"origin": "1", "ncm": "85171300"},
+        "demo.fone": {"origin": "2", "ncm": ""},
+    }
 
 
 def test_bling_read_preserves_own_edits_and_flags_structure_differences(erp):

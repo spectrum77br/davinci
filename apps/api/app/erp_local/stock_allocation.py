@@ -131,6 +131,7 @@ def history(db, identifier):
 
 def apply(erp, db, operation_key, payload):
     from app.erp_local.product_details import document_snapshot
+    from app.erp_local.product_tax import without_removed
 
     if not isinstance(payload, dict) or set(payload) != {"id", "version", "items", "reason"}:
         raise ERPError("allocation_fields", "Informe pedido, versão, lotes e motivo.")
@@ -190,14 +191,19 @@ def apply(erp, db, operation_key, payload):
     fulfillment_snapshots = {
         item["sku"]: document_snapshot(erp, db, item["sku"]) for item in fulfillment
     }
+    # M-489: an order copied before the 12 fiscal fields left the product still has them; the
+    # comparison is on what the product keeps (origin and NCM), with or without them.
     fiscal_review = any(
         not order.get("product_snapshots", {})
         .get(original["sku"], {})
         .get("tax", {})
         .get("version")
         or not fulfillment_snapshots[target["sku"]]["tax"]["version"]
-        or order.get("product_snapshots", {}).get(original["sku"], {}).get("tax", {}).get("data")
-        != fulfillment_snapshots[target["sku"]]["tax"]["data"]
+        or without_removed(
+            order.get("product_snapshots", {}).get(original["sku"], {}).get("tax", {}).get("data")
+            or {}
+        )
+        != without_removed(fulfillment_snapshots[target["sku"]]["tax"]["data"])
         for original, target in zip(order["items"], fulfillment, strict=True)
     )
     data = {

@@ -151,8 +151,8 @@ def light_product(product):
     if rows:
         out["images"] = {"rows": rows[:1]}
     data = (product.get("tax") or {}).get("data") or {}
-    if data.get("ncm") or data.get("item_type"):
-        out["tax"] = {"data": {"ncm": data.get("ncm"), "item_type": data.get("item_type")}}
+    if data.get("ncm"):  # M-489: the item type left the product; only the NCM goes
+        out["tax"] = {"data": {"ncm": data["ncm"]}}
     parts = (product.get("structure") or {}).get("components") or []
     if parts and product.get("kind") != "kit":
         out["structure"] = {"components": parts}
@@ -1776,7 +1776,8 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
         """M-488 (05/12/2026): without the columns of the fields that left the product (Marca, DUN,
         Peso líquido, Volumes, Itens por caixa, Condição, Produção, Validade, Frete grátis,
         Departamento, Estoque mínimo/máximo, Crossdocking, Localização, Tags, Link externo, Vídeo,
-        Observações). The others keep their names (Descrição is the name); whoever reads this file
+        Observações). M-489 (05/12/2026): nor the CEST column (it left the product). The others
+        keep their names (Descrição is the name; NCM and Origem as before); whoever reads this file
         (services/produto_ncm_carga) reads by the column's name."""
         import csv
         import io
@@ -1800,7 +1801,6 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
                 "Profundidade cm",
                 "Categoria",
                 "NCM",
-                "CEST",
                 "Origem",
             ]
         )
@@ -1823,7 +1823,6 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
                 d["length_cm"],
                 " > ".join(p["name"] for p in product["category"]["path"]),
                 tax.get("ncm", ""),
-                tax.get("cest", ""),
                 tax.get("origin", ""),
             ]
             writer.writerow(

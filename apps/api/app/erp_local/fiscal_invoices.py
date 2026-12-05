@@ -240,13 +240,9 @@ def _lines(company, order, recipient, reasons):
         except ValueError as error:
             reasons.append(f"{label}: {error}")
             continue
-        percent = tax.get("approximate_tax_percent")
-        if percent:
-            lines["approximate"] = str(
-                (gross[index] * Decimal(percent) / 100).quantize(
-                    Decimal("0.01"), rounding=ROUND_HALF_UP
-                )
-            )
+        # M-489 (05/12/2026): CEST and the approximate tax left the product ("Não estamos
+        # utilizando essas informações para faturamento"): the note goes without them, also for an
+        # older order whose copy still has them, and their absence never stops it.
         # M-488 (05/12/2026): the net weight left the product; the note uses the gross one (the
         # "Peso (kg) Real") in both weights, also for an older order whose copy still has it.
         if snapshot.get("gross_weight_kg") is None:
@@ -262,7 +258,6 @@ def _lines(company, order, recipient, reasons):
                 if snapshot.get("gtin_tax") != "SEM GTIN"
                 else "",
                 "ncm": tax.get("ncm", ""),
-                "cest": tax.get("cest", ""),
                 "unit": snapshot.get("unit") or "UN",
                 "cfop": cfop,
                 "quantity": item["quantity"],

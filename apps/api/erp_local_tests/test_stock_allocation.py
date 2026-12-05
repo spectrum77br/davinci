@@ -237,3 +237,46 @@ def test_lot_choice_keeps_target_tax_snapshot_separate_from_the_original_invoice
         == "0"
     )
     assert release.inspect_database(erp.database)["ledger_ok"]
+
+
+def test_m489_an_order_copied_before_with_the_12_fiscal_fields_is_compared_on_origin_and_ncm(erp):
+    """M-489 (05/12/2026): um pedido copiado antes ainda tem CEST, tributo aproximado e os outros
+    10 na cópia do produto; trocar o lote para um de mesma origem e NCM não pede revisão fiscal
+    só porque a cópia nova vem sem eles. O pedido antigo não é mexido."""
+    import json
+
+    from app.erp_local.core import dumps
+
+    catalogue(erp)
+    for sku in ["a.ci+f.ci", "a.sp+f.sp"]:
+        run(
+            erp,
+            "product.tax.save",
+            {
+                "sku": sku,
+                "version": 0,
+                "data": {"origin": "0", "ncm": "42021210"},
+                "reason": "Classificação fictícia",
+            },
+        )
+    identifier = run(
+        erp,
+        "order.save",
+        body(status="reserved", items=[{"sku": "a.ci+f.ci", "quantity": "1", "unit_price": "10"}]),
+    )["id"]
+    antigos = {"cest": "2106400", "approximate_tax_percent": "12.5000", "item_type": "00"}
+    with erp.connection() as db:
+        data = json.loads(
+            db.execute("SELECT data FROM documents WHERE id=?", (identifier,)).fetchone()[0]
+        )
+        data["product_snapshots"]["a.ci+f.ci"]["tax"]["data"].update(antigos)
+        db.execute("UPDATE documents SET data=? WHERE id=?", (dumps(data), identifier))
+    run(erp, "order.allocate_stock", choice(erp, identifier, ["a.sp+f.sp"]))
+    order = doc(erp, identifier)["data"]
+    assert order["fiscal_allocation_review"] is False
+    copia = order["product_snapshots"]["a.ci+f.ci"]["tax"]["data"]
+    assert {k: copia[k] for k in antigos} == antigos
+    assert order["fulfillment_product_snapshots"]["a.sp+f.sp"]["tax"]["data"] == {
+        "origin": "0",
+        "ncm": "42021210",
+    }

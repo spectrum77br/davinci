@@ -867,3 +867,24 @@ def test_m488_the_note_uses_the_gross_weight_in_both_weights_old_or_new_copy():
     del copias["b"]["gross_weight_kg"]
     sem = spec_for("4", product_snapshots=copias)
     assert sem["transport"]["net_weight"] is None and sem["transport"]["gross_weight"] is None
+
+
+def test_m489_the_note_goes_without_cest_and_approximate_tax_old_or_new_copy():
+    """M-489 (05/12/2026): CEST e tributo aproximado saíram do produto; a nota do ERP sai sem eles,
+    sem erro e sem recusar pela falta. Vale para o pedido antigo (cópia com cest e
+    approximate_tax_percent preenchidos) e o novo (cópia só com NCM e origem)."""
+    copias = order_data()["product_snapshots"]
+    for copia in copias.values():
+        copia["tax"]["data"].update(cest="2106400", approximate_tax_percent="12.5000")
+    antigo = spec_for("4", product_snapshots=copias)
+    for copia in copias.values():
+        copia["tax"]["data"] = {"ncm": "42021210", "origin": "0"}
+    novo = spec_for("4", product_snapshots=copias)
+    for spec in (antigo, novo):
+        assert all(
+            "cest" not in item and "approximate" not in item["tax"] for item in spec["items"]
+        )
+        xml = nfe_xml.build(spec)["xml"]
+        assert "<CEST>" not in xml and "<vTotTrib>" not in xml
+        assert "<NCM>42021210</NCM>" in xml
+    assert antigo["items"] == novo["items"]

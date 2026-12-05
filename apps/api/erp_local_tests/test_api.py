@@ -412,7 +412,7 @@ def test_screen_state_sends_light_products_and_the_editor_asks_for_the_whole_one
             "height_cm",
             "gross_weight_kg",
         }
-        assert set(product.get("tax", {}).get("data", {})) <= {"ncm", "item_type"}
+        assert set(product.get("tax", {}).get("data", {})) <= {"ncm"}  # M-489: sem item_type
         assert "history" not in product.get("structure", {})
         full = c.get("/api/erp-local/products/demo.aparelho/full").json()
         assert "light" not in full and full["sku"] == "demo.aparelho"
@@ -481,13 +481,60 @@ def test_m488_full_product_state_and_csv_come_without_the_removed_fields(tmp_pat
             "Profundidade cm",
             "Categoria",
             "NCM",
-            "CEST",
             "Origem",
         ]
         line = dict(zip(rows[0], next(r for r in rows[1:] if r[0] == "demo.aparelho"), strict=True))
         assert line["Descrição"] == "Aparelho" and line["Situação"] == "active"
         assert line["GTIN"] == "4006381333931" and line["Peso bruto"] == "0.450"
         assert line["NCM"] == "85171300" and line["Unidade"] == "UN"
+        assert all(len(r) == len(rows[0]) for r in rows)
+
+
+def test_m489_full_state_and_csv_come_without_the_12_fiscal_fields(tmp_path):
+    """(d) GET (state and /full) and the products CSV without CEST and the other 11 fiscal fields,
+    also for a sheet stored before M-489 (with values in them); NCM and Origem as before."""
+    from test_core import run
+
+    from app.erp_local import product_tax
+    from app.erp_local.core import dumps
+
+    with client(tmp_path) as c:
+        erp = c.app.state.erp
+        run(erp, "demo.seed", {})
+        run(
+            erp,
+            "product.tax.save",
+            {
+                "sku": "demo.aparelho",
+                "version": 0,
+                "data": {"ncm": "85171300", "origin": "1"},
+                "reason": "teste",
+            },
+        )
+        old = {
+            "ncm": "85171300",
+            "origin": "1",
+            "cest": "2106400",
+            "item_type": "00",
+            "approximate_tax_percent": "12.5000",
+            "additional_info": "Informação",
+        }
+        with erp.connection() as db:
+            db.execute("UPDATE product_tax SET data=? WHERE sku='demo.aparelho'", (dumps(old),))
+        full = c.get("/api/erp-local/products/demo.aparelho/full").json()
+        assert full["tax"]["data"] == {"ncm": "85171300", "origin": "1"}
+        state = c.get("/api/erp-local/state").json()
+        light = next(p for p in state["products"] if p["sku"] == "demo.aparelho")
+        assert light["tax"] == {"data": {"ncm": "85171300"}}
+        history = c.get("/api/erp-local/products/demo.aparelho/tax/history").json()["history"]
+        assert all(not set(r["data"]) & product_tax.REMOVED_FIELDS for r in history)
+        answer = c.get("/api/erp-local/products.csv")
+        assert answer.status_code == 200
+        rows = list(csv.reader(io.StringIO(answer.content.decode("utf-8-sig")), delimiter=";"))
+        assert "CEST" not in rows[0] and rows[0][-2:] == ["NCM", "Origem"]
+        line = dict(zip(rows[0], next(r for r in rows[1:] if r[0] == "demo.aparelho"), strict=True))
+        assert line["NCM"] == "85171300" and line["Origem"] == "1"
+        assert "2106400" not in answer.content.decode("utf-8-sig")
         assert all(len(r) == len(rows[0]) for r in rows)
 
 

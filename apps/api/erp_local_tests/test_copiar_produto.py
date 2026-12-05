@@ -472,7 +472,14 @@ def test_the_reused_row_drops_the_old_suppliers_tax_and_list_prices(erp):
     scene(erp)
     old_row(erp, "demo.fone.us", "800")
     supplier = [{"contact_id": "c1", "purchase_price": "4.00", "cost_price": "4.50"}]
-    tax = {**product_tax.empty(), "ncm": "85183000", "origin": "1"}
+    # M-489: an old sheet, with CEST and the item type that left the product: emptied as before.
+    tax = {
+        **product_tax.empty(),
+        "ncm": "85183000",
+        "origin": "1",
+        "cest": "2106400",
+        "item_type": "",
+    }
     with erp.connection() as db:
         db.execute(
             "INSERT INTO product_suppliers VALUES ('demo.fone.us',1,?,'x')", (json.dumps(supplier),)
@@ -523,11 +530,48 @@ def test_the_reused_row_drops_the_old_suppliers_tax_and_list_prices(erp):
     assert suppliers == {"version": 2, "rows": []}
     assert supplier_history == [(2, "Copiar produto"), (1, "antes")]
     assert taxes == {"version": 4, "data": product_tax.empty()}
+    with erp.connection() as db:
+        stored = db.execute("SELECT data FROM product_tax WHERE sku='demo.fone.us'").fetchone()[0]
+    assert json.loads(stored) == {"origin": None, "ncm": ""}
     assert tax_history == [(4, "Copiar produto")]
     # Only the old product's price goes; the other list is untouched.
     assert prices == {"l1": (5, {"demo.fone": "8.00"}), "l2": (4, {})}
     assert result["price_lists"] == [{"id": "l1", "price": "7.00"}]
     assert {"suppliers", "tax", "price_lists"} <= set(result["cleared"])
+
+
+def test_m489_an_empty_old_tax_sheet_is_left_as_it_was_when_the_row_is_reused(erp):
+    """M-489: a sheet with nothing filled in (only the old empty keys of the 12 fields that left)
+    stays as it was, as before: no new version only because the keys are there."""
+    from app.erp_local import product_tax
+
+    scene(erp)
+    old_row(erp, "demo.fone.us", "800")
+    vazio = {"origin": None, "ncm": "", **dict.fromkeys(product_tax.REMOVED_FIELDS, "")}
+    with erp.connection() as db:
+        db.execute("INSERT INTO product_tax VALUES ('demo.fone.us',3,?,'x')", (json.dumps(vazio),))
+    data = {
+        "copies": [
+            {
+                "origem": "demo.fone",
+                "codigo": "demo.fone.us",
+                "estado": "pronta",
+                "codigos": [reused("simples", "demo.fone.us", "demo.fone", 900, 800)],
+            }
+        ],
+        "products": [row("900", "demo.fone.us")],
+        "components": [],
+    }
+    assert service_loop.copy_follow(erp, {}, reader=Reader(data), clock=Clock())["reused"] == 1
+    with erp.connection() as db:
+        version = db.execute("SELECT version FROM product_tax WHERE sku='demo.fone.us'")
+        assert version.fetchone()[0] == 3
+        result = json.loads(
+            db.execute(
+                "SELECT result FROM events WHERE operation_key='copy-follow-v1:reuse:900'"
+            ).fetchone()[0]
+        )
+    assert "tax" not in result["cleared"]
 
 
 def test_without_a_category_on_the_origin_the_reused_row_drops_the_old_one_once(erp):

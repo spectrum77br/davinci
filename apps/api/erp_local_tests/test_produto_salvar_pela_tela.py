@@ -215,6 +215,8 @@ def test_salvar_so_o_nome_devolve_o_resto_do_produto_como_veio(tmp_path, monkeyp
             assert key not in payload["data"], key
         # O que tinha antes continua lá (os dados das abas que saíram também).
         assert before["tax"]["data"]["ncm"] == "85171231" and before["tax"]["version"] == 1
+        # M-489: o CEST e os outros 11 mandados no fiscal não foram gravados nem voltam.
+        assert before["tax"]["data"] == {"origin": "1", "ncm": "85171231"}
         assert before["suppliers"]["rows"][0]["code"] == "F-1"
         assert before["images"]["rows"][0]["alt"] == "Frente"
         assert before["category"]["id"] and before["price"] == "199.9000"

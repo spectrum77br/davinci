@@ -316,7 +316,9 @@ def _reuse(erp, db, key, p):
         )
         cleared.append("suppliers")
     tax = db.execute("SELECT version,data FROM product_tax WHERE sku=?", (sku,)).fetchone()
-    if tax and json.loads(tax["data"] or "{}") != product_tax.empty():
+    # M-489: a sheet with anything filled in is emptied, as before (also the 12 fields that left
+    # the product, kept in the history); one with all empty stays, with or without their keys.
+    if tax and any(v not in (None, "") for v in json.loads(tax["data"] or "{}").values()):
         version = tax["version"] + 1
         db.execute(
             "UPDATE product_tax SET version=?,data=?,updated_at=? WHERE sku=?",
