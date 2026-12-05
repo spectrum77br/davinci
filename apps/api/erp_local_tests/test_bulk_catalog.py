@@ -264,10 +264,11 @@ def test_the_manual_register_load_keeps_a_category_chosen_here(erp):
             {"sku": "demo.aparelho", "tipo": "P", "min_stock": 0, "categoria_nome": "Mala"},
         ],
     )
-    assert report["category_kept"] == 1 and report["updated"] == 2
+    # M-488 (05/12/2026): the minimum stock no longer loads, so demo.fone has nothing to load.
+    assert report["category_kept"] == 1 and report["updated"] == 1
     products = {p["sku"]: p for p in erp.snapshot()["products"]}
     assert category_of(erp, "demo.fone") == "Celular"
-    assert products["demo.fone"]["details"]["stock_min"] == "4.000"  # the rest still loads
+    assert "stock_min" not in products["demo.fone"]["details"]
     assert category_of(erp, "demo.aparelho") == "Mala"
     with erp.connection() as db:
         assert category_set_here(db, "demo.fone") is True
@@ -282,7 +283,7 @@ def test_the_bling_read_keeps_a_category_chosen_here(erp):
     report = apply_bling_read(erp, [*rows, bling_row(1002)])
     assert report["updated"] == 1 and report["category_kept"] == 1
     product = next(p for p in erp.snapshot()["products"] if p["sku"] == "demo.fone")
-    assert product["details"]["brand"] == "Marca Real"
+    assert product["details"]["gtin"] == "4006381333931"  # the rest still loads
     assert category_of(erp, "demo.fone") == "Celular"
 
 

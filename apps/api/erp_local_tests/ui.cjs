@@ -396,6 +396,9 @@ test('top menu opens navigation without executing business commands',async()=>{
 // M-111: Estrutura só no produto composto; M-110: das dobras de Características não sobra nenhuma;
 // M-112: o alto em Nome | Cor | Formato | Código | Situação, CERTIFICADO + DIMENSÕES e VENDA.
 const fullDetails={version:4,unit:'UN',gtin:'7908855913168',gtin_tax:'7908855913175',status:'active',description:'Texto antigo',brand:'Uranyx',location:'A1-03',weight_kg:'0.500',height_cm:'5.000',width_cm:'9.000',length_cm:'17.000',condition:'new',production:'third_party',expiry_date:'2027-01-31',free_shipping:true,net_weight_kg:'0.400',gross_weight_kg:'0.450',volumes:2,items_per_box:'10.000',dimension_unit:'mm',department:'adultoU',dun:[{code:'17891234567892',quantity:'12'}],short_description_html:'<p>Curta</p>',complementary_html:'<p>Texto antigo</p>',external_link:'https://exemplo.com/p',video_url:'https://exemplo.com/v',notes:'Nota',tags:['Azul'],stock_min:'1.000',stock_max:'9.000',crossdocking:3,voltage:'bivolt'};
+// M-488: os 23 campos que saíram do produto. O fullDetails acima ainda os traz (como um dado antigo):
+// a ficha não os mostra nem os reenvia no Salvar.
+const M488_FORA=['brand','description','complementary_html','notes','free_shipping','expiry_date','department','location','crossdocking','external_link','video_url','dun','tags','weight_kg','voltage','condition','production','volumes','items_per_box','dimension_unit','net_weight_kg','stock_min','stock_max'];
 const fullProduct=(extra={})=>({sku:'dg053.sp',name:'A17 Preto',kind:'simple',components:[],balances:[],price:'199.9000',cost_price:'80.0000',details:{...fullDetails},
  tax:{version:3,data:{origin:'1',ncm:'85171231',cest:'2106400',item_type:'00'}},suppliers:{version:2,rows:[{contact_id:'S1',description:'Fornecedor',code:'F-1',purchase_price:'70',cost_price:'75',warranty_months:12,is_default:true}]},
  images:{version:5,rows:[{id:'img-1',url:'/api/erp-local/catalog/images/img-1',filename:'a.png',width:8,height:6,alt:'Frente'}]},category:{version:1,id:'c1',path:[{name:'Malas'}]},
@@ -473,8 +476,10 @@ test('M-70: saving from the clean screen sends back every hidden field exactly a
   const expected={...fullDetails,name:'A17 Preto 2'};
   // M-109/M-110: o que saiu da tela (Estoque, DUN, complementar, links, observações, tags) não vai:
   // chave ausente = o servidor mantém o guardado. O custo só vai quando mexido no Custo (R$).
-  for(const k of ['version','description','weight_kg','stock_min','stock_max','crossdocking','location','dun','complementary_html','external_link','video_url','notes','tags'])delete expected[k];
+  // M-488: e os 23 campos que saíram do produto também não vão mais.
+  for(const k of ['version',...M488_FORA])delete expected[k];
   assert.deepEqual(sent.data,expected);
+  for(const k of M488_FORA)assert.equal(k in sent.data,false,k);
   assert.ok(!('price' in sent.data)&&!('description' in sent.data)&&!('weight_kg' in sent.data)&&!('cost_price' in sent.data));
   // Mudanças na tela vão; o resto continua igual ao carregado.
   requests.length=0;d.querySelector('[data-edit-product]').click();
@@ -582,7 +587,9 @@ test('M-72: the third row edits the stored measures in cm and keeps the untouche
   await ticks();
   const data=requests[0].payload.data;
   assert.equal(data.length_cm,'18.5');assert.equal(data.gross_weight_kg,null);
-  assert.equal(data.width_cm,'9.000');assert.equal(data.height_cm,'5.000');assert.equal(data.net_weight_kg,'0.400');assert.equal(data.dimension_unit,'mm');
+  assert.equal(data.width_cm,'9.000');assert.equal(data.height_cm,'5.000');
+  // M-488: Peso líquido e unidade das medidas saíram do produto: o Salvar não os reenvia.
+  assert.equal('net_weight_kg' in data,false);assert.equal('dimension_unit' in data,false);
   // Modo Consulta: os campos ficam travados como o resto do cadastro.
   const ro=await setup({products:[fullProduct()],consulta:{active:true}});ro.dom.window.HTMLElement.prototype.scrollIntoView=()=>{};
   ro.document.querySelector('nav [data-page=products]').click();ro.document.querySelector('[data-edit-product]').click();
@@ -804,8 +811,8 @@ test('M-74/M-122: typing the DUIMP saves through the DaVinci API, blank goes bac
   fecharCadastro(e.document,{mexe:true});await ticks();
   assert.deepEqual(e.requests.map(r=>r.kind),['product.update']);
   for(const k of ['margem_min','duimp_padrao','condicao','condicao_ids','condicao_especial','p2_condicao_de'])assert.equal(k in e.requests[0].payload.data,false,k);
-  // O condition do Bling (novo/usado) volta como foi carregado: a Condição da M-122 não é ele.
-  assert.equal(e.requests[0].payload.data.condition,'new');
+  // M-488: o condition do Bling (novo/usado) saiu do produto e não vai mais; a Condição da M-122 não é ele.
+  assert.equal('condition' in e.requests[0].payload.data,false);
 });
 
 test('M-74: works in modo Consulta, the non-admin sees them locked and without the DaVinci they stay empty',async()=>{
@@ -1645,7 +1652,7 @@ test('M-201: a product that still has two conditions (from before) shows both; u
   assert.equal(t.caixa('condicao').textContent,'Novo');
 });
 
-test('M-122: the condition is by the code without the tag, a kit keeps its own; who is not admin sees it locked; without the DaVinci locked "—"; Salvar produto never sends it and the Bling condition goes back as loaded',async()=>{
+test('M-122: the condition is by the code without the tag, a kit keeps its own; who is not admin sees it locked; without the DaVinci locked "—"; Salvar produto never sends it nor the old Bling condition (M-488)',async()=>{
   // O DaVinci guarda pela base (dg115): o dg115.sp pede o dele e recebe as mesmas condições, em A–Z.
   const sp=await menusEditor(dg115({sku:'dg115.sp'}),{rules:regrasDg115({sku:'dg115.sp',condicao_ids:['K-AV','K-SA'],condicao_nomes:['Avulso','Salvado']}),condicoes:condicoesM122});
   assert.equal(sp.mine('/api/produto-regras/')[0].path,'/api/produto-regras/dg115.sp');
@@ -1655,7 +1662,7 @@ test('M-122: the condition is by the code without the tag, a kit keeps its own; 
   fecharCadastro(sp.document,{mexe:true});await ticks();
   assert.deepEqual(sp.requests.map(r=>r.kind),['product.update']);
   for(const k of ['condicao','condicao_ids','condicao_nomes','condicao_marcar','margem_min'])assert.equal(k in sp.requests[0].payload.data,false,k);
-  assert.equal(sp.requests[0].payload.data.condition,'new','o condition do Bling volta como foi carregado');
+  assert.equal('condition' in sp.requests[0].payload.data,false,'M-488: o condition do Bling saiu do produto e não vai mais');
   // O kit marca pelo código dele (o DaVinci guarda em dg115+a001).
   const k=await menusEditor(dg115({sku:'dg115.ci+a001.ci',kind:'kit',structure:{version:1,mode:'virtual',components:[{sku:'dg115.ci',quantity:'1'}],expanded:[]}}),{rules:regrasDg115({sku:'dg115.ci+a001.ci',sku_base:'dg115+a001'}),condicoes:condicoesM122});
   await k.abrir('condicao');await k.marcar('condicao','Novo');
@@ -4658,10 +4665,10 @@ test('M-110: Características keeps only MARKETING; DUN, price lists, complement
  assert.equal(d.querySelector('[data-rich-editor=short_description_html] [data-rich-body] img'),null);
  fecharCadastro(d,{mexe:true});await ticks();
  const sent=requests[0];assert.equal(sent.kind,'product.update');const data=sent.payload.data;
- for(const k of ['dun','tags','notes','external_link','video_url','complementary_html','description','stock_min','stock_max','crossdocking','location'])assert.equal(k in data,false,k);
+ // M-488: nenhum dos 23 campos que saíram do produto vai (condição, produção, frete grátis, unidade…).
+ for(const k of M488_FORA)assert.equal(k in data,false,k);
  assert.equal(data.short_description_html,'<p>Curta </p>');
- assert.equal(data.width_cm,'30.000');assert.equal(data.height_cm,null);assert.equal(data.length_cm,null);assert.equal(data.dimension_unit,'m');assert.equal('weight_kg' in data,false);
- assert.equal(data.condition,'unspecified');assert.equal(data.production,'');assert.equal(data.free_shipping,null);
+ assert.equal(data.width_cm,'30.000');assert.equal(data.height_cm,null);assert.equal(data.length_cm,null);
  assert.equal('category' in sent.payload,false);
 });
 
@@ -10090,7 +10097,7 @@ test('service forms show only Envio and Especificações and keep values, and de
  d.querySelector('[data-edit-product="a.ativo"]').click();
  assert.equal(d.querySelector('[name=product_type]'),null);
  fecharCadastro(d,{mexe:true});await ticks();
- assert.equal('type' in requests[0].payload,false);assert.equal(requests[0].payload.data.brand,'Sorriso');
+ assert.equal('type' in requests[0].payload,false);assert.equal('brand' in requests[0].payload.data,false,'M-488: a marca saiu do produto');
  // M-30: "Excluídos" saiu da Situação; o excluído nunca aparece na lista.
  assert.equal(d.querySelector('[data-product-select="e.del"]'),null);assert.equal(d.querySelector('[data-product-restore]'),null);
 });

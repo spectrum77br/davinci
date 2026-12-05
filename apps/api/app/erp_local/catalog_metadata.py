@@ -56,12 +56,9 @@ def apply_mirror(erp, rows):
         if current["version"]:
             report["already_edited"] += 1
             continue
-        minimum = Decimal(str(row.get("min_stock") or 0))
-        payload = {
-            "sku": sku,
-            "version": 0,
-            "data": {"stock_min": str(minimum)} if minimum > 0 else {},
-        }
+        # M-488 (05/12/2026): the mirror's min_stock is no longer stored (stock_min left the
+        # product); only the type and the category come from here.
+        payload = {"sku": sku, "version": 0, "data": {}}
         if row.get("tipo") == "S" and exists["kind"] == "simple":
             payload["type"] = "service"
         name = (row.get("categoria_nome") or "").strip()
@@ -72,7 +69,7 @@ def apply_mirror(erp, rows):
             if name:
                 category_id = _category_id(erp, name, STOP + "category:" + name)
                 payload["category"] = {"version": category["version"], "category_id": category_id}
-            if not (payload["data"] or "type" in payload or "category" in payload):
+            if not ("type" in payload or "category" in payload):
                 continue
             result = erp.command(STOP + sku, "product.update", payload)
         except ERPError as error:
@@ -127,6 +124,8 @@ def _to_cm(value, unit):
 
 
 def _details_from(raw, skipped):
+    """M-488 (05/12/2026): only what the product still has (unit, GTINs, gross weight, the
+    dimensions in cm and the short description); the 23 fields that left it are not stored."""
     data = {}
 
     def attempt(field, check, value):
@@ -138,14 +137,9 @@ def _details_from(raw, skipped):
             skipped.append(field)
 
     attempt("unit", lambda v: str(v).strip().upper()[:6], raw.get("unidade"))
-    attempt("brand", lambda v: str(v).strip()[:100], raw.get("marca"))
     attempt("gtin", product_details.gtin, raw.get("gtin"))
     attempt("gtin_tax", product_details.gtin, raw.get("gtinEmbalagem"))
-    attempt("net_weight_kg", _positive, raw.get("pesoLiquido"))
     attempt("gross_weight_kg", _positive, raw.get("pesoBruto"))
-    attempt("items_per_box", _positive, raw.get("itensPorCaixa"))
-    if raw.get("volumes"):
-        attempt("volumes", int, raw["volumes"])
     dimensions = raw.get("dimensoes") or {}
     unit = dimensions.get("unidadeMedida")
     for source, target in [
@@ -154,34 +148,7 @@ def _details_from(raw, skipped):
         ("profundidade", "length_cm"),
     ]:
         attempt(target, lambda v, u=unit: _to_cm(v, u), dimensions.get(source))
-    if any(dimensions.get(k) for k in ["largura", "altura", "profundidade"]):
-        data["dimension_unit"] = {0: "m", 1: "cm", 2: "mm"}.get(unit, "cm")
-    if raw.get("tipoProducao") in {"P", "T"}:
-        data["production"] = "own" if raw["tipoProducao"] == "P" else "third_party"
-    condition = {0: "unspecified", 1: "new", 2: "used", 3: "refurbished"}.get(raw.get("condicao"))
-    if condition:
-        data["condition"] = condition
-    if isinstance(raw.get("freteGratis"), bool):
-        data["free_shipping"] = raw["freteGratis"]
-    if raw.get("dataValidade") and not str(raw["dataValidade"]).startswith("0000"):
-        attempt("expiry_date", product_details._expiry, raw["dataValidade"])
-    if raw.get("departamento") in product_details.DEPARTMENTS:
-        data["department"] = raw["departamento"]
     attempt("short_description_html", rich_text.clean, raw.get("descricaoCurta"))
-    attempt("complementary_html", rich_text.clean, raw.get("descricaoComplementar"))
-    attempt("external_link", lambda v: product_details._link(v, "o link"), raw.get("linkExterno"))
-    attempt("video_url", lambda v: product_details._link(v, "o vídeo"), raw.get("video_url"))
-    attempt("notes", lambda v: str(v).strip()[:5000], raw.get("observacoes"))
-    stock = raw.get("estoque") or {}
-    attempt("location", lambda v: str(v).strip()[:120], stock.get("localizacao"))
-    attempt("stock_min", _positive, stock.get("minimo"))
-    attempt("stock_max", _positive, stock.get("maximo"))
-    if stock.get("crossdocking"):
-        attempt("crossdocking", int, stock["crossdocking"])
-    minimum, maximum = data.get("stock_min"), data.get("stock_max")
-    if minimum and maximum and Decimal(maximum) < Decimal(minimum):
-        del data["stock_max"]
-        skipped.append("stock_max")
     return {k: v for k, v in data.items() if v is not None}
 
 

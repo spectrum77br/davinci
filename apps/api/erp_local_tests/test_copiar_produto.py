@@ -251,7 +251,17 @@ def old_row(erp, sku, source, *, kind="simple", parts=None, gtin="7908000000001"
         db.execute("INSERT INTO product_pricing VALUES (?,?,?)", (sku, "5.00", "3.0000"))
         current = product_details.details(db, sku)
         data = {k: v for k, v in current.items() if k != "version"}
-        old = {**data, "status": "inactive", "gtin": gtin, "weight_kg": "0.5", "brand": "Velha"}
+        old = {
+            **data,
+            "status": "inactive",
+            "gtin": gtin,
+            "gross_weight_kg": "0.5",
+            "short_description_html": "<p>Velha</p>",
+            # M-488: a row stored before the 23 fields left the product, not cleaned yet.
+            "brand": "Velha",
+            "dimension_unit": "m",
+            "net_weight_kg": "0.4",
+        }
         product_details.store(erp, db, "old-details", sku, current, old)
         db.execute(
             "INSERT INTO product_images VALUES (?,?,?,?)",
@@ -335,12 +345,16 @@ def test_the_old_excluded_row_becomes_the_copy_once(erp):
         )
     assert name == "Produto demo.fone.us" and pricing == ("99.90", "20.0000")
     # No old EAN, measures or sheet; active; the old versions stay in the history.
-    assert (details["status"], details["gtin"], details["weight_kg"], details["brand"]) == (
-        "active",
-        "",
-        None,
-        "",
-    )
+    assert (
+        details["status"],
+        details["gtin"],
+        details["gross_weight_kg"],
+        details["short_description_html"],
+    ) == ("active", "", None, "")
+    # M-488: nor the removed fields the old sheet still had (they stay only in the history).
+    with erp.connection() as db:
+        stored = db.execute("SELECT data FROM product_details WHERE sku='demo.fone.us'").fetchone()
+    assert not set(json.loads(stored[0])) & product_details.REMOVED_FIELDS
     assert history >= 2 and images == (2, "[]")
     assert category_of(erp, "demo.fone.us")["id"] == ids["Fones"]
     # The movements stay; the mirror sets the stock to the new product's (0) as a movement.

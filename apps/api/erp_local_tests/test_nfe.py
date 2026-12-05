@@ -848,3 +848,22 @@ def test_order_transport_and_intermediary_reach_the_note():
     assert "<pesoB>1.500</pesoB>" in xml and "<xNome>Transp X</xNome>" in xml
     assert "<indIntermed>1</indIntermed>" in xml
     assert "<infIntermed><CNPJ>03007331000141</CNPJ><idCadIntTran>VENDEDOR-1</idCadIntTran>" in xml
+
+
+def test_m488_the_note_uses_the_gross_weight_in_both_weights_old_or_new_copy():
+    """M-488 (05/12/2026): o peso líquido saiu do produto; a nota leva o peso bruto (o Peso (kg)
+    Real) no líquido e no bruto. Vale para o pedido antigo (cópia com net_weight_kg) e o novo."""
+    antigo = spec_for("4")
+    assert antigo["transport"]["net_weight"] == antigo["transport"]["gross_weight"]
+    assert antigo["transport"]["gross_weight"] == Decimal("4.500")  # 1,5 kg × 3 unidades
+    copias = order_data()["product_snapshots"]
+    for copia in copias.values():
+        del copia["net_weight_kg"]
+    novo = spec_for("4", product_snapshots=copias)
+    assert novo["transport"] == antigo["transport"]
+    xml = nfe_xml.build(novo)["xml"]
+    assert "<pesoL>4.500</pesoL>" in xml and "<pesoB>4.500</pesoB>" in xml
+    # Sem o peso bruto num item, a nota fica sem peso (como antes, sem inventar).
+    del copias["b"]["gross_weight_kg"]
+    sem = spec_for("4", product_snapshots=copias)
+    assert sem["transport"]["net_weight"] is None and sem["transport"]["gross_weight"] is None

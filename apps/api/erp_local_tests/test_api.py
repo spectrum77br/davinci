@@ -1,3 +1,6 @@
+import csv
+import io
+import json
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
@@ -403,9 +406,6 @@ def test_screen_state_sends_light_products_and_the_editor_asks_for_the_whole_one
             "version",
             "status",
             "gtin",
-            "tags",
-            "brand",
-            "stock_min",
             "unit",
             "length_cm",
             "width_cm",
@@ -422,6 +422,73 @@ def test_screen_state_sends_light_products_and_the_editor_asks_for_the_whole_one
         assert {k: product["details"][k] for k in dims} == {k: full["details"][k] for k in dims}
         assert product["details"]["length_cm"] == full["details"]["length_cm"] == "20.000"
         assert c.get("/api/erp-local/products/nao.existe/full").status_code == 404
+
+
+def test_m488_full_product_state_and_csv_come_without_the_removed_fields(tmp_path):
+    """(b) GET (state and /full) and the products CSV without the 23 fields that left the
+    product, also for a row stored before M-488; the columns that stay keep their names."""
+    from test_core import run
+
+    from app.erp_local import product_details
+    from app.erp_local.core import dumps
+
+    with client(tmp_path) as c:
+        erp = c.app.state.erp
+        run(erp, "demo.seed", {})
+        run(
+            erp,
+            "product.update",
+            {
+                "sku": "demo.aparelho",
+                "version": 0,
+                "data": {"name": "Aparelho", "unit": "UN", "gtin": "4006381333931"},
+                "tax": {"version": 0, "data": {"ncm": "85171300"}, "reason": "teste"},
+            },
+        )
+        with erp.connection() as db:
+            stored = db.execute("SELECT data FROM product_details WHERE sku='demo.aparelho'")
+            old = {
+                **json.loads(stored.fetchone()[0]),
+                "brand": "Marca",
+                "net_weight_kg": "0.400",
+                "gross_weight_kg": "0.450",
+                "tags": ["Azul"],
+                "stock_min": "2.000",
+                "dimension_unit": "mm",
+            }
+            db.execute("UPDATE product_details SET data=? WHERE sku='demo.aparelho'", (dumps(old),))
+        full = c.get("/api/erp-local/products/demo.aparelho/full").json()
+        assert set(full["details"]) == {"version", *product_details.DETAIL_FIELDS}
+        state = c.get("/api/erp-local/state").json()
+        light = next(p for p in state["products"] if p["sku"] == "demo.aparelho")
+        assert not set(light["details"]) & product_details.REMOVED_FIELDS
+        answer = c.get("/api/erp-local/products.csv")
+        assert answer.status_code == 200
+        rows = list(csv.reader(io.StringIO(answer.content.decode("utf-8-sig")), delimiter=";"))
+        assert rows[0] == [
+            "Código",
+            "Descrição",
+            "Tipo",
+            "Situação",
+            "Unidade",
+            "Preço próprio",
+            "Custo inicial",
+            "GTIN",
+            "GTIN tributário",
+            "Peso bruto",
+            "Largura cm",
+            "Altura cm",
+            "Profundidade cm",
+            "Categoria",
+            "NCM",
+            "CEST",
+            "Origem",
+        ]
+        line = dict(zip(rows[0], next(r for r in rows[1:] if r[0] == "demo.aparelho"), strict=True))
+        assert line["Descrição"] == "Aparelho" and line["Situação"] == "active"
+        assert line["GTIN"] == "4006381333931" and line["Peso bruto"] == "0.450"
+        assert line["NCM"] == "85171300" and line["Unidade"] == "UN"
+        assert all(len(r) == len(rows[0]) for r in rows)
 
 
 def test_consulta_state_skips_the_hidden_events_page(tmp_path, monkeypatch):

@@ -212,6 +212,67 @@ async def test_csv_pela_rede_interna_como_pessoa_comum_e_erro_para():
             await carga.buscar_csv_do_erp(httpx.MockTransport(resposta))
 
 
+def _csv_do_erp_de_verdade(tmp_path: Path) -> str:
+    """M-488: o CSV que o ERP de hoje exporta (GET /api/erp-local/products.csv, sem as colunas dos
+    23 campos que saíram do produto), com os mesmos produtos do CSV_ERP. SQLite temporário, sem
+    rede."""
+    from fastapi.testclient import TestClient
+
+    from app.erp_local import product_details
+    from app.erp_local.api import create_app
+
+    app = create_app(tmp_path / "erp_m488.sqlite3")
+    erp = app.state.erp
+    linhas = [linha.split(";") for linha in CSV_ERP.lstrip("\ufeff").splitlines()[1:]]
+    # Os simples primeiro; o kit depois das peças.
+    for sku, nome, tipo, _situacao_erp, _ncm, _cest in sorted(linhas, key=lambda r: r[2] == "kit"):
+        pedido = {"sku": sku, "name": nome, "kind": tipo}
+        if tipo == "kit":
+            pedido["components"] = [{"sku": peca, "quantity": "1"} for peca in sku.split("+")]
+        erp.command(f"m488-{sku}", "product.create", pedido)
+    for sku, _nome, _tipo, situacao, ncm, _cest in linhas:
+        if ncm or situacao == "inactive":
+            pedido = {
+                "sku": sku,
+                "version": 0,
+                "data": {"status": "inactive"} if situacao == "inactive" else {},
+            }
+            if ncm:
+                pedido["tax"] = {"version": 0, "data": {"ncm": ncm}, "reason": "teste M-488"}
+            erp.command(f"m488-fiscal-{sku}", "product.update", pedido)
+        if situacao == "deleted":
+            with erp.connection() as banco:
+                versao = product_details.details(banco, sku)["version"]
+            erp.command(
+                f"m488-apaga-{sku}", "product.delete", {"items": [{"sku": sku, "version": versao}]}
+            )
+    resposta = TestClient(app, base_url="http://127.0.0.1:8765").get("/api/erp-local/products.csv")
+    assert resposta.status_code == 200
+    return resposta.content.decode("utf-8")
+
+
+async def test_m488_a_carga_le_o_csv_novo_do_erp_so_conferindo(cena, db: AsyncSession, tmp_path):
+    """(d) da M-488: a carga do NCM lê o CSV novo do ERP (sem Marca, Tags, Peso líquido…) pelo nome
+    da coluna e chega ao mesmo plano do CSV de antes. Só conferir: nada gravado."""
+    novo = _csv_do_erp_de_verdade(tmp_path)
+    cabecalho = novo.lstrip("\ufeff").splitlines()[0].split(";")
+    assert {"Código", "Descrição", "Situação", "NCM"} <= set(cabecalho)
+    assert not {"Marca", "Tags", "Peso líquido", "Estoque mínimo", "DUN"} & set(cabecalho)
+    cadastro = carga.ler_csv(novo)
+    assert cadastro.por_sku == cena.cadastro.por_sku
+    regras_antes, importacao_antes = await _regras(db), await _importacao(db)
+    de_antes = await carga.rodar(
+        db, gravar_agora=False, cadastro=cena.cadastro, saida=tmp_path / "antes.xlsx"
+    )
+    de_agora = await carga.rodar(
+        db, gravar_agora=False, cadastro=cadastro, saida=tmp_path / "agora.xlsx"
+    )
+    assert (de_agora.ncm, de_agora.duimp) == (de_antes.ncm, de_antes.duimp)
+    assert _planilha(tmp_path / "agora.xlsx")[1] == _planilha(tmp_path / "antes.xlsx")[1]
+    assert await _regras(db) == regras_antes
+    assert await _importacao(db) == importacao_antes
+
+
 # ================================================================ CONFERIR
 
 

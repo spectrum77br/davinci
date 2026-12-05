@@ -108,6 +108,8 @@ def test_catalog_reads_through_the_real_client(erp, client, bling):
             },
         },
     )
+    # M-488 (05/12/2026): brand, dimension_unit, stock_min and condition left the product (sent,
+    # accepted and not stored); the answer is the one of a product with them empty.
     pages = go(client.list_products_page(pagina=1, limite=2))
     assert len(pages) == 2 and all(p["id"] > FIRST_OWN_ID for p in pages)
     found = go(client.find_active_product_by_sku("demo.aparelho"))
@@ -116,15 +118,16 @@ def test_catalog_reads_through_the_real_client(erp, client, bling):
     assert go(client.product_exists_by_sku("nao.existe")) is False
     assert go(client.cost_by_skus({"demo.aparelho"})) == {"demo.aparelho": 40.0}
     detail = go(client.get_product(found["id"]))
-    assert detail["codigo"] == "demo.aparelho" and detail["marca"] == "Marca"
+    assert detail["codigo"] == "demo.aparelho" and detail["marca"] == ""
     assert detail["gtin"] == "4006381333931" and detail["pesoBruto"] == 1.5
+    assert detail["pesoLiquido"] == 1.5  # the net weight is the gross one
     assert detail["dimensoes"] == {
-        "largura": 0.3,
+        "largura": 30.0,
         "altura": 0.0,
         "profundidade": 0.0,
-        "unidadeMedida": 0,
+        "unidadeMedida": 1,
     }
-    assert detail["condicao"] == 1 and detail["estoque"]["minimo"] == 2.0
+    assert detail["condicao"] == 0 and detail["estoque"]["minimo"] == 0.0
     parsed = bling.parse_bling_product(detail)
     assert parsed["sku"] == "demo.aparelho" and parsed["price"] == 99.5
     assert parsed["stock"] == 8 and parsed["situacao"] == "A" and parsed["formato"] == "S"
@@ -134,6 +137,134 @@ def test_catalog_reads_through_the_real_client(erp, client, bling):
         next(p for p in erp.snapshot()["products"] if p["sku"] == "demo.aparelho")["price"]
         == "120.0000"
     )
+
+
+# M-488 (05/12/2026): what GET /produtos/{id} answered for a product with each removed field empty.
+EMPTY_ANSWER = {
+    "volumes": 0,
+    "itensPorCaixa": 0.0,
+    "tipoProducao": "P",
+    "condicao": 0,
+    "freteGratis": False,
+    "marca": "",
+    "descricaoComplementar": "",
+    "linkExterno": "",
+    "observacoes": "",
+    "dataValidade": "0000-00-00",
+    "departamento": "",
+}
+EMPTY_STOCK = {"minimo": 0.0, "maximo": 0.0, "crossdocking": 0, "localizacao": ""}
+OLD_BLING_BODY = {
+    "marca": "Marca",
+    "pesoLiquido": 0.4,
+    "volumes": 2,
+    "itensPorCaixa": 10,
+    "tipoProducao": "T",
+    "condicao": 1,
+    "freteGratis": True,
+    "descricaoComplementar": "<p>Complementar</p>",
+    "linkExterno": "https://exemplo.test/p",
+    "observacoes": "Nota",
+    "dataValidade": "2027-01-31",
+    "departamento": "adultoU",
+    "estoque": {"minimo": 2, "maximo": 9, "crossdocking": 3, "localizacao": "A1"},
+    "dimensoes": {"largura": 0.3, "altura": 0.05, "profundidade": 0.17, "unidadeMedida": 0},
+    "midia": {"video": {"url": "https://exemplo.test/v"}},
+}
+
+
+def test_m488_removed_fields_answer_as_empty_never_500_and_old_bodies_are_accepted(
+    erp, monkeypatch
+):
+    """(c) The translator reads, creates and changes products with the old fields in the body
+    without a 500; a product not cleaned yet (old row with the 23 fields) answers as empty; the
+    net weight is the gross one and the dimensions are in cm."""
+    with erp.connection() as db:
+        db.execute(
+            "INSERT INTO product_details VALUES (?,?,?,?)",
+            (
+                "demo.aparelho",
+                1,
+                dumps(
+                    {
+                        "unit": "UN",
+                        "gtin": "",
+                        "gtin_tax": "",
+                        "status": "active",
+                        "height_cm": "5.000",
+                        "width_cm": "9.000",
+                        "length_cm": "17.000",
+                        "gross_weight_kg": "0.450",
+                        "short_description_html": "",
+                        "brand": "Marca",
+                        "net_weight_kg": "0.400",
+                        "volumes": 2,
+                        "items_per_box": "10.000",
+                        "production": "third_party",
+                        "condition": "new",
+                        "free_shipping": True,
+                        "complementary_html": "<p>Complementar</p>",
+                        "description": "Complementar",
+                        "external_link": "https://exemplo.test/p",
+                        "notes": "Nota",
+                        "expiry_date": "2027-01-31",
+                        "department": "adultoU",
+                        "stock_min": "2.000",
+                        "stock_max": "9.000",
+                        "crossdocking": 3,
+                        "location": "A1",
+                        "dimension_unit": "mm",
+                        "video_url": "https://exemplo.test/v",
+                        "dun": [],
+                        "tags": ["Azul"],
+                        "weight_kg": "0.500",
+                        "voltage": "bivolt",
+                    }
+                ),
+                "2026-11-05T00:00:00Z",
+            ),
+        )
+    app = create_app(erp.database)
+    http = TestClient(app, base_url="http://127.0.0.1:8765", raise_server_exceptions=False)
+    monkeypatch.setenv(TOKEN_ENV, TOKEN)
+    headers = {"Authorization": "Bearer " + TOKEN}
+    listed = http.get("/api/erp-local/bling/v3/produtos", headers=headers).json()["data"]
+    part = next(p["id"] for p in listed if p["codigo"] == "demo.aparelho")
+    answer = http.get(f"/api/erp-local/bling/v3/produtos/{part}", headers=headers)
+    assert answer.status_code == 200
+    detail = answer.json()["data"]
+    assert {k: detail[k] for k in EMPTY_ANSWER} == EMPTY_ANSWER
+    assert {k: detail["estoque"][k] for k in EMPTY_STOCK} == EMPTY_STOCK
+    assert detail["pesoBruto"] == detail["pesoLiquido"] == 0.45
+    assert detail["dimensoes"] == {
+        "largura": 9.0,
+        "altura": 5.0,
+        "profundidade": 17.0,
+        "unidadeMedida": 1,
+    }
+    assert detail["midia"]["video"] == {"url": ""}
+    created = http.post(
+        "/api/erp-local/bling/v3/produtos",
+        json={"codigo": "novo.m488", "nome": "Novo", "preco": 10, **OLD_BLING_BODY},
+        headers=headers,
+    )
+    assert created.status_code == 201, created.text
+    new_id = created.json()["data"]["id"]
+    changed = http.patch(
+        f"/api/erp-local/bling/v3/produtos/{new_id}/precos",
+        json={"preco": 12, **OLD_BLING_BODY},
+        headers=headers,
+    )
+    assert changed.status_code == 200, changed.text
+    again = http.get(f"/api/erp-local/bling/v3/produtos/{new_id}", headers=headers)
+    assert again.status_code == 200
+    new = again.json()["data"]
+    assert {k: new[k] for k in EMPTY_ANSWER} == EMPTY_ANSWER
+    assert {k: new["estoque"][k] for k in EMPTY_STOCK} == EMPTY_STOCK
+    assert new["pesoLiquido"] == new["pesoBruto"] == 0.0 and new["preco"] == 12.0
+    assert new["dimensoes"]["unidadeMedida"] == 1
+    product = next(p for p in erp.snapshot()["products"] if p["sku"] == "novo.m488")
+    assert product["details"]["version"] == 1  # the price change, nothing else stored
 
 
 def test_origin_ids_are_kept_so_davinci_rows_stay_valid(erp, client):

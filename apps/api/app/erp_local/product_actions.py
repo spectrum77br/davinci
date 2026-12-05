@@ -123,20 +123,16 @@ def _structure_replace(erp, db, key, p):
 
 
 def _batch(erp, db, key, p):
+    # M-488: "incluir tags" (details.tags) left with the field; an old call's add_tags is ignored.
     if set(p) - {"items", "status", "add_tags"} or not {"status", "add_tags"} & set(p):
         raise ERPError("product_batch", "Escolha a alteração dos produtos selecionados.")
     results = []
     for sku, version in _selected(erp, db, p.get("items")):
-        data = {}
         if "status" in p:
-            data["status"] = p["status"]
-        if "add_tags" in p:
-            if not isinstance(p["add_tags"], list) or not p["add_tags"]:
-                raise ERPError("product_tags", "Informe as tags a incluir.")
-            data["tags"] = product_details.details(db, sku)["tags"] + p["add_tags"]
-        results.append(
-            product_details.apply(erp, db, key, {"sku": sku, "version": version, "data": data})
-        )
+            data = {"status": p["status"]}
+            results.append(
+                product_details.apply(erp, db, key, {"sku": sku, "version": version, "data": data})
+            )
     return {"updated": len(results), "external_writes": False}
 
 
@@ -337,11 +333,7 @@ def _clone(erp, db, key, p, components=None):
         )
     original = product_details.details(db, sku)
     # Codes identify one item; a clone must not make the barcode reader ambiguous.
-    data = {
-        k: v
-        for k, v in original.items()
-        if k not in {"version", "status", "gtin", "gtin_tax", "dun", "weight_kg"}
-    }
+    data = {k: v for k, v in original.items() if k not in {"version", "status", "gtin", "gtin_tax"}}
     product_details.apply(
         erp, db, key, {"sku": new_sku, "version": 0, "data": {**data, "status": "active"}}
     )

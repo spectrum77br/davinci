@@ -142,13 +142,13 @@ def test_cada_campo_vai_sozinho(base, campo, valor, gravado):
         "height_cm": "1",
         "gross_weight_kg": "1",
         "short_description_html": "<p>Outra</p>",
-        "brand": "Marca",
+        "unit": "CX",
         campo: valor,
     }
     salvar(base, "dg054.ci", todos, [campo])
-    assert campos(base, "dg054.ci")["brand"] == "Marca"
+    assert campos(base, "dg054.ci")["unit"] == "CX"
     assert campos(base, "dg054.sp") == {**antes, campo: gravado, "version": antes["version"] + 1}
-    assert set(todos) - {"brand"} == product_details.TODAS_AS_TAGS
+    assert set(todos) - {"unit"} == product_details.TODAS_AS_TAGS
 
 
 def test_campo_apagado_apaga_em_todas_e_campo_que_nao_veio_nao_muda_ninguem(base):

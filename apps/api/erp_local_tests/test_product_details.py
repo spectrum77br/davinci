@@ -1,3 +1,5 @@
+import json
+
 import pytest
 from test_core import balance, order, run
 
@@ -83,7 +85,53 @@ def test_create_product_can_include_unit_and_gtin(erp):
         assert product_details.details(db, "new")["gtin"] == "SEM GTIN"
 
 
-def test_characteristics_round_trip_and_older_rows_keep_unknown_values(erp):
+# M-488 (05/12/2026): what an older row or an old screen still carries of the 23 fields that left
+# the product. One with every old field, as the screen sent them until M-488.
+OLD_FIELDS = {
+    "description": "Linha 1",
+    "complementary_html": "<p>Complementar</p>",
+    "brand": "Marca",
+    "location": "A1",
+    "notes": "Só uso interno",
+    "free_shipping": False,
+    "expiry_date": "2027-02-28",
+    "department": "adultoU",
+    "crossdocking": 3,
+    "external_link": "https://exemplo.test/produto",
+    "video_url": "https://exemplo.test/video",
+    "dun": [{"code": "17891234567892", "quantity": "12"}],
+    "tags": ["Azul", "Mala"],
+    "weight_kg": "1.500",
+    "voltage": "bivolt",
+    "condition": "refurbished",
+    "production": "third_party",
+    "volumes": 2,
+    "items_per_box": "12",
+    "dimension_unit": "m",
+    "net_weight_kg": "0.400",
+    "stock_min": "2",
+    "stock_max": "10",
+}
+
+
+def test_m488_the_23_fields_are_the_ones_the_owner_removed():
+    assert set(OLD_FIELDS) == product_details.REMOVED_FIELDS and len(OLD_FIELDS) == 23
+    assert not product_details.REMOVED_FIELDS & product_details.DETAIL_FIELDS
+    assert product_details.DETAIL_FIELDS == {
+        "unit",
+        "gtin",
+        "gtin_tax",
+        "status",
+        "height_cm",
+        "width_cm",
+        "length_cm",
+        "gross_weight_kg",
+        "short_description_html",
+    }
+    assert set(product_details.empty()) == product_details.DETAIL_FIELDS
+
+
+def test_m488_old_fields_are_accepted_never_stored_and_never_returned(erp):
     with erp.connection() as db:
         db.execute(
             "INSERT INTO product_details VALUES (?,?,?,?)",
@@ -92,14 +140,11 @@ def test_characteristics_round_trip_and_older_rows_keep_unknown_values(erp):
                 3,
                 dumps(
                     {
+                        **OLD_FIELDS,
                         "unit": "UN",
                         "gtin": "",
                         "gtin_tax": "",
                         "status": "active",
-                        "description": "Linha <b>1</b>\nLinha 2",
-                        "brand": "",
-                        "location": "",
-                        "weight_kg": "1.500",
                         "height_cm": "10.000",
                         "width_cm": None,
                         "length_cm": None,
@@ -109,109 +154,34 @@ def test_characteristics_round_trip_and_older_rows_keep_unknown_values(erp):
             ),
         )
         old = product_details.details(db, "demo.aparelho")
-    assert old["version"] == 3
-    assert old["free_shipping"] is None and old["production"] == "" and old["volumes"] is None
-    assert old["dimension_unit"] == "cm" and old["height_cm"] == "10.000"
-    assert old["complementary_html"] == "<p>Linha &lt;b&gt;1&lt;/b&gt;<br>Linha 2</p>"
+    # An older row: the fields it has stay, the removed ones are not returned.
+    assert old["version"] == 3 and old["height_cm"] == "10.000" and old["unit"] == "UN"
+    assert set(old) == {"version", *product_details.DETAIL_FIELDS}
+    # New values for the removed fields are not taken; the row keeps the ones it has (M-488: only
+    # limpar_campos_m488 takes them, with its copy).
     update(
         erp,
         version=3,
-        condition="refurbished",
-        production="third_party",
-        expiry_date="2027-02-28",
-        free_shipping=False,
-        net_weight_kg="0",
+        **{**OLD_FIELDS, "brand": "Outra", "dimension_unit": "cm", "net_weight_kg": "9"},
         gross_weight_kg="2.500",
         width_cm="30",
-        dimension_unit="m",
-        volumes=2,
-        items_per_box="12",
-        department="adultoU",
-        dun=[{"code": "17891234567892", "quantity": "12"}],
         short_description_html='<p style="text-align: center; color: red" onclick="x()">Oi</p>',
-        external_link="https://exemplo.test/produto",
-        video_url="https://exemplo.test/video",
-        notes="Só uso interno",
-        tags=["Azul", "azul", "Mala"],
     )
     with erp.connection() as db:
         new = product_details.details(db, "demo.aparelho")
+        stored = json.loads(
+            db.execute("SELECT data FROM product_details WHERE sku='demo.aparelho'").fetchone()[0]
+        )
         rows = product_details.history(db, "demo.aparelho")
-    assert new["net_weight_kg"] == "0.000" and new["gross_weight_kg"] == "2.500"
-    assert new["weight_kg"] == "1.500" and new["height_cm"] == "10.000"
-    assert new["free_shipping"] is False and new["volumes"] == 2
+    assert set(stored) == product_details.DETAIL_FIELDS | product_details.REMOVED_FIELDS
+    assert {k: stored[k] for k in OLD_FIELDS} == OLD_FIELDS
+    assert new["gross_weight_kg"] == "2.500" and new["width_cm"] == "30.000"
+    assert new["height_cm"] == "10.000" and new["unit"] == "UN"
     assert new["short_description_html"] == '<p style="text-align: center">Oi</p>'
-    assert new["tags"] == ["Azul", "Mala"]
-    assert new["description"] == "Linha <b>1</b>\nLinha 2"
     assert [r["version"] for r in rows] == [4, 3]
-    assert "free_shipping" in rows[0]["changed"] and rows[1]["changed"] is None
-    update(erp, version=4, complementary_html="<p>Nova <script>alert(1)</script>versão</p>")
-    with erp.connection() as db:
-        new = product_details.details(db, "demo.aparelho")
-    assert new["complementary_html"] == "<p>Nova versão</p>" and new["description"] == "Nova versão"
-
-
-def test_box_code_counts_declared_units_and_never_one_by_default(erp):
-    update(erp, gtin="4006381333931", dun=[{"code": "17891234567892", "quantity": "12"}])
-    session = run(erp, "inventory.open", {"depot": "geral"})["id"]
-    box = run(
-        erp,
-        "inventory.scan",
-        {"id": session, "read_id": "CX1", "sku": "17891234567892", "quantity": "2"},
-    )
-    assert box["sku"] == "demo.aparelho"
-    assert box["counted"] == "24.000" and box["units_per_read"] == "12.000"
-    unit = run(
-        erp,
-        "inventory.scan",
-        {"id": session, "read_id": "UN1", "sku": "4006381333931", "quantity": "1"},
-    )
-    assert unit["counted"] == "25.000"
-    update(erp, sku="demo.fone", dun=[{"code": "17891234567892", "quantity": "6"}])
-    with pytest.raises(ERPError, match="mais de um"):
-        run(
-            erp,
-            "inventory.scan",
-            {"id": session, "read_id": "CX2", "sku": "17891234567892", "quantity": "1"},
-        )
-
-
-def test_later_document_keeps_characteristics_frozen(erp):
-    update(erp, gross_weight_kg="1.2", condition="new")
-    order(erp, sku="demo.aparelho")
-    update(erp, version=1, gross_weight_kg="9", condition="used")
-    frozen = erp.snapshot()["orders"][0]["data"]["product_snapshots"]["demo.aparelho"]
-    assert frozen["gross_weight_kg"] == "1.200" and frozen["condition"] == "new"
-
-
-def test_category_saves_atomically_with_product_and_conflict_rolls_back(erp):
-    created = run(erp, "category.save", {"data": {"name": "Malas"}})
-    category = created["id"]
-    run(
-        erp,
-        "product.update",
-        {
-            "sku": "demo.aparelho",
-            "version": 0,
-            "data": {"brand": "Marca A"},
-            "category": {"version": 0, "category_id": category},
-        },
-    )
-    product = next(p for p in erp.snapshot()["products"] if p["sku"] == "demo.aparelho")
-    assert product["category"]["id"] == category and product["details"]["brand"] == "Marca A"
-    before = erp.snapshot()
-    with pytest.raises(ERPError, match="vínculo mudou"):
-        run(
-            erp,
-            "product.update",
-            {
-                "sku": "demo.aparelho",
-                "version": 1,
-                "data": {"brand": "Marca B"},
-                "category": {"version": 0, "category_id": None},
-            },
-        )
-    assert erp.snapshot() == before
+    # The history keeps the stored versions as they were, without showing the removed fields.
+    assert all(not set(r["data"]) & product_details.REMOVED_FIELDS for r in rows)
+    assert rows[0]["changed"] == ["gross_weight_kg", "short_description_html", "width_cm"]
 
 
 @pytest.mark.parametrize(
@@ -229,27 +199,129 @@ def test_category_saves_atomically_with_product_and_conflict_rolls_back(erp):
         {"items_per_box": "-1"},
         {"net_weight_kg": "abc"},
         {"dun": [{"code": "17891234567892"}]},
-        {"dun": [{"code": "17891234567892", "quantity": ""}]},
-        {"dun": [{"code": "17891234567892", "quantity": "0"}]},
         {"dun": [{"code": "17891234567891", "quantity": "1"}]},
-        {"dun": [{"code": "7891234567895", "quantity": "1"}]},
-        {
-            "dun": [
-                {"code": "17891234567892", "quantity": "1"},
-                {"code": "17891234567892", "quantity": "2"},
-            ]
-        },
         {"tags": "Azul"},
         {"tags": [" "]},
         {"external_link": "javascript:alert(1)"},
         {"video_url": "www.exemplo.test/sem-protocolo"},
+        {"weight_kg": "-1"},
+        {"stock_min": "11", "stock_max": "2"},
+        {"crossdocking": "2.5"},
+        {"voltage": "380V"},
+    ],
+)
+def test_m488_an_old_field_with_any_value_is_ignored_in_silence(erp, fields):
+    """Old screen, Clonar, translator or load: no "Campos do produto não reconhecidos", no
+    validation of a field that no longer exists; the rest of the save goes through."""
+    update(erp, name="Nome novo", gross_weight_kg="1.2", **fields)
+    product = next(p for p in erp.snapshot()["products"] if p["sku"] == "demo.aparelho")
+    assert product["name"] == "Nome novo" and product["details"]["gross_weight_kg"] == "1.200"
+    assert not set(product["details"]) & product_details.REMOVED_FIELDS
+    with erp.connection() as db:
+        stored = db.execute("SELECT data FROM product_details WHERE sku='demo.aparelho'")
+        assert set(json.loads(stored.fetchone()[0])) == product_details.DETAIL_FIELDS
+
+
+def test_m488_new_product_with_old_fields_is_created_without_them(erp):
+    run(
+        erp,
+        "product.create",
+        {"sku": "novo", "name": "Novo", "unit": "UN", "gross_weight_kg": "0.5", **OLD_FIELDS},
+    )
+    with erp.connection() as db:
+        data = product_details.details(db, "novo")
+    assert data["unit"] == "UN" and data["gross_weight_kg"] == "0.500"
+    assert not set(data) & product_details.REMOVED_FIELDS
+    run(erp, "product.create", {"sku": "so.antigos", "name": "Só antigos", "brand": "Marca"})
+    with erp.connection() as db:
+        assert product_details.details(db, "so.antigos")["version"] == 0
+
+
+def test_m488_a_box_code_no_longer_finds_a_product_but_the_gtin_does(erp):
+    """(e) The inventory still finds the product by its GTIN; the DUN left the product, also from
+    an older row not cleaned yet."""
+    with erp.connection() as db:
+        db.execute(
+            "INSERT INTO product_details VALUES (?,?,?,?)",
+            (
+                "demo.aparelho",
+                1,
+                dumps(
+                    {
+                        **product_details.empty(),
+                        "gtin": "4006381333931",
+                        "dun": [{"code": "17891234567892", "quantity": "12"}],
+                    }
+                ),
+                "2026-11-05T00:00:00Z",
+            ),
+        )
+    session = run(erp, "inventory.open", {"depot": "geral"})["id"]
+    unit = run(
+        erp,
+        "inventory.scan",
+        {"id": session, "read_id": "UN1", "sku": "4006381333931", "quantity": "1"},
+    )
+    assert unit["sku"] == "demo.aparelho" and unit["counted"] == "1.000"
+    with pytest.raises(ERPError, match="não encontrado"):
+        run(
+            erp,
+            "inventory.scan",
+            {"id": session, "read_id": "CX1", "sku": "17891234567892", "quantity": "2"},
+        )
+
+
+def test_later_document_keeps_characteristics_frozen(erp):
+    update(erp, gross_weight_kg="1.2", condition="new")
+    order(erp, sku="demo.aparelho")
+    update(erp, version=1, gross_weight_kg="9", condition="used")
+    frozen = erp.snapshot()["orders"][0]["data"]["product_snapshots"]["demo.aparelho"]
+    assert frozen["gross_weight_kg"] == "1.200"
+    # M-488: a new order no longer copies the removed fields.
+    assert not set(frozen) & product_details.REMOVED_FIELDS
+
+
+def test_category_saves_atomically_with_product_and_conflict_rolls_back(erp):
+    created = run(erp, "category.save", {"data": {"name": "Malas"}})
+    category = created["id"]
+    run(
+        erp,
+        "product.update",
+        {
+            "sku": "demo.aparelho",
+            "version": 0,
+            "data": {"unit": "CX"},
+            "category": {"version": 0, "category_id": category},
+        },
+    )
+    product = next(p for p in erp.snapshot()["products"] if p["sku"] == "demo.aparelho")
+    assert product["category"]["id"] == category and product["details"]["unit"] == "CX"
+    before = erp.snapshot()
+    with pytest.raises(ERPError, match="vínculo mudou"):
+        run(
+            erp,
+            "product.update",
+            {
+                "sku": "demo.aparelho",
+                "version": 1,
+                "data": {"unit": "PC"},
+                "category": {"version": 0, "category_id": None},
+            },
+        )
+    assert erp.snapshot() == before
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
         {"short_description_html": 7},
         {"gtin": "4006381333932"},
         {"gtin": "123"},
         {"gtin": "Ａ1234567"},
         {"unit": "UNIDADE-LONGA"},
         {"status": "deleted"},
-        {"weight_kg": "-1"},
+        {"gross_weight_kg": "-1"},
+        {"width_cm": "abc"},
         {"price": "NaN"},
         {"unexpected": "value"},
     ],
@@ -335,17 +407,6 @@ def price(erp, sku):
     return next(p for p in erp.snapshot()["products"] if p["sku"] == sku)["price"]
 
 
-def test_stock_limits_and_crossdocking_are_validated_and_preserved(erp):
-    update(erp, stock_min="2", stock_max="10", crossdocking=3, location="A1")
-    with erp.connection() as db:
-        data = product_details.details(db, "demo.aparelho")
-    assert (data["stock_min"], data["stock_max"], data["crossdocking"]) == ("2.000", "10.000", 3)
-    with pytest.raises(ERPError, match="máximo"):
-        update(erp, version=1, stock_min="11")
-    with pytest.raises(ERPError, match="inteiro"):
-        update(erp, version=1, crossdocking="2.5")
-
-
 def test_service_has_no_stock_but_sells_alongside_physical_items(erp):
     run(
         erp, "product.create", {"sku": "serv", "name": "Conserto", "kind": "service", "price": "50"}
@@ -413,13 +474,15 @@ def test_product_type_change_refuses_stock_and_structure_dependencies(erp):
         run(erp, "product.update", {"sku": "kit.novo", "version": 0, "data": {}, "type": "service"})
 
 
-def test_batch_status_and_tags_are_atomic_across_selection(erp):
-    update(erp, tags=["Azul"])
+def test_batch_status_is_atomic_across_selection(erp):
+    # M-488: "incluir tags" left with details.tags; an old call is accepted and changes nothing.
     items = batch_items(erp, "demo.aparelho", "demo.fone")
-    run(erp, "product.batch", {"items": items, "add_tags": ["azul", "Mala"]})
-    products = {p["sku"]: p for p in erp.snapshot()["products"]}
-    assert products["demo.aparelho"]["details"]["tags"] == ["Azul", "Mala"]
-    assert products["demo.fone"]["details"]["tags"] == ["azul", "Mala"]
+    before = erp.snapshot()
+    result = run(erp, "product.batch", {"items": items, "add_tags": ["azul", "Mala"]})
+    assert result["updated"] == 0
+    assert erp.snapshot()["products"] == before["products"]
+    update(erp, unit="UN")
+    update(erp, sku="demo.fone", unit="UN")
     before = erp.snapshot()
     stale = batch_items(erp, "demo.aparelho", "demo.fone")
     stale[1]["version"] = 0
@@ -531,6 +594,10 @@ def test_clone_copies_register_without_codes_or_stock(erp):
         dun=[{"code": "17891234567892", "quantity": "6"}],
         tags=["Azul"],
         price="20",
+        unit="UN",
+        gross_weight_kg="0.8",
+        length_cm="20",
+        short_description_html="<p>Curta</p>",
     )
     run(
         erp,
@@ -549,8 +616,12 @@ def test_clone_copies_register_without_codes_or_stock(erp):
     )
     products = {p["sku"]: p for p in erp.snapshot()["products"]}
     clone = products["demo.copia"]
-    assert clone["details"]["brand"] == "Marca" and clone["details"]["tags"] == ["Azul"]
-    assert clone["details"]["gtin"] == "" and clone["details"]["dun"] == []
+    # M-488: the rest of the register goes; the removed fields do not exist to go.
+    assert clone["details"]["unit"] == "UN" and clone["details"]["gross_weight_kg"] == "0.800"
+    assert clone["details"]["length_cm"] == "20.000"
+    assert clone["details"]["short_description_html"] == "<p>Curta</p>"
+    assert clone["details"]["gtin"] == "" and clone["details"]["status"] == "active"
+    assert not set(clone["details"]) & product_details.REMOVED_FIELDS
     assert clone["tax"]["data"]["ncm"] == "85171300" and clone["price"] == "20.0000"
     assert all(b["physical"] == "0" or float(b["physical"]) == 0 for b in clone["balances"])
     with pytest.raises(ERPError, match="já cadastrado"):
@@ -574,7 +645,7 @@ def test_mirror_fill_only_touches_unedited_rows_and_replays_safely(erp):
     from app.erp_local.catalog_metadata import apply_mirror
 
     run(erp, "product.create", {"sku": "s001", "name": "Conserto"})
-    update(erp, sku="demo.fone", brand="Editado")
+    update(erp, sku="demo.fone", unit="CX")
     before = balance(erp)
     rows = [
         {"sku": "s001", "tipo": "S", "min_stock": 0, "categoria_nome": None},
@@ -589,13 +660,14 @@ def test_mirror_fill_only_touches_unedited_rows_and_replays_safely(erp):
     products = {p["sku"]: p for p in erp.snapshot()["products"]}
     assert products["s001"]["kind"] == "service"
     assert products["demo.aparelho"]["kind"] == "simple"
-    assert products["demo.fone"]["details"]["stock_min"] is None
+    assert products["demo.fone"]["details"]["unit"] == "CX"
     assert balance(erp) == before
     apply_mirror(
         erp, [{"sku": "demo.aparelho", "tipo": "P", "min_stock": 3, "categoria_nome": "Celular"}]
     )
     products = {p["sku"]: p for p in erp.snapshot()["products"]}
-    assert products["demo.aparelho"]["details"]["stock_min"] == "3.000"
+    # M-488: the mirror's minimum stock is no longer stored; the category still loads.
+    assert "stock_min" not in products["demo.aparelho"]["details"]
     assert products["demo.aparelho"]["category"]["path"][0]["name"] == "Celular"
 
 
@@ -682,16 +754,17 @@ def test_bling_read_fills_register_keeps_unknowns_and_never_touches_stock(erp):
     report = apply_bling_read(erp, rows)
     assert report["updated"] == 1 and report["unknown_sku"] == 1
     assert report["categories"] == 1 and report["with_images_at_origin"] == 1
-    assert report["skipped_fields"] == {"external_link": 1}
+    # M-488: the 23 removed fields are not read (not even the bad link is tried).
+    assert report["skipped_fields"] == {}
     product = next(p for p in erp.snapshot()["products"] if p["sku"] == "demo.aparelho")
     d = product["details"]
-    assert d["brand"] == "Marca Real" and d["unit"] == "UN" and d["gtin"] == "4006381333931"
-    assert d["net_weight_kg"] == "0.500" and d["gross_weight_kg"] is None
+    assert d["unit"] == "UN" and d["gtin"] == "4006381333931" and d["gross_weight_kg"] is None
+    # Bling's measures in m become cm, as before; the unit itself is not stored.
     assert d["width_cm"] == "15.000" and d["height_cm"] == "800.000" and d["length_cm"] is None
-    assert d["dimension_unit"] == "m" and d["production"] == "third_party"
-    assert d["condition"] == "new" and d["free_shipping"] is False and d["expiry_date"] == ""
-    assert d["stock_min"] == "3.000" and d["stock_max"] is None and d["location"] == "A1"
-    assert d["short_description_html"] == "<p>Oi</p>" and d["external_link"] == ""
+    assert d["short_description_html"] == "<p>Oi</p>"
+    with erp.connection() as db:
+        stored = db.execute("SELECT data FROM product_details WHERE sku='demo.aparelho'")
+        assert not set(json.loads(stored.fetchone()[0])) & product_details.REMOVED_FIELDS
     assert product["tax"]["data"]["ncm"] == "42021210"
     assert product["tax"]["data"]["origin"] == "0"
     assert product["tax"]["data"]["tipi_exception"] == ""
@@ -711,7 +784,7 @@ def test_bling_read_preserves_own_edits_and_flags_structure_differences(erp):
     from app.erp_local.catalog_metadata import apply_bling_read
 
     with_origin(erp, "demo.fone", 1002)
-    update(erp, sku="demo.fone", brand="Minha marca")
+    update(erp, sku="demo.fone", unit="CX")
     with_origin(erp, "demo.aparelho", 1001)
     report = apply_bling_read(
         erp,
@@ -724,7 +797,7 @@ def test_bling_read_preserves_own_edits_and_flags_structure_differences(erp):
     )
     products = {p["sku"]: p for p in erp.snapshot()["products"]}
     assert report["edited_here"] == 1
-    assert products["demo.fone"]["details"]["brand"] == "Minha marca"
+    assert products["demo.fone"]["details"]["unit"] == "CX"
     assert report["structure_differences"] == ["demo.aparelho"]
     assert products["demo.aparelho"]["structure"]["components"] == []
 
@@ -805,29 +878,26 @@ def test_kit_with_local_parts_is_reported_and_never_overwritten(erp):
         assert product_structures.graph(db)[1][sku] == mine
 
 
-def test_fields_that_left_the_screen_are_kept_when_the_screen_saves_without_them(erp):
-    """M-109/M-110 (27/11/2026): the Estoque tab (Mínimo, Máximo, Crossdocking, Localização) and
-    the folds Código DUN, Listas de preço, Descrição complementar, Link Externo, Vídeo,
-    Observações and Tags left the product screen. A save that does not send them (the screen no
-    longer has them) keeps every one exactly as stored — never written empty — and so does the
-    catalogue cost when the screen does not send it."""
-    kept = {
-        "stock_min": "2",
-        "stock_max": "10",
-        "crossdocking": 3,
-        "location": "A1",
-        "dun": [{"code": "17891234567892", "quantity": "12"}],
-        "complementary_html": "<p>Complementar</p>",
-        "external_link": "https://exemplo.test/produto",
-        "video_url": "https://exemplo.test/video",
-        "notes": "Só uso interno",
-        "tags": ["Azul", "Mala"],
-    }
-    update(erp, cost_price="630.1234", short_description_html="<p>Curta</p>", **kept)
+def test_m488_a_save_from_the_screen_keeps_the_rest_and_the_removed_fields_as_stored(erp):
+    """A save of a product not cleaned yet (the stored row still has the removed fields) keeps
+    every remaining field and the catalogue cost as they were, and the 23 as stored (not shown)."""
+    update(
+        erp,
+        cost_price="630.1234",
+        unit="UN",
+        gtin="4006381333931",
+        width_cm="9",
+        short_description_html="<p>Curta</p>",
+    )
     with erp.connection() as db:
+        stored = json.loads(
+            db.execute("SELECT data FROM product_details WHERE sku='demo.aparelho'").fetchone()[0]
+        )
+        db.execute(
+            "UPDATE product_details SET data=? WHERE sku='demo.aparelho'",
+            (dumps({**stored, **OLD_FIELDS}),),
+        )
         before = product_details.details(db, "demo.aparelho")
-        cost = db.execute("SELECT cost_price FROM product_pricing WHERE sku='demo.aparelho'")
-        cost_before = cost.fetchone()[0]
     # What the screen still has: name, measures, short description.
     update(
         erp,
@@ -838,11 +908,107 @@ def test_fields_that_left_the_screen_are_kept_when_the_screen_saves_without_them
     )
     with erp.connection() as db:
         after = product_details.details(db, "demo.aparelho")
-        cost_after = db.execute(
+        row = db.execute("SELECT data FROM product_details WHERE sku='demo.aparelho'").fetchone()
+        cost = db.execute(
             "SELECT cost_price FROM product_pricing WHERE sku='demo.aparelho'"
         ).fetchone()[0]
-    for field in [*kept, "description"]:
+    for field in ["unit", "gtin", "gtin_tax", "status", "width_cm", "height_cm", "length_cm"]:
         assert after[field] == before[field], field
     assert after["short_description_html"] == "<p>Curta nova</p>"
-    assert after["gross_weight_kg"] == "1.200"
-    assert cost_after == cost_before == "630.1234"
+    assert after["gross_weight_kg"] == "1.200" and cost == "630.1234"
+    assert not set(after) & product_details.REMOVED_FIELDS
+    stored = json.loads(row[0])
+    assert {k: stored[k] for k in OLD_FIELDS} == OLD_FIELDS
+
+
+def _m488_old_row(erp, sku, version=1, *, history=True):
+    """A row as stored before M-488, still to be cleaned: exceptions (i) and (ii) of the cleanup
+    (unit of the measures in m; no gross weight, with a net weight)."""
+    data = {
+        **product_details.empty(),
+        "unit": "UN",
+        "height_cm": "5.000",
+        "width_cm": "9.500",
+        "length_cm": "17.000",
+        **OLD_FIELDS,
+        "dimension_unit": "m",
+        "net_weight_kg": "0.500",
+    }
+    with erp.connection() as db:
+        db.execute(
+            "INSERT OR REPLACE INTO product_details VALUES (?,?,?,?)",
+            (sku, version, dumps(data), "2026-11-05T00:00:00Z"),
+        )
+        if history:
+            db.execute(
+                "INSERT INTO product_details_history VALUES (?,?,?,?,?)",
+                (sku, version, dumps(data), "carga antiga", "2026-11-05T00:00:00Z"),
+            )
+    return data
+
+
+def _m488_stored(erp, sku):
+    with erp.connection() as db:
+        row = db.execute("SELECT version,data FROM product_details WHERE sku=?", (sku,)).fetchone()
+    return row[0], json.loads(row[1])
+
+
+def test_m488_no_save_takes_the_removed_fields_before_the_cleanup(erp):
+    """Review of M-488: between publishing and limpar_campos_m488 (and for its exceptions (i) and
+    (ii) after it), the save, the batch situation, Excluir/Restaurar and the Bling situation robot
+    write a new version without touching the 23 stored keys; the cleanup still sees them, copies
+    them and lists the exceptions."""
+    from app.erp_local import limpar_campos_m488 as limpeza
+
+    run(erp, "product.create", {"sku": "x.metro", "name": "X"})
+    old = _m488_old_row(erp, "x.metro")
+    removed = {k: old[k] for k in OLD_FIELDS}
+    steps = [
+        ("product.update", {"sku": "x.metro", "version": 1, "data": {"name": "Novo nome"}}),
+        ("catalog.follow.status", {"sku": "x.metro", "status": "inactive", "source_status": "I"}),
+        ("product.batch", {"items": [{"sku": "x.metro", "version": 3}], "status": "active"}),
+        ("product.delete", {"items": [{"sku": "x.metro", "version": 4}]}),
+        ("product.restore", {"items": [{"sku": "x.metro", "version": 5}]}),
+    ]
+    for version, (kind, payload) in enumerate(steps, start=2):
+        run(erp, kind, payload)
+        now, stored = _m488_stored(erp, "x.metro")
+        assert now == version, kind
+        assert {k: stored[k] for k in OLD_FIELDS} == removed, kind
+    assert stored["status"] == "inactive" and stored["length_cm"] == "17.000"
+    with erp.connection() as db:
+        assert not set(product_details.details(db, "x.metro")) & product_details.REMOVED_FIELDS
+        plano = limpeza.plano(db)
+    assert [r["sku"] for r in plano["excecao_i"]] == ["x.metro"]
+    assert [r["sku"] for r in plano["excecao_ii"]] == ["x.metro"]
+
+
+def test_m488_a_row_without_history_keeps_the_removed_fields_in_the_previous_version(erp):
+    run(erp, "product.create", {"sku": "x.velho", "name": "X"})
+    old = _m488_old_row(erp, "x.velho", 2, history=False)
+    run(erp, "product.update", {"sku": "x.velho", "version": 2, "data": {"status": "inactive"}})
+    with erp.connection() as db:
+        previous = db.execute(
+            "SELECT data FROM product_details_history WHERE sku='x.velho' AND version=2"
+        ).fetchone()[0]
+    assert json.loads(previous) == old
+
+
+def test_m488_help_and_parity_texts_no_longer_list_the_removed_fields():
+    """Review of M-488: the "Comece aqui" help no longer promises the Voltagem in the product, and
+    the "Equivalência REA" page no longer lists the removed fields as tested in the register."""
+    from pathlib import Path
+
+    from app.erp_local.parity import parity_status
+
+    app_js = (Path(product_details.__file__).parent / "static" / "app.js").read_text()
+    guide = next(line for line in app_js.splitlines() if "['Produtos e anúncios" in line)
+    assert "Voltagem" not in guide and "as medidas da embalagem e os Vínculos" in guide
+    rows = {r["id"]: r for r in parity_status()["contracts"]}
+    tested = rows["product_details"]["remaining"].split("M-488")[0]
+    for gone in ["condição", "peso líquido", "DUN", "tags", "mínimo", "volumes", "link"]:
+        assert gone not in tested, gone
+    assert "saíram do cadastro" in rows["product_details"]["remaining"]
+    actions = rows["product_actions"]["remaining"]
+    for gone in ["tags", "marca", "DUN"]:
+        assert gone not in actions, gone

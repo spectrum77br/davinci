@@ -719,6 +719,8 @@ class LocalERP:
                 "price",
                 "cost_price",
                 *product_details.DETAIL_FIELDS,
+                # M-488: accepted and ignored (never stored), as in product.update.
+                *product_details.REMOVED_FIELDS,
             },
             "stock.post": {
                 "sku",

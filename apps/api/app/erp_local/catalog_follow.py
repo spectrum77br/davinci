@@ -258,9 +258,12 @@ def _reuse(erp, db, key, p):
     now = erp.now()
     cleared = []
     # Details (EAN, measures, the rest of the old product's sheet): empty and active, history kept.
+    # M-488: also without the removed fields the old sheet still had (they stay in the history).
     current = product_details.details(db, sku)
     if current["version"]:
-        product_details.store(erp, db, key, sku, current, product_details.empty("active"))
+        product_details.store(
+            erp, db, key, sku, current, product_details.empty("active"), keep_removed=False
+        )
         cleared.append("details")
     # Images: none (the files stay in the library and in the history).
     images = db.execute("SELECT version,data FROM product_images WHERE sku=?", (sku,)).fetchone()

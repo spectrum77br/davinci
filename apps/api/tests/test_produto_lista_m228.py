@@ -344,8 +344,9 @@ def test_state_do_erp_local_traz_as_medidas_real_como_o_full(tmp_path):
         "height_cm": "8.000",
         "gross_weight_kg": "0.500",
     }
-    # O stock_min continua; o que não é da lista não entra; o vazio não vai.
-    assert leve["details"]["stock_min"] == cheio["details"]["stock_min"]
+    # M-488: o stock_min (e os outros 22) saiu do cadastro; o que veio no salvar é ignorado e não
+    # volta. O que não é da lista não entra; o vazio não vai.
+    assert "stock_min" not in leve["details"] and "stock_min" not in cheio["details"]
     assert "net_weight_kg" not in leve["details"] and "description" not in leve["details"]
     fone = light_product(next(p for p in erp.snapshot()["products"] if p["sku"] == "demo.fone"))
     assert not any(k in fone["details"] for k in medidas)

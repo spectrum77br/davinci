@@ -6,9 +6,7 @@ Catalogue cost is distinct from the cost valuation of physical stock.
 
 import json
 import re
-from datetime import date
 from decimal import Decimal
-from urllib.parse import urlsplit
 
 from stdnum import ean
 
@@ -24,57 +22,48 @@ CREATE TABLE IF NOT EXISTS product_details_history (
  operation_key TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(sku,version));
 """
 COMMANDS = {"product.update"}
-CONDITIONS = {"unspecified", "new", "used", "refurbished"}
-PRODUCTIONS = {"", "own", "third_party"}
-# Novos procedimentos 2/6: the shipping check refuses a device whose voltage differs from the SKU's.
-VOLTAGES = {"", "110V", "220V", "bivolt"}
-DIMENSION_UNITS = {"m", "cm", "mm"}
-DEPARTMENTS = {
-    "",
-    "bebeU",
-    "bebeM",
-    "bebeF",
-    "infanU",
-    "infanM",
-    "infanF",
-    "adultoU",
-    "adultoM",
-    "adultoF",
-}
 DETAIL_FIELDS = {
     "unit",
     "gtin",
     "gtin_tax",
     "status",
-    "description",
-    "brand",
-    "location",
-    "weight_kg",
     "height_cm",
     "width_cm",
     "length_cm",
-    "condition",
-    "production",
-    "expiry_date",
-    "free_shipping",
-    "net_weight_kg",
     "gross_weight_kg",
-    "volumes",
-    "items_per_box",
-    "dimension_unit",
-    "department",
-    "dun",
     "short_description_html",
-    "complementary_html",
-    "external_link",
-    "video_url",
-    "notes",
-    "tags",
-    "stock_min",
-    "stock_max",
-    "crossdocking",
-    "voltage",
 }
+# M-488 (05/12/2026, the owner: "não fazem parte do projeto"): the 23 fields the Produtos 2 sheet
+# does not show left the product. Arriving from an old screen, Clonar, the Bling translator or a
+# load, they are ignored in silence: nothing is stored and no "Campos do produto não reconhecidos".
+# Never returned by `details`; what was already stored is cleaned by limpar_campos_m488.
+REMOVED_FIELDS = frozenset(
+    {
+        "brand",
+        "description",
+        "complementary_html",
+        "notes",
+        "free_shipping",
+        "expiry_date",
+        "department",
+        "location",
+        "crossdocking",
+        "external_link",
+        "video_url",
+        "dun",
+        "tags",
+        "weight_kg",
+        "voltage",
+        "condition",
+        "production",
+        "volumes",
+        "items_per_box",
+        "dimension_unit",
+        "net_weight_kg",
+        "stock_min",
+        "stock_max",
+    }
+)
 # M-355 (03/12/2026): the fields one save may write in every code of the product's number, by the
 # command's own names (Nome, Situação, Custo, the Real measures and Descrição curta).
 TODAS_AS_TAGS = {
@@ -96,34 +85,11 @@ def empty(status="active"):
         "gtin": "",
         "gtin_tax": "",
         "status": status,
-        "description": "",
-        "brand": "",
-        "location": "",
-        "weight_kg": None,
         "height_cm": None,
         "width_cm": None,
         "length_cm": None,
-        "condition": "unspecified",
-        "production": "",
-        "expiry_date": "",
-        "free_shipping": None,
-        "net_weight_kg": None,
         "gross_weight_kg": None,
-        "volumes": None,
-        "items_per_box": None,
-        "dimension_unit": "cm",
-        "department": "",
-        "dun": [],
         "short_description_html": "",
-        "complementary_html": "",
-        "external_link": "",
-        "video_url": "",
-        "notes": "",
-        "tags": [],
-        "stock_min": None,
-        "stock_max": None,
-        "crossdocking": None,
-        "voltage": "",
     }
 
 
@@ -142,9 +108,8 @@ def gtin(raw):
 def details(db, sku):
     row = db.execute("SELECT version,data FROM product_details WHERE sku=?", (sku,)).fetchone()
     if row:
-        data = {**empty(), **json.loads(row["data"])}
-        if data["description"] and not data["complementary_html"]:
-            data["complementary_html"] = rich_text.from_plain(data["description"])
+        stored = json.loads(row["data"])
+        data = {**empty(), **{k: v for k, v in stored.items() if k not in REMOVED_FIELDS}}
         return {"version": row["version"], **data}
     origin = db.execute("SELECT data FROM catalog_origin WHERE sku=?", (sku,)).fetchone()
     source_active = not origin or json.loads(origin[0]).get("sellable", True)
@@ -187,8 +152,12 @@ def short_descriptions(db, body):
 
 
 def history(db, sku):
+    # M-488: the removed fields stay in the stored versions (the record), but are not shown.
     rows = [
-        {**dict(r), "data": json.loads(r["data"])}
+        {
+            **dict(r),
+            "data": {k: v for k, v in json.loads(r["data"]).items() if k not in REMOVED_FIELDS},
+        }
         for r in db.execute(
             "SELECT version,data,created_at FROM product_details_history "
             "WHERE sku=? ORDER BY version DESC LIMIT 21",
@@ -205,164 +174,38 @@ def history(db, sku):
     return rows[:20]
 
 
-def _link(raw, name):
-    if raw in (None, ""):
-        return ""
-    value = text(raw, name, 500)
-    parts = urlsplit(value)
-    if parts.scheme not in {"http", "https"} or not parts.netloc or re.search(r"\s", value):
-        raise ERPError("product_link", f"Informe {name} completo, com http:// ou https://.")
-    return value
-
-
-def _choice(value, choices, code, message):
-    if not isinstance(value, str) or value not in choices:
-        raise ERPError(code, message)
-    return value
-
-
-def _dun(raw, own_codes):
-    if not isinstance(raw, list) or len(raw) > 20:
-        raise ERPError("product_dun", "Informe até 20 códigos DUN.")
-    rows, seen = [], set()
-    for row in raw:
-        if not isinstance(row, dict) or set(row) != {"code", "quantity"}:
-            raise ERPError("product_dun", "Informe código DUN e quantidade da embalagem.")
-        if row["quantity"] in (None, ""):
-            raise ERPError("product_dun_quantity", "Informe a quantidade de unidades do DUN.")
-        code = re.sub(r"[\s-]", "", text(row["code"], "código DUN", 40))
-        if not code.isascii() or len(code) != 14 or not ean.is_valid(code):
-            raise ERPError("product_dun", "DUN inválido. Confira os 14 dígitos e o verificador.")
-        if code in seen or code in own_codes:
-            raise ERPError("product_dun", "Código DUN repetido no cadastro do produto.")
-        seen.add(code)
-        rows.append({"code": code, "quantity": str(number(row["quantity"]))})
-    return rows
-
-
-def _tags(raw):
-    if not isinstance(raw, list) or len(raw) > 50:
-        raise ERPError("product_tags", "Informe até 50 tags.")
-    tags, seen = [], set()
-    for item in raw:
-        tag = text(item, "tag", 60)
-        if tag.casefold() not in seen:
-            seen.add(tag.casefold())
-            tags.append(tag)
-    return tags
-
-
-def _expiry(raw):
-    if raw in (None, ""):
-        return ""
-    if not isinstance(raw, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw):
-        raise ERPError("product_expiry", "Informe a data de validade do produto.")
-    try:
-        return date.fromisoformat(raw).isoformat()
-    except ValueError:
-        raise ERPError("product_expiry", "Informe a data de validade do produto.") from None
-
-
-def _whole(raw, name):
-    if raw in (None, ""):
-        return None
-    if isinstance(raw, bool) or not re.fullmatch(r"\d{1,4}", str(raw)):
-        raise ERPError("product_whole", f"{name} precisa ser um número inteiro.")
-    return int(raw)
-
-
 def normalize(raw):
-    if not isinstance(raw, dict) or set(raw) - DETAIL_FIELDS - {"name", "price", "cost_price"}:
+    allowed = DETAIL_FIELDS | REMOVED_FIELDS | {"name", "price", "cost_price"}
+    if not isinstance(raw, dict) or set(raw) - allowed:
         raise ERPError("product_fields", "Campos do produto não reconhecidos.")
-    data = {}
-    for key, label, size in [
-        ("unit", "unidade", 6),
-        ("brand", "marca", 100),
-        ("location", "localização", 120),
-        ("notes", "observações", 5000),
-    ]:
-        data[key] = text(raw[key], label, size) if raw.get(key) else ""
-    data["unit"] = data["unit"].upper()
+    data = {"unit": text(raw["unit"], "unidade", 6).upper() if raw.get("unit") else ""}
     data.update(gtin=gtin(raw.get("gtin")), gtin_tax=gtin(raw.get("gtin_tax")))
     data["status"] = raw.get("status", "active")
     if data["status"] not in {"active", "inactive"}:
         raise ERPError("product_status", "Escolha produto ativo ou inativo.")
-    for key in [
-        "weight_kg",
-        "net_weight_kg",
-        "gross_weight_kg",
-        "height_cm",
-        "width_cm",
-        "length_cm",
-        "items_per_box",
-        "stock_min",
-        "stock_max",
-    ]:
+    for key in ["gross_weight_kg", "height_cm", "width_cm", "length_cm"]:
         data[key] = str(number(raw[key], zero=True)) if raw.get(key) not in (None, "") else None
-    if (
-        data["stock_min"] is not None
-        and data["stock_max"] is not None
-        and Decimal(data["stock_max"]) < Decimal(data["stock_min"])
-    ):
-        raise ERPError("product_stock_limits", "O estoque máximo não pode ser menor que o mínimo.")
-    data["condition"] = _choice(
-        raw.get("condition", "unspecified"),
-        CONDITIONS,
-        "product_condition",
-        "Escolha a condição do produto.",
-    )
-    data["production"] = _choice(
-        raw.get("production") or "", PRODUCTIONS, "product_production", "Escolha a produção."
-    )
-    data["voltage"] = _choice(
-        raw.get("voltage") or "", VOLTAGES, "product_voltage", "Escolha a voltagem."
-    )
-    data["dimension_unit"] = _choice(
-        raw.get("dimension_unit", "cm"),
-        DIMENSION_UNITS,
-        "product_dimension_unit",
-        "Escolha a unidade de medida das dimensões.",
-    )
-    data["department"] = _choice(
-        raw.get("department") or "", DEPARTMENTS, "product_department", "Escolha o departamento."
-    )
-    shipping = raw.get("free_shipping")
-    if shipping is not None and not isinstance(shipping, bool):
-        raise ERPError("product_free_shipping", "Informe se o frete é grátis.")
-    data["free_shipping"] = shipping
-    data["expiry_date"] = _expiry(raw.get("expiry_date"))
-    data["volumes"] = _whole(raw.get("volumes"), "Volumes")
-    data["crossdocking"] = _whole(raw.get("crossdocking"), "Crossdocking")
-    data["dun"] = _dun(raw.get("dun", []), {data["gtin"], data["gtin_tax"]})
-    data["tags"] = _tags(raw.get("tags", []))
-    data["external_link"] = _link(raw.get("external_link"), "o link externo")
-    data["video_url"] = _link(raw.get("video_url"), "o link do vídeo")
     data["short_description_html"] = rich_text.clean(
         raw.get("short_description_html"), "descrição curta"
     )
-    if raw.get("complementary_html") is None:
-        data["description"] = (
-            text(raw["description"], "descrição complementar", 2000)
-            if raw.get("description")
-            else ""
-        )
-        data["complementary_html"] = rich_text.from_plain(data["description"])
-    else:
-        data["complementary_html"] = rich_text.clean(
-            raw["complementary_html"], "descrição complementar"
-        )
-        data["description"] = rich_text.plain_text(data["complementary_html"])
     return data
 
 
-def store(erp, db, key, sku, current, data):
+def store(erp, db, key, sku, current, data, *, keep_removed=True):
+    # M-488: a row not cleaned yet keeps the removed fields it has, as they are (never shown, never
+    # changed by a save, a batch or the Bling robot): only limpar_campos_m488 takes them, with its
+    # copy and leaving out its exceptions. `keep_removed=False`: a sheet reset to empty.
+    row = db.execute("SELECT data FROM product_details WHERE sku=?", (sku,)).fetchone()
+    kept = {k: v for k, v in json.loads(row[0]).items() if k in REMOVED_FIELDS} if row else {}
+    if keep_removed:
+        data = {**data, **kept}
     db.execute(
         "INSERT INTO product_details VALUES (?,?,?,?) ON CONFLICT(sku) DO UPDATE SET "
         "version=excluded.version,data=excluded.data,updated_at=excluded.updated_at",
         (sku, current["version"] + 1, dumps(data), erp.now()),
     )
     if current["version"]:
-        previous = {k: v for k, v in current.items() if k != "version"}
+        previous = {**{k: v for k, v in current.items() if k != "version"}, **kept}
         db.execute(
             "INSERT OR IGNORE INTO product_details_history VALUES (?,?,?,?,?)",
             (sku, current["version"], dumps(previous), "anterior", erp.now()),
@@ -428,11 +271,7 @@ def apply(erp, db, key, p, *, _other_tag=False):
     if not isinstance(raw, dict):
         raise ERPError("product_fields", "Dados do produto não reconhecidos.")
     merged = {**{field: current[field] for field in DETAIL_FIELDS}, **raw}
-    if "description" in raw and "complementary_html" not in raw:
-        merged["complementary_html"] = None
     data = normalize(merged)
-    if "description" not in raw and data["complementary_html"] == current["complementary_html"]:
-        data["description"] = current["description"]
     name = product["name"]
     if not _other_tag or "name" in raw:
         name = text(raw.get("name", name), "nome")
@@ -548,7 +387,8 @@ def apply(erp, db, key, p, *, _other_tag=False):
 
 
 def resolve_reading(db, identifier, *, identifier_type="auto", allowed=None):
-    """Return the product and the units one read stands for; a box code is never one unit."""
+    """Return the product a read stands for, by SKU, GTIN or tax GTIN: always one unit (M-488: the
+    box code, DUN, left the product)."""
     value = text(identifier, "SKU ou GTIN")
     if identifier_type not in {"auto", "sku"}:
         raise ERPError("product_identifier", "Tipo de leitura não reconhecido.")
@@ -560,9 +400,6 @@ def resolve_reading(db, identifier, *, identifier_type="auto", allowed=None):
             data = json.loads(row["data"])
             if value in {data["gtin"], data["gtin_tax"]}:
                 candidates[row["sku"]] = Decimal(1)
-            for box in data.get("dun", []):
-                if box["code"] == value:
-                    candidates[row["sku"]] = Decimal(box["quantity"])
     if allowed is not None:
         candidates = {sku: units for sku, units in candidates.items() if sku in set(allowed)}
     if len(candidates) > 1:
@@ -589,24 +426,17 @@ def document_snapshot(erp, db, sku):
         "tax": product_tax.details(db, sku),
         **{
             k: extra[k]
+            # M-488: new orders no longer copy the removed fields; old copies keep them and
+            # every reader takes a copy with or without them.
             for k in [
                 "version",
                 "unit",
                 "gtin",
                 "gtin_tax",
-                "brand",
-                "weight_kg",
                 "height_cm",
                 "width_cm",
                 "length_cm",
-                "dimension_unit",
-                "net_weight_kg",
                 "gross_weight_kg",
-                "volumes",
-                "items_per_box",
-                "condition",
-                "production",
-                "free_shipping",
             ]
         },
         **({"type": "service"} if product["kind"] == "service" else {}),

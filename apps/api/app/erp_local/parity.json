@@ -243,9 +243,9 @@
     {
       "id": "product_details",
       "module": "Edição de produtos e identificadores",
-      "behavior": "Unidade, GTIN, situação, preços, características, descrições, DUN, tags, limites de estoque e tipo são dados distintos, versionados e com histórico; atualização cadastral não altera pedidos anteriores ou custo médio do estoque.",
+      "behavior": "Unidade, GTIN, situação, preços, medidas, peso bruto, descrição curta e tipo são dados distintos, versionados e com histórico; atualização cadastral não altera pedidos anteriores ou custo médio do estoque.",
       "status": "partial",
-      "remaining": "Cadastro, características observadas no Bling (condição, produção, validade, frete grátis, pesos líquido/bruto, dimensões com unidade, volumes, itens por caixa, departamento, DUN, descrições HTML com lista permitida, link, vídeo, observações, tags, categoria no formulário, mínimo/máximo/crossdocking) e serviço sem estoque testados e validados no Chrome em dados fictícios. conversão geral de formato, controle por lote, grupos de tags, painel de validação por conta e migração integral dos metadados reais pendentes. Valor ausente segue desconhecido; não vira zero nem padrão. Variações: não usadas no Bling (0 produtos com variação em 09/11; 893 simples e 1.700 kits ativos).",
+      "remaining": "Cadastro (unidade, GTIN, situação, medidas em cm, peso bruto, descrição curta em HTML com lista permitida, categoria no formulário) e serviço sem estoque testados e validados no Chrome em dados fictícios. M-488 (05/12/2026): condição, produção, validade, frete grátis, peso líquido, unidade das medidas, volumes, itens por caixa, departamento, DUN, descrição complementar, link, vídeo, observações, tags do Bling, marca, voltagem, localização e mínimo/máximo/crossdocking saíram do cadastro. conversão geral de formato, controle por lote, painel de validação por conta e migração integral dos metadados reais pendentes. Valor ausente segue desconhecido; não vira zero nem padrão. Variações: não usadas no Bling (0 produtos com variação em 09/11; 893 simples e 1.700 kits ativos).",
       "assets": [],
       "tests": [
         "apps/api/erp_local_tests/test_product_details.py",
@@ -557,9 +557,9 @@
     {
       "id": "product_actions",
       "module": "Listagem de produtos e ações em lote",
-      "behavior": "Filtros observados no Bling; mudar situação, incluir tags, reajustar preço, clonar, excluir e restaurar agem só nos selecionados e confirmam tudo ou nada. Excluir é reversível e recusa produto com estoque ou em composição.",
+      "behavior": "Filtros observados no Bling; mudar situação, reajustar preço, clonar, excluir e restaurar agem só nos selecionados e confirmam tudo ou nada. Excluir é reversível e recusa produto com estoque ou em composição.",
       "status": "partial",
-      "remaining": "Filtros de situação, estoque, imagens, tags, categoria, NCM, classificação, tipo, marca e fornecedor; reajuste por R$ ou %; clonagem sem GTIN/DUN/estoque; exportações em planilha testados e exercitados no Chrome em dados fictícios. Filtros Lote e Lojas virtuais, período, transferência em lote, etiquetas, sacola, importação multiloja e publicação de preço pendentes. Clonar cria direto e abre a edição, diferente da origem, que só grava ao salvar.",
+      "remaining": "Filtros de situação, estoque, imagens, categoria, NCM, classificação, tipo e fornecedor; reajuste por R$ ou %; clonagem sem GTIN/estoque; exportações em planilha testados e exercitados no Chrome em dados fictícios. Filtros Lote e Lojas virtuais, período, transferência em lote, etiquetas, sacola, importação multiloja e publicação de preço pendentes. Clonar cria direto e abre a edição, diferente da origem, que só grava ao salvar.",
       "assets": [],
       "tests": [
         "apps/api/erp_local_tests/test_product_details.py",

@@ -114,13 +114,11 @@ class Command(BaseModel):
 # to about 2 MB (23/11).
 # M-228 (02/12/2026): also the Real dimensions (as /full sends them, text: "20.000" = 20 cm), for
 # the Produtos 2 list's columns and filters (comprimento, largura, altura, peso).
+# M-488 (05/12/2026): tags, brand and stock_min left the product.
 LIGHT_DETAILS = (
     "version",
     "status",
     "gtin",
-    "tags",
-    "brand",
-    "stock_min",
     "unit",
     "length_cm",
     "width_cm",
@@ -1775,6 +1773,11 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
 
     @app.get("/api/erp-local/products.csv")
     def export_products():
+        """M-488 (05/12/2026): without the columns of the fields that left the product (Marca, DUN,
+        Peso líquido, Volumes, Itens por caixa, Condição, Produção, Validade, Frete grátis,
+        Departamento, Estoque mínimo/máximo, Crossdocking, Localização, Tags, Link externo, Vídeo,
+        Observações). The others keep their names (Descrição is the name); whoever reads this file
+        (services/produto_ncm_carga) reads by the column's name."""
         import csv
         import io
 
@@ -1789,34 +1792,16 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
                 "Unidade",
                 "Preço próprio",
                 "Custo inicial",
-                "Marca",
                 "GTIN",
                 "GTIN tributário",
-                "DUN",
-                "Peso líquido",
                 "Peso bruto",
                 "Largura cm",
                 "Altura cm",
                 "Profundidade cm",
-                "Volumes",
-                "Itens por caixa",
-                "Condição",
-                "Produção",
-                "Validade",
-                "Frete grátis",
-                "Departamento",
-                "Estoque mínimo",
-                "Estoque máximo",
-                "Crossdocking",
-                "Localização",
                 "Categoria",
-                "Tags",
                 "NCM",
                 "CEST",
                 "Origem",
-                "Link externo",
-                "Vídeo",
-                "Observações",
             ]
         )
         for product in erp.snapshot()["products"]:
@@ -1830,34 +1815,16 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
                 d["unit"],
                 product["price"],
                 product["cost_price"],
-                d["brand"],
                 d["gtin"],
                 d["gtin_tax"],
-                ",".join(f"{r['code']}:{r['quantity']}" for r in d["dun"]),
-                d["net_weight_kg"],
                 d["gross_weight_kg"],
                 d["width_cm"],
                 d["height_cm"],
                 d["length_cm"],
-                d["volumes"],
-                d["items_per_box"],
-                d["condition"],
-                d["production"],
-                d["expiry_date"],
-                "" if d["free_shipping"] is None else "sim" if d["free_shipping"] else "não",
-                d["department"],
-                d["stock_min"],
-                d["stock_max"],
-                d["crossdocking"],
-                d["location"],
                 " > ".join(p["name"] for p in product["category"]["path"]),
-                ",".join(d["tags"]),
                 tax.get("ncm", ""),
                 tax.get("cest", ""),
                 tax.get("origin", ""),
-                d["external_link"],
-                d["video_url"],
-                d["notes"],
             ]
             writer.writerow(
                 [

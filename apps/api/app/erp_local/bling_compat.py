@@ -84,9 +84,6 @@ SITUATIONS = {
     545902: "Resolvido",
 }
 DERIVED_SITUATION = {"draft": 6, "reserved": 6, "shipped": 9, "cancelled": 12, "returned": 83963}
-UNIT_TO_BLING = {"m": 0, "cm": 1, "mm": 2}
-CONDITION_TO_BLING = {"unspecified": 0, "new": 1, "used": 2, "refurbished": 3}
-PRODUCTION_TO_BLING = {"own": "P", "third_party": "T", "": "P"}
 
 
 _WRITE_FIRST = contextvars.ContextVar("compat_write_first", default=False)
@@ -213,14 +210,11 @@ def channel_copy(db):
 
 
 def _product_detail(db, product):
+    """M-488 (05/12/2026): each field that left the product answers what a product with it empty
+    answered before (the same keys, never a 500); the net weight is the gross one (the "Peso (kg)
+    Real") and the dimensions are always in cm."""
     d, tax = product["details"], product["tax"]["data"]
     base = _product_base(db, product)
-    unit = d["dimension_unit"]
-    places = {"m": Decimal("0.01"), "cm": Decimal(1), "mm": Decimal(10)}[unit]
-
-    def dimension(value):
-        return float(Decimal(value) * places) if value else 0.0
-
     default_supplier = next(
         (r for r in product["suppliers"]["rows"] if r["is_default"]),
         None,
@@ -229,21 +223,21 @@ def _product_detail(db, product):
     return {
         **base,
         "unidade": d["unit"],
-        "pesoLiquido": _float(d["net_weight_kg"]),
+        "pesoLiquido": _float(d["gross_weight_kg"]),
         "pesoBruto": _float(d["gross_weight_kg"]),
-        "volumes": d["volumes"] or 0,
-        "itensPorCaixa": _float(d["items_per_box"]),
+        "volumes": 0,
+        "itensPorCaixa": 0.0,
         "gtin": d["gtin"],
         "gtinEmbalagem": d["gtin_tax"],
-        "tipoProducao": PRODUCTION_TO_BLING[d["production"]],
-        "condicao": CONDITION_TO_BLING[d["condition"]],
-        "freteGratis": bool(d["free_shipping"]),
-        "marca": d["brand"],
-        "descricaoComplementar": d["complementary_html"],
-        "linkExterno": d["external_link"],
-        "observacoes": d["notes"],
-        "dataValidade": d["expiry_date"] or "0000-00-00",
-        "departamento": d["department"],
+        "tipoProducao": "P",  # Bling's own production, its answer for an empty one
+        "condicao": 0,  # Bling's "não especificado"
+        "freteGratis": False,
+        "marca": "",
+        "descricaoComplementar": "",
+        "linkExterno": "",
+        "observacoes": "",
+        "dataValidade": "0000-00-00",
+        "departamento": "",
         "categoria": {
             "id": numeric_id(db, "category", product["category"]["id"])
             if product["category"]["id"]
@@ -251,10 +245,10 @@ def _product_detail(db, product):
         },
         "estoque": {
             **base["estoque"],
-            "minimo": _float(d["stock_min"]),
-            "maximo": _float(d["stock_max"]),
-            "crossdocking": d["crossdocking"] or 0,
-            "localizacao": d["location"],
+            "minimo": 0.0,
+            "maximo": 0.0,
+            "crossdocking": 0,
+            "localizacao": "",
         },
         "fornecedor": {
             "id": numeric_id(
@@ -278,10 +272,10 @@ def _product_detail(db, product):
             "precoCompra": 0.0,
         },
         "dimensoes": {
-            "largura": dimension(d["width_cm"]),
-            "altura": dimension(d["height_cm"]),
-            "profundidade": dimension(d["length_cm"]),
-            "unidadeMedida": UNIT_TO_BLING[unit],
+            "largura": _float(d["width_cm"]),
+            "altura": _float(d["height_cm"]),
+            "profundidade": _float(d["length_cm"]),
+            "unidadeMedida": 1,  # Bling's cm
         },
         "tributacao": {
             "origem": int(tax["origin"]) if tax.get("origin") not in (None, "") else 0,
@@ -299,7 +293,7 @@ def _product_detail(db, product):
             "dadosAdicionais": tax.get("additional_info", ""),
         },
         "midia": {
-            "video": {"url": d["video_url"]},
+            "video": {"url": ""},
             "imagens": {
                 "externas": [],
                 "internas": [

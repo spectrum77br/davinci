@@ -213,7 +213,7 @@ def _lines(company, order, recipient, reasons):
     origin_uf = company["address"]["uf"]
     destination_uf = recipient["address"]["uf"] if recipient else origin_uf
     contributor = bool(recipient) and recipient["ie_indicator"] == "1"
-    items, net, weight, tracked = [], Decimal(0), Decimal(0), True
+    items, weight, tracked = [], Decimal(0), True
     for index, item in enumerate(rows):
         snapshot = snapshots.get(item["sku"], {})
         tax = (snapshot.get("tax") or {}).get("data") or {}
@@ -247,10 +247,11 @@ def _lines(company, order, recipient, reasons):
                     Decimal("0.01"), rounding=ROUND_HALF_UP
                 )
             )
-        if snapshot.get("net_weight_kg") is None or snapshot.get("gross_weight_kg") is None:
+        # M-488 (05/12/2026): the net weight left the product; the note uses the gross one (the
+        # "Peso (kg) Real") in both weights, also for an older order whose copy still has it.
+        if snapshot.get("gross_weight_kg") is None:
             tracked = False
         if tracked:
-            net += Decimal(snapshot["net_weight_kg"]) * Decimal(item["quantity"])
             weight += Decimal(snapshot["gross_weight_kg"]) * Decimal(item["quantity"])
         items.append(
             {
@@ -273,7 +274,7 @@ def _lines(company, order, recipient, reasons):
                 "tax": lines,
             }
         )
-    return items, (net, weight) if tracked and items else (None, None)
+    return items, (weight, weight) if tracked and items else (None, None)
 
 
 def build_spec(company, order, *, number, code, issued_at, environment="homologation"):

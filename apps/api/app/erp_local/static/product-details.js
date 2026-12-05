@@ -400,9 +400,10 @@ document.addEventListener('keydown',e=>{
 });
 // M-72 (26/11/2026): Comprimento, Largura, Altura e Peso na linha 3. São os campos de sempre, sem
 // campo novo: Comprimento = Profundidade (length_cm), Largura (width_cm), Altura (height_cm) e Peso =
-// Peso Bruto (gross_weight_kg). As medidas aparecem em cm, como o cadastro guarda (a unidade de
-// medida que veio do Bling continua guardada). Travadas no modo Consulta, como o resto do cadastro;
-// o Peso Líquido continua guardado, sem aparecer. Campo não mexido volta como veio (productSavePayload).
+// Peso Bruto (gross_weight_kg). As medidas aparecem em cm, como o cadastro guarda. Travadas no modo
+// Consulta, como o resto do cadastro. Campo não mexido volta como veio (productSavePayload).
+// M-488 (05/12/2026): a unidade das medidas e o Peso Líquido saíram do cadastro (sempre cm; o líquido
+// é o Peso (kg) Real).
 // M-124 (28/11/2026): cada medida com duas caixas, embaixo do subtítulo "Real | Anúncio":
 //  - Real = o campo de sempre (as mesmas colunas do ERP, vindas do Bling; travada no modo Consulta;
 //    grava só pelo "Salvar produto"). Só a setinha de número saiu (CSS).
@@ -1794,7 +1795,7 @@ function productTabShow(id){
 // Pela recusa ao salvar (o código do erro): as peças do kit e a Descrição curta. O número recusado é das peças só
 // com os números do alto certos (o servidor os confere antes; casas e limite de core.number): os do alto estão
 // sempre à vista e não mudam a aba.
-const productTopNumbers={net_weight_kg:3,gross_weight_kg:3,items_per_box:3,width_cm:3,height_cm:3,length_cm:3,cost_price:4};
+const productTopNumbers={gross_weight_kg:3,width_cm:3,height_cm:3,length_cm:3,cost_price:4};
 const productTopRefused=data=>Object.entries(productTopNumbers).some(([key,casas])=>{const v=data?.[key]??'',n=Number(v);return v!==''&&(!(n>=0&&n<=9999999)||Number(n.toFixed(casas))!==n);});
 function productTabOfError(code,payload){
  code=String(code||'');
@@ -1821,9 +1822,9 @@ function openProductRename(){
  form.append(dialog);if(dialog.showModal)dialog.showModal();else dialog.setAttribute('open','');
 }
 // M-70 (26/11/2026): SALVAR parte do produto como ele foi CARREGADO e troca só o que a tela mostra.
-// O que não aparece mais (unidade, condição, marca, voltagem, GTIN, departamento, pesos e medidas
-// fora da tela, volumes…) volta exatamente com o valor carregado, nas mesmas chaves que a tela
-// sempre mandou. Não vão, como antes, a descrição antiga e o "peso anterior" (o servidor os guarda).
+// O que o cadastro tem e a tela não mostra (unidade, GTIN, medidas e peso fora da tela) volta
+// exatamente com o valor carregado, nas mesmas chaves que a tela sempre mandou (productSaveKeys;
+// condição, marca, voltagem, departamento, volumes e peso líquido saíram na M-488, ver abaixo).
 // Também não vão:
 //  - o preço de venda: o servidor mantém o gravado. Reenviar a cópia da tela desfaria um "Novo
 //    preço" da Configuração em massa, que muda o preço sem mudar a versão do cadastro;
@@ -1836,7 +1837,10 @@ function openProductRename(){
 // Descrição complementar, Link Externo, Vídeo, Observações e Tags (saíram da tela; chave ausente = o
 // servidor mantém o guardado, e "" ou null apagaria). Nem a descrição antiga (o servidor refaria a
 // complementar a partir dela). O custo vai só quando a pessoa mexe no Custo (R$).
-const productSaveKeys=['unit','status','brand','production','expiry_date','department','net_weight_kg','gross_weight_kg','items_per_box','volumes','gtin','gtin_tax','dimension_unit','width_cm','height_cm','length_cm','free_shipping','condition','voltage','short_description_html'];
+// M-488 (05/12/2026): os 23 campos que a ficha não mostra saíram do cadastro (marca, produção, validade,
+// departamento, peso líquido, itens por caixa, volumes, unidade das medidas, frete grátis, condição,
+// voltagem…): não vão mais. Volta só o que o cadastro ainda tem.
+const productSaveKeys=['unit','status','gross_weight_kg','gtin','gtin_tax','width_cm','height_cm','length_cm','short_description_html'];
 function productSavePayload(product,form){
  const values=new FormData(form),loaded=product.details||{},data={},has=name=>!!form.querySelector(`[name="${name}"]`);
  for(const key of productSaveKeys)if(loaded[key]!==undefined)data[key]=loaded[key];

@@ -8,6 +8,10 @@ dobras Código DUN, Listas de preço, Descrição complementar, Link Externo, V�
 Essas chaves nem vão no comando (ausente = o servidor mantém), e o custo só vai quando mexido no
 Custo (R$), que mostra duas casas e nunca corta as outras.
 
+M-488 (05/12/2026): os 23 campos que a ficha não mostra saíram do cadastro. O produto abaixo é
+preenchido com eles também (o servidor aceita e não grava), o /full não os devolve e a tela não
+os manda mais.
+
 A prova vai do começo ao fim, pelo caminho de verdade: um produto com TUDO preenchido (cadastro
 inteiro, NCM e fiscal, fornecedor, imagem, categoria, preço e custo) é lido pela API do ERP,
 aberto e salvo pela tela de verdade (tela_produto.cjs: os arquivos do ERP num navegador de
@@ -26,7 +30,7 @@ from test_api import client
 from test_contacts import save as contact
 from test_core import run
 
-from app.erp_local import product_images, tags_envio
+from app.erp_local import product_details, product_images, tags_envio
 
 HERE = Path(__file__).resolve().parent
 TELA = HERE / "tela_produto.cjs"
@@ -165,20 +169,8 @@ def _salvar_pela_tela(c, edits=()):
     return before, payload, c.get(f"/api/erp-local/products/{SKU}/full").json()
 
 
-# O que saiu da tela (M-109/M-110) e não pode ir no comando.
-FORA_DA_TELA = (
-    "stock_min",
-    "stock_max",
-    "crossdocking",
-    "location",
-    "dun",
-    "complementary_html",
-    "description",
-    "external_link",
-    "video_url",
-    "notes",
-    "tags",
-)
+# O que saiu da tela (M-109/M-110) e do cadastro (M-488) e não pode ir no comando.
+FORA_DA_TELA = tuple(sorted(product_details.REMOVED_FIELDS))
 
 
 def _igual_menos(before, after, mudou, fora=None):
@@ -226,9 +218,9 @@ def test_salvar_so_o_nome_devolve_o_resto_do_produto_como_veio(tmp_path, monkeyp
         assert before["suppliers"]["rows"][0]["code"] == "F-1"
         assert before["images"]["rows"][0]["alt"] == "Frente"
         assert before["category"]["id"] and before["price"] == "199.9000"
-        assert before["details"]["voltage"] == "bivolt" and before["details"]["unit"] == "CX"
-        assert before["details"]["notes"] == "Nota" and before["details"]["tags"] == ["Azul", "Mala"]
-        assert before["details"]["stock_min"] and before["details"]["location"] == "A1-03"
+        assert before["details"]["unit"] == "CX" and before["details"]["width_cm"] == "9.500"
+        # M-488: o /full não devolve os 23 campos que saíram (mandados no cadastro, não gravados).
+        assert not set(before["details"]) & product_details.REMOVED_FIELDS
         assert before["cost_price"] == "80.0000"
         _igual_menos(before, after, {}, {"name": "Outro nome"})
 

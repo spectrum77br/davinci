@@ -54,7 +54,7 @@ function ownProductsPage(){
   // M-363 (03/12/2026): uma linha por número do produto (p2Linhas, product-list.js); o pager conta linhas.
   const matches=catalogMatches(),linhas=p2Linhas(matches),count=linhas.length,columns=p2VisibleColumns(),marcado=p=>productSelection.has(p.sku);
   // M-231 (02/12/2026): sem o aviso de estoque mínimo embaixo do nome (não usam o cadastro de estoque
-  // mínimo); o details.stock_min continua chegando e a classe .stock-low continua no CSS.
+  // mínimo); a classe .stock-low continua no CSS. M-488: o details.stock_min saiu do cadastro.
   // M-254 (02/12/2026): a linha do produto aberto no painel de estoque fica azul-clara (is-open no <tr>);
   // o painel recebe os códigos da página para mostrar o código só quando essa linha não está à vista.
   const shown=p2Pagina=p2PaginaDe(linhas);

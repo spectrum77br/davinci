@@ -6,7 +6,6 @@ from fastapi.testclient import TestClient
 
 from app.erp_local import bling_compat, price_table
 from app.erp_local.api import create_app
-from app.erp_local.core import ERPError
 
 LINE = {
     "id": "l1",
@@ -77,8 +76,13 @@ def test_the_priority_is_the_products_own_never_the_lines_old_column(erp):
         {"id": "dg053", "sku": "dg053", "priority": "ra"},
         {"id": "a017", "sku": "a017", "priority": "us"},  # never a priority (DaVinci refuses it)
     ]
-    certificate_only = {"id": "dg115", "sku": "dg115", "certificate": "anatel",
-                        "certificate_number": "1", "certificate_model": "USM003"}
+    certificate_only = {
+        "id": "dg115",
+        "sku": "dg115",
+        "certificate": "anatel",
+        "certificate_number": "1",
+        "certificate_model": "USM003",
+    }
     reference(erp, pricing=[LINE], priorities=rows, certificate_skus=[certificate_only])
     rows.append({"id": "dg115", "sku": "dg115", "priority": "sp"})
     reference(erp, priorities=rows[-1:])
@@ -315,19 +319,15 @@ def test_every_cost_change_keeps_its_result_on_the_stock_at_that_moment(erp):
     assert any(";-" in line for line in csv_text.splitlines()[1:])
 
 
-def test_voltage_is_kept_and_only_known_values_pass(erp):
+def test_voltage_left_the_product_and_any_value_is_ignored(erp):
+    # M-488 (05/12/2026): the voltage is one of the 23 fields that left the product.
     update(erp, "v1", voltage="220V")
+    update(erp, "v2", voltage="380V")
     with erp.connection() as db:
         data = json.loads(
             db.execute("SELECT data FROM product_details WHERE sku='demo.aparelho'").fetchone()[0]
         )
-    assert data["voltage"] == "220V"
-    try:
-        update(erp, "v2", voltage="380V")
-    except ERPError as error:
-        assert error.code == "product_voltage"
-    else:
-        raise AssertionError("voltagem desconhecida aceita")
+    assert "voltage" not in data
 
 
 def test_listings_and_bling_situations_come_from_davinci(tmp_path):
