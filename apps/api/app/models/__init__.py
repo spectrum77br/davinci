@@ -361,7 +361,7 @@ from app.models.produto_regras import (
 )
 from app.models.produto_troca_tag import ProdutoTrocaTag, ProdutoTrocaTagItem
 from app.models.refund import Refund
-from app.models.segment import Segment, SegmentSpecialDate
+from app.models.segment import Segment
 from app.models.situacao_bling import SituacaoBling
 from app.models.stock_check import StockCheck
 from app.models.stock_movement import StockMovement
@@ -684,7 +684,6 @@ __all__ = [
     "ChamadoPedido",
     "Refund",
     "Segment",
-    "SegmentSpecialDate",
     "STATUS_EM_VOO",
     "SituacaoBling",
     "StockCheck",

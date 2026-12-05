@@ -22,9 +22,8 @@ capacidade e voltagem continuam na chave (b001.12 e b001.24 são produtos difere
   • `produto_condicoes_especiais` — a Condição especial do produto: período (data do pedido, no
     fuso de São Paulo, os dois dias inclusive) e piso (margem mínima especial, em fração; vazio =
     aprova qualquer margem). Quando o produto tem condição no dia do pedido, vale só a dele; sem
-    condição do produto, as do segmento continuam valendo como hoje
-    (routers/margens._MARGEM_DATA_ESPECIAL_SQL). Tabela própria (e não uma coluna nova em
-    `segment_special_dates`) para não mexer em nada do que o segmento já faz.
+    condição do produto, valiam as do segmento (`segment_special_dates`) até a M-499 (05/12/2026),
+    que as tirou: hoje é só a do produto (routers/margens._MARGEM_DATA_ESPECIAL_SQL).
 
 M-73 (26/11/2026, migration 0518): `produto_regras.centro_custo_id`, o Centro de custo do produto
 (Cadastros › Centro de custo). Vazio = o departamento do produto, calculado (não copiado).

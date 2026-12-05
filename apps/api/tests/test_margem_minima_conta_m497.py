@@ -31,8 +31,8 @@ from app.models import (
     OuvidoriaOcorrencia,
     PricingAccount,
     PricingPlatform,
+    ProdutoCondicaoEspecial,
     Segment,
-    SegmentSpecialDate,
     SituacaoBling,
     User,
 )
@@ -184,15 +184,15 @@ async def test_lista_e_excel_usam_a_minima_da_conta_e_da_categoria(
     user = await make_user(permissions=_margem_permissions())
     auth_as(user)
     c = await _cena(db, user)
+    # Condição de venda do PRODUTO (M-499: a do segmento saiu), vigente no dia do pedido:
+    # sem piso aprova tudo; com piso -5%.
+    hoje = datetime.now(UTC).date()
+    vigente = {"pedido_de": hoje - timedelta(days=2), "pedido_ate": hoje + timedelta(days=2)}
     db.add_all(
         [
-            # Condições do segmento (sem período): sem piso aprova tudo; com piso -5%.
-            SegmentSpecialDate(
-                segment_id=c.desmarcada.id, sku_contem="cond-livre", min_margin=None
-            ),
-            SegmentSpecialDate(
-                segment_id=c.desmarcada.id, sku_contem="cond-piso", min_margin=Decimal("-0.05")
-            ),
+            ProdutoCondicaoEspecial(sku_base="cond-livre-1", **vigente),
+            ProdutoCondicaoEspecial(sku_base="cond-piso-1", piso=Decimal("-0.05"), **vigente),
+            ProdutoCondicaoEspecial(sku_base="cond-piso-2", piso=Decimal("-0.05"), **vigente),
         ]
     )
     await db.commit()

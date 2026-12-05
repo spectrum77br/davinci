@@ -125,11 +125,19 @@ def _tabela_meta(tabela: str):
     return Base.metadata.tables.get(f"{Base.metadata.schema}.{tabela}")
 
 
+# Tabela que saiu do código mas tem registros no Histórico: coluna -> tabela de destino, para o
+# nome continuar aparecendo no lugar do id. M-499 (05/12/2026): a Condição Especial do segmento.
+FKS_SEM_MODELO: dict[str, dict[str, str]] = {
+    "segment_special_dates": {"segment_id": "segments"},
+}
+
+
 def fks(tabela: str) -> dict[str, Any]:
     """coluna -> Table de destino, para toda FK cujo destino tem nome."""
     t = _tabela_meta(tabela)
     if t is None:
-        return {}
+        destinos = FKS_SEM_MODELO.get(tabela, {}).items()
+        return {c: d for c, n in destinos if (d := _tabela_meta(n)) is not None}
     saida = {}
     for fk in t.foreign_keys:
         destino = fk.column.table

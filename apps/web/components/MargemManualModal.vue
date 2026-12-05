@@ -54,7 +54,7 @@ const emit = defineEmits<{ (e: 'close'): void }>()
             <li>Produto em branco → a do <span class="font-medium text-foreground">cadastro do produto</span> na Precificação (segmento / categoria de venda).</li>
             <li>SKU começando com <span class="font-medium text-foreground">"z"</span> sem cadastro = queima de estoque → usa a mínima do segmento <span class="font-medium text-foreground">Queima de estoque</span> (hoje −15%).</li>
             <li>Sem cadastro nenhum → padrão de <span class="font-medium text-foreground">9%</span>.</li>
-            <li><span class="font-medium text-foreground">Condição Especial</span> ativa e margem dentro da regra especial → margem baixa não trava o pedido (aparece o selo na coluna Margem Mín.). A do <span class="font-medium text-foreground">produto</span> (tela Estoque, período pela data do pedido) vale primeiro: se o produto tem condição no dia do pedido, vale só a dele; senão, as do segmento (período, nome do anúncio ou SKU).</li>
+            <li><span class="font-medium text-foreground">Condição de venda</span> do produto (tela Estoque, período pela data do pedido) ativa e margem dentro do piso dela → margem baixa não trava o pedido (aparece o selo na coluna Margem Mín.). Produto sem condição no dia do pedido não tem exceção.</li>
           </ul>
         </section>
 
@@ -64,7 +64,7 @@ const emit = defineEmits<{ (e: 'close'): void }>()
             <li>Pedido pendente por <span class="font-medium text-foreground">margem baixa ou problema de saldo</span> → move no Bling pra <span class="font-medium text-foreground">Aguardando Cancelamento</span> e escreve o recado nas Observações da venda ("segurado para análise"). O pedido <span class="font-medium text-foreground">fica na aba Pendentes</span> até alguém decidir.</li>
             <!-- 02/12/2026 (dono: "precisamos remover essas regra de reprovar automaticamente"): o robô não reprova mais sozinho — segura e pergunta. -->
             <li>O robô <span class="font-medium text-foreground">não reprova sozinho</span>: na margem abaixo da mínima o aviso do Threema pergunta <span class="font-medium text-foreground">"aprovar?"</span>, com o link de aprovar pelo celular. Para reprovar, use a aba Margem. O link vale 7 dias e só age enquanto o pedido continua segurado sem decisão — se alguém já decidiu, a página só avisa quem.</li>
-            <li>De hora em hora o robô revê os segurados por margem baixa: se o repasse da plataforma melhorou e a margem passou (mínima ou Condição Especial), ele mesmo aprova e avisa.</li>
+            <li>De hora em hora o robô revê os segurados por margem baixa: se o repasse da plataforma melhorou e a margem passou (mínima ou Condição de venda), ele mesmo aprova e avisa.</li>
             <li>Margem <span class="font-medium text-foreground">acima de 60%</span> → só manda um alerta no Threema (geralmente é custo errado no cadastro do produto), quando o alerta está ligado. Não mexe no pedido e avisa uma única vez.</li>
             <li>O robô <span class="font-medium text-foreground">não segura</span>: divergência de <span class="font-medium text-foreground">frete</span> e o "aguardando saldo" de <span class="font-medium text-foreground">ML, Shopee e TikTok</span> — esses só esperam o repasse; quando ele chega, o pedido aprova sozinho ou vira pendente de margem.</li>
           </ul>

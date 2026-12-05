@@ -854,6 +854,8 @@ test('M-74/M-123: the Condição de venda window (ex-Condição especial) adds a
   assert.equal(janela().querySelector('h2').textContent,'Condição de venda · dg053');
   assert.match(janela().textContent,/Nenhuma condição de venda vigente\./);
   assert.doesNotMatch(janela().textContent,/condição especial/i);
+  // M-499: a Condição Especial do segmento saiu; a janela não fala mais em segmento.
+  assert.doesNotMatch(janela().textContent,/segmento/i);
   // Sem o Até: não vai ao DaVinci.
   const campo=n=>janela().querySelector(`[name=${n}]`);
   campo('p2_condicao_de').value='2026-11-26';

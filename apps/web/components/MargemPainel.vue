@@ -65,9 +65,9 @@ type MarketplaceRow = {
   attention_margem: boolean
   attention_frete: boolean
   attention_saldo: boolean
-  // Condição Especial ativa — a do produto (Produtos 2, vale primeiro) ou a do
-  // segmento (período/nome/SKU casam e a margem passa na regra especial):
-  // margem baixa não trava este pedido. Badge na coluna Margem Mín.
+  // Condição de venda do produto ativa (Produtos 2: período pela data do pedido
+  // e a margem passa no piso): margem baixa não trava este pedido. Badge na
+  // coluna Margem Mín. M-499: a do segmento deixou de existir.
   data_especial: boolean
 }
 
@@ -1555,7 +1555,7 @@ const rangeEnd = computed(() => Math.min(page.value * PAGE_SIZE, total.value))
               <span
                 v-if="r.data_especial"
                 class="ml-1 inline-block rounded bg-amber-100 dark:bg-amber-900/40 px-1 py-px text-[10px] font-medium text-amber-800 dark:text-amber-300 align-middle"
-                title="Condição Especial ativa: o pedido casa com a condição cadastrada (período pela DATA DO PEDIDO; na do segmento, também nome do anúncio e/ou SKU) e a margem passa na regra especial — margem abaixo da mínima não trava. A do produto (cadastro do produto na tela Estoque) vale primeiro; sem ela, a do segmento"
+                title="Condição de venda ativa: o produto tem condição cadastrada para a DATA DO PEDIDO (cadastro do produto na tela Estoque) e a margem passa no piso dela — margem abaixo da mínima não trava."
               >especial</span>
             </td>
             <td class="px-2 py-1 whitespace-nowrap" :class="!embutido && 'text-muted-foreground border-l-[3px] border-gray-400 dark:border-gray-600'">{{ r.situacao || '—' }}</td>

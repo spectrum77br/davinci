@@ -644,7 +644,7 @@ TABELAS: dict[str, str] = {
     # M-123 (28/11/2026): a Condição especial do produto passa a se chamar "Condição de venda" na
     # tela; o nome é montado na hora de mostrar, então os registros antigos também aparecem com o
     # nome novo (nada é reescrito). A "Condição Especial" do SEGMENTO (segment_special_dates,
-    # Cadastros › Segmentos) é outra e não muda.
+    # Cadastros › Segmentos) era outra e saiu na M-499 (05/12/2026).
     "produto_regras": "Regras do produto (Estoque)",
     "produto_condicoes_especiais": "Condição de venda (Estoque)",
     # M-122 (28/11/2026, migration 0522): a Condição do produto (Avulso, Novo, Salvado…); cada

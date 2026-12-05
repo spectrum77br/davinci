@@ -27,7 +27,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import BlingOrder, Segment, SegmentSpecialDate, SituacaoBling
+from app.models import BlingOrder, ProdutoCondicaoEspecial, SituacaoBling
 from app.routers import margens as margens_router
 from app.services import margem_auto_hold
 from app.services.margem_audit import record_margem_audit
@@ -135,7 +135,7 @@ async def _seed_pedido(
     frete_estourado → frete plataforma 30 > frete anúncio 10.
     plataforma → 'amazon' por padrão (sujeita à triagem de saldo); use
     'ml'/'shopee' para exercitar a isenção do motivo saldo.
-    data/leaf_segment_id → data do pedido e segmento (Datas Especiais).
+    data/leaf_segment_id → data do pedido e categoria de venda do pedido.
     custo → bling_custo_produtos (âncora Bling da margem — Amazon sem repasse).
     margem_null → marketplace_margem NULL (sem repasse real, como em produção).
     """
@@ -977,21 +977,21 @@ async def test_degrau_com_bling_fora_nao_aprova_em_silencio(
     assert await _pedido(db) == ("9", "Pendente")
 
 
-async def test_nao_segura_margem_baixa_em_data_especial(db: AsyncSession):
-    """Datas Especiais do segmento: o robô herda a exceção por import de
-    _ATTENTION_MARGEM_SQL — margem baixa DENTRO da janela não é segurada
-    (Eduardo 01/09: "está com margem negativa, aprova"); fora dela, segura
-    normalmente."""
-    seg = Segment(name="Seg DE", slug=f"seg-de-{uuid.uuid4().hex[:6]}")
-    db.add(seg)
-    await db.flush()
-    db.add(
-        SegmentSpecialDate(
-            segment_id=seg.id,
-            date_start=date(2026, 8, 15),
-            date_end=date(2026, 8, 25),
-            min_margin=None,  # aprova qualquer margem no período
-        )
+async def test_nao_segura_margem_baixa_com_condicao_de_venda(db: AsyncSession):
+    """Condição de venda do produto (Produtos 2): o robô herda a exceção por import de
+    _ATTENTION_MARGEM_SQL — margem baixa DENTRO do período do produto não é segurada
+    (Eduardo 01/09: "está com margem negativa, aprova"); fora dele, segura normalmente.
+    M-499 (05/12/2026): era a Condição Especial do segmento, que deixou de existir."""
+    db.add_all(
+        [
+            ProdutoCondicaoEspecial(
+                sku_base=f"sku-{pedido}",
+                pedido_de=date(2026, 8, 15),
+                pedido_ate=date(2026, 8, 25),
+                piso=None,  # aprova qualquer margem no período
+            )
+            for pedido in ("291690", "291691")
+        ]
     )
     await db.commit()
     # Dentro da janela (21/08) → intocado; fora (01/08) → segurado.
@@ -1000,14 +1000,12 @@ async def test_nao_segura_margem_baixa_em_data_especial(db: AsyncSession):
         pedido="291690",
         bling_id=601,
         data=datetime(2026, 8, 21, 12, tzinfo=UTC),
-        leaf_segment_id=seg.id,
     )
     await _seed_pedido(
         db,
         pedido="291691",
         bling_id=602,
         data=datetime(2026, 8, 1, 12, tzinfo=UTC),
-        leaf_segment_id=seg.id,
     )
     fake = FakeBling()
 

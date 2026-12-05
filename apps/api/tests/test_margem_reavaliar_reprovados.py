@@ -27,7 +27,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import MargemAudit, Segment, SegmentSpecialDate
+from app.models import MargemAudit, ProdutoCondicaoEspecial
 from app.services import margem_auto_hold, threema
 from tests.test_margem_auto_hold import FakeBling, _audits, _seed_pedido, _snapshot
 
@@ -127,25 +127,19 @@ async def _seed_reprovado(
     await _reprovo_do_robo(db, pedido=pedido, bling_id=bling_id, ha=ha)
 
 
-async def _segmento_hotwav(db: AsyncSession) -> Segment:
-    """Celular > Regular (mínima 18%) com a Condição Especial real do caso:
-    14/09–21/09, nome contém 'hotwav', piso 16%."""
-    seg = Segment(
-        name="Regular", slug=f"regular-{uuid.uuid4().hex[:6]}", min_margin=Decimal("0.18")
-    )
-    db.add(seg)
-    await db.flush()
+async def _condicao_hotwav(db: AsyncSession, sku_base: str) -> None:
+    """A Condição de venda do produto vendido (Produtos 2), com o período e o piso do caso:
+    14/09–21/09, piso 16%. M-499 (05/12/2026): no caso real era a Condição Especial do segmento
+    (nome contém 'hotwav'), que deixou de existir; a do produto decide igual."""
     db.add(
-        SegmentSpecialDate(
-            segment_id=seg.id,
-            date_start=date(2026, 9, 14),
-            date_end=date(2026, 9, 21),
-            nome_contem="hotwav",
-            min_margin=Decimal("0.16"),
+        ProdutoCondicaoEspecial(
+            sku_base=sku_base,
+            pedido_de=date(2026, 9, 14),
+            pedido_ate=date(2026, 9, 21),
+            piso=Decimal("0.16"),
         )
     )
     await db.commit()
-    return seg
 
 
 async def _bling_order(db: AsyncSession, bling_id: int) -> tuple:
@@ -189,17 +183,16 @@ def _threema_fake(monkeypatch) -> list[tuple[str, list[str]]]:
 async def test_libera_reprovado_cuja_margem_passou_pela_condicao_especial(
     db: AsyncSession, monkeypatch, _sem_refetch, robo_margem
 ):
-    """O caso 297400: margem 17,1% < mínima 18%, mas a Condição Especial
-    (hotwav ≥16%) casa → o robô libera como o Aprovar: recado nas Observações,
+    """O caso 297400: margem 17,1% < mínima 18%, mas a Condição de venda do
+    produto (≥16%) casa → o robô libera como o Aprovar: recado nas Observações,
     83955 → Atendido → Em aberto, espelhos 'Aprovado'/'6', auditoria do robô e
     aviso Threema."""
-    seg = await _segmento_hotwav(db)
+    await _condicao_hotwav(db, "sku-297400")
     await _seed_reprovado(
         db,
         pedido="297400",
         bling_id=26879607522,
         margem=0.1713,
-        leaf_segment_id=seg.id,
         produto="Hotwav A17 Pro Max 12.64 - Laranja + Fone",
         lucro=85.57,
     )
@@ -227,7 +220,7 @@ async def test_libera_reprovado_cuja_margem_passou_pela_condicao_especial(
     assert fake.get_calls == [26879607522]
     obs = fake.put_bodies[0][1]["observacoes"]
     assert obs.startswith("16/09 - Margem DaVinci: pedido liberado automaticamente")
-    assert "Condição Especial" in obs
+    assert "Condição de venda do produto" in obs
     assert obs.endswith("\n15/09 - Margem DaVinci: pedido reprovado automaticamente")
     assert fake.situacao_calls == [(26879607522, 6)]
     # Espelhos locais.
@@ -269,7 +262,7 @@ async def test_libera_reprovado_cuja_margem_passou_pela_condicao_especial(
         "DaVinci — Margem: pedido liberado automaticamente",
         "Pedido 297400 — shopee Shopee ATV",
         "Produto: Hotwav A17 Pro Max 12.64 - Laranja + Fone",
-        "Motivo: margem passou a atender a Condição Especial (do produto ou do segmento)",
+        "Motivo: margem passou a atender a Condição de venda do produto",
         "Margem: 17,1% (mínimo 18%)",
         "Lucro: R$ 85,57",
     ]

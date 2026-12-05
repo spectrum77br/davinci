@@ -47,7 +47,6 @@ from app.models import (
     ProdutoCondicaoEspecial,
     ProdutoRegra,
     Segment,
-    SegmentSpecialDate,
     UserRole,
 )
 from app.models.produto_cadastro import CHAVE_TAG_ENVIO
@@ -889,16 +888,17 @@ def _margem_permissions() -> dict:
     return {"margem": {"view": True, "edit": True, "delete": False}}
 
 
-async def test_condicao_do_produto_vale_antes_da_do_segmento(
+async def test_condicao_do_produto_e_a_unica_que_vale(
     client, db: AsyncSession, make_user, auth_as, tags_envio
 ):
-    """Segmento com Condição especial de 01 a 30/09 SEM piso (aprova tudo). O produto dg019 tem
-    a dele de 01 a 10/09 com piso de 5%:
+    """O produto dg019 tem Condição especial (Condição de venda) de 01 a 10/09 com piso de 5%;
+    a categoria de venda, mínima 15%. M-499 (05/12/2026): a Condição Especial do segmento deixou
+    de existir — sem a do produto no dia do pedido, não há condição nenhuma:
       - dg019.ra em 05/09, margem 3%  → vale a do produto: 3% < 5% → margem baixa;
       - dg019.sp em 05/09, margem 8%  → vale a do produto e passa → aprovado;
-      - a001.sp  em 05/09, margem 3%  → sem condição do produto: a do segmento aprova;
-      - dg019.ra em 20/09, margem 3%  → fora do período do produto: a do segmento aprova.
-    Sem a condição do produto, o primeiro volta a ser aprovado pela do segmento."""
+      - a001.sp  em 05/09, margem 3%  → sem condição do produto → margem baixa;
+      - dg019.ra em 20/09, margem 3%  → fora do período do produto → margem baixa.
+    Sem a condição do produto, o segundo também cai em margem baixa (8% < 15%)."""
     user = await make_user(permissions=_margem_permissions())
     auth_as(user)
     folha = Segment(
@@ -908,12 +908,6 @@ async def test_condicao_do_produto_vale_antes_da_do_segmento(
     await db.flush()
     db.add_all(
         [
-            SegmentSpecialDate(
-                segment_id=folha.id,
-                date_start=date(2026, 9, 1),
-                date_end=date(2026, 9, 30),
-                min_margin=None,
-            ),
             ProdutoCondicaoEspecial(
                 sku_base="dg019",
                 pedido_de=date(2026, 9, 1),
@@ -970,21 +964,21 @@ async def test_condicao_do_produto_vale_antes_da_do_segmento(
         assert r.status_code == 200
         return {it["pedido_bling"] for it in r.json()["items"]}
 
-    assert await presos() == {"740001", "740005"}
+    assert await presos() == {"740001", "740003", "740004", "740005", "740006"}
     todos = await client.get("/api/margens/marketplace?situacao=all")
     especial = {it["pedido_bling"]: it["data_especial"] for it in todos.json()["items"]}
     assert especial == {
         "740001": False,
         "740002": True,
-        "740003": True,
-        "740004": True,
+        "740003": False,
+        "740004": False,
         "740005": False,  # b001.12.sp → a do produto b001.12 (3% < 5%)
-        "740006": True,  # b001.24.sp é outro produto: a do segmento aprova
+        "740006": False,  # b001.24.sp é outro produto, sem condição
     }
 
     await db.execute(text("DELETE FROM produto_condicoes_especiais"))
     await db.commit()
-    assert await presos() == set()
+    assert await presos() == {"740001", "740002", "740003", "740004", "740005", "740006"}
 
 
 # =========================================================== Nota: DUIMP

@@ -84,11 +84,12 @@ assert.ok(!fs.existsSync(path.join(WEB, 'components/SegmentRow.vue')), 'a linha 
   const prod = parse(ler('pages/produtos.vue')).descriptor.template.content
   assert.match(prod, /Nenhum segmento\. Cadastre em Cadastros › Cadastros › Categoria de venda\./)
   assert.match(prod, /Nenhum segmento cadastrado\. Vá em Cadastros › Cadastros › Categoria de venda\./)
-  // Margem (M-74): o selo "especial" acende também pela Condição de venda do PRODUTO (vale primeiro).
+  // Margem (M-499): o selo "especial" acende só pela Condição de venda do PRODUTO; a do segmento saiu.
   const margem = parse(ler('components/MargemPainel.vue')).descriptor.template.content
   const selo = margem.slice(margem.lastIndexOf('<span', margem.indexOf('>especial</span>')), margem.indexOf('>especial</span>'))
   assert.match(selo, /v-if="r\.data_especial"/)
-  assert.match(selo, /A do produto \(cadastro do produto na tela Estoque\) vale primeiro; sem ela, a do segmento"/)
+  assert.match(selo, /Condição de venda ativa: o produto tem condição cadastrada para a DATA DO PEDIDO/)
+  assert.doesNotMatch(selo, /segmento|Segmentos/)
 }
 
 // ═══════════════════════════════════════════════ mensagens do servidor

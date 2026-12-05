@@ -4387,19 +4387,6 @@ async def mega_previas_aquecer(ctx: dict) -> None:
         logger.exception("mega_previas_aquecer_unhandled")
 
 
-async def condicao_especial_gc(ctx: dict) -> None:
-    """Apaga Condições Especiais de segmento cujo período terminou há mais de
-    30 dias (pedido de 10/09: "quando acabar essa data pode excluir"). O painel
-    já esconde no dia seguinte; a carência protege pedido feito dentro do
-    período que ainda está em triagem. Ver services/condicao_especial."""
-    from app.services.condicao_especial import limpar_encerradas
-
-    hoje_sp = datetime.now(SP_TZ).date()
-    async with session_scope() as s:
-        n = await limpar_encerradas(s, hoje_sp=hoje_sp)
-    logger.info("condicao_especial_gc_done", deleted=n)
-
-
 async def verificar_margem_snapshot(ctx: dict) -> None:
     """Rebuild COMPLETO do snapshot davinci.verificar_margem (janela 20d) +
     a rodada do Robô da Margem. Desde 25/09/2026 o cron das :15/:45 chama o
@@ -6244,7 +6231,6 @@ class WorkerSettings:
         garantias_automaticas,
         garantias_contato_bling,
         garantias_conversas_diario,
-        condicao_especial_gc,
         func(mega_midias_recontar, timeout=2400),
         # 2 h: a 1ª rodada com os vídeos converte o acervo inteiro (2,9 GB).
         func(mega_previas_aquecer, timeout=7200),
@@ -6660,8 +6646,6 @@ class WorkerSettings:
         cron(garantias_automaticas, minute={7, 22, 37, 52}, run_at_startup=False),
         cron(garantias_contato_bling, minute={4, 14, 24, 34, 44, 54}, run_at_startup=False),
         cron(garantias_conversas_diario, hour=7, minute=43, run_at_startup=False),
-        # Condição Especial de segmento encerrada há 30d (services/condicao_especial).
-        cron(condicao_especial_gc, hour=6, minute=10, run_at_startup=False),  # 03:10 BRT
         # Recontagem das pastas do MEGA (fotos/vídeos/embalagens): 04:25 BRT,
         # hora sem outro cron diário. Um mega-find por pasta (~90 pastas);
         # 40 min de teto porque o /folders do sidecar tem 30.
@@ -7550,7 +7534,6 @@ __all__ = [
     "atualizar_run",
     "auto_link_run",
     "alerts_cleanup",
-    "condicao_especial_gc",
     "margem_reavaliar_reprovados",
     "background_jobs_gc",
     "bling_notas_token_refresh",

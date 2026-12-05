@@ -78,7 +78,6 @@ _STORES_TABLE = _qualified_table("stores")
 _SITUACAO_BLING_TABLE = _qualified_table("situacao_bling")
 _PRICING_ACCOUNTS_TABLE = _qualified_table("pricing_accounts")
 _SEGMENTS_TABLE = _qualified_table("segments")
-_SEGMENT_SPECIAL_DATES_TABLE = _qualified_table("segment_special_dates")
 
 # Situações que compõem a rentabilidade (Em aberto / Em andamento / Entregue),
 # mesmas da rotina diária `rentabilidade_valuation.py`.
@@ -257,58 +256,16 @@ _LUCRO_OFICIAL_SQL = (
     f"      THEN ({_SALDO_FINAL_BLING_SQL} - v.bling_custo_produtos) END)"
 )
 
-# Datas Especiais (Eduardo, 01/09/2026): "em segmentos ... vamos colocar um
-# novo campo chamado datas especiais, que é a regra que vamos aprovar, para
-# exceção, por exemplo está com margem negativa, aprova". Cada janela
-# (segment_special_dates: de/até inclusivos, em data BRT — mesma convenção
-# dos filtros de período desta página) suspende o gatilho de margem baixa
-# para pedidos do segmento OU de qualquer descendente (regra na raiz vale
-# para a família toda; a CTE expande cada janela para os segmentos filhos —
-# sem correlação com `v`, que só entra no WHERE externo do EXISTS).
-# sd.min_margin NULL = aprova qualquer margem no período; preenchido = piso
-# especial em FRAÇÃO (-0.15 = -15%), comparado direto com
-# _MARGEM_OFICIAL_SQL (mesma base do gatilho). Pedido sem segmento
-# (pricing_leaf_segment_id NULL) ou sem data nunca casa → sem exceção.
-# Também exposto na listagem como coluna `data_especial` (badge na UI) e no
-# recálculo pós-edição de Saldo Efetivo (clears_minimum). O auto-hold herda
-# por import de _ATTENTION_MARGEM_SQL — o robô não segura no período.
-# Condição Especial (10/09, ex-"Datas Especiais"): além do período, a regra
-# pode ser por NOME do produto (contém) e/ou por SKU (contém — decisão de
-# 10/09; kit 'a+b' entra porque o texto está dentro). Partes preenchidas se
-# combinam em E; regras diferentes do mesmo segmento, em OU (EXISTS).
-# Texto digitado passa por escape de curinga do ILIKE ('_' e '%') pra casar
-# literal; backslash é o escape padrão.
-_ILIKE_ESC = "replace(replace({col}, '_', '\\_'), '%', '\\%')"
-_SEGMENTO_DATA_ESPECIAL_SQL = (
-    "EXISTS ("  # noqa: S608 — tabelas de _qualified_table, sem input do usuário
-    " WITH RECURSIVE sd_seg AS ("
-    "     SELECT sd.segment_id AS seg_id, sd.date_start, sd.date_end,"
-    "            sd.min_margin, sd.nome_contem, sd.sku_contem"
-    f"    FROM {_SEGMENT_SPECIAL_DATES_TABLE} sd"
-    "     UNION ALL"
-    "     SELECT s.id, ss.date_start, ss.date_end, ss.min_margin,"
-    "            ss.nome_contem, ss.sku_contem"
-    f"    FROM {_SEGMENTS_TABLE} s"
-    "     JOIN sd_seg ss ON s.parent_id = ss.seg_id"
-    " )"
-    " SELECT 1 FROM sd_seg de"
-    " WHERE de.seg_id = v.pricing_leaf_segment_id"
-    "   AND (de.date_start IS NULL"
-    "        OR (v.data AT TIME ZONE 'America/Sao_Paulo')::date"
-    "           BETWEEN de.date_start AND de.date_end)"
-    "   AND (de.nome_contem IS NULL"
-    f"        OR v.produto ILIKE '%' || {_ILIKE_ESC.format(col='de.nome_contem')} || '%')"
-    "   AND (de.sku_contem IS NULL"
-    f"        OR v.sku ILIKE '%' || {_ILIKE_ESC.format(col='de.sku_contem')} || '%')"
-    f"   AND (de.min_margin IS NULL OR {_MARGEM_OFICIAL_SQL} >= de.min_margin)"
-    ")"
-)
 # Condição especial do PRODUTO (M-74, 26/11/2026; Produtos 2, migration 0516): período pela data
 # do pedido (fuso SP, inclusivo) e piso, pela numeração sem a tag de envio do SKU vendido (v.sku →
 # sku_base, com a lista "Tag de envio" lida uma vez por consulta: dg019.ra → dg019; kit
-# dg019.ra+a020.ra → dg019+a020; b001.12.sp → b001.12). "A do produto vale primeiro":
-# se o produto tem condição no dia do pedido, decide SÓ ela (com o piso dela); senão, as regras do
-# segmento valem como antes. Tabela vazia (o dia em que foi ao ar) → sempre o ramo do segmento.
+# dg019.ra+a020.ra → dg019+a020; b001.12.sp → b001.12). Se o produto tem condição no dia do
+# pedido, decide ela, com o piso dela (sem piso, aprova qualquer margem). Vale também para a coluna
+# `data_especial` (selo "especial"), o recálculo do Saldo Efetivo (clears_minimum) e, por import,
+# o robô que segura.
+# M-499 (05/12/2026): a Condição Especial do SEGMENTO (segment_special_dates, cadastrada só na aba
+# Segmentos) deixou de existir; antes ela valia quando o produto não tinha condição no dia. Agora o
+# produto sem Condição de venda (o nome na tela) no dia do pedido não tem condição nenhuma.
 _PRODUTO_CONDICOES_TABLE = _qualified_table("produto_condicoes_especiais")
 _PRODUTO_CONDICAO_NO_DIA_SQL = (
     f" SELECT 1 FROM {_PRODUTO_CONDICOES_TABLE} pc"  # noqa: S608 — sem input do usuário
@@ -317,10 +274,8 @@ _PRODUTO_CONDICAO_NO_DIA_SQL = (
     "       BETWEEN pc.pedido_de AND pc.pedido_ate"
 )
 _MARGEM_DATA_ESPECIAL_SQL = (
-    f"(CASE WHEN EXISTS ({_PRODUTO_CONDICAO_NO_DIA_SQL})"
-    f" THEN EXISTS ({_PRODUTO_CONDICAO_NO_DIA_SQL}"
-    f"      AND (pc.piso IS NULL OR {_MARGEM_OFICIAL_SQL} >= pc.piso))"
-    f" ELSE {_SEGMENTO_DATA_ESPECIAL_SQL} END)"
+    f"EXISTS ({_PRODUTO_CONDICAO_NO_DIA_SQL}"
+    f" AND (pc.piso IS NULL OR {_MARGEM_OFICIAL_SQL} >= pc.piso))"
 )
 
 # Mínima do item (M-497, 05/12/2026 — o dono: "a margem mínima deverá ser calculada com base
@@ -352,7 +307,7 @@ _MARGEM_MINIMA_SQL = (
 # Devolução" (situação 83957) são excluídos: a venda está em processo de
 # devolução, então margem baixa ali não é algo a triar. IS DISTINCT FROM
 # preserva linhas com situacao NULL (continuam contando como margem baixa).
-# Datas Especiais do segmento (bloco acima) suspendem o gatilho no período.
+# A Condição de venda do produto (bloco acima) suspende o gatilho no período.
 # Margem = _MARGEM_OFICIAL_SQL: real da plataforma; Amazon sem repasse →
 # âncora Bling (bloco acima). Mínima = _MARGEM_MINIMA_SQL (M-497), sem arredondar.
 _ATTENTION_MARGEM_SQL = (
@@ -625,9 +580,9 @@ def _build_marketplace_items_sql(source_table: str, where_sql: str, *, paginate:
             -- real) — espelha o filtro attention_type=saldo.
             ({_ATTENTION_SALDO_SQL}
              OR {_ATTENTION_SALDO_AGUARDANDO_SQL})               AS attention_saldo,
-            -- Data Especial ativa para o segmento do pedido (badge na UI):
-            -- período casa E a margem passa na regra especial. É a mesma
-            -- expressão que suspende o gatilho de margem baixa.
+            -- Condição de venda do produto ativa (badge na UI): período casa
+            -- E a margem passa no piso dela. É a mesma expressão que suspende
+            -- o gatilho de margem baixa.
             {_MARGEM_DATA_ESPECIAL_SQL}                          AS data_especial
         FROM {source_table} v
         LEFT JOIN LATERAL (
@@ -1473,8 +1428,8 @@ async def sync_bling_from_saldo_final(
     data_especial = bool(margin_row.data_especial) if margin_row is not None else False
     # Sem mínima cadastrada ou margem incalculável (sem custo) → não há critério
     # para barrar: mantém o comportamento antigo (aprova). Espelha a triagem, que
-    # só marca "margem baixa" quando margem E mínima existem. Data Especial do
-    # segmento (mesma expressão da triagem) também libera: se o gatilho não
+    # só marca "margem baixa" quando margem E mínima existem. A Condição de venda
+    # do produto (mesma expressão da triagem) também libera: se o gatilho não
     # seguraria o pedido, a edição do Saldo Efetivo não segura.
     clears_minimum = (
         margem_minima is None

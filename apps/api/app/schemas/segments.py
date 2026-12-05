@@ -1,9 +1,9 @@
-from datetime import date, datetime
+from datetime import datetime
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, field_validator
 
 
 def _slugify(v: str) -> str:
@@ -135,59 +135,6 @@ class SegmentPatch(BaseModel):
         return s
 
 
-class SegmentSpecialDateCreate(BaseModel):
-    """Condição Especial (ex-"Datas Especiais"): exceção da margem do segmento.
-
-    Condições opcionais, combinadas em E — pelo menos UMA é obrigatória:
-      • período `date_start`..`date_end` (data do pedido, BRT, inclusivo; as
-        duas datas juntas ou nenhuma);
-      • `nome_contem`: nome do produto contém o texto (sem caixa);
-      • `sku_contem`: SKU contém o texto (kit "a+b" entra, o texto está dentro).
-    `min_margin` em FRAÇÃO (mesma escala de segments.min_margin: -0.15 =
-    -15%); NULL = aprova qualquer margem quando a condição casa.
-    """
-
-    date_start: date | None = None
-    date_end: date | None = None
-    nome_contem: str | None = None
-    sku_contem: str | None = None
-    min_margin: Decimal | None = None
-
-    @field_validator("nome_contem", "sku_contem", mode="before")
-    @classmethod
-    def _v_texto(cls, v: object) -> str | None:
-        if v is None:
-            return None
-        texto = str(v).strip()
-        if not texto:
-            return None
-        if len(texto) > 120:
-            raise ValueError("texto_muito_longo")
-        return texto
-
-    @model_validator(mode="after")
-    def _v_condicao(self) -> "SegmentSpecialDateCreate":
-        if (self.date_start is None) != (self.date_end is None):
-            raise ValueError("date_range_incomplete")
-        if self.date_start and self.date_end and self.date_end < self.date_start:
-            raise ValueError("date_range_invalid")
-        if self.date_start is None and not self.nome_contem and not self.sku_contem:
-            raise ValueError("condicao_vazia")
-        return self
-
-
-class SegmentSpecialDateOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: UUID
-    segment_id: UUID
-    date_start: date | None = None
-    date_end: date | None = None
-    nome_contem: str | None = None
-    sku_contem: str | None = None
-    min_margin: Decimal | None = None
-
-
 class SegmentOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -206,7 +153,7 @@ class SegmentOut(BaseModel):
     obedece_margem_minima: bool = True
     # M-498: sem altura, largura, comprimento e peso (ver o SegmentCreate).
     duimp_padrao: str | None = None
-    special_dates: list[SegmentSpecialDateOut] = []
+    # M-499 (05/12/2026): sem special_dates (a Condição Especial do segmento deixou de existir).
     created_at: datetime
     updated_at: datetime
     # M-153 (28/11/2026), etapa 1: a raiz de um centro de custo novo (marcado na caixinha "Tabela
@@ -228,7 +175,5 @@ __all__ = [
     "SegmentCreate",
     "SegmentOut",
     "SegmentPatch",
-    "SegmentSpecialDateCreate",
-    "SegmentSpecialDateOut",
     "SegmentTreeNode",
 ]

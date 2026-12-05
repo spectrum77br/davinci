@@ -1,10 +1,8 @@
-from datetime import date
 from decimal import Decimal
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
     Boolean,
-    Date,
     ForeignKey,
     Integer,
     Numeric,
@@ -14,7 +12,7 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, TimestampMixin
 
@@ -63,59 +61,7 @@ class Segment(Base, TimestampMixin):
     # produto fora da Importação). Subsegmento vazio herda o da raiz. Quem usa:
     # nf_emissao_gerar._texto_segmento_por_sku.
     duimp_padrao: Mapped[str | None] = mapped_column(Text, nullable=True)
-
-    # lazy="selectin": carrega junto em qualquer SELECT de Segment (inclusive
-    # session.refresh), então SegmentOut.special_dates nunca dispara lazy-load
-    # em contexto async.
-    special_dates: Mapped[list["SegmentSpecialDate"]] = relationship(
-        "SegmentSpecialDate",
-        lazy="selectin",
-        cascade="all, delete-orphan",
-        order_by="SegmentSpecialDate.date_start",
-    )
-
-
-class SegmentSpecialDate(Base, TimestampMixin):
-    """Condição Especial (ex-"Datas Especiais") — exceção da triagem de margem por segmento.
-
-    Desde a migration 0256 (10/09/2026) a condição pode ser por período, por
-    nome do produto (`nome_contem`) e/ou por SKU (`sku_contem`), combinados
-    em E; pelo menos uma das três é obrigatória. O texto abaixo descreve o
-    período, que continua igual.
-
-    Pedido do Eduardo (01/09/2026): "em segmentos, que as margens que
-    utilizamos em margens, vamos colocar um novo campo chamado datas
-    especiais, que é a regra que vamos aprovar, para exceção, por exemplo
-    está com margem negativa, aprova". Dentro do período (date_start..
-    date_end, datas no fuso de São Paulo, inclusivo dos dois lados), pedido
-    cujo segmento é este — ou um DESCENDENTE dele (regra na raiz vale para a
-    família toda) — não é travado por margem baixa:
-      • min_margin NULL  → aprova qualquer margem (até negativa);
-      • min_margin cheio → piso especial, em FRAÇÃO como segments.min_margin
-        (-0.15 = -15%); aprova enquanto a margem ficar >= esse piso.
-    Consumido por _MARGEM_DATA_ESPECIAL_SQL (routers/margens.py), que o
-    auto-hold herda por import — o robô também para de segurar no período.
-    """
-
-    __tablename__ = "segment_special_dates"
-
-    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
-    segment_id: Mapped[UUID] = mapped_column(
-        PG_UUID(as_uuid=True),
-        ForeignKey("segments.id", ondelete="CASCADE"),
-        nullable=False,
-        index=True,
-    )
-    # Período pela DATA DO PEDIDO (fuso SP, inclusivo) — opcional desde a
-    # 0256; as duas datas vêm juntas ou nenhuma (CHECK no banco).
-    date_start: Mapped[date | None] = mapped_column(Date, nullable=True)
-    date_end: Mapped[date | None] = mapped_column(Date, nullable=True)
-    min_margin: Mapped[Decimal | None] = mapped_column(Numeric(6, 4), nullable=True)
-    # Condição por produto (10/09): "todo anúncio com M3 no nome" / "todo SKU
-    # a001". `nome_contem` casa por ILIKE '%x%' no nome do produto;
-    # `sku_contem` casa se o SKU CONTÉM o texto (ILIKE '%x%'); kit 'a+b'
-    # entra porque o texto está dentro. Decisão de 10/09 ("pode ser o
-    # contém"), ciente de que 'a001' também casa 'ha001'. Consumidos por
-    # _MARGEM_DATA_ESPECIAL_SQL.
-    nome_contem: Mapped[str | None] = mapped_column(Text, nullable=True)
-    sku_contem: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # M-499 (05/12/2026): sem a Condição Especial do segmento (SegmentSpecialDate e a lista
+    # special_dates saíram). A tabela segment_special_dates sai do banco na migration 0572, que
+    # guarda as linhas em segment_special_dates_backup_m499_20261205; este código vai ao ar ANTES
+    # dela (até lá, a FK ON DELETE CASCADE do banco leva as linhas de um segmento excluído).
