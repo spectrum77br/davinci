@@ -1223,7 +1223,8 @@ async function p2Options(campo,sku){
   const pendente=!!p2FormatoDe(sku),livre=p2FormatoLivre(product);
   return {opcoes:[{value:'simple',label:'Simples',checked:!kit&&!pendente,disabled:!livre||!pendente},{value:'kit',label:'Composto',checked:kit||pendente,disabled:!livre||pendente}],nota:P2_FORMATO_AJUDA};
  }
- if(campo==='tipo_estoque')return {opcoes:[{value:'virtual',label:'Virtual',checked:kit,disabled:true},{value:'physical',label:'Físico',checked:!kit,disabled:true}]};
+ // M-508 (revisão): com a troca para Composto escolhida e ainda não salva, Virtual, como a caixa (productMenuCells).
+ if(campo==='tipo_estoque'){const virtual=kit||!!p2FormatoDe(sku);return {opcoes:[{value:'virtual',label:'Virtual',checked:virtual,disabled:true},{value:'physical',label:'Físico',checked:!virtual,disabled:true}]};}
  if(campo==='cor'){
   const data=await p2Get('/api/produto-cadastros/cores'),marcada=String(productRulesData[sku]?.data?.cor_id||'');
   const cores=Array.isArray(data?.cores)?data.cores:[];
@@ -1412,17 +1413,23 @@ async function p2ChooseFormato(sku,value){
   if(value==='simple'&&pendente){p2Formato=null;render();}else refreshProductMenuCells();
   return;
  }
- p2Busy(true);
+ // M-508 (revisão, 05/12/2026): aqui só se lê — o menu diz "Carregando…" (nunca "Gravando…") e não prende os outros
+ // menus da ficha. Fechado, ou trocado por outro, antes da resposta: a escolha é largada (como no p2Open). Sem resposta
+ // em 30 s, vale como falha.
+ p2Menu.state='loading';refreshProductMenuCells();
  const falhou='Não consegui ler as peças do código agora. Tente de novo.';
+ const prazo=new AbortController(),timer=setTimeout(()=>prazo.abort(),30000);
  let plano=null,recusa='';
  try{
-  const r=await fetch('/api/erp-local/products/'+encodeURIComponent(sku)+'/formato-composto',{headers:{Accept:'application/json'}});
+  const r=await fetch('/api/erp-local/products/'+encodeURIComponent(sku)+'/formato-composto',{headers:{Accept:'application/json'},signal:prazo.signal});
   plano=await r.json().catch(()=>null);
   if(!r.ok||!plano||!Array.isArray(plano.components))recusa=plano?.message||falhou;
   else recusa=plano.refusal||'';
  }catch(_){recusa=falhou;}
- if(p2Menu.campo==='formato'&&p2Menu.sku===sku)p2Close(false);
- if(editingProduct!==sku||recusa){refreshProductMenuCells();if(recusa&&editingProduct===sku)message(recusa,true);return;}
+ finally{clearTimeout(timer);}
+ if(p2Menu.campo!=='formato'||p2Menu.sku!==sku||p2Menu.state!=='loading'||editingProduct!==sku)return;
+ p2Close(false);
+ if(recusa){refreshProductMenuCells();message(recusa,true);return;}
  p2Formato={sku,version:plano.version,components:plano.components.map(c=>({sku:String(c.sku),quantity:String(c.quantity)}))};
  productEditTab='structure';render();
 }
@@ -2017,7 +2024,9 @@ function productNote(text,error=false){
 }
 // O erro é do cadastro aberto: não vai junto para outra tela nem para outro produto.
 function productNoteDrop(){if(document.querySelector('#product-edit-aviso.error'))productNote('');}
-function productRefused(text){productNote(text+' Nada foi salvo.',true);return false;}
+// M-508 (revisão, 05/12/2026): `formato` = o product.to_kit já gravou e só o resto foi recusado (productPost).
+const P2_FORMATO_FICOU=' Só o Formato Composto foi salvo.';
+function productRefused(text,formato=false){productNote(text+(formato?P2_FORMATO_FICOU:' Nada foi salvo.'),true);return false;}
 function productClosed(){editingProduct='';productDraft=productUnconfirmed=p2Formato=null;p2Close(false);render();}
 // O que não responde não prende a tela: passado o prazo, vale como sem resposta.
 function productUntil(sent,ms=30000){let timer;return Promise.race([sent,new Promise((_,no)=>{timer=setTimeout(()=>no(new Error(P2_SEM_RESPOSTA)),ms);})]).finally(()=>clearTimeout(timer));}
@@ -2071,8 +2080,9 @@ async function productSend(sku,ficar,repetir){
  if(document.getElementById('product-rename-dialog'))return productRefused('Conclua a edição aberta antes de salvar o produto.');
  const form=productForm(),name=form.querySelector('[name=name]').value.trim(),moved=productChanges();
  if(!name||[...name].length>120)return productRefused('Preencha o nome (até 120 caracteres).');
- // M-508: com o Formato trocado para Composto, quem grava é o product.to_kit (productConvert).
- if(!repetir&&moved.includes('formato'))return productConvert(sku,ficar,form,moved);
+ // M-508: com o Formato trocado para Composto, quem grava é o product.to_kit (productConvert). M-508 (revisão): também
+ // quando o Fechar repete o envio sem resposta de antes — o product.to_kit vai primeiro e o repetido, depois.
+ if(moved.includes('formato'))return productConvert(sku,ficar,form,moved,repetir);
  let payload=repetir;
  if(!payload){
   try{payload=productSavePayload(productShown,form);}catch(error){productTabOfError(error.code);return productRefused(error.message);}
@@ -2085,15 +2095,18 @@ async function productSend(sku,ficar,repetir){
 // estrutura); o salvar comum (product.update) continua sem aceitar kit e leva depois só o resto que mudou, sem peças.
 // Recusou: a frase do servidor e o Formato volta a Simples (o resto continua na tela, por salvar). Sem resposta: fica
 // como está e o próximo Fechar repete o mesmo envio (commandSend, a mesma chave: nada grava duas vezes).
-async function productConvert(sku,ficar,form,moved){
+// M-508 (revisão, 05/12/2026): `repetir` = o product.update que ficou sem resposta num Fechar de antes (productClose):
+// vai igual, com a mesma chave, depois do product.to_kit (se tinha entrado, o servidor só responde de novo). E o resto
+// recusado depois do product.to_kit gravado não diz "Nada foi salvo.": a ficha relê o produto, já Composto (productPost).
+async function productConvert(sku,ficar,form,moved,repetir){
  const troca=p2FormatoDe(sku),parts=productParts(form)||[];
  const fica=troca.components.find(c=>!parts.some(p=>p.sku===c.sku));
  if(fica){productTabShow('structure');return productRefused(`A peça ${fica.sku} do código precisa ficar na Estrutura.`);}
  if(!parts.length){productTabShow('structure');return productRefused('O produto composto precisa de pelo menos uma peça.');}
  const bad=parts.find(c=>!(Number(c.quantity)>0));
  if(bad){productTabShow('structure');return productRefused(`Qtde inválida em ${bad.sku}: use um número maior que zero, ex.: 1,00.`);}
- const outros=moved.filter(f=>f!=='formato'&&f!=='structure');let payload=null;
- if(outros.length){
+ const outros=moved.filter(f=>f!=='formato'&&f!=='structure');let payload=repetir||null;
+ if(!payload&&outros.length){
   try{payload=productSavePayload(productShown,form);}catch(error){productTabOfError(error.code);return productRefused(error.message);}
   delete payload.structure;
  }
@@ -2103,13 +2116,15 @@ async function productConvert(sku,ficar,form,moved){
  try{const answer=await commandSend('product.to_kit',{sku,version:troca.version,components:parts},prazo.signal);status=answer.response.status;result=answer.result||{};}
  catch(error){status=error.status>=400&&error.status<500?error.status:0;}
  finally{clearTimeout(timer);busy=false;content.classList.remove('busy');form.inert=false;}
- if(status>=200&&status<300){p2Formato=null;return payload?productPost(sku,ficar,form,payload,outros):productSaved(sku,ficar);}
+ if(status>=200&&status<300){p2Formato=null;return payload?productPost(sku,ficar,form,payload,outros,true):productSaved(sku,ficar);}
  if(status<400||status>=500){productNote(P2_SEM_RESPOSTA,true);return false;}
  p2Formato=null;render();
  productNote(status===403?'Só o administrador altera.':result.code==='consulta'?'Somente consulta.':result.message||'Confira os campos da operação.',true);
  return false;
 }
-async function productPost(sku,ficar,form,payload,moved){
+// M-508 (revisão): `formato` = o product.to_kit acabou de gravar (productConvert). Se o resto não for, o produto já é
+// Composto: a ficha relê (o Formato e a aba Estrutura do gravado; o digitado fica) e o aviso diz que o Formato ficou.
+async function productPost(sku,ficar,form,payload,moved,formato=false){
  if(busy){productNote(P2_SEM_RESPOSTA,true);return false;}
  // Nada é digitado durante o envio; sem resposta em 30 s, a mesma chave deixa repetir sem gravar duas vezes.
  const prazo=new AbortController(),timer=setTimeout(()=>prazo.abort(),30000);let status=0,result={};
@@ -2118,20 +2133,21 @@ async function productPost(sku,ficar,form,payload,moved){
  catch(error){status=error.status>=400&&error.status<500?error.status:0;}
  finally{clearTimeout(timer);busy=false;content.classList.remove('busy');form.inert=false;}
  if(status>=200&&status<300)return productSaved(sku,ficar);
- if(status<400||status>=500){productUnconfirmed={payload,moved};productNote(P2_SEM_RESPOSTA,true);return false;}
+ // Sem resposta depois do Formato gravado: relê sem esperar (a rede pode estar fora) e diz que o Formato ficou.
+ if(status<400||status>=500){productUnconfirmed={payload,moved};if(formato)productReread(sku);productNote(P2_SEM_RESPOSTA+(formato?' O Formato Composto já foi salvo.':''),true);return false;}
  if(['product_conflict','structure_version'].includes(result.code)){
   // Outra pessoa salvou no meio: relê (o mexido continua na tela). Era depois de um envio sem resposta e o produto
   // já tem o que está na tela: estava salvo.
   const duvida=productDoubt(),releu=await productReread(sku);
   if(releu)productUnconfirmed=null;
   if(releu&&duvida&&!p2Dirty())return productSaved(sku,ficar);
-  productTabOfError(result.code,payload);return productRefused(P2_MUDOU);
+  productTabOfError(result.code,payload);return productRefused(P2_MUDOU,formato);
  }
- productUnconfirmed=null;productTabOfError(result.code,payload);
- if(status===403)return productRefused('Só o administrador altera.');
- if(result.code==='consulta')return productRefused('Somente consulta.');
- if(result.code==='invalid_field'&&/^Preencha nome\b/.test(result.message))return productRefused('Preencha o nome (até 120 caracteres).');
- return productRefused(result.message||'Confira os campos da operação.');
+ productUnconfirmed=null;if(formato)await productReread(sku);productTabOfError(result.code,payload);
+ if(status===403)return productRefused('Só o administrador altera.',formato);
+ if(result.code==='consulta')return productRefused('Somente consulta.',formato);
+ if(result.code==='invalid_field'&&/^Preencha nome\b/.test(result.message))return productRefused('Preencha o nome (até 120 caracteres).',formato);
+ return productRefused(result.message||'Confira os campos da operação.',formato);
 }
 async function productSaved(sku,ficar){
  productUnconfirmed=productDraft=p2Formato=null;notice.hidden=true;

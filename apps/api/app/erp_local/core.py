@@ -727,8 +727,6 @@ class LocalERP:
                 *product_details.REMOVED_FIELDS,
                 # M-491: the product has no images; accepted and ignored (never stored).
                 "images",
-                # M-508: the Bling API's composite that gets its parts in the next call.
-                "parts_pending",
             },
             "stock.post": {
                 "sku",
@@ -816,9 +814,11 @@ class LocalERP:
             if product_kind not in {"simple", "kit", "service"}:
                 raise ERPError("invalid_kind", "Escolha produto simples, kit ou serviço.")
             # M-508 (05/12/2026): Simples com "+" no código não (o Copiar produto passa por aqui).
-            # parts_pending: o Composto da API do Bling (POST /produtos formato E) que chega sem as
-            # peças e as recebe na chamada seguinte (PUT /produtos/estruturas), como no Bling.
-            if p.get("parts_pending") is not True:
+            # Menos o Composto da API do Bling (POST /produtos formato E), que chega sem as peças
+            # e as recebe na chamada seguinte (PUT /produtos/estruturas): bling_compat o cria
+            # dentro de product_actions.parts_pending(), fora do payload (nenhum comando mandado
+            # de fora pula a trava).
+            if not product_actions.PARTS_PENDING.get():
                 product_actions.require_not_plus_simple(sku, product_kind)
             components = (
                 self.items(db, p.get("components"), for_components=True)

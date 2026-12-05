@@ -4,6 +4,8 @@ Removal is reversible: documents and movements keep every reference. A product o
 becomes a service when no stock or composition depends on it.
 """
 
+import contextlib
+import contextvars
 from decimal import Decimal
 
 from app.erp_local import product_details, product_structures
@@ -31,6 +33,23 @@ BATCH_LIMIT = 1000
 # ao trocar o código (core.product.create, _rename). Quem já é Simples com "+" vira Composto pela
 # ficha (product.to_kit).
 PLUS_SIMPLE = "Código com + só pode ser Composto."
+
+
+# M-508 (revisão, 05/12/2026): só o POST /produtos formato E da API compatível (bling_compat) cria
+# o Composto ainda sem as peças, que chegam na chamada seguinte (PUT /produtos/estruturas), como no
+# Bling: ele passa pela trava com parts_pending(). O aviso fica fora do payload: um campo no payload
+# deixava qualquer pessoa com Cadastros gravar um Simples com "+" pelo /api/erp-local/commands.
+PARTS_PENDING = contextvars.ContextVar("m508_parts_pending", default=False)
+
+
+@contextlib.contextmanager
+def parts_pending():
+    """M-508: o product.create de dentro deste bloco aceita o Simples com "+" (formato E)."""
+    token = PARTS_PENDING.set(True)
+    try:
+        yield
+    finally:
+        PARTS_PENDING.reset(token)
 
 
 def require_not_plus_simple(sku, kind):
@@ -152,6 +171,8 @@ TO_KIT_MISSING = "A peça {peca} não existe no cadastro."
 TO_KIT_KEEP = "A peça {peca} do código precisa ficar na Estrutura."
 # A tag da mala e do eletro sem tag no código (product-number.js NUMERO_TAG_PADRAO).
 DEFAULT_TAG = ".cd"
+# O código sem tag: "(5 sem tag)", como a fatia "Sem tag" do filtro Tags da lista (product-list.js).
+NO_TAG = "sem tag"
 
 
 def _quantity_text(value):
@@ -165,7 +186,8 @@ def _tag_of_product(db, product):
     """A tag de envio do produto, como a ficha a mostra (product-number.js numeroLer, com a lista de
     Cadastros guardada no ERP, tags_envio.lidas): a do fim do código, quando todas as peças a têm;
     sem tag em peça nenhuma (nem fim fora do cadastro, como .us), a padrão da mala e do eletro.
-    "" = sem tag (a mensagem diz o depósito)."""
+    "" = sem tag (a frase diz "sem tag"; M-508 revisão: nunca o nome do depósito, que na produção é
+    "Saldo agregado de origem" e não diz nada a quem usa a tela)."""
     import re
 
     from app.erp_local import categories, tags_envio
@@ -224,28 +246,19 @@ def _to_kit_check(erp, db, product):
     rows = [
         dict(r)
         for r in db.execute(
-            "SELECT b.depot,b.physical,b.reserved,d.name FROM balances b "
-            "LEFT JOIN deposits d ON d.id=b.depot WHERE b.sku=? ORDER BY b.depot",
-            (sku,),
+            "SELECT depot,physical,reserved FROM balances WHERE sku=? ORDER BY depot", (sku,)
         )
     ]
     held = [r for r in rows if Decimal(r["physical"])]
     if held:
         tag = _tag_of_product(db, product)
         total = sum((Decimal(r["physical"]) for r in held), Decimal(0))
-        onde = (
-            f"{_quantity_text(total)} em {tag}"
-            if tag
-            else ", ".join(
-                f"{_quantity_text(Decimal(r['physical']))} em {r['name'] or r['depot']}"
-                for r in held
-            )
-        )
+        onde = f"{_quantity_text(total)} em {tag}" if tag else f"{_quantity_text(total)} {NO_TAG}"
         raise ERPError("product_has_stock", TO_KIT_STOCK.format(onde=onde), 409)
     held = [r for r in rows if Decimal(r["reserved"])]
     if held:
         total = sum((Decimal(r["reserved"]) for r in held), Decimal(0))
-        onde = _tag_of_product(db, product) or ", ".join(r["name"] or r["depot"] for r in held)
+        onde = _tag_of_product(db, product) or NO_TAG
         raise ERPError(
             "product_has_reserved",
             TO_KIT_RESERVED.format(x=_quantity_text(total), onde=onde),

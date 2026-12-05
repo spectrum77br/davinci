@@ -1682,6 +1682,102 @@ test('M-508 (e)(f): Simples again undoes the choice; leaving with "Não salvar" 
   await ok.marcar('formato','Composto');assert.doesNotMatch(ok.document.querySelector('#product-edit-form').textContent,/Bling/);
 });
 
+// M-508 (revisão, 05/12/2026): os quatro achados da tela — o Fechar que repete um envio sem resposta, o resto recusado
+// depois do product.to_kit gravado, o menu Tipo de estoque com a troca escolhida e a leitura das peças que não grava.
+test('M-508 (revisão): after a Fechar without answer, choosing Composto and Fechar again sends product.to_kit and then repeats the same product.update, with the same key',async()=>{
+  for(const entrou of [false,true]){
+    const e=await formatoM508(malaM508()),conv=e.banco.responde;
+    e.digita('name','Mala Sinal P8 nova');
+    e.banco.responde=(body,grava)=>{if(entrou)grava(body);throw new TypeError('rede');};
+    await e.fechar();
+    assert.equal(e.aviso(),'Não deu para confirmar. Clique em Fechar de novo.',`entrou=${entrou}`);
+    e.banco.responde=conv;
+    await e.abrir('formato');await e.marcar('formato','Composto');
+    assert.equal(e.caixa('formato').textContent,'Composto');assert.ok(e.aba());
+    await e.fechar(40);
+    assert.deepEqual(e.enviados(),['product.update','product.to_kit','product.update'],`entrou=${entrou}`);
+    const [antes,,depois]=e.banco.enviados;
+    assert.equal(depois.operation_key,antes.operation_key,'a mesma chave: nada grava duas vezes');
+    assert.deepEqual(depois.payload,antes.payload);
+    assert.deepEqual(e.banco.enviados[1].payload.components.map(c=>c.sku),['b113.20','a075','bp003','a076']);
+    assert.equal(e.aviso(),'Alterações salvas.');assert.equal(e.aberto(),false);
+    assert.deepEqual([e.banco.p.kind,e.banco.p.name,e.banco.gravou],['kit','Mala Sinal P8 nova',1],`entrou=${entrou}`);
+  }
+});
+
+test('M-508 (revisão): product.to_kit saved and the rest refused or without answer — the note never says "Nada foi salvo.", the ficha rereads (Composto, with the Estrutura tab) and keeps what was typed',async()=>{
+  const e=await formatoM508(malaM508()),conv=e.banco.responde;
+  const recusa='Use até 4 casas em preço unitário e 3 em quantidade.';
+  e.banco.responde=(body,grava,o)=>body.kind==='product.update'?e.json(422,{code:'invalid_precision',message:recusa}):conv(body,grava,o);
+  await e.abrir('formato');await e.marcar('formato','Composto');
+  e.digita('name','Mala Sinal P8 nova');
+  await e.fechar(40);
+  assert.deepEqual(e.enviados(),['product.to_kit','product.update']);
+  assert.equal(e.aviso(),`${recusa} Só o Formato Composto foi salvo.`);
+  assert.equal(e.aberto(),true);assert.equal(e.w.__erp('p2Formato'),null);
+  assert.equal(e.w.__erp("state.products.find(p=>p.sku==='b113.20+a075+bp003+a076').kind"),'kit','o produto relido');
+  // Redesenhada (como na leitura de cada minuto), a ficha continua Composto, com a aba Estrutura e o nome digitado.
+  e.w.__erp('render()');await ticks();
+  assert.equal(e.caixa('formato').textContent,'Composto');assert.ok(e.aba());
+  assert.deepEqual(e.linhas(),[['b113.20','1,00'],['a075','1,00'],['bp003','1,00'],['a076','1,00']]);
+  assert.equal(e.campo('name').value,'Mala Sinal P8 nova');assert.equal(e.mudou(),true);
+  await e.abrir('formato');assert.deepEqual(e.opcoes('formato'),[['Simples',false],['Composto',true]]);
+  for(const i of e.cell('formato').querySelectorAll('input[type=checkbox]'))assert.equal(i.disabled,true);
+  e.caixa('formato').click();await ticks();
+  // O próximo Fechar manda só o resto, pelo salvar comum.
+  e.banco.responde=conv;await e.fechar(40);
+  assert.deepEqual(e.enviados(),['product.to_kit','product.update','product.update']);
+  assert.equal(e.aviso(),'Alterações salvas.');assert.equal(e.banco.p.name,'Mala Sinal P8 nova');
+  // Sem resposta no resto: o aviso diz que o Formato já foi salvo; a ficha relê sozinha e o próximo Fechar repete.
+  const s=await formatoM508(malaM508()),conv2=s.banco.responde;
+  s.banco.responde=(body,grava,o)=>{if(body.kind==='product.update')throw new TypeError('rede');return conv2(body,grava,o);};
+  await s.abrir('formato');await s.marcar('formato','Composto');s.digita('name','Mala Sinal P8 nova');
+  await s.fechar(40);
+  assert.equal(s.aviso(),'Não deu para confirmar. Clique em Fechar de novo. O Formato Composto já foi salvo.');
+  assert.equal(s.caixa('formato').textContent,'Composto');assert.ok(s.aba());assert.equal(s.campo('name').value,'Mala Sinal P8 nova');
+  s.banco.responde=conv2;await s.fechar(40);
+  assert.deepEqual(s.enviados(),['product.to_kit','product.update','product.update']);
+  assert.equal(s.banco.enviados[2].operation_key,s.banco.enviados[1].operation_key);
+  assert.equal(s.aviso(),'Alterações salvas.');
+});
+
+test('M-508 (revisão): with the switch to Composto chosen, the Tipo de estoque menu checks Virtual, like its box',async()=>{
+  const e=await formatoM508(malaM508());
+  await e.abrir('formato');await e.marcar('formato','Composto');
+  assert.equal(e.caixa('tipo_estoque').textContent,'Virtual');
+  await e.abrir('tipo_estoque');
+  assert.deepEqual(e.opcoes('tipo_estoque'),[['Virtual',true],['Físico',false]]);
+  for(const i of e.cell('tipo_estoque').querySelectorAll('input[type=checkbox]'))assert.equal(i.disabled,true);
+  // O kit salvo, igual.
+  const k=await formatoM508(kit054(),{others:pecas054()});
+  await k.abrir('tipo_estoque');assert.deepEqual(k.opcoes('tipo_estoque'),[['Virtual',true],['Físico',false]]);
+});
+
+test('M-508 (revisão): choosing Composto only reads — the menu says "Carregando…" (never "Gravando…"), the other menus still open (the choice is dropped) and without answer in 30 s it says so',async()=>{
+  const e=await formatoM508(malaM508()),lendo=e.w.fetch,soltas=[];
+  e.w.fetch=(url,o={})=>String(url).endsWith('/formato-composto')
+    ?new Promise((ok,no)=>{soltas.push(()=>ok(lendo(url,o)));o.signal?.addEventListener('abort',()=>no(new Error('abort')));})
+    :lendo(url,o);
+  await e.abrir('formato');await e.marcar('formato','Composto');
+  const popup=e.cell('formato').querySelector('[data-p2-menu-box]');
+  assert.match(popup.textContent,/Carregando…/);assert.doesNotMatch(popup.textContent,/Gravando/);
+  // A Cor abre enquanto a leitura não volta; quando volta, a escolha já foi largada: nada muda.
+  assert.ok(await e.abrir('cor'),'o menu da Cor abre');
+  soltas.shift()();await ticks(10);
+  assert.equal(e.caixa('formato').textContent,'Simples');assert.equal(e.aba(),null);assert.equal(e.w.__erp('p2Formato'),null);
+  assert.ok(e.cell('cor').querySelector('[data-p2-menu-box]'),'a Cor continua aberta');
+  e.caixa('cor').click();await ticks();
+  // Sem resposta em 30 s: a frase de falha, o menu fecha e o Formato continua Simples.
+  await e.abrir('formato');await e.marcar('formato','Composto');
+  e.passa(30000);await ticks(10);
+  assert.equal(e.notice(),'Não consegui ler as peças do código agora. Tente de novo.');
+  assert.equal(e.cell('formato').querySelector('[data-p2-menu-box]'),null);
+  assert.equal(e.caixa('formato').textContent,'Simples');assert.equal(e.aba(),null);
+  // A leitura que volta normal segue como antes.
+  await e.abrir('formato');await e.marcar('formato','Composto');soltas.at(-1)();await ticks(10);
+  assert.equal(e.caixa('formato').textContent,'Composto');assert.ok(e.aba());
+});
+
 test('M-109: Custo (R$) right after the Condição (M-122) shows cost_price with comma and two places, only read in modo Consulta; the Estoque tab is gone and its fields are never sent',async()=>{
   const open=async(product,over={})=>{const ctx=await setup({products:[product],...over});ctx.dom.window.HTMLElement.prototype.scrollIntoView=()=>{};ctx.document.querySelector('nav [data-page=products]').click();ctx.document.querySelector(`[data-edit-product="${product.sku}"]`).click();return ctx;};
   const {dom,document:d,requests}=await open(dg115());

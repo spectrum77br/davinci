@@ -6,6 +6,7 @@ ERP commands, so events, versions and stock rules stay the same. Situations that
 meaning are labels here: moving an order to them never moves stock.
 """
 
+import contextlib
 import contextvars
 import functools
 import hashlib
@@ -23,7 +24,13 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, Header, Query, Request
 from fastapi.responses import JSONResponse, Response
 
-from app.erp_local import categories, contacts, product_details, product_structures
+from app.erp_local import (
+    categories,
+    contacts,
+    product_actions,
+    product_details,
+    product_structures,
+)
 from app.erp_local.core import ERPError, text
 
 SCHEMA = """
@@ -964,11 +971,16 @@ def router(erp):
                 payload["kind"] = "kit"
             elif not payload["components"]:
                 del payload["components"]
-            # M-508 (05/12/2026): o Simples com "+" no código é recusado (core.product.create),
-            # menos no formato E: o robô de kits cria o Composto e grava as peças na chamada
-            # seguinte (PUT /produtos/estruturas).
-            payload["parts_pending"] = True
-        result = _command(erp, "product.create", payload)
+        # M-508 (05/12/2026): o Simples com "+" no código é recusado (core.product.create), menos no
+        # formato E: o robô de kits cria o Composto e grava as peças na chamada seguinte (PUT
+        # /produtos/estruturas). O aviso vai por fora do payload (product_actions.parts_pending).
+        pending = (
+            product_actions.parts_pending()
+            if body.get("formato") == "E"
+            else contextlib.nullcontext()
+        )
+        with pending:
+            result = _command(erp, "product.create", payload)
         category = (body.get("categoria") or {}).get("id")
         if category:
             with erp.connection() as db:

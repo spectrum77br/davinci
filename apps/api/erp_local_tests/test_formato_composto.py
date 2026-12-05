@@ -195,7 +195,7 @@ def test_b_with_stock_the_sentence_says_how_much_and_where_and_nothing_changes(e
     assert float(product(erp, "x1.sp+x2.sp")["balances"][0]["physical"]) == 5
 
 
-def test_b_the_luggage_without_tag_in_the_code_says_cd_and_without_tags_the_depot(erp):
+def test_b_the_luggage_without_tag_in_the_code_says_cd_and_without_tags_sem_tag(erp):
     # O caso do pedido: b113.20+a075+bp003+a076, Mala Kit, sem tag no código: a tag padrão da mala.
     code = "b113.20+a075+bp003+a076"
     for sku in code.split("+"):
@@ -207,8 +207,8 @@ def test_b_the_luggage_without_tag_in_the_code_says_cd_and_without_tags_the_depo
         "stock.post",
         {"sku": code, "depot": "geral", "type": "E", "quantity": "150", "reason": "t"},
     )
-    # Sem a lista de tags guardada: o depósito.
-    assert plan(erp, code)["refusal"] == STOCK.format("150 em Geral")
+    # Sem a lista de tags guardada: "sem tag" (M-508 revisão: nunca o nome do depósito).
+    assert plan(erp, code)["refusal"] == STOCK.format("150 sem tag")
     tags(erp, ".cd", ".ci", ".sp")
     assert plan(erp, code)["refusal"] == STOCK.format("150 em .cd")
     # Saldo zerado (a Saída): as 4 peças, Qtde 1.
@@ -220,6 +220,33 @@ def test_b_the_luggage_without_tag_in_the_code_says_cd_and_without_tags_the_depo
     assert plan(erp, code)["components"] == [one(s) for s in code.split("+")]
     to_kit(erp, code, plan(erp, code)["components"])
     assert product(erp, code)["kind"] == "kit"
+
+
+def test_b_c_a_code_without_tag_says_sem_tag_and_never_the_name_of_the_depot(erp):
+    """M-508 (revisão, 05/12/2026): na produção o depósito geral se chama "Saldo agregado de
+    origem"; a frase do código sem tag (nem categoria de mala ou eletro) diz "sem tag"."""
+    tags(erp, ".cd", ".ci", ".dv", ".pi", ".ra", ".sp")
+    with erp.connection() as db:
+        db.execute("UPDATE deposits SET name='Saldo agregado de origem' WHERE id='geral'")
+    part(erp, "x1")
+    part(erp, "x2")
+    legacy(erp, "x1+x2")
+    run(
+        erp,
+        "stock.post",
+        {"sku": "x1+x2", "depot": "geral", "type": "E", "quantity": "5", "reason": "t"},
+    )
+    expected = STOCK.format("5 sem tag")
+    assert plan(erp, "x1+x2")["refusal"] == expected
+    assert refused(to_kit, erp, "x1+x2", [one("x1"), one("x2")]) == expected
+    assert "Saldo agregado" not in expected
+    unchanged(erp, "x1+x2")
+    # A reserva, também sem tag.
+    legacy(erp, "x1+x2+x1")
+    with erp.connection() as db:
+        db.execute("INSERT INTO balances VALUES ('x1+x2+x1','geral','0','3')")
+    assert plan(erp, "x1+x2+x1")["refusal"] == RESERVED.format("3", "sem tag")
+    unchanged(erp, "x1+x2+x1")
 
 
 def test_c_with_a_reservation_it_is_refused_and_nothing_changes(erp):
@@ -479,6 +506,36 @@ def test_e_only_the_administrator_changes_the_format_and_anyone_reads_the_previe
     assert (
         kit["kind"] == "kit" and kit["structure"]["history"][0]["data"]["actor"] == "eduardo@x.com"
     )
+
+
+def test_g_the_lock_cannot_be_skipped_by_a_command_sent_from_outside(gate):
+    """M-508 (revisão, 05/12/2026): o aviso do formato E (product_actions.parts_pending) não é campo
+    do product.create. Mandado à mão pelo /api/erp-local/commands, nem quem tem Cadastros nem o
+    administrador grava um Simples com "+"."""
+    erp, client = gate
+    granted = send(
+        client, OWNER, "access.user.save", {"actor": SELLER, "profile": "estoque", "active": True}
+    )
+    assert granted.status_code == 200, granted.text
+    plain = send(client, SELLER, "product.create", {"sku": "a+b", "name": "ab"})
+    assert plain.status_code == 422 and plain.json() == {"code": "plus_simple", "message": PLUS}
+    for actor in (SELLER, OWNER):
+        for flag in (True, 1, "sim"):
+            sent = send(
+                client,
+                actor,
+                "product.create",
+                {"sku": "a+b", "name": "ab", "parts_pending": flag},
+            )
+            assert sent.status_code == 422, sent.text
+            assert sent.json()["code"] == "unsupported_fields"
+    with erp.connection() as db:
+        assert not db.execute("SELECT 1 FROM products WHERE sku='a+b'").fetchone()
+    # O aviso não sobra ligado depois do bloco (nem vaza para o comando seguinte).
+    with product_actions.parts_pending():
+        assert product_actions.PARTS_PENDING.get() is True
+    assert product_actions.PARTS_PENDING.get() is False
+    assert send(client, OWNER, "product.create", {"sku": "c+d", "name": "cd"}).status_code == 422
 
 
 def test_e_the_change_is_accepted_in_modo_consulta(gate, monkeypatch):
