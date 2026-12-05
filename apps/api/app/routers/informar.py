@@ -540,6 +540,7 @@ async def _pedidos_margem(session: AsyncSession) -> list[informar.MargemPedido]:
         _ATTENTION_SALDO_AGUARDANDO_SQL,
         _ATTENTION_SALDO_SQL,
         _LUCRO_OFICIAL_SQL,
+        _MARGEM_MINIMA_SQL,
         _MARGEM_OFICIAL_SQL,
         _SITUACAO_TRIAGEM_SQL,
         NEEDS_ATTENTION_SQL,
@@ -564,7 +565,8 @@ async def _pedidos_margem(session: AsyncSession) -> list[informar.MargemPedido]:
                -- OFICIAIS: real da plataforma; Amazon sem repasse → Bling.
                MIN({_MARGEM_OFICIAL_SQL})
                    FILTER (WHERE {_ATTENTION_MARGEM_SQL}) * 100 AS margem,
-               MAX(v.margem_minima)
+               -- Mínima (M-497): a maior entre os itens em margem baixa.
+               MAX({_MARGEM_MINIMA_SQL})
                    FILTER (WHERE {_ATTENTION_MARGEM_SQL}) * 100 AS minima,
                SUM({_LUCRO_OFICIAL_SQL})        AS lucro,
                string_agg(DISTINCT NULLIF(btrim(v.produto), ''), '; ')

@@ -323,16 +323,41 @@ _MARGEM_DATA_ESPECIAL_SQL = (
     f" ELSE {_SEGMENTO_DATA_ESPECIAL_SQL} END)"
 )
 
+# Mínima do item (M-497, 05/12/2026 — o dono: "a margem mínima deverá ser calculada com base
+# nos preços que estão na tabela de preços contas. O sistema acha o centro de custo do produto e
+# compara com a margem que a conta tem estabelecida"). Calculada NA LEITURA, em FRAÇÃO
+# (0,25 = 25%), com a categoria de venda (pricing_leaf_segment_id) e a conta
+# (pricing_account_id) da cópia:
+#   a) categoria com "Obedece a margem mínima" DESMARCADA → 0 (com ou sem conta): aprova até 0%;
+#      abaixo disso fica Pendente;
+#   b) categoria marcada → Margem mínima (%) da conta ÷ 100 (25,00 → 0,25; 0,00 → 0, não vazio);
+#   c) o resto — sem categoria de venda; em (b), sem conta ou com a Margem mínima da conta vazia;
+#      categoria ou conta apagada (a linha some da tabela, a subconsulta volta vazia) — a mínima de
+#      antes (v.margem_minima: produto, categoria, Queima de estoque do código z, 9%).
+# Fora de (c) a mínima antiga não decide mais (código z e produto com mínima própria seguem a ou b).
+# Subconsultas escalares pela chave primária, só com o alias `v` — vale em qualquer consulta da
+# cópia (lista, Excel, robô, reavaliação, Informar, Vigia, painel do Atendimento).
+_MARGEM_MINIMA_SQL = (
+    "COALESCE("  # noqa: S608 — tabelas de _qualified_table, sem input do usuário
+    "(SELECT CASE WHEN mm_seg.obedece_margem_minima IS FALSE THEN 0::numeric"
+    "             ELSE (SELECT mm_pa.margem_minima_pct / 100"
+    f"                  FROM {_PRICING_ACCOUNTS_TABLE} mm_pa"
+    "                   WHERE mm_pa.id = v.pricing_account_id) END"
+    f"  FROM {_SEGMENTS_TABLE} mm_seg"
+    "  WHERE mm_seg.id = v.pricing_leaf_segment_id),"
+    " v.margem_minima)"
+)
+
 # Margem baixa = margem abaixo da mínima configurada. Pedidos em "Aguardando
 # Devolução" (situação 83957) são excluídos: a venda está em processo de
 # devolução, então margem baixa ali não é algo a triar. IS DISTINCT FROM
 # preserva linhas com situacao NULL (continuam contando como margem baixa).
 # Datas Especiais do segmento (bloco acima) suspendem o gatilho no período.
 # Margem = _MARGEM_OFICIAL_SQL: real da plataforma; Amazon sem repasse →
-# âncora Bling (bloco acima).
+# âncora Bling (bloco acima). Mínima = _MARGEM_MINIMA_SQL (M-497), sem arredondar.
 _ATTENTION_MARGEM_SQL = (
-    f"({_MARGEM_OFICIAL_SQL} IS NOT NULL AND v.margem_minima IS NOT NULL "
-    f" AND {_MARGEM_OFICIAL_SQL} < v.margem_minima "
+    f"({_MARGEM_OFICIAL_SQL} IS NOT NULL AND ({_MARGEM_MINIMA_SQL}) IS NOT NULL "
+    f" AND {_MARGEM_OFICIAL_SQL} < ({_MARGEM_MINIMA_SQL}) "
     f" AND v.situacao IS DISTINCT FROM '{SITUACAO_AGUARDANDO_DEVOLUCAO}' "
     f" AND NOT {_MARGEM_DATA_ESPECIAL_SQL})"
 )
@@ -557,7 +582,8 @@ def _build_marketplace_items_sql(source_table: str, where_sql: str, *, paginate:
             -- (migration 0142): Perdimento (83956) não desconta o custo de
             -- novo, então a coluna armazenada já reflete a regra correta.
             v.bling_margem_calculado                             AS margem_bling,
-            v.margem_minima,
+            -- Mínima do item pela conta/categoria de venda (M-497).
+            {_MARGEM_MINIMA_SQL}                                 AS margem_minima,
             -- Margem Pós Reembolso = margem recalculada já com o reembolso da
             -- tabela refunds aplicado, sobre o Saldo Final coerente com o
             -- Efetivo exibido (_SALDO_FINAL_EFETIVO_SQL = efetivo + reembolso;
@@ -1422,7 +1448,7 @@ async def sync_bling_from_saldo_final(
         text(
             f"""
             SELECT
-                v.margem_minima AS margem_minima,
+                {_MARGEM_MINIMA_SQL} AS margem_minima,
                 {_MARGEM_DATA_ESPECIAL_SQL} AS data_especial,
                 COALESCE(
                     NULLIF(
@@ -1642,7 +1668,7 @@ async def put_saldo_manual(
         text(
             f"""
             SELECT
-                v.margem_minima AS margem_minima,
+                {_MARGEM_MINIMA_SQL} AS margem_minima,
                 {_MARGEM_DATA_ESPECIAL_SQL} AS data_especial,
                 CASE
                     WHEN COALESCE(v.bling_custo_produtos, 0) > 0

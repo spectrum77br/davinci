@@ -342,6 +342,7 @@ def _candidatos_sql() -> str:
         _ATTENTION_SALDO_AGUARDANDO_SQL,
         _ATTENTION_SALDO_SQL,
         _LUCRO_OFICIAL_SQL,
+        _MARGEM_MINIMA_SQL,
         _MARGEM_OFICIAL_SQL,
         NEEDS_ATTENTION_SQL,
     )
@@ -372,7 +373,8 @@ def _candidatos_sql() -> str:
                -- OFICIAIS: real da plataforma; Amazon sem repasse → Bling.
                MIN({_MARGEM_OFICIAL_SQL})
                    FILTER (WHERE {_ATTENTION_MARGEM_SQL}) * 100 AS margem,
-               MAX(v.margem_minima)
+               -- Mínima (M-497): a maior entre os itens em margem baixa.
+               MAX({_MARGEM_MINIMA_SQL})
                    FILTER (WHERE {_ATTENTION_MARGEM_SQL}) * 100 AS minima,
                SUM({_LUCRO_OFICIAL_SQL})        AS lucro,
                string_agg(DISTINCT NULLIF(btrim(v.produto), ''), '; ')
@@ -1097,6 +1099,7 @@ def _reavaliacao_julgar_sql() -> str:
         _ATTENTION_SALDO_SQL,
         _LUCRO_OFICIAL_SQL,
         _MARGEM_DATA_ESPECIAL_SQL,
+        _MARGEM_MINIMA_SQL,
         _MARGEM_OFICIAL_SQL,
         _SITUACOES_SALDO_DIVERGENTE_IN,
     )
@@ -1124,7 +1127,12 @@ def _reavaliacao_julgar_sql() -> str:
                        AND v.marketplace_liquido_base_margem_item IS NOT NULL)
                                                 AS saldo_divergente,
                MIN({_MARGEM_OFICIAL_SQL}) * 100 AS margem,
-               MAX(v.margem_minima) * 100       AS minima,
+               -- Mínima (M-497): a maior entre os itens em margem baixa; sem
+               -- item em margem baixa, a maior do pedido.
+               COALESCE(MAX({_MARGEM_MINIMA_SQL})
+                            FILTER (WHERE {_ATTENTION_MARGEM_SQL}),
+                        MAX({_MARGEM_MINIMA_SQL})) * 100
+                                                AS minima,
                SUM({_LUCRO_OFICIAL_SQL})        AS lucro,
                string_agg(DISTINCT NULLIF(btrim(v.produto), ''), '; ')
                                                 AS produto

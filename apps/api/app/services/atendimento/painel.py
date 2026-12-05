@@ -711,7 +711,14 @@ async def margem_do_pedido(
         margem = itens[0]["margem"]
     else:
         margem = (soma_lucro / soma_custo) if com_margem == len(itens) and soma_custo else None
-    minimas = [i["margem_minima"] for i in itens if i["margem_minima"] is not None]
+    # Mínima do pedido (M-497): a maior entre os itens em margem baixa (o mesmo gatilho da aba,
+    # `attention_margem`); sem item em margem baixa, a maior do pedido. 0 é número (mínima 0%).
+    minimas_baixa = [
+        i["margem_minima"]
+        for i, r in zip(itens, linhas, strict=True)
+        if i["margem_minima"] is not None and r.get("attention_margem")
+    ]
+    minimas = minimas_baixa or [i["margem_minima"] for i in itens if i["margem_minima"] is not None]
     minima = max(minimas) if minimas else None
     status = min(
         (i["status"] for i in itens if i["status"] in _ORDEM_STATUS_MARGEM),

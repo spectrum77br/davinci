@@ -216,6 +216,7 @@ def _segurados_sql() -> str:
     from app.routers.margens import (
         _ATTENTION_MARGEM_SQL,
         _LUCRO_OFICIAL_SQL,
+        _MARGEM_MINIMA_SQL,
         _MARGEM_OFICIAL_SQL,
     )
 
@@ -262,7 +263,12 @@ def _segurados_sql() -> str:
                    -- ×100: o snapshot guarda margem como FRAÇÃO (0.069 =
                    -- 6,9%); o texto da ocorrência mostra em %, como a aba.
                    MIN({_MARGEM_OFICIAL_SQL}) * 100 AS margem,
-                   MAX(v.margem_minima) * 100       AS minima,
+                   -- Mínima (M-497): a maior entre os itens em margem
+                   -- baixa; sem item em margem baixa, a maior do pedido.
+                   COALESCE(MAX({_MARGEM_MINIMA_SQL})
+                                FILTER (WHERE {_ATTENTION_MARGEM_SQL}),
+                            MAX({_MARGEM_MINIMA_SQL})) * 100
+                                                    AS minima,
                    SUM({_LUCRO_OFICIAL_SQL})        AS lucro,
                    string_agg(DISTINCT NULLIF(btrim(v.produto), ''), '; ')
                                                     AS produto
