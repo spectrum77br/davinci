@@ -54,11 +54,10 @@ class Segment(Base, TimestampMixin):
     obedece_margem_minima: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=text("true")
     )
-    # Physical defaults per subsegment: dimensions in cm, peso in kg. Nullable.
-    altura: Mapped[Decimal | None] = mapped_column(Numeric(10, 3), nullable=True)
-    largura: Mapped[Decimal | None] = mapped_column(Numeric(10, 3), nullable=True)
-    comprimento: Mapped[Decimal | None] = mapped_column(Numeric(10, 3), nullable=True)
-    peso: Mapped[Decimal | None] = mapped_column(Numeric(10, 3), nullable=True)
+    # M-498 (05/12/2026): altura, largura, comprimento e peso (0149) saíram do modelo: ninguém lia,
+    # só a aba Segmentos mostrava. O frete usa as medidas do produto. As colunas saem do banco na
+    # migration 0571, que guarda os valores em segments_backup_m498_20261205; este código vai ao
+    # ar ANTES dela (com as colunas ainda no banco, o SELECT do modelo só não as lê).
     # migration 0488 (Eduardo, 16/11/2026): o texto que vai na nota/etiqueta no
     # lugar da DUIMP quando o produto não tem DUIMP na Importação (usado, avulso,
     # produto fora da Importação). Subsegmento vazio herda o da raiz. Quem usa:

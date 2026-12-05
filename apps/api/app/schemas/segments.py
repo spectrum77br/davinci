@@ -54,16 +54,15 @@ def _limpar_duimp_padrao(v: Any) -> str | None:
     return s
 
 class SegmentCreate(BaseModel):
+    # M-498 (05/12/2026): altura, largura, comprimento e peso saíram (aqui, no SegmentPatch e no
+    # SegmentOut). Corpo que ainda os mande não é recusado: o pydantic descarta campo desconhecido
+    # em silêncio (extra="ignore", o padrão) e nada é gravado.
     name: str
     slug: str | None = None
     parent_id: UUID | None = None
     sort_order: int = 0
     active: bool = True
     min_margin: Decimal | None = None
-    altura: Decimal | None = None
-    largura: Decimal | None = None
-    comprimento: Decimal | None = None
-    peso: Decimal | None = None
     duimp_padrao: str | None = None
 
     @field_validator("duimp_padrao", mode="before")
@@ -103,10 +102,7 @@ class SegmentPatch(BaseModel):
     sort_order: int | None = None
     active: bool | None = None
     min_margin: Decimal | None = None
-    altura: Decimal | None = None
-    largura: Decimal | None = None
-    comprimento: Decimal | None = None
-    peso: Decimal | None = None
+    # M-498: sem altura, largura, comprimento e peso (ver o SegmentCreate).
     duimp_padrao: str | None = None
 
     @field_validator("duimp_padrao", mode="before")
@@ -208,10 +204,7 @@ class SegmentOut(BaseModel):
     # Muda só pelo PATCH /api/produto-cadastros/categorias-venda/{id}: o POST e o PATCH daqui
     # não a recebem (o corpo com ela é ignorado; a nova nasce true).
     obedece_margem_minima: bool = True
-    altura: Decimal | None = None
-    largura: Decimal | None = None
-    comprimento: Decimal | None = None
-    peso: Decimal | None = None
+    # M-498: sem altura, largura, comprimento e peso (ver o SegmentCreate).
     duimp_padrao: str | None = None
     special_dates: list[SegmentSpecialDateOut] = []
     created_at: datetime
