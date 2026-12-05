@@ -182,9 +182,13 @@ def test_quem_decide_o_separador(so_produto, produto_primeiro, kit_pelas_pecas, 
 @pytest.mark.parametrize(
     ("chaves", "esperado", "da_nota", "do_cadastro"),
     [
-        ({}, _DE_ANTES, 9, 6),
-        ({"produto_primeiro": True}, _PRODUTO_PRIMEIRO, 10, 7),
-        ({"produto_primeiro": True, "kit_pelas_pecas": True}, _KIT_PELAS_PECAS, 17, 8),
+        # M-499 (05/12/2026): sem a Condição Especial do segmento, carregar um Segment não lê
+        # mais segment_special_dates (o selectin saiu com o modelo) — na nota, 1, 1 e 2 consultas
+        # a menos que o medido antes da M-406 (9, 10 e 17); no cadastro, 1 a menos (6, 7 e 8).
+        # O resto das consultas e os textos são os mesmos.
+        ({}, _DE_ANTES, 8, 5),
+        ({"produto_primeiro": True}, _PRODUTO_PRIMEIRO, 9, 6),
+        ({"produto_primeiro": True, "kit_pelas_pecas": True}, _KIT_PELAS_PECAS, 15, 7),
     ],
 )
 async def test_desligada_mesmo_texto_e_mesmas_consultas(
