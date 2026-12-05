@@ -35,9 +35,15 @@ export default defineNuxtRouteMiddleware(async (to) => {
   const perms = (auth.user?.permissions ?? {}) as Record<string, { view?: boolean; edit?: boolean; delete?: boolean } | undefined>
   const hasOtherGrant = Object.entries(perms).some(
     ([key, val]) =>
-      key !== 'controle_estoque'
+      // estoque_produtos (05/12/2026) é só mais uma aba do Estoque: não vira supervisor.
+      key !== 'controle_estoque' && key !== 'estoque_produtos'
       && Boolean(val?.view || val?.edit || val?.delete),
   )
+  // A tela do operador. 05/12/2026: com o Estoque e sem o Controle de Estoque, é o Estoque; e quem não tem o
+  // Controle vê o /403 (antes o /403 voltava para o Controle, que mandava ao /403, sem fim).
+  const temControle = perms.controle_estoque?.view === true
+  const temEstoque = auth.user?.erp_movimentacao === true || auth.user?.erp_produtos === true
+  const telaDoOperador = !temControle && temEstoque ? '/erp-produtos' : '/controle-estoque'
   if (
     auth.isAuthenticated
     && auth.user?.status === 'active'
@@ -45,11 +51,12 @@ export default defineNuxtRouteMiddleware(async (to) => {
     && (auth.user.stock_tags?.length ?? 0) > 0
     && !hasOtherGrant
     && to.path !== '/controle-estoque'
-    // M-258: quem tem a aba Movimentação (erp_movimentacao) também abre o Estoque.
-    && !(auth.user.erp_movimentacao === true && to.path === '/erp-produtos')
+    // M-258: quem tem a aba Movimentação (erp_movimentacao) ou a Produtos (erp_produtos) também abre o Estoque.
+    && !(temEstoque && to.path === '/erp-produtos')
+    && !(!temControle && to.path === '/403')
     && !to.path.startsWith('/login')
   ) {
-    return navigateTo('/controle-estoque')
+    return navigateTo(telaDoOperador)
   }
 
   // 27/11/2026 (M-118): saiu o desvio de primeiro acesso para /onboarding

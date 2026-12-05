@@ -5,6 +5,11 @@ from pydantic import BaseModel, RootModel, model_validator
 Resource = Literal[
     "produtos",
     "anuncios",
+    # Estoque › aba Produtos só para consultar (05/12/2026, o dono: "se não estiver lá na
+    # tabela de permissão (...) já crie"): produtos, kits, fotos e o estoque de cada tag de envio,
+    # só das tags de estoque da pessoa, sem Custo e sem mudar nada. Só o `view` vale. Lida em
+    # services/erp_acesso.ve_produtos e routers/estoque_consulta.py; mesmo nome no useCan.ts.
+    "estoque_produtos",
     # Marketing — dashboards de Ads (ML/Shopee) e aba Criativos (briefing
     # + arquivos + aprovação → MEGA). Mesmos nomes usados no useCan e nos
     # require_permission dos routers marketing.py / marketing_creatives.py.

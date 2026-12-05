@@ -15,6 +15,7 @@
 .mov-grid .mov-col-code{width:104px}
 .mov-grid .mov-col-tag{width:50px}
 .mov-grid .mov-col-estoque{width:64px}
+.mov-grid .cons-col-fotos{width:88px}
 .mov-grid .mov-col-entrada,.mov-grid .mov-col-saida,.mov-grid .mov-col-saldo,.mov-grid .mov-col-reserva{width:68px}
 .mov-grid .mov-col-pedidos_enviados,.mov-grid .mov-col-pedidos_conferidos,.mov-grid .mov-col-conferido{width:80px}
 /* 2px de recuo lateral nas colunas de menos de 90px; o cabeçalho mede 48px também sem o Estoque à vista (um

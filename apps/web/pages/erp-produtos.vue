@@ -177,10 +177,25 @@ const AJUDA_MOVIMENTACAO = {
     },
   ],
 }
+// 05/12/2026: a aba Produtos só para consultar (erp_produtos, a permissão estoque_produtos).
+const AJUDA_CONSULTA = {
+  titulo: 'Estoque',
+  conteudo: [
+    {
+      titulo: 'Como ler a lista',
+      itens: [
+        'Mostra os produtos e kits das suas tags de estoque. Aqui só se consulta: nada é alterado.',
+        { termo: 'Estoque', texto: 'o disponível de cada tag de envio (no kit, quantos dá para montar); Total soma as tags.' },
+        { termo: 'Fotos', texto: 'o selo ("3 fotos") abre as fotos do produto; "—" quer dizer sem arquivo.' },
+        { termo: 'Estoque, Tags e Categoria', texto: 'filtram a lista e podem ser usados juntos.' },
+      ],
+    },
+  ],
+}
 const telaProdutos = useTelaErpProdutos()
 // M-258: quem tem só a aba Movimentação (sem `erp`) vê sempre a ajuda dela, mesmo antes de a tela dizer onde está.
 const auth = useAuthStore()
-useAjuda(() => (auth.user?.erp !== true ? AJUDA_MOVIMENTACAO : telaProdutos.value === 'lista' ? AJUDA_LISTA : telaProdutos.value === 'cadastro' ? AJUDA_CADASTRO : telaProdutos.value === 'movimentacao' ? AJUDA_MOVIMENTACAO : null))
+useAjuda(() => (auth.user?.erp !== true ? (auth.user?.erp_produtos === true && telaProdutos.value !== 'movimentacao' ? AJUDA_CONSULTA : AJUDA_MOVIMENTACAO) : telaProdutos.value === 'lista' ? AJUDA_LISTA : telaProdutos.value === 'cadastro' ? AJUDA_CADASTRO : telaProdutos.value === 'movimentacao' ? AJUDA_MOVIMENTACAO : null))
 </script>
 
 <template>

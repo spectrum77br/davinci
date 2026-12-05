@@ -77,6 +77,8 @@ function fake(){
   }else if(u.pathname==='/api/estoque/movimentacao/entradas')r=f.quadroStatus===200?reply(200,ENTRADAS[params.sku]||[]):reply(f.quadroStatus,{});
   else if(u.pathname==='/api/estoque/movimentacao/saidas')r=f.quadroStatus===200?reply(200,SAIDAS[params.sku]||[]):reply(f.quadroStatus,{});
   else if(u.pathname==='/api/estoque/check'&&method==='POST')r=f.checkStatus===200?reply(200,{ok:true}):reply(f.checkStatus,{detail:f.checkStatus===403?{code:f.checkCodigo||'forbidden'}:f.checkStatus===401?{code:'unauthenticated'}:'erro'});
+  // 05/12/2026: a aba Produtos só para consultar.
+  else if(u.pathname==='/api/estoque/consulta')r=f.consultaStatus?reply(f.consultaStatus,{}):reply(200,{data:f.consulta||[],tags_envio:f.consultaTags||[]});
   // M-258: o /api/auth/me decide o nível atrás do portão (f.meStatus 0 = sem resposta).
   else if(u.pathname==='/api/auth/me'){if(f.meStatus===0)throw new TypeError('sem rede');r=reply(f.meStatus||200,f.me??null);}
   else if(/^\/api\/(produto-regras|produto-cadastros|produto-midias)\//.test(u.pathname))r=reply(503,{});
@@ -1455,4 +1457,54 @@ test('M-258: o link do endereço (#products/CÓDIGO) só parte depois do nível 
  m.w.eval(`window.__abriu=[];const __abrir=openProductBySku;openProductBySku=function(sku){window.__abriu.push(sku);return __abrir(sku);};`);
  m.f.meStatus=200;m.f.me=EU;m.d.querySelector('[data-erp-nivel-retry]').click();await settle(20);await wait(40);
  assert.equal(m.n.nivel(),'movimentacao');assert.equal(m.w.__abriu.length,0);assert.deepEqual(m.abas(),['Movimentação']);
+});
+
+// ─── 05/12/2026: a aba Produtos só para consultar (permissão estoque_produtos) ───
+const CONSULTA=[
+ {sku:'a001.ci',kit:false,numero:'a001',tag_envio:'.ci',nome:'Fone A001 - Preto',descricao:'Fone A001',produto_modelo:'A001',cor:'Preto',condicao:'Novo',categoria:'Fones',disponivel:422,fotos:3,videos:1,linha:'11111111-1111-4111-8111-111111111111'},
+ {sku:'a001.pi',kit:false,numero:'a001',tag_envio:'.pi',nome:'Fone A001 - Preto',descricao:'Fone A001',produto_modelo:'A001',cor:'Preto',condicao:null,categoria:'Fones',disponivel:5,fotos:0,videos:0,linha:null},
+ {sku:'a001.ci+b002.ci',kit:true,numero:'a001+b002',tag_envio:'.ci',nome:'Kit <b>Fone</b>',descricao:null,produto_modelo:null,cor:null,condicao:null,categoria:null,disponivel:null,fotos:0,videos:0,linha:null},
+ {sku:'b009.pi',kit:false,numero:'b009',tag_envio:'.pi',nome:'Mala B009',descricao:'Mala B009',produto_modelo:null,cor:null,condicao:null,categoria:'Mala',disponivel:0,fotos:0,videos:0,linha:null},
+];
+const comConsulta=(me,o={})=>setupPortao({...EU,erp_produtos:true,...me},{prepara:f=>{f.consulta=CONSULTA;f.consultaTags=['.ci','.pi'];o.prepara?.(f);},...o});
+test('estoque_produtos: as abas Produtos (aberta) e Movimentação; uma linha por produto, o kit na dele, sem custo e sem nada para mudar',async()=>{
+ const e=await comConsulta({}),{d,w,f}=e,linhas=()=>[...d.querySelectorAll('[data-cons-row]')].map(tr=>[...tr.children].map(td=>td.textContent).join(' | '));
+ assert.deepEqual(e.abas(),['Produtos','Movimentação']);assert.equal(d.querySelector('[role=tab][aria-selected=true]').textContent,'Produtos');
+ assert.deepEqual(e.heads(),['Descrição','Produto modelo','Cor','Condição','Código','.ci','.pi','Total','Fotos']);
+ assert.deepEqual(linhas(),['Fone A001 | A001 | Preto | Novo | a001 | 422 | 5 | 427 | 3 fotos','Kit <b>Fone</b> | — | — | — | a001+b002 | — | — | — | —','Mala B009 | — | — | — | b009 | — | 0 | 0 | —']);
+ assert.equal(d.querySelector('[data-cons-count]').textContent,'3 produtos');
+ assert.deepEqual(e.caminhos(),['/api/auth/me','/api/estoque/consulta'],'nada do ERP');
+ assert.equal(d.querySelector('[data-cons-corpo] input'),null,'sem seleção');assert.ok(!/custo/i.test(d.getElementById('content').textContent));
+ // A busca não redesenha o campo; os filtros olham a linha (Estoque) e cada código (Tags e Categoria).
+ const q=d.querySelector('[data-cons-q]');q.value='preto FONE';q.dispatchEvent(new w.Event('input',{bubbles:true}));
+ assert.equal(linhas().length,1);assert.equal(d.querySelector('[data-cons-q]'),q);q.value='';q.dispatchEvent(new w.Event('input',{bubbles:true}));
+ const marca=(k,v)=>{const i=d.querySelector(`[data-cons-opcao="${k}"][value="${v}"]`);i.checked=!i.checked;i.dispatchEvent(new w.Event('change',{bubbles:true}));};
+ d.querySelector('[data-cons-menu=tag]').click();marca('tag','.ci');
+ assert.deepEqual([e.heads().slice(5),linhas().length,d.querySelector('[data-cons-menu=tag]').textContent],[['.pi','Total','Fotos'],2,'Tags (1)']);
+ d.querySelector('[data-cons-todas=tag]').click();d.querySelector('[data-cons-menu=estoque]').click();marca('estoque','Z');assert.equal(linhas().length,1);
+ d.querySelector('[data-cons-nenhuma=estoque]').click();assert.equal(d.querySelector('[data-cons-corpo] .empty').textContent,'Nenhum produto corresponde à pesquisa.');
+ d.querySelector('[data-cons-todas=estoque]').click();assert.equal(linhas().length,3);
+ // Com a caixinha aberta, o clique fora fecha e ainda vale; a busca segue a mesma, com o foco, também quando a lista chega.
+ assert.ok(d.querySelector('[data-mov-menu-box=estoque]'));q.focus();q.click();
+ assert.equal(d.querySelector('[data-mov-menu-box]'),null);assert.equal(d.activeElement,q);
+ d.querySelector('[data-cons-menu=tag]').click();d.querySelector('[data-cons-atualizar]').click();q.focus();assert.equal(d.querySelector('[data-mov-menu-box]'),null);
+ await settle();assert.equal(linhas().length,3);assert.equal(d.querySelector('[data-cons-q]'),q);assert.equal(d.activeElement,q);
+ d.querySelector('[data-cons-menu=tag]').click();d.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+ assert.equal(d.querySelector('[data-mov-menu-box]'),null);assert.equal(d.activeElement,d.querySelector('[data-cons-menu=tag]'));
+ // A Movimentação ao lado, e a volta (que lê de novo).
+ d.querySelector('[data-so-aba=movimentacao]').click();await settle();assert.ok(d.querySelector('[data-mov-tela]'));assert.equal(d.body.dataset.productsTab,'movimentacao');
+ d.querySelector('[data-so-aba=consulta]').click();await settle();assert.ok(d.querySelector('[data-cons-tela]'));assert.equal(f.calls.filter(c=>c.path==='/api/estoque/consulta').length,3);
+ assert.equal(JSON.stringify(e.n.barrados()),'[]');
+});
+test('estoque_produtos: só essa permissão = só a aba Produtos; as fotos abrem na moldura; erro e falta de acesso avisam',async()=>{
+ const e=await comConsulta({erp_movimentacao:false}),{d,w,f}=e;
+ assert.deepEqual(e.abas(),['Produtos']);assert.ok(e.caminhos().every(c=>['/api/auth/me','/api/estoque/consulta'].includes(c)));
+ const pedidos=[];Object.defineProperty(w,'parent',{configurable:true,value:{postMessage:(m,o)=>pedidos.push([plain(m),o])}});
+ d.querySelector('[data-cons-fotos]').click();
+ assert.deepEqual(pedidos,[[{tipo:'erp-abrir-midias',pricing_id:CONSULTA[0].linha,aba:'fotos'},'http://127.0.0.1:8765']]);
+ f.consultaStatus=503;d.querySelector('[data-cons-atualizar]').click();await settle();
+ assert.equal(d.querySelector('[data-cons-erro]').textContent,'Não foi possível ler os produtos. Tentar de novo');
+ f.consultaStatus=0;d.querySelector('[data-cons-erro] [data-cons-atualizar]').click();await settle();assert.equal(d.querySelectorAll('[data-cons-row]').length,3);
+ f.consultaStatus=403;d.querySelector('[data-cons-atualizar]').click();await settle();
+ assert.equal(d.querySelector('[data-cons-erro]').textContent,'Você não tem acesso aos produtos do Estoque.');assert.equal(d.querySelector('table.cons-grid'),null);
 });

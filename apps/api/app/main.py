@@ -54,6 +54,7 @@ from app.routers import erp_gate as erp_gate_router
 from app.routers import discrepancies as discrepancies_router
 from app.routers import email_padroes as email_padroes_router
 from app.routers import estoque as estoque_router
+from app.routers import estoque_consulta as estoque_consulta_router
 from app.routers import estoque_entradas as estoque_entradas_router
 from app.routers import estoque_movimentacao as estoque_movimentacao_router
 from app.routers import estoque_saidas as estoque_saidas_router
@@ -461,6 +462,8 @@ app.include_router(estoque_saidas_router.router)
 app.include_router(estoque_saidas_router.disponivel_router)
 # Estoque › aba Movimentação (M-253): entrada, saída, saldo e conferido por produto e período.
 app.include_router(estoque_movimentacao_router.router)
+# 05/12/2026: Estoque › aba Produtos só para consultar (permissão estoque_produtos, sem custo).
+app.include_router(estoque_consulta_router.router)
 app.include_router(faturamento_router.router)
 app.include_router(financeiro_router.router)
 app.include_router(importacao_router.router)

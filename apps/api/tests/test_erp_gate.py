@@ -139,3 +139,21 @@ def test_m258_quem_fica_de_fora_mesmo_com_a_chave_desligada(monkeypatch):
         assert _cliente(u).get("/api/erp-gate/authorize-tela").status_code == 403, u
     # Tag em maiúscula vale (as tags do cadastro são comparadas em minúscula).
     assert erp_acesso.nivel(_operador(stock_tags=["PI"])) == "movimentacao"
+
+
+# 05/12/2026: a aba Produtos do Estoque só para consultar (Permissões › estoque_produtos).
+def test_estoque_produtos_abre_so_a_tela(monkeypatch):
+    _lista(monkeypatch, erp="liberado@exemplo.com")
+    so_produtos = {"estoque_produtos": {"view": True}}
+    op = _operador(permissions=so_produtos)
+    assert erp_acesso.ve_produtos(op) and not erp_acesso.so_movimentacao(op)
+    assert _cliente(op).get("/api/erp-gate/authorize-tela").status_code == 204
+    assert _cliente(op).get("/api/erp-gate/authorize").status_code == 403
+    for fora in (
+        _operador(),  # sem a permissão nova: só a Movimentação, como hoje
+        _operador(permissions=so_produtos, stock_tags=[]),
+        _operador(permissions=so_produtos, status="suspended"),
+        _operador(permissions={"estoque_produtos": {"view": False, "edit": True}}),
+        _operador(permissions=so_produtos, role=UserRole.ADMIN),
+    ):
+        assert not erp_acesso.ve_produtos(fora), fora

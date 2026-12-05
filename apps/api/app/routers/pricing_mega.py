@@ -41,7 +41,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.background import BackgroundTask
 
 from app.db import get_session
-from app.deps.auth import require_permission, user_scope
+from app.deps.auth import require_permission, require_permission_any, user_scope
 from app.models import PricingProduct, User, UserRole
 from app.services.marketing.anexos import _EXT_IMAGEM, MIMES_IMAGEM, disposicao_segura, mime_seguro
 from app.services.mega_fotos import (
@@ -69,6 +69,11 @@ from app.services.mega_midias import (
 
 logger = structlog.get_logger()
 router = APIRouter(prefix="/api/pricing/mega", tags=["pricing"])
+
+# Ver os arquivos de UMA linha (a janela de fotos): a Tabela de Preços ou, desde 05/12/2026, quem
+# consulta os produtos no Estoque (estoque_produtos). Enviar, recontar e trocar a pasta: só `edit`
+# da Tabela de Preços, como sempre.
+_VER_MIDIAS = require_permission_any(("tabela_precos_produtos", "estoque_produtos"), "view")
 
 
 def _root() -> str:
@@ -579,9 +584,7 @@ async def recontar_produto(
 async def midias_do_produto(
     product_id: UUID,
     session: Annotated[AsyncSession, Depends(get_session)],
-    user: Annotated[
-        User, Depends(require_permission("tabela_precos_produtos", "view"))
-    ],
+    user: Annotated[User, Depends(_VER_MIDIAS)],
 ) -> dict[str, Any]:
     """As colunas Fotos e Embalagens de UMA linha da Tabela de Preços (M-72, 26/11/2026).
 
@@ -651,9 +654,7 @@ def arquivos_do_tipo(resp: dict[str, Any], tipo: str) -> list[dict[str, Any]]:
 async def listar_midias(
     product_id: UUID,
     session: Annotated[AsyncSession, Depends(get_session)],
-    user: Annotated[
-        User, Depends(require_permission("tabela_precos_produtos", "view"))
-    ],
+    user: Annotated[User, Depends(_VER_MIDIAS)],
     tipo: Literal["fotos", "videos", "embalagens"] = "fotos",
 ) -> dict[str, Any]:
     """Os arquivos de um tipo, para a tela mostrar sem abrir o MEGA.
@@ -729,9 +730,7 @@ def _nome_invalido(nome: str) -> bool:
 async def baixar_midia(
     product_id: UUID,
     session: Annotated[AsyncSession, Depends(get_session)],
-    user: Annotated[
-        User, Depends(require_permission("tabela_precos_produtos", "view"))
-    ],
+    user: Annotated[User, Depends(_VER_MIDIAS)],
     nome: Annotated[str, Query(max_length=1000)],
     baixar: bool = False,
     miniatura: bool = False,
@@ -864,9 +863,7 @@ async def ver_video(
     product_id: UUID,
     request: Request,
     session: Annotated[AsyncSession, Depends(get_session)],
-    user: Annotated[
-        User, Depends(require_permission("tabela_precos_produtos", "view"))
-    ],
+    user: Annotated[User, Depends(_VER_MIDIAS)],
     nome: Annotated[str, Query(max_length=1000)],
 ) -> Response:
     """O vídeo para tocar no painel de mídias, sem abrir o MEGA.

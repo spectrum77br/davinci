@@ -475,18 +475,23 @@ function movRender(){if(movNaTela()&&(movSo()||typeof state!=='undefined'&&state
 // Voltar e F5 não levam a outra (o render do app.js vem direto para cá; o menu e o cabeçalho do ERP
 // ficam escondidos e sem clique, nivel.js).
 function movSoAbrir(){
- page='products';productsView='movimentacao';editingProduct=null;
+ page='products';productsView=erpPessoa?.produtos?CONS_VIEW:'movimentacao';editingProduct=null;
  document.body.classList.add('embedded','so-movimentacao');
  document.getElementById('abertura')?.remove();
  try{history.replaceState(null,'',`${location.pathname}${location.search}#products`);}catch(_){}
+ if(erpPessoa?.produtos)consLer();
  render();
 }
 function movSoRender(){
- page='products';productsView='movimentacao';editingProduct=null;
- const b=document.body;b.dataset.screen='products';b.dataset.productsTab='movimentacao';b.dataset.productEditor='false';b.dataset.ordersView='';
+ // 05/12/2026: com a permissão estoque_produtos, também a aba Produtos de consulta (product-consulta.js).
+ const consulta=!!erpPessoa?.produtos&&(productsView===CONS_VIEW||!erpPessoa.movimentacao);
+ page='products';productsView=consulta?CONS_VIEW:'movimentacao';editingProduct=null;
+ const b=document.body;b.dataset.screen='products';b.dataset.productsTab=consulta?'products':'movimentacao';b.dataset.productEditor='false';b.dataset.ordersView='';
  document.getElementById('title').textContent='Estoque';document.getElementById('subtitle').textContent='';
- content.innerHTML=`<div id="products-view-tabs" class="reference-tabs products-view-tabs" role="tablist" aria-label="Estoque"><button type="button" role="tab" aria-selected="true" class="active" data-mov-so-aba>Movimentação</button></div>${movimentacaoPage()}`;
- movAfterRender();
+ const abas=[...(erpPessoa?.produtos?[[CONS_VIEW,'Produtos']]:[]),...(erpPessoa?.movimentacao||!erpPessoa?.produtos?[['movimentacao','Movimentação']]:[])];
+ const aba=([k,nome])=>`<button type="button" role="tab" aria-selected="${k===productsView}"${k===productsView?' class="active"':''} data-so-aba="${k}">${nome}</button>`;
+ content.innerHTML=`<div id="products-view-tabs" class="reference-tabs products-view-tabs" role="tablist" aria-label="Estoque">${abas.map(aba).join('')}</div>${consulta?consultaPage():movimentacaoPage()}`;
+ movAfterRender();if(consulta)movMenuCabe();
 }
 
 // Foco: guardado antes de cada desenho (a tela inteira é refeita) e devolvido depois — também no
@@ -499,6 +504,11 @@ function movFocoAgora(){
  let pos=null;if(attr==='data-mov-q')try{pos=[el.selectionStart,el.selectionEnd];}catch(_){}
  return {sel,pos,texto:attr==='data-mov-q'?el.value:null};
 }
+// O menu aberto dentro da janela (também o da Produtos de consulta).
+function movMenuCabe(){
+ const box=document.querySelector('[data-mov-menu-box]');if(!box)return;
+ box.style.transform='';const r=box.getBoundingClientRect(),w=document.documentElement.clientWidth;if(r.width&&w){let dx=0;if(r.right>w-8)dx=w-8-r.right;if(r.left+dx<8)dx=8-r.left;if(dx)box.style.transform=`translateX(${Math.round(dx)}px)`;}
+}
 // Depois de cada desenho (app.js render): largura mínima da tabela, o menu dentro da janela, a rolagem
 // da moldura e o foco. Também marca se a aba está na tela (para saber quando a pessoa ENTRA nela).
 function movAfterRender(){
@@ -509,8 +519,7 @@ function movAfterRender(){
  // M-385: o traço do Conferido só existe como propriedade, não no HTML.
  for(const i of document.querySelectorAll('[data-mov-parcial]'))i.indeterminate=true;
  const frame=document.querySelector('[data-mov-frame]');if(frame&&movFrameLeft)frame.scrollLeft=movFrameLeft;
- const box=document.querySelector('[data-mov-menu-box]');
- if(box){box.style.transform='';const r=box.getBoundingClientRect(),w=document.documentElement.clientWidth;if(r.width&&w){let dx=0;if(r.right>w-8)dx=w-8-r.right;if(r.left+dx<8)dx=8-r.left;if(dx)box.style.transform=`translateX(${Math.round(dx)}px)`;}}
+ movMenuCabe();
  const f=movFoco;movFoco=null;if(f)movFocoVolta(f);
  // M-387: o redesenho não volta ao topo o menu Layout nem as caixinhas de um "Filtrar".
  for(const el of document.querySelectorAll('[data-mov-rola]'))el.scrollTop=movRolagem.find(([k])=>k===el.dataset.movRola)?.[1]||0;

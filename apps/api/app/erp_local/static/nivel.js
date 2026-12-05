@@ -2,7 +2,9 @@
 // e até onde. Dois níveis, decididos pelo DaVinci (services/erp_acesso.nivel), o mesmo do portão:
 //   completo      → o ERP inteiro, como sempre (o /me traz erp: true);
 //   movimentacao  → só a aba Movimentação do Estoque, com os produtos das tags da pessoa (o /me traz
-//                   erp_movimentacao: true; quem não é administrador, com Controle de Estoque "ver" e tag).
+//                   erp_movimentacao: true; quem não é administrador, com Controle de Estoque "ver" e tag);
+//                   05/12/2026: e/ou a aba Produtos só para consultar (erp_produtos: true, a permissão
+//                   estoque_produtos), product-consulta.js.
 // Atrás do portão (a página /erp com a marca data-erp-portao="1", que o servidor do ERP põe quando confia
 // no Caddy, ERP_TRUST_PROXY=1), o GET /api/auth/me decide ANTES de desenhar: sem resposta, nada abre
 // ("Tentar de novo", app.js erpAbrir). Fora dele (o ERP local, em localhost), é o completo de sempre.
@@ -11,11 +13,12 @@
 // tela passa por aqui. Enquanto o nível não chega, todo pedido (menos o /me) espera; no completo, tudo
 // segue; na Movimentação, só as rotas abaixo saem (nada de /api/erp-local/*, nem ao abrir nem ao reler).
 // O servidor confere tudo de novo (o Caddy, o /api/estoque/*): isto só evita chamar o que não é da pessoa.
-const ERP_ROTAS_MOVIMENTACAO=['/api/auth/me','/api/estoque/movimentacao','/api/estoque/movimentacao/entradas','/api/estoque/movimentacao/saidas','/api/estoque/check'];
+const ERP_ROTAS_MOVIMENTACAO=['/api/auth/me','/api/estoque/consulta','/api/estoque/movimentacao','/api/estoque/movimentacao/entradas','/api/estoque/movimentacao/saidas','/api/estoque/check'];
 const erpAtrasDoPortao=()=>document.body?.dataset?.erpPortao==='1';
 // null = ainda lendo o /me; 'completo' | 'movimentacao' | 'nenhum'.
 let erpNivel=erpAtrasDoPortao()?null:'completo';
-// Na Movimentação: {editar: Controle de Estoque "editar", tags: as tags de estoque da pessoa}.
+// Na Movimentação: {editar: Controle de Estoque "editar", tags: as tags de estoque da pessoa, produtos e
+// movimentacao: as abas que ela tem}.
 let erpPessoa=null;
 let erpNivelAvisar=()=>{};
 const erpNivelDecidido=new Promise(r=>{erpNivelAvisar=r;});
@@ -53,5 +56,5 @@ const erpTagTexto=t=>ERP_TAGS_SUFIXO.includes(t)?`.${t}`:ERP_TAGS_PREFIXO.includ
 function erpPessoaDe(me){
  const validas=[...ERP_TAGS_SUFIXO,...ERP_TAGS_PREFIXO,...ERP_TAGS_NOME];
  const tags=[...new Set((Array.isArray(me?.stock_tags)?me.stock_tags:[]).filter(t=>typeof t==='string').map(t=>t.trim().toLowerCase()).filter(t=>validas.includes(t)))];
- return {editar:me?.permissions?.controle_estoque?.edit===true,tags};
+ return {editar:me?.permissions?.controle_estoque?.edit===true,tags,produtos:me?.erp_produtos===true,movimentacao:me?.erp_movimentacao===true};
 }

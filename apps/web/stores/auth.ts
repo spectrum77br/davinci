@@ -39,6 +39,8 @@ export type AuthUser = {
   // M-258 (02/12/2026): o segundo nível do Estoque (antigo Produtos 2), só a aba Movimentação, com os
   // produtos das tags da pessoa (não administrador, Controle de Estoque "ver" e tag). Nunca junto com `erp`.
   erp_movimentacao?: boolean
+  // 05/12/2026: a aba Produtos do Estoque só para consultar (permissão estoque_produtos).
+  erp_produtos?: boolean
 }
 
 export const useAuthStore = defineStore('auth', {

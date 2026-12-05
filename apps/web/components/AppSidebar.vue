@@ -320,7 +320,8 @@ const sections = computed<Section[]>(() => [
 ])
 
 // "Operador de estoque" = role !== 'admin' AND has at least one stock tag
-// AND has no view permission on any resource other than controle_estoque.
+// AND has no view permission on any resource other than controle_estoque
+// (estoque_produtos, 05/12/2026, is one more tab of the stock screen).
 // Users who also hold other permissions (margem, devolucoes, etc.) see the
 // full sidebar even if they happen to have stock tags assigned.
 const isOperator = computed(() => {
@@ -328,7 +329,7 @@ const isOperator = computed(() => {
   if (!(auth.user?.stock_tags?.length ?? 0)) return false
   const perms = auth.user?.permissions ?? {}
   const hasOtherAccess = Object.entries(perms).some(
-    ([key, val]) => key !== 'controle_estoque' && (val as any)?.view === true,
+    ([key, val]) => key !== 'controle_estoque' && key !== 'estoque_produtos' && (val as any)?.view === true,
   )
   return !hasOtherAccess
 })
@@ -343,14 +344,16 @@ function hostAtual(): string {
   return typeof window !== 'undefined' ? String(window.location?.hostname ?? '') : ''
 }
 const naGestaoEstoque = hostAtual().toLowerCase().endsWith('gestaoestoque.com')
-const soMovimentacao = computed(() => auth.user?.erp !== true && auth.user?.erp_movimentacao === true && !naGestaoEstoque)
+// 05/12/2026: ou só a aba Produtos de consulta (erp_produtos).
+const soMovimentacao = computed(() => auth.user?.erp !== true && (auth.user?.erp_movimentacao === true || auth.user?.erp_produtos === true) && !naGestaoEstoque)
 
 const visibleSections = computed(() => {
   if (isOperator.value) {
     return [
       {
         items: [
-          { to: '/controle-estoque', label: 'Controle de Estoque', icon: Warehouse },
+          // 05/12/2026: quem tem só o Estoque não vê o Controle (a tela recusaria).
+          ...(soMovimentacao.value && auth.user?.permissions?.controle_estoque?.view !== true ? [] : [{ to: '/controle-estoque', label: 'Controle de Estoque', icon: Warehouse }]),
           // M-258: o operador de estoque ganha só o item e a página "Estoque" (a aba Movimentação).
           ...(soMovimentacao.value ? [{ to: '/erp-produtos', label: 'Estoque', icon: Package }] : []),
         ],

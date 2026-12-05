@@ -42,7 +42,7 @@ for (const [file, src] of [
 const layout = fs.readFileSync(path.join(root, 'layouts/default.vue'), 'utf8')
 assert.match(layout, /<slot \/>\n\s*<ClientOnly><ErpTelas \/><\/ClientOnly>/)
 const middleware = fs.readFileSync(path.join(root, 'middleware/erp.ts'), 'utf8')
-assert.match(middleware, /if \(u\.erp === true\) return\n  if \(u\.erp_movimentacao === true && ERP_SO_MOVIMENTACAO\.includes\(to\.path\)\) return\n  return navigateTo\('\/403'\)/)
+assert.match(middleware, /if \(u\.erp === true\) return\n  if \(\(u\.erp_movimentacao === true \|\| u\.erp_produtos === true\) && ERP_SO_MOVIMENTACAO\.includes\(to\.path\)\) return\n  return navigateTo\('\/403'\)/)
 const sidebar = fs.readFileSync(path.join(root, 'components/AppSidebar.vue'), 'utf8')
 const produtos = sidebar.indexOf("{ to: '/produtos', label: 'Produtos'")
 const dois = sidebar.indexOf("{ to: '/erp-produtos', label: 'Estoque', icon: Package, erpOnly: true, erpMovimentacao: true }")

@@ -35,6 +35,12 @@ def liberado(user: User) -> bool:
     return email in usuarios_liberados() or str(getattr(user, "id", "")) in LIBERADOS_POR_ID
 
 
+def _tem_tag(user: User) -> bool:
+    from app.services.sku_tags import VALID_TAGS
+
+    return any(isinstance(t, str) and t.lower() in VALID_TAGS for t in (user.stock_tags or []))
+
+
 # M-258 (dono, 02/12/2026: "Cada tag vai poder ver apenas a sua movimentação"): o segundo nível de
 # acesso ao Estoque (antigo Produtos 2), SÓ a aba Movimentação, para quem não é administrador e tem
 # Controle de Estoque "ver" e ao menos uma tag de estoque. A chave é a mesma das três leituras da
@@ -43,7 +49,6 @@ def liberado(user: User) -> bool:
 # liberado abre o ERP inteiro (nível completo, `liberado`); o de fora da lista, nada.
 def so_movimentacao(user: User) -> bool:
     from app.services import estoque_movimentacao
-    from app.services.sku_tags import VALID_TAGS
 
     if estoque_movimentacao.SO_ADMINISTRADOR:
         return False
@@ -51,13 +56,25 @@ def so_movimentacao(user: User) -> bool:
         return False
     if not ((user.permissions or {}).get("controle_estoque") or {}).get("view", False):
         return False
-    return any(isinstance(t, str) and t.lower() in VALID_TAGS for t in (user.stock_tags or []))
+    return _tem_tag(user)
+
+
+# 05/12/2026 (dono, para o marrocos): a aba Produtos do Estoque só para consultar, dada em
+# Permissões (estoque_produtos "ver") a quem não é administrador e tem tag de estoque. Entra pela
+# mesma porta da Movimentação (a tela, sem nenhum dado do ERP) e pode vir com ela ou sozinha.
+def ve_produtos(user: User) -> bool:
+    if user.role == UserRole.ADMIN or getattr(user, "status", None) != UserStatus.ACTIVE:
+        return False
+    if not ((user.permissions or {}).get("estoque_produtos") or {}).get("view", False):
+        return False
+    return _tem_tag(user)
 
 
 def nivel(user: User) -> str | None:
-    """"completo" (o ERP inteiro), "movimentacao" (só a aba Movimentação) ou None (nada)."""
+    """"completo" (o ERP inteiro), "movimentacao" (só as abas Produtos, de consulta, e/ou
+    Movimentação, das tags da pessoa) ou None (nada)."""
     if liberado(user):
         return "completo"
-    if so_movimentacao(user):
+    if so_movimentacao(user) or ve_produtos(user):
         return "movimentacao"
     return None

@@ -17,7 +17,8 @@ export default defineNuxtRouteMiddleware((to) => {
   const host = url.hostname.toLowerCase()
   if (!host.endsWith('gestaoestoque.com')) return
 
-  const allowedPrefixes = ['/controle-estoque', '/login', '/pending-approval', '/privacidade', '/exclusao-de-dados']
+  // /403: quem não tem o Controle de Estoque para ali (sem ele, o desvio não teria fim).
+  const allowedPrefixes = ['/controle-estoque', '/403', '/login', '/pending-approval', '/privacidade', '/exclusao-de-dados']
   if (allowedPrefixes.some((p) => to.path === p || to.path.startsWith(p + '/'))) return
 
   return navigateTo('/controle-estoque')

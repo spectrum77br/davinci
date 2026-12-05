@@ -318,7 +318,7 @@ async function flowAction(action,payload={}){
 
 function render() {
   if(ordemEspera())return; // M-466: com uma linha do Layout na mão, o desenho espera soltar
-  // M-258: só a aba Movimentação (product-movement.js, movSoRender), nada do state.
+  // M-258: só as abas da pessoa (product-movement.js, movSoRender), nada do state.
   if(erpNivel==='movimentacao'){movSoRender();return;}
   const [title,sub]=titles[page];
   const homologSince=state.homolog?new Date(state.homolog.started_at).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'}):'';
@@ -533,7 +533,7 @@ async function erpAbrir(){
     erpNivel='completo';erpNivelAvisar('completo');if(typeof erpAbrirCompleto==='function')erpAbrirCompleto();
     refresh().catch(e=>message(e.message,true)).finally(openingDone);return;
   }
-  if(me?.erp_movimentacao===true){erpNivel='movimentacao';erpPessoa=erpPessoaDe(me);erpNivelAvisar('movimentacao');movSoAbrir();openingDone();return;}
+  if(me?.erp_movimentacao===true||me?.erp_produtos===true){erpNivel='movimentacao';erpPessoa=erpPessoaDe(me);erpNivelAvisar('movimentacao');movSoAbrir();openingDone();return;}
   erpNivel='nenhum';erpNivelAvisar('nenhum');document.body.classList.add('so-movimentacao');erpNivelAviso(MOV_SEM_ACESSO,false);openingDone();
 }
 // Sem resposta do /me (com "Tentar de novo") ou sem acesso: no lugar da tela, nada mais.

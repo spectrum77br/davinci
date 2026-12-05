@@ -43,18 +43,23 @@ def pode_mexer(user: User) -> bool:
 liberado = pode_mexer
 
 
+# Permissões que não tiram a pessoa do "operador puro". `estoque_produtos` (05/12/2026) é mais uma
+# aba do Estoque. As mesmas do web: middleware/auth.global.ts e components/AppSidebar.vue.
+SO_DE_ESTOQUE = frozenset({"controle_estoque", "estoque_produtos"})
+
+
 def operador_de_estoque(user: User) -> bool:
     """O "operador puro" que o web prende no /controle-estoque.
 
     A mesma conta do `middleware/auth.global.ts` e do `isOperator` do
     AppSidebar: não-admin, com etiqueta de estoque e sem NENHUMA permissão fora
-    do `controle_estoque`. Para ele a tela do atendimento nem existe; a API não
+    do estoque (`SO_DE_ESTOQUE`). Para ele a tela do atendimento nem existe; a API não
     abre o que o menu não mostra.
     """
     if user.role == UserRole.ADMIN or not (user.stock_tags or []):
         return False
     for recurso, perm in (user.permissions or {}).items():
-        if recurso == "controle_estoque" or not isinstance(perm, dict):
+        if recurso in SO_DE_ESTOQUE or not isinstance(perm, dict):
             continue
         if perm.get("view") or perm.get("edit") or perm.get("delete"):
             return False

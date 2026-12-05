@@ -14,7 +14,9 @@ const route = useRoute()
 const auth = useAuthStore()
 // M-258: quem tem só a aba Movimentação (erp_movimentacao) monta só o Estoque; o completo (erp), os dois.
 const completo = computed(() => auth.user?.erp === true)
-const soMovimentacao = computed(() => !completo.value && auth.user?.erp_movimentacao === true)
+// 05/12/2026: ou a aba Produtos só para consultar (erp_produtos), que também abre as fotos, só para ver.
+const soProdutos = computed(() => !completo.value && auth.user?.erp_produtos === true)
+const soMovimentacao = computed(() => !completo.value && (auth.user?.erp_movimentacao === true || soProdutos.value))
 const atual = computed(() =>
   TELAS[route.path] && (completo.value || (soMovimentacao.value && route.path === '/erp-produtos')) ? route.path : '',
 )
@@ -153,6 +155,7 @@ function avisoDeFalha(e: any) {
 async function abrirMidias(id: string, aba: AbaMidias) {
   try {
     const linha = await api<LinhaMidias>(`/api/pricing/mega/products/${id}`)
+    if (!completo.value) linha.pode_editar = false // na consulta, só ver
     if (atual.value === PRODUTOS) midias.value = { linha, aba }
   } catch (e: any) {
     avisoDeFalha(e)
@@ -188,11 +191,12 @@ async function abrirQuadro(sku: string, quadro: QuadroFotos) {
   }
 }
 function aoMensagemMidias(evento: MessageEvent) {
-  if (!completo.value) return // M-258: só a Movimentação não mexe em fotos
+  if (!completo.value && !soProdutos.value) return // M-258: só a Movimentação não mexe em fotos
   if (evento.origin !== window.location.origin || evento.data?.tipo !== 'erp-abrir-midias') return
   const quadro = abertas.value.includes(PRODUTOS) ? quadros[PRODUTOS] : null
   if (!quadro?.contentWindow || evento.source !== quadro.contentWindow) return
   if ('quadro' in evento.data) {
+    if (!completo.value) return
     const sku = String(evento.data.sku || '')
     const qual = evento.data.quadro
     if (!SKU_DO_PRODUTO.test(sku) || (qual !== 'medidas' && qual !== 'salvado')) return

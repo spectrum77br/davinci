@@ -2010,6 +2010,16 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
             db.execute("BEGIN")
             return movement_report.postings(db, sku[:120], de, ate)
 
+    # 05/12/2026: Estoque › Produtos for who only consults. Read only, asked by DaVinci's server
+    # (GET /api/estoque/consulta, which fences each person by tag), without cost.
+    @app.get("/api/erp-local/estoque-consulta")
+    def stock_consult_products():
+        from app.erp_local import stock_consult
+
+        with erp.connection() as db:
+            db.execute("BEGIN")
+            return stock_consult.products(erp, db)
+
     @app.get("/api/erp-local/orders/{order_id}/print")
     def print_one_order(order_id: str, mode: str = "detail"):
         """Bling's "Imprimir c/ detalhes" and "Imprimir comprovante" for one order."""
