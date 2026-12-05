@@ -281,8 +281,7 @@ async def delete_segment(
             detail={
                 "code": "centro_custo_raiz",
                 "mensagem": (
-                    f"“{seg.name}” é um centro de custo (Cadastros › Centro de custo) e não "
-                    "sai pela aba Segmentos."
+                    f"“{seg.name}” é um centro de custo (Cadastros › Centro de custo) e não sai."
                 ),
             },
         )

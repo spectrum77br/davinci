@@ -171,8 +171,8 @@ async def sem_repetir(session: AsyncSession, nome: str, menos: UUID | None = Non
             raise _recusa(
                 status.HTTP_409_CONFLICT,
                 "nome_de_segmento",
-                f"“{r}” é o nome de um segmento antigo de Cadastros › Segmentos, que não é "
-                "centro de custo. Escolha outro nome.",
+                f"“{r}” é o nome de um segmento antigo, que não é centro de custo. "
+                "Escolha outro nome.",
             )
 
 
@@ -436,8 +436,8 @@ async def marcar_tabela_precos(session: AsyncSession, centro: CentroCusto, quem:
             raise _recusa(
                 status.HTTP_409_CONFLICT,
                 "nome_de_raiz",
-                f"Já existe em Cadastros › Segmentos uma raiz chamada “{r.name}”. Troque o nome do "
-                "centro de custo antes de marcar a Tabela de Preços.",
+                f"Já existe uma raiz chamada “{r.name}”. Troque o nome do centro de custo antes de "
+                "marcar a Tabela de Preços.",
             )
     raiz = Segment(
         user_id=quem.id,

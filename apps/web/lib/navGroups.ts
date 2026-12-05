@@ -183,7 +183,8 @@ export const TABS_CADASTROS: RouteTab[] = abasEmOrdemAZ([
   // partida: para cada pessoa a aba leva à primeira sub-aba que ela vê (allowedTabs).
   { to: '/cadastros', label: 'Cadastros', abas: TABS_CADASTROS_GRUPO },
   { to: '/store-info', label: 'Contas', resource: 'lojas_info' },
-  { to: '/admin/segments', label: 'Segmentos', resource: 'segmentos' },
+  // M-496 (05/12/2026): a aba Segmentos saiu; o endereço antigo leva a Categoria de venda
+  // (middleware/admin-segments.global.ts).
   // Padrões de e-mail por marca e canal (logo, assinatura, prévia, teste).
   { to: '/email-padroes', label: 'E-mails', resource: 'email_padroes' },
   // Biblioteca de legendas do robô de postagem (Eduardo, 16/09/2026): cadastro

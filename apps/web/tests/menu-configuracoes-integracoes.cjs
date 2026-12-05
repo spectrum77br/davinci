@@ -47,11 +47,12 @@ const rotulos = (tabs) => tabs.map((t) => t.label)
   // pt-BR: "E-mails" antes de "Empresas"; "Integrações" entre "Imobilizado" e "Legendas").
   // M-148: Marcas, Redes Sociais, Produtos e Centro de custo saíram da primeira fileira (foram
   // para o grupo Cadastros; tests/cadastros-grupo-sfc.cjs trava a segunda fileira).
-  // M-350 (03/12/2026): "Envios Threema" virou "Threema" e foi para o fim, depois de Segmentos.
+  // M-350 (03/12/2026): "Envios Threema" virou "Threema" e foi para o fim.
   // M-443 (04/12/2026): "Banco", só de administrador, em 1º.
+  // M-496 (05/12/2026): a aba Segmentos saiu.
   assert.deepEqual(rotulos(nav.TABS_CADASTROS), [
     'Banco', 'Cadastros', 'Contabilidade', 'Contas', 'E-mails', 'Empresas', 'Imobilizado',
-    'Integrações', 'Legendas', 'Segmentos', 'Threema',
+    'Integrações', 'Legendas', 'Threema',
   ], 'Cadastros em ordem alfabética')
   const aba = (label) => nav.TABS_CADASTROS.find((t) => t.label === label)
   const [envios, integracoes, cadastrosAba] = ['Threema', 'Integrações', 'Cadastros'].map(aba)
@@ -64,7 +65,8 @@ const rotulos = (tabs) => tabs.map((t) => t.label)
   assert.deepEqual(aba('Banco'), { to: '/bancos', label: 'Banco', adminOnly: true })
   // Quem vê só parte das abas: as dele, em A–Z entre si.
   const parcial = P({ role: 'user', permissions: { segmentos: v, empresa: v, cadastro: v, email_padroes: v } })
-  assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_CADASTROS, parcial)), ['Cadastros', 'E-mails', 'Empresas', 'Imobilizado', 'Segmentos'])
+  // M-496: a permissão `segmentos` continua, mas não abre aba nenhuma.
+  assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_CADASTROS, parcial)), ['Cadastros', 'E-mails', 'Empresas', 'Imobilizado'])
   // M-148: a aba Cadastros leva à primeira sub-aba que a pessoa vê (admin: Categoria de venda).
   assert.deepEqual(tos(nav.allowedTabs(nav.TABS_CADASTROS, ADMIN)).slice(0, 3), ['/bancos', '/cadastros/categoria-venda', '/emissao-servico'])
   assert.equal(nav.destinoDoGrupo(nav.TABS_CADASTROS, ADMIN), '/cadastros/categoria-venda', 'admin: começa em Cadastros')
@@ -82,8 +84,8 @@ const rotulos = (tabs) => tabs.map((t) => t.label)
   for (const u of [ADMIN, ADMIN_SEM_HISTORICO]) {
     assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_CADASTROS, u)), [
       'Banco', 'Cadastros', 'Contabilidade', 'Contas', 'E-mails', 'Empresas', 'Imobilizado',
-      'Integrações', 'Legendas', 'Segmentos', 'Threema',
-    ], 'admin: Threema no fim, depois de Segmentos')
+      'Integrações', 'Legendas', 'Threema',
+    ], 'admin: Threema no fim')
   }
   assert.deepEqual(rotulos(nav.TABS_CONFIGURACOES), ['Configurações', 'Usuários', 'Faturas'])
   const [cfg, usu, fat] = nav.TABS_CONFIGURACOES

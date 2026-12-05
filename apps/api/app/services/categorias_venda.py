@@ -552,7 +552,7 @@ async def bloqueio_exclusao(
     if uso.subsegmentos:
         return uso, Bloqueio(
             "categoria_venda_com_subsegmentos",
-            f"“{seg.name}” ({raiz.name}) tem subsegmentos em Cadastros › Segmentos; tire-os antes.",
+            f"“{seg.name}” ({raiz.name}) tem subsegmentos; tire-os antes.",
             0,
             0,
         )
@@ -560,7 +560,7 @@ async def bloqueio_exclusao(
     if depois and not pela_lixeira:
         return uso, Bloqueio(
             "categoria_venda_do_meio",
-            f"Pela aba Segmentos só dá para excluir a última categoria de venda de {raiz.name} "
+            f"Só dá para excluir a última categoria de venda de {raiz.name} "
             f"(“{depois[-1].name}”). Para excluir “{seg.name}”, use a lixeira de Cadastros › "
             "Produtos: lá as colunas seguintes da aba Contas andam uma posição, levando a margem "
             "e o frete de cada conta.",

@@ -3021,7 +3021,7 @@ onUnmounted(() => {
                       {{ opt.label }}
                     </button>
                     <p v-if="segmentOptions.length === 0" class="text-xs text-muted-foreground italic px-2 py-1">
-                      Nenhum segmento. Cadastre em Admin → Segmentos.
+                      Nenhum segmento. Cadastre em Cadastros › Cadastros › Categoria de venda.
                     </p>
                   </div>
                   <div class="flex justify-end pt-1 border-t mt-1">
@@ -4454,7 +4454,7 @@ onUnmounted(() => {
             <option v-for="s in segmentOptions" :key="s.id" :value="s.id">{{ s.label }}</option>
           </select>
           <p v-if="segmentOptions.length === 0" class="text-xs text-muted-foreground italic">
-            Nenhum segmento cadastrado. Vá em Admin → Segmentos.
+            Nenhum segmento cadastrado. Vá em Cadastros › Cadastros › Categoria de venda.
           </p>
           <div class="flex gap-2 justify-end pt-2">
             <Button variant="outline" @click="showBulkSegment = false">Cancelar</Button>

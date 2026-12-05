@@ -85,6 +85,7 @@ PAGINAS: dict[str, str] = {
     "/cadastros/redes-sociais": "Cadastros › Redes sociais",
     "/cadastros/tag-envio": "Cadastros › Tag de envio",
     "/store-info": "Cadastros › Contas",
+    # A aba Segmentos saiu em 05/12/2026 (M-496); fica para os registros antigos.
     "/admin/segments": "Cadastros › Segmentos",
     "/marcas": "Cadastros › Marcas",
     "/emissao-servico": "Cadastros › Contabilidade",

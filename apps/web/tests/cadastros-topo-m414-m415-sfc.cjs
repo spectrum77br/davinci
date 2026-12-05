@@ -1,7 +1,8 @@
 // Run from apps/web: node tests/cadastros-topo-m414-m415-sfc.cjs
 // M-414 (Marcas e Redes sociais) e M-415 (Contas, E-mails, Imobilizado, Legendas e Segmentos), Harry
-// 03/12/2026: as sete telas no topo de Cadastros. Cada página montada DE VERDADE (setup + HTML de SSR)
-// com o CadastrosTopo, o RouteTabs e o CadastrosSubAbas de verdade e a API falsa. Trava:
+// 03/12/2026: as sete telas no topo de Cadastros (seis desde a M-496, que tirou a aba Segmentos).
+// Cada página montada DE VERDADE (setup + HTML de SSR) com o CadastrosTopo, o RouteTabs e o
+// CadastrosSubAbas de verdade e a API falsa. Trava:
 //  - "Cadastros" uma vez só e primeiro; sem PageHeader, sem o título e a frase da tela, sem
 //    "recarregar"; as fileiras (duas em Marcas e Redes sociais, uma nas outras) com a aba da vez;
 //  - a barra numa linha, da esquerda, na ordem do pedido: busca de 384 × 28px com lupa, menus e botões
@@ -48,7 +49,6 @@ function respostas(url, q, legendas) {
     '/api/imobilizado': () => ({ itens: [item(1, { id: 'u1', nome: 'Ana' })], quantidade: 1, soma: '10.00' }),
     '/api/imobilizado/responsaveis': () => [{ id: 'u1', nome: 'Ana', ativo: true }],
     '/api/marketing/legendas': () => legendas,
-    '/api/segments/tree': () => [{ id: 's1', name: 'celular', parent_id: null, active: true, min_margin: '0.1', special_dates: [], children: [] }],
   }[url]
   return m ? structuredClone(m()) : []
 }
@@ -61,7 +61,6 @@ const PAGINAS = {
   emails: ['pages/email-padroes.vue', '/email-padroes'],
   imobilizado: ['pages/imobilizado.vue', '/imobilizado'],
   legendas: ['pages/legendas.vue', '/legendas'],
-  segmentos: ['pages/admin/segments.vue', '/admin/segments'],
 }
 const ADMIN = { id: 'a', role: 'admin', status: 'active', permissions: {} }
 const pessoa = (permissions) => ({ id: 'u', role: 'user', status: 'active', permissions })
@@ -148,14 +147,13 @@ const PEDIDO = {
   emails: [['atualizar'], 0, 'email_padroes', 1, /E-mails das marcas|Os endereços do Tuta/],
   imobilizado: [['busca', 'responsavel', 'status', 'atualizar', 'novo-item'], null, null, 1, /Bens da empresa|Meus itens|sob a sua responsabilidade/],
   legendas: [['marca', 'atualizar', 'nova-variacao'], 1, 'marketing_criativos', 1, /Biblioteca de legendas|variaç(ão|ões)\(/],
-  segmentos: [['atualizar', 'novo-segmento'], 1, 'segmentos', 1, null], // só tinha o título
 }
 const NOVO = /^(nova|novo)-/
 // O texto da busca, como no pedido.
 const DICA = { marcas: 'buscar marca, domínio', redes: 'buscar marca, @conta, e-mail ou fone...', contas: 'buscar conta, CPF, e-mail, CNPJ...', imobilizado: 'Buscar por número ou descrição' }
 
 ;(async () => {
-  // ─────────────── 1) as sete telas: o topo, as fileiras e a barra, para o administrador e para quem só vê
+  // ─────────────── 1) as seis telas: o topo, as fileiras e a barra, para o administrador e para quem só vê
   for (const [qual, [barra, tira, recurso, fileiras, saiu]] of Object.entries(PEDIDO)) {
     const [rel, rota] = PAGINAS[qual]
     const p = await tela(qual)

@@ -127,7 +127,6 @@ function resto() {
     'pages/nf-cadastros.vue': 3,
     'pages/nf-faturamento.vue': 2,
     'components/JuridicoPainel.vue': 1,
-    'pages/admin/segments.vue': 1,
     'pages/envios-threema.vue': 1,
     'pages/sincronizacoes.vue': 1,
     'pages/alertas.vue': 1,
@@ -201,7 +200,6 @@ function resto() {
     ['pages/store-info.vue', /<th v-for="c in colunasVisiveis" :key="c\.chave" class="px-2 py-2" :class="c\.th" :title="c\.dica">\{\{ c\.rotulo \}\}<\/th>/],
     ['pages/companies/index.vue', /<th class="px-3 py-2 text-left">obs<\/th>/],
     ['pages/redes-sociais.vue', /v-for="col in MARCA_TEXT_COLS"\s+:key="col\.key"\s+class="px-2 py-2 text-left"/],
-    ['pages/admin/segments.vue', /class="px-3 py-2 w-64 text-left"\s+title="Vai na nota/],
     ['pages/sincronizacoes.vue', /<th class="px-3 py-2\.5 text-left">Erro<\/th>/],
   ]) assert.match(tpl(rel), re, `${rel}: cabeçalho do texto comprido à esquerda`)
   assert.match(ler('pages/store-info.vue'), /rotulo: 'End\. Envio', th: 'w-32 text-left' \},\s*\{ chave: 'return_address', rotulo: 'End\. Devolução', th: 'w-32 text-left whitespace-nowrap' \},\s*\{ chave: 'flex_tag', rotulo: 'Flex', th: 'min-w-\[70px\] text-center' \},\s*\{ chave: 'observation', rotulo: 'Obs', th: 'min-w-\[160px\] text-left' \}/)
@@ -221,13 +219,6 @@ function resto() {
     assert.match(s, /:class="\{ 'border-primary bg-primary text-primary-foreground hover:bg-primary\/90 hover:text-primary-foreground': filtroLigado \}"/, `${rel}: filtro ligado cheio`)
     assert.doesNotMatch(s, /border-blue-400|rgb\(36,99,235\)/, `${rel}: sem os azuis fixos`)
     assert.equal((s.match(/class="text-primary hover:underline"/g) || []).length, 2, `${rel}: Marcar todas · Limpar na cor do tema`)
-  }
-  {
-    const seg = ler('components/SegmentRow.vue')
-    assert.match(seg, /class="p-1 text-primary hover:bg-primary\/10 rounded"/, 'ícone + na cor do tema')
-    assert.doesNotMatch(seg, /border border-border|text-blue-600|hover:bg-accent\/30|hover:bg-amber-50/)
-    assert.match(seg, /<tr v-if="addingUnder === node\.id" class="bg-blue-50\/40 dark:bg-blue-900\/10">/, 'a linha nova fica')
-    assert.match(seg, /'ring-2 ring-blue-500 ring-inset bg-background': isEditing\(node\.id, 'name'\)/, 'o contorno azul de edição fica')
   }
   {
     const jp = tpl('components/JuridicoPainel.vue')

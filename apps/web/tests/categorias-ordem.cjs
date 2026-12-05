@@ -16,7 +16,7 @@
 //    Marketing › Conferência (colunas),
 //    Importação, Produtos, Garantias, Faturamento (chips da coluna Tipo e as
 //    Pendências, M-22),
-//    Lojas (tipos e faturador por tipo), Cadastros › Segmentos;
+//    Lojas (tipos e faturador por tipo);
 //  - varredura: qualquer lista do código com Celular e outra categoria fora
 //    da ordem quebra este teste (para não voltar a divergir). As listas de
 //    TAGS de estoque (CI, PI, …, Mala, Eletro, Insumos) não têm Celular e não
@@ -131,9 +131,6 @@ for (const [rel, ancora, esperado] of [
   // entra no lugar dele); para Celular, Eletro e Mala dá a mesma ordem da lista única.
   const pricing = ler('pages/pricing/[tab].vue')
   assert.match(pricing, /\.sort\(\(a, b\) => a\.name\.localeCompare\(b\.name, 'pt-BR'\)\)/)
-  const seg = ler('pages/admin/segments.vue')
-  assert.match(seg, /tree\.value = ordenarCategorias\(await api<TreeNode\[\]>\('\/api\/segments\/tree'\), \(n\) => n\.slug\)/,
-    'Cadastros › Segmentos: as raízes em ordem alfabética')
   const lojas = ler('pages/store-info.vue')
   assert.match(lojas, /const DEPT_ORDER = \[\.\.\.ORDEM_CATEGORIAS, 'catalogo', 'shein'\]/, 'Lojas: faturador por tipo')
   assert.match(lojas, /v-for="d in tiposEmOrdem\(row\)"/, 'Lojas: os tipos do cartão')
