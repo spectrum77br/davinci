@@ -72,8 +72,9 @@ Cobrança "nenhuma" e Informativo (M-504, 05/12/2026, migration 0574):
   Threema, envio que falhou) vai só ao sino dos administradores, uma vez por horário, com o
   motivo e a palavra "informativo".
 - Não repete (`informativo_repete_a_cobranca`): quem já recebe a cobrança com as mesmas contas
-  não recebe o informativo — Equipes nos dois, ou o mesmo usuário nos dois. Cobrança por Equipes
-  e informativo a um usuário: ele recebe o informativo com todas as contas.
+  não recebe o informativo — Equipes nos dois, ou o mesmo usuário nos dois (usuário vazio nos
+  dois, por pessoas apagadas, não conta: o informativo vai ao sino). Cobrança por Equipes e
+  informativo a um usuário: ele recebe o informativo com todas as contas.
 """
 
 from __future__ import annotations
@@ -778,12 +779,17 @@ def informativo_repete_a_cobranca(tarefa: Any) -> bool:
     """M-504, "não repetir": quem já recebe a cobrança com as mesmas contas não recebe o
     informativo — Equipes nos dois (cada equipe já recebe a cobrança com as contas dela), ou o
     mesmo usuário nos dois (já recebe a cobrança com todas). Cobrança por Equipes e informativo
-    a um usuário: ele recebe o informativo com todas as contas (aqui é False)."""
+    a um usuário: ele recebe o informativo com todas as contas (aqui é False).
+
+    Usuário vazio nos dois (as duas pessoas apagadas: a FK põe NULL) NÃO é o mesmo usuário
+    (M-504, revisão de 05/12/2026): o informativo segue para `informar`, que leva "sem usuário
+    do informativo" ao sino, como o item 4 do pedido manda."""
     if tarefa.informativo_tipo == INFORMATIVO_EQUIPE:
         return tarefa.cobranca_tipo == COBRANCA_EQUIPE
     if tarefa.informativo_tipo == INFORMATIVO_USUARIO:
         return (
             tarefa.cobranca_tipo == COBRANCA_USUARIO
+            and tarefa.informativo_usuario_id is not None
             and tarefa.informativo_usuario_id == tarefa.cobranca_usuario_id
         )
     return False

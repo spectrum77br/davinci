@@ -346,6 +346,55 @@ async def test_m504_i_quem_ja_e_cobrado_com_as_mesmas_contas_nao_recebe_o_inform
 
 
 @pytest.mark.asyncio
+async def test_m504_cobrado_e_informado_apagados_o_informativo_vai_ao_sino(db: AsyncSession, c):
+    """Revisão de 05/12/2026: cobrança a um usuário e informativo a OUTRO; os dois apagados (a FK
+    põe NULL nas duas colunas). Vazio nos dois não é "o mesmo usuário": além do sino da cobrança
+    ("sem usuário da cobrança"), o do informativo acende com "sem usuário do informativo" (item
+    4 do pedido). Antes, None == None pulava o informativo calado."""
+    cobrado = _pessoa("cobrado", threema="COBRAD01", comercial=1)
+    informado = _pessoa("informado", threema="INFORM01", comercial=1)
+    db.add_all([cobrado, informado])
+    await db.commit()
+    t = await _tarefa_info(
+        db,
+        c,
+        contas=("kia",),
+        tipo="usuario",
+        usuario=cobrado,
+        informativo="usuario",
+        informado=informado,
+    )
+    await db.execute(
+        text("DELETE FROM users WHERE id IN (:a, :b)"), {"a": cobrado.id, "b": informado.id}
+    )
+    await db.commit()
+    lida = (
+        await db.execute(
+            select(PricingTarefa.cobranca_usuario_id, PricingTarefa.informativo_usuario_id).where(
+                PricingTarefa.id == t.id
+            )
+        )
+    ).one()
+    assert tuple(lida) == (None, None)
+
+    out = await disparo.disparar(sp(1, 9, 1))
+    assert out["informativos"] == 1
+    assert _Threema.envios == []
+    sinos = await _alertas(db, AlertType.GENERIC)
+    assert sorted(a.dedupe_key.split(":", 1)[0] for a in sinos) == [
+        "precos_tarefa_informativo",
+        "precos_tarefa_ninguem",
+    ]
+    (sino,) = _sinos_do_informativo(sinos)
+    assert sino.message == (
+        f"Informativo não enviado: sem usuário do informativo\n{INFO}\nTarefa: {TAREFA}"
+        "\n\nEquipe 1 · Amazon: kia"
+    )
+    # A cobrança segue como hoje: "Não cobrada: sem usuário da cobrança" no Resumo.
+    assert (await _linhas(db))["kia"].resumo == "Não cobrada: sem usuário da cobrança"
+
+
+@pytest.mark.asyncio
 async def test_m504_j_tarefa_com_dois_centros_informa_as_contas_dos_dois(db: AsyncSession, ce):
     """(j) Celular e Eletro (M-501): o informativo leva as contas dos dois, com o centro na
     linha — ao usuário (todas) e por equipe (as de cada uma)."""
@@ -424,6 +473,8 @@ def test_m504_nao_repetir_so_nos_dois_casos_do_pedido():
     assert repete(t("equipe", None, "equipe", None))
     assert repete(t("usuario", a, "usuario", a))
     assert not repete(t("usuario", a, "usuario", b))
+    # Revisão de 05/12/2026: usuário vazio nos dois (pessoas apagadas) não é "o mesmo".
+    assert not repete(t("usuario", None, "usuario", None))
     assert not repete(t("equipe", None, "usuario", a))
     assert not repete(t("usuario", a, "equipe", None))
     for cob in ("plataforma", "nenhuma"):
