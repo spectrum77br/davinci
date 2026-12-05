@@ -58,6 +58,22 @@ o dos administradores. "Escreva a melhoria", com plataforma, conta e tarefa (num
 `tarefa_numa_linha`), e o link do
 Resumo no centro da linha — desde a M-501, o centro da CONTA. Sai do sino quando a melhoria é
 escrita (rota do Resumo).
+
+Cobrança "nenhuma" e Informativo (M-504, 05/12/2026, migration 0574):
+- Cobrança "nenhuma": só o último disparo é gravado — nenhuma mensagem, nada no Resumo nem no
+  sino, nem com o envio desligado.
+- Informativo (`informar`): no horário da tarefa, seja qual for a cobrança, um aviso pelo Threema
+  SEM cobrança. "equipe": uma mensagem por equipe das contas, como a cobrança por equipe;
+  "usuario": uma só, para ele, com todas as contas. Texto = o da cobrança (com o centro quando a
+  tarefa tem mais de um, M-501), com a linha "Informativo, sem cobrança" antes de "Tarefa: …".
+  Sai uma vez por horário (a mesma reserva da cobrança), pelo mesmo liga/desliga
+  (`K.TABELA_PRECOS_TAREFA`; desligado, não sai). Não grava linha no Resumo (o Resumo mede só a
+  cobrança). A falha (usuário inativo, sem Threema ou apagado, conta sem equipe, equipe sem
+  Threema, envio que falhou) vai só ao sino dos administradores, uma vez por horário, com o
+  motivo e a palavra "informativo".
+- Não repete (`informativo_repete_a_cobranca`): quem já recebe a cobrança com as mesmas contas
+  não recebe o informativo — Equipes nos dois, ou o mesmo usuário nos dois. Cobrança por Equipes
+  e informativo a um usuário: ele recebe o informativo com todas as contas.
 """
 
 from __future__ import annotations
@@ -85,7 +101,16 @@ from app.models import (
     UserStatus,
 )
 from app.models.alert import ESCOPO_ADM, ESCOPO_PESSOAL
-from app.models.pricing_tarefa import COBRANCA_PLATAFORMA, COBRANCA_USUARIO, VEZES_POR_DIA
+from app.models.pricing_tarefa import (
+    COBRANCA_EQUIPE,
+    COBRANCA_NENHUMA,
+    COBRANCA_PLATAFORMA,
+    COBRANCA_USUARIO,
+    INFORMATIVO_EQUIPE,
+    INFORMATIVO_NENHUM,
+    INFORMATIVO_USUARIO,
+    VEZES_POR_DIA,
+)
 from app.services import threema, threema_envios
 from app.services.alerts import emit_alert
 from app.services.precos_tarefas import (
@@ -115,6 +140,9 @@ MOTIVO_FALHOU = "o envio pelo Threema falhou"
 MOTIVO_SEM_EQUIPE = "conta sem equipe"
 MOTIVO_SEM_USUARIO = "sem usuário da cobrança"
 MOTIVO_DESLIGADO = "envio desligado em Cadastros › Threema"
+# O Informativo (M-504): a linha antes de "Tarefa: …" e o motivo do usuário apagado.
+LINHA_INFORMATIVO = "Informativo, sem cobrança"
+MOTIVO_SEM_USUARIO_INFORMATIVO = "sem usuário do informativo"
 
 
 # ------------------------------------------------------------------ horários (M-220 item 1)
@@ -190,7 +218,8 @@ def horario_a_disparar(tarefa: Any, agora: datetime) -> datetime | None:
 class TarefaDoDisparo:
     """A tarefa como estava na hora do disparo, fora da sessão que a reservou (o envio e a
     gravação correm depois do commit da reserva). `segment_ids` (M-501): os centros da
-    tarefa, A–Z pelo nome; vazio = só o `segment_id` (`centros`)."""
+    tarefa, A–Z pelo nome; vazio = só o `segment_id` (`centros`). M-504: o Informativo
+    (`informativo_tipo` e o usuário)."""
 
     id: UUID
     segment_id: UUID
@@ -200,6 +229,8 @@ class TarefaDoDisparo:
     cobranca_tipo: str
     cobranca_usuario_id: UUID | None
     segment_ids: tuple[UUID, ...] = ()
+    informativo_tipo: str = INFORMATIVO_NENHUM
+    informativo_usuario_id: UUID | None = None
 
     @property
     def centros(self) -> tuple[UUID, ...]:
@@ -216,6 +247,8 @@ class TarefaDoDisparo:
             cobranca_tipo=t.cobranca_tipo,
             cobranca_usuario_id=t.cobranca_usuario_id,
             segment_ids=tuple(centros),
+            informativo_tipo=t.informativo_tipo or INFORMATIVO_NENHUM,
+            informativo_usuario_id=t.informativo_usuario_id,
         )
 
 
@@ -256,7 +289,10 @@ async def _reservar(agora: datetime) -> list[tuple[TarefaDoDisparo, datetime]]:
 
 
 async def disparar(agora: datetime | None = None) -> dict[str, int]:
-    """Uma passada do worker (a cada 5 min). Devolve os contadores para o log."""
+    """Uma passada do worker (a cada 5 min). Devolve os contadores para o log.
+
+    M-504: depois da cobrança (seja qual for, mesmo a que quebrou), o Informativo da tarefa
+    (`informar`), à parte: o Informativo que quebra também não derruba as outras."""
     agora = agora or datetime.now(UTC)
     reservadas = await _reservar(agora)
     out = {
@@ -264,22 +300,35 @@ async def disparar(agora: datetime | None = None) -> dict[str, int]:
         "plataforma": 0,
         "cobradas": 0,
         "desligadas": 0,
+        "informativos": 0,
         "falhas": 0,
     }
     ligado: bool | None = None
+
+    async def envio_ligado() -> bool:
+        # O Ligado de Cadastros › Envios Threema, lido uma vez por passada.
+        nonlocal ligado
+        if ligado is None:
+            ligado = await threema_envios.ativo(K.TABELA_PRECOS_TAREFA)
+        return ligado
+
     for tarefa, alvo in reservadas:
         try:
-            if tarefa.cobranca_tipo == COBRANCA_PLATAFORMA:
+            if tarefa.cobranca_tipo == COBRANCA_NENHUMA:
+                # M-504: ninguém cobra — nenhuma mensagem, nada no Resumo nem no sino (nem
+                # com o envio desligado). O informativo, se houver, sai abaixo.
+                logger.info(
+                    "precos_tarefa_sem_cobranca", tarefa=str(tarefa.id), horario=alvo.isoformat()
+                )
+            elif tarefa.cobranca_tipo == COBRANCA_PLATAFORMA:
                 # Direto na plataforma: sem mensagem e sem linha no Resumo (cada tarefa
-                # automática é um robô próprio, que grava em `gravar_resultados`).
+                # automática é um robô próprio, que grava em `gravar_resultados`). Não pula o
+                # informativo (M-504).
                 out["plataforma"] += 1
                 logger.info(
                     "precos_tarefa_plataforma", tarefa=str(tarefa.id), horario=alvo.isoformat()
                 )
-                continue
-            if ligado is None:
-                ligado = await threema_envios.ativo(K.TABELA_PRECOS_TAREFA)
-            if not ligado:
+            elif not await envio_ligado():
                 out["desligadas"] += 1
                 logger.info(
                     "precos_tarefa_threema_desligado",
@@ -287,12 +336,29 @@ async def disparar(agora: datetime | None = None) -> dict[str, int]:
                     horario=alvo.isoformat(),
                 )
                 await cobrar(tarefa, alvo=alvo, executada_em=agora, desligado=True)
-                continue
-            await cobrar(tarefa, alvo=alvo, executada_em=agora)
-            out["cobradas"] += 1
+            else:
+                await cobrar(tarefa, alvo=alvo, executada_em=agora)
+                out["cobradas"] += 1
         except Exception:  # noqa: BLE001 — uma tarefa não derruba as outras
             out["falhas"] += 1
             logger.exception("precos_tarefa_disparo_falhou", tarefa=str(tarefa.id))
+
+        if tarefa.informativo_tipo == INFORMATIVO_NENHUM or informativo_repete_a_cobranca(tarefa):
+            continue
+        try:
+            if not await envio_ligado():
+                # Desligado = não sai (sem Resumo e sem sino).
+                logger.info(
+                    "precos_tarefa_informativo_desligado",
+                    tarefa=str(tarefa.id),
+                    horario=alvo.isoformat(),
+                )
+                continue
+            await informar(tarefa, alvo=alvo)
+            out["informativos"] += 1
+        except Exception:  # noqa: BLE001 — uma tarefa não derruba as outras
+            out["falhas"] += 1
+            logger.exception("precos_tarefa_informativo_falhou", tarefa=str(tarefa.id))
     return out
 
 
@@ -413,6 +479,20 @@ def texto_da_cobranca(
     return "\n".join([f"Tarefa: {itens[0]}", *itens[1:], *([""] if linhas else []), *linhas])
 
 
+def texto_do_informativo(
+    tarefa: str,
+    contas: Sequence[ContaDaTarefa],
+    *,
+    equipe: Any = _TODAS,
+    com_centro: bool = False,
+) -> str:
+    """M-504: a mensagem do Informativo — a da cobrança (`texto_da_cobranca`, letra por letra,
+    com o centro quando a tarefa tem mais de um), com a linha "Informativo, sem cobrança" antes
+    de "Tarefa: …"."""
+    cobranca = texto_da_cobranca(tarefa, contas, equipe=equipe, com_centro=com_centro)
+    return f"{LINHA_INFORMATIVO}\n{cobranca}"
+
+
 @dataclass
 class _Parte:
     """Uma mensagem da cobrança: a de uma equipe, a das contas sem Equipe (vai ao sino dos
@@ -459,21 +539,28 @@ def _com_centro(tarefa: Any) -> bool:
     return len(getattr(tarefa, "centros", ()) or ()) > 1
 
 
-def _partes_da_cobranca(
+def _partes(
     tarefa: TarefaDoDisparo,
     contas: Sequence[ContaDaTarefa],
     com_threema: Sequence[User],
-    cobrado: User | None,
+    escolhido: User | None,
+    *,
+    por_usuario: bool,
+    texto: Any = texto_da_cobranca,
+    motivo_sem_usuario: str = MOTIVO_SEM_USUARIO,
 ) -> list[_Parte]:
+    """As mensagens de um disparo: uma só para o `escolhido` (`por_usuario`) ou uma por equipe
+    das contas (mais a das contas sem Equipe, que vai ao sino). `texto`: `texto_da_cobranca`
+    ou, no Informativo (M-504), `texto_do_informativo`."""
     com_centro = _com_centro(tarefa)
-    if tarefa.cobranca_tipo == COBRANCA_USUARIO:
-        texto = texto_da_cobranca(tarefa.tarefa, contas, com_centro=com_centro)
-        if cobrado is None:
-            return [_Parte("usuario", list(contas), texto, [], motivo=MOTIVO_SEM_USUARIO)]
-        if cobrado.id not in {u.id for u in com_threema}:
-            motivo = _motivo_do_usuario(cobrado)
-            return [_Parte("usuario", list(contas), texto, [], motivo=motivo)]
-        return [_Parte("usuario", list(contas), texto, [cobrado])]
+    if por_usuario:
+        mensagem = texto(tarefa.tarefa, contas, com_centro=com_centro)
+        if escolhido is None:
+            return [_Parte("usuario", list(contas), mensagem, [], motivo=motivo_sem_usuario)]
+        if escolhido.id not in {u.id for u in com_threema}:
+            motivo = _motivo_do_usuario(escolhido)
+            return [_Parte("usuario", list(contas), mensagem, [], motivo=motivo)]
+        return [_Parte("usuario", list(contas), mensagem, [escolhido])]
 
     por_equipe = usuarios_por_equipe(com_threema)
     partes: list[_Parte] = []
@@ -484,7 +571,7 @@ def _partes_da_cobranca(
             _Parte(
                 str(n),
                 dela,
-                texto_da_cobranca(tarefa.tarefa, dela, equipe=n, com_centro=com_centro),
+                texto(tarefa.tarefa, dela, equipe=n, com_centro=com_centro),
                 list(para),
                 equipe=n,
                 motivo=None if para else f"ninguém da equipe {n} tem Threema",
@@ -496,7 +583,7 @@ def _partes_da_cobranca(
             _Parte(
                 "sem_equipe",
                 sem_equipe,
-                texto_da_cobranca(tarefa.tarefa, sem_equipe, com_centro=com_centro),
+                texto(tarefa.tarefa, sem_equipe, com_centro=com_centro),
                 [],
                 motivo=MOTIVO_SEM_EQUIPE,
             )
@@ -504,7 +591,40 @@ def _partes_da_cobranca(
     return partes
 
 
-async def _mandar(parte: _Parte) -> None:
+def _partes_da_cobranca(
+    tarefa: TarefaDoDisparo,
+    contas: Sequence[ContaDaTarefa],
+    com_threema: Sequence[User],
+    cobrado: User | None,
+) -> list[_Parte]:
+    return _partes(
+        tarefa,
+        contas,
+        com_threema,
+        cobrado,
+        por_usuario=tarefa.cobranca_tipo == COBRANCA_USUARIO,
+    )
+
+
+def _partes_do_informativo(
+    tarefa: TarefaDoDisparo,
+    contas: Sequence[ContaDaTarefa],
+    com_threema: Sequence[User],
+    informado: User | None,
+) -> list[_Parte]:
+    """M-504: as mensagens do Informativo, com as mesmas regras da cobrança."""
+    return _partes(
+        tarefa,
+        contas,
+        com_threema,
+        informado,
+        por_usuario=tarefa.informativo_tipo == INFORMATIVO_USUARIO,
+        texto=texto_do_informativo,
+        motivo_sem_usuario=MOTIVO_SEM_USUARIO_INFORMATIVO,
+    )
+
+
+async def _mandar(parte: _Parte, *, evento: str = "precos_tarefa_cobranca") -> None:
     """Manda a mensagem da parte a quem recebe, um destinatário por vez (o erro de um não
     impede os outros), e anota quem recebeu. Nunca com a lista vazia."""
     nome_por_id: dict[str, str] = {}
@@ -533,7 +653,7 @@ async def _mandar(parte: _Parte) -> None:
     if not parte.recebeu:
         parte.motivo = MOTIVO_FALHOU
     logger.info(
-        "precos_tarefa_cobranca",
+        evento,
         equipe=parte.equipe,
         recebeu=len(parte.recebeu),
         falhou=len(parte.falhou),
@@ -649,6 +769,107 @@ async def cobrar(
         resultados=[_resultado_da_conta(c, partes) for c in contas],
         slugs=slugs,
     )
+
+
+# ------------------------------------------------------------------ o Informativo (M-504)
+
+
+def informativo_repete_a_cobranca(tarefa: Any) -> bool:
+    """M-504, "não repetir": quem já recebe a cobrança com as mesmas contas não recebe o
+    informativo — Equipes nos dois (cada equipe já recebe a cobrança com as contas dela), ou o
+    mesmo usuário nos dois (já recebe a cobrança com todas). Cobrança por Equipes e informativo
+    a um usuário: ele recebe o informativo com todas as contas (aqui é False)."""
+    if tarefa.informativo_tipo == INFORMATIVO_EQUIPE:
+        return tarefa.cobranca_tipo == COBRANCA_EQUIPE
+    if tarefa.informativo_tipo == INFORMATIVO_USUARIO:
+        return (
+            tarefa.cobranca_tipo == COBRANCA_USUARIO
+            and tarefa.informativo_usuario_id == tarefa.cobranca_usuario_id
+        )
+    return False
+
+
+def _falha_do_informativo(parte: _Parte) -> str | None:
+    """Por que a parte do Informativo não chegou a todos (None = chegou): o motivo de ninguém
+    receber (como na cobrança) ou quem não recebeu."""
+    if parte.para and parte.recebeu and not parte.falhou:
+        return None
+    if parte.falhou:
+        motivo = f"{MOTIVO_FALHOU} para {', '.join(parte.falhou)}"
+    else:
+        motivo = parte.motivo or MOTIVO_FALHOU
+    return f"{motivo} ({parte.detalhe})" if parte.detalhe else motivo
+
+
+async def _avisar_falha_do_informativo(
+    tarefa: TarefaDoDisparo,
+    partes: Sequence[_Parte],
+    alvo: datetime,
+    slugs: Mapping[UUID | None, str | None],
+) -> None:
+    """A falha do Informativo vai só ao sino dos administradores (sem Resumo, sem o aviso
+    "Escreva a melhoria"), uma vez por tarefa, parte e HORÁRIO, com o motivo e a palavra
+    "informativo" (no título e na mensagem). Melhor esforço: o sino nunca derruba o disparo.
+    O link do Resumo vai no centro das contas da parte (`_centro_da_parte`, M-501)."""
+    nome = CATALOGO[K.TABELA_PRECOS_TAREFA].nome
+    horario = alvo.astimezone(SP_TZ).strftime("%Y%m%d%H%M")
+    for p in partes:
+        motivo = _falha_do_informativo(p)
+        if motivo is None:
+            continue
+        departamento = slugs.get(_centro_da_parte(p, tarefa))
+        try:
+            async with _db.session_scope() as s:
+                await emit_alert(
+                    s,
+                    type=AlertType.GENERIC,
+                    severity=AlertSeverity.ERROR,
+                    title=f"Threema: informativo de '{nome}' não chegou",
+                    message=f"Informativo não enviado: {motivo}\n{p.texto}",
+                    payload={
+                        "chave": K.TABELA_PRECOS_TAREFA,
+                        "tarefa_id": str(tarefa.id),
+                        "informativo": True,
+                        "link": link_do_resumo(departamento),
+                    },
+                    dedupe_key=f"precos_tarefa_informativo:{tarefa.id}:{horario}:{p.chave}",
+                    escopo=ESCOPO_ADM,
+                )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "precos_tarefa_sino_informativo_falhou",
+                tarefa=str(tarefa.id),
+                erro=type(exc).__name__,
+            )
+
+
+async def informar(tarefa: TarefaDoDisparo, *, alvo: datetime) -> list[_Parte]:
+    """O Informativo de um horário (M-504): manda as mensagens ("equipe": uma por equipe das
+    contas; "usuario": uma só, com todas) e leva ao sino dos administradores o que não chegou.
+    Não grava linha no Resumo. Tarefa sem nenhuma conta que ainda valha: nada a informar. Quem
+    chama já conferiu o liga/desliga e o "não repetir" (`informativo_repete_a_cobranca`).
+    Devolve as partes (para o log e os testes)."""
+    async with _db.session_scope() as s:
+        contas = contas_da_tarefa(tarefa, await contas_dos_centros(s, tarefa.centros))
+        com_threema = await usuarios_com_threema(s)
+        informado = None
+        if (
+            tarefa.informativo_tipo == INFORMATIVO_USUARIO
+            and tarefa.informativo_usuario_id is not None
+        ):
+            informado = await s.get(User, tarefa.informativo_usuario_id)
+        slugs = await slugs_dos_centros(
+            s, [tarefa.segment_id, *tarefa.centros, *(c.segment_id for c in contas)]
+        )
+    if not contas:
+        logger.info("precos_tarefa_informativo_sem_contas", tarefa=str(tarefa.id))
+        return []
+    partes = _partes_do_informativo(tarefa, contas, com_threema, informado)
+    for p in partes:
+        if p.para:
+            await _mandar(p, evento="precos_tarefa_informativo")
+    await _avisar_falha_do_informativo(tarefa, partes, alvo, slugs)
+    return partes
 
 
 # ------------------------------------------------------------------ Resumo (M-221 itens 2 e 4)

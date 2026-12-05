@@ -18,7 +18,9 @@ Tarefas (tabela `pricing_tarefas`; os centros em `pricing_tarefa_centros`, M-501
   os centros com `segment_ids` ou `segment_id`).
 - DELETE /api/pricing/tarefas/{id}          — só administrador (204; a confirmação é na tela).
 Criar, editar e excluir são conferidos na rota (`require_admin`), como em /tarefas. As regras
-da M-218 (422 com frase curta) ficam em `services/precos_tarefas.aplicar`.
+da M-218 (422 com frase curta) ficam em `services/precos_tarefas.aplicar`. M-504 (05/12/2026): o
+corpo aceita a cobrança "nenhuma" e o Informativo (`informativo_tipo`, `informativo_usuario_id`;
+sem o campo, a tarefa nova fica "nenhum" e a edição não mexe), com os usuários do mesmo menu.
 
 Resumo (tabela `pricing_tarefas_resumo`, gravada pelo disparo do worker):
 - GET   /api/pricing/resumo?segment_id=&de=&ate=&erro= — permissão `tabela_precos` (view).

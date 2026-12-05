@@ -12,6 +12,10 @@ As regras (validação, equipe da conta, o que a tela recebe) ficam em
 
 M-501 (05/12/2026, migration 0573): a tarefa guarda um ou mais centros de custo
 (`PricingTarefaCentro`); contas, plataformas, cobrança e Resumo usam todos os marcados.
+
+M-504 (05/12/2026, migration 0574): a cobrança pode ser "nenhuma" (ninguém cobra, nada sai) e a
+tarefa ganha o Informativo (`informativo_tipo`/`informativo_usuario_id`): um aviso pelo Threema,
+sem cobrança e sem linha no Resumo, para as equipes das contas ou para um usuário.
 """
 
 from datetime import datetime
@@ -46,10 +50,30 @@ VEZES_GRAVAVEIS: tuple[int, ...] = (1, 2, 3, 4, 6, 8)
 # Quem cobra (M-218): "plataforma" = Direto na plataforma (o sistema faz sozinho, sem
 # cobrar ninguém); "equipe" = pelo Threema, cada equipe das contas recebe a sua parte;
 # "usuario" = pelo Threema, só o usuário escolhido (`cobranca_usuario_id`).
+# M-504 (05/12/2026, migration 0574): "nenhuma" = ninguém cobra — nenhuma mensagem, nada no
+# Resumo nem no sino, nem com o envio desligado.
 COBRANCA_PLATAFORMA = "plataforma"
 COBRANCA_EQUIPE = "equipe"
 COBRANCA_USUARIO = "usuario"
-TIPOS_COBRANCA: tuple[str, ...] = (COBRANCA_PLATAFORMA, COBRANCA_EQUIPE, COBRANCA_USUARIO)
+COBRANCA_NENHUMA = "nenhuma"
+TIPOS_COBRANCA: tuple[str, ...] = (
+    COBRANCA_PLATAFORMA,
+    COBRANCA_EQUIPE,
+    COBRANCA_USUARIO,
+    COBRANCA_NENHUMA,
+)
+# O `modo` de uma linha do Resumo: só os 3 tipos que gravam linha (M-221). A cobrança "nenhuma"
+# (M-504) não grava nada, e o informativo também não (o Resumo mede só a cobrança).
+MODOS_RESUMO: tuple[str, ...] = (COBRANCA_PLATAFORMA, COBRANCA_EQUIPE, COBRANCA_USUARIO)
+
+# Quem recebe o Informativo (M-504, 05/12/2026, migration 0574): um aviso pelo Threema, SEM
+# cobrança, no horário da tarefa. "nenhum" = ninguém (o padrão; as tarefas de antes ficam
+# assim); "equipe" = cada equipe das contas recebe a sua parte, como a cobrança por equipe;
+# "usuario" = só o usuário escolhido (`informativo_usuario_id`), com todas as contas.
+INFORMATIVO_NENHUM = "nenhum"
+INFORMATIVO_EQUIPE = "equipe"
+INFORMATIVO_USUARIO = "usuario"
+TIPOS_INFORMATIVO: tuple[str, ...] = (INFORMATIVO_NENHUM, INFORMATIVO_EQUIPE, INFORMATIVO_USUARIO)
 
 
 def _in(coluna: str, valores: tuple) -> str:
@@ -71,6 +95,12 @@ class PricingTarefa(Base):
         CheckConstraint(
             "cobranca_tipo = 'usuario' OR cobranca_usuario_id IS NULL",
             name="cobranca_usuario_so_no_tipo_usuario",
+        ),
+        # M-504 (migration 0574): o Informativo, com o mesmo par da cobrança.
+        CheckConstraint(_in("informativo_tipo", TIPOS_INFORMATIVO), name="informativo_tipo"),
+        CheckConstraint(
+            "informativo_tipo = 'usuario' OR informativo_usuario_id IS NULL",
+            name="informativo_usuario_so_no_tipo_usuario",
         ),
         CheckConstraint("btrim(tarefa) <> ''", name="tarefa_preenchida"),
         Index("ix_pricing_tarefas_segment_id", "segment_id"),
@@ -115,6 +145,17 @@ class PricingTarefa(Base):
     dia_da_semana: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
     cobranca_tipo: Mapped[str] = mapped_column(Text, nullable=False)
     cobranca_usuario_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    # M-504 (05/12/2026, migration 0574): quem recebe o Informativo (`TIPOS_INFORMATIVO`) e o
+    # usuário, só no tipo "usuario" (SET NULL como o da cobrança: a pessoa apagada não trava
+    # nada; o disparo avisa o sino dos administradores).
+    informativo_tipo: Mapped[str] = mapped_column(
+        Text, nullable=False, default=INFORMATIVO_NENHUM, server_default=text("'nenhum'")
+    )
+    informativo_usuario_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
@@ -173,7 +214,7 @@ class PricingTarefaResumo(Base):
 
     __tablename__ = "pricing_tarefas_resumo"
     __table_args__ = (
-        CheckConstraint(_in("modo", TIPOS_COBRANCA), name="modo"),
+        CheckConstraint(_in("modo", MODOS_RESUMO), name="modo"),
         Index("ix_pricing_tarefas_resumo_executada", text("executada_em DESC")),
         Index(
             "ix_pricing_tarefas_resumo_segmento_executada",

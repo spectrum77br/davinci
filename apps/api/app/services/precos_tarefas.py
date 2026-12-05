@@ -21,6 +21,9 @@
   conta de fora deles é recusada e, ao tirar um centro, as contas dele saem. O
   `pricing_tarefas.segment_id` fica só para compatibilidade: o primeiro centro, A–Z pelo nome.
   A linha nova do Resumo grava o centro da CONTA.
+- Cobrança "nenhuma" e Informativo (M-504, 05/12/2026, migration 0574): `aplicar` aceita a
+  cobrança "nenhuma" e confere o informativo com as mesmas regras e frases da cobrança ("do
+  informativo"); tipo diferente de "usuario" limpa o usuário, nos dois.
 """
 
 from __future__ import annotations
@@ -53,7 +56,10 @@ from app.models import (
 from app.models.pricing import CANAL_KIT
 from app.models.pricing_tarefa import (
     COBRANCA_USUARIO,
+    INFORMATIVO_NENHUM,
+    INFORMATIVO_USUARIO,
     TIPOS_COBRANCA,
+    TIPOS_INFORMATIVO,
     VEZES_GRAVAVEIS,
     VEZES_POR_DIA,
 )
@@ -456,14 +462,18 @@ async def _centros_validos(session: AsyncSession, pedidos: Sequence[Any]) -> lis
     return em_ordem_de_nome(ids, {r.id: r.name or "" for r in rows})
 
 
-async def _usuario_valido(session: AsyncSession, user_id: UUID | None) -> None:
+async def _usuario_valido(
+    session: AsyncSession, user_id: UUID | None, de: str = "da cobrança"
+) -> None:
+    """O usuário escolhido recebe pelo Threema (ativo, com Threema válido). `de`: "da cobrança"
+    ou, no Informativo (M-504), "do informativo" — as mesmas frases."""
     if user_id is None:
-        raise TarefaInvalidaError("Escolha o usuário da cobrança.")
+        raise TarefaInvalidaError(f"Escolha o usuário {de}.")
     u = (
         await session.execute(select(User).where(User.id == user_id, com_threema()))
     ).scalar_one_or_none()
     if u is None or not threema_valido(u):
-        raise TarefaInvalidaError("O usuário da cobrança precisa estar ativo e com Threema.")
+        raise TarefaInvalidaError(f"O usuário {de} precisa estar ativo e com Threema.")
 
 
 async def _motivo_da_conta_fora(
@@ -517,8 +527,10 @@ async def aplicar(
     Regras (M-218 item 3 e M-345): tarefa não vazia; vezes por dia enviada só 1, 2, 3, 4, 6 ou
     8 (`VEZES_GRAVAVEIS`; o 12x/24x já gravado passa só regravando o mesmo valor, e a edição
     que não manda as vezes não esbarra nele); dia da semana null ou 0 a 6 (inteiro) e, na
-    tarefa como fica, preenchido só com 1 vez por dia; cobrança só "plataforma", "equipe" ou
-    "usuario"; no "usuario", o usuário ativo e com Threema; cada conta das plataformas
+    tarefa como fica, preenchido só com 1 vez por dia; cobrança só "plataforma", "equipe",
+    "usuario" ou "nenhuma" (M-504); no "usuario", o usuário ativo e com Threema; o informativo
+    (M-504) só "nenhum" (o padrão da tarefa nova), "equipe" ou "usuario", com as mesmas regras
+    do usuário; fora do "usuario", o usuário fica vazio, nos dois; cada conta das plataformas
     escolhidas, de um dos centros da tarefa e não arquivada. Tirar uma plataforma (sem mandar
     as contas) tira as contas dela. Na edição só se confere o que veio: mudar o texto não
     esbarra no usuário que perdeu o Threema. Nova tarefa: tudo é conferido.
@@ -586,6 +598,25 @@ async def aplicar(
             usuario = None
         tarefa.cobranca_tipo = tipo
         tarefa.cobranca_usuario_id = usuario
+
+    # Informativo (M-504): as mesmas regras da cobrança, com "do informativo". Tarefa nova sem
+    # o campo (ou com null): "nenhum".
+    if nova or "informativo_tipo" in dados or "informativo_usuario_id" in dados:
+        if nova:
+            tipo = dados.get("informativo_tipo") or INFORMATIVO_NENHUM
+        else:
+            tipo = dados.get("informativo_tipo", tarefa.informativo_tipo)
+        if tipo not in TIPOS_INFORMATIVO:
+            raise TarefaInvalidaError("Informativo inválido.")
+        if tipo == INFORMATIVO_USUARIO:
+            usuario = dados.get(
+                "informativo_usuario_id", None if nova else tarefa.informativo_usuario_id
+            )
+            await _usuario_valido(session, usuario, "do informativo")
+        else:
+            usuario = None
+        tarefa.informativo_tipo = tipo
+        tarefa.informativo_usuario_id = usuario
 
     # Plataformas e contas.
     if nova or "plataformas" in dados:
@@ -662,7 +693,10 @@ async def tarefas_out(session: AsyncSession, tarefas: Sequence[PricingTarefa]) -
         session, {s for lista in centros.values() for s in lista}
     )
     ids_pessoas = {
-        uid for t in tarefas for uid in (t.criado_por, t.cobranca_usuario_id) if uid is not None
+        uid
+        for t in tarefas
+        for uid in (t.criado_por, t.cobranca_usuario_id, t.informativo_usuario_id)
+        if uid is not None
     }
     pessoas: dict[UUID, User] = {}
     if ids_pessoas:
@@ -675,6 +709,7 @@ async def tarefas_out(session: AsyncSession, tarefas: Sequence[PricingTarefa]) -
     saida: list[TarefaOut] = []
     for t in tarefas:
         cobrado = pessoas.get(t.cobranca_usuario_id) if t.cobranca_usuario_id else None
+        informado = pessoas.get(t.informativo_usuario_id) if t.informativo_usuario_id else None
         plataformas = sorted(t.plataformas or (), key=lambda v: rotulo_plataforma(v).lower())
         seus = centros.get(t.id) or [t.segment_id]
         deles = set(seus)
@@ -694,6 +729,13 @@ async def tarefas_out(session: AsyncSession, tarefas: Sequence[PricingTarefa]) -
                 cobranca_usuario=(
                     UsuarioDaCobrancaOut(id=cobrado.id, nome=nome_do_usuario(cobrado) or "")
                     if cobrado is not None
+                    else None
+                ),
+                informativo_tipo=t.informativo_tipo or INFORMATIVO_NENHUM,
+                informativo_usuario_id=t.informativo_usuario_id,
+                informativo_usuario=(
+                    UsuarioDaCobrancaOut(id=informado.id, nome=nome_do_usuario(informado) or "")
+                    if informado is not None
                     else None
                 ),
                 ativo=t.ativo,

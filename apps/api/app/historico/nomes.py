@@ -905,6 +905,10 @@ CAMPOS: dict[str, str] = {
     "estornar_contas": "Estornar contas",
     "estornar_estoque": "Estornar estoque",
     "lancar_estoque": "Lançar estoque",
+    # M-504 (05/12/2026, migration 0574): o Informativo da tarefa da Tabela de Preços (a FK para
+    # users mostra o nome, não o id).
+    "informativo_tipo": "Informativo",
+    "informativo_usuario_id": "Usuário do informativo",
 }
 # M-93: as 10 posições de margem/frete da conta (services/pricing/posicoes).
 for _i in POSICOES:

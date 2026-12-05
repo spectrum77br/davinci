@@ -636,7 +636,8 @@ def _demais() -> list[EnvioDef]:
         *conferencia,
         E(
             K.TABELA_PRECOS_TAREFA, "Tabela de Preços", None, "Tabela de Preços › Tarefas",
-            "Cobrança das tarefas da Tabela de Preços › Tarefas com cobrança pelo Threema, "
+            # M-504 (05/12/2026): o mesmo envio leva também o Informativo (sem cobrança).
+            "Cobrança e informativo das tarefas da Tabela de Preços, pelo Threema, "
             "nos horários de cada tarefa: uma mensagem por equipe das contas, para os "
             "usuários ativos com Threema da equipe, ou uma só para o usuário escolhido. "
             "Quem recebe vem da própria tarefa; sem ninguém com Threema, o sino dos "
@@ -647,7 +648,8 @@ def _demais() -> list[EnvioDef]:
             # da tarefa (`forcar_para` em services/precos_tarefas_disparo), sem lista de
             # hoje. O Ligado daqui vale: desligado, o horário passa sem mensagem e cada
             # conta entra no Resumo como "Não cobrada", com erro (o último disparo é
-            # gravado do mesmo jeito).
+            # gravado do mesmo jeito). M-504: desligado, o Informativo também não sai (sem
+            # Resumo e sem sino).
             L(), ao_desligar="descarta", fatia="F4", migrado=True,
         ),
         E(

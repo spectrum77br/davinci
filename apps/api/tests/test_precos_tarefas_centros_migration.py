@@ -98,10 +98,13 @@ def test_migration_irma_da_0573_e_acusada_e_a_juncao_resolve(tmp_path: Path):
     assert problema is not None
     assert "2 pontas" in problema and "0571_irma_de_teste" in problema
 
-    juncao = tmp_path / "0574_juncao_de_teste.py"
+    # A junção une a irmã à ponta de hoje do main (a 0573 até a M-504; desde 05/12/2026, a 0574
+    # vem em cima dela), não à 0573 fixa.
+    (ponta,) = _roteiro().get_heads()
+    juncao = tmp_path / "9999_juncao_de_teste.py"
     juncao.write_text(
-        f'revision = "0574_juncao_de_teste"\n'
-        f'down_revision = ("{REVISAO}", "0571_irma_de_teste")\n'
+        f'revision = "9999_juncao_de_teste"\n'
+        f'down_revision = ("{ponta}", "0571_irma_de_teste")\n'
         "branch_labels = None\ndepends_on = None\n\n\n"
         "def upgrade():\n    pass\n\n\ndef downgrade():\n    pass\n"
     )

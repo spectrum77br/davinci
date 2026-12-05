@@ -7,9 +7,10 @@ constraints e índices — tem de sair igual ao do model. Confere também o valo
 alert_type, a permissão `tabela_precos_tarefas` (view) para quem já via a Tabela de Preços, e o
 downgrade (permissão, alertas do tipo novo e tabelas saem) e o upgrade de novo.
 
-Em cima da 0542 roda a 0554 (M-345, 03/12/2026: o dia da semana da tarefa 1x por semana): o
-model é o das duas juntas. A 0554 sozinha (coluna, CHECK, sobe e desce) fica em
-`test_precos_tarefas_semanal_migration.py`.
+Em cima da 0542 roda a 0554 (M-345, 03/12/2026: o dia da semana da tarefa 1x por semana) e a
+0574 (M-504, 05/12/2026: a cobrança "nenhuma" e o Informativo): o model é o das três juntas. A
+0554 sozinha (coluna, CHECK, sobe e desce) fica em `test_precos_tarefas_semanal_migration.py`; a
+0574, em `test_precos_tarefas_informativo_migration.py`.
 """
 
 # ruff: noqa: S608
@@ -31,6 +32,7 @@ from app.models import Base
 _RAIZ = Path(__file__).resolve().parent.parent
 _MIGRATION = _RAIZ / "alembic" / "versions" / "0542_precos_tarefas_resumo.py"
 _MIGRATION_SEMANAL = _RAIZ / "alembic" / "versions" / "0554_precos_tarefas_semanal.py"
+_MIGRATION_INFORMATIVO = _RAIZ / "alembic" / "versions" / "0574_pricing_tarefa_informativo.py"
 TABELAS = ("pricing_tarefas", "pricing_tarefas_resumo")
 # Os valores do alert_type antes da 0542 (produção, 01/12/2026).
 ALERTAS_ANTES = (
@@ -120,10 +122,12 @@ def test_0542_e_a_unica_ponta_depois_da_0541():
     corrente = {r.revision for r in roteiro.walk_revisions("base", roteiro.get_heads()[0])}
     assert "0542_precos_tarefas_resumo" in corrente
     assert list(mod.VEZES_POR_DIA) == [1, 2, 3, 4, 6, 8, 12, 24]
-    from app.models.pricing_tarefa import TIPOS_COBRANCA, VEZES_POR_DIA
+    from app.models.pricing_tarefa import MODOS_RESUMO, TIPOS_COBRANCA, VEZES_POR_DIA
 
     assert mod.VEZES_POR_DIA == VEZES_POR_DIA
-    assert mod.TIPOS_COBRANCA == TIPOS_COBRANCA
+    # M-504 (0574): a cobrança ganhou "nenhuma"; o `modo` do Resumo continua com os 3 da 0542.
+    assert mod.TIPOS_COBRANCA == MODOS_RESUMO
+    assert TIPOS_COBRANCA == (*mod.TIPOS_COBRANCA, "nenhuma")
 
 
 @pytest.mark.asyncio
@@ -169,6 +173,7 @@ async def test_0542_cria_igual_ao_model_libera_a_aba_e_desce(db: AsyncSession):
     await db.commit()
 
     semanal = _carregar(_MIGRATION_SEMANAL)
+    informativo = _carregar(_MIGRATION_INFORMATIVO)
 
     def _rodar(conn, passo: str, modulos=(mod,)) -> None:
         ctx = MigrationContext.configure(conn)
@@ -178,9 +183,10 @@ async def test_0542_cria_igual_ao_model_libera_a_aba_e_desce(db: AsyncSession):
 
     mod.SCHEMA = rascunho
     semanal.SCHEMA = rascunho
+    informativo.SCHEMA = rascunho
     try:
         conn = await db.connection()
-        await conn.run_sync(_rodar, "upgrade", (mod, semanal))
+        await conn.run_sync(_rodar, "upgrade", (mod, semanal, informativo))
         await db.commit()
 
         da_migration = await _catalogo(db, rascunho)
@@ -223,7 +229,7 @@ async def test_0542_cria_igual_ao_model_libera_a_aba_e_desce(db: AsyncSession):
         await db.commit()
 
         conn = await db.connection()
-        await conn.run_sync(_rodar, "downgrade", (semanal, mod))
+        await conn.run_sync(_rodar, "downgrade", (informativo, semanal, mod))
         await db.commit()
         assert (await _catalogo(db, rascunho))["colunas"] == []
         assert all(v is None for v in (await _permissoes(db, rascunho)).values())
@@ -233,7 +239,7 @@ async def test_0542_cria_igual_ao_model_libera_a_aba_e_desce(db: AsyncSession):
         assert tipos == ["generic"]
 
         conn = await db.connection()
-        await conn.run_sync(_rodar, "upgrade", (mod, semanal))
+        await conn.run_sync(_rodar, "upgrade", (mod, semanal, informativo))
         await db.commit()
         assert await _catalogo(db, rascunho) == await _catalogo(db, modelo)
     finally:

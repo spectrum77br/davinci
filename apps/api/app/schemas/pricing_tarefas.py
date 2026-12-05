@@ -7,7 +7,11 @@ pt-BR.
 
 M-501 (05/12/2026): a tarefa tem um ou mais centros de custo (`segment_ids`). O `segment_id`
 continua entrando e saindo, para a tela de antes não quebrar: na entrada, sozinho, vale como
-lista de um; na saída, é o primeiro centro (A–Z pelo nome) gravado na tarefa."""
+lista de um; na saída, é o primeiro centro (A–Z pelo nome) gravado na tarefa.
+
+M-504 (05/12/2026): a cobrança aceita também "nenhuma" e a tarefa ganha o Informativo
+(`informativo_tipo`: "nenhum", "equipe" ou "usuario"; `informativo_usuario_id` só no "usuario").
+Criar sem o campo = "nenhum"; editar sem o campo não mexe. A tela de antes não manda nem lê."""
 
 from datetime import datetime
 from typing import Annotated, Any
@@ -56,6 +60,11 @@ class TarefaOut(BaseModel):
     dia_da_semana: int | None = None
     cobranca_tipo: str
     cobranca_usuario: UsuarioDaCobrancaOut | None = None
+    # M-504: o Informativo ("nenhum", "equipe" ou "usuario"). O usuário vem pelo id e, como o
+    # da cobrança, com o nome; tipo "usuario" sem usuário = a pessoa foi apagada.
+    informativo_tipo: str = "nenhum"
+    informativo_usuario_id: UUID | None = None
+    informativo_usuario: UsuarioDaCobrancaOut | None = None
     ativo: bool
     criado_em: datetime
     criado_por_nome: str | None = None
@@ -76,6 +85,9 @@ class TarefaCreate(BaseModel):
     dia_da_semana: DiaDaSemanaIn = None
     cobranca_tipo: str | None = None
     cobranca_usuario_id: UUID | None = None
+    # M-504: ausente (ou null) = "nenhum".
+    informativo_tipo: str | None = None
+    informativo_usuario_id: UUID | None = None
 
 
 class TarefaPatch(BaseModel):
@@ -83,7 +95,10 @@ class TarefaPatch(BaseModel):
     gravação. `dia_da_semana`: ausente não mexe; null volta a diária.
 
     M-501: os centros mudam com `segment_ids` (pelo menos um) ou, sem ele, com o `segment_id`
-    sozinho (lista de um). Tirar um centro tira as contas dele na mesma gravação."""
+    sozinho (lista de um). Tirar um centro tira as contas dele na mesma gravação.
+
+    M-504: `informativo_tipo` e `informativo_usuario_id` como a cobrança — ausente não mexe;
+    tipo diferente de "usuario" limpa o usuário."""
 
     segment_id: UUID | None = None
     segment_ids: list[UUID] | None = None
@@ -95,6 +110,8 @@ class TarefaPatch(BaseModel):
     dia_da_semana: DiaDaSemanaIn = None
     cobranca_tipo: str | None = None
     cobranca_usuario_id: UUID | None = None
+    informativo_tipo: str | None = None
+    informativo_usuario_id: UUID | None = None
     ativo: bool | None = None
 
 

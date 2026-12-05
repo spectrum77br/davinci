@@ -277,6 +277,7 @@ async def test_plataforma_so_grava_o_ultimo_disparo_e_nao_repete(db: AsyncSessio
         "plataforma": 1,
         "cobradas": 0,
         "desligadas": 0,
+        "informativos": 0,  # M-504
         "falhas": 0,
     }
     assert await _ultimo(db, t) == sp(1, 9)
