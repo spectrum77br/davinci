@@ -13,7 +13,8 @@ from app.erp_local.core import ERPError, dumps
 
 
 def bootstrap_missing_prices(erp, reference):
-    """Fill only previously absent opening prices; never update a working price."""
+    """Fill only previously absent opening costs; never update a working cost. M-490 (05/12/2026):
+    no own price (it left the product): the row gets the cost only."""
     prices = {p["id"]: p for p in reference.all_rows("products")}
     with erp.connection() as db:
         db.execute("BEGIN IMMEDIATE")
@@ -26,10 +27,9 @@ def bootstrap_missing_prices(erp, reference):
                 p = prices.get(json.loads(origin["data"])["source_id"])
                 if p:
                     db.execute(
-                        "INSERT INTO product_pricing VALUES (?,?,?)",
+                        "INSERT INTO product_pricing VALUES (?,NULL,?)",
                         (
                             origin["sku"],
-                            p["price"],
                             p["bling_cost_price"]
                             if p["bling_cost_price"] is not None
                             else p["cost_price"],
@@ -194,11 +194,11 @@ def bootstrap_real_catalog(erp, reference, live_read=None):
                     (sku, p["name"], "kit" if kit else "simple", dumps(parts)),
                 )
                 db.execute("INSERT INTO catalog_origin VALUES (?,?)", (sku, dumps(origin)))
+                # M-490: Bling's price does not come in (the own price left the product).
                 db.execute(
-                    "INSERT INTO product_pricing VALUES (?,?,?)",
+                    "INSERT INTO product_pricing VALUES (?,NULL,?)",
                     (
                         sku,
-                        p["price"],
                         p["bling_cost_price"]
                         if p["bling_cost_price"] is not None
                         else p["cost_price"],

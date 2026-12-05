@@ -805,7 +805,8 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
     @app.post("/api/erp-local/catalog/bulk-price")
     def bulk_price(request: Request, body: dict = Body(...)):
         """Produtos 2 › Configuração: the ERP's own price of the selected products (M-47).
-        Accepted with consulta on; sent to no store and no listing."""
+        Accepted with consulta on; sent to no store and no listing. M-490 (05/12/2026): the own
+        price left the product: accepted and ignored, nothing changes (product_actions)."""
         from app.erp_local import product_actions
 
         return product_actions.bulk_price(erp, body, _actor(request))
@@ -1168,7 +1169,7 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
                     "status": details.get("status") or "active",
                     "unit": details.get("unit") or "",
                     "gtin": details.get("gtin") or "",
-                    "price": product.get("price"),
+                    # M-490: no "price" (the product has no own price any more).
                     "cost_price": product.get("cost_price"),
                     "physical": total(product["balances"], "physical"),
                     "reserved": None
@@ -1776,7 +1777,8 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
         """M-488 (05/12/2026): without the columns of the fields that left the product (Marca, DUN,
         Peso líquido, Volumes, Itens por caixa, Condição, Produção, Validade, Frete grátis,
         Departamento, Estoque mínimo/máximo, Crossdocking, Localização, Tags, Link externo, Vídeo,
-        Observações). M-489 (05/12/2026): nor the CEST column (it left the product). The others
+        Observações). M-489 (05/12/2026): nor the CEST column (it left the product). M-490
+        (05/12/2026): nor "Preço próprio" (the own price left the product). The others
         keep their names (Descrição is the name; NCM and Origem as before); whoever reads this file
         (services/produto_ncm_carga) reads by the column's name."""
         import csv
@@ -1791,7 +1793,7 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
                 "Tipo",
                 "Situação",
                 "Unidade",
-                "Preço próprio",
+                # M-490: no "Preço próprio" column (the own price left the product).
                 "Custo inicial",
                 "GTIN",
                 "GTIN tributário",
@@ -1813,7 +1815,6 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
                 product["kind"],
                 d["status"],
                 d["unit"],
-                product["price"],
                 product["cost_price"],
                 d["gtin"],
                 d["gtin_tax"],

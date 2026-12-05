@@ -109,7 +109,8 @@ def test_catalog_reads_through_the_real_client(erp, client, bling):
         },
     )
     # M-488 (05/12/2026): brand, dimension_unit, stock_min and condition left the product (sent,
-    # accepted and not stored); the answer is the one of a product with them empty.
+    # accepted and not stored); the answer is the one of a product with them empty. M-490: so did
+    # the own price (sent, ignored); the answer is the one of a product without price (0.0).
     pages = go(client.list_products_page(pagina=1, limite=2))
     assert len(pages) == 2 and all(p["id"] > FIRST_OWN_ID for p in pages)
     found = go(client.find_active_product_by_sku("demo.aparelho"))
@@ -129,14 +130,13 @@ def test_catalog_reads_through_the_real_client(erp, client, bling):
     }
     assert detail["condicao"] == 0 and detail["estoque"]["minimo"] == 0.0
     parsed = bling.parse_bling_product(detail)
-    assert parsed["sku"] == "demo.aparelho" and parsed["price"] == 99.5
+    assert parsed["sku"] == "demo.aparelho" and parsed["price"] == 0.0 and detail["preco"] == 0.0
+    assert parsed["cost_price"] == 40.0
     assert parsed["stock"] == 8 and parsed["situacao"] == "A" and parsed["formato"] == "S"
     assert go(client.test_connection()).ok is True
+    before = erp.snapshot()["products"]
     assert go(client.update_price(found["id"], 120)) == {"id": found["id"]}
-    assert (
-        next(p for p in erp.snapshot()["products"] if p["sku"] == "demo.aparelho")["price"]
-        == "120.0000"
-    )
+    assert erp.snapshot()["products"] == before  # M-490: the PATCH of prices changes nothing
 
 
 # M-488 (05/12/2026): what GET /produtos/{id} answered for a product with each removed field empty.
@@ -255,16 +255,17 @@ def test_m488_removed_fields_answer_as_empty_never_500_and_old_bodies_are_accept
         json={"preco": 12, **OLD_BLING_BODY},
         headers=headers,
     )
-    assert changed.status_code == 200, changed.text
+    assert changed.status_code == 200, changed.text  # M-490: the price is ignored
     again = http.get(f"/api/erp-local/bling/v3/produtos/{new_id}", headers=headers)
     assert again.status_code == 200
     new = again.json()["data"]
     assert {k: new[k] for k in EMPTY_ANSWER} == EMPTY_ANSWER
     assert {k: new["estoque"][k] for k in EMPTY_STOCK} == EMPTY_STOCK
-    assert new["pesoLiquido"] == new["pesoBruto"] == 0.0 and new["preco"] == 12.0
+    assert new["pesoLiquido"] == new["pesoBruto"] == 0.0 and new["preco"] == 0.0
     assert new["dimensoes"]["unidadeMedida"] == 1
     product = next(p for p in erp.snapshot()["products"] if p["sku"] == "novo.m488")
-    assert product["details"]["version"] == 1  # the price change, nothing else stored
+    # Nothing stored: the removed fields are ignored and (M-490) the PATCH of prices is too.
+    assert product["details"]["version"] == 0 and "price" not in product
 
 
 # M-489 (05/12/2026): what GET /produtos/{id} answered in "tributacao" for a product with each of
@@ -334,6 +335,54 @@ def test_m489_fiscal_fields_answer_as_empty_never_500_and_old_bodies_are_accepte
     )
     assert again.status_code == 200
     assert again.json()["data"]["tributacao"] == {"origem": 0, "ncm": "", **EMPTY_TAX}
+
+
+def test_m490_own_price_answers_as_none_never_500_and_price_bodies_are_ignored(erp, client):
+    """M-490 (05/12/2026): the translator answers "preco" as for a product without price (0.0),
+    also for a price stored before the cleanup, never a 500; a body with "preco" (Importação, kit,
+    Copiar, the PATCH of prices, also with idLoja) is accepted and stores no price; the cost that
+    comes with it, or through the supplier, is written as before."""
+    with erp.connection() as db:
+        db.execute("INSERT INTO product_pricing VALUES ('demo.aparelho','1.00','40.0000')")
+    found = go(client.find_active_product_by_sku("demo.aparelho"))
+    detail = go(client.get_product(found["id"]))
+    assert detail["preco"] == 0.0 and detail["precoCusto"] == 40.0
+    listed = go(client.list_products_page(pagina=1, limite=100))
+    assert {p["preco"] for p in listed} == {0.0}
+    created = go(client.create_product(name="Novo", sku="novo.m490", price=99.9))
+    assert go(client.get_product(created["id"]))["preco"] == 0.0
+    assert go(client.update_price(found["id"], 120)) == {"id": found["id"]}
+    assert go(client.update_price(found["id"], 130, bling_store_id=5)) == {"id": found["id"]}
+    http = TestClient(create_app(erp.database), base_url="http://127.0.0.1:8765")
+    headers = {"Authorization": "Bearer " + TOKEN}
+    both = http.patch(
+        f"/api/erp-local/bling/v3/produtos/{found['id']}/precos",
+        json={"preco": "abc", "precoCusto": 30},
+        headers=headers,
+    )
+    assert both.status_code == 200, both.text
+    missing = http.patch("/api/erp-local/bling/v3/produtos/1/precos", json={}, headers=headers)
+    assert missing.status_code == 404
+    contact = run(
+        erp, "contact.save", {"data": {"name": "Fornecedor M490", "roles": ["supplier"]}}
+    )["id"]
+    supplier = go(client.find_contato_id_by_name("Fornecedor M490"))
+    go(client.link_supplier_to_product(product_id=found["id"], supplier_id=supplier, cost_price=35))
+    with erp.connection() as db:
+        rows = {
+            r["sku"]: (r["price"], r["cost_price"])
+            for r in db.execute(
+                "SELECT * FROM product_pricing WHERE sku IN (?,?)",
+                (
+                    "demo.aparelho",
+                    "novo.m490",
+                ),
+            )
+        }
+    # The price stored before stays until limpar_preco_m490; nothing new is stored as price.
+    assert rows == {"demo.aparelho": ("1.00", "35.0000"), "novo.m490": (None, "0.0000")}
+    product = next(p for p in erp.snapshot()["products"] if p["sku"] == "demo.aparelho")
+    assert "price" not in product and product["suppliers"]["rows"][0]["contact_id"] == contact
 
 
 def test_origin_ids_are_kept_so_davinci_rows_stay_valid(erp, client):

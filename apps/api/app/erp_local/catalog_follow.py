@@ -24,7 +24,7 @@ M-244 (02/12/2026): Produtos 2 › Copiar produto may create, in Bling, a produc
 one excluded there (a new Bling id). DaVinci keeps one row per code and turns the old row into the
 copy's; here the old product (same code, the excluded one's Bling id) turns into the copy's once
 (`catalog.follow.reuse`, run by service_loop.copy_follow): catalog_origin with the new id (_add
-and _rename never swap it), active, the copy's name, price, cost and composition, without the old
+and _rename never swap it), active, the copy's name, cost and composition, without the old
 EAN, measures, images, suppliers, tax sheet and prices (its prices in the own price lists too);
 balances' history, movements, reservations and orders stay (the mirror sets the stock to the new
 product's on its next round).
@@ -115,7 +115,9 @@ def _add(erp, db, p):
         (sku, text(p["name"], "nome", 300), "kit" if p["kit"] else "simple", dumps(parts)),
     )
     db.execute("INSERT INTO catalog_origin VALUES (?,?)", (sku, dumps(p["origin"])))
-    db.execute("INSERT INTO product_pricing VALUES (?,?,?)", (sku, p["price"], p["cost_price"]))
+    # M-490 (05/12/2026): Bling's price does not come in (the own price left the product); the
+    # "price" key still arrives from the robot and is ignored. The cost comes as before.
+    db.execute("INSERT INTO product_pricing VALUES (?,NULL,?)", (sku, p["cost_price"]))
     return {"sku": sku, "changed": True, "external_writes": False}
 
 
@@ -224,10 +226,10 @@ REUSE_REASON = "Copiar produto"
 
 def _reuse(erp, db, key, p):
     """M-244: the product here with the copy's code is the excluded one's (same code, the old Bling
-    id); it becomes the copy's — the new Bling id, active, the copy's name, price, cost and
-    composition, no old EAN, measures, images, suppliers, tax sheet or prices (as a new copy comes
-    in). Movements, balances' history, reservations and orders stay. Run once per copy (the
-    caller's operation key)."""
+    id); it becomes the copy's — the new Bling id, active, the copy's name, cost and composition,
+    no old EAN, measures, images, suppliers, tax sheet or prices (as a new copy comes in; M-490: no
+    own price either, the "price" that comes is ignored). Movements, balances' history,
+    reservations and orders stay. Run once per copy (the caller's operation key)."""
     from app.erp_local import bling_mirror, product_details, product_tax
 
     wanted = {"sku", "name", "kit", "components", "price", "cost_price", "origin"}
@@ -252,9 +254,8 @@ def _reuse(erp, db, key, p):
         (text(p["name"], "nome", 300), "kit" if p["kit"] else "simple", dumps(parts), sku),
     )
     db.execute("INSERT OR REPLACE INTO catalog_origin VALUES (?,?)", (sku, dumps(p["origin"])))
-    db.execute(
-        "INSERT OR REPLACE INTO product_pricing VALUES (?,?,?)", (sku, p["price"], p["cost_price"])
-    )
+    # M-490: the copy's cost, no own price (the old product's goes, as the rest of its sheet).
+    db.execute("INSERT OR REPLACE INTO product_pricing VALUES (?,NULL,?)", (sku, p["cost_price"]))
     now = erp.now()
     cleared = []
     # Details (EAN, measures, the rest of the old product's sheet): empty and active, history kept.
@@ -734,6 +735,7 @@ def follow(erp, products, components):
                         "name": p.get("name") or p["sku"],
                         "kit": kit,
                         "components": parts,
+                        # M-490: still sent (same payload, same key) and ignored by _add.
                         "price": p.get("price"),
                         "cost_price": p.get("bling_cost_price") or p.get("cost_price"),
                         "origin": {

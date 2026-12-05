@@ -223,22 +223,24 @@ def test_stock_and_price_sync_say_what_each_listing_would_get(erp, homolog):
         ],
         stores=[{"id": "s1", "name": "Loja teste", "archived_at": None, "vacation_mode": False}],
     )
+    # M-490 (05/12/2026): a price stored before the cleanup and a cost: neither is sent.
     with erp.connection() as db:
-        db.execute("INSERT OR REPLACE INTO product_pricing VALUES ('demo.aparelho','120.00',NULL)")
+        db.execute("INSERT OR REPLACE INTO product_pricing VALUES ('demo.aparelho','1.00','80')")
     stock = would.stock_sync(erp)
     assert stock["would"] and "Mandaria o estoque do ERP a 2 anúncios" in stock["message"]
     price = would.price_sync(erp)
-    assert "Mandaria o preço de cadastro do ERP a 1 anúncios." in price["message"]
-    assert "Sem preço no ERP: 1" in price["message"] and "R$ 1,00" not in price["message"]
-    with erp.connection() as db:
-        db.execute("UPDATE product_pricing SET price='1.00' WHERE sku='demo.aparelho'")
-    warned = would.price_sync(erp)["message"]
-    assert "em 1 deles esse preço é R$ 1,00 ou menos" in warned
+    assert price["message"] == (
+        "Mandaria o preço de cadastro do ERP a 0 anúncios: o produto não tem mais preço próprio."
+        " Sem preço no ERP: 2. Nada foi enviado às contas."
+    )
+    assert price["csv"] == "/api/erp-local/homolog/plans/price.csv"
     with erp.connection() as db:
         csv_text = would.plan_csv(db, "price")
         actions = [w["action"] for w in would.listing(db)]
-    assert "A1;;demo.aparelho;99.90;1.00;preço de cadastro de R$ 1,00 ou menos" in csv_text
-    assert actions[:3] == ["price", "price", "stock"]
+        stored = db.execute("SELECT price,cost_price FROM product_pricing").fetchall()
+        assert [tuple(row) for row in stored] == [("1.00", "80")]
+    assert csv_text == ""  # the list to download is empty: no listing would get a price
+    assert actions[:2] == ["price", "stock"]
 
 
 def test_sync_routes_exist_only_in_homologation(tmp_path, monkeypatch):

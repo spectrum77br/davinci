@@ -219,7 +219,8 @@ def test_salvar_so_o_nome_devolve_o_resto_do_produto_como_veio(tmp_path, monkeyp
         assert before["tax"]["data"] == {"origin": "1", "ncm": "85171231"}
         assert before["suppliers"]["rows"][0]["code"] == "F-1"
         assert before["images"]["rows"][0]["alt"] == "Frente"
-        assert before["category"]["id"] and before["price"] == "199.9000"
+        # M-490 (05/12/2026): o produto não tem mais preço próprio (o 199.90 mandado foi ignorado).
+        assert before["category"]["id"] and "price" not in before
         assert before["details"]["unit"] == "CX" and before["details"]["width_cm"] == "9.500"
         # M-488: o /full não devolve os 23 campos que saíram (mandados no cadastro, não gravados).
         assert not set(before["details"]) & product_details.REMOVED_FIELDS

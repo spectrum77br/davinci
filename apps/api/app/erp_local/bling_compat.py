@@ -181,7 +181,8 @@ def _product_base(db, product):
         "id": numeric_id(db, "product", product["sku"]),
         "nome": product["name"],
         "codigo": product["sku"],
-        "preco": _float(product["price"]),
+        # M-490 (05/12/2026): the own price left the product: what a product without one answered.
+        "preco": 0.0,
         "precoCusto": _float(product["cost_price"]),
         "estoque": {"saldoVirtualTotal": _available(product)},
         "tipo": "S" if product["kind"] == "service" else "P",
@@ -955,8 +956,7 @@ def router(erp):
             "name": body.get("nome"),
             "kind": "service" if body.get("tipo") == "S" else "simple",
         }
-        if body.get("preco") is not None:
-            payload["price"] = str(body["preco"])
+        # M-490: "preco" (Importação, kit, Copiar) is ignored: the product has no own price.
         if body.get("formato") == "E":
             with erp.connection() as db:
                 db.execute("BEGIN IMMEDIATE")
@@ -985,26 +985,15 @@ def router(erp):
         return {"data": {"id": identifier}}
 
     @api.patch("/produtos/{product_id}/precos", dependencies=guard)
-    async def product_price(
-        product_id: int,
-        request: Request,
-        store_filter: int | None = Query(None, alias="idLoja"),
-    ):
-        if store_filter is not None:
-            return _error(
-                422, "Preço por loja usa listas de preços no ERP próprio.", field_code="price_store"
-            )
-        body = await request.json()
+    async def product_price(product_id: int):
+        # M-490 (05/12/2026): the product has no own price any more. The body (its "preco", also
+        # with a store's idLoja) is accepted and ignored in silence, never refused: nothing is
+        # written (no new version either). This route only ever changed the price, so it has
+        # nothing left to do; it stays, answering as before.
         with erp.connection() as db:
             sku = local_id(db, "product", product_id)
-            if not sku:
-                return _error(404, "O produto não foi encontrado.", code="RESOURCE_NOT_FOUND")
-            version = product_details.details(db, sku)["version"]
-        _command(
-            erp,
-            "product.update",
-            {"sku": sku, "version": version, "data": {"price": str(body["preco"])}},
-        )
+        if not sku:
+            return _error(404, "O produto não foi encontrado.", code="RESOURCE_NOT_FOUND")
         return {"data": {"id": product_id}}
 
     @api.put("/produtos/estruturas/{product_id}", dependencies=guard)

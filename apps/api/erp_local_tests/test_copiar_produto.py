@@ -343,7 +343,9 @@ def test_the_old_excluded_row_becomes_the_copy_once(erp):
                 "SELECT version,data FROM product_images WHERE sku='demo.fone.us'"
             ).fetchone()
         )
-    assert name == "Produto demo.fone.us" and pricing == ("99.90", "20.0000")
+    # M-490 (05/12/2026): the robot still sends the price; it is ignored (no own price), the cost
+    # is kept.
+    assert name == "Produto demo.fone.us" and pricing == (None, "20.0000")
     # No old EAN, measures or sheet; active; the old versions stay in the history.
     assert (
         details["status"],

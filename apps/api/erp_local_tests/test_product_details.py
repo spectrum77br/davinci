@@ -322,7 +322,7 @@ def test_category_saves_atomically_with_product_and_conflict_rolls_back(erp):
         {"status": "deleted"},
         {"gross_weight_kg": "-1"},
         {"width_cm": "abc"},
-        {"price": "NaN"},
+        {"cost_price": "NaN"},
         {"unexpected": "value"},
     ],
 )
@@ -403,8 +403,11 @@ def batch_items(erp, *skus):
     return [{"sku": s, "version": products[s]["details"]["version"]} for s in skus]
 
 
-def price(erp, sku):
-    return next(p for p in erp.snapshot()["products"] if p["sku"] == sku)["price"]
+def stored_price(erp, sku):
+    """M-490: the own price as stored (the product no longer shows it)."""
+    with erp.connection() as db:
+        row = db.execute("SELECT price FROM product_pricing WHERE sku=?", (sku,)).fetchone()
+    return row[0] if row else None
 
 
 def test_service_has_no_stock_but_sells_alongside_physical_items(erp):
@@ -494,26 +497,52 @@ def test_batch_status_is_atomic_across_selection(erp):
         run(erp, "product.batch", {"items": batch_items(erp, "demo.fone"), "status": "deleted"})
 
 
-def test_price_adjust_is_exact_atomic_and_never_publishes(erp):
-    update(erp, price="100")
-    update(erp, sku="demo.fone", price="10")
+def test_m490_price_adjust_is_accepted_and_changes_nothing(erp):
+    """M-490 (05/12/2026): Novo preço / Acrescer / Descontar no longer change the product (it has
+    no own price): accepted, never refused (not even what was refused before), nothing written."""
+    with erp.connection() as db:
+        db.execute("INSERT INTO product_pricing VALUES ('demo.aparelho','100.0000',NULL)")
     items = batch_items(erp, "demo.aparelho", "demo.fone")
-    result = run(
-        erp,
-        "product.price_adjust",
-        {"items": items, "action": "increase", "mode": "percent", "amount": "12.5"},
-    )
-    assert result["published"] is False and result["external_writes"] is False
-    # In cents since M-47 (25/11/2026): a sale price in R$.
-    assert price(erp, "demo.aparelho") == "112.50" and price(erp, "demo.fone") == "11.25"
     before = erp.snapshot()
-    with pytest.raises(ERPError, match="negativo"):
-        run(
-            erp,
-            "product.price_adjust",
-            {"items": items, "action": "decrease", "mode": "value", "amount": "50"},
-        )
-    assert erp.snapshot() == before
+    for body in (
+        {"items": items, "action": "increase", "mode": "percent", "amount": "12.5"},
+        {"items": items, "action": "decrease", "mode": "value", "amount": "500"},
+        {"items": [{"sku": "nao.existe", "version": 9}], "action": "set", "amount": "x"},
+    ):
+        result = run(erp, "product.price_adjust", body)
+        assert result["changes"] == [] and result["published"] is False
+        assert result["external_writes"] is False
+    assert erp.snapshot()["products"] == before["products"]
+    assert stored_price(erp, "demo.aparelho") == "100.0000"
+    assert stored_price(erp, "demo.fone") is None
+
+
+def test_m490_save_new_and_clone_ignore_the_price_and_keep_the_cost(erp):
+    """Salvar, Novo e Clonar gravam sem erro com o preço no corpo (até inválido); o preço não é
+    gravado nem mostrado; o custo que vem junto é gravado; o preço gravado antes fica como está
+    até a limpeza (nenhum salvar o tira)."""
+    with erp.connection() as db:
+        db.execute("INSERT INTO product_pricing VALUES ('demo.aparelho','1.00',NULL)")
+    update(erp, name="Com preço junto", price="NaN", cost_price="630")
+    update(erp, version=1, price="20", unit="UN")
+    product = next(p for p in erp.snapshot()["products"] if p["sku"] == "demo.aparelho")
+    assert "price" not in product and product["cost_price"] == "630.0000"
+    assert product["name"] == "Com preço junto" and product["details"]["unit"] == "UN"
+    assert stored_price(erp, "demo.aparelho") == "1.00"
+    with erp.connection() as db:
+        kept = db.execute("SELECT count(*) FROM product_price_history").fetchone()[0]
+        assert kept == 0
+    run(
+        erp,
+        "product.create",
+        {"sku": "novo.m490", "name": "Novo", "price": "abc", "cost_price": "12.5"},
+    )
+    run(erp, "product.clone", {"sku": "demo.aparelho", "new_sku": "clone.m490", "name": "Clone"})
+    products = {p["sku"]: p for p in erp.snapshot()["products"]}
+    assert products["novo.m490"]["cost_price"] == "12.5000"
+    assert products["clone.m490"]["cost_price"] == "630.0000"
+    assert "price" not in products["novo.m490"] and "price" not in products["clone.m490"]
+    assert stored_price(erp, "novo.m490") is None and stored_price(erp, "clone.m490") is None
 
 
 def test_removal_keeps_history_blocks_sales_and_refuses_stock_or_structure(erp):
@@ -594,6 +623,7 @@ def test_clone_copies_register_without_codes_or_stock(erp):
         dun=[{"code": "17891234567892", "quantity": "6"}],
         tags=["Azul"],
         price="20",
+        cost_price="15",
         unit="UN",
         gross_weight_kg="0.8",
         length_cm="20",
@@ -622,7 +652,9 @@ def test_clone_copies_register_without_codes_or_stock(erp):
     assert clone["details"]["short_description_html"] == "<p>Curta</p>"
     assert clone["details"]["gtin"] == "" and clone["details"]["status"] == "active"
     assert not set(clone["details"]) & product_details.REMOVED_FIELDS
-    assert clone["tax"]["data"]["ncm"] == "85171300" and clone["price"] == "20.0000"
+    # M-490: no own price (the "price" of the save was ignored); the cost goes to the clone.
+    assert clone["tax"]["data"]["ncm"] == "85171300" and "price" not in clone
+    assert clone["cost_price"] == "15.0000"
     assert all(b["physical"] == "0" or float(b["physical"]) == 0 for b in clone["balances"])
     with pytest.raises(ERPError, match="já cadastrado"):
         run(erp, "product.clone", {"sku": "demo.aparelho", "new_sku": "demo.copia", "name": "X"})
@@ -742,8 +774,9 @@ def test_bling_read_fills_register_keeps_unknowns_and_never_touches_stock(erp):
     from app.erp_local.catalog_metadata import apply_bling_read
 
     with_origin(erp, "demo.aparelho", 1001)
-    update(erp, price="99")
+    update(erp, price="99")  # M-490: ignored; the price below is one stored before M-490
     with erp.connection() as db:
+        db.execute("UPDATE product_pricing SET price='99.0000' WHERE sku='demo.aparelho'")
         db.execute("DELETE FROM product_details_history WHERE sku='demo.aparelho'")
     before = balance(erp)
     rows = [
@@ -774,7 +807,8 @@ def test_bling_read_fills_register_keeps_unknowns_and_never_touches_stock(erp):
     supplier = product["suppliers"]["rows"][0]
     assert supplier["contact"]["name"] == "Fornecedor Real" and supplier["code"] == "F-1"
     assert supplier["cost_price"] == "12.5000" and supplier["is_default"] is True
-    assert product["price"] == "99.0000" and balance(erp) == before
+    # M-490: the read never touches the price stored before (only limpar_preco_m490 does).
+    assert stored_price(erp, "demo.aparelho") == "99.0000" and balance(erp) == before
     with erp.connection() as db:
         assert local_id(db, "contact", 555) == supplier["contact_id"]
         assert local_id(db, "category", 77) == product["category"]["id"]

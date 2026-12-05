@@ -550,6 +550,7 @@ def _reuse_rows(erp, steps, by_id, components, report, *, kits):
                     "name": row.get("name") or code,
                     "kit": kits,
                     "components": parts,
+                    # M-490: still sent (same payload, same key) and ignored by _reuse.
                     "price": row.get("price"),
                     "cost_price": row.get("bling_cost_price") or row.get("cost_price"),
                     "origin": {

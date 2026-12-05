@@ -34,8 +34,9 @@ document.addEventListener('click',async e=>{
     const response=await fetch('/api/erp-local/price-preview',{method:'POST',headers:{'Content-Type':'application/json','X-ERP-Local':'1'},body:JSON.stringify(body)}),data=await response.json();
     if(!response.ok)throw Error(data.message||'Não foi possível calcular os preços.');
     if(!form.isConnected||JSON.stringify(payload())!==JSON.stringify(body))throw Error('Os dados da venda mudaram. Aplique a lista novamente.');
-    for(const row of form.querySelectorAll('.item-line'))row.querySelector('[name=unit_price]').value=data.prices[row.querySelector('[name=sku]').value];
-    form.querySelector('[name=price_quote_token]').value=data.token;updateSaleTotal();updateProposalTotal();updatePosTotal();message('Preços aplicados aos itens. Salve o documento para registrá-los.');
+    // M-490: lista em % ou em R$ sem preço de cadastro: o item fica com o preço digitado e o aviso diz por quê (sem erro).
+    for(const row of form.querySelectorAll('.item-line')){const sku=row.querySelector('[name=sku]').value;if(Object.hasOwn(data.prices,sku))row.querySelector('[name=unit_price]').value=data.prices[sku];}
+    form.querySelector('[name=price_quote_token]').value=data.token;updateSaleTotal();updateProposalTotal();updatePosTotal();message(data.aviso||'Preços aplicados aos itens. Salve o documento para registrá-los.');
   }catch(error){message(error.message,true);}finally{if(apply.isConnected)apply.disabled=false;}
 });
 document.addEventListener('submit',e=>{

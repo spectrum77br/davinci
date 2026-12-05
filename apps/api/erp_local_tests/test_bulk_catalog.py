@@ -1,5 +1,7 @@
 """Produtos 2 › Configuração (M-45, M-47): category and price of the selected products, the only
-writes the screen may make while Bling owns the base. Nothing goes to Bling or to a store."""
+writes the screen may make while Bling owns the base. Nothing goes to Bling or to a store.
+M-490 (05/12/2026): the product has no own price any more; the price route stays, accepts and
+changes nothing (a price stored before stays until limpar_preco_m490)."""
 
 import json
 from uuid import uuid4
@@ -30,8 +32,14 @@ def add_category(erp, name, **data):
 def add_product(erp, sku, price=None):
     payload = {"sku": sku, "name": "Produto " + sku}
     if price is not None:
-        payload["price"] = price
+        payload["price"] = price  # M-490: accepted and ignored
     command(erp, "product.create", payload)
+
+
+def stored(erp, sku, price):
+    """M-490: a price stored before M-490 (no save takes it out; only limpar_preco_m490)."""
+    with erp.connection() as db:
+        db.execute("UPDATE product_pricing SET price=? WHERE sku=?", (price, sku))
 
 
 def prices(erp, *skus):
@@ -68,6 +76,8 @@ def example(erp):
         add_category(erp, name)
     add_product(erp, "z2819", "800.00")
     add_product(erp, "z2820", "560.00")
+    stored(erp, "z2819", "800.0000")
+    stored(erp, "z2820", "560.0000")
 
 
 def test_with_consulta_on_only_the_two_bulk_routes_write(tmp_path, monkeypatch):
@@ -92,16 +102,21 @@ def test_with_consulta_on_only_the_two_bulk_routes_write(tmp_path, monkeypatch):
         }
         assert category_of(erp, "z2819") == category_of(erp, "z2820") == "Celular"
 
+        # M-490: the price route answers, changes nothing and never refuses because of the price.
         body = {"skus": ["z2819", "z2820"], "action": "decrease", "mode": "percent", "amount": "10"}
         reply = c.post(PRICE, json=body, headers=LOCAL)
         assert reply.status_code == 200, reply.text
-        assert reply.json()["changed"] == 2
-        assert reply.json()["message"] == "Preço alterado em 2 produtos"
-        assert prices(erp, "z2819", "z2820") == ["720.00", "504.00"]
+        assert reply.json() == {
+            "changed": 0,
+            "changes": [],
+            "message": "Nada foi alterado: o produto não tem mais preço próprio.",
+            "replayed": False,
+        }
+        assert prices(erp, "z2819", "z2820") == ["800.0000", "560.0000"]
 
         body = {"skus": ["z2819", "z2820"], "action": "set", "mode": "value", "amount": "800.00"}
         assert c.post(PRICE, json=body, headers=LOCAL).status_code == 200
-        assert prices(erp, "z2819", "z2820") == ["800.00", "800.00"]
+        assert prices(erp, "z2819", "z2820") == ["800.0000", "560.0000"]
         assert outbound(erp) == before  # nothing for DaVinci, Bling or any store
 
         # Everything outside the product register stays refused (the register's own commands pass
@@ -111,7 +126,7 @@ def test_with_consulta_on_only_the_two_bulk_routes_write(tmp_path, monkeypatch):
         for path in (CATEGORY + "/", PRICE + "x", "/api/erp-local/catalog/images"):
             refused = c.post(path, json={}, headers=LOCAL)
             assert refused.status_code == 409 and refused.json()["code"] == "consulta", path
-        assert prices(erp, "z2819") == ["800.00"] and category_of(erp, "z2819") == "Celular"
+        assert prices(erp, "z2819") == ["800.0000"] and category_of(erp, "z2819") == "Celular"
 
 
 def test_the_exception_is_by_exact_path():
@@ -167,29 +182,19 @@ def test_behind_the_gate_only_administrators_change_and_who_is_kept(tmp_path, mo
 
     headers = {**LOCAL, "x-erp-actor": owner}
     assert c.post(CATEGORY, json=category, headers=headers).json()["changed"] == 2
-    assert c.post(PRICE, json=price, headers=headers).json()["changes"] == [
-        {"sku": "z2819", "from": "800.0000", "to": "810.50"}
-    ]
-    assert category_of(erp, "z2819") == "Mala"
+    # M-490: the administrator's price changes nothing (no event, no history).
+    assert c.post(PRICE, json=price, headers=headers).json()["changes"] == []
+    assert category_of(erp, "z2819") == "Mala" and prices(erp, "z2819") == ["800.0000"]
     with erp.connection() as db:
         events = db.execute(
             "SELECT kind,actor FROM events WHERE operation_key LIKE 'bulk-%' ORDER BY seq"
         ).fetchall()
-        assert [tuple(e) for e in events] == [
-            ("category.assign", owner),
-            ("product.price_adjust", owner),
-        ]
+        assert [tuple(e) for e in events] == [("category.assign", owner)]
         moved = db.execute(
             "SELECT sku,category_from,actor FROM own_product_category_history ORDER BY id"
         ).fetchall()
         assert [tuple(m) for m in moved] == [("z2819", None, owner), ("z2820", None, owner)]
-        (kept,) = product_actions.price_history(db, "z2819")
-        assert (kept["price_from"], kept["price_to"], kept["actor"]) == (
-            "800.0000",
-            "810.50",
-            owner,
-        )
-        assert kept["operation_key"].startswith("bulk-price:") and kept["created_at"]
+        assert product_actions.price_history(db, "z2819") == []
 
 
 def test_category_by_name_with_reasons_for_what_is_left_out(erp):
@@ -305,92 +310,72 @@ def test_the_hourly_follow_never_touches_the_category(erp):
         assert db.execute("SELECT count(*) FROM own_product_category_history").fetchone()[0] == 1
 
 
-def test_price_rules_all_or_nothing_in_cents(erp):
+def test_m490_bulk_price_accepts_any_price_never_refuses_and_writes_nothing(erp):
+    """M-490 (05/12/2026): Novo preço, Acrescer and Descontar in R$ or %, valid or not, with any
+    selection: nothing is written (no price, no cost, no event, no history), never refused."""
     example(erp)
     add_product(erp, "z2821")
+    command(erp, "product.update", {"sku": "z2821", "version": 0, "data": {"cost_price": "50"}})
+    before = erp.snapshot()["products"]
     with erp.connection() as db:
-        db.execute("UPDATE product_pricing SET price=NULL WHERE sku='z2821'")
-    before = prices(erp, "z2819", "z2820", "z2821")
-    body = {"skus": ["z2819", "z2821"], "action": "increase", "mode": "percent", "amount": "5"}
-    with pytest.raises(ERPError, match="sem preço para reajustar: z2821"):
-        product_actions.bulk_price(erp, body)
-    body = {"skus": ["z2819", "z2820"], "action": "decrease", "mode": "value", "amount": "600"}
-    with pytest.raises(ERPError, match="negativo o preço de z2820"):
-        product_actions.bulk_price(erp, body)
-    with pytest.raises(ERPError, match="não encontrado: nao.existe") as error:
-        product_actions.bulk_price(
-            erp, {"skus": ["z2819", "nao.existe"], "action": "set", "amount": "1"}
-        )
-    assert error.value.status == 404
-    too_many = {"skus": [f"x{n}" for n in range(1001)], "action": "set", "amount": "1"}
-    for bad, message in (
-        (too_many, "1 a 1000"),
-        ({"skus": ["z2819"], "action": "dobrar", "amount": "1"}, "novo preço"),
-        ({"skus": ["z2819"], "action": "increase", "mode": "x", "amount": "1"}, "R\\$ ou %"),
-        ({"skus": ["z2819"], "action": "set", "amount": "0"}, "positivo"),
-        ({"skus": ["z2819"], "action": "set", "amount": True}, "número"),
-        ({"skus": ["z2819"], "action": "set", "amount": "1", "extra": 1}, "Informe"),
+        events = db.execute("SELECT count(*) FROM events").fetchone()[0]
+    for body in (
+        {"skus": ["z2819", "z2821"], "action": "increase", "mode": "percent", "amount": "5"},
+        {"skus": ["z2819", "z2820"], "action": "decrease", "mode": "value", "amount": "600"},
+        {"skus": ["z2819", "nao.existe"], "action": "set", "amount": "1"},
+        {"skus": [f"x{n}" for n in range(1001)], "action": "set", "amount": "1"},
+        {"skus": ["z2819"], "action": "dobrar", "amount": "1"},
+        {"skus": ["z2819"], "action": "set", "amount": True},
+        {"skus": ["z2819"], "action": "set", "amount": "1", "extra": 1},
+        {"skus": ["z2819"], "action": "set", "amount": "1", "operation_key": "tela-1"},
+        {},
     ):
-        with pytest.raises(ERPError, match=message):
-            product_actions.bulk_price(erp, bad)
-    assert prices(erp, "z2819", "z2820", "z2821") == before
-
-    # Novo preço is always R$, even if % comes along, and fills a product without price.
-    body = {"skus": ["z2821", "z2820"], "action": "set", "mode": "percent", "amount": "99.999"}
-    assert product_actions.bulk_price(erp, body)["changed"] == 2
-    assert prices(erp, "z2820", "z2821") == ["100.00", "100.00"]
-    body = {"skus": ["z2819"], "action": "increase", "mode": "percent", "amount": "12.345"}
-    assert product_actions.bulk_price(erp, body)["changes"] == [
-        {"sku": "z2819", "from": "800.0000", "to": "898.76"}
-    ]
-
-
-def test_the_same_operation_key_is_applied_once(erp):
-    example(erp)
-    body = {
-        "skus": ["z2819"],
-        "action": "increase",
-        "mode": "value",
-        "amount": "100",
-        "operation_key": "tela-1",
-    }
-    first = product_actions.bulk_price(erp, body, "dono@x.com")
-    again = product_actions.bulk_price(erp, body, "dono@x.com")
-    assert first["replayed"] is False and again["replayed"] is True
-    assert again["changes"] == first["changes"] and prices(erp, "z2819") == ["900.00"]
+        assert product_actions.bulk_price(erp, body, "dono@x.com") == {
+            "changed": 0,
+            "changes": [],
+            "message": "Nada foi alterado: o produto não tem mais preço próprio.",
+            "replayed": False,
+        }
+    assert erp.snapshot()["products"] == before
+    assert prices(erp, "z2819", "z2820", "z2821") == ["800.0000", "560.0000", None]
     with erp.connection() as db:
-        assert len(product_actions.price_history(db, "z2819")) == 1
+        assert db.execute("SELECT count(*) FROM events").fetchone()[0] == events
+        assert db.execute("SELECT count(*) FROM product_price_history").fetchone()[0] == 0
 
 
-def test_price_history_keeps_the_editor_and_the_command_too(erp):
+def test_m490_price_commands_change_nothing_and_the_old_history_stays(erp):
+    """The editor's save and product.price_adjust (an old screen, a robot) are accepted: the price
+    that comes is ignored, the cost of the same save is written. What the history kept stays."""
     example(erp)
-    command(erp, "product.update", {"sku": "z2819", "version": 0, "data": {"price": "750"}}, "ana")
-    command(erp, "product.update", {"sku": "z2819", "version": 1, "data": {"brand": "X"}}, "ana")
+    with erp.connection() as db:
+        db.execute(
+            "INSERT INTO product_price_history(sku,price_from,price_to,operation_key,actor,"
+            "created_at) VALUES ('z2819','750.0000','800.0000','antes','ana','2026-11-25')"
+        )
     command(
+        erp,
+        "product.update",
+        {"sku": "z2819", "version": 0, "data": {"price": "750", "cost_price": "600"}},
+        "ana",
+    )
+    answer = command(
         erp,
         "product.price_adjust",
         {
-            "items": [{"sku": "z2819", "version": 2}],
+            "items": [{"sku": "z2819", "version": 1}],
             "action": "set",
-            "mode": "value",
-            "amount": "700",
+            "mode": "percent",
+            "amount": "7",
         },
         "ze",
+    )
+    assert answer["changes"] == [] and answer["published"] is False
+    assert prices(erp, "z2819") == ["800.0000"]
+    assert next(p for p in erp.snapshot()["products"] if p["sku"] == "z2819")["cost_price"] == (
+        "600.0000"
     )
     with erp.connection() as db:
         rows = product_actions.price_history(db, "z2819")
     assert [(r["price_from"], r["price_to"], r["actor"]) for r in rows] == [
-        ("750.0000", "700.00", "ze"),
-        ("800.0000", "750.0000", "ana"),
+        ("750.0000", "800.0000", "ana")
     ]
-    with pytest.raises(ERPError, match="sempre em R\\$"):
-        command(
-            erp,
-            "product.price_adjust",
-            {
-                "items": [{"sku": "z2819", "version": 2}],
-                "action": "set",
-                "mode": "percent",
-                "amount": "7",
-            },
-        )

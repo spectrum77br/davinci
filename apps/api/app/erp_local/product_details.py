@@ -175,6 +175,7 @@ def history(db, sku):
 
 
 def normalize(raw):
+    # M-490: "price" (the product's own price, which left the product) is accepted and ignored.
     allowed = DETAIL_FIELDS | REMOVED_FIELDS | {"name", "price", "cost_price"}
     if not isinstance(raw, dict) or set(raw) - allowed:
         raise ERPError("product_fields", "Campos do produto não reconhecidos.")
@@ -275,25 +276,25 @@ def apply(erp, db, key, p, *, _other_tag=False):
     name = product["name"]
     if not _other_tag or "name" in raw:
         name = text(raw.get("name", name), "nome")
-    price = db.execute(
-        "SELECT price,cost_price FROM product_pricing WHERE sku=?", (product["sku"],)
+    # M-490 (05/12/2026): the product has no own price any more. A "price" that still comes (an old
+    # sheet, Novo, Clonar, the translator's PATCH) is ignored in silence and never refused; the one
+    # stored stays as it is until limpar_preco_m490 (no save takes it out). Only the cost is kept.
+    row = db.execute(
+        "SELECT cost_price FROM product_pricing WHERE sku=?", (product["sku"],)
     ).fetchone()
-    prices = []
-    for index, field in enumerate(["price", "cost_price"]):
-        prices.append(
-            str(number(raw[field], unit=True, zero=True))
-            if raw.get(field) not in (None, "")
-            else price[index]
-            if price
-            else None
-        )
+    cost_before = row[0] if row else None
+    cost = (
+        str(number(raw["cost_price"], unit=True, zero=True))
+        if raw.get("cost_price") not in (None, "")
+        else cost_before
+    )
     # What a person changes here stops following Bling for this product (catalog_follow.keep).
     from app.erp_local import catalog_follow
 
     own = []
     if name != product["name"]:
         own.append("name")
-    if catalog_follow._decimal(prices[1]) != catalog_follow._decimal(price[1] if price else None):
+    if catalog_follow._decimal(cost) != catalog_follow._decimal(cost_before):
         own.append("cost")
     if current["status"] != data["status"]:
         own.append("status")
@@ -358,24 +359,15 @@ def apply(erp, db, key, p, *, _other_tag=False):
         )
     db.execute("UPDATE products SET name=? WHERE sku=?", (name, product["sku"]))
     db.execute(
-        "INSERT INTO product_pricing VALUES (?,?,?) ON CONFLICT(sku) DO UPDATE SET "
-        "price=excluded.price,cost_price=excluded.cost_price",
-        (product["sku"], *prices),
+        "INSERT INTO product_pricing(sku,price,cost_price) VALUES (?,NULL,?) ON CONFLICT(sku) "
+        "DO UPDATE SET cost_price=excluded.cost_price",
+        (product["sku"], cost),
     )
-    from app.erp_local import price_table, product_actions
+    from app.erp_local import price_table
 
     actor = db.execute("SELECT actor FROM events WHERE operation_key=?", (key,)).fetchone()
-    product_actions.record_price_change(
-        erp, db, key, product["sku"], price[0] if price else None, prices[0]
-    )
     price_table.record_cost_change(
-        erp,
-        db,
-        key,
-        product["sku"],
-        price[1] if price else None,
-        prices[1],
-        actor[0] if actor else "ERP",
+        erp, db, key, product["sku"], cost_before, cost, actor[0] if actor else "ERP"
     )
     store(erp, db, key, product["sku"], current, data)
     if current["status"] != data["status"]:

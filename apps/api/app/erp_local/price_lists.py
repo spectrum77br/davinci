@@ -175,12 +175,14 @@ def quote(erp, db, identifier, skus, raw_context):
             "A lista não se aplica ao cliente, pagamento, região ou conta selecionados.",
             409,
         )
-    prices, bases = {}, {}
+    # M-490 (05/12/2026): the product has no own price (preço de cadastro) any more, and the cost
+    # never takes its place. A list in % or in R$ is calculated on that price, so it gives no price
+    # for the product: the answer warns, without an error, and the item keeps the price typed in
+    # the sale. A custom list (its own prices) works as before.
+    prices, bases, without = {}, {}, []
     for sku in sorted(set(skus)):
         erp.product(db, sku)
-        price = db.execute("SELECT price FROM product_pricing WHERE sku=?", (sku,)).fetchone()
-        base = Decimal(price[0]) if price and price[0] is not None else None
-        bases[sku] = str(base) if base is not None else None
+        bases[sku] = None
         if data["mode"] == "custom":
             if sku not in data["prices"]:
                 raise ERPError(
@@ -188,16 +190,8 @@ def quote(erp, db, identifier, skus, raw_context):
                 )
             value = Decimal(data["prices"][sku])
         else:
-            if base is None:
-                raise ERPError(
-                    "price_list_base_missing", "Preço de cadastro pendente para " + sku, 409
-                )
-            change = (
-                base * Decimal(data["value"]) / 100
-                if data["mode"] == "percent"
-                else Decimal(data["value"])
-            )
-            value = base + change if data["action"] == "surcharge" else base - change
+            without.append(sku)
+            continue
         if value < 0:
             raise ERPError("price_list_negative", "A lista produz preço negativo para " + sku, 409)
         prices[sku] = str(
@@ -212,7 +206,16 @@ def quote(erp, db, identifier, skus, raw_context):
         "base_prices": bases,
         "prices": prices,
     }
-    return {**frozen, "token": hashlib.sha256(dumps(frozen).encode()).hexdigest()}
+    answer = {**frozen, "token": hashlib.sha256(dumps(frozen).encode()).hexdigest()}
+    if without:
+        answer["aviso"] = (
+            "Não há preço de cadastro: a lista "
+            + ("em %" if data["mode"] == "percent" else "em R$")
+            + " não calcula o preço de "
+            + ", ".join(without)
+            + ". Informe o preço no item."
+        )
+    return answer
 
 
 def bind(erp, db, payload, old, items, raw_context):
@@ -227,18 +230,24 @@ def bind(erp, db, payload, old, items, raw_context):
         and previous["id"] == identifier
         and previous["token"] == token
         and previous["context"] == ctx
-        and set(previous["prices"]) == {i["sku"] for i in items}
+        and set(previous["base_prices"]) == {i["sku"] for i in items}
     ):
         frozen = previous
     else:
-        frozen = quote(erp, db, identifier, [i["sku"] for i in items], ctx)
+        quoted = quote(erp, db, identifier, [i["sku"] for i in items], ctx)
+        frozen = {k: v for k, v in quoted.items() if k != "aviso"}  # M-490: the warning is not kept
         if frozen["token"] != token:
             raise ERPError(
                 "price_quote_changed",
                 "Aplique a lista novamente antes de salvar; preços ou contexto mudaram.",
                 409,
             )
-    if any(Decimal(i["unit_price"]) != Decimal(frozen["prices"][i["sku"]]) for i in items):
+    # M-490: an item the list gave no price for (no preço de cadastro) keeps the price typed.
+    if any(
+        Decimal(i["unit_price"]) != Decimal(frozen["prices"][i["sku"]])
+        for i in items
+        if i["sku"] in frozen["prices"]
+    ):
         raise ERPError(
             "price_quote_mismatch",
             "Os preços diferem da lista. Aplique novamente ou escolha preço manual.",

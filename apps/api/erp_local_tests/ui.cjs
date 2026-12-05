@@ -171,6 +171,10 @@ test('simple product submission preserves the typed SKU despite hidden component
   assert.equal(requests[0].kind,'product.create');
   assert.equal(requests[0].payload.sku,'new.sku');
   assert.deepEqual(requests[0].payload.components,[]);
+  // M-490 (05/12/2026): no own price: the form has no "Preço de cadastro" and sends no price.
+  assert.equal(d.querySelector('#product-form [name=price]'),null);
+  assert.doesNotMatch(d.querySelector('#product-form').textContent,/Preço de cadastro/);
+  assert.ok(!Object.hasOwn(requests[0].payload,'price'));
   dom.window.close();
 });
 
@@ -4224,6 +4228,23 @@ test('explicit price preview updates unsaved item prices and carries its token w
   assert.equal(requests[1].payload.items[0].unit_price,'90.0000');
 });
 
+test('M-490: a list in % without own price warns, keeps the typed price and saves with the token',async()=>{
+  const l={id:'L1',name:'Dez por cento',status:'active',data:{mode:'percent',scope:'all',action:'discount',value:'10',prices:{}}};
+  const aviso='Não há preço de cadastro: a lista em % não calcula o preço de demo.aparelho. Informe o preço no item.';
+  const {dom,document:d,requests}=await setup({price_lists:[l],price_preview:{token:'quote-sem-preco',prices:{},aviso}});
+  dom.window.HTMLElement.prototype.scrollIntoView=()=>{};
+  d.querySelector('nav [data-page=orders]').click();d.querySelector('[data-open-form=order-form]').click();
+  const f=d.querySelector('#order-form');f.querySelector('[name=customer_name]').value='Cliente local';f.querySelector('[name=price_list_id]').value='L1';
+  f.querySelector('[name=unit_price]').value='77.00';
+  f.querySelector('#sale-apply-prices').click();await new Promise(r=>setImmediate(r));
+  assert.equal(requests.length,1);
+  assert.equal(f.querySelector('[name=unit_price]').value,'77.00');assert.equal(f.querySelector('[name=price_quote_token]').value,'quote-sem-preco');
+  const notice=d.getElementById('notice');assert.equal(notice.textContent,aviso);assert.equal(notice.classList.contains('error'),false);
+  f.dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));await new Promise(r=>setImmediate(r));
+  assert.equal(requests[1].kind,'order.save');assert.equal(requests[1].payload.price_quote_token,'quote-sem-preco');
+  assert.equal(requests[1].payload.items[0].unit_price,'77.00');
+});
+
 test('seller identity and commission policy save together without creating access credentials',async()=>{
   const {dom,document:d,requests}=await setup();dom.window.HTMLElement.prototype.scrollIntoView=()=>{};
   d.querySelector('[data-menu-target=sellers]').click();d.querySelector('[data-open-form=seller-form]').click();
@@ -4422,19 +4443,52 @@ test('price preview in a proposal updates its own items and total without saving
 });
 
 test('POS product search adds canonical items without submitting a sale or losing GTIN zeros',async()=>{
- const product={sku:'demo.aparelho',name:'Aparelho de teste',kind:'simple',components:[],price:'12.3456',details:{gtin:'0123456789012'},balances:[{depot:'geral',physical:'8',reserved:'0',available:'8'}]};
+ // M-490 (05/12/2026): no own price any more; even an old one still in the state, or the cost, is not used: the price is typed.
+ const product={sku:'demo.aparelho',name:'Aparelho de teste',kind:'simple',components:[],price:'12.3456',cost_price:'8.0000',details:{gtin:'0123456789012'},balances:[{depot:'geral',physical:'8',reserved:'0',available:'8'}]};
  const {dom,document:d,requests}=await setup({cash_register:[cashFixture()],products:[product]});
  d.querySelector('[data-menu-target=pos]').click();
  const search=d.querySelector('#pos-product-search');search.value='0123456789012';
  search.dispatchEvent(new dom.window.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
  assert.equal(d.querySelectorAll('#pos-order-form .item-line').length,1);
  assert.equal(d.querySelector('#pos-order-form [name=sku]').value,'demo.aparelho');
- assert.equal(d.querySelector('#pos-order-form [name=unit_price]').value,'12.3456');
+ assert.equal(d.querySelector('#pos-order-form [name=unit_price]').value,'');
  assert.deepEqual(requests,[]);
+ d.querySelector('#pos-order-form [name=unit_price]').value='12.3456';
  const f=d.querySelector('#pos-order-form');f.dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));await new Promise(r=>setImmediate(r));
  assert.equal(requests[0].kind,'pos.save');assert.equal(requests[0].payload.cash_id,'cash-a');assert.equal(requests[0].payload.cash_version,7);
  assert.equal(requests[0].payload.order.items[0].sku,'demo.aparelho');
+ assert.equal(requests[0].payload.order.items[0].unit_price,'12.3456');
  assert.ok(!Object.hasOwn(requests[0].payload.order,'status'));
+});
+
+test('M-490: a sale, proposal or POS line never invents R$ 10,00 for an ERP product; the purchase line keeps the cost',async()=>{
+ // M-490 (05/12/2026): sem preço próprio, o produto criado no ERP (sem origem) entrava a R$ 10,00 na venda.
+ const ap=(sku,extra={})=>({sku,name:sku,kind:'simple',components:[],cost_price:'8.0000',balances:[{depot:'geral',physical:'8',reserved:'0',available:'8'}],...extra});
+ const {dom,document:d,requests}=await setup({cash_register:[cashFixture()],products:[ap('b.clone'),ap('a.bling',{origin:{sellable:true}})]});
+ dom.window.HTMLElement.prototype.scrollIntoView=()=>{};
+ const pick=(row,sku)=>{const s=row.querySelector('select[name=sku]');s.value=sku;s.dispatchEvent(new dom.window.Event('change',{bubbles:true}));return row.querySelector('[name=unit_price]').value;};
+ const lines=f=>[...f.querySelectorAll('.item-line')];
+ d.querySelector('nav [data-page=orders]').click();d.querySelector('[data-open-form=order-form]').click();
+ const f=d.querySelector('#order-form');
+ assert.equal(f.querySelector('select[name=sku]').value,'b.clone');assert.equal(f.querySelector('[name=unit_price]').value,'');
+ assert.equal(pick(lines(f)[0],'a.bling'),'');assert.equal(pick(lines(f)[0],'b.clone'),'');
+ f.querySelector('[data-add-item]').click();assert.equal(lines(f)[1].querySelector('[name=unit_price]').value,'');
+ lines(f)[1].remove();f.querySelector('[name=customer_name]').value='Cliente local';f.querySelector('[name=unit_price]').value='49.90';
+ f.dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));await new Promise(r=>setImmediate(r));
+ assert.equal(requests[0].kind,'order.save');assert.deepEqual(requests[0].payload.items,[{sku:'b.clone',quantity:'1',unit_price:'49.90'}]);
+ d.querySelector('[data-menu-target=proposals]').click();d.querySelector('[data-open-form="proposal-form"]').click();
+ const q=d.querySelector('#proposal-form');
+ assert.equal(q.querySelector('[name=unit_price]').value,'');assert.equal(pick(lines(q)[0],'a.bling'),'');assert.equal(pick(lines(q)[0],'b.clone'),'');
+ d.querySelector('[data-menu-target=pos]').click();
+ const search=d.querySelector('#pos-product-search');search.value='b.clone';
+ search.dispatchEvent(new dom.window.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+ const pos=d.querySelector('#pos-order-form');
+ assert.equal(pos.querySelector('[name=unit_price]').value,'');assert.equal(pick(lines(pos)[0],'a.bling'),'');assert.equal(pick(lines(pos)[0],'b.clone'),'');
+ // A linha de custo (compra) não mudou: traz o custo do produto.
+ d.querySelector('nav [data-page=purchases]').click();d.querySelector('[data-open-form=purchase-form]').click();
+ const c=d.querySelector('#purchase-form');
+ assert.equal(c.querySelector('[name=unit_price]').value,'8.0000');assert.equal(pick(lines(c)[0],'a.bling'),'8.0000');
+ assert.equal(requests.length,1);
 });
 
 test('POS duplicate GTIN blocks insertion and does not auto-save a guessed product',async()=>{

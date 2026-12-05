@@ -187,7 +187,9 @@ function stockTable(preview=false) {
 
 function itemLine(components=false, simpleOnly=false, initial=null) {
   const products=state.products.filter(p=>(!simpleOnly||p.kind==='simple')&&(components||simpleOnly||p.details?.status!=='inactive'||p.sku===initial?.sku) && (components||simpleOnly||!p.origin||p.origin.sellable||p.details?.version>0&&p.details.status==='active'||p.sku===initial?.sku));
-  const openingPrice=initial?.unit_price??(simpleOnly?products[0]?.cost_price:products[0]?.price);
+  // M-490: venda não sugere preço do produto (ele não tem mais preço próprio; o custo não entra no lugar).
+  // A linha de venda abre vazia: o '' fecha o caminho do R$ 10,00 de demonstração, que fica só para a linha de custo.
+  const openingPrice=initial?.unit_price??(simpleOnly?products[0]?.cost_price:'');
   const price=components?'':`<label>Preço unitário (R$)<input name="unit_price" type="number" min="0" step="0.0001" value="${esc(openingPrice??(products[0]?.origin?'':'10.00'))}" required></label>`;
   return `<div class="item-line ${components?'components':''}" data-price-kind="${simpleOnly?'cost':'sale'}"><label>${components?'Componente':'Produto'}<select name="sku">${options(products,initial?.sku)}</select></label><label>Quantidade<input name="quantity" type="number" min="0.001" step="0.001" value="${esc(initial?.quantity||1)}" required></label>${price}<button type="button" class="remove" data-remove-item aria-label="Remover item">×</button></div>`;
 }
@@ -251,7 +253,7 @@ function products() {
   if(productsView==='flex'&&typeof flexPage==='function')return productViewTabs()+flexPage();
   // M-256: a aba Movimentação (product-movement.js), só com as rotas do DaVinci.
   if(productsView==='movimentacao'&&typeof movimentacaoPage==='function')return productViewTabs()+movimentacaoPage();
-  return productViewTabs()+ownProductsPage()+panel('Novo produto','Os cadastros e alterações pertencem ao nosso banco; nenhuma gravação é enviada ao Bling.',`<form id="product-form"><div class="forms"><label>SKU<input name="product_sku" required maxlength="100" placeholder="ex.: teste.aparelho"></label><label>Nome<input name="name" required maxlength="120" placeholder="Nome do produto"></label><label>Unidade<input name="unit" maxlength="6" placeholder="UN"></label><label>GTIN / EAN<input name="gtin" maxlength="40"></label><label>GTIN tributário<input name="gtin_tax" maxlength="40"></label><label>Tipo<select name="kind" id="product-kind"><option value="simple">Produto físico</option><option value="service">Serviço · sem estoque</option><option value="kit">Kit virtual</option></select></label><label>Preço de cadastro (R$)<input name="price" type="number" min="0" step="0.0001" value="0"></label><label>Custo inicial (R$)<input name="cost_price" type="number" min="0" step="0.0001" value="0"></label></div><div id="components-block" hidden>${itemsForm(true)}</div><div class="form-footer"><span>O saldo inicial é lançado em Estoque.</span><button>Cadastrar localmente</button></div></form>`)+productDetailsForm();
+  return productViewTabs()+ownProductsPage()+panel('Novo produto','Os cadastros e alterações pertencem ao nosso banco; nenhuma gravação é enviada ao Bling.',`<form id="product-form"><div class="forms"><label>SKU<input name="product_sku" required maxlength="100" placeholder="ex.: teste.aparelho"></label><label>Nome<input name="name" required maxlength="120" placeholder="Nome do produto"></label><label>Unidade<input name="unit" maxlength="6" placeholder="UN"></label><label>GTIN / EAN<input name="gtin" maxlength="40"></label><label>GTIN tributário<input name="gtin_tax" maxlength="40"></label><label>Tipo<select name="kind" id="product-kind"><option value="simple">Produto físico</option><option value="service">Serviço · sem estoque</option><option value="kit">Kit virtual</option></select></label><label>Custo inicial (R$)<input name="cost_price" type="number" min="0" step="0.0001" value="0"></label></div><div id="components-block" hidden>${itemsForm(true)}</div><div class="form-footer"><span>O saldo inicial é lançado em Estoque.</span><button>Cadastrar localmente</button></div></form>`)+productDetailsForm();
 }
 
 function stock() {
@@ -433,7 +435,7 @@ document.addEventListener('click',event=>{
 });
 document.addEventListener('change',event=>{
   if(event.target.id==='event-store')document.querySelector('#channel-event-form [name=channel]').value=event.target.selectedOptions[0].dataset.channel;
-  if(event.target.matches('select[name=sku]')){const row=event.target.closest('.item-line');const price=row?.querySelector('input[name=unit_price]');const product=state.products.find(p=>p.sku===event.target.value);if(price)price.value=(row.dataset.priceKind==='cost'?product?.cost_price:product?.price)??(product?.origin?'':'10.00');}
+  if(event.target.matches('select[name=sku]')){const row=event.target.closest('.item-line');const price=row?.querySelector('input[name=unit_price]');const product=state.products.find(p=>p.sku===event.target.value);if(price)price.value=(row.dataset.priceKind==='cost'?product?.cost_price:'')??(product?.origin?'':'10.00');}
   if(event.target.matches('select[name=sku]')){updateSaleTotal();updateProposalTotal();}
   if(event.target.id==='product-kind')document.getElementById('components-block').hidden=event.target.value!=='kit';
   if(event.target.id==='stock-type')document.getElementById('destination-block').hidden=event.target.value!=='T';
@@ -448,7 +450,7 @@ document.addEventListener('submit',event=>{
     flowAction('events',{...eventPayload,order_created_at:new Date(payload.order_created_at).toISOString(),occurred_at:new Date(payload.occurred_at).toISOString(),items:payload.event_type==='order.confirmed'?formItems(form):[]});return;
   }
   if(form.getAttribute('id')==='product-form'){
-    command('product.create',{sku:payload.product_sku,name:payload.name,kind:payload.kind,price:payload.price,cost_price:payload.cost_price,unit:payload.unit,gtin:payload.gtin,gtin_tax:payload.gtin_tax,components:payload.kind==='kit'?formItems(form).map(({sku,quantity})=>({sku,quantity})):[]});
+    command('product.create',{sku:payload.product_sku,name:payload.name,kind:payload.kind,cost_price:payload.cost_price,unit:payload.unit,gtin:payload.gtin,gtin_tax:payload.gtin_tax,components:payload.kind==='kit'?formItems(form).map(({sku,quantity})=>({sku,quantity})):[]});
   }else if(form.getAttribute('id')==='stock-form'){for(const k of ['unit_cost','purchase_price'])if(payload.type==='T'||payload[k]==='')delete payload[k];command(payload.type==='T'?'stock.transfer':'stock.post',payload);}
   else if(form.getAttribute('id')==='depot-form')command('depot.create',payload);
   else if(form.getAttribute('id')==='order-form')submitSaleForm(form);

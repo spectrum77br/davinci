@@ -253,13 +253,14 @@ def _csv_do_erp_de_verdade(tmp_path: Path) -> str:
 
 async def test_m488_a_carga_le_o_csv_novo_do_erp_so_conferindo(cena, db: AsyncSession, tmp_path):
     """(d) da M-488 e da M-489: a carga do NCM lê o CSV novo do ERP (sem Marca, Tags, Peso
-    líquido… e, desde a M-489, sem CEST) pelo nome da coluna e chega ao mesmo plano do CSV de antes
-    (que tinha a coluna CEST). Só conferir: nada gravado."""
+    líquido… e, desde a M-489, sem CEST; desde a M-490, sem Preço próprio) pelo nome da coluna e
+    chega ao mesmo plano do CSV de antes (que tinha a coluna CEST). Só conferir: nada gravado."""
     novo = _csv_do_erp_de_verdade(tmp_path)
     cabecalho = novo.lstrip("\ufeff").splitlines()[0].split(";")
     assert {"Código", "Descrição", "Situação", "NCM", "Origem"} <= set(cabecalho)
     assert not {"Marca", "Tags", "Peso líquido", "Estoque mínimo", "DUN"} & set(cabecalho)
     assert "CEST" not in cabecalho and "CEST" in CSV_ERP.splitlines()[0]  # M-489
+    assert "Preço próprio" not in cabecalho  # M-490
     cadastro = carga.ler_csv(novo)
     assert cadastro.por_sku == cena.cadastro.por_sku
     regras_antes, importacao_antes = await _regras(db), await _importacao(db)

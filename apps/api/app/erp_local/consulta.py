@@ -52,6 +52,7 @@ READ_PREFIXES = ("/api/erp-local/store-sales/papers/",)
 # - the ERP's own sale price of the selected products: it goes to no listing and no store (the
 #   listings get the Tabela de Preços), only suggests the price of a manual sale and is the base
 #   of the ERP's price lists; Bling's price does not change and the mirror never copies it back.
+#   M-490 (05/12/2026): the own price left the product; the route stays and changes nothing.
 # Everything else, /api/erp-local/commands included (category.assign, product.price_adjust), is
 # still refused.
 CONSULTA_WRITES = (

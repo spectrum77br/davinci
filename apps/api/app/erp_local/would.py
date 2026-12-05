@@ -282,81 +282,22 @@ def stock_sync(erp):
     return {"would": True, "message": text, "csv": "/api/erp-local/homolog/plans/stock.csv"}
 
 
-def _money(value):
-    from decimal import Decimal, InvalidOperation
-
-    try:
-        number = Decimal(str(value))
-    except (InvalidOperation, TypeError, ValueError):
-        return None
-    return number.quantize(Decimal("0.01")) if number.is_finite() else None
-
-
 def price_sync(erp):
     """What "Sincronizar preços na loja virtual" would send: the ERP's own price for each listing.
 
-    The ERP has no store price list yet, so its price is the product's registered price. Today the
-    listings carry DaVinci's pricing, so every difference is a price this button would overwrite.
+    The ERP has no store price list yet, so its price was the product's registered price. M-490
+    (05/12/2026): the product has no own price any more (and the cost never takes its place), so
+    the button would send no price to any listing: every listing counts as "Sem preço no ERP" and
+    the list to download is empty. The button stays; it has nothing to send.
     """
-    rows, same, missing, considered = [], 0, 0, 0
     with erp.connection() as db:
         links, _ = _listings(db)
-        by_bling = {}
-        for r in db.execute("SELECT sku,data FROM catalog_origin"):
-            source = json.loads(r["data"]).get("bling_product_id")
-            if source:
-                by_bling[str(source)] = r["sku"]
-        prices = {
-            r[0].lower(): (r[0], r[1]) for r in db.execute("SELECT sku,price FROM product_pricing")
-        }
-        for link in links:
-            if link["archived"] or link["vacation"]:
-                continue
-            considered += 1
-            sku = (
-                by_bling.get(str(link["bling_id"])) or (prices.get(link["sku"].lower()) or ("",))[0]
-            )
-            own = _money((prices.get(sku.lower()) or (None, None))[1]) if sku else None
-            current = _money(link["listing_price"])
-            if own is None:
-                missing += 1
-                continue
-            if current == own:
-                same += 1
-                continue
-            rows.append(
-                {
-                    "canal": link["channel"],
-                    "loja": link["store"],
-                    "anuncio": link["listing"],
-                    "variacao": link["variation"],
-                    "sku": sku,
-                    "preco_no_anuncio": str(current) if current is not None else "",
-                    "erp_mandaria": str(own),
-                    "alerta": "preço de cadastro de R$ 1,00 ou menos" if own <= 1 else "",
-                }
-            )
+    considered = sum(1 for link in links if not link["archived"] and not link["vacation"])
+    rows = []
     _keep(erp, "price", rows)
-    placeholder = sum(1 for r in rows if r["alerta"])
-    unknown = sum(1 for r in rows if not r["preco_no_anuncio"])
     text = (
-        f"Mandaria o preço de cadastro do ERP a {considered - missing} anúncios"
-        + (f" ({same} já com esse preço)" if same else "")
-        + "."
-        + (
-            f" Atenção: em {placeholder} deles esse preço é R$ 1,00 ou menos (o valor de cadastro "
-            "que veio do Bling, não o preço de venda): ligar isto colocaria esses anúncios "
-            "a R$ 1,00."
-            if placeholder
-            else ""
-        )
-        + (
-            f" O preço atual de {unknown} anúncios não fica no cadastro do anúncio: quem define é "
-            "a precificação do DaVinci, por isso não dá para comparar."
-            if unknown
-            else ""
-        )
-        + f" Sem preço no ERP: {missing}. Nada foi enviado às contas."
+        "Mandaria o preço de cadastro do ERP a 0 anúncios: o produto não tem mais preço próprio."
+        f" Sem preço no ERP: {considered}. Nada foi enviado às contas."
     )
     record(
         erp,
@@ -364,10 +305,10 @@ def price_sync(erp):
         "Todos os anúncios",
         {
             "anuncios": considered,
-            "iguais": same,
-            "diferentes": len(rows),
-            "a_um_real": placeholder,
-            "sem_preco": missing,
+            "iguais": 0,
+            "diferentes": 0,
+            "a_um_real": 0,
+            "sem_preco": considered,
             "would": text,
         },
     )

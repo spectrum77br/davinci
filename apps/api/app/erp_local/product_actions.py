@@ -4,10 +4,10 @@ Removal is reversible: documents, movements and images keep every reference. A p
 becomes a service when no stock or composition depends on it.
 """
 
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from decimal import Decimal
 
 from app.erp_local import product_details, product_structures
-from app.erp_local.core import ERPError, duplicate_sku, number, sku_taken, text
+from app.erp_local.core import ERPError, duplicate_sku, sku_taken, text
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS product_price_history (
@@ -26,8 +26,6 @@ COMMANDS = {
     "product.rename",
 }
 BATCH_LIMIT = 1000
-PRICE_ACTIONS = {"set", "increase", "decrease"}
-CENTS = Decimal("0.01")
 
 
 def _selected(erp, db, raw, limit=BATCH_LIMIT):
@@ -136,29 +134,9 @@ def _batch(erp, db, key, p):
     return {"updated": len(results), "external_writes": False}
 
 
-def _decimal(value):
-    try:
-        return Decimal(str(value))
-    except (InvalidOperation, TypeError, ValueError):
-        return None
-
-
-def record_price_change(erp, db, key, sku, before, after, *, always=False):
-    """Who changed the ERP's own sale price, when, and from what to what (M-47). The editor's
-    save only counts when the price really changed; a mass change keeps every product it set."""
-    if after is None:
-        return
-    if not always and before is not None and _decimal(before) == _decimal(after):
-        return
-    actor = db.execute("SELECT actor FROM events WHERE operation_key=?", (key,)).fetchone()
-    db.execute(
-        "INSERT INTO product_price_history(sku,price_from,price_to,operation_key,actor,"
-        "created_at) VALUES (?,?,?,?,?,?)",
-        (sku, before, str(after), key or "ERP", actor[0] if actor else "ERP", erp.now()),
-    )
-
-
 def price_history(db, sku):
+    """Who changed the ERP's own sale price, when, and from what to what (M-47), up to M-490: the
+    record stays as it was; nothing writes here any more (the own price left the product)."""
     return [
         dict(r)
         for r in db.execute(
@@ -170,94 +148,23 @@ def price_history(db, sku):
 
 
 def _price_adjust(erp, db, key, p):
-    """Novo preço (set, always in R$), Acrescer or Descontar (in R$ or %) on the ERP's own sale
-    price. All or nothing, at most 1,000 products, the result in cents. Never published."""
-    if set(p) != {"items", "action", "mode", "amount"}:
-        raise ERPError("product_price_adjust", "Informe ação, tipo, valor e produtos.")
-    if p["action"] not in PRICE_ACTIONS or p["mode"] not in {"value", "percent"}:
-        raise ERPError(
-            "product_price_adjust", "Escolha novo preço, acrescer ou descontar, em R$ ou %."
-        )
-    if p["action"] == "set" and p["mode"] != "value":
-        raise ERPError("product_price_adjust", "O novo preço é sempre em R$.")
-    amount = number(p["amount"], unit=True)
-    changes = []
-    for sku, version in _selected(erp, db, p["items"]):
-        _check_version(product_details.details(db, sku), version)
-        row = db.execute("SELECT price FROM product_pricing WHERE sku=?", (sku,)).fetchone()
-        before = row["price"] if row else None
-        if p["action"] == "set":
-            new = amount
-        else:
-            if before is None or _decimal(before) is None:
-                raise ERPError("product_price_missing", "Produto sem preço para reajustar: " + sku)
-            old = _decimal(before)
-            delta = amount if p["mode"] == "value" else old * amount / 100
-            new = old + delta if p["action"] == "increase" else old - delta
-            if new < 0:
-                raise ERPError(
-                    "product_price_negative", "O reajuste deixa negativo o preço de " + sku
-                )
-        new = new.quantize(CENTS, rounding=ROUND_HALF_UP)
-        db.execute(
-            "INSERT INTO product_pricing(sku,price,cost_price) VALUES (?,?,NULL) "
-            "ON CONFLICT(sku) DO UPDATE SET price=excluded.price",
-            (sku, str(new)),
-        )
-        record_price_change(erp, db, key, sku, before, new, always=True)
-        changes.append({"sku": sku, "from": before, "to": str(new)})
-    return {"changes": changes, "published": False, "external_writes": False}
+    """M-490 (05/12/2026): the product has no own price any more. Novo preço, Acrescer and
+    Descontar are accepted and ignored in silence (never refused, nothing written): no change."""
+    return {"changes": [], "published": False, "external_writes": False}
 
 
 def bulk_price(erp, body, actor=None):
-    """Produtos 2 › Configuração (M-47): Novo preço, Acrescer or Descontar for every selected
-    product, through product.price_adjust (same rules, one event with who did it). Accepted
-    while Bling owns the base (consulta.CONSULTA_WRITES); the price goes nowhere else."""
-    from uuid import uuid4
-
-    if (
-        not isinstance(body, dict)
-        or not {"skus", "action", "amount"} <= set(body)
-        or set(body) - {"skus", "action", "mode", "amount", "operation_key"}
-    ):
+    """Produtos 2 › Configuração (M-47), the Preço line. M-490 (05/12/2026): the product has no
+    own price any more, so the price that comes is ignored in silence: nothing is written, never
+    refused because of it, and the answer says that no product changed. The line stays on the
+    screen (product-list.js); Categoria and Tag go by their own routes, as before."""
+    if not isinstance(body, dict):
         raise ERPError("bulk_price_fields", "Informe os produtos, a ação e o valor.")
-    raw = body["skus"]
-    if not isinstance(raw, list) or not 1 <= len(raw) <= BATCH_LIMIT:
-        raise ERPError("bulk_price_batch", f"Selecione de 1 a {BATCH_LIMIT} produtos.")
-    skus = list(dict.fromkeys(text(sku, "SKU") for sku in raw))
-    action = body["action"]
-    if action not in PRICE_ACTIONS:
-        raise ERPError("bulk_price_action", "Escolha novo preço, acrescer ou descontar.")
-    mode = "value" if action == "set" else body.get("mode", "value")
-    if mode not in {"value", "percent"}:
-        raise ERPError("bulk_price_mode", "Escolha R$ ou %.")
-    amount = body["amount"]
-    if isinstance(amount, bool) or not isinstance(amount, str | int | float):
-        raise ERPError("invalid_number", "Informe um número válido.")
-    key = body.get("operation_key") or "bulk-price:" + uuid4().hex
-    key = text(key, "identificador da operação")
-    with erp.connection() as db:
-        db.execute("BEGIN IMMEDIATE")
-        try:
-            items = []
-            for sku in skus:
-                if not db.execute("SELECT 1 FROM products WHERE sku=?", (sku,)).fetchone():
-                    raise ERPError("product_not_found", "Produto não encontrado: " + sku, 404)
-                items.append({"sku": sku, "version": product_details.details(db, sku)["version"]})
-            payload = {"items": items, "action": action, "mode": mode, "amount": str(amount)}
-            result = erp.execute_in(
-                db, key, "product.price_adjust", payload, *([actor] if actor else [])
-            )
-            db.commit()
-        except Exception:
-            db.rollback()
-            raise
-    count = len(result["changes"])
     return {
-        "changed": count,
-        "changes": result["changes"],
-        "message": f"Preço alterado em {count} produto" + ("" if count == 1 else "s"),
-        "replayed": result.get("replayed", False),
+        "changed": 0,
+        "changes": [],
+        "message": "Nada foi alterado: o produto não tem mais preço próprio.",
+        "replayed": False,
     }
 
 
@@ -302,9 +209,8 @@ def _clone(erp, db, key, p, components=None):
         raise ERPError("product_clone", "Informe produto de origem, novo SKU e nome.")
     source = erp.product(db, p["sku"])
     sku = source["sku"]
-    pricing = db.execute(
-        "SELECT price,cost_price FROM product_pricing WHERE sku=?", (sku,)
-    ).fetchone()
+    # M-490: only the cost goes to the clone (the own price left the product).
+    pricing = db.execute("SELECT cost_price FROM product_pricing WHERE sku=?", (sku,)).fetchone()
     structure = product_structures.details(db, source)
     new_sku = text(p["new_sku"], "novo SKU")
     created = {
@@ -313,7 +219,6 @@ def _clone(erp, db, key, p, components=None):
         "sku": p["new_sku"],
         "name": text(p["name"], "nome"),
         "kind": source["kind"],
-        "price": (pricing["price"] if pricing else None) or "0",
         "cost_price": (pricing["cost_price"] if pricing else None) or "0",
     }
     if source["kind"] == "kit":

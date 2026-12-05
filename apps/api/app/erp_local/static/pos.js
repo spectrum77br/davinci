@@ -13,10 +13,11 @@ function posTenderLine(methods=null,banks=null,amount=''){
  methods=methods||(state.payment_methods||[]).filter(m=>m.status==='active'&&['receivable','both'].includes(m.data.applicability));banks=banks||`<option value="">Selecione a conta</option>${(state.finance?.banks||[]).map(b=>`<option value="${esc(b.id)}">${esc(b.name)}</option>`).join('')}`;
  return `<div class="pos-tender forms"><label>Forma de pagamento<select name="method_id">${methods.map(m=>`<option value="${esc(m.id)}">${esc(m.name)}</option>`).join('')}</select></label><label>Valor<input name="tender_amount" type="number" min="0.01" step="0.01" value="${esc(amount)}" required></label><label>Recebimento<select name="receipt"><option value="open">A receber</option><option value="received">Recebimento conferido manualmente</option></select></label><label>Conta financeira<select name="bank_id">${banks}</select></label><label>Comprovante<input name="reference" maxlength="120" placeholder="Obrigatório para recebimento sem dinheiro"></label><button type="button" class="secondary" data-pos-remove-tender>Remover</button></div>`;
 }
+// M-490 (05/12/2026): o produto não tem mais preço próprio: a busca não mostra preço e o item entra sem preço (a pessoa digita).
 function posProductResults(){
  if(!posSearch)return '<p class="muted">Pesquise ou leia um código para adicionar o produto.</p>';
  const search=posSearch.trim().toLowerCase(),rows=state.products.filter(p=>(p.sku+' '+p.name+' '+(p.details?.gtin||'')).toLowerCase().includes(search)).slice(0,12);
- return rows.map(p=>`<button type="button" class="pos-product-result" data-pos-product="${esc(p.sku)}"><strong>${esc(p.name)}</strong><small>${esc(p.sku)} · ${p.price===null||p.price===undefined?'Preço a conferir':brl(p.price)}</small></button>`).join('')||'<p class="muted">Nenhum produto encontrado.</p>';
+ return rows.map(p=>`<button type="button" class="pos-product-result" data-pos-product="${esc(p.sku)}"><strong>${esc(p.name)}</strong><small>${esc(p.sku)}</small></button>`).join('')||'<p class="muted">Nenhum produto encontrado.</p>';
 }
 function posReceipt(order){const p=order.data.pos;return `<h3>Venda registrada</h3><p>${esc(order.data.external_id)} · ${esc(statusNames[order.status])} · ${brl(order.data.total)}</p>${p.stage==='finalized'?table(['Forma de pagamento','Valor','Recebimento'],p.tenders.map(t=>`<tr><td>${esc(t.method.name)}</td><td>${brl(t.amount)}</td><td>${t.receipt==='received'?'Conferido manualmente':'A receber'}</td></tr>`).join(''))+`<p>Recebido em dinheiro: ${brl(p.cash_received)} · Troco: <strong>${brl(p.change)}</strong></p><p class="source-line">Registro local sem emissão de NFC-e ou confirmação externa de Pix/cartão. Devolução e reembolso têm etapas próprias.</p><a href="/api/erp-local/pos/${encodeURIComponent(order.id)}/print" target="_blank" rel="noopener">Imprimir comprovante interno</a><button type="button" data-page="returns">Abrir devoluções</button>`:'<p>Venda em digitação cancelada; histórico preservado.</p>'}`;}
 function updatePosChange(){
@@ -31,7 +32,7 @@ document.addEventListener('click',e=>{
  if(tab)switchPosTab(tab.dataset.posTab);
  if(edit){posEditing=edit.dataset.posEdit;page='pos';posTab=state.orders.find(o=>o.id===posEditing)?.data.pos.stage==='draft'?'product':'payment';render();updatePosTotal();}
  if(e.target.closest('#pos-new')){posEditing='';posTab='product';posSearch='';render();updatePosTotal();}
- if(product){const p=state.products.find(p=>p.sku===product.dataset.posProduct);document.querySelector('#pos-order-form [data-items]').insertAdjacentHTML('beforeend',itemLine(false,false,{sku:p.sku,quantity:'1',unit_price:p.price??''}));updatePosTotal();}
+ if(product){const p=state.products.find(p=>p.sku===product.dataset.posProduct);document.querySelector('#pos-order-form [data-items]').insertAdjacentHTML('beforeend',itemLine(false,false,{sku:p.sku,quantity:'1',unit_price:''}));updatePosTotal();}
  if(e.target.closest('#pos-add-tender'))document.getElementById('pos-tenders').insertAdjacentHTML('beforeend',posTenderLine());
  if(e.target.closest('[data-pos-remove-tender]')){e.target.closest('.pos-tender').remove();updatePosChange();}
  if(e.target.closest('[data-add-item],[data-remove-item]')&&page==='pos')queueMicrotask(updatePosTotal);
@@ -49,7 +50,7 @@ document.addEventListener('keydown',e=>{
  if(e.target.id==='pos-product-search'&&e.key==='Enter'){
   e.preventDefault();const code=e.target.value.trim(),matches=state.products.filter(p=>p.sku===code||p.details?.gtin&&p.details.gtin===code);
   if(matches.length!==1)return message(matches.length?'O código identifica mais de um produto; confira o cadastro.':'Código não encontrado. Pesquise pelo nome.',true);
-  document.querySelector('#pos-order-form [data-items]').insertAdjacentHTML('beforeend',itemLine(false,false,{sku:matches[0].sku,quantity:'1',unit_price:matches[0].price??''}));e.target.value='';posSearch='';document.getElementById('pos-product-results').innerHTML=posProductResults();updatePosTotal();
+  document.querySelector('#pos-order-form [data-items]').insertAdjacentHTML('beforeend',itemLine(false,false,{sku:matches[0].sku,quantity:'1',unit_price:''}));e.target.value='';posSearch='';document.getElementById('pos-product-results').innerHTML=posProductResults();updatePosTotal();
  }
 });
 document.addEventListener('submit',async e=>{

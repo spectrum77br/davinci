@@ -471,8 +471,7 @@ def test_m488_full_product_state_and_csv_come_without_the_removed_fields(tmp_pat
             "Tipo",
             "Situação",
             "Unidade",
-            "Preço próprio",
-            "Custo inicial",
+            "Custo inicial",  # M-490 (05/12/2026): sem a coluna "Preço próprio"
             "GTIN",
             "GTIN tributário",
             "Peso bruto",

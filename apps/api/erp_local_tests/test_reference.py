@@ -429,4 +429,8 @@ def test_own_opening_prices_are_preserved_after_reference_changes(real):
     ref.replace(data)
     bootstrap_missing_prices(erp, ref)
     own = next(p for p in erp.snapshot()["products"] if p["sku"] == "real.phone")
-    assert own["price"] == "12.3456" and own["cost_price"] == "7.1234"
+    # M-490 (05/12/2026): no own price any more (neither 12.3456 nor 99.0000); the cost stays.
+    assert "price" not in own and own["cost_price"] == "7.1234"
+    with erp.connection() as db:
+        stored = db.execute("SELECT price FROM product_pricing WHERE sku='real.phone'").fetchone()
+    assert stored[0] is None

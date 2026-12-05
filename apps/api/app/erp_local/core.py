@@ -716,6 +716,7 @@ class LocalERP:
                 "name",
                 "kind",
                 "components",
+                # M-490: the own price left the product; accepted and ignored (never stored).
                 "price",
                 "cost_price",
                 *product_details.DETAIL_FIELDS,
@@ -839,12 +840,8 @@ class LocalERP:
                     },
                 )
             db.execute(
-                "INSERT INTO product_pricing VALUES (?,?,?)",
-                (
-                    sku,
-                    str(number(p.get("price", "0"), money=True, unit=True, zero=True)),
-                    str(number(p.get("cost_price", "0"), money=True, unit=True, zero=True)),
-                ),
+                "INSERT INTO product_pricing VALUES (?,NULL,?)",
+                (sku, str(number(p.get("cost_price", "0"), money=True, unit=True, zero=True))),
             )
             if any(field in p for field in product_details.DETAIL_FIELDS):
                 product_details.apply(
@@ -1145,7 +1142,9 @@ class LocalERP:
             from app.erp_local import categories, product_details, product_structures
 
             products = []
-            pricing = {r["sku"]: dict(r) for r in db.execute("SELECT * FROM product_pricing")}
+            pricing = {
+                r["sku"]: dict(r) for r in db.execute("SELECT sku,cost_price FROM product_pricing")
+            }
             from app.erp_local import product_images, product_suppliers, product_tax
 
             suppliers = product_suppliers.snapshot(db)
@@ -1173,7 +1172,7 @@ class LocalERP:
             for row in product_rows:
                 product = dict(row)
                 product["components"] = json.loads(product["components"])
-                product["price"] = pricing.get(product["sku"], {}).get("price")
+                # M-490: no "price": the product has no own price (only the cost).
                 product["cost_price"] = pricing.get(product["sku"], {}).get("cost_price")
                 product["origin"] = self.origin(db, product["sku"])
                 product["details"] = product_details.details(db, product["sku"])
