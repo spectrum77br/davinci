@@ -484,7 +484,9 @@ async function run() {
     // Menus da célula: 12px, linha de 24px, 256px, raio 8px, sombra, caixinha 16px azul.
     for (const campo of ['plataformas', 'contas', 'frequencia', 'cobranca']) {
       const m = menuDaLinha(html, 't1', campo)
-      assert.match(m, /class="z-\[70\] w-64 max-w-\[calc\(100vw-16px\)\] rounded-lg border bg-background p-2 text-xs shadow-lg"/, `${campo}: menu`)
+      // M-505 (revisão): o da Observação é ainda limitado pela altura livre (coluna flex que rola).
+      const ALTURA = campo === 'cobranca' ? 'flex w-64 max-w-\\[calc\\(100vw-16px\\)\\] max-h-\\[var\\(--reka-popover-content-available-height\\)\\] flex-col overflow-y-auto' : 'w-64 max-w-\\[calc\\(100vw-16px\\)\\]'
+      assert.match(m, new RegExp(`class="z-\\[70\\] ${ALTURA} rounded-lg border bg-background p-2 text-xs shadow-lg"`), `${campo}: menu`)
       const caixas = [...m.matchAll(/<input type="checkbox" class="([^"]*)"/g)].map((x) => x[1])
       assert.ok(caixas.length > 0)
       for (const c of caixas) assert.equal(c, 'size-4 shrink-0 accent-primary', `${campo}: caixinha 16px azul`)
@@ -2268,11 +2270,11 @@ async function run() {
       assert.deepEqual(s.usuariosAZ.value.map((u) => u.nome), ['harry potter', 'heisenberg', 'israel', 'londres', 'marrocos'])
       const html = await render(s)
       const m = menuDaLinha(html, 'h9', 'cobranca')
-      assert.match(m, /class="z-\[70\] w-64 max-w-\[calc\(100vw-16px\)\] rounded-lg border bg-background p-2 text-xs shadow-lg"/)
+      assert.match(m, /class="z-\[70\] flex w-64 max-w-\[calc\(100vw-16px\)\] max-h-\[var\(--reka-popover-content-available-height\)\] flex-col overflow-y-auto rounded-lg border bg-background p-2 text-xs shadow-lg"/)
       const USUARIOS = 'harry potter heisenberg israel londres marrocos'
       assert.equal(desescapa(semTags(m)), `${NOTA} Cobrança Nenhuma Plataforma Pelo Threema Equipes ${USUARIOS} `
         + `Informativo Nenhum Pelo Threema Equipes ${USUARIOS} ${s.rodapeCobranca.value}`)
-      assert.match(m, /<p class="px-1 pb-1 text-\[11px\] leading-snug text-muted-foreground" data-nota-cobranca>/, 'nota cinza no alto')
+      assert.match(m, /<p class="shrink-0 px-1 pb-1 text-\[11px\] leading-snug text-muted-foreground" data-nota-cobranca>/, 'nota cinza no alto')
       // Títulos de grupo: 11px, negrito, cinza, maiúsculas (os do menu Contas da M-502).
       const grupos = [...m.matchAll(/<div class="([^"]*)" data-grupo-observacao="(\w+)">([^<]*)<\/div>/g)].map((x) => [x[2], x[3], x[1]])
       assert.deepEqual(grupos.map(([g, t]) => [g, t]), [['cobranca', 'Cobrança'], ['informativo', 'Informativo']])
@@ -2289,7 +2291,7 @@ async function run() {
       assert.deepEqual(caixasDe(m, 'data-cobranca-usuario').map(([v]) => v), ['u-hp', 'u-heis', 'u-isr', 'u-lon', 'u-mar'], 'A–Z')
       assert.deepEqual(caixasDe(m, 'data-informativo-usuario').map(([v]) => v), ['u-hp', 'u-heis', 'u-isr', 'u-lon', 'u-mar'], 'A–Z')
       // O rodapé das equipes continua, no fim.
-      assert.match(m, /<p class="mt-1 border-t px-1 pt-1 text-\[11px\] leading-snug text-muted-foreground" data-rodape-cobranca>Pelo Threema vai uma cobrança dividida por equipe\./)
+      assert.match(m, /<p class="mt-1 shrink-0 border-t px-1 pt-1 text-\[11px\] leading-snug text-muted-foreground" data-rodape-cobranca>Pelo Threema vai uma cobrança dividida por equipe\./)
       // O template passa o evento a todas (sem ele, a marcada desmarcaria no clique).
       const tplT = descriptor.template.content
       for (const chamada of [
@@ -2299,6 +2301,58 @@ async function run() {
         "escolherInformativo(l, 'usuario', u, $event)",
       ]) assert.ok(tplT.includes(`@change="${chamada}"`), chamada)
       assert.doesNotMatch(tplT, /Quem vai cobrar/, 'a nota de antes saiu')
+    }
+
+    // Revisão (05/12/2026): o menu cabe na tela. Com os 10 usuários de hoje os dois blocos dão uns
+    // 710px e o menu inteiro uns 880px; o reka-ui não empurra nem encolhe o menu na vertical (o
+    // shift só corrige o lado, o size só grava a variável de altura livre). Com só max-h-[60vh] na
+    // lista, numa tela de 1080p o menu tinha 685px e não cabia nem acima nem abaixo da maioria das
+    // linhas: a nota e o começo da COBRANÇA (ou o fim do INFORMATIVO e o rodapé) ficavam fora da
+    // tela, sem como rolar. Agora o menu é limitado pelo espaço livre do lado em que abre
+    // (--reka-popover-content-available-height, como em store-info.vue): coluna flex, nota e rodapé
+    // que não encolhem e só a lista dos dois blocos encolhe e rola (no mínimo 3 linhas de 24px; se
+    // nem isso couber, o menu inteiro rola, nada fica escondido).
+    {
+      const DEZ = Array.from({ length: 10 }, (_, i) => ({ id: `u-${i}`, nome: `usuario ${String(i).padStart(2, '0')}` }))
+      const m10 = montar()
+      m10.mounted[0]()
+      m10.calls[0].resolve(HOJE())
+      m10.calls[1].resolve({ ...OPC, usuarios: DEZ })
+      await settle()
+      const html = (await render(m10.s)).replace(/<!--[\s\S]*?-->/g, '')
+      const m = menuDaLinha(html, 'h1', 'cobranca')
+      assert.equal([...m.matchAll(/<input /g)].length, 3 + 10 + 2 + 10, 'os 10 usuários nos dois blocos')
+      // O menu: no máximo a altura livre do lado em que abriu; coluna flex; rola se nem a nota e o
+      // rodapé couberem.
+      const abertura = m.slice(0, m.indexOf('>') + 1)
+      assert.match(abertura, /data-menu-celula="cobranca"/)
+      const cls = /class="([^"]*)"/.exec(abertura)[1].split(' ')
+      for (const c of ['flex', 'flex-col', 'max-h-[var(--reka-popover-content-available-height)]', 'overflow-y-auto', 'w-64']) {
+        assert.ok(cls.includes(c), `menu com ${c}`)
+      }
+      // Filhos diretos do menu, nesta ordem: nota (não encolhe), lista dos dois blocos (encolhe e
+      // rola, mínimo 72px, teto de 60vh), rodapé (não encolhe).
+      const corpo = m.slice(m.indexOf('>') + 1)
+      const nota = /^<p class="([^"]*)" data-nota-cobranca>/.exec(corpo)
+      assert.ok(nota, 'a nota é o primeiro filho')
+      assert.ok(nota[1].split(' ').includes('shrink-0'), 'a nota não encolhe')
+      const lista = /<\/p><div class="([^"]*)" data-lista-observacao>/.exec(corpo)
+      assert.ok(lista, 'a lista vem logo depois da nota')
+      const cl = lista[1].split(' ')
+      for (const c of ['min-h-[72px]', 'max-h-[60vh]', 'overflow-y-auto']) assert.ok(cl.includes(c), `lista com ${c}`)
+      assert.ok(!cl.includes('shrink-0') && !cl.some((c) => /^h-|^flex-none$/.test(c)), 'a lista pode encolher')
+      // Os dois blocos rolam juntos, dentro da lista.
+      const dentro = corpo.slice(corpo.indexOf('data-lista-observacao'), corpo.indexOf('data-rodape-cobranca'))
+      assert.match(dentro, /data-grupo-observacao="cobranca"[\s\S]*data-grupo-observacao="informativo"/)
+      assert.equal([...dentro.matchAll(/<input /g)].length, 25, 'todas as caixinhas na lista que rola')
+      const rodape = /<\/div><p class="([^"]*)" data-rodape-cobranca>/.exec(corpo)
+      assert.ok(rodape, 'o rodapé vem logo depois da lista')
+      assert.ok(rodape[1].split(' ').includes('shrink-0'), 'o rodapé não encolhe')
+      // O menu abre embaixo e o reka-ui troca de lado quando falta espaço (nada de prender o lado).
+      const tplT = descriptor.template.content
+      const tagMenu = /<PopoverContent\s[^>]*data-menu-celula="cobranca"[^>]*>/.exec(tplT)[0]
+      assert.match(tagMenu, /side="bottom"/)
+      assert.doesNotMatch(tagMenu, /:avoid-collisions="false"|avoid-collisions="false"|prioritize-position/)
     }
 
     // (c) Plataforma + um usuário: grava (só o par do bloco mexido) e mostra as duas linhas.

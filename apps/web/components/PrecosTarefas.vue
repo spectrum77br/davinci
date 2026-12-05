@@ -2006,10 +2006,16 @@ onMounted(() => {
                     :side-offset="4"
                     :collision-padding="8"
                     data-menu-celula="cobranca"
-                    class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-lg border bg-background p-2 text-xs shadow-lg"
+                    class="z-[70] flex w-64 max-w-[calc(100vw-16px)] max-h-[var(--reka-popover-content-available-height)] flex-col overflow-y-auto rounded-lg border bg-background p-2 text-xs shadow-lg"
                   >
-                    <p class="px-1 pb-1 text-[11px] leading-snug text-muted-foreground" data-nota-cobranca>{{ NOTA_OBSERVACAO }}</p>
-                    <div class="max-h-[60vh] overflow-y-auto border-t pt-1">
+                    <!-- M-505 (revisão, 05/12/2026): com os dois blocos o menu passa da altura da tela
+                         (10 usuários = uns 880px) e o reka-ui não empurra nem encolhe o menu na vertical:
+                         sem limite, um pedaço ficava fora da tela, sem rolar. Agora o menu inteiro cabe no
+                         espaço livre do lado em que abre (a variável do reka-ui, como em store-info.vue):
+                         a nota e o rodapé ficam sempre à vista e só a lista dos dois blocos encolhe e rola
+                         (no mínimo 3 linhas; se nem isso couber, o menu inteiro rola). -->
+                    <p class="shrink-0 px-1 pb-1 text-[11px] leading-snug text-muted-foreground" data-nota-cobranca>{{ NOTA_OBSERVACAO }}</p>
+                    <div class="min-h-[72px] max-h-[60vh] overflow-y-auto border-t pt-1" data-lista-observacao>
                       <!-- COBRANÇA (título de grupo como o do menu Contas da M-502). -->
                       <div class="flex h-6 items-center px-1 text-[11px] font-bold uppercase text-muted-foreground" data-grupo-observacao="cobranca">Cobrança</div>
                       <label class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50">
@@ -2096,7 +2102,7 @@ onMounted(() => {
                         <span class="truncate">{{ u.nome }}</span>
                       </label>
                     </div>
-                    <p class="mt-1 border-t px-1 pt-1 text-[11px] leading-snug text-muted-foreground" data-rodape-cobranca>{{ rodapeCobranca }}</p>
+                    <p class="mt-1 shrink-0 border-t px-1 pt-1 text-[11px] leading-snug text-muted-foreground" data-rodape-cobranca>{{ rodapeCobranca }}</p>
                   </PopoverContent>
                 </PopoverPortal>
               </PopoverRoot>
