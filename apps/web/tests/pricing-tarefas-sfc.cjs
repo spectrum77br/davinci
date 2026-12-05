@@ -19,6 +19,11 @@
 // separado por centro, uma leitura só da lista e o filtro por algum centro — casos (a)–(h) no fim.
 // Revisão: marcar outro centro numa célula "Todas (N)" deixa "Todas" (Eletro Todas (30) + Celular
 // = Todas (60) na hora, o teste (a) ao pé da letra); escolha parcial fica como está.
+// M-505 (05/12/2026, Prévia 98): a coluna "Informativo" virou "Observação" (chave `cobranca` no
+// Layout), com duas linhas ("Cobrança: X" / "Informativo: Y"), o menu com os blocos COBRANÇA
+// (Nenhuma, Plataforma, Equipes, usuários) e INFORMATIVO (Nenhum, Equipes, usuários), gravar só
+// o par do bloco mexido, a tarefa nova com Informativo "Nenhum" e o Excel com as duas colunas —
+// casos (a)–(h) do pedido no bloco "M-505" no fim.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -85,6 +90,9 @@ const NOMES = [
   // M-502: um ou mais centros de custo por tarefa
   'centrosAZ', 'textoCentros', 'centrosDaTarefa', 'chavePorCentro', 'gruposDeContas', 'mudarCentros', 'alternarCentro',
   'marcarCentros', 'deptosIniciaisDaNova',
+  // M-505: Observação (Cobrança + Informativo)
+  'textoInformativo', 'escolherInformativo', 'informativoMarcado', 'linhasObservacao', 'tituloObservacao', 'usuariosAZ',
+  'NOTA_OBSERVACAO', 'informativoUsuarioDa',
   // M-478
   'COLUNAS', 'colunasNaTela', 'ordemOriginal', 'pegarColuna', 'classeDaColuna', 'estiloDaColuna', 'dicaDaAlca',
 ]
@@ -194,6 +202,10 @@ function tarefa(v = {}) {
     fim_de_semana: false,
     cobranca_tipo: 'equipe',
     cobranca_usuario: null,
+    // M-504: o Informativo (as tarefas de hoje ficam "nenhum").
+    informativo_tipo: 'nenhum',
+    informativo_usuario_id: null,
+    informativo_usuario: null,
     ativo: true,
     criado_em: '2026-12-01T12:00:00-03:00',
     criado_por_nome: 'heisenberg',
@@ -388,7 +400,7 @@ async function run() {
     const ths = [...thead.matchAll(/<th class="([^"]*)" data-coluna="(\w+)">([^<]*)<\/th>/g)].map((m) => [m[2], m[3], m[1]])
     assert.deepEqual(ths.map(([c, t]) => [c, t]), [
       ['plataforma', 'Plataforma'], ['conta', 'Conta'], ['tarefa', 'Tarefa'], ['frequencia', 'Frequência'],
-      ['cobranca', 'Informativo'], ['lixeira', ''],
+      ['cobranca', 'Observação'], ['lixeira', ''],
     ])
     // 04/12/2026: com um departamento só, sem o filtro e sem a coluna Departamento.
     assert.equal(s.variosDeptos.value, false)
@@ -399,14 +411,15 @@ async function run() {
       assert.doesNotMatch(cls, /border/, `${c}: sem linha vertical`)
     }
     const classe = Object.fromEntries(ths.map(([c, , cls]) => [c, cls]))
-    // M-347: Plataforma 150, Conta 130, Frequência 215, Cobrança 200; Tarefa o resto, nunca menos de 240px.
+    // M-347: Plataforma 150, Conta 130, Frequência 215; Tarefa o resto, nunca menos de 240px.
+    // M-505: Observação (a antiga Cobrança) com 190px, à esquerda.
     assert.match(classe.plataforma, /text-left .*w-\[150px\] min-w-\[150px\] max-w-\[150px\]/)
     assert.match(classe.conta, /text-center .*w-\[130px\] min-w-\[130px\] max-w-\[130px\]/)
     assert.match(classe.tarefa, /text-left/)
     assert.doesNotMatch(classe.tarefa, /(^| )(max-)?w-\[/, 'Tarefa ocupa o resto')
     assert.match(classe.tarefa, /(^| )min-w-\[240px\]( |$)/, 'nunca menos de 240px')
     assert.match(classe.frequencia, /text-center .*w-\[215px\] min-w-\[215px\] max-w-\[215px\]/)
-    assert.match(classe.cobranca, /text-center .*w-\[200px\] min-w-\[200px\] max-w-\[200px\]/)
+    assert.match(classe.cobranca, /text-left .*w-\[190px\] min-w-\[190px\] max-w-\[190px\]/)
     assert.match(classe.lixeira, /(^| )w-16( |$)/, 'lixeira igual')
     // Tela estreita: a tabela rola de lado, por dentro da moldura.
     assert.match(html, /<div class="border rounded overflow-auto max-h-\[calc\(100vh-320px\)\]">\s*<table class="tabela-padrao w-full/)
@@ -427,20 +440,20 @@ async function run() {
     // Células.
     assert.deepEqual(textosDasCelulas(html, 't1'), [
       ['plataforma', 'Amazon'], ['conta', 'Todas (5)'], ['tarefa', 'Corrigir os anúncios com pendência no DaVinci'],
-      ['frequencia', '1x ao dia'], ['cobranca', 'Equipes'],
+      ['frequencia', '1x ao dia'], ['cobranca', 'Cobrança: Equipes Informativo: —'],
     ])
     assert.deepEqual(textosDasCelulas(html, 't2'), [
       ['plataforma', 'Amazon, Shopee'], ['conta', 'kia, kia, vortan'], ['tarefa', 'Conferir preços'],
-      ['frequencia', '2x ao dia'], ['cobranca', 'heisenberg'],
+      ['frequencia', '2x ao dia'], ['cobranca', 'Cobrança: heisenberg Informativo: —'],
     ])
     assert.deepEqual(textosDasCelulas(html, 't3'), [
       ['plataforma', 'ML'], ['conta', 'forpaper'], ['tarefa', 'Ajustar estoque'],
-      ['frequencia', '6x ao dia'], ['cobranca', 'Plataforma'],
+      ['frequencia', '6x ao dia'], ['cobranca', 'Cobrança: Plataforma Informativo: —'],
     ])
-    // M-348: ao passar o mouse, o mesmo nome curto.
-    assert.match(celulaHtml(html, 't1', 'cobranca'), /title="Equipes"[^>]*data-celula="cobranca"/)
-    assert.match(celulaHtml(html, 't2', 'cobranca'), /title="heisenberg"[^>]*data-celula="cobranca"/)
-    assert.match(celulaHtml(html, 't3', 'cobranca'), /title="Plataforma"[^>]*data-celula="cobranca"/)
+    // M-348: ao passar o mouse, o mesmo nome curto. M-505: as duas linhas.
+    assert.match(celulaHtml(html, 't1', 'cobranca'), /title="Cobrança: Equipes\nInformativo: —"[^>]*data-celula="cobranca"/)
+    assert.match(celulaHtml(html, 't2', 'cobranca'), /title="Cobrança: heisenberg\nInformativo: —"[^>]*data-celula="cobranca"/)
+    assert.match(celulaHtml(html, 't3', 'cobranca'), /title="Cobrança: Plataforma\nInformativo: —"[^>]*data-celula="cobranca"/)
     // Nomes inteiros ao passar o mouse. M-347: a Tarefa inteira (sem "…"), 12px, linha de
     // 18px, 8px em cima e embaixo, palavra comprida quebra; a Conta em até 3 linhas e "…";
     // a Plataforma inteira, quebrando só entre os nomes.
@@ -510,20 +523,27 @@ async function run() {
       assert.match(semTags(menuDaLinha(html, 't2', 'frequencia')), /Horários: 09:00, 21:00\.$/)
     }
     // Cobrança: uma; Plataforma; separador; Pelo Threema; Equipes; usuários A–Z; nota e rodapé (M-348).
+    // M-505: o menu Observação — nota nova; COBRANÇA (Nenhuma, Plataforma, Pelo Threema, Equipes,
+    // usuários A–Z); traço; INFORMATIVO (Nenhum, Pelo Threema, Equipes, usuários A–Z); rodapé.
     {
       const RODAPE = 'Pelo Threema vai uma cobrança dividida por equipe. "Equipes": cada equipe recebe a sua parte '
         + '(equipe 1: heisenberg, londres; equipe 2: israel; equipe 3: marrocos).'
       assert.equal(s.rodapeCobranca.value, RODAPE)
       const m = menuDaLinha(html, 't2', 'cobranca')
       assert.equal(desescapa(semTags(m)),
-        'Quem vai cobrar: um usuário pelo Threema ou a plataforma (o sistema faz sozinho, sem cobrar ninguém). '
-        + 'Plataforma Pelo Threema Equipes heisenberg israel londres marrocos ' + RODAPE)
+        'Cobrança: quem faz ou cobra a tarefa (a plataforma faz sozinha; pelo Threema cobra o usuário). '
+        + 'Informativo: quem só recebe o aviso pelo Threema, sem cobrança. '
+        + 'Cobrança Nenhuma Plataforma Pelo Threema Equipes heisenberg israel londres marrocos '
+        + 'Informativo Nenhum Pelo Threema Equipes heisenberg israel londres marrocos ' + RODAPE)
       assert.doesNotMatch(desescapa(semTags(html)), /Direto na plataforma|Equipe das contas|equipe das contas|Threema · /,
         'nomes antigos não sobram nesta tela')
       assert.match(m, /<div class="my-1 border-t">/, 'separador')
-      assert.deepEqual(caixasDe(m, 'data-cobranca'), [['plataforma', false], ['equipe', false]])
+      assert.deepEqual(caixasDe(m, 'data-cobranca'), [['nenhuma', false], ['plataforma', false], ['equipe', false]])
       assert.deepEqual(caixasDe(m, 'data-cobranca-usuario').filter(([, c]) => c).map(([v]) => v), ['u-heis'])
-      assert.deepEqual(caixasDe(menuDaLinha(html, 't1', 'cobranca'), 'data-cobranca'), [['plataforma', false], ['equipe', true]])
+      assert.deepEqual(caixasDe(menuDaLinha(html, 't1', 'cobranca'), 'data-cobranca'), [['nenhuma', false], ['plataforma', false], ['equipe', true]])
+      // M-505: as tarefas de hoje com o Informativo "Nenhum" marcado.
+      assert.deepEqual(caixasDe(m, 'data-informativo'), [['nenhum', true], ['equipe', false]])
+      assert.deepEqual(caixasDe(m, 'data-informativo-usuario').filter(([, c]) => c), [])
     }
     // Lixeira em cada linha (administrador).
     assert.equal((tbody.match(/data-acao="excluir-tarefa"/g) || []).length, 3)
@@ -599,7 +619,8 @@ async function run() {
     calls.length = 0
     s.escolherCobranca(linha('t1'), 'plataforma')
     await settle()
-    assert.deepEqual(calls[0].opts.body, { cobranca_tipo: 'plataforma' })
+    // M-505: o par da Cobrança, com o usuário vazio fora do "usuario".
+    assert.deepEqual(calls[0].opts.body, { cobranca_tipo: 'plataforma', cobranca_usuario_id: null })
     calls[0].resolve(tarefa({ vezes_por_dia: 6, fim_de_semana: true, cobranca_tipo: 'plataforma' }))
     await settle()
     calls.length = 0
@@ -698,7 +719,9 @@ async function run() {
       assert.doesNotMatch(nova, /<input [^>]*data-campo="nova-tarefa"/)
     }
     assert.deepEqual(textosDasCelulas(html, 'nova').map(([c, t]) => [c, t]).filter(([c]) => c !== 'tarefa'), [
-      ['plataforma', '— escolha —'], ['conta', '— escolha —'], ['frequencia', '— escolha —'], ['cobranca', '— escolha —'],
+      ['plataforma', '— escolha —'], ['conta', '— escolha —'], ['frequencia', '— escolha —'],
+      // M-505: a Cobrança sem escolha; o Informativo já nasce "Nenhum".
+      ['cobranca', 'Cobrança: — escolha — Informativo: —'],
     ])
     assert.match(nova, /placeholder="Descreva a tarefa"/)
     assert.match(nova, /data-acao="salvar-tarefa"[^>]*>|disabled[^>]*data-acao="salvar-tarefa"/)
@@ -731,11 +754,11 @@ async function run() {
     assert.equal(s.nova.vezes_por_dia, 2)
     html = await render(s)
     assert.deepEqual(textosDasCelulas(html, 'nova').filter(([c]) => c !== 'tarefa'), [
-      ['plataforma', 'Amazon'], ['conta', 'kia'], ['frequencia', '2x ao dia'], ['cobranca', 'Equipes'],
+      ['plataforma', 'Amazon'], ['conta', 'kia'], ['frequencia', '2x ao dia'], ['cobranca', 'Cobrança: Equipes Informativo: —'],
     ])
-    // M-348: o mesmo menu da tarefa pronta, com os nomes curtos.
+    // M-348: o mesmo menu da tarefa pronta, com os nomes curtos. M-505: o menu Observação.
     assert.match(desescapa(semTags(menuDaLinha(html, 'nova', 'cobranca'))),
-      /^Quem vai cobrar: um usuário pelo Threema ou a plataforma \(o sistema faz sozinho, sem cobrar ninguém\)\. Plataforma Pelo Threema Equipes heisenberg israel londres marrocos Pelo Threema vai uma cobrança dividida por equipe\. "Equipes": /)
+      /^Cobrança: quem faz ou cobra a tarefa \(a plataforma faz sozinha; pelo Threema cobra o usuário\)\. Informativo: quem só recebe o aviso pelo Threema, sem cobrança\. Cobrança Nenhuma Plataforma Pelo Threema Equipes heisenberg israel londres marrocos Informativo Nenhum Pelo Threema Equipes heisenberg israel londres marrocos Pelo Threema vai uma cobrança dividida por equipe\. "Equipes": /)
     assert.equal(calls.length, 0, 'nada grava antes do ✓')
     const p = s.salvarNova()
     assert.equal(calls[0].url, '/api/pricing/tarefas')
@@ -743,7 +766,7 @@ async function run() {
       method: 'POST',
       body: {
         segment_ids: ['seg-cel'], plataformas: ['amazon'], conta_ids: ['a-kia'], tarefa: 'Revisar fotos',
-        vezes_por_dia: 2, fim_de_semana: false, cobranca_tipo: 'equipe',
+        vezes_por_dia: 2, fim_de_semana: false, cobranca_tipo: 'equipe', informativo_tipo: 'nenhum',
       },
     })
     calls[0].resolve(tarefa({ id: 't9', contas: [conta('a-kia')], tarefa: 'Revisar fotos', vezes_por_dia: 2 }))
@@ -763,7 +786,7 @@ async function run() {
     void s.salvarNova()
     assert.deepEqual(calls[0].opts.body, {
       segment_ids: ['seg-cel'], plataformas: ['mercadolivre'], conta_ids: ['m-forpaper'], tarefa: 'X',
-      vezes_por_dia: 1, fim_de_semana: true, cobranca_tipo: 'usuario', cobranca_usuario_id: 'u-mar',
+      vezes_por_dia: 1, fim_de_semana: true, cobranca_tipo: 'usuario', informativo_tipo: 'nenhum', cobranca_usuario_id: 'u-mar',
     })
     calls[0].reject({ data: { detail: 'Usuário sem Threema.' } })
     await settle()
@@ -824,14 +847,15 @@ async function run() {
     const ls = armazenamento({ 'precos.tarefas.colunasOcultas': 'frequencia,coisa' })
     const { s, planilhas, baixados } = await carregado({ ls })
     // 04/12/2026: "Cobrança" virou "Informativo" (só o título; a chave guardada segue `cobranca`).
+    // M-505: e agora "Observação" (a chave continua `cobranca`).
     assert.deepEqual(s.COLUNAS_LAYOUT.value.map((c) => [c.chave, c.rotulo]),
-      [['conta', 'Conta'], ['tarefa', 'Tarefa'], ['frequencia', 'Frequência'], ['cobranca', 'Informativo']], 'na ordem da tabela (M-478), sem Plataforma')
+      [['conta', 'Conta'], ['tarefa', 'Tarefa'], ['frequencia', 'Frequência'], ['cobranca', 'Observação']], 'na ordem da tabela (M-478), sem Plataforma')
     assert.equal(s.CHAVE_COLUNAS_OCULTAS, 'precos.tarefas.colunasOcultas')
     assert.deepEqual(s.colunasOcultas.value, ['frequencia'], 'lembrado neste navegador (só chaves válidas)')
     let html = await render(s)
     assert.doesNotMatch(html.slice(html.indexOf('<thead'), html.indexOf('</thead>')), /Frequência/)
     const menu = html.slice(html.indexOf('data-menu-layout-tarefas'), html.lastIndexOf('<button', html.indexOf('data-acao="excel-tarefas"')))
-    assert.equal(semTags(menu).replace(/^[^>]*> ?/, ''), 'Marcar todas · Limpar · Ordem original Conta Tarefa Frequência Informativo')
+    assert.equal(semTags(menu).replace(/^[^>]*> ?/, ''), 'Marcar todas · Limpar · Ordem original Conta Tarefa Frequência Observação')
     assert.deepEqual(caixasDe(menu, 'data-campo'),
       [['layout-tarefas-conta', true], ['layout-tarefas-tarefa', true], ['layout-tarefas-frequencia', false], ['layout-tarefas-cobranca', true]])
     s.marcarColunas(true)
@@ -841,7 +865,7 @@ async function run() {
     await settle()
     assert.equal(ls.store['precos.tarefas.colunasOcultas'], 'cobranca')
     html = await render(s)
-    assert.doesNotMatch(html.slice(html.indexOf('<thead'), html.indexOf('</thead>')), /Informativo|Cobrança/)
+    assert.doesNotMatch(html.slice(html.indexOf('<thead'), html.indexOf('</thead>')), /Observação|Informativo|Cobrança/)
     assert.equal(s.totalColunas.value, 5)
 
     // Excel: linhas da tela (com filtros) e colunas à vista, texto da célula.
@@ -856,9 +880,11 @@ async function run() {
     ])
     s.marcarColunas(true)
     s.plataformasDesmarcadas.value = []
-    assert.deepEqual(s.linhasExcel()[3], ['ML', 'forpaper', 'Ajustar estoque', '6x ao dia', 'Plataforma'])
+    // M-505: no lugar da coluna Informativo, "Cobrança" e "Informativo", com "—" quando vazio.
+    assert.deepEqual(s.linhasExcel()[3], ['ML', 'forpaper', 'Ajustar estoque', '6x ao dia', 'Plataforma', '—'])
     // M-348: Cobrança no Excel com os nomes curtos da célula.
-    assert.deepEqual(s.linhasExcel().map((r) => r[4]), ['Informativo', 'Equipes', 'heisenberg', 'Plataforma'])
+    assert.deepEqual(s.linhasExcel().map((r) => r[4]), ['Cobrança', 'Equipes', 'heisenberg', 'Plataforma'])
+    assert.deepEqual(s.linhasExcel().map((r) => r[5]), ['Informativo', '—', '—', '—'])
     {
       // Usuário que não está mais na lista: só o nome gravado na tarefa.
       const t2 = s.tarefas.value.find((t) => t.id === 't2')
@@ -922,10 +948,10 @@ async function run() {
     // Com /tarefas/opcoes (plataformas e contas), o mesmo "Todas (N)" do administrador.
     assert.deepEqual(textosDasCelulas(html, 't1'), [
       ['plataforma', 'Amazon'], ['conta', 'Todas (5)'], ['tarefa', 'Corrigir os anúncios com pendência no DaVinci'],
-      ['frequencia', '1x ao dia'], ['cobranca', 'Equipes'],
+      ['frequencia', '1x ao dia'], ['cobranca', 'Cobrança: Equipes Informativo: —'],
     ])
-    assert.equal(textosDasCelulas(html, 't2').find(([c]) => c === 'cobranca')[1], 'heisenberg')
-    assert.equal(textosDasCelulas(html, 't3').find(([c]) => c === 'cobranca')[1], 'Plataforma')
+    assert.equal(textosDasCelulas(html, 't2').find(([c]) => c === 'cobranca')[1], 'Cobrança: heisenberg Informativo: —')
+    assert.equal(textosDasCelulas(html, 't3').find(([c]) => c === 'cobranca')[1], 'Cobrança: Plataforma Informativo: —')
     // M-347: a mesma leitura do administrador (Plataforma inteira, Conta em até 3 linhas).
     assert.match(linhaHtml(html, 't2'), /<div title="Amazon, Shopee" data-leitura="plataformas"><span class="whitespace-nowrap">Amazon,<\/span> <span class="whitespace-nowrap">Shopee<\/span><\/div>/)
     assert.match(linhaHtml(html, 't1'), /<div class="line-clamp-3 \[overflow-wrap:anywhere\]" title="atlas, kia, nexus, vortan, VR" data-leitura="contas">Todas \(5\)<\/div>/)
@@ -1192,7 +1218,7 @@ async function run() {
     void s.salvarNova()
     assert.deepEqual(calls[0].opts.body, {
       segment_ids: ['seg-cel'], plataformas: ['amazon'], conta_ids: ['a-kia'], tarefa: 'fotos',
-      vezes_por_dia: 8, fim_de_semana: false, cobranca_tipo: 'equipe',
+      vezes_por_dia: 8, fim_de_semana: false, cobranca_tipo: 'equipe', informativo_tipo: 'nenhum',
     })
     calls[0].resolve(tarefa({ id: 't9', contas: [conta('a-kia')], tarefa: 'fotos', vezes_por_dia: 8 }))
     await settle()
@@ -1438,7 +1464,7 @@ async function run() {
       method: 'POST',
       body: {
         segment_ids: ['seg-cel'], plataformas: ['amazon'], conta_ids: ['a-kia'], tarefa: 'ads',
-        vezes_por_dia: 1, dia_da_semana: 5, fim_de_semana: false, cobranca_tipo: 'equipe',
+        vezes_por_dia: 1, dia_da_semana: 5, fim_de_semana: false, cobranca_tipo: 'equipe', informativo_tipo: 'nenhum',
       },
     })
     calls[0].resolve(tarefa({ id: 't9', contas: [conta('a-kia')], tarefa: 'ads', dia_da_semana: 5 }))
@@ -1457,7 +1483,7 @@ async function run() {
     void s.salvarNova()
     assert.deepEqual(calls[0].opts.body, {
       segment_ids: ['seg-cel'], plataformas: ['amazon'], conta_ids: ['a-kia'], tarefa: 'fotos',
-      vezes_por_dia: 3, dia_da_semana: null, fim_de_semana: true, cobranca_tipo: 'equipe',
+      vezes_por_dia: 3, dia_da_semana: null, fim_de_semana: true, cobranca_tipo: 'equipe', informativo_tipo: 'nenhum',
     })
     calls[0].resolve(tarefa({ id: 't10', contas: [conta('a-kia')], tarefa: 'fotos', vezes_por_dia: 3, dia_da_semana: null, fim_de_semana: true }))
     await settle()
@@ -1474,7 +1500,7 @@ async function run() {
       method: 'POST',
       body: {
         segment_ids: ['seg-cel'], plataformas: ['amazon'], conta_ids: ['a-kia'], tarefa: 'cupom',
-        vezes_por_dia: 1, dia_da_semana: 0, fim_de_semana: false, cobranca_tipo: 'equipe',
+        vezes_por_dia: 1, dia_da_semana: 0, fim_de_semana: false, cobranca_tipo: 'equipe', informativo_tipo: 'nenhum',
       },
     })
     calls[0].resolve(tarefa({ id: 't11', contas: [conta('a-kia')], tarefa: 'cupom', dia_da_semana: 0 }))
@@ -1538,16 +1564,17 @@ async function run() {
     assert.deepEqual(caixasDe(menuDepto, 'data-campo'),
       [['filtro-departamento-celular', true], ['filtro-departamento-eletro', true], ['filtro-departamento-mala', true]])
     assert.equal(s.rotuloFiltroDeptos.value, 'Centro de custo')
-    // Colunas: Centro de custo (M-500; antes "Departamento") na frente; "Informativo" no lugar de "Cobrança".
+    // Colunas: Centro de custo (M-500; antes "Departamento") na frente; "Observação" (M-505) no lugar de "Cobrança".
     const thead = html.slice(html.indexOf('<thead'), html.indexOf('</thead>'))
     assert.deepEqual([...thead.matchAll(/<th class="[^"]*" data-coluna="(\w+)">([^<]*)<\/th>/g)].map((m) => [m[1], m[2]]), [
       ['departamento', 'Centro de custo'], ['plataforma', 'Plataforma'], ['conta', 'Conta'], ['tarefa', 'Tarefa'],
-      ['frequencia', 'Frequência'], ['cobranca', 'Informativo'], ['lixeira', ''],
+      ['frequencia', 'Frequência'], ['cobranca', 'Observação'], ['lixeira', ''],
     ])
     assert.equal(s.totalColunas.value, 7)
     // Cada linha com o centro dela; o "Todas (N)" conta as contas do centro DELA.
     assert.deepEqual(textosDasCelulas(html, 'te').filter(([c]) => c !== 'tarefa'), [
-      ['departamento', 'Eletro'], ['plataforma', 'Shopee'], ['conta', 'Todas (2)'], ['frequencia', '1x ao dia'], ['cobranca', 'Plataforma'],
+      ['departamento', 'Eletro'], ['plataforma', 'Shopee'], ['conta', 'Todas (2)'], ['frequencia', '1x ao dia'],
+      ['cobranca', 'Cobrança: Plataforma Informativo: —'],
     ])
     assert.deepEqual(textosDasCelulas(html, 'tm').slice(0, 3), [['departamento', 'Mala'], ['plataforma', 'Amazon'], ['conta', 'Poofy']])
     assert.deepEqual(textosDasCelulas(html, 't1').slice(0, 3), [['departamento', 'Celular'], ['plataforma', 'Amazon'], ['conta', 'Todas (5)']])
@@ -1572,11 +1599,11 @@ async function run() {
     s.busca.value = ''
 
     // Layout: Departamento entra na lista (na ordem da tabela, M-478) e some da tela quando desmarcado.
-    assert.deepEqual(s.COLUNAS_LAYOUT.value.map((c) => c.rotulo), ['Centro de custo', 'Conta', 'Tarefa', 'Frequência', 'Informativo'])
+    assert.deepEqual(s.COLUNAS_LAYOUT.value.map((c) => c.rotulo), ['Centro de custo', 'Conta', 'Tarefa', 'Frequência', 'Observação'])
     // Excel: Departamento na frente; sem um departamento só, o arquivo sai sem o nome.
     s.exportarExcel()
     assert.deepEqual(baixados, ['tarefas-2026-12-01.xlsx'])
-    assert.deepEqual(planilhas[0].linhas[0], ['Centro de custo', 'Plataforma', 'Conta', 'Tarefa', 'Frequência', 'Informativo'])
+    assert.deepEqual(planilhas[0].linhas[0], ['Centro de custo', 'Plataforma', 'Conta', 'Tarefa', 'Frequência', 'Cobrança', 'Informativo'])
     assert.deepEqual(planilhas[0].linhas.slice(1).map((l) => [l[0], l[1], l[2]]), [
       ['Celular', 'Amazon', 'Todas (5)'], ['Celular', 'Amazon, Shopee', 'kia, kia, vortan'], ['Celular', 'ML', 'forpaper'],
       ['Eletro', 'Shopee', 'Todas (2)'], ['Mala', 'Amazon', 'Poofy'],
@@ -1586,7 +1613,7 @@ async function run() {
     assert.equal(baixados[1], 'tarefas-eletro-2026-12-01.xlsx', 'com o filtro num departamento só, o nome dele')
     assert.deepEqual(planilhas[1].linhas.map((l) => l[0]), ['Centro de custo', 'Eletro'])
     s.colunasOcultas.value = ['departamento']
-    assert.deepEqual(s.linhasExcel()[0], ['Plataforma', 'Conta', 'Tarefa', 'Frequência', 'Informativo'], 'coluna desmarcada no Layout sai do Excel')
+    assert.deepEqual(s.linhasExcel()[0], ['Plataforma', 'Conta', 'Tarefa', 'Frequência', 'Cobrança', 'Informativo'], 'coluna desmarcada no Layout sai do Excel')
     html = await render(s)
     assert.doesNotMatch(html.slice(html.indexOf('<thead'), html.indexOf('</thead>')), /Centro de custo|Departamento/)
     s.colunasOcultas.value = []
@@ -1632,7 +1659,7 @@ async function run() {
     assert.equal(calls[0].url, '/api/pricing/tarefas')
     assert.deepEqual(calls[0].opts.body, {
       segment_ids: ['seg-ele'], plataformas: ['shopee'], conta_ids: ['e-aguiar'], tarefa: 'Conferir o Eletro',
-      vezes_por_dia: 1, fim_de_semana: false, cobranca_tipo: 'equipe',
+      vezes_por_dia: 1, fim_de_semana: false, cobranca_tipo: 'equipe', informativo_tipo: 'nenhum',
     })
     calls[0].resolve(tarefa({ id: 'tn', segment_id: 'seg-ele', plataformas: ['shopee'], contas: [C_ELE[0]], tarefa: 'Conferir o Eletro' }))
     await p
@@ -1692,7 +1719,7 @@ async function run() {
     // ---------------------------------------------- M-478: a ordem das colunas pelo Layout
     const CHAVE = 'precos.tarefas.colunasOrdem'
     const FABRICA = ['departamento', 'plataforma', 'conta', 'tarefa', 'frequencia', 'cobranca']
-    const ROTULOS = { departamento: 'Centro de custo', conta: 'Conta', tarefa: 'Tarefa', frequencia: 'Frequência', cobranca: 'Informativo' }
+    const ROTULOS = { departamento: 'Centro de custo', conta: 'Conta', tarefa: 'Tarefa', frequencia: 'Frequência', cobranca: 'Observação' }
     const colunas = (trecho) => [...trecho.matchAll(/<t[hd][^>]*data-coluna="(\w+)"/g)].map((m) => m[1])
     const menuLayout = (h) => h.slice(h.indexOf('data-menu-layout-tarefas'), h.lastIndexOf('<button', h.indexOf('data-acao="excel-tarefas"')))
     const theadDe = (h) => h.slice(h.indexOf('<thead'), h.indexOf('</thead>'))
@@ -1712,7 +1739,7 @@ async function run() {
     const celulas = (h) => Object.fromEntries([theadDe(h), ...['t1', 'te', 'nova'].map((id) => linhaHtml(h, id))]
       .flatMap((t, i) => [...t.matchAll(/<(t[hd])[^>]*data-coluna="(\w+)"[\s\S]*?<\/\1>/g)].map((m) => [`${i}-${m[2]}`, m[0]])))
 
-    // O exemplo: Informativo solto antes da Conta. Tarefa nova aberta, com tudo à vista.
+    // O exemplo: Informativo (M-505: Observação) solto antes da Conta. Tarefa nova aberta, com tudo à vista.
     {
       const m = await todos()
       await confere(m, FABRICA, 'sem chave')
@@ -2139,6 +2166,381 @@ async function run() {
         { ...CEL(), id: 'antiga', segment_ids: undefined },
       ])
       assert.deepEqual(m.s.tarefasVisiveis.value.map((t) => [t.id, m.s.centrosDaTarefa(t)]), [['antiga', ['celular']], ['meio', ['mala']]])
+    }
+  }
+
+  // ------------------------------------------------ M-505: Observação = Cobrança + Informativo
+  // Pedido do dono (05/12/2026, Prévia 98): "Eu posso ter cobrança para a plataforma informativo ao
+  // Harry Potter", plataforma sem informativo e nem cobrança nem informativo. A M-504 (servidor)
+  // aceita a cobrança "nenhuma" e o informativo_tipo/informativo_usuario_id.
+  {
+    const HP = { id: 'u-hp', nome: 'harry potter' }
+    // Os usuários fora de ordem: o menu mostra A–Z.
+    const OPC = { ...OPCOES, usuarios: [OPCOES.usuarios[3], OPCOES.usuarios[0], HP, OPCOES.usuarios[1], OPCOES.usuarios[2]] }
+    const NOTA = 'Cobrança: quem faz ou cobra a tarefa (a plataforma faz sozinha; pelo Threema cobra o usuário). '
+      + 'Informativo: quem só recebe o aviso pelo Threema, sem cobrança.'
+    async function carga(lista, { admin = true, ls } = {}) {
+      const m = montar({ admin, ls })
+      m.mounted[0]()
+      m.calls[0].resolve(lista)
+      m.calls[1].resolve(admin ? OPC : { ...OPC, usuarios: [], equipes: [] })
+      await settle()
+      m.calls.length = 0
+      return m
+    }
+    // As 9 tarefas de hoje (P-503): 8 cobradas pelo harry potter e 1 por Equipes, Informativo "nenhum".
+    const HOJE = () => [
+      ...Array.from({ length: 8 }, (_, i) => tarefa({
+        id: `h${i + 1}`, tarefa: `Tarefa ${i + 1}`, cobranca_tipo: 'usuario', cobranca_usuario: HP,
+      })),
+      tarefa({ id: 'h9', tarefa: 'Tarefa 9', plataformas: ['shopee'], contas: [conta('s-kia')] }),
+    ]
+    const obs = (html, id) => textosDasCelulas(html, id).find(([c]) => c === 'cobranca')[1]
+    const linhaObs = (html, id, qual) => desescapa(semTags(
+      new RegExp(`<span class="block truncate" data-observacao="${qual}">([\\s\\S]*?)</span></span>`).exec(celulaHtml(html, id, 'cobranca'))[1]))
+
+    // (a) cabeçalho e Layout dizem Observação; o Layout salvo antes (ordem e coluna escondida) fica igual.
+    {
+      const ORDEM = JSON.stringify(['departamento', 'plataforma', 'cobranca', 'conta', 'tarefa', 'frequencia'])
+      const ls = armazenamento({ 'precos.tarefas.colunasOcultas': 'cobranca', 'precos.tarefas.colunasOrdem': ORDEM })
+      const { s } = await carga(HOJE(), { ls })
+      assert.deepEqual(s.COLUNAS.find((c) => c.chave === 'cobranca'), { chave: 'cobranca', rotulo: 'Observação' }, 'a chave continua cobranca')
+      assert.deepEqual(s.colunasOcultas.value, ['cobranca'], 'escondida antes, escondida agora')
+      assert.deepEqual(s.COLUNAS_LAYOUT.value.map((c) => [c.chave, c.rotulo]),
+        [['cobranca', 'Observação'], ['conta', 'Conta'], ['tarefa', 'Tarefa'], ['frequencia', 'Frequência']], 'na ordem salva')
+      let html = await render(s)
+      assert.doesNotMatch(html.slice(html.indexOf('<thead'), html.indexOf('</thead>')), /Observação|Informativo|Cobrança/)
+      const menu = html.slice(html.indexOf('data-menu-layout-tarefas'), html.lastIndexOf('<button', html.indexOf('data-acao="excel-tarefas"')))
+      assert.equal(semTags(menu).replace(/^[^>]*> ?/, ''), 'Marcar todas · Limpar · Ordem original Observação Conta Tarefa Frequência')
+      assert.deepEqual(caixasDe(menu, 'data-campo')[0], ['layout-tarefas-cobranca', false])
+      await settle()
+      assert.equal(ls.store['precos.tarefas.colunasOcultas'], 'cobranca', 'nada regravado ao abrir')
+      assert.equal(ls.store['precos.tarefas.colunasOrdem'], ORDEM)
+      // Marcar de volta: Observação aparece onde estava (logo depois da Plataforma).
+      s.colunasOcultas.value = s.alternarNaLista(s.colunasOcultas.value, 'cobranca')
+      html = await render(s)
+      const ths = [...html.slice(html.indexOf('<thead'), html.indexOf('</thead>')).matchAll(/<th class="([^"]*)" data-coluna="(\w+)">([^<]*)<\/th>/g)]
+      assert.deepEqual(ths.map((m) => m[3]), ['Plataforma', 'Observação', 'Conta', 'Tarefa', 'Frequência', ''])
+      // 190px, à esquerda (como a célula).
+      assert.match(ths[1][1], /^h-6 px-2 py-0 align-middle text-left text-\[11px\] font-semibold leading-\[14px\] w-\[190px\] min-w-\[190px\] max-w-\[190px\]$/)
+    }
+
+    // (b) as 9 tarefas de hoje: "Cobrança: harry potter" ou "Cobrança: Equipes" e "Informativo: —".
+    {
+      const { s } = await carga(HOJE())
+      const html = await render(s)
+      for (let i = 1; i <= 8; i++) assert.equal(obs(html, `h${i}`), 'Cobrança: harry potter Informativo: —', `h${i}`)
+      assert.equal(obs(html, 'h9'), 'Cobrança: Equipes Informativo: —')
+      // Duas linhas sem quebrar (cada uma "block truncate"), 12px, à esquerda; o rótulo cinza e o valor preto.
+      const td = celulaHtml(html, 'h1', 'cobranca')
+      assert.match(td, /^<td class="px-2 py-1 text-xs text-left w-\[190px\] min-w-\[190px\] max-w-\[190px\] cursor-pointer" data-coluna="cobranca">/)
+      const botao = /data-celula="cobranca">([\s\S]*?)<\/button>/.exec(td)[1]
+      assert.equal(botao, '<span class="block truncate" data-observacao="cobranca"><span class="text-muted-foreground">Cobrança:</span> <span class="">harry potter</span></span>'
+        + '<span class="block truncate" data-observacao="informativo"><span class="text-muted-foreground">Informativo:</span> <span>—</span></span>')
+      assert.equal(linhaObs(html, 'h9', 'cobranca'), 'Cobrança: Equipes')
+      assert.equal(linhaObs(html, 'h9', 'informativo'), 'Informativo: —')
+      // Texto simples, sem seta: a caixinha só aparece no menu.
+      assert.doesNotMatch(td.replace(/data-menu-celula[\s\S]*$/, ''), /data-icone=|<input/)
+      // O menu: as tarefas de hoje com o usuário (ou Equipes) e o Informativo "Nenhum" marcados.
+      const m = menuDaLinha(html, 'h1', 'cobranca')
+      assert.deepEqual(caixasDe(m, 'data-cobranca'), [['nenhuma', false], ['plataforma', false], ['equipe', false]])
+      assert.deepEqual(caixasDe(m, 'data-cobranca-usuario').filter(([, c]) => c).map(([v]) => v), ['u-hp'])
+      assert.deepEqual(caixasDe(m, 'data-informativo'), [['nenhum', true], ['equipe', false]])
+      assert.deepEqual(caixasDe(m, 'data-informativo-usuario').filter(([, c]) => c), [])
+      // O servidor de antes (sem as chaves do Informativo): "Informativo: —", "Nenhum" marcado.
+      const antiga = tarefa({ id: 'velha', tarefa: 'Velha' })
+      delete antiga.informativo_tipo
+      delete antiga.informativo_usuario_id
+      delete antiga.informativo_usuario
+      const v = await carga([antiga])
+      const hv = await render(v.s)
+      assert.equal(obs(hv, 'velha'), 'Cobrança: Equipes Informativo: —')
+      assert.deepEqual(caixasDe(menuDaLinha(hv, 'velha', 'cobranca'), 'data-informativo'), [['nenhum', true], ['equipe', false]])
+      assert.deepEqual(v.s.linhasExcel()[1].slice(-2), ['Equipes', '—'])
+    }
+
+    // O menu (256px, caixinha 16px na cor do tema): a nota no alto; COBRANÇA (Nenhuma, Plataforma,
+    // "Pelo Threema", Equipes, usuários A–Z); traço; INFORMATIVO (Nenhum, "Pelo Threema", Equipes,
+    // usuários A–Z); o rodapé das equipes.
+    {
+      const { s } = await carga(HOJE())
+      assert.equal(s.NOTA_OBSERVACAO, NOTA)
+      assert.deepEqual(s.usuariosAZ.value.map((u) => u.nome), ['harry potter', 'heisenberg', 'israel', 'londres', 'marrocos'])
+      const html = await render(s)
+      const m = menuDaLinha(html, 'h9', 'cobranca')
+      assert.match(m, /class="z-\[70\] w-64 max-w-\[calc\(100vw-16px\)\] rounded-lg border bg-background p-2 text-xs shadow-lg"/)
+      const USUARIOS = 'harry potter heisenberg israel londres marrocos'
+      assert.equal(desescapa(semTags(m)), `${NOTA} Cobrança Nenhuma Plataforma Pelo Threema Equipes ${USUARIOS} `
+        + `Informativo Nenhum Pelo Threema Equipes ${USUARIOS} ${s.rodapeCobranca.value}`)
+      assert.match(m, /<p class="px-1 pb-1 text-\[11px\] leading-snug text-muted-foreground" data-nota-cobranca>/, 'nota cinza no alto')
+      // Títulos de grupo: 11px, negrito, cinza, maiúsculas (os do menu Contas da M-502).
+      const grupos = [...m.matchAll(/<div class="([^"]*)" data-grupo-observacao="(\w+)">([^<]*)<\/div>/g)].map((x) => [x[2], x[3], x[1]])
+      assert.deepEqual(grupos.map(([g, t]) => [g, t]), [['cobranca', 'Cobrança'], ['informativo', 'Informativo']])
+      for (const [, , cls] of grupos) assert.equal(cls, 'flex h-6 items-center px-1 text-[11px] font-bold uppercase text-muted-foreground')
+      // "Pelo Threema": subtítulo de 11px, cinza, sem maiúsculas e sem caixinha (um em cada bloco).
+      const subs = [...m.matchAll(/<div class="([^"]*)">Pelo Threema<\/div>/g)].map((x) => x[1])
+      assert.deepEqual(subs, ['flex h-6 items-center px-1 text-[11px] text-muted-foreground', 'flex h-6 items-center px-1 text-[11px] text-muted-foreground'])
+      // O traço fino entre os blocos, antes do INFORMATIVO.
+      assert.match(m.replace(/<!--[\s\S]*?-->/g, ''), /<div class="my-1 border-t"><\/div><div class="[^"]*" data-grupo-observacao="informativo">/)
+      // Caixinhas e linhas iguais às dos outros menus.
+      for (const c of [...m.matchAll(/<input type="checkbox" class="([^"]*)"/g)].map((x) => x[1])) assert.equal(c, 'size-4 shrink-0 accent-primary')
+      for (const x of m.matchAll(/<label class="([^"]*)"/g)) assert.match(x[1], /^flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted\/50$/)
+      assert.equal([...m.matchAll(/<input /g)].length, 3 + 5 + 2 + 5, 'COBRANÇA 3 + 5 usuários; INFORMATIVO 2 + 5 usuários')
+      assert.deepEqual(caixasDe(m, 'data-cobranca-usuario').map(([v]) => v), ['u-hp', 'u-heis', 'u-isr', 'u-lon', 'u-mar'], 'A–Z')
+      assert.deepEqual(caixasDe(m, 'data-informativo-usuario').map(([v]) => v), ['u-hp', 'u-heis', 'u-isr', 'u-lon', 'u-mar'], 'A–Z')
+      // O rodapé das equipes continua, no fim.
+      assert.match(m, /<p class="mt-1 border-t px-1 pt-1 text-\[11px\] leading-snug text-muted-foreground" data-rodape-cobranca>Pelo Threema vai uma cobrança dividida por equipe\./)
+      // O template passa o evento a todas (sem ele, a marcada desmarcaria no clique).
+      const tplT = descriptor.template.content
+      for (const chamada of [
+        "escolherCobranca(l, 'nenhuma', null, $event)", "escolherCobranca(l, 'plataforma', null, $event)",
+        "escolherCobranca(l, 'equipe', null, $event)", "escolherCobranca(l, 'usuario', u, $event)",
+        "escolherInformativo(l, 'nenhum', null, $event)", "escolherInformativo(l, 'equipe', null, $event)",
+        "escolherInformativo(l, 'usuario', u, $event)",
+      ]) assert.ok(tplT.includes(`@change="${chamada}"`), chamada)
+      assert.doesNotMatch(tplT, /Quem vai cobrar/, 'a nota de antes saiu')
+    }
+
+    // (c) Plataforma + um usuário: grava (só o par do bloco mexido) e mostra as duas linhas.
+    {
+      const { s, calls, timers } = await carga(HOJE())
+      const linha = () => s.linhas.value.find((l) => l.id === 'h1')
+      const t = () => s.tarefas.value.find((x) => x.id === 'h1')
+      s.escolherCobranca(linha(), 'plataforma')
+      await settle()
+      assert.equal(calls[0].url, '/api/pricing/tarefas/h1')
+      assert.deepEqual(calls[0].opts, { method: 'PATCH', body: { cobranca_tipo: 'plataforma', cobranca_usuario_id: null } })
+      calls[0].resolve(tarefa({ ...t(), cobranca_tipo: 'plataforma', cobranca_usuario: null }))
+      await settle()
+      assert.equal(s.estaVerde('h1', 'cobranca'), true, 'verde de "gravado"')
+      timers.at(-1)()
+      calls.length = 0
+      s.escolherInformativo(linha(), 'usuario', HP)
+      // Na tela na hora, antes da resposta.
+      assert.equal(s.tituloObservacao(linha()), 'Cobrança: Plataforma\nInformativo: harry potter')
+      await settle()
+      assert.deepEqual(calls[0].opts, { method: 'PATCH', body: { informativo_tipo: 'usuario', informativo_usuario_id: 'u-hp' } },
+        'só o par do Informativo; a Cobrança não vai')
+      calls[0].resolve(tarefa({ ...t(), cobranca_tipo: 'plataforma', informativo_tipo: 'usuario', informativo_usuario_id: 'u-hp', informativo_usuario: HP }))
+      await settle()
+      assert.equal(s.estaVerde('h1', 'cobranca'), true)
+      calls.length = 0
+      let html = await render(s)
+      assert.equal(obs(html, 'h1'), 'Cobrança: Plataforma Informativo: harry potter')
+      assert.match(celulaHtml(html, 'h1', 'cobranca'), /title="Cobrança: Plataforma\nInformativo: harry potter"[^>]*data-celula="cobranca"/)
+      let m = menuDaLinha(html, 'h1', 'cobranca')
+      assert.deepEqual(caixasDe(m, 'data-cobranca'), [['nenhuma', false], ['plataforma', true], ['equipe', false]])
+      assert.deepEqual(caixasDe(m, 'data-cobranca-usuario').filter(([, c]) => c), [], 'um por bloco: o harry potter saiu da Cobrança')
+      assert.deepEqual(caixasDe(m, 'data-informativo'), [['nenhum', false], ['equipe', false]])
+      assert.deepEqual(caixasDe(m, 'data-informativo-usuario').filter(([, c]) => c).map(([v]) => v), ['u-hp'])
+      // Clicar na marcada não desmarca nem grava.
+      const caixa = { checked: false }
+      s.escolherInformativo(linha(), 'usuario', HP, { target: caixa })
+      s.escolherCobranca(linha(), 'plataforma', null, { target: caixa })
+      await settle()
+      assert.equal(calls.length, 0)
+      assert.equal(caixa.checked, true, 'a marcada não desmarca sozinha')
+      // Marcar outro usuário troca o marcado.
+      s.escolherInformativo(linha(), 'usuario', { id: 'u-isr', nome: 'israel' })
+      await settle()
+      assert.deepEqual(calls[0].opts.body, { informativo_tipo: 'usuario', informativo_usuario_id: 'u-isr' })
+      calls[0].resolve(tarefa({ ...t(), informativo_tipo: 'usuario', informativo_usuario_id: 'u-isr', informativo_usuario: { id: 'u-isr', nome: 'israel' } }))
+      await settle()
+      calls.length = 0
+      // Informativo às Equipes: o usuário vai vazio.
+      s.escolherInformativo(linha(), 'equipe')
+      await settle()
+      assert.deepEqual(calls[0].opts.body, { informativo_tipo: 'equipe', informativo_usuario_id: null })
+      calls[0].resolve(tarefa({ ...t(), informativo_tipo: 'equipe', informativo_usuario_id: null, informativo_usuario: null }))
+      await settle()
+      calls.length = 0
+      html = await render(s)
+      assert.equal(obs(html, 'h1'), 'Cobrança: Plataforma Informativo: Equipes')
+      m = menuDaLinha(html, 'h1', 'cobranca')
+      assert.deepEqual(caixasDe(m, 'data-informativo'), [['nenhum', false], ['equipe', true]])
+      assert.deepEqual(caixasDe(m, 'data-informativo-usuario').filter(([, c]) => c), [])
+
+      // (d) Plataforma + Nenhum: "Informativo: —".
+      s.escolherInformativo(linha(), 'nenhum')
+      await settle()
+      assert.deepEqual(calls[0].opts.body, { informativo_tipo: 'nenhum', informativo_usuario_id: null })
+      calls[0].resolve(tarefa({ ...t(), informativo_tipo: 'nenhum', informativo_usuario_id: null, informativo_usuario: null }))
+      await settle()
+      calls.length = 0
+      html = await render(s)
+      assert.equal(obs(html, 'h1'), 'Cobrança: Plataforma Informativo: —')
+      assert.deepEqual(caixasDe(menuDaLinha(html, 'h1', 'cobranca'), 'data-informativo'), [['nenhum', true], ['equipe', false]])
+
+      // (e) Nenhuma + Nenhum: "—" nas duas.
+      s.escolherCobranca(linha(), 'nenhuma')
+      await settle()
+      assert.deepEqual(calls[0].opts.body, { cobranca_tipo: 'nenhuma', cobranca_usuario_id: null })
+      calls[0].resolve(tarefa({ ...t(), cobranca_tipo: 'nenhuma', cobranca_usuario: null }))
+      await settle()
+      calls.length = 0
+      html = await render(s)
+      assert.equal(obs(html, 'h1'), 'Cobrança: — Informativo: —')
+      m = menuDaLinha(html, 'h1', 'cobranca')
+      assert.deepEqual(caixasDe(m, 'data-cobranca'), [['nenhuma', true], ['plataforma', false], ['equipe', false]])
+      assert.deepEqual(caixasDe(m, 'data-informativo'), [['nenhum', true], ['equipe', false]])
+      // Clicar de novo em Nenhuma ou Nenhum não grava.
+      const caixa2 = { checked: false }
+      s.escolherCobranca(linha(), 'nenhuma', null, { target: caixa2 })
+      s.escolherInformativo(linha(), 'nenhum', null, { target: caixa2 })
+      await settle()
+      assert.equal(calls.length, 0)
+      assert.equal(caixa2.checked, true)
+      // As outras 8 tarefas não mudaram.
+      html = await render(s)
+      for (let i = 2; i <= 8; i++) assert.equal(obs(html, `h${i}`), 'Cobrança: harry potter Informativo: —')
+      assert.equal(obs(html, 'h9'), 'Cobrança: Equipes Informativo: —')
+
+      // Recusa do servidor: relê a lista (o valor antigo volta) e mostra a frase.
+      s.escolherInformativo(linha(), 'usuario', { id: 'u-lon', nome: 'londres' })
+      await settle()
+      calls[0].reject({ data: { detail: 'O usuário do informativo precisa estar ativo e com Threema.' } })
+      await settle()
+      assert.equal(calls[1].url, '/api/pricing/tarefas?segment_id=seg-cel', 'relê')
+      calls[1].resolve([tarefa({ ...t(), informativo_tipo: 'nenhum', informativo_usuario_id: null, informativo_usuario: null }), ...HOJE().slice(1)])
+      calls[2].resolve(OPC)
+      await settle()
+      assert.equal(s.erro.value, 'O usuário do informativo precisa estar ativo e com Threema.')
+      assert.equal(s.tarefas.value.find((x) => x.id === 'h1').informativo_tipo, 'nenhum', 'o valor antigo volta')
+    }
+
+    // Usuário apagado (tipo "usuario" sem usuário): "—" e nada marcado no bloco.
+    {
+      const apagada = tarefa({
+        id: 'ap', tarefa: 'Apagado', cobranca_tipo: 'usuario', cobranca_usuario: null,
+        informativo_tipo: 'usuario', informativo_usuario_id: null, informativo_usuario: null,
+      })
+      const { s, calls } = await carga([apagada])
+      const html = await render(s)
+      assert.equal(obs(html, 'ap'), 'Cobrança: — Informativo: —')
+      const m = menuDaLinha(html, 'ap', 'cobranca')
+      assert.ok(caixasDe(m, 'data-cobranca').concat(caixasDe(m, 'data-cobranca-usuario'), caixasDe(m, 'data-informativo'),
+        caixasDe(m, 'data-informativo-usuario')).every(([, c]) => !c), 'nada marcado')
+      assert.deepEqual(s.linhasExcel()[1].slice(-2), ['—', '—'])
+      // Escolher um usuário grava (não é "o mesmo").
+      s.escolherInformativo(s.linhas.value[0], 'usuario', HP)
+      await settle()
+      assert.deepEqual(calls[0].opts.body, { informativo_tipo: 'usuario', informativo_usuario_id: 'u-hp' })
+    }
+
+    // (f) tarefa nova: Cobrança obrigatória ("Nenhuma" vale); Informativo começa em "Nenhum".
+    {
+      const { s, calls, emitidos } = await carga(HOJE())
+      s.abrirNova()
+      const l0 = () => s.linhas.value[0]
+      assert.equal(s.nova.informativo_tipo, 'nenhum')
+      assert.equal(s.nova.informativo_usuario_id, null)
+      let html = await render(s)
+      assert.equal(obs(html, 'nova'), 'Cobrança: — escolha — Informativo: —')
+      assert.match(celulaHtml(html, 'nova', 'cobranca'), /<span class="text-muted-foreground">Cobrança:<\/span> <span class="text-muted-foreground">— escolha —<\/span>/,
+        '"— escolha —" cinza, como as outras células da nova')
+      let m = menuDaLinha(html, 'nova', 'cobranca')
+      assert.deepEqual(caixasDe(m, 'data-cobranca'), [['nenhuma', false], ['plataforma', false], ['equipe', false]], 'Cobrança sem escolha')
+      assert.deepEqual(caixasDe(m, 'data-informativo'), [['nenhum', true], ['equipe', false]], 'Informativo "Nenhum"')
+      s.alternarPlataforma(l0(), 'amazon')
+      s.alternarConta(l0(), 'a-kia')
+      s.nova.tarefa = 'Revisar fotos'
+      s.escolherVezes(l0(), 1)
+      assert.equal(s.novaCompleta.value, false, 'sem Cobrança não salva')
+      s.escolherCobranca(l0(), 'nenhuma')
+      assert.equal(s.novaCompleta.value, true, '"Nenhuma" vale')
+      // Informativo a um usuário: precisa do usuário.
+      s.escolherInformativo(l0(), 'usuario', null)
+      assert.equal(s.novaCompleta.value, false, 'usuário do informativo sem escolher')
+      s.escolherInformativo(l0(), 'usuario', HP)
+      assert.equal(s.novaCompleta.value, true)
+      html = await render(s)
+      assert.equal(obs(html, 'nova'), 'Cobrança: — Informativo: harry potter')
+      m = menuDaLinha(html, 'nova', 'cobranca')
+      assert.deepEqual(caixasDe(m, 'data-cobranca'), [['nenhuma', true], ['plataforma', false], ['equipe', false]])
+      assert.deepEqual(caixasDe(m, 'data-informativo-usuario').filter(([, c]) => c).map(([v]) => v), ['u-hp'])
+      // A marcada não desmarca na nova também.
+      const caixa = { checked: false }
+      s.escolherInformativo(l0(), 'usuario', HP, { target: caixa })
+      assert.equal(caixa.checked, true)
+      assert.equal(calls.length, 0, 'nada grava antes do ✓')
+      void s.salvarNova()
+      assert.deepEqual(calls[0].opts, {
+        method: 'POST',
+        body: {
+          segment_ids: ['seg-cel'], plataformas: ['amazon'], conta_ids: ['a-kia'], tarefa: 'Revisar fotos',
+          vezes_por_dia: 1, fim_de_semana: false, cobranca_tipo: 'nenhuma', informativo_tipo: 'usuario', informativo_usuario_id: 'u-hp',
+        },
+      })
+      calls[0].resolve(tarefa({ id: 'tn', contas: [conta('a-kia')], tarefa: 'Revisar fotos', cobranca_tipo: 'nenhuma', informativo_tipo: 'usuario', informativo_usuario_id: 'u-hp', informativo_usuario: HP }))
+      await settle()
+      assert.equal(s.novaAberta.value, false)
+      assert.deepEqual(emitidos, ['mudou'])
+      html = await render(s)
+      assert.equal(obs(html, 'tn'), 'Cobrança: — Informativo: harry potter')
+      calls.length = 0
+      // Nenhuma + Nenhum (o Informativo nem mexido): grava "nenhum"; o usuário não vai.
+      s.abrirNova()
+      assert.equal(s.nova.informativo_tipo, 'nenhum', 'abrir de novo volta a "Nenhum"')
+      s.alternarPlataforma(l0(), 'mercadolivre')
+      s.marcarContas(l0(), true)
+      s.nova.tarefa = 'Só registrar'
+      s.escolherVezes(l0(), 2)
+      s.escolherCobranca(l0(), 'nenhuma')
+      void s.salvarNova()
+      assert.deepEqual(calls[0].opts.body, {
+        segment_ids: ['seg-cel'], plataformas: ['mercadolivre'], conta_ids: ['m-forpaper'], tarefa: 'Só registrar',
+        vezes_por_dia: 2, fim_de_semana: false, cobranca_tipo: 'nenhuma', informativo_tipo: 'nenhum',
+      })
+      calls[0].resolve(tarefa({ id: 'tn2', plataformas: ['mercadolivre'], contas: [conta('m-forpaper')], tarefa: 'Só registrar', vezes_por_dia: 2, cobranca_tipo: 'nenhuma' }))
+      await settle()
+      html = await render(s)
+      assert.equal(obs(html, 'tn2'), 'Cobrança: — Informativo: —')
+    }
+
+    // (g) Excel: "Cobrança" e "Informativo" no lugar da coluna Informativo, "—" quando vazio; as
+    // duas saem só com Observação marcada no Layout.
+    {
+      const lista = [
+        tarefa({ id: 'x1', tarefa: 'A', cobranca_tipo: 'plataforma', informativo_tipo: 'usuario', informativo_usuario_id: 'u-hp', informativo_usuario: HP }),
+        tarefa({ id: 'x2', tarefa: 'B', cobranca_tipo: 'plataforma' }),
+        tarefa({ id: 'x3', tarefa: 'C', cobranca_tipo: 'nenhuma' }),
+        tarefa({ id: 'x4', tarefa: 'D', cobranca_tipo: 'usuario', cobranca_usuario: HP, informativo_tipo: 'equipe' }),
+      ]
+      const { s, planilhas } = await carga(lista)
+      s.exportarExcel()
+      assert.deepEqual(planilhas[0].linhas, [
+        ['Plataforma', 'Conta', 'Tarefa', 'Frequência', 'Cobrança', 'Informativo'],
+        ['Amazon', 'Todas (5)', 'A', '1x ao dia', 'Plataforma', 'harry potter'],
+        ['Amazon', 'Todas (5)', 'B', '1x ao dia', 'Plataforma', '—'],
+        ['Amazon', 'Todas (5)', 'C', '1x ao dia', '—', '—'],
+        ['Amazon', 'Todas (5)', 'D', '1x ao dia', 'harry potter', 'Equipes'],
+      ])
+      s.colunasOcultas.value = ['cobranca']
+      assert.deepEqual(s.linhasExcel()[0], ['Plataforma', 'Conta', 'Tarefa', 'Frequência'], 'Observação desmarcada: nenhuma das duas')
+      assert.deepEqual(s.linhasExcel()[1], ['Amazon', 'Todas (5)', 'A', '1x ao dia'])
+    }
+
+    // Quem não é administrador lê as duas linhas (o nome do informativo vem com a tarefa).
+    {
+      const lista = [tarefa({ id: 'r1', cobranca_tipo: 'plataforma', informativo_tipo: 'usuario', informativo_usuario_id: 'u-hp', informativo_usuario: HP })]
+      const { s } = await carga(lista, { admin: false })
+      const html = (await render(s)).replace(/<!--[\s\S]*?-->/g, '')
+      assert.doesNotMatch(html, /data-menu-celula/)
+      assert.equal(obs(html, 'r1'), 'Cobrança: Plataforma Informativo: harry potter')
+      assert.match(celulaHtml(html, 'r1', 'cobranca'), /<div title="Cobrança: Plataforma\nInformativo: harry potter" data-leitura="cobranca"><span class="block truncate" data-observacao="cobranca"><span class="text-muted-foreground">Cobrança:<\/span> <span>Plataforma<\/span><\/span>/)
+    }
+
+    // Textos.
+    {
+      const { s } = montar()
+      assert.equal(s.textoCobranca('nenhuma', null), '—')
+      assert.equal(s.textoCobranca('nenhuma', null, '— escolha —'), '—', '"Nenhuma" escolhida na nova também é "—"')
+      assert.equal(s.textoCobranca('usuario', null), '—', 'usuário apagado')
+      assert.equal(s.textoInformativo('nenhum', null), '—')
+      assert.equal(s.textoInformativo(undefined, undefined), '—', 'servidor de antes')
+      assert.equal(s.textoInformativo('equipe', null), 'Equipes')
+      assert.equal(s.textoInformativo('usuario', HP), 'harry potter')
+      assert.equal(s.textoInformativo('usuario', null), '—', 'usuário apagado')
     }
   }
 

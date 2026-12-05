@@ -39,6 +39,13 @@
 // A lista é lida UMA vez, sem o centro (a M-501 devolve cada tarefa uma vez); as opções
 // continuam uma leitura por centro. O filtro Centro de custo ▾ mostra a tarefa que tem
 // algum dos marcados. Com um centro só, tudo como antes.
+// M-505 (05/12/2026, Prévia 98; pedido do dono): a coluna "Informativo" virou "Observação"
+// (tela e Layout; a chave do Layout continua `cobranca`, para ninguém perder o Layout salvo) e
+// mostra duas coisas, cada uma podendo ser ninguém: a Cobrança (Nenhuma, Plataforma, Equipes ou
+// um usuário; "nenhuma" é da M-504) e o Informativo (Nenhum, Equipes ou um usuário: quem só
+// recebe o aviso pelo Threema, sem cobrança — informativo_tipo/informativo_usuario_id da M-504).
+// A célula tem duas linhas ("Cobrança: X" / "Informativo: Y"); o menu, um bloco para cada (uma
+// escolha por bloco); gravar manda só o par do bloco mexido; o Excel ganha as duas colunas.
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { AlertCircle, Check, ChevronDown, Download, Loader2, Plus, Search, Trash2, X } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
@@ -60,7 +67,9 @@ const { api } = useApi()
 // Adicionar, mudar e excluir: só o administrador (o papel mesmo, como na rota).
 const podeEditar = useIsAdmin()
 
-type CobrancaTipo = 'plataforma' | 'equipe' | 'usuario'
+// M-505: a cobrança pode ser "nenhuma" (M-504) e a tarefa tem o Informativo ("nenhum" é o padrão).
+type CobrancaTipo = 'nenhuma' | 'plataforma' | 'equipe' | 'usuario'
+type InformativoTipo = 'nenhum' | 'equipe' | 'usuario'
 type Campo = 'departamento' | 'plataformas' | 'contas' | 'tarefa' | 'frequencia' | 'cobranca'
 // equipe = o rótulo da coluna Equipe da aba Contas ("1", "1 / 2" ou null).
 // segment_id = o centro de custo da conta (M-501): a mesma loja em dois centros são duas contas.
@@ -82,6 +91,11 @@ type Tarefa = {
   dia_da_semana?: number | null
   cobranca_tipo: CobrancaTipo
   cobranca_usuario: Usuario | null
+  // M-505: o Informativo (M-504). Sem a chave (servidor de antes) vale "nenhum". Tipo
+  // "usuario" sem usuário = a pessoa foi apagada (a célula mostra "—").
+  informativo_tipo?: InformativoTipo
+  informativo_usuario_id?: string | null
+  informativo_usuario?: Usuario | null
   ativo: boolean
   criado_em: string
   criado_por_nome: string | null
@@ -107,6 +121,9 @@ type Linha = {
   dia: number | null
   cobrancaTipo: CobrancaTipo | null
   cobrancaUsuario: Usuario | null
+  // M-505: a nova começa em "nenhum".
+  informativoTipo: InformativoTipo
+  informativoUsuario: Usuario | null
 }
 
 // Os rótulos das plataformas, os mesmos da aba Contas (enquanto /tarefas/opcoes,
@@ -176,11 +193,22 @@ function textoFrequencia(vezes: number | null, dia: number | null | undefined, v
 }
 
 // Nomes curtos (M-348): "Plataforma", "Equipes" ou só o nome do usuário.
+// M-505: "Nenhuma" e o usuário apagado (tipo "usuario" sem usuário) = "—"; `vazio` é só para
+// a tarefa nova sem escolha ("— escolha —").
 function textoCobranca(tipo: CobrancaTipo | null, usuario: Usuario | null, vazio = '—'): string {
   if (tipo === 'plataforma') return 'Plataforma'
   if (tipo === 'equipe') return 'Equipes'
   if (tipo === 'usuario' && usuario) return usuario.nome
+  if (tipo === 'nenhuma' || tipo === 'usuario') return '—'
   return vazio
+}
+
+// M-505: o Informativo na célula e no Excel — "Equipes" ou o nome; "Nenhum" (ou sem a chave,
+// servidor de antes) e o usuário apagado = "—".
+function textoInformativo(tipo: InformativoTipo | null | undefined, usuario: Usuario | null | undefined): string {
+  if (tipo === 'equipe') return 'Equipes'
+  if (tipo === 'usuario' && usuario) return usuario.nome
+  return '—'
 }
 
 // tarefas-<departamento>-<data>.xlsx, como o contas-<departamento>-<data>.xlsx da
@@ -455,6 +483,8 @@ const tarefasVisiveis = computed(() => {
 // 04/12/2026: a coluna "Cobrança" passou a se chamar "Informativo" (só o título:
 // a chave guardada no navegador e o campo do banco continuam `cobranca`); e, com
 // vários departamentos na tela, entra a coluna Departamento.
+// M-505 (05/12/2026): o título agora é "Observação" (Cobrança + Informativo); a chave
+// continua `cobranca` — o Layout salvo antes (até com a coluna escondida) fica igual.
 // M-478 (04/12/2026): na ordem de fábrica (a do "Ordem original"). Arrastando a linha no
 // Layout ▾ (peça comum, M-470), as 5 dele mudam de lugar; a Plataforma fica parada e a
 // lixeira, no fim. Marcar e desmarcar não mexem na ordem.
@@ -464,7 +494,7 @@ const COLUNAS = [
   { chave: 'conta', rotulo: 'Conta' },
   { chave: 'tarefa', rotulo: 'Tarefa' },
   { chave: 'frequencia', rotulo: 'Frequência' },
-  { chave: 'cobranca', rotulo: 'Informativo' },
+  { chave: 'cobranca', rotulo: 'Observação' },
 ]
 const CHAVE_COLUNAS_ORDEM = 'precos.tarefas.colunasOrdem'
 const {
@@ -672,6 +702,28 @@ const rodapeCobranca = computed(() => {
     + '.'
 })
 
+// M-505: o texto cinza no alto do menu Observação.
+const NOTA_OBSERVACAO = 'Cobrança: quem faz ou cobra a tarefa (a plataforma faz sozinha; pelo Threema cobra o usuário). '
+  + 'Informativo: quem só recebe o aviso pelo Threema, sem cobrança.'
+
+// M-505: os usuários dos dois blocos do menu (ativos com Threema), A–Z.
+const usuariosAZ = computed(() => (opcoes.value?.usuarios ?? []).slice().sort((a, b) => comparar(a.nome, b.nome)))
+
+// M-505: as duas linhas da célula Observação ("Cobrança: X" / "Informativo: Y"). Na tarefa
+// nova sem cobrança, "— escolha —".
+function linhasObservacao(l: Linha): { cobranca: string; informativo: string } {
+  return {
+    cobranca: textoCobranca(l.cobrancaTipo, l.cobrancaUsuario, vazioDa(l)),
+    informativo: textoInformativo(l.informativoTipo, l.informativoUsuario),
+  }
+}
+
+// Ao passar o mouse: as duas linhas inteiras (o nome comprido pode ser cortado com "…").
+function tituloObservacao(l: Linha): string {
+  const o = linhasObservacao(l)
+  return `Cobrança: ${o.cobranca}\nInformativo: ${o.informativo}`
+}
+
 // --------------------------------------------------------- linha nova
 const novaAberta = ref(false)
 const salvandoNova = ref(false)
@@ -686,9 +738,14 @@ const nova = reactive({
   dia_da_semana: null as number | null,
   cobranca_tipo: null as CobrancaTipo | null,
   cobranca_usuario_id: null as string | null,
+  // M-505: o Informativo começa em "Nenhum".
+  informativo_tipo: 'nenhum' as InformativoTipo,
+  informativo_usuario_id: null as string | null,
 })
 
 // Salva só com tudo preenchido (M-502: pelo menos um centro, cada um com a raiz).
+// M-505: a Cobrança continua obrigatória ("Nenhuma" vale); o Informativo já nasce "Nenhum"
+// e, num usuário, precisa do usuário.
 const novaCompleta = computed(() =>
   nova.deptos.length > 0
   && nova.deptos.every((c) => !!deptoPorChave(c)?.segmentId)
@@ -697,7 +754,8 @@ const novaCompleta = computed(() =>
   && nova.tarefa.trim() !== ''
   && nova.vezes_por_dia != null
   && nova.cobranca_tipo != null
-  && (nova.cobranca_tipo !== 'usuario' || !!nova.cobranca_usuario_id),
+  && (nova.cobranca_tipo !== 'usuario' || !!nova.cobranca_usuario_id)
+  && (nova.informativo_tipo !== 'usuario' || !!nova.informativo_usuario_id),
 )
 
 // O centro em que a tarefa nova nasce: o único da tela ou, com o filtro
@@ -718,6 +776,8 @@ function abrirNova() {
   nova.dia_da_semana = null
   nova.cobranca_tipo = null
   nova.cobranca_usuario_id = null
+  nova.informativo_tipo = 'nenhum'
+  nova.informativo_usuario_id = null
   novaAberta.value = true
   void nextTick(() => {
     const el = document.getElementById('nova-tarefa') as HTMLTextAreaElement | null
@@ -744,8 +804,11 @@ async function salvarNova() {
       vezes_por_dia: nova.vezes_por_dia,
       fim_de_semana: nova.fim_de_semana,
       cobranca_tipo: nova.cobranca_tipo,
+      // M-505: o Informativo sempre vai ("nenhum" quando ninguém); o usuário só no "usuario".
+      informativo_tipo: nova.informativo_tipo,
     }
     if (nova.cobranca_tipo === 'usuario') corpo.cobranca_usuario_id = nova.cobranca_usuario_id
+    if (nova.informativo_tipo === 'usuario') corpo.informativo_usuario_id = nova.informativo_usuario_id
     // M-349: com a chave no servidor, o dia vai junto (null na diária); sem ela, não vai.
     if (temDiaDaSemana.value) corpo.dia_da_semana = ehSemanal(nova.dia_da_semana) ? nova.dia_da_semana : null
     const criada = await api<Tarefa>('/api/pricing/tarefas', { method: 'POST', body: corpo })
@@ -783,6 +846,8 @@ const linhas = computed<Linha[]>(() => {
       dia: temDiaDaSemana.value ? nova.dia_da_semana : null,
       cobrancaTipo: nova.cobranca_tipo,
       cobrancaUsuario: opcoes.value?.usuarios.find((u) => u.id === nova.cobranca_usuario_id) ?? null,
+      informativoTipo: nova.informativo_tipo,
+      informativoUsuario: opcoes.value?.usuarios.find((u) => u.id === nova.informativo_usuario_id) ?? null,
     })
   }
   for (const t of tarefasVisiveis.value) {
@@ -798,10 +863,21 @@ const linhas = computed<Linha[]>(() => {
       dia: t.dia_da_semana ?? null,
       cobrancaTipo: t.cobranca_tipo,
       cobrancaUsuario: t.cobranca_usuario,
+      informativoTipo: t.informativo_tipo ?? 'nenhum',
+      informativoUsuario: informativoUsuarioDa(t),
     })
   }
   return out
 })
+
+// O usuário do Informativo de uma tarefa gravada: o que vem com o nome ou, só com o id, o da
+// lista do menu. Tipo "usuario" sem id (pessoa apagada) = nenhum.
+function informativoUsuarioDa(t: Tarefa): Usuario | null {
+  if (t.informativo_tipo !== 'usuario') return null
+  if (t.informativo_usuario) return t.informativo_usuario
+  const id = t.informativo_usuario_id
+  return id ? (opcoes.value?.usuarios.find((u) => u.id === id) ?? null) : null
+}
 
 // A célula vazia: "—" na tarefa gravada; "— escolha —" na nova.
 function vazioDa(l: Linha): string {
@@ -1088,8 +1164,9 @@ function alternarFimDeSemana(l: Linha) {
   void gravar(t.id, 'frequencia', { fim_de_semana: t.fim_de_semana })
 }
 
-// Uma escolha: "Plataforma", "Equipes" ou um usuário.
-// O usuário só vai no tipo "usuario".
+// Uma escolha: "Nenhuma" (M-505), "Plataforma", "Equipes" ou um usuário.
+// M-505: na gravada vai só o par da Cobrança (cobranca_tipo e cobranca_usuario_id, vazio
+// fora do "usuario"); o Informativo não vai. A marcada não desmarca: para tirar, "Nenhuma".
 function escolherCobranca(l: Linha, tipo: CobrancaTipo, usuario: Usuario | null = null, ev?: Event) {
   manterMarcada(ev)
   if (l.nova) {
@@ -1102,14 +1179,41 @@ function escolherCobranca(l: Linha, tipo: CobrancaTipo, usuario: Usuario | null 
   if (t.cobranca_tipo === tipo && (tipo !== 'usuario' || t.cobranca_usuario?.id === usuario?.id)) return
   t.cobranca_tipo = tipo
   t.cobranca_usuario = tipo === 'usuario' ? usuario : null
-  const corpo: Record<string, unknown> = { cobranca_tipo: tipo }
-  if (tipo === 'usuario' && usuario) corpo.cobranca_usuario_id = usuario.id
-  void gravar(t.id, 'cobranca', corpo)
+  void gravar(t.id, 'cobranca', {
+    cobranca_tipo: tipo,
+    cobranca_usuario_id: tipo === 'usuario' && usuario ? usuario.id : null,
+  })
 }
 
+// Usuário apagado (tipo "usuario" sem usuário): nada marcado no bloco.
 function cobrancaMarcada(l: Linha, tipo: CobrancaTipo, usuario: Usuario | null = null): boolean {
   if (l.cobrancaTipo !== tipo) return false
-  return tipo !== 'usuario' || l.cobrancaUsuario?.id === usuario?.id
+  return tipo !== 'usuario' || (!!l.cobrancaUsuario && l.cobrancaUsuario.id === usuario?.id)
+}
+
+// M-505: o Informativo, uma escolha: "Nenhum", "Equipes" ou um usuário. Na gravada vai só o
+// par do Informativo (informativo_tipo e informativo_usuario_id, vazio fora do "usuario").
+function escolherInformativo(l: Linha, tipo: InformativoTipo, usuario: Usuario | null = null, ev?: Event) {
+  manterMarcada(ev)
+  const idDoUsuario = tipo === 'usuario' && usuario ? usuario.id : null
+  if (l.nova) {
+    nova.informativo_tipo = tipo
+    nova.informativo_usuario_id = idDoUsuario
+    return
+  }
+  const t = tarefaPorId(l.id)
+  if (!t) return
+  const atual = informativoUsuarioDa(t)
+  if ((t.informativo_tipo ?? 'nenhum') === tipo && (tipo !== 'usuario' || (!!atual && atual.id === idDoUsuario))) return
+  t.informativo_tipo = tipo
+  t.informativo_usuario = tipo === 'usuario' ? usuario : null
+  t.informativo_usuario_id = idDoUsuario
+  void gravar(t.id, 'cobranca', { informativo_tipo: tipo, informativo_usuario_id: idDoUsuario })
+}
+
+function informativoMarcado(l: Linha, tipo: InformativoTipo, usuario: Usuario | null = null): boolean {
+  if (l.informativoTipo !== tipo) return false
+  return tipo !== 'usuario' || (!!l.informativoUsuario && l.informativoUsuario.id === usuario?.id)
 }
 
 // ------------------------------------------------------------- Tarefa
@@ -1191,6 +1295,8 @@ async function excluir(l: Linha) {
 // --------------------------------------------------------------- Excel
 // As linhas da tela (busca e filtros, na ordem da tabela) com as colunas à
 // vista (Layout), com o texto da célula; vazio fica em branco, não "—".
+// M-505: no lugar da coluna Informativo, duas — "Cobrança" e "Informativo" —, com os valores
+// da célula Observação e "—" quando vazio; as duas saem quando Observação está no Layout.
 function linhasExcel(): CelulaPlanilha[][] {
   const semTraco = (s: string) => (s === '—' ? '' : s)
   // Com vários departamentos, a coluna Departamento na frente. Sempre na ordem de fábrica (M-478).
@@ -1199,7 +1305,7 @@ function linhasExcel(): CelulaPlanilha[][] {
   if (mostra('conta')) cab.push('Conta')
   if (mostra('tarefa')) cab.push('Tarefa')
   if (mostra('frequencia')) cab.push('Frequência')
-  if (mostra('cobranca')) cab.push('Informativo')
+  if (mostra('cobranca')) cab.push('Cobrança', 'Informativo')
   const out: CelulaPlanilha[][] = [cab]
   for (const t of tarefasVisiveis.value) {
     // M-502: os centros da tarefa com vírgula ("Celular, Eletro").
@@ -1209,7 +1315,9 @@ function linhasExcel(): CelulaPlanilha[][] {
     if (mostra('conta')) l.push(semTraco(textoContas(t.plataformas, t.contas, '—', centros)))
     if (mostra('tarefa')) l.push(t.tarefa)
     if (mostra('frequencia')) l.push(semTraco(textoFrequencia(t.vezes_por_dia, t.dia_da_semana)))
-    if (mostra('cobranca')) l.push(semTraco(textoCobranca(t.cobranca_tipo, t.cobranca_usuario)))
+    if (mostra('cobranca')) {
+      l.push(textoCobranca(t.cobranca_tipo, t.cobranca_usuario), textoInformativo(t.informativo_tipo, informativoUsuarioDa(t)))
+    }
     out.push(l)
   }
   return out
@@ -1495,7 +1603,8 @@ onMounted(() => {
          continua como era).
          M-347 (03/12/2026): Plataforma 150, Conta 130, Frequência 215, Cobrança 200;
          a Tarefa fica com o resto, nunca menos de 240px (tela estreita: a tabela rola
-         de lado aqui dentro). Linha de no mínimo 34px, que cresce; tudo no meio. -->
+         de lado aqui dentro). Linha de no mínimo 34px, que cresce; tudo no meio.
+         M-505 (05/12/2026): a Cobrança virou Observação, com 190px, à esquerda. -->
     <div class="border rounded overflow-auto max-h-[calc(100vh-320px)]">
       <table class="tabela-padrao w-full text-xs border-collapse" data-tabela-tarefas>
         <thead class="sticky top-0 bg-background z-10">
@@ -1507,7 +1616,7 @@ onMounted(() => {
             <th v-else-if="col.chave === 'conta'" class="h-6 px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] w-[130px] min-w-[130px] max-w-[130px]" data-coluna="conta">Conta</th>
             <th v-else-if="col.chave === 'tarefa'" class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px] min-w-[240px]" data-coluna="tarefa">Tarefa</th>
             <th v-else-if="col.chave === 'frequencia'" class="h-6 px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] w-[215px] min-w-[215px] max-w-[215px]" data-coluna="frequencia">Frequência</th>
-            <th v-else-if="col.chave === 'cobranca'" class="h-6 px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] w-[200px] min-w-[200px] max-w-[200px]" data-coluna="cobranca">Informativo</th>
+            <th v-else-if="col.chave === 'cobranca'" class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px] w-[190px] min-w-[190px] max-w-[190px]" data-coluna="cobranca">Observação</th>
             </template>
             <th class="h-6 px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] w-16" data-coluna="lixeira"></th>
           </tr>
@@ -1865,10 +1974,15 @@ onMounted(() => {
               <div v-else class="truncate" :title="textoFrequencia(l.vezes, l.dia, '') || undefined">{{ textoFrequencia(l.vezes, l.dia) }}</div>
             </td>
 
-            <!-- Cobrança: uma escolha; "Plataforma" ou pelo Threema. -->
+            <!-- Observação (M-505, 05/12/2026; antes Cobrança, depois Informativo): duas linhas à
+                 esquerda, sem quebrar — "Cobrança: X" e "Informativo: Y", o rótulo em cinza e o
+                 valor em preto; texto simples, sem seta. O menu tem um bloco para cada (COBRANÇA:
+                 Nenhuma, Plataforma, Pelo Threema: Equipes e os usuários; INFORMATIVO: Nenhum, Pelo
+                 Threema: Equipes e os usuários), uma escolha por bloco: a marcada não desmarca; para
+                 tirar, "Nenhuma" ou "Nenhum". O rodapé das equipes continua. -->
             <td
               v-else-if="col.chave === 'cobranca'"
-              class="px-2 py-1 text-xs text-center w-[200px] min-w-[200px] max-w-[200px]"
+              class="px-2 py-1 text-xs text-left w-[190px] min-w-[190px] max-w-[190px]"
               :class="{ 'bg-emerald-50 dark:bg-emerald-900/20': estaVerde(l.id, 'cobranca'), 'cursor-pointer': podeEditar }"
               data-coluna="cobranca"
             >
@@ -1880,11 +1994,10 @@ onMounted(() => {
                 <PopoverTrigger as-child>
                   <button
                     type="button"
-                    class="block w-full truncate text-center"
-                    :class="{ 'text-muted-foreground': l.nova && !l.cobrancaTipo }"
-                    :title="textoCobranca(l.cobrancaTipo, l.cobrancaUsuario, '') || undefined"
+                    class="block w-full text-left"
+                    :title="tituloObservacao(l)"
                     data-celula="cobranca"
-                  >{{ textoCobranca(l.cobrancaTipo, l.cobrancaUsuario, vazioDa(l)) }}</button>
+                  ><span class="block truncate" data-observacao="cobranca"><span class="text-muted-foreground">Cobrança:</span> <span :class="{ 'text-muted-foreground': l.nova && !l.cobrancaTipo }">{{ linhasObservacao(l).cobranca }}</span></span><span class="block truncate" data-observacao="informativo"><span class="text-muted-foreground">Informativo:</span> <span>{{ linhasObservacao(l).informativo }}</span></span></button>
                 </PopoverTrigger>
                 <PopoverPortal>
                   <PopoverContent
@@ -1895,8 +2008,20 @@ onMounted(() => {
                     data-menu-celula="cobranca"
                     class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-lg border bg-background p-2 text-xs shadow-lg"
                   >
-                    <p class="px-1 pb-1 text-[11px] leading-snug text-muted-foreground" data-nota-cobranca>Quem vai cobrar: um usuário pelo Threema ou a plataforma (o sistema faz sozinho, sem cobrar ninguém).</p>
-                    <div class="border-t pt-1">
+                    <p class="px-1 pb-1 text-[11px] leading-snug text-muted-foreground" data-nota-cobranca>{{ NOTA_OBSERVACAO }}</p>
+                    <div class="max-h-[60vh] overflow-y-auto border-t pt-1">
+                      <!-- COBRANÇA (título de grupo como o do menu Contas da M-502). -->
+                      <div class="flex h-6 items-center px-1 text-[11px] font-bold uppercase text-muted-foreground" data-grupo-observacao="cobranca">Cobrança</div>
+                      <label class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50">
+                        <input
+                          type="checkbox"
+                          class="size-4 shrink-0 accent-primary"
+                          :checked="cobrancaMarcada(l, 'nenhuma')"
+                          data-cobranca="nenhuma"
+                          @change="escolherCobranca(l, 'nenhuma', null, $event)"
+                        />
+                        <span>Nenhuma</span>
+                      </label>
                       <label class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50">
                         <input
                           type="checkbox"
@@ -1907,10 +2032,7 @@ onMounted(() => {
                         />
                         <span>Plataforma</span>
                       </label>
-                    </div>
-                    <div class="my-1 border-t" />
-                    <div class="flex h-6 items-center px-1 text-[11px] font-semibold text-muted-foreground">Pelo Threema</div>
-                    <div class="max-h-60 overflow-y-auto">
+                      <div class="flex h-6 items-center px-1 text-[11px] text-muted-foreground">Pelo Threema</div>
                       <label class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50">
                         <input
                           type="checkbox"
@@ -1922,7 +2044,7 @@ onMounted(() => {
                         <span>Equipes</span>
                       </label>
                       <label
-                        v-for="u in opcoes?.usuarios ?? []"
+                        v-for="u in usuariosAZ"
                         :key="u.id"
                         class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50"
                       >
@@ -1935,12 +2057,50 @@ onMounted(() => {
                         />
                         <span class="truncate">{{ u.nome }}</span>
                       </label>
+                      <div class="my-1 border-t" />
+                      <!-- INFORMATIVO: quem só recebe o aviso pelo Threema, sem cobrança. -->
+                      <div class="flex h-6 items-center px-1 text-[11px] font-bold uppercase text-muted-foreground" data-grupo-observacao="informativo">Informativo</div>
+                      <label class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50">
+                        <input
+                          type="checkbox"
+                          class="size-4 shrink-0 accent-primary"
+                          :checked="informativoMarcado(l, 'nenhum')"
+                          data-informativo="nenhum"
+                          @change="escolherInformativo(l, 'nenhum', null, $event)"
+                        />
+                        <span>Nenhum</span>
+                      </label>
+                      <div class="flex h-6 items-center px-1 text-[11px] text-muted-foreground">Pelo Threema</div>
+                      <label class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50">
+                        <input
+                          type="checkbox"
+                          class="size-4 shrink-0 accent-primary"
+                          :checked="informativoMarcado(l, 'equipe')"
+                          data-informativo="equipe"
+                          @change="escolherInformativo(l, 'equipe', null, $event)"
+                        />
+                        <span>Equipes</span>
+                      </label>
+                      <label
+                        v-for="u in usuariosAZ"
+                        :key="u.id"
+                        class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50"
+                      >
+                        <input
+                          type="checkbox"
+                          class="size-4 shrink-0 accent-primary"
+                          :checked="informativoMarcado(l, 'usuario', u)"
+                          :data-informativo-usuario="u.id"
+                          @change="escolherInformativo(l, 'usuario', u, $event)"
+                        />
+                        <span class="truncate">{{ u.nome }}</span>
+                      </label>
                     </div>
                     <p class="mt-1 border-t px-1 pt-1 text-[11px] leading-snug text-muted-foreground" data-rodape-cobranca>{{ rodapeCobranca }}</p>
                   </PopoverContent>
                 </PopoverPortal>
               </PopoverRoot>
-              <div v-else class="truncate" :title="textoCobranca(l.cobrancaTipo, l.cobrancaUsuario, '') || undefined">{{ textoCobranca(l.cobrancaTipo, l.cobrancaUsuario) }}</div>
+              <div v-else :title="tituloObservacao(l)" data-leitura="cobranca"><span class="block truncate" data-observacao="cobranca"><span class="text-muted-foreground">Cobrança:</span> <span>{{ linhasObservacao(l).cobranca }}</span></span><span class="block truncate" data-observacao="informativo"><span class="text-muted-foreground">Informativo:</span> <span>{{ linhasObservacao(l).informativo }}</span></span></div>
             </td>
             </template>
 
