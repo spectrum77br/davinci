@@ -335,15 +335,9 @@ def apply(erp, db, key, p, *, _other_tag=False):
         if not isinstance(raw_tax, dict) or set(raw_tax) != {"version", "data", "reason"}:
             raise ERPError("product_tax_fields", "Informe versão, dados fiscais e motivo.")
         product_tax.apply(erp, db, key, {"sku": product["sku"], **raw_tax})
-    if "images" in p:
-        from app.erp_local import product_images
-
-        raw_images = p["images"]
-        if not isinstance(raw_images, dict) or set(raw_images) != {"version", "rows", "reason"}:
-            raise ERPError("image_fields", "Informe versão, imagens e motivo.")
-        product_images.apply(
-            erp, db, key, "product.images.save", {"sku": product["sku"], **raw_images}
-        )
+    # M-491 (05/12/2026): the product has no images in the ERP (the photos that count are
+    # DaVinci's). "images" that still comes (an old screen, a robot) is ignored in silence, whatever
+    # its shape, never refused; what is stored stays until limpar_imagens_m491.
     if "type" in p:
         from app.erp_local import product_actions
 

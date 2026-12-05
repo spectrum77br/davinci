@@ -676,7 +676,9 @@ class LocalERP:
 
             return product_tax.apply(self, db, key, p)
 
-        if kind in {"catalog.image.upload", "product.images.save"}:
+        # M-491 (05/12/2026): product.images.save left with the product's images (the photos that
+        # count are DaVinci's); only the library's upload stays. The old command is now unknown.
+        if kind == "catalog.image.upload":
             from app.erp_local import product_images
 
             return product_images.apply(self, db, key, kind, p)
@@ -722,6 +724,8 @@ class LocalERP:
                 *product_details.DETAIL_FIELDS,
                 # M-488: accepted and ignored (never stored), as in product.update.
                 *product_details.REMOVED_FIELDS,
+                # M-491: the product has no images; accepted and ignored (never stored).
+                "images",
             },
             "stock.post": {
                 "sku",
@@ -1145,11 +1149,10 @@ class LocalERP:
             pricing = {
                 r["sku"]: dict(r) for r in db.execute("SELECT sku,cost_price FROM product_pricing")
             }
-            from app.erp_local import product_images, product_suppliers, product_tax
+            from app.erp_local import product_suppliers, product_tax
 
             suppliers = product_suppliers.snapshot(db)
             tax = product_tax.snapshot(db)
-            images = product_images.snapshot(db)
             from app.erp_local.deposits import snapshot as depot_snapshot
 
             deposits = depot_snapshot(db)
@@ -1181,7 +1184,8 @@ class LocalERP:
                 product["tax"] = tax.get(
                     product["sku"], {"version": 0, "data": product_tax.empty()}
                 )
-                product["images"] = images.get(product["sku"], {"version": 0, "rows": []})
+                # M-491 (05/12/2026): no "images": the product has no images in the ERP (the
+                # photos that count are DaVinci's).
                 product["structure"] = product_structures.details(db, row)
                 if product["structure"]["version"]:
                     product["structure"]["history"] = product_structures.history(db, product["sku"])

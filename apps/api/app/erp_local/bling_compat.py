@@ -176,7 +176,6 @@ def _format_letter(product):
 
 def _product_base(db, product):
     d = product["details"]
-    images = product["images"]["rows"]
     return {
         "id": numeric_id(db, "product", product["sku"]),
         "nome": product["name"],
@@ -189,7 +188,10 @@ def _product_base(db, product):
         "situacao": _situation_letter(d["status"]),
         "formato": _format_letter(product),
         "descricaoCurta": d["short_description_html"],
-        "imagemURL": images[0]["url"] if images else "",
+        # M-491 (05/12/2026): the product has no images in the ERP (the photos that count are
+        # DaVinci's): what a product without one answered. DaVinci keeps the photo it has
+        # (sync_orchestrator only writes a photo that comes filled).
+        "imagemURL": "",
     }
 
 
@@ -297,13 +299,8 @@ def _product_detail(db, product):
         },
         "midia": {
             "video": {"url": ""},
-            "imagens": {
-                "externas": [],
-                "internas": [
-                    {"link": row["url"], "ordem": index}
-                    for index, row in enumerate(product["images"]["rows"])
-                ],
-            },
+            # M-491: no images (what a product without one answered).
+            "imagens": {"externas": [], "internas": []},
         },
         "estrutura": {
             "tipoEstoque": "V" if product["kind"] == "kit" else "F",

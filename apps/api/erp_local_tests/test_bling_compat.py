@@ -385,6 +385,46 @@ def test_m490_own_price_answers_as_none_never_500_and_price_bodies_are_ignored(e
     assert "price" not in product and product["suppliers"]["rows"][0]["contact_id"] == contact
 
 
+def test_m491_images_answer_as_none_never_500_and_davinci_keeps_its_photo(erp, client, bling):
+    """M-491 (05/12/2026): the product has no images in the ERP. The translator answers imagemURL
+    "" and no image in "midia" (what a product without one answered), also for a product with
+    images stored before limpar_imagens_m491, never a 500. DaVinci reads no photo from it, so the
+    refresh (sync_orchestrator writes only a filled one) keeps the photo DaVinci has."""
+    body = b"frente"
+    asset = "11111111-1111-4111-8111-111111111111"
+    stored = dumps([{"id": asset, "alt": "Frente"}])
+    with erp.connection() as db:
+        db.execute(
+            "INSERT INTO catalog_image_assets VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (
+                asset,
+                hashlib.sha256(body).hexdigest(),
+                "PNG",
+                8,
+                6,
+                len(body),
+                "f.png",
+                body,
+                "x",
+                None,
+            ),
+        )
+        db.execute("INSERT INTO product_images VALUES ('demo.aparelho',1,?,'x')", (stored,))
+        db.execute(
+            "INSERT INTO product_image_history VALUES ('demo.aparelho',1,?,'Foto',NULL,'x')",
+            (stored,),
+        )
+    found = go(client.find_active_product_by_sku("demo.aparelho"))
+    detail = go(client.get_product(found["id"]))
+    assert detail["imagemURL"] == ""
+    assert detail["midia"]["imagens"] == {"externas": [], "internas": []}
+    assert not bling.parse_bling_product(detail)["image_url"]
+    listed = go(client.list_products_page(pagina=1, limite=100))
+    assert {p["imagemURL"] for p in listed} == {""}
+    with erp.connection() as db:  # nothing read was changed
+        assert db.execute("SELECT data FROM product_images").fetchone()[0] == stored
+
+
 def test_origin_ids_are_kept_so_davinci_rows_stay_valid(erp, client):
     with erp.connection() as db:
         db.execute(

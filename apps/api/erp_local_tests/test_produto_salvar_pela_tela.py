@@ -12,6 +12,10 @@ M-488 (05/12/2026): os 23 campos que a ficha não mostra saíram do cadastro. O 
 preenchido com eles também (o servidor aceita e não grava), o /full não os devolve e a tela não
 os manda mais.
 
+M-491 (05/12/2026): as imagens saíram do produto (as fotos que valem são as do DaVinci). A imagem
+mandada abaixo no product.update é aceita e ignorada; o /full não tem "images" e o Salvar da tela
+continua sem erro.
+
 A prova vai do começo ao fim, pelo caminho de verdade: um produto com TUDO preenchido (cadastro
 inteiro, NCM e fiscal, fornecedor, imagem, categoria, preço e custo) é lido pela API do ERP,
 aberto e salvo pela tela de verdade (tela_produto.cjs: os arquivos do ERP num navegador de
@@ -218,7 +222,10 @@ def test_salvar_so_o_nome_devolve_o_resto_do_produto_como_veio(tmp_path, monkeyp
         # M-489: o CEST e os outros 11 mandados no fiscal não foram gravados nem voltam.
         assert before["tax"]["data"] == {"origin": "1", "ncm": "85171231"}
         assert before["suppliers"]["rows"][0]["code"] == "F-1"
-        assert before["images"]["rows"][0]["alt"] == "Frente"
+        # M-491: a imagem mandada foi ignorada (nem gravada) e o /full não tem "images".
+        assert "images" not in before
+        with erp.connection() as db:
+            assert not db.execute("SELECT 1 FROM product_images").fetchone()
         # M-490 (05/12/2026): o produto não tem mais preço próprio (o 199.90 mandado foi ignorado).
         assert before["category"]["id"] and "price" not in before
         assert before["details"]["unit"] == "CX" and before["details"]["width_cm"] == "9.500"

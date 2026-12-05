@@ -403,9 +403,11 @@ const fullDetails={version:4,unit:'UN',gtin:'7908855913168',gtin_tax:'7908855913
 // M-488: os 23 campos que saíram do produto. O fullDetails acima ainda os traz (como um dado antigo):
 // a ficha não os mostra nem os reenvia no Salvar.
 const M488_FORA=['brand','description','complementary_html','notes','free_shipping','expiry_date','department','location','crossdocking','external_link','video_url','dun','tags','weight_kg','voltage','condition','production','volumes','items_per_box','dimension_unit','net_weight_kg','stock_min','stock_max'];
+// M-491 (05/12/2026): sem images — o servidor não manda mais (as fotos que valem são as do DaVinci);
+// a ficha abre e salva sem elas.
 const fullProduct=(extra={})=>({sku:'dg053.sp',name:'A17 Preto',kind:'simple',components:[],balances:[],price:'199.9000',cost_price:'80.0000',details:{...fullDetails},
  tax:{version:3,data:{origin:'1',ncm:'85171231',cest:'2106400',item_type:'00'}},suppliers:{version:2,rows:[{contact_id:'S1',description:'Fornecedor',code:'F-1',purchase_price:'70',cost_price:'75',warranty_months:12,is_default:true}]},
- images:{version:5,rows:[{id:'img-1',url:'/api/erp-local/catalog/images/img-1',filename:'a.png',width:8,height:6,alt:'Frente'}]},category:{version:1,id:'c1',path:[{name:'Malas'}]},
+ category:{version:1,id:'c1',path:[{name:'Malas'}]},
  structure:{version:0,mode:'physical',components:[],expanded:[]},
  price_table:{line:'dg052,dg053,dg054',line_name:'uranyx A17',department:'Celular',ean:'7908855913175',certificate:'Anatel',certificate_number:'07197-26-18234',model:'A17 Pro Max',warranty_months:12,priority:'sp',photos_url:'https://mega.nz/folder/x',packaging_url:''},...extra});
 
@@ -891,7 +893,7 @@ const m73Paths=['/api/produto-regras/','/api/centros-custo','/api/produto-cadast
 // O produto como o /api/erp-local/state do servidor manda (api.py, light_product): sem a linha da
 // Tabela de Preços (pricing_id), só o departamento; a categoria só com o id.
 const produtoLeve=p=>{
-  const {details={},tax,structure,price_table,origin,images,category,...rest}=p;
+  const {details={},tax,structure,price_table,origin,category,...rest}=p;
   const out={...rest,details:Object.fromEntries(['version','status','gtin','tags','brand','stock_min','unit'].filter(k=>![undefined,null,''].includes(details[k])&&!(Array.isArray(details[k])&&!details[k].length)).map(k=>[k,details[k]])),light:true};
   if(price_table?.department)out.price_table={department:price_table.department};
   if(category?.id)out.category={id:category.id,version:category.version??0};
@@ -4741,8 +4743,8 @@ test('source mode of the short description cannot inject script through the edit
 
 
 const catalogRows=[
- {sku:'a.ativo',name:'Mala azul',kind:'simple',position:1,components:[],price:'10',cost_price:null,balances:[{depot:'geral',physical:'5',reserved:'0',available:'5'}],details:{version:1,status:'active',tags:['MALA'],brand:'Sorriso',stock_min:'9'},images:{rows:[{id:'i',url:'/x.png',alt:''}]},tax:{data:{ncm:'42021200',item_type:'00'}},suppliers:{rows:[{code:'F1',contact:{name:'Fornecedor Um'}}]},category:{id:'c1'}},
- {sku:'b.zero',name:'Fone',kind:'simple',position:2,components:[],price:'20',cost_price:null,balances:[{depot:'geral',physical:'0',reserved:'0',available:'0'}],details:{version:0,status:'inactive',tags:[]},images:{rows:[]},tax:{data:{ncm:''}},suppliers:{rows:[]},category:{id:null}},
+ {sku:'a.ativo',name:'Mala azul',kind:'simple',position:1,components:[],price:'10',cost_price:null,balances:[{depot:'geral',physical:'5',reserved:'0',available:'5'}],details:{version:1,status:'active',tags:['MALA'],brand:'Sorriso',stock_min:'9'},tax:{data:{ncm:'42021200',item_type:'00'}},suppliers:{rows:[{code:'F1',contact:{name:'Fornecedor Um'}}]},category:{id:'c1'}},
+ {sku:'b.zero',name:'Fone',kind:'simple',position:2,components:[],price:'20',cost_price:null,balances:[{depot:'geral',physical:'0',reserved:'0',available:'0'}],details:{version:0,status:'inactive',tags:[]},tax:{data:{ncm:''}},suppliers:{rows:[]},category:{id:null}},
  {sku:'c.kit',name:'Kit',kind:'kit',position:3,components:[{sku:'a.ativo',quantity:'1'}],structure:{components:[{sku:'a.ativo',quantity:'1'}]},price:'30',cost_price:null,balances:[{depot:'geral',physical:'5',reserved:null,available:'5'}],details:{version:0,status:'active',tags:[]}},
  {sku:'d.serv',name:'Conserto',kind:'service',position:4,components:[],price:'50',cost_price:null,balances:[],details:{version:2,status:'active',tags:[]}},
  {sku:'e.del',name:'Velho',kind:'simple',position:5,components:[],price:'1',cost_price:null,balances:[],details:{version:3,status:'deleted',tags:[]}},

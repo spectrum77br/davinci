@@ -1,17 +1,19 @@
-"""Own immutable raster assets and versioned product image order.
+"""Own immutable raster assets (the library).
 
-Files stay local. Upload stages an asset; only saving the product changes its
-gallery. Removing a link preserves the original for history and reuse.
+Files stay local. M-491 (05/12/2026, the owner: "Não utilizamos essas imagens. O banco de dados do
+DaVinci já tem imagens novas. Pode excluir."): the product has no images in the ERP any more, so
+the gallery (product.images.save, the product's "images", its history route) left. The library's
+upload and reading stay. What a product still has stored (product_images and its history) is
+cleaned by limpar_imagens_m491; the history keeps the old versions, as release.py checks.
 """
 
 import hashlib
 import io
-import json
 import warnings
 from pathlib import PurePath
 from uuid import UUID, uuid4
 
-from app.erp_local.core import ERPError, dumps, text
+from app.erp_local.core import ERPError, text
 
 MAX_BYTES, MAX_PIXELS = 3_000_000, 40_000_000
 FORMATS = {"JPEG": {"jpg", "jpeg"}, "PNG": {"png"}, "WEBP": {"webp"}}
@@ -33,7 +35,7 @@ CREATE TABLE IF NOT EXISTS product_image_history (
  reason TEXT NOT NULL, operation_key TEXT REFERENCES events(operation_key), created_at TEXT,
  PRIMARY KEY(sku,version));
 """
-COMMANDS = {"catalog.image.upload", "product.images.save"}
+COMMANDS = {"catalog.image.upload"}
 
 
 def identifier(raw):
@@ -137,39 +139,6 @@ def upload(erp, raw, filename):
             raise
 
 
-def project(db, rows):
-    result = []
-    for index, row in enumerate(rows):
-        asset = db.execute(ASSET_SELECT + " WHERE id=?", (row["id"],)).fetchone()
-        if asset:
-            result.append({**descriptor(asset), "alt": row["alt"], "primary": index == 0})
-    return result
-
-
-def details(db, sku):
-    row = db.execute("SELECT version,data FROM product_images WHERE sku=?", (sku,)).fetchone()
-    return (
-        {"version": row["version"], "rows": project(db, json.loads(row["data"]))}
-        if row
-        else {"version": 0, "rows": []}
-    )
-
-
-def snapshot(db):
-    assets = {r["id"]: descriptor(r) for r in db.execute(ASSET_SELECT)}
-    return {
-        r["sku"]: {
-            "version": r["version"],
-            "rows": [
-                {**assets[i["id"]], "alt": i["alt"], "primary": index == 0}
-                for index, i in enumerate(json.loads(r["data"]))
-                if i["id"] in assets
-            ],
-        }
-        for r in db.execute("SELECT * FROM product_images")
-    }
-
-
 def library(db, query="", offset=0):
     query = text(query, "pesquisa", 120) if query else ""
     total = db.execute(
@@ -184,63 +153,10 @@ def library(db, query="", offset=0):
     return {"items": [descriptor(r) for r in rows], "total": total, "offset": offset, "limit": 50}
 
 
-def history(db, sku):
-    return [
-        {**dict(r), "data": project(db, json.loads(r["data"]))}
-        for r in db.execute(
-            "SELECT version,data,reason,created_at FROM product_image_history "
-            "WHERE sku=? ORDER BY version DESC LIMIT 20",
-            (sku,),
-        )
-    ]
-
-
 def apply(erp, db, operation_key, kind, payload):
-    if kind == "catalog.image.upload":
-        if not isinstance(payload, dict) or set(payload) != {"id", "digest"}:
-            raise ERPError("image_fields", "Dados da imagem não reconhecidos.")
-        asset = db.execute(ASSET_SELECT + " WHERE id=?", (identifier(payload["id"]),)).fetchone()
-        if not asset or asset["digest"] != payload["digest"]:
-            raise ERPError("image_missing", "Envie o arquivo antes de vinculá-lo.")
-        return {"image": descriptor(asset), "external_writes": False}
-    if not isinstance(payload, dict) or set(payload) != {"sku", "version", "rows", "reason"}:
-        raise ERPError("image_fields", "Informe produto, versão, imagens e motivo.")
-    sku = erp.product(db, payload["sku"])["sku"]
-    current = db.execute("SELECT version FROM product_images WHERE sku=?", (sku,)).fetchone()
-    version = current["version"] if current else 0
-    if type(payload["version"]) is not int or payload["version"] != version:
-        raise ERPError("image_version", "As imagens mudaram. Atualize o cadastro.", 409)
-    if not isinstance(payload["rows"], list) or len(payload["rows"]) > 50:
-        raise ERPError("image_rows", "Vincule até cinquenta imagens por produto.")
-    rows, seen = [], set()
-    for row in payload["rows"]:
-        if not isinstance(row, dict) or set(row) != {"id", "alt"}:
-            raise ERPError("image_fields", "Dados do vínculo de imagem não reconhecidos.")
-        asset_id = identifier(row["id"])
-        if (
-            asset_id in seen
-            or not db.execute(
-                "SELECT 1 FROM catalog_image_assets WHERE id=?", (asset_id,)
-            ).fetchone()
-        ):
-            raise ERPError("image_missing", "Imagem ausente ou repetida no produto.")
-        if not isinstance(row["alt"], str):
-            raise ERPError("image_alt", "A descrição da imagem deve ser texto.")
-        seen.add(asset_id)
-        rows.append(
-            {
-                "id": asset_id,
-                "alt": text(row["alt"], "descrição da imagem", 120) if row["alt"] else "",
-            }
-        )
-    reason = text(payload["reason"], "motivo das imagens", 500)
-    db.execute(
-        "INSERT INTO product_images VALUES (?,?,?,?) ON CONFLICT(sku) DO UPDATE SET "
-        "version=excluded.version,data=excluded.data,updated_at=excluded.updated_at",
-        (sku, version + 1, dumps(rows), erp.now()),
-    )
-    db.execute(
-        "INSERT INTO product_image_history VALUES (?,?,?,?,?,?)",
-        (sku, version + 1, dumps(rows), reason, operation_key, erp.now()),
-    )
-    return {"sku": sku, "image_version": version + 1, "external_writes": False}
+    if not isinstance(payload, dict) or set(payload) != {"id", "digest"}:
+        raise ERPError("image_fields", "Dados da imagem não reconhecidos.")
+    asset = db.execute(ASSET_SELECT + " WHERE id=?", (identifier(payload["id"]),)).fetchone()
+    if not asset or asset["digest"] != payload["digest"]:
+        raise ERPError("image_missing", "Envie o arquivo antes de vinculá-lo.")
+    return {"image": descriptor(asset), "external_writes": False}

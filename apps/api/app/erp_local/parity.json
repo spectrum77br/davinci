@@ -540,9 +540,9 @@
     {
       "id": "product_images",
       "module": "Imagens do produto e biblioteca",
-      "behavior": "Envio armazena o arquivo local; salvar produto confirma vínculos e ordem. A primeira é principal e remover vínculo preserva arquivo e histórico.",
+      "behavior": "Envio armazena o arquivo local na biblioteca. M-491 (05/12/2026): o produto não tem mais imagens no ERP (as fotos que valem são as do DaVinci); o vínculo, a ordem e a principal saíram.",
       "status": "partial",
-      "remaining": "JPG/PNG/WebP estáticos, 3 MB, validação real do arquivo, deduplicação, biblioteca, principal, reordenação, descrição, histórico e restauração testados. Migração de imagens originais, modo externo, exclusão definitiva e integração com canais pendentes. Seletor automatizado do Chrome bloqueado por permissão; envio validado pela API própria e vínculos/histórico na interface.",
+      "remaining": "JPG/PNG/WebP estáticos, 3 MB, validação real do arquivo, deduplicação, biblioteca e restauração testados. Modo externo e exclusão definitiva pendentes. Seletor automatizado do Chrome bloqueado por permissão; envio validado pela API própria.",
       "assets": [
         {
           "path": "output/bling-produtos-estruturas-2026-11-05/assets/form.anexos.produto-1793218339.js",
@@ -559,7 +559,7 @@
       "module": "Listagem de produtos e ações em lote",
       "behavior": "Filtros observados no Bling; mudar situação, clonar, excluir e restaurar agem só nos selecionados e confirmam tudo ou nada. Excluir é reversível e recusa produto com estoque ou em composição.",
       "status": "partial",
-      "remaining": "Filtros de situação, estoque, imagens, categoria, NCM, classificação, tipo e fornecedor; clonagem sem GTIN/estoque; exportações em planilha testados e exercitados no Chrome em dados fictícios. Filtros Lote e Lojas virtuais, período, transferência em lote, etiquetas, sacola, importação multiloja e publicação de preço pendentes. Clonar cria direto e abre a edição, diferente da origem, que só grava ao salvar. M-490 (05/12/2026): o reajuste de preço por R$ ou % não muda mais nada (o produto não tem preço próprio).",
+      "remaining": "Filtros de situação, estoque, categoria, NCM, classificação, tipo e fornecedor; clonagem sem GTIN/estoque; exportações em planilha testados e exercitados no Chrome em dados fictícios. Filtros Lote e Lojas virtuais, período, transferência em lote, etiquetas, sacola, importação multiloja e publicação de preço pendentes. Clonar cria direto e abre a edição, diferente da origem, que só grava ao salvar. M-490 (05/12/2026): o reajuste de preço por R$ ou % não muda mais nada (o produto não tem preço próprio). M-491 (05/12/2026): o Clonar não leva imagens (o produto não as tem mais).",
       "assets": [],
       "tests": [
         "apps/api/erp_local_tests/test_product_details.py",

@@ -1,6 +1,6 @@
 """Actions on selected products. A batch commits whole or not at all and erases no history.
 
-Removal is reversible: documents, movements and images keep every reference. A product only
+Removal is reversible: documents and movements keep every reference. A product only
 becomes a service when no stock or composition depends on it.
 """
 
@@ -203,7 +203,7 @@ def _remove(erp, db, key, p, *, restore):
 def _clone(erp, db, key, p, components=None):
     """`components` (estoque_proprio, a kit copied under another tag): the new kit's parts, in
     place of the source's."""
-    from app.erp_local import categories, product_images, product_suppliers, product_tax
+    from app.erp_local import categories, product_suppliers, product_tax
 
     if set(p) != {"sku", "new_sku", "name"}:
         raise ERPError("product_clone", "Informe produto de origem, novo SKU e nome.")
@@ -273,20 +273,7 @@ def _clone(erp, db, key, p, components=None):
             key,
             {"sku": new_sku, "version": 0, "rows": rows, "reason": "Clonado de " + sku},
         )
-    images = product_images.details(db, sku)
-    if images["rows"]:
-        product_images.apply(
-            erp,
-            db,
-            key,
-            "product.images.save",
-            {
-                "sku": new_sku,
-                "version": 0,
-                "rows": [{"id": row["id"], "alt": row.get("alt", "")} for row in images["rows"]],
-                "reason": "Clonado de " + sku,
-            },
-        )
+    # M-491 (05/12/2026): no images go to the clone (the product has none in the ERP).
     category = categories.document_snapshot(db, sku)
     if category["id"]:
         categories.apply(

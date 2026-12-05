@@ -6,7 +6,7 @@ from test_api import client
 from test_core import run
 
 from app.erp_local import product_images, release
-from app.erp_local.core import ERPError
+from app.erp_local.core import ERPError, dumps
 
 
 def raster(kind="PNG", color="blue"):
@@ -15,21 +15,20 @@ def raster(kind="PNG", color="blue"):
     return out.getvalue()
 
 
-def gallery(erp, images, version=0):
-    return run(
-        erp,
-        "product.images.save",
-        {
-            "sku": "demo.aparelho",
-            "version": version,
-            "rows": [{"id": image["id"], "alt": image.get("alt", "")} for image in images],
-            "reason": "Conferência de imagens locais",
-        },
-    )
+def old_gallery(erp, images):
+    """M-491 (05/12/2026): the product has no images any more (product.images.save left); this is
+    a gallery stored before, as limpar_imagens_m491 finds it."""
+    data = dumps([{"id": image["id"], "alt": image.get("alt", "")} for image in images])
+    with erp.connection() as db:
+        db.execute("INSERT INTO product_images VALUES ('demo.aparelho',1,?,'x')", (data,))
+        db.execute(
+            "INSERT INTO product_image_history VALUES ('demo.aparelho',1,?,'Foto',NULL,'x')",
+            (data,),
+        )
 
 
 @pytest.mark.parametrize("kind,suffix", [("PNG", "png"), ("JPEG", "jpg"), ("WEBP", "webp")])
-def test_verified_image_upload_preserves_original_bytes_and_stays_unlinked_until_product_save(
+def test_verified_image_upload_preserves_original_bytes_and_never_links_to_a_product(
     erp, kind, suffix
 ):
     before = erp.snapshot()
@@ -38,9 +37,10 @@ def test_verified_image_upload_preserves_original_bytes_and_stays_unlinked_until
     assert result["image"]["format"] == kind
     assert result["image"]["width"] == 8 and result["image"]["height"] == 6
     with erp.connection() as db:
-        assert product_images.details(db, "demo.aparelho")["rows"] == []
+        assert not db.execute("SELECT 1 FROM product_images").fetchone()
         assert bytes(db.execute("SELECT body FROM catalog_image_assets").fetchone()[0]) == raw
     assert erp.snapshot()["movements"] == before["movements"] and not erp.snapshot()["accounts"]
+    assert all("images" not in p for p in erp.snapshot()["products"])
 
 
 def test_duplicate_upload_is_one_asset_and_one_event_without_binary_in_the_event_payload(erp):
@@ -75,46 +75,44 @@ def test_unaccepted_raster_size_names_or_corruption_never_create_assets_or_event
         assert db.execute("SELECT count(*) FROM catalog_image_assets").fetchone()[0] == 0
 
 
-def test_order_primary_change_and_removing_links_preserve_assets_for_history_and_reuse(erp):
+def test_m491_the_gallery_command_left_and_images_in_a_save_are_ignored(erp):
+    """M-491: product.images.save is refused as an unknown command; "images" in product.update is
+    ignored in silence (no "imagens mudaram"); the library keeps every file."""
     first = product_images.upload(erp, raster(color="red"), "first.png")["image"]
     second = product_images.upload(erp, raster(color="blue"), "second.png")["image"]
-    gallery(erp, [first, second])
-    gallery(erp, [second, first], version=1)
-    with erp.connection() as db:
-        current = product_images.details(db, "demo.aparelho")
-        assert current["rows"][0]["id"] == second["id"] and current["rows"][0]["primary"]
-        assert not current["rows"][1]["primary"]
-        assert product_images.history(db, "demo.aparelho")[1]["data"][0]["id"] == first["id"]
-    gallery(erp, [], version=2)
-    with erp.connection() as db:
-        assert len(product_images.library(db)["items"]) == 2
-        assert product_images.details(db, "demo.aparelho")["rows"] == []
-        assert len(product_images.history(db, "demo.aparelho")) == 3
-    gallery(erp, [first], version=3)
-    assert release.inspect_database(erp.database)["ledger_ok"]
-
-
-def test_stale_gallery_version_rolls_back_product_name_and_other_metadata(erp):
-    asset = product_images.upload(erp, raster(), "one.png")["image"]
-    gallery(erp, [asset])
-    before = erp.snapshot()
-    with pytest.raises(ERPError, match="imagens mudaram"):
+    with pytest.raises(ERPError) as refused:
         run(
             erp,
-            "product.update",
+            "product.images.save",
             {
                 "sku": "demo.aparelho",
                 "version": 0,
-                "data": {"name": "Must roll back"},
-                "images": {"version": 0, "rows": [], "reason": "Versão obsoleta"},
+                "rows": [{"id": first["id"], "alt": ""}],
+                "reason": "Conferência de imagens locais",
             },
         )
-    assert erp.snapshot() == before
+    assert refused.value.code == "unsupported_command"
+    run(
+        erp,
+        "product.update",
+        {
+            "sku": "demo.aparelho",
+            "version": 0,
+            "data": {"name": "Outro"},
+            "images": {"version": 7, "rows": [{"id": second["id"], "alt": ""}], "reason": "x"},
+        },
+    )
+    product = next(p for p in erp.snapshot()["products"] if p["sku"] == "demo.aparelho")
+    assert product["name"] == "Outro" and "images" not in product
+    with erp.connection() as db:
+        assert len(product_images.library(db)["items"]) == 2
+        assert not db.execute("SELECT 1 FROM product_images").fetchone()
+    assert release.inspect_database(erp.database)["ledger_ok"]
 
 
 def test_asset_integrity_and_gallery_history_survive_backup_and_restore(erp, tmp_path):
     asset = product_images.upload(erp, raster(), "one.png")["image"]
-    gallery(erp, [asset])
+    old_gallery(erp, [asset])
     path = tmp_path / "images.sqlite3"
     release.backup(erp.database, path)
     assert release.restore(path, tmp_path / "images-restored.sqlite3")["restore_verified"]

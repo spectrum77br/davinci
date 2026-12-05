@@ -140,16 +140,14 @@ def light_product(product):
     out = {
         k: v
         for k, v in product.items()
-        if k not in {"details", "tax", "structure", "price_table", "origin", "images", "category"}
+        if k not in {"details", "tax", "structure", "price_table", "origin", "category"}
     }
     details = product.get("details") or {}
     out["details"] = {k: details[k] for k in LIGHT_DETAILS if details.get(k) not in (None, "", [])}
     origin = product.get("origin")
     if origin:
         out["origin"] = {k: origin.get(k) for k in LIGHT_ORIGIN}
-    rows = (product.get("images") or {}).get("rows") or []
-    if rows:
-        out["images"] = {"rows": rows[:1]}
+    # M-491 (05/12/2026): no first photo any more: the product has no images in the ERP.
     data = (product.get("tax") or {}).get("data") or {}
     if data.get("ncm"):  # M-489: the item type left the product; only the NCM goes
         out["tax"] = {"data": {"ncm": data["ncm"]}}
@@ -488,7 +486,7 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
     @app.get("/api/erp-local/products/{sku}/full")
     def product_full(sku: str, request: Request):
         """One product with everything the editor shows (details, tax, structure, Tabela de
-        Preços, images, origin), asked when the product is opened."""
+        Preços, origin), asked when the product is opened. M-491: no images."""
         found = erp.snapshot(skus=[sku])["products"]
         if not found:
             raise ERPError("product_not_found", "Produto não encontrado.", 404)
@@ -1021,14 +1019,8 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
             raise ERPError("image_missing", "Imagem não encontrada.", 404)
         return Response(bytes(row["body"]), media_type=MEDIA[row["format"]])
 
-    @app.get("/api/erp-local/products/{sku}/images/history")
-    def product_image_history(sku: str):
-        from app.erp_local.product_images import history
-
-        with erp.connection() as db:
-            db.execute("BEGIN")
-            erp.product(db, sku)
-            return {"sku": sku, "history": history(db, sku)}
+    # M-491 (05/12/2026): GET /products/{sku}/images/history left with the product's images (no
+    # screen read it). The old versions stay in product_image_history, as they were.
 
     @app.post("/api/erp-local/logistics/{identifier}/labels")
     async def import_shipping_label(identifier: str, request: Request, format: str):
@@ -1160,7 +1152,6 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
         items = []
         for product in products:
             details = product.get("details") or {}
-            images = (product.get("images") or {}).get("rows") or []
             items.append(
                 {
                     "sku": product["sku"],
@@ -1180,7 +1171,7 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
                         {"sku": c["sku"], "quantity": c["quantity"]}
                         for c in product.get("components") or []
                     ],
-                    "image": images[0].get("url") if images else None,
+                    # M-491: no "image" (the product has no images in the ERP).
                 }
             )
         return {"items": items, "total": len(matched), "offset": offset}
