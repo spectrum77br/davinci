@@ -308,7 +308,7 @@ async def _departamento_valido(session: AsyncSession, segment_id: UUID) -> None:
         )
     ).scalar_one_or_none()
     if raiz is None:
-        raise TarefaInvalidaError("Departamento inválido.")
+        raise TarefaInvalidaError("Centro de custo inválido.")
 
 
 async def _usuario_valido(session: AsyncSession, user_id: UUID | None) -> None:
@@ -329,7 +329,7 @@ async def _motivo_da_conta_fora(session: AsyncSession, conta_id: UUID, segment_i
     if conta is None or conta.canal != CANAL_KIT:
         return "Conta não encontrada."
     if conta.segment_id != segment_id:
-        return "Conta de outro departamento."
+        return "Conta de outro centro de custo."
     viva = (
         await session.execute(
             _exclude_archived_accounts(

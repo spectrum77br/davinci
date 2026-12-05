@@ -459,7 +459,7 @@ async function carregar() {
 const deptosDesmarcados = ref<string[]>([])
 const rotuloFiltroDeptos = computed(() => {
   const marcados = deptos.value.filter((d) => !deptosDesmarcados.value.includes(d.chave)).length
-  return marcados < deptos.value.length ? `Departamento (${marcados})` : 'Departamento'
+  return marcados < deptos.value.length ? `Centro de custo (${marcados})` : 'Centro de custo'
 })
 const plataformasDesmarcadas = ref<string[]>([])
 const contasDesmarcadas = ref<string[]>([])
@@ -648,7 +648,7 @@ function linhasExcel(
 ): CelulaPlanilha[][] {
   const semTraco = (s: string) => (s === '—' ? '' : s)
   const cab: CelulaPlanilha[] = ['Plataforma', 'Conta', 'Equipe', 'Tarefa', 'Data e hora']
-  if (departamentoDe) cab.unshift('Departamento')
+  if (departamentoDe) cab.unshift('Centro de custo')
   if (mostra('resumo')) cab.push('Resumo')
   if (mostra('erro')) cab.push('Erro')
   if (mostra('melhoria')) cab.push('Melhoria')
@@ -1105,7 +1105,7 @@ onMounted(() => {
           <!-- Cabeçalho: 24px (h-6), 11px, peso 600, linha de 14px; Plataforma,
                Tarefa, Resumo e Melhoria à esquerda, como o conteúdo; as outras no centro. -->
           <tr>
-            <th v-if="variosDeptos" class="h-6 w-[100px] px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px]" data-coluna="departamento">Departamento</th>
+            <th v-if="variosDeptos" class="h-6 w-[100px] px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px]" data-coluna="departamento">Centro de custo</th>
             <th class="h-6 w-[100px] px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px]" data-coluna="plataforma">Plataforma</th>
             <th class="h-6 w-[110px] px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px]" data-coluna="conta">Conta</th>
             <th class="h-6 w-[70px] px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px]" data-coluna="equipe">Equipe</th>

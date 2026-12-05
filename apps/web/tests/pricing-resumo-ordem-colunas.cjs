@@ -84,7 +84,7 @@ const LINHAS = [linha('r1', '12:00', true), linha('r2', '11:00', true, 'Conferir
 const DEPTOS = [{ slug: 'celular', nome: 'Celular', segmentId: 's1' }, { slug: 'mala', nome: 'Mala', segmentId: 's2' }]
 const CHAVE = 'precos.resumo.colunasOrdem'
 const CHAVE_OCULTAS = 'precos.resumo.colunasOcultas'
-const PARADAS = ['Departamento', 'Plataforma', 'Conta', 'Equipe', 'Tarefa', 'Data e hora']
+const PARADAS = ['Centro de custo', 'Plataforma', 'Conta', 'Equipe', 'Tarefa', 'Data e hora']
 const FABRICA = ['resumo', 'erro', 'melhoria']
 const ROTULOS = { resumo: 'Resumo', erro: 'Erro', melhoria: 'Melhoria' }
 const esperar = async () => { await new Promise((r) => setTimeout(r, 0)); await Vue.nextTick() }

@@ -242,7 +242,7 @@ async def test_cria_o_exemplo_do_pedido_e_a_lista_devolve_as_equipes(
     ("mudanca", "frase"),
     [
         ({"conta_ids": "mega"}, "Conta fora das plataformas escolhidas."),
-        ({"conta_ids": "eletro1"}, "Conta de outro departamento."),
+        ({"conta_ids": "eletro1"}, "Conta de outro centro de custo."),
         ({"conta_ids": "velha"}, "Conta arquivada."),
         ({"conta_ids": "catalogo"}, "Conta não encontrada."),
         ({"conta_ids": "inexistente"}, "Conta não encontrada."),
@@ -260,7 +260,7 @@ async def test_cria_o_exemplo_do_pedido_e_a_lista_devolve_as_equipes(
         ),
         ({"tarefa": "   "}, "Descreva a tarefa."),
         ({"plataformas": ["amazon", "orkut"]}, "Plataforma inválida."),
-        ({"segment_id": "folha"}, "Departamento inválido."),
+        ({"segment_id": "folha"}, "Centro de custo inválido."),
     ],
 )
 async def test_recusas_da_m218_nao_gravam_nada(

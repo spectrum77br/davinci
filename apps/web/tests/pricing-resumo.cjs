@@ -394,16 +394,16 @@ async function main() {
     // Departamento ▾ (guarda os desmarcados): tira só as linhas daquele departamento.
     t.filtrosLinhas.value = { erro: new Set() }
     assert.equal(t.linhasFiltradas.value.length, 12)
-    assert.equal(t.rotuloFiltroDeptos.value, 'Departamento')
+    assert.equal(t.rotuloFiltroDeptos.value, 'Centro de custo')
     t.deptosDesmarcados.value = ['celular']
     assert.deepEqual(t.linhasFiltradas.value.map((l) => [l.depto, l.conta]), [['eletro', 'aguiar'], ['mala', 'Poofy']])
-    assert.equal(t.rotuloFiltroDeptos.value, 'Departamento (2)')
+    assert.equal(t.rotuloFiltroDeptos.value, 'Centro de custo (2)')
     t.deptosDesmarcados.value = ['celular', 'eletro', 'mala']
     assert.equal(t.linhasFiltradas.value.length, 0)
     t.deptosDesmarcados.value = []
     // O Excel com a coluna Departamento na frente (a tela com vários).
     const comDepto = P.linhasExcel(t.linhasFiltradas.value.slice(-2), () => true, (l) => t.nomeDoDepto(l.depto))
-    assert.deepEqual(comDepto[0].slice(0, 3), ['Departamento', 'Plataforma', 'Conta'])
+    assert.deepEqual(comDepto[0].slice(0, 3), ['Centro de custo', 'Plataforma', 'Conta'])
     assert.deepEqual(comDepto.slice(1).map((l) => l.slice(0, 3)).sort(), [['Eletro', 'Amazon', 'aguiar'], ['Mala', 'Amazon', 'Poofy']])
     console.log('pricing-resumo: todos os departamentos ok')
   }
@@ -658,7 +658,7 @@ async function main() {
   const thsTodos = [...cab.matchAll(/<th([^>]*)>([^<]*)<\/th>/g)].map((m) => ({ attrs: m[1], texto: m[2] }))
   // 04/12/2026: a coluna Departamento na frente, só com mais de um departamento na tela
   // (100px, à esquerda, o mesmo cabeçalho); as outras são as de antes.
-  assert.equal(thsTodos[0].texto, 'Departamento')
+  assert.equal(thsTodos[0].texto, 'Centro de custo')
   assert.match(thsTodos[0].attrs, /^ v-if="variosDeptos" class="h-6 w-\[100px\] px-2 py-0 align-middle text-left text-\[11px\] font-semibold leading-\[14px\]" data-coluna="departamento"$/)
   const ths = thsTodos.slice(1)
   assert.deepEqual(ths.map((t) => t.texto), ['Plataforma', 'Conta', 'Equipe', 'Tarefa', 'Data e hora', 'Resumo', 'Erro', 'Melhoria'])
@@ -749,7 +749,9 @@ async function main() {
   }
   // A coluna e o filtro só com mais de um departamento na tela.
   assert.match(tpl, /<PopoverRoot v-if="variosDeptos">[\s\S]*?data-filtro-departamento/)
-  assert.match(tpl, /<th v-if="variosDeptos"[^>]*data-coluna="departamento">Departamento<\/th>/)
+  assert.match(tpl, /<th v-if="variosDeptos"[^>]*data-coluna="departamento">Centro de custo<\/th>/)
+  // M-500: nenhum "Departamento" visível no template do Resumo (só nos comentários e nas chaves).
+  assert.doesNotMatch(tpl.replace(/<!--[\s\S]*?-->/g, ''), />[^<]*Departamento|"Departamento/)
   assert.match(tpl, /<td v-if="variosDeptos"[^>]*data-coluna="departamento">\s*<div class="truncate">\{\{ nomeDoDepto\(l\.depto\) \|\| '—' \}\}<\/div>/)
 }
 console.log('pricing-resumo: ok')

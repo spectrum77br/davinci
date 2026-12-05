@@ -361,10 +361,10 @@ const opcoesFiltroContas = computed<{ valor: string; rotulo: string }[]>(() => {
   return Array.from(porChave, ([valor, rotulo]) => ({ valor, rotulo })).sort((x, y) => comparar(x.rotulo, y.rotulo))
 })
 
-// "Departamento (2)": com filtro parcial, o botão mostra quantos estão marcados.
+// "Centro de custo (2)" (M-500; antes "Departamento (2)"): com filtro parcial, o botão mostra quantos estão marcados.
 const rotuloFiltroDeptos = computed(() => {
   const marcados = deptos.value.filter((d) => !deptosDesmarcados.value.includes(d.chave)).length
-  return marcados < deptos.value.length ? `Departamento (${marcados})` : 'Departamento'
+  return marcados < deptos.value.length ? `Centro de custo (${marcados})` : 'Centro de custo'
 })
 
 // "Contas (2)": com filtro parcial, o botão mostra quantas estão marcadas.
@@ -400,7 +400,7 @@ const tarefasVisiveis = computed(() => {
 // Layout ▾ (peça comum, M-470), as 5 dele mudam de lugar; a Plataforma fica parada e a
 // lixeira, no fim. Marcar e desmarcar não mexem na ordem.
 const COLUNAS = [
-  { chave: 'departamento', rotulo: 'Departamento' },
+  { chave: 'departamento', rotulo: 'Centro de custo' },
   { chave: 'plataforma', rotulo: 'Plataforma' },
   { chave: 'conta', rotulo: 'Conta' },
   { chave: 'tarefa', rotulo: 'Tarefa' },
@@ -1055,7 +1055,7 @@ function linhasExcel(): CelulaPlanilha[][] {
   const semTraco = (s: string) => (s === '—' ? '' : s)
   // Com vários departamentos, a coluna Departamento na frente. Sempre na ordem de fábrica (M-478).
   const comDepto = variosDeptos.value && mostra('departamento')
-  const cab: CelulaPlanilha[] = comDepto ? ['Departamento', 'Plataforma'] : ['Plataforma']
+  const cab: CelulaPlanilha[] = comDepto ? ['Centro de custo', 'Plataforma'] : ['Plataforma']
   if (mostra('conta')) cab.push('Conta')
   if (mostra('tarefa')) cab.push('Tarefa')
   if (mostra('frequencia')) cab.push('Frequência')
@@ -1360,7 +1360,7 @@ onMounted(() => {
           <tr>
             <!-- M-478: as colunas na ordem da pessoa (colunasNaTela), aqui e nas linhas. -->
             <template v-for="col in colunasNaTela" :key="col.chave">
-            <th v-if="col.chave === 'departamento'" class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px] w-[110px] min-w-[110px] max-w-[110px]" data-coluna="departamento">Departamento</th>
+            <th v-if="col.chave === 'departamento'" class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px] w-[110px] min-w-[110px] max-w-[110px]" data-coluna="departamento">Centro de custo</th>
             <th v-else-if="col.chave === 'plataforma'" class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px] w-[150px] min-w-[150px] max-w-[150px]" data-coluna="plataforma">Plataforma</th>
             <th v-else-if="col.chave === 'conta'" class="h-6 px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] w-[130px] min-w-[130px] max-w-[130px]" data-coluna="conta">Conta</th>
             <th v-else-if="col.chave === 'tarefa'" class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px] min-w-[240px]" data-coluna="tarefa">Tarefa</th>
@@ -1398,7 +1398,7 @@ onMounted(() => {
                 :value="l.depto"
                 class="h-6 w-full rounded border bg-background px-1 text-xs"
                 :class="{ 'text-muted-foreground': !l.depto }"
-                aria-label="Departamento da tarefa"
+                aria-label="Centro de custo da tarefa"
                 data-celula="departamento"
                 @change="escolherDepartamentoDaNova(($event.target as HTMLSelectElement).value)"
               >

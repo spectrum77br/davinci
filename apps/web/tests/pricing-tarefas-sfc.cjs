@@ -1526,11 +1526,11 @@ async function run() {
     assert.match(semTags(menuDepto), /Marcar todos · Limpar Celular Eletro Mala/)
     assert.deepEqual(caixasDe(menuDepto, 'data-campo'),
       [['filtro-departamento-celular', true], ['filtro-departamento-eletro', true], ['filtro-departamento-mala', true]])
-    assert.equal(s.rotuloFiltroDeptos.value, 'Departamento')
-    // Colunas: Departamento na frente; "Informativo" no lugar de "Cobrança".
+    assert.equal(s.rotuloFiltroDeptos.value, 'Centro de custo')
+    // Colunas: Centro de custo (M-500; antes "Departamento") na frente; "Informativo" no lugar de "Cobrança".
     const thead = html.slice(html.indexOf('<thead'), html.indexOf('</thead>'))
     assert.deepEqual([...thead.matchAll(/<th class="[^"]*" data-coluna="(\w+)">([^<]*)<\/th>/g)].map((m) => [m[1], m[2]]), [
-      ['departamento', 'Departamento'], ['plataforma', 'Plataforma'], ['conta', 'Conta'], ['tarefa', 'Tarefa'],
+      ['departamento', 'Centro de custo'], ['plataforma', 'Plataforma'], ['conta', 'Conta'], ['tarefa', 'Tarefa'],
       ['frequencia', 'Frequência'], ['cobranca', 'Informativo'], ['lixeira', ''],
     ])
     assert.equal(s.totalColunas.value, 7)
@@ -1550,7 +1550,7 @@ async function run() {
     // O filtro: desmarcar tira só as tarefas daquele departamento; a busca acha pelo nome dele.
     s.deptosDesmarcados.value = ['celular']
     assert.deepEqual(s.tarefasVisiveis.value.map((t) => t.id), ['te', 'tm'])
-    assert.equal(s.rotuloFiltroDeptos.value, 'Departamento (2)')
+    assert.equal(s.rotuloFiltroDeptos.value, 'Centro de custo (2)')
     html = await render(s)
     assert.match(html, /class="btn btn-sm h-7 py-0 border-primary bg-primary[^"]*"[^>]*data-filtro-departamento/, 'filtro parcial: botão aceso')
     s.deptosDesmarcados.value = ['celular', 'eletro', 'mala']
@@ -1561,11 +1561,11 @@ async function run() {
     s.busca.value = ''
 
     // Layout: Departamento entra na lista (na ordem da tabela, M-478) e some da tela quando desmarcado.
-    assert.deepEqual(s.COLUNAS_LAYOUT.value.map((c) => c.rotulo), ['Departamento', 'Conta', 'Tarefa', 'Frequência', 'Informativo'])
+    assert.deepEqual(s.COLUNAS_LAYOUT.value.map((c) => c.rotulo), ['Centro de custo', 'Conta', 'Tarefa', 'Frequência', 'Informativo'])
     // Excel: Departamento na frente; sem um departamento só, o arquivo sai sem o nome.
     s.exportarExcel()
     assert.deepEqual(baixados, ['tarefas-2026-12-01.xlsx'])
-    assert.deepEqual(planilhas[0].linhas[0], ['Departamento', 'Plataforma', 'Conta', 'Tarefa', 'Frequência', 'Informativo'])
+    assert.deepEqual(planilhas[0].linhas[0], ['Centro de custo', 'Plataforma', 'Conta', 'Tarefa', 'Frequência', 'Informativo'])
     assert.deepEqual(planilhas[0].linhas.slice(1).map((l) => [l[0], l[1], l[2]]), [
       ['Celular', 'Amazon', 'Todas (5)'], ['Celular', 'Amazon, Shopee', 'kia, kia, vortan'], ['Celular', 'ML', 'forpaper'],
       ['Eletro', 'Shopee', 'Todas (2)'], ['Mala', 'Amazon', 'Poofy'],
@@ -1573,11 +1573,11 @@ async function run() {
     s.deptosDesmarcados.value = ['celular', 'mala']
     s.exportarExcel()
     assert.equal(baixados[1], 'tarefas-eletro-2026-12-01.xlsx', 'com o filtro num departamento só, o nome dele')
-    assert.deepEqual(planilhas[1].linhas.map((l) => l[0]), ['Departamento', 'Eletro'])
+    assert.deepEqual(planilhas[1].linhas.map((l) => l[0]), ['Centro de custo', 'Eletro'])
     s.colunasOcultas.value = ['departamento']
     assert.deepEqual(s.linhasExcel()[0], ['Plataforma', 'Conta', 'Tarefa', 'Frequência', 'Informativo'], 'coluna desmarcada no Layout sai do Excel')
     html = await render(s)
-    assert.doesNotMatch(html.slice(html.indexOf('<thead'), html.indexOf('</thead>')), /Departamento/)
+    assert.doesNotMatch(html.slice(html.indexOf('<thead'), html.indexOf('</thead>')), /Centro de custo|Departamento/)
     s.colunasOcultas.value = []
 
     // Tarefa nova: com o filtro num departamento só, nasce nele; o POST leva a raiz DELE.
@@ -1590,7 +1590,9 @@ async function run() {
     assert.equal(s.nova.depto, '', 'com todos na tela, a pessoa escolhe')
     html = await render(s)
     const celDepto = celulaHtml(html, 'nova', 'departamento')
-    assert.match(celDepto, /<select[^>]*aria-label="Departamento da tarefa"[^>]*data-celula="departamento"/)
+    assert.match(celDepto, /<select[^>]*aria-label="Centro de custo da tarefa"[^>]*data-celula="departamento"/)
+    // M-500: com vários na tela, nada visível com "Departamento" (texto nem aria-label).
+    assert.doesNotMatch(html.replace(/<!--[\s\S]*?-->/g, ''), />[^<]*Departamento|aria-label="Departamento/)
     assert.deepEqual([...celDepto.matchAll(/<option[^>]*>([^<]*)<\/option>/g)].map((m) => m[1]), ['— escolha —', 'Celular', 'Eletro', 'Mala'])
     assert.deepEqual(s.opcoesPlataformaDa(l0()), [], 'sem departamento, nenhuma plataforma no menu')
     s.escolherDepartamentoDaNova('mala')
@@ -1657,7 +1659,7 @@ async function run() {
     // ---------------------------------------------- M-478: a ordem das colunas pelo Layout
     const CHAVE = 'precos.tarefas.colunasOrdem'
     const FABRICA = ['departamento', 'plataforma', 'conta', 'tarefa', 'frequencia', 'cobranca']
-    const ROTULOS = { departamento: 'Departamento', conta: 'Conta', tarefa: 'Tarefa', frequencia: 'Frequência', cobranca: 'Informativo' }
+    const ROTULOS = { departamento: 'Centro de custo', conta: 'Conta', tarefa: 'Tarefa', frequencia: 'Frequência', cobranca: 'Informativo' }
     const colunas = (trecho) => [...trecho.matchAll(/<t[hd][^>]*data-coluna="(\w+)"/g)].map((m) => m[1])
     const menuLayout = (h) => h.slice(h.indexOf('data-menu-layout-tarefas'), h.lastIndexOf('<button', h.indexOf('data-acao="excel-tarefas"')))
     const theadDe = (h) => h.slice(h.indexOf('<thead'), h.indexOf('</thead>'))
