@@ -173,7 +173,7 @@ const AJUDA_TABELA = {
         { termo: 'Filtro por kit (ADM)', texto: 'em Layout › Kit › Filtrar, mostra só as contas dos kits marcados (Celular).' },
         { termo: 'Excel', texto: 'baixa todas as colunas e contas; as linhas seguem a busca e os filtros do Layout.' },
         { termo: 'Atualizar', texto: 'planilha, conferir ou atualizar anúncio — Geral ou Por conta.' },
-        { termo: 'Reposição (ADM)', texto: 'dias de reposição; muda também a tela Importação.' },
+        { termo: 'Reposição (ADM)', texto: 'dias de reposição; muda também a tela Compras.' },
         { termo: 'Margem (ADM)', texto: 'a diferença aceita entre o preço do anúncio e o da Tabela.' },
       ],
     },
@@ -3905,8 +3905,8 @@ const formulaReposicao = computed(() => textoFormulaReposicao(prazos.value?.temp
 // pode mudar. Carregando/erro/sem prazo também aparecem aqui.
 const tituloPrazos = computed(() => {
   const quem = prazos.value?.pode_editar
-    ? 'O mesmo prazo da tela Importação deste departamento: mudar aqui muda lá.'
-    : 'O prazo é o da tela Importação; só quem edita a Importação pode mudar.'
+    ? 'O mesmo prazo da tela Compras deste departamento: mudar aqui muda lá.'
+    : 'O prazo é o da tela Compras; só quem edita Compras pode mudar.'
   const estoque = department.value === 'celular'
     ? 'soma dos lotes (ci, pi, ra, sa, sp, cd) no Bling'
     : 'soma dos SKUs da linha no Bling'
@@ -3915,14 +3915,14 @@ const tituloPrazos = computed(() => {
     : !prazos.value
       ? 'carregando o prazo…'
       : prazos.value.tempo_reposicao == null
-        ? 'Este departamento não tem prazo de reposição na Importação.'
+        ? 'Este departamento não tem prazo de reposição em Compras.'
         : ''
   return [
     estado,
     `${formulaReposicao.value}.`,
     'Negativo = falta estoque para o prazo: é quanto comprar (linha com várias cores ou voltagens: soma só as que faltam).',
     `Estoque = ${estoque}; 30d = vendas dos últimos 30 dias (sem cancelados; kit e conjunto contam em cada peça).`,
-    'Não desconta o que já está em lote aberto na Importação.',
+    'Não desconta o que já está em lote aberto em Compras.',
     quem,
   ].filter(Boolean).join('\n')
 })
@@ -4013,7 +4013,7 @@ function tituloReposicao(prodId: string): string {
   const c = reposicoes.value.get(prodId)
   if (!c || c.tipo === 'carregando') return 'carregando…'
   if (c.tipo === 'erro') return 'Estoque, vendas ou o prazo da Reposição não carregaram — recarregue a tabela.'
-  if (c.tipo === 'sem_prazo') return 'Sem prazo de reposição para este departamento (o prazo vem da Importação).'
+  if (c.tipo === 'sem_prazo') return 'Sem prazo de reposição para este departamento (o prazo vem de Compras).'
   if (c.tipo === 'conjunto') {
     return 'Linha de conjunto/kit (composição no Bling): a compra é feita pelos itens avulsos, que têm a Reposição na linha deles. Somar aqui contaria a mesma demanda duas vezes.'
   }
@@ -9665,7 +9665,7 @@ watch(department, async () => {
                   v-else-if="col.chave === 'reposicao'"
                   class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-foreground z-30"
                   :style="estiloFixa('reposicao')"
-                  :title="`${formulaReposicao}. Negativo = falta: é quanto comprar. Positivo = sobra. Linha com várias cores ou voltagens: conta item a item e soma só as faltas. Linha de conjunto/kit: — (a compra é pelos avulsos). Não desconta o que já está em lote aberto na Importação.`"
+                  :title="`${formulaReposicao}. Negativo = falta: é quanto comprar. Positivo = sobra. Linha com várias cores ou voltagens: conta item a item e soma só as faltas. Linha de conjunto/kit: — (a compra é pelos avulsos). Não desconta o que já está em lote aberto em Compras.`"
                   data-coluna="reposicao"
                 >Reposição</th>
                 <!-- Celular mostra os 8 kits (pedido do Eduardo 2026-08-24;

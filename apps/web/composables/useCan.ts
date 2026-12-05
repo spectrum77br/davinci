@@ -215,7 +215,8 @@ export const RESOURCE_LABELS: Record<Resource, string> = {
   financeiro_consorcio: 'Consórcio',
   financeiro_suprimentos: 'Certificações',
   imobilizado: 'Imobilizado (patrimônio)',
-  importacao: 'Importação',
+  // M-517 (05/12/2026): a tela virou "Compras"; a chave `importacao` fica (quem tinha, segue tendo).
+  importacao: 'Compras',
   devolucoes: 'Devoluções',
   devolucoes_mover: 'Devoluções — mover pedido entre Acompanhamento e Fraude (editar)',
   devolucoes_resolver: 'Devoluções — resolver e reabrir (editar)',

@@ -875,15 +875,15 @@ def _acao(criadas: int, trocadas: int) -> str:
     partes = []
     if criadas:
         partes.append(
-            "criou a linha da Importação pelo Estoque"
+            "criou a linha de Compras pelo Estoque"
             if criadas == 1
-            else f"criou {criadas} linhas da Importação pelo Estoque"
+            else f"criou {criadas} linhas de Compras pelo Estoque"
         )
     if trocadas:
         partes.append(
-            "trocou o código de uma linha da Importação pelo do Estoque"
+            "trocou o código de uma linha de Compras pelo do Estoque"
             if trocadas == 1
-            else f"trocou o código de {trocadas} linhas da Importação pelo do Estoque"
+            else f"trocou o código de {trocadas} linhas de Compras pelo do Estoque"
         )
     return " e ".join(partes)
 

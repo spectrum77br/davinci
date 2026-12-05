@@ -72,7 +72,7 @@ const SCRIPT = semComentario(PAGINA.descriptor.scriptSetup.content)
 // ═══════════════════════════════════════════ 1. fonte e estilo
 {
   // O título é o PageHeader (o da Tabela de Preços: 22px/600, 27,5px, −0,55px, 20px até as abas).
-  assert.match(TPL, /^\s*<div ref="raiz" class="space-y-4 lg:-mb-\[3px\]">\s*<PageHeader title="Importação" \/>/, 'o título é o 1º da página, sem recuo próprio')
+  assert.match(TPL, /^\s*<div ref="raiz" class="space-y-4 lg:-mb-\[3px\]">\s*<PageHeader title="Compras" \/>/, 'o título é o 1º da página, sem recuo próprio')
   assert.equal((TPL.match(/<PageHeader\b/g) || []).length, 1)
   assert.doesNotMatch(TPL + semComentario(ler('../components/ImportacaoLotes.vue')), /<h1\b/, 'nenhum outro título (nem o "Lote")')
   // Abas: duas fileiras, só com o nome.
@@ -192,13 +192,15 @@ const PRAZO = { celular: 30, eletro: 120, mala: 120 }
 
   // ── um título só, o 1º da página; as abas só com o nome; a barra na ordem, da esquerda ──
   assert.ok(chamadas.includes('GET /api/importacao/categoria-counts'), 'a contagem (que cria as linhas novas) continua lida')
-  assert.equal(raiz.firstElementChild.firstElementChild.querySelector('h1')?.textContent, 'Importação')
+  // M-517 (05/12/2026): "Importação" virou "Compras" no título e na sub-aba (mesmo lugar, mesma ordem).
+  assert.equal(raiz.firstElementChild.firstElementChild.querySelector('h1')?.textContent, 'Compras')
   assert.deepEqual(fileira(0).map(texto), ['Celular', 'Eletro', 'Mala', 'Lote'])
-  assert.deepEqual(fileira(1).map(texto), ['Importação', 'Resumo', 'Cotação', 'Certificações', 'Frete'])
+  assert.deepEqual(fileira(1).map(texto), ['Compras', 'Resumo', 'Cotação', 'Certificações', 'Frete'])
+  assert.deepEqual(fileira(1).map((b) => b.classList.contains('aba-ativa')), [true, false, false, false, false], 'M-517: abre na sub-aba Compras')
   assert.equal(raiz.querySelectorAll('.abas-padrao :is(i, svg)').length, 0, 'sem símbolo')
-  for (const sub of ['Resumo', 'Cotação', 'Certificações', 'Frete', 'Importação']) {
+  for (const sub of ['Resumo', 'Cotação', 'Certificações', 'Frete', 'Compras']) {
     await clicar(aba(1, sub))
-    assert.deepEqual(titulos(), ['Importação'], sub)
+    assert.deepEqual(titulos(), ['Compras'], sub)
   }
   const barra = raiz.querySelector('[data-barra-importacao]')
   assert.equal(texto(barra), 'Estoque Layout Excel Reposiçãodias Criar lote 3 produtos · 2 lotes', 'na ordem, da esquerda')
@@ -230,12 +232,12 @@ const PRAZO = { celular: 30, eletro: 120, mala: 120 }
   await clicar(aba(1, 'Resumo'))
   await espera(600)
   assert.equal(gravacoes().at(-1), 'PUT /api/importacao/lotes/ag299/items {"product_id":"p3","quantidade":55}')
-  await clicar(aba(1, 'Importação'))
+  await clicar(aba(1, 'Compras'))
   assert.equal(quant('p3').value, '55')
   await digitar(quant('p3', 1), '7')
   await clicar(aba(0, 'Lote'))
   assert.ok(raiz.querySelector('[data-aba-lote]'))
-  assert.deepEqual(titulos(), ['Importação'], 'na aba Lote também')
+  assert.deepEqual(titulos(), ['Compras'], 'na aba Lote também')
   assert.equal(raiz.querySelectorAll('.abas-padrao').length, 1, 'sem sub-abas')
   await espera(600)
   assert.equal(gravacoes().at(-1), 'PUT /api/importacao/lotes/ag300/items {"product_id":"p3","quantidade":7}')

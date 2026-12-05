@@ -141,7 +141,8 @@ assert.ok(!corposDe('.dark').some((c) => c.includes('box-shadow')), 'nenhuma som
   assert.doesNotMatch(tpl, /bg-muted\/40 p-1|bg-background shadow-sm font-medium|bg-card border hover:bg-muted/, 'sem as abas antigas')
   // M-409 (03/12/2026): o título é o PageHeader (o da Tabela de Preços), o 1º da página e um só; as
   // abas sem símbolo e sem contagem; o enquadramento está em tests/importacao-m409.cjs.
-  assert.match(tpl, /^\s*<div ref="raiz" class="space-y-4 lg:-mb-\[3px\]">\s*<PageHeader title="Importação" \/>\s*<div class="abas-padrao">/, 'o título em cima das abas')
+  // M-517 (05/12/2026): o título virou "Compras".
+  assert.match(tpl, /^\s*<div ref="raiz" class="space-y-4 lg:-mb-\[3px\]">\s*<PageHeader title="Compras" \/>\s*<div class="abas-padrao">/, 'o título em cima das abas')
   assert.doesNotMatch(tpl, /<h1\b/, 'um título só')
   // As 5 tabelas de dados (Importação, Resumo, Cotação Eletro/Mala, Cotação
   // Celular, Frete) com a .tabela-padrao e uma moldura só (0,75px, raio 4px).
@@ -693,8 +694,9 @@ const VERMELHO = '!text-red-700'
     const cats = botoes(doc).filter((b) => /^(Celular|Mala|Eletro)$/.test(b))
     assert.deepEqual(cats, ['Celular', 'Eletro', 'Mala'], 'M-23: ordem alfabética')
     assert.ok(!chamadas.some((c) => c.url.startsWith('/api/importacao/kit')), 'nada da aba Kit é carregado')
-    const abas = (d) => botoes(d).filter((b) => ['Importação', 'Resumo', 'Cotação', 'Certificações', 'Frete', 'Kit'].includes(b))
-    assert.deepEqual(abas(doc), ['Importação', 'Resumo', 'Cotação', 'Certificações', 'Frete'])
+    // M-517 (05/12/2026): a sub-aba "Importação" virou "Compras" (mesmo lugar, mesma ordem).
+    const abas = (d) => botoes(d).filter((b) => ['Compras', 'Importação', 'Resumo', 'Cotação', 'Certificações', 'Frete', 'Kit'].includes(b))
+    assert.deepEqual(abas(doc), ['Compras', 'Resumo', 'Cotação', 'Certificações', 'Frete'])
     // M-279: o Recarregar saiu de todas as sub-abas (a tela se relê sozinha).
     for (const aba of ['mala', 'resumo', 'cotacao', 'frete']) {
       estado.tab = aba
@@ -706,14 +708,14 @@ const VERMELHO = '!text-red-700'
     assert.ok(!botoes(d2).includes('Recarregar'), 'o Recarregar da Importação some (a tela tem o dela)')
     for (const cat of ['mala', 'eletro']) {
       const { doc: d } = await abrir({ cat, produtos: [], lotes: [] })
-      assert.deepEqual(abas(d), ['Importação', 'Resumo', 'Cotação', 'Certificações'], `${cat}: abas`)
+      assert.deepEqual(abas(d), ['Compras', 'Resumo', 'Cotação', 'Certificações'], `${cat}: abas`)
     }
-    // Quem vê a Importação mas não vê Certificações não ganha a aba.
+    // Quem vê Compras mas não vê Certificações não ganha a aba.
     const { doc: d3 } = await abrir({ cat: 'mala', produtos: [], lotes: [], auth: LEITOR })
-    assert.deepEqual(abas(d3), ['Importação', 'Resumo', 'Cotação'])
+    assert.deepEqual(abas(d3), ['Compras', 'Resumo', 'Cotação'])
     const comCert = { isAdmin: false, user: { role: 'user', permissions: { importacao: { view: true }, financeiro_suprimentos: { view: true } } } }
     const { doc: d4 } = await abrir({ cat: 'mala', produtos: [], lotes: [], auth: comCert })
-    assert.deepEqual(abas(d4), ['Importação', 'Resumo', 'Cotação', 'Certificações'])
+    assert.deepEqual(abas(d4), ['Compras', 'Resumo', 'Cotação', 'Certificações'])
     // M-280 (02/12/2026): a aba "Lote" à direita de Mala, igual às outras. M-409 (03/12/2026): sem
     // contagem nenhuma; o resumo dos lotes continua lido (o rodapé do painel usa).
     const fileira = [...doc.querySelector('.abas-padrao').children]

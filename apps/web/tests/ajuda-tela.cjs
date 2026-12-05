@@ -319,7 +319,7 @@ async function principal() {
     // M-291 (02/12/2026): "ML, Shopee, Amazon, TikTok" e "Não grava nada" eram só do item "Olho", que saiu.
     for (const trecho of ['custo do kit', 'aba Produtos', 'aba Contas', 'conta sem integração', 'sem anúncio vinculado',
       'anúncio pausado/encerrado', 'último envio com erro', 'fora da margem',
-      'as linhas seguem a busca e os filtros do Layout', 'Geral ou Por conta', 'muda também a tela Importação', 'Atualizar › Conferir', 'Atualizar anúncio',
+      'as linhas seguem a busca e os filtros do Layout', 'Geral ou Por conta', 'muda também a tela Compras', 'Atualizar › Conferir', 'Atualizar anúncio',
       'permissão de editar a Tabela de Preços', 'as colunas ficam lembradas neste navegador']) {
       assert.ok(tudo.includes(trecho), `o texto fala de: ${trecho}`)
     }

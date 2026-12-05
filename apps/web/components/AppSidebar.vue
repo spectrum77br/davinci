@@ -257,9 +257,10 @@ const sections = computed<Section[]>(() => [
     label: 'Suprimentos',
     items: [
       // Certificações saiu do menu em 05/11/2026 (Eduardo: "pode sumir
-      // daqui"): fica só como aba da Importação. A rota
+      // daqui"): fica só como aba de Compras. A rota
       // /financeiro/suprimentos continua abrindo para links antigos.
-      { to: '/importacao', label: 'Importação', icon: Ship, resource: 'importacao' },
+      // M-517 (05/12/2026): Importação virou "Compras" (só o nome; a rota fica).
+      { to: '/importacao', label: 'Compras', icon: Ship, resource: 'importacao' },
       // Simulação e DNP saíram em 05/11/2026 (Eduardo: "pode excluir"); as
       // tabelas financeiro_simulacao/dnp_* e a API continuam no banco.
     ],

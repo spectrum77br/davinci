@@ -290,8 +290,9 @@ async def test_linha_nasce_sozinha_com_os_campos_do_estoque(client, auth_as, cen
     eventos = (await db.execute(select(HistoricoEvento))).scalars().all()
     assert len(eventos) == 1
     ev = eventos[0]
-    assert (ev.ator_id, ev.ator_nome, ev.via, ev.tela) == (None, "Sistema", "sistema", "Importação")
-    assert ev.acao == "criou 5 linhas da Importação pelo Estoque" and ev.n_alteracoes == 5
+    # M-517 (05/12/2026): a tela Importação virou "Compras".
+    assert (ev.ator_id, ev.ator_nome, ev.via, ev.tela) == (None, "Sistema", "sistema", "Compras")
+    assert ev.acao == "criou 5 linhas de Compras pelo Estoque" and ev.n_alteracoes == 5
     alteracoes = (
         await db.execute(select(HistoricoAlteracao).where(HistoricoAlteracao.req_id == ev.req_id))
     ).scalars().all()
@@ -493,7 +494,7 @@ async def test_codigo_que_saiu_do_estoque_vira_o_ativo(client, auth_as, cena):
     # No Histórico como "Sistema": as três trocas, com o código de antes e o de depois.
     ev = (await db.execute(select(HistoricoEvento))).scalar_one()
     assert ev.ator_nome == "Sistema"
-    assert ev.acao == "trocou o código de 3 linhas da Importação pelo do Estoque"
+    assert ev.acao == "trocou o código de 3 linhas de Compras pelo do Estoque"
     trocas = (
         await db.execute(select(HistoricoAlteracao).where(HistoricoAlteracao.req_id == ev.req_id))
     ).scalars().all()

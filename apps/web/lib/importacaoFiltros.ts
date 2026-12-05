@@ -192,9 +192,9 @@ export function passaCaixas(chave: string | null, desmarcadas: ReadonlyArray<str
   return !desmarcadas!.includes(chave)
 }
 
-// "importacao-celular-2026-12-02.xlsx": a lista como está na tela.
+// "compras-celular-2026-12-02.xlsx": a lista como está na tela (M-517: antes "importacao-…").
 export function nomeArquivoLista(categoria: string, hojeIso: string): string {
-  return `importacao-${categoria}-${hojeIso}.xlsx`
+  return `compras-${categoria}-${hojeIso}.xlsx`
 }
 
 // Número de verdade no Excel; vazio (ou o que não é número) em branco.

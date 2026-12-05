@@ -358,7 +358,8 @@ const LOTES_CELULAR = [lote('ag299', 'ag299'), lote('ag300', 'AG300', { taxa: nu
     assert.equal(F.textoContagem(68, 3), '68 produtos · 3 lotes')
     assert.equal(F.textoContagem(1, 1), '1 produto · 1 lote')
     assert.equal(F.textoContagem(371, 0), '371 produtos · 0 lotes')
-    assert.equal(F.nomeArquivoLista('celular', '2026-12-02'), 'importacao-celular-2026-12-02.xlsx')
+    // M-517 (05/12/2026): o arquivo virou "compras-…".
+    assert.equal(F.nomeArquivoLista('celular', '2026-12-02'), 'compras-celular-2026-12-02.xlsx')
     assert.deepEqual([null, '', 'x', '630.00', 0, -247].map(F.numeroOuVazio), ['', '', '', 630, 0, -247])
   }
 
@@ -933,20 +934,20 @@ const LOTES_CELULAR = [lote('ag299', 'ag299'), lote('ag300', 'AG300', { taxa: nu
     globalThis.URL = { createObjectURL: (b) => { const u = `blob:${blobs.size}`; blobs.set(u, b); return u }, revokeObjectURL() {} }
     globalThis.setTimeout = () => 0
     try {
-      // Baixar com a lista marcada: o .xlsx feito aqui, "importacao-celular-<hoje>.xlsx".
+      // Baixar com a lista marcada: o .xlsx feito aqui, "compras-celular-<hoje>.xlsx" (M-517).
       estado.aoAbrirFecharExcel(true)
       assert.equal(estado.menuExcelAberto, true)
       assert.equal(estado.excelModo, 'lista')
       assert.equal(estado.podeBaixarExcel, true)
       await estado.baixarExcel()
       assert.equal(baixados.length, 1)
-      assert.equal(baixados[0].nome, `importacao-celular-${DATA.isoToday()}.xlsx`)
+      assert.equal(baixados[0].nome, `compras-celular-${DATA.isoToday()}.xlsx`)
       const blob = blobs.get(baixados[0].href)
       assert.equal(blob.type, PLANILHA.TIPO_XLSX)
       const conteudo = Buffer.from(await blob.arrayBuffer()).toString('utf8')
       assert.match(conteudo, /<t xml:space="preserve">AG299 Quant<\/t>/)
       assert.match(conteudo, /<v>606\.72<\/v>/, 'número de verdade')
-      assert.match(conteudo, /<sheet name="Importação"/)
+      assert.match(conteudo, /<sheet name="Compras"/)
       assert.equal(estado.menuExcelAberto, false, 'baixou, o menu fecha')
       // Um lote: "Baixar" apagado sem lote escolhido; com ele, o arquivo do servidor.
       estado.aoAbrirFecharExcel(true)

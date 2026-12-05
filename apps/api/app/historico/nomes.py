@@ -50,7 +50,9 @@ PAGINAS: dict[str, str] = {
     "/cadastro-produtos": "Cadastros › Produtos",
     "/cadastro-centro-custo": "Cadastros › Centro de custo",
     "/garantias": "Pós-venda › Garantias",
-    "/importacao": "Importação",
+    # M-517 (05/12/2026): a tela Importação virou "Compras" (só o nome; a rota fica). Os registros
+    # antigos ficam com "Importação" e o filtro acha os dois (TELAS_RENOMEADAS, abaixo).
+    "/importacao": "Compras",
     # Integrações virou aba de Cadastros em 17/11/2026, com o Histórico dentro
     # (antes Sistema › Histórico); os nomes seguem o menu de hoje.
     "/sincronizacoes": "Integrações › Sincronizações",
@@ -146,7 +148,7 @@ API: dict[str, str] = {
     "/api/financeiro/simulacao": "Simulação",
     "/api/financeiro/ncm": "Simulação",
     "/api/financeiro/dnp": "DNP",
-    "/api/importacao": "Importação",
+    "/api/importacao": "Compras",
     "/api/integrations": "Integrações",
     "/api/automacoes": "Integrações › Automações",
     "/api/alerts": "Integrações › Alertas",
@@ -226,6 +228,8 @@ def tela_da_api(caminho: str) -> str | None:
 TELAS_RENOMEADAS: dict[str, str] = {
     # M-350 (03/12/2026): Cadastros › Envios Threema virou Cadastros › Threema.
     "Cadastros › Envios Threema": "Cadastros › Threema",
+    # M-517 (05/12/2026): Importação virou Compras.
+    "Importação": "Compras",
 }
 
 
@@ -667,7 +671,7 @@ TABELAS: dict[str, str] = {
     "produto_copias": "Cópia de produto (Estoque)",
     # M-252 (02/12/2026, migration 0547): cada saída manual do painel de estoque do Estoque.
     "estoque_saidas": "Saída de estoque (Estoque)",
-    "financeiro_suprimento_skus": "SKU da certificação (Importação › Certificações)",
+    "financeiro_suprimento_skus": "SKU da certificação (Compras › Certificações)",
     "garantias": "Garantia",
     "garantia_atendimentos": "Atendimento da garantia",
     "garantia_atendimento_anexos": "Anexo do atendimento da garantia",
@@ -680,15 +684,16 @@ TABELAS: dict[str, str] = {
     "margem_saldo_manual": "Saldo manual (Margem)",
     "historico_acesso": "Acesso ao Histórico",
     # Importação (02/11/2026): a chave antiga "importacao_lotes" não era a tabela.
-    "import_lotes": "Lote de importação",
-    "import_lote_items": "Item do lote de importação",
-    "import_products": "Produto da Importação",
-    "import_kit_bases": "Base de kit (Importação)",
-    "import_kit_variations": "Variação de kit (Importação)",
-    "import_kit_marks": "Marca de kit (Importação)",
-    "import_config": "Prazos da Importação",
-    "import_cotacao_params": "Parâmetros da cotação (Importação)",
-    "import_resumo": "Resumo da Importação",
+    # M-517 (05/12/2026): a tela virou "Compras" (só os nomes; as tabelas ficam).
+    "import_lotes": "Lote de compras",
+    "import_lote_items": "Item do lote de compras",
+    "import_products": "Produto de Compras",
+    "import_kit_bases": "Base de kit (Compras)",
+    "import_kit_variations": "Variação de kit (Compras)",
+    "import_kit_marks": "Marca de kit (Compras)",
+    "import_config": "Prazos de Compras",
+    "import_cotacao_params": "Parâmetros da cotação (Compras)",
+    "import_resumo": "Resumo de Compras",
     "company_fiscal": "Dados fiscais da empresa (NFS-e)",
     "nfse_tomador": "Tomador de NFS-e",
     "nfse_modelo": "Modelo de NFS-e mensal",

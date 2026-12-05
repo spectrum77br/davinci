@@ -120,8 +120,9 @@ const canDelete = computed(() => {
 // Aba "reposicao" foi removida — o prazo (tempo_reposicao) se edita no
 // campo "Reposição" da barra de filtros da aba Mala. O tempo_estoque
 // continua no banco, mas saiu da tela e da conta (M-4, 17/11/2026).
-// Sub-tab interno: 'mala' é a aba principal "Importação" (mantido o key
-// histórico pra não renomear toda a página; o label mostra "Importação").
+// Sub-tab interno: 'mala' é a aba principal "Compras" (mantido o key
+// histórico pra não renomear toda a página; o label mostra "Compras" — M-517,
+// 05/12/2026: antes "Importação"; endereço, API e permissão ficam `importacao`).
 type Tab = 'mala' | 'resumo' | 'cotacao' | 'certificacoes' | 'frete'
 const tab = ref<Tab>('mala')
 
@@ -223,7 +224,7 @@ const availableSubtabs = computed(() =>
   SUBTABS_BY_CATEGORIA[categoria.value].filter((t) => t !== 'certificacoes' || podeVerCertificacoes.value))
 const countByCategoria = ref<Record<string, number>>({})
 function subtabLabel(t: Tab): string {
-  return t === 'mala' ? 'Importação'
+  return t === 'mala' ? 'Compras'
     : t === 'resumo' ? 'Resumo'
     : t === 'cotacao' ? 'Cotação'
     : t === 'frete' ? 'Frete' : 'Certificações'
@@ -896,7 +897,7 @@ function linhasExcelLista(): CelulaPlanilha[][] {
 }
 function baixarListaExcel() {
   try {
-    const bytes = gerarXlsx(linhasExcelLista(), 'Importação')
+    const bytes = gerarXlsx(linhasExcelLista(), 'Compras')
     baixarBlob(new Blob([bytes as BlobPart], { type: TIPO_XLSX }), nomeArquivoLista(categoria.value, isoToday()))
   } catch {
     errorText.value = 'Não foi possível gerar o Excel.'
@@ -2168,7 +2169,7 @@ watch(tab, () => fecharPainelLote())
        Os −3px embaixo: a tabela na altura cheia (calc(100vh − 290px), em 268,5) passava
        2,5px da janela com o recuo do <main>, e a página ganhava barra de rolagem. -->
   <div ref="raiz" class="space-y-4 lg:-mb-[3px]">
-    <PageHeader title="Importação" />
+    <PageHeader title="Compras" />
 
     <!-- Selector top-level de categoria (Celular / Eletro / Mala — M-23) e a aba Lote
          (M-280: o resumo de todos os lotes, ?cat=lote, sem ser departamento). M-240
@@ -3177,7 +3178,7 @@ watch(tab, () => fecharPainelLote())
           <tbody>
             <tr v-if="!loading && frete.rows.length === 0">
               <td colspan="12" class="py-6 text-center text-muted-foreground">
-                Nenhum item — crie um lote (aba Importação) ou um ajuste manual.
+                Nenhum item — crie um lote (aba Compras) ou um ajuste manual.
               </td>
             </tr>
             <!-- M-240 (02/12/2026): sem listra e sem o fundo âmbar do ajuste

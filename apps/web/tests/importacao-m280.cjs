@@ -409,7 +409,7 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
     await tick()
     assert.deepEqual(vueAvisos, [], 'sem aviso do Vue')
     assert.deepEqual(chamadas.slice(-1).map((c) => `${c.metodo} ${c.url}`), ['GET /api/importacao/lotes/resumo'])
-    assert.equal(raiz.querySelector('h1'), null, 'M-409: sem título próprio (o da página, "Importação", vale)')
+    assert.equal(raiz.querySelector('h1'), null, 'M-409: sem título próprio (o da página, "Compras", vale)')
     // Barra: [Buscar lote...] [Centro de custo ▾] [Situação ▾] [Layout ▾] [Excel] "14 lotes".
     const barra = raiz.querySelector('[data-barra-lotes]')
     const pecas = [...barra.children].filter((el) => ![...el.attributes].some((a) => a.name.startsWith('data-menu-')))
@@ -421,7 +421,7 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
     assert.ok(!barra.querySelector('.ml-auto'), 'M-412: tudo da esquerda, a contagem logo depois do Excel')
     assert.ok(barra.classList.contains('flex-wrap'))
     // Sem sub-abas, sem "+ Criar lote", sem Exportar lote…, Recarregar.
-    assert.doesNotMatch(texto(raiz), /Criar lote|Exportar lote|Recarregar|Importação|Resumo|Cotação|Certificações|Frete\b(?! %)/)
+    assert.doesNotMatch(texto(raiz), /Criar lote|Exportar lote|Recarregar|Importação|Compras|Resumo|Cotação|Certificações|Frete\b(?! %)/)
     // Tabela .tabela-padrao, cabeçalho de uma linha.
     assert.ok(tabela().classList.contains('tabela-padrao'))
     assert.equal(tabela().querySelectorAll('thead > tr').length, 1, 'cabeçalho de uma linha')
@@ -1334,7 +1334,7 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
       assert.equal(doc.querySelectorAll('.abas-padrao i').length, 0, 'M-409: sem símbolo')
       // Sem sub-abas, sem "+ Criar lote" nem nada do departamento; o título é o da página (M-409).
       assert.equal(doc.querySelectorAll('.abas-padrao').length, 1, 'sem sub-abas')
-      assert.deepEqual([...doc.querySelectorAll('h1')].map(texto), ['Importação'])
+      assert.deepEqual([...doc.querySelectorAll('h1')].map(texto), ['Compras'], 'M-517: o título é "Compras"')
       assert.equal(doc.querySelector('[data-barra-importacao]'), null)
       assert.equal(doc.querySelector('table'), null)
       // Quantos lotes há vem da aba (totais.lotes); M-409: não aparece no nome dela.
@@ -1358,7 +1358,7 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
       d = await deNovo()
       assert.deepEqual(abas(d).map((b) => b.classList.contains('aba-ativa')), [true, false, false, false])
       assert.equal(texto(abas(d)[3]), 'Lote')
-      assert.deepEqual([...d.querySelectorAll('h1')].map(texto), ['Importação'])
+      assert.deepEqual([...d.querySelectorAll('h1')].map(texto), ['Compras'])
       assert.equal(d.querySelector('[data-aba-lote]'), null)
       // De novo para a aba Lote: ?cat=lote; o painel do lote da grade fecha.
       estado.painelLoteId = 'x'
