@@ -9,14 +9,18 @@ na equipe 1, israel na 2, marrocos na 3; mais um ativo sem Threema e um suspenso
 
 from __future__ import annotations
 
+import importlib.util
 import uuid
 from collections import Counter
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 import pytest
 import pytest_asyncio
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
 from httpx import AsyncClient
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -24,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import (
     Alert,
     AlertType,
+    Base,
     PricingAccount,
     PricingPlatform,
     PricingTarefa,
@@ -1297,6 +1302,77 @@ async def test_m501_tirar_um_centro_tira_as_contas_dele(
     guardada = await db.get(PricingTarefa, uuid.UUID(criada["id"]))
     await db.refresh(guardada)
     assert guardada.conta_ids == [c["contas"]["kia"].id]
+
+
+_MIGRATION_0573 = (
+    Path(__file__).resolve().parent.parent
+    / "alembic"
+    / "versions"
+    / "0573_pricing_tarefa_centros.py"
+)
+
+
+async def _rodar_0573(db: AsyncSession, passo: str) -> None:
+    """Roda o upgrade ou o downgrade da 0573 de verdade, nas tabelas do schema dos testes."""
+    spec = importlib.util.spec_from_file_location("migration_0573_tarefas", _MIGRATION_0573)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    mod.SCHEMA = Base.metadata.schema
+
+    def _rodar(conn) -> None:
+        with Operations.context(MigrationContext.configure(conn)):
+            getattr(mod, passo)()
+
+    await db.commit()
+    conn = await db.connection()
+    await conn.run_sync(_rodar)
+    await db.commit()
+
+
+@pytest.mark.asyncio
+async def test_m501_desfazer_e_refazer_a_0573_volta_so_com_o_segment_id(
+    client: AsyncClient, auth_as, centros, db: AsyncSession
+):
+    """Revisão da M-501 (05/12/2026): o DOWNGRADE da 0573 dizia que as contas dos outros
+    centros voltavam ao subir a migration de novo. Não voltam: o upgrade só copia o
+    segment_id. A tarefa de dois centros fica só com o primeiro A–Z; a conta do outro centro
+    continua no conta_ids, fora da tela, até alguém marcar aquele centro de novo (aí ela volta
+    sem precisar escolher de novo)."""
+    c = centros
+    auth_as(c["admin"])
+    cel, ele = str(c["celular"].id), str(c["eletro"].id)
+    criada = await _criar(client, c, segment_ids=[ele, cel], conta_ids=_ids(c, "kia", "eletro1"))
+    assert criada["segment_ids"] == [cel, ele]
+    assert [(x["nome"], x["segment_id"]) for x in criada["contas"]] == [
+        ("eletro1", ele),
+        ("kia", cel),
+    ]
+
+    tabela = f'"{Base.metadata.schema}".pricing_tarefa_centros'
+    try:
+        await _rodar_0573(db, "downgrade")
+        await _rodar_0573(db, "upgrade")
+    finally:
+        # Se algo falhou no meio, a tabela volta para os outros testes.
+        await db.rollback()
+        if (await db.execute(text("SELECT to_regclass(:t)"), {"t": tabela})).scalar() is None:
+            await _rodar_0573(db, "upgrade")
+
+    assert await _centros_gravados(db, criada["id"]) == {c["celular"].id}
+    (lida,) = (await client.get("/api/pricing/tarefas")).json()
+    assert (lida["segment_ids"], lida["segment_id"]) == ([cel], cel)
+    assert [x["nome"] for x in lida["contas"]] == ["kia"]
+    guardada = await db.get(PricingTarefa, uuid.UUID(criada["id"]))
+    await db.refresh(guardada)
+    assert guardada.conta_ids == [c["contas"]["kia"].id, c["contas"]["eletro1"].id]
+
+    # Marcar o Eletro de novo traz a eletro1 de volta (ela nunca saiu do conta_ids).
+    r = await client.patch(f"/api/pricing/tarefas/{criada['id']}", json={"segment_ids": [cel, ele]})
+    assert r.status_code == 200, r.text
+    assert [(x["nome"], x["segment_id"]) for x in r.json()["contas"]] == [
+        ("eletro1", ele),
+        ("kia", cel),
+    ]
 
 
 @pytest.mark.asyncio

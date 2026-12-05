@@ -24,8 +24,22 @@ centro único (`services/precos_tarefas.centros_das_tarefas`).
 (que o disparo do worker lê com FOR UPDATE a cada 5 min) e segments; se algo segurar por mais
 de 5 s, a migration desiste e é só rodar de novo.
 
-DOWNGRADE: apaga a tabela. A tarefa com mais de um centro fica só com o `segment_id` (o
-primeiro A–Z): as contas dos outros centros somem da tela e da cobrança até subir de novo.
+DOWNGRADE: apaga a tabela; `pricing_tarefas` fica como está (`segment_id` e `conta_ids` não
+mudam). A tarefa com mais de um centro passa a valer só com o `segment_id` (o primeiro A–Z).
+Subir de novo NÃO devolve os outros centros (revisão da M-501, 05/12/2026): o upgrade só copia
+o `segment_id`. As contas dos outros centros continuam gravadas no `conta_ids`, mas a tela e a
+cobrança não as mostram (`contas_da_tarefa` só olha as contas dos centros da tarefa) até alguém
+marcar aquele centro de novo na tarefa — aí elas voltam sem precisar escolher de novo. Quem for
+desfazer a 0573 na produção anota antes os centros das tarefas que têm mais de um
+(`SELECT tarefa_id, segment_id FROM davinci.pricing_tarefa_centros`).
+
+ENCADEAMENTO: a 0573 vem depois da 0569 (a ponta do main em 05/12/2026). A M-498/499 (ramo
+feat/m498-499) traz a 0571 e a 0572, e a 0571 também vem depois da 0569: os dois ramos juntos
+no main dão duas pontas, e o `alembic upgrade head` do deploy recusa. Quem publicar por último
+troca o `down_revision` da primeira migration dele para a ponta que já estiver no main (aqui:
+"0572_segmento_sem_condicao_especial", se a M-498/499 entrar antes) — só essa linha e o
+"Revises" abaixo. O teste (`tests/test_precos_tarefas_centros_migration.py`) não fixa a mãe:
+exige uma ponta só, com a 0573 nela, e diz o nome da migration irmã quando aparecem duas.
 
 Revision ID: 0573_pricing_tarefa_centros
 Revises: 0569_prioridade_dv

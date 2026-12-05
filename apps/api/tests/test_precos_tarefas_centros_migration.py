@@ -5,13 +5,16 @@ RESTRICT no segmento; índice por centro) e a cópia do `segment_id` de cada tar
 ela roda de verdade num schema rascunho com `segments` e `pricing_tarefas` mínimas e as 9
 tarefas da produção em 05/12/2026 (8 Celular e 1 Eletro): cada uma fica com UM centro, igual ao
 `segment_id` (o teste (a) do pedido). O catálogo da tabela nova (colunas, constraints e índices)
-sai igual ao do model; o downgrade apaga a tabela e o upgrade sobe de novo.
+sai igual ao do model; o downgrade apaga a tabela e o upgrade sobe de novo — e a tarefa que tinha
+dois centros volta só com o `segment_id` (o conta_ids não muda). Também: a 0573 numa ponta só, e a
+migration irmã (mesma mãe, o caso da M-498/499) acusada pelo nome.
 """
 
 # ruff: noqa: S608
 from __future__ import annotations
 
 import importlib.util
+import os
 import uuid
 from pathlib import Path
 
@@ -29,6 +32,7 @@ from app.models import Base
 _RAIZ = Path(__file__).resolve().parent.parent
 _MIGRATION = _RAIZ / "alembic" / "versions" / "0573_pricing_tarefa_centros.py"
 TABELA = "pricing_tarefa_centros"
+REVISAO = "0573_pricing_tarefa_centros"
 
 
 def _carregar():
@@ -38,17 +42,70 @@ def _carregar():
     return mod
 
 
-def test_0573_vem_depois_da_0569_numa_ponta_so():
-    mod = _carregar()
-    assert mod.revision == "0573_pricing_tarefa_centros"
-    assert mod.down_revision == "0569_prioridade_dv"
+def _roteiro(*pastas_extras: Path) -> ScriptDirectory:
+    """As migrations do projeto (e, no teste da irmã, mais uma pasta com migrations de mentira)."""
     cfg = Config(str(_RAIZ / "alembic.ini"))
     cfg.set_main_option("script_location", str(_RAIZ / "alembic"))
-    roteiro = ScriptDirectory.from_config(cfg)
-    # Uma ponta só (com duas, o `alembic upgrade head` do deploy recusa).
-    assert len(roteiro.get_heads()) == 1, roteiro.get_heads()
-    corrente = {r.revision for r in roteiro.walk_revisions("base", roteiro.get_heads()[0])}
-    assert "0573_pricing_tarefa_centros" in corrente
+    if pastas_extras:
+        pastas = [_RAIZ / "alembic" / "versions", *pastas_extras]
+        cfg.set_main_option("version_locations", os.pathsep.join(str(p) for p in pastas))
+    return ScriptDirectory.from_config(cfg)
+
+
+def _problema_na_corrente(roteiro: ScriptDirectory) -> str | None:
+    """None quando a corrente tem UMA ponta e a 0573 está nela. Com duas pontas, o `alembic
+    upgrade head` do deploy recusa: diz quais são e qual migration divide a mãe com a 0573."""
+    pontas = sorted(roteiro.get_heads())
+    if len(pontas) != 1:
+        mae = roteiro.get_revision(REVISAO).down_revision
+        irmas = sorted(
+            r.revision
+            for r in roteiro.walk_revisions()
+            if r.down_revision == mae and r.revision != REVISAO
+        )
+        return (
+            f"{len(pontas)} pontas ({', '.join(pontas)}); a mãe {mae} também é de {irmas}: "
+            "quem publicar por último troca o down_revision para a ponta do main"
+        )
+    corrente = {r.revision for r in roteiro.walk_revisions("base", pontas[0])}
+    if REVISAO not in corrente:
+        return f"a 0573 ficou fora da corrente da ponta {pontas[0]}"
+    return None
+
+
+def test_0573_numa_ponta_so_depois_de_uma_migration_que_existe():
+    # Revisão da M-501 (05/12/2026): o teste não fixa a mãe (era a 0569). Se a M-498/499 (0571 e
+    # 0572, também depois da 0569) entrar antes no main, troca-se só o down_revision da 0573.
+    mod = _carregar()
+    assert mod.revision == REVISAO
+    roteiro = _roteiro()
+    assert roteiro.get_revision(mod.down_revision) is not None
+    assert _problema_na_corrente(roteiro) is None
+
+
+def test_migration_irma_da_0573_e_acusada_e_a_juncao_resolve(tmp_path: Path):
+    """O caso da M-498/499 (05/12/2026): outra migration com a MESMA mãe da 0573 dá duas pontas
+    no main (o `alembic upgrade head` do deploy recusa). O teste de cima pega e diz o nome dela;
+    reencadear (ou uma migration de junção, como a 0262) volta a uma ponta só."""
+    mae = _carregar().down_revision
+    irma = tmp_path / "0571_irma_de_teste.py"
+    irma.write_text(
+        f'revision = "0571_irma_de_teste"\ndown_revision = "{mae}"\n'
+        "branch_labels = None\ndepends_on = None\n\n\n"
+        "def upgrade():\n    pass\n\n\ndef downgrade():\n    pass\n"
+    )
+    problema = _problema_na_corrente(_roteiro(tmp_path))
+    assert problema is not None
+    assert "2 pontas" in problema and "0571_irma_de_teste" in problema
+
+    juncao = tmp_path / "0574_juncao_de_teste.py"
+    juncao.write_text(
+        f'revision = "0574_juncao_de_teste"\n'
+        f'down_revision = ("{REVISAO}", "0571_irma_de_teste")\n'
+        "branch_labels = None\ndepends_on = None\n\n\n"
+        "def upgrade():\n    pass\n\n\ndef downgrade():\n    pass\n"
+    )
+    assert _problema_na_corrente(_roteiro(tmp_path)) is None
 
 
 async def _catalogo(db: AsyncSession, schema: str) -> dict:
@@ -106,7 +163,8 @@ async def test_0573_copia_o_centro_de_cada_tarefa_igual_ao_model_e_desce(db: Asy
     await db.execute(
         text(
             f'CREATE TABLE "{rascunho}".pricing_tarefas (id uuid PRIMARY KEY, '
-            f'segment_id uuid NOT NULL REFERENCES "{rascunho}".segments(id), tarefa text)'
+            f'segment_id uuid NOT NULL REFERENCES "{rascunho}".segments(id), tarefa text, '
+            "conta_ids uuid[] NOT NULL DEFAULT '{}')"
         )
     )
     celular, eletro, mala = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
@@ -210,6 +268,20 @@ async def test_0573_copia_o_centro_de_cada_tarefa_igual_ao_model_e_desce(db: Asy
         assert ads not in await _centros()
         assert len(await _centros()) == 8
 
+        # Revisão da M-501 (05/12/2026): a "frete" com dois centros (Celular, o segment_id, e
+        # Eletro) e uma conta de cada no conta_ids, para ver o que desfazer e refazer faz.
+        frete = next(tid for tid, (_, nome) in tarefas.items() if nome == "frete")
+        conta_cel, conta_ele = uuid.uuid4(), uuid.uuid4()
+        await db.execute(
+            text(f'INSERT INTO "{rascunho}".{TABELA} VALUES (:t, :s)'), {"t": frete, "s": eletro}
+        )
+        await db.execute(
+            text(f'UPDATE "{rascunho}".pricing_tarefas SET conta_ids = :c WHERE id = :i'),
+            {"c": [conta_cel, conta_ele], "i": frete},
+        )
+        await db.commit()
+        assert sorted((await _centros())[frete]) == sorted([celular, eletro])
+
         conn = await db.connection()
         await conn.run_sync(_rodar, "downgrade")
         await db.commit()
@@ -224,6 +296,15 @@ async def test_0573_copia_o_centro_de_cada_tarefa_igual_ao_model_e_desce(db: Asy
         await db.commit()
         assert await _catalogo(db, rascunho) == await _catalogo(db, modelo)
         assert await _centros() == {tid: [sid] for tid, (sid, _) in tarefas.items() if tid != ads}
+        # Subir de novo NÃO devolve o Eletro da "frete": o upgrade só copia o segment_id (o
+        # DOWNGRADE da 0573 diz isso). O conta_ids fica como estava, com a conta do Eletro.
+        assert (await _centros())[frete] == [celular]
+        assert (
+            await db.execute(
+                text(f'SELECT conta_ids FROM "{rascunho}".pricing_tarefas WHERE id = :i'),
+                {"i": frete},
+            )
+        ).scalar_one() == [conta_cel, conta_ele]
     finally:
         await db.rollback()
         await db.execute(text(f'DROP SCHEMA IF EXISTS "{rascunho}" CASCADE'))
