@@ -274,9 +274,11 @@ function excelTags({grupo,codigos},names){
 }
 // M-487 (05/12/2026): todos os campos da ficha do produto, na ordem dos blocos dela, com o nome do bloco na linha de
 // cima do cabeçalho. O campo por código é o do 1º código ativo do número (`l.p`). As colunas que já iam no arquivo
-// (M-460) continuam com o mesmo valor; nas novas, vazio = "—" e, sem resposta do DaVinci, célula vazia (também
-// quando a resposta não traz o campo: um DaVinci de antes da M-487).
+// (M-460) continuam com o mesmo valor; nas novas, vazio = "—".
 const excelTexto=v=>String(v??'').trim();
+// M-494 (05/12/2026): a regra de toda célula de dado, no fim da montagem (vale também para coluna nova e para as do
+// DaVinci sem resposta): vazio, nulo ou só espaços sai "—"; o 0 continua 0.
+const excelCelula=v=>v===null||v===undefined||(typeof v==='number'?!Number.isFinite(v):!xlsxText(v).trim())?'—':v;
 // "20.000" → 20; vazio ou zero = "—".
 const excelMedida=v=>{const n=p2Numero(v);return n>0?n:'—';};
 // "2 b001.12 + 1 b001.18", na ordem da aba Estrutura (só o composto tem a aba).
@@ -300,7 +302,7 @@ function excelBlocos(tags){
   ['Certificado',[['EAN',16,x=>campo(x,'ean_efetivo')],['Certificado',14,x=>x.c.certificado],['Modelo do certificado',22,x=>x.c.model],['Número do certificado',20,x=>x.c.number||(x.r?'—':'')],['Validade do certificado',12,x=>novo(x,x.r?.certificado_validade)],['Garantia meses',10,x=>x.r?x.r.tem_linha?p2Numero(x.r.garantia_meses)??0:'—':'']]],
   ['Venda',[['Centro de custo',16,x=>x.c.cost_center],['Categoria',16,x=>x.names.get(x.p.category?.id)||''],['Categoria de venda',18,x=>x.c.sale_category],['Condição',16,x=>x.c.condicao],['Custo',12,x=>excelCusto(x.p)],['Condição de venda',18,x=>x.c.special],['NCM',12,x=>campo(x,'ncm')],['DUIMP padrão',30,x=>tem(x,'duimp_padrao')?tx(x.r.duimp_padrao)||tx(x.r.duimp_herdada)||'—':'']]],
   ['Envio',[['Tag de envio',10,x=>x.p.kind==='kit'||x.p.kind==='service'?'—':numeroTagGravada(x.p.sku)||'—'],['Prioridade',10,x=>{const v=x.c.chaves.prioridade[0];return v===P2_SEM_PRIORIDADE?'':v;}],...tags.flatMap(t=>saldo(t,x=>x.saldos.tags[t])),...saldo('Total',x=>x.saldos.total)]],
-  ['Especificações',[['Fotos',8,x=>contagem(x,x.r?.fotos_count)],['Vídeos',8,x=>contagem(x,x.r?.videos_count)],['Embalagem',10,x=>contagem(x,x.r?.embalagens_count)],['Fotos salvado',10,x=>tem(x,'fotos_salvado_count')?p2Count(x.r.fotos_salvado_count):''],['Fotos medidas',10,x=>!tem(x,'fotos_medidas_count')?'':x.p.kind==='service'?'—':p2Count(x.r.fotos_medidas_count)],['Vídeos medidas',10,x=>!tem(x,'videos_medidas_url')?'':x.p.kind!=='service'&&tx(x.r.videos_medidas_url)?'Sim':'—'],['Descrição curta',60,x=>x.descricoes?(x.descricoes[x.p.sku]||'—').slice(0,32767):'']]],
+  ['Especificações',[['Fotos',8,x=>contagem(x,x.r?.fotos_count)],['Vídeos',8,x=>contagem(x,x.r?.videos_count)],['Embalagem',10,x=>contagem(x,x.r?.embalagens_count)],['Fotos salvado',10,x=>tem(x,'fotos_salvado_count')?p2Count(x.r.fotos_salvado_count)||'—':''],['Fotos medidas',10,x=>!tem(x,'fotos_medidas_count')?'':x.p.kind==='service'?'—':p2Count(x.r.fotos_medidas_count)||'—'],['Vídeos medidas',10,x=>!tem(x,'videos_medidas_url')?'':x.p.kind!=='service'&&tx(x.r.videos_medidas_url)?'Sim':'—'],['Descrição curta',60,x=>x.descricoes?(x.descricoes[x.p.sku]||'—').slice(0,32767):'']]],
   ['Estrutura',[['Peças',30,x=>excelPecas(x.p)]]],
   ['Outros',[['Modelo China',16,x=>x.c.china?.modelo||''],['Cor China',16,x=>x.c.china?.cor||'']]],
  ];
@@ -325,9 +327,9 @@ async function excelDownload(){
   const names=catalogCategoryNamesOf(),filtro=(p2EstoqueFiltro()||[]).map(([t])=>t).filter(Boolean);
   const blocos=excelBlocos(p2StockTags().filter(t=>!filtro.length||filtro.includes(t))),cols=blocos.flatMap(([,c])=>c),header=cols.map(([t])=>t);
   const descricoes=await excelDescricoes(linhas.map(l=>l.p.sku));
-  // Com a lista do DaVinci com erro ou ainda chegando, as colunas dele saem vazias: o aviso diz.
+  // Com a lista do DaVinci com erro ou ainda chegando, as colunas dele saem com "—": o aviso diz.
   const davinci=p2Rules.state==='ok';
-  const sheet=linhas.map(l=>{const x={l,p:l.p,c:p2CellsOf(l.p),r:p2Rules.produtos[l.p.sku],names,saldos:excelSaldos(l),descricoes};return cols.map(([,,valor])=>valor(x));});
+  const sheet=linhas.map(l=>{const x={l,p:l.p,c:p2CellsOf(l.p),r:p2Rules.produtos[l.p.sku],names,saldos:excelSaldos(l),descricoes};return cols.map(([,,valor])=>excelCelula(valor(x)));});
   xlsxDownload(`produtos-${localDay()}.xlsx`,xlsxWorkbook('Produtos',header,sheet,{widths:cols.map(([,w])=>w),money:[header.indexOf('Custo')],left:header.flatMap((t,i)=>EXCEL_ESQUERDA.has(t)?[i]:[]),grupos:blocos.map(([b,c])=>[b,c.length])}));
   closeProductBarMenu();
   const faltou=[davinci?'':'os campos do DaVinci',descricoes?'':'a Descrição curta'].filter(Boolean);
