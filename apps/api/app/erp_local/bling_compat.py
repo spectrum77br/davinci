@@ -964,6 +964,10 @@ def router(erp):
                 payload["kind"] = "kit"
             elif not payload["components"]:
                 del payload["components"]
+            # M-508 (05/12/2026): o Simples com "+" no código é recusado (core.product.create),
+            # menos no formato E: o robô de kits cria o Composto e grava as peças na chamada
+            # seguinte (PUT /produtos/estruturas).
+            payload["parts_pending"] = True
         result = _command(erp, "product.create", payload)
         category = (body.get("categoria") or {}).get("id")
         if category:

@@ -9,6 +9,12 @@ def save(erp, name, **fields):
     return run(erp, "category.save", {"data": {"name": name, **fields}})["id"]
 
 
+def kit(erp, sku):
+    """M-508: o código com "+" é Composto, com as peças do código (Qtde 1), já cadastradas."""
+    parts = [{"sku": piece, "quantity": "1"} for piece in sku.split("+")]
+    run(erp, "product.create", {"sku": sku, "name": sku, "kind": "kit", "components": parts})
+
+
 def test_hierarchy_and_assignment_do_not_move_stock_and_orders_freeze_path(erp):
     parent = save(erp, "Eletrônicos")
     child = save(erp, "Aparelhos", parent_id=parent)
@@ -110,8 +116,11 @@ def test_usage_counts_category_names_and_sku_endings_without_deleted_products(er
     from test_product_details import batch_items
 
     celular, mala = save(erp, "Celular"), save(erp, "Mala")
-    for sku in ("dg105.sp", "dg105.sp+a001.sp", "dg106.PI", "a001.pi", "velho.sp"):
+    for sku in ("dg105.sp", "a001.sp", "dg106.PI", "a001.pi", "velho.sp"):
         run(erp, "product.create", {"sku": sku, "name": sku})
+    # M-508 (05/12/2026): código com "+" só pode ser Composto — o kit, com as peças do código
+    # (a001.sp entra na conta: um produto a mais, sem categoria, com a tag .sp).
+    kit(erp, "dg105.sp+a001.sp")
     run(
         erp,
         "category.assign",
@@ -127,11 +136,11 @@ def test_usage_counts_category_names_and_sku_endings_without_deleted_products(er
     run(erp, "product.delete", {"items": batch_items(erp, "velho.sp")})
     with erp.connection() as db:
         seen = categories.usage(db, [".sp", ".pi", ".ra", ".sp"])
-    # 3 demo products + 4 new ones still listed (velho.sp is deleted).
-    assert seen["products"] == 7
+    # 3 demo products + 5 new ones still listed (velho.sp is deleted).
+    assert seen["products"] == 8
     assert seen["categories"] == {"Celular": 2, "Mala": 1}
-    assert seen["without_category"] == 4
-    assert seen["tags"] == {".sp": 2, ".pi": 2, ".ra": 0}
+    assert seen["without_category"] == 5
+    assert seen["tags"] == {".sp": 3, ".pi": 2, ".ra": 0}
     assert "kits" not in seen, "only when asked"
 
 
@@ -144,8 +153,12 @@ def test_usage_lists_the_kits_with_line_and_category_for_the_recognized_composic
     from test_product_details import batch_items
 
     celular = save(erp, "Celular Kit")
-    for sku in ("dg002.pi+a001.pi", "dg003.cp+a001.cp", "dg002.pi", "velho.sp+a001.sp"):
+    # M-508 (05/12/2026): código com "+" só pode ser Composto — os kits, com as peças do código
+    # (as peças são Simples: não entram na lista).
+    for sku in ("dg002.pi", "a001.pi", "dg003.cp", "a001.cp", "velho.sp", "a001.sp"):
         run(erp, "product.create", {"sku": sku, "name": sku})
+    for sku in ("dg002.pi+a001.pi", "dg003.cp+a001.cp", "velho.sp+a001.sp"):
+        kit(erp, sku)
     run(
         erp,
         "category.assign",

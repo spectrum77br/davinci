@@ -936,6 +936,8 @@ document.addEventListener('click',e=>{
 // era e a tela mostra o erro. Nada vem do nome do produto; nada vai ao Bling.
 // M-108 (27/11/2026): Formato, antes do Código (SKU): a mesma caixa sem seta, "Simples" ou "Composto"
 // (kind kit) marcado, caixinhas desativadas — só informa, não grava nada.
+// M-508 (05/12/2026): para o administrador o Formato vira menu, só de Simples para Composto (no Composto a
+// opção Simples fica desativada, como antes; quem não é administrador só vê). Ver p2ChooseFormato.
 // M-111: o Tipo de estoque da aba Estrutura usa a mesma caixa sem seta, também só informando.
 // M-122 (28/11/2026): Condição, no grupo VENDA, no lugar da Margem mín (%) (entre Tag de envio e Custo
 // (R$)). A caixa da Cor, sem seta, e o menu de caixinhas (280px) com os nomes do tipo "Condição" de
@@ -1034,7 +1036,15 @@ function loadP2CatCentros(sku){
   .finally(()=>{if(editingProduct===sku)refreshProductMenuCells();});
 }
 const p2MenuLabels={composicao:'Composição',produto_modelo:'Produto modelo',cor:'Cor',formato:'Formato',certificado:'Certificado',centro_custo:'Centro de custo',categoria:'Categoria',categoria_venda:'Categoria de venda',prioridade:'Prioridade',condicao:'Condição',tipo_estoque:'Tipo de estoque',tag_envio:'Tag de envio'};
-const p2OnlyInform=new Set(['formato','tipo_estoque']);
+const p2OnlyInform=new Set(['tipo_estoque']);
+// M-508 (05/12/2026): a ajuda do menu Formato, e a troca de Simples para Composto escolhida e ainda não salva
+// ({sku, version, components}: as peças lidas do código pelo servidor). Só na tela até o Fechar.
+const P2_FORMATO_AJUDA='Composto: o kit é montado com peças (aba Estrutura); estoque e custo vêm das peças. Código com "+" só pode ser Composto.';
+let p2Formato=null;
+const p2FormatoDe=sku=>p2Formato&&p2Formato.sku===sku&&editingProduct===sku&&state?.products?.find(p=>p.sku===sku)?.kind==='simple'?p2Formato:null;
+// Quem troca: o administrador (state.me atrás da porta de acesso; sem saber quem é, vale a recusa do servidor, como no
+// Copiar produto), num Simples, com o servidor aceitando a troca (no modo Consulta, state.consulta.commands).
+const p2FormatoLivre=product=>!!product&&product.kind==='simple'&&(!state?.me||state.me.admin!==false)&&(!state.consulta?.active||(state.consulta.commands||[]).includes('product.to_kit'));
 const P2_CONDICAO_NOTA='Só as condições cadastradas em Cadastros › Produtos condições.';
 // M-204: `topo` = o aviso no alto (acima das notas) e `nota2` = a nota logo abaixo da nota de hoje;
 // `vazio:false` = a lista vazia sem a frase de vazio.
@@ -1148,7 +1158,7 @@ function p2CondicaoValue(product,d,busy){
  return nomes.length?{text:nomes.join(', ')}:{text:'—',empty:true};
 }
 function productMenuCells(product){
- const {d,busy,lock}=productMenuInfo(product),loading=busy?'…':'—',kit=product.kind==='kit';
+ const {d,busy,lock}=productMenuInfo(product),loading=busy?'…':'—',kit=product.kind==='kit',pendente=!!p2FormatoDe(product.sku);
  const centro=d?p2CentroValue(d):{text:loading,grey:true,title:''};
  const categoria=productCategoryName(product);
  const cv=p2VendaBloco(d),comLinha=cv?.caso==='linha'||cv?.caso==='linha_outro_centro';
@@ -1164,9 +1174,9 @@ function productMenuCells(product){
   cor:p2MenuBox('cor',{...p2CorValue(product,d,busy),title:'Só as cores cadastradas em Cadastros › Produtos cor.',lock,busy,arrow:false}),
   // M-142: sem " *"; o kit (código com "+") herda o da primeira peça e trava.
   certificado:p2MenuBox('certificado',{...p2CertificadoValue(product,d,busy),lock:lock||(cert?.kit?(cert.dica_kit||'Herdado da primeira peça; mude no produto.'):''),busy,arrow:false}),
-  // Só informa: abre em qualquer modo e para qualquer pessoa (não depende do DaVinci).
-  formato:p2MenuBox('formato',{text:kit?'Composto':'Simples',title:'Informa se o produto é simples ou composto (kit).',arrow:false}),
-  ...(kit?{tipo_estoque:p2MenuBox('tipo_estoque',{text:'Virtual',title:'Virtual · baixa nas peças',arrow:false})}:{}),
+  // Abre em qualquer modo e para qualquer pessoa (não depende do DaVinci); M-508: com a troca escolhida, "Composto".
+  formato:p2MenuBox('formato',{text:kit||pendente?'Composto':'Simples',title:'Informa se o produto é simples ou composto (kit).',arrow:false}),
+  ...(kit||pendente?{tipo_estoque:p2MenuBox('tipo_estoque',{text:'Virtual',title:'Virtual · baixa nas peças',arrow:false})}:{}),
   // M-125: o centro herdado (o departamento, em cinza) conta como preenchido; sem o DaVinci, sem marca.
   centro_custo:p2MenuBox('centro_custo',{...centro,lock,busy,falta:d?!d.centro_custo&&!d.centro_custo_herdado:null}),
   // Serviço não tem categoria (como o select antigo de Características, que ficava escondido).
@@ -1208,7 +1218,11 @@ async function p2SendNow(method,url,body){
 // As opções de cada menu, lidas agora.
 async function p2Options(campo,sku){
  const product=state.products.find(p=>p.sku===sku),kit=product?.kind==='kit';
- if(campo==='formato')return {opcoes:[{value:'simple',label:'Simples',checked:!kit,disabled:true},{value:'kit',label:'Composto',checked:kit,disabled:true}]};
+ // M-508: só a opção que muda alguma coisa fica ligada — Composto no Simples; com a troca escolhida, Simples (desfaz).
+ if(campo==='formato'){
+  const pendente=!!p2FormatoDe(sku),livre=p2FormatoLivre(product);
+  return {opcoes:[{value:'simple',label:'Simples',checked:!kit&&!pendente,disabled:!livre||!pendente},{value:'kit',label:'Composto',checked:kit||pendente,disabled:!livre||pendente}],nota:P2_FORMATO_AJUDA};
+ }
  if(campo==='tipo_estoque')return {opcoes:[{value:'virtual',label:'Virtual',checked:kit,disabled:true},{value:'physical',label:'Físico',checked:!kit,disabled:true}]};
  if(campo==='cor'){
   const data=await p2Get('/api/produto-cadastros/cores'),marcada=String(productRulesData[sku]?.data?.cor_id||'');
@@ -1383,6 +1397,35 @@ function p2Confirm(title,text,okLabel){
  });
 }
 // Cor: marcar outra troca; desmarcar a marcada deixa o produto sem cor. Grava na hora.
+// M-508 (05/12/2026): Formato de Simples para Composto. Escolher Composto lê do servidor (GET
+// /products/{sku}/formato-composto, só lê) as peças do código — as partes do "+", Qtde 1, a repetida numa linha só
+// com a Qtde somada — e a ficha mostra a aba Estrutura com elas, editável como em qualquer kit (+ Adicionar outro
+// item, lixeira). Nada é gravado aqui: quem grava é o Fechar (productConvert). Com saldo, reserva, peça de outro kit
+// ou peça que não existe no cadastro, a frase do servidor aparece já agora e nada muda. Simples de novo, antes de
+// salvar, desfaz a escolha.
+async function p2ChooseFormato(sku,value){
+ const product=state.products.find(p=>p.sku===sku);
+ if(sku!==editingProduct||p2Menu.busy||p2Menu.state!=='ok'||!p2FormatoLivre(product))return;
+ const pendente=p2FormatoDe(sku);
+ if(value==='simple'||value!=='kit'||pendente){
+  p2Close(false);
+  if(value==='simple'&&pendente){p2Formato=null;render();}else refreshProductMenuCells();
+  return;
+ }
+ p2Busy(true);
+ const falhou='Não consegui ler as peças do código agora. Tente de novo.';
+ let plano=null,recusa='';
+ try{
+  const r=await fetch('/api/erp-local/products/'+encodeURIComponent(sku)+'/formato-composto',{headers:{Accept:'application/json'}});
+  plano=await r.json().catch(()=>null);
+  if(!r.ok||!plano||!Array.isArray(plano.components))recusa=plano?.message||falhou;
+  else recusa=plano.refusal||'';
+ }catch(_){recusa=falhou;}
+ if(p2Menu.campo==='formato'&&p2Menu.sku===sku)p2Close(false);
+ if(editingProduct!==sku||recusa){refreshProductMenuCells();if(recusa&&editingProduct===sku)message(recusa,true);return;}
+ p2Formato={sku,version:plano.version,components:plano.components.map(c=>({sku:String(c.sku),quantity:String(c.quantity)}))};
+ productEditTab='structure';render();
+}
 async function p2ChooseCor(sku,d,value){
  const atual=String(d.cor_id||''),novo=value===atual?null:value;
  const opt=p2Menu.opcoes.find(o=>o.value===value);
@@ -1678,6 +1721,7 @@ document.addEventListener('keydown',e=>{
 });
 function p2Choose(value){
  const campo=p2Menu.campo,sku=p2Menu.sku,d=productRulesData[sku]?.data;
+ if(campo==='formato'){p2ChooseFormato(sku,value);return;}
  if(p2OnlyInform.has(campo))return;
  if(!campo||sku!==editingProduct||p2Menu.busy||p2Menu.state!=='ok'||!d?.pode_editar)return;
  if(campo==='cor')p2ChooseCor(sku,d,value);
@@ -1712,10 +1756,14 @@ function productCostCell(product,consulta){
 function productDetailsForm(){
  catalogListsAgora(); // M-366: as tags da aba Envio
  if(!ensureFullProduct(editingProduct))return `<section class="panel"><p class="source-line">Abrindo ${esc(editingProduct)}…</p></section>`;
- const product=state.products.find(p=>p.sku===editingProduct);
- if(!product)return '';
+ const salvo=state.products.find(p=>p.sku===editingProduct);
+ if(!salvo)return '';
+ // M-508: com a troca de Formato escolhida (e ainda não salva), a ficha mostra a aba Estrutura com as peças lidas do
+ // código; é contra elas que o mexido na aba conta.
+ const troca=p2FormatoDe(salvo.sku);
+ const product=troca?{...salvo,structure:{version:troca.version,mode:'virtual',components:troca.components,expanded:troca.components,history:[]}}:salvo;
  productShown=product;
- const d=product.details||{},consulta=p2Travado(),kit=product.kind==='kit';
+ const d=product.details||{},consulta=p2Travado(),kit=product.kind==='kit'||!!troca;
  // M-109: sem a aba Estoque. M-111: Estrutura só no produto composto.
  // M-358: Envio | Especificações (a antiga Características) | Estrutura, uma por vez. Abriria noutra: Envio.
  const menus=productMenuCells(product),tabs=[['shipping','Envio',()=>productShipping(menus)],['characteristics','Especificações',()=>productCharacteristics(product)],...(kit?[['structure','Estrutura',()=>productStructureEditor(product,consulta,menus.tipo_estoque)]]:[])];
@@ -1737,7 +1785,7 @@ function productDetailsForm(){
  return panel(`Produto · ${esc(product.sku)}`,'',`<form id="product-edit-form" data-sku="${esc(product.sku)}"${consulta?' class="read-only"':''}><div class="product-head">${productHead(cells)}</div><div class="reference-tabs" role="tablist" aria-label="Dados do produto">${tabs.map(([id,label])=>`<button type="button" role="tab" data-product-edit-tab="${id}" aria-selected="${productEditTab===id}" class="${productEditTab===id?'active':''}">${label}</button>`).join('')}</div>${tabs.map(([id,,body])=>`<section data-product-section="${id}" ${productEditTab===id?'':'hidden'}>${body()}</section>`).join('')}</form>`);
 }
 // Abre o cadastro de um produto (o clique no nome da lista e o "Abrir produto" de outra tela).
-function productEditOpen(sku){editingProduct=sku;productEditTab='shipping';productUnconfirmed=null;regrasEsquecer();productNoteDrop();for(const id in productMediaData)delete productMediaData[id];for(const k in productRulesData)delete productRulesData[k];for(const k in productQuadrosData)delete productQuadrosData[k];productAdSaving.clear();p2Close(false);render();document.getElementById('product-edit-form')?.scrollIntoView({behavior:'smooth'});}
+function productEditOpen(sku){editingProduct=sku;productEditTab='shipping';productUnconfirmed=null;p2Formato=null;regrasEsquecer();productNoteDrop();for(const id in productMediaData)delete productMediaData[id];for(const k in productRulesData)delete productRulesData[k];for(const k in productQuadrosData)delete productQuadrosData[k];productAdSaving.clear();p2Close(false);render();document.getElementById('product-edit-form')?.scrollIntoView({behavior:'smooth'});}
 // M-304 (02/12/2026): "Abrir produto" (Pedidos › Situações, Painel de Faturamento). O endereço #products/CÓDIGO
 // (navigation.js) e a mensagem {tipo:'erp-abrir-produto', sku} da moldura do DaVinci (components/ErpTelas.vue)
 // abrem o cadastro na aba Produtos, depois de a lista carregar, sem diferenciar maiúscula. Sem o código exato,
@@ -1872,7 +1920,7 @@ function productSavePayload(product,form){
  }
  // M-366 (03/12/2026): valem para todas as tags só os campos que a pessoa mexeu (as peças do kit, não). O que foi num
  // envio sem resposta e voltou ao que era não entra.
- const todas=productChanges(form,null).filter(f=>f!=='structure');if(todas.length)payload.todas_as_tags=todas;
+ const todas=productChanges(form,null).filter(f=>f!=='structure'&&f!=='formato');if(todas.length)payload.todas_as_tags=todas;
  if(has('product_type')){const productType=values.get('product_type');if(productType&&productType!==(product.kind==='service'?'service':'product'))payload.type=productType;}
  return payload;
 }
@@ -1906,6 +1954,7 @@ function productChanges(form=productForm(),duvida=productDoubt()){
  for(const [,key] of productMeasures)if(campo(key)&&productNumberMoved(campo(key)))moved.push(key);
  if(form.querySelector('[data-rich-editor=short_description_html]')?.dataset.digitado&&productHtml(readRichEditor('short_description_html'))!==productHtml(productShown.details?.short_description_html))moved.push('short_description_html');
  if(parts&&structureSignature(parts)!==structureSignature(productStructureOf(productShown).components))moved.push('structure');
+ if(p2FormatoDe(productShown.sku))moved.push('formato'); // M-508: a troca de Simples para Composto, por salvar
  return [...new Set([...moved,...duvida?.moved||[]])];
 }
 // Com o cadastro se abrindo de novo ("Abrindo…"), o digitado está guardado e continua sendo mudança.
@@ -1969,7 +2018,7 @@ function productNote(text,error=false){
 // O erro é do cadastro aberto: não vai junto para outra tela nem para outro produto.
 function productNoteDrop(){if(document.querySelector('#product-edit-aviso.error'))productNote('');}
 function productRefused(text){productNote(text+' Nada foi salvo.',true);return false;}
-function productClosed(){editingProduct='';productDraft=productUnconfirmed=null;p2Close(false);render();}
+function productClosed(){editingProduct='';productDraft=productUnconfirmed=p2Formato=null;p2Close(false);render();}
 // O que não responde não prende a tela: passado o prazo, vale como sem resposta.
 function productUntil(sent,ms=30000){let timer;return Promise.race([sent,new Promise((_,no)=>{timer=setTimeout(()=>no(new Error(P2_SEM_RESPOSTA)),ms);})]).finally(()=>clearTimeout(timer));}
 // Relê o produto: o inteiro vem antes do /state, para o cadastro não passar pelo "Abrindo…".
@@ -2022,11 +2071,45 @@ async function productSend(sku,ficar,repetir){
  if(document.getElementById('product-rename-dialog'))return productRefused('Conclua a edição aberta antes de salvar o produto.');
  const form=productForm(),name=form.querySelector('[name=name]').value.trim(),moved=productChanges();
  if(!name||[...name].length>120)return productRefused('Preencha o nome (até 120 caracteres).');
+ // M-508: com o Formato trocado para Composto, quem grava é o product.to_kit (productConvert).
+ if(!repetir&&moved.includes('formato'))return productConvert(sku,ficar,form,moved);
  let payload=repetir;
  if(!payload){
   try{payload=productSavePayload(productShown,form);}catch(error){productTabOfError(error.code);return productRefused(error.message);}
   if(payload.structure){const reason=await p2AskStructureReason();if(reason===null)return false;payload.structure.reason=reason;}
  }
+ return productPost(sku,ficar,form,payload,moved);
+}
+// M-508 (05/12/2026): o Fechar com o Formato trocado para Composto. Antes de tudo, product.to_kit com as peças da aba
+// Estrutura (só o administrador; o motivo "Troca de Formato pela ficha" é o servidor que grava no histórico da
+// estrutura); o salvar comum (product.update) continua sem aceitar kit e leva depois só o resto que mudou, sem peças.
+// Recusou: a frase do servidor e o Formato volta a Simples (o resto continua na tela, por salvar). Sem resposta: fica
+// como está e o próximo Fechar repete o mesmo envio (commandSend, a mesma chave: nada grava duas vezes).
+async function productConvert(sku,ficar,form,moved){
+ const troca=p2FormatoDe(sku),parts=productParts(form)||[];
+ const fica=troca.components.find(c=>!parts.some(p=>p.sku===c.sku));
+ if(fica){productTabShow('structure');return productRefused(`A peça ${fica.sku} do código precisa ficar na Estrutura.`);}
+ if(!parts.length){productTabShow('structure');return productRefused('O produto composto precisa de pelo menos uma peça.');}
+ const bad=parts.find(c=>!(Number(c.quantity)>0));
+ if(bad){productTabShow('structure');return productRefused(`Qtde inválida em ${bad.sku}: use um número maior que zero, ex.: 1,00.`);}
+ const outros=moved.filter(f=>f!=='formato'&&f!=='structure');let payload=null;
+ if(outros.length){
+  try{payload=productSavePayload(productShown,form);}catch(error){productTabOfError(error.code);return productRefused(error.message);}
+  delete payload.structure;
+ }
+ if(busy){productNote(P2_SEM_RESPOSTA,true);return false;}
+ const prazo=new AbortController(),timer=setTimeout(()=>prazo.abort(),30000);let status=0,result={};
+ busy=true;content.classList.add('busy');form.inert=true;
+ try{const answer=await commandSend('product.to_kit',{sku,version:troca.version,components:parts},prazo.signal);status=answer.response.status;result=answer.result||{};}
+ catch(error){status=error.status>=400&&error.status<500?error.status:0;}
+ finally{clearTimeout(timer);busy=false;content.classList.remove('busy');form.inert=false;}
+ if(status>=200&&status<300){p2Formato=null;return payload?productPost(sku,ficar,form,payload,outros):productSaved(sku,ficar);}
+ if(status<400||status>=500){productNote(P2_SEM_RESPOSTA,true);return false;}
+ p2Formato=null;render();
+ productNote(status===403?'Só o administrador altera.':result.code==='consulta'?'Somente consulta.':result.message||'Confira os campos da operação.',true);
+ return false;
+}
+async function productPost(sku,ficar,form,payload,moved){
  if(busy){productNote(P2_SEM_RESPOSTA,true);return false;}
  // Nada é digitado durante o envio; sem resposta em 30 s, a mesma chave deixa repetir sem gravar duas vezes.
  const prazo=new AbortController(),timer=setTimeout(()=>prazo.abort(),30000);let status=0,result={};
@@ -2051,7 +2134,7 @@ async function productSend(sku,ficar,repetir){
  return productRefused(result.message||'Confira os campos da operação.');
 }
 async function productSaved(sku,ficar){
- productUnconfirmed=productDraft=null;notice.hidden=true;
+ productUnconfirmed=productDraft=p2Formato=null;notice.hidden=true;
  const form=productForm();if(form){form.dataset.encerrado='1';form.inert=true;}
  // Não releu: fecha (o cadastro mostraria o de antes) e o próximo abrir pede o produto inteiro de novo.
  if(!ficar||!await productReread(sku)){
@@ -2082,7 +2165,8 @@ async function productMayLeave(ficar=false,fails=productAutoMark()){
   if(answer!=='nao')return false;
   regrasFechar();
   const form=productForm();if(form)form.dataset.encerrado='1';
-  productDraft=productUnconfirmed=null;productNote('');render();return true;
+  // M-508: "Não salvar" desfaz também a troca de Formato escolhida (nada foi gravado).
+  productDraft=productUnconfirmed=p2Formato=null;productNote('');render();return true;
  }finally{productAsking=false;}
 }
 // Os cliques que tiram o cadastro da tela: com mudança, param aqui e, se a pessoa seguir, são repetidos.

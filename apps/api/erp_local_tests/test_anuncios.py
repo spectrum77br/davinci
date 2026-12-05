@@ -1493,7 +1493,11 @@ def test_produto_x_anuncio_counts_only_vinculado_among_the_four_situations(erp):
 
 
 def test_the_vincular_menu_offers_active_products_and_one_suggestion(tab):
-    add(tab, "dg088.ci+a001.ci")
+    # M-508 (05/12/2026): código com "+" só pode ser Composto — o kit leva as peças do código
+    # (a001.ci só no ERP: a cópia do DaVinci não a tem, então não entra no menu).
+    add(tab, "a001.ci")
+    parts = [{"sku": "dg088.ci", "quantity": "1"}, {"sku": "a001.ci", "quantity": "1"}]
+    add(tab, "dg088.ci+a001.ci", kind="kit", components=parts)
     add(tab, "dg088.ci.a001", 0)
     add(tab, "dg088-ci-a001", 0)
     add(tab, "parado.ci")

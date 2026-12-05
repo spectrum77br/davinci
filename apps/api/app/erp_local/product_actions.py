@@ -24,8 +24,19 @@ COMMANDS = {
     "product.price_adjust",
     "product.structure.replace",
     "product.rename",
+    "product.to_kit",
 }
 BATCH_LIMIT = 1000
+# M-508 (05/12/2026): o código com "+" é de kit; o Simples com "+" é recusado ao criar, ao copiar e
+# ao trocar o código (core.product.create, _rename). Quem já é Simples com "+" vira Composto pela
+# ficha (product.to_kit).
+PLUS_SIMPLE = "Código com + só pode ser Composto."
+
+
+def require_not_plus_simple(sku, kind):
+    """M-508: "Código com + só pode ser Composto." para o Simples cujo código tem "+"."""
+    if kind == "simple" and "+" in str(sku or ""):
+        raise ERPError("plus_simple", PLUS_SIMPLE, 422)
 
 
 def _selected(erp, db, raw, limit=BATCH_LIMIT):
@@ -118,6 +129,199 @@ def _structure_replace(erp, db, key, p):
         },
     )
     return {"sku": sku, "external_writes": False}
+
+
+# ---- M-508 (05/12/2026): Estoque › Produtos 2, ficha do produto: o Formato de Simples para
+# Composto. Só o administrador (access.ADMIN_COMMANDS: o servidor recusa os outros). As peças vêm do
+# código (as partes do "+", Qtde 1; a parte repetida soma) e aparecem na aba Estrutura, editáveis
+# como em qualquer kit; o Salvar da ficha manda as da aba. Grava pelo _structure_replace (o mesmo da
+# estrutura do Bling), com o motivo abaixo no histórico da estrutura (versão 0, a de antes, e 1). As
+# recusas do _structure_replace (saldo, reserva, peça de outro kit) vêm antes, com as frases do
+# pedido. Composto não volta a Simples (product.update e set_type não aceitam).
+TO_KIT_REASON = "Troca de Formato pela ficha"
+TO_KIT_STOCK = (
+    "Para virar Composto, o estoque deste produto precisa estar zerado ({onde}). "
+    "Lance a Saída antes; se forem kits montados, dê Entrada nas peças."
+)
+TO_KIT_RESERVED = (
+    "Este produto tem {x} reservado em pedido ({onde}). "
+    "Para virar Composto, a reserva precisa estar zerada."
+)
+TO_KIT_PART_OF = "Este produto é peça do kit {kit} e não pode virar Composto."
+TO_KIT_MISSING = "A peça {peca} não existe no cadastro."
+TO_KIT_KEEP = "A peça {peca} do código precisa ficar na Estrutura."
+# A tag da mala e do eletro sem tag no código (product-number.js NUMERO_TAG_PADRAO).
+DEFAULT_TAG = ".cd"
+
+
+def _quantity_text(value):
+    """Como a tela escreve: 5.000 → "5"; 2.500 → "2,5"; -3 → "-3"."""
+    if value == value.to_integral_value():
+        return str(int(value))
+    return format(value.normalize(), "f").replace(".", ",")
+
+
+def _tag_of_product(db, product):
+    """A tag de envio do produto, como a ficha a mostra (product-number.js numeroLer, com a lista de
+    Cadastros guardada no ERP, tags_envio.lidas): a do fim do código, quando todas as peças a têm;
+    sem tag em peça nenhuma (nem fim fora do cadastro, como .us), a padrão da mala e do eletro.
+    "" = sem tag (a mensagem diz o depósito)."""
+    import re
+
+    from app.erp_local import categories, tags_envio
+
+    tags = tags_envio.lidas(db)
+    pieces = [piece.strip().lower() for piece in product["sku"].split("+")]
+    found = [next((t for t in tags if len(p) > len(t) and p.endswith(t)), "") for p in pieces]
+    if found[0] and len(set(found)) == 1:
+        return found[0]
+    if any(found) or any(re.search(r".(\.[a-z]{2})$", p) for p in pieces):
+        return ""
+    path = categories.document_snapshot(db, product["sku"])["path"]
+    name = str(path[-1]["name"]) if path else ""
+    if re.match(r"(mala|eletro)", name, re.I) and DEFAULT_TAG in tags:
+        return DEFAULT_TAG
+    return ""
+
+
+def _active_part(db, typed):
+    """O código da peça como está gravado (sem diferenciar maiúsculas), só se for produto ativo e
+    não serviço; None = não existe no cadastro."""
+    stored = (
+        typed
+        if db.execute("SELECT 1 FROM products WHERE sku=?", (typed,)).fetchone()
+        else sku_taken(db, typed)
+    )
+    if not stored:
+        return None
+    kind = db.execute("SELECT kind FROM products WHERE sku=?", (stored,)).fetchone()[0]
+    if kind == "service" or product_details.details(db, stored)["status"] != "active":
+        return None
+    return stored
+
+
+def code_parts(sku):
+    """As peças lidas do código: as partes do "+", na ordem do código, Qtde 1 cada; a repetida vira
+    uma linha só com a Qtde somada ("x1+x1+x2" → x1 2, x2 1). Código sem "+": nenhuma."""
+    counted = {}
+    if "+" in str(sku or ""):
+        for piece in str(sku).split("+"):
+            if piece.strip():
+                counted[piece.strip()] = counted.get(piece.strip(), 0) + 1
+    return counted
+
+
+def _to_kit_check(erp, db, product):
+    """As recusas da troca de Formato, na ordem do pedido, com as frases dele. Devolve as peças
+    lidas do código, com o código de cada uma como está gravado."""
+    sku = product["sku"]
+    if product["kind"] == "kit":
+        raise ERPError("product_kind", "O produto já é Composto.", 409)
+    if product["kind"] != "simple":
+        raise ERPError("product_kind", "Serviço não vira Composto.", 409)
+    if product_details.details(db, sku)["status"] == "deleted":
+        raise ERPError("product_deleted", "Restaure o produto antes de editar.", 409)
+    rows = [
+        dict(r)
+        for r in db.execute(
+            "SELECT b.depot,b.physical,b.reserved,d.name FROM balances b "
+            "LEFT JOIN deposits d ON d.id=b.depot WHERE b.sku=? ORDER BY b.depot",
+            (sku,),
+        )
+    ]
+    held = [r for r in rows if Decimal(r["physical"])]
+    if held:
+        tag = _tag_of_product(db, product)
+        total = sum((Decimal(r["physical"]) for r in held), Decimal(0))
+        onde = (
+            f"{_quantity_text(total)} em {tag}"
+            if tag
+            else ", ".join(
+                f"{_quantity_text(Decimal(r['physical']))} em {r['name'] or r['depot']}"
+                for r in held
+            )
+        )
+        raise ERPError("product_has_stock", TO_KIT_STOCK.format(onde=onde), 409)
+    held = [r for r in rows if Decimal(r["reserved"])]
+    if held:
+        total = sum((Decimal(r["reserved"]) for r in held), Decimal(0))
+        onde = _tag_of_product(db, product) or ", ".join(r["name"] or r["depot"] for r in held)
+        raise ERPError(
+            "product_has_reserved",
+            TO_KIT_RESERVED.format(x=_quantity_text(total), onde=onde),
+            409,
+        )
+    _, recipes = product_structures.graph(db)
+    parents = sorted(
+        parent for parent, parts in recipes.items() if any(p["sku"] == sku for p in parts)
+    )
+    if parents:
+        raise ERPError("product_in_structure", TO_KIT_PART_OF.format(kit=parents[0]), 409)
+    parts = {}
+    for typed, quantity in code_parts(sku).items():
+        stored = _active_part(db, typed)
+        # Nunca um kit com menos peças que o código: a que falta para tudo.
+        if not stored:
+            raise ERPError("structure_product", TO_KIT_MISSING.format(peca=typed), 409)
+        parts[stored] = parts.get(stored, 0) + quantity
+    return [{"sku": part, "quantity": str(quantity)} for part, quantity in parts.items()]
+
+
+def to_kit_plan(erp, sku):
+    """GET /products/{sku}/formato-composto: o que a ficha mostra ao escolher Composto — as peças
+    lidas do código e a versão da estrutura; com recusa (saldo, reserva, peça de outro kit, peça
+    que não existe), só a frase. Só lê."""
+    with erp.connection() as db:
+        db.execute("BEGIN")
+        product = erp.product(db, sku)
+        version = product_structures.details(db, product)["version"]
+        try:
+            components = _to_kit_check(erp, db, product)
+        except ERPError as error:
+            return {
+                "sku": product["sku"],
+                "version": version,
+                "components": [],
+                "refusal": error.message,
+            }
+        return {
+            "sku": product["sku"],
+            "version": version,
+            "components": components,
+            "refusal": None,
+        }
+
+
+def _to_kit(erp, db, key, p):
+    from app.erp_local import catalog_follow
+
+    if set(p) != {"sku", "version", "components"}:
+        raise ERPError("structure_fields", "Informe produto, versão e peças.")
+    product = erp.product(db, p["sku"])
+    sku = product["sku"]
+    from_code = _to_kit_check(erp, db, product)
+    components = p["components"]
+    if not isinstance(components, list) or not components:
+        raise ERPError("structure_items", "O produto composto precisa de pelo menos uma peça.")
+    sent = {item.get("sku") for item in components if isinstance(item, dict)}
+    for part in from_code:
+        if part["sku"] not in sent:
+            raise ERPError("structure_items", TO_KIT_KEEP.format(peca=part["sku"]), 409)
+    result = _structure_replace(
+        erp,
+        db,
+        key,
+        {
+            "sku": sku,
+            "version": p["version"],
+            "components": components,
+            "virtual": True,
+            "reason": TO_KIT_REASON,
+        },
+    )
+    # Uma pessoa escolheu as peças aqui: a leitura do Bling não as troca (como no product.update).
+    catalog_follow.keep(erp, db, sku, "structure")
+    return {**result, "kind": "kit"}
 
 
 def _batch(erp, db, key, p):
@@ -306,10 +510,13 @@ def _rename(erp, db, p):
             "O cadastro ainda segue o Bling: troque o código no Bling e o ERP acompanha.",
             409,
         )
-    old = erp.product(db, text(p["from"], "código atual"))["sku"]
+    current = erp.product(db, text(p["from"], "código atual"))
+    old = current["sku"]
     new = text(p["to"], "código novo")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+\-]{0,99}", new):
         raise ERPError("invalid_sku", "SKU contém caracteres não permitidos.")
+    # M-508: o Simples não fica com "+" no código (o que já tem vira Composto pela ficha antes).
+    require_not_plus_simple(new, current["kind"])
     if new == old:
         raise ERPError("product_rename", "O código novo é igual ao atual.")
     # M-130: repetido também sem olhar maiúsculas nem espaços nas pontas; o próprio produto não
@@ -333,4 +540,6 @@ def apply(erp, db, key, kind, p):
         return _clone(erp, db, key, p)
     if kind == "product.structure.replace":
         return _structure_replace(erp, db, key, p)
+    if kind == "product.to_kit":
+        return _to_kit(erp, db, key, p)
     return _remove(erp, db, key, p, restore=kind == "product.restore")

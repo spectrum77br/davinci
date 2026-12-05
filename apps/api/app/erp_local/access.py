@@ -79,6 +79,9 @@ ADMIN_ROUTES = (
     "/api/erp-local/estoque/copiar",
     "/api/erp-local/estoque/copiar/previa",
 )
+# Commands for administrators only, whatever the profile (M-508, 05/12/2026: Estoque › Produtos 2,
+# the Formato of the product from Simples to Composto in its page).
+ADMIN_COMMANDS = ("product.to_kit",)
 # What each area keeps out of the page data for people without it.
 STATE_AREAS = {
     "finance": "financeiro",
@@ -193,7 +196,9 @@ def require(db, actor, area, *, admin_only=False, role=None, write=False):
 
 
 def check_command(db, actor, kind, role=None):
-    return require(db, actor, area_of(kind), role=role, write=True)
+    return require(
+        db, actor, area_of(kind), admin_only=kind in ADMIN_COMMANDS, role=role, write=True
+    )
 
 
 def blank(value):

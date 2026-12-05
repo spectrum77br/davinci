@@ -761,6 +761,16 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
             erp.product(db, sku)
             return {"sku": sku, "history": history(db, sku)}
 
+    @app.get("/api/erp-local/products/{sku}/formato-composto")
+    def product_to_kit_plan(sku: str):
+        """M-508 (05/12/2026): Produtos 2, ficha do produto, ao escolher Composto no Formato: as
+        peças lidas do código e a versão da estrutura, ou a frase da recusa (saldo, reserva, peça
+        de outro kit, peça que não existe). Só lê; quem grava é o comando product.to_kit, só do
+        administrador (access.ADMIN_COMMANDS)."""
+        from app.erp_local.product_actions import to_kit_plan
+
+        return to_kit_plan(erp, sku)
+
     @app.post("/api/erp-local/products/descricoes-curtas")
     def product_short_descriptions(body: dict | None = Body(None)):
         """Produtos 2 › Excel (M-487): the Descrição curta of the rows, in one read when the

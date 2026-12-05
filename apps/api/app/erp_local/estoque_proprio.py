@@ -581,12 +581,18 @@ def _copy_plan(db, body):
         )
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+\-]{0,99}", chosen["codigo"]):
         raise _refuse("codigo", "O código novo teria letras não aceitas.")
+    from app.erp_local.product_actions import require_not_plus_simple
+
+    # M-508 (05/12/2026): a cópia de um Simples com "+" seria outro Simples com "+": recusada já na
+    # prévia, com a frase do product.create ("Código com + só pode ser Composto.").
+    require_not_plus_simple(chosen["codigo"], product["kind"])
     parts = _copy_parts(db, product, tag, tags)
     for part in parts:
         if not part["existe"]:
             source = _found(db, part["hoje"])
             if not source or source["kind"] != "simple":
                 raise _refuse("peca", f"A peça {part['hoje']} não pode ser copiada.", 409)
+            require_not_plus_simple(part["nova"], source["kind"])
     plan.update(
         {
             "tag": tag,

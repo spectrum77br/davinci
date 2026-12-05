@@ -941,9 +941,10 @@ function porCentroPutComoServidor(data,box,body){
   }
   return null;
 }
-async function menusEditor(product,{rules=regrasUranyx(),status=200,consulta,centros=centrosM73,listas=listasM73,cores=[],condicoes=[],composicoes=[],modelos=[],previa,troca,patch,bulk,renomeia=true,leve=false,others=[]}={}){
+async function menusEditor(product,{rules=regrasUranyx(),status=200,consulta,me,centros=centrosM73,listas=listasM73,cores=[],condicoes=[],composicoes=[],modelos=[],previa,troca,patch,bulk,renomeia=true,leve=false,others=[]}={}){
   const products=[product,...others];
-  const ctx=await setup({products,categories:categoriasM73,...(consulta?{consulta}:{})});
+  // M-508: `me` = quem abre (state.me atrás da porta de acesso: {admin:false} não é administrador).
+  const ctx=await setup({products,categories:categoriasM73,...(consulta?{consulta}:{}),...(me?{me}:{})});
   const w=ctx.dom.window,calls=[];w.HTMLElement.prototype.scrollIntoView=()=>{};
   const data=JSON.parse(JSON.stringify(rules)),plain=w.fetch;
   const reply=(st,body)=>({ok:st<400,status:st,json:async()=>JSON.parse(JSON.stringify(body??null))});
@@ -1491,9 +1492,11 @@ test('M-107: dg115.sp reads the colour dg115.ci saved (the code without the tag)
   assert.equal(off.caixa('cor').disabled,true);assert.equal(off.caixa('cor').textContent,'—');assert.match(off.caixa('cor').title,/Não consegui ler do DaVinci/);
 });
 
-test('M-108: Formato right before Código (SKU) only informs — Simples or Composto checked, boxes disabled, in modo Consulta, outside it and without the DaVinci',async()=>{
+// M-508 (05/12/2026): para o administrador o Formato troca de Simples para Composto (testes M-508 abaixo); aqui,
+// quem não é administrador (state.me) e o modo Consulta sem a troca: só informa, como na M-108.
+test('M-108: Formato right before Código (SKU) only informs — Simples or Composto checked, boxes disabled, in modo Consulta, outside it and without the DaVinci (M-508: for whoever is not admin)',async()=>{
   for(const consulta of [{active:true},undefined]){
-    const s=await menusEditor(dg115(),{rules:regrasDg115(),consulta});
+    const s=await menusEditor(dg115(),{rules:regrasDg115(),consulta,me:consulta?undefined:{actor:'ana@x.com',admin:false}});
     const row=linha1(s.document);
     assert.deepEqual(row.slice(row.indexOf('cor'),row.indexOf('cor')+4),['cor','formato','codigo','situacao']);
     assert.equal(s.cell('formato').querySelector('label.p2-menu-cell').firstChild.textContent,'Formato');
@@ -1503,6 +1506,8 @@ test('M-108: Formato right before Código (SKU) only informs — Simples or Comp
     const menu=await s.abrir('formato');
     assert.deepEqual(s.opcoes('formato'),[['Simples',true],['Composto',false]]);
     for(const i of menu.querySelectorAll('input[type=checkbox]'))assert.equal(i.disabled,true);
+    // M-508: a ajuda curta no alto do menu, para todos.
+    assert.equal(menu.querySelector('.p2-menu-nota').textContent,'Composto: o kit é montado com peças (aba Estrutura); estoque e custo vêm das peças. Código com "+" só pode ser Composto.');
     // Clicar na outra não muda nada e não grava nada.
     const outra=menu.querySelectorAll('[data-p2-menu-opcao]')[1];
     outra.click();outra.closest('label').click();outra.dispatchEvent(new s.w.MouseEvent('click',{bubbles:true,cancelable:true}));await ticks();
@@ -1518,6 +1523,163 @@ test('M-108: Formato right before Código (SKU) only informs — Simples or Comp
   const off=await menusEditor(dg115({kind:'service'}),{status:502});
   assert.equal(off.caixa('formato').textContent,'Simples');assert.equal(off.caixa('formato').disabled,false);
   await off.abrir('formato');assert.deepEqual(off.opcoes('formato'),[['Simples',true],['Composto',false]]);
+});
+
+// M-508 (05/12/2026): Estoque › Produtos 2, ficha do produto: o administrador troca o Formato de Simples para Composto.
+// O caso do pedido (b113.20+a075+bp003+a076, Simples sem peças). O servidor é de mentira (cadastroM362): o GET
+// /formato-composto responde `plano` e o product.to_kit vira kit com as peças mandadas (`converte` troca a resposta).
+const malaM508=(extra={})=>fullProduct({sku:'b113.20+a075+bp003+a076',name:'Mala Sinal P8 tamanho 20 + Acessórios',cost_price:'0.0000',price_table:null,category:{version:1,id:'c4',path:[{name:'Mala Kit'}]},...extra});
+const pecasM508=()=>[pecaM111('b113.20','Mala Sinal P8 tamanho 20',150,'120.0000'),pecaM111('a075','Cadeado',300,'5.0000'),pecaM111('bp003','Capa',200,'8.0000'),pecaM111('a076','Etiqueta',400,'1.0000')];
+const planoM508=sku=>({status:200,body:{sku,version:0,components:sku.split('+').map(s=>({sku:s,quantity:'1'})),refusal:null}});
+const AJUDA_M508='Composto: o kit é montado com peças (aba Estrutura); estoque e custo vêm das peças. Código com "+" só pode ser Composto.';
+async function formatoM508(product,{plano=planoM508(product.sku),converte,me={actor:'dono@x.com',admin:true},others=pecasM508(),...opcoes}={}){
+  const e=await cadastroM362(product,{rules:regrasDg115({sku:product.sku,sku_base:product.sku}),others,me,...opcoes});
+  const d=e.document,plain=e.w.fetch,lidas=[];
+  e.w.fetch=async(url,options={})=>{
+    if(String(url).endsWith('/formato-composto')){lidas.push(String(url));return e.json(plano.status||200,plano.body);}
+    return plain(url,options);
+  };
+  e.banco.responde=body=>{
+    if(body.kind!=='product.to_kit')return null;
+    const r=converte?.(body);if(r)return e.json(r.status,r.body);
+    const parts=body.payload.components;
+    e.banco.p={...e.banco.p,kind:'kit',components:parts,structure:{version:1,mode:'virtual',components:parts,expanded:parts,history:[]}};
+    return e.json(200,{sku:body.payload.sku,kind:'kit',replayed:false});
+  };
+  return {...e,lidas,
+    aba:()=>d.querySelector('[data-product-edit-tab=structure]'),
+    linhas:()=>[...d.querySelectorAll('#product-edit-form [data-p2-estrutura-linha]')].map(r=>[r.querySelector('[name=sku]').value,r.querySelector('[name=quantity]').value]),
+    enviados:()=>e.banco.enviados.map(b=>b.kind),
+  };
+}
+
+test('M-508 (a): the admin turns the Simples b113.20+a075+bp003+a076 into Composto — the Estrutura tab comes with the parts of the code, Qtde 1, editable, and Fechar sends product.to_kit with them',async()=>{
+  const e=await formatoM508(malaM508()),d=e.document;
+  assert.equal(e.caixa('formato').textContent,'Simples');assert.equal(e.aba(),null,'Simples: sem a aba Estrutura');
+  const menu=await e.abrir('formato');
+  assert.deepEqual(e.opcoes('formato'),[['Simples',true],['Composto',false]]);
+  const [simples,composto]=menu.querySelectorAll('input[type=checkbox]');
+  assert.equal(simples.disabled,true);assert.equal(composto.disabled,false);
+  assert.equal(menu.querySelector('.p2-menu-nota').textContent,AJUDA_M508);
+  assert.equal(e.lidas.length,0,'abrir o menu não lê nada');
+  await e.marcar('formato','Composto');
+  assert.deepEqual(e.lidas,['/api/erp-local/products/b113.20%2Ba075%2Bbp003%2Ba076/formato-composto']);
+  assert.equal(e.caixa('formato').textContent,'Composto');
+  assert.equal(d.querySelector('[data-p2-menu-box]'),null,'o menu fecha');
+  assert.equal(e.aba().getAttribute('aria-selected'),'true','a aba Estrutura aparece, aberta');
+  assert.deepEqual(e.linhas(),[['b113.20','1,00'],['a075','1,00'],['bp003','1,00'],['a076','1,00']]);
+  const sec=d.querySelector('[data-product-section=structure]');
+  assert.equal(sec.querySelector('[data-campo=tipo_estoque] [data-p2-menu]').textContent,'Virtual');
+  assert.equal(sec.querySelector('[data-p2-estrutura-add]').disabled,false);
+  for(const b of sec.querySelectorAll('[data-p2-estrutura-del]'))assert.equal(b.disabled,false);
+  // O estoque do kit na tela: o menor das peças (a mala, 150).
+  assert.equal(sec.querySelector('[data-p2-estrutura-kit-estoque]').textContent,'150,00');
+  assert.equal(e.banco.enviados.length,0,'nada gravado ao escolher');assert.equal(e.mudou(),true);
+  // O menu de novo: Composto marcado; só o Simples (desfazer) ligado.
+  await e.abrir('formato');assert.deepEqual(e.opcoes('formato'),[['Simples',false],['Composto',true]]);
+  const [s2,c2]=e.cell('formato').querySelectorAll('input[type=checkbox]');assert.equal(s2.disabled,false);assert.equal(c2.disabled,true);
+  e.caixa('formato').click();await ticks();
+  await e.fechar();
+  assert.deepEqual(e.enviados(),['product.to_kit']);
+  assert.deepEqual(e.banco.enviados[0].payload,{sku:'b113.20+a075+bp003+a076',version:0,components:[{sku:'b113.20',quantity:'1'},{sku:'a075',quantity:'1'},{sku:'bp003',quantity:'1'},{sku:'a076',quantity:'1'}]});
+  assert.equal(d.getElementById('p2-estrutura-motivo'),null,'sem a janela do motivo: o servidor grava "Troca de Formato pela ficha"');
+  assert.equal(e.aviso(),'Alterações salvas.');assert.equal(e.aberto(),false);
+  // Aberto de novo, é Composto: a aba Estrutura com as 4 peças e o Simples desativado.
+  d.querySelector('[data-edit-product="b113.20+a075+bp003+a076"]').click();await ticks();
+  assert.equal(e.caixa('formato').textContent,'Composto');assert.ok(e.aba());
+  await e.abrir('formato');assert.deepEqual(e.opcoes('formato'),[['Simples',false],['Composto',true]]);
+  for(const i of e.cell('formato').querySelectorAll('input[type=checkbox]'))assert.equal(i.disabled,true);
+});
+
+test('M-508 (h): "x1+x1+x2" comes as x1 Qtde 2 and x2 Qtde 1; parts are edited like in any kit, a part of the code cannot leave, and what else changed goes after in product.update without parts',async()=>{
+  const plano={status:200,body:{sku:'x1+x1+x2',version:0,components:[{sku:'x1',quantity:'2'},{sku:'x2',quantity:'1'}],refusal:null}};
+  const others=[pecaM111('x1','Peça x1',9,'2.0000'),pecaM111('x2','Peça x2',4,'3.0000'),pecaM111('x3','Peça x3',7,'1.0000')];
+  const e=await formatoM508(fullProduct({sku:'x1+x1+x2',name:'Kit x',price_table:null}),{plano,others}),d=e.document;
+  await e.abrir('formato');await e.marcar('formato','Composto');
+  assert.deepEqual(e.linhas(),[['x1','2,00'],['x2','1,00']]);
+  assert.equal(d.querySelector('[data-p2-estrutura-kit-estoque]').textContent,'4,00');
+  // Tirar o x2 (parte do código): o Fechar não manda nada e diz qual peça precisa ficar; a troca continua escolhida.
+  d.querySelectorAll('[data-p2-estrutura-del]')[1].click();
+  await e.fechar();
+  assert.equal(e.banco.enviados.length,0);
+  assert.equal(e.aviso(),'A peça x2 do código precisa ficar na Estrutura. Nada foi salvo.');
+  assert.equal(e.caixa('formato').textContent,'Composto');assert.equal(e.aberto(),true);
+  // O x2 de volta e mais uma peça (x3), pelo "+ Adicionar outro item"; o nome também muda.
+  for(const sku of ['x2','x3']){
+    d.querySelector('[data-p2-estrutura-add]').click();
+    const sel=[...d.querySelectorAll('#product-edit-form select[name=sku]')].at(-1);sel.value=sku;sel.dispatchEvent(new e.w.Event('change',{bubbles:true}));
+  }
+  e.digita('name','Kit x novo');
+  await e.fechar();
+  assert.deepEqual(e.enviados(),['product.to_kit','product.update']);
+  assert.deepEqual(e.banco.enviados[0].payload.components,[{sku:'x1',quantity:'2'},{sku:'x2',quantity:'1'},{sku:'x3',quantity:'1'}]);
+  const update=e.banco.enviados[1].payload;
+  assert.equal(update.data.name,'Kit x novo');assert.equal('structure' in update,false);assert.deepEqual(update.todas_as_tags,['name']);
+  assert.equal(e.aviso(),'Alterações salvas.');
+});
+
+test('M-508 (b)(c)(d): with stock, reservation, as a part of another kit or with a part that does not exist, the server sentence shows as soon as Composto is chosen and nothing changes',async()=>{
+  for(const frase of [
+    'Para virar Composto, o estoque deste produto precisa estar zerado (5 em .cd). Lance a Saída antes; se forem kits montados, dê Entrada nas peças.',
+    'Este produto tem 2 reservado em pedido (.cd). Para virar Composto, a reserva precisa estar zerada.',
+    'Este produto é peça do kit k9+b113.20+a075+bp003+a076 e não pode virar Composto.',
+    'A peça zz não existe no cadastro.',
+  ]){
+    const e=await formatoM508(malaM508(),{plano:{status:200,body:{sku:'b113.20+a075+bp003+a076',version:0,components:[],refusal:frase}}});
+    await e.abrir('formato');await e.marcar('formato','Composto');
+    assert.equal(e.notice(),frase);assert.ok(e.document.getElementById('notice').classList.contains('error'));
+    assert.equal(e.caixa('formato').textContent,'Simples');assert.equal(e.aba(),null);assert.equal(e.mudou(),false);
+    await e.fechar();assert.equal(e.banco.enviados.length,0);assert.equal(e.aberto(),false);
+  }
+});
+
+test('M-508: refused at Fechar (the server checks again), the sentence shows and the Formato goes back to Simples without the Estrutura tab; what else changed stays to be saved',async()=>{
+  const frase='Este produto tem 1 reservado em pedido (.cd). Para virar Composto, a reserva precisa estar zerada.';
+  const e=await formatoM508(malaM508(),{converte:()=>({status:409,body:{code:'product_has_reserved',message:frase}})});
+  await e.abrir('formato');await e.marcar('formato','Composto');
+  e.digita('name','Mala Sinal P8 nova');
+  await e.fechar();
+  assert.deepEqual(e.enviados(),['product.to_kit']);
+  assert.equal(e.aviso(),frase);
+  assert.equal(e.aberto(),true);assert.equal(e.caixa('formato').textContent,'Simples');assert.equal(e.aba(),null);
+  assert.equal(e.campo('name').value,'Mala Sinal P8 nova');assert.equal(e.mudou(),true);
+  // O próximo Fechar salva só o nome, pelo salvar comum (sem peças).
+  await e.fechar();
+  assert.deepEqual(e.enviados(),['product.to_kit','product.update']);
+  assert.equal('structure' in e.banco.enviados[1].payload,false);
+  // Quem não é administrador e chega a mandar (o servidor recusa): "Só o administrador altera.".
+  const n=await formatoM508(malaM508(),{converte:()=>({status:403,body:{code:'access_denied',message:'Seu perfil não permite esta operação.'}})});
+  await n.abrir('formato');await n.marcar('formato','Composto');await n.fechar();
+  assert.equal(n.aviso(),'Só o administrador altera.');assert.equal(n.caixa('formato').textContent,'Simples');
+});
+
+test('M-508 (e)(f): Simples again undoes the choice; leaving with "Não salvar" changes nothing; whoever is not admin only sees; a Composto keeps Simples disabled',async()=>{
+  const e=await formatoM508(malaM508()),d=e.document;
+  await e.abrir('formato');await e.marcar('formato','Composto');assert.ok(e.aba());
+  await e.abrir('formato');await e.marcar('formato','Simples');
+  assert.equal(e.caixa('formato').textContent,'Simples');assert.equal(e.aba(),null);assert.equal(e.mudou(),false);
+  // De novo, e sai por outra tela do ERP: "Salvar as alterações?" → Não salvar.
+  await e.abrir('formato');await e.marcar('formato','Composto');
+  d.querySelector('nav [data-page=overview]').click();await ticks();
+  assert.ok(e.janela());await e.responder('nao');
+  assert.equal(e.banco.enviados.length,0);assert.equal(e.w.__erp('p2Formato'),null);
+  // Não administrador (state.me): o Formato só mostra; clicar em Composto não lê nem muda nada.
+  const v=await formatoM508(malaM508(),{me:{actor:'ana@x.com',admin:false}});
+  const menu=await v.abrir('formato');
+  for(const i of menu.querySelectorAll('input[type=checkbox]'))assert.equal(i.disabled,true);
+  menu.querySelectorAll('[data-p2-menu-opcao]')[1].dispatchEvent(new v.w.MouseEvent('click',{bubbles:true,cancelable:true}));await ticks();
+  assert.equal(v.lidas.length,0);assert.equal(v.aba(),null);assert.equal(v.caixa('formato').textContent,'Simples');
+  // Modo Consulta sem a troca liberada: também só mostra.
+  const c=await formatoM508(malaM508(),{consulta:{active:true,commands:['product.update']}});
+  await c.abrir('formato');for(const i of c.cell('formato').querySelectorAll('input[type=checkbox]'))assert.equal(i.disabled,true);
+  const ok=await formatoM508(malaM508(),{consulta:{active:true,commands:['product.update','product.to_kit']}});
+  await ok.abrir('formato');assert.equal(ok.cell('formato').querySelectorAll('input[type=checkbox]')[1].disabled,false);
+  // Composto: o Simples desativado, também para o administrador.
+  const k=await formatoM508(kit054(),{others:pecas054()});
+  await k.abrir('formato');assert.deepEqual(k.opcoes('formato'),[['Simples',false],['Composto',true]]);
+  for(const i of k.cell('formato').querySelectorAll('input[type=checkbox]'))assert.equal(i.disabled,true);
+  // Nenhum texto da ficha cita o Bling.
+  await ok.marcar('formato','Composto');assert.doesNotMatch(ok.document.querySelector('#product-edit-form').textContent,/Bling/);
 });
 
 test('M-109: Custo (R$) right after the Condição (M-122) shows cost_price with comma and two places, only read in modo Consulta; the Estoque tab is gone and its fields are never sent',async()=>{

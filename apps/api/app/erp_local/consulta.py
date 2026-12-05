@@ -79,6 +79,8 @@ PRODUCT_COMMANDS = (
     "product.clone",
     "product.batch",
     "product.price_adjust",
+    # M-508 (05/12/2026): o Formato de Simples para Composto, pela ficha (só o administrador).
+    "product.to_kit",
     "category.save",
     "category.assign",
     "price_list.save",
