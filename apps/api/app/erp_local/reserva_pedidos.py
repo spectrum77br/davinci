@@ -3120,10 +3120,11 @@ def gravacao_atual(db) -> dict | None:
 def plano_desfazer(db, gravacao) -> list[dict]:
     """O que o desfazer faria, código a código (pelo código ATUAL: os movimentos seguem a troca de
     código): {codigo, atual, da_gravacao, volta, negativo, pula}. `pula` diz o código que o
-    desfazer não toca, sem parar nos outros: 'nada' (a gravação somou 0 nele: a reserva entrou e
-    saiu, nada a voltar) e 'nao_simples' (virou Composto ou serviço, ou não existe mais: a reserva
-    não volta nele; o que a gravação lançou fica listado para conferir à mão). Sem `pula` (None),
-    volta pelo stock.reserva.desfazer."""
+    desfazer não toca, sem parar nos outros: 'nada' (a gravação somou 0 nele, seja a reserva que
+    entrou e saiu, seja o parado tirado que se anula com as reservas lançadas: nada a voltar) e
+    'nao_simples' (virou Composto ou serviço, ou não existe mais: a reserva não volta nele; o que
+    a gravação lançou fica listado para conferir à mão). Sem `pula` (None), volta pelo
+    stock.reserva.desfazer."""
     a, b = _prefixos(gravacao)
     codigos = [
         r[0]

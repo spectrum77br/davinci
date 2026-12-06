@@ -971,8 +971,7 @@ def desfazer(args, out, quem) -> int:
     for x in plano:
         if x.get("pula") == "nada":
             print(
-                f"   {x['codigo']}: a gravação somou 0 (a reserva entrou e saiu): fica "
-                f"{x['atual']}",
+                f"   {x['codigo']}: a gravação somou 0 nele: nada a voltar, fica {x['atual']}",
                 file=out,
             )
         elif x.get("pula") == "nao_simples":

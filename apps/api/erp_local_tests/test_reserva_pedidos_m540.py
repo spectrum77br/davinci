@@ -531,8 +531,9 @@ def test_desfazer_depois_de_dias_de_motor_e_tag_trocada(erp, monkeypatch):
     )
     code, texto = rodar(erp, None, "--desfazer", "--gravar")
     assert code == 0, texto
-    # O c2 entrou e saiu (soma 0): fica como está, sem comando (revisão de 06/12).
-    assert "c2: a gravação somou 0 (a reserva entrou e saiu): fica 0" in texto
+    # O c2 entrou e saiu (soma 0): fica como está, sem comando (revisão de 06/12). O texto é neutro:
+    # a soma 0 também vem do parado tirado que se anula com a reserva lançada.
+    assert "c2: a gravação somou 0 nele: nada a voltar, fica 0" in texto
     assert "DESFEITO: 1 código;" in texto
     # O código novo volta ao Reservado de antes (2); o que outros gravaram fica (a Saída).
     assert saldo(erp, "c1.us") == (4, 2) and saldo(erp, "c2") == (6, 0)
