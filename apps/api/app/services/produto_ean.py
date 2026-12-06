@@ -50,6 +50,10 @@ AVISO_MAX = 3
 # M-529: o nome da carga do EAN da linha em `produto_regras_cargas` (o roteiro
 # scripts/produto_ean_carga_m529.py grava o mesmo; erp_local/reference.sql também o lê).
 CARGA_EAN_M529 = "ean_m529"
+# M-529: com a marca gravada, o PATCH da linha de Vendas (PATCH /api/pricing/products/{id}) recusa
+# mudar o EAN da linha (409, com esta frase); o mesmo valor passa. Sem a marca, como antes.
+CODE_EAN_DO_PRODUTO = "ean_do_produto"
+MSG_EAN_DO_PRODUTO = "O EAN agora é do produto (Estoque › Produtos)."
 
 _TIRAR = re.compile(r"[\s-]+")
 _DIGITOS = re.compile(r"[0-9]+")

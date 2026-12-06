@@ -86,7 +86,7 @@ from app.schemas.pricing import (
 )
 from app.schemas.products import JobCreatedOut
 from app.security.cipher import decrypt, encrypt
-from app.services import bancos, garantia_prazo, store_info_flex
+from app.services import bancos, garantia_prazo, produto_ean, store_info_flex
 from app.services import centros_custo as centros_svc
 from app.services.certificacao_produto import (
     MODELO_SO_LEITURA,
@@ -1486,6 +1486,22 @@ async def patch_product(
                 "message": linhas_acerto.MSG_SEM_CRIACAO,
             },
         )
+    # M-529 (06/12/2026), item 4, no mesmo molde: com a carga do EAN gravada (a marca `ean_m529`,
+    # scripts/produto_ean_carga_m529.py), o EAN é do produto (digitado em Estoque › Produtos) e o
+    # da linha deixa de valer — mudar o da linha aqui é recusado, antes de gravar qualquer coisa
+    # (nem o outro campo do mesmo PATCH entra). O mesmo valor passa e a linha fica como está (só
+    # espaços em volta, ou vazio no lugar de null, não é outro valor). Sem a marca, como antes. A
+    # marca só é lida quando o PATCH manda um EAN diferente do gravado.
+    if "ean" in data and data["ean"] != row.ean and await produto_ean.carga_gravada(session):
+        if (data["ean"] or "").strip() != (row.ean or "").strip():
+            raise HTTPException(
+                409,
+                detail={
+                    "code": produto_ean.CODE_EAN_DO_PRODUTO,
+                    "message": produto_ean.MSG_EAN_DO_PRODUTO,
+                },
+            )
+        data.pop("ean")
     if data.get("segment_id") is not None:
         # M-153, etapa 1: a raiz de centro de custo novo e os filhos dela não vão para a linha
         # (por qualquer caminho: segment_id explícito ou departamento + product_type).

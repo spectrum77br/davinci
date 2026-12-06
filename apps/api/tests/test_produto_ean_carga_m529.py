@@ -610,3 +610,70 @@ async def test_etapa_2_antes_e_depois_da_marca(client, auth_as, cena, db):
         "repetido_do_produto": ["zz9"],
         "erp": {"C17 laranja": None, "A17": None, "Velha": None},
     }
+
+
+async def _linha(db: AsyncSession, pid) -> tuple[str | None, str | None]:
+    await db.commit()
+    row = (
+        await db.execute(
+            select(PricingProduct.ean, PricingProduct.description).where(PricingProduct.id == pid)
+        )
+    ).one()
+    return row.ean, row.description
+
+
+async def test_patch_da_linha_recusa_mudar_o_ean_depois_da_marca(client, auth_as, cena, db):
+    """Fechamento da M-529: com a marca `ean_m529`, o PATCH da linha de Vendas recusa MUDAR o EAN
+    da linha (409, frase curta, nada gravado — nem o outro campo do mesmo PATCH); o mesmo valor
+    passa (vazio = null). Antes da marca, como hoje."""
+    auth_as(cena.admin)
+    c17, sem = cena.linha["C17 laranja"], cena.linha["Sem EAN"]
+    url = "/api/pricing/products/{}".format
+    # Antes da marca: muda, apaga e volta, como hoje.
+    r = await client.patch(url(c17), json={"ean": E[3]})
+    assert r.status_code == 200, r.text
+    assert r.json()["ean"] == E[3]
+    assert await _linha(db, c17) == (E[3], None)
+    r = await client.patch(url(c17), json={"ean": None})
+    assert r.status_code == 200, r.text
+    assert await _linha(db, c17) == (None, None)
+    r = await client.patch(url(c17), json={"ean": E[107]})
+    assert r.status_code == 200, r.text
+    assert await _linha(db, c17) == (E[107], None)
+
+    db.add(ProdutoRegraCarga(nome=pe.CARGA_EAN_M529, copia=f"{COPIA_DO_DIA}_t"))
+    await db.commit()
+    recusa = {
+        "code": "ean_do_produto",
+        "message": "O EAN agora é do produto (Estoque › Produtos).",
+    }
+    # Com a marca: outro EAN, apagar e pôr EAN na linha que não tinha são recusados; nada gravado,
+    # nem a descrição que foi junto.
+    for pid, corpo in (
+        (c17, {"ean": E[3], "description": "nova"}),
+        (c17, {"ean": None}),
+        (c17, {"ean": "   "}),
+        (sem, {"ean": E[3]}),
+    ):
+        r = await client.patch(url(pid), json=corpo)
+        assert r.status_code == 409, (corpo, r.text)
+        assert r.json()["detail"] == recusa
+    assert await _linha(db, c17) == (E[107], None)
+    assert await _linha(db, sem) == (None, None)
+    # O mesmo valor passa (com o outro campo), e o PATCH sem EAN segue livre.
+    r = await client.patch(url(c17), json={"ean": E[107], "description": "nova"})
+    assert r.status_code == 200, r.text
+    assert await _linha(db, c17) == (E[107], "nova")
+    # Só espaços em volta, ou vazio no lugar de null: o mesmo valor, e a linha fica como está.
+    r = await client.patch(url(c17), json={"ean": f" {E[107]} "})
+    assert r.status_code == 200, r.text
+    r = await client.patch(url(sem), json={"ean": ""})
+    assert r.status_code == 200, r.text
+    assert await _linha(db, c17) == (E[107], "nova")
+    assert await _linha(db, sem) == (None, None)
+    r = await client.patch(url(sem), json={"ean": None, "description": "sem ean"})
+    assert r.status_code == 200, r.text
+    assert await _linha(db, sem) == (None, "sem ean")
+    r = await client.patch(url(c17), json={"description": "outra"})
+    assert r.status_code == 200, r.text
+    assert await _linha(db, c17) == (E[107], "outra")
