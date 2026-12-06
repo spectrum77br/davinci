@@ -166,5 +166,13 @@ const arquivo = (nome) => new File([new Uint8Array([1, 2, 3])], nome)
   const htmlEmb = await l.html()
   assert.match(htmlEmb, /vão para <span[^>]*>\/Celular\/A17\/Embalagens</)
   assert.doesNotMatch(htmlEmb, /Nenhuma embalagem|Arraste as fotos da caixa/)
+  // M-529 (06/12/2026): "MEGA não conectado" manda ao selo no menu Configuração de Estoque › Produtos
+  // (a sub-aba Produtos da tela Vendas, com o selo no topo, sai; o cadastro do Produtos 2 nunca teve
+  // selo no topo) e continua avisando quem abriu a janela (mega-desconectado).
+  const antes = l.emitidos.length
+  const desconectado = l.estado.mensagemErro({ statusCode: 502, data: { detail: { code: 'mega_sidecar', message: 'not logged in' } } })
+  assert.equal(desconectado, 'Conta MEGA não conectada — conecte em Estoque › Produtos, menu Configuração › "MEGA desconectado — Conectar"')
+  assert.doesNotMatch(desconectado, /topo|Bling/)
+  assert.deepEqual(l.emitidos.slice(antes), [['mega-desconectado']])
   console.log('ok midias-produto-quadro')
 })().catch((e) => { console.error(e); process.exit(1) })

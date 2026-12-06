@@ -214,7 +214,10 @@ function mensagemErro(e: any): string {
     const msg = code === 'mega_sidecar' && d?.message ? String(d.message) : ''
     if (/not logged/i.test(msg)) {
       emit('mega-desconectado')
-      return 'Conta MEGA não conectada — clique em "MEGA desconectado — Conectar" no topo da página'
+      // M-529 (06/12/2026): o selo do MEGA saiu do topo da sub-aba Produtos da tela Vendas (que
+      // sai) e mora no menu Configuração de Estoque › Produtos (Produtos 2). A janela abre também
+      // pelo cadastro do Produtos 2, que nunca teve o selo no topo.
+      return 'Conta MEGA não conectada — conecte em Estoque › Produtos, menu Configuração › "MEGA desconectado — Conectar"'
     }
     // 503 = o serviço do MEGA não respondeu; sem mensagem, nem dá pra dizer mais.
     if (st === 503 || !msg) return 'MEGA fora do ar — tente de novo em instantes'
