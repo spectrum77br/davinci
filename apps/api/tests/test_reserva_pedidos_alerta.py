@@ -261,6 +261,29 @@ async def test_erp_sem_resposta_ou_sem_a_rota_com_a_ultima_chave_ligada_avisa(
     assert redis.get_(svc.CHAVE_REDIS) == "ligada"
 
 
+@pytest.mark.asyncio
+async def test_a_chave_lida_a_cada_10_min_pega_a_volta_da_imagem_no_dia_do_gravar(
+    db, erp, redis, monkeypatch
+):
+    """Revisão (06/12): às 08:15 a chave estava desligada; o --gravar liga às 14:00 e a imagem do
+    ERP volta para uma de antes da M-540 antes das 08:15 seguintes. O cron de 10 min viu a chave
+    ligada no meio: no dia seguinte o aviso diz "não saiu"."""
+    assert (await svc.alerta_diario(AS_0815))["resultado"] == "desligada"
+    assert redis.get_(svc.CHAVE_REDIS) == "desligada"
+    _ligar(erp)  # o --gravar
+    assert await svc.lembrar_chave() == "ligada"
+    assert redis.get_(svc.CHAVE_REDIS) == "ligada"
+    # A imagem volta (a rota some) e o ERP cai: nada é guardado; a última vista continua.
+    for transporte in (_sem_a_rota, _fora):
+        monkeypatch.setattr(svc, "_TRANSPORTE_ERP", httpx.MockTransport(transporte))
+        assert await svc.lembrar_chave() is None
+        assert redis.get_(svc.CHAVE_REDIS) == "ligada"
+    monkeypatch.setattr(svc, "_TRANSPORTE_ERP", httpx.MockTransport(_sem_a_rota))
+    resultado = await svc.alerta_diario(datetime(2026, 12, 8, 11, 15, tzinfo=UTC))
+    assert resultado["resultado"] == "nao_saiu" and resultado["chave"] == "ligada"
+    assert len(await _alertas(db, "m540_reserva_falta:2026-12-08")) == 1
+
+
 @pytest.mark.parametrize("ultima", [None, "desligada"])
 @pytest.mark.asyncio
 async def test_erp_sem_resposta_com_a_chave_desligada_so_registra(db, redis, monkeypatch, ultima):
@@ -282,6 +305,14 @@ def test_agendado_as_08_15_de_brasilia():
     assert (cron.hour, cron.minute, cron.run_at_startup) == (11, 15, False)
 
 
+def test_a_chave_e_lida_a_cada_10_minutos():
+    from app.worker import WorkerSettings
+
+    crons = {c.name: c for c in WorkerSettings.cron_jobs}
+    cron = crons["cron:reserva_pedidos_chave_tick"]
+    assert (cron.minute, cron.run_at_startup) == ({0, 10, 20, 30, 40, 50}, False)
+
+
 @pytest.mark.asyncio
 async def test_o_tick_do_worker_nunca_levanta(db, redis, monkeypatch):
     from app import worker
@@ -290,4 +321,6 @@ async def test_o_tick_do_worker_nunca_levanta(db, redis, monkeypatch):
         raise RuntimeError("caiu")
 
     monkeypatch.setattr(svc, "alerta_diario", _caiu)
+    monkeypatch.setattr(svc, "lembrar_chave", _caiu)
     await worker.reserva_pedidos_alerta_tick({})
+    await worker.reserva_pedidos_chave_tick({})

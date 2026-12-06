@@ -5633,6 +5633,18 @@ async def reserva_pedidos_alerta_tick(ctx: dict) -> None:
     logger.info("reserva_pedidos_alerta_done", **resultado)
 
 
+async def reserva_pedidos_chave_tick(ctx: dict) -> None:
+    """M-540: a cada 10 min, guarda a chave da reserva pelos pedidos vista no ERP (a última vista
+    é a que faz o aviso das 08:15 dizer "não saiu" se a imagem do ERP voltar para uma de antes da
+    M-540; lida só às 08:15, a volta no dia do --gravar passava calada). Só um GET leve."""
+    from app.services import reserva_pedidos_alerta
+
+    try:
+        await reserva_pedidos_alerta.lembrar_chave()
+    except Exception:  # noqa: BLE001 — nunca derruba o worker
+        logger.exception("reserva_pedidos_chave_failed")
+
+
 # A varredura das 10h espera a massa em andamento (ver varredura_vinculos).
 # Módulo-level para os testes encurtarem; o cron tem 3 h de teto.
 _VARREDURA_ESPERA_MAX_S = 3600.0
@@ -6703,6 +6715,8 @@ class WorkerSettings:
         cron(faturas_vencimento_scan, hour=11, minute=5, run_at_startup=False),  # 08:05 BRT
         # M-540: o resumo do dia da reserva pelos pedidos (o ERP o monta às 07:50 BRT).
         cron(reserva_pedidos_alerta_tick, hour=11, minute=15, run_at_startup=False),  # 08:15 BRT
+        # M-540: a última chave vista da reserva pelos pedidos (o "não saiu" das 08:15 usa ela).
+        cron(reserva_pedidos_chave_tick, minute=_TEN_MIN, run_at_startup=False),
         # SSH parity: 30-min safety timeout for stuck sync advisory locks.
         # Runs every 5 minutes so the worst-case stuck duration is 35min.
         cron(sync_lock_safety_release, minute=_FIVE_MIN, run_at_startup=False),

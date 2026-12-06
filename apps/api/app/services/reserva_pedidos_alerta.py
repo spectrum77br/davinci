@@ -17,7 +17,9 @@ Quando avisa (D11 do desenho):
     "não saiu" quando a última chave vista era ligada ou pausada; senão só o log.
 
 A última chave vista fica no Redis (`m540:reserva:ultima_chave`, sem prazo): é ela que pega a volta
-da imagem do ERP com a chave ligada (item 11 do desenho). Uma resposta sem chave não a apaga.
+da imagem do ERP com a chave ligada (item 11 do desenho). Uma resposta sem chave não a apaga. Ela é
+lida também a cada 10 min (`lembrar_chave`, cron leve do worker), e não só às 08:15: assim a volta
+da imagem no mesmo dia do --gravar (antes do primeiro aviso com a chave ligada) também avisa.
 Nada aqui escreve no ERP nem no Bling.
 """
 
@@ -108,6 +110,20 @@ async def _guardar_chave(chave: str) -> None:
         await redis.set(CHAVE_REDIS, chave)
     except RedisError as exc:
         logger.warning("reserva_pedidos_alerta_sem_redis", error=str(exc))
+
+
+async def lembrar_chave() -> str | None:
+    """A chave de agora no ERP, guardada como a última vista (cron a cada 10 min). Sem resposta,
+    sem a rota (imagem de antes da M-540) ou resposta torta: não guarda nada, e a última vista
+    continua. Nunca levanta."""
+    try:
+        async with _erp() as erp:
+            chave = await chave_no_erp(erp)
+    except httpx.HTTPError:
+        return None
+    if chave:
+        await _guardar_chave(chave)
+    return chave
 
 
 def _dia_curto(dia: str) -> str:
