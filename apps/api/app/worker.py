@@ -5619,6 +5619,20 @@ async def faturas_vencimento_scan(ctx: dict) -> None:
         )
 
 
+async def reserva_pedidos_alerta_tick(ctx: dict) -> None:
+    """M-540 (06/12/2026): 08:15 BRT, o resumo do dia da reserva pelos pedidos (o Reservado do
+    ERP calculado pelos pedidos) no sino dos administradores. O ERP monta o resumo às 07:50; aqui
+    só se lê pela rede interna (services/reserva_pedidos_alerta). Com a chave desligada, nada."""
+    from app.services import reserva_pedidos_alerta
+
+    try:
+        resultado = await reserva_pedidos_alerta.alerta_diario()
+    except Exception:  # noqa: BLE001 — o aviso nunca derruba o worker
+        logger.exception("reserva_pedidos_alerta_failed")
+        return
+    logger.info("reserva_pedidos_alerta_done", **resultado)
+
+
 # A varredura das 10h espera a massa em andamento (ver varredura_vinculos).
 # Módulo-level para os testes encurtarem; o cron tem 3 h de teto.
 _VARREDURA_ESPERA_MAX_S = 3600.0
@@ -6238,6 +6252,8 @@ class WorkerSettings:
         chamado_devolucao_disparar,
         devolucao_mensagem_comprador_enviar,
         bling_situacoes_sync,
+        # M-540: o aviso das 08:15 da reserva pelos pedidos (também à mão, pela fila).
+        reserva_pedidos_alerta_tick,
         # O "Sincronizar Todos" completo (include_all_stock, ~30k links) leva
         # ~25-30 min só de chamadas externas — o job_timeout global de 1800s
         # matava a barra a ~98% (TimeoutError em 2/jul, job 7c1b0d83). 3h de
@@ -6685,6 +6701,8 @@ class WorkerSettings:
         cron(webhook_signature_alert_scan, minute={5, 35}, run_at_startup=False),
         cron(low_stock_polling, minute=_TWO_MIN, run_at_startup=False),
         cron(faturas_vencimento_scan, hour=11, minute=5, run_at_startup=False),  # 08:05 BRT
+        # M-540: o resumo do dia da reserva pelos pedidos (o ERP o monta às 07:50 BRT).
+        cron(reserva_pedidos_alerta_tick, hour=11, minute=15, run_at_startup=False),  # 08:15 BRT
         # SSH parity: 30-min safety timeout for stuck sync advisory locks.
         # Runs every 5 minutes so the worst-case stuck duration is 35min.
         cron(sync_lock_safety_release, minute=_FIVE_MIN, run_at_startup=False),

@@ -7,6 +7,13 @@ próprio código) não entra de novo, e a que ele nunca recebeu não sai.
 
 O que falta fazer fica guardado no Redis até terminar: tenta na hora e, com o ERP ou o Bling fora do
 ar, o worker completa (a cada 2 min). Nada aqui derruba a volta ao estoque no Bling.
+
+M-540 (06/12/2026, D22 do desenho): com a reserva pelos pedidos ligada (ou pausada) no ERP, um z
+vendido e ainda em Em aberto ou Em digitação fica reservado lá, e a saída (o estorno da entrada) é
+recusada por saldo (409 "saldo"). Ela espera: a pendência fica, marcada com `esperando_reserva`
+(desde quando), e é tentada de novo a cada 1 h até a reserva sair; a quantidade é recalculada a cada
+tentativa, então repetir é seguro. O aviso das 08:15 conta essas pendências. Com a chave desligada
+(ou um ERP sem a M-540), o 409 "saldo" é descartado como antes; "idempotency_conflict" sempre.
 """
 
 from __future__ import annotations
@@ -32,8 +39,14 @@ _Z_DA_DEVOLUCAO = re.compile(r"z\d{4,}(\.\w+)?", re.IGNORECASE)
 # {"z2837:entrada:<número único>": {"quantidade", "observacao", "custo", "a_partir_de"}}
 PENDENTES_KEY = "devolucao:erp_pendente"
 _NOME_MAX = 120  # limite do ERP
+# M-540: a saída recusada pela reserva pelos pedidos tenta de novo depois de 1 h.
+ESPERA_RESERVA = 3600
 # Os testes ligam aqui o próprio app do ERP; em produção, a rede.
 _TRANSPORTE_ERP: httpx.AsyncBaseTransport | None = None
+
+
+class EsperandoReservaError(Exception):
+    """M-540: o ERP recusou a saída por saldo com a reserva pelos pedidos ligada: espera."""
 
 
 def _erp() -> httpx.AsyncClient:
@@ -144,10 +157,21 @@ async def _fazer(campo: str, op: dict[str, Any]) -> None:
             json={"sku": sku, "quantidade": quantidade, "observacao": op["observacao"][:500]},
         )
         if r.status_code == 409 and r.json().get("code") in ("saldo", "idempotency_conflict"):
+            # M-540: as unidades estão reservadas pelos pedidos: a saída espera a reserva sair.
+            if tipo == "saida" and r.json()["code"] == "saldo" and await _reserva_ligada(erp):
+                raise EsperandoReservaError(r.json().get("message") or "saldo")
             # As unidades estão reservadas no ERP, ou esta entrada/saída já foi feita.
             logger.warning("devolucao_erp_recusou", sku=sku, tipo=tipo, resposta=r.text[:200])
             return
         r.raise_for_status()
+
+
+async def _reserva_ligada(erp: httpx.AsyncClient) -> bool:
+    """M-540: a reserva pelos pedidos está ligada (ou pausada) no ERP? Um ERP sem a rota (de antes
+    da M-540) responde que não; sem resposta, levanta (a pendência fica, como o ERP fora do ar)."""
+    from app.services.reserva_pedidos_alerta import LIGADA, chave_no_erp
+
+    return await chave_no_erp(erp) in LIGADA
 
 
 async def completar_pendentes(sku: str | None = None) -> int:
@@ -162,6 +186,17 @@ async def completar_pendentes(sku: str | None = None) -> int:
             continue
         try:
             await _fazer(campo, op)
+        except EsperandoReservaError as exc:
+            # M-540: fica, e só volta a tentar daqui a 1 h (a quantidade é recalculada).
+            agora = time.time()
+            op["esperando_reserva"] = op.get("esperando_reserva") or agora
+            op["a_partir_de"] = agora + ESPERA_RESERVA
+            logger.info("devolucao_erp_esperando_reserva", operacao=campo, resposta=str(exc))
+            try:
+                await redis.hset(PENDENTES_KEY, campo, json.dumps(op))
+            except RedisError as erro:  # fica como estava: tenta de novo na próxima volta
+                logger.warning("devolucao_erp_pendente", operacao=campo, error=str(erro))
+            continue
         except Exception as exc:  # noqa: BLE001
             logger.warning("devolucao_erp_pendente", operacao=campo, error=str(exc))
             if isinstance(exc, httpx.TransportError):
@@ -170,6 +205,24 @@ async def completar_pendentes(sku: str | None = None) -> int:
         await redis.hdel(PENDENTES_KEY, campo)
         feitas += 1
     return feitas
+
+
+async def esperando_reserva() -> int:
+    """M-540: quantos estornos de devolução esperam a reserva pelos pedidos sair (aviso das
+    08:15). Sem o Redis, 0."""
+    from app.redis_client import redis
+
+    try:
+        valores = (await redis.hgetall(PENDENTES_KEY)).values()
+    except RedisError:
+        return 0
+    n = 0
+    for valor in valores:
+        try:
+            n += bool(json.loads(valor).get("esperando_reserva"))
+        except (ValueError, AttributeError):
+            continue
+    return n
 
 
 async def _lancar(sku: str | None, tipo: str, espera: float = 0, **op: Any) -> None:
