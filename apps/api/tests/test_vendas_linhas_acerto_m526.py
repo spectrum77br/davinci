@@ -17,9 +17,13 @@ Só dados FALSOS (a mesma cena da parte 1); nenhuma rede (o ERP é texto).
 
 from __future__ import annotations
 
+import json
+import re
+import sqlite3
 from collections import Counter
 from datetime import timedelta
 from decimal import Decimal
+from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
@@ -31,9 +35,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import app.db as _db
 from app import worker
 from app.config import get_settings
+from app.erp_local import price_table
+from app.erp_local import reference as erp_reference
 from app.historico.sistema import NOME_SISTEMA
 from app.models import (
     CentroCusto,
+    FinanceiroSuprimentos,
     HistoricoEvento,
     ImportKitMark,
     PricingGarantiaPrazo,
@@ -46,6 +53,7 @@ from app.models import (
     User,
 )
 from app.models.produto_cadastro import CHAVE_COMPOSICAO
+from app.routers import pricing as rota_pricing
 from app.services import bling_kit_create as kit
 from app.services.pricing import linhas_do_cadastro as ldc
 from app.services.pricing import linhas_do_cadastro_acerto as acerto
@@ -310,6 +318,60 @@ async def test_descricao_nova_vai_para_linha_nova_e_o_historico_diz_de_onde_veio
     e = por_rota["/api/pricing/products"]
     assert (e.metodo, e.acao) == ("POST", f"{acerto.MOTIVO}: linha nova; dg115 veio de “{A17}”")
     assert por_rota[f"/api/pricing/products/{carregada.linha['a17']}"].acao == acerto.MOTIVO
+
+
+def _herdados(v: dict) -> tuple:
+    """Os 4 campos que a linha nova herda da origem, como estão na linha gravada."""
+    return (
+        _dec(v["preco_catalogo"]),
+        v["certificacao_id"],
+        v["in_catalog"],
+        v["prioridade_estoque"],
+    )
+
+
+async def test_linha_nova_do_acerto_herda_da_origem_e_a_reativada_fica_com_os_dela(
+    db: AsyncSession, carregada
+):
+    """Fechamento: a linha que o acerto CRIA herda da origem o preço de catálogo, o certificado,
+    o "no catálogo" e a prioridade antiga (EAN não); a que ele REATIVA (o mesmo id) fica com os
+    dela, sem mexer."""
+    a17, c2 = carregada.linha["a17"], carregada.linha["c2"]
+    cert = FinanceiroSuprimentos(certificado="anatel", numero="05555-21", modelo="A17")
+    db.add(cert)
+    await db.flush()
+    cert_id = cert.id
+    await db.execute(
+        update(PricingProduct)
+        .where(PricingProduct.id == a17)
+        .values(
+            preco_catalogo=Decimal("1290"),
+            certificacao_id=cert_id,
+            in_catalog=True,
+            prioridade_estoque="sp",
+            ean="7908000000001",
+        )
+    )
+    await db.execute(
+        update(PricingProduct)
+        .where(PricingProduct.id == c2)
+        .values(preco_catalogo=Decimal("777"), prioridade_estoque="ra")
+    )
+    await db.commit()
+    # Reativada: a C2 sai (Situação inativa) e volta com os dela.
+    inativo = {"dg1032.ci": _mudado("dg1032.ci", situacao="inactive")}
+    await _acertar(db, _produtos(troca=inativo))
+    r, depois = await _acertar(db, p1._produtos())
+    assert r.feito["reativada"] == 1 and depois[c2]["is_active"] is True
+    assert _herdados(depois[c2]) == (Decimal("777.00"), None, False, "ra")
+    # Linha nova: o dg115 com Descrição própria nasce da A17 e herda dela.
+    troca = {"dg115.ci": _mudado("dg115.ci", descricao="Uranyx A18 Pro 8.256 - Preto")}
+    r, depois = await _acertar(db, _produtos(troca=troca))
+    assert r.feito[ldc.CRIAR] == 1
+    _, nova = _uma(depois, "dg115")
+    assert _herdados(nova) == (Decimal("1290.00"), str(cert_id), True, "sp")
+    assert nova["ean"] is None
+    assert _herdados(depois[a17]) == (Decimal("1290.00"), str(cert_id), True, "sp")
 
 
 async def test_descricao_nova_reativa_a_linha_velha_do_numero(db: AsyncSession, carregada):
@@ -686,6 +748,36 @@ async def test_linha_inativa_sai_da_tela_e_nao_casa_com_anuncio(
     assert (out.ok, out.code) == (False, "product_not_found")
 
 
+def _consulta_pricing() -> str:
+    """A lista "pricing" de reference.sql (a cópia da Tabela no ERP local), no schema do teste."""
+    sql = Path(erp_reference.__file__).with_name("reference.sql").read_text()
+    m = re.search(r"'pricing',(\(SELECT .*?\) t\)),\n 'certificate_skus'", sql, re.S)
+    assert m, "a lista pricing sumiu de reference.sql"
+    return "SELECT " + m.group(1).replace("davinci.", f'"{SCHEMA}".')
+
+
+async def test_erp_local_copia_so_as_linhas_ativas(db: AsyncSession, carregada):
+    """Item 5 no ERP local: a cópia da Tabela leva só as linhas ATIVAS. A “A17 avulso”
+    (desativada pela carga) ainda tem o dg054 — sem o filtro, ela podia ficar com o código no
+    `price_table.index` (a última linha por código vence) no lugar da A17 ativa."""
+    todas = await p1._linhas(db)
+    ativas = {str(i) for i, v in todas.items() if v["is_active"]}
+    a17b = carregada.linha["a17b"]
+    assert todas[a17b]["is_active"] is False and todas[a17b]["sku"] == "dg054"
+    valor = (await db.execute(text(_consulta_pricing()))).scalar_one()
+    linhas = json.loads(valor) if isinstance(valor, str) else valor
+    assert {r["id"] for r in linhas} == ativas
+    assert all(set(r) == erp_reference.FIELDS["pricing"] for r in linhas)
+    erp = sqlite3.connect(":memory:")
+    erp.execute("CREATE TABLE reference_rows (kind TEXT, data TEXT)")
+    erp.executemany(
+        "INSERT INTO reference_rows VALUES ('pricing', ?)", [(json.dumps(r),) for r in linhas]
+    )
+    indice = price_table.index(erp)
+    assert indice["dg054"]["id"] == str(carregada.linha["a17"])
+    assert "dg900" not in indice  # a “Velho”, desativada
+
+
 # ================================================================ item 8: as rotas recusam
 
 
@@ -734,6 +826,91 @@ async def test_antes_da_carga_as_rotas_criam_como_antes(
     assert r.status_code in (200, 201), r.text
     r = await client.delete(f"/api/pricing/products/{r.json()['id']}")
     assert r.status_code in (200, 204), r.text
+
+
+# ================================================================ item 9: o PATCH da grade
+
+
+async def test_patch_recusa_o_que_vem_do_cadastro_depois_da_carga(
+    db: AsyncSession, carregada, client: AsyncClient, auth_as
+):
+    """Item 9: com a carga gravada, o PATCH da linha recusa (409, a mesma frase) mudar o SKU, o
+    nome, a categoria (segment_id, também pelo departamento + tipo), o ativo e os kits — nada é
+    gravado, nem o outro campo do mesmo pedido. O mesmo valor passa; Catálogo, EAN… seguem."""
+    auth_as(await db.get(User, carregada.admin))
+    c50 = carregada.linha["c50"]
+    url = f"/api/pricing/products/{c50}"
+    _, folhas, _ = await rota_pricing._segment_index(db)
+    tipo = {nome: folhas[carregada.folha[nome]][1] for nome in ("Regular", "Robusto")}
+    antes = await p1._linhas(db)
+    esperado = {"detail": {"code": "linhas_do_cadastro", "message": FRASE}}
+    for corpo in (
+        {"sku": "dg1029,dg9999"},
+        {"name": "Outro nome", "ean": "7890000000001"},
+        {"segment_id": str(carregada.folha["Robusto"])},
+        {"department": "celular", "product_type": tipo["Robusto"]},
+        {"is_active": False},
+        {"cost_kit1": "501"},
+        {"cost_kit3": None},
+        {"cost_kit8": "999"},
+    ):
+        r = await client.patch(url, json=corpo)
+        assert (r.status_code, r.json()) == (409, esperado), corpo
+    assert await p1._linhas(db) == antes
+    # O mesmo valor que está gravado passa (centavos: 500 = 500,00), junto do campo livre.
+    linha = antes[c50]
+    r = await client.patch(
+        url,
+        json={
+            "sku": linha["sku"],
+            "name": linha["name"],
+            "segment_id": linha["segment_id"],
+            "is_active": True,
+            "cost_kit1": "500",
+            "cost_kit2": "540.00",
+            "cost_kit4": None,
+            "ean": "7890000000001",
+            "preco_catalogo": "1290",
+        },
+    )
+    assert r.status_code == 200, r.text
+    r = await client.patch(url, json={"department": "celular", "product_type": tipo["Regular"]})
+    assert r.status_code == 200, r.text
+    depois = (await p1._linhas(db))[c50]
+    assert (depois["ean"], _dec(depois["preco_catalogo"])) == ("7890000000001", Decimal("1290.00"))
+    assert {c: depois[c] for c in ldc.COLUNAS} == {c: linha[c] for c in ldc.COLUNAS}
+    # Depois do --desfazer, a grade volta a editar tudo.
+    await carga.desfazer(db, gravar_=True, saida=lambda _: None)
+    r = await client.patch(url, json={"name": "Outro nome", "cost_kit1": "501"})
+    assert r.status_code == 200, r.text
+    assert (r.json()["name"], Decimal(str(r.json()["cost_kit1"]))) == ("Outro nome", Decimal("501"))
+
+
+async def test_patch_antes_da_carga_muda_tudo_como_antes(
+    db: AsyncSession, cena, client: AsyncClient, auth_as
+):
+    auth_as(await db.get(User, cena.admin))
+    c50 = cena.linha["c50"]
+    r = await client.patch(
+        f"/api/pricing/products/{c50}",
+        json={
+            "sku": "dg1029,dg9999",
+            "name": "Outro nome",
+            "segment_id": str(cena.folha["Robusto"]),
+            "cost_kit1": "501",
+            "cost_kit8": "999",
+            "is_active": False,
+        },
+    )
+    assert r.status_code == 200, r.text
+    v = (await p1._linhas(db))[c50]
+    assert (v["sku"], v["name"], v["segment_id"], v["is_active"]) == (
+        "dg1029,dg9999",
+        "Outro nome",
+        str(cena.folha["Robusto"]),
+        False,
+    )
+    assert (_dec(v["cost_kit1"]), _dec(v["cost_kit8"])) == (Decimal("501.00"), Decimal("999.00"))
 
 
 # ================================================================ item 8: o robô de kits de mala

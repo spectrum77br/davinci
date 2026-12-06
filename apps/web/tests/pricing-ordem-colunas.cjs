@@ -156,6 +156,9 @@ async function montar({ dept = 'celular', admin = true, guardado = {} } = {}) {
     formulaReposicao: 'fórmula', tituloEstoque: () => 'parcelas', tituloReposicao: () => 'conta', textoReposicao: () => '-3',
     kitTitulo: (k) => `Kit ${k} = nome`, isEditing: () => false, isFlashed: () => false, canEditProdutos: true, editValue: '',
     startEditProduct: () => {}, setEditInputRef: () => {}, commitEditProduct: () => {}, cancelEdit: () => {},
+    // M-526 (fechamento): kits e custo só leitura com a carga das linhas pelo cadastro; aqui, sem ela
+    // (pricing-produtos-do-cadastro-m526.cjs testa os dois casos).
+    soLeituraDoCadastro: () => false, DICA_DO_CADASTRO: 'Vem do cadastro do produto',
     // As caixas do Filtrar.
     filtroLinhaLigado: (f) => ctx.filtros.value.includes(f), temBuscaFiltroModelo: false, buscaFiltroModelo: '', OPCAO_MAIOR_QUE: 'maior',
     opcoesNaCaixa: () => [{ value: 'a', label: 'Opção A' }], opcaoFiltroMarcada: () => true, textoMaiorQue: () => '', definirMaiorQue: () => {},

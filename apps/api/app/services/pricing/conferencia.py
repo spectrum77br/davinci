@@ -675,11 +675,17 @@ async def montar_celulas(
         .scalars()
         .all()
     )
+    # M-526 item 5: a linha inativa (ficou sem produto do cadastro; nunca é apagada) não casa com
+    # anúncio — sem célula, sem cartão e sem disputar o anúncio de catálogo de outra linha (como o
+    # /grid e o envio).
     produtos = (
         (
             await session.execute(
                 select(PricingProduct)
-                .where(PricingProduct.segment_id.in_(folhas))
+                .where(
+                    PricingProduct.segment_id.in_(folhas),
+                    PricingProduct.is_active.is_(True),
+                )
                 .order_by(PricingProduct.sku)
             )
         )

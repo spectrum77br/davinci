@@ -1112,6 +1112,45 @@ async def _paridade_com_o_envio(
 
 
 @pytest.mark.asyncio
+async def test_linha_inativa_nao_tem_celula_nem_segura_o_anuncio(
+    db: AsyncSession, admin: User, cenario
+):
+    """M-526 item 5: a linha INATIVA (ficou sem produto do cadastro; nunca é apagada) não tem
+    célula na conferência e não fica com o anúncio do SKU inteiro dela — ele volta para a linha
+    ativa, como no /grid e no envio."""
+    folha = cenario.seg["mala_filhos"][0]
+    produtos = {
+        sku: Product(user_id=admin.id, sku=sku, name=f"Mala {sku}")
+        for sku in (
+            "b109.20",
+            "b109.20+a075",
+        )
+    }
+    db.add_all(produtos.values())
+    await db.flush()
+    for i, prod in enumerate(produtos.values()):
+        db.add(_link(admin, cenario.ml, prod, f"MLB6{i}", listing_type="gold_special"))
+    db.add(
+        _conta(
+            admin,
+            cenario.seg["mala"],
+            "counhago mala",
+            PricingPlatform.ML,
+            listing_type="ml classico",
+            integration_id=cenario.ml.id,
+        )
+    )
+    db.add(_linha(admin, folha, "b109.20", cost_kit1=Decimal("100")))
+    db.add(_linha(admin, folha, "b109.20+a075", cost_kit1=Decimal("100"), is_active=False))
+    await db.commit()
+
+    celulas = await conferencia.montar_celulas(db, "mala", {"ml"})
+    links = {cel.produto.sku: sorted(lk.external_id for lk in cel.links) for cel in celulas}
+    assert links["b109.20"] == ["MLB60", "MLB61"] and "b109.20+a075" not in links
+    assert await _paridade_com_o_envio(db, "mala", celulas) == 1
+
+
+@pytest.mark.asyncio
 async def test_mala_casa_pelo_sku_inteiro_como_o_envio(db: AsyncSession, admin: User, cenario):
     """Mala: o anúncio casa pelo SKU inteiro ou pelo lado esquerdo do kit
     (`sku_casa_no_departamento`); o índice da conferência não perde nenhum.

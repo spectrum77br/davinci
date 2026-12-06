@@ -537,6 +537,8 @@ async def _separar_disputados(
         await session.execute(
             select(PricingProduct).where(
                 PricingProduct.id != pricing_product.id,
+                # M-526 item 5: a linha inativa não casa com anúncio (não disputa o de catálogo).
+                PricingProduct.is_active.is_(True),
                 PricingProduct.segment_id.in_(list(folhas)),
                 or_(
                     *[

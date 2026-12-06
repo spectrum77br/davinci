@@ -154,6 +154,9 @@ FIELDS = {
     # certificate_valid_until (M-71, 26/11/2026): the certificate's end date (ISO), of the
     # certificate stored on the line. M-293: `priority` stays in the projection but always comes
     # null (the line's old column no longer counts); the product screen reads `priorities`.
+    # M-526 (06/12/2026): only ACTIVE lines (reference.sql: WHERE p.is_active). A line that lost all
+    # its products is deactivated, never deleted, and keeps its old codes: it must not take a code
+    # from the active line that has it now (price_table.index keeps the last line per code).
     "pricing": {
         "id",
         "sku",

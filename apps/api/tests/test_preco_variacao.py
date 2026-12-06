@@ -28,7 +28,7 @@ from typing import Any
 
 import pytest_asyncio
 from httpx import AsyncClient
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from structlog.testing import capture_logs
 
@@ -913,6 +913,44 @@ async def test_mistos_e_travas_pelo_banco(db: AsyncSession, cena):
         a["preco_esperado"] for a in sh.anuncios
     ]
     assert all("kit" not in a for a in sh_equipe.anuncios)
+
+
+async def test_linha_inativa_nao_casa_com_o_anuncio_por_variacao(db: AsyncSession, cena):
+    """M-526 item 5: a linha INATIVA (ficou sem produto do cadastro) não entra no preço por
+    variação — nem a célula dela (não se aplica), nem como "outra linha" que fica com a variação
+    do SKU inteiro dela (o mais específico vence só entre as ativas)."""
+    c = cena
+    await _vincular(db, c, "sh", "A803", [("1", "dg101.pi"), ("2", "dg101.pi+a003.pi")])
+    # Outra linha do Celular com o SKU inteiro "dg101.pi": ativa, as variações seriam dela.
+    outra = PricingProduct(
+        user_id=c.admin.id,
+        sku="dg101.pi",
+        name="Linha dg101.pi",
+        segment_id=c.linhas.t8.segment_id,
+        cost_kit1=Decimal("700"),
+    )
+    db.add(outra)
+    await db.commit()
+    itens = [_item("A803", "1"), _item("A803", "2")]
+    celula = [(c.contas.sh.id, c.linhas.t8.id, itens)]
+    so_da_t8 = {"A803": [(1177, None, 1), (1303, None, 2)]}
+
+    async def _a803() -> dict:
+        [acr] = await pv.acrescimos_da_conferencia(db, "celular", celula, admin=True)
+        return _por_anuncio(acr) if acr is not None else {}
+
+    assert await _a803() != so_da_t8
+    await db.execute(
+        update(PricingProduct).where(PricingProduct.id == outra.id).values(is_active=False)
+    )
+    await db.commit()
+    assert await _a803() == so_da_t8
+    # A própria T8 inativa: a célula dela não se aplica (como hoje fora do Celular).
+    await db.execute(
+        update(PricingProduct).where(PricingProduct.id == c.linhas.t8.id).values(is_active=False)
+    )
+    await db.commit()
+    assert await pv.acrescimos_da_conferencia(db, "celular", celula, admin=True) == [None]
 
 
 async def test_comum_ml_amazon_eletro_mala_e_banco_iguais(

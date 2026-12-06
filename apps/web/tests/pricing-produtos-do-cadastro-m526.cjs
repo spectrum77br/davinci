@@ -1,10 +1,12 @@
 // Run from apps/web: node tests/pricing-produtos-do-cadastro-m526.cjs
 // Tela Vendas › sub-aba Produtos — M-526 item 9 (06/12/2026): depois da carga das linhas pelo
 // cadastro (o servidor diz em GET /api/pricing/linhas-do-cadastro), a sub-aba não inclui nem exclui
-// linha e o SKU, o Produto e os Kits ficam só leitura, com a dica "vem do cadastro do produto";
-// Catálogo, EAN e MEGA seguem nela. Antes da carga (ou sem a resposta do servidor), como era. A recusa
-// do servidor (409 linhas_do_cadastro) vira a frase. Executa as funções reais da página (API falsa),
-// renderiza os pedaços do template de verdade (Vue SSR), avalia os cliques e compila o SFC. Dados falsos.
+// linha e o SKU, o Produto, a Tabela e os Kits ficam só leitura, com a dica "vem do cadastro do
+// produto" — e na grade da aba Tabela os kits e o custo também (fechamento); Catálogo, EAN e MEGA
+// seguem. Antes da carga (ou sem a resposta do servidor), como era. A recusa do servidor (409
+// linhas_do_cadastro, também no PATCH da célula) vira a frase. Executa as funções reais da página (API
+// falsa), renderiza os pedaços do template de verdade (Vue SSR), avalia os cliques e compila o SFC.
+// Dados falsos.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -68,7 +70,7 @@ function apiFalsa(respostas) {
 }
 const recusa = () => Object.assign(new Error('409'), { data: { detail: { code: 'linhas_do_cadastro', message: FRASE } } })
 
-// ---------- 1) a marca do servidor: só leitura só depois da carga, e só SKU, Produto e Kits
+// ---------- 1) a marca do servidor: só leitura só depois da carga, e só SKU, Produto, Tabela e Kits
 ;(async () => {
   const { api, chamadas } = apiFalsa({ 'GET /api/pricing/linhas-do-cadastro': LIGADO })
   const m = modulo(NOMES, { api }, EXPOR)
@@ -80,9 +82,11 @@ const recusa = () => Object.assign(new Error('409'), { data: { detail: { code: '
   await m.loadLinhasDoCadastro()
   assert.deepEqual(chamadas, [['/api/pricing/linhas-do-cadastro', 'GET']])
   assert.equal(m.linhasDoCadastroLigado.value, true)
-  for (const f of ['sku', 'name', 'cost_kit1', 'cost_kit2', 'cost_kit4', 'cost_kit8']) assert.equal(m.soLeituraDoCadastro(f), true, f)
-  // Catálogo, EAN, MEGA (fotos_path), Garantia, Validade, Descrição/Modelo da mala e Tabela seguem.
-  for (const f of ['ean', 'preco_catalogo', 'fotos_path', 'garantia_meses', 'certificado_fim', 'description', 'model', 'product_type']) {
+  for (const f of ['sku', 'name', 'product_type', 'department', 'cost_kit1', 'cost_kit2', 'cost_kit4', 'cost_kit8']) {
+    assert.equal(m.soLeituraDoCadastro(f), true, f)
+  }
+  // Catálogo, EAN, MEGA (fotos_path), Garantia, Validade e Descrição/Modelo da mala seguem.
+  for (const f of ['ean', 'preco_catalogo', 'fotos_path', 'garantia_meses', 'certificado_fim', 'description', 'model']) {
     assert.equal(m.soLeituraDoCadastro(f), false, f)
   }
   assert.deepEqual(m.pendenciasDoCadastro.value, PENDENCIAS)
@@ -105,6 +109,37 @@ const recusa = () => Object.assign(new Error('409'), { data: { detail: { code: '
   assert.deepEqual(r.chamadas, [['/api/pricing/linhas-do-cadastro', 'GET']], 'relê a marca')
   assert.equal(e.erroDaLinha({ data: { detail: { code: 'not_found' } } }, 'delete_failed'), 'not_found')
   assert.equal(e.erroDaLinha(new Error('rede'), 'create_failed'), 'create_failed')
+
+  // O erro da célula (PATCH): a recusa vira a frase e a marca é relida; os outros, como antes.
+  const NOMES_ERRO = [...NOMES, 'ONDE_ESCOLHE_CERTIFICADO', 'GARANTIA_DO_CERTIFICADO', 'erroDoProduto']
+  const r2 = apiFalsa({ 'GET /api/pricing/linhas-do-cadastro': LIGADO })
+  const e2 = modulo(NOMES_ERRO, { api: r2.api }, [...EXPOR, 'erroDoProduto', 'GARANTIA_DO_CERTIFICADO'])
+  assert.equal(e2.erroDoProduto('linhas_do_cadastro'), FRASE)
+  assert.deepEqual(r2.chamadas, [['/api/pricing/linhas-do-cadastro', 'GET']], 'relê a marca')
+  assert.equal(e2.erroDoProduto('garantia_do_certificado'), e2.GARANTIA_DO_CERTIFICADO)
+  assert.match(e2.erroDoProduto('certificado_pela_certificacoes'), /^Modelo: o certificado é escolhido em /)
+  assert.equal(e2.erroDoProduto('sku_exists'), 'sku_exists')
+  assert.equal(e2.erroDoProduto(undefined), 'save_failed')
+  assert.equal(r2.chamadas.length, 1, 'só a recusa do cadastro relê')
+
+  // startEditProduct (todas as células, sub-aba e grade): com a marca, o que vem do cadastro não
+  // abre; o resto abre. Sem a marca, tudo abre como antes.
+  for (const resposta of [LIGADO, DESLIGADO]) {
+    const editing = ref(null)
+    const ctx = {
+      api: apiFalsa({ 'GET /api/pricing/linhas-do-cadastro': resposta }).api, canEditProdutos: ref(true), editing,
+      editValue: ref(''), commitEditProduct: () => {}, focusEditInput: () => {},
+    }
+    const s = modulo([...NOMES, 'startEditProduct'], ctx, [...EXPOR, 'startEditProduct'])
+    await s.loadLinhasDoCadastro()
+    const linha = { id: 'p1', sku: 'dg052', name: 'Doogee', product_type: 1, cost_kit1: 900, cost_kit3: 950, ean: '789' }
+    for (const f of ['sku', 'name', 'product_type', 'cost_kit1', 'cost_kit3', 'ean']) {
+      editing.value = null
+      s.startEditProduct(linha, f)
+      const abre = !resposta.ligado || f === 'ean'
+      assert.deepEqual(editing.value, abre ? { id: 'p1', field: f } : null, `${f} com ligado=${resposta.ligado}`)
+    }
+  }
   console.log('pricing-produtos-do-cadastro-m526: marca e erros ok')
 })().catch((err) => { console.error(err); process.exit(1) })
 
@@ -216,6 +251,7 @@ const tdSku = tdDe('data-celula-sku')
 const tdProduto = tdDe('data-celula-produto')
 const tdEan = tdDe(`startEditProduct(p, 'ean')`)
 const tdKit = tdDe('data-celula-kit')
+const tdTabela = tdDe('data-celula-tabela')
 const tdCatalogo = tdDe(`startEditProduct(p, 'preco_catalogo')`)
 const tdLixeira = tdDe('deleteProduct(p)')
 const cabecalho = semComentarios(produtos.slice(0, produtos.indexOf('<!-- barra de filtros')))
@@ -223,8 +259,8 @@ const botaoAdicionar = blocoDe(cabecalho, 'Adicionar Produto', 'button')
 const aviso = blocoDe(cabecalho, 'data-linhas-do-cadastro', 'div')
 
 const celulas = (async () => {
-  const render = compilar(`<div>${botaoAdicionar}${aviso}<table><tbody><tr v-for="p in linhas" :key="p.id">${tdSku}${tdProduto}${tdEan}${tdKit}${tdCatalogo}${tdLixeira}</tr></tbody></table></div>`, 'sub-aba')
-  const LINHA = { id: 'p1', sku: 'dg052,dg053', name: 'Doogee S118 Pro 8.256', ean: '789', cost_kit1: 900, cost_kit2: 1800, preco_catalogo: 1200 }
+  const render = compilar(`<div>${botaoAdicionar}${aviso}<table><tbody><tr v-for="p in linhas" :key="p.id">${tdSku}${tdProduto}${tdEan}${tdKit}${tdCatalogo}${tdTabela}${tdLixeira}</tr></tbody></table></div>`, 'sub-aba')
+  const LINHA = { id: 'p1', sku: 'dg052,dg053', name: 'Doogee S118 Pro 8.256', ean: '789', cost_kit1: 900, cost_kit2: 1800, preco_catalogo: 1200, department: 'celular', product_type: 1 }
   for (const resposta of [DESLIGADO, LIGADO]) {
     const { api } = apiFalsa({ 'GET /api/pricing/linhas-do-cadastro': resposta })
     const m = modulo(NOMES, { api }, EXPOR)
@@ -239,8 +275,10 @@ const celulas = (async () => {
       openAddProd: () => {}, deleteProduct: () => {}, isEditing: () => false, isFlashed: () => false, setEditInputRef: () => {},
       editValue: '', commitEditProduct: () => {}, cancelEdit: () => {}, fmtBRL: (v) => `R$ ${v}`,
       startEditProduct: (p, f) => { editados.push(f); return true },
+      TYPE_HEADERS: { celular: ['Regular', 'Robusto'] }, tabelaBadgeClass: () => '', tabelaName: () => 'Regular',
     }
     const html = await renderizar(render, ctx)
+    const tabela = html.match(/<td[^>]*data-celula-tabela[^>]*>/)[0]
     const ligado = resposta.ligado
     const [kit1, kit2] = html.match(/<td[^>]*data-celula-kit[^>]*>/g)
     if (!ligado) {
@@ -250,14 +288,15 @@ const celulas = (async () => {
       assert.doesNotMatch(html, /data-linhas-do-cadastro/)
       assert.match(kit1, /cursor-pointer/)
       assert.doesNotMatch(kit1, /cursor-default|title=/)
+      assert.doesNotMatch(tabela, /cursor-default|title=/)
     } else {
       // Depois: sem Incluir/Excluir; o aviso com o que saiu, o que ficou e as pendências.
       assert.doesNotMatch(html, /Adicionar Produto/)
       assert.doesNotMatch(html, /Excluir dg052/)
       assert.match(html, /data-linhas-do-cadastro/)
       assert.ok(html.includes(`<strong>${FRASE}</strong>`))
-      assert.match(html, /Aqui não se inclui nem se exclui linha, e o SKU, o Produto e os Kits só mudam lá/)
-      assert.match(html, /Catálogo, EAN, fotos do MEGA, Garantia e Tabela continuam aqui/)
+      assert.match(html, /Aqui não se inclui nem se exclui linha, e o SKU, o Produto, a Tabela e os Kits só mudam lá/)
+      assert.match(html, /Catálogo, EAN, fotos do MEGA e Garantia continuam aqui/)
       assert.match(html, /2 pendência\(s\) do último acerto — o que ficou como está/)
       for (const p of PENDENCIAS) assert.ok(html.includes(`<li>${escapar(p)}</li>`), p)
       // Kits: só leitura, com a dica, sem a mãozinha (!cursor-default vence o cursor-pointer).
@@ -270,17 +309,76 @@ const celulas = (async () => {
       assert.match(produto, /!cursor-default/)
       assert.ok(produto.includes(`title="${m.DICA_DO_CADASTRO}"`), 'Produto com a dica')
       assert.ok(html.includes('title="Doogee S118 Pro 8.256">Doogee S118 Pro 8.256</span>'), 'o nome inteiro no balão do texto')
+      // Tabela (categoria de venda): só leitura, com a dica; o nome dela continua à vista.
+      assert.match(tabela, /!cursor-default/)
+      assert.ok(tabela.includes(`title="${m.DICA_DO_CADASTRO}"`), 'Tabela com a dica')
     }
     // Os valores continuam à vista nos dois casos.
     assert.match(html, /R\$ 900/)
     assert.match(html, /R\$ 1800/)
     assert.match(html, /R\$ 1200/)
-    // Os cliques: com a carga, SKU, Produto e Kits não editam; EAN e Catálogo editam sempre.
+    assert.match(html, /Regular<\/span>/)
+    // Os cliques: com a carga, SKU, Produto, Kits e Tabela não editam; EAN e Catálogo editam sempre.
     const c = { ...ctx, p: LINHA, k: 1 }
-    for (const td of [tdSku, tdProduto, tdKit, tdEan, tdCatalogo]) clique(td)(c)
-    assert.deepEqual(editados, ligado ? ['ean', 'preco_catalogo'] : ['sku', 'name', 'cost_kit1', 'ean', 'preco_catalogo'])
+    for (const td of [tdSku, tdProduto, tdKit, tdEan, tdCatalogo, tdTabela]) clique(td)(c)
+    assert.deepEqual(editados, ligado ? ['ean', 'preco_catalogo'] : ['sku', 'name', 'cost_kit1', 'ean', 'preco_catalogo', 'product_type'])
   }
   console.log('pricing-produtos-do-cadastro-m526: células renderizadas ok')
+})()
+
+// ---------- 4b) a grade da aba Tabela (fechamento): kits e custo só leitura com a marca, com a dica
+const iGrade = tpl.indexOf(`<section v-else-if="tab === 'tabela'"`)
+assert.ok(iGrade >= 0, 'a aba Tabela existe')
+const grade = semComentarios(tpl.slice(iGrade))
+const tdGradeKit = blocoDe(grade, 'data-grade-kit', 'td')
+const tdGradeCusto = blocoDe(grade, 'data-grade-custo', 'td')
+assert.match(tdGradeKit, /v-else-if="ehColunaKit\(col\.chave\)"/)
+assert.match(tdGradeCusto, /v-else-if="col\.chave === 'custo'"/)
+const gradeCelulas = (async () => {
+  const fonte = `<table><tbody><tr v-for="prod in linhas" :key="prod.id"><template v-for="col in colunas" :key="col.chave">${
+    tdGradeKit.replace('v-else-if="ehColunaKit(col.chave)"', 'v-if="ehColunaKit(col.chave)"')}${tdGradeCusto}</template></tr></tbody></table>`
+  const render = compilar(fonte, 'grade')
+  const LINHA = { id: 'g1', sku: 'dg052', name: 'Doogee', cost_kit1: 900, cost_kit2: 1800 }
+  const colunas = [{ chave: 'kit1' }, { chave: 'kit2' }, { chave: 'custo' }]
+  // O @click da célula, sem o "as any" do TypeScript, avaliado com o contexto.
+  const cliqueGrade = (td) => {
+    const m = /@click="([^"]+)"/.exec(td)
+    assert.ok(m, td.slice(0, 80))
+    const expr = m[1].replace(/ as any/g, '')
+    return (ctx) => new Function('ctx', `with (ctx) { return (${expr}) }`)(ctx)
+  }
+  for (const resposta of [DESLIGADO, LIGADO]) {
+    const { api } = apiFalsa({ 'GET /api/pricing/linhas-do-cadastro': resposta })
+    const m = modulo(NOMES, { api }, EXPOR)
+    await m.loadLinhasDoCadastro()
+    const editados = []
+    const ctx = {
+      ...m, linhas: [LINHA], colunas, ehColunaKit: (c) => /^kit\d$/.test(c), canEditProdutos: true,
+      isEditing: () => false, isFlashed: () => false, estiloFixa: () => ({}), setEditInputRef: () => {}, editValue: '',
+      commitEditProduct: () => {}, cancelEdit: () => {}, startEditProduct: (p, f) => { editados.push(f); return true },
+    }
+    const html = await renderizar(render, ctx)
+    const kits = html.match(/<td[^>]*data-grade-kit[^>]*>/g)
+    const [custo] = html.match(/<td[^>]*data-grade-custo[^>]*>/g)
+    assert.equal(kits.length, 2)
+    for (const td of [...kits, custo]) {
+      if (resposta.ligado) {
+        assert.match(td, /!cursor-default/)
+        assert.ok(td.includes(`title="${m.DICA_DO_CADASTRO}"`), td)
+      } else {
+        assert.match(td, /cursor-pointer/)
+        assert.doesNotMatch(td, /cursor-default|title=/)
+      }
+    }
+    // Os valores continuam à vista.
+    assert.match(html, />900<\/span>/)
+    assert.match(html, />1800<\/span>/)
+    for (const col of colunas) {
+      cliqueGrade(col.chave === 'custo' ? tdGradeCusto : tdGradeKit)({ ...ctx, prod: LINHA, col })
+    }
+    assert.deepEqual(editados, resposta.ligado ? [] : ['cost_kit1', 'cost_kit2', 'cost_kit1'])
+  }
+  console.log('pricing-produtos-do-cadastro-m526: grade da aba Tabela ok')
 })()
 
 // ---------- 5) o template: a linha nova e a lixeira; Catálogo, EAN e MEGA sem a trava
@@ -295,9 +393,10 @@ const celulas = (async () => {
   assert.doesNotMatch(setup, /\/api\/pricing\/products\/import/)
   // A marca é lida junto com os produtos.
   assert.match(setup, /async function loadProducts\(\) \{[\s\S]*?void loadLinhasDoCadastro\(\)[\s\S]*?\/api\/pricing\/products'/)
-  // A grade da tela Vendas (cost_kit da aba Tabela) não muda aqui: startEditProduct não olha a marca.
+  // Fechamento: startEditProduct olha a marca logo depois da permissão (vale para toda célula).
   const ini = indiceDe('startEditProduct')
-  assert.doesNotMatch(source.statements[ini].getText(source), /soLeituraDoCadastro|linhasDoCadastro/)
+  assert.match(source.statements[ini].getText(source),
+    /\{\n {2}if \(!canEditProdutos\.value\) return\n(?: {2}\/\/[^\n]*\n)* {2}if \(soLeituraDoCadastro\(field\)\) return\n/)
   console.log('pricing-produtos-do-cadastro-m526: template ok')
 }
 
@@ -319,13 +418,22 @@ const celulas = (async () => {
     const fonteAntes = ts.createSourceFile('antes.ts', parse(antes, { filename }).descriptor.scriptSetup.content, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
     const de = (s, nome) => s.statements.find((x) => (ts.isFunctionDeclaration(x) && x.name?.text === nome)
       || (ts.isVariableStatement(x) && x.declarationList.declarations.some((d) => d.name.getText(s) === nome)))?.getText(s)
-    for (const nome of ['startEditProduct', 'commitEditProduct', 'erroDoProduto', 'toggleActive', 'computePrice', 'pushItemsBatch']) {
+    for (const nome of ['commitEditProduct', 'toggleActive', 'computePrice', 'pushItemsBatch']) {
       const a = de(fonteAntes, nome)
       assert.ok(a, `${nome} existia antes`)
       assert.equal(de(source, nome), a, `${nome} não mudou`)
+    }
+    // Fechamento: startEditProduct e erroDoProduto só ganharam o trecho da marca (o resto igual).
+    const semMarca = (t) => t.replace(/\n {2}\/\/ M-526 item 9:[^\n]*\n {2}if \(soLeituraDoCadastro\(field\)\) return/, '')
+      .replace(/\n {2}\/\/ M-526 item 9:[^\n]*\n(?: {2}\/\/[^\n]*\n)? {2}if \(code === CODE_LINHAS_DO_CADASTRO\) \{\n {4}void loadLinhasDoCadastro\(\)\n {4}return LINHAS_DO_CADASTRO\n {2}\}/, '')
+    for (const nome of ['startEditProduct', 'erroDoProduto']) {
+      const agora = de(source, nome)
+      assert.notEqual(semMarca(agora), agora, `${nome} tem o trecho da marca`)
+      assert.equal(semMarca(agora), de(fonteAntes, nome), `${nome}: fora a marca, não mudou`)
     }
   }
   console.log('pricing-produtos-do-cadastro-m526: SFC compila ok')
 }
 
 celulas.catch((err) => { console.error(err); process.exit(1) })
+gradeCelulas.catch((err) => { console.error(err); process.exit(1) })

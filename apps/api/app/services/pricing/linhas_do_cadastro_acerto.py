@@ -69,6 +69,34 @@ ESPERA_TRAVA = "10s"
 # Itens 8 e 9: a recusa da criação manual (rotas e robô de kits de mala).
 CODE_SEM_CRIACAO = "linhas_do_cadastro"
 MSG_SEM_CRIACAO = "As linhas de Vendas nascem do cadastro do produto (Estoque › Produtos 2)."
+# Item 9 (kits só leitura): depois da carga, o PATCH da linha (grade da tela Vendas e sub-aba
+# Produtos) recusa (409, a mesma recusa) MUDAR o que vem do cadastro — o acerto desfaria em até 5
+# minutos. O mesmo valor que já está gravado passa (não é mudança); o resto da linha (Catálogo,
+# EAN, MEGA, Garantia…) continua livre.
+CAMPOS_SO_DO_CADASTRO = (
+    "sku",
+    "name",
+    "segment_id",
+    "is_active",
+    *(f"cost_kit{k}" for k in ldc.KITS),
+)
+
+
+def campos_do_cadastro_que_mudam(pedido: dict, gravado: object) -> list[str]:
+    """Os campos de CAMPOS_SO_DO_CADASTRO que o PATCH (`pedido`, já com o segment_id resolvido)
+    muda na linha `gravado` (cost_kit em centavos: 640 = 640,00). PURA."""
+    out = []
+    for c in CAMPOS_SO_DO_CADASTRO:
+        if c not in pedido:
+            continue
+        novo, atual = pedido[c], getattr(gravado, c)
+        igual = (
+            ldc.centavos(novo) == ldc.centavos(atual) if c.startswith("cost_kit") else novo == atual
+        )
+        if not igual:
+            out.append(c)
+    return out
+
 
 MOTIVO = "Acerto da linha de Vendas pelo cadastro (M-526)"
 # Quem mudou o prazo na vigência da garantia (pricing_garantia_prazo) quando foi a carga, o

@@ -1586,6 +1586,41 @@ async def test_grid_e_envio_travam_o_anuncio_disputado_por_duas_linhas(
 
 
 @pytest.mark.asyncio
+async def test_linha_inativa_nao_disputa_o_anuncio_no_envio(
+    db: AsyncSession, client: AsyncClient, dono: User, cenario, eletro, auth_as: Callable,
+    ml_falso: MLFalso,
+):
+    """M-526 item 5: a repetida INATIVA (ficou sem produto do cadastro; nunca é apagada) não
+    trava o anúncio de catálogo: a grade e o ENVIO da 110/220 mandam para os dois, e a inativa
+    não manda nada."""
+    dup = PricingProduct(
+        user_id=dono.id, sku="uaf001m1.220", name="Air fryer 220 (inativa)",
+        segment_id=cenario["seg"]["eletro_filhos"][0].id, cost_kit1=Decimal("240"),
+        preco_catalogo=Decimal("265"), is_active=False,
+    )
+    db.add(dup)
+    await db.commit()
+    await db.refresh(dup)
+    auth_as(dono)
+    filha_id = (await _ligar(client, eletro["conta"].id)).json()["conta_catalogo"]["id"]
+    ml_falso.item("MLB400", catalog_listing=True)
+    ml_falso.item("MLB401", catalog_listing=True)
+
+    cel = await _celulas_eletro(client, filha_id)
+    assert "uaf001m1.220" not in cel
+    assert {
+        a["external_id"]: a["bloqueio"]
+        for a in cel["uaf001m1.110,uaf001m1.220"]["catalogo"]["anuncios"]
+    } == {"MLB400": None, "MLB401": None}
+    out = await _push(client, filha_id, dup.id)
+    assert out["ok"] is False, out
+    assert ml_falso.chamadas == []
+    out = await _push(client, filha_id, eletro["l110"].id)
+    assert out["ok"] is True, out
+    assert sorted(m for m, _ in ml_falso.puts_de_preco()) == ["MLB400", "MLB401"]
+
+
+@pytest.mark.asyncio
 async def test_celula_na_nao_disputa_o_anuncio(
     db: AsyncSession, client: AsyncClient, dono: User, cenario, eletro, auth_as: Callable,
     ml_falso: MLFalso,
@@ -1630,6 +1665,25 @@ async def test_actual_prices_usa_o_mesmo_resolvedor(
     assert precos[filha_id] == 99.0
     assert precos[str(base.id)] == 150.0
     assert precos[str(cenario["shopee"].id)] is None
+
+
+@pytest.mark.asyncio
+async def test_actual_prices_de_linha_inativa_nao_le_o_anuncio(
+    db: AsyncSession, client: AsyncClient, dono: User, cenario, auth_as: Callable,
+    ml_falso: MLFalso,
+):
+    """M-526 item 5: a linha INATIVA não casa com anúncio — o "real" da tela não lê nada."""
+    auth_as(dono)
+    a003 = await db.get(PricingProduct, cenario["a003"].id)
+    a003.is_active = False
+    await db.commit()
+    ml_falso.item("MLB101", price=150)
+    r = await client.get(
+        f"/api/pricing/actual-prices/{cenario['a003'].id}", params={"department": "celular"}
+    )
+    assert r.status_code == 404, r.text
+    assert r.json() == {"detail": {"code": "product_not_found"}}
+    assert ml_falso.chamadas == []
 
 
 # =========================================================== Catálogo antigo

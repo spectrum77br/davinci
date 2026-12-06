@@ -1666,14 +1666,15 @@ function dataIncompleta(el: HTMLInputElement | HTMLSelectElement | null): boolea
 const GARANTIA_DO_CERTIFICADO = 'Garantia: o prazo deste produto vem do certificado e vale para todos os produtos dele — não dá para deixar vazio (use 0 = sem garantia, que também vale para todos os produtos dele)'
 // M-526 item 9 (06/12/2026): depois da carga das linhas pelo cadastro, a linha de Vendas nasce,
 // muda e sai só pelo cadastro do produto (Estoque › Produtos 2) — o acerto sozinho grava o SKU, o
-// Produto e os Kits. A sub-aba Produtos não inclui nem exclui linha e esses campos ficam só
-// leitura; Catálogo, EAN, MEGA, Garantia, Validade, Descrição/Modelo da mala e Tabela seguem aqui.
-// O servidor diz se já vale (GET /api/pricing/linhas-do-cadastro) e recusa de qualquer jeito
-// (409 linhas_do_cadastro) — sem a resposta, a tela fica como era.
+// Produto, a Tabela (categoria de venda) e os Kits. A sub-aba Produtos não inclui nem exclui linha
+// e esses campos ficam só leitura, ali e na grade da aba Tabela (kits e custo); Catálogo, EAN,
+// MEGA, Garantia, Validade e Descrição/Modelo da mala seguem aqui. O servidor diz se já vale
+// (GET /api/pricing/linhas-do-cadastro) e recusa de qualquer jeito (409 linhas_do_cadastro, também
+// no PATCH desses campos) — sem a resposta, a tela fica como era.
 const CODE_LINHAS_DO_CADASTRO = 'linhas_do_cadastro'
 const LINHAS_DO_CADASTRO = 'As linhas de Vendas nascem do cadastro do produto (Estoque › Produtos 2).'
 const DICA_DO_CADASTRO = 'Vem do cadastro do produto (Estoque › Produtos 2): muda lá, e a linha se acerta sozinha.'
-const CAMPOS_DO_CADASTRO = new Set(['sku', 'name', ...Array.from({ length: 8 }, (_, i) => `cost_kit${i + 1}`)])
+const CAMPOS_DO_CADASTRO = new Set(['sku', 'name', 'product_type', 'department', ...Array.from({ length: 8 }, (_, i) => `cost_kit${i + 1}`)])
 type AcertoDasLinhas = { situacao: string; feito: Record<string, number>; pendencias: string[]; em: string }
 type LinhasDoCadastro = { ligado: boolean; mensagem: string; ultimo: AcertoDasLinhas | null }
 const linhasDoCadastro = ref<LinhasDoCadastro | null>(null)
@@ -1698,6 +1699,12 @@ function erroDaLinha(e: any, padrao: string): string {
   return LINHAS_DO_CADASTRO
 }
 function erroDoProduto(code: string | undefined): string {
+  // M-526 item 9: a carga foi gravada com a tela aberta — a frase, e a marca é relida (a célula
+  // passa a ser só leitura).
+  if (code === CODE_LINHAS_DO_CADASTRO) {
+    void loadLinhasDoCadastro()
+    return LINHAS_DO_CADASTRO
+  }
   if (code === 'garantia_do_certificado') return GARANTIA_DO_CERTIFICADO
   if (code === 'sem_certificado') return `Validade: o produto não tem certificado — ele é escolhido em ${ONDE_ESCOLHE_CERTIFICADO}`
   if (code === 'certificado_pela_certificacoes') return `Modelo: o certificado é escolhido em ${ONDE_ESCOLHE_CERTIFICADO}`
@@ -3374,6 +3381,8 @@ function lerGarantiaMeses(raw: string): number | null | undefined {
 
 function startEditProduct(p: PricingProduct, field: string) {
   if (!canEditProdutos.value) return
+  // M-526 item 9: com a carga gravada, o que vem do cadastro não abre para edição (nenhuma célula).
+  if (soLeituraDoCadastro(field)) return
   // Flush any pending edit BEFORE overwriting editing.value. commitEditProduct
   // is now synchronous (PATCH dispatched fire-and-forget inside) so this
   // call cannot race with the new edit we're about to start below.
@@ -8683,8 +8692,8 @@ watch(department, async () => {
       >
         <p>
           <strong>{{ linhasDoCadastro?.mensagem || LINHAS_DO_CADASTRO }}</strong>
-          Aqui não se inclui nem se exclui linha, e o SKU, o Produto e os Kits só mudam lá (a linha se acerta sozinha em alguns minutos).
-          Catálogo, EAN, fotos do MEGA, Garantia e Tabela continuam aqui.
+          Aqui não se inclui nem se exclui linha, e o SKU, o Produto, a Tabela e os Kits só mudam lá (a linha se acerta sozinha em alguns minutos).
+          Catálogo, EAN, fotos do MEGA e Garantia continuam aqui.
         </p>
         <details v-if="pendenciasDoCadastro.length" class="mt-1" data-pendencias-do-cadastro>
           <summary class="cursor-pointer font-medium">
@@ -9134,10 +9143,14 @@ watch(department, async () => {
                   {{ rotuloEmbalagens(p).texto }}
                 </button>
               </td>
+              <!-- M-526 item 9: a Tabela é a categoria de venda do produto (segment_id): com as linhas
+                   pelo cadastro, só leitura. -->
               <td
                 class="px-2 py-1.5 text-xs text-center cursor-pointer"
-                :class="{ 'ring-2 ring-blue-500 ring-inset bg-background': isEditing(p.id, 'product_type'), 'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(p.id, 'product_type') }"
-                @click="!isEditing(p.id, 'product_type') && startEditProduct(p, 'product_type')"
+                :class="{ 'ring-2 ring-blue-500 ring-inset bg-background': isEditing(p.id, 'product_type'), 'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(p.id, 'product_type'), '!cursor-default': soLeituraDoCadastro('product_type') }"
+                :title="soLeituraDoCadastro('product_type') ? DICA_DO_CADASTRO : undefined"
+                data-celula-tabela
+                @click="!soLeituraDoCadastro('product_type') && !isEditing(p.id, 'product_type') && startEditProduct(p, 'product_type')"
               >
                 <select
                   v-if="isEditing(p.id, 'product_type')"
@@ -10398,16 +10411,21 @@ watch(department, async () => {
                   >{{ textoDoCadastro(prod, col.chave) }}</div>
                 </td>
                 <!-- Sticky cost: um kit por coluna (Celular; M-528: cada um com a sua caixa no
-                     Layout; M-290: com o Kit das contas ligado, só os dos kits marcados) -->
+                     Layout; M-290: com o Kit das contas ligado, só os dos kits marcados).
+                     M-526 item 9: com as linhas pelo cadastro, kits e custo só leitura, com a dica
+                     (o kit 1 = o Custo do produto, o kit N = o custo do Composto "Kit N"). -->
                 <td
                   v-else-if="ehColunaKit(col.chave)"
                   class="sticky bg-background px-1 py-1 text-center text-xs z-10 cursor-pointer"
                   :class="[
                     isEditing(prod.id, `cost_${col.chave}`) ? 'ring-2 ring-blue-500 ring-inset' : '',
                     isFlashed(prod.id, `cost_${col.chave}`) ? 'bg-emerald-50 dark:bg-emerald-900/20' : '',
+                    soLeituraDoCadastro(`cost_${col.chave}`) ? '!cursor-default' : '',
                   ]"
                   :style="estiloFixa(col.chave)"
-                  @click="canEditProdutos && !isEditing(prod.id, `cost_${col.chave}`) && startEditProduct(prod as any, `cost_${col.chave}`)"
+                  :title="soLeituraDoCadastro(`cost_${col.chave}`) ? DICA_DO_CADASTRO : undefined"
+                  data-grade-kit
+                  @click="canEditProdutos && !soLeituraDoCadastro(`cost_${col.chave}`) && !isEditing(prod.id, `cost_${col.chave}`) && startEditProduct(prod as any, `cost_${col.chave}`)"
                 >
                   <input
                     v-if="isEditing(prod.id, `cost_${col.chave}`)"
@@ -10425,9 +10443,12 @@ watch(department, async () => {
                   :class="[
                     isEditing(prod.id, 'cost_kit1') ? 'ring-2 ring-blue-500 ring-inset' : '',
                     isFlashed(prod.id, 'cost_kit1') ? 'bg-emerald-50 dark:bg-emerald-900/20' : '',
+                    soLeituraDoCadastro('cost_kit1') ? '!cursor-default' : '',
                   ]"
                   :style="estiloFixa('custo')"
-                  @click="canEditProdutos && !isEditing(prod.id, 'cost_kit1') && startEditProduct(prod as any, 'cost_kit1')"
+                  :title="soLeituraDoCadastro('cost_kit1') ? DICA_DO_CADASTRO : undefined"
+                  data-grade-custo
+                  @click="canEditProdutos && !soLeituraDoCadastro('cost_kit1') && !isEditing(prod.id, 'cost_kit1') && startEditProduct(prod as any, 'cost_kit1')"
                 >
                   <input
                     v-if="isEditing(prod.id, 'cost_kit1')"

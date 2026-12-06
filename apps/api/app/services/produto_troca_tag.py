@@ -187,13 +187,17 @@ async def _skus_casados_pelo_codigo_inteiro(session: AsyncSession) -> tuple[set[
     Tabela de Preços desses departamentos — os dois casam o anúncio pelo
     código INTEIRO (`sku_match.sku_casa_no_departamento`). O departamento é o
     segmento raiz da linha, como a Tabela decide (`pricing/audit._dept_value`).
-    As partes de um kit da célula ("b109.20+a075") entram também."""
+    As partes de um kit da célula ("b109.20+a075") entram também. M-526 item 5: só as linhas
+    ATIVAS — a inativa (ficou sem produto do cadastro) não casa com anúncio, como em
+    `_linhas_celular_eletro` (push.linhas_do_departamento)."""
     raizes = await _load_segment_roots(session)
     mala: set[str] = set()
     catalogo: set[str] = set()
     for sku_celula, segmento, departamento in (
         await session.execute(
-            select(PricingProduct.sku, PricingProduct.segment_id, PricingProduct.department)
+            select(PricingProduct.sku, PricingProduct.segment_id, PricingProduct.department).where(
+                PricingProduct.is_active.is_(True)
+            )
         )
     ).all():
         dept = raizes.get(segmento) or (str(departamento.value) if departamento else "")

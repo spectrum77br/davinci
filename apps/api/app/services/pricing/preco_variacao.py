@@ -678,10 +678,16 @@ async def _ler(
         return [], None
 
     folhas = [sid for sid, (slug, _tipo) in leaves_by_id.items() if slug == DEPARTAMENTO_CELULAR]
+    # M-526 item 5: só as linhas ATIVAS — a inativa (ficou sem produto do cadastro) não casa com
+    # anúncio: a célula dela não manda preço por variação nem tira a variação de outra linha (o
+    # "mais específico vence" de `outras`).
     produtos = (
         (
             await session.execute(
-                select(PricingProduct).where(PricingProduct.segment_id == _uuids([raiz, *folhas]))
+                select(PricingProduct).where(
+                    PricingProduct.segment_id == _uuids([raiz, *folhas]),
+                    PricingProduct.is_active.is_(True),
+                )
             )
         )
         .scalars()

@@ -38,6 +38,7 @@ from app.config import get_settings
 from app.historico.sistema import NOME_SISTEMA
 from app.models import (
     CentroCusto,
+    FinanceiroSuprimentos,
     HistoricoEvento,
     Integration,
     IntegrationPlatform,
@@ -532,6 +533,53 @@ def test_desfazer_olha_so_as_colunas_da_carga():
     mexida_fora = {**deixada, "ean": "7908000000001", "midias_contadas_em": "2026-12-07"}
     carga.planejar_desfazer(voltas, {u[0]: mexida_fora, u[1]: mexida_fora}, set())
     assert [v.acao for v in voltas] == [carga.DESLIGAR, carga.DEVOLVER]
+
+
+CERT = UUID(int=777)
+HERDADOS = {
+    "preco_catalogo": Decimal("1290.00"),
+    "certificacao_id": CERT,
+    "in_catalog": True,
+    "prioridade_estoque": "sp",
+}
+
+
+def test_linha_nova_herda_da_origem_e_sem_origem_fica_vazia():
+    """Fechamento: a linha NOVA copia da linha de onde vieram mais números do grupo (`_origem`) o
+    preço de catálogo, o certificado, o "no catálogo" e a prioridade antiga; sem origem, nada. A
+    reaproveitada (o mesmo id) fica com os dela. O de-para diz o que a nova herdou."""
+    codigos = [
+        _c("b201.12.ci", "Mala tamanho 12", 112, dept="mala", cat=MALAS, produto_modelo="P8 Sinal"),
+        _c("b202.12.ci", "Mala tamanho 12", 112, dept="mala", cat=MALAS, produto_modelo="P8 Sinal"),
+        _c("b201.14.ci", "Mala tamanho 14", 114, dept="mala", cat=MALAS, produto_modelo="P8 Sinal"),
+        _c("b999.20.ci", "Mala Nova 20", 120, dept="mala", cat=MALAS, produto_modelo="P7 Onda"),
+    ]
+    p8 = _l(10, "b201.12,b202.12,b201.14", "Mala P8 Sinal", dept="mala", seg=MALAS, **HERDADOS)
+    plano = ldc.planejar(ldc.agrupar(codigos), [p8])
+    [reuso] = plano.com(ldc.REAPROVEITAR)
+    assert reuso.linha.id == p8.id and not set(ldc.HERDADOS) & set(reuso.novos)
+    assert {c: reuso.valor(c) for c in ldc.HERDADOS} == HERDADOS  # os dela, sem mudar
+    novas = {m.valor("sku"): m for m in plano.com(ldc.CRIAR)}
+    assert sorted(novas) == ["b201.14", "b999.20"]
+    herda = novas["b201.14"]
+    assert herda.origem.id == p8.id
+    assert {c: herda.novos[c] for c in ldc.HERDADOS} == HERDADOS
+    sem = novas["b999.20"]
+    assert sem.origem is None and not set(ldc.HERDADOS) & set(sem.novos)
+    assert [sem.valor(c) for c in ldc.HERDADOS] == [None] * 4
+    # O cálculo da simulação usa o preço de catálogo herdado; o de-para diz o que veio.
+    leitura = SimpleNamespace(certificados={CERT: "Anatel 01234-22"})
+    assert carga._produto_depois(herda, leitura).preco_catalogo == Decimal("1290.00")
+    assert carga._produto_depois(sem, leitura).preco_catalogo is None
+    assert carga.texto_herda(herda, leitura) == (
+        "herda da origem: preço catálogo 1290,00, certificado Anatel 01234-22, no catálogo, "
+        "prioridade sp"
+    )
+    assert carga.texto_herda(sem, leitura) == "" and carga.texto_herda(reuso, leitura) == ""
+    so_preco = ldc.Mudanca(ldc.CRIAR, origem=p8, novos={"preco_catalogo": Decimal("80")})
+    assert carga.texto_herda(so_preco, leitura) == (
+        "herda da origem: preço catálogo 80,00, certificado —"
+    )
 
 
 # ================================================================ com banco
@@ -1105,6 +1153,115 @@ async def test_desfazer_volta_tudo_e_apaga_as_linhas_criadas(db: AsyncSession, c
     # De novo: nada mais a desfazer (as linhas da cópia ficam marcadas).
     voltas2, feito2 = await carga.desfazer(db, gravar_=True, saida=lambda _: None)
     assert voltas2 == [] and feito2 == Counter()
+
+
+async def _p8_com_herdados(db: AsyncSession, cena) -> UUID:
+    """A linha do P8 com preço de catálogo, certificado, "no catálogo" e prioridade — e o que NÃO
+    vai para a linha nova (EAN, pasta e contagem do MEGA). Devolve o id do certificado."""
+    cert = FinanceiroSuprimentos(certificado="anatel", numero="01234-22", modelo="P8")
+    db.add(cert)
+    await db.flush()
+    cert_id = cert.id
+    await db.execute(
+        update(PricingProduct)
+        .where(PricingProduct.id == cena.linha["p8"])
+        .values(
+            **{**HERDADOS, "certificacao_id": cert_id},
+            ean="7908000000001",
+            fotos_path="Malas/P8 Sinal",
+            fotos_count=7,
+        )
+    )
+    await db.commit()
+    return cert_id
+
+
+async def test_simulacao_mostra_o_que_a_linha_nova_herda_e_o_preco_de_catalogo(
+    db: AsyncSession, cena
+):
+    """A coluna de catálogo da linha nova calcula com o preço herdado (não fica "—"), e o de-para
+    diz o que ela herda."""
+    await _p8_com_herdados(db, cena)
+    base = await db.get(PricingAccount, cena.conta["mala"])
+    filha = PricingAccount(
+        user_id=cena.admin,
+        name="Catálogo Mala",
+        platform=PricingPlatform.SHOPEE,
+        segment_id=base.segment_id,
+        kit_number=1,
+        canal="catalogo",
+        conta_base_id=base.id,
+    )
+    db.add(filha)
+    await db.commit()
+    filha_id = filha.id
+    plano, leitura, rel = await carga.planejar_tudo(db, _produtos())
+    # O preço da coluna de catálogo antes (linha do P8) e depois (cada linha nova), com as contas
+    # ainda carregadas (o rollback abaixo expira os objetos da sessão).
+    novas = {m.valor("sku"): m for m in plano.com(ldc.CRIAR)}
+    conta = leitura.contas_por_id[filha_id]
+    p8 = leitura.linha(cena.linha["p8"])
+    tipo_p8 = leitura.tipo_de.get(p8.segment_id)
+    antes = carga._preco(conta, carga._produto_antes(p8, leitura), None, tipo_p8, leitura)
+    depois = {
+        sku: carga._preco(
+            conta,
+            carga._produto_depois(novas[sku], leitura),
+            None,
+            leitura.tipo_de.get(novas[sku].valor("segment_id")),
+            leitura,
+        )
+        for sku in ("b201.24", "b301.20")
+    }
+    await db.rollback()
+    assert antes is not None
+    assert depois == {"b201.24": antes, "b301.20": antes}
+    assert {novas[sku].origem.id for sku in depois} == {cena.linha["p8"]}
+    # Na coluna de catálogo, nenhum preço muda (antes saía "—" na linha nova).
+    rotulo = "Catálogo Mala (kit 1, catálogo)"
+    assert not [i for i in rel.de("mala", carga.S_PRECO) if i.conta == rotulo]
+    depara = {i.depois: i.detalhe for i in rel.de("mala", carga.S_DEPARA)}
+    herda = (
+        "; herda da origem: preço catálogo 1290,00, certificado Anatel 01234-22, no catálogo, "
+        "prioridade sp"
+    )
+    assert depara["“Mala tamanho 24” [b201.24]"].endswith(herda)
+    assert depara["“Mala tamanho 20” [b301.20]"].endswith(herda)
+    # Sem origem (z2825 não estava em linha nenhuma): nada a herdar, nada no de-para.
+    [z] = [i for i in rel.de("celular", carga.S_DEPARA) if i.depois.endswith("[z2825]")]
+    assert z.detalhe.endswith("; sem origem")
+
+
+async def test_gravar_linha_nova_herda_da_origem_e_o_desfazer_ainda_apaga(db: AsyncSession, cena):
+    """A linha nova grava os 4 campos da origem (EAN e MEGA não vão); a sem origem fica vazia; a
+    reaproveitada fica com os dela. O desfazer apaga a nova mesmo com os herdados (foi a carga que
+    os gravou: não é "alguém digitou")."""
+    cert_id = await _p8_com_herdados(db, cena)
+    antes = await _linhas(db)
+    await carga.rodar(db, _produtos(), gravar_=True, saida=lambda _: None, dia=DIA)
+    depois = await _linhas(db)
+    novas = {v["sku"]: v for i, v in depois.items() if i not in antes}
+
+    def _herdados(v: dict) -> tuple:
+        return (
+            _dec(v["preco_catalogo"]),
+            v["certificacao_id"],
+            v["in_catalog"],
+            v["prioridade_estoque"],
+        )
+
+    for sku in ("b201.24", "b301.20"):
+        v = novas[sku]
+        assert _herdados(v) == (Decimal("1290.00"), str(cert_id), True, "sp"), sku
+        assert (v["ean"], v["fotos_path"], v["fotos_count"]) == (None, None, None), sku
+    assert _herdados(novas["z2825"]) == (None, None, False, None)
+    p8 = depois[cena.linha["p8"]]
+    assert _herdados(p8) == _herdados(antes[cena.linha["p8"]])
+    assert (p8["ean"], p8["fotos_path"]) == ("7908000000001", "Malas/P8 Sinal")
+    voltas, feito = await carga.desfazer(db, gravar_=True, saida=lambda _: None)
+    assert Counter(v.acao for v in voltas) == Counter({carga.DEVOLVER: 7, carga.APAGAR: 5})
+    assert feito[carga.APAGAR] == 5
+    assert await _linhas(db) == antes
 
 
 async def test_desfazer_nao_mexe_no_que_alguem_mudou_depois(db: AsyncSession, cena):

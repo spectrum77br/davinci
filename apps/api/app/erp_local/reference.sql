@@ -93,7 +93,8 @@ SELECT json_build_object(
    to_char(s.fim,'YYYY-MM-DD') AS certificate_valid_until,
    p.updated_at
    FROM davinci.pricing_products p
-   LEFT JOIN davinci.financeiro_suprimentos s ON s.id=p.certificacao_id ORDER BY p.id) t),
+   LEFT JOIN davinci.financeiro_suprimentos s ON s.id=p.certificacao_id
+   WHERE p.is_active ORDER BY p.id) t),
  'certificate_skus',(SELECT coalesce(json_agg(t),'[]') FROM (
    SELECT k.sku AS id,k.sku,k.suprimento_id::text AS certificate_id,s.certificado AS certificate,
    s.numero AS certificate_number,s.modelo AS certificate_model,

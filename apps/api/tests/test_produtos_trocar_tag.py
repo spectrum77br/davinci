@@ -14,7 +14,7 @@ from decimal import Decimal
 import httpx
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
@@ -296,6 +296,21 @@ async def test_previa_com_cada_motivo_de_pular(
     assert "PATCH" not in bling.metodos()
     assert (await db.execute(select(ProdutoTrocaTag))).first() is None
     assert await _sku_de(db, 880501) == "z2819"
+
+
+async def test_linha_inativa_da_tabela_nao_segura_o_codigo(
+    client: AsyncClient, db: AsyncSession, cenario, bling, admin
+):
+    """M-526 item 5: a linha INATIVA (ficou sem produto do cadastro; nunca é apagada) não casa
+    com anúncio — o k300 dela não é mais pulado como "catálogo: casa pelo código inteiro"."""
+    await db.execute(
+        update(PricingProduct).where(PricingProduct.sku == "k300").values(is_active=False)
+    )
+    await db.commit()
+    r = await client.post(f"{URL}/previa", json={"skus": ["k300"], "tag": ".sa"})
+    assert r.status_code == 200, r.text
+    [item] = r.json()["itens"]
+    assert (item["acao"], item["motivo"], item["novo"]) == ("alterar", None, "k300.sa")
 
 
 async def test_execucao_troca_so_os_alterar_com_patch_e_registra(

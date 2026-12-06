@@ -28,6 +28,8 @@ const nomes = [
   'ONDE_ESCOLHE_CERTIFICADO', 'certTitulo', 'certModelo', 'certModeloTitulo', 'certConflitoTitulo', 'garantiaDoCertificado', 'garantiaTitulo', 'validadeTitulo', 'lerDataValidade',
   'espelharCertificado', 'GARANTIA_MESES_MAX', 'lerGarantiaMeses', '_patchProduct',
   'VALIDADE_INCOMPLETA', 'dataIncompleta', 'GARANTIA_DO_CERTIFICADO', 'erroDoProduto', 'commitEditProduct',
+  // M-526 (fechamento): a recusa das linhas pelo cadastro (409 linhas_do_cadastro) no PATCH da célula.
+  'CODE_LINHAS_DO_CADASTRO', 'LINHAS_DO_CADASTRO',
 ]
 const compiled = ts.transpileModule(nomes.map(pega).join('\n'), {
   compilerOptions: { target: ts.ScriptTarget.ES2022 }, reportDiagnostics: true,
@@ -54,9 +56,11 @@ function pagina({ podeEditar = true, linhas = [], resposta } = {}) {
     editing: { value: null },
     editValue: { value: '' },
     editInputRef: { value: null },
+    marcaRelida: { n: 0 },
+    loadLinhasDoCadastro: async () => { env.marcaRelida.n += 1 },
   }
   const fns = new Function(...Object.keys(env), `${compiled.outputText}
-return { ONDE_ESCOLHE_CERTIFICADO, certModelo, certModeloTitulo, certConflitoTitulo, certTitulo, garantiaDoCertificado, garantiaTitulo, validadeTitulo, lerDataValidade, espelharCertificado, _patchProduct, commitEditProduct, erroDoProduto, VALIDADE_INCOMPLETA, GARANTIA_DO_CERTIFICADO }`)(...Object.values(env))
+return { ONDE_ESCOLHE_CERTIFICADO, certModelo, certModeloTitulo, certConflitoTitulo, certTitulo, garantiaDoCertificado, garantiaTitulo, validadeTitulo, lerDataValidade, espelharCertificado, _patchProduct, commitEditProduct, erroDoProduto, VALIDADE_INCOMPLETA, GARANTIA_DO_CERTIFICADO, LINHAS_DO_CADASTRO }`)(...Object.values(env))
   return { ...fns, env, chamadas, flashes }
 }
 
@@ -246,6 +250,16 @@ async function run() {
     // tela não manda mais prioridade_estoque; a frase da recusa da M-293 (400 prioridade_pelo_estoque,
     // que continua no servidor) saiu junto com o setPrioridade: nada na tela chega nela.
     assert.equal(s3.erroDoProduto('prioridade_pelo_estoque'), 'prioridade_pelo_estoque')
+    assert.equal(s3.env.marcaRelida.n, 0)
+    // M-526 (fechamento): a carga das linhas pelo cadastro foi gravada com a tela aberta — o PATCH
+    // do SKU/Produto/Kits volta 409 linhas_do_cadastro: a frase, e a marca é relida.
+    const s4 = pagina({
+      linhas: [produto()],
+      resposta: Object.assign(new Error('409'), { data: { detail: { code: 'linhas_do_cadastro', message: s3.LINHAS_DO_CADASTRO } } }),
+    })
+    await s4._patchProduct('p1', 'name', 'Outro nome')
+    assert.equal(s4.env.productsErr.value, 'As linhas de Vendas nascem do cadastro do produto (Estoque › Produtos 2).')
+    assert.equal(s4.env.marcaRelida.n, 1)
   }
 
   // 5d) Validade com data incompleta ou que não existe: o <input type="date">

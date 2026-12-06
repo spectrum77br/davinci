@@ -36,6 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.models import (
     CentroCusto,
+    FinanceiroSuprimentos,
     PricingAccount,
     PricingConferencia,
     PricingConferenciaMargemProduto,
@@ -263,6 +264,8 @@ class Leitura:
     # (integração, anúncio, variação, sku) dos anúncios ativos
     anuncios: list[tuple[UUID, str, str | None, str]] = field(default_factory=list)
     carga_m525: bool = True
+    # certificado gravado nas linhas → o nome curto (o de-para da linha nova diz o que ela herda)
+    certificados: dict[UUID, str] = field(default_factory=dict)
 
     def linha(self, lid: UUID) -> ldc.LinhaHoje:
         return next(x for x in self.linhas if x.id == lid)
@@ -306,7 +309,7 @@ async def ler_linhas(
         t.c.garantia_meses,
         *(t.c[f"cost_kit{k}"] for k in ldc.KITS),
         t.c.is_active,
-        t.c.preco_catalogo,
+        *(t.c[c] for c in ldc.HERDADOS),
     ).order_by(t.c.id)
     if travar:
         q = q.with_for_update()
@@ -325,6 +328,10 @@ async def ler_linhas(
                 ativa=bool(r.is_active),
                 user_id=r.user_id,
                 department=_texto_enum(r.department),
+                preco_catalogo=r.preco_catalogo,
+                certificacao_id=r.certificacao_id,
+                in_catalog=bool(r.in_catalog),
+                prioridade_estoque=r.prioridade_estoque,
             )
         )
         catalogo[r.id] = r.preco_catalogo
@@ -375,7 +382,29 @@ async def ler_tudo(session: AsyncSession) -> Leitura:
         if s
     ]
     leitura.carga_m525 = await pcv.carga_vendas_gravada(session)
+    certs = {x.certificacao_id for x in linhas if x.certificacao_id is not None}
+    if certs:
+        leitura.certificados = {
+            i: nome_do_certificado(cert, numero, modelo)
+            for i, cert, numero, modelo in (
+                await session.execute(
+                    select(
+                        FinanceiroSuprimentos.id,
+                        FinanceiroSuprimentos.certificado,
+                        FinanceiroSuprimentos.numero,
+                        FinanceiroSuprimentos.modelo,
+                    ).where(FinanceiroSuprimentos.id.in_(certs))
+                )
+            ).all()
+        }
     return leitura
+
+
+def nome_do_certificado(certificado: str | None, numero: str | None, modelo: str | None) -> str:
+    """O nome curto do certificado: "Anatel 01234-22" (sem número: o modelo)."""
+    tipo = str(certificado or "").strip().capitalize()
+    resto = str(numero or "").strip() or str(modelo or "").strip()
+    return " ".join(x for x in (tipo, resto) if x) or "sem nome"
 
 
 def _integracoes(leitura: Leitura, dept: str) -> set[UUID]:

@@ -1457,6 +1457,20 @@ async def patch_product(
         if sid is None:
             raise HTTPException(400, detail={"code": "invalid_segment"})
         data["segment_id"] = sid
+    # M-526 item 9: com a carga das linhas pelo cadastro gravada, o SKU, o nome, a categoria
+    # (segment_id), o ativo e os kits vêm do cadastro do produto — mudar aqui é recusado (o
+    # acerto desfaria). O mesmo valor passa; o resto da linha segue livre. A marca só é lida
+    # quando o PATCH muda um desses campos.
+    if linhas_acerto.campos_do_cadastro_que_mudam(data, row) and await linhas_acerto.ligadas(
+        session
+    ):
+        raise HTTPException(
+            409,
+            detail={
+                "code": linhas_acerto.CODE_SEM_CRIACAO,
+                "message": linhas_acerto.MSG_SEM_CRIACAO,
+            },
+        )
     if data.get("segment_id") is not None:
         # M-153, etapa 1: a raiz de centro de custo novo e os filhos dela não vão para a linha
         # (por qualquer caminho: segment_id explícito ou departamento + product_type).
@@ -2698,6 +2712,8 @@ async def get_actual_prices(
                 and_(
                     PricingProduct.id == pricing_product_id,
                     user_scope(PricingProduct, user),
+                    # M-526 item 5: a linha inativa não casa com anúncio (não lê preço vivo).
+                    PricingProduct.is_active.is_(True),
                 )
             )
         )

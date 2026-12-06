@@ -35,8 +35,10 @@ GRAVAR (--gravar), numa transação só (ou entra tudo, ou nada):
   b) CÓPIA COMPLETA de pricing_products em pricing_products_backup_m526_<AAAAMMDD> (cada linha
      inteira em jsonb e o que a carga fez com ela; "backup" no nome = fora do gatilho do Histórico);
   c) grava: reaproveitada (o mesmo id: troca sku, name, segment_id, garantia_meses, cost_kit*), nova
-     (dono = o mais comum das linhas do departamento; department vazio, como o POST da tela) e
-     desativada (is_active falso; nunca apaga);
+     (dono = o mais comum das linhas do departamento; department vazio, como o POST da tela; herda
+     da linha de onde vieram mais números do grupo o preço de catálogo, o certificado, o "no
+     catálogo" e a prioridade antiga — linhas_do_cadastro.HERDADOS) e desativada (is_active falso;
+     nunca apaga);
   d) Histórico como sistema, um evento por linha, com a ação "Carga das linhas de Vendas pelo
      cadastro (M-526)" e, quando um código muda de linha, de onde ele veio;
   e) commit.
@@ -219,17 +221,37 @@ def _rotulo_conta(c: PricingAccount) -> str:
 
 
 def _produto_depois(m: ldc.Mudanca, leitura: Leitura) -> SimpleNamespace:
+    """A linha depois, para o cálculo do preço. O preço de catálogo: o da linha reaproveitada;
+    na linha nova, o que ela herda da origem (sem origem, nenhum: as colunas de catálogo ficam
+    "—")."""
     return SimpleNamespace(
         **{f"cost_kit{k}": m.valor(f"cost_kit{k}") for k in ldc.KITS},
-        preco_catalogo=leitura.preco_catalogo.get(m.linha.id) if m.linha is not None else None,
+        preco_catalogo=m.valor("preco_catalogo"),
     )
 
 
 def _produto_antes(linha: ldc.LinhaHoje, leitura: Leitura) -> SimpleNamespace:
     return SimpleNamespace(
         **{f"cost_kit{k}": linha.custos[k - 1] for k in ldc.KITS},
-        preco_catalogo=leitura.preco_catalogo.get(linha.id),
+        preco_catalogo=linha.preco_catalogo,
     )
+
+
+def texto_herda(m: ldc.Mudanca, leitura: Leitura) -> str:
+    """O que a linha nova herda da origem (curto): "herda da origem: preço catálogo 1290,00,
+    certificado Anatel 01234-22" (+ ", no catálogo" e ", prioridade sp" quando a origem tem)."""
+    if m.acao != ldc.CRIAR or m.origem is None:
+        return ""
+    cert = m.valor("certificacao_id")
+    partes = [
+        f"preço catálogo {_brl(m.valor('preco_catalogo'))}",
+        f"certificado {leitura.certificados.get(cert, 'sem nome') if cert else '—'}",
+    ]
+    if m.valor("in_catalog"):
+        partes.append("no catálogo")
+    if m.valor("prioridade_estoque"):
+        partes.append(f"prioridade {m.valor('prioridade_estoque')}")
+    return "herda da origem: " + ", ".join(partes)
 
 
 def _preco(conta: PricingAccount, produto, override, tipo, leitura: Leitura) -> Decimal | None:
@@ -281,6 +303,7 @@ def montar_relatorio(
                 )
             elif m.acao == ldc.CRIAR:
                 origem = f"origem {m.origem.id} {m.origem.rotulo}" if m.origem else "sem origem"
+                herda = texto_herda(m, leitura)
                 add(
                     Item(
                         d,
@@ -290,7 +313,7 @@ def montar_relatorio(
                         detalhe=(
                             f"{leitura.nome_seg.get(m.valor('segment_id'), '?')}; custo "
                             f"{_brl(m.valor('cost_kit1'))}; garantia {m.valor('garantia_meses')}; "
-                            f"{origem}"
+                            f"{origem}" + (f"; {herda}" if herda else "")
                         ),
                     )
                 )
@@ -925,7 +948,9 @@ def planejar_desfazer(
             continue
         if v.acao_carga == ldc.CRIAR:
             # Linha nova em que alguém digitou algo (EAN, Catálogo…) ou com coisa pendurada:
-            # desativa e guarda; apagar só a que está inteira como a carga deixou.
+            # desativa e guarda; apagar só a que está inteira como a carga deixou. O que ela herdou
+            # da origem (preço de catálogo, certificado…) foi a própria carga que gravou: está na
+            # `deixada` e não conta como "digitou".
             if v.linha_id in penduradas or atual.get("fotos_path") or atual != v.deixada:
                 v.acao = DESLIGAR
                 v.detalhe = (

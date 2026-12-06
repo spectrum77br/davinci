@@ -43,9 +43,11 @@ de hoje do mesmo departamento, após o corte de services/pricing/sku_match (o ma
 um grupo só e cada grupo fica com uma linha só: os pares com mais números em comum primeiro (empate:
 mesma Condição e Categoria de venda, depois o menor id da linha). Linha reaproveitada mantém o id
 (e tudo que pendura nele); troca sku, name, segment_id, garantia_meses e cost_kit*. Grupo sem linha:
-linha nova. Linha sem grupo: desativada (is_active falso, nunca apagada) — MENOS a que tem anúncio
-ativo, preço fixado ou cartão da Conferência (`protecoes`, só com `desativar_protegidas`) e a que
-tem número de Insumos/sem centro (nunca).
+linha nova, que herda da linha de onde vieram mais números do grupo (`_origem`) o preço de
+catálogo, o certificado, o "no catálogo" e a prioridade antiga (HERDADOS). Linha sem grupo:
+desativada (is_active falso, nunca apagada) — MENOS a que tem anúncio ativo, preço fixado ou
+cartão da Conferência (`protecoes`, só com `desativar_protegidas`) e a que tem número de
+Insumos/sem centro (nunca).
 
 ACERTO SOZINHO (item 7, `planejar(..., reativar=True)` + `plano_do_acerto`): a mesma regra, com
 duas diferenças. (a) Grupo que ficou sem linha ativa volta para a linha INATIVA do mesmo
@@ -415,7 +417,9 @@ def agrupar(codigos: Iterable[Codigo]) -> Resultado:
 @dataclass(frozen=True)
 class LinhaHoje:
     """Uma linha de pricing_products como está. `departamento` = a raiz do segmento (slug);
-    `custos` = cost_kit1..cost_kit8; `department` = a coluna antiga (entra na chave única)."""
+    `custos` = cost_kit1..cost_kit8; `department` = a coluna antiga (entra na chave única). Os
+    HERDADOS (preço de catálogo, certificado, "no catálogo", prioridade antiga) são o que a linha
+    NOVA copia da linha de onde veio (`_origem`)."""
 
     id: UUID
     departamento: str | None
@@ -427,6 +431,10 @@ class LinhaHoje:
     ativa: bool = True
     user_id: UUID | None = None
     department: str | None = None
+    preco_catalogo: Decimal | None = None
+    certificacao_id: UUID | None = None
+    in_catalog: bool = False
+    prioridade_estoque: str | None = None
 
     @property
     def codigos(self) -> frozenset[str]:
@@ -519,12 +527,19 @@ COLUNAS = (
     *(f"cost_kit{k}" for k in KITS),
     "is_active",
 )
+# M-526 (fechamento): a linha NOVA nasce com estes campos da linha de onde vieram mais números do
+# grupo (`_origem`) — o custo das colunas de catálogo (calc.py usa o preco_catalogo da linha), o
+# certificado, o "no catálogo" e a prioridade antiga. Sem origem, vazios (como o POST da tela).
+# NÃO vão: EAN, pasta/contagens do MEGA e embalagens (são do produto; vão para o Produtos 2 na
+# M-529). A linha reaproveitada ou reativada (o mesmo id) fica com os dela: só COLUNAS mudam.
+HERDADOS = ("preco_catalogo", "certificacao_id", "in_catalog", "prioridade_estoque")
 
 
 @dataclass
 class Mudanca:
-    """O que acontece com uma linha. `novos` = os valores de COLUNAS depois (CRIAR: todos; os
-    outros: só os que mudam). `vieram` = número → linhas de onde veio (só os que mudam de linha)."""
+    """O que acontece com uma linha. `novos` = os valores de COLUNAS depois (CRIAR: todos, mais os
+    HERDADOS da `origem` quando há; os outros: só os que mudam). `vieram` = número → linhas de
+    onde veio (só os que mudam de linha)."""
 
     acao: str
     linha: LinhaHoje | None = None
@@ -798,7 +813,8 @@ def _origem(
 
 
 def _valores(m: Mudanca) -> dict:
-    """Os valores do grupo na linha: CRIAR = todos; REAPROVEITAR = só os que mudam."""
+    """Os valores do grupo na linha: CRIAR = todos (e os HERDADOS da origem, se há); REAPROVEITAR
+    = só os que mudam (os HERDADOS nunca: a linha fica com os dela)."""
     g = m.grupo
     assert g is not None
     base = m.linha if m.linha is not None else m.origem
@@ -824,6 +840,8 @@ def _valores(m: Mudanca) -> dict:
         coluna = f"cost_kit{k}"
         valores[coluna] = g.custos_kit[k] if k in g.custos_kit else _hoje(coluna)
     if m.linha is None:
+        if m.origem is not None:
+            valores.update({c: _valor_hoje(m.origem, c) for c in HERDADOS})
         return valores
     return {c: v for c, v in valores.items() if not _igual(c, v, _valor_hoje(m.linha, c))}
 
