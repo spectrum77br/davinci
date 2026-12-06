@@ -912,6 +912,35 @@ def test_a_mesma_linha_lida_de_novo_nao_aplica_duas_vezes(erp, cena):
     assert r["comandos"] == 0 and reservado(erp, "a1") == 1
 
 
+def test_a_sobreposicao_ja_feita_nao_toma_a_trava_do_saldo(erp, cena, monkeypatch):
+    """Revisão (06/12): as linhas da sobreposição que já têm evento nesta gravação são puladas
+    antes do `decidir` (sem trava do saldo nem BEGIN IMMEDIATE); a linha nova é decidida."""
+    dv = cena
+    dv.pedido(1012, "6")
+    dv.troca(1012, 6, 21)
+    dv.troca(1012, 21, 6)
+    rodar(erp, dv)
+    decididas = []
+    original = rp._Rodada.decidir
+
+    def decidir(self, bling_id, numero, passo, montar, **kw):
+        decididas.append((passo, kw.get("desde_hist")))
+        return original(self, bling_id, numero, passo, montar, **kw)
+
+    monkeypatch.setattr(rp._Rodada, "decidir", decidir)
+    nova = dv.troca(1012, 6, 15)
+    r = rodar(erp, dv)
+    assert [d for d in decididas if d[0] == "historico"] == [("historico", nova)]
+    assert (r["ja_feitas"], r["linhas"]) == (2, 1)
+    assert reservado(erp, "a1") == 0
+    with erp.connection() as db:  # o cursor voltou: as linhas lidas de novo continuam puladas
+        db.execute("UPDATE reserva_pedidos_meta SET cursor=0")
+    decididas.clear()
+    r = rodar(erp, dv)
+    assert [d for d in decididas if d[0] == "historico"] == [] and r["ja_feitas"] == 3
+    assert r["comandos"] == 0 and reservado(erp, "a1") == 0
+
+
 def test_a_mesma_chave_da_operacao_devolve_replayed(erp, cena):
     payload = rp._payload(
         G,

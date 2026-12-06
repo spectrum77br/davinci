@@ -1722,6 +1722,9 @@ class _Rodada:
         self.resumo = resumo
         self.efeitos = Counter()
         self.segurados = set()
+        # As linhas da sobreposição (cursor − SOBREPOSICAO) já decididas nesta gravação: puladas sem
+        # tomar a trava do saldo nem abrir transação (o `_feito` dentro dela continua a garantia).
+        self.ja_feitas = set()
 
     # -- uma transação por pedido
     def decidir(self, bling_id, numero, passo, montar, *, desde_hist=None, linha=None):
@@ -1852,6 +1855,9 @@ class _Rodada:
             bid, hid = int(r["bling_id"]), int(r["id"])
             if bid in self.segurados:
                 self.resumo["seguradas_puladas"] += 1
+                continue
+            if hid in self.ja_feitas:
+                self.resumo["ja_feitas"] += 1
                 continue
             pedido = self.pedidos.get(bid) or {}
 
@@ -2236,6 +2242,7 @@ def _rodada(erp, reader, agora, schema) -> dict:
         refeitos=0,
         linhas=0,
         seguradas_puladas=0,
+        ja_feitas=0,
         novos=0,
         itens=0,
         divergencias=0,
@@ -2264,6 +2271,13 @@ def _rodada(erp, reader, agora, schema) -> dict:
             )
         }
         no_livro = {row[0] for row in db.execute("SELECT bling_id FROM reserva_pedidos")}
+        r.ja_feitas = {
+            row[0]
+            for row in db.execute(
+                "SELECT hist_id FROM reserva_pedidos_eventos WHERE gravacao=? AND hist_id>?",
+                (g, desde),
+            )
+        }
     r.historico_()
     r.novos(no_livro)
     r.itens()
