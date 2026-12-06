@@ -53,8 +53,10 @@ que está como a carga deixou NAS COLUNAS DA CARGA volta ao que era (sku, name, 
 garantia_meses, cost_kit*, is_active; o resto da linha — contagem do MEGA, EAN, Catálogo — fica
 como está); a linha que a carga criou é apagada se nada pendurou nela e ninguém digitou nada nela
 depois (senão, desativada e listada) — o que ela herdou da origem (EAN, pasta do MEGA…) foi a
-carga que gravou, e as contagens do MEGA (que o robô regrava todo dia) não contam; pasta ou EAN
-trocados depois contam; a que alguém mexeu depois nas colunas da carga NÃO é mexida (listada). A
+carga que gravou, e o que o MEGA regrava em toda linha da pasta (as contagens, todo dia, e a
+caixa — embalagens_path/url — quando a pasta de embalagens aparece, some ou recebe arquivo por
+qualquer linha da pasta) não conta; pasta de fotos ou EAN trocados depois contam; a que alguém
+mexeu depois nas colunas da carga NÃO é mexida (listada). A
 garantia que muda (na carga e no desfazer) vira vigência (pricing_garantia_prazo), como no PATCH
 da tela. Histórico: "Desfeito — …".
 
@@ -915,10 +917,21 @@ _VOLTAM = ("sku", "name", "segment_id", "garantia_meses", *(f"cost_kit{k}" for k
 # desfazer — senão, um dia depois da carga, nenhuma linha com pasta do MEGA voltava.
 _DA_CARGA = (*_VOLTAM, "is_active")
 # Na linha NOVA, "alguém mexeu depois" olha a linha inteira (o que ela herdou da origem — EAN,
-# pasta do MEGA… — foi a carga que gravou: está na `deixada`), MENOS o que o robô do MEGA regrava
-# todo dia às 07h25 em toda linha com pasta (a linha nova herda a pasta: sem isto, um dia depois
-# da carga nenhuma linha nova seria apagada). Pasta ou EAN trocados depois contam.
-_RECONTAGEM_DO_MEGA = ("fotos_count", "videos_count", "embalagens_count", "midias_contadas_em")
+# pasta do MEGA… — foi a carga que gravou: está na `deixada`), MENOS o que o MEGA regrava em TODA
+# linha da mesma pasta de fotos (a linha nova herda a pasta: sem isto, um dia depois da carga
+# nenhuma linha nova seria apagada): as contagens (robô das 07h25, services/mega_midias._aplicar)
+# e a caixa — embalagens_path/embalagens_url, que o robô iguala ao que o MEGA tem (pasta de
+# embalagens que nasce ou some) e que o envio de embalagem por QUALQUER linha da pasta grava em
+# todas (routers/pricing_mega). A caixa fica no MEGA e na linha de origem (mesma pasta): apagar a
+# nova não perde nada. Pasta de fotos ou EAN trocados depois contam.
+_RECONTAGEM_DO_MEGA = (
+    "fotos_count",
+    "videos_count",
+    "embalagens_count",
+    "midias_contadas_em",
+    "embalagens_path",
+    "embalagens_url",
+)
 
 
 def _como_a_carga_deixou(atual: Mapping, deixada: Mapping) -> bool:

@@ -1374,6 +1374,59 @@ async def test_desfazer_desativa_a_linha_nova_com_a_pasta_trocada_depois(db: Asy
     )
 
 
+async def test_desfazer_apaga_a_linha_nova_depois_que_o_mega_liga_a_caixa_da_pasta(
+    db: AsyncSession, cena
+):
+    """Revisão: a caixa (embalagens) é da PASTA — o robô do MEGA (07h25) e o envio de embalagem
+    de qualquer linha da pasta gravam embalagens_path/embalagens_url em TODAS as linhas com a mesma
+    pasta de fotos, a nova também (ela herdou a pasta). Isso não é "alguém mexeu na linha nova": o
+    desfazer ainda a apaga (a caixa continua no MEGA e na linha de origem, que tem a mesma pasta).
+    Usa a função de verdade do robô (mega_midias._aplicar), com o link já em cache (sem sidecar)."""
+    from app.services import mega_midias
+
+    await _p8_com_herdados(db, cena)
+    # O P8 ainda sem caixa: a pasta de embalagens nasce depois da carga.
+    await db.execute(
+        update(PricingProduct)
+        .where(PricingProduct.id == cena.linha["p8"])
+        .values(embalagens_path=None, embalagens_url=None, embalagens_count=None)
+    )
+    await db.commit()
+    antes = await _linhas(db)
+    pasta = antes[cena.linha["p8"]]["fotos_path"]
+    await carga.rodar(db, _produtos(), gravar_=True, saida=lambda _: None, dia=DIA)
+    novas = {UUID(v["id"]) for i, v in (await _linhas(db)).items() if i not in antes}
+    caixa = f"{pasta}/Embalagens"
+    async with _db.SessionLocal() as outra:
+        linhas = list(
+            (await outra.execute(select(PricingProduct).where(PricingProduct.fotos_path == pasta)))
+            .scalars()
+            .all()
+        )
+        # O P8 e as 2 linhas novas que herdaram a pasta dele.
+        assert len(linhas) == 3 and len({p.id for p in linhas} & novas) == 2
+        await mega_midias._aplicar(
+            linhas,
+            {"fotos": 9, "videos": 1, "embalagens": 2, "embalagens_pasta": caixa},
+            agora=datetime.now(UTC),
+            links={caixa: "https://mega.nz/folder/p8-caixa"},
+        )
+        await outra.commit()
+    depois = await _linhas(db)
+    com_caixa = {i for i in novas if depois[i]["embalagens_path"] == caixa}
+    assert len(com_caixa) == 2  # b201.24 e b301.20, as que herdaram a pasta do P8
+    voltas, _ = await carga.desfazer(db, gravar_=True, saida=lambda _: None)
+    acoes = {v.linha_id: v.acao for v in voltas}
+    assert {acoes[i] for i in com_caixa} == {carga.APAGAR}
+    assert not com_caixa & set(await _linhas(db))
+    # A caixa continua ligada na linha de origem.
+    p8 = (await _linhas(db))[cena.linha["p8"]]
+    assert (p8["embalagens_path"], p8["embalagens_url"]) == (
+        caixa,
+        "https://mega.nz/folder/p8-caixa",
+    )
+
+
 async def test_desfazer_nao_mexe_no_que_alguem_mudou_depois(db: AsyncSession, cena):
     antes = await _linhas(db)
     await carga.rodar(db, _produtos(), gravar_=True, saida=lambda _: None, dia=DIA)
