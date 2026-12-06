@@ -2007,6 +2007,16 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
             db.execute("BEGIN")
             return stock_consult.products(erp, db)
 
+    # M-528 (06/12/2026): tela Vendas, the columns Comprimento/Largura/Altura/Peso real and
+    # Categoria. Read only, asked by DaVinci's server (GET /api/pricing/grid), in one call.
+    @app.get("/api/erp-local/vendas-cadastro")
+    def sales_grid_catalog():
+        from app.erp_local import vendas_cadastro
+
+        with erp.connection() as db:
+            db.execute("BEGIN")
+            return vendas_cadastro.products(db)
+
     @app.get("/api/erp-local/orders/{order_id}/print")
     def print_one_order(order_id: str, mode: str = "detail"):
         """Bling's "Imprimir c/ detalhes" and "Imprimir comprovante" for one order."""

@@ -591,6 +591,18 @@ class CondicaoVendaDoCodigoOut(BaseModel):
     resumo: str
 
 
+class CampoDoCadastroOut(BaseModel):
+    """M-528 (06/12/2026): uma coluna do cadastro na linha da tela Vendas, juntando os códigos da
+    linha (services/pricing/colunas_cadastro). Todos com o mesmo valor → `valor` e `divergente`
+    False; diferem ou algum não tem → o valor que mais aparece entre os que têm (a tela mostra em
+    cinza), `divergente` True e `diferentes` = quem difere, pronto para a dica ("dg115: sem
+    medida", "dg054: 0,45"). Nenhum com valor → None (a tela mostra "—"); 0 é 0."""
+
+    valor: int | float | str | None = None
+    divergente: bool = False
+    diferentes: list[str] = Field(default_factory=list)
+
+
 class PricingGridProductOut(PricingProductOut):
     """A linha da grade = a do /products + a coluna Condição (M-195, 30/11/2026) + Produto modelo,
     Categoria de venda e Condição de venda (M-288, 02/12/2026; services/pricing/cadastro_linha)."""
@@ -611,6 +623,25 @@ class PricingGridProductOut(PricingProductOut):
     condicao_venda_resumos: list[str] = Field(default_factory=list)
     condicao_venda_codigos: list[CondicaoVendaDoCodigoOut] = Field(default_factory=list)
     condicao_venda_piso: float | None = None
+    # M-528 (06/12/2026): os códigos do sku da linha, A–Z com o número na ordem (dg052 < dg115;
+    # b113.20 < b113.24) — a célula Código e a dica com todos.
+    codigos: list[str] = Field(default_factory=list)
+    # M-528: Dimensões REAIS do cadastro do produto (cm e kg; nunca as de anúncio) e a Categoria
+    # do cadastro (Celular, Mala, Mala Kit, Acessórios…) — vazias quando o cadastro não pôde ser
+    # lido (`cadastro_erp_lido` da grade).
+    comprimento_cm: CampoDoCadastroOut = Field(default_factory=CampoDoCadastroOut)
+    largura_cm: CampoDoCadastroOut = Field(default_factory=CampoDoCadastroOut)
+    altura_cm: CampoDoCadastroOut = Field(default_factory=CampoDoCadastroOut)
+    peso_kg: CampoDoCadastroOut = Field(default_factory=CampoDoCadastroOut)
+    # M-528: Certificado ("Anatel", "Inmetro"…) e Modelo do certificado, os do Produtos 2.
+    certificado: CampoDoCadastroOut = Field(default_factory=CampoDoCadastroOut)
+    modelo_certificado: CampoDoCadastroOut = Field(default_factory=CampoDoCadastroOut)
+    # M-528: Garantia (meses) — a do produto quando existir (M-525); até lá a da linha
+    # (`garantia_meses` acima, que não muda).
+    garantia: CampoDoCadastroOut = Field(default_factory=CampoDoCadastroOut)
+    # M-528: o Centro de custo do produto (em branco no produto: o do departamento da linha).
+    centro_custo: CampoDoCadastroOut = Field(default_factory=CampoDoCadastroOut)
+    categoria: CampoDoCadastroOut = Field(default_factory=CampoDoCadastroOut)
 
 
 class PricingGridOut(BaseModel):
@@ -626,6 +657,9 @@ class PricingGridOut(BaseModel):
     kits_cadastrados: list[str] = Field(default_factory=list)
     # as categorias de venda ATIVAS do departamento (os filhos ativos da raiz).
     categorias_venda_cadastradas: list[str] = Field(default_factory=list)
+    # M-528 (06/12/2026): False = o cadastro do ERP não respondeu e as Dimensões e a Categoria das
+    # linhas vieram vazias por isso (a tela pode avisar em vez de mostrar "—").
+    cadastro_erp_lido: bool = False
 
 
 # ----------------------------------------------------------------- audit (9d)

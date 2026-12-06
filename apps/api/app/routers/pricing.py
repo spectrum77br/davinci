@@ -124,6 +124,7 @@ from app.services.pricing.cadastro_linha import (
     categoria_da_linha,
 )
 from app.services.pricing.calc import CalcOutcome, calculate
+from app.services.pricing.colunas_cadastro import LeitorColunas, carregar_colunas
 from app.services.pricing.competitor import search_competitors
 from app.services.pricing.condicao_linha import condicao_da_linha, pecas_da_grade
 from app.services.pricing.custo_total import (
@@ -2175,18 +2176,33 @@ async def get_grid(
     cadastro = await carregar_cadastro(
         session, pecas, tags=leitor.tags, raiz_id=rid, admin=admin
     )
+    # M-528 (06/12/2026): Código, Dimensões reais, Certificado, Garantia, Centro de custo e
+    # Categoria — 1 leitura do ERP e até 5 consultas para a grade inteira, cada uma protegida
+    # (services/pricing/colunas_cadastro), com as tags que o leitor da Condição já leu.
+    colunas = await carregar_colunas(session, pecas, tags=leitor.tags)
+
+    def _raiz(segment_id: UUID) -> UUID | None:
+        if segment_id in roots_by_id:
+            return segment_id
+        folha = leaves_by_id.get(segment_id)
+        return root_id_by_slug.get(folha[0]) if folha else None
+
     # Sem `equipes` aqui: só a aba Contas (/accounts) mostra a coluna, e a
     # grade é carregada a toda hora (03/11/2026).
     return PricingGridOut(
         accounts=_accounts_out(accounts, roots_by_id, names_by_id, admin=admin),
         products=[
-            _produto_da_grade(p, leaves_by_id, leitor, cadastro, names_by_id) for p in products
+            _produto_da_grade(
+                p, leaves_by_id, leitor, cadastro, names_by_id, colunas, _raiz(p.segment_id)
+            )
+            for p in products
         ],
         cells=cells,
         condicoes_cadastradas=condicoes_cadastradas,
         modelos_cadastrados=list(cadastro.modelos_cadastrados),
         kits_cadastrados=list(cadastro.kits_cadastrados),
         categorias_venda_cadastradas=list(cadastro.categorias_venda_cadastradas),
+        cadastro_erp_lido=colunas.erp_lido,
     )
 
 
@@ -2218,11 +2234,21 @@ def _produto_da_grade(
     leitor: LeitorProduto,
     cadastro: LeitorCadastro,
     names_by_id: dict[UUID, str],
+    colunas: LeitorColunas,
+    raiz_id: UUID | None,
 ) -> PricingGridProductOut:
     """A linha da grade: a mesma do /products + a Condição (M-195) + Produto
-    modelo, Categoria de venda e Condição de venda (M-288, 02/12/2026)."""
+    modelo, Categoria de venda e Condição de venda (M-288, 02/12/2026) + Código,
+    Dimensões reais, Certificado, Garantia, Centro de custo e Categoria (M-528)."""
     cond = condicao_da_linha(leitor, row.sku)
     cad = cadastro.linha(row.sku)
+    col = colunas.linha(
+        row.sku,
+        raiz_id=raiz_id,
+        certificacao_id=row.certificacao_id,
+        modelo_linha=row.model,
+        garantia_linha=row.garantia_meses,
+    )
     return PricingGridProductOut(
         **_product_out(row, leaves_by_id).model_dump(),
         condicao_nomes=list(cond.nomes),
@@ -2235,6 +2261,7 @@ def _produto_da_grade(
             CondicaoVendaDoCodigoOut(codigo=c, resumo=r) for c, r in cad.condicao_venda_codigos
         ],
         condicao_venda_piso=cad.condicao_venda_piso,
+        **col.como_dict(),
     )
 
 

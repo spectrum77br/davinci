@@ -407,7 +407,8 @@ async def test_equipe_recebe_vazio_e_nem_le_a_condicao_nem_os_kits(
             assert linha[campo] == pa[nome][campo], (nome, campo)
     # Nem lidos: nenhuma consulta às condições e a dos cadastros só pede o tipo 'modelo'.
     assert cont.com("produto_condicoes_especiais") == []
-    params = [p for s, p in cont.sqls if "centros_custo" in s]
+    # A dos cadastros do centro (M-528: a leitura dos centros da tela Vendas também cita a tabela).
+    params = [p for s, p in cont.sqls if "produto_cadastros.centro_custo_id" in s]
     assert len(params) == 1
     assert CHAVE_COMPOSICAO not in str(params[0]) and CHAVE_MODELO in str(params[0])
 
@@ -498,11 +499,12 @@ async def test_mesmas_consultas_com_1_e_50_linhas(
 ):
     auth_as(cena.admin)
     # As 4 leituras da M-288: modelos das peças, condições das peças, cadastros do centro e
-    # categorias ativas (o `_segment_index` também lê `segments.active`, mas sem o IS true).
+    # categorias ativas (o `_segment_index` também lê `segments.active`, mas sem o IS true). Os
+    # cadastros do centro pela ligação deles (a M-528 lê `centros_custo` à parte, na mesma conta).
     novas = (
         "produto_regras.produto_modelo_id",
         "produto_condicoes_especiais",
-        "centros_custo",
+        "produto_cadastros.centro_custo_id",
         "segments.active IS true",
     )
     with _Contador() as antes:
