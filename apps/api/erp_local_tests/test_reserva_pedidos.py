@@ -1700,3 +1700,51 @@ def test_correcao_recusa_sem_a_chave_desligada_e_produto_que_nao_e_simples(erp):
             {"sku": "demo.fone", "alvo": "0", "motivo": "x", "gravacao": G},
         )
     assert recusa.value.code == "reserva_ligada"
+
+
+def test_desfazer_pula_o_codigo_que_virou_composto_e_o_de_soma_zero(erp, cena):
+    """Revisão (06/12): um código com movimento da gravação que deixou de ser Simples (a M-508, o
+    to_kit) não para o desfazer para sempre; o de soma 0 nem é tocado. Os outros voltam."""
+    dv = cena
+    produto(erp, "k1")
+    produto(erp, "k3")
+    produto(erp, "k4")
+    dv.pedido(1160, "6", itens=(("k3", 1),))
+    dv.pedido(1161, "6", itens=(("a1", 2), ("k4", 1)))
+    dv.pedido(1162, "6", itens=(("a2", 1),))
+    rodar(erp, dv)
+    dv.troca(1160, 6, 15)
+    dv.troca(1162, 6, 15)
+    rodar(erp, dv)
+    assert reservado(erp, "k3") == 0 and reservado(erp, "a2") == 0
+    # Outro tira a reserva do k4 por fora (como o passo b da M-531): a soma da gravação fica +1.
+    with erp.connection() as db:
+        db.execute("UPDATE reserva_pedidos_meta SET estado='desligada' WHERE id=1")
+    erp.command(
+        str(uuid4()),
+        "stock.reserva.ajuste",
+        {"sku": "k4", "alvo": "0", "motivo": "outro", "gravacao": "outra"},
+    )
+    with erp.connection() as db:
+        db.execute("UPDATE reserva_pedidos_meta SET estado='ligada' WHERE id=1")
+    for sku in ("k3", "k4"):
+        erp.command(
+            str(uuid4()),
+            "product.to_kit",
+            {"sku": sku, "version": 0, "components": [{"sku": "k1", "quantity": "1"}]},
+        )
+    with erp.connection() as db:
+        plano = {x["codigo"]: x["pula"] for x in rp.plano_desfazer(db, G)}
+    assert plano == {"a1": None, "a2": "nada", "k3": "nada", "k4": "nao_simples"}
+    with rp.trava_da_rodada(erp, esperar=5):
+        feito = rp.desfazer_gravacao(erp, "teste", gravacao=G, gravar=True)
+    assert feito["estado"] == "desfeito"
+    assert [x["codigo"] for x in feito["voltaram"]] == ["a1"]
+    assert feito["nao_simples"] == [{"codigo": "k4", "da_gravacao": "1"}]
+    assert reservado(erp, "a1") == 0 and meta(erp)["estado"] == "desligada"
+    assert livro(erp, 1161)["estado"] == "desfeita" and pecas(erp, 1161) == {}
+    with erp.connection() as db:
+        copia = db.execute(
+            "SELECT estado FROM reserva_pedidos_copia_m540 WHERE gravacao=?", (G,)
+        ).fetchone()
+    assert copia["estado"] == "desfeita"

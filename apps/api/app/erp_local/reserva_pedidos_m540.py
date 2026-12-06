@@ -918,12 +918,26 @@ def desfazer(args, out, quem) -> int:
     )
     print(f"Códigos com movimento da gravação: {len(plano)}", file=out)
     for x in plano:
-        print(
-            f"   {x['codigo']}: Reservado agora {x['atual']} → volta a {x['volta']} (a gravação "
-            f"lançou {_sinal(x['da_gravacao'])})"
-            + (" — ficaria negativo: vai a 0" if x["negativo"] else ""),
-            file=out,
-        )
+        if x.get("pula") == "nada":
+            print(
+                f"   {x['codigo']}: a gravação somou 0 (a reserva entrou e saiu): fica "
+                f"{x['atual']}",
+                file=out,
+            )
+        elif x.get("pula") == "nao_simples":
+            print(
+                f"   {x['codigo']}: não é mais Simples (virou Composto, serviço ou foi excluído): "
+                f"fica {x['atual']}; a gravação lançou {_sinal(x['da_gravacao'])} nele, confira "
+                "à mão",
+                file=out,
+            )
+        else:
+            print(
+                f"   {x['codigo']}: Reservado agora {x['atual']} → volta a {x['volta']} (a "
+                f"gravação lançou {_sinal(x['da_gravacao'])})"
+                + (" — ficaria negativo: vai a 0" if x["negativo"] else ""),
+                file=out,
+            )
     soma_atual = sum((Decimal(x["atual"]) for x in plano), Decimal(0))
     soma_volta = sum((Decimal(x["volta"]) for x in plano), Decimal(0))
     print(f"Reservado somado desses códigos: {n(soma_atual)} → {n(soma_volta)}", file=out)
@@ -953,6 +967,15 @@ def desfazer(args, out, quem) -> int:
         print(f"   {x['codigo']}: {x['antes']} → {x['volta']}", file=out)
     if r["zerados"]:
         print("   ficaram em 0 (a conta daria negativo): " + ", ".join(r["zerados"]), file=out)
+    if r.get("nao_simples"):
+        print(
+            "   não são mais Simples (nada voltou neles; confira à mão): "
+            + ", ".join(
+                f"{x['codigo']} (a gravação lançou {_sinal(x['da_gravacao'])})"
+                for x in r["nao_simples"]
+            ),
+            file=out,
+        )
     _salvar(r, args.saida, out)
     voltaram = _q(len(r["voltaram"]), "código", "códigos")
     print(f"DESFEITO: {voltaram}; chave desligada; livro 'desfeita'.", file=out)

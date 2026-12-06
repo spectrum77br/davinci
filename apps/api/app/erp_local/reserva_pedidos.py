@@ -3083,7 +3083,11 @@ def gravacao_atual(db) -> dict | None:
 
 def plano_desfazer(db, gravacao) -> list[dict]:
     """O que o desfazer faria, código a código (pelo código ATUAL: os movimentos seguem a troca de
-    código): {codigo, atual, da_gravacao, volta, negativo}."""
+    código): {codigo, atual, da_gravacao, volta, negativo, pula}. `pula` diz o código que o
+    desfazer não toca, sem parar nos outros: 'nada' (a gravação somou 0 nele: a reserva entrou e
+    saiu, nada a voltar) e 'nao_simples' (virou Composto ou serviço, ou não existe mais: a reserva
+    não volta nele; o que a gravação lançou fica listado para conferir à mão). Sem `pula` (None),
+    volta pelo stock.reserva.desfazer."""
     a, b = _prefixos(gravacao)
     codigos = [
         r[0]
@@ -3100,7 +3104,14 @@ def plano_desfazer(db, gravacao) -> list[dict]:
         ).fetchone()
         atual = Decimal(row[0]) if row else Decimal(0)
         soma = soma_da_gravacao(db, gravacao, sku)
-        volta = atual - soma
+        tipo = db.execute("SELECT kind FROM products WHERE sku=?", (sku,)).fetchone()
+        if soma == 0:
+            pula = "nada"
+        elif tipo and tipo[0] == "simple":
+            pula = None
+        else:
+            pula = "nao_simples"
+        volta = atual - soma if pula is None else atual
         out.append(
             {
                 "codigo": sku,
@@ -3108,6 +3119,7 @@ def plano_desfazer(db, gravacao) -> list[dict]:
                 "da_gravacao": _qtd(soma),
                 "volta": _qtd(max(volta, Decimal(0))),
                 "negativo": volta < 0,
+                "pula": pula,
             }
         )
     return out
@@ -3116,8 +3128,9 @@ def plano_desfazer(db, gravacao) -> list[dict]:
 def desfazer_gravacao(erp, quem, *, gravacao=None, gravar=False, lote=25) -> dict:
     """Item 5.4. Sem `gravar`: só o plano. Com `gravar`: (1) desliga a chave; (2) em lotes, cada
     código com movimento da gravação volta a atual − Σ dos movimentos dela (o que outros gravaram
-    fica); (3) livro 'desfeita', peças apagadas, cópia 'desfeita'. Chamar com a trava da rodada
-    tomada."""
+    fica); os códigos com soma 0 e os que deixaram de ser Simples ficam de fora (`plano_desfazer`,
+    `pula`; os 'nao_simples' vão em `nao_simples`, para conferir à mão); (3) livro 'desfeita',
+    peças apagadas, cópia 'desfeita'. Chamar com a trava da rodada tomada."""
     from app.erp_local.bling_mirror import stock_lock
 
     with erp.connection() as db:
@@ -3144,7 +3157,14 @@ def desfazer_gravacao(erp, quem, *, gravacao=None, gravar=False, lote=25) -> dic
             (agora, quem),
         )
         db.commit()
-    codigos = [p["codigo"] for p in plano]
+    # Só os que voltam: o código em que a gravação somou 0 não muda, e o que deixou de ser Simples
+    # não recebe reserva (o stock.reserva.desfazer recusaria e o desfazer pararia para sempre nele).
+    codigos = [p["codigo"] for p in plano if p["pula"] is None]
+    pulados = [
+        {"codigo": p["codigo"], "da_gravacao": p["da_gravacao"]}
+        for p in plano
+        if p["pula"] == "nao_simples"
+    ]
     voltaram, zerados = [], []
     for comeco in range(0, len(codigos), lote):
         parte = codigos[comeco : comeco + lote]
@@ -3183,13 +3203,24 @@ def desfazer_gravacao(erp, quem, *, gravacao=None, gravar=False, lote=25) -> dic
             db.execute(
                 "UPDATE reserva_pedidos_copia_m540 SET estado='desfeita',desfeito_em=?,"
                 "desfeito_por=?,desfeito=? WHERE gravacao=?",
-                (erp.now(), quem, dumps({"voltaram": voltaram, "zerados": zerados}), gravacao),
+                (
+                    erp.now(),
+                    quem,
+                    dumps({"voltaram": voltaram, "zerados": zerados, "nao_simples": pulados}),
+                    gravacao,
+                ),
             )
             db.commit()
         except BaseException:
             db.rollback()
             raise
-    return {"gravacao": gravacao, "estado": "desfeito", "voltaram": voltaram, "zerados": zerados}
+    return {
+        "gravacao": gravacao,
+        "estado": "desfeito",
+        "voltaram": voltaram,
+        "zerados": zerados,
+        "nao_simples": pulados,
+    }
 
 
 def pausar(erp, quem) -> dict:
