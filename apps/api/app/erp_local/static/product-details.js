@@ -268,9 +268,9 @@ function productEanInput(product){
 // M-251 (02/12/2026): "Produto modelo fabricante" (1ª linha, entre Produto modelo e Cor), no molde do
 // Modelo digitado da M-142: caixa de texto igual às vizinhas (até 60 letras, em todo tipo de produto) com
 // o produto_modelo_fabricante do DaVinci (GET /api/produto-regras: pelo código sem a tag, em todas as
-// tags; o kit tem o seu). Vazia, mostra em cinza (placeholder) o china.modelo do mesmo GET, como vem (só
-// malas têm; sem ele, em branco): é só sugestão — sair sem digitar não grava; o digitado vale por cima,
-// mesmo igual a ela. Grava ao sair da caixa ou com Enter (saveProductFabricante). Digitável no modo
+// tags; o kit tem o seu). M-514 (06/12/2026): vazia fica vazia — saiu o cinza com o modelo da China (o da
+// Importação) que aparecia no lugar: mostra só o gravado. Grava ao sair da caixa ou com Enter
+// (saveProductFabricante). Digitável no modo
 // Consulta (classe p2-regra), sem name (fora do "Salvar produto") e sem deixar o cadastro "sujo"
 // (productChanges não os lê). Trava (fundo cinza) como o Produto modelo: quem não é administrador ("Só o
 // administrador altera."), carregando ou sem ler do DaVinci; NÃO depende do centro de custo. DaVinci de
@@ -281,9 +281,8 @@ function productFabricanteState(product){
  const {d,busy,lock}=productMenuInfo(product);
  if(!d)return {value:'',placeholder:busy?'…':'',titulo:lock,disabled:true,busy};
  if(!Object.hasOwn(d,'produto_modelo_fabricante'))return {value:'',placeholder:'',titulo:'',disabled:true,busy:false};
- const china=d.china&&typeof d.china==='object'&&d.china.modelo!=null?String(d.china.modelo):'';
- const titulo=p2Juntar(`Vale para o código ${d.sku_base} em todas as tags.${china?' Em branco, mostra em cinza o modelo da Importação (só sugestão: não grava).':''}`,lock);
- return {value:String(d.produto_modelo_fabricante??''),placeholder:china,titulo,disabled:!!lock,busy:productFabricanteSaving.has(product.sku)};
+ const titulo=p2Juntar(`Vale para o código ${d.sku_base} em todas as tags.`,lock);
+ return {value:String(d.produto_modelo_fabricante??''),placeholder:'',titulo,disabled:!!lock,busy:productFabricanteSaving.has(product.sku)};
 }
 function productFabricanteInput(product){
  const f=productFabricanteState(product),title=f.titulo?` title="${esc(f.titulo)}"`:'';

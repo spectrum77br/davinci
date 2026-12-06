@@ -638,9 +638,7 @@ async def list_products(
         )
         # M-270 item 6: o que o Estoque diz da linha; `cor` é a do Estoque
         # (só na resposta — a gravada na linha continua no nome_gerado).
-        do_estoque = importacao_estoque.campos_do_estoque(
-            vista, p.sku, p.modelo_bling, p.modelo_china,
-        )
+        do_estoque = importacao_estoque.campos_do_estoque(vista, p.sku, p.modelo_bling)
         out.append(ImportProductOut(
             id=p.id,
             categoria=p.categoria,

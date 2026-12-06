@@ -57,7 +57,7 @@ As regras, item a item do pedido:
 6. Campos novos da resposta (`campos_do_estoque`; vazio = null): codigo_estoque (sem produto, o
    sku), nome_estoque (Product.name; sem produto, modelo_bling), cor (a do Estoque, só na
    resposta), china (a da lista), produto_modelo, produto_modelo_fabricante (o da M-250 pelo
-   sku_base; vazio, o modelo da China; depois o modelo_china da linha) e centro_custo.
+   sku_base; M-514: só o gravado, vazio = null) e centro_custo.
 7. GET /api/importacao/categoria-counts conta as mesmas linhas (`fica_na_resposta`).
 
 A leitura do Estoque (`vista_do_estoque`) fica guardada 60 s no processo (a tela relê a cada 60 s
@@ -511,19 +511,15 @@ def campos_do_estoque(
     vista: VistaEstoque | None,
     sku: str | None,
     modelo_bling: str | None,
-    modelo_china: str | None,
 ) -> dict:
-    """Item 6: os campos novos da linha (vazio = None)."""
+    """Item 6: os campos novos da linha (vazio = None). M-514: o Produto modelo fabricante é só o
+    gravado (vazio = None, "—" na tela), sem o modelo da China no lugar."""
     base = vista.base_de(sku) if vista is not None else None
     estoque = vista.bases.get(base) if vista is not None else None
     produto = estoque.produto_da_linha(sku) if estoque is not None else None
     dados = (produto.dados if produto is not None else None) or {}
     china = dados.get("china") or None
-    fabricante = (
-        (vista.fabricantes.get(base) if vista is not None and base else None)
-        or _vazio((china or {}).get("modelo"))
-        or _vazio(modelo_china)
-    )
+    fabricante = vista.fabricantes.get(base) if vista is not None and base else None
     return {
         "codigo_estoque": produto.sku if produto is not None else _vazio(sku),
         "nome_estoque": _vazio(produto.nome) if produto is not None else _vazio(modelo_bling),

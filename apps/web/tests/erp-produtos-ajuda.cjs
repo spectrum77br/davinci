@@ -273,8 +273,8 @@ async function principal() {
     assert.equal(item('Prioridade'), 'o sistema envia primeiro a tag escolhida, se tiver estoque, e troca o produto nos pedidos Em aberto. Só em produto simples com o mesmo número em outra tag; vale para o número inteiro.')
     // M-372: as regras, depois da Prioridade, com o texto exato do pedido.
     assert.equal(item('Regras de prioridade'), 'a geral dá a ordem das tags; a específica vale mais, nos dias e horários marcados, pela hora em que o pedido entrou. Sai pela primeira tag com estoque.')
-    // M-251: o texto exato do pedido.
-    assert.equal(item('Produto modelo fabricante'), 'o administrador digita; grava ao sair do campo e vale em todas as tags. Na mala, em branco, mostra em cinza o modelo da Importação (só sugestão).')
+    // M-251: o texto exato do pedido. M-514: sem a frase do cinza (o campo mostra só o gravado).
+    assert.equal(item('Produto modelo fabricante'), 'o administrador digita; grava ao sair do campo e vale em todas as tags.')
     // M-276: o texto exato do pedido; a DUIMP padrão continua igual.
     assert.equal(item('NCM'), 'o administrador digita os 8 números; grava ao sair do campo e vale em todas as tags. Em branco, mostra em cinza o do cadastro fiscal (só informa). A nota só usa este NCM nos faturadores liberados para isso.')
     assert.equal(item('DUIMP padrão'), 'grava ao sair do campo.')

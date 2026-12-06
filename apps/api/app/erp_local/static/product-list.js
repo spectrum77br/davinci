@@ -289,6 +289,9 @@ function excelPecas(p){
 // Estoque, Reservado e Disponível de cada tag e do Total, como a aba Envio (M-300: sem o lançamento provisório da tela).
 const excelSaldos=({grupo,p})=>grupo?numeroSaldos(grupo):{tags:{},total:numeroSaldo(p)};
 const EXCEL_ESQUERDA=new Set(['Descrição','Nome','DUIMP padrão','Peças','Descrição curta']);
+// M-514 (06/12/2026): sem o bloco "Outros" (Modelo China e Cor China; Peças fecha o arquivo, sob "Estrutura") e o
+// Produto modelo fabricante só com o gravado (vazio, "—"; antes, o modelo da China no lugar). Os dados da China
+// continuam na busca e na Descrição.
 // [bloco, [[título, largura, valor(x)]]]. x = {l, p, c (as células da lista), r (a resposta do DaVinci), names, saldos,
 // descricoes}. `tags`: as do Cadastros, A–Z (com tag filtrando no Estoque, só ela).
 function excelBlocos(tags){
@@ -297,14 +300,13 @@ function excelBlocos(tags){
  const medidas=P2_MEDIDAS.flatMap(([k,,real,anuncio])=>{const nome=k[0].toUpperCase()+k.slice(1),un=k==='peso'?'kg':'cm';return [[`${nome} real ${un}`,10,x=>excelMedida(x.p.details?.[real])],[`${nome} anúncio ${un}`,10,x=>x.r?excelMedida(x.r[anuncio]):'']];});
  const saldo=(nome,de)=>[['Estoque','estoque'],['Reservado','reservado'],['Disponível','disponivel']].map(([t,k])=>[`${nome} ${t}`,10,x=>de(x)?.[k]??'—']);
  return [
-  ['Descrição',[['Código',22,x=>x.l.grupo?numeroEscrito(x.p.sku):x.p.sku],['Descrição',60,x=>x.c.titulo],['Nome',60,x=>x.p.name],['Composição',14,x=>x.c.composicao],['Produto modelo',20,x=>x.c.produto_modelo],['Produto modelo fabricante',20,x=>tem(x,'produto_modelo_fabricante')?tx(x.r.produto_modelo_fabricante)||tx(x.r.china?.modelo)||'—':''],['Cor',14,x=>x.c.cor],['Formato',12,x=>x.c.formato],['Tags',24,x=>excelTags(x.l,x.names)],['Situação',10,x=>productStatusOf(x.p)==='inactive'?'Inativo':'Ativo']]],
+  ['Descrição',[['Código',22,x=>x.l.grupo?numeroEscrito(x.p.sku):x.p.sku],['Descrição',60,x=>x.c.titulo],['Nome',60,x=>x.p.name],['Composição',14,x=>x.c.composicao],['Produto modelo',20,x=>x.c.produto_modelo],['Produto modelo fabricante',20,x=>tem(x,'produto_modelo_fabricante')?tx(x.r.produto_modelo_fabricante)||'—':''],['Cor',14,x=>x.c.cor],['Formato',12,x=>x.c.formato],['Tags',24,x=>excelTags(x.l,x.names)],['Situação',10,x=>productStatusOf(x.p)==='inactive'?'Inativo':'Ativo']]],
   ['Dimensões',medidas],
   ['Certificado',[['EAN',16,x=>campo(x,'ean_efetivo')],['Certificado',14,x=>x.c.certificado],['Modelo do certificado',22,x=>x.c.model],['Número do certificado',20,x=>x.c.number||(x.r?'—':'')],['Validade do certificado',12,x=>novo(x,x.r?.certificado_validade)],['Garantia meses',10,x=>x.r?x.r.tem_linha?p2Numero(x.r.garantia_meses)??0:'—':'']]],
   ['Venda',[['Centro de custo',16,x=>x.c.cost_center],['Categoria',16,x=>x.names.get(x.p.category?.id)||''],['Categoria de venda',18,x=>x.c.sale_category],['Condição',16,x=>x.c.condicao],['Custo',12,x=>excelCusto(x.p)],['Condição de venda',18,x=>x.c.special],['NCM',12,x=>campo(x,'ncm')],['DUIMP padrão',30,x=>tem(x,'duimp_padrao')?tx(x.r.duimp_padrao)||tx(x.r.duimp_herdada)||'—':'']]],
   ['Envio',[['Tag de envio',10,x=>x.p.kind==='kit'||x.p.kind==='service'?'—':numeroTagGravada(x.p.sku)||'—'],['Prioridade',10,x=>{const v=x.c.chaves.prioridade[0];return v===P2_SEM_PRIORIDADE?'':v;}],...tags.flatMap(t=>saldo(t,x=>x.saldos.tags[t])),...saldo('Total',x=>x.saldos.total)]],
   ['Especificações',[['Fotos',8,x=>contagem(x,x.r?.fotos_count)],['Vídeos',8,x=>contagem(x,x.r?.videos_count)],['Embalagem',10,x=>contagem(x,x.r?.embalagens_count)],['Fotos salvado',10,x=>tem(x,'fotos_salvado_count')?p2Count(x.r.fotos_salvado_count)||'—':''],['Fotos medidas',10,x=>!tem(x,'fotos_medidas_count')?'':x.p.kind==='service'?'—':p2Count(x.r.fotos_medidas_count)||'—'],['Vídeos medidas',10,x=>!tem(x,'videos_medidas_url')?'':x.p.kind!=='service'&&tx(x.r.videos_medidas_url)?'Sim':'—'],['Descrição curta',60,x=>x.descricoes?(x.descricoes[x.p.sku]||'—').slice(0,32767):'']]],
   ['Estrutura',[['Peças',30,x=>excelPecas(x.p)]]],
-  ['Outros',[['Modelo China',16,x=>x.c.china?.modelo||''],['Cor China',16,x=>x.c.china?.cor||'']]],
  ];
 }
 // M-487: a Descrição curta das linhas numa leitura só, na hora do Excel (o state leve não a traz). null = não deu.
@@ -315,8 +317,8 @@ async function excelDescricoes(skus){
   return d?.descricoes&&typeof d.descricoes==='object'?d.descricoes:null;
  }catch(_){return null;}
 }
-// As colunas do arquivo não dependem do Layout: a Descrição sai sempre limpa (sem o que as colunas Cor, Condição,
-// Modelo China e Cor China já dizem) e o nome inteiro fica em "Nome".
+// As colunas do arquivo não dependem do Layout: a Descrição sai sempre limpa (sem o que as colunas Cor e Condição e
+// os dados da China já dizem) e o nome inteiro fica em "Nome".
 let excelBaixando=false;
 async function excelDownload(){
  if(excelBaixando)return;
@@ -620,7 +622,7 @@ function p2CellsOf(p){
  // e a Condição do produto já guardam isso; sem resposta do DaVinci (cor e condições vazias), o nome
  // inteiro. M-200 (30/11/2026): sem selo de Condição ao lado do nome; a Condição é a coluna Condição.
  // `titulo` é o da lista com as colunas Cor, Modelo e Condição à vista e o do Excel (que leva sempre as
- // colunas Cor, Condição, Modelo China e Cor China); os das outras combinações de colunas saem do
+ // colunas Cor e Condição e os dados da China); os das outras combinações de colunas saem do
  // p2TituloOf (p2DescCell).
  // Modelo da mala (30/11/2026): com os dados da China, sai também do parêntese do fornecedor o que eles
  // já guardam ("(DT - DTLG014 - DT17)" some; "(OM - PPB810 - Black - Premium - …)" vira "(Premium - …)").

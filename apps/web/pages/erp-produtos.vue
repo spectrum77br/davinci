@@ -102,8 +102,9 @@ const AJUDA_CADASTRO = {
         { termo: 'Asterisco (*)', texto: 'campo obrigatório. É só um aviso: nada é recusado.' },
         { termo: 'Composição', texto: 'grava na hora; uma só, das cadastradas para o centro de custo do produto (Cadastros › Produtos composição). No kit, vem sozinha quando o código bate com a estrutura.' },
         { termo: 'Produto modelo', texto: 'grava na hora; um só, dos cadastrados para o centro de custo do produto (Cadastros › Produtos modelo).' },
-        // M-251 (02/12/2026): o campo novo, logo depois do Produto modelo (a ordem da tela).
-        { termo: 'Produto modelo fabricante', texto: 'o administrador digita; grava ao sair do campo e vale em todas as tags. Na mala, em branco, mostra em cinza o modelo da Importação (só sugestão).' },
+        // M-251 (02/12/2026): o campo novo, logo depois do Produto modelo (a ordem da tela). M-514
+        // (06/12/2026): mostra só o gravado; saiu a frase do cinza (o modelo da Importação no lugar).
+        { termo: 'Produto modelo fabricante', texto: 'o administrador digita; grava ao sair do campo e vale em todas as tags.' },
         { termo: 'Cor', texto: 'grava na hora, ao escolher no menu.' },
         { termo: 'EAN', texto: 'o administrador digita; grava ao sair do campo. Em branco, vale o da linha da tela Vendas.' },
         { termo: 'Certificado', texto: 'escolha no menu uma das certificações de Compras › Certificações.' },

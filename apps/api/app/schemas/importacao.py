@@ -182,7 +182,7 @@ class ImportProductOut(ImportProductBase):
     # do Estoque da linha (sem produto, o sku); `nome_estoque`: o nome dele (sem produto, o
     # modelo_bling); `centro_custo`: o escolhido no produto, senão o herdado; `china`, `cor` e
     # `produto_modelo`: os da lista do Estoque; `produto_modelo_fabricante`: o da M-250 (pelo
-    # código sem a tag); vazio, o modelo da China; depois o modelo_china da linha. No GET
+    # código sem a tag), só o gravado (M-514; vazio = null). No GET
     # /products, `cor` também é a do Estoque (só na resposta: a gravada na linha não muda).
     codigo_estoque: str | None = None
     nome_estoque: str | None = None

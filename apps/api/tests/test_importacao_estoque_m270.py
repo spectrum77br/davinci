@@ -277,12 +277,13 @@ async def test_linha_nasce_sozinha_com_os_campos_do_estoque(client, auth_as, cen
     assert a["china"] is None
     b = mala["b025.12"]
     assert b["china"] == {"modelo": "DTLG025", "cor": "DT01", "fornecedor": "DT Luggage"}
-    assert b["produto_modelo_fabricante"] == "DTLG025"  # sem o da M-250: o modelo da China
+    # M-514: sem o da M-250, vazio ("—" na tela) — o modelo da China não entra mais no lugar.
+    assert b["produto_modelo_fabricante"] is None
     assert b["centro_custo"] == "Mala" and b["cor"] is None
-    # A linha que não está no Estoque: o código e o nome dela; o modelo_china dela.
+    # A linha que não está no Estoque: o código e o nome dela; o modelo_china dela também não.
     sem = mala["b025.20"]
     assert (sem["codigo_estoque"], sem["nome_estoque"]) == ("b025.20", "M2 lisa 20")
-    assert sem["produto_modelo_fabricante"] == "DTLG025" and sem["centro_custo"] is None
+    assert sem["produto_modelo_fabricante"] is None and sem["centro_custo"] is None
     assert eletro["uaf002m1.110"]["centro_custo"] == "Eletro"
     assert mala["a077.ci"]["centro_custo"] == "Mala"
 
