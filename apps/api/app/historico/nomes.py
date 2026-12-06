@@ -186,6 +186,8 @@ API: dict[str, str] = {
     "/api/imobilizado": "Cadastros › Imobilizado",
     "/api/produto-cadastros": "Cadastros › Produtos",
     "/api/centros-custo": "Cadastros › Centro de custo",
+    # M-532 (06/12/2026): Cadastros › Origem fiscal (as 9 origens da SEFAZ).
+    "/api/origens-fiscais": "Cadastros › Origem fiscal",
     # M-172 (29/11/2026): o quadro de transições (Cadastros › Pedidos transições).
     "/api/pedido-transicoes": "Cadastros › Pedidos transições",
     # M-173/M-179/M-180 (29/11/2026): o que o Pedidos 2 lê e faz no DaVinci pelo número do
@@ -480,6 +482,10 @@ ACOES: dict[tuple[str, str], str] = {
     ): "mudou a situação do pedido (Pedidos)",
     # M-439 (04/12/2026): a tabela `bancos` fica fora do gatilho e o corpo não fica (SEM_CORPO),
     # por causa da agência e da conta.
+    # M-532 (06/12/2026): Cadastros › Origem fiscal.
+    ("POST", "/api/origens-fiscais"): "cadastrou uma origem fiscal",
+    ("PATCH", "/api/origens-fiscais/{codigo}"): "alterou uma origem fiscal",
+    ("DELETE", "/api/origens-fiscais/{codigo}"): "excluiu uma origem fiscal",
     ("POST", "/api/bancos"): "cadastrou um banco",
     ("PATCH", "/api/bancos/{banco_id}"): "alterou um banco",
     ("DELETE", "/api/bancos/{banco_id}"): "excluiu um banco",
@@ -612,6 +618,8 @@ TABELAS: dict[str, str] = {
     "segments": "Segmento",
     # M-76 (25/11/2026, migration 0514): Cadastros › Centro de custo.
     "centros_custo": "Centro de custo",
+    # M-532 (06/12/2026, migration 0581): Cadastros › Origem fiscal.
+    "origens_fiscais": "Origem fiscal (Cadastros)",
     "marcas": "Marca",
     "redes_sociais": "Rede social",
     "marca_emails": "E-mail da marca (Tuta)",
@@ -943,6 +951,8 @@ CAMPOS_TABELA: dict[tuple[str, str], str] = {
     ("produto_regras", "compras"): "Compras (interruptor)",
     ("produto_regras", "vendas"): "Vendas (interruptor)",
     ("produto_regras", "garantia_meses"): "Garantia (meses)",
+    # M-532 (06/12/2026, migration 0581): o Código de Cadastros › Origem fiscal.
+    ("produto_regras", "origem_fiscal"): "Origem fiscal",
 }
 
 

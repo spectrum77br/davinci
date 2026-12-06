@@ -51,6 +51,10 @@ Tudo o que o resto do sistema precisa saber das tabelas `produto_regras` e
   `videos_medidas_url` e as fotos dos quadros Fotos salvado e Fotos medidas
   (`fotos_salvado_count`, `fotos_medidas_count`), com os mesmos valores do GET de um produto e uma
   leitura de `produto_midias` a mais para a lista inteira.
+* M-532: a lista devolve também a Origem fiscal (`origem_fiscal`, o Código como texto, e
+  `origem_fiscal_texto`, "0 - Nacional, exceto…"), com a regra do GET de um produto
+  (services/produto_origem_fiscal): a gravada; sem ela, a 0 depois da carga da M-532. Duas consultas
+  a mais para a lista inteira (a carga e o cadastro).
 * M-114…M-116: `lista` — o que a LISTA do Produtos 2 mostra de cada produto (Cor, Centro de
   custo, Categoria de venda, Margem mínima, Condição especial, Foto e Embalagem), para todos os
   produtos numa consulta só (sem uma chamada por produto), com as MESMAS regras do cadastro:
@@ -677,7 +681,8 @@ async def lista(
     estoque, uma consulta de `products` (nenhuma sem prioridade guardada); (M-487) as fotos dos
     quadros Fotos salvado e Fotos medidas, uma consulta, e o cinza da DUIMP do cadastro (com as
     chaves da DUIMP ligadas, até 3 consultas num savepoint; desligadas, o mesmo texto da M-228);
-    (M-518/M-525) os kits da lista e se a carga de Vendas está gravada, duas consultas.
+    (M-518/M-525) os kits da lista e se a carga de Vendas está gravada, duas consultas; (M-532) se
+    a carga da Origem fiscal está gravada e o cadastro das origens, duas consultas.
     `escopo_linhas` = o filtro de quem pede nas linhas (`user_scope`, o mesmo da rota de
     Fotos/Embalagem)."""
     from app.services import produto_certificado as pc
@@ -685,6 +690,7 @@ async def lista(
     from app.services import produto_compras_vendas as pcv
     from app.services import produto_ean as pe
     from app.services import produto_modelo_mala as pmm
+    from app.services import produto_origem_fiscal as pof
     from app.services import produto_prioridade
     from app.services.certificacao_produto import carregar_ligacoes
 
@@ -711,6 +717,9 @@ async def lista(
     # gravada (a Garantia e a Categoria de venda passam a ser as do produto; uma consulta).
     os_kits = await pcv.kits(session, bases)
     carga = await pcv.carga_vendas_gravada(session)
+    # M-532: a Origem fiscal (uma consulta para a carga e uma para o cadastro, a lista inteira).
+    carga_origem = await pof.carga_gravada(session)
+    origens = await pof.cadastro(session)
     cor_ids = sorted({r.cor_id for r in regras.values() if r.cor_id is not None}, key=str)
     cores = (
         dict(
@@ -937,6 +946,8 @@ async def lista(
             "videos_medidas_url": regra.videos_medidas_url if regra is not None else None,
             "fotos_salvado_count": quadros.get((base, "salvado")),
             "fotos_medidas_count": quadros.get((base, "medidas")),
+            # M-532 (06/12/2026): a Origem fiscal, como o GET de um produto.
+            **pof.campos(regra.origem_fiscal if regra is not None else None, carga_origem, origens),
         }
     return out, ignorados
 

@@ -288,7 +288,7 @@ function excelPecas(p){
 }
 // Estoque, Reservado e Disponível de cada tag e do Total, como a aba Envio (M-300: sem o lançamento provisório da tela).
 const excelSaldos=({grupo,p})=>grupo?numeroSaldos(grupo):{tags:{},total:numeroSaldo(p)};
-const EXCEL_ESQUERDA=new Set(['Descrição','Nome','DUIMP padrão','Peças','Descrição curta']);
+const EXCEL_ESQUERDA=new Set(['Descrição','Nome','Origem fiscal','DUIMP padrão','Peças','Descrição curta']);
 // M-514 (06/12/2026): sem o bloco "Outros" (Modelo China e Cor China; Peças fecha o arquivo, sob "Estrutura") e o
 // Produto modelo fabricante só com o gravado (vazio, "—"; antes, o modelo da China no lugar). Os dados da China
 // continuam na busca e na Descrição.
@@ -297,6 +297,8 @@ const EXCEL_ESQUERDA=new Set(['Descrição','Nome','DUIMP padrão','Peças','Des
 // M-518/M-525 (06/12/2026): "Compras" (Sim/Não; kit "—") e "Vendas" (Sim/Não) logo depois de "Situação", os mesmos
 // textos da coluna do Layout (p2CellsCompraVenda); sem resposta do DaVinci, vazias. A "Garantia meses", depois da
 // carga inicial de Vendas (garantia_origem "produto"), é a digitada no produto ("—" sem ela).
+// M-532 (06/12/2026): "Origem fiscal" logo depois do NCM, o texto do cadastro ("0 - Nacional, exceto as indicadas nos
+// códigos 3, 4, 5 e 8"; origem_fiscal_texto do DaVinci); sem origem, "—" (só antes da carga); sem resposta, vazia.
 function excelBlocos(tags){
  const tx=excelTexto,novo=(x,v)=>x.r?tx(v)||'—':'',contagem=(x,v)=>x.r?x.r.tem_linha?p2Count(v):'—':'';
  const tem=(x,k)=>!!x.r&&Object.hasOwn(x.r,k),campo=(x,k)=>tem(x,k)?tx(x.r[k])||'—':'';
@@ -306,7 +308,7 @@ function excelBlocos(tags){
   ['Descrição',[['Código',22,x=>x.l.grupo?numeroEscrito(x.p.sku):x.p.sku],['Descrição',60,x=>x.c.titulo],['Nome',60,x=>x.p.name],['Composição',14,x=>x.c.composicao],['Produto modelo',20,x=>x.c.produto_modelo],['Produto modelo fabricante',20,x=>tem(x,'produto_modelo_fabricante')?tx(x.r.produto_modelo_fabricante)||'—':''],['Cor',14,x=>x.c.cor],['Formato',12,x=>x.c.formato],['Tags',24,x=>excelTags(x.l,x.names)],['Situação',10,x=>productStatusOf(x.p)==='inactive'?'Inativo':'Ativo'],['Compras',10,x=>x.c.compras],['Vendas',10,x=>x.c.vendas]]],
   ['Dimensões',medidas],
   ['Certificado',[['EAN',16,x=>campo(x,'ean_efetivo')],['Certificado',14,x=>x.c.certificado],['Modelo do certificado',22,x=>x.c.model],['Número do certificado',20,x=>x.c.number||(x.r?'—':'')],['Validade do certificado',12,x=>novo(x,x.r?.certificado_validade)],['Garantia meses',10,x=>!x.r?'':x.r.garantia_origem==='produto'?p2Numero(x.r.garantia_meses)??'—':x.r.tem_linha?p2Numero(x.r.garantia_meses)??0:'—']]],
-  ['Venda',[['Centro de custo',16,x=>x.c.cost_center],['Categoria',16,x=>x.names.get(x.p.category?.id)||''],['Categoria de venda',18,x=>x.c.sale_category],['Condição',16,x=>x.c.condicao],['Custo',12,x=>excelCusto(x.p)],['Condição de venda',18,x=>x.c.special],['NCM',12,x=>campo(x,'ncm')],['DUIMP padrão',30,x=>tem(x,'duimp_padrao')?tx(x.r.duimp_padrao)||tx(x.r.duimp_herdada)||'—':'']]],
+  ['Venda',[['Centro de custo',16,x=>x.c.cost_center],['Categoria',16,x=>x.names.get(x.p.category?.id)||''],['Categoria de venda',18,x=>x.c.sale_category],['Condição',16,x=>x.c.condicao],['Custo',12,x=>excelCusto(x.p)],['Condição de venda',18,x=>x.c.special],['NCM',12,x=>campo(x,'ncm')],['Origem fiscal',40,x=>campo(x,'origem_fiscal_texto')],['DUIMP padrão',30,x=>tem(x,'duimp_padrao')?tx(x.r.duimp_padrao)||tx(x.r.duimp_herdada)||'—':'']]],
   ['Envio',[['Tag de envio',10,x=>x.p.kind==='kit'||x.p.kind==='service'?'—':numeroTagGravada(x.p.sku)||'—'],['Prioridade',10,x=>{const v=x.c.chaves.prioridade[0];return v===P2_SEM_PRIORIDADE?'':v;}],...tags.flatMap(t=>saldo(t,x=>x.saldos.tags[t])),...saldo('Total',x=>x.saldos.total)]],
   ['Especificações',[['Fotos',8,x=>contagem(x,x.r?.fotos_count)],['Vídeos',8,x=>contagem(x,x.r?.videos_count)],['Embalagem',10,x=>contagem(x,x.r?.embalagens_count)],['Fotos salvado',10,x=>tem(x,'fotos_salvado_count')?p2Count(x.r.fotos_salvado_count)||'—':''],['Fotos medidas',10,x=>!tem(x,'fotos_medidas_count')?'':x.p.kind==='service'?'—':p2Count(x.r.fotos_medidas_count)||'—'],['Vídeos medidas',10,x=>!tem(x,'videos_medidas_url')?'':x.p.kind!=='service'&&tx(x.r.videos_medidas_url)?'Sim':'—'],['Descrição curta',60,x=>x.descricoes?(x.descricoes[x.p.sku]||'—').slice(0,32767):'']]],
   ['Estrutura',[['Peças',30,x=>excelPecas(x.p)]]],

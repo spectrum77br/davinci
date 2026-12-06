@@ -121,6 +121,14 @@ e a `garantia_meses` do produto (0 a 120; vazia pode). Produto sem linha nesta t
 padrões (Compras Não, Vendas Sim). `produto_regras_cargas` guarda as cargas GRAVADAS: com a da M-525
 gravada, a Garantia e a Categoria de venda do produto passam a valer no lugar das da linha da Tabela
 de Preços (services/produto_compras_vendas.carga_vendas_gravada).
+
+M-532 (06/12/2026, migration 0581): `produto_regras.origem_fiscal`, a Origem fiscal do produto: o
+Código (0 a 8) de Cadastros › Origem fiscal (models/origem_fiscal; FK RESTRICT), pela mesma chave
+sku_base (vale para o código em todas as tags; o kit tem a sua e não herda das peças), guardada e
+lida como o NCM (GET/PUT /api/produto-regras, com Histórico). Vazio (NULL) = não gravada: antes da
+carga da M-532 ela fica vazia; com a carga gravada (`CARGA_ORIGEM_M532` em `produto_regras_cargas`)
+a não gravada é lida como 0 — o produto novo nasce com a 0 (services/produto_origem_fiscal). Nada
+da nota lê este campo.
 """
 
 from datetime import date, datetime, time
@@ -343,13 +351,24 @@ class ProdutoRegra(Base):
     # M-525 (migration 0580): a Garantia (meses) digitada no produto, 0 a 120 (vazia = não
     # cadastrada). Só vale depois da carga da M-525 gravada; antes, a da linha da Tabela de Preços.
     garantia_meses: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    # M-532 (migration 0581): a Origem fiscal, o Código (0 a 8) de Cadastros › Origem fiscal. Vazia
+    # = não gravada (depois da carga da M-532, lida como 0: services/produto_origem_fiscal).
+    # RESTRICT: origem que algum produto usa não sai do cadastro.
+    origem_fiscal: Mapped[int | None] = mapped_column(
+        SmallInteger,
+        ForeignKey("origens_fiscais.codigo", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
 
 
 class ProdutoRegraCarga(Base):
-    """M-525 (migration 0580): uma carga GRAVADA do Produtos 2 (por ora só a da M-525,
-    `CARGA_VENDAS_M525`). A linha entra na mesma transação em que a carga grava e sai na mesma em
-    que ela é desfeita: é ela que diz se a Garantia e a Categoria de venda já são lidas do produto
-    (services/produto_compras_vendas.carga_vendas_gravada). `copia` = a tabela com a cópia de
+    """M-525 (migration 0580): uma carga GRAVADA do Produtos 2 (a da M-525, `CARGA_VENDAS_M525`, e,
+    desde a M-532, a da Origem fiscal, models/origem_fiscal.CARGA_ORIGEM_M532). A linha entra na
+    mesma transação em que a carga grava e sai na mesma em que ela é desfeita: é ela que diz se a
+    Garantia e a Categoria de venda já são lidas do produto
+    (services/produto_compras_vendas.carga_vendas_gravada) e se a Origem fiscal não gravada já é
+    lida como 0 (services/produto_origem_fiscal.carga_gravada). `copia` = a tabela com a cópia de
     antes."""
 
     __tablename__ = "produto_regras_cargas"

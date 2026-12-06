@@ -94,6 +94,7 @@ from app.services import (
     espelho_situacao,
     importacao_estoque,
     produto_condicao,
+    produto_origem_fiscal,
     produto_tag_envio,
 )
 from app.services.alerts import emit_alert
@@ -1615,7 +1616,8 @@ async def _marcar_condicao_do_criado(
     uma condição só) e a Cor do produto original, pela chave sku_base
     (services/produto_condicao). M-464: também a Tag de envio (devolve a que ficou;
     None = a pessoa escolhe no cadastro) e o centro de custo do departamento do original,
-    que diz de qual estoque é o código (sku_tags: mala, eletro ou usado).
+    que diz de qual estoque é o código (sku_tags: mala, eletro ou usado). M-532: e a Origem
+    fiscal do original (a 0, se ele está sem; services/produto_origem_fiscal).
 
     `nome_original` = o nome que o código novo clonou do original (sem o sufixo
     que a devolução acrescenta): original que JÁ é salvado — Salvado no campo ou,
@@ -1653,6 +1655,21 @@ async def _marcar_condicao_do_criado(
                 .where(ProdutoRegra.sku_base == sku_novo, ProdutoRegra.centro_custo_id.is_(None))
                 .values(centro_custo_id=centro)
             )
+            # M-532 (06/12/2026): a Origem fiscal do produto de onde o código sai (a 0, se ele
+            # está sem). Num savepoint: falhar aqui só deixa o código sem a origem gravada (depois
+            # da carga da M-532 ele é lido com a 0) e não desfaz a Condição, a Cor e o centro.
+            try:
+                async with s.begin_nested():
+                    await produto_origem_fiscal.copiar_do_original(
+                        s, sku_novo, sku_original, ator=ator_id
+                    )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "devolution_stock_origem_fiscal_falhou",
+                    sku_novo=sku_novo,
+                    error=str(exc),
+                    **ctx,
+                )
             if tag:
                 try:
                     await produto_tag_envio.gravar(s, sku_novo, tag, ator=ator_id, so_vazio=True)

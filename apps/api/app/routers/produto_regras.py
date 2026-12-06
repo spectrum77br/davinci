@@ -213,6 +213,18 @@ produto (services/produto_compras_vendas), pela mesma chave sku_base.
   fica a regra do número até o dono decidir.
 - M-519: o PUT com `compras` limpa a leitura guardada da tela Compras (a troca aparece na próxima
   leitura).
+
+M-532 (06/12/2026, migration 0581): a ORIGEM FISCAL do produto (`origem_fiscal`, o Código de 0 a 8
+de Cadastros › Origem fiscal, rotas em routers/origens_fiscais.py), pela mesma chave sku_base e no
+molde do NCM (services/produto_origem_fiscal):
+- GET, resposta do PUT e POST /lista: `origem_fiscal` (o Código como texto, "0") e
+  `origem_fiscal_texto` ("0 - Nacional, exceto as indicadas nos códigos 3, 4, 5 e 8"). Antes da
+  carga da M-532, o produto sem origem gravada vem com os dois null; com a carga gravada, a não
+  gravada vale 0 (o produto novo nasce com a 0).
+- PUT {origem_fiscal}: só administrador, com Histórico ("Origem fiscal"). 3, "3" ou " 3 "; tem de
+  estar no cadastro. Vazio, fora de 0 a 8 ou fora do cadastro: 400 `origem_fiscal_invalida` e nada
+  do mesmo PUT é gravado. Sem a chave, a origem fica.
+- A nota fiscal não lê o campo.
 """
 
 from __future__ import annotations
@@ -264,6 +276,7 @@ from app.services import produto_condicao as pcond
 from app.services import produto_ean as pe
 from app.services import produto_modelo_mala as pmm
 from app.services import produto_ncm as pncm
+from app.services import produto_origem_fiscal as pof
 from app.services import produto_prioridade as pprio
 from app.services import produto_prioridade_regras as pregras
 from app.services import produto_regras as svc
@@ -725,6 +738,12 @@ async def _saida(
     # M-525 (06/12/2026): com a carga de Vendas gravada, a Garantia e a Categoria de venda são as
     # do produto (a da linha e o certificado da linha deixam de ser lidos aqui).
     carga = await pcv.carga_vendas_gravada(session)
+    # M-532: a Origem fiscal (a gravada; sem ela, a 0 depois da carga da M-532).
+    origem = pof.campos(
+        regra.origem_fiscal if regra is not None else None,
+        await pof.carga_gravada(session),
+        await pof.cadastro(session),
+    )
     if carga:
         garantia_origem, garantia_cert = "produto", None
     # M-143: a categoria de venda (da linha; sem linha, a guardada no produto).
@@ -792,6 +811,8 @@ async def _saida(
         "tag_envio": ptag.tag_gravada(sku, tags, await ptag.tags_gravadas(session)),
         # M-273: o NCM do produto, só os 8 algarismos (None = vazio ou sem registro). Nada lê.
         "ncm": regra.ncm if regra else None,
+        # M-532: a Origem fiscal ("0" e "0 - Nacional, exceto…"; None antes da carga, sem gravada).
+        **origem,
         # M-124: as medidas do ANÚNCIO (cm e kg; None = vazio). A medida Real é a do ERP.
         **{c: _f(getattr(regra, c)) if regra else None for c in MEDIDAS_ANUNCIO},
         # M-142: `modelo` = o DIGITADO (None = nada digitado); `modelo_efetivo` = o que a caixa
@@ -891,6 +912,7 @@ async def gravar(
         "compras",  # M-518
         "vendas",  # M-525
         "garantia_meses",  # M-525
+        "origem_fiscal",  # M-532
     }
     if sobra:
         raise _erro("campo_desconhecido", f"Campo que não existe aqui: {', '.join(sorted(sobra))}.")
@@ -940,6 +962,11 @@ async def gravar(
             novos["ncm"] = pncm.limpar(corpo["ncm"])
         except pncm.NcmInvalidoError as e:
             raise _erro("ncm_invalido", str(e)) from e
+    if "origem_fiscal" in corpo:  # M-532: um Código do cadastro (0 a 8); vazio é recusado.
+        try:
+            novos["origem_fiscal"] = await pof.conferir(session, corpo["origem_fiscal"])
+        except pof.OrigemRecusadaError as e:
+            raise _erro(e.code, e.mensagem, e.status) from e
     if "ean" in corpo:  # M-186: só os algarismos; vazio apaga o digitado.
         try:
             novos["ean"] = pe.limpar(corpo["ean"])
@@ -1147,6 +1174,11 @@ async def gravar(
         for campo in (pcomp.COMPOSICAO, pcomp.MODELO):  # M-210: saiu de Cadastros no meio
             if campo.coluna in novos and campo.coluna in str(e.orig):
                 raise _erro(campo.code_invalido, campo.nao_encontrado) from e
+        if "origem_fiscal" in novos and "origem_fiscal" in str(e.orig):  # M-532: idem
+            raise _erro(
+                "origem_fiscal_invalida",
+                pof.MSG_FORA_DO_CADASTRO.format(codigo=novos["origem_fiscal"]),
+            ) from e
         raise
     # M-519: a tela Compras lê o interruptor de novo na próxima leitura (sem esperar os 60 s em que
     # a leitura do Estoque fica guardada).

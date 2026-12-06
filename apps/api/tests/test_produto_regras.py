@@ -505,6 +505,8 @@ async def test_migration_0516_view_igual_com_tabela_vazia_e_produto_na_frente(db
                     and "compras" not in str(x)
                     and "vendas" not in str(x)
                     and "garantia_meses" not in str(x)
+                    # 0581 (M-532, 06/12/2026): a Origem fiscal (coluna, FK e índice).
+                    and "origem_fiscal" not in str(x)
                 ]
                 for k, v in (await _estrutura(db, TEST_SCHEMA, tabela)).items()
             }

@@ -461,6 +461,10 @@ async def test_lista_traz_os_campos_do_cadastro_de_todos_de_uma_vez(
         "videos_medidas_url": None,
         "fotos_salvado_count": None,
         "fotos_medidas_count": None,
+        # M-532 (06/12/2026): a Origem fiscal (antes da carga, sem; com a carga gravada, "0";
+        # tests/test_produto_origem_fiscal_m532.py cobre o resto).
+        "origem_fiscal": None,
+        "origem_fiscal_texto": None,
     }
     # A mesma chave: o dg115.sp mostra o mesmo que o dg115.ci.
     assert p["dg115.sp"] == p["dg115.ci"]

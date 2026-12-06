@@ -25,7 +25,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest_asyncio
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from structlog.testing import capture_logs
 
@@ -386,6 +386,28 @@ async def test_original_sem_cor_nao_inventa_cor_e_kit_usa_a_cor_do_kit(db, cena,
     assert await _marcadas(db) == [("z0001", "Novo"), ("z0002", "Novo"), ("z0003", "Novo")]
 
 
+async def test_o_z_leva_a_origem_fiscal_do_original_e_0_se_ele_esta_sem(db, cena, monkeypatch):
+    """M-532 (06/12/2026): o código z (número novo) leva a Origem fiscal do produto de onde sai,
+    pelo sku_base (a do kit é a do kit); original sem origem gravada: a 0."""
+    _wire(monkeypatch, _Bling())
+    await db.execute(
+        update(ProdutoRegra).where(ProdutoRegra.sku_base == "dg019").values(origem_fiscal=1)
+    )
+    db.add(ProdutoRegra(sku_base="dg019+a020", origem_fiscal=6))
+    await db.commit()
+    for sku, z in (("dg019.sp", "z0001"), ("a020.ra", "z0002"), ("dg019.ra+a020.ra", "z0003")):
+        sr = await dsr.return_product_to_bling_stock(db, _linha(sku=sku, estoque_nova_tag="pi"))
+        assert sr["ok"] and sr["sku"] == z, sr
+    await db.commit()
+    origens = dict(
+        (await db.execute(select(ProdutoRegra.sku_base, ProdutoRegra.origem_fiscal))).tuples().all()
+    )
+    assert origens == {"dg019": 1, "dg019+a020": 6, "z0001": 1, "z0002": 0, "z0003": 6}
+    # A Condição e a Cor continuam marcadas como antes.
+    assert await _marcadas(db) == [("z0001", "Novo"), ("z0002", "Novo"), ("z0003", "Novo")]
+    assert (await _cores(db))["z0001"] == "Vermelho"
+
+
 # ================================================================ a falha não derruba
 
 
@@ -574,6 +596,10 @@ async def test_devolucao_lancada_pela_pessoa_fica_no_historico_com_ela(
         ("produto_regras", "I", "z0001"),  # o código reservado
         ("produto_regra_condicoes", "I", "z0001"),
         ("produto_regras", "U", "z0001"),  # a Cor
+        ("produto_regras", "U", "z0001"),  # a Origem fiscal (M-532: a do dg019; sem, a 0)
         ("produto_regras", "U", "z0001"),  # a Tag de envio
     ]
     assert {a.ator_id for a in alteracoes} == {cena.admin.id}
+    # M-532: o dg019 está sem origem: o z leva a 0.
+    assert [(a.antes or {}).get("origem_fiscal", "-") for a in alteracoes[3:4]] == [None]
+    assert [(a.depois or {}).get("origem_fiscal") for a in alteracoes[3:4]] == [0]
