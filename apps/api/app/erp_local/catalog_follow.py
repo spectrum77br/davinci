@@ -441,6 +441,12 @@ def move_code(db, old, new):
         swapped = _swap_code(loaded, old, new)
         if swapped != loaded:
             db.execute("UPDATE product_structures SET data=? WHERE sku=?", (dumps(swapped), sku))
+    # M-540 (06/12/2026): the pieces each order reserved also live in the book's JSON
+    # (reserva_pedidos.itens); they go along like reserva_pedidos_pecas did above.
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='reserva_pedidos'").fetchone():
+        from app.erp_local import reserva_pedidos
+
+        reserva_pedidos.trocar_codigo(db, old, new)
     if db.execute("SELECT 1 FROM sqlite_master WHERE name='compat_ids'").fetchone():
         # Supplier links are numbered by "code:contact"; the product's own number is Bling's id.
         db.execute(

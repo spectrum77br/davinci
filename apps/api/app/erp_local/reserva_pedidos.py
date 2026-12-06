@@ -1026,6 +1026,35 @@ def _repor_pecas(db, bling_id, pecas: dict[str, Decimal]) -> None:
     )
 
 
+def trocar_codigo(db, old, new) -> int:
+    """Troca de código no ERP (catalog_follow.move_code: product.retag, product.rename e o robô do
+    Bling): as peças que cada pedido reservou, dentro do JSON `reserva_pedidos.itens`, vão para o
+    código novo, como `reserva_pedidos_pecas`, o saldo e os movimentos (que o move_code leva pela
+    coluna `sku`). Sem isso, o refazer item a item (`_refazer_itens`) tiraria do código antigo (que
+    não existe mais: nada sai) e gravaria de volta a peça antiga no livro, e o Reservado do código
+    novo ficaria preso ou em dobro. O código do item (o do Bling, `codigo`) fica como foi vendido.
+    Na transação de quem chama. Devolve quantos pedidos mudaram."""
+    if not old or old == new:
+        return 0
+    mudou = 0
+    for row in db.execute(
+        "SELECT bling_id,itens FROM reserva_pedidos WHERE instr(itens,?)>0", (old,)
+    ).fetchall():
+        itens = json.loads(row[1] or "[]")
+        trocou = False
+        for item in itens:
+            for peca in item.get("pecas") or []:
+                if peca.get("sku") == old:
+                    peca["sku"] = new
+                    trocou = True
+        if trocou:
+            db.execute(
+                "UPDATE reserva_pedidos SET itens=? WHERE bling_id=?", (dumps(itens), row[0])
+            )
+            mudou += 1
+    return mudou
+
+
 def _feito(db, gravacao, hist_id) -> bool:
     return bool(
         db.execute(

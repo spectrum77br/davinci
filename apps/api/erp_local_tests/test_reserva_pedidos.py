@@ -1091,6 +1091,48 @@ def test_tag_trocada_no_erp_leva_a_reserva_junto(erp, cena):
     assert livro(erp, 1029)["itens"][0]["resultado"] == "nao_encontrado"
 
 
+def test_tag_trocada_no_erp_e_depois_os_itens_mudam_nao_dobra_nem_prende(erp, cena):
+    """Revisão (06/12): a troca de tag leva também a peça guardada no JSON dos itens do livro; o
+    refazer item a item depois dela tira e põe no código novo (nunca no antigo, que não existe)."""
+
+    def invariante():
+        with erp.connection() as db:
+            return rp.invariante(db)
+
+    produto(erp, "c100", 3)
+    produto(erp, "c200", 3)
+    dv = cena
+    dv.pedido(1150, "6", itens=(("c100", 1), ("a2", 1)))
+    dv.pedido(1151, "6", itens=(("c200", 1), ("a2", 1)))
+    rodar(erp, dv)
+    for sku in ("c100", "c200"):
+        erp.command(str(uuid4()), "product.retag", {"skus": [sku], "tag": "us", "tags": TAGS})
+    assert livro(erp, 1150)["itens"][0] == {
+        "codigo": "c100",  # o código do item é o do Bling (fica como foi vendido)
+        "quantidade": "1",
+        "tipo": "simples",
+        "resultado": "pecas",
+        "pecas": [{"sku": "c100.us", "quantidade": "1"}],
+    }
+    # a) a Prioridade passa o item do pedido para o código novo: sai e entra no mesmo, sem dobrar
+    dv.itens(1150, ("c100.us", 1), ("a2", 1))
+    # b) outro item do pedido muda: o item com o código antigo fica com a peça nova
+    dv.itens(1151, ("c200", 1))
+    rodar(erp, dv)
+    assert pecas(erp, 1150) == {"a2": "1", "c100.us": "1"} and reservado(erp, "c100.us") == 1
+    assert pecas(erp, 1151) == {"c200.us": "1"} and reservado(erp, "c200.us") == 1
+    assert reservas(erp, "c100.us")[-2:] == [
+        (-1, "Reserva pedido 1150 saiu: c100 → c100.us"),
+        (1, "Reserva pedido 1150"),
+    ]
+    assert invariante() == []
+    dv.troca(1150, 6, 15)
+    dv.troca(1151, 6, 15)
+    rodar(erp, dv)
+    assert reservado(erp, "c100.us") == 0 and reservado(erp, "c200.us") == 0
+    assert reservado(erp, "a2") == 0 and invariante() == []
+
+
 # --------------------------------------------------------------- troca perdida e acerto
 
 
