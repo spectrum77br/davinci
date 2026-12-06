@@ -12198,8 +12198,8 @@ test('M-487: every field of the product page goes to the Excel, block by block i
   'Centro de custo','Categoria','Categoria de venda','Condição','Custo','Condição de venda','NCM','DUIMP padrão',
   'Tag de envio','Prioridade',...['.cd','.ci','.dv','.pi','.ra','.sp','Total'].flatMap(t=>[`${t} Estoque`,`${t} Reservado`,`${t} Disponível`]),
   'Fotos','Vídeos','Embalagem','Fotos salvado','Fotos medidas','Vídeos medidas','Descrição curta','Peças']);
- // M-514: 63 colunas, terminando em Peças (saíram Modelo China e Cor China, do bloco "Outros").
- assert.equal(file.rows[0].length,63);assert.equal(file.rows[0].at(-1),'Peças');
+ // M-514: 63 colunas, terminando em Peças (saíram Modelo China e Cor China, do bloco "Outros"); M-518/M-525: 65, com Compras e Vendas.
+ assert.equal(file.rows[0].length,65);assert.equal(file.rows[0].at(-1),'Peças');
  assert.deepEqual(file.rows[0],excelTitulos(...m460Tags));
  // A 1ª linha: o nome do bloco na 1ª coluna dele, mesclado sobre as outras.
  const blocos=excelBlocosTitulos(...m460Tags);
