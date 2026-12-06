@@ -204,6 +204,26 @@ def test_simular_de_arquivo_e_sem_o_marco_avisa(tmp_path, erp, monkeypatch):
     assert meta(erp)["estado"] == "desligada"
 
 
+def test_lista_cortada_na_tela_so_diz_que_vai_no_json_com_saida(tmp_path, erp, monkeypatch):
+    """Revisão (06/12): sem --saida a simulação não grava JSON; a lista cortada na tela manda usar
+    --saida, em vez de dizer que a lista inteira vai no JSON."""
+    produto(erp, "a1")
+    produto(erp, "a2")
+    cortar(monkeypatch)
+    monkeypatch.setattr(m, "NA_TELA", 1)
+    dv = Davinci()
+    dv.pedido(1, "6", itens=(("a1", 1),), criado_em=ANTIGO, numero="601")
+    dv.pedido(2, "21", itens=(("a2", 2),), criado_em=ANTIGO, numero="602")
+    code, texto = rodar(erp, Leitor(dv))
+    assert code == 0, texto
+    assert "… e mais 1 (use --saida para a lista inteira)" in texto
+    assert "vai no JSON" not in texto and "Relatório JSON" not in texto
+    saida = tmp_path / "rel.json"
+    code, texto = rodar(erp, Leitor(dv), "--saida", str(saida))
+    assert code == 0 and saida.exists()
+    assert "… e mais 1 (a lista inteira vai no JSON)" in texto and "use --saida" not in texto
+
+
 # --------------------------------------------------------------- gravar
 
 

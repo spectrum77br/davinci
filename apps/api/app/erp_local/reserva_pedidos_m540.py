@@ -96,7 +96,7 @@ LOTE = 25
 LEITURA_SEGUNDOS = 60.0
 PARADOS_DIAS = 30
 EXEMPLOS_CONSULTA = 5
-NA_TELA = 20  # linhas de cada lista no terminal (a lista inteira vai no JSON)
+NA_TELA = 20  # linhas de cada lista no terminal (a lista inteira vai no JSON, quando há um)
 APLICACAO = "erp-reserva-m540"
 AVISO_M531 = (
     "depois de gravar, o desfazer da M-531 fica bloqueado (deixa de valer: devolveria a reserva ao "
@@ -483,17 +483,20 @@ def relatorio(db, desejado, *, carga, marco, fonte_marco, avisos_marco, fonte) -
     }
 
 
-def _lista(linhas, out, vazio="nenhum") -> None:
+def _lista(linhas, out, vazio="nenhum", *, com_json=False) -> None:
+    """Até NA_TELA linhas; o resto, só contado: a lista inteira vai no JSON quando há um (--saida
+    na simulação; o do --gravar), e sem ele a dica é o --saida."""
     linhas = list(linhas)
     if not linhas:
         print(f"     {vazio}", file=out)
     for linha in linhas[:NA_TELA]:
         print(f"     {linha}", file=out)
     if len(linhas) > NA_TELA:
-        print(f"     … e mais {len(linhas) - NA_TELA} (a lista inteira vai no JSON)", file=out)
+        onde = "a lista inteira vai no JSON" if com_json else "use --saida para a lista inteira"
+        print(f"     … e mais {len(linhas) - NA_TELA} ({onde})", file=out)
 
 
-def imprimir(rel, nomes, out=None) -> None:
+def imprimir(rel, nomes, out=None, *, com_json=False) -> None:
     r = rel["reservado"]
     print(
         f"1) Reservado dos Simples: antes {r['antes']} → depois {r['depois']} "
@@ -509,6 +512,7 @@ def imprimir(rel, nomes, out=None) -> None:
             for x in rel["maiores"]
         ),
         out,
+        com_json=com_json,
     )
     print("4) Pedidos que reservam, por situação:", file=out)
     _lista(
@@ -518,6 +522,7 @@ def imprimir(rel, nomes, out=None) -> None:
             for s, g in sorted(rel["por_situacao"].items(), key=lambda x: rp._ordem_sit(x[0]))
         ),
         out,
+        com_json=com_json,
     )
     print("5) Pedidos que reservam, pela partida:", file=out)
     _lista(
@@ -527,6 +532,7 @@ def imprimir(rel, nomes, out=None) -> None:
             for x in rel["partidas"]
         ),
         out,
+        com_json=com_json,
     )
     print(f"6) Códigos não encontrados no Produtos 2: {len(rel['nao_encontrados'])}", file=out)
     _lista(
@@ -539,6 +545,7 @@ def imprimir(rel, nomes, out=None) -> None:
             for x in rel["nao_encontrados"]
         ),
         out,
+        com_json=com_json,
     )
     por_resultado = Counter(x["resultado"] for x in rel["ignorados"])
     print(
@@ -560,6 +567,7 @@ def imprimir(rel, nomes, out=None) -> None:
             for x in rel["ignorados"]
         ),
         out,
+        com_json=com_json,
     )
     print(f"8) Disponível negativo depois: {len(rel['disponivel_negativo'])}", file=out)
     _lista(
@@ -569,6 +577,7 @@ def imprimir(rel, nomes, out=None) -> None:
             for x in rel["disponivel_negativo"]
         ),
         out,
+        com_json=com_json,
     )
     print(
         "9) Reserva viva fora de Em aberto, Em digitação, Verificar Cancelamento e dos destinos "
@@ -582,6 +591,7 @@ def imprimir(rel, nomes, out=None) -> None:
             for x in rel["vivas_fora"]
         ),
         out,
+        com_json=com_json,
     )
     d = rel["regra_d"]
     print(
@@ -592,6 +602,7 @@ def imprimir(rel, nomes, out=None) -> None:
     _lista(
         (f"alerta: pedido {a['pedido']}: {a['texto']}" for a in d["alertas"]),
         out,
+        com_json=com_json,
         vazio="nenhuma no alerta",
     )
     _lista(
@@ -600,6 +611,7 @@ def imprimir(rel, nomes, out=None) -> None:
             for c in d["caminhos"]
         ),
         out,
+        com_json=com_json,
         vazio="nenhuma pelo caminho único",
     )
     p = rel["parados"]
@@ -629,7 +641,11 @@ def imprimir(rel, nomes, out=None) -> None:
         "(os do item 8 e exemplos):",
         file=out,
     )
-    _lista((f"{x['codigo']}: {n(x['antes'])} → {n(x['depois'])}" for x in rel["consulta"]), out)
+    _lista(
+        (f"{x['codigo']}: {n(x['antes'])} → {n(x['depois'])}" for x in rel["consulta"]),
+        out,
+        com_json=com_json,
+    )
     print("14) AVISOS:", file=out)
     av = rel["avisos_fixos"]
     print(
@@ -676,6 +692,7 @@ def imprimir(rel, nomes, out=None) -> None:
             for x in cx["difere_do_quadro"]
         ),
         out,
+        com_json=com_json,
     )
     print("     primeiras trocas depois do marco:", file=out)
     _lista(
@@ -686,6 +703,7 @@ def imprimir(rel, nomes, out=None) -> None:
             for x in cx["primeiras_depois_do_marco"]
         ),
         out,
+        com_json=com_json,
     )
     ra = rel["regra_antiga"]
     print(
@@ -704,6 +722,7 @@ def imprimir(rel, nomes, out=None) -> None:
             for x in ra["mudam"]
         ),
         out,
+        com_json=com_json,
         vazio="nenhum muda",
     )
     if rel["avisos"] or rel["fora_dos_simples"]:
@@ -781,7 +800,7 @@ def simular(args, out, reader, schema) -> int:
         print(f"Parei: {'; '.join(motivos)}.", file=out)
         return 1
     _cabecalho("SIMULAÇÃO (nada é gravado)", rel, args, out)
-    imprimir(rel, desejado["nomes"], out)
+    imprimir(rel, desejado["nomes"], out, com_json=bool(args.saida))
     print("", file=out)
     if motivos:
         print("O --gravar PARARIA agora:", file=out)
@@ -830,7 +849,9 @@ def gravar(args, out, quem, reader, schema, agora) -> int:
             print(f"Parei: {'; '.join(motivos)}. Nada foi gravado.", file=out)
             return 1
         _cabecalho("GRAVAR (recalculado agora)", rel, args, out)
-        imprimir(rel, desejado["nomes"], out)
+        # Parando aqui (motivos), nenhum JSON é salvo; daqui em diante, sempre (o padrão na pasta
+        # do banco).
+        imprimir(rel, desejado["nomes"], out, com_json=not motivos)
         print("", file=out)
         if motivos:
             print(f"Parei: {'; '.join(motivos)}. Nada foi gravado.", file=out)
@@ -843,6 +864,8 @@ def gravar(args, out, quem, reader, schema, agora) -> int:
             a = rp.gravar_livro(erp, g, desejado, quem)
         except ERPError as erro:
             print(f"{erro.message} Nada foi gravado.", file=out)
+            rel["gravacao"]["parou"] = erro.message
+            _salvar(rel, saida, out)
             return 1
         print(
             f"A) livro: {a['pedidos']} pedidos com reserva, {a['eventos']} trocas do histórico "
