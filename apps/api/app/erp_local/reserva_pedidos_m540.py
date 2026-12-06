@@ -22,7 +22,9 @@ O QUE FAZ:
     d, pedidos parados há mais de 30 dias, os movimentos que a gravação fará, a consulta dos
     vendedores (Estoque › Produtos), os AVISOS, as caixinhas usadas e a comparação com a regra
     antiga. Nada é gravado.
-  * --gravar: toma a trava da rodada da reserva (esperando até 2 min; o motor não roda no meio),
+  * --gravar: PARA antes de abrir o banco para escrita (nem lê o DaVinci) se o ERP ainda não foi
+    refeito com a M-540 (sem as tabelas dela ou sem a linha da chave, que o erp_worker novo grava
+    no boot). Toma a trava da rodada da reserva (esperando até 2 min; o motor não roda no meio),
     lê o DaVinci de novo e recalcula; PARA, sem gravar nada, se a chave não está desligada, se há
     gravação pela metade ou gravada, se há loja trocada para o ERP, se a ponte do Estoque com o
     Bling está ligada, se o quadro não tem as colunas da M-543 (0585), se nenhuma linha tem Lançar
@@ -195,6 +197,18 @@ def tem_m540(db) -> bool:
         "reserva_pedidos_pecas",
         "reserva_pedidos_copia_m540",
     } <= rp._tabelas(db)
+
+
+SEM_M540 = "o ERP ainda não tem as tabelas da M-540: publique o ERP (erp_up.sh) antes do --gravar"
+
+
+def m540_pronta(db) -> bool:
+    """As tabelas da M-540 e a linha da chave (reserva_pedidos_meta id=1), que o ERP novo grava ao
+    abrir o banco (o erp_worker refeito, no boot): sinal de que o ERP já roda com a M-540."""
+    return (
+        tem_m540(db)
+        and db.execute("SELECT 1 FROM reserva_pedidos_meta WHERE id=1").fetchone() is not None
+    )
 
 
 def _carga_da_leitura(leitura) -> dict:
@@ -749,13 +763,7 @@ def calcular(args, reader, schema, path) -> tuple[dict | None, dict | None, list
             avisos_marco=avisos_marco,
             fonte=fonte,
         )
-        if tem_m540(db):
-            motivos = rp.motivos_para_nao_gravar(db)
-        else:
-            motivos = [
-                "o ERP ainda não tem as tabelas da M-540: publique o ERP (erp_up.sh) antes do "
-                "--gravar"
-            ]
+        motivos = rp.motivos_para_nao_gravar(db) if m540_pronta(db) else [SEM_M540]
     finally:
         db.close()
     motivos += rp.motivos_da_leitura(leitura, marco, colunas=True)
@@ -802,6 +810,16 @@ def gravar(args, out, quem, reader, schema, agora) -> int:
     if args.davinci_json:
         raise M540Error("--davinci-json só serve para simular: o --gravar lê o DaVinci na hora.")
     path = Path(args.database).resolve(strict=True)  # nunca cria um banco novo
+    # Antes de abrir para escrita (LocalERP cria as tabelas que faltam): num ERP ainda não refeito
+    # com a M-540, o erp_worker antigo não roda o motor e a reserva gravada ficaria parada.
+    db = abrir_leitura(path)
+    try:
+        pronta = m540_pronta(db)
+    finally:
+        db.close()
+    if not pronta:
+        print(f"Parei: {SEM_M540}. Nada foi gravado.", file=out)
+        return 1
     erp = LocalERP(path)
     with rp.trava_da_rodada(erp, rp.TRAVA_ESPERA):
         rel, desejado, motivos = calcular(args, reader, schema, path)

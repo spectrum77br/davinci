@@ -326,6 +326,66 @@ def test_davinci_que_nao_responde_para_sem_gravar(erp, monkeypatch):
     assert not (erp.database.parent / "nao-existe.sqlite3").exists()
 
 
+def test_gravar_para_num_erp_sem_as_tabelas_da_m540_sem_criar_nada(erp, monkeypatch):
+    """Revisão (06/12): o --gravar num ERP ainda não refeito com a M-540 para antes de abrir o banco
+    para escrita (que criaria as tabelas e seguiria com o erp_worker antigo, sem o motor): nada é
+    criado nem gravado e o DaVinci nem é lido. Idem com as tabelas e sem a linha da chave (quem a
+    cria é o ERP novo ao abrir o banco: o erp_worker no boot)."""
+    produto(erp, "a1", 3)
+    cortar(monkeypatch)
+    dv = Davinci()
+    dv.pedido(1, "6", itens=(("a1", 1),), criado_em=ANTIGO, numero="401")
+    parei = "Parei: o ERP ainda não tem as tabelas da M-540: publique o ERP (erp_up.sh) antes"
+
+    def movimentos():
+        with erp.connection() as db:
+            return db.execute("SELECT count(*) FROM movements").fetchone()[0]
+
+    # Com as tabelas e sem a linha da chave.
+    with erp.connection() as db:
+        db.execute("DELETE FROM reserva_pedidos_meta")
+    antes = contagem(erp)
+    leitor = Leitor(dv)
+    code, texto = rodar(erp, leitor, "--gravar")
+    assert code == 1 and parei in texto and "Nada foi gravado." in texto
+    assert leitor.perguntas == [] and contagem(erp) == antes
+    with erp.connection() as db:
+        assert db.execute("SELECT count(*) FROM reserva_pedidos_meta").fetchone()[0] == 0
+    code, texto = rodar(erp, Leitor(dv))
+    assert code == 0 and "O --gravar PARARIA agora:" in texto and "tabelas da M-540" in texto
+    # Sem as tabelas (a imagem do ERP de antes da M-540).
+    with erp.connection() as db:
+        for tabela in (
+            "reserva_pedidos_pecas",
+            "reserva_pedidos",
+            "reserva_pedidos_eventos",
+            "reserva_pedidos_pendentes",
+            "reserva_pedidos_divergencias",
+            "reserva_pedidos_copia_m540",
+            "reserva_pedidos_relatorios",
+            "reserva_pedidos_meta",
+        ):
+            db.execute(f"DROP TABLE {tabela}")
+    antes = movimentos()
+    leitor = Leitor(dv)
+    code, texto = rodar(erp, leitor, "--gravar")
+    assert code == 1 and parei in texto and "Nada foi gravado." in texto
+    assert leitor.perguntas == [] and movimentos() == antes
+    db = m.abrir_leitura(erp.database)
+    try:
+        assert not m.tem_m540(db) and not rp._tabelas(db) & {"reserva_pedidos_meta"}
+    finally:
+        db.close()
+    code, texto = rodar(erp, Leitor(dv))
+    assert code == 0 and "O --gravar PARARIA agora:" in texto and "tabelas da M-540" in texto
+    # Um arquivo que não é o banco do ERP: para sem criar nada nele.
+    outro = erp.database.parent / "outro.sqlite3"
+    sqlite3.connect(outro).close()
+    assert m.main(["--database", str(outro), "--gravar"]) == 1
+    with sqlite3.connect(outro) as db:
+        assert db.execute("SELECT count(*) FROM sqlite_master").fetchone()[0] == 0
+
+
 def test_viva_fora_no_relatorio_e_no_livro_com_a_troca_que_a_deixou(erp, monkeypatch):
     """Revisão (06/12): item 9 e o livro gravado (`ultima_troca`, que o relatório do dia lê) com a
     última troca do histórico (Em digitação → Entregue), não com a partida do nascer."""
