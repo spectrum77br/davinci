@@ -63,7 +63,7 @@ subir de novo, ela tem de ser apagada à mão antes, depois de conferida). Sem a
 para com erro e nada muda.
 
 Revision ID: 0582_segments_sem_min_margin
-Revises: 0580_produto_compras_vendas
+Revises: 0581_origem_fiscal
 Create Date: 2026-12-06
 """
 
@@ -78,7 +78,7 @@ from alembic import op
 revision: str = "0582_segments_sem_min_margin"
 # A head do origin/main em 06/12/2026. Se outra migration entrar antes (ex.: a 0581 da M-532),
 # quem publicar depois reencadeia.
-down_revision: str | None = "0580_produto_compras_vendas"
+down_revision: str | None = "0581_origem_fiscal"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
