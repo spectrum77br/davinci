@@ -655,3 +655,57 @@ def test_o_cabecalho_da_os_dois_comandos_da_producao_sem_build():
         "--database /var/lib/davinci-erp/erp.sqlite3 [--gravar] </dev/null",
     ]
     assert "--build" not in " ".join(comandos)
+
+
+def test_pausar_retomar_refazer_num_erp_sem_as_tabelas_da_m540_nao_criam_nada(erp, monkeypatch):
+    """Revisão final (06/12): --pausar, --retomar e --refazer-agora abriam o LocalERP direto e, num
+    ERP ainda não refeito com a M-540, criavam as tabelas e a linha da chave, abrindo a trava do
+    --gravar com o erp_worker antigo. Agora param antes, só lendo, e o --gravar continua parado."""
+    produto(erp, "a1", 3)
+    cortar(monkeypatch)
+    dv = Davinci()
+    with erp.connection() as db:
+        for tabela in (
+            "reserva_pedidos_pecas",
+            "reserva_pedidos",
+            "reserva_pedidos_eventos",
+            "reserva_pedidos_pendentes",
+            "reserva_pedidos_divergencias",
+            "reserva_pedidos_copia_m540",
+            "reserva_pedidos_relatorios",
+            "reserva_pedidos_meta",
+        ):
+            db.execute(f"DROP TABLE {tabela}")
+    for opcao in ("--pausar", "--retomar", "--refazer-agora"):
+        code, texto = rodar(erp, Leitor(dv), opcao)
+        assert code == 1, (opcao, texto)
+        assert (
+            "Parei: o ERP ainda não tem as tabelas da M-540: publique o ERP (erp_up.sh) antes."
+            in texto
+        )
+        assert "Nada foi gravado." in texto
+        db = m.abrir_leitura(erp.database)
+        try:
+            assert not m.tem_m540(db) and "reserva_pedidos_meta" not in rp._tabelas(db), opcao
+        finally:
+            db.close()
+    leitor = Leitor(dv)
+    code, texto = rodar(erp, leitor, "--gravar")
+    assert code == 1 and "publique o ERP (erp_up.sh) antes do --gravar" in texto
+    assert leitor.perguntas == []
+
+
+def test_gravar_que_para_salva_o_json_quando_ha_saida(erp, monkeypatch, tmp_path):
+    """Revisão final (06/12): o --gravar que para pelos motivos dizia "use --saida para a lista
+    inteira" mesmo com --saida. Com --saida, a lista diz que vai no JSON e o JSON é salvo."""
+    produto(erp, "a1", 3)
+    cortar(monkeypatch)
+    dv = Davinci()
+    dv.pedido(1, "6", itens=(("a1", 1),), criado_em=ANTIGO, numero="401")
+    with erp.connection() as db:
+        db.execute("UPDATE reserva_pedidos_meta SET estado='ligada' WHERE id=1")
+    saida = tmp_path / "parou.json"
+    code, texto = rodar(erp, Leitor(dv), "--gravar", "--saida", str(saida))
+    assert code == 1 and "Nada foi gravado." in texto
+    assert "use --saida para a lista inteira" not in texto
+    assert saida.exists() and f"Relatório JSON: {saida}" in texto

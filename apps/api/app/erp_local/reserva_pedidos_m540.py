@@ -23,8 +23,10 @@ O QUE FAZ:
     vendedores (Estoque › Produtos), os AVISOS, as caixinhas usadas e a comparação com a regra
     antiga. Nada é gravado.
   * --gravar: PARA antes de abrir o banco para escrita (nem lê o DaVinci) se o ERP ainda não foi
-    refeito com a M-540 (sem as tabelas dela ou sem a linha da chave, que o erp_worker novo grava
-    no boot). Toma a trava da rodada da reserva (esperando até 2 min; o motor não roda no meio),
+    refeito com a M-540 (sem as tabelas dela ou sem a linha da chave, que nascem quando o erp e o
+    erp_worker refeitos pelo erp_up.sh abrem o banco; --pausar, --retomar e --refazer-agora param
+    do mesmo jeito, para não criá-las). Toma a trava da rodada da reserva (esperando até 2 min;
+    o motor não roda no meio),
     lê o DaVinci de novo e recalcula; PARA, sem gravar nada, se a chave não está desligada, se há
     gravação pela metade ou gravada, se há loja trocada para o ERP, se a ponte do Estoque com o
     Bling está ligada, se o quadro não tem as colunas da M-543 (0585), se nenhuma linha tem Lançar
@@ -203,11 +205,24 @@ def tem_m540(db) -> bool:
 
 
 SEM_M540 = "o ERP ainda não tem as tabelas da M-540: publique o ERP (erp_up.sh) antes do --gravar"
+SEM_M540_OPERACAO = "o ERP ainda não tem as tabelas da M-540: publique o ERP (erp_up.sh) antes"
+
+
+def _pronta_so_lendo(path) -> bool:
+    """m540_pronta com o banco aberto só para leitura (não cria nada)."""
+    db = abrir_leitura(path)
+    try:
+        return m540_pronta(db)
+    finally:
+        db.close()
 
 
 def m540_pronta(db) -> bool:
-    """As tabelas da M-540 e a linha da chave (reserva_pedidos_meta id=1), que o ERP novo grava ao
-    abrir o banco (o erp_worker refeito, no boot): sinal de que o ERP já roda com a M-540."""
+    """As tabelas da M-540 e a linha da chave (reserva_pedidos_meta id=1). Nascem juntas no SCHEMA,
+    quando qualquer código com a M-540 abre o banco para escrita (o erp e o erp_worker refeitos
+    pelo erp_up.sh). Por isso nenhum comando deste roteiro abre o LocalERP sem antes conferir isto
+    só para leitura: senão ele mesmo criaria as tabelas e abriria a trava do --gravar com o
+    erp_worker antigo (sem o motor)."""
     return (
         tem_m540(db)
         and db.execute("SELECT 1 FROM reserva_pedidos_meta WHERE id=1").fetchone() is not None
@@ -835,12 +850,7 @@ def gravar(args, out, quem, reader, schema, agora) -> int:
     path = Path(args.database).resolve(strict=True)  # nunca cria um banco novo
     # Antes de abrir para escrita (LocalERP cria as tabelas que faltam): num ERP ainda não refeito
     # com a M-540, o erp_worker antigo não roda o motor e a reserva gravada ficaria parada.
-    db = abrir_leitura(path)
-    try:
-        pronta = m540_pronta(db)
-    finally:
-        db.close()
-    if not pronta:
+    if not _pronta_so_lendo(path):
         print(f"Parei: {SEM_M540}. Nada foi gravado.", file=out)
         return 1
     erp = LocalERP(path)
@@ -850,11 +860,12 @@ def gravar(args, out, quem, reader, schema, agora) -> int:
             print(f"Parei: {'; '.join(motivos)}. Nada foi gravado.", file=out)
             return 1
         _cabecalho("GRAVAR (recalculado agora)", rel, args, out)
-        # Parando aqui (motivos), nenhum JSON é salvo; daqui em diante, sempre (o padrão na pasta
-        # do banco).
-        imprimir(rel, desejado["nomes"], out, com_json=not motivos)
+        # Parando aqui (motivos), o JSON só sai com --saida; daqui em diante, sempre (o padrão na
+        # pasta do banco).
+        imprimir(rel, desejado["nomes"], out, com_json=not motivos or bool(args.saida))
         print("", file=out)
         if motivos:
+            _salvar(rel, args.saida, out)
             print(f"Parei: {'; '.join(motivos)}. Nada foi gravado.", file=out)
             return 1
         g = rp.nova_gravacao(agora)
@@ -1036,6 +1047,11 @@ def operacao(args, out, quem) -> int:
     """--pausar, --retomar e --refazer-agora, com a trava da rodada tomada (nunca no meio de
     uma rodada)."""
     path = Path(args.database).resolve(strict=True)
+    # Como no --gravar: abrir o LocalERP num ERP ainda não refeito criaria as tabelas da M-540 e
+    # abriria a trava do --gravar com o erp_worker antigo.
+    if not _pronta_so_lendo(path):
+        print(f"Parei: {SEM_M540_OPERACAO}. Nada foi gravado.", file=out)
+        return 1
     erp = LocalERP(path)
     try:
         with rp.trava_da_rodada(erp, rp.TRAVA_ESPERA):
