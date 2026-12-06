@@ -51,14 +51,17 @@ sair.
 
 Nada é escrito no Bling nem no DaVinci: o DaVinci só é lido (READ ONLY).
 
-Uso, no servidor, depois do ERP refeito com a M-540 (/root/deploys/erp_up.sh):
+Uso, no servidor (em /opt/davinci), depois do ERP refeito com a M-540 (/root/deploys/erp_up.sh).
+Nunca com --build: roda a imagem que o erp_up.sh fez.
+  SIMULA no contêiner que está rodando (o JSON fica no /tmp do contêiner):
     docker exec -w /app davinci-erp_worker-1 uv run --no-sync python -m \\
-        app.erp_local.reserva_pedidos_m540 --database /var/lib/davinci-erp/erp.sqlite3   # SIMULA
-  O --gravar e o --desfazer --gravar num contêiner avulso (o docker exec morre se outra publicação
-  refizer o contêiner):
-    docker compose -f docker-compose.prod.yml --profile erp run --rm --no-deps erp_worker \\
-        uv run --no-sync python -m app.erp_local.reserva_pedidos_m540 \\
-        --database /var/lib/davinci-erp/erp.sqlite3 --gravar
+        app.erp_local.reserva_pedidos_m540 --database /var/lib/davinci-erp/erp.sqlite3 \\
+        --saida /tmp/simulacao-m540.json </dev/null
+  SIMULA ou GRAVA num contêiner avulso (o --gravar e o --desfazer --gravar, sempre assim: o docker
+  exec morre se outra publicação refizer o contêiner):
+    docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile erp run --rm \\
+        --no-deps -T erp_worker uv run --no-sync python -m app.erp_local.reserva_pedidos_m540 \\
+        --database /var/lib/davinci-erp/erp.sqlite3 [--gravar] </dev/null
   --gravar                 grava: livro + zera o parado + 1 linha por pedido×peça + liga a chave +
                            rodada na hora
   --desfazer               mostra o que voltaria; com --gravar, tira o que a M-540 lançou e desliga

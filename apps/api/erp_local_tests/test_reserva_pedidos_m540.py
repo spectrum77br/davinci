@@ -12,6 +12,7 @@ roda com a ponte cortada (ERP_ESTOQUE_PONTE=0), como na produção.
 import copy
 import io
 import json
+import re
 import sqlite3
 from decimal import Decimal
 from uuid import uuid4
@@ -578,3 +579,19 @@ def test_texto_do_motivo_da_m534_com_varios_codigos():
         "dg117.ci, dg118.ci têm reserva de pedido aberto (M-540: 312635, 312700); desfaça a M-540 "
         "antes ou espere esses pedidos saírem"
     )
+
+
+def test_o_cabecalho_da_os_dois_comandos_da_producao_sem_build():
+    """Revisão (06/12): os comandos do cabeçalho são os da produção (o compose com os dois -f, -T e
+    </dev/null no contêiner avulso; --saida no docker exec), e nenhum com --build."""
+    texto = " ".join(m.__doc__.replace("\\\n", " ").split())
+    comandos = re.findall(r"docker (?:exec|compose) -.*?</dev/null", texto)
+    assert comandos == [
+        "docker exec -w /app davinci-erp_worker-1 uv run --no-sync python -m "
+        "app.erp_local.reserva_pedidos_m540 --database /var/lib/davinci-erp/erp.sqlite3 "
+        "--saida /tmp/simulacao-m540.json </dev/null",
+        "docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile erp run --rm "
+        "--no-deps -T erp_worker uv run --no-sync python -m app.erp_local.reserva_pedidos_m540 "
+        "--database /var/lib/davinci-erp/erp.sqlite3 [--gravar] </dev/null",
+    ]
+    assert "--build" not in " ".join(comandos)
