@@ -1042,6 +1042,38 @@ async def test_centro_de_custo_do_produto_numa_funcao_so(cena):
     assert await est.centros_de_custo(db, []) == {}
 
 
+async def test_linha_inativa_fica_fora_como_na_copia_do_erp(cena):
+    """M-526: a cópia que o ERP recebe (erp_local/reference.sql) leva só as linhas ATIVAS; o
+    servidor acha a linha do mesmo jeito. A linha desativada guarda os códigos antigos: com o id
+    maior, sem o filtro ela ficava com o dg054 (a última vence) e o centro herdado viria dela
+    (Mala) — o ERP acha a ativa (Celular). O código que só ela tem fica sem linha, como no ERP."""
+    db = cena.db
+    ativa = _linha(cena, "dg053,dg054", "Celular")
+    ativa.id = UUID("00000000-0000-0000-0000-00000000000a")
+    velha = _linha(cena, "dg054,dg900", "Mala")
+    velha.id = UUID("00000000-0000-0000-0000-00000000000f")
+    velha.is_active = False
+    db.add_all([ativa, velha, _produto(cena, "dg054.ci"), _produto(cena, "dg900.ci")])
+    await db.commit()
+    indice = await est.ler_indice_de_linhas(db)
+    assert est.linha_do_codigo(indice, "dg054.ci") == str(ativa.id)
+    assert est.linha_do_codigo(indice, "dg900.ci") is None
+    # A mesma resposta do ERP sobre as linhas que a cópia leva (só as ativas, em ordem de id).
+    erp_db = sqlite3.connect(":memory:")
+    erp_db.execute("CREATE TABLE reference_rows (kind TEXT, data TEXT)")
+    erp_db.execute(
+        "INSERT INTO reference_rows VALUES ('pricing', ?)",
+        (json.dumps({"id": str(ativa.id), "sku": ativa.sku}),),
+    )
+    erp = price_table.index(erp_db)
+    for sku in ("dg054.ci", "dg053.sp", "dg900.ci"):
+        do_erp = (price_table.for_sku(erp, sku) or {}).get("pricing_id") or None
+        assert est.linha_do_codigo(indice, sku) == do_erp, sku
+    itens = {i.sku: i.linha for i in await est.itens_no_servidor(db, ["dg054.ci", "dg900.ci"])}
+    assert itens == {"dg054.ci": str(ativa.id), "dg900.ci": None}
+    assert (await est.centros_de_custo(db, ["dg054.ci"]))["dg054.ci"] == "Celular"
+
+
 # ─── item 8: o saldo do lote ───────────────────────────────────────────────
 
 

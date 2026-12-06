@@ -300,8 +300,15 @@ def linha_do_codigo(indice: dict[str, str], sku: str | None) -> str | None:
 
 
 async def ler_indice_de_linhas(session: AsyncSession) -> dict[str, str]:
-    """`indice_de_linhas` com as linhas lidas agora (todas, em ordem de id, como a cópia do ERP)."""
-    linhas = select(PricingProduct.id, PricingProduct.sku).order_by(PricingProduct.id)
+    """`indice_de_linhas` com as linhas lidas agora, como a cópia do ERP (erp_local/reference.sql:
+    só as ATIVAS, em ordem de id). M-526: a linha desativada guarda os códigos antigos — sem o
+    filtro, ela podia ficar com o código da linha ativa (a última vence) e o servidor acharia outra
+    linha que a do ERP (centro herdado, fotos e certificado da linha velha)."""
+    linhas = (
+        select(PricingProduct.id, PricingProduct.sku)
+        .where(PricingProduct.is_active.is_(True))
+        .order_by(PricingProduct.id)
+    )
     return indice_de_linhas((await session.execute(linhas)).all())
 
 
