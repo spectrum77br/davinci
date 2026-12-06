@@ -24,9 +24,12 @@ que nasça sem nome. A marca é uma ContextVar (o mesmo desenho de `threema_regi
 atravessa as funções do meio e não muda a assinatura de ninguém — os dublês do Bling dos testes
 antigos continuam valendo.
 
-CONFERÊNCIA (item 5): procura a linha ATIVA origem → destino em Cadastros › Pedidos transições.
-Achou: `acoes_previstas` = cópia das caixinhas, com o estado "não executada" (item 6; nada é
-executado). Não achou: `fora_da_tabela = true` e um alerta para os administradores (escopo
+CONFERÊNCIA (item 5): procura a linha origem → destino em Cadastros › Pedidos transições.
+Achou ATIVA: `acoes_previstas` = cópia das caixinhas (as seis, com `linha_ativa` true), com o
+estado "não executada" (item 6; nada é executado). Achou INATIVA (M-543): `fora_da_tabela = true`
+e o alerta, como sem linha, mas a cópia das caixinhas vai junto, com `linha_ativa` false (a regra
+do Reservado, M-544 e, usa as caixinhas de reserva lidas na hora da troca). Não achou linha
+nenhuma: `fora_da_tabela = true`, sem cópia, e um alerta para os administradores (escopo
 "adm"), um por par de/para por dia. Sem situação de antes (`de` nulo: o DaVinci ainda não conhecia
 o pedido) não há transição para conferir: a linha fica com `fora_da_tabela = false`, sem ações e
 sem alerta. Nunca bloqueia.
@@ -307,17 +310,26 @@ async def _leitura_atrasada(
 
 
 async def _conferir(session: AsyncSession, de: int | None, para: int) -> tuple[bool, dict | None]:
-    """(fora_da_tabela, acoes_previstas) pela linha ATIVA de → para do quadro."""
+    """(fora_da_tabela, acoes_previstas) pela linha de → para do quadro.
+
+    Linha Ativa: dentro da tabela, com a cópia das caixinhas (`linha_ativa` true). Linha Inativa
+    (M-543): fora da tabela e com alerta, como sempre, mas COM a cópia das caixinhas
+    (`linha_ativa` false) — a regra do Reservado (M-544 e) usa as de reserva lidas no momento da
+    troca, também em linha Inativa. Sem linha nenhuma: fora da tabela, sem cópia (None)."""
     if de is None:
         return False, None
-    t = await pedido_transicoes.ativa_de(session, de, para)
+    t = await pedido_transicoes.linha_de(session, de, para)
     if t is None:
         return True, None
-    return False, {
+    return not bool(t.ativa), {
         "transicao_id": str(t.id),
         "estornar_contas": bool(t.estornar_contas),
+        "lancar_contas": bool(t.lancar_contas),
         "estornar_estoque": bool(t.estornar_estoque),
         "lancar_estoque": bool(t.lancar_estoque),
+        "retornar_reserva": bool(t.retornar_reserva),
+        "lancar_reserva": bool(t.lancar_reserva),
+        "linha_ativa": bool(t.ativa),
         "estado": ACOES_NAO_EXECUTADAS,
         "motivo": ACOES_MOTIVO,
     }

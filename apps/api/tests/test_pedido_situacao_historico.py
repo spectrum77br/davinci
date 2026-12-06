@@ -7,8 +7,10 @@ a linha do DaVinci depois do PATCH aceito. O que estes testes seguram:
   83955 → 9 → 6 = 2 linhas em cadeia; "mesma situação" e recusa não gravam;
 - quem fez: a pessoa do clique (login), a pessoa dita por quem chama (Chamados/Devoluções), o
   robô (`quem_fez`) e, sem nada, "DaVinci"; a observação;
-- a conferência no quadro: ações previstas copiadas (nada executado); fora da tabela marca e
-  avisa os administradores uma vez por par por dia; sem situação de antes não confere;
+- a conferência no quadro: ações previstas copiadas (nada executado), com as seis caixinhas e
+  `linha_ativa` (M-543: também da linha Inativa, que continua fora da tabela e com alerta); fora
+  da tabela marca e avisa os administradores uma vez por par por dia; sem situação de antes não
+  confere;
 - a releitura (`upsert_order`): troca de fora vira "Fora do DaVinci", a do DaVinci não duplica
   (nem quando a releitura chega antes da gravação, nem antes do commit do ingest, nem ao mesmo
   tempo, nem com o GET que saiu antes do passo seguinte do DaVinci), pedido novo não gera linha;
@@ -27,7 +29,7 @@ from uuid import uuid4
 import httpx
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, select, text, update
 from structlog.testing import capture_logs
 
 from app.historico.contexto import Ator, abrir, fechar
@@ -206,8 +208,12 @@ async def test_troca_aceita_grava_uma_linha_com_o_de_do_espelho(db, bling, quadr
     assert h.acoes_previstas == {
         "transicao_id": str(transicao),
         "estornar_contas": False,
+        "lancar_contas": False,
         "estornar_estoque": True,
         "lancar_estoque": False,
+        "retornar_reserva": False,
+        "lancar_reserva": False,
+        "linha_ativa": True,
         "estado": "nao_executada",
         "motivo": "o Bling comanda o estoque",
     }
@@ -342,7 +348,14 @@ async def test_fora_da_tabela_marca_e_avisa_uma_vez_por_dia(db, bling, quadro):
         (9, 6, False),
         (6, 9, True),
     ]
-    assert hs[0].acoes_previstas is None and hs[1].acoes_previstas is None
+    # Sem linha (15 → 6): sem cópia. Linha Inativa (6 → 9, M-543): fora da tabela e com alerta
+    # como sempre, mas COM a cópia das caixinhas e `linha_ativa` false.
+    assert hs[0].acoes_previstas is None
+    for h in (hs[1], hs[3]):
+        assert h.acoes_previstas["linha_ativa"] is False
+        assert h.acoes_previstas["lancar_estoque"] is True  # 6 → 9: LE
+        assert h.acoes_previstas["estado"] == "nao_executada"
+    assert hs[2].acoes_previstas["linha_ativa"] is True
     alertas = sorted(await _alertas(db), key=lambda a: a.title)
     assert [a.title for a in alertas] == [
         "Troca de situação fora do quadro: Em aberto → Atendido",
@@ -357,6 +370,66 @@ async def test_fora_da_tabela_marca_e_avisa_uma_vez_por_dia(db, bling, quadro):
     await bling.client.update_order_situacao(BID, 6)
     await bling.client.update_order_situacao(BID, 9)
     assert len(await _alertas(db)) == 2
+
+
+async def test_m543_acoes_previstas_levam_as_caixinhas_de_reserva_tambem_na_inativa(
+    db, bling, quadro
+):
+    """M-544(e) lê daqui as caixinhas de reserva do momento da troca: Ativa e Inativa, pela troca
+    do DaVinci e pela de fora; mudar a caixinha depois não mexe na troca já gravada."""
+    t = PedidoTransicao
+    # Em aberto → Atendido (Inativa): Retornar reserva marcada; Atendido → Em aberto (Ativa):
+    # Lançar reserva e Lançar contas marcadas.
+    await db.execute(
+        update(t)
+        .where(t.origem_situacao_id == 6, t.destino_situacao_id == 9)
+        .values(retornar_reserva=True)
+    )
+    await db.execute(
+        update(t)
+        .where(t.origem_situacao_id == 9, t.destino_situacao_id == 6)
+        .values(lancar_reserva=True, lancar_contas=True)
+    )
+    await db.commit()
+    await _pedido(db, situacao="6")
+    await bling.client.update_order_situacao(BID, 9)  # pela linha Inativa
+    await bling.client.update_order_situacao(BID, 6)  # pela Ativa
+    hs = await _linhas(db)
+    caixinhas = (
+        "estornar_contas",
+        "lancar_contas",
+        "estornar_estoque",
+        "lancar_estoque",
+        "retornar_reserva",
+        "lancar_reserva",
+        "linha_ativa",
+    )
+    assert [(h.de_id, h.para_id, h.fora_da_tabela) for h in hs] == [(6, 9, True), (9, 6, False)]
+    assert [tuple(h.acoes_previstas[c] for c in caixinhas) for h in hs] == [
+        (False, False, False, True, True, False, False),
+        (False, True, True, False, False, True, True),
+    ]
+    # O alerta da Inativa continua (como hoje).
+    assert [a.title for a in await _alertas(db)] == [
+        "Troca de situação fora do quadro: Em aberto → Atendido"
+    ]
+    # A troca de fora (releitura) também leva a cópia da Inativa.
+    await upsert_order(db, _raw(9))
+    await db.commit()
+    hs = await _linhas(db)
+    assert (hs[-1].de_id, hs[-1].para_id, hs[-1].origem) == (6, 9, "fora")
+    assert hs[-1].fora_da_tabela is True
+    assert hs[-1].acoes_previstas["retornar_reserva"] is True
+    assert hs[-1].acoes_previstas["linha_ativa"] is False
+    # Mudar a caixinha depois não mexe na troca já gravada.
+    await db.execute(
+        update(t)
+        .where(t.origem_situacao_id == 6, t.destino_situacao_id == 9)
+        .values(retornar_reserva=False)
+    )
+    await db.commit()
+    hs = await _linhas(db)
+    assert hs[0].acoes_previstas["retornar_reserva"] is True
 
 
 async def test_sem_situacao_de_antes_nao_confere(db, bling, quadro):
