@@ -561,3 +561,154 @@ def test_m258_behind_the_gate_the_page_says_so_and_asks_davinci_the_level(tmp_pa
         assert "data-erp-portao" not in c.get("/").text
         scripts = re.findall(r'<script src="/erp/assets/([\w.-]+)\?', c.get("/erp").text)
         assert scripts[0] == "nivel.js", "nivel.js runs before any other script asks the server"
+
+
+def test_m540_stock_movements_bring_the_orders_reservation_in_a_window_of_its_own(
+    tmp_path, monkeypatch
+):
+    """M-540 (06/12/2026): each line of the reservation by the orders (physical 0) comes with its
+    order (the "V" on the screen) and how much it reserved or let go, in a window of its own: a day
+    of orders never pushes the Entradas and Saídas out of the last 100. "Reservado em" comes from
+    the book, and Bling's copied Reservado is not shown while the book has it."""
+    from test_reserva_pedidos import Davinci, ligar, produto, rodar
+
+    from app.erp_local import bling_mirror
+
+    monkeypatch.delenv("ERP_ESTOQUE_PONTE", raising=False)
+    with client(tmp_path) as c:
+        erp = c.app.state.erp
+        erp.command("seed", "demo.seed", {})
+        produto(erp, "a1", 5)
+        with erp.connection() as db:
+            db.executescript(bling_mirror.SCHEMA)
+            db.execute("INSERT INTO bling_mirror_stock VALUES ('a1','4','1','2026-12-07 10:00')")
+            db.commit()
+
+        def history():
+            reply = c.get("/api/erp-local/stock-movements", params={"sku": "a1"})
+            assert reply.status_code == 200, reply.text
+            return reply.json()
+
+        # Key off: as before (the copied balance, no reservation lines, nothing new per line).
+        before = history()
+        assert before["bling"]["reserved"] == "1" and before["reserving"] == []
+        assert [i["reason"] for i in before["items"]] and all(
+            "reserva" not in i and "pedido" not in i for i in before["items"]
+        )
+
+        ligar(erp)
+        dv = Davinci()
+        for n in range(1, 106):
+            dv.pedido(n, "6", numero=str(312000 + n))
+        rodar(erp, dv)
+        dv.troca(1, 6, 15)  # Em aberto → Em andamento: Retornar reserva
+        rodar(erp, dv)
+        data = history()
+        assert data["total"] == 107  # the entry, 105 reservations and the one that left
+        reserva = [i for i in data["items"] if "reserva" in i]
+        assert len(reserva) == 100 and len(data["items"]) == 101
+        entry = data["items"][-1]
+        assert (entry["physical_delta"], "reserva" in entry) == ("5", False), "the entry stays"
+        assert [i["id"] for i in data["items"]] == sorted(
+            (i["id"] for i in data["items"]), reverse=True
+        )
+        last = data["items"][0]
+        assert (last["pedido"], last["reserva"], last["physical_delta"]) == ("312001", "-1", "0")
+        assert last["reason"] == "Reserva pedido 312001 saiu: Em aberto → Em andamento"
+        assert (reserva[1]["pedido"], reserva[1]["reserva"]) == ("312105", "1")
+        assert reserva[1]["reason"] == "Reserva pedido 312105"
+        # The totals stay by the physical only; "Reservado em" = the book's live orders, newest
+        # first; Bling's copied Reservado is not this one.
+        assert (data["entries"], data["exits"]) == ("5", "0")
+        assert data["bling"] is None
+        assert len(data["reserving"]) == 104
+        assert data["reserving"][:2] == [
+            {"number": "312105", "quantity": "1"},
+            {"number": "312104", "quantity": "1"},
+        ]
+        assert {"number": "312001", "quantity": "1"} not in data["reserving"]
+
+
+def test_m540_the_correction_lines_say_their_order_and_the_mirror_ones_stay_as_before(tmp_path):
+    """M-540: the one-off correction writes one "Reserva pedido N" line per order (with its number
+    for the "V") and one "tira o Reservado parado" without an order. The Bling mirror's
+    reservation-only line (key off) keeps coming as before: no order, no reservation mark."""
+    from test_reserva_pedidos import produto
+
+    from app.erp_local import reserva_pedidos as rp
+
+    with client(tmp_path) as c:
+        erp = c.app.state.erp
+        erp.command("seed", "demo.seed", {})
+        produto(erp, "a2", 5)
+        erp.command("espelho", "stock.mirror", {"sku": "a2", "physical": "5", "reserved": "3"})
+        g = "20261207T113000-ab12cd"
+        erp.command(
+            f"m540:{g}:zera:a2",
+            "stock.reserva.ajuste",
+            {"sku": "a2", "alvo": "0", "motivo": rp.MOTIVO_ZERA.format(era="3"), "gravacao": g},
+        )
+        erp.command(
+            f"m540:{g}:a2:77",
+            "stock.reserva.correcao",
+            {
+                "sku": "a2",
+                "bling_id": 77,
+                "numero": "312635",
+                "quantidade": "2",
+                "gravacao": g,
+                "nasceu_troca": "partida: Em aberto",
+            },
+        )
+        items = c.get("/api/erp-local/stock-movements", params={"sku": "a2"}).json()["items"]
+    correcao, zera, espelho = items[:3]
+    assert (correcao["pedido"], correcao["reserva"], correcao["reason"]) == (
+        "312635",
+        "2",
+        "Reserva pedido 312635",
+    )
+    assert (zera["pedido"], zera["reserva"]) == (None, "-3")
+    assert zera["reason"] == "M-540: tira o Reservado parado (era 3)"
+    assert espelho["reason"] == "Espelho do Bling" and espelho["physical_delta"] in ("0", "0.000")
+    assert "reserva" not in espelho and "pedido" not in espelho
+
+
+def test_m540_the_days_report_route_reads_only_and_always_says_the_key(tmp_path):
+    """M-540: GET .../estoque/reserva-pedidos/relatorio gives DaVinci the day's report built by the
+    worker's round; without it, 404 still says the key (DaVinci tells "not out" from "off")."""
+    from datetime import UTC, datetime
+
+    from test_reserva_pedidos import Davinci, ligar, produto, rodar
+
+    from app.erp_local import reserva_pedidos as rp
+
+    route = "/api/erp-local/estoque/reserva-pedidos/relatorio"
+    with client(tmp_path) as c:
+        erp = c.app.state.erp
+        erp.command("seed", "demo.seed", {})
+        off = c.get(route, params={"dia": "2026-12-07"})
+        assert off.status_code == 404
+        assert (off.json()["chave"], off.json()["dia"]) == ("desligada", "2026-12-07")
+        assert c.get(route, params={"dia": "07/12/2026"}).status_code == 422
+        today = c.get(route).json()
+        assert today["dia"] == datetime.now(UTC).date().isoformat() and "relatorio" not in today
+
+        produto(erp, "a1", 5)
+        ligar(erp)
+        dv = Davinci()
+        dv.pedido(1, "6", numero="312001")
+        rodar(erp, dv)
+        moment = datetime(2026, 12, 7, 10, 55, tzinfo=UTC)
+        rp.relatorio_do_dia(erp, "2026-12-07", agora=moment, pasta=tmp_path)
+        before = erp.snapshot()
+        reply = c.get(route, params={"dia": "2026-12-07"})
+        assert reply.status_code == 200, reply.text
+        body = reply.json()
+        assert (body["chave"], body["dia"]) == ("ligada", "2026-12-07")
+        assert body["relatorio"]["texto"].startswith(
+            "Reserva pelos pedidos (ERP) 07/12: Reservado 0 → 1"
+        )
+        assert body["relatorio"]["por_situacao"]["6"]["pedidos"] == 1
+        missing = c.get(route, params={"dia": "2026-12-08"})
+        assert missing.status_code == 404 and missing.json()["chave"] == "ligada"
+        assert erp.snapshot() == before

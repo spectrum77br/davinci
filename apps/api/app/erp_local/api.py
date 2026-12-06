@@ -869,6 +869,37 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
 
         return estoque_proprio.available(erp, sku)
 
+    # M-540 (06/12/2026): the day's report of the reservation by the orders, built here by the
+    # worker's round after 10:50 UTC (reserva_pedidos.relatorio_do_dia). Read only: DaVinci's
+    # worker asks for it at 08:15 BRT and warns the administrators. 404 still says the key's
+    # state, so DaVinci tells "not out yet" (key on) from "off" and from an ERP without this route
+    # (FastAPI's own 404, without "chave").
+    @app.get("/api/erp-local/estoque/reserva-pedidos/relatorio")
+    def reserva_pedidos_report(dia: str = Query("", max_length=10)):
+        from datetime import UTC, date, datetime
+
+        from app.erp_local import reserva_pedidos
+
+        try:
+            day = date.fromisoformat(dia).isoformat() if dia else datetime.now(UTC).date()
+        except ValueError:
+            raise ERPError("reserva_dia", "Informe o dia como AAAA-MM-DD.", 422) from None
+        day = str(day)
+        with erp.connection() as db:
+            db.execute("BEGIN")
+            chave, dados = reserva_pedidos.relatorio_guardado(db, day)
+        if dados is None:
+            return JSONResponse(
+                {
+                    "chave": chave,
+                    "dia": day,
+                    "code": "reserva_sem_relatorio",
+                    "message": "O resumo da reserva pelos pedidos deste dia não foi feito.",
+                },
+                status_code=404,
+            )
+        return {"chave": chave, "dia": day, "relatorio": dados}
+
     @app.post("/api/erp-local/estoque/transferencias/conferir")
     def own_transfer_check(body: dict = Body(...)):
         from app.erp_local import estoque_proprio
@@ -1867,7 +1898,7 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
     def stock_movements(sku: str, depot: str = ""):
         from decimal import Decimal, InvalidOperation
 
-        from app.erp_local import bling_mirror
+        from app.erp_local import bling_mirror, reserva_pedidos
 
         with erp.connection() as db:
             db.execute("BEGIN")
@@ -1924,7 +1955,7 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
                     )
             except sqlite3.OperationalError:
                 linked, moved, by_hand = {}, {}, {}
-            running, items = Decimal(0), []
+            running, items, booked = Decimal(0), [], []
             for row in rows:
                 running += Decimal(row["physical_delta"])
                 item = {
@@ -1941,20 +1972,42 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
                     item["unit_cost"] = str(cost) if cost.is_finite() else None
                 except (InvalidOperation, TypeError):
                     item["unit_cost"] = None
-                items.append(item)
+                # M-540 (06/12/2026): a line of the reservation by the orders (physical 0) says
+                # its order (the "V" on the screen; the correction's lines too) and how much it
+                # reserved or let go. Only these: the Bling mirror's reservation-only lines stay
+                # as before (in the window of the others, and the screen skips them).
+                if row["kind"] in reserva_pedidos.COMMANDS:
+                    numero = payload.get("numero")
+                    item["pedido"] = str(numero) if numero not in (None, "") else None
+                    reserved = Decimal(row["reserved_delta"])
+                    item["reserva"] = format(reserved.normalize(), "f") if reserved else "0"
+                    booked.append(item)
+                else:
+                    items.append(item)
         deltas = [Decimal(r["physical_delta"]) for r in rows]
         entries = sum((d for d in deltas if d > 0), Decimal(0))
         exits = sum((-d for d in deltas if d < 0), Decimal(0))
         from app.erp_local import estoque_proprio
 
         with erp.connection() as db:
+            by_orders = reserva_pedidos.do_livro(db)
             # 03/12/2026: with the Estoque's bridge cut the copied balance is no longer the
             # product's (what is launched here moves only the ERP's): the screen shows the ERP's.
-            bling = None if estoque_proprio.cut() else bling_mirror.stock_of(db, sku)
-            # The sales Bling's Reservado is made of, to show beside it.
-            held = bling_mirror.reserving(db, sku) if bling else []
+            # M-540: neither while the Reservado comes from DaVinci's orders (the mirror copies
+            # only the Estoque then, and Bling's Reservado is not this one).
+            cut = estoque_proprio.cut() or by_orders
+            bling = None if cut else bling_mirror.stock_of(db, sku)
+            # The sales the Reservado is made of, to show beside it: with the reservation by the
+            # orders on (or paused), the live orders of its book (M-540); else Bling's.
+            if by_orders:
+                held = reserva_pedidos.reservando(db, sku)
+            else:
+                held = bling_mirror.reserving(db, sku) if bling else []
+        # M-540: the reservation lines have a window of their own (the last 100), so a day of
+        # orders coming and going never pushes the Entradas and Saídas out of the last 100.
+        window = sorted(items[-100:] + booked[-100:], key=lambda m: m["id"])
         return {
-            "items": list(reversed(items[-100:])),
+            "items": list(reversed(window)),
             "total": len(rows),
             "bling": bling,
             "reserving": held,
