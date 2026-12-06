@@ -936,8 +936,18 @@ def nome_tabela(t: str) -> str:
     return TABELAS.get(t) or t.replace("_", " ").capitalize()
 
 
-def nome_campo(c: str) -> str:
-    return CAMPOS.get(c) or c.replace("_", " ").capitalize()
+# M-518/M-525 (06/12/2026, migration 0580): nomes que só valem numa tabela (há "vendas" número em
+# outras, como denuncia.vendas e conferencia_shopee.vendas; a Garantia da linha da Tabela de Preços
+# continua com o nome de sempre).
+CAMPOS_TABELA: dict[tuple[str, str], str] = {
+    ("produto_regras", "compras"): "Compras (interruptor)",
+    ("produto_regras", "vendas"): "Vendas (interruptor)",
+    ("produto_regras", "garantia_meses"): "Garantia (meses)",
+}
+
+
+def nome_campo(c: str, tabela: str | None = None) -> str:
+    return CAMPOS_TABELA.get((tabela or "", c)) or CAMPOS.get(c) or c.replace("_", " ").capitalize()
 
 
 VERBOS = {"I": "criou", "U": "alterou", "D": "excluiu", "X": "alterou"}

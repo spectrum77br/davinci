@@ -294,15 +294,18 @@ const EXCEL_ESQUERDA=new Set(['Descrição','Nome','DUIMP padrão','Peças','Des
 // continuam na busca e na Descrição.
 // [bloco, [[título, largura, valor(x)]]]. x = {l, p, c (as células da lista), r (a resposta do DaVinci), names, saldos,
 // descricoes}. `tags`: as do Cadastros, A–Z (com tag filtrando no Estoque, só ela).
+// M-518/M-525 (06/12/2026): "Compras" (Sim/Não; kit "—") e "Vendas" (Sim/Não) logo depois de "Situação", os mesmos
+// textos da coluna do Layout (p2CellsCompraVenda); sem resposta do DaVinci, vazias. A "Garantia meses", depois da
+// carga inicial de Vendas (garantia_origem "produto"), é a digitada no produto ("—" sem ela).
 function excelBlocos(tags){
  const tx=excelTexto,novo=(x,v)=>x.r?tx(v)||'—':'',contagem=(x,v)=>x.r?x.r.tem_linha?p2Count(v):'—':'';
  const tem=(x,k)=>!!x.r&&Object.hasOwn(x.r,k),campo=(x,k)=>tem(x,k)?tx(x.r[k])||'—':'';
  const medidas=P2_MEDIDAS.flatMap(([k,,real,anuncio])=>{const nome=k[0].toUpperCase()+k.slice(1),un=k==='peso'?'kg':'cm';return [[`${nome} real ${un}`,10,x=>excelMedida(x.p.details?.[real])],[`${nome} anúncio ${un}`,10,x=>x.r?excelMedida(x.r[anuncio]):'']];});
  const saldo=(nome,de)=>[['Estoque','estoque'],['Reservado','reservado'],['Disponível','disponivel']].map(([t,k])=>[`${nome} ${t}`,10,x=>de(x)?.[k]??'—']);
  return [
-  ['Descrição',[['Código',22,x=>x.l.grupo?numeroEscrito(x.p.sku):x.p.sku],['Descrição',60,x=>x.c.titulo],['Nome',60,x=>x.p.name],['Composição',14,x=>x.c.composicao],['Produto modelo',20,x=>x.c.produto_modelo],['Produto modelo fabricante',20,x=>tem(x,'produto_modelo_fabricante')?tx(x.r.produto_modelo_fabricante)||'—':''],['Cor',14,x=>x.c.cor],['Formato',12,x=>x.c.formato],['Tags',24,x=>excelTags(x.l,x.names)],['Situação',10,x=>productStatusOf(x.p)==='inactive'?'Inativo':'Ativo']]],
+  ['Descrição',[['Código',22,x=>x.l.grupo?numeroEscrito(x.p.sku):x.p.sku],['Descrição',60,x=>x.c.titulo],['Nome',60,x=>x.p.name],['Composição',14,x=>x.c.composicao],['Produto modelo',20,x=>x.c.produto_modelo],['Produto modelo fabricante',20,x=>tem(x,'produto_modelo_fabricante')?tx(x.r.produto_modelo_fabricante)||'—':''],['Cor',14,x=>x.c.cor],['Formato',12,x=>x.c.formato],['Tags',24,x=>excelTags(x.l,x.names)],['Situação',10,x=>productStatusOf(x.p)==='inactive'?'Inativo':'Ativo',['Compras',10,x=>x.c.compras],['Vendas',10,x=>x.c.vendas]]],
   ['Dimensões',medidas],
-  ['Certificado',[['EAN',16,x=>campo(x,'ean_efetivo')],['Certificado',14,x=>x.c.certificado],['Modelo do certificado',22,x=>x.c.model],['Número do certificado',20,x=>x.c.number||(x.r?'—':'')],['Validade do certificado',12,x=>novo(x,x.r?.certificado_validade)],['Garantia meses',10,x=>x.r?x.r.tem_linha?p2Numero(x.r.garantia_meses)??0:'—':'']]],
+  ['Certificado',[['EAN',16,x=>campo(x,'ean_efetivo')],['Certificado',14,x=>x.c.certificado],['Modelo do certificado',22,x=>x.c.model],['Número do certificado',20,x=>x.c.number||(x.r?'—':'')],['Validade do certificado',12,x=>novo(x,x.r?.certificado_validade)],['Garantia meses',10,x=>!x.r?'':x.r.garantia_origem==='produto'?p2Numero(x.r.garantia_meses)??'—':x.r.tem_linha?p2Numero(x.r.garantia_meses)??0:'—']]],
   ['Venda',[['Centro de custo',16,x=>x.c.cost_center],['Categoria',16,x=>x.names.get(x.p.category?.id)||''],['Categoria de venda',18,x=>x.c.sale_category],['Condição',16,x=>x.c.condicao],['Custo',12,x=>excelCusto(x.p)],['Condição de venda',18,x=>x.c.special],['NCM',12,x=>campo(x,'ncm')],['DUIMP padrão',30,x=>tem(x,'duimp_padrao')?tx(x.r.duimp_padrao)||tx(x.r.duimp_herdada)||'—':'']]],
   ['Envio',[['Tag de envio',10,x=>x.p.kind==='kit'||x.p.kind==='service'?'—':numeroTagGravada(x.p.sku)||'—'],['Prioridade',10,x=>{const v=x.c.chaves.prioridade[0];return v===P2_SEM_PRIORIDADE?'':v;}],...tags.flatMap(t=>saldo(t,x=>x.saldos.tags[t])),...saldo('Total',x=>x.saldos.total)]],
   ['Especificações',[['Fotos',8,x=>contagem(x,x.r?.fotos_count)],['Vídeos',8,x=>contagem(x,x.r?.videos_count)],['Embalagem',10,x=>contagem(x,x.r?.embalagens_count)],['Fotos salvado',10,x=>tem(x,'fotos_salvado_count')?p2Count(x.r.fotos_salvado_count)||'—':''],['Fotos medidas',10,x=>!tem(x,'fotos_medidas_count')?'':x.p.kind==='service'?'—':p2Count(x.r.fotos_medidas_count)||'—'],['Vídeos medidas',10,x=>!tem(x,'videos_medidas_url')?'':x.p.kind!=='service'&&tx(x.r.videos_medidas_url)?'Sim':'—'],['Descrição curta',60,x=>x.descricoes?(x.descricoes[x.p.sku]||'—').slice(0,32767):'']]],
@@ -378,8 +381,11 @@ const p2ListColumns=[
  // M-229 (02/12/2026): depois de Estoque, em A–Z, desligadas no padrão (fora do p2ListDefault: também para
  // quem já guardou a escolha, que não tem essas chaves). Certificado (o tipo), Composição (o nome),
  // Dimensões (a Real), DUIMP (Sim/Não), Formato (Composto/Simples) e Garantia (meses).
- ['certificado','Certificado','Certificado',110],['composicao','Composição','Composição',110],['dimensoes','Dimensões','Dimensões',190],
- ['duimp','DUIMP','DUIMP',80],['formato','Formato','Formato',100],['garantia','Garantia','Garantia',100],
+ // M-518/M-525 (06/12/2026): + os interruptores Compras e Vendas do cadastro, no mesmo A–Z, desligadas no padrão,
+ // com o "Filtrar" (Sim/Não).
+ ['certificado','Certificado','Certificado',110],['composicao','Composição','Composição',110],['compras','Compras','Compras',90],
+ ['dimensoes','Dimensões','Dimensões',190],['duimp','DUIMP','DUIMP',80],['formato','Formato','Formato',100],
+ ['garantia','Garantia','Garantia',100],['vendas','Vendas','Vendas',90],
 ].map(([key,label,head,width])=>({key,label,head,width}));
 // M-466 (04/12/2026): a ordem é a da pessoa (app.js, ordemLista), arrastando a linha no Layout; a de fábrica é esta.
 // Estoque leva as tags, que só trocam entre si; caixinha, Descrição e o Total ficam parados.
@@ -580,6 +586,15 @@ function p2CellsM229(p,r){
   chaves:{certificado:[cert===undefined?'':texto(cert)?'Sim':'Não'],composicao:[comp===undefined?'':texto(comp)],duimp:[duimpTexto],formato:p.kind==='service'?[]:[formato]},
  };
 }
+// M-518/M-525/M-530 (06/12/2026): as células Compras e Vendas, do POST /lista (compras, vendas, compras_kit). Kit
+// (Composto, código com "+" ou o DaVinci dizendo compras_kit): Compras "—" (só vale para Simples) e, no filtro, cai
+// em "Não" (o kit nunca aparece na tela Compras). Sem resposta do DaVinci, ou DaVinci de antes (sem o campo): vazia
+// e "(em branco)" no filtro, como a DUIMP.
+function p2CellsCompraVenda(p,r){
+ const tem=k=>!!r&&typeof r==='object'&&Object.hasOwn(r,k),kit=p.kind==='kit'||String(p.sku||'').includes('+')||!!r?.compras_kit;
+ const compras=!tem('compras')?'':kit?'—':r.compras?'Sim':'Não',vendas=!tem('vendas')?'':r.vendas?'Sim':'Não';
+ return {compras,vendas,chaves:{compras:[compras==='—'?'Não':compras],vendas:[vendas]}};
+}
 function p2CellsOf(p){
  const from=p2CellsInputs();
  if(from.some((v,i)=>v!==p2CellsFrom[i])){p2CellsCache=new Map();p2CellsFrom=from;}
@@ -613,6 +628,10 @@ function p2CellsOf(p){
   midias:r?{fotos:p2Count(r.fotos_count),videos:p2Count(r.videos_count),embalagens:p2Count(r.embalagens_count)}:null,
   // M-229: Certificado, Composição, Dimensões, DUIMP, Formato e Garantia.
   ...p2CellsM229(p,r),
+ };
+ // M-518/M-525: Compras e Vendas (as chaves do filtro vão junto das da M-229).
+ const cv=p2CellsCompraVenda(p,r);
+ c={...c,compras:cv.compras,vendas:cv.vendas,chaves:{...c.chaves,...cv.chaves},
   // M-294: a Prioridade do número (".sp"; "—" sem ela, no kit, no inativo e no produto da própria tag).
   prioridade:p2PrioridadeCelula(r),
  };
@@ -768,9 +787,10 @@ window.addEventListener('message',e=>{
 // DUIMP com Sim/Não fixas e Formato com Composto/Simples fixas, como Fotos. Garantia e Dimensões têm estado
 // próprio (P2_RANGE_FILTERS): "Maior que" / "Menor que" um número e "Sem garantia" / "Sem preenchimento".
 // M-294 (02/12/2026): Prioridade com caixas (p2PrioridadeOptions / p2PrioridadeValores).
-const P2_CHECK_FILTERS=['cor','category','sale_category','cost_center','condicao','photo','packaging','produto_modelo','certificado','composicao','duimp','formato','prioridade'],P2_NUMBER_FILTERS=['special','cost'],P2_BAR_FILTERS=['stock'];
+// M-518/M-525 (06/12/2026): Compras e Vendas com Sim/Não fixas, como a DUIMP (o kit cai em "Não" no Compras).
+const P2_CHECK_FILTERS=['cor','category','sale_category','cost_center','condicao','photo','packaging','produto_modelo','certificado','composicao','duimp','formato','prioridade','compras','vendas'],P2_NUMBER_FILTERS=['special','cost'],P2_BAR_FILTERS=['stock'];
 const P2_MIDIA_FILTERS={photo:['Com fotos','Sem fotos'],packaging:['Com embalagem','Sem embalagem']};
-const P2_FIXED_FILTERS={certificado:['Sim','Não'],duimp:['Sim','Não'],formato:['Composto','Simples']},P2_RANGE_FILTERS=['dimensoes','garantia'];
+const P2_FIXED_FILTERS={certificado:['Sim','Não'],duimp:['Sim','Não'],formato:['Composto','Simples'],compras:['Sim','Não'],vendas:['Sim','Não']},P2_RANGE_FILTERS=['dimensoes','garantia'];
 const P2_COST_OPS=[['eq','Igual a'],['gt','Maior que'],['lt','Menor que']];
 let p2LayoutOff=Object.fromEntries(P2_CHECK_FILTERS.map(k=>[k,new Set()])),p2LayoutNumbers={special:'',cost:''},p2LayoutCostOp='eq';
 let p2LayoutOpen=new Set(),p2LayoutVersion=0;

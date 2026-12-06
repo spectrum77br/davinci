@@ -501,6 +501,10 @@ async def test_migration_0516_view_igual_com_tabela_vazia_e_produto_na_frente(db
                     and "ncm" not in str(x)
                     and "videos_medidas_url" not in str(x)  # 0565 (M-452, 04/12/2026)
                     and "tag_envio_id" not in str(x)  # 0567 (M-463, 04/12/2026)
+                    # 0580 (M-518/M-525, 06/12/2026): os interruptores e a Garantia do produto.
+                    and "compras" not in str(x)
+                    and "vendas" not in str(x)
+                    and "garantia_meses" not in str(x)
                 ]
                 for k, v in (await _estrutura(db, TEST_SCHEMA, tabela)).items()
             }

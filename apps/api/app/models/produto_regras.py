@@ -113,6 +113,14 @@ do produto (https, até 500 letras; vazio = NULL). Só o administrador grava (PU
 M-463 (04/12/2026, migration 0567): `produto_regras.tag_envio_id`, a Tag de envio do produto cujo
 código não termina em tag de Cadastros (z0218 → .dv). No código com tag a coluna é ignorada:
 z0218.sp tem a mesma chave e continua .sp. Regras em services/produto_tag_envio.
+
+M-518/M-525/M-530 (06/12/2026, migration 0580): os interruptores `compras` (padrão Não; só produto
+Simples, a rota recusa ligar no kit) e `vendas` (padrão Sim, M-530: produto novo nasce na tabela de
+Vendas; Simples e kit), pela mesma chave sku_base (todas as tags do número juntas; o kit tem o seu),
+e a `garantia_meses` do produto (0 a 120; vazia pode). Produto sem linha nesta tabela é lido com os
+padrões (Compras Não, Vendas Sim). `produto_regras_cargas` guarda as cargas GRAVADAS: com a da M-525
+gravada, a Garantia e a Categoria de venda do produto passam a valer no lugar das da linha da Tabela
+de Preços (services/produto_compras_vendas.carga_vendas_gravada).
 """
 
 from datetime import date, datetime, time
@@ -121,6 +129,7 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     Computed,
     Date,
@@ -198,6 +207,14 @@ CHECK_FAMILIA = (
     "sku <> '' AND sku = lower(btrim(sku)) AND strpos(sku, '.') = 0 AND strpos(sku, '+') = 0"
 )
 
+# M-525 (migration 0580): a Garantia (meses) digitada no produto, de 0 a 120 (0 = sem garantia;
+# vazia = não cadastrada). FIXO: a migration 0580 escreve o mesmo texto.
+GARANTIA_MESES_MAX = 120
+CHECK_GARANTIA_MESES = "garantia_meses BETWEEN 0 AND 120"
+# M-525 (migration 0580): o nome da carga da M-525 em `produto_regras_cargas` (o roteiro
+# scripts/produto_vendas_carga_m525.py grava o mesmo).
+CARGA_VENDAS_M525 = "vendas_m525"
+
 # M-126 (migration 0524): os quadros novos de fotos do cadastro do produto (chave → título).
 QUADROS_FOTOS: dict[str, str] = {"medidas": "Fotos medidas", "salvado": "Fotos salvado"}
 CHECK_QUADRO = "quadro IN ('medidas', 'salvado')"
@@ -213,6 +230,7 @@ class ProdutoRegra(Base):
         CheckConstraint(CHECK_EAN, name="ean"),
         CheckConstraint(CHECK_NCM, name="ncm"),
         CheckConstraint(CHECK_PRIORIDADE_ESTOQUE, name="prioridade_estoque"),  # M-292
+        CheckConstraint(CHECK_GARANTIA_MESES, name="garantia_meses"),  # M-525
     )
 
     sku_base: Mapped[str] = mapped_column(Text, primary_key=True)
@@ -311,6 +329,36 @@ class ProdutoRegra(Base):
         ForeignKey("produto_cadastros.id", ondelete="RESTRICT"),
         nullable=True,
         index=True,
+    )
+    # M-518 (migration 0580): o interruptor Compras (Sim = o produto aparece na tela Compras). Só
+    # produto Simples liga (a rota recusa no kit); padrão Não, também para o produto novo.
+    compras: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    # M-525/M-530 (migration 0580): o interruptor Vendas (Sim = o produto aparece na tela Vendas),
+    # do Simples e do kit; padrão Sim (M-530: produto novo nasce na tabela de Vendas).
+    vendas: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    # M-525 (migration 0580): a Garantia (meses) digitada no produto, 0 a 120 (vazia = não
+    # cadastrada). Só vale depois da carga da M-525 gravada; antes, a da linha da Tabela de Preços.
+    garantia_meses: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+
+
+class ProdutoRegraCarga(Base):
+    """M-525 (migration 0580): uma carga GRAVADA do Produtos 2 (por ora só a da M-525,
+    `CARGA_VENDAS_M525`). A linha entra na mesma transação em que a carga grava e sai na mesma em
+    que ela é desfeita: é ela que diz se a Garantia e a Categoria de venda já são lidas do produto
+    (services/produto_compras_vendas.carga_vendas_gravada). `copia` = a tabela com a cópia de
+    antes."""
+
+    __tablename__ = "produto_regras_cargas"
+    __table_args__ = (CheckConstraint("nome <> ''", name="nome"),)
+
+    nome: Mapped[str] = mapped_column(Text, primary_key=True)
+    copia: Mapped[str] = mapped_column(Text, nullable=False)
+    gravada_em: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
     )
 
 

@@ -74,6 +74,9 @@ DINHEIRO = {
 }
 # "valor" só é dinheiro onde se sabe que é.
 DINHEIRO_TABELA = {("margem_saldo_manual", "valor")}
+# M-518/M-525/M-530 (06/12/2026): os interruptores Compras e Vendas do Produtos 2 (com o padrão de
+# produto novo), com "Sim"/"Não" como na ficha ("Compras (interruptor): Não → Sim").
+INTERRUPTORES = {("produto_regras", "compras"): False, ("produto_regras", "vendas"): True}
 # Permissões: o JSON guarda view/edit/delete.
 _ACOES_PERMISSAO = {"view": "ver", "edit": "editar", "delete": "excluir"}
 
@@ -249,6 +252,8 @@ def fmt(v: Any, campo: str | None = None, tabela: str | None = None) -> str:
         if v.get("_longo"):
             return "(texto longo)"
     if isinstance(v, bool):
+        if (tabela, campo) in INTERRUPTORES:
+            return "Sim" if v else "Não"  # M-518/M-525: como o interruptor da ficha
         return "sim" if v else "não"
     if isinstance(v, (int, float)):
         if campo and e_codigo(campo) and isinstance(v, int):
@@ -305,7 +310,9 @@ def campos(a, fk_nomes: dict) -> list[dict]:
             if a.operacao == "U" and fa == fd and antes != depois:
                 # ID trocado com o mesmo começo: não pode parecer "nada mudou"
                 fd = f"{fd} (outro ID)"
-            saida.append({"campo": k, "nome": nomes.nome_campo(k), "antes": fa, "depois": fd})
+            saida.append(
+                {"campo": k, "nome": nomes.nome_campo(k, a.tabela), "antes": fa, "depois": fd}
+            )
             continue
 
         # JSON (ex. permissões): só as sub-chaves que mudaram, uma por linha.
@@ -325,7 +332,7 @@ def campos(a, fk_nomes: dict) -> list[dict]:
                 rotulo = " › ".join(_ACOES_PERMISSAO.get(p, p.replace("_", " ")) for p in caminho)
                 linhas.append({
                     "campo": f"{k}.{'.'.join(caminho)}",
-                    "nome": f"{nomes.nome_campo(k)} › {rotulo}",
+                    "nome": f"{nomes.nome_campo(k, a.tabela)} › {rotulo}",
                     "antes": fmt(va),
                     "depois": fmt(vd),
                     # primeiro o que mudou de um valor para outro
@@ -344,11 +351,22 @@ def campos(a, fk_nomes: dict) -> list[dict]:
                     return nome
             return fmt(v, k, a.tabela)
 
+        antes_txt = rotular(antes) if a.operacao != "I" else None
+        depois_txt = rotular(depois) if a.operacao != "D" else None
+        if a.operacao == "I" and (a.tabela, k) in INTERRUPTORES and isinstance(depois, bool):
+            # M-530 (06/12/2026): o registro novo do produto nasce com o padrão (Vendas Sim, Compras
+            # Não): "Sim (padrão de produto novo)". Ligado/desligado pela pessoa no 1º registro, a
+            # troca a partir do padrão ("Compras (interruptor): Não → Sim").
+            padrao = INTERRUPTORES[(a.tabela, k)]
+            if depois == padrao:
+                depois_txt = f"{depois_txt} (padrão de produto novo)"
+            else:
+                antes_txt = fmt(padrao, k, a.tabela)
         saida.append({
             "campo": k,
-            "nome": nomes.nome_campo(k),
-            "antes": rotular(antes) if a.operacao != "I" else None,
-            "depois": rotular(depois) if a.operacao != "D" else None,
+            "nome": nomes.nome_campo(k, a.tabela),
+            "antes": antes_txt,
+            "depois": depois_txt,
         })
     return saida
 

@@ -406,7 +406,9 @@ async def test_gravar_guarda_a_copia_cria_como_o_put_e_e_idempotente(db: AsyncSe
             f'DELETE FROM "{SCHEMA}".produto_regras r USING "{SCHEMA}"."{COPIA}" b '
             "WHERE b.sku_base = r.sku_base AND NOT b.existia "
             "AND NOT EXISTS (SELECT 1 FROM jsonb_each(to_jsonb(r) - 'sku_base' - 'sku' "
-            "- 'atualizado_por' - 'atualizado_em') c WHERE c.value <> 'null'::jsonb)"
+            "- 'atualizado_por' - 'atualizado_em') c WHERE c.value <> 'null'::jsonb "
+            # M-518/M-525 (06/12/2026, 0580): Compras Não e Vendas Sim são o padrão (não contam).
+            "AND (c.key, c.value) NOT IN (('compras', 'false'), ('vendas', 'true')))"
         )
     )
     await db.commit()

@@ -25,6 +25,11 @@ herdado), em A–Z. Três casos (`caso`):
 
 Quando o produto ganha linha, vale só a da linha: a guardada deixa de ser lida (não é apagada).
 Nada de preço, aba Contas, Margem mín herdada, DUIMP, nota ou envio de preços lê a guardada.
+
+M-525 (06/12/2026): com a carga inicial de Vendas GRAVADA (services/produto_compras_vendas
+.carga_vendas_gravada), a categoria de venda passa a ser SEMPRE a do produto: o caso "produto" vale
+também com linha (o centro herdado é o da linha), grava em produto_regras e não mexe na linha nem
+no preço. Antes da carga (ou com ela desfeita), tudo como acima.
 """
 
 from __future__ import annotations
@@ -40,6 +45,9 @@ CASO_LINHA = "linha"
 CASO_LINHA_OUTRO_CENTRO = "linha_outro_centro"
 CASO_SEM_CENTRO = "sem_centro"
 CASO_SEM_TABELA = "sem_tabela"
+# M-525: a nota do caso "produto" no produto com linha (carga de Vendas gravada).
+# M-527 (06/12/2026): a Tabela de Preços virou "tela Vendas" no que a pessoa vê.
+_NOTA_COM_LINHA = " Fica no produto: a linha da tela Vendas e o preço não mudam."
 
 
 def tabela_contas(nome: str) -> str:
@@ -76,10 +84,12 @@ def do_produto_sem_linha(
     filhas: list[Segment],
     guardada: Segment | None,
     raiz_da_guardada: Segment | None,
+    com_linha: bool = False,
 ) -> CategoriaVenda:
     """Caso "produto" (sem linha): `centro` = o centro que vale (escolhido ou herdado), `raiz` = a
     tabela de contas dele (None = o centro não tem), `filhas` = as categorias da raiz, `guardada` =
-    a de produto_regras.categoria_venda_id e `raiz_da_guardada` = a tabela dela."""
+    a de produto_regras.categoria_venda_id e `raiz_da_guardada` = a tabela dela. M-525:
+    `com_linha` = o produto tem linha e a carga de Vendas está gravada (só a nota muda)."""
     if centro is None:
         return CategoriaVenda(CASO_SEM_CENTRO, "Escolha primeiro o centro de custo.")
     if raiz is None:
@@ -93,7 +103,8 @@ def do_produto_sem_linha(
     valida = guardada is not None and guardada.parent_id == raiz.id
     return CategoriaVenda(
         CASO_PRODUTO,
-        f"Categorias de {tabela} (pelo centro de custo {centro.nome}).",
+        f"Categorias de {tabela} (pelo centro de custo {centro.nome})."
+        + (_NOTA_COM_LINHA if com_linha else ""),
         segmento=guardada if valida else None,
         origem="produto" if valida else None,
         centro_nome=centro.nome,

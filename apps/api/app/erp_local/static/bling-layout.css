@@ -153,6 +153,12 @@ body[data-product-editor=true] header h1:before{content:none}
 .product-switch input:checked+i:after{left:13px}
 .product-switch input:focus-visible+i{outline:2px solid var(--blue,#2453d4);outline-offset:2px}
 .product-switch small{color:#6e7f92}
+/* M-518 (06/12/2026): o interruptor travado (Compras no kit, quem não é administrador, carregando) fica
+   apagado e sem a mãozinha; o do kit, mais claro ainda (sempre em "Não"). */
+.product-switch input:disabled+i{opacity:.55;cursor:not-allowed}
+.product-switch.is-apagado{color:#9aa6b5}
+.product-switch.is-apagado small{opacity:.6}
+#product-edit-form.read-only .product-switch.p2-regra input:not(:disabled){pointer-events:auto}
 .product-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin-top:16px}
 .product-fold{margin-top:24px}
 .product-fold>summary{cursor:pointer;font-size:14px;font-weight:700;color:#3b4a5c;list-style-position:inside;margin-bottom:10px}
@@ -701,6 +707,8 @@ body[data-product-editor=true] footer{padding-right:14px}
    Abaixo de 1100px, as regras de sempre (4 por linha; 2 abaixo de 620px), com o NCM à vista mesmo vazio
    (tem o rótulo). */
 .product-group[data-grupo=venda]>.product-group-cells{--p2-colunas:8}
+/* M-518/M-525 (06/12/2026): DESCRIÇÃO ganha Compras e Vendas depois da Situação: Nome (2) + 9 caixas. */
+.product-group[data-grupo=descricao]>.product-group-cells{--p2-colunas:11}
 .product-descricao-curta{margin-top:16px}
 #product-edit-form .product-head-cell>label,#product-edit-form .product-descricao-curta>.field-title{font-size:11px;line-height:16px;font-weight:600;color:rgb(15,23,41)}
 #product-edit-form .product-descricao-curta>.field-title{margin:0 0 4px}

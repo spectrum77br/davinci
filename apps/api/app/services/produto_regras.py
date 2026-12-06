@@ -676,11 +676,13 @@ async def lista(
     DUIMP herdada, até 3 consultas para a lista inteira, num savepoint; (M-292) a Prioridade de
     estoque, uma consulta de `products` (nenhuma sem prioridade guardada); (M-487) as fotos dos
     quadros Fotos salvado e Fotos medidas, uma consulta, e o cinza da DUIMP do cadastro (com as
-    chaves da DUIMP ligadas, até 3 consultas num savepoint; desligadas, o mesmo texto da M-228).
+    chaves da DUIMP ligadas, até 3 consultas num savepoint; desligadas, o mesmo texto da M-228);
+    (M-518/M-525) os kits da lista e se a carga de Vendas está gravada, duas consultas.
     `escopo_linhas` = o filtro de quem pede nas linhas (`user_scope`, o mesmo da rota de
     Fotos/Embalagem)."""
     from app.services import produto_certificado as pc
     from app.services import produto_composicao as pcomp
+    from app.services import produto_compras_vendas as pcv
     from app.services import produto_ean as pe
     from app.services import produto_modelo_mala as pmm
     from app.services import produto_prioridade
@@ -705,6 +707,10 @@ async def lista(
             await session.execute(select(ProdutoRegra).where(ProdutoRegra.sku_base.in_(bases)))
         ).scalars()
     }
+    # M-518/M-525 (06/12/2026): os kits da lista (uma consulta) e se a carga da M-525 já está
+    # gravada (a Garantia e a Categoria de venda passam a ser as do produto; uma consulta).
+    os_kits = await pcv.kits(session, bases)
+    carga = await pcv.carga_vendas_gravada(session)
     cor_ids = sorted({r.cor_id for r in regras.values() if r.cor_id is not None}, key=str)
     cores = (
         dict(
@@ -809,10 +815,11 @@ async def lista(
         folha = seg is not None and raiz is not None and seg.id != raiz.id
         pp = linha.produto if linha is not None else None
         # M-143: sem linha, a categoria guardada no produto, se for da tabela de contas do centro
-        # que vale (o escolhido ou o herdado); de outra tabela conta como vazia.
-        venda: Segment | None = seg if folha else None
+        # que vale (o escolhido ou o herdado); de outra tabela conta como vazia. M-525: com a carga
+        # gravada, sempre a do produto (com linha também; o centro herdado é o da linha).
+        venda: Segment | None = seg if folha and not carga else None
         venda_origem = "linha" if venda is not None else None
-        if linha is None and regra is not None and regra.categoria_venda_id is not None:
+        if (linha is None or carga) and regra is not None and regra.categoria_venda_id is not None:
             centro_vale = escolhido if escolhido is not None else herdado.centro
             raiz_vale = (
                 segmentos.get(centro_vale.segment_id)
@@ -897,7 +904,19 @@ async def lista(
             # linha da Tabela de Preços (0 é 0; sem linha ou sem prazo = None); se tem DUIMP padrão
             # (a própria ou a herdada, como o cadastro; None = a herdada não pôde ser lida); e as
             # medidas do Anúncio (cm e kg; None = vazio), como o GET de um produto.
-            "garantia_meses": pp.garantia_meses if pp is not None else None,
+            # M-525 (06/12/2026): com a carga de Vendas gravada, a digitada no produto
+            # (`garantia_origem` "produto"); antes, a da linha ("linha"; None sem linha).
+            "garantia_meses": (
+                (regra.garantia_meses if regra is not None else None)
+                if carga
+                else (pp.garantia_meses if pp is not None else None)
+            ),
+            "garantia_origem": "produto" if carga else ("linha" if pp is not None else None),
+            # M-518/M-525/M-530 (06/12/2026): os interruptores (sem registro = os padrões: Compras
+            # Não, Vendas Sim) e se o número é kit (Compras não liga; o Excel mostra "—").
+            "compras": bool(regra.compras) if regra is not None else False,
+            "compras_kit": base in os_kits,
+            "vendas": bool(regra.vendas) if regra is not None else True,
             "duimp_tem": _duimp_tem(regra, duimps, item.sku),
             **{c: _f(getattr(regra, c)) if regra is not None else None for c in MEDIDAS_ANUNCIO},
             # M-292 (02/12/2026): a Prioridade de estoque ("sp"), pela regra do cadastro; None sem

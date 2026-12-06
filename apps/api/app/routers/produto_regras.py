@@ -189,6 +189,20 @@ termina em tag de Cadastros (services/produto_tag_envio). O GET e a resposta do 
 null no código com tag, no kit e sem escolha. O PUT grava (".dv", "dv" ou ".DV"; null ou "" apagam),
 só administrador, com Histórico. Recusas 400, nada gravado: `tag_envio_kit`, `tag_envio_no_codigo` e
 `tag_envio_invalida`.
+
+M-518/M-525/M-530 (06/12/2026, migration 0580): os interruptores COMPRAS e VENDAS e a GARANTIA do
+produto (services/produto_compras_vendas), pela mesma chave sku_base.
+- GET e a resposta do PUT: `compras` (sem registro = false), `vendas` (sem registro = true, M-530),
+  `compras_kit` (o número é kit: Compras não liga), `garantia_meses` (a que vale: a do produto com
+  a carga de Vendas gravada, senão a da linha) e `garantia_do_produto` (a carga está gravada: a
+  Garantia é digitada aqui e `garantia_origem` = "produto"). Com a carga gravada, a Categoria de
+  venda é a do produto também com linha (caso "produto", o centro herdado é o da linha).
+- PUT, só administrador, com Histórico: `compras` e `vendas` (true/false; outro valor é 400
+  `compras_invalido`/`vendas_invalido`); ligar Compras no kit é 400 `compras_so_simples` ("Compras
+  só vale para produto Simples."); `garantia_meses` de 0 a 120, vazio apaga (400
+  `garantia_invalida`; antes da carga, 409 `garantia_da_linha`); `categoria_venda_id` com linha só
+  depois da carga (antes, 409 `categoria_venda_da_linha`, como sempre). Recusa = nada do PUT grava.
+  Mandar o padrão para produto sem registro (Compras false, Vendas true) não cria registro.
 """
 
 from __future__ import annotations
@@ -235,6 +249,7 @@ from app.services import nf_emissao_gerar as nf
 from app.services import produto_categoria_venda as cv
 from app.services import produto_certificado as pc
 from app.services import produto_composicao as pcomp
+from app.services import produto_compras_vendas as pcv
 from app.services import produto_condicao as pcond
 from app.services import produto_ean as pe
 from app.services import produto_modelo_mala as pmm
@@ -487,9 +502,11 @@ async def _categoria_venda_sem_linha(
     regra: ProdutoRegra | None,
     centro_escolhido: UUID | None,
     herdado: CentroCusto | None,
+    com_linha: bool = False,
 ) -> cv.CategoriaVenda:
     """M-143, caso sem linha: o centro que vale (o escolhido ou o herdado), a tabela de contas
-    dele e a categoria guardada no produto."""
+    dele e a categoria guardada no produto. M-525: também com linha depois da carga de Vendas
+    (`com_linha`; o herdado é o da linha)."""
     centro = (
         await session.get(CentroCusto, centro_escolhido)
         if centro_escolhido is not None
@@ -511,7 +528,7 @@ async def _categoria_venda_sem_linha(
         if guardada is not None and guardada.parent_id is not None
         else None
     )
-    return cv.do_produto_sem_linha(centro, raiz, filhas, guardada, raiz_guardada)
+    return cv.do_produto_sem_linha(centro, raiz, filhas, guardada, raiz_guardada, com_linha)
 
 
 async def _centro(session: AsyncSession, v: Any) -> UUID | None:
@@ -695,6 +712,11 @@ async def _saida(
     garantia_origem = (
         None if pp is None else "certificado" if garantia_cert is not None else "linha"
     )
+    # M-525 (06/12/2026): com a carga de Vendas gravada, a Garantia e a Categoria de venda são as
+    # do produto (a da linha e o certificado da linha deixam de ser lidos aqui).
+    carga = await pcv.carga_vendas_gravada(session)
+    if carga:
+        garantia_origem, garantia_cert = "produto", None
     # M-143: a categoria de venda (da linha; sem linha, a guardada no produto).
     categoria_venda = (
         cv.da_linha(
@@ -704,12 +726,13 @@ async def _saida(
             a_linha.segmento,
             a_linha.opcoes,
         )
-        if a_linha is not None
+        if a_linha is not None and not carga
         else await _categoria_venda_sem_linha(
             session,
             regra,
             regra.centro_custo_id if regra is not None else None,
             herdado.centro,
+            com_linha=a_linha is not None,
         )
     )
     return {
@@ -788,6 +811,19 @@ async def _saida(
         # não ser o `certificado` do produto: esse é o da família do código.
         "garantia_origem": garantia_origem,
         "garantia_certificado": pc.rotulo(garantia_cert) if garantia_cert is not None else None,
+        # M-525: a Garantia que vale (a do produto com a carga gravada; senão a da linha, a mesma de
+        # `linha.garantia_meses`) e se ela é digitada aqui (`garantia_do_produto`).
+        "garantia_meses": (
+            (regra.garantia_meses if regra is not None else None)
+            if carga
+            else (pp.garantia_meses if pp is not None else None)
+        ),
+        "garantia_do_produto": carga,
+        # M-518/M-525/M-530: os interruptores (sem registro = Compras Não, Vendas Sim) e se o número
+        # é kit (Compras apagado em Não).
+        "compras": bool(regra.compras) if regra is not None else False,
+        "compras_kit": await pcv.eh_kit(session, base),
+        "vendas": bool(regra.vendas) if regra is not None else True,
         # M-143: a categoria de venda do cadastro (o caso, a que vale, as opções em A–Z e o texto).
         "categoria_venda": cv.out(categoria_venda),
         # M-292: a Prioridade de estoque (`prioridade_estoque` "sp" ou None) e as opções
@@ -842,6 +878,9 @@ async def gravar(
         "ncm",  # M-273
         "videos_medidas_url",  # M-452
         "tag_envio",  # M-463
+        "compras",  # M-518
+        "vendas",  # M-525
+        "garantia_meses",  # M-525
     }
     if sobra:
         raise _erro("campo_desconhecido", f"Campo que não existe aqui: {', '.join(sorted(sobra))}.")
@@ -908,7 +947,27 @@ async def gravar(
             novos["tag_envio_id"] = await ptag.conferir(session, sku, corpo["tag_envio"])
         except ptag.TagEnvioRecusadaError as e:
             raise _erro(e.code, e.mensagem) from e
+    # M-518/M-525/M-530: os interruptores e a Garantia. Recusa = 400 e nada do PUT grava.
+    carga = await pcv.carga_vendas_gravada(session)
+    try:
+        for campo, nome in (("compras", "Compras"), ("vendas", "Vendas")):
+            if campo in corpo:
+                novos[campo] = pcv.interruptor(corpo[campo], nome)
+        if "garantia_meses" in corpo:
+            novos["garantia_meses"] = pcv.garantia(corpo["garantia_meses"])
+    except pcv.CompraVendaRecusadaError as e:
+        raise _erro(e.code, e.mensagem) from e
+    if "garantia_meses" in corpo and not carga:
+        raise _erro("garantia_da_linha", pcv.MSG_GARANTIA_ANTES_DA_CARGA, 409)
+    if novos.get("compras") and await pcv.eh_kit(session, base):
+        raise _erro("compras_so_simples", pcv.MSG_COMPRAS_SO_SIMPLES)
     regra = await session.get(ProdutoRegra, base)
+    if regra is None:
+        # Sem registro já vale o padrão (Compras Não, Vendas Sim): mandá-lo não cria registro.
+        if novos.get("compras") is False:
+            del novos["compras"]
+        if novos.get("vendas") is True:
+            del novos["vendas"]
     avisos: list[str] = []
     a_linha = (
         await svc.linha_da_tabela(session, svc.uuid_ou_none(linha) if linha else None)
@@ -975,8 +1034,8 @@ async def gravar(
                 409,
             )
     # M-143: a categoria de venda guardada no produto (só sem linha) e o que a troca do centro
-    # faz com ela.
-    if a_linha is not None and "categoria_venda_id" in corpo:
+    # faz com ela. M-525: com a carga de Vendas gravada, também com linha (o herdado é o da linha).
+    if a_linha is not None and "categoria_venda_id" in corpo and not carga:
         lock = cv.da_linha(
             regra.centro_custo_id if regra is not None else None,
             a_linha.centro,
@@ -994,8 +1053,8 @@ async def gravar(
             ),
             409,
         )
-    if a_linha is None and {"categoria_venda_id", "centro_custo_id"} & set(corpo):
-        herdado = (await svc.centro_herdado(session, None, categoria)).centro
+    if (a_linha is None or carga) and {"categoria_venda_id", "centro_custo_id"} & set(corpo):
+        herdado = (await svc.centro_herdado(session, a_linha, categoria)).centro
         herdado_id = herdado.id if herdado is not None else None
         escolhido_antes = regra.centro_custo_id if regra is not None else None
         escolhido_depois = novos.get("centro_custo_id", escolhido_antes)

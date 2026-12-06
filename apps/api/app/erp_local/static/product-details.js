@@ -121,8 +121,9 @@ function p2AskStructureReason(){
 // O NCM é do DaVinci, como a DUIMP padrão (productNcmInput).
 // M-358 (03/12/2026): todas as divisões com título: DESCRIÇÃO (a 1ª linha de antes), DIMENSÕES (à esquerda)
 // ao lado de CERTIFICADO, e VENDA com 8 caixas. A Prioridade foi para a aba Envio, embaixo (productShipping).
+// M-518/M-525 (06/12/2026): + Compras e Vendas, logo depois da Situação (productSwitchCell).
 const productHeadLayout=[
- [{grupo:'descricao',titulo:'DESCRIÇÃO',campos:['nome','composicao','produto_modelo','produto_modelo_fabricante','cor','formato','codigo','situacao']}],
+ [{grupo:'descricao',titulo:'DESCRIÇÃO',campos:['nome','composicao','produto_modelo','produto_modelo_fabricante','cor','formato','codigo','situacao','compras','vendas']}],
  [{grupo:'dimensoes',titulo:'DIMENSÕES',campos:['comprimento','largura','altura','peso']},{grupo:'certificado',titulo:'CERTIFICADO',campos:['ean','certificado','modelo','numero','validade','garantia']}],
  [{grupo:'venda',titulo:'VENDA',campos:['centro_custo','categoria','categoria_venda','condicao','custo','condicao_especial','ncm','duimp_padrao']}],
 ];
@@ -151,6 +152,8 @@ const P2_DICA_MODELO='Obrigatório. Digite o modelo; com um certificado com núm
 const P2_DICA_LINHA='Obrigatório. Vem da linha da tela Vendas.';
 // M-143: sem linha na Tabela de Preços, a categoria de venda é escolhida no produto.
 const P2_DICA_VENDA_PRODUTO='Obrigatório. Sem linha na tela Vendas, fica guardada no produto.';
+// M-525 (06/12/2026): depois da carga inicial de Vendas, a categoria de venda é a do produto também com linha.
+const P2_DICA_VENDA_PRODUTO_LINHA='Obrigatório. Fica guardada no produto (a linha da tela Vendas não muda).';
 const P2_DICA_BLING='Obrigatório. Vem do Bling até a troca.';
 // 03/12/2026: com a ponte do Bling cortada no Estoque (product-stock.js, estoqueProprio) nada mais vem de lá.
 function p2DicaBling(){return typeof estoqueProprio==='function'&&estoqueProprio()?'Obrigatório.':P2_DICA_BLING;}
@@ -290,10 +293,25 @@ function productFabricanteInput(product){
 }
 // M-187: Garantia (meses), só leitura: a da linha (inteiro: "12", "3", "0"); vazia sem linha ou sem
 // prazo. A dica diz de onde vem (a linha, o certificado que tem garantia, ou sem linha).
+// M-525 (06/12/2026): depois da carga inicial de Vendas (garantia_do_produto do GET), a Garantia é DIGITADA no
+// produto (garantia_meses do DaVinci, pelo código sem a tag; o kit tem a sua), de 0 a 120, como o NCM: caixa
+// de texto, digitável no modo Consulta (classe p2-regra), sem name, grava ao sair da caixa ou com Enter (PUT só
+// com garantia_meses, só quando mudou); em branco apaga; Esc desfaz; a tela confere antes (inteiro de 0 a 120).
+// Só o administrador muda. Antes da carga (ou com ela desfeita), tudo como na M-187.
+const P2_GARANTIA_INVALIDA='Garantia (meses): um número inteiro de 0 a 120. Nada foi gravado.';
+const productGarantiaSaving=new Set();
 const p2Meses=v=>v===null||v===undefined||v===''||!Number.isFinite(Number(v))?'':String(Math.trunc(Number(v)));
+function p2GarantiaLimpa(text){
+ const t=String(text??'').trim();if(!t)return {meses:null};
+ return /^[0-9]{1,3}$/.test(t)&&Number(t)<=120?{meses:Number(t)}:{erro:P2_GARANTIA_INVALIDA};
+}
 function productGarantiaState(product){
  const {d,c,t}=productCertInfo(product);
  if(!d)return {value:p2Meses(t.warranty_months),titulo:'Lido da tela Vendas do DaVinci'};
+ if(d.garantia_do_produto){
+  const edit=!!d.pode_editar,value=p2Meses(d.garantia_meses);
+  return {value,digitavel:true,disabled:!edit,busy:productGarantiaSaving.has(product.sku),titulo:`Digitada no produto, de 0 a 120 (0 = sem garantia). Vale para o código ${d.sku_base} em todas as tags.${value?' Em branco apaga.':''}${edit?'':'\nSó o administrador altera.'}`};
+ }
  const l=d.linha&&typeof d.linha==='object'?d.linha:null,muda='Só leitura; muda em Vendas › Produtos.';
  if(!l)return {value:'',titulo:'Sem linha na tela Vendas: garantia não cadastrada. Só leitura.'};
  const value=p2Meses(l.garantia_meses);
@@ -313,7 +331,7 @@ function productReferenceCells(product){
   modelo:productModeloInput(product),
   numero:read('Número',d?c?.numero:t.certificate_number,daCert),
   validade:read('Validade',d?c?.validade:t.certificate_valid_until,daCert),
-  garantia:`<label title="${esc(g.titulo)}">Garantia (meses)<input value="${esc(g.value)}" disabled title="${esc(g.titulo)}"></label>`,
+  garantia:g.digitavel?`<label class="p2-regra" title="${esc(g.titulo)}">Garantia (meses)<input data-p2-garantia inputmode="numeric" maxlength="3" autocomplete="off" aria-label="Garantia (meses)" value="${esc(g.value)}" title="${esc(g.titulo)}"${g.disabled?' disabled':''}${g.busy?' aria-busy="true"':''}></label>`:`<label title="${esc(g.titulo)}">Garantia (meses)<input value="${esc(g.value)}" disabled title="${esc(g.titulo)}"></label>`,
   // M-251: fica na 1ª linha, mas é digitável como o EAN e o Modelo e renova junto com eles.
   produto_modelo_fabricante:productFabricanteInput(product),
  };
@@ -321,7 +339,7 @@ function productReferenceCells(product){
 // Põe no EAN, no Modelo, no Número, na Validade e na Garantia (M-251: e no Produto modelo fabricante) o
 // que o DaVinci tem agora. A caixa digitável em que a pessoa está digitando (ou que está gravando) não
 // muda, a não ser a que acabou de gravar (`gravou`: 'ean', 'modelo' ou 'produto_modelo_fabricante').
-const P2_DIGITAVEIS={ean:['[data-p2-ean]',productEanSaving],modelo:['[data-p2-modelo]',productModeloSaving],produto_modelo_fabricante:['[data-p2-fabricante]',productFabricanteSaving]};
+const P2_DIGITAVEIS={ean:['[data-p2-ean]',productEanSaving],modelo:['[data-p2-modelo]',productModeloSaving],produto_modelo_fabricante:['[data-p2-fabricante]',productFabricanteSaving],garantia:['[data-p2-garantia]',productGarantiaSaving]};
 function refreshProductReferenceCells(gravou=''){
  const form=document.getElementById('product-edit-form'),product=state?.products?.find(p=>p.sku===editingProduct);
  if(!form||!product)return;
@@ -333,6 +351,71 @@ function refreshProductReferenceCells(gravou=''){
   box.innerHTML=cells[campo];
  }
 }
+// M-525: grava a Garantia (meses) digitada (só depois da carga inicial de Vendas). Recusa da tela ou do DaVinci:
+// a caixa volta ao guardado e o motivo sai em vermelho.
+function saveProductGarantia(input){
+ const sku=editingProduct,kept=productRulesData[sku];
+ if(kept?.state!=='ok'||!kept.data.pode_editar||!kept.data.garantia_do_produto||productGarantiaSaving.has(sku))return;
+ const d=kept.data,antes=p2Meses(d.garantia_meses),limpo=p2GarantiaLimpa(input.value);
+ if(limpo.erro){input.value=antes;productAutoFails++;message(limpo.erro,true);return;}
+ if(String(limpo.meses??'')===antes){input.value=antes;return;}
+ productGarantiaSaving.add(sku);input.setAttribute('aria-busy','true');
+ rulesRequest('PUT',rulesUrl(sku),{garantia_meses:limpo.meses})
+  .then(data=>{productRulesData[sku]={state:'ok',data};productRulesChanged=true;const v=p2Meses(data.garantia_meses);message(v?`Garantia de ${data.sku_base}: ${v} ${v==='1'?'mês':'meses'}.`:`Garantia de ${data.sku_base} apagada.`);})
+  .catch(e=>message(e.message,true))
+  .finally(()=>{productGarantiaSaving.delete(sku);if(editingProduct===sku)refreshProductReferenceCells('garantia');});
+}
+document.addEventListener('change',e=>{const input=e.target.closest?.('[data-p2-garantia]');if(input)saveProductGarantia(input);});
+document.addEventListener('keydown',e=>{
+ const input=e.target.closest?.('[data-p2-garantia]');if(!input)return;
+ if(e.key==='Enter'){e.preventDefault();input.blur();}
+ if(e.key==='Escape'){const d=productRulesData[editingProduct]?.data;if(d&&!productGarantiaSaving.has(editingProduct))input.value=p2Meses(d.garantia_meses);input.blur();}
+});
+// M-518/M-525/M-530 (06/12/2026): os interruptores Compras e Vendas do grupo DESCRIÇÃO, logo depois da Situação,
+// com o mesmo desenho (label.product-switch) e os textos "Sim"/"Não". Moram no DaVinci (GET/PUT
+// /api/produto-regras, chaves compras e vendas), pelo código sem a tag: todas as tags do número ligam e desligam
+// juntas; o kit tem o seu. Gravam na hora, no clique (PUT só com a chave), sem name (fora do "Salvar produto" e
+// sem deixar o cadastro "sujo"), também no modo Consulta (classe p2-regra). Só o administrador muda; os outros
+// veem, travado, com "Só o administrador altera.". Compras é só do produto Simples: no kit (Composto — também a
+// troca de Formato escolhida e não salva —, código com "+" ou o DaVinci dizendo compras_kit) fica apagado em
+// "Não", sem clicar, com a dica P2_COMPRAS_KIT; o DaVinci recusa ligar ("Compras só vale para produto
+// Simples."). Vendas vale para Simples e kit. Produto sem registro no DaVinci: Compras Não, Vendas Sim (M-530).
+// Carregando ou sem ler do DaVinci: travados e sem texto (DaVinci de antes, sem as chaves: travados).
+const P2_COMPRAS_KIT='Só para produto Simples. Ligado: o produto aparece na tela Compras.';
+const P2_INTERRUPTOR={compras:{nome:'Compras',dica:'Ligado: o produto aparece na tela Compras.'},vendas:{nome:'Vendas',dica:'Ligado: o produto aparece na tela Vendas.'}};
+const productSwitchSaving=new Set();
+const p2EhKit=product=>product.kind==='kit'||String(product.sku||'').includes('+')||!!p2FormatoDe(product.sku);
+function productSwitchState(product,campo){
+ const kept=productRulesData[product.sku],d=kept?.state==='ok'?kept.data:null,busy=!kept||kept.state==='loading';
+ if(campo==='compras'&&(p2EhKit(product)||!!d?.compras_kit))return {on:false,disabled:true,apagado:true,titulo:P2_COMPRAS_KIT,busy:false};
+ if(!d)return {on:null,disabled:true,titulo:busy?'':P2_NAO_LEU,busy};
+ if(!Object.hasOwn(d,campo))return {on:null,disabled:true,titulo:'',busy:false};
+ const edit=!!d.pode_editar;
+ return {on:!!d[campo],disabled:!edit,busy:productSwitchSaving.has(`${product.sku}|${campo}`),titulo:`${P2_INTERRUPTOR[campo].dica} Vale para o código ${d.sku_base} em todas as tags.${edit?'':'\nSó o administrador altera.'}`};
+}
+function productSwitchCell(product,campo){
+ const s=productSwitchState(product,campo),nome=P2_INTERRUPTOR[campo].nome,title=s.titulo?` title="${esc(s.titulo)}"`:'';
+ const texto=s.on===null?(s.busy?'…':''):s.on?'Sim':'Não';
+ return `<label class="product-switch p2-regra${s.apagado?' is-apagado':''}"${title}>${nome}<span><input type="checkbox" data-p2-interruptor="${campo}" aria-label="${nome}"${s.on?' checked':''}${s.disabled?' disabled':''}${s.busy?' aria-busy="true"':''}${title}><i></i><small data-p2-interruptor-texto>${texto}</small></span></label>`;
+}
+function refreshProductSwitchCells(){
+ const form=document.getElementById('product-edit-form'),product=state?.products?.find(p=>p.sku===editingProduct);
+ if(!form||!product)return;
+ for(const campo of ['compras','vendas']){const box=form.querySelector(`[data-campo=${campo}]`);if(box)box.innerHTML=productSwitchCell(product,campo);}
+}
+function saveProductSwitch(input){
+ const sku=editingProduct,campo=input.dataset.p2Interruptor,kept=productRulesData[sku],chave=`${sku}|${campo}`,product=state?.products?.find(p=>p.sku===sku);
+ const quer=input.checked;
+ if(kept?.state!=='ok'||!kept.data.pode_editar||!Object.hasOwn(kept.data,campo)||productSwitchSaving.has(chave)||(campo==='compras'&&quer&&(kept.data.compras_kit||(product&&p2EhKit(product))))){input.checked=!quer;return;}
+ const nome=P2_INTERRUPTOR[campo].nome;
+ productSwitchSaving.add(chave);input.setAttribute('aria-busy','true');
+ const texto=input.closest('label')?.querySelector('[data-p2-interruptor-texto]');if(texto)texto.textContent=quer?'Sim':'Não';
+ rulesRequest('PUT',rulesUrl(sku),{[campo]:quer})
+  .then(data=>{productRulesData[sku]={state:'ok',data};productRulesChanged=true;message(`${nome} de ${data.sku_base}: ${data[campo]?'Sim':'Não'}.`);})
+  .catch(e=>message(e.message,true))
+  .finally(()=>{productSwitchSaving.delete(chave);if(editingProduct===sku)refreshProductSwitchCells();});
+}
+document.addEventListener('change',e=>{const input=e.target.closest?.('[data-p2-interruptor]');if(input)saveProductSwitch(input);});
 function saveProductModelo(input){
  const sku=editingProduct,kept=productRulesData[sku];
  // M-211: sem certificado a caixa fica travada (e vazia): nada a gravar.
@@ -707,7 +790,8 @@ const ruleDate=iso=>{const [y,m,d]=String(iso||'').split('-');return d?`${d}/${m
 // e o aviso de "em branco" dizem de onde vem, pela regra em vigor: "a da Importação", "a das peças" ou, quando
 // o cinza é do segmento ou o DaVinci não diz de onde vem (chaves desligadas, ou DaVinci de antes), "a da
 // categoria de venda", como sempre. Outra origem: só que vai na nota (sem dizer de onde).
-const P2_DUIMP_DE={'Importação':'a da Importação','Peças':'a das peças'};
+// M-518 (06/12/2026): "a da Importação" virou "a da Compras".
+const P2_DUIMP_DE={'Importação':'a da Compras','Peças':'a das peças'};
 const p2DuimpDe=d=>!d?.duimp_herdada||!d.duimp_herdada_origem||d.duimp_herdada_origem==='Segmento'?'a da categoria de venda':P2_DUIMP_DE[d.duimp_herdada_origem]||'';
 function productRulesCells(product){
  const sku=product.sku;loadProductRules(sku);
@@ -732,7 +816,7 @@ function refreshProductRulesCells(){
  if(!form||!product)return;
  const cells=productRulesCells(product);
  for(const campo of ['condicao_especial','duimp_padrao']){const box=form.querySelector(`[data-campo=${campo}]`);if(box)box.innerHTML=cells[campo];}
- refreshProductNcmCell();
+ refreshProductNcmCell();refreshProductSwitchCells();
  refreshProductAdInputs();refreshProductReferenceCells();
 }
 // M-276 (02/12/2026): NCM no grupo VENDA, entre Condição de venda e DUIMP padrão. É do PRODUTO e mora no
@@ -1183,7 +1267,7 @@ function productMenuCells(product){
   categoria:product.kind==='service'?'':p2MenuBox('categoria',{text:categoria||'Sem categoria',grey:!categoria,title:catSemCentro?P2_DICA_CATEGORIA_SEM_CENTRO:'A categoria do produto no ERP (a do filtro Categoria e do "Alterar categoria" da Configuração).',lock,travada:catSemCentro,busy,falta:!categoria}),
   // M-143: o caso que o DaVinci leu agora (sem linha: a do produto; com linha: a da linha). Fora de
   // "produto" e "linha", travada com a nota do caso na dica. A guardada de outra tabela conta como vazia.
-  categoria_venda:p2MenuBox('categoria_venda',{...p2VendaValue(product,d,busy),lock,travada:!!d&&!cv?.editavel,busy,falta:d?!cv?.segment_id:null,dica:comLinha?P2_DICA_LINHA:P2_DICA_VENDA_PRODUTO}),
+  categoria_venda:p2MenuBox('categoria_venda',{...p2VendaValue(product,d,busy),lock,travada:!!d&&!cv?.editavel,busy,falta:d?!cv?.segment_id:null,dica:comLinha?P2_DICA_LINHA:d?.linha?P2_DICA_VENDA_PRODUTO_LINHA:P2_DICA_VENDA_PRODUTO}),
   // M-366: a tabela da aba Envio. M-372: com as regras de prioridade.
   prioridade:productEnvio(product),
   condicao:p2MenuBox('condicao',{...p2CondicaoValue(product,d,busy),title:P2_CONDICAO_NOTA,lock,busy,arrow:false}),
@@ -1779,6 +1863,9 @@ function productDetailsForm(){
   // M-366: o Código mostra o número (sem a tag); tudo que grava, copia ou liga usa o código aberto (data-sku).
   codigo:`<label>Código (SKU)<input value="${esc(numeroEscrito(product.sku))}" disabled></label>${state.consulta?.active?'':'<button type="button" class="secondary" id="product-rename-open">Trocar código</button>'}`,
   situacao:`<label class="product-switch">Situação<span><input type="checkbox" name="status" value="active" ${d.status==='inactive'?'':'checked'}><i></i><small data-status-label>${d.status==='inactive'?'Inativo':'Ativado'}</small></span></label>`,
+  // M-518/M-525: os interruptores do DaVinci, logo depois da Situação.
+  compras:productSwitchCell(product,'compras'),
+  vendas:productSwitchCell(product,'vendas'),
   ...productReferenceCells(product),
   ...productMeasureCells(product),
   ...productRulesCells(product),

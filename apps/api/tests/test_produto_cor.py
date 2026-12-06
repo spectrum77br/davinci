@@ -436,6 +436,13 @@ async def test_lista_traz_os_campos_do_cadastro_de_todos_de_uma_vez(
         # com texto aqui) e as medidas do Anúncio (vazias); tests/test_produto_lista_m228.py cobre
         # o resto.
         "garantia_meses": None,
+        # M-525 (06/12/2026): de onde vem a Garantia (da linha antes da carga de Vendas) e os
+        # interruptores, com os padrões sem registro de Compras/Vendas
+        # (tests/test_produto_compras_vendas_m518.py cobre o resto).
+        "garantia_origem": "linha",
+        "compras": False,
+        "compras_kit": False,
+        "vendas": True,
         "duimp_tem": False,
         "comprimento_anuncio_cm": None,
         "largura_anuncio_cm": None,

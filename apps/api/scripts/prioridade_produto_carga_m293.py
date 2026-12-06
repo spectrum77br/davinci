@@ -19,7 +19,10 @@ onde não havia), a que ela gravou (`prioridade_nova`) e quem/quando da linha. N
        DELETE FROM produto_regras r USING produto_regras_backup_m293_<AAAAMMDD> b
         WHERE b.sku_base = r.sku_base AND NOT b.existia
           AND NOT EXISTS (SELECT 1 FROM jsonb_each(to_jsonb(r) - 'sku_base' - 'sku'
-                          - 'atualizado_por' - 'atualizado_em') c WHERE c.value <> 'null'::jsonb);
+                          - 'atualizado_por' - 'atualizado_em') c WHERE c.value <> 'null'::jsonb
+                          AND (c.key, c.value) NOT IN (('compras', 'false'), ('vendas', 'true')));
+  (M-518/M-525, 06/12/2026, migration 0580: os interruptores Compras e Vendas nunca são vazios; com
+  o padrão, Compras Não e Vendas Sim, a linha conta como "sem nada".)
   (`atualizado_em` não aceita vazio: na linha que a carga criou, a cópia não tem data e fica a
   que está — o passo 2 apaga a linha. Sem o prefixo davinci.: o search_path do usuário davinci
   é "$user". Só alguns números: acrescente `AND r.sku_base IN (...)`.) ATENÇÃO: com o código

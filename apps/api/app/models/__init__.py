@@ -356,6 +356,7 @@ from app.models.produto_regras import (
     ProdutoMidia,
     ProdutoPrioridadeRegra,
     ProdutoRegra,
+    ProdutoRegraCarga,
     ProdutoRegraCondicao,
     ProdutoSemCertificado,
 )
@@ -640,6 +641,7 @@ __all__ = [
     "ProdutoPrioridadeRegra",
     "PrioridadeRegraRegistro",
     "ProdutoRegra",
+    "ProdutoRegraCarga",
     "ProdutoRegraCondicao",
     "ProdutoSemCertificado",
     "ProdutoCopia",
