@@ -146,7 +146,7 @@ const rotulos = (s, chave) => s.opcoes[chave].map((o) => o.rotulo)
 
 ;(async () => {
   const TITULOS = ['Plataforma', 'Conta', 'Faturador', 'Faturador produto', 'Etiqueta', 'Horário Etiqueta', 'Impressão', 'Responsável', 'Equipe',
-    'Servidor', 'CNPJ', 'Banco', 'E-mail', 'Fone', 'Senha', 'End. Envio', 'End. Devolução', 'Flex', 'Obs', 'Tipo', 'Tab. Preço', 'Integração', 'Bling ID',
+    'Servidor', 'CNPJ', 'Banco', 'E-mail', 'Fone', 'Senha', 'End. Envio', 'End. Devolução', 'Flex', 'Obs', 'Tipo', 'Vendas', 'Integração', 'Bling ID',
     'Upseller', 'Restrição', 'Exceções']
 
   // ─────────────── 1) a barra e o menu
@@ -181,7 +181,7 @@ const rotulos = (s, chave) => s.opcoes[chave].map((o) => o.rotulo)
     const { s, html, calls } = await mount()
     assert.deepEqual(rotulos(s, 'platform'), ['Amazon', 'ML', 'Shopee'])
     assert.deepEqual(rotulos(s, 'cnpj'), [CNPJ1, CNPJ2, '(em branco)'], 'vazio, "-" e "—" são o "(em branco)", no fim')
-    assert.deepEqual(rotulos(s, 'has_pricing'), ['Não', 'Sim'], 'Tab. Preço: Sim ou Não')
+    assert.deepEqual(rotulos(s, 'has_pricing'), ['Não', 'Sim'], 'Vendas: Sim ou Não')
     assert.deepEqual(rotulos(s, 'has_integration'), ['Não', 'Sim'], 'Integração: Sim ou Não')
     assert.deepEqual(rotulos(s, 'upseseller'), ['Não', 'Sim', '(em branco)'])
     assert.deepEqual(rotulos(s, 'commercial_team'), ['Equipe 1'])

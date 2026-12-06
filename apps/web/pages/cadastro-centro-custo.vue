@@ -87,7 +87,7 @@ await load()
 const centrosAZ = computed(() => [...centros.value].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')))
 
 // ---------------------------------------------------------------- M-153: caixinha "Tabela de Preços"
-const MSG_FIXO_TABELA = 'Celular, Eletro e Mala ficam sempre na Tabela de Preços.'
+const MSG_FIXO_TABELA = 'Celular, Eletro e Mala ficam sempre na tela Vendas.'
 // O centro cuja caixinha está gravando (as outras esperam).
 const tabelaSalvando = ref<string | null>(null)
 
@@ -98,7 +98,7 @@ function tabelaTravada(c: Centro): boolean {
 function tabelaTitulo(c: Centro): string {
   if (c.fixo) return MSG_FIXO_TABELA
   if (!isAdmin.value) return 'Só o administrador marca ou desmarca.'
-  return c.tabela_precos ? 'Tirar da Tabela de Preços' : 'Colocar na Tabela de Preços'
+  return c.tabela_precos ? 'Tirar da tela Vendas' : 'Colocar na tela Vendas'
 }
 
 // Grava ao clicar. Recusado (centro com categoria de venda, conta ou linha; nome de outra raiz),
@@ -256,7 +256,7 @@ async function confirmarExclusao() {
         <thead class="sticky top-0 z-10">
           <tr>
             <th class="px-2 py-2">Nome</th>
-            <th class="px-2 py-2">Tabela de Preços</th>
+            <th class="px-2 py-2">Vendas</th>
             <th class="px-2 py-2">Tabela de contas</th>
             <th class="px-2 py-2">Ações</th>
           </tr>
@@ -278,7 +278,7 @@ async function confirmarExclusao() {
                 class="size-4 align-middle accent-primary"
                 :checked="!!c.tabela_precos"
                 :disabled="tabelaTravada(c)"
-                :aria-label="`Tabela de Preços: ${c.nome}`"
+                :aria-label="`Vendas: ${c.nome}`"
                 data-acao="tabela-precos"
                 @change="alternarTabela(c, $event)"
               />

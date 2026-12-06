@@ -510,11 +510,11 @@ export const STATUS: Record<StatusGarantia, { rotulo: string; dica: string }> = 
   },
   sem_prazo: {
     rotulo: 'Prazo não cadastrado',
-    dica: 'o produto não tem o prazo da garantia na Tabela de Preços › Produtos (coluna Garantia, em meses) — sem ele não há data final',
+    dica: 'o produto não tem o prazo da garantia na tela Vendas › Produtos (coluna Garantia, em meses) — sem ele não há data final',
   },
   sem_garantia: {
     rotulo: 'Sem garantia',
-    dica: 'o produto foi vendido sem garantia (prazo 0 na Tabela de Preços › Produtos, como o avulso)',
+    dica: 'o produto foi vendido sem garantia (prazo 0 na tela Vendas › Produtos, como o avulso)',
   },
 }
 // O "Aguardando entrega" de pedido que o Bling já dá como entregue (o
@@ -1423,7 +1423,7 @@ export type Cartao = 'ativas' | 'vence_30d' | 'sem_prazo' | 'atendimentos'
 export const CARTOES: { chave: Cartao; rotulo: string; dica: string }[] = [
   { chave: 'ativas', rotulo: 'Ativas', dica: 'dentro do prazo da garantia hoje' },
   { chave: 'vence_30d', rotulo: 'Vence em 30 dias', dica: 'ativas cuja garantia termina nos próximos 30 dias' },
-  { chave: 'sem_prazo', rotulo: 'Sem prazo cadastrado', dica: 'o produto ainda não tem o prazo na Tabela de Preços › Produtos' },
+  { chave: 'sem_prazo', rotulo: 'Sem prazo cadastrado', dica: 'o produto ainda não tem o prazo na tela Vendas › Produtos' },
   // 06/11/2026 (Eduardo: "deixe como atendimento somente, não precisa deixar atendimento do mês"):
   // todas as garantias acionadas (o SAC confirmado), de qualquer mês.
   { chave: 'atendimentos', rotulo: 'Atendimentos', dica: 'garantias acionadas: o SAC do site confirmado, de qualquer mês' },

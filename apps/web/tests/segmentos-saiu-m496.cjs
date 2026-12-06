@@ -99,7 +99,7 @@ assert.ok(!fs.existsSync(path.join(WEB, 'components/SegmentRow.vue')), 'a linha 
     'routers/segments.py': [/f"“\{seg\.name\}” é um centro de custo \(Cadastros › Centro de custo\) e não sai\."/],
     'services/centros_custo.py': [
       /f"“\{r\}” é o nome de um segmento antigo, que não é centro de custo\. "\s*"Escolha outro nome\.",/,
-      /f"Já existe uma raiz chamada “\{r\.name\}”\. Troque o nome do centro de custo antes de "\s*"marcar a Tabela de Preços\.",/,
+      /f"Já existe uma raiz chamada “\{r\.name\}”\. Troque o nome do centro de custo antes de "\s*"marcar a (?:Tabela de Preços|(?:tela|caixinha) Vendas)\.",/,
     ],
     'services/categorias_venda.py': [
       /f"“\{seg\.name\}” \(\{raiz\.name\}\) tem subsegmentos; tire-os antes\.",/,

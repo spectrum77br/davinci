@@ -51,7 +51,7 @@ assert.ok(!tpl.includes('<h1'), 'título pelo PageHeader, não escrito na págin
 
 // Mesma raiz e mesmo cabeçalho da Tabela de Preços.
 const precos = semComentario(sfc('pages/pricing/[tab].vue').template.content)
-assert.match(precos, /^\s*<div class="space-y-4">\s*<PageHeader title="Tabela de Preços" \/>/, 'molde: a Tabela de Preços')
+assert.match(precos, /^\s*<div class="space-y-4">\s*<PageHeader title="Vendas" \/>/, 'molde: a tela Vendas')
 assert.match(tpl, /^\s*<div class="space-y-4">\s*<PageHeader title="Marketing" \/>\s*<div v-if="canCriativos \|\| canLives" class="flex max-w-full">\s*<div class="abas-padrao">/,
   'raiz space-y-4, título sem description e as abas logo embaixo, sem margem própria')
 

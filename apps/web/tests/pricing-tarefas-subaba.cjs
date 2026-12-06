@@ -90,7 +90,7 @@ function abas(user, tabDaRota) {
 {
   const { TABS } = abas({ role: 'admin' }, 'tabela')
   assert.deepEqual(TABS, [
-    { key: 'tabela', label: 'Tabela de Preços' },
+    { key: 'tabela', label: 'Vendas' },
     { key: 'contas', label: 'Contas' },
     { key: 'produtos', label: 'Produtos' },
     { key: 'conferencia', label: 'Conferência' },
@@ -239,7 +239,7 @@ assert.match(fs.readFileSync(path.resolve(__dirname, '../composables/useCan.ts')
   }
   const acesas = (botoes) => botoes.filter((b) => /aba-ativa/.test(b.attrs)).map((b) => b.texto)
   const NOME_DEPT = { celular: 'Celular', eletro: 'Eletro', mala: 'Mala' }
-  const NOME = { tabela: 'Tabela de Preços', contas: 'Contas', produtos: 'Produtos', conferencia: 'Conferência' }
+  const NOME = { tabela: 'Vendas', contas: 'Contas', produtos: 'Produtos', conferencia: 'Conferência' }
 
   ;(async () => {
     // [quem, vê Tarefas, vê a Conferência] — todos com o Faturamento (o botão dele é da permissão dele).
@@ -249,14 +249,14 @@ assert.match(fs.readFileSync(path.resolve(__dirname, '../composables/useCan.ts')
       for (const [user, comTarefas, comConferencia] of QUEM) {
         // 1ª fileira: Celular | Eletro | Mala | Faturamento | Tarefas | Resumo (Tarefas pela permissão).
         const cima = ['Celular', 'Eletro', 'Mala', 'Faturamento', ...(comTarefas ? ['Tarefas'] : []), 'Resumo']
-        // 2ª fileira: Tabela de Preços | Contas | Produtos | Conferência (a Conferência pela permissão dela).
-        const sub = ['Tabela de Preços', 'Contas', 'Produtos', ...(comConferencia ? ['Conferência'] : [])]
+        // 2ª fileira: Vendas | Contas | Produtos | Conferência (a Conferência pela permissão dela).
+        const sub = ['Vendas', 'Contas', 'Produtos', ...(comConferencia ? ['Conferência'] : [])]
         for (const aba of ['tabela', 'contas', 'produtos', 'conferencia']) {
           const { html, botoes } = await desenhar(user, aba, dept)
           assert.deepEqual(textos(botoes), [...cima, ...sub], `${dept}/${aba}: as duas fileiras, só os nomes`)
           semSimbolo(html, botoes, `${dept}/${aba}`)
           // A aba aberta continua acesa (a Conferência sem a permissão cai na Tabela).
-          const aberta = !comConferencia && aba === 'conferencia' ? 'Tabela de Preços' : NOME[aba]
+          const aberta = !comConferencia && aba === 'conferencia' ? 'Vendas' : NOME[aba]
           assert.deepEqual(acesas(botoes), [NOME_DEPT[dept], aberta], `${dept}/${aba}: abas acesas`)
         }
         // Faturamento, Tarefas e Resumo: só a 1ª fileira, o botão aceso e nenhum departamento.
@@ -265,7 +265,7 @@ assert.match(fs.readFileSync(path.resolve(__dirname, '../composables/useCan.ts')
           if (aba === 'tarefas' && !comTarefas) {
             // /pricing/tarefas sem a permissão: a Tabela de Preços do departamento.
             assert.deepEqual(textos(botoes), [...cima, ...sub])
-            assert.deepEqual(acesas(botoes), [NOME_DEPT[dept], 'Tabela de Preços'])
+            assert.deepEqual(acesas(botoes), [NOME_DEPT[dept], 'Vendas'])
             continue
           }
           assert.deepEqual(textos(botoes), cima, `${aba}: sem as sub-abas`)

@@ -46,7 +46,7 @@ const AJUDA_LISTA = {
         { termo: 'Layout', texto: 'escolhe as colunas (fica lembrado neste navegador) e, em "Filtrar", filtra por coluna. Certificado, Composição, Dimensões, DUIMP, Formato, Garantia e Prioridade começam desmarcadas. Tabela de estoque deixa o quadro da direita sempre na tela; desligada, ele aparece ao clicar no estoque e some no segundo clique. Em Estoque, cada tag de envio mostra o saldo; o Filtrar vale para o Total (Geral) ou para uma tag. Arraste a linha da coluna para mudar a ordem; Ordem original volta como era.' },
         { termo: 'Excel', texto: 'baixa a lista em Excel, uma linha por número, como na tela. Leva só os ativos, ou o que estiver marcado em Situação; o que baixar é escolhido no próprio menu (não segue a busca nem os filtros da tela, só o do Estoque). No produto composto, o Custo é a soma das peças.' },
         { termo: 'Atualizar', texto: 'lê de novo os produtos, o estoque e as colunas que vêm do DaVinci.' },
-        { termo: 'Configuração', texto: 'altera de uma vez, nos produtos marcados, Categoria, Preço ou Tag. O Preço daqui é um preço interno do cadastro: não muda os anúncios nem a Tabela de Preços. Trocar a Tag muda o código do produto.' },
+        { termo: 'Configuração', texto: 'altera de uma vez, nos produtos marcados, Categoria, Preço ou Tag. O Preço daqui é um preço interno do cadastro: não muda os anúncios nem a tela Vendas. Trocar a Tag muda o código do produto.' },
         { termo: 'Incluir', texto: 'copia um produto ou kit com outra tag de envio. Só administrador.' },
         { termo: 'Selecionar todos', texto: 'marca os produtos da página (até 100); a seleção continua ao trocar de página.' },
         { termo: 'Lixeira', texto: 'manda os marcados para Excluídos, com confirmação. Produto com estoque ou que faz parte de kit ativo ou inativo nunca é excluído.' },
@@ -105,14 +105,14 @@ const AJUDA_CADASTRO = {
         // M-251 (02/12/2026): o campo novo, logo depois do Produto modelo (a ordem da tela).
         { termo: 'Produto modelo fabricante', texto: 'o administrador digita; grava ao sair do campo e vale em todas as tags. Na mala, em branco, mostra em cinza o modelo da Importação (só sugestão).' },
         { termo: 'Cor', texto: 'grava na hora, ao escolher no menu.' },
-        { termo: 'EAN', texto: 'o administrador digita; grava ao sair do campo. Em branco, vale o da linha da Tabela de Preços.' },
+        { termo: 'EAN', texto: 'o administrador digita; grava ao sair do campo. Em branco, vale o da linha da tela Vendas.' },
         { termo: 'Certificado', texto: 'escolha no menu uma das certificações de Compras › Certificações.' },
         { termo: 'Modelo do certificado', texto: 'vem do certificado; sem certificado fica vazio.' },
         { termo: 'Número e Validade', texto: 'só leitura; vêm do certificado.' },
-        { termo: 'Garantia (meses)', texto: 'só leitura; é a da linha da Tabela de Preços (vale para todas as cores da linha; 0 = sem garantia). Muda em Tabela de Preços › Produtos.' },
+        { termo: 'Garantia (meses)', texto: 'só leitura; é a da linha da tela Vendas (vale para todas as cores da linha; 0 = sem garantia). Muda em Vendas › Produtos.' },
         { termo: 'Dimensões', texto: '"Real" é a medida do produto; "Anúncio" é a medida para usar nos anúncios: fica guardada aqui e grava ao sair do campo.' },
         { termo: 'Centro de custo e Categoria', texto: 'gravam na hora, ao escolher no menu.' },
-        { termo: 'Categoria de venda', texto: 'é a da linha da Tabela de Preços: pede confirmação, porque muda o preço da linha inteira. Fica travada em produto sem linha ou quando o Centro de custo é de outro departamento.' },
+        { termo: 'Categoria de venda', texto: 'é a da linha da tela Vendas: pede confirmação, porque muda o preço da linha inteira. Fica travada em produto sem linha ou quando o Centro de custo é de outro departamento.' },
         // M-366 (03/12/2026): a aba Envio, com uma linha por tag, no lugar do item Tag de envio; M-369: o resumo com o mouse.
         { termo: 'Envio', texto: 'o estoque de cada tag; Total soma todas. O que se salva vale para todas as tags. Passe o mouse na tag para ver o resumo e lançar Entrada, Saída ou Transferir. No produto sem tag no código (ex.: z0218), a Tag de envio, em cima da tabela, diz em qual tag o estoque dele conta; só o administrador muda, e o código continua igual.' },
         // M-294 (02/12/2026): a Prioridade, logo depois (a ordem da tela).
@@ -129,7 +129,7 @@ const AJUDA_CADASTRO = {
     {
       titulo: 'Arquivos',
       itens: [
-        { termo: 'Fotos e Embalagem', texto: 'ficam na pasta da linha da Tabela de Preços. Os produtos da mesma linha usam a mesma pasta, e duas linhas também podem dividir uma pasta: o que for enviado aparece em todos.' },
+        { termo: 'Fotos e Embalagem', texto: 'ficam na pasta da linha da tela Vendas. Os produtos da mesma linha usam a mesma pasta, e duas linhas também podem dividir uma pasta: o que for enviado aparece em todos.' },
         { termo: 'Fotos medidas e Fotos salvado', texto: 'são do produto: valem para o mesmo código em qualquer tag.' },
         { termo: '+ Adicionar', texto: 'abre a janela para enviar os arquivos.' },
       ],

@@ -576,9 +576,9 @@ function aoSalvar(g: GarantiaDetalhe) {
   formAberto.value = false
   corrigindo.value = null
   toasts.success(era ? `Garantia #${g.id} corrigida` : `Garantia #${g.id} cadastrada`, vendidoSemGarantia(g)
-    ? 'O produto foi vendido sem garantia (prazo 0 na Tabela de Preços › Produtos).'
+    ? 'O produto foi vendido sem garantia (prazo 0 na tela Vendas › Produtos).'
     : g.data_inicio
-    ? (g.fim_garantia ? `Garantia até ${dataBR(g.fim_garantia)}.` : 'O produto não tem prazo da garantia na Tabela de Preços › Produtos: a garantia fica sem data final até ele ser cadastrado.')
+    ? (g.fim_garantia ? `Garantia até ${dataBR(g.fim_garantia)}.` : 'O produto não tem prazo da garantia na tela Vendas › Produtos: a garantia fica sem data final até ele ser cadastrado.')
     : g.entregue_sem_data
       ? 'O pedido já consta como entregue no Bling, mas o DaVinci não tem a data de entrega: a garantia fica sem prazo.'
       : 'Aguardando a data de entrega do pedido.')
@@ -853,9 +853,9 @@ function aoVincularSac() {
       <h2 class="font-semibold">Como a garantia é calculada</h2>
       <ul class="list-disc space-y-1 pl-5 text-muted-foreground">
         <li>O painel tem <strong class="text-foreground">3 partes</strong>, por departamento (Celular, Eletro, Mala — as pílulas em cima): <strong class="text-foreground">Resumo</strong> (só para administradores) — a visão por produto; <strong class="text-foreground">Garantia</strong> — todas as garantias (as vendas com nota de todas as plataformas), com a busca, os filtros e os cartões; <strong class="text-foreground">Atendimento</strong> — só o que está em atendimento agora.</li>
-        <li>A <strong class="text-foreground">data inicial</strong> é a data de entrega do pedido (não se edita). O fim da garantia = entrega + o <strong class="text-foreground">prazo do produto na Tabela de Preços › Produtos</strong> (coluna Garantia, em meses). Se o dia não existe no mês final, vale o último dia (30/11 + 3 meses = 28/02).</li>
+        <li>A <strong class="text-foreground">data inicial</strong> é a data de entrega do pedido (não se edita). O fim da garantia = entrega + o <strong class="text-foreground">prazo do produto na tela Vendas › Produtos</strong> (coluna Garantia, em meses). Se o dia não existe no mês final, vale o último dia (30/11 + 3 meses = 28/02).</li>
         <li>{{ regras.ultimo_dia_coberto ? 'A garantia vale até a data final, inclusive.' : 'A garantia termina no dia anterior à data final.' }}</li>
-        <li>Produto sem prazo na Tabela de Preços: a garantia fica sem data final, com o aviso "prazo não cadastrado". Prazo <strong class="text-foreground">0</strong> = o produto foi vendido <strong class="text-foreground">sem garantia</strong> (como o avulso): a venda fica "Sem garantia", sem data final. Se o prazo do produto aumentar, vale para todas as vendas dele; se diminuir, só para as vendas a partir da mudança (as já vendidas não encurtam); se for corrigido no mesmo dia, o valor anterior não conta (como se não tivesse existido). A mudança fica no log.</li>
+        <li>Produto sem prazo na tela Vendas: a garantia fica sem data final, com o aviso "prazo não cadastrado". Prazo <strong class="text-foreground">0</strong> = o produto foi vendido <strong class="text-foreground">sem garantia</strong> (como o avulso): a venda fica "Sem garantia", sem data final. Se o prazo do produto aumentar, vale para todas as vendas dele; se diminuir, só para as vendas a partir da mudança (as já vendidas não encurtam); se for corrigido no mesmo dia, o valor anterior não conta (como se não tivesse existido). A mudança fica no log.</li>
         <li>{{ regras.cadastro_antes_da_entrega ? 'Pode cadastrar antes da entrega: fica Aguardando entrega e o prazo entra sozinho quando a data aparecer.' : 'Só dá para cadastrar depois da entrega.' }}</li>
         <li>{{ regras.garantia_por === 'nf' ? 'Uma garantia por NF (o mesmo CPF não se repete na mesma NF); os itens da NF aparecem no detalhe.' : 'Uma garantia por produto.' }}</li>
         <li v-if="regras.vinculo_automatico">A garantia <strong class="text-foreground">cai sozinha</strong>: todo pedido com produto Uranyx que tem a nota fiscal de PRODUTO no DaVinci vira garantia (com o selo “criada sozinha pela NF”), com o nome e o CPF da nota. A nota de embalagem nunca vira garantia. Se faltar algo (CPF que é CNPJ, nota repetida), o pedido fica para o cadastro manual. As conversas do pedido (Shopee, TikTok, Mercado Livre, Amazon) entram sozinhas no histórico, com fotos e vídeos.</li>
@@ -863,7 +863,7 @@ function aoVincularSac() {
         <li>{{ regras.recalcular_quando_entrega_mudar ? 'Se a data de entrega for corrigida, a garantia é recalculada sozinha (fica no log).' : 'A data de entrega corrigida depois não muda a garantia.' }}</li>
         <li>Status: Ativa · Expirada · Aguardando entrega · Prazo não cadastrado · Sem garantia (prazo 0) — ou "Entregue — sem data no DaVinci", quando o Bling já dá o pedido como entregue mas nenhuma fonte tem a data (a Logística guarda a data só desde 15/07/2026). Na lista fica o Status do pedido no Bling; o da garantia fica no filtro, nos cartões e nos Detalhes. O CPF e a NF ficam nos Detalhes e na busca.</li>
         <li><strong class="text-foreground">SAC do site</strong>: o atendimento abre só pelo formulário uranyx.com.br/sac (o e-mail com o protocolo, US-26-NNNN, que chega no sac@). O DaVinci liga o SAC à venda pelo nº do pedido na plataforma, depois pela nota fiscal, depois pelo CPF + produto; sem achar, ele fica em "SAC sem pedido" para ligar à mão. Na coluna Atendimento aparecem o protocolo, a data e o botão <strong class="text-foreground">Confirmar</strong> — confirmado, a venda fica "Garantia acionada" (o log guarda quem confirmou). Confirmar não manda e-mail. Os outros e-mails do sac@ continuam na fila de E-mail do Atendimento.</li>
-        <li><strong class="text-foreground">Resumo</strong>: só os produtos da Tabela de Preços › Produtos. A % é gasto ÷ saldo × 100 — saldo = base − comissão − frete − custo do produto, a conta da planilha de rentabilidade (o que sobrou), das vendas do produto; gasto = tela Reembolso (conserto + perdidos + reembolso ao cliente) de quem pediu garantia. Com o período pela data da venda, tudo é só das vendas daqueles dias. O que cada coluna conta aparece com o mouse no título dela. Clique no número para ver só aqueles pedidos; clique na linha para ver todas as garantias do produto; clique no título da coluna para ordenar.</li>
+        <li><strong class="text-foreground">Resumo</strong>: só os produtos da tela Vendas › Produtos. A % é gasto ÷ saldo × 100 — saldo = base − comissão − frete − custo do produto, a conta da planilha de rentabilidade (o que sobrou), das vendas do produto; gasto = tela Reembolso (conserto + perdidos + reembolso ao cliente) de quem pediu garantia. Com o período pela data da venda, tudo é só das vendas daqueles dias. O que cada coluna conta aparece com o mouse no título dela. Clique no número para ver só aqueles pedidos; clique na linha para ver todas as garantias do produto; clique no título da coluna para ordenar.</li>
         <li><strong class="text-foreground">Atendimento</strong> = só os casos com Garantia acionada (o SAC confirmado), o mais antigo em cima, com o tempo em aberto desde o formulário. A resposta ao cliente é só por e-mail, pelo sac@ com a assinatura de Cadastros › E-mails; o chat da plataforma aparece só para leitura. O caso sai quando alguém clica em "Encerrar atendimento" ou quando termina sozinho (técnico, devolução, decisão da plataforma).</li>
       </ul>
     </section>
@@ -926,7 +926,7 @@ function aoVincularSac() {
           </template> ·
           <button type="button" class="underline-offset-2 hover:underline" @click="filtros.status = 'expirada'; filtros.com_atendimento_no_mes = false">{{ indicadores.expiradas }} expiradas</button>
           <template v-if="indicadores.sem_garantia"> ·
-            <button type="button" class="underline-offset-2 hover:underline" title="produto vendido sem garantia (prazo 0 na Tabela de Preços › Produtos)" data-sem-garantia @click="filtros.status = 'sem_garantia'; filtros.com_atendimento_no_mes = false">{{ numeroBR(indicadores.sem_garantia) }} sem garantia</button>
+            <button type="button" class="underline-offset-2 hover:underline" title="produto vendido sem garantia (prazo 0 na tela Vendas › Produtos)" data-sem-garantia @click="filtros.status = 'sem_garantia'; filtros.com_atendimento_no_mes = false">{{ numeroBR(indicadores.sem_garantia) }} sem garantia</button>
           </template>
         </p>
       </template>
@@ -1063,9 +1063,9 @@ function aoVincularSac() {
                 <th class="h-6 whitespace-nowrap px-1.5 py-0" title="o número do pedido">Pedido</th>
                 <th class="h-6 whitespace-nowrap px-1.5 py-0">Plataforma</th>
                 <th class="h-6 whitespace-nowrap px-1.5 py-0" title="a conta que vendeu">Conta</th>
-                <th class="h-6 w-[21%] whitespace-nowrap px-1.5 py-0" title="o nome do produto na Tabela de Preços › Produtos, pelo SKU">Produto</th>
+                <th class="h-6 w-[21%] whitespace-nowrap px-1.5 py-0" title="o nome do produto na tela Vendas › Produtos, pelo SKU">Produto</th>
                 <th class="h-6 whitespace-nowrap px-1.5 py-0" title="a data de entrega (o início da garantia)">Entrega</th>
-                <th class="h-6 whitespace-nowrap px-1.5 py-0" title="o prazo da garantia do produto (Tabela de Preços › Produtos)">Garantia</th>
+                <th class="h-6 whitespace-nowrap px-1.5 py-0" title="o prazo da garantia do produto (Vendas › Produtos)">Garantia</th>
                 <th class="h-6 whitespace-nowrap px-1.5 py-0" title="os dias que faltam da garantia, contados da entrega pelo prazo do produto (a data final fica no balão)">Prazo de garantia</th>
                 <th class="h-6 whitespace-nowrap px-1.5 py-0" title="a situação do pedido">Status do pedido</th>
                 <th class="h-6 whitespace-nowrap px-1.5 py-0" title="o SAC do site: protocolo e Confirmar; confirmado, Garantia acionada">Atendimento</th>
@@ -1090,15 +1090,15 @@ function aoVincularSac() {
                 <td class="px-1.5 py-1" data-loja>{{ g.conta || '—' }}</td>
                 <td class="px-1.5 py-1" data-produto>
                   {{ g.produto_nome || '—' }}
-                  <span v-if="g.produto_nome && g.produto_na_tabela === false" class="ml-1 inline-flex items-center gap-0.5 rounded-full border border-amber-300 bg-amber-50 px-1.5 py-px text-[10px] text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-300" title="o SKU não está na Tabela de Preços › Produtos: o nome é o da nota fiscal" data-produto-fora>fora da Tabela</span>
+                  <span v-if="g.produto_nome && g.produto_na_tabela === false" class="ml-1 inline-flex items-center gap-0.5 rounded-full border border-amber-300 bg-amber-50 px-1.5 py-px text-[10px] text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-300" title="o SKU não está na tela Vendas › Produtos: o nome é o da nota fiscal" data-produto-fora>fora da tela Vendas</span>
                 </td>
                 <td class="px-1.5 py-1 tabular-nums" data-entrega>{{ g.data_inicio ? dataCurta(g.data_inicio) : g.entregue_sem_data ? 'sem data' : '—' }}</td>
                 <!-- 06/11/2026 (Eduardo: "aqui vai garantia e prazo de garantia, baseado nela"):
                      Garantia = o prazo do produto; Prazo de garantia = os dias que faltam por ele. -->
                 <td class="px-1.5 py-1 tabular-nums" data-garantia>
-                  <span v-if="vendidoSemGarantia(g)" title="o produto foi vendido sem garantia (prazo 0 na Tabela de Preços › Produtos)" data-sem-garantia>sem garantia</span>
+                  <span v-if="vendidoSemGarantia(g)" title="o produto foi vendido sem garantia (prazo 0 na tela Vendas › Produtos)" data-sem-garantia>sem garantia</span>
                   <template v-else-if="g.garantia_meses">{{ textoMeses(g.garantia_meses) }}</template>
-                  <span v-else title="prazo não cadastrado na Tabela de Preços › Produtos" data-sem-prazo>— <AlertCircle class="inline size-3.5" aria-label="prazo não cadastrado" /></span>
+                  <span v-else title="prazo não cadastrado na tela Vendas › Produtos" data-sem-prazo>— <AlertCircle class="inline size-3.5" aria-label="prazo não cadastrado" /></span>
                 </td>
                 <td class="px-1.5 py-1 tabular-nums" data-prazo-garantia>
                   <span v-if="g.garantia_meses" :class="diasDaGarantia(g, hoje).tom === 'vencida' ? TOM_DIAS.vencida : ''" :title="diasDaGarantia(g, hoje).titulo" data-garantia-dias>{{ diasDaGarantia(g, hoje).texto }}</span>
@@ -1138,7 +1138,7 @@ function aoVincularSac() {
                 <span class="shrink-0 text-xs text-muted-foreground" data-status-pedido>{{ g.status_pedido || '—' }}</span>
               </div>
               <div class="text-xs" data-produto>
-                {{ g.produto_nome || '—' }}<span v-if="g.produto_nome && g.produto_na_tabela === false" class="ml-1 text-[10px] text-amber-700 dark:text-amber-300" data-produto-fora>(fora da Tabela)</span>
+                {{ g.produto_nome || '—' }}<span v-if="g.produto_nome && g.produto_na_tabela === false" class="ml-1 text-[10px] text-amber-700 dark:text-amber-300" data-produto-fora>(fora da tela Vendas)</span>
               </div>
               <div class="grid grid-cols-3 gap-1 text-xs">
                 <div><div class="text-muted-foreground">Entrega</div><div class="tabular-nums">{{ dataCurta(g.data_inicio) }}</div></div>

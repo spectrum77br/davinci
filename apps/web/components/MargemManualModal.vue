@@ -51,7 +51,7 @@ const emit = defineEmits<{ (e: 'close'): void }>()
           <h3 class="font-semibold">De onde vem a margem mínima</h3>
           <ul class="list-disc pl-5 space-y-1 text-muted-foreground">
             <!-- M-497 e M-506 (05/12/2026): a mínima vem da conta da Tabela de Preços; sem ela, o pedido não é liberado e diz o porquê. A mínima antiga (produto, Queima de estoque, 9%) não decide mais. -->
-            <li>Da <span class="font-medium text-foreground">Margem mínima da conta</span> em Tabela de Preços › Contas, pela categoria de venda do produto (25,00 = 25%; 0,00 = 0%).</li>
+            <li>Da <span class="font-medium text-foreground">Margem mínima da conta</span> em Vendas › Contas, pela categoria de venda do produto (25,00 = 25%; 0,00 = 0%).</li>
             <li>Categoria de venda com <span class="font-medium text-foreground">"Obedece a margem mínima"</span> desmarcada → mínima 0%: aprova até 0%.</li>
             <li>Produto <span class="font-medium text-foreground">sem categoria de venda</span>, loja <span class="font-medium text-foreground">sem conta ligada</span> para a categoria ou conta <span class="font-medium text-foreground">sem Margem mínima</span> → o pedido não é liberado com margem nenhuma: fica Pendente, a coluna Margem Mín. fica em branco e o motivo aparece ao parar o mouse nela, no recado das Observações e no Threema.</li>
             <li><span class="font-medium text-foreground">Condição de venda</span> do produto (tela Estoque, período pela data do pedido) ativa e margem dentro do piso dela → margem baixa não trava o pedido (aparece o selo na coluna Margem Mín.). Produto sem condição no dia do pedido não tem exceção.</li>

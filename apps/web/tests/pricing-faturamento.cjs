@@ -122,6 +122,6 @@ assert.match(indice, /navigateTo\('\/pricing\/tabela'/)
 // Menu: Faturamento saiu; a Tabela de preços fica marcada no Faturamento.
 const menu = fs.readFileSync(path.resolve(__dirname, '../components/AppSidebar.vue'), 'utf8')
 assert.doesNotMatch(menu, /to: '\/faturamento'/)
-assert.match(menu, /to: '\/pricing\/tabela', label: 'Tabela de preços'[^\n]*match: \['\/pricing', '\/faturamento'\]/)
+assert.match(menu, /to: '\/pricing\/tabela', label: 'Vendas'[^\n]*match: \['\/pricing', '\/faturamento'\]/)
 
 console.log('pricing-faturamento: ok')

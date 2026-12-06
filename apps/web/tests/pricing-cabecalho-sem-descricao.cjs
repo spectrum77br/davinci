@@ -16,8 +16,8 @@ const tpl = descriptor.template.content
 
 // Um só cabeçalho na página, com o título e sem descrição.
 const headers = tpl.match(/<PageHeader\b[^>]*>/g) || []
-assert.equal(headers.length, 1, 'um PageHeader só na Tabela de Preços')
-assert.match(headers[0], /\btitle="Tabela de Preços"/, 'o título continua')
+assert.equal(headers.length, 1, 'um PageHeader só na tela Vendas')
+assert.match(headers[0], /\btitle="Vendas"/, 'o título: Vendas (M-527)')
 assert.doesNotMatch(headers[0], /description/, 'sem a linha de descrição')
 assert.doesNotMatch(tpl, /Gerencie custos, margens e preços de venda por conta/)
 

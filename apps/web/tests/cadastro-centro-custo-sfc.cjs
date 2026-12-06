@@ -85,8 +85,8 @@ const script = descriptor.scriptSetup.content
   assert.doesNotMatch(tpl, /Novo tipo/, 'sem + Novo tipo')
   assert.match(acoes, /<button v-if="isAdmin" class="btn btn-sm btn-primary h-7 py-0" data-acao="novo-cadastro"/, 'Novo cadastro azul e só admin')
   const ths = [...tpl.matchAll(/<th\b[^>]*>([^<]*)<\/th>/g)]
-  // M-136: "Tabela de contas" antes de Ações, sem a coluna Tipo. M-153: "Tabela de Preços" entre Nome e ela.
-  assert.deepEqual(ths.map((m) => m[1]), ['Nome', 'Tabela de Preços', 'Tabela de contas', 'Ações'], 'sem a coluna Tipo')
+  // M-136: "Tabela de contas" antes de Ações, sem a coluna Tipo. M-153: "Tabela de Preços" entre Nome e ela; M-527 (06/12/2026): o nome virou "Vendas" (a chave tabela_precos fica).
+  assert.deepEqual(ths.map((m) => m[1]), ['Nome', 'Vendas', 'Tabela de contas', 'Ações'], 'sem a coluna Tipo')
   // M-241 (02/12/2026): cabeçalho da .tabela-padrao (11px/700 na cor do tema, no centro e o Nome à
   // esquerda): no <th> só o recuo.
   for (const m of ths) assert.match(m[0], /<th class="px-2 py-2">/, 'cabeçalho só com o recuo')
@@ -110,6 +110,7 @@ const script = descriptor.scriptSetup.content
   assert.match(caixa[1], /type="checkbox"\s+class="size-4 align-middle accent-primary"/, 'caixinha na cor do tema')
   assert.match(caixa[1], /:checked="!!c\.tabela_precos"/)
   assert.match(caixa[1], /:disabled="tabelaTravada\(c\)"/)
+  assert.match(caixa[1], /:aria-label="`Vendas: \$\{c\.nome\}`"/, 'M-527: a caixinha se chama Vendas')
   assert.match(caixa[1], /@change="alternarTabela\(c, \$event\)"/)
   // A célula da Tabela de contas: só o texto que veio do servidor, "—" quando vazio; sem campo,
   // menu, link nem clique.
@@ -121,7 +122,7 @@ const script = descriptor.scriptSetup.content
   // + Novo cadastro e lápis continuam só com o nome.
   const janela = tpl.slice(tpl.indexOf('data-janela="cadastro"'), tpl.indexOf('data-janela="excluir"'))
   assert.equal((janela.match(/<input/g) || []).length, 1, 'só o campo Nome')
-  assert.doesNotMatch(janela, /<select|tabela_contas|Tabela de contas|tabela_precos|Tabela de Preços/, 'centro novo nasce desmarcado (marca-se depois)')
+  assert.doesNotMatch(janela, /<select|tabela_contas|Tabela de contas|tabela_precos|Tabela de Preços|Vendas/, 'centro novo nasce desmarcado (marca-se depois)')
   assert.match(linha, /<div v-if="isAdmin"[\s\S]*<Pencil[\s\S]*<Trash2/, 'lápis e lixeira, só admin')
   for (const m of tpl.matchAll(/colspan="(\d+)"/g)) assert.equal(m[1], '4')
   // O mesmo lápis e a mesma lixeira de Cadastros › Produtos.
@@ -285,7 +286,7 @@ async function pagina({ role = 'admin', respostas = {} } = {}) {
     const brinq = p.centros.value.find((c) => c.id === 'cc-brinq')
     const mala = p.centros.value.find((c) => c.id === 'cc-mala')
     assert.equal(p.tabelaTravada(mala), true, 'fixo travado')
-    assert.equal(p.tabelaTitulo(mala), 'Celular, Eletro e Mala ficam sempre na Tabela de Preços.')
+    assert.equal(p.tabelaTitulo(mala), 'Celular, Eletro e Mala ficam sempre na tela Vendas.')
     assert.equal(p.tabelaTravada(brinq), false)
     const ev = { target: { checked: true } }
     await p.alternarTabela(brinq, ev)

@@ -110,7 +110,7 @@ function ajudaFaturamento(admin: boolean) {
       {
         titulo: 'Para que serve',
         itens: [
-          'Mostra quanto cada conta vendeu no período: pedidos, faturamento e ticket médio, junto com as pendências da Tabela de Preços e o investimento (afiliados + Ads, do Marketing).',
+          'Mostra quanto cada conta vendeu no período: pedidos, faturamento e ticket médio, junto com as pendências da tela Vendas e o investimento (afiliados + Ads, do Marketing).',
         ],
       },
       {
@@ -120,7 +120,7 @@ function ajudaFaturamento(admin: boolean) {
           { termo: 'Pedidos', texto: 'pedidos Em aberto, Em andamento e Entregues. Cancelados e devolvidos não entram. Cada pedido conta uma vez.' },
           { termo: 'Faturamento', texto: 'soma do total dos pedidos, como está no Bling. É o valor bruto: não desconta comissão nem reembolso.' },
           { termo: 'Ticket médio', texto: 'faturamento ÷ pedidos.' },
-          { termo: 'Pendências', cartao: true, texto: 'quantos cartões vermelhos a conta tem na Tabela de Preços (Celular, Eletro e Mala).' },
+          { termo: 'Pendências', cartao: true, texto: 'quantos cartões vermelhos a conta tem na tela Vendas (Celular, Eletro e Mala).' },
           { termo: 'Investimento', texto: 'afiliados + Ads, do Marketing, na conta no período. Shopee: as semanas fechadas da Conferência (a semana que cruza o período entra pelos dias; a semana atual entra quando fechar). Mercado Livre: o Ads de cada dia. Passe o mouse para ver as duas partes. "—" quer dizer sem dado.' },
           { termo: '% Investimento', texto: 'investimento ÷ faturamento da conta. Na linha Total, a soma dos investimentos ÷ o faturamento total.' },
           ...(admin
@@ -606,11 +606,11 @@ const tituloInvestimentoTotal = computed(() => {
   return linhas.join('\n')
 })
 function tituloPendencias(p: number | null): string {
-  if (pendenciasEstado.value === 'sem_acesso') return 'Sem acesso à Tabela de Preços.'
+  if (pendenciasEstado.value === 'sem_acesso') return 'Sem acesso à tela Vendas.'
   if (pendenciasEstado.value === 'erro') return 'As pendências não carregaram — clique em Atualizar.'
   if (pendenciasEstado.value === 'carregando') return 'carregando…'
-  if (p == null) return 'A conta não está na Tabela de Preços.'
-  return `${p} cartão(ões) vermelho(s) na Tabela de Preços (Celular, Eletro e Mala).`
+  if (p == null) return 'A conta não está na tela Vendas.'
+  return `${p} cartão(ões) vermelho(s) na tela Vendas (Celular, Eletro e Mala).`
 }
 function textoPendencias(p: number | null): string {
   if (pendenciasEstado.value === 'carregando') return '…'
@@ -854,7 +854,7 @@ const colunas = computed(() => (isAdmin.value ? 11 : 10))
             <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-20">Pedidos</th>
             <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] min-w-[120px]">Faturamento</th>
             <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] min-w-[100px]">Ticket médio</th>
-            <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-24" title="Cartões vermelhos da conta na Tabela de Preços (Celular, Eletro e Mala).">Pendências</th>
+            <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-24" title="Cartões vermelhos da conta na tela Vendas (Celular, Eletro e Mala).">Pendências</th>
             <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] min-w-[110px]" title="Afiliados + Ads, do Marketing, no período. Passe o mouse na conta para ver as duas partes. — = sem dado.">Investimento</th>
             <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px]">% Investimento</th>
             <th v-if="isAdmin" class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] min-w-[110px]" data-coluna-so-admin="margem" title="Margem real da Conciliação: (sobrou de todos os pedidos − Ads) ÷ custo. Passe o mouse na conta para ver a conta. — = fora da Conciliação.">Margem</th>

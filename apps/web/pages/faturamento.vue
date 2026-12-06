@@ -14,5 +14,5 @@ definePageMeta({
 </script>
 
 <template>
-  <div class="p-4 text-sm text-muted-foreground">abrindo o Faturamento dentro da Tabela de Preços…</div>
+  <div class="p-4 text-sm text-muted-foreground">abrindo o Faturamento dentro da tela Vendas…</div>
 </template>

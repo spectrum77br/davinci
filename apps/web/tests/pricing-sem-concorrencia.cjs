@@ -41,7 +41,7 @@ const { TABS, META } = new Function('navigateTo', 'useAuthStore', `${compiled.ou
 // As abas dos departamentos (04/12/2026: Tarefas e Resumo subiram para a linha de cima e
 // entrou a Conferência; a Concorrência continua fora — tests/pricing-tarefas-subaba.cjs
 // confere as fileiras).
-assert.deepEqual(TABS.map((t) => t.label), ['Tabela de Preços', 'Contas', 'Produtos', 'Conferência'])
+assert.deepEqual(TABS.map((t) => t.label), ['Vendas', 'Contas', 'Produtos', 'Conferência'])
 assert.deepEqual(TABS.map((t) => t.key), ['tabela', 'contas', 'produtos', 'conferencia'])
 
 // A permissão da página: Tabela de Preços (ou, desde o item 6, Faturamento).

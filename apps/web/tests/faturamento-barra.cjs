@@ -596,7 +596,7 @@ async function principal() {
   assert.equal(soFat.chamadas.filter((u) => u.startsWith('/api/pricing/')).length, 0)
   html = await soFat.html()
   assert.deepEqual(linhas(html).map((l) => l[7]), ['—', '—', '—', '—'])
-  assert.match(html, /title="Sem acesso à Tabela de Preços\."/)
+  assert.match(html, /title="Sem acesso à tela Vendas\."/)
   // Sem nada no período.
   soFat.state.data = { ...semMargem(RESPOSTA), itens: [], total_pedidos: 0, total_faturamento: 0 }
   html = await soFat.html()

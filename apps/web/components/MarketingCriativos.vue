@@ -122,7 +122,7 @@ const ERR_PT: Record<string, string> = {
   ja_enviado_pro_mega: 'Essa linha já foi pro MEGA — não dá mais pra mexer nos arquivos.',
   sem_arquivo: 'Falta anexar pelo menos um arquivo antes de aprovar.',
   sem_sku: 'Preencha o SKU antes de aprovar.',
-  produto_nao_encontrado: 'Nenhum produto na tabela de preços tem esse SKU.',
+  produto_nao_encontrado: 'Nenhum produto na tela Vendas tem esse SKU.',
   produto_sem_pasta: 'O produto desse SKU ainda não tem pasta no MEGA.',
   modelo_obrigatorio: 'O campo modelo é obrigatório.',
   arquivo_sumiu: 'O arquivo não foi encontrado no servidor — anexe de novo.',
@@ -2642,7 +2642,7 @@ function filaDropClass(i: number): string {
       arquivos por linha; clique no nome pra visualizar a imagem ou o vídeo (com opção
       de baixar). Ao aprovar (<Check class="size-3 inline text-emerald-600" />), todos os
       arquivos sobem pra pasta do produto no MEGA — o produto é achado pelo SKU na
-      Tabela de Preços (aba Produtos). Depois de aprovado, "publicar / agendar"
+      tela Vendas (aba Produtos). Depois de aprovado, "publicar / agendar"
       (<Send class="size-3 inline text-muted-foreground" />) manda o arquivo pras
       contas da marca em Cadastros › Redes Sociais — quem publica é o robô no
       servidor, na hora marcada (BRT). Sozinho, o robô posta o aprovado mais recente

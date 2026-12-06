@@ -269,7 +269,7 @@ async function principal() {
       && s.declarationList.declarations.some((d) => d.name.getText(fonte) === 'AJUDA_TABELA'))
     assert.ok(st, 'AJUDA_TABELA existe na página')
     const AJUDA = new Function(`${transpile(st.getText(fonte))}\nreturn AJUDA_TABELA`)()
-    assert.equal(AJUDA.titulo, 'Tabela de Preços')
+    assert.equal(AJUDA.titulo, 'Vendas')
     assert.deepEqual(AJUDA.conteudo.map((s) => s.titulo), ['Para que serve', 'Como ler uma célula', 'Barra de botões', 'Passo a passo', 'Observação'])
     const secao = (t) => AJUDA.conteudo.find((s) => s.titulo === t)
     const termos = (t) => secao(t).itens.map((i) => i.termo)
@@ -294,7 +294,7 @@ async function principal() {
       'em verde: variação com outros acessórios no preço projetado (1 = quantos preços; 1175 = o do anúncio).')
     assert.ok(!JSON.stringify(AJUDA).includes('(!) anúncio'), 'a palavra "anúncio" saiu do (!)')
     assert.doesNotMatch(JSON.stringify(AJUDA), /\bolho\b|preço real|real no ar/i)
-    assert.deepEqual(secao('Observação').itens, ['Enviar preço exige a permissão de editar a Tabela de Preços.'])
+    assert.deepEqual(secao('Observação').itens, ['Enviar preço exige a permissão de editar a tela Vendas.'])
     assert.equal(secao('Como ler uma célula').itens.find((i) => i.termo === 'Condição').texto,
       'a mesma da tela Estoque; linha com mais de um código mostra todas; passe o mouse para ver a de cada um.')
     // M-289: os textos exatos das três colunas novas.
@@ -320,7 +320,7 @@ async function principal() {
     for (const trecho of ['custo do kit', 'aba Produtos', 'aba Contas', 'conta sem integração', 'sem anúncio vinculado',
       'anúncio pausado/encerrado', 'último envio com erro', 'fora da margem',
       'as linhas seguem a busca e os filtros do Layout', 'Geral ou Por conta', 'muda também a tela Compras', 'Atualizar › Conferir', 'Atualizar anúncio',
-      'permissão de editar a Tabela de Preços', 'as colunas ficam lembradas neste navegador']) {
+      'permissão de editar a tela Vendas', 'as colunas ficam lembradas neste navegador']) {
       assert.ok(tudo.includes(trecho), `o texto fala de: ${trecho}`)
     }
     // M-59: a ajuda da aba Contas, no mesmo formato.
@@ -427,11 +427,11 @@ async function principal() {
     assert.equal(secao(ADM, 'Bom saber').itens.length, 2)
     const tudo = JSON.stringify(ADM)
     for (const trecho of [
-      'Mostra quanto cada conta vendeu no período: pedidos, faturamento e ticket médio, junto com as pendências da Tabela de Preços e o investimento (afiliados + Ads, do Marketing).',
+      'Mostra quanto cada conta vendeu no período: pedidos, faturamento e ticket médio, junto com as pendências da tela Vendas e o investimento (afiliados + Ads, do Marketing).',
       'pedidos Em aberto, Em andamento e Entregues. Cancelados e devolvidos não entram. Cada pedido conta uma vez.',
       'soma do total dos pedidos, como está no Bling. É o valor bruto: não desconta comissão nem reembolso.',
       'faturamento ÷ pedidos.',
-      'quantos cartões vermelhos a conta tem na Tabela de Preços (Celular, Eletro e Mala).',
+      'quantos cartões vermelhos a conta tem na tela Vendas (Celular, Eletro e Mala).',
       // M-36 (24/11/2026): "afiliados + Ads, do Marketing".
       'afiliados + Ads, do Marketing, na conta no período. Shopee: as semanas fechadas da Conferência (a semana que cruza o período entra pelos dias; a semana atual entra quando fechar). Mercado Livre: o Ads de cada dia. Passe o mouse para ver as duas partes. \\"—\\" quer dizer sem dado.',
       'investimento ÷ faturamento da conta. Na linha Total, a soma dos investimentos ÷ o faturamento total.',

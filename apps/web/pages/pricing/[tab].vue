@@ -76,7 +76,7 @@ definePageMeta({
 type Tab = 'tabela' | 'contas' | 'produtos' | 'conferencia' | 'tarefas' | 'resumo' | 'faturamento'
 
 const TABS: { key: Tab; label: string }[] = [
-  { key: 'tabela', label: 'Tabela de Preços' },
+  { key: 'tabela', label: 'Vendas' },
   { key: 'contas', label: 'Contas' },
   { key: 'produtos', label: 'Produtos' },
   { key: 'conferencia', label: 'Conferência' },
@@ -136,7 +136,7 @@ function setTab(t: Tab) {
 // painel à direita. Abas Tabela de Preços e Contas (M-59), nas três categorias;
 // na aba Produtos o "?" some. O Faturamento registra a dele (FaturamentoPainel).
 const AJUDA_TABELA = {
-  titulo: 'Tabela de Preços',
+  titulo: 'Vendas',
   conteudo: [
     {
       titulo: 'Para que serve',
@@ -190,7 +190,7 @@ const AJUDA_TABELA = {
     },
     {
       titulo: 'Observação',
-      itens: ['Enviar preço exige a permissão de editar a Tabela de Preços.'],
+      itens: ['Enviar preço exige a permissão de editar a tela Vendas.'],
     },
   ],
 }
@@ -205,7 +205,7 @@ const AJUDA_CONTAS = {
     {
       titulo: 'Para que serve',
       itens: [
-        'Guarda, para cada conta de marketplace, a comissão, as margens e os fretes que a Tabela de Preços usa para calcular o preço.',
+        'Guarda, para cada conta de marketplace, a comissão, as margens e os fretes que a tela Vendas usa para calcular o preço.',
         'Cada linha é uma conta; a do Mercado Livre vale para Clássico e Premium.',
       ],
     },
@@ -244,7 +244,7 @@ const AJUDA_CONTAS = {
         'Preencha kit, comissão, margens e fretes (ADM).',
         'Clique em Vincular Integrações.',
         'Confira se a Equipe apareceu.',
-        'Volte à aba Tabela de Preços e use Atualizar › Conferir.',
+        'Volte à aba Vendas e use Atualizar › Conferir.',
       ],
     },
     {
@@ -2423,7 +2423,7 @@ async function _patchAccount(id: string, field: string, raw: string) {
       catalogoAtivo(acc) &&
       !confirm(
         `Trocar a plataforma de "${acc.name}"?\n\n` +
-          'O Catálogo ML desta conta sai da Tabela de Preços; os preços fixados à mão e as margens próprias do catálogo são apagados.',
+          'O Catálogo ML desta conta sai da tela Vendas; os preços fixados à mão e as margens próprias do catálogo são apagados.',
       )
     ) return
     payload.platform = raw
@@ -2544,7 +2544,7 @@ async function _patchMargemCatalogo(filha: Account, field: string, raw: string) 
 async function deleteAccount(a: Account) {
   const par = parDe(a)
   const linhas = par ? [par.classico, par.premium] : [a]
-  const avisoPar = par ? '\n\nSaem o Clássico e o Premium desta conta (as duas colunas da Tabela de Preços).' : ''
+  const avisoPar = par ? '\n\nSaem o Clássico e o Premium desta conta (as duas colunas da tela Vendas).' : ''
   const avisoCatalogo = linhas.some(catalogoAtivo) ? '\n\nO Catálogo ML desta conta também sai.' : ''
   if (!confirm(`Excluir conta "${par ? a.name : nomeComTipo(a)}"?${avisoPar}${avisoCatalogo}`)) return
   try {
@@ -2698,8 +2698,8 @@ async function salvarCatalogo() {
     !confirm(
       `Desativar o Catálogo ML de "${par ? acc.name : nomeComTipo(acc)}"?\n\n` +
         (par
-          ? 'As colunas de catálogo do Clássico e do Premium desta conta saem da Tabela de Preços; os preços fixados à mão e as margens próprias do catálogo (dos dois tipos) são apagados.'
-          : 'As colunas de catálogo desta conta saem da Tabela de Preços; os preços fixados à mão e as margens próprias do catálogo são apagados.'),
+          ? 'As colunas de catálogo do Clássico e do Premium desta conta saem da tela Vendas; os preços fixados à mão e as margens próprias do catálogo (dos dois tipos) são apagados.'
+          : 'As colunas de catálogo desta conta saem da tela Vendas; os preços fixados à mão e as margens próprias do catálogo são apagados.'),
     )
   ) return
   catalogoJanelaSalvando.value = true
@@ -2712,7 +2712,7 @@ async function salvarCatalogo() {
       await loadAccounts()
       toast.success(
         ativo ? 'Catálogo ML ativado' : 'Catálogo ML desativado',
-        `${tituloConta(acc)}${ativo ? ': colunas novas no grupo ML Catálogo da Tabela de Preços' : ''}`,
+        `${tituloConta(acc)}${ativo ? ': colunas novas no grupo ML Catálogo da tela Vendas' : ''}`,
       )
     }
     // A coluna de catálogo do Clássico (nova, se acabou de ativar): só as
@@ -6272,7 +6272,7 @@ function handleExportExcel() {
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
-  a.download = `tabela-precos-${department.value}-${isoToday()}.csv`
+  a.download = `vendas-${department.value}-${isoToday()}.csv`
   a.click()
   URL.revokeObjectURL(url)
 }
@@ -6711,7 +6711,7 @@ watch(department, async () => {
   <div class="space-y-4">
     <!-- M-25 (23/11/2026): sem a linha de descrição; fica só o título e os
          botões de categoria sobem, com a mesma distância de antes. -->
-    <PageHeader title="Tabela de Preços" />
+    <PageHeader title="Vendas" />
 
     <!-- ============================================ Department pills -->
     <!-- M-237 (02/12/2026): abas no padrão do tema (.abas-padrao / .aba-padrao /
@@ -7055,7 +7055,7 @@ watch(department, async () => {
               <th
                 v-if="col.chave === 'catalogo'"
                 class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-24"
-                title="Catálogo ML da conta (Clássico e Premium juntos): Ativo = colunas próprias no grupo ML Catálogo da Tabela de Preços, calculadas pela coluna Catálogo dos produtos com a comissão e os fretes desta conta, que mandam preço só para o anúncio de catálogo. Clique para mudar."
+                title="Catálogo ML da conta (Clássico e Premium juntos): Ativo = colunas próprias no grupo ML Catálogo da tela Vendas, calculadas pela coluna Catálogo dos produtos com a comissão e os fretes desta conta, que mandam preço só para o anúncio de catálogo. Clique para mudar."
               >Catálogo ML</th>
               <th
                 v-else-if="col.chave === 'equipe'"
@@ -7200,7 +7200,7 @@ watch(department, async () => {
                     'ring-1 ring-destructive ring-inset': erroPlataforma?.id === acc.id && !isEditing(acc.id, 'platform'),
                   },
                 ]"
-                :title="parDe(acc) ? 'Conta do ML com Clássico e Premium (as duas colunas na Tabela de Preços)' : undefined"
+                :title="parDe(acc) ? 'Conta do ML com Clássico e Premium (as duas colunas na tela Vendas)' : undefined"
                 data-coluna-fixa="plataforma"
                 data-coluna-plataforma
                 @click="!isEditing(acc.id, 'platform') && !parDe(acc) && startEditAccount(acc, 'platform')"
@@ -8276,7 +8276,7 @@ watch(department, async () => {
               </th>
               <th
                 class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-24"
-                title="Preço base do anúncio de catálogo do Mercado Livre (R$), um por linha. As colunas do grupo ML Catálogo da Tabela de Preços somam margem, frete e comissão da conta de kit sobre este valor. Vazio = sem preço de catálogo (não envia)."
+                title="Preço base do anúncio de catálogo do Mercado Livre (R$), um por linha. As colunas do grupo ML Catálogo da tela Vendas somam margem, frete e comissão da conta de kit sobre este valor. Vazio = sem preço de catálogo (não envia)."
               >Catálogo</th>
               <th
                 class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-24"

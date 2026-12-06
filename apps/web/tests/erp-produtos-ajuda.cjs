@@ -224,7 +224,7 @@ async function principal() {
     for (const trecho of ['"—\\" quer dizer sem custo', 'no kit, quantos dá para montar', 'no kit, as peças dele',
       '(\\"3 fotos\\", \\"2 arquivos\\")', 'código (SKU), nome ou EAN',
       'Tags é a tag de envio: o fim do código ou, sem tag no código, a Tag de envio do cadastro', 'fica lembrado neste navegador', 'não segue a busca nem os filtros da tela',
-      'não muda os anúncios nem a Tabela de Preços', 'Trocar a Tag muda o código do produto', '(até 100)',
+      'não muda os anúncios nem a tela Vendas', 'Trocar a Tag muda o código do produto', '(até 100)',
       'a seleção continua ao trocar de página',
       'Produto com estoque ou que faz parte de kit ativo ou inativo nunca é excluído']) {
       assert.ok(tudo.includes(trecho), `o texto fala de: ${trecho}`)
@@ -256,11 +256,11 @@ async function principal() {
       'Categoria de venda', 'Envio', 'Prioridade', 'Regras de prioridade', 'Condição', 'Condição de venda', 'NCM', 'DUIMP padrão'])
     const item = (termo) => secaoC('Como ler os campos').itens.find((i) => i.termo === termo).texto
     assert.deepEqual(['EAN', 'Certificado', 'Modelo do certificado', 'Número e Validade', 'Garantia (meses)'].map(item), [
-      'o administrador digita; grava ao sair do campo. Em branco, vale o da linha da Tabela de Preços.',
+      'o administrador digita; grava ao sair do campo. Em branco, vale o da linha da tela Vendas.',
       'escolha no menu uma das certificações de Compras › Certificações.',
       'vem do certificado; sem certificado fica vazio.',
       'só leitura; vêm do certificado.',
-      'só leitura; é a da linha da Tabela de Preços (vale para todas as cores da linha; 0 = sem garantia). Muda em Tabela de Preços › Produtos.',
+      'só leitura; é a da linha da tela Vendas (vale para todas as cores da linha; 0 = sem garantia). Muda em Vendas › Produtos.',
     ])
     // M-211: os textos exatos do pedido (sem citar o Bling); o item antigo do Modelo saiu.
     assert.deepEqual(['Composição', 'Produto modelo'].map(item), [
@@ -309,7 +309,7 @@ async function principal() {
     assert.ok(!JSON.stringify(CADASTRO).includes('aceita mais de uma'), 'o texto antigo da Condição saiu')
     const tudoC = JSON.stringify(CADASTRO)
     assert.ok(!JSON.stringify(CADASTRO).includes('só leitura; vêm da Tabela de Preços e do certificado do produto'), 'o texto antigo saiu')
-    for (const trecho of ['É só um aviso: nada é recusado', 'Em branco, vale o da linha da Tabela de Preços',
+    for (const trecho of ['É só um aviso: nada é recusado', 'Em branco, vale o da linha da tela Vendas',
       'fica guardada aqui e grava ao sair do campo', 'pede confirmação, porque muda o preço da linha inteira',
       'Fica travada em produto sem linha ou quando o Centro de custo é de outro departamento',
       'O que se salva vale para todas as tags', 'uma só: Novo ou Salvado (as de Cadastros › Produtos condições)',

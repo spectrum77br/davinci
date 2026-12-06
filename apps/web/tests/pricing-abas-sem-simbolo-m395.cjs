@@ -38,7 +38,7 @@ for (const nome of ['accountsByDept', 'accountsCurrent', 'productsByDept']) {
 
 // ------------------------------------------------------------------ as duas fileiras
 const tpl = semComentario(tplBruto)
-assert.match(tpl, /^\s*<div class="space-y-4">\s*<PageHeader title="Tabela de Preços" \/>\s*<div class="abas-padrao">/,
+assert.match(tpl, /^\s*<div class="space-y-4">\s*<PageHeader title="Vendas" \/>\s*<div class="abas-padrao">/,
   'raiz space-y-4, o título e a 1ª fileira logo embaixo (como antes)')
 const i1 = tpl.indexOf('<div class="abas-padrao">')
 const i2 = tpl.indexOf(`<div v-if="!abaDeCima" class="abas-padrao">`)
@@ -70,8 +70,8 @@ assert.match(b1[3].attrs, /v-if="verResumo"[\s\S]*:class="tab === 'resumo' \? 'a
 // A 2ª fileira: os nomes saem do TABS, na ordem.
 {
   const corpo = setup.slice(setup.indexOf('const TABS:'), setup.indexOf('\n]', setup.indexOf('const TABS:')))
-  assert.deepEqual([...corpo.matchAll(/label: '([^']+)'/g)].map((m) => m[1]), ['Tabela de Preços', 'Contas', 'Produtos', 'Conferência'],
-    '2ª fileira: Tabela de Preços | Contas | Produtos | Conferência')
+  assert.deepEqual([...corpo.matchAll(/label: '([^']+)'/g)].map((m) => m[1]), ['Vendas', 'Contas', 'Produtos', 'Conferência'],
+    '2ª fileira: Vendas | Contas | Produtos | Conferência')
 }
 assert.match(fileira2, /<button\s+v-for="t in abasVisiveis"/)
 assert.match(b2[0].attrs, /:class="tab === t\.key \? 'aba-ativa' : ''"\s*@click="setTab\(t\.key\)"/)

@@ -835,7 +835,7 @@ function badgeLabel(status: string): string {
           </button>
         </div>
         <p class="mb-3 text-xs text-muted-foreground">
-          Impressão "próprio" (Amazon): cota a etiqueta e vê se a menor opção cabe no frete projetado da Tabela de Preços. Só consulta — não compra.
+          Impressão "próprio" (Amazon): cota a etiqueta e vê se a menor opção cabe no frete projetado da tela Vendas. Só consulta — não compra.
         </p>
 
         <!-- Puxar do pedido: prefill de CEP destino, caixas e frete projetado -->

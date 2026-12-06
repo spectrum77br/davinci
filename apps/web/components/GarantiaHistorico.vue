@@ -396,8 +396,8 @@ function aoRegistrar(_a: AtendimentoGarantia) {
         <span data-fim-garantia>
           <span class="text-muted-foreground">Fim da garantia</span>
           <span v-if="garantia.fim_garantia" class="ml-1 tabular-nums">{{ dataCurta(garantia.fim_garantia) }} ({{ textoMeses(garantia.garantia_meses) }})</span>
-          <span v-else-if="garantia.garantia_meses === 0" class="ml-1" title="o produto foi vendido sem garantia (prazo 0 na Tabela de Preços › Produtos)" data-sem-garantia>Sem garantia</span>
-          <span v-else-if="!garantia.garantia_meses" class="ml-1 text-amber-700 dark:text-amber-300" title="o produto não tem o prazo da garantia na Tabela de Preços › Produtos">— prazo não cadastrado</span>
+          <span v-else-if="garantia.garantia_meses === 0" class="ml-1" title="o produto foi vendido sem garantia (prazo 0 na tela Vendas › Produtos)" data-sem-garantia>Sem garantia</span>
+          <span v-else-if="!garantia.garantia_meses" class="ml-1 text-amber-700 dark:text-amber-300" title="o produto não tem o prazo da garantia na tela Vendas › Produtos">— prazo não cadastrado</span>
           <span v-else class="ml-1 tabular-nums">—</span>
         </span>
         <span v-if="garantia.origem === 'robo'" class="inline-flex items-center gap-1 rounded-full bg-violet-500/10 px-2 py-0.5 text-violet-700 dark:text-violet-300" title="criada sozinha pelo DaVinci com a nota fiscal de produto do pedido" data-selo-robo>

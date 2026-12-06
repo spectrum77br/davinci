@@ -479,7 +479,7 @@ const COLUNAS: ColunaLayout[] = [
   { chave: 'flex_tag', rotulo: 'Flex', th: 'min-w-[70px] text-center' },
   { chave: 'observation', rotulo: 'Obs', th: 'min-w-[160px] text-left' },
   { chave: 'departments', rotulo: 'Tipo', th: 'min-w-[110px] text-center' },
-  { chave: 'has_pricing', rotulo: 'Tab. Preço', th: 'w-20 text-center' },
+  { chave: 'has_pricing', rotulo: 'Vendas', th: 'w-20 text-center' },
   { chave: 'has_integration', rotulo: 'Integração', th: 'w-20 text-center' },
   { chave: 'bling_store_id', rotulo: 'Bling ID', th: 'min-w-[110px] text-center' },
   { chave: 'upseseller', rotulo: 'Upseller', th: 'w-20 text-center' },
@@ -856,7 +856,7 @@ const archiveBusy = ref<Set<string>>(new Set())
 
 async function archiveRow(row: StoreInfo) {
   if (!canEdit.value) return
-  if (!confirm(`Arquivar "${row.account_name || row.platform}"? Ela sai de Contas, Tabela de Preço e Produtos, e o sync para de empurrar estoque/preço. Reversível em "Arquivadas".`)) return
+  if (!confirm(`Arquivar "${row.account_name || row.platform}"? Ela sai de Contas, Vendas e Produtos, e o sync para de empurrar estoque/preço. Reversível em "Arquivadas".`)) return
   archiveBusy.value.add(row.id)
   try {
     await api(`/api/pricing/store-info/${row.id}/archive`, { method: 'POST' })
@@ -1219,7 +1219,7 @@ async function toggleDepartment(row: StoreInfo, slug: string, input: HTMLInputEl
       : code === 'invalid_department'
         ? 'Tipo de conta inválido.'
         : code === 'departamento_invalido'
-          ? 'Catálogo não é mais tipo de conta: o Catálogo ML agora é ligado em Tabela de Preços › Contas.'
+          ? 'Catálogo não é mais tipo de conta: o Catálogo ML agora é ligado em Vendas › Contas.'
           : code || e?.message || 'Não foi possível salvar o tipo da conta.'
   } finally {
     tipoBusy.value.delete(key)
@@ -1472,7 +1472,7 @@ await load()
               <div v-if="vis('cpf_name')"><dt>Responsável</dt><dd>{{ row.cpf_name || '—' }}</dd></div>
               <div v-if="vis('server')"><dt>Servidor</dt><dd>{{ row.server || '—' }}</dd></div>
               <div v-if="vis('has_integration')"><dt>Integração</dt><dd :class="row.has_integration ? 'text-emerald-600' : 'text-muted-foreground'">{{ row.has_integration ? 'Sim' : 'Não' }}</dd></div>
-              <div v-if="vis('has_pricing')"><dt>Tabela de preços</dt><dd :class="row.has_pricing ? 'text-emerald-600' : 'text-muted-foreground'">{{ row.has_pricing ? 'Sim' : 'Não' }}</dd></div>
+              <div v-if="vis('has_pricing')"><dt>Vendas</dt><dd :class="row.has_pricing ? 'text-emerald-600' : 'text-muted-foreground'">{{ row.has_pricing ? 'Sim' : 'Não' }}</dd></div>
             </dl>
             <details class="mt-3 border-t pt-2">
               <summary class="cursor-pointer py-2 text-xs font-medium">Ver detalhes da conta</summary>
