@@ -307,7 +307,7 @@ function productGarantiaState(product){
 function productReferenceCells(product){
  const {d,c,t}=productCertInfo(product),from='Lido da Tabela de Preços do DaVinci';
  const read=(label,value,title=from)=>`<label>${label}<input value="${esc(value??'')}" disabled title="${esc(title)}"></label>`;
- const daCert=d?(c?.id?`Da certificação ${c.rotulo||c.tipo||''} (Importação › Certificações). Só leitura.`:'Sem certificado: vazio.'):from;
+ const daCert=d?(c?.id?`Da certificação ${c.rotulo||c.tipo||''} (Compras › Certificações). Só leitura.`:'Sem certificado: vazio.'):from;
  const g=productGarantiaState(product);
  return {
   ean:productEanInput(product),
