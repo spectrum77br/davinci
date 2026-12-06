@@ -411,7 +411,7 @@ async def test_em_uso_pede_destino_transfere_e_exclui(client, db, make_user, aut
     assert uso["produtos_tela_produtos"] == 1
     assert uso["centro_custo"] == "Celular"
     assert uso["mensagem"] == (
-        "“Apple” (Celular) está em uso: 2 produtos da Tabela de Preços e 1 conta. Escolha para "
+        "“Apple” (Celular) está em uso: 2 produtos da tela Vendas e 1 conta. Escolha para "
         "qual categoria de venda eles vão antes de excluir."
     )
     # As outras ATIVAS do Celular, na ordem das colunas (nem ela, nem outro centro).
@@ -475,7 +475,7 @@ async def test_destino_inativo_nao_vale(client, db, make_user, auth_as, centros)
     uso = (await client.get(f"{ROTA}/{centros['Eletro/3'].id}/uso")).json()
     assert (uso["bloqueia"], uso["precisa_destino"], uso["destinos"]) == (True, False, [])
     assert uso["mensagem"] == (
-        "“3” (Eletro) está em uso: 1 produto da Tabela de Preços, e não há outra categoria de "
+        "“3” (Eletro) está em uso: 1 produto da tela Vendas, e não há outra categoria de "
         "venda ativa em Eletro para recebê-los."
     )
     r = await client.delete(f"{ROTA}/{centros['Eletro/3'].id}")

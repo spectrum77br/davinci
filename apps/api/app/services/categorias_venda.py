@@ -90,7 +90,7 @@ NOMES_PROCURADOS = ("Apple", "Queima de estoque")
 # centro DESMARCADO na caixinha "Tabela de Preços" (o marcado tem raiz e recebe), com a frase sem
 # citar só os três.
 MSG_SO_FIXOS = (
-    "Categoria de venda só em centro de custo marcado na Tabela de Preços "
+    "Categoria de venda só em centro de custo marcado em Vendas "
     "(Cadastros › Centro de custo)."
 )
 
@@ -417,8 +417,8 @@ def _texto_uso(uso: Uso) -> str:
         partes.append(
             _qtd(
                 uso.produtos_tabela,
-                "produto da Tabela de Preços",
-                "produtos da Tabela de Preços",
+                "produto da tela Vendas",
+                "produtos da tela Vendas",
             )
         )
     if uso.contas:

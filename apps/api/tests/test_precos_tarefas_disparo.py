@@ -424,7 +424,7 @@ async def test_conta_sem_equipe_vai_ao_sino_dos_administradores(db: AsyncSession
 
     (sino,) = await _alertas(db, AlertType.GENERIC)
     assert sino.escopo == "adm"
-    assert sino.title == "Threema: ninguém recebe 'Tabela de Preços › Tarefas'"
+    assert sino.title == "Threema: ninguém recebe 'Vendas › Tarefas'"
     assert sino.message == (
         f"Não cobrada: conta sem equipe\nTarefa: {TAREFA}\n\nEquipe — · Amazon: solta"
     )

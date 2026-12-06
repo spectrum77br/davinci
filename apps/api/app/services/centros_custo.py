@@ -61,14 +61,14 @@ MSG_FIXO_NOME = (
 # Mala), de onde sai a coluna "Tipo" da tela Lojas. Não tem linha em produto_cadastro_tipos: id
 # fixo só para a tela, como o tipo "Categoria de venda". Só para ver (sem lápis nem lixeira).
 TIPO_CONTA_ID = UUID("3b8e2f64-89a1-4c7d-a2e5-1f0c4b9d7a89")
-MSG_FIXO_TABELA = "Celular, Eletro e Mala ficam sempre na Tabela de Preços."
+MSG_FIXO_TABELA = "Celular, Eletro e Mala ficam sempre na tela Vendas."
 # M-153, etapa 1: as travas que protegem a DUIMP e a mensagem da nota fiscal.
 MSG_FORA_DO_PRODUTO = (
     "O segmento de um centro de custo novo (e as categorias de venda dele) ainda não vai para o "
-    "produto: por enquanto ele fica só na Tabela de Preços."
+    "produto: por enquanto ele fica só na tela Vendas."
 )
 MSG_FORA_DA_LINHA = (
-    "A Tabela de Preços de um centro de custo novo ainda não tem linhas: o segmento dele (e as "
+    "Na tela Vendas, um centro de custo novo ainda não tem linhas: o segmento dele (e as "
     "categorias de venda dele) não vai para a linha."
 )
 TIPO_CONTA_NOME = "Tipo de conta"
@@ -245,8 +245,8 @@ class UsoCentro:
             partes.append(
                 _qtd(
                     self.produtos_tabela,
-                    "produto da Tabela de Preços",
-                    "produtos da Tabela de Preços",
+                    "produto da tela Vendas",
+                    "produtos da tela Vendas",
                 )
             )
         if self.produtos_cadastro:
@@ -411,7 +411,7 @@ async def _slug_de_raiz(session: AsyncSession, nome: str) -> str:
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             "nome_sem_letras",
             "O nome do centro de custo precisa ter letras ou números para virar botão na "
-            "Tabela de Preços.",
+            "tela Vendas.",
         )
     usados = set(
         (await session.execute(select(Segment.slug).where(Segment.parent_id.is_(None)))).scalars()
@@ -437,7 +437,7 @@ async def marcar_tabela_precos(session: AsyncSession, centro: CentroCusto, quem:
                 status.HTTP_409_CONFLICT,
                 "nome_de_raiz",
                 f"Já existe uma raiz chamada “{r.name}”. Troque o nome do centro de custo antes de "
-                "marcar a Tabela de Preços.",
+                "marcar a caixinha Vendas.",
             )
     raiz = Segment(
         user_id=quem.id,
@@ -468,7 +468,7 @@ class UsoNaTabela:
             partes.append(_qtd(self.contas, "conta na aba Contas", "contas na aba Contas"))
         if self.linhas:
             partes.append(
-                _qtd(self.linhas, "linha na Tabela de Preços", "linhas na Tabela de Preços")
+                _qtd(self.linhas, "linha na tela Vendas", "linhas na tela Vendas")
             )
         if self.produtos:
             partes.append(
@@ -521,9 +521,9 @@ async def tirar_da_tabela(session: AsyncSession, centro: CentroCusto) -> None:
         raise _recusa(
             status.HTTP_409_CONFLICT,
             "centro_em_uso_na_tabela",
-            f"“{centro.nome}” não pode sair da Tabela de Preços: tem {uso.texto()}. Só sai sem "
-            "categoria de venda (nem desativada), sem conta na aba Contas e sem linha na Tabela de "
-            "Preços.",
+            f"“{centro.nome}” não pode sair da tela Vendas: tem {uso.texto()}. Só sai sem "
+            "categoria de venda (nem desativada), sem conta na aba Contas e sem linha na tela "
+            "Vendas.",
             categorias=uso.categorias,
             contas=uso.contas,
             linhas=uso.linhas,
@@ -533,7 +533,7 @@ async def tirar_da_tabela(session: AsyncSession, centro: CentroCusto) -> None:
         raise _recusa(
             status.HTTP_409_CONFLICT,
             "centro_em_uso_na_conferencia",
-            f"“{centro.nome}” não pode sair da Tabela de Preços: a Conferência tem conta ou "
+            f"“{centro.nome}” não pode sair da tela Vendas: a Conferência tem conta ou "
             "números já gravados neste centro de custo.",
         )
     raiz = await session.get(Segment, centro.segment_id)

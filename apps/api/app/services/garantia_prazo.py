@@ -58,7 +58,7 @@ from app.services import garantia_pedido, garantia_resumo
 
 # Quem "recalculou" no log da garantia quando a mudança não é de uma pessoa
 # (o robô de 15 min, a carga do deploy).
-ROTULO_ROBO = "Sistema (prazo da Tabela de Preços)"
+ROTULO_ROBO = "Sistema (prazo da tela Vendas)"
 # Quem mudou o prazo na vigência quando foi a sincronização oficial das
 # Certificações (o produto passou a outro certificado com garantia).
 ROTULO_CERTIFICADO = "Sistema (certificado do produto)"
@@ -297,7 +297,7 @@ async def aplicar_prazos(
                 campo="prazo_meses",
                 anterior=None if r.prazo_meses is None else str(r.prazo_meses),
                 novo=None if prazo is None else str(prazo),
-                detalhe="prazo do produto na Tabela de Preços"
+                detalhe="prazo do produto na tela Vendas"
                 + (
                     ": sem prazo cadastrado"
                     if prazo is None

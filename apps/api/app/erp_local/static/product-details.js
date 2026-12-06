@@ -148,9 +148,9 @@ const productShipping=cells=>`<section class="product-group" data-grupo="envio">
 // de venda, Custo e medidas, e só enquanto vazios: a de hoje + a frase, na caixa e no bloco do campo
 // (a caixa travada não recebe o mouse no modo Consulta).
 const P2_DICA_MODELO='Obrigatório. Digite o modelo; com um certificado com número, o modelo vem dele e trava.';
-const P2_DICA_LINHA='Obrigatório. Vem da linha da Tabela de Preços.';
+const P2_DICA_LINHA='Obrigatório. Vem da linha da tela Vendas.';
 // M-143: sem linha na Tabela de Preços, a categoria de venda é escolhida no produto.
-const P2_DICA_VENDA_PRODUTO='Obrigatório. Sem linha na Tabela de Preços, fica guardada no produto.';
+const P2_DICA_VENDA_PRODUTO='Obrigatório. Sem linha na tela Vendas, fica guardada no produto.';
 const P2_DICA_BLING='Obrigatório. Vem do Bling até a troca.';
 // 03/12/2026: com a ponte do Bling cortada no Estoque (product-stock.js, estoqueProprio) nada mais vem de lá.
 function p2DicaBling(){return typeof estoqueProprio==='function'&&estoqueProprio()?'Obrigatório.':P2_DICA_BLING;}
@@ -229,14 +229,14 @@ function productModeloState(product){
  const {d,c,busy,t}=productCertInfo(product);
  if(!d){
   if(!String(t.certificate||'').trim()&&!String(t.certificate_number||'').trim())return {value:'',titulo:busy?'':p2Juntar(P2_SEM_CERTIFICADO,P2_NAO_LEU),disabled:true,busy,marca:null,placeholder:busy?'…':'',semCert:true};
-  const value=String(t.model||'');return {value,titulo:busy?'':p2Juntar(value&&'Lido da Tabela de Preços do DaVinci',P2_NAO_LEU),disabled:true,busy,marca:null,placeholder:busy&&!value?'…':''};
+  const value=String(t.model||'');return {value,titulo:busy?'':p2Juntar(value&&'Lido da tela Vendas do DaVinci',P2_NAO_LEU),disabled:true,busy,marca:null,placeholder:busy&&!value?'…':''};
  }
  if(!c?.id)return {value:'',titulo:P2_SEM_CERTIFICADO,disabled:true,busy:false,marca:null,placeholder:'',semCert:true};
  const value=String(d.modelo_efetivo??''),edit=!!d.pode_editar,travado=!!d.modelo_travado,todas=`Vale para o código ${d.sku_base} em todas as tags.`;
  let titulo;
  if(travado)titulo=`Vem do certificado (${c?.rotulo||c?.tipo||'—'}): com número, o modelo é o dele e trava. Para digitar, tire o certificado.`;
- else if(d.modelo_origem==='digitado')titulo=`Digitado para este produto. ${todas}${edit?' Em branco apaga o digitado (volta o da linha da Tabela de Preços, se ela tiver).':''}`;
- else if(d.modelo_origem==='linha')titulo=`O da linha da Tabela de Preços (nada digitado).${edit?` Digitado, vale para o código ${d.sku_base} em todas as tags.`:''}`;
+ else if(d.modelo_origem==='digitado')titulo=`Digitado para este produto. ${todas}${edit?' Em branco apaga o digitado (volta o da linha da tela Vendas, se ela tiver).':''}`;
+ else if(d.modelo_origem==='linha')titulo=`O da linha da tela Vendas (nada digitado).${edit?` Digitado, vale para o código ${d.sku_base} em todas as tags.`:''}`;
  else titulo=todas;
  if(!edit)titulo+='\nSó o administrador altera.';
  return {value,titulo,disabled:!edit||travado,busy:productModeloSaving.has(product.sku),marca:!value.trim(),placeholder:''};
@@ -251,11 +251,11 @@ function productModeloInput(product){
 function productEanState(product){
  const {d,t}=productCertInfo(product),kept=productRulesData[product.sku],busy=!kept||kept.state==='loading';
  const gtin=String((product.details||{}).gtin||''),nota=v=>gtin&&gtin!==v?` O GTIN do cadastro, que vai na nota, é ${gtin}.`:'';
- if(!d){const value=String(t.ean||''),lido=value||gtin?`Lido da Tabela de Preços do DaVinci.${nota(value)}`:'';return {value,titulo:busy?lido:p2Juntar(lido,P2_NAO_LEU),disabled:true,busy,placeholder:busy&&!value?'…':''};}
+ if(!d){const value=String(t.ean||''),lido=value||gtin?`Lido da tela Vendas do DaVinci.${nota(value)}`:'';return {value,titulo:busy?lido:p2Juntar(lido,P2_NAO_LEU),disabled:true,busy,placeholder:busy&&!value?'…':''};}
  const value=String(d.ean_efetivo??''),edit=!!d.pode_editar,b=d.sku_base;
  let titulo;
- if(d.ean_origem==='digitado')titulo=`Digitado para este produto. Vale para o código ${b} em todas as tags. Em branco apaga o digitado (volta o da linha da Tabela de Preços, se ela tiver).`;
- else if(d.ean_origem==='linha')titulo=`O da linha da Tabela de Preços (nada digitado). Digitado, vale para o código ${b} em todas as tags.`;
+ if(d.ean_origem==='digitado')titulo=`Digitado para este produto. Vale para o código ${b} em todas as tags. Em branco apaga o digitado (volta o da linha da tela Vendas, se ela tiver).`;
+ else if(d.ean_origem==='linha')titulo=`O da linha da tela Vendas (nada digitado). Digitado, vale para o código ${b} em todas as tags.`;
  else titulo=`Nada digitado. Digitado, vale para o código ${b} em todas as tags.`;
  titulo+=nota(value);
  if(!edit)titulo+='\nSó o administrador altera.';
@@ -294,18 +294,18 @@ function productFabricanteInput(product){
 const p2Meses=v=>v===null||v===undefined||v===''||!Number.isFinite(Number(v))?'':String(Math.trunc(Number(v)));
 function productGarantiaState(product){
  const {d,c,t}=productCertInfo(product);
- if(!d)return {value:p2Meses(t.warranty_months),titulo:'Lido da Tabela de Preços do DaVinci'};
- const l=d.linha&&typeof d.linha==='object'?d.linha:null,muda='Só leitura; muda em Tabela de Preços › Produtos.';
- if(!l)return {value:'',titulo:'Sem linha na Tabela de Preços: garantia não cadastrada. Só leitura.'};
+ if(!d)return {value:p2Meses(t.warranty_months),titulo:'Lido da tela Vendas do DaVinci'};
+ const l=d.linha&&typeof d.linha==='object'?d.linha:null,muda='Só leitura; muda em Vendas › Produtos.';
+ if(!l)return {value:'',titulo:'Sem linha na tela Vendas: garantia não cadastrada. Só leitura.'};
  const value=p2Meses(l.garantia_meses);
  // O certificado que dá a garantia é o DA LINHA (garantia_certificado), que pode não ser o do menu
  // (c, o da família do código); sem o campo (DaVinci de antes), o do menu.
  const doCert='garantia_certificado' in d?d.garantia_certificado:(c?.rotulo||c?.tipo);
  if(d.garantia_origem==='certificado')return {value,titulo:`Do certificado ${doCert||'—'}: vale para todos os produtos dele. ${muda}`};
- return {value,titulo:`Da linha da Tabela de Preços (${l.nome||''}): vale para todas as cores da linha${value==='0'?'; 0 = sem garantia':''}. ${muda}`};
+ return {value,titulo:`Da linha da tela Vendas (${l.nome||''}): vale para todas as cores da linha${value==='0'?'; 0 = sem garantia':''}. ${muda}`};
 }
 function productReferenceCells(product){
- const {d,c,t}=productCertInfo(product),from='Lido da Tabela de Preços do DaVinci';
+ const {d,c,t}=productCertInfo(product),from='Lido da tela Vendas do DaVinci';
  const read=(label,value,title=from)=>`<label>${label}<input value="${esc(value??'')}" disabled title="${esc(title)}"></label>`;
  const daCert=d?(c?.id?`Da certificação ${c.rotulo||c.tipo||''} (Compras › Certificações). Só leitura.`:'Sem certificado: vazio.'):from;
  const g=productGarantiaState(product);
@@ -341,10 +341,10 @@ function saveProductModelo(input){
  const d=kept.data,typed=input.value.trim(),efetivo=String(d.modelo_efetivo??'');
  if(typed===efetivo){input.value=efetivo;p2Remarcar(input);return;}
  // Em branco sem nada digitado guardado: não há o que apagar (continua o da linha).
- if(!typed&&(d.modelo??null)===null){input.value=efetivo;p2Remarcar(input);if(efetivo)message(`Modelo de ${d.sku_base}: nada digitado; vale o da linha da Tabela de Preços (${efetivo}).`);return;}
+ if(!typed&&(d.modelo??null)===null){input.value=efetivo;p2Remarcar(input);if(efetivo)message(`Modelo de ${d.sku_base}: nada digitado; vale o da linha da tela Vendas (${efetivo}).`);return;}
  productModeloSaving.add(sku);input.setAttribute('aria-busy','true');
  rulesRequest('PUT',rulesUrl(sku),{modelo:typed||null})
-  .then(data=>{productRulesData[sku]={state:'ok',data};productRulesChanged=true;message(typed?`Modelo de ${data.sku_base}: ${data.modelo_efetivo??typed}.`:`Modelo digitado de ${data.sku_base} apagado${data.modelo_efetivo?`: vale o da linha da Tabela de Preços (${data.modelo_efetivo})`:''}.`);})
+  .then(data=>{productRulesData[sku]={state:'ok',data};productRulesChanged=true;message(typed?`Modelo de ${data.sku_base}: ${data.modelo_efetivo??typed}.`:`Modelo digitado de ${data.sku_base} apagado${data.modelo_efetivo?`: vale o da linha da tela Vendas (${data.modelo_efetivo})`:''}.`);})
   .catch(e=>message(e.message,true))
   .finally(()=>{productModeloSaving.delete(sku);if(editingProduct===sku)refreshProductReferenceCells('modelo');});
 }
@@ -385,10 +385,10 @@ function saveProductEan(input){
  if(limpo.erro){input.value=efetivo;productAutoFails++;message(limpo.erro,true);return;}
  if(limpo.ean===efetivo){input.value=efetivo;return;}
  // Em branco sem nada digitado guardado: não há o que apagar (continua o da linha, se houver).
- if(limpo.ean===null&&(d.ean??null)===null){input.value=efetivo;if(efetivo)message(`EAN de ${d.sku_base}: nada digitado; vale o da linha da Tabela de Preços (${efetivo}).`);return;}
+ if(limpo.ean===null&&(d.ean??null)===null){input.value=efetivo;if(efetivo)message(`EAN de ${d.sku_base}: nada digitado; vale o da linha da tela Vendas (${efetivo}).`);return;}
  productEanSaving.add(sku);input.setAttribute('aria-busy','true');
  rulesRequest('PUT',rulesUrl(sku),{ean:limpo.ean})
-  .then(data=>{productRulesData[sku]={state:'ok',data};productRulesChanged=true;const aviso=typeof data.ean_aviso==='string'&&data.ean_aviso?' '+data.ean_aviso:'';message(limpo.ean?`EAN de ${data.sku_base}: ${data.ean_efetivo??limpo.ean}.${aviso}`:data.ean_efetivo?`EAN digitado de ${data.sku_base} apagado: vale o da linha da Tabela de Preços (${data.ean_efetivo}).`:`EAN digitado de ${data.sku_base} apagado.`);})
+  .then(data=>{productRulesData[sku]={state:'ok',data};productRulesChanged=true;const aviso=typeof data.ean_aviso==='string'&&data.ean_aviso?' '+data.ean_aviso:'';message(limpo.ean?`EAN de ${data.sku_base}: ${data.ean_efetivo??limpo.ean}.${aviso}`:data.ean_efetivo?`EAN digitado de ${data.sku_base} apagado: vale o da linha da tela Vendas (${data.ean_efetivo}).`:`EAN digitado de ${data.sku_base} apagado.`);})
   .catch(e=>message(e.message,true))
   .finally(()=>{productEanSaving.delete(sku);if(editingProduct===sku)refreshProductReferenceCells('ean');});
 }
@@ -511,7 +511,7 @@ function mediaPackagingLabel(p){
 const p2TemLinha=t=>!!t&&(!!t.pricing_id||!!t.line);
 function productMediaSelo(product,kind){
  const t=product.price_table,photos=kind==='fotos',none='<span class="p2-midia-none">—</span>';
- if(!p2TemLinha(t))return `<button type="button" class="p2-midia is-vazio" disabled title="Produto sem linha na Tabela de Preços">+ Adicionar</button>`;
+ if(!p2TemLinha(t))return `<button type="button" class="p2-midia is-vazio" disabled title="Produto sem linha na tela Vendas">+ Adicionar</button>`;
  const id=t.pricing_id?String(t.pricing_id):'';
  if(id)loadProductMedia(id);
  const media=id?productMediaData[id]:null;
@@ -824,7 +824,7 @@ function p2RefusalText(data){
  return p2RefusalCodes[d?.code]||'';
 }
 // Recusas da rota da coluna "Tabela" (PATCH /api/pricing/products) que vêm só com o código.
-const p2RefusalCodes={invalid_segment:'Esta categoria de venda não existe mais neste departamento da Tabela de Preços.',product_not_found:'A linha da Tabela de Preços deste produto não existe mais.'};
+const p2RefusalCodes={invalid_segment:'Esta categoria de venda não existe mais neste departamento da tela Vendas.',product_not_found:'A linha da tela Vendas deste produto não existe mais.'};
 // Só a DUIMP padrão grava por aqui. A Margem mín saiu da tela (M-122): a tela não manda margem_min, e
 // sem a chave o DaVinci mantém o valor guardado.
 function saveProductRule(input){
@@ -1074,7 +1074,7 @@ function productMenuInfo(product){
 function p2CentroValue(d){
  if(d?.centro_custo)return {text:d.centro_custo,grey:false,title:`Escolhido para este produto (o código ${d.sku_base} em todas as tags). Desmarque no menu para voltar ao departamento${d.centro_custo_herdado?` (${d.centro_custo_herdado.nome})`:''}.`};
  if(d?.centro_custo_herdado)return {text:d.centro_custo_herdado.nome,grey:true,title:`Em branco: usa ${d.centro_custo_herdado.nome} (${d.centro_custo_origem}).`};
- return {text:'—',grey:true,title:d?(d.centro_custo_origem?`Em branco: ${d.centro_custo_origem}.`:'Em branco: o produto não tem linha na Tabela de Preços nem categoria com centro de custo.'):''};
+ return {text:'—',grey:true,title:d?(d.centro_custo_origem?`Em branco: ${d.centro_custo_origem}.`:'Em branco: o produto não tem linha na tela Vendas nem categoria com centro de custo.'):''};
 }
 // M-143 (28/11/2026): a Categoria de venda que o DaVinci leu agora (bloco categoria_venda: o caso, a que
 // vale, as opções e a nota). Travada fora dos casos "produto" (sem linha) e "linha".
@@ -1108,7 +1108,7 @@ function p2MenuPopup(campo){
 // DaVinci, o que a cópia da Tabela de Preços do ERP tem (travada). Enquanto grava, já mostra a escolhida.
 function p2CertificadoTitle(c){
  if(!c)return '';
- const f=c.familia||'',de={coluna_sku:`Ligada ao código ${f} em Compras › Certificações (vale para todas as tags e os kits).`,linha:`A gravada na linha da Tabela de Preços (nada escolhido para o código ${f}).`,nenhum:`Sem certificado: desmarcado para o código ${f}, mesmo com um na linha da Tabela de Preços.`}[c.origem];
+ const f=c.familia||'',de={coluna_sku:`Ligada ao código ${f} em Compras › Certificações (vale para todas as tags e os kits).`,linha:`A gravada na linha da tela Vendas (nada escolhido para o código ${f}).`,nenhum:`Sem certificado: desmarcado para o código ${f}, mesmo com um na linha da tela Vendas.`}[c.origem];
  return [c.id?c.rotulo:'',de||(c.id?'':`Sem certificado para o código ${f}.`)].filter(Boolean).join('\n');
 }
 function p2CertificadoValue(product,d,busy){
@@ -1116,7 +1116,7 @@ function p2CertificadoValue(product,d,busy){
  if(m.busy&&m.campo==='certificado'&&m.sku===product.sku&&m.escolha)return m.escolha;
  if(d){const c=d.certificado&&typeof d.certificado==='object'?d.certificado:null,title=p2CertificadoTitle(c);return c?.tipo?{text:c.tipo,title}:{text:'—',empty:true,title};}
  const t=String(product.price_table?.certificate||'');
- return t?{text:t,title:'Lido da Tabela de Preços do DaVinci'}:{text:busy?'…':'—',empty:true,title:''};
+ return t?{text:t,title:'Lido da tela Vendas do DaVinci'}:{text:busy?'…':'—',empty:true,title:''};
 }
 // M-211: Composição e Produto modelo — o valor ("—" em cinza sem nenhum; enquanto grava, a escolhida),
 // a dica (o centro que vale; sem centro, "Escolha o centro de custo antes.") e a trava sem centro.
@@ -1210,7 +1210,7 @@ async function p2Get(url){
 }
 function p2Send(method,url,body){return productAuto(p2SendNow(method,url,body));}
 async function p2SendNow(method,url,body){
- let r;try{r=await fetch(url,{method,credentials:'same-origin',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify(body)});}catch(_){throw new Error('Sem resposta do DaVinci. Confira a Tabela de Preços antes de tentar de novo.');}
+ let r;try{r=await fetch(url,{method,credentials:'same-origin',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify(body)});}catch(_){throw new Error('Sem resposta do DaVinci. Confira a tela Vendas antes de tentar de novo.');}
  const data=await r.json().catch(()=>null);
  if(!r.ok)throw new Error(p2RefusalText(data)||(r.status===403?'Só o administrador altera este campo.':'O DaVinci não aceitou agora. Tente de novo.'));
  return data||{};
@@ -1349,7 +1349,7 @@ async function p2ChooseVenda(sku,d,value){
  if(!opt||!linha)return;
  if(value===String(cv.segment_id??'')){p2Close();return;}
  p2Close();
- const ok=await p2Confirm(`Trocar a categoria de venda para ${opt.nome}`,`Isso muda a margem/frete da linha ${linha.nome} (${p2Codes(linha)}) na Tabela de Preços. Continuar?`,'Continuar');
+ const ok=await p2Confirm(`Trocar a categoria de venda para ${opt.nome}`,`Isso muda a margem/frete da linha ${linha.nome} (${p2Codes(linha)}) na tela Vendas. Continuar?`,'Continuar');
  if(!ok||editingProduct!==sku)return;
  try{await p2Send('PATCH','/api/pricing/products/'+encodeURIComponent(linha.id),{product_type:opt.product_type});productRulesChanged=true;}
  catch(e){message(e.message,true);return;}
@@ -1382,7 +1382,7 @@ async function p2ChooseCertificado(sku,d,value){
  try{
   const data=await rulesRequest('PUT',rulesUrl(sku),{certificado_id:novo});productRulesData[sku]={state:'ok',data};productRulesChanged=true;
   const c=data.certificado||{},f=c.familia||data.sku_base;
-  message(c.id?`Certificado de ${f}: ${c.rotulo||c.tipo||''}.${c.garantia_meses?` A garantia dela (${c.garantia_meses} meses) passa aos produtos da Tabela de Preços deste código.`:''}`:`${f} ficou sem certificado.`);
+  message(c.id?`Certificado de ${f}: ${c.rotulo||c.tipo||''}.${c.garantia_meses?` A garantia dela (${c.garantia_meses} meses) passa aos produtos da tela Vendas deste código.`:''}`:`${f} ficou sem certificado.`);
  }catch(e){message(e.message,true);}
  if(p2Menu.campo==='certificado'&&p2Menu.sku===sku)p2Close(false);
  refreshProductMenuCells();refreshProductRulesCells();

@@ -504,8 +504,8 @@ async def test_mudar_o_ads_fica_no_historico(client: AsyncClient, db: AsyncSessi
         .all()
     )
     assert produto.depois["gasto_dia"] == 40.0
-    assert nomes.nome_tabela("pricing_ads_conta") == "Ads da conta (Tabela de preços)"
-    assert nomes.nome_tabela("pricing_ads_produto") == "Ads do produto (Tabela de preços)"
+    assert nomes.nome_tabela("pricing_ads_conta") == "Ads da conta (Vendas)"
+    assert nomes.nome_tabela("pricing_ads_produto") == "Ads do produto (Vendas)"
     assert nomes.nome_campo("pode_gastar_pct") == "Ads: pode gastar (%)"
     assert nomes.nome_campo("gasto_dia") == "Ads: gasto por dia"
 

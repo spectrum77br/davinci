@@ -342,7 +342,7 @@ async def scan_missing_skus(
         divergent_depts: list[str] = []
 
         if not pp_list:
-            issues.append("Fora da tabela de preços")
+            issues.append("Fora da tela Vendas")
         else:
             # "Custo divergente" só pra produtos SIMPLES. Compostos
             # guardam o custo TOTAL no Bling mas custos unitários por

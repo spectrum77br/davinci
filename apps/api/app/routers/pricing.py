@@ -3449,7 +3449,7 @@ async def patch_store_info(
                 raise HTTPException(400, detail={
                     "code": "store_info_platform_has_pricing_accounts",
                     "message": (
-                        "Retire os tipos ou desvincule as contas da tabela de preços "
+                        "Retire os tipos ou desvincule as contas da tela Vendas "
                         "antes de mudar a plataforma desta loja."
                     ),
                 })
@@ -3676,7 +3676,7 @@ async def set_store_info_department(
                 "code": "departamento_invalido",
                 "message": (
                     "Catálogo não é mais tipo de loja: ligue o Catálogo ML na conta de "
-                    "kit, em Tabela de preços › Contas"
+                    "kit, em Vendas › Contas"
                 ),
             },
         )

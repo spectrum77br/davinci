@@ -15,13 +15,15 @@ from app.services.pricing.posicoes import POSICOES
 # Nome do MENU ou da ABA, que é o que a pessoa clica. Prefixo mais longo vence.
 PAGINAS: dict[str, str] = {
     "/celulares": "Admin › Celulares",
-    "/pricing/contas": "Tabela de preços › Contas",
-    "/pricing/produtos": "Tabela de preços › Produtos",
+    # M-527 (06/12/2026): a Tabela de preços virou "Vendas" (só o nome; a rota fica). Os registros
+    # antigos ficam com "Tabela de preços" e o filtro acha os dois (TELAS_RENOMEADAS, abaixo).
+    "/pricing/contas": "Vendas › Contas",
+    "/pricing/produtos": "Vendas › Produtos",
     # Concorrência saiu em 13/11/2026; fica para os registros antigos.
-    "/pricing/concorrencia": "Tabela de preços › Concorrência",
+    "/pricing/concorrencia": "Vendas › Concorrência",
     # Faturamento virou botão da Tabela de Preços em 13/11/2026.
-    "/pricing/faturamento": "Tabela de preços › Faturamento",
-    "/pricing": "Tabela de preços",
+    "/pricing/faturamento": "Vendas › Faturamento",
+    "/pricing": "Vendas",
     "/produtos": "Produtos",
     # Anúncios virou aba de Produtos em 13/11/2026 (/anuncios redireciona).
     "/anuncios": "Produtos › Anúncios",
@@ -117,7 +119,7 @@ API: dict[str, str] = {
     "/api/celulares": "Admin › Celulares",
     "/api/bancos": "Cadastros › Banco",
     "/api/pricing/store-info": "Cadastros › Contas",
-    "/api/pricing": "Tabela de preços",
+    "/api/pricing": "Vendas",
     "/api/products": "Produtos",
     # Botões da tela Produtos (17/11/2026): Atualizar e Organizar.
     "/api/produtos": "Produtos",
@@ -230,6 +232,12 @@ TELAS_RENOMEADAS: dict[str, str] = {
     "Cadastros › Envios Threema": "Cadastros › Threema",
     # M-517 (05/12/2026): Importação virou Compras.
     "Importação": "Compras",
+    # M-527 (06/12/2026): Tabela de preços virou Vendas (a tela e as abas).
+    "Tabela de preços": "Vendas",
+    "Tabela de preços › Contas": "Vendas › Contas",
+    "Tabela de preços › Produtos": "Vendas › Produtos",
+    "Tabela de preços › Concorrência": "Vendas › Concorrência",
+    "Tabela de preços › Faturamento": "Vendas › Faturamento",
 }
 
 
@@ -577,23 +585,23 @@ PARAMETROS_SECRETOS = {"token", "secret", "state"}
 # --- o que mudou -------------------------------------------------------------
 TABELAS: dict[str, str] = {
     "pricing_overrides": "Preço da célula",
-    "pricing_accounts": "Conta (Tabela de preços)",
-    "pricing_products": "Produto (Tabela de preços)",
-    "audit_dismissed_skus": "Pendência dispensada (Tabela de preços)",
+    "pricing_accounts": "Conta (Vendas)",
+    "pricing_products": "Produto (Vendas)",
+    "audit_dismissed_skus": "Pendência dispensada (Vendas)",
     "audit_uploads": "Planilha da auditoria de preços",
     "audit_runs": "Rodada da auditoria de preços",
-    "pricing_product_variant": "Variação de produto (Tabela de preços)",
+    "pricing_product_variant": "Variação de produto (Vendas)",
     # M-2 (17/11/2026, migration 0499): a margem de erro da conferência.
-    "pricing_conferencia_margem": "Margem de erro geral (Tabela de preços)",
-    "pricing_conferencia_margem_produto": "Margem de erro do produto (Tabela de preços)",
+    "pricing_conferencia_margem": "Margem de erro geral (Vendas)",
+    "pricing_conferencia_margem_produto": "Margem de erro do produto (Vendas)",
     # M-12 (18/11/2026, migration 0503): o Ads da aba Contas.
-    "pricing_ads_conta": "Ads da conta (Tabela de preços)",
-    "pricing_ads_produto": "Ads do produto (Tabela de preços)",
+    "pricing_ads_conta": "Ads da conta (Vendas)",
+    "pricing_ads_produto": "Ads do produto (Vendas)",
     # M-218/M-221 (01/12/2026, migration 0542): as sub-abas Tarefas e Resumo.
-    "pricing_tarefas": "Tarefa (Tabela de preços)",
-    "pricing_tarefas_resumo": "Resumo das tarefas (Tabela de preços)",
+    "pricing_tarefas": "Tarefa (Vendas)",
+    "pricing_tarefas_resumo": "Resumo das tarefas (Vendas)",
     # M-501 (05/12/2026, migration 0573): os centros de custo de cada tarefa.
-    "pricing_tarefa_centros": "Centro de custo da tarefa (Tabela de preços)",
+    "pricing_tarefa_centros": "Centro de custo da tarefa (Vendas)",
     "store_info": "Conta (Cadastros › Contas)",
     # M-357 (03/12/2026, migration 0557): a coluna Flex (o nome da linha é o da conta).
     "store_info_flex": "Flex da conta (Cadastros › Contas)",
@@ -812,8 +820,9 @@ CAMPOS: dict[str, str] = {
     # (produto_regras.ncm, só os 8 algarismos); o da Importação (import_products.ncm) tem o mesmo
     # nome.
     "ncm": "NCM",
-    # M-153 (28/11/2026, migration 0528): a caixinha "Tabela de Preços" do Centro de custo.
-    "tabela_precos": "Tabela de Preços",
+    # M-153 (28/11/2026, migration 0528): a caixinha "Tabela de Preços" do Centro de custo
+    # (M-527, 06/12/2026: a caixinha se chama "Vendas", como a tela).
+    "tabela_precos": "Vendas",
     # M-158 (29/11/2026, migration 0530): vínculo manual (product_links / vinculo_desfeito).
     "origem": "Origem",
     "origem_por": "Origem definida por",

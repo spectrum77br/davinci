@@ -113,7 +113,7 @@ _ONDE_INFORMAR = {
     "denuncia_relatorio": "Denúncia › Robô › quem recebe o relatório",
     "denuncia_robo": "Denúncia › Robô › quem recebe o aviso",
     # 04/12/2026: a Conferência saiu do Marketing e é sub-aba da Tabela de Preços.
-    "conferencia_shopee": "Tabela de Preços › Conferência › quem recebe",
+    "conferencia_shopee": "Vendas › Conferência › quem recebe",
 }
 
 _ERROS = {

@@ -822,10 +822,10 @@ async def test_mudar_a_margem_fica_no_historico(client: AsyncClient, db: AsyncSe
     ).scalars().all()
     assert (mudou.antes["margem_pct"], mudou.depois["margem_pct"]) == (8.0, 6.0)
     assert nomes.nome_tabela("pricing_conferencia_margem") == (
-        "Margem de erro geral (Tabela de preços)"
+        "Margem de erro geral (Vendas)"
     )
     assert nomes.nome_tabela("pricing_conferencia_margem_produto") == (
-        "Margem de erro do produto (Tabela de preços)"
+        "Margem de erro do produto (Vendas)"
     )
     assert nomes.nome_campo("margem_pct") == "Margem de erro (%)"
 

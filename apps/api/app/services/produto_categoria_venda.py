@@ -140,7 +140,7 @@ def da_linha(
         )
         return CategoriaVenda(
             CASO_LINHA_OUTRO_CENTRO,
-            f"A linha da Tabela de Preços é do {dep}: a categoria de venda é a da linha. Para "
+            f"A linha da tela Vendas é do {dep}: a categoria de venda é a da linha. Para "
             f"mudar, {volta}.",
             segmento=folha,
             origem="linha" if folha is not None else None,
@@ -150,10 +150,10 @@ def da_linha(
     return CategoriaVenda(
         CASO_LINHA,
         (
-            f"Categorias de {tabela}. Vale para a linha inteira da Tabela de Preços e muda o "
+            f"Categorias de {tabela}. Vale para a linha inteira da tela Vendas e muda o "
             "preço (pede confirmação)."
             if tabela
-            else "A linha da Tabela de Preços não tem departamento: sem categorias de venda."
+            else "A linha da tela Vendas não tem departamento: sem categorias de venda."
         ),
         segmento=folha,
         origem="linha" if folha is not None else None,

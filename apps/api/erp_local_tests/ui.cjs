@@ -421,7 +421,7 @@ test('M-70: the product editor shows only the clean head and its tabs, without t
   assert.equal(d.body.dataset.productEditor,'true');
   for(const gone of ['[name=unit]','[name=price]','[name=condition]','[name=product_type]','.product-head-image','.product-head-grid','[name=brand]','[name=voltage]','[name=gtin]','[name=department]','[name=dimension_unit]','[name=net_weight_kg]','[name=volumes]','#product-image-gallery','#product-suppliers-body','[name=tax_ncm]','#product-links','[name=stock_min]','[name=stock_max]','[name=crossdocking]','[name=location]'])assert.equal(form.querySelector(gone),null,gone);
   // O "Formato" de hoje é o da M-108 (só informa: Simples/Composto); o antigo (select) não volta.
-  assert.doesNotMatch(form.textContent,/Preço venda|Lido da Tabela de Preços/);
+  assert.doesNotMatch(form.textContent,/Preço venda|Lido da tela Vendas/);
   assert.equal(form.querySelector('select[name=format],[name=product_format]'),null);
   // M-358 (03/12/2026): as abas Envio e Especificações (a antiga Características).
   assert.deepEqual([...form.querySelectorAll('[data-product-edit-tab]')].map(b=>b.textContent),['Envio','Especificações']);
@@ -650,7 +650,7 @@ test('M-72: Fotos and Embalagem show the Tabela de Preços selos and open the sa
 test('M-72: without a line, without permission, outside the frame or without the DaVinci the selos only read',async()=>{
   // Sem linha na Tabela de Preços: os dois apagados, com a dica.
   const none=await mediaEditor(fullProduct({price_table:null}),{media:mediaRow});
-  for(const campo of ['fotos','embalagem']){const b=none.selo(campo);assert.equal(b.disabled,true);assert.equal(b.title,'Produto sem linha na Tabela de Preços');assert.equal(b.textContent,'+ Adicionar');}
+  for(const campo of ['fotos','embalagem']){const b=none.selo(campo);assert.equal(b.disabled,true);assert.equal(b.title,'Produto sem linha na tela Vendas');assert.equal(b.textContent,'+ Adicionar');}
   assert.deepEqual(none.asked,[]);
   // Quem não pode editar e não há pasta: "—", como na Tabela de Preços.
   const viewer=await mediaEditor(comLinha(),{media:{...mediaRow,fotos_url:null,fotos_path:null,fotos_count:null,videos_count:null,pode_editar:false}});
@@ -692,8 +692,8 @@ function categoriaVendaComoServidor(d){
   if(linha){
     const nome=linha.centro_custo||linha.departamento,tem=!!linha.categoria_venda;
     const base={segment_id:tem?linha.segment_id:null,nome:tem?linha.categoria_venda:null,ativa:tem?linha.categoria_venda_ativa!==false:null,product_type:tem?linha.product_type:null,origem:tem?'linha':null,centro_custo:nome,tabela:`Contas ${nome}`,guardada_outra_tabela:null};
-    if(d.centro_custo_id&&d.centro_custo_id!==linha.centro_custo_id)return {...base,caso:'linha_outro_centro',editavel:false,opcoes:[],nota:`A linha da Tabela de Preços é do ${linha.departamento}: a categoria de venda é a da linha. Para mudar, volte o centro de custo para ${nome}.`};
-    return {...base,caso:'linha',editavel:true,opcoes:azM143(linha.opcoes||[]).map(o=>({segment_id:o.segment_id,nome:o.nome,product_type:o.product_type})),nota:`Categorias de Contas ${nome}. Vale para a linha inteira da Tabela de Preços e muda o preço (pede confirmação).`};
+    if(d.centro_custo_id&&d.centro_custo_id!==linha.centro_custo_id)return {...base,caso:'linha_outro_centro',editavel:false,opcoes:[],nota:`A linha da tela Vendas é do ${linha.departamento}: a categoria de venda é a da linha. Para mudar, volte o centro de custo para ${nome}.`};
+    return {...base,caso:'linha',editavel:true,opcoes:azM143(linha.opcoes||[]).map(o=>({segment_id:o.segment_id,nome:o.nome,product_type:o.product_type})),nota:`Categorias de Contas ${nome}. Vale para a linha inteira da tela Vendas e muda o preço (pede confirmação).`};
   }
   const id=d.centro_custo_id||d.centro_custo_herdado?.id||null,centro=id?nomesCentroM143[id]||id:null;
   const vazio={segment_id:null,nome:null,ativa:null,product_type:null,origem:null,centro_custo:centro,tabela:null,opcoes:[],guardada_outra_tabela:null,editavel:false};
@@ -889,7 +889,7 @@ const opcoesCelular=[['S-ACE','Acessórios'],['S-DIV','Diversos'],['S-REG','Regu
 const linhaUranyx={id:'L19',nome:'Uranyx F105',codigos:['dg019','dg020'],departamento:'Celular',centro_custo_id:'CEL',centro_custo:'Celular',segment_id:'S-REG',categoria_venda:'Regular',categoria_venda_ativa:true,product_type:3,opcoes:opcoesCelular};
 // O exemplo do pedido: "Uranyx F105 12.64 - Preto + Óculos" (dg019.ra+a020.ra).
 const kitUranyx=(extra={})=>fullProduct({sku:'dg019.ra+a020.ra',name:'Uranyx F105 12.64 - Preto + Óculos',category:{version:1,id:'c2',path:[{name:'Celular Kit'}]},price_table:{line:'dg019,dg020',line_name:'Uranyx F105',department:'Celular',pricing_id:'L19'},...extra});
-const regrasUranyx=(extra={})=>({...regrasVazias,sku:'dg019.ra+a020.ra',sku_base:'dg019+a020',centro_custo_id:null,centro_custo:null,centro_custo_herdado:{id:'CEL',nome:'Celular'},centro_custo_origem:'do departamento da linha da Tabela de Preços',linha:JSON.parse(JSON.stringify(linhaUranyx)),...extra});
+const regrasUranyx=(extra={})=>({...regrasVazias,sku:'dg019.ra+a020.ra',sku_base:'dg019+a020',centro_custo_id:null,centro_custo:null,centro_custo_herdado:{id:'CEL',nome:'Celular'},centro_custo_origem:'do departamento da linha da tela Vendas',linha:JSON.parse(JSON.stringify(linhaUranyx)),...extra});
 const categoriasM73=[{id:'c1',name:'Malas',path:'Malas',status:'active'},{id:'c2',name:'Celular Kit',path:'Celular Kit',status:'active'},{id:'c3',name:'Celular',path:'Celular',status:'active'}];
 const m73Paths=['/api/produto-regras/','/api/centros-custo','/api/produto-cadastros/listas','/api/produto-cadastros/cores','/api/produto-cadastros/condicoes','/api/produto-cadastros/composicoes','/api/produto-cadastros/modelos','/api/pricing/products/','/api/produtos/trocar-tag','/api/erp-local/catalog/bulk-category'];
 // O produto como o /api/erp-local/state do servidor manda (api.py, light_product): sem a linha da
@@ -968,7 +968,7 @@ async function menusEditor(product,{rules=regrasUranyx(),status=200,consulta,me,
       if(method==='PUT'&&'categoria_venda_id' in body){
         if(box.vendaRecusa)return reply(box.vendaRecusa.status,box.vendaRecusa.body);
         const cv=categoriaVendaComoServidor(data),id=body.categoria_venda_id||null;
-        if(data.linha)return reply(409,{detail:{code:'categoria_venda_da_linha',message:cv.caso==='linha_outro_centro'?cv.nota:'Este produto tem linha na Tabela de Preços: a categoria de venda é a da linha inteira (troque pela linha, com confirmação).'}});
+        if(data.linha)return reply(409,{detail:{code:'categoria_venda_da_linha',message:cv.caso==='linha_outro_centro'?cv.nota:'Este produto tem linha na tela Vendas: a categoria de venda é a da linha inteira (troque pela linha, com confirmação).'}});
         if(id&&!cv.opcoes.some(o=>o.segment_id===id))return reply(400,{detail:{code:'categoria_venda_invalida',message:`Essa categoria de venda não é de ${cv.tabela} (o centro de custo do produto). Feche e abra o produto de novo.`}});
         data.categoria_venda_id=id;
       }
@@ -1039,9 +1039,9 @@ test('M-73: row 2 starts with Centro de custo, Categoria and Categoria de venda,
   for(const c of row){const b=c.querySelector('[data-p2-menu]');assert.equal(b.type,'button');assert.equal(b.disabled,false,c.dataset.campo);assert.equal(b.getAttribute('aria-haspopup'),'true');assert.ok(b.querySelector('svg.p2-menu-seta'));assert.equal(b.name,'');}
   // Em branco, o centro é o departamento (em cinza), com a origem na dica.
   assert.ok(e.caixa('centro_custo').classList.contains('is-herdado'));
-  assert.match(e.caixa('centro_custo').title,/Em branco: usa Celular \(do departamento da linha da Tabela de Preços\)/);
+  assert.match(e.caixa('centro_custo').title,/Em branco: usa Celular \(do departamento da linha da tela Vendas\)/);
   // M-143: a dica é a nota do caso que o DaVinci leu (com linha: a linha inteira, muda o preço).
-  assert.equal(e.caixa('categoria_venda').title,'Categorias de Contas Celular. Vale para a linha inteira da Tabela de Preços e muda o preço (pede confirmação).');
+  assert.equal(e.caixa('categoria_venda').title,'Categorias de Contas Celular. Vale para a linha inteira da tela Vendas e muda o preço (pede confirmação).');
   // Nenhum menu aberto até clicar; os centros só são lidos ao abrir.
   assert.equal(e.document.querySelector('[data-p2-menu-box]'),null);assert.equal(e.mine('/api/centros-custo').length,0);
   // Produto sem centro mostra "—".
@@ -1063,7 +1063,7 @@ test('M-73: Centro de custo reads Cadastros › Centro de custo when it opens, k
   assert.equal(e.document.querySelector('[data-p2-menu-box]'),null,'o menu fecha depois de gravar');
   assert.match(e.notice(),/Centro de custo de dg019\+a020: Brinquedos/);
   // Centro diferente do departamento da linha: a Categoria de venda trava, dizendo de quem é a linha.
-  assert.equal(e.caixa('categoria_venda').disabled,true);assert.match(e.caixa('categoria_venda').title,/A linha da Tabela de Preços é do Celular/);
+  assert.equal(e.caixa('categoria_venda').disabled,true);assert.match(e.caixa('categoria_venda').title,/A linha da tela Vendas é do Celular/);
   // Lido de novo a cada abertura: um centro criado agora aparece; desmarcar o escolhido volta ao departamento.
   e.box.centros=[...centrosM73,{id:'PAP',nome:'Papelaria',fixo:false,segment_id:null}];
   await e.abrir('centro_custo');
@@ -1128,7 +1128,7 @@ test('M-73: after the Categoria changes, the rules are read again with the whole
   assert.equal(e.caixa('categoria').textContent,'Celular');
   assert.equal(e.caixa('categoria_venda').textContent,'Regular');assert.equal(e.caixa('categoria_venda').disabled,false);
   assert.doesNotMatch(e.caixa('categoria_venda').title,/Produto sem linha/);
-  assert.equal(e.caixa('centro_custo').textContent,'Celular');assert.match(e.caixa('centro_custo').title,/da linha da Tabela de Preços/);
+  assert.equal(e.caixa('centro_custo').textContent,'Celular');assert.match(e.caixa('centro_custo').title,/da linha da tela Vendas/);
   // O ERP pula ("Já está nesta categoria"): o mesmo caminho, a linha continua.
   pula={status:200,body:{changed:0,skipped:[{sku:'dg019.ra+a020.ra',reason:'Já está nesta categoria'}],message:'Nada alterado'}};
   await e.abrir('categoria');await e.marcar('categoria','Celular Kit');await ticks(20);
@@ -1340,11 +1340,11 @@ test('M-73: Categoria de venda lists the active ones of the line department, ask
   assert.equal(e.calls.at(-1).method,'GET');
   // M-143: em A–Z (antes, na ordem das colunas); o product_type de cada uma continua o mesmo.
   assert.deepEqual(e.opcoes('categoria_venda'),[['Acessórios',false],['Apple',false],['Diversos',false],['Regular',true],['Robusto',false]]);
-  assert.equal(menu.querySelector('.p2-menu-nota').textContent,'Categorias de Contas Celular. Vale para a linha inteira da Tabela de Preços e muda o preço (pede confirmação).');
+  assert.equal(menu.querySelector('.p2-menu-nota').textContent,'Categorias de Contas Celular. Vale para a linha inteira da tela Vendas e muda o preço (pede confirmação).');
   await e.marcar('categoria_venda','Robusto');
   const janela=()=>e.document.getElementById('p2-confirmar');
   assert.ok(janela());assert.equal(janela().getAttribute('role'),'dialog');
-  assert.equal(janela().querySelector('[data-p2-confirmar-texto]').textContent,'Isso muda a margem/frete da linha Uranyx F105 (dg019, dg020) na Tabela de Preços. Continuar?');
+  assert.equal(janela().querySelector('[data-p2-confirmar-texto]').textContent,'Isso muda a margem/frete da linha Uranyx F105 (dg019, dg020) na tela Vendas. Continuar?');
   // Cancelar não muda nada.
   janela().querySelector('[data-p2-confirmar="nao"]').click();await ticks();
   assert.equal(janela(),null);assert.equal(e.mine('/api/pricing/products/').length,0);
@@ -1358,17 +1358,17 @@ test('M-73: Categoria de venda lists the active ones of the line department, ask
   // A rota recusa só com o código: a frase em português.
   recusa={status:400,body:{detail:{code:'invalid_segment'}}};
   await e.abrir('categoria_venda');await e.marcar('categoria_venda','Apple');janela().querySelector('[data-p2-confirmar="sim"]').click();await ticks(10);
-  assert.equal(e.notice(),'Esta categoria de venda não existe mais neste departamento da Tabela de Preços.');
+  assert.equal(e.notice(),'Esta categoria de venda não existe mais neste departamento da tela Vendas.');
   assert.equal(e.caixa('categoria_venda').textContent,'Robusto');
   // Sem linha na Tabela de Preços: desde a M-143, liberada (a escolha fica no produto; testes da M-143).
   const s=await menusEditor(kitUranyx({price_table:null}),{rules:regrasUranyx({linha:null,centro_custo_herdado:{id:'CEL',nome:'Celular'},centro_custo_origem:'da categoria Celular Kit'})});
   // M-125: vazia, a dica (a nota do caso) ganha a frase do obrigatório.
-  assert.equal(s.caixa('categoria_venda').disabled,false);assert.equal(s.caixa('categoria_venda').title,'Categorias de Contas Celular (pelo centro de custo Celular).\nObrigatório. Sem linha na Tabela de Preços, fica guardada no produto.');assert.equal(s.caixa('categoria_venda').textContent,'—');
+  assert.equal(s.caixa('categoria_venda').disabled,false);assert.equal(s.caixa('categoria_venda').title,'Categorias de Contas Celular (pelo centro de custo Celular).\nObrigatório. Sem linha na tela Vendas, fica guardada no produto.');assert.equal(s.caixa('categoria_venda').textContent,'—');
   assert.match(s.caixa('centro_custo').title,/Em branco: usa Celular \(da categoria Celular Kit\)/);
   assert.equal(s.mine('/api/produto-regras/')[0].url,'/api/produto-regras/dg019.ra%2Ba020.ra?categoria=Celular+Kit');
   // Centro escolhido diferente do departamento da linha: travada (não muda o departamento da linha).
   const t=await menusEditor(kitUranyx(),{rules:regrasUranyx({centro_custo_id:'ELE',centro_custo:'Eletro'})});
-  assert.equal(t.caixa('categoria_venda').disabled,true);assert.match(t.caixa('categoria_venda').title,/A linha da Tabela de Preços é do Celular/);
+  assert.equal(t.caixa('categoria_venda').disabled,true);assert.match(t.caixa('categoria_venda').title,/A linha da tela Vendas é do Celular/);
   t.caixa('categoria_venda').click();await ticks();assert.equal(t.document.querySelector('[data-p2-menu-box]'),null);
 });
 
@@ -2705,7 +2705,7 @@ const MEDIDAS=['comprimento','largura','altura','peso'];
 // O exemplo da M-124: b001 "Kit 6 Malas Lisa M2 - Branco", medidas 20, 15, 8 e 0,5 (mala, com linha e Modelo, sem certificado).
 const linhaB001={...linhaUranyx,id:'LB1',nome:'Kit 6 Malas Lisa M2',codigos:['b001'],departamento:'Mala',centro_custo_id:'MAL',centro_custo:'Mala',categoria_venda:'Kit 6 Malas'};
 const b001=(extra={})=>fullProduct({sku:'b001',name:'Kit 6 Malas Lisa M2 - Branco',cost_price:'150.0000',category:{version:1,id:'c1',path:[{name:'Malas'}]},details:{...fullDetails,length_cm:'20.000',width_cm:'15.000',height_cm:'8.000',gross_weight_kg:'0.500'},price_table:{line:'b001',line_name:'Kit 6 Malas Lisa M2',department:'Mala',pricing_id:'LB1',ean:'',certificate:'',certificate_number:'',certificate_valid_until:'',model:'M2',warranty_months:3,priority:'',photos_url:'',packaging_url:''},...extra});
-const regrasB001=(extra={})=>regrasM124({sku:'b001',sku_base:'b001',centro_custo_id:null,centro_custo:null,centro_custo_herdado:{id:'MAL',nome:'Mala'},centro_custo_origem:'do departamento da linha da Tabela de Preços',linha:JSON.parse(JSON.stringify(linhaB001)),duimp_herdada:'mala importada pela duimp 26BR0007777777-7',modelo_efetivo:null,modelo_origem:null,modelo_travado:false,...extra});
+const regrasB001=(extra={})=>regrasM124({sku:'b001',sku_base:'b001',centro_custo_id:null,centro_custo:null,centro_custo_herdado:{id:'MAL',nome:'Mala'},centro_custo_origem:'do departamento da linha da tela Vendas',linha:JSON.parse(JSON.stringify(linhaB001)),duimp_herdada:'mala importada pela duimp 26BR0007777777-7',modelo_efetivo:null,modelo_origem:null,modelo_travado:false,...extra});
 // M-210/M-211 (01/12/2026): b001 não tem certificado — o "Modelo do certificado" vem vazio do DaVinci (o M2
 // da linha não aparece mais; o modelo da mala é o Produto modelo).
 const semMedidas={...fullDetails,length_cm:null,width_cm:null,height_cm:null,gross_weight_kg:null};
@@ -2875,7 +2875,7 @@ test('M-125: the hint only on the listed fields and only while empty; inherited 
   // Medidas: na caixa Real e no bloco dela (não no Anúncio); Custo idem quando vazio.
   for(const c of MEDIDAS){assert.equal(z.real(c).title,'Obrigatório. Vem do Bling até a troca.');assert.equal(z.real(c).closest('[data-p2-medida-real]').title,'Obrigatório. Vem do Bling até a troca.');assert.doesNotMatch(z.anuncio(c).title,/Obrigatório/);}
   // Categoria de venda (M-143: sem linha, a nota do caso + a frase).
-  assert.equal(z.caixa('categoria_venda').title,'Categorias de Contas Celular (pelo centro de custo Celular).\nObrigatório. Sem linha na Tabela de Preços, fica guardada no produto.');
+  assert.equal(z.caixa('categoria_venda').title,'Categorias de Contas Celular (pelo centro de custo Celular).\nObrigatório. Sem linha na tela Vendas, fica guardada no produto.');
   assert.equal(z.cell('categoria_venda').querySelector('label').title,z.caixa('categoria_venda').title);
   // Os outros obrigatórios ficam marcados sem frase nova (DUIMP).
   assert.doesNotMatch(z.caixa('duimp_padrao').title,/Obrigatório/);
@@ -2930,7 +2930,7 @@ test('M-126/M-251: z0400 without a line — Fotos and Embalagem stay off; Fotos 
   const d=e.document;
   // Uma chamada ao abrir o produto traz os dois quadros, com o login da pessoa.
   assert.deepEqual(e.calls.filter(c=>c.url.startsWith('/api/produto-midias/')).map(c=>[c.url,c.method,c.credentials]),[['/api/produto-midias/z0400','GET','same-origin']]);
-  for(const campo of ['fotos','embalagem']){const b=e.selo(campo);assert.equal(b.disabled,true);assert.equal(b.title,'Produto sem linha na Tabela de Preços');}
+  for(const campo of ['fotos','embalagem']){const b=e.selo(campo);assert.equal(b.disabled,true);assert.equal(b.title,'Produto sem linha na tela Vendas');}
   // M-251: a faixa do título DIMENSÕES só com o título; Fotos medidas é a 4ª caixa de Características,
   // com o rótulo e o botão das vizinhas.
   const head=d.querySelector('.product-group[data-grupo=dimensoes]>.product-group-head');
@@ -3104,7 +3104,7 @@ test('M-142/M-211: z2813.mala (no line) with a certificate without number — Mo
   await e.change(m,'  M3-24  ');
   assert.deepEqual(e.puts().map(c=>[c.url,c.body,c.credentials]),[['/api/produto-regras/z2813.mala?categoria=Celular',{modelo:'M3-24'},'same-origin']]);
   assert.equal(e.modelo().value,'M3-24');assert.equal(e.notice(),'Modelo de z2813: M3-24.');
-  assert.equal(e.modelo().title,'Digitado para este produto. Vale para o código z2813 em todas as tags. Em branco apaga o digitado (volta o da linha da Tabela de Preços, se ela tiver).');
+  assert.equal(e.modelo().title,'Digitado para este produto. Vale para o código z2813 em todas as tags. Em branco apaga o digitado (volta o da linha da tela Vendas, se ela tiver).');
   // O mesmo valor não grava de novo.
   await e.change(e.modelo(),'M3-24');assert.equal(e.puts().length,1);
   // O DaVinci recusa (mais de 120 letras): a caixa volta ao anterior e a tela diz o motivo.
@@ -3172,7 +3172,7 @@ test('M-142/M-211: the Certificado menu lists every certification A–Z, one per
   await e.marcar('certificado','mala de bordo — MB-20 — Inmetro 012345/2026');
   assert.deepEqual(e.puts().at(-1).body,{certificado_id:'F-MB20'});
   assert.deepEqual(e.valores(),['MB-20','Inmetro','012345/2026','31/03/2027']);assert.equal(e.modelo().disabled,true);
-  assert.equal(e.notice(),'Certificado de z2813: mala de bordo — MB-20 — Inmetro 012345/2026. A garantia dela (12 meses) passa aos produtos da Tabela de Preços deste código.');
+  assert.equal(e.notice(),'Certificado de z2813: mala de bordo — MB-20 — Inmetro 012345/2026. A garantia dela (12 meses) passa aos produtos da tela Vendas deste código.');
   // Desmarcar a marcada: o código fica sem certificado ("nenhum") e, M-211, o Modelo do certificado fica
   // vazio e travado, sem " *" e sem marca (o digitado continua guardado).
   await e.abrir('certificado');await e.marcar('certificado','mala de bordo — MB-20 — Inmetro 012345/2026');
@@ -3196,7 +3196,7 @@ test('M-142: a certificate stored on the line opens checked and unchecking it le
   // Sem escolha feita: vale o da linha, que abre marcado.
   const e=await certEditor(dg115M125(),{rules:regrasDg115M125Base(),linhaCert:'F-USM003',linhaModelo:'A17 Pro Max'});
   assert.deepEqual(e.valores(),['USM003','Anatel','07197-26-18234','30/07/2028']);
-  assert.match(e.caixa('certificado').title,/A gravada na linha da Tabela de Preços \(nada escolhido para o código dg115\)\./);
+  assert.match(e.caixa('certificado').title,/A gravada na linha da tela Vendas \(nada escolhido para o código dg115\)\./);
   await e.abrir('certificado');assert.deepEqual(e.opcoes('certificado').filter(([,on])=>on),[['smartphone 4G — USM003 — Anatel 07197-26-18234',true]]);
   // Desmarcar: sem certificado mesmo com o da linha; M-211: o Modelo do certificado fica vazio e travado
   // (nunca o modelo da linha).
@@ -3206,11 +3206,11 @@ test('M-142: a certificate stored on the line opens checked and unchecking it le
   // Com um certificado sem número, o Modelo do certificado cai no da linha, livre, como antes.
   await e.abrir('certificado');await e.marcar('certificado','bateria a17 — sem modelo — Anatel (sem número)');
   assert.deepEqual(e.valores(),['A17 Pro Max','Anatel','','']);assert.equal(e.modelo().disabled,false);
-  assert.equal(e.modelo().title,'O da linha da Tabela de Preços (nada digitado). Digitado, vale para o código dg115 em todas as tags.');
+  assert.equal(e.modelo().title,'O da linha da tela Vendas (nada digitado). Digitado, vale para o código dg115 em todas as tags.');
   // Apagar o Modelo que vem da linha, sem nada digitado: não há o que apagar (continua o da linha).
   const antes=e.puts().length;await e.change(e.modelo(),'');
   assert.equal(e.puts().length,antes);assert.equal(e.modelo().value,'A17 Pro Max');
-  assert.equal(e.notice(),'Modelo de dg115: nada digitado; vale o da linha da Tabela de Preços (A17 Pro Max).');
+  assert.equal(e.notice(),'Modelo de dg115: nada digitado; vale o da linha da tela Vendas (A17 Pro Max).');
   // O DaVinci recusa: a caixa volta ao que era e a tela mostra o motivo.
   e.srv.recusa={status:400,body:{detail:{code:'certificado_invalido',message:'Certificação não encontrada: ela pode ter sido excluída em Compras › Certificações. Feche e abra o produto de novo.'}}};
   await e.abrir('certificado');await e.marcar('certificado','fone com fio — UFF001 — Isento');
@@ -3237,7 +3237,7 @@ test('M-142: a certificate stored on the line opens checked and unchecking it le
 test('M-142: a product without a line whose family has a certificate (price_table only with the certificate, pricing_id "") keeps Fotos and Embalagem off, "Produto sem linha"',async()=>{
   const soCertificado={line:null,line_name:null,pricing_id:'',department:'',ean:'',certificate:'Anatel',certificate_number:'07197-26-18234',certificate_valid_until:'30/07/2028',model:'USM003',warranty_months:null,priority:'',photos_url:'',packaging_url:''};
   const e=await mediaEditor(fullProduct({sku:'z2813.mala',price_table:soCertificado}),{media:mediaRow});
-  for(const campo of ['fotos','embalagem']){const b=e.selo(campo);assert.equal(b.tagName,'BUTTON');assert.equal(b.disabled,true);assert.equal(b.title,'Produto sem linha na Tabela de Preços');assert.equal(b.textContent,'+ Adicionar');}
+  for(const campo of ['fotos','embalagem']){const b=e.selo(campo);assert.equal(b.tagName,'BUTTON');assert.equal(b.disabled,true);assert.equal(b.title,'Produto sem linha na tela Vendas');assert.equal(b.textContent,'+ Adicionar');}
   assert.deepEqual(e.asked,[],'não pede as fotos de linha nenhuma');
 });
 
@@ -3250,7 +3250,7 @@ const kitsM208=[['K8','Kit 8','+a003+a019+a020'],['K1','Kit 1','+a001'],['K4','K
 const MODELOS_M208=['M1 Listrada','M2 Lisa','M3 Chanfrada','M4 Losangulo','M5 Mista','M6 Sorriso','ME1 Executivo','ME2 Executivo','P1 Brilho Listrada','P2 Arco','P3 Fashion','P4 Escudo','P5 Seta','P6 Minecraft','P7 Onda','P8 Sinal'];
 const modelosM208=[...MODELOS_M208].reverse().map(nome=>({id:'MD-'+nome.split(' ')[0],nome,centro_custo_id:'MAL',centro_custo:'Mala',estrutura:null}));
 const b019=(extra={})=>fullProduct({sku:'b019.12.24',name:'Kit Malas Listrada M1 tamanho 12.24',cost_price:'181.0000',category:{version:1,id:'c1',path:[{name:'Malas'}]},price_table:{line:'b019',line_name:'Kit Malas Listrada M1',department:'Mala',pricing_id:'LB19',ean:'',certificate:'',certificate_number:'',certificate_valid_until:'',model:'ABS',warranty_months:3,priority:'',photos_url:'',packaging_url:''},...extra});
-const regrasB019=(extra={})=>regrasM124({sku:'b019.12.24',sku_base:'b019.12.24',centro_custo_id:null,centro_custo:null,centro_custo_herdado:{id:'MAL',nome:'Mala'},centro_custo_origem:'do departamento da linha da Tabela de Preços',linha:null,_produto_modelo:'MD-M1',...extra});
+const regrasB019=(extra={})=>regrasM124({sku:'b019.12.24',sku_base:'b019.12.24',centro_custo_id:null,centro_custo:null,centro_custo_herdado:{id:'MAL',nome:'Mala'},centro_custo_origem:'do departamento da linha da tela Vendas',linha:null,_produto_modelo:'MD-M1',...extra});
 const certUSM001={id:'F-USM001',rotulo:'smartphone 4G — USM001 — Anatel 01234-25-18234',tipo:'Anatel',numero:'01234-25-18234',validade:'30/07/2028',fim:'2028-07-30',modelo:'USM001',produto:'smartphone 4G',garantia_meses:null};
 const dg002kit=(extra={})=>fullProduct({sku:'dg002.pi+a001.pi',name:'Uranyx A15 + Fone',kind:'kit',cost_price:'420.0000',category:{version:1,id:'c2',path:[{name:'Celular Kit'}]},price_table:null,components:[{sku:'dg002.pi',quantity:'1.000'},{sku:'a001.pi',quantity:'1.000'}],structure:{version:1,mode:'virtual',components:[{sku:'dg002.pi',quantity:'1.000'},{sku:'a001.pi',quantity:'1.000'}],expanded:[]},...extra});
 const regrasDg002=(extra={})=>regrasM124({sku:'dg002.pi+a001.pi',sku_base:'dg002+a001',centro_custo_id:null,centro_custo:null,centro_custo_herdado:{id:'CEL',nome:'Celular'},centro_custo_origem:'da categoria Celular Kit',linha:null,modelo_efetivo:'USM001',modelo_origem:'certificado',modelo_travado:true,certificado:certDoProduto('dg002','coluna_sku',certUSM001,true),...extra});
@@ -3472,9 +3472,9 @@ async function eanEditor(product,{rules,linhaEan=null,repetidos={},consulta,stat
 const linhaA17={...linhaUranyx,id:'LA17',nome:'uranyx A17 pro max 12.128',codigos:['dg052','dg053','dg054'],garantia_meses:12};
 const linhaC17={...linhaUranyx,id:'LC17',nome:'uranyx C17 16.128',codigos:['dg106','dg107','dg108'],garantia_meses:12};
 const dg054=(extra={})=>fullProduct({sku:'dg054.sp',name:'Uranyx A17 Pro Max 12.128 - Branco',category:{version:1,id:'c3',path:[{name:'Celular'}]},price_table:{line:'dg052,dg053,dg054',line_name:'uranyx A17 pro max 12.128',department:'Celular',pricing_id:'LA17',ean:EAN_DG054,certificate:'',certificate_number:'',certificate_valid_until:'',model:'A17 Pro Max',warranty_months:12,priority:'sp',photos_url:'',packaging_url:''},...extra});
-const regrasDg054=(extra={})=>({...regrasVazias,sku:'dg054.sp',sku_base:'dg054',centro_custo_id:null,centro_custo:null,centro_custo_herdado:{id:'CEL',nome:'Celular'},centro_custo_origem:'do departamento da linha da Tabela de Preços',linha:JSON.parse(JSON.stringify(linhaA17)),...extra});
+const regrasDg054=(extra={})=>({...regrasVazias,sku:'dg054.sp',sku_base:'dg054',centro_custo_id:null,centro_custo:null,centro_custo_herdado:{id:'CEL',nome:'Celular'},centro_custo_origem:'do departamento da linha da tela Vendas',linha:JSON.parse(JSON.stringify(linhaA17)),...extra});
 const dg107=(extra={})=>fullProduct({sku:'dg107.sp',name:'Uranyx C17 16.128 - Laranja',category:{version:1,id:'c3',path:[{name:'Celular'}]},price_table:{line:'dg106,dg107,dg108',line_name:'uranyx C17 16.128',department:'Celular',pricing_id:'LC17',ean:'7908855929169',certificate:'',certificate_number:'',certificate_valid_until:'',model:'',warranty_months:12,priority:'sp',photos_url:'',packaging_url:''},...extra});
-const regrasDg107=(extra={})=>({...regrasVazias,sku:'dg107.sp',sku_base:'dg107',centro_custo_id:null,centro_custo:null,centro_custo_herdado:{id:'CEL',nome:'Celular'},centro_custo_origem:'do departamento da linha da Tabela de Preços',linha:JSON.parse(JSON.stringify(linhaC17)),...extra});
+const regrasDg107=(extra={})=>({...regrasVazias,sku:'dg107.sp',sku_base:'dg107',centro_custo_id:null,centro_custo:null,centro_custo_herdado:{id:'CEL',nome:'Celular'},centro_custo_origem:'do departamento da linha da tela Vendas',linha:JSON.parse(JSON.stringify(linhaC17)),...extra});
 
 test('M-186: z2813.mala (no line) — the admin types the EAN, also in modo Consulta; the screen checks it like the DaVinci (spaces and hyphens out, 8/12/13/14 digits, GS1 check digit, all zeros refused) and saves only the digits on leaving the box; the repeated EAN warning comes along; Esc, Enter, blank erases; Salvar produto never sends it',async()=>{
   const e=await eanEditor(z2813(),{rules:regrasZ2813({sku_base:'z2813.mala'}),consulta:{active:true},repetidos:{[EAN_B026]:AVISO_B026}});
@@ -3499,7 +3499,7 @@ test('M-186: z2813.mala (no line) — the admin types the EAN, also in modo Cons
   await e.change(e.ean(),' 7908-8559-04746 ');
   assert.deepEqual(e.puts().map(c=>[c.url,c.body,c.credentials]),[['/api/produto-regras/z2813.mala?categoria=Celular',{ean:EAN_B026},'same-origin']]);
   assert.equal(e.ean().value,EAN_B026);assert.equal(e.notice(),`EAN de z2813.mala: ${EAN_B026}. ${AVISO_B026}`);assert.equal(e.erro(),false);
-  assert.equal(e.ean().title,'Digitado para este produto. Vale para o código z2813.mala em todas as tags. Em branco apaga o digitado (volta o da linha da Tabela de Preços, se ela tiver).'+gtin);
+  assert.equal(e.ean().title,'Digitado para este produto. Vale para o código z2813.mala em todas as tags. Em branco apaga o digitado (volta o da linha da tela Vendas, se ela tiver).'+gtin);
   // Sem repetido: só o EAN.
   const outro='7908855900007';
   await e.change(e.ean(),outro);assert.equal(e.notice(),`EAN de z2813.mala: ${outro}.`);
@@ -3536,10 +3536,10 @@ test('M-186: dg054.sp shows 7908855913168 from the line; blank with nothing type
   assert.deepEqual(e.calls.filter(c=>c.method==='GET'&&c.path.startsWith('/api/produto-regras/')).map(c=>c.url),['/api/produto-regras/dg054.sp?linha=LA17&categoria=Celular']);
   assert.deepEqual([e.ean().value,e.ean().disabled],[EAN_DG054,false]);
   // O GTIN do cadastro é o mesmo: a dica não fala dele.
-  assert.equal(e.ean().title,'O da linha da Tabela de Preços (nada digitado). Digitado, vale para o código dg054 em todas as tags.');
+  assert.equal(e.ean().title,'O da linha da tela Vendas (nada digitado). Digitado, vale para o código dg054 em todas as tags.');
   await e.change(e.ean(),'');
   assert.equal(e.puts().length,0);assert.equal(e.ean().value,EAN_DG054);
-  assert.equal(e.notice(),`EAN de dg054: nada digitado; vale o da linha da Tabela de Preços (${EAN_DG054}).`);assert.equal(e.erro(),false);
+  assert.equal(e.notice(),`EAN de dg054: nada digitado; vale o da linha da tela Vendas (${EAN_DG054}).`);assert.equal(e.erro(),false);
   const novo='7908855900007';
   await e.change(e.ean(),novo);
   assert.deepEqual(e.puts().at(-1).body,{ean:novo});assert.equal(e.ean().value,novo);assert.equal(e.notice(),`EAN de dg054: ${novo}.`);
@@ -3547,16 +3547,16 @@ test('M-186: dg054.sp shows 7908855913168 from the line; blank with nothing type
   assert.match(e.ean().title,/ O GTIN do cadastro, que vai na nota, é 7908855913168\.$/,'GTIN diferente do EAN: na dica');
   await e.change(e.ean(),'');
   assert.deepEqual(e.puts().at(-1).body,{ean:null});assert.equal(e.ean().value,EAN_DG054);
-  assert.equal(e.notice(),`EAN digitado de dg054 apagado: vale o da linha da Tabela de Preços (${EAN_DG054}).`);
+  assert.equal(e.notice(),`EAN digitado de dg054 apagado: vale o da linha da tela Vendas (${EAN_DG054}).`);
   // Quem não é administrador: travado, com a dica; sair da caixa não grava.
   const v=await eanEditor(dg054(),{rules:regrasDg054({pode_editar:false}),linhaEan:EAN_DG054,consulta:{active:true}});
-  assert.equal(v.ean().disabled,true);assert.equal(v.ean().title,'O da linha da Tabela de Preços (nada digitado). Digitado, vale para o código dg054 em todas as tags.\nSó o administrador altera.');
+  assert.equal(v.ean().disabled,true);assert.equal(v.ean().title,'O da linha da tela Vendas (nada digitado). Digitado, vale para o código dg054 em todas as tags.\nSó o administrador altera.');
   assert.equal(v.cell('ean').querySelector('label').title,v.ean().title,'no rótulo também: a caixa travada não recebe o mouse no modo Consulta');
   await v.change(v.ean(),novo);assert.equal(v.puts().length,0);
   // Sem resposta do DaVinci: o da cópia da Tabela de Preços do ERP, travado.
   const off=await eanEditor(dg054(),{rules:regrasDg054(),status:502});
   assert.deepEqual([off.ean().value,off.ean().disabled],[EAN_DG054,true]);
-  assert.equal(off.ean().title,'Lido da Tabela de Preços do DaVinci.\nNão consegui ler do DaVinci agora. Feche e abra o produto de novo.');
+  assert.equal(off.ean().title,'Lido da tela Vendas do DaVinci.\nNão consegui ler do DaVinci agora. Feche e abra o produto de novo.');
   await off.change(off.ean(),novo);assert.equal(off.puts().length,0);
 });
 
@@ -3567,18 +3567,18 @@ test('M-187: Garantia (meses) right after Validade, read only — the line one (
   assert.equal(box.querySelector('label').firstChild.textContent,'Garantia (meses)');
   const g=e.garantia();
   assert.deepEqual([g.value,g.disabled,g.name,g.hasAttribute('data-p2-obrigatorio')],['12',true,'',false]);
-  const daLinha='Da linha da Tabela de Preços (uranyx C17 16.128): vale para todas as cores da linha. Só leitura; muda em Tabela de Preços › Produtos.';
+  const daLinha='Da linha da tela Vendas (uranyx C17 16.128): vale para todas as cores da linha. Só leitura; muda em Vendas › Produtos.';
   assert.equal(g.title,daLinha);assert.equal(box.querySelector('label').title,daLinha);
   // Fundo cinza, como Número e Validade.
   withRealCss(e.document);assert.equal(e.w.getComputedStyle(g).backgroundColor,e.w.getComputedStyle(e.cell('numero').querySelector('input')).backgroundColor);
   const com=async(linha,extra={})=>(await eanEditor(dg107(),{rules:regrasDg107({linha:{...JSON.parse(JSON.stringify(linhaC17)),...linha},...extra})})).garantia();
   const zero=await com({garantia_meses:0});
-  assert.deepEqual([zero.value,zero.title],['0','Da linha da Tabela de Preços (uranyx C17 16.128): vale para todas as cores da linha; 0 = sem garantia. Só leitura; muda em Tabela de Preços › Produtos.']);
+  assert.deepEqual([zero.value,zero.title],['0','Da linha da tela Vendas (uranyx C17 16.128): vale para todas as cores da linha; 0 = sem garantia. Só leitura; muda em Vendas › Produtos.']);
   const vazia=await com({garantia_meses:null});
   assert.deepEqual([vazia.value,vazia.title],['',daLinha]);
   // O certificado com garantia passa a dele às linhas: a dica fala do certificado (o rótulo do menu).
   const mb20=certOutM142(certsM142.find(c=>c.id==='F-MB20'));
-  const doMb20='Do certificado mala de bordo — MB-20 — Inmetro 012345/2026: vale para todos os produtos dele. Só leitura; muda em Tabela de Preços › Produtos.';
+  const doMb20='Do certificado mala de bordo — MB-20 — Inmetro 012345/2026: vale para todos os produtos dele. Só leitura; muda em Vendas › Produtos.';
   const cert=await com({garantia_meses:12},{garantia_origem:'certificado',garantia_certificado:mb20.rotulo,certificado:certDoProduto('dg107','coluna_sku',mb20)});
   assert.deepEqual([cert.value,cert.title],['12',doMb20]);
   // O certificado que dá a garantia é o DA LINHA (garantia_certificado), não o do menu (o da família
@@ -3593,10 +3593,10 @@ test('M-187: Garantia (meses) right after Validade, read only — the line one (
   assert.deepEqual([daLinhaMesmo.value,daLinhaMesmo.title],['12',daLinha]);
   // Sem linha (o exemplo z2813.mala): vazia.
   const z=await eanEditor(z2813(),{rules:regrasZ2813({sku_base:'z2813.mala'})});
-  assert.deepEqual([z.garantia().value,z.garantia().title],['','Sem linha na Tabela de Preços: garantia não cadastrada. Só leitura.']);
+  assert.deepEqual([z.garantia().value,z.garantia().title],['','Sem linha na tela Vendas: garantia não cadastrada. Só leitura.']);
   // Sem resposta do DaVinci: a da cópia do ERP (price_table.warranty_months), como Número e Validade.
   const off=await eanEditor(dg107({price_table:{...dg107().price_table,warranty_months:3}}),{rules:regrasDg107(),status:502});
-  assert.deepEqual([off.garantia().value,off.garantia().title],['3','Lido da Tabela de Preços do DaVinci']);
+  assert.deepEqual([off.garantia().value,off.garantia().title],['3','Lido da tela Vendas do DaVinci']);
   const semLinha=await eanEditor(z2813(),{rules:regrasZ2813(),status:502});
   assert.equal(semLinha.garantia().value,'');
 });
@@ -3616,7 +3616,7 @@ test('M-187: choosing a Certificado with a warranty refreshes Garantia (meses) w
   await e.abrir('certificado');await e.marcar('certificado','mala de bordo — MB-20 — Inmetro 012345/2026');
   assert.deepEqual(e.valores(),['MB-20','Inmetro','012345/2026','31/03/2027']);
   assert.equal(e.caixa('garantia').value,'12');
-  assert.equal(e.caixa('garantia').title,'Do certificado mala de bordo — MB-20 — Inmetro 012345/2026: vale para todos os produtos dele. Só leitura; muda em Tabela de Preços › Produtos.');
+  assert.equal(e.caixa('garantia').title,'Do certificado mala de bordo — MB-20 — Inmetro 012345/2026: vale para todos os produtos dele. Só leitura; muda em Vendas › Produtos.');
 });
 
 // M-143 (28/11/2026): Categoria de venda conforme o Centro de custo. O DaVinci de mentira (menusEditor)
@@ -3627,7 +3627,7 @@ test('M-143: z2813.mala without a line — Categoria de venda is free (also in m
   const box=e.caixa('categoria_venda');
   assert.equal(e.cell('categoria_venda').querySelector('label').firstChild.textContent,'Categoria de venda *');
   assert.deepEqual([box.textContent,box.disabled,!!box.querySelector('svg.p2-menu-seta'),box.getAttribute('data-p2-obrigatorio')],['—',false,true,'vazio']);
-  assert.equal(box.title,'Categorias de Contas Celular (pelo centro de custo Celular).\nObrigatório. Sem linha na Tabela de Preços, fica guardada no produto.');
+  assert.equal(box.title,'Categorias de Contas Celular (pelo centro de custo Celular).\nObrigatório. Sem linha na tela Vendas, fica guardada no produto.');
   let menu=await e.abrir('categoria_venda');
   assert.equal(menu.querySelector('.p2-menu-nota').textContent,'Categorias de Contas Celular (pelo centro de custo Celular).');
   assert.deepEqual(e.opcoes('categoria_venda'),[['Acessórios',false],['Regular',false],['Robusto',false]]);
@@ -3653,7 +3653,7 @@ test('M-143: the cost center decides the table — Mala lists the Mala categorie
   const e=await menusEditor(z2813(),{rules:regrasZ2813()});
   await e.abrir('centro_custo');await e.marcar('centro_custo','Mala');
   assert.equal(e.notice(),'Centro de custo de z2813: Mala.');
-  assert.equal(e.caixa('categoria_venda').title,'Categorias de Contas Mala (pelo centro de custo Mala).\nObrigatório. Sem linha na Tabela de Preços, fica guardada no produto.');
+  assert.equal(e.caixa('categoria_venda').title,'Categorias de Contas Mala (pelo centro de custo Mala).\nObrigatório. Sem linha na tela Vendas, fica guardada no produto.');
   await e.abrir('categoria_venda');
   assert.deepEqual(e.opcoes('categoria_venda'),[['Acessórios',false],['frasqueira',false],['mala bordo',false],['mala despacho',false]]);
   await e.marcar('categoria_venda','mala despacho');
@@ -3666,7 +3666,7 @@ test('M-143: the cost center decides the table — Mala lists the Mala categorie
   // Centro sem tabela de contas: travada, "—", com a nota.
   await e.abrir('centro_custo');await e.marcar('centro_custo','Brinquedos');
   assert.equal(e.caixa('categoria_venda').disabled,true);assert.equal(e.caixa('categoria_venda').textContent,'—');
-  assert.equal(e.caixa('categoria_venda').title,'O centro de custo Brinquedos não tem tabela de contas: sem categorias de venda para escolher.\nObrigatório. Sem linha na Tabela de Preços, fica guardada no produto.');
+  assert.equal(e.caixa('categoria_venda').title,'O centro de custo Brinquedos não tem tabela de contas: sem categorias de venda para escolher.\nObrigatório. Sem linha na tela Vendas, fica guardada no produto.');
   e.caixa('categoria_venda').click();await ticks();assert.equal(e.document.querySelector('[data-p2-menu-box]'),null);
   // Sem centro (nem herdado): travada, "Escolha primeiro o centro de custo."
   const s=await menusEditor(z2813({category:{version:1,path:[]}}),{rules:regrasZ2813({centro_custo_herdado:null,centro_custo_origem:null})});
@@ -3679,7 +3679,7 @@ test('M-143: the cost center decides the table — Mala lists the Mala categorie
   // Com linha e o centro de outro departamento (dg115.ci com centro Mala): travada com a da linha e a nota.
   const t=await menusEditor(dg115M125(),{rules:regrasDg115M125Base({centro_custo_id:'MAL',centro_custo:'Mala'})});
   assert.equal(t.caixa('categoria_venda').textContent,'Regular');assert.equal(t.caixa('categoria_venda').disabled,true);
-  assert.equal(t.caixa('categoria_venda').title,'A linha da Tabela de Preços é do Celular: a categoria de venda é a da linha. Para mudar, volte o centro de custo para Celular.');
+  assert.equal(t.caixa('categoria_venda').title,'A linha da tela Vendas é do Celular: a categoria de venda é a da linha. Para mudar, volte o centro de custo para Celular.');
   // Com linha, trocar o centro não apaga nada (nem aviso).
   await t.abrir('centro_custo');await t.marcar('centro_custo','Mala');assert.doesNotMatch(t.notice(),/apagada/);
 });

@@ -59,7 +59,7 @@ PAINEIS = (
     "Denúncia",
     "Marketing",
     "Pedidos",
-    "Tabela de Preços",
+    "Vendas",
 )
 
 _FORMATO_CHAVE = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
@@ -635,9 +635,9 @@ def _demais() -> list[EnvioDef]:
         ),
         *conferencia,
         E(
-            K.TABELA_PRECOS_TAREFA, "Tabela de Preços", None, "Tabela de Preços › Tarefas",
+            K.TABELA_PRECOS_TAREFA, "Vendas", None, "Vendas › Tarefas",
             # M-504 (05/12/2026): o mesmo envio leva também o Informativo (sem cobrança).
-            "Cobrança e informativo das tarefas da Tabela de Preços, pelo Threema, "
+            "Cobrança e informativo das tarefas da tela Vendas, pelo Threema, "
             "nos horários de cada tarefa: uma mensagem por equipe das contas, para os "
             "usuários ativos com Threema da equipe, ou uma só para o usuário escolhido. "
             "Quem recebe vem da própria tarefa; sem ninguém com Threema, o sino dos "

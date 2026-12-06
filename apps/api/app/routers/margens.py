@@ -355,16 +355,16 @@ _MOTIVO_SEM_MINIMA_FRASE_SQL = (
     "(SELECT CASE"  # noqa: S608
     "   WHEN ms_seg.id IS NULL"
     "   THEN 'produto ' || COALESCE(NULLIF(btrim(v.sku), ''), '—')"
-    "        || ' sem categoria de venda na Tabela de Preços'"
+    "        || ' sem categoria de venda na tela Vendas'"
     "   WHEN ms_seg.obedece_margem_minima IS FALSE THEN NULL"
     "   WHEN ms_pa.id IS NULL"
     f"  THEN 'loja ' || {_CONTA_DA_TELA_SQL}"
-    "        || ' sem conta ligada em Tabela de Preços › Contas para a categoria '"
+    "        || ' sem conta ligada em Vendas › Contas para a categoria '"
     f"       || COALESCE({_CENTRO_DE_CUSTO_SQL}, '—') || ' › ' || ms_seg.name"
     "   WHEN ms_pa.margem_minima_pct IS NULL"
     f"  THEN 'conta ' || {_CONTA_DA_TELA_SQL}"
     f"       || ' (' || COALESCE({_CENTRO_DE_CUSTO_SQL}, '—') || ')'"
-    "        || ' sem Margem mínima em Tabela de Preços › Contas' END"
+    "        || ' sem Margem mínima em Vendas › Contas' END"
     f"{_MOTIVO_SEM_MINIMA_DE})"
 )
 

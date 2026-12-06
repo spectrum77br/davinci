@@ -45,7 +45,7 @@ pytestmark = pytest.mark.asyncio
 ROTA = "/api/centros-custo"
 VENDA = "/api/produto-cadastros/categorias-venda"
 MSG_SO_MARCADOS = (
-    "Categoria de venda só em centro de custo marcado na Tabela de Preços "
+    "Categoria de venda só em centro de custo marcado em Vendas "
     "(Cadastros › Centro de custo)."
 )
 
@@ -193,7 +193,7 @@ async def test_fixos_ficam_marcados(client, db, make_user, auth_as, base):
         assert r.status_code == 409, nome
         assert r.json()["detail"] == {
             "code": "centro_fixo_tabela",
-            "mensagem": "Celular, Eletro e Mala ficam sempre na Tabela de Preços.",
+            "mensagem": "Celular, Eletro e Mala ficam sempre na tela Vendas.",
         }
         r = await _marcar(client, cc.id, True)
         assert r.status_code == 200
@@ -289,9 +289,9 @@ async def test_desmarcar_so_sem_categoria_conta_ou_linha(client, db, make_user, 
     d = r.json()["detail"]
     assert d["code"] == "centro_em_uso_na_tabela"
     assert d["mensagem"] == (
-        "“Brinquedos” não pode sair da Tabela de Preços: tem 1 categoria de venda. Só sai sem "
-        "categoria de venda (nem desativada), sem conta na aba Contas e sem linha na Tabela de "
-        "Preços."
+        "“Brinquedos” não pode sair da tela Vendas: tem 1 categoria de venda. Só sai sem "
+        "categoria de venda (nem desativada), sem conta na aba Contas e sem linha na tela "
+        "Vendas."
     )
     assert (await _centro(db, b["id"])).tabela_precos is True, "a caixinha volta marcada"
     await db.delete(await db.get(Segment, cat.id))
@@ -313,7 +313,7 @@ async def test_desmarcar_so_sem_categoria_conta_ou_linha(client, db, make_user, 
     await db.commit()
     r = await _marcar(client, b["id"], False)
     assert r.status_code == 409
-    assert "1 linha na Tabela de Preços" in r.json()["detail"]["mensagem"]
+    assert "1 linha na tela Vendas" in r.json()["detail"]["mensagem"]
     await db.delete(linha)
     await db.commit()
     # Livre: desmarca numa operação só — limpa segment_id e apaga a raiz vazia.

@@ -989,7 +989,7 @@ async def gravar(
             lock.nota
             if lock.caso == cv.CASO_LINHA_OUTRO_CENTRO
             else (
-                "Este produto tem linha na Tabela de Preços: a categoria de venda é a da linha "
+                "Este produto tem linha na tela Vendas: a categoria de venda é a da linha "
                 "inteira (troque pela linha, com confirmação)."
             ),
             409,

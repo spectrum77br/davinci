@@ -90,10 +90,10 @@ SEM_CONFIRMACAO = "sem_confirmacao"
 
 MOTIVO_EXISTE = "já existe: use Transferir no estoque"
 MOTIVO_KIT = "kit não muda de tag: troque nas peças"
-MOTIVO_MALA = "mala: a Tabela de Preços casa pelo código inteiro"
-MOTIVO_CATALOGO = "catálogo: a Tabela de Preços casa pelo código inteiro"
+MOTIVO_MALA = "mala: a tela Vendas casa pelo código inteiro"
+MOTIVO_CATALOGO = "catálogo: a tela Vendas casa pelo código inteiro"
 MOTIVO_TABELA_LINHA = (
-    "a Tabela de Preços passaria a ligar este código a outra linha (o código mais específico "
+    "a tela Vendas passaria a ligar este código a outra linha (o código mais específico "
     "decide): troque à mão"
 )
 MOTIVO_AMAZON = "tem anúncio da Amazon vinculado"

@@ -115,7 +115,7 @@ async def test_mudar_preco_fica_com_quem_antes_e_depois(client, db, make_user):
     ev = [e for e in await _eventos(db) if e.req_id == mudou.req_id]
     assert len(ev) == 1
     assert ev[0].ator_nome is not None
-    assert ev[0].tela == "Tabela de preços"
+    assert ev[0].tela == "Vendas"
     assert ev[0].pagina == "/pricing/tabela"
     assert ev[0].n_alteracoes == 1
     assert ev[0].corpo["price_override"] is None
@@ -392,7 +392,7 @@ async def test_margem_do_produto_diz_qual_e_o_produto(client, db, make_user):
     ]
     assert len(mudancas) == 1, dados["items"]
     evento, alt = mudancas[0]
-    assert alt["entidade"] == "Margem de erro do produto (Tabela de preços)"
+    assert alt["entidade"] == "Margem de erro do produto (Vendas)"
     assert alt["item"] == "dg053"
     margem = {c["nome"]: c for c in alt["campos"]}["Margem de erro (%)"]
     assert (margem["antes"], margem["depois"]) == ("5", "8")

@@ -551,7 +551,7 @@ async def planejar(
     indice = await _indice_linhas(session)
     pares = [(plano.origem, plano.codigo)] + [(p.hoje, p.nova) for p in plano.pecas if not p.existe]
     plano.avisos = [
-        f"{depois} sem linha na Tabela de Preços."
+        f"{depois} sem linha na tela Vendas."
         for antes, depois in pares
         if _tem_linha(indice, antes) and not _tem_linha(indice, depois)
     ] + avisos_nome

@@ -232,7 +232,7 @@ async def test_m504_e_informativo_a_quem_nao_recebe_vai_ao_sino_uma_vez_por_hora
     assert len(sinos) == 1
     (sino,) = sinos
     assert (sino.type, sino.escopo) == (AlertType.GENERIC, "adm")
-    assert sino.title == "Threema: informativo de 'Tabela de Preços › Tarefas' não chegou"
+    assert sino.title == "Threema: informativo de 'Vendas › Tarefas' não chegou"
     assert sino.message == (
         f"Informativo não enviado: {motivo}\n{INFO}\nTarefa: {TAREFA}\n\nEquipe 1 · Amazon: kia"
     )
@@ -499,8 +499,8 @@ def test_m504_texto_do_informativo_e_o_da_cobranca_com_a_linha_antes():
 
 def test_m504_catalogo_threema_cobranca_e_informativo():
     d = CATALOGO[K.TABELA_PRECOS_TAREFA]
-    assert d.nome == "Tabela de Preços › Tarefas"  # o liga/desliga é o mesmo
-    assert d.descricao.startswith("Cobrança e informativo das tarefas da Tabela de Preços")
+    assert d.nome == "Vendas › Tarefas"  # o liga/desliga é o mesmo
+    assert d.descricao.startswith("Cobrança e informativo das tarefas da tela Vendas")
 
 
 def test_m504_historico_nomes_do_informativo():

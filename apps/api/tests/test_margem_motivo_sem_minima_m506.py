@@ -15,10 +15,10 @@ não aprova. A Condição de venda do produto suspende o ramo (sem piso libera; 
 vazia ou abaixo do piso segura; vencida segura). Linha com decisão gravada não muda.
 
 Frases (recado das Observações, Threema, Informar, Vigia, painel do Atendimento e API):
-  "produto <SKU> sem categoria de venda na Tabela de Preços"
-  "loja <Conta da tela> sem conta ligada em Tabela de Preços › Contas para a categoria
+  "produto <SKU> sem categoria de venda na tela Vendas"
+  "loja <Conta da tela> sem conta ligada em Vendas › Contas para a categoria
    <centro de custo> › <categoria>"
-  "conta <Conta da tela> (<centro de custo>) sem Margem mínima em Tabela de Preços › Contas"
+  "conta <Conta da tela> (<centro de custo>) sem Margem mínima em Vendas › Contas"
 Testes (a) a (f) do pedido; o (g) é a leitura na produção.
 """
 
@@ -48,14 +48,14 @@ pytestmark = pytest.mark.asyncio
 HOJE = date(2026, 12, 5)
 
 FRASE_SEM_CONTA = (
-    "loja venda presencial sem conta ligada em Tabela de Preços › Contas para a categoria "
+    "loja venda presencial sem conta ligada em Vendas › Contas para a categoria "
     "Celular › robusto"
 )
-FRASE_SEM_MINIMA = "conta Temu Eron (Mala) sem Margem mínima em Tabela de Preços › Contas"
+FRASE_SEM_MINIMA = "conta Temu Eron (Mala) sem Margem mínima em Vendas › Contas"
 
 
 def _frase_sem_categoria(sku: str) -> str:
-    return f"produto {sku} sem categoria de venda na Tabela de Preços"
+    return f"produto {sku} sem categoria de venda na tela Vendas"
 
 
 def _margem_permissions() -> dict:
@@ -431,17 +431,17 @@ async def test_categoria_ou_conta_apagada_vale_como_vazia_e_conta_da_tela_com_o_
     linhas = {i["pedido_bling"]: i for i in resp.json()["items"]}
     assert linhas["320201"]["motivo_sem_minima"] == {
         "codigo": "sem_categoria",
-        "frase": "produto uaf001m1 sem categoria de venda na Tabela de Preços",
+        "frase": "produto uaf001m1 sem categoria de venda na tela Vendas",
     }
     assert linhas["320202"]["motivo_sem_minima"] == {
         "codigo": "sem_conta",
-        "frase": "loja Shopee Fiore sem conta ligada em Tabela de Preços › Contas para a "
+        "frase": "loja Shopee Fiore sem conta ligada em Vendas › Contas para a "
         "categoria Eletro › Fogão",
     }
     assert linhas["320203"]["motivo_sem_minima"] == {
         "codigo": "sem_minima",
-        "frase": "conta Mercado Livre Kia premium (Eletro) sem Margem mínima em Tabela de "
-        "Preços › Contas",
+        "frase": "conta Mercado Livre Kia premium (Eletro) sem Margem mínima em Vendas › "
+        "Contas",
     }
     for p in ("320201", "320202", "320203"):
         assert linhas[p]["status"] == "Pendente", p

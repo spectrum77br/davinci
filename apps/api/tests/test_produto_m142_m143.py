@@ -637,7 +637,7 @@ async def test_com_linha_vale_a_da_linha_e_o_put_recusa(client, auth_as, cena, d
         3,
     )
     assert cv["nota"] == (
-        "Categorias de Contas Celular. Vale para a linha inteira da Tabela de Preços e muda o "
+        "Categorias de Contas Celular. Vale para a linha inteira da tela Vendas e muda o "
         "preço (pede confirmação)."
     )
     assert [o["nome"] for o in cv["opcoes"]] == ["Acessórios", "Regular", "Robusto"]
@@ -654,7 +654,7 @@ async def test_com_linha_vale_a_da_linha_e_o_put_recusa(client, auth_as, cena, d
         [],
     )
     assert cv["nota"] == (
-        "A linha da Tabela de Preços é do Celular: a categoria de venda é a da linha. Para "
+        "A linha da tela Vendas é do Celular: a categoria de venda é a da linha. Para "
         "mudar, volte o centro de custo para Celular."
     )
     r = await _put(client, "dg115.ci", {"categoria_venda_id": None}, **q)

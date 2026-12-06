@@ -878,10 +878,10 @@ async def test_mala_sem_linha_e_peca_com_outro_nome(
     r = await client.post(PREVIA, json={"sku": "b001.24", "tag": ".cd"})
     assert r.status_code == 200, r.text
     assert r.json()["codigo"] == "b001.24.cd"
-    assert r.json()["avisos"] == ["b001.24.cd sem linha na Tabela de Preços."]
+    assert r.json()["avisos"] == ["b001.24.cd sem linha na tela Vendas."]
     r = await _copiar(client, "b001.24", ".cd")
     assert r.status_code == 200, r.text
-    assert r.json()["avisos"] == ["b001.24.cd sem linha na Tabela de Preços."]
+    assert r.json()["avisos"] == ["b001.24.cd sem linha na tela Vendas."]
     # Celular: a cópia acha a linha da família, sem aviso. Peça que já existe com outro nome.
     bling.produtos[880001]["nome"] = "Fone antigo"
     r = await client.post(PREVIA, json={"sku": "dg002.pi+a001.pi", "tag": ".cd"})

@@ -172,7 +172,7 @@ async def _resolver_frete_projetado(
     if len(valores) == 1 and not faltou:
         return next(iter(valores)), None
     if not valores:
-        return None, "Frete projetado não encontrado na Tabela de Preços — informe manualmente."
+        return None, "Frete projetado não encontrado na tela Vendas — informe manualmente."
     return (
         None,
         "Itens do pedido caem em faixas diferentes de frete — informe o projetado manualmente.",

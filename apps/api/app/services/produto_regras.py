@@ -540,13 +540,13 @@ def _herdado(
     vez e chama esta mesma função)."""
     if linha is not None:
         if linha.centro is not None:
-            return CentroHerdado(linha.centro, "do departamento da linha da Tabela de Preços")
+            return CentroHerdado(linha.centro, "do departamento da linha da tela Vendas")
         if linha.raiz is not None:
             return CentroHerdado(
                 None,
-                f"a linha da Tabela de Preços é do {linha.raiz.name}, que não é centro de custo",
+                f"a linha da tela Vendas é do {linha.raiz.name}, que não é centro de custo",
             )
-        return CentroHerdado(None, "a linha da Tabela de Preços não tem departamento")
+        return CentroHerdado(None, "a linha da tela Vendas não tem departamento")
     if centro_da_cat is not None:
         return CentroHerdado(centro_da_cat, f"da categoria {str(categoria).strip()}")
     return CentroHerdado(None, None)

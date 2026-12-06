@@ -145,7 +145,7 @@ async def test_get_traz_o_departamento_da_linha_e_as_opcoes_ativas(client, auth_
     # Em branco: o departamento da linha (não a categoria), calculado.
     assert (b["centro_custo_id"], b["centro_custo"]) == (None, None)
     assert b["centro_custo_herdado"] == {"id": str(cena.cc["Celular"].id), "nome": "Celular"}
-    assert b["centro_custo_origem"] == "do departamento da linha da Tabela de Preços"
+    assert b["centro_custo_origem"] == "do departamento da linha da tela Vendas"
     linha = b["linha"]
     assert linha == {
         "id": str(cena.linha.id),
@@ -200,7 +200,7 @@ async def test_sem_linha_usa_a_categoria_e_o_catalogo_nao_e_centro(client, auth_
     b = (await _get(client, "dg900", linha=str(cena.linha_catalogo.id), categoria="Celular")).json()
     assert b["centro_custo_herdado"] is None
     assert b["centro_custo_origem"] == (
-        "a linha da Tabela de Preços é do Catálogo, que não é centro de custo"
+        "a linha da tela Vendas é do Catálogo, que não é centro de custo"
     )
     assert b["linha"]["departamento"] == "Catálogo" and b["linha"]["centro_custo_id"] is None
 

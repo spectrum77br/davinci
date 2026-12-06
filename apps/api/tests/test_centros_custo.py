@@ -49,7 +49,7 @@ MSG_FIXO = (
 )
 # M-153: a recusa fica só para o centro desmarcado, com a frase sem citar só os três.
 MSG_SO_FIXOS = (
-    "Categoria de venda só em centro de custo marcado na Tabela de Preços "
+    "Categoria de venda só em centro de custo marcado em Vendas "
     "(Cadastros › Centro de custo)."
 )
 
@@ -338,7 +338,7 @@ async def test_excluir_mala_recusa_e_diz_quantos_usam(client, db, make_user, aut
     cc = base["cc"]["Mala"]
     esperado = (
         "“Mala” não pode ser excluído: Celular, Eletro e Mala são fixos do sistema. Hoje usam: "
-        "2 categorias de venda, 1 conta, 2 lojas, 3 produtos da Tabela de Preços e 1 produto "
+        "2 categorias de venda, 1 conta, 2 lojas, 3 produtos da tela Vendas e 1 produto "
         "do cadastro."
     )
     uso = (await client.get(f"{ROTA}/{cc.id}/uso")).json()
