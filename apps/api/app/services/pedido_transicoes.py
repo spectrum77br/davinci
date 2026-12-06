@@ -179,10 +179,11 @@ class Dados:
     estornar_estoque: bool = False
     lancar_estoque: bool = False
     ativa: bool = True
-    # M-543 (migration 0585): as três novas, com as mesmas regras das de estoque.
-    lancar_contas: bool = False
-    retornar_reserva: bool = False
-    lancar_reserva: bool = False
+    # M-543 (migration 0585): as três novas, com as mesmas regras das de estoque; None = no
+    # editar, fica o que a linha já tem (o PUT sem elas: a tela de antes da M-543); no criar, vazia.
+    lancar_contas: bool | None = False
+    retornar_reserva: bool | None = False
+    lancar_reserva: bool | None = False
 
 
 async def _validar(
@@ -253,11 +254,15 @@ async def editar(
     t.origem_situacao_id = origem
     t.destino_situacao_id = destino
     t.estornar_contas = bool(d.estornar_contas)
-    t.lancar_contas = bool(d.lancar_contas)
     t.estornar_estoque = bool(d.estornar_estoque)
     t.lancar_estoque = bool(d.lancar_estoque)
-    t.retornar_reserva = bool(d.retornar_reserva)
-    t.lancar_reserva = bool(d.lancar_reserva)
+    # M-543: None = não veio no PUT → fica como a linha já tem.
+    if d.lancar_contas is not None:
+        t.lancar_contas = bool(d.lancar_contas)
+    if d.retornar_reserva is not None:
+        t.retornar_reserva = bool(d.retornar_reserva)
+    if d.lancar_reserva is not None:
+        t.lancar_reserva = bool(d.lancar_reserva)
     t.ativa = bool(d.ativa)
     t.atualizado_por = por
     t.atualizado_em = datetime.now(UTC)

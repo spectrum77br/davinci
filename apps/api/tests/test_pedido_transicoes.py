@@ -465,9 +465,64 @@ async def test_m543_put_marca_e_desmarca_e_volta_igual_ao_reabrir(
             False,
         )
         assert linha["ativa"] is True
-    # Ausentes no PUT = desmarcadas (a mesma regra das de estoque).
-    r = await client.put(url, json={"origem_id": 6, "destino_id": 21})
+    # Nulas no PUT = desmarcadas (a mesma regra das de estoque).
+    r = await client.put(
+        url, json={"origem_id": 6, "destino_id": 21, **dict.fromkeys(_NOVAS, None)}
+    )
     assert r.status_code == 200 and [r.json()[c] for c in _NOVAS] == [False, False, False]
+
+
+async def test_m543_put_da_tela_antiga_sem_as_tres_nao_apaga_a_reserva(
+    client, db, make_user, auth_as, carga
+):
+    """A aba aberta com a tela de antes da M-543 (sem recarregar) manda no PUT só origem, destino,
+    Estornar contas, Estornar/Lançar estoque e Status. Salvar a linha (ex.: só o Status) NÃO pode
+    apagar Lançar contas, Retornar reserva e Lançar reserva: ausentes do corpo ficam como estão.
+    As de estoque continuam com a regra de sempre (ausente = desmarcada)."""
+    auth_as(await _admin(make_user))
+    tid = await _id_de(db, 6, 21)
+    url = f"/api/pedido-transicoes/{tid}"
+    marcadas = {"lancar_contas": True, "retornar_reserva": True, "lancar_reserva": True}
+    r = await client.put(url, json={"origem_id": 6, "destino_id": 21, **marcadas})
+    assert r.status_code == 200, r.text
+    # O corpo exato da tela antiga, mudando só o Status.
+    r = await client.put(
+        url,
+        json={
+            "origem_id": 6,
+            "destino_id": 21,
+            "estornar_contas": False,
+            "estornar_estoque": False,
+            "lancar_estoque": False,
+            "ativa": False,
+        },
+    )
+    assert r.status_code == 200, r.text
+    assert {c: r.json()[c] for c in _NOVAS} == marcadas
+    assert r.json()["ativa"] is False
+    linha = await db.get(PedidoTransicao, uuid.UUID(tid), populate_existing=True)
+    assert (linha.lancar_contas, linha.retornar_reserva, linha.lancar_reserva, linha.ativa) == (
+        True,
+        True,
+        True,
+        False,
+    )
+    # Só uma das três no corpo: ela muda, as outras duas ficam.
+    r = await client.put(
+        url, json={"origem_id": 6, "destino_id": 21, "ativa": True, "retornar_reserva": False}
+    )
+    assert r.status_code == 200, r.text
+    assert {c: r.json()[c] for c in _NOVAS} == {
+        "lancar_contas": True,
+        "retornar_reserva": False,
+        "lancar_reserva": True,
+    }
+    # O POST continua com ausente = vazia (linha nova nasce com as três vazias).
+    r = await client.post(
+        "/api/pedido-transicoes",
+        json={"origem_id": 9, "destino_id": 12, "estornar_estoque": True, "ativa": True},
+    )
+    assert r.status_code == 201 and [r.json()[c] for c in _NOVAS] == [False, False, False]
 
 
 async def test_m543_so_o_administrador_mexe_nas_tres(client, db, make_user, auth_as, carga):
