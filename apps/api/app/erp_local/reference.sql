@@ -89,7 +89,9 @@ SELECT json_build_object(
    SELECT p.id::text,p.sku,p.name,
    coalesce(p.department::text,
      CASE WHEN r.slug IN ('celular','mala','eletro') THEN r.slug END) AS department,
-   p.model,p.ean,
+   p.model,
+   CASE WHEN EXISTS (SELECT 1 FROM davinci.produto_regras_cargas WHERE nome='ean_m529')
+     THEN NULL ELSE p.ean END AS ean,
    p.garantia_meses AS warranty_months,NULL::text AS priority,
    p.fotos_url AS photos_url,p.embalagens_url AS packaging_url,
    s.certificado AS certificate,s.numero AS certificate_number,s.modelo AS certificate_model,

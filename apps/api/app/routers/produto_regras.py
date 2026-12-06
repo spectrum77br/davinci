@@ -75,6 +75,9 @@ ou 14 dígitos; dígito verificador GS1; tudo zero recusado — 400 `ean_invalid
 tela, nada gravado); null ou vazio apaga. EAN que vale também em OUTRO código (sku_base) grava
 assim mesmo e avisa em `ean_aviso` (e em `avisos`): "Atenção: o mesmo EAN está em b026.24 (…)."
 Só administrador. Não é o GTIN do ERP (o da nota), nem a coluna EAN da Tabela de Preços.
+M-529 (06/12/2026): com a carga do EAN da linha gravada (scripts/produto_ean_carga_m529.py, a marca
+em `produto_regras_cargas`), `ean_efetivo` é só o digitado (o EAN da linha deixa de ser a reserva;
+`ean_origem` "digitado" ou None) e o aviso de repetido olha só os EANs dos produtos.
 
 M-187 (30/11/2026): a Garantia (meses) do cadastro, só leitura, é a da linha da Tabela de Preços:
 `linha.garantia_meses` (com o nome da linha em `linha.nome`) e `garantia_origem` ("certificado"
@@ -719,8 +722,12 @@ async def _saida(
     modelo = pc.modelo_do_produto(
         cert.cert, regra.modelo if regra else None, pp.model if pp is not None else None
     )
-    # M-186: o EAN que vale (o digitado, senão o da linha pela regra do ERP).
-    ean = pe.efetivo(regra.ean if regra else None, pe.ean_da_linha(pp, sku))
+    # M-186: o EAN que vale (o digitado, senão o da linha pela regra do ERP). M-529: com a carga do
+    # EAN gravada, só o digitado (a linha deixa de ser a reserva).
+    ean = pe.efetivo(
+        regra.ean if regra else None,
+        None if await pe.carga_gravada(session) else pe.ean_da_linha(pp, sku),
+    )
     # M-187: a garantia é a da linha; o certificado com garantia a passa às linhas dele. O que conta
     # é o certificado DA LINHA (`certificado_efetivo` pelos códigos dela: o mesmo de
     # pricing._garantia_e_validade_pelo_certificado e de produtos_do_certificado), não o do produto
@@ -834,8 +841,8 @@ async def _saida(
         "china": (await pmm.carregar_china(session)).do_produto(sku).out(),
         "certificado": pc.certificado_out(sku, cert),
         # M-186: `ean` = o DIGITADO (None = nada digitado); `ean_efetivo` = o que a caixa mostra (o
-        # digitado, senão o da linha da Tabela de Preços); `ean_origem` = "digitado" | "linha" |
-        # None; `ean_aviso` = o aviso de EAN repetido do PUT (None no GET e sem repetido).
+        # digitado, senão — antes da carga da M-529 — o da linha); `ean_origem` = "digitado" |
+        # "linha" | None; `ean_aviso` = o aviso de EAN repetido do PUT (None no GET e sem repetido).
         "ean": regra.ean if regra else None,
         "ean_efetivo": ean.valor,
         "ean_origem": ean.origem,

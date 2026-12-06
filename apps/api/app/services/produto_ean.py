@@ -18,20 +18,28 @@ da linha da Tabela de Preços, pela regra de hoje do ERP (erp_local/price_table.
   digitado, o da linha que o ERP acha para o código. O PUT grava assim mesmo e avisa (o salvado
   z… pode ter o EAN da mala normal).
 
+M-529 (06/12/2026, item 4): a sub-aba Produtos de Vendas sai, e com ela o EAN da linha. A carga
+única (scripts/produto_ean_carga_m529.py) copia o EAN da linha para o produto sem EAN próprio e
+grava a marca `CARGA_EAN_M529` em `produto_regras_cargas` (na mesma transação; o --desfazer tira).
+Com a marca (`carga_gravada`): `efetivo` recebe só o digitado (o GET e a lista do Produtos 2 deixam
+de mostrar o EAN da linha como reserva; `ean_origem` nunca é "linha"), `repetidos` olha só os EANs
+dos produtos (os digitados) e a cópia do ERP deixa de levar o EAN da linha
+(erp_local/reference.sql). Sem a marca, tudo como antes.
+
 Nada daqui vai para a nota (o GTIN do ERP), para a Tabela de Preços ou para os anúncios.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import PricingProduct, Product, ProdutoRegra
+from app.models import PricingProduct, Product, ProdutoRegra, ProdutoRegraCarga
 from app.services.flex_gtin import valido as gtin_valido
 from app.services.produto_regras import sku_base
 
@@ -39,6 +47,9 @@ MSG_FORMATO = "EAN inválido: use só números, com 8, 12, 13 ou 14 dígitos. Na
 MSG_DIGITO = "EAN inválido: o último número (dígito verificador) não confere. Nada foi gravado."
 # Quantos códigos o aviso de repetido cita (depois, " e mais N").
 AVISO_MAX = 3
+# M-529: o nome da carga do EAN da linha em `produto_regras_cargas` (o roteiro
+# scripts/produto_ean_carga_m529.py grava o mesmo; erp_local/reference.sql também o lê).
+CARGA_EAN_M529 = "ean_m529"
 
 _TIRAR = re.compile(r"[\s-]+")
 _DIGITOS = re.compile(r"[0-9]+")
@@ -124,6 +135,31 @@ def ean_da_linha(linha: PricingProduct | None, sku: Any) -> str:
     return ean_do_codigo(linha.ean, codigo_na_linha(codigos(linha.sku), sku))
 
 
+def codigo_no_indice(indice: Mapping[str, Any], sku: Any) -> str | None:
+    """O código pelo qual o índice do ERP (código → a linha que o lista; a escolha de
+    importacao_estoque.indice_de_linhas) acha a linha do SKU: o SKU inteiro, antes do "+" ou a
+    família (`codigo_na_linha` sobre todas as linhas). None = sem linha."""
+    inteiro, antes_do_mais = _candidatos(sku)
+    return next((c for c in (inteiro, antes_do_mais, _familia(sku)) if c in indice), None)
+
+
+def ean_pelo_indice(indice: Mapping[str, str | None], sku: Any) -> str:
+    """O EAN que a linha achada pelo índice do ERP (código → campo EAN da linha) dá ao SKU; "" sem
+    linha ou sem EAN para ele."""
+    codigo = codigo_no_indice(indice, sku)
+    return ean_do_codigo(indice[codigo], codigo) if codigo is not None else ""
+
+
+async def carga_gravada(session: AsyncSession) -> bool:
+    """M-529: se a carga do EAN da linha está gravada (a marca em `produto_regras_cargas`). Com ela,
+    o EAN da linha deixa de valer no Produtos 2 (nem como reserva, nem no aviso de repetido)."""
+    return (
+        await session.execute(
+            select(ProdutoRegraCarga.nome).where(ProdutoRegraCarga.nome == CARGA_EAN_M529)
+        )
+    ).first() is not None
+
+
 @dataclass(frozen=True)
 class Efetivo:
     valor: str | None
@@ -131,7 +167,8 @@ class Efetivo:
 
 
 def efetivo(digitado: str | None, da_linha: str | None) -> Efetivo:
-    """O que a caixa EAN mostra: o digitado, senão o da linha, senão nada."""
+    """O que a caixa EAN mostra: o digitado, senão o da linha, senão nada. M-529: com a carga do
+    EAN gravada, quem chama passa a linha vazia (só o digitado vale)."""
     if digitado:
         return Efetivo(digitado, "digitado")
     if da_linha and da_linha.strip():
@@ -157,7 +194,8 @@ async def repetidos(
     Tabela de Preços que o ERP acha para o SKU (todas as linhas, como a cópia do ERP; a mesma
     regra de `codigo_na_linha`, sobre todas elas, e, para um código listado em duas linhas, a
     escolha do índice do ERP: a ativa antes da inativa — M-526 — e, entre elas, a última pelo id;
-    importacao_estoque.indice_de_linhas). Os códigos são os da tabela `products` (o Bling: ativos,
+    importacao_estoque.indice_de_linhas). M-529: com a carga do EAN gravada (`carga_gravada`), só
+    o digitado (a linha não conta). Os códigos são os da tabela `products` (o Bling: ativos,
     inativos e excluídos) e os `sku_base` com EAN digitado. O nome é o do produto do código (o
     ativo primeiro, depois A–Z pelo SKU); sem produto, None."""
     alvo = so_digitos(ean)
@@ -171,20 +209,26 @@ async def repetidos(
             )
         ).all()
     }
-    # código → o campo EAN da linha que o lista (a que o índice do ERP escolhe).
+    # código → o campo EAN da linha que o lista (a que o índice do ERP escolhe). M-529: com a carga
+    # do EAN gravada, nenhum (só os digitados contam).
     from app.services.importacao_estoque import indice_de_linhas
 
-    linhas = (
-        await session.execute(
-            select(
-                PricingProduct.id, PricingProduct.sku, PricingProduct.is_active, PricingProduct.ean
-            ).order_by(PricingProduct.id)
-        )
-    ).all()
-    ean_da: dict[str, str | None] = {str(i): e for i, _, _, e in linhas}
-    indice: dict[str, str | None] = {
-        c: ean_da[i] for c, i in indice_de_linhas((i, s, a) for i, s, a, _ in linhas).items()
-    }
+    indice: dict[str, str | None] = {}
+    if not await carga_gravada(session):
+        linhas = (
+            await session.execute(
+                select(
+                    PricingProduct.id,
+                    PricingProduct.sku,
+                    PricingProduct.is_active,
+                    PricingProduct.ean,
+                ).order_by(PricingProduct.id)
+            )
+        ).all()
+        ean_da: dict[str, str | None] = {str(i): e for i, _, _, e in linhas}
+        indice = {
+            c: ean_da[i] for c, i in indice_de_linhas((i, s, a) for i, s, a, _ in linhas).items()
+        }
     achados: dict[str, list[tuple[bool, str, str]]] = {}
     lista_tags = list(tags)
     for sku, nome, situacao in (
@@ -193,12 +237,7 @@ async def repetidos(
         b = sku_base(sku, lista_tags)
         if not b or b == base:
             continue
-        if b in digitados:
-            vale = digitados[b]
-        else:
-            inteiro, antes_do_mais = _candidatos(sku)
-            codigo = next((c for c in (inteiro, antes_do_mais) if c in indice), _familia(sku))
-            vale = so_digitos(ean_do_codigo(indice[codigo], codigo)) if codigo in indice else ""
+        vale = digitados[b] if b in digitados else so_digitos(ean_pelo_indice(indice, sku))
         if vale == alvo:
             achados.setdefault(b, []).append((situacao != "A", str(sku).lower(), nome or ""))
     for b, e in digitados.items():

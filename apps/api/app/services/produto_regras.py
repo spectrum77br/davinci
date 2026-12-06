@@ -53,6 +53,8 @@ Tudo o que o resto do sistema precisa saber das tabelas `produto_regras` e
   `videos_medidas_url` e as fotos dos quadros Fotos salvado e Fotos medidas
   (`fotos_salvado_count`, `fotos_medidas_count`), com os mesmos valores do GET de um produto e uma
   leitura de `produto_midias` a mais para a lista inteira.
+* M-529: com a carga do EAN da linha gravada (services/produto_ean.carga_gravada, uma consulta para
+  a lista inteira), `ean_efetivo` é só o digitado (o EAN da linha deixa de ser a reserva).
 * M-532: a lista devolve também a Origem fiscal (`origem_fiscal`, o Código como texto, e
   `origem_fiscal_texto`, "0 - Nacional, exceto…"), com a regra do GET de um produto
   (services/produto_origem_fiscal): a gravada; sem ela, a 0 depois da carga da M-532. Duas consultas
@@ -623,7 +625,8 @@ async def lista(
     quadros Fotos salvado e Fotos medidas, uma consulta, e o cinza da DUIMP do cadastro (com as
     chaves da DUIMP ligadas, até 3 consultas num savepoint; desligadas, o mesmo texto da M-228);
     (M-518/M-525) os kits da lista e se a carga de Vendas está gravada, duas consultas; (M-532) se
-    a carga da Origem fiscal está gravada e o cadastro das origens, duas consultas.
+    a carga da Origem fiscal está gravada e o cadastro das origens, duas consultas; (M-529) se a
+    carga do EAN da linha está gravada, uma consulta.
     `escopo_linhas` = o filtro de quem pede nas linhas (`user_scope`, o mesmo da rota de
     Fotos/Embalagem)."""
     from app.services import produto_certificado as pc
@@ -660,6 +663,8 @@ async def lista(
     carga = await pcv.carga_vendas_gravada(session)
     # M-532: a Origem fiscal (uma consulta para a carga e uma para o cadastro, a lista inteira).
     carga_origem = await pof.carga_gravada(session)
+    # M-529: com a carga do EAN gravada, o EAN da linha deixa de ser a reserva (uma consulta).
+    carga_ean = await pe.carga_gravada(session)
     origens = await pof.cadastro(session)
     cor_ids = sorted({r.cor_id for r in regras.values() if r.cor_id is not None}, key=str)
     cores = (
@@ -883,7 +888,8 @@ async def lista(
             # o cinza (None sem cinza ou sem leitura); as fotos dos quadros, None sem pasta ou
             # nunca contadas.
             "ean_efetivo": pe.efetivo(
-                regra.ean if regra is not None else None, pe.ean_da_linha(pp, item.sku)
+                regra.ean if regra is not None else None,
+                None if carga_ean else pe.ean_da_linha(pp, item.sku),
             ).valor,
             "ncm": regra.ncm if regra is not None else None,
             "duimp_padrao": regra.duimp_padrao if regra is not None else None,

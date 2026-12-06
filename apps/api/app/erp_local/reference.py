@@ -161,6 +161,10 @@ FIELDS = {
     # (taken before M-526, still in reference_rows while the ERP is being published) counts as
     # active. `department`: the line's old column or, empty, the root of its Categoria de venda
     # (celular/mala/eletro) — the old column is empty in many lines and in every new one.
+    # M-529 (06/12/2026): once DaVinci's EAN load is recorded (`ean_m529` in produto_regras_cargas,
+    # scripts/produto_ean_carga_m529.py), `ean` comes null: the product's EAN lives in DaVinci
+    # (produto_regras.ean, the product screen reads it live) and the line's no longer counts, not
+    # even as the fallback the screen shows while DaVinci has not answered.
     "pricing": {
         "id",
         "sku",
