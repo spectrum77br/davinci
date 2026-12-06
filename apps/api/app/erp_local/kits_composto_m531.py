@@ -73,7 +73,9 @@ devolve a reserva do kit.
   desfeita: a M-540 substitui o Reservado de todos os Simples pela reserva de cada pedido nas peças,
   então devolver a reserva ao código do kit (e dar a Entrada no kit) contaria em dobro com as peças.
   Para desfazer a M-531, desfaça a M-540 antes (reserva_pedidos_m540 --desfazer --gravar): o
-  Reservado volta ao de antes dela e o desfazer da M-531 volta a ser coerente.
+  Reservado volta ao de antes dela e o desfazer da M-531 volta a ser coerente. O --GRAVAR (uma
+  rodada nova) também para com a M-540 gravada: ele tiraria do código a reserva que é dos pedidos
+  (passo b) e poria nas peças por fora do livro da M-540 (passo e), e ela ficaria presa nas peças.
 
 SIMULAR (o padrão): o banco do ERP é aberto SÓ PARA LEITURA (mode=ro e query_only: o próprio SQLite
 recusa escrita) e o DaVinci numa transação READ ONLY. Nada é gravado.
@@ -152,6 +154,11 @@ MOTIVO_M540 = (
     "a reserva pelos pedidos (M-540) foi gravada depois: o desfazer da M-531 deixou de valer "
     "(devolveria a reserva ao código do kit e contaria em dobro com as peças); "
     "desfaça a M-540 antes"
+)
+MOTIVO_GRAVAR_M540 = (
+    "a reserva pelos pedidos (M-540) está gravada: o Reservado de cada código é o dos pedidos, e "
+    "a M-531 tiraria a reserva do código e a poria nas peças por fora dela (ficaria presa nas "
+    "peças); desfaça a M-540 antes (reserva_pedidos_m540 --desfazer --gravar)"
 )
 COPIA_SCHEMA = (
     f"CREATE TABLE IF NOT EXISTS {COPIA} (id INTEGER PRIMARY KEY AUTOINCREMENT,"
@@ -1008,6 +1015,8 @@ def gravar_codigo(erp, plano_lido: Plano, pedidos, agora, todos, converter, roda
     with stock_lock(erp), erp.connection() as db:
         db.execute("BEGIN IMMEDIATE")
         try:
+            if m540_gravada(db):  # gravada entre a simulação e este código: nada muda
+                raise M531Error(MOTIVO_GRAVAR_M540)
             db.execute(COPIA_SCHEMA)
             base = ler_base(db)
             # O plano de novo, já com a trava e com a mesma lista da rodada: os códigos já gravados
@@ -1448,6 +1457,7 @@ def rodar(args, out=None) -> int:
         db.execute("BEGIN")
         base = ler_base(db)
         achados = candidatos(db, base)
+        m540 = m540_gravada(db)
         if args.desfazer:
             escolhidos = [base.gravado(c) or c for c in args.codigo]
             linhas = copias_para_desfazer(db, escolhidos or None)
@@ -1480,8 +1490,15 @@ def rodar(args, out=None) -> int:
             for plano in planos:
                 imprimir_plano(plano, out)
             imprimir_resumo(planos, out)
+            if m540:
+                print("", file=out)
+                print(f"AVISO: o --gravar para: {MOTIVO_GRAVAR_M540}.", file=out)
     finally:
         db.close()
+    if args.gravar and not args.desfazer and m540:
+        print("", file=out)
+        print(f"Parei: {MOTIVO_GRAVAR_M540}. Nada foi gravado.", file=out)
+        return 1
     if not args.gravar:
         print("", file=out)
         print("SIMULAÇÃO: nada foi gravado. Para gravar, rode de novo com --gravar.", file=out)

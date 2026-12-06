@@ -41,9 +41,11 @@ O QUE FAZ:
 
 AVISOS (vão no relatório): depois de gravar, o DESFAZER DA M-531 FICA BLOQUEADO (deixa de valer:
 devolveria a reserva ao código do kit e contaria em dobro com as peças; kits_composto_m531 recusa
-enquanto a M-540 não for desfeita); o desfazer da M-534 fica bloqueado enquanto dg117.ci, dg108.ci
-ou os códigos criados por ela tiverem reserva de pedido aberto (c17_dividido_m534 diz por quê);
-estornos de devolução de código z reservado esperam a reserva sair.
+enquanto a M-540 não for desfeita), e o --gravar da M-531 também (tiraria do código a reserva dos
+pedidos e a poria nas peças por fora do livro); o desfazer da M-534 fica bloqueado enquanto
+dg117.ci, dg108.ci ou os códigos criados por ela tiverem reserva de pedido aberto
+(c17_dividido_m534 diz por quê); estornos de devolução de código z reservado esperam a reserva
+sair.
 
 Nada é escrito no Bling nem no DaVinci: o DaVinci só é lido (READ ONLY).
 
@@ -93,7 +95,9 @@ NA_TELA = 20  # linhas de cada lista no terminal (a lista inteira vai no JSON)
 APLICACAO = "erp-reserva-m540"
 AVISO_M531 = (
     "depois de gravar, o desfazer da M-531 fica bloqueado (deixa de valer: devolveria a reserva ao "
-    "código do kit e contaria em dobro com as peças); para usá-lo, desfaça a M-540 antes"
+    "código do kit e contaria em dobro com as peças), e uma rodada nova da M-531 (--gravar) também "
+    "(tiraria do código a reserva dos pedidos e a poria nas peças por fora do livro); para "
+    "usá-los, desfaça a M-540 antes"
 )
 AVISO_DEVOLUCAO = "estornos de devolução de código z reservado esperam a reserva sair"
 RESULTADO_PT = {

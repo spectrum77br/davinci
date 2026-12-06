@@ -619,6 +619,45 @@ def test_desfazer_recusado_com_a_m540_gravada_e_volta_quando_ela_e_desfeita(
     assert produto(erp, CEL)["kind"] == "simple" and saldo(erp, CEL) == (15, 6)
 
 
+def test_gravar_recusado_com_a_m540_gravada(tmp_path, erp, monkeypatch):
+    """Revisão da M-540 (06/12): com a reserva pelos pedidos gravada, uma rodada nova da M-531
+    tiraria do código a reserva que é dos pedidos e a poria nas peças por fora do livro (presa nas
+    peças). O --gravar para antes de tudo; a simulação avisa; o gravar_codigo também recusa (a
+    M-540 gravada entre a simulação e o código). Desfeita a M-540, grava."""
+    cenario(erp, {CEL: (15, 6)})
+    cortar(monkeypatch)
+    pedidos = [pedido("9013", "6", (CEL, 2))]
+    with erp.connection() as db:
+        db.execute(
+            f"INSERT INTO {m.COPIA_M540}(gravacao,feito_em,quem,estado,calculo,antes,alvo) "  # noqa: S608
+            "VALUES ('g1','2026-12-07T09:00:00+00:00','teste','gravada','{}','{}','{}')"
+        )
+    antes = foto(erp)
+    code, texto = rodar(tmp_path, erp, pedidos=pedidos)
+    assert code == 0 and f"AVISO: o --gravar para: {m.MOTIVO_GRAVAR_M540}." in texto, texto
+    code, texto = rodar(tmp_path, erp, "--gravar", pedidos=pedidos)
+    assert code == 1 and f"Parei: {m.MOTIVO_GRAVAR_M540}. Nada foi gravado." in texto, texto
+    assert "GRAVANDO" not in texto
+    assert foto(erp) == antes and produto(erp, CEL)["kind"] == "simple"
+    # O gravar_codigo confere de novo, dentro da transação do código.
+    with erp.connection() as db:
+        db.execute("BEGIN")
+        base = m.ler_base(db)
+        lidos = m._normalizar_pedidos(pedidos)
+        (plano,) = [
+            p for p in m.planejar(db, base, lidos, None, [CEL], {CEL}, set()) if p.sku == CEL
+        ]
+        db.rollback()
+    with pytest.raises(m.M531Error) as recusa:
+        m.gravar_codigo(erp, plano, lidos, None, [CEL], {CEL}, "r1", "teste")
+    assert str(recusa.value) == m.MOTIVO_GRAVAR_M540
+    assert foto(erp) == antes
+    with erp.connection() as db:
+        db.execute(f"UPDATE {m.COPIA_M540} SET estado='desfeita'")  # noqa: S608
+    code, texto = rodar(tmp_path, erp, "--gravar", pedidos=pedidos)
+    assert code == 0 and produto(erp, CEL)["kind"] == "kit", texto
+
+
 # ---- linha de comando
 
 
