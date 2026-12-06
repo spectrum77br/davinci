@@ -41,7 +41,10 @@ Carga já gravada (a linha `vendas_m525`): não grava de novo.
 
 --desfazer: volta EXATAMENTE o que a carga mudou (o valor que ainda é o da carga volta ao de antes;
 o que alguém mexeu depois fica e é listado), tira a linha que a carga criou se só tem os padrões e
-tira a `vendas_m525` (a leitura volta a ser a da linha).
+tira a `vendas_m525` (a leitura volta a ser a da linha). M-525, revisão (06/12/2026): "mexeu
+depois" é também a ida e volta ao mesmo valor (12 → 6 → 12), pelo Histórico
+(produto_numeros_carga.mexidos_no_historico); e `--copia` de outra cópia que não a da carga gravada
+agora é recusado (desfazer a antiga não voltava nada e tirava a marca da carga de agora).
 """
 
 # ruff: noqa: S608, T201 — o schema e a tabela da cópia são nomes fixos, não dado da pessoa
@@ -177,12 +180,17 @@ def mostrar(planos: list[Plano], listas: dict) -> None:
         print(f"   - {n.base}: linha sem garantia — {_linhas_txt(linhas)}")
     for n, propria, valor in listas["garantia_difere"]:
         print(f"   - {n.base}: produto {propria}, linha {valor} (fica a do produto)")
+    # M-525, revisão (06/12/2026): o pedido (item 7b) quer na resposta TODOS os números sem
+    # linha, pelo nome; antes saíam só os 60 primeiros ativos.
     sem = listas["sem_linha"]
     ativos = [n.base for n in sem if n.ativo]
+    inativos = [n.base for n in sem if not n.ativo]
     print(
-        f"   Sem linha na tela Vendas: {len(sem)} números ({len(ativos)} ativos)."
-        f" Ativos: {', '.join(ativos[:60])}{' …' if len(ativos) > 60 else ''}"
+        f"   Sem linha na tela Vendas: {len(sem)} números ({len(ativos)} ativos,"
+        f" {len(inativos)} inativos)."
     )
+    print(f"   Ativos: {', '.join(ativos) or '—'}")
+    print(f"   Inativos: {', '.join(inativos) or '—'}")
     print(
         f"\nc) CATEGORIA DE VENDA: grava em {len(c)} números (sem a sua, numa linha só com"
         " categoria)."
@@ -317,6 +325,14 @@ async def desfazer(session: AsyncSession, *, copia: str | None = None) -> int:
     copia = copia or gravada or (nomes[0] if nomes else None)
     if not copia or copia not in nomes:
         raise SystemExit(f"Nada foi desfeito: não achei a cópia {copia or PREFIXO + '<AAAAMMDD>'}.")
+    if gravada and copia != gravada:
+        # M-525, revisão (06/12/2026): a marca `vendas_m525` é da carga gravada agora; desfazer
+        # outra cópia (já desfeita) não voltava nada e tirava a marca, deixando os dados da carga
+        # de agora gravados para sempre.
+        raise SystemExit(
+            f"Nada foi desfeito: a carga gravada agora é a da cópia {gravada}. Desfaça essa antes"
+            " (--desfazer, sem --copia)."
+        )
     regras = pn.tabela("produto_regras")
     linhas = (
         await session.execute(
@@ -329,17 +345,22 @@ async def desfazer(session: AsyncSession, *, copia: str | None = None) -> int:
             )
         )
     ).all()
+    # M-525, revisão (06/12/2026): quem mexeu depois da carga, mesmo voltando ao valor dela.
+    mexeu = await pn.mexidos_no_historico(
+        session, copia, ("garantia_meses", "categoria_venda_id"), ACAO
+    )
     voltaram, mexidos, apagadas = 0, [], 0
     for base, existia, ga, gd, ca, cd, mg, mc, g_agora, c_agora in linhas:
         sets, params, outro = [], {"b": base}, False
+        colunas = mexeu.get(base, set())
         if mg:
-            if g_agora == gd:
+            if g_agora == gd and "garantia_meses" not in colunas:
                 sets.append("garantia_meses = :g")
                 params["g"] = ga
             else:
                 outro = True
         if mc:
-            if c_agora == cd:
+            if c_agora == cd and "categoria_venda_id" not in colunas:
                 sets.append("categoria_venda_id = :c")
                 params["c"] = ca
             else:

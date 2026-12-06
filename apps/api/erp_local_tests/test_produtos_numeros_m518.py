@@ -49,3 +49,67 @@ def test_banco_que_nao_existe_para_com_aviso(tmp_path, capsys):
     saida = capsys.readouterr()
     assert saida.out == "" and saida.err.startswith("Parei: ")
     assert not falta.exists()
+
+
+def test_tipos_de_cada_codigo_sem_mais_para_a_trava_de_compras_do_davinci(erp):
+    """Revisão M-518 (06/12/2026): o kit de malas que só existe no Produtos 2 (b026.12.24, sem "+")
+    chega ao DaVinci como kit; o código com "+" fica de fora (é kit pelo nome); o excluído vem
+    marcado. Só lê."""
+    from test_product_details import batch_items
+
+    run(erp, "product.create", {"sku": "b026.12", "name": "Mala 12"})
+    run(erp, "product.create", {"sku": "b026.24", "name": "Mala 24"})
+    pecas = [{"sku": "b026.12", "quantity": "1"}, {"sku": "b026.24", "quantity": "1"}]
+    run(
+        erp,
+        "product.create",
+        {"sku": "b026.12.24", "name": "Kit Malas 12.24", "kind": "kit", "components": pecas},
+    )
+    run(
+        erp,
+        "product.create",
+        {"sku": "b026.12.20", "name": "Kit Malas 12.20", "kind": "kit", "components": pecas},
+    )
+    run(erp, "product.delete", {"items": batch_items(erp, "b026.12.20")})
+    run(
+        erp,
+        "product.create",
+        {"sku": "b026.12+b026.24", "name": "Kit +", "kind": "kit", "components": pecas},
+    )
+    antes = erp.snapshot()
+    with erp.connection() as db:
+        tipos = produtos_numeros_m518.tipos(db)
+    assert tipos == [
+        {"sku": "b026.12", "kit": False, "excluido": False},
+        {"sku": "b026.12.20", "kit": True, "excluido": True},
+        {"sku": "b026.12.24", "kit": True, "excluido": False},
+        {"sku": "b026.24", "kit": False, "excluido": False},
+        {"sku": "demo.aparelho", "kit": False, "excluido": False},
+        {"sku": "demo.fone", "kit": False, "excluido": False},
+        {"sku": "demo.kit", "kit": True, "excluido": False},
+    ]
+    assert erp.snapshot() == antes
+
+
+def test_rota_dos_tipos_responde_ao_davinci_pela_porta_so_leitura(tmp_path, monkeypatch):
+    """O DaVinci pergunta como pessoa comum (papel "user"), como na rota do uso (M-29); sem os
+    cabeçalhos, nada."""
+    from fastapi.testclient import TestClient
+
+    from app.erp_local.api import create_app
+
+    monkeypatch.setenv("ERP_TRUST_PROXY", "1")
+    monkeypatch.setenv("ERP_ALLOWED_HOSTS", "erp")
+    with TestClient(create_app(tmp_path / "api.sqlite3"), base_url="http://erp:8765") as c:
+        run(c.app.state.erp, "demo.seed", {})
+        assert c.get("/api/erp-local/catalog/tipos").status_code == 403
+        who = {"x-erp-actor": "davinci-api/compras-kit", "x-erp-role": "user"}
+        reply = c.get("/api/erp-local/catalog/tipos", headers=who)
+        assert reply.status_code == 200, reply.text
+        assert reply.json() == {
+            "produtos": [
+                {"sku": "demo.aparelho", "kit": False, "excluido": False},
+                {"sku": "demo.fone", "kit": False, "excluido": False},
+                {"sku": "demo.kit", "kit": True, "excluido": False},
+            ]
+        }

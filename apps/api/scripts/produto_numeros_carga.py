@@ -438,3 +438,34 @@ async def apagar_se_vazia(session: AsyncSession, base: str) -> bool:
         text(f"DELETE FROM {tabela('produto_regras')} WHERE sku_base = :b"), {"b": base}
     )
     return True
+
+
+async def mexidos_no_historico(
+    session: AsyncSession, copia: str, colunas: Iterable[str], acao_carga: str
+) -> dict[str, set[str]]:
+    """M-518/M-525, revisão (06/12/2026): por número da cópia ainda não desfeito, as colunas (das
+    `colunas`) que alguém mudou DEPOIS da carga, pelo Histórico: uma pessoa, ou o sistema em
+    outro motivo que não o da própria carga (`acao_carga`). É o que pega a ida e volta
+    (A → B → A): o valor de agora igual ao da carga não quer dizer que ninguém mexeu, e o
+    --desfazer não pode apagar a escolha de quem voltou ao mesmo valor de propósito. A linha do
+    Histórico de produto_regras se acha pelo código (`ident.sku`, a cópia de sku_base) e conta a
+    partir da hora da carga (`gravado_em`)."""
+    linhas = await session.execute(
+        text(
+            "SELECT DISTINCT b.sku_base, c.coluna"
+            f" FROM {tabela(copia)} b"
+            f" JOIN {tabela('historico_alteracao')} a ON a.tabela = 'produto_regras'"
+            "  AND a.ident ->> 'sku' = b.sku_base AND a.criado_em >= b.gravado_em"
+            f" LEFT JOIN {tabela('historico_evento')} e ON e.req_id = a.req_id"
+            " CROSS JOIN unnest(CAST(:colunas AS text[])) AS c(coluna)"
+            " WHERE b.desfeito_em IS NULL"
+            "  AND (jsonb_exists(coalesce(a.antes, '{}'::jsonb), c.coluna)"
+            "   OR jsonb_exists(coalesce(a.depois, '{}'::jsonb), c.coluna))"
+            "  AND coalesce(e.acao, '') <> :acao"
+        ),
+        {"colunas": list(colunas), "acao": acao_carga},
+    )
+    saida: dict[str, set[str]] = defaultdict(set)
+    for base, coluna in linhas.all():
+        saida[base].add(coluna)
+    return dict(saida)

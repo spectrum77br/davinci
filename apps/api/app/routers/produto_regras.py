@@ -203,6 +203,14 @@ produto (services/produto_compras_vendas), pela mesma chave sku_base.
   `garantia_invalida`; antes da carga, 409 `garantia_da_linha`); `categoria_venda_id` com linha só
   depois da carga (antes, 409 `categoria_venda_da_linha`, como sempre). Recusa = nada do PUT grava.
   Mandar o padrão para produto sem registro (Compras false, Vendas true) não cria registro.
+- M-518, revisão (06/12/2026): kit é também o número que é kit no Produtos 2 (o ERP, pela rede
+  interna: o kit de malas criado lá, como o b026.12.24, não está em `products`). Ligar Compras
+  pergunta ao ERP; sem resposta, 409 `compras_sem_conferir` e nada gravado. O `compras_kit` do GET
+  e da lista também pergunta (sem resposta, só o cadastro daqui).
+- M-530, revisão (06/12/2026), Copiar produto: a cópia é a mesma numeração com outra tag, então lê o
+  registro do número e herda o Vendas dele (desligado à mão = a cópia nasce Não). A M-530, item 1,
+  pede a cópia em Sim com o original em Não, o que contradiz "todas as tags do número juntas":
+  fica a regra do número até o dono decidir.
 """
 
 from __future__ import annotations
@@ -959,8 +967,13 @@ async def gravar(
         raise _erro(e.code, e.mensagem) from e
     if "garantia_meses" in corpo and not carga:
         raise _erro("garantia_da_linha", pcv.MSG_GARANTIA_ANTES_DA_CARGA, 409)
-    if novos.get("compras") and await pcv.eh_kit(session, base):
-        raise _erro("compras_so_simples", pcv.MSG_COMPRAS_SO_SIMPLES)
+    if novos.get("compras"):
+        # Revisão M-518 (06/12/2026): o kit que só existe no Produtos 2 (b026.12.24) também é
+        # recusado; sem resposta do ERP, 409 (não liga sem conferir).
+        try:
+            await pcv.conferir_ligar_compras(session, base)
+        except pcv.CompraVendaRecusadaError as e:
+            raise _erro(e.code, e.mensagem, e.status) from e
     regra = await session.get(ProdutoRegra, base)
     if regra is None:
         # Sem registro já vale o padrão (Compras Não, Vendas Sim): mandá-lo não cria registro.

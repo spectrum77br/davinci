@@ -74,8 +74,8 @@ DINHEIRO = {
 }
 # "valor" só é dinheiro onde se sabe que é.
 DINHEIRO_TABELA = {("margem_saldo_manual", "valor")}
-# M-518/M-525/M-530 (06/12/2026): os interruptores Compras e Vendas do Produtos 2 (com o padrão de
-# produto novo), com "Sim"/"Não" como na ficha ("Compras (interruptor): Não → Sim").
+# M-518/M-525/M-530 (06/12/2026): os interruptores Compras e Vendas do Produtos 2 (com o padrão do
+# número sem registro), com "Sim"/"Não" como na ficha ("Compras (interruptor): Não → Sim").
 INTERRUPTORES = {("produto_regras", "compras"): False, ("produto_regras", "vendas"): True}
 # Permissões: o JSON guarda view/edit/delete.
 _ACOES_PERMISSAO = {"view": "ver", "edit": "editar", "delete": "excluir"}
@@ -354,12 +354,16 @@ def campos(a, fk_nomes: dict) -> list[dict]:
         antes_txt = rotular(antes) if a.operacao != "I" else None
         depois_txt = rotular(depois) if a.operacao != "D" else None
         if a.operacao == "I" and (a.tabela, k) in INTERRUPTORES and isinstance(depois, bool):
-            # M-530 (06/12/2026): o registro novo do produto nasce com o padrão (Vendas Sim, Compras
-            # Não): "Sim (padrão de produto novo)". Ligado/desligado pela pessoa no 1º registro, a
-            # troca a partir do padrão ("Compras (interruptor): Não → Sim").
+            # M-530 (06/12/2026): o 1º registro do número nasce com o padrão (Vendas Sim, Compras
+            # Não): "Sim (padrão)". Ligado/desligado pela pessoa no 1º registro, a troca a partir do
+            # padrão ("Compras (interruptor): Não → Sim").
+            # M-530, revisão (06/12/2026): era "(padrão de produto novo)", mas o registro nasce
+            # no 1º PUT de QUALQUER campo (a Margem de um produto antigo também), não quando o
+            # produto nasce (Incluir, Copiar, o ERP e o estoque não gravam registro): dizer
+            # "produto novo" ali enganava.
             padrao = INTERRUPTORES[(a.tabela, k)]
             if depois == padrao:
-                depois_txt = f"{depois_txt} (padrão de produto novo)"
+                depois_txt = f"{depois_txt} (padrão)"
             else:
                 antes_txt = fmt(padrao, k, a.tabela)
         saida.append({

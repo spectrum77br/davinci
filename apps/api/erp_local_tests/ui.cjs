@@ -10129,11 +10129,18 @@ test('M-358: VENDA grid with the real CSS — 8 equal boxes in 8 columns; the ot
   assert.deepEqual([...venda.children].map(c=>c.dataset.campo),VENDA_M358);
   for(const c of venda.children)assert.ok(['','auto'].includes(w.getComputedStyle(c).gridColumn),`${c.dataset.campo}: uma coluna`);
   // Envio sem valor: as 9 colunas de sempre. M-518/M-525 (06/12/2026): DESCRIÇÃO com 11 (o Nome com 2, + Compras e
-  // Vendas depois da Situação).
-  assert.deepEqual(['descricao','dimensoes','certificado','venda','envio'].map(g=>colunas(grupo(g))),['11','4','6','8','']);
+  // Vendas depois da Situação) só a partir de 1520px (revisão de 06/12/2026: com 11 em 1280px o Código saía cortado);
+  // de 1100px a 1519px, as 9 de sempre, com Compras e Vendas na linha de baixo, embaixo de Código e Situação.
+  assert.deepEqual(['descricao','dimensoes','certificado','venda','envio'].map(g=>colunas(grupo(g))),['','4','6','8','']);
   assert.match(w.getComputedStyle(d.querySelector('[data-campo=nome]')).gridColumn,/^span 2/);
   const media=[...d.styleSheets].flatMap(s=>[...s.cssRules]).filter(r=>r.media);
   const regraEm=(largura,sel)=>media.filter(m=>m.media.mediaText.replace(/\s/g,'')===largura).flatMap(m=>[...m.cssRules]).find(r=>(r.selectorText||'').split(',').map(s=>s.trim()).includes(sel));
+  const linha1='.product-group[data-grupo=descricao]>.product-group-cells';
+  assert.equal(regraEm('(min-width:1520px)',linha1)?.style.getPropertyValue('--p2-colunas').trim(),'11');
+  for(const [campo,coluna] of [['compras','8'],['vendas','9']]){
+   const r=regraEm('(min-width:1100px)and(max-width:1519.98px)',`${linha1}>[data-campo=${campo}]`)?.style;
+   assert.deepEqual([r?.getPropertyValue('grid-column'),r?.getPropertyValue('margin-top')],[coluna,'12px'],campo);
+  }
   assert.equal(regraEm('(max-width:1099.98px)','.product-group-cells')?.style.getPropertyValue('grid-template-columns'),'repeat(4,minmax(0,1fr))');
   assert.equal(regraEm('(max-width:619.98px)','.product-group-cells')?.style.getPropertyValue('grid-template-columns'),'repeat(2,minmax(0,1fr))');
   assert.deepEqual(media.flatMap(m=>[...m.cssRules]).filter(r=>/data-grupo=venda|duimp_padrao/.test(r.selectorText||'')).map(r=>r.selectorText),[]);

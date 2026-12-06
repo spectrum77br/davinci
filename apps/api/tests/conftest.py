@@ -1019,6 +1019,20 @@ def _numero_da_caixa_sem_o_corte_do_duoke(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _erp_sem_kits_m518(monkeypatch):
+    """Revisão M-518 (06/12/2026): o "é kit?" do Compras pergunta também ao ERP
+    (`produto_compras_vendas.tipos_do_erp`, rede interna). Nos testes não há ERP: ele
+    responde sem nenhum kit (vale o cadastro daqui, como antes). O teste do kit que só
+    existe no Produtos 2 põe a resposta dele; o da pergunta usa a função de verdade."""
+    from app.services import produto_compras_vendas as pcv
+
+    async def _nenhum(timeout: float) -> list[dict]:
+        return []
+
+    monkeypatch.setattr(pcv, "tipos_do_erp", _nenhum)
+
+
+@pytest.fixture(autouse=True)
 def _sem_espera_pela_chegada(request, monkeypatch):
     """A espera de silêncio também conta pela CHEGADA ao banco (`ia.ESPERA_CHEGADA`,
     03/11/2026). Nos testes de antes a mensagem nasce agora (`created_at` do servidor) e

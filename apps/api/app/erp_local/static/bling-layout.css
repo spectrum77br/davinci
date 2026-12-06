@@ -419,6 +419,10 @@ body[data-screen=products]:not([data-product-editor=true]):not([data-products-ta
 .p2-grid .p2-col-formato,.p2-grid .p2-col-garantia{width:100px}
 /* M-294 (02/12/2026): Prioridade (".sp" ou "—"), logo depois da Tag de envio, com 84px (a mesma do p2ListColumns). */
 .p2-grid .p2-col-prioridade{width:84px}
+/* M-518/M-525 (06/12/2026, revisão): Compras e Vendas ("Sim", "Não" ou "—") com 90px, a mesma do p2ListColumns.
+   Sem esta regra a tabela (table-layout fixo) dividia a sobra em partes iguais entre a Descrição e as duas, e a
+   Descrição ficava abaixo dos 280px da M-115. */
+.p2-grid .p2-col-compras,.p2-grid .p2-col-vendas{width:90px}
 /* M-363 (03/12/2026): em Estoque, uma coluna por tag de envio e o Total (P2_TAG_COL e P2_TOTAL_COL do
    product-list.js), com 2px de recuo lateral e só o Total em 700. O cabeçalho da lista mede 48px (dois andares
    de 24px, ou um só sem as tags à vista), como a linha dos botões do quadro de estoque, à direita. */
@@ -707,8 +711,17 @@ body[data-product-editor=true] footer{padding-right:14px}
    Abaixo de 1100px, as regras de sempre (4 por linha; 2 abaixo de 620px), com o NCM à vista mesmo vazio
    (tem o rótulo). */
 .product-group[data-grupo=venda]>.product-group-cells{--p2-colunas:8}
-/* M-518/M-525 (06/12/2026): DESCRIÇÃO ganha Compras e Vendas depois da Situação: Nome (2) + 9 caixas. */
-.product-group[data-grupo=descricao]>.product-group-cells{--p2-colunas:11}
+/* M-518/M-525 (06/12/2026): DESCRIÇÃO ganha Compras e Vendas depois da Situação: Nome (2) + 9 caixas.
+   Revisão (06/12/2026): as 11 colunas só a partir de 1520px de janela, onde cada caixa ainda tem 100px ou
+   mais (com 11 colunas em 1280px as caixas caíam para 79px, o "b113.16.20.24" saía cortado no Código e o
+   "Trocar código" ficava espremido). De 1100px a 1519px continua a grade de 9 colunas de antes (caixas de
+   100px em 1280px) e Compras e Vendas descem para a linha de baixo, embaixo de Código e Situação, 12px
+   abaixo do "Trocar código". Abaixo de 1100px, as regras de sempre (4 por linha). */
+@media(min-width:1520px){.product-group[data-grupo=descricao]>.product-group-cells{--p2-colunas:11}}
+@media(min-width:1100px) and (max-width:1519.98px){
+ .product-group[data-grupo=descricao]>.product-group-cells>[data-campo=compras]{grid-column:8;margin-top:12px}
+ .product-group[data-grupo=descricao]>.product-group-cells>[data-campo=vendas]{grid-column:9;margin-top:12px}
+}
 .product-descricao-curta{margin-top:16px}
 #product-edit-form .product-head-cell>label,#product-edit-form .product-descricao-curta>.field-title{font-size:11px;line-height:16px;font-weight:600;color:rgb(15,23,41)}
 #product-edit-form .product-descricao-curta>.field-title{margin:0 0 4px}

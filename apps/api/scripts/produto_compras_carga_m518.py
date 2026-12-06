@@ -29,6 +29,9 @@ grava UM registro no Histórico por produto, com o motivo "Carga inicial Compras
 --desfazer: volta EXATAMENTE o que a carga mudou, pela cópia mais nova (ou `--copia NOME`): o número
 que ainda está Sim volta a Não (Histórico "Desfazer carga inicial Compras"); a linha que a carga
 criou e que só tem os padrões sai. O número que alguém mexeu depois (já está Não) fica e é listado.
+M-518, revisão (06/12/2026): também o que alguém desligou e religou depois (Sim → Não → Sim, pelo
+Histórico, produto_numeros_carga.mexidos_no_historico): o Sim de agora é escolha da pessoa, fica e
+é listado.
 """
 
 # ruff: noqa: S608, T201 — o schema e a tabela da cópia são nomes fixos, não dado da pessoa
@@ -145,9 +148,11 @@ async def desfazer(session: AsyncSession, *, copia: str | None = None) -> int:
             )
         )
     ).all()
+    # M-518, revisão (06/12/2026): quem mexeu no Compras depois da carga, mesmo voltando ao Sim.
+    mexeu = await pn.mexidos_no_historico(session, copia, ("compras",), ACAO)
     voltaram, mexidos, apagadas = 0, [], 0
     for base, existia, antes, agora in linhas:
-        if agora is True:
+        if agora is True and base not in mexeu:
             await pn.no_historico(
                 session,
                 base,

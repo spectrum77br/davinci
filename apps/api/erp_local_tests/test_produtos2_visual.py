@@ -449,14 +449,16 @@ def test_m115_larguras_das_colunas_iguais_no_css_e_na_conta_da_largura_minima():
     # Garantia (desligadas no padrão).
     # M-294 (02/12/2026): "Prioridade" (84px), desligada no padrão.
     # M-363 (03/12/2026): a coluna Tag de envio saiu; as tags ficam lado a lado em Estoque, com o Total.
+    # M-518/M-525 (06/12/2026): + Compras e Vendas (90px), no mesmo A–Z das de depois de Estoque.
     assert [c[0] for c in colunas] == [
         "condicao", "produto_modelo", "cor", "code", "model", "number", "category", "sale_category",
         "prioridade", "cost_center", "special", "cost", "photo", "packaging", "stock",
-        "certificado", "composicao", "dimensoes", "duimp", "formato", "garantia",
+        "certificado", "composicao", "compras", "dimensoes", "duimp", "formato", "garantia", "vendas",
     ]
-    assert [c[1:3] for c in colunas[-6:]] == [
-        ("Certificado", "Certificado"), ("Composição", "Composição"), ("Dimensões", "Dimensões"),
-        ("DUIMP", "DUIMP"), ("Formato", "Formato"), ("Garantia", "Garantia"),
+    assert [c[1:3] for c in colunas[-8:]] == [
+        ("Certificado", "Certificado"), ("Composição", "Composição"), ("Compras", "Compras"),
+        ("Dimensões", "Dimensões"), ("DUIMP", "DUIMP"), ("Formato", "Formato"),
+        ("Garantia", "Garantia"), ("Vendas", "Vendas"),
     ]
     assert [c[1:3] for c in colunas if c[0] in ("produto_modelo", "model")] == [
         ("Produto modelo", "Produto modelo"),
@@ -470,6 +472,9 @@ def test_m115_larguras_das_colunas_iguais_no_css_e_na_conta_da_largura_minima():
         "sale_category": 140, "prioridade": 84, "cost_center": 110, "condicao": 110,
         "special": 170, "cost": 110, "photo": 90, "packaging": 100, "stock": 110,
         "certificado": 110, "composicao": 110, "dimensoes": 190, "duimp": 80, "formato": 100, "garantia": 100,
+        # M-518/M-525 (revisão, 06/12/2026): sem a regra no CSS, a tabela fixa dividia a sobra em partes
+        # iguais com a Descrição (153px cada, num Chrome de verdade em 1280 e 1600px).
+        "compras": 90, "vendas": 90,
     }
     no_css = {}
     sem_comentarios = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
@@ -820,13 +825,38 @@ def test_m211_composicao_e_produto_modelo_na_linha_1_e_modelo_do_certificado_num
     for parte in ("margin-left:auto", "monospace", "font-size:12px", "color:rgb(107,114,128)", "white-space:nowrap"):
         assert parte in estrutura, parte
     js = (STATIC / "product-details.js").read_text(encoding="utf-8")
-    # M-251: + produto_modelo_fabricante entre produto_modelo e cor.
+    # M-251: + produto_modelo_fabricante entre produto_modelo e cor. M-518/M-525 (06/12/2026): + Compras e
+    # Vendas logo depois da Situação (test_m518_…).
     assert (
-        "campos:['nome','composicao','produto_modelo','produto_modelo_fabricante','cor','formato','codigo','situacao']}]"
-        in js
+        "campos:['nome','composicao','produto_modelo','produto_modelo_fabricante','cor','formato','codigo','situacao',"
+        "'compras','vendas']}]" in js
     )
     caixa = js[js.index("function productModeloInput") :]
     assert "Modelo do certificado${m.semCert?'':' *'}" in caixa and 'aria-label="Modelo do certificado"' in caixa
+
+
+def test_m518_compras_e_vendas_na_mesma_linha_so_onde_as_caixas_cabem():
+    """M-518/M-525 (revisão, 06/12/2026): Compras e Vendas logo depois da Situação. As 11 colunas (Nome 2 +
+    9 caixas) só a partir de 1520px de janela, onde cada caixa tem 100px ou mais; de 1100px a 1519px a grade
+    de 9 colunas de antes, com Compras e Vendas na linha de baixo, embaixo de Código e Situação. Medido
+    num Chrome de verdade com a ficha do kit b113.16.20.24: com 11 colunas em 1280px as caixas tinham 79px
+    e o Código saía cortado (61px para 77px de texto); agora, em 1280px, caixas de 100px (o Código cabe,
+    82/82, e o "Trocar código" com 93px), e em 1520px 11 caixas de 101px."""
+    css = _css()
+    linha = ".product-group[data-grupo=descricao]>.product-group-cells"
+    assert "@media(min-width:1520px){" + linha + "{--p2-colunas:11}}" in css
+    sem_comentarios = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    # Fora da quebra de 1520px, a DESCRIÇÃO fica com as 9 colunas de sempre (o padrão da grade).
+    assert sem_comentarios.count("--p2-colunas:11") == 1
+    assert linha + "{--p2-colunas:11}" not in sem_comentarios.replace(
+        "@media(min-width:1520px){" + linha + "{--p2-colunas:11}}", ""
+    )
+    media = css[css.index("@media(min-width:1100px) and (max-width:1519.98px){") :]
+    media = media[: media.index("\n}")]
+    assert linha + ">[data-campo=compras]{grid-column:8;margin-top:12px}" in media
+    assert linha + ">[data-campo=vendas]{grid-column:9;margin-top:12px}" in media
+    js = (STATIC / "product-details.js").read_text(encoding="utf-8")
+    assert "'codigo','situacao','compras','vendas']}]" in js
 
 
 def test_m126_m251_fotos_medidas_na_linha_de_caracteristicas_com_o_botao_de_fotos():

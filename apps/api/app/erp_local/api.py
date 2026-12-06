@@ -717,6 +717,16 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
             db.execute("BEGIN")
             return categories.usage(db, tags, kits=kits)
 
+    @app.get("/api/erp-local/catalog/tipos")
+    def catalog_tipos():
+        """M-518 (revisão, 06/12/2026): Simples ou kit de cada código sem "+", para o DaVinci
+        recusar Compras no kit que só existe aqui (produtos_numeros_m518.tipos). Só lê."""
+        from app.erp_local import produtos_numeros_m518
+
+        with erp.connection() as db:
+            db.execute("BEGIN")
+            return {"produtos": produtos_numeros_m518.tipos(db)}
+
     @app.get("/api/erp-local/products/{sku}/links")
     def product_links(sku: str):
         from app.erp_local import price_table

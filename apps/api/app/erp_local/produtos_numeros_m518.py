@@ -41,6 +41,23 @@ def linhas(db):
         yield (sku, row["kind"] or "", situacao, _limpo(categoria), _limpo(row["name"]))
 
 
+def tipos(db):
+    """M-518 (revisão, 06/12/2026): o tipo de cada código SEM "+" (o com "+" é kit pelo nome), para
+    a trava do DaVinci "Compras só vale para produto Simples.": o kit de malas que só existe aqui
+    (b026.12.24, criado no Produtos 2 depois de 03/12/2026) não está no cadastro de lá. Só lê:
+    [{"sku", "kit", "excluido"}], em ordem de código; excluído = a situação gravada na ficha (a
+    mesma conta de categories.usage). O número (o código sem a tag) é o DaVinci que tira, com as
+    tags dele, para a regra ficar num lugar só."""
+    rows = db.execute(
+        "SELECT p.sku, p.kind, json_extract(d.data,'$.status') AS status FROM products p "
+        "LEFT JOIN product_details d ON d.sku=p.sku WHERE instr(p.sku,'+')=0 ORDER BY p.sku"
+    )
+    return [
+        {"sku": r["sku"], "kit": r["kind"] == "kit", "excluido": r["status"] == "deleted"}
+        for r in rows
+    ]
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
         description="M-518/M-525: a lista de produtos para as cargas de Compras e Vendas (só lê)"

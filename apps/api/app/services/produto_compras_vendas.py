@@ -11,12 +11,23 @@ REGRAS:
   desligam juntas (b113.20.ci e b113.20.sp são o mesmo b113.20); o kit tem a chave dele
   (b113.16.20.24, dg019+a020) e não herda do número simples.
 * Produto sem linha em `produto_regras` = os padrões: Compras Não, Vendas Sim (M-530). A coluna
-  também nasce assim, então todo jeito de criar produto (Incluir, Copiar produto, o cadastro do
-  ERP, o código que aparece na leitura do estoque) já nasce com Vendas Sim e Compras Não, sem
-  passo a mais.
+  também nasce assim, então todo NÚMERO novo (Incluir, o cadastro do ERP, o código que aparece na
+  leitura do estoque) já nasce com Vendas Sim e Compras Não, sem passo a mais.
+* M-530, revisão (06/12/2026): o Copiar produto NÃO cria número novo — a cópia é a mesma numeração
+  com outra tag (services/produto_copiar.codigo_novo: b113.20.ci + .pi = b113.20.pi, chave
+  b113.20).
+  Ela lê o registro do número e herda o Vendas dele: com o original desligado à mão, a cópia
+  nasce Não. A M-530 (item 1) pede a cópia em Sim mesmo com o original em Não, o que bate de
+  frente com "todas as tags do número ligam e desligam juntas" (M-518/M-525, item 1): fica a
+  regra do número até o dono decidir.
 * KIT = código com "+" OU número que é Composto no cadastro (`products.formato` 'E' num código do
-  número que não está excluído; se todos estão excluídos, qualquer um). Compras não liga no kit
-  (MSG_COMPRAS_SO_SIMPLES, o mesmo jeito da Prioridade da M-292); desligar sempre pode.
+  número que não está excluído; se todos estão excluídos, qualquer um) OU número que é kit no
+  Produtos 2 (o ERP; revisão de 06/12/2026: o kit de malas criado lá depois de 03/12/2026, como o
+  b026.12.24, não está em `products`). O ERP responde pela rede interna (GET
+  /api/erp-local/catalog/tipos, só leitura, `tipos_do_erp`), com a mesma regra dos excluídos.
+  Compras não liga no kit (MSG_COMPRAS_SO_SIMPLES, o mesmo jeito da Prioridade da M-292); desligar
+  sempre pode. Para LIGAR, o ERP tem de responder: sem resposta, 409 (MSG_COMPRAS_SEM_ERP), nada
+  gravado. Para mostrar (`compras_kit` do GET e da lista), ERP sem resposta = só o cadastro.
 * A Garantia (meses) e a Categoria de venda do produto só passam a valer DEPOIS da carga da M-525
   gravada (`carga_vendas_gravada`: a linha `CARGA_VENDAS_M525` em `produto_regras_cargas`, que a
   carga grava e o --desfazer tira na mesma transação dos dados). Antes, ou com a carga desfeita,
@@ -30,6 +41,8 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
+import httpx
+import structlog
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -39,23 +52,39 @@ from app.models.produto_regras import (
     GARANTIA_MESES_MAX,
     ProdutoRegraCarga,
 )
+from app.services.sku_tag_envio import tags_de_envio
+
+logger = structlog.get_logger()
 
 MSG_COMPRAS_SO_SIMPLES = "Compras só vale para produto Simples."
+MSG_COMPRAS_SEM_ERP = (
+    "Não deu para conferir no Produtos 2 se o produto é kit. Nada foi gravado. Tente de novo daqui "
+    "a pouco."
+)
 MSG_GARANTIA = f"Garantia (meses): um número inteiro de 0 a {GARANTIA_MESES_MAX}."
 MSG_GARANTIA_ANTES_DA_CARGA = (
     "A Garantia ainda vem da linha da tela Vendas. Ela passa a ser digitada no produto depois "
     "da carga inicial do interruptor Vendas."
 )
 MSG_INTERRUPTOR = "{nome}: mande Sim (true) ou Não (false)."
+# Revisão M-518 (06/12/2026): a pergunta ao ERP pela rede interna (davinci_net,
+# `settings.erp_interno_url`), como services/produto_cadastros: a API se apresenta como pessoa comum
+# (papel "user"), que só lê. Cabeçalho HTTP: só ASCII. Para mostrar, pouca espera (a ficha e a lista
+# não ficam presas num ERP lento); para ligar Compras, a de sempre.
+ROTA_TIPOS_ERP = "/api/erp-local/catalog/tipos"
+ATOR_ERP = "davinci-api/compras-kit"
+TIMEOUT_LEITURA = 3.0
+TIMEOUT_GRAVAR = 8.0
 
 
 class CompraVendaRecusadaError(Exception):
-    """O PUT do cadastro não grava (a rota devolve 400 no formato `_erro`)."""
+    """O PUT do cadastro não grava (a rota devolve `status`, 400 por padrão, no formato `_erro`)."""
 
-    def __init__(self, code: str, mensagem: str):
+    def __init__(self, code: str, mensagem: str, status: int = 400):
         super().__init__(mensagem)
         self.code = code
         self.mensagem = mensagem
+        self.status = status
 
 
 async def carga_vendas_gravada(session: AsyncSession) -> bool:
@@ -84,10 +113,8 @@ def _kits_sql(schema: str) -> str:
     )
 
 
-async def kits(session: AsyncSession, bases: Iterable[str]) -> set[str]:
-    """As chaves (sku_base) que são kit: com "+", ou Compostas no cadastro. UMA consulta para a
-    lista inteira (os ~3 mil códigos de `products`)."""
-    todas = sorted({b for b in bases if b})
+async def _kits_do_cadastro(session: AsyncSession, todas: list[str]) -> set[str]:
+    """As chaves com "+" e as Compostas no cadastro do DaVinci (`products`): UMA consulta."""
     saida = {b for b in todas if "+" in b}
     resto = [b for b in todas if "+" not in b]
     if resto:
@@ -98,8 +125,90 @@ async def kits(session: AsyncSession, bases: Iterable[str]) -> set[str]:
     return saida
 
 
+async def tipos_do_erp(timeout: float) -> list[dict] | None:
+    """Revisão M-518 (06/12/2026): [{"sku", "kit", "excluido"}] de cada código sem "+" do Produtos 2
+    (app/erp_local/produtos_numeros_m518.tipos), ou None sem resposta certa do ERP (fora do ar,
+    outro status, resposta sem a lista: o ERP de antes do deploy dele)."""
+    url = get_settings().erp_interno_url.rstrip("/") + ROTA_TIPOS_ERP
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            r = await client.get(url, headers={"X-ERP-Actor": ATOR_ERP, "X-ERP-Role": "user"})
+        if r.status_code != 200:
+            logger.warning("produto_compras_vendas.erp_resposta", status=r.status_code)
+            return None
+        dados = r.json()
+    except (httpx.HTTPError, ValueError) as e:
+        logger.warning("produto_compras_vendas.erp_fora", erro=type(e).__name__)
+        return None
+    produtos = dados.get("produtos") if isinstance(dados, dict) else None
+    if not isinstance(produtos, list):
+        return None
+    return [
+        {"sku": p["sku"], "kit": p.get("kit") is True, "excluido": p.get("excluido") is True}
+        for p in produtos
+        if isinstance(p, dict) and isinstance(p.get("sku"), str)
+    ]
+
+
+async def kits_do_erp(session: AsyncSession, timeout: float) -> set[str] | None:
+    """Os números (sku_base, com as tags de Cadastros daqui) que são kit no Produtos 2, com a regra
+    do cadastro: kit num código não excluído; se todos os códigos do número estão excluídos, kit
+    em qualquer um. None = o ERP não respondeu."""
+    from app.services.produto_regras import sku_base  # lazy: produto_regras importa este módulo
+
+    produtos = await tipos_do_erp(timeout)
+    if produtos is None:
+        return None
+    tags = await tags_de_envio(session)
+    # número → [kit não excluído, algum não excluído, algum kit]
+    por_numero: dict[str, list[bool]] = {}
+    for p in produtos:
+        base = sku_base(p["sku"], tags)
+        if not base:
+            continue
+        ativo = not p["excluido"]
+        marca = por_numero.setdefault(base, [False, False, False])
+        marca[0] = marca[0] or (p["kit"] and ativo)
+        marca[1] = marca[1] or ativo
+        marca[2] = marca[2] or p["kit"]
+    return {
+        b
+        for b, (kit_ativo, algum_ativo, algum_kit) in por_numero.items()
+        if kit_ativo or (not algum_ativo and algum_kit)
+    }
+
+
+async def kits(
+    session: AsyncSession, bases: Iterable[str], *, timeout: float = TIMEOUT_LEITURA
+) -> set[str]:
+    """As chaves (sku_base) que são kit: com "+", Compostas no cadastro (UMA consulta para a lista
+    inteira, os ~3 mil códigos de `products`) ou kit no Produtos 2 (UMA pergunta ao ERP, só se
+    sobrar chave). Para mostrar: ERP sem resposta = só o cadastro daqui."""
+    todas = sorted({b for b in bases if b})
+    saida = await _kits_do_cadastro(session, todas)
+    resto = {b for b in todas if b not in saida}
+    if resto:
+        do_erp = await kits_do_erp(session, timeout)
+        if do_erp:
+            saida |= resto & do_erp
+    return saida
+
+
 async def eh_kit(session: AsyncSession, base: str) -> bool:
     return base in await kits(session, [base])
+
+
+async def conferir_ligar_compras(session: AsyncSession, base: str) -> None:
+    """O PUT que LIGA Compras: kit (aqui ou no Produtos 2) é 400 `compras_so_simples`; o ERP sem
+    resposta é 409 `compras_sem_conferir` (não liga sem conferir). Levanta
+    CompraVendaRecusadaError."""
+    if base in await _kits_do_cadastro(session, [base]):
+        raise CompraVendaRecusadaError("compras_so_simples", MSG_COMPRAS_SO_SIMPLES)
+    do_erp = await kits_do_erp(session, TIMEOUT_GRAVAR)
+    if do_erp is None:
+        raise CompraVendaRecusadaError("compras_sem_conferir", MSG_COMPRAS_SEM_ERP, 409)
+    if base in do_erp:
+        raise CompraVendaRecusadaError("compras_so_simples", MSG_COMPRAS_SO_SIMPLES)
 
 
 def interruptor(v: Any, nome: str) -> bool:

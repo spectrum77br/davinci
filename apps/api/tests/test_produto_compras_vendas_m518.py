@@ -6,7 +6,11 @@ Produtos 2, e as duas cargas iniciais.
 - Vendas (M-525/M-530): Simples e kit; sem registro = Sim (produto novo nasce Sim, Compras Não).
 - Só o administrador muda; quem só vê recebe os valores e `pode_editar` falso; PUT é 403.
 - Histórico: "Compras (interruptor): Não → Sim", "Vendas (interruptor): Sim → Não", "Garantia
-  (meses): 3 → 12", "Categoria de venda: …" e "Vendas (interruptor): Sim (padrão de produto novo)".
+  (meses): 3 → 12", "Categoria de venda: …" e, no 1º registro do número, "Vendas (interruptor): Sim
+  (padrão)" (revisão de 06/12/2026: não "padrão de produto novo" — o registro nasce no 1º PUT de
+  qualquer campo, não quando o produto nasce).
+- Kit também é o que só existe no Produtos 2 (o ERP diz; revisão de 06/12/2026): Compras recusado;
+  sem resposta do ERP, ligar Compras é 409 e nada grava.
 - Garantia e Categoria de venda do produto: antes da carga de Vendas, da linha (a Garantia é
   recusada com 409); com a carga gravada (`produto_regras_cargas`), as do produto, também com
   linha de outro segment_id.
@@ -25,8 +29,10 @@ from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
 import pytest_asyncio
+import respx
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from httpx import AsyncClient
@@ -57,6 +63,7 @@ from app.models.produto_regras import (
 )
 from app.security.jwt import issue_session_token
 from app.services import produto_compras_vendas as pcv
+from app.services.produto_compras_vendas import tipos_do_erp as tipos_do_erp_de_verdade
 from scripts import produto_compras_carga_m518 as carga518
 from scripts import produto_numeros_carga as pn
 from scripts import produto_vendas_carga_m525 as carga525
@@ -224,10 +231,10 @@ async def test_compras_liga_e_desliga_no_simples_com_historico(client, cena, db)
     assert (await client.put(f"{ROTA}/b113.20.ci", json={"vendas": True})).status_code == 200
     campos = ("compras", "vendas")
     assert await _historico(db, *campos) == [
-        # 1º registro do produto: a troca a partir do padrão e o Vendas que nasceu Sim (M-530).
+        # 1º registro do número: a troca a partir do padrão e o Vendas que nasceu Sim (M-530).
         [
             ("Compras (interruptor)", "Não", "Sim"),
-            ("Vendas (interruptor)", None, "Sim (padrão de produto novo)"),
+            ("Vendas (interruptor)", None, "Sim (padrão)"),
         ],
         [("Compras (interruptor)", "Sim", "Não")],
         [("Vendas (interruptor)", "Sim", "Não")],
@@ -311,14 +318,22 @@ async def test_produto_novo_nasce_vendas_sim_e_compras_nao(client, cena, db):
     )
     regra = await _regra(db, "x778")
     assert (regra.compras, regra.vendas, regra.garantia_meses) == (False, True, None)
-    # O 1º registro por outro campo: o Histórico diz que os interruptores vieram do padrão.
+    # O 1º registro por outro campo: o Histórico diz que os interruptores vieram do padrão, sem
+    # dizer que o produto é novo (revisão de 06/12/2026: o 1º PUT da Margem num produto antigo
+    # também cria o registro).
     assert (await client.put(f"{ROTA}/x777.ci", json={"margem_min": 0.1})).status_code == 200
     assert (await _historico(db, "compras", "vendas"))[-1] == [
-        ("Compras (interruptor)", None, "Não (padrão de produto novo)"),
-        ("Vendas (interruptor)", None, "Sim (padrão de produto novo)"),
+        ("Compras (interruptor)", None, "Não (padrão)"),
+        ("Vendas (interruptor)", None, "Sim (padrão)"),
     ]
+    do_produto = HistoricoAlteracao.tabela == "produto_regras"
+    alts = (await db.execute(select(HistoricoAlteracao).where(do_produto))).scalars().all()
+    textos = [c["depois"] or "" for a in alts for c in leitura.campos(a, {})]
+    assert not any("produto novo" in t for t in textos), textos
     # Desligado à mão continua Não; a outra tag do mesmo número (Copiar com outra tag) lê o
-    # mesmo número (a chave é o número, sem a tag).
+    # mesmo número (a chave é o número, sem a tag). Revisão (06/12/2026): é o que a M-530, item 1,
+    # NÃO pede ("Copiar produto também nasce Sim, mesmo que o original esteja Não"); contradiz
+    # "todas as tags do número juntas" e fica assim até o dono decidir.
     assert (await client.put(f"{ROTA}/b113.20.ci", json={"vendas": False})).status_code == 200
     db.add(_produto(cena.admin, "b113.20.pi", formato="S", situacao="A"))
     await db.commit()
@@ -457,6 +472,142 @@ async def test_lista_traz_os_interruptores_e_o_kit(client, auth_as, cena, db):
         "x900.sp": (False, False, True),
         "x1.ci": (False, False, True),
     }
+
+
+# ================================================================ kit só do Produtos 2 (revisão)
+
+
+async def test_kit_que_so_existe_no_produtos2_nao_liga_compras(
+    client, auth_as, cena, db, monkeypatch
+):
+    """Revisão M-518 (06/12/2026): o b026.12.24 é kit no Produtos 2 e não está em `products` (o kit
+    de malas criado lá depois de 03/12/2026). O servidor pergunta ao ERP e recusa ligar Compras, em
+    qualquer tag do número; o GET e a lista dizem `compras_kit`. A regra dos excluídos é a do
+    cadastro: kit excluído com Simples ativo no número = Simples; só excluídos e kit = kit."""
+    esperas: list[float] = []
+
+    async def erp(timeout: float) -> list[dict]:
+        esperas.append(timeout)
+        return [
+            {"sku": "b026.12", "kit": False, "excluido": False},
+            {"sku": "b026.12.24", "kit": True, "excluido": False},
+            {"sku": "y1.20.ci", "kit": True, "excluido": True},
+            {"sku": "y1.20.sp", "kit": False, "excluido": False},
+            {"sku": "y2.ci", "kit": True, "excluido": True},
+        ]
+
+    monkeypatch.setattr(pcv, "tipos_do_erp", erp)
+    auth_as(cena.admin)
+    for sku in ("b026.12.24", "b026.12.24.sp", "y2.ci"):
+        b = (await client.get(f"{ROTA}/{sku}")).json()
+        assert (b["compras_kit"], b["compras"], b["vendas"]) == (True, False, True), sku
+        r = await client.put(f"{ROTA}/{sku}", json={"compras": True})
+        assert (r.status_code, r.json()["detail"]) == (400, FRASE_KIT), sku
+        r = await client.put(f"{ROTA}/{sku}", json={"compras": True, "vendas": False})
+        assert r.status_code == 400, sku
+        assert (await client.put(f"{ROTA}/{sku}", json={"compras": False})).status_code == 200
+    assert (await db.execute(select(ProdutoRegra))).first() is None
+    # Ligar pergunta com a espera de gravar; mostrar, com a curta.
+    assert pcv.TIMEOUT_GRAVAR in esperas and pcv.TIMEOUT_LEITURA in esperas
+    for sku in ("b026.12", "y1.20.sp"):
+        assert (await client.get(f"{ROTA}/{sku}")).json()["compras_kit"] is False, sku
+        r = await client.put(f"{ROTA}/{sku}", json={"compras": True})
+        assert r.status_code == 200 and r.json()["compras"] is True, sku
+    itens = ["b026.12.24", "b026.12", "y1.20.ci", "b113.16.20.24.ci", "b113.20.ci"]
+    r = await client.post(f"{ROTA}/lista", json={"produtos": [{"sku": s} for s in itens]})
+    p = r.json()["produtos"]
+    assert {s: p[s]["compras_kit"] for s in itens} == {
+        "b026.12.24": True,
+        "b026.12": False,
+        "y1.20.ci": False,
+        "b113.16.20.24.ci": True,
+        "b113.20.ci": False,
+    }
+    assert await pcv.kits(db, ["b026.12.24", "y2", "y1.20", "b113.20"]) == {"b026.12.24", "y2"}
+
+
+async def test_sem_resposta_do_erp_compras_nao_liga_e_o_resto_segue(
+    client, auth_as, cena, db, monkeypatch
+):
+    """Revisão M-518: sem resposta do ERP, ligar Compras é 409 e nada do PUT grava (não liga sem
+    conferir); desligar, o Vendas e o kit do cadastro daqui não precisam do ERP; o GET e a lista
+    mostram o que o cadastro daqui sabe."""
+
+    async def fora(timeout: float) -> None:
+        return None
+
+    monkeypatch.setattr(pcv, "tipos_do_erp", fora)
+    auth_as(cena.admin)
+    assert (await client.get(f"{ROTA}/b113.20.ci")).json()["compras_kit"] is False
+    assert (await client.get(f"{ROTA}/b113.16.20.24.ci")).json()["compras_kit"] is True
+    for corpo in ({"compras": True}, {"compras": True, "vendas": False}):
+        r = await client.put(f"{ROTA}/b113.20.ci", json=corpo)
+        assert (r.status_code, r.json()["detail"]) == (
+            409,
+            {"code": "compras_sem_conferir", "message": pcv.MSG_COMPRAS_SEM_ERP},
+        )
+    assert await _regra(db, "b113.20") is None
+    r = await client.put(f"{ROTA}/b113.16.20.24.ci", json={"compras": True})
+    assert (r.status_code, r.json()["detail"]) == (400, FRASE_KIT)
+    for corpo in ({"vendas": False}, {"compras": False}):
+        assert (await client.put(f"{ROTA}/b113.20.ci", json=corpo)).status_code == 200
+    regra = await _regra(db, "b113.20")
+    assert (regra.compras, regra.vendas) == (False, False)
+    itens = ["b113.20.ci", "b113.16.20.24.ci", "dg019.ra+a020.ra"]
+    r = await client.post(f"{ROTA}/lista", json={"produtos": [{"sku": s} for s in itens]})
+    assert {s: r.json()["produtos"][s]["compras_kit"] for s in itens} == {
+        "b113.20.ci": False,
+        "b113.16.20.24.ci": True,
+        "dg019.ra+a020.ra": True,
+    }
+
+
+async def test_pergunta_os_tipos_ao_erp_pela_rede_interna():
+    base_url = get_settings().erp_interno_url.rstrip("/")
+    produtos = [
+        {"sku": "b026.12.24", "kit": True, "excluido": False},
+        {"sku": "b026.12", "kit": False, "excluido": True},
+        {"sku": 3, "kit": True},
+        "x",
+        {"sku": "z1", "kit": "sim", "excluido": 1},
+    ]
+    with respx.mock(assert_all_called=True) as mock:
+        rota = mock.get(f"{base_url}/api/erp-local/catalog/tipos").mock(
+            return_value=httpx.Response(200, json={"produtos": produtos})
+        )
+        tipos = await tipos_do_erp_de_verdade(pcv.TIMEOUT_LEITURA)
+    # Só true é true (nada de "sim" ou 1); item sem código fica fora.
+    assert tipos == [
+        {"sku": "b026.12.24", "kit": True, "excluido": False},
+        {"sku": "b026.12", "kit": False, "excluido": True},
+        {"sku": "z1", "kit": False, "excluido": False},
+    ]
+    pedido = rota.calls.last.request
+    assert pedido.headers["x-erp-role"] == "user"
+    assert pedido.headers["x-erp-actor"] == pcv.ATOR_ERP
+
+
+@pytest.mark.parametrize(
+    "resposta",
+    [
+        httpx.Response(403, json={"code": "access_unknown"}),
+        httpx.Response(404, json={"detail": "Not Found"}),  # o ERP de antes do deploy dele
+        httpx.Response(200, text="não é json"),
+        httpx.Response(200, json={"produtos": "x"}),
+        httpx.Response(200, json=[]),
+        httpx.ConnectError("sem rota"),
+        httpx.ReadTimeout("lento"),
+    ],
+)
+async def test_erp_que_nao_responde_direito_vira_none(resposta):
+    base_url = get_settings().erp_interno_url.rstrip("/")
+    with respx.mock() as mock:
+        rota = mock.get(f"{base_url}/api/erp-local/catalog/tipos")
+        if isinstance(resposta, Exception):
+            rota.mock(side_effect=resposta)
+        else:
+            rota.mock(return_value=resposta)
+        assert await tipos_do_erp_de_verdade(pcv.TIMEOUT_LEITURA) is None
 
 
 # ================================================================ migration 0580
@@ -815,7 +966,8 @@ async def test_carga_vendas_simula_grava_nao_repete_e_desfaz(client, auth_as, ce
         assert "- dg118: centro escolhido Mala, linha em Regular" in saida
         assert "- dg117: produto Robusto, linha Regular" in saida
         assert "- dg115: Regular, Robusto" in saida
-        assert "Sem linha na tela Vendas: 2 números (2 ativos). Ativos: x100, x900" in saida
+        assert "Sem linha na tela Vendas: 2 números (2 ativos, 0 inativos)." in saida
+        assert "   Ativos: x100, x900\n   Inativos: —\n" in saida
         assert re.search(r"Mala\s+Composto\s+1\s+0\s+1\s+0\n", saida)
         assert "Mudam: 4 números." in saida
         assert await _vendas(db) == antes and await _copias(db) == []
@@ -889,5 +1041,78 @@ async def test_carga_vendas_para_com_numero_de_duas_descricoes(cena, db, capsys)
         assert await carga525.rodar(db, gravar=True, dia=DIA, pular_repetidos=True) == 3
         assert await pcv.carga_vendas_gravada(db)
         assert await db.get(ProdutoRegra, "a007") is None
+    finally:
+        await _apagar_copias(db)
+
+
+# ================================================================ revisão das cargas (06/12/2026)
+
+
+async def test_carga_compras_desfazer_nao_apaga_quem_desligou_e_religou(client, cena, db, capsys):
+    """Revisão: o administrador desliga e religa o b113.20 depois da carga (Sim → Não → Sim). O
+    Sim de agora é escolha dele: o --desfazer não volta, lista em "Mexidos" e volta o resto."""
+    _logar(client, cena.admin)
+    await _cena_compras(db, cena.admin)
+    try:
+        assert await carga518.rodar(db, gravar=True, dia=DIA, pular_repetidos=True) == 2
+        for valor in (False, True):
+            r = await client.put(f"{ROTA}/b113.20.ci", json={"compras": valor})
+            assert r.status_code == 200, r.text
+        capsys.readouterr()
+        assert await carga518.desfazer(db) == 1
+        saida = capsys.readouterr().out
+        assert "Mexidos depois da carga (ficaram como estão): b113.20" in saida
+        assert await _compras(db) == {"dg116": True, "dg115": False, "b113.20": True}
+        assert await _eventos(db, "Desfazer carga inicial Compras") == ["/api/produto-regras/dg115"]
+    finally:
+        await _apagar_copias(db)
+
+
+async def test_carga_vendas_desfazer_nao_apaga_a_garantia_que_foi_e_voltou(
+    client, cena, db, capsys
+):
+    """Revisão: a carga grava Garantia 6 no b113.20; a pessoa muda para 9 e volta para 6. O
+    --desfazer deixa a Garantia (é escolha da pessoa) e lista o número; a Categoria de venda, que
+    ninguém mexeu, volta."""
+    _logar(client, cena.admin)
+    q = {"linha": str(cena.linha["b113.20"].id)}
+    try:
+        assert await carga525.rodar(db, gravar=True, dia=DIA) == 3
+        for valor in (9, 6):
+            r = await client.put(f"{ROTA}/b113.20.ci", params=q, json={"garantia_meses": valor})
+            assert r.status_code == 200, r.text
+        capsys.readouterr()
+        assert await carga525.desfazer(db) == 3
+        saida = capsys.readouterr().out
+        assert "Mexidos depois da carga (ficaram como estão): b113.20" in saida
+        vendas = await _vendas(db)
+        assert vendas == {"b113.20": (6, None, True)}
+        assert not await pcv.carga_vendas_gravada(db)
+    finally:
+        await _apagar_copias(db)
+
+
+async def test_carga_vendas_desfazer_com_copia_antiga_e_recusado(cena, db, capsys):
+    """Revisão: gravar, desfazer e gravar de novo (cópia _2); --desfazer --copia da cópia antiga
+    (já desfeita) não volta nada e tirava a marca da carga de agora. Agora é recusado; o --desfazer
+    de sempre usa a cópia da carga gravada."""
+    antiga = "produto_regras_backup_m525_20261206"
+    try:
+        assert await carga525.rodar(db, gravar=True, dia=DIA) == 3
+        assert await carga525.desfazer(db) == 3
+        assert await carga525.rodar(db, gravar=True, dia=DIA) == 3
+        capsys.readouterr()
+        with pytest.raises(SystemExit, match=f"a carga gravada agora é a da cópia {antiga}_2"):
+            await carga525.desfazer(db, copia=antiga)
+        assert await pcv.carga_vendas_gravada(db)
+        assert (await _vendas(db))["b113.20"][0] == 6
+        assert await carga525.desfazer(db) == 3
+        assert f"Desfeito pela cópia {antiga}_2" in capsys.readouterr().out
+        assert not await pcv.carga_vendas_gravada(db) and await _vendas(db) == {}
+        # Sem carga gravada, a cópia antiga pode ser lida de novo (nada a voltar, nada a tirar).
+        assert await carga525.desfazer(db, copia=antiga) == 0
+        # E grava de novo, com a 3ª cópia, e desfaz certo.
+        assert await carga525.rodar(db, gravar=True, dia=DIA) == 3
+        assert await carga525.desfazer(db) == 3
     finally:
         await _apagar_copias(db)
