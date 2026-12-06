@@ -1162,6 +1162,46 @@ def test_tag_trocada_no_erp_e_depois_os_itens_mudam_nao_dobra_nem_prende(erp, ce
     assert reservado(erp, "a2") == 0 and invariante() == []
 
 
+class _Anotada:
+    """A conexão do ERP anotando cada consulta (sql, parâmetros)."""
+
+    def __init__(self, db):
+        self.db, self.feitas = db, []
+
+    def execute(self, sql, params=()):
+        self.feitas.append((sql, params))
+        return self.db.execute(sql, params)
+
+
+def test_troca_de_codigo_acha_os_pedidos_pelo_indice_das_pecas(erp, cena, monkeypatch):
+    """Revisão (06/12): na troca de código (move_code: até 200 códigos numa transação de escrita),
+    os pedidos com a peça são achados pelo índice de reserva_pedidos_pecas (que o laço das tabelas
+    com `sku` já passou para o código novo), sem varrer o JSON do livro inteiro; o resultado é o
+    mesmo."""
+    original, planos = rp.trocar_codigo, []
+
+    def anotando(db, old, new):
+        anotada = _Anotada(db)
+        mudou = original(anotada, old, new)
+        for sql, params in anotada.feitas:
+            if sql.lstrip().upper().startswith("SELECT"):
+                planos.extend(r[3] for r in db.execute("EXPLAIN QUERY PLAN " + sql, params))
+        return mudou
+
+    produto(erp, "c300", 3)
+    dv = cena
+    dv.pedido(1152, "6", itens=(("c300", 1), ("a2", 1)))
+    dv.pedido(1153, "6", itens=(("a2", 1),))
+    rodar(erp, dv)
+    monkeypatch.setattr(rp, "trocar_codigo", anotando)
+    erp.command(str(uuid4()), "product.retag", {"skus": ["c300"], "tag": "us", "tags": TAGS})
+    assert livro(erp, 1152)["itens"][0]["pecas"] == [{"sku": "c300.us", "quantidade": "1"}]
+    assert livro(erp, 1153)["itens"][0]["pecas"] == [{"sku": "a2", "quantidade": "1"}]
+    assert pecas(erp, 1152) == {"a2": "1", "c300.us": "1"} and reservado(erp, "c300.us") == 1
+    assert planos and not [p for p in planos if p.startswith("SCAN")], planos
+    assert any("reserva_pedidos_pecas_sku" in p for p in planos), planos
+
+
 # --------------------------------------------------------------- troca perdida e acerto
 
 

@@ -1040,12 +1040,20 @@ def trocar_codigo(db, old, new) -> int:
     coluna `sku`). Sem isso, o refazer item a item (`_refazer_itens`) tiraria do código antigo (que
     não existe mais: nada sai) e gravaria de volta a peça antiga no livro, e o Reservado do código
     novo ficaria preso ou em dobro. O código do item (o do Bling, `codigo`) fica como foi vendido.
-    Na transação de quem chama. Devolve quantos pedidos mudaram."""
+    Na transação de quem chama. Devolve quantos pedidos mudaram.
+
+    Só os pedidos com peça do código, pelo índice de reserva_pedidos_pecas (o move_code roda até
+    200 códigos numa transação de escrita: nada de varrer o livro inteiro a cada um). O laço das
+    tabelas com `sku` do move_code já passou as peças para o código novo, daí os dois códigos.
+    Peça no JSON sem linha de peça só fica num pedido que não está mais com reserva viva, e esse
+    JSON não é lido de novo (se a reserva nascer outra vez, os itens são abertos de novo)."""
     if not old or old == new:
         return 0
     mudou = 0
     for row in db.execute(
-        "SELECT bling_id,itens FROM reserva_pedidos WHERE instr(itens,?)>0", (old,)
+        "SELECT bling_id,itens FROM reserva_pedidos WHERE bling_id IN "
+        "(SELECT bling_id FROM reserva_pedidos_pecas WHERE sku IN (?,?)) ORDER BY bling_id",
+        (old, new),
     ).fetchall():
         itens = json.loads(row[1] or "[]")
         trocou = False
