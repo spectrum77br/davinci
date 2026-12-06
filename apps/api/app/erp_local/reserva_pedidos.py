@@ -755,6 +755,10 @@ def replay_pedido(pedido, linhas, quadro, inicio_historico, marco=None, nomes=No
             }
         )
         anterior = para if para is not None else anterior
+    # A última troca aplicada (a que deixou o pedido onde está; o relatório aponta a viva fora de
+    # Em aberto, Em digitação e Verificar Cancelamento "com a troca que a deixou"). `troca` é a do
+    # nascer ou do sair; sem linha, as duas são a partida.
+    ultima = por_linha[-1] if por_linha else None
     return {
         "viva": viva,
         "partida": partida,
@@ -763,6 +767,9 @@ def replay_pedido(pedido, linhas, quadro, inicio_historico, marco=None, nomes=No
         "troca": troca,
         "troca_hist": troca_hist,
         "troca_em": troca_em,
+        "ultima_troca": ultima["texto"] if ultima else troca,
+        "ultima_em": ultima["quando"] if ultima else None,
+        "ultima_hist": ultima["id"] if ultima else None,
         "linhas": por_linha,
         "alertas": alertas,
         "caminhos": caminhos,
@@ -1354,8 +1361,8 @@ def _comando_pedido(erp, db, key, p):
             ultima = max(troca["hist_ids"]) if troca["hist_ids"] else linha.get("ultima_hist")
             linha.update(
                 situacao=troca["para"] if troca["para"] is not None else linha.get("situacao"),
-                ultima_troca=texto,
-                ultima_troca_em=troca.get("quando") or agora,
+                ultima_troca=str(troca.get("ultima_texto") or texto)[:500],
+                ultima_troca_em=troca.get("ultima_quando") or troca.get("quando") or agora,
                 ultima_hist=hist_id if hist_id is not None else ultima,
                 alerta=troca.get("alerta") or None,
             )
@@ -1808,6 +1815,9 @@ class _Rodada:
                 ultima = devido["linhas"][-1] if devido["linhas"] else None
                 if ultima:
                     troca.update(fonte=ultima["fonte"], caixinhas=ultima["caixinhas"])
+                    # A última troca do histórico fica como `ultima_troca` do livro (a que deixou o
+                    # pedido onde está), não o texto do refazer.
+                    troca.update(ultima_texto=ultima["texto"], ultima_quando=ultima["quando"])
                 payload = _payload(
                     self.g,
                     bid,
@@ -2751,6 +2761,8 @@ def livro_desejado(db, leitura, *, marco=None) -> dict:
             "troca": r["troca"],
             "troca_hist": r["troca_hist"],
             "quando": r["troca_em"],
+            "ultima_troca": r["ultima_troca"],
+            "ultima_em": r["ultima_em"],
             "linhas": r["linhas"],
             "alertas": r["alertas"],
             "perdidas": r["perdidas"],
@@ -2880,8 +2892,8 @@ def gravar_livro(erp, gravacao, desejado, quem) -> dict:
                     "nasceu_origem": "correcao",
                     "nasceu_troca": p["troca"],
                     "nasceu_hist": p["troca_hist"],
-                    "ultima_troca": p["troca"],
-                    "ultima_troca_em": p["quando"],
+                    "ultima_troca": p["ultima_troca"],
+                    "ultima_troca_em": p["ultima_em"],
                     "ultima_hist": p["linhas"][-1]["id"] if p["linhas"] else None,
                     "ultimo_efeito": "nasce",
                     "alerta": ("fora do quadro: " + p["alertas"][-1]["texto"])

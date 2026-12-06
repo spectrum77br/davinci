@@ -326,6 +326,24 @@ def test_davinci_que_nao_responde_para_sem_gravar(erp, monkeypatch):
     assert not (erp.database.parent / "nao-existe.sqlite3").exists()
 
 
+def test_viva_fora_no_relatorio_e_no_livro_com_a_troca_que_a_deixou(erp, monkeypatch):
+    """Revisão (06/12): item 9 e o livro gravado (`ultima_troca`, que o relatório do dia lê) com a
+    última troca do histórico (Em digitação → Entregue), não com a partida do nascer."""
+    produto(erp, "a1", 5)
+    cortar(monkeypatch)
+    dv = Davinci()
+    dv.pedido(1, "21", criado_em=ANTIGO, numero="601")
+    dv.troca(1, 21, 83953)  # as duas vazias: continua viva, agora em Entregue
+    quando = dv.linhas[-1]["quando"]
+    code, texto = rodar(erp, Leitor(dv))
+    assert code == 0, texto
+    assert f"pedido 601 em Entregue (83953): Em digitação → Entregue ({quando})" in texto
+    assert rodar(erp, Leitor(dv), "--gravar")[0] == 0
+    lv = livro(erp, 1)
+    assert lv["nasceu_troca"] == "partida: Em digitação"
+    assert (lv["ultima_troca"], lv["ultima_troca_em"]) == ("Em digitação → Entregue", quando)
+
+
 # --------------------------------------------------------------- desfazer, regravar, operações
 
 

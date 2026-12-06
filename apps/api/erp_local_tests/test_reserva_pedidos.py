@@ -1748,3 +1748,32 @@ def test_desfazer_pula_o_codigo_que_virou_composto_e_o_de_soma_zero(erp, cena):
             "SELECT estado FROM reserva_pedidos_copia_m540 WHERE gravacao=?", (G,)
         ).fetchone()
     assert copia["estado"] == "desfeita"
+
+
+def test_viva_fora_vai_com_a_ultima_troca_na_correcao_e_no_refazer(erp, cena):
+    """Revisão (06/12): a reserva viva fora de 6/21/83962 vai "com a troca que a deixou" (a última
+    do histórico), não com a do nascer (aqui, a partida)."""
+    dv = cena
+    dv.pedido(1170, "21", criado_em="2026-11-01T00:00:00+00:00")  # partida 21: viva
+    dv.troca(1170, 21, 83953)  # Em digitação → Entregue: as duas vazias, continua viva
+    quando = dv.linhas[-1]["quando"]
+    d = desejado(erp, dv)
+    p = d["pedidos"][1170]
+    assert p["viva"] is True and p["troca"] == "partida: Em digitação"
+    assert (p["ultima_troca"], p["ultima_em"]) == ("Em digitação → Entregue", quando)
+    # O refazer de um pedido segurado grava no livro a última troca, não o texto do refazer.
+    segurar_agora(erp, 1170)
+    r = rodar(erp, dv)
+    assert reservado(erp, "a1") == 1 and r["refeitos"] == 1
+    lv = livro(erp, 1170)
+    assert lv["nasceu_troca"] == "refeito pelo histórico do pedido: partida: Em digitação"
+    assert (lv["ultima_troca"], lv["ultima_troca_em"]) == ("Em digitação → Entregue", quando)
+    assert r["listas"]["vivas_fora"] == [
+        {
+            "bling_id": 1170,
+            "numero": "1170",
+            "situacao": "83953",
+            "troca": "Em digitação → Entregue",
+            "quando": quando,
+        }
+    ]

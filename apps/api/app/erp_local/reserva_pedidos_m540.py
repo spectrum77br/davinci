@@ -340,14 +340,16 @@ def relatorio(db, desejado, *, carga, marco, fonte_marco, avisos_marco, fonte) -
     alvo = desejado["alvo"]
     vivos = desejado["vivos"]
     calculo = desejado["calculo"]
+    # Item 9: a viva fora de 6/21/83962 vai "com a troca que a deixou", a última do histórico (não
+    # a do nascer).
     pedidos = [
         {
             "bling_id": p["bling_id"],
             "numero": p["numero"],
             "situacao": p["situacao"],
             "itens": p["itens"],
-            "troca": p["troca"],
-            "quando": p["quando"],
+            "troca": p["ultima_troca"],
+            "quando": p["ultima_em"],
         }
         for p in vivos
     ]
