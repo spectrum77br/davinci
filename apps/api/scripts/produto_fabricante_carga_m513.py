@@ -39,8 +39,11 @@ Importação). Parêntese que não fecha (Nome cortado no fim) vale até o fim d
 
 REGRAS:
   1. "Vazio" = vazio em produto_regras. Já preenchido → "já tinha": não troca e lista.
-  2. Chave que acha mais de um produto (ativo ou inativo) ou que cortaria ".14"/".8"/".mala" do
-     código → "exceção", não grava. Sem linha em produto_regras → a linha é criada.
+  2. Chave que acha mais de um produto → "exceção", não grava: a que cortaria ".14"/".8"/".mala"
+     de algum código, a que junta Formatos diferentes (kit e Simples) ou a cujos códigos ativos
+     dão valores diferentes. As tags de envio do mesmo número (b001.12 e b001.12.sp, ativas ou
+     inativas) são um produto só — a mesma linha do Produtos 2 e do Excel, de onde saíram os 353
+     — e gravam, com "mesmo número: …" na lista. Sem linha em produto_regras → a linha é criada.
   3. Produto modelo dos 4 salvados (SALVADOS): o nome do cadastro tipo Modelo no centro Mala.
      Centro de custo do salvado diferente de Mala → exceção. Já com Produto modelo → "já tinha".
   4. Mais de um parêntese, parêntese vazio, só característica ("(Premium …)") ou mais de 60 letras
@@ -405,14 +408,11 @@ class Plano:
         return c
 
     def sem_parentese_diferente(self) -> tuple[list[str], list[str]]:
-        """(a mais, faltando) contra os 35 do pedido."""
-        achados = {i.codigo.strip().lower() for i in self.com(SEM_PARENTESE)}
+        """(a mais, faltando) contra os 35 do pedido, pela chave (o pedido lista números: zABS-01
+        vale também para zABS-01.sp)."""
+        achados = {i.chave for i in self.com(SEM_PARENTESE)}
         a_mais = sorted(
-            (
-                i.codigo
-                for i in self.com(SEM_PARENTESE)
-                if i.codigo.strip().lower() not in SEM_PARENTESE_DO_PEDIDO
-            ),
+            (i.codigo for i in self.com(SEM_PARENTESE) if i.chave not in SEM_PARENTESE_DO_PEDIDO),
             key=ordem_natural,
         )
         faltando = sorted(SEM_PARENTESE_DO_PEDIDO - achados, key=ordem_natural)
@@ -435,18 +435,45 @@ def agrupar(produtos: Iterable[ProdutoErp], tags: Sequence[str]) -> dict[str, li
     return grupos
 
 
+def _formato(p: ProdutoErp) -> str:
+    """O Formato da lista do Produtos 2 (kit = Composto)."""
+    return {"kit": "Composto", "service": "serviço"}.get(p.tipo, "Simples")
+
+
 def _problema_da_chave(chave: str, grupo: Sequence[ProdutoErp], tags: Sequence[str]) -> str:
-    """Por que a chave não serve para gravar (vazio = serve)."""
-    if len(grupo) > 1:
-        return f"a chave {chave} acha mais de um produto: " + ", ".join(p.sku for p in grupo)
-    codigo = grupo[0].sku.strip().lower()
-    if pregras.base_valida(codigo, tags) is None:
-        return "o código não serve de chave"
-    if chave != codigo:
-        cortado = codigo[len(chave) :] if codigo.startswith(chave) else codigo
-        if not codigo.startswith(chave) or re.fullmatch(r"\.(\d+|mala)", cortado):
-            return f"a Tag de envio cortaria “{cortado}” do código ({codigo} → {chave})"
+    """Por que a chave não serve para gravar (vazio = serve). Os códigos da chave são as tags de
+    envio do mesmo número (b001.12 e b001.12.sp): um produto só, uma linha no Produtos 2 e no
+    Excel, e não é exceção. Exceção é a chave que junta produtos diferentes: um código que ela
+    cortaria (".14", ".8", ".mala") ou Formatos diferentes (o Produtos 2 separa o kit do Simples
+    do mesmo número, mas a linha de produto_regras é uma só)."""
+    for p in grupo:
+        codigo = p.sku.strip().lower()
+        if pregras.base_valida(codigo, tags) is None:
+            return f"o código {p.sku} não serve de chave"
+        if chave != codigo:
+            cortado = codigo[len(chave) :] if codigo.startswith(chave) else codigo
+            if not codigo.startswith(chave) or re.fullmatch(r"\.(\d+|mala)", cortado):
+                return f"a Tag de envio cortaria “{cortado}” do código ({codigo} → {chave})"
+    if len({_formato(p) for p in grupo}) > 1:
+        return f"a chave {chave} junta produtos de Formato diferente: " + ", ".join(
+            f"{p.sku} ({_formato(p)})" for p in grupo
+        )
     return ""
+
+
+def _valores_diferentes(chave: str, grupo: Sequence[ProdutoErp]) -> str:
+    """Os códigos ATIVOS da chave tiram valores diferentes do Nome: exceção (vazio = não)."""
+    ativos = [(p, valor_do_nome(p.nome)) for p in grupo if p.ativo]
+    if len({(v.texto, v.sem_parentese, v.erro) for _, v in ativos}) <= 1:
+        return ""
+    return f"os códigos ativos da chave {chave} dão valores diferentes: " + ", ".join(
+        f"{p.sku} “{v.texto or ''}”" for p, v in ativos
+    )
+
+
+def _mesmo_numero(grupo: Sequence[ProdutoErp]) -> str:
+    """Os outros códigos do número (as outras tags), para a lista."""
+    return "mesmo número: " + ", ".join(p.sku for p in grupo[1:]) if len(grupo) > 1 else ""
 
 
 def planejar(
@@ -483,9 +510,14 @@ def planejar(
             plano.com_mais.append(p.sku)
             continue
         v = valor_do_nome(p.nome)
-        item = Item(p.sku, chave, p.nome, CAMPO_FABRICANTE, GRAVAR, v.texto, v.aviso)
+        detalhe = "; ".join(x for x in (v.aviso, _mesmo_numero(grupo)) if x)
+        item = Item(p.sku, chave, p.nome, CAMPO_FABRICANTE, GRAVAR, v.texto, detalhe)
         regra = regras.get(chave)
-        problema = _problema_da_chave(chave, grupo, tags) if not v.sem_parentese else ""
+        problema = (
+            _problema_da_chave(chave, grupo, tags) or _valores_diferentes(chave, grupo)
+            if not v.sem_parentese
+            else ""
+        )
         if v.sem_parentese:
             item.situacao = SEM_PARENTESE
         elif problema or v.erro:

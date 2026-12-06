@@ -182,6 +182,39 @@ def test_a_chave_nao_corta_tamanho_nem_mala():
     assert plano.gravam == []
 
 
+def test_tags_do_mesmo_numero_sao_um_produto_so():
+    """As tags de envio do mesmo número (uma linha no Produtos 2 e no Excel) gravam juntas; só é
+    exceção quando os códigos ativos dão valores diferentes. O "sem parêntese" do pedido é por
+    número (zABS-01 vale para zABS-01.sp)."""
+    produtos = [
+        # Duas tags ativas, o mesmo parêntese (uma com o Nome cortado): grava, uma vez.
+        P("b001.20", "Mala Lisa M2 tamanho 20 (DT - DTLG014 - DT16)", "simple", "active", "Mala"),
+        P("b001.20.ci", "Mala Lisa M2 tamanho 20 (DT - DTLG014 - DT16", "simple", "active", "Mala"),
+        # Duas tags ativas com parênteses diferentes: exceção.
+        P("b089.20", "Mala tamanho 20 (DT - DTLG197E - DT01)", "simple", "active", "Mala"),
+        P("b089.20.sp", "Mala tamanho 20 (DT - DTLG197E - DT02)", "simple", "active", "Mala"),
+        # Só a tag .sp ativa, sem parêntese: o número está na lista do pedido.
+        P("zABS-01.sp", "Mala ABS 01", "simple", "active", "Mala"),
+    ]
+    plano = carga.planejar(produtos, {p.sku: "Mala" for p in produtos}, {}, {}, {}, TAGS)
+    linhas = {i.chave: (i.codigo, i.valor, i.situacao, i.detalhe) for i in plano.itens}
+    assert linhas["b001.20"] == (
+        "b001.20",
+        "DT - DTLG014 - DT16",
+        carga.GRAVAR,
+        "mesmo número: b001.20.ci",
+    )
+    assert linhas["b089.20"][2:] == (
+        carga.EXCECAO,
+        "os códigos ativos da chave b089.20 dão valores diferentes: b089.20 “DT - DTLG197E - "
+        "DT01”, b089.20.sp “DT - DTLG197E - DT02”",
+    )
+    assert linhas["zabs-01"][2] == carga.SEM_PARENTESE
+    assert [a.chave for a in plano.gravam] == ["b001.20"]
+    a_mais, faltando = plano.sem_parentese_diferente()
+    assert a_mais == [] and "zabs-01" not in faltando and len(faltando) == 34
+
+
 # ================================================================ o plano (sem banco)
 
 
@@ -192,6 +225,14 @@ def _produtos() -> list[carga.ProdutoErp]:
             "Mala Arco P2 tamanho 14 - Roxo Escuro (DT - PPDT804 - DT07)",
             "simple",
             "active",
+            "Mala",
+        ),
+        # Outra tag do mesmo número: o mesmo produto (uma linha no Produtos 2), não é exceção.
+        P(
+            "b072.14.sp",
+            "Mala Arco P2 tamanho 14 - Roxo Escuro (DT - PPDT804 - DT07)",
+            "simple",
+            "inactive",
             "Mala",
         ),
         P(
@@ -259,9 +300,9 @@ def _produtos() -> list[carga.ProdutoErp]:
             "Mala",
         ),
         P("z2834.mala", "Mala Losangulo M4 tamanho 20 SALVADO", "simple", "active", "Mala"),
-        # Duas tags na mesma chave: mais de um produto (exceção nos dois campos).
+        # A mesma chave num kit e num Simples: produtos diferentes (exceção nos dois campos).
         P("z2833.mala", "Mala Lisa M2 SALVADO (DT - Y - DT02)", "simple", "active", "Mala"),
-        P("z2833.mala.sp", "Mala Lisa M2 SALVADO (DT - Y - DT02)", "simple", "inactive", "Mala"),
+        P("z2833.mala.sp", "Kit Mala Lisa M2 SALVADO", "kit", "inactive", "Mala"),
         # Fora do universo: inativo, outro centro, excluído, centro escolhido Celular.
         P("b300.20", "Mala tamanho 20 (DT - Z - DT03)", "simple", "inactive", "Mala"),
         P("dg019.ci", "Celular Uranyx (Preto)", "simple", "active", "Celular"),
@@ -305,10 +346,12 @@ def test_plano_quem_entra_o_valor_e_as_situacoes():
     por = {(i.codigo, i.campo): i.detalhe for i in plano.itens}
     assert por[("b056.8", F)] == "hoje: “PP-DT056 próprio” (não troco)"
     assert por[("z2834.mala", M)] == "hoje: “M1 Listrada” (não troco)"
-    assert (
-        por[("z2833.mala", F)]
-        == "a chave z2833.mala acha mais de um produto: z2833.mala, z2833.mala.sp"
+    assert por[("z2833.mala", F)] == (
+        "a chave z2833.mala junta produtos de Formato diferente: z2833.mala (Simples), "
+        "z2833.mala.sp (Composto)"
     )
+    assert por[("z2833.mala", M)] == por[("z2833.mala", F)]
+    assert por[("b072.14", F)] == "mesmo número: b072.14.sp"
     assert por[("z2835.mala", M)] == "o Centro de custo do salvado é Celular, não Mala"
     assert por[("b114.20", F)].startswith("o parêntese não fecha")
     # O que grava, por chave: z2836.mala leva os dois campos numa linha nova; b113.20 já tem linha.
