@@ -22,7 +22,9 @@ Só dados FALSOS; nenhuma rede.
 
 from __future__ import annotations
 
+import asyncio
 from datetime import date
+from types import SimpleNamespace
 
 import pytest
 from httpx import AsyncClient
@@ -38,6 +40,7 @@ from app.models import (
     Segment,
 )
 from app.services import importacao_estoque as est
+from app.services import produto_compras_vendas as pcv
 from tests.test_importacao_estoque_m270 import (  # noqa: F401 — a cena é fixture
     API,
     _condicao,
@@ -344,6 +347,80 @@ async def test_insumos_nao_tem_aba(client, auth_as, cena):
     auth_as(cena.leitor)
     assert await _a_vista(client) == {"celular": {}, "eletro": {}, "mala": {}}
     assert set(await _gravadas(db)) == {"mala:z0300"}
+
+
+# ─── desligado no meio de uma leitura ────────────────────────────────────────
+
+
+async def test_desligado_no_meio_da_leitura_some_na_hora(client, cena, monkeypatch):
+    """Revisão M-519: o PUT que desliga o Compras enquanto outra leitura da tela está no meio (a
+    pergunta ao ERP sobre kits, depois de ler o Compras) não fica escondido pela leitura de antes:
+    a leitura que terminar depois do PUT lê de novo (não nasce a linha do número desligado) e a
+    próxima abertura da tela não traz o número (nada fica guardado com o Compras de antes)."""
+    db = cena.db
+    db.add_all(
+        [
+            _produto(cena, "dg053.ci", categoria=111),
+            _compras("dg053"),
+            _produto(cena, "dg060.ci", "Uranyx 60 - Preto", categoria=111),
+            _compras("dg060"),
+        ]
+    )
+    await db.commit()
+    _logar(client, cena.dono)
+
+    parada = asyncio.Event()
+    segue = asyncio.Event()
+    paradas = 0
+
+    async def kits_parado(session, bases, **kw):
+        nonlocal paradas
+        if paradas == 0:  # só a 1ª leitura para (a releitura passa direto)
+            paradas += 1
+            parada.set()
+            await segue.wait()
+        return await pcv.kits(session, bases, **kw)
+
+    # Só a pergunta da leitura da tela (`_montar_vista`, depois de ler o Compras) para; a da
+    # `produto_regras.lista` e a do PUT usam o módulo de verdade.
+    monkeypatch.setattr(est, "pcv", SimpleNamespace(kits=kits_parado))
+    leitura = asyncio.create_task(client.get(f"{API}/products", params={"categoria": "celular"}))
+    await asyncio.wait_for(parada.wait(), timeout=30)
+    await _interruptor(client, "dg060.ci", False)  # grava e limpa o guardado
+    segue.set()
+    r = await asyncio.wait_for(leitura, timeout=60)
+    assert r.status_code == 200, r.text
+    assert {p["sku"] for p in r.json()} == {"dg053.ci"}
+    # A linha do número desligado não nasceu; a próxima abertura também não o traz.
+    assert set(await _gravadas(db)) == {"celular:dg053.ci"}
+    assert set((await _a_vista(client))["celular"]) == {"dg053.ci"}
+
+
+async def test_limpeza_no_meio_da_releitura_nao_guarda(db, monkeypatch):
+    """Revisão M-519: limpou de novo no meio da releitura (outro PUT do Compras) — a leitura sai
+    para quem pediu, mas não fica guardada; sem limpeza no meio, fica."""
+    vezes = 0
+
+    async def montar(session, *, limpa: bool):
+        nonlocal vezes
+        vezes += 1
+        if limpa:
+            est.limpar_cache()  # o PUT do Compras gravou no meio desta leitura
+        return est.VistaEstoque(
+            tags=[], bases={}, existentes=frozenset(), fabricantes={}, lida=True
+        )
+
+    monkeypatch.setattr(est, "_montar_vista", lambda s: montar(s, limpa=True))
+    assert await est.vista_do_estoque(db) is not None
+    assert vezes == 2  # leu de novo uma vez só
+    assert est._CACHE == {}
+
+    vezes = 0
+    monkeypatch.setattr(est, "_montar_vista", lambda s: montar(s, limpa=False))
+    vista = await est.vista_do_estoque(db)
+    assert vezes == 1
+    assert await est.vista_do_estoque(db) is vista  # guardada
+    assert vezes == 1
 
 
 # ─── a regra pura ─────────────────────────────────────────────────────────────

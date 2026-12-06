@@ -81,7 +81,8 @@ M-518 (`produto_regras.compras`, pela chave sku_base: todas as tags do número j
   Compras é ligado de novo — e não nasce outra, porque a numeração já tem linha no departamento.
 Compras e kit são lidos com o Estoque (`VistaEstoque.compras`), duas consultas a mais por leitura.
 O PUT do Compras no Produtos 2 limpa o guardado (routers/produto_regras): a tela vê a troca na
-próxima leitura, sem esperar os 60 s.
+próxima leitura, sem esperar os 60 s. Revisão: a leitura que estava no meio quando o PUT limpou
+(`vista_do_estoque`) lê de novo e não guarda a vista de antes do PUT.
 """
 
 from __future__ import annotations
@@ -480,9 +481,15 @@ _CACHE: dict[str, tuple[float, VistaEstoque]] = {}
 # Trocas que a DUIMP bloqueou e já foram para o registro neste processo (uma vez cada, não a cada
 # leitura de 60 s).
 _TROCAS_AVISADAS: set[tuple[UUID, str, str]] = set()
+# Revisão M-519: quantas vezes o guardado foi limpo (`limpar_cache`, o PUT do Compras depois de
+# gravar). A leitura que começou antes de uma limpeza leu o Compras de antes: lê de novo e não
+# guarda o que leu (`vista_do_estoque`).
+_LIMPEZAS = 0
 
 
 def limpar_cache() -> None:
+    global _LIMPEZAS
+    _LIMPEZAS += 1
     _CACHE.clear()
     _TROCAS_AVISADAS.clear()
 
@@ -490,19 +497,29 @@ def limpar_cache() -> None:
 async def vista_do_estoque(session: AsyncSession) -> VistaEstoque | None:
     """O Estoque lido (guardado 60 s por processo). None = a leitura falhou: a Importação responde
     como antes da M-270 (todas as linhas, nada nasce, nada sai). Leitura com a `lista()` falhando
-    não é guardada (a próxima tenta de novo)."""
+    não é guardada (a próxima tenta de novo).
+
+    Revisão M-519: o guardado pode ser limpo no meio da leitura (o PUT do Compras grava enquanto
+    esta leitura pergunta ao ERP sobre kits, até 3 s). Aí a leitura é refeita uma vez (lê o
+    Compras novo: a linha do número desligado não nasce) e só é guardada se nenhuma limpeza veio
+    no meio dela — a vista de antes do PUT nunca fica guardada."""
     chave = get_settings().database_schema
-    agora = time.monotonic()
     guardada = _CACHE.get(chave)
-    if guardada is not None and agora - guardada[0] < CACHE_SEGUNDOS:
+    if guardada is not None and time.monotonic() - guardada[0] < CACHE_SEGUNDOS:
         return guardada[1]
-    try:
-        async with session.begin_nested():
-            vista = await _montar_vista(session)
-    except Exception as e:  # noqa: BLE001 — erro na leitura: a lista sai como estava
-        logger.warning("importacao_estoque_leitura_falhou", err=type(e).__name__, msg=str(e)[:200])
-        return None
-    if vista.lida:
+    for _vez in range(2):
+        limpezas, agora = _LIMPEZAS, time.monotonic()
+        try:
+            async with session.begin_nested():
+                vista = await _montar_vista(session)
+        except Exception as e:  # noqa: BLE001 — erro na leitura: a lista sai como estava
+            logger.warning(
+                "importacao_estoque_leitura_falhou", err=type(e).__name__, msg=str(e)[:200]
+            )
+            return None
+        if limpezas == _LIMPEZAS:
+            break  # nenhuma limpeza no meio: a leitura vale
+    if vista.lida and limpezas == _LIMPEZAS:
         _CACHE[chave] = (agora, vista)
     return vista
 
