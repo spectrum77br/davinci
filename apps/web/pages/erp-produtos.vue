@@ -107,7 +107,9 @@ const AJUDA_CADASTRO = {
         // (06/12/2026): mostra só o gravado; saiu a frase do cinza (o modelo da Importação no lugar).
         { termo: 'Produto modelo fabricante', texto: 'o administrador digita; grava ao sair do campo e vale em todas as tags.' },
         { termo: 'Cor', texto: 'grava na hora, ao escolher no menu.' },
-        { termo: 'EAN', texto: 'o administrador digita; grava ao sair do campo. Em branco, vale o da linha da tela Vendas.' },
+        // M-529 (06/12/2026): saiu "Em branco, vale o da linha da tela Vendas." — com a carga do EAN
+        // gravada (scripts/produto_ean_carga_m529.py), o EAN da linha deixa de ser a reserva.
+        { termo: 'EAN', texto: 'o administrador digita; grava ao sair do campo e vale em todas as tags.' },
         { termo: 'Certificado', texto: 'escolha no menu uma das certificações de Compras › Certificações.' },
         { termo: 'Modelo do certificado', texto: 'vem do certificado; sem certificado fica vazio.' },
         { termo: 'Número e Validade', texto: 'só leitura; vêm do certificado.' },

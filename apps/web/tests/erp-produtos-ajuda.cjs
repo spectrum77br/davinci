@@ -257,7 +257,7 @@ async function principal() {
       'Categoria de venda', 'Envio', 'Prioridade', 'Regras de prioridade', 'Condição', 'Condição de venda', 'Origem fiscal', 'NCM', 'DUIMP padrão'])
     const item = (termo) => secaoC('Como ler os campos').itens.find((i) => i.termo === termo).texto
     assert.deepEqual(['EAN', 'Certificado', 'Modelo do certificado', 'Número e Validade', 'Garantia (meses)'].map(item), [
-      'o administrador digita; grava ao sair do campo. Em branco, vale o da linha da tela Vendas.',
+      'o administrador digita; grava ao sair do campo e vale em todas as tags.',
       'escolha no menu uma das certificações de Compras › Certificações.',
       'vem do certificado; sem certificado fica vazio.',
       'só leitura; vêm do certificado.',
@@ -312,7 +312,9 @@ async function principal() {
     assert.ok(!JSON.stringify(CADASTRO).includes('aceita mais de uma'), 'o texto antigo da Condição saiu')
     const tudoC = JSON.stringify(CADASTRO)
     assert.ok(!JSON.stringify(CADASTRO).includes('só leitura; vêm da Tabela de Preços e do certificado do produto'), 'o texto antigo saiu')
-    for (const trecho of ['É só um aviso: nada é recusado', 'Em branco, vale o da linha da tela Vendas',
+    // M-529: o EAN da linha deixa de ser a reserva (a frase saiu).
+    assert.ok(!tudoC.includes('vale o da linha da tela Vendas'), 'o EAN da linha não é mais a reserva')
+    for (const trecho of ['É só um aviso: nada é recusado',
       'fica guardada aqui e grava ao sair do campo', 'pede confirmação, porque muda o preço da linha inteira',
       'Fica travada em produto sem linha ou quando o Centro de custo é de outro departamento',
       'O que se salva vale para todas as tags', 'uma só: Novo ou Salvado (as de Cadastros › Produtos condições)',
