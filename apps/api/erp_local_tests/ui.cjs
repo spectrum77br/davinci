@@ -6149,8 +6149,13 @@ test('M-529: Fotos in the Layout gets "Sem pasta" — the line without a MEGA fo
 // com a MESMA permissão (administrador ou tabela_precos_produtos "editar", lida do /api/auth/me).
 const m529Me=permissions=>({body:{id:'u1',name:'Ana',email:'ana@exemplo.com',role:'user',status:'active',permissions}});
 const m529Conectado={body:{available:true,logged_in:true,email:'fotos@exemplo.com',root:'/'}};
-async function m529Page(routes={}){
- const c=await p2Page({routes:{'/api/auth/me':m529Me({tabela_precos_produtos:{view:true,edit:true}}),'/api/pricing/mega/status':m529Conectado,...routes}}),d=c.document;
+// `embedded`: dentro da moldura do DaVinci (o `parent` de mentira; `c.from` manda uma mensagem a esta tela).
+async function m529Page(routes={},{embedded=false}={}){
+ const parent={posted:[],postMessage(m,origin){this.posted.push([m,origin]);}};
+ const c=await p2Page({routes:{'/api/auth/me':m529Me({tabela_precos_produtos:{view:true,edit:true}}),'/api/pricing/mega/status':m529Conectado,...routes},
+  beforeOpen:win=>{if(embedded){Object.defineProperty(win,'parent',{configurable:true,get:()=>parent});win.document.body.classList.add('embedded');}}}),d=c.document;
+ c.parent=parent;
+ c.from=(data,source=parent,origin='http://127.0.0.1:8765')=>{const ev=new c.dom.window.Event('message');Object.defineProperties(ev,{data:{value:data},source:{value:source},origin:{value:origin}});c.dom.window.dispatchEvent(ev);};
  c.menu=async()=>{if(!d.querySelector('[data-bar-menu-box=config]'))d.querySelector('[data-bar-menu=config]').click();await tick(8);return d.querySelector('[data-bar-menu-box=config]');};
  c.fechar=()=>{d.body.click();assert.equal(d.querySelector('[data-bar-menu-box=config]'),null);};
  c.mega=()=>d.querySelector('[data-bar-menu-box=config] [data-mega-box]');
@@ -6337,6 +6342,28 @@ test('M-529: MEGA refusals in plain words — not connected opens the login and 
  await x.menu();x.mega().querySelector('[data-mega-vincular]').click();await tick(8);
  assert.equal(x.notice(),'O MEGA não respondeu: timeout');assert.equal(x.document.getElementById('p2-mega-previa'),null);
  assert.equal(x.mega().querySelector('[data-mega-vincular]').textContent,'Vincular pastas pelo nome…','o botão volta');
+});
+
+test('M-529: the photos window of the frame found MEGA logged out — the Configuração seal turns "desconectado" (only from its own frame)',async()=>{
+ const c=await m529Page({},{embedded:true}),d=c.document,selo=()=>c.mega().querySelector('[data-mega-selo]');
+ // Selo nunca lido: o aviso não muda nada (a 1ª abertura lê como está).
+ c.from({tipo:'erp-mega-desconectado'});
+ await c.menu();assert.equal(selo().textContent,'MEGA conectado');assert.equal(c.called('/api/pricing/mega/status').length,1);
+ // De outro site ou de outra janela: ignorado.
+ c.from({tipo:'erp-mega-desconectado'},c.parent,'https://outro.test');c.from({tipo:'erp-mega-desconectado'},{postMessage(){}});
+ c.from({tipo:'erp-midias-enviando',pricing_id:'x',ativo:true});
+ assert.equal(selo().textContent,'MEGA conectado');
+ // Da moldura: o selo aberto passa a "desconectado — Conectar" (o menu continua aberto), sem ler o MEGA de novo.
+ c.from({tipo:'erp-mega-desconectado'});
+ assert.ok(d.querySelector('[data-bar-menu-box=config]'),'o menu continua aberto');
+ assert.equal(selo().textContent,'MEGA desconectado — Conectar');assert.ok(selo().matches('button[data-mega-conectar]'));
+ c.fechar();await c.menu();
+ assert.equal(selo().textContent,'MEGA desconectado — Conectar');assert.equal(c.called('/api/pricing/mega/status').length,1);
+ assert.equal(c.calls.filter(x=>x.method==='POST'&&x.path.startsWith('/api/pricing/')).length,0,'nada gravado');
+ // Fora da moldura (o ERP aberto direto): nenhuma mensagem vale.
+ const solta=await m529Page();await solta.menu();
+ solta.from({tipo:'erp-mega-desconectado'},solta.dom.window);
+ assert.equal(solta.mega().querySelector('[data-mega-selo]').textContent,'MEGA conectado');
 });
 
 test('M-139: Filtrar on Estoque is the same filter as the Estoque button of the bar — Negativo/Positivo/Zerado, one state, and the Layout lights up from either',async()=>{

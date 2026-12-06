@@ -1217,6 +1217,14 @@ function p2MegaLogin(previa){
   finally{megaP2.vinculando=false;p2MegaRedesenha();}
  });
 }
+// M-529: a janela de fotos da moldura (ErpTelas, erp-mega-desconectado) achou a conta MEGA desconectada e manda clicar
+// em "MEGA desconectado — Conectar" aqui: o selo, lido ao abrir a tela, passa a esse. Só da própria moldura.
+// Nunca lido (ou lendo agora): nada — a leitura diz como está.
+window.addEventListener('message',e=>{
+ if(e.origin!==location.origin||window.parent===window||e.source!==window.parent||e.data?.tipo!=='erp-mega-desconectado')return;
+ if(megaP2.status===null||megaP2.status==='verificando')return;
+ megaP2.status='desconectado';megaP2.info='';p2MegaRedesenha();
+});
 // M-231 (02/12/2026): Incluir ▾ — "+" na frente e a setinha, como os outros botões da barra. O menu só
 // mostra; abrir não grava nada (o "Copiar produto" abre a janela, vazia). Só administrador: quem a tela
 // sabe que não é (state.me, atrás da porta de acesso) vê o botão desligado com a dica; sem saber quem é,

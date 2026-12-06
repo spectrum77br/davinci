@@ -235,6 +235,12 @@ function fecharMidias() {
   aoEnviarMidias(false)
   midias.value = null
 }
+// M-529 (06/12/2026): a janela achou a conta MEGA desconectada ("not logged") e manda conectar pelo selo
+// do menu Configuração do Produtos 2. O quadro leu o selo ao abrir a tela; avisado, ele mostra
+// "MEGA desconectado — Conectar" (a sub-aba Produtos da tela Vendas relia o selo neste mesmo aviso).
+function aoMegaDesconectado() {
+  avisarProdutos({ tipo: 'erp-mega-desconectado' })
+}
 watch(atual, (caminho) => {
   if (caminho !== PRODUTOS && midias.value) fecharMidias()
 })
@@ -303,6 +309,7 @@ onBeforeUnmount(pararDeAcompanhar)
       :aplicar="midias.quadro ? aplicarQuadro : aplicarMidias"
       @enviando="aoEnviarMidias"
       @fechar="fecharMidias"
+      @mega-desconectado="aoMegaDesconectado"
     />
   </template>
 </template>

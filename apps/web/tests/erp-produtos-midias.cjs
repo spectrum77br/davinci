@@ -30,7 +30,7 @@ const script = compileScript(descriptor, { id: 'erp-midias' })
 const template = compileTemplate({ source: descriptor.template.content, filename, id: 'erp-midias', compilerOptions: { bindingMetadata: script.bindings } })
 assert.deepEqual(template.errors, [])
 // A janela é a mesma da Tabela de Preços, com os mesmos dados que ela recebe lá.
-assert.match(descriptor.template.content, /<MidiasProdutoDrawer\s+v-if="midias"\s+:produto="midias\.linha"\s+:aba-inicial="midias\.aba"\s+:pode-editar="midias\.linha\.pode_editar"\s+:irmaos="midias\.linha\.irmaos"\s+:quadro="midias\.quadro"\s+:aplicar="midias\.quadro \? aplicarQuadro : aplicarMidias"\s+@enviando="aoEnviarMidias"\s+@fechar="fecharMidias"/)
+assert.match(descriptor.template.content, /<MidiasProdutoDrawer\s+v-if="midias"\s+:produto="midias\.linha"\s+:aba-inicial="midias\.aba"\s+:pode-editar="midias\.linha\.pode_editar"\s+:irmaos="midias\.linha\.irmaos"\s+:quadro="midias\.quadro"\s+:aplicar="midias\.quadro \? aplicarQuadro : aplicarMidias"\s+@enviando="aoEnviarMidias"\s+@fechar="fecharMidias"\s+@mega-desconectado="aoMegaDesconectado"/)
 
 const transpile = code => ts.transpileModule(code, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
@@ -66,7 +66,7 @@ function moldura(caminho = '/erp-produtos', query = {}) {
   // de mentira, o teste dela é o erp-produtos-ajuda.cjs.
   const tela = new Function('ref', 'computed', 'watch', 'onMounted', 'onBeforeUnmount', 'useRoute', 'useAuthStore',
     'navigateTo', 'useApi', 'useToasts', 'window', 'useTelaErpProdutos', 'telaDasMarcas', 'MutationObserver',
-    transpile(body) + '\nreturn { abertas, quadros, midias, aplicarMidias, aplicarQuadro, aoEnviarMidias, fecharMidias, origem, produtoInicial }')(
+    transpile(body) + '\nreturn { abertas, quadros, midias, aplicarMidias, aplicarQuadro, aoEnviarMidias, fecharMidias, aoMegaDesconectado, origem, produtoInicial }')(
     Vue.ref, Vue.computed, Vue.watch, fn => montar.push(fn), () => {}, () => rota, () => ({ user: { erp: true } }),
     (para) => { navegou.push(para) }, () => ({ api }), () => ({ error: (t, l) => avisos.push([t, l]) }), win,
     () => Vue.ref('lista'), () => 'lista', class { observe() {} disconnect() {} })
@@ -115,6 +115,11 @@ const espera = () => new Promise(r => setImmediate(r))
   m.mensagem({ tipo: 'erp-abrir-midias', pricing_id: LINHA, aba: 'fotos' })
   await espera()
   assert.equal(m.tela.midias.value.aba, 'fotos')
+  // M-529 (06/12/2026): a janela achou a conta MEGA desconectada: o quadro do Produtos 2 é avisado (o selo
+  // do menu Configuração passa a "MEGA desconectado — Conectar"), só para o próprio site.
+  m.enviadas.length = 0
+  m.tela.aoMegaDesconectado()
+  assert.deepEqual(m.enviadas, [[{ tipo: 'erp-mega-desconectado' }, ORIGEM]])
   m.rota.path = '/pricing/produtos'
   await espera()
   assert.equal(m.tela.midias.value, null)
