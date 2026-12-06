@@ -192,6 +192,19 @@ async function principal() {
       'Configuração', 'Incluir', 'Selecionar todos', 'Lixeira'])
     assert.equal(secao('Barra de botões').itens.find((i) => i.termo === 'Incluir').texto,
       'copia um produto ou kit com outra tag de envio. Só administrador.')
+    // M-529 (revisão): o MEGA saiu da sub-aba Produtos da tela Vendas e mora no fim do Configuração; o filtro
+    // Mídias de lá virou a caixa "Sem pasta" do Filtrar de Fotos. Os nomes são os da tela (product-list.js).
+    assert.equal(secao('Barra de botões').itens.find((i) => i.termo === 'Configuração').texto,
+      'altera de uma vez, nos produtos marcados, Categoria, Preço ou Tag. O Preço daqui é um preço interno do cadastro: não muda os anúncios nem a tela Vendas. Trocar a Tag muda o código do produto. No fim do menu fica Fotos no MEGA: o selo da conta MEGA (desconectado, clique para conectar), "Vincular pastas pelo nome…" (mostra a prévia antes de ligar; na prévia, "Criar pastas no MEGA…") e "Recontar fotos e embalagens".')
+    assert.equal(secao('Como ler a lista').itens.find((i) => i.termo === 'Fotos e Embalagem').texto,
+      'colunas que se ligam no Layout; o selo ("3 fotos", "2 arquivos") abre a janela de arquivos e "—" quer dizer sem arquivo. No Filtrar do Layout, Fotos tem "Com fotos", "Sem fotos" e "Sem pasta" (sem pasta de fotos no MEGA).')
+    {
+      const lista = fs.readFileSync(path.resolve(__dirname, '../../api/app/erp_local/static/product-list.js'), 'utf8')
+      for (const nome of ['>Fotos no MEGA<', 'Vincular pastas pelo nome…', 'Criar pastas no MEGA…', 'Recontar fotos e embalagens',
+        'MEGA desconectado — Conectar', "photo:['Com fotos','Sem fotos','Sem pasta']"]) {
+        assert.ok(lista.includes(nome), `a tela tem: ${nome}`)
+      }
+    }
     for (const i of [...secao('Como ler a lista').itens, ...secao('Barra de botões').itens]) {
       assert.equal(typeof i.texto, 'string', `${i.termo}: termo em negrito + explicação`)
       assert.equal(i.cartao, undefined)
