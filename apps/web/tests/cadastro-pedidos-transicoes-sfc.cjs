@@ -24,6 +24,10 @@
 //    servidor (origem = destino, par repetido, situação inválida, não encontrada, só admin);
 //  - a lixeira (item 7): "Excluir cadastro", "Excluir a transição X → Y?", Cancelar | Excluir e o
 //    DELETE só depois da confirmação.
+// M-541 (Harry 06/12/2026): a coluna "Reserva" (só leitura, calculada pela linha) entre Lançar
+// estoque e Status: destino Em aberto = "Ativa"; senão, Estornar estoque ou Lançar estoque =
+// "Desativar"; senão "Fica como está". Também no Layout, no Excel, na ajuda e na janela (muda na
+// hora com as caixinhas e o destino).
 // O servidor é um DUBLÊ com os JSON do contrato (a rota é da frente SIT). Nenhuma rede.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -188,7 +192,7 @@ const script = descriptor.scriptSetup.content
   // coluna à esquerda, sem linha vertical, uma moldura só (0,75px, raio 4px).
   const ths = [...tpl.matchAll(/<th\b[^>]*>([^<]*)<\/th>/g)]
   assert.deepEqual(ths.map((m) => m[1]), [
-    'Situação de origem', 'Situação de destino', 'Estornar contas', 'Estornar estoque', 'Lançar estoque', 'Status', 'Ações',
+    'Situação de origem', 'Situação de destino', 'Estornar contas', 'Estornar estoque', 'Lançar estoque', 'Reserva', 'Status', 'Ações',
   ])
   for (const m of ths) assert.match(m[0], /<th class="px-2 py-2">/, 'cabeçalho só com o recuo (letra, cor e alinhamento da classe comum)')
   assert.match(tpl, /<thead class="sticky top-0 z-10">/, 'sem o fundo cinza')
@@ -196,18 +200,24 @@ const script = descriptor.scriptSetup.content
   // menos de 240px.
   assert.match(tpl, /<div class="rounded border-\[0\.75px\] overflow-x-auto lg:overflow-auto lg:max-h-\[max\(240px,calc\(100vh-290px\)\)\] max-w-5xl" data-tabela-transicoes>/, 'uma moldura só, por fora')
   // Simetria: table-fixed; as duas situações sem largura (dividem o resto); as três ações iguais.
-  assert.match(tpl, /<table class="tabela-padrao w-full min-w-\[840px\] table-fixed text-sm border-collapse">/)
+  // M-541: a Reserva com a largura das ações; a tabela não encolhe abaixo de 952px (840 + 112).
+  assert.match(tpl, /<table class="tabela-padrao w-full min-w-\[952px\] table-fixed text-sm border-collapse">/)
   const cols = [...tpl.matchAll(/<col\b([^>]*)\/>/g)].map((m) => m[1].trim())
   assert.deepEqual(cols, [
     'data-coluna="origem"', 'data-coluna="destino"',
     'class="w-[112px]" data-coluna="acao"', 'class="w-[112px]" data-coluna="acao"', 'class="w-[112px]" data-coluna="acao"',
+    'class="w-[112px]" data-coluna="reserva"',
     'class="w-[80px]" data-coluna="status"', 'class="w-20" data-coluna="acoes"',
   ])
   const linha = tpl.slice(tpl.indexOf('<tr\n            v-for="t in transicoesVisiveis"'), tpl.indexOf('</tr>', tpl.indexOf('v-for="t in transicoesVisiveis"')))
   assert.ok(linha.length > 0, 'as linhas vêm de transicoesVisiveis')
   assert.match(linha, /class="h-8"\s/, 'linha de 32px, sem hover próprio')
   assert.match(linha, /:title="dicaUsos\(t\)"/, 'a dica da linha')
-  assert.equal((linha.match(/<td\s+class="px-[12] py-1[ "]/g) || []).length, 7, 'células só com o recuo')
+  assert.equal((linha.match(/<td\s+class="px-[12] py-1[ "]/g) || []).length, 8, 'células só com o recuo')
+  // M-541: a Reserva em texto simples (sem cor, selo nem símbolo; 12px no centro da .tabela-padrao),
+  // entre Lançar estoque e Status.
+  assert.match(linha, /<td class="px-2 py-1" data-coluna="reserva">\{\{ reservaTexto\(t\) \}\}<\/td>/, 'Reserva em texto, sem cor')
+  assert.ok(linha.indexOf('data-coluna="lancar_estoque"') < linha.indexOf('data-coluna="reserva"') && linha.indexOf('data-coluna="reserva"') < linha.indexOf('data-coluna="status"'), 'Reserva entre Lançar estoque e Status')
   for (const td of linha.match(/<td\b[^>]*>/g)) assert.doesNotMatch(td, /border|text-xs|text-center|text-left/, td)
   const caixas = [...linha.matchAll(/<input\b[^>]*>/g)].map((m) => m[0])
   assert.equal(caixas.length, 3, 'uma caixinha por ação')
@@ -217,11 +227,13 @@ const script = descriptor.scriptSetup.content
   assert.equal((linha.match(/class="px-2 py-1" data-coluna="(estornar_contas|estornar_estoque|lancar_estoque)"/g) || []).length, 3, 'no meio da célula (centro da .tabela-padrao)')
   assert.match(linha, /data-coluna="status"\s*>\{\{ statusTexto\(t\) \}\}<\/td>/, 'Status em texto')
   assert.match(linha, /<div v-if="podeEditar" class="flex gap-0\.5 justify-center">[\s\S]*title="Editar"[\s\S]*<Pencil[\s\S]*title="Excluir"[\s\S]*<Trash2/, 'lápis e lixeira, só para quem mexe')
-  assert.match(tpl, /<tr v-else-if="!transicoesVisiveis\.length" data-aviso="sem-linhas-filtro">\s*<td colspan="7"[^>]*>Nenhuma transição com estes filtros\.<\/td>/)
+  assert.match(tpl, /<tr v-else-if="!transicoesVisiveis\.length" data-aviso="sem-linhas-filtro">\s*<td colspan="8"[^>]*>Nenhuma transição com estes filtros\.<\/td>/)
+  assert.doesNotMatch(tpl, /colspan="7"/, 'as linhas de aviso ocupam as 8 colunas')
   // A janela: título 16px/600 e Fechar no canto; rótulos 11px/600; campos de 28px sem seta; menu de 256px.
   const janela = tpl.slice(tpl.indexOf('data-janela="cadastro"'), tpl.indexOf('data-janela="excluir"'))
   assert.match(janela, /<h3 class="text-base font-semibold">\{\{ cadEditando \? 'Editar cadastro' : 'Novo cadastro' \}\}<\/h3>\s*<button type="button" class="p-1 hover:bg-muted rounded" title="Fechar"[^>]*@click="fecharCadastro"><X /)
-  assert.equal((janela.match(/<div class="text-\[11px\] font-semibold leading-\[14px\]">/g) || []).length, 3, 'rótulos 11px/600: situação (×2 pelo v-for), Ações e Status')
+  assert.equal((janela.match(/<div class="text-\[11px\] font-semibold leading-\[14px\]">/g) || []).length, 4, 'rótulos 11px/600: situação (×2 pelo v-for), Ações, Reserva (M-541) e Status')
+  assert.match(janela, /<div data-campo="reserva">\s*<div class="text-\[11px\] font-semibold leading-\[14px\]">Reserva<\/div>\s*<p class="mt-1 text-xs" data-reserva-cadastro>\{\{ cadReserva \}\}<\/p>/, 'a Reserva da janela, só de ver')
   assert.match(janela, /<button\s+type="button"\s+class="mt-1 flex h-7 w-full items-center rounded border border-input bg-background px-2 text-left text-sm"/, 'campo de 28px')
   assert.match(janela, /\{\{ nomeDoCampo\(c\.campo\) \?\? '—' \}\}/, 'vazio "—"')
   assert.doesNotMatch(janela, /<select|ChevronDown|Chevron/, 'campo sem seta')
@@ -262,10 +274,12 @@ async function pagina({ role = 'admin', respostas = {}, lista = LISTA, podeEdita
   const t = compileTemplate({ source: tpl, filename: ARQ, id: 'pt', compilerOptions: { isTS: true, bindingMetadata: sfc.bindings } })
   assert.deepEqual(t.errors, [])
   const calls = []
+  const ajudas = []
   const g = {
     ref: Vue.ref,
     computed: Vue.computed,
     definePageMeta: () => {},
+    useAjuda: (a) => ajudas.push(a),
     useAuthStore: () => ({ user: { role } }),
     useApi: () => ({
       api: async (url, opts = {}) => {
@@ -309,7 +323,7 @@ async function pagina({ role = 'admin', respostas = {}, lista = LISTA, podeEdita
   const estado = Vue.proxyRefs(bruto)
   const filho = { ...comp, render: tmod.exports.render, setup: () => bruto }
   const html = async () => semComentarios(await renderToString(app(filho)))
-  return { estado, calls, html }
+  return { estado, calls, html, ajudas }
 }
 const pares = (lista) => lista.map((t) => `${t.origem.nome} → ${t.destino.nome}`)
 // A tabela do HTML (sem os menus): o pedaço da moldura.
@@ -410,11 +424,14 @@ const tabelaDe = (h) => h.slice(h.indexOf('data-tabela-transicoes'), h.indexOf('
     const { estado } = await pagina({ role: 'user' })
     estado.marcarFiltro('status', false)
     const tab = estado.linhasExcel()
-    assert.deepEqual(tab[0], ['Situação de origem', 'Situação de destino', 'Estornar contas', 'Estornar estoque', 'Lançar estoque', 'Status'])
+    // M-541 (g): a Reserva antes do Status, com o texto da tela.
+    assert.deepEqual(tab[0], ['Situação de origem', 'Situação de destino', 'Estornar contas', 'Estornar estoque', 'Lançar estoque', 'Reserva', 'Status'])
     assert.equal(tab.length, 39, 'as 38, mesmo com o filtro')
-    assert.deepEqual(tab[1], ['Aguardando Cancelamento', 'Atendido', 'Não', 'Não', 'Sim', 'Ativa'])
-    assert.deepEqual(tab.find((r) => r[0] === 'Em digitação' && r[1] === 'Cancelado'), ['Em digitação', 'Cancelado', 'Sim', 'Sim', 'Não', 'Ativa'])
-    assert.deepEqual(tab.find((r) => r[0] === 'Em aberto' && r[1] === 'Atendido'), ['Em aberto', 'Atendido', 'Não', 'Não', 'Sim', 'Inativa'])
+    assert.deepEqual(tab[1], ['Aguardando Cancelamento', 'Atendido', 'Não', 'Não', 'Sim', 'Desativar', 'Ativa'])
+    assert.deepEqual(tab.find((r) => r[0] === 'Em digitação' && r[1] === 'Cancelado'), ['Em digitação', 'Cancelado', 'Sim', 'Sim', 'Não', 'Desativar', 'Ativa'])
+    assert.deepEqual(tab.find((r) => r[0] === 'Em aberto' && r[1] === 'Atendido'), ['Em aberto', 'Atendido', 'Não', 'Não', 'Sim', 'Desativar', 'Inativa'])
+    assert.deepEqual(tab.find((r) => r[0] === 'Atendido' && r[1] === 'Em aberto'), ['Atendido', 'Em aberto', 'Não', 'Sim', 'Não', 'Ativa', 'Ativa'])
+    assert.deepEqual(tab.find((r) => r[0] === 'Em aberto' && r[1] === 'Em digitação'), ['Em aberto', 'Em digitação', 'Não', 'Não', 'Não', 'Fica como está', 'Ativa'])
     const antes = { document: globalThis.document, criar: URL.createObjectURL, soltar: URL.revokeObjectURL }
     let blob = null
     const link = { clicado: false, click() { this.clicado = true } }
@@ -431,8 +448,8 @@ const tabelaDe = (h) => h.slice(h.indexOf('data-tabela-transicoes'), h.indexOf('
       const texto = new TextDecoder('utf-8').decode(bytes)
       const ls = texto.split('\n')
       assert.equal(ls.length, 39)
-      assert.equal(ls[0], '"Situação de origem","Situação de destino","Estornar contas","Estornar estoque","Lançar estoque","Status"')
-      assert.equal(ls[1], '"Aguardando Cancelamento","Atendido","Não","Não","Sim","Ativa"')
+      assert.equal(ls[0], '"Situação de origem","Situação de destino","Estornar contas","Estornar estoque","Lançar estoque","Reserva","Status"')
+      assert.equal(ls[1], '"Aguardando Cancelamento","Atendido","Não","Não","Sim","Desativar","Ativa"')
       // sem linhas, nada é baixado
       link.clicado = false
       const { estado: vazio } = await pagina({ lista: [] })
@@ -450,10 +467,12 @@ const tabelaDe = (h) => h.slice(h.indexOf('data-tabela-transicoes'), h.indexOf('
     const { estado, html } = await pagina({ lista: () => lista })
     const vis = () => pares(estado.transicoesVisiveis)
     assert.deepEqual(estado.FILTROS_LAYOUT.map((f) => f.titulo), [
-      'Situação de origem', 'Situação de destino', 'Estornar contas', 'Estornar estoque', 'Lançar estoque', 'Status',
+      'Situação de origem', 'Situação de destino', 'Estornar contas', 'Estornar estoque', 'Lançar estoque', 'Reserva', 'Status',
     ])
-    // Larguras dos blocos: as situações 200px; os de "Não"/"Sim" e o Status 144px ("Marcar todas · Limpar" numa linha).
-    assert.deepEqual(estado.FILTROS_LAYOUT.map((f) => f.largura), ['sm:w-[200px]', 'sm:w-[200px]', 'sm:w-[144px]', 'sm:w-[144px]', 'sm:w-[144px]', 'sm:w-[144px]'])
+    // Larguras dos blocos: as situações 200px; os de "Não"/"Sim", a Reserva e o Status 144px ("Marcar todas · Limpar" numa linha).
+    assert.deepEqual(estado.FILTROS_LAYOUT.map((f) => f.largura), ['sm:w-[200px]', 'sm:w-[200px]', 'sm:w-[144px]', 'sm:w-[144px]', 'sm:w-[144px]', 'sm:w-[144px]', 'sm:w-[144px]'])
+    assert.deepEqual(estado.opcoesFiltro.reserva, ['Ativa', 'Desativar', 'Fica como está'])
+    assert.ok(estado.opcoesFiltro.reserva.every((v) => estado.marcado('reserva', v)), 'a Reserva começa toda marcada')
     assert.deepEqual(estado.opcoesFiltro.origem, SITUACOES_AZ.map((s) => s.nome), 'as 13 são origem de alguma')
     assert.deepEqual(estado.opcoesFiltro.destino, SITUACOES_AZ.map((s) => s.nome), 'e destino de alguma')
     for (const c of ['estornar_contas', 'estornar_estoque', 'lancar_estoque']) assert.deepEqual(estado.opcoesFiltro[c], ['Não', 'Sim'])
@@ -473,7 +492,7 @@ const tabelaDe = (h) => h.slice(h.indexOf('data-tabela-transicoes'), h.indexOf('
     estado.alternarFiltro('estornar_estoque', 'Sim', true)
     assert.deepEqual(vis(), [])
     h = await html()
-    assert.match(tabelaDe(h), /<tr data-aviso="sem-linhas-filtro"><td colspan="7" class="text-center py-6 text-xs text-muted-foreground">Nenhuma transição com estes filtros\.<\/td><\/tr>/)
+    assert.match(tabelaDe(h), /<tr data-aviso="sem-linhas-filtro"><td colspan="8" class="text-center py-6 text-xs text-muted-foreground">Nenhuma transição com estes filtros\.<\/td><\/tr>/)
     // Marcar todas de cada um: tudo de volta.
     for (const f of estado.FILTROS_LAYOUT) estado.marcarFiltro(f.campo, true)
     assert.equal(estado.transicoesVisiveis.length, 38)
@@ -492,15 +511,94 @@ const tabelaDe = (h) => h.slice(h.indexOf('data-tabela-transicoes'), h.indexOf('
     assert.equal(estado.marcado('destino', 'Aguardando Pagamento'), true)
     assert.equal(estado.marcado('destino', 'Atendido'), false, 'o desmarcado continua')
     assert.deepEqual(vis(), ['Aguardando Cancelamento → Aguardando Pagamento', 'Aguardando Cancelamento → Cancelado', 'Aguardando Cancelamento → Em aberto'])
-    // O menu no HTML: os seis blocos com "Marcar todas · Limpar".
+    // O menu no HTML: os sete blocos com "Marcar todas · Limpar" (M-541: a Reserva antes do Status).
     h = await html()
     const menu = h.slice(h.indexOf('data-menu-layout'), h.indexOf('data-tabela-transicoes'))
-    assert.equal((menu.match(/>Marcar todas<\/button>/g) || []).length, 6)
-    assert.equal((menu.match(/>Limpar<\/button>/g) || []).length, 6)
+    assert.equal((menu.match(/>Marcar todas<\/button>/g) || []).length, 7)
+    assert.equal((menu.match(/>Limpar<\/button>/g) || []).length, 7)
     for (const c of ['estornar_contas', 'estornar_estoque', 'lancar_estoque']) {
       const bloco = menu.slice(menu.indexOf(`data-filtro="${c}"`), menu.indexOf('data-filtro=', menu.indexOf(`data-filtro="${c}"`) + 5))
       assert.deepEqual([...bloco.matchAll(/data-valor="([^"]+)"/g)].map((m) => m[1]), ['Não', 'Sim'], c)
     }
+    assert.ok(menu.indexOf('data-filtro="lancar_estoque"') < menu.indexOf('data-filtro="reserva"') && menu.indexOf('data-filtro="reserva"') < menu.indexOf('data-filtro="status"'), 'Reserva entre Lançar estoque e Status')
+    const blocoReserva = menu.slice(menu.indexOf('data-filtro="reserva"'), menu.indexOf('data-filtro="status"'))
+    assert.deepEqual([...blocoReserva.matchAll(/data-valor="([^"]+)"/g)].map((m) => m[1]), ['Ativa', 'Desativar', 'Fica como está'])
+  }
+  // M-541: a coluna Reserva — calculada pela própria linha (nada novo vem do servidor nem é gravado).
+  {
+    const { estado, calls, html, ajudas } = await pagina()
+    const reservaNaTela = (h, par) => {
+      const tab = tabelaDe(h)
+      const i = tab.indexOf(`data-transicao="${par}"`)
+      assert.ok(i > 0, par)
+      return /data-coluna="reserva">([^<]*)<\/td>/.exec(tab.slice(i))[1]
+    }
+    let h = await html()
+    // (a)–(f) os casos do pedido (linha Ativa e Inativa).
+    const casos = [
+      ['Em aberto → Aguardando Cancelamento', 'Desativar'], // (a) Estornar estoque
+      ['Atendido → Em aberto', 'Ativa'], // (b) destino Em aberto, com caixinha
+      ['Aguardando Cancelamento → Em aberto', 'Ativa'], // (c) destino Em aberto, sem caixinha
+      ['Em aberto → Em digitação', 'Fica como está'], // (d) sem caixinha
+      ['Em aberto → Atendido', 'Desativar'], // (e) Inativa, Lançar estoque
+      ['Em digitação → Entregue', 'Fica como está'], // (f) sem caixinha
+      ['Em andamento → Em digitação', 'Desativar'], // Inativa, Estornar estoque
+      ['Em digitação → Cancelado', 'Desativar'], // Estornar contas e Estornar estoque
+    ]
+    for (const [par, esperado] of casos) {
+      assert.equal(reservaNaTela(h, par), esperado, par)
+      assert.equal(estado.reservaTexto(estado.linhas.find((t) => `${t.origem.nome} → ${t.destino.nome}` === par)), esperado, par)
+    }
+    // As contas da carga: 3 Ativa (destino Em aberto), 13 Desativar, 22 Fica como está; texto
+    // simples, sem cor (a célula só com o recuo).
+    const tab = tabelaDe(h)
+    assert.equal((tab.match(/<td class="px-2 py-1" data-coluna="reserva">Ativa<\/td>/g) || []).length, 3)
+    assert.equal((tab.match(/<td class="px-2 py-1" data-coluna="reserva">Desativar<\/td>/g) || []).length, 13)
+    assert.equal((tab.match(/<td class="px-2 py-1" data-coluna="reserva">Fica como está<\/td>/g) || []).length, 22)
+    assert.match(h, /<th class="px-2 py-2">Lançar estoque<\/th><th class="px-2 py-2">Reserva<\/th><th class="px-2 py-2">Status<\/th>/)
+    // (f) marcar Lançar estoque na linha muda para Desativar na hora, sem reler a lista.
+    const linha = estado.transicoes.find((t) => t.id === 'tr-21-83953')
+    linha.lancar_estoque = true
+    h = await html()
+    assert.equal(reservaNaTela(h, 'Em digitação → Entregue'), 'Desativar')
+    linha.lancar_estoque = false
+    linha.estornar_estoque = true
+    assert.equal(estado.reservaTexto(linha), 'Desativar', 'Estornar estoque também')
+    linha.estornar_estoque = false
+    assert.equal(estado.reservaTexto(linha), 'Fica como está')
+    assert.deepEqual(calls.map((c) => `${c.method} ${c.url}`), ['GET /api/pedido-transicoes'], 'nada vai ao servidor')
+    // Na janela de edição: muda com as caixinhas e com o destino, antes de salvar.
+    await estado.abrirCadastro(linha)
+    assert.equal(estado.cadReserva, 'Fica como está')
+    estado.cadAcoes.lancar_estoque = true
+    assert.equal(estado.cadReserva, 'Desativar')
+    h = await html()
+    assert.match(h, /<div data-campo="reserva"><div class="text-\[11px\] font-semibold leading-\[14px\]">Reserva<\/div><p class="mt-1 text-xs" data-reserva-cadastro(="")?>Desativar<\/p><\/div>/)
+    estado.escolherSituacao('destino', 6) // Em aberto
+    assert.equal(estado.cadReserva, 'Ativa', 'destino Em aberto, com caixinha')
+    estado.cadAcoes.lancar_estoque = false
+    assert.equal(estado.cadReserva, 'Ativa', 'destino Em aberto, sem caixinha')
+    estado.escolherSituacao('destino', 83953) // Entregue
+    assert.equal(estado.cadReserva, 'Fica como está')
+    estado.cadAcoes.estornar_contas = true
+    assert.equal(estado.cadReserva, 'Fica como está', 'Estornar contas não mexe na reserva')
+    estado.fecharCadastro()
+    assert.ok(!calls.some((c) => c.method !== 'GET'), 'nada gravado')
+    // O Layout filtra pela Reserva: só "Ativa" = as três que vão para Em aberto.
+    estado.marcarFiltro('reserva', false)
+    estado.alternarFiltro('reserva', 'Ativa', true)
+    assert.deepEqual(pares(estado.transicoesVisiveis), ['Aguardando Cancelamento → Em aberto', 'Atendido → Em aberto', 'Em digitação → Em aberto'])
+    assert.equal(estado.filtroLigado, true)
+    estado.marcarFiltro('reserva', true)
+    assert.equal(estado.transicoesVisiveis.length, 38)
+    // A ajuda da tela: o item "Reserva".
+    assert.equal(ajudas.length, 1)
+    assert.equal(ajudas[0].titulo, 'Cadastros')
+    const itens = ajudas[0].conteudo.flatMap((s) => s.itens)
+    assert.equal(
+      itens.find((i) => i.termo === 'Reserva')?.texto,
+      'O que a transição faz com a reserva de estoque do pedido: Ativa (o pedido passa a reservar), Desativar (a reserva sai) ou Fica como está.',
+    )
   }
   // Novo cadastro: a janela começa vazia ("—"), sem ação e Ativa; lê as situações ativas.
   {

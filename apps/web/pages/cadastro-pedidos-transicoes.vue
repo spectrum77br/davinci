@@ -25,6 +25,10 @@
 // "Cadastros", as duas fileiras e a barra Layout | Excel | Atualizar | + Novo cadastro, da esquerda
 // (Atualizar e Novo cadastro cheios na cor do tema; o menu do Layout abre alinhado à esquerda do
 // botão). Saiu o título "Pedidos transições". A tabela é a de antes; só a moldura muda.
+// M-541 (Harry 06/12/2026): coluna "Reserva" entre Lançar estoque e Status, só leitura, calculada
+// na hora pela própria linha (nada novo gravado): o que a transição faz com a reserva de estoque do
+// pedido (Ativa / Desativar / Fica como está). Entra no Layout, no Excel e na ajuda da tela; na
+// janela de edição aparece embaixo das Ações e muda junto com as caixinhas e o destino.
 import { isoToday } from '~/lib/date'
 import { AlertCircle, ChevronDown, Download, Loader2, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
@@ -66,6 +70,22 @@ const CAMPOS_SITUACAO: { campo: CampoSituacao; rotulo: string }[] = [
 
 // A–Z em português, sem olhar acento nem maiúscula (como o servidor).
 const az = (a: string, b: string) => a.localeCompare(b, 'pt-BR', { sensitivity: 'base' })
+
+// A ajuda da tela (o "?" do topo).
+useAjuda({
+  titulo: 'Cadastros',
+  conteudo: [
+    {
+      titulo: 'Como ler a tabela',
+      itens: [
+        { termo: 'Situação de origem e Situação de destino', texto: 'a troca de situação do pedido (de → para).' },
+        { termo: 'Estornar contas, Estornar estoque e Lançar estoque', texto: 'as ações marcadas na transição.' },
+        { termo: 'Reserva', texto: 'O que a transição faz com a reserva de estoque do pedido: Ativa (o pedido passa a reservar), Desativar (a reserva sai) ou Fica como está.' },
+        { termo: 'Status', texto: 'Ativa ou Inativa.' },
+      ],
+    },
+  ],
+})
 
 const { api } = useApi()
 const auth = useAuthStore()
@@ -128,6 +148,20 @@ const linhas = computed<Transicao[]>(() =>
 const simNao = (v: boolean) => (v ? 'Sim' : 'Não')
 const statusTexto = (t: Transicao) => (t.ativa ? 'Ativa' : 'Inativa')
 
+// M-541: a Reserva — o que a transição faz com a reserva de estoque do pedido, calculada na hora
+// (nada gravado). Destino Em aberto: "Ativa" (o pedido passa a reservar, com ou sem caixinha);
+// senão, com Estornar estoque ou Lançar estoque marcado: "Desativar" (a reserva sai); senão:
+// "Fica como está". Vale para linha Ativa e Inativa.
+const SITUACAO_EM_ABERTO = 6 // o id da situação "Em aberto"
+const RESERVAS = ['Ativa', 'Desativar', 'Fica como está'] as const
+type Reserva = (typeof RESERVAS)[number]
+function reservaDe(destinoId: number | null | undefined, estornarEstoque: boolean, lancarEstoque: boolean): Reserva {
+  if (destinoId === SITUACAO_EM_ABERTO) return 'Ativa'
+  if (estornarEstoque || lancarEstoque) return 'Desativar'
+  return 'Fica como está'
+}
+const reservaTexto = (t: Transicao): Reserva => reservaDe(t.destino?.id, t.estornar_estoque, t.lancar_estoque)
+
 function numero(n: number): string {
   return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.')
 }
@@ -146,13 +180,14 @@ function dicaUsos(t: Transicao): string | undefined {
 // célula; a coluna Ações não vai.
 function linhasExcel(): string[][] {
   return [
-    ['Situação de origem', 'Situação de destino', 'Estornar contas', 'Estornar estoque', 'Lançar estoque', 'Status'],
+    ['Situação de origem', 'Situação de destino', 'Estornar contas', 'Estornar estoque', 'Lançar estoque', 'Reserva', 'Status'],
     ...linhas.value.map((t) => [
       t.origem.nome,
       t.destino.nome,
       simNao(t.estornar_contas),
       simNao(t.estornar_estoque),
       simNao(t.lancar_estoque),
+      reservaTexto(t),
       statusTexto(t),
     ]),
   ]
@@ -174,23 +209,25 @@ function baixarExcel() {
 
 // ---------------------------------------------------------------- Layout ▾ (molde M-106): filtros de linha
 // Um filtro por coluna (menos Ações): as duas situações (os nomes das linhas, em A–Z), as três ações
-// ("Não" / "Sim") e o Status ("Ativa" / "Inativa"). A linha aparece quando os valores dela estão
-// marcados em todos ao mesmo tempo. Começa tudo marcado; vale só para a tela (não grava; o
-// Atualizar mantém o que está marcado).
-type CampoFiltro = CampoSituacao | CampoAcao | 'status'
+// ("Não" / "Sim"), a Reserva ("Ativa" / "Desativar" / "Fica como está", M-541) e o Status
+// ("Ativa" / "Inativa"). A linha aparece quando os valores dela estão marcados em todos ao mesmo
+// tempo. Começa tudo marcado; vale só para a tela (não grava; o Atualizar mantém o que está marcado).
+type CampoFiltro = CampoSituacao | CampoAcao | 'reserva' | 'status'
 type Filtro = { campo: CampoFiltro; titulo: string; largura: string }
 const FILTROS_LAYOUT: Filtro[] = [
   { campo: 'origem', titulo: 'Situação de origem', largura: 'sm:w-[200px]' },
   { campo: 'destino', titulo: 'Situação de destino', largura: 'sm:w-[200px]' },
   // 144px: "Marcar todas · Limpar" numa linha só.
   ...ACOES.map((a) => ({ campo: a.campo, titulo: a.titulo, largura: 'sm:w-[144px]' })),
+  { campo: 'reserva', titulo: 'Reserva', largura: 'sm:w-[144px]' },
   { campo: 'status', titulo: 'Status', largura: 'sm:w-[144px]' },
 ]
-// As opções fixas: as três ações e o Status têm sempre as duas.
+// As opções fixas: as três ações e o Status têm sempre as duas; a Reserva, as três.
 const OPCOES_FIXAS: Partial<Record<CampoFiltro, string[]>> = {
   estornar_contas: ['Não', 'Sim'],
   estornar_estoque: ['Não', 'Sim'],
   lancar_estoque: ['Não', 'Sim'],
+  reserva: [...RESERVAS],
   status: ['Ativa', 'Inativa'],
 }
 
@@ -198,12 +235,13 @@ const OPCOES_FIXAS: Partial<Record<CampoFiltro, string[]>> = {
 function valorDoFiltro(t: Transicao, campo: CampoFiltro): string {
   if (campo === 'origem') return t.origem.nome
   if (campo === 'destino') return t.destino.nome
+  if (campo === 'reserva') return reservaTexto(t)
   if (campo === 'status') return statusTexto(t)
   return simNao(t[campo])
 }
 
 const semDesmarcadas = (): Record<CampoFiltro, string[]> => ({
-  origem: [], destino: [], estornar_contas: [], estornar_estoque: [], lancar_estoque: [], status: [],
+  origem: [], destino: [], estornar_contas: [], estornar_estoque: [], lancar_estoque: [], reserva: [], status: [],
 })
 // Guarda as DESMARCADAS: vazio = tudo marcado (o começo). Assim uma situação nova, de linha
 // cadastrada depois, já entra marcada.
@@ -252,6 +290,10 @@ const cadOrigem = ref<number | null>(null)
 const cadDestino = ref<number | null>(null)
 const cadAcoes = ref<Record<CampoAcao, boolean>>({ estornar_contas: false, estornar_estoque: false, lancar_estoque: false })
 const cadAtiva = ref(true)
+// M-541: a Reserva da janela, calculada na hora pelo destino e pelas caixinhas (nada vai ao servidor).
+const cadReserva = computed<Reserva>(() =>
+  reservaDe(cadDestino.value, cadAcoes.value.estornar_estoque, cadAcoes.value.lancar_estoque),
+)
 const cadAviso = ref<string | null>(null) // cinza: falta escolher (da tela, antes de enviar)
 const cadErro = ref<string | null>(null) // vermelho: a recusa do servidor
 const cadSalvando = ref(false)
@@ -451,7 +493,7 @@ async function confirmarExclusao() {
               data-menu-layout
               class="z-[70] max-w-[calc(100vw-16px)] max-h-[var(--reka-popover-content-available-height)] overflow-y-auto rounded-md border bg-background p-2 shadow-lg"
             >
-              <!-- Sem largura para os seis filtros lado a lado, eles descem para a linha de baixo
+              <!-- Sem largura para os sete filtros lado a lado, eles descem para a linha de baixo
                    (no celular, um embaixo do outro). -->
               <div class="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
                 <div
@@ -518,15 +560,19 @@ async function confirmarExclusao() {
          hover e o alinhamento próprios das células, que venciam os comuns.
          M-413 (03/12/2026): só a moldura muda — 13px abaixo da barra; a partir de 1024px rola por
          dentro com o cabeçalho parado, até calc(100vh − 290px) e nunca menos de 240px; abaixo
-         disso a página rola (aqui só a rolagem de lado dos 840px). -->
+         disso a página rola (aqui só a rolagem de lado dos 840px).
+         M-541 (06/12/2026): a coluna Reserva (112px, como as ações) entre Lançar estoque e Status:
+         texto simples, sem cor, no centro (a célula comum da .tabela-padrao, 12px); a tabela não
+         encolhe abaixo de 952px (os 840px + 112px). -->
     <div class="rounded border-[0.75px] overflow-x-auto lg:overflow-auto lg:max-h-[max(240px,calc(100vh-290px))] max-w-5xl" data-tabela-transicoes>
-      <table class="tabela-padrao w-full min-w-[840px] table-fixed text-sm border-collapse">
+      <table class="tabela-padrao w-full min-w-[952px] table-fixed text-sm border-collapse">
         <colgroup>
           <col data-coluna="origem" />
           <col data-coluna="destino" />
           <col class="w-[112px]" data-coluna="acao" />
           <col class="w-[112px]" data-coluna="acao" />
           <col class="w-[112px]" data-coluna="acao" />
+          <col class="w-[112px]" data-coluna="reserva" />
           <col class="w-[80px]" data-coluna="status" />
           <col class="w-20" data-coluna="acoes" />
         </colgroup>
@@ -537,22 +583,23 @@ async function confirmarExclusao() {
             <th class="px-2 py-2">Estornar contas</th>
             <th class="px-2 py-2">Estornar estoque</th>
             <th class="px-2 py-2">Lançar estoque</th>
+            <th class="px-2 py-2">Reserva</th>
             <th class="px-2 py-2">Status</th>
             <th class="px-2 py-2">Ações</th>
           </tr>
         </thead>
         <tbody>
           <tr v-if="loading && !linhas.length">
-            <td colspan="7" class="text-center py-6 text-xs text-muted-foreground">
+            <td colspan="8" class="text-center py-6 text-xs text-muted-foreground">
               <Loader2 class="inline h-4 w-4 animate-spin" /> carregando…
             </td>
           </tr>
           <tr v-else-if="!linhas.length">
-            <td colspan="7" class="text-center py-6 text-xs text-muted-foreground">Nenhuma transição.</td>
+            <td colspan="8" class="text-center py-6 text-xs text-muted-foreground">Nenhuma transição.</td>
           </tr>
           <!-- Nenhuma linha passou nos filtros do Layout. -->
           <tr v-else-if="!transicoesVisiveis.length" data-aviso="sem-linhas-filtro">
-            <td colspan="7" class="text-center py-6 text-xs text-muted-foreground">Nenhuma transição com estes filtros.</td>
+            <td colspan="8" class="text-center py-6 text-xs text-muted-foreground">Nenhuma transição com estes filtros.</td>
           </tr>
           <!-- A dica da linha: "Usada N vezes de … a …" (pelo histórico; sem uso, sem dica). -->
           <tr
@@ -597,6 +644,7 @@ async function confirmarExclusao() {
                 @click.prevent
               />
             </td>
+            <td class="px-2 py-1" data-coluna="reserva">{{ reservaTexto(t) }}</td>
             <td
               class="px-2 py-1"
               :class="{ 'text-muted-foreground': !t.ativa }"
@@ -692,6 +740,11 @@ async function confirmarExclusao() {
               {{ a.titulo }}
             </label>
           </div>
+        </div>
+        <!-- M-541: a Reserva, só de ver; muda na hora com o destino e as caixinhas. -->
+        <div data-campo="reserva">
+          <div class="text-[11px] font-semibold leading-[14px]">Reserva</div>
+          <p class="mt-1 text-xs" data-reserva-cadastro>{{ cadReserva }}</p>
         </div>
         <div data-campo="status">
           <div class="text-[11px] font-semibold leading-[14px]">Status</div>
