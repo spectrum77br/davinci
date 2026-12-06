@@ -57,6 +57,16 @@ from app.services import produto_regras as svc
 from app.services.sku_tag_envio import tags_de_envio
 from tests.conftest import TEST_SCHEMA
 
+
+@pytest.fixture(autouse=True)
+def _duimp_com_a_importacao(monkeypatch: pytest.MonkeyPatch) -> None:
+    """M-516 (06/12/2026): a "Só o produto" (NF_DUIMP_SO_PRODUTO) passou a nascer ligada. Este
+    módulo foi escrito com a regra de antes (a DUIMP da Importação primeiro) e desliga a chave só
+    nele (o teste que liga, liga por cima); o padrão novo e a volta estão em
+    test_nf_duimp_so_produto_m406."""
+    monkeypatch.setattr(get_settings(), "nf_duimp_so_produto", False)
+
+
 _MIGRATION = (
     Path(__file__).resolve().parent.parent
     / "alembic"

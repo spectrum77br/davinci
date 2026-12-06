@@ -34,6 +34,7 @@ from decimal import Decimal
 from types import SimpleNamespace
 from uuid import UUID
 
+import pytest
 import pytest_asyncio
 from httpx import AsyncClient
 from sqlalchemy import func, select, text, update
@@ -70,6 +71,16 @@ from app.services import produto_regras as pregras
 from app.services.import_product_bling_create import sync_import_product_to_bling
 from app.services.importacao_lote_contas import saldo_do_lote
 from tests.conftest import TEST_SCHEMA
+
+
+@pytest.fixture(autouse=True)
+def _duimp_com_a_importacao(monkeypatch: pytest.MonkeyPatch) -> None:
+    """M-516 (06/12/2026): a "Só o produto" (NF_DUIMP_SO_PRODUTO) passou a nascer ligada. Este
+    módulo foi escrito com a regra de antes (a DUIMP da Importação primeiro) e desliga a chave só
+    nele (o teste que liga, liga por cima); o padrão novo e a volta estão em
+    test_nf_duimp_so_produto_m406."""
+    monkeypatch.setattr(get_settings(), "nf_duimp_so_produto", False)
+
 
 API = "/api/importacao"
 TAGS = (".cd", ".ci", ".pi", ".ra", ".sa", ".sp")

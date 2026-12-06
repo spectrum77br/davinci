@@ -1,5 +1,6 @@
 """M-406 (03/12/2026): a nota, a etiqueta e o cinza do cadastro podem ler a DUIMP só do produto do
-Estoque (NF_DUIMP_SO_PRODUTO), sem a Importação. A chave nasce DESLIGADA.
+Estoque (NF_DUIMP_SO_PRODUTO), sem a Importação. A chave nasceu DESLIGADA; desde a M-516
+(06/12/2026) nasce LIGADA (as duas da M-277 seguem desligadas) e desligar volta à regra de antes.
 
 - Desligada: texto e consultas ao banco iguais aos de antes.
 - Ligada: simples, kit com e sem a própria, kit sem "+", kit sem peças; o segmento é a última
@@ -96,7 +97,8 @@ _SO_O_PRODUTO = {
 
 @pytest.fixture
 def ligar(monkeypatch):
-    """Liga/desliga as três chaves só neste teste (começam desligadas)."""
+    """Liga/desliga as três chaves só neste teste (começam desligadas aqui; o padrão, desde a
+    M-516, é a "Só o produto" ligada)."""
 
     def _ligar(so_produto=False, produto_primeiro=False, kit_pelas_pecas=False) -> None:
         for nome, valor in (
@@ -150,11 +152,88 @@ async def _comandos_nf(db: AsyncSession, acao: str = "import_avulsa") -> list[Nf
 # ── a chave ───────────────────────────────────────────────────────────────────
 
 
-def test_nasce_desligada_e_vem_da_configuracao(ligar):
-    assert Settings.model_fields["nf_duimp_so_produto"].default is False
+_CHAVES_DUIMP = ("nf_duimp_so_produto", "nf_duimp_produto_primeiro", "nf_duimp_kit_pelas_pecas")
+
+
+def test_nasce_ligada_e_vem_da_configuracao(ligar, monkeypatch):
+    """M-516 (06/12/2026): a "Só o produto" nasce LIGADA e as duas da M-277 desligadas. A api e os
+    workers leem o mesmo app.config (sem nada no .env nem no compose, vale o padrão); para voltar,
+    NF_DUIMP_SO_PRODUTO=false no .env."""
+    padrao = {nome: Settings.model_fields[nome].default for nome in _CHAVES_DUIMP}
+    assert padrao == {
+        "nf_duimp_so_produto": True,
+        "nf_duimp_produto_primeiro": False,
+        "nf_duimp_kit_pelas_pecas": False,
+    }
+    for nome in _CHAVES_DUIMP:
+        monkeypatch.delenv(nome.upper(), raising=False)
+    novas = Settings(_env_file=None, database_url="postgresql+asyncpg://u@localhost/x")
+    monkeypatch.setattr(g, "get_settings", lambda: novas)
+    assert g.regra_duimp_em_vigor() == g.RegraDuimp(so_produto=True)
+    # a volta: a variável de ambiente (o .env da api e dos workers) vence o padrão
+    monkeypatch.setenv("NF_DUIMP_SO_PRODUTO", "false")
+    novas = Settings(_env_file=None, database_url="postgresql+asyncpg://u@localhost/x")
+    assert g.regra_duimp_em_vigor() == g.REGRA_DE_ANTES
+    # a configuração é lida a cada chamada (o `ligar` mexe na que está em uso)
+    monkeypatch.undo()
+    ligar()
     assert g.regra_duimp_em_vigor() == g.REGRA_DE_ANTES
     ligar(so_produto=True)
     assert g.regra_duimp_em_vigor() == g.RegraDuimp(so_produto=True)
+
+
+async def test_padrao_ligado_nota_e_etiqueta(
+    db: AsyncSession, admin, cena_m277, monkeypatch, client, auth_as
+):
+    """M-516 (06/12/2026): com as chaves no padrão (sem ligar nada), a nota (a planilha do
+    faturador, a mesma do robô) e a etiqueta (a api) já leem a DUIMP só do produto, sem a
+    Importação: simples, kit e produto só com o segmento. Desligar a chave volta ao de hoje na
+    hora, nas duas e no cinza do cadastro."""
+    await _faturador_e_loja(db, admin, loja="950516")
+    pedidos = {"85516": ["dg053.ci"], "85517": [_KIT], "85518": ["x400.ci"], "85519": ["x200.ci"]}
+    for numero, skus in pedidos.items():
+        db.add_all(_pedido(numero, "950516", skus))
+    await db.commit()
+    auth_as(admin)
+
+    async def ler() -> tuple[dict[str, str], dict[str, str], dict]:
+        nota = {n: await _observacao(db, n) for n in pedidos}
+        etiqueta = {n: await nf_router._duimp_do_pedido(db, n) or "" for n in pedidos}
+        r = await client.get(f"/api/produto-regras/{_KIT}")
+        assert r.status_code == 200, r.text
+        return nota, etiqueta, r.json()
+
+    # a regra de hoje (com a Importação), para comparar com a volta
+    for nome in _CHAVES_DUIMP:
+        monkeypatch.setattr(get_settings(), nome, False)
+    de_hoje = {
+        "85516": _DE_ANTES["dg053.ci"][0],
+        "85517": _DE_ANTES[_KIT][0],
+        "85518": _DE_ANTES["x400.ci"][0],
+        "85519": _DE_ANTES["x200.ci"][0],
+    }
+    antes = await ler()
+    assert antes[0] == antes[1] == de_hoje
+
+    for nome in _CHAVES_DUIMP:  # o padrão, sem ligar nada
+        monkeypatch.setattr(get_settings(), nome, Settings.model_fields[nome].default)
+    so_o_produto = {
+        "85516": _PROD_DG053,  # simples: o do produto, não o da Importação (_IMP_DG053)
+        "85517": f"{_PROD_DG115} | {_PROD_A004}",  # kit: as peças, com " | " (M-277 desligadas)
+        "85518": _MSG_CEL,  # só o segmento
+        "85519": _MSG_CEL,  # só a Importação: não é lida, fica o segmento
+    }
+    with _Comandos() as c:
+        nota, etiqueta, cadastro = await ler()
+    assert nota == etiqueta == so_o_produto
+    assert cadastro["duimp_herdada"] == so_o_produto["85517"]
+    assert c.da_importacao() == []
+
+    # desligar volta ao de hoje na hora: nota, etiqueta e cadastro
+    monkeypatch.setattr(get_settings(), "nf_duimp_so_produto", False)
+    with _Comandos() as c:
+        assert await ler() == antes
+    assert c.da_importacao()
 
 
 @pytest.mark.parametrize(

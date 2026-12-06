@@ -1127,7 +1127,8 @@ class Settings(BaseSettings):
     nf_duimp_kit_pelas_pecas: bool = False
     # M-406 (03/12/2026) — NF_DUIMP_SO_PRODUTO: a nota, a etiqueta e o cinza do cadastro leem a
     # DUIMP só do produto do Estoque (nf_emissao_gerar._duimp_so_produto), sem a Importação; a
-    # última reserva segue sendo o texto do segmento. Nasce DESLIGADA, sem botão, como as de cima.
+    # última reserva segue sendo o texto do segmento. Nasceu DESLIGADA, sem botão, como as de cima
+    # (LIGADA desde a M-516, abaixo).
     # Com ela ligada:
     #   - NF_DUIMP_PRODUTO_PRIMEIRO não é consultada e NF_DUIMP_KIT_PELAS_PECAS decide só o
     #     separador das peças do kit: desligada " | ", ligada ", " (M-284). Desligada, as duas
@@ -1145,7 +1146,14 @@ class Settings(BaseSettings):
     #   - o kit sem "+" no código cuja composição ainda não veio do Bling (kit novo: o robô lê aos
     #     domingos) espera do mesmo jeito, até ela entrar ou alguém digitar a DUIMP no kit. Antes de
     #     ligar, ele aparece na conferência, na aba "Só o produto", sem texto ("Some").
-    nf_duimp_so_produto: bool = False
+    # M-516 (06/12/2026; dono: "O faturamento deve consultar essas informações na tabela de
+    # estoque", e depois vão sair as colunas DUIMP e NCM da Importação): passa a nascer LIGADA, na
+    # api e nos workers (o mesmo config). As duas da M-277 seguem desligadas (com esta ligada não
+    # são consultadas; a "Kit pelas peças" desligada deixa o kit com " | ") e a regra antiga
+    # continua no código: para voltar, NF_DUIMP_SO_PRODUTO=false no .env e recriar api e workers
+    # (import_products.duimp continua guardada). Antes de publicar, a conferência do dia (aba
+    # "Só o produto") só pode ter o dg111 (e os kits com ele) e "Só a vírgula do kit".
+    nf_duimp_so_produto: bool = True
 
     # M-301 (02/12/2026): a falta de DUIMP (peça Novo) ou de NCM (toda peça) no produto do pedido
     # segura a nota (services/nf_falta_duimp_ncm; quem segura é o pedido M-302). Uma chave por

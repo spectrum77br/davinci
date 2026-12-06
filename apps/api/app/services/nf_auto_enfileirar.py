@@ -390,8 +390,9 @@ async def run_auto_enfileirar_nf() -> dict:
         #     marca, como o CEP: o bloqueado volta sozinho na passada depois do cadastro e não toma
         #     a vaga dos novos; o sino avisa todo pedido que o Painel mostra bloqueado.
         numeros = await nf_segurar_duimp_ncm.conferir_no_robo(session, numeros, summary)
-        # 1f) M-406: a DUIMP do produto que não dá para ler agora (chave NF_DUIMP_SO_PRODUTO, nasce
-        #     desligada: nada é consultado). Também antes do corte e sem marca.
+        # 1f) M-406: a DUIMP do produto que não dá para ler agora (chave NF_DUIMP_SO_PRODUTO; ligada
+        #     por padrão desde a M-516, 06/12/2026; desligada, nada é consultado). Também antes do
+        #     corte e sem marca.
         esperam = await nf_emissao_gerar.esperam_a_duimp(session, numeros)
         if esperam:
             summary["duimp_nao_lida"] = len(esperam)

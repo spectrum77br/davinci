@@ -16,6 +16,7 @@ from openpyxl import load_workbook
 from sqlalchemy import text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import get_settings
 from app.models import (
     BlingOrder,
     ImportProduct,
@@ -50,6 +51,16 @@ from tests.test_nf_duimp_segmento import (
     cena_m277,
 )
 from tests.test_nf_duimp_so_produto_m406 import _Comandos, ligar
+
+
+@pytest.fixture(autouse=True)
+def _duimp_com_a_importacao(monkeypatch: pytest.MonkeyPatch) -> None:
+    """M-516 (06/12/2026): a "Só o produto" (NF_DUIMP_SO_PRODUTO) passou a nascer ligada. Este
+    módulo foi escrito com a regra de antes (a DUIMP da Importação primeiro) e desliga a chave só
+    nele (o teste que liga, liga por cima); o padrão novo e a volta estão em
+    test_nf_duimp_so_produto_m406."""
+    monkeypatch.setattr(get_settings(), "nf_duimp_so_produto", False)
+
 
 __all__ = ["admin", "cena_m277", "ligar"]  # fixtures
 

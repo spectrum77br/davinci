@@ -362,6 +362,9 @@ async def _duimp_por_sku(
 # leem a Importação (`_duimp_so_produto`), a "Produto primeiro" não é consultada
 # e a "Kit pelas peças" decide só o separador (`RegraDuimp.com_virgula`). O "tem
 # DUIMP" da lista do Estoque segue só as chaves da M-277.
+# M-516 (06/12/2026): a "Só o produto" passa a nascer LIGADA (config.py); as duas
+# da M-277 seguem desligadas e a regra antiga (`_duimp_de_hoje`) fica aqui, para
+# voltar desligando a chave.
 
 ORIGEM_PRODUTO = "Produto"
 ORIGEM_KIT = "Kit"

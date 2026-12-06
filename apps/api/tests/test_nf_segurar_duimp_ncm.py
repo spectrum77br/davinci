@@ -54,6 +54,16 @@ from app.services.nf_auto_enfileirar import run_auto_enfileirar_nf
 from app.services.nf_recuperar import run_recuperar_nf
 from tests.conftest import _test_engine
 
+
+@pytest.fixture(autouse=True)
+def _duimp_com_a_importacao(monkeypatch: pytest.MonkeyPatch) -> None:
+    """M-516 (06/12/2026): a "Só o produto" (NF_DUIMP_SO_PRODUTO) passou a nascer ligada. Este
+    módulo foi escrito com a regra de antes (a DUIMP da Importação primeiro) e desliga a chave só
+    nele (o teste que liga, liga por cima); o padrão novo e a volta estão em
+    test_nf_duimp_so_produto_m406."""
+    monkeypatch.setattr(get_settings(), "nf_duimp_so_produto", False)
+
+
 NCM_OK = "85171300"
 _KIT_BID = (9302001, 9302002)  # a composição não pode estar vazia (M-301, item 9)
 TIKTOK = "S302"  # loja do robô (TikTok: contínua, sem a espera do CEP)

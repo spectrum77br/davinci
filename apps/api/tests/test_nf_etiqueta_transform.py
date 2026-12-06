@@ -11,10 +11,21 @@ from __future__ import annotations
 import fitz  # PyMuPDF
 import pytest
 
+from app.config import get_settings
 from app.services.nf_etiqueta_transform import (
     EtiquetaTransformError,
     transformar_etiqueta,
 )
+
+
+@pytest.fixture(autouse=True)
+def _duimp_com_a_importacao(monkeypatch: pytest.MonkeyPatch) -> None:
+    """M-516 (06/12/2026): a "Só o produto" (NF_DUIMP_SO_PRODUTO) passou a nascer ligada. Aqui a
+    DUIMP chega pronta (nada lê a chave), mas o módulo foi escrito com a regra de antes e a
+    desliga só nele, como os outros da DUIMP; o padrão novo e a volta estão em
+    test_nf_duimp_so_produto_m406."""
+    monkeypatch.setattr(get_settings(), "nf_duimp_so_produto", False)
+
 
 _CHAVE = "35260730734713000140550040000029931203736630"
 
