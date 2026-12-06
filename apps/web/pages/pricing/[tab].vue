@@ -1664,6 +1664,39 @@ function dataIncompleta(el: HTMLInputElement | HTMLSelectElement | null): boolea
 // Desde a M-144 a Importação › Certificações não tem mais a Garantia (meses):
 // a frase não manda apagar lá.
 const GARANTIA_DO_CERTIFICADO = 'Garantia: o prazo deste produto vem do certificado e vale para todos os produtos dele — não dá para deixar vazio (use 0 = sem garantia, que também vale para todos os produtos dele)'
+// M-526 item 9 (06/12/2026): depois da carga das linhas pelo cadastro, a linha de Vendas nasce,
+// muda e sai só pelo cadastro do produto (Estoque › Produtos 2) — o acerto sozinho grava o SKU, o
+// Produto e os Kits. A sub-aba Produtos não inclui nem exclui linha e esses campos ficam só
+// leitura; Catálogo, EAN, MEGA, Garantia, Validade, Descrição/Modelo da mala e Tabela seguem aqui.
+// O servidor diz se já vale (GET /api/pricing/linhas-do-cadastro) e recusa de qualquer jeito
+// (409 linhas_do_cadastro) — sem a resposta, a tela fica como era.
+const CODE_LINHAS_DO_CADASTRO = 'linhas_do_cadastro'
+const LINHAS_DO_CADASTRO = 'As linhas de Vendas nascem do cadastro do produto (Estoque › Produtos 2).'
+const DICA_DO_CADASTRO = 'Vem do cadastro do produto (Estoque › Produtos 2): muda lá, e a linha se acerta sozinha.'
+const CAMPOS_DO_CADASTRO = new Set(['sku', 'name', ...Array.from({ length: 8 }, (_, i) => `cost_kit${i + 1}`)])
+type AcertoDasLinhas = { situacao: string; feito: Record<string, number>; pendencias: string[]; em: string }
+type LinhasDoCadastro = { ligado: boolean; mensagem: string; ultimo: AcertoDasLinhas | null }
+const linhasDoCadastro = ref<LinhasDoCadastro | null>(null)
+const linhasDoCadastroLigado = computed(() => !!linhasDoCadastro.value?.ligado)
+const pendenciasDoCadastro = computed(() => linhasDoCadastro.value?.ultimo?.pendencias ?? [])
+function soLeituraDoCadastro(field: string): boolean {
+  return linhasDoCadastroLigado.value && CAMPOS_DO_CADASTRO.has(field)
+}
+async function loadLinhasDoCadastro() {
+  try {
+    linhasDoCadastro.value = await api<LinhasDoCadastro>('/api/pricing/linhas-do-cadastro')
+  } catch {
+    // Sem a resposta: a tela fica como estava (o servidor recusa o que não pode).
+  }
+}
+// O erro de incluir/excluir linha: a recusa do cadastro vira a frase (e a tela passa a esconder
+// os botões); o resto mostra o código, como antes.
+function erroDaLinha(e: any, padrao: string): string {
+  const code = e?.data?.detail?.code
+  if (code !== CODE_LINHAS_DO_CADASTRO) return code ?? padrao
+  void loadLinhasDoCadastro()
+  return LINHAS_DO_CADASTRO
+}
 function erroDoProduto(code: string | undefined): string {
   if (code === 'garantia_do_certificado') return GARANTIA_DO_CERTIFICADO
   if (code === 'sem_certificado') return `Validade: o produto não tem certificado — ele é escolhido em ${ONDE_ESCOLHE_CERTIFICADO}`
@@ -1807,6 +1840,7 @@ async function undismissAuditSku(sku: string) {
 async function loadProducts() {
   productsLoading.value = true
   productsErr.value = null
+  void loadLinhasDoCadastro()
   try {
     products.value = await api<PricingProduct[]>('/api/pricing/products')
   } catch (e: any) {
@@ -3536,7 +3570,7 @@ async function deleteProduct(p: PricingProduct) {
     else if (mega === 'erro') toast.warning('Produto excluído, mas a pasta continua no MEGA', `O MEGA não respondeu (${res?.erro || 'fora do ar'}). Apague ${pasta} pelo site do MEGA.`)
     else if (mega === 'fora_das_raizes') toast.info('Produto excluído', `A pasta ${pasta} fica no MEGA (fora de Celular/Malas/uranyx)`)
   } catch (e: any) {
-    productsErr.value = e?.data?.detail?.code ?? 'delete_failed'
+    productsErr.value = erroDaLinha(e, 'delete_failed')
   }
 }
 
@@ -3563,7 +3597,7 @@ const newProd = reactive({
 const addingProd = ref(false)
 
 function openAddProd() {
-  if (deptSemLinhas.value) return
+  if (deptSemLinhas.value || linhasDoCadastroLigado.value) return
   newProd.sku = ''
   newProd.name = ''
   newProd.product_type = 2
@@ -3629,7 +3663,8 @@ async function submitNewProd() {
     products.value.push(created)
     showAddProd.value = false
   } catch (e: any) {
-    productsErr.value = e?.data?.detail?.code ?? 'create_failed'
+    productsErr.value = erroDaLinha(e, 'create_failed')
+    if (productsErr.value === LINHAS_DO_CADASTRO) showAddProd.value = false
   } finally {
     addingProd.value = false
   }
@@ -8633,10 +8668,32 @@ watch(department, async () => {
               {{ megaCountsBusy ? 'Recontando…' : 'Recontar fotos e embalagens' }}
             </button>
           </template>
-          <button v-if="canEditProdutos && !deptSemLinhas" class="btn btn-sm btn-primary" :disabled="showAddProd" @click="openAddProd">
+          <button v-if="canEditProdutos && !deptSemLinhas && !linhasDoCadastroLigado" class="btn btn-sm btn-primary" :disabled="showAddProd" @click="openAddProd">
             <Plus class="h-4 w-4 mr-1" /> Adicionar Produto
           </button>
         </div>
+      </div>
+
+      <!-- M-526 item 9: a linha vem do cadastro do produto. Diz o que saiu, o que ficou e as
+           pendências da última volta do acerto sozinho (o que ele deixou como está). -->
+      <div
+        v-if="linhasDoCadastroLigado"
+        class="rounded border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-700 dark:bg-amber-900/30 dark:text-amber-200"
+        data-linhas-do-cadastro
+      >
+        <p>
+          <strong>{{ linhasDoCadastro?.mensagem || LINHAS_DO_CADASTRO }}</strong>
+          Aqui não se inclui nem se exclui linha, e o SKU, o Produto e os Kits só mudam lá (a linha se acerta sozinha em alguns minutos).
+          Catálogo, EAN, fotos do MEGA, Garantia e Tabela continuam aqui.
+        </p>
+        <details v-if="pendenciasDoCadastro.length" class="mt-1" data-pendencias-do-cadastro>
+          <summary class="cursor-pointer font-medium">
+            {{ pendenciasDoCadastro.length }} pendência(s) do último acerto — o que ficou como está
+          </summary>
+          <ul class="mt-1 list-disc pl-5">
+            <li v-for="(t, i) in pendenciasDoCadastro" :key="i">{{ t }}</li>
+          </ul>
+        </details>
       </div>
 
       <!-- barra de filtros: busca + filtro de mídias (rotulado, sempre à vista) -->
@@ -8748,7 +8805,7 @@ watch(department, async () => {
             </tr>
 
             <!-- add row -->
-            <tr v-if="showAddProd" class="bg-blue-50/40 dark:bg-blue-900/10">
+            <tr v-if="showAddProd && !linhasDoCadastroLigado" class="bg-blue-50/40 dark:bg-blue-900/10">
               <td class="px-1 py-1">
                 <input
                   id="new-prod-sku"
@@ -8832,9 +8889,11 @@ watch(department, async () => {
                 :class="{
                   'ring-2 ring-blue-500 ring-inset bg-background': isEditing(p.id, 'sku'),
                   'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(p.id, 'sku'),
+                  '!cursor-default': soLeituraDoCadastro('sku'),
                 }"
-                :title="p.sku"
-                @click="!isEditing(p.id, 'sku') && startEditProduct(p, 'sku')"
+                :title="soLeituraDoCadastro('sku') ? `${p.sku} — ${DICA_DO_CADASTRO}` : p.sku"
+                data-celula-sku
+                @click="!soLeituraDoCadastro('sku') && !isEditing(p.id, 'sku') && startEditProduct(p, 'sku')"
               >
                 <input
                   v-if="isEditing(p.id, 'sku')"
@@ -8847,8 +8906,10 @@ watch(department, async () => {
               </td>
               <td
                 class="px-2 py-1.5 text-xs text-left cursor-pointer"
-                :class="{ 'ring-2 ring-blue-500 ring-inset bg-background': isEditing(p.id, 'name'), 'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(p.id, 'name') }"
-                @click="!isEditing(p.id, 'name') && startEditProduct(p, 'name')"
+                :class="{ 'ring-2 ring-blue-500 ring-inset bg-background': isEditing(p.id, 'name'), 'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(p.id, 'name'), '!cursor-default': soLeituraDoCadastro('name') }"
+                :title="soLeituraDoCadastro('name') ? DICA_DO_CADASTRO : undefined"
+                data-celula-produto
+                @click="!soLeituraDoCadastro('name') && !isEditing(p.id, 'name') && startEditProduct(p, 'name')"
               >
                 <input
                   v-if="isEditing(p.id, 'name')"
@@ -8960,14 +9021,19 @@ watch(department, async () => {
                   <template v-else>{{ certValidade(p.certificacao) }}</template>
                 </td>
               </template>
+              <!-- M-526 item 9: com as linhas pelo cadastro, o kit é só leitura (o kit 1 = o Custo
+                   do produto, o kit N = o custo do Composto "Kit N"). -->
               <td
                 v-for="k in kitCount" :key="`kit-${k}`"
                 class="px-2 py-1.5 text-xs text-center cursor-pointer"
                 :class="{
                   'ring-2 ring-blue-500 ring-inset bg-background': isEditing(p.id, `cost_kit${k}`),
                   'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(p.id, `cost_kit${k}`),
+                  '!cursor-default': soLeituraDoCadastro(`cost_kit${k}`),
                 }"
-                @click="!isEditing(p.id, `cost_kit${k}`) && startEditProduct(p, `cost_kit${k}`)"
+                :title="soLeituraDoCadastro(`cost_kit${k}`) ? DICA_DO_CADASTRO : undefined"
+                data-celula-kit
+                @click="!soLeituraDoCadastro(`cost_kit${k}`) && !isEditing(p.id, `cost_kit${k}`) && startEditProduct(p, `cost_kit${k}`)"
               >
                 <input
                   v-if="isEditing(p.id, `cost_kit${k}`)"
@@ -9102,7 +9168,7 @@ watch(department, async () => {
               </td>
               <td class="px-1 py-1 text-center">
                 <button
-                  v-if="canDeleteProdutos"
+                  v-if="canDeleteProdutos && !linhasDoCadastroLigado"
                   class="p-1 text-destructive hover:bg-destructive/10 rounded"
                   :title="`Excluir ${p.sku}`"
                   @click="deleteProduct(p)"

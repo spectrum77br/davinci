@@ -46,6 +46,14 @@ mesma Condição e Categoria de venda, depois o menor id da linha). Linha reapro
 linha nova. Linha sem grupo: desativada (is_active falso, nunca apagada) — MENOS a que tem anúncio
 ativo, preço fixado ou cartão da Conferência (`protecoes`, só com `desativar_protegidas`) e a que
 tem número de Insumos/sem centro (nunca).
+
+ACERTO SOZINHO (item 7, `planejar(..., reativar=True)` + `plano_do_acerto`): a mesma regra, com
+duas diferenças. (a) Grupo que ficou sem linha ativa volta para a linha INATIVA do mesmo
+departamento que tem mais números em comum (o mesmo id, a mesma pasta do MEGA) antes de criar
+uma nova. (b) Número com mais de uma Descrição NÃO para tudo: só as linhas ligadas a ele (o
+componente: grupos e linhas que dividem números) ficam como estão, e o resto é acertado; a linha
+protegida nunca é desativada sozinha. O que ficou de fora vira pendência (texto para a tela e o
+log). Quem lê o banco e grava é services/pricing/linhas_do_cadastro_acerto.
 """
 
 from __future__ import annotations
@@ -216,6 +224,9 @@ class Grupo:
 class Resultado:
     grupos: list[Grupo] = field(default_factory=list)
     paradas: list[str] = field(default_factory=list)
+    # Os números das paradas (mais de uma Descrição): o acerto sozinho deixa as linhas deles como
+    # estão (`plano_do_acerto`).
+    numeros_parados: set[str] = field(default_factory=set)
     listas: dict[str, list[str]] = field(default_factory=lambda: defaultdict(list))
     # número → por que ficou fora (ver FORA_*)
     fora: dict[str, str] = field(default_factory=dict)
@@ -275,6 +286,7 @@ def agrupar(codigos: Iterable[Codigo]) -> Resultado:
             r.paradas.append(
                 f"{numero}: " + " × ".join(f"{c.codigo} “{c.descricao}”" for c in ativos)
             )
+            r.numeros_parados.add(numero)
         elif len(descricoes) > 1:
             r.listas[L_TAGS_MAIUSCULA].append(
                 f"{numero}: "
@@ -602,9 +614,13 @@ def planejar(
     *,
     protecoes: Mapping[UUID, Sequence[str]] | None = None,
     desativar_protegidas: bool = False,
+    reativar: bool = False,
 ) -> Plano:
     """O casamento do item 5 e o que muda em cada linha. PURA. `protecoes` = linha → motivos
-    (anúncio ativo, preço fixado, cartão da Conferência)."""
+    (anúncio ativo, preço fixado, cartão da Conferência). `reativar` (o acerto sozinho, item 7): o
+    grupo que não achou linha ATIVA casa, pela mesma regra, com uma linha INATIVA do departamento
+    (a que ficou sem códigos e foi desativada) — ela volta (o mesmo id, com o que pendura nela) em
+    vez de nascer outra. A carga (item 5) não reativa: linha inativa não entra no casamento."""
     protecoes = protecoes or {}
     plano = Plano(resultado, list(linhas), paradas=list(resultado.paradas))
     ativas = [linha for linha in linhas if linha.ativa and linha.departamento in DEPARTAMENTOS]
@@ -663,12 +679,15 @@ def planejar(
             continue
         linha_do_grupo[gi] = lid
         grupo_da_linha[lid] = gi
+    reaproveitavel = dict(por_id)
+    if reativar:
+        _reativar(resultado, linhas, linha_do_grupo, grupo_da_linha, comuns, reaproveitavel)
 
     novas = 0
     for gi, g in enumerate(resultado.grupos):
         lid = linha_do_grupo.get(gi)
         if lid is not None:
-            m = Mudanca(REAPROVEITAR, linha=por_id[lid], grupo=g, comuns=comuns[(lid, gi)])
+            m = Mudanca(REAPROVEITAR, linha=reaproveitavel[lid], grupo=g, comuns=comuns[(lid, gi)])
         else:
             novas += 1
             origem = _origem(g, plano.antes, por_id)
@@ -727,6 +746,43 @@ def planejar(
                 m.vieram[numero] = de
     _conferir_chave_unica(plano)
     return plano
+
+
+def _reativar(
+    resultado: Resultado,
+    linhas: Sequence[LinhaHoje],
+    linha_do_grupo: dict[int, UUID],
+    grupo_da_linha: dict[UUID, int],
+    comuns: dict[tuple[UUID, int], int],
+    reaproveitavel: dict[UUID, LinhaHoje],
+) -> None:
+    """Os grupos sem linha ativa contra as linhas INATIVAS do mesmo departamento, pelo mesmo
+    corte e a mesma ordem (mais números em comum; empate: o menor id). Atualiza os dicionários."""
+    inativas = [x for x in linhas if not x.ativa and x.departamento in DEPARTAMENTOS]
+    if not inativas:
+        return
+    por_dept: dict[str, list[LinhaHoje]] = defaultdict(list)
+    for linha in inativas:
+        por_dept[linha.departamento or ""].append(linha)
+        reaproveitavel[linha.id] = linha
+    indices = {
+        d: IndiceLinhas(d, [(str(x.id), x.codigos) for x in ls]) for d, ls in por_dept.items()
+    }
+    pares: list[tuple] = []
+    for gi, g in enumerate(resultado.grupos):
+        if gi in linha_do_grupo or g.departamento not in indices:
+            continue
+        contagem: Counter = Counter()
+        for numero in g.numeros:
+            contagem.update(UUID(k) for k in indices[g.departamento].numeros(numero))
+        for lid, n in contagem.items():
+            comuns[(lid, gi)] = n
+            pares.append((-n, str(lid), gi, lid))
+    for _, _, gi, lid in sorted(pares):
+        if gi in linha_do_grupo or lid in grupo_da_linha:
+            continue
+        linha_do_grupo[gi] = lid
+        grupo_da_linha[lid] = gi
 
 
 def _origem(
@@ -851,3 +907,83 @@ def texto_veio_de(m: Mudanca) -> str:
             f"{numero} veio de " + " e ".join(f"“{linha.name}”" for linha in m.vieram[numero])
         )
     return "; ".join(partes)
+
+
+# --------------------------------------------------------------- o acerto sozinho (item 7)
+
+
+def _rotulo_mudanca(m: Mudanca) -> str:
+    if m.linha is not None:
+        return m.linha.rotulo
+    return f"“{m.valor('name')}” [{m.valor('sku')}] (nova)"
+
+
+def plano_do_acerto(plano: Plano) -> tuple[Plano, list[str]]:
+    """O plano do acerto sozinho da linha (item 7): o mesmo `planejar` (com `reativar`), menos o
+    que o acerto NUNCA faz sozinho, e as pendências (texto para a tela e o registro). PURA.
+
+    * Número com mais de uma Descrição: não resolve. As linhas ligadas a ele — a linha de hoje que
+      o tem, a do grupo para onde iria e, pelos números em comum, tudo que anda junto com essas
+      (os componentes do casamento) — ficam como estão; o resto do cadastro acerta.
+    * Linha protegida (anúncio ativo, preço fixado, cartão da Conferência) que ficou sem produto:
+      não desativa (já vem PROTEGIDA de `planejar` sem `desativar_protegidas`); vira pendência.
+    * O que sobra é conferido de novo (chave única, ordem de gravar): parada aqui = nada grava.
+    """
+    res = plano.resultado
+    pai: dict[str, str] = {}
+
+    def raiz(x: str) -> str:
+        pai.setdefault(x, x)
+        while pai[x] != x:
+            pai[x] = pai[pai[x]]
+            x = pai[x]
+        return x
+
+    def unir(a: str, b: str) -> None:
+        pai[raiz(a)] = raiz(b)
+
+    for m in plano.mudancas:
+        raiz(m.chave)
+        if m.grupo is None:
+            continue
+        numeros = [*m.grupo.numeros, *(n for ns in m.grupo.kits.values() for n in ns)]
+        for numero in numeros:
+            for lid in plano.antes.get(numero, ()):
+                unir(m.chave, str(lid))
+    sementes: set[str] = set()
+    for numero in res.numeros_parados:
+        sementes.update(str(i) for i in plano.antes.get(numero, ()))
+        if numero in plano.depois:
+            sementes.add(plano.depois[numero])
+    presas = {raiz(s) for s in sementes}
+    congeladas = {m.chave for m in plano.mudancas if raiz(m.chave) in presas}
+
+    pendencias = [f"{P_DUAS_DESCRICOES}: {p}" for p in res.paradas]
+    gravariam = {m.chave for m in plano.gravam}
+    for m in plano.mudancas:
+        if m.chave in congeladas and m.chave in gravariam:
+            pendencias.append(f"{P_FICOU}: {_rotulo_mudanca(m)}")
+    for m in plano.com(PROTEGIDA):
+        assert m.linha is not None
+        pendencias.append(f"{P_PROTEGIDA}: {m.linha.rotulo} — {'; '.join(m.motivos)}")
+    acerto = Plano(
+        res,
+        plano.linhas,
+        mudancas=[m for m in plano.mudancas if m.chave not in congeladas],
+        antes=plano.antes,
+        depois=plano.depois,
+    )
+    _conferir_chave_unica(acerto)
+    try:
+        ordem_de_gravar(acerto)
+    except ValueError as e:
+        acerto.paradas.append(str(e))
+    pendencias += [f"{P_NADA}: {p}" for p in acerto.paradas]
+    return acerto, pendencias
+
+
+# As pendências do acerto sozinho (o começo de cada texto).
+P_DUAS_DESCRICOES = "Número com mais de uma Descrição (acerte o cadastro)"
+P_FICOU = "Linha que ficou como está até acertar a Descrição"
+P_PROTEGIDA = "Linha sem produto do cadastro que NÃO desativo sozinho"
+P_NADA = "Nada foi acertado nesta volta"

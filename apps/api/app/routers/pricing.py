@@ -104,6 +104,7 @@ from app.services.certificacao_produto import (
 )
 from app.services.mega_fotos import MegaError, sidecar_request
 from app.services.mega_midias import RAIZ_POR_DEPARTAMENTO
+from app.services.pricing import linhas_do_cadastro_acerto as linhas_acerto
 from app.services.pricing.anuncios import (
     CANAL_CATALOGO,
     CANAL_KIT,
@@ -1259,6 +1260,38 @@ async def list_certificacoes_para_produtos(
     return [_certificacao_out(c) for c in certs]
 
 
+async def _recusar_linha_manual(session: AsyncSession) -> None:
+    """M-526 item 8 (06/12/2026): com a carga das linhas pelo cadastro gravada, a linha de Vendas
+    nasce, muda e sai só pelo cadastro do produto (o acerto sozinho, item 7): criar, importar e
+    excluir linha à mão são recusados (409). Antes da carga (ou depois do --desfazer), como era."""
+    if await linhas_acerto.ligadas(session):
+        raise HTTPException(
+            409,
+            detail={
+                "code": linhas_acerto.CODE_SEM_CRIACAO,
+                "message": linhas_acerto.MSG_SEM_CRIACAO,
+            },
+        )
+
+
+@router.get("/linhas-do-cadastro")
+async def linhas_do_cadastro(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[
+        User, Depends(require_permission("tabela_precos_produtos", "view"))
+    ],
+) -> dict:
+    """M-526 itens 7–9: se as linhas de Vendas já nascem do cadastro (a sub-aba Produtos tira
+    Incluir/Excluir e trava os kits), a mensagem e a última volta do acerto sozinho (com as
+    pendências: número com mais de uma Descrição, linha protegida que não desativo)."""
+    ligado = await linhas_acerto.ligadas(session)
+    return {
+        "ligado": ligado,
+        "mensagem": linhas_acerto.MSG_SEM_CRIACAO,
+        "ultimo": await linhas_acerto.ultimo() if ligado else None,
+    }
+
+
 @router.get("/products", response_model=list[PricingProductOut])
 async def list_products(
     session: Annotated[AsyncSession, Depends(get_session)],
@@ -1306,6 +1339,7 @@ async def create_product(
         User, Depends(require_permission("tabela_precos_produtos", "edit"))
     ],
 ) -> PricingProductOut:
+    await _recusar_linha_manual(session)
     data = body.model_dump(exclude={"department", "product_type"})
     # M-293 (02/12/2026): a Prioridade é escolhida no Estoque, dentro do produto; a linha nova não
     # grava a coluna antiga (fica vazia, parada), sem recusar o resto do produto.
@@ -1568,7 +1602,11 @@ async def delete_product(
     a pasta: S7 16.128 e S7 32.256) ou quando está fora de /Celular, /Malas e
     /uranyx. O produto sai do banco ANTES: MEGA fora do ar não pode impedir a
     exclusão — a resposta diz o que aconteceu com a pasta, e a tela mostra.
+
+    M-526 item 8: com a carga das linhas pelo cadastro gravada, recusa (a linha sai sozinha,
+    desativada, quando fica sem produto do cadastro; nunca é apagada).
     """
+    await _recusar_linha_manual(session)
     row = (
         await session.execute(
             select(PricingProduct).where(
@@ -1616,6 +1654,8 @@ async def import_products(
         User, Depends(require_permission("tabela_precos_produtos", "edit"))
     ],
 ) -> PricingProductImportResult:
+    # M-526 item 8: com a carga das linhas pelo cadastro gravada, a importação é recusada inteira.
+    await _recusar_linha_manual(session)
     if not body.items:
         return PricingProductImportResult(created=0, updated=0, skipped=0)
 

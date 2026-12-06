@@ -284,6 +284,7 @@ from app.services import produto_prioridade_regras as pregras
 from app.services import produto_regras as svc
 from app.services import produto_tag_envio as ptag
 from app.services.certificacao_produto import carregar_ligacoes, certificado_efetivo
+from app.services.pricing import linhas_do_cadastro_acerto as linhas_acerto
 from app.services.produto_cadastros import ordem as ordem_nome
 from app.services.sku_tag_envio import tags_de_envio
 
@@ -1187,6 +1188,11 @@ async def gravar(
     # a leitura do Estoque fica guardada).
     if "compras" in corpo:
         importacao_estoque.limpar_cache()
+    # M-526 item 7: mudou o que monta a linha da tela Vendas (Vendas, Centro de custo, Categoria
+    # de venda, Produto modelo, Composição, Condição, Cor, Garantia) → o acerto sozinho da linha
+    # na fila, daqui a uns segundos (só com a carga da M-526 gravada; o cron de 5 min é a rede).
+    if gravar_agora and linhas_acerto.CAMPOS_DA_LINHA & set(corpo):
+        await linhas_acerto.pedir(session)
     # M-186: o EAN que vale também em outro código grava assim mesmo e avisa.
     ean_aviso = (
         pe.aviso_repetido(

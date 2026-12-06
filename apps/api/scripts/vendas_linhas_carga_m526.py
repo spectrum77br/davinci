@@ -40,6 +40,11 @@ GRAVAR (--gravar), numa transação só (ou entra tudo, ou nada):
   d) Histórico como sistema, um evento por linha, com a ação "Carga das linhas de Vendas pelo
      cadastro (M-526)" e, quando um código muda de linha, de onde ele veio;
   e) commit.
+  A cópia gravada é a CHAVE da parte 2 (item 7–9): a partir dela o acerto sozinho da linha
+  (worker a cada 5 min + logo depois de mudar o produto no Produtos 2) passa a valer, a tela Vendas
+  e o robô de kits deixam de criar linha e o POST/importar/excluir de linha recusam. O --desfazer
+  desliga tudo isso de novo (vale a última ação: carga gravada ou desfeita). Carga, desfazer e
+  acerto usam a mesma trava (pg_advisory_xact_lock) e nunca rodam juntos.
 
 DESFAZER (--desfazer; com --gravar desfaz), pela cópia, da mais nova para a mais velha: a linha
 que está como a carga deixou volta ao que era (sku, name, segment_id, garantia_meses, cost_kit*,
@@ -67,19 +72,17 @@ from __future__ import annotations
 import argparse
 import asyncio
 import csv
-import io
 import json
 import re
 import sys
 from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import date, datetime
-from decimal import Decimal, InvalidOperation
+from datetime import date
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import UUID, uuid4
-from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -88,50 +91,24 @@ import app.db as _db
 from app.config import get_settings
 from app.historico import sistema as historico_sistema
 from app.historico.sql import TETO_POR_PEDIDO
-from app.models import (
-    CentroCusto,
-    PricingAccount,
-    PricingConferencia,
-    PricingConferenciaMargemProduto,
-    PricingOverride,
-    PricingProduct,
-    Product,
-    ProductLink,
-    ProdutoRegra,
-    Segment,
-)
+from app.models import PricingAccount, PricingProduct
 from app.models.pricing import CANAL_CATALOGO
-from app.models.pricing_conferencia import SITUACAO_CONFERIDA
-from app.services import produto_compras_vendas as pcv
-from app.services import produto_regras as pregras
-from app.services.estoque_movimentacao import titulo_limpo, titulo_norm
-from app.services.importacao_estoque import (
-    centro_do_produto,
-    ler_indice_de_linhas,
-    linha_do_codigo,
-)
 from app.services.pricing import linhas_do_cadastro as ldc
+from app.services.pricing import linhas_do_cadastro_leitura as leitura_svc
 from app.services.pricing.calc import calculate
 from app.services.pricing.estoque_linha import pecas_da_linha
+from app.services.pricing.linhas_do_cadastro_acerto import PREFIXO_COPIA, TRAVA
 from app.services.produto_composicao import ordem_natural
-from app.services.sku_tag_envio import tags_de_envio
-from scripts.produto_fabricante_carga_m513 import (
-    CargaError,
-    _sem_protecao,
-    buscar_produtos_do_erp,
-)
+from scripts.produto_fabricante_carga_m513 import CargaError, buscar_produtos_do_erp
 
 MOTIVO = "Carga das linhas de Vendas pelo cadastro (M-526)"
 MOTIVO_DESFAZER = f"Desfeito — {MOTIVO}"
 POR_EVENTO = TETO_POR_PEDIDO  # linhas por evento do Histórico no desfazer
-PREFIXO_COPIA = "pricing_products_backup_m526_"
 ESPERA_TRAVA = "10s"
-_SP = ZoneInfo("America/Sao_Paulo")
 # O Excel de 05/12 (Prévia 102), para comparar com o "depois".
 ESPERADO = {"celular": "60 (+1)", "mala": "177", "eletro": "14"}
 NOMES = {"celular": "Celular", "mala": "Mala", "eletro": "Eletro"}
 MOSTRAR = 40  # itens por lista no terminal (sem --tudo)
-STATUS_MORTO = ("closed", "inactive")
 
 # As seções da saída (também a coluna "Seção" do CSV).
 S_DEPARA = "de-para"
@@ -148,366 +125,26 @@ S_FORA = "fora da tela Vendas"
 S_PARADA = "PARADA"
 
 
-# --------------------------------------------------------------- o cadastro do ERP
+# --------------------------------------------------------------- a leitura (o cadastro e as linhas)
 
-
-@dataclass(frozen=True)
-class ProdutoErp:
-    sku: str
-    nome: str
-    tipo: str  # simple / kit / service
-    situacao: str  # active / inactive / deleted ("" = ativo, como a tela)
-    categoria: str = ""
-    custo: Decimal | None = None
-
-    @property
-    def ativo(self) -> bool:
-        return self.situacao in ("", "active")
-
-
-def _decimal(v: str) -> Decimal | None:
-    t = v.strip()
-    if not t:
-        return None
-    if "," in t and "." not in t:
-        t = t.replace(",", ".")
-    try:
-        return Decimal(t)
-    except InvalidOperation:
-        return None
+# A leitura mora em services/pricing/linhas_do_cadastro_leitura (o acerto sozinho da linha, item 7,
+# lê igual); os nomes ficam aqui também, como antes.
+ProdutoErp = leitura_svc.ProdutoErp
+Leitura = leitura_svc.Leitura
+carregar_codigos = leitura_svc.carregar_codigos
+ler_tudo = leitura_svc.ler_tudo
+anuncios_antes = leitura_svc.anuncios_antes
+ler_protecoes = leitura_svc.ler_protecoes
+_ler_linhas = leitura_svc.ler_linhas
 
 
 def ler_produtos_csv(texto: str) -> list[ProdutoErp]:
     """O CSV de produtos do ERP (";", UTF-8, com ou sem BOM) → os produtos, com o Custo ("Custo
-    inicial"). Precisa das colunas Código, Descrição, Tipo e Situação."""
-    leitor = csv.reader(io.StringIO(texto.lstrip("\ufeff")), delimiter=";")
-    cabecalho = next(leitor, None) or []
-    indice = {c.strip().casefold(): i for i, c in enumerate(cabecalho)}
-    faltam = [c for c in ("código", "descrição", "tipo", "situação") if c not in indice]
-    if faltam:
-        raise CargaError(
-            "O CSV não tem as colunas Código, Descrição, Tipo e Situação (é o CSV de produtos do "
-            "ERP, separado por ponto e vírgula). Nada foi gravado."
-        )
-
-    def _col(linha: list[str], nome: str) -> str:
-        i = indice.get(nome)
-        return _sem_protecao(linha[i]).strip() if i is not None and i < len(linha) else ""
-
-    out: list[ProdutoErp] = []
-    for linha in leitor:
-        sku = _col(linha, "código")
-        if not sku:
-            continue
-        out.append(
-            ProdutoErp(
-                sku=sku,
-                nome=_col(linha, "descrição"),
-                tipo=_col(linha, "tipo").casefold(),
-                situacao=_col(linha, "situação").casefold(),
-                categoria=_col(linha, "categoria").split(" > ")[-1].strip(),
-                custo=_decimal(_col(linha, "custo inicial")),
-            )
-        )
-    return out
-
-
-async def _raizes_dos_centros(session: AsyncSession) -> dict[str, str]:
-    """{nome do centro (titulo_norm): slug da raiz dele}."""
-    linhas = (
-        await session.execute(
-            select(CentroCusto.nome, Segment.slug).outerjoin(
-                Segment, Segment.id == CentroCusto.segment_id
-            )
-        )
-    ).all()
-    return {titulo_norm(n): s for n, s in linhas if s}
-
-
-async def carregar_codigos(
-    session: AsyncSession, produtos: Sequence[ProdutoErp]
-) -> list[ldc.Codigo]:
-    """Cada código do ERP com o que a regra olha. Só LEITURA, número fixo de consultas."""
-    tags = await tags_de_envio(session)
-    indice = await ler_indice_de_linhas(session)
-    validos: list[tuple[ProdutoErp, str]] = []
-    for p in produtos:
-        if p.tipo == "service":
-            continue
-        base = pregras.base_valida(p.sku, tags)
-        if base:
-            validos.append((p, base))
-    ativos = [(p, b) for p, b in validos if p.ativo]
-    itens = [
-        pregras.ItemLista(p.sku, linha_do_codigo(indice, p.sku), p.categoria or None)
-        for p, _ in ativos
-    ]
-    dados, _ = await pregras.lista(session, itens, datetime.now(_SP).date())
-    bases = sorted({b for _, b in ativos})
-    categorias: dict[str, UUID | None] = (
-        dict(
-            (
-                await session.execute(
-                    select(ProdutoRegra.sku_base, ProdutoRegra.categoria_venda_id).where(
-                        ProdutoRegra.sku_base.in_(bases)
-                    )
-                )
-            ).all()
-        )
-        if bases
-        else {}
-    )
-    seg_da_linha = {
-        str(i): s
-        for i, s in (await session.execute(select(PricingProduct.id, PricingProduct.segment_id)))
-    }
-    raizes = await _raizes_dos_centros(session)
-    out: list[ldc.Codigo] = []
-    for p, b in validos:
-        kit = p.tipo == "kit"
-        if not p.ativo:
-            out.append(ldc.Codigo(p.sku, b, ativo=False, kit=kit, descricao=p.nome, custo=p.custo))
-            continue
-        d = dados.get(p.sku) or {}
-        centro = centro_do_produto(d)
-        origem = d.get("categoria_venda_origem")
-        if origem == "produto":
-            categoria_id = categorias.get(b)
-        elif origem == "linha":
-            categoria_id = seg_da_linha.get(linha_do_codigo(indice, p.sku) or "")
-        else:
-            categoria_id = None
-        condicoes = list(d.get("condicao_nomes") or [])
-        descricao = titulo_limpo(
-            p.nome,
-            d.get("cor"),
-            condicoes,
-            d.get("china"),
-            {"modelo": d.get("produto_modelo"), "centro": centro, "composto": kit},
-        )
-        out.append(
-            ldc.Codigo(
-                codigo=p.sku,
-                numero=b,
-                ativo=True,
-                kit=kit,
-                vendas=bool(d.get("vendas", True)),
-                centro=centro,
-                departamento=ldc.departamento_do_centro(centro, raizes.get(titulo_norm(centro))),
-                descricao=descricao,
-                produto_modelo=d.get("produto_modelo"),
-                custo=p.custo,
-                condicao=tuple(condicoes),
-                categoria_id=categoria_id,
-                categoria=d.get("categoria_venda"),
-                composicao=d.get("composicao"),
-                garantia_meses=d.get("garantia_meses"),
-            )
-        )
-    return out
-
-
-# --------------------------------------------------------------- as linhas e o que pendura nelas
-
-
-@dataclass
-class Leitura:
-    """O que o plano leu do banco (fora o cadastro)."""
-
-    linhas: list[ldc.LinhaHoje]
-    preco_catalogo: dict[UUID, Decimal | None]
-    raiz_de: dict[UUID, str]  # segmento → slug da raiz
-    tipo_de: dict[UUID, int]  # folha → posição (product_type 1..10)
-    nome_seg: dict[UUID, str]
-    contas: dict[str, list[PricingAccount]] = field(default_factory=dict)
-    contas_por_id: dict[UUID, PricingAccount] = field(default_factory=dict)
-    overrides: dict[tuple[UUID, UUID], PricingOverride] = field(default_factory=dict)
-    # (integração, anúncio, variação, sku) dos anúncios ativos
-    anuncios: list[tuple[UUID, str, str | None, str]] = field(default_factory=list)
-    carga_m525: bool = True
-
-    def linha(self, lid: UUID) -> ldc.LinhaHoje:
-        return next(x for x in self.linhas if x.id == lid)
-
-
-async def _segmentos(session: AsyncSession) -> tuple[dict[UUID, str], dict[UUID, int], dict]:
-    segs = {s.id: s for s in (await session.execute(select(Segment))).scalars()}
-    raiz_de: dict[UUID, str] = {}
-    tipo_de: dict[UUID, int] = {}
-    for s in segs.values():
-        if s.parent_id is None:
-            raiz_de[s.id] = s.slug
-            continue
-        pai = segs.get(s.parent_id)
-        if pai is not None and pai.parent_id is None:
-            raiz_de[s.id] = pai.slug
-            tipo_de[s.id] = int(s.sort_order) + 1
-    return raiz_de, tipo_de, {i: s.name for i, s in segs.items()}
-
-
-def _texto_enum(v) -> str | None:
-    if v is None:
-        return None
-    return getattr(v, "value", v)
-
-
-async def _ler_linhas(
-    session: AsyncSession, raiz_de: Mapping[UUID, str], *, travar: bool = False
-) -> tuple[list[ldc.LinhaHoje], dict[UUID, Decimal | None]]:
-    t = PricingProduct.__table__
-    q = select(
-        t.c.id,
-        t.c.user_id,
-        t.c.sku,
-        t.c.name,
-        t.c.segment_id,
-        t.c.department,
-        t.c.garantia_meses,
-        *(t.c[f"cost_kit{k}"] for k in ldc.KITS),
-        t.c.is_active,
-        t.c.preco_catalogo,
-    ).order_by(t.c.id)
-    if travar:
-        q = q.with_for_update()
-    linhas: list[ldc.LinhaHoje] = []
-    catalogo: dict[UUID, Decimal | None] = {}
-    for r in (await session.execute(q)).all():
-        linhas.append(
-            ldc.LinhaHoje(
-                id=r.id,
-                departamento=raiz_de.get(r.segment_id) if r.segment_id else None,
-                sku=r.sku,
-                name=r.name,
-                segment_id=r.segment_id,
-                garantia_meses=r.garantia_meses,
-                custos=tuple(r._mapping[f"cost_kit{k}"] for k in ldc.KITS),
-                ativa=bool(r.is_active),
-                user_id=r.user_id,
-                department=_texto_enum(r.department),
-            )
-        )
-        catalogo[r.id] = r.preco_catalogo
-    return linhas, catalogo
-
-
-async def _contas(session: AsyncSession, raiz_de: Mapping[UUID, str]) -> list[PricingAccount]:
-    """As colunas da grade de cada departamento (sem loja/integração arquivada; a coluna de
-    catálogo só com a base): a régua do /grid (routers/pricing)."""
-    from app.routers.pricing import _exclude_archived_accounts, _so_filhas_com_base
-
-    stmt = _exclude_archived_accounts(select(PricingAccount)).order_by(
-        PricingAccount.sort_order, PricingAccount.name
-    )
-    return list(_so_filhas_com_base((await session.execute(stmt)).scalars().all()))
-
-
-async def ler_tudo(session: AsyncSession) -> Leitura:
-    raiz_de, tipo_de, nome_seg = await _segmentos(session)
-    linhas, catalogo = await _ler_linhas(session, raiz_de)
-    leitura = Leitura(linhas, catalogo, raiz_de, tipo_de, nome_seg)
-    for conta in await _contas(session, raiz_de):
-        leitura.contas_por_id[conta.id] = conta
-        d = raiz_de.get(conta.segment_id)
-        if d in ldc.DEPARTAMENTOS:
-            leitura.contas.setdefault(d, []).append(conta)
-    leitura.overrides = {
-        (o.pricing_product_id, o.pricing_account_id): o
-        for o in (await session.execute(select(PricingOverride))).scalars()
-    }
-    leitura.anuncios = [
-        (i, e, v, s)
-        for i, e, v, s in (
-            await session.execute(
-                select(
-                    ProductLink.integration_id,
-                    ProductLink.external_id,
-                    ProductLink.variation_id,
-                    Product.sku,
-                )
-                .join(Product, Product.id == ProductLink.product_id)
-                .where(
-                    ProductLink.morto_desde.is_(None),
-                    func.coalesce(ProductLink.anuncio_status, "").not_in(STATUS_MORTO),
-                )
-            )
-        ).all()
-        if s
-    ]
-    leitura.carga_m525 = await pcv.carga_vendas_gravada(session)
-    return leitura
-
-
-def _integracoes(leitura: Leitura, dept: str) -> set[UUID]:
-    return {c.integration_id for c in leitura.contas.get(dept, ()) if c.integration_id}
-
-
-def anuncios_antes(leitura: Leitura) -> dict[str, list[tuple[int, list[str]]]]:
-    """Por departamento: (índice do anúncio, linhas de hoje que mandam preço para ele)."""
-    out: dict[str, list[tuple[int, list[str]]]] = {}
-    for d in ldc.DEPARTAMENTOS:
-        indice = ldc.IndiceLinhas(
-            d,
-            [
-                (str(linha.id), linha.codigos)
-                for linha in leitura.linhas
-                if linha.ativa and linha.departamento == d
-            ],
-        )
-        integs = _integracoes(leitura, d)
-        out[d] = [
-            (n, indice.anuncio(sku))
-            for n, (integ, _, _, sku) in enumerate(leitura.anuncios)
-            if integ in integs
-        ]
-    return out
-
-
-async def ler_protecoes(
-    session: AsyncSession, leitura: Leitura, antes: Mapping[str, list[tuple[int, list[str]]]]
-) -> dict[UUID, list[str]]:
-    """Linha → por que não desativar sem ok: anúncio ativo, preço fixado, cartão da Conferência."""
-    motivos: dict[UUID, list[str]] = defaultdict(list)
-    com_anuncio: Counter = Counter()
-    for pares in antes.values():
-        for _, linhas in pares:
-            com_anuncio.update(linhas)
-    for lid, n in com_anuncio.items():
-        motivos[UUID(lid)].append(f"anúncio ativo ({n})")
-    fixado: Counter = Counter()
-    vermelho: Counter = Counter()
-    for (pid, _), o in leitura.overrides.items():
-        status = _texto_enum(o.cell_status)
-        if o.price_override is not None or status in ("manual", "locked"):
-            fixado[pid] += 1
-        if status in ("error", "no_link"):
-            vermelho[pid] += 1
-    for pid, n in fixado.items():
-        motivos[pid].append(f"preço fixado ({n} contas)")
-    conferidas = dict(
-        (
-            await session.execute(
-                select(PricingConferencia.pricing_product_id, func.count())
-                .where(PricingConferencia.situacao == SITUACAO_CONFERIDA)
-                .group_by(PricingConferencia.pricing_product_id)
-            )
-        ).all()
-    )
-    margem = set(
-        (
-            await session.execute(select(PricingConferenciaMargemProduto.pricing_product_id))
-        ).scalars()
-    )
-    for linha in leitura.linhas:
-        partes = []
-        if conferidas.get(linha.id):
-            partes.append(f"{conferidas[linha.id]} conferidas")
-        if vermelho.get(linha.id):
-            partes.append(f"{vermelho[linha.id]} cartões vermelhos")
-        if linha.id in margem:
-            partes.append("margem própria")
-        if partes:
-            motivos[linha.id].append(f"cartão da Conferência ({', '.join(partes)})")
-    return dict(motivos)
+    inicial"). Sem as colunas Código, Descrição, Tipo e Situação: `CargaError`."""
+    try:
+        return leitura_svc.ler_produtos_csv(texto)
+    except leitura_svc.CadastroErpError as e:
+        raise CargaError(str(e)) from e
 
 
 # --------------------------------------------------------------- o que muda (item 6)
@@ -1080,6 +717,8 @@ async def gravar(
 ) -> Counter:
     """(a)…(d): trava e confere, guarda a cópia completa, grava com o Histórico. NÃO faz commit."""
     await session.execute(text(f"SET LOCAL lock_timeout = '{ESPERA_TRAVA}'"))
+    # Uma gravação de linhas por vez: a carga, o desfazer e o acerto sozinho (item 7).
+    await session.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": TRAVA})
     agora, _ = await _ler_linhas(session, leitura.raiz_de, travar=True)
     if {x.id: x for x in agora} != {x.id: x for x in leitura.linhas}:
         raise CargaError(
@@ -1314,6 +953,8 @@ async def _atuais(session: AsyncSession, ids: Sequence[UUID], travar: bool) -> d
         return {}
     if travar:
         await session.execute(text(f"SET LOCAL lock_timeout = '{ESPERA_TRAVA}'"))
+        # Uma gravação de linhas por vez: a carga, o desfazer e o acerto sozinho (item 7).
+        await session.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": TRAVA})
         await session.execute(
             select(_T.c.id).where(_T.c.id.in_(ids)).order_by(_T.c.id).with_for_update()
         )

@@ -2647,6 +2647,33 @@ async def produtos_novos_bling_tick(ctx: dict) -> None:
         logger.exception("produtos_novos_bling_unhandled")
 
 
+async def vendas_linhas_acerto(ctx: dict) -> dict:
+    """M-526 item 7 (06/12/2026): a linha da tela Vendas se acerta sozinha pelo cadastro
+    (services/pricing/linhas_do_cadastro_acerto). Cron a cada 5 min aqui (pega o que mudou no
+    ERP, que não avisa o Postgres) e job na fila da tela logo depois de uma gravação no cadastro.
+    Antes da carga da M-526 gravada (ou depois do --desfazer) não faz nada. Idempotente: com o
+    cadastro igual às linhas, só lê."""
+    from app.services.pricing import linhas_do_cadastro_acerto as acerto
+
+    try:
+        async with session_scope() as s:
+            r = await acerto.acertar(s)
+    except Exception:  # noqa: BLE001
+        logger.exception("vendas_linhas_acerto_unhandled")
+        return {"situacao": "erro"}
+    await acerto.guardar_ultimo(r)
+    if r.situacao == acerto.DESLIGADO:
+        return r.como_dict()
+    dados = {"situacao": r.situacao, **dict(r.feito), "pendencias": len(r.pendencias)}
+    # Pendência que fica (linha protegida sem produto) volta a cada 5 min: só aviso quando a volta
+    # não acertou nada por causa do ERP ou de uma parada.
+    if r.situacao in (acerto.ERP_FORA, acerto.PARADO):
+        logger.warning("vendas_linhas_acerto", **dados, lista=r.pendencias[:20])
+    else:
+        logger.info("vendas_linhas_acerto", **dados, lista=r.pendencias[:20])
+    return r.como_dict()
+
+
 async def nfse_nfeio_reconciliar(ctx: dict) -> None:
     """A cada 2 min: notas de serviço ainda em andamento na NFE.io (enviando,
     incerta, processando, cancelando — últimos 15 dias) → GET e traduz o
@@ -6688,6 +6715,11 @@ class WorkerSettings:
         # dia a lista inteira (15:35 UTC = 12:35 BRT).
         cron(produtos_novos_bling_tick, minute={7, 22, 37, 52}, run_at_startup=False),
         cron(produtos_novos_bling_completo, hour=15, minute=35, run_at_startup=False, timeout=3600),
+        # M-526 item 7 (06/12/2026): a linha da tela Vendas se acerta sozinha pelo cadastro, a cada
+        # 5 min (:01/:06/…), para pegar o que muda no ERP (que não avisa o Postgres). Quase sempre
+        # só lê (~2.800 produtos); antes da carga da M-526 gravada, nem lê. Quem grava no cadastro
+        # do DaVinci adianta pela fila da tela (WorkerSettingsUI).
+        cron(vendas_linhas_acerto, minute=set(range(1, 60, 5)), run_at_startup=False, timeout=240),
         # Vigia da soma por família: 9h20 e 16h20 BRT. Estava só na lista de
         # funções, sem cron — nunca tinha rodado (auditoria de 28/09/2026).
         cron(vigia_estoque_familia_tick, hour={12, 19}, minute=20, run_at_startup=False),
@@ -7222,6 +7254,11 @@ class WorkerSettingsUI:
         # Botão Atualizar da aba Chamados (09/11/2026): a leitura pela API de
         # todos os abertos passa fácil do 60 s da fila.
         func(chamados_atualizar_api, timeout=chamados_atualizar.TIMEOUT_JOB_S),
+        # M-526 item 7 (06/12/2026): o acerto da linha da tela Vendas logo depois de uma gravação
+        # no cadastro (PUT /api/produto-regras/{sku}); um job por rajada (o mesmo id), sem
+        # resultado guardado (senão o id ficaria preso por 1 h) e sem repetir (o cron de 5 min do
+        # worker default refaz).
+        func(vendas_linhas_acerto, timeout=240, keep_result=0, max_tries=1),
     ]
     queue_name = ARQ_UI_QUEUE
     # Concorrência baixa — jobs UI são curtos (1-2 chamadas Bling) e

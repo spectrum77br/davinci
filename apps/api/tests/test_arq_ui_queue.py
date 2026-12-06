@@ -50,13 +50,17 @@ def test_worker_ui_so_tem_jobs_ui():
     bloquear. Hoje são 4: criar produto no Bling, criar kit, push de lote de
     estoque e — desde 24/09/2026 — o "Atualizar agora" da tela Desempenho
     (Marketing), que é clique de operador e esperaria horas atrás dos webhooks
-    na fila default. Ele é o 4º de propósito, por isso a contagem subiu."""
+    na fila default. Ele é o 4º de propósito, por isso a contagem subiu. Depois: o Atualizar da
+    aba Chamados (09/11/2026) e o acerto da linha da tela Vendas logo depois de gravar o produto
+    no Produtos 2 (M-526, 06/12/2026) — 6."""
     nomes = _nomes(WorkerSettingsUI.functions)
-    assert len(WorkerSettingsUI.functions) == 4
+    assert len(WorkerSettingsUI.functions) == 6
     assert sync_import_product_to_bling_job.__name__ in nomes
     assert create_bling_kit_for_mark_job.__name__ in nomes
     assert push_lote_stock_to_bling_job.__name__ in nomes
     assert "marketing_postagens_metricas_agora" in nomes
+    assert "chamados_atualizar_api" in nomes
+    assert "vendas_linhas_acerto" in nomes
 
 
 def test_worker_ui_consome_da_fila_correta():

@@ -52,6 +52,7 @@ from app.services.importacao_naming import (
     parse_kit_variation,
 )
 from app.services.marketplaces.bling import BlingClient
+from app.services.pricing import linhas_do_cadastro_acerto as linhas_acerto
 
 logger = structlog.get_logger()
 
@@ -179,6 +180,10 @@ async def _resolve_kit_segment(
     return seg
 
 
+class LinhasDoCadastroError(Exception):
+    """M-526 item 8: a linha de Vendas nasce do cadastro; o robô de kits não cria/junta linha."""
+
+
 async def _ensure_pricing_product_for_kit(
     session: AsyncSession,
     mark: ImportKitMark,
@@ -199,6 +204,10 @@ async def _ensure_pricing_product_for_kit(
       * dimensões / dados fiscais
       * department (NULL — agrupado só por segment_id em mala)
     """
+    # M-526 item 8 (06/12/2026): com a carga das linhas pelo cadastro gravada, a linha de Vendas
+    # nasce só do cadastro do produto — o robô não cria nem junta linha (o Bling segue igual).
+    if await linhas_acerto.ligadas(session):
+        raise LinhasDoCadastroError(linhas_acerto.MSG_SEM_CRIACAO)
     segment = await _resolve_kit_segment(session, variation.code)
     name = kit_pricing_name(base.modelo_bling, variation.code)
     new_sku_piece = build_kit_pricing_sku(base.sku_base, variation.code)
@@ -531,6 +540,20 @@ async def create_bling_kit_for_mark(mark_id: UUID | str) -> dict[str, Any]:
                 mark.pricing_sync_error = None
                 mark.pricing_sync_done_at = datetime.now(UTC)
                 await session.commit()
+            except LinhasDoCadastroError:
+                # M-526 item 8: a linha vem do cadastro do produto (o acerto sozinho cria quando
+                # o kit tiver Vendas = Sim). A mark fica sem linha e sem erro (intencional, como
+                # o celular); o Bling acima já foi. Nada foi mudado antes da recusa.
+                logger.info(
+                    "kit_pricing_pulado_linhas_do_cadastro",
+                    mark_id=str(mark_id),
+                    bling_product_id=int(new_bling_id),
+                )
+                return {
+                    "ok": True,
+                    "bling_product_id": int(new_bling_id),
+                    "pricing": linhas_acerto.CODE_SEM_CRIACAO,
+                }
             except Exception as e:  # noqa: BLE001
                 await _set_pricing_error(session, mark, f"pricing_sync_failed: {e}")
                 logger.exception(
@@ -611,6 +634,10 @@ async def retry_pricing_sync_for_mark(mark_id: UUID | str) -> dict[str, Any]:
             mark.pricing_sync_done_at = datetime.now(UTC)
             await session.commit()
             return {"ok": True, "pricing_product_id": str(pp.id)}
+        except LinhasDoCadastroError as e:
+            # M-526 item 8: a mensagem vai para a mark (a rota já a deixou "pending").
+            await _set_pricing_error(session, mark, str(e))
+            return {"ok": False, "error": linhas_acerto.CODE_SEM_CRIACAO, "message": str(e)}
         except Exception as e:  # noqa: BLE001
             await _set_pricing_error(session, mark, f"pricing_sync_failed: {e}")
             logger.exception("kit_pricing_resync_failed", mark_id=str(mark_id))
