@@ -18,7 +18,9 @@ linhas "sem saída": ficam com as duas vazias e levam de Em aberto, Em digitaç�
 Cancelamento (onde a reserva vive) a uma situação de onde nenhuma linha com Retornar reserva sai
 (a reserva ficaria presa; no quadro de 29/11, Em digitação → Entregue), com quantas trocas assim
 houve nos últimos 45 dias (`pedido_situacao_historico`), para o dono decidir se marca Retornar
-reserva. Roda na produção antes da migration 0585 (sem as colunas, lê tudo como vazio).
+reserva. O histórico de situação começou em 30/11/2026 (02:10 UTC): enquanto ele não cobre os 45
+dias, a saída diz "desde DD/MM/AAAA" e avisa o período real (0 trocas pode ser falta de dado).
+Roda na produção antes da migration 0585 (sem as colunas, lê tudo como vazio).
 
     API="docker compose -f docker-compose.yml -f docker-compose.prod.yml run --rm --no-deps -T api"
     $API python -m scripts.pedido_transicoes_reserva_carga_m543                       # simula
@@ -28,9 +30,18 @@ reserva. Roda na produção antes da migration 0585 (sem as colunas, lê tudo co
 
 --gravar (depois da migration 0585): tudo ou nada. Antes de mudar, guarda a cópia em
 `pedido_transicoes_backup_m543_20261206` (o id e as três caixinhas de antes de TODAS as linhas,
-mais o que a carga gravou e quando); se a cópia já existir, para e avisa (a carga é uma vez só).
+mais o que a carga gravou); se a cópia já existir, para e avisa (a carga é uma vez só).
 Cada linha que muda vai ao Sistema › Histórico como do sistema, com o motivo "Carga inicial
 Reserva das transições" ("Retornar reserva: não → sim").
+
+MARCO DA CARGA (a M-540 lê): a coluna `gravado_em` da cópia (igual em todas as linhas), carimbada
+com `clock_timestamp()` numa transação curta DEPOIS do commit da carga — e impressa no fim da
+saída. Toda troca do histórico de situação com `quando` igual ou depois dele já leu o quadro
+gravado (o `quando` é tomado antes de ler o quadro). Não usar a hora de começo da transação
+(`now()`): as trocas gravadas enquanto a carga roda leem o quadro de antes do commit. Vazia =
+carga gravada sem marco (o carimbo falhou): rodar --gravar de novo carimba (marco mais tarde é o
+lado seguro). `iniciado_em` = começo da transação da carga (só para o --desfazer achar quem mexeu
+depois). O desfazer gravado preenche `desfeito_em`.
 
 --desfazer: volta as três caixinhas de cada linha ao que eram antes da carga, pela cópia. A linha
 que alguém mexeu depois da carga (pelo Histórico, mesmo que tenha voltado ao valor da carga) fica
@@ -46,6 +57,7 @@ import asyncio
 import sys
 from collections import Counter
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from uuid import uuid4
 
 from sqlalchemy import text
@@ -54,7 +66,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import app.db as _db
 from app.config import get_settings
 from app.historico import sistema as historico_sistema
-from app.services.pedido_transicoes import chave_az
+from app.services.pedido_transicoes import BRASILIA, chave_az
 
 COPIA = "pedido_transicoes_backup_m543_20261206"
 ACAO = "Carga inicial Reserva das transições"
@@ -211,8 +223,48 @@ def sem_saida(linhas: list[Linha]) -> list[Linha]:
     ]
 
 
+@dataclass
+class Periodo:
+    """O período que a contagem de trocas cobre de verdade."""
+
+    rotulo: str  # "nos últimos 45 dias" ou "desde 30/11/2026"
+    aviso: str | None  # quando o histórico de situação não cobre os 45 dias
+
+
+def periodo_de(inicio: datetime | None, agora: datetime) -> Periodo:
+    """`inicio` = a troca mais antiga do histórico de situação (None = nenhuma). O histórico só
+    existe desde 30/11/2026: enquanto não cobre os 45 dias, a saída diz desde quando conta, para o
+    dono não ler "0 trocas" como caso raro."""
+    if inicio is None:
+        return Periodo(
+            f"nos últimos {DIAS} dias",
+            "O histórico de situação ainda não tem nenhuma troca: as contagens abaixo são 0 por"
+            " falta de dado, não porque o caso é raro.",
+        )
+    if inicio <= agora - timedelta(days=DIAS):
+        return Periodo(f"nos últimos {DIAS} dias", None)
+    local = inicio.astimezone(BRASILIA)
+    dias = max(1, round((agora - inicio).total_seconds() / 86400))
+    return Periodo(
+        f"desde {local:%d/%m/%Y}",
+        f"O histórico de situação só tem trocas desde {local:%d/%m/%Y %H:%M} (horário de"
+        f" Brasília), cerca de {dias} {'dia' if dias == 1 else 'dias'}: as contagens abaixo cobrem"
+        f" só esse período, não os {DIAS} dias.",
+    )
+
+
+async def periodo_das_trocas(session: AsyncSession) -> Periodo:
+    inicio, agora = (
+        await session.execute(
+            text(f"SELECT min(quando), now() FROM {tabela('pedido_situacao_historico')}")
+        )
+    ).one()
+    return periodo_de(inicio, agora)
+
+
 async def trocas_recentes(session: AsyncSession, pares: list[tuple[int, int]]) -> dict:
-    """Quantas trocas de → para o histórico de situação gravou nos últimos 45 dias."""
+    """Quantas trocas de → para o histórico de situação gravou nos últimos 45 dias (o histórico
+    pode cobrir menos: ver `periodo_das_trocas`)."""
     if not pares:
         return {}
     rows = await session.execute(
@@ -279,12 +331,15 @@ async def mostrar_sem_saida(session: AsyncSession, linhas: list[Linha]) -> list[
         print("  nenhuma.")
         return presas
     vezes = await trocas_recentes(session, [(x.origem_id, x.destino_id) for x in presas])
+    periodo = await periodo_das_trocas(session)
+    if periodo.aviso:
+        print(f"  ATENÇÃO: {periodo.aviso}")
     total = 0
     for x in presas:
         n = vezes.get((x.origem_id, x.destino_id), 0)
         total += n
-        print(f"  {x.par} ({x.status}): {n} trocas nos últimos {DIAS} dias")
-    print(f"  Total: {len(presas)} linhas, {total} trocas nos últimos {DIAS} dias.")
+        print(f"  {x.par} ({x.status}): {n} trocas {periodo.rotulo}")
+    print(f"  Total: {len(presas)} linhas, {total} trocas {periodo.rotulo}.")
     return presas
 
 
@@ -303,9 +358,15 @@ async def rodar(session: AsyncSession, *, gravar: bool = False) -> int:
             )
         if copia:
             await session.rollback()
+            carimbado = await _carimbar_marco(session)
             raise SystemExit(
                 f"Nada foi gravado: a cópia {schema()}.{COPIA} já existe (a carga já foi gravada"
                 " uma vez). Para voltar, use --desfazer --gravar."
+                + (
+                    f" O marco da carga faltava e foi carimbado agora: {_iso(carimbado)}."
+                    if carimbado is not None
+                    else ""
+                )
             )
         await session.execute(text("SET LOCAL lock_timeout = '5s'"))
     linhas = await ler_linhas(session, travar=gravar)
@@ -323,9 +384,17 @@ async def rodar(session: AsyncSession, *, gravar: bool = False) -> int:
     await mostrar_sem_saida(session, linhas)
     mudam = [x for x in linhas if x.muda]
     if not gravar:
+        marco = await _marco(session) if copia else None
         await session.rollback()
         if copia:
-            print(f"\nA carga JÁ foi gravada (cópia {COPIA}): o --gravar recusa.")
+            print(
+                f"\nA carga JÁ foi gravada (cópia {COPIA}): o --gravar recusa."
+                + (
+                    f" Marco da carga (M-540): {_iso(marco)}."
+                    if marco is not None
+                    else " Sem marco ainda (o --gravar carimba)."
+                )
+            )
         print("\nPara gravar: --gravar (depois da migration 0585).")
         return len(mudam)
     await session.execute(
@@ -335,7 +404,9 @@ async def rodar(session: AsyncSession, *, gravar: bool = False) -> int:
             " lancar_reserva boolean NOT NULL,"
             " gravado_lancar_contas boolean NOT NULL, gravado_retornar_reserva boolean NOT NULL,"
             " gravado_lancar_reserva boolean NOT NULL,"
-            " gravado_em timestamptz NOT NULL DEFAULT now(), desfeito_em timestamptz)"
+            " iniciado_em timestamptz NOT NULL DEFAULT now(),"  # começo da transação da carga
+            " gravado_em timestamptz,"  # o MARCO: carimbado depois do commit (_carimbar_marco)
+            " desfeito_em timestamptz)"
         )
     )
     for x in linhas:
@@ -366,7 +437,43 @@ async def rodar(session: AsyncSession, *, gravar: bool = False) -> int:
         f" {por_reserva[DESATIVAR]} com Retornar reserva, {por_reserva[FICA]} esvaziadas)."
         f" Cópia em {schema()}.{COPIA}."
     )
+    try:
+        marco = await _carimbar_marco(session)
+    except Exception as exc:  # noqa: BLE001 — a carga já está gravada; só o marco falta
+        await session.rollback()
+        print(
+            f"ATENÇÃO: a carga ESTÁ gravada, mas o marco não foi carimbado ({type(exc).__name__})."
+            " Rode --gravar de novo: ele não grava nada e só carimba o marco."
+        )
+        return len(mudam)
+    print(
+        f"Marco da carga (M-540, gravado_em da cópia; --carga-m543-em): {_iso(marco)}."
+        " Trocas com quando igual ou depois dele já leram o quadro gravado."
+    )
     return len(mudam)
+
+
+def _iso(quando: datetime | None) -> str:
+    return "—" if quando is None else quando.isoformat(timespec="microseconds")
+
+
+async def _marco(session: AsyncSession) -> datetime | None:
+    return await session.scalar(text(f"SELECT max(gravado_em) FROM {tabela(COPIA)}"))
+
+
+async def _carimbar_marco(session: AsyncSession) -> datetime | None:
+    """O marco da carga, numa transação curta DEPOIS do commit dela: a hora do relógio agora
+    (`clock_timestamp()`), não a do começo da transação da carga. Só onde ainda falta (None = já
+    estava carimbado)."""
+    quando = await session.scalar(text("SELECT clock_timestamp()"))
+    n = (
+        await session.execute(
+            text(f"UPDATE {tabela(COPIA)} SET gravado_em = :q WHERE gravado_em IS NULL"),
+            {"q": quando},
+        )
+    ).rowcount
+    await session.commit()
+    return quando if n else None
 
 
 async def _no_historico(session: AsyncSession, tid: str, acao: str, valores: dict) -> None:
@@ -395,13 +502,15 @@ async def _no_historico(session: AsyncSession, tid: str, acao: str, valores: dic
 async def _mexidas_depois(session: AsyncSession) -> set[str]:
     """As linhas da cópia (ainda não desfeitas) em que alguém mexeu numa das três caixinhas DEPOIS
     da carga, pelo Histórico: uma pessoa, ou o sistema com outro motivo. Pega a ida e volta
-    (sim → não → sim): o valor de agora igual ao da carga não quer dizer que ninguém mexeu."""
+    (sim → não → sim): o valor de agora igual ao da carga não quer dizer que ninguém mexeu. Conta
+    desde o COMEÇO da transação da carga (`iniciado_em`; o `criado_em` do Histórico é o começo da
+    transação de quem mexeu, que pode ter esperado a trava da carga), não do marco."""
     rows = await session.execute(
         text(
             "SELECT DISTINCT b.id::text"
             f" FROM {tabela(COPIA)} b"
             f" JOIN {tabela('historico_alteracao')} a ON a.tabela = 'pedido_transicoes'"
-            "  AND a.registro_id = b.id::text AND a.criado_em >= b.gravado_em"
+            "  AND a.registro_id = b.id::text AND a.criado_em >= b.iniciado_em"
             f" LEFT JOIN {tabela('historico_evento')} e ON e.req_id = a.req_id"
             " CROSS JOIN unnest(CAST(:colunas AS text[])) AS c(coluna)"
             " WHERE b.desfeito_em IS NULL"

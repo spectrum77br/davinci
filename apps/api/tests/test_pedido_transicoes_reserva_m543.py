@@ -6,9 +6,11 @@
 - os nomes no Histórico;
 - a carga (scripts/pedido_transicoes_reserva_carga_m543.py): a simulação não grava, lista linha a
   linha, conta (3 Lançar reserva, 13 Retornar reserva, 22 vazias) e mostra as linhas "sem saída"
-  com as trocas dos últimos 45 dias; roda antes da 0585; o --gravar marca certo os casos (a)–(e)
-  do pedido, guarda a cópia, vai ao Histórico e para com a cópia já existente; o --desfazer
-  simula, volta e deixa como está o que alguém mexeu depois.
+  com as trocas dos últimos 45 dias (ou "desde DD/MM/AAAA", com aviso, enquanto o histórico de
+  situação não cobre os 45 dias); roda antes da 0585; o --gravar marca certo os casos (a)–(e)
+  do pedido, guarda a cópia, carimba o marco da carga (M-540) DEPOIS do commit, vai ao Histórico
+  e para com a cópia já existente; o --desfazer simula, volta e deixa como está o que alguém
+  mexeu depois.
 Só dados FALSOS; nenhuma rede.
 """
 
@@ -333,11 +335,58 @@ async def test_simulacao_nao_grava_lista_conta_e_mostra_as_sem_saida(db, quadro,
     sem_saida = saida[saida.index("SEM SAÍDA") :]
     assert "  Em digitação → Entregue (Ativa): 4 trocas nos últimos 45 dias" in sem_saida
     assert "Total: 1 linhas, 4 trocas nos últimos 45 dias." in sem_saida
+    assert "ATENÇÃO" not in sem_saida  # o histórico (falso) cobre os 45 dias
     assert "Para gravar: --gravar (depois da migration 0585)." in saida
     # Nada gravado.
     assert await _caixinhas(db) == antes
     assert not await _tem_copia(db)
     assert await _eventos(db, carga.ACAO) == []
+
+
+def test_periodo_diz_desde_quando_conta_se_o_historico_nao_cobre_os_45_dias():
+    """O histórico de situação começou em 30/11/2026 02:10 UTC (produção): uma semana depois, a
+    contagem NÃO pode dizer "nos últimos 45 dias"."""
+    agora = datetime(2026, 12, 6, 21, 0, tzinfo=UTC)
+    p = carga.periodo_de(datetime(2026, 11, 30, 2, 10, tzinfo=UTC), agora)
+    assert p.rotulo == "desde 29/11/2026"  # 23:10 em Brasília
+    assert p.aviso == (
+        "O histórico de situação só tem trocas desde 29/11/2026 23:10 (horário de Brasília),"
+        " cerca de 7 dias: as contagens abaixo cobrem só esse período, não os 45 dias."
+    )
+    # Cobre os 45 dias: o texto de sempre, sem aviso.
+    p = carga.periodo_de(agora - timedelta(days=45), agora)
+    assert (p.rotulo, p.aviso) == ("nos últimos 45 dias", None)
+    # Vazio: avisa que o 0 é falta de dado.
+    p = carga.periodo_de(None, agora)
+    assert p.rotulo == "nos últimos 45 dias" and "ainda não tem nenhuma troca" in p.aviso
+
+
+async def test_simulacao_com_historico_curto_avisa_o_periodo_real(db, quadro, capsys):
+    agora = datetime.now(UTC)
+    inicio = agora - timedelta(days=6, hours=19)
+    for quando in (inicio, agora - timedelta(days=1)):
+        db.add(
+            PedidoSituacaoHistorico(
+                bling_id=1,
+                numero="1",
+                de_id=21,
+                para_id=83953,
+                quando=quando,
+                usuario_nome="Fora do DaVinci",
+                origem="fora",
+            )
+        )
+    await db.commit()
+    await carga.rodar(db)
+    sem_saida = capsys.readouterr().out.split("SEM SAÍDA", 1)[1]
+    desde = f"desde {inicio.astimezone(carga.BRASILIA):%d/%m/%Y}"
+    assert "ATENÇÃO: O histórico de situação só tem trocas " + desde in sem_saida
+    assert "cerca de 7 dias: as contagens abaixo cobrem só esse período, não os 45 dias." in (
+        sem_saida
+    )
+    assert f"  Em digitação → Entregue (Ativa): 2 trocas {desde}\n" in sem_saida
+    assert f"Total: 1 linhas, 2 trocas {desde}." in sem_saida
+    assert "nos últimos 45 dias" not in sem_saida
 
 
 async def test_simulacao_roda_antes_da_0585(db, quadro, monkeypatch, capsys):
@@ -367,6 +416,8 @@ async def test_simulacao_roda_antes_da_0585(db, quadro, monkeypatch, capsys):
         assert "As caixinhas novas ainda não existem (migration 0585): lidas como vazias." in saida
         assert "Mudam: 16 linhas; já estão assim: 22." in saida
         assert "Em digitação → Entregue (Ativa): 0 trocas nos últimos 45 dias" in saida
+        # Histórico de situação vazio: avisa que o 0 é falta de dado.
+        assert "ATENÇÃO: O histórico de situação ainda não tem nenhuma troca" in saida
         with pytest.raises(SystemExit, match="rode antes a migration 0585"):
             await carga.rodar(db, gravar=True)
         assert not await _tem_copia(db)
@@ -376,18 +427,52 @@ async def test_simulacao_roda_antes_da_0585(db, quadro, monkeypatch, capsys):
         await db.commit()
 
 
+async def _marcos(db: AsyncSession):
+    await db.commit()
+    r = (
+        await db.execute(
+            text(
+                "SELECT min(iniciado_em), min(gravado_em), max(gravado_em),"
+                " count(*) FILTER (WHERE gravado_em IS NULL)"
+                f' FROM "{TEST_SCHEMA}".{carga.COPIA}'
+            )
+        )
+    ).one()
+    await db.commit()
+    return tuple(r)
+
+
 async def test_gravar_marca_os_casos_do_pedido_e_desfazer_volta(
-    client, db, quadro, make_user, capsys
+    client, db, quadro, make_user, capsys, monkeypatch
 ):
     admin = await make_user(role=UserRole.ADMIN)
     _logar(client, admin)  # antes da carga (o commit dela expira o objeto)
     antes = await _caixinhas(db)
+    # A hora do banco no MEIO da transação da carga (depois de ler e travar o quadro, antes de
+    # gravar): uma troca gravada aí lê o quadro de ANTES do commit.
+    meio: dict = {}
+    original = carga.mostrar_sem_saida
+
+    async def espiando(session, linhas):
+        meio["t"] = await session.scalar(text("SELECT clock_timestamp()"))
+        return await original(session, linhas)
+
+    monkeypatch.setattr(carga, "mostrar_sem_saida", espiando)
     try:
         # GRAVA.
         assert await carga.rodar(db, gravar=True) == 16
         saida = capsys.readouterr().out
         assert (
             "Gravadas: 16 linhas (3 com Lançar reserva, 13 com Retornar reserva, 0 esvaziadas)."
+            in saida
+        )
+        # O MARCO (M-540): o mesmo em todas as linhas da cópia e DEPOIS do commit — depois de
+        # qualquer hora do meio da transação (o now() da carga ficaria antes: marco cedo demais).
+        iniciado, marco, marco_max, sem_marco = await _marcos(db)
+        assert sem_marco == 0 and marco == marco_max
+        assert iniciado < meio["t"] < marco
+        assert (
+            f"Marco da carga (M-540, gravado_em da cópia; --carga-m543-em): {carga._iso(marco)}."
             in saida
         )
         cx = await _caixinhas(db)
@@ -424,12 +509,26 @@ async def test_gravar_marca_os_casos_do_pedido_e_desfazer_volta(
         assert tuple(copia) == (38, 0, 13)
         # Histórico: um evento do sistema por linha que mudou, com o motivo da carga.
         assert len(await _eventos(db, carga.ACAO)) == 16
-        # Carga uma vez só: a cópia existe, para e avisa.
-        with pytest.raises(SystemExit, match="já existe"):
+        # Carga uma vez só: a cópia existe, para e avisa (o marco não muda).
+        with pytest.raises(SystemExit, match="já existe") as erro:
             await carga.rodar(db, gravar=True)
+        assert "carimbado" not in str(erro.value)
+        assert (await _marcos(db))[1] == marco
         await carga.rodar(db)
         saida = capsys.readouterr().out
         assert "A carga JÁ foi gravada" in saida and "Mudam: 0 linhas" in saida
+        assert f"Marco da carga (M-540): {carga._iso(marco)}." in saida
+        # Se o carimbo do marco tivesse falhado (cópia sem marco), o --gravar de novo não grava
+        # nada e só carimba (mais tarde = o lado seguro).
+        await db.execute(text(f'UPDATE "{TEST_SCHEMA}".{carga.COPIA} SET gravado_em = NULL'))
+        await db.commit()
+        await carga.rodar(db)
+        assert "Sem marco ainda (o --gravar carimba)." in capsys.readouterr().out
+        with pytest.raises(SystemExit, match="faltava e foi carimbado agora"):
+            await carga.rodar(db, gravar=True)
+        _, novo, novo_max, sem_marco = await _marcos(db)
+        assert sem_marco == 0 and novo == novo_max and novo > marco
+        assert await _caixinhas(db) == cx
 
         # Depois da carga, alguém marca Retornar reserva em Em digitação → Entregue (o dono decidiu)
         # e tira e põe de volta o Lançar reserva de Atendido → Em aberto (ida e volta).

@@ -432,6 +432,29 @@ async def test_m543_acoes_previstas_levam_as_caixinhas_de_reserva_tambem_na_inat
     assert hs[0].acoes_previstas["retornar_reserva"] is True
 
 
+async def test_m543_o_quando_e_tomado_antes_de_ler_o_quadro(db, bling, quadro, monkeypatch):
+    """O marco da carga da M-543 (`gravado_em`, carimbado depois do commit) só serve à M-540 se
+    toda troca com `quando` igual ou depois dele leu o quadro já gravado: nas duas gravações (a do
+    DaVinci e a de fora), o `quando` é tomado ANTES de ler a linha do quadro."""
+    leituras: list[datetime] = []
+    original = psh._conferir
+
+    async def lendo(session, de, para):  # noqa: ANN001
+        leituras.append(datetime.now(UTC))
+        return await original(session, de, para)
+
+    monkeypatch.setattr(psh, "_conferir", lendo)
+    await _pedido(db, situacao="6")
+    await bling.client.update_order_situacao(BID, 9)  # a do DaVinci
+    await upsert_order(db, _raw(6))  # a de fora (releitura)
+    await db.commit()
+    hs = await _linhas(db)
+    assert [(h.de_id, h.para_id, h.origem) for h in hs] == [(6, 9, "davinci"), (9, 6, "fora")]
+    assert len(leituras) == 2
+    for h, leu in zip(hs, leituras, strict=True):
+        assert h.quando <= leu, (h.origem, h.quando, leu)
+
+
 async def test_sem_situacao_de_antes_nao_confere(db, bling, quadro):
     await _pedido(db, situacao="excluido")
     await bling.client.update_order_situacao(BID, 6)

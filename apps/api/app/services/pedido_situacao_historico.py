@@ -529,6 +529,10 @@ async def _gravar_fora(
         ref = ultima.para_id if ultima is not None else situacao_antiga
         if ref == nova or await _leitura_atrasada(s, bling_id, nova, lido_em):
             return None
+        # `quando` ANTES de ler o quadro (como no `_gravar_davinci`): troca com `quando` igual ou
+        # depois de um marco (ex.: o `gravado_em` da carga da M-543, carimbado depois do commit)
+        # leu o quadro já gravado — a M-540 confia nisso para usar a cópia das caixinhas.
+        quando = datetime.now(UTC)
         fora, acoes = await _conferir(s, ref, nova)
         num = _numero(numero)
         await s.execute(
@@ -537,7 +541,7 @@ async def _gravar_fora(
                 numero=num,
                 de_id=ref,
                 para_id=nova,
-                quando=datetime.now(UTC),
+                quando=quando,
                 usuario_id=None,
                 usuario_nome=USUARIO_FORA,
                 observacao=None,
