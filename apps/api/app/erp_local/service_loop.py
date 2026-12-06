@@ -805,6 +805,105 @@ def start_stock_loop(database, every):
     return thread
 
 
+# M-540 (06/12/2026): the reservation round (reserva_pedidos.rodada). Every minute, its own thread
+# and its own read-only connection to DaVinci: with the key on, the ERP's Reservado follows the
+# orders (history M-173, new orders, items changed). With the key off (as it is born) it only reads
+# reserva_pedidos_meta and sleeps; nothing else changes. One line at the start says where it stands
+# (state, recording, cursor), for an image rollback. A failed round waits longer each time (5 s,
+# doubling up to 60 s); one note a minute at most. Once an hour, with the key on, the balance log
+# (stock_changes) is pruned: the reservation's movements write to it and the balance round that used
+# to prune it is off.
+RESERVA_EVERY = 60.0
+RESERVA_TIMEOUT = 10.0
+RESERVA_FAIL_WAIT = 5.0
+RESERVA_FAIL_WAIT_MAX = 60.0
+RESERVA_WARN_EVERY = 60
+RESERVA_PRUNE_EVERY = 3600
+
+
+def _reserva_news(report):
+    return bool(
+        report.get("comandos")
+        or report.get("segurados")
+        or report.get("pausada")
+        or report.get("relatorio")
+    )
+
+
+def reserva_boot_line(erp):
+    """The start line: 'rodada de reserva: <estado>, gravação G, cursor X, maior id Y'."""
+    from app.erp_local import reserva_pedidos
+
+    with erp.connection() as db:
+        meta = reserva_pedidos.meta(db)
+    last = meta.get("ultima_rodada") or {}
+    return (
+        f"rodada de reserva: {meta['estado']}, gravação {meta.get('gravacao') or '-'}, "
+        f"cursor {meta.get('cursor') or 0}, maior id {last.get('maior_id', '-')}"
+    )
+
+
+def reserva_loop(
+    database, every=RESERVA_EVERY, *, reader=None, stop=None, erp=None, rounds=None, clock=None
+):
+    """The reservation round's own loop (see RESERVA_EVERY). `rounds`, `stop` and `clock` are for
+    the tests."""
+    from app.erp_local import bling_mirror, reserva_pedidos
+
+    stop = stop or threading.Event()
+    last_warn, last_prune, done, failures = None, None, 0, 0
+
+    def warn(message, *args):
+        nonlocal last_warn
+        if last_warn is None or time.monotonic() - last_warn >= RESERVA_WARN_EVERY:
+            last_warn = time.monotonic()
+            log.warning(message, *args)
+
+    try:
+        if erp is None:
+            erp = LocalERP(database)
+        log.info("%s", reserva_boot_line(erp))
+    except Exception as error:  # noqa: BLE001 - the loop tries again below
+        warn("rodada de reserva sem a linha de partida: %s", type(error).__name__)
+    while not stop.is_set() and (rounds is None or done < rounds):
+        started = time.monotonic()
+        done += 1
+        try:
+            if erp is None:
+                erp = LocalERP(database)
+            if reader is None:
+                reader = bling_mirror.OwnReader(RESERVA_TIMEOUT, nome="erp-reserva-pedidos")
+            report = reserva_pedidos.rodada(erp, reader, agora=clock() if clock else None)
+            if report.get("estado") == "ocupada":
+                warn("rodada de reserva: outra rodada em curso")
+            elif _reserva_news(report):
+                log.info("rodada de reserva %s", dumps(report)[:2000])
+            on = report.get("estado") in ("ligada", "pausada")
+            if on and (last_prune is None or started - last_prune >= RESERVA_PRUNE_EVERY):
+                last_prune = started
+                bling_mirror.prune_changes(erp)
+            failures = 0
+        except Exception as error:  # noqa: BLE001 - the robot goes on; the next round tries again
+            failures += 1
+            warn("rodada de reserva não feita: %s", type(error).__name__)
+        if failures:
+            stop.wait(min(RESERVA_FAIL_WAIT_MAX, RESERVA_FAIL_WAIT * 2 ** (failures - 1)))
+        else:
+            stop.wait(max(0.0, every - (time.monotonic() - started)))
+
+
+def start_reserva_loop(database, every):
+    """The reservation round's thread, only where DaVinci is read on the server
+    (ERP_READ_TRANSPORT local) and with --reserva-every above 0. Returns the thread, or None."""
+    if every <= 0 or os.environ.get("ERP_READ_TRANSPORT") != "local":
+        return None
+    thread = threading.Thread(
+        target=reserva_loop, args=(database, every), name="rodada-de-reserva", daemon=True
+    )
+    thread.start()
+    return thread
+
+
 def arguments(argv=None):
     parser = argparse.ArgumentParser(description="Recepção contínua das lojas")
     parser.add_argument("--database", required=True, type=Path)
@@ -817,6 +916,12 @@ def arguments(argv=None):
         type=float,
         default=STOCK_EVERY_DEFAULT,
         help=f"Rodada só de saldo, em segundos (0 desliga, o padrão; a pedida é {STOCK_EVERY:g})",
+    )
+    parser.add_argument(
+        "--reserva-every",
+        type=float,
+        default=RESERVA_EVERY,
+        help="Rodada da reserva pelos pedidos (M-540), em segundos (0 desliga a thread)",
     )
     return parser.parse_args(argv)
 
@@ -866,6 +971,10 @@ def main():
         log.info("rodada de saldo a cada %s s", args.stock_every)
     else:
         log.info("rodada de saldo desligada (--stock-every %s)", args.stock_every)
+    if start_reserva_loop(args.database, args.reserva_every):
+        log.info("rodada de reserva a cada %s s", args.reserva_every)
+    else:
+        log.info("rodada de reserva sem thread (--reserva-every %s)", args.reserva_every)
     rounds, checked_on, previewed_on, last_full = 0, None, None, None
     reread, copies = {}, {}
     while True:

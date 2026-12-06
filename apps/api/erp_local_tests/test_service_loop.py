@@ -307,3 +307,81 @@ def test_a_store_davinci_connects_later_starts_being_read(erp):
         ).fetchone()
     assert tuple(row) == (1, "bling") and policy[0] == "identity_review"
     assert service_loop.adopt_new_stores(erp) == []
+
+
+# ------------------------------------------------------------------- M-540: the reservation round
+
+
+class _Waits:
+    """The loop's stop: never set, it only notes how long each pause asked for."""
+
+    def __init__(self):
+        self.asked = []
+
+    def is_set(self):
+        return False
+
+    def wait(self, seconds):
+        self.asked.append(seconds)
+
+
+def test_m540_the_reservation_thread_starts_only_where_davinci_is_read_and_above_zero(monkeypatch):
+    started_with = []
+    monkeypatch.setattr(service_loop, "reserva_loop", lambda *a, **k: started_with.append(a))
+    assert service_loop.arguments(["--database", "x.sqlite3"]).reserva_every == 60
+    monkeypatch.delenv("ERP_READ_TRANSPORT", raising=False)
+    assert service_loop.start_reserva_loop("x.sqlite3", 60) is None
+    monkeypatch.setenv("ERP_READ_TRANSPORT", "local")
+    assert service_loop.start_reserva_loop("x.sqlite3", 0) is None
+    thread = service_loop.start_reserva_loop("x.sqlite3", 60)
+    thread.join(5)
+    assert started_with == [("x.sqlite3", 60)] and thread.daemon
+    assert thread.name == "rodada-de-reserva"
+
+
+def test_m540_with_the_key_off_the_loop_never_reads_davinci_nor_prunes(erp, monkeypatch):
+    from app.erp_local import bling_mirror
+
+    pruned, asked = [], []
+    monkeypatch.setattr(bling_mirror, "prune_changes", lambda erp: pruned.append(1))
+    waits = _Waits()
+    service_loop.reserva_loop(None, 60, reader=asked.append, erp=erp, stop=waits, rounds=3)
+    assert asked == [] and pruned == []
+    assert len(waits.asked) == 3 and all(0 < w <= 60 for w in waits.asked)
+    assert service_loop.reserva_boot_line(erp) == (
+        "rodada de reserva: desligada, gravação -, cursor 0, maior id -"
+    )
+
+
+def test_m540_a_failed_round_waits_longer_each_time_and_prunes_only_with_the_key_on(
+    erp, monkeypatch
+):
+    from app.erp_local import bling_mirror, reserva_pedidos
+
+    pruned, calls = [], []
+    monkeypatch.setattr(bling_mirror, "prune_changes", lambda erp: pruned.append(1))
+
+    def rodada(erp, reader, agora=None):
+        calls.append(agora)
+        if len(calls) <= 6:
+            raise RuntimeError("DaVinci fora")
+        return {"estado": "ligada", "comandos": 0}
+
+    monkeypatch.setattr(reserva_pedidos, "rodada", rodada)
+    waits = _Waits()
+    service_loop.reserva_loop(None, 60, reader=object(), erp=erp, stop=waits, rounds=8)
+    assert waits.asked[:6] == [5.0, 10.0, 20.0, 40.0, 60.0, 60.0]
+    assert all(0 < w <= 60 for w in waits.asked[6:])
+    assert pruned == [1]  # once an hour at most, and only with the key on or paused
+
+
+def test_m540_the_boot_line_says_state_recording_and_cursor(erp):
+    with erp.connection() as db:
+        db.execute(
+            "UPDATE reserva_pedidos_meta SET estado='ligada',gravacao='g1',cursor=41,"
+            "ultima_rodada=? WHERE id=1",
+            (json.dumps({"maior_id": 57}),),
+        )
+    assert service_loop.reserva_boot_line(erp) == (
+        "rodada de reserva: ligada, gravação g1, cursor 41, maior id 57"
+    )
