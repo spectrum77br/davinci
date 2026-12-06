@@ -13,12 +13,18 @@ Três tabelas novas, todas no grão do PEDIDO (o espelho `bling_orders` tem uma 
   `origem_situacao_id` / `destino_situacao_id`: o final `_id` põe as duas na identificação da
   linha (o Histórico mostra "Em aberto · Atendido", `historico/leitura.ITEM_FKS`) e o nome é único
   no schema (o Histórico dá nome de coluna só pelo nome; `origem_id` já é de `marketing_roteiros`).
+  M-543 (06/12/2026, migration 0585): mais três caixinhas, no mesmo desenho — Lançar contas
+  (`lancar_contas`, ainda sem efeito; para a Conciliação), Retornar reserva (`retornar_reserva`) e
+  Lançar reserva (`lancar_reserva`), estas duas lidas pela regra do Reservado (M-544). A carga
+  inicial delas é do script scripts/pedido_transicoes_reserva_carga_m543.py.
 - `pedido_situacao_historico` (M-173): uma linha por TROCA de situação do pedido (não por item):
   `bling_id` e `numero` (os de `bling_orders`), de → para (ids de `situacao_bling`, SEM FK: o
   registro nunca pode falhar por uma situação que a sincronização ainda não trouxe), quando, quem
   (`usuario_id` da pessoa ou nulo; `usuario_nome` = login, nome do robô, "DaVinci" ou "Fora do
   DaVinci"), observação, `fora_da_tabela` (não havia linha ATIVA de/para no quadro acima),
-  `acoes_previstas` (cópia das caixinhas da linha naquele momento; nula fora da tabela) e
+  `acoes_previstas` (cópia das caixinhas da linha naquele momento, com `linha_ativa`; também da
+  linha Inativa, desde a M-543 — a regra do Reservado lê as caixinhas de reserva dela; nula só
+  quando não há linha de/para nenhuma) e
   `origem` ('davinci' = troca pedida pelo DaVinci; 'fora' = vista pela releitura do pedido).
   FORA do Histórico (`historico/sql.EXCLUIDAS`): é escrita pela máquina (~460 por dia) e já é,
   ela mesma, a trilha (quem, quando, de, para).
@@ -169,6 +175,18 @@ class PedidoTransicao(Base):
         Boolean, nullable=False, default=False, server_default=text("false")
     )
     lancar_estoque: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    # M-543 (06/12/2026, migration 0585): as três caixinhas novas, iguais às de estoque. Lançar
+    # contas ainda sem efeito (a Conciliação vai usar); Retornar e Lançar reserva são lidas pela
+    # regra do Reservado (M-544). A linha nova nasce com as três vazias.
+    lancar_contas: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    retornar_reserva: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    lancar_reserva: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")
     )
     ativa: Mapped[bool] = mapped_column(

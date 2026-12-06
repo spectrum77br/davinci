@@ -1,13 +1,15 @@
 """Cadastros › Pedidos transições (M-172): o quadro de transições de situação dos pedidos.
 
 Em paralelo ao Bling (M-172 item 9): o quadro NÃO recusa troca nenhuma nem mexe em estoque ou
-contas — as três ações (Estornar contas, Estornar estoque, Lançar estoque) só valem quando cada
-conta sair do Bling. Hoje ele serve a duas coisas:
+contas — as ações (Estornar contas, Lançar contas, Estornar estoque, Lançar estoque) só valem
+quando cada conta sair do Bling. Retornar reserva e Lançar reserva (M-543, migration 0585) são
+lidas pela regra do Reservado (M-544). Hoje ele serve a duas coisas:
 
 - a tela de Cadastros (o router `routers/pedido_transicoes`: listar, situações A–Z, criar, editar,
   excluir — com as recusas do pedido, item 6);
 - a conferência do histórico de situação (M-173 item 5, `services/pedido_situacao_historico`):
-  cada troca procura a linha ATIVA origem → destino; sem ela, a troca fica "fora da tabela".
+  cada troca procura a linha origem → destino; sem ela ATIVA, a troca fica "fora da tabela" (a
+  linha Inativa tem as caixinhas copiadas assim mesmo, M-543).
 
 Ordem das listas: A–Z em português, sem olhar acento nem maiúscula (pelo nome da origem e depois
 do destino; as situações pelo nome).
@@ -131,8 +133,11 @@ def serializar(
             "nome": nome_situacao(nomes, t.destino_situacao_id),
         },
         "estornar_contas": bool(t.estornar_contas),
+        "lancar_contas": bool(t.lancar_contas),
         "estornar_estoque": bool(t.estornar_estoque),
         "lancar_estoque": bool(t.lancar_estoque),
+        "retornar_reserva": bool(t.retornar_reserva),
+        "lancar_reserva": bool(t.lancar_reserva),
         "ativa": bool(t.ativa),
         "usos": (usos or {}).get(t.id),
         "criado_em": iso_brasilia(t.criado_em),
@@ -174,6 +179,10 @@ class Dados:
     estornar_estoque: bool = False
     lancar_estoque: bool = False
     ativa: bool = True
+    # M-543 (migration 0585): as três novas, com as mesmas regras das de estoque.
+    lancar_contas: bool = False
+    retornar_reserva: bool = False
+    lancar_reserva: bool = False
 
 
 async def _validar(
@@ -220,8 +229,11 @@ async def criar(session: AsyncSession, d: Dados, *, por: UUID | None) -> PedidoT
         origem_situacao_id=origem,
         destino_situacao_id=destino,
         estornar_contas=bool(d.estornar_contas),
+        lancar_contas=bool(d.lancar_contas),
         estornar_estoque=bool(d.estornar_estoque),
         lancar_estoque=bool(d.lancar_estoque),
+        retornar_reserva=bool(d.retornar_reserva),
+        lancar_reserva=bool(d.lancar_reserva),
         ativa=bool(d.ativa),
         criado_por=por,
         atualizado_por=por,
@@ -241,8 +253,11 @@ async def editar(
     t.origem_situacao_id = origem
     t.destino_situacao_id = destino
     t.estornar_contas = bool(d.estornar_contas)
+    t.lancar_contas = bool(d.lancar_contas)
     t.estornar_estoque = bool(d.estornar_estoque)
     t.lancar_estoque = bool(d.lancar_estoque)
+    t.retornar_reserva = bool(d.retornar_reserva)
+    t.lancar_reserva = bool(d.lancar_reserva)
     t.ativa = bool(d.ativa)
     t.atualizado_por = por
     t.atualizado_em = datetime.now(UTC)
@@ -256,6 +271,20 @@ async def excluir(session: AsyncSession, transicao_id: UUID) -> None:
         raise TransicaoRecusada(404, "nao_encontrada", MSG_NAO_ENCONTRADA)
     await session.delete(t)
     await session.flush()
+
+
+async def linha_de(session: AsyncSession, de: int, para: int) -> PedidoTransicao | None:
+    """A linha origem → destino do quadro, Ativa ou Inativa (o par é único), ou None."""
+    return (
+        await session.execute(
+            select(PedidoTransicao)
+            .where(
+                PedidoTransicao.origem_situacao_id == int(de),
+                PedidoTransicao.destino_situacao_id == int(para),
+            )
+            .limit(1)
+        )
+    ).scalar_one_or_none()
 
 
 async def ativa_de(session: AsyncSession, de: int, para: int) -> PedidoTransicao | None:

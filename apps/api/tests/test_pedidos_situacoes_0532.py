@@ -31,11 +31,13 @@ from app.models import pedido_situacao as modelo
 
 _RAIZ = Path(__file__).resolve().parent.parent
 _MIGRATION = _RAIZ / "alembic" / "versions" / "0532_pedidos_situacoes.py"
+# M-543 (06/12/2026): a 0585 põe três caixinhas no quadro; o model tem as duas juntas.
+_MIGRATION_0585 = _RAIZ / "alembic" / "versions" / "0585_pedido_transicoes_reserva.py"
 TABELAS = ("pedido_transicoes", "pedido_situacao_historico", "pedido_alteracoes")
 
 
-def _carregar():
-    spec = importlib.util.spec_from_file_location("migration_0532", _MIGRATION)
+def _carregar(arquivo: Path = _MIGRATION):
+    spec = importlib.util.spec_from_file_location(f"migration_{arquivo.stem[:4]}", arquivo)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
@@ -176,11 +178,14 @@ def test_0532_e_a_ponta_unica_depois_da_0531_e_a_carga_e_a_do_pedido():
 @pytest.mark.asyncio
 async def test_0532_cria_igual_ao_model_com_a_carga_recusa_o_errado_e_desce(db):
     mod = _carregar()
+    m0585 = _carregar(_MIGRATION_0585)
     rascunho = await _rascunho(db, "m0532", modelo.SITUACOES_DA_CARGA)
     mod.SCHEMA = rascunho
+    m0585.SCHEMA = rascunho
     try:
         conn = await db.connection()
         await conn.run_sync(_rodar(mod, "upgrade"))
+        await conn.run_sync(_rodar(m0585, "upgrade"))  # as caixinhas da M-543
         await db.commit()
         da_migration = await _catalogo(db, rascunho)
         do_model = await _catalogo(db, Base.metadata.schema)
@@ -289,6 +294,7 @@ async def test_0532_cria_igual_ao_model_com_a_carga_recusa_o_errado_e_desce(db):
         await db.rollback()
 
         conn = await db.connection()
+        await conn.run_sync(_rodar(m0585, "downgrade"))
         await conn.run_sync(_rodar(mod, "downgrade"))
         await db.commit()
         assert (await _catalogo(db, rascunho))["colunas"] == []
@@ -299,6 +305,7 @@ async def test_0532_cria_igual_ao_model_com_a_carga_recusa_o_errado_e_desce(db):
 
         conn = await db.connection()
         await conn.run_sync(_rodar(mod, "upgrade"))
+        await conn.run_sync(_rodar(m0585, "upgrade"))
         await db.commit()
         assert await _catalogo(db, rascunho) == do_model
         assert (

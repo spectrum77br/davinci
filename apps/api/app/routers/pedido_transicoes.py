@@ -7,6 +7,9 @@ não mexerem juntas no main.py). Contrato: ~/DaVinci/relatorios/mudancas_29nov/c
 
 - Ver (GET da lista e das situações): `cadastro_produtos` view — a mesma da Categoria de venda e
   das outras sub-abas de produtos de Cadastros.
+- As caixinhas, na ordem da tela (M-543): `estornar_contas`, `lancar_contas`, `estornar_estoque`,
+  `lancar_estoque`, `retornar_reserva`, `lancar_reserva`; e o Status `ativa`. No POST e no PUT,
+  caixinha ausente (ou nula) = desmarcada; Status ausente = Ativa.
 - Criar, editar e excluir: só administrador. A mudança entra sozinha no Sistema › Histórico (a
   tabela tem o gatilho; quem clicou marca a transação pelo login).
 - Em paralelo ao Bling: o quadro não recusa troca nem executa ação nenhuma.
@@ -40,8 +43,11 @@ class TransicaoIn(BaseModel):
     origem_id: int | None = None
     destino_id: int | None = None
     estornar_contas: bool | None = None
+    lancar_contas: bool | None = None  # M-543
     estornar_estoque: bool | None = None
     lancar_estoque: bool | None = None
+    retornar_reserva: bool | None = None  # M-543
+    lancar_reserva: bool | None = None  # M-543
     ativa: bool | None = None
 
     def dados(self) -> svc.Dados:
@@ -49,8 +55,11 @@ class TransicaoIn(BaseModel):
             origem_id=self.origem_id,
             destino_id=self.destino_id,
             estornar_contas=bool(self.estornar_contas),
+            lancar_contas=bool(self.lancar_contas),
             estornar_estoque=bool(self.estornar_estoque),
             lancar_estoque=bool(self.lancar_estoque),
+            retornar_reserva=bool(self.retornar_reserva),
+            lancar_reserva=bool(self.lancar_reserva),
             ativa=True if self.ativa is None else bool(self.ativa),
         )
 

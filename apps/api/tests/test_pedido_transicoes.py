@@ -5,7 +5,10 @@
 - criar, editar e excluir só administrador; ver com `cadastro_produtos` (view);
 - as recusas na ordem do pedido: campo vazio (422), origem = destino (409), situação fora da lista
   (422), par repetido (409 — também a corrida do UNIQUE), transição que não existe (404);
-- as mudanças entram no Sistema › Histórico (gatilho da tabela, login de verdade).
+- as mudanças entram no Sistema › Histórico (gatilho da tabela, login de verdade);
+- M-543: as três caixinhas novas (Lançar contas, Retornar reserva, Lançar reserva) na lista, no
+  criar e no editar, com as mesmas regras das de estoque (ausente = vazia; só administrador) e no
+  Histórico com os nomes da tela.
 """
 
 from __future__ import annotations
@@ -30,6 +33,8 @@ from app.services.pedido_transicoes import chave_az
 pytestmark = pytest.mark.asyncio
 
 INATIVA = 999_001  # situação que a sincronização desligou (ativo = false)
+# M-543 (migration 0585): as caixinhas novas, na ordem da tela.
+_NOVAS = ("lancar_contas", "retornar_reserva", "lancar_reserva")
 
 
 @pytest.fixture
@@ -104,8 +109,11 @@ async def test_lista_as_38_em_a_z_com_o_formato_do_contrato(client, db, make_use
         "origem",
         "destino",
         "estornar_contas",
+        "lancar_contas",
         "estornar_estoque",
         "lancar_estoque",
+        "retornar_reserva",
+        "lancar_reserva",
         "ativa",
         "usos",
         "criado_em",
@@ -118,6 +126,8 @@ async def test_lista_as_38_em_a_z_com_o_formato_do_contrato(client, db, make_use
         False,
         False,
     )
+    # M-543: antes da carga, as três novas vazias em todas.
+    assert not any(t[c] for t in ts for c in _NOVAS)
     assert nova["ativa"] is True and nova["usos"] is None
     assert nova["criado_em"].endswith("-03:00")
     atendido = ts[0]
@@ -368,3 +378,151 @@ async def test_mudancas_entram_no_historico(client, db, make_user, carga):
     assert [a.operacao for a in linhas] == ["I", "U", "D"]
     assert all(str(a.ator_id) == str(eu_id) for a in linhas)
     assert (linhas[1].antes["ativa"], linhas[1].depois["ativa"]) == (True, False)
+
+
+# ─────────────── M-543: Lançar contas, Retornar reserva, Lançar reserva ───────────────
+
+
+async def test_m543_linha_nova_nasce_com_as_tres_vazias_e_o_post_grava_as_marcadas(
+    client, db, make_user, auth_as, carga
+):
+    auth_as(await _admin(make_user))
+    url = "/api/pedido-transicoes"
+    # Sem as três (a tela de antes, ou caixinhas desmarcadas): vazias.
+    r = await client.post(url, json={"origem_id": 9, "destino_id": 12, "estornar_estoque": True})
+    assert r.status_code == 201, r.text
+    t = r.json()
+    assert [t[c] for c in _NOVAS] == [False, False, False]
+    linha = await db.get(PedidoTransicao, uuid.UUID(t["id"]), populate_existing=True)
+    assert (linha.lancar_contas, linha.retornar_reserva, linha.lancar_reserva) == (
+        False,
+        False,
+        False,
+    )
+    # Nulas também valem vazias (como as de estoque).
+    r = await client.post(
+        url,
+        json={
+            "origem_id": 12,
+            "destino_id": 15,
+            "lancar_contas": None,
+            "retornar_reserva": None,
+            "lancar_reserva": None,
+        },
+    )
+    assert r.status_code == 201 and [r.json()[c] for c in _NOVAS] == [False, False, False]
+    # Marcadas: gravam e voltam.
+    r = await client.post(
+        url,
+        json={
+            "origem_id": 15,
+            "destino_id": 6,
+            "lancar_contas": True,
+            "retornar_reserva": True,
+            "lancar_reserva": True,
+        },
+    )
+    assert r.status_code == 201, r.text
+    t = r.json()
+    assert [t[c] for c in _NOVAS] == [True, True, True]
+    assert (t["estornar_contas"], t["estornar_estoque"], t["lancar_estoque"]) == (
+        False,
+        False,
+        False,
+    )
+    # As recusas continuam as mesmas (as caixinhas não mudam a ordem delas).
+    r = await client.post(url, json={"origem_id": 6, "lancar_reserva": True})
+    assert r.status_code == 422 and r.json()["detail"]["code"] == "campos_vazios"
+    # A lista devolve as três (GET).
+    ts = (await client.get(url)).json()["transicoes"]
+    em_andamento_aberto = next(x for x in ts if (x["origem"]["id"], x["destino"]["id"]) == (15, 6))
+    assert [em_andamento_aberto[c] for c in _NOVAS] == [True, True, True]
+
+
+async def test_m543_put_marca_e_desmarca_e_volta_igual_ao_reabrir(
+    client, db, make_user, auth_as, carga
+):
+    """(f) marcar e desmarcar em linha de teste grava e volta igual ao reabrir."""
+    auth_as(await _admin(make_user))
+    tid = await _id_de(db, 6, 21)  # Em aberto → Em digitação (sem ação)
+    url = f"/api/pedido-transicoes/{tid}"
+    for valores in (
+        {"lancar_contas": False, "retornar_reserva": True, "lancar_reserva": False},
+        {"lancar_contas": True, "retornar_reserva": True, "lancar_reserva": True},
+        {"lancar_contas": False, "retornar_reserva": False, "lancar_reserva": True},
+    ):
+        r = await client.put(url, json={"origem_id": 6, "destino_id": 21, **valores})
+        assert r.status_code == 200, r.text
+        assert {c: r.json()[c] for c in _NOVAS} == valores
+        # Reabrir (a lista): igual.
+        ts = (await client.get("/api/pedido-transicoes")).json()["transicoes"]
+        linha = next(x for x in ts if x["id"] == tid)
+        assert {c: linha[c] for c in _NOVAS} == valores
+        # As outras caixinhas e o Status não mudam.
+        assert (linha["estornar_contas"], linha["estornar_estoque"], linha["lancar_estoque"]) == (
+            False,
+            False,
+            False,
+        )
+        assert linha["ativa"] is True
+    # Ausentes no PUT = desmarcadas (a mesma regra das de estoque).
+    r = await client.put(url, json={"origem_id": 6, "destino_id": 21})
+    assert r.status_code == 200 and [r.json()[c] for c in _NOVAS] == [False, False, False]
+
+
+async def test_m543_so_o_administrador_mexe_nas_tres(client, db, make_user, auth_as, carga):
+    auth_as(await make_user(permissions={"cadastro_produtos": {"view": True, "edit": True}}))
+    tid = await _id_de(db, 6, 21)
+    r = await client.put(
+        f"/api/pedido-transicoes/{tid}",
+        json={"origem_id": 6, "destino_id": 21, "retornar_reserva": True},
+    )
+    assert r.status_code == 403
+    r = await client.post(
+        "/api/pedido-transicoes", json={"origem_id": 9, "destino_id": 12, "lancar_reserva": True}
+    )
+    assert r.status_code == 403
+    linha = await db.get(PedidoTransicao, uuid.UUID(tid), populate_existing=True)
+    assert linha.retornar_reserva is False
+
+
+async def test_m543_as_tres_entram_no_historico_com_os_nomes_da_tela(client, db, make_user, carga):
+    from app.historico import leitura
+
+    eu = await make_user(role=UserRole.ADMIN)
+    _logar(client, eu)
+    tid = await _id_de(db, 6, 21)
+    r = await client.put(
+        f"/api/pedido-transicoes/{tid}",
+        json={
+            "origem_id": 6,
+            "destino_id": 21,
+            "lancar_contas": True,
+            "retornar_reserva": True,
+            "lancar_reserva": True,
+        },
+    )
+    assert r.status_code == 200, r.text
+    [a] = (
+        (
+            await db.execute(
+                select(HistoricoAlteracao)
+                .where(
+                    HistoricoAlteracao.tabela == "pedido_transicoes",
+                    HistoricoAlteracao.operacao == "U",
+                )
+                .execution_options(populate_existing=True)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert {k: (a.antes[k], a.depois[k]) for k in _NOVAS} == dict.fromkeys(_NOVAS, (False, True))
+    campos = {
+        c["nome"]: (c["antes"], c["depois"]) for c in leitura.campos(a, {}) if c["campo"] in _NOVAS
+    }
+    assert campos == {
+        "Lançar contas": ("não", "sim"),
+        "Retornar reserva": ("não", "sim"),
+        "Lançar reserva": ("não", "sim"),
+    }
