@@ -168,10 +168,18 @@ async def _fazer(campo: str, op: dict[str, Any]) -> None:
 
 async def _reserva_ligada(erp: httpx.AsyncClient) -> bool:
     """M-540: a reserva pelos pedidos está ligada (ou pausada) no ERP? Um ERP sem a rota (de antes
-    da M-540) responde que não; sem resposta, levanta (a pendência fica, como o ERP fora do ar)."""
-    from app.services.reserva_pedidos_alerta import LIGADA, chave_no_erp
+    da M-540) responde que não. Sem resposta na leitura da chave (rede ou tempo), vale a última
+    chave vista (Redis, lida a cada 10 min pelo reserva_pedidos_alerta): ligada ou pausada, a
+    saída espera; desligada, nenhuma ou sem o Redis, descarta como antes da M-540 (e as outras
+    pendências seguem, em vez de esperar como se o ERP estivesse fora do ar)."""
+    from app.services import reserva_pedidos_alerta as alerta
 
-    return await chave_no_erp(erp) in LIGADA
+    try:
+        chave = await alerta.chave_no_erp(erp)
+    except httpx.HTTPError as exc:
+        chave = await alerta._ultima_chave()
+        logger.info("devolucao_erp_chave_pela_ultima_vista", chave=chave, erro=type(exc).__name__)
+    return chave in alerta.LIGADA
 
 
 async def completar_pendentes(sku: str | None = None) -> int:

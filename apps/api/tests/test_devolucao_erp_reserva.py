@@ -30,6 +30,10 @@ class _Redis(dict):
     def __init__(self):
         super().__init__()
         self.gravados: list[tuple[str, dict]] = []
+        self.chaves: dict[str, str] = {}  # as chaves simples (a última chave vista da M-540)
+
+    async def get(self, chave):
+        return self.chaves.get(chave)
 
     async def hset(self, _chave, campo, valor):
         self[campo] = valor
@@ -200,6 +204,40 @@ async def test_erp_sem_a_rota_da_m540_descarta_como_antes(erp, redis, bling, mon
     await devolucao_erp.saida("z2904", 1, "Estorno da devolução 4")
     assert dict(redis) == {}
     assert _saldo(erp, "z2904") == (1, 1)
+
+
+@pytest.mark.parametrize(
+    ("ultima", "espera"),
+    [("ligada", True), ("pausada", True), ("desligada", False), (None, False)],
+)
+async def test_sem_resposta_na_leitura_da_chave_vale_a_ultima_vista(
+    erp, redis, bling, monkeypatch, ultima, espera
+):
+    """Revisão (06/12): o ERP recusa a saída por saldo e a leitura da chave cai (rede ou tempo).
+    Vale a última chave vista (Redis, lida a cada 10 min): ligada ou pausada, espera; desligada ou
+    nenhuma, descarta como antes da M-540. E a pendência seguinte não fica para depois."""
+    from app.services import reserva_pedidos_alerta
+
+    async def _caiu(_erp):
+        raise httpx.ReadTimeout("sem resposta")
+
+    monkeypatch.setattr(reserva_pedidos_alerta, "chave_no_erp", _caiu)
+    if ultima:
+        redis.chaves[reserva_pedidos_alerta.CHAVE_REDIS] = ultima
+    _z(erp, "z2906", 1, reservado=1)
+    _z(erp, "z2907", 1)
+    bling["z2907"] = 2  # a devolução seguinte já está no Bling: a entrada no ERP
+    saida = {"quantidade": 1, "observacao": "Estorno da devolução 6", "a_partir_de": 0}
+    entrada = {"quantidade": 1, "observacao": "Devolução 7", "custo": None, "a_partir_de": 0}
+    redis["z2906:saida:a"] = json.dumps(saida)
+    redis["z2907:entrada:b"] = json.dumps(entrada)
+    assert await devolucao_erp.completar_pendentes() == (1 if espera else 2)
+    assert _saldo(erp, "z2906") == (1, 1) and _saldo(erp, "z2907") == (2, 0)
+    if espera:
+        assert list(redis) == ["z2906:saida:a"]
+        assert redis.op("z2906:saida:a")["esperando_reserva"]
+    else:
+        assert dict(redis) == {}
 
 
 async def test_idempotency_conflict_e_descartado_mesmo_com_a_chave_ligada(erp, redis, bling):
