@@ -88,7 +88,7 @@ def test_sub_abas_de_cadastros_tem_nome():
     """M-148 (28/11/2026): Cadastros virou grupo com 11 sub-abas em /cadastros/<sub-aba>. Cada uma
     tem o nome dela no Histórico (o prefixo mais longo vence o "/cadastros" de antes); os endereços
     antigos continuam com o nome de antes, para os registros antigos. M-208 (01/12/2026): Produtos
-    composição e Produtos modelo."""
+    composição e Produtos modelo. M-533 (06/12/2026): Origem fiscal."""
     assert {
         caminho: nomes.tela_da_pagina(caminho)
         for caminho in (
@@ -98,6 +98,7 @@ def test_sub_abas_de_cadastros_tem_nome():
             "/cadastros/lojas-email",
             "/cadastros/lojas-servidor",
             "/cadastros/marcas",
+            "/cadastros/origem-fiscal",
             "/cadastros/produtos-categoria",
             "/cadastros/produtos-composicao",
             "/cadastros/produtos-condicoes",
@@ -113,6 +114,7 @@ def test_sub_abas_de_cadastros_tem_nome():
         "/cadastros/lojas-email": "Cadastros › Contas e-mail",
         "/cadastros/lojas-servidor": "Cadastros › Contas servidor",
         "/cadastros/marcas": "Cadastros › Marcas",
+        "/cadastros/origem-fiscal": "Cadastros › Origem fiscal",
         "/cadastros/produtos-categoria": "Cadastros › Produtos categoria",
         "/cadastros/produtos-composicao": "Cadastros › Produtos composição",
         "/cadastros/produtos-condicoes": "Cadastros › Produtos condições",

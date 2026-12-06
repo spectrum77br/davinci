@@ -423,9 +423,9 @@ test('M-70: the product editor shows only the clean head and its tabs, without t
   // O "Formato" de hoje é o da M-108 (só informa: Simples/Composto); o antigo (select) não volta.
   assert.doesNotMatch(form.textContent,/Preço venda|Lido da tela Vendas/);
   assert.equal(form.querySelector('select[name=format],[name=product_format]'),null);
-  // M-358 (03/12/2026): as abas Envio e Especificações (a antiga Características).
-  assert.deepEqual([...form.querySelectorAll('[data-product-edit-tab]')].map(b=>b.textContent),['Envio','Especificações']);
-  assert.deepEqual([...form.querySelectorAll('[data-product-section]')].map(s=>s.dataset.productSection),['shipping','characteristics']);
+  // M-358 (03/12/2026): as abas Envio e Especificações (a antiga Características). M-533 (06/12/2026): + Fiscal, a última.
+  assert.deepEqual([...form.querySelectorAll('[data-product-edit-tab]')].map(b=>b.textContent),['Envio','Especificações','Fiscal']);
+  assert.deepEqual([...form.querySelectorAll('[data-product-section]')].map(s=>s.dataset.productSection),['shipping','characteristics','fiscal']);
   const rows=[...form.querySelectorAll('.product-head-row')];
   // M-211: Composição e Produto modelo entre Nome e Cor; o Modelo (do certificado) depois do Certificado.
   // M-251: o Produto modelo fabricante entre Produto modelo e Cor; "Fotos medidas" saiu da linha do título
@@ -434,7 +434,9 @@ test('M-70: the product editor shows only the clean head and its tabs, without t
     ['nome','composicao','produto_modelo','produto_modelo_fabricante','cor','formato','codigo','situacao','compras','vendas'],
     // M-358: DIMENSÕES à esquerda do CERTIFICADO; Tag de envio e Prioridade foram para a aba Envio.
     ['comprimento','largura','altura','peso','ean','certificado','modelo','numero','validade','garantia'],
-    ['centro_custo','categoria','categoria_venda','condicao','custo','condicao_especial','ncm','duimp_padrao']]);
+    // M-533: NCM e DUIMP padrão saíram de VENDA para a aba Fiscal (Origem fiscal | NCM | DUIMP padrão).
+    ['centro_custo','categoria','categoria_venda','condicao','custo','condicao_especial']]);
+  assert.deepEqual([...form.querySelectorAll('[data-product-section=fiscal] [data-campo]')].map(c=>c.dataset.campo),['origem_fiscal','ncm','duimp_padrao']);
   assert.equal(form.querySelector('.product-head [data-campo=nome] input[name=name]').value,'A17 Preto');
   assert.match(form.querySelector('[data-campo=codigo]').textContent,/Código \(SKU\)/);assert.equal(form.querySelector('[data-campo=codigo] input').value,'dg053.sp','M-366: sem as tags de Cadastros, inteiro');
   assert.equal(form.querySelector('[data-campo=situacao] [name=status]').checked,true);
@@ -445,8 +447,9 @@ test('M-70: the product editor shows only the clean head and its tabs, without t
   assert.equal(form.querySelector('[data-campo=tag_envio]'),null,'M-366: a caixa Tag de envio saiu');
   // M-73: o select de Categoria saiu de Características (foi para a linha 2).
   assert.equal(form.querySelector('[name=product_category]'),null);
-  // M-276: o NCM (sem asterisco) entre a Condição de venda e a DUIMP padrão.
+  // M-276: o NCM (sem asterisco) entre a Condição de venda e a DUIMP padrão. M-533: os dois na aba Fiscal, iguais.
   assert.deepEqual(['condicao','custo','condicao_especial','ncm','duimp_padrao'].map(campo=>form.querySelector(`[data-campo=${campo}] label`).firstChild.textContent),['Condição','Custo (R$) *','Condição de venda','NCM','DUIMP padrão *']);
+  assert.ok(form.querySelector('[data-product-section=fiscal] [data-campo=ncm]')&&form.querySelector('[data-product-section=fiscal] [data-campo=duimp_padrao]'));
   assert.equal(form.querySelector('[data-campo=margem_min]'),null);assert.doesNotMatch(form.textContent,/Margem mín/);
   const characteristics=form.querySelector('[data-product-section=characteristics]');
   assert.equal(characteristics.querySelector('.product-grid'),null);
@@ -457,11 +460,11 @@ test('M-70: the product editor shows only the clean head and its tabs, without t
   const service={...fullProduct({sku:'srv.1',name:'Conserto',kind:'service'})};
   const other=await setup({products:[service]});other.dom.window.HTMLElement.prototype.scrollIntoView=()=>{};
   other.document.querySelector('nav [data-page=products]').click();other.document.querySelector('[data-edit-product]').click();
-  assert.deepEqual([...other.document.querySelectorAll('[data-product-edit-tab]')].map(b=>b.textContent),['Envio','Especificações']);
-  // O produto composto: + Estrutura (M-111).
+  assert.deepEqual([...other.document.querySelectorAll('[data-product-edit-tab]')].map(b=>b.textContent),['Envio','Especificações','Fiscal']);
+  // O produto composto: + Estrutura (M-111). M-533: e a Fiscal sempre por último.
   const kit=await setup({products:[fullProduct({sku:'k.1',kind:'kit',structure:{version:1,mode:'virtual',components:[],expanded:[]}})]});kit.dom.window.HTMLElement.prototype.scrollIntoView=()=>{};
   kit.document.querySelector('nav [data-page=products]').click();kit.document.querySelector('[data-edit-product]').click();
-  assert.deepEqual([...kit.document.querySelectorAll('[data-product-edit-tab]')].map(b=>b.textContent),['Envio','Especificações','Estrutura']);
+  assert.deepEqual([...kit.document.querySelectorAll('[data-product-edit-tab]')].map(b=>b.textContent),['Envio','Especificações','Estrutura','Fiscal']);
 });
 
 // M-70: a tela não mostra mais unidade, condição, marca, GTIN, NCM, fornecedores, imagens, preço…
@@ -768,9 +771,11 @@ test('M-74/M-122/M-123: VENDA shows Condição de venda and DUIMP padrão from t
   // M-122: no grupo VENDA, a Condição no lugar da Margem mín; depois o Custo (R$) da M-109.
   const row=[...e.document.querySelectorAll('.product-group[data-grupo=venda] [data-campo]')];
   // M-276: + NCM entre a Condição de venda e a DUIMP padrão. M-358: sem a Tag de envio e a Prioridade (aba Envio).
-  assert.deepEqual(row.map(c=>c.dataset.campo),['centro_custo','categoria','categoria_venda','condicao','custo','condicao_especial','ncm','duimp_padrao']);
+  // M-533 (06/12/2026): NCM e DUIMP padrão saíram de VENDA para a aba Fiscal, iguais (o resto na mesma ordem).
+  assert.deepEqual(row.map(c=>c.dataset.campo),['centro_custo','categoria','categoria_venda','condicao','custo','condicao_especial']);
   assert.deepEqual(row.slice(0,3).map(c=>c.querySelector('label').firstChild.textContent),['Centro de custo *','Categoria *','Categoria de venda *']);
-  assert.deepEqual([3,5,6,7].map(i=>row[i].querySelector('label').firstChild.textContent),['Condição','Condição de venda','NCM','DUIMP padrão *']);
+  assert.deepEqual([3,5].map(i=>row[i].querySelector('label').firstChild.textContent),['Condição','Condição de venda']);
+  assert.deepEqual(['ncm','duimp_padrao'].map(c=>e.document.querySelector(`.product-group[data-grupo=fiscal] [data-campo=${c}] label`).firstChild.textContent),['NCM','DUIMP padrão *']);
   assert.equal(e.cell('margem_min'),null);assert.equal(e.document.querySelector('[data-p2-regra=margem_min]'),null);
   assert.doesNotMatch(e.document.querySelector('#product-edit-form').textContent,/Margem mín|Condição especial/);
   const duimp=e.input('duimp_padrao'),botao=e.cell('condicao_especial').querySelector('button');
@@ -1820,7 +1825,8 @@ const z0400Produto=(extra={})=>dg115({sku:'z0400',name:'Uranyx C68 Plus 24.512 -
 test('M-122: Condição sits in VENDA where the Margem mín was (between Tag de envio and Custo) — the Cor box without arrow and a 280px menu with the Condição names of Cadastros › Produtos A–Z, read each time it opens',async()=>{
   const e=await menusEditor(z0400Produto(),{rules:z0400Regras()});
   const venda=[...e.document.querySelectorAll('.product-group[data-grupo=venda] [data-campo]')].map(c=>c.dataset.campo);
-  assert.deepEqual(venda,['centro_custo','categoria','categoria_venda','condicao','custo','condicao_especial','ncm','duimp_padrao']);
+  // M-533 (06/12/2026): sem NCM e DUIMP padrão (foram para a aba Fiscal).
+  assert.deepEqual(venda,['centro_custo','categoria','categoria_venda','condicao','custo','condicao_especial']);
   assert.equal(e.cell('margem_min'),null,'a Margem mín (%) saiu');
   const cell=e.cell('condicao');assert.ok(cell.classList.contains('product-head-cell'));
   assert.equal(cell.querySelector('label.p2-menu-cell').firstChild.textContent,'Condição');
@@ -2020,7 +2026,8 @@ test('M-121: z0400 in Produtos 2 (modo Consulta) — on the product line only th
   // M-126: + Fotos salvado, o terceiro quadro da linha. M-251: + Fotos medidas, o quarto. M-454: + Vídeos medidas, o quinto.
   assert.deepEqual([...aba.querySelectorAll('[data-campo]')].map(c=>c.dataset.campo),['fotos','embalagem','fotos_salvado','fotos_medidas','videos_medidas']);
   assert.ok(aba.querySelector('.product-group-cells').nextElementSibling.classList.contains('product-descricao-curta'));
-  assert.deepEqual([...form.querySelectorAll('[data-product-edit-tab]')].map(b=>b.textContent),['Envio','Especificações']);
+  // M-533 (06/12/2026): + Fiscal, a última.
+  assert.deepEqual([...form.querySelectorAll('[data-product-edit-tab]')].map(b=>b.textContent),['Envio','Especificações','Fiscal']);
   // O clique faz o mesmo de antes: volta à lista (com a busca), sem sobrar Fechar no alto.
   d.querySelector('header #product-edit-cancel').click();
   assert.equal(d.querySelector('#product-edit-form'),null);assert.equal(d.body.dataset.productEditor,'false');
@@ -2050,7 +2057,8 @@ test('M-121: outside modo Consulta the Atualizar is also hidden with the product
 test('M-111: Estrutura only in a kit, like Bling — Tipo de estoque Virtual only informs, the parts in the order of the code and the Produto composto line',async()=>{
   const e=await menusEditor(kit054(),{rules:regrasKit054(),others:pecas054()});
   const form=e.document.querySelector('#product-edit-form');
-  assert.deepEqual([...form.querySelectorAll('[data-product-edit-tab]')].map(b=>b.textContent),['Envio','Especificações','Estrutura']);
+  // M-533 (06/12/2026): a Fiscal depois da Estrutura (sempre a última).
+  assert.deepEqual([...form.querySelectorAll('[data-product-edit-tab]')].map(b=>b.textContent),['Envio','Especificações','Estrutura','Fiscal']);
   form.querySelector('[data-product-edit-tab=structure]').click();
   const sec=form.querySelector('[data-product-section=structure]');assert.equal(sec.hidden,false);
   // a) Tipo de estoque: a caixa de menu sem seta, Virtual marcado, só informa.
@@ -2153,7 +2161,8 @@ const pecasM358=()=>[pecaM111('dg054.sp','Uranyx A17 Pro Max',160,'630.0000'),pe
 
 test('M-358: Envio opens first and only one tab shows at a time; switching tabs saves nothing, closes nothing and is not a change; the typed text stays; another product opens on Envio again',async()=>{
   const e=await menusEditor(dg115(),{rules:regrasDg115(),others:pecas054()});const d=e.document,form=()=>d.querySelector('#product-edit-form');
-  assert.deepEqual(abasM358(d),[['Envio','true',true],['Especificações','false',false]]);
+  // M-533 (06/12/2026): + Fiscal, a última, fechada.
+  assert.deepEqual(abasM358(d),[['Envio','true',true],['Especificações','false',false],['Fiscal','false',false]]);
   assert.deepEqual(abertasM358(d),['shipping']);
   // M-366: a aba Envio é só a tabela das tags, sem título; VENDA e o alto ficam sem ela.
   const envio=d.querySelector('[data-product-section=shipping]');
@@ -2163,7 +2172,7 @@ test('M-358: Envio opens first and only one tab shows at a time; switching tabs 
   // O menu aberto fecha ao trocar de aba.
   await e.abrir('cor');assert.ok(d.querySelector('[data-p2-menu-box=cor]'));
   const antes=e.calls.length;
-  for(const [id,nome] of [['characteristics','Especificações'],['shipping','Envio'],['characteristics','Especificações']]){
+  for(const [id,nome] of [['characteristics','Especificações'],['shipping','Envio'],['fiscal','Fiscal'],['characteristics','Especificações']]){
     d.querySelector(`[data-product-edit-tab=${id}]`).click();await ticks();
     assert.deepEqual(abertasM358(d),[id]);assert.deepEqual(abasM358(d).filter(a=>a[1]==='true'||a[2]).map(a=>a[0]),[nome]);
     assert.equal(mudouM362(e),false,'não é mudança');assert.equal(d.querySelector('[data-p2-menu-box]'),null);
@@ -2182,7 +2191,7 @@ test('M-358: Envio opens first and only one tab shows at a time; switching tabs 
 test('M-358: the tabs, the selos and the Estrutura table with the real CSS — tabs like the ones on top of the list, "3 fotos" and "4 vídeos" 12px/500 with 8px between, the theme header, everything centred but Componente, Qtde without a box',async()=>{
   const e=await menusEditor(kitM358(),{rules:regrasDg115({sku:'dg054.sp+a003.sp+a004.sp',sku_base:'dg054+a003+a004'}),others:pecasM358()});const d=e.document;
   withRealCss(d);const css=el=>e.w.getComputedStyle(el);
-  assert.deepEqual(abasM358(d).map(a=>a[0]),['Envio','Especificações','Estrutura']);
+  assert.deepEqual(abasM358(d).map(a=>a[0]),['Envio','Especificações','Estrutura','Fiscal'],'M-533: + Fiscal, a última');
   const aba=id=>d.querySelector(`[data-product-edit-tab=${id}]`);
   for(const id of ['shipping','structure']){const s=css(aba(id));assert.deepEqual([s.height,s.fontSize,s.fontWeight,s.lineHeight,s.padding,s.borderTopWidth,s.borderBottomWidth,s.borderRadius],['34px','14px','400','20px','6px 12px','1px','1px','8px'],id);}
   const lista=css(d.querySelector('#product-edit-form [role=tablist]'));assert.deepEqual([lista.gap,lista.marginBottom,lista.borderBottomWidth||'0px'],['8px','8px','0px']);
@@ -2203,14 +2212,15 @@ test('M-358: the tabs, the selos and the Estrutura table with the real CSS — t
 test('M-358: a service shows only what it had (no DIMENSÕES, no Categoria, no Fotos medidas, no Estrutura); who only sees switches tabs with everything locked',async()=>{
   const s=await menusEditor(fullProduct({sku:'srv.1',name:'Conserto',kind:'service',price_table:null}),{rules:regrasDg115({sku:'srv.1',sku_base:'srv.1'})});
   withRealCss(s.document);
-  assert.deepEqual(abasM358(s.document).map(a=>a[0]),['Envio','Especificações']);
-  assert.deepEqual([...s.document.querySelectorAll('.product-group')].filter(g=>s.w.getComputedStyle(g).display!=='none').map(g=>g.dataset.grupo),['descricao','certificado','venda','envio','marketing']);
+  // M-533 (06/12/2026): o serviço também com a Fiscal (o NCM e a DUIMP padrão que estavam em VENDA).
+  assert.deepEqual(abasM358(s.document).map(a=>a[0]),['Envio','Especificações','Fiscal']);
+  assert.deepEqual([...s.document.querySelectorAll('.product-group')].filter(g=>s.w.getComputedStyle(g).display!=='none').map(g=>g.dataset.grupo),['descricao','certificado','venda','envio','marketing','fiscal']);
   assert.equal(s.cell('categoria').innerHTML,'');assert.equal(s.cell('fotos_medidas'),null);assert.equal(s.cell('videos_medidas'),null);
   assert.deepEqual(envioM366(s.document).map(l=>l.join(' ')),['.cd — — — —','.ci — — — —','.pi — — — —','.ra — — — —','.sa — — — —','.sp — — — —','Total — — — —'],'M-366: serviço, tudo "—"');assert.equal(s.document.querySelector('.p2-envio button'),null);
   const c=await menusEditor(kitM358(),{consulta:{active:true},rules:regrasDg115({sku:'dg054.sp+a003.sp+a004.sp',sku_base:'dg054+a003+a004',pode_editar:false}),others:pecasM358()});
   const d=c.document;assert.ok(d.querySelector('#product-edit-form.read-only'));assert.deepEqual(abertasM358(d),['shipping']);
   assert.equal(d.querySelector('.p2-envio button'),null,'M-366: Prioridade travada');
-  for(const id of ['characteristics','structure','shipping']){d.querySelector(`[data-product-edit-tab=${id}]`).click();assert.deepEqual(abertasM358(d),[id]);}
+  for(const id of ['characteristics','structure','fiscal','shipping']){d.querySelector(`[data-product-edit-tab=${id}]`).click();assert.deepEqual(abertasM358(d),[id]);}
   for(const el of d.querySelectorAll('[data-product-section=structure] [name=quantity]'))assert.equal(el.disabled,true);
   d.querySelector('#product-edit-cancel').click();assert.ok(d.querySelector('.product-list'));assert.equal(c.requests.length,0);
 });
@@ -2263,8 +2273,8 @@ test('M-112/M-358: the head grouped by affinity — DESCRIÇÃO, DIMENSÕES and 
   // M-358: a 1ª linha com o título DESCRIÇÃO; DIMENSÕES à esquerda; VENDA sem a Tag de envio e a Prioridade.
   assert.deepEqual(grupos(rows[0]),[['descricao','DESCRIÇÃO',[],['nome','composicao','produto_modelo','produto_modelo_fabricante','cor','formato','codigo','situacao','compras','vendas']]]);
   assert.deepEqual(grupos(rows[1]),[['dimensoes','DIMENSÕES',[],['comprimento','largura','altura','peso']],['certificado','CERTIFICADO',[],['ean','certificado','modelo','numero','validade','garantia']]]);
-  // M-276: + NCM entre a Condição de venda e a DUIMP padrão.
-  assert.deepEqual(grupos(rows[2]),[['venda','VENDA',[],['centro_custo','categoria','categoria_venda','condicao','custo','condicao_especial','ncm','duimp_padrao']]]);
+  // M-276: + NCM entre a Condição de venda e a DUIMP padrão. M-533 (06/12/2026): os dois foram para a aba Fiscal.
+  assert.deepEqual(grupos(rows[2]),[['venda','VENDA',[],['centro_custo','categoria','categoria_venda','condicao','custo','condicao_especial']]]);
   // O começo da aba Especificações: Fotos | Embalagem e, embaixo, a Descrição curta aberta. M-121: sem
   // o título MARKETING (nem o traço dele), logo abaixo das abas.
   const mk=d.querySelector('[data-product-section=characteristics]').firstElementChild;
@@ -2281,8 +2291,11 @@ test('M-112/M-358: the head grouped by affinity — DESCRIÇÃO, DIMENSÕES and 
   assert.equal(head.querySelector('[data-campo=fotos],[data-campo=embalagem],[data-campo=fotos_salvado],[data-campo=fotos_medidas]'),null);
   // Os rótulos de sempre (M-125: os obrigatórios com " *" — 11 desde a M-142; M-251: + Produto modelo
   // fabricante na 1ª linha, sem asterisco; o Fotos medidas saiu do título DIMENSÕES; M-276: + NCM, sem
-  // asterisco, antes da DUIMP padrão; M-358: DIMENSÕES antes do CERTIFICADO, sem Tag de envio e Prioridade).
-  assert.deepEqual([...head.querySelectorAll('[data-campo] label')].filter(l=>l.closest('[data-campo]').parentElement.closest('[data-campo]')===null).map(l=>l.firstChild.textContent),['Nome *','Composição','Produto modelo','Produto modelo fabricante','Cor','Formato','Código (SKU)','Situação','Compras','Vendas','Comprimento (cm) *','Largura (cm) *','Altura (cm) *','Peso (kg) *','EAN','Certificado','Modelo do certificado *','Número','Validade','Garantia (meses)','Centro de custo *','Categoria *','Categoria de venda *','Condição','Custo (R$) *','Condição de venda','NCM','DUIMP padrão *']);
+  // asterisco, antes da DUIMP padrão; M-358: DIMENSÕES antes do CERTIFICADO, sem Tag de envio e Prioridade; M-533: sem
+  // o NCM e a DUIMP padrão, que foram para a aba Fiscal).
+  assert.deepEqual([...head.querySelectorAll('[data-campo] label')].filter(l=>l.closest('[data-campo]').parentElement.closest('[data-campo]')===null).map(l=>l.firstChild.textContent),['Nome *','Composição','Produto modelo','Produto modelo fabricante','Cor','Formato','Código (SKU)','Situação','Compras','Vendas','Comprimento (cm) *','Largura (cm) *','Altura (cm) *','Peso (kg) *','EAN','Certificado','Modelo do certificado *','Número','Validade','Garantia (meses)','Centro de custo *','Categoria *','Categoria de venda *','Condição','Custo (R$) *','Condição de venda']);
+  // M-533 (06/12/2026): o NCM e a DUIMP padrão saíram do alto para a aba Fiscal, com os mesmos rótulos.
+  assert.deepEqual([...d.querySelectorAll('[data-product-section=fiscal] [data-campo] label')].filter(l=>l.closest('[data-campo]').parentElement.closest('[data-campo]')===null).map(l=>l.firstChild.textContent),['Origem fiscal','NCM','DUIMP padrão *']);
 });
 
 // M-362 (03/12/2026): o Fechar salva. O ERP de mentira guarda o produto de verdade (versão, chave do envio e o que
@@ -2562,7 +2575,8 @@ test('M-362: a service saves the same way; who only sees just closes; Trocar có
 const entrouM362=(body,grava)=>{grava(body);throw new TypeError('rede');};
 // O voltar do navegador (sem clique na tela), e o que grava sozinho recusado ao sair da caixa (o "change" da saída).
 const voltarM362=async e=>{const volta=new Promise(r=>e.w.addEventListener('popstate',()=>setTimeout(r,0),{once:true}));e.w.history.back();await volta;await new Promise(r=>setTimeout(r,20));};
-const duimpM362=(e,valor='a|b')=>{const i=e.document.querySelector('[data-p2-regra=duimp_padrao]');i.addEventListener('blur',()=>i.dispatchEvent(new e.w.Event('change',{bubbles:true})),{once:true});i.focus();i.value=valor;return i;};
+// M-533 (06/12/2026): a DUIMP padrão mora na aba Fiscal — a pessoa abre a aba antes de digitar nela.
+const duimpM362=(e,valor='a|b')=>{e.document.querySelector('[data-product-edit-tab=fiscal]').click();const i=e.document.querySelector('[data-p2-regra=duimp_padrao]');i.addEventListener('blur',()=>i.dispatchEvent(new e.w.Event('change',{bubbles:true})),{once:true});i.focus();i.value=valor;return i;};
 const apertaM362=(e,alvo)=>{alvo.dispatchEvent(new e.w.Event('pointerdown',{bubbles:true}));const a=e.document.activeElement;if(a!==alvo&&a?.closest?.('#product-edit-form'))a.blur();alvo.click();};
 const teclaM362=(e,alvo)=>{alvo.dispatchEvent(new e.w.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));alvo.click();};
 
@@ -2838,7 +2852,8 @@ test('M-125/M-141: the required fields (10 since M-366) get " *" and the empty m
   assert.deepEqual(vazios(b),[]);
   // " *" só nos 10 (e no Nome); o resto sem (EAN, Cor, Formato, Código, Situação, Certificado, Número, Validade, Condição, Condição de venda).
   // M-211: b001 não tem certificado — o "Modelo do certificado" fica sem o " *" (o dg115.ci, com certificado, tem).
-  const rotulos=[...b.document.querySelectorAll('.product-head [data-campo] label,[data-product-section=shipping] [data-campo] label')].filter(l=>l.closest('[data-campo]').parentElement.closest('[data-campo]')===null).map(l=>l.firstChild.textContent.trim());
+  // M-533 (06/12/2026): + a aba Fiscal (a DUIMP padrão saiu de VENDA para lá, com o " *").
+  const rotulos=[...b.document.querySelectorAll('.product-head [data-campo] label,[data-product-section=shipping] [data-campo] label,[data-product-section=fiscal] [data-campo] label')].filter(l=>l.closest('[data-campo]').parentElement.closest('[data-campo]')===null).map(l=>l.firstChild.textContent.trim());
   assert.equal(b.cell('modelo').querySelector('label').firstChild.textContent,'Modelo do certificado');assert.equal(dg.cell('modelo').querySelector('label').firstChild.textContent,'Modelo do certificado *');
   assert.deepEqual(rotulos.filter(t=>t.endsWith(' *')),['Nome *','Comprimento (cm) *','Largura (cm) *','Altura (cm) *','Peso (kg) *','Centro de custo *','Categoria *','Categoria de venda *','Custo (R$) *','DUIMP padrão *']);
   // M-276: o NCM também não é obrigatório.
@@ -4079,7 +4094,8 @@ async function ncmEditor(products,{regras,guardado={},consulta,status=200,semCha
     return reply(200,resposta(sku));
   };
   const d=ctx.document,cell=campo=>d.querySelector(`[data-campo=${campo}]`);
-  const abre=async sku=>{d.querySelector('#product-edit-cancel')?.click();d.querySelector('nav [data-page=products]').click();d.querySelector(`[data-edit-product="${sku}"]`).click();await ticks();};
+  // M-533 (06/12/2026): o NCM e a DUIMP padrão moram na aba Fiscal — a pessoa abre a aba (a ficha abre na Envio).
+  const abre=async sku=>{d.querySelector('#product-edit-cancel')?.click();d.querySelector('nav [data-page=products]').click();d.querySelector(`[data-edit-product="${sku}"]`).click();await ticks();d.querySelector('[data-product-edit-tab=fiscal]')?.click();};
   await abre(abrir||products[0].sku);
   const change=async(el,value)=>{el.value=value;el.dispatchEvent(new w.Event('change',{bubbles:true}));await ticks();};
   const key=(el,k)=>{const ev=new w.KeyboardEvent('keydown',{key:k,bubbles:true,cancelable:true});el.dispatchEvent(ev);return ev;};
@@ -4102,9 +4118,12 @@ test('M-276: dg053.ci — NCM between Condição de venda and DUIMP padrão, typ
   const d=e.document;
   assert.ok(d.querySelector('#product-edit-form.read-only'));
   const venda=[...d.querySelectorAll('.product-group[data-grupo=venda]>.product-group-cells>[data-campo]')];
-  // M-358 (03/12/2026): sem a Tag de envio e a Prioridade, 8 caixas em VENDA.
-  assert.deepEqual(venda.map(c=>c.dataset.campo),['centro_custo','categoria','categoria_venda','condicao','custo','condicao_especial','ncm','duimp_padrao']);
-  assert.deepEqual(venda.slice(5).map(c=>c.querySelector('label').firstChild.textContent),['Condição de venda','NCM','DUIMP padrão *']);
+  // M-358 (03/12/2026): sem a Tag de envio e a Prioridade, 8 caixas em VENDA. M-533 (06/12/2026): o NCM e a DUIMP
+  // padrão foram, iguais, para a aba Fiscal (Origem fiscal | NCM | DUIMP padrão); VENDA fica com 6.
+  assert.deepEqual(venda.map(c=>c.dataset.campo),['centro_custo','categoria','categoria_venda','condicao','custo','condicao_especial']);
+  assert.deepEqual(venda.slice(5).map(c=>c.querySelector('label').firstChild.textContent),['Condição de venda']);
+  const fiscal=[...d.querySelectorAll('.product-group[data-grupo=fiscal]>.product-group-cells>[data-campo]')];
+  assert.deepEqual(fiscal.map(c=>[c.dataset.campo,c.querySelector('label').firstChild.textContent]),[['origem_fiscal','Origem fiscal'],['ncm','NCM'],['duimp_padrao','DUIMP padrão *']]);
   const label=e.rotulo(),i=e.caixa();
   assert.ok(label.classList.contains('p2-regra'));assert.ok(e.cell('ncm').classList.contains('product-head-cell'));
   assert.deepEqual([i.value,i.placeholder,i.disabled,i.readOnly,i.name,i.maxLength,i.type,i.getAttribute('aria-label'),i.hasAttribute('data-p2-obrigatorio'),i.hasAttribute('data-p2-regra')],['','9503.00.80',false,false,'',20,'text','NCM',false,false]);
@@ -9327,7 +9346,9 @@ const regrasM294=(sku,extra={})=>({...regrasVazias,sku,sku_base:String(sku).spli
 const opcaoM294=(tag,sku,estoque,ativo=true)=>({tag,sku,estoque,ativo});
 // A ordem de VENDA desde a M-358 (03/12/2026): 8 caixas, com o NCM entre Condição de venda e DUIMP padrão. A
 // Tag de envio e a Prioridade ficam na aba Envio.
-const VENDA_M358=['centro_custo','categoria','categoria_venda','condicao','custo','condicao_especial','ncm','duimp_padrao'];
+// M-533 (06/12/2026): o NCM e a DUIMP padrão saíram para a aba Fiscal; VENDA com 6 caixas nas mesmas 8 colunas (o
+// lugar deles fica vazio no fim da linha).
+const VENDA_M358=['centro_custo','categoria','categoria_venda','condicao','custo','condicao_especial'];
 // M-366 (03/12/2026): a aba Envio do cadastro, com as tags de Cadastros e o DaVinci da Prioridade de mentira
 // (servidorM294). Os números do exemplo do pedido.
 const m366P=(sku,fisico,reservado=0,extra={})=>m363P(sku,fisico,fisico===null?extra:{balances:[{depot:'geral',physical:String(fisico),reserved:String(reservado),available:String(fisico-reservado)}],...extra});
@@ -10144,7 +10165,8 @@ test('M-358: VENDA grid with the real CSS — 8 equal boxes in 8 columns; the ot
   }
   assert.equal(regraEm('(max-width:1099.98px)','.product-group-cells')?.style.getPropertyValue('grid-template-columns'),'repeat(4,minmax(0,1fr))');
   assert.equal(regraEm('(max-width:619.98px)','.product-group-cells')?.style.getPropertyValue('grid-template-columns'),'repeat(2,minmax(0,1fr))');
-  assert.deepEqual(media.flatMap(m=>[...m.cssRules]).filter(r=>/data-grupo=venda|duimp_padrao/.test(r.selectorText||'')).map(r=>r.selectorText),[]);
+  // M-533: as regras da DUIMP padrão abaixo de 1100px são só as da aba Fiscal.
+  assert.deepEqual(media.flatMap(m=>[...m.cssRules]).filter(r=>/data-grupo=venda|duimp_padrao/.test(r.selectorText||'')&&!/data-grupo=fiscal/.test(r.selectorText||'')).map(r=>r.selectorText),[]);
 });
 
 test('C1/C9: preço em massa — o mesmo menu repete com o mesmo operation_key e o replay diz que já tinha sido aplicado; menu aberto não vence, menu novo = chave nova',async()=>{
@@ -12564,4 +12586,189 @@ test('M-518/M-525: the Excel has Compras and Vendas right after Situação (kit 
  assert.deepEqual(['a004','dg115','dg115+a004','b001','z0218','x.semresp'].map(n=>{const l=c.linhaDe(file,n);return [n,l.Compras,l.Vendas];}),[
   ['a004','Sim','Sim'],['dg115','Não','Não'],['dg115+a004','—','Sim'],['b001','—','Não'],['z0218','—','—'],['x.semresp','—','—']]);
  assert.deepEqual(['a004','dg115'].map(n=>c.linhaDe(file,n)['Garantia meses']),[24,'—'],'a do produto: 24; sem ela, "—" (a da linha seria 0)');
+});
+
+// ═══════════════════════════════════════════════ M-533 (06/12/2026): a aba Fiscal da ficha
+// Origem fiscal (menu de escolha única, as 9 de Cadastros › Origem fiscal da M-532, na ordem do Código) | NCM | DUIMP
+// padrão *, numa aba nova, a última: Simples = Envio, Especificações, Fiscal; Composto = Envio, Especificações,
+// Estrutura, Fiscal. NCM e DUIMP padrão saíram de VENDA iguais. O DaVinci de mentira: o menusEditor com a rota
+// GET /api/origens-fiscais e o PUT {origem_fiscal} como o servidor (routers/origens_fiscais.py e produto_regras.py).
+// Os exemplos do pedido: dg108 (NCM 8517.13.00 e a DUIMP de hoje, lidos na produção em 06/12/2026) e dg108+a003.
+const ORIGENS_M533=[
+  'Nacional, exceto as indicadas nos códigos 3, 4, 5 e 8',
+  'Estrangeira - Importação direta, exceto a indicada no código 6',
+  'Estrangeira - Adquirida no mercado interno, exceto a indicada no código 7',
+  'Nacional, mercadoria ou bem com Conteúdo de Importação superior a 40% e inferior ou igual a 70%',
+  'Nacional, cuja produção tenha sido feita em conformidade com os processos produtivos básicos de que tratam as legislações citadas nos Ajustes',
+  'Nacional, mercadoria ou bem com Conteúdo de Importação inferior ou igual a 40%',
+  'Estrangeira - Importação direta, sem similar nacional, constante em lista da CAMEX',
+  'Estrangeira - Adquirida no mercado interno, sem similar nacional, constante em lista da CAMEX',
+  'Nacional, mercadoria ou bem com Conteúdo de Importação superior a 70%',
+];
+const textoM533=c=>`${c} - ${ORIGENS_M533[c]}`;
+// Como o servidor manda: na ordem do Código; aqui fora de ordem, para ver que o menu põe 0 a 8.
+const origensM533=()=>[4,0,8,1,2,3,5,6,7].map(c=>({codigo:String(c),descricao:ORIGENS_M533[c],texto:textoM533(c),produtos:0,pode_excluir:c!==0}));
+const origemM533=c=>({origem_fiscal:String(c),origem_fiscal_texto:textoM533(c)});
+const dg108M533=(extra={})=>fullProduct({sku:'dg108.sp',name:'Uranyx C17 16.128 - Azul',cost_price:'700.0000',category:{version:1,id:'c3',path:[{name:'Celular'}]},price_table:null,tax:fiscalNcm('85171300'),...extra});
+const regrasDg108M533=(extra={})=>regrasDg115({sku:'dg108.sp',sku_base:'dg108',ncm:'85171300',duimp_padrao:DUIMP_DG053,...origemM533(0),...extra});
+const kitDg108M533=(extra={})=>fullProduct({sku:'dg108.sp+a003.sp',name:'Uranyx C17 16.128 - Azul + Fone',kind:'kit',category:{version:1,id:'c2',path:[{name:'Celular Kit'}]},price_table:null,tax:fiscalNcm(''),structure:{version:1,mode:'virtual',components:[{sku:'dg108.sp',quantity:'1.000'},{sku:'a003.sp',quantity:'1.000'}],expanded:[]},...extra});
+const pecasDg108M533=()=>[pecaM111('dg108.sp','Uranyx C17 16.128 - Azul',50,'700.0000'),pecaM111('a003.sp','Fone',103,'40.0000')];
+async function fiscalM533(product,{rules=regrasDg108M533(),origens=origensM533(),others=[],consulta}={}){
+  const e=await menusEditor(product,{rules,others,consulta}),inner=e.w.fetch,d=e.document;
+  const srv={origens,recusa:null,segurar:null};
+  const reply=(st,body)=>({ok:st<400,status:st,json:async()=>JSON.parse(JSON.stringify(body??null))});
+  const anota=(url,method,body,options)=>e.calls.push({url:String(url),path:String(url).split('?')[0],method,body,credentials:options.credentials,headers:options.headers||{}});
+  e.w.fetch=async(url,options={})=>{
+    const path=String(url).split('?')[0],method=options.method||'GET',body=options.body?JSON.parse(options.body):undefined;
+    if(path==='/api/origens-fiscais'){anota(url,method,body,options);return reply(200,{origens:srv.origens,total:srv.origens.length,pode_editar:true});}
+    if(method==='PUT'&&path.startsWith('/api/produto-regras/')&&body&&'origem_fiscal' in body){
+      if(srv.segurar){const h=srv.segurar;srv.segurar=null;await h;}
+      if(srv.recusa){const r=srv.recusa;srv.recusa=null;anota(url,method,body,options);return reply(r.status,r.body);}
+      if(!e.data.pode_editar){anota(url,method,body,options);return reply(403,{detail:'Só administradores podem fazer isso.'});}
+      const c=String(body.origem_fiscal).trim(),o=srv.origens.find(o=>o.codigo===c);
+      if(!o){anota(url,method,body,options);return reply(400,{detail:{code:'origem_fiscal_invalida',message:`A origem fiscal ${c} não está em Cadastros › Origem fiscal.`}});}
+      Object.assign(e.data,{origem_fiscal:o.codigo,origem_fiscal_texto:o.texto});
+    }
+    return inner(url,options);
+  };
+  const aba=id=>d.querySelector(`[data-product-edit-tab=${id}]`);
+  const fiscal=async()=>{aba('fiscal').click();await ticks();};
+  const caixaOrigem=()=>e.cell('origem_fiscal').querySelector('[data-p2-menu=origem_fiscal]');
+  const reabrir=async()=>{fecharCadastro(d);await ticks(10);d.querySelector('nav [data-page=products]').click();d.querySelector(`[data-edit-product="${product.sku}"]`).click();await ticks(10);};
+  const puts=()=>e.calls.filter(c=>c.method==='PUT').map(c=>[c.url,c.body]);
+  return {...e,srv,aba,fiscal,caixaOrigem,reabrir,puts,erro:()=>d.getElementById('notice').classList.contains('error')};
+}
+
+test('M-533 (a): dg108 — tabs Envio, Especificações, Fiscal (the ficha still opens on Envio); Fiscal shows "0 - Nacional…", NCM 8517.13.00 and the DUIMP of today; VENDA without NCM and DUIMP padrão',async()=>{
+  const e=await fiscalM533(dg108M533());const d=e.document;
+  assert.deepEqual(abasM358(d),[['Envio','true',true],['Especificações','false',false],['Fiscal','false',false]]);
+  assert.deepEqual(abertasM358(d),['shipping'],'abre na Envio, como hoje');
+  // VENDA: Centro de custo, Categoria, Categoria de venda, Condição, Custo, Condição de venda — na mesma ordem.
+  assert.deepEqual([...d.querySelectorAll('.product-group[data-grupo=venda]>.product-group-cells>[data-campo]')].map(c=>c.dataset.campo),['centro_custo','categoria','categoria_venda','condicao','custo','condicao_especial']);
+  assert.equal(d.querySelector('.product-head [data-campo=ncm],.product-head [data-campo=duimp_padrao],.product-head [data-campo=origem_fiscal]'),null,'nada fiscal no alto');
+  await e.fiscal();
+  assert.deepEqual(abertasM358(d),['fiscal']);assert.deepEqual(abasM358(d).filter(a=>a[2]).map(a=>a[0]),['Fiscal']);
+  const sec=d.querySelector('[data-product-section=fiscal]');
+  assert.equal(sec.querySelector('h3,.product-group-title'),null,'sem título, como a Envio');
+  assert.deepEqual([...sec.querySelectorAll('.product-group[data-grupo=fiscal]>.product-group-cells>[data-campo]')].map(c=>[c.dataset.campo,c.querySelector('label').firstChild.textContent]),[['origem_fiscal','Origem fiscal'],['ncm','NCM'],['duimp_padrao','DUIMP padrão *']]);
+  const caixa=e.caixaOrigem();
+  assert.deepEqual([caixa.textContent,caixa.disabled,caixa.type,caixa.name,caixa.classList.contains('sem-seta')],[textoM533(0),false,'button','',true]);
+  assert.equal(caixa.title,`${textoM533(0)}\nVale para o código dg108 em todas as tags.`);
+  assert.equal(e.cell('ncm').querySelector('input').value,'8517.13.00');
+  assert.equal(e.cell('duimp_padrao').querySelector('input').value,DUIMP_DG053);
+  // Nenhuma leitura a mais ao abrir a ficha nem a aba: as origens só são lidas quando o menu abre.
+  assert.equal(e.mine('/api/origens-fiscais').length,0);assert.equal(e.puts().length,0);
+  assert.equal(mudouM362(e),false,'trocar de aba não é mudança');
+  // Com o CSS de verdade: Origem fiscal larga (3 colunas) | NCM (1) | DUIMP padrão larga (3); o texto longo corta com "…".
+  withRealCss(d);const css=el=>e.w.getComputedStyle(el);
+  assert.deepEqual(['origem_fiscal','ncm','duimp_padrao'].map(c=>css(e.cell(c)).gridColumn||'auto'),['span 3','auto','span 3']);
+  const span=caixa.querySelector('span');assert.deepEqual([css(span).overflow,css(span).textOverflow,css(span).whiteSpace],['hidden','ellipsis','nowrap']);
+});
+
+test('M-533 (b): dg108+a003 — tabs Envio, Especificações, Estrutura, Fiscal; the kit has its own Origem fiscal (by its code)',async()=>{
+  const e=await fiscalM533(kitDg108M533(),{rules:regrasDg108M533({sku:'dg108.sp+a003.sp',sku_base:'dg108+a003',ncm:null,duimp_padrao:null}),others:pecasDg108M533()});const d=e.document;
+  assert.deepEqual(abasM358(d).map(a=>a[0]),['Envio','Especificações','Estrutura','Fiscal']);
+  assert.deepEqual(abertasM358(d),['shipping']);
+  e.aba('structure').click();await ticks();assert.deepEqual(abertasM358(d),['structure']);
+  await e.fiscal();assert.deepEqual(abertasM358(d),['fiscal']);
+  assert.equal(e.caixaOrigem().textContent,textoM533(0));
+  assert.equal(e.caixaOrigem().title,`${textoM533(0)}\nVale para o código dg108+a003 em todas as tags.`);
+  assert.equal(e.cell('ncm').querySelector('input').value,'');assert.equal(e.cell('duimp_padrao').querySelector('input').value,'');
+});
+
+test('M-533 (c): changing the Origem fiscal saves right away (PUT with only origem_fiscal), single choice, and the product reopens with it; the menu lists the 9 in code order with the whole text',async()=>{
+  const e=await fiscalM533(dg108M533());const d=e.document;
+  await e.fiscal();
+  const menu=await e.abrir('origem_fiscal');
+  assert.ok(menu);assert.equal(menu.getAttribute('aria-label'),'Origem fiscal');
+  assert.deepEqual(e.mine('/api/origens-fiscais').map(c=>[c.method,c.url,c.credentials]),[['GET','/api/origens-fiscais','same-origin']]);
+  // As 9, de 0 a 8, com o texto inteiro no menu; só a gravada marcada.
+  assert.deepEqual(e.opcoes('origem_fiscal'),ORIGENS_M533.map((_,c)=>[textoM533(c),c===0]));
+  // Clicar na que já está marcada só fecha (nada é gravado).
+  await e.marcar('origem_fiscal',textoM533(0));
+  assert.equal(d.querySelector('[data-p2-menu-box=origem_fiscal]'),null);assert.equal(e.puts().length,0);
+  // Marcar outra troca (escolha única) e grava na hora, só com ela.
+  await e.abrir('origem_fiscal');assert.equal(e.mine('/api/origens-fiscais').length,2,'lidas de novo a cada abertura');
+  let solta;e.srv.segurar=new Promise(r=>{solta=r;});
+  const i=[...e.cell('origem_fiscal').querySelectorAll('[data-p2-menu-opcao]')].find(i=>i.dataset.p2MenuOpcao==='1');i.click();await ticks();
+  // Gravando: a caixa já mostra a escolhida e o menu trava com "Gravando…" (como a Condição).
+  assert.equal(e.caixaOrigem().textContent,textoM533(1));
+  assert.ok([...d.querySelectorAll('[data-p2-menu-box=origem_fiscal] [data-p2-menu-opcao]')].every(o=>o.disabled));
+  assert.equal(d.querySelector('[data-p2-menu-box=origem_fiscal] [aria-busy=true]').textContent,'Gravando…');
+  solta();await ticks(10);
+  assert.deepEqual(e.puts(),[['/api/produto-regras/dg108.sp?categoria=Celular',{origem_fiscal:'1'}]]);
+  assert.equal(e.notice(),`Origem fiscal de dg108: ${textoM533(1)}.`);assert.equal(e.erro(),false);
+  assert.equal(d.querySelector('[data-p2-menu-box=origem_fiscal]'),null,'o menu fecha');
+  assert.deepEqual([e.caixaOrigem().textContent,e.caixaOrigem().hasAttribute('aria-busy')],[textoM533(1),false]);
+  assert.equal(mudouM362(e),false,'grava sozinha: não é mudança do Fechar');
+  // O NCM e a DUIMP padrão não mudam.
+  assert.deepEqual([e.cell('ncm').querySelector('input').value,e.cell('duimp_padrao').querySelector('input').value],['8517.13.00',DUIMP_DG053]);
+  // Reaberto o menu: só a 1 marcada.
+  await e.abrir('origem_fiscal');
+  assert.deepEqual(e.opcoes('origem_fiscal').filter(([,m])=>m).map(([t])=>t),[textoM533(1)]);
+  e.caixaOrigem().click();await ticks();assert.equal(d.querySelector('[data-p2-menu-box=origem_fiscal]'),null,'o clique na caixa fecha');
+  // Fechar e abrir o produto de novo: a mesma (o Fechar não manda a origem: ela já foi gravada).
+  await e.reabrir();
+  assert.deepEqual(abertasM358(d),['shipping']);await e.fiscal();
+  assert.equal(e.caixaOrigem().textContent,textoM533(1));
+  assert.deepEqual(e.puts(),[['/api/produto-regras/dg108.sp?categoria=Celular',{origem_fiscal:'1'}]],'nada mais gravado');
+  assert.ok(!e.requests.some(r=>JSON.stringify(r).includes('origem_fiscal')),'nada da origem no ERP');
+});
+
+test('M-533: the DaVinci refusing the Origem fiscal keeps the stored one with the message; an empty cadastro says so in the menu',async()=>{
+  const e=await fiscalM533(dg108M533());const d=e.document;
+  await e.fiscal();await e.abrir('origem_fiscal');
+  e.srv.recusa={status:400,body:{detail:{code:'origem_fiscal_invalida',message:'A origem fiscal 5 não está em Cadastros › Origem fiscal.'}}};
+  await e.marcar('origem_fiscal',textoM533(5));
+  assert.equal(e.notice(),'A origem fiscal 5 não está em Cadastros › Origem fiscal.');assert.equal(e.erro(),true);
+  assert.equal(e.caixaOrigem().textContent,textoM533(0),'fica a gravada');
+  assert.equal(d.querySelector('[data-p2-menu-box=origem_fiscal]'),null);
+  const v=await fiscalM533(dg108M533(),{origens:[]});await v.fiscal();
+  const menu=await v.abrir('origem_fiscal');
+  assert.equal(menu.querySelector('.p2-menu-nota').textContent,'Nenhuma origem em Cadastros › Origem fiscal.');
+  assert.equal(menu.querySelectorAll('[data-p2-menu-opcao]').length,0);
+});
+
+test('M-533: like the NCM — only the administrator changes it (locked with the hint for the others), open and saved in modo Consulta, "—" and locked with the DaVinci of before (without the field)',async()=>{
+  // Quem não é administrador: a caixa travada, com o texto e "Só o administrador altera.".
+  const v=await fiscalM533(dg108M533(),{rules:regrasDg108M533({pode_editar:false})});
+  await v.fiscal();
+  assert.deepEqual([v.caixaOrigem().disabled,v.caixaOrigem().textContent],[true,textoM533(0)]);
+  assert.equal(v.caixaOrigem().title,`${textoM533(0)}\nVale para o código dg108 em todas as tags.\nSó o administrador altera.`);
+  v.caixaOrigem().click();await ticks();
+  assert.equal(v.document.querySelector('[data-p2-menu-box=origem_fiscal]'),null);assert.equal(v.mine('/api/origens-fiscais').length,0);
+  // Modo Consulta: o administrador abre e grava (como o NCM e a DUIMP padrão).
+  const c=await fiscalM533(dg108M533(),{consulta:{active:true}});
+  assert.ok(c.document.querySelector('#product-edit-form.read-only'));
+  await c.fiscal();await c.abrir('origem_fiscal');await c.marcar('origem_fiscal',textoM533(2));
+  assert.deepEqual(c.puts(),[['/api/produto-regras/dg108.sp?categoria=Celular',{origem_fiscal:'2'}]]);
+  assert.equal(c.caixaOrigem().textContent,textoM533(2));
+  withRealCss(c.document);assert.notEqual(c.w.getComputedStyle(c.caixaOrigem()).pointerEvents,'none');
+  // O DaVinci de antes da M-532 (sem a chave): "—" travada, sem abrir.
+  const a=await fiscalM533(dg108M533(),{rules:regrasDg115({sku:'dg108.sp',sku_base:'dg108'})});
+  await a.fiscal();
+  assert.deepEqual([a.caixaOrigem().textContent,a.caixaOrigem().disabled,a.caixaOrigem().classList.contains('is-vazio')],['—',true,true]);
+  // Sem origem gravada (antes da carga, os dois null): "—", e o administrador escolhe.
+  const n=await fiscalM533(dg108M533(),{rules:regrasDg108M533({origem_fiscal:null,origem_fiscal_texto:null})});
+  await n.fiscal();
+  assert.deepEqual([n.caixaOrigem().textContent,n.caixaOrigem().disabled,n.caixaOrigem().classList.contains('is-vazio')],['—',false,true]);
+  await n.abrir('origem_fiscal');assert.ok(n.opcoes('origem_fiscal').every(([,m])=>!m),'nenhuma marcada');
+  await n.marcar('origem_fiscal',textoM533(0));
+  assert.deepEqual(n.puts(),[['/api/produto-regras/dg108.sp?categoria=Celular',{origem_fiscal:'0'}]]);
+  assert.equal(n.caixaOrigem().textContent,textoM533(0));
+});
+
+test('M-533: the Fiscal tab with the real CSS — the Origem fiscal menu 480px wide (fits a narrow screen), the whole text of each origin; under 1100px the Origem fiscal takes the whole line, under 620px the DUIMP padrão too',async()=>{
+  const e=await fiscalM533(dg108M533());const d=e.document;withRealCss(d);
+  await e.fiscal();const menu=await e.abrir('origem_fiscal'),css=el=>e.w.getComputedStyle(el);
+  assert.deepEqual([css(menu).width,css(menu).maxWidth],['480px',`${e.w.innerWidth-32}px`]);
+  const linha=menu.querySelector('.p2-menu-linha');assert.deepEqual([css(linha).fontSize,css(linha).lineHeight],['12px','16px']);
+  assert.notEqual(css(linha.querySelector('span')).whiteSpace,'nowrap','o texto inteiro, quebrando a linha');
+  const media=[...d.styleSheets].flatMap(s=>[...s.cssRules]).filter(r=>r.media);
+  const regraEm=(largura,sel)=>media.filter(m=>m.media.mediaText.replace(/\s/g,'')===largura).flatMap(m=>[...m.cssRules]).find(r=>(r.selectorText||'').split(',').map(s=>s.trim()).includes(sel));
+  const cel=c=>`.product-group[data-grupo=fiscal]>.product-group-cells>[data-campo=${c}]`;
+  assert.equal(regraEm('(max-width:1099.98px)',cel('origem_fiscal'))?.style.getPropertyValue('grid-column'),'1/-1');
+  assert.equal(regraEm('(max-width:619.98px)',cel('duimp_padrao'))?.style.getPropertyValue('grid-column'),'1/-1');
+  // VENDA continua com as 8 colunas (o lugar do NCM e da DUIMP padrão fica vazio no fim da linha).
+  assert.equal(css(d.querySelector('.product-group[data-grupo=venda]>.product-group-cells')).getPropertyValue('--p2-colunas').trim(),'8');
 });

@@ -305,7 +305,9 @@ def test_m112_grade_de_nove_colunas_com_os_grupos_e_quebra_em_quatro_e_dois():
         ".product-group-cells>[data-campo=nome],.product-head-row>.product-group[data-grupo]{grid-column:1/-1}",
     ):
         assert regra in estreita[: estreita.index("}\n}")], regra
-    assert "[data-campo=duimp_padrao]" not in css
+    # M-533 (06/12/2026): a DUIMP padrão saiu de VENDA para a aba Fiscal; regra de largura dela só lá (largo).
+    for seletor in re.findall(r"[^{}]*\[data-campo=duimp_padrao\][^{}]*\{", re.sub(r"/\*.*?\*/", "", css, flags=re.S)):
+        assert "[data-grupo=fiscal]" in seletor, seletor
     # M-358: as 8 colunas de VENDA só fora das regras de 4 e 2 por linha (abaixo de 1100px não mudam).
     sem_comentarios = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
     assert "--p2-colunas:8" in sem_comentarios.split("@media(max-width:1099.98px){\n .product-head-row")[0]
@@ -1506,7 +1508,11 @@ def test_m276_ncm_em_venda_com_a_duimp_em_uma_coluna():
     assert _regra(css, ".product-head-row>.product-group[data-grupo=venda]") == "grid-column:1/-1"
     assert ".product-group-cells{display:grid;gap:16px;grid-template-columns:repeat(var(--p2-colunas,9),minmax(0,1fr))}" in css
     assert _regra(css, ".product-group[data-grupo=venda]>.product-group-cells") == "--p2-colunas:8"
-    assert "[data-campo=duimp_padrao]" not in css and "[data-campo=ncm]" not in css
+    # M-533 (06/12/2026): NCM e DUIMP padrão foram para a aba Fiscal; regra deles só lá (nenhuma em VENDA).
+    sem_comentarios = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    for campo in ("duimp_padrao", "ncm"):
+        for seletor in re.findall(r"[^{}]*\[data-campo=" + campo + r"\][^{}]*\{", sem_comentarios):
+            assert "[data-grupo=fiscal]" in seletor and "venda" not in seletor, seletor
     estreita = css[css.index("@media(max-width:1099.98px){\n .product-head-row") :]
     estreita = estreita[: estreita.index("}\n}") + 1]
     assert ".product-group-cells>[data-campo]:empty{display:none}" in estreita
@@ -1517,7 +1523,9 @@ def test_m276_ncm_em_venda_com_a_duimp_em_uma_coluna():
     ):
         assert regra in css, regra
     js = (STATIC / "product-details.js").read_text(encoding="utf-8")
-    assert "campos:['centro_custo','categoria','categoria_venda','condicao','custo','condicao_especial','ncm','duimp_padrao']" in js
+    # M-533 (06/12/2026): VENDA sem NCM e DUIMP padrão (foram, iguais, para a aba Fiscal); o resto na mesma ordem.
+    assert "campos:['centro_custo','categoria','categoria_venda','condicao','custo','condicao_especial']" in js
+    assert "const P2_FISCAL=['origem_fiscal','ncm','duimp_padrao'];" in js
     caixa = js[js.index("function productNcmInput") :]
     caixa = caixa[: caixa.index("\n}")]
     assert '<label class="p2-regra"${title}>NCM<input data-p2-ncm maxlength="20" autocomplete="off" aria-label="NCM"' in caixa
@@ -1531,6 +1539,34 @@ def test_m276_ncm_em_venda_com_a_duimp_em_uma_coluna():
     assert "rulesRequest('PUT',rulesUrl(sku),{ncm:limpo.ncm})" in codigo
     assert "Bling" not in ncm and "bling" not in ncm
     assert "data-p2-ncm" not in _mudanca(js), "M-362: grava sozinho, não conta como mudança"
+
+
+# M-533 (06/12/2026): a aba Fiscal, a última (Envio, Especificações[, Estrutura], Fiscal): uma linha com Origem fiscal
+# (largo, 3 colunas), NCM (1) e DUIMP padrão (largo, 3) na grade de 9; abaixo de 1100px a Origem fiscal na linha
+# inteira; abaixo de 620px a DUIMP padrão também. O menu da Origem fiscal com 480px (cabe na tela estreita), no padrão
+# dos menus. A ficha continua abrindo na Envio. O comportamento está em ui.cjs.
+def test_m533_aba_fiscal_com_origem_ncm_e_duimp():
+    css = _css()
+    largo = (
+        ".product-group[data-grupo=fiscal]>.product-group-cells>[data-campo=origem_fiscal],"
+        ".product-group[data-grupo=fiscal]>.product-group-cells>[data-campo=duimp_padrao]"
+    )
+    assert _regra(css, largo) == "grid-column:span 3"
+    assert "@media(max-width:1099.98px){.product-group[data-grupo=fiscal]>.product-group-cells>[data-campo=origem_fiscal]{grid-column:1/-1}}" in css
+    assert "@media(max-width:619.98px){.product-group[data-grupo=fiscal]>.product-group-cells>[data-campo=duimp_padrao]{grid-column:1/-1}}" in css
+    assert _regra(css, ".p2-menu[data-p2-menu-box=origem_fiscal]") == "width:480px;max-width:calc(100vw - 32px)"
+    # Sem cor nova: a caixinha na cor do tema, como as outras.
+    assert _regra(css, ".p2-menu[data-p2-menu-box=origem_fiscal] .p2-menu-linha input[type=checkbox]") == "accent-color:var(--tema-caixa)"
+    js = (STATIC / "product-details.js").read_text(encoding="utf-8")
+    assert "const P2_FISCAL=['origem_fiscal','ncm','duimp_padrao'];" in js
+    assert "...(kit?[['structure','Estrutura',()=>productStructureEditor(product,consulta,menus.tipo_estoque)]]:[]),['fiscal','Fiscal',()=>productFiscal(cells)]];" in js
+    # O PUT da Origem fiscal só com ela (como o NCM), sem comando do ERP nem o Bling.
+    escolha = js[js.index("async function p2ChooseOrigem") :]
+    escolha = escolha[: escolha.index("\n}")]
+    assert "rulesRequest('PUT',rulesUrl(sku),{origem_fiscal:value})" in escolha
+    for proibido in ("command(", "product.tax.save", "Bling", "bling"):
+        assert proibido not in escolha, proibido
+    assert "origem_fiscal" not in _mudanca(js), "grava sozinha, não conta como mudança"
 
 
 # M-371 (03/12/2026): as tags de envio embaixo de Estoque, no Layout, e o quadro do filtro (o mesmo no Layout, no

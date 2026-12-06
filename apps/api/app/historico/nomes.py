@@ -78,6 +78,8 @@ PAGINAS: dict[str, str] = {
     "/cadastros/lojas-email": "Cadastros › Contas e-mail",
     "/cadastros/lojas-servidor": "Cadastros › Contas servidor",
     "/cadastros/marcas": "Cadastros › Marcas",
+    # M-533 (06/12/2026): as origens fiscais da M-532 (só administrador).
+    "/cadastros/origem-fiscal": "Cadastros › Origem fiscal",
     # M-172 (29/11/2026, migration 0532): o quadro de transições de situação dos pedidos.
     "/cadastros/pedidos-transicoes": "Cadastros › Pedidos transições",
     "/cadastros/produtos-categoria": "Cadastros › Produtos categoria",

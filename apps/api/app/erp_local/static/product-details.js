@@ -122,10 +122,12 @@ function p2AskStructureReason(){
 // M-358 (03/12/2026): todas as divisões com título: DESCRIÇÃO (a 1ª linha de antes), DIMENSÕES (à esquerda)
 // ao lado de CERTIFICADO, e VENDA com 8 caixas. A Prioridade foi para a aba Envio, embaixo (productShipping).
 // M-518/M-525 (06/12/2026): + Compras e Vendas, logo depois da Situação (productSwitchCell).
+// M-533 (06/12/2026): NCM e DUIMP padrão saíram de VENDA para a aba Fiscal (productFiscal), iguais; VENDA fica com
+// as 6 caixas de antes, na mesma ordem e largura (as 8 colunas continuam: o lugar das duas fica vazio no fim).
 const productHeadLayout=[
  [{grupo:'descricao',titulo:'DESCRIÇÃO',campos:['nome','composicao','produto_modelo','produto_modelo_fabricante','cor','formato','codigo','situacao','compras','vendas']}],
  [{grupo:'dimensoes',titulo:'DIMENSÕES',campos:['comprimento','largura','altura','peso']},{grupo:'certificado',titulo:'CERTIFICADO',campos:['ean','certificado','modelo','numero','validade','garantia']}],
- [{grupo:'venda',titulo:'VENDA',campos:['centro_custo','categoria','categoria_venda','condicao','custo','condicao_especial','ncm','duimp_padrao']}],
+ [{grupo:'venda',titulo:'VENDA',campos:['centro_custo','categoria','categoria_venda','condicao','custo','condicao_especial']}],
 ];
 const productCell=(campo,cells)=>`<div class="product-head-cell" data-campo="${campo}">${cells[campo]||''}</div>`;
 function productGroup(grupo,titulo,inner,cabeca=''){return `<section class="product-group" data-grupo="${grupo}"><div class="product-group-head"><h3 class="product-group-title">${titulo}</h3>${cabeca}</div><div class="product-group-cells">${inner}</div></section>`;}
@@ -134,6 +136,11 @@ function productHead(cells){
 }
 // M-366 (03/12/2026): a aba Envio (sem título, como a Especificações) é a tabela das tags (productEnvio).
 const productShipping=cells=>`<section class="product-group" data-grupo="envio"><div class="product-group-cells">${productCell('prioridade',cells)}</div></section>`;
+// M-533 (06/12/2026): a aba Fiscal, a última (sem título, como a Envio e a Especificações): uma linha com Origem
+// fiscal (larga) | NCM | DUIMP padrão * (larga). NCM e DUIMP padrão vieram de VENDA com os mesmos valores, regras,
+// travas, asterisco e gravação (productNcmInput, productRulesCells); a Origem fiscal é a de p2OrigemValue.
+const P2_FISCAL=['origem_fiscal','ncm','duimp_padrao'];
+const productFiscal=cells=>`<section class="product-group" data-grupo="fiscal"><div class="product-group-cells">${P2_FISCAL.map(c=>productCell(c,cells)).join('')}</div></section>`;
 // M-125 (28/11/2026): 14 campos obrigatórios — Modelo, Certificado, Número, Validade, as quatro medidas
 // (a caixa Real), Centro de custo, Categoria, Categoria de venda, Tag de envio, Custo (R$) e DUIMP
 // padrão. SÓ UMA MARCA NA TELA: " *" no rótulo e a marca data-p2-obrigatorio ("vazio"/"ok") na caixa.
@@ -831,6 +838,7 @@ function refreshProductRulesCells(){
 // envia, a caixa volta ao que era e o aviso sai em vermelho. Trava (cinza) como a DUIMP padrão: quem não é
 // administrador, carregando ou sem ler do DaVinci; DaVinci de antes (GET sem a chave ncm): travada, sem
 // erro. O cadastro fiscal do ERP (tax_ncm, product.tax.save) não muda. Nada disto vai na lista.
+// M-533 (06/12/2026): o NCM e a DUIMP padrão moram na aba Fiscal (productFiscal), com tudo isto igual.
 const P2_NCM_INVALIDO='NCM inválido: use os 8 números, com ou sem pontos (ex.: 8517.13.00). Nada foi gravado.';
 const productNcmSaving=new Set();
 const p2NcmDigitos=v=>String(v??'').replace(/[.\s-]+/g,'');
@@ -1118,7 +1126,7 @@ function loadP2CatCentros(sku){
   .then(d=>{if(p2CatCentrosSku===sku)p2CatCentros=p2CategoriasComCentro(d);},()=>{if(p2CatCentrosSku===sku)p2CatCentros=null;})
   .finally(()=>{if(editingProduct===sku)refreshProductMenuCells();});
 }
-const p2MenuLabels={composicao:'Composição',produto_modelo:'Produto modelo',cor:'Cor',formato:'Formato',certificado:'Certificado',centro_custo:'Centro de custo',categoria:'Categoria',categoria_venda:'Categoria de venda',prioridade:'Prioridade',condicao:'Condição',tipo_estoque:'Tipo de estoque',tag_envio:'Tag de envio'};
+const p2MenuLabels={composicao:'Composição',produto_modelo:'Produto modelo',cor:'Cor',formato:'Formato',certificado:'Certificado',centro_custo:'Centro de custo',categoria:'Categoria',categoria_venda:'Categoria de venda',prioridade:'Prioridade',condicao:'Condição',tipo_estoque:'Tipo de estoque',tag_envio:'Tag de envio',origem_fiscal:'Origem fiscal'};
 const p2OnlyInform=new Set(['tipo_estoque']);
 // M-508 (05/12/2026): a ajuda do menu Formato, e a troca de Simples para Composto escolhida e ainda não salva
 // ({sku, version, components}: as peças lidas do código pelo servidor). Só na tela até o Fechar.
@@ -1240,6 +1248,20 @@ function p2CondicaoValue(product,d,busy){
  const nomes=Array.isArray(d.condicao_nomes)?d.condicao_nomes.map(String):[];
  return nomes.length?{text:nomes.join(', ')}:{text:'—',empty:true};
 }
+// M-533 (06/12/2026): Origem fiscal (aba Fiscal) — o Código que o DaVinci guarda no produto (origem_fiscal, de
+// Cadastros › Origem fiscal, pelo código sem a tag; o kit tem a sua), escrito como o cadastro ("0 - Nacional, exceto
+// as indicadas nos códigos 3, 4, 5 e 8": origem_fiscal_texto). Na caixa, o que não cabe termina em "…"; a dica traz
+// o texto inteiro. Sem origem, "—". Trava como o NCM: só o administrador muda (também no modo Consulta), e não
+// enquanto carrega ou sem ler do DaVinci; o DaVinci de antes (GET sem a chave) deixa travada, sem erro. Enquanto
+// grava, a caixa já mostra a escolhida; depois, o que o DaVinci devolveu (falhou: o que era).
+function p2OrigemValue(product,d,busy,lock){
+ const m=p2Menu,base={lock,busy,arrow:false};
+ if(m.busy&&m.campo==='origem_fiscal'&&m.sku===product.sku&&m.escolha)return {...base,...m.escolha};
+ if(!d)return {...base,text:busy?'…':'—',empty:true};
+ if(!Object.hasOwn(d,'origem_fiscal'))return {text:'—',empty:true,travada:true,arrow:false};
+ const texto=String(d.origem_fiscal_texto??d.origem_fiscal??'').trim();
+ return {...base,...(texto?{text:texto}:{text:'—',empty:true}),title:p2Juntar(texto,`Vale para o código ${d.sku_base} em todas as tags.`)};
+}
 function productMenuCells(product){
  const {d,busy,lock}=productMenuInfo(product),loading=busy?'…':'—',kit=product.kind==='kit',pendente=!!p2FormatoDe(product.sku);
  const centro=d?p2CentroValue(d):{text:loading,grey:true,title:''};
@@ -1271,6 +1293,8 @@ function productMenuCells(product){
   // M-366: a tabela da aba Envio. M-372: com as regras de prioridade.
   prioridade:productEnvio(product),
   condicao:p2MenuBox('condicao',{...p2CondicaoValue(product,d,busy),title:P2_CONDICAO_NOTA,lock,busy,arrow:false}),
+  // M-533: a 1ª caixa da aba Fiscal.
+  origem_fiscal:p2MenuBox('origem_fiscal',p2OrigemValue(product,d,busy,lock)),
  };
 }
 // M-366: as tags de Cadastros chegaram ou mudaram com o cadastro aberto (loadCatalogLists).
@@ -1325,6 +1349,13 @@ async function p2Options(campo,sku){
   return opcoes.length?{opcoes,topo,nota:`${cfg.so(centro.nome)}.`}:{opcoes,topo,vazio:cfg.nenhum(centro.nome)};
  }
  if(campo==='tag_envio'){const marcada=productRulesData[sku]?.data?.tag_envio;return {opcoes:numeroTags().map(t=>({value:t,label:t,checked:t===marcada}))};}
+ // M-533: Origem fiscal — as de Cadastros › Origem fiscal, lidas agora, na ordem do Código (0 a 8), cada uma com o
+ // texto inteiro ("0 - Nacional, exceto as indicadas nos códigos 3, 4, 5 e 8"), quebrando a linha no menu.
+ if(campo==='origem_fiscal'){
+  const data=await p2Get('/api/origens-fiscais'),marcada=String(productRulesData[sku]?.data?.origem_fiscal??'');
+  const lista=(Array.isArray(data?.origens)?data.origens:[]).filter(o=>o&&o.codigo!=null&&String(o.codigo)!=='').sort((a,b)=>Number(a.codigo)-Number(b.codigo));
+  return {opcoes:lista.map(o=>({value:String(o.codigo),label:String(o.texto||`${o.codigo} - ${o.descricao??''}`),checked:String(o.codigo)===marcada})),vazio:'Nenhuma origem em Cadastros › Origem fiscal.'};
+ }
  if(campo==='condicao'){
   const data=await p2Get('/api/produto-cadastros/condicoes'),marcadas=new Set((productRulesData[sku]?.data?.condicao_ids||[]).map(String));
   // M-201: em A–Z (o DaVinci já manda assim; a tela garante).
@@ -1556,6 +1587,20 @@ async function p2ChoosePorCentro(campo,sku,d,value){
   message(cfg.gravou(data));
  }catch(e){message(e.message,true);}
  if(p2Menu.campo===campo&&p2Menu.sku===sku)p2Close(false);
+ refreshProductMenuCells();refreshProductRulesCells();
+}
+// M-533 (06/12/2026): Origem fiscal — escolha única: marcar outra troca e grava na hora (PUT só com origem_fiscal; o
+// DaVinci registra no Histórico). A marcada não desmarca (todo produto tem origem): clicar nela só fecha o menu.
+async function p2ChooseOrigem(sku,d,value){
+ if(value===String(d.origem_fiscal??'')){p2Close();return;}
+ const opt=p2Menu.opcoes.find(o=>o.value===value);
+ p2Menu.escolha={text:opt?.label||value};
+ p2Busy(true);
+ try{
+  const data=await rulesRequest('PUT',rulesUrl(sku),{origem_fiscal:value});productRulesData[sku]={state:'ok',data};productRulesChanged=true;
+  message(`Origem fiscal de ${data.sku_base}: ${data.origem_fiscal_texto||data.origem_fiscal||opt?.label||value}.`);
+ }catch(e){message(e.message,true);}
+ if(p2Menu.campo==='origem_fiscal'&&p2Menu.sku===sku)p2Close(false);
  refreshProductMenuCells();refreshProductRulesCells();
 }
 // Condição (M-201): escolha única, como a Cor — marcar outra troca (condicao_ids com a escolhida);
@@ -1819,6 +1864,7 @@ function p2Choose(value){
  else if(p2PorCentro(campo))p2ChoosePorCentro(campo,sku,d,value);
  else if(campo==='certificado')p2ChooseCertificado(sku,d,value);
  else if(campo==='condicao')p2ChooseCondicao(sku,d,value);
+ else if(campo==='origem_fiscal')p2ChooseOrigem(sku,d,value);
  else if(campo==='centro_custo')p2ChooseCentro(sku,d,value);
  else if(campo==='categoria')p2ChooseCategoria(sku,value);
  else if(campo==='categoria_venda')p2ChooseVenda(sku,d,value);
@@ -1856,7 +1902,8 @@ function productDetailsForm(){
  const d=product.details||{},consulta=p2Travado(),kit=product.kind==='kit'||!!troca;
  // M-109: sem a aba Estoque. M-111: Estrutura só no produto composto.
  // M-358: Envio | Especificações (a antiga Características) | Estrutura, uma por vez. Abriria noutra: Envio.
- const menus=productMenuCells(product),tabs=[['shipping','Envio',()=>productShipping(menus)],['characteristics','Especificações',()=>productCharacteristics(product)],...(kit?[['structure','Estrutura',()=>productStructureEditor(product,consulta,menus.tipo_estoque)]]:[])];
+ // M-533: + Fiscal, sempre a última (só abre ao clicar; a ficha continua abrindo na Envio).
+ const menus=productMenuCells(product),tabs=[['shipping','Envio',()=>productShipping(menus)],['characteristics','Especificações',()=>productCharacteristics(product)],...(kit?[['structure','Estrutura',()=>productStructureEditor(product,consulta,menus.tipo_estoque)]]:[]),['fiscal','Fiscal',()=>productFiscal(cells)]];
  if(!tabs.some(([id])=>id===productEditTab))productEditTab='shipping';
  const cells={
   nome:`<label>Nome *<input name="name" value="${esc(product.name??'')}" type="text" maxlength="120"></label>`,

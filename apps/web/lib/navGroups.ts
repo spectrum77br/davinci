@@ -165,6 +165,10 @@ export const TABS_CADASTROS_GRUPO: RouteTab[] = abasEmOrdemAZ([
   // executado por ele. Vê quem vê Produtos; criar, editar e excluir, só admin. Entra sozinha
   // entre Marcas e Produtos categoria (abasEmOrdemAZ).
   { to: '/cadastros/pedidos-transicoes', label: 'Pedidos transições', resource: 'cadastro_produtos' },
+  // Origem fiscal (M-533, 06/12/2026): as 9 origens da mercadoria (0 a 8) da M-532, as opções da aba Fiscal da ficha
+  // do Produtos 2. Só administrador (pages/cadastro-origem-fiscal.vue). Entra sozinha entre Marcas e Pedidos
+  // transições (abasEmOrdemAZ).
+  { to: '/cadastros/origem-fiscal', label: 'Origem fiscal', adminOnly: true },
 ])
 
 // M-147 (Harry 28/11/2026, regra do dono: "Sempre obedecer a regra de ordenação de A a Z"): a

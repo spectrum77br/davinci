@@ -112,7 +112,8 @@ const porId = (id) => LISTA.find((t) => t.id === id)
   const labels = nav.TABS_CADASTROS_GRUPO.map((t) => t.label)
   const i = labels.indexOf('Pedidos transições')
   assert.ok(i > 0, 'a sub-aba existe')
-  assert.deepEqual(labels.slice(i - 1, i + 2), ['Marcas', 'Pedidos transições', 'Produtos categoria'], 'entre Marcas e Produtos categoria (A–Z)')
+  // M-533 (06/12/2026): Origem fiscal (só de administrador) entrou entre Marcas e Pedidos transições.
+  assert.deepEqual(labels.slice(i - 2, i + 2), ['Marcas', 'Origem fiscal', 'Pedidos transições', 'Produtos categoria'], 'entre Origem fiscal e Produtos categoria (A–Z)')
   assert.deepEqual([...labels].sort((a, b) => a.localeCompare(b, 'pt-BR')), labels, 'a fileira segue em A–Z')
   const aba = nav.TABS_CADASTROS_GRUPO[i]
   assert.deepEqual(aba, { to: '/cadastros/pedidos-transicoes', label: 'Pedidos transições', resource: 'cadastro_produtos' })

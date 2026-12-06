@@ -746,6 +746,18 @@ header .header-actions #product-edit-aviso.is-solto{position:fixed;z-index:95;to
  .product-group-cells>[data-campo]:empty{display:none}
 }
 @media(max-width:619.98px){.product-head-row,.product-group-cells{grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* M-533 (06/12/2026): a aba Fiscal — Origem fiscal (3 colunas) | NCM (1) | DUIMP padrão (3), na grade de 9 colunas do
+   alto (sobram 2 no fim). Abaixo de 1100px (4 por linha), a Origem fiscal na linha inteira e, embaixo, NCM | DUIMP
+   padrão; abaixo de 620px (2 por linha), a DUIMP padrão também na linha inteira. O menu da Origem fiscal com 480px (na
+   tela estreita, cabe na tela), no padrão dos menus (opções 12px, caixinha na cor do tema), cada origem inteira, quebrando
+   a linha; a caixa corta o texto com "…" como as outras (.p2-menu-caixa>span). */
+.product-group[data-grupo=fiscal]>.product-group-cells>[data-campo=origem_fiscal],.product-group[data-grupo=fiscal]>.product-group-cells>[data-campo=duimp_padrao]{grid-column:span 3}
+.product-head-cell[data-campo=origem_fiscal]{position:relative}
+.p2-menu[data-p2-menu-box=origem_fiscal]{width:480px;max-width:calc(100vw - 32px)}
+.p2-menu[data-p2-menu-box=origem_fiscal] .p2-menu-linha{align-items:flex-start;padding:4px 6px;font-size:12px;line-height:16px}
+.p2-menu[data-p2-menu-box=origem_fiscal] .p2-menu-linha input[type=checkbox]{accent-color:var(--tema-caixa)}
+@media(max-width:1099.98px){.product-group[data-grupo=fiscal]>.product-group-cells>[data-campo=origem_fiscal]{grid-column:1/-1}}
+@media(max-width:619.98px){.product-group[data-grupo=fiscal]>.product-group-cells>[data-campo=duimp_padrao]{grid-column:1/-1}}
 /* M-366 (03/12/2026): a aba Envio — uma faixa de 22px e, na largura da divisão DIMENSÕES, a tabela das tags.
    M-372: na faixa, à direita, o link "Regras de prioridade"; a Prioridade que não cabe termina em "…". */
 .product-group[data-grupo=envio]{display:block}

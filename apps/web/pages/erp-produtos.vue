@@ -86,6 +86,7 @@ const AJUDA_LISTA = {
 // Composição | Produto modelo | Cor | …) e o "Modelo" vira "Modelo do certificado", depois do
 // Certificado (o CERTIFICADO é EAN | Certificado | Modelo do certificado | Número | Validade | Garantia).
 // M-276 (02/12/2026): o NCM digitado entre Condição de venda e DUIMP padrão, e na Observação das tags.
+// M-533 (06/12/2026): a aba Fiscal — o item novo Origem fiscal e, depois dele, NCM e DUIMP padrão (o texto de antes).
 const AJUDA_CADASTRO = {
   titulo: 'Cadastro do produto',
   conteudo: [
@@ -122,7 +123,10 @@ const AJUDA_CADASTRO = {
         { termo: 'Regras de prioridade', texto: 'a geral dá a ordem das tags; a específica vale mais, nos dias e horários marcados, pela hora em que o pedido entrou. Sai pela primeira tag com estoque.' },
         { termo: 'Condição', texto: 'grava na hora; uma só: Novo ou Salvado (as de Cadastros › Produtos condições).' },
         { termo: 'Condição de venda', texto: 'regra especial de margem do produto; abre uma janela própria.' },
-        // M-276 (02/12/2026): o NCM digitado, entre Condição de venda e DUIMP padrão (a ordem da tela).
+        // M-533 (06/12/2026): a aba Fiscal, a última da ficha (depois da Estrutura): Origem fiscal, NCM e DUIMP padrão,
+        // na ordem da tela. NCM e DUIMP padrão com o texto de antes.
+        { termo: 'Origem fiscal', texto: 'o administrador escolhe no menu uma das de Cadastros › Origem fiscal (0 a 8); grava na hora e vale em todas as tags.' },
+        // M-276 (02/12/2026): o NCM digitado (desde a M-533, na aba Fiscal, depois da Origem fiscal).
         { termo: 'NCM', texto: 'o administrador digita os 8 números; grava ao sair do campo e vale em todas as tags. Em branco, mostra em cinza o do cadastro fiscal (só informa). A nota só usa este NCM nos faturadores liberados para isso.' },
         { termo: 'DUIMP padrão', texto: 'grava ao sair do campo.' },
       ],

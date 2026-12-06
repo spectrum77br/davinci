@@ -251,9 +251,10 @@ async function principal() {
     // M-251: o Produto modelo fabricante depois do Produto modelo (a ordem da tela).
     // M-276: o NCM entre Condição de venda e DUIMP padrão (a ordem da tela).
     // M-294: a Prioridade depois da Tag de envio (a ordem da tela); M-366: o item Tag de envio virou Envio.
+    // M-533: a aba Fiscal, a última da ficha (depois da Estrutura): Origem fiscal (novo), NCM e DUIMP padrão, no fim.
     assert.deepEqual(secaoC('Como ler os campos').itens.map((i) => i.termo), ['Asterisco (*)', 'Composição', 'Produto modelo', 'Produto modelo fabricante', 'Cor',
       'EAN', 'Certificado', 'Modelo do certificado', 'Número e Validade', 'Garantia (meses)', 'Dimensões', 'Centro de custo e Categoria',
-      'Categoria de venda', 'Envio', 'Prioridade', 'Regras de prioridade', 'Condição', 'Condição de venda', 'NCM', 'DUIMP padrão'])
+      'Categoria de venda', 'Envio', 'Prioridade', 'Regras de prioridade', 'Condição', 'Condição de venda', 'Origem fiscal', 'NCM', 'DUIMP padrão'])
     const item = (termo) => secaoC('Como ler os campos').itens.find((i) => i.termo === termo).texto
     assert.deepEqual(['EAN', 'Certificado', 'Modelo do certificado', 'Número e Validade', 'Garantia (meses)'].map(item), [
       'o administrador digita; grava ao sair do campo. Em branco, vale o da linha da tela Vendas.',
@@ -278,6 +279,8 @@ async function principal() {
     // M-276: o texto exato do pedido; a DUIMP padrão continua igual.
     assert.equal(item('NCM'), 'o administrador digita os 8 números; grava ao sair do campo e vale em todas as tags. Em branco, mostra em cinza o do cadastro fiscal (só informa). A nota só usa este NCM nos faturadores liberados para isso.')
     assert.equal(item('DUIMP padrão'), 'grava ao sair do campo.')
+    // M-533: o item novo, com a regra da aba Fiscal (o menu de Cadastros › Origem fiscal, só o administrador muda).
+    assert.equal(item('Origem fiscal'), 'o administrador escolhe no menu uma das de Cadastros › Origem fiscal (0 a 8); grava na hora e vale em todas as tags.')
     assert.equal(secaoC('Como ler os campos').itens.find((i) => i.termo === 'Modelo'), undefined, 'o "Modelo" virou "Modelo do certificado"')
     assert.ok(!JSON.stringify(CADASTRO).includes('Com certificado que tem número, é o do certificado e trava'), 'o texto antigo do Modelo saiu')
     assert.ok(!/Bling/.test(JSON.stringify(CADASTRO)), 'sem citar o Bling')
