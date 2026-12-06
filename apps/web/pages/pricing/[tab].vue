@@ -4274,7 +4274,7 @@ const conferenciaGuardada = ref<{ contas?: string[]; dep: string } | null>(null)
 // revisão: antes só zerava no primeiro guardar, e a 4ª guardada do dia sumia
 // em silêncio).
 let tentativasGuardada = 0
-const AVISO_GUARDADA = 'A sua começa sozinha assim que ela terminar (deixe a Tabela aberta).'
+const AVISO_GUARDADA = 'A sua começa sozinha assim que ela terminar (deixe a tela Vendas aberta).'
 
 function guardarConferencia(contas: string[] | undefined, dep: string) {
   conferenciaGuardada.value = { contas, dep }
@@ -4353,7 +4353,7 @@ function textoErroConferencia(codigo: string | null | undefined): string {
 const ERROS_CELULA: Record<string, string> = {
   so_no_servidor: 'a conferência só roda no servidor',
   celula_em_conferencia: 'esta célula já está sendo conferida',
-  account_not_found: 'esta conta não aparece mais na sua Tabela',
+  account_not_found: 'esta conta não aparece mais na sua tela Vendas',
   product_not_found: 'este produto não existe mais',
   produto_sem_departamento: 'este produto não está em nenhuma aba',
 }

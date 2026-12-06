@@ -12,7 +12,8 @@ const { parse } = require('vue/compiler-sfc')
 
 const web = (rel) => path.resolve(__dirname, '..', rel)
 const ler = (rel) => fs.readFileSync(web(rel), 'utf8')
-const NOME_ANTIGO = /tabela\s+de\s+pre[çc]os?\b/i
+// Também as formas curtas que a tela usava: "Tabela Preços" e "Tab. Preço".
+const NOME_ANTIGO = /tab(?:ela|\.)?\s*(?:de\s+)?pre[çc]os?\b/i
 
 // Os textos de um código TS/JS (strings e templates), sem os comentários.
 function textosDoCodigo(codigo, arquivo) {
@@ -82,6 +83,9 @@ function textosDoCodigo(codigo, arquivo) {
   const dt = ler('pages/store-info.vue')
   assert.match(dt, /<dt>Vendas<\/dt><dd :class="row\.has_pricing/, 'Lojas: "Vendas: Sim/Não"')
   assert.match(dt, /\{ chave: 'has_pricing', rotulo: 'Vendas', th: 'w-20 text-center' \}/, 'Lojas: a coluna (era "Tab. Preço")')
+  // A lista de telas que a Equipe da conta cerca (dica da coluna e os dois avisos): Vendas, não "Preços".
+  assert.equal((dt.match(/em Pedidos, Produtos, Vendas, Logística e Faturamento/g) || []).length, 3, 'Lojas › Equipe: as telas com Vendas')
+  assert.doesNotMatch(dt, /Produtos, Preços, Logística/)
   const cc = ler('pages/cadastro-centro-custo.vue')
   assert.match(cc, /<th class="px-2 py-2">Vendas<\/th>\s*<th class="px-2 py-2">Tabela de contas<\/th>/, 'Centro de custo: a caixinha Vendas, no mesmo lugar')
 }

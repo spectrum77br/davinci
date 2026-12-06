@@ -467,7 +467,7 @@ const COLUNAS: ColunaLayout[] = [
   { chave: 'nf_impressao_id', rotulo: 'Impressão', th: 'min-w-[110px] text-center' },
   { chave: 'cpf_name', rotulo: 'Responsável', th: 'min-w-[140px] text-center' },
   { chave: 'commercial_team', rotulo: 'Equipe', th: 'min-w-[130px] text-center',
-    dica: 'É a equipe que vê a conta: trocar aqui muda quem a vê em Pedidos, Produtos, Preços, Logística e Faturamento. O Atendimento é por pessoa (Usuários › Contas no atendimento).' },
+    dica: 'É a equipe que vê a conta: trocar aqui muda quem a vê em Pedidos, Produtos, Vendas, Logística e Faturamento. O Atendimento é por pessoa (Usuários › Contas no atendimento).' },
   { chave: 'server', rotulo: 'Servidor', th: 'min-w-[80px] text-center' },
   { chave: 'cnpj', rotulo: 'CNPJ', th: 'min-w-[140px] text-center' },
   { chave: 'banco', rotulo: 'Banco', th: 'min-w-[110px] text-center' },
@@ -767,8 +767,8 @@ async function commitEdit() {
     const antes = row.commercial_team == null ? 'Sem equipe' : rotuloEquipeLoja(row.commercial_team)
     const depois = rotuloEquipeLoja(nova)
     const aviso = nova == null
-      ? `Tirar a equipe da conta "${loja}" (${antes})? Os vendedores de equipe deixam de ver esta conta em Pedidos, Produtos, Preços, Logística e Faturamento.\n\nO Atendimento (conversas, e-mails, Garantia) é por pessoa e não muda: ajuste em Usuários › Contas no atendimento.`
-      : `Mudar a conta "${loja}" de ${antes} para ${depois}? Ela passa a aparecer para a ${depois} e sai da que via antes em Pedidos, Produtos, Preços, Logística e Faturamento.\n\nO Atendimento (conversas, e-mails, Garantia) é por pessoa e não muda: ajuste em Usuários › Contas no atendimento.`
+      ? `Tirar a equipe da conta "${loja}" (${antes})? Os vendedores de equipe deixam de ver esta conta em Pedidos, Produtos, Vendas, Logística e Faturamento.\n\nO Atendimento (conversas, e-mails, Garantia) é por pessoa e não muda: ajuste em Usuários › Contas no atendimento.`
+      : `Mudar a conta "${loja}" de ${antes} para ${depois}? Ela passa a aparecer para a ${depois} e sai da que via antes em Pedidos, Produtos, Vendas, Logística e Faturamento.\n\nO Atendimento (conversas, e-mails, Garantia) é por pessoa e não muda: ajuste em Usuários › Contas no atendimento.`
     // Fecha a edição antes do confirm: o blur do select chamaria de novo.
     cancelEdit()
     if (!confirm(aviso)) return
