@@ -52,7 +52,7 @@ e DEPOIS do upgrade:
      WHERE table_schema = 'davinci' AND table_name = 'segments'
        AND column_name = 'min_margin';                                            -- depois: 0
 
-`SET LOCAL lock_timeout = '5s'` como na 0552/0571: `segments` e a view são lidas a toda hora; se
+`SET LOCAL lock_timeout = '5s'` como na 0552: `segments` e a view são lidas a toda hora; se
 algo as segurar por mais de 5 s, a migration desiste sem mudar nada (nem a cópia fica) e é só
 rodar de novo.
 

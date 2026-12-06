@@ -35,8 +35,8 @@ da cópia pelo id. Segmento criado depois do upgrade fica sem medida. A cópia c
 (para subir de novo, ela tem de ser apagada à mão antes, depois de conferida). Sem a cópia, o
 downgrade para com erro e nada muda.
 
-Revision ID: 0571_segments_sem_medidas
-Revises: 0569_prioridade_dv
+Revision ID: 0583_segments_sem_medidas
+Revises: 0582_segments_sem_min_margin
 Create Date: 2026-12-05
 """
 
@@ -47,8 +47,8 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision: str = "0571_segments_sem_medidas"
-down_revision: str | None = "0569_prioridade_dv"
+revision: str = "0583_segments_sem_medidas"
+down_revision: str | None = "0582_segments_sem_min_margin"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -84,7 +84,7 @@ def upgrade() -> None:
     op.execute(
         f'COMMENT ON TABLE "{SCHEMA}".{COPIA} IS'
         " 'M-498 (05/12/2026): altura, largura, comprimento e peso de todos os segmentos antes"
-        " de as 4 colunas saírem de segments (migration 0571). O downgrade devolve daqui.'"
+        " de as 4 colunas saírem de segments (migration 0583). O downgrade devolve daqui.'"
     )
     for coluna in MEDIDAS:
         op.drop_column(TABELA, coluna, schema=SCHEMA)

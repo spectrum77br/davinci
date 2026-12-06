@@ -32,7 +32,7 @@ Esperado na produção (leitura de 05/12/2026 16:18): 227 linhas em 7 categorias
     SELECT count(*) FROM davinci.segment_special_dates_backup_m499_20261205;  -- depois: 227
     SELECT to_regclass('davinci.segment_special_dates');                      -- depois: vazio
 
-`SET LOCAL lock_timeout = '5s'` como na 0571: se algo segurar a tabela (ou `segments`, de onde
+`SET LOCAL lock_timeout = '5s'` como na 0583: se algo segurar a tabela (ou `segments`, de onde
 sai a FK) por mais de 5 s, a migration desiste sem mudar nada (nem a cópia fica) e é só rodar de
 novo.
 
@@ -44,8 +44,8 @@ levado junto). A cópia continua no banco (para subir de novo, ela tem de ser ap
 depois de conferida). Sem a cópia, o downgrade para com erro e nada muda. O gatilho do Histórico
 volta sozinho no garantir_gatilhos diário do worker.
 
-Revision ID: 0572_segmento_sem_condicao_especial
-Revises: 0571_segments_sem_medidas
+Revision ID: 0584_segmento_sem_condicao_especial
+Revises: 0583_segments_sem_medidas
 Create Date: 2026-12-05
 """
 
@@ -54,8 +54,8 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "0572_segmento_sem_condicao_especial"
-down_revision: str | None = "0571_segments_sem_medidas"
+revision: str = "0584_segmento_sem_condicao_especial"
+down_revision: str | None = "0583_segments_sem_medidas"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -98,7 +98,7 @@ def upgrade() -> None:
     op.execute(
         f'COMMENT ON TABLE "{SCHEMA}".{COPIA} IS'
         " 'M-499 (05/12/2026): segment_special_dates inteira (a Condição Especial do segmento)"
-        " antes do DROP da migration 0572. O downgrade devolve daqui.'"
+        " antes do DROP da migration 0584. O downgrade devolve daqui.'"
     )
     op.execute(f'DROP TABLE "{SCHEMA}".{TABELA}')
 

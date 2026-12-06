@@ -1,7 +1,7 @@
 # ruff: noqa: S608 — o schema rascunho da migration é o do teste (conftest), não do usuário.
-"""M-498 (05/12/2026): migration 0571 — a cópia das 4 medidas do segmento e o DROP delas.
+"""M-498 (05/12/2026): migration 0583 — a cópia das 4 medidas do segmento e o DROP delas.
 
-O conftest monta o schema de teste pelo `create_all` do modelo (já sem as 4 colunas). Aqui a 0571
+O conftest monta o schema de teste pelo `create_all` do modelo (já sem as 4 colunas). Aqui a 0583
 roda de verdade num schema rascunho com `segments` como está HOJE (as 4 colunas, os 27 segmentos
 da leitura de 05/12/2026, 9 deles com medida): (a) a cópia tem as 27 linhas e as 9 com os valores
 de hoje; (b) `segments` fica com as mesmas linhas e as outras colunas iguais, linha a linha, e com
@@ -29,7 +29,7 @@ from app.models import Base, Segment
 
 D = Decimal
 _RAIZ = Path(__file__).resolve().parent.parent
-_MIGRATION = _RAIZ / "alembic" / "versions" / "0571_segments_sem_medidas.py"
+_MIGRATION = _RAIZ / "alembic" / "versions" / "0583_segments_sem_medidas.py"
 MEDIDAS = ("altura", "largura", "comprimento", "peso")
 COPIA = "segments_backup_m498_20261205"
 # As colunas que ficam (as do modelo): iguais, linha a linha, antes e depois.
@@ -65,23 +65,23 @@ ARVORE = {
 
 
 def _carregar():
-    spec = importlib.util.spec_from_file_location("migration_0571", _MIGRATION)
+    spec = importlib.util.spec_from_file_location("migration_0583", _MIGRATION)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
 
 
-def test_0571_depois_da_0569_e_uma_ponta_so():
+def test_0583_depois_da_0582_e_uma_ponta_so():
     from alembic.config import Config
     from alembic.script import ScriptDirectory
 
     mod = _carregar()
-    assert (mod.revision, mod.down_revision) == ("0571_segments_sem_medidas", "0569_prioridade_dv")
+    assert (mod.revision, mod.down_revision) == ("0583_segments_sem_medidas", "0582_segments_sem_min_margin")
     assert (mod.COPIA, mod.MEDIDAS) == (COPIA, MEDIDAS)
     cfg = Config(str(_RAIZ / "alembic.ini"))
     cfg.set_main_option("script_location", str(_RAIZ / "alembic"))
     script = ScriptDirectory.from_config(cfg)
-    # Uma ponta só (com duas, o `alembic upgrade head` do deploy recusa), e a 0571 nela.
+    # Uma ponta só (com duas, o `alembic upgrade head` do deploy recusa), e a 0583 nela.
     (ponta,) = script.get_heads()
     assert mod.revision in {r.revision for r in script.iterate_revisions(ponta, "base")}
 
@@ -118,10 +118,10 @@ async def _colunas(db: AsyncSession, schema: str, tabela: str) -> list[tuple]:
     ]
 
 
-async def test_migration_0571_copia_apaga_e_volta(db: AsyncSession):
+async def test_migration_0583_copia_apaga_e_volta(db: AsyncSession):
     mod = _carregar()
     modelo = Base.metadata.schema
-    r = f"{modelo}_m0571"
+    r = f"{modelo}_m0583"
     seg, datas = f'"{r}".segments', f'"{r}".segment_special_dates'
 
     async def sql(comando: str, **valores):
@@ -132,7 +132,7 @@ async def test_migration_0571_copia_apaga_e_volta(db: AsyncSession):
     await sql(f'DROP SCHEMA IF EXISTS "{r}" CASCADE')
     await sql(f'CREATE SCHEMA "{r}"')
     await sql(f'CREATE TABLE {seg} (LIKE "{modelo}".segments INCLUDING ALL)')
-    # segment_special_dates como está hoje (0569), à mão e sem o LIKE: a M-499 tira o modelo dela,
+    # segment_special_dates como está hoje (0582), à mão e sem o LIKE: a M-499 tira o modelo dela,
     # e o schema do conftest deixa de ter a tabela. A FK para segments fica, como na produção.
     await sql(
         f"CREATE TABLE {datas} (id uuid PRIMARY KEY, segment_id uuid NOT NULL"
@@ -140,7 +140,7 @@ async def test_migration_0571_copia_apaga_e_volta(db: AsyncSession):
         " min_margin numeric(6, 4), nome_contem text, sku_contem text,"
         " created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL)"
     )
-    # A tabela como está hoje (0569): as 4 colunas da 0149.
+    # A tabela como está hoje (0582): as 4 colunas da 0149.
     for c in MEDIDAS:
         await sql(f"ALTER TABLE {seg} ADD COLUMN {c} NUMERIC(10, 3)")
     hoje_colunas = await _colunas(db, r, "segments")
@@ -265,7 +265,7 @@ async def test_migration_0571_copia_apaga_e_volta(db: AsyncSession):
 async def test_downgrade_sem_a_copia_para_sem_mudar_nada(db: AsyncSession):
     mod = _carregar()
     modelo = Base.metadata.schema
-    r = f"{modelo}_m0571b"
+    r = f"{modelo}_m0583b"
     await db.execute(text(f'DROP SCHEMA IF EXISTS "{r}" CASCADE'))
     await db.execute(text(f'CREATE SCHEMA "{r}"'))
     await db.execute(text(f'CREATE TABLE "{r}".segments (LIKE "{modelo}".segments INCLUDING ALL)'))
