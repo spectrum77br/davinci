@@ -260,9 +260,12 @@ const script = descriptor.scriptSetup.content
   assert.match(barra, /<button v-if="podeEditar" type="button" class="btn btn-sm h-7 py-0" data-acao="incluir" @click="abrirCadastro\(\)">\s*<Plus class="size-4 mr-1" \/> Incluir\s*<\/button>/, '+ Incluir branco, só para quem mexe')
   // M-543: à direita da barra (ml-auto, depois do menu do Layout): Selecionar todos | lixeira |
   // contador com o × (o × só com seleção); Selecionar todos e a lixeira só para quem mexe.
+  // Revisão (06/12): o grupo termina na borda direita da tabela (a margem da direita é o que sobra
+  // além dos 72rem da moldura max-w-6xl; em tela larga ele não fica solto longe da tabela) e a
+  // lixeira é quadrada como a do modelo (28px; no celular, 40px, a altura dos botões lá).
   const direita = acoes.slice(acoes.indexOf('</PopoverRoot>'))
-  assert.match(direita, /<div class="ml-auto flex items-center gap-2" data-selecao>\s*<template v-if="podeEditar">\s*<label class="flex cursor-pointer items-center gap-1\.5 whitespace-nowrap text-xs font-medium">\s*<input\s+type="checkbox"\s+class="size-4 shrink-0 accent-primary"\s+:checked="todasSelecionadas"\s+:disabled="!transicoesVisiveis\.length"\s+data-acao="selecionar-todos"\s+@change="alternarTodas"\s*\/>\s*Selecionar todos\s*<\/label>/)
-  assert.match(direita, /<button\s+type="button"\s+class="btn btn-sm h-7 py-0 px-2"\s+:disabled="!selecionadas\.length"\s+title="Excluir selecionadas"\s+aria-label="Excluir selecionadas"\s+data-acao="excluir-selecionadas"\s+@click="pedirExclusao"\s*>\s*<Trash2 class="size-4" \/>\s*<\/button>\s*<\/template>/, 'a lixeira, desligada sem seleção')
+  assert.match(direita, /<div class="ml-auto mr-\[max\(0px,calc\(100%_-_72rem\)\)\] flex items-center gap-2" data-selecao>\s*<template v-if="podeEditar">\s*<label class="flex cursor-pointer items-center gap-1\.5 whitespace-nowrap text-xs font-medium">\s*<input\s+type="checkbox"\s+class="size-4 shrink-0 accent-primary"\s+:checked="todasSelecionadas"\s+:disabled="!transicoesVisiveis\.length"\s+data-acao="selecionar-todos"\s+@change="alternarTodas"\s*\/>\s*Selecionar todos\s*<\/label>/)
+  assert.match(direita, /<button\s+type="button"\s+class="btn btn-sm h-7 w-7 p-0 max-lg:w-10"\s+:disabled="!selecionadas\.length"\s+title="Excluir selecionadas"\s+aria-label="Excluir selecionadas"\s+data-acao="excluir-selecionadas"\s+@click="pedirExclusao"\s*>\s*<Trash2 class="size-4" \/>\s*<\/button>\s*<\/template>/, 'a lixeira, desligada sem seleção')
   assert.match(direita, /<span class="flex items-center gap-1 whitespace-nowrap text-xs text-muted-foreground" data-contador>\s*\{\{ contador \}\}\s*<button\s+v-if="selecionadas\.length"[\s\S]*?title="Limpar seleção"[\s\S]*?@click="limparSelecao"\s*>×<\/button>/)
   // O menu do Layout: o do molde. M-413: preso no botão (sem âncora), alinhado à esquerda dele.
   assert.doesNotMatch(tpl, /PopoverAnchor/)
@@ -481,7 +484,7 @@ const so = (...marcadas) => Object.fromEntries(ACOES.map((c) => [c, marcadas.inc
       assert.ok(ordemH.every((i, k) => i > 0 && (k === 0 || i > ordemH[k - 1])), 'Layout | Excel | Atualizar | + Incluir … Selecionar todos | lixeira | contador')
       assert.match(barraH, /<button type="button" class="btn btn-sm h-7 py-0" data-acao="incluir"><i data-icone="Plus" class="size-4 mr-1"><\/i> Incluir <\/button>/, '+ Incluir branco')
       assert.match(barraH, /<input type="checkbox" class="size-4 shrink-0 accent-primary" data-acao="selecionar-todos"> Selecionar todos <\/label>/, 'Selecionar todos, desmarcada')
-      assert.match(barraH, /<button type="button" class="btn btn-sm h-7 py-0 px-2" disabled title="Excluir selecionadas" aria-label="Excluir selecionadas" data-acao="excluir-selecionadas"><i data-icone="Trash2" class="size-4"><\/i><\/button>/, 'lixeira desligada sem seleção')
+      assert.match(barraH, /<button type="button" class="btn btn-sm h-7 w-7 p-0 max-lg:w-10" disabled title="Excluir selecionadas" aria-label="Excluir selecionadas" data-acao="excluir-selecionadas"><i data-icone="Trash2" class="size-4"><\/i><\/button>/, 'lixeira desligada sem seleção')
       assert.match(barraH, /data-contador>38 transições · 0 selecionadas <\/span>/, 'o contador, sem o ×')
       assert.doesNotMatch(barraH, /data-acao="limpar-selecao"/)
     }
@@ -734,7 +737,7 @@ const so = (...marcadas) => Object.fromEntries(ACOES.map((c) => [c, marcadas.inc
     assert.equal(estado.contador, '38 transições · 2 selecionadas')
     let h = await html()
     assert.match(h, /data-contador>38 transições · 2 selecionadas <button type="button" class="inline-flex size-5 items-center justify-center rounded text-sm leading-none hover:bg-muted" title="Limpar seleção" aria-label="Limpar seleção" data-acao="limpar-selecao">×<\/button><\/span>/, 'o × com seleção')
-    assert.match(h, /<button type="button" class="btn btn-sm h-7 py-0 px-2" title="Excluir selecionadas"/, 'a lixeira liga')
+    assert.match(h, /<button type="button" class="btn btn-sm h-7 w-7 p-0 max-lg:w-10" title="Excluir selecionadas"/, 'a lixeira liga')
     assert.match(tabelaDe(h), /checked aria-label="Selecionar Atendido → Em aberto" data-selecionar/)
     assert.equal((tabelaDe(h).match(/ checked aria-label="Selecionar /g) || []).length, 2)
     // Desmarcar uma: 1 selecionada (singular).

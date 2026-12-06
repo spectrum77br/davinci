@@ -645,8 +645,11 @@ await load()
         </PopoverRoot>
         <!-- M-543: à direita da barra (como Estoque › Produtos): "Selecionar todos" (as linhas da
              tela), a lixeira das marcadas (desligada sem seleção) e o contador, com o × que limpa
-             a seleção. Quem não mexe vê só o contador das linhas. -->
-        <div class="ml-auto flex items-center gap-2" data-selecao>
+             a seleção. Quem não mexe vê só o contador das linhas. O grupo termina na borda direita
+             da tabela (a moldura vai até 72rem = 1152px): em tela larga, a margem da direita é o
+             que sobra além dos 72rem; abaixo disso, zero. A lixeira é quadrada (28px; no celular,
+             40px, a altura dos botões lá), como a do modelo. -->
+        <div class="ml-auto mr-[max(0px,calc(100%_-_72rem))] flex items-center gap-2" data-selecao>
           <template v-if="podeEditar">
             <label class="flex cursor-pointer items-center gap-1.5 whitespace-nowrap text-xs font-medium">
               <input
@@ -661,7 +664,7 @@ await load()
             </label>
             <button
               type="button"
-              class="btn btn-sm h-7 py-0 px-2"
+              class="btn btn-sm h-7 w-7 p-0 max-lg:w-10"
               :disabled="!selecionadas.length"
               title="Excluir selecionadas"
               aria-label="Excluir selecionadas"

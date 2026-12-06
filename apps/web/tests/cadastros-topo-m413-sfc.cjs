@@ -222,7 +222,7 @@ function fileiras(h) {
       // M-543: "+ Incluir" branco (sem btn-primary), só de quem pode; à direita, só o grupo da seleção.
       assert.match(b, new RegExp(`<button v-if="${novo}" type="button" class="btn btn-sm h-7 py-0" data-acao="incluir"[^>]*>\\s*<Plus class="size-4 mr-1" \\/> Incluir`), `${rel}: + Incluir só de quem pode`)
       assert.doesNotMatch(b, /novo-cadastro|Novo cadastro/, `${rel}: saiu o + Novo cadastro`)
-      const direita = b.indexOf('<div class="ml-auto flex items-center gap-2" data-selecao>')
+      const direita = b.indexOf('<div class="ml-auto mr-[max(0px,calc(100%_-_72rem))] flex items-center gap-2" data-selecao>')
       assert.ok(direita > b.indexOf('</PopoverRoot>'), `${rel}: a seleção à direita, depois dos botões`)
       assert.doesNotMatch(b.slice(0, direita), /btn-ghost|<Button\b|ml-auto|justify-end/, `${rel}: os botões da esquerda`)
       assert.equal((b.match(/ml-auto/g) || []).length, 1, `${rel}: só a seleção à direita`)
