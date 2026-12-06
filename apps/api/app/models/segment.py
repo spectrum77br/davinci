@@ -1,11 +1,9 @@
-from decimal import Decimal
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
     Boolean,
     ForeignKey,
     Integer,
-    Numeric,
     String,
     Text,
     UniqueConstraint,
@@ -42,13 +40,18 @@ class Segment(Base, TimestampMixin):
     active: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=text("true")
     )
-    min_margin: Mapped[Decimal | None] = mapped_column(Numeric(6, 4), nullable=True)
+    # M-537 (06/12/2026): a Margem Mín do segmento (`min_margin`, em fração) saiu do modelo: desde
+    # a M-506 ela não decide a margem do pedido, e só a aba Segmentos (que saiu na M-496) a
+    # editava. GET /api/segments e /tree não a devolvem; POST e PATCH que ainda a mandem não gravam
+    # nada. A coluna sai do banco na migration 0582, que guarda os valores em
+    # segments_backup_m537_<data> e recria a vw_bling_pedidos sem ela; este código vai ao ar ANTES
+    # dela (com a coluna ainda no banco, o SELECT do modelo só não a lê).
     # M-322 (03/12/2026, migration 0552): só na categoria de venda (filha de uma raiz). Desmarcada,
     # a categoria pode vender abaixo da Margem mínima da conta e fica fora do Custo total calculado
     # por ela (services/pricing/custo_total). Toda categoria nasce marcada; só o PATCH
-    # /api/produto-cadastros/categorias-venda/{id} (administrador) muda. NÃO é o `min_margin`
-    # acima, que não muda. M-497 (05/12/2026): na Margem, desmarcada = mínima 0% no pedido;
-    # marcada = a Margem mínima da conta (routers/margens._MARGEM_MINIMA_SQL).
+    # /api/produto-cadastros/categorias-venda/{id} (administrador) muda. M-497 (05/12/2026): na
+    # Margem, desmarcada = mínima 0% no pedido; marcada = a Margem mínima da conta
+    # (routers/margens._MARGEM_MINIMA_SQL).
     obedece_margem_minima: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=text("true")
     )

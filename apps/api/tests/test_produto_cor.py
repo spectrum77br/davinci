@@ -92,7 +92,6 @@ async def cena(db: AsyncSession, make_user):
         slug="regular",
         parent_id=raiz_cel.id,
         sort_order=2,
-        min_margin=Decimal("0.18"),
     )
     queima = Segment(
         name="Queima de estoque",
@@ -100,7 +99,6 @@ async def cena(db: AsyncSession, make_user):
         parent_id=raiz_mala.id,
         sort_order=4,
         active=False,
-        min_margin=Decimal("-0.15"),
     )
     db.add_all([regular, queima])
     await db.flush()
@@ -392,7 +390,8 @@ async def test_lista_traz_os_campos_do_cadastro_de_todos_de_uma_vez(
         "condicao_ids": [],
         "condicao_nomes": [],
         "margem_min": 0.2,
-        "margem_min_herdada": 0.18,
+        # M-537 (06/12/2026): sem margem herdada (a chave fica, vazia).
+        "margem_min_herdada": None,
         "centro_custo": "Mala",
         "centro_custo_herdado": "Celular",
         "tem_linha": True,
@@ -471,17 +470,17 @@ async def test_lista_traz_os_campos_do_cadastro_de_todos_de_uma_vez(
     assert p["dg116.ra"]["cor"] is None and p["dg116.ra"]["margem_min"] is None
     assert (p["dg116.ra"]["condicao_vigente"], p["dg116.ra"]["condicao_piso"]) == (True, 0.05)
     assert p["dg116.ra"]["condicao_resumo"].endswith("· piso 5%")
-    # Sem linha: a margem da Queima (z) e o centro pela categoria; nada de foto/embalagem.
+    # Sem linha: o centro pela categoria; nada de foto/embalagem. M-537: sem a margem da Queima.
     z = p["z2821"]
     assert (z["margem_min_herdada"], z["centro_custo_herdado"], z["tem_linha"]) == (
-        -0.15,
+        None,
         "Mala",
         False,
     )
     assert (z["categoria_venda"], z["foto"], z["embalagem"]) == (None, False, False)
     a = p["a001.ci"]
     assert (a["margem_min_herdada"], a["centro_custo_herdado"], a["tem_linha"]) == (
-        0.09,
+        None,
         None,
         False,
     )

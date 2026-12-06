@@ -100,7 +100,6 @@ async def cena(db: AsyncSession, make_user):
         slug="robusto",
         parent_id=celular.id,
         sort_order=0,
-        min_margin=Decimal("0.18"),
         duimp_padrao=_DUIMP_ROBUSTO,
     )
     db.add(robusto)
@@ -338,5 +337,6 @@ async def test_falha_no_cinza_da_duimp_nao_derruba_a_lista(
     assert p["dg115.ci+a004.ci"]["duimp_padrao"] == _DUIMP_KIT
     assert p["a004.ci"]["ean_efetivo"] == "7908855913724"
     assert p["a004.ci"]["fotos_medidas_count"] == 3
-    assert p["a004.ci"]["margem_min_herdada"] is not None
+    # M-537 (06/12/2026): a chave da margem herdada continua vindo, sempre vazia.
+    assert "margem_min_herdada" in p["a004.ci"] and p["a004.ci"]["margem_min_herdada"] is None
     assert [e for e in logs if e["event"] == "produto_lista_duimp_cadastro_falhou"]

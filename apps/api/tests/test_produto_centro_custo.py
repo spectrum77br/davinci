@@ -194,7 +194,7 @@ async def test_sem_linha_usa_a_categoria_e_o_catalogo_nao_e_centro(client, auth_
         assert r.status_code == 200, linha
         b = r.json()
         assert b["linha"] is None and b["centro_custo_herdado"]["nome"] == "Celular"
-        assert b["margem_min_herdada"] == 0.09
+        assert b["margem_min_herdada"] is None  # M-537: sem margem herdada (nem o 9%)
     # Linha do Catálogo (raiz que não é centro de custo): sem centro herdado, e a categoria não
     # entra no lugar (o departamento é o da linha).
     b = (await _get(client, "dg900", linha=str(cena.linha_catalogo.id), categoria="Celular")).json()

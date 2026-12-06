@@ -1,5 +1,4 @@
 from datetime import datetime
-from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
@@ -57,12 +56,13 @@ class SegmentCreate(BaseModel):
     # M-498 (05/12/2026): altura, largura, comprimento e peso saíram (aqui, no SegmentPatch e no
     # SegmentOut). Corpo que ainda os mande não é recusado: o pydantic descarta campo desconhecido
     # em silêncio (extra="ignore", o padrão) e nada é gravado.
+    # M-537 (06/12/2026): a Margem Mín do segmento (`min_margin`) saiu do mesmo jeito (aqui, no
+    # SegmentPatch e no SegmentOut): o corpo que ainda a mande é aceito e nada é gravado.
     name: str
     slug: str | None = None
     parent_id: UUID | None = None
     sort_order: int = 0
     active: bool = True
-    min_margin: Decimal | None = None
     duimp_padrao: str | None = None
 
     @field_validator("duimp_padrao", mode="before")
@@ -101,8 +101,7 @@ class SegmentPatch(BaseModel):
     parent_id: UUID | None = None
     sort_order: int | None = None
     active: bool | None = None
-    min_margin: Decimal | None = None
-    # M-498: sem altura, largura, comprimento e peso (ver o SegmentCreate).
+    # M-498 e M-537: sem altura, largura, comprimento, peso e min_margin (ver o SegmentCreate).
     duimp_padrao: str | None = None
 
     @field_validator("duimp_padrao", mode="before")
@@ -145,7 +144,7 @@ class SegmentOut(BaseModel):
     slug: str
     sort_order: int
     active: bool
-    min_margin: Decimal | None = None
+    # M-537: sem min_margin (ver o SegmentCreate).
     # M-322 (migration 0552): a categoria de venda obedece à Margem mínima da conta (entra no
     # Custo total). Só a categoria de venda usa; nas outras linhas vem como está no banco (true).
     # Muda só pelo PATCH /api/produto-cadastros/categorias-venda/{id}: o POST e o PATCH daqui

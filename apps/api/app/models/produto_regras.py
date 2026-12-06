@@ -12,8 +12,9 @@ para todas as tags da mesma numeração, e o kit tem o seu próprio valor. Taman
 capacidade e voltagem continuam na chave (b001.12 e b001.24 são produtos diferentes).
 
   • `produto_regras` — uma linha por produto, criada no primeiro valor preenchido:
-      - `margem_min`: em FRAÇÃO como `segments.min_margin` (0,12 = 12%), de 0 a 1. Entra na
-        margem mínima do pedido (view vw_bling_pedidos) ANTES do segmento;
+      - `margem_min`: em FRAÇÃO (0,12 = 12%), de 0 a 1. Entra na coluna min_margin da view
+        vw_bling_pedidos ANTES do 9% (M-537, migration 0582: a Margem Mín do segmento saiu dali;
+        desde a M-506 essa coluna não decide a Margem do pedido);
       - `duimp_padrao`: o texto que vai na nota quando o SKU não tem DUIMP na Importação, antes
         do texto do segmento (até 75 letras, sem "|", como no segmento);
       - `sku`: cópia gerada do `sku_base`, só para o Histórico mostrar o nome do produto (o

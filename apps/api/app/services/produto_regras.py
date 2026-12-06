@@ -15,9 +15,11 @@ Tudo o que o resto do sistema precisa saber das tabelas `produto_regras` e
   A mesma regra em SQL (`sku_base_sql`, que lê a lista por subconsulta NÃO correlacionada) é
   usada pela Margem; a view vw_bling_pedidos tem uma cópia congelada dela na migration 0516.
   Python × SQL conferidos com os SKUs reais (tests/test_produto_regras.py).
-* `margem_herdada` — o que vale quando o campo do produto está em branco, com a MESMA ordem da
-  view: categoria de venda (segmento filho, achado pela variante como a view acha) → "Queima de
-  estoque" para SKU que começa com "z" → 9%.
+* M-537 (06/12/2026): a "margem herdada" (o que valia com o campo do produto em branco:
+  categoria de venda → "Queima de estoque" para SKU "z" → 9%) saiu. A Margem Mín do segmento
+  (`segments.min_margin`) deixou de decidir a margem do pedido na M-506 e sai do banco na
+  migration 0582; o GET e o PUT do produto e a lista continuam com as chaves
+  `margem_min_herdada`/`margem_min_origem`, sempre vazias (null): sem número, sem origem e sem 9%.
 * `condicoes` / `resumo_condicao` — a Condição especial do produto para a tela.
 * `duimp_padrao_dos_produtos` — o texto do produto para a nota (nf_emissao_gerar).
 * M-73: `linha_da_tabela` (a linha da Tabela de Preços do produto, a categoria de venda dela e as
@@ -58,8 +60,8 @@ Tudo o que o resto do sistema precisa saber das tabelas `produto_regras` e
 * M-114…M-116: `lista` — o que a LISTA do Produtos 2 mostra de cada produto (Cor, Centro de
   custo, Categoria de venda, Margem mínima, Condição especial, Foto e Embalagem), para todos os
   produtos numa consulta só (sem uma chamada por produto), com as MESMAS regras do cadastro:
-  `margens_herdadas` (a margem herdada em lote, o mesmo SQL de `margem_herdada`), `centro_herdado`
-  sobre linhas lidas de uma vez (`_herdado`) e o resumo da condição.
+  `centro_herdado` sobre linhas lidas de uma vez (`_herdado`) e o resumo da condição (a margem
+  herdada vem vazia desde a M-537).
 
 Com as duas tabelas vazias (o dia em que for ao ar) nada daqui muda o que a Margem, o robô que
 segura pedido e a nota já fazem.
@@ -76,7 +78,7 @@ from typing import Any
 from uuid import UUID
 
 import structlog
-from sqlalchemy import ColumnElement, func, select, text, true
+from sqlalchemy import ColumnElement, func, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -103,8 +105,6 @@ _SCHEMA = get_settings().database_schema
 _T = f'"{_SCHEMA}"'
 
 SKU_MAX = 120
-MARGEM_PADRAO = Decimal("0.09")
-QUEIMA = "queima de estoque"
 
 
 def sku_base(sku: str | None, tags: Sequence[str]) -> str:
@@ -181,69 +181,10 @@ def sku_base_sql(coluna: str, schema: str = _SCHEMA) -> str:
 
 # --------------------------------------------------------------- margem herdada
 
-# Mesmo caminho da view vw_bling_pedidos (0235/0516): a variante da Tabela de Preços que casa com
-# o código vendido (exato > kit > com sufixo; a mais longa), o segmento filho dela e a raiz.
-# M-115 (27/11/2026): em LOTE — uma linha por código do array (o mesmo SQL serve a um produto só,
-# `margem_herdada`, e à lista inteira, `margens_herdadas`: nunca duas regras). `k` = o código em
-# minúsculas, calculado uma vez por código (2.763 códigos × ~1.100 variantes: ~0,3 s).
-_HERDADAS_SQL = text(
-    f"""
-    SELECT s.sku           AS sku,
-           leaf.name       AS leaf_nome,
-           leaf.min_margin AS leaf_min,
-           root.name       AS raiz_nome,
-           qz.min_margin   AS queima_min
-    FROM (SELECT DISTINCT x AS sku, lower(x) AS k FROM unnest(CAST(:skus AS text[])) AS x) s
-    LEFT JOIN LATERAL (
-        SELECT v.segment_id
-        FROM {_T}.pricing_product_variant v
-        WHERE s.k = v.variant_norm
-           OR s.k LIKE (v.variant_norm || '.%')
-           OR s.k LIKE (v.variant_norm || '+%')
-        ORDER BY (CASE WHEN s.k = v.variant_norm THEN 1
-                       WHEN s.k LIKE (v.variant_norm || '+%') THEN 2
-                       ELSE 3 END),
-                 v.vlen DESC, v.segment_id
-        LIMIT 1
-    ) pp ON true
-    LEFT JOIN {_T}.segments leaf ON leaf.id = pp.segment_id
-    LEFT JOIN {_T}.segments root ON root.id = leaf.parent_id
-    LEFT JOIN (
-        SELECT s2.min_margin FROM {_T}.segments s2
-        WHERE lower(s2.name) = '{QUEIMA}' LIMIT 1
-    ) qz ON true
-    """  # noqa: S608 — só o schema das settings; os SKUs vão por parâmetro
-)
-
-
-@dataclass(frozen=True)
-class Herdada:
-    valor: Decimal
-    origem: str
-
-
-def _herdada_de(sku: str, r) -> Herdada:
-    if r["leaf_min"] is not None:
-        nome = r["leaf_nome"] or "?"
-        raiz = f" ({r['raiz_nome']})" if r["raiz_nome"] else ""
-        return Herdada(Decimal(r["leaf_min"]), f"da categoria de venda {nome}{raiz}")
-    if sku.strip().lower().startswith("z") and r["queima_min"] is not None:
-        return Herdada(Decimal(r["queima_min"]), "da Queima de estoque (código começa com z)")
-    return Herdada(MARGEM_PADRAO, "padrão do sistema")
-
-
-async def margens_herdadas(session: AsyncSession, skus: Sequence[str]) -> dict[str, Herdada]:
-    """{SKU (como veio): a margem mínima que o pedido dele usa quando o produto está em branco}."""
-    lista = sorted({str(s) for s in skus})
-    if not lista:
-        return {}
-    rows = (await session.execute(_HERDADAS_SQL, {"skus": lista})).mappings().all()
-    return {r["sku"]: _herdada_de(r["sku"], r) for r in rows}
-
-
-async def margem_herdada(session: AsyncSession, sku: str) -> Herdada:
-    """A margem mínima que o pedido deste SKU usa quando o produto está em branco."""
-    return (await margens_herdadas(session, [sku]))[sku]
+# M-537 (06/12/2026): não há mais margem herdada. A leitura da Margem Mín da categoria de venda e
+# da "Queima de estoque" (`segments.min_margin`) e o 9% padrão saíram daqui: o GET e o PUT do
+# produto e a lista devolvem `margem_min_herdada` (e o GET, `margem_min_origem`) vazios. A Margem
+# do pedido usa a Margem mínima da conta (routers/margens._MARGEM_MINIMA_SQL, M-497/M-506).
 
 
 # --------------------------------------------------------------- condição especial
@@ -675,7 +616,7 @@ async def lista(
 
     Consultas fixas (não crescem com a lista): a lista de tags, `produto_regras` + os nomes das
     cores, as condições do produto (M-122), as condições especiais, os centros de custo, os
-    segmentos, as linhas da Tabela de Preços pedidas, a margem herdada em lote, (M-142) as
+    segmentos, as linhas da Tabela de Preços pedidas, (M-142) as
     certificações com a coluna SKU e os "nenhum" e os dados da China da Importação; (M-228) a
     DUIMP herdada, até 3 consultas para a lista inteira, num savepoint; (M-292) a Prioridade de
     estoque, uma consulta de `products` (nenhuma sem prioridade guardada); (M-487) as fotos dos
@@ -796,7 +737,6 @@ async def lista(
         ).all()
     }
 
-    herdadas = await margens_herdadas(session, [item.sku for item, _ in validos])
     # M-292: a Prioridade de estoque de todos (no máximo uma consulta; nenhuma sem nada guardado).
     prioridades = await produto_prioridade.da_lista(
         session,
@@ -876,7 +816,8 @@ async def lista(
             "condicao_ids": [str(i) for i, _ in condicoes_produto],
             "condicao_nomes": [n for _, n in condicoes_produto],
             "margem_min": _f(regra.margem_min) if regra is not None else None,
-            "margem_min_herdada": float(herdadas[item.sku].valor),
+            # M-537: sem margem herdada (a chave fica, sempre vazia).
+            "margem_min_herdada": None,
             "centro_custo": escolhido.nome if escolhido is not None else None,
             "centro_custo_herdado": herdado.centro.nome if herdado.centro is not None else None,
             "tem_linha": linha is not None,

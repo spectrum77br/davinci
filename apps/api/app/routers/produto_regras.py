@@ -13,7 +13,9 @@ São rotas do DaVinci: não passam pela trava do modo Consulta do ERP, então fu
   `pode_editar` (só administrador). Lê quem vê a Tabela de Preços › Produtos
   (`tabela_precos_produtos` view, como a rota de Fotos/Embalagem do mesmo cadastro): a resposta traz
   a margem mínima e a DUIMP do segmento, as condições especiais e a linha da Tabela de Preços, e a
-  API é chamada direto, fora do /erp (revisão de 26/11: antes bastava estar logado).
+  API é chamada direto, fora do /erp (revisão de 26/11: antes bastava estar logado). M-537
+  (06/12/2026): a margem não herda mais nada — `margem_min_herdada` e `margem_min_origem` vêm
+  sempre vazios (null).
 - PUT  /api/produto-regras/{sku}: só administrador. Grava só os campos enviados; vazio (null ou
   "") volta a herdar. Margem em FRAÇÃO (0,12 = 12%), de 0 a 1; DUIMP com as regras do segmento
   (até 75 letras, sem "|").
@@ -673,7 +675,6 @@ async def _saida(
     ean_aviso: str | None = None,
 ) -> dict:
     regra = await session.get(ProdutoRegra, base, populate_existing=True)
-    herdada = await svc.margem_herdada(session, sku)
     # M-277: o cinza (duimp_herdada) e a da Importação pela regra das chaves da DUIMP do faturador
     # (nf_emissao_gerar.duimp_do_cadastro; desligadas, como antes).
     duimp = await nf.duimp_do_cadastro(session, sku)
@@ -768,8 +769,10 @@ async def _saida(
         "sku": sku.strip(),
         "sku_base": base,
         "margem_min": _f(regra.margem_min) if regra else None,
-        "margem_min_herdada": float(herdada.valor),
-        "margem_min_origem": herdada.origem,
+        # M-537 (06/12/2026): sem margem herdada (a Margem Mín da categoria de venda, a da Queima
+        # de estoque e o 9% saíram); as duas chaves ficam, sempre vazias.
+        "margem_min_herdada": None,
+        "margem_min_origem": None,
         "duimp_padrao": regra.duimp_padrao if regra else None,
         "duimp_herdada": duimp.herdada,
         "duimp_importacao": duimp.importacao,

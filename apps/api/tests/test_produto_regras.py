@@ -241,6 +241,17 @@ async def test_sku_base_python_igual_ao_sql_com_os_skus_reais(db: AsyncSession, 
 # =========================================================== view vw_bling_pedidos (0516)
 
 
+# A Margem Mín do segmento (min_margin) da árvore de teste, como era na produção: 18% em Regular
+# e Acessórios, -15% na Queima de estoque. M-537 (06/12/2026): a coluna saiu do modelo (e sai do
+# banco na migration 0582); quem precisa dela (a view da 0516, o banco de hoje) a põe com
+# `_com_min_margin_antigo` e a tira com `_sem_min_margin_antigo`.
+_MIN_MARGIN_ANTIGO = {
+    "regular": Decimal("0.18"),
+    "acess": Decimal("0.18"),
+    "queima": Decimal("-0.15"),
+}
+
+
 async def _arvore(db: AsyncSession) -> SimpleNamespace:
     celular = Segment(name="Celular", slug="celular")
     mala = Segment(name="Mala", slug="mala")
@@ -251,7 +262,6 @@ async def _arvore(db: AsyncSession) -> SimpleNamespace:
         slug="regular",
         parent_id=celular.id,
         sort_order=2,
-        min_margin=Decimal("0.18"),
         duimp_padrao=_DUIMP_REGULAR,
     )
     acess = Segment(
@@ -259,7 +269,6 @@ async def _arvore(db: AsyncSession) -> SimpleNamespace:
         slug="acessorios",
         parent_id=celular.id,
         sort_order=0,
-        min_margin=Decimal("0.18"),
         duimp_padrao=_DUIMP_ACESS,
     )
     queima = Segment(
@@ -268,11 +277,31 @@ async def _arvore(db: AsyncSession) -> SimpleNamespace:
         parent_id=mala.id,
         sort_order=4,
         active=False,
-        min_margin=Decimal("-0.15"),
     )
     db.add_all([regular, acess, queima])
     await db.flush()
     return SimpleNamespace(celular=celular, mala=mala, regular=regular, acess=acess, queima=queima)
+
+
+async def _com_min_margin_antigo(db: AsyncSession, seg: SimpleNamespace) -> None:
+    """O banco de antes da 0582: a coluna segments.min_margin, com os valores da árvore."""
+    await db.execute(
+        text(
+            f'ALTER TABLE "{TEST_SCHEMA}".segments'
+            " ADD COLUMN IF NOT EXISTS min_margin NUMERIC(6, 4)"
+        )
+    )
+    for nome, valor in _MIN_MARGIN_ANTIGO.items():
+        await db.execute(
+            text(f'UPDATE "{TEST_SCHEMA}".segments SET min_margin = :v WHERE id = :id'),
+            {"v": valor, "id": getattr(seg, nome).id},
+        )
+    await db.commit()
+
+
+async def _sem_min_margin_antigo(db: AsyncSession) -> None:
+    await db.execute(text(f'ALTER TABLE "{TEST_SCHEMA}".segments DROP COLUMN IF EXISTS min_margin'))
+    await db.commit()
 
 
 def _item(numero: str, idx: int, sku: str, valor: int = 100) -> BlingOrder:
@@ -396,6 +425,7 @@ async def test_migration_0516_view_igual_com_tabela_vazia_e_produto_na_frente(db
         ]
     )
     await db.commit()
+    await _com_min_margin_antigo(db, seg)
 
     rascunho = f"{TEST_SCHEMA}_m0516"
     await db.execute(text(f'DROP SCHEMA IF EXISTS "{rascunho}" CASCADE'))
@@ -577,6 +607,7 @@ async def test_migration_0516_view_igual_com_tabela_vazia_e_produto_na_frente(db
         await db.rollback()
         await db.execute(text(f'DROP SCHEMA IF EXISTS "{rascunho}" CASCADE'))
         await db.commit()
+        await _sem_min_margin_antigo(db)
 
 
 def test_conferencia_le_um_cte_vazio_e_nao_a_tabela_nova():
@@ -643,26 +674,24 @@ def _hoje() -> date:
 
 
 async def test_get_sem_valor_mostra_o_herdado_em_cada_caso(client, auth_as, cenario):
+    """M-537 (06/12/2026): a margem não herda mais nada (nem da categoria, nem da Queima, nem o
+    9%); as duas chaves vêm vazias. A DUIMP continua herdando."""
     auth_as(cenario.admin)
     r = await _get(client, "dg019.ra")
     assert r.status_code == 200
     b = r.json()
     assert b["sku"] == "dg019.ra" and b["sku_base"] == "dg019"
     assert b["margem_min"] is None
-    assert b["margem_min_herdada"] == 0.18
-    assert b["margem_min_origem"] == "da categoria de venda Regular (Celular)"
+    assert (b["margem_min_herdada"], b["margem_min_origem"]) == (None, None)
     assert b["duimp_padrao"] is None
     assert b["duimp_herdada"] == _DUIMP_REGULAR
     assert b["duimp_importacao"] is None
     assert b["condicoes"] == [] and b["condicao_resumo"] == "—"
     assert b["pode_editar"] is True
     z = (await _get(client, "z2821")).json()
-    assert (z["margem_min_herdada"], z["margem_min_origem"]) == (
-        -0.15,
-        "da Queima de estoque (código começa com z)",
-    )
+    assert (z["margem_min_herdada"], z["margem_min_origem"]) == (None, None)
     nada = (await _get(client, "x999")).json()
-    assert (nada["margem_min_herdada"], nada["margem_min_origem"]) == (0.09, "padrão do sistema")
+    assert (nada["margem_min_herdada"], nada["margem_min_origem"]) == (None, None)
     assert (await _get(client, "a020.ra")).json()["duimp_herdada"] == _DUIMP_ACESS
     # Código que não vira chave (peça vazia ou que é só a tag): recusado.
     for ruim in (".ra", "dg019.ra+.sp", "a++b"):
@@ -680,9 +709,9 @@ async def test_put_grava_vale_para_as_outras_tags_e_vazio_volta_a_herdar(
     r = await _put(client, "dg019.ra", margem_min=0.12)
     assert r.status_code == 200, r.text
     assert r.json()["margem_min"] == 0.12
-    # O mesmo produto em outra tag lê o mesmo valor; o herdado continua visível.
+    # O mesmo produto em outra tag lê o mesmo valor; herdado não há (M-537).
     outra = (await _get(client, "dg019.sp")).json()
-    assert (outra["margem_min"], outra["margem_min_herdada"]) == (0.12, 0.18)
+    assert (outra["margem_min"], outra["margem_min_herdada"]) == (0.12, None)
     linha = await db.get(ProdutoRegra, "dg019", populate_existing=True)
     assert linha.margem_min == Decimal("0.1200") and linha.atualizado_por == cenario.admin.id
     assert linha.sku == "dg019"
@@ -750,7 +779,7 @@ async def test_quem_nao_e_admin_ve_travado_e_recebe_403(client, auth_as, cenario
     auth_as(leitor)
     r = await _get(client, "dg019.ra")
     assert r.status_code == 200 and r.json()["pode_editar"] is False
-    assert r.json()["margem_min_herdada"] == 0.18
+    assert r.json()["margem_min_herdada"] is None  # M-537
     assert (await _put(client, "dg019.ra", margem_min=0.1)).status_code == 403
     hoje = _hoje().isoformat()
     corpo = {"pedido_de": hoje, "pedido_ate": hoje}
@@ -907,9 +936,9 @@ async def test_condicao_do_produto_e_a_unica_que_vale(
     Sem a condição do produto, o segundo também cai em margem baixa (8% < 15%)."""
     user = await make_user(permissions=_margem_permissions())
     auth_as(user)
-    folha = Segment(
-        name="Folha M74", slug=f"folha-{uuid.uuid4().hex[:6]}", min_margin=Decimal("0.15")
-    )
+    # M-537 (06/12/2026): sem a Margem Mín do segmento (saiu do modelo); a folha sem conta já não
+    # tem mínima (M-506), e a margem baixa é a dos itens sem condição do produto no dia.
+    folha = Segment(name="Folha M74", slug=f"folha-{uuid.uuid4().hex[:6]}")
     db.add(folha)
     await db.flush()
     db.add_all(
