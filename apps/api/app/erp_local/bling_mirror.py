@@ -1130,6 +1130,25 @@ def stock_round(erp, reader, state, *, wait=ROUND_WAIT):
     return report
 
 
+def _error_types(error, limit=3):
+    """M-540 (06/12/2026): the failed read's error types, outermost first, without repeats
+    ("OperationalError/QueryCanceledError": SQLAlchemy keeps the driver's in `orig`, asyncpg's
+    own goes in __cause__), so network, permission and time can be told apart; the CancelledError
+    under a time-out is left out. Only the types, never the text: it may carry data or a
+    password."""
+    import asyncio
+
+    names, seen = [], set()
+    while isinstance(error, BaseException) and id(error) not in seen and len(names) < limit:
+        seen.add(id(error))
+        name = type(error).__name__
+        if not isinstance(error, asyncio.CancelledError) and name not in names:
+            names.append(name)
+        orig = getattr(error, "orig", None)
+        error = orig if isinstance(orig, BaseException) else error.__cause__
+    return "/".join(names)
+
+
 class OwnReader:
     """The balance round's own connection to DaVinci's copy, read only: one engine kept between
     rounds on its own event loop, never the one the full round uses. A read that does not answer
@@ -1150,10 +1169,12 @@ class OwnReader:
             self.loop = asyncio.new_event_loop()
         try:
             value = self.loop.run_until_complete(asyncio.wait_for(self._read(sql), self.timeout))
-        except Exception:  # noqa: BLE001 - any failure is the same "try again"
+        except Exception as error:  # noqa: BLE001 - any failure is the same "try again"
             self.reset()
             raise ERPError(
-                "source_unavailable", "Não foi possível ler o espelho do Bling.", 502
+                "source_unavailable",
+                f"Não foi possível ler o espelho do Bling ({_error_types(error)}).",
+                502,
             ) from None
         return json.loads(value) if isinstance(value, str) else value
 

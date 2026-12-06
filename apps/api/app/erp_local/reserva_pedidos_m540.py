@@ -255,8 +255,9 @@ def ler_davinci(args, reader, schema) -> tuple[dict, dict | None, str]:
             return carga, None, fonte
         leitura = reader(rp.sql_correcao(schema))
     except ERPError as erro:
+        motivo = erro.message.rstrip(".")  # com o tipo do erro (bling_mirror.OwnReader)
         raise M540Error(
-            f"O DaVinci não respondeu ({erro.message}): nada foi gravado. Rode de novo."
+            f"O DaVinci não respondeu ({motivo}): nada foi gravado. Rode de novo."
         ) from None
     return carga, _conferir_leitura(leitura), fonte
 

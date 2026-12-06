@@ -347,6 +347,45 @@ def test_davinci_que_nao_responde_para_sem_gravar(erp, monkeypatch):
     assert not (erp.database.parent / "nao-existe.sqlite3").exists()
 
 
+def test_davinci_que_falha_diz_o_tipo_do_erro_e_nunca_o_texto(erp, monkeypatch):
+    """Revisão (06/12): a falha da leitura do Postgres diz o tipo do erro, de fora para dentro (o
+    SQLAlchemy guarda o do driver em `orig`), para separar rede, permissão e tempo; nunca o texto
+    (pode trazer dado ou senha)."""
+    import asyncio
+
+    from app.erp_local.bling_mirror import OwnReader
+
+    class InsufficientPrivilegeError(Exception):
+        pass
+
+    class OperationalError(Exception):
+        def __init__(self, orig):
+            super().__init__("conexão com senha=segredo")
+            self.orig = orig
+
+    async def negado(_sql):
+        raise OperationalError(InsufficientPrivilegeError("permission denied: senha=segredo"))
+
+    async def lento(_sql):
+        await asyncio.sleep(5)
+
+    cortar(monkeypatch)
+    leitor = OwnReader(0.1, nome=m.APLICACAO)
+    monkeypatch.setattr(leitor, "reset", lambda: None)
+    try:
+        monkeypatch.setattr(leitor, "_read", negado)
+        with pytest.raises(m.M540Error) as parou:
+            rodar(erp, leitor)
+        assert "(OperationalError/InsufficientPrivilegeError)" in str(parou.value)
+        assert "segredo" not in str(parou.value) and "nada foi gravado" in str(parou.value)
+        monkeypatch.setattr(leitor, "_read", lento)
+        with pytest.raises(ERPError) as falhou:
+            leitor("SELECT 1")
+        assert falhou.value.message == "Não foi possível ler o espelho do Bling (TimeoutError)."
+    finally:
+        leitor.loop.close()
+
+
 def test_gravar_para_num_erp_sem_as_tabelas_da_m540_sem_criar_nada(erp, monkeypatch):
     """Revisão (06/12): o --gravar num ERP ainda não refeito com a M-540 para antes de abrir o banco
     para escrita (que criaria as tabelas e seguiria com o erp_worker antigo, sem o motor): nada é
