@@ -30,7 +30,7 @@ from uuid import UUID
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete, event, select, text, update
+from sqlalchemy import delete, event, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import app.db as _db
@@ -517,6 +517,21 @@ def test_planejar_desfazer_so_mexe_no_que_a_carga_deixou():
         carga.JA_FOI,
     ]
     assert voltas[3].detalhe == "alguém mexeu na linha depois da carga: não mexo"
+
+
+def test_desfazer_olha_so_as_colunas_da_carga():
+    """A recontagem do MEGA (midias_contadas_em, todo dia, em toda linha com pasta) e o EAN
+    digitado na tela não tiram a linha reaproveitada do desfazer; na linha nova com dado digitado,
+    desativa e guarda (não apaga)."""
+    u = [UUID(int=n) for n in range(1, 3)]
+    deixada = {"sku": "a", "name": "Novo", "is_active": True, "ean": None, "fotos_count": 3}
+    voltas = [
+        carga.Volta(2, u[0], ldc.CRIAR, None, deixada),
+        carga.Volta(1, u[1], ldc.REAPROVEITAR, {"sku": "b", "name": "Velho"}, deixada),
+    ]
+    mexida_fora = {**deixada, "ean": "7908000000001", "midias_contadas_em": "2026-12-07"}
+    carga.planejar_desfazer(voltas, {u[0]: mexida_fora, u[1]: mexida_fora}, set())
+    assert [v.acao for v in voltas] == [carga.DESLIGAR, carga.DEVOLVER]
 
 
 # ================================================================ com banco
@@ -1104,6 +1119,13 @@ async def test_desfazer_nao_mexe_no_que_alguem_mudou_depois(db: AsyncSession, ce
             .where(PricingProduct.id == cena.linha["c2"])
             .values(name="C2 editado")
         )
+        # A recontagem do MEGA e o EAN digitado na linha do P8 (fora das colunas da carga):
+        # ela volta assim mesmo, e o EAN fica.
+        await outra.execute(
+            update(PricingProduct)
+            .where(PricingProduct.id == cena.linha["p8"])
+            .values(ean="7908000000001", midias_contadas_em=func.now())
+        )
         # Alguém fixou um preço na linha nova do Salvado (desativa, não apaga).
         outra.add(
             PricingOverride(
@@ -1122,6 +1144,10 @@ async def test_desfazer_nao_mexe_no_que_alguem_mudou_depois(db: AsyncSession, ce
     assert depois[cena.linha["c2"]]["name"] == "C2 editado"
     assert depois[nova_z]["is_active"] is False
     assert depois[cena.linha["a17"]] == antes[cena.linha["a17"]]
+    assert acoes[cena.linha["p8"]] == carga.DEVOLVER
+    p8 = depois[cena.linha["p8"]]
+    assert {c: p8[c] for c in ldc.COLUNAS} == {c: antes[cena.linha["p8"]][c] for c in ldc.COLUNAS}
+    assert p8["ean"] == "7908000000001"
     assert any("alguém mexeu na linha depois da carga: não mexo" in x for x in saida)
     pendentes = (
         await db.execute(

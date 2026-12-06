@@ -47,9 +47,12 @@ GRAVAR (--gravar), numa transação só (ou entra tudo, ou nada):
   acerto usam a mesma trava (pg_advisory_xact_lock) e nunca rodam juntos.
 
 DESFAZER (--desfazer; com --gravar desfaz), pela cópia, da mais nova para a mais velha: a linha
-que está como a carga deixou volta ao que era (sku, name, segment_id, garantia_meses, cost_kit*,
-is_active); a linha que a carga criou é apagada se nada pendurou nela (senão, desativada e listada);
-a que alguém mexeu depois NÃO é mexida (listada). Histórico: "Desfeito — …".
+que está como a carga deixou NAS COLUNAS DA CARGA volta ao que era (sku, name, segment_id,
+garantia_meses, cost_kit*, is_active; o resto da linha — contagem do MEGA, EAN, Catálogo — fica
+como está); a linha que a carga criou é apagada se nada pendurou nela e ninguém digitou nada nela
+(senão, desativada e listada); a que alguém mexeu depois nas colunas da carga NÃO é mexida
+(listada). A garantia que muda (na carga e no desfazer) vira vigência (pricing_garantia_prazo),
+como no PATCH da tela. Histórico: "Desfeito — …".
 
 Uso (contêiner avulso da API, que aguenta publicação):
     cd /opt/davinci && docker compose -f docker-compose.yml -f docker-compose.prod.yml \\
@@ -866,6 +869,15 @@ APAGAR, DEVOLVER, DESLIGAR, JA_FOI = (
     "já foi",
 )
 _VOLTAM = ("sku", "name", "segment_id", "garantia_meses", *(f"cost_kit{k}" for k in ldc.KITS))
+# As colunas que a carga grava. "Alguém mexeu depois" = mudou UMA DESTAS: o resto da linha muda
+# todo dia por robô (a recontagem do MEGA grava midias_contadas_em de toda linha com pasta às
+# 07h25; o custo do Bling, bling_cost_price) e pela tela (EAN, Catálogo) sem tirar a linha do
+# desfazer — senão, um dia depois da carga, nenhuma linha com pasta do MEGA voltava.
+_DA_CARGA = (*_VOLTAM, "is_active")
+
+
+def _como_a_carga_deixou(atual: Mapping, deixada: Mapping) -> bool:
+    return all(atual.get(c) == deixada.get(c) for c in _DA_CARGA)
 
 
 @dataclass
@@ -908,13 +920,18 @@ def planejar_desfazer(
             else:
                 v.detalhe = "a linha não existe mais: não mexo"
             continue
-        if v.deixada is None or atual != v.deixada:
+        if v.deixada is None or not _como_a_carga_deixou(atual, v.deixada):
             v.detalhe = "alguém mexeu na linha depois da carga: não mexo"
             continue
         if v.acao_carga == ldc.CRIAR:
-            if v.linha_id in penduradas or atual.get("fotos_path"):
+            # Linha nova em que alguém digitou algo (EAN, Catálogo…) ou com coisa pendurada:
+            # desativa e guarda; apagar só a que está inteira como a carga deixou.
+            if v.linha_id in penduradas or atual.get("fotos_path") or atual != v.deixada:
                 v.acao = DESLIGAR
-                v.detalhe = "a linha nova já tem preço/conferência/Ads/fotos: desativo, não apago"
+                v.detalhe = (
+                    "a linha nova já tem preço/conferência/Ads/fotos ou dado digitado: desativo, "
+                    "não apago"
+                )
                 estado[v.linha_id] = {**atual, "is_active": False}
             else:
                 v.acao = APAGAR
