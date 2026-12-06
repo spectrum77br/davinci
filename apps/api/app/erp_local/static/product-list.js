@@ -627,7 +627,9 @@ function p2CellsOf(p){
   condicao:condicoes.join(', '),condicoes,
   special:r?String(r.condicao_resumo||'—'):'',specialOn:!!r?.condicao_vigente,specialFloor:r&&has(r.condicao_piso)?p2Pct(r.condicao_piso):null,
   // M-128: as contagens da linha da Tabela de Preços (null = o DaVinci não respondeu: célula vazia).
-  midias:r?{fotos:p2Count(r.fotos_count),videos:p2Count(r.videos_count),embalagens:p2Count(r.embalagens_count)}:null,
+  // M-529: `semPasta` = a linha não tem pasta de fotos no MEGA (fotos_pasta false; sem linha, também). Um
+  // DaVinci de antes (sem o campo) nunca põe ninguém em "Sem pasta".
+  midias:r?{fotos:p2Count(r.fotos_count),videos:p2Count(r.videos_count),embalagens:p2Count(r.embalagens_count),semPasta:r.fotos_pasta===false}:null,
   // M-229: Certificado, Composição, Dimensões, DUIMP, Formato e Garantia.
   ...p2CellsM229(p,r),
  };
@@ -744,6 +746,9 @@ window.addEventListener('message',e=>{
  for(const p of state?.products||[]){
   const r=next[p.sku];if(!r||String(p.price_table?.pricing_id??'')!==id)continue;
   const kept={...r};for(const k of ['fotos_count','videos_count','embalagens_count'])if(Object.hasOwn(m.campos,k))kept[k]=m.campos[k];
+  // M-529: ligou a pasta (caminho ou link) = saiu de "Sem pasta"; desligou (os dois vazios) = entrou.
+  const tem=k=>!!String(m.campos[k]??'').trim(),veio=k=>Object.hasOwn(m.campos,k);
+  if(tem('fotos_path')||tem('fotos_url'))kept.fotos_pasta=true;else if(veio('fotos_path')&&veio('fotos_url'))kept.fotos_pasta=false;
   next[p.sku]=kept;changed=true;
  }
  if(!changed)return;
@@ -790,8 +795,13 @@ window.addEventListener('message',e=>{
 // próprio (P2_RANGE_FILTERS): "Maior que" / "Menor que" um número e "Sem garantia" / "Sem preenchimento".
 // M-294 (02/12/2026): Prioridade com caixas (p2PrioridadeOptions / p2PrioridadeValores).
 // M-518/M-525 (06/12/2026): Compras e Vendas com Sim/Não fixas, como a DUIMP (o kit cai em "Não" no Compras).
+// M-529 (06/12/2026), item 5: o filtro Mídias da sub-aba Produtos da tela Vendas (Sem pasta / Sem fotos / Sem
+// embalagem), que sai, vira estas caixas: Fotos ganha a 3ª caixa fixa, "Sem pasta" (a linha sem pasta de fotos no
+// MEGA — sem o caminho e sem o link, a regra da sub-aba e do cadastro — e o produto sem linha). Quem cai nela não
+// cai em "Sem fotos" (a sub-aba contava os dois no "Sem fotos": aqui são as caixas "Sem fotos" e "Sem pasta"
+// marcadas). "Sem embalagem" continua a da M-138, a mesma da sub-aba (sem pasta, pasta vazia ou sem contagem).
 const P2_CHECK_FILTERS=['cor','category','sale_category','cost_center','condicao','photo','packaging','produto_modelo','certificado','composicao','duimp','formato','prioridade','compras','vendas'],P2_NUMBER_FILTERS=['special','cost'],P2_BAR_FILTERS=['stock'];
-const P2_MIDIA_FILTERS={photo:['Com fotos','Sem fotos'],packaging:['Com embalagem','Sem embalagem']};
+const P2_MIDIA_FILTERS={photo:['Com fotos','Sem fotos','Sem pasta'],packaging:['Com embalagem','Sem embalagem']};
 const P2_FIXED_FILTERS={certificado:['Sim','Não'],duimp:['Sim','Não'],formato:['Composto','Simples'],compras:['Sim','Não'],vendas:['Sim','Não']},P2_RANGE_FILTERS=['dimensoes','garantia'];
 const P2_COST_OPS=[['eq','Igual a'],['gt','Maior que'],['lt','Menor que']];
 let p2LayoutOff=Object.fromEntries(P2_CHECK_FILTERS.map(k=>[k,new Set()])),p2LayoutNumbers={special:'',cost:''},p2LayoutCostOp='eq';
@@ -802,7 +812,9 @@ let p2Garantia={op:'gt',valor:'',sem:false},p2Medidas={base:'real',...Object.fro
 // M-138: em que caixa de Fotos / Embalagem o produto cai ('' = sem dado: "(em branco)").
 function p2MidiaKey(m,key){
  if(!m)return '';
- const [com,sem]=P2_MIDIA_FILTERS[key];return (key==='photo'?m.fotos:m.embalagens)>0?com:sem;
+ const [com,sem,semPasta]=P2_MIDIA_FILTERS[key];
+ if(key==='photo'&&m.semPasta)return semPasta;
+ return (key==='photo'?m.fotos:m.embalagens)>0?com:sem;
 }
 // As opções em que o produto cai num filtro de caixas: o texto da célula ou, na Condição, cada uma
 // das condições dele ('' = nenhuma); em Fotos e Embalagem, a caixa fixa (M-138). M-229: Certificado,
@@ -1047,8 +1059,163 @@ function productConfigMenu(skus=productSelected()){
   line('category','Categoria',select('category.value','Categoria nova',catalogListOf('categorias').map(c=>[c,c]),b.category.value))}${
   line('tag','Tag',select('tag.value','Tag nova',catalogListOf('tags_envio').map(t=>[t,t]),b.tag.value))}${
   line('price','Preço',select('price.action','Ação no preço',[['set','Novo preço'],['increase','Acrescer'],['decrease','Descontar']],b.price.action)+`<input data-bulk-field="price.amount" value="${esc(b.price.amount)}" inputmode="decimal" placeholder="0,00" aria-label="Valor" autocomplete="off">`+select('price.mode','Tipo do valor',[['value','R$'],['percent','%']],b.price.action==='set'?'value':b.price.mode).replace('<select',`<select ${b.price.action==='set'?'disabled':''}`))
- }<p class="catalog-bar-note">Só muda o que estiver marcado. Vale para todos os itens selecionados.</p><div class="catalog-bar-menu-foot"><button type="button" class="catalog-bar-button catalog-bar-primary" data-bulk-apply ${n&&!bulkBusy?'':'disabled'}>${bulkApplyLabel(n)}</button></div></div>`:'';
+ }<p class="catalog-bar-note">Só muda o que estiver marcado. Vale para todos os itens selecionados.</p><div class="catalog-bar-menu-foot"><button type="button" class="catalog-bar-button catalog-bar-primary" data-bulk-apply ${n&&!bulkBusy?'':'disabled'}>${bulkApplyLabel(n)}</button></div>${p2MegaSecao()}</div>`:'';
  return `<div class="catalog-bar-filter" data-bar-menu-wrap><button type="button" class="catalog-bar-button" data-bar-menu="config" aria-haspopup="true" aria-expanded="${open}">${catalogBarIcons.gear}Configuração${catalogBarIcons.down}</button>${menu}</div>`;
+}
+// M-529 (06/12/2026), item 5: o MEGA da sub-aba Produtos da tela Vendas (que sai) mora no fim deste menu,
+// depois de um traço fino: o selo (Verificando MEGA… / MEGA conectado / MEGA desconectado — Conectar / MEGA fora
+// do ar), "Vincular pastas pelo nome…" (procura a pasta de cada produto sem pasta e mostra a prévia; só o "Ligar
+// N produto(s)" da prévia grava) e "Recontar fotos e embalagens". As MESMAS rotas do DaVinci (/api/pricing/mega/
+// status, login, sync e counts/refresh), com o login da pessoa (same-origin, o caminho que o cadastro já usa
+// para /api/pricing/mega/products/{id}), e a MESMA permissão de antes: administrador ou "editar" de
+// tabela_precos_produtos — lida do /api/auth/me (role e permissions, a regra do useCan da tela Vendas) na 1ª
+// vez que o menu abre. Quem não tem não vê a seção; sem resposta do /me, ela fica escondida e a leitura volta
+// na próxima abertura (o servidor confere a permissão de novo em cada rota). O selo é lido uma vez por
+// abertura da tela (e de novo pelo próprio selo e pelo Vincular). Fotos e Embalagens de cada produto
+// continuam abrindo no cadastro (product-details.js), pela pasta da linha.
+const megaP2={pode:null,lendo:false,status:null,info:'',vinculando:false,contando:false,ligando:false};
+const p2MegaPodeDe=me=>!!me&&typeof me==='object'&&(me.role==='admin'||me.permissions?.tabela_precos_produtos?.edit===true);
+function p2MegaSelo(){
+ const s=megaP2.status;
+ if(s==='conectado')return `<span class="p2-mega-selo is-ok" data-mega-selo="conectado"${megaP2.info?` title="${esc(`Conta: ${megaP2.info}`)}"`:''}><i aria-hidden="true"></i>MEGA conectado</span>`;
+ if(s==='desconectado')return '<button type="button" class="p2-mega-selo is-ambar" data-mega-selo="desconectado" data-mega-conectar title="Entrar na conta MEGA (feito uma vez; a sessão fica salva no servidor)"><i aria-hidden="true"></i>MEGA desconectado — Conectar</button>';
+ if(s==='fora')return `<button type="button" class="p2-mega-selo is-cinza" data-mega-selo="fora" data-mega-verificar title="${esc(`${megaP2.info||'O MEGA não respondeu'} — clique para verificar de novo`)}"><i aria-hidden="true"></i>MEGA fora do ar</button>`;
+ return '<span class="p2-mega-selo is-ver" data-mega-selo="verificando" aria-busy="true">Verificando MEGA…</span>';
+}
+function p2MegaSecao(){
+ if(megaP2.pode!==true)return '<div class="p2-mega" data-mega-box hidden></div>';
+ const busy=on=>on?' disabled aria-busy="true"':'';
+ return `<div class="p2-mega" data-mega-box role="group" aria-label="Fotos no MEGA"><div class="catalog-bar-menu-title">Fotos no MEGA</div><div class="p2-mega-status">${p2MegaSelo()}</div><button type="button" class="catalog-bar-item" data-mega-vincular title="Procura no MEGA uma pasta com o nome de cada produto sem pasta e mostra a prévia antes de gravar"${busy(megaP2.vinculando)}>${megaP2.vinculando?'Buscando pastas…':'Vincular pastas pelo nome…'}</button><button type="button" class="catalog-bar-item" data-mega-recontar title="Conta de novo as fotos, os vídeos e as embalagens de todas as pastas do MEGA"${busy(megaP2.contando)}>${megaP2.contando?'Recontando…':'Recontar fotos e embalagens'}</button></div>`;
+}
+// Só a seção muda (o resto do menu, com o que já foi marcado nele, fica).
+function p2MegaRedesenha(){const box=document.querySelector('[data-bar-menu-box=config] [data-mega-box]');if(!box)return;box.outerHTML=p2MegaSecao();fitBarMenu();}
+// A recusa em texto simples. "not logged" (o MEGA saiu da conta) = o selo volta a "desconectado".
+function p2MegaErro(d,status){
+ const det=d?.detail,msg=String((det&&typeof det==='object'?det.message:det)||'').trim();
+ if(/not logged/i.test(msg)){megaP2.status='desconectado';return 'A conta MEGA não está conectada: clique em "MEGA desconectado — Conectar", no menu Configuração.';}
+ if(status===401)return 'Entre de novo no DaVinci e tente outra vez.';
+ if(status===403)return 'Você não tem permissão para mexer nas fotos do MEGA.';
+ if(status===502||status===503)return msg?`O MEGA não respondeu: ${msg}`:'O MEGA não respondeu agora. Tente de novo.';
+ if(status>=500)return 'O DaVinci não respondeu agora. Tente de novo.';
+ return msg||'O DaVinci não aceitou agora. Tente de novo.';
+}
+async function p2MegaPede(url,body){
+ const init=body===undefined?{credentials:'same-origin',headers:{Accept:'application/json'}}:{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify(body)};
+ let r;try{r=await fetch(url,init);}catch(_){throw new Error('Sem resposta do DaVinci. Tente de novo.');}
+ let d=null;try{d=await r.json();}catch(_){}
+ if(!r.ok)throw new Error(p2MegaErro(d,r.status));
+ return d||{};
+}
+function p2MegaGuarda(st){
+ if(!st?.available){megaP2.status='fora';megaP2.info=String(st?.error||'serviço do MEGA não está no ar');}
+ else if(!st.logged_in){megaP2.status='desconectado';megaP2.info='';}
+ else{megaP2.status='conectado';megaP2.info=String(st.email||'');}
+ return megaP2.status;
+}
+async function p2MegaStatus(){
+ megaP2.status='verificando';p2MegaRedesenha();
+ try{p2MegaGuarda(await p2MegaPede('/api/pricing/mega/status'));}
+ catch(e){megaP2.status='fora';megaP2.info=e.message;}
+ p2MegaRedesenha();
+}
+async function p2MegaPermissao(){
+ if(megaP2.lendo)return;
+ megaP2.lendo=true;
+ try{const r=await fetch('/api/auth/me',{credentials:'same-origin',headers:{Accept:'application/json'}});if(r.ok)megaP2.pode=p2MegaPodeDe(await r.json());}
+ catch(_){/* sem resposta: escondida, lê de novo na próxima abertura */}
+ finally{megaP2.lendo=false;}
+ if(megaP2.pode===true&&megaP2.status===null)p2MegaStatus();else p2MegaRedesenha();
+}
+// Ao abrir o menu: a permissão (uma vez) e o selo (uma vez por abertura da tela).
+function p2MegaAbrir(){
+ if(megaP2.pode===null)p2MegaPermissao();
+ else if(megaP2.pode===true&&megaP2.status===null)p2MegaStatus();
+}
+// Depois de ligar pastas ou recontar: a lista relê as contagens no DaVinci, e o cadastro também (a próxima
+// abertura lê a linha de novo).
+function p2MegaReler(){
+ if(typeof productMediaData!=='undefined')for(const id in productMediaData)delete productMediaData[id];
+ p2Rules.stale=true;
+ if(page==='products'&&!editingProduct&&productsView==='products')render();
+}
+async function p2MegaVincular(){
+ if(megaP2.vinculando)return;
+ megaP2.vinculando=true;p2MegaRedesenha();
+ try{
+  const s=p2MegaGuarda(await p2MegaPede('/api/pricing/mega/status'));
+  if(s==='fora'){message(`MEGA fora do ar: ${megaP2.info}`,true);return;}
+  if(s==='desconectado'){p2MegaLogin(true);return;}
+  await p2MegaPrevia();
+ }catch(e){message(e.message,true);}
+ finally{megaP2.vinculando=false;p2MegaRedesenha();}
+}
+async function p2MegaPrevia(){
+ const rep=await p2MegaPede('/api/pricing/mega/sync',{dry_run:true,only_missing:true});
+ closeProductBarMenu();p2MegaPreviaJanela(rep);
+}
+function p2MegaDetalhe(itens,titulo,linha){
+ return Array.isArray(itens)&&itens.length?`<details><summary>${esc(titulo(itens.length))}</summary><ul>${itens.map(i=>`<li>${esc(linha(i))}</li>`).join('')}</ul></details>`:'';
+}
+function p2MegaPreviaJanela(rep){
+ const n=v=>Math.max(0,Number(v)||0),ligar=n(rep.to_apply),novos=(Array.isArray(rep.matched)?rep.matched:[]).filter(m=>!m.has_url);
+ const tabela=ligar&&novos.length?`<div class="p2-mega-tabela"><table><tbody>${novos.map(m=>`<tr><td class="p2-code">${esc(m.sku)}</td><td>${esc(m.name)}</td><td>${esc(m.folder)}</td></tr>`).join('')}</tbody></table></div>`:'';
+ const corpo=`<div class="p2-mega-previa"><p class="p2-dialog-info" data-mega-resumo>${plural(n(rep.folders_total),'pasta no MEGA','pastas no MEGA')} · ${plural(n(rep.matched_total),'produto casou pelo nome','produtos casaram pelo nome')} · <strong>${qty(ligar)}</strong> ${ligar===1?'vai ser ligado':'vão ser ligados'} à pasta agora (quem já tem pasta não muda). Nada é gravado antes de você clicar em "Ligar".</p>${n(rep.folders_total)?'':'<p class="p2-tag-warning">A conta MEGA ainda está sem pastas.</p>'}${tabela}${
+  p2MegaDetalhe(rep.ambiguous,k=>`${plural(k,'produto','produtos')} com mais de uma pasta possível (escolha no cadastro do produto: Fotos › "Escolher pasta existente…")`,a=>`${a.name} → ${(a.candidates||[]).join(' | ')}`)}${
+  p2MegaDetalhe(rep.unmatched_products,k=>`${plural(k,'produto','produtos')} sem pasta no MEGA`,u=>u.name)}${
+  p2MegaDetalhe(rep.unmatched_folders,k=>`${plural(k,'pasta','pastas')} do MEGA sem produto`,f=>f)
+ }<p class="p2-dialog-error" role="alert" hidden></p><div class="form-footer"><button type="button" class="secondary" data-dialog-close>Fechar</button><button type="button" data-mega-ligar${ligar?'':' disabled'}>Ligar ${plural(ligar,'produto','produtos')}</button></div></div>`;
+ return openProductDialog('p2-mega-previa','Vincular pastas pelo nome — prévia',corpo);
+}
+async function p2MegaLigar(dialog){
+ if(megaP2.ligando)return;
+ const go=dialog.querySelector('[data-mega-ligar]'),erro=dialog.querySelector('.p2-dialog-error'),rotulo=go.textContent;
+ megaP2.ligando=true;dialog.dataset.busy='1';dialog.querySelectorAll('button').forEach(b=>{b.disabled=true;});go.textContent='Ligando…';erro.hidden=true;
+ try{
+  const rep=await p2MegaPede('/api/pricing/mega/sync',{dry_run:false,only_missing:true});
+  dialog.dataset.busy='';actionKeysDrop(dialog.dataset.idemScope);dialog.remove();
+  const erros=Array.isArray(rep.errors)?rep.errors.length:0;
+  message(`Pastas vinculadas: ${plural(Number(rep.applied)||0,'produto ligado','produtos ligados')} à pasta do MEGA.${erros?` ${plural(erros,'erro','erros')} ao gerar o link.`:''}`,erros>0);
+  p2MegaReler();
+  // Reconta em seguida, sem segurar nada (como a sub-aba fazia).
+  p2MegaRecontar(true);
+ }catch(e){dialog.dataset.busy='';dialog.querySelectorAll('button').forEach(b=>{b.disabled=false;});go.textContent=rotulo;erro.textContent=e.message;erro.hidden=false;}
+ finally{megaP2.ligando=false;}
+}
+async function p2MegaRecontar(silencioso=false){
+ if(megaP2.contando)return;
+ megaP2.contando=true;p2MegaRedesenha();
+ try{
+  const rep=await p2MegaPede('/api/pricing/mega/counts/refresh',{});
+  if(!silencioso)message(`Fotos e embalagens recontadas: ${plural(Number(rep.folders_counted)||0,'pasta contada','pastas contadas')}, ${plural(Number(rep.products_updated)||0,'produto atualizado','produtos atualizados')}.`);
+  megaP2.contando=false;p2MegaReler();
+ }catch(e){if(!silencioso)message(`Recontar fotos e embalagens: ${e.message}`,true);}
+ finally{megaP2.contando=false;p2MegaRedesenha();}
+}
+// O login (feito uma vez; a sessão fica no servidor, a senha não é guardada). Aberto pelo selo ou pelo
+// Vincular (`previa`: conectou, já busca as pastas e mostra a prévia).
+function p2MegaLogin(previa){
+ closeProductBarMenu();
+ const dialog=openProductDialog('p2-mega-login','Conectar conta MEGA',`<form id="p2-mega-login-form" class="p2-mega-login"><p class="p2-dialog-info">Feito uma vez só: a sessão fica salva no servidor. A senha não é guardada.</p><label>E-mail do MEGA<input name="email" type="email" autocomplete="username" maxlength="200"></label><label>Senha do MEGA<input name="password" type="password" autocomplete="current-password" maxlength="200"></label><label>Código de 2 fatores (só se a conta tiver)<input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="12"></label><p class="p2-dialog-error" role="alert" hidden></p><div class="form-footer"><button type="button" class="secondary" data-dialog-close>Cancelar</button><button>Conectar</button></div></form>`);
+ const form=dialog.querySelector('form'),campo=k=>form.elements.namedItem(k);
+ form.addEventListener('submit',async e=>{
+  e.preventDefault();
+  if(dialog.dataset.busy==='1')return;
+  const email=campo('email').value.trim(),password=campo('password').value,code=campo('code').value.trim();
+  if(!email||!password){sideDialogError(form,'Informe o e-mail e a senha do MEGA.');return;}
+  form.querySelector('.p2-dialog-error').hidden=true;sideDialogBusy(form,true,'Conectando…');
+  let res;
+  try{res=await p2MegaPede('/api/pricing/mega/login',{email,password,code:code||null});}
+  catch(err){if(form.isConnected){sideDialogBusy(form,false);sideDialogError(form,err.message);}else message(err.message,true);return;}
+  if(!res.ok){sideDialogBusy(form,false);sideDialogError(form,String(res.message||'')||'O login não deu certo: confira o e-mail e a senha.');return;}
+  campo('password').value='';campo('code').value='';
+  megaP2.status='conectado';megaP2.info=email;
+  sideDialogBusy(form,false);actionKeysDrop(dialog.dataset.idemScope);dialog.remove();
+  if(!previa){message('MEGA conectado.');return;}
+  message('MEGA conectado. Buscando pastas de fotos…');
+  megaP2.vinculando=true;
+  try{await p2MegaPrevia();}catch(err){message(err.message,true);}
+  finally{megaP2.vinculando=false;p2MegaRedesenha();}
+ });
 }
 // M-231 (02/12/2026): Incluir ▾ — "+" na frente e a setinha, como os outros botões da barra. O menu só
 // mostra; abrir não grava nada (o "Copiar produto" abre a janela, vazia). Só administrador: quem a tela
@@ -1332,7 +1499,10 @@ document.addEventListener('click',async e=>{
   // Layout abre com os filtros recolhidos (os ligados continuam ligados).
   // M-229: e com a busca do Produto modelo vazia (ela só esconde nomes; os filtros continuam).
   else{productBarMenu=key;if(key==='excel'){excelOnlySelected=false;excelOff=excelInicio();}else if(key==='layout'){p2LayoutOpen=new Set();p2ModeloBusca='';}else if(key==='config'){bulkEdit=bulkDefaults();bulkScope=actionUuid();}}
-  render();actionKeysPrune();return;
+  render();actionKeysPrune();
+  // M-529: o MEGA no fim do menu (a permissão e o selo, lidos no DaVinci ao abrir).
+  if(productBarMenu==='config')p2MegaAbrir();
+  return;
  }
  // M-231: Incluir ▾ → "Copiar produto" fecha o menu e abre a janela vazia (nada é enviado ao abrir).
  if(e.target.closest('[data-copy-open]')){closeProductBarMenu();openCopyDialog();return;}
@@ -1380,6 +1550,17 @@ document.addEventListener('click',async e=>{
  }
  const close=e.target.closest('[data-dialog-close]');
  if(close){const dialog=close.closest('dialog');if(!dialog||dialog.dataset.busy==='1')return;actionKeysDrop(dialog.dataset.idemScope);dialog.remove();}
+});
+// M-529: os botões do MEGA (menu Configuração e a prévia). Depois do clique geral acima, que fecha o menu da barra
+// num clique fora dele: aqui a seção é redesenhada, e o botão clicado, já fora da página, pareceria "fora".
+document.addEventListener('click',e=>{
+ const t=e.target.closest?.('[data-mega-vincular],[data-mega-recontar],[data-mega-conectar],[data-mega-verificar],[data-mega-ligar]');
+ if(!t||t.disabled)return;
+ if(t.matches('[data-mega-vincular]'))p2MegaVincular();
+ else if(t.matches('[data-mega-recontar]'))p2MegaRecontar();
+ else if(t.matches('[data-mega-conectar]'))p2MegaLogin(false);
+ else if(t.matches('[data-mega-verificar]'))p2MegaStatus();
+ else{const dialog=t.closest('dialog');if(dialog)p2MegaLigar(dialog);}
 });
 document.addEventListener('change',e=>{
  const excel=e.target.closest('[data-excel-option]');

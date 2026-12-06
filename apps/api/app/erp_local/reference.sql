@@ -110,6 +110,12 @@ SELECT json_build_object(
    SELECT n.sku,n.sku,NULL,NULL,NULL,NULL,NULL FROM davinci.produto_sem_certificado n
    WHERE NOT EXISTS (SELECT 1 FROM davinci.financeiro_suprimento_skus k2 WHERE k2.sku=n.sku)
    ORDER BY 1) t),
+ 'product_models',(SELECT coalesce(json_agg(t),'[]') FROM (
+   SELECT r.sku_base AS id,r.sku_base AS sku,c.nome AS model
+   FROM davinci.produto_regras r
+   JOIN davinci.produto_cadastros c ON c.id=r.produto_modelo_id
+   JOIN davinci.produto_cadastro_tipos k ON k.id=c.tipo_id AND k.chave='modelo'
+   WHERE btrim(coalesce(c.nome,''))<>'' ORDER BY r.sku_base) t),
  'situations',(SELECT coalesce(json_agg(t),'[]') FROM (
    SELECT id::text,nome AS name,ativo AS active FROM davinci.situacao_bling ORDER BY id) t)
 );

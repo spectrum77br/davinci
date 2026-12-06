@@ -68,6 +68,7 @@ def capture():
         "priorities": [],
         "pricing": [],
         "certificate_skus": [],
+        "product_models": [],
         "situations": [],
         "coverage": {
             "products_total": 3,
@@ -324,6 +325,43 @@ def test_priorities_come_from_the_products_rows_with_the_same_keys(real):
         ref.replace(data)
     assert ref.info()["snapshot"] == before
     assert ref.all_rows("priorities") == rows
+
+
+def test_product_models_bring_the_produto_modelo_by_number_with_the_curated_keys(real):
+    """M-529 (06/12/2026): `product_models` is DaVinci's produto_regras Produto modelo, one row per
+    number without the shipping tag (id = sku = the number) with the model's name. A Mala product
+    shows it in place of the line's Modelo, which no longer counts."""
+    from app.erp_local import price_table
+
+    erp, ref = real
+    data = capture()
+    rows = [
+        {"id": "b001.12", "sku": "b001.12", "model": "M2 Lisa"},
+        {"id": "b109.16.20", "sku": "b109.16.20", "model": "P7 Onda"},
+    ]
+    line = dict.fromkeys(FIELDS["pricing"])
+    line.update(id="l1", sku="b001.12,b002.12", department="mala", model="ABS", is_active=True)
+    data["product_models"], data["pricing"] = rows, [line]
+    meta = ref.replace(data)
+    assert meta["counts"]["product_models"] == 2
+    assert ref.all_rows("product_models") == rows
+    with erp.connection() as db:
+        lines = price_table.index(db)
+    assert price_table.for_sku(lines, "b001.12")["model"] == "M2 Lisa"
+    assert price_table.for_sku(lines, "b002.12")["model"] == ""  # not the line's "ABS"
+    # Only the curated keys: an extra one is refused whole and the previous copy stays.
+    before = ref.info()["snapshot"]
+    data["product_models"] = [{**rows[0], "produto_modelo_id": "x"}]
+    with pytest.raises(ERPError):
+        ref.replace(data)
+    assert ref.info()["snapshot"] == before
+    assert ref.all_rows("product_models") == rows
+    # The list itself is required (a copy without it is refused, not half-read).
+    data = capture()
+    del data["product_models"]
+    with pytest.raises(ERPError):
+        ref.replace(data)
+    assert ref.info()["snapshot"] == before
 
 
 def test_failed_read_preserves_previous_reference_and_working_data(real):

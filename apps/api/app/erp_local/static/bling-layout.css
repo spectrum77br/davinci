@@ -549,6 +549,26 @@ html[data-tema] .p2-side .p2-moves:not(.p2-parts) .p2-col-qty{width:52px}
 .p2-tag-list em{font-style:normal}
 .p2-code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
 .p2-tag-warning{margin:8px 0 0;padding:8px 10px;border:1px solid rgb(253,230,138);border-radius:4px;background:rgb(255,251,235);color:rgb(146,64,14);font-size:12px}
+/* M-529 (06/12/2026): Fotos no MEGA, no fim do menu Configuração (veio da sub-aba Produtos da tela Vendas): um
+   traço fino, o título como o do menu, o selo redondo com as cores dos selos de Fotos (.p2-midia: azul-claro
+   conectado, âmbar desconectado, cinza verificando / fora do ar) e os dois itens como os do Incluir. A prévia do
+   Vincular: a lista dos que vão ser ligados rola dentro da janela. Nenhuma cor nova. */
+.catalog-bar .p2-mega{margin-top:8px;padding-top:8px;border-top:1px solid rgb(229,231,235)}
+.catalog-bar .p2-mega[hidden]{display:none}
+.p2-mega-status{padding:2px 4px 6px}
+.catalog-bar .p2-mega-selo{display:inline-flex;align-items:center;gap:6px;height:24px;min-height:24px;margin:0;padding:0 10px;border:1px solid;border-radius:999px;font:inherit;font-size:12px;font-weight:500;line-height:16px;white-space:nowrap;box-shadow:none;filter:none}
+.p2-mega-selo i{width:6px;height:6px;border-radius:50%;background:currentColor}
+.catalog-bar .p2-mega-selo.is-ok{border-color:rgb(186,230,253);background:rgb(240,249,255);color:rgb(7,89,133)}
+.catalog-bar .p2-mega-selo.is-ambar{border-color:rgb(252,211,77);background:rgb(255,251,235);color:rgb(146,64,14);cursor:pointer}
+.catalog-bar .p2-mega-selo.is-ver,.catalog-bar .p2-mega-selo.is-cinza{border-color:rgb(226,232,240);background:rgb(241,245,249);color:rgb(51,65,85)}
+.catalog-bar .p2-mega-selo.is-cinza{cursor:pointer}
+.catalog-bar .p2-mega .catalog-bar-item:disabled{opacity:.5;cursor:default}
+.p2-mega-tabela{max-height:224px;overflow:auto;margin:8px 0;border:1px solid rgb(229,231,235);border-radius:4px}
+.p2-mega-tabela td{padding:4px 8px;border-bottom:1px solid rgb(229,231,235);font-size:12px;line-height:16px;white-space:normal}
+.p2-mega-previa details{margin:6px 0;font-size:12px}
+.p2-mega-previa summary{cursor:pointer;color:rgb(107,114,128)}
+.p2-mega-previa ul{margin:4px 0 0;padding-left:18px}
+.p2-mega-previa .p2-tag-warning{margin:8px 0}
 /* M-231 (02/12/2026): Incluir ▾ (o item do menu como as linhas dos outros menus da barra) e a janela "Copiar
    produto", com as peças e as cores que a tela já tem: o campo só leitura no cinza dos travados do cadastro,
    a caixa da composição no cinza-claro dos filtros do Layout, "já existe" no verde da mensagem da Condição e

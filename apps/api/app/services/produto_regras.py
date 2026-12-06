@@ -848,6 +848,13 @@ async def lista(
             # conta nele).
             "videos_count": pp.videos_count if pp is not None else None,
             "foto": bool(pp is not None and (pp.fotos_count or 0) > 0),
+            # M-529 (06/12/2026): a linha tem pasta de fotos no MEGA (o caminho ou o link), para o
+            # "Sem pasta" do filtro Fotos do Layout do Produtos 2 (o filtro Mídias da sub-aba
+            # Produtos da tela Vendas, que sai). A mesma regra da sub-aba e do cadastro: sem linha,
+            # False.
+            "fotos_pasta": bool(
+                pp is not None and ((pp.fotos_path or "").strip() or (pp.fotos_url or "").strip())
+            ),
             "embalagem": bool(pp is not None and (pp.embalagens_path or "").strip()),
             "embalagens_count": pp.embalagens_count if pp is not None else None,
             # M-228 (02/12/2026), para as colunas e os filtros do Layout: a Garantia (meses) da

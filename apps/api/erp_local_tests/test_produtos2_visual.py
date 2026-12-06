@@ -1591,3 +1591,28 @@ def test_m371_tags_no_layout_e_quadro_do_estoque_com_as_medidas_do_pedido():
     assert set(re.findall(r"#[0-9a-f]{3,6}\b|rgb\([^)]*\)", bloco)) <= {"rgb(229,231,235)", "rgb(15,23,42)"}
     js = (STATIC / "product-list.js").read_text(encoding="utf-8")
     assert "Bling" not in js[js.index("function p2EstoqueQuadro") : js.index("// Passa nos filtros")]
+
+
+# M-529 (06/12/2026), item 5: "Fotos no MEGA" no fim do menu Configuração (veio da sub-aba Produtos da tela Vendas).
+# O comportamento está em ui.cjs; aqui, as cores (as dos selos de Fotos, nenhuma nova) e que nenhum texto cita o Bling.
+def test_m529_mega_no_menu_configuracao_com_as_cores_dos_selos_de_fotos():
+    css = _css()
+    bloco = css[css.index("/* M-529") : css.index("/* M-231 (02/12/2026): Incluir")]
+    usadas = set(re.findall(r"#[0-9a-f]{3,6}\b|rgb\([^)]*\)", bloco))
+    # As do selo .p2-midia (is-ok, is-ambar, is-ver) e o cinza das linhas do menu.
+    midia = css[css.index(".p2-midia{") : css.index(".p2-midia-none")]
+    assert usadas <= set(re.findall(r"rgb\([^)]*\)", midia)) | {"rgb(229,231,235)", "rgb(107,114,128)"}
+    assert "border-top:1px solid rgb(229,231,235)" in _regra(css, ".catalog-bar .p2-mega")
+    assert _regra(css, ".catalog-bar .p2-mega[hidden]") == "display:none"
+    assert "border-radius:999px" in _regra(css, ".catalog-bar .p2-mega-selo")
+    assert _regra(css, ".catalog-bar .p2-mega-selo.is-ok").startswith(
+        _regra(css, ".p2-midia.is-ok")
+    )
+    js = LISTA_JS.read_text(encoding="utf-8")
+    mega = js[js.index("const megaP2=") : js.index("// M-231 (02/12/2026): Incluir ▾ — ")]
+    mega += js[js.index("// M-529: os botões do MEGA") : js.index("document.addEventListener('change'")]
+    assert "Bling" not in mega and "bling" not in mega
+    # As rotas de sempre do DaVinci, com o login da pessoa.
+    for rota in ("/api/pricing/mega/status", "/api/pricing/mega/login", "/api/pricing/mega/sync", "/api/pricing/mega/counts/refresh", "/api/auth/me"):
+        assert f"'{rota}'" in mega, rota
+    assert "credentials:'same-origin'" in mega

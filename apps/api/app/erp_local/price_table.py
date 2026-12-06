@@ -22,6 +22,7 @@ product WITHOUT a Tabela de Preços line now shows the certificate of its family
 certificate fields; `pricing_id` stays "" and `line` None, so "has a line" = `pricing_id`). The
 model comes from the certificate only when it has a number and a model; otherwise the line's model
 (the model typed on the product screen lives in DaVinci, /api/produto-regras, not in this copy).
+M-529 replaced the line's model by the Mala product's Produto modelo (below).
 
 M-293 (02/12/2026): the stock priority is no longer the line's (the Tabela de Preços column stopped
 counting in DaVinci). The tab shows the product's own Prioridade, chosen in DaVinci's Estoque and
@@ -29,6 +30,14 @@ copied as `priorities` (one row per number without the lot): `priority` = "sp" f
 in a sale lot whose number has a priority other than its own lot; "" for a kit, a code without a
 sale lot (.us, .cd, none) or the product already in that lot (DaVinci's rule, services/
 produto_prioridade).
+
+M-529 (06/12/2026), Mala: the line's Modelo (ABS, PP…) stopped being typed in DaVinci's Vendas and
+is no longer a reserve here. Without the certificate's model, a Mala product shows its own Produto
+modelo (DaVinci's product screen: produto_regras.produto_modelo_id → the name in Cadastros ›
+Produtos, type "Modelo"), copied as `product_models` (one row per number without the shipping tag,
+"b001.12" → "M2 Lisa"); the number is found with the shipping tags kept in the ERP
+(tags_envio.lidas, numero.numero). Celular and Eletro keep only the certificate's model (their
+lines never had a Modelo).
 
 Every cost change of a simple product is kept with its result: (new cost − previous cost) × the
 physical quantity in all depots at that moment (item 5: 10 units from 100 to 120 = +200,00).
@@ -72,14 +81,17 @@ def _ean_for(raw, code):
 
 class Lines(dict):
     """code → Tabela de Preços line, plus `certificates`: family → the certificate of DaVinci's
-    Certificações SKU column (M-69), and `priorities` (M-293): number without the lot → the
-    product's priority lot ("sp"). A plain dict still works with `for_sku` (no SKU column, no
-    priority)."""
+    Certificações SKU column (M-69), `priorities` (M-293): number without the lot → the
+    product's priority lot ("sp"), `models` (M-529): number without the shipping tag → the
+    product's Produto modelo, and `tags`: the shipping tags that find that number. A plain dict
+    still works with `for_sku` (no SKU column, no priority, no Produto modelo)."""
 
-    def __init__(self, *args, certificates=None, priorities=None, **kwargs):
+    def __init__(self, *args, certificates=None, priorities=None, models=None, tags=(), **kwargs):
         super().__init__(*args, **kwargs)
         self.certificates = certificates or {}
         self.priorities = priorities or {}
+        self.models = models or {}
+        self.tags = tuple(tags or ())
 
 
 def is_active(line):
@@ -98,7 +110,7 @@ def index(db):
     try:
         rows = db.execute(
             "SELECT kind,data FROM reference_rows "
-            "WHERE kind IN ('pricing','certificate_skus','priorities')"
+            "WHERE kind IN ('pricing','certificate_skus','priorities','product_models')"
         ).fetchall()
     except sqlite3.OperationalError:
         return Lines()
@@ -115,6 +127,12 @@ def index(db):
         if kind == "priorities":
             priorities.append(item)
             continue
+        if kind == "product_models":
+            number = str(item.get("sku") or "").strip().lower()
+            name = str(item.get("model") or "").strip()
+            if number and name:
+                out.models[number] = name
+            continue
         target = out if is_active(item) else inactive
         for code in _codes(item.get("sku")):
             target[code] = item
@@ -126,7 +144,24 @@ def index(db):
 
         mapping = map_from_rows(priorities)
         out.priorities = {base: lot_ for base, lot_ in mapping.items() if lot_ in SALE_LOTS}
+    if out.models:
+        # M-529: the shipping tags that find the product's number (as DaVinci's sku_base).
+        from app.erp_local import tags_envio
+
+        out.tags = tags_envio.lidas(db)
     return out
+
+
+def _product_model(lines, sku):
+    """M-529: the product's Produto modelo, by its number without the shipping tag of each part
+    ("b001.12.ci" → "b001.12"; a kit "b001.20.ci+a075.ci" → "b001.20+a075"); "" without one, with a
+    copy taken before M-529 or with a plain dict."""
+    models = getattr(lines, "models", None) or {}
+    if not models:
+        return ""
+    from app.erp_local.numero import numero
+
+    return models.get(numero(sku, getattr(lines, "tags", ()))) or ""
 
 
 def _priority(lines, sku):
@@ -227,7 +262,10 @@ def for_sku(lines, sku):
         "certificate": cert["certificate"],
         "certificate_number": cert["certificate_number"],
         "certificate_valid_until": cert["certificate_valid_until"],
-        "model": cert["certificate_model"] or line.get("model") or "",
+        # M-529 (06/12/2026): the line's Modelo is no longer a reserve. Without the certificate's
+        # model, a Mala product shows its Produto modelo; Celular and Eletro, nothing.
+        "model": cert["certificate_model"]
+        or (_product_model(lines, sku) if line.get("department") == "mala" else ""),
         "warranty_months": line.get("warranty_months"),
         # M-293: the product's priority (DaVinci's Estoque), not the line's old column.
         "priority": _priority(lines, sku),

@@ -5871,10 +5871,11 @@ function m128Row(sku){
   e001:{...linha,embalagem:true,embalagens_count:0},
  }[base]||{})};
 }
-async function m128Page({embedded=true,consulta,saved}={}){
+// M-529: `rows` e `row` trocam os produtos e a resposta da /lista (o padrão: os de sempre).
+async function m128Page({embedded=true,consulta,saved,rows,row=m128Row}={}){
  const parent={posted:[],postMessage(m,origin){this.posted.push([JSON.parse(JSON.stringify(m)),origin]);}};
- const e=await listPage({products:m128Rows(),categories:[],consulta,
-  routes:{'/api/produto-regras/lista':body=>({body:{produtos:Object.fromEntries(body.produtos.map(i=>[i.sku,m128Row(i.sku)])),ignorados:[],pode_editar:true}})},
+ const e=await listPage({products:rows||m128Rows(),categories:[],consulta,
+  routes:{'/api/produto-regras/lista':body=>({body:{produtos:Object.fromEntries(body.produtos.map(i=>[i.sku,row(i.sku)])),ignorados:[],pode_editar:true}})},
   beforeOpen:win=>{
    if(embedded){Object.defineProperty(win,'parent',{configurable:true,get:()=>parent});win.document.body.classList.add('embedded');}
    if(saved)win.localStorage.setItem('erp.produtos2.colunas',saved);
@@ -6038,8 +6039,9 @@ test('M-138: Filtrar on Fotos and Embalagem — two fixed boxes each, video only
   assert.deepEqual([...box.querySelectorAll('.catalog-bar-menu-head button')].map(b=>b.textContent),['Marcar todas','Limpar']);
  }
  assert.equal(e.filter('photo').getAttribute('aria-label'),'Filtrar Fotos');assert.equal(e.filter('packaging').getAttribute('aria-label'),'Filtrar Embalagem');
- // Fixas, A–Z, as duas sempre: "3 fotos", "2 vídeos" e "—" não viram opção.
- assert.deepEqual(e.values('photo'),[['Com fotos',true],['Sem fotos',true]]);
+ // Fixas, A–Z, sempre: "3 fotos", "2 vídeos" e "—" não viram opção. M-529: + "Sem pasta" (vazia aqui: a lista
+ // de mentira não manda fotos_pasta, como um DaVinci de antes — ninguém cai nela).
+ assert.deepEqual(e.values('photo'),[['Com fotos',true],['Sem fotos',true],['Sem pasta',true]]);
  assert.deepEqual(e.values('packaging'),[['Com embalagem',true],['Sem embalagem',true]]);
  assert.doesNotMatch(e.filter('photo').textContent+e.filter('packaging').textContent,/vídeo|arquivo|\d|—|em branco/);
  // O exemplo do pedido: desmarcar "Com fotos".
@@ -6077,7 +6079,7 @@ test('M-138: Filtrar on Fotos and Embalagem — two fixed boxes each, video only
 test('M-138: "(em branco)" only for products without the DaVinci data, at the end — never "Sem fotos" while loading — and the filter follows when the counts arrive or change',async()=>{
  // Sem resposta pelo produto (z2819, ignorado pelo DaVinci de mentira): "(em branco)" no fim.
  const a=await listPage();
- assert.deepEqual(a.values('photo'),[['Com fotos',true],['Sem fotos',true],['(em branco)',true]]);
+ assert.deepEqual(a.values('photo'),[['Com fotos',true],['Sem fotos',true],['Sem pasta',true],['(em branco)',true]]);
  assert.deepEqual(a.values('packaging'),[['Com embalagem',true],['Sem embalagem',true],['(em branco)',true]]);
  a.only('photo',['(em branco)']);assert.deepEqual(listed(a.document),['z2819']);
  a.only('photo',['Sem fotos']);assert.deepEqual(listed(a.document),['dg054.sp+a004.sp+a019.sp','a001.sp','x.serv'],'a001 só com vídeos');
@@ -6085,24 +6087,256 @@ test('M-138: "(em branco)" only for products without the DaVinci data, at the en
  // Sem permissão (ou erro): todos sem dado, só "(em branco)" passa quando "Com"/"Sem" saem.
  const fake=listDavinci();fake.listStatus=403;
  const b=await listPage({routes:fake.routes});
- assert.deepEqual(b.values('photo'),[['Com fotos',true],['Sem fotos',true],['(em branco)',true]]);
- b.only('photo',['Com fotos','Sem fotos']);assert.deepEqual(listed(b.document),[],'ninguém tem dado: não vira "Sem fotos"');
+ assert.deepEqual(b.values('photo'),[['Com fotos',true],['Sem fotos',true],['Sem pasta',true],['(em branco)',true]]);
+ b.only('photo',['Com fotos','Sem fotos','Sem pasta']);assert.deepEqual(listed(b.document),[],'ninguém tem dado: não vira "Sem fotos"');
  b.only('photo',['(em branco)']);assert.deepEqual(listed(b.document),listOrder);
  // Durante a carga, todos em "(em branco)"; a lista acompanha quando a resposta chega e no Atualizar.
  let release,counts={dg115:3,a001:0};
  const reply=body=>({body:{produtos:Object.fromEntries(body.produtos.map(i=>{const base=i.sku.replace(/\.(ci|sp)$/,'');return [i.sku,{sku_base:base,fotos_count:counts[base]??null,videos_count:null,embalagens_count:null}];})),ignorados:[],pode_editar:true}});
  const c=await listPage({routes:{'/api/produto-regras/lista':body=>new Promise(r=>{release=()=>r(reply(body));})}}),d=c.document;
- assert.deepEqual(c.values('photo'),[['Com fotos',true],['Sem fotos',true],['(em branco)',true]]);
+ assert.deepEqual(c.values('photo'),[['Com fotos',true],['Sem fotos',true],['Sem pasta',true],['(em branco)',true]]);
  c.change(c.filter('photo').querySelector('[data-layout-value=photo][value="Com fotos"]'),false);
  assert.deepEqual(listed(d),listOrder,'ainda sem resposta: ninguém sai');
  release();await tick(8);
  assert.deepEqual(listed(d),['dg054.sp+a004.sp+a019.sp','a001.sp','z2819','x.serv'],'a resposta chegou: o filtro vale');
  assert.equal(barCount(d),'4 produtos · 0 selecionados');
- assert.deepEqual(c.values('photo'),[['Com fotos',false],['Sem fotos',true]],'sem produto sem dado: sem "(em branco)"');
+ assert.deepEqual(c.values('photo'),[['Com fotos',false],['Sem fotos',true],['Sem pasta',true]],'sem produto sem dado: sem "(em branco)"');
  counts={dg115:0,a001:2};
  d.querySelector('#catalog-search [data-products-refresh]').click();await tick(8);release();await tick(8);
  assert.deepEqual(listed(d),['dg115.ci','dg115.sp','dg054.sp+a004.sp+a019.sp','z2819','x.serv'],'Atualizar trouxe contagens novas');
  assert.equal(c.link('photo').textContent,'Filtro ligado');
+});
+
+// M-529 (06/12/2026), item 5: o filtro Mídias da sub-aba Produtos da tela Vendas (Sem pasta / Sem fotos / Sem
+// embalagem) vira caixas do Layout: Fotos ganha "Sem pasta" (fotos_pasta false na /lista: a linha sem o caminho e
+// sem o link da pasta no MEGA, e o produto sem linha). s001.sp: uma linha sem pasta.
+const M529_SEM_PASTA='c3d4e5f6-0000-4000-8000-000000000009';
+const m529Rows=()=>[...m128Rows(),lp('s001.sp','Linha sem pasta',{position:2,price_table:{department:'Mala',pricing_id:M529_SEM_PASTA}})];
+const m529Row=sku=>{const r=m128Row(sku);return {...r,fotos_pasta:!['z0400','z2823','s001'].includes(r.sku_base)};};
+test('M-529: Fotos in the Layout gets "Sem pasta" — the line without a MEGA folder and the product without a line; with "Sem fotos" it is the old Mídias "Sem fotos"',async()=>{
+ const e=await m128Page({rows:m529Rows(),row:m529Row}),d=e.document;
+ // Três caixas fixas, A–Z, sempre; nada de "(em branco)" (todos com resposta).
+ assert.deepEqual(e.values('photo'),[['Com fotos',true],['Sem fotos',true],['Sem pasta',true]]);
+ assert.deepEqual(e.values('packaging'),[['Com embalagem',true],['Sem embalagem',true]],'Embalagem não muda');
+ e.only('photo',['Sem pasta']);
+ assert.deepEqual(listed(d),['z0400','z2823','s001.sp'],'sem linha e a linha sem pasta');
+ assert.equal(e.link('photo').textContent,'Filtro ligado');assert.ok(d.querySelector('[data-bar-menu=layout]').classList.contains('is-filtered'));
+ e.only('photo',['Sem fotos']);
+ assert.deepEqual(listed(d),['v001.sp','e001.sp'],'com pasta e sem foto: só vídeos e pasta vazia');
+ // O "Sem fotos" da sub-aba (sem pasta OU sem foto) = as duas caixas marcadas.
+ e.only('photo',['Sem fotos','Sem pasta']);assert.deepEqual(listed(d),['z0400','z2823','v001.sp','e001.sp','s001.sp']);
+ e.only('photo',['Com fotos']);assert.deepEqual(listed(d),['dg115.ci','dg115.sp','b001']);
+ // "Sem embalagem" é o da sub-aba (sem pasta, pasta vazia ou sem contagem), somado ao de Fotos.
+ e.all('photo');e.only('packaging',['Sem embalagem']);
+ assert.deepEqual(listed(d),['dg115.ci','dg115.sp','z0400','z2823','e001.sp','s001.sp']);
+ e.only('photo',['Sem pasta']);assert.deepEqual(listed(d),['z0400','z2823','s001.sp']);
+ // A janela da moldura liga a pasta da s001 (sai de "Sem pasta") e desliga a da e001 (entra), sem ler a lista de novo.
+ e.all('packaging');
+ e.from({tipo:'erp-midias',pricing_id:M529_SEM_PASTA,campos:{fotos_path:'/Malas/S1',fotos_url:'https://mega.nz/folder/s1',fotos_count:0}});
+ assert.deepEqual(listed(d),['z0400','z2823']);
+ e.from({tipo:'erp-midias',pricing_id:M128_VAZIA,campos:{fotos_path:null,fotos_url:null,fotos_count:null,videos_count:null}});
+ assert.deepEqual(listed(d),['z0400','z2823','e001.sp']);
+ // Só a contagem (sem o caminho e o link): a pasta fica como estava.
+ e.from({tipo:'erp-midias',pricing_id:M128_VIDEO,campos:{fotos_count:2}});assert.deepEqual(listed(d),['z0400','z2823','e001.sp']);
+ assert.equal(e.called('/api/produto-regras/lista').length,1);assert.equal(e.requests.length,0,'nada gravado');
+ // Um DaVinci de antes (sem fotos_pasta): ninguém em "Sem pasta" e o "Sem fotos" de antes.
+ const old=await m128Page();
+ old.only('photo',['Sem pasta']);assert.deepEqual(listed(old.document),[]);
+ old.only('photo',['Sem fotos']);assert.deepEqual(listed(old.document),['z0400','z2823','v001.sp','e001.sp']);
+});
+
+// M-529 (06/12/2026), item 5: o MEGA da sub-aba Produtos da tela Vendas no fim do menu Configuração do Produtos 2,
+// com a MESMA permissão (administrador ou tabela_precos_produtos "editar", lida do /api/auth/me).
+const m529Me=permissions=>({body:{id:'u1',name:'Ana',email:'ana@exemplo.com',role:'user',status:'active',permissions}});
+const m529Conectado={body:{available:true,logged_in:true,email:'fotos@exemplo.com',root:'/'}};
+async function m529Page(routes={}){
+ const c=await p2Page({routes:{'/api/auth/me':m529Me({tabela_precos_produtos:{view:true,edit:true}}),'/api/pricing/mega/status':m529Conectado,...routes}}),d=c.document;
+ c.menu=async()=>{if(!d.querySelector('[data-bar-menu-box=config]'))d.querySelector('[data-bar-menu=config]').click();await tick(8);return d.querySelector('[data-bar-menu-box=config]');};
+ c.fechar=()=>{d.body.click();assert.equal(d.querySelector('[data-bar-menu-box=config]'),null);};
+ c.mega=()=>d.querySelector('[data-bar-menu-box=config] [data-mega-box]');
+ c.notice=()=>d.getElementById('notice').textContent;
+ c.posts=path=>c.calls.filter(x=>x.path===path&&x.method==='POST');
+ return c;
+}
+test('M-529: Configuração shows "Fotos no MEGA" to whoever edits Vendas › Produtos (or the administrator) and hides it from whoever only views',async()=>{
+ const c=await m529Page(),d=c.document;
+ // Antes de abrir o menu, nada é lido.
+ assert.equal(c.called('/api/auth/me').length,0);assert.equal(c.called('/api/pricing/mega/status').length,0);
+ const box=await c.menu(),mega=c.mega();
+ assert.equal(box.querySelector('.catalog-bar-menu-title').textContent,'Alterar em massa','o Alterar em massa continua no alto');
+ assert.ok(mega&&!mega.hidden);assert.equal(mega.getAttribute('aria-label'),'Fotos no MEGA');
+ assert.equal(box.lastElementChild,mega,'no fim do menu');
+ assert.equal(mega.querySelector('.catalog-bar-menu-title').textContent,'Fotos no MEGA');
+ const selo=mega.querySelector('[data-mega-selo]');
+ assert.equal(selo.dataset.megaSelo,'conectado');assert.equal(selo.textContent,'MEGA conectado');assert.equal(selo.title,'Conta: fotos@exemplo.com');
+ assert.deepEqual([...mega.querySelectorAll('button.catalog-bar-item')].map(b=>[b.textContent,b.disabled]),[['Vincular pastas pelo nome…',false],['Recontar fotos e embalagens',false]]);
+ assert.doesNotMatch(mega.textContent,/Bling/);
+ const me=c.called('/api/auth/me');assert.equal(me.length,1);assert.equal(me[0].credentials,'same-origin');
+ const st=c.called('/api/pricing/mega/status');assert.equal(st.length,1);assert.equal(st[0].method,'GET');assert.equal(st[0].credentials,'same-origin');
+ // Fechar e abrir de novo: nada lido de novo; o selo é o mesmo.
+ c.fechar();await c.menu();
+ assert.equal(c.called('/api/auth/me').length,1);assert.equal(c.called('/api/pricing/mega/status').length,1);
+ assert.equal(c.mega().querySelector('[data-mega-selo]').textContent,'MEGA conectado');
+ assert.equal(c.calls.filter(x=>x.method==='POST'&&x.path.startsWith('/api/pricing/')).length,0,'abrir não grava nada');
+ // Só ver (sem "editar"): a seção não aparece e o selo nem é lido.
+ const v=await m529Page({'/api/auth/me':m529Me({tabela_precos_produtos:{view:true}})});
+ await v.menu();
+ assert.ok(v.mega().hidden);assert.equal(v.mega().querySelector('button'),null);assert.equal(v.mega().textContent,'');
+ assert.equal(v.called('/api/pricing/mega/status').length,0);
+ v.fechar();await v.menu();assert.equal(v.called('/api/auth/me').length,1,'a resposta vale até recarregar');assert.ok(v.mega().hidden);
+ // Outra permissão (Estoque › Produtos, só consulta) não abre o MEGA.
+ const o=await m529Page({'/api/auth/me':m529Me({estoque_produtos:{view:true,edit:true}})});
+ await o.menu();assert.ok(o.mega().hidden);
+ // O administrador vê, mesmo sem a permissão marcada.
+ const a=await m529Page({'/api/auth/me':{body:{id:'u2',name:'Dono',email:'dono@exemplo.com',role:'admin',status:'active',permissions:{}}}});
+ await a.menu();assert.ok(!a.mega().hidden);assert.equal(a.mega().querySelector('[data-mega-selo]').textContent,'MEGA conectado');
+ // Sem resposta do /me: escondida, sem aviso; lê de novo na próxima abertura e aparece quando responde.
+ let fora=true;
+ const s=await m529Page({'/api/auth/me':()=>fora?{status:503,body:{}}:m529Me({tabela_precos_produtos:{view:true,edit:true}})});
+ await s.menu();assert.ok(s.mega().hidden);assert.equal(s.notice(),'');
+ s.fechar();fora=false;await s.menu();
+ assert.equal(s.called('/api/auth/me').length,2);assert.ok(!s.mega().hidden);
+ // Não logado no DaVinci (/me null): escondida.
+ const n=await m529Page({'/api/auth/me':{body:null}});await n.menu();assert.ok(n.mega().hidden);
+});
+
+test('M-529: the MEGA seal — disconnected opens the login (the password is not kept), offline checks again',async()=>{
+ const logins=[];let login={body:{ok:false,message:'E-mail ou senha incorretos.'}};
+ const c=await m529Page({
+  '/api/pricing/mega/status':{body:{available:true,logged_in:false,email:null,root:'/'}},
+  '/api/pricing/mega/login':body=>{logins.push(body);return login;},
+ }),d=c.document;
+ await c.menu();
+ let selo=c.mega().querySelector('[data-mega-selo]');
+ assert.equal(selo.textContent,'MEGA desconectado — Conectar');assert.equal(selo.tagName,'BUTTON');assert.ok(selo.classList.contains('is-ambar'));
+ selo.click();await tick();
+ assert.equal(d.querySelector('[data-bar-menu-box=config]'),null,'o menu fecha');
+ const dialog=d.getElementById('p2-mega-login'),form=dialog.querySelector('form');
+ assert.equal(dialog.querySelector('h2').textContent,'Conectar conta MEGA');
+ assert.match(dialog.textContent,/A senha não é guardada/);
+ assert.deepEqual([...form.querySelectorAll('input')].map(i=>[i.name,i.type]),[['email','email'],['password','password'],['code','text']]);
+ // Sem e-mail ou senha: avisa e não envia.
+ c.submit(form);await tick();
+ assert.equal(form.querySelector('.p2-dialog-error').textContent,'Informe o e-mail e a senha do MEGA.');assert.equal(logins.length,0);
+ form.querySelector('[name=email]').value=' fotos@exemplo.com ';form.querySelector('[name=password]').value='segredo';
+ c.submit(form);await tick(8);
+ assert.deepEqual(logins,[{email:'fotos@exemplo.com',password:'segredo',code:null}]);
+ assert.equal(c.posts('/api/pricing/mega/login')[0].credentials,'same-origin');
+ assert.equal(form.querySelector('.p2-dialog-error').textContent,'E-mail ou senha incorretos.');assert.ok(d.getElementById('p2-mega-login'),'a janela fica');
+ assert.equal(form.querySelector('[name=password]').value,'segredo','recusado: a senha fica no campo para corrigir');
+ login={body:{ok:true}};form.querySelector('[name=code]').value='123456';
+ c.submit(form);await tick(8);
+ assert.deepEqual(logins[1],{email:'fotos@exemplo.com',password:'segredo',code:'123456'});
+ assert.equal(d.getElementById('p2-mega-login'),null);assert.equal(c.notice(),'MEGA conectado.');
+ assert.equal(c.posts('/api/pricing/mega/sync').length,0,'conectar pelo selo não busca pastas');
+ await c.menu();selo=c.mega().querySelector('[data-mega-selo]');
+ assert.equal(selo.textContent,'MEGA conectado');assert.equal(selo.title,'Conta: fotos@exemplo.com');
+ // Fora do ar: o selo cinza com o motivo; clicar lê de novo ("Verificando MEGA…" enquanto lê).
+ let status={body:{available:false,logged_in:false,email:null,error:'sidecar fora'}},hold=null;
+ const f=await m529Page({'/api/pricing/mega/status':()=>hold?hold.then(()=>status):status});
+ await f.menu();selo=f.mega().querySelector('[data-mega-selo]');
+ assert.equal(selo.textContent,'MEGA fora do ar');assert.equal(selo.title,'sidecar fora — clique para verificar de novo');
+ let solta;hold=new Promise(r=>{solta=r;});status=m529Conectado;
+ f.mega().querySelector('[data-mega-verificar]').click();await tick();
+ assert.equal(f.mega().querySelector('[data-mega-selo]').textContent,'Verificando MEGA…');
+ solta();await tick(8);
+ assert.equal(f.called('/api/pricing/mega/status').length,2);
+ assert.equal(f.mega().querySelector('[data-mega-selo]').textContent,'MEGA conectado');
+ // O status sem resposta: "fora do ar" (nunca quebra o menu).
+ const g=await m529Page({'/api/pricing/mega/status':{status:500,body:{}}});
+ await g.menu();selo=g.mega().querySelector('[data-mega-selo]');
+ assert.equal(selo.textContent,'MEGA fora do ar');assert.equal(selo.title,'O DaVinci não respondeu agora. Tente de novo. — clique para verificar de novo');
+});
+
+test('M-529: Recontar calls counts/refresh and the list reads the counts again; Vincular shows the preview first and only "Ligar" writes',async()=>{
+ let hold=null,counts={body:{root:'/',folders_counted:12,products_updated:30,products_with_folder:31,pastas_avulsas:0}};
+ const preview={dry_run:true,root:'/',folders_total:40,matched_total:3,to_apply:2,applied:0,
+  matched:[{sku:'b001.12,b002.12',name:'Mala M2 Lisa 12',folder:'M2 Lisa',has_url:false},{sku:'b009.20',name:'Mala P7 Onda 20',folder:'P7 Onda',has_url:false},{sku:'dg115',name:'A17 Pro Max',folder:'A17',has_url:true}],
+  ambiguous:[{sku:'b030',name:'Mala P1',candidates:['/Malas/P1','/Malas/P1 Brilho']}],unmatched_products:[{sku:'z1',name:'Sem par'}],unmatched_folders:['/Malas/Velha'],errors:[]};
+ const c=await m529Page({
+  '/api/pricing/mega/counts/refresh':()=>hold?hold.then(()=>counts):counts,
+  '/api/pricing/mega/sync':body=>body.dry_run?{body:preview}:{body:{...preview,dry_run:false,applied:2}},
+ }),d=c.document;
+ // Recontar: "Recontando…" enquanto conta; depois a mensagem e a /lista lida de novo.
+ let solta;hold=new Promise(r=>{solta=r;});
+ await c.menu();const listas=c.called('/api/produto-regras/lista').length;
+ c.mega().querySelector('[data-mega-recontar]').click();await tick();
+ let b=c.mega().querySelector('[data-mega-recontar]');assert.equal(b.textContent,'Recontando…');assert.ok(b.disabled);
+ c.mega().querySelector('[data-mega-recontar]').click();await tick();
+ solta();await tick(8);hold=null;
+ const recontas=c.posts('/api/pricing/mega/counts/refresh');
+ assert.equal(recontas.length,1,'o 2º clique, contando, não envia de novo');assert.deepEqual(recontas[0].body,{});assert.equal(recontas[0].credentials,'same-origin');
+ assert.equal(c.notice(),'Fotos e embalagens recontadas: 12 pastas contadas, 30 produtos atualizados.');
+ assert.equal(c.called('/api/produto-regras/lista').length,listas+1,'as contagens novas vêm da lista');
+ b=c.mega().querySelector('[data-mega-recontar]');assert.equal(b.textContent,'Recontar fotos e embalagens');assert.ok(!b.disabled);
+ // Vincular: lê o selo, pede a prévia (dry_run) e mostra; nada gravado ainda.
+ c.mega().querySelector('[data-mega-vincular]').click();await tick(8);
+ const sync=c.posts('/api/pricing/mega/sync');
+ assert.deepEqual(sync.map(x=>x.body),[{dry_run:true,only_missing:true}]);
+ assert.equal(c.called('/api/pricing/mega/status').length,2,'o Vincular confere a conexão antes');
+ assert.equal(d.querySelector('[data-bar-menu-box=config]'),null,'o menu fecha');
+ const dialog=d.getElementById('p2-mega-previa');
+ assert.equal(dialog.querySelector('h2').textContent,'Vincular pastas pelo nome — prévia');
+ assert.equal(dialog.querySelector('[data-mega-resumo]').textContent,'40 pastas no MEGA · 3 produtos casaram pelo nome · 2 vão ser ligados à pasta agora (quem já tem pasta não muda). Nada é gravado antes de você clicar em "Ligar".');
+ assert.deepEqual([...dialog.querySelectorAll('.p2-mega-tabela tr')].map(cellsOf),[['b001.12,b002.12','Mala M2 Lisa 12','M2 Lisa'],['b009.20','Mala P7 Onda 20','P7 Onda']],'só os sem link');
+ assert.deepEqual([...dialog.querySelectorAll('details summary')].map(s=>s.textContent),['1 produto com mais de uma pasta possível (escolha no cadastro do produto: Fotos › "Escolher pasta existente…")','1 produto sem pasta no MEGA','1 pasta do MEGA sem produto']);
+ assert.deepEqual([...dialog.querySelectorAll('details li')].map(l=>l.textContent),['Mala P1 → /Malas/P1 | /Malas/P1 Brilho','Sem par','/Malas/Velha']);
+ assert.doesNotMatch(dialog.textContent,/Bling/);
+ const ligar=dialog.querySelector('[data-mega-ligar]');assert.equal(ligar.textContent,'Ligar 2 produtos');assert.ok(!ligar.disabled);
+ // Fechar: nada gravado.
+ dialog.querySelector('[data-dialog-close]').click();assert.equal(d.getElementById('p2-mega-previa'),null);
+ assert.equal(c.posts('/api/pricing/mega/sync').filter(x=>x.body.dry_run===false).length,0);
+ // De novo, e agora "Ligar": grava, avisa, relê a lista e reconta em seguida.
+ await c.menu();c.mega().querySelector('[data-mega-vincular]').click();await tick(8);
+ const listas2=c.called('/api/produto-regras/lista').length,recontas2=c.posts('/api/pricing/mega/counts/refresh').length;
+ d.getElementById('p2-mega-previa').querySelector('[data-mega-ligar]').click();await tick(12);
+ assert.deepEqual(c.posts('/api/pricing/mega/sync').map(x=>x.body.dry_run),[true,true,false]);
+ assert.deepEqual(c.posts('/api/pricing/mega/sync').at(-1).body,{dry_run:false,only_missing:true});
+ assert.equal(d.getElementById('p2-mega-previa'),null);
+ assert.equal(c.notice(),'Pastas vinculadas: 2 produtos ligados à pasta do MEGA.');
+ assert.equal(c.posts('/api/pricing/mega/counts/refresh').length,recontas2+1,'reconta sozinho, sem mensagem');
+ assert.ok(c.called('/api/produto-regras/lista').length>listas2);
+ // Nada a ligar: o botão fica desligado.
+ preview.to_apply=0;preview.matched=preview.matched.map(m=>({...m,has_url:true}));
+ await c.menu();c.mega().querySelector('[data-mega-vincular]').click();await tick(8);
+ const vazio=d.getElementById('p2-mega-previa');assert.equal(vazio.querySelector('.p2-mega-tabela'),null);
+ assert.equal(vazio.querySelector('[data-mega-ligar]').textContent,'Ligar 0 produtos');assert.ok(vazio.querySelector('[data-mega-ligar]').disabled);
+});
+
+test('M-529: MEGA refusals in plain words — not connected opens the login and goes on to the preview, no permission, MEGA offline',async()=>{
+ let status={body:{available:true,logged_in:false,email:null,root:'/'}},logins=0;
+ const c=await m529Page({
+  '/api/pricing/mega/status':()=>status,
+  '/api/pricing/mega/login':()=>{logins++;status=m529Conectado;return {body:{ok:true}};},
+  '/api/pricing/mega/sync':{body:{dry_run:true,root:'/',folders_total:0,matched_total:0,to_apply:0,applied:0,matched:[],ambiguous:[],unmatched_products:[],unmatched_folders:[],errors:[]}},
+  '/api/pricing/mega/counts/refresh':{status:502,body:{detail:{code:'mega_sidecar',message:'not logged in'}}},
+ }),d=c.document;
+ // Vincular sem conexão: abre o login; conectou, já busca as pastas e mostra a prévia.
+ await c.menu();c.mega().querySelector('[data-mega-vincular]').click();await tick(8);
+ assert.equal(c.posts('/api/pricing/mega/sync').length,0);
+ const form=d.querySelector('#p2-mega-login form');
+ form.querySelector('[name=email]').value='fotos@exemplo.com';form.querySelector('[name=password]').value='segredo';
+ c.submit(form);await tick(12);
+ assert.equal(logins,1);assert.deepEqual(c.posts('/api/pricing/mega/sync').map(x=>x.body),[{dry_run:true,only_missing:true}]);
+ const previa=d.getElementById('p2-mega-previa');assert.ok(previa);
+ assert.match(previa.textContent,/A conta MEGA ainda está sem pastas\./);
+ previa.querySelector('[data-dialog-close]').click();
+ // O MEGA saiu da conta no meio: a recusa em português e o selo volta a "desconectado".
+ await c.menu();c.mega().querySelector('[data-mega-recontar]').click();await tick(8);
+ assert.equal(c.notice(),'Recontar fotos e embalagens: A conta MEGA não está conectada: clique em "MEGA desconectado — Conectar", no menu Configuração.');
+ assert.ok(d.getElementById('notice').classList.contains('error'));
+ assert.equal(c.mega().querySelector('[data-mega-selo]').textContent,'MEGA desconectado — Conectar');
+ // Sem permissão no servidor (403) e o MEGA fora (503): os textos.
+ const p=await m529Page({'/api/pricing/mega/counts/refresh':{status:403,body:{detail:{code:'forbidden',resource:'tabela_precos_produtos',action:'edit'}}}});
+ await p.menu();p.mega().querySelector('[data-mega-recontar]').click();await tick(8);
+ assert.equal(p.notice(),'Recontar fotos e embalagens: Você não tem permissão para mexer nas fotos do MEGA.');
+ const o=await m529Page({'/api/pricing/mega/status':()=>({body:{available:false,logged_in:false,email:null,error:'serviço parado'}})});
+ await o.menu();o.mega().querySelector('[data-mega-vincular]').click();await tick(8);
+ assert.equal(o.notice(),'MEGA fora do ar: serviço parado');assert.equal(o.posts('/api/pricing/mega/sync').length,0);
+ const x=await m529Page({'/api/pricing/mega/sync':{status:503,body:{detail:{code:'mega_sidecar',message:'timeout'}}}});
+ await x.menu();x.mega().querySelector('[data-mega-vincular]').click();await tick(8);
+ assert.equal(x.notice(),'O MEGA não respondeu: timeout');assert.equal(x.document.getElementById('p2-mega-previa'),null);
+ assert.equal(x.mega().querySelector('[data-mega-vincular]').textContent,'Vincular pastas pelo nome…','o botão volta');
 });
 
 test('M-139: Filtrar on Estoque is the same filter as the Estoque button of the bar — Negativo/Positivo/Zerado, one state, and the Layout lights up from either',async()=>{

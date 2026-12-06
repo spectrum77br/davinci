@@ -588,20 +588,21 @@ def test_m142_unchecked_family_has_no_certificate_and_a_product_without_line_sho
     )
     with erp.connection() as db:
         lines = price_table.index(db)
-    # "none" beats the certificate stored on the line; the model is the line's.
+    # "none" beats the certificate stored on the line. M-529: the line's model is no longer a
+    # reserve (before: "modelo da linha"); a Celular line shows no model without the certificate's.
     info = price_table.for_sku(lines, "dg053.sp")
     assert (info["certificate"], info["certificate_number"], info["certificate_valid_until"]) == (
         "",
         "",
         "",
     )
-    assert info["model"] == "modelo da linha" and info["pricing_id"] == "l1"
-    # Certificate without a number: shown, but the model stays the line's.
+    assert info["model"] == "" and info["pricing_id"] == "l1"
+    # Certificate without a number: shown, but not its model (nor the line's, M-529).
     info = price_table.for_sku(lines, "dg052.ra")
     assert (info["certificate"], info["certificate_number"], info["model"]) == (
         "Anatel",
         "",
-        "modelo da linha",
+        "",
     )
     # Same line, a family without choice: the line's certificate, as before.
     assert price_table.for_sku(lines, "dg054.pi")["certificate_number"] == "07197-26-18234"
@@ -676,3 +677,125 @@ def test_m142_a_product_without_line_but_with_certificate_is_still_a_gap_and_lig
     with erp.connection() as db:
         gaps = price_table.gaps(db)
     assert [r["sku"] for r in gaps["no_line"]] == simple
+
+
+# ---------------------------------------------------------------- M-529 (06/12/2026), item 8
+
+MALA = {
+    **LINE,
+    "id": "l20",
+    "sku": "b001.12,b002.12,b030,b001.20+a075+bp003+a076",
+    "name": "mala m2 lisa 12",
+    "department": "mala",
+    "model": "ABS",
+    "ean": "",
+    **dict.fromkeys(
+        ("certificate", "certificate_number", "certificate_model", "certificate_valid_until")
+    ),
+}
+
+
+def _model(number, name):
+    return {"id": number, "sku": number, "model": name}
+
+
+def _tags(erp, names):
+    with erp.connection() as db:
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS envio_tags (id INTEGER PRIMARY KEY CHECK(id=1),"
+            " nomes TEXT NOT NULL, lida_em TEXT NOT NULL)"
+        )
+        db.execute("INSERT OR REPLACE INTO envio_tags VALUES (1,?,'agora')", (json.dumps(names),))
+
+
+def test_m529_mala_shows_its_produto_modelo_never_the_line_model(erp):
+    """Item 8: the line's Modelo (ABS, PP…) stopped being typed in Vendas; where it was the
+    reserve, a Mala product shows its own Produto modelo (the copy's `product_models`, by the
+    number without the shipping tag). Without one, nothing (not "ABS")."""
+    _tags(erp, [".ci", ".sp"])
+    reference(
+        erp,
+        pricing=[MALA],
+        product_models=[
+            _model("b001.12", "M2 Lisa"),
+            _model("b001.20+a075+bp003+a076", "M2 Lisa Kit"),
+            _model("b030", "P7 Onda"),
+        ],
+    )
+    with erp.connection() as db:
+        lines = price_table.index(db)
+    assert lines.models["b001.12"] == "M2 Lisa" and ".sp" in lines.tags
+    assert price_table.for_sku(lines, "b001.12")["model"] == "M2 Lisa"
+    assert price_table.for_sku(lines, "B001.12")["model"] == "M2 Lisa"
+    assert price_table.for_sku(lines, "b001.20+a075+bp003+a076")["model"] == "M2 Lisa Kit"
+    # The number without the shipping tag, as DaVinci's sku_base ("b030.sp" → "b030").
+    assert price_table.for_sku(lines, "b030.sp")["model"] == "P7 Onda"
+    # No Produto modelo: nothing — the line's "ABS" is no longer a reserve.
+    info = price_table.for_sku(lines, "b002.12")
+    assert info["pricing_id"] == "l20" and info["department"] == "Mala"
+    assert info["model"] == ""
+
+
+def test_m529_the_certificate_model_still_wins_and_celular_never_takes_the_produto_modelo(erp):
+    """The certificate's model (with a number) comes first, as before, also in a Mala. A Celular or
+    Eletro line never shows the Produto modelo there: the field is the certificate's model."""
+    mala_cert = {
+        **MALA,
+        "certificate": "inmetro",
+        "certificate_number": "123",
+        "certificate_model": "Mala ABS 20",
+    }
+    reference(
+        erp,
+        pricing=[mala_cert, {**LINE, "model": "modelo da linha", "certificate_model": None}],
+        product_models=[_model("b001.12", "M2 Lisa"), _model("dg053", "A17 Pro Max")],
+    )
+    with erp.connection() as db:
+        lines = price_table.index(db)
+    assert price_table.for_sku(lines, "b001.12")["model"] == "Mala ABS 20"
+    celular = price_table.for_sku(lines, "dg053")
+    assert celular["department"] == "Celular" and celular["model"] == ""
+
+
+def test_m529_an_old_copy_or_no_tags_list_show_no_model_and_nothing_breaks(erp):
+    """A copy taken before M-529 (no `product_models`) shows nothing in place of the line's model;
+    without the shipping tags list (the robot never read it) the whole code is the number, as in
+    numero.numero."""
+    reference(erp, pricing=[MALA])
+    with erp.connection() as db:
+        lines = price_table.index(db)
+    assert lines.models == {} and price_table.for_sku(lines, "b001.12")["model"] == ""
+    reference(erp, product_models=[_model("b030", "P7 Onda"), _model("b001.12", "M2 Lisa")])
+    with erp.connection() as db:
+        lines = price_table.index(db)
+    assert lines.tags == ()
+    assert price_table.for_sku(lines, "b030.sp")["model"] == ""
+    assert price_table.for_sku(lines, "b001.12")["model"] == "M2 Lisa"
+    # A plain dict (no copy) still works.
+    assert price_table.for_sku({"b001.12": MALA}, "b001.12")["model"] == ""
+
+
+def test_m529_the_product_in_the_state_carries_the_mala_produto_modelo(erp):
+    """The product screen's reserve (product["price_table"].model, light_product) gets it."""
+    from app.erp_local.api import light_product
+
+    reference(
+        erp,
+        pricing=[{**MALA, "sku": "demo.aparelho"}],
+        product_models=[_model("demo.aparelho", "M2 Lisa")],
+    )
+    product = next(p for p in erp.snapshot()["products"] if p["sku"] == "demo.aparelho")
+    assert product["price_table"]["model"] == "M2 Lisa"
+    assert product["price_table"]["department"] == "Mala"
+    assert light_product(product)["price_table"]["model"] == "M2 Lisa"
+
+
+def test_m529_the_copy_query_brings_the_produto_modelo_by_number():
+    """reference.sql: one row per produto_regras.sku_base with the NAME of its Produto modelo (type
+    "Modelo" of Cadastros › Produtos), exactly the curated fields; only the filled ones."""
+    sql = (Path(reference_module.__file__).with_name("reference.sql")).read_text()
+    part = sql[sql.index("'product_models',") : sql.index("'situations',")]
+    assert "r.sku_base AS id,r.sku_base AS sku,c.nome AS model" in part
+    assert "JOIN davinci.produto_cadastros c ON c.id=r.produto_modelo_id" in part
+    assert "k.chave='modelo'" in part and "btrim(coalesce(c.nome,''))<>''" in part
+    assert FIELDS["product_models"] == {"id", "sku", "model"}

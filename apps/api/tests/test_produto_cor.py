@@ -429,6 +429,8 @@ async def test_lista_traz_os_campos_do_cadastro_de_todos_de_uma_vez(
         # M-128: os vídeos da mesma pasta (o selo "2 vídeos" e a dica da coluna Fotos).
         "videos_count": 1,
         "foto": True,
+        # M-529: a linha tem pasta de fotos (o caminho) — o "Sem pasta" do filtro Fotos do Layout.
+        "fotos_pasta": True,
         "embalagem": False,
         "embalagens_count": None,
         # M-228: a garantia da linha (sem prazo neste cenário), a DUIMP padrão (nenhum segmento
@@ -478,6 +480,7 @@ async def test_lista_traz_os_campos_do_cadastro_de_todos_de_uma_vez(
         False,
     )
     assert (z["categoria_venda"], z["foto"], z["embalagem"]) == (None, False, False)
+    assert z["fotos_pasta"] is False  # M-529: sem linha, sem pasta
     a = p["a001.ci"]
     assert (a["margem_min_herdada"], a["centro_custo_herdado"], a["tem_linha"]) == (
         None,

@@ -195,6 +195,12 @@ FIELDS = {
         "certificate_model",
         "certificate_valid_until",
     },
+    # M-529 (06/12/2026): the product's Produto modelo (DaVinci's product screen,
+    # produto_regras.produto_modelo_id → its name in Cadastros › Produtos, type "Modelo"), one row
+    # per number without the shipping tag: id = sku = sku_base ("b001.12"), model = "M2 Lisa"; only
+    # the filled ones. A Mala product shows it when its certificate has no model, in place of the
+    # line's Modelo (price_table.for_sku).
+    "product_models": {"id", "sku", "model"},
     # Bling's order situations as DaVinci keeps them, with which ones are active.
     "situations": {"id", "name", "active"},
 }
