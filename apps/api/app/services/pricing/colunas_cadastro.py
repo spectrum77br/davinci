@@ -20,8 +20,9 @@ Por linha:
       - Certificado e Modelo do certificado: os do Produtos 2 (a lista, services/produto_regras:
         `certificado_do_produto` pela família do código e `modelo_do_produto`), com esta linha
         como a linha do produto.
-      - Garantia (meses): a do produto quando ela existir (M-525, `garantia_por_base`); até lá a
-        da linha (`pricing_products.garantia_meses`). 0 é 0.
+      - Garantia (meses): a digitada no produto (M-525, `produto_regras.garantia_meses`, em
+        `garantia_por_base`); produto sem ela: a da linha (`pricing_products.garantia_meses`).
+        0 é 0.
       - Centro de custo: o escolhido no produto (`produto_regras.centro_custo_id`); em branco, o
         do departamento da linha (o herdado — o que a coluna do Produtos 2 mostra).
   • Cada campo vira {valor, divergente, diferentes} (`resumir`): todos os códigos com o mesmo
@@ -282,22 +283,29 @@ class LeitorColunas:
 
 async def _regras(
     session: AsyncSession, bases: Sequence[str]
-) -> tuple[dict[str, UUID], dict[str, str]]:
-    """({chave: id do centro escolhido}, {chave: modelo digitado}) dos produtos com regra."""
+) -> tuple[dict[str, UUID], dict[str, str], dict[str, int]]:
+    """({chave: id do centro escolhido}, {chave: modelo digitado}, {chave: Garantia digitada no
+    produto, M-525}) dos produtos com regra."""
     centros: dict[str, UUID] = {}
     modelos: dict[str, str] = {}
-    for base, centro_id, modelo in (
+    garantias: dict[str, int] = {}
+    for base, centro_id, modelo, garantia in (
         await session.execute(
-            select(ProdutoRegra.sku_base, ProdutoRegra.centro_custo_id, ProdutoRegra.modelo).where(
-                ProdutoRegra.sku_base.in_(bases)
-            )
+            select(
+                ProdutoRegra.sku_base,
+                ProdutoRegra.centro_custo_id,
+                ProdutoRegra.modelo,
+                ProdutoRegra.garantia_meses,
+            ).where(ProdutoRegra.sku_base.in_(bases))
         )
     ).tuples():
         if centro_id is not None:
             centros[base] = centro_id
         if modelo and modelo.strip():
             modelos[base] = modelo
-    return centros, modelos
+        if garantia is not None:
+            garantias[base] = int(garantia)
+    return centros, modelos, garantias
 
 
 async def _centros(session: AsyncSession) -> list[tuple[UUID, str, UUID | None]]:
@@ -325,9 +333,10 @@ async def carregar_colunas(
     erp_por_base = cadastro_por_base(produtos, tags, set(bases)) if produtos is not None else {}
     centro_ids: dict[str, UUID] = {}
     modelos: dict[str, str] = {}
+    garantias: dict[str, int] = {}
     if bases:
-        centro_ids, modelos = await _ler(
-            session, "regras_dos_codigos", lambda: _regras(session, bases), ({}, {})
+        centro_ids, modelos, garantias = await _ler(
+            session, "regras_dos_codigos", lambda: _regras(session, bases), ({}, {}, {})
         )
     centros = await _ler(session, "centros_de_custo", lambda: _centros(session), [])
     nome_do_centro = {cid: nome for cid, nome, _ in centros}
@@ -340,6 +349,7 @@ async def carregar_colunas(
             b: nome_do_centro[cid] for b, cid in centro_ids.items() if cid in nome_do_centro
         },
         modelo_por_base=modelos,
+        garantia_por_base=garantias,
         centro_por_raiz={seg: nome for _, nome, seg in centros if seg is not None},
         ligacoes=ligacoes,
     )

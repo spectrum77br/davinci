@@ -224,7 +224,7 @@ async def cena(db: AsyncSession, make_user):
     db.add(ProdutoSemCertificado(sku="dg061"))
     db.add_all(
         [
-            ProdutoRegra(sku_base="dg071", centro_custo_id=acessorios.id),
+            ProdutoRegra(sku_base="dg071", centro_custo_id=acessorios.id, garantia_meses=6),
             # O certificado do fone não tem número: vale o modelo digitado no produto.
             ProdutoRegra(sku_base="dg062", modelo="M62X"),
         ]
@@ -399,8 +399,10 @@ async def test_certificado_modelo_garantia_zero_e_centro_divergentes(
     outro = p["centro diferente"]
     assert outro["centro_custo"] == _campo("Celular", "dg071: Acessórios")
     assert outro["categoria"] == _campo("Celular", "dg071: Acessórios")
-    # Sem garantia na linha: vazio.
-    assert outro["garantia"] == VAZIO
+    # Sem garantia na linha; a Garantia digitada no produto (M-525) vale para o dg071 e o dg070
+    # fica sem: mostra 6, divergente.
+    assert outro["garantia"]["valor"] == 6 and outro["garantia"]["divergente"] is True
+    assert any("dg070" in d for d in outro["garantia"]["diferentes"])
 
 
 async def test_vazio_e_null(client: AsyncClient, auth_as: Callable[[User | None], None], cena, erp):
