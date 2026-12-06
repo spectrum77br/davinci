@@ -156,7 +156,8 @@ async def repetidos(
     O EAN que vale de cada código: o digitado do `sku_base` dele; sem digitado, o da linha da
     Tabela de Preços que o ERP acha para o SKU (todas as linhas, como a cópia do ERP; a mesma
     regra de `codigo_na_linha`, sobre todas elas, e, para um código listado em duas linhas, a
-    última pelo id, como o índice do ERP). Os códigos são os da tabela `products` (o Bling: ativos,
+    escolha do índice do ERP: a ativa antes da inativa — M-526 — e, entre elas, a última pelo id;
+    importacao_estoque.indice_de_linhas). Os códigos são os da tabela `products` (o Bling: ativos,
     inativos e excluídos) e os `sku_base` com EAN digitado. O nome é o do produto do código (o
     ativo primeiro, depois A–Z pelo SKU); sem produto, None."""
     alvo = so_digitos(ean)
@@ -170,15 +171,20 @@ async def repetidos(
             )
         ).all()
     }
-    # código → o campo EAN da linha que o lista (a última pelo id, como o índice do ERP).
-    indice: dict[str, str | None] = {}
-    for linha_sku, linha_ean in (
+    # código → o campo EAN da linha que o lista (a que o índice do ERP escolhe).
+    from app.services.importacao_estoque import indice_de_linhas
+
+    linhas = (
         await session.execute(
-            select(PricingProduct.sku, PricingProduct.ean).order_by(PricingProduct.id)
+            select(
+                PricingProduct.id, PricingProduct.sku, PricingProduct.is_active, PricingProduct.ean
+            ).order_by(PricingProduct.id)
         )
-    ).all():
-        for c in codigos(linha_sku):
-            indice[c] = linha_ean
+    ).all()
+    ean_da: dict[str, str | None] = {str(i): e for i, _, _, e in linhas}
+    indice: dict[str, str | None] = {
+        c: ean_da[i] for c, i in indice_de_linhas((i, s, a) for i, s, a, _ in linhas).items()
+    }
     achados: dict[str, list[tuple[bool, str, str]]] = {}
     lista_tags = list(tags)
     for sku, nome, situacao in (

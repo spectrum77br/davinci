@@ -52,9 +52,11 @@ from app.models import (
     ProdutoRegraCondicao,
     User,
 )
+from app.models.enums import Department
 from app.models.produto_cadastro import CHAVE_COMPOSICAO
 from app.routers import pricing as rota_pricing
 from app.services import bling_kit_create as kit
+from app.services import importacao_estoque
 from app.services.pricing import linhas_do_cadastro as ldc
 from app.services.pricing import linhas_do_cadastro_acerto as acerto
 from app.services.pricing import linhas_do_cadastro_leitura as leitura
@@ -320,58 +322,71 @@ async def test_descricao_nova_vai_para_linha_nova_e_o_historico_diz_de_onde_veio
     assert por_rota[f"/api/pricing/products/{carregada.linha['a17']}"].acao == acerto.MOTIVO
 
 
-def _herdados(v: dict) -> tuple:
-    """Os 4 campos que a linha nova herda da origem, como estão na linha gravada."""
-    return (
-        _dec(v["preco_catalogo"]),
-        v["certificacao_id"],
-        v["in_catalog"],
-        v["prioridade_estoque"],
-    )
+def _herdados(v: dict) -> dict:
+    """Os campos que a linha nova herda da origem (linhas_do_cadastro.HERDADOS), como estão na
+    linha gravada."""
+    return {c: _dec(v[c]) if c == "preco_catalogo" else v[c] for c in ldc.HERDADOS}
 
 
 async def test_linha_nova_do_acerto_herda_da_origem_e_a_reativada_fica_com_os_dela(
     db: AsyncSession, carregada
 ):
     """Fechamento: a linha que o acerto CRIA herda da origem o preço de catálogo, o certificado,
-    o "no catálogo" e a prioridade antiga (EAN não); a que ele REATIVA (o mesmo id) fica com os
-    dela, sem mexer."""
+    o "no catálogo", a prioridade antiga, o EAN e a pasta do MEGA (com as contagens; a data da
+    contagem não); a que ele REATIVA (o mesmo id) fica com os dela, sem mexer."""
     a17, c2 = carregada.linha["a17"], carregada.linha["c2"]
     cert = FinanceiroSuprimentos(certificado="anatel", numero="05555-21", modelo="A17")
     db.add(cert)
     await db.flush()
     cert_id = cert.id
+    da_a17 = {
+        "preco_catalogo": Decimal("1290.00"),
+        "certificacao_id": cert_id,
+        "in_catalog": True,
+        "prioridade_estoque": "sp",
+        "ean": "dg052: 7908000000001, dg115: 7908000000002",
+        "fotos_url": "https://mega.nz/folder/a17",
+        "fotos_path": "Celular/A17 Pro Max",
+        "fotos_count": 12,
+        "videos_count": 1,
+        "embalagens_url": "https://mega.nz/folder/a17-emb",
+        "embalagens_path": "Celular/A17 Pro Max/Embalagens",
+        "embalagens_count": 2,
+    }
+    da_c2 = {
+        **dict.fromkeys(ldc.HERDADOS),
+        "in_catalog": False,
+        "preco_catalogo": Decimal("777.00"),
+        "prioridade_estoque": "ra",
+        "ean": "7908000000777",
+        "fotos_path": "Celular/C2",
+        "fotos_count": 4,
+    }
     await db.execute(
         update(PricingProduct)
         .where(PricingProduct.id == a17)
-        .values(
-            preco_catalogo=Decimal("1290"),
-            certificacao_id=cert_id,
-            in_catalog=True,
-            prioridade_estoque="sp",
-            ean="7908000000001",
-        )
+        .values(**da_a17, midias_contadas_em=func.now())
     )
-    await db.execute(
-        update(PricingProduct)
-        .where(PricingProduct.id == c2)
-        .values(preco_catalogo=Decimal("777"), prioridade_estoque="ra")
-    )
+    await db.execute(update(PricingProduct).where(PricingProduct.id == c2).values(**da_c2))
     await db.commit()
+    gravado = {**da_a17, "certificacao_id": str(cert_id)}
     # Reativada: a C2 sai (Situação inativa) e volta com os dela.
     inativo = {"dg1032.ci": _mudado("dg1032.ci", situacao="inactive")}
     await _acertar(db, _produtos(troca=inativo))
     r, depois = await _acertar(db, p1._produtos())
     assert r.feito["reativada"] == 1 and depois[c2]["is_active"] is True
-    assert _herdados(depois[c2]) == (Decimal("777.00"), None, False, "ra")
-    # Linha nova: o dg115 com Descrição própria nasce da A17 e herda dela.
+    assert _herdados(depois[c2]) == da_c2
+    # Linha nova: o dg115 com Descrição própria nasce da A17 e herda dela (o EAN por código
+    # continua achando o do dg115; a data da contagem do MEGA não vai).
     troca = {"dg115.ci": _mudado("dg115.ci", descricao="Uranyx A18 Pro 8.256 - Preto")}
     r, depois = await _acertar(db, _produtos(troca=troca))
     assert r.feito[ldc.CRIAR] == 1
     _, nova = _uma(depois, "dg115")
-    assert _herdados(nova) == (Decimal("1290.00"), str(cert_id), True, "sp")
-    assert nova["ean"] is None
-    assert _herdados(depois[a17]) == (Decimal("1290.00"), str(cert_id), True, "sp")
+    assert _herdados(nova) == gravado
+    assert nova["midias_contadas_em"] is None
+    assert price_table._ean_for(nova["ean"], "dg115") == "7908000000002"
+    assert _herdados(depois[a17]) == gravado
+    assert depois[a17]["midias_contadas_em"] is not None
 
 
 async def test_descricao_nova_reativa_a_linha_velha_do_numero(db: AsyncSession, carregada):
@@ -756,26 +771,52 @@ def _consulta_pricing() -> str:
     return "SELECT " + m.group(1).replace("davinci.", f'"{SCHEMA}".')
 
 
-async def test_erp_local_copia_so_as_linhas_ativas(db: AsyncSession, carregada):
-    """Item 5 no ERP local: a cópia da Tabela leva só as linhas ATIVAS. A “A17 avulso”
-    (desativada pela carga) ainda tem o dg054 — sem o filtro, ela podia ficar com o código no
-    `price_table.index` (a última linha por código vence) no lugar da A17 ativa."""
+async def test_erp_local_copia_todas_as_linhas_a_ativa_vence_e_o_departamento(
+    db: AsyncSession, carregada
+):
+    """Fechamento no ERP local (itens 2 e 3 da revisão). A cópia da Tabela leva TODAS as linhas,
+    com o is_active: a ATIVA que lista o código vence (a “A17 avulso”, desativada pela carga, ainda
+    tem o dg054 — a A17 fica com ele); o código que só uma inativa tem (dg900, da “Velho”) fica
+    com ela, como reserva (EAN, garantia, fotos e "é celular" do produto que saiu de venda). O
+    departamento: a coluna antiga, ou — vazia, como em toda linha nova — a raiz da Categoria de
+    venda, a mesma que o servidor usa. O servidor acha a mesma linha que o ERP."""
     todas = await p1._linhas(db)
-    ativas = {str(i) for i, v in todas.items() if v["is_active"]}
-    a17b = carregada.linha["a17b"]
+    a17, a17b, velho = (carregada.linha[k] for k in ("a17", "a17b", "velho"))
     assert todas[a17b]["is_active"] is False and todas[a17b]["sku"] == "dg054"
+    assert todas[velho]["is_active"] is False and todas[velho]["sku"] == "dg900"
+    # A coluna antiga gravada vale (a C50 com "mala", só para o teste); vazia, a raiz.
+    c50 = carregada.linha["c50"]
+    await db.execute(
+        update(PricingProduct).where(PricingProduct.id == c50).values(department=Department.MALA)
+    )
+    await db.commit()
     valor = (await db.execute(text(_consulta_pricing()))).scalar_one()
     linhas = json.loads(valor) if isinstance(valor, str) else valor
-    assert {r["id"] for r in linhas} == ativas
+    assert {r["id"]: r["is_active"] for r in linhas} == {
+        str(i): v["is_active"] for i, v in todas.items()
+    }
     assert all(set(r) == erp_reference.FIELDS["pricing"] for r in linhas)
+    raiz_de, _, _ = await leitura.segmentos(db)
+    do_servidor = {str(x.id): x.departamento for x in (await leitura.ler_linhas(db, raiz_de))[0]}
+    for r in linhas:
+        assert r["department"] == ("mala" if r["id"] == str(c50) else do_servidor[r["id"]]), r
+    nova = next(r for r in linhas if r["sku"] == "b201.24")  # nasceu na carga, sem department
+    assert todas[UUID(nova["id"])]["department"] is None and nova["department"] == "mala"
     erp = sqlite3.connect(":memory:")
     erp.execute("CREATE TABLE reference_rows (kind TEXT, data TEXT)")
     erp.executemany(
         "INSERT INTO reference_rows VALUES ('pricing', ?)", [(json.dumps(r),) for r in linhas]
     )
     indice = price_table.index(erp)
-    assert indice["dg054"]["id"] == str(carregada.linha["a17"])
-    assert "dg900" not in indice  # a “Velho”, desativada
+    assert indice["dg054"]["id"] == str(a17)
+    assert indice["dg900"]["id"] == str(velho)
+    assert price_table.for_sku(indice, "b201.24")["department"] == "Mala"
+    assert price_table.for_sku(indice, "dg900.ci")["department"] == "Celular"
+    assert price_table.for_sku(indice, "uaf001m1.220")["department"] == "Eletro"
+    nosso = await importacao_estoque.ler_indice_de_linhas(db)
+    for sku in ("dg054.ci", "dg052.sp", "dg900.ci", "b201.24", "uaf001m1.220", "dg1029+a004.ci"):
+        do_erp = (price_table.for_sku(indice, sku) or {}).get("pricing_id") or None
+        assert importacao_estoque.linha_do_codigo(nosso, sku) == do_erp, sku
 
 
 # ================================================================ item 8: as rotas recusam

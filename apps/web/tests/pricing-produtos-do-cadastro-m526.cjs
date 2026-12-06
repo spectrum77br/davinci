@@ -4,7 +4,7 @@
 // linha e o SKU, o Produto, a Tabela e os Kits ficam só leitura, com a dica "vem do cadastro do
 // produto" — e na grade da aba Tabela os kits e o custo também (fechamento); Catálogo, EAN e MEGA
 // seguem. Antes da carga (ou sem a resposta do servidor), como era. A recusa do servidor (409
-// linhas_do_cadastro, também no PATCH da célula) vira a frase. Executa as funções reais da página (API
+// linhas_do_cadastro, também no PATCH da célula) vira a frase — na grade, também no aviso "Não salvou o custo". Executa as funções reais da página (API
 // falsa), renderiza os pedaços do template de verdade (Vue SSR), avalia os cliques e compila o SFC.
 // Dados falsos.
 const assert = require('node:assert/strict')
@@ -381,6 +381,52 @@ const gradeCelulas = (async () => {
   console.log('pricing-produtos-do-cadastro-m526: grade da aba Tabela ok')
 })()
 
+// ---------- 4c) a recusa da célula na grade (fechamento): o aviso de productsErr só aparece na sub-aba
+// Produtos; na aba Vendas (a grade), a frase sai também no aviso "Não salvou …", como as outras células
+// da grade que gravam (Ads, margem, prazo). O _patchProduct real, com a API falsa.
+const recusaNaGrade = (async () => {
+  const NOMES_PATCH = [...NOMES, 'ONDE_ESCOLHE_CERTIFICADO', 'GARANTIA_DO_CERTIFICADO', 'erroDoProduto',
+    'GARANTIA_MESES_MAX', 'lerGarantiaMeses', 'parseDec', '_patchProduct']
+  const ID = '11111111-1111-1111-1111-111111111111'
+  const montar = (aba, patch) => {
+    const r = apiFalsa({ 'GET /api/pricing/linhas-do-cadastro': LIGADO, 'PATCH /api/pricing/products/:id': patch })
+    const avisos = []
+    const recargas = []
+    const linha = { id: ID, sku: 'dg052', name: 'Doogee', cost_kit1: 900, cost_kit3: 950 }
+    const ctx = {
+      api: r.api, products: ref([]), grid: ref({ products: [linha] }), productsErr: ref(null),
+      garantiaDoCertificado: () => false, lerDataValidade: () => undefined, recomputeCellsForProduct: () => {},
+      espelharCertificado: () => {}, flash: () => {}, isAdmin: ref(true),
+      loadGrid: async () => { recargas.push('grid') }, loadProducts: async () => { recargas.push('produtos') },
+      tab: ref(aba), toast: { error: (...a) => avisos.push(a) },
+    }
+    const m = modulo(NOMES_PATCH, ctx, [...EXPOR, '_patchProduct'])
+    return { m, ctx, avisos, recargas, r }
+  }
+  // A recusa do cadastro (409): a frase na grade e no aviso da sub-aba; a célula volta ao salvo.
+  for (const aba of ['tabela', 'produtos']) {
+    const { m, ctx, avisos, recargas, r } = montar(aba, recusa())
+    await m._patchProduct(ID, 'cost_kit3', '999')
+    assert.equal(ctx.productsErr.value, FRASE, aba)
+    assert.deepEqual(avisos, aba === 'tabela' ? [['Não salvou o custo', FRASE]] : [], aba)
+    assert.deepEqual(recargas, ['grid'], `${aba}: volta ao salvo, como antes`)
+    assert.ok(r.chamadas.some(([url, metodo]) => metodo === 'PATCH' && url === `/api/pricing/products/${ID}`))
+  }
+  // Outra recusa na grade também aparece (o código, como na sub-aba); o custo gravado não avisa.
+  {
+    const { m, avisos } = montar('tabela', Object.assign(new Error('500'), { data: { detail: { code: 'save_failed' } } }))
+    await m._patchProduct(ID, 'cost_kit1', '901')
+    assert.deepEqual(avisos, [['Não salvou o custo', 'save_failed']])
+  }
+  {
+    const { m, ctx, avisos } = montar('tabela', (opts) => ({ id: ID, sku: 'dg052', ...opts.body }))
+    await m._patchProduct(ID, 'cost_kit1', '901')
+    assert.deepEqual(avisos, [])
+    assert.equal(ctx.productsErr.value, null)
+  }
+  console.log('pricing-produtos-do-cadastro-m526: recusa na grade ok')
+})()
+
 // ---------- 5) o template: a linha nova e a lixeira; Catálogo, EAN e MEGA sem a trava
 {
   assert.match(produtos, /<tr v-if="showAddProd && !linhasDoCadastroLigado"/)
@@ -437,3 +483,4 @@ const gradeCelulas = (async () => {
 
 celulas.catch((err) => { console.error(err); process.exit(1) })
 gradeCelulas.catch((err) => { console.error(err); process.exit(1) })
+recusaNaGrade.catch((err) => { console.error(err); process.exit(1) })

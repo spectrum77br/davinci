@@ -31,7 +31,9 @@ de mala) continua como era — a mesma marca liga e desliga as três coisas junt
 GRAVAR (só quando há o que mudar), numa transação: trava do acerto (advisory, uma volta por vez;
 a carga e o desfazer também pegam), trava as linhas (FOR UPDATE) e relê — mudou desde a leitura:
 nada grava (a próxima volta refaz); depois grava como a carga (reaproveitada/reativada = o mesmo
-id; nova; desativada), com um evento do Histórico por linha, como sistema.
+id, com os dados dela; nova, com o que herda da linha de origem — preço de catálogo, certificado,
+EAN, pasta do MEGA…, linhas_do_cadastro.HERDADOS; desativada), com um evento do Histórico por
+linha, como sistema.
 """
 
 # ruff: noqa: S608 — o SQL montado só usa o schema da configuração e o nome da cópia conferido por

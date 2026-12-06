@@ -37,8 +37,8 @@ GRAVAR (--gravar), numa transação só (ou entra tudo, ou nada):
   c) grava: reaproveitada (o mesmo id: troca sku, name, segment_id, garantia_meses, cost_kit*), nova
      (dono = o mais comum das linhas do departamento; department vazio, como o POST da tela; herda
      da linha de onde vieram mais números do grupo o preço de catálogo, o certificado, o "no
-     catálogo" e a prioridade antiga — linhas_do_cadastro.HERDADOS) e desativada (is_active falso;
-     nunca apaga);
+     catálogo", a prioridade antiga, o EAN e a pasta do MEGA de fotos e embalagens, com as
+     contagens — linhas_do_cadastro.HERDADOS) e desativada (is_active falso; nunca apaga);
   d) Histórico como sistema, um evento por linha, com a ação "Carga das linhas de Vendas pelo
      cadastro (M-526)" e, quando um código muda de linha, de onde ele veio;
   e) commit.
@@ -52,9 +52,11 @@ DESFAZER (--desfazer; com --gravar desfaz), pela cópia, da mais nova para a mai
 que está como a carga deixou NAS COLUNAS DA CARGA volta ao que era (sku, name, segment_id,
 garantia_meses, cost_kit*, is_active; o resto da linha — contagem do MEGA, EAN, Catálogo — fica
 como está); a linha que a carga criou é apagada se nada pendurou nela e ninguém digitou nada nela
-(senão, desativada e listada); a que alguém mexeu depois nas colunas da carga NÃO é mexida
-(listada). A garantia que muda (na carga e no desfazer) vira vigência (pricing_garantia_prazo),
-como no PATCH da tela. Histórico: "Desfeito — …".
+depois (senão, desativada e listada) — o que ela herdou da origem (EAN, pasta do MEGA…) foi a
+carga que gravou, e as contagens do MEGA (que o robô regrava todo dia) não contam; pasta ou EAN
+trocados depois contam; a que alguém mexeu depois nas colunas da carga NÃO é mexida (listada). A
+garantia que muda (na carga e no desfazer) vira vigência (pricing_garantia_prazo), como no PATCH
+da tela. Histórico: "Desfeito — …".
 
 Uso (contêiner avulso da API, que aguenta publicação):
     cd /opt/davinci && docker compose -f docker-compose.yml -f docker-compose.prod.yml \\
@@ -237,15 +239,30 @@ def _produto_antes(linha: ldc.LinhaHoje, leitura: Leitura) -> SimpleNamespace:
     )
 
 
+def _ean_curto(ean: str | None) -> str:
+    """O EAN da linha, curto: "EAN 7908855913182"; o separado por código ("dg052: 7908…, dg053:
+    7908…") vira "EAN de 2 códigos"; sem EAN, "EAN —"."""
+    texto = (ean or "").strip()
+    if not texto:
+        return "EAN —"
+    if ":" in texto:
+        n = sum(1 for parte in texto.split(",") if parte.partition(":")[2].strip())
+        return f"EAN de {n} código{'s' if n != 1 else ''}"
+    return f"EAN {texto if len(texto) <= 20 else texto[:19] + '…'}"
+
+
 def texto_herda(m: ldc.Mudanca, leitura: Leitura) -> str:
     """O que a linha nova herda da origem (curto): "herda da origem: preço catálogo 1290,00,
-    certificado Anatel 01234-22" (+ ", no catálogo" e ", prioridade sp" quando a origem tem)."""
+    certificado Anatel 01234-22, pasta do MEGA Malas/P8 Sinal, EAN 7908000000001" (+ ", no
+    catálogo" e ", prioridade sp" quando a origem tem)."""
     if m.acao != ldc.CRIAR or m.origem is None:
         return ""
     cert = m.valor("certificacao_id")
     partes = [
         f"preço catálogo {_brl(m.valor('preco_catalogo'))}",
         f"certificado {leitura.certificados.get(cert, 'sem nome') if cert else '—'}",
+        f"pasta do MEGA {(m.valor('fotos_path') or '').strip() or '—'}",
+        _ean_curto(m.valor("ean")),
     ]
     if m.valor("in_catalog"):
         partes.append("no catálogo")
@@ -897,10 +914,21 @@ _VOLTAM = ("sku", "name", "segment_id", "garantia_meses", *(f"cost_kit{k}" for k
 # 07h25; o custo do Bling, bling_cost_price) e pela tela (EAN, Catálogo) sem tirar a linha do
 # desfazer — senão, um dia depois da carga, nenhuma linha com pasta do MEGA voltava.
 _DA_CARGA = (*_VOLTAM, "is_active")
+# Na linha NOVA, "alguém mexeu depois" olha a linha inteira (o que ela herdou da origem — EAN,
+# pasta do MEGA… — foi a carga que gravou: está na `deixada`), MENOS o que o robô do MEGA regrava
+# todo dia às 07h25 em toda linha com pasta (a linha nova herda a pasta: sem isto, um dia depois
+# da carga nenhuma linha nova seria apagada). Pasta ou EAN trocados depois contam.
+_RECONTAGEM_DO_MEGA = ("fotos_count", "videos_count", "embalagens_count", "midias_contadas_em")
 
 
 def _como_a_carga_deixou(atual: Mapping, deixada: Mapping) -> bool:
     return all(atual.get(c) == deixada.get(c) for c in _DA_CARGA)
+
+
+def _nova_como_a_carga_deixou(atual: Mapping, deixada: Mapping) -> bool:
+    """A linha nova inteira está como a carga deixou (fora a recontagem do MEGA)?"""
+    chaves = (set(atual) | set(deixada)) - set(_RECONTAGEM_DO_MEGA)
+    return all(atual.get(c) == deixada.get(c) for c in chaves)
 
 
 @dataclass
@@ -947,11 +975,12 @@ def planejar_desfazer(
             v.detalhe = "alguém mexeu na linha depois da carga: não mexo"
             continue
         if v.acao_carga == ldc.CRIAR:
-            # Linha nova em que alguém digitou algo (EAN, Catálogo…) ou com coisa pendurada:
-            # desativa e guarda; apagar só a que está inteira como a carga deixou. O que ela herdou
-            # da origem (preço de catálogo, certificado…) foi a própria carga que gravou: está na
-            # `deixada` e não conta como "digitou".
-            if v.linha_id in penduradas or atual.get("fotos_path") or atual != v.deixada:
+            # Linha nova em que alguém digitou algo (EAN, Catálogo, pasta do MEGA…) ou com coisa
+            # pendurada: desativa e guarda; apagar só a que está inteira como a carga deixou. O que
+            # ela herdou da origem (preço de catálogo, certificado, EAN, pasta do MEGA…) foi a
+            # própria carga que gravou: está na `deixada` e não conta como "digitou"; a recontagem
+            # do MEGA também não (`_nova_como_a_carga_deixou`).
+            if v.linha_id in penduradas or not _nova_como_a_carga_deixou(atual, v.deixada):
                 v.acao = DESLIGAR
                 v.detalhe = (
                     "a linha nova já tem preço/conferência/Ads/fotos ou dado digitado: desativo, "

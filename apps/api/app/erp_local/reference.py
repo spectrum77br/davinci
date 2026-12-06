@@ -154,9 +154,13 @@ FIELDS = {
     # certificate_valid_until (M-71, 26/11/2026): the certificate's end date (ISO), of the
     # certificate stored on the line. M-293: `priority` stays in the projection but always comes
     # null (the line's old column no longer counts); the product screen reads `priorities`.
-    # M-526 (06/12/2026): only ACTIVE lines (reference.sql: WHERE p.is_active). A line that lost all
-    # its products is deactivated, never deleted, and keeps its old codes: it must not take a code
-    # from the active line that has it now (price_table.index keeps the last line per code).
+    # M-526 (06/12/2026): every line, with `is_active`. A line that lost all its products is
+    # deactivated, never deleted, and keeps its old codes: price_table.index prefers the ACTIVE line
+    # that lists a code and uses an inactive one only for a code no active line lists (EAN,
+    # warranty, photos and "is a phone" of a product that left the sale). A copy without the key
+    # (taken before M-526, still in reference_rows while the ERP is being published) counts as
+    # active. `department`: the line's old column or, empty, the root of its Categoria de venda
+    # (celular/mala/eletro) — the old column is empty in many lines and in every new one.
     "pricing": {
         "id",
         "sku",
@@ -172,6 +176,7 @@ FIELDS = {
         "certificate_number",
         "certificate_model",
         "certificate_valid_until",
+        "is_active",
         "updated_at",
     },
     # Importação › Certificações, column SKU (M-69/M-71, 26/11/2026): one row per SKU without

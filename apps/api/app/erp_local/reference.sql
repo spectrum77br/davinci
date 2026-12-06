@@ -86,15 +86,20 @@ SELECT json_build_object(
    FROM davinci.produto_regras
    WHERE prioridade_estoque IS NOT NULL AND strpos(sku_base,'+')=0 ORDER BY sku_base) t),
  'pricing',(SELECT coalesce(json_agg(t),'[]') FROM (
-   SELECT p.id::text,p.sku,p.name,p.department::text AS department,p.model,p.ean,
+   SELECT p.id::text,p.sku,p.name,
+   coalesce(p.department::text,
+     CASE WHEN r.slug IN ('celular','mala','eletro') THEN r.slug END) AS department,
+   p.model,p.ean,
    p.garantia_meses AS warranty_months,NULL::text AS priority,
    p.fotos_url AS photos_url,p.embalagens_url AS packaging_url,
    s.certificado AS certificate,s.numero AS certificate_number,s.modelo AS certificate_model,
    to_char(s.fim,'YYYY-MM-DD') AS certificate_valid_until,
-   p.updated_at
+   p.is_active,p.updated_at
    FROM davinci.pricing_products p
    LEFT JOIN davinci.financeiro_suprimentos s ON s.id=p.certificacao_id
-   WHERE p.is_active ORDER BY p.id) t),
+   LEFT JOIN davinci.segments f ON f.id=p.segment_id
+   LEFT JOIN davinci.segments r ON r.id=coalesce(f.parent_id,f.id)
+   ORDER BY p.id) t),
  'certificate_skus',(SELECT coalesce(json_agg(t),'[]') FROM (
    SELECT k.sku AS id,k.sku,k.suprimento_id::text AS certificate_id,s.certificado AS certificate,
    s.numero AS certificate_number,s.modelo AS certificate_model,

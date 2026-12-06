@@ -1,11 +1,15 @@
 """Novos procedimentos 11, 12 e 2/6: Tabela de Preços no produto, custo, vínculos, situações."""
 
 import json
+import re
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 
 from app.erp_local import bling_compat, price_table
+from app.erp_local import reference as reference_module
 from app.erp_local.api import create_app
+from app.erp_local.reference import FIELDS
 
 LINE = {
     "id": "l1",
@@ -185,6 +189,101 @@ def test_an_old_copy_without_the_new_fields_still_works(erp):
     assert lines.certificates == {}
     # A plain dict (no SKU column at all) is still accepted.
     assert price_table.for_sku({"dg053": old}, "dg053.sp")["certificate_valid_until"] == ""
+
+
+def test_the_active_line_wins_and_an_inactive_one_is_only_the_fallback(erp):
+    """M-526 (06/12/2026): the copy brings every line with `is_active`. A line that lost all its
+    products is deactivated and keeps its old codes: the ACTIVE line that lists a code wins, even
+    when the inactive one comes later in the copy; a code no active line lists (a product that
+    left the sale) still finds the inactive line — its EAN, warranty, photos and department
+    ("is a phone": the sale order still asks for the IMEI), as DaVinci's server does."""
+    old = {
+        **LINE,
+        "id": "l9",
+        "sku": "dg054,dg900",
+        "name": "A17 avulso",
+        "ean": "dg054: 7908000000054, dg900: 7908000000900",
+        "warranty_months": 6,
+        "photos_url": "https://mega.nz/folder/velha",
+        "is_active": False,
+    }
+    reference(erp, pricing=[{**LINE, "is_active": True}, old])
+    with erp.connection() as db:
+        lines = price_table.index(db)
+    dg054 = price_table.for_sku(lines, "dg054.ci")
+    assert (dg054["pricing_id"], dg054["ean"], dg054["warranty_months"]) == ("l1", "", 12)
+    dg900 = price_table.for_sku(lines, "dg900.sp")
+    assert (dg900["pricing_id"], dg900["ean"], dg900["warranty_months"]) == (
+        "l9",
+        "7908000000900",
+        6,
+    )
+    assert (dg900["department"], dg900["photos_url"]) == ("Celular", "https://mega.nz/folder/velha")
+    # Two inactive lines with the same code: the last one, as among active lines.
+    newer = {**old, "id": "lz", "sku": "dg900", "warranty_months": 3}
+    reference(erp, pricing=[newer])
+    with erp.connection() as db:
+        lines = price_table.index(db)
+    assert price_table.for_sku(lines, "dg900.ci")["pricing_id"] == "lz"
+    assert price_table.for_sku(lines, "dg054.ci")["pricing_id"] == "l1"
+
+
+def test_a_copy_without_is_active_counts_every_line_as_active(erp):
+    """While the ERP is being published, it may read the copy taken before M-526 (no `is_active`,
+    and before it only active lines came): every line counts as active and the last one per code
+    wins, as before."""
+    old = {**LINE, "id": "l9", "sku": "dg054,dg900", "warranty_months": 6}
+    reference(erp, pricing=[LINE, old])
+    with erp.connection() as db:
+        lines = price_table.index(db)
+    assert price_table.for_sku(lines, "dg054.ci")["pricing_id"] == "l9"
+    assert price_table.for_sku(lines, "dg053.ci")["pricing_id"] == "l1"
+    assert price_table.is_active({}) and price_table.is_active({"is_active": None})
+    assert not price_table.is_active({"is_active": False})
+
+
+def _pricing_select_list():
+    """The aliases the copy's query (reference.sql) gives the `pricing` list, split at the
+    top-level commas of its SELECT."""
+    sql = (Path(reference_module.__file__).with_name("reference.sql")).read_text()
+    head = re.escape("'pricing',(SELECT coalesce(json_agg(t),'[]') FROM (")
+    match = re.search(head + r"\s*SELECT (.*?)\n\s*FROM ", sql, re.S)
+    assert match, "the pricing list left reference.sql"
+    items, depth, current = [], 0, ""
+    for char in match.group(1):
+        depth += char == "("
+        depth -= char == ")"
+        if char == "," and depth == 0:
+            items.append(current.strip())
+            current = ""
+        else:
+            current += char
+    items.append(current.strip())
+    names = set()
+    for item in items:
+        alias = re.search(r"\bAS\s+(\w+)\s*$", item, re.I)
+        names.add(alias.group(1) if alias else item.split(".")[-1].split("::")[0])
+    return names, sql
+
+
+def test_the_copy_query_brings_is_active_and_the_department_of_the_sale_category():
+    """M-526: reference.sql brings every line (no WHERE on is_active) with `is_active`, exactly
+    the curated fields; `department` = the line's old column or, empty (38 of 94 lines on
+    06/12/2026 and every new line), the root of its Categoria de venda — celular, mala or eletro,
+    the same values the old column holds. Without it the product went to "Cadastro a completar",
+    the sale order asked an IMEI for a suitcase and Mala lost its model fallback."""
+    names, sql = _pricing_select_list()
+    assert names == FIELDS["pricing"]
+    pricing = sql[sql.index("'pricing',") : sql.index("'certificate_skus',")]
+    assert "is_active" in names and "WHERE p.is_active" not in pricing
+    assert re.search(
+        r"coalesce\(p\.department::text,\s*CASE WHEN r\.slug IN \('celular','mala','eletro'\) "
+        r"THEN r\.slug END\) AS department",
+        pricing,
+    )
+    assert "LEFT JOIN davinci.segments r ON r.id=coalesce(f.parent_id,f.id)" in pricing
+    # The department the copy sends is one the ERP shows.
+    assert set(price_table.DEPARTMENTS) == {"celular", "mala", "eletro"}
 
 
 def test_voltage_and_size_codes_find_their_own_line_and_the_family_certificate(erp):

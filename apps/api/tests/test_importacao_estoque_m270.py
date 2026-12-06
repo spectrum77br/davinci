@@ -1042,11 +1042,13 @@ async def test_centro_de_custo_do_produto_numa_funcao_so(cena):
     assert await est.centros_de_custo(db, []) == {}
 
 
-async def test_linha_inativa_fica_fora_como_na_copia_do_erp(cena):
-    """M-526: a cópia que o ERP recebe (erp_local/reference.sql) leva só as linhas ATIVAS; o
-    servidor acha a linha do mesmo jeito. A linha desativada guarda os códigos antigos: com o id
-    maior, sem o filtro ela ficava com o dg054 (a última vence) e o centro herdado viria dela
-    (Mala) — o ERP acha a ativa (Celular). O código que só ela tem fica sem linha, como no ERP."""
+async def test_linha_ativa_vence_e_a_inativa_e_reserva_como_no_erp(cena):
+    """M-526: a cópia que o ERP recebe (erp_local/reference.sql) leva todas as linhas, com o
+    is_active; o ERP (price_table.index) e o servidor (ler_indice_de_linhas) escolhem igual. A
+    linha desativada guarda os códigos antigos: com o id maior, ela ficaria com o dg054 (a última
+    vence) e o centro herdado viria dela (Mala) — a ATIVA vence (Celular). O código que só ela tem
+    (dg900, produto que saiu de venda) fica com ela, como reserva: o ERP continua mostrando o EAN,
+    a garantia e as fotos dela, e o servidor acha a mesma linha."""
     db = cena.db
     ativa = _linha(cena, "dg053,dg054", "Celular")
     ativa.id = UUID("00000000-0000-0000-0000-00000000000a")
@@ -1057,21 +1059,49 @@ async def test_linha_inativa_fica_fora_como_na_copia_do_erp(cena):
     await db.commit()
     indice = await est.ler_indice_de_linhas(db)
     assert est.linha_do_codigo(indice, "dg054.ci") == str(ativa.id)
-    assert est.linha_do_codigo(indice, "dg900.ci") is None
-    # A mesma resposta do ERP sobre as linhas que a cópia leva (só as ativas, em ordem de id).
+    assert est.linha_do_codigo(indice, "dg900.ci") == str(velha.id)
+    assert est.linha_do_codigo(indice, "dg999.ci") is None
+    # A mesma resposta do ERP sobre a cópia (todas as linhas, com o is_active, em ordem de id) —
+    # na ordem da cópia e na contrária (a ativa vence de qualquer jeito).
+    linhas = [
+        {"id": str(ativa.id), "sku": ativa.sku, "is_active": True},
+        {"id": str(velha.id), "sku": velha.sku, "is_active": False},
+    ]
+    for ordem in (linhas, linhas[::-1]):
+        erp_db = sqlite3.connect(":memory:")
+        erp_db.execute("CREATE TABLE reference_rows (kind TEXT, data TEXT)")
+        erp_db.executemany(
+            "INSERT INTO reference_rows VALUES ('pricing', ?)", [(json.dumps(r),) for r in ordem]
+        )
+        erp = price_table.index(erp_db)
+        for sku in ("dg054.ci", "dg053.sp", "dg900.ci", "dg999.ci"):
+            do_erp = (price_table.for_sku(erp, sku) or {}).get("pricing_id") or None
+            assert est.linha_do_codigo(indice, sku) == do_erp, sku
+    itens = {i.sku: i.linha for i in await est.itens_no_servidor(db, ["dg054.ci", "dg900.ci"])}
+    assert itens == {"dg054.ci": str(ativa.id), "dg900.ci": str(velha.id)}
+    centros = await est.centros_de_custo(db, ["dg054.ci", "dg900.ci"])
+    assert centros == {"dg054.ci": "Celular", "dg900.ci": "Mala"}
+
+
+def test_copia_sem_is_active_vale_como_ativa_no_erp_e_no_servidor():
+    """M-526, durante a publicação: o ERP novo com a cópia de antes (linhas sem o is_active) e o
+    servidor com linhas sem a coluna tratam todas como ativas (a última pelo id vence, como era);
+    is_active falso só perde para a ativa."""
+    a, b, c = (f"00000000-0000-0000-0000-00000000000{n}" for n in "abc")
+    antigas = [{"id": a, "sku": "dg053,dg054"}, {"id": b, "sku": "dg054,dg900"}]
     erp_db = sqlite3.connect(":memory:")
     erp_db.execute("CREATE TABLE reference_rows (kind TEXT, data TEXT)")
-    erp_db.execute(
-        "INSERT INTO reference_rows VALUES ('pricing', ?)",
-        (json.dumps({"id": str(ativa.id), "sku": ativa.sku}),),
+    erp_db.executemany(
+        "INSERT INTO reference_rows VALUES ('pricing', ?)", [(json.dumps(r),) for r in antigas]
     )
     erp = price_table.index(erp_db)
-    for sku in ("dg054.ci", "dg053.sp", "dg900.ci"):
-        do_erp = (price_table.for_sku(erp, sku) or {}).get("pricing_id") or None
-        assert est.linha_do_codigo(indice, sku) == do_erp, sku
-    itens = {i.sku: i.linha for i in await est.itens_no_servidor(db, ["dg054.ci", "dg900.ci"])}
-    assert itens == {"dg054.ci": str(ativa.id), "dg900.ci": None}
-    assert (await est.centros_de_custo(db, ["dg054.ci"]))["dg054.ci"] == "Celular"
+    nosso = est.indice_de_linhas([(r["id"], r["sku"]) for r in antigas])
+    assert nosso == {"dg053": a, "dg054": b, "dg900": b}
+    for sku in ("dg053.ci", "dg054.ci", "dg900.sp"):
+        assert est.linha_do_codigo(nosso, sku) == price_table.for_sku(erp, sku)["pricing_id"]
+    # Misturadas: (id, sku) sem o terceiro = ativa; (id, sku, False) = reserva.
+    misto = est.indice_de_linhas([(a, "dg053,dg054"), (b, "dg054,dg900", False), (c, "dg900")])
+    assert misto == {"dg053": a, "dg054": a, "dg900": c}
 
 
 # ─── item 8: o saldo do lote ───────────────────────────────────────────────

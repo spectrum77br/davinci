@@ -82,7 +82,19 @@ class Lines(dict):
         self.priorities = priorities or {}
 
 
+def is_active(line):
+    """M-526: the line is active. A copy taken before M-526 has no `is_active` (it brought only
+    the lines as they were): active."""
+    return line.get("is_active") is not False
+
+
 def index(db):
+    """code → line. M-526 (06/12/2026): the ACTIVE line that lists a code wins; an inactive line
+    (it lost all its products and keeps its old codes) is used only for a code no active line lists
+    — the product that left the sale keeps the EAN, warranty, photos and department of its last
+    line (DaVinci's nf_emissao_gerar does the same: active before inactive). Among lines of the same
+    kind, the last one in the copy (by id) wins, as before. DaVinci's server finds the same line
+    (services/importacao_estoque.indice_de_linhas)."""
     try:
         rows = db.execute(
             "SELECT kind,data FROM reference_rows "
@@ -91,6 +103,7 @@ def index(db):
     except sqlite3.OperationalError:
         return Lines()
     out = Lines()
+    inactive = {}
     priorities = []
     for kind, data in rows:
         item = json.loads(data)
@@ -102,8 +115,11 @@ def index(db):
         if kind == "priorities":
             priorities.append(item)
             continue
+        target = out if is_active(item) else inactive
         for code in _codes(item.get("sku")):
-            out[code] = item
+            target[code] = item
+    for code, item in inactive.items():
+        out.setdefault(code, item)
     if priorities:
         # The robot's own reading (also a copy taken before M-293, one row per line).
         from app.erp_local.stock_priority import map_from_rows

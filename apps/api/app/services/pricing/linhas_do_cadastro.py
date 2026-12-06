@@ -44,7 +44,8 @@ um grupo só e cada grupo fica com uma linha só: os pares com mais números em 
 mesma Condição e Categoria de venda, depois o menor id da linha). Linha reaproveitada mantém o id
 (e tudo que pendura nele); troca sku, name, segment_id, garantia_meses e cost_kit*. Grupo sem linha:
 linha nova, que herda da linha de onde vieram mais números do grupo (`_origem`) o preço de
-catálogo, o certificado, o "no catálogo" e a prioridade antiga (HERDADOS). Linha sem grupo:
+catálogo, o certificado, o "no catálogo", a prioridade antiga, o EAN e a pasta do MEGA (fotos e
+embalagens, com as contagens) (HERDADOS). Linha sem grupo:
 desativada (is_active falso, nunca apagada) — MENOS a que tem anúncio ativo, preço fixado ou
 cartão da Conferência (`protecoes`, só com `desativar_protegidas`) e a que tem número de
 Insumos/sem centro (nunca).
@@ -418,8 +419,10 @@ def agrupar(codigos: Iterable[Codigo]) -> Resultado:
 class LinhaHoje:
     """Uma linha de pricing_products como está. `departamento` = a raiz do segmento (slug);
     `custos` = cost_kit1..cost_kit8; `department` = a coluna antiga (entra na chave única). Os
-    HERDADOS (preço de catálogo, certificado, "no catálogo", prioridade antiga) são o que a linha
-    NOVA copia da linha de onde veio (`_origem`)."""
+    HERDADOS (preço de catálogo, certificado, "no catálogo", prioridade antiga, EAN e a pasta do
+    MEGA) são o que a linha NOVA copia da linha de onde veio (`_origem`). As contagens do MEGA
+    ficam fora da comparação (`compare=False`): o robô do MEGA as regrava todo dia (07h25) e isso
+    não é "a linha mudou entre a leitura e a trava" da carga e do acerto."""
 
     id: UUID
     departamento: str | None
@@ -435,6 +438,14 @@ class LinhaHoje:
     certificacao_id: UUID | None = None
     in_catalog: bool = False
     prioridade_estoque: str | None = None
+    ean: str | None = None
+    fotos_url: str | None = None
+    fotos_path: str | None = None
+    fotos_count: int | None = field(default=None, compare=False)
+    videos_count: int | None = field(default=None, compare=False)
+    embalagens_url: str | None = None
+    embalagens_path: str | None = None
+    embalagens_count: int | None = field(default=None, compare=False)
 
     @property
     def codigos(self) -> frozenset[str]:
@@ -529,10 +540,28 @@ COLUNAS = (
 )
 # M-526 (fechamento): a linha NOVA nasce com estes campos da linha de onde vieram mais números do
 # grupo (`_origem`) — o custo das colunas de catálogo (calc.py usa o preco_catalogo da linha), o
-# certificado, o "no catálogo" e a prioridade antiga. Sem origem, vazios (como o POST da tela).
-# NÃO vão: EAN, pasta/contagens do MEGA e embalagens (são do produto; vão para o Produtos 2 na
-# M-529). A linha reaproveitada ou reativada (o mesmo id) fica com os dela: só COLUNAS mudam.
-HERDADOS = ("preco_catalogo", "certificacao_id", "in_catalog", "prioridade_estoque")
+# certificado, o "no catálogo", a prioridade antiga, o EAN e a pasta do MEGA (fotos e embalagens,
+# com as contagens). Os códigos que vão para a linha nova mostravam o EAN e as fotos/embalagens da
+# linha de origem (cadastro do produto, ERP, portal das agências, sites, reserva de EAN do
+# Produtos 2); sem herdar, perderiam as fotos até alguém ligar a pasta à mão, e a carga de EAN da
+# M-529 (o EAN da linha copiado para os códigos dela) não acharia o deles. NÃO vai
+# midias_contadas_em (a nova nasce "nunca contada"; o robô do MEGA conta às 07h25). Sem origem,
+# vazios (como o POST da tela). A linha reaproveitada ou reativada (o mesmo id) fica com os dela:
+# só COLUNAS mudam.
+HERDADOS = (
+    "preco_catalogo",
+    "certificacao_id",
+    "in_catalog",
+    "prioridade_estoque",
+    "ean",
+    "fotos_url",
+    "fotos_path",
+    "fotos_count",
+    "videos_count",
+    "embalagens_url",
+    "embalagens_path",
+    "embalagens_count",
+)
 
 
 @dataclass

@@ -58,6 +58,10 @@ function pagina({ podeEditar = true, linhas = [], resposta } = {}) {
     editInputRef: { value: null },
     marcaRelida: { n: 0 },
     loadLinhasDoCadastro: async () => { env.marcaRelida.n += 1 },
+    // M-526 (fechamento): a aba aberta (a grade, 'tabela', avisa a recusa também no toast).
+    tab: { value: 'produtos' },
+    avisos: [],
+    toast: { error: (...a) => env.avisos.push(a) },
   }
   const fns = new Function(...Object.keys(env), `${compiled.outputText}
 return { ONDE_ESCOLHE_CERTIFICADO, certModelo, certModeloTitulo, certConflitoTitulo, certTitulo, garantiaDoCertificado, garantiaTitulo, validadeTitulo, lerDataValidade, espelharCertificado, _patchProduct, commitEditProduct, erroDoProduto, VALIDADE_INCOMPLETA, GARANTIA_DO_CERTIFICADO, LINHAS_DO_CADASTRO }`)(...Object.values(env))
@@ -260,6 +264,7 @@ async function run() {
     await s4._patchProduct('p1', 'name', 'Outro nome')
     assert.equal(s4.env.productsErr.value, 'As linhas de Vendas nascem do cadastro do produto (Estoque › Produtos 2).')
     assert.equal(s4.env.marcaRelida.n, 1)
+    assert.deepEqual(s4.env.avisos, [], 'na sub-aba Produtos a frase fica só no aviso de lá')
   }
 
   // 5d) Validade com data incompleta ou que não existe: o <input type="date">

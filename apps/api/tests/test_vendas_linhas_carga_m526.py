@@ -536,19 +536,67 @@ def test_desfazer_olha_so_as_colunas_da_carga():
     assert [v.acao for v in voltas] == [carga.DESLIGAR, carga.DEVOLVER]
 
 
+def test_desfazer_linha_nova_ignora_a_recontagem_do_mega_e_nao_a_pasta_trocada():
+    """A linha nova herdou da origem o EAN e a pasta do MEGA (a carga gravou: está na `deixada`).
+    A recontagem do MEGA (fotos/vídeos/embalagens e midias_contadas_em, todo dia às 07h25) não
+    impede apagar; pasta ou EAN trocados depois da carga = alguém mexeu (desativa, não apaga)."""
+    u = [UUID(int=n) for n in range(1, 5)]
+    deixada = {
+        "sku": "b201.24",
+        "name": "Mala tamanho 24",
+        "is_active": True,
+        "ean": "7908000000001",
+        "fotos_path": "Malas/P8 Sinal",
+        "fotos_count": 7,
+        "videos_count": 2,
+        "embalagens_count": 3,
+        "midias_contadas_em": None,
+    }
+    recontada = {
+        **deixada,
+        "fotos_count": 9,
+        "videos_count": 0,
+        "embalagens_count": 4,
+        "midias_contadas_em": "2026-12-07T07:25:00-03:00",
+    }
+    voltas = [carga.Volta(n, u[n], ldc.CRIAR, None, deixada) for n in range(4)]
+    atuais = {
+        u[0]: dict(deixada),
+        u[1]: recontada,
+        u[2]: {**recontada, "fotos_path": "Malas/Outra pasta"},
+        u[3]: {**deixada, "ean": "7908000000099"},
+    }
+    carga.planejar_desfazer(voltas, atuais, set())
+    assert [v.acao for v in voltas] == [
+        carga.APAGAR,
+        carga.APAGAR,
+        carga.DESLIGAR,
+        carga.DESLIGAR,
+    ]
+
+
 CERT = UUID(int=777)
 HERDADOS = {
     "preco_catalogo": Decimal("1290.00"),
     "certificacao_id": CERT,
     "in_catalog": True,
     "prioridade_estoque": "sp",
+    "ean": "7908000000001",
+    "fotos_url": "https://mega.nz/folder/p8",
+    "fotos_path": "Malas/P8 Sinal",
+    "fotos_count": 7,
+    "videos_count": 2,
+    "embalagens_url": "https://mega.nz/folder/p8-emb",
+    "embalagens_path": "Malas/P8 Sinal/Embalagens",
+    "embalagens_count": 3,
 }
 
 
 def test_linha_nova_herda_da_origem_e_sem_origem_fica_vazia():
     """Fechamento: a linha NOVA copia da linha de onde vieram mais números do grupo (`_origem`) o
-    preço de catálogo, o certificado, o "no catálogo" e a prioridade antiga; sem origem, nada. A
-    reaproveitada (o mesmo id) fica com os dela. O de-para diz o que a nova herdou."""
+    preço de catálogo, o certificado, o "no catálogo", a prioridade antiga, o EAN e a pasta do MEGA
+    (fotos e embalagens, com as contagens); sem origem, nada. A reaproveitada (o mesmo id) fica com
+    os dela. O de-para diz o que a nova herdou."""
     codigos = [
         _c("b201.12.ci", "Mala tamanho 12", 112, dept="mala", cat=MALAS, produto_modelo="P8 Sinal"),
         _c("b202.12.ci", "Mala tamanho 12", 112, dept="mala", cat=MALAS, produto_modelo="P8 Sinal"),
@@ -567,20 +615,28 @@ def test_linha_nova_herda_da_origem_e_sem_origem_fica_vazia():
     assert {c: herda.novos[c] for c in ldc.HERDADOS} == HERDADOS
     sem = novas["b999.20"]
     assert sem.origem is None and not set(ldc.HERDADOS) & set(sem.novos)
-    assert [sem.valor(c) for c in ldc.HERDADOS] == [None] * 4
+    assert [sem.valor(c) for c in ldc.HERDADOS] == [None] * len(ldc.HERDADOS)
+    # O que o robô do MEGA conta (midias_contadas_em) não vai: a nova nasce "nunca contada".
+    assert "midias_contadas_em" not in ldc.HERDADOS and "midias_contadas_em" not in herda.novos
     # O cálculo da simulação usa o preço de catálogo herdado; o de-para diz o que veio.
     leitura = SimpleNamespace(certificados={CERT: "Anatel 01234-22"})
     assert carga._produto_depois(herda, leitura).preco_catalogo == Decimal("1290.00")
     assert carga._produto_depois(sem, leitura).preco_catalogo is None
     assert carga.texto_herda(herda, leitura) == (
-        "herda da origem: preço catálogo 1290,00, certificado Anatel 01234-22, no catálogo, "
-        "prioridade sp"
+        "herda da origem: preço catálogo 1290,00, certificado Anatel 01234-22, pasta do MEGA "
+        "Malas/P8 Sinal, EAN 7908000000001, no catálogo, prioridade sp"
     )
     assert carga.texto_herda(sem, leitura) == "" and carga.texto_herda(reuso, leitura) == ""
     so_preco = ldc.Mudanca(ldc.CRIAR, origem=p8, novos={"preco_catalogo": Decimal("80")})
     assert carga.texto_herda(so_preco, leitura) == (
-        "herda da origem: preço catálogo 80,00, certificado —"
+        "herda da origem: preço catálogo 80,00, certificado —, pasta do MEGA —, EAN —"
     )
+    # O EAN separado por código sai curto (quantos códigos), e o muito comprido é cortado.
+    por_codigo = ldc.Mudanca(
+        ldc.CRIAR, origem=p8, novos={"ean": "b201.12: 7908000000001, b202.12: 7908000000002"}
+    )
+    assert carga.texto_herda(por_codigo, leitura).endswith(", EAN de 2 códigos")
+    assert carga._ean_curto("7908000000001 7908000000002") == "EAN 7908000000001 79080…"
 
 
 # ================================================================ com banco
@@ -1157,8 +1213,9 @@ async def test_desfazer_volta_tudo_e_apaga_as_linhas_criadas(db: AsyncSession, c
 
 
 async def _p8_com_herdados(db: AsyncSession, cena) -> UUID:
-    """A linha do P8 com preço de catálogo, certificado, "no catálogo" e prioridade — e o que NÃO
-    vai para a linha nova (EAN, pasta e contagem do MEGA). Devolve o id do certificado."""
+    """A linha do P8 com tudo que a linha nova herda (preço de catálogo, certificado, "no
+    catálogo", prioridade, EAN e a pasta do MEGA com as contagens) e a data da última contagem do
+    MEGA (que NÃO vai). Devolve o id do certificado."""
     cert = FinanceiroSuprimentos(certificado="anatel", numero="01234-22", modelo="P8")
     db.add(cert)
     await db.flush()
@@ -1166,12 +1223,7 @@ async def _p8_com_herdados(db: AsyncSession, cena) -> UUID:
     await db.execute(
         update(PricingProduct)
         .where(PricingProduct.id == cena.linha["p8"])
-        .values(
-            **{**HERDADOS, "certificacao_id": cert_id},
-            ean="7908000000001",
-            fotos_path="Malas/P8 Sinal",
-            fotos_count=7,
-        )
+        .values(**{**HERDADOS, "certificacao_id": cert_id}, midias_contadas_em=func.now())
     )
     await db.commit()
     return cert_id
@@ -1223,8 +1275,8 @@ async def test_simulacao_mostra_o_que_a_linha_nova_herda_e_o_preco_de_catalogo(
     assert not [i for i in rel.de("mala", carga.S_PRECO) if i.conta == rotulo]
     depara = {i.depois: i.detalhe for i in rel.de("mala", carga.S_DEPARA)}
     herda = (
-        "; herda da origem: preço catálogo 1290,00, certificado Anatel 01234-22, no catálogo, "
-        "prioridade sp"
+        "; herda da origem: preço catálogo 1290,00, certificado Anatel 01234-22, pasta do MEGA "
+        "Malas/P8 Sinal, EAN 7908000000001, no catálogo, prioridade sp"
     )
     assert depara["“Mala tamanho 24” [b201.24]"].endswith(herda)
     assert depara["“Mala tamanho 20” [b301.20]"].endswith(herda)
@@ -1233,36 +1285,93 @@ async def test_simulacao_mostra_o_que_a_linha_nova_herda_e_o_preco_de_catalogo(
     assert z.detalhe.endswith("; sem origem")
 
 
+def _herdados_gravados(v: dict) -> dict:
+    """Os campos que a linha nova herda, como estão na linha gravada (jsonb)."""
+    return {c: _dec(v[c]) if c == "preco_catalogo" else v[c] for c in ldc.HERDADOS}
+
+
+async def _recontagem_do_mega(db: AsyncSession) -> int:
+    """O robô do MEGA (07h25): regrava as contagens e midias_contadas_em de TODA linha com pasta,
+    noutra conexão. Devolve quantas linhas."""
+    async with _db.SessionLocal() as outra:
+        n = (
+            await outra.execute(
+                update(PricingProduct)
+                .where(PricingProduct.fotos_path.is_not(None))
+                .values(
+                    fotos_count=9, videos_count=0, embalagens_count=4, midias_contadas_em=func.now()
+                )
+            )
+        ).rowcount
+        await outra.commit()
+    return n
+
+
 async def test_gravar_linha_nova_herda_da_origem_e_o_desfazer_ainda_apaga(db: AsyncSession, cena):
-    """A linha nova grava os 4 campos da origem (EAN e MEGA não vão); a sem origem fica vazia; a
-    reaproveitada fica com os dela. O desfazer apaga a nova mesmo com os herdados (foi a carga que
-    os gravou: não é "alguém digitou")."""
+    """A linha nova grava da origem o preço de catálogo, o certificado, o "no catálogo", a
+    prioridade, o EAN e a pasta do MEGA (fotos e embalagens, com as contagens; a data da contagem
+    não); a sem origem fica vazia; a reaproveitada fica com os dela. O desfazer apaga a nova mesmo
+    com os herdados (foi a carga que os gravou: não é "alguém digitou") e mesmo depois de uma
+    recontagem do MEGA, que agora passa também pela linha nova (ela tem a pasta)."""
     cert_id = await _p8_com_herdados(db, cena)
     antes = await _linhas(db)
     await carga.rodar(db, _produtos(), gravar_=True, saida=lambda _: None, dia=DIA)
     depois = await _linhas(db)
     novas = {v["sku"]: v for i, v in depois.items() if i not in antes}
-
-    def _herdados(v: dict) -> tuple:
-        return (
-            _dec(v["preco_catalogo"]),
-            v["certificacao_id"],
-            v["in_catalog"],
-            v["prioridade_estoque"],
-        )
-
+    esperado = {**HERDADOS, "certificacao_id": str(cert_id)}
     for sku in ("b201.24", "b301.20"):
         v = novas[sku]
-        assert _herdados(v) == (Decimal("1290.00"), str(cert_id), True, "sp"), sku
-        assert (v["ean"], v["fotos_path"], v["fotos_count"]) == (None, None, None), sku
-    assert _herdados(novas["z2825"]) == (None, None, False, None)
+        assert _herdados_gravados(v) == esperado, sku
+        assert v["midias_contadas_em"] is None, sku  # "nunca contada" até o robô passar
+    vazio = {c: (False if c == "in_catalog" else None) for c in ldc.HERDADOS}
+    assert _herdados_gravados(novas["z2825"]) == vazio
     p8 = depois[cena.linha["p8"]]
-    assert _herdados(p8) == _herdados(antes[cena.linha["p8"]])
-    assert (p8["ean"], p8["fotos_path"]) == ("7908000000001", "Malas/P8 Sinal")
+    assert _herdados_gravados(p8) == _herdados_gravados(antes[cena.linha["p8"]]) == esperado
+    assert p8["midias_contadas_em"] == antes[cena.linha["p8"]]["midias_contadas_em"]
+    # O robô do MEGA reconta: o P8 e as 2 linhas novas com a pasta dele.
+    assert await _recontagem_do_mega(db) == 3
     voltas, feito = await carga.desfazer(db, gravar_=True, saida=lambda _: None)
     assert Counter(v.acao for v in voltas) == Counter({carga.DEVOLVER: 7, carga.APAGAR: 5})
     assert feito[carga.APAGAR] == 5
-    assert await _linhas(db) == antes
+    agora = await _linhas(db)
+    assert set(agora) == set(antes)
+    # Tudo volta; no P8 fica só a recontagem do MEGA (fora das colunas da carga).
+    recontagem = {"fotos_count", "videos_count", "embalagens_count", "midias_contadas_em"}
+    for i, v in antes.items():
+        assert {c: x for c, x in agora[i].items() if c not in recontagem} == {
+            c: x for c, x in v.items() if c not in recontagem
+        }, i
+    assert (agora[cena.linha["p8"]]["fotos_count"], agora[cena.linha["p8"]]["videos_count"]) == (
+        9,
+        0,
+    )
+
+
+async def test_desfazer_desativa_a_linha_nova_com_a_pasta_trocada_depois(db: AsyncSession, cena):
+    """Pasta do MEGA trocada na linha nova depois da carga = alguém mexeu: o desfazer desativa (e
+    lista), não apaga; a outra linha nova, só recontada pelo MEGA, é apagada."""
+    await _p8_com_herdados(db, cena)
+    antes = await _linhas(db)
+    await carga.rodar(db, _produtos(), gravar_=True, saida=lambda _: None, dia=DIA)
+    novas = _por_sku({i: v for i, v in (await _linhas(db)).items() if i not in antes})
+    trocada, recontada = UUID(novas["b201.24"]["id"]), UUID(novas["b301.20"]["id"])
+    await _recontagem_do_mega(db)
+    async with _db.SessionLocal() as outra:
+        await outra.execute(
+            update(PricingProduct)
+            .where(PricingProduct.id == trocada)
+            .values(fotos_path="Malas/P8 Sinal 24")
+        )
+        await outra.commit()
+    voltas, _ = await carga.desfazer(db, gravar_=True, saida=lambda _: None)
+    acoes = {v.linha_id: v.acao for v in voltas}
+    assert (acoes[trocada], acoes[recontada]) == (carga.DESLIGAR, carga.APAGAR)
+    depois = await _linhas(db)
+    assert recontada not in depois
+    assert (depois[trocada]["is_active"], depois[trocada]["fotos_path"]) == (
+        False,
+        "Malas/P8 Sinal 24",
+    )
 
 
 async def test_desfazer_nao_mexe_no_que_alguem_mudou_depois(db: AsyncSession, cena):
@@ -1437,9 +1546,10 @@ async def test_anuncios_ativos_que_ficam_sem_linha_e_protegem_a_linha(db: AsyncS
 async def test_ida_e_volta_com_linhas_como_as_da_producao(db: AsyncSession, cena):
     """Revisão (dados): a ida e volta com as linhas no formato da produção — Mala com department
     gravado, catálogo = custo, EAN por código e pasta do MEGA; Eletro com certificado. As novas
-    herdam só os 4 campos (nem department, nem EAN, nem pasta); a coluna de catálogo não vai para
-    "—" na simulação; a recontagem do MEGA das 07h25 (só nas linhas com pasta) não tira a linha
-    nova do desfazer; a que ganhou cartão da Conferência é desativada, não apagada."""
+    herdam da origem o catálogo, o certificado, o EAN e a pasta do MEGA (com as contagens; nem
+    department, nem modelo, nem a data da contagem); a coluna de catálogo não vai para "—" na
+    simulação; a recontagem do MEGA das 07h25 (nas linhas com pasta — as novas também) não tira a
+    linha nova do desfazer; a que ganhou cartão da Conferência é desativada, não apagada."""
     cert = FinanceiroSuprimentos(certificado="inmetro", numero="MODERNA-0069/25", modelo="UAF001")
     db.add(cert)
     await db.flush()
@@ -1506,10 +1616,22 @@ async def test_ida_e_volta_com_linhas_como_as_da_producao(db: AsyncSession, cena
     novas = {v["sku"]: (i, v) for i, v in depois.items() if i not in antes}
     ar = novas["uaf001m1.220"][1]
     assert (_dec(ar["preco_catalogo"]), ar["certificacao_id"]) == (Decimal("45.00"), str(cert_id))
+    assert (ar["ean"], ar["fotos_path"], ar["fotos_count"]) == (
+        "uaf001m1.6l: 7908855902322, uaf001m1.220: 7908855902339",
+        "/uranyx/airfryer vidro UAF001 M1",
+        3,
+    )
+    p8 = antes[cena.linha["p8"]]
     for sku in ("b201.24", "b301.20"):
         v = novas[sku][1]
         assert _dec(v["preco_catalogo"]) == Decimal("190.00"), sku
-        assert (v["department"], v["ean"], v["fotos_path"], v["model"]) == (None,) * 4, sku
+        assert (v["ean"], v["fotos_path"], v["fotos_url"], v["fotos_count"]) == (
+            p8["ean"],
+            "/Malas/P8 Sinal",
+            "https://mega.nz/folder/x",
+            7,
+        ), sku
+        assert (v["department"], v["model"], v["midias_contadas_em"]) == (None,) * 3, sku
 
     # 07h25 do dia seguinte: a recontagem do MEGA grava a data em toda linha COM pasta; e a
     # Conferência põe cartão na linha nova da airfryer (o anúncio dela trocou de linha).

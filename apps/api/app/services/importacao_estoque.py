@@ -273,17 +273,25 @@ class VistaEstoque:
 # --------------------------------------------------------------- linha e categoria no servidor
 
 
-def indice_de_linhas(linhas: Iterable[tuple[object, object]]) -> dict[str, str]:
+def indice_de_linhas(linhas: Iterable[Sequence[object]]) -> dict[str, str]:
     """{código minúsculo: id da linha da Tabela de Preços}, como o ERP monta o dele
-    (erp_local/price_table.index): cada código da coluna SKU da linha, separados por vírgula. As
-    linhas vêm em ordem de id (a cópia que o ERP recebe, erp_local/reference.sql, é ORDER BY id) e,
-    código listado em duas linhas, a última vence — como no ERP."""
+    (erp_local/price_table.index): cada código da coluna SKU da linha, separados por vírgula. Cada
+    linha = (id, sku) ou (id, sku, ativa); sem o `ativa`, ativa (como o ERP com a cópia de antes
+    da M-526). As linhas vêm em ordem de id (a cópia que o ERP recebe, erp_local/reference.sql, é
+    ORDER BY id). M-526: a linha ATIVA que lista o código vence; a inativa (ficou sem produto e
+    guarda os códigos antigos) só vale para o código que nenhuma ativa lista. Entre linhas do mesmo
+    tipo, código listado em duas, a última vence — como no ERP."""
     out: dict[str, str] = {}
-    for linha_id, sku in linhas:
+    inativas: dict[str, str] = {}
+    for linha in linhas:
+        linha_id, sku = linha[0], linha[1]
+        alvo = out if len(linha) < 3 or linha[2] is not False else inativas
         for codigo in str(sku or "").split(","):
             c = codigo.strip().lower()
             if c:
-                out[c] = str(linha_id)
+                alvo[c] = str(linha_id)
+    for c, linha_id in inativas.items():
+        out.setdefault(c, linha_id)
     return out
 
 
@@ -301,13 +309,12 @@ def linha_do_codigo(indice: dict[str, str], sku: str | None) -> str | None:
 
 async def ler_indice_de_linhas(session: AsyncSession) -> dict[str, str]:
     """`indice_de_linhas` com as linhas lidas agora, como a cópia do ERP (erp_local/reference.sql:
-    só as ATIVAS, em ordem de id). M-526: a linha desativada guarda os códigos antigos — sem o
-    filtro, ela podia ficar com o código da linha ativa (a última vence) e o servidor acharia outra
-    linha que a do ERP (centro herdado, fotos e certificado da linha velha)."""
-    linhas = (
-        select(PricingProduct.id, PricingProduct.sku)
-        .where(PricingProduct.is_active.is_(True))
-        .order_by(PricingProduct.id)
+    todas, com o is_active, em ordem de id). M-526: a linha desativada guarda os códigos antigos —
+    a ativa que tem o código vence (senão o servidor acharia outra linha que a do ERP: centro
+    herdado, fotos e certificado da linha velha); só o código que nenhuma ativa tem fica com a
+    inativa, como no ERP (o produto que saiu de venda continua com o EAN, a garantia e as fotos)."""
+    linhas = select(PricingProduct.id, PricingProduct.sku, PricingProduct.is_active).order_by(
+        PricingProduct.id
     )
     return indice_de_linhas((await session.execute(linhas)).all())
 

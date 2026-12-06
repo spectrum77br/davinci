@@ -332,6 +332,14 @@ async def ler_linhas(
                 certificacao_id=r.certificacao_id,
                 in_catalog=bool(r.in_catalog),
                 prioridade_estoque=r.prioridade_estoque,
+                ean=r.ean,
+                fotos_url=r.fotos_url,
+                fotos_path=r.fotos_path,
+                fotos_count=r.fotos_count,
+                videos_count=r.videos_count,
+                embalagens_url=r.embalagens_url,
+                embalagens_path=r.embalagens_path,
+                embalagens_count=r.embalagens_count,
             )
         )
         catalogo[r.id] = r.preco_catalogo
