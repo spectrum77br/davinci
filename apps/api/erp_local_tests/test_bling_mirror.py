@@ -1,6 +1,7 @@
 """While Bling owns the stores, the ERP shows Bling's stock and situations as they are now."""
 
 import json
+from decimal import Decimal
 
 from app.erp_local import bling_mirror
 
@@ -220,3 +221,73 @@ def test_m245_the_step_reads_transfers_products_and_movements_once_not_per_produ
     assert linked(erp, "a001.sp", start) == [(15, both)]
     assert linked(erp, "b002.cd", start) == [(-3, [("T14", 3, "transferencia")])]
     assert linked(erp, "b002.sp", start) == [(3, [("T14", 3, "transferencia")])]
+
+
+# ------------------------------------------------------------------- M-540: reservation by orders
+
+
+def _reserva_ligada(erp):
+    with erp.connection() as db:
+        db.execute("UPDATE reserva_pedidos_meta SET estado='ligada',gravacao='g' WHERE id=1")
+
+
+def _last_move(erp, sku):
+    with erp.connection() as db:
+        row = db.execute(
+            "SELECT physical_delta,reserved_delta,reason FROM movements WHERE sku=? "
+            "ORDER BY id DESC LIMIT 1",
+            (sku,),
+        ).fetchone()
+    return Decimal(row[0]), Decimal(row[1]), row[2]
+
+
+def test_m540_with_the_orders_reserving_the_mirror_copies_only_the_physical(erp, monkeypatch):
+    monkeypatch.delenv("ERP_ESTOQUE_PONTE", raising=False)
+    link(erp, "demo.aparelho", "100")
+    first = [{"id": "100", "available": "6", "reserved": "4", "updated_at": "2026-12-07 10:00"}]
+    bling_mirror.apply_stock(erp, first)
+    assert (physical(erp, "demo.aparelho"), reserved(erp, "demo.aparelho")) == (10, 4)
+    _reserva_ligada(erp)  # the 4 now are the orders' book's
+    rows = [{"id": "100", "available": "3", "reserved": "2", "updated_at": "2026-12-07 10:05"}]
+    assert bling_mirror.apply_stock(erp, rows)["changed"] == 1
+    assert (physical(erp, "demo.aparelho"), reserved(erp, "demo.aparelho")) == (5, 4)
+    assert _last_move(erp, "demo.aparelho") == (-5, 0, "Espelho do Bling")
+    with erp.connection() as db:  # Bling's reservation is still kept beside, to compare
+        assert bling_mirror.stock_of(db, "demo.aparelho")["reserved"] == "2"
+    assert bling_mirror.apply_stock(erp, rows)["same"] == 1
+    # Bling's physical below the book's reservation: the mirror is not held back.
+    below = [{"id": "100", "available": "0", "reserved": "1", "updated_at": "2026-12-07 10:10"}]
+    assert bling_mirror.apply_stock(erp, below)["changed"] == 1
+    assert (physical(erp, "demo.aparelho"), reserved(erp, "demo.aparelho")) == (1, 4)
+    # stock.mirror straight with another reserved: the reserved does not change.
+    erp.command(
+        "m540-mirror", "stock.mirror", {"sku": "demo.aparelho", "physical": "2", "reserved": "9"}
+    )
+    assert (physical(erp, "demo.aparelho"), reserved(erp, "demo.aparelho")) == (2, 4)
+
+
+def test_m540_with_the_key_off_the_mirror_copies_the_reservation_as_always(erp, monkeypatch):
+    monkeypatch.delenv("ERP_ESTOQUE_PONTE", raising=False)
+    link(erp, "demo.aparelho", "100")
+    rows = [{"id": "100", "available": "6", "reserved": "4", "updated_at": "2026-12-07 10:00"}]
+    bling_mirror.apply_stock(erp, rows)
+    erp.command(
+        "m540-off", "stock.mirror", {"sku": "demo.aparelho", "physical": "10", "reserved": "1"}
+    )
+    assert (physical(erp, "demo.aparelho"), reserved(erp, "demo.aparelho")) == (10, 1)
+
+
+def test_m540_the_full_round_notes_that_the_mirror_copies_only_the_physical(erp, monkeypatch):
+    from app.erp_local import reserva_pedidos
+    from app.erp_local.core import ERPError
+
+    monkeypatch.setenv("ERP_ESTOQUE_PONTE", "0")
+
+    def reader(sql):
+        raise ERPError("source_unavailable", "fora")
+
+    assert "reserva" not in bling_mirror.run(erp, reader)
+    _reserva_ligada(erp)
+    report = bling_mirror.run(erp, reader)
+    assert report["reserva"] == reserva_pedidos.ESPELHO_SO_ESTOQUE
+    assert report["estoque"] == {"state": "cut"}

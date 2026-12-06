@@ -339,6 +339,12 @@ def _apply_row(erp, db, row, origin, report, read_at):
         except BaseException:
             db.rollback()
             raise
+    from app.erp_local import reserva_pedidos
+
+    if reserva_pedidos.do_livro(db):
+        # M-540: the reservation belongs to the orders' book; the mirror copies only the physical
+        # (Bling's reservation stays in bling_mirror_stock, to compare).
+        reserved = erp.balance(db, sku, DEPOT)[1]
     if erp.balance(db, sku, DEPOT) == (physical, reserved):
         report["same"] += 1
         return
@@ -356,7 +362,13 @@ def _apply_row(erp, db, row, origin, report, read_at):
 
 
 def apply_command(erp, db, key, p):
-    """Set physical and reserved to Bling's, as one recorded movement in the source depot."""
+    """Set physical and reserved to Bling's, as one recorded movement in the source depot.
+
+    M-540 (06/12/2026): with the reservation by the orders on (or paused), the reserved of the
+    payload is ignored (the ERP's, read again here, stays) and only the physical moves, never held
+    back by the available: the orders may reserve more than Bling's physical."""
+    from app.erp_local import reserva_pedidos
+
     if not isinstance(p, dict) or set(p) != {"sku", "physical", "reserved"}:
         raise ERPError("mirror_fields", "Informe produto, físico e reservado.")
     if stock_stopped(db):
@@ -364,6 +376,9 @@ def apply_command(erp, db, key, p):
     sku = text(p["sku"], "SKU")
     physical, reserved = number(p["physical"], zero=True), number(p["reserved"], zero=True)
     old_physical, old_reserved = erp.balance(db, sku, DEPOT)
+    if reserva_pedidos.do_livro(db):
+        erp.move(db, key, sku, DEPOT, physical - old_physical, 0, REASON, livre_negativo=True)
+        return {"sku": sku, "physical": str(physical), "reserved": str(old_reserved)}
     erp.move(db, key, sku, DEPOT, physical - old_physical, reserved - old_reserved, REASON)
     return {"sku": sku, "physical": str(physical), "reserved": str(reserved)}
 
@@ -1006,9 +1021,13 @@ def run(erp, reader=read_local):
     transfers take their movements (M-232), then the entries and exits made by hand (M-253), and
     each exit still without its sales gets them (not in a round whose transfers' or hand-made
     read failed: those sales wait for the next round)."""
-    from app.erp_local import estoque_proprio
+    from app.erp_local import estoque_proprio, reserva_pedidos
 
     report = {}
+    with erp.connection() as db:
+        if reserva_pedidos.do_livro(db):
+            # M-540: the reserved is the orders' book's; Bling's physical is still copied.
+            report["reserva"] = reserva_pedidos.ESPELHO_SO_ESTOQUE
     # 03/12/2026: with the Estoque's bridge cut nothing about balances is read (not even to be
     # refused): only the orders' situations are copied, and the round ends there.
     cut = estoque_proprio.cut()
@@ -1116,8 +1135,11 @@ class OwnReader:
     rounds on its own event loop, never the one the full round uses. A read that does not answer
     in `timeout` seconds (or fails) is an ERPError and the connection is made again."""
 
-    def __init__(self, timeout=3.0):
+    def __init__(self, timeout=3.0, nome="erp-rodada-de-saldo"):
         self.timeout = timeout
+        # M-540: the name DaVinci's Postgres shows for the connection (pg_stat_activity): the
+        # reservation round has its own ("erp-reserva-pedidos").
+        self.nome = nome
         self.loop = None
         self.engine = None
 
@@ -1149,7 +1171,7 @@ class OwnReader:
                 connect_args={
                     "timeout": self.timeout,
                     "command_timeout": self.timeout,
-                    "server_settings": {"application_name": "erp-rodada-de-saldo"},
+                    "server_settings": {"application_name": self.nome},
                 },
             )
         async with self.engine.connect() as connection:
