@@ -315,6 +315,42 @@ def test_grava_renomeia_cria_copiando_e_lanca_o_estoque(tmp_path, erp, monkeypat
     assert "6) DEPOIS (gravado):" in saida
 
 
+def test_simula_avisa_as_linhas_que_nascem_na_tela_compras(tmp_path, erp, monkeypatch):
+    """Revisão: a tela Compras MUDA (o Compras = Sim copiado faz a linha do 6.52 nascer
+    sozinha); a simulação lista as linhas de hoje e as que nascem (`prever_compras`)."""
+    cenario(erp)
+    cortar(monkeypatch)
+    dados = davinci()
+    dados["compras"] = {
+        "linhas": [["celular", "dg106.ci"], ["celular", "dg107.ci"], ["celular", "dg108.ci"]],
+        "nascem": [
+            {
+                "categoria": "celular",
+                "sku": c,
+                "nome": f'Uranyx C17 6.52" 16.128 - {cor}',
+                "custo": "635.00",
+            }
+            for c, cor in (("dg116.ci", "Laranja"), ("dg117.ci", "Prata"), ("dg118.ci", "Azul"))
+        ],
+    }
+    code, saida = rodar(tmp_path, erp, dados=dados)
+    assert code == 0
+    compras = saida.split("Tela Compras (MUDA")[1].split("5) ESTOQUE")[0]
+    assert "hoje: Celular dg106.ci, Celular dg107.ci, Celular dg108.ci" in compras
+    assert "Nascem 3 linhas (as do 6.9 não mudam):" in compras
+    assert "Celular  dg117.ci   'Uranyx C17 6.52\" 16.128 - Prata' custo 635,00" in compras
+    assert "nada muda na Importação" not in saida.lower()
+    # Sem a leitura do DaVinci (arquivo sem a previsão) ou com erro nela: diz, e não esconde.
+    assert "não lida (DaVinci de arquivo)" in rodar(tmp_path, erp)[1]
+    dados["compras"] = {"erro": "RuntimeError: leitura caiu"}
+    assert (
+        "NÃO CONSEGUI PREVER: RuntimeError: leitura caiu." in rodar(tmp_path, erp, dados=dados)[1]
+    )
+    # O texto do roteiro (o que a equipe lê antes de gravar) não diz mais que a Importação não muda.
+    assert "TELA COMPRAS (a Importação) MUDA" in m.__doc__
+    assert "Importação, outros produtos" not in m.__doc__
+
+
 def test_rodar_de_novo_nao_refaz(tmp_path, erp, monkeypatch):
     cenario(erp)
     cortar(monkeypatch)

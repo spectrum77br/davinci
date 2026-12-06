@@ -37,9 +37,18 @@ O QUE FAZ, nesta ordem (os passos do pedido):
   kit herda o do aparelho) ou a escolha "sem certificado". Cada número vai ao Histórico como
   "Sistema" com o motivo da M-534.
 
+TELA COMPRAS (a Importação) MUDA, por consequência do Compras copiado (o pedido manda copiar):
+services/importacao_estoque.sincronizar_linhas (M-270/M-519, ligado na produção) cria SOZINHA,
+na próxima vez que alguém abre a tela Compras, a linha de todo número com Compras = Sim, Simples,
+ativo e do centro do departamento. Os 6.52 já estão na cópia do Bling (dg116/dg117/dg118, Celular);
+com o Compras = Sim do 6.9, cada aparelho 6.52 ganha a linha dele (nome e custo da cópia do Bling).
+A simulação lista essas linhas (`prever_compras`: a mesma regra, `importacao_estoque.planejar`,
+com o Compras e o Centro de custo que o 6.52 terá depois do --gravar). As linhas do 6.9 não mudam.
+
 NÃO MUDA: Bling (nada é chamado), vínculo com o Bling, anúncios e vínculos de anúncio, as linhas da
 tela Vendas (pricing_products; nenhuma linha nova nasce: os números 6.52 ficam sem linha e isso é
-informado), Importação, outros produtos. O EAN do 6.9 (digitado no DaVinci e o da linha) não muda.
+informado), as linhas que já existem na tela Compras, outros produtos. O EAN do 6.9 (digitado no
+DaVinci e o da linha) não muda.
 
 ONDE RODA: dentro do contêiner do ERP (davinci-erp_worker-1), como a M-531: o cadastro e o saldo do
 Produtos 2 vivem no SQLite do ERP, que só os contêineres do ERP montam; os comandos são os do
@@ -57,7 +66,10 @@ dg117.ci e Entrada de 199 no dg108.ci (observação "M-534 desfeito…"), os 54 
 Excluído (product.delete, o Excluir da tela: o histórico fica) e os nomes do 6.9 voltam (o que
 alguém mudou depois fica e é listado); PARA se o dg117.ci já não tem os 199 ou se houve lançamento
 nos códigos novos. No DaVinci, apaga as linhas que a M-534 criou se ainda estão como ela deixou
-(as mexidas depois ficam e são listadas) e tira a marca.
+(as mexidas depois ficam e são listadas) e tira a marca. As linhas da tela Compras que nasceram
+do Compras copiado NÃO são apagadas (regra da M-519: nada sai de import_products): com o Compras
+do 6.52 de volta a Não (sem regra), elas saem da tela e da contagem — com quantidade em lote
+aberto, ficam até o lote fechar. A simulação do --desfazer lista as que existem.
 
 SIMULAR (o padrão): o ERP é aberto SÓ PARA LEITURA (mode=ro e query_only) e o DaVinci numa
 transação READ ONLY. Nada é gravado.
@@ -118,6 +130,8 @@ OBS_DESFAZER = "M-534 desfeito: o C17 6.52 Prata volta para o dg108.ci"
 ATOR = "M-534 (equipe)"
 EVENTO_COPIAR = "m534.copiar"
 COPIA = "c17_copia_m534"
+# Os departamentos da tela Compras (import_products.categoria), como a tela os mostra.
+DEPTO = {"celular": "Celular", "eletro": "Eletro", "mala": "Mala"}
 COPIA_SCHEMA = (
     f"CREATE TABLE IF NOT EXISTS {COPIA} (id INTEGER PRIMARY KEY AUTOINCREMENT,"
     " rodada TEXT NOT NULL, feito_em TEXT NOT NULL, quem TEXT NOT NULL, antes TEXT NOT NULL,"
@@ -509,7 +523,8 @@ SELECT json_build_object(
 
 
 def ler_davinci_so_leitura() -> dict:
-    """ler_davinci numa transação READ ONLY do DaVinci (o caminho do robô do ERP: app.db)."""
+    """ler_davinci numa transação READ ONLY do DaVinci (o caminho do robô do ERP: app.db), com a
+    previsão da tela Compras (`prever_compras`; erro nela não para a simulação: vai na saída)."""
     import asyncio
 
     async def run():
@@ -521,12 +536,89 @@ def ler_davinci_so_leitura() -> dict:
                 await conexao.exec_driver_sql("SET TRANSACTION READ ONLY")
                 await conexao.exec_driver_sql("SET LOCAL statement_timeout = '25s'")
                 valor = await ler_davinci(session)
+                valor["compras"] = await _prever_compras_seguro(session, valor)
                 await session.rollback()
                 return valor
         finally:
             await engine.dispose()
 
     return asyncio.run(run())
+
+
+# --------------------------------------------------------------- tela Compras (a Importação)
+
+
+async def prever_compras(session, davinci: dict) -> dict:
+    """A tela Compras depois do --gravar (só leitura). A linha da tela Compras NASCE SOZINHA
+    quando alguém abre a tela (services/importacao_estoque.sincronizar_linhas, M-270/M-519): todo
+    número com Compras = Sim, Simples, ativo (na cópia do Bling, `products`) e do centro do
+    departamento. A M-534 copia o Compras do 6.9 para o 6.52 (o pedido manda), então o aparelho
+    6.52 com o Compras ligado ganha a linha dele. Aqui, com a MESMA regra
+    (`importacao_estoque.planejar`): o Estoque de hoje com o Compras e o Centro de custo escolhido
+    que o número 6.52 terá depois da cópia (os do 6.9; o centro herdado é o do próprio código, que
+    a cópia não muda). Número 6.52 que já tem regras (DaVinci já gravado) fica como está.
+
+    Devolve {"linhas": [[departamento, código]] as que já existem nos números do C17 (6.9 e 6.52),
+    "nascem": [{"categoria", "sku", "nome", "custo"}] as do 6.52 que vão nascer} ou {"erro": …}."""
+    from dataclasses import replace
+
+    from app.services import importacao_estoque as ie
+
+    vista = await ie.vista_do_estoque(session)
+    if vista is None:
+        return {"erro": "a leitura do Estoque da tela Compras falhou"}
+    if not vista.lida:
+        return {"erro": "a leitura do Centro de custo dos produtos falhou"}
+    regras = davinci.get("regras") or {}
+    nomes = davinci.get("nomes") or {}
+    bases = dict(vista.bases)
+    ligar: set[str] = set()
+    for par in pares():
+        regra = regras.get(par.velho)
+        atual = bases.get(par.novo)
+        if par.kit or par.novo in regras or not regra or not regra.get("compras") or not atual:
+            continue
+        centro = regra.get("centro_custo_id")
+        escolhido = nomes.get(str(centro)) if centro else None
+        bases[par.novo] = replace(
+            atual,
+            compras=True,
+            simples=[
+                replace(
+                    p, dados=None if p.dados is None else {**p.dados, "centro_custo": escolhido}
+                )
+                for p in atual.simples
+            ],
+        )
+        ligar.add(par.novo)
+    depois = replace(vista, bases=bases, compras=vista.compras | ligar)
+    linhas = await ie._linhas_gravadas(session)
+    plano = ie.planejar(depois, linhas, list(ie.DEPARTAMENTOS))
+    c17, novos = set(_bases()), {p.novo for p in pares()}
+    return {
+        "linhas": sorted(
+            [linha.categoria, linha.sku] for linha in linhas if vista.base_de(linha.sku) in c17
+        ),
+        "nascem": [
+            {
+                "categoria": c["categoria"],
+                "sku": c["sku"],
+                "nome": c["modelo_bling"],
+                "custo": str(c["custo_bling"]),
+            }
+            for c in plano.criar
+            if vista.base_de(c["sku"]) in novos
+        ],
+    }
+
+
+async def _prever_compras_seguro(session, davinci: dict) -> dict:
+    """`prever_compras` num savepoint: erro vira {"erro": …} e a simulação segue."""
+    try:
+        async with session.begin_nested():
+            return await prever_compras(session, davinci)
+    except Exception as error:  # noqa: BLE001 — só a previsão; a mensagem vai na saída
+        return {"erro": f"{type(error).__name__}: {error}"[:300]}
 
 
 # --------------------------------------------------------------- o plano
@@ -1036,6 +1128,7 @@ def imprimir(plano: Plano, pdv: PlanoDavinci, davinci: dict, out=None) -> None:
         + ", ".join(f"{x['name']!r} ({x['sku']})" for x in novas),
         file=out,
     )
+    imprimir_compras(davinci.get("compras"), out)
 
     print("\n5) ESTOQUE, observação " + repr(OBS) + ":", file=out)
     fs, fe = fotos[SAIDA_DE], fotos[ENTRADA_EM]
@@ -1050,6 +1143,39 @@ def imprimir(plano: Plano, pdv: PlanoDavinci, davinci: dict, out=None) -> None:
         file=out,
     )
     print("   dg116 e dg118 ficam com 0.", file=out)
+
+
+def imprimir_compras(compras: dict | None, out=None) -> None:
+    """A tela Compras (a Importação): as linhas de hoje nos números do C17 e as que nascem
+    sozinhas depois do --gravar (`prever_compras`)."""
+    print(
+        "\n   Tela Compras (MUDA: com o Compras = Sim copiado do 6.9, a linha do 6.52 nasce"
+        " sozinha na próxima vez que alguém abrir a tela Compras):",
+        file=out,
+    )
+    if not compras:
+        print("     não lida (DaVinci de arquivo): não dá para listar as linhas.", file=out)
+        return
+    if compras.get("erro"):
+        print(f"     NÃO CONSEGUI PREVER: {compras['erro']}.", file=out)
+        return
+    hoje = compras.get("linhas") or []
+    print(
+        "     hoje: "
+        + (", ".join(f"{DEPTO.get(c, c)} {sku}" for c, sku in hoje) or "nenhuma linha do C17"),
+        file=out,
+    )
+    nascem = compras.get("nascem") or []
+    if not nascem:
+        print("     Nenhuma linha nova nasce.", file=out)
+        return
+    print(f"     Nascem {len(nascem)} linhas (as do 6.9 não mudam):", file=out)
+    for c in nascem:
+        print(
+            f"       {DEPTO.get(c['categoria'], c['categoria']):<8} {c['sku']:<10}"
+            f" {c['nome']!r} custo {reais(c['custo'])}",
+            file=out,
+        )
 
 
 def _familias_da_linha(sku: str | None) -> list[str]:
@@ -1575,8 +1701,19 @@ async def planejar_desfazer_davinci(session) -> dict:
     copia = await session.scalar(
         text(f"SELECT copia FROM {_t('produto_regras_cargas')} WHERE nome = :n"), {"n": CARGA}
     )
+    # As linhas da tela Compras nos códigos 6.52 (nascidas do Compras copiado): não são apagadas.
+    compras = [
+        list(r)
+        for r in await session.execute(
+            text(
+                f"SELECT categoria, sku FROM {_t('import_products')}"
+                " WHERE lower(btrim(sku)) = ANY(CAST(:novos AS text[])) ORDER BY sku, categoria"
+            ),
+            {"novos": [c.lower() for c in codigos_novos()]},
+        )
+    ]
     if not copia:
-        return {"copia": None, "voltam": [], "mexidas": []}
+        return {"copia": None, "voltam": [], "mexidas": [], "compras": compras}
     voltam, mexidas = [], []
     linhas = await session.execute(
         text(
@@ -1595,7 +1732,7 @@ async def planejar_desfazer_davinci(session) -> dict:
             mexidas.append((tabela, chave, "mudada depois da M-534"))
         else:
             voltam.append((tabela, chave, origem))
-    return {"copia": copia, "voltam": voltam, "mexidas": mexidas}
+    return {"copia": copia, "voltam": voltam, "mexidas": mexidas, "compras": compras}
 
 
 async def desfazer_davinci(session) -> dict:
@@ -1866,6 +2003,14 @@ def _imprimir_desfazer(args, erp_plano, out) -> None:
     )
     for tabela, chave, motivo in plano["mexidas"]:
         print(f"   fica: {tabela} {chave} ({motivo})", file=out)
+    if plano["compras"]:
+        print(
+            "   Tela Compras: "
+            + ", ".join(f"{DEPTO.get(c, c)} {sku}" for c, sku in plano["compras"])
+            + " NÃO são apagadas (regra da M-519): com o Compras do 6.52 de volta a Não, saem da"
+            " tela e da contagem; com quantidade em lote aberto, ficam até o lote fechar.",
+            file=out,
+        )
 
 
 def _executar_desfazer(args, quem, erp_plano, out) -> int:
