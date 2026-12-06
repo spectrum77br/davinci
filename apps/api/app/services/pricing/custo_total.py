@@ -167,9 +167,12 @@ def produtos_do_departamento(stmt: Select, root_id: UUID | ColumnElement) -> Sel
     """Restringe `stmt` (um SELECT sobre `pricing_products`) aos produtos do
     departamento `root_id` — os que a janela de Ads lista (GET /api/pricing/ads)
     e os únicos em que o PUT do Ads de produto grava. Um lugar só, para a soma
-    do Custo total não divergir do que a janela mostra."""
+    do Custo total não divergir do que a janela mostra. M-526: só as linhas
+    ATIVAS (as da tela Vendas) — a inativa saiu de venda: não aparece na janela
+    e o % dela não vale nem trava a conta (fica gravado e volta se ela voltar)."""
     return stmt.join(Segment, Segment.id == PricingProduct.segment_id).where(
-        Segment.parent_id == root_id
+        Segment.parent_id == root_id,
+        PricingProduct.is_active.is_(True),
     )
 
 

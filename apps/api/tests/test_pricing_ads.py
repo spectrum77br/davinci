@@ -335,6 +335,34 @@ async def test_put_do_produto_grava_e_sem_valor_volta_para_a_geral(
     assert r.status_code == 422
 
 
+async def test_linha_inativa_sai_da_janela_e_nao_vale_no_maior_ads(
+    db: AsyncSession, client: AsyncClient, auth_as: Callable, cenario
+):
+    """M-526: a linha inativa (saiu de venda pelo cadastro) não aparece na janela de Ads, o % dela
+    não vale no maior Ads da conta (nem trava o Custo total) e o PUT nela dá 404. O % fica
+    gravado: volta quando a linha volta."""
+    from app.services.pricing.custo_total import estado_ads
+
+    auth_as(cenario.admin)
+    r = await _geral(client, cenario.londres, ads_por_produto_ligada=True)
+    assert r.status_code == 200, r.text
+    for prod, pct in ((cenario.cel_a, 3), (cenario.cel_b, 9)):
+        r = await _produto(client, cenario.londres, prod, pode_gastar_pct=pct)
+        assert r.status_code == 200, r.text
+    assert (await estado_ads(db, cenario.londres.id)).maximo() == Decimal("9")
+    cenario.cel_b.is_active = False
+    await db.commit()
+    corpo = (await _ver(client)).json()
+    assert [p["sku"] for p in corpo["produtos"]] == ["cel-a"]
+    assert (await estado_ads(db, cenario.londres.id)).maximo() == Decimal("3")
+    r = await _produto(client, cenario.londres, cenario.cel_b, pode_gastar_pct=1)
+    assert (r.status_code, r.json()["detail"]) == (404, {"code": "product_not_found"})
+    assert len((await db.execute(select(PricingAdsProduto))).scalars().all()) == 2
+    cenario.cel_b.is_active = True
+    await db.commit()
+    assert (await estado_ads(db, cenario.londres.id)).maximo() == Decimal("9")
+
+
 async def test_conta_com_as_duas_caixas_de_antes_le_como_geral_sem_apagar_nada(
     db: AsyncSession, client: AsyncClient, auth_as: Callable, cenario
 ):

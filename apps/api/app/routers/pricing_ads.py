@@ -432,7 +432,9 @@ async def gravar_ads_do_produto(
     "Produto"). Responde o Ads da conta inteira."""
     acc, department = await _conta_da_aba(session, user, account_id)
     prod = await session.get(PricingProduct, product_id)
-    folha = await session.get(Segment, prod.segment_id) if prod is not None else None
+    # M-526: a linha inativa (saiu de venda) também não, como na janela.
+    ativa = prod is not None and prod.is_active
+    folha = await session.get(Segment, prod.segment_id) if prod is not None and ativa else None
     if folha is None or folha.parent_id != acc.segment_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail={"code": "product_not_found"})
     mudancas = body.model_dump(exclude_unset=True)
