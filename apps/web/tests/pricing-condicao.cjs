@@ -99,7 +99,7 @@ const NOVAS_M528 = ['codigo', 'comprimento', 'largura', 'altura', 'peso', 'certi
   const kitDepois = com.colunasFixas.value.find((c) => c.chave === 'kit1').left - sem.colunasFixas.value.find((c) => c.chave === 'kit1').left
   assert.equal(kitDepois, 72)
   // Mala: Condição também (a coluna é de todas as categorias).
-  assert.deepEqual(montar({ dept: 'mala', estoque: false }).colunasFixas.value.map((c) => c.chave), ['produto', 'condicao', 'custo'])
+  assert.deepEqual(montar({ dept: 'mala', estoque: false }).colunasFixas.value.map((c) => c.chave), ['produto', 'condicao', 'custo', 'catalogo']) // M-529: + Catálogo
   console.log('pricing-condicao: colunas fixas ok')
 }
 
@@ -128,7 +128,7 @@ function montarFiltro(produtos, cadastradas = ['Avulso', 'Novo', 'Salvado']) {
       'passaFiltroDeNomes', 'passaFiltroCondicaoVenda',
       // M-528 (06/12/2026): os filtros por valor (sem nenhum ligado aqui).
       'ehColunaKit', 'CAMPO_DO_CADASTRO', 'ehColunaCadastro', 'ehFiltroPorValor', 'filtrosDaCaixa', 'codigosDaLinha', 'numeroBr',
-      'campoDoCadastro', 'textoDoCadastro', 'chavesPorValor', 'numeroDoValor', 'ordenarValores', 'opcoesPorValorCalculadas',
+      'campoDoCadastro', 'textoDoCadastro', 'textoCatalogo', 'chavesPorValor', 'numeroDoValor', 'ordenarValores', 'opcoesPorValorCalculadas',
       'opcoesPorValor', 'filtrosPorValorLigados', 'buscaFiltroValor', 'temBuscaFiltroValor',
       'passaFiltrosLayout', 'produtosDaBuscaOrdenados', 'filteredGridProducts'],
     { ...ctx, liveCellLabel: () => '—', contasPorGrupo: ref(new Map()) },
@@ -215,7 +215,7 @@ function montarFiltro(produtos, cadastradas = ['Avulso', 'Novo', 'Salvado']) {
   // M-528 (06/12/2026): + Código antes, as do cadastro depois do Produto modelo e um "kit N" por coluna.
   assert.deepEqual(rotulos(), ['Código', 'Condição', 'Produto modelo', 'Comprimento real cm', 'Largura real cm', 'Altura real cm',
     'Peso real kg', 'Certificado', 'Modelo do certificado', 'Garantia meses', 'Centro de custo', 'Categoria', 'Categoria de venda',
-    'Estoque', '7d', '30d', 'Reposição', 'kit 1', 'kit 2', 'kit 3', 'kit 4', 'kit 5', 'kit 6', 'kit 7', 'kit 8', 'Pendências'])
+    'Estoque', '7d', '30d', 'Reposição', 'kit 1', 'kit 2', 'kit 3', 'kit 4', 'kit 5', 'kit 6', 'kit 7', 'kit 8', 'Catálogo', 'Pendências'])
   assert.equal(m.itensLayout.value.find((i) => i.chave === 'condicao').filtro, 'condicao', 'Condição tem "Filtrar"')
   assert.equal(m.colunaLayoutVisivel('condicao'), true, 'começa marcada')
   m.mostrarColunaLayout('condicao', false)
@@ -265,7 +265,7 @@ function montarFiltro(produtos, cadastradas = ['Avulso', 'Novo', 'Salvado']) {
     document: { createElement: () => ({ click() {} }) },
   }
   const m = modulo(['textoCondicao', 'textoModelo', 'textoCategoriaVenda', 'textoCondicaoVenda', 'ehColunaKit', 'numeroDaColunaKit',
-    'colunasDoLayout', 'OCULTAR_COLUNA', 'colunaLayoutVisivel', 'textoExcelDaColuna', 'handleExportExcel'], ctx, ['handleExportExcel'])
+    'colunasDoLayout', 'OCULTAR_COLUNA', 'colunaLayoutVisivel', 'textoCatalogo', 'textoExcelDaColuna', 'handleExportExcel'], ctx, ['handleExportExcel'])
   ctx.grid.value = { products: ctx.filteredGridProducts.value }
   m.handleExportExcel()
   assert.equal(blobs.length, 1)

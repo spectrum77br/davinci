@@ -8,7 +8,6 @@ the data plane. (M-20, 23/11/2026: o relatório manual do Telegram,
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import date
 from decimal import Decimal
 from typing import Annotated
 from uuid import UUID, uuid4
@@ -30,7 +29,6 @@ from app.deps.team_scope import (
     resolve_team_scope,
 )
 from app.models import (
-    AuditDismissedSku,
     BackgroundJob,
     BackgroundJobStatus,
     BackgroundJobType,
@@ -82,7 +80,6 @@ from app.schemas.pricing import (
     PricingPushBatchIn,
     PricingPushItemOut,
     PricingPushOut,
-    SkuAuditRow,
     StoreInfoCreate,
     StoreInfoOut,
     StoreInfoPatch,
@@ -118,7 +115,6 @@ from app.services.pricing.anuncios import (
     resolver_anuncios,
     separar_anuncios_disputados,
 )
-from app.services.pricing.audit import scan_missing_skus
 from app.services.pricing.cadastro_linha import (
     LeitorCadastro,
     carregar_cadastro,
@@ -176,6 +172,13 @@ from app.worker_pool import get_arq_pool
 
 logger = structlog.get_logger()
 router = APIRouter(prefix="/api/pricing", tags=["pricing"])
+
+# M-529 (06/12/2026): a Validade do certificado não é mais editada pela tela Vendas (a sub-aba
+# Produtos saiu); o PATCH da linha recusa `certificado_fim` com esta frase.
+VALIDADE_PELA_CERTIFICACOES = "validade_pela_certificacoes"
+MSG_VALIDADE_PELA_CERTIFICACOES = (
+    "Validade: muda em Compras › Certificações (vale para todos os produtos do certificado)."
+)
 
 
 def _coerce_platform(v: str | None) -> PricingPlatform | None:
@@ -1419,6 +1422,18 @@ async def patch_product(
                 "message": f"Modelo: {MODELO_SO_LEITURA}.",
             },
         )
+    # M-529 (06/12/2026), no mesmo molde: a Validade do certificado (o Fim dele) é editada só na
+    # Compras › Certificações (PATCH /api/financeiro/suprimentos/{id}, campo `fim`). Antes a
+    # sub-aba Produtos gravava o Fim por aqui; ela saiu. Recusa antes de gravar qualquer coisa:
+    # nem o outro campo do mesmo PATCH entra.
+    if "certificado_fim" in data:
+        raise HTTPException(
+            400,
+            detail={
+                "code": VALIDADE_PELA_CERTIFICACOES,
+                "message": MSG_VALIDADE_PELA_CERTIFICACOES,
+            },
+        )
     # M-293 (02/12/2026), no mesmo molde: a Prioridade agora é escolhida no Estoque, dentro do
     # produto (`produto_regras.prioridade_estoque`), e é de lá que o robô lê. A coluna da linha
     # fica parada (não é apagada). Recusa para todos (administrador também), com qualquer valor
@@ -1475,24 +1490,20 @@ async def patch_product(
         # M-153, etapa 1: a raiz de centro de custo novo e os filhos dela não vão para a linha
         # (por qualquer caminho: segment_id explícito ou departamento + product_type).
         await centros_svc.recusar_fora_do_produto(session, data["segment_id"], linha=True)
-    # Garantia (meses) e Validade (06/11/2026) passam pelo certificado do
-    # produto: não são gravadas direto na linha (abaixo).
+    # Garantia (meses) (06/11/2026) passa pelo certificado do produto: não é gravada direto na
+    # linha (abaixo). A Validade também passava (M-529: recusada acima).
     pediu_meses = "garantia_meses" in data
     meses_pedidos = data.pop("garantia_meses", None)
-    pediu_fim = "certificado_fim" in data
-    fim_pedido = data.pop("certificado_fim", None)
     ligacoes = await carregar_ligacoes(session)
     cert_antes, _ = certificado_efetivo(row.certificacao_id, row.sku, ligacoes)
     # O certificado do produto DEPOIS desta edição (o SKU da linha pode mudar
     # nela mesma; desde a M-69 o nome não conta mais).
     cert, _ = certificado_efetivo(row.certificacao_id, data.get("sku", row.sku), ligacoes)
-    if pediu_fim and cert is None:
-        raise HTTPException(422, detail={"code": "sem_certificado"})
     # A linha da Certificações é travada ANTES de gravar a do produto: a mesma
     # ordem do PATCH da Certificações (certificado → produtos), para os dois
     # ao mesmo tempo não travarem um ao outro.
     sup = None
-    if cert is not None and (pediu_fim or pediu_meses):
+    if cert is not None and pediu_meses:
         sup = (
             await session.execute(
                 select(FinanceiroSuprimentos)
@@ -1500,8 +1511,6 @@ async def patch_product(
                 .with_for_update()
             )
         ).scalar_one_or_none()
-        if sup is None and pediu_fim:  # excluído no meio da edição
-            raise HTTPException(422, detail={"code": "sem_certificado"})
         # A garantia deste produto é a do certificado (revisão de 06/11/2026):
         # apagar aqui tiraria o prazo do certificado de todos os produtos dele,
         # e a Tabela não conseguiria religar. Tirar o prazo de todos = apagar
@@ -1528,7 +1537,6 @@ async def patch_product(
             sup,
             trocou_para=cert if trocou else None,
             meses=(pediu_meses, meses_pedidos),
-            fim=(pediu_fim, fim_pedido),
         )
         await garantia_prazo.registrar_mudancas(
             session,
@@ -1556,15 +1564,13 @@ async def _garantia_e_validade_pelo_certificado(
     *,
     trocou_para: Certificacao | None,
     meses: tuple[bool, int | None],
-    fim: tuple[bool, date | None],
 ) -> list[garantia_prazo.Mudanca]:
-    """Garantia (meses) e Validade da aba Produtos (06/11/2026, Eduardo: "em
+    """Garantia (meses) da aba Produtos (06/11/2026, Eduardo: "em
     certificações adicione o campo garantia, e aí ele passa a mudar de acordo
     com o certificado"; "deixe a opção de editar na tabela de preços"):
 
-    * Validade: grava o Fim do CERTIFICADO do produto (marcado como editado à
-      mão, para a sincronização oficial não sobrescrever) — vale para todos os
-      produtos dele.
+    * (M-529, 06/12/2026: a Validade, que gravava o Fim do certificado por
+      aqui, saiu — o PATCH recusa `certificado_fim`; muda na Certificações.)
     * Garantia de produto cujo certificado tem garantia: grava no CERTIFICADO
       e todos os produtos dele passam a ter o prazo. Apagar (vazio) não chega
       aqui: o PATCH devolve 422 garantia_do_certificado (apaga-se na
@@ -1576,16 +1582,13 @@ async def _garantia_e_validade_pelo_certificado(
       produto pega a garantia dele.
 
     `sup` = a linha da Certificações do produto, já travada (None = sem
-    certificado, ou nem Garantia nem Validade na edição); a decisão (o
+    certificado, ou sem Garantia na edição); a decisão (o
     certificado tem garantia?) olha o valor dela, o de agora. `trocou_para` =
     o certificado novo quando a edição trocou o do produto.
 
     Devolve as mudanças de prazo para `garantia_prazo.registrar_mudancas`.
     NÃO commita."""
     pediu_meses, meses_pedidos = meses
-    pediu_fim, fim_pedido = fim
-    if pediu_fim and sup is not None:
-        gravar_no_certificado(sup, "fim", fim_pedido)
     if pediu_meses:
         if sup is None or sup.garantia_meses is None:
             return garantia_prazo.trocar_prazo([row], meses_pedidos)
@@ -2851,76 +2854,12 @@ def _like_prefixo(codigo: str) -> str:
 
 
 # =============================================================================
-# SKU Audit (9d) — scan + dismiss/undismiss
+# SKU Audit (9d): saiu na M-529 (06/12/2026) junto com a caixa de Pendências da sub-aba
+# Produtos, a única que lia GET /sku-audit e dispensava/restaurava. A tabela
+# audit_dismissed_skus fica no banco (não é apagada). "Sem anúncio" continua no cartão
+# vermelho da grade; "Fora da tabela" e "Custo divergente" perderam o sentido com as linhas
+# e o kit 1 vindos do cadastro (M-526).
 # =============================================================================
-
-@router.get("/sku-audit", response_model=list[SkuAuditRow])
-async def get_sku_audit(
-    session: Annotated[AsyncSession, Depends(get_session)],
-    user: Annotated[
-        User, Depends(require_permission("tabela_precos", "view"))
-    ],
-    include_dismissed: Annotated[bool, Query()] = False,
-) -> list[SkuAuditRow]:
-    rows = await scan_missing_skus(
-        session, user_id=user.id, include_dismissed=include_dismissed
-    )
-    return [SkuAuditRow(**r) for r in rows]
-
-
-@router.get("/sku-audit/dismissed", response_model=list[str])
-async def list_dismissed_skus(
-    session: Annotated[AsyncSession, Depends(get_session)],
-    user: Annotated[
-        User, Depends(require_permission("tabela_precos", "view"))
-    ],
-) -> list[str]:
-    # Dispensar é global: retorna todos os SKUs dispensados por qualquer usuário.
-    rows = (
-        await session.execute(
-            select(AuditDismissedSku.sku)
-        )
-    ).scalars().all()
-    return list(rows)
-
-
-@router.post("/sku-audit/{sku}/dismiss", status_code=status.HTTP_204_NO_CONTENT)
-async def dismiss_sku(
-    sku: str,
-    session: Annotated[AsyncSession, Depends(get_session)],
-    user: Annotated[
-        User, Depends(require_permission("tabela_precos", "edit"))
-    ],
-) -> None:
-    # Dispensar é global: se qualquer usuário já dispensou este SKU, não recria.
-    # Guardamos user_id apenas como rastro de quem dispensou primeiro.
-    existing = (
-        await session.execute(
-            select(AuditDismissedSku)
-            .where(AuditDismissedSku.sku == sku)
-            .limit(1)
-        )
-    ).scalars().first()
-    if existing is None:
-        session.add(AuditDismissedSku(user_id=user.id, sku=sku))
-        await session.commit()
-    return None
-
-
-@router.post("/sku-audit/{sku}/undismiss", status_code=status.HTTP_204_NO_CONTENT)
-async def undismiss_sku(
-    sku: str,
-    session: Annotated[AsyncSession, Depends(get_session)],
-    user: Annotated[
-        User, Depends(require_permission("tabela_precos", "edit"))
-    ],
-) -> None:
-    # Dispensar é global: remove a dispensa deste SKU para todos os usuários.
-    await session.execute(
-        delete(AuditDismissedSku).where(AuditDismissedSku.sku == sku)
-    )
-    await session.commit()
-    return None
 
 
 # =============================================================================

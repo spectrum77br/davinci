@@ -365,9 +365,10 @@ class PricingProductPatch(BaseModel):
     # CERTIFICADO e vale para todos os produtos dele (null aí = 422
     # garantia_do_certificado: apaga-se na Certificações).
     garantia_meses: int | None = Field(None, ge=0, le=120)
-    # Coluna Validade (06/11/2026, "deixe a opção de editar na tabela de
-    # preços"): o Fim do certificado do produto — vale para todos os produtos
-    # dele. null apaga a data. Produto sem certificado: 422 sem_certificado.
+    # Coluna Validade (06/11/2026): era o Fim do certificado, editado pela sub-aba Produtos.
+    # M-529 (06/12/2026): a Validade muda só na Compras › Certificações; fica aqui só para o
+    # PATCH que ainda a mandar receber 400 validade_pela_certificacoes (nada gravado) em vez de
+    # ser ignorado calado — o molde do certificacao_id acima.
     certificado_fim: date | None = None
 
 
@@ -660,25 +661,6 @@ class PricingGridOut(BaseModel):
     # M-528 (06/12/2026): False = o cadastro do ERP não respondeu e as Dimensões e a Categoria das
     # linhas vieram vazias por isso (a tela pode avisar em vez de mostrar "—").
     cadastro_erp_lido: bool = False
-
-
-# ----------------------------------------------------------------- audit (9d)
-
-class SkuAuditRow(BaseModel):
-    sku: str
-    title: str | None = None
-    stock: int | None = None
-    accounts: list[str] = []
-    account_count: int = 0
-    issues: list[str] = []
-    bling_cost: str | None = None
-    pricing_cost: str | None = None
-    # Legacy/back-compat fields (kept so older callers don't break).
-    listing_count: int = 0
-    platforms: list[str] = []
-    integration_ids: list[str] = []
-    sample_titles: list[str] = []
-    dismissed: bool = False
 
 
 # ---------------------------------------------------------- competitor (9d)

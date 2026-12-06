@@ -1,6 +1,6 @@
 // Run from apps/web: node tests/pricing-sem-concorrencia.cjs
 // Organização do DaVinci (13/11/2026), item 4: a aba Concorrência sai da
-// Tabela de Preços. As abas ficam Tabela de Preços · Contas · Produtos, e o
+// Tabela de Preços. As abas ficam Tabela de Preços · Contas (M-529: sem Produtos), e o
 // link antigo /pricing/concorrencia abre a Tabela de Preços (mantendo ?dept=).
 // Executa o middleware real da página (definePageMeta) e as abas reais (TABS).
 const assert = require('node:assert/strict')
@@ -41,8 +41,9 @@ const { TABS, META } = new Function('navigateTo', 'useAuthStore', `${compiled.ou
 // As abas dos departamentos (04/12/2026: Tarefas e Resumo subiram para a linha de cima e
 // entrou a Conferência; a Concorrência continua fora — tests/pricing-tarefas-subaba.cjs
 // confere as fileiras).
-assert.deepEqual(TABS.map((t) => t.label), ['Vendas', 'Contas', 'Produtos', 'Conferência'])
-assert.deepEqual(TABS.map((t) => t.key), ['tabela', 'contas', 'produtos', 'conferencia'])
+// M-529 (06/12/2026): a sub-aba Produtos saiu (o link antigo /pricing/produtos abre Vendas, como a Concorrência).
+assert.deepEqual(TABS.map((t) => t.label), ['Vendas', 'Contas', 'Conferência'])
+assert.deepEqual(TABS.map((t) => t.key), ['tabela', 'contas', 'conferencia'])
 
 // A permissão da página: Tabela de Preços (ou, desde o item 6, Faturamento).
 assert.deepEqual(META.permissionAny[0], { resource: 'tabela_precos', action: 'view' })
@@ -58,7 +59,13 @@ assert.deepEqual(navegacoes, [{
   to: { path: '/pricing/tabela', query: { dept: 'mala' }, hash: '' }, opts: { replace: true },
 }])
 navegacoes.length = 0
-for (const tab of ['tabela', 'contas', 'produtos', 'conferencia', 'tarefas', 'resumo']) {
+// M-529 (06/12/2026): o link antigo da sub-aba Produtos (saiu) também abre Vendas, com o departamento.
+redireciona({ params: { tab: 'produtos' }, query: { dept: 'celular' }, hash: '' })
+assert.deepEqual(navegacoes, [{
+  to: { path: '/pricing/tabela', query: { dept: 'celular' }, hash: '' }, opts: { replace: true },
+}])
+navegacoes.length = 0
+for (const tab of ['tabela', 'contas', 'conferencia', 'tarefas', 'resumo']) {
   assert.equal(redireciona({ params: { tab }, query: {}, hash: '' }), undefined, `/pricing/${tab} is untouched`)
 }
 assert.deepEqual(navegacoes, [])

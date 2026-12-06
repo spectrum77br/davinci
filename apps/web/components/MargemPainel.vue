@@ -677,7 +677,7 @@ function platformRowBg(platform: string | null): string {
 function freteProjMissingReason(r: MarketplaceRow): string | null {
   if (r.frete_projetado != null) return null
   if (!r.pricing_leaf_segment_name) {
-    return `Conta: ${r.conta ?? '—'} · SKU "${r.sku}" sem cadastro em pricing_products — cadastre em /pricing aba Produtos.`
+    return `Conta: ${r.conta ?? '—'} · SKU "${r.sku}" sem linha na tela Vendas — a linha nasce do cadastro do produto (Estoque › Produtos 2).`
   }
   if (!r.pricing_account_name) {
     return `Sem pricing_account p/ esta conta+segmento (${r.pricing_leaf_segment_name}). Cadastre em /pricing aba Contas.`

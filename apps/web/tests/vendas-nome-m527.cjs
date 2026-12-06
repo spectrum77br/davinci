@@ -1,7 +1,7 @@
 // Run from apps/web: node tests/vendas-nome-m527.cjs
 // M-527 (06/12/2026, pedido do dono): o nome "Tabela de Preços" virou "Vendas" em
 // tudo o que aparece na tela — menu (no mesmo lugar, entre Marketing e Conciliação),
-// título, 1ª sub-aba (Vendas | Contas | Produtos | Conferência), Ajuda, permissões,
+// título, 1ª sub-aba (Vendas | Contas | Conferência; M-529: a Produtos saiu), Ajuda, permissões,
 // arquivo do Excel da grade e as outras telas que citavam o nome. NÃO mudam: o
 // endereço /pricing, a API /api/pricing e as chaves de permissão tabela_precos*.
 const assert = require('node:assert/strict')
@@ -49,8 +49,8 @@ function textosDoCodigo(codigo, arquivo) {
   assert.match(descriptor.template.content, /^\s*<div class="space-y-4">[\s\S]*?<PageHeader title="Vendas" \/>/, 'título: Vendas')
   const tabs = setup.slice(setup.indexOf('const TABS:'), setup.indexOf('\n]', setup.indexOf('const TABS:')))
   assert.deepEqual([...tabs.matchAll(/\{ key: '([^']+)', label: '([^']+)' \}/g)].map((m) => [m[1], m[2]]),
-    [['tabela', 'Vendas'], ['contas', 'Contas'], ['produtos', 'Produtos'], ['conferencia', 'Conferência']],
-    'sub-abas Vendas | Contas | Produtos | Conferência (mesma ordem; a chave tabela fica)')
+    [['tabela', 'Vendas'], ['contas', 'Contas'], ['conferencia', 'Conferência']],
+    'sub-abas Vendas | Contas | Conferência (mesma ordem; a chave tabela fica; M-529: a Produtos saiu)')
   assert.match(setup, /\n {2}titulo: 'Vendas',\n {2}conteudo: \[/, 'a Ajuda da 1ª sub-aba se chama Vendas')
   assert.match(setup, /a\.download = `vendas-\$\{department\.value\}-\$\{isoToday\(\)\}\.csv`/, 'Excel da grade: vendas-<departamento>-<data>')
   assert.doesNotMatch(setup, /tabela-precos-\$\{/)

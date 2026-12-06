@@ -1,9 +1,10 @@
 // Run from apps/web: node tests/pricing-garantia-meses.cjs
-// Coluna "Garantia (meses)" da aba Produtos (06/11/2026): roda o helper real
-// da página que lê o texto digitado, confere o ramo do PATCH e a coluna no
-// template (cabeçalho, linha de adicionar e linha do produto, fora dos v-if
-// de mala/certificado) e compila o SFC inteiro. O 0 = sem garantia ("se for
-// avulso não tem garantia", 06/11/2026).
+// Coluna "Garantia (meses)" da aba Produtos (06/11/2026). M-529 (06/12/2026): a sub-aba Produtos saiu
+// de vez, e a coluna com ela. O prazo da garantia é do produto (M-525/M-526) e do certificado
+// (Compras › Certificações); a grade de Vendas só mostra a "Garantia meses" do cadastro (M-528,
+// só leitura). Confere: nenhuma coluna, célula ou linha nova digita a garantia; o _patchProduct real
+// não manda garantia_meses (nem pela célula de custo nem por chamada solta); a coluna da grade
+// continua só leitura; o SFC compila.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -14,85 +15,60 @@ const filename = path.resolve(__dirname, '../pages/pricing/[tab].vue')
 const { descriptor, errors } = parse(fs.readFileSync(filename, 'utf8'), { filename })
 assert.deepEqual(errors, [])
 const setup = descriptor.scriptSetup.content
+const tpl = descriptor.template.content
+const semComentarios = (t) => t.replace(/<!--[\s\S]*?-->/g, '')
 
-// 1) helper real: vazio apaga, 0..120 vale (0 = sem garantia), o resto não envia.
 const source = ts.createSourceFile(filename, setup, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
+const achar = (nome) => source.statements.find((c) =>
+  (ts.isFunctionDeclaration(c) && c.name?.text === nome)
+  || (ts.isVariableStatement(c) && c.declarationList.declarations.some((d) => d.name.getText(source) === nome)))
 const pega = (nome) => {
-  const node = source.statements.find((c) =>
-    (ts.isFunctionDeclaration(c) && c.name?.text === nome)
-    || (ts.isVariableStatement(c) && c.declarationList.declarations.some((d) => d.name.getText(source) === nome)))
+  const node = achar(nome)
   assert.ok(node, `real page helper ${nome} exists`)
   return node.getText(source)
 }
-const compiled = ts.transpileModule([pega('GARANTIA_MESES_MAX'), pega('lerGarantiaMeses')].join('\n'), {
-  compilerOptions: { target: ts.ScriptTarget.ES2022 }, reportDiagnostics: true,
-})
-assert.deepEqual(compiled.diagnostics, [])
-const lerGarantiaMeses = new Function(`${compiled.outputText}\nreturn lerGarantiaMeses`)()
-assert.equal(lerGarantiaMeses(''), null, 'vazio apaga o prazo')
-assert.equal(lerGarantiaMeses('  '), null)
-assert.equal(lerGarantiaMeses('-'), null)
-assert.equal(lerGarantiaMeses('—'), null)
-assert.equal(lerGarantiaMeses('0'), 0, '0 = sem garantia (não é vazio)')
-assert.equal(lerGarantiaMeses('00'), 0)
-assert.equal(lerGarantiaMeses('1'), 1)
-assert.equal(lerGarantiaMeses('12'), 12)
-assert.equal(lerGarantiaMeses(' 120 '), 120)
-assert.equal(lerGarantiaMeses('012'), 12)
-for (const ruim of ['121', '999', '-3', '-0', '12,5', '12.5', '1e2', 'abc', '12 meses']) {
-  assert.equal(lerGarantiaMeses(ruim), undefined, `"${ruim}" não envia`)
+
+// 1) Os helpers da coluna saíram com ela.
+for (const nome of ['GARANTIA_MESES_MAX', 'lerGarantiaMeses', 'garantiaTitulo', 'garantiaDoCertificado', 'GARANTIA_DO_CERTIFICADO']) {
+  assert.ok(!achar(nome), `${nome} saiu (a coluna Garantia da sub-aba Produtos saiu)`)
 }
 
-// 2) ramo do PATCH: usa o helper, avisa e não envia quando inválido, manda
-// null/número no campo garantia_meses da mesma rota das outras células.
-const patch = pega('_patchProduct')
-assert.match(patch, /field === 'garantia_meses'[\s\S]*?lerGarantiaMeses\(raw\)/)
-assert.match(patch, /n === undefined\) \{\s*productsErr\.value = `Garantia:[^`]*`\s*return\s*\}/,
-  'inválido avisa e não envia')
-assert.match(patch, /payload\.garantia_meses = n/)
-assert.match(patch, /\/api\/pricing\/products\/\$\{id\}`, \{\s*method: 'PATCH'/)
-assert.match(setup, /garantia_meses: number \| null/, 'PricingProduct.garantia_meses')
+// 2) Nenhuma célula digita a garantia: só custo/kit e Catálogo abrem para edição.
+const tplLimpo = semComentarios(tpl)
+assert.doesNotMatch(tplLimpo, /data-col-garantia-meses|'garantia_meses'/, 'sem a coluna Garantia (meses) e sem célula que a edite')
+const campos = [...tplLimpo.matchAll(/startEditProduct\(prod as any, ([^)]+)\)/g)].map((m) => m[1])
+assert.deepEqual(campos, ['`cost_${col.chave}`', "'cost_kit1'", "'preco_catalogo'"], 'só custo/kit e Catálogo')
 
-// 3) template: coluna depois do Catálogo, fora dos v-if de mala/certificado.
-const tpl = descriptor.template.content
-const iCol = tpl.indexOf('data-col-garantia-meses')
-assert.ok(iCol > 0, 'coluna marcada no cabeçalho')
-const iThead = tpl.lastIndexOf('<thead', iCol)
-const cab = tpl.slice(iThead, tpl.indexOf('</thead>', iCol))
-assert.ok(cab.includes('>SKU</th>') && cab.includes('data-col-cert-modelo'), 'é o cabeçalho da aba Produtos')
-const ths = [...cab.matchAll(/<th[\s\S]*?>([^<]*)<\/th>/g)].map((m) => m[1].trim())
-const iGar = ths.indexOf('Garantia (meses)')
-assert.ok(iGar > 0, 'cabeçalho Garantia (meses) existe')
-assert.equal(ths[iGar - 1], 'Catálogo')
-assert.equal(ths[iGar + 1], 'Fotos')
-assert.match(cab, /title="Prazo da garantia do produto, em meses \(0 = sem garantia\)\. Aumentar vale para todas as vendas; diminuir só para as vendas a partir da mudança; corrigir no mesmo dia desfaz o valor anterior\. Produto cujo certificado tem garantia: o prazo vem do certificado, e mudar aqui muda para todos os produtos dele\."[\s\S]*?>Garantia \(meses\)<\/th>/)
-// O cabeçalho não está dentro de <template v-if>: o último <template> aberto
-// antes dele já fechou.
-const antesDoTh = cab.slice(0, cab.indexOf('Garantia (meses)</th>'))
-assert.ok(antesDoTh.lastIndexOf('</template>') > antesDoTh.lastIndexOf('<template'), 'cabeçalho fora dos v-if')
-// Linha de adicionar: "—" entre Catálogo e Fotos.
-assert.match(tpl, /newProd\.preco_catalogo[^\n]*\n\s*<\/td>\s*<!-- Garantia \(meses\): define depois, na linha criada\. -->\s*<td[^>]*>—<\/td>/)
-// Linha do produto: editável só para quem edita produtos; "—" sem prazo.
-const corpo = tpl.slice(tpl.indexOf('<!-- data rows -->'))
-const celula = corpo.slice(corpo.indexOf('<!-- Garantia (meses), 06/11/2026'), corpo.indexOf('<!-- Fotos:'))
-assert.ok(celula.length > 0, 'célula da linha existe, antes de Fotos')
-assert.ok(corpo.indexOf("isEditing(p.id, 'preco_catalogo')") < corpo.indexOf("isEditing(p.id, 'garantia_meses')"))
-assert.match(celula, /@click="canEditProdutos && !isEditing\(p\.id, 'garantia_meses'\) && startEditProduct\(p, 'garantia_meses'\)"/)
-assert.match(celula, /'cursor-pointer': canEditProdutos/)
-assert.match(celula, /p\.garantia_meses == null \? '—' : p\.garantia_meses === 0 \? 'sem garantia' : p\.garantia_meses/)
-// O title da célula vem do helper (que explica o 0 e o prazo do certificado:
-// tests/pricing-certificado-garantia.cjs roda o helper de verdade).
-assert.match(celula, /:title="garantiaTitulo\(p\)"/, 'o title da célula vem do helper')
-assert.match(pega('garantiaTitulo'), /'Sem garantia \(0 = sem garantia\)'/, 'o title explica o 0')
-assert.match(celula, /@blur="commitEditProduct"/)
+// 3) O _patchProduct real não manda garantia_meses (campo fora da lista: nada é enviado).
+;(async () => {
+  const fonte = [pega('nomeDaCelula'), pega('_patchProduct')].join('\n')
+  const js = ts.transpileModule(fonte, { compilerOptions: { target: ts.ScriptTarget.ES2022 }, reportDiagnostics: true })
+  assert.deepEqual(js.diagnostics, [])
+  const chamadas = []
+  const nada = () => {}
+  const p = { id: 'x', garantia_meses: 12, cost_kit1: '10.00', preco_catalogo: null }
+  const patch = new Function(
+    'grid', 'api', 'toast', 'parseDec', 'recomputeCellsForProduct', 'flash', 'isAdmin', 'loadGrid',
+    'CODE_LINHAS_DO_CADASTRO', 'LINHAS_DO_CADASTRO', 'loadLinhasDoCadastro',
+    `${js.outputText}\nreturn _patchProduct`,
+  )({ value: { products: [p] } }, async (url, opts) => { chamadas.push(opts.body); return { ...p, ...opts.body } }, { error: nada },
+    (s) => Number(String(s).replace(',', '.')), nada, nada, { value: true }, nada, 'linhas_do_cadastro', '', nada)
+  await patch('x', 'garantia_meses', '24')
+  await patch('x', 'garantia_meses', '')
+  assert.deepEqual(chamadas, [], 'garantia_meses não é enviado pela tela Vendas')
+  assert.equal(p.garantia_meses, 12, 'nem pintado na linha')
 
-// 4) o SFC inteiro compila (script + template).
-const script = compileScript(descriptor, { id: 'pricing-tab', inlineTemplate: false })
-const out = compileTemplate({
-  source: tpl, filename, id: 'pricing-tab',
-  compilerOptions: { isTS: true, bindingMetadata: script.bindings },
-})
-assert.deepEqual(out.errors, [], 'template compila')
-assert.ok(script.bindings.lerGarantiaMeses, 'helper exposto ao template')
+  // 4) A Garantia meses da grade (M-528) continua só leitura, do cadastro do produto.
+  assert.match(setup, /\{ chave: 'garantia', rotulo: 'Garantia meses', largura: 64, grupo: 'certificado' \}/)
 
-console.log('pricing-garantia-meses: ok')
+  // 5) O SFC inteiro compila (script + template).
+  const script = compileScript(descriptor, { id: 'pricing-tab', inlineTemplate: false })
+  const out = compileTemplate({
+    source: tpl, filename, id: 'pricing-tab',
+    compilerOptions: { isTS: true, bindingMetadata: script.bindings },
+  })
+  assert.deepEqual(out.errors, [], 'template compila')
+  assert.ok(!script.bindings.lerGarantiaMeses, 'o helper saiu do template')
+
+  console.log('pricing-garantia-meses: ok')
+})().catch((e) => { console.error(e); process.exit(1) })

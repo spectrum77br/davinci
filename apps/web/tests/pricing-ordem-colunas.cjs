@@ -111,8 +111,9 @@ const KITS = [1, 2, 3, 4, 5, 6, 7, 8]
 const COLUNAS_KIT = KITS.map((k) => `kit${k}`)
 const CADASTRO = ['comprimento', 'largura', 'altura', 'peso', 'certificado', 'modeloCertificado', 'garantia', 'centroCusto', 'categoria']
 const NOVAS_M528 = ['codigo', ...CADASTRO]
+// M-529 (06/12/2026): + Catálogo (digitado na grade), depois do custo (no Celular, depois do kit 8).
 const FABRICA = ['codigo', 'condicao', 'modelo', ...CADASTRO, 'categoriaVenda', 'condicaoVenda', 'estoque', 'v7', 'v30', 'reposicao',
-  ...COLUNAS_KIT, 'custo']
+  ...COLUNAS_KIT, 'custo', 'catalogo']
 // A ordem guardada antes da M-528 (com "kit", os 8 juntos).
 const FABRICA_ANTIGA = ['condicao', 'modelo', 'categoriaVenda', 'condicaoVenda', 'estoque', 'v7', 'v30', 'reposicao', 'kit']
 const ROTULOS = {
@@ -120,7 +121,7 @@ const ROTULOS = {
   altura: 'Altura real cm', peso: 'Peso real kg', certificado: 'Certificado', modeloCertificado: 'Modelo do certificado',
   garantia: 'Garantia meses', centroCusto: 'Centro de custo', categoria: 'Categoria', categoriaVenda: 'Categoria de venda',
   condicaoVenda: 'Condição de venda', estoque: 'Estoque', v7: '7d', v30: '30d', reposicao: 'Reposição',
-  ...Object.fromEntries(KITS.map((k) => [`kit${k}`, `kit ${k}`])), custo: 'Custo',
+  ...Object.fromEntries(KITS.map((k) => [`kit${k}`, `kit ${k}`])), custo: 'Custo', catalogo: 'Catálogo',
 }
 // O título da coluna (o do custo em minúscula, como antes).
 const CAB = { ...ROTULOS, custo: 'custo' }
@@ -129,8 +130,10 @@ const CELULA = {
   codigo: 'sku0', condicao: 'Novo', modelo: 'Modelo 0', comprimento: '20', largura: '—', altura: '—', peso: '0,50', certificado: '—',
   modeloCertificado: '—', garantia: '—', centroCusto: '—', categoria: '—', categoriaVenda: 'regular', condicaoVenda: 'piso 5%',
   estoque: '7', v7: '8', v30: '9', reposicao: '-3', ...Object.fromEntries(KITS.map((k) => [`kit${k}`, String(100 + k)])), custo: '101',
+  catalogo: '—',
 }
-const OCULTAS_NOVAS = { 'precos.colunasOcultas': NOVAS_M528.join(',') }
+// M-529: o Catálogo escondido junto nos exemplos de antes (a posição dele: pricing-colunas-cadastro.cjs).
+const OCULTAS_NOVAS = { 'precos.colunasOcultas': [...NOVAS_M528, 'catalogo'].join(',') }
 const esperar = async () => { await new Promise((r) => setTimeout(r, 0)); await Vue.nextTick() }
 
 async function montar({ dept = 'celular', admin = true, guardado = {} } = {}) {
@@ -159,6 +162,8 @@ async function montar({ dept = 'celular', admin = true, guardado = {} } = {}) {
     // M-526 (fechamento): kits e custo só leitura com a carga das linhas pelo cadastro; aqui, sem ela
     // (pricing-produtos-do-cadastro-m526.cjs testa os dois casos).
     soLeituraDoCadastro: () => false, DICA_DO_CADASTRO: 'Vem do cadastro do produto',
+    // M-529 (06/12/2026): a coluna Catálogo (digitada na grade; o teste dela é o pricing-sem-subaba-produtos-m529.cjs).
+    TITULO_CATALOGO: 'Preço base do anúncio de catálogo', textoCatalogo: () => '—',
     // As caixas do Filtrar.
     filtroLinhaLigado: (f) => ctx.filtros.value.includes(f), temBuscaFiltroModelo: false, buscaFiltroModelo: '', OPCAO_MAIOR_QUE: 'maior',
     opcoesNaCaixa: () => [{ value: 'a', label: 'Opção A' }], opcaoFiltroMarcada: () => true, textoMaiorQue: () => '', definirMaiorQue: () => {},
@@ -352,7 +357,7 @@ async function arrastar(t, c, antesDe, op) { await soltar(t, await levar(t, c, a
     Object.defineProperty(rola, 'clientHeight', { value: 200 })
     altura(212)
     const fim = await levar(t, 'v7', null)
-    assert.deepEqual(t.qq('.ordem-traco-depois').map((x) => x.dataset.ordemItem), ['kit8'])
+    assert.deepEqual(t.qq('.ordem-traco-depois').map((x) => x.dataset.ordemItem), ['catalogo']) // M-529: o Catálogo é a última
     altura(900)
     const paradas = [1, 2, 3].map(() => {
       quadros.splice(0).forEach((f) => f())
@@ -360,7 +365,7 @@ async function arrastar(t, c, antesDe, op) { await soltar(t, await levar(t, c, a
     })
     assert.deepEqual(paradas, [8, 12, 12])
     await soltar(t, fim)
-    assert.deepEqual(t.menu().slice(-4), ['kit 8', '7d', 'Kit das contas', 'Pendências'])
+    assert.deepEqual(t.menu().slice(-5), ['kit 8', 'Catálogo', '7d', 'Kit das contas', 'Pendências'])
     t.fechar()
     console.log('pricing-ordem-colunas: menu e arrasto ok')
   }
@@ -403,7 +408,7 @@ async function arrastar(t, c, antesDe, op) { await soltar(t, await levar(t, c, a
     assert.deepEqual(COLUNAS_KIT.map((k) => t.linhaDe(k).querySelector('input').checked), KITS.map(() => false))
     await arrastar(t, 'reposicao', 'codigo')
     const nova = ['reposicao', ...FABRICA.filter((c) => c !== 'reposicao')]
-    assert.equal(localStorage.getItem(CHAVE), JSON.stringify(nova), 'a lista das 27 chaves, gravada ao soltar')
+    assert.equal(localStorage.getItem(CHAVE), JSON.stringify(nova), 'a lista das 28 chaves (M-529: + catalogo), gravada ao soltar')
     assert.equal(localStorage.getItem('precos.ocultarKits'), '1')
     t.ctx.filtros.value = ['condicao']
     const ocultar = () => Object.keys(localStorage).filter((k) => k.startsWith('precos.ocultar') || k === 'precos.colunasOcultas').sort()
@@ -443,10 +448,10 @@ async function arrastar(t, c, antesDe, op) { await soltar(t, await levar(t, c, a
     assert.deepEqual(t.guardada(), [...COLUNAS_KIT, 'estoque', 'condicaoVenda', 'condicao', 'modelo', 'categoriaVenda', 'v7', 'v30', 'reposicao',
       'custo'], 'convertida sem mudar a ordem')
     assert.deepEqual(t.pg.colunasOrdenadas.value.map((c) => c.chave), ['codigo', ...COLUNAS_KIT, 'estoque', 'condicaoVenda', 'condicao', 'modelo',
-      ...CADASTRO, 'categoriaVenda', 'v7', 'v30', 'reposicao', 'custo'])
+      ...CADASTRO, 'categoriaVenda', 'v7', 'v30', 'reposicao', 'custo', 'catalogo'])
     await arrastar(t, 'v7', 'condicao')
     const depois = ['codigo', ...COLUNAS_KIT, 'estoque', 'condicaoVenda', 'v7', 'condicao', 'modelo', ...CADASTRO, 'categoriaVenda', 'v30',
-      'reposicao', 'custo']
+      'reposicao', 'custo', 'catalogo']
     assert.deepEqual(t.guardada(), depois)
     t.ctx.department.value = 'celular'
     t.ctx.isAdmin.value = true
@@ -463,8 +468,9 @@ async function arrastar(t, c, antesDe, op) { await soltar(t, await levar(t, c, a
   {
     const t = await montar()
     await arrastar(t, 'condicao', null)
-    assert.deepEqual(t.guardada(), [...FABRICA.filter((c) => c !== 'condicao' && c !== 'custo'), 'condicao', 'custo'])
-    assert.deepEqual(t.cab().slice(-4), ['kit 8', 'Condição', '', ''])
+    // M-529: a última do menu é o Catálogo (o custo, escondido no Celular, fica antes dele, no lugar de fábrica).
+    assert.deepEqual(t.guardada(), [...FABRICA.filter((c) => c !== 'condicao'), 'condicao'])
+    assert.deepEqual(t.cab().slice(-4), ['Catálogo', 'Condição', '', ''])
     t.fechar()
   }
   // Chave estragada = a de fábrica; desconhecida e repetida saem; a que falta entra depois da anterior dela.
@@ -474,10 +480,12 @@ async function arrastar(t, c, antesDe, op) { await soltar(t, await levar(t, c, a
     [JSON.stringify(['estoque', 'produto', 'olho', ...FABRICA.filter((c) => c !== 'estoque')]), ['estoque', ...FABRICA.filter((c) => c !== 'estoque')]],
     [JSON.stringify(['kit1', ...FABRICA]), ['kit1', ...FABRICA.filter((c) => c !== 'kit1')]],
     [JSON.stringify(['kit', 'condicao', 'estoque', 'v30']),
-      ['codigo', ...COLUNAS_KIT, 'condicao', 'modelo', ...CADASTRO, 'categoriaVenda', 'condicaoVenda', 'estoque', 'v7', 'v30', 'reposicao', 'custo'],
+      ['codigo', ...COLUNAS_KIT, 'condicao', 'modelo', ...CADASTRO, 'categoriaVenda', 'condicaoVenda', 'estoque', 'v7', 'v30', 'reposicao', 'custo',
+        'catalogo'],
       JSON.stringify([...COLUNAS_KIT, 'condicao', 'estoque', 'v30', 'custo'])],
     [JSON.stringify(['olho', ...FABRICA_ANTIGA]),
-      ['codigo', 'condicao', 'modelo', ...CADASTRO, 'categoriaVenda', 'condicaoVenda', 'estoque', 'v7', 'v30', 'reposicao', ...COLUNAS_KIT, 'custo'],
+      ['codigo', 'condicao', 'modelo', ...CADASTRO, 'categoriaVenda', 'condicaoVenda', 'estoque', 'v7', 'v30', 'reposicao', ...COLUNAS_KIT, 'custo',
+        'catalogo'],
       JSON.stringify(['olho', ...FABRICA_ANTIGA.slice(0, -1), ...COLUNAS_KIT, 'custo'])],
   ]) {
     const t = await montar({ guardado: { [CHAVE]: texto } })

@@ -279,10 +279,15 @@ async function principal() {
     // M-291 (02/12/2026): saiu o "Olho" (o botão "Comparar com preço real" saiu da tela); o resto igual.
     // M-335 (03/12/2026): "(!) anúncio 3863 +2" virou "(!) 3863 +2"; logo abaixo, o "(1) 1175" verde.
     // M-528 (06/12/2026): Código, Dimensões, Certificado, Centro de custo e Categoria e o valor em cinza, depois da Condição de venda.
+    // M-529 (06/12/2026): a sub-aba Produtos saiu — "kit 1 a kit 8 e custo" (só leitura, do cadastro) e o
+    // "Catálogo" (digitado na grade) entram antes do "Valor em cinza".
     assert.deepEqual(termos('Como ler uma célula'), ['Número', '"—"', 'Cartão vermelho', '"(!) 3863 +2"', '"(1) 1175"', 'Condição',
       'Produto modelo', 'Categoria de venda', 'Condição de venda (ADM)', 'Código', 'Dimensões', 'Certificado',
-      'Centro de custo e Categoria', 'Valor em cinza', 'Cor de fundo'])
-    assert.equal(secao('Como ler uma célula').itens.length, 15)
+      'Centro de custo e Categoria', 'kit 1 a kit 8 e custo', 'Catálogo', 'Valor em cinza', 'Cor de fundo'])
+    assert.equal(secao('Como ler uma célula').itens.length, 17)
+    assert.match(secao('Como ler uma célula').itens.find((i) => i.termo === 'Catálogo').texto, /clique para digitar/)
+    assert.match(secao('Como ler uma célula').itens.find((i) => i.termo === 'kit 1 a kit 8 e custo').texto, /cadastro do produto/)
+    assert.doesNotMatch(JSON.stringify(AJUDA), /aba Produtos|sub-aba Produtos|Bling/, 'a Ajuda não manda mais para a sub-aba Produtos nem cita o Bling')
     for (const [termo, txt] of [
       ['Código', 'os códigos da linha; "+2" = mais 2 códigos; passe o mouse para ver todos.'],
       ['Dimensões', 'comprimento, largura, altura (cm) e peso (kg) reais do cadastro do produto, não os do anúncio.'],
@@ -330,7 +335,8 @@ async function principal() {
     assert.equal(secao('Passo a passo').itens.length, 5)
     const tudo = JSON.stringify(AJUDA)
     // M-291 (02/12/2026): "ML, Shopee, Amazon, TikTok" e "Não grava nada" eram só do item "Olho", que saiu.
-    for (const trecho of ['custo do kit', 'aba Produtos', 'aba Contas', 'conta sem integração', 'sem anúncio vinculado',
+    // M-529: 'aba Produtos' saiu (a sub-aba saiu); o Catálogo é digitado na coluna Catálogo.
+    for (const trecho of ['custo do kit', 'coluna Catálogo', 'cadastro do produto', 'aba Contas', 'conta sem integração', 'sem anúncio vinculado',
       'anúncio pausado/encerrado', 'último envio com erro', 'fora da margem',
       'as linhas seguem a busca e os filtros do Layout', 'Geral ou Por conta', 'muda também a tela Compras', 'Atualizar › Conferir', 'Atualizar anúncio',
       'permissão de editar a tela Vendas', 'as colunas ficam lembradas neste navegador']) {

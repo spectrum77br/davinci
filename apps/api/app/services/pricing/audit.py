@@ -1,17 +1,15 @@
-"""SKU audit (Fase 9d) + shared SKU matching helpers.
+"""Shared SKU matching helpers (nasceram com a auditoria de SKUs, Fase 9d).
 
-Two separate concerns live here so callers don't need to duplicate the
-celular base-SKU matching logic:
+M-529 (06/12/2026): a auditoria (`scan_missing_skus`, a caixa de Pendências da sub-aba Produtos
+com "Fora da tabela", "Custo divergente" e "Sem anúncio", e o `find_pricing_for_product_sku` /
+`build_product_lookup` que só ela usava) saiu com a sub-aba. A tabela `audit_dismissed_skus` fica
+no banco. Fica aqui o que outros usam, para não duplicar o casamento por base do celular:
 
   * `match_pricing_to_product_keys` — the per-row wrapper (today only the
     tests use it; /sales-map and the Importação call `match_one_sku_to_keys`
     piece by piece).
     Given a list of `pricing_products` and the set of all product SKU keys
     (lowercased), returns `{pricing_product_id: set(matched_product_keys)}`.
-
-  * `find_pricing_for_product_sku` — for the audit (the inverse).
-    Given a product SKU and indexes built from the pricing list, returns the
-    PricingProduct that covers it (or None).
 
 Matching rules (per `pricing_product` root segment slug):
   - `celular`: each comma piece is treated as a *base* — products whose
@@ -26,23 +24,15 @@ Matching rules (per `pricing_product` root segment slug):
 from __future__ import annotations
 
 from collections.abc import Iterable
-from decimal import Decimal
 from uuid import UUID
 
-import structlog
-from sqlalchemy import and_, or_, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
-    AuditDismissedSku,
-    Integration,
     PricingProduct,
-    Product,
-    ProductLink,
     Segment,
 )
-
-logger = structlog.get_logger()
 
 
 async def _load_segment_roots(session: AsyncSession) -> dict[UUID, str]:
@@ -71,12 +61,6 @@ async def _load_segment_roots(session: AsyncSession) -> dict[UUID, str]:
 def _dept_value(pp: PricingProduct, segment_roots: dict[UUID, str]) -> str:
     """Returns the root segment slug for a pricing_product."""
     return segment_roots.get(pp.segment_id, "")
-
-
-def _q2(v: Decimal | None) -> Decimal | None:
-    if v is None:
-        return None
-    return Decimal(v).quantize(Decimal("0.01"))
 
 
 # ---------------------------------------------------------------------------
@@ -209,230 +193,9 @@ def match_pricing_to_product_keys(
     return out
 
 
-def build_product_lookup(
-    pricing_rows: Iterable[PricingProduct],
-    segment_roots: dict[UUID, str],
-) -> tuple[dict[str, list[PricingProduct]], dict[str, list[PricingProduct]]]:
-    """Returns (exact_map, celular_base_map) used by
-    `find_pricing_for_product_sku`. Each key maps to a LIST of
-    PricingProducts — the same SKU often appears in multiple departments
-    (e.g. celular + catalogo), and the audit needs to check ALL of them
-    before deciding whether a divergence exists.
-    """
-    exact_map: dict[str, list[PricingProduct]] = {}
-    base_map: dict[str, list[PricingProduct]] = {}
-    for pp in pricing_rows:
-        dept = _dept_value(pp, segment_roots)
-        for piece in (pp.sku or "").split(","):
-            key = piece.strip().lower()
-            if not key:
-                continue
-            if dept == "catalogo" and "+" in key:
-                continue
-            exact_map.setdefault(key, []).append(pp)
-            if dept == "celular":
-                base_map.setdefault(key, []).append(pp)
-    return exact_map, base_map
-
-
-def find_pricing_for_product_sku(
-    sku: str,
-    exact_map: dict[str, list[PricingProduct]],
-    base_map: dict[str, list[PricingProduct]],
-) -> list[PricingProduct]:
-    """Resolves a products.sku to EVERY matching PricingProduct.
-
-    Order: exact match wins (returns all departments that exact-match);
-    otherwise falls back to celular's base-sku index. Returns [] when
-    nothing matches. Caller must have built the maps via
-    `build_product_lookup`.
-    """
-    skl = sku.strip().lower()
-    if not skl:
-        return []
-    exact = exact_map.get(skl)
-    if exact:
-        return exact
-    base = skl.split(".")[0]
-    return base_map.get(base, [])
-
-
-# ---------------------------------------------------------------------------
-# Audit (consumes the helpers above)
-# ---------------------------------------------------------------------------
-
-
-async def scan_missing_skus(
-    session: AsyncSession,
-    *,
-    user_id: UUID,
-    include_dismissed: bool = False,
-) -> list[dict]:
-    """Returns rows shaped as
-        {sku, title, stock, accounts, account_count, issues, dismissed,
-         bling_cost, pricing_cost, listing_count, sample_titles, platforms,
-         integration_ids}
-    sorted by issue priority (sem anúncio first, then divergente, then fora).
-    """
-    # Only audit products that are active in Bling: situacao='A' (Ativo) or
-    # NULL (legacy rows without the flag). Excluded ('E') and inactive ('I')
-    # products may still carry residual stock locally but they're no longer
-    # sellable, so flagging them as "Fora da tabela" would be noise.
-    products = (
-        await session.execute(
-            select(Product).where(
-                and_(
-                    Product.stock > 0,
-                    or_(
-                        Product.situacao == 'A',
-                        Product.situacao.is_(None),
-                    ),
-                )
-            )
-        )
-    ).scalars().all()
-
-    pricing_rows = (
-        await session.execute(select(PricingProduct))
-    ).scalars().all()
-
-    segment_roots = await _load_segment_roots(session)
-    exact_map, base_map = build_product_lookup(pricing_rows, segment_roots)
-
-    link_rows = (
-        await session.execute(
-            select(ProductLink, Integration.name)
-            .outerjoin(Integration, Integration.id == ProductLink.integration_id)
-        )
-    ).all()
-    links_by_pid: dict[UUID, list[str]] = {}
-    for link, integ_name in link_rows:
-        bucket = links_by_pid.setdefault(link.product_id, [])
-        bucket.append(integ_name or link.platform or "—")
-
-    # Dispensar é GLOBAL: um SKU dispensado por qualquer usuário fica oculto
-    # para todos. Os endpoints de dismiss/undismiss já operam globalmente, então
-    # aqui não filtramos por user_id (senão cada um só enxergaria os próprios).
-    dismissed_skus = set(
-        (
-            await session.execute(
-                select(AuditDismissedSku.sku)
-            )
-        ).scalars().all()
-    )
-
-    out: list[dict] = []
-    matched_count = 0
-    for p in products:
-        sku = (p.sku or "").strip()
-        if not sku:
-            continue
-        is_dismissed = sku in dismissed_skus
-        if not include_dismissed and is_dismissed:
-            continue
-
-        pp_list = find_pricing_for_product_sku(sku, exact_map, base_map)
-        if pp_list:
-            matched_count += 1
-        accounts = sorted(set(links_by_pid.get(p.id, [])))
-        issues: list[str] = []
-
-        bling_cost = _q2(p.bling_cost_price)
-        pricing_cost: Decimal | None = None
-        divergent_depts: list[str] = []
-
-        if not pp_list:
-            issues.append("Fora da tela Vendas")
-        else:
-            # "Custo divergente" só pra produtos SIMPLES. Compostos
-            # guardam o custo TOTAL no Bling mas custos unitários por
-            # componente na tabela, então comparar não faz sentido.
-            # Composto = formato='E' (composto puro no Bling) OU SKU com
-            # '+' (convenção local de kit/bundle, ex dg052.ci+a001.ci —
-            # esses ficam como formato='S' no Bling mas não são simples).
-            #
-            # When the same SKU appears in multiple departments (celular +
-            # catalogo etc.), each row has its own cost_kit1. EVERY row
-            # must match the Bling cost (rounded to integer to ignore
-            # intentional centavo differences like 41.00 vs 41.20). Any
-            # department that doesn't match is reported so the user knows
-            # exactly which row to fix.
-            is_kit = (p.formato or '').upper() == 'E'
-            has_composite_marker = '+' in (p.sku or '')
-            if not is_kit and not has_composite_marker and bling_cost is not None:
-                bling_int = int(round(bling_cost))
-                for pp in pp_list:
-                    # M-526: a linha inativa (saiu de venda; guarda os códigos e o custo de
-                    # quando saiu, e o acerto não mexe mais nela) não pede conserto de custo —
-                    # o custo da linha só muda pelo cadastro, e nela nem assim.
-                    if not pp.is_active:
-                        continue
-                    kit1 = _q2(pp.cost_kit1) if pp.cost_kit1 else None
-                    if kit1 is None:
-                        continue
-                    if int(round(kit1)) == bling_int:
-                        continue
-                    divergent_depts.append(_dept_value(pp, segment_roots))
-                    if pricing_cost is None:
-                        pricing_cost = kit1
-                if divergent_depts:
-                    issues.append("Custo divergente")
-
-        if not accounts:
-            issues.append("Sem anúncio")
-
-        if not issues:
-            continue
-
-        out.append(
-            {
-                "sku": sku,
-                "title": p.name or sku,
-                "stock": int(p.stock or 0),
-                "accounts": accounts,
-                "account_count": len(accounts),
-                "issues": issues,
-                "dismissed": is_dismissed,
-                "bling_cost": str(bling_cost) if bling_cost is not None else None,
-                "pricing_cost": str(pricing_cost) if pricing_cost is not None else None,
-                "divergent_departments": divergent_depts or None,
-                "listing_count": len(accounts),
-                "sample_titles": [p.name] if p.name else [],
-                "platforms": [],
-                "integration_ids": [],
-            }
-        )
-
-    def _priority(row: dict) -> tuple[int, str]:
-        issues = row["issues"]
-        if "Sem anúncio" in issues:
-            order = 0
-        elif "Custo divergente" in issues:
-            order = 1
-        else:
-            order = 2
-        return (order, row["sku"])
-
-    out.sort(key=_priority)
-
-    logger.info(
-        "pricing.audit.scan",
-        user_id=str(user_id),
-        products_with_stock=len(products),
-        pricing_products=len(pricing_rows),
-        products_matched_to_pricing=matched_count,
-        pendings=len(out),
-        include_dismissed=include_dismissed,
-    )
-    return out
-
-
 __all__ = [
-    "scan_missing_skus",
     "match_pricing_to_product_keys",
     "match_one_sku_to_keys",
     "build_match_indexes",
-    "build_product_lookup",
-    "find_pricing_for_product_sku",
     "_load_segment_roots",
 ]

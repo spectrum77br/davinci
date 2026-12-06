@@ -54,17 +54,18 @@ const tp = ler('pages/pricing/[tab].vue')
   assert.doesNotMatch(sub, /<component|<span|data-contador-tarefas|totalTarefas/, 'sub-abas sem ícone e sem contador')
   assert.doesNotMatch(dep, /<component|<Coins|contas\)|accountsByDept/, 'categorias e Faturamento sem ícone e sem contagem')
 
-  // 2) As 3 tabelas da página com .tabela-padrao; as de janela ficam como estão.
+  // 2) As tabelas da página com .tabela-padrao; as de janela ficam como estão.
+  // M-529 (06/12/2026): a sub-aba Produtos saiu (a tabela dela com ela): ficam Contas e Tabela.
   const contas = tabelaDe(tpl, '<!-- ============================================ CONTAS')
-  const produtos = tabelaDe(tpl, 'barra de filtros: busca + filtro de mídias')
   const grade = tabelaDe(tpl, '<!-- ============================================ TABELA DE PREÇOS (grid)')
-  for (const [nome, t] of [['Contas', contas], ['Produtos', produtos], ['Tabela', grade]]) {
+  for (const [nome, t] of [['Contas', contas], ['Tabela', grade]]) {
     assert.match(t, /^<table class="tabela-padrao /, `${nome}: .tabela-padrao`)
     assert.doesNotMatch(t, HOVERS_VELHOS, `${nome}: sem o hover próprio`)
     assert.doesNotMatch(t, /\bborder border-border\b|border-b border-border/, `${nome}: sem linha vertical`)
   }
-  assert.equal((tpl.match(/<table class="tabela-padrao /g) || []).length, 3, 'só as 3 tabelas da página')
-  assert.ok((tpl.match(/<table class="w-full text-xs">/g) || []).length >= 3, 'tabelas de janela sem a classe')
+  assert.equal((tpl.match(/<table class="tabela-padrao /g) || []).length, 2, 'só as 2 tabelas da página')
+  // M-529: as 3 tabelas de janela (Pendências, prévia do MEGA) eram da sub-aba Produtos e saíram com ela.
+  assert.equal((tpl.match(/<table class="w-full text-xs">/g) || []).length, 0, 'as tabelas de janela saíram com a sub-aba Produtos')
 
   // 3) Contas: as 2 fixas sem o realce próprio (o group/linha fica), letra sem cinza,
   //    % como texto simples (caixinha só ao clicar; a borda vermelha fica).
@@ -84,25 +85,8 @@ const tp = ler('pages/pricing/[tab].vue')
   assert.match(cc, /'font-bold text-red-600 dark:text-red-400': ads && modoAds/, '(!) vermelho fica')
   assert.match(cc, /<tr v-if="showAddAcc" class="border-t bg-blue-50\/40 dark:bg-blue-900\/10">/, 'linha nova igual')
 
-  // 4) Produtos: SKU, Produto e Descrição à esquerda; EAN no centro; sem cinza;
-  //    Prioridade como texto (sem caixinha nem seta); moldura com raio de 4px.
-  const cp = cabDe(produtos)
-  assert.match(cp, /text-center px-2 py-2 text-\[11px\] font-semibold leading-\[14px\] min-w-\[100px\]">EAN</)
-  assert.match(cp, /text-left px-2 py-2 text-\[11px\] font-semibold leading-\[14px\]">Descrição</)
-  assert.match(cp, /<span v-if="kitNome\(k\)" class="block text-\[11px\] leading-\[14px\] whitespace-normal line-clamp-2">/)
-  const cpo = corpoDe(produtos)
-  assert.match(cpo, /class="h-\[33px\] whitespace-nowrap" :class="\{ 'opacity-50': !p\.is_active \}"/)
-  assert.match(cpo, /class="px-2 py-1\.5 text-xs text-left cursor-pointer"\s*:class="\{ 'ring-2 ring-blue-500 ring-inset bg-background': isEditing\(p\.id, 'name'\)/)
-  assert.match(cpo, /class="px-2 py-1\.5 text-xs text-left cursor-pointer"\s*:class="\{ 'ring-2 ring-blue-500 ring-inset bg-background': isEditing\(p\.id, 'description'\)/)
-  assert.doesNotMatch(cpo, /'text-muted-foreground': !p\.certificacao|'text-muted-foreground': p\.(preco_catalogo|garantia_meses)|font-semibold text-amber-700|border-amber-400/)
-  // M-296 (02/12/2026): a Prioridade virou texto só leitura (a prioridade do produto no
-  // Estoque): saem o menu (a classe dele) e as 2 cores âmbar (select e texto).
-  assert.doesNotMatch(cpo, /appearance-none text-xs border border-transparent rounded px-1 py-0\.5 bg-transparent text-center cursor-pointer/, 'sem o menu da Prioridade')
-  assert.doesNotMatch(cpo, /p\.prioridade_estoque|text-amber-700 dark:text-amber-400/, 'sem o âmbar da Prioridade')
-  assert.match(cpo, /<td class="px-1 py-1 text-center text-xs" data-celula-prioridade>/, 'Prioridade na letra das outras células')
-  assert.match(cpo, /p\.certificacao\?\.fim \? certValidadeClasse\(p\.certificacao\) : ''/, 'vencido/vencendo continuam coloridos')
-  assert.match(tpl, /<div class="border rounded overflow-auto max-h-\[calc\(100vh-320px\)\]">\s*<table class="tabela-padrao w-full text-sm border-collapse">\s*<thead class="sticky top-0 bg-muted z-10">/)
-  assert.match(tpl, /:class="filtroMidias \? 'border-primary bg-primary font-medium text-primary-foreground' : 'bg-background text-foreground'"/, 'Mídias ligado cheio')
+  // 4) Produtos: a sub-aba saiu na M-529 (06/12/2026) — nem a tabela nem o filtro Mídias.
+  assert.doesNotMatch(tpl, /barra de filtros: busca \+ filtro de mídias|filtroMidias|data-col-prioridade/)
 
   // 5) Tabela: cabeçalho sem cor de plataforma, sem verde, "custo" preto, kits sem
   //    cinza; quebra entre palavras (sem nowrap; "…" para a palavra maior).

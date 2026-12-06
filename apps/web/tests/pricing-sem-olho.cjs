@@ -64,8 +64,10 @@ const corpo = grade.slice(grade.indexOf('<tbody'), grade.indexOf('</tbody>'))
   assert.ok(!nomes.includes('Eye'), 'Eye fora do import')
   assert.ok(nomes.includes('Loader2'), 'Loader2 continua no import')
   assert.match(tplSemComentarios, /<Loader2[^>]*animate-spin/, 'Loader2 continua em uso')
-  // O aviso amarelo saiu da Tabela (os outros avisos ficam).
-  assert.doesNotMatch(tabela, /bg-amber-50/, 'sem o aviso amarelo')
+  // O aviso amarelo saiu da Tabela (os outros avisos ficam). M-529 (06/12/2026): a única caixa amarela
+  // é a das pendências do acerto do cadastro (veio da sub-aba Produtos, que saiu), só com pendências.
+  assert.equal((tabela.match(/bg-amber-50/g) || []).length, 1, 'sem o aviso amarelo do olho')
+  assert.match(tabela, /<div\s+v-if="pendenciasDoCadastro\.length"\s+class="[^"]*bg-amber-50[^"]*"\s+data-pendencias-do-cadastro/)
   assert.match(tabela, /data-aviso-margem-negativa/, 'o aviso de margem negativa fica')
   // Nada entra no lugar: a linha não tem mais a classe group nem nada que apareça com o mouse.
   assert.doesNotMatch(corpo, /group-hover|opacity-0|text-purple-600|text-cyan-600/)
@@ -149,17 +151,19 @@ async function principal() {
   assert.equal(adm.colunasFixas.value[0].largura, 216)
   assert.deepEqual(adm.estiloFixa('produto'), { left: '0px', minWidth: '216px' })
   assert.deepEqual(pos(adm), ['produto@0', 'condicao@216', 'modelo@288', 'categoriaVenda@400', 'condicaoVenda@500', 'estoque@588',
-    'v7@644', 'v30@700', 'reposicao@756', 'kit1@820', 'kit2@876', 'kit3@932', 'kit4@988', 'kit5@1044', 'kit6@1100', 'kit7@1156', 'kit8@1212'])
+    'v7@644', 'v30@700', 'reposicao@756', 'kit1@820', 'kit2@876', 'kit3@932', 'kit4@988', 'kit5@1044', 'kit6@1100', 'kit7@1156', 'kit8@1212',
+    'catalogo@1268']) // M-529: + Catálogo
   assert.deepEqual(pos(colunas({ admin: false, ocultas: NOVAS_M528 })).slice(0, 5), ['produto@0', 'condicao@216', 'modelo@288', 'categoriaVenda@400', 'estoque@500'])
   for (const dept of ['eletro', 'mala']) {
     assert.deepEqual(pos(colunas({ dept, ocultas: NOVAS_M528 })), ['produto@0', 'condicao@216', 'modelo@288', 'categoriaVenda@400', 'condicaoVenda@500',
-      'estoque@588', 'v7@644', 'v30@700', 'reposicao@756', 'custo@820'])
+      'estoque@588', 'v7@644', 'v30@700', 'reposicao@756', 'custo@820', 'catalogo@876'])
   }
   // M-528: com as novas à vista (o padrão), na ordem pedida; +16px antes de Dimensões, de
   // Certificado e de Centro de custo (a que vem logo depois do grupo).
   assert.deepEqual(pos(colunas({ dept: 'mala' })), ['produto@0', 'codigo@216', 'condicao@368', 'modelo@440', 'comprimento@552',
     'largura@648', 'altura@712', 'peso@776', 'certificado@840', 'modeloCertificado@936', 'garantia@1024', 'centroCusto@1088',
-    'categoria@1192', 'categoriaVenda@1280', 'condicaoVenda@1380', 'estoque@1468', 'v7@1524', 'v30@1580', 'reposicao@1636', 'custo@1700'])
+    'categoria@1192', 'categoriaVenda@1280', 'condicaoVenda@1380', 'estoque@1468', 'v7@1524', 'v30@1580', 'reposicao@1636', 'custo@1700',
+    'catalogo@1756'])
   {
     const m = colunas({ dept: 'mala' })
     assert.deepEqual(m.estiloFixa('codigo'), { left: '216px', minWidth: '152px', width: '152px', maxWidth: '152px' })

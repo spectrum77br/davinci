@@ -2,7 +2,7 @@
 import {
   Plus, Trash2, RefreshCw, X, AlertCircle, Loader2,
   Check, Link2, Copy, Minus,
-  ChevronDown, Download, Search, Tags, Camera, FolderPlus,
+  ChevronDown, Download, Search, Tags,
 } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { isoToday } from '~/lib/date'
@@ -21,9 +21,10 @@ definePageMeta({
   middleware: [
     // A aba Concorrência saiu em 13/11/2026 (Organização do DaVinci, item 4).
     // O link antigo /pricing/concorrencia abre a Tabela de Preços, mantendo o
-    // ?dept=, em vez de cair numa aba vazia.
+    // ?dept=, em vez de cair numa aba vazia. M-529 (06/12/2026): a sub-aba
+    // Produtos também saiu; o link antigo /pricing/produtos abre Vendas.
     (to) => {
-      if (to.params.tab !== 'concorrencia') return
+      if (to.params.tab !== 'concorrencia' && to.params.tab !== 'produtos') return
       return navigateTo({ path: '/pricing/tabela', query: to.query, hash: to.hash }, { replace: true })
     },
     'permission',
@@ -73,20 +74,21 @@ definePageMeta({
 // com o filtro Departamento ▾ dentro — e as sub-abas somem enquanto um dos três
 // está escolhido. No lugar delas entrou a sub-aba "Conferência" (o relatório
 // que era Marketing › Conferência), por departamento como as outras.
-type Tab = 'tabela' | 'contas' | 'produtos' | 'conferencia' | 'tarefas' | 'resumo' | 'faturamento'
+// M-529 (06/12/2026): a sub-aba "Produtos" saiu nas três abas (as linhas nascem do cadastro do
+// produto desde a M-526; o Catálogo virou coluna da grade de Vendas, o MEGA e as fotos foram para o
+// Produtos 2, a Validade fica na Certificações): ficam Vendas | Contas | Conferência.
+type Tab = 'tabela' | 'contas' | 'conferencia' | 'tarefas' | 'resumo' | 'faturamento'
 
 const TABS: { key: Tab; label: string }[] = [
   { key: 'tabela', label: 'Vendas' },
   { key: 'contas', label: 'Contas' },
-  { key: 'produtos', label: 'Produtos' },
   { key: 'conferencia', label: 'Conferência' },
 ]
 // Os botões da linha de cima que não são departamento (e não têm sub-abas).
 const ABAS_DE_CIMA: Tab[] = ['faturamento', 'tarefas', 'resumo']
 
-// Quem vê o quê na linha dos botões: os departamentos (e as sub-abas Tabela de
-// Preços, Contas e Produtos) são da Tabela de Preços; o botão Faturamento, da
-// permissão Faturamento.
+// Quem vê o quê na linha dos botões: os departamentos (e as sub-abas Vendas e
+// Contas) são da Tabela de Preços; o botão Faturamento, da permissão Faturamento.
 const podePrecos = useCan('tabela_precos', 'view')
 const podeFaturamento = useCan('faturamento', 'view')
 // Tarefas só para quem tem o ver da permissão tabela_precos_tarefas (admin
@@ -133,8 +135,8 @@ function setTab(t: Tab) {
 }
 
 // Ajuda da tela (M-18, 23/11/2026): o "?" da barra do topo abre este texto num
-// painel à direita. Abas Tabela de Preços e Contas (M-59), nas três categorias;
-// na aba Produtos o "?" some. O Faturamento registra a dele (FaturamentoPainel).
+// painel à direita. Abas Tabela de Preços e Contas (M-59), nas três categorias.
+// O Faturamento registra a dele (FaturamentoPainel).
 const AJUDA_TABELA = {
   titulo: 'Vendas',
   conteudo: [
@@ -142,7 +144,7 @@ const AJUDA_TABELA = {
       titulo: 'Para que serve',
       itens: [
         'Mostra o preço de venda de cada produto (linhas) em cada conta (colunas), calculado a partir do custo do kit, da comissão, da margem e do frete.',
-        'Os custos ficam na aba Produtos; a comissão, a margem e o frete ficam na aba Contas.',
+        'Os custos (kits) vêm do cadastro do produto (Estoque › Produtos 2); o Catálogo é digitado na coluna Catálogo; a comissão, a margem e o frete ficam na aba Contas.',
       ],
     },
     {
@@ -165,6 +167,9 @@ const AJUDA_TABELA = {
         { termo: 'Dimensões', texto: 'comprimento, largura, altura (cm) e peso (kg) reais do cadastro do produto, não os do anúncio.' },
         { termo: 'Certificado', texto: 'o certificado, o modelo dele e a garantia em meses, os da tela Estoque.' },
         { termo: 'Centro de custo e Categoria', texto: 'os do cadastro do produto.' },
+        // M-529 (06/12/2026): os kits e o Catálogo, que antes ficavam na sub-aba Produtos.
+        { termo: 'kit 1 a kit 8 e custo', texto: 'o custo do produto: vem do cadastro do produto (Estoque › Produtos 2); aqui é só leitura.' },
+        { termo: 'Catálogo', texto: 'o preço base dos anúncios de catálogo do Mercado Livre, um por linha; clique para digitar. As colunas do grupo ML Catálogo calculam com ele; vazio = "—", sem preço de catálogo (não envia).' },
         { termo: 'Valor em cinza', texto: 'os códigos da linha têm valores diferentes: aparece o mais comum; passe o mouse para ver quem difere.' },
         { termo: 'Cor de fundo', texto: 'mostra só a plataforma.' },
       ],
@@ -188,7 +193,7 @@ const AJUDA_TABELA = {
       titulo: 'Passo a passo',
       numerada: true,
       itens: [
-        'Cadastre o custo na aba Produtos.',
+        'Confira o custo no cadastro do produto (Estoque › Produtos 2) e o Catálogo na coluna Catálogo.',
         'Confira a comissão, a margem e o frete na aba Contas.',
         'Escolha a plataforma e as contas.',
         'Clique em Atualizar › Conferir.',
@@ -224,7 +229,7 @@ const AJUDA_CONTAS = {
         { termo: 'Plataforma e Conta', texto: 'o marketplace e o nome da conta. Com muitas categorias a tabela rola para o lado e estas duas ficam fixas à esquerda.' },
         { termo: 'Catálogo ML', texto: 'só nas contas do Mercado Livre: Ativo ou Inativo; clique para ligar ou desligar o catálogo. As margens próprias do catálogo, só o ADM muda.' },
         { termo: 'Equipe', texto: 'número da equipe que vê a conta; vem da conta em Cadastros › Contas ou da integração ligada a ela. Sem nenhuma, aparece "Sem equipe".' },
-        { termo: 'Kit (ADM)', texto: 'qual dos kits de custo da aba Produtos a conta usa.' },
+        { termo: 'Kit (ADM)', texto: 'qual dos kits de custo do produto (kit 1 a kit 8 da tela Vendas) a conta usa.' },
         { termo: 'Comissão (ADM)', texto: '% da plataforma. No ML aparece Clássico · Premium; clique para mudar.' },
         { termo: 'marg e frete (ADM)', texto: 'margem (%) e frete (R$) de cada categoria de venda ativa, na ordem (até 10); são eles que formam o preço. Categoria nova começa com "—" em todas as contas: os produtos dela ficam sem preço calculado até a marg ser preenchida.' },
         { termo: 'Afiliado e Desconto', texto: '% de afiliado e de desconto da conta; são só anotação.' },
@@ -270,8 +275,10 @@ useAjuda(() => (tab.value === 'tabela' ? AJUDA_TABELA : tab.value === 'contas' ?
 
 const canEditContas = useCan('tabela_precos_contas', 'edit')
 const canDeleteContas = useCan('tabela_precos_contas', 'delete')
+// M-529 (06/12/2026): a permissão tabela_precos_produtos continua (o MEGA, as fotos e a leitura do
+// Produtos 2 dependem dela); aqui o "editar" dela é quem digita o Catálogo (e os kits, antes da
+// carga da M-526). O "excluir" saiu com a lixeira da sub-aba Produtos.
 const canEditProdutos = useCan('tabela_precos_produtos', 'edit')
-const canDeleteProdutos = useCan('tabela_precos_produtos', 'delete')
 // "Atualizar anúncio" do botão Atualizar ▾ (M-14, 18/11/2026): a mesma regra
 // do envio de sempre (o POST /api/pricing/push pede tabela_precos editar).
 // Sem ela a opção não aparece. M-197 (30/11/2026): é também quem vê o número
@@ -304,7 +311,8 @@ const DEPARTMENTS_FALLBACK = [
 ]
 
 // M-153: `semLinhas` = o botão de um centro de custo novo (marcado em Cadastros › Centro de custo):
-// etapa 1, a tabela dele abre sem linhas e sem "Adicionar Produto" (o servidor recusa a linha).
+// etapa 1, a tabela dele abre sem linhas (o servidor recusa a linha; o "Adicionar Produto" saiu com
+// a sub-aba Produtos na M-529).
 const DEPARTMENTS = ref<{ value: string; label: string; semLinhas?: boolean }[]>([...DEPARTMENTS_FALLBACK])
 
 // "Queima de estoque" saiu da Mala em 07/10/2026 (segmento desativado; era o
@@ -545,18 +553,10 @@ const departamentosDasTarefas = computed(() => DEPARTMENTS.value.map((d) => ({
 // abrir a página só servia a esse número. A aba aparece pela permissão
 // tabela_precos_tarefas (podeTarefas) e a lista é lida pelo PrecosTarefas.
 
-// Quantas colunas de kit cada departamento mostra na aba Produtos
-// (celular vai até kit 8; mala e eletro usam só o kit 1).
-const KIT_COUNT_BY_DEPT: Record<string, number> = { celular: 8, mala: 1, eletro: 1 }
-const kitCount = computed(() => KIT_COUNT_BY_DEPT[department.value] ?? 4)
-// M-153, etapa 1: o departamento de um centro de custo novo abre sem linhas e a tela não oferece
-// linha nova (o servidor recusa a raiz dele e os filhos em pricing_products.segment_id).
-const deptSemLinhas = computed(() => !!DEPARTMENTS.value.find((d) => d.value === department.value)?.semLinhas)
-
 // Composição de cada kit do Celular (anotação do Eduardo, 2026-08-21).
-// Só informativo: aparece embaixo do "Kit N" no cabeçalho da aba Produtos
-// e no hover das colunas "kit N" da calculadora. Mala e eletro têm um kit
-// só, sem nome — ficam sem legenda.
+// Só informativo: aparece no hover das colunas "kit N" da grade (M-529: a
+// sub-aba Produtos, que a mostrava embaixo do "Kit N", saiu). Mala e eletro
+// têm um kit só, sem nome — ficam sem legenda.
 // Kit 8 (Eduardo, 30/09/2026): "agora é celular + fone + óculos + airtag".
 // Os custos já estavam nessa conta (A17 12.128: 560 + 40 + 320 + 22 = 942);
 // só o nome tinha ficado em "Celular + Airtag".
@@ -569,11 +569,6 @@ const KIT_NOMES_CELULAR: Record<number, string> = {
   6: 'Celular + Fone + Airtag',
   7: 'Celular + Óculos',
   8: 'Celular + Fone + Óculos + Airtag',
-}
-// Versão curta pro cabeçalho (coluna estreita): "Celular" vira "Cel".
-function kitNome(k: number): string {
-  const nome = department.value === 'celular' ? KIT_NOMES_CELULAR[k] : undefined
-  return nome ? nome.replace('Celular', 'Cel') : ''
 }
 function kitTitulo(k: number): string {
   const nome = department.value === 'celular' ? KIT_NOMES_CELULAR[k] : undefined
@@ -588,8 +583,8 @@ function kitTitulo(k: number): string {
 // larguras anteriores — antes eram números soltos no template. Menu "Layout ▾"
 // da barra (M-2, 17/11/2026; antes era o botão "Mostrar kits"): uma caixa por
 // coluna (M-528, 06/12/2026: também cada kit e cada grupo de contas; antes uma
-// caixa "Kit" para os 8). A aba Produtos continua com todas as colunas; o Excel
-// segue o Layout (M-528). A escolha fica lembrada neste navegador.
+// caixa "Kit" para os 8). O Excel segue o Layout (M-528). A escolha fica lembrada
+// neste navegador. M-529 (06/12/2026): + Catálogo, depois do kit 8 ou do custo.
 // Descrição (antes Produto, M-289 02/12/2026): nome 200 + margens 16.
 // M-291 (02/12/2026): saiu o olho (16 + espaço 4) e o nome ficou com o espaço dele (corta com "…" em 200px; antes 180px).
 const LARGURA_PRODUTO = 216
@@ -630,7 +625,7 @@ type ColunaKit = `kit${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8}`
 type ColunaCadastro = 'comprimento' | 'largura' | 'altura' | 'peso' | 'certificado' | 'modeloCertificado' | 'garantia'
   | 'centroCusto' | 'categoria'
 type ColunaLayout = 'codigo' | 'condicao' | 'modelo' | ColunaCadastro | 'categoriaVenda' | 'condicaoVenda' | 'estoque' | 'v7'
-  | 'v30' | 'reposicao' | ColunaKit | 'custo'
+  | 'v30' | 'reposicao' | ColunaKit | 'custo' | 'catalogo'
 // M-528: os grupos do cabeçalho (o nome na 2ª linha, por cima das colunas dele, e 16px de espaço
 // antes e depois). Uma coluna do grupo levada para longe dele leva o nome por cima dela também.
 type GrupoDeColunas = 'dimensoes' | 'certificado'
@@ -659,6 +654,10 @@ const COLUNAS_LAYOUT: ColunaDoLayout[] = [
   // M-528: um custo de kit por linha do Layout (só Celular) e o custo da Mala e do Eletro.
   ...([1, 2, 3, 4, 5, 6, 7, 8] as const).map((k): ColunaDoLayout => ({ chave: `kit${k}`, rotulo: `kit ${k}`, largura: LARGURA_FIXA })),
   { chave: 'custo', rotulo: 'Custo', largura: LARGURA_FIXA },
+  // M-529 (06/12/2026): o Catálogo (preco_catalogo), digitado na grade desde que a sub-aba Produtos
+  // saiu — logo depois do kit 8 (Celular; o custo não aparece lá) e do custo (Mala e Eletro); nos 3
+  // departamentos. Numa ordem guardada antes desta mudança ele entra logo depois do custo.
+  { chave: 'catalogo', rotulo: 'Catálogo', largura: 64 }, // 64px: a palavra cabe
 ]
 // kit1…kit8 (a coluna do custo de um kit do Celular) e o número dela.
 function ehColunaKit(chave: string): chave is ColunaKit {
@@ -1534,12 +1533,13 @@ type PricingProduct = {
   embalagens_path: string | null
   embalagens_count: number | null
   midias_contadas_em: string | null
-  // Coluna Prioridade, só leitura (M-296, 02/12/2026): a prioridade do produto
-  // no Estoque para os números da linha, texto pronto do servidor (".sp",
-  // ".sp (2 de 4)", ".ci (1 de 4) · .sp (2 de 4)"); null ou sem a chave = "—".
-  // A prioridade é escolhida no Estoque, dentro do produto: a tela não grava.
+  // Coluna Prioridade da sub-aba Produtos, só leitura (M-296, 02/12/2026; a sub-aba saiu na
+  // M-529): a prioridade do produto no Estoque para os números da linha, texto pronto do servidor
+  // (".sp", ".sp (2 de 4)", ".ci (1 de 4) · .sp (2 de 4)"). A prioridade é escolhida no Estoque,
+  // dentro do produto: a tela não mostra mais nem grava.
   prioridade_produto?: string | null
-  // Colunas Modelo / Nº do certificado / Validade (05/11/2026). Desde a M-69
+  // Colunas Modelo / Nº do certificado / Validade da sub-aba Produtos (05/11/2026;
+  // a sub-aba saiu na M-529, a grade mostra o certificado pelo /grid). Desde a M-69
   // (26/11/2026): o certificado ligado ao código sem a tag (desde a M-142,
   // escolhido em Produtos 2 › cadastro do produto › Certificado; sem ligação,
   // o gravado na linha, certificacao_id). Modelo só leitura.
@@ -1549,9 +1549,9 @@ type PricingProduct = {
   // deles. O sistema não escolhe sozinho (vale o gravado) e a tela avisa.
   certificacao_conflito?: string[]
   // Prazo da garantia do produto, em meses (0..120; 0 = sem garantia, "se for
-  // avulso não tem garantia"; NULL = sem prazo cadastrado). Coluna "Garantia
-  // (meses)" da aba Produtos (06/11/2026): o painel de Garantia calcula o fim
-  // de cada venda por este número.
+  // avulso não tem garantia"; NULL = sem prazo cadastrado). Era a coluna
+  // "Garantia (meses)" da sub-aba Produtos (06/11/2026; saiu na M-529 — desde a
+  // M-525 a Garantia é digitada no cadastro do produto).
   garantia_meses: number | null
   created_at: string
   updated_at: string
@@ -1568,109 +1568,13 @@ type CertificacaoDoProduto = {
   garantia_meses?: number | null
 }
 
-// Certificado na aba Produtos (Celular e Eletro; Mala não tem certificado).
-// O servidor acha a linha da Certificações pelos códigos ligados a ela (M-69;
-// desde a M-142 a ligação é escolhida no cadastro do produto do Produtos 2).
-const mostraCertificado = computed(() => department.value !== 'mala')
-function certNumero(c: CertificacaoDoProduto | null | undefined): string {
-  if (!c) return '—'
-  if (c.numero?.trim()) return c.numero
-  return c.certificado === 'isento' ? 'Isento' : 'sem número'
-}
-// Validade em DIAS que faltam (Eduardo, 05/11/2026: "coloque a validade por
-// dias"); a data fica no balão. Conta pelo dia de hoje em São Paulo.
-function certDias(c: CertificacaoDoProduto | null | undefined): number | null {
-  if (!c?.fim) return null
-  const dia = (iso: string) => { const [a, m, d] = iso.split('-').map(Number); return Date.UTC(a, m - 1, d) }
-  return Math.round((dia(c.fim) - dia(isoToday())) / 86_400_000)
-}
-function certValidade(c: CertificacaoDoProduto | null | undefined): string {
-  const n = certDias(c)
-  if (n === null) return '—'
-  if (n === 0) return 'vence hoje'
-  if (n < 0) return `vencido há ${-n} ${n === -1 ? 'dia' : 'dias'}`
-  return `${n.toLocaleString('pt-BR')} ${n === 1 ? 'dia' : 'dias'}`
-}
-// Mesmas cores da Certificações: vermelho vencido, âmbar a menos de 30 dias.
-function certValidadeClasse(c: CertificacaoDoProduto | null | undefined): string {
-  const n = certDias(c)
-  if (n === null) return ''
-  if (n < 0) return 'text-red-700 font-medium'
-  return n < 30 ? 'text-amber-700 font-medium' : ''
-}
-// Coluna Modelo (M-69, 26/11/2026): só leitura. Mostra o certificado do
-// produto, ligado ao código sem a tag (dg019 vale para dg019.ra, dg019.sp…).
-// Antes ela era uma lista para escolher e, sem escolha, valia o código no fim
-// do nome; as duas coisas saíram (a escolha que já estava gravada continua
-// valendo quando o código não tem ligação). A ligação era a coluna SKU da
-// Importação › Certificações; desde a M-142/M-144 (28/11/2026) é escolhida no
-// cadastro do produto do Produtos 2 (menu Certificado), e as dicas daqui
-// apontam para lá.
-const ONDE_ESCOLHE_CERTIFICADO = 'Estoque › cadastro do produto › Certificado'
-function certTitulo(c: CertificacaoDoProduto | null | undefined): string {
-  if (!c) return `Sem certificado. O certificado do produto é escolhido em ${ONDE_ESCOLHE_CERTIFICADO}.`
-  const tipo = c.certificado ? ` · ${c.certificado === 'isento' ? 'isento' : c.certificado.toUpperCase()}` : ''
-  const fim = c.fim ? ` Válido até ${c.fim.split('-').reverse().join('/')}.` : ''
-  return `Da Certificações: ${c.produto || 'sem produto'}${tipo}.${fim} Muda lá, muda aqui.`
-}
-// O texto e o balão da coluna Modelo.
-function certModelo(p: PricingProduct): string {
-  return p.certificacao ? (p.certificacao.modelo || p.certificacao.produto || '—') : '—'
-}
-function certModeloTitulo(p: PricingProduct): string {
-  const base = `Modelo do certificado escolhido em ${ONDE_ESCOLHE_CERTIFICADO}.`
-  return p.certificacao ? `${base} ${certTitulo(p.certificacao)}` : `${base} Este produto não tem certificado.`
-}
-// Conflito: os códigos da linha ("dg052,dg053") estão ligados a certificados
-// diferentes. O sistema não escolhe sozinho.
-function certConflitoTitulo(p: PricingProduct): string {
-  const nomes = p.certificacao_conflito || []
-  if (nomes.length < 2) return ''
-  const vale = p.certificacao ? `Vale o ${p.certificacao.modelo || p.certificacao.produto || 'gravado na linha'}, que já estava gravado.` : 'Nenhum vale até acertar.'
-  return `Os códigos desta linha estão em certificados diferentes: ${nomes.join(', ')}. ${vale} Para acertar, escolha o mesmo certificado nos códigos desta linha em ${ONDE_ESCOLHE_CERTIFICADO}.`
-}
-// Garantia e Validade pelo certificado (06/11/2026, Eduardo: "em
-// certificações adicione o campo garantia, e aí ele passa a mudar de acordo
-// com o certificado"; "deixe a opção de editar na tabela de preços"). O
-// servidor decide para onde vai a edição (PATCH do produto): a Garantia de
-// produto cujo certificado tem garantia e a Validade gravam NO CERTIFICADO e
-// valem para todos os produtos dele.
-function garantiaDoCertificado(p: PricingProduct): boolean {
-  return p.certificacao?.garantia_meses != null
-}
-function garantiaTitulo(p: PricingProduct): string {
-  const base = p.garantia_meses == null
-    ? 'Prazo da garantia não cadastrado'
-    : p.garantia_meses === 0
-      ? 'Sem garantia (0 = sem garantia)'
-      : `Garantia de ${p.garantia_meses} ${p.garantia_meses === 1 ? 'mês' : 'meses'}`
-  if (!garantiaDoCertificado(p)) return base
-  const modelo = p.certificacao?.modelo?.trim() || p.certificacao?.produto || 'sem modelo'
-  return `${base} — vem do certificado ${modelo}: vale para todos os produtos dele.`
-}
-function validadeTitulo(p: PricingProduct): string {
-  if (!p.certificacao) return `Sem certificado: o certificado do produto é escolhido em ${ONDE_ESCOLHE_CERTIFICADO}.`
-  if (!canEditProdutos.value) return certTitulo(p.certificacao)
-  return `${certTitulo(p.certificacao)} Clique para mudar a data (a Validade do certificado): vale para todos os produtos dele.`
-}
-// O input de data da Validade com data incompleta ou que não existe: o
-// navegador mostra o que foi digitado, mas o value vem "" (igual ao campo
-// apagado) e só validity.badInput avisa.
-const VALIDADE_INCOMPLETA = 'Validade: data incompleta ou que não existe — escolha a data no calendário, ou apague a data inteira para tirar a validade'
-function dataIncompleta(el: HTMLInputElement | HTMLSelectElement | null): boolean {
-  return !!el && (el as HTMLInputElement).type === 'date' && !!el.validity?.badInput
-}
-// Os 422 da Garantia e da Validade viram frase (o resto mostra o código).
-// Desde a M-144 a Importação › Certificações não tem mais a Garantia (meses):
-// a frase não manda apagar lá.
-const GARANTIA_DO_CERTIFICADO = 'Garantia: o prazo deste produto vem do certificado e vale para todos os produtos dele — não dá para deixar vazio (use 0 = sem garantia, que também vale para todos os produtos dele)'
 // M-526 item 9 (06/12/2026): depois da carga das linhas pelo cadastro, a linha de Vendas nasce,
 // muda e sai só pelo cadastro do produto (Estoque › Produtos 2) — o acerto sozinho grava o SKU, o
-// Produto, a Tabela (categoria de venda) e os Kits. A sub-aba Produtos não inclui nem exclui linha
-// e esses campos ficam só leitura, ali e na grade da aba Tabela (kits e custo); Catálogo, EAN,
-// MEGA, Garantia, Validade e Descrição/Modelo da mala seguem aqui. O servidor diz se já vale
-// (GET /api/pricing/linhas-do-cadastro) e recusa de qualquer jeito (409 linhas_do_cadastro, também
-// no PATCH desses campos) — sem a resposta, a tela fica como era.
+// Produto, a Tabela (categoria de venda) e os Kits, que ficam só leitura na grade (kits e custo). O
+// servidor diz se já vale (GET /api/pricing/linhas-do-cadastro) e recusa de qualquer jeito (409
+// linhas_do_cadastro, também no PATCH desses campos) — sem a resposta, a tela fica como era.
+// M-529 (06/12/2026): a sub-aba Produtos saiu; a marca é lida com a grade e as pendências do último
+// acerto aparecem acima dela.
 const CODE_LINHAS_DO_CADASTRO = 'linhas_do_cadastro'
 const LINHAS_DO_CADASTRO = 'As linhas de Vendas nascem do cadastro do produto (Estoque › Produtos 2).'
 const DICA_DO_CADASTRO = 'Vem do cadastro do produto (Estoque › Produtos 2): muda lá, e a linha se acerta sozinha.'
@@ -1690,231 +1594,17 @@ async function loadLinhasDoCadastro() {
     // Sem a resposta: a tela fica como estava (o servidor recusa o que não pode).
   }
 }
-// O erro de incluir/excluir linha: a recusa do cadastro vira a frase (e a tela passa a esconder
-// os botões); o resto mostra o código, como antes.
-function erroDaLinha(e: any, padrao: string): string {
-  const code = e?.data?.detail?.code
-  if (code !== CODE_LINHAS_DO_CADASTRO) return code ?? padrao
-  void loadLinhasDoCadastro()
-  return LINHAS_DO_CADASTRO
+
+// M-529 (06/12/2026): o Catálogo (preco_catalogo) — o preço base dos anúncios de catálogo do ML,
+// um por linha — é digitado na coluna Catálogo da grade (antes, na sub-aba Produtos). Vazio, ou 0,
+// = "—": sem preço de catálogo, a conta ML Catálogo não calcula nem envia (nunca cai para o kit 1).
+const TITULO_CATALOGO = 'Preço base do anúncio de catálogo do Mercado Livre (R$), um por linha. As colunas do grupo ML Catálogo somam margem, frete e comissão da conta de kit sobre este valor. Vazio = sem preço de catálogo (não envia).'
+function textoCatalogo(p: PricingProduct): string {
+  const v = p.preco_catalogo
+  if (v == null || v === '') return '—'
+  const n = Number(v)
+  return Number.isFinite(n) && n > 0 ? n.toFixed(0) : '—'
 }
-function erroDoProduto(code: string | undefined): string {
-  // M-526 item 9: a carga foi gravada com a tela aberta — a frase, e a marca é relida (a célula
-  // passa a ser só leitura).
-  if (code === CODE_LINHAS_DO_CADASTRO) {
-    void loadLinhasDoCadastro()
-    return LINHAS_DO_CADASTRO
-  }
-  if (code === 'garantia_do_certificado') return GARANTIA_DO_CERTIFICADO
-  if (code === 'sem_certificado') return `Validade: o produto não tem certificado — ele é escolhido em ${ONDE_ESCOLHE_CERTIFICADO}`
-  if (code === 'certificado_pela_certificacoes') return `Modelo: o certificado é escolhido em ${ONDE_ESCOLHE_CERTIFICADO}`
-  return code ?? 'save_failed'
-}
-// Validade digitada (input de data, AAAA-MM-DD): vazio apaga a data (null);
-// data que não existe ("2026-02-30") = undefined, e a célula não envia.
-function lerDataValidade(raw: string): string | null | undefined {
-  const t = raw.trim()
-  if (!t) return null
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(t)
-  if (!m) return undefined
-  const [a, mes, d] = [Number(m[1]), Number(m[2]), Number(m[3])]
-  const dt = new Date(Date.UTC(a, mes - 1, d))
-  if (dt.getUTCFullYear() !== a || dt.getUTCMonth() !== mes - 1 || dt.getUTCDate() !== d) return undefined
-  return t
-}
-// Depois de gravar no certificado: as outras linhas do MESMO certificado
-// mostram a validade/garantia nova sem recarregar a tabela. `prazoTambem` =
-// a edição foi da Garantia; o prazo só vai para as outras linhas quando o
-// certificado da RESPOSTA tem garantia (aí o servidor passou o prazo a todos
-// os produtos dele).
-function espelharCertificado(updated: PricingProduct, prazoTambem: boolean) {
-  const c = updated.certificacao
-  if (!c) return
-  for (const x of [...products.value, ...(grid.value?.products ?? [])]) {
-    if (x.id === updated.id || x.certificacao?.id !== c.id) continue
-    x.certificacao = { ...c }
-    if (prazoTambem && c.garantia_meses != null) x.garantia_meses = c.garantia_meses
-  }
-}
-
-const products = ref<PricingProduct[]>([])
-const productsLoading = ref(false)
-const productsErr = ref<string | null>(null)
-const searchProdutos = ref('')
-
-// ----- Pendências (sku-audit) for the Produtos tab -----
-type AuditPendingRow = {
-  sku: string
-  title: string | null
-  stock: number | null
-  accounts: string[]
-  account_count: number
-  issues: string[]
-  bling_cost: string | null
-  pricing_cost: string | null
-  divergent_departments: string[] | null
-  dismissed: boolean
-}
-
-const auditRows = ref<AuditPendingRow[]>([])
-const auditLoading = ref(false)
-const auditLoaded = ref(false)
-const auditError = ref<string | null>(null)
-const auditShowDismissed = ref(false)
-const auditHidden = ref(false)
-
-async function loadAudit() {
-  auditLoading.value = true
-  auditError.value = null
-  try {
-    const includeDismissed = '?include_dismissed=true'
-    auditRows.value = await api<AuditPendingRow[]>(`/api/pricing/sku-audit${includeDismissed}`)
-    auditLoaded.value = true
-  } catch (e: any) {
-    auditError.value = e?.data?.detail?.code || 'audit_failed'
-    auditLoaded.value = true
-  } finally {
-    auditLoading.value = false
-  }
-}
-
-// Botão "Atualizar estoque do Bling" no painel de pendências: dispara o job
-// refresh-bling-stock (puxa saldo do Bling página a página e regrava em
-// products), aguarda terminar e recarrega a auditoria. Corrige números
-// defasados — ex. kit com componente zerado que ficou com estoque em cache.
-// O endpoint exige produtos:edit, então gateamos o botão pela mesma permissão.
-const canRefreshStock = useCan('produtos', 'edit')
-const stockRefreshing = ref(false)
-
-async function refreshBlingStock() {
-  if (stockRefreshing.value) return
-  stockRefreshing.value = true
-  try {
-    const { job_id } = await api<{ job_id: string }>('/api/jobs/refresh-bling-stock', {
-      method: 'POST',
-    })
-    for (let i = 0; i < 120; i++) {
-      await new Promise((r) => setTimeout(r, 1500))
-      const job = await api<BatchJob>(`/api/jobs/${job_id}`)
-      if (job.status === 'succeeded' || job.status === 'failed' || job.status === 'cancelled') {
-        if (job.status === 'succeeded') {
-          toast.success('Estoque atualizado', 'Puxado do Bling')
-          await loadAudit()
-        } else {
-          toast.error('Falha ao atualizar estoque', job.error || undefined)
-        }
-        return
-      }
-    }
-    toast.warning('Atualização ainda rodando', 'Clique em Atualizar daqui a pouco')
-  } catch (e: any) {
-    toast.error('Erro ao atualizar estoque', e?.data?.detail?.code || e?.message || undefined)
-  } finally {
-    stockRefreshing.value = false
-  }
-}
-
-const auditPending = computed(() => auditRows.value.filter((r) => !r.dismissed))
-const auditDismissed = computed(() => auditRows.value.filter((r) => r.dismissed))
-
-function issueBadgeClass(issue: string): string {
-  const base = 'inline-block px-1.5 py-0.5 rounded text-[10px] font-semibold'
-  if (issue === 'Sem anúncio') return `${base} bg-red-100 text-red-700`
-  if (issue === 'Custo divergente') return `${base} bg-orange-100 text-orange-700`
-  return `${base} bg-amber-100 text-amber-700`
-}
-
-async function dismissAuditSku(sku: string) {
-  try {
-    await api(`/api/pricing/sku-audit/${encodeURIComponent(sku)}/dismiss`, { method: 'POST' })
-    const row = auditRows.value.find((r) => r.sku === sku)
-    if (row) row.dismissed = true
-  } catch (e: any) {
-    auditError.value = e?.data?.detail?.code || 'dismiss_failed'
-  }
-}
-
-async function undismissAuditSku(sku: string) {
-  try {
-    await api(`/api/pricing/sku-audit/${encodeURIComponent(sku)}/undismiss`, { method: 'POST' })
-    const row = auditRows.value.find((r) => r.sku === sku)
-    if (row) row.dismissed = false
-  } catch (e: any) {
-    auditError.value = e?.data?.detail?.code || 'undismiss_failed'
-  }
-}
-
-async function loadProducts() {
-  productsLoading.value = true
-  productsErr.value = null
-  void loadLinhasDoCadastro()
-  try {
-    products.value = await api<PricingProduct[]>('/api/pricing/products')
-  } catch (e: any) {
-    productsErr.value = e?.data?.detail?.code ?? 'load_failed'
-  } finally {
-    productsLoading.value = false
-  }
-}
-
-const productsByDept = computed(() => {
-  const m: Record<DeptKey, PricingProduct[]> = { celular: [], mala: [], eletro: [] }
-  for (const p of products.value) {
-    const k = p.department as DeptKey
-    if (!m[k]) m[k] = []
-    m[k].push(p)
-  }
-  for (const k of Object.keys(m) as DeptKey[]) {
-    m[k].sort((a, b) => (a.name || '').localeCompare(b.name || '', 'pt-BR', { sensitivity: 'base' }))
-  }
-  return m
-})
-
-// Filtro "Mídias:" ao lado da busca — acha rápido quem ainda não tem pasta,
-// fotos ou embalagem, sem precisar rolar a tabela inteira.
-type FiltroMidias = '' | 'sem_pasta' | 'sem_fotos' | 'sem_embalagem'
-const filtroMidias = ref<FiltroMidias>('')
-
-function semPasta(p: PricingProduct): boolean {
-  return !p.fotos_path && !p.fotos_url
-}
-
-function passaFiltroMidias(p: PricingProduct, f: FiltroMidias): boolean {
-  if (f === 'sem_pasta') return semPasta(p)
-  if (f === 'sem_fotos') return semPasta(p) || p.fotos_count === 0
-  if (f === 'sem_embalagem') return p.embalagens_count == null || p.embalagens_count === 0
-  return true
-}
-
-const productsBuscados = computed(() => {
-  const list = productsByDept.value[department.value] ?? []
-  const q = searchProdutos.value.trim().toLowerCase()
-  if (!q) return list
-  return list.filter(
-    (p) =>
-      p.sku.toLowerCase().includes(q) ||
-      p.name.toLowerCase().includes(q) ||
-      (p.ean ?? '').toLowerCase().includes(q),
-  )
-})
-
-const productsCurrent = computed(() => {
-  const f = filtroMidias.value
-  if (!f) return productsBuscados.value
-  return productsBuscados.value.filter((p) => passaFiltroMidias(p, f))
-})
-
-// Quantos caem em cada opção do filtro (já com a busca aplicada) — o número
-// aparece no próprio select.
-const contagemFiltroMidias = computed(() => {
-  const out: Record<Exclude<FiltroMidias, ''>, number> = { sem_pasta: 0, sem_fotos: 0, sem_embalagem: 0 }
-  for (const p of productsBuscados.value) {
-    if (passaFiltroMidias(p, 'sem_pasta')) out.sem_pasta++
-    if (passaFiltroMidias(p, 'sem_fotos')) out.sem_fotos++
-    if (passaFiltroMidias(p, 'sem_embalagem')) out.sem_embalagem++
-  }
-  return out
-})
 
 // =========================================================== inline-edit infra
 
@@ -2987,397 +2677,12 @@ async function submitNewAcc() {
   }
 }
 
-// ---- Fotos via MEGA (sidecar megacmd) --------------------------------
-const megaBusy = ref(false)
-const showMegaLogin = ref(false)
-const megaLoginForm = reactive({ email: '', password: '', code: '' })
-const megaLoginBusy = ref(false)
-const megaLoginErr = ref('')
-// O login pode ser aberto pela pílula de status (só conectar) ou pelo
-// "Vincular pastas pelo nome…" (conectar e já mostrar a prévia).
-const megaLoginDepois = ref<'previa' | null>(null)
-const showMegaPreview = ref(false)
-const megaPreview = ref<any | null>(null)
-const megaApplyBusy = ref(false)
-
-// Pílula de status no topo da aba Produtos: antes o único jeito de saber se
-// o MEGA estava conectado era clicar em "Fotos (MEGA)" e ver o que acontecia.
-type MegaStatus = 'verificando' | 'conectado' | 'desconectado' | 'fora'
-const megaStatus = ref<MegaStatus | null>(null)
-const megaStatusInfo = ref('')
-
-async function carregarMegaStatus() {
-  megaStatus.value = 'verificando'
-  try {
-    const st = await api<any>('/api/pricing/mega/status')
-    if (!st.available) {
-      megaStatus.value = 'fora'
-      megaStatusInfo.value = st.error || 'serviço do MEGA não está no ar'
-    } else if (!st.logged_in) {
-      megaStatus.value = 'desconectado'
-      megaStatusInfo.value = ''
-    } else {
-      megaStatus.value = 'conectado'
-      megaStatusInfo.value = st.email || ''
-    }
-  } catch (e: any) {
-    megaStatus.value = 'fora'
-    megaStatusInfo.value = megaErrMsg(e)
-  }
-}
-
-function abrirMegaLogin(depois: 'previa' | null) {
-  megaLoginErr.value = ''
-  megaLoginDepois.value = depois
-  showMegaLogin.value = true
-}
-
-function megaErrMsg(e: any): string {
-  const d = e?.data?.detail
-  const msg = d?.message || d?.code || e?.message || 'erro'
-  if (/not logged/i.test(String(msg)))
-    return 'Conta MEGA não conectada — clique em "MEGA desconectado — Conectar" no topo'
-  return String(msg)
-}
-
-async function megaSyncClick() {
-  if (megaBusy.value) return
-  megaBusy.value = true
-  try {
-    const st = await api<any>('/api/pricing/mega/status')
-    if (!st.available) {
-      megaStatus.value = 'fora'
-      megaStatusInfo.value = st.error || 'serviço do MEGA não está no ar'
-      toast.error('MEGA fora do ar', [st.error || 'serviço não está no ar'])
-      return
-    }
-    if (!st.logged_in) {
-      megaStatus.value = 'desconectado'
-      abrirMegaLogin('previa')
-      return
-    }
-    megaStatus.value = 'conectado'
-    megaStatusInfo.value = st.email || ''
-    await megaDryRun()
-  } catch (e: any) {
-    toast.error('MEGA', [megaErrMsg(e)])
-  } finally {
-    megaBusy.value = false
-  }
-}
-
-async function megaDryRun() {
-  const rep = await api<any>('/api/pricing/mega/sync', {
-    method: 'POST',
-    body: { dry_run: true, only_missing: true },
-  })
-  megaPreview.value = rep
-  showMegaPreview.value = true
-}
-
-async function submitMegaLogin() {
-  if (megaLoginBusy.value) return
-  megaLoginBusy.value = true
-  megaLoginErr.value = ''
-  try {
-    const res = await api<any>('/api/pricing/mega/login', {
-      method: 'POST',
-      body: {
-        email: megaLoginForm.email.trim(),
-        password: megaLoginForm.password,
-        code: megaLoginForm.code.trim() || null,
-      },
-    })
-    if (!res.ok) {
-      megaLoginErr.value = res.message || 'login falhou — confira email e senha'
-      return
-    }
-    showMegaLogin.value = false
-    megaLoginForm.password = ''
-    megaLoginForm.code = ''
-    megaStatus.value = 'conectado'
-    megaStatusInfo.value = megaLoginForm.email.trim()
-    if (megaLoginDepois.value !== 'previa') {
-      toast.success('MEGA conectado')
-      return
-    }
-    toast.success('MEGA conectado', ['Buscando pastas de fotos…'])
-    megaBusy.value = true
-    try {
-      await megaDryRun()
-    } finally {
-      megaBusy.value = false
-    }
-  } catch (e: any) {
-    megaLoginErr.value = megaErrMsg(e)
-  } finally {
-    megaLoginBusy.value = false
-  }
-}
-
-async function megaApply() {
-  if (megaApplyBusy.value) return
-  megaApplyBusy.value = true
-  try {
-    const rep = await api<any>('/api/pricing/mega/sync', {
-      method: 'POST',
-      body: { dry_run: false, only_missing: true },
-    })
-    showMegaPreview.value = false
-    const lines = [`${rep.applied} produto(s) ligados à pasta do MEGA`]
-    if (rep.errors?.length) {
-      lines.push(`${rep.errors.length} erro(s) ao gerar link`)
-      toast.warning('Pastas vinculadas', lines)
-    } else {
-      toast.success('Pastas vinculadas', lines)
-    }
-    await loadProducts()
-    // Reconta fotos/vídeos/embalagens em segundo plano (não segura o
-    // fechamento do modal).
-    void megaCountsRefresh(true)
-  } catch (e: any) {
-    toast.error('Vincular pastas', [megaErrMsg(e)])
-  } finally {
-    megaApplyBusy.value = false
-  }
-}
-
-// -- contagem de fotos/vídeos/embalagens por pasta (mega-find via sidecar)
-// Botão "Recontar fotos e embalagens" do topo e da prévia; a API grava
-// fotos_count/videos_count/embalagens_count e a hora da contagem.
-const megaCountsBusy = ref(false)
-async function megaCountsRefresh(silent = false) {
-  if (megaCountsBusy.value) return
-  megaCountsBusy.value = true
-  try {
-    const rep = await api<any>('/api/pricing/mega/counts/refresh', {
-      method: 'POST',
-      body: {},
-    })
-    await loadProducts()
-    if (!silent)
-      toast.success('Fotos e embalagens recontadas', [
-        `${rep.folders_counted} pasta(s) contadas`,
-        `${rep.products_updated} produto(s) atualizados`,
-      ])
-  } catch (e: any) {
-    if (!silent) toast.error('Recontar fotos e embalagens', [megaErrMsg(e)])
-  } finally {
-    megaCountsBusy.value = false
-  }
-}
-
-// -- criação da estrutura de pastas marca/modelo no MEGA ---------------
-// Pasta principal sugerida = departamento ativo (espelha /Celular, /Malas,
-// /Eletro no MEGA — mesma organização das abas do DaVinci).
-const MEGA_PASTA_POR_DEPT: Record<string, string> = {
-  celular: 'Celular',
-  mala: 'Malas',
-  eletro: 'Eletro',
-}
-const showMegaScaffold = ref(false)
-const megaScaffoldBrand = ref('')
-const megaScaffoldText = ref('')
-const megaScaffoldBusy = ref(false)
-const megaScaffoldCount = computed(
-  () => megaScaffoldText.value.split('\n').map(s => s.trim()).filter(Boolean).length,
-)
-
-// Sugere uma pasta por MODELO a partir dos produtos sem link: corta
-// tamanho/kit de mala ("M2 listrada mala 12+18" → "M2 listrada") e
-// memória/cor de eletrônico ("uranyx Fossibot S7 8.128 - …" → "Fossibot S7"),
-// então várias linhas da tabela apontam pra mesma pasta de fotos.
-function suggestMegaFolders(): string[] {
-  const out: string[] = []
-  const seen = new Set<string>()
-  for (const p of products.value) {
-    if (p.fotos_url) continue
-    let n = (p.name || '').trim()
-    if (!n) continue
-    if (/^uranyx\s/i.test(n)) {
-      n = n.split(/\s+-\s+/)[0].replace(/^uranyx\s+/i, '')
-      n = n.replace(/\s+\d+\.\d+.*$/, '').replace(/\s*\(.*$/, '')
-    } else if (/\b(mala|maleta)\b/i.test(n)) {
-      n = n.replace(/\s+(mala|maleta)\b.*$/i, '')
-    } else {
-      n = n.split(/\s+-\s+/)[0].replace(/\s+\d+\.\d+.*$/, '')
-    }
-    n = n.replace(/\s*\+\s*acess\w*.*$/i, '').trim()
-    if (!n) continue
-    const key = n.toLowerCase()
-    if (!seen.has(key)) {
-      seen.add(key)
-      out.push(n)
-    }
-  }
-  const norm = (s: string) =>
-    s.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
-      .replace(/[^a-z0-9]+/g, ' ').trim()
-  // descarta nome que é prefixo de outro ("M2" × "M2 listrada") pra não
-  // criar pastas ambíguas no matching
-  return out.filter(a => !out.some(b => b !== a && norm(b).startsWith(norm(a) + ' ')))
-}
-
-function openMegaScaffold() {
-  if (!megaScaffoldBrand.value.trim())
-    megaScaffoldBrand.value = MEGA_PASTA_POR_DEPT[department.value] ?? ''
-  if (!megaScaffoldText.value.trim())
-    megaScaffoldText.value = suggestMegaFolders().join('\n')
-  showMegaScaffold.value = true
-}
-
-async function megaScaffoldCreate() {
-  const brand = megaScaffoldBrand.value.trim()
-  const names = megaScaffoldText.value.split('\n').map(s => s.trim()).filter(Boolean)
-  if (!brand || !names.length || megaScaffoldBusy.value) return
-  megaScaffoldBusy.value = true
-  try {
-    const rep = await api<any>('/api/pricing/mega/scaffold', {
-      method: 'POST',
-      body: { brand, names },
-    })
-    const lines = [
-      `${rep.folders_created} pasta(s) em ${rep.brand_path}`,
-      `${rep.applied} produto(s) receberam o link`,
-    ]
-    if (rep.unmatched_products?.length)
-      lines.push(`${rep.unmatched_products.length} produto(s) continuam sem pasta`)
-    if (rep.errors?.length) {
-      toast.warning('Estrutura criada com avisos', [...lines, ...rep.errors.slice(0, 3)])
-    } else {
-      toast.success('Estrutura criada no MEGA', lines)
-    }
-    showMegaScaffold.value = false
-    await loadProducts()
-    await megaDryRun()
-  } catch (e: any) {
-    toast.error('Criar pastas no MEGA', [megaErrMsg(e)])
-  } finally {
-    megaScaffoldBusy.value = false
-  }
-}
-
-// -- painel de mídias do produto (MidiasProdutoDrawer) ------------------
-// Substitui a célula antiga (câmera + lápis + upload de 10px + campo que
-// gravava o link ao sair dele): a célula virou uma etiqueta com texto e o
-// clique abre o painel com fotos, vídeos e embalagens do produto.
-type AbaMidias = 'fotos' | 'videos' | 'embalagens'
-type CamposMidias = Partial<Pick<PricingProduct,
-  | 'fotos_url' | 'fotos_path' | 'embalagens_url' | 'embalagens_path'
-  | 'fotos_count' | 'videos_count' | 'embalagens_count' | 'midias_contadas_em'>>
-
-// Guarda só o id: se a lista for recarregada com o painel aberto, o painel
-// continua olhando a linha nova (e não um objeto que saiu da tabela).
-const midiasProdutoId = ref<string | null>(null)
-const midiasAba = ref<AbaMidias>('fotos')
-const midiasEnviandoId = ref<string | null>(null)
-const midiasProduto = computed(() =>
-  midiasProdutoId.value ? products.value.find((x) => x.id === midiasProdutoId.value) ?? null : null,
-)
-
-function abrirMidias(p: PricingProduct, aba: AbaMidias) {
-  midiasAba.value = aba
-  midiasProdutoId.value = p.id
-}
-
-function fecharMidias() {
-  midiasProdutoId.value = null
-  midiasEnviandoId.value = null
-}
-
-// Linhas que apontam pra MESMA pasta do MEGA (ex.: M2 listrada 12" e 18"):
-// o que se envia numa aparece em todas, e o painel avisa isso.
-function irmaosDe(p: PricingProduct): { id: string; sku: string; name: string }[] {
-  if (!p.fotos_path) return []
-  return products.value
-    .filter((x) => x.id !== p.id && x.fotos_path === p.fotos_path)
-    .map((x) => ({ id: x.id, sku: x.sku, name: x.name }))
-}
-
-// Aplica o que a API devolveu (envio, recontagem, troca de pasta) sem
-// recarregar a tabela inteira. A linha aberta recebe tudo; as irmãs — as que
-// JÁ apontavam pra pasta resultante — recebem link, contagens e embalagens,
-// porque são a mesma pasta no MEGA. Trocar ou desligar a pasta mexe só na
-// linha aberta (a API faz o mesmo), então quem ficou na pasta antiga não muda.
-//
-// A linha é achada pelo `id` que o painel guardou no início da operação, e
-// não pelo painel aberto: fechar o painel no meio de um envio zera
-// midiasProdutoId, e o resultado que chegava depois (a pasta criada no 1º
-// lote) se perdia — a linha ficava "+ Adicionar" até o F5. `irmas`: o que
-// copiar para as irmãs (omitido = o mesmo da linha; false = não mexer —
-// ex.: troca de pasta cuja recontagem falhou, ver MidiasProdutoDrawer).
-function aplicarMidias(id: string, campos: CamposMidias, irmas?: CamposMidias | false) {
-  const aberto = products.value.find((x) => x.id === id)
-  if (!aberto) return
-  const semIndefinidos = (c: CamposMidias) => Object.fromEntries(
-    Object.entries(c).filter(([, v]) => v !== undefined),
-  ) as CamposMidias
-  const presentes = semIndefinidos(campos)
-  const pathNovo = 'fotos_path' in presentes ? presentes.fotos_path ?? null : aberto.fotos_path
-  if (pathNovo && irmas !== false) {
-    const { fotos_path: _ignorado, ...paraIrmas } = semIndefinidos(irmas ?? presentes)
-    for (const x of products.value) {
-      if (x.id !== aberto.id && x.fotos_path === pathNovo) Object.assign(x, paraIrmas)
-    }
-  }
-  Object.assign(aberto, presentes)
-}
-
-function onMidiasEnviando(ativo: boolean) {
-  midiasEnviandoId.value = ativo ? midiasProdutoId.value : null
-}
-
-// Etiqueta da célula Fotos: texto visível, sem nada escondido no hover.
-function rotuloFotos(p: PricingProduct): { linha1: string; linha2: string | null; tom: 'vazio' | 'ver' | 'ambar' | 'ok' } {
-  if (semPasta(p)) return { linha1: '+ Adicionar', linha2: null, tom: 'vazio' }
-  if (p.fotos_count == null) return { linha1: 'Ver pasta', linha2: null, tom: 'ver' }
-  const f = p.fotos_count
-  const v = p.videos_count ?? 0
-  if (f === 0 && v === 0) return { linha1: 'Pasta vazia', linha2: null, tom: 'ambar' }
-  return {
-    linha1: `${f} ${f === 1 ? 'foto' : 'fotos'}`,
-    linha2: v > 0 ? `${v} ${v === 1 ? 'vídeo' : 'vídeos'}` : null,
-    tom: 'ok',
-  }
-}
-
-function rotuloEmbalagens(p: PricingProduct): { texto: string; tom: 'vazio' | 'ver' | 'ambar' | 'ok' } {
-  if (!p.embalagens_path) return { texto: '+ Adicionar', tom: 'vazio' }
-  const n = p.embalagens_count
-  if (n == null) return { texto: 'Ver pasta', tom: 'ver' }
-  if (n === 0) return { texto: 'Pasta vazia', tom: 'ambar' }
-  return { texto: `${n} ${n === 1 ? 'arquivo' : 'arquivos'}`, tom: 'ok' }
-}
-
-// Mesmo peso visual do badge da coluna Tabela, com borda pra parecer botão.
-// Uma linha só (M-9): "3 fotos" e "2 vídeos" lado a lado, para a linha da
-// tabela não crescer.
-const ETIQUETA_MIDIA_BASE = 'inline-flex items-center justify-center gap-1 whitespace-nowrap min-w-[5.5rem] px-2 py-0.5 rounded border text-[11px] font-medium leading-tight transition-colors'
-function classeEtiquetaMidia(tom: 'vazio' | 'ver' | 'ambar' | 'ok' | 'enviando'): string {
-  switch (tom) {
-    case 'vazio': return `${ETIQUETA_MIDIA_BASE} border-dashed border-muted-foreground/40 text-muted-foreground hover:border-blue-400 hover:text-blue-700 dark:hover:text-blue-300`
-    case 'ver': return `${ETIQUETA_MIDIA_BASE} border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200`
-    case 'ambar': return `${ETIQUETA_MIDIA_BASE} border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-700 dark:bg-amber-900/30 dark:text-amber-200`
-    case 'enviando': return `${ETIQUETA_MIDIA_BASE} border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-800 dark:bg-blue-900/30 dark:text-blue-200`
-    default: return `${ETIQUETA_MIDIA_BASE} border-sky-200 bg-sky-50 text-sky-800 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-900/30 dark:text-sky-200`
-  }
-}
-
-// =========================================================== product inline edit
-
-// Coluna "Garantia (meses)" (06/11/2026): o texto digitado vira o número que
-// vai no PATCH. Vazio/"-"/"—" = null (apaga o prazo); inteiro de 0 a 120 = o
-// número (0 = sem garantia, "se for avulso não tem garantia"); qualquer outra
-// coisa (121, "12,5", "abc") = undefined, e a célula não envia nada e avisa.
-const GARANTIA_MESES_MAX = 120
-function lerGarantiaMeses(raw: string): number | null | undefined {
-  const t = raw.trim()
-  if (!t || t === '-' || t === '—') return null
-  if (!/^\d+$/.test(t)) return undefined
-  const n = parseInt(t, 10)
-  if (!Number.isFinite(n) || n < 0 || n > GARANTIA_MESES_MAX) return undefined
-  return n
-}
+// =========================================================== edição de célula da grade
+// M-529 (06/12/2026): a sub-aba Produtos saiu (o MEGA, as fotos e o filtro Mídias foram para o
+// Produtos 2; incluir e excluir linha saíram com a M-526; a Validade é editada só na Certificações;
+// a Garantia, a Categoria de venda, o SKU e o nome vêm do cadastro do produto). Na grade sobram as
+// células de custo — kit 1…kit 8 (Celular) e custo (Mala e Eletro), só leitura depois da carga da
+// M-526 — e o Catálogo, todas pelo mesmo PATCH /api/pricing/products/{id}.
 
 function startEditProduct(p: PricingProduct, field: string) {
   if (!canEditProdutos.value) return
@@ -3392,10 +2697,8 @@ function startEditProduct(p: PricingProduct, field: string) {
   ) {
     commitEditProduct()
   }
-  // Validade: só produto com certificado (a data é o Fim do certificado).
-  if (field === 'certificado_fim' && !p.certificacao) return
   editing.value = { id: p.id, field }
-  const raw = field === 'certificado_fim' ? p.certificacao?.fim : (p as any)[field]
+  const raw = (p as any)[field]
   editValue.value = raw == null ? '' : String(raw)
   focusEditInput()
 }
@@ -3411,35 +2714,21 @@ function commitEditProduct(): void {
   const raw = editValue.value.trim()
   editing.value = null
   editValue.value = ''
-  // Validade: o <input type="date"> entrega "" tanto para o campo apagado
-  // quanto para a data incompleta ou que não existe (30/02) — só
-  // validity.badInput separa os dois. Data ruim avisa e não envia; senão
-  // apagaria o Fim do certificado de todos os produtos dele.
-  if (field === 'certificado_fim' && dataIncompleta(editInputRef.value)) {
-    productsErr.value = VALIDADE_INCOMPLETA
-    return
-  }
   void _patchProduct(id, field, raw)
 }
 
+// O aviso de quando a célula não grava (o que a célula é, para o título e as frases).
+function nomeDaCelula(field: string): string {
+  return field === 'preco_catalogo' ? 'o Catálogo' : 'o custo'
+}
+
 async function _patchProduct(id: string, field: string, raw: string) {
-  const p =
-    products.value.find((x) => x.id === id) ??
-    grid.value?.products.find((x) => x.id === id)
+  const p = grid.value?.products.find((x) => x.id === id)
   if (!p) return
 
   const payload: Record<string, unknown> = {}
 
-  if (field === 'sku' || field === 'name') {
-    if (!raw) return
-    payload[field] = raw
-  } else if (field === 'department') {
-    payload.department = raw
-  } else if (field === 'product_type') {
-    const n = parseInt(raw)
-    if (!Number.isFinite(n)) return
-    payload.product_type = n
-  } else if (field.startsWith('cost_kit')) {
+  if (field.startsWith('cost_kit')) {
     if (!raw || raw === '-' || raw === '—') {
       if (field === 'cost_kit1') payload[field] = '0'
       else payload[field] = null
@@ -3449,60 +2738,30 @@ async function _patchProduct(id: string, field: string, raw: string) {
       payload[field] = n.toFixed(2)
     }
   } else if (field === 'preco_catalogo') {
-    // Coluna Catálogo: vazio = sem preço de catálogo (NULL), nunca 0.
+    // Coluna Catálogo: vazio (ou 0) = sem preço de catálogo (NULL), nunca 0.
     if (!raw || raw === '-' || raw === '—') {
       payload.preco_catalogo = null
     } else {
       const n = parseDec(raw)
-      if (Number.isNaN(n) || n < 0) return
+      if (Number.isNaN(n) || n < 0) {
+        toast.error('Não salvou o Catálogo', `Preço inválido ("${raw}") — use só números, ex.: 674,50. Vazio tira o preço de catálogo.`)
+        return
+      }
       payload.preco_catalogo = n > 0 ? n.toFixed(2) : null
     }
-  } else if (field === 'garantia_meses') {
-    const n = lerGarantiaMeses(raw)
-    if (n === undefined) {
-      productsErr.value = `Garantia: prazo inválido ("${raw}") — use um número inteiro de meses, de 0 (sem garantia) a ${GARANTIA_MESES_MAX}, ou deixe vazio para tirar o prazo`
-      return
-    }
-    // Sem mudança não manda PATCH: o servidor grava a vigência a cada troca.
-    if (productsErr.value?.startsWith('Garantia:')) productsErr.value = null
-    if ((p.garantia_meses ?? null) === n) return
-    // Apagar o prazo que vem do certificado tiraria o de todos os produtos
-    // dele: não manda (o servidor também recusa, 422 garantia_do_certificado).
-    if (n === null && garantiaDoCertificado(p)) {
-      productsErr.value = GARANTIA_DO_CERTIFICADO
-      return
-    }
-    payload.garantia_meses = n
-  } else if (field === 'certificado_fim') {
-    // Validade (06/11/2026): grava o Fim do certificado do produto.
-    if (!p.certificacao) return
-    const fim = lerDataValidade(raw)
-    if (fim === undefined) {
-      productsErr.value = `Validade: data inválida ("${raw}") — escolha a data no calendário, ou apague para tirar a validade`
-      return
-    }
-    if (productsErr.value?.startsWith('Validade:')) productsErr.value = null
-    if ((p.certificacao.fim ?? null) === fim) return
-    payload.certificado_fim = fim
-  } else if (field === 'description' || field === 'model' || field === 'ean') {
-    payload[field] = raw || null
+    // Sem mudança não manda PATCH.
+    const antes = p.preco_catalogo == null || p.preco_catalogo === '' ? null : Number(p.preco_catalogo)
+    const depois = payload.preco_catalogo == null ? null : Number(payload.preco_catalogo)
+    if (antes === depois || (antes === 0 && depois === null)) return
   } else {
     return
   }
 
-  // Optimistic update: paint the new value immediately, both on the
-  // products list and the grid mirror, so the user sees the change without
+  // Optimistic update: paint the new value immediately so the user sees the change (and the
+  // dependent prices: the kit columns for a kit, the ML Catálogo columns for the Catálogo) without
   // waiting on the network. Failures revert via loadGrid below.
-  // A Validade não é campo da linha: pinta o Fim do certificado dela.
-  if (field === 'certificado_fim') {
-    if (p.certificacao) p.certificacao = { ...p.certificacao, fim: payload.certificado_fim as string | null }
-  } else {
-    Object.assign(p, payload)
-    const gp0 = grid.value?.products.find((x) => x.id === id)
-    if (gp0 && gp0 !== p) Object.assign(gp0, payload)
-  }
-  const mudaPreco = field.startsWith('cost_kit') || field === 'preco_catalogo'
-  if (mudaPreco) recomputeCellsForProduct(id)
+  Object.assign(p, payload)
+  recomputeCellsForProduct(id)
 
   try {
     const updated = await api<PricingProduct>(`/api/pricing/products/${id}`, {
@@ -3510,15 +2769,6 @@ async function _patchProduct(id: string, field: string, raw: string) {
       body: payload,
     })
     Object.assign(p, updated)
-    const gp = grid.value?.products.find((x) => x.id === id)
-    if (gp && gp !== p) Object.assign(gp, updated)
-    // As outras linhas do mesmo certificado, pelo que o SERVIDOR devolveu (o
-    // certificado pode ter ganhado ou perdido a garantia depois que a tela
-    // abriu): a Garantia só vai para todas quando a resposta diz que o
-    // certificado tem garantia — aí o servidor passou o prazo a todos.
-    if (field === 'certificado_fim' || field === 'garantia_meses') {
-      espelharCertificado(updated, field === 'garantia_meses')
-    }
     flash(id, field)
     // SSH parity: do NOT reload the whole grid after a cost edit. The
     // server response already carries the canonical row, and recomputing
@@ -3526,173 +2776,29 @@ async function _patchProduct(id: string, field: string, raw: string) {
     // prices. A full loadGrid() here used to occasionally overwrite the
     // freshly-saved value with stale data, producing the "I typed 20 and
     // it snapped back to 4000" bug.
-    if (mudaPreco) {
-      if (isAdmin.value) recomputeCellsForProduct(id)
-      else if (grid.value) void loadGrid()
-    }
+    if (isAdmin.value) recomputeCellsForProduct(id)
+    else if (grid.value) void loadGrid()
   } catch (e: any) {
-    productsErr.value = erroDoProduto(e?.data?.detail?.code)
-    // M-526 (fechamento): na aba Vendas (a grade) o aviso de productsErr não aparece (ele fica na
-    // sub-aba Produtos) — a recusa da célula de custo/kit (409 "vem do cadastro") sai como as
-    // outras células da grade que gravam (Ads, margem, prazo): o aviso "Não salvou …". As outras
-    // recusas saem em português, como as do Ads (textoErroAds) — nunca o código ("save_failed").
-    if (tab.value === 'tabela') {
-      const status = e?.status ?? e?.response?.status
-      toast.error(
-        'Não salvou o custo',
-        e?.data?.detail?.code === CODE_LINHAS_DO_CADASTRO
-          ? productsErr.value
-          : status === 403
-            ? 'Sem permissão para alterar o custo.'
-            : status === 404
-              ? 'Produto não encontrado — recarregue a página.'
-              : 'Tente de novo; voltou ao que está salvo.',
-      )
+    // M-526 (fechamento): a recusa da célula de custo/kit (409 "vem do cadastro") e as outras
+    // recusas saem em português no aviso "Não salvou …", como as outras células da grade que
+    // gravam (Ads, margem, prazo) — nunca o código ("save_failed").
+    const code = e?.data?.detail?.code
+    const status = e?.status ?? e?.response?.status
+    const oQue = nomeDaCelula(field)
+    let texto = 'Tente de novo; voltou ao que está salvo.'
+    if (code === CODE_LINHAS_DO_CADASTRO) {
+      // A carga foi gravada com a tela aberta: a frase, e a marca é relida (a célula passa a ser
+      // só leitura).
+      void loadLinhasDoCadastro()
+      texto = LINHAS_DO_CADASTRO
+    } else if (status === 403) {
+      texto = `Sem permissão para alterar ${oQue}.`
+    } else if (status === 404) {
+      texto = 'Produto não encontrado — recarregue a página.'
     }
+    toast.error(`Não salvou ${oQue}`, texto)
     // Revert the optimistic update on failure by re-fetching.
     if (grid.value) await loadGrid()
-    else await loadProducts()
-  }
-}
-
-async function toggleActive(p: PricingProduct) {
-  try {
-    const updated = await api<PricingProduct>(`/api/pricing/products/${p.id}`, {
-      method: 'PATCH',
-      body: { is_active: !p.is_active },
-    })
-    Object.assign(p, updated)
-  } catch (e: any) {
-    productsErr.value = e?.data?.detail?.code ?? 'toggle_failed'
-  }
-}
-
-// Excluir o produto leva a pasta dele no MEGA para a LIXEIRA do MEGA
-// (Eduardo 29/09: "quando eu remover um produto, ele tem que remover do MEGA
-// também") — menos quando outra linha usa a mesma pasta. A confirmação diz
-// antes o que vai acontecer; a API decide de novo (outras linhas podem não
-// estar carregadas nesta tela) e o aviso final conta o que aconteceu.
-async function deleteProduct(p: PricingProduct) {
-  const pasta = (p.fotos_path || '').trim()
-  const irmas = pasta ? products.value.filter((x) => x.id !== p.id && x.fotos_path === p.fotos_path) : []
-  let aviso = ''
-  if (pasta && irmas.length) {
-    aviso = `\n\nA pasta no MEGA (${pasta}) NÃO será apagada: ela também é usada por ${irmas.map((x) => x.sku).join(', ')}.`
-  } else if (pasta) {
-    const itens = [
-      p.fotos_count ? `${p.fotos_count} foto(s)` : '',
-      p.videos_count ? `${p.videos_count} vídeo(s)` : '',
-      p.embalagens_count ? `${p.embalagens_count} embalagem(ns)` : '',
-    ].filter(Boolean).join(', ')
-    aviso = `\n\nA pasta dele no MEGA (${pasta}${itens ? ` — ${itens}` : ''}) vai junto para a LIXEIRA do MEGA. Se foi engano, dá para recuperar pelo site do MEGA.`
-  }
-  if (!confirm(`Excluir produto "${p.sku}"?${aviso}`)) return
-  try {
-    const res = await api<any>(`/api/pricing/products/${p.id}`, { method: 'DELETE' })
-    products.value = products.value.filter((x) => x.id !== p.id)
-    const mega = res?.mega
-    if (mega === 'lixeira') toast.success('Produto excluído', `A pasta ${pasta} foi para a lixeira do MEGA`)
-    else if (mega === 'mantida') toast.info('Produto excluído', `A pasta ${pasta} continua no MEGA — usada por ${(res?.usada_por || []).join(', ')}`)
-    else if (mega === 'erro') toast.warning('Produto excluído, mas a pasta continua no MEGA', `O MEGA não respondeu (${res?.erro || 'fora do ar'}). Apague ${pasta} pelo site do MEGA.`)
-    else if (mega === 'fora_das_raizes') toast.info('Produto excluído', `A pasta ${pasta} fica no MEGA (fora de Celular/Malas/uranyx)`)
-  } catch (e: any) {
-    productsErr.value = erroDaLinha(e, 'delete_failed')
-  }
-}
-
-// =========================================================== add product row
-
-const showAddProd = ref(false)
-const newProd = reactive({
-  sku: '',
-  name: '',
-  product_type: 2,
-  cost_kit1: '0',
-  cost_kit2: '',
-  cost_kit3: '',
-  cost_kit4: '',
-  cost_kit5: '',
-  cost_kit6: '',
-  cost_kit7: '',
-  cost_kit8: '',
-  preco_catalogo: '',
-  ean: '',
-  description: '',
-  model: '',
-})
-const addingProd = ref(false)
-
-function openAddProd() {
-  if (deptSemLinhas.value || linhasDoCadastroLigado.value) return
-  newProd.sku = ''
-  newProd.name = ''
-  newProd.product_type = 2
-  newProd.cost_kit1 = '0'
-  newProd.cost_kit2 = ''
-  newProd.cost_kit3 = ''
-  newProd.cost_kit4 = ''
-  newProd.cost_kit5 = ''
-  newProd.cost_kit6 = ''
-  newProd.cost_kit7 = ''
-  newProd.cost_kit8 = ''
-  newProd.preco_catalogo = ''
-  newProd.ean = ''
-  newProd.description = ''
-  newProd.model = ''
-  showAddProd.value = true
-  nextTick(() => {
-    const el = document.getElementById('new-prod-sku') as HTMLInputElement | null
-    el?.focus()
-  })
-}
-
-async function submitNewProd() {
-  if (!newProd.sku.trim() || !newProd.name.trim()) return
-  addingProd.value = true
-  try {
-    // parseDec: aceita vírgula ("674,50"). Valor ilegível aborta com
-    // mensagem clara em vez de mandar "NaN" pro backend (422).
-    const k1 = parseDec(newProd.cost_kit1 || 0)
-    if (Number.isNaN(k1)) {
-      productsErr.value = `Kit 1: preço inválido ("${newProd.cost_kit1}") — use só números, ex.: 674,50`
-      return
-    }
-    const body: Record<string, unknown> = {
-      sku: newProd.sku.trim(),
-      name: newProd.name.trim(),
-      department: department.value,
-      product_type: newProd.product_type || 2,
-      cost_kit1: k1.toFixed(2),
-    }
-    for (let k = 2; k <= 8; k++) {
-      const v = (newProd as any)[`cost_kit${k}`]
-      if (!v) continue
-      const n = parseDec(v)
-      if (Number.isNaN(n)) {
-        productsErr.value = `Kit ${k}: preço inválido ("${v}") — use só números, ex.: 674,50`
-        return
-      }
-      body[`cost_kit${k}`] = n.toFixed(2)
-    }
-    if (newProd.preco_catalogo.trim()) {
-      const n = parseDec(newProd.preco_catalogo)
-      if (Number.isNaN(n) || n < 0) {
-        productsErr.value = `Catálogo: preço inválido ("${newProd.preco_catalogo}") — use só números, ex.: 674,50`
-        return
-      }
-      if (n > 0) body.preco_catalogo = n.toFixed(2)
-    }
-    if (newProd.ean) body.ean = newProd.ean
-    if (newProd.description) body.description = newProd.description
-    if (newProd.model) body.model = newProd.model
-    const created = await api<PricingProduct>('/api/pricing/products', { method: 'POST', body })
-    products.value.push(created)
-    showAddProd.value = false
-  } catch (e: any) {
-    productsErr.value = erroDaLinha(e, 'create_failed')
-    if (productsErr.value === LINHAS_DO_CADASTRO) showAddProd.value = false
-  } finally {
-    addingProd.value = false
   }
 }
 
@@ -5581,7 +4687,7 @@ const MOTIVOS_BLOQUEIO: Record<string, string> = {
   em_revisao: 'Anúncio de catálogo em revisão no Mercado Livre',
   encerrado: 'Anúncio de catálogo encerrado',
   sem_tipo: 'Conta sem tipo (clássico/premium)',
-  sem_preco_catalogo: 'Produto sem preço de catálogo (coluna Catálogo em Produtos)',
+  sem_preco_catalogo: 'Produto sem preço de catálogo (coluna Catálogo em Vendas)',
   so_catalogo: 'Este produto só tem anúncio de catálogo nesta conta — o preço vai pela coluna Catálogo',
 }
 
@@ -6118,7 +5224,7 @@ function tituloDoCadastro(prod: GridProduct, col: ColunaCadastro): string {
 type FiltroLinha = 'condicao' | 'modelo' | 'categoriaVenda' | 'condicaoVenda' | 'kit' | 'estoque' | 'v7' | 'v30' | 'reposicao' | 'pendencias'
   | FiltroPorValor
 type FiltroNumero = 'estoque' | 'v7' | 'v30' | 'reposicao'
-type FiltroPorValor = 'codigo' | ColunaCadastro | ColunaKit | 'custo' | `grupo:${string}` | `valores:${FiltroNumero}`
+type FiltroPorValor = 'codigo' | ColunaCadastro | ColunaKit | 'custo' | 'catalogo' | `grupo:${string}` | `valores:${FiltroNumero}`
 type OpcaoFiltro = { value: string; label: string }
 // "Sem condição" (linha sem nenhuma condição) — fica sempre por último.
 const SEM_CONDICAO = '__sem_condicao__'
@@ -6482,7 +5588,8 @@ const avisoFiltroSemNumero = computed(() => {
 // também têm a lista ('valores:estoque'...), embaixo das opções de sempre, com o seu "Marcar
 // todas · Limpar": as duas partes juntam ("e").
 function ehFiltroPorValor(f: string): f is FiltroPorValor {
-  return f === 'codigo' || f === 'custo' || ehColunaCadastro(f) || ehColunaKit(f) || f.startsWith('grupo:') || f.startsWith('valores:')
+  return f === 'codigo' || f === 'custo' || f === 'catalogo' || ehColunaCadastro(f) || ehColunaKit(f) || f.startsWith('grupo:')
+    || f.startsWith('valores:')
 }
 // O que a caixa do "Filtrar" mostra: Estoque, 7d, 30d e Reposição com a lista dos números embaixo.
 function filtrosDaCaixa(f: FiltroLinha): FiltroLinha[] {
@@ -6495,6 +5602,11 @@ function chavesPorValor(f: FiltroPorValor, prod: GridProduct): string[] {
     return codigos.length ? codigos : [EM_BRANCO]
   }
   if (f === 'custo') return [Number(prod.cost_kit1 || 0).toFixed(0)]
+  // M-529: o Catálogo como a célula mostra; sem preço de catálogo = "(em branco)".
+  if (f === 'catalogo') {
+    const t = textoCatalogo(prod)
+    return t === '—' ? [EM_BRANCO] : [t]
+  }
   if (ehColunaKit(f)) {
     const v = (prod as Record<string, unknown>)[`cost_${f}`]
     return v != null && v !== '' ? [Number(v).toFixed(0)] : [EM_BRANCO]
@@ -6722,6 +5834,11 @@ function textoExcelDaColuna(chave: ColunaLayout, p: GridProduct): string {
     case 'v30': return vendasEstado.value === 'ok' ? String(salesMap30d.value[p.id] ?? 0) : ''
     case 'reposicao': return reposicaoDe(p.id) != null ? String(reposicaoDe(p.id)) : ''
     case 'custo': return String(Number(p.cost_kit1 || 0).toFixed(0))
+    // M-529: o Catálogo agora é coluna do Layout (antes ia sempre, depois das fixas); vazio em branco.
+    case 'catalogo': {
+      const t = textoCatalogo(p)
+      return t === '—' ? '' : t
+    }
   }
   return ''
 }
@@ -6729,16 +5846,16 @@ function handleExportExcel() {
   if (!grid.value) return
   // As linhas são as da tela (busca e filtros do Layout, M-196). M-528 (06/12/2026): as colunas
   // seguem o Layout — as marcadas, na ordem da tela (antes iam sempre todas, na ordem de
-  // fábrica): SKU e Descrição, as do Layout (o Código com todos os códigos; vazio em branco), o
-  // Catálogo e as contas. As contas: todas as do departamento (sem os filtros da barra nem o Kit das
-  // contas, como sempre), menos os grupos escondidos no Layout, na ordem dos grupos. Cada valor vai
-  // entre aspas: a vírgula de "Avulso, Novo" não quebra o CSV.
+  // fábrica): SKU e Descrição, as do Layout (o Código com todos os códigos; vazio em branco; M-529:
+  // o Catálogo também, no lugar dele no Layout — antes ia sempre, depois das fixas) e as contas.
+  // As contas: todas as do departamento (sem os filtros da barra nem o Kit das contas, como
+  // sempre), menos os grupos escondidos no Layout, na ordem dos grupos. Cada valor vai entre
+  // aspas: a vírgula de "Avulso, Novo" não quebra o CSV.
   const accs = contasNaOrdemDoLayout(gridAccountsOrdenadas.value)
   const prods = filteredGridProducts.value
   const colunas = colunasDoLayout.value.filter((c) => colunaLayoutVisivel(c.chave))
   const headers = ['SKU', 'Descrição']
   for (const c of colunas) headers.push(ehColunaKit(c.chave) ? `Kit${numeroDaColunaKit(c.chave)}` : c.rotulo)
-  headers.push('Catálogo')
   for (const acc of accs) {
     const nome = [nomeColuna(acc), rotuloTipo(acc)].filter(Boolean).join(' ')
     headers.push(ehCatalogo(acc) ? `${nome} catálogo` : nome)
@@ -6746,7 +5863,6 @@ function handleExportExcel() {
   const rows = prods.map(p => {
     const row: string[] = [p.sku, p.name]
     for (const c of colunas) row.push(textoExcelDaColuna(c.chave, p))
-    row.push(p.preco_catalogo != null && p.preco_catalogo !== '' ? Number(p.preco_catalogo).toFixed(0) : '')
     for (const acc of accs) {
       const c = cellOf(p.id, acc.id)
       if (c?.cell_status === 'NA') row.push('NA')
@@ -7015,51 +6131,21 @@ function fmtMoney(v: string | number | null) {
   return n.toFixed(2)
 }
 
-function fmtBRL(v: string | number | null) {
-  if (v == null || v === '') return '—'
-  const n = Number(v)
-  if (Number.isNaN(n)) return '—'
-  return `R$ ${n.toFixed(0)}`
-}
-
-function tabelaName(p: PricingProduct): string {
-  const headers = TYPE_HEADERS.value
-  const list = headers[(p.department as DeptKey)] ?? headers.celular
-  const t = Math.max(1, Math.min(MAX_CATEGORIAS_VENDA, p.product_type || 1))
-  return list[t - 1] ?? '—'
-}
-
-// Uma cor por posição; 6..10 desde a M-93 (as 5 primeiras não mudaram).
-function tabelaBadgeClass(p: PricingProduct): string {
-  const t = Math.max(1, Math.min(MAX_CATEGORIAS_VENDA, p.product_type || 1))
-  switch (t) {
-    case 1: return 'bg-slate-100 text-slate-700'
-    case 2: return 'bg-blue-100 text-blue-700'
-    case 3: return 'bg-emerald-100 text-emerald-700'
-    case 4: return 'bg-orange-100 text-orange-700'
-    case 5: return 'bg-purple-100 text-purple-700'
-    case 6: return 'bg-pink-100 text-pink-700'
-    case 7: return 'bg-teal-100 text-teal-700'
-    case 8: return 'bg-amber-100 text-amber-800'
-    case 9: return 'bg-cyan-100 text-cyan-700'
-    case 10: return 'bg-lime-100 text-lime-800'
-    default: return 'bg-gray-100 text-gray-700'
-  }
-}
-
 // =========================================================== boot
 
 // Quem só tem Faturamento não carrega nada da Tabela de Preços (a API
 // recusaria). No Faturamento, só os departamentos e as contas, que os botões
-// "Celular (N contas)" mostram; produtos e integrações são das sub-abas.
+// "Celular (N contas)" mostram; as integrações são das sub-abas.
 // 04/12/2026: Tarefas e Resumo (botões de cima, como o Faturamento) também só
 // precisam dos departamentos. A Conferência (sub-aba) também: são os centros de
 // custo do Layout dela (M-427); o resto ela lê sozinha.
+// M-529 (06/12/2026): com a sub-aba Produtos fora, a lista /api/pricing/products não é mais lida
+// (a grade lê as linhas no /grid); a marca das linhas pelo cadastro é lida com a grade
+// (carregarExtrasDaTabela).
 if (podePrecos.value) {
   await loadSegments()
   await loadAccounts()
   if (!abaDeCima.value && tab.value !== 'conferencia') {
-    await loadProducts()
     await loadIntegrations()
   }
 } else if (tab.value === 'conferencia') {
@@ -7067,15 +6153,6 @@ if (podePrecos.value) {
   await loadSegments()
 }
 
-// Status do MEGA pra pílula do topo: uma vez por visita à aba Produtos e só
-// depois de montar — no servidor a chamada ao sidecar só atrasaria a página,
-// e mudar o estado antes da hidratação faria a pílula piscar.
-let paginaMontada = false
-function talvezCarregarMegaStatus() {
-  if (!paginaMontada || tab.value !== 'produtos' || !canEditProdutos.value) return
-  if (megaStatus.value != null) return
-  void carregarMegaStatus()
-}
 // Preferências deste navegador (02/11/2026): as caixas Kit e Estoque do menu
 // Layout (M-2, 17/11/2026; a margem da conferência saiu daqui e foi para o
 // servidor). Lidas só depois de montar (no servidor não há localStorage).
@@ -7095,8 +6172,6 @@ function gravarPreferencia(chave: string, valor: string) {
 }
 
 onMounted(() => {
-  paginaMontada = true
-  talvezCarregarMegaStatus()
   // M-528: as escondidas sem chave própria; quem ainda não tem a lista e tinha a caixa "Kit"
   // desmarcada começa com os 8 kits escondidos.
   const ocultasGuardadas = lerPreferencia(CHAVE_COLUNAS_OCULTAS)
@@ -7145,6 +6220,9 @@ function carregarExtrasDaTabela() {
   errosDaCelula.value = {}
   celulasRecentes.clear()
   void carregarConferencia()
+  // M-529: a marca das linhas pelo cadastro (kits só leitura) e as pendências do último acerto,
+  // que aparecem acima da grade (antes eram lidas com a lista da sub-aba Produtos).
+  void loadLinhasDoCadastro()
 }
 
 watch(
@@ -7157,10 +6235,6 @@ watch(
       // M-7: fora da aba Tabela a consulta de 30 s para (volta ao voltar).
       clearTimeout(timerConferencia)
       timerConferencia = null
-    }
-    if (t === 'produtos') {
-      loadAudit()
-      talvezCarregarMegaStatus()
     }
     // Ads da aba Contas (M-12): uma leitura por visita à aba e por departamento.
     if (t === 'contas') void carregarAds()
@@ -8519,899 +7593,6 @@ watch(department, async () => {
       </div>
     </section>
 
-    <!-- ============================================ PRODUTOS -->
-    <section v-else-if="tab === 'produtos'" class="space-y-3">
-      <!-- Pendências box (Custo divergente / Sem anúncio / Fora da tabela) -->
-      <div
-        v-if="!auditHidden && (auditLoading || auditLoaded || auditError)"
-        class="rounded border border-amber-300 bg-amber-50 p-3"
-      >
-        <div class="flex items-center justify-between">
-          <div class="text-sm font-semibold text-amber-800 flex items-center gap-2">
-            <AlertCircle class="h-4 w-4" />
-            <span v-if="auditLoading">Verificando pendências…</span>
-            <span v-else-if="auditPending.length === 0 && auditDismissed.length === 0">
-              Nenhuma pendência encontrada.
-            </span>
-            <span v-else>
-              {{ auditPending.length }} produto(s) do Bling com pendências
-              <span v-if="auditDismissed.length" class="font-normal text-amber-700">({{ auditDismissed.length }} dispensado(s))</span>
-            </span>
-          </div>
-          <div class="flex gap-2">
-            <button
-              v-if="canRefreshStock"
-              class="btn btn-sm"
-              :disabled="stockRefreshing"
-              title="Puxa o estoque atual do Bling e regrava — corrige números defasados (ex. kit com componente zerado)"
-              @click="refreshBlingStock"
-            >
-              <RefreshCw class="h-3.5 w-3.5 mr-1" :class="{ 'animate-spin': stockRefreshing }" /> Atualizar estoque do Bling
-            </button>
-            <button class="btn btn-sm" :disabled="auditLoading" @click="loadAudit">
-              <RefreshCw class="h-3.5 w-3.5 mr-1" :class="{ 'animate-spin': auditLoading }" /> Atualizar
-            </button>
-            <button class="btn btn-sm" @click="auditHidden = true">Ocultar</button>
-          </div>
-        </div>
-
-        <div v-if="auditError" class="mt-2 text-xs text-red-700">{{ auditError }}</div>
-
-        <div v-if="auditPending.length" class="mt-3 overflow-auto rounded border border-amber-200 bg-background max-h-[420px]">
-          <table class="w-full text-xs">
-            <thead class="bg-amber-100/60 sticky top-0">
-              <tr class="text-left">
-                <th class="px-2 py-1.5 font-semibold">SKU</th>
-                <th class="px-2 py-1.5 font-semibold">Produto</th>
-                <th class="px-2 py-1.5 font-semibold text-right w-20">Estoque</th>
-                <th class="px-2 py-1.5 font-semibold w-44">Contas</th>
-                <th class="px-2 py-1.5 font-semibold">Pendências</th>
-                <th class="px-2 py-1.5 font-semibold w-24"></th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="row in auditPending" :key="row.sku" class="border-t border-amber-100 align-top">
-                <td class="px-2 py-1.5 font-mono">{{ row.sku }}</td>
-                <td class="px-2 py-1.5">{{ row.title || '—' }}</td>
-                <td class="px-2 py-1.5 text-right tabular-nums">{{ row.stock ?? 0 }}</td>
-                <td class="px-2 py-1.5">
-                  <span v-if="row.account_count === 0" class="text-red-600 font-medium">Nenhuma</span>
-                  <span v-else>
-                    {{ row.account_count }} ({{ row.accounts.slice(0, 3).join(', ') }}{{ row.accounts.length > 3 ? ', ...' : '' }})
-                  </span>
-                </td>
-                <td class="px-2 py-1.5">
-                  <div class="flex flex-col gap-1">
-                    <div class="flex flex-wrap gap-1">
-                      <span v-for="iss in row.issues" :key="iss" :class="issueBadgeClass(iss)">{{ iss }}</span>
-                    </div>
-                    <div v-if="row.issues.includes('Custo divergente')" class="text-[10px] text-orange-700">
-                      Bling: R$ {{ row.bling_cost ?? '—' }} · Tabela: R$ {{ row.pricing_cost ?? '—' }}
-                      <span v-if="row.divergent_departments?.length" class="text-orange-500">
-                        ({{ row.divergent_departments.join(', ') }})
-                      </span>
-                    </div>
-                  </div>
-                </td>
-                <td class="px-2 py-1.5 text-right">
-                  <button class="btn btn-xs" @click="dismissAuditSku(row.sku)">Dispensar</button>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-
-        <div v-if="auditDismissed.length" class="mt-3">
-          <button class="text-xs text-amber-800 underline" @click="auditShowDismissed = !auditShowDismissed">
-            {{ auditShowDismissed ? 'Ocultar' : 'Dispensados' }} ({{ auditDismissed.length }})
-          </button>
-          <div v-if="auditShowDismissed" class="mt-2 overflow-auto rounded border border-amber-200 bg-background max-h-[280px]">
-            <table class="w-full text-xs">
-              <thead class="bg-amber-100/40 sticky top-0">
-                <tr class="text-left">
-                  <th class="px-2 py-1.5 font-semibold">SKU</th>
-                  <th class="px-2 py-1.5 font-semibold">Produto</th>
-                  <th class="px-2 py-1.5 font-semibold">Pendências</th>
-                  <th class="px-2 py-1.5 font-semibold w-24"></th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="row in auditDismissed" :key="row.sku" class="border-t border-amber-100">
-                  <td class="px-2 py-1.5 font-mono">{{ row.sku }}</td>
-                  <td class="px-2 py-1.5">{{ row.title || '—' }}</td>
-                  <td class="px-2 py-1.5">
-                    <span v-for="iss in row.issues" :key="iss" :class="issueBadgeClass(iss)" class="mr-1">{{ iss }}</span>
-                  </td>
-                  <td class="px-2 py-1.5 text-right">
-                    <button class="btn btn-xs" @click="undismissAuditSku(row.sku)">Restaurar</button>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h3 class="text-base font-semibold">
-            Produtos — {{ DEPARTMENTS.find(d => d.value === department)?.label }}
-          </h3>
-          <p class="text-xs text-muted-foreground">
-            {{ productsCurrent.length }} produto(s) — clique para editar
-          </p>
-        </div>
-        <div class="flex flex-wrap items-center justify-end gap-2">
-          <!-- MEGA: três controles visíveis no lugar do antigo "Fotos (MEGA)",
-               que escondia login, vínculo e contagem atrás de um clique só. -->
-          <template v-if="canEditProdutos">
-            <span
-              v-if="megaStatus === 'verificando' || megaStatus == null"
-              class="inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs text-muted-foreground"
-            >
-              <Loader2 class="h-3 w-3 animate-spin" /> Verificando MEGA…
-            </span>
-            <span
-              v-else-if="megaStatus === 'conectado'"
-              class="inline-flex items-center gap-1.5 rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-800 dark:border-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-200"
-              :title="megaStatusInfo ? `Conta: ${megaStatusInfo}` : undefined"
-            >
-              <span class="h-1.5 w-1.5 rounded-full bg-emerald-500"></span> MEGA conectado
-            </span>
-            <button
-              v-else-if="megaStatus === 'desconectado'"
-              class="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800 hover:bg-amber-100 dark:border-amber-700 dark:bg-amber-900/30 dark:text-amber-200"
-              title="Entrar na conta MEGA (feito uma vez; a sessão fica salva no servidor)"
-              @click="abrirMegaLogin(null)"
-            >
-              <span class="h-1.5 w-1.5 rounded-full bg-amber-500"></span> MEGA desconectado — Conectar
-            </button>
-            <button
-              v-else
-              class="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
-              :title="`${megaStatusInfo || 'serviço do MEGA não respondeu'} — clique para verificar de novo`"
-              @click="carregarMegaStatus"
-            >
-              <span class="h-1.5 w-1.5 rounded-full bg-slate-400"></span> MEGA fora do ar
-            </button>
-            <button
-              class="btn btn-sm"
-              :disabled="megaBusy"
-              title="Procura no MEGA uma pasta com o nome de cada produto sem pasta e mostra a prévia antes de gravar"
-              @click="megaSyncClick"
-            >
-              <Loader2 v-if="megaBusy" class="h-4 w-4 mr-1 animate-spin" />
-              <Link2 v-else class="h-4 w-4 mr-1" /> Vincular pastas pelo nome…
-            </button>
-            <button
-              class="btn btn-sm"
-              :disabled="megaCountsBusy"
-              title="Conta de novo as fotos, vídeos e embalagens de todas as pastas do MEGA"
-              @click="megaCountsRefresh()"
-            >
-              <Loader2 v-if="megaCountsBusy" class="h-4 w-4 mr-1 animate-spin" />
-              <RefreshCw v-else class="h-4 w-4 mr-1" />
-              {{ megaCountsBusy ? 'Recontando…' : 'Recontar fotos e embalagens' }}
-            </button>
-          </template>
-          <button v-if="canEditProdutos && !deptSemLinhas && !linhasDoCadastroLigado" class="btn btn-sm btn-primary" :disabled="showAddProd" @click="openAddProd">
-            <Plus class="h-4 w-4 mr-1" /> Adicionar Produto
-          </button>
-        </div>
-      </div>
-
-      <!-- M-526 item 9: a linha vem do cadastro do produto. Diz o que saiu, o que ficou e as
-           pendências da última volta do acerto sozinho (o que ele deixou como está). -->
-      <div
-        v-if="linhasDoCadastroLigado"
-        class="rounded border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-700 dark:bg-amber-900/30 dark:text-amber-200"
-        data-linhas-do-cadastro
-      >
-        <p>
-          <strong>{{ linhasDoCadastro?.mensagem || LINHAS_DO_CADASTRO }}</strong>
-          Aqui não se inclui nem se exclui linha, e o SKU, o Produto, a Tabela e os Kits só mudam lá (a linha se acerta sozinha em alguns minutos).
-          Catálogo, EAN, fotos do MEGA e Garantia continuam aqui.
-        </p>
-        <details v-if="pendenciasDoCadastro.length" class="mt-1" data-pendencias-do-cadastro>
-          <summary class="cursor-pointer font-medium">
-            {{ pendenciasDoCadastro.length }} pendência(s) do último acerto — o que ficou como está
-          </summary>
-          <ul class="mt-1 list-disc pl-5">
-            <li v-for="(t, i) in pendenciasDoCadastro" :key="i">{{ t }}</li>
-          </ul>
-        </details>
-      </div>
-
-      <!-- barra de filtros: busca + filtro de mídias (rotulado, sempre à vista) -->
-      <div class="flex flex-wrap items-center gap-3">
-        <input
-          v-model="searchProdutos"
-          placeholder="buscar SKU, nome, EAN…"
-          class="border rounded px-2 py-1 text-sm bg-background w-56"
-        />
-        <label class="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-          Mídias:
-          <!-- M-237 (02/12/2026): filtro ligado cheio na cor do tema (fundo, borda,
-               letra e seta); a lista aberta continua branca com letra preta. -->
-          <select
-            v-model="filtroMidias"
-            class="border rounded px-2 py-1 text-sm [&>option]:bg-background [&>option]:text-foreground"
-            :class="filtroMidias ? 'border-primary bg-primary font-medium text-primary-foreground' : 'bg-background text-foreground'"
-          >
-            <option value="">Todas</option>
-            <option value="sem_pasta">Sem pasta ({{ contagemFiltroMidias.sem_pasta }})</option>
-            <option value="sem_fotos">Sem fotos ({{ contagemFiltroMidias.sem_fotos }})</option>
-            <option value="sem_embalagem">Sem embalagem ({{ contagemFiltroMidias.sem_embalagem }})</option>
-          </select>
-        </label>
-        <button v-if="filtroMidias" class="text-xs text-muted-foreground underline" @click="filtroMidias = ''">
-          limpar filtro
-        </button>
-      </div>
-
-      <div v-if="productsErr" class="rounded border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm text-destructive flex items-center gap-2">
-        <AlertCircle class="h-4 w-4" /> {{ productsErr }}
-      </div>
-
-      <!-- M-237 (02/12/2026): .tabela-padrao (globals.css): sem linha vertical (saiu o
-           border border-border das células), cabeçalho e linha com o mouse na cor do
-           tema, células brancas com letra preta de 12px/400 no centro; SKU, Produto e
-           Descrição (texto comprido) à esquerda. Saíram o hover e a letra cinza.
-           Uma moldura só, a de fora, com raio de 4px (era 8px). -->
-      <div class="border rounded overflow-auto max-h-[calc(100vh-320px)]">
-        <table class="tabela-padrao w-full text-sm border-collapse">
-          <thead class="sticky top-0 bg-muted z-10">
-            <!-- Cabeçalho no formato da Tabela de Preços (M-9): 11px, peso 600,
-                 linha de 14px. SKU, Produto e EAN à esquerda; o resto centralizado. -->
-            <tr>
-              <th class="text-left px-2 py-2 text-[11px] font-semibold leading-[14px] min-w-[120px]">SKU</th>
-              <th class="text-left px-2 py-2 text-[11px] font-semibold leading-[14px] min-w-[200px]">Produto</th>
-              <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] min-w-[100px]">EAN</th>
-              <template v-if="department === 'mala'">
-                <th class="text-left px-2 py-2 text-[11px] font-semibold leading-[14px]">Descrição</th>
-                <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px]">Modelo</th>
-              </template>
-              <template v-if="mostraCertificado">
-                <th
-                  class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] min-w-[90px]"
-                  title="Modelo do certificado: o certificado é escolhido em Estoque › cadastro do produto › Certificado (vale para o SKU sem a tag). O Nº e a Validade vêm junto."
-                  data-col-cert-modelo
-                >Modelo</th>
-                <th
-                  class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] min-w-[120px]"
-                  title="Número do certificado (Anatel/Inmetro/Anvisa), copiado da Certificações."
-                >Nº certificado</th>
-                <th
-                  class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-24"
-                  title="Quantos dias faltam para o certificado vencer (coluna Validade da Certificações; a data aparece ao passar o mouse). Vermelho = vencido; âmbar = vence em menos de 30 dias. Clique para mudar a data: grava na Validade do certificado e vale para todos os produtos dele."
-                  data-col-cert-validade
-                >Validade</th>
-              </template>
-              <!-- Kit (M-9): coluna de ~98px; descrição em 11px, até 2 linhas. -->
-              <th v-for="k in kitCount" :key="`kith-${k}`" class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-[98px] min-w-[98px]" :title="kitTitulo(k)">
-                Kit {{ k }}
-                <span v-if="kitNome(k)" class="block text-[11px] leading-[14px] whitespace-normal line-clamp-2">{{ kitNome(k) }}</span>
-              </th>
-              <th
-                class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-24"
-                title="Preço base do anúncio de catálogo do Mercado Livre (R$), um por linha. As colunas do grupo ML Catálogo da tela Vendas somam margem, frete e comissão da conta de kit sobre este valor. Vazio = sem preço de catálogo (não envia)."
-              >Catálogo</th>
-              <th
-                class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-24"
-                title="Prazo da garantia do produto, em meses (0 = sem garantia). Aumentar vale para todas as vendas; diminuir só para as vendas a partir da mudança; corrigir no mesmo dia desfaz o valor anterior. Produto cujo certificado tem garantia: o prazo vem do certificado, e mudar aqui muda para todos os produtos dele."
-                data-col-garantia-meses
-              >Garantia (meses)</th>
-              <th
-                class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-28"
-                title="Fotos e vídeos do produto no MEGA. Clique na etiqueta para ver as fotos, enviar mais, baixar ou trocar a pasta."
-              >Fotos</th>
-              <th
-                class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-28"
-                title="Fotos da caixa, PDF da arte e outros arquivos de embalagem. Ficam na subpasta Embalagens, dentro da pasta de fotos do produto no MEGA, e não aparecem para as agências."
-              >Embalagens</th>
-              <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-24">Tabela</th>
-              <th
-                class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-20"
-                title="A prioridade é escolhida no Estoque, dentro do produto. Aqui é só leitura."
-                data-col-prioridade
-              >Prioridade</th>
-              <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-12"></th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-if="productsLoading && !products.length">
-              <td colSpan="999" class="text-center py-6 text-muted-foreground">
-                <Loader2 class="inline h-4 w-4 animate-spin" /> carregando…
-              </td>
-            </tr>
-            <tr v-else-if="!productsCurrent.length && !showAddProd">
-              <td colSpan="999" class="text-center py-6 text-muted-foreground">
-                {{ filtroMidias || searchProdutos.trim() ? 'Nenhum produto com esse filtro.' : 'Nenhum produto neste departamento.' }}
-              </td>
-            </tr>
-
-            <!-- add row -->
-            <tr v-if="showAddProd && !linhasDoCadastroLigado" class="bg-blue-50/40 dark:bg-blue-900/10">
-              <td class="px-1 py-1">
-                <input
-                  id="new-prod-sku"
-                  v-model="newProd.sku"
-                  type="text" placeholder="SKU"
-                  class="w-full text-xs border rounded px-1.5 py-1 bg-background font-mono"
-                  @keydown.enter="submitNewProd"
-                  @keydown.escape="showAddProd = false"
-                />
-              </td>
-              <td class="px-1 py-1">
-                <input
-                  v-model="newProd.name"
-                  type="text" placeholder="Nome"
-                  class="w-full text-xs border rounded px-1.5 py-1 bg-background"
-                  @keydown.enter="submitNewProd"
-                />
-              </td>
-              <td class="px-1 py-1">
-                <input
-                  v-model="newProd.ean"
-                  type="text" placeholder="EAN"
-                  class="w-full text-xs border rounded px-1.5 py-1 bg-background font-mono"
-                />
-              </td>
-              <template v-if="department === 'mala'">
-                <td class="px-1 py-1">
-                  <input v-model="newProd.description" type="text" placeholder="Descrição" class="w-full text-xs border rounded px-1.5 py-1 bg-background" />
-                </td>
-                <td class="px-1 py-1">
-                  <input v-model="newProd.model" type="text" placeholder="Modelo" class="w-full text-xs border rounded px-1.5 py-1 bg-background" />
-                </td>
-              </template>
-              <!-- Certificado: vem sozinho pelo código no nome, depois de salvar. -->
-              <template v-if="mostraCertificado">
-                <td v-for="i in 3" :key="`newcert-${i}`" class="px-1 py-1 text-center text-xs text-muted-foreground">—</td>
-              </template>
-              <td v-for="k in kitCount" :key="`newkit-${k}`" class="px-1 py-1">
-                <input v-model="(newProd as any)[`cost_kit${k}`]" type="text" inputmode="decimal" :placeholder="k === 1 ? '0.00' : ''" class="w-full text-xs border rounded px-1.5 py-1 bg-background text-center" />
-              </td>
-              <td class="px-1 py-1">
-                <input v-model="newProd.preco_catalogo" type="text" inputmode="decimal" placeholder="—" title="Preço de catálogo (opcional)" class="w-full text-xs border rounded px-1.5 py-1 bg-background text-center" />
-              </td>
-              <!-- Garantia (meses): define depois, na linha criada. -->
-              <td class="px-1 py-1 text-center text-xs text-muted-foreground">—</td>
-              <!-- Fotos e Embalagens: enviadas depois, pelo painel da linha criada. -->
-              <td class="px-1 py-1 text-center text-xs text-muted-foreground">—</td>
-              <td class="px-1 py-1 text-center text-xs text-muted-foreground">—</td>
-              <td class="px-1 py-1">
-                <select v-model.number="newProd.product_type" class="w-full text-xs border rounded px-1.5 py-1 bg-background text-center">
-                  <option
-                    v-for="(label, i) in (TYPE_HEADERS[department] ?? [])"
-                    :key="i"
-                    :value="i + 1"
-                  >
-                    {{ label }}
-                  </option>
-                </select>
-              </td>
-              <!-- Prioridade: só leitura (M-296); escolhida no Estoque, aparece na linha criada. -->
-              <td class="px-1 py-1 text-center text-xs text-muted-foreground">—</td>
-              <td class="px-1 py-1 text-center">
-                <div class="flex gap-0.5 justify-center">
-                  <button class="p-1 text-emerald-600 hover:bg-emerald-50 rounded" :disabled="addingProd" @click="submitNewProd">
-                    <Loader2 v-if="addingProd" class="h-3 w-3 animate-spin" />
-                    <Check v-else class="h-3 w-3" />
-                  </button>
-                  <button class="p-1 text-destructive hover:bg-destructive/10 rounded" @click="showAddProd = false">
-                    <X class="h-3 w-3" />
-                  </button>
-                </div>
-              </td>
-            </tr>
-
-            <!-- data rows -->
-            <!-- Todas as linhas com 33px (M-9): nada quebra linha nas
-                 células; texto longo é cortado com reticências. -->
-            <tr v-for="p in productsCurrent" :key="p.id" class="h-[33px] whitespace-nowrap" :class="{ 'opacity-50': !p.is_active }">
-              <td
-                class="px-2 py-1.5 text-xs font-mono cursor-pointer max-w-[220px]"
-                :class="{
-                  'ring-2 ring-blue-500 ring-inset bg-background': isEditing(p.id, 'sku'),
-                  'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(p.id, 'sku'),
-                  '!cursor-default': soLeituraDoCadastro('sku'),
-                }"
-                :title="soLeituraDoCadastro('sku') ? `${p.sku} — ${DICA_DO_CADASTRO}` : p.sku"
-                data-celula-sku
-                @click="!soLeituraDoCadastro('sku') && !isEditing(p.id, 'sku') && startEditProduct(p, 'sku')"
-              >
-                <input
-                  v-if="isEditing(p.id, 'sku')"
-                  :ref="setEditInputRef"
-                  v-model="editValue" type="text"
-                  class="w-full text-xs bg-transparent outline-none font-mono"
-                  @blur="commitEditProduct" @keydown.enter.prevent="commitEditProduct" @keydown.escape.prevent="cancelEdit"
-                />
-                <span v-else class="block truncate">{{ p.sku.length > 20 ? p.sku.slice(0, 20) + '…' : p.sku }}</span>
-              </td>
-              <td
-                class="px-2 py-1.5 text-xs text-left cursor-pointer"
-                :class="{ 'ring-2 ring-blue-500 ring-inset bg-background': isEditing(p.id, 'name'), 'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(p.id, 'name'), '!cursor-default': soLeituraDoCadastro('name') }"
-                :title="soLeituraDoCadastro('name') ? DICA_DO_CADASTRO : undefined"
-                data-celula-produto
-                @click="!soLeituraDoCadastro('name') && !isEditing(p.id, 'name') && startEditProduct(p, 'name')"
-              >
-                <input
-                  v-if="isEditing(p.id, 'name')"
-                  :ref="setEditInputRef"
-                  v-model="editValue" type="text"
-                  class="w-full text-xs bg-transparent outline-none"
-                  @blur="commitEditProduct" @keydown.enter.prevent="commitEditProduct" @keydown.escape.prevent="cancelEdit"
-                />
-                <span v-else class="block max-w-[320px] truncate" :title="p.name">{{ p.name }}</span>
-              </td>
-              <td
-                class="px-2 py-1.5 text-xs font-mono cursor-pointer max-w-[220px]"
-                :class="{ 'ring-2 ring-blue-500 ring-inset bg-background': isEditing(p.id, 'ean'), 'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(p.id, 'ean') }"
-                :title="p.ean || undefined"
-                @click="!isEditing(p.id, 'ean') && startEditProduct(p, 'ean')"
-              >
-                <input
-                  v-if="isEditing(p.id, 'ean')"
-                  :ref="setEditInputRef"
-                  v-model="editValue" type="text"
-                  class="w-full text-xs bg-transparent outline-none font-mono"
-                  @blur="commitEditProduct" @keydown.enter.prevent="commitEditProduct" @keydown.escape.prevent="cancelEdit"
-                />
-                <!-- EAN aceita até 1000 chars (vários códigos); truncado na célula,
-                     completo no hover e no clique-para-editar. -->
-                <span v-else class="block truncate">{{ p.ean || '—' }}</span>
-              </td>
-              <template v-if="department === 'mala'">
-                <td
-                  class="px-2 py-1.5 text-xs text-left cursor-pointer"
-                  :class="{ 'ring-2 ring-blue-500 ring-inset bg-background': isEditing(p.id, 'description'), 'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(p.id, 'description') }"
-                  @click="!isEditing(p.id, 'description') && startEditProduct(p, 'description')"
-                >
-                  <input
-                    v-if="isEditing(p.id, 'description')"
-                    :ref="setEditInputRef"
-                    v-model="editValue" type="text"
-                    class="w-full text-xs bg-transparent outline-none text-center"
-                    @blur="commitEditProduct" @keydown.enter.prevent="commitEditProduct" @keydown.escape.prevent="cancelEdit"
-                  />
-                  <span v-else class="block max-w-[260px] truncate" :title="p.description || undefined">{{ p.description || '—' }}</span>
-                </td>
-                <td
-                  class="px-2 py-1.5 text-xs text-center cursor-pointer"
-                  :class="{ 'ring-2 ring-blue-500 ring-inset bg-background': isEditing(p.id, 'model'), 'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(p.id, 'model') }"
-                  @click="!isEditing(p.id, 'model') && startEditProduct(p, 'model')"
-                >
-                  <input
-                    v-if="isEditing(p.id, 'model')"
-                    :ref="setEditInputRef"
-                    v-model="editValue" type="text"
-                    class="w-full text-xs bg-transparent outline-none text-center"
-                    @blur="commitEditProduct" @keydown.enter.prevent="commitEditProduct" @keydown.escape.prevent="cancelEdit"
-                  />
-                  <span v-else class="mx-auto block max-w-[200px] truncate" :title="p.model || undefined">{{ p.model || '—' }}</span>
-                </td>
-              </template>
-              <template v-if="mostraCertificado">
-                <!-- Modelo (M-69): só leitura; o certificado é escolhido em
-                     Estoque › cadastro do produto › Certificado (M-142).
-                     Conflito = os códigos da linha ligados a certificados
-                     diferentes: selo laranja com a explicação no balão. -->
-                <td
-                  class="px-2 py-1.5 text-xs text-center whitespace-nowrap"
-                  :title="certModeloTitulo(p)"
-                  data-cert-modelo
-                >
-                  <span class="inline-flex items-center gap-1">
-                    <span>{{ certModelo(p) }}</span>
-                    <span
-                      v-if="certConflitoTitulo(p)"
-                      class="rounded px-1 text-[10px] leading-4 bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300"
-                      :title="certConflitoTitulo(p)"
-                      data-cert-conflito
-                    >conflito</span>
-                  </span>
-                </td>
-                <td
-                  class="px-2 py-1.5 text-xs font-mono whitespace-nowrap text-center"
-                  :title="certTitulo(p.certificacao)"
-                  data-cert-numero
-                >{{ certNumero(p.certificacao) }}</td>
-                <!-- Validade (06/11/2026): editável por quem edita produtos,
-                     quando o produto tem certificado. Mostra os dias; ao
-                     clicar edita a data Fim DO CERTIFICADO (vale para todos
-                     os produtos dele). Sem certificado: só leitura. -->
-                <td
-                  class="px-2 py-1.5 text-xs whitespace-nowrap text-center tabular-nums"
-                  :class="[
-                    p.certificacao?.fim ? certValidadeClasse(p.certificacao) : '',
-                    {
-                      'cursor-pointer': canEditProdutos && !!p.certificacao,
-                      'ring-2 ring-blue-500 ring-inset bg-background': isEditing(p.id, 'certificado_fim'),
-                      'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(p.id, 'certificado_fim'),
-                    },
-                  ]"
-                  :title="validadeTitulo(p)"
-                  data-cert-validade
-                  @click="canEditProdutos && p.certificacao && !isEditing(p.id, 'certificado_fim') && startEditProduct(p, 'certificado_fim')"
-                >
-                  <input
-                    v-if="isEditing(p.id, 'certificado_fim')"
-                    :ref="setEditInputRef"
-                    v-model="editValue" type="date"
-                    class="w-full min-w-[118px] text-xs bg-transparent outline-none text-center"
-                    data-cert-validade-data
-                    @blur="commitEditProduct" @keydown.enter.prevent="commitEditProduct" @keydown.escape.prevent="cancelEdit"
-                  />
-                  <template v-else>{{ certValidade(p.certificacao) }}</template>
-                </td>
-              </template>
-              <!-- M-526 item 9: com as linhas pelo cadastro, o kit é só leitura (o kit 1 = o Custo
-                   do produto, o kit N = o custo do Composto "Kit N"). -->
-              <td
-                v-for="k in kitCount" :key="`kit-${k}`"
-                class="px-2 py-1.5 text-xs text-center cursor-pointer"
-                :class="{
-                  'ring-2 ring-blue-500 ring-inset bg-background': isEditing(p.id, `cost_kit${k}`),
-                  'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(p.id, `cost_kit${k}`),
-                  '!cursor-default': soLeituraDoCadastro(`cost_kit${k}`),
-                }"
-                :title="soLeituraDoCadastro(`cost_kit${k}`) ? DICA_DO_CADASTRO : undefined"
-                data-celula-kit
-                @click="!soLeituraDoCadastro(`cost_kit${k}`) && !isEditing(p.id, `cost_kit${k}`) && startEditProduct(p, `cost_kit${k}`)"
-              >
-                <input
-                  v-if="isEditing(p.id, `cost_kit${k}`)"
-                  :ref="setEditInputRef"
-                  v-model="editValue" type="text" inputmode="decimal"
-                  class="w-full text-xs bg-transparent outline-none text-center"
-                  @blur="commitEditProduct" @keydown.enter.prevent="commitEditProduct" @keydown.escape.prevent="cancelEdit"
-                />
-                <span v-else>{{ fmtBRL((p as any)[`cost_kit${k}`]) }}</span>
-              </td>
-              <!-- Catálogo: preço base do anúncio de catálogo do ML; edita igual
-                   aos kits. Vazio = "—" (sem preço de catálogo). -->
-              <td
-                class="px-2 py-1.5 text-xs text-center cursor-pointer"
-                :class="{
-                  'ring-2 ring-blue-500 ring-inset bg-background': isEditing(p.id, 'preco_catalogo'),
-                  'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(p.id, 'preco_catalogo'),
-                }"
-                @click="!isEditing(p.id, 'preco_catalogo') && startEditProduct(p, 'preco_catalogo')"
-              >
-                <input
-                  v-if="isEditing(p.id, 'preco_catalogo')"
-                  :ref="setEditInputRef"
-                  v-model="editValue" type="text" inputmode="decimal"
-                  class="w-full text-xs bg-transparent outline-none text-center"
-                  @blur="commitEditProduct" @keydown.enter.prevent="commitEditProduct" @keydown.escape.prevent="cancelEdit"
-                />
-                <span v-else>{{ fmtBRL(p.preco_catalogo) }}</span>
-              </td>
-              <!-- Garantia (meses), 06/11/2026: prazo único do produto, em
-                   todos os segmentos. Edita quem edita produtos (mesmo PATCH
-                   das outras células); vazio = "—" (sem prazo cadastrado);
-                   0 = "sem garantia" (o avulso). Produto cujo certificado
-                   tem garantia: o servidor grava no certificado e o prazo
-                   vale para todos os produtos dele (title avisa). -->
-              <td
-                class="px-2 py-1.5 text-xs text-center"
-                :class="{
-                  'cursor-pointer': canEditProdutos,
-                  'ring-2 ring-blue-500 ring-inset bg-background': isEditing(p.id, 'garantia_meses'),
-                  'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(p.id, 'garantia_meses'),
-                }"
-                :title="garantiaTitulo(p)"
-                data-col-garantia-meses
-                @click="canEditProdutos && !isEditing(p.id, 'garantia_meses') && startEditProduct(p, 'garantia_meses')"
-              >
-                <input
-                  v-if="isEditing(p.id, 'garantia_meses')"
-                  :ref="setEditInputRef"
-                  v-model="editValue" type="text" inputmode="numeric"
-                  placeholder="meses"
-                  class="w-full text-xs bg-transparent outline-none text-center"
-                  @blur="commitEditProduct" @keydown.enter.prevent="commitEditProduct" @keydown.escape.prevent="cancelEdit"
-                />
-                <span v-else>{{ p.garantia_meses == null ? '—' : p.garantia_meses === 0 ? 'sem garantia' : p.garantia_meses }}</span>
-              </td>
-              <!-- Fotos: etiqueta com texto (quantas fotos/vídeos, pasta vazia,
-                   sem pasta). O clique abre o painel de mídias na aba Fotos —
-                   ver, enviar, baixar e trocar a pasta moram lá. -->
-              <td class="px-1 py-1 text-center">
-                <span
-                  v-if="midiasEnviandoId === p.id"
-                  :class="classeEtiquetaMidia('enviando')"
-                >
-                  <span class="inline-flex items-center gap-1">
-                    <Loader2 class="h-3 w-3 animate-spin" /> Enviando…
-                  </span>
-                </span>
-                <span
-                  v-else-if="semPasta(p) && !canEditProdutos"
-                  class="text-xs"
-                >—</span>
-                <button
-                  v-else
-                  type="button"
-                  :class="classeEtiquetaMidia(rotuloFotos(p).tom)"
-                  :title="p.fotos_path ? `Pasta no MEGA: ${p.fotos_path}` : semPasta(p) ? 'Enviar as primeiras fotos ou escolher uma pasta do MEGA' : 'Abrir as fotos deste produto'"
-                  @click="abrirMidias(p, 'fotos')"
-                >
-                  <span>{{ rotuloFotos(p).linha1 }}</span>
-                  <span v-if="rotuloFotos(p).linha2" class="text-[10px] font-normal">{{ rotuloFotos(p).linha2 }}</span>
-                </button>
-              </td>
-              <!-- Embalagens: subpasta "Embalagens" dentro da pasta de fotos.
-                   Mesma etiqueta; o clique abre o painel na aba Embalagens. -->
-              <td class="px-1 py-1 text-center">
-                <span
-                  v-if="!p.embalagens_path && !canEditProdutos"
-                  class="text-xs"
-                >—</span>
-                <button
-                  v-else
-                  type="button"
-                  :class="classeEtiquetaMidia(rotuloEmbalagens(p).tom)"
-                  :title="p.embalagens_path ? `Pasta no MEGA: ${p.embalagens_path}` : 'Enviar fotos da caixa, PDF da arte etc.'"
-                  @click="abrirMidias(p, 'embalagens')"
-                >
-                  {{ rotuloEmbalagens(p).texto }}
-                </button>
-              </td>
-              <!-- M-526 item 9: a Tabela é a categoria de venda do produto (segment_id): com as linhas
-                   pelo cadastro, só leitura. -->
-              <td
-                class="px-2 py-1.5 text-xs text-center cursor-pointer"
-                :class="{ 'ring-2 ring-blue-500 ring-inset bg-background': isEditing(p.id, 'product_type'), 'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(p.id, 'product_type'), '!cursor-default': soLeituraDoCadastro('product_type') }"
-                :title="soLeituraDoCadastro('product_type') ? DICA_DO_CADASTRO : undefined"
-                data-celula-tabela
-                @click="!soLeituraDoCadastro('product_type') && !isEditing(p.id, 'product_type') && startEditProduct(p, 'product_type')"
-              >
-                <select
-                  v-if="isEditing(p.id, 'product_type')"
-                  :ref="setEditInputRef"
-                  v-model="editValue"
-                  class="w-full text-xs bg-background outline-none text-center"
-                  @blur="commitEditProduct" @change="commitEditProduct" @keydown.escape.prevent="cancelEdit"
-                >
-                  <option
-                    v-for="(label, i) in (TYPE_HEADERS[p.department as DeptKey] ?? [])"
-                    :key="i"
-                    :value="String(i + 1)"
-                  >
-                    {{ label }}
-                  </option>
-                </select>
-                <span v-else class="inline-block px-2 py-0.5 rounded text-[10px] font-medium" :class="tabelaBadgeClass(p)">
-                  {{ tabelaName(p) }}
-                </span>
-              </td>
-              <!-- Prioridade (M-296, 02/12/2026): só leitura, para todos (administrador
-                   também) — a prioridade do produto no Estoque para os números da linha,
-                   texto pronto do servidor. Sem menu, seta, caixinha, âmbar nem clique;
-                   12px, centralizado, na cor das outras células. Não cabe: "…" e o texto
-                   inteiro ao passar o mouse (a altura da linha não muda). -->
-              <td class="px-1 py-1 text-center text-xs" data-celula-prioridade>
-                <span class="block max-w-[72px] mx-auto truncate" :title="p.prioridade_produto || undefined">{{ p.prioridade_produto || '—' }}</span>
-              </td>
-              <td class="px-1 py-1 text-center">
-                <button
-                  v-if="canDeleteProdutos && !linhasDoCadastroLigado"
-                  class="p-1 text-destructive hover:bg-destructive/10 rounded"
-                  :title="`Excluir ${p.sku}`"
-                  @click="deleteProduct(p)"
-                >
-                  <Trash2 class="h-3 w-3" />
-                </button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-
-      <!-- MEGA: painel de mídias do produto (fotos, vídeos, embalagens) -->
-      <MidiasProdutoDrawer
-        v-if="midiasProduto"
-        :produto="midiasProduto"
-        :aba-inicial="midiasAba"
-        :pode-editar="canEditProdutos"
-        :irmaos="irmaosDe(midiasProduto)"
-        :aplicar="aplicarMidias"
-        @enviando="onMidiasEnviando"
-        @mega-desconectado="carregarMegaStatus"
-        @fechar="fecharMidias"
-      />
-
-      <!-- MEGA: modal de login -->
-      <div
-        v-if="showMegaLogin"
-        class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-        @click.self="showMegaLogin = false"
-      >
-        <div class="bg-background border rounded-lg shadow-xl w-full max-w-sm p-4 space-y-3">
-          <h3 class="text-sm font-semibold flex items-center gap-2">
-            <Camera class="h-4 w-4" /> Conectar conta MEGA
-          </h3>
-          <p class="text-xs text-muted-foreground">
-            Login feito uma única vez — a sessão fica salva no servidor.
-            A senha não é armazenada.
-          </p>
-          <input
-            v-model="megaLoginForm.email"
-            type="email" placeholder="email do MEGA"
-            class="w-full border rounded px-2 py-1.5 text-sm bg-background"
-          />
-          <input
-            v-model="megaLoginForm.password"
-            type="password" placeholder="senha do MEGA"
-            class="w-full border rounded px-2 py-1.5 text-sm bg-background"
-            @keydown.enter="submitMegaLogin"
-          />
-          <input
-            v-model="megaLoginForm.code"
-            type="text" placeholder="código 2FA (só se a conta tiver)"
-            class="w-full border rounded px-2 py-1.5 text-sm bg-background"
-            @keydown.enter="submitMegaLogin"
-          />
-          <p v-if="megaLoginErr" class="text-xs text-destructive">{{ megaLoginErr }}</p>
-          <div class="flex justify-end gap-2">
-            <button class="btn btn-sm" @click="showMegaLogin = false">Cancelar</button>
-            <button
-              class="btn btn-sm btn-primary"
-              :disabled="megaLoginBusy || !megaLoginForm.email || !megaLoginForm.password"
-              @click="submitMegaLogin"
-            >
-              <Loader2 v-if="megaLoginBusy" class="h-4 w-4 mr-1 animate-spin" /> Conectar
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <!-- MEGA: modal de prévia da sincronização -->
-      <div
-        v-if="showMegaPreview && megaPreview"
-        class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-        @click.self="showMegaPreview = false"
-      >
-        <div class="bg-background border rounded-lg shadow-xl w-full max-w-2xl p-4 space-y-3 max-h-[85vh] overflow-auto">
-          <h3 class="text-sm font-semibold flex items-center gap-2">
-            <Link2 class="h-4 w-4" /> Vincular pastas pelo nome — prévia
-          </h3>
-          <p class="text-xs text-muted-foreground">
-            {{ megaPreview.folders_total }} pasta(s) no MEGA ·
-            {{ megaPreview.matched_total }} produto(s) casaram pelo nome ·
-            <b class="text-foreground">{{ megaPreview.to_apply }}</b> vão ser ligados à pasta agora
-            (quem já tem pasta não muda). Nada é gravado antes de você clicar em "Ligar".
-          </p>
-          <p v-if="!megaPreview.folders_total && canEditProdutos" class="text-xs text-amber-700">
-            A conta MEGA ainda está sem pastas — use "Criar pastas no MEGA" pra montar a
-            estrutura (marca → uma pasta por modelo) a partir dos seus produtos.
-          </p>
-          <div v-if="megaPreview.to_apply" class="border rounded max-h-56 overflow-auto">
-            <table class="w-full text-xs">
-              <tbody>
-                <tr
-                  v-for="m in megaPreview.matched.filter((x: any) => !x.has_url)"
-                  :key="m.sku"
-                  class="border-b border-border/50"
-                >
-                  <td class="px-2 py-1 font-mono whitespace-nowrap">{{ m.sku }}</td>
-                  <td class="px-2 py-1">{{ m.name }}</td>
-                  <td class="px-2 py-1 text-muted-foreground">📁 {{ m.folder }}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-          <details v-if="megaPreview.ambiguous?.length" class="text-xs">
-            <summary class="cursor-pointer text-amber-700">
-              {{ megaPreview.ambiguous.length }} produto(s) com mais de uma pasta possível
-              (escolha no painel do produto: clique na coluna Fotos › "Escolher pasta existente…")
-            </summary>
-            <ul class="mt-1 pl-4 list-disc space-y-0.5">
-              <li v-for="a in megaPreview.ambiguous" :key="a.sku">
-                {{ a.name }} → {{ a.candidates.join(' | ') }}
-              </li>
-            </ul>
-          </details>
-          <details v-if="megaPreview.unmatched_products?.length" class="text-xs">
-            <summary class="cursor-pointer text-muted-foreground">
-              {{ megaPreview.unmatched_products.length }} produto(s) sem pasta no MEGA
-            </summary>
-            <ul class="mt-1 pl-4 list-disc space-y-0.5">
-              <li v-for="u in megaPreview.unmatched_products" :key="u.sku">{{ u.name }}</li>
-            </ul>
-          </details>
-          <details v-if="megaPreview.unmatched_folders?.length" class="text-xs">
-            <summary class="cursor-pointer text-muted-foreground">
-              {{ megaPreview.unmatched_folders.length }} pasta(s) do MEGA sem produto
-            </summary>
-            <ul class="mt-1 pl-4 list-disc space-y-0.5">
-              <li v-for="(f, i) in megaPreview.unmatched_folders" :key="i">{{ f }}</li>
-            </ul>
-          </details>
-          <div class="flex items-center justify-between gap-2 pt-1">
-            <div v-if="canEditProdutos" class="flex gap-2">
-              <button class="btn btn-sm" @click="openMegaScaffold">
-                <FolderPlus class="h-4 w-4 mr-1" /> Criar pastas no MEGA…
-              </button>
-              <button
-                class="btn btn-sm"
-                :disabled="megaCountsBusy"
-                title="Conta de novo as fotos, vídeos e embalagens de cada pasta do MEGA e mostra os números nas colunas Fotos e Embalagens"
-                @click="megaCountsRefresh()"
-              >
-                <Loader2 v-if="megaCountsBusy" class="h-4 w-4 mr-1 animate-spin" />
-                <RefreshCw v-else class="h-4 w-4 mr-1" />
-                Recontar fotos e embalagens
-              </button>
-            </div>
-            <span v-else></span>
-            <div class="flex gap-2">
-              <button class="btn btn-sm" @click="showMegaPreview = false">Fechar</button>
-              <button
-                class="btn btn-sm btn-primary"
-                :disabled="megaApplyBusy || !megaPreview.to_apply"
-                @click="megaApply"
-              >
-                <Loader2 v-if="megaApplyBusy" class="h-4 w-4 mr-1 animate-spin" />
-                Ligar {{ megaPreview.to_apply }} produto(s)
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- MEGA: modal de criação da estrutura de pastas (marca/modelo) -->
-      <div
-        v-if="showMegaScaffold"
-        class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-        @click.self="showMegaScaffold = false"
-      >
-        <div class="bg-background border rounded-lg shadow-xl w-full max-w-lg p-4 space-y-3 max-h-[85vh] overflow-auto">
-          <h3 class="text-sm font-semibold flex items-center gap-2">
-            <FolderPlus class="h-4 w-4" /> Criar pastas no MEGA
-          </h3>
-          <p class="text-xs text-muted-foreground">
-            Cria a pasta do departamento com uma subpasta por modelo
-            (ex.: /Malas/M2 listrada, /Celular/Fossibot S7) e já preenche o
-            link de fotos de todos os produtos daquele modelo. As fotos e
-            vídeos podem ser adicionados depois — o link continua o mesmo.
-          </p>
-          <label class="block text-xs">
-            <span class="text-muted-foreground">Pasta principal (departamento)</span>
-            <input
-              v-model="megaScaffoldBrand"
-              placeholder="Celular"
-              class="mt-1 w-full border rounded px-2 py-1.5 text-sm bg-background"
-            />
-          </label>
-          <label class="block text-xs">
-            <span class="text-muted-foreground">
-              Modelos — uma pasta por linha ({{ megaScaffoldCount }}); edite à vontade
-            </span>
-            <textarea
-              v-model="megaScaffoldText"
-              rows="12"
-              class="mt-1 w-full border rounded px-2 py-1.5 text-xs font-mono bg-background"
-            ></textarea>
-          </label>
-          <div class="flex justify-end gap-2 pt-1">
-            <button class="btn btn-sm" @click="showMegaScaffold = false">Cancelar</button>
-            <button
-              class="btn btn-sm btn-primary"
-              :disabled="megaScaffoldBusy || !megaScaffoldCount || !megaScaffoldBrand.trim()"
-              @click="megaScaffoldCreate"
-            >
-              <Loader2 v-if="megaScaffoldBusy" class="h-4 w-4 mr-1 animate-spin" />
-              Criar {{ megaScaffoldCount }} pasta(s)
-            </button>
-          </div>
-        </div>
-      </div>
-    </section>
-
     <!-- ============================================ TABELA DE PREÇOS (grid) -->
     <section v-else-if="tab === 'tabela'" class="space-y-3">
       <!-- Barra (M-2, 17/11/2026; M-8, 18/11/2026: Plataforma ▾ e Contas ▾
@@ -10076,6 +8257,29 @@ watch(department, async () => {
         </PopoverRoot>
       </div>
 
+      <!-- M-529 (06/12/2026): as pendências do acerto das linhas pelo cadastro (M-526), que ficavam
+           no aviso amarelo da sub-aba Produtos: acima da grade, só quando há pendência (a mesma
+           leitura, GET /api/pricing/linhas-do-cadastro, e o mesmo texto). São de todos os
+           departamentos: a última volta do acerto olha o cadastro inteiro. -->
+      <div
+        v-if="pendenciasDoCadastro.length"
+        class="rounded border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-700 dark:bg-amber-900/30 dark:text-amber-200"
+        data-pendencias-do-cadastro
+      >
+        <p>
+          <strong>{{ linhasDoCadastro?.mensagem || LINHAS_DO_CADASTRO }}</strong>
+          O SKU, a Descrição, a Categoria de venda e os kits só mudam lá (a linha se acerta sozinha em alguns minutos).
+        </p>
+        <details class="mt-1">
+          <summary class="cursor-pointer font-medium">
+            {{ pendenciasDoCadastro.length }} pendência(s) do último acerto — o que ficou como está
+          </summary>
+          <ul class="mt-1 list-disc pl-5">
+            <li v-for="(t, i) in pendenciasDoCadastro" :key="i">{{ t }}</li>
+          </ul>
+        </details>
+      </div>
+
       <div
         v-if="isAdmin && negativeMarginCount > 0"
         data-aviso-margem-negativa
@@ -10266,6 +8470,16 @@ watch(department, async () => {
                 </th>
                 <!-- Mala e Eletro: o custo (M-528: uma coluna do Layout, no fim das fixas por padrão). -->
                 <th v-else-if="col.chave === 'custo'" class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] z-30" :style="estiloFixa('custo')">custo</th>
+                <!-- M-529 (06/12/2026): Catálogo (o preço base do anúncio de catálogo do ML, um por linha),
+                     digitado aqui desde que a sub-aba Produtos saiu; logo depois do kit 8 (Celular) ou do
+                     custo (Mala e Eletro). -->
+                <th
+                  v-else-if="col.chave === 'catalogo'"
+                  class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] z-30"
+                  :style="estiloFixa('catalogo')"
+                  :title="TITULO_CATALOGO"
+                  data-coluna="catalogo"
+                >Catálogo</th>
               </template>
               <th
                 v-for="acc in contasNaTela"
@@ -10287,7 +8501,7 @@ watch(department, async () => {
             <tr v-else-if="!filteredGridProducts.length">
               <td colSpan="999" class="p-6 text-center text-muted-foreground">
                 {{ !grid?.products.length
-                  ? 'Nenhum produto. Crie/importe produtos na aba Produtos.'
+                  ? 'Nenhum produto. As linhas nascem do cadastro do produto (Estoque › Produtos 2).'
                   : produtosDaBusca.length && filtroLayoutLigado
                     ? 'Nenhuma linha com estes filtros.' + (avisoFiltroSemNumero ? ' ' + avisoFiltroSemNumero : '')
                     : 'Nenhum produto corresponde à busca.' }}
@@ -10475,6 +8689,30 @@ watch(department, async () => {
                     @blur="commitEditProduct" @keydown.enter.prevent="commitEditProduct" @keydown.escape.prevent="cancelEdit"
                   />
                   <span v-else>{{ Number(prod.cost_kit1 || 0).toFixed(0) }}</span>
+                </td>
+                <!-- M-529: Catálogo, editado como as células de kit (mesma permissão, clique, Enter
+                     ou sair grava, Esc desiste). Não vem do cadastro: fica livre depois da carga da
+                     M-526. Vazio = "—" (sem preço de catálogo: a conta ML Catálogo não calcula nem envia). -->
+                <td
+                  v-else-if="col.chave === 'catalogo'"
+                  class="sticky bg-background px-1 py-1 text-center text-xs z-10"
+                  :class="[
+                    canEditProdutos ? 'cursor-pointer' : '',
+                    isEditing(prod.id, 'preco_catalogo') ? 'ring-2 ring-blue-500 ring-inset' : '',
+                    isFlashed(prod.id, 'preco_catalogo') ? 'bg-emerald-50 dark:bg-emerald-900/20' : '',
+                  ]"
+                  :style="estiloFixa('catalogo')"
+                  data-grade-catalogo
+                  @click="canEditProdutos && !isEditing(prod.id, 'preco_catalogo') && startEditProduct(prod as any, 'preco_catalogo')"
+                >
+                  <input
+                    v-if="isEditing(prod.id, 'preco_catalogo')"
+                    :ref="setEditInputRef"
+                    v-model="editValue" type="text" inputmode="decimal"
+                    class="w-full text-xs bg-transparent outline-none text-center"
+                    @blur="commitEditProduct" @keydown.enter.prevent="commitEditProduct" @keydown.escape.prevent="cancelEdit"
+                  />
+                  <span v-else>{{ textoCatalogo(prod) }}</span>
                 </td>
               </template>
               <!-- Account cells (M-3, 17/11/2026): preço sempre em preto + cartão

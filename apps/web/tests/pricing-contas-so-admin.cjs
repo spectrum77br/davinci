@@ -122,13 +122,14 @@ const novo = funcao('submitNewAcc')
 assert.doesNotMatch(novo.slice(0, novo.indexOf('if (isAdmin.value)')), /kit_number|commission/)
 assert.match(novo, /if \(isAdmin\.value\) \{\s*body\.kit_number = newAcc\.kit_number \|\| 1\s*if \(newAcc\.commission && !ehMl\) body\.commission/)
 assert.match(funcao('recomputeCellsForProduct'), /if \(!grid\.value \|\| !isAdmin\.value\) return/)
-assert.match(funcao('_patchProduct'), /if \(mudaPreco\) \{\s*if \(isAdmin\.value\) recomputeCellsForProduct\(id\)\s*else if \(grid\.value\) void loadGrid\(\)/)
+// M-529 (06/12/2026): as duas células que gravam na grade (custo/kit e Catálogo) mudam o preço: sem o `if (mudaPreco)`.
+assert.match(funcao('_patchProduct'), /flash\(id, field\)[\s\S]*?if \(isAdmin\.value\) recomputeCellsForProduct\(id\)\s*else if \(grid\.value\) void loadGrid\(\)/)
 assert.match(setup, /kit_number: number \| null/)
 console.log('pricing contas só ADM: script ok')
 
 // ---------- 4) template
 const tpl = descriptor.template.content
-const contas = tpl.slice(tpl.indexOf("tab === 'contas'"), tpl.indexOf("tab === 'produtos'"))
+const contas = tpl.slice(tpl.indexOf("tab === 'contas'"), tpl.indexOf('<section v-else-if="tab === \'tabela\'"'))
 assert.doesNotMatch(contas, /colSpan="30"/, 'colspan fixo saiu')
 // M-217: saiu a linha de grupo ("AMAZON · 5 CONTA(S)"); ficam a de carregando e a de lista vazia.
 assert.equal((contas.match(/:colspan="colunasContas"/g) || []).length, 2)

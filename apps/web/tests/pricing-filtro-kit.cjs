@@ -105,16 +105,16 @@ const NOMES = [
   'produtosDaBuscaOrdenados', 'filteredGridProducts',
   // M-528: os filtros por valor (Código, as do cadastro, cada kit, custo e grupos de contas)
   'CAMPO_DO_CADASTRO', 'ehColunaCadastro', 'ehFiltroPorValor', 'filtrosDaCaixa', 'codigosDaLinha', 'numeroBr', 'campoDoCadastro',
-  'textoDoCadastro', 'chavesPorValor', 'numeroDoValor', 'ordenarValores', 'opcoesPorValorCalculadas', 'opcoesPorValor',
+  'textoDoCadastro', 'textoCatalogo', 'chavesPorValor', 'numeroDoValor', 'ordenarValores', 'opcoesPorValorCalculadas', 'opcoesPorValor',
   'filtrosPorValorLigados', 'buscaFiltroValor', 'temBuscaFiltroValor',
   // menu Layout e colunas fixas (custos de kit)
-  'KIT_COUNT_BY_DEPT', 'kitCount', 'LARGURA_PRODUTO', 'LARGURA_FIXA', 'LARGURA_REPOSICAO', 'LARGURA_CONDICAO', 'LARGURA_MODELO',
+  'LARGURA_PRODUTO', 'LARGURA_FIXA', 'LARGURA_REPOSICAO', 'LARGURA_CONDICAO', 'LARGURA_MODELO',
   'LARGURA_CATEGORIA_VENDA', 'LARGURA_CONDICAO_VENDA', 'ehColunaKit', 'numeroDaColunaKit', 'colunasDoLayout', 'itensLayout',
   'OCULTAR_COLUNA', 'colunaLayoutVisivel', 'mostrarColunaLayout', 'marcarColunasLayout', 'kitsNaGrade', 'colunasNaGrade',
   'ESPACO_GRUPO', 'colunasComEspaco', 'colunasFixas', 'colunaFixaPorChave', 'COLUNAS_LARGURA_EXATA', 'estiloFixa',
   // Atualizar ▾ (não mexe: segue as contas da tela) e Excel (leva todas as contas)
   'contasMarcadasAtualizar', 'contasDoAtualizar', 'motivoAtualizarBloqueado', 'enviarPrecoDasContas', 'executarAtualizar',
-  'textoCondicao', 'textoModelo', 'textoCategoriaVenda', 'textoCondicaoVenda', 'textoExcelDaColuna', 'handleExportExcel',
+  'textoCondicao', 'textoModelo', 'textoCategoriaVenda', 'textoCondicaoVenda', 'textoCatalogo', 'textoExcelDaColuna', 'handleExportExcel',
 ]
 // M-528 (06/12/2026): Código e as colunas do cadastro escondidas aqui (o teste delas é o pricing-colunas-m528.cjs).
 const NOVAS_M528 = ['codigo', 'comprimento', 'largura', 'altura', 'peso', 'certificado', 'modeloCertificado', 'garantia', 'centroCusto', 'categoria']
@@ -185,7 +185,7 @@ const grupos = (f) => f.accountGroups.value.map((g) => `${g.label}: ${g.accounts
   assert.deepEqual(f.itensLayout.value.map((i) => i.rotulo), ['Código', 'Condição', 'Produto modelo', 'Comprimento real cm',
     'Largura real cm', 'Altura real cm', 'Peso real kg', 'Certificado', 'Modelo do certificado', 'Garantia meses', 'Centro de custo',
     'Categoria', 'Categoria de venda', 'Condição de venda', 'Estoque', '7d', '30d', 'Reposição', 'kit 1', 'kit 2', 'kit 3', 'kit 4',
-    'kit 5', 'kit 6', 'kit 7', 'kit 8', 'Kit das contas', 'Pendências'])
+    'kit 5', 'kit 6', 'kit 7', 'kit 8', 'Catálogo', 'Kit das contas', 'Pendências']) // M-529: + Catálogo
   // Equipe (não ADM): o /grid manda kits_cadastrados [] e nenhum kit_number; mesmo que mandasse, o filtro não existe.
   const equipe = montar({ admin: false, contas: CONTAS.map((a) => ({ ...a, kit_number: null })) })
   assert.equal(equipe.filtroKitExiste.value, false)
@@ -369,16 +369,18 @@ const grupos = (f) => f.accountGroups.value.map((g) => `${g.label}: ${g.accounts
   const fixas = ['produto@0', 'condicao@216', 'modelo@288', 'categoriaVenda@400', 'condicaoVenda@500', 'estoque@588', 'v7@644',
     'v30@700', 'reposicao@756']
   assert.deepEqual(f.kitsNaGrade.value, [1, 2, 3, 4, 5, 6, 7, 8])
-  assert.deepEqual(pos(), [...fixas, 'kit1@820', 'kit2@876', 'kit3@932', 'kit4@988', 'kit5@1044', 'kit6@1100', 'kit7@1156', 'kit8@1212'])
+  // M-529 (06/12/2026): o Catálogo (digitado na grade) logo depois do último kit à vista; o filtro por kit não o esconde.
+  assert.deepEqual(pos(), [...fixas, 'kit1@820', 'kit2@876', 'kit3@932', 'kit4@988', 'kit5@1044', 'kit6@1100', 'kit7@1156', 'kit8@1212',
+    'catalogo@1268'])
   so(f, 'Kit 3', 'Kit 2')
   assert.deepEqual(f.kitsNaGrade.value, [2, 3])
-  assert.deepEqual(pos(), [...fixas, 'kit2@820', 'kit3@876'], 'cada custo na sua coluna, encostados')
+  assert.deepEqual(pos(), [...fixas, 'kit2@820', 'kit3@876', 'catalogo@932'], 'cada custo na sua coluna, encostados')
   // O colspan das 2 linhas de cima é colunasFixas.length.
-  assert.equal(f.colunasFixas.value.length, 11)
+  assert.equal(f.colunasFixas.value.length, 12)
   // As caixinhas dos kits desmarcadas (M-528: uma por kit): nenhum custo, e o filtro continua valendo para as contas.
   f.ctx.colunasOcultas.value = new Set([...NOVAS_M528, ...COLUNAS_KIT])
   assert.deepEqual(f.kitsNaGrade.value, [])
-  assert.deepEqual(pos(), fixas)
+  assert.deepEqual(pos(), [...fixas, 'catalogo@820'])
   assert.equal(f.gridAccounts.value.length, 8)
   // "Limpar" do alto do Layout mexe só nas colunas, não no filtro.
   f.ctx.colunasOcultas.value = new Set(NOVAS_M528)

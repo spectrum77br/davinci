@@ -1,6 +1,6 @@
 // Run from apps/web: node tests/pricing-tarefas-subaba.cjs
 // M-219/M-222 (01/12/2026): as sub-abas novas da Tabela de Preços no pages/pricing/[tab].vue.
-// "Tarefas" logo depois de "Produtos", só para quem tem o ver de tabela_precos_tarefas
+// "Tarefas" logo depois de "Produtos" (M-529: a Produtos saiu), só para quem tem o ver de tabela_precos_tarefas
 // (admin sempre); "Resumo" depois dela, para todos que veem a Tabela de Preços.
 // /pricing/tarefas sem a permissão cai na Tabela, como uma aba que não existe.
 // M-395 (03/12/2026): as abas são só o nome — sem símbolo e sem contagem; saiu o
@@ -54,7 +54,8 @@ const transpile = (codigo) => ts.transpileModule(codigo, { compilerOptions: { ta
 }
 
 // ---------------------------------------------------------------- TABS e o tipo Tab
-assert.match(setup, /^type Tab = 'tabela' \| 'contas' \| 'produtos' \| 'conferencia' \| 'tarefas' \| 'resumo' \| 'faturamento'$/m)
+// M-529 (06/12/2026): a sub-aba Produtos saiu (o link antigo /pricing/produtos abre Vendas).
+assert.match(setup, /^type Tab = 'tabela' \| 'contas' \| 'conferencia' \| 'tarefas' \| 'resumo' \| 'faturamento'$/m)
 // M-395: os ícones que só serviam às abas saíram do import (o Tags fica: é usado na grade).
 {
   const imp = setup.slice(0, setup.indexOf("} from 'lucide-vue-next'"))
@@ -92,7 +93,6 @@ function abas(user, tabDaRota) {
   assert.deepEqual(TABS, [
     { key: 'tabela', label: 'Vendas' },
     { key: 'contas', label: 'Contas' },
-    { key: 'produtos', label: 'Produtos' },
     { key: 'conferencia', label: 'Conferência' },
   ], 'as sub-abas; só a chave e o nome (M-395: sem ícone)')
 }
@@ -104,10 +104,10 @@ const COM_CONF = { role: 'user', permissions: { ...COM.permissions, marketing: {
 const SO_CONF = { role: 'user', permissions: { marketing: { view: true }, tabela_precos_tarefas: { view: true } } }
 const SO_FAT = { role: 'user', permissions: { faturamento: { view: true } } }
 const chaves = (u, t = 'tabela') => abas(u, t).abasVisiveis.value.map((x) => x.key)
-assert.deepEqual(chaves(ADMIN), ['tabela', 'contas', 'produtos', 'conferencia'])
-assert.deepEqual(chaves(COM), ['tabela', 'contas', 'produtos'], 'quem não via a Conferência não ganha a aba')
-assert.deepEqual(chaves(SEM), ['tabela', 'contas', 'produtos'])
-assert.deepEqual(chaves(COM_CONF), ['tabela', 'contas', 'produtos', 'conferencia'])
+assert.deepEqual(chaves(ADMIN), ['tabela', 'contas', 'conferencia'])
+assert.deepEqual(chaves(COM), ['tabela', 'contas'], 'quem não via a Conferência não ganha a aba')
+assert.deepEqual(chaves(SEM), ['tabela', 'contas'])
+assert.deepEqual(chaves(COM_CONF), ['tabela', 'contas', 'conferencia'])
 assert.deepEqual(chaves(SO_CONF), ['conferencia'], 'quem só tem a Conferência não vê mais nada da Tabela de Preços')
 assert.deepEqual(chaves(SO_FAT), [])
 // Tarefas e Resumo (agora na 1ª fileira): as regras de quando eram sub-abas.
@@ -125,7 +125,8 @@ assert.equal(abas(SEM, 'tarefas').tab.value, 'tabela', '/pricing/tarefas sem per
 assert.equal(abas(SEM, 'resumo').tab.value, 'resumo')
 assert.equal(abas(SEM, 'coisa').tab.value, 'tabela', 'aba que não existe: Tabela, como antes')
 assert.equal(abas(SEM, 'faturamento').tab.value, 'faturamento')
-for (const k of ['contas', 'produtos']) assert.equal(abas(SEM, k).tab.value, k)
+assert.equal(abas(SEM, 'contas').tab.value, 'contas')
+assert.equal(abas(SEM, 'produtos').tab.value, 'tabela', 'M-529: /pricing/produtos (a sub-aba saiu) cai em Vendas')
 assert.equal(abas(SEM, 'conferencia').tab.value, 'tabela', '/pricing/conferencia sem a permissão cai na Tabela')
 assert.equal(abas(COM_CONF, 'conferencia').tab.value, 'conferencia')
 assert.equal(abas(ADMIN, 'conferencia').tab.value, 'conferencia')
@@ -133,7 +134,7 @@ for (const k of ['tabela', 'contas', 'produtos', 'tarefas', 'resumo', 'coisa', '
   assert.equal(abas(SO_CONF, k).tab.value, 'conferencia', `só a Conferência: /pricing/${k} abre nela`)
 }
 // As sub-abas somem no Faturamento, nas Tarefas e no Resumo.
-for (const [k, deCima] of [['tabela', false], ['contas', false], ['produtos', false], ['conferencia', false], ['faturamento', true], ['tarefas', true], ['resumo', true]]) {
+for (const [k, deCima] of [['tabela', false], ['contas', false], ['conferencia', false], ['faturamento', true], ['tarefas', true], ['resumo', true]]) {
   assert.equal(abas(ADMIN, k).abaDeCima.value, deCima, `${k}: ${deCima ? 'sem' : 'com'} as sub-abas`)
 }
 assert.match(setup, /const verTarefas = computed\(\(\) => podePrecos\.value && podeTarefas\.value\)/)
@@ -239,7 +240,7 @@ assert.match(fs.readFileSync(path.resolve(__dirname, '../composables/useCan.ts')
   }
   const acesas = (botoes) => botoes.filter((b) => /aba-ativa/.test(b.attrs)).map((b) => b.texto)
   const NOME_DEPT = { celular: 'Celular', eletro: 'Eletro', mala: 'Mala' }
-  const NOME = { tabela: 'Vendas', contas: 'Contas', produtos: 'Produtos', conferencia: 'Conferência' }
+  const NOME = { tabela: 'Vendas', contas: 'Contas', conferencia: 'Conferência' }
 
   ;(async () => {
     // [quem, vê Tarefas, vê a Conferência] — todos com o Faturamento (o botão dele é da permissão dele).
@@ -249,9 +250,9 @@ assert.match(fs.readFileSync(path.resolve(__dirname, '../composables/useCan.ts')
       for (const [user, comTarefas, comConferencia] of QUEM) {
         // 1ª fileira: Celular | Eletro | Mala | Faturamento | Tarefas | Resumo (Tarefas pela permissão).
         const cima = ['Celular', 'Eletro', 'Mala', 'Faturamento', ...(comTarefas ? ['Tarefas'] : []), 'Resumo']
-        // 2ª fileira: Vendas | Contas | Produtos | Conferência (a Conferência pela permissão dela).
-        const sub = ['Vendas', 'Contas', 'Produtos', ...(comConferencia ? ['Conferência'] : [])]
-        for (const aba of ['tabela', 'contas', 'produtos', 'conferencia']) {
+        // 2ª fileira: Vendas | Contas | Conferência (a Conferência pela permissão dela; M-529: sem Produtos).
+        const sub = ['Vendas', 'Contas', ...(comConferencia ? ['Conferência'] : [])]
+        for (const aba of ['tabela', 'contas', 'conferencia']) {
           const { html, botoes } = await desenhar(user, aba, dept)
           assert.deepEqual(textos(botoes), [...cima, ...sub], `${dept}/${aba}: as duas fileiras, só os nomes`)
           semSimbolo(html, botoes, `${dept}/${aba}`)
@@ -320,7 +321,7 @@ assert.match(fs.readFileSync(path.resolve(__dirname, '../composables/useCan.ts')
   assert.equal((tpl.match(/<PrecosConferencia\b/g) || []).length, 1)
   // As outras sub-abas continuam onde estavam.
   assert.equal((tpl.match(/<section v-if="tab === 'contas'" class="space-y-3">/g) || []).length, 1)
-  assert.equal((tpl.match(/<section v-else-if="tab === 'produtos'" class="space-y-3">/g) || []).length, 1)
+  assert.doesNotMatch(tpl, /tab === 'produtos'/, 'M-529: a seção da sub-aba Produtos saiu')
   assert.equal((tpl.match(/<section v-else-if="tab === 'tabela'" class="space-y-3">/g) || []).length, 1)
   // Os componentes existem com as props do contrato.
   const comp = fs.readFileSync(path.resolve(__dirname, '../components/PrecosTarefas.vue'), 'utf8')
@@ -341,7 +342,7 @@ assert.match(fs.readFileSync(path.resolve(__dirname, '../composables/useCan.ts')
   const codigo = [pegar('SO_DA_CONFERENCIA'), pegar('queryPara'), pegar('setTab'), 'return { queryPara, setTab }'].join('\n')
   const f = new Function('route', 'router', transpile(codigo))(route, { push: (r) => rotas.push(r) })
   assert.deepEqual(f.queryPara('conferencia'), route.query, 'dentro da Conferência o link fica inteiro')
-  for (const t of ['tabela', 'contas', 'produtos', 'tarefas', 'resumo', 'faturamento']) {
+  for (const t of ['tabela', 'contas', 'tarefas', 'resumo', 'faturamento']) {
     assert.deepEqual(f.queryPara(t), { dept: 'mala', outra: 'x' }, `${t}: sem o que é só da Conferência`)
   }
   f.setTab('tarefas')

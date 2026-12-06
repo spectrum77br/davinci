@@ -527,67 +527,63 @@ async def test_trocar_o_certificado_pega_a_garantia_do_novo(
     assert await _vigencias(db, novo) == [(18, None, admin.id)]
 
 
-async def test_validade_editada_na_tabela_grava_o_fim_do_certificado(
+async def test_validade_nao_e_mais_editada_pela_tela_vendas(
     client, db, make_user, auth_as, certificados
 ):
+    """M-529 (06/12/2026): a sub-aba Produtos da tela Vendas saiu, e com ela a
+    edição da Validade (o Fim do certificado) pela linha. O PATCH da linha
+    recusa `certificado_fim` (400 validade_pela_certificacoes) sem gravar nada,
+    nem o outro campo do mesmo pedido; a Certificações continua editando."""
     admin = await make_user(role=UserRole.ADMIN)
     editor = await make_user(permissions=EDITOR_TABELA)
     cod = _codigo()
-    # Certificado da Anatel (atualizado pela sincronização oficial).
     cert = await certificados(cod, anatel_numero=f"A-{cod}", fim=date(2028, 7, 30), skus=["dg942"])
     gravado = (await _produto(db, admin, "dg941", "uranyx V", cert=cert)).id
-    pelo_sku = (await _produto(db, admin, "dg942", "uranyx W")).id
+    pelo_sku = await _produto(db, admin, "dg942", "uranyx W")
     sem_cert = await _produto(db, admin, "dg943", "uranyx sem certificado")
-    sem_cert_id = sem_cert.id
 
-    auth_as(editor)
-    r = await client.patch(
-        f"/api/pricing/products/{gravado}", json={"certificado_fim": "2030-01-31"}
-    )
-    assert r.status_code == 200, r.text
-    assert r.json()["certificacao"]["fim"] == "2030-01-31"
+    for quem in (editor, admin):
+        auth_as(quem)
+        for alvo, corpo in (
+            (gravado, {"certificado_fim": "2030-01-31"}),
+            (pelo_sku.id, {"certificado_fim": None}),
+            (pelo_sku.id, {"certificado_fim": "2030-01-01", "name": "uranyx mudou"}),
+            (sem_cert.id, {"certificado_fim": "2030-01-01"}),
+        ):
+            r = await client.patch(f"/api/pricing/products/{alvo}", json=corpo)
+            assert r.status_code == 400, r.text
+            detalhe = r.json()["detail"]
+            assert detalhe["code"] == "validade_pela_certificacoes"
+            assert "Certificações" in detalhe["message"]
+            assert "Bling" not in detalhe["message"]
     await db.refresh(cert)
-    assert cert.fim == date(2030, 1, 31)
-    assert cert.campos_manuais == ["fim"]
-    # Vale para todos os produtos do certificado (e a Certificações mostra).
-    r = await client.get("/api/pricing/products")
-    linhas = {p["sku"]: p for p in r.json()}
-    assert linhas["dg942"]["certificacao"]["fim"] == "2030-01-31"
-    # A sincronização oficial não desfaz a data digitada.
-    aplicar_campos_oficiais(cert, {"fim": date(2028, 7, 30), "numero": "OFICIAL"})
-    assert (cert.fim, cert.numero) == (date(2030, 1, 31), "OFICIAL")
-    db.expire(cert)  # descarta a simulação (não grava)
-
-    # Pelo produto ligado pela coluna SKU também; apagar a data também vale.
-    r = await client.patch(f"/api/pricing/products/{pelo_sku}", json={"certificado_fim": None})
-    assert r.status_code == 200, r.text
-    assert r.json()["certificacao"]["fim"] is None
-    await db.refresh(cert)
-    assert cert.fim is None
-
-    # Produto sem certificado: 422 e nada muda.
-    r = await client.patch(
-        f"/api/pricing/products/{sem_cert_id}",
-        json={"certificado_fim": "2030-01-01", "name": "uranyx mudou"},
-    )
-    assert r.status_code == 422
-    assert r.json()["detail"]["code"] == "sem_certificado"
-    await db.refresh(sem_cert)
-    assert sem_cert.name == "uranyx sem certificado"
-    # Data inválida: 422 do formato.
-    r = await client.patch(
-        f"/api/pricing/products/{gravado}", json={"certificado_fim": "31/01/2030"}
-    )
-    assert r.status_code == 422
-    # Sem a permissão de editar produtos: 403.
+    await db.refresh(pelo_sku)
+    assert cert.fim == date(2028, 7, 30)
+    assert not (cert.campos_manuais or [])
+    assert pelo_sku.name == "uranyx W"
+    # Sem a permissão de editar produtos continua 403 (antes de olhar o corpo).
     leitor = await make_user(permissions={"tabela_precos_produtos": {"view": True}})
     auth_as(leitor)
     r = await client.patch(
         f"/api/pricing/products/{gravado}", json={"certificado_fim": "2031-01-01"}
     )
     assert r.status_code == 403
+
+    # A Certificações edita a Validade: vale para todos os produtos do certificado
+    # e a sincronização oficial não desfaz a data digitada.
+    auth_as(admin)
+    r = await client.patch(f"/api/financeiro/suprimentos/{cert.id}", json={"fim": "2030-01-31"})
+    assert r.status_code == 200, r.text
     await db.refresh(cert)
-    assert cert.fim is None
+    assert cert.fim == date(2030, 1, 31)
+    assert "fim" in (cert.campos_manuais or [])
+    r = await client.get("/api/pricing/products")
+    linhas = {p["sku"]: p for p in r.json()}
+    assert linhas["dg941"]["certificacao"]["fim"] == "2030-01-31"
+    assert linhas["dg942"]["certificacao"]["fim"] == "2030-01-31"
+    aplicar_campos_oficiais(cert, {"fim": date(2028, 7, 30), "numero": "OFICIAL"})
+    assert (cert.fim, cert.numero) == (date(2030, 1, 31), "OFICIAL")
+    db.expire(cert)  # descarta a simulação (não grava)
 
 
 # ── Produto que passa a outro certificado (revisão de 06/11/2026) ────────────
@@ -609,11 +605,13 @@ async def test_produto_que_passa_a_outro_certificado_pega_a_garantia_dele(
     p = await _produto(db, admin, "dg951", f"uranyx P - {cod_b}", meses=12)
     q = await _produto(db, admin, "dg952", "uranyx Q", cert=b, meses=24)
 
-    # 1) Validade do Q (certificado B) pela Tabela: antes o P (achado pelo
-    # nome) ia para o B; agora fica no A, com o prazo dele.
-    auth_as(editor)
-    r = await client.patch(f"/api/pricing/products/{q.id}", json={"certificado_fim": "2030-01-01"})
+    # 1) Validade do certificado B (o do Q) mudada: antes o P (achado pelo
+    # nome) ia para o B; agora fica no A, com o prazo dele. (M-529: a Validade
+    # muda só na Certificações.)
+    auth_as(admin)
+    r = await client.patch(f"/api/financeiro/suprimentos/{b.id}", json={"fim": "2030-01-01"})
     assert r.status_code == 200, r.text
+    auth_as(editor)
     r = await client.get("/api/pricing/products")
     assert {x["sku"]: x for x in r.json()}["dg951"]["certificacao"]["id"] == str(a.id)
     assert await _meses(db, p, q) == [12, 24]

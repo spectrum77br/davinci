@@ -3,9 +3,9 @@
 // fileiras de abas só com o nome.
 //  - 1ª fileira: Celular | Eletro | Mala | Faturamento | Tarefas | Resumo (sem símbolo e sem
 //    "(N contas)"). 04/12/2026 (pedido do Marco): Tarefas e Resumo subiram para cá;
-//  - 2ª fileira: Tabela de Preços | Contas | Produtos | Conferência (sem símbolo e sem
+//  - 2ª fileira: Tabela de Preços | Contas | Conferência (sem símbolo e sem
 //    contagem; a Conferência veio do Marketing em 04/12/2026); o desenho das fileiras com as
-//    permissões está no pricing-tarefas-subaba.cjs;
+//    permissões está no pricing-tarefas-subaba.cjs; M-529 (06/12/2026): a Produtos saiu;
 //  - o enquadramento não muda (esta tela é o modelo das outras): título em 80, abas em 127,5 e
 //    177,5, barra em 227,5 — nos temas Amarelo e Azul (o tema só troca cor).
 // Sem navegador: a conta das medidas sai das classes (Tailwind 3) e do globals.css.
@@ -31,10 +31,11 @@ assert.doesNotMatch(setup, /totalTarefas|carregarTotalTarefas/, 'sem o contador 
     assert.doesNotMatch(imp, new RegExp(`\\b${n}\\b`), `${n} não é mais importado`)
   }
 }
-// O que alimenta as abas Contas e Produtos fica.
-for (const nome of ['accountsByDept', 'accountsCurrent', 'productsByDept']) {
+// O que alimenta a aba Contas fica. M-529 (06/12/2026): a sub-aba Produtos saiu, e com ela o productsByDept.
+for (const nome of ['accountsByDept', 'accountsCurrent']) {
   assert.match(setup, new RegExp(`const ${nome} = computed\\(`), `${nome} fica`)
 }
+assert.doesNotMatch(setup, /const productsByDept\b/, 'sem o productsByDept (a sub-aba Produtos saiu)')
 
 // ------------------------------------------------------------------ as duas fileiras
 const tpl = semComentario(tplBruto)
@@ -70,8 +71,9 @@ assert.match(b1[3].attrs, /v-if="verResumo"[\s\S]*:class="tab === 'resumo' \? 'a
 // A 2ª fileira: os nomes saem do TABS, na ordem.
 {
   const corpo = setup.slice(setup.indexOf('const TABS:'), setup.indexOf('\n]', setup.indexOf('const TABS:')))
-  assert.deepEqual([...corpo.matchAll(/label: '([^']+)'/g)].map((m) => m[1]), ['Vendas', 'Contas', 'Produtos', 'Conferência'],
-    '2ª fileira: Vendas | Contas | Produtos | Conferência')
+  // M-529 (06/12/2026): a sub-aba Produtos saiu.
+  assert.deepEqual([...corpo.matchAll(/label: '([^']+)'/g)].map((m) => m[1]), ['Vendas', 'Contas', 'Conferência'],
+    '2ª fileira: Vendas | Contas | Conferência')
 }
 assert.match(fileira2, /<button\s+v-for="t in abasVisiveis"/)
 assert.match(b2[0].attrs, /:class="tab === t\.key \? 'aba-ativa' : ''"\s*@click="setTab\(t\.key\)"/)

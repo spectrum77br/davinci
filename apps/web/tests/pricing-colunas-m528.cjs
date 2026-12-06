@@ -200,7 +200,7 @@ const NOMES_FILTROS = ['SEM_CONDICAO', 'EM_BRANCO', 'OPCAO_EM_BRANCO', 'filtrosL
   'marcarOpcaoFiltro', 'marcarTodasDoFiltro', 'filtroLinhaLigado', 'FILTROS_LINHA', 'filtroLayoutLigado', 'alternarFiltroLayoutAberto',
   'zerarFiltrosLinhas', 'textoMaiorQue', 'definirMaiorQue', 'numeroMaiorQue', 'valorDaLinha', 'passaFiltroNumero', 'temPendencia',
   'chavesCondicaoDaLinha', 'chavesModeloDaLinha', 'chavesCategoriaVendaDaLinha', 'passaFiltroDeNomes', 'passaFiltroCondicaoVenda',
-  'ehColunaKit', ...NOMES_CADASTRO, 'ehFiltroPorValor', 'filtrosDaCaixa', 'codigosDaLinha', 'chavesPorValor', 'numeroDoValor',
+  'ehColunaKit', ...NOMES_CADASTRO, 'ehFiltroPorValor', 'filtrosDaCaixa', 'codigosDaLinha', 'textoCatalogo', 'chavesPorValor', 'numeroDoValor',
   'ordenarValores', 'opcoesPorValorCalculadas', 'opcoesPorValor', 'filtrosPorValorLigados', 'buscaFiltroValor', 'temBuscaFiltroValor',
   'passaFiltrosLayout', 'filteredGridProducts']
 function montarFiltros(produtos, { categorias = [], estoque = {}, precos = {}, grupos = new Map() } = {}) {
@@ -299,7 +299,8 @@ const { COLUNAS_LAYOUT } = modulo(['LARGURA_FIXA', 'LARGURA_REPOSICAO', 'LARGURA
   'LARGURA_CONDICAO_VENDA', 'COLUNAS_LAYOUT'], {}, ['COLUNAS_LAYOUT'])
 const KITS = ['kit1', 'kit2', 'kit3', 'kit4', 'kit5', 'kit6', 'kit7', 'kit8']
 const ORDEM_PEDIDA = ['codigo', 'condicao', 'modelo', ...CADASTRO, 'categoriaVenda', 'condicaoVenda', 'estoque', 'v7', 'v30', 'reposicao']
-assert.deepEqual(COLUNAS_LAYOUT.map((c) => c.chave), [...ORDEM_PEDIDA, ...KITS, 'custo'])
+// M-529 (06/12/2026): + Catálogo (digitado na grade), logo depois do custo (Celular: depois do kit 8).
+assert.deepEqual(COLUNAS_LAYOUT.map((c) => c.chave), [...ORDEM_PEDIDA, ...KITS, 'custo', 'catalogo'])
 const NOMES_LAYOUT = ['LARGURA_PRODUTO', 'LARGURA_FIXA', 'LARGURA_REPOSICAO', 'LARGURA_CONDICAO', 'LARGURA_MODELO', 'LARGURA_CATEGORIA_VENDA',
   'LARGURA_CONDICAO_VENDA', 'ehColunaKit', 'numeroDaColunaKit', 'colunasDoLayout', 'itensLayout', 'secoesLayout', 'OCULTAR_COLUNA',
   'colunaLayoutVisivel', 'mostrarColunaLayout', 'marcarColunasLayout', 'colunasNaGrade', 'ESPACO_GRUPO', 'colunasComEspaco', 'colunasFixas',
@@ -328,19 +329,19 @@ const segs = (m) => m.segmentosCabecalho.value.map((s) => `${s.rotulo || '·'}×
   // A ordem pedida: Descrição | Código | Condição | Produto modelo | Dimensões | Certificado | Centro de custo | Categoria |
   // Categoria de venda | Condição de venda | Estoque | 7d | 30d | Reposição | kits | contas.
   const m = montarLayout()
-  assert.deepEqual(chaves(m), [...ORDEM_PEDIDA, ...KITS])
+  assert.deepEqual(chaves(m), [...ORDEM_PEDIDA, ...KITS, 'catalogo'])
   assert.deepEqual(m.itensLayout.value.map((i) => i.rotulo), ['Código', 'Condição', 'Produto modelo', 'Comprimento real cm', 'Largura real cm',
     'Altura real cm', 'Peso real kg', 'Certificado', 'Modelo do certificado', 'Garantia meses', 'Centro de custo', 'Categoria',
     'Categoria de venda', 'Condição de venda', 'Estoque', '7d', '30d', 'Reposição', 'kit 1', 'kit 2', 'kit 3', 'kit 4', 'kit 5', 'kit 6',
-    'kit 7', 'kit 8', 'Amazon kit 1', 'Shopee kit 1', 'Pendências'])
+    'kit 7', 'kit 8', 'Catálogo', 'Amazon kit 1', 'Shopee kit 1', 'Pendências'])
   // Cada linha com caixinha e "Filtrar"; as colunas e os grupos com alça (cada lista arrasta só as dela).
   const kit3 = m.itensLayout.value.find((i) => i.chave === 'kit3')
   assert.deepEqual(kit3, { chave: 'kit3', rotulo: 'kit 3', coluna: true, filtro: 'kit3', ordem: 'kit3' })
   assert.deepEqual(m.itensLayout.value.find((i) => i.chave === 'grupo:shopee-kit1'),
     { chave: 'grupo:shopee-kit1', rotulo: 'Shopee kit 1', coluna: true, filtro: 'grupo:shopee-kit1', ordem: 'shopee-kit1', grupoContas: true })
-  assert.deepEqual(m.secoesLayout.value.map((s) => [s.titulo, s.itens.length]), [['', 26], ['Contas', 3]])
+  assert.deepEqual(m.secoesLayout.value.map((s) => [s.titulo, s.itens.length]), [['', 27], ['Contas', 3]])
   // Os grupos do cabeçalho: Dimensões (4) e Certificado (3), 16px antes de cada um e da coluna depois.
-  assert.deepEqual(segs(m), ['·×4', 'Dimensões×4', 'Certificado×3', '·×16'])
+  assert.deepEqual(segs(m), ['·×4', 'Dimensões×4', 'Certificado×3', '·×17'])
   assert.deepEqual([...m.colunasComEspaco.value], ['comprimento', 'certificado', 'centroCusto'])
   assert.deepEqual(m.estiloFixa('comprimento'), { left: '552px', paddingLeft: '20px', minWidth: '96px', width: '96px', maxWidth: '96px' })
   assert.deepEqual(m.estiloFixa('largura'), { left: '648px', minWidth: '64px', width: '64px', maxWidth: '64px' })
@@ -351,25 +352,25 @@ const segs = (m) => m.segmentosCabecalho.value.map((s) => `${s.rotulo || '·'}×
   assert.ok(!chaves(m).includes('peso') && !chaves(m).includes('kit5'))
   assert.deepEqual([...m.ctx.colunasOcultas.value], ['peso', 'kit5'])
   assert.equal(m.colunaLayoutVisivel('peso'), false)
-  assert.deepEqual(segs(m), ['·×4', 'Dimensões×3', 'Certificado×3', '·×15'])
+  assert.deepEqual(segs(m), ['·×4', 'Dimensões×3', 'Certificado×3', '·×16'])
   // O grupo inteiro escondido: sem o nome e sem o espaço.
   for (const c of ['comprimento', 'largura', 'altura']) m.mostrarColunaLayout(c, false)
   for (const c of ['certificado', 'modeloCertificado', 'garantia']) m.mostrarColunaLayout(c, false)
-  assert.deepEqual(segs(m), ['·×19'])
+  assert.deepEqual(segs(m), ['·×20'])
   assert.equal(m.colunasComEspaco.value.size, 0)
   m.marcarColunasLayout(true)
   assert.equal(m.ctx.colunasOcultas.value.size, 0)
-  assert.deepEqual(chaves(m), [...ORDEM_PEDIDA, ...KITS])
+  assert.deepEqual(chaves(m), [...ORDEM_PEDIDA, ...KITS, 'catalogo'])
   // Os grupos de contas também têm caixinha (somem da tela e do Excel), na mesma lista.
   m.mostrarColunaLayout('grupo:shopee-kit1', false)
   assert.equal(m.colunaLayoutVisivel('grupo:shopee-kit1'), false)
-  assert.deepEqual(chaves(m), [...ORDEM_PEDIDA, ...KITS], 'as colunas fixas não mudam')
+  assert.deepEqual(chaves(m), [...ORDEM_PEDIDA, ...KITS, 'catalogo'], 'as colunas fixas não mudam')
   // Tela estreita: a Descrição num pedaço só dela (a única presa).
   const estreita = montarLayout({ soltas: true })
-  assert.deepEqual(segs(estreita), ['·×1', '·×3', 'Dimensões×4', 'Certificado×3', '·×16'])
+  assert.deepEqual(segs(estreita), ['·×1', '·×3', 'Dimensões×4', 'Certificado×3', '·×17'])
   assert.deepEqual(estreita.segmentosCabecalho.value.map((s) => s.fixa), [true, false, false, false, false])
   // Mala: sem os kits, com o Custo; quem não é ADM, sem a Condição de venda.
-  assert.deepEqual(chaves(montarLayout({ dept: 'mala', admin: false })), [...ORDEM_PEDIDA.filter((c) => c !== 'condicaoVenda'), 'custo'])
+  assert.deepEqual(chaves(montarLayout({ dept: 'mala', admin: false })), [...ORDEM_PEDIDA.filter((c) => c !== 'condicaoVenda'), 'custo', 'catalogo'])
   console.log('pricing-colunas-m528: Layout (ordem pedida e esconder) ok')
 }
 {
@@ -381,9 +382,9 @@ const segs = (m) => m.segmentosCabecalho.value.map((s) => `${s.rotulo || '·'}×
   const m = montarLayout({ ordem })
   assert.deepEqual(chaves(m), ['categoria', 'codigo', 'condicao', 'modelo', 'comprimento', 'largura', 'altura', 'peso', 'certificado',
     'modeloCertificado', 'centroCusto', 'categoriaVenda', 'condicaoVenda', 'kit3', 'estoque', 'v7', 'v30', 'garantia', 'reposicao', 'kit1',
-    'kit2', 'kit4', 'kit5', 'kit6', 'kit7', 'kit8'])
+    'kit2', 'kit4', 'kit5', 'kit6', 'kit7', 'kit8', 'catalogo'])
   // O cabeçalho e as células andam pela mesma lista; a Garantia longe leva o nome do grupo por cima.
-  assert.deepEqual(segs(m), ['·×5', 'Dimensões×4', 'Certificado×2', '·×7', 'Certificado×1', '·×8'])
+  assert.deepEqual(segs(m), ['·×5', 'Dimensões×4', 'Certificado×2', '·×7', 'Certificado×1', '·×9'])
   assert.deepEqual(m.colunasFixas.value.slice(0, 3).map((c) => `${c.chave}@${c.left}`), ['produto@0', 'categoria@216', 'codigo@304'])
   // O menu segue a ordem.
   assert.deepEqual(m.itensLayout.value.slice(0, 2).map((i) => i.rotulo), ['Categoria', 'Código'])
@@ -397,7 +398,7 @@ const segs = (m) => m.segmentosCabecalho.value.map((s) => `${s.rotulo || '·'}×
   const convertida = JSON.parse(conv(JSON.stringify(antiga)))
   assert.deepEqual(convertida, [...KITS, 'estoque', 'condicao', 'modelo', 'categoriaVenda', 'condicaoVenda', 'v7', 'v30', 'reposicao', 'custo'])
   assert.deepEqual(lib.lerOrdem(JSON.stringify(convertida), COLUNAS_LAYOUT.map((c) => c.chave)), ['codigo', ...KITS, 'estoque', 'condicao',
-    'modelo', ...CADASTRO, 'categoriaVenda', 'condicaoVenda', 'v7', 'v30', 'reposicao', 'custo'])
+    'modelo', ...CADASTRO, 'categoriaVenda', 'condicaoVenda', 'v7', 'v30', 'reposicao', 'custo', 'catalogo'])
   // A nova (sem "kit"), estragada ou vazia: nada a converter.
   for (const t of [JSON.stringify([...KITS, 'estoque']), '{{{', '', null, '[]']) assert.equal(conv(t), null, String(t))
   // A conversão roda antes da leitura da peça comum (o onMounted dela vem logo depois).
@@ -459,7 +460,7 @@ function excel({ ordem = null, ocultas = [], ocultasGrupos = [], dept = 'celular
   const { GRUPOS_FABRICA } = modulo(['PLATFORM_ORDER', 'GRUPOS_FABRICA'], {}, ['GRUPOS_FABRICA'])
   const m = modulo(['textoCondicao', 'textoModelo', 'textoCategoriaVenda', 'textoCondicaoVenda', 'ehColunaKit', 'numeroDaColunaKit',
     'colunasDoLayout', 'OCULTAR_COLUNA', 'colunaLayoutVisivel', 'codigosDaLinha', ...NOMES_CADASTRO, ...NOMES_GRUPOS.filter((n) => n !== 'GRUPOS_FABRICA'),
-    'textoExcelDaColuna', 'handleExportExcel'], {
+    'textoCatalogo', 'textoExcelDaColuna', 'handleExportExcel'], {
     ...ocultos(), colunasOrdenadas, colunasOcultas: ref(new Set([...ocultas, ...ocultasGrupos])), isAdmin: ref(true), department: ref(dept),
     grid: ref({ products: [CELULAR, SEM_CADASTRO], cadastro_erp_lido: true }), filteredGridProducts: ref([CELULAR, SEM_CADASTRO]),
     gridAccountsOrdenadas: ref(CONTAS.slice(0, 2).concat(CONTAS.slice(4))), gruposOrdenados: ref(GRUPOS_FABRICA),
@@ -552,8 +553,10 @@ function excel({ ordem = null, ocultas = [], ocultasGrupos = [], dept = 'celular
     const fonteAntes = ts.createSourceFile('antes.ts', parse(antes, { filename }).descriptor.scriptSetup.content, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
     const de = (src, s, nome) => s.statements.find((x) => (ts.isFunctionDeclaration(x) && x.name?.text === nome)
       || (ts.isVariableStatement(x) && x.declarationList.declarations.some((d) => d.name.getText(s) === nome)))?.getText(s)
+    // M-529 (06/12/2026): o commitEditProduct mudou de propósito (a Validade saiu com a sub-aba Produtos;
+    // o teste dele está em pricing-sem-subaba-produtos-m529.cjs).
     const iguais = ['computePrice', 'cellLabel', 'cellOf', 'liveCellLabel', 'executarAtualizar', 'enviarPrecoDasContas', 'conferirAnuncios',
-      'separarBloqueadas', 'temPendencia', 'commitEditProduct', 'pushItemsBatch', 'conferirCelula', 'divergenciaDe']
+      'separarBloqueadas', 'temPendencia', 'pushItemsBatch', 'conferirCelula', 'divergenciaDe']
     for (const nome of iguais) {
       const a = de(antes, fonteAntes, nome)
       assert.ok(a, `${nome} existia antes`)

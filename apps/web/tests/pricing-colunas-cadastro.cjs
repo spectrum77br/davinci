@@ -108,8 +108,10 @@ const SO_KIT1 = ['kit2', 'kit3', 'kit4', 'kit5', 'kit6', 'kit7', 'kit8']
   const pos = (m) => m.colunasFixas.value.map((c) => `${c.chave}@${c.left}`)
   // Administrador: Descrição (antes Produto, chave produto) · Condição · Produto modelo · Categoria de venda · Condição de venda · Estoque…
   const adm = montar()
+  // M-529 (06/12/2026): o Catálogo (digitado na grade) logo depois do último kit à vista, 64px.
   assert.deepEqual(pos(adm), ['produto@0', 'condicao@216', 'modelo@288', 'categoriaVenda@400', 'condicaoVenda@500', 'estoque@588',
-    'v7@644', 'v30@700', 'reposicao@756', 'kit1@820'])
+    'v7@644', 'v30@700', 'reposicao@756', 'kit1@820', 'catalogo@876'])
+  assert.deepEqual(adm.estiloFixa('catalogo'), { left: '876px', minWidth: '64px' })
   // Largura travada (mínima = máxima), como a Condição.
   assert.deepEqual(adm.estiloFixa('modelo'), { left: '288px', minWidth: '112px', width: '112px', maxWidth: '112px' })
   assert.deepEqual(adm.estiloFixa('categoriaVenda'), { left: '400px', minWidth: '100px', width: '100px', maxWidth: '100px' })
@@ -118,7 +120,7 @@ const SO_KIT1 = ['kit2', 'kit3', 'kit4', 'kit5', 'kit6', 'kit7', 'kit8']
   // Equipe: sem a Condição de venda (mesmo com a caixa lembrada marcada).
   const equipe = montar({ admin: false })
   assert.deepEqual(pos(equipe), ['produto@0', 'condicao@216', 'modelo@288', 'categoriaVenda@400', 'estoque@500', 'v7@556', 'v30@612',
-    'reposicao@668', 'kit1@732'])
+    'reposicao@668', 'kit1@732', 'catalogo@788'])
   assert.deepEqual(equipe.estiloFixa('condicaoVenda'), {})
   // Coluna escondida: as da direita encostam; o colspan (colunasFixas.length) conta só as visíveis.
   const semModelo = montar({ ocultarModelo: true })
@@ -129,10 +131,10 @@ const SO_KIT1 = ['kit2', 'kit3', 'kit4', 'kit5', 'kit6', 'kit7', 'kit8']
   assert.equal(semTres.colunasFixas.value.length, adm.colunasFixas.value.length - 3)
   const semCondicao = montar({ ocultarCondicao: true, ocultarCategoriaVenda: true })
   assert.deepEqual(pos(semCondicao).slice(0, 3), ['produto@0', 'modelo@216', 'condicaoVenda@328'])
-  // Mala e Eletro: as três também (custo no fim).
+  // Mala e Eletro: as três também (custo e, M-529, o Catálogo logo depois dele, no fim).
   for (const dept of ['mala', 'eletro']) {
     assert.deepEqual(montar({ dept, ocultarEstoque: true, ocultar7d: true, ocultar30d: true, ocultarReposicao: true }).colunasFixas.value
-      .map((c) => c.chave), ['produto', 'condicao', 'modelo', 'categoriaVenda', 'condicaoVenda', 'custo'])
+      .map((c) => c.chave), ['produto', 'condicao', 'modelo', 'categoriaVenda', 'condicaoVenda', 'custo', 'catalogo'])
   }
   console.log('pricing-colunas-cadastro: colunas fixas ok')
 }
@@ -153,7 +155,7 @@ const SO_KIT1 = ['kit2', 'kit3', 'kit4', 'kit5', 'kit6', 'kit7', 'kit8']
     'Garantia meses', 'Centro de custo', 'Categoria']
   const KITS = ['kit 1', 'kit 2', 'kit 3', 'kit 4', 'kit 5', 'kit 6', 'kit 7', 'kit 8']
   assert.deepEqual(rotulos(), ['Código', 'Condição', 'Produto modelo', ...CADASTRO, 'Categoria de venda', 'Condição de venda', 'Estoque', '7d',
-    '30d', 'Reposição', ...KITS, 'Pendências'])
+    '30d', 'Reposição', ...KITS, 'Catálogo', 'Pendências']) // M-529: + Catálogo
   for (const chave of ['modelo', 'categoriaVenda', 'condicaoVenda']) {
     const item = m.itensLayout.value.find((i) => i.chave === chave)
     assert.equal(item.coluna, true, `${chave}: caixinha`)
@@ -172,18 +174,18 @@ const SO_KIT1 = ['kit2', 'kit3', 'kit4', 'kit5', 'kit6', 'kit7', 'kit8']
   // Equipe: o item Condição de venda não existe (nem caixinha nem "Filtrar"); Limpar não mexe na caixa dela.
   isAdmin.value = false
   assert.deepEqual(rotulos(), ['Código', 'Condição', 'Produto modelo', ...CADASTRO, 'Categoria de venda', 'Estoque', '7d', '30d', 'Reposição',
-    ...KITS, 'Pendências'])
+    ...KITS, 'Catálogo', 'Pendências'])
   m.marcarColunasLayout(false)
   assert.equal(o.ocultarCondicaoVenda.value, false)
   assert.equal(o.ocultarModelo.value, true)
   assert.deepEqual([...colunasOcultas.value], ['codigo', 'comprimento', 'largura', 'altura', 'peso', 'certificado', 'modeloCertificado', 'garantia',
-    'centroCusto', 'categoria', 'kit1', 'kit2', 'kit3', 'kit4', 'kit5', 'kit6', 'kit7', 'kit8'], 'as novas na lista das escondidas')
+    'centroCusto', 'categoria', 'kit1', 'kit2', 'kit3', 'kit4', 'kit5', 'kit6', 'kit7', 'kit8', 'catalogo'], 'as novas na lista das escondidas')
   m.marcarColunasLayout(true)
   // Mala/Eletro: sem os kits, com o Custo.
   isAdmin.value = true
   department.value = 'mala'
   assert.deepEqual(rotulos(), ['Código', 'Condição', 'Produto modelo', ...CADASTRO, 'Categoria de venda', 'Condição de venda', 'Estoque', '7d',
-    '30d', 'Reposição', 'Custo', 'Pendências'])
+    '30d', 'Reposição', 'Custo', 'Catálogo', 'Pendências'])
   // Chaves novas, uma por coluna (precos.ocultar…), lidas e gravadas no onMounted.
   assert.match(setup, /const CHAVE_OCULTAR_MODELO = 'precos\.ocultarModelo'/)
   assert.match(setup, /const CHAVE_OCULTAR_CATEGORIA_VENDA = 'precos\.ocultarCategoriaVenda'/)
@@ -230,7 +232,7 @@ function montarFiltros(produtos, { modelos = [], categorias = [], admin = true, 
       'passaFiltroDeNomes', 'passaFiltroCondicaoVenda',
       // M-528 (06/12/2026): os filtros por valor (Código, as do cadastro, kits, custo e grupos de contas).
       'ehColunaKit', 'CAMPO_DO_CADASTRO', 'ehColunaCadastro', 'ehFiltroPorValor', 'filtrosDaCaixa', 'codigosDaLinha', 'numeroBr',
-      'campoDoCadastro', 'textoDoCadastro', 'chavesPorValor', 'numeroDoValor', 'ordenarValores', 'opcoesPorValorCalculadas',
+      'campoDoCadastro', 'textoDoCadastro', 'textoCatalogo', 'chavesPorValor', 'numeroDoValor', 'ordenarValores', 'opcoesPorValorCalculadas',
       'opcoesPorValor', 'filtrosPorValorLigados', 'buscaFiltroValor', 'temBuscaFiltroValor',
       'passaFiltrosLayout', 'produtosDaBuscaOrdenados', 'filteredGridProducts', 'enviarPrecoDasContas'],
     { ...ctx, liveCellLabel: () => '—', contasPorGrupo: ref(new Map()) },
@@ -538,7 +540,7 @@ assert.equal(prodsMala.filter((p) => p.modelo_nomes.length).length, 32)
       document: { createElement: () => ({ click() {} }) },
     }
     const m = modulo(['textoCondicao', 'textoModelo', 'textoCategoriaVenda', 'textoCondicaoVenda', 'ehColunaKit', 'numeroDaColunaKit',
-      'colunasDoLayout', 'OCULTAR_COLUNA', 'colunaLayoutVisivel', 'textoExcelDaColuna', 'handleExportExcel'], ctx, ['handleExportExcel'])
+      'colunasDoLayout', 'OCULTAR_COLUNA', 'colunaLayoutVisivel', 'textoCatalogo', 'textoExcelDaColuna', 'handleExportExcel'], ctx, ['handleExportExcel'])
     ctx.grid.value = { products: ctx.filteredGridProducts.value }
     m.handleExportExcel()
     return conteudo.slice(1).split('\n')

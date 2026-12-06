@@ -340,7 +340,7 @@ TEXTO_BLOQUEIO = {
         "enviar ao catálogo"
     ),
     "sem_anuncio": "Sem anúncio de catálogo vinculado nesta conta",
-    "sem_preco_catalogo": "Produto sem preço de catálogo (coluna Catálogo em Produtos)",
+    "sem_preco_catalogo": "Produto sem preço de catálogo (coluna Catálogo em Vendas)",
     BLOQUEIO_SO_CATALOGO: (
         "Este produto só tem anúncio de catálogo nesta conta — o preço vai pela "
         "coluna Catálogo"

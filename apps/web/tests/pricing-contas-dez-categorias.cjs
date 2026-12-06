@@ -8,7 +8,7 @@
 //    opaco) no cabeçalho, na linha de adicionar e nas linhas; z-index abaixo do cabeçalho; a
 //    janela de Slots sobe junto quando aberta;
 //  - Catálogo ML: a janela de margens com as 10 posições e as margens próprias 6..10;
-//  - aba Produtos: o nome e a cor da categoria 6..10 (antes presa na 5ª).
+//  - aba Produtos: o nome e a cor da categoria 6..10 (antes presa na 5ª). M-529 (06/12/2026): a sub-aba saiu.
 // Exemplo do pedido: Eletro com 10 (Acessórios, airfryer, barbecue, slush, 5, cafeteira,
 // cooktop, cookware, purificador, smart cooking); Amazon atlas continua com 53,0% / 30 nas
 // cinco primeiras e "—" nas cinco novas. Só dados FALSOS; nenhuma rede.
@@ -187,28 +187,16 @@ async function main() {
   }
   console.log('pricing contas 10 categorias: Catálogo ML ok')
 
-  // ---------------------------------------------------------------- 5) aba Produtos: nome e cor 6..10
-  {
-    const TYPE_HEADERS = ref({ eletro: ELETRO, celular: ['Acessórios', 'Diversos', 'Regular', 'Robusto', 'Apple'] })
-    const g = new Function('TYPE_HEADERS', `${js([pega('MAX_CATEGORIAS_VENDA'), pega('tabelaName'), pega('tabelaBadgeClass')]
-      .join('\n'))}\nreturn { tabelaName, tabelaBadgeClass }`)(TYPE_HEADERS)
-    const p = (product_type, department = 'eletro') => ({ product_type, department })
-    assert.deepEqual([1, 5, 6, 7, 8, 9, 10].map((t) => g.tabelaName(p(t))),
-      ['Acessórios', '5', 'cafeteira', 'cooktop', 'cookware', 'purificador', 'smart cooking'], 'a 6ª+ não vira a 5ª')
-    assert.equal(g.tabelaName(p(12)), 'smart cooking', 'acima de 10 fica na 10ª, como o servidor')
-    assert.equal(g.tabelaName(p(5, 'celular')), 'Apple')
-    const cores = Array.from({ length: 10 }, (_, i) => g.tabelaBadgeClass(p(i + 1)))
-    assert.equal(new Set(cores).size, 10, 'uma cor por posição')
-    assert.deepEqual(cores.slice(0, 5), ['bg-slate-100 text-slate-700', 'bg-blue-100 text-blue-700',
-      'bg-emerald-100 text-emerald-700', 'bg-orange-100 text-orange-700', 'bg-purple-100 text-purple-700'],
-      'as 5 primeiras com as cores de antes')
-  }
-  console.log('pricing contas 10 categorias: aba Produtos ok')
+  // ---------------------------------------------------------------- 5) aba Produtos: saiu (M-529, 06/12/2026)
+  // O nome e a cor da categoria 6..10 só apareciam na coluna Tabela da sub-aba Produtos, que saiu
+  // (tabelaName/tabelaBadgeClass saíram junto). A grade mostra a Categoria de venda do cadastro.
+  assert.doesNotMatch(setup, /function tabelaName|function tabelaBadgeClass/, 'sem a coluna Tabela da sub-aba Produtos')
+  console.log('pricing contas 10 categorias: aba Produtos (saiu) ok')
 
   // ---------------------------------------------------------------- 6) template: rolagem e colunas fixas
   {
     const tpl = descriptor.template.content
-    const contas = tpl.slice(tpl.indexOf("tab === 'contas'"), tpl.indexOf("tab === 'produtos'"))
+    const contas = tpl.slice(tpl.indexOf("tab === 'contas'"), tpl.indexOf('<section v-else-if="tab === \'tabela\'"'))
     // A tabela rola dentro do próprio quadro (para o lado e para baixo).
     // M-217: moldura com raio de 4px (rounded) e cabeçalho branco, como a Tabela de Preços.
     // M-237 (02/12/2026): .tabela-padrao (cabeçalho e linha com o mouse na cor do tema).

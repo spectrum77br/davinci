@@ -1,4 +1,4 @@
-"""SKU audit + competitor + store_info + auto-match + cost sync (Fase 9d)."""
+"""Competitor + store_info + auto-match + cost sync (Fase 9d)."""
 
 from __future__ import annotations
 
@@ -23,14 +23,11 @@ from app.models import (
     Company,
     Integration,
     IntegrationPlatform,
-    Listing,
-    ListingStatus,
     Marketplace,
     PricingAccount,
     PricingPlatform,
     PricingProduct,
     Product,
-    Segment,
     Store,
     StoreInfo,
     StoreStatus,
@@ -87,195 +84,23 @@ async def user_full(db: AsyncSession) -> User:
 
 
 # =================================================== sku-audit
-
-
-@pytest_asyncio.fixture
-async def audit_setup(db: AsyncSession, user_full: User) -> dict[str, Any]:
-    company = Company(razao_social="ACME", apelido="acme")
-    db.add(company)
-    await db.flush()
-    store = Store(
-        company_id=company.id, marketplace=Marketplace.ML, status=StoreStatus.ACTIVE
-    )
-    db.add(store)
-    await db.flush()
-    integ = Integration(
-        user_id=user_full.id,
-        store_id=store.id,
-        platform=IntegrationPlatform.ML,
-        name="acme-ml",
-        credentials=encrypt_json(_ml_creds()),
-    )
-    db.add(integ)
-    await db.flush()
-
-    db.add_all(
-        [
-            Listing(
-                user_id=user_full.id,
-                integration_id=integ.id,
-                platform=IntegrationPlatform.ML,
-                external_id="MLB-A1",
-                sku="HAS-PP",
-                title="x1",
-                status=ListingStatus.ACTIVE,
-            ),
-            Listing(
-                user_id=user_full.id,
-                integration_id=integ.id,
-                platform=IntegrationPlatform.ML,
-                external_id="MLB-A2",
-                sku="MISSING-1",
-                title="missing one",
-                status=ListingStatus.ACTIVE,
-            ),
-            Listing(
-                user_id=user_full.id,
-                integration_id=integ.id,
-                platform=IntegrationPlatform.ML,
-                external_id="MLB-A3",
-                sku="MISSING-1",
-                title="missing two",
-                status=ListingStatus.ACTIVE,
-            ),
-            Listing(
-                user_id=user_full.id,
-                integration_id=integ.id,
-                platform=IntegrationPlatform.ML,
-                external_id="MLB-A4",
-                sku="MISSING-2",
-                title="missing alone",
-                status=ListingStatus.ACTIVE,
-            ),
-        ]
-    )
-    db.add(
-        PricingProduct(
-            user_id=user_full.id,
-            sku="HAS-PP",
-            name="present",
-            cost_kit1=Decimal("1.00"),
-        )
-    )
-    await db.commit()
-    return {"integration": integ}
+# M-529 (06/12/2026): a caixa de Pendências (GET /api/pricing/sku-audit, dispensar/restaurar)
+# saiu com a sub-aba Produtos da tela Vendas, e as rotas com ela. A tabela audit_dismissed_skus
+# continua no banco; "Sem anúncio" segue no cartão vermelho da grade.
 
 
 @pytest.mark.asyncio
-async def test_sku_audit_lists_skus_missing_in_pricing_products(
+async def test_sku_audit_saiu_com_a_subaba_produtos(
     client: AsyncClient,
     user_full: User,
-    audit_setup: dict[str, Any],
     auth_as: Callable[[User | None], None],
 ):
     auth_as(user_full)
-    r = await client.get("/api/pricing/sku-audit")
-    body = r.json()
-    skus = {row["sku"]: row for row in body}
-    # HAS-PP shouldn't appear (already in pricing_products).
-    assert "HAS-PP" not in skus
-    assert skus["MISSING-1"]["listing_count"] == 2
-    assert skus["MISSING-2"]["listing_count"] == 1
-    # Sorted by count desc → MISSING-1 first.
-    assert body[0]["sku"] == "MISSING-1"
-
-
-@pytest.mark.asyncio
-async def test_sku_audit_dismiss_and_undismiss_round_trip(
-    db: AsyncSession,
-    client: AsyncClient,
-    user_full: User,
-    audit_setup: dict[str, Any],
-    auth_as: Callable[[User | None], None],
-):
-    auth_as(user_full)
-    r = await client.post("/api/pricing/sku-audit/MISSING-1/dismiss")
-    assert r.status_code == 204
-    rows = (
-        await db.execute(
-            select(AuditDismissedSku).where(AuditDismissedSku.user_id == user_full.id)
-        )
-    ).scalars().all()
-    assert {r.sku for r in rows} == {"MISSING-1"}
-
-    # Default scan filters out dismissed.
-    r = await client.get("/api/pricing/sku-audit")
-    skus = {row["sku"] for row in r.json()}
-    assert "MISSING-1" not in skus
-
-    # include_dismissed=true brings it back, flagged.
-    r = await client.get("/api/pricing/sku-audit?include_dismissed=true")
-    by = {row["sku"]: row for row in r.json()}
-    assert by["MISSING-1"]["dismissed"] is True
-
-    # Idempotent: second dismiss is a no-op.
-    r = await client.post("/api/pricing/sku-audit/MISSING-1/dismiss")
-    assert r.status_code == 204
-    rows = (
-        await db.execute(
-            select(AuditDismissedSku).where(AuditDismissedSku.user_id == user_full.id)
-        )
-    ).scalars().all()
-    assert len(rows) == 1
-
-    r = await client.post("/api/pricing/sku-audit/MISSING-1/undismiss")
-    assert r.status_code == 204
-    r = await client.get("/api/pricing/sku-audit")
-    assert any(row["sku"] == "MISSING-1" for row in r.json())
-
-
-@pytest.mark.asyncio
-async def test_sku_audit_custo_divergente_ignora_linha_inativa(db: AsyncSession, user_full: User):
-    """M-526: a linha inativa (saiu de venda) guarda os códigos e o custo de quando saiu, e o
-    acerto não mexe mais nela — o custo dela não vira "Custo divergente" (ninguém consegue
-    consertar). A linha ativa continua sendo conferida como antes."""
-    from app.services.pricing.audit import scan_missing_skus
-
-    def _produto(sku: str, custo: str) -> Product:
-        return Product(
-            user_id=user_full.id,
-            sku=sku,
-            name=sku,
-            situacao="A",
-            formato="S",
-            stock=3,
-            bling_cost_price=Decimal(custo),
-        )
-
-    raiz = Segment(name="Celular", slug="celular")
-    db.add(raiz)
-    await db.flush()
-    folha = Segment(name="Regular", slug="regular-m526", parent_id=raiz.id)
-    db.add(folha)
-    await db.flush()
-
-    def _linha(sku: str, custo: str, *, ativa: bool = True) -> PricingProduct:
-        return PricingProduct(
-            user_id=user_full.id,
-            sku=sku,
-            name=sku,
-            segment_id=folha.id,
-            cost_kit1=Decimal(custo),
-            is_active=ativa,
-        )
-
-    db.add_all(
-        [
-            _produto("dg054.ci", "640"),
-            _produto("dg900.ci", "300"),
-            _produto("dg777.ci", "300"),
-            _linha("dg054.ci", "640"),
-            _linha("dg054.ci,dg900.ci", "500", ativa=False),
-            _linha("dg777.ci", "250"),
-        ]
-    )
-    await db.commit()
-    linhas = {r["sku"]: r for r in await scan_missing_skus(db, user_id=user_full.id)}
-    assert "Custo divergente" not in linhas["dg054.ci"]["issues"]
-    assert "Custo divergente" not in linhas["dg900.ci"]["issues"]
-    assert "Fora da tela Vendas" not in linhas["dg900.ci"]["issues"]
-    assert "Custo divergente" in linhas["dg777.ci"]["issues"]
-    assert linhas["dg777.ci"]["pricing_cost"] == "250.00"
+    assert (await client.get("/api/pricing/sku-audit")).status_code in (404, 405)
+    assert (await client.post("/api/pricing/sku-audit/X-1/dismiss")).status_code in (404, 405)
+    assert (await client.post("/api/pricing/sku-audit/X-1/undismiss")).status_code in (404, 405)
+    # a tabela fica: o modelo continua lendo/gravando
+    assert AuditDismissedSku.__tablename__ == "audit_dismissed_skus"
 
 
 # =================================================== competitor

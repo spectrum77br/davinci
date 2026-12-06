@@ -286,7 +286,7 @@ for (const fora of ['Tipo ML', 'Desconto até', 'Cupom até', 'Oferta limite', '
 // A ordem do Excel = a ordem do cabeçalho da tabela.
 {
   const tplC = descriptor.template.content
-  const cabTpl = tplC.slice(tplC.indexOf("tab === 'contas'"), tplC.indexOf("tab === 'produtos'"))
+  const cabTpl = tplC.slice(tplC.indexOf("tab === 'contas'"), tplC.indexOf('<section v-else-if="tab === \'tabela\'"'))
   const cabHtml = cabTpl.slice(0, cabTpl.indexOf('</thead>'))
   const ths = [...cabHtml.matchAll(/<th[\s\S]*?>([^<]*)<\/th>/g)].map((m) => m[1].trim()).filter(Boolean)
   assert.deepEqual(ths, ['Plataforma', 'Conta', 'Catálogo ML', 'Equipe', 'Kit', 'Comissão'])
@@ -357,7 +357,7 @@ console.log('pricing contas barra: Excel ok')
 
 // ---------- 3) template
 const tpl = descriptor.template.content
-const contas = tpl.slice(tpl.indexOf("tab === 'contas'"), tpl.indexOf("tab === 'produtos'"))
+const contas = tpl.slice(tpl.indexOf("tab === 'contas'"), tpl.indexOf('<section v-else-if="tab === \'tabela\'"'))
 assert.doesNotMatch(contas, /Contas de Venda/, 'o título saiu')
 assert.doesNotMatch(contas, /clique para editar/, 'a frase saiu')
 const antesDaBarra = contas.slice(0, contas.indexOf('data-barra-contas'))

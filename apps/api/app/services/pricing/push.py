@@ -806,7 +806,7 @@ async def push_one(
             return PushOutcome(
                 ok=False,
                 code="bloqueado",
-                detail="Produto sem preço de catálogo (coluna Catálogo em Produtos)",
+                detail="Produto sem preço de catálogo (coluna Catálogo em Vendas)",
                 payload={"bloqueio": "sem_preco_catalogo", "inputs": outcome.inputs or {}},
             )
         return PushOutcome(

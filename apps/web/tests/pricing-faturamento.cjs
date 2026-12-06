@@ -109,8 +109,10 @@ assert.match(tpl, /<\/section>\s*(<!--[\s\S]*?-->\s*)*<FaturamentoPainel v-else-
 assert.match(setup, /if \(abaDeCima\.value\) \{\s*const destino = abasVisiveis\.value\[0\]\?\.key \?\? 'tabela'\s*router\.push\(\{ path: `\/pricing\/\$\{destino\}`, query: \{ \.\.\.queryPara\(destino\), dept: v \} \}\)/)
 // Quem só tem Faturamento não carrega a Tabela de Preços; Tarefas, Resumo e Conferência não
 // carregam produtos nem integrações. Quem só vê a Conferência lê os departamentos: são os centros
-// de custo do Layout dela (M-427).
-assert.match(setup, /if \(podePrecos\.value\) \{\s*await loadSegments\(\)\s*await loadAccounts\(\)\s*if \(!abaDeCima\.value && tab\.value !== 'conferencia'\) \{\s*await loadProducts\(\)\s*await loadIntegrations\(\)\s*\}\s*\} else if \(tab\.value === 'conferencia'\) \{\s*(?:\/\/[^\n]*\s*)?await loadSegments\(\)\s*\}/)
+// de custo do Layout dela (M-427). M-529 (06/12/2026): ninguém mais carrega a lista de produtos (a
+// sub-aba Produtos saiu; a grade vem do /grid).
+assert.doesNotMatch(setup, /loadProducts/)
+assert.match(setup, /if \(podePrecos\.value\) \{\s*await loadSegments\(\)\s*await loadAccounts\(\)\s*if \(!abaDeCima\.value && tab\.value !== 'conferencia'\) \{\s*await loadIntegrations\(\)\s*\}\s*\} else if \(tab\.value === 'conferencia'\) \{\s*(?:\/\/[^\n]*\s*)?await loadSegments\(\)\s*\}/)
 
 // /pricing (sem aba) deixa entrar quem /pricing/[tab] deixa: o redirecionamento
 // para /pricing/tabela leva quem só tem Faturamento ao Faturamento (acima).

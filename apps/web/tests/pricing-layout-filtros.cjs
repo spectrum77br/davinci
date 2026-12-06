@@ -70,24 +70,24 @@ const KITS = ['kit 1', 'kit 2', 'kit 3', 'kit 4', 'kit 5', 'kit 6', 'kit 7', 'ki
   { ...o, department, isAdmin, filtroKitExiste, colunasOrdenadas, colunasOcultas, gruposDoLayout: ref([]) },
   ['itensLayout', 'colunaLayoutVisivel', 'mostrarColunaLayout', 'marcarColunasLayout'])
   assert.deepEqual(m.itensLayout.value.map((i) => i.rotulo), ['Código', 'Condição', 'Produto modelo', ...CADASTRO, 'Categoria de venda',
-    'Condição de venda', 'Estoque', '7d', '30d', 'Reposição', ...KITS, 'Pendências'])
+    'Condição de venda', 'Estoque', '7d', '30d', 'Reposição', ...KITS, 'Catálogo', 'Pendências'])
   // M-528: "Filtrar" em todas (os kits e as novas, pelos valores); Pendências só Filtrar (sem coluna).
   assert.deepEqual(m.itensLayout.value.filter((i) => !i.filtro).map((i) => i.rotulo), [])
   // M-290: com o filtro por kit, o "Kit das contas" (sem caixinha) antes de Pendências.
   filtroKitExiste.value = true
   assert.deepEqual(m.itensLayout.value.find((i) => i.chave === 'kitContas'),
     { chave: 'kitContas', rotulo: 'Kit das contas', coluna: false, filtro: 'kit', ordem: null })
-  assert.deepEqual(m.itensLayout.value.map((i) => i.rotulo).slice(-3), ['kit 8', 'Kit das contas', 'Pendências'])
+  assert.deepEqual(m.itensLayout.value.map((i) => i.rotulo).slice(-4), ['kit 8', 'Catálogo', 'Kit das contas', 'Pendências']) // M-529: + Catálogo
   filtroKitExiste.value = false
   assert.deepEqual(m.itensLayout.value.filter((i) => !i.coluna).map((i) => i.rotulo), ['Pendências'])
   // M-289: quem não é administrador não tem a Condição de venda.
   isAdmin.value = false
   assert.deepEqual(m.itensLayout.value.map((i) => i.rotulo), ['Código', 'Condição', 'Produto modelo', ...CADASTRO, 'Categoria de venda',
-    'Estoque', '7d', '30d', 'Reposição', ...KITS, 'Pendências'])
+    'Estoque', '7d', '30d', 'Reposição', ...KITS, 'Catálogo', 'Pendências'])
   isAdmin.value = true
   department.value = 'mala'
   assert.deepEqual(m.itensLayout.value.map((i) => i.rotulo), ['Código', 'Condição', 'Produto modelo', ...CADASTRO, 'Categoria de venda',
-    'Condição de venda', 'Estoque', '7d', '30d', 'Reposição', 'Custo', 'Pendências'])
+    'Condição de venda', 'Estoque', '7d', '30d', 'Reposição', 'Custo', 'Catálogo', 'Pendências'])
   department.value = 'celular'
   // Uma caixa por coluna.
   m.mostrarColunaLayout('v7', false)
@@ -101,7 +101,7 @@ const KITS = ['kit 1', 'kit 2', 'kit 3', 'kit 4', 'kit 5', 'kit 6', 'kit 7', 'ki
   // "Marcar todas · Limpar" do alto: só as colunas.
   m.marcarColunasLayout(false)
   assert.ok(Object.values(o).every((r) => r.value === true), 'Limpar esconde as colunas de antes (Condição de venda do ADM)')
-  assert.deepEqual([...colunasOcultas.value].sort(), [...NOVAS_M528, ...COLUNAS_KIT].sort(), 'e as novas e os 8 kits (Celular)')
+  assert.deepEqual([...colunasOcultas.value].sort(), [...NOVAS_M528, ...COLUNAS_KIT, 'catalogo'].sort(), 'e as novas, os 8 kits (Celular) e o Catálogo (M-529)')
   m.marcarColunasLayout(true)
   assert.ok(Object.values(o).every((r) => r.value === false), 'Marcar todas mostra todas')
   assert.equal(colunasOcultas.value.size, 0)
@@ -110,6 +110,7 @@ const KITS = ['kit 1', 'kit 2', 'kit 3', 'kit 4', 'kit 5', 'kit 6', 'kit 7', 'ki
   m.marcarColunasLayout(false)
   assert.ok(!COLUNAS_KIT.some((k) => colunasOcultas.value.has(k)))
   assert.ok(colunasOcultas.value.has('custo'))
+  assert.ok(colunasOcultas.value.has('catalogo'), 'M-529: o Catálogo também')
   console.log('pricing-layout-filtros: itens ok')
 }
 
@@ -122,8 +123,9 @@ const KITS = ['kit 1', 'kit 2', 'kit 3', 'kit 4', 'kit 5', 'kit 6', 'kit 7', 'ki
       'colunasNaGrade', 'ESPACO_GRUPO', 'colunasComEspaco', 'colunasFixas'],
     { ...ocultos(), colunasOrdenadas, ocultarModelo: ref(true), ocultarCategoriaVenda: ref(true), ocultarCondicaoVenda: ref(true),
       // M-528 (06/12/2026): as colunas novas escondidas e só o kit 1 à vista (o Kit das contas desligado).
+      // M-529: o Catálogo também escondido aqui (a posição dele: pricing-colunas-cadastro.cjs).
       ...Object.fromEntries(Object.entries(oc).map(([k, v]) => [k, ref(v)])), department: ref('celular'),
-      colunasOcultas: ref(new Set([...NOVAS_M528, ...COLUNAS_KIT.slice(1)])), kitsMarcadosFiltro: ref(null),
+      colunasOcultas: ref(new Set([...NOVAS_M528, ...COLUNAS_KIT.slice(1), 'catalogo'])), kitsMarcadosFiltro: ref(null),
       isAdmin: ref(true) },
     ['colunasFixas'],
   ).colunasFixas.value.map((c) => `${c.chave}@${c.left}`)
@@ -252,7 +254,7 @@ function montarFiltros({ reposicao = REPO, cartoes = new Map(), contas = [], est
       'chavesCondicaoDaLinha', 'chavesModeloDaLinha', 'chavesCategoriaVendaDaLinha', 'passaFiltroDeNomes', 'passaFiltroCondicaoVenda',
       // M-528 (06/12/2026): os filtros por valor (o teste deles é o pricing-colunas-m528.cjs).
       'ehColunaKit', 'CAMPO_DO_CADASTRO', 'ehColunaCadastro', 'ehFiltroPorValor', 'filtrosDaCaixa', 'codigosDaLinha', 'numeroBr',
-      'campoDoCadastro', 'textoDoCadastro', 'chavesPorValor', 'numeroDoValor', 'ordenarValores', 'opcoesPorValorCalculadas',
+      'campoDoCadastro', 'textoDoCadastro', 'textoCatalogo', 'chavesPorValor', 'numeroDoValor', 'ordenarValores', 'opcoesPorValorCalculadas',
       'opcoesPorValor', 'filtrosPorValorLigados', 'buscaFiltroValor', 'temBuscaFiltroValor',
       'passaFiltrosLayout', ...['produtosDaBuscaOrdenados'].filter(temDeclaracao), 'filteredGridProducts',
       ...extras],
