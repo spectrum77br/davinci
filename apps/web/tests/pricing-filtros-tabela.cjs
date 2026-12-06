@@ -258,7 +258,8 @@ assert.match(trocaDepto, /plataformasDesmarcadas\.value = new Set\(\)\s*contasDe
 // M-26: o Atualizar trata o Equipes como os outros dois (Geral com filtro
 // manda só as colunas visíveis); o Excel continua sem filtro nenhum.
 assert.match(funcao('executarAtualizar'), /!contasDesmarcadas\.value\.size && !equipesDesmarcadas\.value\.size/)
-assert.match(funcao('handleExportExcel'), /const accs = gridAccountsOrdenadas\.value/)
+// M-528 (06/12/2026): sem os filtros da barra, mas com os grupos de contas do Layout (caixa e ordem).
+assert.match(funcao('handleExportExcel'), /const accs = contasNaOrdemDoLayout\(gridAccountsOrdenadas\.value\)/)
 // M-14: o "Enviar todas" virou "Atualizar anúncio" do Atualizar ▾, pelas
 // colunas visíveis (gridAccounts) e só as escolhidas.
 assert.match(funcao('enviarPrecoDasContas'), /for \(const a of gridAccounts\.value\)/)

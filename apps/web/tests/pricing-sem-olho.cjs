@@ -121,16 +121,20 @@ const declaracao = (nome) => {
   assert.ok(st, `${nome} existe na página`)
   return ts.transpileModule(st.getText(source), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
 }
-function colunas({ admin = true, dept = 'celular' } = {}) {
+// M-528 (06/12/2026): as colunas novas (Código e as do cadastro) entram à vista; escondidas no
+// Layout, as outras voltam exatamente para onde estavam.
+const NOVAS_M528 = ['codigo', 'comprimento', 'largura', 'altura', 'peso', 'certificado', 'modeloCertificado', 'garantia', 'centroCusto', 'categoria']
+function colunas({ admin = true, dept = 'celular', ocultas = [] } = {}) {
   const ctx = {
     ocultarCondicao: ref(false), ocultarEstoque: ref(false), ocultar7d: ref(false), ocultar30d: ref(false), ocultarReposicao: ref(false),
     ocultarModelo: ref(false), ocultarCategoriaVenda: ref(false), ocultarCondicaoVenda: ref(false),
-    ocultarKits: ref(false),
+    colunasOcultas: ref(new Set(ocultas)), kitsMarcadosFiltro: ref(null),
     fixasSoltas: ref(false), // tela larga (a estreita: pricing-fixas-tela-estreita.cjs)
-    isAdmin: ref(admin), department: ref(dept), kitsNaGrade: ref(dept === 'celular' ? [1, 2, 3, 4, 5, 6, 7, 8] : []),
+    isAdmin: ref(admin), department: ref(dept),
   }
   const nomes = ['LARGURA_PRODUTO', 'LARGURA_FIXA', 'LARGURA_REPOSICAO', 'LARGURA_CONDICAO', 'LARGURA_MODELO', 'LARGURA_CATEGORIA_VENDA',
-    'LARGURA_CONDICAO_VENDA', 'COLUNAS_LAYOUT', 'colunasDoLayout', 'OCULTAR_COLUNA', 'colunaLayoutVisivel', 'colunasNaGrade',
+    'LARGURA_CONDICAO_VENDA', 'COLUNAS_LAYOUT', 'ehColunaKit', 'numeroDaColunaKit', 'colunasDoLayout', 'OCULTAR_COLUNA',
+    'colunaLayoutVisivel', 'colunasNaGrade', 'ESPACO_GRUPO', 'colunasComEspaco',
     'colunasFixas', 'colunaFixaPorChave', 'COLUNAS_LARGURA_EXATA', 'estiloFixa']
   // M-476 (04/12/2026): as colunas na ordem de fábrica (a ordem mudada: pricing-ordem-colunas.cjs).
   const corpoJs = `${nomes.map(declaracao).join('\n')}\nconst colunasOrdenadas = ref(COLUNAS_LAYOUT)`
@@ -141,15 +145,26 @@ function colunas({ admin = true, dept = 'celular' } = {}) {
 async function principal() {
   // A coluna do nome continua com 216px e as outras fixas ficam onde estavam.
   const pos = (m) => m.colunasFixas.value.map((c) => `${c.chave}@${c.left}`)
-  const adm = colunas()
+  const adm = colunas({ ocultas: NOVAS_M528 })
   assert.equal(adm.colunasFixas.value[0].largura, 216)
   assert.deepEqual(adm.estiloFixa('produto'), { left: '0px', minWidth: '216px' })
   assert.deepEqual(pos(adm), ['produto@0', 'condicao@216', 'modelo@288', 'categoriaVenda@400', 'condicaoVenda@500', 'estoque@588',
     'v7@644', 'v30@700', 'reposicao@756', 'kit1@820', 'kit2@876', 'kit3@932', 'kit4@988', 'kit5@1044', 'kit6@1100', 'kit7@1156', 'kit8@1212'])
-  assert.deepEqual(pos(colunas({ admin: false })).slice(0, 5), ['produto@0', 'condicao@216', 'modelo@288', 'categoriaVenda@400', 'estoque@500'])
+  assert.deepEqual(pos(colunas({ admin: false, ocultas: NOVAS_M528 })).slice(0, 5), ['produto@0', 'condicao@216', 'modelo@288', 'categoriaVenda@400', 'estoque@500'])
   for (const dept of ['eletro', 'mala']) {
-    assert.deepEqual(pos(colunas({ dept })), ['produto@0', 'condicao@216', 'modelo@288', 'categoriaVenda@400', 'condicaoVenda@500',
+    assert.deepEqual(pos(colunas({ dept, ocultas: NOVAS_M528 })), ['produto@0', 'condicao@216', 'modelo@288', 'categoriaVenda@400', 'condicaoVenda@500',
       'estoque@588', 'v7@644', 'v30@700', 'reposicao@756', 'custo@820'])
+  }
+  // M-528: com as novas à vista (o padrão), na ordem pedida; +16px antes de Dimensões, de
+  // Certificado e de Centro de custo (a que vem logo depois do grupo).
+  assert.deepEqual(pos(colunas({ dept: 'mala' })), ['produto@0', 'codigo@216', 'condicao@368', 'modelo@440', 'comprimento@552',
+    'largura@648', 'altura@712', 'peso@776', 'certificado@840', 'modeloCertificado@936', 'garantia@1024', 'centroCusto@1088',
+    'categoria@1192', 'categoriaVenda@1280', 'condicaoVenda@1380', 'estoque@1468', 'v7@1524', 'v30@1580', 'reposicao@1636', 'custo@1700'])
+  {
+    const m = colunas({ dept: 'mala' })
+    assert.deepEqual(m.estiloFixa('codigo'), { left: '216px', minWidth: '152px', width: '152px', maxWidth: '152px' })
+    assert.deepEqual(m.estiloFixa('comprimento'), { left: '552px', paddingLeft: '20px', minWidth: '96px', width: '96px', maxWidth: '96px' })
+    assert.deepEqual(m.estiloFixa('largura'), { left: '648px', minWidth: '64px', width: '64px', maxWidth: '64px' })
   }
 
   // A linha de verdade (abertura do <tr> + a célula do nome) com as linhas do exemplo.

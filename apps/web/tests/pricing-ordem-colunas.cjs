@@ -1,6 +1,7 @@
 // Run from apps/web: node tests/pricing-ordem-colunas.cjs
 // Tabela de Preços — M-476 (04/12/2026): no Layout ▾, arrastar a linha da coluna muda a ordem; o menu
-// segue a ordem da tabela, o Kit anda inteiro e Descrição, custo e contas ficam parados. Num DOM de
+// segue a ordem da tabela e Descrição e contas ficam parados. M-528 (06/12/2026): Código e as colunas do
+// cadastro entram; cada kit (kit 1…kit 8) e o custo viram colunas do Layout (andam sozinhos). Num DOM de
 // mentira (jsdom), o trecho real da página (colunas, menu, cabeçalho e linhas da grade) com a peça comum
 // de verdade (composables/useOrdemColunas.ts; as regras dela em ordem-colunas.cjs). Só dados FALSOS.
 const assert = require('node:assert/strict')
@@ -55,7 +56,7 @@ const entre = (texto, ini, fim) => {
 }
 // A página usa a peça comum, sem arrasto próprio.
 assert.match(setup, /import \{ useOrdemColunas \} from '~\/composables\/useOrdemColunas'/)
-assert.equal((setup.match(/useOrdemColunas\(/g) || []).length, 2, 'a Tabela e a Contas (M-477)')
+assert.equal((setup.match(/useOrdemColunas\(/g) || []).length, 3, 'a Tabela (colunas e, M-528, grupos de contas) e a Contas (M-477)')
 assert.doesNotMatch(setup + tpl, /pointermove|data-ordem-traco|draggable=/)
 
 const source = ts.createSourceFile(filename, setup, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
@@ -70,9 +71,13 @@ const aoMontar = source.statements.find((s) => ts.isExpressionStatement(s) && s.
 const codigo = js([
   ...['CHAVE_OCULTAR_KITS', 'CHAVE_OCULTAR_ESTOQUE_ANTIGA', 'CHAVE_OCULTAR_COLUNA_ESTOQUE', 'CHAVE_OCULTAR_COLUNA_7D',
     'CHAVE_OCULTAR_COLUNA_30D', 'CHAVE_OCULTAR_COLUNA_REPOSICAO', 'CHAVE_OCULTAR_CONDICAO', 'CHAVE_OCULTAR_MODELO',
-    'CHAVE_OCULTAR_CATEGORIA_VENDA', 'CHAVE_OCULTAR_CONDICAO_VENDA', 'CHAVE_COLUNAS_OCULTAS_CONTAS', 'lerPreferencia', 'gravarPreferencia',
-    'textoCondicao', 'tituloCondicao', 'textoModelo', 'tituloModelo', 'textoCategoriaVenda', 'textoCondicaoVenda', 'tituloCondicaoVenda',
-    'textoVendas', 'tituloVendas', 'alternarFiltroLayoutAberto'].map(declaracao),
+    'CHAVE_OCULTAR_CATEGORIA_VENDA', 'CHAVE_OCULTAR_CONDICAO_VENDA', 'CHAVE_COLUNAS_OCULTAS', 'CHAVE_COLUNAS_OCULTAS_CONTAS', 'lerPreferencia',
+    'gravarPreferencia', 'textoCondicao', 'tituloCondicao', 'textoModelo', 'tituloModelo', 'textoCategoriaVenda', 'textoCondicaoVenda',
+    'tituloCondicaoVenda', 'textoVendas', 'tituloVendas', 'alternarFiltroLayoutAberto',
+    // M-528: as células do Código e das colunas do cadastro e as partes da caixa do Filtrar.
+    'LARGURA_TEXTO_CODIGO', 'codigosDaLinha', 'partesDoCodigo', 'celulaCodigo', 'tituloCodigo', 'CAMPO_DO_CADASTRO', 'ehColunaCadastro',
+    'COLUNAS_DO_ERP', 'numeroBr', 'campoDoCadastro', 'textoDoCadastro', 'cadastroDivergente', 'dicaDoCabecalhoCadastro', 'tituloDoCadastro',
+    'ehFiltroPorValor', 'filtrosDaCaixa'].map(declaracao),
   // Das larguras ao estiloFixa, inteiro: as colunas, a ordem, o menu e a posição das fixas.
   entre(setup, 'const LARGURA_PRODUTO', '// =========================================================== accounts state'),
   `let paginaMontada = false\n${aoMontar}`,
@@ -92,17 +97,40 @@ assert.deepEqual(tela.errors, [])
 const { render } = rodar(tela.code, require)
 
 const CONTAS = [{ id: 'c1' }, { id: 'c2' }]
+const vazio = { valor: null, divergente: false, diferentes: [] }
 const PRODS = ['p1', 'p2'].map((id, i) => ({
   id, sku: `sku${i}`, name: `Produto ${i}`, condicao_nomes: ['Novo'], modelo_nomes: [`Modelo ${i}`], categoria_venda: 'regular',
   condicao_venda_resumos: ['piso 5%'], ...Object.fromEntries(Array.from({ length: 8 }, (_, k) => [`cost_kit${k + 1}`, 101 + k])),
+  // M-528: os códigos da linha e o cadastro (só o comprimento e o peso preenchidos aqui).
+  codigos: [`sku${i}`], comprimento_cm: { valor: 20, divergente: false, diferentes: [] }, largura_cm: vazio, altura_cm: vazio,
+  peso_kg: { valor: 0.5, divergente: false, diferentes: [] }, certificado: vazio, modelo_certificado: vazio, garantia: vazio,
+  centro_custo: vazio, categoria: vazio,
 }))
 const CHAVE = 'precos.colunasOrdem'
-const FABRICA = ['condicao', 'modelo', 'categoriaVenda', 'condicaoVenda', 'estoque', 'v7', 'v30', 'reposicao', 'kit']
-const ROTULOS = {
-  condicao: 'Condição', modelo: 'Produto modelo', categoriaVenda: 'Categoria de venda', condicaoVenda: 'Condição de venda',
-  estoque: 'Estoque', v7: '7d', v30: '30d', reposicao: 'Reposição', kit: 'Kit',
-}
 const KITS = [1, 2, 3, 4, 5, 6, 7, 8]
+const COLUNAS_KIT = KITS.map((k) => `kit${k}`)
+const CADASTRO = ['comprimento', 'largura', 'altura', 'peso', 'certificado', 'modeloCertificado', 'garantia', 'centroCusto', 'categoria']
+const NOVAS_M528 = ['codigo', ...CADASTRO]
+const FABRICA = ['codigo', 'condicao', 'modelo', ...CADASTRO, 'categoriaVenda', 'condicaoVenda', 'estoque', 'v7', 'v30', 'reposicao',
+  ...COLUNAS_KIT, 'custo']
+// A ordem guardada antes da M-528 (com "kit", os 8 juntos).
+const FABRICA_ANTIGA = ['condicao', 'modelo', 'categoriaVenda', 'condicaoVenda', 'estoque', 'v7', 'v30', 'reposicao', 'kit']
+const ROTULOS = {
+  codigo: 'Código', condicao: 'Condição', modelo: 'Produto modelo', comprimento: 'Comprimento real cm', largura: 'Largura real cm',
+  altura: 'Altura real cm', peso: 'Peso real kg', certificado: 'Certificado', modeloCertificado: 'Modelo do certificado',
+  garantia: 'Garantia meses', centroCusto: 'Centro de custo', categoria: 'Categoria', categoriaVenda: 'Categoria de venda',
+  condicaoVenda: 'Condição de venda', estoque: 'Estoque', v7: '7d', v30: '30d', reposicao: 'Reposição',
+  ...Object.fromEntries(KITS.map((k) => [`kit${k}`, `kit ${k}`])), custo: 'Custo',
+}
+// O título da coluna (o do custo em minúscula, como antes).
+const CAB = { ...ROTULOS, custo: 'custo' }
+// O que cada coluna mostra na linha p1.
+const CELULA = {
+  codigo: 'sku0', condicao: 'Novo', modelo: 'Modelo 0', comprimento: '20', largura: '—', altura: '—', peso: '0,50', certificado: '—',
+  modeloCertificado: '—', garantia: '—', centroCusto: '—', categoria: '—', categoriaVenda: 'regular', condicaoVenda: 'piso 5%',
+  estoque: '7', v7: '8', v30: '9', reposicao: '-3', ...Object.fromEntries(KITS.map((k) => [`kit${k}`, String(100 + k)])), custo: '101',
+}
+const OCULTAS_NOVAS = { 'precos.colunasOcultas': NOVAS_M528.join(',') }
 const esperar = async () => { await new Promise((r) => setTimeout(r, 0)); await Vue.nextTick() }
 
 async function montar({ dept = 'celular', admin = true, guardado = {} } = {}) {
@@ -115,10 +143,15 @@ async function montar({ dept = 'celular', admin = true, guardado = {} } = {}) {
     filtroLayoutAberto: ref(null), filtros: ref([]),
     colunasOcultasContas: ref([]), lerColunasOcultasContas: () => [], talvezCarregarMegaStatus: () => {},
     estoqueEstado: ref('ok'), vendas7Estado: ref('ok'), vendasEstado: ref('ok'),
+    // M-528: os grupos de contas do Layout (nenhum aqui: o teste deles é o pricing-colunas-m528.cjs) e o /grid.
+    gruposDoLayout: ref([]), pegarGrupo: () => {}, classeDoGrupo: () => undefined, estiloDoGrupo: () => undefined,
+    ordemOriginalGrupos: () => {}, larguraDoTexto: (texto) => texto.length * 7, grid: ref({ cadastro_erp_lido: true }),
+    buscaFiltroValor: ref(''),
   }
   const fora = {
     // A grade.
-    filteredGridProducts: PRODS, gridAccounts: CONTAS, accountGroups: [{ label: 'Shopee', accounts: CONTAS }], nomeColuna: (a) => a.id,
+    filteredGridProducts: PRODS, gridAccounts: CONTAS, contasNaTela: CONTAS, gruposNaTela: [{ chave: 'shopee', label: 'Shopee', accounts: CONTAS }],
+    nomeColuna: (a) => a.id,
     tipoDe: () => '', platformLabel: () => '', stockMap: { p1: 7, p2: 7 }, salesMap7d: { p1: 8, p2: 8 }, salesMap30d: { p1: 9, p2: 9 },
     formulaReposicao: 'fórmula', tituloEstoque: () => 'parcelas', tituloReposicao: () => 'conta', textoReposicao: () => '-3',
     kitTitulo: (k) => `Kit ${k} = nome`, isEditing: () => false, isFlashed: () => false, canEditProdutos: true, editValue: '',
@@ -127,7 +160,7 @@ async function montar({ dept = 'celular', admin = true, guardado = {} } = {}) {
     filtroLinhaLigado: (f) => ctx.filtros.value.includes(f), temBuscaFiltroModelo: false, buscaFiltroModelo: '', OPCAO_MAIOR_QUE: 'maior',
     opcoesNaCaixa: () => [{ value: 'a', label: 'Opção A' }], opcaoFiltroMarcada: () => true, textoMaiorQue: () => '', definirMaiorQue: () => {},
     marcarOpcaoFiltro: (f) => { ctx.filtros.value = [...ctx.filtros.value, f] }, marcarTodasDoFiltro: () => {}, textoPisoCondicaoVenda: '',
-    definirPisoCondicaoVenda: () => {},
+    definirPisoCondicaoVenda: () => {}, temBuscaFiltroValor: () => false,
   }
   const menuAberto = ref(true)
   const el = document.body.appendChild(document.createElement('div'))
@@ -139,7 +172,11 @@ async function montar({ dept = 'celular', admin = true, guardado = {} } = {}) {
       const expor = ['colunasOrdenadas', 'ordemOriginal', 'pegarColuna', 'classeDaColuna', 'estiloDaColuna', 'dicaDaAlca', 'itensLayout',
         'colunaLayoutVisivel', 'mostrarColunaLayout', 'marcarColunasLayout', 'kitsNaGrade', 'colunasNaGrade', 'colunasFixas', 'larguraGrade',
         'fixasSoltas', 'restoFixasSoltas', 'estiloFixa', 'textoCondicao', 'tituloCondicao', 'textoModelo', 'tituloModelo',
-        'textoCategoriaVenda', 'textoCondicaoVenda', 'tituloCondicaoVenda', 'textoVendas', 'tituloVendas', 'alternarFiltroLayoutAberto']
+        'textoCategoriaVenda', 'textoCondicaoVenda', 'tituloCondicaoVenda', 'textoVendas', 'tituloVendas', 'alternarFiltroLayoutAberto',
+        // M-528
+        'secoesLayout', 'pegarItemLayout', 'classeDoItemLayout', 'estiloDoItemLayout', 'voltarOrdemOriginal', 'segmentosCabecalho',
+        'ehColunaKit', 'numeroDaColunaKit', 'ehColunaCadastro', 'ehFiltroPorValor', 'filtrosDaCaixa', 'celulaCodigo', 'tituloCodigo',
+        'textoDoCadastro', 'cadastroDivergente', 'tituloDoCadastro', 'dicaDoCabecalhoCadastro', 'colunasOcultas']
       const nomes = Object.keys(de).filter((n) => /^[A-Za-z_]\w*$/.test(n))
       pg = new Function(...nomes, `${codigo}\nreturn { ${expor.join(', ')} }`)(...nomes.map((n) => de[n]))
       return { ...ctx, ...fora, ...pg, menuAberto }
@@ -195,12 +232,12 @@ async function arrastar(t, c, antesDe, op) { await soltar(t, await levar(t, c, a
     const t = await montar({ dept, admin })
     const onde = `${dept} ${admin ? 'ADM' : 'equipe'}`
     const celular = dept === 'celular'
-    const colunas = FABRICA.filter((c) => (admin || c !== 'condicaoVenda') && (celular || c !== 'kit'))
-    assert.deepEqual(t.menu(), [...colunas.map((c) => ROTULOS[c]), 'Pendências'], `${onde}: menu na ordem da tabela, Pendências no fim`)
-    const doMeio = colunas.filter((c) => c !== 'kit').map((c) => ROTULOS[c])
-    assert.deepEqual(t.cab(), ['Descrição', ...doMeio, ...(celular ? kitsCab : ['custo']), '', ''], onde)
-    assert.deepEqual(t.corpo(), ['Produto 0', 'Novo', 'Modelo 0', 'regular', ...(admin ? ['piso 5%'] : []), '7', '8', '9', '-3',
-      ...(celular ? KITS.map((k) => String(100 + k)) : ['101']), ...contas], onde)
+    const colunas = FABRICA.filter((c) => (admin || c !== 'condicaoVenda') && (celular ? c !== 'custo' : !COLUNAS_KIT.includes(c)))
+    // M-528: o "Kit das contas" (o filtro das contas, só ADM no Celular) antes de Pendências.
+    assert.deepEqual(t.menu(), [...colunas.map((c) => ROTULOS[c]), ...(admin && celular ? ['Kit das contas'] : []), 'Pendências'],
+      `${onde}: menu na ordem da tabela, Pendências no fim`)
+    assert.deepEqual(t.cab(), ['Descrição', ...colunas.map((c) => CAB[c]), '', ''], onde)
+    assert.deepEqual(t.corpo(), ['Produto 0', ...colunas.map((c) => CELULA[c]), ...contas], onde)
     assert.equal(localStorage.getItem(CHAVE), null, 'abrir não grava')
     // Pendências: sem alça, sem bloco de coluna e sem "pegar".
     const pend = t.linhaDe('pendencias')
@@ -208,13 +245,13 @@ async function arrastar(t, c, antesDe, op) { await soltar(t, await levar(t, c, a
     assert.equal(pend.classList.contains('ordem-linha') || 'ordemItem' in pend.parentElement.dataset, false)
     assert.equal(t.qq('.ordem-alca').length, colunas.length)
 
-    // Movem todas: cada coluna do menu para o começo; a Descrição segue em 1º e o custo e as contas no fim.
+    // Movem todas (M-528: cada kit e o custo também): cada coluna do menu para o começo; a Descrição
+    // segue em 1º e as contas no fim.
     for (const c of colunas) {
       await arrastar(t, c, t.q('[data-ordem-item]').dataset.ordemItem)
-      const nomes = c === 'kit' ? kitsCab : [ROTULOS[c]]
       const cab = t.cab()
-      assert.deepEqual(cab.slice(0, 1 + nomes.length), ['Descrição', ...nomes], `${onde}: ${c}`)
-      if (!celular) assert.deepEqual(cab.slice(-3), ['custo', '', ''], `${onde}: custo no fim da esquerda`)
+      assert.deepEqual(cab.slice(0, 2), ['Descrição', CAB[c]], `${onde}: ${c}`)
+      assert.deepEqual(cab.slice(-2), ['', ''], `${onde}: as contas no fim`)
       assert.equal(t.menu().at(-1), 'Pendências')
       // Cabeçalho, células e posição das fixas na mesma ordem; left = soma das larguras antes.
       let left = 0
@@ -233,9 +270,9 @@ async function arrastar(t, c, antesDe, op) { await soltar(t, await levar(t, c, a
   }
   console.log('pricing-ordem-colunas: três departamentos, com e sem ADM ok')
 
-  // ---------- 3) o exemplo do pedido e o th/td de hoje em qualquer lugar
+  // ---------- 3) o exemplo do pedido e o th/td de hoje em qualquer lugar (as colunas da M-528 escondidas)
   {
-    const t = await montar({ admin: false })
+    const t = await montar({ admin: false, guardado: OCULTAS_NOVAS })
     const celulas = () => Object.fromEntries([...t.qq('thead tr')[2].cells, ...t.qq('tbody tr')[0].cells]
       .map((c) => [`${c.tagName} ${c.textContent.trim()}`, c.outerHTML.replace(/left: \d+px;/, '')]))
     const antes = celulas()
@@ -244,13 +281,16 @@ async function arrastar(t, c, antesDe, op) { await soltar(t, await levar(t, c, a
     assert.deepEqual(t.cab().slice(0, 4), ['Descrição', 'Estoque', 'Condição', 'Produto modelo'])
     assert.deepEqual(t.cab().slice(-11), ['Reposição', ...kitsCab, '', ''])
     assert.deepEqual(celulas(), antes, 'título, data-coluna, largura e classes não mudam: só o left')
-    // O Kit anda inteiro, do 1 ao 8; com o Filtrar dele ligado, só os marcados, juntos.
-    await arrastar(t, 'kit', 'estoque')
-    assert.deepEqual(t.fixas().slice(0, 10), ['produto@0', ...KITS.map((k) => `kit${k}@${216 + 56 * (k - 1)}`), 'estoque@664'])
-    assert.deepEqual(t.corpo(1).slice(1, 9), KITS.map((k) => String(100 + k)))
+    // M-528: cada kit anda sozinho; com o Kit das contas ligado, só os marcados, cada um no seu lugar.
+    await arrastar(t, 'kit7', 'estoque')
+    await arrastar(t, 'kit2', 'estoque')
+    assert.deepEqual(t.fixas().slice(0, 4), ['produto@0', 'kit7@216', 'kit2@272', 'estoque@328'])
+    assert.deepEqual(t.corpo(1).slice(1, 3), ['107', '102'])
+    assert.deepEqual(t.cab().slice(-9), ['Reposição', 'kit 1', 'kit 3', 'kit 4', 'kit 5', 'kit 6', 'kit 8', '', ''])
     t.ctx.kitsMarcadosFiltro.value = new Set([2, 7])
     await t.esperar()
-    assert.deepEqual(t.cab().slice(0, 4), ['Descrição', 'kit 2', 'kit 7', 'Estoque'])
+    assert.deepEqual(t.cab().slice(0, 4), ['Descrição', 'kit 7', 'kit 2', 'Estoque'])
+    assert.ok(!t.cab().includes('kit 1'))
     assert.deepEqual(t.qq('thead tr').slice(0, 2).map((tr) => tr.cells[0].colSpan), [10, 10], 'colspan = as fixas à vista')
     t.fechar()
   }
@@ -276,7 +316,7 @@ async function arrastar(t, c, antesDe, op) { await soltar(t, await levar(t, c, a
     assert.equal(t.linhaDe('estoque').querySelector('input').checked, false)
     assert.ok(!t.cab().includes('Estoque'))
     // Segurar o nome arrasta; o clique depois de soltar não marca a caixinha.
-    await arrastar(t, 'estoque', 'condicao', { pelaAlca: false })
+    await arrastar(t, 'estoque', 'codigo', { pelaAlca: false })
     assert.equal(t.menu()[0], 'Estoque')
     assert.equal(t.linhaDe('estoque').querySelector('input').checked, false, 'a escondida anda e guarda o lugar')
     t.linhaDe('estoque').querySelector('input').click()
@@ -309,7 +349,7 @@ async function arrastar(t, c, antesDe, op) { await soltar(t, await levar(t, c, a
     Object.defineProperty(rola, 'clientHeight', { value: 200 })
     altura(212)
     const fim = await levar(t, 'v7', null)
-    assert.deepEqual(t.qq('.ordem-traco-depois').map((x) => x.dataset.ordemItem), ['kit'])
+    assert.deepEqual(t.qq('.ordem-traco-depois').map((x) => x.dataset.ordemItem), ['kit8'])
     altura(900)
     const paradas = [1, 2, 3].map(() => {
       quadros.splice(0).forEach((f) => f())
@@ -317,7 +357,7 @@ async function arrastar(t, c, antesDe, op) { await soltar(t, await levar(t, c, a
     })
     assert.deepEqual(paradas, [8, 12, 12])
     await soltar(t, fim)
-    assert.deepEqual(t.menu().slice(-3), ['Kit', '7d', 'Pendências'])
+    assert.deepEqual(t.menu().slice(-4), ['kit 8', '7d', 'Kit das contas', 'Pendências'])
     t.fechar()
     console.log('pricing-ordem-colunas: menu e arrasto ok')
   }
@@ -355,12 +395,16 @@ async function arrastar(t, c, antesDe, op) { await soltar(t, await levar(t, c, a
   // ---------- 6 e 7) guardada neste navegador; Ordem original; caixinhas e filtros não mexem na ordem
   {
     const t = await montar({ guardado: { 'precos.ocultarKits': '1', 'precos.ocultarColuna7d': '0' } })
-    await arrastar(t, 'reposicao', 'condicao')
+    // M-528: a caixa "Kit" de antes desmarcada = os 8 kits escondidos (cada um com a sua caixinha).
+    assert.ok(!t.cab().some((c) => /^kit \d$/.test(c)))
+    assert.deepEqual(COLUNAS_KIT.map((k) => t.linhaDe(k).querySelector('input').checked), KITS.map(() => false))
+    await arrastar(t, 'reposicao', 'codigo')
     const nova = ['reposicao', ...FABRICA.filter((c) => c !== 'reposicao')]
-    assert.equal(localStorage.getItem(CHAVE), JSON.stringify(nova), 'a lista das 9 chaves, gravada ao soltar')
+    assert.equal(localStorage.getItem(CHAVE), JSON.stringify(nova), 'a lista das 27 chaves, gravada ao soltar')
     assert.equal(localStorage.getItem('precos.ocultarKits'), '1')
     t.ctx.filtros.value = ['condicao']
-    const ocultar = () => Object.keys(localStorage).filter((k) => k.startsWith('precos.ocultar')).sort().map((k) => `${k}=${localStorage.getItem(k)}`)
+    const ocultar = () => Object.keys(localStorage).filter((k) => k.startsWith('precos.ocultar') || k === 'precos.colunasOcultas').sort()
+      .map((k) => `${k}=${localStorage.getItem(k)}`)
     // Marcar, desmarcar, Marcar todas e Limpar não mudam a ordem; a escondida guarda o lugar.
     for (const acao of ['layout-limpar', 'layout-marcar-todas']) {
       t.q(`[data-acao="${acao}"]`).click()
@@ -369,34 +413,42 @@ async function arrastar(t, c, antesDe, op) { await soltar(t, await levar(t, c, a
     }
     t.linhaDe('reposicao').querySelector('input').click()
     await t.esperar()
-    assert.equal(t.cab()[1], 'Condição')
+    assert.equal(t.cab()[1], 'Código')
     t.linhaDe('reposicao').querySelector('input').click()
     await t.esperar()
     assert.equal(t.cab()[1], 'Reposição')
     t.linhaDe('modelo').querySelector('input').click()
+    t.linhaDe('peso').querySelector('input').click()
     await t.esperar()
     const caixas = ocultar()
+    assert.ok(caixas.includes('precos.colunasOcultas=peso'))
     t.q('[data-acao="layout-ordem-original"]').click()
     await t.esperar()
     assert.equal(localStorage.getItem(CHAVE), null, 'apaga a chave')
-    assert.deepEqual(t.menu(), [...FABRICA.map((c) => ROTULOS[c]), 'Pendências'])
+    assert.deepEqual(t.menu(), [...FABRICA.filter((c) => c !== 'custo').map((c) => ROTULOS[c]), 'Kit das contas', 'Pendências'])
     assert.deepEqual([ocultar(), t.ctx.filtros.value], [caixas, ['condicao']], 'sem mexer em caixinhas e filtros')
-    assert.ok(!t.cab().includes('Produto modelo'))
+    assert.ok(!t.cab().includes('Produto modelo') && !t.cab().includes('Peso real kg'))
     t.fechar()
   }
-  // Uma chave para os 3 departamentos: o Kit (fora do Celular) e a Condição de venda (sem ADM) ficam guardados no lugar.
+  // Uma chave para os 3 departamentos: os kits (fora do Celular) e a Condição de venda (sem ADM) ficam guardados no lugar.
+  // M-528: a ordem de antes (com "kit"), convertida uma vez: os 8 kits no lugar do "kit" e o custo no fim; as outras
+  // novas no lugar de fábrica (aqui escondidas).
   {
     const guardada = ['kit', 'estoque', 'condicaoVenda', 'condicao', 'modelo', 'categoriaVenda', 'v7', 'v30', 'reposicao']
-    const t = await montar({ dept: 'mala', admin: false, guardado: { [CHAVE]: JSON.stringify(guardada) } })
+    const t = await montar({ dept: 'mala', admin: false, guardado: { [CHAVE]: JSON.stringify(guardada), ...OCULTAS_NOVAS } })
     assert.deepEqual(t.cab(), ['Descrição', 'Estoque', 'Condição', 'Produto modelo', 'Categoria de venda', '7d', '30d', 'Reposição', 'custo', '', ''])
-    assert.deepEqual(t.guardada(), guardada, 'ler não grava')
+    assert.deepEqual(t.guardada(), [...COLUNAS_KIT, 'estoque', 'condicaoVenda', 'condicao', 'modelo', 'categoriaVenda', 'v7', 'v30', 'reposicao',
+      'custo'], 'convertida sem mudar a ordem')
+    assert.deepEqual(t.pg.colunasOrdenadas.value.map((c) => c.chave), ['codigo', ...COLUNAS_KIT, 'estoque', 'condicaoVenda', 'condicao', 'modelo',
+      ...CADASTRO, 'categoriaVenda', 'v7', 'v30', 'reposicao', 'custo'])
     await arrastar(t, 'v7', 'condicao')
-    const depois = ['kit', 'estoque', 'condicaoVenda', 'v7', 'condicao', 'modelo', 'categoriaVenda', 'v30', 'reposicao']
+    const depois = ['codigo', ...COLUNAS_KIT, 'estoque', 'condicaoVenda', 'v7', 'condicao', 'modelo', ...CADASTRO, 'categoriaVenda', 'v30',
+      'reposicao', 'custo']
     assert.deepEqual(t.guardada(), depois)
     t.ctx.department.value = 'celular'
     t.ctx.isAdmin.value = true
     await t.esperar()
-    assert.deepEqual(t.menu(), [...depois.map((c) => ROTULOS[c]), 'Pendências'])
+    assert.deepEqual(t.menu(), [...depois.filter((c) => c !== 'custo').map((c) => ROTULOS[c]), 'Kit das contas', 'Pendências'])
     assert.deepEqual(t.cab().slice(0, 11), ['Descrição', ...kitsCab, 'Estoque', 'Condição de venda'])
     // Eletro, mesma chave: … | Reposição | custo | contas.
     t.ctx.department.value = 'eletro'
@@ -404,24 +456,30 @@ async function arrastar(t, c, antesDe, op) { await soltar(t, await levar(t, c, a
     assert.deepEqual(t.cab().slice(-4), ['Reposição', 'custo', '', ''])
     t.fechar()
   }
-  // Soltar no fim: logo depois da última coluna do menu, antes das que não aparecem.
+  // Soltar no fim: logo depois da última coluna do menu, antes das que não aparecem (o custo, no Celular).
   {
-    const t = await montar({ dept: 'mala' })
+    const t = await montar()
     await arrastar(t, 'condicao', null)
-    assert.deepEqual(t.guardada(), ['modelo', 'categoriaVenda', 'condicaoVenda', 'estoque', 'v7', 'v30', 'reposicao', 'condicao', 'kit'])
-    assert.deepEqual(t.cab().slice(-4), ['Condição', 'custo', '', ''])
+    assert.deepEqual(t.guardada(), [...FABRICA.filter((c) => c !== 'condicao' && c !== 'custo'), 'condicao', 'custo'])
+    assert.deepEqual(t.cab().slice(-4), ['kit 8', 'Condição', '', ''])
     t.fechar()
   }
   // Chave estragada = a de fábrica; desconhecida e repetida saem; a que falta entra depois da anterior dela.
-  for (const [texto, esperada] of [
+  // M-528: a de antes (com "kit") é convertida e gravada uma vez; as outras ficam como estão.
+  for (const [texto, esperada, gravada = texto] of [
     ['{{{', FABRICA], ['estoque,kit', FABRICA], ['[]', FABRICA], ['null', FABRICA],
-    [JSON.stringify(['estoque', 'custo', 'produto', 'olho', ...FABRICA.filter((c) => c !== 'estoque')]), ['estoque', ...FABRICA.filter((c) => c !== 'estoque')]],
-    [JSON.stringify(['kit', ...FABRICA]), ['kit', ...FABRICA.slice(0, -1)]],
-    [JSON.stringify(['kit', 'condicao', 'estoque', 'v30']), ['kit', 'condicao', 'modelo', 'categoriaVenda', 'condicaoVenda', 'estoque', 'v7', 'v30', 'reposicao']],
+    [JSON.stringify(['estoque', 'produto', 'olho', ...FABRICA.filter((c) => c !== 'estoque')]), ['estoque', ...FABRICA.filter((c) => c !== 'estoque')]],
+    [JSON.stringify(['kit1', ...FABRICA]), ['kit1', ...FABRICA.filter((c) => c !== 'kit1')]],
+    [JSON.stringify(['kit', 'condicao', 'estoque', 'v30']),
+      ['codigo', ...COLUNAS_KIT, 'condicao', 'modelo', ...CADASTRO, 'categoriaVenda', 'condicaoVenda', 'estoque', 'v7', 'v30', 'reposicao', 'custo'],
+      JSON.stringify([...COLUNAS_KIT, 'condicao', 'estoque', 'v30', 'custo'])],
+    [JSON.stringify(['olho', ...FABRICA_ANTIGA]),
+      ['codigo', 'condicao', 'modelo', ...CADASTRO, 'categoriaVenda', 'condicaoVenda', 'estoque', 'v7', 'v30', 'reposicao', ...COLUNAS_KIT, 'custo'],
+      JSON.stringify(['olho', ...FABRICA_ANTIGA.slice(0, -1), ...COLUNAS_KIT, 'custo'])],
   ]) {
     const t = await montar({ guardado: { [CHAVE]: texto } })
     assert.deepEqual(t.pg.colunasOrdenadas.value.map((c) => c.chave), esperada, texto)
-    assert.equal(localStorage.getItem(CHAVE), texto)
+    assert.equal(localStorage.getItem(CHAVE), gravada)
     t.fechar()
   }
   console.log('pricing-ordem-colunas: guardada ok')
@@ -432,13 +490,18 @@ async function arrastar(t, c, antesDe, op) { await soltar(t, await levar(t, c, a
     t.pg.larguraGrade.value = 1150
     await t.esperar()
     const th = [...t.qq('thead tr')[2].cells]
-    assert.deepEqual(th.slice(0, 3).map((c) => [c.textContent.trim(), c.style.position]), [['Descrição', ''], ['Estoque', 'static'], ['Condição', 'static']])
+    assert.deepEqual(th.slice(0, 3).map((c) => [c.textContent.trim(), c.style.position]), [['Descrição', ''], ['Estoque', 'static'], ['Código', 'static']])
     assert.ok(t.qq('tbody tr').every((tr) => tr.cells[0].style.left === '0px' && tr.cells[1].style.position === 'static'))
+    // A 2ª linha do cabeçalho: a Descrição num pedaço só dela (presa), o resto solto.
+    const linha2 = [...t.qq('thead tr')[1].cells]
+    assert.equal(linha2[0].colSpan, 1)
+    assert.ok(linha2[0].classList.contains('sticky') && !linha2[1].classList.contains('sticky'))
     t.fechar()
-    // A ordem própria não acende o Layout e o Excel não a segue.
-    for (const nome of ['filtroLayoutLigado', 'filtroLinhaLigado', 'handleExportExcel']) {
+    // A ordem própria não acende o Layout. M-528: o Excel segue a ordem e as caixinhas (colunasDoLayout).
+    for (const nome of ['filtroLayoutLigado', 'filtroLinhaLigado']) {
       assert.doesNotMatch(declaracao(nome), /[oO]rdem(Colunas|Original)|colunas(Ordenadas|DoLayout|NaGrade)/, nome)
     }
+    assert.match(declaracao('handleExportExcel'), /colunasDoLayout\.value\.filter\(\(c\) => colunaLayoutVisivel\(c\.chave\)\)/)
   }
 
   // ---------- temas Amarelo e Azul: o menu só com as cores do tema (as da peça também)

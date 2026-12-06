@@ -40,7 +40,8 @@ const L76 = 'w-[76px] min-w-[76px] max-w-[76px]'
 {
   const thNome = abre(cab, 'data-cab-conta', 'th')
   const thTipo = abre(cab, 'data-cab-tipo', 'th')
-  const td = abre(corpo, 'v-for="(acc, accIdx) in gridAccounts"', 'td')
+  // M-528 (06/12/2026): as colunas de conta da tela (contasNaTela: os filtros da barra com o Layout).
+  const td = abre(corpo, 'v-for="(acc, accIdx) in contasNaTela"', 'td')
   for (const [nome, t] of [['nome', thNome], ['tipo', thTipo], ['célula', td]]) {
     assert.ok(t.includes(L76), `${nome}: ${L76}`)
     assert.doesNotMatch(t, /min-w-\[110px\]/, `${nome}: sem os 110px`)
@@ -127,7 +128,8 @@ console.log('pricing-celula-visual: número e cartão ok')
   }
   // As outras fixas não mudaram de cor (Produto e kits).
   assert.match(abre(cab, "estiloFixa('produto')", 'th'), /sticky left-0 bg-background /)
-  assert.match(abre(corpo, 'v-for="k in kitsNaGrade" :key="`gridkit-${k}`"', 'td'), /sticky bg-background /)
+  // M-528: um kit por coluna do Layout (antes um v-for nos kitsNaGrade).
+  assert.match(abre(corpo, 'v-else-if="ehColunaKit(col.chave)"', 'td'), /sticky bg-background /)
   // Os textos não falam mais de vermelho na Reposição.
   assert.doesNotMatch(tpl + setup, /Negativo \(vermelho\)|Negativo, em vermelho/)
 }

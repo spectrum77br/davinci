@@ -108,14 +108,16 @@ const tp = ler('pages/pricing/[tab].vue')
   //    cinza; quebra entre palavras (sem nowrap; "…" para a palavra maior).
   const cg = cabDe(grade)
   assert.doesNotMatch(cg, /HeaderBg|bg-teal-50|dark:bg-teal-950|text-blue-700|text-muted-foreground|whitespace-nowrap|\btruncate\b/)
-  assert.equal((cg.match(/overflow-hidden text-ellipsis/g) || []).length, 3, 'grupo, conta e tipo')
+  // M-528 (06/12/2026): + o nome do grupo de colunas (Dimensões, Certificado) na 2ª linha.
+  assert.equal((cg.match(/overflow-hidden text-ellipsis/g) || []).length, 4, 'grupo, grupo de colunas, conta e tipo')
   const cgo = corpoDe(grade)
   // M-291 (02/12/2026): a classe group saiu com o olho (só ele a usava); altura e linha iguais.
   assert.match(cgo, /class="h-\[34px\] border-t"\s*data-linha-grade/, 'linha de 34px com o traço de cima')
   assert.doesNotMatch(cgo, /bg-\[#f8fefd\]|colunaBg|font-bold text-foreground|'text-muted-foreground',/)
   // M-289 (02/12/2026): + Produto modelo, Categoria de venda e Condição de venda, com as classes da Condição.
-  assert.equal((cgo.match(/class="sticky bg-background px-1 py-1 text-center text-xs text-foreground z-10"/g) || []).length, 8,
-    'Condição, Produto modelo, Categoria de venda, Condição de venda, Estoque, 7d, 30d e Reposição brancos, sem negrito')
+  // M-528 (06/12/2026): + Código e as do cadastro (Dimensões, Certificado, Centro de custo, Categoria: um td só).
+  assert.equal((cgo.match(/class="sticky bg-background px-1 py-1 text-center text-xs text-foreground z-10"/g) || []).length, 10,
+    'Condição, Produto modelo, Categoria de venda, Condição de venda, Estoque, 7d, 30d, Reposição, Código e as do cadastro brancos, sem negrito')
   assert.match(cgo, /class="sticky bg-background text-blue-700 font-bold px-1 py-1 text-center text-xs z-10 cursor-pointer"/, 'valor azul do custo fica')
   assert.match(cgo, /'ring-2 ring-blue-500 ring-inset' : ''/, 'anel da célula selecionada fica')
   assert.match(cgo, /'bg-blue-100\/80': pushStates/, 'envio em andamento fica')

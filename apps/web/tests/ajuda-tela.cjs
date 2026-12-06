@@ -278,9 +278,20 @@ async function principal() {
     // M-289 (02/12/2026): Produto modelo, Categoria de venda e Condição de venda (ADM) logo depois da Condição.
     // M-291 (02/12/2026): saiu o "Olho" (o botão "Comparar com preço real" saiu da tela); o resto igual.
     // M-335 (03/12/2026): "(!) anúncio 3863 +2" virou "(!) 3863 +2"; logo abaixo, o "(1) 1175" verde.
+    // M-528 (06/12/2026): Código, Dimensões, Certificado, Centro de custo e Categoria e o valor em cinza, depois da Condição de venda.
     assert.deepEqual(termos('Como ler uma célula'), ['Número', '"—"', 'Cartão vermelho', '"(!) 3863 +2"', '"(1) 1175"', 'Condição',
-      'Produto modelo', 'Categoria de venda', 'Condição de venda (ADM)', 'Cor de fundo'])
-    assert.equal(secao('Como ler uma célula').itens.length, 10)
+      'Produto modelo', 'Categoria de venda', 'Condição de venda (ADM)', 'Código', 'Dimensões', 'Certificado',
+      'Centro de custo e Categoria', 'Valor em cinza', 'Cor de fundo'])
+    assert.equal(secao('Como ler uma célula').itens.length, 15)
+    for (const [termo, txt] of [
+      ['Código', 'os códigos da linha; "+2" = mais 2 códigos; passe o mouse para ver todos.'],
+      ['Dimensões', 'comprimento, largura, altura (cm) e peso (kg) reais do cadastro do produto, não os do anúncio.'],
+      ['Certificado', 'o certificado, o modelo dele e a garantia em meses, os da tela Estoque.'],
+      ['Centro de custo e Categoria', 'os do cadastro do produto.'],
+      ['Valor em cinza', 'os códigos da linha têm valores diferentes: aparece o mais comum; passe o mouse para ver quem difere.'],
+    ]) {
+      assert.equal(secao('Como ler uma célula').itens.find((i) => i.termo === termo).texto, txt)
+    }
     assert.equal(secao('Como ler uma célula').itens.find((i) => i.termo === 'Número').texto,
       'é o preço da Tabela; clique nele para enviar ao anúncio (pede confirmação).')
     // M-291: os outros itens da seção com o texto de antes; nenhuma frase da Ajuda cita o olho ou o preço real.
@@ -309,10 +320,12 @@ async function principal() {
     // M-196 (30/11/2026): os textos exatos do Layout e do Excel.
     const texto = (sec, termo) => secao(sec).itens.find((i) => i.termo === termo).texto
     // M-289 (02/12/2026): as três colunas novas nas duas listas, em A–Z. M-476 (04/12/2026): a frase da ordem, no fim.
-    assert.equal(texto('Barra de botões', 'Layout'), 'mostra ou esconde as colunas (7d, 30d, Categoria de venda, Condição, Condição de venda, Estoque, Kit, Produto modelo e Reposição) e filtra as linhas por 7d, 30d, Categoria de venda, Condição, Condição de venda, Estoque, Pendências, Produto modelo e Reposição; as colunas ficam lembradas neste navegador. Arraste a linha da coluna para mudar a ordem; Ordem original volta como era.')
+    // M-528 (06/12/2026): uma linha por coluna (cada kit e cada grupo de contas), todas com "Filtrar"; o filtro
+    // por kit virou "Kit das contas"; o Excel segue o Layout.
+    assert.equal(texto('Barra de botões', 'Layout'), 'uma linha por coluna (cada kit e cada grupo de contas também): a caixinha mostra ou esconde a coluna e "Filtrar" escolhe os valores das linhas; Pendências filtra pelo cartão vermelho; as colunas ficam lembradas neste navegador. Arraste a linha da coluna para mudar a ordem; Ordem original volta como era.')
     assert.equal(texto('Barra de botões', 'Filtro por kit (ADM)'),
-      'em Layout › Kit › Filtrar, mostra só as contas dos kits marcados (Celular).')
-    assert.equal(texto('Barra de botões', 'Excel'), 'baixa todas as colunas e contas; as linhas seguem a busca e os filtros do Layout.')
+      'em Layout › Kit das contas › Filtrar, mostra só as contas dos kits marcados (Celular).')
+    assert.equal(texto('Barra de botões', 'Excel'), 'baixa as colunas e os grupos de contas marcados no Layout, na ordem da tela; as linhas seguem a busca e os filtros do Layout.')
     assert.equal(secao('Passo a passo').numerada, true)
     assert.equal(secao('Passo a passo').itens.length, 5)
     const tudo = JSON.stringify(AJUDA)

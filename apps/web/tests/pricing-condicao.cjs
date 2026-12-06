@@ -68,19 +68,23 @@ const colunasOrdenadas = ref(COLUNAS_LAYOUT)
   console.log('pricing-condicao: texto e dica ok')
 }
 
+// M-528 (06/12/2026): Código e as colunas do cadastro escondidas aqui (o teste delas é o
+// pricing-colunas-m528.cjs).
+const NOVAS_M528 = ['codigo', 'comprimento', 'largura', 'altura', 'peso', 'certificado', 'modeloCertificado', 'garantia', 'centroCusto', 'categoria']
+
 // ---------- 2) colunas fixas: Condição depois de Produto, 72px; as da direita andam 72px
 {
-  const montar = ({ oculta = false, estoque = true, dept = 'celular', kits = 8 } = {}) => modulo(
+  const montar = ({ oculta = false, estoque = true, dept = 'celular' } = {}) => modulo(
     ['LARGURA_PRODUTO', 'LARGURA_FIXA', 'LARGURA_REPOSICAO', 'LARGURA_CONDICAO', 'LARGURA_MODELO', 'LARGURA_CATEGORIA_VENDA',
-      'LARGURA_CONDICAO_VENDA', 'colunasDoLayout', 'OCULTAR_COLUNA', 'colunaLayoutVisivel', 'colunasNaGrade', 'colunasFixas',
-      'colunaFixaPorChave', 'COLUNAS_LARGURA_EXATA', 'estiloFixa'],
+      'LARGURA_CONDICAO_VENDA', 'ehColunaKit', 'numeroDaColunaKit', 'colunasDoLayout', 'OCULTAR_COLUNA', 'colunaLayoutVisivel',
+      'colunasNaGrade', 'ESPACO_GRUPO', 'colunasComEspaco', 'colunasFixas', 'colunaFixaPorChave', 'COLUNAS_LARGURA_EXATA', 'estiloFixa'],
     {
       ocultarCondicao: ref(oculta), ocultarEstoque: ref(!estoque), ocultar7d: ref(!estoque), ocultar30d: ref(!estoque),
-      // M-290 (02/12/2026): kitsNaGrade virou a lista dos kits à vista (era a quantidade).
-      ocultarReposicao: ref(!estoque), department: ref(dept), kitsNaGrade: ref(Array.from({ length: kits }, (_, i) => i + 1)),
+      // M-528: cada kit é uma coluna do Layout (os 8 à vista; o Kit das contas desligado).
+      ocultarReposicao: ref(!estoque), department: ref(dept), colunasOcultas: ref(new Set(NOVAS_M528)), kitsMarcadosFiltro: ref(null),
       // M-289 (02/12/2026): as três colunas novas escondidas aqui (o teste delas é o pricing-colunas-cadastro.cjs).
       ocultarModelo: ref(true), ocultarCategoriaVenda: ref(true), ocultarCondicaoVenda: ref(true), isAdmin: ref(false),
-      ocultarKits: ref(false), colunasOrdenadas,
+      colunasOrdenadas,
     },
     ['colunasFixas', 'estiloFixa'],
   )
@@ -121,9 +125,13 @@ function montarFiltro(produtos, cadastradas = ['Avulso', 'Novo', 'Salvado']) {
       'opcaoFiltroMarcada', 'marcarOpcaoFiltro', 'marcarTodasDoFiltro', 'filtroLinhaLigado', 'FILTROS_LINHA', 'filtroLayoutLigado',
       'alternarFiltroLayoutAberto', 'zerarFiltrosLinhas', 'textoMaiorQue', 'definirMaiorQue', 'numeroMaiorQue', 'valorDaLinha',
       'passaFiltroNumero', 'temPendencia', 'chavesCondicaoDaLinha', 'chavesModeloDaLinha', 'chavesCategoriaVendaDaLinha',
-      'passaFiltroDeNomes', 'passaFiltroCondicaoVenda', 'passaFiltrosLayout', 'produtosDaBuscaOrdenados',
-      'filteredGridProducts'],
-    ctx,
+      'passaFiltroDeNomes', 'passaFiltroCondicaoVenda',
+      // M-528 (06/12/2026): os filtros por valor (sem nenhum ligado aqui).
+      'ehColunaKit', 'CAMPO_DO_CADASTRO', 'ehColunaCadastro', 'ehFiltroPorValor', 'filtrosDaCaixa', 'codigosDaLinha', 'numeroBr',
+      'campoDoCadastro', 'textoDoCadastro', 'chavesPorValor', 'numeroDoValor', 'ordenarValores', 'opcoesPorValorCalculadas',
+      'opcoesPorValor', 'filtrosPorValorLigados', 'buscaFiltroValor', 'temBuscaFiltroValor',
+      'passaFiltrosLayout', 'produtosDaBuscaOrdenados', 'filteredGridProducts'],
+    { ...ctx, liveCellLabel: () => '—', contasPorGrupo: ref(new Map()) },
     ['SEM_CONDICAO', 'opcoesDoFiltro', 'marcarOpcaoFiltro', 'marcarTodasDoFiltro', 'filtroLinhaLigado', 'filtroLayoutLigado',
       'opcaoFiltroMarcada', 'filtroLayoutAberto', 'alternarFiltroLayoutAberto', 'zerarFiltrosLinhas', 'filteredGridProducts'],
   )
@@ -191,10 +199,11 @@ function montarFiltro(produtos, cadastradas = ['Avulso', 'Novo', 'Salvado']) {
 {
   const ocultarCondicao = ref(false)
   const ocultarEstoque = ref(false)
-  const ocultarKits = ref(false)
   const department = ref('celular')
-  const m = modulo(['colunasDoLayout', 'itensLayout', 'OCULTAR_COLUNA', 'colunaLayoutVisivel', 'mostrarColunaLayout'],
-    { ocultarCondicao, ocultarEstoque, ocultarKits, department, ocultar7d: ref(false), ocultar30d: ref(false), ocultarReposicao: ref(false),
+  const m = modulo(['ehColunaKit', 'colunasDoLayout', 'itensLayout', 'OCULTAR_COLUNA', 'colunaLayoutVisivel', 'mostrarColunaLayout'],
+    { ocultarCondicao, ocultarEstoque, department, ocultar7d: ref(false), ocultar30d: ref(false), ocultarReposicao: ref(false),
+      // M-528 (06/12/2026): as colunas novas (lista das escondidas) e os grupos de contas (nenhum aqui).
+      colunasOcultas: ref(new Set()), gruposDoLayout: ref([]),
       // M-289 (02/12/2026): as três colunas novas.
       ocultarModelo: ref(false), ocultarCategoriaVenda: ref(false), ocultarCondicaoVenda: ref(false), isAdmin: ref(false),
       // M-290 (02/12/2026): sem o "Filtrar" do Kit (equipe).
@@ -203,14 +212,17 @@ function montarFiltro(produtos, cadastradas = ['Avulso', 'Novo', 'Salvado']) {
   const rotulos = () => m.itensLayout.value.map((i) => i.rotulo)
   assert.ok(rotulos().includes('Condição'))
   // M-476 (04/12/2026): na ordem da tabela, Pendências no fim (antes em A–Z).
-  assert.deepEqual(rotulos(), ['Condição', 'Produto modelo', 'Categoria de venda', 'Estoque', '7d', '30d', 'Reposição', 'Kit', 'Pendências'])
+  // M-528 (06/12/2026): + Código antes, as do cadastro depois do Produto modelo e um "kit N" por coluna.
+  assert.deepEqual(rotulos(), ['Código', 'Condição', 'Produto modelo', 'Comprimento real cm', 'Largura real cm', 'Altura real cm',
+    'Peso real kg', 'Certificado', 'Modelo do certificado', 'Garantia meses', 'Centro de custo', 'Categoria', 'Categoria de venda',
+    'Estoque', '7d', '30d', 'Reposição', 'kit 1', 'kit 2', 'kit 3', 'kit 4', 'kit 5', 'kit 6', 'kit 7', 'kit 8', 'Pendências'])
   assert.equal(m.itensLayout.value.find((i) => i.chave === 'condicao').filtro, 'condicao', 'Condição tem "Filtrar"')
   assert.equal(m.colunaLayoutVisivel('condicao'), true, 'começa marcada')
   m.mostrarColunaLayout('condicao', false)
   assert.equal(ocultarCondicao.value, true)
   assert.equal(m.colunaLayoutVisivel('condicao'), false)
   department.value = 'mala'
-  assert.ok(!m.itensLayout.value.some((i) => i.chave === 'kit'), 'Kit só no Celular')
+  assert.ok(!m.itensLayout.value.some((i) => /^kit\d$/.test(i.chave)), 'os kits só no Celular')
   assert.ok(m.itensLayout.value.some((i) => i.chave === 'condicao'))
   // Lembrada neste navegador, na chave nova precos.ocultarCondicao.
   assert.match(setup, /const CHAVE_OCULTAR_CONDICAO = 'precos\.ocultarCondicao'/)
@@ -243,11 +255,17 @@ function montarFiltro(produtos, cadastradas = ['Avulso', 'Novo', 'Salvado']) {
     isAdmin: ref(false),
     nomeColuna: (a) => a.name, rotuloTipo: () => '', ehCatalogo: () => false, cellOf: () => undefined,
     isoToday: () => '2026-11-30',
+    // M-528 (06/12/2026): o Excel segue o Layout (aqui tudo à vista menos as colunas novas).
+    colunasOrdenadas, ocultarCondicao: ref(false), ocultarEstoque: ref(false), ocultar7d: ref(false), ocultar30d: ref(false),
+    ocultarReposicao: ref(false), ocultarModelo: ref(false), ocultarCategoriaVenda: ref(false), ocultarCondicaoVenda: ref(false),
+    colunasOcultas: ref(new Set(NOVAS_M528)), contasNaOrdemDoLayout: (accs) => accs,
+    codigosDaLinha: () => [], ehColunaCadastro: () => false, textoDoCadastro: () => '—',
     Blob: class { constructor(partes) { conteudo = partes.join(''); blobs.push(this) } },
     URL: { createObjectURL: () => 'blob:x', revokeObjectURL: () => {} },
     document: { createElement: () => ({ click() {} }) },
   }
-  const m = modulo(['textoCondicao', 'textoModelo', 'textoCategoriaVenda', 'textoCondicaoVenda', 'handleExportExcel'], ctx, ['handleExportExcel'])
+  const m = modulo(['textoCondicao', 'textoModelo', 'textoCategoriaVenda', 'textoCondicaoVenda', 'ehColunaKit', 'numeroDaColunaKit',
+    'colunasDoLayout', 'OCULTAR_COLUNA', 'colunaLayoutVisivel', 'textoExcelDaColuna', 'handleExportExcel'], ctx, ['handleExportExcel'])
   ctx.grid.value = { products: ctx.filteredGridProducts.value }
   m.handleExportExcel()
   assert.equal(blobs.length, 1)
@@ -286,16 +304,19 @@ function montarFiltro(produtos, cadastradas = ['Avulso', 'Novo', 'Salvado']) {
   }
   assert.doesNotMatch(td, /border-l|font-bold|font-semibold|rounded|bg-(green|blue|amber|teal)/, 'sem negrito nem selo, branca')
   assert.ok(corpo.indexOf('{{ textoCondicao(prod) }}') < corpo.indexOf("estiloFixa('estoque')"), 'antes do Estoque no corpo')
-  // Os colspan das 2 linhas de cima seguem colunasFixas (que conta a Condição).
-  assert.equal((cab.match(/:colspan="fixasSoltas \? 1 : colunasFixas\.length"/g) || []).length, 2)
+  // Os colspan das 2 linhas de cima seguem colunasFixas (que conta a Condição). M-528: a 2ª em
+  // pedaços (segmentosCabecalho, tirados de colunasFixas).
+  assert.equal((cab.match(/:colspan="fixasSoltas \? 1 : colunasFixas\.length"/g) || []).length, 1)
+  assert.match(cab, /v-for="seg in segmentosCabecalho"[\s\S]*?:colspan="seg\.colspan"/)
   // Layout: o "Filtrar" (11px, peso 500, azul) vira "Filtro ligado" (negrito); a borda azul no botão.
   const iMenu = tabela.indexOf('data-menu-layout')
   const menu = tabela.slice(iMenu, tabela.indexOf('</PopoverContent>', iMenu))
-  assert.match(menu, /text-\[11px\] text-primary[^"]*"\s*:class="filtroLinhaLigado\(item\.filtro\) \? 'font-bold' : 'font-medium'"/)
-  assert.match(menu, /\{\{ filtroLinhaLigado\(item\.filtro\) \? 'Filtro ligado' : 'Filtrar' \}\}/)
+  // M-528 (06/12/2026): ligado = alguma parte da caixa ligada (Estoque etc. têm também "Valores").
+  assert.match(menu, /text-\[11px\] text-primary[^"]*"\s*:class="filtrosDaCaixa\(item\.filtro\)\.some\(\(f\) => filtroLinhaLigado\(f\)\) \? 'font-bold' : 'font-medium'"/)
+  assert.match(menu, /\{\{ filtrosDaCaixa\(item\.filtro\)\.some\(\(f\) => filtroLinhaLigado\(f\)\) \? 'Filtro ligado' : 'Filtrar' \}\}/)
   assert.match(menu, /class="mx-1 mb-1 rounded border-\[0\.75px\] bg-gray-50 /, 'caixa cinza-clara, borda 0,75px, raio 4px')
   // M-289: as opções à vista na caixa (o Produto modelo pode ter a busca).
-  assert.match(menu, /Marcar todas[\s\S]*?Limpar[\s\S]*?v-for="o in opcoesNaCaixa\(item\.filtro\)"/)
+  assert.match(menu, /Marcar todas[\s\S]*?Limpar[\s\S]*?v-for="o in opcoesNaCaixa\(sub\)"/)
   // M-237 (02/12/2026): filtro ligado cheio na cor do tema (fundo, borda, letra e seta).
   assert.match(tabela, /:class="filtroLayoutLigado \? 'border-primary bg-primary text-primary-foreground hover:bg-primary hover:text-primary-foreground' : ''"\s*data-acao="layout"/)
   // Sem linhas pelos filtros.

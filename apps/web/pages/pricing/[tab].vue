@@ -160,6 +160,12 @@ const AJUDA_TABELA = {
         { termo: 'Produto modelo', texto: 'o da tela Estoque; passe o mouse para ver por código.' },
         { termo: 'Categoria de venda', texto: 'a da linha.' },
         { termo: 'Condição de venda (ADM)', texto: 'a da tela Estoque, enquanto vale.' },
+        // M-528 (06/12/2026): as colunas do cadastro, na ordem da tela.
+        { termo: 'Código', texto: 'os códigos da linha; "+2" = mais 2 códigos; passe o mouse para ver todos.' },
+        { termo: 'Dimensões', texto: 'comprimento, largura, altura (cm) e peso (kg) reais do cadastro do produto, não os do anúncio.' },
+        { termo: 'Certificado', texto: 'o certificado, o modelo dele e a garantia em meses, os da tela Estoque.' },
+        { termo: 'Centro de custo e Categoria', texto: 'os do cadastro do produto.' },
+        { termo: 'Valor em cinza', texto: 'os códigos da linha têm valores diferentes: aparece o mais comum; passe o mouse para ver quem difere.' },
         { termo: 'Cor de fundo', texto: 'mostra só a plataforma.' },
       ],
     },
@@ -168,10 +174,11 @@ const AJUDA_TABELA = {
       itens: [
         { termo: 'Buscar', texto: 'procura o produto por SKU ou nome.' },
         { termo: 'Plataforma e Contas', texto: 'escolhem quais colunas aparecem.' },
-        { termo: 'Layout', texto: 'mostra ou esconde as colunas (7d, 30d, Categoria de venda, Condição, Condição de venda, Estoque, Kit, Produto modelo e Reposição) e filtra as linhas por 7d, 30d, Categoria de venda, Condição, Condição de venda, Estoque, Pendências, Produto modelo e Reposição; as colunas ficam lembradas neste navegador. Arraste a linha da coluna para mudar a ordem; Ordem original volta como era.' },
-        // M-290 (02/12/2026): o "Filtrar" do Kit (só administrador, só Celular) tira contas, não linhas.
-        { termo: 'Filtro por kit (ADM)', texto: 'em Layout › Kit › Filtrar, mostra só as contas dos kits marcados (Celular).' },
-        { termo: 'Excel', texto: 'baixa todas as colunas e contas; as linhas seguem a busca e os filtros do Layout.' },
+        // M-528 (06/12/2026): uma linha por coluna, por kit e por grupo de contas, todas com "Filtrar" pelos valores.
+        { termo: 'Layout', texto: 'uma linha por coluna (cada kit e cada grupo de contas também): a caixinha mostra ou esconde a coluna e "Filtrar" escolhe os valores das linhas; Pendências filtra pelo cartão vermelho; as colunas ficam lembradas neste navegador. Arraste a linha da coluna para mudar a ordem; Ordem original volta como era.' },
+        // M-290 (02/12/2026): o filtro por kit (só administrador, só Celular) tira contas, não linhas.
+        { termo: 'Filtro por kit (ADM)', texto: 'em Layout › Kit das contas › Filtrar, mostra só as contas dos kits marcados (Celular).' },
+        { termo: 'Excel', texto: 'baixa as colunas e os grupos de contas marcados no Layout, na ordem da tela; as linhas seguem a busca e os filtros do Layout.' },
         { termo: 'Atualizar', texto: 'planilha, conferir ou atualizar anúncio — Geral ou Por conta.' },
         { termo: 'Reposição (ADM)', texto: 'dias de reposição; muda também a tela Compras.' },
         { termo: 'Margem (ADM)', texto: 'a diferença aceita entre o preço do anúncio e o da Tabela.' },
@@ -574,15 +581,15 @@ function kitTitulo(k: number): string {
 }
 
 // Colunas fixas da grade (02/11/2026): Descrição (antes Produto, M-289
-// 02/12/2026) · Condição (M-195) · Produto modelo · Categoria de venda · Condição de venda (ADM; M-289) · Estoque ·
-// 7d · 30d · Reposição · kit 1..8 (celular) ou custo (mala/eletro). A posição (left)
-// de cada uma sai da soma das larguras anteriores — antes eram números
-// soltos no template. Menu "Layout ▾" da barra (M-2, 17/11/2026; antes era o
-// botão "Mostrar kits"): "Kit" (só celular) mostra os 8 custos de kit (M-290,
-// 02/12/2026: com o "Filtrar" do Kit ligado, só os dos kits marcados); desde
-// a M-196 (30/11/2026) Estoque, 7d, 30d e Reposição têm uma caixa cada (antes
-// a "Estoque" mostrava as quatro). A aba Produtos e o Excel continuam com
-// todas as colunas. A escolha fica lembrada neste navegador.
+// 02/12/2026) · Código (M-528) · Condição (M-195) · Produto modelo · Dimensões ·
+// Certificado · Centro de custo · Categoria (M-528) · Categoria de venda ·
+// Condição de venda (ADM; M-289) · Estoque · 7d · 30d · Reposição · kit 1..8
+// (celular) ou custo (mala/eletro). A posição (left) de cada uma sai da soma das
+// larguras anteriores — antes eram números soltos no template. Menu "Layout ▾"
+// da barra (M-2, 17/11/2026; antes era o botão "Mostrar kits"): uma caixa por
+// coluna (M-528, 06/12/2026: também cada kit e cada grupo de contas; antes uma
+// caixa "Kit" para os 8). A aba Produtos continua com todas as colunas; o Excel
+// segue o Layout (M-528). A escolha fica lembrada neste navegador.
 // Descrição (antes Produto, M-289 02/12/2026): nome 200 + margens 16.
 // M-291 (02/12/2026): saiu o olho (16 + espaço 4) e o nome ficou com o espaço dele (corta com "…" em 200px; antes 180px).
 const LARGURA_PRODUTO = 216
@@ -597,7 +604,6 @@ const LARGURA_CONDICAO = 72
 const LARGURA_MODELO = 112
 const LARGURA_CATEGORIA_VENDA = 100
 const LARGURA_CONDICAO_VENDA = 88
-const ocultarKits = ref(false)
 // M-196 (30/11/2026): Estoque, 7d, 30d e Reposição viraram caixas separadas
 // no Layout (antes a caixa "Estoque" escondia as quatro).
 const ocultarEstoque = ref(false)
@@ -611,23 +617,79 @@ const ocultarCondicao = ref(false)
 const ocultarModelo = ref(false)
 const ocultarCategoriaVenda = ref(false)
 const ocultarCondicaoVenda = ref(false)
+// M-528 (06/12/2026): as caixas das colunas novas (Código, Dimensões, Certificado, Centro de
+// custo, Categoria), de cada kit (kit 1…kit 8), do custo (Mala e Eletro) e de cada grupo de contas
+// ("grupo:shopee-kit1") ficam nesta lista das ESCONDIDAS, lembrada neste navegador
+// (precos.colunasOcultas): a coluna que a pessoa nunca escondeu aparece — o Layout guardado antes
+// desta mudança continua valendo e as colunas novas entram no padrão.
+const colunasOcultas = ref<Set<string>>(new Set())
 // As colunas do menu Layout, na ordem de fábrica (a da tabela). As caixas são "mostrar"
 // (marcada = aparece). Pendências não tem coluna, só "Filtrar".
-type ColunaLayout = 'condicao' | 'modelo' | 'categoriaVenda' | 'condicaoVenda' | 'estoque' | 'v7' | 'v30' | 'reposicao' | 'kit'
-const COLUNAS_LAYOUT: { chave: ColunaLayout; rotulo: string; largura: number }[] = [
+type ColunaKit = `kit${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8}`
+// M-528: as colunas que vêm do cadastro do produto (o /grid manda {valor, divergente, diferentes}).
+type ColunaCadastro = 'comprimento' | 'largura' | 'altura' | 'peso' | 'certificado' | 'modeloCertificado' | 'garantia'
+  | 'centroCusto' | 'categoria'
+type ColunaLayout = 'codigo' | 'condicao' | 'modelo' | ColunaCadastro | 'categoriaVenda' | 'condicaoVenda' | 'estoque' | 'v7'
+  | 'v30' | 'reposicao' | ColunaKit | 'custo'
+// M-528: os grupos do cabeçalho (o nome na 2ª linha, por cima das colunas dele, e 16px de espaço
+// antes e depois). Uma coluna do grupo levada para longe dele leva o nome por cima dela também.
+type GrupoDeColunas = 'dimensoes' | 'certificado'
+type ColunaDoLayout = { chave: ColunaLayout; rotulo: string; largura: number; grupo?: GrupoDeColunas }
+const COLUNAS_LAYOUT: ColunaDoLayout[] = [
+  // M-528: Código com 152px fixos (os códigos inteiros que couberem, até 2, e " +N").
+  { chave: 'codigo', rotulo: 'Código', largura: 152 },
   { chave: 'condicao', rotulo: 'Condição', largura: LARGURA_CONDICAO },
   { chave: 'modelo', rotulo: 'Produto modelo', largura: LARGURA_MODELO },
+  // M-528: as medidas REAIS do cadastro (não as de anúncio), 64px (Comprimento 80px: a palavra cabe).
+  { chave: 'comprimento', rotulo: 'Comprimento real cm', largura: 80, grupo: 'dimensoes' },
+  { chave: 'largura', rotulo: 'Largura real cm', largura: 64, grupo: 'dimensoes' },
+  { chave: 'altura', rotulo: 'Altura real cm', largura: 64, grupo: 'dimensoes' },
+  { chave: 'peso', rotulo: 'Peso real kg', largura: 64, grupo: 'dimensoes' },
+  { chave: 'certificado', rotulo: 'Certificado', largura: 80, grupo: 'certificado' },
+  { chave: 'modeloCertificado', rotulo: 'Modelo do certificado', largura: 88, grupo: 'certificado' },
+  { chave: 'garantia', rotulo: 'Garantia meses', largura: 64, grupo: 'certificado' },
+  { chave: 'centroCusto', rotulo: 'Centro de custo', largura: 88 },
+  { chave: 'categoria', rotulo: 'Categoria', largura: 88 },
   { chave: 'categoriaVenda', rotulo: 'Categoria de venda', largura: LARGURA_CATEGORIA_VENDA },
   { chave: 'condicaoVenda', rotulo: 'Condição de venda', largura: LARGURA_CONDICAO_VENDA },
   { chave: 'estoque', rotulo: 'Estoque', largura: LARGURA_FIXA },
   { chave: 'v7', rotulo: '7d', largura: LARGURA_FIXA },
   { chave: 'v30', rotulo: '30d', largura: LARGURA_FIXA },
   { chave: 'reposicao', rotulo: 'Reposição', largura: LARGURA_REPOSICAO },
-  { chave: 'kit', rotulo: 'Kit', largura: LARGURA_FIXA }, // a de cada custo de kit
+  // M-528: um custo de kit por linha do Layout (só Celular) e o custo da Mala e do Eletro.
+  ...([1, 2, 3, 4, 5, 6, 7, 8] as const).map((k): ColunaDoLayout => ({ chave: `kit${k}`, rotulo: `kit ${k}`, largura: LARGURA_FIXA })),
+  { chave: 'custo', rotulo: 'Custo', largura: LARGURA_FIXA },
 ]
+// kit1…kit8 (a coluna do custo de um kit do Celular) e o número dela.
+function ehColunaKit(chave: string): chave is ColunaKit {
+  return /^kit[1-8]$/.test(chave)
+}
+function numeroDaColunaKit(chave: string): number {
+  return Number(chave.slice(3))
+}
 // M-476 (04/12/2026): a ordem das colunas, arrastando a linha no Layout ▾ (peça comum, M-470);
 // fica neste navegador, uma para os 3 departamentos. Marcar e desmarcar não mexem nela.
 const CHAVE_COLUNAS_ORDEM = 'precos.colunasOrdem'
+// M-528: a ordem guardada antes desta mudança tinha "kit" (os 8 custos juntos): vira kit1…kit8
+// no mesmo lugar, e o custo (Mala e Eletro), que antes ficava sempre no fim das fixas, entra no
+// fim. Roda antes da leitura da peça comum (o onMounted dela vem logo abaixo); as outras colunas
+// novas a peça comum põe no lugar de fábrica.
+function ordemComKitsSeparados(texto: string | null): string | null {
+  let lida: unknown = null
+  try {
+    lida = texto ? JSON.parse(texto) : null
+  } catch { /* estragada: a peça comum volta a de fábrica */ }
+  if (!Array.isArray(lida) || !lida.includes('kit')) return null
+  const nova = lida.flatMap((c) => (c === 'kit' ? [1, 2, 3, 4, 5, 6, 7, 8].map((k) => `kit${k}`) : [c]))
+  if (!nova.includes('custo')) nova.push('custo')
+  return JSON.stringify(nova)
+}
+onMounted(() => {
+  try {
+    const nova = ordemComKitsSeparados(localStorage.getItem(CHAVE_COLUNAS_ORDEM))
+    if (nova) localStorage.setItem(CHAVE_COLUNAS_ORDEM, nova)
+  } catch { /* navegador sem armazenamento: a de fábrica */ }
+})
 const {
   lista: colunasOrdenadas,
   original: ordemOriginal,
@@ -638,20 +700,59 @@ const {
 } = useOrdemColunas(COLUNAS_LAYOUT, { chave: CHAVE_COLUNAS_ORDEM })
 // As colunas que a pessoa tem: a Condição de venda (coluna, caixinha, "Filtrar" e Excel) só existe
 // para o administrador — a mesma checagem do "Reposição [N] dias" e da "Margem" da barra (isAdmin);
-// para os outros a caixa lembrada não conta. Kit só no Celular (Mala e Eletro não têm kits).
+// para os outros a caixa lembrada não conta. Os kits só no Celular; o custo só na Mala e no Eletro.
 const colunasDoLayout = computed(() => colunasOrdenadas.value.filter((c) =>
-  (c.chave !== 'condicaoVenda' || isAdmin.value) && (c.chave !== 'kit' || department.value === 'celular')))
-// Os itens do menu: as colunas na ordem da tabela e, no fim, Pendências. `coluna` = tem a caixa da
-// coluna; `filtro` = tem "Filtrar". M-290 (02/12/2026): o Kit só ganha "Filtrar" (os kits de
-// Cadastros › Produtos composição) quando o filtro existe — administrador, Celular e
-// kits_cadastrados não vazio no /grid (filtroKitExiste); senão fica só a caixinha.
-type ItemLayout = { chave: ColunaLayout | 'pendencias'; rotulo: string; coluna: boolean; filtro: FiltroLinha | null }
+  (c.chave !== 'condicaoVenda' || isAdmin.value)
+  && (!ehColunaKit(c.chave) || department.value === 'celular')
+  && (c.chave !== 'custo' || department.value !== 'celular')))
+// Os itens do menu: as colunas na ordem da tabela; depois (M-528) os grupos de contas, na ordem
+// deles; e no fim, sem coluna, o filtro por kit das contas e Pendências. `coluna` = tem a caixa;
+// `filtro` = tem "Filtrar"; `ordem` = a chave da alça (null = sem alça); `grupoContas` = um
+// grupo de contas (a outra lista de arrasto). M-290 (02/12/2026): o filtro por kit (os kits de
+// Cadastros › Produtos composição) só existe para o administrador, no Celular, com
+// kits_cadastrados não vazio no /grid (filtroKitExiste). M-528: ele virou "Kit das contas" (antes
+// o "Filtrar" da caixa Kit, que se dividiu em kit 1…kit 8).
+type ItemLayout = {
+  chave: string
+  rotulo: string
+  coluna: boolean
+  filtro: FiltroLinha | null
+  ordem: string | null
+  grupoContas?: boolean
+}
 const itensLayout = computed<ItemLayout[]>(() => [
-  ...colunasDoLayout.value.map(({ chave, rotulo }) => (
-    { chave, rotulo, coluna: true, filtro: chave === 'kit' && !filtroKitExiste.value ? null : chave })),
-  { chave: 'pendencias', rotulo: 'Pendências', coluna: false, filtro: 'pendencias' },
+  ...colunasDoLayout.value.map(({ chave, rotulo }): ItemLayout => ({ chave, rotulo, coluna: true, filtro: chave, ordem: chave })),
+  ...gruposDoLayout.value.map(({ chave, rotulo }): ItemLayout => (
+    { chave: `grupo:${chave}`, rotulo, coluna: true, filtro: `grupo:${chave}`, ordem: chave, grupoContas: true })),
+  ...(filtroKitExiste.value ? [{ chave: 'kitContas', rotulo: 'Kit das contas', coluna: false, filtro: 'kit', ordem: null } as ItemLayout] : []),
+  { chave: 'pendencias', rotulo: 'Pendências', coluna: false, filtro: 'pendencias', ordem: null },
 ])
-const OCULTAR_COLUNA: Record<ColunaLayout, { value: boolean }> = {
+// M-528: o menu em duas listas de arrasto (cada uma só reordena as dela): as colunas fixas e, sob
+// "Contas", os grupos de contas (seguidos do Kit das contas e de Pendências, sem alça).
+const secoesLayout = computed(() => [
+  { chave: 'colunas', titulo: '', itens: itensLayout.value.filter((i) => i.coluna && !i.grupoContas) },
+  { chave: 'contas', titulo: 'Contas', itens: itensLayout.value.filter((i) => !i.coluna || i.grupoContas) },
+])
+function pegarItemLayout(item: ItemLayout, e: PointerEvent) {
+  if (!item.ordem) return
+  if (item.grupoContas) pegarGrupo(item.ordem, e)
+  else pegarColuna(item.ordem, e)
+}
+function classeDoItemLayout(item: ItemLayout) {
+  if (!item.ordem) return undefined
+  return item.grupoContas ? classeDoGrupo(item.ordem) : classeDaColuna(item.ordem)
+}
+function estiloDoItemLayout(item: ItemLayout) {
+  if (!item.ordem) return undefined
+  return item.grupoContas ? estiloDoGrupo(item.ordem) : estiloDaColuna(item.ordem)
+}
+// "Ordem original" do alto do menu: as colunas e os grupos de contas.
+function voltarOrdemOriginal() {
+  ordemOriginal()
+  ordemOriginalGrupos()
+}
+// As caixas de antes (cada uma na sua chave); as outras na lista colunasOcultas (M-528).
+const OCULTAR_COLUNA: Partial<Record<ColunaLayout, { value: boolean }>> = {
   v7: ocultar7d,
   v30: ocultar30d,
   condicao: ocultarCondicao,
@@ -659,14 +760,25 @@ const OCULTAR_COLUNA: Record<ColunaLayout, { value: boolean }> = {
   categoriaVenda: ocultarCategoriaVenda,
   condicaoVenda: ocultarCondicaoVenda,
   estoque: ocultarEstoque,
-  kit: ocultarKits,
   reposicao: ocultarReposicao,
 }
-function colunaLayoutVisivel(chave: ColunaLayout | 'pendencias'): boolean {
-  return chave !== 'pendencias' && !OCULTAR_COLUNA[chave].value
+function colunaLayoutVisivel(chave: string): boolean {
+  if (chave === 'pendencias' || chave === 'kitContas') return false
+  const antiga = OCULTAR_COLUNA[chave as ColunaLayout]
+  return antiga ? !antiga.value : !colunasOcultas.value.has(chave)
 }
-function mostrarColunaLayout(chave: ColunaLayout | 'pendencias', mostrar: boolean) {
-  if (chave !== 'pendencias') OCULTAR_COLUNA[chave].value = !mostrar
+function mostrarColunaLayout(chave: string, mostrar: boolean) {
+  if (chave === 'pendencias' || chave === 'kitContas') return
+  const antiga = OCULTAR_COLUNA[chave as ColunaLayout]
+  if (antiga) {
+    antiga.value = !mostrar
+    return
+  }
+  if (colunasOcultas.value.has(chave) === !mostrar) return
+  const s = new Set(colunasOcultas.value)
+  if (mostrar) s.delete(chave)
+  else s.add(chave)
+  colunasOcultas.value = s
 }
 // "Marcar todas · Limpar" do alto do menu: só as colunas (não os filtros).
 function marcarColunasLayout(mostrar: boolean) {
@@ -676,30 +788,36 @@ function marcarColunasLayout(mostrar: boolean) {
 function aoAbrirFecharLayout(aberto: boolean) {
   if (!aberto) filtroLayoutAberto.value = null
 }
-// Os custos de kit à vista (Celular, caixinha "Kit" marcada). Até a M-290 era
-// a quantidade (0 ou 8); desde 02/12/2026 é a LISTA dos números (1 a 8), para
-// o filtro por kit: com ele ligado ficam só os custos dos "Kit N" marcados
-// (kitsMarcadosFiltro), cada um na sua coluna. Com a caixinha desmarcada, nenhum
-// custo — e o filtro continua valendo para as contas (gridAccounts).
-const kitsNaGrade = computed<number[]>(() => {
-  if (department.value !== 'celular' || ocultarKits.value) return []
-  const todos = Array.from({ length: kitCount.value }, (_, i) => i + 1)
-  const marcados = kitsMarcadosFiltro.value
-  return marcados ? todos.filter((k) => marcados.has(k)) : todos
-})
 // M-476: as colunas do menu à vista, na ordem. O colunasFixas, a linha 3 do cabeçalho e as células
-// andam por esta lista: a posição (left) de cada fixa acompanha a ordem.
-const colunasNaGrade = computed(() => colunasDoLayout.value.filter((c) => colunaLayoutVisivel(c.chave)))
-// Descrição sempre no começo e custo (Mala e Eletro) no fim. Só as visíveis: as que saem fazem as da
-// direita encostar, e o colspan das 2 linhas de cima (colunasFixas.length) conta só elas. O Kit anda
-// inteiro: os custos à vista (kitsNaGrade, M-290), encostados.
+// andam por esta lista: a posição (left) de cada fixa acompanha a ordem. M-290 (02/12/2026): com o
+// filtro por kit ligado (Kit das contas), só os custos dos kits marcados (kitsMarcadosFiltro).
+const colunasNaGrade = computed(() => {
+  const kits = kitsMarcadosFiltro.value
+  return colunasDoLayout.value.filter((c) => colunaLayoutVisivel(c.chave)
+    && (!kits || !ehColunaKit(c.chave) || kits.has(numeroDaColunaKit(c.chave))))
+})
+// Os custos de kit à vista (Celular), na ordem da tela: os números (1 a 8).
+const kitsNaGrade = computed<number[]>(() =>
+  colunasNaGrade.value.filter((c) => ehColunaKit(c.chave)).map((c) => numeroDaColunaKit(c.chave)))
+// M-528: 16px de espaço antes da 1ª coluna de um grupo (Dimensões, Certificado) e antes da coluna
+// que vem logo depois dele — entram na largura e no recuo esquerdo da coluna (o conteúdo fica igual).
+const ESPACO_GRUPO = 16
+const colunasComEspaco = computed(() => {
+  const s = new Set<string>()
+  const lista = colunasNaGrade.value
+  lista.forEach((c, i) => {
+    const antes = i > 0 ? lista[i - 1]!.grupo ?? null : null
+    const grupo = c.grupo ?? null
+    if (grupo !== antes && (grupo || antes)) s.add(c.chave)
+  })
+  return s
+})
+// Descrição sempre no começo. Só as visíveis: as que saem fazem as da direita encostar, e o colspan
+// das 2 linhas de cima (colunasFixas.length) conta só elas.
 const colunasFixas = computed(() => {
   const colunas: [string, number][] = [['produto', LARGURA_PRODUTO]]
-  for (const { chave, largura } of colunasNaGrade.value) {
-    if (chave === 'kit') for (const k of kitsNaGrade.value) colunas.push([`kit${k}`, largura])
-    else colunas.push([chave, largura])
-  }
-  if (department.value !== 'celular') colunas.push(['custo', LARGURA_FIXA])
+  const espaco = colunasComEspaco.value
+  for (const { chave, largura } of colunasNaGrade.value) colunas.push([chave, largura + (espaco.has(chave) ? ESPACO_GRUPO : 0)])
   let left = 0
   return colunas.map(([chave, largura]) => {
     const coluna = { chave, largura, left }
@@ -732,10 +850,32 @@ const fixasSoltas = computed(() => {
 })
 // Linhas 1 e 2 do cabeçalho na tela estreita: a parte vazia sobre as fixas soltas.
 const restoFixasSoltas = computed(() => (fixasSoltas.value ? colunasFixas.value.length - 1 : 0))
-// As que têm largura exata (Condição, M-195; as três da M-289) ganham também
-// width e maxWidth: o conteúdo nunca alarga a coluna (o left das da direita
+// M-528: a 2ª linha do cabeçalho sobre as fixas, em pedaços: o nome do grupo (Dimensões,
+// Certificado) por cima das colunas dele que estão juntas, e o resto vazio. Na tela estreita a
+// Descrição fica num pedaço só dela (a única presa).
+const ROTULO_GRUPO: Record<GrupoDeColunas, string> = { dimensoes: 'Dimensões', certificado: 'Certificado' }
+const segmentosCabecalho = computed(() => {
+  const grupoDe = new Map(colunasNaGrade.value.map((c) => [c.chave as string, c.grupo ?? null]))
+  const soltas = fixasSoltas.value
+  const segs: { chave: string; grupo: GrupoDeColunas | null; colspan: number; left: number }[] = []
+  for (const c of colunasFixas.value) {
+    const grupo = grupoDe.get(c.chave) ?? null
+    const ultimo = segs[segs.length - 1]
+    if (ultimo && ultimo.grupo === grupo && !(soltas && ultimo.chave === 'produto')) ultimo.colspan++
+    else segs.push({ chave: c.chave, grupo, colspan: 1, left: c.left })
+  }
+  return segs.map((s) => {
+    const fixa = !soltas || s.chave === 'produto'
+    const estilo: Record<string, string> = fixa ? { left: `${s.left}px` } : { position: 'static' }
+    if (colunasComEspaco.value.has(s.chave)) estilo.paddingLeft = `${4 + ESPACO_GRUPO}px`
+    return { chave: s.chave, colspan: s.colspan, rotulo: s.grupo ? ROTULO_GRUPO[s.grupo] : '', fixa, estilo }
+  })
+})
+// As que têm largura exata (Condição, M-195; as três da M-289; Código e as do cadastro, M-528)
+// ganham também width e maxWidth: o conteúdo nunca alarga a coluna (o left das da direita
 // depende disso).
-const COLUNAS_LARGURA_EXATA = new Set(['condicao', 'modelo', 'categoriaVenda', 'condicaoVenda'])
+const COLUNAS_LARGURA_EXATA = new Set(['codigo', 'condicao', 'modelo', 'comprimento', 'largura', 'altura', 'peso', 'certificado',
+  'modeloCertificado', 'garantia', 'centroCusto', 'categoria', 'categoriaVenda', 'condicaoVenda'])
 function estiloFixa(chave: string): Record<string, string> {
   const c = colunaFixaPorChave.value.get(chave)
   if (!c) return {}
@@ -743,6 +883,8 @@ function estiloFixa(chave: string): Record<string, string> {
   // Tela estreita: a fixa (menos a Descrição) deixa de ficar presa.
   const solta = fixasSoltas.value && chave !== 'produto'
   const posicao: Record<string, string> = solta ? { position: 'static' } : { left: `${c.left}px` }
+  // M-528: o espaço de 16px do grupo fica no recuo esquerdo (4px + 16px).
+  if (colunasComEspaco.value.has(chave)) posicao.paddingLeft = `${4 + ESPACO_GRUPO}px`
   return COLUNAS_LARGURA_EXATA.has(chave)
     ? { ...posicao, minWidth: largura, width: largura, maxWidth: largura }
     : { ...posicao, minWidth: largura }
@@ -3557,7 +3699,22 @@ type GridProduct = PricingProduct & {
   condicao_venda_resumos?: string[]
   condicao_venda_codigos?: CondicaoVendaDoCodigo[]
   condicao_venda_piso?: number | string | null
+  // M-528 (06/12/2026): os códigos do sku da linha (A–Z, o número na ordem) e as colunas do
+  // cadastro (campo ausente = "—": o servidor de antes não manda).
+  codigos?: string[]
+  comprimento_cm?: CampoDoCadastro
+  largura_cm?: CampoDoCadastro
+  altura_cm?: CampoDoCadastro
+  peso_kg?: CampoDoCadastro
+  certificado?: CampoDoCadastro
+  modelo_certificado?: CampoDoCadastro
+  garantia?: CampoDoCadastro
+  centro_custo?: CampoDoCadastro
+  categoria?: CampoDoCadastro
 }
+// M-528: uma coluna do cadastro na linha — o valor que vale (o mais comum entre os códigos da
+// linha), se os códigos discordam e a dica pronta de quem difere ("dg115: sem medida").
+type CampoDoCadastro = { valor: number | string | null; divergente: boolean; diferentes: string[] }
 type GridResponse = {
   accounts: Account[]
   products: GridProduct[]
@@ -3571,6 +3728,8 @@ type GridResponse = {
   // departamento (M-288) — só chega cheio para o administrador; [] ou ausente
   // = o "Filtrar" do Kit não existe.
   kits_cadastrados?: string[]
+  // M-528: false = o cadastro do ERP não respondeu (Dimensões e Categoria vieram vazias por isso).
+  cadastro_erp_lido?: boolean
 }
 type PushResult = {
   pricing_account_id: string
@@ -4082,7 +4241,12 @@ type ConferenciaResposta = {
   erro_de_envio?: { pricing_account_id: string; pricing_product_id: string }[] | null
 }
 
+// A caixa "Kit" de antes da M-528 ('1' = os 8 custos escondidos): só leitura, para quem ainda não
+// tem a lista nova (vira kit1…kit8 escondidos).
 const CHAVE_OCULTAR_KITS = 'precos.ocultarKits'
+// M-528 (06/12/2026): as colunas escondidas que não têm chave própria (colunasOcultas), separadas
+// por vírgula ("codigo,kit3,grupo:shopee-kit2").
+const CHAVE_COLUNAS_OCULTAS = 'precos.colunasOcultas'
 // Até a M-196 a caixa "Estoque" escondia as quatro colunas: quem a tinha
 // desmarcada ('1') começa com as quatro caixas novas desmarcadas (só leitura;
 // não é mais gravada).
@@ -5617,31 +5781,95 @@ function marcarPlataformas(marcar: boolean) {
     : new Set(gridPlatformOptions.value.filter((o) => !o.disabled).map((o) => o.value))
 }
 
-const accountGroups = computed<
-  { label: string; platform: string; catalogo: boolean; accounts: Account[] }[]
->(() => {
-  const accs = gridAccounts.value
-  const groups: { label: string; platform: string; catalogo: boolean; accounts: Account[] }[] = []
-  let currentKey = ''
+// O grupo da coluna de conta: a chave e o nome da 1ª linha do cabeçalho ("Shopee kit 1",
+// "ML Catálogo"). Quem não é ADM não recebe o kit (M-10): um grupo por plataforma, com o nome do
+// filtro Plataforma ▾ ("ML Kit", "Shopee"...). M-528 (06/12/2026): separado do accountGroups para
+// o Layout ▾ (uma linha por grupo).
+function grupoDaConta(acc: Account): { chave: string; rotulo: string; catalogo: boolean } {
+  const catalogo = ehCatalogo(acc)
+  const semKit = acc.kit_number == null
+  const chave = catalogo
+    ? `${acc.platform}-catalogo`
+    : semKit ? chavePlataforma(acc) : `${acc.platform}-kit${acc.kit_number}`
+  const rotulo = catalogo
+    ? `${platformLabel(acc.platform)} Catálogo`
+    : semKit ? rotuloPlataforma(acc) : `${platformLabel(acc.platform)} kit ${acc.kit_number}`
+  return { chave, rotulo, catalogo }
+}
+type GrupoDeContas = { chave: string; label: string; platform: string; catalogo: boolean; accounts: Account[] }
+// As contas seguidas do mesmo grupo viram um grupo (na ordem em que vêm).
+function agruparContas(accs: Account[]): GrupoDeContas[] {
+  const groups: GrupoDeContas[] = []
   for (const acc of accs) {
-    const catalogo = ehCatalogo(acc)
-    // Quem não é ADM não recebe o kit (M-10): um grupo por plataforma, com o
-    // nome do filtro Plataforma ▾ ("ML Kit", "Shopee"...).
-    const semKit = acc.kit_number == null
-    const key = catalogo
-      ? `${acc.platform}-catalogo`
-      : semKit ? chavePlataforma(acc) : `${acc.platform}-kit${acc.kit_number}`
-    const label = catalogo
-      ? `${platformLabel(acc.platform)} Catálogo`
-      : semKit ? rotuloPlataforma(acc) : `${platformLabel(acc.platform)} kit ${acc.kit_number}`
-    if (key !== currentKey) {
-      groups.push({ label, platform: acc.platform, catalogo, accounts: [acc] })
-      currentKey = key
-    } else {
-      groups[groups.length - 1].accounts.push(acc)
-    }
+    const { chave, rotulo, catalogo } = grupoDaConta(acc)
+    const ultimo = groups[groups.length - 1]
+    if (ultimo && ultimo.chave === chave) ultimo.accounts.push(acc)
+    else groups.push({ chave, label: rotulo, platform: acc.platform, catalogo, accounts: [acc] })
   }
   return groups
+}
+// Os grupos das contas dos filtros da barra (Plataforma, Contas, Equipes e o Kit das contas): os
+// do Atualizar ▾ "Por conta" e da pergunta do envio. Os da tela (com o Layout) são gruposNaTela.
+const accountGroups = computed<GrupoDeContas[]>(() => agruparContas(gridAccounts.value))
+
+// ---------- Grupos de contas no Layout ▾ (M-528, 06/12/2026)
+// Uma linha por grupo do departamento (todas as contas, sem os filtros da barra), com a caixinha
+// (esconde as colunas do grupo na tela e no Excel), a alça (a ordem dos grupos) e "Filtrar" (as
+// linhas pelos preços das colunas do grupo). A ordem de fábrica tem TODOS os grupos que podem
+// existir — a peça comum lê a ordem guardada uma vez, ao montar, antes de as contas chegarem —,
+// na ordem natural da grade: por plataforma, os kits 1–8, a plataforma inteira (quem não é ADM) e o
+// catálogo. Grupo de fora dela (plataforma nova) fica no fim, sem alça.
+const GRUPOS_FABRICA: { chave: string }[] = Object.keys(PLATFORM_ORDER)
+  .sort((a, b) => PLATFORM_ORDER[a]! - PLATFORM_ORDER[b]!)
+  .flatMap((p) => [
+    ...[1, 2, 3, 4, 5, 6, 7, 8].map((k) => ({ chave: `${p}-kit${k}` })),
+    { chave: p === 'mercadolivre' ? 'ml_kit' : p },
+    { chave: `${p}-catalogo` },
+  ])
+const CHAVE_GRUPOS_ORDEM = 'precos.gruposOrdem'
+const {
+  lista: gruposOrdenados,
+  original: ordemOriginalGrupos,
+  pegar: pegarGrupo,
+  classe: classeDoGrupo,
+  estilo: estiloDoGrupo,
+} = useOrdemColunas(GRUPOS_FABRICA, { chave: CHAVE_GRUPOS_ORDEM })
+const posicaoDoGrupo = computed(() => new Map(gruposOrdenados.value.map((g, i) => [g.chave, i])))
+const POSICAO_FORA = 1e9
+const gruposDoLayout = computed<{ chave: string; rotulo: string }[]>(() => {
+  const vistos = new Map<string, string>()
+  for (const a of gridAccountsOrdenadas.value) {
+    const g = grupoDaConta(a)
+    if (!vistos.has(g.chave)) vistos.set(g.chave, g.rotulo)
+  }
+  const pos = posicaoDoGrupo.value
+  return [...vistos].map(([chave, rotulo]) => ({ chave, rotulo }))
+    .sort((a, b) => (pos.get(a.chave) ?? POSICAO_FORA) - (pos.get(b.chave) ?? POSICAO_FORA))
+})
+// As contas sem os grupos escondidos no Layout, na ordem dos grupos (dentro do grupo, a de sempre).
+function contasNaOrdemDoLayout(accs: Account[]): Account[] {
+  const ocultas = colunasOcultas.value
+  const pos = posicaoDoGrupo.value
+  return accs
+    .map((a, i) => ({ a, i, chave: grupoDaConta(a).chave }))
+    .filter((x) => !ocultas.has(`grupo:${x.chave}`))
+    .sort((x, y) => ((pos.get(x.chave) ?? POSICAO_FORA) - (pos.get(y.chave) ?? POSICAO_FORA)) || x.i - y.i)
+    .map((x) => x.a)
+}
+// As colunas de conta da tela: as dos filtros da barra (gridAccounts) com o Layout. O cabeçalho,
+// as células e as setas andam por elas; o Atualizar ▾ e as Pendências continuam com gridAccounts.
+const contasNaTela = computed<Account[]>(() => contasNaOrdemDoLayout(gridAccounts.value))
+const gruposNaTela = computed<GrupoDeContas[]>(() => agruparContas(contasNaTela.value))
+// As contas de cada grupo (as dos filtros da barra): o "Filtrar" do grupo olha os preços delas.
+const contasPorGrupo = computed(() => {
+  const m = new Map<string, Account[]>()
+  for (const a of gridAccounts.value) {
+    const chave = grupoDaConta(a).chave
+    const lista = m.get(chave)
+    if (lista) lista.push(a)
+    else m.set(chave, [a])
+  }
+  return m
 })
 
 const firstAccountIdInGroup = computed<Set<string>>(() => {
@@ -5707,6 +5935,110 @@ function tituloCondicaoVenda(prod: GridProduct): string {
   return codigos.map((c) => `${c}: ${resumos.get(c) || '—'}`).join('; ')
 }
 
+// ---------- Código e as colunas do cadastro (M-528, 06/12/2026)
+// Valor só do /grid (servidor da M-528). Código: os códigos do sku da linha (o /grid manda em
+// A–Z, com o número na ordem: dg052 antes de dg115). Numa linha só, na largura fixa da coluna: os
+// códigos inteiros que couberem (até 2) e " +N" ("dg052, dg053 +2"); um código sozinho maior que a
+// coluna termina em "…" (o CSS corta só os códigos: o " +N" fica sempre à vista). A dica: todos.
+const LARGURA_TEXTO_CODIGO = 144 // a coluna (152px) menos 4px de cada lado
+let medidorDeTexto: CanvasRenderingContext2D | null | undefined
+const larguraMedida = new Map<string, number>()
+// A largura do texto na letra da célula (12px). Sem como medir (servidor, teste): 7px por letra.
+function larguraDoTexto(texto: string): number {
+  const ja = larguraMedida.get(texto)
+  if (ja != null) return ja
+  if (medidorDeTexto === undefined) {
+    medidorDeTexto = null
+    try {
+      const ctx = typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d')
+      if (ctx) {
+        ctx.font = `12px ${getComputedStyle(document.body).fontFamily || 'sans-serif'}`
+        medidorDeTexto = ctx
+      }
+    } catch { /* sem canvas: a conta por letra */ }
+  }
+  const largura = medidorDeTexto ? medidorDeTexto.measureText(texto).width : texto.length * 7
+  larguraMedida.set(texto, largura)
+  return largura
+}
+function codigosDaLinha(prod: GridProduct): string[] {
+  return (prod.codigos ?? []).filter((c) => c && c.trim())
+}
+// Os códigos à vista e o " +N" (vazio quando todos aparecem); sem código, "—".
+function partesDoCodigo(codigos: string[], cabe: (texto: string) => boolean): { codigos: string; mais: string } {
+  if (!codigos.length) return { codigos: '—', mais: '' }
+  if (codigos.length >= 2) {
+    const resto = codigos.length - 2
+    const mais = resto ? ` +${resto}` : ''
+    const dois = `${codigos[0]}, ${codigos[1]}`
+    if (cabe(dois + mais)) return { codigos: dois, mais }
+  }
+  return { codigos: codigos[0]!, mais: codigos.length > 1 ? ` +${codigos.length - 1}` : '' }
+}
+function celulaCodigo(prod: GridProduct): { codigos: string; mais: string } {
+  return partesDoCodigo(codigosDaLinha(prod), (t) => larguraDoTexto(t) <= LARGURA_TEXTO_CODIGO)
+}
+function tituloCodigo(prod: GridProduct): string {
+  const codigos = codigosDaLinha(prod)
+  return codigos.length ? codigos.join(', ') : '—'
+}
+
+// Dimensões (as medidas REAIS do cadastro), Certificado, Modelo do certificado, Garantia meses,
+// Centro de custo e Categoria: cada campo do /grid vem como {valor, divergente, diferentes}. Todos
+// os códigos da linha com o mesmo valor → o valor em preto; diferem ou algum não tem → o mais comum
+// em cinza e a dica diz quem difere ("dg115: sem medida"). Vazio "—"; garantia 0 é "0".
+const CAMPO_DO_CADASTRO: Record<ColunaCadastro, keyof GridProduct> = {
+  comprimento: 'comprimento_cm',
+  largura: 'largura_cm',
+  altura: 'altura_cm',
+  peso: 'peso_kg',
+  certificado: 'certificado',
+  modeloCertificado: 'modelo_certificado',
+  garantia: 'garantia',
+  centroCusto: 'centro_custo',
+  categoria: 'categoria',
+}
+function ehColunaCadastro(chave: string): chave is ColunaCadastro {
+  return Object.prototype.hasOwnProperty.call(CAMPO_DO_CADASTRO, chave)
+}
+// Dimensões e Categoria saem do cadastro do ERP; quando ele não respondeu (cadastro_erp_lido
+// false), a dica diz isso em vez de parecer produto sem medida.
+const COLUNAS_DO_ERP = new Set<string>(['comprimento', 'largura', 'altura', 'peso', 'categoria'])
+// Número no formato brasileiro, como a dica do servidor (colunas_cadastro.numero_br): até 3 casas,
+// sem zero sobrando, e no mínimo `casasMin` (peso 2: 0,50 e 2,53; medida 0: 20 e 28,5).
+function numeroBr(v: number, casasMin = 0): string {
+  const [inteiro, casas = ''] = v.toFixed(3).split('.')
+  const c = casas.replace(/0+$/, '').padEnd(casasMin, '0')
+  return c ? `${inteiro},${c}` : inteiro!
+}
+function campoDoCadastro(prod: GridProduct, col: ColunaCadastro): CampoDoCadastro | null {
+  return (prod[CAMPO_DO_CADASTRO[col]] as CampoDoCadastro | null | undefined) ?? null
+}
+function textoDoCadastro(prod: GridProduct, col: ColunaCadastro): string {
+  const v = campoDoCadastro(prod, col)?.valor
+  if (v == null || v === '') return '—'
+  if (typeof v === 'number') return numeroBr(v, col === 'peso' ? 2 : 0)
+  return String(v)
+}
+function cadastroDivergente(prod: GridProduct, col: ColunaCadastro): boolean {
+  return !!campoDoCadastro(prod, col)?.divergente
+}
+// A dica do título das colunas novas.
+function dicaDoCabecalhoCadastro(chave: string): string {
+  if (chave === 'codigo') return 'Os códigos da linha. Passe o mouse na célula para ver todos.'
+  const cinza = 'Em cinza: os códigos da linha têm valores diferentes; passe o mouse na célula para ver quais.'
+  if (COLUNAS_DO_ERP.has(chave) && chave !== 'categoria') return `Medida real do cadastro do produto (não a do anúncio). ${cinza}`
+  return `Do cadastro do produto. ${cinza}`
+}
+function tituloDoCadastro(prod: GridProduct, col: ColunaCadastro): string {
+  if (grid.value?.cadastro_erp_lido === false && COLUNAS_DO_ERP.has(col)) {
+    return 'O cadastro dos produtos não respondeu agora: atualize a planilha.'
+  }
+  const c = campoDoCadastro(prod, col)
+  if (c?.divergente && c.diferentes?.length) return c.diferentes.join('; ')
+  return textoDoCadastro(prod, col)
+}
+
 // ---------- Filtros de linhas do Layout ▾ (M-195/M-196, 30/11/2026)
 // Cada item com "Filtrar" guarda as opções DESMARCADAS (como Plataforma,
 // Contas e Equipes): vazio = tudo marcado = sem filtro; todas desmarcadas =
@@ -5718,8 +6050,14 @@ function tituloCondicaoVenda(prod: GridProduct): string {
 // M-290 (02/12/2026): 'kit' usa a mesma caixa (desmarcadas, "Marcar todas ·
 // Limpar", "Filtro ligado", zerar), mas tira CONTAS, não linhas: fica fora de
 // passaFiltrosLayout e entra em gridAccounts (kitsMarcadosFiltro).
+// M-528 (06/12/2026): + os filtros por VALOR (FiltroPorValor): uma caixinha por valor que aparece
+// na coluna — Código (cada código da linha), as do cadastro, cada kit, o custo, cada grupo de
+// contas (os preços das colunas dele) e, embaixo das opções de sempre, os números de Estoque, 7d,
+// 30d e Reposição ('valores:estoque'...).
 type FiltroLinha = 'condicao' | 'modelo' | 'categoriaVenda' | 'condicaoVenda' | 'kit' | 'estoque' | 'v7' | 'v30' | 'reposicao' | 'pendencias'
+  | FiltroPorValor
 type FiltroNumero = 'estoque' | 'v7' | 'v30' | 'reposicao'
+type FiltroPorValor = 'codigo' | ColunaCadastro | ColunaKit | 'custo' | `grupo:${string}` | `valores:${FiltroNumero}`
 type OpcaoFiltro = { value: string; label: string }
 // "Sem condição" (linha sem nenhuma condição) — fica sempre por último.
 const SEM_CONDICAO = '__sem_condicao__'
@@ -5797,10 +6135,13 @@ function semAcento(s: string): string {
   return s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR')
 }
 // As opções à vista na caixa do filtro (as do Produto modelo depois da busca).
+// M-528: as listas por valor com mais de 8 valores ganham "Buscar…" em cima, do mesmo jeito.
 function opcoesNaCaixa(f: FiltroLinha): OpcaoFiltro[] {
   const opcoes = opcoesDoFiltro(f)
-  if (f !== 'modelo' || !temBuscaFiltroModelo.value) return opcoes
-  const q = semAcento(buscaFiltroModelo.value.trim())
+  const busca = f === 'modelo' && temBuscaFiltroModelo.value
+    ? buscaFiltroModelo.value
+    : temBuscaFiltroValor(f) ? buscaFiltroValor.value : ''
+  const q = semAcento(busca.trim())
   return q ? opcoes.filter((o) => o.value === EM_BRANCO || semAcento(o.label).includes(q)) : opcoes
 }
 
@@ -5844,6 +6185,8 @@ function opcoesDoFiltro(f: FiltroLinha): OpcaoFiltro[] {
     case 'v7':
     case 'v30': return OPCOES_VENDAS
     case 'pendencias': return OPCOES_PENDENCIAS
+    // M-528: os valores da coluna.
+    default: return opcoesPorValor(f)
   }
 }
 
@@ -5881,8 +6224,9 @@ function filtroLinhaLigado(f: FiltroLinha): boolean {
 // M-290 (02/12/2026): + 'kit' (o filtro das contas), para o "Filtro ligado" e o
 // botão Layout cheio; ele não entra em passaFiltrosLayout.
 const FILTROS_LINHA: FiltroLinha[] = ['condicao', 'modelo', 'categoriaVenda', 'condicaoVenda', 'kit', 'estoque', 'v7', 'v30', 'reposicao', 'pendencias']
-// Algum filtro de linha ligado: o botão Layout fica cheio na cor do tema (M-237).
-const filtroLayoutLigado = computed(() => FILTROS_LINHA.some((f) => filtroLinhaLigado(f)))
+// Algum filtro de linha ligado: o botão Layout fica cheio na cor do tema (M-237); M-528: os por
+// valor também.
+const filtroLayoutLigado = computed(() => FILTROS_LINHA.some((f) => filtroLinhaLigado(f)) || filtrosPorValorLigados.value.length > 0)
 
 // ---------- Filtro por kit (M-290, 02/12/2026)
 // Layout › Kit › Filtrar: só o administrador (a checagem do "Reposição [N]
@@ -5934,6 +6278,8 @@ function contaNoFiltroKit(acc: Account, kits: Set<number>): boolean {
 
 function alternarFiltroLayoutAberto(f: FiltroLinha) {
   filtroLayoutAberto.value = filtroLayoutAberto.value === f ? null : f
+  // M-528: a busca da lista por valor é da caixa aberta.
+  buscaFiltroValor.value = ''
 }
 
 // M-290 (02/12/2026): zera também o filtro por kit (as desmarcadas dele ficam
@@ -5942,8 +6288,9 @@ function zerarFiltrosLinhas() {
   filtrosLinhas.value = {}
   filtrosMaiorQue.value = {}
   filtroLayoutAberto.value = null
-  // M-289: a busca do Produto modelo e o número da Condição de venda também.
+  // M-289: a busca do Produto modelo e o número da Condição de venda também (M-528: e a das listas por valor).
   buscaFiltroModelo.value = ''
+  buscaFiltroValor.value = ''
   if (timerPisoCondicaoVenda) clearTimeout(timerPisoCondicaoVenda)
   timerPisoCondicaoVenda = null
   textoPisoCondicaoVenda.value = ''
@@ -6065,6 +6412,81 @@ const avisoFiltroSemNumero = computed(() => {
   return ''
 })
 
+// ---------- Filtrar por valor (M-528, 06/12/2026)
+// Cada coluna nova, cada kit, o custo e cada grupo de contas filtram pela lista dos valores que
+// aparecem nela (todas as linhas do departamento, como as outras listas): números em ordem
+// numérica, textos em A–Z (o número dentro do texto na ordem: dg052 antes de dg115) e "(em branco)"
+// por último. Mesma regra dos outros: guarda as desmarcadas; os valores de uma coluna somam ("ou"),
+// colunas diferentes juntam ("e"); vale com a coluna escondida. Estoque, 7d, 30d e Reposição
+// também têm a lista ('valores:estoque'...), embaixo das opções de sempre, com o seu "Marcar
+// todas · Limpar": as duas partes juntam ("e").
+function ehFiltroPorValor(f: string): f is FiltroPorValor {
+  return f === 'codigo' || f === 'custo' || ehColunaCadastro(f) || ehColunaKit(f) || f.startsWith('grupo:') || f.startsWith('valores:')
+}
+// O que a caixa do "Filtrar" mostra: Estoque, 7d, 30d e Reposição com a lista dos números embaixo.
+function filtrosDaCaixa(f: FiltroLinha): FiltroLinha[] {
+  return f === 'estoque' || f === 'v7' || f === 'v30' || f === 'reposicao' ? [f, `valores:${f}`] : [f]
+}
+// Em que valores a linha cai (o texto da célula; vazio = "(em branco)").
+function chavesPorValor(f: FiltroPorValor, prod: GridProduct): string[] {
+  if (f === 'codigo') {
+    const codigos = codigosDaLinha(prod)
+    return codigos.length ? codigos : [EM_BRANCO]
+  }
+  if (f === 'custo') return [Number(prod.cost_kit1 || 0).toFixed(0)]
+  if (ehColunaKit(f)) {
+    const v = (prod as Record<string, unknown>)[`cost_${f}`]
+    return v != null && v !== '' ? [Number(v).toFixed(0)] : [EM_BRANCO]
+  }
+  if (f.startsWith('grupo:')) {
+    const valores = new Set<string>()
+    for (const acc of contasPorGrupo.value.get(f.slice('grupo:'.length)) ?? []) {
+      const t = liveCellLabel(prod, acc)
+      valores.add(t === '—' ? EM_BRANCO : t)
+    }
+    return valores.size ? [...valores] : [EM_BRANCO]
+  }
+  if (f.startsWith('valores:')) {
+    const v = valorDaLinha(f.slice('valores:'.length) as FiltroNumero, prod.id)
+    return v == null ? [EM_BRANCO] : [String(v)]
+  }
+  const t = textoDoCadastro(prod, f as ColunaCadastro)
+  return t === '—' ? [EM_BRANCO] : [t]
+}
+// Números (formato brasileiro ou não, com sinal) primeiro, em ordem numérica; depois os textos A–Z.
+function numeroDoValor(v: string): number | null {
+  const t = v.trim().replace('−', '-').replace(',', '.')
+  return /^-?\d+(\.\d+)?$/.test(t) ? Number(t) : null
+}
+function ordenarValores(valores: Iterable<string>): string[] {
+  const unicos = [...new Set(valores)].filter((v) => v !== EM_BRANCO)
+  const numeros = unicos.filter((v) => numeroDoValor(v) != null).sort((a, b) => numeroDoValor(a)! - numeroDoValor(b)!)
+  return [...numeros, ...ordenarNomes(unicos.filter((v) => numeroDoValor(v) == null))]
+}
+// As opções de cada coluna, calculadas só quando a caixa abre ou o filtro está ligado (uma por
+// coluna, guardada; recalcula sozinha quando a grade muda).
+const opcoesPorValorCalculadas = new Map<string, { value: OpcaoFiltro[] }>()
+function opcoesPorValor(f: FiltroPorValor): OpcaoFiltro[] {
+  let opcoes = opcoesPorValorCalculadas.get(f)
+  if (!opcoes) {
+    opcoes = computed(() => {
+      const todas = (grid.value?.products ?? []).flatMap((p) => chavesPorValor(f, p))
+      const lista = ordenarValores(todas).map((v) => ({ value: v, label: v }))
+      return todas.includes(EM_BRANCO) ? [...lista, OPCAO_EM_BRANCO] : lista
+    })
+    opcoesPorValorCalculadas.set(f, opcoes)
+  }
+  return opcoes.value
+}
+// Os filtros por valor com alguma opção que existe desmarcada (as desmarcadas ficam em filtrosLinhas).
+const filtrosPorValorLigados = computed(() =>
+  (Object.keys(filtrosLinhas.value) as FiltroLinha[]).filter((f): f is FiltroPorValor => ehFiltroPorValor(f) && filtroLinhaLigado(f)))
+// "Buscar…" nas listas por valor com mais de 8 valores (só esconde da lista, como a do Produto modelo).
+const buscaFiltroValor = ref('')
+function temBuscaFiltroValor(f: FiltroLinha): boolean {
+  return ehFiltroPorValor(f) && opcoesDoFiltro(f).filter((o) => o.value !== EM_BRANCO).length > LIMITE_BUSCA_MODELO
+}
+
 // A linha passa em todos os filtros ligados do Layout (itens diferentes
 // juntam: "e"; as opções de um item somam: "ou").
 function passaFiltrosLayout(prod: GridProduct): boolean {
@@ -6082,6 +6504,10 @@ function passaFiltrosLayout(prod: GridProduct): boolean {
   if (filtroLinhaLigado('pendencias')) {
     const off = desmarcadasDoFiltro('pendencias')
     if (off.has(temPendencia(prod.id) ? 'com' : 'sem')) return false
+  }
+  // M-528: os filtros por valor ligados.
+  for (const f of filtrosPorValorLigados.value) {
+    if (!passaFiltroDeNomes(f, chavesPorValor(f, prod))) return false
   }
   return true
 }
@@ -6104,7 +6530,7 @@ const filteredGridProducts = computed(() => produtosDaBuscaOrdenados.value.filte
 // recarga, filtros Plataforma/Contas), a posição apontaria para outro
 // produto ou outra coluna — então a seleção sai.
 watch(
-  () => `${filteredGridProducts.value.map((p) => p.id).join(',')}|${gridAccounts.value.map((a) => a.id).join(',')}`,
+  () => `${filteredGridProducts.value.map((p) => p.id).join(',')}|${contasNaTela.value.map((a) => a.id).join(',')}`,
   () => {
     selectedCell.value = null
   },
@@ -6216,48 +6642,49 @@ const negativeMarginCount = computed(() => {
 // Desfazer/Refazer (M-2) só servia ao preço manual e saiu junto com ele.
 
 // Feature 5: Excel/CSV export
+// O texto de uma coluna do Layout na linha, para o Excel (o mesmo da tela; o Código com todos).
+function textoExcelDaColuna(chave: ColunaLayout, p: GridProduct): string {
+  if (chave === 'codigo') return codigosDaLinha(p).join(', ')
+  if (ehColunaCadastro(chave)) {
+    const t = textoDoCadastro(p, chave)
+    return t === '—' ? '' : t
+  }
+  if (ehColunaKit(chave)) return String(Number((p as Record<string, unknown>)[`cost_${chave}`] || 0).toFixed(0))
+  switch (chave) {
+    case 'condicao': return textoCondicao(p)
+    case 'modelo': return textoModelo(p)
+    case 'categoriaVenda': return textoCategoriaVenda(p)
+    case 'condicaoVenda': return textoCondicaoVenda(p)
+    // Mapa que não carregou sai em branco (não como zero).
+    case 'estoque': return estoqueEstado.value === 'ok' ? String(stockMap.value[p.id] ?? 0) : ''
+    case 'v7': return vendas7Estado.value === 'ok' ? String(salesMap7d.value[p.id] ?? 0) : ''
+    case 'v30': return vendasEstado.value === 'ok' ? String(salesMap30d.value[p.id] ?? 0) : ''
+    case 'reposicao': return reposicaoDe(p.id) != null ? String(reposicaoDe(p.id)) : ''
+    case 'custo': return String(Number(p.cost_kit1 || 0).toFixed(0))
+  }
+  return ''
+}
 function handleExportExcel() {
   if (!grid.value) return
-  // Ordem da tela (catálogo depois dos kits), sem o filtro de marketplace.
-  const accs = gridAccountsOrdenadas.value
+  // As linhas são as da tela (busca e filtros do Layout, M-196). M-528 (06/12/2026): as colunas
+  // seguem o Layout — as marcadas, na ordem da tela (antes iam sempre todas, na ordem de
+  // fábrica): SKU e Descrição, as do Layout (o Código com todos os códigos; vazio em branco), o
+  // Catálogo e as contas. As contas: todas as do departamento (sem os filtros da barra nem o Kit das
+  // contas, como sempre), menos os grupos escondidos no Layout, na ordem dos grupos. Cada valor vai
+  // entre aspas: a vírgula de "Avulso, Novo" não quebra o CSV.
+  const accs = contasNaOrdemDoLayout(gridAccountsOrdenadas.value)
   const prods = filteredGridProducts.value
-  // Excel leva sempre os 8 kits e as colunas de estoque, mesmo com o Kit, o
-  // Estoque, 7d, 30d, Reposição ou a Condição desmarcados no Layout; as linhas
-  // são as da tela (busca e filtros do Layout, M-196). M-195: "Condição" logo depois de "Produto",
-  // com o texto da tela (cada valor vai entre aspas: a vírgula de "Avulso,
-  // Novo" não quebra o CSV). M-289 (02/12/2026): "Produto" virou "Descrição"
-  // (como a tela); depois de "Condição" vêm Produto modelo, Categoria de venda
-  // e Condição de venda (esta só do administrador), com o texto da tela, mesmo
-  // com as colunas escondidas no Layout.
-  const admin = isAdmin.value
-  const headers = ['SKU', 'Descrição', 'Condição', 'Produto modelo', 'Categoria de venda']
-  if (admin) headers.push('Condição de venda')
-  headers.push('Estoque', '7d', '30d', 'Reposição', department.value === 'celular' ? 'Kit1' : 'Custo')
-  if (department.value === 'celular') {
-    for (let k = 2; k <= 8; k++) headers.push(`Kit${k}`)
-  }
-  // Coluna Catálogo depois do último kit (Kit8 no celular, Custo nos outros).
+  const colunas = colunasDoLayout.value.filter((c) => colunaLayoutVisivel(c.chave))
+  const headers = ['SKU', 'Descrição']
+  for (const c of colunas) headers.push(ehColunaKit(c.chave) ? `Kit${numeroDaColunaKit(c.chave)}` : c.rotulo)
   headers.push('Catálogo')
   for (const acc of accs) {
     const nome = [nomeColuna(acc), rotuloTipo(acc)].filter(Boolean).join(' ')
     headers.push(ehCatalogo(acc) ? `${nome} catálogo` : nome)
   }
   const rows = prods.map(p => {
-    const row: string[] = [p.sku, p.name, textoCondicao(p), textoModelo(p), textoCategoriaVenda(p)]
-    if (admin) row.push(textoCondicaoVenda(p))
-    row.push(
-      // Mapa que não carregou sai em branco (não como zero).
-      estoqueEstado.value === 'ok' ? String(stockMap.value[p.id] ?? 0) : '',
-      vendas7Estado.value === 'ok' ? String(salesMap7d.value[p.id] ?? 0) : '',
-      vendasEstado.value === 'ok' ? String(salesMap30d.value[p.id] ?? 0) : '',
-      reposicaoDe(p.id) != null ? String(reposicaoDe(p.id)) : '',
-      String(Number(p.cost_kit1 || 0).toFixed(0)),
-    )
-    if (department.value === 'celular') {
-      for (let k = 2; k <= 8; k++) {
-        row.push(String(Number((p as any)[`cost_kit${k}`] || 0).toFixed(0)))
-      }
-    }
+    const row: string[] = [p.sku, p.name]
+    for (const c of colunas) row.push(textoExcelDaColuna(c.chave, p))
     row.push(p.preco_catalogo != null && p.preco_catalogo !== '' ? Number(p.preco_catalogo).toFixed(0) : '')
     for (const acc of accs) {
       const c = cellOf(p.id, acc.id)
@@ -6486,7 +6913,8 @@ function handleGridKeyDown(e: KeyboardEvent) {
   if (alvo && (alvo.tagName === 'INPUT' || alvo.tagName === 'TEXTAREA' || alvo.tagName === 'SELECT')) return
   const { row, col } = selectedCell.value
   const maxRow = filteredGridProducts.value.length - 1
-  const maxCol = gridAccounts.value.length - 1
+  // M-528: as colunas de conta da tela (com o Layout).
+  const maxCol = contasNaTela.value.length - 1
   switch (e.key) {
     case 'ArrowUp': e.preventDefault(); if (row > 0) selectedCell.value = { row: row - 1, col }; break
     case 'ArrowDown': e.preventDefault(); if (row < maxRow) selectedCell.value = { row: row + 1, col }; break
@@ -6608,7 +7036,12 @@ function gravarPreferencia(chave: string, valor: string) {
 onMounted(() => {
   paginaMontada = true
   talvezCarregarMegaStatus()
-  ocultarKits.value = lerPreferencia(CHAVE_OCULTAR_KITS) === '1'
+  // M-528: as escondidas sem chave própria; quem ainda não tem a lista e tinha a caixa "Kit"
+  // desmarcada começa com os 8 kits escondidos.
+  const ocultasGuardadas = lerPreferencia(CHAVE_COLUNAS_OCULTAS)
+  colunasOcultas.value = ocultasGuardadas != null
+    ? new Set(ocultasGuardadas.split(',').map((c) => c.trim()).filter(Boolean))
+    : new Set(lerPreferencia(CHAVE_OCULTAR_KITS) === '1' ? [1, 2, 3, 4, 5, 6, 7, 8].map((k) => `kit${k}`) : [])
   ocultarCondicao.value = lerPreferencia(CHAVE_OCULTAR_CONDICAO) === '1'
   ocultarModelo.value = lerPreferencia(CHAVE_OCULTAR_MODELO) === '1'
   ocultarCategoriaVenda.value = lerPreferencia(CHAVE_OCULTAR_CATEGORIA_VENDA) === '1'
@@ -6623,7 +7056,7 @@ onMounted(() => {
   ocultar7d.value = lerColuna(CHAVE_OCULTAR_COLUNA_7D)
   ocultar30d.value = lerColuna(CHAVE_OCULTAR_COLUNA_30D)
   ocultarReposicao.value = lerColuna(CHAVE_OCULTAR_COLUNA_REPOSICAO)
-  watch(ocultarKits, (v) => gravarPreferencia(CHAVE_OCULTAR_KITS, v ? '1' : '0'))
+  watch(colunasOcultas, (v) => gravarPreferencia(CHAVE_COLUNAS_OCULTAS, [...v].join(',')))
   watch(ocultarCondicao, (v) => gravarPreferencia(CHAVE_OCULTAR_CONDICAO, v ? '1' : '0'))
   watch(ocultarModelo, (v) => gravarPreferencia(CHAVE_OCULTAR_MODELO, v ? '1' : '0'))
   watch(ocultarCategoriaVenda, (v) => gravarPreferencia(CHAVE_OCULTAR_CATEGORIA_VENDA, v ? '1' : '0'))
@@ -9086,122 +9519,157 @@ watch(department, async () => {
               class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg max-h-[var(--reka-popover-content-available-height)] overflow-y-auto"
             >
               <!-- Só a caixa, o nome e o "Filtrar" (M-61): a explicação fica na Ajuda ("?").
-                   M-196: no alto, "Marcar todas · Limpar" só das colunas. -->
+                   M-196: no alto, "Marcar todas · Limpar" só das colunas (M-528: e dos grupos de
+                   contas); "Ordem original" volta as duas listas. -->
               <div class="flex h-6 items-center gap-[6px] whitespace-nowrap px-1 text-xs">
                 <button type="button" class="text-primary hover:underline" data-acao="layout-marcar-todas" @click="marcarColunasLayout(true)">Marcar todas</button>
                 <span class="text-muted-foreground">·</span>
                 <button type="button" class="text-primary hover:underline" data-acao="layout-limpar" @click="marcarColunasLayout(false)">Limpar</button>
                 <span class="text-muted-foreground">·</span>
-                <button type="button" class="text-primary hover:underline" data-acao="layout-ordem-original" @click="ordemOriginal()">Ordem original</button>
+                <button type="button" class="text-primary hover:underline" data-acao="layout-ordem-original" @click="voltarOrdemOriginal()">Ordem original</button>
               </div>
-              <!-- M-476: cada coluna num bloco (a linha e a caixa aberta do Filtrar dela andam
-                   juntas); Pendências, que não é coluna, fica sem alça nem arrasto. -->
-              <div
-                v-for="item in itensLayout"
-                :key="item.chave"
-                :class="item.coluna ? classeDaColuna(item.chave) : undefined"
-                :style="item.coluna ? estiloDaColuna(item.chave) : undefined"
-                :data-ordem-item="item.coluna ? item.chave : undefined"
-              >
-                <div class="flex h-6 items-center gap-2 rounded px-1 text-xs hover:bg-muted/50" :data-layout-item="item.chave" :class="item.coluna ? 'ordem-linha' : undefined" @pointerdown="item.coluna && pegarColuna(item.chave, $event)">
-                  <span v-if="item.coluna" class="ordem-alca" :title="dicaDaAlca" aria-hidden="true" />
-                  <label v-if="item.coluna" class="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
-                    <input
-                      type="checkbox"
-                      class="size-4 shrink-0 accent-primary"
-                      :checked="colunaLayoutVisivel(item.chave)"
-                      :data-campo="`layout-${item.chave}`"
-                      @change="mostrarColunaLayout(item.chave, ($event.target as HTMLInputElement).checked)"
-                    />
-                    <span class="truncate">{{ item.rotulo }}</span>
-                  </label>
-                  <!-- Pendências: sem coluna, só "Filtrar" (o nome alinhado com os outros). -->
-                  <span v-else class="flex min-w-0 flex-1 items-center gap-2">
-                    <span class="size-4 shrink-0" aria-hidden="true" />
-                    <span class="truncate">{{ item.rotulo }}</span>
-                  </span>
-                  <button
-                    v-if="item.filtro"
-                    type="button"
-                    class="ml-auto shrink-0 text-[11px] text-primary hover:underline"
-                    :class="filtroLinhaLigado(item.filtro) ? 'font-bold' : 'font-medium'"
-                    :data-filtrar="item.filtro"
-                    :aria-expanded="filtroLayoutAberto === item.filtro"
-                    @click="alternarFiltroLayoutAberto(item.filtro)"
-                  >
-                    {{ filtroLinhaLigado(item.filtro) ? 'Filtro ligado' : 'Filtrar' }}
-                  </button>
-                </div>
+              <!-- M-528 (06/12/2026): duas listas de arrasto — as colunas fixas (uma linha por
+                   coluna, cada kit também) e, sob "Contas", os grupos de contas; cada uma só
+                   reordena as dela. Kit das contas e Pendências, que não são coluna, ficam no fim,
+                   sem alça nem arrasto. -->
+              <div v-for="secao in secoesLayout" :key="secao.chave" :data-layout-secao="secao.chave">
                 <div
-                  v-if="item.filtro && filtroLayoutAberto === item.filtro"
-                  class="mx-1 mb-1 rounded border-[0.75px] bg-gray-50 px-1.5 py-1 dark:bg-muted/40"
-                  :data-caixa-filtro="item.filtro"
+                  v-if="secao.titulo && secao.itens.some((i) => i.grupoContas)"
+                  class="mt-1 flex h-6 items-center px-1 text-xs font-semibold text-muted-foreground"
                 >
-                  <!-- M-289 (02/12/2026): Condição de venda (ADM) só tem o número:
-                       "margem a partir de [ ] %", com o desenho do campo do
-                       "Maior que"; filtra 250 ms depois da última tecla. -->
-                  <div v-if="item.filtro === 'condicaoVenda'" class="flex h-6 items-center gap-1 text-xs">
-                    <span>margem a partir de</span>
-                    <input
-                      type="text"
-                      inputmode="decimal"
-                      class="h-5 w-16 rounded border bg-background px-1 text-right text-xs"
-                      :value="textoPisoCondicaoVenda"
-                      data-campo="filtro-condicaoVenda-piso"
-                      aria-label="Condição de venda: margem a partir de (%)"
-                      @input="definirPisoCondicaoVenda(($event.target as HTMLInputElement).value)"
-                    />
-                    <span>%</span>
+                  {{ secao.titulo }}
+                </div>
+                <!-- M-476: cada coluna num bloco (a linha e a caixa aberta do Filtrar dela andam
+                     juntas). -->
+                <div
+                  v-for="item in secao.itens"
+                  :key="item.chave"
+                  :class="classeDoItemLayout(item)"
+                  :style="estiloDoItemLayout(item)"
+                  :data-ordem-item="item.ordem ?? undefined"
+                >
+                  <div class="flex h-6 items-center gap-2 rounded px-1 text-xs hover:bg-muted/50" :data-layout-item="item.chave" :class="item.ordem ? 'ordem-linha' : undefined" @pointerdown="pegarItemLayout(item, $event)">
+                    <span v-if="item.ordem" class="ordem-alca" :title="dicaDaAlca" aria-hidden="true" />
+                    <label v-if="item.coluna" class="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                      <input
+                        type="checkbox"
+                        class="size-4 shrink-0 accent-primary"
+                        :checked="colunaLayoutVisivel(item.chave)"
+                        :data-campo="`layout-${item.chave}`"
+                        @change="mostrarColunaLayout(item.chave, ($event.target as HTMLInputElement).checked)"
+                      />
+                      <span class="truncate">{{ item.rotulo }}</span>
+                    </label>
+                    <!-- Kit das contas e Pendências: sem coluna, só "Filtrar" (o nome alinhado com os outros). -->
+                    <span v-else class="flex min-w-0 flex-1 items-center gap-2">
+                      <span class="size-4 shrink-0" aria-hidden="true" />
+                      <span class="truncate">{{ item.rotulo }}</span>
+                    </span>
+                    <button
+                      v-if="item.filtro"
+                      type="button"
+                      class="ml-auto shrink-0 text-[11px] text-primary hover:underline"
+                      :class="filtrosDaCaixa(item.filtro).some((f) => filtroLinhaLigado(f)) ? 'font-bold' : 'font-medium'"
+                      :data-filtrar="item.filtro"
+                      :aria-expanded="filtroLayoutAberto === item.filtro"
+                      @click="alternarFiltroLayoutAberto(item.filtro)"
+                    >
+                      {{ filtrosDaCaixa(item.filtro).some((f) => filtroLinhaLigado(f)) ? 'Filtro ligado' : 'Filtrar' }}
+                    </button>
                   </div>
-                  <template v-else>
-                    <!-- M-289: Produto modelo com mais de 8 nomes ganha "Buscar
-                         modelo…" em cima (só esconde nomes da lista). -->
-                    <input
-                      v-if="item.filtro === 'modelo' && temBuscaFiltroModelo"
-                      v-model="buscaFiltroModelo"
-                      type="text"
-                      placeholder="Buscar modelo…"
-                      class="h-6 w-full rounded border bg-background px-1.5 text-xs"
-                      data-campo="filtro-modelo-busca"
-                      aria-label="Buscar modelo"
-                    />
-                    <div class="flex h-6 items-center gap-2 text-xs">
-                      <button type="button" class="text-primary hover:underline" :data-acao="`filtro-${item.filtro}-marcar-todas`" @click="marcarTodasDoFiltro(item.filtro, true)">Marcar todas</button>
-                      <span class="text-muted-foreground">·</span>
-                      <button type="button" class="text-primary hover:underline" :data-acao="`filtro-${item.filtro}-limpar`" @click="marcarTodasDoFiltro(item.filtro, false)">Limpar</button>
+                  <div
+                    v-if="item.filtro && filtroLayoutAberto === item.filtro"
+                    class="mx-1 mb-1 rounded border-[0.75px] bg-gray-50 px-1.5 py-1 dark:bg-muted/40"
+                    :data-caixa-filtro="item.filtro"
+                  >
+                    <!-- M-289 (02/12/2026): Condição de venda (ADM) só tem o número:
+                         "margem a partir de [ ] %", com o desenho do campo do
+                         "Maior que"; filtra 250 ms depois da última tecla. -->
+                    <div v-if="item.filtro === 'condicaoVenda'" class="flex h-6 items-center gap-1 text-xs">
+                      <span>margem a partir de</span>
+                      <input
+                        type="text"
+                        inputmode="decimal"
+                        class="h-5 w-16 rounded border bg-background px-1 text-right text-xs"
+                        :value="textoPisoCondicaoVenda"
+                        data-campo="filtro-condicaoVenda-piso"
+                        aria-label="Condição de venda: margem a partir de (%)"
+                        @input="definirPisoCondicaoVenda(($event.target as HTMLInputElement).value)"
+                      />
+                      <span>%</span>
                     </div>
-                    <!-- M-289: a lista do Produto modelo tem até 120px, com rolagem. -->
-                    <div :class="item.filtro === 'modelo' ? 'max-h-[120px] overflow-y-auto' : ''" :data-lista-filtro="item.filtro">
-                      <div
-                        v-for="o in opcoesNaCaixa(item.filtro)"
-                        :key="o.value"
-                        class="flex h-6 items-center gap-2 text-xs"
-                      >
-                        <label class="flex min-w-0 cursor-pointer items-center gap-2">
-                          <input
-                            type="checkbox"
-                            class="size-4 shrink-0 accent-primary"
-                            :checked="opcaoFiltroMarcada(item.filtro, o.value)"
-                            :data-opcao-filtro="`${item.filtro}:${o.value}`"
-                            @change="marcarOpcaoFiltro(item.filtro, o.value, ($event.target as HTMLInputElement).checked)"
-                          />
-                          <span class="truncate">{{ o.label }}</span>
-                        </label>
-                        <!-- M-196: "Maior que" com o número (64px); vazio = 0; não inclui o próprio número. -->
+                    <!-- M-528: Estoque, 7d, 30d e Reposição têm duas partes na caixa: as opções de
+                         sempre e, embaixo, "Valores" (a lista dos números), cada uma com os seus
+                         dois links do alto. -->
+                    <template v-else>
+                      <template v-for="sub in filtrosDaCaixa(item.filtro)" :key="sub">
+                        <div
+                          v-if="sub !== item.filtro"
+                          class="mt-1 flex h-6 items-center text-xs font-semibold text-muted-foreground"
+                          :data-subfiltro="sub"
+                        >
+                          Valores
+                        </div>
+                        <!-- M-289: Produto modelo com mais de 8 nomes ganha "Buscar
+                             modelo…" em cima (só esconde nomes da lista); M-528: as listas por
+                             valor com mais de 8 valores, "Buscar…". -->
                         <input
-                          v-if="o.value === OPCAO_MAIOR_QUE"
-                          type="number"
-                          inputmode="decimal"
-                          placeholder="0"
-                          class="h-5 w-16 rounded border bg-background px-1 text-right text-xs"
-                          :value="textoMaiorQue(item.filtro)"
-                          :data-campo="`filtro-${item.filtro}-maior-que`"
-                          :aria-label="`${item.rotulo}: maior que`"
-                          @input="definirMaiorQue(item.filtro, ($event.target as HTMLInputElement).value)"
+                          v-if="sub === 'modelo' && temBuscaFiltroModelo"
+                          v-model="buscaFiltroModelo"
+                          type="text"
+                          placeholder="Buscar modelo…"
+                          class="h-6 w-full rounded border bg-background px-1.5 text-xs"
+                          data-campo="filtro-modelo-busca"
+                          aria-label="Buscar modelo"
                         />
-                      </div>
-                    </div>
-                  </template>
+                        <input
+                          v-else-if="temBuscaFiltroValor(sub)"
+                          v-model="buscaFiltroValor"
+                          type="text"
+                          placeholder="Buscar…"
+                          class="h-6 w-full rounded border bg-background px-1.5 text-xs"
+                          :data-campo="`filtro-${sub}-busca`"
+                          aria-label="Buscar valor"
+                        />
+                        <div class="flex h-6 items-center gap-2 text-xs">
+                          <button type="button" class="text-primary hover:underline" :data-acao="`filtro-${sub}-marcar-todas`" @click="marcarTodasDoFiltro(sub, true)">Marcar todas</button>
+                          <span class="text-muted-foreground">·</span>
+                          <button type="button" class="text-primary hover:underline" :data-acao="`filtro-${sub}-limpar`" @click="marcarTodasDoFiltro(sub, false)">Limpar</button>
+                        </div>
+                        <!-- M-289: a lista do Produto modelo tem até 120px, com rolagem (M-528: as por valor também). -->
+                        <div :class="sub === 'modelo' || ehFiltroPorValor(sub) ? 'max-h-[120px] overflow-y-auto' : ''" :data-lista-filtro="sub">
+                          <div
+                            v-for="o in opcoesNaCaixa(sub)"
+                            :key="o.value"
+                            class="flex h-6 items-center gap-2 text-xs"
+                          >
+                            <label class="flex min-w-0 cursor-pointer items-center gap-2">
+                              <input
+                                type="checkbox"
+                                class="size-4 shrink-0 accent-primary"
+                                :checked="opcaoFiltroMarcada(sub, o.value)"
+                                :data-opcao-filtro="`${sub}:${o.value}`"
+                                @change="marcarOpcaoFiltro(sub, o.value, ($event.target as HTMLInputElement).checked)"
+                              />
+                              <span class="truncate">{{ o.label }}</span>
+                            </label>
+                            <!-- M-196: "Maior que" com o número (64px); vazio = 0; não inclui o próprio número. -->
+                            <input
+                              v-if="o.value === OPCAO_MAIOR_QUE"
+                              type="number"
+                              inputmode="decimal"
+                              placeholder="0"
+                              class="h-5 w-16 rounded border bg-background px-1 text-right text-xs"
+                              :value="textoMaiorQue(sub)"
+                              :data-campo="`filtro-${sub}-maior-que`"
+                              :aria-label="`${item.rotulo}: maior que`"
+                              @input="definirMaiorQue(sub, ($event.target as HTMLInputElement).value)"
+                            />
+                          </div>
+                        </div>
+                      </template>
+                    </template>
+                  </div>
                 </div>
               </div>
             </PopoverContent>
@@ -9574,8 +10042,8 @@ watch(department, async () => {
                    corta com "…" (largura 0 + mínimo de 100% da célula) e o
                    texto inteiro fica na dica. -->
               <th
-                v-for="group in accountGroups"
-                :key="`g-${group.label}`"
+                v-for="group in gruposNaTela"
+                :key="`g-${group.chave}-${group.accounts[0]?.id}`"
                 :colspan="group.accounts.length"
                 class="h-6 px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px]"
                 :title="group.catalogo ? `${group.label}: preço = coluna Catálogo do produto + frete e comissão da conta de kit; margem da conta de kit, ou a própria do catálogo quando preenchida (aba Contas, botão “% margens” do Catálogo ML). Envia só para o anúncio de catálogo; célula bloqueada não envia (o número não fica clicável; o motivo está no balão da célula).` : group.label"
@@ -9589,17 +10057,26 @@ watch(department, async () => {
                  dados continuam na aba Contas; M-8: saiu o aviãozinho — o envio
                  por conta fica na lista do botão Enviar). O espaço da esquerda
                  fica vazio: "Descrição" (antes Produto, M-289 02/12/2026) está no
-                 cabeçalho da linha 3. -->
+                 cabeçalho da linha 3. M-528 (06/12/2026): sobre as fixas, em pedaços — o
+                 nome do grupo (Dimensões, Certificado) por cima das colunas dele que estão
+                 juntas (11px negrito, centralizado; corta com "…"), o resto vazio. -->
             <tr>
               <th
-                class="sticky left-0 bg-background h-6 px-2 py-0 z-30"
-                :colspan="fixasSoltas ? 1 : colunasFixas.length"
-              />
-              <th v-if="restoFixasSoltas" class="bg-background h-6 px-2 py-0" :colspan="restoFixasSoltas" />
+                v-for="seg in segmentosCabecalho"
+                :key="`seg-${seg.chave}`"
+                class="bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px]"
+                :class="seg.fixa ? 'sticky z-30' : ''"
+                :colspan="seg.colspan"
+                :style="seg.estilo"
+                :title="seg.rotulo || undefined"
+                :data-cab-grupo-colunas="seg.rotulo || undefined"
+              >
+                <div v-if="seg.rotulo" class="w-0 min-w-full overflow-hidden text-ellipsis">{{ seg.rotulo }}</div>
+              </th>
               <!-- M-198: colunas de conta com 76px fixos (mínimo = máximo), sem
                    linha vertical; o nome corta com "…" e a dica tem o inteiro. -->
               <th
-                v-for="acc in gridAccounts"
+                v-for="acc in contasNaTela"
                 :key="`n-${acc.id}`"
                 class="h-6 w-[76px] min-w-[76px] max-w-[76px] px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px]"
                 :title="nomeColuna(acc)"
@@ -9615,7 +10092,7 @@ watch(department, async () => {
               <th class="sticky left-0 bg-background h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px] z-30" :style="estiloFixa('produto')">Descrição</th>
               <!-- M-476 (04/12/2026): as colunas do Layout ▾ na ordem da pessoa
                    (colunasNaGrade), cada uma com o seu th; as células seguem a
-                   mesma lista. Fora dela, a Descrição e o custo. -->
+                   mesma lista. Fora dela, a Descrição (M-528: o custo entrou nela). -->
               <template v-for="col in colunasNaGrade" :key="col.chave">
                 <!-- Condição (M-195, 30/11/2026): logo depois da Descrição (antes
                      Produto, M-289 02/12/2026), 72px
@@ -9670,24 +10147,32 @@ watch(department, async () => {
                   :title="`${formulaReposicao}. Negativo = falta: é quanto comprar. Positivo = sobra. Linha com várias cores ou voltagens: conta item a item e soma só as faltas. Linha de conjunto/kit: — (a compra é pelos avulsos). Não desconta o que já está em lote aberto em Compras.`"
                   data-coluna="reposicao"
                 >Reposição</th>
-                <!-- Celular mostra os 8 kits (pedido do Eduardo 2026-08-24;
-                     antes parava no kit 4); "Kit" desmarcado no Layout esconde todos.
-                     M-290 (02/12/2026): kitsNaGrade é a lista dos kits à vista —
-                     com o "Filtrar" do Kit ligado, só os marcados. -->
-                <template v-else-if="col.chave === 'kit'">
-                  <th
-                    v-for="k in kitsNaGrade" :key="`gridkith-${k}`"
-                    class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] z-30"
-                    :style="estiloFixa(`kit${k}`)"
-                    :title="kitTitulo(k)"
-                  >
-                    kit {{ k }}
-                  </th>
-                </template>
+                <!-- M-528 (06/12/2026): Código e as colunas do cadastro (Dimensões,
+                     Certificado, Centro de custo, Categoria), com as classes e a largura
+                     travada da Condição; título até 2 linhas de 12px, como o Produto modelo. -->
+                <th
+                  v-else-if="col.chave === 'codigo' || ehColunaCadastro(col.chave)"
+                  class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] z-30"
+                  :style="estiloFixa(col.chave)"
+                  :title="dicaDoCabecalhoCadastro(col.chave)"
+                  :data-coluna="col.chave"
+                ><div class="line-clamp-2 leading-[12px]">{{ col.rotulo }}</div></th>
+                <!-- Celular mostra os 8 kits (pedido do Eduardo 2026-08-24; antes parava no
+                     kit 4). M-528: cada kit é uma coluna do Layout (caixa e lugar próprios);
+                     M-290 (02/12/2026): com o Kit das contas ligado, só os marcados. -->
+                <th
+                  v-else-if="ehColunaKit(col.chave)"
+                  class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] z-30"
+                  :style="estiloFixa(col.chave)"
+                  :title="kitTitulo(numeroDaColunaKit(col.chave))"
+                >
+                  kit {{ numeroDaColunaKit(col.chave) }}
+                </th>
+                <!-- Mala e Eletro: o custo (M-528: uma coluna do Layout, no fim das fixas por padrão). -->
+                <th v-else-if="col.chave === 'custo'" class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] z-30" :style="estiloFixa('custo')">custo</th>
               </template>
-              <th v-if="department !== 'celular'" class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] z-30" :style="estiloFixa('custo')">custo</th>
               <th
-                v-for="acc in gridAccounts"
+                v-for="acc in contasNaTela"
                 :key="`lt-${acc.id}`"
                 class="h-6 w-[76px] min-w-[76px] max-w-[76px] px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px]"
                 :title="tipoDe(acc) || platformLabel(acc.platform)"
@@ -9812,50 +10297,82 @@ watch(department, async () => {
                 >
                   {{ textoReposicao(prod.id) }}
                 </td>
-                <!-- Sticky cost: kits (celular, somem com "Kit" desmarcado no Layout;
-                     M-290: com o filtro por kit, só os dos kits marcados) -->
-                <template v-else-if="col.chave === 'kit'">
-                  <td
-                    v-for="k in kitsNaGrade" :key="`gridkit-${k}`"
-                    class="sticky bg-background px-1 py-1 text-center text-xs z-10 cursor-pointer"
-                    :class="[
-                      isEditing(prod.id, `cost_kit${k}`) ? 'ring-2 ring-blue-500 ring-inset' : '',
-                      isFlashed(prod.id, `cost_kit${k}`) ? 'bg-emerald-50 dark:bg-emerald-900/20' : '',
-                    ]"
-                    :style="estiloFixa(`kit${k}`)"
-                    @click="canEditProdutos && !isEditing(prod.id, `cost_kit${k}`) && startEditProduct(prod as any, `cost_kit${k}`)"
-                  >
-                    <input
-                      v-if="isEditing(prod.id, `cost_kit${k}`)"
-                      :ref="setEditInputRef"
-                      v-model="editValue" type="text" inputmode="decimal"
-                      class="w-full text-xs bg-transparent outline-none text-center"
-                      @blur="commitEditProduct" @keydown.enter.prevent="commitEditProduct" @keydown.escape.prevent="cancelEdit"
-                    />
-                    <span v-else>{{ (prod as any)[`cost_kit${k}`] != null ? Number((prod as any)[`cost_kit${k}`]).toFixed(0) : '—' }}</span>
-                  </td>
-                </template>
+                <!-- M-528 (06/12/2026): Código — largura fixa e uma linha só (a célula nunca
+                     cresce): os códigos inteiros que couberem (até 2) e " +N"; um código maior
+                     que a coluna termina em "…" (só os códigos cortam: o " +N" fica à vista). A
+                     dica mostra todos. -->
+                <td
+                  v-else-if="col.chave === 'codigo'"
+                  class="sticky bg-background px-1 py-1 text-center text-xs text-foreground z-10"
+                  :style="estiloFixa('codigo')"
+                  :title="tituloCodigo(prod)"
+                  data-coluna="codigo"
+                >
+                  <div class="flex w-[144px] justify-center whitespace-nowrap">
+                    <span class="min-w-0 truncate">{{ celulaCodigo(prod).codigos }}</span>
+                    <span v-if="celulaCodigo(prod).mais" class="shrink-0 whitespace-pre">{{ celulaCodigo(prod).mais }}</span>
+                  </div>
+                </td>
+                <!-- M-528: Dimensões (as reais do cadastro), Certificado, Modelo do certificado,
+                     Garantia meses, Centro de custo e Categoria: o valor numa linha só, cortado
+                     com "…" na largura da coluna menos 8px; os códigos da linha discordam → o
+                     mais comum em cinza e a dica diz quem difere ("dg115: sem medida"). -->
+                <td
+                  v-else-if="ehColunaCadastro(col.chave)"
+                  class="sticky bg-background px-1 py-1 text-center text-xs text-foreground z-10"
+                  :style="estiloFixa(col.chave)"
+                  :title="tituloDoCadastro(prod, col.chave)"
+                  :data-coluna="col.chave"
+                >
+                  <div
+                    class="truncate"
+                    :class="cadastroDivergente(prod, col.chave) ? 'text-muted-foreground' : ''"
+                    :style="{ width: `${col.largura - 8}px` }"
+                    :data-divergente="cadastroDivergente(prod, col.chave) ? '1' : undefined"
+                  >{{ textoDoCadastro(prod, col.chave) }}</div>
+                </td>
+                <!-- Sticky cost: um kit por coluna (Celular; M-528: cada um com a sua caixa no
+                     Layout; M-290: com o Kit das contas ligado, só os dos kits marcados) -->
+                <td
+                  v-else-if="ehColunaKit(col.chave)"
+                  class="sticky bg-background px-1 py-1 text-center text-xs z-10 cursor-pointer"
+                  :class="[
+                    isEditing(prod.id, `cost_${col.chave}`) ? 'ring-2 ring-blue-500 ring-inset' : '',
+                    isFlashed(prod.id, `cost_${col.chave}`) ? 'bg-emerald-50 dark:bg-emerald-900/20' : '',
+                  ]"
+                  :style="estiloFixa(col.chave)"
+                  @click="canEditProdutos && !isEditing(prod.id, `cost_${col.chave}`) && startEditProduct(prod as any, `cost_${col.chave}`)"
+                >
+                  <input
+                    v-if="isEditing(prod.id, `cost_${col.chave}`)"
+                    :ref="setEditInputRef"
+                    v-model="editValue" type="text" inputmode="decimal"
+                    class="w-full text-xs bg-transparent outline-none text-center"
+                    @blur="commitEditProduct" @keydown.enter.prevent="commitEditProduct" @keydown.escape.prevent="cancelEdit"
+                  />
+                  <span v-else>{{ (prod as any)[`cost_${col.chave}`] != null ? Number((prod as any)[`cost_${col.chave}`]).toFixed(0) : '—' }}</span>
+                </td>
+                <!-- Sticky cost: custo (Mala e Eletro; M-528: uma coluna do Layout, no fim das fixas por padrão) -->
+                <td
+                  v-else-if="col.chave === 'custo'"
+                  class="sticky bg-background text-blue-700 font-bold px-1 py-1 text-center text-xs z-10 cursor-pointer"
+                  :class="[
+                    isEditing(prod.id, 'cost_kit1') ? 'ring-2 ring-blue-500 ring-inset' : '',
+                    isFlashed(prod.id, 'cost_kit1') ? 'bg-emerald-50 dark:bg-emerald-900/20' : '',
+                  ]"
+                  :style="estiloFixa('custo')"
+                  @click="canEditProdutos && !isEditing(prod.id, 'cost_kit1') && startEditProduct(prod as any, 'cost_kit1')"
+                >
+                  <input
+                    v-if="isEditing(prod.id, 'cost_kit1')"
+                    :ref="setEditInputRef"
+                    v-model="editValue" type="text" inputmode="decimal"
+                    class="w-full text-xs bg-transparent outline-none text-center"
+                    @blur="commitEditProduct" @keydown.enter.prevent="commitEditProduct" @keydown.escape.prevent="cancelEdit"
+                  />
+                  <span v-else>{{ Number(prod.cost_kit1 || 0).toFixed(0) }}</span>
+                </td>
               </template>
-              <!-- Sticky cost: custo (Mala e Eletro), sempre no fim das fixas -->
-              <td
-                v-if="department !== 'celular'"
-                class="sticky bg-background text-blue-700 font-bold px-1 py-1 text-center text-xs z-10 cursor-pointer"
-                :class="[
-                  isEditing(prod.id, 'cost_kit1') ? 'ring-2 ring-blue-500 ring-inset' : '',
-                  isFlashed(prod.id, 'cost_kit1') ? 'bg-emerald-50 dark:bg-emerald-900/20' : '',
-                ]"
-                :style="estiloFixa('custo')"
-                @click="canEditProdutos && !isEditing(prod.id, 'cost_kit1') && startEditProduct(prod as any, 'cost_kit1')"
-              >
-                <input
-                  v-if="isEditing(prod.id, 'cost_kit1')"
-                  :ref="setEditInputRef"
-                  v-model="editValue" type="text" inputmode="decimal"
-                  class="w-full text-xs bg-transparent outline-none text-center"
-                  @blur="commitEditProduct" @keydown.enter.prevent="commitEditProduct" @keydown.escape.prevent="cancelEdit"
-                />
-                <span v-else>{{ Number(prod.cost_kit1 || 0).toFixed(0) }}</span>
-              </td>
               <!-- Account cells (M-3, 17/11/2026): preço sempre em preto + cartão
                    vermelho. Saíram o "?", o disquete (preço manual), o ⊘, o NA, o
                    SV, o cadeado e as cores; fica a linha "(!) anúncio X" embaixo
@@ -9865,7 +10382,7 @@ watch(department, async () => {
                    M-197 (30/11/2026): saiu o aviãozinho; clicar no número envia
                    (com a pergunta antes). O resto da célula seleciona, como antes. -->
               <td
-                v-for="(acc, accIdx) in gridAccounts"
+                v-for="(acc, accIdx) in contasNaTela"
                 :key="acc.id"
                 class="w-[76px] min-w-[76px] max-w-[76px] px-1 py-1 relative text-foreground"
                 :class="[

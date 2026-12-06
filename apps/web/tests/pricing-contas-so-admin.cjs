@@ -40,7 +40,8 @@ const LABELS = { mercadolivre: 'ML', shopee: 'Shopee' }
 const platformLabel = (p) => LABELS[p] ?? p
 const gridAccounts = ref([])
 const grupos = new Function('platformLabel', 'gridAccounts', js([
-  funcao('ehCatalogo'), funcao('chavePlataforma'), funcao('rotuloPlataforma'), computado('accountGroups'),
+  funcao('ehCatalogo'), funcao('chavePlataforma'), funcao('rotuloPlataforma'), funcao('grupoDaConta'), funcao('agruparContas'),
+  computado('accountGroups'),
   'return __f',
 ].join('\n')))(platformLabel, gridAccounts)
 const conta = (id, platform, kit, canal = 'kit') => ({ id, platform, name: id, canal, kit_number: kit })

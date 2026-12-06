@@ -89,7 +89,9 @@ const NOMES = [
   'PLATFORMS', 'platformLabel', 'ehCatalogo', 'contasPorId', 'contaBase', 'contaParametros', 'nomeColuna', 'tipoDe', 'rotuloTipo',
   'PLATFORM_ORDER', 'ordemTipo', 'compararContasKit', 'gridAccountsOrdenadas', 'chavePlataforma', 'rotuloPlataforma', 'chaveConta',
   'equipesPorConta', 'chavesEquipeDaColuna', 'EQUIPES_DO_FILTRO', 'gridEquipeOptions', 'gridAccounts', 'gridPlatformOptions',
-  'gridContaOptions', 'alternarFiltro', 'marcarEquipes', 'accountGroups',
+  'gridContaOptions', 'alternarFiltro', 'marcarEquipes', 'grupoDaConta', 'agruparContas', 'accountGroups',
+  // M-528 (06/12/2026): as contas da tela (com os grupos do Layout; aqui nenhum escondido) e as do Excel
+  'POSICAO_FORA', 'contasNaOrdemDoLayout', 'contasNaTela', 'gruposNaTela', 'contasPorGrupo',
   // filtros do Layout (os de linha e o do Kit)
   'SEM_CONDICAO', 'EM_BRANCO', 'OPCAO_EM_BRANCO', 'filtrosLinhas', 'filtrosMaiorQue', 'filtroLayoutAberto', 'OPCAO_MAIOR_QUE',
   'OPCOES_ESTOQUE', 'OPCOES_VENDAS', 'OPCOES_PENDENCIAS', 'opcoesFiltroCondicao', 'ordenarNomes', 'opcoesFiltroModelo',
@@ -101,20 +103,27 @@ const NOMES = [
   'textoMaiorQue', 'definirMaiorQue', 'numeroMaiorQue', 'valorDaLinha', 'passaFiltroNumero', 'temPendencia', 'chavesCondicaoDaLinha',
   'chavesModeloDaLinha', 'chavesCategoriaVendaDaLinha', 'passaFiltroDeNomes', 'passaFiltroCondicaoVenda', 'passaFiltrosLayout',
   'produtosDaBuscaOrdenados', 'filteredGridProducts',
+  // M-528: os filtros por valor (Código, as do cadastro, cada kit, custo e grupos de contas)
+  'CAMPO_DO_CADASTRO', 'ehColunaCadastro', 'ehFiltroPorValor', 'filtrosDaCaixa', 'codigosDaLinha', 'numeroBr', 'campoDoCadastro',
+  'textoDoCadastro', 'chavesPorValor', 'numeroDoValor', 'ordenarValores', 'opcoesPorValorCalculadas', 'opcoesPorValor',
+  'filtrosPorValorLigados', 'buscaFiltroValor', 'temBuscaFiltroValor',
   // menu Layout e colunas fixas (custos de kit)
   'KIT_COUNT_BY_DEPT', 'kitCount', 'LARGURA_PRODUTO', 'LARGURA_FIXA', 'LARGURA_REPOSICAO', 'LARGURA_CONDICAO', 'LARGURA_MODELO',
-  'LARGURA_CATEGORIA_VENDA', 'LARGURA_CONDICAO_VENDA', 'colunasDoLayout', 'itensLayout', 'OCULTAR_COLUNA', 'colunaLayoutVisivel',
-  'mostrarColunaLayout', 'marcarColunasLayout', 'kitsNaGrade', 'colunasNaGrade', 'colunasFixas', 'colunaFixaPorChave',
-  'COLUNAS_LARGURA_EXATA', 'estiloFixa',
+  'LARGURA_CATEGORIA_VENDA', 'LARGURA_CONDICAO_VENDA', 'ehColunaKit', 'numeroDaColunaKit', 'colunasDoLayout', 'itensLayout',
+  'OCULTAR_COLUNA', 'colunaLayoutVisivel', 'mostrarColunaLayout', 'marcarColunasLayout', 'kitsNaGrade', 'colunasNaGrade',
+  'ESPACO_GRUPO', 'colunasComEspaco', 'colunasFixas', 'colunaFixaPorChave', 'COLUNAS_LARGURA_EXATA', 'estiloFixa',
   // Atualizar ▾ (não mexe: segue as contas da tela) e Excel (leva todas as contas)
   'contasMarcadasAtualizar', 'contasDoAtualizar', 'motivoAtualizarBloqueado', 'enviarPrecoDasContas', 'executarAtualizar',
-  'textoCondicao', 'textoModelo', 'textoCategoriaVenda', 'textoCondicaoVenda', 'handleExportExcel',
+  'textoCondicao', 'textoModelo', 'textoCategoriaVenda', 'textoCondicaoVenda', 'textoExcelDaColuna', 'handleExportExcel',
 ]
+// M-528 (06/12/2026): Código e as colunas do cadastro escondidas aqui (o teste delas é o pricing-colunas-m528.cjs).
+const NOVAS_M528 = ['codigo', 'comprimento', 'largura', 'altura', 'peso', 'certificado', 'modeloCertificado', 'garantia', 'centroCusto', 'categoria']
+const COLUNAS_KIT = ['kit1', 'kit2', 'kit3', 'kit4', 'kit5', 'kit6', 'kit7', 'kit8']
 const EXPOR = ['gridAccounts', 'gridPlatformOptions', 'gridContaOptions', 'alternarFiltro', 'marcarEquipes', 'accountGroups',
   'opcoesDoFiltro', 'opcoesNaCaixa', 'marcarOpcaoFiltro', 'marcarTodasDoFiltro', 'filtroLinhaLigado', 'filtroLayoutLigado',
   'filtroKitExiste', 'numeroDoKit', 'kitsMarcadosFiltro', 'zerarFiltrosLinhas', 'filteredGridProducts', 'itensLayout',
   'marcarColunasLayout', 'kitsNaGrade', 'colunasFixas', 'contasDoAtualizar', 'motivoAtualizarBloqueado', 'executarAtualizar',
-  'handleExportExcel', 'alternarFiltroLayoutAberto', 'filtrosLinhas']
+  'handleExportExcel', 'alternarFiltroLayoutAberto', 'filtrosLinhas', 'contasNaTela', 'gruposNaTela']
 
 // `semCampo`: o /grid sem kits_cadastrados (servidor antes da M-288).
 function montar({ contas = CONTAS, kits = KITS_DO_EXEMPLO, semCampo = false, admin = true, dept = 'celular', cartoes = new Map(), daAba = [] } = {}) {
@@ -131,8 +140,10 @@ function montar({ contas = CONTAS, kits = KITS_DO_EXEMPLO, semCampo = false, adm
     estoqueEstado: ref('ok'), vendas7Estado: ref('ok'), vendasEstado: ref('ok'),
     stockMap: ref({}), salesMap7d: ref({}), salesMap30d: ref({}), reposicaoDe: () => null, reposicoes: ref(new Map()),
     ocultarCondicao: ref(false), ocultarModelo: ref(false), ocultarCategoriaVenda: ref(false), ocultarCondicaoVenda: ref(false),
-    ocultarEstoque: ref(false), ocultar7d: ref(false), ocultar30d: ref(false), ocultarReposicao: ref(false), ocultarKits: ref(false),
-    colunasOrdenadas,
+    ocultarEstoque: ref(false), ocultar7d: ref(false), ocultar30d: ref(false), ocultarReposicao: ref(false),
+    colunasOrdenadas, colunasOcultas: ref(new Set(NOVAS_M528)),
+    // M-528: os grupos de contas do Layout na ordem de fábrica (nenhum escondido nem mudado de lugar aqui).
+    gruposDoLayout: ref([]), posicaoDoGrupo: ref(new Map()), liveCellLabel: () => '—',
     // Atualizar ▾
     painelAtualizarAberto: ref(true), atualizarPlanilha: ref(false), atualizarConferir: ref(true), atualizarAnuncio: ref(true),
     atualizarModoContas: ref('geral'), atualizarContasMarcadas: ref(new Set()), atualizando: ref(false), atualizandoEtapa: ref(''),
@@ -165,14 +176,20 @@ const grupos = (f) => f.accountGroups.value.map((g) => `${g.label}: ${g.accounts
 {
   const f = montar()
   assert.equal(f.filtroKitExiste.value, true)
-  assert.deepEqual(f.itensLayout.value.find((i) => i.chave === 'kit'), { chave: 'kit', rotulo: 'Kit', coluna: true, filtro: 'kit' })
-  // Na ordem da tabela (M-476, 04/12/2026; antes em A–Z): …, Reposição, Kit e, no fim, Pendências.
-  assert.deepEqual(f.itensLayout.value.map((i) => i.rotulo), ['Condição', 'Produto modelo', 'Categoria de venda', 'Condição de venda',
-    'Estoque', '7d', '30d', 'Reposição', 'Kit', 'Pendências'])
+  // M-528 (06/12/2026): cada custo de kit é uma coluna do Layout ("kit 1"…"kit 8"); o filtro das contas
+  // virou o item "Kit das contas" (sem caixinha nem alça), antes de Pendências.
+  assert.deepEqual(f.itensLayout.value.find((i) => i.chave === 'kitContas'),
+    { chave: 'kitContas', rotulo: 'Kit das contas', coluna: false, filtro: 'kit', ordem: null })
+  assert.deepEqual(f.itensLayout.value.find((i) => i.chave === 'kit3'), { chave: 'kit3', rotulo: 'kit 3', coluna: true, filtro: 'kit3', ordem: 'kit3' })
+  // Na ordem da tabela (M-476, 04/12/2026; antes em A–Z): …, Reposição, os kits e, no fim, Kit das contas e Pendências.
+  assert.deepEqual(f.itensLayout.value.map((i) => i.rotulo), ['Código', 'Condição', 'Produto modelo', 'Comprimento real cm',
+    'Largura real cm', 'Altura real cm', 'Peso real kg', 'Certificado', 'Modelo do certificado', 'Garantia meses', 'Centro de custo',
+    'Categoria', 'Categoria de venda', 'Condição de venda', 'Estoque', '7d', '30d', 'Reposição', 'kit 1', 'kit 2', 'kit 3', 'kit 4',
+    'kit 5', 'kit 6', 'kit 7', 'kit 8', 'Kit das contas', 'Pendências'])
   // Equipe (não ADM): o /grid manda kits_cadastrados [] e nenhum kit_number; mesmo que mandasse, o filtro não existe.
   const equipe = montar({ admin: false, contas: CONTAS.map((a) => ({ ...a, kit_number: null })) })
   assert.equal(equipe.filtroKitExiste.value, false)
-  assert.equal(equipe.itensLayout.value.find((i) => i.chave === 'kit').filtro, null, 'Kit como antes: só a caixinha')
+  assert.ok(!equipe.itensLayout.value.some((i) => i.chave === 'kitContas'), 'sem o Kit das contas: só as caixinhas dos kits')
   // "Não basta esconder": desmarcadas que sobrassem não ligam nada.
   equipe.filtrosLinhas.value = { kit: new Set(['Kit 1', 'Kit 2']) }
   assert.equal(equipe.filtroLinhaLigado('kit'), false)
@@ -184,7 +201,7 @@ const grupos = (f) => f.accountGroups.value.map((g) => `${g.label}: ${g.accounts
   for (const opcao of [{ semCampo: true }, { kits: [] }]) {
     const g = montar(opcao)
     assert.equal(g.filtroKitExiste.value, false, JSON.stringify(opcao))
-    assert.equal(g.itensLayout.value.find((i) => i.chave === 'kit').filtro, null)
+    assert.ok(!g.itensLayout.value.some((i) => i.chave === 'kitContas'))
     g.filtrosLinhas.value = { kit: new Set(['Kit 1']) }
     assert.equal(g.gridAccounts.value.length, 43)
     assert.deepEqual(g.kitsNaGrade.value, [1, 2, 3, 4, 5, 6, 7, 8])
@@ -193,7 +210,7 @@ const grupos = (f) => f.accountGroups.value.map((g) => `${g.label}: ${g.accounts
   for (const dept of ['mala', 'eletro']) {
     const g = montar({ dept })
     assert.equal(g.filtroKitExiste.value, false)
-    assert.equal(g.itensLayout.value.some((i) => i.chave === 'kit'), false)
+    assert.equal(g.itensLayout.value.some((i) => i.chave === 'kitContas' || COLUNAS_KIT.includes(i.chave)), false)
     assert.deepEqual(g.kitsNaGrade.value, [])
   }
   console.log('pricing-filtro-kit: existe só para ADM no Celular com kits cadastrados ok')
@@ -358,13 +375,13 @@ const grupos = (f) => f.accountGroups.value.map((g) => `${g.label}: ${g.accounts
   assert.deepEqual(pos(), [...fixas, 'kit2@820', 'kit3@876'], 'cada custo na sua coluna, encostados')
   // O colspan das 2 linhas de cima é colunasFixas.length.
   assert.equal(f.colunasFixas.value.length, 11)
-  // Caixinha Kit desmarcada: nenhum custo, e o filtro continua valendo para as contas.
-  f.ctx.ocultarKits.value = true
+  // As caixinhas dos kits desmarcadas (M-528: uma por kit): nenhum custo, e o filtro continua valendo para as contas.
+  f.ctx.colunasOcultas.value = new Set([...NOVAS_M528, ...COLUNAS_KIT])
   assert.deepEqual(f.kitsNaGrade.value, [])
   assert.deepEqual(pos(), fixas)
   assert.equal(f.gridAccounts.value.length, 8)
   // "Limpar" do alto do Layout mexe só nas colunas, não no filtro.
-  f.ctx.ocultarKits.value = false
+  f.ctx.colunasOcultas.value = new Set(NOVAS_M528)
   f.marcarColunasLayout(false)
   assert.equal(f.filtroLinhaLigado('kit'), true)
   assert.equal(f.gridAccounts.value.length, 8)
@@ -420,7 +437,8 @@ const grupos = (f) => f.accountGroups.value.map((g) => `${g.label}: ${g.accounts
   assert.equal(antes.split('\n').length, 1 + 46)
   // As 43 contas no cabeçalho (depois do Catálogo).
   assert.equal(cabecalho.split('","').length - cabecalho.split('","').indexOf('Catálogo') - 1, 43)
-  assert.match(declaracao('handleExportExcel'), /const accs = gridAccountsOrdenadas\.value/)
+  // M-528: sem os filtros da barra nem o Kit das contas; só os grupos escondidos no Layout saem.
+  assert.match(declaracao('handleExportExcel'), /const accs = contasNaOrdemDoLayout\(gridAccountsOrdenadas\.value\)/)
   console.log('pricing-filtro-kit: Excel igual ok')
 }
 
@@ -441,8 +459,10 @@ const grupos = (f) => f.accountGroups.value.map((g) => `${g.label}: ${g.accounts
   assert.deepEqual(nomes(g), ['fiore', 'victor mei', 'vita', 'aguiar', 'mini', 'jlas', 'injox', 'barbosa'])
   assert.match(setup.slice(setup.indexOf('watch(department, async')), /zerarFiltrosLinhas\(\)/)
   assert.doesNotMatch(setup, /(gravarPreferencia|localStorage)[^\n]*(filtrosLinhas|kitsMarcadosFiltro)/)
-  // A caixinha Kit continua lembrada na chave de sempre.
+  // M-528: a caixinha Kit de antes (precos.ocultarKits) vira as 8 caixinhas escondidas, uma vez, quando
+  // ainda não há a lista nova (precos.colunasOcultas).
   assert.match(setup, /const CHAVE_OCULTAR_KITS = 'precos\.ocultarKits'/)
+  assert.match(setup, /lerPreferencia\(CHAVE_OCULTAR_KITS\) === '1' \? \[1, 2, 3, 4, 5, 6, 7, 8\]\.map\(\(k\) => `kit\$\{k\}`\) : \[\]/)
   console.log('pricing-filtro-kit: zerar ok')
 }
 
@@ -453,19 +473,20 @@ const grupos = (f) => f.accountGroups.value.map((g) => `${g.label}: ${g.accounts
   const iMenu = tabela.indexOf('data-menu-layout')
   const menu = tabela.slice(iMenu, tabela.indexOf('</PopoverContent>', iMenu))
   // Botão e caixa genéricos (item.filtro), sem nada próprio do Kit.
-  assert.match(menu, /v-if="item\.filtro"[\s\S]*?\{\{ filtroLinhaLigado\(item\.filtro\) \? 'Filtro ligado' : 'Filtrar' \}\}/)
-  assert.match(menu, /v-for="o in opcoesNaCaixa\(item\.filtro\)"/)
+  assert.match(menu, /v-if="item\.filtro"[\s\S]*?\{\{ filtrosDaCaixa\(item\.filtro\)\.some\(\(f\) => filtroLinhaLigado\(f\)\) \? 'Filtro ligado' : 'Filtrar' \}\}/)
+  assert.match(menu, /v-for="o in opcoesNaCaixa\(sub\)"/)
   // O menu rola se não couber.
   assert.match(tabela.slice(tabela.lastIndexOf('<PopoverContent', iMenu), iMenu + 300), /overflow-y-auto/)
-  // Custos de kit: th e td andam pela lista dos kits à vista.
-  assert.equal((tabela.match(/v-for="k in kitsNaGrade"/g) || []).length, 2)
-  assert.match(tabela, /:style="estiloFixa\(`kit\$\{k\}`\)"/)
-  // As 2 linhas de cima: colspan = as fixas à vista.
+  // Custos de kit (M-528): uma coluna por kit na lista das colunas à vista (th e td).
+  assert.equal((tabela.match(/v-else-if="ehColunaKit\(col\.chave\)"/g) || []).length, 2)
+  assert.match(tabela, /isEditing\(prod\.id, `cost_\$\{col\.chave\}`\)/)
+  // As 2 linhas de cima: colspan = as fixas à vista (a 2ª em pedaços, M-528).
   // (tela estreita, 02/12/2026: só a Descrição presa — pricing-fixas-tela-estreita.cjs)
-  assert.equal((tabela.match(/:colspan="fixasSoltas \? 1 : colunasFixas\.length"/g) || []).length, 2)
-  // Colunas de conta e grupos: gridAccounts e accountGroups.
-  assert.match(tabela, /v-for="group in accountGroups"/)
-  assert.ok((tabela.match(/v-for="(\(acc, accIdx\)|acc) in gridAccounts"/g) || []).length >= 3)
+  assert.equal((tabela.match(/:colspan="fixasSoltas \? 1 : colunasFixas\.length"/g) || []).length, 1)
+  assert.match(tabela, /v-for="seg in segmentosCabecalho"/)
+  // Colunas de conta e grupos (M-528): as da tela, com os grupos do Layout.
+  assert.match(tabela, /v-for="group in gruposNaTela"/)
+  assert.ok((tabela.match(/v-for="(\(acc, accIdx\)|acc) in contasNaTela"/g) || []).length >= 3)
   console.log('pricing-filtro-kit: template ok')
 }
 
@@ -474,7 +495,8 @@ const grupos = (f) => f.accountGroups.value.map((g) => `${g.label}: ${g.accounts
   const script = compileScript(descriptor, { id: 'pricing-tab', inlineTemplate: false })
   const out = compileTemplate({ source: tpl, filename, id: 'pricing-tab', compilerOptions: { isTS: true, bindingMetadata: script.bindings } })
   assert.deepEqual(out.errors, [], 'template compila')
-  for (const b of ['kitsNaGrade', 'itensLayout', 'gridAccounts', 'accountGroups', 'opcoesNaCaixa', 'filtroLinhaLigado']) {
+  for (const b of ['kitsNaGrade', 'itensLayout', 'gridAccounts', 'accountGroups', 'opcoesNaCaixa', 'filtroLinhaLigado', 'contasNaTela',
+    'gruposNaTela']) {
     assert.ok(script.bindings[b], `${b} exposto ao template`)
   }
 }

@@ -103,7 +103,7 @@ function montar({ pode = true, celulas, resposta, conferidas = [], admin = false
   }
   const m = modulo(
     ['PLATFORMS', 'platformLabel', 'ehCatalogo', 'contasPorId', 'contaBase', 'contaParametros', 'nomeColuna', 'tipoDe',
-      'chavePlataforma', 'rotuloPlataforma', 'accountGroups', 'cellLabel', 'liveCellLabel', 'catalogoBloqueado',
+      'chavePlataforma', 'rotuloPlataforma', 'grupoDaConta', 'agruparContas', 'accountGroups', 'cellLabel', 'liveCellLabel', 'catalogoBloqueado',
       'ROTULOS_SEM_PRECO', 'numeroEnviavel', 'perguntaEnvio', 'grupoPorConta', 'perguntaEnvioInfo', 'perguntaAbertaEm',
       'abrirPerguntaEnvio', 'fecharPerguntaEnvio', 'aoMudarPerguntaEnvio', 'fechouClicandoFora', 'aoInteragirForaDaPergunta',
       'aoFecharPerguntaFoco', 'ultimaAncoraEnvio', 'watch(perguntaEnvioInfo,', 'variacoesDaCelula', 'perguntaVariacoes',
