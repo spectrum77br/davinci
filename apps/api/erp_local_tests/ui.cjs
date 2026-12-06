@@ -8009,6 +8009,35 @@ test('M-540: the orders\' reservation lines show with the V and the units, Entra
  assert.deepEqual(JSON.parse(JSON.stringify(lines.map(l=>[l.physical_delta,l.pedido,l.reservaLinha,l.order]))),[['0','312854',true,'']]);
 });
 
+// Revisão da M-540 (06/12/2026): a página Estoque antiga (catalog.js, "Abrir Estoque") também usa o stockLines; as
+// linhas da reserva vêm como no painel: Entrada e Saída "—", o motivo com a quantidade, o "V" do pedido na Origem
+// (a da correção sem pedido: "Reserva pelos pedidos"), e as Entradas e Saídas de antes iguais.
+test('M-540: the old Estoque page shows the orders\' reservation lines with the units and the V, like the side panel',async()=>{
+ const {dom,document:d}=await setup();
+ const reserva=(id,created_at,delta,reason,pedido,kind='stock.reserva.pedido')=>({id,created_at,physical_delta:'0',reserved_delta:delta,reason,kind,depot:'geral',unit_cost:null,pedido,reserva:delta});
+ const history={sku:'demo.aparelho',entries:'8',exits:'0',total:4,bling:null,reserving:[{number:'312854',quantity:'1'}],items:[
+  reserva(4,'2026-12-07T11:00:00Z','1','Reserva pedido 312854','312854'),
+  reserva(3,'2026-12-07T10:00:00Z','-3','M-540: tira o Reservado parado (era 3)',null,'stock.reserva.ajuste'),
+  {id:2,created_at:'2026-11-25T10:00:00Z',physical_delta:'0',reserved_delta:'2',reason:'Espelho do Bling',kind:'stock.mirror',depot:'geral',unit_cost:null},
+  {id:1,created_at:'2026-11-05T12:00:00Z',physical_delta:'8',reserved_delta:'0',reason:'saldo de abertura',kind:'catalog.bootstrap',depot:'geral',unit_cost:null}]};
+ const antes=dom.window.fetch;
+ dom.window.fetch=async(url,options)=>String(url).startsWith('/api/erp-local/stock-movements')?{ok:true,status:200,json:async()=>history}:antes(url,options);
+ d.querySelector('nav [data-page=stock]').click();
+ const form=d.getElementById('stock-query');form.querySelector('[name=query]').value='demo.aparelho';
+ form.dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));
+ for(let i=0;i<6;i++)await new Promise(r=>setImmediate(r));
+ const rows=[...d.querySelectorAll('section.native-list table tbody tr')],cells=r=>[...r.querySelectorAll('td')].map(c=>c.textContent.trim());
+ assert.deepEqual(rows.map(r=>{const c=cells(r);return [c[1],c[2],c[6],c[7]];}),[
+  ['—','—','Reserva pedido 312854 (+1)','V312854'],
+  ['—','—','M-540: tira o Reservado parado (era 3) (−3)','Reserva pelos pedidos'],
+  // Como antes: a reserva do espelho (físico 0, sem `reserva`) fica fora; as Entradas e Saídas iguais.
+  ['8','—','saldo de abertura','Abertura de estoque'],
+ ]);
+ assert.equal(d.querySelectorAll('section.native-list table tbody tr[data-reserva]').length,2);
+ assert.deepEqual([...rows[0].querySelectorAll('[data-open-order]')].map(b=>b.dataset.openOrder),['312854'],'o "V" abre o pedido');
+ dom.window.close();
+});
+
 // M-130 (28/11/2026): o ERP recusa o SKU que só muda maiúscula/minúscula ou espaço nas pontas
 // (duplicate_sku, 409). A tela não decide nada: o "Novo produto" da página Produtos manda o código
 // como foi digitado e mostra a recusa do ERP como ela vem, sem reler a lista e sem apagar o que foi digitado.
