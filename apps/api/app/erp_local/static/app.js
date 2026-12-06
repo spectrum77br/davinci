@@ -24,7 +24,7 @@ const titles = {
   payment_methods: ['Formas de pagamento', 'Condições, taxas e prazos próprios.'],
   contacts: ['Clientes e Fornecedores', 'Cadastros próprios para vendas, compras e documentos.'],
   // M-382 (03/12/2026): o título da tela é "Estoque", nas quatro abas (a aba Produtos continua "Produtos").
-  products: ['Estoque', 'Produtos simples e kits com as mesmas peças do Bling, com Vendas, vínculos e anúncios.'],
+  products: ['Estoque', 'Produtos simples e kits com as mesmas peças do Bling, com os dados da tela Vendas, vínculos e anúncios.'],
   stock: ['Estoque', 'Saldo físico, reservado e disponível por produto, igual ao do Bling até a troca.'],
   // M-176 (29/11/2026): sem frase embaixo do título.
   orders: ['Pedidos de venda', ''],

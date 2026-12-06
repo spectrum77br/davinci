@@ -467,9 +467,7 @@ class UsoNaTabela:
         if self.contas:
             partes.append(_qtd(self.contas, "conta na aba Contas", "contas na aba Contas"))
         if self.linhas:
-            partes.append(
-                _qtd(self.linhas, "linha na tela Vendas", "linhas na tela Vendas")
-            )
+            partes.append(_qtd(self.linhas, "linha na tela Vendas", "linhas na tela Vendas"))
         if self.produtos:
             partes.append(
                 _qtd(self.produtos, "produto da tela Produtos", "produtos da tela Produtos")

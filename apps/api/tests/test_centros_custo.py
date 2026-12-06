@@ -49,8 +49,7 @@ MSG_FIXO = (
 )
 # M-153: a recusa fica só para o centro desmarcado, com a frase sem citar só os três.
 MSG_SO_FIXOS = (
-    "Categoria de venda só em centro de custo marcado em Vendas "
-    "(Cadastros › Centro de custo)."
+    "Categoria de venda só em centro de custo marcado em Vendas (Cadastros › Centro de custo)."
 )
 
 

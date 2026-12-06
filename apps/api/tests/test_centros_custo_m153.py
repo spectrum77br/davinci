@@ -45,8 +45,7 @@ pytestmark = pytest.mark.asyncio
 ROTA = "/api/centros-custo"
 VENDA = "/api/produto-cadastros/categorias-venda"
 MSG_SO_MARCADOS = (
-    "Categoria de venda só em centro de custo marcado em Vendas "
-    "(Cadastros › Centro de custo)."
+    "Categoria de venda só em centro de custo marcado em Vendas (Cadastros › Centro de custo)."
 )
 
 
