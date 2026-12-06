@@ -68,6 +68,12 @@ numa transação: só desfaz o que está como a M-531 deixou (Composto com a Est
 próprio, as peças ainda com as reservas que ela pôs); o resto é listado e não é mexido. Tira as
 reservas postas nas peças, volta a Simples, dá Entrada da Saída (observação "M-531 desfeito…") e
 devolve a reserva do kit.
+  DEPOIS DA M-540 (06/12/2026: o Reservado do ERP calculado pelos pedidos, reserva_pedidos_m540.py)
+  o desfazer DEIXA DE VALER e é recusado em todos os códigos enquanto a gravação da M-540 não for
+  desfeita: a M-540 substitui o Reservado de todos os Simples pela reserva de cada pedido nas peças,
+  então devolver a reserva ao código do kit (e dar a Entrada no kit) contaria em dobro com as peças.
+  Para desfazer a M-531, desfaça a M-540 antes (reserva_pedidos_m540 --desfazer --gravar): o
+  Reservado volta ao de antes dela e o desfazer da M-531 volta a ser coerente.
 
 SIMULAR (o padrão): o banco do ERP é aberto SÓ PARA LEITURA (mode=ro e query_only: o próprio SQLite
 recusa escrita) e o DaVinci numa transação READ ONLY. Nada é gravado.
@@ -140,6 +146,13 @@ ATOR = "M-531 (equipe)"
 EVENTO_RESERVA = "m531.reserva"
 EVENTO_FORMATO = "m531.desfazer.formato"
 COPIA = "kits_composto_copia_m531"
+# M-540 (06/12/2026): a cópia da correção da reserva pelos pedidos (reserva_pedidos.SCHEMA).
+COPIA_M540 = "reserva_pedidos_copia_m540"
+MOTIVO_M540 = (
+    "a reserva pelos pedidos (M-540) foi gravada depois: o desfazer da M-531 deixou de valer "
+    "(devolveria a reserva ao código do kit e contaria em dobro com as peças); "
+    "desfaça a M-540 antes"
+)
 COPIA_SCHEMA = (
     f"CREATE TABLE IF NOT EXISTS {COPIA} (id INTEGER PRIMARY KEY AUTOINCREMENT,"
     " rodada TEXT NOT NULL, sku TEXT NOT NULL, feito_em TEXT NOT NULL, quem TEXT NOT NULL,"
@@ -1122,8 +1135,19 @@ def copias_para_desfazer(db, codigos: list[str] | None = None) -> list[dict]:
     return out
 
 
+def m540_gravada(db) -> bool:
+    """Há gravação da M-540 (reserva pelos pedidos) não desfeita: gravada ou pela metade. Banco sem
+    a tabela (ERP de antes da M-540, aberto em modo ro): não."""
+    return COPIA_M540 in _tabelas(db) and bool(
+        db.execute(f"SELECT 1 FROM {COPIA_M540} WHERE estado <> 'desfeita' LIMIT 1").fetchone()
+    )
+
+
 def conferir_desfazer(db, linha: dict) -> list[str]:
-    """Por que não dá para desfazer este código (vazio = dá): só o que está como a M-531 deixou."""
+    """Por que não dá para desfazer este código (vazio = dá): só o que está como a M-531 deixou.
+    Com a M-540 gravada (e não desfeita), nunca: o Reservado é dela (MOTIVO_M540)."""
+    if m540_gravada(db):
+        return [MOTIVO_M540]
     sku, passos = linha["sku"], linha["passos"]
     motivos = []
     row = db.execute("SELECT kind FROM products WHERE sku=?", (sku,)).fetchone()

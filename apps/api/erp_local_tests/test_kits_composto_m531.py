@@ -585,6 +585,40 @@ def test_desfazer_nao_tenta_voltar_saldo_negativo(tmp_path, erp, monkeypatch):
     assert produto(erp, MALA)["kind"] == "kit" and saldo(erp, MALA) == (0, 0)
 
 
+def test_desfazer_recusado_com_a_m540_gravada_e_volta_quando_ela_e_desfeita(
+    tmp_path, erp, monkeypatch
+):
+    """M-540: com a reserva pelos pedidos gravada (ou pela metade), devolver a reserva ao código do
+    kit contaria em dobro com as peças; o desfazer para com o motivo, sem mexer em nada. Desfeita a
+    M-540, ele volta a valer. (O caminho inteiro, com o roteiro da M-540, fica em
+    test_reserva_pedidos_m540.)"""
+    cenario(erp, {CEL: (15, 6)})
+    cortar(monkeypatch)
+    rodar(tmp_path, erp, "--gravar", pedidos=[pedido("9013", "6", (CEL, 2))])
+    vazio = sqlite3.connect(":memory:")
+    assert not m.m540_gravada(vazio)  # ERP de antes da M-540 (sem a tabela): não trava
+    vazio.close()
+    for estado in ("gravando", "gravada"):
+        with erp.connection() as db:
+            db.execute(f"DELETE FROM {m.COPIA_M540}")  # noqa: S608
+            db.execute(
+                f"INSERT INTO {m.COPIA_M540}(gravacao,feito_em,quem,estado,calculo,antes,alvo) "  # noqa: S608
+                "VALUES ('g1','2026-12-07T09:00:00+00:00','teste',?,'{}','{}','{}')",
+                (estado,),
+            )
+        antes = foto(erp)
+        code, texto = rodar(tmp_path, erp, "--desfazer")
+        assert f"NÃO dá: {m.MOTIVO_M540}" in texto, texto
+        code, texto = rodar(tmp_path, erp, "--desfazer", "--gravar")
+        assert f": NÃO DESFEITO — {m.MOTIVO_M540}" in texto, texto
+        assert foto(erp) == antes and produto(erp, CEL)["kind"] == "kit"
+    with erp.connection() as db:
+        db.execute(f"UPDATE {m.COPIA_M540} SET estado='desfeita'")  # noqa: S608
+    code, texto = rodar(tmp_path, erp, "--desfazer", "--gravar")
+    assert code == 0 and texto.count(": DESFEITO") == 1, texto
+    assert produto(erp, CEL)["kind"] == "simple" and saldo(erp, CEL) == (15, 6)
+
+
 # ---- linha de comando
 
 
