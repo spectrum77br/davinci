@@ -1555,6 +1555,9 @@ def test_m533_aba_fiscal_com_origem_ncm_e_duimp():
     assert "@media(max-width:1099.98px){.product-group[data-grupo=fiscal]>.product-group-cells>[data-campo=origem_fiscal]{grid-column:1/-1}}" in css
     assert "@media(max-width:619.98px){.product-group[data-grupo=fiscal]>.product-group-cells>[data-campo=duimp_padrao]{grid-column:1/-1}}" in css
     assert _regra(css, ".p2-menu[data-p2-menu-box=origem_fiscal]") == "width:480px;max-width:calc(100vw - 32px)"
+    # Revisão (06/12/2026): a coluna do rótulo da Origem fiscal não cresce até o texto inteiro — sem isto, no Chrome, a
+    # caixa passava da célula e cobria o NCM e a DUIMP padrão, sem "…" (a medida de verdade: fiscal_largura.cjs).
+    assert _regra(css, ".product-group[data-grupo=fiscal]>.product-group-cells>[data-campo=origem_fiscal]>label") == "grid-template-columns:minmax(0,1fr)"
     # Sem cor nova: a caixinha na cor do tema, como as outras.
     assert _regra(css, ".p2-menu[data-p2-menu-box=origem_fiscal] .p2-menu-linha input[type=checkbox]") == "accent-color:var(--tema-caixa)"
     js = (STATIC / "product-details.js").read_text(encoding="utf-8")

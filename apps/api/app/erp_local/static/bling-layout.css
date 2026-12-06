@@ -752,6 +752,12 @@ header .header-actions #product-edit-aviso.is-solto{position:fixed;z-index:95;to
    tela estreita, cabe na tela), no padrão dos menus (opções 12px, caixinha na cor do tema), cada origem inteira, quebrando
    a linha; a caixa corta o texto com "…" como as outras (.p2-menu-caixa>span). */
 .product-group[data-grupo=fiscal]>.product-group-cells>[data-campo=origem_fiscal],.product-group[data-grupo=fiscal]>.product-group-cells>[data-campo=duimp_padrao]{grid-column:span 3}
+/* Revisão (06/12/2026): o "…" de verdade. A coluna do rótulo (.product-head-cell>label{display:grid}, sem colunas) é
+   "auto" e crescia até o texto inteiro da caixa (o span não quebra): no Chrome, a origem 4 a 1366px dava uma caixa de
+   862px numa célula de 430px, por cima do NCM e da DUIMP padrão (o clique neles abria o menu da Origem). Com a coluna
+   minmax(0,1fr) a caixa fica na largura da célula e o span corta com "…" (medido no Chrome: fiscal_largura.cjs).
+   O position:relative é só a âncora do menu (como as outras caixas de menu); a caixa não sai mais da célula. */
+.product-group[data-grupo=fiscal]>.product-group-cells>[data-campo=origem_fiscal]>label{grid-template-columns:minmax(0,1fr)}
 .product-head-cell[data-campo=origem_fiscal]{position:relative}
 .p2-menu[data-p2-menu-box=origem_fiscal]{width:480px;max-width:calc(100vw - 32px)}
 .p2-menu[data-p2-menu-box=origem_fiscal] .p2-menu-linha{align-items:flex-start;padding:4px 6px;font-size:12px;line-height:16px}

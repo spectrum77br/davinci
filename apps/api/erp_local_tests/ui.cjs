@@ -12660,6 +12660,7 @@ test('M-533 (a): dg108 — tabs Envio, Especificações, Fiscal (the ficha still
   assert.equal(e.mine('/api/origens-fiscais').length,0);assert.equal(e.puts().length,0);
   assert.equal(mudouM362(e),false,'trocar de aba não é mudança');
   // Com o CSS de verdade: Origem fiscal larga (3 colunas) | NCM (1) | DUIMP padrão larga (3); o texto longo corta com "…".
+  // O jsdom não mede: se a caixa cabe na célula e corta mesmo com "…" é conferido num Chrome de verdade (fiscal_largura.cjs).
   withRealCss(d);const css=el=>e.w.getComputedStyle(el);
   assert.deepEqual(['origem_fiscal','ncm','duimp_padrao'].map(c=>css(e.cell(c)).gridColumn||'auto'),['span 3','auto','span 3']);
   const span=caixa.querySelector('span');assert.deepEqual([css(span).overflow,css(span).textOverflow,css(span).whiteSpace],['hidden','ellipsis','nowrap']);
