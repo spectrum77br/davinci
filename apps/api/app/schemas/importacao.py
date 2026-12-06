@@ -190,6 +190,9 @@ class ImportProductOut(ImportProductBase):
     produto_modelo: str | None = None
     produto_modelo_fabricante: str | None = None
     centro_custo: str | None = None
+    # M-519 (06/12/2026): "Compras desligado; fica até o lote fechar" na linha de Compras = Não
+    # (ou kit) que só fica por ter quantidade em lote aberto; None nas outras.
+    dica_compras: str | None = None
     created_at: datetime
     updated_at: datetime
 

@@ -211,6 +211,8 @@ produto (services/produto_compras_vendas), pela mesma chave sku_base.
   registro do número e herda o Vendas dele (desligado à mão = a cópia nasce Não). A M-530, item 1,
   pede a cópia em Sim com o original em Não, o que contradiz "todas as tags do número juntas":
   fica a regra do número até o dono decidir.
+- M-519: o PUT com `compras` limpa a leitura guardada da tela Compras (a troca aparece na próxima
+  leitura).
 """
 
 from __future__ import annotations
@@ -252,7 +254,7 @@ from app.models.produto_regras import (
     VIDEOS_MEDIDAS_URL_MAX,
 )
 from app.schemas.segments import _limpar_duimp_padrao
-from app.services import categorias_venda
+from app.services import categorias_venda, importacao_estoque
 from app.services import nf_emissao_gerar as nf
 from app.services import produto_categoria_venda as cv
 from app.services import produto_certificado as pc
@@ -1146,6 +1148,10 @@ async def gravar(
             if campo.coluna in novos and campo.coluna in str(e.orig):
                 raise _erro(campo.code_invalido, campo.nao_encontrado) from e
         raise
+    # M-519: a tela Compras lê o interruptor de novo na próxima leitura (sem esperar os 60 s em que
+    # a leitura do Estoque fica guardada).
+    if "compras" in corpo:
+        importacao_estoque.limpar_cache()
     # M-186: o EAN que vale também em outro código grava assim mesmo e avisa.
     ean_aviso = (
         pe.aviso_repetido(

@@ -18,6 +18,7 @@ from app.models import (
     ImportLote,
     ImportLoteItem,
     ImportProduct,
+    ProdutoRegra,
     User,
     UserRole,
     UserStatus,
@@ -109,6 +110,8 @@ async def test_custo_realizado_sem_lote_eh_none(
         modelo_bling="Test Sem Lote", custo_bling=Decimal("0"),
     )
     db.add(prod)
+    # M-519: sem quantidade em lote aberto, a linha só aparece com o Compras do número ligado.
+    db.add(ProdutoRegra(sku_base="i998.sa", compras=True))
     await db.commit()
 
     r = await client.get("/api/importacao/products?categoria=celular")

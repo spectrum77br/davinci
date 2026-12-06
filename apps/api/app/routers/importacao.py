@@ -32,6 +32,12 @@ M-271 (02/12/2026): PDFs do lote — POST /lotes/{id}/simulacao anexa o PDF da
 Simulação (na coluna que já existia, import_lotes.simulacao_pdf) e DELETE
 /lotes/{id}/simulacao-pdf e /lotes/{id}/di-pdf apagam um deles; os GET dos
 PDFs saem sem cache e listar os lotes não carrega o conteúdo deles.
+
+M-519 (06/12/2026): GET /products e GET /categoria-counts só com o número de
+Compras = Sim (o interruptor da M-518 em produto_regras, sem registro = Não) e
+que não é kit; a Condição "Novo" deixou de contar. O de Compras = Não com
+quantidade em lote aberto fica, com `dica_compras`, até o lote fechar. Nada é
+apagado de import_products (services/importacao_estoque).
 """
 from __future__ import annotations
 
@@ -342,7 +348,8 @@ async def categoria_counts(
     M-270 (02/12/2026): conta as MESMAS linhas do GET /products — antes de
     contar, cria as linhas que faltam nos três departamentos e troca os
     códigos que saíram do Estoque; a linha que com certeza não é do
-    departamento não conta (services/importacao_estoque.fica_na_resposta)."""
+    departamento não conta (services/importacao_estoque.fica_na_resposta).
+    M-519: nem a de Compras = Não (ou kit), fora a com quantidade em lote aberto."""
     vista = await importacao_estoque.vista_do_estoque(session)
     await importacao_estoque.sincronizar_linhas(session, vista, _CATEGORIAS)
     abertos = await importacao_estoque.com_quantidade_em_lote_aberto(session)
@@ -509,7 +516,9 @@ async def list_products(
     ).scalars().all()
     # M-270 item 4: a linha gravada só sai da resposta com certeza (nada é
     # apagado; com quantidade em lote aberto, sempre fica). A mesma regra da
-    # contagem (GET /categoria-counts).
+    # contagem (GET /categoria-counts). M-519: só fica o número com Compras =
+    # Sim (e não kit); o desligado com quantidade em lote aberto fica com a dica
+    # (dica_compras) até o lote fechar.
     abertos = await importacao_estoque.com_quantidade_em_lote_aberto(session)
     products = [
         p for p in products
@@ -677,6 +686,7 @@ async def list_products(
             lote_custos_manuais=custo_manual_by_pair.get(p.id, {}),
             lote_target_skus=target_sku_by_pair.get(p.id, {}),
             lote_item_ids=item_id_by_pair.get(p.id, {}),
+            dica_compras=importacao_estoque.dica_da_linha(vista, p.sku, p.id in abertos),
             created_at=p.created_at, updated_at=p.updated_at,
         ))
     return out

@@ -25,6 +25,7 @@ from app.models import (
     ImportLoteItem,
     ImportProduct,
     Product,
+    ProdutoRegra,
     User,
     UserRole,
     UserStatus,
@@ -172,6 +173,9 @@ async def test_excel_celular_estoque_soma_os_lotes_como_a_grade(
         _produto_bling(admin_view, "a019.sp", 100),
         _produto_bling(admin_view, "a019.ra", 500, situacao="I"),  # inativo: fora
         _produto_bling(admin_view, "zz001.cd", 90, situacao="I"),  # inativo: vale o manual
+        # M-519: a grade só mostra o número com o Compras ligado (o Excel do lote, todos).
+        ProdutoRegra(sku_base="a019.cd", compras=True),
+        ProdutoRegra(sku_base="zz001.cd", compras=True),
     ])
     await db.commit()
 

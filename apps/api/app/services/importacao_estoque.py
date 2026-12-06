@@ -8,9 +8,10 @@ As regras, item a item do pedido:
 
 1. LINHA = numeração (o código sem a tag de envio, `produto_regras.sku_base`) que tem produto do
    Estoque (`products`) SIMPLES e ATIVO — as regras de services/pricing/estoque_linha: sem "+" nem
-   formato 'E'; situação 'A' ou vazia — com a Condição "Novo" e o Centro de custo (o escolhido no
-   produto; vazio, o herdado) do departamento (Celular, Eletro ou Mala). Código da linha: o da
-   linha, se é um desses; senão o primeiro que não é .sp (A–Z); por fim, o .sp (`escolher`).
+   formato 'E'; situação 'A' ou vazia — com o Compras = Sim (M-519; antes, a Condição "Novo") e o
+   Centro de custo (o escolhido no produto; vazio, o herdado) do departamento (Celular, Eletro ou
+   Mala). Código da linha: o da linha, se é um desses; senão o primeiro que não é .sp (A–Z); por
+   fim, o .sp (`escolher`).
 2. Condição, centro, cor, Produto modelo e China: `produto_regras.lista`, UMA chamada por leitura
    com todos os simples ativos, sem o escopo de quem abriu (a rota pede só importacao.view). A
    linha da Tabela de Preços e a categoria — que no Estoque a tela do ERP manda para
@@ -25,11 +26,12 @@ As regras, item a item do pedido:
    sem espaços; INSERT … ON CONFLICT DO NOTHING (sem alvo): duas pessoas abrindo juntas não
    duplicam nem dão erro. Falhou: vai para o registro e a lista sai assim mesmo. Fica no Histórico
    como "Sistema" (app/historico/sistema). Nada vai ao Bling.
-4. A linha gravada só SAI DA RESPOSTA COM CERTEZA (`fica_na_resposta`): a numeração existe no
-   Estoque sem nenhum simples ativo; ou, em todos os simples ativos dela, a Condição está
-   preenchida e não é Novo, ou o centro está preenchido e é de outro departamento. Em branco, não
-   achado (excluído conta como não existir), erro na leitura ou quantidade em lote aberto: fica.
-   Nada é apagado (nem linha nem quantidade): volta quando o produto volta.
+4. A linha gravada só SAI DA RESPOSTA COM CERTEZA (`fica_na_resposta`): o número tem Compras =
+   Não ou é kit (M-519); a numeração existe no Estoque sem nenhum simples ativo; ou, em todos os
+   simples ativos dela, o centro está preenchido e é de outro departamento (a Condição deixou de
+   contar na M-519). Centro em branco, não achado (excluído conta como não existir), erro na
+   leitura ou quantidade em lote aberto: fica. Nada é apagado (nem linha nem quantidade): volta
+   quando o produto volta.
 5. TROCA DE CÓDIGO: a linha cujo código não existe mais no Estoque (nem inativo; excluído conta
    como não existir), com outro simples ativo da mesma numeração que não seja .sp, passa a ter esse
    código, se nenhuma outra linha o usa. A mesma linha: id, quantidades, valores e destinos
@@ -63,6 +65,23 @@ As regras, item a item do pedido:
 A leitura do Estoque (`vista_do_estoque`) fica guardada 60 s no processo (a tela relê a cada 60 s
 e pede a lista e a contagem juntas): o que muda no Estoque aparece em até 60 s. As linhas da
 Importação nunca vêm do guardado: são lidas a cada pedido.
+
+M-519 (06/12/2026), pedido do dono (05/12/2026): "Só vai aparecer na planilha de compras os
+produtos com flag de compra marcados com sim e de composição simples." O interruptor Compras da
+M-518 (`produto_regras.compras`, pela chave sku_base: todas as tags do número juntas; sem registro
+= Não) entra no lugar da Condição "Novo", que deixa de contar:
+- item 1: a linha NASCE com Compras = Sim no número, o número não é kit (a regra da M-518,
+  services/produto_compras_vendas.kits: código com "+" ou Composto no cadastro) e o centro do
+  departamento. Salvado com Compras = Sim nasce; Insumos não tem aba (não nasce em nenhuma). Código
+  da linha: `escolher`, como antes (uma linha por número);
+- item 4: Compras = Não (ou kit) SAI da resposta e da contagem. Exceção: com quantidade em lote
+  aberto fica, com a dica `DICA_COMPRAS_DESLIGADO` (`dica_da_linha`), até o lote fechar. O resto
+  do item 4 fica como era (só o centro preenchido e de outro departamento tira; a Condição não
+  conta mais). Nada é apagado: a linha volta igual (mesmo id, DUIMP, NCM e quantidades) quando o
+  Compras é ligado de novo — e não nasce outra, porque a numeração já tem linha no departamento.
+Compras e kit são lidos com o Estoque (`VistaEstoque.compras`), duas consultas a mais por leitura.
+O PUT do Compras no Produtos 2 limpa o guardado (routers/produto_regras): a tela vê a troca na
+próxima leitura, sem esperar os 60 s.
 """
 
 from __future__ import annotations
@@ -93,6 +112,7 @@ from app.models import (
     ProductCategory,
     ProdutoRegra,
 )
+from app.services import produto_compras_vendas as pcv
 from app.services import produto_regras as pregras
 from app.services.pricing.estoque_linha import produto_ativo, produto_simples
 from app.services.sku_tag_envio import tags_de_envio
@@ -101,7 +121,8 @@ logger = structlog.get_logger()
 
 # Categoria da Importação → nome do Centro de custo do departamento (Cadastros › Centro de custo).
 DEPARTAMENTOS: dict[str, str] = {"celular": "Celular", "eletro": "Eletro", "mala": "Mala"}
-CONDICAO_NOVO = "novo"
+# M-519: a dica da linha com Compras = Não (ou kit) que fica por ter quantidade em lote aberto.
+DICA_COMPRAS_DESLIGADO = "Compras desligado; fica até o lote fechar"
 TAG_SP = ".sp"
 CACHE_SEGUNDOS = 60.0
 # Tamanhos das colunas de import_products (sem migration): código maior não nasce (fica no
@@ -161,32 +182,20 @@ class ProdutoEstoque:
         return self.chave.endswith(TAG_SP)
 
     @property
-    def condicoes(self) -> set[str]:
-        if not self.dados:
-            return set()
-        return {n for n in (_norm(x) for x in self.dados.get("condicao_nomes") or ()) if n}
-
-    @property
     def centro(self) -> str | None:
         """O Centro de custo que vale no produto: o escolhido; vazio, o herdado."""
         return centro_do_produto(self.dados)
 
-    def do_departamento(self, categoria: str) -> bool:
-        """Item 1: Condição Novo e centro do departamento."""
-        return (
-            self.dados is not None
-            and CONDICAO_NOVO in self.condicoes
-            and _norm(self.centro) == _norm(DEPARTAMENTOS.get(categoria))
-        )
+    def do_centro(self, categoria: str) -> bool:
+        """Item 1: o centro do departamento (lido). O Compras é do número: `BaseEstoque`. M-519: a
+        Condição deixou de contar (antes, só a "Novo" nascia)."""
+        return self.dados is not None and _norm(self.centro) == _norm(DEPARTAMENTOS.get(categoria))
 
     def de_outro(self, categoria: str) -> bool:
-        """Item 4: com certeza não é do departamento — Condição preenchida e não Novo, ou centro
-        preenchido e de outro. Em branco ou não lido: não dá para ter certeza."""
+        """Item 4: com certeza não é do departamento — centro preenchido e de outro. Em branco ou
+        não lido: não dá para ter certeza. M-519: a Condição deixou de contar."""
         if self.dados is None:
             return False
-        condicoes = self.condicoes
-        if condicoes and CONDICAO_NOVO not in condicoes:
-            return True
         centro = _norm(self.centro)
         return bool(centro) and centro != _norm(DEPARTAMENTOS.get(categoria))
 
@@ -215,6 +224,8 @@ class BaseEstoque:
     # Os ids do Bling de todos os produtos não excluídos da numeração (ativos ou não, simples ou
     # não): o sinal de que o código da linha da Importação foi trocado no Bling (item 5).
     bling_ids: set[int] = field(default_factory=set)
+    # M-519: o Compras do número ligado e o número não é kit (`VistaEstoque.compras`).
+    compras: bool = False
 
     def produto_da_linha(self, sku: str | None) -> ProdutoEstoque | None:
         """O produto que a linha mostra: o do código dela, se é simples ativo; senão `escolher`."""
@@ -222,7 +233,11 @@ class BaseEstoque:
         return next((p for p in self.simples if p.chave == chave), None) or escolher(self.simples)
 
     def do_departamento(self, categoria: str) -> list[ProdutoEstoque]:
-        return [p for p in self.simples if p.do_departamento(categoria)]
+        """Item 1: os simples ativos que fazem a linha nascer — M-519: só com o Compras do número
+        ligado (e não kit), e o centro do departamento."""
+        if not self.compras:
+            return []
+        return [p for p in self.simples if p.do_centro(categoria)]
 
 
 @dataclass
@@ -239,12 +254,19 @@ class VistaEstoque:
     lida: bool
     # Códigos (minúsculos) que estão no Estoque só como excluídos ('E'): existiram e saíram.
     excluidos: frozenset[str] = frozenset()
+    # M-519: os números (sku_base) com o Compras ligado que não são kit — os únicos que ficam na
+    # tela Compras (fora a linha com quantidade em lote aberto). Sem registro = Não.
+    compras: frozenset[str] = frozenset()
 
     def base_de(self, sku: str | None) -> str:
         return pregras.sku_base(sku, self.tags)
 
     def da_linha(self, sku: str | None) -> BaseEstoque | None:
         return self.bases.get(self.base_de(sku))
+
+    def compras_da_linha(self, sku: str | None) -> bool:
+        """M-519: o Compras do número da linha (o código sem a tag) ligado e o número não é kit."""
+        return self.base_de(sku) in self.compras
 
 
 # --------------------------------------------------------------- linha e categoria no servidor
@@ -421,6 +443,16 @@ async def _montar_vista(session: AsyncSession) -> VistaEstoque:
         ).all()
         if texto and texto.strip()
     }
+    # M-519: o interruptor Compras da M-518 (sem registro = Não) e o kit pela regra dela ("+" ou
+    # Composto no cadastro, `pcv.kits`): kit nunca fica, mesmo com o Compras gravado ligado.
+    ligados = set(
+        (
+            await session.execute(select(ProdutoRegra.sku_base).where(ProdutoRegra.compras))
+        ).scalars()
+    )
+    compras = frozenset(ligados - await pcv.kits(session, ligados)) if ligados else frozenset()
+    for base_estoque in bases.values():
+        base_estoque.compras = base_estoque.base in compras
     for chave in sorted(simples):
         r = simples[chave]
         sku = r.sku.strip()
@@ -440,6 +472,7 @@ async def _montar_vista(session: AsyncSession) -> VistaEstoque:
         fabricantes,
         lida,
         excluidos=frozenset(excluidos - existentes),
+        compras=compras,
     )
 
 
@@ -494,9 +527,12 @@ async def com_quantidade_em_lote_aberto(session: AsyncSession) -> set[UUID]:
 def fica_na_resposta(
     vista: VistaEstoque | None, categoria: str, sku: str | None, com_quantidade_aberta: bool
 ) -> bool:
-    """Item 4: a linha gravada só sai da lista (e da contagem) com certeza."""
+    """Item 4: a linha gravada só sai da lista (e da contagem) com certeza. M-519: Compras = Não
+    (sem registro) ou kit sai; com quantidade em lote aberto fica (com a dica, `dica_da_linha`)."""
     if com_quantidade_aberta or vista is None:
         return True
+    if not vista.compras_da_linha(sku):
+        return False  # M-519: Compras desligado no número (ou kit)
     base = vista.da_linha(sku)
     if base is None:
         return True  # não achado no Estoque (ou só excluído): fica
@@ -505,6 +541,17 @@ def fica_na_resposta(
     if not vista.lida:
         return True  # erro na leitura da condição e do centro: fica
     return not all(p.de_outro(categoria) for p in base.simples)
+
+
+def dica_da_linha(
+    vista: VistaEstoque | None, sku: str | None, com_quantidade_aberta: bool
+) -> str | None:
+    """M-519: a dica da linha que só fica por ter quantidade em lote aberto, com o Compras do
+    número desligado (ou kit): `DICA_COMPRAS_DESLIGADO`. Nas outras, None. Com o lote fechado (ou a
+    quantidade zerada), a linha sai; ligado o Compras, fica sem a dica."""
+    if not com_quantidade_aberta or vista is None or vista.compras_da_linha(sku):
+        return None
+    return DICA_COMPRAS_DESLIGADO
 
 
 def campos_do_estoque(

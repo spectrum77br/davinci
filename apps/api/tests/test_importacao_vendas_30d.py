@@ -27,6 +27,7 @@ from app.models import (
     BlingOrder,
     ImportProduct,
     Product,
+    ProdutoRegra,
     User,
     UserRole,
     UserStatus,
@@ -66,6 +67,12 @@ def _produto(dono: User, sku: str, estoque: int, *, situacao: str = "A") -> Prod
     )
 
 
+def _compras(*bases: str) -> list[ProdutoRegra]:
+    """M-519: a tela Compras só mostra o número com o Compras ligado (aqui sem tags de envio
+    cadastradas: o número é o código inteiro)."""
+    return [ProdutoRegra(sku_base=b, compras=True) for b in bases]
+
+
 async def _listar(client: AsyncClient, categoria: str) -> dict[str, dict]:
     r = await client.get(f"/api/importacao/products?categoria={categoria}")
     assert r.status_code == 200, r.text
@@ -80,6 +87,7 @@ async def test_celular_conta_a_base_inteira_e_soma_os_lotes(
     db.add_all([
         ImportProduct(categoria="celular", sku="a019.cd", modelo_bling="Airtag"),
         ImportProduct(categoria="celular", sku="dg053.ci", modelo_bling="A17 - Preto"),
+        *_compras("a019.cd", "dg053.ci"),
         _produto(comprador, "a019.cd", 2598),
         _produto(comprador, "a019.ci", 100),
         _produto(comprador, "a019.us", 7),  # usado: fora do estoque
@@ -121,6 +129,7 @@ async def test_mala_regra_dos_tamanhos_e_eletro_exato(
     db.add_all([
         ImportProduct(categoria="mala", sku="b045.18", modelo_bling="M5 mista"),
         ImportProduct(categoria="eletro", sku="uaf001m1.110", modelo_bling="Airfryer"),
+        *_compras("b045.18", "uaf001m1.110"),
         _produto(comprador, "b045.18", 12),
         _produto(comprador, "b045.18.ci", 50),  # mala não soma lote
         _produto(comprador, "uaf001m1.110", 4),
@@ -177,6 +186,7 @@ async def test_mala_kit_6_malas_conta_em_cada_tamanho(
     db.add_all([
         ImportProduct(categoria="mala", sku="b047.12", modelo_bling="M5 mista 12"),
         ImportProduct(categoria="mala", sku="b047.8", modelo_bling="M5 mista 8"),
+        *_compras("b047.12", "b047.8"),
         _pedido("b047", 3),
         _pedido("b047.12", 1),
         _pedido("b047.12.24", 2),  # conjunto com o 12
@@ -203,6 +213,7 @@ async def test_sem_venda_e_sem_sku_no_bling_vale_o_manual(
         ),
         ImportProduct(categoria="celular", sku="zz001.cd", modelo_bling="Sem Bling - Preto",
                       estoque_bling=5),
+        *_compras("b777.20", "zz001.cd"),
         _produto(comprador, "b777.20", 90, situacao="E"),  # excluído: não conta
     ])
     await db.commit()

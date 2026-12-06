@@ -1,20 +1,25 @@
 """M-270 (02/12/2026): Importação (servidor) — os produtos vêm do Estoque.
 
 - Item 1/3/6: a linha nasce sozinha ao ler a lista ou a contagem (numeração com simples ativo,
-  Condição Novo e centro do departamento — escolhido ou herdado pela linha da Tabela de Preços ou
-  pela categoria); código: o que não é .sp (A–Z), por fim o .sp; sku, modelo_bling = nome e
-  custo_bling = custo; sem linha na aba Kit; nada ao Bling; no Histórico como "Sistema"; os
-  campos novos (codigo_estoque, nome_estoque, cor, china, produto_modelo,
-  produto_modelo_fabricante, centro_custo).
-- Item 4, parte a parte: sai só com certeza (existe sem simples ativo; condição ou centro
-  preenchido e de outro); fica em branco, não achado, excluído, com quantidade em lote aberto; nada
-  é apagado; volta quando o produto volta. A contagem conta as mesmas linhas.
+  Compras = Sim — M-519; antes, a Condição Novo — e centro do departamento — escolhido ou herdado
+  pela linha da Tabela de Preços ou pela categoria); código: o que não é .sp (A–Z), por fim o
+  .sp; sku, modelo_bling = nome e custo_bling = custo; sem linha na aba Kit; nada ao Bling; no
+  Histórico como "Sistema"; os campos novos (codigo_estoque, nome_estoque, cor, china,
+  produto_modelo, produto_modelo_fabricante, centro_custo).
+- Item 4, parte a parte: sai só com certeza (existe sem simples ativo; centro preenchido e de
+  outro; M-519: Compras desligado ou kit); fica em branco, não achado, excluído, Salvado (M-519),
+  com quantidade em lote aberto; nada é apagado; volta quando o produto volta. A contagem conta as
+  mesmas linhas.
 - Item 5: troca de código (dg087.pi → dg087.ci; dg101.ra → dg101.pi), só se livre, nunca para o
   .sp, inativo conta como existir; id, quantidades, valores e destinos ficam; updated_at igual.
 - Só importacao.view; duas leituras juntas; maiúscula e espaço; erro ao gravar e ao ler; DUIMP
   da nota igual; a linha da Tabela de Preços achada como o ERP acha.
 - Item 8: saldo numa função só — vazio, 0, cheio e negativo; o Fechar grava a linha nova do Resumo
   com ele; a linha já gravada não muda.
+M-519 (06/12/2026): a Condição "Novo" deixou de contar; no lugar dela, o interruptor Compras da
+M-518 (`produto_regras.compras`, pelo número): os cenários daqui ligam o Compras onde antes
+marcavam "Novo" (`_compras`) e a linha que fica na tela precisa dele ligado. As regras novas, uma a
+uma: tests/test_importacao_compras_m519.py.
 Só dados FALSOS; nenhuma rede.
 """
 
@@ -170,6 +175,11 @@ def _condicao(cena, base: str, condicao=None) -> ProdutoRegraCondicao:
     return ProdutoRegraCondicao(sku_base=base, condicao_id=(condicao or cena.novo).id)
 
 
+def _compras(base: str, **outros) -> ProdutoRegra:
+    """M-519: o interruptor Compras ligado no número (o que a linha precisa para nascer e ficar)."""
+    return ProdutoRegra(sku_base=base, compras=True, **outros)
+
+
 async def _listar(client: AsyncClient, categoria: str) -> dict[str, dict]:
     r = await client.get(f"{API}/products", params={"categoria": categoria})
     assert r.status_code == 200, r.text
@@ -202,45 +212,43 @@ async def test_linha_nasce_sozinha_com_os_campos_do_estoque(client, auth_as, cen
             _produto(cena, "dg087.ci", "Uranyx 87 - Preto", custo=Decimal("100.257")),
             _linha(cena, "dg086,dg087", "Celular"),
             _condicao(cena, "dg087"),
-            ProdutoRegra(
-                sku_base="dg087", cor_id=cena.preto.id, produto_modelo_fabricante="UX-87"
-            ),
+            _compras("dg087", cor_id=cena.preto.id, produto_modelo_fabricante="UX-87"),
             # Celular pela categoria do ERP; só o .sp existe: por fim, o .sp.
             _produto(cena, "x100.sp", "Fone X100", categoria=111, custo=Decimal("12")),
-            _condicao(cena, "x100"),
+            _compras("x100"),
             # Mala pela linha do tamanho; com dados da China herdados da família b025.
             _produto(cena, "b025.12", "Mala Lisa M2 tamanho 12 - Azul", custo=Decimal("80")),
             _produto(cena, "b025.12.sp", "Mala Lisa M2 tamanho 12 - Azul"),
             _linha(cena, "b025.12", "Mala"),
-            _condicao(cena, "b025.12"),
+            _compras("b025.12"),
+            # Não está no Estoque, com o Compras ligado no número: fica (item 4).
             ImportProduct(
                 categoria="mala", sku="b025.20", modelo_bling="M2 lisa 20",
                 fornecedor="dtluggage", modelo_china="DTLG025", cor_china="DT01",
             ),
+            _compras("b025.20"),
             # Eletro pelo centro ESCOLHIDO no produto (sem linha nem categoria).
             _produto(cena, "uaf002m1.110", "Airfryer 2 110V", custo=Decimal("250")),
-            _condicao(cena, "uaf002m1.110"),
-            ProdutoRegra(sku_base="uaf002m1.110", centro_custo_id=cena.centros["Eletro"].id),
+            _compras("uaf002m1.110", centro_custo_id=cena.centros["Eletro"].id),
             # Escolhido Mala vence o herdado Celular (categoria): nasce na Mala, não no Celular.
             _produto(cena, "a077.ci", "Capa a077", categoria=111),
-            _condicao(cena, "a077"),
-            ProdutoRegra(sku_base="a077", centro_custo_id=cena.centros["Mala"].id),
-            # Não nascem: condição em branco, outra condição, inativo, kit (+), formato E,
-            # excluído e centro em branco.
+            _compras("a077", centro_custo_id=cena.centros["Mala"].id),
+            # Não nascem: Compras desligado (sem registro; M-519: "Novo" não basta mais), inativo,
+            # kit (+), formato E, excluído e centro em branco.
             _produto(cena, "dg091.ci", categoria=111),
             _produto(cena, "dg090.ci", categoria=111),
-            _condicao(cena, "dg090", cena.salvado),
+            _condicao(cena, "dg090"),
             _produto(cena, "dg095.ci", categoria=111, situacao="I"),
-            _condicao(cena, "dg095"),
+            _compras("dg095"),
             _produto(cena, "dg087.ci+a020.ci", categoria=111),
-            _condicao(cena, "dg087+a020"),
+            _compras("dg087+a020"),
             _produto(cena, "b047", "Kit 6 Malas", formato="E"),
             _linha(cena, "b047", "Mala"),
-            _condicao(cena, "b047"),
+            _compras("b047"),
             _produto(cena, "dg096.ci", categoria=111, situacao="E"),
-            _condicao(cena, "dg096"),
+            _compras("dg096"),
             _produto(cena, "dg097.ci", categoria=333),  # Acessórios: sem centro
-            _condicao(cena, "dg097"),
+            _compras("dg097"),
         ]
     )
     await db.commit()
@@ -312,10 +320,10 @@ async def test_a_lista_cria_so_no_departamento_dela(client, auth_as, cena):
     db.add_all(
         [
             _produto(cena, "dg087.ci", categoria=111),
-            _condicao(cena, "dg087"),
+            _compras("dg087"),
             _produto(cena, "b025.12"),
             _linha(cena, "b025.12", "Mala"),
-            _condicao(cena, "b025.12"),
+            _compras("b025.12"),
         ]
     )
     await db.commit()
@@ -338,13 +346,14 @@ async def test_linha_gravada_so_sai_com_certeza(client, auth_as, cena):
     )
     linhas = {
         sku: ImportProduct(categoria=cat, sku=sku, modelo_bling=f"Modelo {sku}")
+        # Todos com o Compras ligado (M-519): aqui só as outras regras do item 4.
         for cat, sku in (
             ("celular", "dg092.ci"),  # só inativo no Estoque: sai
             ("celular", "dg093.ci"),  # só inativo, mas com quantidade em lote aberto: fica
             ("celular", "dg094.ci"),  # só inativo, quantidade só em lote fechado: sai
             ("celular", "dg099.ci"),  # só composição (formato E): sai
-            ("celular", "dg090.ci"),  # condição Salvado: sai
-            ("celular", "dg098.ci"),  # Novo, centro escolhido Mala: sai do Celular
+            ("celular", "dg090.ci"),  # condição Salvado: M-519, a Condição não conta: fica
+            ("celular", "dg098.ci"),  # centro escolhido Mala: sai do Celular
             ("celular", "dg091.ci"),  # condição em branco: fica
             ("celular", "dg097.ci"),  # Novo, centro em branco: fica
             ("celular", "zz999.cd"),  # não está no Estoque: fica
@@ -357,16 +366,19 @@ async def test_linha_gravada_so_sai_com_certeza(client, auth_as, cena):
         [
             ImportLoteItem(lote_id=aberto.id, product_id=linhas["dg093.ci"].id, quantidade=5),
             ImportLoteItem(lote_id=fechado.id, product_id=linhas["dg094.ci"].id, quantidade=5),
+            *(_compras(b) for b in ("dg092", "dg093", "dg094", "dg090", "dg091", "dg097")),
+            *(_compras(b) for b in ("zz999", "b777.20")),
             _produto(cena, "dg092.ci", categoria=111, situacao="I"),
             _condicao(cena, "dg092"),
             _produto(cena, "dg093.ci", categoria=111, situacao="I"),
             _produto(cena, "dg094.ci", categoria=111, situacao="I"),
             _produto(cena, "dg099.ci", categoria=111, formato="E"),
+            _compras("dg099"),  # gravado ligado, mas é kit (Composto): a regra da M-518 tira
             _produto(cena, "dg090.ci", categoria=111),
             _condicao(cena, "dg090", cena.salvado),
             _produto(cena, "dg098.ci", categoria=111),
             _condicao(cena, "dg098"),
-            ProdutoRegra(sku_base="dg098", centro_custo_id=cena.centros["Mala"].id),
+            _compras("dg098", centro_custo_id=cena.centros["Mala"].id),
             _produto(cena, "dg091.ci", categoria=111),
             _produto(cena, "dg097.ci", categoria=333),
             _condicao(cena, "dg097"),
@@ -377,9 +389,9 @@ async def test_linha_gravada_so_sai_com_certeza(client, auth_as, cena):
     auth_as(cena.leitor)
 
     celular = await _listar(client, "celular")
-    assert set(celular) == {"dg093.ci", "dg091.ci", "dg097.ci", "zz999.cd"}
+    assert set(celular) == {"dg093.ci", "dg090.ci", "dg091.ci", "dg097.ci", "zz999.cd"}
     assert set(await _listar(client, "mala")) == {"b777.20", "dg098.ci"}  # dg098 nasce na Mala
-    assert await _contar(client) == {"mala": 2, "eletro": 0, "celular": 4}
+    assert await _contar(client) == {"mala": 2, "eletro": 0, "celular": 5}
     # Nada foi apagado: as linhas e as quantidades continuam gravadas.
     gravadas = await _gravadas(db)
     assert {k for k in gravadas if k.startswith("celular:")} == {
@@ -393,7 +405,7 @@ async def test_linha_gravada_so_sai_com_certeza(client, auth_as, cena):
     )
     assert nao_achada["cor"] is None and nao_achada["centro_custo"] is None
 
-    # Volta quando o produto volta (ativo, Novo, Celular) — sem nascer outra.
+    # Volta quando o produto volta (ativo, Compras ligado, Celular) — sem nascer outra.
     produto = (
         await db.execute(select(Product).where(Product.sku == "dg092.ci"))
     ).scalar_one()
@@ -401,7 +413,7 @@ async def test_linha_gravada_so_sai_com_certeza(client, auth_as, cena):
     await db.commit()
     est.limpar_cache()
     assert "dg092.ci" in await _listar(client, "celular")
-    assert (await _contar(client))["celular"] == 5
+    assert (await _contar(client))["celular"] == 6
     assert len([k for k in await _gravadas(db) if k.endswith("dg092.ci")]) == 1
 
 
@@ -439,6 +451,7 @@ async def test_codigo_que_saiu_do_estoque_vira_o_ativo(client, auth_as, cena):
                 valor_usd=Decimal("55.10"), bling_stock_target_sku="dg087.sp",
             ),
             ImportLoteItem(lote_id=lote.id, product_id=l101.id, quantidade=20),
+            *(_compras(f"dg{n}") for n in ("087", "101", "102", "103", "104", "105")),
             _produto(cena, "dg087.pi", situacao="E"),  # excluído = não existe
             _produto(cena, "dg087.sp", categoria=111),
             _produto(cena, "dg087.ci", categoria=111, bling_id=16623848117),
@@ -521,7 +534,7 @@ async def test_maiuscula_e_espaco_nao_criam_outra_linha(client, auth_as, cena):
         [
             ImportProduct(categoria="celular", sku=" DG087.CI ", modelo_bling="A87"),
             _produto(cena, "dg087.ci", "Uranyx 87", categoria=111),
-            _condicao(cena, "dg087"),
+            _compras("dg087"),
         ]
     )
     await db.commit()
@@ -538,9 +551,9 @@ async def test_duas_leituras_juntas_nao_duplicam_nem_dao_erro(client, auth_as, c
     db.add_all(
         [
             _produto(cena, "dg087.ci", categoria=111),
-            _condicao(cena, "dg087"),
+            _compras("dg087"),
             _produto(cena, "dg088.ci", categoria=111),
-            _condicao(cena, "dg088"),
+            _compras("dg088"),
         ]
     )
     await db.commit()
@@ -566,8 +579,9 @@ async def test_erro_ao_gravar_registra_e_a_lista_sai(client, auth_as, cena, monk
     db.add_all(
         [
             ImportProduct(categoria="celular", sku="zz999.cd", modelo_bling="Velho"),
+            _compras("zz999"),
             _produto(cena, "dg087.ci", categoria=111),
-            _condicao(cena, "dg087"),
+            _compras("dg087"),
         ]
     )
     await db.commit()
@@ -594,6 +608,7 @@ async def test_erro_ao_ler_o_estoque_nada_sai_e_nada_nasce(client, auth_as, cena
         [
             ImportProduct(categoria="celular", sku="dg090.ci", modelo_bling="Salvado"),
             ImportProduct(categoria="celular", sku="dg092.ci", modelo_bling="Inativo"),
+            *(_compras(b) for b in ("dg090", "dg092", "dg087")),
             _produto(cena, "dg090.ci", categoria=111),
             _condicao(cena, "dg090", cena.salvado),
             _produto(cena, "dg092.ci", categoria=111, situacao="I"),
@@ -604,8 +619,8 @@ async def test_erro_ao_ler_o_estoque_nada_sai_e_nada_nasce(client, auth_as, cena
     await db.commit()
     auth_as(cena.leitor)
 
-    # 1) A lista do Estoque falha DENTRO do banco: a condição e o centro ficam desconhecidos —
-    #    nada nasce e nada sai por eles (o inativo sai: o Estoque foi lido).
+    # 1) A lista do Estoque falha DENTRO do banco: o centro fica desconhecido — nada nasce e nada
+    #    sai por ele (o inativo sai: o Estoque foi lido; o Compras, M-519, é lido à parte).
     async def lista_falha(session, itens, hoje, escopo_linhas=None):
         await session.execute(text("SELECT 1 FROM tabela_que_nao_existe_m270"))
 
@@ -646,7 +661,7 @@ async def test_so_importacao_view_e_sem_ela_recusa(client, auth_as, cena, make_u
 
 async def test_a_lista_do_estoque_e_lida_uma_vez_por_60_s(client, auth_as, cena, monkeypatch):
     db = cena.db
-    db.add_all([_produto(cena, "dg087.ci", categoria=111), _condicao(cena, "dg087")])
+    db.add_all([_produto(cena, "dg087.ci", categoria=111), _compras("dg087")])
     await db.commit()
     auth_as(cena.leitor)
     chamadas = []
@@ -684,10 +699,10 @@ async def test_duimp_da_nota_sai_igual(client, auth_as, cena):
                 updated_at=datetime(2026, 1, 1, tzinfo=UTC),
             ),
             _produto(cena, "dg087.ci", categoria=111),
-            _condicao(cena, "dg087"),
+            _compras("dg087"),
             _produto(cena, "b025.12"),
             _linha(cena, "b025.12", "Mala"),
-            _condicao(cena, "b025.12"),
+            _compras("b025.12"),
         ]
     )
     await db.commit()
@@ -722,6 +737,7 @@ async def test_troca_que_mudaria_a_duimp_nao_acontece(client, auth_as, cena):
         [
             pi,
             sp,
+            _compras("dg087"),  # M-519: a linha só aparece com o Compras ligado
             _produto(cena, "dg087.ci", categoria=111),
             _produto(cena, "dg087.sp", categoria=111),
         ]
@@ -814,11 +830,14 @@ async def test_codigo_digitado_por_pessoa_nao_e_trocado(client, cena):
         [
             lote,
             r122,
-            _produto(cena, "dg120.ci", categoria=111),  # Condição em branco: nada nasce
-            _produto(cena, "dg121.ci", categoria=111),
+            # M-519: Compras ligado; a linha do dg120 é a que a pessoa cria (nada nasce antes).
+            _produto(cena, "dg120.ci", categoria=111),
+            _compras("dg120"),
+            _produto(cena, "dg121.ci", categoria=111),  # Compras desligado (sem registro)
             _condicao(cena, "dg121", cena.salvado),
             _produto(cena, "dg122.ci", categoria=111, bling_id=1220),
             _condicao(cena, "dg122"),
+            _compras("dg122"),
         ]
     )
     await db.commit()
@@ -844,7 +863,8 @@ async def test_codigo_digitado_por_pessoa_nao_e_trocado(client, cena):
     assert await skus_gravados() == esperado
     assert celular["dg120.ra"]["codigo_estoque"] == "dg120.ci"
     assert celular["dg122.ra"]["codigo_estoque"] == "dg122.ci"
-    # dg121.ra não é trocada; não aparece porque a numeração dg121 é Salvado (item 4).
+    # dg121.ra não é trocada; não aparece porque o Compras do dg121 está desligado (M-519; antes,
+    # por ser Salvado).
     assert "dg121.ra" not in celular
     # O Histórico tem a pessoa pondo os três códigos (é por ele que a troca sabe).
     pessoa = (
@@ -906,6 +926,7 @@ async def test_troca_so_com_sinal_de_que_o_codigo_existiu(client, auth_as, cena,
         [
             ImportLoteItem(lote_id=lote.id, product_id=linhas["dg130.pi"].id, quantidade=3),
             *(_produto(cena, f"dg13{n}.ci", categoria=111) for n in range(5)),
+            *(_compras(f"dg13{n}") for n in range(5)),
             _produto(cena, "dg131.pi", situacao="E"),
             _produto(cena, "dg134.pi", situacao="E"),
         ]
@@ -939,8 +960,9 @@ async def test_troca_so_com_sinal_de_que_o_codigo_existiu(client, auth_as, cena,
             ImportProduct(categoria="celular", sku="dg135.pi", **VELHA),
             _produto(cena, "dg135.pi", situacao="E"),
             _produto(cena, "dg135.ci", categoria=111),
+            _compras("dg135"),
             _produto(cena, "dg136.ci", categoria=111),
-            _condicao(cena, "dg136"),
+            _compras("dg136"),
         ]
     )
     await db.commit()

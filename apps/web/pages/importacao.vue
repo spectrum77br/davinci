@@ -60,6 +60,13 @@
 //
 // M-473 (04/12/2026): a ordem das 8 colunas do Layout (de Produto modelo a Reposição)
 // muda arrastando a linha no menu, com a peça comum (composables/useOrdemColunas.ts).
+//
+// M-519 (06/12/2026): Celular, Eletro e Mala só com os produtos Simples de Compras = Sim
+// (o interruptor do Produtos 2, M-518); a regra é do servidor (GET /products e
+// /categoria-counts, services/importacao_estoque). A linha de Compras = Não (ou kit) com
+// quantidade em lote aberto continua, com a dica "Compras desligado; fica até o lote fechar"
+// (dica_compras) e o ícone âmbar na Descrição. A contagem da barra, o Excel da lista e a
+// Cotação do Celular saem das linhas que o servidor manda: só as à vista. Nada é apagado.
 import { computed, onMounted, reactive, ref, toRaw, watch } from 'vue'
 import {
   Pencil, Plus, Trash2, Search, Download, X, AlertCircle, ChevronDown,
@@ -290,6 +297,9 @@ type Product = {
   produto_modelo?: string | null
   produto_modelo_fabricante?: string | null
   centro_custo?: string | null
+  // M-519 (06/12/2026): "Compras desligado; fica até o lote fechar" na linha de Compras = Não
+  // (ou kit) que só fica por ter quantidade em lote aberto; null nas outras.
+  dica_compras?: string | null
 }
 type CotacaoParams = {
   categoria: string
@@ -1031,6 +1041,11 @@ const opcoesDescricao = computed(() => ({
 const descricoes = computed(() => new Map(products.value.map((p) => [p.id, descricaoDe(p, opcoesDescricao.value)])))
 function descricaoDaLinha(row: Product): string {
   return descricoes.value.get(row.id) ?? descricaoDe(row, opcoesDescricao.value)
+}
+// A dica da Descrição: o nome inteiro do Estoque e, na linha de Compras desligado que fica pelo
+// lote aberto (M-519), a dica dela embaixo. Sem nenhum dos dois, sem dica.
+function tituloDescricao(row: Product): string | undefined {
+  return [row.nome_estoque, row.dica_compras].filter(Boolean).join('\n') || undefined
 }
 // Custo do Estoque (custo_bling), só leitura: "630,00", sem R$; vazio "—".
 function textoCusto(row: Product): string {
@@ -2659,8 +2674,16 @@ watch(tab, () => fecharPainelLote())
                    a conta com o prazo da barra de filtros, feita aqui
                    (reposicaoDe); negativa em vermelho. -->
               <template v-for="col in colunasEsquerdaVisiveis" :key="col.chave">
-                <td v-if="col.chave === 'descricao'" class="col-descricao sticky left-0 bg-background z-10" :style="larguraColuna(col.largura)" :title="row.nome_estoque || undefined">
-                  <div class="texto-corte">{{ descricaoDaLinha(row) || '—' }}</div>
+                <td v-if="col.chave === 'descricao'" class="col-descricao sticky left-0 bg-background z-10" :style="larguraColuna(col.largura)" :title="tituloDescricao(row)">
+                  <!-- M-519: Compras desligado (ou kit) com quantidade em lote aberto: o ícone
+                       âmbar e a dica, até o lote fechar. -->
+                  <div class="texto-corte"><span
+                    v-if="row.dica_compras"
+                    class="dica-compras mr-1 inline-flex align-middle text-amber-600 dark:text-amber-400"
+                    data-dica-compras
+                    role="img"
+                    :aria-label="row.dica_compras"
+                  ><AlertCircle class="size-3" /></span>{{ descricaoDaLinha(row) || '—' }}</div>
                 </td>
                 <td v-else-if="col.chave === 'produto_modelo'"><div class="texto-corte" :title="row.produto_modelo || undefined">{{ row.produto_modelo || '—' }}</div></td>
                 <td v-else-if="col.chave === 'produto_modelo_fabricante'"><div class="texto-corte" :title="row.produto_modelo_fabricante || undefined">{{ row.produto_modelo_fabricante || '—' }}</div></td>
@@ -3064,7 +3087,9 @@ watch(tab, () => fecharPainelLote())
           </thead>
           <tbody>
             <!-- Todos os produtos da categoria: a busca e o filtro de
-                 reposição são da aba Importação e não aparecem aqui. -->
+                 reposição são da aba Importação e não aparecem aqui.
+                 M-519: só os que o servidor manda (Compras = Sim, ou com
+                 quantidade em lote aberto). -->
             <tr v-if="!loading && products.length === 0">
               <td colspan="6" class="py-6 text-center text-muted-foreground">
                 Nenhum produto na categoria celular.

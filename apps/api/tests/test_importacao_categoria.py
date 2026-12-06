@@ -19,7 +19,7 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import ImportProduct, User, UserRole, UserStatus
+from app.models import ImportProduct, ProdutoRegra, User, UserRole, UserStatus
 from app.services.importacao_naming import (
     generate_celular_name,
     generate_mala_name,
@@ -52,6 +52,9 @@ async def seeded_products(db: AsyncSession) -> None:
                       cor="branca", custo_bling=Decimal("49.00")),
         ImportProduct(sku="uaf001m1.110", categoria="eletro",
                       modelo_bling="Airfryer vidro", custo_bling=Decimal("120.00")),
+        # M-519: a tela Compras só mostra o número com o Compras ligado.
+        ProdutoRegra(sku_base="b001.8", compras=True),
+        ProdutoRegra(sku_base="uaf001m1.110", compras=True),
     ])
     await db.commit()
 
