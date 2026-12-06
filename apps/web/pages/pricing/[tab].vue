@@ -3534,8 +3534,21 @@ async function _patchProduct(id: string, field: string, raw: string) {
     productsErr.value = erroDoProduto(e?.data?.detail?.code)
     // M-526 (fechamento): na aba Vendas (a grade) o aviso de productsErr não aparece (ele fica na
     // sub-aba Produtos) — a recusa da célula de custo/kit (409 "vem do cadastro") sai como as
-    // outras células da grade que gravam (Ads, margem, prazo): o aviso "Não salvou …".
-    if (tab.value === 'tabela') toast.error('Não salvou o custo', productsErr.value)
+    // outras células da grade que gravam (Ads, margem, prazo): o aviso "Não salvou …". As outras
+    // recusas saem em português, como as do Ads (textoErroAds) — nunca o código ("save_failed").
+    if (tab.value === 'tabela') {
+      const status = e?.status ?? e?.response?.status
+      toast.error(
+        'Não salvou o custo',
+        e?.data?.detail?.code === CODE_LINHAS_DO_CADASTRO
+          ? productsErr.value
+          : status === 403
+            ? 'Sem permissão para alterar o custo.'
+            : status === 404
+              ? 'Produto não encontrado — recarregue a página.'
+              : 'Tente de novo; voltou ao que está salvo.',
+      )
+    }
     // Revert the optimistic update on failure by re-fetching.
     if (grid.value) await loadGrid()
     else await loadProducts()

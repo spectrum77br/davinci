@@ -412,11 +412,20 @@ const recusaNaGrade = (async () => {
     assert.deepEqual(recargas, ['grid'], `${aba}: volta ao salvo, como antes`)
     assert.ok(r.chamadas.some(([url, metodo]) => metodo === 'PATCH' && url === `/api/pricing/products/${ID}`))
   }
-  // Outra recusa na grade também aparece (o código, como na sub-aba); o custo gravado não avisa.
-  {
-    const { m, avisos } = montar('tabela', Object.assign(new Error('500'), { data: { detail: { code: 'save_failed' } } }))
+  // Outra recusa na grade também aparece — em português, nunca o código (revisão: "save_failed" no aviso
+  // do dono); a sub-aba Produtos continua como era. O custo gravado não avisa.
+  for (const [erro, texto] of [
+    [Object.assign(new Error('500'), { status: 500, data: { detail: { code: 'save_failed' } } }), 'Tente de novo; voltou ao que está salvo.'],
+    [Object.assign(new Error('rede'), {}), 'Tente de novo; voltou ao que está salvo.'],
+    [Object.assign(new Error('403'), { status: 403, data: { detail: { code: 'forbidden' } } }), 'Sem permissão para alterar o custo.'],
+    [Object.assign(new Error('404'), { response: { status: 404 }, data: { detail: { code: 'product_not_found' } } }),
+      'Produto não encontrado — recarregue a página.'],
+  ]) {
+    const { m, ctx, avisos } = montar('tabela', erro)
     await m._patchProduct(ID, 'cost_kit1', '901')
-    assert.deepEqual(avisos, [['Não salvou o custo', 'save_failed']])
+    assert.deepEqual(avisos, [['Não salvou o custo', texto]], erro.message)
+    assert.ok(!/[a-z]+_[a-z]+/.test(avisos[0][1]), `${erro.message}: sem código no aviso`)
+    assert.equal(ctx.productsErr.value, erro.data?.detail?.code ?? 'save_failed', 'a sub-aba como era')
   }
   {
     const { m, ctx, avisos } = montar('tabela', (opts) => ({ id: ID, sku: 'dg052', ...opts.body }))
