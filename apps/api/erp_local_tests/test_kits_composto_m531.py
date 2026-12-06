@@ -479,6 +479,30 @@ def test_para_quando_o_comando_do_erp_pede_a_parte_com_tamanhos_inteira(tmp_path
     assert produto(erp, kit)["kind"] == "simple" and saldo(erp, kit) == (4, 0)
 
 
+def test_recusa_do_erp_no_meio_nomeia_o_codigo_e_so_ele_volta(tmp_path, erp, monkeypatch):
+    """Um código recusado no meio do --gravar: a transação dele volta inteira, os de antes ficam e
+    a saída diz qual código parou (antes só "Parei: <frase do ERP>", sem o código)."""
+    cenario(erp)
+    cortar(monkeypatch)
+    original = m._conferir_gravado
+
+    def recusa_no_celular(plano, antes, depois):
+        if plano.sku == CEL:
+            raise ERPError("insufficient_stock", "Saldo livre insuficiente para a003.pi.", 409)
+        return original(plano, antes, depois)
+
+    monkeypatch.setattr(m, "_conferir_gravado", recusa_no_celular)
+    code, texto = rodar(tmp_path, erp, "--gravar")
+    assert code == 1
+    assert f"{CEL}: NÃO GRAVADO — Saldo livre insuficiente para a003.pi." in texto
+    assert produto(erp, MALA)["kind"] == "kit" and produto(erp, MALA2)["kind"] == "kit"
+    assert produto(erp, CEL)["kind"] == "simple" and saldo(erp, CEL) == (15, 6)
+    assert links(erp, CEL) == []
+    with erp.connection() as db:
+        copia = [r[0] for r in db.execute(f"SELECT sku FROM {m.COPIA} ORDER BY id")]  # noqa: S608
+    assert copia == [MALA, MALA2]
+
+
 # ---- desfazer
 
 

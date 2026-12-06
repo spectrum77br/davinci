@@ -1463,7 +1463,7 @@ def rodar(args, out=None) -> int:
         print("SIMULAÇÃO: nada foi gravado. Para gravar, rode de novo com --gravar.", file=out)
         return 0
     # ---- gravar (ou desfazer): só aqui o banco é aberto para escrita
-    from app.erp_local.core import LocalERP
+    from app.erp_local.core import ERPError, LocalERP
 
     path = Path(args.database).resolve(strict=True)  # nunca cria um banco novo
     erp = LocalERP(path)
@@ -1474,7 +1474,11 @@ def rodar(args, out=None) -> int:
     if args.desfazer:
         print(f"DESFAZENDO (rodada {rodada}, quem: {quem})", file=out)
         for linha in linhas:
-            r = desfazer_codigo(erp, linha, rodada, quem)
+            try:
+                r = desfazer_codigo(erp, linha, rodada, quem)
+            except (M531Error, ERPError, sqlite3.Error) as error:
+                _parou_no_codigo(linha["sku"], error, "DESFEITO", out)
+                return 1
             print(
                 f"{r['sku']}: {r['estado'].upper()}"
                 + (" — " + "; ".join(r.get("motivos") or []) if r.get("motivos") else ""),
@@ -1491,7 +1495,14 @@ def rodar(args, out=None) -> int:
             for motivo in plano.parar:
                 print(f"   - {motivo}", file=out)
             continue
-        r = gravar_codigo(erp, plano, pedidos, agora, todos, converter, rodada, quem)
+        try:
+            r = gravar_codigo(erp, plano, pedidos, agora, todos, converter, rodada, quem)
+        except (M531Error, ERPError, sqlite3.Error) as error:
+            _parou_no_codigo(plano.sku, error, "GRAVADO", out)
+            print(
+                f"A cópia dos códigos já gravados está na tabela {COPIA} do banco {path}.", file=out
+            )
+            return 1
         estado = r["estado"]
         print(f"{plano.sku}: {estado.upper()}", file=out)
         if estado == "gravado":
@@ -1515,6 +1526,17 @@ def rodar(args, out=None) -> int:
                 print(f"   - {motivo}", file=out)
     print(f"A cópia está na tabela {COPIA} do banco {path}.", file=out)
     return 0
+
+
+def _parou_no_codigo(sku, error, feito, out=None) -> None:
+    """O ERP recusou (ou o banco falhou) no meio de um código: a transação dele voltou inteira; os
+    códigos de antes ficam como ficaram e os de depois não são tentados."""
+    print(f"{sku}: NÃO {feito} — {getattr(error, 'message', None) or error}", file=out)
+    print(
+        "   Nada deste código mudou (voltou inteiro). Os de antes ficam; parei aqui. Rode de novo "
+        "depois de ver o motivo: o que já foi feito é pulado.",
+        file=out,
+    )
 
 
 def main(argv=None) -> int:
