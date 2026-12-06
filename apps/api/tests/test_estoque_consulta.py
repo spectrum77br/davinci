@@ -201,3 +201,24 @@ async def test_m515_descricao_da_mala_simples_e_kit(
     assert d["b064.14.pi"]["produto_modelo"] == "P1 Brilho Listrada"
     # O celular e o fone, fora do centro Mala: como hoje.
     assert d["a001.pi"]["descricao"] == "Fone Bluetooth A001"
+
+
+@pytest.mark.asyncio
+async def test_m540_disponivel_negativo_aparece_como_esta(
+    db, client, auth_as, make_user, erp, cena  # noqa: F811
+):
+    """M-540: com o Reservado calculado pelos pedidos, o Disponível pode ficar abaixo de zero
+    (Estoque 0, Reservado 1 = -1). A consulta mostra o número como o ERP diz: nem 0, nem "—"; o kit
+    segue a peça com menos (o chão: -1, nunca "-0")."""
+    with erp.connection() as con:
+        con.execute("INSERT INTO balances VALUES ('a001.pi','geral','0','1')")
+        con.execute("INSERT INTO balances VALUES ('a001.ci','geral','40','0')")
+        con.commit()
+    _kit(erp, "a001.pi+a002.pi", "a001.pi", "a001.ci")
+
+    auth_as(await _pessoa(db, make_user, ["pi"]))
+    r = await client.get("/api/estoque/consulta")
+    assert r.status_code == 200, r.text
+    d = {p["sku"]: p for p in r.json()["data"]}
+    assert d["a001.pi"]["disponivel"] == -1
+    assert d["a001.pi+a002.pi"]["disponivel"] == -1
