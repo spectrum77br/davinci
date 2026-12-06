@@ -30,6 +30,7 @@ from app.models import (
     PricingPlatform,
     PricingProduct,
     Product,
+    Segment,
     Store,
     StoreInfo,
     StoreStatus,
@@ -221,6 +222,60 @@ async def test_sku_audit_dismiss_and_undismiss_round_trip(
     assert r.status_code == 204
     r = await client.get("/api/pricing/sku-audit")
     assert any(row["sku"] == "MISSING-1" for row in r.json())
+
+
+@pytest.mark.asyncio
+async def test_sku_audit_custo_divergente_ignora_linha_inativa(db: AsyncSession, user_full: User):
+    """M-526: a linha inativa (saiu de venda) guarda os códigos e o custo de quando saiu, e o
+    acerto não mexe mais nela — o custo dela não vira "Custo divergente" (ninguém consegue
+    consertar). A linha ativa continua sendo conferida como antes."""
+    from app.services.pricing.audit import scan_missing_skus
+
+    def _produto(sku: str, custo: str) -> Product:
+        return Product(
+            user_id=user_full.id,
+            sku=sku,
+            name=sku,
+            situacao="A",
+            formato="S",
+            stock=3,
+            bling_cost_price=Decimal(custo),
+        )
+
+    raiz = Segment(name="Celular", slug="celular")
+    db.add(raiz)
+    await db.flush()
+    folha = Segment(name="Regular", slug="regular-m526", parent_id=raiz.id)
+    db.add(folha)
+    await db.flush()
+
+    def _linha(sku: str, custo: str, *, ativa: bool = True) -> PricingProduct:
+        return PricingProduct(
+            user_id=user_full.id,
+            sku=sku,
+            name=sku,
+            segment_id=folha.id,
+            cost_kit1=Decimal(custo),
+            is_active=ativa,
+        )
+
+    db.add_all(
+        [
+            _produto("dg054.ci", "640"),
+            _produto("dg900.ci", "300"),
+            _produto("dg777.ci", "300"),
+            _linha("dg054.ci", "640"),
+            _linha("dg054.ci,dg900.ci", "500", ativa=False),
+            _linha("dg777.ci", "250"),
+        ]
+    )
+    await db.commit()
+    linhas = {r["sku"]: r for r in await scan_missing_skus(db, user_id=user_full.id)}
+    assert "Custo divergente" not in linhas["dg054.ci"]["issues"]
+    assert "Custo divergente" not in linhas["dg900.ci"]["issues"]
+    assert "Fora da tela Vendas" not in linhas["dg900.ci"]["issues"]
+    assert "Custo divergente" in linhas["dg777.ci"]["issues"]
+    assert linhas["dg777.ci"]["pricing_cost"] == "250.00"
 
 
 # =================================================== competitor

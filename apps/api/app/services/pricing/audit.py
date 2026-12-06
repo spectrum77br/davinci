@@ -362,6 +362,11 @@ async def scan_missing_skus(
             if not is_kit and not has_composite_marker and bling_cost is not None:
                 bling_int = int(round(bling_cost))
                 for pp in pp_list:
+                    # M-526: a linha inativa (saiu de venda; guarda os códigos e o custo de
+                    # quando saiu, e o acerto não mexe mais nela) não pede conserto de custo —
+                    # o custo da linha só muda pelo cadastro, e nela nem assim.
+                    if not pp.is_active:
+                        continue
                     kit1 = _q2(pp.cost_kit1) if pp.cost_kit1 else None
                     if kit1 is None:
                         continue
