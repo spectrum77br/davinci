@@ -243,7 +243,7 @@ async function principal() {
     const secaoC = (t) => CADASTRO.conteudo.find((s) => s.titulo === t)
     assert.deepEqual(secaoC('Para que serve').itens, [
       'Mostra tudo do produto em uma tela: identificação, certificado, dimensões, venda e arquivos.',
-      'Os campos de fundo cinza são travados nesta tela (Nome, Código, Situação, Custo, as medidas "Real", Número, Validade e Garantia).',
+      'Os campos de fundo cinza são travados nesta tela (Nome, Código, Situação, Custo, as medidas "Real", Número e Validade).',
     ])
     // M-186/M-187: o item "EAN, Modelo, Certificado, Número e Validade" virou 5, na ordem da tela.
     // M-211: na ordem da tela, Composição e Produto modelo antes da Cor (1ª linha: Nome | Composição |
@@ -261,7 +261,7 @@ async function principal() {
       'escolha no menu uma das certificações de Compras › Certificações.',
       'vem do certificado; sem certificado fica vazio.',
       'só leitura; vêm do certificado.',
-      'só leitura; é a da linha da tela Vendas (vale para todas as cores da linha; 0 = sem garantia). Muda em Vendas › Produtos.',
+      'o administrador digita, de 0 a 120 (0 = sem garantia); grava ao sair do campo e vale em todas as tags.',
     ])
     // M-211: os textos exatos do pedido (sem citar o Bling); o item antigo do Modelo saiu.
     assert.deepEqual(['Composição', 'Produto modelo'].map(item), [
@@ -301,7 +301,7 @@ async function principal() {
     ])
     assert.deepEqual(secaoC('Observação').itens, [
       'Só mude a Categoria de venda se quiser mudar o preço da linha inteira.',
-      'Cor, EAN, Centro de custo, Condição, NCM, DUIMP padrão e as medidas de Anúncio valem para o mesmo código em qualquer tag (ex.: dg115.ci e dg115.sp).',
+      'Cor, EAN, Garantia, Centro de custo, Condição, NCM, DUIMP padrão e as medidas de Anúncio valem para o mesmo código em qualquer tag (ex.: dg115.ci e dg115.sp).',
       'Fechar volta para a lista com a busca, os filtros e a página em que você estava.',
       'Com a Ajuda aberta, o botão Fechar fica atrás deste painel; clique no "?" para fechar a Ajuda.',
       'Nos kits, a aba Estrutura mostra os componentes.',
@@ -314,6 +314,8 @@ async function principal() {
     assert.ok(!JSON.stringify(CADASTRO).includes('só leitura; vêm da Tabela de Preços e do certificado do produto'), 'o texto antigo saiu')
     // M-529: o EAN da linha deixa de ser a reserva (a frase saiu).
     assert.ok(!tudoC.includes('vale o da linha da tela Vendas'), 'o EAN da linha não é mais a reserva')
+    // M-529 (fechamento): a sub-aba Produtos de Vendas saiu; a Garantia é digitada no produto (M-525).
+    assert.ok(!/Vendas › Produtos/.test(JSON.stringify([AJUDA, CADASTRO, MOVIMENTACAO])), 'nada manda à sub-aba que saiu')
     for (const trecho of ['É só um aviso: nada é recusado',
       'fica guardada aqui e grava ao sair do campo', 'pede confirmação, porque muda o preço da linha inteira',
       'Fica travada em produto sem linha ou quando o Centro de custo é de outro departamento',

@@ -94,7 +94,7 @@ const AJUDA_CADASTRO = {
       titulo: 'Para que serve',
       itens: [
         'Mostra tudo do produto em uma tela: identificação, certificado, dimensões, venda e arquivos.',
-        'Os campos de fundo cinza são travados nesta tela (Nome, Código, Situação, Custo, as medidas "Real", Número, Validade e Garantia).',
+        'Os campos de fundo cinza são travados nesta tela (Nome, Código, Situação, Custo, as medidas "Real", Número e Validade).',
       ],
     },
     {
@@ -113,7 +113,10 @@ const AJUDA_CADASTRO = {
         { termo: 'Certificado', texto: 'escolha no menu uma das certificações de Compras › Certificações.' },
         { termo: 'Modelo do certificado', texto: 'vem do certificado; sem certificado fica vazio.' },
         { termo: 'Número e Validade', texto: 'só leitura; vêm do certificado.' },
-        { termo: 'Garantia (meses)', texto: 'só leitura; é a da linha da tela Vendas (vale para todas as cores da linha; 0 = sem garantia). Muda em Vendas › Produtos.' },
+        // M-529 (fechamento): a sub-aba Produtos de Vendas saiu e, desde a M-525, a Garantia é digitada aqui, no
+        // produto (de 0 a 120; 0 = sem garantia), como o NCM; saiu "Muda em Vendas › Produtos." e ela não é mais
+        // campo cinza.
+        { termo: 'Garantia (meses)', texto: 'o administrador digita, de 0 a 120 (0 = sem garantia); grava ao sair do campo e vale em todas as tags.' },
         { termo: 'Dimensões', texto: '"Real" é a medida do produto; "Anúncio" é a medida para usar nos anúncios: fica guardada aqui e grava ao sair do campo.' },
         { termo: 'Centro de custo e Categoria', texto: 'gravam na hora, ao escolher no menu.' },
         { termo: 'Categoria de venda', texto: 'é a da linha da tela Vendas: pede confirmação, porque muda o preço da linha inteira. Fica travada em produto sem linha ou quando o Centro de custo é de outro departamento.' },
@@ -156,7 +159,7 @@ const AJUDA_CADASTRO = {
       titulo: 'Observação',
       itens: [
         'Só mude a Categoria de venda se quiser mudar o preço da linha inteira.',
-        'Cor, EAN, Centro de custo, Condição, NCM, DUIMP padrão e as medidas de Anúncio valem para o mesmo código em qualquer tag (ex.: dg115.ci e dg115.sp).',
+        'Cor, EAN, Garantia, Centro de custo, Condição, NCM, DUIMP padrão e as medidas de Anúncio valem para o mesmo código em qualquer tag (ex.: dg115.ci e dg115.sp).',
         'Fechar volta para a lista com a busca, os filtros e a página em que você estava.',
         'Com a Ajuda aberta, o botão Fechar fica atrás deste painel; clique no "?" para fechar a Ajuda.',
         'Nos kits, a aba Estrutura mostra os componentes.',

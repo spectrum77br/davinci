@@ -274,7 +274,7 @@ onKeyStroke('Escape', () => emit('fechar'))
               <dt class="text-muted-foreground">Produto</dt>
               <dd data-produto>
                 {{ g.produto_nome || '—' }}
-                <span v-if="g.produto_nome && g.produto_na_tabela === false" class="ml-1 text-xs text-amber-700 dark:text-amber-300" title="o SKU não está na tela Vendas › Produtos: o nome é o da nota fiscal">(fora da tela Vendas)</span>
+                <span v-if="g.produto_nome && g.produto_na_tabela === false" class="ml-1 text-xs text-amber-700 dark:text-amber-300" title="o SKU não está na tela Vendas: o nome é o da nota fiscal">(fora da tela Vendas)</span>
               </dd>
               <template v-if="g.status_pedido">
                 <dt class="text-muted-foreground">Status do pedido</dt><dd data-status-pedido>{{ g.status_pedido }} <span class="text-xs text-muted-foreground">(Bling)</span></dd>
@@ -313,12 +313,12 @@ onKeyStroke('Escape', () => emit('fechar'))
                 <template v-if="g.entrega.verificada_em"> Conferida em {{ dataHoraBR(g.entrega.verificada_em) }}.</template>
               </p>
               <div v-if="vendidoSemGarantia(g)" class="flex items-start gap-1.5 rounded-md border bg-muted/40 px-2.5 py-2 text-xs text-muted-foreground" data-sem-garantia>
-                <span><strong class="text-foreground">Sem garantia</strong> — o produto foi vendido sem garantia (prazo 0 na tela Vendas › Produtos, como o avulso).</span>
+                <span><strong class="text-foreground">Sem garantia</strong> — o produto foi vendido sem garantia (prazo 0 na Garantia do produto, em Estoque › Produtos, como o avulso).</span>
               </div>
               <GarantiaPrazoBarra v-else-if="g.garantia_meses" titulo="Garantia" :meses="g.garantia_meses" :prazo="prazo" />
               <div v-else class="flex items-start gap-1.5 rounded-md border border-amber-300/70 bg-amber-50 px-2.5 py-2 text-xs text-amber-900 dark:border-amber-800/60 dark:bg-amber-900/25 dark:text-amber-200" data-sem-prazo>
                 <TriangleAlert class="mt-px size-3.5 shrink-0" aria-hidden="true" />
-                <span><strong>Prazo não cadastrado</strong> — o produto não tem o prazo da garantia na tela Vendas › Produtos (coluna Garantia, em meses). Sem ele a garantia fica sem data final.</span>
+                <span><strong>Prazo não cadastrado</strong> — o produto não tem o prazo da garantia em Estoque › Produtos (Garantia do produto, em meses). Sem ele a garantia fica sem data final.</span>
               </div>
             </section>
 

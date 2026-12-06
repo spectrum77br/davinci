@@ -236,7 +236,7 @@ function textoDaCelula(p: ResumoProduto, c: Coluna) {
                   <span class="truncate">SKU</span><ArrowDown v-if="sentido('sku') === 'descending'" class="size-3 shrink-0" /><ArrowUp v-else-if="sentido('sku')" class="size-3 shrink-0" />
                 </button>
               </th>
-              <th rowspan="2" class="px-1.5 py-0 text-left" title="O modelo na tela Vendas › Produtos (o vendido fora dela fica só na aba Garantia)." :aria-sort="sentido('nome')" data-coluna="nome">
+              <th rowspan="2" class="px-1.5 py-0 text-left" title="O modelo na tela Vendas (o vendido fora dela fica só na aba Garantia)." :aria-sort="sentido('nome')" data-coluna="nome">
                 <button type="button" class="flex max-w-full items-center gap-1" @click="ordenar('nome')">
                   <span class="truncate">Produto</span><ArrowDown v-if="sentido('nome') === 'descending'" class="size-3 shrink-0" /><ArrowUp v-else-if="sentido('nome')" class="size-3 shrink-0" />
                 </button>

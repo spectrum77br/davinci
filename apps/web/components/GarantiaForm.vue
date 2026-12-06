@@ -282,7 +282,7 @@ onKeyStroke('Escape', () => { if (!salvando.value) emit('fechar') })
           </div>
           <p class="col-span-2 text-xs text-muted-foreground sm:col-span-4">
             <template v-if="entrega?.data">Entrega em {{ dataBR(entrega.data) }}<template v-if="entrega.origem_rotulo"> — {{ entrega.origem_rotulo }}</template>. </template>
-            Início = data de entrega (não editável) · fim = entrega + o prazo do produto na tela Vendas › Produtos<template v-if="regras.ultimo_dia_coberto"> · vale até o último dia, inclusive</template>.
+            Início = data de entrega (não editável) · fim = entrega + o prazo do produto em Estoque › Produtos (Garantia do produto)<template v-if="regras.ultimo_dia_coberto"> · vale até o último dia, inclusive</template>.
           </p>
         </section>
 

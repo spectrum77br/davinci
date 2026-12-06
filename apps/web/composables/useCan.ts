@@ -206,7 +206,9 @@ export const RESOURCE_LABELS: Record<Resource, string> = {
   tabela_precos: 'Vendas',
   tabela_precos_contas: 'Vendas — Contas',
   tabela_precos_todas_contas: 'Vendas — Ver todas as contas',
-  tabela_precos_produtos: 'Vendas — Produtos',
+  // M-529 (06/12/2026): a sub-aba Produtos saiu; a permissão continua (a leitura do cadastro, as fotos e o MEGA do
+  // Estoque › Produtos dependem dela), como a da Concorrência diz o que sobrou.
+  tabela_precos_produtos: 'Vendas — Produtos (a sub-aba saiu em 06/12/2026: vale para o cadastro, as fotos e o MEGA do Estoque › Produtos)',
   tabela_precos_tarefas: 'Vendas — Tarefas',
   tabela_precos_concorrencia: 'Vendas — Concorrência (a aba saiu em 13/11/2026: esta permissão não abre mais nada)',
   margem: 'Margem',

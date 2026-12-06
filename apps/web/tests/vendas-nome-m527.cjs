@@ -68,7 +68,8 @@ function textosDoCodigo(codigo, arquivo) {
   assert.equal(rotulo('tabela_precos'), 'Vendas')
   assert.equal(rotulo('tabela_precos_contas'), 'Vendas — Contas')
   assert.equal(rotulo('tabela_precos_todas_contas'), 'Vendas — Ver todas as contas')
-  assert.equal(rotulo('tabela_precos_produtos'), 'Vendas — Produtos')
+  // M-529: a sub-aba Produtos saiu; o rótulo diz para que a permissão ainda vale.
+  assert.equal(rotulo('tabela_precos_produtos'), 'Vendas — Produtos (a sub-aba saiu em 06/12/2026: vale para o cadastro, as fotos e o MEGA do Estoque › Produtos)')
   assert.equal(rotulo('tabela_precos_tarefas'), 'Vendas — Tarefas')
   assert.match(rotulo('tabela_precos_concorrencia'), /^Vendas — Concorrência/)
   assert.equal(rotulo('faturamento'), 'Faturamento (desde 13/11/2026 é o botão Faturamento da tela Vendas)')

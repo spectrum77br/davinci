@@ -1458,13 +1458,13 @@ async function testarPagina() {
     t.cx.estado.regrasAbertas = true
     const hr = await t.h()
     const regras = texto(hr)
-    for (const trecho of ['3 partes', 'Resumo (só para administradores)', 'só os produtos da tela Vendas › Produtos', 'A % é gasto ÷ saldo × 100',
+    for (const trecho of ['3 partes', 'Resumo (só para administradores)', 'só os produtos da tela Vendas.', 'A % é gasto ÷ saldo × 100',
       'saldo = base − comissão − frete − custo do produto, a conta da planilha de rentabilidade (o que sobrou)',
       'Com o período pela data da venda, tudo é só das vendas daqueles dias',
       // M-397: o que a frase do Resumo explicava.
       'Clique no número para ver só aqueles pedidos; clique na linha para ver todas as garantias do produto; clique no título da coluna para ordenar.',
       'gasto = tela Reembolso (conserto + perdidos + reembolso ao cliente) de quem pediu garantia',
-      'O fim da garantia = entrega + o prazo do produto na tela Vendas › Produtos (coluna Garantia, em meses)',
+      'O fim da garantia = entrega + o prazo do produto em Estoque › Produtos (Garantia do produto, em meses)',
       'Se o prazo do produto aumentar, vale para todas as vendas dele; se diminuir, só para as vendas a partir da mudança',
       'Status: Ativa · Expirada · Aguardando entrega · Prazo não cadastrado · Sem garantia (prazo 0)',
       'Prazo 0 = o produto foi vendido sem garantia (como o avulso)',
@@ -1476,6 +1476,8 @@ async function testarPagina() {
       assert.ok(regras.includes(trecho), `Como funciona: ${trecho}`)
     }
     assert.ok(!/Seguiram ÷ Vendidas/.test(regras))
+    // M-529 (fechamento): a sub-aba Produtos de Vendas saiu; o prazo é a Garantia do produto (Estoque › Produtos, M-525).
+    assert.ok(!/Vendas › Produtos|coluna Garantia/.test(regras), 'nada manda à sub-aba que saiu')
     // M-397: o quadro abre embaixo da barra e em cima do conteúdo (13px da barra; as abas e a barra não saem do lugar).
     assert.match(hr, /data-abas[\s\S]*data-barra[\s\S]*data-conteudo[^>]*>\s*<section[^>]*data-regras[\s\S]*data-garantia-resumo/)
     assert.deepEqual([classe(abertura(h, 'data-conteudo')[0]), classe(abertura(hr, 'data-conteudo')[0])], ['space-y-4 !mt-3', 'space-y-4 !mt-[13px]'], 'sem o quadro: 12px e o 1px da moldura da tabela')
@@ -1548,7 +1550,7 @@ async function testarPagina() {
       assert.deepEqual([...new Set(classes.filter((c) => /^(text-(muted|amber|left|right)|font-(mono|medium)|border-t|align-top|max-w|truncate|bg-)|^hover:bg/.test(c)))], [])
       assert.deepEqual([...tab.matchAll(/<span[^>]*class="text-destructive"[^>]*>([^<]*)</g)].map((x) => x[1]), ['vencida há 3 dias'])
       const aviso = (/<span[^>]*data-sem-prazo[^>]*>/.exec(tab) || [''])[0]
-      assert.ok(!/class=/.test(aviso) && /title="prazo não cadastrado na tela Vendas › Produtos"/.test(aviso), 'o aviso (!): preto, com a dica de hoje')
+      assert.ok(!/class=/.test(aviso) && /title="prazo não cadastrado na Garantia do produto, em Estoque › Produtos"/.test(aviso), 'o aviso (!): preto, com a dica de hoje')
       assert.ok(!/Bling/.test(tab), 'nenhum texto da tabela cita o Bling')
       // Botões da célula: no máximo 24px.
       assert.match(sfc('../pages/garantias.vue').descriptor.template.content, /<Button v-if="acesso\.registra" size="sm" class="h-6 px-2 text-xs"[^>]*data-confirmar-sac @click\.stop="confirmar\(g\)" @keydown\.enter\.stop>/)
@@ -1906,7 +1908,7 @@ async function testarFormulario() {
   const html = await renderizar('../components/GarantiaForm.vue', { garantia: null, pedidoInicial: null, regras: L.REGRAS_PADRAO }, { user: CADASTRA, api: fakeApi }, { GarantiaStatus: '../components/GarantiaStatus.vue' })
   assert.match(html, /Nova garantia/)
   assert.match(html, /data-data-inicial[^>]*>\s*informe o pedido/, 'sem pedido, a data inicial espera o pedido')
-  assert.match(html, /fim = entrega \+ o prazo do produto na tela Vendas › Produtos · vale até o último dia, inclusive/)
+  assert.match(html, /fim = entrega \+ o prazo do produto em Estoque › Produtos \(Garantia do produto\) · vale até o último dia, inclusive/)
   assert.ok(!/hardware|software/i.test(texto(html)), 'o cadastro sem hardware/software (06/11/2026)')
   assert.match(html, /data-fim-garantia/)
 
@@ -2025,7 +2027,7 @@ async function testarDetalhe() {
   const d4 = await abrirDetalhe(CONSULTA, { ...DET2, garantia_meses: null, fim_garantia: null, status: 'sem_prazo', status_rotulo: 'Prazo não cadastrado' })
   const h4 = await d4.aba('dados')
   assert.equal((h4.match(/role="progressbar"/g) || []).length, 0)
-  assert.match(texto(h4), /Prazo não cadastrado — o produto não tem o prazo da garantia na tela Vendas › Produtos/)
+  assert.match(texto(h4), /Prazo não cadastrado — o produto não tem o prazo da garantia em Estoque › Produtos \(Garantia do produto, em meses\)/)
   assert.match(h4, /data-status-garantia[^>]*>Prazo não cadastrado</)
 
   // Produto vendido sem garantia (prazo 0, 06/11/2026): "Sem garantia" no lugar da barra, sem o alerta.
@@ -2033,7 +2035,7 @@ async function testarDetalhe() {
   const h5 = await d5.aba('dados')
   assert.equal((h5.match(/role="progressbar"/g) || []).length, 0)
   assert.match(h5, /data-sem-garantia/)
-  assert.match(texto(h5), /Sem garantia — o produto foi vendido sem garantia \(prazo 0 na tela Vendas › Produtos/)
+  assert.match(texto(h5), /Sem garantia — o produto foi vendido sem garantia \(prazo 0 na Garantia do produto, em Estoque › Produtos, como o avulso\)/)
   assert.ok(!/data-sem-prazo|Prazo não cadastrado/.test(h5), 'não é "prazo não cadastrado"')
   assert.match(h5, /data-status-garantia[^>]*>Sem garantia</)
 }
@@ -2100,7 +2102,7 @@ async function testarVincular() {
   assert.match(hModal, /Coberto atendimento em 08\/01\/2027 · garantia até 07\/10\/2027\./)
   assert.ok(!/hardware|software|\bHW\b|\bSW\b/i.test(hModal), 'o modal sem hardware/software')
   const hSemPrazo = texto(await renderizar('../components/GarantiaVincular.vue', { conversa: CONVERSA, mensagens: MSGS, situacao: { ...SITUACAO, garantias: [SEM_PRAZO] } }, { user: REGISTRA, api: fakeApi }, extrasModal))
-  assert.match(hSemPrazo, /O produto não tem prazo na tela Vendas › Produtos: escolha o tipo do problema/)
+  assert.match(hSemPrazo, /O produto não tem prazo em Estoque › Produtos \(Garantia do produto\): escolha o tipo do problema/)
   assert.deepEqual(m.estado.anexos.map((a) => a.url), ['https://cf.shopee.com.br/a.jpg'], 'os anexos das mensagens escolhidas')
   // Validação: solução obrigatória.
   await m.estado.vincular()

@@ -3514,7 +3514,7 @@ test('M-186: z2813.mala (no line) — the admin types the EAN, also in modo Cons
   await e.change(e.ean(),' 7908-8559-04746 ');
   assert.deepEqual(e.puts().map(c=>[c.url,c.body,c.credentials]),[['/api/produto-regras/z2813.mala?categoria=Celular',{ean:EAN_B026},'same-origin']]);
   assert.equal(e.ean().value,EAN_B026);assert.equal(e.notice(),`EAN de z2813.mala: ${EAN_B026}. ${AVISO_B026}`);assert.equal(e.erro(),false);
-  assert.equal(e.ean().title,'Digitado para este produto. Vale para o código z2813.mala em todas as tags. Em branco apaga o digitado (volta o da linha da tela Vendas, se ela tiver).'+gtin);
+  assert.equal(e.ean().title,'Digitado para este produto. Vale para o código z2813.mala em todas as tags. Em branco apaga o digitado.'+gtin);
   // Sem repetido: só o EAN.
   const outro='7908855900007';
   await e.change(e.ean(),outro);assert.equal(e.notice(),`EAN de z2813.mala: ${outro}.`);
@@ -3582,18 +3582,18 @@ test('M-187: Garantia (meses) right after Validade, read only — the line one (
   assert.equal(box.querySelector('label').firstChild.textContent,'Garantia (meses)');
   const g=e.garantia();
   assert.deepEqual([g.value,g.disabled,g.name,g.hasAttribute('data-p2-obrigatorio')],['12',true,'',false]);
-  const daLinha='Da linha da tela Vendas (uranyx C17 16.128): vale para todas as cores da linha. Só leitura; muda em Vendas › Produtos.';
+  const daLinha='Da linha da tela Vendas (uranyx C17 16.128): vale para todas as cores da linha. Só leitura.';
   assert.equal(g.title,daLinha);assert.equal(box.querySelector('label').title,daLinha);
   // Fundo cinza, como Número e Validade.
   withRealCss(e.document);assert.equal(e.w.getComputedStyle(g).backgroundColor,e.w.getComputedStyle(e.cell('numero').querySelector('input')).backgroundColor);
   const com=async(linha,extra={})=>(await eanEditor(dg107(),{rules:regrasDg107({linha:{...JSON.parse(JSON.stringify(linhaC17)),...linha},...extra})})).garantia();
   const zero=await com({garantia_meses:0});
-  assert.deepEqual([zero.value,zero.title],['0','Da linha da tela Vendas (uranyx C17 16.128): vale para todas as cores da linha; 0 = sem garantia. Só leitura; muda em Vendas › Produtos.']);
+  assert.deepEqual([zero.value,zero.title],['0','Da linha da tela Vendas (uranyx C17 16.128): vale para todas as cores da linha; 0 = sem garantia. Só leitura.']);
   const vazia=await com({garantia_meses:null});
   assert.deepEqual([vazia.value,vazia.title],['',daLinha]);
   // O certificado com garantia passa a dele às linhas: a dica fala do certificado (o rótulo do menu).
   const mb20=certOutM142(certsM142.find(c=>c.id==='F-MB20'));
-  const doMb20='Do certificado mala de bordo — MB-20 — Inmetro 012345/2026: vale para todos os produtos dele. Só leitura; muda em Vendas › Produtos.';
+  const doMb20='Do certificado mala de bordo — MB-20 — Inmetro 012345/2026: vale para todos os produtos dele. Só leitura.';
   const cert=await com({garantia_meses:12},{garantia_origem:'certificado',garantia_certificado:mb20.rotulo,certificado:certDoProduto('dg107','coluna_sku',mb20)});
   assert.deepEqual([cert.value,cert.title],['12',doMb20]);
   // O certificado que dá a garantia é o DA LINHA (garantia_certificado), não o do menu (o da família
@@ -3631,7 +3631,7 @@ test('M-187: choosing a Certificado with a warranty refreshes Garantia (meses) w
   await e.abrir('certificado');await e.marcar('certificado','mala de bordo — MB-20 — Inmetro 012345/2026');
   assert.deepEqual(e.valores(),['MB-20','Inmetro','012345/2026','31/03/2027']);
   assert.equal(e.caixa('garantia').value,'12');
-  assert.equal(e.caixa('garantia').title,'Do certificado mala de bordo — MB-20 — Inmetro 012345/2026: vale para todos os produtos dele. Só leitura; muda em Vendas › Produtos.');
+  assert.equal(e.caixa('garantia').title,'Do certificado mala de bordo — MB-20 — Inmetro 012345/2026: vale para todos os produtos dele. Só leitura.');
 });
 
 // M-143 (28/11/2026): Categoria de venda conforme o Centro de custo. O DaVinci de mentira (menusEditor)
@@ -6163,7 +6163,7 @@ async function m529Page(routes={},{embedded=false}={}){
  c.posts=path=>c.calls.filter(x=>x.path===path&&x.method==='POST');
  return c;
 }
-test('M-529: Configuração shows "Fotos no MEGA" to whoever edits Vendas › Produtos (or the administrator) and hides it from whoever only views',async()=>{
+test('M-529: Configuração shows "Fotos no MEGA" to whoever edits tabela_precos_produtos (or the administrator) and hides it from whoever only views',async()=>{
  const c=await m529Page(),d=c.document;
  // Antes de abrir o menu, nada é lido.
  assert.equal(c.called('/api/auth/me').length,0);assert.equal(c.called('/api/pricing/mega/status').length,0);

@@ -295,13 +295,13 @@ onKeyStroke('Escape', () => { if (!salvando.value) emit('fechar') })
         <!-- cobertura antes de salvar -->
         <GarantiaCobertura v-if="previa" :cobertura="previa.cobertura" bloco data-previa-cobertura>
           <span class="text-xs">
-            <template v-if="escolhida?.garantia_meses === 0">atendimento em {{ dataBR(quando) }} · o produto foi vendido sem garantia (prazo 0 na tela Vendas › Produtos).</template>
+            <template v-if="escolhida?.garantia_meses === 0">atendimento em {{ dataBR(quando) }} · o produto foi vendido sem garantia (prazo 0 na Garantia do produto, em Estoque › Produtos).</template>
             <template v-else-if="previa.cobertura === 'sem_data_de_entrega'">a garantia ainda espera a data de entrega do pedido.</template>
             <template v-else-if="escolhida?.fim_garantia">atendimento em {{ dataBR(quando) }} · garantia até {{ dataBR(previa.fim) }}.</template>
-            <template v-else>atendimento em {{ dataBR(quando) }} · o produto não tem prazo na tela Vendas › Produtos: vale o prazo antigo deste tipo, até {{ dataBR(previa.fim) }}.</template>
+            <template v-else>atendimento em {{ dataBR(quando) }} · o produto não tem prazo em Estoque › Produtos (Garantia do produto): vale o prazo antigo deste tipo, até {{ dataBR(previa.fim) }}.</template>
           </span>
         </GarantiaCobertura>
-        <p v-else-if="escolhida" class="text-xs text-muted-foreground" data-previa-sem-tipo>O produto não tem prazo na tela Vendas › Produtos: escolha o tipo do problema para ver se fica Coberto ou Fora da garantia.</p>
+        <p v-else-if="escolhida" class="text-xs text-muted-foreground" data-previa-sem-tipo>O produto não tem prazo em Estoque › Produtos (Garantia do produto): escolha o tipo do problema para ver se fica Coberto ou Fora da garantia.</p>
 
         <!-- mensagens -->
         <section class="space-y-2">

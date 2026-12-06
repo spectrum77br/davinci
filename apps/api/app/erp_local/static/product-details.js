@@ -257,14 +257,16 @@ function productModeloInput(product){
 }
 // M-186: o EAN como o Modelo. A dica: a de cada origem (+ o GTIN do cadastro, quando é outro); quem não é
 // administrador, "Só o administrador altera.". Também no rótulo: a caixa travada não recebe o mouse no
-// modo Consulta.
+// modo Consulta. M-529 (fechamento): a do digitado sem "(volta o da linha da tela Vendas, se ela tiver)" — com a
+// carga do EAN gravada (a marca ean_m529) o da linha não volta mais; "Em branco apaga o digitado." vale antes e
+// depois dela (antes, o da linha aparece com a dica dele).
 function productEanState(product){
  const {d,t}=productCertInfo(product),kept=productRulesData[product.sku],busy=!kept||kept.state==='loading';
  const gtin=String((product.details||{}).gtin||''),nota=v=>gtin&&gtin!==v?` O GTIN do cadastro, que vai na nota, é ${gtin}.`:'';
  if(!d){const value=String(t.ean||''),lido=value||gtin?`Lido da tela Vendas do DaVinci.${nota(value)}`:'';return {value,titulo:busy?lido:p2Juntar(lido,P2_NAO_LEU),disabled:true,busy,placeholder:busy&&!value?'…':''};}
  const value=String(d.ean_efetivo??''),edit=!!d.pode_editar,b=d.sku_base;
  let titulo;
- if(d.ean_origem==='digitado')titulo=`Digitado para este produto. Vale para o código ${b} em todas as tags. Em branco apaga o digitado (volta o da linha da tela Vendas, se ela tiver).`;
+ if(d.ean_origem==='digitado')titulo=`Digitado para este produto. Vale para o código ${b} em todas as tags. Em branco apaga o digitado.`;
  else if(d.ean_origem==='linha')titulo=`O da linha da tela Vendas (nada digitado). Digitado, vale para o código ${b} em todas as tags.`;
  else titulo=`Nada digitado. Digitado, vale para o código ${b} em todas as tags.`;
  titulo+=nota(value);
@@ -304,7 +306,8 @@ function productFabricanteInput(product){
 // produto (garantia_meses do DaVinci, pelo código sem a tag; o kit tem a sua), de 0 a 120, como o NCM: caixa
 // de texto, digitável no modo Consulta (classe p2-regra), sem name, grava ao sair da caixa ou com Enter (PUT só
 // com garantia_meses, só quando mudou); em branco apaga; Esc desfaz; a tela confere antes (inteiro de 0 a 120).
-// Só o administrador muda. Antes da carga (ou com ela desfeita), tudo como na M-187.
+// Só o administrador muda. Antes da carga (ou com ela desfeita), tudo como na M-187, mas sem o "muda em Vendas ›
+// Produtos" (M-529: a sub-aba saiu; ali a caixa é só leitura).
 const P2_GARANTIA_INVALIDA='Garantia (meses): um número inteiro de 0 a 120. Nada foi gravado.';
 const productGarantiaSaving=new Set();
 const p2Meses=v=>v===null||v===undefined||v===''||!Number.isFinite(Number(v))?'':String(Math.trunc(Number(v)));
@@ -319,7 +322,7 @@ function productGarantiaState(product){
   const edit=!!d.pode_editar,value=p2Meses(d.garantia_meses);
   return {value,digitavel:true,disabled:!edit,busy:productGarantiaSaving.has(product.sku),titulo:`Digitada no produto, de 0 a 120 (0 = sem garantia). Vale para o código ${d.sku_base} em todas as tags.${value?' Em branco apaga.':''}${edit?'':'\nSó o administrador altera.'}`};
  }
- const l=d.linha&&typeof d.linha==='object'?d.linha:null,muda='Só leitura; muda em Vendas › Produtos.';
+ const l=d.linha&&typeof d.linha==='object'?d.linha:null,muda='Só leitura.';
  if(!l)return {value:'',titulo:'Sem linha na tela Vendas: garantia não cadastrada. Só leitura.'};
  const value=p2Meses(l.garantia_meses);
  // O certificado que dá a garantia é o DA LINHA (garantia_certificado), que pode não ser o do menu
