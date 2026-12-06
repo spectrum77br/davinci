@@ -561,6 +561,23 @@ const so = (...marcadas) => Object.fromEntries(ACOES.map((c) => [c, marcadas.inc
     await estado.salvarCadastro()
     assert.deepEqual(calls.find((c) => c.method === 'PUT').body, { origem_id: 9, destino_id: 6, ...so('estornar_estoque'), ativa: true })
   }
+  // M-543 (revisão): os três campos vindo NULOS (coluna nova ainda sem valor) valem como vazios:
+  // caixinha vazia, "Não" no Layout e no Excel, e o PUT manda false (nunca null).
+  {
+    const NULOS = LISTA.map((t) => ({ ...t, ...Object.fromEntries(NOVOS.map((c) => [c, null])) }))
+    const { estado, calls, html } = await pagina({ lista: NULOS })
+    assert.ok(estado.linhas.every((t) => NOVOS.every((c) => t[c] === null)), 'a lista veio com os três nulos')
+    const h = await html()
+    assert.deepEqual(caixasDe(h, 'Atendido → Em aberto'), so('estornar_estoque'))
+    assert.deepEqual(caixasDe(h, 'Em digitação → Cancelado'), so('estornar_contas', 'estornar_estoque'))
+    for (const c of NOVOS) assert.ok(estado.linhas.every((t) => estado.valorDoFiltro(t, c) === 'Não'), `${c}: "Não" no Layout`)
+    assert.ok(estado.linhasExcel().slice(1).every((r) => [r[3], r[6], r[7]].every((v) => v === 'Não')), '"Não" no Excel')
+    await estado.abrirLinha(estado.linhas.find((t) => t.id === 'tr-9-6'))
+    assert.deepEqual({ ...estado.cadAcoes }, so('estornar_estoque'))
+    await estado.salvarCadastro()
+    const put = calls.find((c) => c.method === 'PUT')
+    for (const c of NOVOS) assert.equal(put.body[c], false, `${c}: false, não null`)
+  }
   // A tela só garante a ordem: a lista que veio fica como veio.
   {
     const invertida = [...LISTA].reverse()
@@ -763,6 +780,14 @@ const so = (...marcadas) => Object.fromEntries(ACOES.map((c) => [c, marcadas.inc
     assert.equal(estado.contador, '5 transições · 5 selecionadas')
     h = await html()
     assert.match(h, /<input type="checkbox" class="size-4 shrink-0 accent-primary" checked data-acao="selecionar-todos">/)
+    // Revisão: as de fora da tela não entram — tirar o filtro deixa só as cinco marcadas (e o
+    // Selecionar todos desmarcado); o filtro de volta, as cinco de novo todas.
+    assert.equal(estado.selecao.size, 5, 'Selecionar todos guarda só as da tela')
+    estado.marcarFiltro('origem', true)
+    assert.equal(estado.contador, '38 transições · 5 selecionadas', 'sem o filtro, continuam só as cinco')
+    assert.equal(estado.todasSelecionadas, false)
+    for (const o of estado.opcoesFiltro.origem) if (o !== 'Aguardando Devolução') estado.alternarFiltro('origem', o, false)
+    assert.equal(estado.contador, '5 transições · 5 selecionadas')
     estado.alternarTodas()
     assert.equal(estado.contador, '5 transições · 0 selecionadas')
     estado.marcarFiltro('origem', true)
@@ -1170,6 +1195,80 @@ const so = (...marcadas) => Object.fromEntries(ACOES.map((c) => [c, marcadas.inc
     await clicar(linhaDe('Resolvido → Entregue').querySelector('[data-coluna="destino"]'))
     assert.deepEqual(Object.fromEntries(ACOES.map((c) => [c, janela().querySelector(`[data-acao-campo="${c}"]`).checked])), so('retornar_reserva', 'lancar_reserva'))
     await clicar('[data-acao="fechar"]')
+    t.fechar()
+  }
+  // M-543 (revisão), cliques de verdade: filtro do Layout ligado + Selecionar todos + lixeira com
+  // uma recusa do servidor NO MEIO. A linha marcada antes do filtro (fora da tela) não vai junto;
+  // enquanto exclui, a janela mostra "Excluindo N de M…" e não fecha (nem pelo fundo nem pelo
+  // Cancelar); a recusa não para as outras; no fim relê, a recusada continua marcada e o aviso traz
+  // a frase do servidor; voltar o filtro não marca de novo a de antes.
+  {
+    let rejeitar = null
+    const t = await montar({
+      vivo: true,
+      respostas: { 'DELETE /api/pedido-transicoes/tr-15-21': () => new Promise((_, rej) => { rejeitar = rej }) },
+    })
+    const { $, clicar, linhaDe, calls, el } = t
+    const contador = () => $('[data-contador]').textContent.replace(/×/g, '').replace(/\s+/g, ' ').trim()
+    const visiveis = () => [...el.querySelectorAll('tr[data-transicao]')].map((tr) => tr.dataset.transicao)
+    const marcadas = () => [...el.querySelectorAll('tr[data-transicao]')].filter((tr) => tr.querySelector('[data-selecionar]').checked).map((tr) => tr.dataset.transicao)
+    const deletes = () => calls.filter((c) => c.method === 'DELETE').map((c) => c.url.split('/').pop())
+    // Uma marcada antes do filtro.
+    await clicar(linhaDe('Cancelado → Atendido').querySelector('[data-selecionar]'))
+    assert.equal(contador(), '38 transições · 1 selecionada')
+    // Layout › Situação de origem: Limpar (nenhuma na tela) e depois só "Em andamento".
+    await clicar('[data-menu-layout] [data-acao="origem-limpar"]')
+    assert.deepEqual(visiveis(), [])
+    assert.equal(contador(), '0 transições · 0 selecionadas', 'a marcada saiu da tela e da seleção')
+    assert.equal($('[data-acao="selecionar-todos"]').disabled, true, 'sem linha na tela, Selecionar todos apagado')
+    assert.equal($('[data-acao="excluir-selecionadas"]').disabled, true)
+    await clicar('[data-menu-layout] [data-filtro="origem"] input[data-valor="Em andamento"]')
+    const EM_ANDAMENTO = ['Em andamento → Aguardando Devolução', 'Em andamento → Em digitação', 'Em andamento → Entregue', 'Em andamento → Problemas']
+    assert.deepEqual(visiveis(), EM_ANDAMENTO)
+    assert.match($('[data-acao="layout"]').className, /\bbg-primary\b/, 'Layout cheio: filtro ligado')
+    // Selecionar todos: só as quatro da tela.
+    await clicar('[data-acao="selecionar-todos"]')
+    assert.equal($('[data-acao="selecionar-todos"]').checked, true)
+    assert.deepEqual(marcadas(), EM_ANDAMENTO)
+    assert.equal(contador(), '4 transições · 4 selecionadas')
+    // A lixeira: a lista são as quatro, na ordem da tela; a de fora da tela não vai.
+    await clicar('[data-acao="excluir-selecionadas"]')
+    const jan = () => $('[data-janela="excluir"]')
+    assert.equal(jan().querySelector('[data-texto="excluir"]').textContent, 'Excluir as 4 transições marcadas?')
+    assert.deepEqual([...jan().querySelectorAll('[data-lista-excluir] li')].map((li) => li.textContent), EM_ANDAMENTO)
+    await clicar('[data-acao="confirmar-exclusao"]')
+    // A 1ª saiu; a 2ª espera o servidor.
+    assert.deepEqual(deletes(), ['tr-15-83957', 'tr-15-21'])
+    assert.ok(rejeitar, 'a 2ª foi pedida')
+    const confirmar = jan().querySelector('[data-acao="confirmar-exclusao"]')
+    assert.match(confirmar.textContent.replace(/\s+/g, ' '), /Excluindo 2 de 4…/)
+    assert.equal(confirmar.disabled, true)
+    assert.equal(jan().querySelector('[data-acao="cancelar-exclusao"]').disabled, true)
+    await clicar(jan()) // o fundo escuro
+    await clicar('[data-acao="cancelar-exclusao"]')
+    assert.ok(jan(), 'a janela fica até o fim')
+    assert.equal(deletes().length, 2, 'nada mais até o servidor responder')
+    // O servidor recusa a 2ª: as outras seguem, e a lista é relida no fim.
+    rejeitar(erro(500, 'Internal Server Error'))
+    await esperar()
+    assert.deepEqual(deletes(), ['tr-15-83957', 'tr-15-21', 'tr-15-83953', 'tr-15-83960'], 'a recusa no meio não para as outras')
+    assert.ok(!deletes().includes('tr-12-9'), 'a marcada fora da tela não foi excluída')
+    assert.equal(`${calls.at(-1).method} ${calls.at(-1).url}`, 'GET /api/pedido-transicoes', 'relê no fim')
+    assert.equal(jan(), null)
+    const aviso = $('[data-aviso="resultado-exclusao"]')
+    assert.match(aviso.className, /border-destructive\/50 bg-destructive\/10 text-destructive/, 'aviso em vermelho')
+    assert.equal(aviso.querySelector('p').textContent, '3 transições excluídas; 1 recusada:')
+    assert.deepEqual([...aviso.querySelectorAll('li')].map((li) => li.textContent), ['Em andamento → Em digitação: Internal Server Error'])
+    assert.deepEqual(visiveis(), ['Em andamento → Em digitação'])
+    assert.deepEqual(marcadas(), ['Em andamento → Em digitação'], 'a recusada continua marcada')
+    assert.equal(contador(), '1 transição · 1 selecionada')
+    assert.equal($('[data-acao="excluir-selecionadas"]').disabled, false, 'a lixeira segue ligada para tentar de novo')
+    // Voltar o filtro: 35 linhas; a marcada de antes do filtro NÃO volta marcada.
+    await clicar('[data-menu-layout] [data-acao="origem-marcar-todas"]')
+    assert.equal(visiveis().length, 35)
+    assert.ok(linhaDe('Cancelado → Atendido'), 'continua na lista')
+    assert.deepEqual(marcadas(), ['Em andamento → Em digitação'])
+    assert.equal(contador(), '35 transições · 1 selecionada')
     t.fechar()
   }
   // Quem só vê, no DOM: clicar na linha não abre nada.
