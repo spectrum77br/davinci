@@ -56,6 +56,7 @@ from app.models import (
     Segment,
     UserRole,
 )
+from app.models.enums import CellStatus, Department
 from app.models.pricing import PricingPlatform
 from app.models.produto_cadastro import (
     CHAVE_COMPOSICAO,
@@ -1431,3 +1432,107 @@ async def test_anuncios_ativos_que_ficam_sem_linha_e_protegem_a_linha(db: AsyncS
     assert protegida.detalhe == "anúncio ativo (1); preço fixado (1 contas)"
     acoes = {m.chave: m.acao for m in plano.mudancas}
     assert acoes[str(cena.linha["velho"])] == ldc.DESATIVAR
+
+
+async def test_ida_e_volta_com_linhas_como_as_da_producao(db: AsyncSession, cena):
+    """Revisão (dados): a ida e volta com as linhas no formato da produção — Mala com department
+    gravado, catálogo = custo, EAN por código e pasta do MEGA; Eletro com certificado. As novas
+    herdam só os 4 campos (nem department, nem EAN, nem pasta); a coluna de catálogo não vai para
+    "—" na simulação; a recontagem do MEGA das 07h25 (só nas linhas com pasta) não tira a linha
+    nova do desfazer; a que ganhou cartão da Conferência é desativada, não apagada."""
+    cert = FinanceiroSuprimentos(certificado="inmetro", numero="MODERNA-0069/25", modelo="UAF001")
+    db.add(cert)
+    await db.flush()
+    cert_id = cert.id
+    contada = datetime(2026, 12, 5, 7, 25, tzinfo=UTC)
+    await db.execute(
+        update(PricingProduct)
+        .where(PricingProduct.id == cena.linha["p8"])
+        .values(
+            department=Department.MALA,
+            preco_catalogo=Decimal("190"),
+            model="PP",
+            ean="b201.20: 7908855910303, b202.20: 7908855910297, b201.24: 7908855910280, "
+            "b301.20: 7908855910273",
+            fotos_path="/Malas/P8 Sinal",
+            fotos_url="https://mega.nz/folder/x",
+            fotos_count=7,
+            midias_contadas_em=contada,
+        )
+    )
+    await db.execute(
+        update(PricingProduct)
+        .where(PricingProduct.id == cena.linha["air"])
+        .values(
+            preco_catalogo=Decimal("45"),
+            certificacao_id=cert_id,
+            ean="uaf001m1.6l: 7908855902322, uaf001m1.220: 7908855902339",
+            fotos_path="/uranyx/airfryer vidro UAF001 M1",
+            fotos_count=3,
+            midias_contadas_em=contada,
+        )
+    )
+    await db.execute(
+        update(PricingProduct)
+        .where(PricingProduct.id == cena.linha["a17"])
+        .values(department=Department.CELULAR, preco_catalogo=Decimal("640"))
+    )
+    base = await db.get(PricingAccount, cena.conta["mala"])
+    db.add(
+        PricingAccount(
+            user_id=cena.admin,
+            name="kfa catálogo",
+            platform=PricingPlatform.ML,
+            segment_id=base.segment_id,
+            kit_number=1,
+            canal="catalogo",
+            conta_base_id=base.id,
+        )
+    )
+    await db.commit()
+    antes = await _linhas(db)
+
+    plano, _, rel = await carga.planejar_tudo(db, _produtos())
+    await db.rollback()
+    assert plano.paradas == []
+    origem = {m.valor("sku"): m.origem.id if m.origem else None for m in plano.com(ldc.CRIAR)}
+    assert origem["b201.24"] == origem["b301.20"] == cena.linha["p8"]
+    assert origem["uaf001m1.220"] == cena.linha["air"]
+    catalogo = [i for i in rel.itens if i.secao == carga.S_PRECO and "catálogo" in i.conta]
+    assert not [i.texto() for i in catalogo if i.valor_depois == "—"]
+
+    await carga.rodar(db, _produtos(), gravar_=True, saida=lambda _: None, dia=DIA)
+    depois = await _linhas(db)
+    novas = {v["sku"]: (i, v) for i, v in depois.items() if i not in antes}
+    ar = novas["uaf001m1.220"][1]
+    assert (_dec(ar["preco_catalogo"]), ar["certificacao_id"]) == (Decimal("45.00"), str(cert_id))
+    for sku in ("b201.24", "b301.20"):
+        v = novas[sku][1]
+        assert _dec(v["preco_catalogo"]) == Decimal("190.00"), sku
+        assert (v["department"], v["ean"], v["fotos_path"], v["model"]) == (None,) * 4, sku
+
+    # 07h25 do dia seguinte: a recontagem do MEGA grava a data em toda linha COM pasta; e a
+    # Conferência põe cartão na linha nova da airfryer (o anúncio dela trocou de linha).
+    await db.execute(
+        update(PricingProduct)
+        .where(PricingProduct.fotos_path.is_not(None))
+        .values(midias_contadas_em=datetime(2026, 12, 6, 7, 25, tzinfo=UTC))
+    )
+    db.add(
+        PricingOverride(
+            user_id=cena.admin,
+            pricing_product_id=novas["uaf001m1.220"][0],
+            pricing_account_id=cena.conta["mala"],
+            cell_status=CellStatus.AUTO,
+        )
+    )
+    await db.commit()
+    voltas, _ = await carga.desfazer(db, gravar_=True, saida=lambda _: None)
+    acoes = Counter(v.acao for v in voltas)
+    assert (acoes[carga.APAGAR], acoes[carga.DESLIGAR]) == (4, 1), acoes
+    final = await _linhas(db)
+    for i, v in antes.items():  # tudo volta, menos a data da recontagem (é do robô)
+        f = {**final[i], "midias_contadas_em": v["midias_contadas_em"]}
+        assert f == v, (v["name"], {k: (v[k], f.get(k)) for k in v if v[k] != f.get(k)})
+    sobra = [(v["sku"], v["is_active"]) for i, v in final.items() if i not in antes]
+    assert sobra == [("uaf001m1.220", False)]
