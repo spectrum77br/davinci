@@ -97,7 +97,11 @@ from app.services.pricing import linhas_do_cadastro as ldc
 from app.services.pricing import linhas_do_cadastro_leitura as leitura_svc
 from app.services.pricing.calc import calculate
 from app.services.pricing.estoque_linha import pecas_da_linha
-from app.services.pricing.linhas_do_cadastro_acerto import PREFIXO_COPIA, TRAVA
+from app.services.pricing.linhas_do_cadastro_acerto import (
+    PREFIXO_COPIA,
+    TRAVA,
+    registrar_garantia,
+)
 from app.services.produto_composicao import ordem_natural
 from scripts.produto_fabricante_carga_m513 import CargaError, buscar_produtos_do_erp
 
@@ -778,6 +782,11 @@ async def gravar(
             await session.execute(
                 _T.update().where(_T.c.id == m.linha.id).values(**m.novos, updated_at=func.now())
             )
+            # A garantia que muda vira vigência (pricing_garantia_prazo), como no PATCH da tela.
+            if "garantia_meses" in m.novos and await registrar_garantia(
+                session, m.linha.id, m.linha.garantia_meses, m.novos["garantia_meses"]
+            ):
+                feito["vigências da garantia"] += 1
             metodo, rota = "PATCH", f"/api/pricing/products/{m.linha.id}"
         feito[m.acao] += 1
         feito["eventos no Histórico"] += bool(
@@ -1096,6 +1105,14 @@ async def desfazer(
                     .where(_T.c.id == v.linha_id)
                     .values(**valores, updated_at=func.now())
                 )
+                # A garantia que volta vira vigência, como na carga.
+                if await registrar_garantia(
+                    session,
+                    v.linha_id,
+                    (atuais.get(v.linha_id) or {}).get("garantia_meses"),
+                    valores["garantia_meses"],
+                ):
+                    feito["vigências da garantia"] += 1
             await session.execute(
                 text(f"UPDATE {alvo} SET desfeito_em = now() WHERE id = :id"), {"id": v.id}
             )

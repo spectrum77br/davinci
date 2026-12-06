@@ -42,6 +42,7 @@ from app.models import (
     Integration,
     IntegrationPlatform,
     PricingAccount,
+    PricingGarantiaPrazo,
     PricingOverride,
     PricingProduct,
     Product,
@@ -926,9 +927,18 @@ async def test_gravar_reaproveita_cria_desativa_com_copia_e_historico(db: AsyncS
             ldc.DESATIVAR: 2,
             "eventos no Histórico": 12,
             "linhas na cópia": 9,
+            "vigências da garantia": 1,
         }
     )
     assert f"\nGravado. Cópia completa das linhas em {COPIA}." in saida
+    # A garantia do A17 que muda (6 → 12) vira vigência, como no PATCH da tela.
+    [vig] = (await db.execute(select(PricingGarantiaPrazo))).scalars().all()
+    assert (vig.pricing_product_id, vig.meses_anterior, vig.meses, vig.user_nome) == (
+        cena.linha["a17"],
+        6,
+        12,
+        "Sistema (cadastro do produto)",
+    )
     depois = await _linhas(db)
     ids = cena.linha
     # Reaproveitadas: o mesmo id (o resto da linha não muda).
@@ -1056,6 +1066,17 @@ async def test_desfazer_volta_tudo_e_apaga_as_linhas_criadas(db: AsyncSession, c
     voltas, feito = await carga.desfazer(db, gravar_=True, saida=lambda _: None)
     assert feito[carga.DEVOLVER] == 7 and feito[carga.APAGAR] == 5
     assert await _linhas(db) == antes
+    # A garantia do A17 volta (12 → 6) e isso também vira vigência.
+    vigs = (
+        (await db.execute(select(PricingGarantiaPrazo).order_by(PricingGarantiaPrazo.id)))
+        .scalars()
+        .all()
+    )
+    assert [(v.pricing_product_id, v.meses_anterior, v.meses) for v in vigs] == [
+        (cena.linha["a17"], 6, 12),
+        (cena.linha["a17"], 12, 6),
+    ]
+    assert feito["vigências da garantia"] == 1
     [evento] = (
         (
             await db.execute(

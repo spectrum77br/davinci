@@ -25,7 +25,7 @@ from uuid import UUID, uuid4
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient
-from sqlalchemy import func, select, text, update
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import app.db as _db
@@ -36,6 +36,7 @@ from app.models import (
     CentroCusto,
     HistoricoEvento,
     ImportKitMark,
+    PricingGarantiaPrazo,
     PricingOverride,
     PricingProduct,
     ProdutoCadastro,
@@ -228,6 +229,27 @@ async def test_custo_muda_o_kit1_com_o_mesmo_id_e_o_historico(db: AsyncSession, 
     # De novo: nada a fazer (idempotente).
     r2, _ = await _acertar(db, _produtos(troca=_custo_do_a17("660.00")), acerto.EM_DIA)
     assert r2.feito == Counter()
+
+
+async def test_garantia_do_produto_muda_a_da_linha_com_vigencia(db: AsyncSession, carregada):
+    """A garantia digitada no produto (M-525) vai para a linha e vira vigência
+    (pricing_garantia_prazo), como no PATCH da tela: sem ela a redução nunca valeria."""
+    a17 = carregada.linha["a17"]
+    await db.execute(delete(PricingGarantiaPrazo))
+    for base in ("dg052", "dg053", "dg054", "dg115"):
+        await _regra(db, base, garantia_meses=3)
+    r, depois = await _acertar(db, p1._produtos())
+    assert r.feito == Counter(
+        {ldc.REAPROVEITAR: 1, "eventos no Histórico": 1, "vigências da garantia": 1}
+    )
+    assert depois[a17]["garantia_meses"] == 3
+    [vig] = (await db.execute(select(PricingGarantiaPrazo))).scalars().all()
+    assert (vig.pricing_product_id, vig.meses_anterior, vig.meses, vig.user_nome) == (
+        a17,
+        12,
+        3,
+        acerto.ROTULO_GARANTIA,
+    )
 
 
 async def test_custo_do_composto_kit_n_vai_para_o_cost_kit_n(db: AsyncSession, carregada):

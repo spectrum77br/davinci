@@ -53,7 +53,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.historico import sistema as historico_sistema
-from app.models import PricingProduct
+from app.models import PricingGarantiaPrazo, PricingProduct
 from app.services.pricing import linhas_do_cadastro as ldc
 from app.services.pricing import linhas_do_cadastro_leitura as leitura
 
@@ -71,6 +71,9 @@ CODE_SEM_CRIACAO = "linhas_do_cadastro"
 MSG_SEM_CRIACAO = "As linhas de Vendas nascem do cadastro do produto (Estoque › Produtos 2)."
 
 MOTIVO = "Acerto da linha de Vendas pelo cadastro (M-526)"
+# Quem mudou o prazo na vigência da garantia (pricing_garantia_prazo) quando foi a carga, o
+# desfazer ou o acerto sozinho (como o "Sistema (certificado do produto)" das Certificações).
+ROTULO_GARANTIA = "Sistema (cadastro do produto)"
 
 # O job (fila da tela e cron do worker) e o pedido depois de uma gravação no cadastro.
 JOB = "vendas_linhas_acerto"
@@ -161,6 +164,29 @@ async def ligadas(session: AsyncSession) -> bool:
     return gravado is not None and (desfeito is None or gravado > desfeito)
 
 
+async def registrar_garantia(
+    session: AsyncSession, linha_id: UUID, antes: int | None, depois: int | None
+) -> bool:
+    """A mudança do prazo da garantia de uma linha QUE JÁ EXISTIA vira uma vigência
+    (pricing_garantia_prazo), como o PATCH da tela faz (services/garantia_prazo: "o caminho único
+    de toda mudança do prazo"). Sem ela, a redução nunca valeria (o valor da linha fora da última
+    vigência "vale desde agora" a cada conta) e, na linha sem vigência, valeria desde sempre
+    (encurtaria garantias já vendidas). O recálculo das garantias fica com a volta diária
+    (garantia_prazo.aplicar_prazos). Linha nova não precisa (nasce com o prazo). NÃO commita."""
+    if antes == depois:
+        return False
+    await session.execute(
+        PricingGarantiaPrazo.__table__.insert().values(
+            pricing_product_id=linha_id,
+            meses=depois,
+            meses_anterior=antes,
+            user_id=None,
+            user_nome=ROTULO_GARANTIA,
+        )
+    )
+    return True
+
+
 # --------------------------------------------------------------- o acerto
 
 
@@ -243,6 +269,10 @@ async def _gravar(
             await session.execute(
                 t.update().where(t.c.id == m.linha.id).values(**m.novos, updated_at=func.now())
             )
+            if "garantia_meses" in m.novos and await registrar_garantia(
+                session, m.linha.id, m.linha.garantia_meses, m.novos["garantia_meses"]
+            ):
+                feito["vigências da garantia"] += 1
             metodo, rota = "PATCH", f"/api/pricing/products/{m.linha.id}"
             reativada = m.acao == ldc.REAPROVEITAR and not m.linha.ativa
             chave = "reativada" if reativada else m.acao
