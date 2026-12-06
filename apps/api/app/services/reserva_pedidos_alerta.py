@@ -41,6 +41,8 @@ from app.services import alerts
 logger = structlog.get_logger()
 
 ROTA = "/api/erp-local/estoque/reserva-pedidos/relatorio"
+# Um dia que nunca tem resumo (antes da M-540): a rota responde o 404 com a chave, sem o resumo.
+DIA_SEM_RESUMO = "2000-01-01"
 CHAVE_REDIS = "m540:reserva:ultima_chave"
 CHAVES = ("desligada", "ligada", "pausada")
 LIGADA = ("ligada", "pausada")
@@ -82,9 +84,10 @@ async def ler_relatorio(dia: str) -> tuple[int | None, Any, str | None]:
 
 async def chave_no_erp(erp: httpx.AsyncClient) -> str | None:
     """A chave da reserva pelos pedidos agora ('desligada', 'ligada', 'pausada'), pela mesma rota
-    (ela diz a chave também no 404). None: o ERP não tem a rota (imagem de antes da M-540) ou
-    respondeu outra coisa. Sem resposta, levanta (httpx.TransportError)."""
-    r = await erp.get(ROTA)
+    (ela diz a chave também no 404), pedindo um dia sem resumo (DIA_SEM_RESUMO): o 404 leve, sem
+    baixar o resumo do dia inteiro a cada 10 min. None: o ERP não tem a rota (imagem de antes da
+    M-540) ou respondeu outra coisa. Sem resposta, levanta (httpx.TransportError)."""
+    r = await erp.get(ROTA, params={"dia": DIA_SEM_RESUMO})
     try:
         chave = r.json().get("chave")
     except (ValueError, AttributeError):

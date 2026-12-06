@@ -284,6 +284,35 @@ async def test_a_chave_lida_a_cada_10_min_pega_a_volta_da_imagem_no_dia_do_grava
     assert len(await _alertas(db, "m540_reserva_falta:2026-12-08")) == 1
 
 
+class _Anotando(httpx.AsyncBaseTransport):
+    """O transporte de verdade, anotando (rota, parâmetros, status) de cada pedido."""
+
+    def __init__(self, dentro: httpx.AsyncBaseTransport):
+        self.dentro, self.vistos = dentro, []
+
+    async def handle_async_request(self, request):
+        r = await self.dentro.handle_async_request(request)
+        self.vistos.append((request.url.path, dict(request.url.params), r.status_code))
+        return r
+
+
+@pytest.mark.asyncio
+async def test_a_chave_vem_do_404_leve_sem_baixar_o_resumo_do_dia(
+    db, erp, redis, tmp_path, monkeypatch
+):
+    """Revisão (06/12): o cron de 10 min pede um dia sem resumo (o 404 já traz a chave) em vez de
+    baixar o resumo do dia inteiro só para ler a chave; o aviso das 08:15 continua pedindo o do
+    dia."""
+    _resumo_do_dia(erp, tmp_path)
+    anotando = _Anotando(svc._TRANSPORTE_ERP)
+    monkeypatch.setattr(svc, "_TRANSPORTE_ERP", anotando)
+    assert await svc.lembrar_chave() == "ligada"
+    assert anotando.vistos == [(svc.ROTA, {"dia": "2000-01-01"}, 404)]
+    assert redis.get_(svc.CHAVE_REDIS) == "ligada"
+    assert (await svc.alerta_diario(AS_0815))["resultado"] == "avisou"
+    assert anotando.vistos[-1] == (svc.ROTA, {"dia": DIA}, 200)
+
+
 @pytest.mark.parametrize("ultima", [None, "desligada"])
 @pytest.mark.asyncio
 async def test_erp_sem_resposta_com_a_chave_desligada_so_registra(db, redis, monkeypatch, ultima):
