@@ -79,7 +79,7 @@ assert.match(setup, /if \(pd\.includes\(a\.platform\)\) return false\s*\n\s*if \
 // 4) Template: a coluna fica entre Catálogo ML e Kit, no cabeçalho, na linha
 // de cada conta e na linha de adicionar conta.
 const tpl = descriptor.template.content
-const contas = tpl.slice(tpl.indexOf("tab === 'contas'"), tpl.indexOf("tab === 'produtos'"))
+const contas = tpl.slice(tpl.indexOf("tab === 'contas'"), tpl.indexOf("tab === 'tabela'")) // M-529: a seção da sub-aba Produtos (que vinha depois) saiu; a de Vendas é a seguinte
 const cab = contas.slice(0, contas.indexOf('</thead>'))
 const ths = [...cab.matchAll(/<th[\s\S]*?>([^<]*)<\/th>/g)].map((m) => m[1].trim())
 const iKit = ths.indexOf('Kit')

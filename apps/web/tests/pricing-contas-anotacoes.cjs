@@ -259,7 +259,7 @@ console.log('pricing contas anotações: script ok')
 
 // ---------- 4) template: campos sempre à mostra, colunas de ~62px, caixinha 34×24px
 const tpl = descriptor.template.content
-const contas = tpl.slice(tpl.indexOf("tab === 'contas'"), tpl.indexOf("tab === 'produtos'"))
+const contas = tpl.slice(tpl.indexOf("tab === 'contas'"), tpl.indexOf("tab === 'tabela'")) // M-529: a seção da sub-aba Produtos (que vinha depois) saiu; a de Vendas é a seguinte
 const cab = contas.slice(0, contas.indexOf('</thead>'))
 assert.match(cab, /v-for="f in col\.campos"[\s\S]*?:class="f\.key === 'observation' \? 'text-left min-w-\[120px\]' : 'text-center w-\[62px\] min-w-\[62px\]'"[\s\S]*?><template v-if="f\.cabecalho"><span v-for="parte in f\.cabecalho" :key="parte" class="block">\{\{ parte \}\}<\/span><\/template><template v-else>\{\{ f\.label \}\}<\/template><\/th>/)
 assert.doesNotMatch(cab, /capitalize/)

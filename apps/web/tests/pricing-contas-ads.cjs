@@ -482,7 +482,7 @@ const campo = (valor, dados) => ({ target: { value: valor, dataset: dados } })
 
   // ---------- 4) template
   const tpl = descriptor.template.content
-  const contas = tpl.slice(tpl.indexOf("tab === 'contas'"), tpl.indexOf("tab === 'produtos'"))
+  const contas = tpl.slice(tpl.indexOf("tab === 'contas'"), tpl.indexOf("tab === 'tabela'")) // M-529: a seção da sub-aba Produtos (que vinha depois) saiu; a de Vendas é a seguinte
   const celula = contas.slice(contas.indexOf('v-else-if="f.key === \'ads\'"'), contas.indexOf('<td\n                  v-else\n'))
   assert.ok(celula.length > 100, 'a célula Ads existe')
   for (const trecho of [

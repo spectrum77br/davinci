@@ -587,7 +587,7 @@ async function plataforma() {
 // ---------- 8) template
 function template() {
   const tpl = descriptor.template.content
-  const contas = tpl.slice(tpl.indexOf("tab === 'contas'"), tpl.indexOf("tab === 'produtos'"))
+  const contas = tpl.slice(tpl.indexOf("tab === 'contas'"), tpl.indexOf("tab === 'tabela'")) // M-529: a seção da sub-aba Produtos (que vinha depois) saiu; a de Vendas é a seguinte
   const cab = contas.slice(0, contas.indexOf('</thead>'))
   const ths = [...cab.matchAll(/<th[\s\S]*?>([^<]*)<\/th>/g)].map((m) => m[1].trim()).filter(Boolean)
   assert.deepEqual(ths.slice(0, 4), ['Plataforma', 'Conta', 'Catálogo ML', 'Equipe'], 'M-52/M-53: ordem das colunas')

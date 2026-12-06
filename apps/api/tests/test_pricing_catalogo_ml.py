@@ -1253,6 +1253,48 @@ async def test_grid_sem_preco_e_sem_anuncio(
 
 
 @pytest.mark.asyncio
+async def test_catalogo_digitado_na_grade_grava_e_a_conta_catalogo_calcula(
+    db: AsyncSession, client: AsyncClient, dono: User, cenario, auth_as: Callable,
+):
+    """M-529 (06/12/2026): o Catálogo é digitado na coluna Catálogo da grade de Vendas (a sub-aba
+    Produtos saiu) e grava pelo PATCH da linha. A conta ML Catálogo calcula com ele e o bloqueio
+    "sem preço de catálogo" sai na releitura da grade; vazio volta ao bloqueio (nunca o kit 1)."""
+    auth_as(dono)
+    base = cenario["base"]
+    filha_id = (await _ligar(client, base.id)).json()["conta_catalogo"]["id"]
+    a003 = cenario["a003"]
+    a003_id = str(a003.id)
+    a003.preco_catalogo = None
+    await db.commit()
+
+    async def celula() -> dict:
+        corpo = (await client.get("/api/pricing/grid", params={"department": "celular"})).json()
+        return next(
+            c
+            for c in corpo["cells"]
+            if (c["pricing_account_id"], c["pricing_product_id"]) == (filha_id, a003_id)
+        )
+
+    antes = await celula()
+    assert (antes["price"], antes["catalogo"]["bloqueio"]) == (None, "sem_preco_catalogo")
+
+    r = await client.patch(f"/api/pricing/products/{a003_id}", json={"preco_catalogo": "55.00"})
+    assert r.status_code == 200, r.text
+    assert Decimal(r.json()["preco_catalogo"]) == Decimal("55.00")
+    depois = await celula()
+    assert depois["catalogo"]["bloqueio"] is None
+    # (55 × 1.2 + 5) / 0.9 = 79, com os números da conta de kit.
+    assert Decimal(depois["price"]) == Decimal("79")
+    assert [a["external_id"] for a in depois["catalogo"]["anuncios"]] == ["MLB200"]
+
+    r = await client.patch(f"/api/pricing/products/{a003_id}", json={"preco_catalogo": None})
+    assert r.status_code == 200, r.text
+    assert r.json()["preco_catalogo"] is None
+    vazio = await celula()
+    assert (vazio["price"], vazio["catalogo"]["bloqueio"]) == (None, "sem_preco_catalogo")
+
+
+@pytest.mark.asyncio
 async def test_filha_some_quando_a_base_some_do_grid(
     db: AsyncSession, client: AsyncClient, dono: User, cenario, auth_as: Callable,
 ):

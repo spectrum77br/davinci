@@ -202,10 +202,11 @@ const principal = async () => {
 
   // ---------- 5) gravar: o _patchProduct real com a API falsa
   {
-    const montar = (resposta) => {
+    const montar = (resposta, { admin = true } = {}) => {
       const chamadas = []
       const avisos = []
       const recalculos = []
+      const releituras = []
       const linha = { id: 'p1', sku: 'dg052', preco_catalogo: '674.50', cost_kit1: 900 }
       const ctx = {
         api: async (url, opts) => {
@@ -214,11 +215,12 @@ const principal = async () => {
           return { ...linha, ...opts.body }
         },
         grid: ref({ products: [linha] }), toast: { error: (...a) => avisos.push(a) },
-        recomputeCellsForProduct: (id) => recalculos.push(id), flash: () => {}, isAdmin: ref(true), loadGrid: async () => {},
+        recomputeCellsForProduct: (id) => recalculos.push(id), flash: () => {}, isAdmin: ref(admin),
+        loadGrid: async () => { releituras.push('grid') },
         loadLinhasDoCadastro: async () => {},
       }
       const m = modulo(['CODE_LINHAS_DO_CADASTRO', 'LINHAS_DO_CADASTRO', 'parseDec', 'nomeDaCelula', '_patchProduct'], ctx, ['_patchProduct'])
-      return { m, chamadas, avisos, recalculos, linha }
+      return { m, chamadas, avisos, recalculos, releituras, linha }
     }
     for (const [digitado, enviado] of [['1200', '1200.00'], ['1.200,50', '1200.50'], ['699,9', '699.90'], ['', null], ['—', null], ['0', null]]) {
       const t = montar()
@@ -226,7 +228,23 @@ const principal = async () => {
       assert.deepEqual(t.chamadas, [['/api/pricing/products/p1', 'PATCH', { preco_catalogo: enviado }]], `"${digitado}"`)
       assert.equal(t.linha.preco_catalogo, enviado, 'aparece na linha')
       assert.ok(t.recalculos.length >= 1 && t.recalculos.every((id) => id === 'p1'), 'as colunas ML Catálogo recalculam')
+      // Revisão: o bloqueio da célula de catálogo ("sem preço de catálogo", "mesmo anúncio") é do
+      // servidor — a grade é relida também para o administrador, senão a célula recalculada
+      // continuava bloqueada (não enviava) até recarregar a página.
+      assert.deepEqual(t.releituras, ['grid'], `"${digitado}": a grade é relida depois de gravar`)
       assert.deepEqual(t.avisos, [])
+    }
+    {
+      const t = montar(undefined, { admin: false })
+      await t.m._patchProduct('p1', 'preco_catalogo', '1300')
+      assert.deepEqual(t.releituras, ['grid'], 'quem não é administrador: a grade relida, como sempre')
+    }
+    {
+      // O kit (antes da carga da M-526) continua como era: o administrador recalcula aqui, sem reler.
+      const t = montar()
+      await t.m._patchProduct('p1', 'cost_kit1', '950')
+      assert.deepEqual(t.chamadas, [['/api/pricing/products/p1', 'PATCH', { cost_kit1: '950.00' }]])
+      assert.deepEqual(t.releituras, [], 'kit do administrador: sem reler a grade')
     }
     // Igual ao salvo: não envia.
     for (const igual of ['674,50', '674.5']) {

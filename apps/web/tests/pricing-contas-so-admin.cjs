@@ -123,7 +123,9 @@ assert.doesNotMatch(novo.slice(0, novo.indexOf('if (isAdmin.value)')), /kit_numb
 assert.match(novo, /if \(isAdmin\.value\) \{\s*body\.kit_number = newAcc\.kit_number \|\| 1\s*if \(newAcc\.commission && !ehMl\) body\.commission/)
 assert.match(funcao('recomputeCellsForProduct'), /if \(!grid\.value \|\| !isAdmin\.value\) return/)
 // M-529 (06/12/2026): as duas células que gravam na grade (custo/kit e Catálogo) mudam o preço: sem o `if (mudaPreco)`.
-assert.match(funcao('_patchProduct'), /flash\(id, field\)[\s\S]*?if \(isAdmin\.value\) recomputeCellsForProduct\(id\)\s*else if \(grid\.value\) void loadGrid\(\)/)
+// Quem não é ADM relê a grade (o preço vem do servidor); o ADM recalcula aqui e, no Catálogo, relê
+// também (revisão da M-529: o bloqueio da célula de catálogo é do servidor).
+assert.match(funcao('_patchProduct'), /flash\(id, field\)[\s\S]*?if \(isAdmin\.value\) recomputeCellsForProduct\(id\)\s*if \(grid\.value && \(!isAdmin\.value \|\| field === 'preco_catalogo'\)\) void loadGrid\(\)/)
 assert.match(setup, /kit_number: number \| null/)
 console.log('pricing contas só ADM: script ok')
 

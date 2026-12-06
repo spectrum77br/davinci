@@ -2776,8 +2776,12 @@ async function _patchProduct(id: string, field: string, raw: string) {
     // prices. A full loadGrid() here used to occasionally overwrite the
     // freshly-saved value with stale data, producing the "I typed 20 and
     // it snapped back to 4000" bug.
+    // M-529 (revisão): o Catálogo muda também o que só o servidor sabe da célula de catálogo — o
+    // bloqueio "sem preço de catálogo" e a disputa de anúncio entre linhas ("mesmo anúncio"). Sem
+    // reler, a célula recalculada continuava bloqueada (não enviava) até recarregar a página: a
+    // grade é relida também para o administrador (o número já foi recalculado aqui).
     if (isAdmin.value) recomputeCellsForProduct(id)
-    else if (grid.value) void loadGrid()
+    if (grid.value && (!isAdmin.value || field === 'preco_catalogo')) void loadGrid()
   } catch (e: any) {
     // M-526 (fechamento): a recusa da célula de custo/kit (409 "vem do cadastro") e as outras
     // recusas saem em português no aviso "Não salvou …", como as outras células da grade que

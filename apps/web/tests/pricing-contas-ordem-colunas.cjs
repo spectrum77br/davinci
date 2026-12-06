@@ -60,7 +60,7 @@ const codigo = js([
   `onMounted(() => {${/colunasOcultasContas\.value = ler[^\n]*\n\s*watch\(colunasOcultasContas,[^\n]*/.exec(setup)[0]}\n})`,
 ].join('\n'), ts.ModuleKind.ESNext)
 
-const contas = tpl.slice(tpl.indexOf("tab === 'contas'"), tpl.indexOf("tab === 'produtos'"))
+const contas = tpl.slice(tpl.indexOf("tab === 'contas'"), tpl.indexOf("tab === 'tabela'")) // M-529: a seção da sub-aba Produtos (que vinha depois) saiu; a de Vendas é a seguinte
 const iMenu = contas.indexOf('>', contas.indexOf('data-menu-layout-contas')) + 1
 const menu = contas.slice(iMenu, contas.indexOf('</PopoverContent>', iMenu))
 const tela = compileTemplate({
