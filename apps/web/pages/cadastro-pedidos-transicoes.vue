@@ -761,7 +761,8 @@ await load()
             <td :colspan="nColunas" class="text-center py-6 text-xs text-muted-foreground">Nenhuma transição com estes filtros.</td>
           </tr>
           <!-- A dica da linha: "Usada N vezes de … a …" (pelo histórico; sem uso, sem dica). M-543:
-               clicar na linha abre a janela (só para quem mexe). -->
+               clicar na linha abre a janela (só para quem mexe); pelo teclado, Tab até a linha e
+               Enter (o lápis de antes também era de teclado). -->
           <tr
             v-for="t in transicoesVisiveis"
             :key="t.id"
@@ -769,7 +770,9 @@ await load()
             :class="{ 'cursor-pointer': podeEditar }"
             :title="dicaUsos(t)"
             :data-transicao="par(t)"
+            :tabindex="podeEditar ? 0 : undefined"
             @click="abrirLinha(t)"
+            @keydown.enter.self="abrirLinha(t)"
           >
             <td v-if="podeEditar" class="px-2 py-1 text-center" data-coluna="selecao" @click.stop>
               <input

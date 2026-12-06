@@ -305,7 +305,7 @@ const script = descriptor.scriptSetup.content
   const linha = tpl.slice(tpl.lastIndexOf('<tr', iLinha), tpl.indexOf('</tr>', iLinha))
   assert.ok(linha.length > 0, 'as linhas vêm de transicoesVisiveis')
   // M-543: a linha inteira abre a janela (cursor de mão só para quem mexe).
-  assert.match(linha, /^<tr\s+v-for="t in transicoesVisiveis"\s+:key="t\.id"\s+class="h-8"\s+:class="\{ 'cursor-pointer': podeEditar \}"\s+:title="dicaUsos\(t\)"\s+:data-transicao="par\(t\)"\s+@click="abrirLinha\(t\)"\s*>/, 'linha de 32px, dica, clique abre')
+  assert.match(linha, /^<tr\s+v-for="t in transicoesVisiveis"\s+:key="t\.id"\s+class="h-8"\s+:class="\{ 'cursor-pointer': podeEditar \}"\s+:title="dicaUsos\(t\)"\s+:data-transicao="par\(t\)"\s+:tabindex="podeEditar \? 0 : undefined"\s+@click="abrirLinha\(t\)"\s+@keydown\.enter\.self="abrirLinha\(t\)"\s*>/, 'linha de 32px, dica, clique (e Enter) abre')
   // A caixinha de seleção: a 1ª, só para quem mexe; a célula segura o clique (não abre a janela).
   assert.match(linha, /<td v-if="podeEditar" class="px-2 py-1 text-center" data-coluna="selecao" @click\.stop>\s*<input\s+type="checkbox"\s+class="size-4 align-middle cursor-pointer accent-primary"\s+:checked="selecionada\(t\)"\s+:aria-label="`Selecionar \$\{par\(t\)\}`"\s+data-selecionar\s+@change="alternarSelecao\(t\)"\s*\/>\s*<\/td>/)
   assert.match(linha, /<td class="px-2 py-1 truncate text-left" data-coluna="origem">\{\{ t\.origem\.nome \}\}<\/td>/)
@@ -496,6 +496,7 @@ const so = (...marcadas) => Object.fromEntries(ACOES.map((c) => [c, marcadas.inc
     assert.doesNotMatch(tab, />Ações<|>Reserva</, 'sem a coluna Ações e sem a Reserva')
     const linhasHtml = [...tab.matchAll(/<tr class="h-8 cursor-pointer"[^>]*data-transicao="([^"]+)"/g)].map((m) => m[1].replace(/&gt;/g, '>'))
     assert.deepEqual(linhasHtml, pares(estado.linhas), 'as 38 na tela, na ordem, com a mão do clique')
+    assert.equal((tab.match(/data-transicao="[^"]+" tabindex="0">/g) || []).length, 38, 'a linha recebe o Tab (Enter abre)')
     // Os números da carga: 36 Ativas, 1 Estornar contas, 9 Estornar estoque, 6 Lançar estoque e
     // (M-543) 0 Lançar contas, 13 Retornar reserva, 3 Lançar reserva.
     const marcadas = (campo) => (tab.match(new RegExp(`data-coluna="${campo}"><span class="inline-flex align-middle" data-caixinha-acao(="")?><input type="checkbox" class="size-4 pointer-events-none accent-primary" checked tabindex="-1" aria-disabled="true"`, 'g')) || []).length
@@ -581,6 +582,7 @@ const so = (...marcadas) => Object.fromEntries(ACOES.map((c) => [c, marcadas.inc
       assert.equal((tab.match(/<th\b/g) || []).length, 9, 'as nove colunas, sem a da seleção')
       assert.equal((tab.match(/<col\b/g) || []).length, 9)
       assert.match(tab, /<tr class="h-8" title="Usada 455 vezes/, 'sem a mão do clique')
+      assert.doesNotMatch(tab, /tabindex="0"/, 'nem o Tab na linha')
       await estado.abrirLinha(estado.linhas[0])
       assert.equal(estado.cadAberto, false, 'clicar na linha não abre')
       estado.alternarSelecao(estado.linhas[0])
@@ -1082,6 +1084,16 @@ const so = (...marcadas) => Object.fromEntries(ACOES.map((c) => [c, marcadas.inc
     await clicar(linhaDe('Em aberto → Atendido').querySelector('[data-coluna="status"]'))
     assert.ok(janela())
     await clicar('[data-acao="cancelar"]')
+    // Pelo teclado: Enter na linha abre; Enter vindo da caixinha de seleção não.
+    const enter = async (no) => {
+      no.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      await esperar()
+    }
+    await enter(linhaDe('Atendido → Em aberto').querySelector('[data-selecionar]'))
+    assert.equal(janela(), null, 'Enter na caixinha não abre')
+    await enter(linhaDe('Atendido → Em aberto'))
+    assert.equal(janela()?.querySelector('h3').textContent, 'Editar cadastro', 'Enter na linha abre')
+    await clicar('[data-acao="fechar"]')
     // A caixinha de seleção NÃO abre a janela: marca a linha.
     const tr = linhaDe('Em digitação → Cancelado')
     await clicar(tr.querySelector('[data-selecionar]'))
