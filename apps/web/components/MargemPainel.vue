@@ -696,9 +696,24 @@ function margemFinal(r: MarketplaceRow): number | null {
   const m = r.margem_pos_reembolso
   return (m == null || m === 0) ? r.margem_bling : m
 }
+// M-535 (06/12/2026): item sem mínima (M-506) — texto curto no lugar do número na coluna
+// Mínima (a frase inteira vai na dica). O Excel repete (margem_xlsx.py _MINIMA_CURTA).
+const MINIMA_CURTA: Record<string, string> = {
+  sem_categoria: 'sem categoria',
+  sem_conta: 'sem conta',
+  sem_minima: 'sem mínima',
+}
+function minimaCurta(r: MarketplaceRow): string | null {
+  if (r.margem_minima != null || !r.motivo_sem_minima) return null
+  return MINIMA_CURTA[r.motivo_sem_minima.codigo] ?? null
+}
 function margemFinalCls(r: MarketplaceRow): string {
   const m = margemFinal(r)
   if (m == null) return ''
+  // Item com motivo: vermelha só quando o servidor marca margem baixa.
+  if (r.margem_minima == null && r.motivo_sem_minima) {
+    return r.attention_margem ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'
+  }
   const ref = r.margem_minima != null ? r.margem_minima : 0
   return m >= ref ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'
 }
@@ -1577,10 +1592,11 @@ const rangeEnd = computed(() => Math.min(page.value * PAGE_SIZE, total.value))
             </td>
             <td
               class="px-2 py-1 tabular-nums whitespace-nowrap"
-              :class="[!embutido && 'text-right text-muted-foreground bg-blue-50/40 dark:bg-blue-900/10', r.motivo_sem_minima && 'cursor-help']"
+              :class="[!embutido && 'text-muted-foreground bg-blue-50/40 dark:bg-blue-900/10', minimaCurta(r) ? 'text-center' : (!embutido && 'text-right'), r.motivo_sem_minima && 'cursor-help']"
               :title="r.motivo_sem_minima?.frase || undefined"
             >
-              {{ pct(r.margem_minima) }}
+              <span v-if="minimaCurta(r)" class="text-[12px] font-normal text-red-600">{{ minimaCurta(r) }}</span>
+              <template v-else>{{ pct(r.margem_minima) }}</template>
               <span
                 v-if="r.data_especial"
                 class="ml-1 inline-block rounded bg-amber-100 dark:bg-amber-900/40 px-1 py-px text-[10px] font-medium text-amber-800 dark:text-amber-300 align-middle"

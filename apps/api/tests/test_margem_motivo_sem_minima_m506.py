@@ -282,13 +282,21 @@ async def test_item_sem_minima_nao_e_liberado_e_diz_o_porque(
     )
     assert pedido in {i["pedido_bling"] for i in resp.json()["items"]}
 
-    # Excel abre, sem "None" nem "NaN"; a mínima fica vazia.
+    # Excel abre, sem "None" nem "NaN"; na Margem Mínima, o texto curto do motivo (M-535),
+    # o mesmo da coluna Mínima da tela, como texto simples e sem cor.
     resp = await client.get("/api/margens/marketplace/export.xlsx?situacao=all")
     assert resp.status_code == 200
     planilha = load_workbook(BytesIO(resp.content)).active
     cabecalho, *dados = list(planilha.iter_rows(values_only=True))
     (linha,) = [dict(zip(cabecalho, r, strict=True)) for r in dados]
-    assert linha["Margem Mínima"] is None
+    assert linha["Margem Mínima"] == {
+        "sem_categoria": "sem categoria",
+        "sem_conta": "sem conta",
+        "sem_minima": "sem mínima",
+    }[codigo]
+    col = cabecalho.index("Margem Mínima") + 1
+    celula = planilha.cell(row=2, column=col)
+    assert celula.data_type == "s"  # texto simples, não número
     assert not {"None", "NaN", "nan"} & {str(v) for v in linha.values() if v is not None}
 
     # Painel do Atendimento: acusa e a frase vai no lugar do número.

@@ -83,6 +83,22 @@ def _hora(v: object) -> str:
     return (v.astimezone(_SP) if v.tzinfo else v).strftime("%H:%M")
 
 
+# M-535 (06/12/2026): item sem mínima (M-506) — o texto curto no lugar do número, como a
+# coluna Mínima da tela (MINIMA_CURTA do MargemPainel.vue; mudou lá, muda aqui).
+_MINIMA_CURTA = {
+    "sem_categoria": "sem categoria",
+    "sem_conta": "sem conta",
+    "sem_minima": "sem mínima",
+}
+
+
+def _margem_minima(r: Mapping) -> float | str | None:
+    minima = _f(r["margem_minima"])
+    if minima is not None:
+        return minima
+    return _MINIMA_CURTA.get(r.get("motivo_sem_minima_codigo") or "")
+
+
 def _motivo(r: Mapping) -> str:
     motivos = []
     if r["attention_margem"]:
@@ -128,7 +144,7 @@ def build_margem_xlsx(
         colunas.append(("Lucro", _lucro, _BRL))
     colunas += [
         ("Margem Final", _margem_final, _PCT),
-        ("Margem Mínima", lambda r: _f(r["margem_minima"]), _PCT),
+        ("Margem Mínima", _margem_minima, _PCT),
         ("Situação", lambda r: r["situacao"] or "", None),
         ("Status", lambda r: r["status"] or "", None),
         ("Motivo", _motivo, None),
