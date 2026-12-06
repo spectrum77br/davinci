@@ -292,8 +292,11 @@ const script = descriptor.scriptSetup.content
     assert.match(bloco, /<input\s+v-else\s+type="checkbox"\s+class="size-4 accent-primary"\s+checked\s+disabled/, 'Novo: marcada e travada')
     assert.match(bloco, /cadEditando \? 'Obedece a margem mínima' : 'Obedece a margem mínima \*'/)
     assert.match(bloco, /<p class="mt-1 text-\[11px\] text-muted-foreground" data-aviso="margem-minima">/, '11px cinza')
-    assert.ok(bloco.includes("'Desmarcada: a categoria pode vender abaixo da margem mínima e não entra no Custo total das contas.'"))
-    assert.ok(bloco.includes("'Toda categoria nova obedece. Depois de criada, desmarque na tabela se ela puder vender abaixo da margem mínima.'"))
+    // M-536 (06/12/2026): a dica que já existia ganha, no fim, a regra da M-497/M-506.
+    const FIM = ' Marcada: o pedido usa a Margem mínima da conta. Desmarcada: o item é liberado no pedido com margem a partir de 0%; abaixo de 0% fica Pendente na tela Margem.'
+    assert.ok(bloco.includes(`'Desmarcada: a categoria pode vender abaixo da margem mínima e não entra no Custo total das contas.${FIM}'`))
+    assert.ok(bloco.includes(`'Toda categoria nova obedece. Depois de criada, desmarque na tabela se ela puder vender abaixo da margem mínima.${FIM}'`))
+    assert.equal((bloco.match(/data-aviso="margem-minima"/g) || []).length, 1, 'nenhuma dica nova')
   }
   // M-148: a janela, sem o menu Tabela. Produtos: Tipo (tiposDoMenu) e Nome. Categoria de venda:
   // Centro de custo (menu no Novo cadastro, travado no lápis) e Nome.

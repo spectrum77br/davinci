@@ -1084,8 +1084,8 @@ async function confirmarExclusao() {
           <p class="mt-1 text-[11px] text-muted-foreground" data-aviso="margem-minima">
             {{
               cadEditando
-                ? 'Desmarcada: a categoria pode vender abaixo da margem mínima e não entra no Custo total das contas.'
-                : 'Toda categoria nova obedece. Depois de criada, desmarque na tabela se ela puder vender abaixo da margem mínima.'
+                ? 'Desmarcada: a categoria pode vender abaixo da margem mínima e não entra no Custo total das contas. Marcada: o pedido usa a Margem mínima da conta. Desmarcada: o item é liberado no pedido com margem a partir de 0%; abaixo de 0% fica Pendente na tela Margem.'
+                : 'Toda categoria nova obedece. Depois de criada, desmarque na tabela se ela puder vender abaixo da margem mínima. Marcada: o pedido usa a Margem mínima da conta. Desmarcada: o item é liberado no pedido com margem a partir de 0%; abaixo de 0% fica Pendente na tela Margem.'
             }}
           </p>
         </div>

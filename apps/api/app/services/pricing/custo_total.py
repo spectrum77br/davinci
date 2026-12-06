@@ -53,8 +53,11 @@ ativa, por sort_order, continua sendo a margin{N} (`margens_do_calculo`). A
 marcação NUNCA tira o teto: se nenhuma ativa do centro obedece, ou se todas as
 que obedecem estão sem marg na conta (no par do ML, nas duas linhas), valem
 todas as ativas, como antes da M-322 (e sem marg nenhuma, vazio). Nenhum nome
-de categoria é procurado aqui. A outra margem mínima (a que segura o pedido:
-`segments.min_margin`, `produto_regras.margem_min`, 9%) não muda.
+de categoria é procurado aqui. Desde a M-497/M-506 (05/12/2026), a mínima que
+segura o pedido na Margem é esta mesma Margem mínima da conta (categoria que
+não obedece: 0; sem categoria, sem conta ou sem Margem mínima: o item não é
+liberado — routers/margens._MARGEM_MINIMA_SQL). A mínima antiga
+(`segments.min_margin`, `produto_regras.margem_min`, 9%) não decide mais nada.
 
 Mudar a Margem mínima, uma margem ou a comissão NÃO é recusado se o Custo total
 calculado ficar abaixo do que já está gravado (M-94: Desconto + o maior entre

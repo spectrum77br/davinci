@@ -166,8 +166,12 @@ class PricingAccount(Base, TimestampMixin):
     # servidor (services/pricing/custo_total.custo_total_pela_margem_minima).
     # Fora do cálculo do preço. M-497 (05/12/2026): é a mínima que segura o
     # pedido na Margem quando a categoria de venda do item obedece a margem
-    # mínima (routers/margens._MARGEM_MINIMA_SQL); a "Margem Mín" da categoria
-    # e a do produto só valem quando não há conta/categoria ou ela está vazia.
+    # mínima (routers/margens._MARGEM_MINIMA_SQL); categoria que não obedece
+    # tem mínima 0. M-506 (05/12/2026): a mínima antiga (produto, categoria,
+    # Queima de estoque, 9%) não decide mais nada — item sem categoria de
+    # venda, sem conta ou com esta coluna vazia não é liberado e ganha um
+    # motivo (_MOTIVO_SEM_MINIMA_SQL). A Condição de venda do produto vigente
+    # continua valendo por cima.
     margem_minima_pct: Mapped[Decimal | None] = mapped_column(Numeric(5, 2), nullable=True)
     # M-53 (migration 0511): o Clássico e o Premium da mesma conta ML de kit
     # têm o mesmo `par_id` (nas outras linhas NULL). A aba Contas mostra o par

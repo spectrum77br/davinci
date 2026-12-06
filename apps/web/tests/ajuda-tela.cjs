@@ -351,8 +351,7 @@ async function principal() {
       'já nasce com Clássico e Premium', 'Atualizar › Conferir', 'não mudam o preço da Tabela', 'permissão de editar Contas',
       'fica lembrado neste navegador',
       // M-85/M-86 (26/11/2026): a Margem mínima da conta e o Custo total calculado por ela.
-      'só o administrador vê e muda', 'diferente da \\"Margem Mín\\" da categoria de venda e da do produto',
-      'seguram o pedido na Margem', 'esta define o Custo total', 'arredondado para baixo', 'Frete não entra',
+      'só o administrador vê e muda', 'arredondado para baixo', 'Frete não entra',
       'números de exemplo', 'Custo total 9%', 'é calculado e não se digita', 'borda vermelha até alguém corrigir',
       'baixar Afiliado, Desconto ou Ads um de cada vez', 'o que aumenta a soma continua recusado',
       // M-94: a venda vem por Ads ou por afiliado; o teto vale para o maior dos dois.
@@ -372,6 +371,20 @@ async function principal() {
       assert.ok(mm.endsWith('Categoria desmarcada em Cadastros › Categoria de venda fica fora deste cálculo.'), 'a frase nova no fim do item')
       for (const antigo of ['a menor marg da conta e a Margem mínima', 'uma marg ou a comissão.']) {
         assert.ok(!tudoC.includes(antigo), `saiu: ${antigo}`)
+      }
+    }
+    // M-536 (06/12/2026): a Margem mínima da conta é a que segura o pedido na Margem (M-497/M-506).
+    // A ajuda é uma só para os três centros de custo (Celular, Eletro, Mala).
+    {
+      const mm = secaoC('Colunas').itens.find((i) => i.termo === 'Margem mínima (ADM)').texto
+      const NOVA = 'É a menor margem aceita nos pedidos desta conta neste centro de custo: o item de pedido com margem abaixo dela não é liberado na tela Margem, salvo produto com Condição de venda vigente. Não vale para a categoria de venda com a caixinha Obedece a margem mínima desmarcada, que tem piso de 0%. Também entra no cálculo do Custo total.'
+      assert.ok(mm.startsWith(`margem mínima (%) da conta; só o administrador vê e muda. ${NOVA} Preenchida, o Custo total sai do caso mais apertado da conta`),
+        'a frase nova logo depois de "só o administrador vê e muda", e o resto como estava')
+      for (const antigo of ['diferente da "Margem Mín"', 'seguram o pedido na Margem', 'esta define o Custo total']) {
+        assert.ok(!mm.includes(antigo), `saiu: ${antigo}`)
+      }
+      for (const centro of ['Celular', 'Eletro', 'Mala']) {
+        assert.ok(!mm.includes(centro), `a ajuda não muda por centro (${centro})`)
       }
     }
     // O SFC inteiro continua compilando.
