@@ -468,9 +468,10 @@ async def resolver_para_envio(
 
 
 async def linhas_do_departamento(session: AsyncSession) -> LinhasDoDepartamento:
-    """Todas as linhas da Tabela de Preços (id, departamento, SKU), para o
-    resolvedor saber o que é de OUTRA linha. Uma consulta de segmentos e uma
-    de linhas (são poucas dezenas)."""
+    """Todas as linhas ATIVAS da Tabela de Preços (id, departamento, SKU), para
+    o resolvedor saber o que é de OUTRA linha. Uma consulta de segmentos e uma
+    de linhas (são poucas dezenas). M-526 item 5: a linha inativa (ficou sem
+    produto do cadastro) não casa com anúncio — nem tira o anúncio de outra."""
     segs = {
         s.id: s for s in (await session.execute(select(Segment))).scalars().all()
     }
@@ -486,7 +487,9 @@ async def linhas_do_departamento(session: AsyncSession) -> LinhasDoDepartamento:
 
     rows = (
         await session.execute(
-            select(PricingProduct.id, PricingProduct.segment_id, PricingProduct.sku)
+            select(PricingProduct.id, PricingProduct.segment_id, PricingProduct.sku).where(
+                PricingProduct.is_active.is_(True)
+            )
         )
     ).all()
     return LinhasDoDepartamento.de((pid, _raiz(seg), sku) for pid, seg, sku in rows)
@@ -731,6 +734,9 @@ async def push_one(
                 and_(
                     PricingProduct.id == product_id,
                     user_scope(PricingProduct, user),
+                    # M-526 item 5: linha inativa (ficou sem produto do cadastro) não casa com
+                    # anúncio — não manda preço (a tela Vendas também não a mostra).
+                    PricingProduct.is_active.is_(True),
                 )
             )
         )

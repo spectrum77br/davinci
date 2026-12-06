@@ -662,6 +662,30 @@ async def test_put_antes_da_carga_nao_pede(db: AsyncSession, cena, client, auth_
     assert fila.jobs == []
 
 
+# ================================================================ item 5: linha inativa
+
+
+async def test_linha_inativa_sai_da_tela_e_nao_casa_com_anuncio(
+    db: AsyncSession, carregada, client: AsyncClient, auth_as
+):
+    """Item 5: a linha desativada (ficou sem produto do cadastro; nunca é apagada) não aparece na
+    grade da tela Vendas, não manda preço e não tira anúncio de outra linha."""
+    from app.services.pricing import push
+
+    admin = await db.get(User, carregada.admin)
+    auth_as(admin)
+    velho, c50 = carregada.linha["velho"], carregada.linha["c50"]
+    assert (await p1._linhas(db))[velho]["is_active"] is False
+    r = await client.get("/api/pricing/grid", params={"department": "celular"})
+    assert r.status_code == 200, r.text
+    ids = {p["id"] for p in r.json()["products"]}
+    assert str(c50) in ids and str(velho) not in ids
+    linhas = await push.linhas_do_departamento(db)
+    assert velho not in linhas.por_dept["celular"] and c50 in linhas.por_dept["celular"]
+    out = await push.push_one(db, user=admin, account_id=carregada.conta["k1"], product_id=velho)
+    assert (out.ok, out.code) == (False, "product_not_found")
+
+
 # ================================================================ item 8: as rotas recusam
 
 

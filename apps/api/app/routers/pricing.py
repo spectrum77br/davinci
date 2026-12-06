@@ -2045,7 +2045,11 @@ async def get_grid(
     department: str | None = Query(None),
 ) -> PricingGridOut:
     roots_by_id, leaves_by_id, root_id_by_slug = await _segment_index(session)
-    products_stmt = select(PricingProduct).where(user_scope(PricingProduct, user))
+    # M-526 item 5: a linha inativa (ficou sem produto do cadastro; nunca é apagada) sai da
+    # tela Vendas e não casa com anúncio.
+    products_stmt = select(PricingProduct).where(
+        user_scope(PricingProduct, user), PricingProduct.is_active.is_(True)
+    )
     rid: UUID | None = None
     if department:
         rid = root_id_by_slug.get(department)
