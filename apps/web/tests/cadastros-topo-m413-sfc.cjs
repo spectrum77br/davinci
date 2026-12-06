@@ -15,6 +15,9 @@
 //    rolagem não corta; o da última linha também não);
 //  - as cores só pelo tema (Amarelo e Azul com --primary próprio); nada cita o Bling;
 //  - PageHeader, RouteTabs, CadastrosSubAbas e o .abas-padrao sem mudança deste pedido.
+// M-543 (06/12/2026): em Pedidos transições o "+ Novo cadastro" virou "+ Incluir" (branco, como
+// Estoque › Produtos) e a barra ganhou, à direita (ml-auto), Selecionar todos | lixeira | contador;
+// a moldura foi a 1152px (max-w-6xl) com as dez colunas. O resto da barra segue o M-413.
 // Só código e HTML de SSR; nenhuma rede.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -180,7 +183,8 @@ function fileiras(h) {
     'pages/cadastro-produtos.vue': { novo: 'isAdmin', barra: ['layout', 'excel', 'atualizar', 'novo-cadastro'], moldura: 'max-w-3xl' },
     'pages/cadastros/lojas.vue': { novo: 'canEdit', barra: ['busca', 'atualizar', 'novo-cadastro', 'contador'], moldura: null },
     'pages/cadastro-centro-custo.vue': { novo: 'isAdmin', barra: ['atualizar', 'novo-cadastro'], moldura: 'max-w-3xl' },
-    'pages/cadastro-pedidos-transicoes.vue': { novo: 'podeEditar', barra: ['layout', 'excel', 'atualizar', 'novo-cadastro'], moldura: 'max-w-5xl' },
+    // M-543: + Incluir (branco) no lugar do + Novo cadastro; a seleção à direita; moldura de 1152px.
+    'pages/cadastro-pedidos-transicoes.vue': { novo: 'podeEditar', incluir: true, barra: ['layout', 'excel', 'atualizar', 'incluir'], moldura: 'max-w-6xl' },
   }
   {
     // As sub-abas de cada página (definePageMeta.path) = as 14 menos Marcas e Redes sociais.
@@ -195,7 +199,7 @@ function fileiras(h) {
     assert.equal(subabas.length, 12, '12 sub-abas')
     assert.deepEqual([...subabas].sort(), [...doPedido].sort(), 'as 14 menos Marcas e Redes sociais')
   }
-  for (const [rel, { novo, barra, moldura }] of Object.entries(PAGINAS)) {
+  for (const [rel, { novo, incluir, barra, moldura }] of Object.entries(PAGINAS)) {
     const fonte = ler(rel)
     const { descriptor } = parse(fonte)
     const t = descriptor.template.content
@@ -207,15 +211,25 @@ function fileiras(h) {
     // símbolos de hoje; o + Novo cadastro só de quem pode.
     const b = t.slice(t.indexOf('<template #barra>'), t.indexOf('</template>', t.indexOf('<template #barra>')))
     assert.ok(b.length > 0, `${rel}: a barra no topo`)
-    const marca = { layout: 'data-acao="layout"', excel: 'data-acao="excel"', atualizar: 'data-acao="atualizar"', 'novo-cadastro': 'data-acao="novo-cadastro"', busca: 'data-campo="busca"', contador: 'data-contador' }
+    const marca = { layout: 'data-acao="layout"', excel: 'data-acao="excel"', atualizar: 'data-acao="atualizar"', 'novo-cadastro': 'data-acao="novo-cadastro"', incluir: 'data-acao="incluir"', busca: 'data-campo="busca"', contador: 'data-contador' }
     const pos = barra.map((k) => b.indexOf(marca[k]))
     assert.ok(pos.every((x, k) => x > 0 && (k === 0 || x > pos[k - 1])), `${rel}: ${barra.join(' | ')}`)
     for (const btn of b.slice(0, b.indexOf('<PopoverPortal>') > 0 ? b.indexOf('<PopoverPortal>') : undefined).match(/<button\b[^>]*>/g)) {
       assert.match(btn, /class="btn btn-sm (btn-primary )?h-7 py-0"/, `${rel}: botão de 28px (12px/500): ${btn}`)
     }
     assert.match(b, /class="btn btn-sm btn-primary h-7 py-0"[^>]*data-acao="atualizar"[^>]*>\s*<RefreshCw class="size-4 mr-1"[^>]*\/> Atualizar/, `${rel}: Atualizar cheio, com o símbolo de hoje`)
-    assert.match(b, new RegExp(`<button v-if="${novo}" class="btn btn-sm btn-primary h-7 py-0" data-acao="novo-cadastro"[^>]*>\\s*<Plus class="size-4 mr-1" \\/> Novo cadastro`), `${rel}: + Novo cadastro só de quem pode`)
-    assert.doesNotMatch(b, /btn-ghost|<Button\b|ml-auto|justify-end/, `${rel}: tudo da esquerda`)
+    if (incluir) {
+      // M-543: "+ Incluir" branco (sem btn-primary), só de quem pode; à direita, só o grupo da seleção.
+      assert.match(b, new RegExp(`<button v-if="${novo}" type="button" class="btn btn-sm h-7 py-0" data-acao="incluir"[^>]*>\\s*<Plus class="size-4 mr-1" \\/> Incluir`), `${rel}: + Incluir só de quem pode`)
+      assert.doesNotMatch(b, /novo-cadastro|Novo cadastro/, `${rel}: saiu o + Novo cadastro`)
+      const direita = b.indexOf('<div class="ml-auto mr-[max(0px,calc(100%_-_72rem))] flex items-center gap-2" data-selecao>')
+      assert.ok(direita > b.indexOf('</PopoverRoot>'), `${rel}: a seleção à direita, depois dos botões`)
+      assert.doesNotMatch(b.slice(0, direita), /btn-ghost|<Button\b|ml-auto|justify-end/, `${rel}: os botões da esquerda`)
+      assert.equal((b.match(/ml-auto/g) || []).length, 1, `${rel}: só a seleção à direita`)
+    } else {
+      assert.match(b, new RegExp(`<button v-if="${novo}" class="btn btn-sm btn-primary h-7 py-0" data-acao="novo-cadastro"[^>]*>\\s*<Plus class="size-4 mr-1" \\/> Novo cadastro`), `${rel}: + Novo cadastro só de quem pode`)
+      assert.doesNotMatch(b, /btn-ghost|<Button\b|ml-auto|justify-end/, `${rel}: tudo da esquerda`)
+    }
     // O menu do Layout: preso no botão (sem âncora), alinhado à esquerda dele, sem sair da tela.
     assert.doesNotMatch(fonte, /PopoverAnchor/, `${rel}: sem âncora`)
     if (barra.includes('layout')) {
