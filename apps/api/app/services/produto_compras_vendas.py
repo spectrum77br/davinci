@@ -38,6 +38,7 @@ REGRAS:
 
 from __future__ import annotations
 
+import time
 from collections.abc import Iterable
 from typing import Any
 
@@ -74,6 +75,10 @@ MSG_INTERRUPTOR = "{nome}: mande Sim (true) ou Não (false)."
 ROTA_TIPOS_ERP = "/api/erp-local/catalog/tipos"
 ATOR_ERP = "davinci-api/compras-kit"
 TIMEOUT_LEITURA = 3.0
+# Para MOSTRAR (lista do Produtos 2, Pedidos 2, tela Compras), a resposta certa do ERP vale 60 s:
+# a lista pede em pedaços e cada pedaço perguntaria de novo. Para LIGAR Compras, sempre pergunta.
+CACHE_LEITURA_SEGUNDOS = 60.0
+_cache_leitura: dict[str, Any] = {"em": 0.0, "produtos": None}
 TIMEOUT_GRAVAR = 8.0
 
 
@@ -150,13 +155,34 @@ async def tipos_do_erp(timeout: float) -> list[dict] | None:
     ]
 
 
-async def kits_do_erp(session: AsyncSession, timeout: float) -> set[str] | None:
+def limpar_cache_leitura() -> None:
+    _cache_leitura.update(em=0.0, produtos=None)
+
+
+async def _tipos(timeout: float, *, guardado: bool) -> list[dict] | None:
+    agora = time.monotonic()
+    if (
+        guardado
+        and _cache_leitura["produtos"] is not None
+        and agora - _cache_leitura["em"] < CACHE_LEITURA_SEGUNDOS
+    ):
+        return _cache_leitura["produtos"]
+    produtos = await tipos_do_erp(timeout)
+    if produtos is not None:
+        _cache_leitura.update(em=agora, produtos=produtos)
+    return produtos
+
+
+async def kits_do_erp(
+    session: AsyncSession, timeout: float, *, guardado: bool = False
+) -> set[str] | None:
     """Os números (sku_base, com as tags de Cadastros daqui) que são kit no Produtos 2, com a regra
     do cadastro: kit num código não excluído; se todos os códigos do número estão excluídos, kit
-    em qualquer um. None = o ERP não respondeu."""
+    em qualquer um. None = o ERP não respondeu. `guardado`: aceita a resposta dos últimos 60 s
+    (só para mostrar)."""
     from app.services.produto_regras import sku_base  # lazy: produto_regras importa este módulo
 
-    produtos = await tipos_do_erp(timeout)
+    produtos = await _tipos(timeout, guardado=guardado)
     if produtos is None:
         return None
     tags = await tags_de_envio(session)
@@ -188,7 +214,7 @@ async def kits(
     saida = await _kits_do_cadastro(session, todas)
     resto = {b for b in todas if b not in saida}
     if resto:
-        do_erp = await kits_do_erp(session, timeout)
+        do_erp = await kits_do_erp(session, timeout, guardado=True)
         if do_erp:
             saida |= resto & do_erp
     return saida

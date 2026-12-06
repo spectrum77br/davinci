@@ -1116,3 +1116,30 @@ async def test_carga_vendas_desfazer_com_copia_antiga_e_recusado(cena, db, capsy
         assert await carga525.desfazer(db) == 3
     finally:
         await _apagar_copias(db)
+
+
+async def test_mostrar_guarda_a_resposta_do_erp_por_60s_e_ligar_sempre_pergunta(
+    db, cena, monkeypatch
+):
+    """A lista pede em pedaços: para MOSTRAR, a resposta certa do ERP vale 60 s (uma pergunta só);
+    para LIGAR Compras, pergunta sempre. Resposta errada (None) não fica guardada."""
+    chamadas: list[float] = []
+    resposta: list = [None]
+
+    async def erp(timeout: float):
+        chamadas.append(timeout)
+        return resposta[0]
+
+    monkeypatch.setattr(pcv, "tipos_do_erp", erp)
+    assert await pcv.kits(db, ["b026.12.24"]) == set()
+    assert len(chamadas) == 1  # sem resposta: nada guardado, a próxima pergunta de novo
+    resposta[0] = [{"sku": "b026.12.24", "kit": True, "excluido": False}]
+    for _ in range(3):
+        assert await pcv.kits(db, ["b026.12.24", "b113.20"]) == {"b026.12.24"}
+    assert len(chamadas) == 2
+    with pytest.raises(pcv.CompraVendaRecusadaError):
+        await pcv.conferir_ligar_compras(db, "b026.12.24")
+    assert chamadas[-1] == pcv.TIMEOUT_GRAVAR and len(chamadas) == 3
+    monkeypatch.setitem(pcv._cache_leitura, "em", pcv._cache_leitura["em"] - 61)
+    await pcv.kits(db, ["b026.12.24"])
+    assert len(chamadas) == 4

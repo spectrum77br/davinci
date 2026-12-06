@@ -1026,6 +1026,8 @@ def _erp_sem_kits_m518(monkeypatch):
     existe no Produtos 2 põe a resposta dele; o da pergunta usa a função de verdade."""
     from app.services import produto_compras_vendas as pcv
 
+    pcv.limpar_cache_leitura()
+
     async def _nenhum(timeout: float) -> list[dict]:
         return []
 
