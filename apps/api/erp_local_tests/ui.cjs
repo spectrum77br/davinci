@@ -7432,6 +7432,74 @@ test('Modelo da mala/M-212/M-514: the Excel has Produto modelo and Modelo do cer
  file=await e.download();assert.deepEqual(file.rows,antes);
 });
 
+// M-515 (06/12/2026): a regra da mala (product-title.js). No Centro de custo Mala a Descrição perde as palavras do
+// Produto modelo, o "dt" solto, o "tamanho N" repetido no fim e o parêntese do fabricante (fica só a
+// característica: Premium, Trava Tripla, Trava Dupla, Duplo); a mala simples fica "Mala tamanho …" e o kit de
+// malas vira "Kit Malas tamanho …". Os casos são os mesmos do servidor (tests/test_estoque_movimentacao.py) e de
+// Compras (apps/web/tests/importacao-titulo-limpo.cjs). O Nome não muda e a busca continua no nome inteiro.
+const malaCasos=JSON.parse(fs.readFileSync(path.join(__dirname,'titulo_mala_casos.json'),'utf8'));
+test('M-515: the shared cases — tituloLimpo with the Produto modelo and the Centro de custo; without them, or in another centro, the Descrição of today',async()=>{
+ const {dom}=await setup(),limpo=dom.window.eval('tituloLimpo');
+ assert.ok(malaCasos.length>=20);
+ for(const c of malaCasos){
+  const args=[c.nome,c.cor,c.condicoes,c.china],r=limpo(...args,c.produto);
+  assert.equal(limpo(...args).texto,c.hoje,c.codigo);
+  assert.deepEqual([r.texto,r.tirouMala],[c.esperado,c.esperado!==c.hoje],c.codigo);
+  for(const produto of [undefined,null,{},'Mala',{...c.produto,centro:'Celular'},{...c.produto,centro:'—'}])
+   assert.equal(JSON.stringify(limpo(...args,produto)),JSON.stringify({...limpo(...args),tirouMala:false}),`${c.codigo}: ${JSON.stringify(produto)}`);
+ }
+});
+
+// [código, nome, Cor, Produto modelo, Centro de custo (o escolhido; "herdado:" = o herdado), kit, Descrição com
+// as colunas à vista].
+const m515Linhas=[
+ ['b072.14','Mala Arco P2 tamanho 14 - Roxo Escuro (DT - PPDT804 - DT07)','Roxo Escuro','P2 Arco','Mala',false,'Mala tamanho 14'],
+ ['b072.14.20','Kit Malas Arco P2 tamanho 14.20 - Roxo Escuro','Roxo Escuro','P2 Arco','Mala',true,'Kit Malas tamanho 14.20'],
+ ['b064.14.24','Mala Brilho Listrada P1 tamanho 14.24 - Preto','Preto','P1 Brilho Listrada','Mala',true,'Kit Malas tamanho 14.24'],
+ ['b113.20','Mala Sinal P8 tamanho 20 - Preto (OM - PPB012 - Black - Premium - Extensiva / Roda Removivel)','Preto','P8 Sinal','herdado:Mala',false,'Mala tamanho 20 (Premium)'],
+ ['b117.20',mmNomeMe2,'Preto','ME2 Executivo','Mala',false,'Mala tamanho 20 (Trava Tripla)'],
+ ['b072.16','Mala Arco P2 tamanho 16 - Roxo Escuro (DT - PPDT804 - DT07)','Roxo Escuro','P2 Arco',null,false,'Mala Arco P2 tamanho 16 (DT - PPDT804 - DT07)'],
+ ['dg115.ci','Uranyx A17 Pro Max 12.128 - Vermelho','Vermelho','A17 Pro Max','Celular',false,'Uranyx A17 Pro Max 12.128'],
+ ['uaf001m1.110','Air Fryer Uranyx UAF001 4L 110V - Preto (Premium - Inox)','Preto','UAF001','Eletro',false,'Air Fryer Uranyx UAF001 4L 110V (Premium - Inox)'],
+];
+async function m515Page(){
+ const none={cor_id:null,condicao_ids:[],condicao_nomes:[],margem_min:null,margem_min_herdada:null,centro_custo:null,centro_custo_herdado:null,tem_linha:false,categoria_venda:null,categoria_venda_ativa:null,modelo:null,modelo_origem:null,modelo_linha:null,china:null,certificado_numero:null,condicao_resumo:'—',condicao_vigente:false,condicao_piso:null,fotos_count:null,videos_count:null,embalagens_count:null};
+ const regras=Object.fromEntries(m515Linhas.map(([sku,,cor,modelo,centro])=>[sku,{...none,sku_base:sku,cor,produto_modelo:modelo,
+  ...(centro?.startsWith('herdado:')?{centro_custo_herdado:centro.slice(8)}:{centro_custo:centro})}]));
+ const e=await listPage({products:m515Linhas.map(([sku,name,,,,kit],i)=>lp(sku,name,{position:100-i,...(kit?{kind:'kit',components:[{sku:'b072.14',quantity:'1'}]}:{})})),categories:[],
+  routes:{'/api/produto-regras/lista':body=>({body:{produtos:Object.fromEntries(body.produtos.filter(i=>regras[i.sku]).map(i=>[i.sku,regras[i.sku]])),ignorados:[],pode_editar:true}})}});
+ e.desc=sku=>e.document.querySelector(`[data-product-select="${sku}"]`).closest('tr').children[1];
+ e.nome=sku=>e.desc(sku).querySelector('.p2-name').textContent;
+ return e;
+}
+
+test('M-515: in the list the suitcase of the Centro de custo Mala loses the Produto modelo and the maker parenthesis (the kit becomes "Kit Malas"); the name, the search and the other centros stay',async()=>{
+ const e=await m515Page(),d=e.document,dom=e.dom;
+ for(const [sku,nome,,,,,esperado] of m515Linhas){
+  const name=e.desc(sku).querySelector('.p2-name');
+  assert.equal(name.textContent,esperado,sku);assert.equal(name.title,nome,`${sku}: a dica do nome é o nome inteiro`);
+ }
+ // A busca continua no nome inteiro: "Arco" e "PPDT804" ainda acham o b072.14.
+ const acha=(texto,esperado)=>{searchFor(dom,d,texto);assert.deepEqual(listed(d),esperado,texto);};
+ acha('Arco',['b072.14','b072.14.20','b072.16']);acha('PPDT804',['b072.14','b072.16']);acha('Trava Tripla',['b117.20']);
+ acha('',m515Linhas.map(c=>c[0]));
+ // Sem a coluna Produto modelo: a Descrição de hoje (nunca esconde o que nenhuma coluna mostra).
+ e.column('produto_modelo',false);
+ assert.deepEqual(['b072.14','b072.14.20','b113.20','dg115.ci'].map(e.nome),['Mala Arco P2 tamanho 14 (DT - PPDT804 - DT07)','Kit Malas Arco P2 tamanho 14.20','Mala Sinal P8 tamanho 20 (OM - PPB012 - Black - Premium - Extensiva / Roda Removivel)','Uranyx A17 Pro Max 12.128']);
+ e.column('produto_modelo',true);
+ assert.deepEqual(['b072.14','b072.14.20'].map(e.nome),['Mala tamanho 14','Kit Malas tamanho 14.20']);
+});
+
+test('M-515: the Excel Descrição uses the suitcase rule whatever the Layout; the Nome column keeps the whole name',async()=>{
+ const e=await excelPage(await m515Page());
+ let file=await e.download();
+ const linha=sku=>file.m460.find(r=>r[0]===sku);
+ for(const [sku,nome,,modelo,,,esperado] of m515Linhas)assert.deepEqual([linha(sku)[1],linha(sku)[11],linha(sku)[12]],[esperado,nome,modelo],sku);
+ const antes=file.rows;
+ e.column('produto_modelo',false);e.column('cor',false);
+ file=await e.download();assert.deepEqual(file.rows,antes);
+});
+
 test('M-363: the Tag de envio column left the list and the Layout (with its Filtrar) — who had it on keeps the saved choice',async()=>{
  const e=await listPage({beforeOpen:win=>win.localStorage.setItem('erp.produtos2.colunas','{"tag":true}')}),d=e.document,guardada=()=>JSON.parse(e.dom.window.localStorage.getItem('erp.produtos2.colunas')).tag;
  assert.deepEqual(e.heads(),['','Descrição','Condição','Produto modelo','Cor','Código','Modelo do certificado','Custo','Estoque']);

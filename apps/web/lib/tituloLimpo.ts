@@ -20,9 +20,16 @@
 //  e–g) com os dados da China ({modelo, cor, fornecedor}), do parêntese do fim sai a parte que o campo
 //     já guarda (comparada sem acento, maiúsculas, espaços e hífens), a sigla do fornecedor junto; sobrou
 //     alguma parte, o parêntese fica só com ela; não sobrou nada, o parêntese sai.
+// M-515 (06/12/2026): o 5º argumento, `produto` ({modelo, centro, composto}), liga a regra da mala — só no
+// Centro de custo Mala (passos 0–4, comentados no product-title.js): sem o "dt" solto e o "tamanho N"
+// repetido no fim, sem as palavras do Produto modelo, parêntese só com as características (Premium, Trava
+// Tripla, Trava Dupla, Duplo) e o kit "Mala tamanho 14.24" como "Kit Malas tamanho 14.24". A resposta ganha
+// `tirouMala`.
 
 export type ChinaTitulo = { modelo?: string | null; cor?: string | null; fornecedor?: string | null }
-export type TituloLimpo = { texto: string; tirouCor: boolean; tirouCondicao: boolean; tirouChina: boolean }
+export type ProdutoTitulo = { modelo?: string | null; centro?: string | null; composto?: boolean | null }
+export type TituloLimpo = { texto: string; tirouCor: boolean; tirouCondicao: boolean; tirouChina: boolean; tirouMala: boolean }
+type TituloLimpoBase = Omit<TituloLimpo, 'tirouMala'>
 
 export const tituloNorm = (v: unknown): string =>
   String(v ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim()
@@ -69,14 +76,14 @@ function tituloMesmaCor(texto: string, cor: string): boolean {
     && a.every((w, i) => w === b[i] || (w.length > 1 && w.endsWith('a') && b[i].endsWith('o') && w.slice(0, -1) === b[i].slice(0, -1)))
 }
 
-export function tituloLimpo(
+function tituloLimpoBase(
   nome: unknown,
   corNome?: unknown,
   condicoesNomes?: unknown,
   china?: unknown,
-): TituloLimpo {
+): TituloLimpoBase {
   const original = String(nome ?? '')
-  const igual: TituloLimpo = { texto: original, tirouCor: false, tirouCondicao: false, tirouChina: false }
+  const igual: TituloLimpoBase = { texto: original, tirouCor: false, tirouCondicao: false, tirouChina: false }
   const cor = tituloNorm(corNome)
   const marcadas = new Set((Array.isArray(condicoesNomes) ? condicoesNomes : []).map(tituloNorm))
   const tira = new Set(['AVULSO', ...Object.keys(TITULO_CONDICOES).filter((k) => marcadas.has(k)).flatMap((k) => TITULO_CONDICOES[k])])
@@ -136,4 +143,47 @@ export function tituloLimpo(
   }
   if ((!tirouCor && !tirouCondicao && !tirouChina) || !t.trim()) return igual
   return { texto: [t.trim(), ...fim].join(' '), tirouCor, tirouCondicao, tirouChina }
+}
+
+// M-515: a regra da mala (a mesma do product-title.js, linha a linha).
+const TITULO_MALA_CARACTERISTICAS = ['premium', 'trava tripla', 'trava dupla', 'duplo']
+const TITULO_MALA_DT = /\([^()]*\)|(^|\s)dt(?=\s|$)/gi
+const TITULO_MALA_TAMANHO_FIM = /\s+tamanho\s+([0-9]+(?:\.[0-9]+)*)\s*$/i
+const TITULO_MALA_PECAS = /\([^()]*\)|[^\s()]+/g
+const TITULO_MALA_KIT = /^Mala(\s+tamanho\s+[0-9]+(?:\.[0-9]+)+)(?=\s|$)/i
+const tituloDaMala = (produto: unknown): produto is ProdutoTitulo =>
+  !!produto && typeof produto === 'object' && tituloNorm((produto as ProdutoTitulo).centro) === 'mala'
+
+// Passo 0: antes da regra de hoje.
+function tituloMalaAntes(nome: string): string {
+  const t = nome.replace(TITULO_MALA_DT, (m: string, antes?: string) => (m.startsWith('(') ? m : (antes as string)))
+  const m = TITULO_MALA_TAMANHO_FIM.exec(t)
+  return m && new RegExp(`(^|\\s)tamanho\\s+${m[1].replace(/\./g, '\\.')}(?=\\s|$)`, 'i').test(t.slice(0, m.index)) ? t.slice(0, m.index) : t
+}
+
+// Passos 1 a 4, sobre a Descrição de hoje.
+function tituloMalaDepois(texto: string, produto: ProdutoTitulo): string {
+  const palavras = new Set(tituloNorm(produto.modelo).split(' ').filter(Boolean))
+  const t = texto.replace(TITULO_MALA_PECAS, (m: string) => {
+    if (!m.startsWith('(')) return palavras.has(tituloNorm(m)) ? '' : m
+    const fica = m.slice(1, -1).split(' - ').map((x) => x.trim()).filter((x) => TITULO_MALA_CARACTERISTICAS.includes(tituloNorm(x)))
+    return fica.length ? `(${fica.join(' - ')})` : ''
+  }).replace(/\s+/g, ' ').trim()
+  return produto.composto ? t.replace(TITULO_MALA_KIT, 'Kit Malas$1') : t
+}
+
+export function tituloLimpo(
+  nome: unknown,
+  corNome?: unknown,
+  condicoesNomes?: unknown,
+  china?: unknown,
+  produto?: unknown,
+): TituloLimpo {
+  const hoje: TituloLimpo = { ...tituloLimpoBase(nome, corNome, condicoesNomes, china), tirouMala: false }
+  if (!tituloDaMala(produto)) return hoje
+  const original = String(nome ?? '')
+  const antes = tituloMalaAntes(original)
+  const base = antes === original ? hoje : tituloLimpoBase(antes, corNome, condicoesNomes, china)
+  const texto = tituloMalaDepois(base.texto, produto)
+  return texto && texto !== hoje.texto ? { ...base, texto, tirouMala: true } : hoje
 }

@@ -232,10 +232,10 @@ def _mesma_cor(texto: str, cor: str) -> bool:
     )
 
 
-def titulo_limpo(
+def _titulo_limpo_base(
     nome: Any, cor_nome: Any = None, condicoes: list[str] | None = None, china: Any = None
 ) -> str:
-    """tituloLimpo(nome, corNome, condicoesNomes, china).texto."""
+    """A regra de antes da M-515 (tituloLimpoBase)."""
     original = "" if nome is None else str(nome)
     cor = titulo_norm(cor_nome)
     marcadas = {titulo_norm(c) for c in condicoes or []}
@@ -292,6 +292,67 @@ def titulo_limpo(
     return " ".join([t.strip(), *fim])
 
 
+# M-515 (06/12/2026): a regra da mala, só no Centro de custo Mala (os passos 0–4 estão comentados no
+# product-title.js). `produto` = {"modelo": o Produto modelo, "centro": o Centro de custo que vale,
+# "composto": é kit}. Os padrões são os do JS ([0-9] e \Z no lugar de \d e $, que aqui pegam mais).
+_MALA_CARACTERISTICAS = ("premium", "trava tripla", "trava dupla", "duplo")
+_MALA_DT = re.compile(r"\([^()]*\)|(^|\s)dt(?=\s|\Z)", re.IGNORECASE)
+_MALA_TAMANHO_FIM = re.compile(r"\s+tamanho\s+([0-9]+(?:\.[0-9]+)*)\s*\Z", re.IGNORECASE)
+_MALA_PECAS = re.compile(r"\([^()]*\)|[^\s()]+")
+_MALA_KIT = re.compile(r"^Mala(\s+tamanho\s+[0-9]+(?:\.[0-9]+)+)(?=\s|\Z)", re.IGNORECASE)
+
+
+def _da_mala(produto: Any) -> bool:
+    return isinstance(produto, dict) and titulo_norm(produto.get("centro")) == "mala"
+
+
+def _mala_antes(nome: str) -> str:
+    """Passo 0: sem o "dt" solto (fora de parêntese) e sem o "tamanho N" repetido no fim."""
+    t = _MALA_DT.sub(lambda m: m.group(0) if m.group(0).startswith("(") else m.group(1), nome)
+    m = _MALA_TAMANHO_FIM.search(t)
+    if m and re.search(
+        r"(^|\s)tamanho\s+" + re.escape(m.group(1)) + r"(?=\s|\Z)", t[: m.start()], re.IGNORECASE
+    ):
+        return t[: m.start()]
+    return t
+
+
+def _mala_depois(texto: str, produto: dict) -> str:
+    """Passos 1 a 4, sobre a Descrição de hoje."""
+    palavras = {w for w in titulo_norm(produto.get("modelo")).split(" ") if w}
+
+    def peca(m: re.Match) -> str:
+        x = m.group(0)
+        if not x.startswith("("):
+            return "" if titulo_norm(x) in palavras else x
+        fica = [
+            p.strip()
+            for p in x[1:-1].split(" - ")
+            if titulo_norm(p.strip()) in _MALA_CARACTERISTICAS
+        ]
+        return f"({' - '.join(fica)})" if fica else ""
+
+    t = re.sub(r"\s+", " ", _MALA_PECAS.sub(peca, texto)).strip()
+    return _MALA_KIT.sub(r"Kit Malas\1", t) if produto.get("composto") else t
+
+
+def titulo_limpo(
+    nome: Any,
+    cor_nome: Any = None,
+    condicoes: list[str] | None = None,
+    china: Any = None,
+    produto: Any = None,
+) -> str:
+    """tituloLimpo(nome, corNome, condicoesNomes, china, produto).texto."""
+    hoje = _titulo_limpo_base(nome, cor_nome, condicoes, china)
+    if not _da_mala(produto):
+        return hoje
+    original = "" if nome is None else str(nome)
+    antes = _mala_antes(original)
+    base = hoje if antes == original else _titulo_limpo_base(antes, cor_nome, condicoes, china)
+    return _mala_depois(base, produto) or hoje
+
+
 # ------------------------------------------------------------------ cerca e produtos
 
 
@@ -333,6 +394,12 @@ class Cadastro:
     produto_modelo: str | None
     condicoes: list[str]
     china: dict | None
+    # M-515: o Centro de custo que vale no produto (o escolhido; vazio, o herdado); None = não lido.
+    centro: str | None = None
+
+    def produto(self, composto: bool) -> dict:
+        """O 5º argumento de `titulo_limpo` (a regra da mala, só no centro Mala)."""
+        return {"modelo": self.produto_modelo, "centro": self.centro, "composto": composto}
 
 
 async def _cadastros(session: AsyncSession, skus: list[str]) -> tuple[dict[str, Cadastro], list]:
@@ -374,6 +441,7 @@ async def _cadastros(session: AsyncSession, skus: list[str]) -> tuple[dict[str, 
         marcadas = {b: sorted(v, key=ordem_nome) for b, v in lidas.items()}
     catalogo = await pcomp.carregar(session, tags)
     china = await pmm.carregar_china(session)
+    centros = await _centros(session, skus)
     out: dict[str, Cadastro] = {}
     for sku in skus:
         base = bases.get(sku)
@@ -388,8 +456,23 @@ async def _cadastros(session: AsyncSession, skus: list[str]) -> tuple[dict[str, 
             produto_modelo=((modelo.nome or "").strip() or None) if modelo is not None else None,
             condicoes=marcadas.get(base, []) if base else [],
             china=china.do_produto(sku).out(),
+            centro=centros.get(sku.strip()),
         )
     return out, tags
+
+
+async def _centros(session: AsyncSession, skus: list[str]) -> dict[str, str | None]:
+    """M-515: o Centro de custo de cada código, pela conta única da Importação (o escolhido;
+    vazio, o herdado da linha da Tabela de Preços ou da categoria), numa leitura só. Com erro: {}
+    — a Descrição fica a de hoje (sem a regra da mala), nada cai."""
+    from app.services.importacao_estoque import centros_de_custo
+
+    try:
+        async with session.begin_nested():
+            return await centros_de_custo(session, skus)
+    except Exception as e:  # noqa: BLE001 — sem o centro, a Descrição é a de antes
+        logger.warning("estoque_movimentacao.centro_falhou", erro=type(e).__name__)
+        return {}
 
 
 # ------------------------------------------------------------------ número e tag de envio (M-379)
@@ -631,7 +714,15 @@ async def lista(
         nome = (no_erp or {}).get("nome") or p.name or None
         c = cadastros.get(p.sku)
         # p2TituloOf com Cor e Produto modelo à vista, sem Condição; em dúvida, só sem o AVULSO.
-        descricao = titulo_limpo(nome, c.cor if c else None, [], c.china if c else None)
+        # M-515: com o Produto modelo e o Centro de custo (a regra da mala); kit = o tipo do ERP.
+        composto = (no_erp or {}).get("tipo") == "kit"
+        descricao = titulo_limpo(
+            nome,
+            c.cor if c else None,
+            [],
+            c.china if c else None,
+            c.produto(composto) if c else None,
+        )
         marca = conferidos.get(p.sku)
         reserva = int(p.reserved_stock or 0)
         # M-380: pelo código como o ERP o guarda (o mesmo das somas); sem ele, nenhum.

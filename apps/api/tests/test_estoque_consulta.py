@@ -11,7 +11,7 @@ from sqlalchemy import select
 from app.models import PricingProduct, Segment, UserRole
 from app.models.enums import Department
 from app.services.atendimento.acesso import operador_de_estoque
-from tests.test_estoque_movimentacao import cena, erp  # noqa: F401 (fixtures)
+from tests.test_estoque_movimentacao import cena, erp, variantes  # noqa: F401 (fixtures)
 
 VER = {"estoque_produtos": {"view": True}}
 CAMPOS = {
@@ -142,3 +142,62 @@ async def test_erp_fora_avisa_e_nunca_vira_zero(
     auth_as(await _pessoa(db, make_user, ["pi"]))
     r = await client.get("/api/estoque/consulta")
     assert (r.status_code, r.json()["detail"]["code"]) == (503, "consulta_indisponivel")
+
+
+@pytest.mark.asyncio
+async def test_m515_descricao_da_mala_simples_e_kit(
+    db, client, auth_as, make_user, erp, cena, variantes  # noqa: F811
+):
+    """M-515: no centro Mala a Descrição sai sem o Produto modelo; o kit de malas vira "Kit Malas
+    tamanho …" e o simples fica "Mala tamanho …". O Nome não muda."""
+    from app.models import CentroCusto, ProdutoCadastro, ProdutoCadastroTipo, ProdutoRegra
+    from app.models.produto_cadastro import CHAVE_MODELO
+
+    mala = CentroCusto(nome="Mala")
+    db.add(mala)
+    await db.flush()
+    tipo = await db.scalar(
+        select(ProdutoCadastroTipo.id).where(ProdutoCadastroTipo.chave == CHAVE_MODELO)
+    )
+    listrada = ProdutoCadastro(tipo_id=tipo, nome="P1 Brilho Listrada", centro_custo_id=mala.id)
+    db.add(listrada)
+    await db.flush()
+    preto = await db.scalar(select(ProdutoCadastro.id).where(ProdutoCadastro.nome == "Preto"))
+    db.add_all(
+        ProdutoRegra(
+            sku_base=b, cor_id=preto, produto_modelo_id=listrada.id, centro_custo_id=mala.id
+        )
+        for b in ("b064.14", "b064.24", "b064.14.24")
+    )
+    await db.commit()
+    nomes = {
+        "b064.14.pi": "Mala Brilho Listrada P1 tamanho 14 - Preto",
+        "b064.24.pi": "Mala Brilho Listrada P1 tamanho 24 - Preto",
+    }
+    for sku, nome in nomes.items():
+        erp.command("criar-" + sku, "product.create", {"sku": sku, "name": nome, "kind": "simple"})
+        _saldo(erp, sku, 2)
+    erp.command(
+        "criar-b064.14.24.pi",
+        "product.create",
+        {
+            "sku": "b064.14.24.pi",
+            "name": "Mala Brilho Listrada P1 tamanho 14.24 - Preto",
+            "kind": "kit",
+            "components": [{"sku": s, "quantity": "1"} for s in nomes],
+        },
+    )
+
+    auth_as(await _pessoa(db, make_user, ["pi"]))
+    r = await client.get("/api/estoque/consulta")
+    assert r.status_code == 200, r.text
+    d = {p["sku"]: p for p in r.json()["data"]}
+    assert {s: (d[s]["kit"], d[s]["descricao"]) for s in (*nomes, "b064.14.24.pi")} == {
+        "b064.14.pi": (False, "Mala tamanho 14"),
+        "b064.24.pi": (False, "Mala tamanho 24"),
+        "b064.14.24.pi": (True, "Kit Malas tamanho 14.24"),
+    }
+    assert d["b064.14.pi"]["nome"] == nomes["b064.14.pi"]
+    assert d["b064.14.pi"]["produto_modelo"] == "P1 Brilho Listrada"
+    # O celular e o fone, fora do centro Mala: como hoje.
+    assert d["a001.pi"]["descricao"] == "Fone Bluetooth A001"

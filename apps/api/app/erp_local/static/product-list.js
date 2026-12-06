@@ -641,9 +641,13 @@ function p2CellsOf(p){
 // isso não apareceria em mais nenhum lugar da linha — e o que os dados da China guardam só sai do
 // parêntese com a coluna Produto modelo (comModelo; M-212). M-456 (04/12/2026): o modelo e a cor da China
 // não aparecem mais na linha (ficam no Excel); o parêntese continua saindo igual.
+// M-515 (06/12/2026): com a coluna Produto modelo também vai a regra da mala (product-title.js): no Centro de
+// custo Mala saem as palavras do Produto modelo e o parêntese do fabricante (fica a característica). O Excel
+// e a Movimentação usam sempre essa; a busca continua no nome inteiro.
 function p2TituloOf(p,c,comCor,comModelo,comCondicao){
  const k=(comCor?1:0)+(comModelo?2:0)+(comCondicao?4:0);
- return c.titulos[k]??=tituloLimpo(p.name,comCor?c.cor:'',comCondicao?c.condicoes:[],comModelo?c.china:null).texto;
+ const produto=comModelo?{modelo:c.produto_modelo,centro:c.cost_center,composto:p.kind==='kit'}:null;
+ return c.titulos[k]??=tituloLimpo(p.name,comCor?c.cor:'',comCondicao?c.condicoes:[],comModelo?c.china:null,produto).texto;
 }
 // Título limpo: a célula Descrição da lista (catalog.js, ownProductsPage). O nome inteiro (o do Bling)
 // continua na dica do nome e, quando a tela mostra outro texto, também na dica da célula.

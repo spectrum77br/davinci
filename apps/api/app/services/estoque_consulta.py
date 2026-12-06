@@ -86,7 +86,11 @@ async def lista(session: AsyncSession, user: User) -> tuple[list[dict[str, Any]]
                 "numero": chave.split("|", 1)[1],
                 "tag_envio": tag_envio,
                 "nome": p.get("nome") or None,
-                "descricao": mov.titulo_limpo(p.get("nome"), c.cor, c.condicoes, c.china) or None,
+                # M-515: com o Produto modelo e o Centro de custo (a regra da mala).
+                "descricao": mov.titulo_limpo(
+                    p.get("nome"), c.cor, c.condicoes, c.china, c.produto(bool(p.get("kit")))
+                )
+                or None,
                 "produto_modelo": c.produto_modelo,
                 "cor": c.cor,
                 "condicao": ", ".join(c.condicoes) or None,

@@ -9,6 +9,9 @@
 //     cor, condições e dados da China): mudou um, o teste pede mudar o outro;
 //  3. o uso da Importação: tituloLimpo(nome_estoque, cor, [], china) — sem a cor e sem o trecho do
 //     fabricante (os dois EXEMPLOS do pedido).
+//  4. M-515 (06/12/2026): a regra da mala (5º argumento, `produto`), com os casos do pedido que valem nas
+//     3 cópias (apps/api/erp_local_tests/titulo_mala_casos.json, os mesmos do test_estoque_movimentacao.py
+//     e do ui.cjs) e a igualdade das cópias também com o 5º argumento.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -238,6 +241,60 @@ test('M-279: lib/tituloLimpo.ts dá o mesmo resultado que o product-title.js do 
   assert.ok(n > 10000, `${n} combinações`)
   // Sem o 4º argumento também (quem chama com 3).
   for (const [, nome, cor, cond] of [...tlTodos, ...tlDuasCores]) assert.deepEqual({ ...tituloLimpo(nome, cor, cond) }, { ...original(nome, cor, cond) })
+})
+
+// ─── M-515: a regra da mala ─────────────────────────────────────────────────────────────────────────
+const casosMala = JSON.parse(fs.readFileSync(path.join(__dirname, '../../api/erp_local_tests/titulo_mala_casos.json'), 'utf8'))
+test('M-515: os casos do pedido (só no Centro de custo Mala; Celular, Eletro e sem centro como hoje) — na cópia da lib e no original', async () => {
+  assert.ok(casosMala.length >= 20)
+  for (const c of casosMala) {
+    for (const [qual, f] of [['lib', tituloLimpo], ['product-title.js', original]]) {
+      const r = f(c.nome, c.cor, c.condicoes, c.china, c.produto)
+      assert.equal(r.texto, c.esperado, `${qual}: ${c.codigo}`)
+      assert.equal(r.tirouMala, c.esperado !== c.hoje, `${qual}: ${c.codigo} (tirouMala)`)
+      assert.equal(f(c.nome, c.cor, c.condicoes, c.china).texto, c.hoje, `${qual}: ${c.codigo} sem o 5º argumento = hoje`)
+    }
+  }
+  // Os passos, um por um.
+  const mala = (modelo, composto = false) => ({ modelo, centro: 'Mala', composto })
+  const limpo = (nome, produto, cor = '') => tituloLimpo(nome, cor, [], null, produto).texto
+  assert.equal(limpo('Mala Arco P2 tamanho 14', mala('P2 Arco')), 'Mala tamanho 14', 'nas duas ordens')
+  assert.equal(limpo('Mala ARCO p2 tamanho 14', mala('P2 Arco')), 'Mala tamanho 14', 'sem diferença de maiúscula')
+  assert.equal(limpo('Mala Losângulo M4 tamanho 14', mala('M4 Losangulo')), 'Mala tamanho 14', 'nem de acento')
+  assert.equal(limpo('Mala Arcos P22 tamanho 14', mala('P2 Arco')), 'Mala Arcos P22 tamanho 14', 'palavra inteira')
+  assert.equal(limpo('Mala Arco P2 tamanho 14', mala(null)), 'Mala Arco P2 tamanho 14', 'sem Produto modelo: o passo 1 não tira nada')
+  assert.equal(limpo('Mala X (DT - P2 - Arco) tamanho 8', mala('P2 Arco')), 'Mala X tamanho 8', 'o parêntese sai inteiro')
+  assert.equal(limpo('Mala X (Premium - Trava Tripla - Duplo - Trava Dupla - Extensiva)', mala(null)), 'Mala X (Premium - Trava Tripla - Duplo - Trava Dupla)', 'só as características ficam')
+  assert.equal(limpo('Mala X (PREMIUM)', mala(null)), 'Mala X (PREMIUM)', 'como estão escritas')
+  assert.equal(limpo('Mala dt X tamanho 8 (DT - DTLG014 - DT17)', mala(null)), 'Mala X tamanho 8', 'o "dt" solto sai; o DT do parêntese sai com o parêntese')
+  assert.equal(limpo('Mala X tamanho 20 (Duplo) tamanho 24', mala(null)), 'Mala X tamanho 20 (Duplo) tamanho 24', 'só o tamanho REPETIDO sai do fim')
+  assert.equal(limpo('Mala tamanho 14.24', mala(null, true)), 'Kit Malas tamanho 14.24', 'kit: Mala vira Kit Malas')
+  assert.equal(limpo('Mala tamanho 14.24', mala(null, false)), 'Mala tamanho 14.24', 'simples: não')
+  assert.equal(limpo('Mala tamanho 20 + Acessórios', mala(null, true)), 'Mala tamanho 20 + Acessórios', 'kit sem número com ponto: não')
+  assert.equal(limpo('Kit Malas Arco P2 tamanho 14.20 Polegadas + Acessórios', mala('P2 Arco', true)), 'Kit Malas tamanho 14.20 Polegadas + Acessórios', 'Polegadas e + Acessórios ficam')
+  // Outro centro (ou nenhum, ou o 5º argumento inválido): igualzinho a hoje.
+  for (const produto of [undefined, null, '', 'Mala', {}, { modelo: 'P2 Arco' }, { modelo: 'P2 Arco', centro: 'Celular' }, { modelo: 'P2 Arco', centro: 'Malas' }, { modelo: 'P2 Arco', centro: '—' }]) {
+    const nome = 'Mala dt Arco P2 tamanho 14 - Roxo (DT - PPDT804 - DT07) tamanho 14'
+    assert.deepEqual({ ...tituloLimpo(nome, 'Roxo', [], null, produto) }, { ...tituloLimpo(nome, 'Roxo', [], null), tirouMala: false }, JSON.stringify(produto))
+  }
+})
+
+test('M-515: lib/tituloLimpo.ts dá o mesmo resultado que o product-title.js também com o 5º argumento', async () => {
+  const nomes = [...casosMala.map((c) => c.nome), ...mmCasos.map((c) => c[1]), tlMala, tlLote, mmNomeOnda, mmNomeMe2,
+    'Mala dt tamanho 20 tamanho 20', 'Mala Lisa M2 tamanho 20 (Premium) tamanho 24', 'Mala (DT - X1 - Y) Arco P2 (Duplo) + Frasqueira',
+    'Mala Arco P2 tamanho 14 - Azul (sem fim', 'Mala ( Premium ) tamanho 8', 'mala tamanho 8.12 Polegadas', 'dt', '  dt  Mala  ',
+    'Mala dt\tExecutivo\u00a0ME2 tamanho 20  tamanho 20 ', '', null]
+  const cores = ['', null, 'Preto', 'Roxo Escuro', 'Champanhe']
+  const condicoes = [[], ['Salvado']]
+  const chinas = [null, mmLisa, { modelo: 'PP-DT804', cor: 'DT07', fornecedor: 'DT Luggage' }, { modelo: 'PPB012', cor: 'Black', fornecedor: 'Omaska' }]
+  const produtos = [undefined, null, {}, ...new Map(casosMala.map((c) => [JSON.stringify(c.produto), c.produto])).values(),
+    { modelo: 'Losangulo M4', centro: ' Mála ' }, { modelo: 'dt Premium', centro: 'Mala' }]
+  let n = 0
+  for (const nome of nomes) for (const cor of cores) for (const cond of condicoes) for (const china of chinas) for (const produto of produtos) {
+    assert.deepEqual({ ...tituloLimpo(nome, cor, cond, china, produto) }, { ...original(nome, cor, cond, china, produto) }, JSON.stringify([nome, cor, cond, china, produto]))
+    n++
+  }
+  assert.ok(n > 10000, `${n} combinações`)
 })
 
 // ─── o uso da Importação ────────────────────────────────────────────────────────────────────────────

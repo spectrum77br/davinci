@@ -70,7 +70,7 @@ function tituloMesmaCor(texto,cor){
  const a=tituloNorm(texto).split(' '),b=tituloNorm(cor).split(' ');
  return !!b[0]&&a.length===b.length&&a.every((w,i)=>w===b[i]||(w.length>1&&w.endsWith('a')&&b[i].endsWith('o')&&w.slice(0,-1)===b[i].slice(0,-1)));
 }
-function tituloLimpo(nome,corNome,condicoesNomes,china){
+function tituloLimpoBase(nome,corNome,condicoesNomes,china){
  const original=String(nome??''),igual={texto:original,tirouCor:false,tirouCondicao:false,tirouChina:false};
  const cor=tituloNorm(corNome),marcadas=new Set((Array.isArray(condicoesNomes)?condicoesNomes:[]).map(tituloNorm));
  const tira=new Set(['AVULSO',...Object.keys(TITULO_CONDICOES).filter(k=>marcadas.has(k)).flatMap(k=>TITULO_CONDICOES[k])]);
@@ -111,4 +111,47 @@ function tituloLimpo(nome,corNome,condicoesNomes,china){
  }
  if(!tirouCor&&!tirouCondicao&&!tirouChina||!t.trim())return igual;
  return {texto:[t.trim(),...fim].join(' '),tirouCor,tirouCondicao,tirouChina};
+}
+
+// M-515 (06/12/2026, pedido do dono, Prévia 100): a Descrição das malas sem o Produto modelo e sem o parêntese do
+// fabricante — o Produto modelo e o Produto modelo fabricante já guardam isso. SÓ no Centro de custo Mala; os outros
+// centros (e quem não passa o 5º argumento) ficam como hoje. O Nome não muda (nota, busca e pedidos usam o Nome).
+// tituloLimpo(nome, corNome, condicoesNomes, china, produto) — `produto` = {modelo, centro, composto}: o Produto
+// modelo (o nome, "P2 Arco"), o Centro de custo que vale no produto e se ele é kit (Formato Composto). Na mala:
+//  0) ANTES da regra de hoje: sai a palavra solta "dt" (fora de parêntese) e um "tamanho N" repetido no fim do nome
+//     ("…(LAP-DT2588 - Black - Trava Tripla) tamanho 20"), para o parêntese e a cor saírem pela regra de hoje;
+//  1) DEPOIS dela: saem as palavras do Produto modelo (fora de parêntese), palavra inteira, sem diferenciar
+//     maiúscula e acento, em qualquer ordem ("P2 Arco" tira "Arco" e "P2"; "sinal P8" sai). Sem Produto modelo, nada;
+//  2) cada parêntese sai inteiro, menos as características (TITULO_MALA_CARACTERISTICAS, as partes separadas por
+//     " - "): "(Premium - Extensiva / Roda Removivel)" → "(Premium)"; "(LAP-DT2588 - Black - Trava Tripla)" →
+//     "(Trava Tripla)"; "(Champagn)" e "(DT - PPDT804 - DT07)" somem;
+//  3) kit (composto) cuja Descrição começa por "Mala tamanho" com número com ponto (14.24): "Mala" vira "Kit Malas";
+//  4) espaços repetidos viram um. "Polegadas" e "+ Acessórios" ficam.
+// Sobrou nada: a Descrição de hoje (nunca vazia). A resposta ganha `tirouMala` (true = a regra da mala mudou algo).
+const TITULO_MALA_CARACTERISTICAS=['premium','trava tripla','trava dupla','duplo'];
+const TITULO_MALA_DT=/\([^()]*\)|(^|\s)dt(?=\s|$)/gi,TITULO_MALA_TAMANHO_FIM=/\s+tamanho\s+([0-9]+(?:\.[0-9]+)*)\s*$/i;
+const TITULO_MALA_PECAS=/\([^()]*\)|[^\s()]+/g,TITULO_MALA_KIT=/^Mala(\s+tamanho\s+[0-9]+(?:\.[0-9]+)+)(?=\s|$)/i;
+const tituloDaMala=produto=>!!produto&&typeof produto==='object'&&tituloNorm(produto.centro)==='mala';
+// Passo 0.
+function tituloMalaAntes(nome){
+ const t=nome.replace(TITULO_MALA_DT,(m,antes)=>m.startsWith('(')?m:antes),m=TITULO_MALA_TAMANHO_FIM.exec(t);
+ return m&&new RegExp(`(^|\\s)tamanho\\s+${m[1].replace(/\./g,'\\.')}(?=\\s|$)`,'i').test(t.slice(0,m.index))?t.slice(0,m.index):t;
+}
+// Passos 1 a 4, sobre a Descrição de hoje.
+function tituloMalaDepois(texto,produto){
+ const palavras=new Set(tituloNorm(produto.modelo).split(' ').filter(Boolean));
+ const t=texto.replace(TITULO_MALA_PECAS,m=>{
+  if(!m.startsWith('('))return palavras.has(tituloNorm(m))?'':m;
+  const fica=m.slice(1,-1).split(' - ').map(x=>x.trim()).filter(x=>TITULO_MALA_CARACTERISTICAS.includes(tituloNorm(x)));
+  return fica.length?`(${fica.join(' - ')})`:'';
+ }).replace(/\s+/g,' ').trim();
+ return produto.composto?t.replace(TITULO_MALA_KIT,'Kit Malas$1'):t;
+}
+function tituloLimpo(nome,corNome,condicoesNomes,china,produto){
+ const hoje={...tituloLimpoBase(nome,corNome,condicoesNomes,china),tirouMala:false};
+ if(!tituloDaMala(produto))return hoje;
+ const original=String(nome??''),antes=tituloMalaAntes(original);
+ const base=antes===original?hoje:tituloLimpoBase(antes,corNome,condicoesNomes,china);
+ const texto=tituloMalaDepois(base.texto,produto);
+ return texto&&texto!==hoje.texto?{...base,texto,tirouMala:true}:hoje;
 }

@@ -1012,14 +1012,21 @@ function tituloCabecalho(chave: ChaveColuna): string | undefined {
 // M-281 (02/12/2026), como no Estoque: com a coluna Cor escondida (Layout), a
 // cor volta para a Descrição; com a Produto modelo fabricante escondida, o
 // trecho do fabricante também.
-function descricaoDe(row: Product, { comCor = true, comChina = true } = {}): string {
+// M-515 (06/12/2026): no Centro de custo Mala, a regra da mala (sem as
+// palavras do Produto modelo e sem o parêntese do fabricante, menos a
+// característica), só com as colunas Produto modelo e Produto modelo
+// fabricante à vista; escondida alguma, a Descrição de antes. Aqui só há
+// produto simples (nunca o "Kit Malas").
+function descricaoDe(row: Product, { comCor = true, comChina = true, comModelo = true } = {}): string {
   const nome = (row.nome_estoque ?? '').trim()
   if (!nome) return ''
-  return tituloLimpo(nome, comCor ? row.cor : '', [], comChina ? row.china : null).texto
+  const produto = comModelo && comChina ? { modelo: row.produto_modelo, centro: row.centro_custo, composto: false } : null
+  return tituloLimpo(nome, comCor ? row.cor : '', [], comChina ? row.china : null, produto).texto
 }
 const opcoesDescricao = computed(() => ({
   comCor: mostraColuna('cor'),
   comChina: mostraColuna('produto_modelo_fabricante'),
+  comModelo: mostraColuna('produto_modelo'),
 }))
 const descricoes = computed(() => new Map(products.value.map((p) => [p.id, descricaoDe(p, opcoesDescricao.value)])))
 function descricaoDaLinha(row: Product): string {

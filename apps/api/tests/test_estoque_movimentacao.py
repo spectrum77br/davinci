@@ -1346,6 +1346,131 @@ def test_titulo_limpo_igual_ao_da_tela(args, esperado):
     assert svc.titulo_limpo(*args) == esperado
 
 
+# M-515: a regra da mala (só no Centro de custo Mala). Os mesmos casos da tela da aba Produtos 2
+# (erp_local_tests/ui.cjs) e de Compras (apps/web/tests/importacao-titulo-limpo.cjs).
+CASOS_MALA = json.loads(
+    (Path(__file__).resolve().parents[1] / "erp_local_tests" / "titulo_mala_casos.json").read_text(
+        encoding="utf-8"
+    )
+)
+
+
+@pytest.mark.parametrize("caso", CASOS_MALA, ids=[c["codigo"] for c in CASOS_MALA])
+def test_m515_titulo_da_mala_igual_ao_da_tela(caso):
+    args = (caso["nome"], caso["cor"], caso["condicoes"], caso["china"])
+    assert svc.titulo_limpo(*args) == caso["hoje"]
+    assert svc.titulo_limpo(*args, caso["produto"]) == caso["esperado"]
+    # Fora do centro Mala, ou sem o produto: a Descrição de hoje.
+    for produto in (None, {}, "Mala", {**caso["produto"], "centro": "Celular"}):
+        assert svc.titulo_limpo(*args, produto) == caso["hoje"]
+
+
+@pytest_asyncio.fixture
+async def variantes(db: AsyncSession):
+    """A tabela que a `produto_regras.lista` lê (a margem herdada); na produção vem da migration,
+    aqui é criada vazia, como em test_importacao_estoque_m270.py. Sem ela o Centro de custo não é
+    lido e a Descrição fica a de hoje."""
+    from sqlalchemy import text
+
+    from tests.conftest import TEST_SCHEMA
+
+    await db.execute(
+        text(
+            f'CREATE TABLE IF NOT EXISTS "{TEST_SCHEMA}".pricing_product_variant ('
+            " pricing_product_id uuid NOT NULL, segment_id uuid, variant_norm text NOT NULL,"
+            " vlen int NOT NULL)"
+        )
+    )
+    await db.commit()
+
+
+@pytest.mark.asyncio
+async def test_m515_descricao_da_mala_na_lista(
+    db, client, auth_as, erp, cena, variantes, monkeypatch
+):
+    """Mala com Produto modelo e Centro de custo Mala: a Descrição sai sem o modelo, sem o
+    parêntese do fornecedor e sem o "dt"; o Nome não muda. Sem o centro e o celular: como hoje."""
+    from sqlalchemy import select
+
+    def tipo(chave):
+        return select(ProdutoCadastroTipo.id).where(ProdutoCadastroTipo.chave == chave)
+
+    mala = CentroCusto(nome="Mala")
+    db.add(mala)
+    await db.flush()
+    modelo = await db.scalar(tipo(CHAVE_MODELO))
+    arco, executivo = (
+        ProdutoCadastro(tipo_id=modelo, nome=n, centro_custo_id=mala.id)
+        for n in ("P2 Arco", "ME2 Executivo")
+    )
+    roxo = ProdutoCadastro(tipo_id=await db.scalar(tipo(CHAVE_COR)), nome="Roxo Escuro")
+    db.add_all([arco, executivo, roxo])
+    await db.flush()
+    preto = await db.scalar(select(ProdutoCadastro.id).where(ProdutoCadastro.nome == "Preto"))
+    db.add_all(
+        [
+            ProdutoRegra(
+                sku_base="b072.14",
+                cor_id=roxo.id,
+                produto_modelo_id=arco.id,
+                centro_custo_id=mala.id,
+            ),
+            ProdutoRegra(
+                sku_base="b117.20",
+                cor_id=preto,
+                produto_modelo_id=executivo.id,
+                centro_custo_id=mala.id,
+            ),
+            ProdutoRegra(sku_base="b072.16", cor_id=roxo.id, produto_modelo_id=arco.id),
+        ]
+    )
+    nomes = {
+        "b072.14": "Mala Arco P2 tamanho 14 - Roxo Escuro (DT - PPDT804 - DT07)",
+        "b072.16": "Mala Arco P2 tamanho 16 - Roxo Escuro (DT - PPDT804 - DT07)",
+        "b117.20": "Mala dt Executivo ME2 tamanho 20 - Preto (LAP-DT2588 - Black - Trava Tripla) "
+        "tamanho 20",
+    }
+    for sku, nome in nomes.items():
+        erp.command("criar-" + sku, "product.create", {"sku": sku, "name": nome, "kind": "simple"})
+        db.add(
+            Product(
+                user_id=cena.admin.id,
+                sku=sku,
+                name=nome,
+                stock=1,
+                reserved_stock=0,
+                min_stock=0,
+                situacao="A",
+                formato="S",
+            )
+        )
+    await db.commit()
+    auth_as(cena.admin)
+    r = await _pegar(client, "", de=DIA, ate=DIA)
+    assert r.status_code == 200, r.text
+    linhas = {x["sku"]: x for x in r.json()["data"]}
+    assert {s: linhas[s]["descricao"] for s in nomes} == {
+        "b072.14": "Mala tamanho 14",
+        "b117.20": "Mala tamanho 20 (Trava Tripla)",
+        # Sem o Centro de custo Mala: a Descrição de hoje.
+        "b072.16": "Mala Arco P2 tamanho 16 (DT - PPDT804 - DT07)",
+    }
+    assert {s: linhas[s]["nome"] for s in nomes} == nomes
+    assert linhas["b072.14"]["produto_modelo"] == "P2 Arco"
+    assert linhas["z2825"]["descricao"] == "Uranyx A17 Pro Max 8.256 SALVADO"
+    # O Centro de custo não lido (erro): a lista sai, com a Descrição de hoje.
+    from app.services import importacao_estoque
+
+    async def falha(*_a, **_k):
+        raise RuntimeError("centro")
+
+    monkeypatch.setattr(importacao_estoque, "centros_de_custo", falha)
+    r = await _pegar(client, "", de=DIA, ate=DIA)
+    assert r.status_code == 200, r.text
+    linhas = {x["sku"]: x for x in r.json()["data"]}
+    assert linhas["b072.14"]["descricao"] == "Mala Arco P2 tamanho 14 (DT - PPDT804 - DT07)"
+
+
 def test_periodo_e_hora_com_fuso():
     assert svc.periodo("2026-11-02", "2026-12-01") == (date(2026, 11, 2), date(2026, 12, 1))
     assert svc.periodo("2026-12-01", "2026-12-01") == (date(2026, 12, 1), date(2026, 12, 1))

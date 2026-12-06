@@ -687,6 +687,49 @@ const LOTES_CELULAR = [lote('ag299', 'ag299'), lote('ag300', 'AG300', { taxa: nu
     assert.equal(estado.descricaoDaLinha(linha), TITULO.tituloLimpo(linha.nome_estoque, '', [], linha.china).texto)
   }
 
+  // ══════════════════════════════════ M-515: no Centro de custo Mala, sem o Produto modelo e sem o parêntese
+  {
+    const MALA = [
+      produto('m1', {
+        categoria: 'mala', nome_estoque: 'Mala Arco P2 tamanho 14 - Roxo Escuro (DT - PPDT804 - DT07)', cor: 'Roxo Escuro',
+        china: { modelo: 'PP-DT804', cor: 'DT07', fornecedor: 'DT Luggage' }, produto_modelo: 'P2 Arco', centro_custo: 'Mala',
+        produto_modelo_fabricante: 'DT - PPDT804 - DT07', codigo_estoque: 'b072.14', custo_bling: '59.00', estoque_bling: 61, vendas_30d: 3,
+      }),
+      produto('m2', {
+        categoria: 'mala', nome_estoque: 'Mala Sinal P8 tamanho 20 - Preto (OM - PPB012 - Black - Premium - Extensiva / Roda Removivel)', cor: 'Preto',
+        china: { modelo: 'PPB012', cor: 'Black', fornecedor: 'Omaska' }, produto_modelo: 'P8 Sinal', centro_custo: 'Mala', codigo_estoque: 'b113.20',
+      }),
+      produto('m3', {
+        categoria: 'mala', nome_estoque: 'Mala dt Executivo ME2 tamanho 20 - Preto (LAP-DT2588 - Black - Trava Tripla) tamanho 20', cor: 'Preto',
+        produto_modelo: 'ME2 Executivo', centro_custo: 'Mala', codigo_estoque: 'b117.20',
+      }),
+      // Sem Produto modelo: só o parêntese sai.
+      produto('m4', { categoria: 'mala', nome_estoque: 'Mala Arco P2 tamanho 14 (DT - PPDT804 - DT07)', centro_custo: 'Mala', codigo_estoque: 'z2836.mala' }),
+      // Outro centro: como hoje.
+      produto('m5', {
+        categoria: 'mala', nome_estoque: 'Mala Arco P2 tamanho 14 - Roxo Escuro (DT - PPDT804 - DT07)', cor: 'Roxo Escuro',
+        produto_modelo: 'P2 Arco', centro_custo: 'Usado', codigo_estoque: 'b072.14.us',
+      }),
+    ]
+    const { estado } = await abrir({ cat: 'mala', produtos: MALA, lotes: [] })
+    const desc = () => estado.products.map((l) => estado.descricaoDaLinha(l))
+    assert.deepEqual(desc(), ['Mala tamanho 14', 'Mala tamanho 20 (Premium)', 'Mala tamanho 20 (Trava Tripla)', 'Mala Arco P2 tamanho 14', 'Mala Arco P2 tamanho 14 (DT - PPDT804 - DT07)'])
+    // A busca continua no nome inteiro: "Arco" e "PPDT804" acham o b072.14.
+    for (const q of ['Arco', 'PPDT804']) {
+      estado.search = q
+      assert.ok(codigos(estado).includes('b072.14'), q)
+    }
+    estado.search = ''
+    // Com a Produto modelo (ou a Produto modelo fabricante) escondida, a Descrição de antes.
+    estado.mostrarColuna('produto_modelo', false)
+    assert.equal(estado.descricaoDaLinha(estado.products[0]), 'Mala Arco P2 tamanho 14')
+    estado.mostrarColuna('produto_modelo', true)
+    estado.mostrarColuna('produto_modelo_fabricante', false)
+    assert.equal(estado.descricaoDaLinha(estado.products[0]), 'Mala Arco P2 tamanho 14 (DT - PPDT804 - DT07)')
+    estado.mostrarColuna('produto_modelo_fabricante', true)
+    assert.equal(estado.descricaoDaLinha(estado.products[0]), 'Mala tamanho 14')
+  }
+
   // ══════════════════════════════════ Mala (371): modelo e fabricante, sem Lotes fechados
   {
     const lotes = [lote('ml25', 'ML25', { is_aberto: false, fechamento: '2026-10-01' }), lote('ml27', 'ML27', { is_aberto: false, fechamento: '2026-11-01' })]
