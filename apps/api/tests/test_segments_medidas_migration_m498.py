@@ -155,9 +155,9 @@ async def test_migration_0583_copia_apaga_e_volta(db: AsyncSession):
         await db.execute(
             text(
                 f"INSERT INTO {seg} (id, parent_id, name, slug, sort_order, active,"
-                " min_margin, obedece_margem_minima, duimp_padrao, created_at, updated_at,"
+                " obedece_margem_minima, duimp_padrao, created_at, updated_at,"
                 " altura, largura, comprimento, peso) VALUES (:id, :pai, :nome, :slug,"
-                " :ordem, :ativa, :minima, :obedece, :duimp, :quando, :quando,"
+                " :ordem, :ativa, :obedece, :duimp, :quando, :quando,"
                 " :a, :l, :c, :p)"
             ),
             {
@@ -167,7 +167,6 @@ async def test_migration_0583_copia_apaga_e_volta(db: AsyncSession):
                 "slug": f"{raiz}-{filha or ''}".lower().replace(" ", "-"),
                 "ordem": ordem,
                 "ativa": filha != "Queima de estoque",
-                "minima": D("0.15") if raiz == "Mala" and filha else None,
                 "obedece": filha not in ("salvado", "avulso"),
                 "duimp": f"duimp {filha or raiz}" if raiz == "Celular" else None,
                 "quando": quando,
