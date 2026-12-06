@@ -193,6 +193,24 @@ async def test_sem_problema_o_aviso_e_so_informativo(db, erp, redis, tmp_path):
     assert a.message.split("\n")[0].startswith("Reservado: 0 (antes da correção) → 0 agora")
 
 
+def test_a_mensagem_leva_as_20_maiores_diferencas_e_10_das_outras_listas():
+    """Revisão (06/12): o dono pediu as "20 maiores diferenças" (bruto_540): vão as 20 no sino; as
+    outras listas seguem com 10 e "e mais N"."""
+    maiores = [
+        {"codigo": f"c{i:02}", "antes": "0", "depois": str(30 - i), "diferenca": str(30 - i)}
+        for i in range(rp.MAIORES)
+    ]
+    nao = [{"codigo": f"x{i:02}", "pedidos": ["1"], "unidades": "1"} for i in range(15)]
+    texto = svc._mensagem(
+        {"maiores": maiores, "mudaram_total": 30, "nao_encontrados": nao, "dia": DIA}, 0
+    )
+    (linha,) = [x for x in texto.split("\n") if x.startswith("Produtos que mudaram")]
+    assert linha.count(" → ") == 20 and "c19 0 → 11 (+11)" in linha
+    assert linha.endswith("; e mais 10.")
+    (linha,) = [x for x in texto.split("\n") if x.startswith("Códigos não encontrados")]
+    assert linha.count("(pedidos") == 10 and linha.endswith("; e mais 5.")
+
+
 # ================================================================ quando NÃO avisa / "não saiu"
 
 

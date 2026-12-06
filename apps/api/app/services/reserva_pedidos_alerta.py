@@ -43,6 +43,9 @@ CHAVE_REDIS = "m540:reserva:ultima_chave"
 CHAVES = ("desligada", "ligada", "pausada")
 LIGADA = ("ligada", "pausada")
 NA_MENSAGEM = 10  # itens de cada lista no texto do sino (o payload leva mais)
+# As maiores diferenças vão inteiras: o dono pediu as "20 maiores diferenças" (bruto_540; igual a
+# reserva_pedidos.MAIORES, o tamanho da lista que o ERP manda).
+MAIORES_NA_MENSAGEM = 20
 NO_PAYLOAD = 50
 BRASILIA = ZoneInfo("America/Sao_Paulo")
 # Os testes ligam aqui o próprio app do ERP; em produção, a rede.
@@ -138,11 +141,13 @@ def _viva_fora(m: dict) -> str:
     return texto
 
 
-def _lista(nome: str, itens: list, fmt, total: int | None = None) -> str | None:
+def _lista(
+    nome: str, itens: list, fmt, total: int | None = None, limite: int = NA_MENSAGEM
+) -> str | None:
     if not itens:
         return None
     total = len(itens) if total is None else total
-    partes = [fmt(i) for i in itens[:NA_MENSAGEM]]
+    partes = [fmt(i) for i in itens[:limite]]
     resto = total - len(partes)
     return f"{nome}: " + "; ".join(partes) + (f"; e mais {resto}" if resto > 0 else "") + "."
 
@@ -157,7 +162,8 @@ def _sinal(texto: Any) -> str:
 
 
 def _mensagem(rel: dict, esperando: int) -> str:
-    """O texto do sino (simples, sem HTML): as listas do resumo, até 10 itens cada."""
+    """O texto do sino (simples, sem HTML): as listas do resumo, até 10 itens cada (as maiores
+    diferenças, até 20)."""
     r = rel.get("reservado") or {}
     antes_de = str(rel.get("antes_de") or "ontem")
     if len(antes_de) == 10 and antes_de[4] == "-":  # o dia do resumo anterior
@@ -183,6 +189,7 @@ def _mensagem(rel: dict, esperando: int) -> str:
             rel.get("maiores") or [],
             lambda m: f"{m['codigo']} {m['antes']} → {m['depois']} ({_sinal(m['diferenca'])})",
             rel.get("mudaram_total"),
+            MAIORES_NA_MENSAGEM,
         ),
         _lista(
             "Disponível negativo",
