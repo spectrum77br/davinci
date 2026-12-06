@@ -1797,6 +1797,7 @@ def test_viva_fora_vai_com_a_ultima_troca_na_correcao_e_no_refazer(erp, cena):
     lv = livro(erp, 1170)
     assert lv["nasceu_troca"] == "refeito pelo histórico do pedido: partida: Em digitação"
     assert (lv["ultima_troca"], lv["ultima_troca_em"]) == ("Em digitação → Entregue", quando)
+    assert lv["ultima_hist"] == dv.linhas[-1]["id"]
     assert r["listas"]["vivas_fora"] == [
         {
             "bling_id": 1170,
@@ -1806,3 +1807,24 @@ def test_viva_fora_vai_com_a_ultima_troca_na_correcao_e_no_refazer(erp, cena):
             "quando": quando,
         }
     ]
+
+
+def test_refazer_grava_a_ultima_troca_e_o_id_da_mesma_linha(erp, cena):
+    """Revisão (06/12): no refazer de um pedido segurado, `ultima_hist` é o id da linha que deu
+    `ultima_troca` e `ultima_troca_em` (a última por quando), mesmo quando outra linha do pedido
+    tem id maior e quando menor."""
+    dv = cena
+    dv.pedido(1171, "83953", criado_em="2026-11-01T00:00:00+00:00")
+    tarde, cedo = "2026-12-07T08:30:00+00:00", "2026-12-07T08:10:00+00:00"
+    ultima = dv.troca(1171, 21, 83953, quando=tarde)  # id menor, a última por quando
+    primeira = dv.troca(1171, 6, 21, quando=cedo, situacao=False)  # id maior, quando menor
+    assert primeira > ultima
+    segurar_agora(erp, 1171)
+    r = rodar(erp, dv)
+    assert r["refeitos"] == 1 and reservado(erp, "a1") == 1  # partida Em aberto: viva
+    lv = livro(erp, 1171)
+    assert (lv["ultima_troca"], lv["ultima_troca_em"], lv["ultima_hist"]) == (
+        "Em digitação → Entregue",
+        tarde,
+        ultima,
+    )

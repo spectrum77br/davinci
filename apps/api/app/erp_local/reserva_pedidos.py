@@ -1171,6 +1171,8 @@ def _troca(bruto) -> dict:
     hist = bruto.get("hist_id")
     out["hist_id"] = _inteiro(hist, "Linha do histórico") if hist is not None else None
     out["hist_ids"] = [_inteiro(h, "Linha do histórico") for h in bruto.get("hist_ids") or []]
+    ultima = bruto.get("ultima_hist")
+    out["ultima_hist"] = _inteiro(ultima, "Linha do histórico") if ultima is not None else None
     out["texto"] = str(bruto.get("texto") or _seta(out["de"], out["para"], None))[:500]
     return out
 
@@ -1358,7 +1360,10 @@ def _comando_pedido(erp, db, key, p):
     if linha is not None:
         so_itens = troca["origem"] in ("itens", "codigo")
         if not so_itens:
-            ultima = max(troca["hist_ids"]) if troca["hist_ids"] else linha.get("ultima_hist")
+            # A linha da `ultima_troca` (refazer: a última por quando); sem ela, a de maior id.
+            ultima = troca["ultima_hist"]
+            if ultima is None:
+                ultima = max(troca["hist_ids"]) if troca["hist_ids"] else linha.get("ultima_hist")
             linha.update(
                 situacao=troca["para"] if troca["para"] is not None else linha.get("situacao"),
                 ultima_troca=str(troca.get("ultima_texto") or texto)[:500],
@@ -1819,8 +1824,13 @@ class _Rodada:
                 if ultima:
                     troca.update(fonte=ultima["fonte"], caixinhas=ultima["caixinhas"])
                     # A última troca do histórico fica como `ultima_troca` do livro (a que deixou o
-                    # pedido onde está), não o texto do refazer.
-                    troca.update(ultima_texto=ultima["texto"], ultima_quando=ultima["quando"])
+                    # pedido onde está), não o texto do refazer; `ultima_hist` é o id dessa mesma
+                    # linha (a última por quando, que pode não ser a de maior id).
+                    troca.update(
+                        ultima_texto=ultima["texto"],
+                        ultima_quando=ultima["quando"],
+                        ultima_hist=devido["ultima_hist"],
+                    )
                 payload = _payload(
                     self.g,
                     bid,
