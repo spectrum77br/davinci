@@ -29,7 +29,12 @@ DOWNGRADE: apaga as três colunas (o que estiver marcado nelas se perde; as outr
 Status e as linhas ficam como estão).
 
 ENCADEAMENTO: vem depois da 0581 (a ponta do main em 06/12/2026). Se outra migration entrar antes,
-quem publicar por último troca o `down_revision` (só essa linha e o "Revises" abaixo).
+quem publicar por último troca o `down_revision` (só essa linha e o "Revises" abaixo). Já se sabe
+de uma: o ramo feat/m537-migration (esperando OK do dono) tem 0582_segments_sem_min_margin →
+0583 → 0584_segmento_sem_condicao_especial, também depois da 0581. Quem entrar por último
+reencadeia (esta passa a vir depois da 0584_segmento_sem_condicao_especial, ou a 0582 passa a vir
+depois desta), ajusta a tupla esperada no teste da ponta (test_pedido_transicoes_reserva_m543 ou o
+da 0582) e confere `alembic heads` com UMA ponta só antes do deploy.
 
 Revision ID: 0585_pedido_transicoes_reserva
 Revises: 0581_origem_fiscal
