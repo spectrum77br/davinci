@@ -653,14 +653,16 @@ def _travas(base: Base, plano: Plano, leu_agora: bool) -> None:
                 f"a peça {p.sku} está {'inativa' if p.situacao == 'inactive' else 'excluída'}"
             )
     # O comando do ERP (product.to_kit) lê o código só pelo "+": parte com tamanhos em sequência
-    # junto de "+" ele pede como peça inteira (fazer pela ficha, peça por peça).
+    # junto de "+" ele pede como peça inteira, exista ela ou não no cadastro (se não existe, recusa
+    # "não existe"; se existe, recusa porque a Estrutura daqui a divide por tamanho). Fazer pela
+    # ficha, peça por peça.
     from app.erp_local.product_actions import code_parts
 
     for parte in code_parts(plano.sku):
-        if parte not in pecas_do_codigo(plano.sku) and not base.gravado(parte):
+        if parte not in pecas_do_codigo(plano.sku):
             plano.parar.append(
-                f"o comando do ERP pede a peça {parte} do código, que não existe (tamanhos junto "
-                "de +: fazer pela ficha)"
+                f"o comando do ERP pede a peça {parte} inteira (tamanhos junto de +): fazer pela "
+                "ficha"
             )
     pais = sorted(
         s for s, parts in base.recipes.items() if any(c["sku"] == plano.sku for c in parts)
@@ -1139,6 +1141,12 @@ def conferir_desfazer(db, linha: dict) -> list[str]:
     ).fetchone()
     if b and (_dec(b["physical"]) or _dec(b["reserved"])):
         motivos.append("o kit tem saldo próprio de novo")
+    if passos["c"] and passos["c"]["tipo"] != "S":
+        # A Saída do Estoque nunca deixa o saldo negativo: o de antes não volta por ela.
+        motivos.append(
+            f"o saldo de antes era negativo (-{passos['c']['quantidade']}) e a Saída do Estoque "
+            "não deixa saldo negativo"
+        )
     somado: dict[str, Decimal] = defaultdict(Decimal)
     for e in passos["e"]:
         somado[e["peca"]] += _dec(e["quantidade"])

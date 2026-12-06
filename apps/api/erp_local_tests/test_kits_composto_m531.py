@@ -461,6 +461,24 @@ def test_para_com_peca_inativa_e_os_de_fora_do_pedido_so_com_incluir_outros(
     assert [c["sku"] for c in p["estrutura"]["components"]] == ["b020.12", "b020.20"]
 
 
+def test_para_quando_o_comando_do_erp_pede_a_parte_com_tamanhos_inteira(tmp_path, erp, monkeypatch):
+    """O product.to_kit pede cada parte do "+" inteira: "b049.8.12.20" cadastrado também é
+    pedido inteiro, e a Estrutura daqui o divide por tamanho → a simulação já para (antes, o
+    --gravar parava a rodada no meio com a recusa do ERP)."""
+    kit = "b049.8.12.20+a075"
+    for sku in ("b049.8", "b049.12", "b049.20", "a075", "b049.8.12.20"):
+        part(erp, sku)
+        espelho(erp, sku, 4, 0)
+    legacy(erp, kit)
+    espelho(erp, kit, 4, 0)
+    cortar(monkeypatch)
+    code, texto = rodar(tmp_path, erp, "--codigo", kit, "--gravar")
+    assert code == 0, texto
+    assert "o comando do ERP pede a peça b049.8.12.20 inteira" in texto
+    assert f"{kit}: PARADO" in texto
+    assert produto(erp, kit)["kind"] == "simple" and saldo(erp, kit) == (4, 0)
+
+
 # ---- desfazer
 
 
@@ -521,6 +539,26 @@ def test_desfazer_nao_mexe_no_que_mudou_depois(tmp_path, erp, monkeypatch):
     code, texto = rodar(tmp_path, erp, "--desfazer", "--gravar")
     assert "NÃO dá: a peça a003.pi não tem mais as 2 reservadas pela M-531" in texto
     assert produto(erp, CEL)["kind"] == "kit"
+
+
+def test_desfazer_nao_tenta_voltar_saldo_negativo(tmp_path, erp, monkeypatch):
+    """Saldo de antes negativo (o passo c foi Entrada): a Saída do Estoque não deixa negativo, então
+    a simulação do desfazer já diz que não dá (antes, o --gravar parava com a recusa da Saída)."""
+    cenario(erp, {MALA: (13, 2)})
+    cortar(monkeypatch)
+    rodar(tmp_path, erp, "--gravar")
+    with erp.connection() as db:
+        row = db.execute(f"SELECT id,passos FROM {m.COPIA}").fetchone()  # noqa: S608
+        passos = json.loads(row["passos"])
+        passos["c"]["tipo"] = "E"
+        db.execute(
+            f"UPDATE {m.COPIA} SET passos=? WHERE id=?",  # noqa: S608
+            (json.dumps(passos), row["id"]),
+        )
+    code, texto = rodar(tmp_path, erp, "--desfazer", "--gravar")
+    assert code == 0, texto
+    assert "o saldo de antes era negativo (-13)" in texto and ": NÃO DESFEITO" in texto
+    assert produto(erp, MALA)["kind"] == "kit" and saldo(erp, MALA) == (0, 0)
 
 
 # ---- linha de comando
