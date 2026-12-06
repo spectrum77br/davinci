@@ -633,9 +633,10 @@ const LOTES_CELULAR = [lote('ag299', 'ag299'), lote('ag300', 'AG300', { taxa: nu
     assert.equal(conta(estado), 6, 'o filtro vale com a coluna escondida')
     d = await deNovo()
     let g = grade(d)
-    assert.deepEqual(g.esquerda.map(texto), ['Descrição', 'Produto modelo', 'Produto modelo fabricante', 'Código', 'Custo', 'Estoque', '30d', 'Reposição', 'DUIMP', 'NCM'])
-    assert.equal(g.corpo[0].children.length, 10 + 3 * 3, 'a linha sem a célula da Cor')
-    assert.equal(estado.colunasGrade, 10 + 3 * 3)
+    // M-520 (06/12/2026): sem DUIMP e NCM.
+    assert.deepEqual(g.esquerda.map(texto), ['Descrição', 'Produto modelo', 'Produto modelo fabricante', 'Código', 'Custo', 'Estoque', '30d', 'Reposição'])
+    assert.equal(g.corpo[0].children.length, 8 + 3 * 3, 'a linha sem a célula da Cor')
+    assert.equal(estado.colunasGrade, 8 + 3 * 3)
     assert.equal(texto(g.corpo[0].children[0]), 'Uranyx A17 Pro Max 12.100 - Laranja', 'Cor escondida: a Descrição volta a ter a cor')
     assert.equal(menu(d, 'layout').querySelector('[data-campo="layout-cor"]').checked, false)
     assert.ok(cheio(botao(d, 'layout')), 'o Layout acende pelo filtro da Cor, mesmo escondida')
@@ -648,14 +649,15 @@ const LOTES_CELULAR = [lote('ag299', 'ag299'), lote('ag300', 'AG300', { taxa: nu
     assert.deepEqual(grade(d).lotes, ['ag299', 'AG300'])
     assert.equal(texto(barra(d).querySelector('[data-contagem]')), '68 produtos · 2 lotes')
     assert.deepEqual([...menu(d, 'excel').querySelectorAll('[data-excel-lote]')].map((r) => r.value), ['ag299', 'ag300'])
-    // Limpar (Layout): só a Descrição, DUIMP e NCM (M-410: os lotes abertos também saem, pela caixinha
-    // "Lote"); Marcar todas volta tudo.
+    // Limpar (Layout): só a Descrição (M-410: os lotes abertos também saem, pela caixinha "Lote"; M-520:
+    // DUIMP e NCM saíram da tabela); Marcar todas volta tudo.
     estado.marcarColunasLayout(false)
     d = await deNovo()
     g = grade(d)
-    assert.deepEqual(g.esquerda.map(texto), ['Descrição', 'DUIMP', 'NCM'])
+    assert.deepEqual(g.esquerda.map(texto), ['Descrição'])
     assert.deepEqual(g.lotes, [])
-    assert.equal(g.corpo[0].children.length, 3)
+    assert.equal(g.corpo[0].children.length, 1)
+    assert.equal(estado.colunasGrade, 1)
     estado.marcarColunasLayout(true)
     assert.deepEqual(estado.colunasOcultas, [])
     assert.deepEqual(grade(await deNovo()).lotes, ['ag299', 'AG300', 'AG232'])
@@ -840,7 +842,8 @@ const LOTES_CELULAR = [lote('ag299', 'ag299'), lote('ag300', 'AG300', { taxa: nu
     const NOVA = ['produto_modelo', 'custo', 'produto_modelo_fabricante', 'cor', 'codigo', 'estoque', 'vendas_30d', 'reposicao']
     const FIM = ['lote', 'lotes_fechados']
     const rotulos = (chaves) => chaves.map((c) => F.COLUNAS_LAYOUT.find((x) => x.chave === c).rotulo)
-    const naTela = (chaves) => ['Descrição', ...rotulos(chaves), 'DUIMP', 'NCM']
+    // M-520 (06/12/2026): sem DUIMP e NCM depois da Reposição.
+    const naTela = (chaves) => ['Descrição', ...rotulos(chaves)]
     const noMenu = (d) => [...menu(d, 'layout').querySelectorAll('[data-layout-item]')].map((i) => i.dataset.layoutItem)
     const titulos = (d) => grade(d).esquerda.map(texto)
     // O título e a célula (inteiros: largura, classe, dica e conteúdo) de cada coluna da esquerda.
@@ -876,7 +879,8 @@ const LOTES_CELULAR = [lote('ag299', 'ag299'), lote('ag300', 'AG300', { taxa: nu
       assert.deepEqual(grade(d).lotes, ['AG299'])
       const excel = estado.linhasExcelLista()
       assert.deepEqual(excel[0], [...naTela(NOVA), ...doLote.map((x) => `AG299 ${x}`)], `${cat}: Excel igual`)
-      assert.deepEqual(excel[1].slice(0, 12), ['Uranyx A17 12.128', ...NOVA.map((c) => VALOR[c] ?? repor), '26BR1', '8517', 93])
+      // M-520: a duimp e o ncm do produto (26BR1, 8517) não vão ao Excel; o Quant do AG299 vem logo depois.
+      assert.deepEqual(excel[1].slice(0, 10), ['Uranyx A17 12.128', ...NOVA.map((c) => VALOR[c] ?? repor), 93])
       assert.deepEqual([chamadas.length, estado.search, estado.filtroLigado('estoque'), estado.painelLoteId], [lidas, 'a17', true, 'a1'])
       assert.deepEqual(navegador, { [CHAVE]: JSON.stringify(NOVA) }, 'só as 8 chaves, na ordem da tela')
 
@@ -905,7 +909,7 @@ const LOTES_CELULAR = [lote('ag299', 'ag299'), lote('ag300', 'AG300', { taxa: nu
       assert.deepEqual(titulos(await deNovo()), naTela(NOVA))
       estado.marcarColunasLayout(false)
       d = await deNovo()
-      assert.deepEqual([titulos(d), noMenu(d)], [['Descrição', 'DUIMP', 'NCM'], [...NOVA, ...FIM]])
+      assert.deepEqual([titulos(d), noMenu(d)], [['Descrição'], [...NOVA, ...FIM]])
       estado.marcarColunasLayout(true)
       assert.deepEqual([titulos(await deNovo()), navegador[CHAVE]], [naTela(NOVA), JSON.stringify(NOVA)])
 
@@ -954,10 +958,11 @@ const LOTES_CELULAR = [lote('ag299', 'ag299'), lote('ag300', 'AG300', { taxa: nu
     const { estado, deNovo } = await abrir({ cat: 'celular', produtos: [A17, VAZIO], lotes })
     // A lista como está na tela: colunas e linhas à vista, números de verdade, vazio em branco.
     const linhas = estado.linhasExcelLista()
-    assert.deepEqual(linhas[0], ['Descrição', 'Produto modelo', 'Produto modelo fabricante', 'Cor', 'Código', 'Custo', 'Estoque', '30d', 'Reposição', 'DUIMP', 'NCM',
+    // M-520 (06/12/2026): sem DUIMP e NCM (a duimp 26BR1 da linha não vai).
+    assert.deepEqual(linhas[0], ['Descrição', 'Produto modelo', 'Produto modelo fabricante', 'Cor', 'Código', 'Custo', 'Estoque', '30d', 'Reposição',
       'AG299 Quant', 'AG299 Valor', 'AG299 Custo', 'AG300 Quant', 'AG300 Valor', 'AG300 Custo'])
-    assert.deepEqual(linhas[1], ['Uranyx A17 Pro Max 12.128', '', '', 'Laranja', 'dg053.ci', 630, 78, 325, -247, '26BR1', '', 93, 90, 606.72, 4, '', 700.5])
-    assert.deepEqual(linhas[2], ['', '', '', '', 'z900', '', '', '', '', '', '', '', '', '', '', '', ''])
+    assert.deepEqual(linhas[1], ['Uranyx A17 Pro Max 12.128', '', '', 'Laranja', 'dg053.ci', 630, 78, 325, -247, 93, 90, 606.72, 4, '', 700.5])
+    assert.deepEqual(linhas[2], ['', '', '', '', 'z900', '', '', '', '', '', '', '', '', '', ''])
     assert.equal(linhas.length, 3)
     // Com filtro e coluna escondida, como a tela.
     estado.mostrarColuna('cor', false)

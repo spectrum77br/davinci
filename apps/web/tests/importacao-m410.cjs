@@ -459,7 +459,8 @@ const TODAS = ['AG001', 'AG232', 'AG299', 'AG300', 'I30']
     await clicar($('[data-lote-nome="l300"]'))
     const excel = () => [...document.querySelectorAll('[data-excel-lote]')].map((r) => r.value)
     let lista = estado.linhasExcelLista()
-    assert.deepEqual(lista[0].slice(-4), ['NCM', 'AG300 Quant', 'AG300 Valor', 'AG300 Custo'])
+    // M-520 (06/12/2026): sem DUIMP e NCM, o lote vem logo depois da Reposição.
+    assert.deepEqual(lista[0].slice(-4), ['Reposição', 'AG300 Quant', 'AG300 Valor', 'AG300 Custo'])
     assert.deepEqual([lista.length, lista[1].at(-3)], [8, 93], 'as linhas e os lotes à vista')
     assert.deepEqual(excel(), ['l300'], '"Um lote": os lotes à vista')
     estado.escolherLoteExcel('l300')
@@ -468,7 +469,7 @@ const TODAS = ['AG001', 'AG232', 'AG299', 'AG300', 'I30']
     assert.equal(estado.podeBaixarExcel, false, 'o lote escolhido saiu da vista')
     await clicar($('[data-acao="lote-limpar"]'))
     lista = estado.linhasExcelLista()
-    assert.deepEqual([lista.length, lista[0].at(-1), excel(), $('[data-excel-modo="lote"]').disabled], [1, 'NCM', [], true])
+    assert.deepEqual([lista.length, lista[0].at(-1), excel(), $('[data-excel-modo="lote"]').disabled], [1, 'Reposição', [], true])
     await clicar($('[data-acao="lote-marcar-todas"]'))
     assert.deepEqual(excel(), ['l001', 'l232', 'l299', 'l300', 'i30'])
   }
@@ -512,7 +513,7 @@ const TODAS = ['AG001', 'AG232', 'AG299', 'AG300', 'I30']
     await ponteiro(window, 'pointerup', meio('produto_modelo_fabricante') - 4)
     const NOVA = ['produto_modelo', 'custo', 'produto_modelo_fabricante', 'cor', 'codigo', 'estoque', 'vendas_30d', 'reposicao']
     assert.deepEqual([noMenu(), localStorage.getItem(CHAVE)], [[...NOVA, 'lote', 'lotes_fechados'], JSON.stringify(NOVA)])
-    assert.deepEqual(titulos(), ['Descrição', 'Produto modelo', 'Custo', 'Produto modelo fabricante', 'Cor', 'Código', 'Estoque', '30d', 'Reposição', 'DUIMP', 'NCM'])
+    assert.deepEqual(titulos(), ['Descrição', 'Produto modelo', 'Custo', 'Produto modelo fabricante', 'Cor', 'Código', 'Estoque', '30d', 'Reposição'])
     // A caixa do Filtrar foi junto; as linhas da tabela são as mesmas, com a busca, o painel e as caixinhas.
     assert.equal($('[data-caixa-filtro="custo"]').previousElementSibling, linha('custo'))
     assert.deepEqual([quant('c00', 'l300') === digitada, linhas(), estado.painelLoteId, estado.colunasOcultas, chamadas], [true, busca, 'l299', [], []])
@@ -534,7 +535,7 @@ const TODAS = ['AG001', 'AG232', 'AG299', 'AG300', 'I30']
     await ponteiro(window, 'pointermove', meio('lotes_fechados') + 1)
     await ponteiro(window, 'pointerup', meio('lotes_fechados') + 1)
     assert.deepEqual(noMenu(), [...NOVA.slice(1), 'produto_modelo', 'lote', 'lotes_fechados'])
-    assert.deepEqual(titulos().slice(-3), ['Produto modelo', 'DUIMP', 'NCM'])
+    assert.deepEqual(titulos().slice(-2), ['Reposição', 'Produto modelo'], 'M-520: no fim das 8, sem DUIMP e NCM depois')
     await clicar($('[data-acao="layout-ordem-original"]'))
     assert.deepEqual([noMenu(), localStorage.getItem(CHAVE), avisos], [FABRICA, null, []])
   }

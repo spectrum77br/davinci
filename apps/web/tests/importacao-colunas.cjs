@@ -28,8 +28,10 @@
 //  - prazo: o PATCH leva só o tempo_reposicao (não regrava o tempo_estoque
 //    da row) e a tela fica com a resposta inteira;
 //  - M-279 (02/12/2026): colunas Descrição | Produto modelo | Produto modelo
-//    fabricante | Cor | Código | Custo | Estoque | 30d | Reposição | DUIMP | NCM
-//    | lotes, com as larguras da prévia; só a Descrição gruda ao rolar para o
+//    fabricante | Cor | Código | Custo | Estoque | 30d | Reposição | lotes (M-520,
+//    06/12/2026: sem DUIMP e NCM nos 3 departamentos — cabeçalho, células e
+//    larguras; o 1º lote logo depois da Reposição, com os 16px), com as larguras
+//    da prévia; só a Descrição gruda ao rolar para o
 //    lado; cabeçalho em 2 linhas (o nome do lote e Quant…) — DI, Abertura…
 //    Adicional, Saldo, Fechar, a lixeira e o selo do lote saíram (painel do
 //    lote); sem "Criar produto", coluna Bling (Enviar), lixeira do produto e
@@ -395,8 +397,9 @@ function cotacaoCelular(doc) {
   return { linhas: [...tabela.querySelectorAll('tbody > tr')], texto: texto(tabela.querySelector('tbody')) }
 }
 // M-240 (02/12/2026): só a 1ª letra maiúscula; siglas inteiras. M-279
-// (02/12/2026): as colunas que vêm do Estoque no lugar de Produto e SKU.
-const ROTULOS = ['Descrição', 'Produto modelo', 'Produto modelo fabricante', 'Cor', 'Código', 'Custo', 'Estoque', '30d', 'Reposição', 'DUIMP', 'NCM']
+// (02/12/2026): as colunas que vêm do Estoque no lugar de Produto e SKU. M-520
+// (06/12/2026): DUIMP e NCM saíram (o 1º lote vem logo depois da Reposição).
+const ROTULOS = ['Descrição', 'Produto modelo', 'Produto modelo fabricante', 'Cor', 'Código', 'Custo', 'Estoque', '30d', 'Reposição']
 // Largura (px) de cada coluna da esquerda, a da prévia da M-279.
 const LARGURAS = [230, 92, 112, 92, 84, 62, 60, 44, 74]
 const COLUNAS_ESQUERDA = ROTULOS.length
@@ -447,7 +450,9 @@ const VERMELHO = '!text-red-700'
       const d = tr.children[0]
       assert.ok(d.classList.contains('left-0') && d.classList.contains('bg-background') && d.classList.contains('z-10'), 'Descrição: fundo branco opaco')
     }
-    assert.ok(!fixas[9].classList.contains('sticky'), 'duimp não gruda')
+    // M-520: depois da Reposição, o nome do 1º lote (com os 16px), e não mais a DUIMP.
+    assert.equal(fixas.length, 9)
+    assert.equal(fixas[8].nextElementSibling, nomes[0], 'o 1º lote logo depois da Reposição')
     // M-240: a sombra depois da Reposição saiu (nem no cabeçalho nem nas linhas).
     assert.equal(tabela.querySelectorAll('.lote-divider-anchor').length, 0, 'sem sombra depois da Reposição')
     assert.ok(tabela.classList.contains('tabela-padrao'), 'tabela no padrão do tema')
@@ -457,8 +462,8 @@ const VERMELHO = '!text-red-700'
     assert.deepEqual([...linhasCab.at(-1).children].map(texto), lotes.flatMap(() => ['Quant', 'Valor', 'Custo']))
     assert.deepEqual([...linhasCab.at(-1).children].map((th) => th.className), lotes.flatMap(() => ['col-quant lote-inicio', 'col-valor', 'col-custo']))
 
-    // Toda linha tem o número de colunas do cabeçalho: 9 da esquerda + duimp/ncm
-    // + 3 por lote (M-279: sem Bling e excluir).
+    // Toda linha tem o número de colunas do cabeçalho: 9 da esquerda + 3 por lote
+    // (M-279: sem Bling e excluir; M-520: sem DUIMP e NCM).
     assert.equal(colunas, COLUNAS_ESQUERDA + lotes.length * 3)
     assert.equal(estado.colunasGrade, colunas)
     for (const tr of corpo) assert.equal(tr.children.length, colunas)
@@ -752,6 +757,59 @@ const VERMELHO = '!text-red-700'
     assert.deepEqual(await nomes(), ['AG300'])
     estado.colunasOcultas = lerColunasOcultas('lote')
     assert.deepEqual(await nomes(), ['AG232'], 'guardada desmarcada: só os fechados')
+  }
+
+  // ═════════════════════ M-520 (06/12/2026): sem DUIMP e NCM nos 3 departamentos — cabeçalho,
+  // células e larguras; o 1º lote logo depois da Reposição (16px); cabeçalho de 2 linhas, Descrição
+  // parada e a linha vazia com as colunas de agora. A duimp e o ncm que a API ainda manda não aparecem.
+  {
+    const comDuimp = (p) => ({ ...p, duimp: '26BR0001329175-1', ncm: '8517.13.00' })
+    const ELETRO = MALA.map((p) => ({ ...p, categoria: 'eletro' }))
+    for (const [cat, produtos, porLote, lotes] of [
+      ['celular', CELULAR, 3, [lote('l1', 'AG001'), lote('l2', 'AG299'), lote('l3', 'AG300'), lote('l4', 'i30')]],
+      ['eletro', ELETRO, 2, [lote('e1', 'EL02')]],
+      ['mala', MALA, 2, [lote('ml25', 'ML25'), lote('ml27', 'ML27')]],
+    ]) {
+      const { doc, estado, deNovo } = await abrir({ cat, produtos: produtos.map(comDuimp), lotes })
+      const { tabela, linhasCab, fixas, colunas, corpo } = grade(doc)
+      // Cabeçalho: as 9 da esquerda (rowspan 2) e, logo depois da Reposição, o nome do 1º lote.
+      assert.deepEqual(fixas.map(texto), ROTULOS, `${cat}: cabeçalho`)
+      assert.doesNotMatch(texto(tabela.querySelector('thead')), /DUIMP|NCM/, `${cat}: sem DUIMP e NCM no cabeçalho`)
+      assert.equal(linhasCab.length, 2, `${cat}: 2 linhas no cabeçalho`)
+      for (const th of fixas) assert.equal(th.rowSpan, 2, `${cat}: rowspan ${texto(th)}`)
+      const [primeiro] = linhasCab[0].querySelectorAll('th.lote-nome')
+      assert.equal(fixas.at(-1).nextElementSibling, primeiro, `${cat}: o 1º lote logo depois da Reposição`)
+      assert.ok(primeiro.classList.contains('lote-inicio'), `${cat}: com os 16px`)
+      // Larguras: as 9 da prévia; nenhuma das duas que saíram (140 e 76).
+      assert.deepEqual(fixas.map((th) => [th.style.width, th.style.minWidth]), LARGURAS.map((w) => [`${w}px`, `${w}px`]), `${cat}: larguras`)
+      assert.ok(![...tabela.querySelectorAll('th, td')].some((c) => /^(140|76)px$/.test(c.style.width) || /^(140|76)px$/.test(c.style.minWidth)), `${cat}: sem as larguras da DUIMP e do NCM`)
+      // Só a Descrição parada.
+      assert.deepEqual(fixas.map((th) => th.classList.contains('sticky')), ROTULOS.map((_, i) => i === 0), `${cat}: só a Descrição gruda`)
+      // Células: 9 + as dos lotes, a Quant do 1º lote logo depois da Reposição; nenhum campo fora dos lotes.
+      assert.equal(colunas, ROTULOS.length + lotes.length * porLote, `${cat}: colunas`)
+      assert.equal(estado.colunasGrade, colunas)
+      for (const tr of corpo) {
+        assert.equal(tr.children.length, colunas, `${cat}: células da linha`)
+        assert.equal(tr.children[9].className, 'lote-quant-cell lote-inicio', `${cat}: a Quant do 1º lote logo depois da Reposição`)
+        assert.ok(tr.children[0].classList.contains('sticky'))
+        for (const td of [...tr.children].slice(0, 9)) assert.equal(td.querySelector('input, select'), null, `${cat}: as 9 da esquerda sem campo`)
+        assert.doesNotMatch(texto(tr), /26BR0001329175-1|8517\.13\.00/, `${cat}: a duimp e o ncm da API não aparecem`)
+        for (const i of tr.querySelectorAll('input')) {
+          assert.ok(i.closest('td.lote-quant-cell') || i.dataset.lote, `${cat}: só campos dos lotes`)
+          assert.ok(!/26BR|4202/.test(i.getAttribute('placeholder') || ''), `${cat}: sem os exemplos da DUIMP e do NCM`)
+        }
+      }
+      // A linha vazia ocupa as colunas de agora.
+      estado.search = 'nao-existe'
+      const vazia = linhaVazia(await deNovo())
+      assert.equal(vazia.children[0].colSpan, ROTULOS.length + lotes.length * porLote, `${cat}: colspan da linha vazia`)
+      estado.search = ''
+      // Sem lote à vista (Layout › Lote desmarcado): uma linha só, com as 9.
+      estado.mostrarColuna('lote', false)
+      const semLote = grade(await deNovo())
+      assert.deepEqual([semLote.linhasCab.length, semLote.colunas, estado.colunasGrade], [1, 9, 9], `${cat}: sem lote`)
+      estado.mostrarColuna('lote', true)
+    }
   }
 
   console.log('Importação: colunas Descrição…Reposição, cabeçalho em 2 linhas, sem Recarregar ok')

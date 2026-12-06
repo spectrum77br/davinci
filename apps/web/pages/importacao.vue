@@ -189,8 +189,10 @@ const isCelular = computed(() => categoria.value === 'celular')
 // fundo opaco), em Celular, Eletro e Mala; as outras rolam. Descrição,
 // Produto modelo, Produto modelo fabricante, Cor, Código e Custo vêm do
 // Estoque (GET /products, M-270) e são só leitura; Estoque, 30d e Reposição
-// como antes. Depois delas, DUIMP e NCM (até o pedido que as tira) e os
-// lotes. Saíram Produto e SKU digitados (eram modelo_bling e sku).
+// como antes. Depois delas, os lotes. Saíram Produto e SKU digitados (eram
+// modelo_bling e sku). M-520 (06/12/2026): saíram DUIMP e NCM (digitadas por
+// produto); a DUIMP e o NCM do produto se digitam só no Estoque (cadastro do
+// produto). O 1º lote vem logo depois da Reposição, com os 16px de sempre.
 // M-473 (04/12/2026): a Descrição é sempre a 1ª; as 8 do Layout ▾ (nome e
 // "Filtrar" em COLUNAS_LAYOUT, na ordem de fábrica) mudam de lugar por lá.
 const COLUNA_DESCRICAO = { chave: 'descricao', rotulo: 'Descrição', largura: 230 } as const
@@ -210,8 +212,7 @@ const ehMovel = (chave: ChaveLayout): chave is ChaveMovel => chave in LARGURAS
 const COLUNAS_MOVEIS = COLUNAS_LAYOUT.flatMap((c) =>
   ehMovel(c.chave) ? [{ ...c, chave: c.chave, largura: LARGURAS[c.chave] }] : [])
 // width + min-width juntos em TODAS as colunas: a largura é a mínima e, sobrando
-// espaço na moldura, a sobra se reparte na proporção delas (M-409, 03/12/2026:
-// DUIMP e NCM também; sem width, ficavam com a sobra inteira).
+// espaço na moldura, a sobra se reparte na proporção delas (M-409, 03/12/2026).
 function larguraColuna(px: number): Record<string, string> {
   return { width: `${px}px`, minWidth: `${px}px` }
 }
@@ -261,8 +262,8 @@ type Product = {
   estoque_partes?: Array<{ sku: string; estoque: number | null }> | null
   // consumo diário, memória consumo, reposição estoque, saldo reposição e
   // custo realizado ainda vêm da API, mas saíram da tela em 02/11/2026.
-  duimp: string | null
-  ncm: string | null
+  // M-520 (06/12/2026): duimp e ncm (import_products) também: a API ainda devolve
+  // e aceita os dois, mas a tela não lê nem grava mais (são do Estoque).
   nome_gerado: string
   bling_sync_status: string | null
   bling_sync_marked_at: string | null
@@ -601,9 +602,10 @@ const search = ref('')
 // Caixinhas Produto modelo, Produto modelo fabricante, Cor, Código, Custo,
 // Estoque, 30d, Reposição, Lote (M-410) e Lotes fechados (lib/importacaoFiltros.ts,
 // COLUNAS_LAYOUT): começam marcadas; a escolha fica neste navegador, uma chave
-// só para os 3 departamentos (guarda as desmarcadas). A Descrição não sai; DUIMP
-// e NCM ficam fora do Layout. "Lote" são as colunas dos lotes em aberto; "Lotes
-// fechados" é o "mostrar lotes fechados" de antes (que saiu da barra).
+// só para os 3 departamentos (guarda as desmarcadas). A Descrição não sai. "Lote"
+// são as colunas dos lotes em aberto; "Lotes fechados" é o "mostrar lotes
+// fechados" de antes (que saiu da barra). M-520: DUIMP e NCM (que ficavam fora do
+// Layout) saíram da tabela.
 const colunasOcultas = ref<ChaveLayout[]>([])
 function mostraColuna(chave: string): boolean {
   return !colunasOcultas.value.includes(chave as ChaveLayout)
@@ -761,14 +763,12 @@ watch([opcoesLote, lotesNaTela], (_agora, [opcoesAntes, naTelaAntes]) => {
 })
 
 // Colunas da grade da aba Importação: as da esquerda (as mesmas nas três
-// categorias) + duimp e ncm + as de cada lote (Celular: quant | valor |
-// custo; Mala/Eletro: quant | total). É o colspan da linha "nenhum
-// produto". M-279 (02/12/2026): sem as colunas Bling (Enviar) e excluir.
-const COLUNAS_DUIMP_NCM = 2
+// categorias) + as de cada lote (Celular: quant | valor | custo; Mala/Eletro:
+// quant | total). É o colspan da linha "nenhum produto". M-279 (02/12/2026): sem
+// as colunas Bling (Enviar) e excluir. M-520 (06/12/2026): sem DUIMP e NCM.
 // M-281: só as colunas da esquerda à vista (Layout).
 const colunasGrade = computed(() =>
-  colunasEsquerdaVisiveis.value.length + COLUNAS_DUIMP_NCM
-  + lotesNaTela.value.length * (isCelular.value ? 3 : 2),
+  colunasEsquerdaVisiveis.value.length + lotesNaTela.value.length * (isCelular.value ? 3 : 2),
 )
 
 // ── Painel do lote (o nome do lote abre e fecha) ──────────────────
@@ -858,7 +858,8 @@ function baixarBlob(blob: Blob, nome: string) {
 // as linhas e as colunas à vista, na ordem da tela; os lotes como "AG299
 // Quant", "AG299 Valor", "AG299 Custo" (Celular) ou "AG299 Total". Números de
 // verdade (Custo, Valor, Custo do lote e Total em centavos, como a tela
-// mostra); o que a tela mostra "—" ou vazio vai em branco.
+// mostra); o que a tela mostra "—" ou vazio vai em branco. M-520 (06/12/2026):
+// sem DUIMP e NCM (saíram da tela); o Excel de um lote não muda.
 const centavosOuVazio = (v: unknown): number | '' => {
   const n = numeroOuVazio(v)
   return n === '' ? '' : Math.round(n * 100) / 100
@@ -879,7 +880,7 @@ function celulaExcel(row: Product, chave: ChaveColuna): CelulaPlanilha {
 function linhasExcelLista(): CelulaPlanilha[][] {
   const colunas = colunasEsquerdaVisiveis.value
   const lts = lotesNaTela.value
-  const cab: CelulaPlanilha[] = [...colunas.map((c) => c.rotulo), 'DUIMP', 'NCM']
+  const cab: CelulaPlanilha[] = colunas.map((c) => c.rotulo)
   for (const l of lts) {
     const nome = l.nome.toUpperCase()
     cab.push(`${nome} Quant`)
@@ -889,7 +890,6 @@ function linhasExcelLista(): CelulaPlanilha[][] {
   const linhas: CelulaPlanilha[][] = [cab]
   for (const row of filteredProducts.value) {
     const linha: CelulaPlanilha[] = colunas.map((c) => celulaExcel(row, c.chave))
-    linha.push(row.duimp ?? '', row.ncm ?? '')
     for (const l of lts) {
       linha.push(numeroOuVazio(row.lote_quantidades?.[l.id]))
       if (isCelular.value) {
@@ -1357,38 +1357,11 @@ watch(categoria, (c) => {
   void loadAll()
 })
 
-// ── Mala: cell editing ────────────────────────────────────────────
-function scheduleSave(row: Product, field: keyof Product, value: any) {
-  ;(row as any)[field] = value
-  const key = `prod_${row.id}_${String(field)}`
-  if (saveTimers[key]) clearTimeout(saveTimers[key])
-  saveTimers[key] = setTimeout(() => {
-    void persistProduct(row, field)
-  }, 500)
-}
-// Nome da coluna na mensagem de erro. M-279 (02/12/2026): da linha do
-// produto só DUIMP e NCM se digitam (Descrição, Código, Custo… vêm do
-// Estoque, só leitura).
-const ROTULO_CAMPO: Partial<Record<keyof Product, string>> = {
-  duimp: 'DUIMP',
-  ncm: 'NCM',
-}
-
-async function persistProduct(row: Product, field: keyof Product) {
-  const key = `prod_${row.id}_${String(field)}`
-  delete saveTimers[key]
-  try {
-    await api(`/api/importacao/products/${row.id}`, {
-      method: 'PATCH',
-      body: { [field]: row[field] },
-    })
-    // M-279 (02/12/2026): sem recarregar a lista. Só DUIMP e NCM se digitam
-    // na linha (o SKU, que mudava Estoque e 30d, é do Estoque agora), e a
-    // lista nova apagava o que ainda estava sendo digitado na mesma linha.
-  } catch (e: any) {
-    errorText.value = `Falha ao salvar ${ROTULO_CAMPO[field] ?? String(field)}: ${e?.data?.detail?.code || 'erro'}`
-  }
-}
+// M-520 (06/12/2026): saíram scheduleSave e persistProduct (o PATCH
+// /api/importacao/products/{id} 0,5 s depois de digitar): só DUIMP e NCM se
+// digitavam na linha do produto, e as duas saíram da tela (são do Estoque). A
+// rota continua no servidor, sem tela. Quant, Valor, Custo e a setinha do destino
+// gravam como antes (adiarCelula e setLoteItemTargetSku, mais abaixo).
 
 async function loadProductsOnly() {
   try {
@@ -2599,13 +2572,8 @@ watch(tab, () => fecharPainelLote())
                 :style="larguraColuna(col.largura)"
                 :title="tituloCabecalho(col.chave)"
               >{{ col.rotulo }}</th>
-              <!-- DUIMP: número do despacho, digitado à mão por produto
-                   (ocupou o lugar da antiga `obs`, que ninguém usava). NCM por
-                   produto (migration 0226), digitado à mão, depois da DUIMP:
-                   usado pelo faturador com "NCM do produto de importação".
-                   As duas como hoje, até o pedido que as tira. -->
-              <th :rowspan="rowspanCabecalho" class="col-head" :style="larguraColuna(140)">DUIMP</th>
-              <th :rowspan="rowspanCabecalho" class="col-head" :style="larguraColuna(76)">NCM</th>
+              <!-- M-520 (06/12/2026): DUIMP e NCM (digitadas por produto) saíram; o
+                   1º lote vem logo depois da Reposição (ou da última coluna à vista). -->
               <th
                 v-for="lote in lotesNaTela"
                 :key="`lote-nome-${lote.id}`"
@@ -2663,10 +2631,10 @@ watch(tab, () => fecharPainelLote())
                  do Estoque, só leitura (texto; vazio "—"). A Descrição fica à
                  esquerda, numa linha só com "…" (o nome inteiro na dica) e é a
                  única que gruda ao rolar para o lado (fundo branco opaco). Estoque,
-                 30d e Reposição como antes; DUIMP, NCM e os campos dos lotes se
-                 digitam. M-281 (02/12/2026): cada coluna da esquerda (menos a
-                 Descrição) só com a caixinha dela marcada no Layout; M-473: na
-                 ordem dele, cada célula embaixo do título dela. -->
+                 30d e Reposição como antes; os campos dos lotes se digitam (M-520,
+                 06/12/2026: DUIMP e NCM saíram). M-281 (02/12/2026): cada coluna
+                 da esquerda (menos a Descrição) só com a caixinha dela marcada no
+                 Layout; M-473: na ordem dele, cada célula embaixo do título dela. -->
             <tr v-for="row in filteredProducts" :key="row.id" :data-produto="row.id">
               <!-- Estoque e 30d vêm da API, só leitura: Estoque = o do código
                    (no Celular, a soma das tags — o balão lista cada uma); 30d =
@@ -2694,12 +2662,6 @@ watch(tab, () => fecharPainelLote())
                 <td v-else-if="col.chave === 'vendas_30d'">{{ row.vendas_30d ?? '—' }}</td>
                 <td v-else-if="col.chave === 'reposicao'" :class="classeReposicao(row)" :title="tituloReposicao(row)">{{ textoReposicao(row) }}</td>
               </template>
-              <td><input class="cell-input" :value="row.duimp ?? ''" :disabled="!canEdit"
-                placeholder="26BR0000000000-0"
-                @input="(e) => scheduleSave(row, 'duimp', (e.target as HTMLInputElement).value)" /></td>
-              <td><input class="cell-input" :value="row.ncm ?? ''" :disabled="!canEdit"
-                placeholder="4202.12.10"
-                @input="(e) => scheduleSave(row, 'ncm', (e.target as HTMLInputElement).value)" /></td>
               <!-- Per-lote cells align directly under the last-row
                    sub-headers. Mala: 2 cells (quant + total). Celular:
                    3 cells (quant + valor USD editável + custo BRL

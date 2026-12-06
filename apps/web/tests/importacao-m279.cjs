@@ -247,7 +247,8 @@ const linhaDe = (corpo, codigo) => {
 // As 9 colunas da esquerda como texto.
 const textosDaLinha = (tr) => [...tr.children].slice(0, 9).map(texto)
 const espera = (ms) => new Promise((r) => setTimeout(r, ms))
-const ROTULOS = ['Descrição', 'Produto modelo', 'Produto modelo fabricante', 'Cor', 'Código', 'Custo', 'Estoque', '30d', 'Reposição', 'DUIMP', 'NCM']
+// M-520 (06/12/2026): sem DUIMP e NCM depois da Reposição (o 1º lote vem logo depois).
+const ROTULOS = ['Descrição', 'Produto modelo', 'Produto modelo fabricante', 'Cor', 'Código', 'Custo', 'Estoque', '30d', 'Reposição']
 
 ;(async () => {
   // ══════════════════════════════════ fonte: o que saiu e as ligações do template
@@ -271,12 +272,14 @@ const ROTULOS = ['Descrição', 'Produto modelo', 'Produto modelo fabricante', '
     assert.equal(diretiva(link, 'on', 'click')?.exp?.content, 'alternarPainelLote(lote)')
     const destino = ELEMENTOS.find((el) => el.tag === 'select' && el.props.some((p) => p.name === 'class' && p.value?.content === 'quant-dest-overlay'))
     assert.match(diretiva(destino, 'on', 'change')?.exp?.content, /setLoteItemTargetSku\(row, lote\.id/)
-    // Os campos digitáveis da linha: DUIMP, NCM, Quant, Valor, Custo digitado e o destino.
+    // Os campos digitáveis da linha: Quant, Valor, Custo digitado e o destino (M-520, 06/12/2026: DUIMP e
+    // NCM saíram, e com elas o scheduleSave da linha do produto).
     const inputs = ELEMENTOS.filter((el) => el.tag === 'input' && diretiva(el, 'on', 'input') || el.tag === 'input' && diretiva(el, 'on', 'change'))
       .map((el) => (diretiva(el, 'on', 'input') || diretiva(el, 'on', 'change')).exp.content)
-    for (const fn of ["scheduleSave(row, 'duimp'", "scheduleSave(row, 'ncm'", 'scheduleLoteItem(row, lote.id', 'scheduleLoteItemValor(row, lote.id', 'scheduleLoteItemCustoManual(row, lote.id']) {
+    for (const fn of ['scheduleLoteItem(row, lote.id', 'scheduleLoteItemValor(row, lote.id', 'scheduleLoteItemCustoManual(row, lote.id']) {
       assert.ok(inputs.some((c) => c.includes(fn)), `campo ${fn}`)
     }
+    assert.ok(!inputs.some((c) => /scheduleSave\(row|'duimp'|'ncm'/.test(c)), 'sem DUIMP e NCM na linha')
     assert.ok(!inputs.some((c) => /'modelo_bling'|'sku'|'custo_bling'/.test(c)), 'Produto, SKU e Custo não se digitam mais')
   }
 
@@ -289,10 +292,11 @@ const ROTULOS = ['Descrição', 'Produto modelo', 'Produto modelo fabricante', '
     // Ordem: A–Z da Descrição (12.64 antes de 12.128); empate, Cor e Código; sem Descrição no fim.
     assert.deepEqual(corpo.map((tr) => texto(tr.children[4])), ORDEM_CELULAR)
     assert.deepEqual(estado.filteredProducts.map((p) => p.codigo_estoque), ORDEM_CELULAR)
-    // EXEMPLO: a linha inteira, as 9 da esquerda e as 3 do AG299.
+    // EXEMPLO: a linha inteira, as 9 da esquerda e as 3 do AG299 (M-520: logo depois da Reposição).
     const a17 = linhaDe(corpo, 'dg053.ci')
     assert.deepEqual(textosDaLinha(a17), ['Uranyx A17 Pro Max 12.128', '—', '—', 'Laranja', 'dg053.ci', '630,00', '78', '325', '−247'])
-    const [quant, valor, custo] = [...a17.children].slice(11, 14)
+    const [quant, valor, custo] = [...a17.children].slice(9, 12)
+    assert.ok(quant.classList.contains('lote-inicio'), 'o 1º lote logo depois da Reposição, com os 16px')
     assert.equal(quant.querySelector('input').value, '93')
     assert.equal(valor.querySelector('input').value, '90,00', 'Valor no formato pt-BR')
     assert.equal(texto(custo), 'R$ 606,72')
@@ -315,7 +319,7 @@ const ROTULOS = ['Descrição', 'Produto modelo', 'Produto modelo fabricante', '
     }
     // Quant, Valor, Custo digitado e o destino continuam campos.
     assert.ok(quant.querySelector('select.quant-dest-overlay'), 'setinha do destino')
-    const ag300 = [...a17.children].slice(14, 17)
+    const ag300 = [...a17.children].slice(12, 15)
     assert.ok(ag300[0].querySelector('input') && ag300[1].querySelector('input') && ag300[2].querySelector('input'), 'lote sem taxa: Custo digitado')
     // Dicas: Estoque (cabeçalho e célula) e Destino.
     assert.equal(esquerda[6].title, 'Estoque, somando as tags do código.')
@@ -386,8 +390,9 @@ const ROTULOS = ['Descrição', 'Produto modelo', 'Produto modelo fabricante', '
     assert.equal(corpo[0].children[0].title, 'Mala Arco P2 tamanho 14 - Azul Escuro (DT - PPDT804 - DT02)', 'o nome inteiro na dica')
     assert.equal(esquerda[6].title, 'Estoque do código.')
     assert.equal(corpo[0].children[6].title, 'Estoque: b067.14 61')
-    assert.deepEqual([...corpo[0].children].slice(11).map((td) => td.tagName + (td.querySelector('input') ? ':campo' : '')), ['TD:campo', 'TD'], 'Quant | Total')
-    // Quem só vê: os campos ficam desabilitados, como antes (DUIMP, NCM e Quant).
+    assert.deepEqual([...corpo[0].children].slice(9).map((td) => td.tagName + (td.querySelector('input') ? ':campo' : '')), ['TD:campo', 'TD'], 'Quant | Total')
+    // Quem só vê: os campos ficam desabilitados, como antes (M-520: só a Quant; DUIMP e NCM saíram).
+    assert.equal(corpo[0].querySelectorAll('input').length, 1)
     assert.ok([...corpo[0].querySelectorAll('input')].every((i) => i.disabled))
     const { doc: d2 } = await abrir({ cat: 'eletro', produtos: [], lotes: [] })
     assert.deepEqual(grade(d2).esquerda.map(texto), ROTULOS)
@@ -554,14 +559,15 @@ const ROTULOS = ['Descrição', 'Produto modelo', 'Produto modelo fabricante', '
       assert.equal(doc.activeElement, campo)
       await pula('campo', 'cursor em campo')
       campo.blur()
-      // Gravação pendente: célula (DUIMP e Quant), lote e Cotação.
+      // Gravação pendente: célula (Quant e Valor; M-520: DUIMP e NCM saíram), lote e Cotação.
       const linha = estado.products.find((p) => p.id === 'p1')
       const limpaTimers = () => {
         for (const k of Object.keys(estado.saveTimers)) { clearTimeout(estado.saveTimers[k]); delete estado.saveTimers[k] }
         for (const k of Object.keys(estado._cotacaoSaveTimers)) { clearTimeout(estado._cotacaoSaveTimers[k]); delete estado._cotacaoSaveTimers[k] }
+        estado.celulasPendentes.clear()
       }
-      estado.scheduleSave(linha, 'duimp', '26BR1')
-      await pula('gravando', 'célula (DUIMP)')
+      estado.scheduleLoteItemValor(linha, 'ag299', '90,00')
+      await pula('gravando', 'célula (Valor)')
       limpaTimers()
       estado.scheduleLoteItem(linha, 'ag299', 94)
       await pula('gravando', 'célula (Quant)')
@@ -585,12 +591,12 @@ const ROTULOS = ['Descrição', 'Produto modelo', 'Produto modelo fabricante', '
       estado.scheduleSaveCotacaoProduto(linha, 'valor_usd', '91')
       await espera(650)
       assert.deepEqual(Object.keys(estado._cotacaoSaveTimers), [])
-      // Gravação no ar (o PATCH ainda não voltou).
-      servidor.segurar = { 'PATCH /api/importacao/products/p1': segura() }
-      const gravando = estado.persistProduct(linha, 'ncm')
+      // Gravação no ar (o PUT da Quant ainda não voltou; M-520: era o PATCH do NCM).
+      servidor.segurar = { 'PUT /api/importacao/lotes/ag299/items': segura() }
+      const gravando = estado.persistLoteItem(linha, 'ag299', 93)
       await espera(5)
       await pula('gravando', 'gravação no ar')
-      servidor.segurar['PATCH /api/importacao/products/p1'].soltar()
+      servidor.segurar['PUT /api/importacao/lotes/ag299/items'].soltar()
       await gravando
       servidor.segurar = {}
       assert.equal(await estado.releituraAutomatica(), 'relida', 'sem nada pendente, lê')
@@ -608,7 +614,7 @@ const ROTULOS = ['Descrição', 'Produto modelo', 'Produto modelo fabricante', '
       servidor.segurar = { 'GET /api/importacao/products': segura() }
       r = estado.releituraAutomatica()
       await espera(5)
-      estado.scheduleSave(linha, 'ncm', '4202')
+      estado.scheduleLoteItem(linha, 'ag299', 95)
       servidor.segurar['GET /api/importacao/products'].soltar()
       assert.equal(await r, 'descartada', 'gravação começou durante a leitura')
       limpaTimers()

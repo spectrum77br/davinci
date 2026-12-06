@@ -208,7 +208,8 @@ const PRAZO = { celular: 30, eletro: 120, mala: 120 }
   const prazo = barra.querySelector('[data-prazo-reposicao] input')
   assert.deepEqual([prazo.value, prazo.classList.contains('w-14'), prazo.classList.contains('text-center')], ['30', true, true], '56px, no centro')
   // EXEMPLO: AG299: 93, 90,00, R$ 606,72.
-  assert.deepEqual([quant('p1').value, raiz.querySelectorAll('tr[data-produto="p1"] input')[3].value], ['93', '90,00'])
+  // M-520 (06/12/2026): sem os campos DUIMP e NCM na linha, o Valor é o do data-lote do AG299.
+  assert.deepEqual([quant('p1').value, raiz.querySelector('tr[data-produto="p1"] input[data-lote="ag299"]').value], ['93', '90,00'])
   assert.match(texto(raiz.querySelector('tr[data-produto="p1"]')), /R\$ 606,72/)
 
   // ── digitar uma Quant, trocar de campo e esperar: grava; a linha e o campo são os mesmos ──
