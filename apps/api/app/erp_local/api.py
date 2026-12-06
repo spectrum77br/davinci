@@ -1501,6 +1501,18 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
 
     @app.post("/api/erp-local/commands")
     def command(body: Command, request: Request):
+        from app.erp_local import reserva_pedidos
+
+        # M-540: the reservation by the orders is written only by the worker's round and by the
+        # one-off correction, never through this door (not even by an administrator).
+        if body.kind in reserva_pedidos.COMMANDS:
+            return JSONResponse(
+                {
+                    "code": "comando_interno",
+                    "message": "A reserva pelos pedidos só é gravada pelo próprio ERP.",
+                },
+                status_code=403,
+            )
         # Behind the gate, the proxy says who is acting; a direct request cannot claim that.
         forwarded = request.headers.get("x-erp-actor")
         actor = forwarded if forwarded and os.environ.get("ERP_TRUST_PROXY") == "1" else None

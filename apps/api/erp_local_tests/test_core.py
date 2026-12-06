@@ -415,3 +415,111 @@ def test_existing_unrelated_database_is_rejected(tmp_path):
     with pytest.raises(ERPError) as e:
         LocalERP(path)
     assert e.value.code == "foreign_database"
+
+
+# ------------------------------------------------------------------- M-540: reservation by orders
+
+
+def _events(db, *keys):
+    """`move` straight from the test: the movements point at an event, as inside `execute_in`."""
+    for key in keys:
+        db.execute(
+            "INSERT INTO events(operation_key,fingerprint,kind,actor,payload,created_at) "
+            "VALUES (?,'t','test','test','{}','2026-12-07T10:00:00+00:00')",
+            (key,),
+        )
+
+
+def test_m540_livre_negativo_lets_only_the_available_go_below_zero(erp):
+    erp.command(str(uuid4()), "product.create", {"sku": "m540.p", "name": "Peça"})
+    with erp.connection() as db:
+        _events(db, "k1", "k2", "k3", "k4")
+        with pytest.raises(ERPError) as refused:  # everyone else: the balance lock as always
+            erp.move(db, "k1", "m540.p", "geral", Decimal(0), Decimal(1), "x")
+        assert refused.value.code == "insufficient_stock"
+        erp.move(db, "k2", "m540.p", "geral", Decimal(0), Decimal(1), "x", livre_negativo=True)
+        assert erp.balance(db, "m540.p", "geral") == (0, 1)
+        with pytest.raises(ERPError) as refused:  # the reserved itself never goes below zero
+            erp.move(db, "k3", "m540.p", "geral", Decimal(0), Decimal(-2), "x", livre_negativo=True)
+        assert refused.value.code == "insufficient_stock"
+        with pytest.raises(ERPError) as refused:
+            erp.move(
+                db, "k4", "demo.kit", "geral", Decimal(0), Decimal(1), "x", livre_negativo=True
+            )
+        assert refused.value.code == "virtual_kit"
+    with pytest.raises(ERPError) as refused:  # an exit by hand still stops at the available
+        erp.command(
+            str(uuid4()),
+            "stock.own.post",
+            {"sku": "demo.fone", "type": "S", "quantity": 6, "note": None},
+        )
+    assert refused.value.code == "saldo"
+
+
+def test_m540_taking_a_reservation_out_is_never_stopped_by_the_review(erp):
+    import json
+
+    erp.command(str(uuid4()), "product.create", {"sku": "m540.r", "name": "Peça"})
+    with erp.connection() as db:
+        _events(db, "r1", "r2", "r3", "r4")
+        erp.move(db, "r1", "m540.r", "geral", Decimal(0), Decimal(2), "x", livre_negativo=True)
+        db.execute(
+            "INSERT OR REPLACE INTO catalog_origin VALUES ('m540.r',?)",
+            (json.dumps({"catalog_state": "review", "stock_state": "known", "sellable": True}),),
+        )
+        with pytest.raises(ERPError) as refused:
+            erp.move(db, "r2", "m540.r", "geral", Decimal(0), Decimal(-1), "x")
+        assert refused.value.code == "catalog_review"
+        with pytest.raises(ERPError) as refused:  # reserving more in review: refused as always
+            erp.move(db, "r3", "m540.r", "geral", Decimal(0), Decimal(1), "x", livre_negativo=True)
+        assert refused.value.code == "catalog_review"
+        erp.move(db, "r4", "m540.r", "geral", Decimal(0), Decimal(-1), "x", livre_negativo=True)
+        assert erp.balance(db, "m540.r", "geral") == (0, 1)
+
+
+def test_m540_the_reservation_commands_write_no_listing_preview(erp, monkeypatch):
+    from app.erp_local import channels
+    from app.erp_local import reserva_pedidos as rp
+
+    seen = []
+    monkeypatch.setattr(
+        channels, "capture_stock_changes", lambda erp, db, key, **kw: seen.append(key)
+    )
+    with erp.connection() as db:
+        db.execute("UPDATE reserva_pedidos_meta SET estado='ligada',gravacao='g' WHERE id=1")
+    troca = {"origem": "novo", "de": None, "para": "6", "texto": "pedido novo em Em aberto"}
+    itens = [{"codigo": "demo.fone", "quantidade": 1}]
+    erp.command(
+        "r1",
+        "stock.reserva.pedido",
+        rp._payload("g", 7, "7", "nasce", 0, itens, troca),
+        actor=rp.ATOR,
+    )
+    erp.command(
+        "e1", "stock.own.post", {"sku": "demo.fone", "type": "E", "quantity": 1, "note": None}
+    )
+    assert seen == ["e1"]
+    with erp.connection() as db:
+        assert erp.balance(db, "demo.fone", "geral") == (6, 1)
+
+
+def test_m540_a_kit_whose_part_is_below_zero_shows_minus_one_not_minus_zero(erp):
+    erp.command(str(uuid4()), "product.create", {"sku": "m540.k", "name": "Peça do kit"})
+    erp.command(
+        str(uuid4()),
+        "product.create",
+        {
+            "sku": "m540.kit",
+            "name": "Kit com 2",
+            "kind": "kit",
+            "components": [{"sku": "m540.k", "quantity": "2"}],
+        },
+    )
+    with erp.connection() as db:
+        _events(db, "k1")
+        erp.move(db, "k1", "m540.k", "geral", Decimal(0), Decimal(1), "x", livre_negativo=True)
+    kit = next(p for p in erp.snapshot()["products"] if p["sku"] == "m540.kit")
+    geral = next(b for b in kit["balances"] if b["depot"] == "geral")
+    assert (geral["physical"], geral["available"]) == ("0", "-1")
+    demo = next(p for p in erp.snapshot()["products"] if p["sku"] == "demo.kit")
+    assert next(b for b in demo["balances"] if b["depot"] == "geral")["available"] == "5"

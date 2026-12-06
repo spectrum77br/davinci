@@ -1,0 +1,3227 @@
+"""M-540 + M-544 (06/12/2026): o Reservado do ERP calculado pelos pedidos do DaVinci.
+
+Pedido do dono (M-540, respostas da M-538): "A reserva de estoque é feita no momento que o pedido
+chega ao DaVinci, no caso, status em aberto." Correção da M-544: a reserva segue as caixinhas
+Lançar reserva e Retornar reserva do quadro de transições (criadas pela M-543), e não mais
+Estornar/Lançar estoque. Desenho: relatorios/mudancas_06dez/m540/desenho_m540.md.
+
+- O livro guarda o que cada pedido reservou: `reserva_pedidos` (uma linha por pedido, com os itens
+  e as peças de cada item) e `reserva_pedidos_pecas` (as peças VIVAS, uma linha por pedido e peça).
+  Com a chave ligada ou pausada, o Reservado de cada Simples (`balances.reserved`, depósito geral)
+  é a soma das peças vivas do livro (`invariante`; o release acusa `reserva_pedidos_mismatch`).
+- As regras são funções puras (M-544): `efeito_da_linha` (Lançar = nasce, tirando antes a viva;
+  só Retornar = sai; nenhuma = continua), `caixinhas_da_troca` (vale a cópia das caixinhas gravada
+  com a troca, a partir do marco da carga da M-543; antes dele, a regra derivada do que a linha
+  guardou), `efeito_da_troca` (com a regra d do menor caminho único, D1), `compor` e
+  `replay_pedido` (o histórico inteiro de um pedido, usado pela correção e pelo refazer).
+- Os comandos `stock.reserva.*` gravam pelo `LocalERP.execute_in`, sempre com físico 0 e
+  `livre_negativo` (a trava de saldo nunca recusa a reserva; o Disponível pode ficar negativo).
+  Nunca pela porta HTTP (api.py recusa com 403) e sem prévia de anúncios (core.execute_in).
+- O motor (`rodada`) roda a cada 60 s numa thread do erp_worker (service_loop.reserva_loop): lê o
+  DaVinci numa consulta só, READ ONLY, e só age com a chave ligada. Um pedido que falha fica
+  segurado (`reserva_pedidos_pendentes`) e é refeito pelo histórico inteiro dele, sem limite.
+- A correção única (reserva_pedidos_m540.py) usa `sql_correcao`, `sql_carga_m543`,
+  `livro_desejado`, `motivos_da_leitura`, `gravar_livro`, `gravar_lotes`, `ligar_gravacao`,
+  `desfazer_gravacao`, `pausar`, `retomar` e `refazer_agora`, sempre com a `trava_da_rodada`
+  tomada. A API está descrita em relatorios/mudancas_06dez/m540/interface_nucleo.md.
+
+Nada é escrito no Bling nem no DaVinci.
+"""
+
+# ruff: noqa: S608 — o SQL montado aqui só leva nomes fixos de tabela, o schema conferido por regex
+# e números inteiros nossos.
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import sqlite3
+import time
+from collections import Counter, defaultdict, deque
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+from uuid import uuid4
+
+from app.erp_local.core import ERPError, dumps, number, sku_taken, text
+
+log = logging.getLogger("erp.reserva")
+
+DEPOT = "geral"
+EM_ABERTO = "6"
+# Em aberto, Em digitação e Verificar Cancelamento: a correção parte viva nelas (pedido de antes do
+# histórico, "partida igual") e o relatório não aponta reserva viva nelas. Regra g da M-544: nem
+# em destino de linha com Lançar reserva (`vivas_ok`).
+VIVAS_FIXAS = frozenset({"6", "21", "83962"})
+# De onde vieram as caixinhas de uma decisão (`reserva_pedidos_eventos.fonte`, item 4.3):
+# copia = a cópia gravada com a troca (a partir do marco da carga da M-543); derivada = cópia
+# antiga ou da janela 0585 → carga (destino Em aberto lança; Estornar/Lançar estoque retorna);
+# quadro = a linha do quadro atual (troca sem cópia); caminho = o menor caminho único (regra d);
+# sem_caminho = nenhum ou vários menores caminhos; autolaco = de igual a para; sem_de = 1ª leitura
+# sem situação de antes; novo = pedido lido novo já em Em aberto.
+FONTES = ("copia", "derivada", "quadro", "caminho", "sem_caminho", "autolaco", "sem_de", "novo")
+ESTADOS = ("desligada", "ligada", "pausada")
+COMMANDS = (
+    "stock.reserva.pedido",
+    "stock.reserva.ajuste",
+    "stock.reserva.correcao",
+    "stock.reserva.desfazer",
+)
+# core.execute_in: estes comandos não gravam a prévia dos anúncios (stock_intents).
+SEM_PREVIA = frozenset(COMMANDS)
+ACOES = ("nasce", "sai", "refaz", "acerta", "nada")
+ORIGENS = ("historico", "novo", "itens", "codigo", "conferencia", "refazer", "correcao")
+ATOR = "reserva pelos pedidos"
+LIMITE_CAMINHOS = 50
+LIMITE_LEITURA = 5000
+SOBREPOSICAO = 500
+DIVERGENCIA = timedelta(minutes=15)
+ESPERA_PRIMEIRA = 60
+ESPERA_MAXIMA = 3600
+TENTATIVAS_NO_RELATORIO = 6
+HORA_DO_RELATORIO = (10, 50)  # UTC: 07:50 em Brasília; o DaVinci avisa às 08:15
+TRAVA_ESPERA = 120.0
+MAIORES = 20
+LISTA_MAXIMA = 200
+# Os nomes da carga (models/pedido_situacao.SITUACOES_DA_CARGA), para quando a leitura não traz.
+NOMES = {
+    "6": "Em aberto",
+    "9": "Atendido",
+    "12": "Cancelado",
+    "15": "Em andamento",
+    "21": "Em digitação",
+    "83953": "Entregue",
+    "83955": "Aguardando Cancelamento",
+    "83956": "Perdimento",
+    "83957": "Aguardando Devolução",
+    "83960": "Problemas",
+    "83962": "Verificar Cancelamento",
+    "84677": "Manutenção",
+    "545902": "Resolvido",
+    "excluido": "Excluído",
+}
+# Resultado de cada item do pedido no livro (`reserva_pedidos.itens`).
+RESULTADOS = (
+    "pecas",
+    "nao_encontrado",
+    "quantidade",
+    "servico",
+    "estrutura",
+    "conferencia",
+    "sem_codigo",
+)
+# Itens que são abertos de novo a cada rodada: quando passam a reservar, o pedido é refeito (D13).
+REABRE = frozenset({"nao_encontrado", "conferencia", "estrutura"})
+MOTIVO_NASCE = "Reserva pedido {numero}"
+MOTIVO_SAI = "Reserva pedido {numero} saiu: {texto}"
+MOTIVO_ZERA = "M-540: tira o Reservado parado (era {era})"
+MOTIVO_DESFAZ = "M-540 desfeito: tira a reserva dos pedidos e volta o parado ({alvo})"
+ESPELHO_SO_ESTOQUE = "reserva pelos pedidos ligada: o espelho copia só o Estoque"
+QUADRO_SEM_LANCAR = (
+    "quadro sem Lançar reserva: nenhuma troca faz a reserva nascer (grave a carga da M-543)"
+)
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS reserva_pedidos_meta (
+ id INTEGER PRIMARY KEY CHECK (id=1),
+ estado TEXT NOT NULL DEFAULT 'desligada' CHECK (estado IN ('desligada','ligada','pausada')),
+ mudou_em TEXT, mudou_por TEXT, gravacao TEXT, calculo_em TEXT, inicio_historico TEXT,
+ carga_m543_em TEXT,
+ cursor INTEGER NOT NULL DEFAULT 0, ultima_rodada_em TEXT, ultima_rodada TEXT, relatorio_dia TEXT);
+INSERT OR IGNORE INTO reserva_pedidos_meta(id) VALUES (1);
+CREATE TABLE IF NOT EXISTS reserva_pedidos (
+ bling_id INTEGER PRIMARY KEY, numero TEXT NOT NULL,
+ estado TEXT NOT NULL CHECK (estado IN ('viva','saiu','desfeita')),
+ versao INTEGER NOT NULL DEFAULT 0, situacao TEXT, itens TEXT NOT NULL,
+ nasceu_em TEXT, nasceu_origem TEXT, nasceu_troca TEXT, nasceu_hist INTEGER,
+ saiu_em TEXT, saiu_origem TEXT, saiu_troca TEXT, saiu_hist INTEGER,
+ ultima_troca TEXT, ultima_troca_em TEXT, ultima_hist INTEGER, ultimo_efeito TEXT,
+ alerta TEXT, operation_key TEXT, atualizado_em TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS reserva_pedidos_pecas (
+ bling_id INTEGER NOT NULL REFERENCES reserva_pedidos(bling_id) ON DELETE CASCADE,
+ sku TEXT NOT NULL, quantidade TEXT NOT NULL, PRIMARY KEY (bling_id, sku));
+CREATE INDEX IF NOT EXISTS reserva_pedidos_pecas_sku ON reserva_pedidos_pecas(sku);
+CREATE TABLE IF NOT EXISTS reserva_pedidos_eventos (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, gravacao TEXT NOT NULL, hist_id INTEGER,
+ bling_id INTEGER NOT NULL, numero TEXT, origem TEXT NOT NULL, de TEXT, para TEXT, quando TEXT,
+ efeito TEXT NOT NULL, fonte TEXT, caixinhas TEXT, perdida TEXT, caminho TEXT,
+ operation_key TEXT, feito_em TEXT NOT NULL, UNIQUE (gravacao, hist_id));
+CREATE INDEX IF NOT EXISTS reserva_pedidos_eventos_pedido ON reserva_pedidos_eventos(bling_id, id);
+CREATE TABLE IF NOT EXISTS reserva_pedidos_pendentes (
+ gravacao TEXT NOT NULL, bling_id INTEGER NOT NULL, numero TEXT, passo TEXT NOT NULL,
+ desde_hist INTEGER, tentativas INTEGER NOT NULL, primeira_em TEXT NOT NULL,
+ ultima_em TEXT NOT NULL, proxima_em TEXT NOT NULL, ultimo_erro TEXT,
+ PRIMARY KEY (gravacao, bling_id));
+CREATE TABLE IF NOT EXISTS reserva_pedidos_divergencias (
+ gravacao TEXT NOT NULL, bling_id INTEGER NOT NULL, numero TEXT, conhecida TEXT,
+ davinci TEXT NOT NULL, desde TEXT NOT NULL, aplicada_em TEXT, PRIMARY KEY (gravacao, bling_id));
+CREATE TABLE IF NOT EXISTS reserva_pedidos_copia_m540 (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, gravacao TEXT UNIQUE NOT NULL, feito_em TEXT NOT NULL,
+ quem TEXT NOT NULL, estado TEXT NOT NULL CHECK (estado IN ('gravando','gravada','desfeita')),
+ calculo TEXT NOT NULL, antes TEXT NOT NULL, alvo TEXT NOT NULL,
+ feitos TEXT NOT NULL DEFAULT '[]', depois TEXT, desfeito_em TEXT, desfeito_por TEXT,
+ desfeito TEXT);
+CREATE TABLE IF NOT EXISTS reserva_pedidos_relatorios (
+ dia TEXT PRIMARY KEY, feito_em TEXT NOT NULL, dados TEXT NOT NULL);
+"""
+COLUNAS_LIVRO = (
+    "bling_id",
+    "numero",
+    "estado",
+    "versao",
+    "situacao",
+    "itens",
+    "nasceu_em",
+    "nasceu_origem",
+    "nasceu_troca",
+    "nasceu_hist",
+    "saiu_em",
+    "saiu_origem",
+    "saiu_troca",
+    "saiu_hist",
+    "ultima_troca",
+    "ultima_troca_em",
+    "ultima_hist",
+    "ultimo_efeito",
+    "alerta",
+    "operation_key",
+    "atualizado_em",
+)
+
+
+# --------------------------------------------------------------- pequenos
+
+
+def _sit(valor) -> str | None:
+    """Uma situação como texto ('6', '83962', 'excluido'), ou None."""
+    if valor is None:
+        return None
+    if isinstance(valor, bool):
+        return None
+    if isinstance(valor, int):
+        return str(valor)
+    if isinstance(valor, float) and valor.is_integer():
+        return str(int(valor))
+    texto = str(valor).strip()
+    if not texto:
+        return None
+    if re.fullmatch(r"\d+(\.0+)?", texto):
+        return str(int(Decimal(texto)))
+    return texto
+
+
+def _instante(valor) -> datetime | None:
+    if isinstance(valor, datetime):
+        return valor.astimezone(UTC) if valor.tzinfo else valor.replace(tzinfo=UTC)
+    if not valor:
+        return None
+    try:
+        momento = datetime.fromisoformat(str(valor).strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return momento.astimezone(UTC) if momento.tzinfo else momento.replace(tzinfo=UTC)
+
+
+_MINIMO = datetime.min.replace(tzinfo=UTC)
+
+
+def _iso(momento: datetime) -> str:
+    return momento.astimezone(UTC).isoformat(timespec="seconds")
+
+
+def _agora(agora=None) -> datetime:
+    return _instante(agora) if agora is not None else datetime.now(UTC)
+
+
+def _qtd(texto_valor) -> str:
+    """Decimal como texto, sem expoente e sem zeros à direita ("1", "2.5")."""
+    d = Decimal(str(texto_valor))
+    if d == 0:
+        return "0"
+    return format(d.normalize(), "f")
+
+
+def _quantidade(bruto) -> Decimal | None:
+    """A quantidade de um item que reserva (> 0, finita), ou None."""
+    if bruto is None or isinstance(bruto, bool):
+        return None
+    try:
+        valor = Decimal(str(bruto).strip())
+    except (InvalidOperation, ValueError):
+        return None
+    if not valor.is_finite() or valor <= 0 or valor > Decimal("9999999"):
+        return None
+    return valor
+
+
+def _inteiro(valor, nome) -> int:
+    if isinstance(valor, bool):
+        raise ERPError("reserva_campos", f"{nome} inválido.")
+    try:
+        numero_ = int(str(valor).strip())
+    except (TypeError, ValueError):
+        raise ERPError("reserva_campos", f"{nome} inválido.") from None
+    if numero_ <= 0:
+        raise ERPError("reserva_campos", f"{nome} inválido.")
+    return numero_
+
+
+def _nomes(lidos=None) -> dict[str, str]:
+    out = dict(NOMES)
+    for chave, nome in (lidos or {}).items():
+        s = _sit(chave)
+        if s and nome:
+            out[s] = str(nome)
+    return out
+
+
+def nome_da_situacao(sit, nomes=None) -> str:
+    s = _sit(sit)
+    if s is None:
+        return "sem situação"
+    return (nomes or NOMES).get(s) or NOMES.get(s) or s
+
+
+def _ordem_sit(sit) -> tuple[int, str]:
+    return len(str(sit)), str(sit)
+
+
+def _seta(de, para, nomes) -> str:
+    return f"{nome_da_situacao(de, nomes)} → {nome_da_situacao(para, nomes)}"
+
+
+def _tabelas(db) -> set[str]:
+    return {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+
+
+# --------------------------------------------------------------- a chave
+
+
+def meta(db) -> dict:
+    """A linha da chave (com os padrões quando a tabela ainda não existe: banco antigo em ro)."""
+    try:
+        row = db.execute("SELECT * FROM reserva_pedidos_meta WHERE id=1").fetchone()
+    except sqlite3.OperationalError:
+        row = None
+    if not row:
+        return {"estado": "desligada", "gravacao": None, "cursor": 0, "ultima_rodada": None}
+    out = dict(row)
+    out["ultima_rodada"] = json.loads(out["ultima_rodada"]) if out.get("ultima_rodada") else None
+    return out
+
+
+def estado(db) -> str:
+    return meta(db)["estado"]
+
+
+def ligada(db) -> bool:
+    return estado(db) == "ligada"
+
+
+def do_livro(db) -> bool:
+    """Com a chave ligada ou pausada o Reservado é do livro: o espelho copia só o Estoque."""
+    return estado(db) != "desligada"
+
+
+class RodadaOcupadaError(ERPError):
+    def __init__(self):
+        super().__init__("reserva_rodada_ocupada", "Outra rodada de reserva está em curso.", 409)
+
+
+def _trava_path(erp) -> Path:
+    return Path(f"{erp.database}.reserva.lock")
+
+
+@contextmanager
+def trava_da_rodada(erp, esperar: float = 0.0):
+    """Nunca duas rodadas (nem a correção) ao mesmo tempo: flock num arquivo ao lado do banco, como
+    bling_mirror.stock_lock (vale entre threads e entre contêineres do mesmo volume). Com `esperar`
+    0, quem não pega desiste na hora (RodadaOcupadaError); a correção espera até TRAVA_ESPERA.
+    Ordem das travas, sempre: esta, depois a do saldo."""
+    import fcntl
+
+    handle = open(_trava_path(erp), "a+b")  # noqa: SIM115 - fechado abaixo, o que solta a trava
+    try:
+        limite = time.monotonic() + esperar
+        while True:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= limite:
+                    raise RodadaOcupadaError() from None
+                time.sleep(0.05)
+        yield
+    finally:
+        handle.close()
+
+
+# --------------------------------------------------------------- as regras (puras, M-544)
+
+
+@dataclass(frozen=True)
+class Linha:
+    """Uma linha do quadro de transições (pedido_transicoes): as caixinhas de reserva da M-543 e o
+    Status. Ativa ou Inativa, as duas valem (regra b da M-544, D2)."""
+
+    retornar: bool
+    lancar: bool
+    ativa: bool = True
+
+    def json(self) -> dict:
+        return {"retornar": self.retornar, "lancar": self.lancar, "linha_ativa": self.ativa}
+
+
+@dataclass(frozen=True)
+class Caixinhas:
+    """As caixinhas de reserva que valem para uma linha do histórico (regra e da M-544).
+    `fonte`: 'copia' (a gravada com a troca) ou 'derivada' (D30); `janela`: a linha tem as chaves
+    novas mas é de antes do marco (janela 0585 → carga da M-543, cópia vazia ignorada)."""
+
+    retornar: bool
+    lancar: bool
+    linha_ativa: bool | None
+    fonte: str
+    janela: bool = False
+
+    def json(self) -> dict:
+        return {"retornar": self.retornar, "lancar": self.lancar, "linha_ativa": self.linha_ativa}
+
+
+@dataclass(frozen=True)
+class Efeito:
+    """O efeito de uma troca na reserva do pedido: nasce, sai, nada ou alerta (regra d sem caminho
+    único e destino que não é Em aberto: a reserva continua e o pedido vai para a lista).
+    `fonte` diz de onde vieram as caixinhas (FONTES); `caixinhas` as usadas ({retornar, lancar,
+    linha_ativa}); `caminho` o menor caminho único e `passos` as linhas dele, cada uma com as suas
+    caixinhas (regra d); `caminhos` os menores caminhos quando não há um só."""
+
+    acao: str
+    fonte: str = ""
+    caixinhas: dict | None = None
+    caminho: tuple = ()
+    passos: tuple = ()
+    caminhos: tuple = ()
+    alerta: bool = False
+    janela: bool = False
+
+
+def quadro_de(linhas) -> dict[tuple[str, str], Linha]:
+    """O quadro de transições como {(de, para): Linha}, com as linhas Ativas E Inativas (regra b).
+    Cada linha lida traz `retornar` e `lancar` (as colunas retornar_reserva e lancar_reserva da
+    0585) e `ativa`."""
+    out = {}
+    for linha in linhas or []:
+        de, para = _sit(linha.get("de")), _sit(linha.get("para"))
+        if de and para:
+            out[(de, para)] = Linha(
+                bool(linha.get("retornar")),
+                bool(linha.get("lancar")),
+                bool(linha.get("ativa", True)),
+            )
+    return out
+
+
+def vivas_ok(quadro) -> frozenset[str]:
+    """Regra g da M-544: onde a reserva viva não vai para a lista do dia. Em aberto, Em digitação,
+    Verificar Cancelamento e todo destino de linha (Ativa ou Inativa) com Lançar reserva (D19)."""
+    return VIVAS_FIXAS | {para for (_de, para), linha in (quadro or {}).items() if linha.lancar}
+
+
+def sem_lancar(quadro) -> bool:
+    """D34: nenhuma linha do quadro tem Lançar reserva (a carga da M-543 não foi gravada, ou foi
+    desfeita): as trocas não fazem nascer reserva nenhuma."""
+    return not any(linha.lancar for linha in (quadro or {}).values())
+
+
+def efeito_da_linha(retornar, lancar) -> str:
+    """Regras a, b e c da M-544. Lançar reserva (com ou sem Retornar) = nasce: todo nascer tira
+    antes a viva, então "as duas" = Retornar e depois Lançar, termina com 1. Só Retornar = sai.
+    Nenhuma = nada (a reserva continua)."""
+    if lancar:
+        return "nasce"
+    if retornar:
+        return "sai"
+    return "nada"
+
+
+def _de(linha) -> str | None:
+    return _sit(linha.get("de", linha.get("de_id")))
+
+
+def _para(linha) -> str | None:
+    return _sit(linha.get("para", linha.get("para_id")))
+
+
+def _acoes(linha) -> dict | None:
+    """`acoes_previstas` da linha do histórico; SQL NULL e JSON null chegam os dois como None."""
+    a = (linha or {}).get("acoes_previstas")
+    if isinstance(a, str):
+        try:
+            a = json.loads(a)
+        except ValueError:
+            return None
+    return a if isinstance(a, dict) else None
+
+
+def caixinhas_da_troca(linha, marco) -> Caixinhas | None:
+    """Regra e da M-544: as caixinhas de reserva que valem para a linha do histórico (D20, D30).
+
+    - Sem cópia (`acoes_previstas` nula: sem linha no quadro; Inativa antes da M-543): None, e a
+      troca é decidida pelo quadro atual (D33).
+    - Cópia com as chaves novas e `quando` igual ou depois do marco da carga da M-543: a cópia.
+    - Cópia antiga (sem as chaves novas) ou gravada antes do marco (a janela 0585 → carga, com as
+      chaves ainda vazias), ou sem marco: a regra da carga da M-543 aplicada ao que a linha guardou
+      (destino Em aberto → Lançar; senão Estornar ou Lançar estoque → Retornar; senão nenhuma)."""
+    a = _acoes(linha)
+    if a is None:
+        return None
+    novas = "retornar_reserva" in a or "lancar_reserva" in a
+    quando, desde = _instante(linha.get("quando")), _instante(marco)
+    if novas and desde is not None and quando is not None and quando >= desde:
+        return Caixinhas(
+            bool(a.get("retornar_reserva")),
+            bool(a.get("lancar_reserva")),
+            a.get("linha_ativa"),
+            "copia",
+        )
+    lancar = _para(linha) == EM_ABERTO
+    retornar = not lancar and bool(a.get("estornar_estoque") or a.get("lancar_estoque"))
+    return Caixinhas(retornar, lancar, a.get("linha_ativa", True), "derivada", janela=novas)
+
+
+def menores_caminhos(de, para, quadro, limite=LIMITE_CAMINHOS) -> list[list[str]]:
+    """Todos os menores caminhos de `de` a `para` no grafo do quadro (busca em largura, sem peso,
+    cada linha conta 1; linhas Ativas e Inativas; sem autolaço), até `limite`. Em ordem estável."""
+    de, para = _sit(de), _sit(para)
+    if de is None or para is None or de == para:
+        return []
+    vizinhos = defaultdict(list)
+    for a, b in sorted(quadro):
+        if a != b:
+            vizinhos[a].append(b)
+    distancia, antes, fila = {de: 0}, {de: []}, deque([de])
+    while fila:
+        u = fila.popleft()
+        for v in vizinhos.get(u, ()):
+            if v not in distancia:
+                distancia[v] = distancia[u] + 1
+                antes[v] = [u]
+                fila.append(v)
+            elif distancia[v] == distancia[u] + 1:
+                antes[v].append(u)
+    if para not in distancia:
+        return []
+    out = []
+
+    def volta(v, resto):
+        if len(out) >= limite:
+            return
+        if v == de:
+            out.append([de, *resto])
+            return
+        for anterior in antes[v]:
+            volta(anterior, [v, *resto])
+
+    volta(para, [])
+    return out
+
+
+def caminho_unico(de, para, quadro) -> list[str] | None:
+    """D1 (DECISÃO PADRÃO): o menor caminho, se for um só; None se não há caminho ou se há 2 ou
+    mais menores. (A variante "todos os menores dão o mesmo resultado" mudaria só esta função.)"""
+    caminhos = menores_caminhos(de, para, quadro, limite=2)
+    return caminhos[0] if len(caminhos) == 1 else None
+
+
+def passos(caminho, quadro) -> tuple[dict, ...]:
+    """As linhas do caminho, cada uma com as caixinhas do quadro atual e o efeito dela."""
+    out = []
+    for u, v in zip(caminho, caminho[1:], strict=False):
+        linha = quadro.get((u, v)) or Linha(False, False)
+        out.append(
+            {
+                "de": u,
+                "para": v,
+                **linha.json(),
+                "efeito": efeito_da_linha(linha.retornar, linha.lancar),
+            }
+        )
+    return tuple(out)
+
+
+def resultado(caminho, quadro) -> str:
+    """Aplicar em ordem as caixinhas das linhas do caminho dá o mesmo estado que aplicar só o último
+    passo que não é "nada" (cada nascer refaz a reserva, cada sair a mata)."""
+    final = "nada"
+    for passo in passos(caminho, quadro):
+        if passo["efeito"] != "nada":
+            final = passo["efeito"]
+    return final
+
+
+def efeito_da_troca(de, para, quadro, copia: Caixinhas | None = None) -> Efeito:
+    """Regras a–d da M-544 para uma troca de → para. Só as caixinhas de reserva decidem (regra f:
+    Estornar e Lançar estoque não mexem mais na reserva, a não ser na cópia antiga, D30).
+
+    - `de` nulo (1ª leitura sem situação de antes): nasce se o destino é Em aberto, senão nada
+      (D31);
+    - autolaço (6→6, 9→9): nada, não é troca (D18, D31);
+    - com `copia` (caixinhas_da_troca da linha do histórico): a cópia (regra e);
+    - a linha de → para no quadro atual, Ativa ou Inativa (D33);
+    - regra d: com um só menor caminho, as caixinhas das linhas dele em ordem, passe ou não por Em
+      aberto; sem caminho único e destino Em aberto, nasce; senão "alerta" (a reserva continua)."""
+    de, para = _sit(de), _sit(para)
+    if de is None:
+        return Efeito("nasce" if para == EM_ABERTO else "nada", fonte="sem_de")
+    if de == para:
+        return Efeito("nada", fonte="autolaco")
+    if copia is not None:
+        return Efeito(
+            efeito_da_linha(copia.retornar, copia.lancar),
+            fonte=copia.fonte,
+            caixinhas=copia.json(),
+            janela=copia.janela,
+        )
+    linha = quadro.get((de, para))
+    if linha is not None:
+        return Efeito(
+            efeito_da_linha(linha.retornar, linha.lancar), fonte="quadro", caixinhas=linha.json()
+        )
+    caminhos = menores_caminhos(de, para, quadro)
+    if len(caminhos) == 1:
+        caminho = caminhos[0]
+        return Efeito(
+            resultado(caminho, quadro),
+            fonte="caminho",
+            caminho=tuple(caminho),
+            passos=passos(caminho, quadro),
+        )
+    return Efeito(
+        "nasce" if para == EM_ABERTO else "alerta",
+        fonte="sem_caminho",
+        caminhos=tuple(tuple(c) for c in caminhos),
+    )
+
+
+def compor(passos_) -> Efeito:
+    """Passos em sequência (a troca perdida e depois a linha): aplicar todos dá o mesmo estado que
+    aplicar o último "nasce" ou "sai"; sem nenhum, "nada". Um passo "alerta" não muda a reserva
+    (ela continua como estava naquele ponto): o resultado leva `alerta=True` e, se nenhum passo
+    decide, é o próprio alerta."""
+    decide = [p for p in passos_ if p.acao in ("nasce", "sai")]
+    alertas = [p for p in passos_ if p.acao == "alerta"]
+    if decide:
+        final = decide[-1]
+        return Efeito(
+            final.acao,
+            final.fonte,
+            final.caixinhas,
+            final.caminho,
+            final.passos,
+            final.caminhos,
+            bool(alertas),
+            final.janela,
+        )
+    if alertas:
+        final = alertas[-1]
+        return Efeito(
+            "alerta", final.fonte, None, final.caminho, final.passos, final.caminhos, True
+        )
+    ultimo = passos_[-1] if passos_ else Efeito("nada")
+    return Efeito(
+        "nada",
+        ultimo.fonte,
+        ultimo.caixinhas,
+        ultimo.caminho,
+        ultimo.passos,
+        (),
+        False,
+        ultimo.janela,
+    )
+
+
+def texto_do_efeito(de, para, efeito: Efeito, nomes=None) -> str:
+    """'Cancelado → Entregue (pelo quadro: Cancelado → Atendido → Em aberto → Entregue)'."""
+    texto = _seta(de, para, nomes)
+    if efeito.fonte == "caminho" and efeito.caminho:
+        texto += " (pelo quadro: " + " → ".join(nome_da_situacao(x, nomes) for x in efeito.caminho)
+        texto += ")"
+    return texto
+
+
+def texto_com_perdida(conhecida, de, para, perdida: Efeito, linha: Efeito, nomes=None) -> str:
+    """'Em aberto → Entregue (troca perdida: Em aberto → Em andamento, achada em Em andamento →
+    Entregue)'."""
+    return (
+        f"{_seta(conhecida, para, nomes)} (troca perdida: "
+        f"{texto_do_efeito(conhecida, de, perdida, nomes)}, achada em "
+        f"{texto_do_efeito(de, para, linha, nomes)})"
+    )
+
+
+def caminho_json(efeito: Efeito) -> dict | None:
+    """O que vai para `reserva_pedidos_eventos.caminho`: os passos do caminho único (com as
+    caixinhas de cada linha) ou os menores caminhos (sem caminho único)."""
+    if efeito.fonte == "caminho":
+        return {"fonte": "caminho", "caminho": list(efeito.caminho), "passos": list(efeito.passos)}
+    if efeito.fonte == "sem_caminho":
+        return {"fonte": "sem_caminho", "menores": [list(c) for c in efeito.caminhos]}
+    return None
+
+
+def perdida_json(de, para, efeito: Efeito) -> dict:
+    """A troca perdida aplicada antes da linha (D23), para `reserva_pedidos_eventos.perdida`."""
+    out = {"de": de, "para": para, "efeito": efeito.acao, "fonte": efeito.fonte}
+    if efeito.caixinhas is not None:
+        out["caixinhas"] = efeito.caixinhas
+    if efeito.fonte in ("caminho", "sem_caminho"):
+        out["caminho"] = caminho_json(efeito)
+    return out
+
+
+def replay_pedido(pedido, linhas, quadro, inicio_historico, marco=None, nomes=None) -> dict:
+    """O estado devido de um pedido pelo histórico inteiro dele (correção, item 5.2; refazer de um
+    pedido segurado, item 4.4 passo 2). A mesma decisão da 1ª aplicação pelo motor.
+
+    Partida: o `de` da 1ª linha (por quando, id) ou, sem linha, a situação de hoje. Viva na
+    partida: pedido de antes do histórico (`criado_em < inicio_historico`) se a partida é Em aberto,
+    Em digitação ou Verificar Cancelamento ("partida igual"); pedido criado depois, só em Em aberto
+    (regra e, D3). Depois, linha a linha: se o `de` difere do `para` da anterior, aplica antes a
+    troca perdida pelo quadro atual (D23); depois a própria linha, com a cópia das caixinhas DELA
+    (`caixinhas_da_troca` com o `marco` da carga da M-543). Não aplica a diferença entre o último
+    `para` e a situação de hoje (isso é do motor, com os 15 min).
+
+    Linhas: {id, de|de_id, para|para_id, quando, acoes_previstas}."""
+    nomes = nomes or NOMES
+    ordem = sorted(
+        linhas or [],
+        key=lambda x: (
+            _instante(x.get("quando")) or _MINIMO,
+            int(x["id"]),
+        ),
+    )
+    partida = _de(ordem[0]) if ordem else _sit(pedido.get("situacao"))
+    criado, inicio = _instante(pedido.get("criado_em")), _instante(inicio_historico)
+    antes_do_historico = inicio is None or criado is None or criado < inicio
+    viva = partida in VIVAS_FIXAS if antes_do_historico else partida == EM_ABERTO
+    troca = f"partida: {nome_da_situacao(partida, nomes)}" if viva else None
+    troca_hist, troca_em = None, None
+    anterior, por_linha, alertas, caminhos, perdidas = partida, [], [], [], 0
+    for linha in ordem:
+        de, para = _de(linha), _para(linha)
+        passos_, perdida = [], None
+        if anterior is not None and de is not None and de != anterior:
+            perdida = efeito_da_troca(anterior, de, quadro)
+            passos_.append(perdida)
+            perdidas += 1
+        propria = efeito_da_troca(de, para, quadro, caixinhas_da_troca(linha, marco))
+        passos_.append(propria)
+        final = compor(passos_)
+        if perdida is not None:
+            texto = texto_com_perdida(anterior, de, para, perdida, propria, nomes)
+        else:
+            texto = texto_do_efeito(de, para, propria, nomes)
+        if final.acao == "nasce":
+            viva, troca = True, texto
+            troca_hist, troca_em = int(linha["id"]), linha.get("quando")
+        elif final.acao == "sai":
+            viva, troca = False, texto
+            troca_hist, troca_em = int(linha["id"]), linha.get("quando")
+        hid = int(linha["id"])
+        if final.alerta:
+            alertas.append({"hist_id": hid, "de": de, "para": para, "texto": texto})
+        for passo in (perdida, propria):
+            if passo is not None and passo.fonte == "caminho":
+                caminhos.append(
+                    {"hist_id": hid, "efeito": passo.acao, "texto": texto, **caminho_json(passo)}
+                )
+        por_linha.append(
+            {
+                "id": hid,
+                "de": de,
+                "para": para,
+                "quando": linha.get("quando"),
+                "efeito": final.acao,
+                "fonte": propria.fonte,
+                "caixinhas": propria.caixinhas,
+                "janela": propria.janela,
+                "caminho": caminho_json(propria),
+                "perdida": perdida_json(anterior, de, perdida) if perdida is not None else None,
+                "texto": texto,
+            }
+        )
+        anterior = para if para is not None else anterior
+    return {
+        "viva": viva,
+        "partida": partida,
+        "antes_do_historico": antes_do_historico,
+        "situacao": anterior if ordem else partida,
+        "troca": troca,
+        "troca_hist": troca_hist,
+        "troca_em": troca_em,
+        "linhas": por_linha,
+        "alertas": alertas,
+        "caminhos": caminhos,
+        "perdidas": perdidas,
+    }
+
+
+# --------------------------------------------------------------- a regra antiga (só comparação)
+
+
+def quadro_antigo_de(linhas) -> dict[tuple[str, str], tuple[bool, bool]]:
+    """O quadro pela regra da 1ª versão da M-540 (Estornar/Lançar estoque): {(de, para): (ee, le)},
+    das chaves `ee` e `le` da leitura. Só para o item 16 do relatório da correção."""
+    out = {}
+    for linha in linhas or []:
+        de, para = _sit(linha.get("de")), _sit(linha.get("para"))
+        if de and para:
+            out[(de, para)] = (bool(linha.get("ee")), bool(linha.get("le")))
+    return out
+
+
+def _efeito_antigo(de, para, quadro_antigo) -> str:
+    """A regra da 1ª versão: destino Em aberto nasce; a linha com Estornar ou Lançar estoque sai;
+    sem linha, os menores caminhos que passam todos por Em aberto e dão o mesmo resultado; senão
+    continua."""
+    de, para = _sit(de), _sit(para)
+    if para == EM_ABERTO:
+        return "nasce"
+    if de is None or de == para:
+        return "nada"
+    if (de, para) in quadro_antigo:
+        return "sai" if any(quadro_antigo[(de, para)]) else "nada"
+    grafo = dict.fromkeys(quadro_antigo, Linha(False, False))
+    caminhos = menores_caminhos(de, para, grafo)
+    if caminhos and all(EM_ABERTO in c[:-1] for c in caminhos):
+        finais = set()
+        for c in caminhos:
+            final = "nada"
+            for u, v in zip(c, c[1:], strict=False):
+                e = "nasce" if v == EM_ABERTO else ("sai" if any(quadro_antigo[(u, v)]) else "nada")
+                final = e if e != "nada" else final
+            finais.add(final)
+        if len(finais) == 1:
+            return finais.pop()
+    return "nada"
+
+
+def replay_antigo(pedido, linhas, quadro_antigo, inicio_historico) -> bool:
+    """Viva ou não pela regra da 1ª versão (Estornar/Lançar estoque), com a mesma partida: o item 16
+    do relatório da correção ("pedidos cujo resultado muda")."""
+    ordem = sorted(
+        linhas or [],
+        key=lambda x: (
+            _instante(x.get("quando")) or _MINIMO,
+            int(x["id"]),
+        ),
+    )
+    partida = _de(ordem[0]) if ordem else _sit(pedido.get("situacao"))
+    criado, inicio = _instante(pedido.get("criado_em")), _instante(inicio_historico)
+    antes_do_historico = inicio is None or criado is None or criado < inicio
+    viva = partida in VIVAS_FIXAS if antes_do_historico else partida == EM_ABERTO
+    anterior = partida
+    for linha in ordem:
+        de, para = _de(linha), _para(linha)
+        trocas = (
+            [(anterior, de)] if anterior is not None and de is not None and de != anterior else []
+        )
+        for a, b in [*trocas, (de, para)]:
+            efeito = _efeito_antigo(a, b, quadro_antigo)
+            viva = True if efeito == "nasce" else (False if efeito == "sai" else viva)
+        anterior = para if para is not None else anterior
+    return viva
+
+
+# --------------------------------------------------------------- as peças (item 4.2)
+
+
+class _Grafo:
+    """product_structures.graph(db), lido uma vez e só se algum item for kit."""
+
+    def __init__(self, db):
+        self.db, self._valor = db, None
+
+    def __call__(self):
+        if self._valor is None:
+            from app.erp_local import product_structures
+
+            self._valor = product_structures.graph(self.db)
+        return self._valor
+
+
+def _em_conferencia(db, sku) -> bool:
+    row = db.execute("SELECT data FROM catalog_origin WHERE sku=?", (sku,)).fetchone()
+    if not row:
+        return False
+    data = json.loads(row[0])
+    return data.get("catalog_state") != "ready" or data.get("stock_state") != "known"
+
+
+def pecas_do_item(db, item, grafo=None) -> dict:
+    """Um item do DaVinci ({codigo, quantidade}) como o livro o guarda: o resultado e, quando
+    reserva, as peças Simples × quantidade (kit Composto pela estrutura de AGORA, que é o momento
+    do nascer; Simples, inclusive kit com "+" ainda Simples, no próprio código). Código exato,
+    tirando só os espaços das pontas (D5)."""
+    codigo = str((item or {}).get("codigo") or "").strip()
+    bruto = (item or {}).get("quantidade")
+    q = _quantidade(bruto)
+    out = {"codigo": codigo, "quantidade": _qtd(q) if q is not None else _bruto(bruto)}
+    if not codigo:
+        return {**out, "resultado": "sem_codigo"}
+    if q is None:
+        return {**out, "resultado": "quantidade"}
+    row = db.execute("SELECT sku,kind FROM products WHERE sku=?", (codigo,)).fetchone()
+    if not row:
+        dica = sku_taken(db, codigo)
+        return {**out, "resultado": "nao_encontrado", "dica": dica if dica != codigo else None}
+    if row["kind"] == "service":
+        return {**out, "tipo": "servico", "resultado": "servico"}
+    tipo = "kit" if row["kind"] == "kit" else "simples"
+    extra = {}
+    if tipo == "kit":
+        from app.erp_local import product_structures
+
+        produtos, receitas = (grafo or _Grafo(db))()
+        try:
+            partes = product_structures.expand(produtos, receitas, codigo)
+        except ERPError as erro:
+            return {**out, "tipo": tipo, "resultado": "estrutura", "erro": erro.message}
+        versao = db.execute(
+            "SELECT version FROM product_structures WHERE sku=?", (codigo,)
+        ).fetchone()
+        extra["estrutura_versao"] = versao[0] if versao else 0
+        pecas = [
+            (p["sku"], Decimal(p["quantity"]) * q)
+            for p in partes
+            if produtos.get(p["sku"], {}).get("kind") == "simple"
+        ]
+        if not pecas:
+            return {**out, "tipo": tipo, "resultado": "estrutura", "erro": "kit sem peça física"}
+    else:
+        pecas = [(codigo, q)]
+    pendentes = sorted({sku for sku, _ in pecas if _em_conferencia(db, sku)})
+    if pendentes:
+        return {**out, "tipo": tipo, "resultado": "conferencia", "pendentes": pendentes, **extra}
+    juntas = defaultdict(Decimal)
+    for sku, n in pecas:
+        juntas[sku] += n
+    return {
+        **out,
+        "tipo": tipo,
+        "resultado": "pecas",
+        **extra,
+        "pecas": [{"sku": s, "quantidade": _qtd(n)} for s, n in sorted(juntas.items())],
+    }
+
+
+def _bruto(valor) -> str:
+    return "" if valor is None else str(valor).strip()[:40]
+
+
+def pecas_do_pedido(db, itens, grafo=None) -> list[dict]:
+    """Os itens do pedido, um a um, como o livro guarda (pecas_do_item)."""
+    grafo = grafo or _Grafo(db)
+    return [pecas_do_item(db, item, grafo) for item in itens or []]
+
+
+def somar(itens) -> dict[str, Decimal]:
+    """As peças do pedido somadas (D17: uma linha por pedido e peça), só dos itens que reservam."""
+    total = defaultdict(Decimal)
+    for item in itens or []:
+        if item.get("resultado") == "pecas":
+            for peca in item.get("pecas") or []:
+                total[peca["sku"]] += Decimal(peca["quantidade"])
+    return {sku: q for sku, q in sorted(total.items()) if q > 0}
+
+
+def _chave_item(item) -> tuple[str, str]:
+    codigo = str((item or {}).get("codigo") or "").strip()
+    bruto = (item or {}).get("quantidade")
+    q = _quantidade(bruto)
+    return codigo, _qtd(q) if q is not None else _bruto(bruto)
+
+
+def itens_diferem(davinci, livro) -> bool:
+    """O multiconjunto (código, quantidade) dos itens do DaVinci difere do livro."""
+    return Counter(_chave_item(i) for i in davinci or []) != Counter(
+        _chave_item(i) for i in livro or []
+    )
+
+
+def casar_itens(davinci, livro) -> dict:
+    """Refaz item a item (D24): casa os itens do DaVinci com os do livro pelo multiconjunto
+    (código, quantidade). Devolve, na ordem do DaVinci, `mantidos` (casado com peças: ficam as do
+    nascer), `reabrir` (casado sem peças: aberto de novo agora), `novos` (sem par: aberto agora) e,
+    do livro, `sumidos` (as peças deles saem)."""
+    sobra = defaultdict(list)
+    for item in livro or []:
+        sobra[_chave_item(item)].append(item)
+    plano = {"ordem": [], "mantidos": [], "reabrir": [], "novos": [], "sumidos": []}
+    for item in davinci or []:
+        chave = _chave_item(item)
+        if sobra.get(chave):
+            antigo = sobra[chave].pop(0)
+            tipo = "mantidos" if antigo.get("resultado") == "pecas" else "reabrir"
+            plano[tipo].append(antigo if tipo == "mantidos" else item)
+            plano["ordem"].append((tipo, antigo if tipo == "mantidos" else item))
+        else:
+            plano["novos"].append(item)
+            plano["ordem"].append(("novos", item))
+    plano["sumidos"] = [i for itens in sobra.values() for i in itens]
+    return plano
+
+
+def reabre_agora(db, livro_itens, grafo=None) -> bool:
+    """Algum item que não reservava (código não encontrado, peça em conferência, estrutura com
+    erro) reserva agora (D13)."""
+    grafo = grafo or _Grafo(db)
+    return any(
+        i.get("resultado") in REABRE and pecas_do_item(db, i, grafo).get("resultado") == "pecas"
+        for i in livro_itens or []
+    )
+
+
+# --------------------------------------------------------------- o livro
+
+
+def _livro(db, bling_id) -> dict | None:
+    row = db.execute("SELECT * FROM reserva_pedidos WHERE bling_id=?", (bling_id,)).fetchone()
+    if not row:
+        return None
+    out = dict(row)
+    out["itens"] = json.loads(out["itens"] or "[]")
+    return out
+
+
+def _pecas_vivas(db, bling_id) -> dict[str, Decimal]:
+    return {
+        r["sku"]: Decimal(r["quantidade"])
+        for r in db.execute(
+            "SELECT sku,quantidade FROM reserva_pedidos_pecas WHERE bling_id=? ORDER BY sku",
+            (bling_id,),
+        )
+    }
+
+
+def _salvar_livro(db, linha: dict) -> None:
+    colunas = COLUNAS_LIVRO
+    db.execute(
+        f"INSERT INTO reserva_pedidos({','.join(colunas)}) VALUES "
+        f"({','.join('?' * len(colunas))}) ON CONFLICT(bling_id) DO UPDATE SET "
+        + ",".join(f"{c}=excluded.{c}" for c in colunas[1:]),
+        [dumps(linha.get(c)) if c == "itens" else linha.get(c) for c in colunas],
+    )
+
+
+def _repor_pecas(db, bling_id, pecas: dict[str, Decimal]) -> None:
+    db.execute("DELETE FROM reserva_pedidos_pecas WHERE bling_id=?", (bling_id,))
+    db.executemany(
+        "INSERT INTO reserva_pedidos_pecas VALUES (?,?,?)",
+        [(bling_id, sku, _qtd(q)) for sku, q in sorted(pecas.items()) if q > 0],
+    )
+
+
+def _feito(db, gravacao, hist_id) -> bool:
+    return bool(
+        db.execute(
+            "SELECT 1 FROM reserva_pedidos_eventos WHERE gravacao=? AND hist_id=?",
+            (gravacao, hist_id),
+        ).fetchone()
+    )
+
+
+def _evento(db, gravacao, bling_id, numero, troca, efeito, key, feito_em, *, hist_id=None) -> None:
+    """Uma linha de `reserva_pedidos_eventos`, na transação do comando: com a gravação e o
+    `hist_id` (UNIQUE: uma troca nunca é aplicada duas vezes na mesma gravação), a fonte das
+    caixinhas e as caixinhas usadas (M-544), a troca perdida e o caminho da regra d."""
+    perdida = troca.get("perdida")
+    caminho = troca.get("caminho")
+    caixinhas = troca.get("caixinhas")
+    db.execute(
+        "INSERT INTO reserva_pedidos_eventos(gravacao,hist_id,bling_id,numero,origem,de,para,"
+        "quando,efeito,fonte,caixinhas,perdida,caminho,operation_key,feito_em) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (
+            gravacao,
+            hist_id,
+            bling_id,
+            numero,
+            troca.get("origem") or "historico",
+            troca.get("de"),
+            troca.get("para"),
+            troca.get("quando"),
+            efeito,
+            troca.get("fonte") or None,
+            dumps(caixinhas) if caixinhas else None,
+            dumps(perdida) if perdida else None,
+            dumps(caminho) if caminho else None,
+            key,
+            feito_em,
+        ),
+    )
+
+
+def reservando(db, sku) -> list[dict]:
+    """Os pedidos vivos do livro que seguram esta peça, do mais novo para o mais velho (Histórico do
+    produto, "Reservado em")."""
+    try:
+        rows = db.execute(
+            "SELECT r.numero,p.quantidade FROM reserva_pedidos_pecas p JOIN reserva_pedidos r "
+            "ON r.bling_id=p.bling_id WHERE p.sku=? AND r.estado='viva'",
+            (sku,),
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return []
+    ordem = sorted(rows, key=lambda r: (len(str(r[0])), str(r[0])), reverse=True)
+    return [{"number": str(r[0]), "quantity": _qtd(r[1])} for r in ordem]
+
+
+def invariante(db) -> list[dict]:
+    """Com a chave ligada ou pausada: Reservado de cada Simples (depósito geral) = soma das peças
+    vivas do livro. Devolve as diferenças ({codigo, livro, reservado})."""
+    livro = defaultdict(Decimal)
+    for row in db.execute(
+        "SELECT p.sku,p.quantidade FROM reserva_pedidos_pecas p JOIN reserva_pedidos r "
+        "ON r.bling_id=p.bling_id WHERE r.estado='viva'"
+    ):
+        livro[row[0]] += Decimal(row[1])
+    saldo = {
+        row[0]: Decimal(row[1])
+        for row in db.execute(
+            "SELECT b.sku,b.reserved FROM balances b JOIN products p ON p.sku=b.sku "
+            "WHERE p.kind='simple' AND b.depot=?",
+            (DEPOT,),
+        )
+    }
+    out = []
+    for sku in sorted(set(livro) | set(saldo)):
+        a, b = livro.get(sku, Decimal(0)), saldo.get(sku, Decimal(0))
+        if a != b:
+            out.append({"codigo": sku, "livro": _qtd(a), "reservado": _qtd(b)})
+    return out
+
+
+# --------------------------------------------------------------- os comandos (item 3.2)
+
+
+def apply(erp, db, key, kind, p):
+    if kind == "stock.reserva.pedido":
+        return _comando_pedido(erp, db, key, p)
+    if kind == "stock.reserva.ajuste":
+        return _comando_ajuste(erp, db, key, p)
+    if kind == "stock.reserva.correcao":
+        return _comando_correcao(erp, db, key, p)
+    if kind == "stock.reserva.desfazer":
+        return _comando_desfazer(erp, db, key, p)
+    raise ERPError("unsupported_command", "Essa operação não está disponível no ERP local.")
+
+
+CAMPOS_PEDIDO = frozenset({"bling_id", "numero", "gravacao", "acao", "versao", "itens", "troca"})
+
+
+def _troca(bruto) -> dict:
+    if not isinstance(bruto, dict):
+        raise ERPError("reserva_campos", "Informe a troca do pedido.")
+    origem = bruto.get("origem")
+    if origem not in ORIGENS:
+        raise ERPError("reserva_campos", "Origem da troca inválida.")
+    out = dict(bruto)
+    out["de"], out["para"] = _sit(bruto.get("de")), _sit(bruto.get("para"))
+    hist = bruto.get("hist_id")
+    out["hist_id"] = _inteiro(hist, "Linha do histórico") if hist is not None else None
+    out["hist_ids"] = [_inteiro(h, "Linha do histórico") for h in bruto.get("hist_ids") or []]
+    out["texto"] = str(bruto.get("texto") or _seta(out["de"], out["para"], None))[:500]
+    return out
+
+
+def _mover(erp, db, key, sku, delta, motivo) -> None:
+    erp.move(db, key, sku, DEPOT, Decimal(0), delta, motivo[:500], livre_negativo=True)
+
+
+def _nascer(erp, db, key, numero, itens) -> dict[str, Decimal]:
+    pecas = somar(itens)
+    for sku, q in pecas.items():
+        _mover(erp, db, key, sku, q, MOTIVO_NASCE.format(numero=numero))
+    return pecas
+
+
+def _tirar(erp, db, key, numero, pecas, texto) -> dict[str, str]:
+    """Tira as peças, cada uma até o Reservado atual (D7): o que faltou volta na lista."""
+    faltou = {}
+    for sku, q in sorted(pecas.items()):
+        row = db.execute("SELECT kind FROM products WHERE sku=?", (sku,)).fetchone()
+        atual = erp.balance(db, sku, DEPOT)[1] if row and row["kind"] == "simple" else Decimal(0)
+        tira = min(q, max(atual, Decimal(0)))
+        if tira > 0:
+            _mover(erp, db, key, sku, -tira, MOTIVO_SAI.format(numero=numero, texto=texto))
+        if tira < q:
+            faltou[sku] = _qtd(q - tira)
+    return faltou
+
+
+def _listados(itens) -> list[dict]:
+    out = []
+    for item in itens or []:
+        if item.get("resultado") == "pecas":
+            continue
+        entrada = {
+            "codigo": item.get("codigo"),
+            "quantidade": item.get("quantidade"),
+            "resultado": item.get("resultado"),
+        }
+        if item.get("dica"):
+            entrada["dica"] = item["dica"]
+        out.append(entrada)
+    return out
+
+
+def _refazer_itens(erp, db, key, numero, livro, itens_davinci) -> tuple[list, dict, dict, bool]:
+    """Refaz item a item (D24): os itens casados com peças ficam com as do nascer; os outros são
+    abertos agora; as peças dos itens que sumiram saem. Devolve (itens do livro, peças vivas,
+    faltou, mudou)."""
+    plano = casar_itens(itens_davinci, livro["itens"])
+    grafo = _Grafo(db)
+    novos_itens, entram = [], defaultdict(Decimal)
+    for tipo, item in plano["ordem"]:
+        if tipo == "mantidos":
+            novos_itens.append(item)
+            continue
+        aberto = pecas_do_item(db, item, grafo)
+        novos_itens.append(aberto)
+        for sku, q in somar([aberto]).items():
+            entram[sku] += q
+    saem = somar(plano["sumidos"])
+    faltou = {}
+    if saem:
+        sumidos = ", ".join(i.get("codigo") or "sem código" for i in plano["sumidos"])
+        vieram = ", ".join(i.get("codigo") or "sem código" for i in plano["novos"])
+        faltou = _tirar(
+            erp, db, key, numero, saem, f"{sumidos} → {vieram or 'item tirado do pedido'}"
+        )
+    for sku, q in sorted(entram.items()):
+        _mover(erp, db, key, sku, q, MOTIVO_NASCE.format(numero=numero))
+    mudou = bool(saem or entram) or novos_itens != livro["itens"]
+    return novos_itens, somar(novos_itens), faltou, mudou
+
+
+def _comando_pedido(erp, db, key, p):
+    """stock.reserva.pedido (item 3.2 a): uma decisão do motor sobre um pedido, com todas as peças
+    juntas, na transação de quem chama. Recusa com a chave fora de 'ligada' ou de outra gravação
+    (`reserva_desligada`) e com o livro em outra versão (`reserva_versao`)."""
+    if (
+        not isinstance(p, dict)
+        or not CAMPOS_PEDIDO <= set(p)
+        or set(p) - CAMPOS_PEDIDO - {"devido"}
+    ):
+        raise ERPError("reserva_campos", "Comando de reserva incompleto.")
+    bling_id = _inteiro(p["bling_id"], "Pedido")
+    numero = str(p.get("numero") or bling_id).strip()[:40]
+    acao = p["acao"]
+    if acao not in ACOES:
+        raise ERPError("reserva_campos", "Ação de reserva inválida.")
+    versao = p["versao"]
+    if type(versao) is not int or versao < 0:
+        raise ERPError("reserva_campos", "Versão do livro inválida.")
+    itens = p["itens"]
+    if (
+        not isinstance(itens, list)
+        or len(itens) > 500
+        or not all(isinstance(i, dict) for i in itens)
+    ):
+        raise ERPError("reserva_campos", "Itens do pedido inválidos.")
+    troca = _troca(p["troca"])
+    gravacao = p["gravacao"]
+    m = meta(db)
+    if m["estado"] != "ligada" or not gravacao or gravacao != m["gravacao"]:
+        raise ERPError(
+            "reserva_desligada", "A reserva pelos pedidos não está ligada nesta gravação.", 409
+        )
+    livro = _livro(db, bling_id)
+    if versao != (livro["versao"] if livro else 0):
+        raise ERPError("reserva_versao", "O pedido mudou no livro; a rodada seguinte relê.", 409)
+    hist_id = troca["hist_id"]
+    if hist_id is not None and _feito(db, gravacao, hist_id):
+        raise ERPError("reserva_repetida", "Essa troca já foi aplicada nesta gravação.", 409)
+    agora = erp.now()
+    viva = livro is not None and livro["estado"] == "viva"
+    vivas = _pecas_vivas(db, bling_id) if viva else {}
+    texto = troca["texto"]
+    if acao == "acerta":
+        devido = p.get("devido")
+        if devido not in ("viva", "morta"):
+            raise ERPError("reserva_campos", "Informe o estado devido do pedido.")
+        if devido == "viva":
+            acao = "refaz" if viva else "nasce"
+        else:
+            acao = "sai" if viva else "nada"
+    linha = dict(livro) if livro else None
+    pecas, novas_pecas, faltou, listados, efeito = vivas, None, {}, [], "nada"
+    if acao == "nasce":
+        # D18/D31: o autolaço nunca chega aqui (o motor manda "nada"); se chegar com viva, não é
+        # troca real: só o evento. Troca real (de ≠ para, troca perdida, pedido novo, acerto):
+        # tira antes a viva e nasce de novo, mesmo com as mesmas peças (regra a: nunca em dobro).
+        igual = (
+            viva
+            and troca["origem"] == "historico"
+            and troca["de"] is not None
+            and troca["de"] == troca["para"]
+            and not troca.get("perdida")
+            and not troca.get("novo")
+        )
+        if igual:
+            efeito = "igual"
+        else:
+            if viva:  # regra a: todo nascer tira antes a reserva viva (D18: mesmo as mesmas peças)
+                faltou = _tirar(erp, db, key, numero, vivas, texto)
+            itens_livro = pecas_do_pedido(db, itens)
+            pecas = novas_pecas = _nascer(erp, db, key, numero, itens_livro)
+            listados = _listados(itens_livro)
+            efeito = "renasce" if viva else "nasce"
+            linha = {
+                **(linha or {}),
+                "bling_id": bling_id,
+                "estado": "viva",
+                "itens": itens_livro,
+                "nasceu_em": agora,
+                "nasceu_origem": "novo" if troca.get("novo") else troca["origem"],
+                "nasceu_troca": texto,
+                "nasceu_hist": hist_id,
+                "saiu_em": None,
+                "saiu_origem": None,
+                "saiu_troca": None,
+                "saiu_hist": None,
+            }
+    elif acao == "sai":
+        if not viva:
+            efeito = "sem_viva"  # regra b: sem reserva viva, não mexe
+        else:
+            faltou = _tirar(erp, db, key, numero, vivas, texto)
+            pecas, novas_pecas, efeito = {}, {}, "sai"
+            linha.update(
+                estado="saiu",
+                saiu_em=agora,
+                saiu_origem=troca["origem"],
+                saiu_troca=texto,
+                saiu_hist=hist_id,
+            )
+    elif acao == "refaz":
+        if viva:
+            novos_itens, pecas, faltou, mudou = _refazer_itens(erp, db, key, numero, livro, itens)
+            novas_pecas = pecas
+            efeito = "refaz" if mudou else "nada"
+            listados = _listados(novos_itens)
+            linha["itens"] = novos_itens
+    else:  # nada (inclui o "sem_viva" e o "alerta" decididos pelo motor)
+        dica = troca.get("efeito")
+        efeito = dica if dica in ("sem_viva", "alerta") else "nada"
+    if linha is not None:
+        so_itens = troca["origem"] in ("itens", "codigo")
+        if not so_itens:
+            ultima = max(troca["hist_ids"]) if troca["hist_ids"] else linha.get("ultima_hist")
+            linha.update(
+                situacao=troca["para"] if troca["para"] is not None else linha.get("situacao"),
+                ultima_troca=texto,
+                ultima_troca_em=troca.get("quando") or agora,
+                ultima_hist=hist_id if hist_id is not None else ultima,
+                alerta=troca.get("alerta") or None,
+            )
+        linha.update(ultimo_efeito=efeito, versao=(livro["versao"] if livro else 0) + 1)
+        _salvar_livro(db, _completar(linha, numero, agora, key))
+        if novas_pecas is not None:
+            _repor_pecas(db, bling_id, novas_pecas)
+    if p["acao"] == "acerta":
+        # As linhas do pedido que o replay cobriu e que ainda não tinham evento nesta gravação.
+        coberta = {**troca, "fonte": None, "caixinhas": None, "caminho": None}
+        for h in troca["hist_ids"]:
+            if not _feito(db, gravacao, h):
+                _evento(db, gravacao, bling_id, numero, coberta, "replay", key, agora, hist_id=h)
+        _evento(db, gravacao, bling_id, numero, troca, efeito, key, agora)
+    else:
+        _evento(db, gravacao, bling_id, numero, troca, efeito, key, agora, hist_id=hist_id)
+    if troca.get("alerta"):
+        listados.append({"alerta": troca["alerta"]})
+    return {
+        "bling_id": bling_id,
+        "numero": numero,
+        "efeito": efeito,
+        "pecas": {sku: _qtd(q) for sku, q in pecas.items()},
+        "faltou": faltou,
+        "listados": listados,
+        "external_writes": False,
+    }
+
+
+def _completar(linha, numero, agora, key) -> dict:
+    out = {c: linha.get(c) for c in COLUNAS_LIVRO}
+    out["numero"] = numero
+    out["itens"] = linha.get("itens") or []
+    out["versao"] = linha.get("versao") or 0
+    out["estado"] = linha.get("estado") or "viva"
+    out["operation_key"] = key
+    out["atualizado_em"] = agora
+    return out
+
+
+def _simples(erp, db, sku):
+    sku = text(sku, "SKU")
+    if erp.product(db, sku)["kind"] != "simple":
+        raise ERPError("reserva_simples", f"{sku} não é Simples: a reserva fica nas peças.")
+    return sku
+
+
+def _so_desligada(db):
+    if estado(db) != "desligada":
+        raise ERPError(
+            "reserva_ligada", "A correção só grava com a reserva pelos pedidos desligada.", 409
+        )
+
+
+def _comando_ajuste(erp, db, key, p):
+    """Põe o Reservado do Simples igual a `alvo` (a correção usa alvo 0: tira o parado)."""
+    if not isinstance(p, dict) or set(p) != {"sku", "alvo", "motivo", "gravacao"}:
+        raise ERPError("reserva_campos", "Informe produto, alvo, motivo e gravação.")
+    _so_desligada(db)
+    sku = _simples(erp, db, p["sku"])
+    alvo = number(p["alvo"], zero=True)
+    motivo = text(p["motivo"], "motivo", 200)
+    atual = erp.balance(db, sku, DEPOT)[1]
+    if alvo != atual:
+        _mover(erp, db, key, sku, alvo - atual, motivo)
+    return {"sku": sku, "antes": _qtd(atual), "alvo": _qtd(alvo), "external_writes": False}
+
+
+def _comando_correcao(erp, db, key, p):
+    """A reserva de um pedido numa peça, gravada pela correção ("Reserva pedido N")."""
+    campos = {"sku", "bling_id", "numero", "quantidade", "gravacao", "nasceu_troca"}
+    if not isinstance(p, dict) or set(p) != campos:
+        raise ERPError("reserva_campos", "Informe produto, pedido, quantidade e gravação.")
+    _so_desligada(db)
+    sku = _simples(erp, db, p["sku"])
+    _inteiro(p["bling_id"], "Pedido")
+    numero = text(str(p["numero"]), "pedido", 40)
+    q = number(p["quantidade"])
+    _mover(erp, db, key, sku, q, MOTIVO_NASCE.format(numero=numero))
+    return {"sku": sku, "numero": numero, "quantidade": _qtd(q), "external_writes": False}
+
+
+def _prefixos(gravacao) -> tuple[str, str]:
+    return f"m540:{gravacao}:", f"reserva-v1:{gravacao}:"
+
+
+def soma_da_gravacao(db, gravacao, sku) -> Decimal:
+    """O Reservado que a gravação lançou no código (os movimentos seguem a troca de código)."""
+    a, b = _prefixos(gravacao)
+    total = Decimal(0)
+    for row in db.execute(
+        "SELECT reserved_delta FROM movements WHERE sku=? AND (substr(operation_key,1,?)=? "
+        "OR substr(operation_key,1,?)=?)",
+        (sku, len(a), a, len(b), b),
+    ):
+        total += Decimal(row[0])
+    return total
+
+
+def _comando_desfazer(erp, db, key, p):
+    """Volta o Reservado do código ao de antes da gravação mais o que outros gravaram depois:
+    atual − Σ dos movimentos da gravação (D27). Ponto fixo: rodar de novo dá o mesmo alvo."""
+    if not isinstance(p, dict) or set(p) != {"sku", "gravacao"}:
+        raise ERPError("reserva_campos", "Informe produto e gravação.")
+    _so_desligada(db)
+    sku = _simples(erp, db, p["sku"])
+    gravacao = text(p["gravacao"], "gravação", 60)
+    atual = erp.balance(db, sku, DEPOT)[1]
+    alvo = atual - soma_da_gravacao(db, gravacao, sku)
+    negativo = alvo < 0
+    alvo = max(alvo, Decimal(0))
+    if alvo != atual:
+        _mover(erp, db, key, sku, alvo - atual, MOTIVO_DESFAZ.format(alvo=_qtd(alvo)))
+    return {
+        "sku": sku,
+        "antes": _qtd(atual),
+        "alvo": _qtd(alvo),
+        "negativo": negativo,
+        "external_writes": False,
+    }
+
+
+# --------------------------------------------------------------- a leitura do DaVinci
+
+
+def _schema() -> str:
+    try:
+        from app.config import get_settings
+
+        return get_settings().database_schema
+    except Exception:  # noqa: BLE001 - sem settings (testes): o schema da produção
+        return "davinci"
+
+
+def _ident(schema) -> str:
+    if not isinstance(schema, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,62}", schema):
+        raise ERPError("reserva_schema", "Schema do DaVinci inválido.")
+    return f'"{schema}"'
+
+
+def _lista_sql(ids) -> str:
+    return (
+        "'{" + ",".join(str(int(i)) for i in sorted({int(i) for i in ids or ()})) + "}'::bigint[]"
+    )
+
+
+MARCA_RODADA = "/* rodada de reserva (M-540) */"
+MARCA_CORRECAO = "/* correção da reserva (M-540) */"
+
+
+def sql_rodada(schema, desde=0, vivas=(), replay=()) -> str:
+    """A leitura de uma rodada do motor (item 4.4): as linhas do histórico depois de `desde` (até
+    5000, com a situação anterior de cada uma e a cópia das caixinhas, `acoes_previstas`), o quadro
+    com as caixinhas de reserva da M-543 (colunas da 0585: sem elas o Postgres recusa e a rodada
+    vale como leitura que falhou), os nomes e os pedidos do alvo (os do histórico lido, os `vivas`
+    do livro, os `replay` e os em 6, 21 ou 83962), pelas colunas de item; as linhas inteiras só dos
+    `replay`. Uma consulta, um retrato. Só números nossos no texto."""
+    s = _ident(schema)
+    desde = int(desde)
+    vivas_, replay_ = _lista_sql(vivas), _lista_sql(replay)
+    return (
+        f"{MARCA_RODADA} WITH h AS (SELECT x.id,x.bling_id,x.numero,x.de_id,x.para_id,x.quando,"
+        "x.origem,x.fora_da_tabela,x.acoes_previstas,"
+        f"(SELECT y.para_id FROM {s}.pedido_situacao_historico y WHERE y.bling_id=x.bling_id"
+        " AND (y.quando,y.id) < (x.quando,x.id) ORDER BY y.quando DESC,y.id DESC LIMIT 1)"
+        f" AS anterior_para FROM {s}.pedido_situacao_historico x WHERE x.id > {desde}"
+        f" ORDER BY x.id LIMIT {LIMITE_LEITURA}),"
+        f" alvo AS (SELECT bling_id FROM h UNION SELECT unnest({vivas_})"
+        f" UNION SELECT unnest({replay_})"
+        f" UNION SELECT DISTINCT bling_id FROM {s}.bling_orders"
+        " WHERE situacao IN ('6','21','83962'))"
+        " SELECT json_build_object("
+        "'agora', statement_timestamp(),"
+        f"'maior_id', (SELECT coalesce(max(id),0) FROM {s}.pedido_situacao_historico),"
+        f"'inicio_historico', (SELECT min(quando) FROM {s}.pedido_situacao_historico),"
+        "'historico', (SELECT coalesce(json_agg(h ORDER BY id),'[]') FROM h),"
+        "'quadro', (SELECT coalesce(json_agg(json_build_object('de',origem_situacao_id,"
+        "'para',destino_situacao_id,'retornar',retornar_reserva,'lancar',lancar_reserva,"
+        f"'ativa',ativa) ORDER BY origem_situacao_id,destino_situacao_id),'[]')"
+        f" FROM {s}.pedido_transicoes),"
+        f"'nomes', (SELECT json_object_agg(id,nome) FROM {s}.situacao_bling),"
+        "'pedidos', (SELECT coalesce(json_agg(p),'[]') FROM ("
+        "SELECT o.bling_id, min(o.numero) numero, min(o.situacao) situacao,"
+        " min(o.created_at) criado_em, max(o.updated_at) atualizado_em,"
+        " json_agg(json_build_object('codigo',o.item_codigo,'quantidade',o.item_quantidade)"
+        " ORDER BY o.item_index) FILTER (WHERE o.item_codigo IS NOT NULL) itens,"
+        f" (SELECT json_build_object('id',x.id,'de',x.de_id) FROM {s}.pedido_situacao_historico x"
+        " WHERE x.bling_id=o.bling_id ORDER BY x.quando,x.id LIMIT 1) primeiro,"
+        " (SELECT json_build_object('id',x.id,'para',x.para_id,'quando',x.quando)"
+        f" FROM {s}.pedido_situacao_historico x"
+        " WHERE x.bling_id=o.bling_id ORDER BY x.quando DESC,x.id DESC LIMIT 1) ultimo,"
+        f" CASE WHEN o.bling_id = ANY({replay_}) THEN"
+        " (SELECT json_agg(json_build_object('id',x.id,'de',x.de_id,'para',x.para_id,"
+        "'quando',x.quando,'acoes_previstas',x.acoes_previstas) ORDER BY x.quando,x.id)"
+        f" FROM {s}.pedido_situacao_historico x WHERE x.bling_id=o.bling_id) END linhas"
+        f" FROM {s}.bling_orders o WHERE o.bling_id IN (SELECT bling_id FROM alvo)"
+        " GROUP BY o.bling_id) p))"
+    )
+
+
+def sql_correcao(schema) -> str:
+    """A leitura da correção (item 5.2): TODO o histórico (por quando, id, com a cópia das
+    caixinhas), o quadro (as caixinhas de reserva da M-543 e, só para comparar com a regra antiga,
+    `ee`/`le` = Estornar/Lançar estoque), os nomes e os pedidos com histórico ou em 6, 21 ou 83962,
+    sem janela de dias, pelas colunas de item; o momento, o maior id e o começo do histórico. Uma
+    consulta, um retrato. Sem as colunas da 0585 o Postgres recusa (publique a M-543 antes)."""
+    s = _ident(schema)
+    return (
+        f"{MARCA_CORRECAO} WITH h AS (SELECT id,bling_id,numero,de_id AS de,para_id AS para,quando,"
+        f"acoes_previstas FROM {s}.pedido_situacao_historico),"
+        " alvo AS (SELECT bling_id FROM h UNION SELECT DISTINCT bling_id FROM"
+        f" {s}.bling_orders WHERE situacao IN ('6','21','83962'))"
+        " SELECT json_build_object("
+        "'agora', statement_timestamp(),"
+        "'maior_id', (SELECT coalesce(max(id),0) FROM h),"
+        "'inicio_historico', (SELECT min(quando) FROM h),"
+        "'historico', (SELECT coalesce(json_agg(h ORDER BY quando,id),'[]') FROM h),"
+        "'quadro', (SELECT coalesce(json_agg(json_build_object('de',origem_situacao_id,"
+        "'para',destino_situacao_id,'retornar',retornar_reserva,'lancar',lancar_reserva,"
+        "'ee',estornar_estoque,'le',lancar_estoque,'ativa',ativa)"
+        f" ORDER BY origem_situacao_id,destino_situacao_id),'[]') FROM {s}.pedido_transicoes),"
+        f"'nomes', (SELECT json_object_agg(id,nome) FROM {s}.situacao_bling),"
+        "'pedidos', (SELECT coalesce(json_agg(p ORDER BY p.bling_id),'[]') FROM ("
+        "SELECT o.bling_id, min(o.numero) numero, min(o.situacao) situacao,"
+        " min(o.created_at) criado_em, max(o.updated_at) atualizado_em,"
+        " json_agg(json_build_object('codigo',o.item_codigo,'quantidade',o.item_quantidade)"
+        " ORDER BY o.item_index) FILTER (WHERE o.item_codigo IS NOT NULL) itens"
+        f" FROM {s}.bling_orders o WHERE o.bling_id IN (SELECT bling_id FROM alvo)"
+        " GROUP BY o.bling_id) p))"
+    )
+
+
+COPIA_M543 = "pedido_transicoes_backup_m543_20261206"
+
+
+def sql_carga_m543(schema) -> str:
+    """O que a correção confere da M-543 antes de ler (5.3): se o quadro tem as colunas da 0585
+    (`retornar_reserva` e `lancar_reserva`) e se a cópia da carga existe (sem ela não há marco).
+    Só o catálogo: roda mesmo sem a M-543."""
+    _ident(schema)
+    return (
+        f"{MARCA_CORRECAO} SELECT json_build_object("
+        "'colunas', (SELECT count(*) FROM information_schema.columns"
+        f" WHERE table_schema='{schema}' AND table_name='pedido_transicoes'"
+        " AND column_name IN ('retornar_reserva','lancar_reserva')) = 2,"
+        f"'copia', to_regclass('{_ident(schema)}.{COPIA_M543}') IS NOT NULL)"
+    )
+
+
+def sql_marco_m543(schema) -> str:
+    """O marco da carga da M-543 (D30): `gravado_em` da cópia (igual em todas as linhas, carimbado
+    depois do commit da carga); quantas linhas ainda sem marco e se a carga foi desfeita. Só rodar
+    quando `sql_carga_m543` disse que a cópia existe."""
+    s = _ident(schema)
+    return (
+        f"{MARCA_CORRECAO} SELECT json_build_object('marco', max(gravado_em),"
+        " 'linhas', count(*), 'sem_marco', count(*) FILTER (WHERE gravado_em IS NULL),"
+        " 'desfeita', coalesce(bool_or(desfeito_em IS NOT NULL), false))"
+        f" FROM {s}.{COPIA_M543}"
+    )
+
+
+def ler_carga_m543(reader, schema=None) -> dict:
+    """{colunas, copia, marco (ISO ou None), linhas, sem_marco, desfeita} pela leitura do DaVinci
+    (`reader(sql)` devolve o JSON da consulta). Duas consultas: a segunda só se a cópia existe."""
+    schema = schema or _schema()
+    tem = reader(sql_carga_m543(schema))
+    tem = json.loads(tem) if isinstance(tem, str) else (tem or {})
+    out = {
+        "colunas": bool(tem.get("colunas")),
+        "copia": bool(tem.get("copia")),
+        "marco": None,
+        "linhas": 0,
+        "sem_marco": 0,
+        "desfeita": False,
+    }
+    if out["copia"]:
+        dados = reader(sql_marco_m543(schema))
+        dados = json.loads(dados) if isinstance(dados, str) else (dados or {})
+        marco = _instante(dados.get("marco"))
+        out.update(
+            marco=marco.isoformat() if marco else None,
+            linhas=int(dados.get("linhas") or 0),
+            sem_marco=int(dados.get("sem_marco") or 0),
+            desfeita=bool(dados.get("desfeita")),
+        )
+    return out
+
+
+def _leitura(dados) -> dict:
+    """A resposta de sql_rodada conferida: sem ela inteira, a rodada não grava nada."""
+    if isinstance(dados, str):
+        dados = json.loads(dados)
+    if not isinstance(dados, dict) or not isinstance(dados.get("historico"), list):
+        raise ERPError("source_unavailable", "Leitura dos pedidos do DaVinci incompleta.", 502)
+    if not isinstance(dados.get("pedidos"), list) or dados.get("maior_id") is None:
+        raise ERPError("source_unavailable", "Leitura dos pedidos do DaVinci incompleta.", 502)
+    if not isinstance(dados.get("quadro"), list) or not dados["quadro"]:
+        # Sem o quadro, toda troca viraria alerta: melhor não decidir nada nesta rodada.
+        raise ERPError("source_unavailable", "Leitura sem o quadro de transições.", 502)
+    if not all(isinstance(x, dict) and {"retornar", "lancar"} <= set(x) for x in dados["quadro"]):
+        # M-544: sem as caixinhas de reserva da M-543 (0585), nenhuma troca é decidida.
+        raise ERPError("source_unavailable", "Quadro sem Retornar/Lançar reserva (M-543).", 502)
+    return dados
+
+
+# --------------------------------------------------------------- o motor (item 4.4)
+
+
+def _chave(gravacao, bling_id, versao, acao, sufixo) -> str:
+    return f"reserva-v1:{gravacao}:{bling_id}:{versao + 1}:{acao}:{sufixo}"
+
+
+def _acao_do_efeito(final: Efeito) -> str:
+    return final.acao if final.acao in ("nasce", "sai") else "nada"
+
+
+def _dica(final: Efeito) -> str:
+    return "alerta" if final.acao == "alerta" else final.acao
+
+
+def _payload(gravacao, bling_id, numero, acao, versao, itens, troca, devido=None) -> dict:
+    out = {
+        "bling_id": bling_id,
+        "numero": str(numero or bling_id),
+        "gravacao": gravacao,
+        "acao": acao,
+        "versao": versao,
+        "itens": [
+            {"codigo": i.get("codigo"), "quantidade": i.get("quantidade")} for i in itens or []
+        ],
+        "troca": troca,
+    }
+    if devido is not None:
+        out["devido"] = devido
+    return out
+
+
+class _Rodada:
+    """Uma passada do motor: lida uma vez, cada pedido decidido numa transação própria."""
+
+    def __init__(self, erp, gravacao, agora, leitura, resumo, marco=None):
+        self.erp, self.g, self.agora = erp, gravacao, agora
+        # O marco da carga da M-543 (D30), gravado pela correção no meta: a cópia das caixinhas com
+        # as chaves novas só vale a partir dele.
+        self.marco = marco
+        self.quadro = quadro_de(leitura.get("quadro"))
+        self.nomes = _nomes(leitura.get("nomes"))
+        self.inicio = leitura.get("inicio_historico")
+        self.pedidos = {}
+        for p in leitura.get("pedidos") or []:
+            try:
+                self.pedidos[int(p["bling_id"])] = p
+            except (KeyError, TypeError, ValueError):
+                continue
+        self.historico = sorted(leitura.get("historico") or [], key=lambda r: int(r["id"]))
+        self.resumo = resumo
+        self.efeitos = Counter()
+        self.segurados = set()
+
+    # -- uma transação por pedido
+    def decidir(self, bling_id, numero, passo, montar, *, desde_hist=None, linha=None):
+        """`montar(db, livro)` devolve (chave, payload, depois) ou None (nada a fazer). Falhou: o
+        pedido fica segurado (regra f) e as linhas seguintes dele esperam o refazer."""
+        from app.erp_local.bling_mirror import stock_lock
+
+        try:
+            with stock_lock(self.erp), self.erp.connection() as db:
+                db.execute("BEGIN IMMEDIATE")
+                try:
+                    feito = montar(db, _livro(db, bling_id))
+                    if feito is None:
+                        db.rollback()
+                        return None
+                    chave, payload, depois = feito
+                    resultado_ = self.erp.execute_in(
+                        db, chave, "stock.reserva.pedido", payload, ATOR
+                    )
+                    if depois:
+                        depois(db)
+                    db.commit()
+                except BaseException:
+                    db.rollback()
+                    raise
+        except Exception as erro:  # noqa: BLE001 - o pedido fica segurado; os outros seguem
+            self.segurar(bling_id, numero, passo, erro, desde_hist=desde_hist, linha=linha)
+            return None
+        self.efeitos[resultado_.get("efeito") or "nada"] += 1
+        self.resumo["comandos"] += 1
+        return resultado_
+
+    def segurar(self, bling_id, numero, passo, erro, *, desde_hist=None, linha=None):
+        self.segurados.add(bling_id)
+        self.resumo["segurados"] += 1
+        mensagem = f"{getattr(erro, 'code', type(erro).__name__)}: "
+        mensagem += str(getattr(erro, "message", None) or erro)
+        segurar(
+            self.erp,
+            self.g,
+            bling_id,
+            numero,
+            passo,
+            mensagem[:300],
+            self.agora,
+            desde_hist=desde_hist,
+            linha=linha,
+        )
+
+    def nome(self, sit):
+        return nome_da_situacao(sit, self.nomes)
+
+    # -- passo 2: os segurados vencidos, pelo histórico inteiro do pedido
+    def refazer(self, vencidos):
+        for pend in vencidos:
+            bid = pend["bling_id"]
+            pedido = self.pedidos.get(bid)
+            if pedido is None:
+                self.segurar(
+                    bid,
+                    pend["numero"],
+                    pend["passo"],
+                    ERPError("pedido_sumido", "o pedido não veio do DaVinci"),
+                    desde_hist=pend["desde_hist"],
+                )
+                continue
+            linhas = pedido.get("linhas") or []
+            devido = replay_pedido(pedido, linhas, self.quadro, self.inicio, self.marco, self.nomes)
+            hist_ids = [int(x["id"]) for x in linhas]
+            # Um episódio de segurado por chave: um pedido sem livro que é segurado de novo depois
+            # (versão 0 de novo) não esbarra na chave do refazer anterior.
+            episodio = re.sub(r"\D", "", str(pend.get("primeira_em") or ""))[:20] or "0"
+
+            def montar(
+                db, livro, pedido=pedido, devido=devido, hist_ids=hist_ids, bid=bid, ep=episodio
+            ):
+                versao = livro["versao"] if livro else 0
+                troca = {
+                    "origem": "refazer",
+                    "hist_id": None,
+                    "de": livro["situacao"] if livro else None,
+                    "para": devido["situacao"],
+                    "quando": None,
+                    "texto": "refeito pelo histórico do pedido: "
+                    + (devido["troca"] or f"situação {self.nome(devido['situacao'])}"),
+                    "hist_ids": hist_ids,
+                    "efeito": "viva" if devido["viva"] else "morta",
+                }
+                if devido["alertas"]:
+                    troca["alerta"] = "fora do quadro: " + devido["alertas"][-1]["texto"]
+                ultima = devido["linhas"][-1] if devido["linhas"] else None
+                if ultima:
+                    troca.update(fonte=ultima["fonte"], caixinhas=ultima["caixinhas"])
+                payload = _payload(
+                    self.g,
+                    bid,
+                    pedido.get("numero"),
+                    "acerta",
+                    versao,
+                    pedido.get("itens"),
+                    troca,
+                    "viva" if devido["viva"] else "morta",
+                )
+
+                def depois(db, bid=bid):
+                    db.execute(
+                        "DELETE FROM reserva_pedidos_pendentes WHERE gravacao=? AND bling_id=?",
+                        (self.g, bid),
+                    )
+                    db.execute(
+                        "DELETE FROM reserva_pedidos_divergencias WHERE gravacao=? AND bling_id=?",
+                        (self.g, bid),
+                    )
+
+                return _chave(self.g, bid, versao, "acerta", f"refazer:{ep}"), payload, depois
+
+            if self.decidir(
+                bid, pend["numero"], pend["passo"], montar, desde_hist=pend["desde_hist"]
+            ):
+                self.resumo["refeitos"] += 1
+
+    # -- passo 3: o histórico, por id
+    def historico_(self):
+        for r in self.historico:
+            bid, hid = int(r["bling_id"]), int(r["id"])
+            if bid in self.segurados:
+                self.resumo["seguradas_puladas"] += 1
+                continue
+            pedido = self.pedidos.get(bid) or {}
+
+            def montar(db, livro, r=r, bid=bid, hid=hid, pedido=pedido):
+                if _feito(db, self.g, hid):
+                    return None
+                de, para = _sit(r.get("de_id")), _sit(r.get("para_id"))
+                anterior = _sit(r.get("anterior_para"))
+                conhecida = livro["situacao"] if livro else anterior
+                passos_, perdida, perdida_ef, novo = [], None, None, False
+                if livro is None and anterior is None and de == EM_ABERTO:
+                    # Regra a: o pedido foi lido novo já em Em aberto (1ª linha, de = 6).
+                    passos_.append(Efeito("nasce", fonte="novo"))
+                    novo = True
+                elif conhecida is not None and de is not None and conhecida != de:
+                    # D23: a troca perdida (conhecida → de), pelo quadro atual (não há cópia dela).
+                    perdida_ef = efeito_da_troca(conhecida, de, self.quadro)
+                    passos_.append(perdida_ef)
+                    perdida = perdida_json(conhecida, de, perdida_ef)
+                # Regra e da M-544: a própria linha, com a cópia das caixinhas gravada com ela.
+                propria = efeito_da_troca(de, para, self.quadro, caixinhas_da_troca(r, self.marco))
+                passos_.append(propria)
+                final = compor(passos_)
+                if perdida_ef is not None:
+                    texto = texto_com_perdida(conhecida, de, para, perdida_ef, propria, self.nomes)
+                else:
+                    texto = texto_do_efeito(de, para, propria, self.nomes)
+                acao = _acao_do_efeito(final)
+                troca = {
+                    "origem": "historico",
+                    "hist_id": hid,
+                    "de": de,
+                    "para": para,
+                    "de_nome": self.nome(de),
+                    "para_nome": self.nome(para),
+                    "quando": r.get("quando"),
+                    "texto": texto,
+                    "fonte": propria.fonte,
+                    "caixinhas": propria.caixinhas,
+                    "perdida": perdida,
+                    "caminho": caminho_json(propria),
+                    "efeito": _dica(final),
+                }
+                if novo:
+                    troca["novo"] = True
+                if final.alerta:
+                    troca["alerta"] = f"fora do quadro: {texto}"
+                versao = livro["versao"] if livro else 0
+                payload = _payload(
+                    self.g,
+                    bid,
+                    r.get("numero") or pedido.get("numero"),
+                    acao,
+                    versao,
+                    pedido.get("itens"),
+                    troca,
+                )
+                return _chave(self.g, bid, versao, acao, hid), payload, None
+
+            self.decidir(
+                bid,
+                r.get("numero") or pedido.get("numero"),
+                "historico",
+                montar,
+                desde_hist=hid,
+                linha=r,
+            )
+            self.resumo["linhas"] += 1
+
+    # -- passo 4: os novos já em Em aberto, sem linha no histórico
+    def novos(self, no_livro):
+        for bid, pedido in self.pedidos.items():
+            if (
+                _sit(pedido.get("situacao")) != EM_ABERTO
+                or pedido.get("primeiro")
+                or bid in no_livro
+                or bid in self.segurados
+            ):
+                continue
+
+            def montar(db, livro, bid=bid, pedido=pedido):
+                if livro is not None:
+                    return None
+                troca = {
+                    "origem": "novo",
+                    "hist_id": None,
+                    "de": None,
+                    "para": EM_ABERTO,
+                    "quando": pedido.get("criado_em"),
+                    "texto": "pedido novo em Em aberto",
+                    "fonte": "novo",
+                    "efeito": "nasce",
+                }
+                payload = _payload(
+                    self.g, bid, pedido.get("numero"), "nasce", 0, pedido.get("itens"), troca
+                )
+                return _chave(self.g, bid, 0, "nasce", "novo"), payload, None
+
+            if self.decidir(bid, pedido.get("numero"), "novo", montar):
+                self.resumo["novos"] += 1
+
+    # -- passo 5: itens mudados num pedido vivo
+    def itens(self):
+        with self.erp.connection() as db:
+            vivos = [
+                (r["bling_id"], json.loads(r["itens"] or "[]"))
+                for r in db.execute(
+                    "SELECT bling_id,itens FROM reserva_pedidos WHERE estado='viva'"
+                )
+            ]
+            grafo = _Grafo(db)
+            mudados = []
+            for bid, livro_itens in vivos:
+                pedido = self.pedidos.get(bid)
+                if pedido is None or bid in self.segurados:
+                    continue
+                if itens_diferem(pedido.get("itens"), livro_itens):
+                    mudados.append((bid, "itens"))
+                elif reabre_agora(db, livro_itens, grafo):
+                    mudados.append((bid, "codigo"))
+        for bid, origem in mudados:
+            pedido = self.pedidos[bid]
+
+            def montar(db, livro, bid=bid, pedido=pedido, origem=origem):
+                if livro is None or livro["estado"] != "viva":
+                    return None
+                versao = livro["versao"]
+                troca = {
+                    "origem": origem,
+                    "hist_id": None,
+                    "de": livro["situacao"],
+                    "para": livro["situacao"],
+                    "quando": pedido.get("atualizado_em"),
+                    "texto": "itens do pedido mudaram"
+                    if origem == "itens"
+                    else "código passou a reservar",
+                    "efeito": "refaz",
+                }
+                payload = _payload(
+                    self.g, bid, pedido.get("numero"), "refaz", versao, pedido.get("itens"), troca
+                )
+                return _chave(self.g, bid, versao, "refaz", origem), payload, None
+
+            if self.decidir(bid, pedido.get("numero"), "itens", montar):
+                self.resumo["itens"] += 1
+
+    # -- passo 6: o acerto pela situação do DaVinci (D25)
+    def conferencia(self):
+        with self.erp.connection() as db:
+            livros = {
+                r["bling_id"]: dict(r)
+                for r in db.execute("SELECT bling_id,estado,situacao,versao FROM reserva_pedidos")
+            }
+            abertas = {
+                r["bling_id"]: dict(r)
+                for r in db.execute(
+                    "SELECT * FROM reserva_pedidos_divergencias WHERE gravacao=?", (self.g,)
+                )
+            }
+        listas = self.resumo["listas"]
+        for bid, livro in livros.items():
+            if livro["estado"] == "viva" and bid not in self.pedidos:
+                listas["sumidos"].append(bid)
+        for bid, pedido in self.pedidos.items():
+            if bid in self.segurados:
+                continue
+            davinci = _sit(pedido.get("situacao"))
+            livro = livros.get(bid)
+            ultimo = pedido.get("ultimo") or {}
+            conhecida = livro["situacao"] if livro else _sit(ultimo.get("para"))
+            if davinci is None or davinci == "excluido":
+                if livro and livro["estado"] == "viva":
+                    listas["excluidos"].append(bid)
+                continue
+            if conhecida is None:
+                continue
+            aberta = abertas.get(bid)
+            if conhecida == davinci:
+                if aberta:
+                    self._divergencia(bid, None)
+                continue
+            if aberta is None or (aberta["conhecida"], aberta["davinci"]) != (conhecida, davinci):
+                self._divergencia(
+                    bid,
+                    (pedido.get("numero"), conhecida, davinci, _iso(self.agora)),
+                )
+                self.resumo["divergencias"] += 1
+                continue
+            self.resumo["divergencias"] += 1
+            if aberta["aplicada_em"]:
+                continue
+            desde = _instante(aberta["desde"])
+            if desde is None or self.agora - desde < DIVERGENCIA:
+                continue
+            ultimo_em = _instante(ultimo.get("quando"))
+            if ultimo_em is not None and ultimo_em > desde:
+                continue
+            self._acertar(bid, pedido, conhecida, davinci, aberta["desde"])
+
+    def _divergencia(self, bid, nova):
+        with self.erp.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                "DELETE FROM reserva_pedidos_divergencias WHERE gravacao=? AND bling_id=?",
+                (self.g, bid),
+            )
+            if nova is not None:
+                numero, conhecida, davinci, desde = nova
+                db.execute(
+                    "INSERT INTO reserva_pedidos_divergencias VALUES (?,?,?,?,?,?,NULL)",
+                    (self.g, bid, numero, conhecida, davinci, desde),
+                )
+            db.commit()
+
+    def _acertar(self, bid, pedido, conhecida, davinci, desde):
+        efeito = efeito_da_troca(conhecida, davinci, self.quadro)
+        acao = _acao_do_efeito(efeito)
+        texto = texto_do_efeito(conhecida, davinci, efeito, self.nomes)
+        texto += " (pela situação do DaVinci, sem troca no histórico)"
+        marca = re.sub(r"\D", "", desde)[:14]
+
+        def montar(db, livro):
+            versao = livro["versao"] if livro else 0
+            troca = {
+                "origem": "conferencia",
+                "hist_id": None,
+                "de": conhecida,
+                "para": davinci,
+                "de_nome": self.nome(conhecida),
+                "para_nome": self.nome(davinci),
+                "quando": pedido.get("atualizado_em"),
+                "texto": texto,
+                "fonte": efeito.fonte,
+                "caixinhas": efeito.caixinhas,
+                "caminho": caminho_json(efeito),
+                "efeito": _dica(efeito),
+            }
+            if efeito.acao == "alerta":
+                troca["alerta"] = f"fora do quadro: {texto}"
+            payload = _payload(
+                self.g, bid, pedido.get("numero"), acao, versao, pedido.get("itens"), troca
+            )
+
+            def depois(db):
+                db.execute(
+                    "UPDATE reserva_pedidos_divergencias SET aplicada_em=? "
+                    "WHERE gravacao=? AND bling_id=?",
+                    (_iso(self.agora), self.g, bid),
+                )
+
+            sufixo = f"conferencia:{conhecida}-{davinci}:{marca}"
+            return _chave(self.g, bid, versao, acao, sufixo), payload, depois
+
+        if self.decidir(bid, pedido.get("numero"), "conferencia", montar):
+            self.resumo["acertos"] += 1
+
+
+def segurar(erp, gravacao, bling_id, numero, passo, erro, agora, *, desde_hist=None, linha=None):
+    """O pedido fica segurado (regra f, D14): espera de 1 min dobrando até 60 min, sem limite de
+    tentativas; a partir da 6ª entra no relatório do dia."""
+    agora = _agora(agora)
+    with erp.connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            antes = db.execute(
+                "SELECT * FROM reserva_pedidos_pendentes WHERE gravacao=? AND bling_id=?",
+                (gravacao, bling_id),
+            ).fetchone()
+            tentativas = (antes["tentativas"] if antes else 0) + 1
+            espera = min(ESPERA_PRIMEIRA * 2 ** (tentativas - 1), ESPERA_MAXIMA)
+            db.execute(
+                "INSERT OR REPLACE INTO reserva_pedidos_pendentes VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (
+                    gravacao,
+                    bling_id,
+                    str(numero or (antes["numero"] if antes else "") or bling_id),
+                    antes["passo"] if antes else passo,
+                    antes["desde_hist"] if antes and antes["desde_hist"] else desde_hist,
+                    tentativas,
+                    antes["primeira_em"] if antes else _iso(agora),
+                    _iso(agora),
+                    _iso(agora + timedelta(seconds=espera)),
+                    erro,
+                ),
+            )
+            db.execute(
+                "INSERT INTO reserva_pedidos_eventos(gravacao,hist_id,bling_id,numero,origem,de,"
+                "para,quando,efeito,perdida,caminho,operation_key,feito_em) "
+                "VALUES (?,NULL,?,?,?,?,?,?,'segurado',NULL,?,NULL,?)",
+                (
+                    gravacao,
+                    bling_id,
+                    str(numero or bling_id),
+                    passo,
+                    _sit((linha or {}).get("de_id")),
+                    _sit((linha or {}).get("para_id")),
+                    (linha or {}).get("quando"),
+                    dumps({"linha": desde_hist, "erro": erro, "tentativa": tentativas}),
+                    _iso(agora),
+                ),
+            )
+            db.commit()
+        except BaseException:
+            db.rollback()
+            raise
+
+
+def rodada(erp, reader, *, trava_tomada=False, agora=None, schema=None) -> dict:
+    """Uma rodada do motor (item 4.4). Sem a trava da rodada (outra em curso): não faz nada.
+    `trava_tomada`: quem chama (a correção) já a tem. A leitura que falha sobe (o laço espera e
+    tenta de novo); nada é gravado antes dela."""
+    if trava_tomada:
+        return _rodada(erp, reader, _agora(agora), schema)
+    try:
+        with trava_da_rodada(erp):
+            return _rodada(erp, reader, _agora(agora), schema)
+    except RodadaOcupadaError:
+        return {"estado": "ocupada", "nota": "outra rodada em curso"}
+
+
+def _rodada(erp, reader, agora, schema) -> dict:
+    from app.erp_local import bling_mirror
+
+    resumo = {"em": _iso(agora)}
+    with erp.connection() as db:
+        m = meta(db)
+        if m["estado"] == "ligada" and bling_mirror.switched(db):
+            # D10: uma loja trocada para o ERP reserva pela venda (order.import): contaria em dobro.
+            db.execute(
+                "UPDATE reserva_pedidos_meta SET estado='pausada',mudou_em=?,mudou_por=? "
+                "WHERE id=1 AND estado='ligada'",
+                (_iso(agora), "motor: loja trocada para o ERP"),
+            )
+            m = meta(db)
+            resumo["pausada"] = (
+                "loja trocada para o ERP: o motor pausou (a venda da loja já reserva no ERP)"
+            )
+    resumo["estado"] = m["estado"]
+    if m["estado"] != "ligada":
+        if m["estado"] == "pausada":
+            feito = relatorio_se_hora(erp, agora)
+            if feito:
+                resumo["relatorio"] = feito
+        return resumo
+    g = m["gravacao"]
+    cursor = int(m["cursor"] or 0)
+    with erp.connection() as db:
+        vivas = [
+            r[0] for r in db.execute("SELECT bling_id FROM reserva_pedidos WHERE estado='viva'")
+        ]
+        vencidos = [
+            dict(r)
+            for r in db.execute(
+                "SELECT * FROM reserva_pedidos_pendentes WHERE gravacao=? AND proxima_em<=? "
+                "ORDER BY proxima_em,bling_id",
+                (g, _iso(agora)),
+            )
+        ]
+        abertas = [
+            r[0]
+            for r in db.execute(
+                "SELECT bling_id FROM reserva_pedidos_divergencias WHERE gravacao=? "
+                "AND aplicada_em IS NULL",
+                (g,),
+            )
+        ]
+        pendentes = {
+            r[0]
+            for r in db.execute(
+                "SELECT bling_id FROM reserva_pedidos_pendentes WHERE gravacao=?", (g,)
+            )
+        }
+    desde = max(cursor - SOBREPOSICAO, 0)
+    replay = {p["bling_id"] for p in vencidos} | set(abertas)
+    leitura = _leitura(reader(sql_rodada(schema or _schema(), desde, vivas, replay)))
+    resumo.update(
+        gravacao=g,
+        lidas=len(leitura["historico"]),
+        maior_id=int(leitura["maior_id"] or 0),
+        comandos=0,
+        segurados=0,
+        refeitos=0,
+        linhas=0,
+        seguradas_puladas=0,
+        novos=0,
+        itens=0,
+        divergencias=0,
+        acertos=0,
+        listas={"sumidos": [], "excluidos": []},
+    )
+    r = _Rodada(erp, g, agora, leitura, resumo, m.get("carga_m543_em"))
+    # O quadro desta leitura, curto, para o relatório do dia (regra g, D19; D34).
+    resumo["quadro"] = {
+        "linhas": len(r.quadro),
+        "retornar": sum(1 for x in r.quadro.values() if x.retornar),
+        "lancar": sum(1 for x in r.quadro.values() if x.lancar),
+        "lancar_em": sorted(
+            {para for (_de, para), x in r.quadro.items() if x.lancar}, key=_ordem_sit
+        ),
+    }
+    if sem_lancar(r.quadro):
+        resumo["avisos"] = [QUADRO_SEM_LANCAR]
+    r.segurados |= pendentes - {p["bling_id"] for p in vencidos}
+    r.refazer(vencidos)
+    with erp.connection() as db:
+        r.segurados |= {
+            row[0]
+            for row in db.execute(
+                "SELECT bling_id FROM reserva_pedidos_pendentes WHERE gravacao=?", (g,)
+            )
+        }
+        no_livro = {row[0] for row in db.execute("SELECT bling_id FROM reserva_pedidos")}
+    r.historico_()
+    r.novos(no_livro)
+    r.itens()
+    r.conferencia()
+    resumo["efeitos"] = dict(r.efeitos)
+    with erp.connection() as db:
+        resumo["listas"] = listas_do_livro(db, g, resumo["listas"], vivas_ok(r.quadro))
+    lidos = [int(x["id"]) for x in leitura["historico"]]
+    novo_cursor = max(lidos) if len(lidos) >= LIMITE_LEITURA else int(leitura["maior_id"] or 0)
+    novo_cursor = max(novo_cursor, cursor)
+    resumo["cursor"] = novo_cursor
+    resumo["nomes"] = {k: v for k, v in r.nomes.items() if k not in NOMES or NOMES[k] != v}
+    with erp.connection() as db:
+        # Nunca regrava o estado: um desfazer ou um pausar no meio da rodada continua valendo.
+        db.execute(
+            "UPDATE reserva_pedidos_meta SET cursor=?,ultima_rodada_em=?,ultima_rodada=? "
+            "WHERE id=1 AND estado='ligada' AND gravacao=?",
+            (novo_cursor, _iso(agora), dumps(resumo), g),
+        )
+    feito = relatorio_se_hora(erp, agora)
+    if feito:
+        resumo["relatorio"] = feito
+    return resumo
+
+
+def listas_do_livro(db, gravacao, listas=None, vivas=None) -> dict:
+    """As listas da rodada (sem gravar reserva): viva fora de `vivas` (regra g da M-544:
+    `vivas_ok(quadro)`; sem quadro, Em aberto, Em digitação e Verificar Cancelamento); sumidos e
+    excluídos com viva; divergências abertas; pendentes; alertas; livro × saldo. Cada lista com no
+    máximo LISTA_MAXIMA pedidos."""
+    listas = dict(listas or {})
+    vivas = frozenset(vivas) if vivas is not None else VIVAS_FIXAS
+    fora = [
+        {
+            "bling_id": r["bling_id"],
+            "numero": r["numero"],
+            "situacao": r["situacao"],
+            "troca": r["ultima_troca"],
+            "quando": r["ultima_troca_em"],
+        }
+        for r in db.execute(
+            "SELECT bling_id,numero,situacao,ultima_troca,ultima_troca_em FROM reserva_pedidos "
+            "WHERE estado='viva' ORDER BY bling_id"
+        )
+        if _sit(r["situacao"]) not in vivas
+    ]
+    listas["vivas_fora"] = fora[:LISTA_MAXIMA]
+    listas["vivas_fora_total"] = len(fora)
+    listas["alertas"] = [
+        {"bling_id": r[0], "numero": r[1], "alerta": r[2]}
+        for r in db.execute(
+            "SELECT bling_id,numero,alerta FROM reserva_pedidos WHERE alerta IS NOT NULL "
+            "AND estado='viva' ORDER BY bling_id LIMIT ?",
+            (LISTA_MAXIMA,),
+        )
+    ]
+    listas["divergencias"] = db.execute(
+        "SELECT count(*) FROM reserva_pedidos_divergencias WHERE gravacao=? "
+        "AND aplicada_em IS NULL",
+        (gravacao,),
+    ).fetchone()[0]
+    listas["pendentes"] = db.execute(
+        "SELECT count(*) FROM reserva_pedidos_pendentes WHERE gravacao=?", (gravacao,)
+    ).fetchone()[0]
+    listas["sumidos"] = sorted(set(listas.get("sumidos") or []))[:LISTA_MAXIMA]
+    listas["excluidos"] = sorted(set(listas.get("excluidos") or []))[:LISTA_MAXIMA]
+    diferencas = invariante(db)
+    listas["livro_x_saldo"] = diferencas[:LISTA_MAXIMA]
+    return listas
+
+
+# --------------------------------------------------------------- o relatório (item 6)
+
+
+def _simples_saldos(db) -> dict[str, tuple[Decimal, Decimal]]:
+    """{código: (físico, reservado)} de TODOS os Simples, no depósito geral (0 sem linha)."""
+    return {
+        r[0]: (Decimal(r[1] or 0), Decimal(r[2] or 0))
+        for r in db.execute(
+            "SELECT p.sku,b.physical,b.reserved FROM products p LEFT JOIN balances b "
+            "ON b.sku=p.sku AND b.depot=? WHERE p.kind='simple' ORDER BY p.sku",
+            (DEPOT,),
+        )
+    }
+
+
+def resumo_reserva(db, *, antes, depois, pedidos, nomes=None, vivas=None) -> dict:
+    """As seções comuns ao relatório do dia e à simulação da correção (itens 1–4, 6–9 da 5.2).
+
+    `antes`/`depois`: {código Simples: Reservado (Decimal)}; `pedidos`: os pedidos vivos, cada um
+    {bling_id, numero, situacao, itens (como o livro guarda), troca, quando}; `vivas`: onde a
+    reserva viva não vai para a lista (regra g: `vivas_ok(quadro)`; padrão: 6, 21 e 83962)."""
+    nomes = nomes or NOMES
+    vivas = frozenset(vivas) if vivas is not None else VIVAS_FIXAS
+    saldos = _simples_saldos(db)
+    codigos = sorted(set(antes) | set(depois))
+    mudaram = []
+    for c in codigos:
+        a, d = Decimal(antes.get(c, 0)), Decimal(depois.get(c, 0))
+        if a != d:
+            mudaram.append(
+                {"codigo": c, "antes": _qtd(a), "depois": _qtd(d), "diferenca": _qtd(d - a)}
+            )
+    mudaram.sort(key=lambda x: (-abs(Decimal(x["diferenca"])), x["codigo"]))
+    por_situacao = {}
+    nao_encontrados, ignorados, fora = {}, [], []
+    unidades_pecas = Decimal(0)
+    for p in pedidos:
+        sit = _sit(p.get("situacao"))
+        unidades = sum(
+            (
+                Decimal(i["quantidade"])
+                for i in p.get("itens") or []
+                if _quantidade(i.get("quantidade"))
+            ),
+            Decimal(0),
+        )
+        grupo = por_situacao.setdefault(
+            sit or "", {"nome": nome_da_situacao(sit, nomes), "pedidos": 0, "unidades": "0"}
+        )
+        grupo["pedidos"] += 1
+        grupo["unidades"] = _qtd(Decimal(grupo["unidades"]) + unidades)
+        unidades_pecas += sum(somar(p.get("itens")).values(), Decimal(0))
+        for item in p.get("itens") or []:
+            res = item.get("resultado")
+            if res == "nao_encontrado":
+                n = nao_encontrados.setdefault(
+                    item["codigo"],
+                    {
+                        "codigo": item["codigo"],
+                        "pedidos": [],
+                        "unidades": "0",
+                        "dica": item.get("dica"),
+                    },
+                )
+                n["pedidos"].append(str(p.get("numero")))
+                q = _quantidade(item.get("quantidade")) or Decimal(0)
+                n["unidades"] = _qtd(Decimal(n["unidades"]) + q)
+            elif res and res != "pecas":
+                ignorados.append(
+                    {
+                        "pedido": str(p.get("numero")),
+                        "codigo": item.get("codigo"),
+                        "quantidade": item.get("quantidade"),
+                        "resultado": res,
+                        "detalhe": item.get("erro")
+                        or ", ".join(item.get("pendentes") or [])
+                        or None,
+                    }
+                )
+        if sit not in vivas:
+            fora.append(
+                {
+                    "pedido": str(p.get("numero")),
+                    "situacao": sit,
+                    "nome": nome_da_situacao(sit, nomes),
+                    "troca": p.get("troca"),
+                    "quando": p.get("quando"),
+                }
+            )
+    negativo = []
+    for c, (fisico, _reservado) in saldos.items():
+        d = Decimal(depois.get(c, 0))
+        if fisico - d < 0:
+            negativo.append(
+                {
+                    "codigo": c,
+                    "estoque": _qtd(fisico),
+                    "reservado": _qtd(d),
+                    "disponivel": _qtd(fisico - d),
+                }
+            )
+    return {
+        "reservado": {
+            "antes": _qtd(sum((Decimal(v) for v in antes.values()), Decimal(0))),
+            "depois": _qtd(sum((Decimal(v) for v in depois.values()), Decimal(0))),
+            "pedidos": len(pedidos),
+            "unidades": _qtd(unidades_pecas),
+        },
+        "mudaram_total": len(mudaram),
+        "mudaram": mudaram,
+        "maiores": mudaram[:MAIORES],
+        "por_situacao": por_situacao,
+        "nao_encontrados": sorted(nao_encontrados.values(), key=lambda x: x["codigo"]),
+        "ignorados": ignorados,
+        "disponivel_negativo": negativo,
+        "vivas_fora": fora,
+    }
+
+
+def _hoje(agora) -> str:
+    return agora.astimezone(UTC).date().isoformat()
+
+
+def relatorio_se_hora(erp, agora=None) -> dict | None:
+    """Na primeira rodada depois de 10:50 UTC, uma vez por dia, com a chave ligada ou pausada."""
+    agora = _agora(agora)
+    if (agora.hour, agora.minute) < HORA_DO_RELATORIO:
+        return None
+    with erp.connection() as db:
+        m = meta(db)
+    if m["estado"] == "desligada" or m.get("relatorio_dia") == _hoje(agora):
+        return None
+    try:
+        dados = relatorio_do_dia(erp, _hoje(agora), agora=agora)
+    except Exception as erro:  # noqa: BLE001 - o motor segue; tenta de novo na rodada seguinte
+        log.warning("relatório da reserva não feito: %s", type(erro).__name__)
+        return {"estado": "falhou", "erro": type(erro).__name__}
+    return {"dia": dados["dia"], "texto": dados["texto"]} if dados else None
+
+
+def relatorio_do_dia(erp, dia, *, agora=None, pasta=None) -> dict | None:
+    """O relatório do dia (item 6), montado no ERP: grava `reserva_pedidos_relatorios` e
+    `{pasta}/reserva-pedidos-{dia}.json` (pasta = a do banco). O DaVinci o lê às 08:15 e avisa os
+    administradores. None com a chave desligada."""
+    agora = _agora(agora)
+    with erp.connection() as db:
+        db.execute("BEGIN")
+        m = meta(db)
+        if m["estado"] == "desligada":
+            db.rollback()
+            return None
+        g = m["gravacao"]
+        saldos = _simples_saldos(db)
+        depois = {c: r for c, (_f, r) in saldos.items() if r != 0}
+        anterior = db.execute(
+            "SELECT dia,feito_em,dados FROM reserva_pedidos_relatorios WHERE dia<? "
+            "ORDER BY dia DESC LIMIT 1",
+            (dia,),
+        ).fetchone()
+        # As trocas "do dia": desde o relatório anterior (no 1º, as últimas 24 h).
+        desde_eventos = anterior["feito_em"] if anterior else _iso(agora - timedelta(days=1))
+        if anterior:
+            base = json.loads(anterior["dados"]).get("foto") or {}
+            antes = {c: Decimal(v) for c, v in base.items()}
+            antes_de = anterior["dia"]
+        else:
+            copia = db.execute(
+                "SELECT antes FROM reserva_pedidos_copia_m540 WHERE gravacao=?", (g,)
+            ).fetchone()
+            base = json.loads(copia["antes"]) if copia else {}
+            antes = {c: Decimal(v[1]) for c, v in base.items() if Decimal(v[1]) != 0}
+            antes_de = "antes da correção"
+        ultima = m.get("ultima_rodada") or {}
+        nomes = _nomes(ultima.get("nomes"))
+        # Regra g da M-544 (D19): o quadro da última rodada (os destinos com Lançar reserva).
+        quadro = ultima.get("quadro")
+        vivas = VIVAS_FIXAS | set((quadro or {}).get("lancar_em") or [])
+        pedidos = [
+            {
+                "bling_id": r["bling_id"],
+                "numero": r["numero"],
+                "situacao": r["situacao"],
+                "itens": json.loads(r["itens"] or "[]"),
+                "troca": r["ultima_troca"],
+                "quando": r["ultima_troca_em"],
+            }
+            for r in db.execute(
+                "SELECT * FROM reserva_pedidos WHERE estado='viva' ORDER BY bling_id"
+            )
+        ]
+        dados = resumo_reserva(
+            db, antes=antes, depois=depois, pedidos=pedidos, nomes=nomes, vivas=vivas
+        )
+
+        def eventos(condicao):
+            return [
+                dict(r)
+                for r in db.execute(
+                    "SELECT bling_id,numero,origem,de,para,quando,efeito,fonte,caixinhas,perdida,"
+                    "caminho,feito_em "
+                    f"FROM reserva_pedidos_eventos WHERE gravacao=? AND feito_em>=? AND {condicao} "
+                    "ORDER BY id LIMIT ?",
+                    (g, desde_eventos, LISTA_MAXIMA),
+                )
+            ]
+
+        listas = listas_do_livro(db, g, ultima.get("listas"), vivas)
+        esperando = [
+            dict(r)
+            for r in db.execute(
+                "SELECT bling_id,numero,passo,tentativas,primeira_em,ultima_em,proxima_em,"
+                "ultimo_erro FROM reserva_pedidos_pendentes WHERE gravacao=? AND tentativas>=? "
+                "ORDER BY primeira_em",
+                (g, TENTATIVAS_NO_RELATORIO),
+            )
+        ]
+        from app.erp_local import estoque_proprio
+
+        dados.update(
+            dia=dia,
+            feito_em=_iso(agora),
+            chave=m["estado"],
+            gravacao=g,
+            antes_de=antes_de,
+            pausada_desde=m.get("mudou_em") if m["estado"] == "pausada" else None,
+            trocas_alerta=eventos("efeito='alerta'"),
+            # Regra d resolvida pelo menor caminho único (informativo, com o caminho).
+            trocas_caminho=eventos("(fonte='caminho' OR perdida LIKE '%\"fonte\":\"caminho\"%')"),
+            perdidas=eventos("perdida IS NOT NULL"),
+            acertos=eventos("origem='conferencia'"),
+            excluidos=listas.get("excluidos") or [],
+            sumidos=listas.get("sumidos") or [],
+            esperando_refazer=esperando,
+            livro_x_saldo=listas.get("livro_x_saldo") or [],
+            motor={
+                "estado": m["estado"],
+                "ultima_rodada_em": m.get("ultima_rodada_em"),
+                "cursor": m.get("cursor"),
+                "maior_id": ultima.get("maior_id"),
+                "pendentes": listas.get("pendentes"),
+                "divergencias": listas.get("divergencias"),
+            },
+            espelho=ESPELHO_SO_ESTOQUE if not estoque_proprio.cut() else None,
+            vivas_permitidas=sorted(vivas, key=_ordem_sit),
+            quadro=quadro,
+            quadro_sem_lancar=bool(quadro) and not quadro.get("lancar"),
+            foto={c: _qtd(v) for c, v in depois.items()},
+        )
+        db.rollback()
+    dados["texto"] = texto_do_relatorio(dados)
+    with erp.connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute(
+            "INSERT OR REPLACE INTO reserva_pedidos_relatorios VALUES (?,?,?)",
+            (dia, _iso(agora), dumps(dados)),
+        )
+        db.execute("UPDATE reserva_pedidos_meta SET relatorio_dia=? WHERE id=1", (dia,))
+        db.commit()
+    arquivo = Path(pasta or erp.database.parent) / f"reserva-pedidos-{dia}.json"
+    try:
+        arquivo.write_text(json.dumps(dados, ensure_ascii=False, indent=1), encoding="utf-8")
+    except OSError as erro:
+        log.warning("relatório da reserva sem arquivo: %s", type(erro).__name__)
+    return dados
+
+
+def texto_do_relatorio(dados) -> str:
+    """'Reserva pelos pedidos (ERP) 07/12: Reservado 855 → 861, 12 produtos mudaram, 3 com
+    Disponível negativo, 2 códigos não encontrados'."""
+    dia = dados.get("dia") or ""
+    curto = f"{dia[8:10]}/{dia[5:7]}" if len(dia) == 10 else dia
+    r = dados.get("reservado") or {}
+    partes = [
+        f"Reservado {r.get('antes', '0')} → {r.get('depois', '0')}",
+        f"{dados.get('mudaram_total', 0)} produtos mudaram",
+        f"{len(dados.get('disponivel_negativo') or [])} com Disponível negativo",
+        f"{len(dados.get('nao_encontrados') or [])} códigos não encontrados",
+    ]
+    if dados.get("vivas_fora"):
+        partes.append(f"{len(dados['vivas_fora'])} pedidos com reserva fora de Em aberto")
+    if dados.get("esperando_refazer"):
+        partes.append(f"{len(dados['esperando_refazer'])} pedidos esperando refazer")
+    if dados.get("livro_x_saldo"):
+        partes.append(f"{len(dados['livro_x_saldo'])} produtos com o Reservado fora do livro")
+    if dados.get("trocas_alerta"):
+        partes.append(f"{len(dados['trocas_alerta'])} trocas fora do quadro")
+    if dados.get("quadro_sem_lancar"):
+        partes.append(QUADRO_SEM_LANCAR)
+    if dados.get("chave") == "pausada":
+        partes.append(f"motor pausado desde {dados.get('pausada_desde') or '?'}")
+    return f"Reserva pelos pedidos (ERP) {curto}: " + ", ".join(partes)
+
+
+def relatorio_guardado(db, dia) -> tuple[str, dict | None]:
+    """(estado da chave, relatório do dia ou None), para a rota GET do relatório."""
+    m = meta(db)
+    try:
+        row = db.execute(
+            "SELECT dados FROM reserva_pedidos_relatorios WHERE dia=?", (str(dia),)
+        ).fetchone()
+    except sqlite3.OperationalError:
+        row = None
+    return m["estado"], (json.loads(row[0]) if row else None)
+
+
+# --------------------------------------------------------------- a correção (item 5)
+
+
+def nova_gravacao(agora=None) -> str:
+    """O id de uma gravação da correção: 20261207T113000-ab12cd."""
+    return _agora(agora).strftime("%Y%m%dT%H%M%S") + "-" + uuid4().hex[:6]
+
+
+def motivos_para_nao_gravar(db) -> list[str]:
+    """Por que a correção não grava agora (vazio = pode). A ponte cortada (estoque_proprio.cut) é
+    conferida aqui também."""
+    from app.erp_local import bling_mirror, estoque_proprio
+
+    out = []
+    m = meta(db)
+    if m["estado"] != "desligada":
+        out.append(f"a reserva pelos pedidos já está {m['estado']}")
+    for row in db.execute(
+        "SELECT gravacao,estado FROM reserva_pedidos_copia_m540 WHERE estado<>'desfeita'"
+    ):
+        if row["estado"] == "gravando":
+            out.append(
+                f"a gravação {row['gravacao']} ficou pela metade: rode --desfazer --gravar e "
+                "grave de novo"
+            )
+        else:
+            out.append(f"a gravação {row['gravacao']} já está gravada")
+    if db.execute("SELECT 1 FROM reserva_pedidos WHERE estado<>'desfeita' LIMIT 1").fetchone():
+        out.append("o livro tem pedidos de outra gravação")
+    if bling_mirror.switched(db):
+        out.append("há loja trocada para o ERP (a venda da loja já reserva no ERP)")
+    if not estoque_proprio.cut():
+        out.append("a ponte do Estoque com o Bling está ligada (ERP_ESTOQUE_PONTE)")
+    return out
+
+
+def motivos_da_leitura(leitura, marco, *, colunas=True) -> list[str]:
+    """Por que o `--gravar` para pela leitura do DaVinci (5.3, M-544), vazio = pode: o quadro sem as
+    colunas da M-543 (0585), nenhuma linha com Lançar reserva (carga da M-543 não gravada ou
+    desfeita, D34), sem o marco da carga (D30) ou com ele depois da leitura."""
+    out = []
+    if not colunas:
+        return ["o quadro não tem Retornar/Lançar reserva: publique a M-543 antes"]
+    if isinstance(leitura, str):
+        leitura = json.loads(leitura)
+    quadro = quadro_de((leitura or {}).get("quadro"))
+    if sem_lancar(quadro):
+        out.append("nenhuma linha do quadro tem Lançar reserva: grave a carga da M-543 antes")
+    desde, agora = _instante(marco), _instante((leitura or {}).get("agora"))
+    if desde is None:
+        out.append(
+            "falta o marco da carga da M-543 (a cópia dela ou --carga-m543-em AAAA-MM-DDTHH:MM:SSZ)"
+        )
+    elif agora is not None and desde > agora:
+        out.append("o marco da carga da M-543 é depois desta leitura do DaVinci")
+    return out
+
+
+def livro_desejado(db, leitura, *, marco=None) -> dict:
+    """A correção calculada (item 5.2): para cada pedido da leitura de `sql_correcao`, o
+    `replay_pedido` (com a cópia das caixinhas de cada linha a partir do `marco` da carga da M-543;
+    sem marco, todas pela regra derivada, com aviso) e, se viva, as peças pelos itens de agora e
+    pela estrutura de agora. O alvo é a soma das peças vivas por Simples (TODOS os Simples; kit e
+    serviço ficam fora).
+
+    Devolve {calculo (com carga_m543_em), nomes, quadro, vivas_ok, pedidos: {bling_id: {...}},
+    vivos: [...], antes: {sku: (físico, reservado)}, alvo: {sku: Decimal}, fora_dos_simples,
+    historico, caixinhas (item 15), regra_d (item 10), regra_antiga (item 16), avisos}."""
+    if isinstance(leitura, str):
+        leitura = json.loads(leitura)
+    quadro = quadro_de(leitura.get("quadro"))
+    antigo = quadro_antigo_de(leitura.get("quadro"))
+    tem_antigo = any("ee" in x or "le" in x for x in leitura.get("quadro") or [])
+    nomes = _nomes(leitura.get("nomes"))
+    inicio = leitura.get("inicio_historico")
+    historico = list(leitura.get("historico") or [])
+    por_pedido = defaultdict(list)
+    for linha in historico:
+        por_pedido[int(linha["bling_id"])].append(linha)
+    grafo = _Grafo(db)
+    pedidos, vivos, mudam, alertas, caminhos = {}, [], [], [], []
+    por_fonte, janela, difere = Counter(), [], []
+    for p in leitura.get("pedidos") or []:
+        bid = int(p["bling_id"])
+        linhas = por_pedido.get(bid, [])
+        r = replay_pedido(p, linhas, quadro, inicio, marco, nomes)
+        numero = str(p.get("numero") or bid)
+        for x in r["linhas"]:
+            por_fonte[x["fonte"]] += 1
+            if x["janela"]:
+                janela.append(
+                    {"hist_id": x["id"], "pedido": numero, "de": x["de"], "para": x["para"]}
+                )
+            atual = quadro.get((x["de"], x["para"]))
+            if x["fonte"] == "copia" and atual is not None:
+                gravada = (x["caixinhas"]["retornar"], x["caixinhas"]["lancar"])
+                if gravada != (atual.retornar, atual.lancar):
+                    difere.append(
+                        {
+                            "hist_id": x["id"],
+                            "pedido": numero,
+                            "par": _seta(x["de"], x["para"], nomes),
+                            "copia": x["caixinhas"],
+                            "quadro": atual.json(),
+                        }
+                    )
+        alertas += [{**a, "pedido": numero} for a in r["alertas"]]
+        caminhos += [{**c, "pedido": numero} for c in r["caminhos"]]
+        entrada = {
+            "bling_id": bid,
+            "numero": numero,
+            "davinci": _sit(p.get("situacao")),
+            "situacao": r["situacao"],
+            "criado_em": p.get("criado_em"),
+            "com_historico": bool(linhas),
+            "antes_do_historico": r["antes_do_historico"],
+            "partida": r["partida"],
+            "viva": r["viva"],
+            "troca": r["troca"],
+            "troca_hist": r["troca_hist"],
+            "quando": r["troca_em"],
+            "linhas": r["linhas"],
+            "alertas": r["alertas"],
+            "perdidas": r["perdidas"],
+            "itens": pecas_do_pedido(db, p.get("itens") or [], grafo) if r["viva"] else None,
+        }
+        if tem_antigo:
+            entrada["viva_antiga"] = replay_antigo(p, linhas, antigo, inicio)
+            if entrada["viva_antiga"] != r["viva"]:
+                mudam.append(
+                    {
+                        "bling_id": bid,
+                        "pedido": numero,
+                        "situacao": r["situacao"],
+                        "antiga": "viva" if entrada["viva_antiga"] else "sem reserva",
+                        "nova": "viva" if r["viva"] else "sem reserva",
+                    }
+                )
+        pedidos[bid] = entrada
+        if r["viva"]:
+            vivos.append(entrada)
+    saldos = _simples_saldos(db)
+    pecas = defaultdict(Decimal)
+    for p in vivos:
+        for sku, q in somar(p["itens"]).items():
+            pecas[sku] += q
+    desde = _instante(marco)
+    depois_do_marco = sorted(
+        (
+            x
+            for p in pedidos.values()
+            for x in p["linhas"]
+            if desde is not None and (_instante(x["quando"]) or _MINIMO) >= desde
+        ),
+        key=lambda x: (_instante(x["quando"]) or _MINIMO, x["id"]),
+    )[:10]
+    avisos = []
+    if desde is None:
+        avisos.append(
+            "sem o marco da carga da M-543: todas as cópias das caixinhas foram tratadas como "
+            "antigas (regra derivada)"
+        )
+    if sem_lancar(quadro):
+        avisos.append(QUADRO_SEM_LANCAR)
+    return {
+        "calculo": {
+            "agora": leitura.get("agora"),
+            "maior_id": int(leitura.get("maior_id") or 0),
+            "inicio_historico": inicio,
+            "carga_m543_em": desde.isoformat() if desde else None,
+            "pedidos": len(pedidos),
+            "vivos": len(vivos),
+            "linhas": len(historico),
+        },
+        "nomes": nomes,
+        "quadro": quadro,
+        "vivas_ok": vivas_ok(quadro),
+        "pedidos": pedidos,
+        "vivos": vivos,
+        "antes": saldos,
+        "alvo": {sku: pecas.get(sku, Decimal(0)) for sku in saldos},
+        "fora_dos_simples": {sku: q for sku, q in pecas.items() if sku not in saldos},
+        "historico": historico,
+        "caixinhas": {
+            "marco": desde.isoformat() if desde else None,
+            "por_fonte": dict(por_fonte),
+            "janela": janela,
+            "difere_do_quadro": difere,
+            "primeiras_depois_do_marco": [
+                {
+                    "hist_id": x["id"],
+                    "de": x["de"],
+                    "para": x["para"],
+                    "quando": x["quando"],
+                    "fonte": x["fonte"],
+                    "caixinhas": x["caixinhas"],
+                }
+                for x in depois_do_marco
+            ],
+        },
+        "regra_d": {"alertas": alertas, "caminhos": caminhos},
+        "regra_antiga": {"comparou": tem_antigo, "mudam": mudam},
+        "avisos": avisos,
+    }
+
+
+def gravar_livro(erp, gravacao, desejado, quem) -> dict:
+    """Transação A (item 5.3.2): a cópia ('gravando', com antes e alvo), o livro (uma linha viva por
+    pedido, com as peças de cada item) e um evento 'correcao' por linha do histórico lido (o motor
+    não as aplica de novo). Chamar com a trava da rodada tomada."""
+    from app.erp_local.bling_mirror import stock_lock
+
+    agora = erp.now()
+    chave = f"m540:{gravacao}:livro"
+    with stock_lock(erp), erp.connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            motivos = motivos_para_nao_gravar(db)
+            if motivos:
+                raise ERPError("reserva_parei", "Parei: " + "; ".join(motivos) + ".", 409)
+            saldos = _simples_saldos(db)
+            calculo = desejado["calculo"]
+            db.execute(
+                "INSERT INTO reserva_pedidos_copia_m540(gravacao,feito_em,quem,estado,calculo,"
+                "antes,alvo) VALUES (?,?,?,'gravando',?,?,?)",
+                (
+                    gravacao,
+                    agora,
+                    quem,
+                    dumps(calculo),
+                    dumps({c: [_qtd(f), _qtd(r)] for c, (f, r) in saldos.items()}),
+                    dumps({c: _qtd(q) for c, q in desejado["alvo"].items()}),
+                ),
+            )
+            db.execute("DELETE FROM reserva_pedidos_pecas")
+            db.execute("DELETE FROM reserva_pedidos")
+            db.execute("DELETE FROM reserva_pedidos_pendentes")
+            db.execute("DELETE FROM reserva_pedidos_divergencias")
+            for p in desejado["vivos"]:
+                linha = {
+                    "bling_id": p["bling_id"],
+                    "numero": p["numero"],
+                    "estado": "viva",
+                    "versao": 1,
+                    "situacao": p["situacao"],
+                    "itens": p["itens"],
+                    "nasceu_em": agora,
+                    "nasceu_origem": "correcao",
+                    "nasceu_troca": p["troca"],
+                    "nasceu_hist": p["troca_hist"],
+                    "ultima_troca": p["troca"],
+                    "ultima_troca_em": p["quando"],
+                    "ultima_hist": p["linhas"][-1]["id"] if p["linhas"] else None,
+                    "ultimo_efeito": "nasce",
+                    "alerta": ("fora do quadro: " + p["alertas"][-1]["texto"])
+                    if p["alertas"]
+                    else None,
+                    "operation_key": chave,
+                    "atualizado_em": agora,
+                }
+                _salvar_livro(db, linha)
+                _repor_pecas(db, p["bling_id"], somar(p["itens"]))
+            efeitos = {
+                linha["id"]: linha for p in desejado["pedidos"].values() for linha in p["linhas"]
+            }
+            for h in desejado["historico"]:
+                hid = int(h["id"])
+                feito = efeitos.get(hid) or {}
+                db.execute(
+                    "INSERT INTO reserva_pedidos_eventos(gravacao,hist_id,bling_id,numero,origem,"
+                    "de,para,quando,efeito,fonte,caixinhas,perdida,caminho,operation_key,"
+                    "feito_em) VALUES (?,?,?,?,'correcao',?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        gravacao,
+                        hid,
+                        int(h["bling_id"]),
+                        h.get("numero"),
+                        _de(h),
+                        _para(h),
+                        h.get("quando"),
+                        feito.get("efeito") or "nada",
+                        feito.get("fonte"),
+                        dumps(feito["caixinhas"]) if feito.get("caixinhas") else None,
+                        dumps(feito["perdida"]) if feito.get("perdida") else None,
+                        dumps(feito["caminho"]) if feito.get("caminho") else None,
+                        chave,
+                        agora,
+                    ),
+                )
+            db.commit()
+        except BaseException:
+            db.rollback()
+            raise
+    return {
+        "gravacao": gravacao,
+        "pedidos": len(desejado["vivos"]),
+        "eventos": len(desejado["historico"]),
+    }
+
+
+def codigos_da_gravacao(db) -> list[str]:
+    """Os Simples que a gravação B toca: Reservado atual ≠ 0 ou peça viva no livro."""
+    parados = {c for c, (_f, r) in _simples_saldos(db).items() if r != 0}
+    vivos = {
+        r[0]
+        for r in db.execute(
+            "SELECT DISTINCT p.sku FROM reserva_pedidos_pecas p JOIN reserva_pedidos r "
+            "ON r.bling_id=p.bling_id WHERE r.estado='viva'"
+        )
+    }
+    return sorted(parados | vivos)
+
+
+def gravar_lotes(erp, gravacao, quem, *, lote=25, ao_lote=None) -> dict:
+    """Transações B (item 5.3.3), em lotes de `lote` códigos, cada um com a trava do saldo: por
+    código, "M-540: tira o Reservado parado (era X)" (se ≠ 0) e uma "Reserva pedido N" por pedido
+    vivo nessa peça. Uma falha para tudo ("Parei no código X"); os lotes de antes ficam e a cópia
+    continua 'gravando'. `ao_lote(feitos)` é chamado depois de cada lote (o roteiro imprime)."""
+    from app.erp_local.bling_mirror import stock_lock
+
+    with erp.connection() as db:
+        codigos = codigos_da_gravacao(db)
+    feitos, zerados, linhas = [], 0, 0
+    for comeco in range(0, len(codigos), lote):
+        parte = codigos[comeco : comeco + lote]
+        atual_codigo = None
+        try:
+            with stock_lock(erp), erp.connection() as db:
+                db.execute("BEGIN IMMEDIATE")
+                try:
+                    for sku in parte:
+                        atual_codigo = sku
+                        reservado = erp.balance(db, sku, DEPOT)[1]
+                        if reservado != 0:
+                            erp.execute_in(
+                                db,
+                                f"m540:{gravacao}:zera:{sku}",
+                                "stock.reserva.ajuste",
+                                {
+                                    "sku": sku,
+                                    "alvo": "0",
+                                    "motivo": MOTIVO_ZERA.format(era=_qtd(reservado)),
+                                    "gravacao": gravacao,
+                                },
+                                quem,
+                            )
+                            zerados += 1
+                        for row in db.execute(
+                            "SELECT r.bling_id,r.numero,r.nasceu_troca,p.quantidade FROM "
+                            "reserva_pedidos_pecas p JOIN reserva_pedidos r "
+                            "ON r.bling_id=p.bling_id "
+                            "WHERE p.sku=? AND r.estado='viva' ORDER BY r.numero,r.bling_id",
+                            (sku,),
+                        ).fetchall():
+                            erp.execute_in(
+                                db,
+                                f"m540:{gravacao}:{sku}:{row['bling_id']}",
+                                "stock.reserva.correcao",
+                                {
+                                    "sku": sku,
+                                    "bling_id": row["bling_id"],
+                                    "numero": row["numero"],
+                                    "quantidade": row["quantidade"],
+                                    "gravacao": gravacao,
+                                    "nasceu_troca": row["nasceu_troca"],
+                                },
+                                quem,
+                            )
+                            linhas += 1
+                    copia = db.execute(
+                        "SELECT feitos FROM reserva_pedidos_copia_m540 WHERE gravacao=?",
+                        (gravacao,),
+                    ).fetchone()
+                    ja = json.loads(copia["feitos"]) if copia else []
+                    db.execute(
+                        "UPDATE reserva_pedidos_copia_m540 SET feitos=? WHERE gravacao=?",
+                        (dumps(ja + parte), gravacao),
+                    )
+                    db.commit()
+                except BaseException:
+                    db.rollback()
+                    raise
+        except ERPError as erro:
+            raise ERPError(
+                "reserva_parei", f"Parei no código {atual_codigo}: {erro.message}", 409
+            ) from erro
+        feitos.extend(parte)
+        if ao_lote:
+            ao_lote(list(feitos))
+    return {"codigos": len(feitos), "zerados": zerados, "linhas": linhas}
+
+
+def ligar_gravacao(erp, gravacao, calculo, quem) -> dict:
+    """Transação C (item 5.3.4): liga a chave (cursor = maior id da leitura), marca a cópia
+    'gravada' com o depois e confere a invariante; se não bate, nada é ligado ("Parei")."""
+    from app.erp_local.bling_mirror import stock_lock
+
+    agora = erp.now()
+    with stock_lock(erp), erp.connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            copia = db.execute(
+                "SELECT estado FROM reserva_pedidos_copia_m540 WHERE gravacao=?", (gravacao,)
+            ).fetchone()
+            if not copia or copia["estado"] != "gravando":
+                raise ERPError("reserva_parei", "Parei: a gravação não está pela metade.", 409)
+            if not _instante(calculo.get("carga_m543_em")):
+                raise ERPError("reserva_parei", "Parei: falta o marco da carga da M-543.", 409)
+            db.execute(
+                "UPDATE reserva_pedidos_meta SET estado='ligada',mudou_em=?,mudou_por=?,"
+                "gravacao=?,calculo_em=?,inicio_historico=?,carga_m543_em=?,cursor=?,"
+                "ultima_rodada=NULL,relatorio_dia=NULL WHERE id=1",
+                (
+                    agora,
+                    quem,
+                    gravacao,
+                    calculo.get("agora"),
+                    calculo.get("inicio_historico"),
+                    calculo.get("carga_m543_em"),
+                    int(calculo.get("maior_id") or 0),
+                ),
+            )
+            depois = {c: _qtd(r) for c, (_f, r) in _simples_saldos(db).items()}
+            db.execute(
+                "UPDATE reserva_pedidos_copia_m540 SET estado='gravada',depois=? WHERE gravacao=?",
+                (dumps(depois), gravacao),
+            )
+            diferencas = invariante(db)
+            if diferencas:
+                lista = ", ".join(
+                    f"{d['codigo']} (livro {d['livro']}, Reservado {d['reservado']})"
+                    for d in diferencas[:20]
+                )
+                raise ERPError(
+                    "reserva_parei", f"Parei: o Reservado não bate com o livro: {lista}.", 409
+                )
+            db.commit()
+        except BaseException:
+            db.rollback()
+            raise
+    return {"gravacao": gravacao, "estado": "ligada"}
+
+
+def gravacao_atual(db) -> dict | None:
+    """A cópia da gravação que não foi desfeita (a mais nova), ou None."""
+    row = db.execute(
+        "SELECT * FROM reserva_pedidos_copia_m540 WHERE estado<>'desfeita' ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def plano_desfazer(db, gravacao) -> list[dict]:
+    """O que o desfazer faria, código a código (pelo código ATUAL: os movimentos seguem a troca de
+    código): {codigo, atual, da_gravacao, volta, negativo}."""
+    a, b = _prefixos(gravacao)
+    codigos = [
+        r[0]
+        for r in db.execute(
+            "SELECT DISTINCT sku FROM movements WHERE substr(operation_key,1,?)=? "
+            "OR substr(operation_key,1,?)=? ORDER BY sku",
+            (len(a), a, len(b), b),
+        )
+    ]
+    out = []
+    for sku in codigos:
+        row = db.execute(
+            "SELECT reserved FROM balances WHERE sku=? AND depot=?", (sku, DEPOT)
+        ).fetchone()
+        atual = Decimal(row[0]) if row else Decimal(0)
+        soma = soma_da_gravacao(db, gravacao, sku)
+        volta = atual - soma
+        out.append(
+            {
+                "codigo": sku,
+                "atual": _qtd(atual),
+                "da_gravacao": _qtd(soma),
+                "volta": _qtd(max(volta, Decimal(0))),
+                "negativo": volta < 0,
+            }
+        )
+    return out
+
+
+def desfazer_gravacao(erp, quem, *, gravacao=None, gravar=False, lote=25) -> dict:
+    """Item 5.4. Sem `gravar`: só o plano. Com `gravar`: (1) desliga a chave; (2) em lotes, cada
+    código com movimento da gravação volta a atual − Σ dos movimentos dela (o que outros gravaram
+    fica); (3) livro 'desfeita', peças apagadas, cópia 'desfeita'. Chamar com a trava da rodada
+    tomada."""
+    from app.erp_local.bling_mirror import stock_lock
+
+    with erp.connection() as db:
+        if gravacao is None:
+            atual = gravacao_atual(db)
+            gravacao = atual["gravacao"] if atual else None
+        if not gravacao:
+            raise ERPError("reserva_parei", "Parei: não há gravação da M-540 para desfazer.", 409)
+        copia = db.execute(
+            "SELECT estado FROM reserva_pedidos_copia_m540 WHERE gravacao=?", (gravacao,)
+        ).fetchone()
+        if not copia:
+            raise ERPError("reserva_parei", f"Parei: a gravação {gravacao} não existe.", 409)
+        if copia["estado"] == "desfeita":
+            raise ERPError("reserva_parei", f"Parei: a gravação {gravacao} já foi desfeita.", 409)
+        plano = plano_desfazer(db, gravacao)
+    if not gravar:
+        return {"gravacao": gravacao, "estado": "simulado", "plano": plano}
+    agora = erp.now()
+    with erp.connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute(
+            "UPDATE reserva_pedidos_meta SET estado='desligada',mudou_em=?,mudou_por=? WHERE id=1",
+            (agora, quem),
+        )
+        db.commit()
+    codigos = [p["codigo"] for p in plano]
+    voltaram, zerados = [], []
+    for comeco in range(0, len(codigos), lote):
+        parte = codigos[comeco : comeco + lote]
+        atual_codigo = None
+        try:
+            with stock_lock(erp), erp.connection() as db:
+                db.execute("BEGIN IMMEDIATE")
+                try:
+                    for sku in parte:
+                        atual_codigo = sku
+                        r = erp.execute_in(
+                            db,
+                            f"m540:{gravacao}:desfazer:{sku}",
+                            "stock.reserva.desfazer",
+                            {"sku": sku, "gravacao": gravacao},
+                            quem,
+                        )
+                        voltaram.append({"codigo": sku, "antes": r["antes"], "volta": r["alvo"]})
+                        if r.get("negativo"):
+                            zerados.append(sku)
+                    db.commit()
+                except BaseException:
+                    db.rollback()
+                    raise
+        except ERPError as erro:
+            raise ERPError(
+                "reserva_parei", f"Parei no código {atual_codigo}: {erro.message}", 409
+            ) from erro
+    with erp.connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            db.execute("UPDATE reserva_pedidos SET estado='desfeita'")
+            db.execute("DELETE FROM reserva_pedidos_pecas")
+            db.execute("DELETE FROM reserva_pedidos_pendentes WHERE gravacao=?", (gravacao,))
+            db.execute("DELETE FROM reserva_pedidos_divergencias WHERE gravacao=?", (gravacao,))
+            db.execute(
+                "UPDATE reserva_pedidos_copia_m540 SET estado='desfeita',desfeito_em=?,"
+                "desfeito_por=?,desfeito=? WHERE gravacao=?",
+                (erp.now(), quem, dumps({"voltaram": voltaram, "zerados": zerados}), gravacao),
+            )
+            db.commit()
+        except BaseException:
+            db.rollback()
+            raise
+    return {"gravacao": gravacao, "estado": "desfeito", "voltaram": voltaram, "zerados": zerados}
+
+
+def pausar(erp, quem) -> dict:
+    """Só de 'ligada' para 'pausada' (D15): o motor para, o Reservado fica, o espelho segue só no
+    Estoque. Chamar com a trava da rodada tomada."""
+    with erp.connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            agora_ = estado(db)
+            if agora_ != "ligada":
+                raise ERPError(
+                    "reserva_parei", f"Parei: só pausa com a reserva ligada (está {agora_}).", 409
+                )
+            db.execute(
+                "UPDATE reserva_pedidos_meta SET estado='pausada',mudou_em=?,mudou_por=? "
+                "WHERE id=1",
+                (erp.now(), quem),
+            )
+            db.commit()
+        except BaseException:
+            db.rollback()
+            raise
+    return {"estado": "pausada"}
+
+
+def retomar(erp, quem) -> dict:
+    """Só de 'pausada', com a cópia da gravação 'gravada' (D15); o motor recupera pelo cursor.
+    Chamar com a trava da rodada tomada."""
+    with erp.connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            m = meta(db)
+            if m["estado"] != "pausada":
+                raise ERPError(
+                    "reserva_parei",
+                    f"Parei: só retoma com a reserva pausada (está {m['estado']}).",
+                    409,
+                )
+            copia = db.execute(
+                "SELECT estado FROM reserva_pedidos_copia_m540 WHERE gravacao=?", (m["gravacao"],)
+            ).fetchone()
+            if not copia or copia["estado"] != "gravada":
+                raise ERPError(
+                    "reserva_parei", "Parei: a gravação da reserva não está gravada.", 409
+                )
+            db.execute(
+                "UPDATE reserva_pedidos_meta SET estado='ligada',mudou_em=?,mudou_por=? WHERE id=1",
+                (erp.now(), quem),
+            )
+            db.commit()
+        except BaseException:
+            db.rollback()
+            raise
+    return {"estado": "ligada"}
+
+
+def refazer_agora(erp, agora=None) -> int:
+    """--refazer-agora: os pedidos segurados tentam de novo na rodada seguinte."""
+    with erp.connection() as db:
+        g = meta(db)["gravacao"]
+        return db.execute(
+            "UPDATE reserva_pedidos_pendentes SET proxima_em=? WHERE gravacao=?",
+            (_iso(_agora(agora)), g),
+        ).rowcount

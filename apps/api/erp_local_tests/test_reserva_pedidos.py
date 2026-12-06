@@ -1,0 +1,1660 @@
+"""M-540 + M-544 (06/12/2026): o Reservado do ERP calculado pelos pedidos do DaVinci (núcleo e
+motor, app/erp_local/reserva_pedidos.py).
+
+O DaVinci entra por um leitor falso (`Davinci`) que responde à leitura do motor como a consulta de
+`sql_rodada` responderia: o histórico M-173 depois do cursor (com a situação anterior de cada linha
+e a cópia das caixinhas, `acoes_previstas`, como a M-543 grava), o quadro de 29/11 com as caixinhas
+de reserva da carga da M-543 (`QUADRO_M543`: 3 Lançar, 13 Retornar, 22 vazias) e os pedidos do
+alvo, com as linhas inteiras só dos que estão no `replay`. O marco da carga da M-543 fica antes de
+todas as linhas (salvo nos testes da janela). A consulta de verdade fica em
+tests/test_reserva_pedidos_sql.py.
+"""
+
+import ast
+import copy
+import json
+import re
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+
+from app.erp_local import estoque_proprio, release
+from app.erp_local import reserva_pedidos as rp
+from app.erp_local.core import ERPError
+
+
+def _transicoes_iniciais():
+    """As 38 linhas de app/models/pedido_situacao.py lidas do texto: o ERP não importa nada do
+    DaVinci (nem nos testes: test_core confere que app.db/app.config ficam fora)."""
+    fonte = Path(__file__).parents[1] / "app" / "models" / "pedido_situacao.py"
+    for no in ast.parse(fonte.read_text()).body:
+        if isinstance(no, ast.AnnAssign) and getattr(no.target, "id", "") == "TRANSICOES_INICIAIS":
+            return ast.literal_eval(no.value)
+    raise AssertionError("TRANSICOES_INICIAIS sumiu de app/models/pedido_situacao.py")
+
+
+TRANSICOES_INICIAIS = _transicoes_iniciais()
+
+# A carga da M-543 (scripts/pedido_transicoes_reserva_carga_m543.py): destino Em aberto → Lançar
+# reserva; senão Estornar ou Lançar estoque → Retornar reserva; senão as duas vazias.
+QUADRO_M543 = [
+    {
+        "de": o,
+        "para": d,
+        "retornar": d != 6 and (ee or le),
+        "lancar": d == 6,
+        "ee": ee,
+        "le": le,
+        "ativa": ativa,
+    }
+    for o, d, _ec, ee, le, ativa in TRANSICOES_INICIAIS
+]
+NOMES = {str(k): v for k, v in rp.NOMES.items() if k != "excluido"}
+INICIO = "2026-11-30T02:10:02+00:00"
+MARCO = "2026-12-07T07:30:00.123456+00:00"  # a carga da M-543: antes do relógio do DaVinci falso
+T0 = datetime(2026, 12, 7, 9, 0, tzinfo=UTC)  # antes das 10:50 UTC: sem relatório do dia
+G = "20261207T090000-teste1"
+TAGS = [".cd", ".sp", ".us", ".ra"]
+COPIA = object()  # a cópia que a M-543 grava com a troca (o padrão do DaVinci falso)
+ANTIGA = object()  # a cópia de antes da M-543 (sem as chaves novas; Inativa = JSON null)
+
+
+def iso(momento):
+    return momento.astimezone(UTC).isoformat()
+
+
+class Davinci:
+    """O DaVinci de mentira: bling_orders (um pedido por bling_id, itens pelas colunas), o
+    histórico M-173 (com a cópia das caixinhas) e o quadro, respondendo como sql_rodada e
+    sql_correcao."""
+
+    def __init__(self, quadro=None):
+        self.quadro = copy.deepcopy(QUADRO_M543 if quadro is None else quadro)
+        self.linhas, self.pedidos = [], {}
+        self.relogio = datetime(2026, 12, 7, 8, 0, tzinfo=UTC)
+        self.leituras = []
+        self.antes_de_responder = None
+
+    def _passo(self):
+        self.relogio += timedelta(seconds=1)
+        return iso(self.relogio)
+
+    def linha_do_quadro(self, de, para):
+        return next(
+            (x for x in self.quadro if (str(x["de"]), str(x["para"])) == (str(de), str(para))),
+            None,
+        )
+
+    def marcar(self, de, para, **caixinhas):
+        """Muda (ou cria, Ativa) a linha de → para do quadro, como a tela da M-543."""
+        linha = self.linha_do_quadro(de, para)
+        if linha is None:
+            linha = {"de": de, "para": para, "retornar": False, "lancar": False, "ee": False}
+            linha.update(le=False, ativa=True)
+            self.quadro.append(linha)
+        linha.update(caixinhas)
+
+    def copia(self, de, para, acoes):
+        """O `acoes_previstas` que o histórico grava (pedido_situacao_historico._conferir)."""
+        if acoes is not COPIA and acoes is not ANTIGA:
+            return acoes
+        t = self.linha_do_quadro(de, para) if de is not None else None
+        if t is None or (acoes is ANTIGA and not t["ativa"]):
+            return None
+        out = {
+            "transicao_id": f"t-{de}-{para}",
+            "estornar_contas": False,
+            "estornar_estoque": bool(t["ee"]),
+            "lancar_estoque": bool(t["le"]),
+            "estado": "nao_executada",
+        }
+        if acoes is COPIA:
+            out.update(
+                lancar_contas=False,
+                retornar_reserva=bool(t["retornar"]),
+                lancar_reserva=bool(t["lancar"]),
+                linha_ativa=bool(t["ativa"]),
+            )
+        return out
+
+    def pedido(self, bid, situacao="6", itens=(("a1", 1),), numero=None, criado_em=None):
+        self.pedidos[bid] = {
+            "bling_id": bid,
+            "numero": numero or str(bid),
+            "situacao": str(situacao),
+            "criado_em": criado_em or self._passo(),
+            "atualizado_em": self._passo(),
+            "itens": [{"codigo": c, "quantidade": q} for c, q in itens] or None,
+        }
+        return bid
+
+    def itens(self, bid, *itens):
+        self.pedidos[bid]["itens"] = [{"codigo": c, "quantidade": q} for c, q in itens]
+        self.pedidos[bid]["atualizado_em"] = self._passo()
+
+    def troca(self, bid, de, para, *, situacao=True, acoes=COPIA, quando=None):
+        linha = {
+            "id": len(self.linhas) + 1,
+            "bling_id": bid,
+            "numero": self.pedidos[bid]["numero"],
+            "de_id": de,
+            "para_id": para,
+            "quando": quando or self._passo(),
+            "origem": "fora",
+            "fora_da_tabela": False,
+            "acoes_previstas": self.copia(de, para, acoes),
+        }
+        self.linhas.append(linha)
+        if situacao:
+            self.pedidos[bid]["situacao"] = str(para)
+        return linha["id"]
+
+    def _ordem(self, bid):
+        return sorted(
+            (x for x in self.linhas if x["bling_id"] == bid), key=lambda x: (x["quando"], x["id"])
+        )
+
+    def _anterior(self, linha):
+        antes = [
+            x
+            for x in self._ordem(linha["bling_id"])
+            if (x["quando"], x["id"]) < (linha["quando"], linha["id"])
+        ]
+        return antes[-1]["para_id"] if antes else None
+
+    def _quadro(self):
+        return [
+            {k: x[k] for k in ("de", "para", "retornar", "lancar", "ativa")} for x in self.quadro
+        ]
+
+    def __call__(self, sql):
+        self.leituras.append(sql)
+        if self.antes_de_responder:
+            self.antes_de_responder()
+        if sql.startswith(rp.MARCA_CORRECAO):
+            return self.correcao()
+        desde = int(re.search(r"x\.id > (\d+)", sql).group(1))
+        vivas, replay = (
+            {int(x) for x in grupo.split(",") if x}
+            for grupo in re.findall(r"unnest\('\{([\d,]*)\}'::bigint\[\]\)", sql)
+        )
+        h = [
+            {**x, "anterior_para": self._anterior(x)}
+            for x in sorted(self.linhas, key=lambda x: x["id"])
+            if x["id"] > desde
+        ][: rp.LIMITE_LEITURA]
+        alvo = (
+            {x["bling_id"] for x in h}
+            | vivas
+            | replay
+            | {b for b, p in self.pedidos.items() if p["situacao"] in ("6", "21", "83962")}
+        )
+        pedidos = []
+        for bid in sorted(alvo):
+            p = self.pedidos.get(bid)
+            if not p:
+                continue
+            minhas = self._ordem(bid)
+            pedidos.append(
+                {
+                    **p,
+                    "primeiro": {"id": minhas[0]["id"], "de": minhas[0]["de_id"]}
+                    if minhas
+                    else None,
+                    "ultimo": {
+                        "id": minhas[-1]["id"],
+                        "para": minhas[-1]["para_id"],
+                        "quando": minhas[-1]["quando"],
+                    }
+                    if minhas
+                    else None,
+                    "linhas": [
+                        {
+                            "id": x["id"],
+                            "de": x["de_id"],
+                            "para": x["para_id"],
+                            "quando": x["quando"],
+                            "acoes_previstas": x["acoes_previstas"],
+                        }
+                        for x in minhas
+                    ]
+                    if bid in replay
+                    else None,
+                }
+            )
+        return {
+            "agora": iso(self.relogio),
+            "maior_id": max((x["id"] for x in self.linhas), default=0),
+            "inicio_historico": INICIO,
+            "historico": h,
+            "quadro": self._quadro(),
+            "nomes": NOMES,
+            "pedidos": pedidos,
+        }
+
+    def correcao(self):
+        com_linha = {x["bling_id"] for x in self.linhas}
+        return {
+            "agora": iso(self.relogio),
+            "maior_id": max((x["id"] for x in self.linhas), default=0),
+            "inicio_historico": INICIO,
+            "historico": [
+                {
+                    "id": x["id"],
+                    "bling_id": x["bling_id"],
+                    "numero": x["numero"],
+                    "de": x["de_id"],
+                    "para": x["para_id"],
+                    "quando": x["quando"],
+                    "acoes_previstas": x["acoes_previstas"],
+                }
+                for x in sorted(self.linhas, key=lambda x: (x["quando"], x["id"]))
+            ],
+            "quadro": [
+                {k: x[k] for k in ("de", "para", "retornar", "lancar", "ee", "le", "ativa")}
+                for x in self.quadro
+            ],
+            "nomes": NOMES,
+            "pedidos": [
+                p
+                for b, p in sorted(self.pedidos.items())
+                if b in com_linha or p["situacao"] in ("6", "21", "83962")
+            ],
+        }
+
+
+# --------------------------------------------------------------- ajudantes
+
+
+def produto(erp, sku, fisico=0):
+    erp.command(str(uuid4()), "product.create", {"sku": sku, "name": "Peça " + sku})
+    if fisico:
+        erp.command(
+            str(uuid4()),
+            "stock.own.post",
+            {"sku": sku, "type": "E", "quantity": fisico, "note": None},
+        )
+
+
+def kit(erp, sku, *partes):
+    erp.command(
+        str(uuid4()),
+        "product.create",
+        {
+            "sku": sku,
+            "name": "Kit " + sku,
+            "kind": "kit",
+            "components": [{"sku": s, "quantity": str(q)} for s, q in partes],
+        },
+    )
+
+
+def estrutura(erp, sku, *partes):
+    with erp.connection() as db:
+        versao = db.execute("SELECT version FROM product_structures WHERE sku=?", (sku,)).fetchone()
+    erp.command(
+        str(uuid4()),
+        "product.structure.save",
+        {
+            "sku": sku,
+            "version": versao[0] if versao else 0,
+            "reason": "Composição nova",
+            "components": [{"sku": s, "quantity": str(q)} for s, q in partes],
+        },
+    )
+
+
+def ligar(erp, g=G, cursor=0, marco=MARCO):
+    with erp.connection() as db:
+        db.execute(
+            "UPDATE reserva_pedidos_meta SET estado='ligada',gravacao=?,cursor=?,mudou_em=?,"
+            "mudou_por='teste',carga_m543_em=? WHERE id=1",
+            (g, cursor, iso(T0), marco),
+        )
+        db.execute(
+            "INSERT OR IGNORE INTO reserva_pedidos_copia_m540(gravacao,feito_em,quem,estado,"
+            "calculo,antes,alvo) VALUES (?,?,'teste','gravada','{}','{}','{}')",
+            (g, iso(T0)),
+        )
+
+
+def rodar(erp, dv, agora=T0):
+    return rp.rodada(erp, dv, agora=agora, schema="davinci")
+
+
+def saldo(erp, sku):
+    with erp.connection() as db:
+        return erp.balance(db, sku, "geral")
+
+
+def reservado(erp, sku):
+    return saldo(erp, sku)[1]
+
+
+def reservas(erp, sku):
+    """Os movimentos só de reserva do código: (Reservado ±, motivo)."""
+    with erp.connection() as db:
+        return [
+            (Decimal(r[0]), r[1])
+            for r in db.execute(
+                "SELECT reserved_delta,reason FROM movements WHERE sku=? "
+                "AND CAST(physical_delta AS REAL)=0 AND CAST(reserved_delta AS REAL)<>0 "
+                "ORDER BY id",
+                (sku,),
+            )
+        ]
+
+
+def eventos(erp, bid=None):
+    with erp.connection() as db:
+        sql = "SELECT * FROM reserva_pedidos_eventos"
+        args = ()
+        if bid is not None:
+            sql += " WHERE bling_id=?"
+            args = (bid,)
+        return [dict(r) for r in db.execute(sql + " ORDER BY id", args)]
+
+
+def livro(erp, bid):
+    with erp.connection() as db:
+        return rp._livro(db, bid)
+
+
+def meta(erp):
+    with erp.connection() as db:
+        return rp.meta(db)
+
+
+def pecas(erp, bid):
+    with erp.connection() as db:
+        return {k: str(v) for k, v in rp._pecas_vivas(db, bid).items()}
+
+
+def pendente(erp, bid):
+    with erp.connection() as db:
+        row = db.execute(
+            "SELECT * FROM reserva_pedidos_pendentes WHERE bling_id=?", (bid,)
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def segurar_agora(erp, bid, numero=None, agora=T0):
+    """Um pedido segurado com a tentativa vencida (força o refazer pelo histórico inteiro)."""
+    with erp.connection() as db:
+        db.execute(
+            "INSERT INTO reserva_pedidos_pendentes VALUES (?,?,?,'historico',NULL,1,?,?,?,'teste')",
+            (G, bid, numero or str(bid), iso(agora), iso(agora), iso(agora)),
+        )
+
+
+def desejado(erp, dv, marco=MARCO):
+    with erp.connection() as db:
+        return rp.livro_desejado(db, dv(rp.sql_correcao("davinci")), marco=marco)
+
+
+@pytest.fixture
+def cena(erp):
+    produto(erp, "a1", 5)
+    produto(erp, "a2", 5)
+    ligar(erp)
+    return Davinci()
+
+
+# --------------------------------------------------------------- os 4 testes da M-540
+
+
+def test_novo_em_aberto_reserva_em_digitacao_mantem_em_andamento_tira(erp, cena):
+    dv = cena
+    dv.pedido(1001, "6", numero="312001")
+    rodar(erp, dv)
+    assert reservado(erp, "a1") == 1
+    assert reservas(erp, "a1") == [(1, "Reserva pedido 312001")]
+    dv.troca(1001, 6, 21)  # as duas caixinhas vazias: continua
+    rodar(erp, dv)
+    assert reservado(erp, "a1") == 1 and len(reservas(erp, "a1")) == 1
+    dv.troca(1001, 21, 15)  # Retornar reserva
+    rodar(erp, dv)
+    assert reservado(erp, "a1") == 0
+    assert reservas(erp, "a1")[-1] == (
+        -1,
+        "Reserva pedido 312001 saiu: Em digitação → Em andamento",
+    )
+    assert livro(erp, 1001)["estado"] == "saiu"
+    assert saldo(erp, "a1")[0] == 5  # o Físico não muda
+    ultimo = eventos(erp, 1001)[-1]
+    assert (ultimo["fonte"], json.loads(ultimo["caixinhas"])) == (
+        "copia",
+        {"retornar": True, "lancar": False, "linha_ativa": True},
+    )
+
+
+def test_aguardando_cancelamento_tira_atendido_nao_mexe_volta_ao_em_aberto(erp, cena):
+    dv = cena
+    dv.pedido(1002, "6")
+    rodar(erp, dv)
+    assert reservado(erp, "a1") == 1
+    dv.troca(1002, 6, 83955)  # Retornar
+    rodar(erp, dv)
+    assert reservado(erp, "a1") == 0
+    assert (
+        reservas(erp, "a1")[-1][1]
+        == "Reserva pedido 1002 saiu: Em aberto → Aguardando Cancelamento"
+    )
+    dv.troca(1002, 83955, 9)  # Retornar, sem viva
+    rodar(erp, dv)
+    assert reservado(erp, "a1") == 0 and len(reservas(erp, "a1")) == 2
+    assert eventos(erp, 1002)[-1]["efeito"] == "sem_viva"
+    dv.troca(1002, 9, 6)  # Lançar reserva
+    rodar(erp, dv)
+    assert reservado(erp, "a1") == 1
+    assert reservas(erp, "a1")[-1] == (1, "Reserva pedido 1002")
+
+
+def test_kit_composto_reserva_nas_pecas(erp, cena):
+    produto(erp, "dg108.ci", 3)
+    produto(erp, "a003.ci", 3)
+    kit(erp, "dg108.ci+a003.ci", ("dg108.ci", 1), ("a003.ci", 1))
+    dv = cena
+    dv.pedido(1003, "6", itens=(("dg108.ci+a003.ci", 1),))
+    rodar(erp, dv)
+    assert reservado(erp, "dg108.ci") == 1 and reservado(erp, "a003.ci") == 1
+    with erp.connection() as db:
+        assert not db.execute("SELECT 1 FROM balances WHERE sku='dg108.ci+a003.ci'").fetchone()
+    item = livro(erp, 1003)["itens"][0]
+    assert item["tipo"] == "kit" and item["resultado"] == "pecas"
+    assert item["pecas"] == [
+        {"sku": "a003.ci", "quantidade": "1"},
+        {"sku": "dg108.ci", "quantidade": "1"},
+    ]
+
+
+def test_saida_manual_recusa_acima_do_disponivel_novo(erp, cena):
+    produto(erp, "b8", 8)
+    dv = cena
+    dv.pedido(1004, "6", itens=(("b8", 3),))
+    rodar(erp, dv)
+    with pytest.raises(ERPError) as recusa:
+        erp.command(
+            str(uuid4()), "stock.own.post", {"sku": "b8", "type": "S", "quantity": 6, "note": None}
+        )
+    assert recusa.value.message == "Só há 5 disponíveis."
+    dv.pedido(1005, "6", itens=(("b8", 10),))
+    rodar(erp, dv)
+    assert saldo(erp, "b8") == (8, 13)
+    with pytest.raises(ERPError) as recusa:
+        erp.command(
+            str(uuid4()), "stock.own.post", {"sku": "b8", "type": "S", "quantity": 1, "note": None}
+        )
+    assert recusa.value.message == "Só há 0 disponíveis."
+
+
+# --------------------------------------------------------------- os 4 testes da M-544
+
+
+def test_m544_em_digitacao_mantem_em_andamento_tira(erp, cena):
+    dv = cena
+    dv.pedido(1101, "6")
+    rodar(erp, dv)
+    dv.troca(1101, 6, 21)
+    rodar(erp, dv)
+    assert reservado(erp, "a1") == 1
+    dv.troca(1101, 21, 15)
+    rodar(erp, dv)
+    assert reservado(erp, "a1") == 0
+    # Regra f: com Lançar estoque marcado e Retornar reserva vazia, a reserva continua.
+    dv.marcar(21, 15, retornar=False, le=True)
+    dv.pedido(1102, "6", itens=(("a2", 1),))
+    rodar(erp, dv)
+    dv.troca(1102, 6, 21)
+    dv.troca(1102, 21, 15)
+    rodar(erp, dv)
+    assert reservado(erp, "a2") == 1 and livro(erp, 1102)["estado"] == "viva"
+    assert eventos(erp, 1102)[-1]["efeito"] == "nada"
+
+
+def test_m544_aguardando_cancelamento_tira_atendido_volta_a_1(erp, cena):
+    dv = cena
+    dv.pedido(1103, "6")
+    rodar(erp, dv)
+    dv.troca(1103, 6, 83955)
+    dv.troca(1103, 83955, 9)
+    rodar(erp, dv)
+    assert reservado(erp, "a1") == 0
+    dv.troca(1103, 9, 6)  # Lançar marcada, Retornar vazia
+    rodar(erp, dv)
+    assert reservado(erp, "a1") == 1
+    # Com viva antes do 9→6 (reservou por outro caminho): termina com 1, não 2 (renasce).
+    dv.marcar(6, 9, retornar=False)  # a linha 6→9 sem caixinha: a reserva continua em Atendido
+    dv.pedido(1104, "6", itens=(("a2", 1),))
+    rodar(erp, dv)
+    dv.troca(1104, 6, 9)
+    rodar(erp, dv)
+    assert reservado(erp, "a2") == 1
+    dv.troca(1104, 9, 6)
+    rodar(erp, dv)
+    assert reservado(erp, "a2") == 1
+    assert reservas(erp, "a2") == [
+        (1, "Reserva pedido 1104"),
+        (-1, "Reserva pedido 1104 saiu: Atendido → Em aberto"),
+        (1, "Reserva pedido 1104"),
+    ]
+    assert eventos(erp, 1104)[-1]["efeito"] == "renasce"
+
+
+def test_m544_desmarcar_retornar_vale_para_as_seguintes_e_nao_mexe_na_gravada(erp, cena):
+    dv = cena
+    dv.pedido(1105, "6")  # A
+    dv.pedido(1106, "6", itens=(("a2", 1),))  # B
+    rodar(erp, dv)
+    dv.troca(1105, 6, 21)
+    dv.troca(1105, 21, 15)  # cópia com Retornar
+    rodar(erp, dv)
+    assert reservado(erp, "a1") == 0
+    gravado = [e for e in eventos(erp, 1105) if e["hist_id"]][-1]
+    dv.marcar(21, 15, retornar=False)  # desmarca no quadro
+    dv.troca(1106, 6, 21)
+    dv.troca(1106, 21, 15)  # cópia vazia: continua
+    rodar(erp, dv)
+    assert reservado(erp, "a2") == 1
+    # O refazer de A (segurado à força) dá "sai" de novo pela cópia dele: nada muda.
+    segurar_agora(erp, 1105)
+    r = rodar(erp, dv)
+    assert r["refeitos"] == 1 and pendente(erp, 1105) is None
+    assert reservado(erp, "a1") == 0 and len(reservas(erp, "a1")) == 2
+    assert [e for e in eventos(erp, 1105) if e["hist_id"] == gravado["hist_id"]] == [gravado]
+    # A correção (simulação) também: A sem reserva, B viva.
+    d = desejado(erp, dv)
+    assert (d["pedidos"][1105]["viva"], d["pedidos"][1106]["viva"]) == (False, True)
+
+
+def test_m544_as_duas_marcadas_termina_com_1(erp, cena):
+    dv = cena
+    dv.marcar(6, 83957, retornar=True, lancar=True)
+    dv.marcar(15, 83957, retornar=True, lancar=True)
+    dv.pedido(1107, "6")
+    rodar(erp, dv)
+    dv.troca(1107, 6, 83957)  # com viva: Retornar e depois Lançar
+    rodar(erp, dv)
+    assert reservado(erp, "a1") == 1
+    assert reservas(erp, "a1") == [
+        (1, "Reserva pedido 1107"),
+        (-1, "Reserva pedido 1107 saiu: Em aberto → Aguardando Devolução"),
+        (1, "Reserva pedido 1107"),
+    ]
+    dv.pedido(1108, "15", itens=(("a2", 1),))
+    dv.troca(1108, 15, 83957)  # sem viva: só o +1
+    r = rodar(erp, dv)
+    assert reservas(erp, "a2") == [(1, "Reserva pedido 1108")]
+    assert r["listas"]["vivas_fora"] == []  # regra g: 83957 é destino de linha com Lançar
+    dados = rp.relatorio_do_dia(erp, "2026-12-07", agora=T0)
+    assert dados["vivas_fora"] == [] and "83957" in dados["vivas_permitidas"]
+
+
+# --------------------------------------------------------------- as regras (puras)
+
+
+def test_paridade_com_a_carga_da_m543():
+    q = rp.quadro_de(QUADRO_M543)
+    assert len(q) == 38
+    assert sum(x.lancar for x in q.values()) == 3
+    assert sum(x.retornar for x in q.values()) == 13
+    assert sum(not x.lancar and not x.retornar for x in q.values()) == 22
+    assert rp.efeito_da_troca(9, 6, q).acao == "nasce"  # (a)
+    assert rp.efeito_da_troca(6, 83955, q).acao == "sai"  # (b)
+    assert rp.efeito_da_troca(6, 21, q).acao == "nada"  # (c)
+    assert q[("6", "9")].ativa is False and rp.efeito_da_troca(6, 9, q).acao == "sai"  # (d)
+    assert rp.efeito_da_linha(False, False) == "nada"
+    assert rp.efeito_da_linha(True, False) == "sai"
+    assert rp.efeito_da_linha(False, True) == "nasce"
+    assert rp.efeito_da_linha(True, True) == "nasce"  # Retornar e depois Lançar: termina com 1
+    assert rp.vivas_ok(q) == {"6", "21", "83962"}
+    assert rp.sem_lancar(q) is False
+
+
+def test_regra_d_nova_pelo_menor_caminho_unico():
+    q = rp.quadro_de(QUADRO_M543)
+    e = rp.efeito_da_troca(9, 21, q)  # o exemplo do dono
+    assert (e.acao, e.fonte, e.caminho) == ("nasce", "caminho", ("9", "6", "21"))
+    e = rp.efeito_da_troca(12, 83953, q)
+    assert (e.acao, e.caminho) == ("sai", ("12", "9", "6", "83953"))
+    assert [p["efeito"] for p in e.passos] == ["nada", "nasce", "sai"]
+    assert rp.texto_do_efeito("12", "83953", e, rp.NOMES) == (
+        "Cancelado → Entregue (pelo quadro: Cancelado → Atendido → Em aberto → Entregue)"
+    )
+    e = rp.efeito_da_troca(15, 12, q)  # 15→21 (Inativa) →12, sem passar por Em aberto
+    assert (e.acao, e.caminho) == ("sai", ("15", "21", "12"))
+    e = rp.efeito_da_troca(84677, 83956, q)  # caminho único sem caixinha: continua sem alerta
+    assert (e.acao, e.fonte, len(e.caminho)) == ("nada", "caminho", 4)
+    e = rp.efeito_da_troca(6, 83957, q)  # 2 menores: continua + alerta
+    assert (e.acao, e.fonte, len(e.caminhos)) == ("alerta", "sem_caminho", 2)
+    assert len(rp.efeito_da_troca(21, 9, q).caminhos) == 3
+    assert rp.efeito_da_troca(21, 83960, q).acao == "alerta"  # 2 menores, resultados diferentes
+    e = rp.efeito_da_troca(12, 6, q)
+    assert (e.acao, e.caminho) == ("nasce", ("12", "9", "6"))
+    e = rp.efeito_da_troca(84686, 6, q)  # Golpe: fora do quadro, destino Em aberto
+    assert (e.acao, e.fonte, e.caminhos) == ("nasce", "sem_caminho", ())
+    assert rp.efeito_da_troca(84686, 83953, q).acao == "alerta"
+    assert rp.caminho_unico(9, 21, q) == ["9", "6", "21"]
+    assert rp.caminho_unico(6, 83957, q) is None
+    # A linha do caminho com a caixinha mudada no quadro: o caminho usa o valor novo (15→21 sai,
+    # 21→12 agora com Lançar: renasce).
+    mudado = {**q, ("21", "12"): rp.Linha(False, True)}
+    assert rp.efeito_da_troca(15, 12, mudado).acao == "nasce"
+
+
+def test_regra_d_nos_118_pares_do_quadro():
+    q = rp.quadro_de(QUADRO_M543)
+    sits = sorted({x for par in q for x in par}, key=int)
+    contagem = {"unico": 0, "alerta": 0, "nasce_sem_caminho": 0}
+    for de in sits:
+        for para in sits:
+            if de == para or (de, para) in q:
+                continue
+            e = rp.efeito_da_troca(de, para, q)
+            if e.fonte == "caminho":
+                contagem["unico"] += 1
+            elif e.acao == "alerta":
+                contagem["alerta"] += 1
+            else:
+                contagem["nasce_sem_caminho"] += 1
+    assert contagem == {"unico": 81, "alerta": 37, "nasce_sem_caminho": 0}
+
+
+def test_autolaco_e_de_nulo():
+    q = rp.quadro_de([*QUADRO_M543, {"de": 9, "para": 9, "retornar": True, "ativa": True}])
+    assert rp.efeito_da_troca(9, 9, q).acao == "nada"  # D31: mesmo com linha X→X
+    assert rp.efeito_da_troca(6, 6, q).fonte == "autolaco"
+    assert rp.efeito_da_troca(None, 6, q).acao == "nasce"
+    assert rp.efeito_da_troca(None, 15, q).acao == "nada"
+
+
+def test_compor_a_troca_perdida_com_a_linha():
+    nasce, sai, nada = rp.Efeito("nasce"), rp.Efeito("sai"), rp.Efeito("nada")
+    alerta = rp.Efeito("alerta", fonte="sem_caminho")
+    assert rp.compor([nasce, nada]).acao == "nasce"
+    assert rp.compor([sai, nasce]).acao == "nasce"
+    assert rp.compor([nasce, sai]).acao == "sai"
+    assert rp.compor([nada]).acao == "nada"
+    assert rp.compor([alerta]).acao == "alerta"
+    final = rp.compor([sai, alerta])
+    assert (final.acao, final.alerta) == ("sai", True)
+
+
+def test_caixinhas_da_troca_copia_derivada_janela_e_sem_copia():
+    def linha(para, acoes, quando="2026-12-07T08:00:00+00:00", de=6):
+        return {"id": 1, "de": de, "para": para, "quando": quando, "acoes_previstas": acoes}
+
+    nova = {"retornar_reserva": True, "lancar_reserva": False, "linha_ativa": False}
+    c = rp.caixinhas_da_troca(linha(9, nova), MARCO)
+    assert (c.retornar, c.lancar, c.linha_ativa, c.fonte) == (True, False, False, "copia")
+    # Cópia antiga (antes da M-543): a regra derivada do que a linha guardou.
+    c = rp.caixinhas_da_troca(linha(15, {"estornar_estoque": False, "lancar_estoque": True}), MARCO)
+    assert (c.retornar, c.lancar, c.fonte, c.janela) == (True, False, "derivada", False)
+    c = rp.caixinhas_da_troca(linha(6, {"estornar_estoque": True}, de=9), MARCO)
+    assert (c.retornar, c.lancar) == (False, True)  # destino Em aberto vence
+    c = rp.caixinhas_da_troca(linha(21, {"estornar_estoque": False, "lancar_estoque": False}), None)
+    assert (c.retornar, c.lancar) == (False, False)
+    # Janela 0585 → carga: chaves novas vazias antes do marco = ignoradas (derivada, nasce).
+    vazia = {"retornar_reserva": False, "lancar_reserva": False, "estornar_estoque": True}
+    antes = linha(6, vazia, quando="2026-12-07T07:30:00.123455+00:00", de=9)
+    c = rp.caixinhas_da_troca(antes, MARCO)
+    assert (c.lancar, c.fonte, c.janela) == (True, "derivada", True)
+    depois = linha(6, vazia, quando="2026-12-07T07:30:00.123456+00:00", de=9)
+    c = rp.caixinhas_da_troca(depois, MARCO)
+    assert (c.lancar, c.fonte) == (False, "copia")
+    assert rp.caixinhas_da_troca(depois, None).fonte == "derivada"  # sem marco: todas antigas
+    # Sem cópia: JSON null, SQL NULL e o texto "null" chegam como None (quadro atual).
+    assert rp.caixinhas_da_troca(linha(9, None), MARCO) is None
+    assert rp.caixinhas_da_troca(linha(9, "null"), MARCO) is None
+    q = rp.quadro_de(QUADRO_M543)
+    e = rp.efeito_da_troca(6, 9, q, rp.caixinhas_da_troca(linha(9, None), MARCO))
+    assert (e.acao, e.fonte) == ("sai", "quadro")
+
+
+def test_replay_do_pedido_partida_regra_e_e_copia():
+    q = rp.quadro_de(QUADRO_M543)
+    antigo = {"situacao": "21", "criado_em": "2026-11-01T00:00:00+00:00"}
+    novo = {"situacao": "21", "criado_em": "2026-12-05T00:00:00+00:00"}
+    assert rp.replay_pedido(antigo, [], q, INICIO)["viva"] is True  # partida 21 de antes
+    assert rp.replay_pedido(novo, [], q, INICIO)["viva"] is False  # D3: criado depois, só em 6
+    linhas = [
+        {"id": 1, "de": 6, "para": 15, "quando": "2026-12-05T10:00:00+00:00"},
+        {"id": 2, "de": 9, "para": 6, "quando": "2026-12-05T11:00:00+00:00"},
+    ]
+    r = rp.replay_pedido(novo, linhas, q, INICIO, MARCO)
+    assert r["viva"] is True and r["perdidas"] == 1 and r["situacao"] == "6"
+    perdida = r["linhas"][1]["perdida"]  # 15→9 pelo caminho único 15→83960→9 (sai)
+    assert (perdida["efeito"], perdida["fonte"]) == ("sai", "caminho")
+    assert perdida["caminho"]["caminho"] == ["15", "83960", "9"]
+    assert [c["hist_id"] for c in r["caminhos"]] == [2]
+    # A cópia de cada linha vence o quadro atual (a linha 6→15 gravada sem Retornar).
+    sem_retornar = {
+        "estornar_estoque": False,
+        "lancar_estoque": True,
+        "retornar_reserva": False,
+        "lancar_reserva": False,
+        "linha_ativa": True,
+    }
+    linhas = [
+        {
+            "id": 3,
+            "de": 6,
+            "para": 15,
+            "quando": "2026-12-07T09:00:00+00:00",
+            "acoes_previstas": sem_retornar,
+        }
+    ]
+    em_aberto = {"situacao": "15", "criado_em": "2026-11-01T00:00:00+00:00"}
+    r = rp.replay_pedido(em_aberto, linhas, q, INICIO, MARCO)
+    assert r["viva"] is True and r["linhas"][0]["fonte"] == "copia"
+    assert rp.replay_pedido(em_aberto, linhas, q, INICIO, None)["viva"] is False  # derivada
+
+
+def test_a_regra_antiga_so_para_comparar():
+    q, antigo = rp.quadro_de(QUADRO_M543), rp.quadro_antigo_de(QUADRO_M543)
+    pedido = {"situacao": "6", "criado_em": "2026-12-05T00:00:00+00:00"}
+    casos = [
+        [(6, 21), (21, 15)],
+        [(6, 83955), (83955, 9), (9, 6)],
+        [(6, 21), (21, 6)],
+        [(9, 21)],
+    ]
+    for trocas in casos:
+        linhas = [
+            {"id": i, "de": de, "para": para, "quando": f"2026-12-06T10:00:0{i}+00:00"}
+            for i, (de, para) in enumerate(trocas, 1)
+        ]
+        nova = rp.replay_pedido(pedido, linhas, q, INICIO)["viva"]
+        assert rp.replay_antigo(pedido, linhas, antigo, INICIO) == nova, trocas
+    # Em aberto → Ag. Devolução sem linha: a antiga tirava; a nova continua (2 menores).
+    linhas = [{"id": 1, "de": 6, "para": 83957, "quando": "2026-12-06T10:00:00+00:00"}]
+    assert rp.replay_antigo(pedido, linhas, antigo, INICIO) is False
+    assert rp.replay_pedido(pedido, linhas, q, INICIO)["viva"] is True
+
+
+# --------------------------------------------------------------- a cópia das caixinhas no motor
+
+
+def test_copia_antiga_e_janela_no_motor(erp, cena):
+    dv = cena
+    dv.pedido(1120, "9", criado_em="2026-12-05T00:00:00+00:00")
+    vazia = {"retornar_reserva": False, "lancar_reserva": False, "estornar_estoque": True}
+    dv.troca(1120, 9, 6, acoes=vazia, quando="2026-12-07T07:00:00+00:00")  # janela: nasce
+    rodar(erp, dv)
+    assert reservado(erp, "a1") == 1
+    assert (eventos(erp, 1120)[-1]["fonte"], eventos(erp, 1120)[-1]["efeito"]) == (
+        "derivada",
+        "nasce",
+    )
+    dv.pedido(1121, "9", itens=(("a2", 1),), criado_em="2026-12-05T00:00:00+00:00")
+    dv.troca(1121, 9, 6, acoes=vazia)  # a mesma cópia vazia depois do marco: vale (nada)
+    rodar(erp, dv)
+    assert reservado(erp, "a2") == 0 and eventos(erp, 1121)[-1]["fonte"] == "copia"
+    dv.troca(1120, 6, 15, acoes=ANTIGA)  # cópia antiga com Lançar estoque: sai
+    rodar(erp, dv)
+    assert reservado(erp, "a1") == 0 and eventos(erp, 1120)[-1]["fonte"] == "derivada"
+
+
+def test_sem_copia_decide_pelo_quadro_atual_e_inativa_com_copia(erp, cena):
+    dv = cena
+    dv.pedido(1122, "6")
+    rodar(erp, dv)
+    dv.troca(1122, 6, 9, acoes=None)  # Inativa antes da M-543 (JSON null): quadro atual, sai
+    rodar(erp, dv)
+    assert reservado(erp, "a1") == 0 and eventos(erp, 1122)[-1]["fonte"] == "quadro"
+    dv.pedido(1123, "6", itens=(("a2", 1),))
+    rodar(erp, dv)
+    dv.troca(1123, 6, 9)  # Inativa depois da M-543: cópia com linha_ativa false
+    rodar(erp, dv)
+    ultimo = eventos(erp, 1123)[-1]
+    assert reservado(erp, "a2") == 0 and ultimo["fonte"] == "copia"
+    assert json.loads(ultimo["caixinhas"])["linha_ativa"] is False
+
+
+def test_troca_perdida_e_acerto_usam_o_quadro_atual(erp, cena):
+    dv = cena
+    dv.pedido(1124, "6")
+    rodar(erp, dv)
+    dv.troca(1124, 6, 21)
+    rodar(erp, dv)
+    dv.marcar(21, 15, retornar=False)
+    dv.pedidos[1124]["situacao"] = "15"  # sem linha: acerto em 15 min pelo quadro atual
+    rodar(erp, dv, T0)
+    rodar(erp, dv, T0 + timedelta(minutes=16))
+    assert reservado(erp, "a1") == 1  # 21→15 sem Retornar agora: continua
+    ultimo = eventos(erp, 1124)[-1]
+    assert (ultimo["origem"], ultimo["fonte"], ultimo["efeito"]) == (
+        "conferencia",
+        "quadro",
+        "nada",
+    )
+
+
+def test_lancar_em_destino_que_nao_e_em_aberto_e_a_regra_g(erp, cena):
+    dv = cena
+    dv.marcar(15, 83957, lancar=True)
+    dv.pedido(1125, "15")
+    dv.troca(1125, 15, 83957)
+    r = rodar(erp, dv)
+    assert reservado(erp, "a1") == 1 and r["listas"]["vivas_fora"] == []
+    assert r["quadro"]["lancar_em"] == ["6", "83957"]
+    dv.marcar(15, 83957, lancar=False)  # tirando a caixinha, a viva que ficou lá é listada
+    r = rodar(erp, dv)
+    assert [x["bling_id"] for x in r["listas"]["vivas_fora"]] == [1125]
+
+
+def test_x_para_em_aberto_sem_lancar_nao_nasce_e_quadro_sem_lancar(erp, cena):
+    dv = cena
+    dv.marcar(83955, 6, lancar=False)
+    dv.pedido(1126, "83955")
+    dv.troca(1126, 83955, 6)  # a caixinha manda, não o destino
+    rodar(erp, dv)
+    rodar(erp, dv, T0 + timedelta(minutes=20))
+    assert reservado(erp, "a1") == 0 and livro(erp, 1126) is None
+    for linha in dv.quadro:
+        linha["lancar"] = False
+    dv.pedido(1127, "6", itens=(("a2", 1),))  # o pedido novo em Em aberto ainda nasce
+    r = rodar(erp, dv, T0 + timedelta(minutes=21))
+    assert r["avisos"] == [rp.QUADRO_SEM_LANCAR] and reservado(erp, "a2") == 1
+    dados = rp.relatorio_do_dia(erp, "2026-12-07", agora=T0 + timedelta(minutes=22))
+    assert dados["quadro_sem_lancar"] is True and rp.QUADRO_SEM_LANCAR in dados["texto"]
+    leitura = dv.correcao()
+    assert "grave a carga da M-543 antes" in " ".join(rp.motivos_da_leitura(leitura, MARCO))
+
+
+# --------------------------------------------------------------- dobro, renascer e idempotência
+
+
+def test_autolaco_6_6_nao_grava_e_21_6_renasce_com_saida_e_entrada(erp, cena):
+    dv = cena
+    dv.pedido(1010, "6", numero="1010")
+    rodar(erp, dv)
+    dv.troca(1010, 6, 6)
+    rodar(erp, dv)
+    assert reservado(erp, "a1") == 1 and len(reservas(erp, "a1")) == 1
+    ultimo = eventos(erp, 1010)[-1]
+    assert (ultimo["efeito"], ultimo["fonte"]) == ("nada", "autolaco")
+    dv.troca(1010, 6, 21)
+    dv.troca(1010, 21, 6)
+    rodar(erp, dv)
+    assert reservado(erp, "a1") == 1
+    assert reservas(erp, "a1")[1:] == [
+        (-1, "Reserva pedido 1010 saiu: Em digitação → Em aberto"),
+        (1, "Reserva pedido 1010"),
+    ]
+    assert eventos(erp, 1010)[-1]["efeito"] == "renasce"
+
+
+def test_6_6_sem_viva_continua_sem_reserva(erp, cena):
+    dv = cena
+    dv.pedido(1009, "6")
+    rodar(erp, dv)
+    dv.troca(1009, 6, 15)
+    dv.troca(1009, 15, 6, acoes={"retornar_reserva": False, "lancar_reserva": False})
+    dv.troca(1009, 6, 6)
+    rodar(erp, dv)
+    assert reservado(erp, "a1") == 0 and livro(erp, 1009)["estado"] == "saiu"
+
+
+def test_a_mesma_linha_lida_de_novo_nao_aplica_duas_vezes(erp, cena):
+    dv = cena
+    dv.pedido(1011, "6")
+    dv.troca(1011, 6, 21)
+    rodar(erp, dv)
+    rodar(erp, dv)  # a sobreposição de 500 lê a mesma linha
+    assert reservado(erp, "a1") == 1 and len(reservas(erp, "a1")) == 1
+    with erp.connection() as db:  # falha depois do commit e antes do cursor
+        db.execute("UPDATE reserva_pedidos_meta SET cursor=0")
+    r = rodar(erp, dv)
+    assert r["comandos"] == 0 and reservado(erp, "a1") == 1
+
+
+def test_a_mesma_chave_da_operacao_devolve_replayed(erp, cena):
+    payload = rp._payload(
+        G,
+        1012,
+        "1012",
+        "nasce",
+        0,
+        [{"codigo": "a1", "quantidade": 1}],
+        {"origem": "novo", "de": None, "para": "6", "texto": "pedido novo em Em aberto"},
+    )
+    chave = rp._chave(G, 1012, 0, "nasce", "novo")
+    primeiro = erp.command(chave, "stock.reserva.pedido", payload, actor=rp.ATOR)
+    segundo = erp.command(chave, "stock.reserva.pedido", payload, actor=rp.ATOR)
+    assert primeiro["efeito"] == "nasce" and segundo["replayed"] is True
+    assert reservado(erp, "a1") == 1
+
+
+def test_comandos_de_reserva_tem_sempre_fisico_zero(erp, cena):
+    dv = cena
+    dv.pedido(1013, "6", itens=(("a1", 2), ("a2", 1)))
+    rodar(erp, dv)
+    dv.troca(1013, 6, 15)
+    rodar(erp, dv)
+    with erp.connection() as db:
+        fisicos = [
+            Decimal(r[0])
+            for r in db.execute(
+                "SELECT m.physical_delta FROM movements m JOIN events e "
+                "ON e.operation_key=m.operation_key WHERE e.kind LIKE 'stock.reserva.%'"
+            )
+        ]
+    assert fisicos and all(f == 0 for f in fisicos)
+
+
+# --------------------------------------------------------------- kits, itens e códigos
+
+
+def test_kit_sai_das_pecas_do_nascer_mesmo_com_a_estrutura_trocada(erp, cena):
+    for s in ("p1", "p2", "p3"):
+        produto(erp, s, 4)
+    kit(erp, "k1", ("p1", 1), ("p2", 1))
+    dv = cena
+    dv.pedido(1020, "6", itens=(("k1", 1),))
+    rodar(erp, dv)
+    estrutura(erp, "k1", ("p1", 1), ("p3", 1))
+    dv.troca(1020, 6, 15)
+    rodar(erp, dv)
+    assert [reservado(erp, s) for s in ("p1", "p2", "p3")] == [0, 0, 0]
+    assert reservas(erp, "p3") == []
+    assert reservas(erp, "p2")[-1][0] == -1
+
+
+def test_refaz_item_a_item_mantem_as_pecas_do_nascer(erp, cena):
+    for s in ("p1", "p2", "p3", "dg054.ci", "dg054.sp"):
+        produto(erp, s, 4)
+    kit(erp, "k1", ("p1", 1), ("p2", 1))
+    dv = cena
+    dv.pedido(1021, "6", itens=(("k1", 1), ("dg054.ci", 1)), numero="312854")
+    rodar(erp, dv)
+    estrutura(erp, "k1", ("p1", 1), ("p3", 1))
+    dv.itens(1021, ("k1", 1), ("dg054.sp", 1))  # a Prioridade troca a tag
+    r = rodar(erp, dv)
+    assert r["itens"] == 1
+    assert reservas(erp, "dg054.ci")[-1] == (
+        -1,
+        "Reserva pedido 312854 saiu: dg054.ci → dg054.sp",
+    )
+    assert reservas(erp, "dg054.sp") == [(1, "Reserva pedido 312854")]
+    assert pecas(erp, 1021) == {"dg054.sp": "1", "p1": "1", "p2": "1"}
+    assert len(reservas(erp, "p1")) == 1 and reservas(erp, "p3") == []
+    rodar(erp, dv)  # sem mudança: nada
+    assert len(reservas(erp, "dg054.sp")) == 1
+
+
+def test_itens_de_pedido_sem_reserva_viva_mudando_nao_fazem_nada(erp, cena):
+    dv = cena
+    dv.pedido(1022, "6")
+    rodar(erp, dv)
+    dv.troca(1022, 6, 15)
+    rodar(erp, dv)
+    antes = reservas(erp, "a2")
+    dv.itens(1022, ("a2", 3))
+    rodar(erp, dv)
+    assert reservas(erp, "a2") == antes == [] and reservado(erp, "a2") == 0
+
+
+def test_codigo_inexistente_vai_para_a_lista_e_reserva_quando_passa_a_existir(erp, cena):
+    dv = cena
+    dv.pedido(1023, "6", itens=(("x404", 1), ("a1", 1)))
+    rodar(erp, dv)
+    item = livro(erp, 1023)["itens"][0]
+    assert item["resultado"] == "nao_encontrado"
+    assert pecas(erp, 1023) == {"a1": "1"}
+    produto(erp, "x404", 1)
+    r = rodar(erp, dv)
+    assert r["itens"] == 1 and reservado(erp, "x404") == 1
+    assert len(reservas(erp, "a1")) == 1  # o item que já reservava não mexe
+    assert eventos(erp, 1023)[-1]["origem"] == "codigo"
+
+
+def test_maiuscula_diferente_nao_casa_e_da_a_dica(erp, cena):
+    dv = cena
+    dv.pedido(1024, "6", itens=(("A1", 1),))
+    rodar(erp, dv)
+    item = livro(erp, 1024)["itens"][0]
+    assert (item["resultado"], item["dica"]) == ("nao_encontrado", "a1")
+    assert reservado(erp, "a1") == 0
+
+
+def test_quantidade_zero_ignora_so_o_item(erp, cena):
+    dv = cena
+    dv.pedido(1025, "6", itens=(("a1", 0), ("a2", 1), ("a1", None)))
+    rodar(erp, dv)
+    itens = livro(erp, 1025)["itens"]
+    assert [i["resultado"] for i in itens] == ["quantidade", "pecas", "quantidade"]
+    assert reservado(erp, "a1") == 0 and reservado(erp, "a2") == 1
+
+
+def test_mesma_peca_duas_vezes_no_pedido_vira_uma_linha_somada(erp, cena):
+    for s in ("a075", "b1"):
+        produto(erp, s, 9)
+    kit(erp, "m1", ("b1", 1), ("a075", 1))
+    dv = cena
+    dv.pedido(1026, "6", itens=(("m1", 2), ("a075", 1)))
+    rodar(erp, dv)
+    assert pecas(erp, 1026) == {"a075": "3", "b1": "2"}
+    assert reservas(erp, "a075") == [(3, "Reserva pedido 1026")]
+
+
+def test_peca_em_conferencia_nao_reserva_e_liberar_nunca_e_barrado(erp, cena):
+    produto(erp, "p9", 3)
+
+    def origem(estado):
+        with erp.connection() as db:
+            db.execute(
+                "INSERT OR REPLACE INTO catalog_origin VALUES (?,?)",
+                (
+                    "p9",
+                    json.dumps({"catalog_state": estado, "stock_state": "known", "sellable": True}),
+                ),
+            )
+
+    origem("review")
+    dv = cena
+    dv.pedido(1027, "6", itens=(("p9", 1),))
+    rodar(erp, dv)
+    assert livro(erp, 1027)["itens"][0]["resultado"] == "conferencia"
+    assert reservado(erp, "p9") == 0
+    origem("ready")
+    rodar(erp, dv)
+    assert reservado(erp, "p9") == 1
+    origem("review")  # a peça viva entra em conferência: o sair tira mesmo assim
+    dv.troca(1027, 6, 15)
+    rodar(erp, dv)
+    assert reservado(erp, "p9") == 0 and pendente(erp, 1027) is None
+
+
+def test_tag_trocada_no_erp_leva_a_reserva_junto(erp, cena):
+    produto(erp, "c100", 3)
+    dv = cena
+    dv.pedido(1028, "6", itens=(("c100", 1),))
+    rodar(erp, dv)
+    feito = erp.command(
+        str(uuid4()), "product.retag", {"skus": ["c100"], "tag": "us", "tags": TAGS}
+    )
+    assert feito["ok"] == 1
+    assert pecas(erp, 1028) == {"c100.us": "1"} and reservado(erp, "c100.us") == 1
+    dv.troca(1028, 6, 15)
+    rodar(erp, dv)
+    assert reservado(erp, "c100.us") == 0
+    assert reservas(erp, "c100.us")[-1] == (
+        -1,
+        "Reserva pedido 1028 saiu: Em aberto → Em andamento",
+    )
+    dv.pedido(1029, "6", itens=(("c100", 1),))  # pedido novo com o código antigo
+    rodar(erp, dv)
+    assert livro(erp, 1029)["itens"][0]["resultado"] == "nao_encontrado"
+
+
+# --------------------------------------------------------------- troca perdida e acerto
+
+
+def test_troca_perdida_no_historico_e_aplicada_antes_da_linha(erp, cena):
+    dv = cena
+    dv.pedido(1030, "6")
+    rodar(erp, dv)
+    assert reservado(erp, "a1") == 1
+    dv.troca(1030, 15, 83953)  # a 6→15 se perdeu (disjuntor)
+    rodar(erp, dv)
+    assert reservado(erp, "a1") == 0
+    motivo = reservas(erp, "a1")[-1][1]
+    assert motivo == (
+        "Reserva pedido 1030 saiu: Em aberto → Entregue (troca perdida: Em aberto → Em andamento,"
+        " achada em Em andamento → Entregue)"
+    )
+    ultimo = eventos(erp, 1030)[-1]
+    perdida = json.loads(ultimo["perdida"])
+    assert (perdida["de"], perdida["efeito"], perdida["fonte"]) == ("6", "sai", "quadro")
+    assert ultimo["efeito"] == "sai"
+
+
+def test_troca_perdida_sem_livro_pelo_anterior_do_historico(erp, cena):
+    dv = cena
+    dv.pedido(1031, "15")
+    dv.troca(1031, 15, 9)
+    dv.troca(1031, 21, 83953)  # perdida 9→21 = 9→6→21: viva; depois 21→83953 sem caixinha
+    r = rodar(erp, dv)
+    assert reservado(erp, "a1") == 1
+    assert [x["bling_id"] for x in r["listas"]["vivas_fora"]] == [1031]
+
+
+def test_regra_d_com_o_caminho_no_motivo_e_no_evento(erp, cena):
+    dv = cena
+    dv.pedido(1032, "9", criado_em="2026-12-05T00:00:00+00:00")
+    dv.troca(1032, 9, 21)  # o exemplo do dono: Atendido → Em digitação = 9→6→21, viva
+    rodar(erp, dv)
+    assert reservado(erp, "a1") == 1
+    ultimo = eventos(erp, 1032)[-1]
+    caminho = json.loads(ultimo["caminho"])
+    assert (ultimo["fonte"], caminho["caminho"]) == ("caminho", ["9", "6", "21"])
+    assert [p["efeito"] for p in caminho["passos"]] == ["nasce", "nada"]
+    dv.troca(1032, 21, 9)  # 3 menores: continua + alerta
+    rodar(erp, dv)
+    dv.troca(1032, 9, 12, acoes=None)  # sem linha: 9→6→12, sai, com o caminho no motivo
+    rodar(erp, dv)
+    assert reservado(erp, "a1") == 0
+    assert "(pelo quadro: Atendido → Em aberto → Cancelado)" in reservas(erp, "a1")[-1][1]
+    agora = datetime.now(UTC)  # os eventos têm a hora de verdade (erp.now)
+    dados = rp.relatorio_do_dia(erp, agora.date().isoformat(), agora=agora)
+    assert [x["bling_id"] for x in dados["trocas_caminho"]] == [1032, 1032]
+    assert [x["bling_id"] for x in dados["trocas_alerta"]] == [1032]
+
+
+def test_regra_d_sem_caminho_unico_continua_e_alerta(erp, cena):
+    dv = cena
+    dv.pedido(1034, "21", criado_em="2026-11-01T00:00:00+00:00")
+    dv.troca(1034, 21, 6)
+    rodar(erp, dv)
+    assert reservado(erp, "a1") == 1
+    dv.troca(1034, 6, 83957)  # 2 menores (antes: saía): continua + alerta
+    r = rodar(erp, dv)
+    assert reservado(erp, "a1") == 1
+    assert livro(erp, 1034)["alerta"].startswith("fora do quadro: Em aberto → Aguardando Devolução")
+    assert eventos(erp, 1034)[-1]["efeito"] == "alerta"
+    assert [a["bling_id"] for a in r["listas"]["alertas"]] == [1034]
+    dv.pedido(1035, "84677", itens=(("a2", 1),))
+    dv.troca(1035, 84677, 83956)  # Manutenção → Perdimento: caminho único sem caixinha
+    rodar(erp, dv)
+    ultimo = eventos(erp, 1035)[-1]
+    assert (ultimo["efeito"], ultimo["fonte"]) == ("nada", "caminho")
+
+
+def test_inativa_com_caixinha_sai_e_sem_viva_nao_mexe(erp, cena):
+    dv = cena
+    dv.pedido(1036, "6")
+    rodar(erp, dv)
+    dv.troca(1036, 6, 9)  # Inativa, Retornar
+    rodar(erp, dv)
+    assert reservado(erp, "a1") == 0
+    dv.pedido(1037, "15")
+    dv.troca(1037, 15, 21)  # Inativa, Retornar, sem viva
+    rodar(erp, dv)
+    assert reservado(erp, "a1") == 0 and eventos(erp, 1037)[-1]["efeito"] == "sem_viva"
+
+
+def test_regra_e_chega_em_outra_situacao_nao_reserva(erp, cena):
+    dv = cena
+    dv.pedido(1040, "21")  # novo em Em digitação
+    rodar(erp, dv)
+    assert reservado(erp, "a1") == 0 and livro(erp, 1040) is None
+    dv.troca(1040, 21, 6)
+    rodar(erp, dv)
+    assert reservado(erp, "a1") == 1
+    dv.pedido(1041, "6", itens=(("a2", 1),))
+    dv.troca(1041, 6, 21)  # 1ª linha de pedido não visto: nasceu em Em aberto
+    rodar(erp, dv)
+    assert reservado(erp, "a2") == 1 and livro(erp, 1041)["nasceu_origem"] == "novo"
+
+
+def test_acerto_pela_situacao_do_davinci_em_15_minutos(erp, cena):
+    dv = cena
+    dv.pedido(1050, "6")
+    rodar(erp, dv)
+    dv.troca(1050, 6, 9)
+    rodar(erp, dv)
+    assert reservado(erp, "a1") == 0
+    dv.pedidos[1050]["situacao"] = "6"  # a 9→6 da Margem pulada pelo disjuntor
+    rodar(erp, dv, T0)
+    rodar(erp, dv, T0 + timedelta(minutes=10))
+    assert reservado(erp, "a1") == 0
+    r = rodar(erp, dv, T0 + timedelta(minutes=16))
+    assert r["acertos"] == 1 and reservado(erp, "a1") == 1
+    ultimo = eventos(erp, 1050)[-1]
+    assert (ultimo["origem"], ultimo["efeito"]) == ("conferencia", "nasce")
+    rodar(erp, dv, T0 + timedelta(minutes=40))
+    assert len(reservas(erp, "a1")) == 3
+    with erp.connection() as db:
+        assert not db.execute("SELECT 1 FROM reserva_pedidos_divergencias").fetchone()
+
+
+def test_acerto_tira_a_reserva_de_quem_saiu_de_em_aberto_sem_linha(erp, cena):
+    dv = cena
+    dv.pedido(1051, "6")
+    rodar(erp, dv)
+    dv.pedidos[1051]["situacao"] = "15"  # UPDATE direto da NF (sem linha no histórico)
+    rodar(erp, dv, T0)
+    assert reservado(erp, "a1") == 1
+    rodar(erp, dv, T0 + timedelta(minutes=15, seconds=1))
+    assert reservado(erp, "a1") == 0
+    assert "pela situação do DaVinci" in reservas(erp, "a1")[-1][1]
+
+
+def test_linha_que_chega_antes_dos_15_minutos_decide(erp, cena):
+    dv = cena
+    dv.pedido(1052, "6")
+    rodar(erp, dv)
+    dv.pedidos[1052]["situacao"] = "15"
+    rodar(erp, dv, T0)
+    dv.troca(1052, 6, 15)
+    rodar(erp, dv, T0 + timedelta(minutes=5))
+    rodar(erp, dv, T0 + timedelta(minutes=20))
+    assert reservado(erp, "a1") == 0
+    assert [e["origem"] for e in eventos(erp, 1052)] == ["novo", "historico"]
+
+
+def test_excluido_com_reserva_viva_so_vai_para_a_lista(erp, cena):
+    dv = cena
+    dv.pedido(1053, "6")
+    rodar(erp, dv)
+    dv.pedidos[1053]["situacao"] = "excluido"
+    r = rodar(erp, dv, T0 + timedelta(hours=1))
+    assert reservado(erp, "a1") == 1 and r["listas"]["excluidos"] == [1053]
+    del dv.pedidos[1053]
+    r = rodar(erp, dv, T0 + timedelta(hours=2))
+    assert reservado(erp, "a1") == 1 and r["listas"]["sumidos"] == [1053]
+
+
+# --------------------------------------------------------------- falha e refazer (D14)
+
+
+def test_falha_segura_o_pedido_e_o_replay_refaz_pelo_historico_inteiro(erp, cena, monkeypatch):
+    dv = cena
+    dv.pedido(1060, "6")
+    rodar(erp, dv)
+    dv.troca(1060, 6, 9)
+    rodar(erp, dv)
+    assert reservado(erp, "a1") == 0
+    original, falhas = erp.move, {"n": 1}
+
+    def move(*args, **kwargs):
+        if falhas["n"] and args[5] > 0:
+            falhas["n"] -= 1
+            raise ERPError("teste", "falha de teste")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(erp, "move", move)
+    dv.troca(1060, 9, 6)
+    dv.troca(1060, 6, 21)
+    dv.troca(1060, 21, 15)
+    dv.pedido(1061, "6", itens=(("a2", 1),))  # outro pedido segue
+    r = rodar(erp, dv, T0)
+    assert r["segurados"] == 1 and r["seguradas_puladas"] == 2
+    assert reservado(erp, "a1") == 0 and reservado(erp, "a2") == 1
+    assert meta(erp)["cursor"] == 4
+    p = pendente(erp, 1060)
+    assert (p["tentativas"], p["desde_hist"], p["passo"]) == (1, 2, "historico")
+    rodar(erp, dv, T0 + timedelta(seconds=30))  # ainda não venceu
+    assert pendente(erp, 1060)["tentativas"] == 1
+    r = rodar(erp, dv, T0 + timedelta(seconds=61))
+    assert r["refeitos"] == 1 and pendente(erp, 1060) is None
+    assert reservado(erp, "a1") == 0 and len(reservas(erp, "a1")) == 2
+    replay = [e["hist_id"] for e in eventos(erp, 1060) if e["efeito"] == "replay"]
+    assert replay == [2, 3, 4]
+
+
+def test_falha_sem_limite_espera_dobrando_ate_uma_hora_e_entra_no_relatorio(erp, cena, monkeypatch):
+    dv = cena
+    original = erp.move
+
+    def move(*args, **kwargs):
+        if args[2] == "a2":
+            raise ERPError("teste", "falha de teste")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(erp, "move", move)
+    dv.pedido(1062, "6", itens=(("a2", 1),))
+    agora, esperas = T0, []
+    for _ in range(8):
+        rodar(erp, dv, agora)
+        p = pendente(erp, 1062)
+        proxima = datetime.fromisoformat(p["proxima_em"])
+        esperas.append(int((proxima - agora).total_seconds()))
+        agora = proxima
+    assert esperas == [60, 120, 240, 480, 960, 1920, 3600, 3600]
+    assert pendente(erp, 1062)["tentativas"] == 8
+    dados = rp.relatorio_do_dia(erp, "2026-12-07", agora=agora)
+    assert [x["bling_id"] for x in dados["esperando_refazer"]] == [1062]
+    assert "1 pedidos esperando refazer" in dados["texto"]
+    assert rp.refazer_agora(erp, agora) == 1
+    monkeypatch.setattr(erp, "move", original)
+    rodar(erp, dv, agora)
+    assert pendente(erp, 1062) is None and reservado(erp, "a2") == 1
+
+
+def test_pedido_sem_livro_segurado_duas_vezes_nao_esbarra_na_chave(erp, cena):
+    dv = cena
+    dv.pedido(1063, "15")
+    dv.troca(1063, 15, 83953)
+    rodar(erp, dv)
+    segurar_agora(erp, 1063)
+    assert rodar(erp, dv)["refeitos"] == 1
+    dv.troca(1063, 83953, 83957)
+    rodar(erp, dv)
+    segurar_agora(erp, 1063, agora=T0 + timedelta(minutes=1))
+    r = rodar(erp, dv, T0 + timedelta(minutes=1))
+    assert r["refeitos"] == 1 and pendente(erp, 1063) is None
+
+
+# --------------------------------------------------------------- a chave e as travas
+
+
+def test_chave_desligada_ou_pausada_nao_faz_nada(erp):
+    produto(erp, "a1", 5)
+    dv = Davinci()
+    dv.pedido(1070, "6")
+    assert rodar(erp, dv) == {"em": iso(T0), "estado": "desligada"}
+    assert dv.leituras == [] and eventos(erp) == []
+    ligar(erp)
+    with erp.connection() as db:
+        db.execute("UPDATE reserva_pedidos_meta SET estado='pausada'")
+    assert rodar(erp, dv)["estado"] == "pausada"
+    assert dv.leituras == [] and reservado(erp, "a1") == 0 and meta(erp)["cursor"] == 0
+    payload = rp._payload(G, 1070, "1070", "nasce", 0, [], {"origem": "novo", "para": "6"})
+    with pytest.raises(ERPError) as recusa:
+        erp.command("x1", "stock.reserva.pedido", payload)
+    assert recusa.value.code == "reserva_desligada"
+    with erp.connection() as db:
+        db.execute("UPDATE reserva_pedidos_meta SET estado='ligada'")
+    outra = {**payload, "gravacao": "outra"}
+    with pytest.raises(ERPError) as recusa:
+        erp.command("x2", "stock.reserva.pedido", outra)
+    assert recusa.value.code == "reserva_desligada"
+
+
+def test_leitura_sem_as_caixinhas_da_m543_nao_decide_nada(erp, cena):
+    dv = cena
+    dv.pedido(1074, "6")
+    dv._quadro = lambda: []
+    with pytest.raises(ERPError):
+        rodar(erp, dv)
+    dv._quadro = lambda: [{"de": 6, "para": 9, "ee": False, "le": True, "ativa": False}]
+    with pytest.raises(ERPError) as recusa:
+        rodar(erp, dv)
+    assert "M-543" in recusa.value.message
+    assert reservado(erp, "a1") == 0 and eventos(erp) == [] and meta(erp)["cursor"] == 0
+
+
+def test_duas_rodadas_ao_mesmo_tempo_a_segunda_pula(erp, cena):
+    dv = cena
+    dv.pedido(1071, "6")
+    with rp.trava_da_rodada(erp):
+        assert rodar(erp, dv)["estado"] == "ocupada"
+    assert dv.leituras == [] and reservado(erp, "a1") == 0
+    with rp.trava_da_rodada(erp), pytest.raises(rp.RodadaOcupadaError):
+        with rp.trava_da_rodada(erp, esperar=0.1):
+            pass
+
+
+def test_desfazer_no_meio_da_rodada_nao_e_religado_pelo_fim_dela(erp, cena):
+    dv = cena
+    dv.pedido(1072, "6")
+    dv.troca(1072, 6, 21)
+
+    def desfaz():
+        with erp.connection() as db:
+            db.execute("UPDATE reserva_pedidos_meta SET estado='desligada'")
+
+    dv.antes_de_responder = desfaz
+    rodar(erp, dv)
+    m = meta(erp)
+    assert m["estado"] == "desligada" and m["cursor"] == 0 and reservado(erp, "a1") == 0
+
+
+def test_loja_trocada_para_o_erp_pausa_o_motor(erp, cena):
+    with erp.connection() as db:
+        colunas = [r[1] for r in db.execute("PRAGMA table_info(ingest_accounts)")]
+        valores = {"channel": "ml", "store": "c", "enabled": 1, "authority": "own", "failures": 0}
+        db.execute(
+            f"INSERT INTO ingest_accounts({','.join(colunas)}) "  # noqa: S608
+            f"VALUES ({','.join('?' * len(colunas))})",
+            [valores.get(c, "2026-12-07") for c in colunas],
+        )
+    dv = cena
+    dv.pedido(1073, "6")
+    r = rodar(erp, dv)
+    assert r["estado"] == "pausada" and "loja trocada" in r["pausada"]
+    assert meta(erp)["estado"] == "pausada" and reservado(erp, "a1") == 0
+
+
+def test_comando_de_reserva_nunca_pela_porta_http(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from app.erp_local.api import create_app
+
+    with TestClient(create_app(tmp_path / "api.sqlite3"), base_url="http://127.0.0.1:8765") as c:
+        for kind in rp.COMMANDS:
+            r = c.post(
+                "/api/erp-local/commands",
+                json={"operation_key": str(uuid4()), "kind": kind, "payload": {}},
+                headers={"X-ERP-Local": "1"},
+            )
+            assert (r.status_code, r.json()["code"]) == (403, "comando_interno"), kind
+
+
+# --------------------------------------------------------------- Disponível negativo e release
+
+
+def test_disponivel_negativo_e_o_release_sem_achado(erp, cena):
+    produto(erp, "z0", 0)
+    dv = cena
+    dv.pedido(1080, "6", itens=(("z0", 1),))
+    rodar(erp, dv)
+    produto_z = next(p for p in erp.snapshot()["products"] if p["sku"] == "z0")
+    geral = next(b for b in produto_z["balances"] if b["depot"] == "geral")
+    assert (geral["physical"], geral["reserved"], geral["available"]) == ("0", "1", "-1")
+    achados = set(release.inspect_database(erp.database)["issues"])
+    assert (
+        not {"negative_reservation", "stock_ledger_mismatch", "reserva_pedidos_mismatch"} & achados
+    )
+    with erp.connection() as db:
+        db.execute("DELETE FROM reserva_pedidos_pecas WHERE sku='z0'")
+    assert "reserva_pedidos_mismatch" in release.inspect_database(erp.database)["issues"]
+
+
+def test_release_sem_achado_com_a_chave_desligada(erp):
+    with erp.connection() as db:
+        db.execute(
+            "INSERT INTO reserva_pedidos(bling_id,numero,estado,itens,atualizado_em) "
+            "VALUES (1,'1','viva','[]','x')"
+        )
+        db.execute("INSERT INTO reserva_pedidos_pecas VALUES (1,'demo.fone','9')")
+    assert "reserva_pedidos_mismatch" not in release.inspect_database(erp.database)["issues"]
+    ligar(erp)
+    assert "reserva_pedidos_mismatch" in release.inspect_database(erp.database)["issues"]
+
+
+# --------------------------------------------------------------- relatório do dia
+
+
+def test_relatorio_do_dia_sai_uma_vez_depois_das_10h50(erp, cena):
+    produto(erp, "z1", 0)
+    dv = cena
+    dv.pedido(1090, "6", itens=(("a1", 2), ("z1", 1), ("x9", 1)))
+    rodar(erp, dv)
+    with erp.connection() as db:
+        db.execute(
+            "UPDATE reserva_pedidos_copia_m540 SET antes=? WHERE gravacao=?",
+            (json.dumps({"a1": ["5", "4"]}), G),
+        )
+    assert rodar(erp, dv, T0 + timedelta(hours=1, minutes=49)).get("relatorio") is None
+    r = rodar(erp, dv, T0 + timedelta(hours=1, minutes=51))
+    assert r["relatorio"]["dia"] == "2026-12-07"
+    assert rodar(erp, dv, T0 + timedelta(hours=2)).get("relatorio") is None
+    with erp.connection() as db:
+        estado, dados = rp.relatorio_guardado(db, "2026-12-07")
+    assert estado == "ligada"
+    assert dados["reservado"]["antes"] == "4" and dados["reservado"]["depois"] == "3"
+    assert {m["codigo"] for m in dados["mudaram"]} == {"a1", "z1"}
+    assert [n["codigo"] for n in dados["nao_encontrados"]] == ["x9"]
+    assert [d["codigo"] for d in dados["disponivel_negativo"]] == ["z1"]
+    assert dados["por_situacao"]["6"]["pedidos"] == 1
+    assert dados["vivas_permitidas"] == ["6", "21", "83962"]
+    assert dados["quadro"]["lancar"] == 3 and dados["quadro_sem_lancar"] is False
+    assert dados["texto"].startswith("Reserva pelos pedidos (ERP) 07/12: Reservado 4 → 3")
+    arquivo = erp.database.parent / "reserva-pedidos-2026-12-07.json"
+    assert json.loads(arquivo.read_text(encoding="utf-8"))["dia"] == "2026-12-07"
+    # No dia seguinte o "antes" é a foto deste.
+    amanha = rp.relatorio_do_dia(erp, "2026-12-08", agora=T0 + timedelta(days=1, hours=2))
+    assert amanha["reservado"]["antes"] == "3" and amanha["mudaram_total"] == 0
+
+
+def test_relatorio_com_a_chave_pausada_e_nada_com_ela_desligada(erp, cena):
+    with erp.connection() as db:
+        db.execute("UPDATE reserva_pedidos_meta SET estado='pausada'")
+    r = rodar(erp, cena, T0 + timedelta(hours=2))
+    assert "motor pausado desde" in r["relatorio"]["texto"]
+    with erp.connection() as db:
+        db.execute("UPDATE reserva_pedidos_meta SET estado='desligada',relatorio_dia=NULL")
+    assert rp.relatorio_do_dia(erp, "2026-12-09") is None
+
+
+# --------------------------------------------------------------- a API da correção (parte B)
+
+
+def test_ler_a_carga_da_m543_e_os_motivos_da_leitura():
+    perguntas = []
+
+    def leitor(colunas, copia, marco):
+        def reader(sql):
+            perguntas.append(sql)
+            if "information_schema" in sql:
+                return {"colunas": colunas, "copia": copia}
+            return {"marco": marco, "linhas": 38, "sem_marco": 0, "desfeita": False}
+
+        return reader
+
+    carga = rp.ler_carga_m543(leitor(True, True, MARCO), "davinci")
+    assert carga["marco"] == "2026-12-07T07:30:00.123456+00:00" and carga["linhas"] == 38
+    assert len(perguntas) == 2 and rp.COPIA_M543 in perguntas[1]
+    perguntas.clear()
+    carga = rp.ler_carga_m543(leitor(False, False, None), "davinci")
+    assert (carga["colunas"], carga["copia"], carga["marco"]) == (False, False, None)
+    assert len(perguntas) == 1
+    leitura = Davinci().correcao()
+    assert rp.motivos_da_leitura(leitura, MARCO) == []
+    assert rp.motivos_da_leitura(leitura, MARCO, colunas=False) == [
+        "o quadro não tem Retornar/Lançar reserva: publique a M-543 antes"
+    ]
+    assert "falta o marco" in rp.motivos_da_leitura(leitura, None)[0]
+    assert "depois desta leitura" in rp.motivos_da_leitura(leitura, "2026-12-08T00:00:00Z")[0]
+
+
+def test_correcao_grava_substitui_o_parado_e_desfaz(erp, monkeypatch):
+    monkeypatch.delenv(estoque_proprio.ENV, raising=False)
+    produto(erp, "a1")
+    produto(erp, "a2")
+    erp.command(str(uuid4()), "stock.mirror", {"sku": "a1", "physical": "5", "reserved": "2"})
+    erp.command(str(uuid4()), "stock.mirror", {"sku": "a2", "physical": "5", "reserved": "3"})
+    monkeypatch.setenv(estoque_proprio.ENV, "0")
+    dv = Davinci()
+    dv.pedido(1, "6", criado_em="2026-11-01T00:00:00+00:00")
+    dv.pedido(2, "6", itens=(("a2", 1),))
+    dv.troca(2, 6, 15)
+    dv.pedido(3, "21", criado_em="2026-11-01T00:00:00+00:00", numero="303")
+    dv.pedido(4, "21", itens=(("a2", 5),))  # criado depois do histórico em 21: regra e
+    dv.pedido(5, "6", itens=(("a2", 1),), criado_em="2026-11-01T00:00:00+00:00")
+    dv.troca(5, 6, 83957)  # sem linha, 2 menores: continua (a regra antiga tirava)
+    with erp.connection() as db:
+        assert rp.motivos_para_nao_gravar(db) == []
+    d = desejado(erp, dv)
+    assert {b: p["viva"] for b, p in d["pedidos"].items()} == {
+        1: True,
+        2: False,
+        3: True,
+        4: False,
+        5: True,
+    }
+    assert d["alvo"]["a1"] == 2 and d["alvo"]["a2"] == 1
+    assert "demo.kit" not in d["alvo"]
+    assert d["calculo"]["carga_m543_em"] == MARCO
+    assert d["caixinhas"]["por_fonte"] == {"copia": 1, "sem_caminho": 1}
+    assert [x["pedido"] for x in d["regra_d"]["alertas"]] == ["5"]
+    assert d["regra_antiga"]["mudam"] == [
+        {"bling_id": 5, "pedido": "5", "situacao": "83957", "antiga": "sem reserva", "nova": "viva"}
+    ]
+    g = rp.nova_gravacao(T0)
+    with rp.trava_da_rodada(erp, esperar=5):
+        rp.gravar_livro(erp, g, d, "teste")
+        feitos = rp.gravar_lotes(erp, g, "teste")
+        rp.ligar_gravacao(erp, g, d["calculo"], "teste")
+        resumo = rp.rodada(erp, dv, trava_tomada=True, agora=T0, schema="davinci")
+    assert feitos == {"codigos": 2, "zerados": 2, "linhas": 3}
+    assert resumo["comandos"] == 0  # as mesmas linhas não somam
+    assert saldo(erp, "a1") == (5, 2) and saldo(erp, "a2") == (5, 1)
+    assert [r for r in reservas(erp, "a1") if r[1] != "Espelho do Bling"] == [
+        (-2, "M-540: tira o Reservado parado (era 2)"),
+        (1, "Reserva pedido 1"),
+        (1, "Reserva pedido 303"),
+    ]
+    m = meta(erp)
+    assert (m["estado"], m["carga_m543_em"]) == ("ligada", MARCO)
+    evento = next(e for e in eventos(erp, 2) if e["origem"] == "correcao")
+    assert (evento["efeito"], evento["fonte"]) == ("sai", "copia")
+    with erp.connection() as db:
+        assert rp.invariante(db) == []
+        assert rp.motivos_para_nao_gravar(db)
+    # Dias de motor e uma Saída de outro no meio: o desfazer preserva o que outros gravaram.
+    dv.troca(1, 6, 15)
+    rodar(erp, dv)
+    erp.command(
+        str(uuid4()), "stock.own.post", {"sku": "a1", "type": "S", "quantity": 1, "note": None}
+    )
+    with rp.trava_da_rodada(erp, esperar=5):
+        plano = rp.desfazer_gravacao(erp, "teste")
+        assert plano["estado"] == "simulado"
+        feito = rp.desfazer_gravacao(erp, "teste", gravar=True)
+    assert feito["estado"] == "desfeito"
+    assert saldo(erp, "a1") == (4, 2) and saldo(erp, "a2") == (5, 3)
+    assert meta(erp)["estado"] == "desligada"
+    assert livro(erp, 1)["estado"] == "desfeita" and pecas(erp, 3) == {}
+    # Gravar de novo funciona (gravação nova: sem conflito de hist_id nem de chave).
+    d = desejado(erp, dv)
+    g2 = rp.nova_gravacao(T0 + timedelta(hours=1))
+    with rp.trava_da_rodada(erp, esperar=5):
+        rp.gravar_livro(erp, g2, d, "teste")
+        rp.gravar_lotes(erp, g2, "teste")
+        rp.ligar_gravacao(erp, g2, d["calculo"], "teste")
+    assert saldo(erp, "a1") == (4, 1) and meta(erp)["gravacao"] == g2
+
+
+def test_ligar_sem_o_marco_da_carga_da_m543_para(erp, monkeypatch):
+    monkeypatch.setenv(estoque_proprio.ENV, "0")
+    dv = Davinci()
+    d = desejado(erp, dv, marco=None)
+    assert d["calculo"]["carga_m543_em"] is None and "sem o marco" in d["avisos"][0]
+    g = rp.nova_gravacao(T0)
+    with rp.trava_da_rodada(erp, esperar=5):
+        rp.gravar_livro(erp, g, d, "teste")
+        rp.gravar_lotes(erp, g, "teste")
+        with pytest.raises(ERPError) as recusa:
+            rp.ligar_gravacao(erp, g, d["calculo"], "teste")
+    assert "marco da carga da M-543" in recusa.value.message
+    assert meta(erp)["estado"] == "desligada"
+
+
+def test_pausar_e_retomar_so_nos_estados_certos(erp):
+    with pytest.raises(ERPError):
+        rp.pausar(erp, "teste")
+    ligar(erp)
+    assert rp.pausar(erp, "teste") == {"estado": "pausada"}
+    assert rp.retomar(erp, "teste") == {"estado": "ligada"}
+    with pytest.raises(ERPError):
+        rp.retomar(erp, "teste")
+    with erp.connection() as db:
+        db.execute("UPDATE reserva_pedidos_meta SET estado='pausada'")
+        db.execute("UPDATE reserva_pedidos_copia_m540 SET estado='desfeita'")
+    with pytest.raises(ERPError):
+        rp.retomar(erp, "teste")
+
+
+def test_correcao_recusa_sem_a_chave_desligada_e_produto_que_nao_e_simples(erp):
+    with pytest.raises(ERPError) as recusa:
+        erp.command(
+            "k1",
+            "stock.reserva.ajuste",
+            {"sku": "demo.kit", "alvo": "0", "motivo": "x", "gravacao": G},
+        )
+    assert recusa.value.code == "reserva_simples"
+    ligar(erp)
+    with pytest.raises(ERPError) as recusa:
+        erp.command(
+            "k2",
+            "stock.reserva.ajuste",
+            {"sku": "demo.fone", "alvo": "0", "motivo": "x", "gravacao": G},
+        )
+    assert recusa.value.code == "reserva_ligada"

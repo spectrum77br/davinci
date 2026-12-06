@@ -74,6 +74,13 @@ def inspect_database(path):
             issues.append("stock_ledger_mismatch")
         if any(v[1] < 0 for v in balances.values()):
             issues.append("negative_reservation")
+        if "reserva_pedidos_meta" in tables:
+            from app.erp_local import reserva_pedidos
+
+            # M-540: with the reservation by the orders on (or paused), each simple product's
+            # Reservado is the sum of the live parts in the orders' book.
+            if reserva_pedidos.do_livro(db) and reserva_pedidos.invariante(db):
+                issues.append("reserva_pedidos_mismatch")
         if db.execute("SELECT 1 FROM events WHERE result IS NULL LIMIT 1").fetchone():
             issues.append("unfinished_event")
         status_for = {

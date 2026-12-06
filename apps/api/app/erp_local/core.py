@@ -12,7 +12,7 @@ import re
 import sqlite3
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 from uuid import uuid4
 
@@ -84,6 +84,13 @@ def duplicate_sku(typed, taken: str) -> ERPError:
 def total(items) -> str:
     amount = sum((Decimal(i["quantity"]) * Decimal(i["unit_price"]) for i in items), Decimal(0))
     return str(amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
+
+def _floor(amount: Decimal, per_kit: Decimal) -> Decimal:
+    """How many whole kits `amount` of a part makes, rounded down (toward minus infinity), never
+    "-0"."""
+    whole = (amount / per_kit).quantize(Decimal(1), rounding=ROUND_FLOOR)
+    return whole if whole != 0 else Decimal(0)
 
 
 def available_total(balances) -> Decimal | None:
@@ -185,6 +192,7 @@ class LocalERP:
             production,
             proposals,
             recipient_capture,
+            reserva_pedidos,
             returns,
             sellers,
             stock_allocation,
@@ -241,6 +249,7 @@ class LocalERP:
                 + native_orders.SCHEMA
                 + stock_allocation.SCHEMA
                 + order_items.SCHEMA
+                + reserva_pedidos.SCHEMA
             )
             version = db.execute("SELECT version FROM erp_local_meta").fetchone()
             if version and version[0] != 1:
@@ -300,7 +309,13 @@ class LocalERP:
 
         ensure_accounts(self, db)
         ensure_schedules(db)
-        capture_stock_changes(self, db, operation_key)
+        from app.erp_local import reserva_pedidos
+
+        # M-540 (06/12/2026): the reservation by the orders writes no listing preview
+        # (stock_intents): ~900 thousand rows a day while the channels are in shadow mode. The day
+        # they leave it, the preview has to be computed again or this exception taken out.
+        if kind not in reserva_pedidos.SEM_PREVIA:
+            capture_stock_changes(self, db, operation_key)
         from app.erp_local.bling_compat import capture_events, capture_stock_events
 
         capture_events(self, db, kind, payload, result)
@@ -341,7 +356,25 @@ class LocalERP:
         ).fetchone()
         return (Decimal(row[0]), Decimal(row[1])) if row else (Decimal(0), Decimal(0))
 
-    def move(self, db, key, sku, depot, physical, reserved, reason, unit_cost=None):
+    def move(
+        self,
+        db,
+        key,
+        sku,
+        depot,
+        physical,
+        reserved,
+        reason,
+        unit_cost=None,
+        *,
+        livre_negativo=False,
+    ):
+        """M-540 (06/12/2026): `livre_negativo` lets the available (physical − reserved) go below
+        zero: the reservation by the orders is never refused by the balance (the product goes to
+        the list instead), and the mirror's physical is not held back by it. Taking a reservation
+        out with it (physical 0, reserved < 0) is never stopped by the product's review either: a
+        part that went into review after the order reserved it would hold the reservation for good.
+        Kits, services and a reserved below zero are refused as always."""
         unit_cost = str(unit_cost) if unit_cost is not None else None
         self.depot(db, depot)
         kind = self.product(db, sku)["kind"]
@@ -349,12 +382,13 @@ class LocalERP:
             raise ERPError("service_stock", "Serviço não movimenta estoque: " + sku)
         if kind != "simple":
             raise ERPError("virtual_kit", "Movimente os componentes físicos do kit.")
+        releases = livre_negativo and physical == 0 and reserved < 0
         origin = self.origin(db, sku)
-        if origin and origin["catalog_state"] != "ready":
+        if not releases and origin and origin["catalog_state"] != "ready":
             raise ERPError(
                 "catalog_review", "Confira a identidade do produto antes de movimentar " + sku, 409
             )
-        if origin and origin["stock_state"] != "known":
+        if not releases and origin and origin["stock_state"] != "known":
             raise ERPError(
                 "stock_review", "Saldo de abertura pendente de conferência para " + sku, 409
             )
@@ -363,7 +397,10 @@ class LocalERP:
         if (
             new_physical < min(Decimal(0), old_physical)
             or new_reserved < 0
-            or new_physical - new_reserved < min(Decimal(0), old_physical - old_reserved)
+            or (
+                not livre_negativo
+                and new_physical - new_reserved < min(Decimal(0), old_physical - old_reserved)
+            )
         ):
             raise ERPError("insufficient_stock", f"Saldo livre insuficiente para {sku}.", 409)
         db.execute(
@@ -537,6 +574,11 @@ class LocalERP:
             from app.erp_local import bling_mirror
 
             return bling_mirror.apply_command(self, db, key, p)
+
+        from app.erp_local import reserva_pedidos
+
+        if kind in reserva_pedidos.COMMANDS:
+            return reserva_pedidos.apply(self, db, key, kind, p)
 
         if kind in {
             "catalog.follow.add",
@@ -1123,9 +1165,11 @@ class LocalERP:
                     (self.origin(db, part["sku"]) or {}).get("stock_state", "known") != "known"
                     for part in product["components"]
                 )
-                physical = min(v[0][0] // v[1] for v in values) if not unknown else None
+                # M-540: the floor, not Decimal's // (it truncates toward zero: -1 // 2 was "-0"
+                # and -3 // 2 was -1); the available of a part can be below zero now.
+                physical = min(_floor(v[0][0], v[1]) for v in values) if not unknown else None
                 available = (
-                    min((v[0][0] - v[0][1]) // v[1] for v in values) if not unknown else None
+                    min(_floor(v[0][0] - v[0][1], v[1]) for v in values) if not unknown else None
                 )
                 # This is derived capacity, not an independently reserved stock.
                 reserved = None
