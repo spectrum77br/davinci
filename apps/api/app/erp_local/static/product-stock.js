@@ -149,10 +149,18 @@ const sideReason=reason=>/bling/i.test(String(reason||''))?'Ajuste automático':
 // Saída pelo tipo, com "quem · observacao" (só o que houver) como texto. Ordem no mesmo lançamento:
 // transferências, manuais, vendas e o resto, com a mesma soma. Sem manuais na resposta, como antes.
 const manualNote=x=>[x.quem,x.observacao].map(v=>String(v??'').trim()).filter(Boolean).join(' · ');
+// M-540 (06/12/2026, pedido do dono: "Cada nascer/sair grava linha … visível no Histórico do produto"): com a
+// reserva pelos pedidos ligada no ERP, cada linha dela (`reserva` e `pedido`, só nas linhas da reserva pelos
+// pedidos) entra aqui com Entrada e Saída "—": o Físico não muda. A Observação tem o "V" do pedido e o motivo
+// com a quantidade, "Reserva pedido 312854 (+1)" ou "Reserva pedido 312854 saiu: Em aberto → Em andamento
+// (−1)"; a da correção que zera o Reservado parado vem sem pedido. A reserva do Espelho do Bling (sem
+// `reserva`) continua fora, como antes, e os totais Entradas e Saídas continuam só pelo Físico.
+const reserveNote=m=>{const r=Number(m.reserva);return `${String(m.reason||'').trim()} (${r>0?'+':'−'}${qty(Math.abs(r))})`;};
 function stockLines(items){
  const out=[];
  for(const m of items||[]){
-  const delta=Number(m.physical_delta);if(!delta)continue;
+  const delta=Number(m.physical_delta);
+  if(!delta){if(Number(m.reserva))out.push({...m,physical_delta:'0',order:'',transfer:'',pedido:String(m.pedido??''),reservaLinha:true});continue;}
   let left=Math.abs(delta);
   for(const t of m.transferencias||[]){const q=Math.min(left,Number(t.quantidade)||0);if(q<=0)continue;out.push({...m,physical_delta:String(Math.sign(delta)*q),order:'',transfer:String(t.observacao||''),created_at:t.lancada_em||m.created_at});left-=q;}
   // O tipo diz a coluna; um manual do outro sentido não cabe neste lançamento (a soma ficaria outra).
@@ -256,7 +264,9 @@ function sideStockPanel(shown,sku=sideStockSku,fromKit=sideStockFromKit){
  const held=h?.reserving?.length?`<tr class="p2-held-row"><td colspan="6" class="p2-held"><div class="held-list"><span class="p2-held-label">Reservado em</span>${heldOrders(h.reserving)}</div></td></tr>`:'';
  // A Observação numa linha só: o texto inteiro fica na dica (a venda tem a dela, no botão).
  const lines=[...(g?provLines(product.sku):[]),...(h?stockLines(h.items):[])];
- const moves=lines.map(m=>{const delta=Number(m.physical_delta),note=m.order?'':m.transfer||m.manual||sideReason(m.reason);return `<tr${m.provisorio?' data-provisorio':''}><td>${esc(when(m.created_at).replace(',',''))}</td><td class="p2-num">${delta>0?qty(delta):'—'}</td><td class="p2-num">${delta<0?qty(-delta):'—'}</td><td class="p2-obs"${note?` title="${esc(note)}"`:''}>${m.order?orderLink(m.order):esc(note)}</td></tr>`;}).join('')||empty(4,h?'Nenhum lançamento para este produto.':'Carregando os lançamentos…');
+ // M-540: a linha da reserva pelos pedidos leva o "V" do pedido antes do motivo (com a quantidade).
+ const obs=(m,note)=>m.reservaLinha?`${m.pedido?`${orderLink(m.pedido)} `:''}${esc(note)}`:m.order?orderLink(m.order):esc(note);
+ const moves=lines.map(m=>{const delta=Number(m.physical_delta),note=m.reservaLinha?reserveNote(m):m.order?'':m.transfer||m.manual||sideReason(m.reason);return `<tr${m.provisorio?' data-provisorio':''}${m.reservaLinha?' data-reserva':''}><td>${esc(when(m.created_at).replace(',',''))}</td><td class="p2-num">${delta>0?qty(delta):'—'}</td><td class="p2-num">${delta<0?qty(-delta):'—'}</td><td class="p2-obs"${note?` title="${esc(note)}"`:''}>${obs(m,note)}</td></tr>`;}).join('')||empty(4,h?'Nenhum lançamento para este produto.':'Carregando os lançamentos…');
  return `<aside class="p2-side" aria-label="Estoque do produto"><div class="p2-frame"><table class="p2-grid p2-facts">${cols}<tbody>${title}<tr class="p2-row">${tag}${facts}</tr>${held}</tbody></table><table class="p2-grid p2-moves"><colgroup><col class="p2-col-date"><col class="p2-col-qty"><col class="p2-col-qty"><col></colgroup><thead><tr><th>Data</th><th class="p2-num">Entrada</th><th class="p2-num">Saída</th><th>Observação</th></tr></thead><tbody>${moves}</tbody></table></div></aside>`;
 }
 

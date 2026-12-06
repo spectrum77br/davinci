@@ -7974,6 +7974,41 @@ test('M-42/M-254: the stock number opens the product stock on the right, without
  d.querySelector('nav [data-page=stock]').click();assert.ok(d.getElementById('stock-query'));assert.equal(d.querySelector('.p2-side'),null);
 });
 
+// M-540 (06/12/2026, pedido do dono: "Cada nascer/sair grava linha em movements … visível no Histórico do
+// produto"): com a reserva pelos pedidos ligada no ERP, as linhas dela (`reserva`, `pedido`) aparecem no estoque
+// do produto com Entrada e Saída "—", o "V" do pedido e o motivo com a quantidade; a da correção sem pedido vem
+// só com o motivo. A reserva do Espelho do Bling continua fora, e o "Reservado em" é o do livro.
+test('M-540: the orders\' reservation lines show with the V and the units, Entrada and Saída "—"; the mirror reservation stays out',async()=>{
+ const reserva=(id,created_at,delta,reason,pedido,kind='stock.reserva.pedido')=>({id,created_at,physical_delta:'0',reserved_delta:delta,reason,kind,depot:'geral',unit_cost:null,pedido,reserva:delta});
+ const moves={...p2Moves,bling:null,reserving:[{number:'312854',quantity:'1'}],total:6,items:[
+  reserva(12,'2026-12-07T12:00:00Z','-1','Reserva pedido 312001 saiu: Em aberto → Em andamento','312001'),
+  reserva(11,'2026-12-07T11:00:00Z','1','Reserva pedido 312854','312854'),
+  reserva(10,'2026-12-07T10:00:00Z','-3','M-540: tira o Reservado parado (era 3)',null,'stock.reserva.ajuste'),
+  ...p2Moves.items]};
+ const {document:d}=await p2Page({beforeOpen:tabelaEstoqueLigada,routes:{'/api/erp-local/stock-movements':(_,c)=>({body:{...moves,sku:new URL(c.url,'http://x').searchParams.get('sku')}})}});
+ d.querySelector('[data-stock-side="dg019.ra"]').click();await tick();
+ const side=d.querySelector('.p2-split > .p2-side'),table=side.querySelector('table.p2-moves');
+ assert.deepEqual([...table.querySelectorAll('tbody tr')].map(cellsOf),[
+  ['07/12/2026 09:00','—','—','V312001 Reserva pedido 312001 saiu: Em aberto → Em andamento (−1)'],
+  ['07/12/2026 08:00','—','—','V312854 Reserva pedido 312854 (+1)'],
+  ['07/12/2026 07:00','—','—','M-540: tira o Reservado parado (era 3) (−3)'],
+  // Como antes: a reserva do espelho (25/11, físico 0) não aparece; os totais seguem só o físico.
+  ['24/11/2026 11:44','—','5','Ajuste automático'],
+  ['05/11/2026 09:00','10','—','saldo e reserva de abertura'],
+ ]);
+ const rows=[...table.querySelectorAll('tbody tr[data-reserva]')];
+ assert.equal(rows.length,3);
+ assert.deepEqual(rows.map(r=>[...r.querySelectorAll('[data-open-order]')].map(b=>b.dataset.openOrder)),[['312001'],['312854'],[]],'o "V" abre o pedido');
+ assert.deepEqual(rows.map(r=>r.querySelector('.p2-obs').title),['Reserva pedido 312001 saiu: Em aberto → Em andamento (−1)','Reserva pedido 312854 (+1)','M-540: tira o Reservado parado (era 3) (−3)']);
+ assert.deepEqual([...side.querySelectorAll('.p2-fact')].slice(1,3).map(td=>td.querySelector('strong').textContent),['220','122'],'Entradas e Saídas só do físico');
+ const held=side.querySelector('.p2-held');
+ assert.equal(held.querySelector('.p2-held-label').textContent,'Reservado em');
+ assert.deepEqual([...held.querySelectorAll('[data-open-order]')].map(b=>b.dataset.openOrder),['312854']);
+ // stockLines: a linha da reserva sai com o físico 0 e a marca dela; sem `reserva` (o espelho), fica fora.
+ const {dom}=await setup({}),lines=dom.window.eval('stockLines')([moves.items[1],{...moves.items[1],reserva:undefined,pedido:undefined},p2Moves.items[0]]);
+ assert.deepEqual(JSON.parse(JSON.stringify(lines.map(l=>[l.physical_delta,l.pedido,l.reservaLinha,l.order]))),[['0','312854',true,'']]);
+});
+
 // M-130 (28/11/2026): o ERP recusa o SKU que só muda maiúscula/minúscula ou espaço nas pontas
 // (duplicate_sku, 409). A tela não decide nada: o "Novo produto" da página Produtos manda o código
 // como foi digitado e mostra a recusa do ERP como ela vem, sem reler a lista e sem apagar o que foi digitado.
