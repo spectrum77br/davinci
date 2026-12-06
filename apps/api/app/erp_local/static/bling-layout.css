@@ -569,6 +569,11 @@ html[data-tema] .p2-side .p2-moves:not(.p2-parts) .p2-col-qty{width:52px}
 .p2-mega-previa summary{cursor:pointer;color:rgb(107,114,128)}
 .p2-mega-previa ul{margin:4px 0 0;padding-left:18px}
 .p2-mega-previa .p2-tag-warning{margin:8px 0}
+/* M-529 (fechamento): "Criar pastas no MEGA…" no canto esquerdo do rodapé da prévia (era assim na sub-aba), e a
+   janela dele: os dois campos um embaixo do outro, os modelos em letra de máquina, como antes. Nenhuma cor nova. */
+.p2-mega-previa .form-footer [data-mega-pastas]{margin-right:auto}
+.p2-mega-pastas>label{margin:12px 0}
+.p2-mega-pastas textarea{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;line-height:17px;resize:vertical}
 /* M-231 (02/12/2026): Incluir ▾ (o item do menu como as linhas dos outros menus da barra) e a janela "Copiar
    produto", com as peças e as cores que a tela já tem: o campo só leitura no cinza dos travados do cadastro,
    a caixa da composição no cinza-claro dos filtros do Layout, "já existe" no verde da mensagem da Condição e

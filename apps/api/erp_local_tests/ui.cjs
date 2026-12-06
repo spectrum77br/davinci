@@ -6324,7 +6324,7 @@ test('M-529: MEGA refusals in plain words — not connected opens the login and 
  c.submit(form);await tick(12);
  assert.equal(logins,1);assert.deepEqual(c.posts('/api/pricing/mega/sync').map(x=>x.body),[{dry_run:true,only_missing:true}]);
  const previa=d.getElementById('p2-mega-previa');assert.ok(previa);
- assert.match(previa.textContent,/A conta MEGA ainda está sem pastas\./);
+ assert.equal(previa.querySelector('.p2-tag-warning').textContent,'A conta MEGA ainda está sem pastas: use "Criar pastas no MEGA" para montar a estrutura (marca → uma pasta por modelo) a partir dos seus produtos.');
  previa.querySelector('[data-dialog-close]').click();
  // O MEGA saiu da conta no meio: a recusa em português e o selo volta a "desconectado".
  await c.menu();c.mega().querySelector('[data-mega-recontar]').click();await tick(8);
@@ -6342,6 +6342,114 @@ test('M-529: MEGA refusals in plain words — not connected opens the login and 
  await x.menu();x.mega().querySelector('[data-mega-vincular]').click();await tick(8);
  assert.equal(x.notice(),'O MEGA não respondeu: timeout');assert.equal(x.document.getElementById('p2-mega-previa'),null);
  assert.equal(x.mega().querySelector('[data-mega-vincular]').textContent,'Vincular pastas pelo nome…','o botão volta');
+});
+
+// M-529 (fechamento): "Criar pastas no MEGA…", que ficava na prévia do Vincular da sub-aba Produtos da tela Vendas, no
+// rodapé da mesma prévia do Produtos 2: a janela com a pasta principal e os modelos sugeridos pelas linhas de Vendas
+// sem link de fotos (GET /api/pricing/products), o POST /api/pricing/mega/scaffold e a prévia de novo.
+const m529Linhas=[
+ {id:'l1',sku:'b001.12',name:'M2 listrada mala 12+18',department:'mala',fotos_url:null},
+ {id:'l2',sku:'b002.20',name:'M2 Lisa mala 20',department:'mala',fotos_url:''},
+ {id:'l3',sku:'b003.24',name:'M2 mala 24',department:'mala',fotos_url:null},
+ {id:'l4',sku:'b001.24',name:'M2 listrada mala 24',department:'mala',fotos_url:null},
+ {id:'l5',sku:'b009.20',name:'P7 Onda maleta 20',department:'mala',fotos_url:'https://mega.nz/folder/x'},
+ {id:'l6',sku:'b010.20',name:'  ',department:'celular',fotos_url:null},
+];
+const m529Previa=(pastas,ligar=0)=>({dry_run:true,root:'/',folders_total:pastas,matched_total:ligar,to_apply:ligar,applied:0,matched:[],ambiguous:[],unmatched_products:[],unmatched_folders:[],errors:[]});
+test('M-529: "Criar pastas no MEGA…" in the Vincular preview — the models suggested by the lines without a photo link, the main folder by their department, scaffold and the preview again',async()=>{
+ let previa=m529Previa(0),hold=null,criar={body:{brand_path:'/Malas',folders_created:3,applied:4,matched:[],unmatched_products:[{sku:'b030',name:'Mala P1'}],errors:[]}};
+ const c=await m529Page({
+  '/api/pricing/mega/sync':()=>({body:previa}),
+  '/api/pricing/products':{body:m529Linhas},
+  '/api/pricing/mega/scaffold':()=>hold?hold.then(()=>criar):criar,
+ }),d=c.document;
+ await c.menu();c.mega().querySelector('[data-mega-vincular]').click();await tick(8);
+ let pv=d.getElementById('p2-mega-previa');
+ assert.equal(pv.querySelector('.p2-tag-warning').textContent,'A conta MEGA ainda está sem pastas: use "Criar pastas no MEGA" para montar a estrutura (marca → uma pasta por modelo) a partir dos seus produtos.');
+ assert.deepEqual([...pv.querySelectorAll('.form-footer button')].map(b=>[b.textContent,b.disabled]),[['Criar pastas no MEGA…',false],['Fechar',false],['Ligar 0 produtos',true]]);
+ assert.equal(c.called('/api/pricing/products').length,0,'a prévia não lê as linhas');
+ // Abrir: lê as linhas de Vendas (uma vez) e sugere, sem gravar nada; a prévia continua embaixo.
+ pv.querySelector('[data-mega-pastas]').click();await tick(8);
+ const lidas=c.called('/api/pricing/products');
+ assert.equal(lidas.length,1);assert.equal(lidas[0].method,'GET');assert.equal(lidas[0].credentials,'same-origin');
+ let dialog=d.getElementById('p2-mega-pastas'),form=dialog.querySelector('form');
+ assert.ok(d.getElementById('p2-mega-previa'),'a prévia continua aberta');
+ assert.equal(dialog.querySelector('h2').textContent,'Criar pastas no MEGA');
+ assert.equal(dialog.querySelector('.p2-dialog-info').textContent,'Cria a pasta do departamento com uma subpasta por modelo (ex.: /Malas/M2 listrada, /Celular/Fossibot S7) e já preenche o link de fotos de todos os produtos daquele modelo. As fotos e vídeos podem ser adicionados depois — o link continua o mesmo.');
+ assert.deepEqual([...form.querySelectorAll('label')].map(l=>l.firstChild.textContent),['Pasta principal (departamento)','Modelos — uma pasta por linha (2); edite à vontade']);
+ const brand=field(form,'brand'),names=field(form,'names'),go=form.querySelector('[data-mega-criar]');
+ assert.equal(brand.value,'Malas','todas as sem link são da Mala');assert.equal(brand.placeholder,'Celular');
+ // Sem link: corta o tamanho/kit da mala, junta as repetidas e tira "M2" (começo de "M2 listrada").
+ assert.equal(names.value,'M2 listrada\nM2 Lisa');
+ assert.deepEqual([go.textContent,go.disabled],['Criar 2 pastas',false]);
+ assert.doesNotMatch(dialog.textContent,/Bling/);
+ assert.equal(c.posts('/api/pricing/mega/scaffold').length,0);
+ // Editar: a conta e o botão acompanham; sem pasta principal, desligado.
+ const digita=(el,v)=>{el.value=v;el.dispatchEvent(new c.dom.window.Event('input',{bubbles:true}));};
+ digita(names,'M2 listrada\n\n  M2 Lisa \nP7 Onda');
+ assert.equal(form.querySelector('[data-mega-pastas-conta]').textContent,'Modelos — uma pasta por linha (3); edite à vontade');
+ assert.deepEqual([go.textContent,go.disabled],['Criar 3 pastas',false]);
+ digita(brand,'  ');assert.ok(go.disabled);
+ c.submit(form);await tick();assert.equal(c.posts('/api/pricing/mega/scaffold').length,0,'sem pasta principal, nada vai');
+ digita(brand,'Malas');assert.ok(!go.disabled);
+ // Cancelar: nada gravado; abrir de novo mostra o que foi digitado, sem ler as linhas de novo.
+ dialog.querySelector('[data-dialog-close]').click();
+ assert.equal(d.getElementById('p2-mega-pastas'),null);assert.ok(d.getElementById('p2-mega-previa'));
+ d.getElementById('p2-mega-previa').querySelector('[data-mega-pastas]').click();await tick(8);
+ dialog=d.getElementById('p2-mega-pastas');form=dialog.querySelector('form');
+ assert.equal(c.called('/api/pricing/products').length,1);
+ assert.deepEqual([field(form,'brand').value,field(form,'names').value],['Malas','M2 listrada\n\n  M2 Lisa \nP7 Onda']);
+ // Criar: "Criando pastas…" enquanto cria (o 2º envio não sai); depois avisa, relê a lista e mostra a prévia de novo.
+ let solta;hold=new Promise(r=>{solta=r;});previa=m529Previa(3,4);
+ const listas=c.called('/api/produto-regras/lista').length,syncs=c.posts('/api/pricing/mega/sync').length;
+ c.submit(form);await tick();
+ const busy=form.querySelector('[data-mega-criar]');
+ assert.deepEqual([busy.textContent,busy.disabled],['Criando pastas…',true]);assert.ok(form.querySelector('[data-dialog-close]').disabled);
+ c.submit(form);await tick();
+ solta();await tick(12);hold=null;
+ const enviados=c.posts('/api/pricing/mega/scaffold');
+ assert.equal(enviados.length,1);assert.deepEqual(enviados[0].body,{brand:'Malas',names:['M2 listrada','M2 Lisa','P7 Onda']});assert.equal(enviados[0].credentials,'same-origin');
+ assert.equal(d.getElementById('p2-mega-pastas'),null);
+ assert.equal(c.notice(),'Estrutura criada no MEGA: 3 pastas em /Malas, 4 produtos receberam o link, 1 produto continua sem pasta.');
+ assert.ok(!d.getElementById('notice').classList.contains('error'));
+ assert.ok(c.called('/api/produto-regras/lista').length>listas,'a lista relê as pastas');
+ assert.deepEqual(c.posts('/api/pricing/mega/sync').slice(syncs).map(x=>x.body),[{dry_run:true,only_missing:true}]);
+ pv=d.getElementById('p2-mega-previa');
+ assert.equal(pv.querySelector('[data-mega-resumo]').textContent,'3 pastas no MEGA · 4 produtos casaram pelo nome · 4 vão ser ligados à pasta agora (quem já tem pasta não muda). Nada é gravado antes de você clicar em "Ligar".');
+ assert.equal(pv.querySelector('.p2-tag-warning'),null);
+ // Com avisos do MEGA: a mensagem diz quantas e as 3 primeiras.
+ criar={body:{brand_path:'/Malas',folders_created:1,applied:1,matched:[],unmatched_products:[],errors:['A: falhou','B: falhou','C: falhou','D: falhou']}};
+ pv.querySelector('[data-mega-pastas]').click();await tick(8);
+ c.submit(d.querySelector('#p2-mega-pastas form'));await tick(12);
+ assert.equal(c.notice(),'Estrutura criada com avisos: 1 pasta em /Malas, 1 produto recebeu o link. A: falhou; B: falhou; C: falhou');
+ assert.ok(d.getElementById('notice').classList.contains('error'));
+ // Recusa (o MEGA saiu da conta): a janela fica, com o aviso, e o botão volta.
+ criar={status:502,body:{detail:{code:'mega_sidecar',message:'not logged in'}}};
+ d.getElementById('p2-mega-previa').querySelector('[data-mega-pastas]').click();await tick(8);
+ form=d.querySelector('#p2-mega-pastas form');c.submit(form);await tick(8);
+ assert.ok(d.getElementById('p2-mega-pastas'),'a janela fica');
+ assert.equal(form.querySelector('.p2-dialog-error').textContent,'A conta MEGA não está conectada: clique em "MEGA desconectado — Conectar", no menu Configuração.');
+ assert.deepEqual([form.querySelector('[data-mega-criar]').textContent,form.querySelector('[data-mega-criar]').disabled],['Criar 3 pastas',false]);
+ // Linhas de departamentos diferentes: a pasta principal fica em branco (o botão desligado até digitar).
+ const m=await m529Page({
+  '/api/pricing/mega/sync':{body:m529Previa(0)},
+  '/api/pricing/products':{body:[...m529Linhas,{id:'c1',sku:'dg115',name:'uranyx Fossibot S7 8.128 - Preto',department:'celular',fotos_url:null},{id:'c2',sku:'dg116',name:'Kit A17 + acessórios',department:'celular'}]},
+ });
+ await m.menu();m.mega().querySelector('[data-mega-vincular]').click();await tick(8);
+ m.document.querySelector('#p2-mega-previa [data-mega-pastas]').click();await tick(8);
+ const mf=m.document.querySelector('#p2-mega-pastas form');
+ assert.deepEqual([field(mf,'brand').value,field(mf,'names').value],['','M2 listrada\nM2 Lisa\nFossibot S7\nKit A17']);
+ assert.deepEqual([mf.querySelector('[data-mega-criar]').textContent,mf.querySelector('[data-mega-criar]').disabled],['Criar 4 pastas',true]);
+ // As linhas não vieram: a janela abre vazia, dizendo para digitar.
+ const f=await m529Page({'/api/pricing/mega/sync':{body:m529Previa(0)},'/api/pricing/products':{status:500,body:{}}});
+ await f.menu();f.mega().querySelector('[data-mega-vincular]').click();await tick(8);
+ f.document.querySelector('#p2-mega-previa [data-mega-pastas]').click();await tick(8);
+ const ff=f.document.querySelector('#p2-mega-pastas form');
+ assert.deepEqual([field(ff,'brand').value,field(ff,'names').value],['','']);
+ assert.equal(ff.querySelector('.p2-dialog-error').textContent,'Não deu para sugerir os modelos: O DaVinci não respondeu agora. Tente de novo. Digite um por linha.');
+ assert.ok(!ff.querySelector('.p2-dialog-error').hidden);
+ assert.deepEqual([ff.querySelector('[data-mega-criar]').textContent,ff.querySelector('[data-mega-criar]').disabled],['Criar 0 pastas',true]);
+ assert.equal(f.document.querySelector('#p2-mega-previa [data-mega-pastas]').textContent,'Criar pastas no MEGA…','o botão da prévia volta');
 });
 
 test('M-529: the photos window of the frame found MEGA logged out — the Configuração seal turns "desconectado" (only from its own frame)',async()=>{

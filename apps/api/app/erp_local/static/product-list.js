@@ -1073,7 +1073,7 @@ function productConfigMenu(skus=productSelected()){
 // na próxima abertura (o servidor confere a permissão de novo em cada rota). O selo é lido uma vez por
 // abertura da tela (e de novo pelo próprio selo e pelo Vincular). Fotos e Embalagens de cada produto
 // continuam abrindo no cadastro (product-details.js), pela pasta da linha.
-const megaP2={pode:null,lendo:false,status:null,info:'',vinculando:false,contando:false,ligando:false};
+const megaP2={pode:null,lendo:false,status:null,info:'',vinculando:false,contando:false,ligando:false,pastasMarca:'',pastasTexto:'',pastasLendo:false};
 const p2MegaPodeDe=me=>!!me&&typeof me==='object'&&(me.role==='admin'||me.permissions?.tabela_precos_produtos?.edit===true);
 function p2MegaSelo(){
  const s=megaP2.status;
@@ -1159,11 +1159,11 @@ function p2MegaDetalhe(itens,titulo,linha){
 function p2MegaPreviaJanela(rep){
  const n=v=>Math.max(0,Number(v)||0),ligar=n(rep.to_apply),novos=(Array.isArray(rep.matched)?rep.matched:[]).filter(m=>!m.has_url);
  const tabela=ligar&&novos.length?`<div class="p2-mega-tabela"><table><tbody>${novos.map(m=>`<tr><td class="p2-code">${esc(m.sku)}</td><td>${esc(m.name)}</td><td>${esc(m.folder)}</td></tr>`).join('')}</tbody></table></div>`:'';
- const corpo=`<div class="p2-mega-previa"><p class="p2-dialog-info" data-mega-resumo>${plural(n(rep.folders_total),'pasta no MEGA','pastas no MEGA')} · ${plural(n(rep.matched_total),'produto casou pelo nome','produtos casaram pelo nome')} · <strong>${qty(ligar)}</strong> ${ligar===1?'vai ser ligado':'vão ser ligados'} à pasta agora (quem já tem pasta não muda). Nada é gravado antes de você clicar em "Ligar".</p>${n(rep.folders_total)?'':'<p class="p2-tag-warning">A conta MEGA ainda está sem pastas.</p>'}${tabela}${
+ const corpo=`<div class="p2-mega-previa"><p class="p2-dialog-info" data-mega-resumo>${plural(n(rep.folders_total),'pasta no MEGA','pastas no MEGA')} · ${plural(n(rep.matched_total),'produto casou pelo nome','produtos casaram pelo nome')} · <strong>${qty(ligar)}</strong> ${ligar===1?'vai ser ligado':'vão ser ligados'} à pasta agora (quem já tem pasta não muda). Nada é gravado antes de você clicar em "Ligar".</p>${n(rep.folders_total)?'':'<p class="p2-tag-warning">A conta MEGA ainda está sem pastas: use "Criar pastas no MEGA" para montar a estrutura (marca → uma pasta por modelo) a partir dos seus produtos.</p>'}${tabela}${
   p2MegaDetalhe(rep.ambiguous,k=>`${plural(k,'produto','produtos')} com mais de uma pasta possível (escolha no cadastro do produto: Fotos › "Escolher pasta existente…")`,a=>`${a.name} → ${(a.candidates||[]).join(' | ')}`)}${
   p2MegaDetalhe(rep.unmatched_products,k=>`${plural(k,'produto','produtos')} sem pasta no MEGA`,u=>u.name)}${
   p2MegaDetalhe(rep.unmatched_folders,k=>`${plural(k,'pasta','pastas')} do MEGA sem produto`,f=>f)
- }<p class="p2-dialog-error" role="alert" hidden></p><div class="form-footer"><button type="button" class="secondary" data-dialog-close>Fechar</button><button type="button" data-mega-ligar${ligar?'':' disabled'}>Ligar ${plural(ligar,'produto','produtos')}</button></div></div>`;
+ }<p class="p2-dialog-error" role="alert" hidden></p><div class="form-footer">${megaP2.pode===true?'<button type="button" class="secondary" data-mega-pastas>Criar pastas no MEGA…</button>':''}<button type="button" class="secondary" data-dialog-close>Fechar</button><button type="button" data-mega-ligar${ligar?'':' disabled'}>Ligar ${plural(ligar,'produto','produtos')}</button></div></div>`;
  return openProductDialog('p2-mega-previa','Vincular pastas pelo nome — prévia',corpo);
 }
 async function p2MegaLigar(dialog){
@@ -1190,6 +1190,83 @@ async function p2MegaRecontar(silencioso=false){
   megaP2.contando=false;p2MegaReler();
  }catch(e){if(!silencioso)message(`Recontar fotos e embalagens: ${e.message}`,true);}
  finally{megaP2.contando=false;p2MegaRedesenha();}
+}
+// M-529 (fechamento): "Criar pastas no MEGA…", o botão que ficava na prévia do Vincular da sub-aba Produtos da tela
+// Vendas (que saiu), no rodapé da mesma prévia daqui, com a MESMA permissão (a da seção: administrador ou "editar" de
+// tabela_precos_produtos; a rota POST /api/pricing/mega/scaffold confere de novo) e o mesmo jeito: a janela com a
+// pasta principal (o departamento) e os modelos, uma pasta por linha, sugeridos pelos nomes das linhas de Vendas
+// sem link de fotos (a mesma limpeza de antes: corta tamanho/kit da mala e memória/cor do eletrônico, e tira o nome
+// que é começo de outro). A pasta principal vinha da aba aberta (Celular, Malas ou Eletro); aqui, sem aba, vem
+// preenchida quando todas essas linhas são de um departamento só, senão fica em branco para a pessoa digitar. O que
+// foi digitado fica para a próxima abertura (só o vazio é preenchido de novo), como antes. "Criar N pastas" cria,
+// avisa, relê a lista e mostra a prévia de novo.
+const P2_MEGA_PASTA_POR_DEPT={celular:'Celular',mala:'Malas',eletro:'Eletro'};
+function p2MegaSugerePastas(linhas){
+ const out=[],seen=new Set();
+ for(const p of linhas){
+  if(!p||p.fotos_url)continue;
+  let n=String(p.name||'').trim();if(!n)continue;
+  if(/^uranyx\s/i.test(n)){n=n.split(/\s+-\s+/)[0].replace(/^uranyx\s+/i,'');n=n.replace(/\s+\d+\.\d+.*$/,'').replace(/\s*\(.*$/,'');}
+  else if(/\b(mala|maleta)\b/i.test(n))n=n.replace(/\s+(mala|maleta)\b.*$/i,'');
+  else n=n.split(/\s+-\s+/)[0].replace(/\s+\d+\.\d+.*$/,'');
+  n=n.replace(/\s*\+\s*acess\w*.*$/i,'').trim();
+  if(!n)continue;
+  const key=n.toLowerCase();if(!seen.has(key)){seen.add(key);out.push(n);}
+ }
+ const norm=t=>t.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,' ').trim();
+ return out.filter(a=>!out.some(b=>b!==a&&norm(b).startsWith(norm(a)+' ')));
+}
+function p2MegaPastaDoDept(linhas){
+ const depts=new Set(linhas.filter(p=>p&&!p.fotos_url&&String(p.name||'').trim()).map(p=>String(p.department||'')));
+ return depts.size===1?P2_MEGA_PASTA_POR_DEPT[[...depts][0]]||'':'';
+}
+const p2MegaNomes=t=>String(t||'').split('\n').map(x=>x.trim()).filter(Boolean);
+async function p2MegaPastas(botao){
+ if(megaP2.pastasLendo)return;
+ let erro='';
+ if(!megaP2.pastasMarca.trim()||!megaP2.pastasTexto.trim()){
+  megaP2.pastasLendo=true;const rotulo=botao?.textContent;if(botao){botao.disabled=true;botao.textContent='Lendo os produtos…';}
+  try{
+   const linhas=await p2MegaPede('/api/pricing/products');const lista=Array.isArray(linhas)?linhas:[];
+   if(!megaP2.pastasMarca.trim())megaP2.pastasMarca=p2MegaPastaDoDept(lista);
+   if(!megaP2.pastasTexto.trim())megaP2.pastasTexto=p2MegaSugerePastas(lista).join('\n');
+  }catch(e){erro=`Não deu para sugerir os modelos: ${e.message} Digite um por linha.`;}
+  finally{megaP2.pastasLendo=false;if(botao?.isConnected){botao.disabled=false;botao.textContent=rotulo;}}
+ }
+ p2MegaPastasJanela(erro);
+}
+function p2MegaPastasJanela(erro=''){
+ const dialog=openProductDialog('p2-mega-pastas','Criar pastas no MEGA',`<form id="p2-mega-pastas-form" class="p2-mega-pastas"><p class="p2-dialog-info">Cria a pasta do departamento com uma subpasta por modelo (ex.: /Malas/M2 listrada, /Celular/Fossibot S7) e já preenche o link de fotos de todos os produtos daquele modelo. As fotos e vídeos podem ser adicionados depois — o link continua o mesmo.</p><label>Pasta principal (departamento)<input name="brand" placeholder="Celular" maxlength="200" autocomplete="off" value="${esc(megaP2.pastasMarca)}"></label><label><span data-mega-pastas-conta></span><textarea name="names" rows="12" spellcheck="false">${esc(megaP2.pastasTexto)}</textarea></label><p class="p2-dialog-error" role="alert"${erro?'':' hidden'}>${esc(erro)}</p><div class="form-footer"><button type="button" class="secondary" data-dialog-close>Cancelar</button><button data-mega-criar></button></div></form>`);
+ const form=dialog.querySelector('form'),campo=k=>form.elements.namedItem(k),go=form.querySelector('[data-mega-criar]');
+ const conta=()=>{
+  const k=p2MegaNomes(campo('names').value).length;
+  form.querySelector('[data-mega-pastas-conta]').textContent=`Modelos — uma pasta por linha (${qty(k)}); edite à vontade`;
+  if(dialog.dataset.busy!=='1'){go.textContent=`Criar ${plural(k,'pasta','pastas')}`;go.disabled=!k||!campo('brand').value.trim();}
+ };
+ form.addEventListener('input',()=>{megaP2.pastasMarca=campo('brand').value;megaP2.pastasTexto=campo('names').value;conta();});
+ conta();
+ form.addEventListener('submit',async e=>{
+  e.preventDefault();
+  if(dialog.dataset.busy==='1')return;
+  const brand=campo('brand').value.trim(),names=p2MegaNomes(campo('names').value);
+  if(!brand||!names.length)return;
+  form.querySelector('.p2-dialog-error').hidden=true;sideDialogBusy(form,true,'Criando pastas…');
+  let rep;
+  try{rep=await p2MegaPede('/api/pricing/mega/scaffold',{brand,names});}
+  catch(err){if(form.isConnected){sideDialogBusy(form,false);conta();sideDialogError(form,err.message);}else message(`Criar pastas no MEGA: ${err.message}`,true);return;}
+  sideDialogBusy(form,false);actionKeysDrop(dialog.dataset.idemScope);dialog.remove();
+  const num=v=>Math.max(0,Number(v)||0),sem=Array.isArray(rep.unmatched_products)?rep.unmatched_products.length:0,erros=Array.isArray(rep.errors)?rep.errors:[];
+  const partes=[`${plural(num(rep.folders_created),'pasta','pastas')} em ${rep.brand_path||brand}`,`${plural(num(rep.applied),'produto recebeu','produtos receberam')} o link`];
+  if(sem)partes.push(`${plural(sem,'produto continua','produtos continuam')} sem pasta`);
+  if(erros.length)message(`Estrutura criada com avisos: ${partes.join(', ')}. ${erros.slice(0,3).join('; ')}`,true);
+  else message(`Estrutura criada no MEGA: ${partes.join(', ')}.`);
+  p2MegaReler();
+  // A prévia de novo, com as pastas novas (como a sub-aba fazia).
+  megaP2.vinculando=true;
+  try{await p2MegaPrevia();}catch(err){message(`Vincular pastas pelo nome: ${err.message}`,true);}
+  finally{megaP2.vinculando=false;p2MegaRedesenha();}
+ });
+ return dialog;
 }
 // O login (feito uma vez; a sessão fica no servidor, a senha não é guardada). Aberto pelo selo ou pelo
 // Vincular (`previa`: conectou, já busca as pastas e mostra a prévia).
@@ -1562,10 +1639,11 @@ document.addEventListener('click',async e=>{
 // M-529: os botões do MEGA (menu Configuração e a prévia). Depois do clique geral acima, que fecha o menu da barra
 // num clique fora dele: aqui a seção é redesenhada, e o botão clicado, já fora da página, pareceria "fora".
 document.addEventListener('click',e=>{
- const t=e.target.closest?.('[data-mega-vincular],[data-mega-recontar],[data-mega-conectar],[data-mega-verificar],[data-mega-ligar]');
+ const t=e.target.closest?.('[data-mega-vincular],[data-mega-recontar],[data-mega-conectar],[data-mega-verificar],[data-mega-ligar],[data-mega-pastas]');
  if(!t||t.disabled)return;
  if(t.matches('[data-mega-vincular]'))p2MegaVincular();
  else if(t.matches('[data-mega-recontar]'))p2MegaRecontar();
+ else if(t.matches('[data-mega-pastas]'))p2MegaPastas(t);
  else if(t.matches('[data-mega-conectar]'))p2MegaLogin(false);
  else if(t.matches('[data-mega-verificar]'))p2MegaStatus();
  else{const dialog=t.closest('dialog');if(dialog)p2MegaLigar(dialog);}
