@@ -65,7 +65,11 @@ DESFAZER (--desfazer simula; --desfazer --gravar desfaz), pelas cópias: no ERP,
 dg117.ci e Entrada de 199 no dg108.ci (observação "M-534 desfeito…"), os 54 códigos 6.52 vão para
 Excluído (product.delete, o Excluir da tela: o histórico fica) e os nomes do 6.9 voltam (o que
 alguém mudou depois fica e é listado); PARA se o dg117.ci já não tem os 199 ou se houve lançamento
-nos códigos novos. No DaVinci, apaga as linhas que a M-534 criou se ainda estão como ela deixou
+nos códigos novos. PARA TAMBÉM, com o motivo, se o dg117.ci, o dg108.ci ou um código criado pela
+M-534 tem reserva de pedido aberto pela M-540 (06/12/2026, o Reservado calculado pelos pedidos:
+reserva_pedidos_m540.py): a Saída é recusada acima do Disponível e o Excluir recusa produto com
+reservado; desfaça a M-540 antes ou espere esses pedidos saírem. No DaVinci, apaga as linhas que a
+M-534 criou se ainda estão como ela deixou
 (as mexidas depois ficam e são listadas) e tira a marca. As linhas da tela Compras que nasceram
 do Compras copiado NÃO são apagadas (regra da M-519: nada sai de import_products): com o Compras
 do 6.52 de volta a Não (sem regra), elas saem da tela e da contagem — com quantidade em lote
@@ -411,6 +415,36 @@ def ultima_copia(db) -> dict | None:
         f"SELECT * FROM {COPIA} WHERE desfeito_em IS NULL ORDER BY id DESC LIMIT 1"
     ).fetchone()
     return dict(row) if row else None
+
+
+def reservas_de_pedido(db, codigos) -> list[tuple[str, str, Decimal]]:
+    """M-540 (06/12/2026): as reservas VIVAS de pedido (o Reservado calculado pelos pedidos) nestes
+    códigos: [(código, pedido, quantidade)]. Banco sem as tabelas da M-540 (ERP de antes dela, em
+    modo ro): nenhuma."""
+    codigos = sorted(set(codigos))
+    if not codigos or not {"reserva_pedidos", "reserva_pedidos_pecas"} <= _tabelas(db):
+        return []
+    marcas = ",".join("?" * len(codigos))
+    return [
+        (r[0], str(r[1]), Decimal(r[2]))
+        for r in db.execute(
+            "SELECT p.sku,r.numero,p.quantidade FROM reserva_pedidos_pecas p "
+            "JOIN reserva_pedidos r ON r.bling_id=p.bling_id "
+            f"WHERE r.estado='viva' AND p.sku IN ({marcas}) ORDER BY p.sku,r.numero",
+            tuple(codigos),
+        )
+    ]
+
+
+def motivo_reserva_m540(reservas) -> str:
+    """O motivo claro do desfazer parado por reserva de pedido da M-540."""
+    codigos = sorted({c for c, _, _ in reservas})
+    pedidos = sorted({p for _, p, _ in reservas})
+    lista = ", ".join(pedidos[:20]) + (f" e mais {len(pedidos) - 20}" if len(pedidos) > 20 else "")
+    return (
+        f"{', '.join(codigos)} {'tem' if len(codigos) == 1 else 'têm'} reserva de pedido aberto "
+        f"(M-540: {lista}); desfaça a M-540 antes ou espere esses pedidos saírem"
+    )
 
 
 def _movimentos_fora(db, codigos, chaves) -> list[str]:
@@ -1414,7 +1448,8 @@ def _conferir_gravado(plano: Plano, antes: dict[str, Foto], depois: dict[str, Fo
 
 
 def planejar_desfazer(db, copia: dict | None) -> dict:
-    """O que o --desfazer faria no ERP (motivos que param e nomes mexidos depois)."""
+    """O que o --desfazer faria no ERP (motivos que param e nomes mexidos depois). Para também
+    quando os códigos da M-534 têm reserva de pedido aberto pela M-540 (motivo_reserva_m540)."""
     if not copia:
         return {"copia": None, "parar": [], "nomes": [], "mexidos": [], "excluir": []}
     from app.erp_local.deposits import snapshot
@@ -1430,6 +1465,10 @@ def planejar_desfazer(db, copia: dict | None) -> dict:
             nomes.append((p["sku"], p["depois"], p["antes"]))
         else:
             mexidos.append(f"{p['sku']}: nome agora {atual.nome!r}")
+    reservas = reservas_de_pedido(db, {ENTRADA_EM, SAIDA_DE, *criados})
+    if reservas:
+        # M-540: o porquê primeiro (a Saída e o Excluir abaixo esbarram nessa reserva).
+        parar.append(motivo_reserva_m540(reservas))
     entrada = ler_foto(db, ENTRADA_EM, depositos)
     if entrada.existe and (_dec(entrada.disponivel) or Decimal(0)) < QUANTIDADE:
         parar.append(

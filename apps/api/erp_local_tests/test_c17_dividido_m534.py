@@ -10,6 +10,7 @@ do Bling até 03/12 (stock.mirror, com a ponte ligada); o roteiro roda com a pon
 # ruff: noqa: S608 — o nome da tabela da cópia é fixo (m.COPIA).
 import io
 import json
+import sqlite3
 from decimal import Decimal
 from uuid import uuid4
 
@@ -510,6 +511,36 @@ def test_desfazer_para_se_o_652_ja_saiu(tmp_path, erp, monkeypatch):
     assert "dg117.ci tem 189 disponíveis" in saida
     assert "Houve lançamento nos códigos 6.52 depois da M-534: dg117.ci -10/0" in saida
     assert foto(erp, "dg117.ci").fisico == "189" and foto(erp, "dg108.ci").fisico == "92"
+
+
+def test_desfazer_para_com_reserva_de_pedido_da_m540_e_diz_por_que(tmp_path, erp, monkeypatch):
+    """M-540: um pedido aberto reservando o dg117.ci (o 312635, hoje) pelo livro da reserva pelos
+    pedidos: o desfazer para com o motivo claro, sem mexer em nada; o pedido saiu, ele volta."""
+    cenario(erp)
+    cortar(monkeypatch)
+    assert rodar(tmp_path, erp, "--gravar")[0] == 0
+    assert m.reservas_de_pedido(sqlite3.connect(":memory:"), ["dg117.ci"]) == []  # ERP antigo
+    with erp.connection() as db:
+        db.execute(
+            "INSERT INTO reserva_pedidos(bling_id,numero,estado,itens,atualizado_em)"
+            " VALUES (24001,'312635','viva','[]','2026-12-07T09:00:00+00:00')"
+        )
+        db.execute("INSERT INTO reserva_pedidos_pecas VALUES (24001,'dg117.ci','1')")
+    motivo = (
+        "dg117.ci tem reserva de pedido aberto (M-540: 312635); desfaça a M-540 antes ou espere "
+        "esses pedidos saírem"
+    )
+    antes = contagem(erp)
+    code, saida = rodar(tmp_path, erp, "--desfazer")
+    assert motivo in saida, saida
+    code, saida = rodar(tmp_path, erp, "--desfazer", "--gravar")
+    assert code == 1 and motivo in saida
+    assert contagem(erp) == antes and foto(erp, "dg117.ci").fisico == "199"
+    with erp.connection() as db:
+        db.execute("UPDATE reserva_pedidos SET estado='saiu' WHERE bling_id=24001")
+    code, saida = rodar(tmp_path, erp, "--desfazer", "--gravar")
+    assert code == 0 and "reserva de pedido aberto" not in saida, saida
+    assert foto(erp, "dg117.ci").fisico == "0"
 
 
 def test_plano_do_davinci_copia_menos_o_ean_e_para_se_o_652_ja_tem():
