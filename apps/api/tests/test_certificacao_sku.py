@@ -458,7 +458,7 @@ async def test_modelo_da_tabela_de_precos_e_so_leitura(
         assert r.status_code == 400, r.text
         assert r.json()["detail"] == {
             "code": "certificado_pela_certificacoes",
-            "message": "Modelo: definido em Importação › Certificações.",
+            "message": "Modelo: definido em Compras › Certificações.",
         }
     await db.refresh(p)
     assert (p.certificacao_id, p.name) == (b.id, "uranyx teste"), "nada mudou"

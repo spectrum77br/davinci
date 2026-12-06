@@ -155,7 +155,7 @@ def modelo_linha(linha: object | None) -> str | None:
 
 def nota_do_menu(f: str) -> str:
     return (
-        "Escolha uma das certificações de Importação › Certificações. Vale para todos os "
+        "Escolha uma das certificações de Compras › Certificações. Vale para todos os "
         f"produtos cujo código começa por {f} (todas as tags e os kits)."
     )
 

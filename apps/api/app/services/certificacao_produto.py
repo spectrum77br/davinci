@@ -106,7 +106,7 @@ logger = structlog.get_logger(__name__)
 
 # A frase da coluna Modelo da Tabela de Preços (M-69): ela só mostra o
 # certificado; quem liga é a coluna SKU da Certificações.
-MODELO_SO_LEITURA = "definido em Importação › Certificações"
+MODELO_SO_LEITURA = "definido em Compras › Certificações"
 
 
 # ── SKU sem a tag (M-69) ──────────────────────────────────────────────────────

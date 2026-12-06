@@ -106,7 +106,7 @@ const AJUDA_CADASTRO = {
         { termo: 'Produto modelo fabricante', texto: 'o administrador digita; grava ao sair do campo e vale em todas as tags. Na mala, em branco, mostra em cinza o modelo da Importação (só sugestão).' },
         { termo: 'Cor', texto: 'grava na hora, ao escolher no menu.' },
         { termo: 'EAN', texto: 'o administrador digita; grava ao sair do campo. Em branco, vale o da linha da Tabela de Preços.' },
-        { termo: 'Certificado', texto: 'escolha no menu uma das certificações de Importação › Certificações.' },
+        { termo: 'Certificado', texto: 'escolha no menu uma das certificações de Compras › Certificações.' },
         { termo: 'Modelo do certificado', texto: 'vem do certificado; sem certificado fica vazio.' },
         { termo: 'Número e Validade', texto: 'só leitura; vêm do certificado.' },
         { termo: 'Garantia (meses)', texto: 'só leitura; é a da linha da Tabela de Preços (vale para todas as cores da linha; 0 = sem garantia). Muda em Tabela de Preços › Produtos.' },

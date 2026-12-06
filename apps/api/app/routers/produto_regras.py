@@ -417,7 +417,7 @@ def _link_https(texto: str) -> bool:
 
 
 _MSG_CERTIFICADO = (
-    "Certificação não encontrada: ela pode ter sido excluída em Importação › Certificações. Feche "
+    "Certificação não encontrada: ela pode ter sido excluída em Compras › Certificações. Feche "
     "e abra o produto de novo."
 )
 

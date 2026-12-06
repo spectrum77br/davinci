@@ -23,7 +23,7 @@ const icons = new Proxy({}, { get: (_, n) => ({ render: () => Vue.h('i', { 'data
 const ARQUIVO = path.resolve(__dirname, '../pages/nf-cadastros.vue')
 const DICA = 'A nota usa o NCM digitado em cada produto no Estoque. Produto sem NCM: com o bloqueio do NCM ligado, o pedido não é faturado (fica bloqueado até cadastrar); com ele desligado, sai com o NCM padrão. Kit sem NCM próprio sai com o NCM padrão; com o bloqueio ligado, só se todas as peças tiverem NCM.'
 const DICA_M278 = 'A nota usa o NCM digitado em cada produto no Estoque. Produto sem NCM sai com o NCM padrão.'
-const DICA_IMPORTACAO = 'usa o NCM cadastrado na Importação do produto; se o produto não tiver NCM, entra o NCM padrão como reserva'
+const DICA_IMPORTACAO = 'usa o NCM cadastrado em Compras para o produto; se o produto não tiver NCM, entra o NCM padrão como reserva'
 const PERGUNTA = 'Ligar o NCM do produto neste faturador? Confirme só com o ok do contador.'
 const TRAVA = 'const NCM_PRODUTO_NA_TELA = false'
 const OPCOES_HOJE = [['', 'NCM padrão (fixo)'], ['importacao', 'NCM do produto de importação']]

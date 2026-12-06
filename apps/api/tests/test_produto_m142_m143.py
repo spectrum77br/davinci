@@ -210,7 +210,7 @@ async def test_sem_escolha_vale_o_da_linha_e_o_modelo_so_trava_com_numero_e_mode
     assert c["rotulo"] == "bateria a17 — sem modelo — Anatel (sem número)"
     assert c["familia"] == fam and c["kit"] is False and c["dica_kit"] is None
     assert c["nota"] == (
-        "Escolha uma das certificações de Importação › Certificações. Vale para todos os "
+        "Escolha uma das certificações de Compras › Certificações. Vale para todos os "
         f"produtos cujo código começa por {fam} (todas as tags e os kits)."
     )
     # Sem número: o modelo é o da linha, liberado.

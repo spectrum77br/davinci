@@ -1108,7 +1108,7 @@ function p2MenuPopup(campo){
 // DaVinci, o que a cópia da Tabela de Preços do ERP tem (travada). Enquanto grava, já mostra a escolhida.
 function p2CertificadoTitle(c){
  if(!c)return '';
- const f=c.familia||'',de={coluna_sku:`Ligada ao código ${f} em Importação › Certificações (vale para todas as tags e os kits).`,linha:`A gravada na linha da Tabela de Preços (nada escolhido para o código ${f}).`,nenhum:`Sem certificado: desmarcado para o código ${f}, mesmo com um na linha da Tabela de Preços.`}[c.origem];
+ const f=c.familia||'',de={coluna_sku:`Ligada ao código ${f} em Compras › Certificações (vale para todas as tags e os kits).`,linha:`A gravada na linha da Tabela de Preços (nada escolhido para o código ${f}).`,nenhum:`Sem certificado: desmarcado para o código ${f}, mesmo com um na linha da Tabela de Preços.`}[c.origem];
  return [c.id?c.rotulo:'',de||(c.id?'':`Sem certificado para o código ${f}.`)].filter(Boolean).join('\n');
 }
 function p2CertificadoValue(product,d,busy){
@@ -1276,7 +1276,7 @@ async function p2Options(campo,sku){
   if(data?.kit)throw new Error(`Certificado ${data.dica_kit||'herdado da primeira peça; mude no produto'}.`);
   if(!data?.pode_editar)throw new Error('Só o administrador altera.');
   const marcado=String(data.marcado||''),lista=Array.isArray(data.opcoes)?data.opcoes:[];
-  return {opcoes:lista.map(o=>({value:String(o.id),label:String(o.rotulo),title:String(o.rotulo),checked:String(o.id)===marcado,tipo:o.tipo||'',garantia:o.garantia_meses??null})),marcado,nota:String(data.nota||''),vazio:'Nenhuma certificação em Importação › Certificações.'};
+  return {opcoes:lista.map(o=>({value:String(o.id),label:String(o.rotulo),title:String(o.rotulo),checked:String(o.id)===marcado,tipo:o.tipo||'',garantia:o.garantia_meses??null})),marcado,nota:String(data.nota||''),vazio:'Nenhuma certificação em Compras › Certificações.'};
  }
  // Categoria de venda (M-143): o caso relido agora no DaVinci (a categoria atual e as opções ATIVAS da
  // tabela de contas do centro que vale, em A–Z).

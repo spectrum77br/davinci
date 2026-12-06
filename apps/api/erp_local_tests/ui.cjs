@@ -707,7 +707,7 @@ function categoriaVendaComoServidor(d){
 function comoServidorM142(data){
   const d=JSON.parse(JSON.stringify(data)),f=familiaM142(d.sku),kit=String(d.sku||'').includes('+');
   if(!('modelo' in d))d.modelo=null;
-  if(!('certificado' in d))d.certificado={familia:f,origem:null,id:null,rotulo:null,tipo:null,numero:null,validade:null,fim:null,modelo:null,produto:null,garantia_meses:null,kit,dica_kit:kit?`herdado do ${f}; mude no produto`:null,nota:`Escolha uma das certificações de Importação › Certificações. Vale para todos os produtos cujo código começa por ${f} (todas as tags e os kits).`};
+  if(!('certificado' in d))d.certificado={familia:f,origem:null,id:null,rotulo:null,tipo:null,numero:null,validade:null,fim:null,modelo:null,produto:null,garantia_meses:null,kit,dica_kit:kit?`herdado do ${f}; mude no produto`:null,nota:`Escolha uma das certificações de Compras › Certificações. Vale para todos os produtos cujo código começa por ${f} (todas as tags e os kits).`};
   // M-210 item 5 (01/12/2026): o "Modelo do certificado" — sem certificado, vazio (o digitado continua
   // guardado em `modelo`); com certificado, como antes.
   if(!('modelo_efetivo' in d)){const com=!!d.certificado?.id;Object.assign(d,{modelo_efetivo:com?d.modelo:null,modelo_origem:com&&d.modelo?'digitado':null,modelo_travado:false});}
@@ -2715,7 +2715,7 @@ const dg115M125=(extra={})=>dg115({category:{version:1,path:[]},details:semMedid
 // M-142: o certificado de um produto como o GET do DaVinci devolve (bloco certificado). dg115.ci = o
 // exemplo do pedido: USM003, Anatel 07197-26-18234 e 30/07/2028, ligado pela coluna SKU (travados).
 const certUSM003={id:'F-USM003',rotulo:'smartphone 4G — USM003 — Anatel 07197-26-18234',tipo:'Anatel',numero:'07197-26-18234',validade:'30/07/2028',fim:'2028-07-30',modelo:'USM003',produto:'smartphone 4G',garantia_meses:null};
-const certDoProduto=(familia,origem,c=null,kit=false)=>({familia,origem,...(c||{id:null,rotulo:null,tipo:null,numero:null,validade:null,fim:null,modelo:null,produto:null,garantia_meses:null}),kit,dica_kit:kit?`herdado do ${familia}; mude no produto`:null,nota:`Escolha uma das certificações de Importação › Certificações. Vale para todos os produtos cujo código começa por ${familia} (todas as tags e os kits).`});
+const certDoProduto=(familia,origem,c=null,kit=false)=>({familia,origem,...(c||{id:null,rotulo:null,tipo:null,numero:null,validade:null,fim:null,modelo:null,produto:null,garantia_meses:null}),kit,dica_kit:kit?`herdado do ${familia}; mude no produto`:null,nota:`Escolha uma das certificações de Compras › Certificações. Vale para todos os produtos cujo código começa por ${familia} (todas as tags e os kits).`});
 const regrasDg115M125Base=(extra={})=>regrasM124(regrasDg115({linha:{...JSON.parse(JSON.stringify(linhaUranyx)),id:'L115',nome:'Uranyx A17 Pro Max',codigos:['dg115']},...extra}));
 const regrasDg115M125=()=>regrasDg115M125Base({modelo_efetivo:'USM003',modelo_origem:'certificado',modelo_travado:true,certificado:certDoProduto('dg115','coluna_sku',certUSM003)});
 
@@ -3021,7 +3021,7 @@ function certOutM142(c){
   const tipo=TIPOS_M142[c.certificado]||c.certificado||null,fim=tipo==='Isento'?'Isento':c.numero?`${tipo} ${c.numero}`:`${tipo} (sem número)`;
   return {id:c.id,rotulo:`${c.produto||'sem produto'} — ${c.modelo||'sem modelo'} — ${fim}`,tipo,numero:c.numero,validade:c.fim?c.fim.split('-').reverse().join('/'):null,fim:c.fim,modelo:c.modelo,produto:c.produto,garantia_meses:c.garantia_meses};
 }
-const notaM142=f=>`Escolha uma das certificações de Importação › Certificações. Vale para todos os produtos cujo código começa por ${f} (todas as tags e os kits).`;
+const notaM142=f=>`Escolha uma das certificações de Compras › Certificações. Vale para todos os produtos cujo código começa por ${f} (todas as tags e os kits).`;
 async function certEditor(product,{rules,ligacoes={},nenhum=[],linhaCert=null,linhaModelo=null,consulta,status=200}={}){
   const ctx=await setup({products:[product],categories:categoriasM73,...(consulta?{consulta}:{})});
   const w=ctx.dom.window,calls=[];w.HTMLElement.prototype.scrollIntoView=()=>{};
@@ -3055,7 +3055,7 @@ async function certEditor(product,{rules,ligacoes={},nenhum=[],linhaCert=null,li
         const e=estado(),id=body.certificado_id||null;
         if(e.kit)return reply(409,{detail:{code:'certificado_do_kit',message:`Certificado herdado do ${e.f}; mude no produto.`}});
         if(srv.recusa)return reply(srv.recusa.status,srv.recusa.body);
-        if(id&&!certsM142.some(c=>c.id===id))return reply(400,{detail:{code:'certificado_invalido',message:'Certificação não encontrada: ela pode ter sido excluída em Importação › Certificações. Feche e abra o produto de novo.'}});
+        if(id&&!certsM142.some(c=>c.id===id))return reply(400,{detail:{code:'certificado_invalido',message:'Certificação não encontrada: ela pode ter sido excluída em Compras › Certificações. Feche e abra o produto de novo.'}});
         if(id){srv.ligacoes[e.f]=id;srv.nenhum.delete(e.f);}else{delete srv.ligacoes[e.f];srv.nenhum.add(e.f);}
       }
       if('modelo' in body){
@@ -3138,7 +3138,7 @@ test('M-142: dg115.ci opens with USM003, Anatel 07197-26-18234 and 30/07/2028, l
   const box=e.caixa('certificado');
   assert.ok(box.classList.contains('p2-menu-caixa'));assert.equal(box.type,'button');assert.equal(box.name,'');assert.equal(box.disabled,false);
   assert.equal(box.querySelector('svg'),null,'sem a seta, como a Cor');
-  assert.equal(box.title,'smartphone 4G — USM003 — Anatel 07197-26-18234\nLigada ao código dg115 em Importação › Certificações (vale para todas as tags e os kits).');
+  assert.equal(box.title,'smartphone 4G — USM003 — Anatel 07197-26-18234\nLigada ao código dg115 em Compras › Certificações (vale para todas as tags e os kits).');
   for(const c of ['certificado','numero','validade']){assert.equal(e.cell(c).querySelector('[data-p2-obrigatorio]'),null,c);assert.doesNotMatch(e.caixa(c).title,/Obrigatório/,c);}
   assert.match(e.caixa('numero').title,/Da certificação smartphone 4G — USM003 — Anatel 07197-26-18234/);
   // Travado: sair da caixa não grava (a caixa nem recebe digitação).
@@ -3212,9 +3212,9 @@ test('M-142: a certificate stored on the line opens checked and unchecking it le
   assert.equal(e.puts().length,antes);assert.equal(e.modelo().value,'A17 Pro Max');
   assert.equal(e.notice(),'Modelo de dg115: nada digitado; vale o da linha da Tabela de Preços (A17 Pro Max).');
   // O DaVinci recusa: a caixa volta ao que era e a tela mostra o motivo.
-  e.srv.recusa={status:400,body:{detail:{code:'certificado_invalido',message:'Certificação não encontrada: ela pode ter sido excluída em Importação › Certificações. Feche e abra o produto de novo.'}}};
+  e.srv.recusa={status:400,body:{detail:{code:'certificado_invalido',message:'Certificação não encontrada: ela pode ter sido excluída em Compras › Certificações. Feche e abra o produto de novo.'}}};
   await e.abrir('certificado');await e.marcar('certificado','fone com fio — UFF001 — Isento');
-  assert.equal(e.caixa('certificado').textContent,'Anatel');assert.equal(e.notice(),'Certificação não encontrada: ela pode ter sido excluída em Importação › Certificações. Feche e abra o produto de novo.');
+  assert.equal(e.caixa('certificado').textContent,'Anatel');assert.equal(e.notice(),'Certificação não encontrada: ela pode ter sido excluída em Compras › Certificações. Feche e abra o produto de novo.');
   assert.ok(e.document.getElementById('notice').classList.contains('error'));
   // Kit (código com "+"): o da primeira peça, travado, com a dica.
   const k=await certEditor(kitUranyx(),{rules:regrasUranyx(),ligacoes:{dg019:'F-USM003'}});

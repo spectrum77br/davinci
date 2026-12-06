@@ -200,7 +200,7 @@ async def test_certificado_gravado_vale_sem_sku_e_o_modelo_e_so_leitura(
             r = await client.patch(f"/api/pricing/products/{pid}", json={"certificacao_id": valor})
             assert r.status_code == 400
             assert r.json()["detail"]["message"] == (
-                "Modelo: definido em Importação › Certificações."
+                "Modelo: definido em Compras › Certificações."
             )
         await db.refresh(p)
         assert p.certificacao_id == usm003.id

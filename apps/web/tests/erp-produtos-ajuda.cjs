@@ -257,7 +257,7 @@ async function principal() {
     const item = (termo) => secaoC('Como ler os campos').itens.find((i) => i.termo === termo).texto
     assert.deepEqual(['EAN', 'Certificado', 'Modelo do certificado', 'Número e Validade', 'Garantia (meses)'].map(item), [
       'o administrador digita; grava ao sair do campo. Em branco, vale o da linha da Tabela de Preços.',
-      'escolha no menu uma das certificações de Importação › Certificações.',
+      'escolha no menu uma das certificações de Compras › Certificações.',
       'vem do certificado; sem certificado fica vazio.',
       'só leitura; vêm do certificado.',
       'só leitura; é a da linha da Tabela de Preços (vale para todas as cores da linha; 0 = sem garantia). Muda em Tabela de Preços › Produtos.',

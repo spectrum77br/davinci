@@ -406,7 +406,7 @@ await loadFaturadores()
               <th class="px-3 py-2">Nome</th>
               <th class="px-3 py-2">Modo</th>
               <th class="px-3 py-2">NF cheia</th>
-              <th class="px-3 py-2" title="Sim = a nota leva o número da DUIMP cadastrado na Importação do produto">Obs DUIMP</th>
+              <th class="px-3 py-2" title="Sim = a nota leva o número da DUIMP cadastrado em Compras para o produto">Obs DUIMP</th>
               <th class="px-3 py-2">%</th>
               <th class="px-3 py-2">SKU</th>
               <th class="px-3 py-2">Nome produto</th>
@@ -589,7 +589,7 @@ await loadFaturadores()
             <div><Label>Percentual (%)</Label><Input v-model="fatForm.percentual" inputmode="decimal" placeholder="ex: 2 ou 0,1" /></div>
           </div>
           <label class="flex items-center gap-2 text-sm"><input v-model="fatForm.nf_cheia" type="checkbox" class="size-4" /> NF cheia (valor integral)</label>
-          <label class="flex items-center gap-2 text-sm"><input v-model="fatForm.observacao_duimp" type="checkbox" class="size-4" /> Observação DUIMP (a nota leva o número da DUIMP cadastrado na Importação do produto)</label>
+          <label class="flex items-center gap-2 text-sm"><input v-model="fatForm.observacao_duimp" type="checkbox" class="size-4" /> Observação DUIMP (a nota leva o número da DUIMP cadastrado em Compras para o produto)</label>
           <div class="grid grid-cols-2 gap-3">
             <div><Label>SKU</Label>
               <select v-model="fatForm.sku_fonte" class="w-full rounded-md border bg-background px-2 py-1.5 text-sm">
@@ -611,7 +611,7 @@ await loadFaturadores()
             </div>
           </div>
           <p v-if="fatForm.ncm_fonte === 'importacao'" class="text-xs text-muted-foreground -mt-1">
-            usa o NCM cadastrado na Importação do produto; se o produto não tiver NCM, entra o NCM padrão como reserva
+            usa o NCM cadastrado em Compras para o produto; se o produto não tiver NCM, entra o NCM padrão como reserva
           </p>
           <p v-else-if="fatForm.ncm_fonte === NCM_FONTE_PRODUTO" class="text-xs text-muted-foreground -mt-1" data-ncm-produto-dica>
             {{ NCM_PRODUTO_DICA }}
