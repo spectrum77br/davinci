@@ -87,6 +87,7 @@ from app.services.certificacao_produto import (
     skus_por_certificado,
     skus_sem_produto,
 )
+from app.services.excluir_varios import LoteIn, id_uuid, responder_lote
 
 logger = structlog.get_logger()
 router = APIRouter(prefix="/api/financeiro", tags=["financeiro"])
@@ -169,12 +170,11 @@ async def patch_consorcio(
     return await _gravar_consorcio(session, row, body)
 
 
-@router.delete("/consorcio/{row_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_consorcio(
-    row_id: UUID,
-    session: Annotated[AsyncSession, Depends(get_session)],
-    _u: Annotated[User, Depends(require_permission("financeiro_consorcio", "delete"))],
-) -> None:
+async def _excluir_consorcio(session: AsyncSession, row_id: UUID) -> None:
+    """A exclusão de UMA linha do Consórcio (o DELETE de hoje e cada marcada do excluir-varios,
+    M-576): a linha tem que existir (404 "consorcio_not_found") e sai do banco de vez (exclusão
+    FÍSICA; nenhuma tabela aponta para ela). O Histórico registra pelo gatilho da tabela, como
+    hoje. O commit fica com quem chama."""
     row = (
         await session.execute(
             select(FinanceiroConsorcio).where(FinanceiroConsorcio.id == row_id)
@@ -183,8 +183,102 @@ async def delete_consorcio(
     if row is None:
         raise HTTPException(404, detail={"code": "consorcio_not_found"})
     await session.delete(row)
+    await session.flush()
+
+
+@router.delete("/consorcio/{row_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_consorcio(
+    row_id: UUID,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _u: Annotated[User, Depends(require_permission("financeiro_consorcio", "delete"))],
+) -> None:
+    await _excluir_consorcio(session, row_id)
     await session.commit()
     return None
+
+
+# M-576 (06/12/2026, pedido do dono; regra 18, a peça da M-550): a lixeira da barra exclui as
+# linhas MARCADAS de uma vez. A que não existe mais volta recusada com esta frase (o DELETE de
+# hoje continua com o código "consorcio_not_found").
+MOTIVO_CONSORCIO_SUMIU = "Linha não encontrada (já tinha saído)."
+EM_BRANCO = "(em branco)"
+
+
+def _reais_consorcio(v: Decimal | None) -> str:
+    """131042.96 → "R$ 131.042,96" (como a célula Crédito da tela)."""
+    if v is None:
+        return ""
+    s = f"{Decimal(v).quantize(Decimal('0.01')):,.2f}"
+    return "R$ " + s.replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def nome_consorcio(row: FinanceiroConsorcio) -> str:
+    """O nome da linha na janela e nos recusados: Empresa · Grupo · Cota · Crédito · Observação
+    ("KIA · 1513 · 143 · R$ 131.042,96 · contemplada"); campo vazio = "(em branco)"."""
+    partes = (
+        (row.emp or "").strip(),
+        "" if row.grupo is None else str(row.grupo),
+        "" if row.cota is None else str(row.cota),
+        _reais_consorcio(row.credito),
+        (row.obs or "").strip(),
+    )
+    return " · ".join(p or EM_BRANCO for p in partes)
+
+
+async def _nomes_consorcio(session: AsyncSession, ids: list[str]) -> dict[str, str]:
+    uuids: list[UUID] = []
+    for i in ids:
+        try:
+            uuids.append(UUID(i))
+        except ValueError:
+            continue
+    if not uuids:
+        return {}
+    linhas = (
+        (
+            await session.execute(
+                select(FinanceiroConsorcio).where(FinanceiroConsorcio.id.in_(uuids))
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return {str(r.id): nome_consorcio(r) for r in linhas}
+
+
+@router.post("/consorcio/excluir-varios")
+async def excluir_varias_consorcio(
+    body: LoteIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _u: Annotated[User, Depends(require_permission("financeiro_consorcio", "delete"))],
+) -> dict:
+    """Exclui as linhas marcadas do Consórcio (contrato em app/services/excluir_varios.py).
+
+    Cada uma passa pela MESMA exclusão do DELETE de hoje (`_excluir_consorcio`): a mesma
+    permissão (Consórcio › excluir, ou administrador; sem ela, 403 e nada sai), a linha tem que
+    existir (a que já saiu volta recusada com o motivo e não para as outras) e sai do banco DE
+    VEZ (exclusão física, como hoje). Um commit por linha; até 1.000 de uma vez. Sem detalhe por
+    linha: o "só conferir" é recusado sem ler nem apagar nada. O Histórico registra cada uma como
+    hoje (o gatilho da tabela), nada a mais."""
+
+    async def fazer_um(id_: str) -> None:
+        row_id = id_uuid(id_)  # o que não é id: "Não encontrado."
+        try:
+            await _excluir_consorcio(session, row_id)
+        except HTTPException as e:
+            if e.status_code == status.HTTP_404_NOT_FOUND:
+                raise HTTPException(
+                    status.HTTP_404_NOT_FOUND,
+                    detail={"code": "consorcio_not_found", "mensagem": MOTIVO_CONSORCIO_SUMIU},
+                ) from e
+            raise
+
+    return await responder_lote(
+        body,
+        fazer_um=fazer_um,
+        sessao=session,
+        nomes=lambda ids: _nomes_consorcio(session, ids),
+    )
 
 
 # ── Suprimentos ────────────────────────────────────────────────────────

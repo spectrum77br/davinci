@@ -7,12 +7,26 @@
 // read-only. O Imposto 1% é calculado, mas aceita um valor digitado (0 zera).
 // M-447 (04/12/2026): o Banco é escolhido entre os da aba Banco, não mais digitado.
 // M-470 (04/12/2026): a ordem das colunas muda arrastando a linha no Layout ▾ (peça comum).
+// M-576 (06/12/2026, pedido do dono; regra 18): incluir e excluir como Estoque › Produtos, com a
+// peça comum da M-550 (composables/useSelecaoLote.ts, components/SelecaoLote*.vue). Saiu a coluna
+// Ações (a lixeira de cada linha): na 1ª coluna, a caixinha de seleção (cabeçalho vazio, fora do
+// Layout; o clique nela só marca, não edita nem grava). Na barra: Buscar | Layout | Atualizar |
+// + Incluir (branco, no lugar do "Nova linha": a mesma linha em branco, gravada do mesmo jeito) e,
+// à direita, a peça: Selecionar todos | lixeira | "62 linhas · 0 selecionadas" ×. A lixeira abre
+// "Excluir selecionadas" com cada linha como Empresa · Grupo · Cota · Crédito · Observação (vazio
+// = "(em branco)") e o aviso de que elas saem do banco de vez; sem detalhe do servidor, o Excluir
+// liga logo. A rota é POST /api/financeiro/consorcio/excluir-varios: cada linha pela exclusão de
+// hoje (física; mesma permissão). As recusadas continuam marcadas, com o motivo no aviso do fim.
+// Busca, filtros do Layout e Atualizar limpam a seleção; nunca vai ao servidor linha escondida.
+// Quem inclui e quem exclui não mudou: + Incluir com "editar" (ou "excluir") desta tela; caixinhas
+// e lixeira com "excluir" (sem ela, desligadas com a dica). A edição na célula continua.
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { ChevronDown, Plus, RefreshCw, Search, Trash2 } from 'lucide-vue-next'
+import { ChevronDown, Plus, RefreshCw, Search } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { apiErrMsg } from '~/lib/apiError'
-import { EM_BRANCO, caixasLigado, chaveNome, nomeEscondido, opcoesDeNomes, passaBusca, passaCaixas, semAcento, type OpcaoFiltro } from '~/lib/importacaoFiltros'
+import { EM_BRANCO, ROTULO_EM_BRANCO, caixasLigado, chaveNome, nomeEscondido, opcoesDeNomes, passaBusca, passaCaixas, semAcento, type OpcaoFiltro } from '~/lib/importacaoFiltros'
 import { useOrdemColunas } from '~/composables/useOrdemColunas'
+import { numeroLote, rotaDeLote, useSelecaoLote } from '~/composables/useSelecaoLote'
 
 definePageMeta({
   middleware: ['permission'],
@@ -246,17 +260,6 @@ async function addRow() {
     idsVisiveis.value.add(r.id)
   } catch (e: any) {
     errorText.value = e?.data?.detail?.code || 'erro_create'
-  }
-}
-
-async function removeRow(row: Row) {
-  if (!confirm('Excluir esta linha?')) return
-  try {
-    await api(`/api/financeiro/consorcio/${row.id}`, { method: 'DELETE' })
-    tirarPendentes(row.id)
-    rows.value = rows.value.filter((r) => r.id !== row.id)
-  } catch (e: any) {
-    errorText.value = e?.data?.detail?.code || 'erro_delete'
   }
 }
 
@@ -550,6 +553,67 @@ function marcarValores(chave: string, sim: boolean) {
   filtros[chave]!.desmarcadas = sim ? [] : opcoes.value[chave]!.map((o) => o.valor)
 }
 
+// ── Excluir várias (M-576, a peça da M-550) ───────────────────────────
+// O nome da linha na janela e nos recusados: Empresa · Grupo · Cota · Crédito · Observação, como
+// a tela mostra ("KIA · 1513 · 143 · R$ 131.042,96 · contemplada"); vazio = "(em branco)". O
+// mesmo do servidor (routers/financeiro.nome_consorcio).
+function nomeDaLinha(row: Row): string {
+  const partes = [
+    (row.emp ?? '').trim(),
+    row.grupo == null ? '' : String(row.grupo),
+    row.cota == null ? '' : String(row.cota),
+    fmtMoney(row.credito),
+    (row.obs ?? '').trim(),
+  ]
+  return partes.map((p) => p || ROTULO_EM_BRANCO).join(' · ')
+}
+// A pergunta da lixeira de hoje ("Excluir esta linha?"); com várias, a lista vem embaixo.
+function fraseExcluir(itens: Row[]): string {
+  return itens.length === 1 ? 'Excluir esta linha?' : `Excluir as ${numeroLote(itens.length)} linhas marcadas?`
+}
+// NOVO na janela (M-576): a exclusão é física, como a de hoje.
+function avisoExclusao(n: number): string {
+  return n === 1
+    ? 'Esta linha será apagada de vez do banco. Não dá para desfazer.'
+    : 'Estas linhas serão apagadas de vez do banco. Não dá para desfazer.'
+}
+
+const rotaExcluir = rotaDeLote<Row>({ api, url: '/api/financeiro/consorcio/excluir-varios', idDe: (r) => r.id })
+// A busca e os filtros do Layout como a pessoa deixou: só a troca de verdade limpa a seleção
+// ("Marcar todas" com tudo já marcado não troca nada).
+const buscaEFiltros = computed(() => JSON.stringify([busca.value, filtros]))
+// As linhas da peça são as da tela (busca e filtros de agora): "62 linhas · 0 selecionadas".
+// Sem guardar entre páginas (não há páginas): a busca e os filtros limpam a seleção.
+const selecao = useSelecaoLote<Row>({
+  itens: linhasVisiveis,
+  idDe: (r) => r.id,
+  nomeDe: nomeDaLinha,
+  singular: 'linha',
+  plural: 'linhas',
+  genero: 'a',
+  limparAo: [buscaEFiltros],
+  excluir: {
+    pode: canDelete,
+    dica: 'Sem permissão para excluir',
+    lote: rotaExcluir.lote,
+    frase: fraseExcluir,
+  },
+  // As excluídas saem da tela na hora (mesmo se a releitura cair) e a edição que esperava a vez
+  // delas não vai mais ao servidor (como a lixeira de hoje); depois, a releitura (as recusadas
+  // continuam marcadas).
+  aoTerminar: (r) => {
+    const sairam = new Set(r.feitos)
+    for (const id of sairam) tirarPendentes(id)
+    if (sairam.size) rows.value = rows.value.filter((row) => !sairam.has(row.id))
+    return load()
+  },
+})
+// O Atualizar limpa a seleção (a releitura depois do Excluir não).
+function atualizar() {
+  selecao.limpar()
+  return load()
+}
+
 // Depois dos filtros: o load() já aplica o filtro nas linhas que chegam.
 await load()
 </script>
@@ -559,7 +623,9 @@ await load()
   <div>
     <PageHeader title="Consórcio" />
 
-    <!-- Barra (28px): busca | Layout ▾ | Atualizar | Nova linha. Tela estreita: quebra a linha. -->
+    <!-- Barra (28px): busca | Layout ▾ | Atualizar | + Incluir. Tela estreita: quebra a linha.
+         M-576: "+ Incluir" branco no lugar do "Nova linha" (a mesma linha em branco) e, à
+         direita, a peça da M-550: Selecionar todos | lixeira | "62 linhas · 0 selecionadas" ×. -->
     <div class="flex flex-wrap items-center gap-2" data-barra-consorcio>
       <div class="relative w-[384px] max-w-full">
         <Search class="absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -705,16 +771,27 @@ await load()
           </PopoverContent>
         </PopoverPortal>
       </PopoverRoot>
-      <button type="button" class="btn btn-sm btn-primary h-7 gap-1.5 py-0" :disabled="loading" data-acao="atualizar" @click="load">
+      <button type="button" class="btn btn-sm btn-primary h-7 gap-1.5 py-0" :disabled="loading" data-acao="atualizar" @click="atualizar">
         <RefreshCw class="size-3.5" :class="{ 'animate-spin': loading }" />
         Atualizar
       </button>
-      <button v-if="canEdit" type="button" class="btn btn-sm btn-primary h-7 gap-1.5 py-0" data-acao="nova-linha" @click="addRow">
-        <Plus class="size-3.5" /> Nova linha
+      <button v-if="canEdit" type="button" class="btn btn-sm h-7 py-0" data-acao="incluir" @click="addRow">
+        <Plus class="size-4 mr-1" /> Incluir
       </button>
+      <SelecaoLoteBarra :selecao="selecao">
+        <!-- Na janela, depois da lista: o aviso novo (M-576), em destaque. -->
+        <template #janela="{ itens }">
+          <p
+            class="rounded border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs font-medium text-destructive"
+            data-aviso="apaga-de-vez"
+          >{{ avisoExclusao(itens.length) }}</p>
+        </template>
+      </SelecaoLoteBarra>
     </div>
 
     <div v-if="errorText" class="mt-2 text-sm text-destructive">erro: {{ errorText }}</div>
+    <!-- M-576: o fim da lixeira — "3 excluídas" ou "2 excluídas; 1 recusada:" com o motivo. -->
+    <SelecaoLoteResultado :selecao="selecao" class="mt-2" />
 
     <!-- M-239/M-402: tabela no padrão do tema (.tabela-padrao), UMA moldura (a de fora). No computador
          ela rola por dentro, com o cabeçalho preso; as larguras são mínimas e a sobra se reparte. -->
@@ -722,6 +799,8 @@ await load()
       <table class="tabela-padrao w-full border-collapse">
         <thead class="sticky top-0 z-10">
           <tr>
+            <!-- M-576: a caixinha de seleção na 1ª coluna (32px, cabeçalho vazio; fora do Layout). -->
+            <th class="h-[34px] w-8 min-w-8 px-2 py-0" aria-label="Seleção" data-coluna="selecao"></th>
             <th
               v-for="c in colunasVisiveis"
               :key="c.chave"
@@ -731,16 +810,19 @@ await load()
               :title="c.dica"
               :data-coluna="c.chave"
             >{{ c.rotulo }}</th>
-            <th v-if="canDelete" class="h-[34px] w-8 min-w-8 px-0"></th>
           </tr>
         </thead>
         <tbody>
           <tr v-if="!linhasVisiveis.length">
-            <td :colspan="colunasVisiveis.length + (canDelete ? 1 : 0) || 1" class="py-6 text-center text-muted-foreground">
+            <td :colspan="colunasVisiveis.length + 1" class="py-6 text-center text-muted-foreground">
               {{ loading ? 'Carregando...' : 'Nenhuma linha' }}
             </td>
           </tr>
           <tr v-for="row in linhasVisiveis" :key="row.id">
+            <!-- M-576: a caixinha só marca (o clique nela não chega à célula: não edita nem grava). -->
+            <td class="h-[34px] px-2 py-0 text-center" data-coluna="selecao" @click.stop>
+              <SelecaoLoteCaixa :selecao="selecao" :item="row" />
+            </td>
             <td
               v-for="c in colunasVisiveis"
               :key="c.chave"
@@ -824,11 +906,6 @@ await load()
                   @wheel.passive="soltarNaRodinha(c, $event)"
                 />
               </template>
-            </td>
-            <td v-if="canDelete" class="h-[34px] p-0 text-center">
-              <button type="button" class="align-middle hover:text-destructive" title="Excluir linha" @click="removeRow(row)">
-                <Trash2 class="size-3.5" />
-              </button>
             </td>
           </tr>
         </tbody>
