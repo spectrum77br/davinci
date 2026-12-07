@@ -1,55 +1,118 @@
-"""Excluir vários de uma vez (M-550): o jeito comum das telas que usam a peça de seleção da
-tela (components/SelecaoLoteBarra.vue, o padrão de Estoque › Produtos).
+"""Excluir vários de uma vez (M-550): o contrato comum das rotas de lote das telas que usam a peça
+de seleção (apps/web/composables/useSelecaoLote.ts, o padrão de Estoque › Produtos; como usar:
+apps/web/components/SelecaoLote.LEIAME.md).
 
-Cada tela ganha a sua rota de lote (POST …/excluir-varios, ou o reverso: arquivar, inativar…) e
-chama `excluir_varios` com a exclusão de UM item que ela já tem hoje — as MESMAS conferências de
-uso, as travas, a permissão e o registro no Histórico/Auditoria (só onde hoje registra). O lote
-não confia na tela: cada id passa por essa conferência de novo.
+Cada tela ganha a sua rota de lote (POST …/excluir-varios; os extras: …/arquivar-varios,
+…/inativar-varios…) e chama `responder_lote` com a exclusão de UM item que ela já tem hoje — as
+MESMAS conferências de uso, as travas, a permissão e os efeitos; o registro no Histórico/Auditoria
+fica onde hoje já fica (o gatilho do banco marca cada transação da pessoa, também depois de cada
+commit). O lote não confia na tela: cada id passa por essa conferência de novo.
 
 O contrato:
-- até 1.000 ids (`LIMITE`); acima disso recusa TODOS, sem tentar nenhum;
-- não é tudo ou nada: cada item vai sozinho (o `fazer_um` grava o seu); a recusa de um não para
-  os outros;
-- recusa = o `fazer_um` levanta HTTPException (404, 403, 409…): o motivo é a frase de hoje;
-- erro inesperado num item: recusado com uma frase simples; `ao_falhar` (ex.: rollback da sessão)
-  deixa a sessão pronta para o próximo;
-- a resposta: {"excluidos": [ids], "recusados": [{"id", "nome", "motivo"}]} (a chave dos que
-  passaram muda nos extras: "arquivados", "inativados"…).
+- o corpo (`LoteIn`): `ids` (até 1.000; acima, recusa TODOS sem tentar nenhum), `confirmados`
+  (os ids cujo detalhe a janela mostrou: só eles valem como a confirmação extra por item de hoje —
+  nunca por padrão) e `so_conferir` (o detalhe por item: só lê, nunca apaga);
+- não é tudo ou nada: cada item vai sozinho e sai inteiro ou não sai — com `sessao`, um commit
+  depois de cada item que passou e um rollback depois de cada recusa ou erro (o pedaço que o item
+  já tinha gravado volta); a recusa de um não para os outros;
+- recusa = o `fazer_um` levanta HTTPException (404, 403, 409…): o motivo é a frase de hoje
+  (`detail.mensagem`/`detail.message`, o texto do detail, ou a frase do código);
+- `fazer_um` que devolve um texto: o item conta como feito (sai da seleção) e o texto vai junto,
+  como nota ("já estava inativa", "não encontrada: já tinha saído");
+- erro inesperado num item: recusado com uma frase simples (o erro vai para o log);
+- a resposta: {"excluidos": [ids], "recusados": [{"id", "nome", "motivo"}], "notas": [{"id",
+  "nome", "motivo"}]} — a chave dos que passaram muda nos extras ("arquivados", "inativados"…);
+  no modo "só conferir": {"detalhes": {id: texto ou objeto}, "recusados": [...]}.
 
-Exemplo numa rota:
+Exemplo (a rota de uma tela, só administrador, com o detalhe "em uso em N produtos"):
 
-    @router.post("/cores/excluir-varios")
-    async def excluir_cores(body: LoteIn, session=..., user=Depends(require_permission("cores", "delete"))):
-        nomes = await nomes_das_cores(session, body.ids_texto())
-        return await excluir_varios(
-            body.ids_texto(), lambda id_: _excluir_uma_cor(session, user, id_),
-            nomes=nomes, ao_falhar=session.rollback,
+    @router.post("/excluir-varios")
+    async def excluir_varios_cores(
+        body: LoteIn,
+        _admin: Annotated[User, Depends(require_admin)],
+        session: Annotated[AsyncSession, Depends(get_session)],
+    ) -> dict:
+        async def conferir_um(id_: str) -> str:
+            cor = await _cor(session, id_uuid(id_))          # 404 "Não encontrado." se não existe
+            n = await produtos_com_cor(session, cor.id)
+            return f"em uso em {n} produtos" if n else "sem uso"
+
+        async def fazer_um(id_: str) -> None:
+            await _excluir_uma_cor(session, id_uuid(id_), confirmar=body.confirmado(id_))
+
+        return await responder_lote(
+            body, fazer_um=fazer_um, conferir_um=conferir_um,
+            nomes=lambda ids: nomes_das_cores(session, ids), sessao=session,
         )
 """
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from typing import Any
+from uuid import UUID
 
 import structlog
-from fastapi import HTTPException
-from pydantic import BaseModel, Field
+from fastapi import HTTPException, status
+from pydantic import BaseModel, Field, PrivateAttr
 
 logger = structlog.get_logger()
 
 LIMITE = 1000
 MOTIVO_LIMITE = "Mais de 1.000 de uma vez. Marque menos e tente de novo."
 MOTIVO_FALHA = "Não deu para concluir agora. Tente de novo."
+MOTIVO_NAO_ENCONTRADO = "Não encontrado."
+MOTIVO_SEM_CONFERENCIA = "Esta tela não tem a conferência por item."
+
+# A frase das recusas que vêm só com o código (as dependências de permissão de app/deps/auth.py e
+# os "não encontrado" de hoje). Mesmas frases em apps/web/composables/useSelecaoLote.ts.
+FRASES_CODIGO: dict[str, str] = {
+    "admin_only": "Só administrador.",
+    "owner_only": "Só o dono da conta.",
+    "forbidden": "Sem permissão.",
+    "unauthenticated": "A sessão acabou. Entre de novo.",
+    "not_active": "Usuário sem acesso.",
+    "not_found": MOTIVO_NAO_ENCONTRADO,
+}
+
+Nomes = Mapping[str, str] | Callable[[list[str]], Awaitable[Mapping[str, str]]] | None
 
 
 class LoteIn(BaseModel):
     """O corpo das rotas de lote: os ids marcados (texto ou número, como a tela tiver)."""
 
     ids: list[int | str] = Field(default_factory=list)
+    # Os ids cujo detalhe a janela mostrou (ex.: "em uso em 3 produtos"): só nestes a exclusão
+    # vale como a confirmação extra por item de hoje. Vazio = nenhum confirmado.
+    confirmados: list[int | str] = Field(default_factory=list)
+    # O detalhe por item, para a janela: só confere, nunca apaga.
+    so_conferir: bool = False
+    _confirmados: set[str] = PrivateAttr(default_factory=set)
+
+    def model_post_init(self, __context: Any) -> None:
+        self._confirmados = set(ids_sem_repetir(self.confirmados)) & set(ids_sem_repetir(self.ids))
 
     def ids_texto(self) -> list[str]:
-        return [str(i) for i in self.ids]
+        return ids_sem_repetir(self.ids)
+
+    def confirmado(self, id_: Any) -> bool:
+        """O id está entre os marcados E a janela mostrou o detalhe dele."""
+        return _texto(id_) in self._confirmados
+
+
+def _texto(i: Any) -> str:
+    return str(i).strip() if i is not None else ""
+
+
+def ids_sem_repetir(ids: Iterable[Any]) -> list[str]:
+    """Os ids em texto, sem vazios nem repetidos, na ordem em que vieram."""
+    vistos: dict[str, None] = {}
+    for i in ids:
+        s = _texto(i)
+        if s:
+            vistos.setdefault(s, None)
+    return list(vistos)
 
 
 def motivo_de(e: BaseException) -> str:
@@ -57,56 +120,159 @@ def motivo_de(e: BaseException) -> str:
     if isinstance(e, HTTPException):
         d = e.detail
         if isinstance(d, dict):
-            texto = d.get("message") or d.get("mensagem") or d.get("code")
+            texto = d.get("mensagem") or d.get("message")
             if texto:
                 return str(texto)
+            code = d.get("code")
+            if code:
+                return FRASES_CODIGO.get(str(code), str(code))
         elif isinstance(d, str) and d.strip():
-            return d
+            return FRASES_CODIGO.get(d, d)
     return MOTIVO_FALHA
 
 
-def ids_sem_repetir(ids: Iterable[Any]) -> list[str]:
-    """Os ids em texto, sem vazios nem repetidos, na ordem em que vieram."""
-    vistos: dict[str, None] = {}
-    for i in ids:
-        s = str(i).strip() if i is not None else ""
-        if s:
-            vistos.setdefault(s, None)
-    return list(vistos)
+def id_uuid(id_: str) -> UUID:
+    """O id da tela como UUID; o que não é UUID não existe (404, "Não encontrado.")."""
+    try:
+        return UUID(str(id_))
+    except (ValueError, TypeError, AttributeError) as e:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=MOTIVO_NAO_ENCONTRADO) from e
+
+
+def id_inteiro(id_: str) -> int:
+    """O id da tela como número inteiro; o que não é número não existe (404)."""
+    try:
+        return int(str(id_).strip())
+    except (ValueError, TypeError) as e:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=MOTIVO_NAO_ENCONTRADO) from e
+
+
+async def _nomes(nomes: Nomes, lista: list[str]) -> Mapping[str, str]:
+    if nomes is None:
+        return {}
+    if callable(nomes):
+        r = nomes(lista)
+        if inspect.isawaitable(r):
+            r = await r
+        return {str(k): str(v) for k, v in (r or {}).items()}
+    return {str(k): str(v) for k, v in nomes.items()}
+
+
+def _recusa(id_: str, nomes: Mapping[str, str], motivo: str) -> dict[str, str]:
+    return {"id": id_, "nome": nomes.get(id_) or id_, "motivo": motivo}
+
+
+async def _desfazer(sessao: Any, ao_falhar: Callable[[], Awaitable[Any]] | None, id_: str) -> None:
+    for passo in (getattr(sessao, "rollback", None), ao_falhar):
+        if passo is None:
+            continue
+        try:
+            await passo()
+        except Exception:  # noqa: BLE001 — desfazer não pode derrubar o lote
+            logger.warning("excluir_varios_falha_ao_desfazer", id=id_)
 
 
 async def excluir_varios(
     ids: Iterable[Any],
     fazer_um: Callable[[str], Awaitable[Any]],
     *,
-    nomes: Mapping[str, str] | None = None,
+    nomes: Nomes = None,
+    sessao: Any = None,
     ao_falhar: Callable[[], Awaitable[Any]] | None = None,
     chave: str = "excluidos",
 ) -> dict[str, list]:
-    """Roda `fazer_um(id)` para cada id (até `LIMITE`) e junta quem passou e quem foi recusado."""
+    """Roda `fazer_um(id)` para cada id (até `LIMITE`) e junta quem passou e quem foi recusado.
+
+    Com `sessao` (a AsyncSession da rota): commit depois de cada item que passou (o `fazer_um` que
+    já faz o seu não perde nada: o segundo commit não grava de novo) e rollback depois de cada
+    recusa ou erro — o que o item já tinha gravado volta, os anteriores ficam."""
     lista = ids_sem_repetir(ids)
-    nomes = nomes or {}
-    nome = lambda id_: nomes.get(id_) or id_  # noqa: E731
     if len(lista) > LIMITE:
-        return {
-            chave: [],
-            "recusados": [{"id": i, "nome": nome(i), "motivo": MOTIVO_LIMITE} for i in lista],
-        }
+        return {chave: [], "recusados": [_recusa(i, {}, MOTIVO_LIMITE) for i in lista], "notas": []}
+    try:
+        mapa = await _nomes(nomes, lista)
+    except Exception as e:  # noqa: BLE001 — sem os nomes, a recusa mostra o id
+        logger.warning("excluir_varios_falha_nomes", erro=str(e)[:200])
+        await _desfazer(sessao, None, "")
+        mapa = {}
     feitos: list[str] = []
     recusados: list[dict[str, str]] = []
+    notas: list[dict[str, str]] = []
     for id_ in lista:
         try:
-            await fazer_um(id_)
+            nota = await fazer_um(id_)
+            if sessao is not None:
+                await sessao.commit()
         except HTTPException as e:
-            recusados.append({"id": id_, "nome": nome(id_), "motivo": motivo_de(e)})
+            await _desfazer(sessao, ao_falhar, id_)
+            recusados.append(_recusa(id_, mapa, motivo_de(e)))
         except Exception as e:  # noqa: BLE001 — um item com problema não derruba o lote
             logger.warning("excluir_varios_falha_item", id=id_, erro=str(e)[:200])
-            if ao_falhar is not None:
-                try:
-                    await ao_falhar()
-                except Exception:  # noqa: BLE001
-                    logger.warning("excluir_varios_falha_ao_desfazer", id=id_)
-            recusados.append({"id": id_, "nome": nome(id_), "motivo": MOTIVO_FALHA})
+            await _desfazer(sessao, ao_falhar, id_)
+            recusados.append(_recusa(id_, mapa, MOTIVO_FALHA))
         else:
             feitos.append(id_)
-    return {chave: feitos, "recusados": recusados}
+            if isinstance(nota, str) and nota.strip():
+                notas.append(_recusa(id_, mapa, nota.strip()))
+    return {chave: feitos, "recusados": recusados, "notas": notas}
+
+
+async def conferir_varios(
+    ids: Iterable[Any],
+    conferir_um: Callable[[str], Awaitable[Any]],
+    *,
+    nomes: Nomes = None,
+    sessao: Any = None,
+) -> dict[str, Any]:
+    """O modo "só conferir": o detalhe de cada id (texto ou objeto) para a janela, sem apagar nada.
+
+    `conferir_um` só lê; o que ele levanta (404, 403, "fixo, não pode sair"…) vai em `recusados`
+    com o motivo. Com `sessao`, um rollback no fim: mesmo uma conferência que escrevesse sem querer
+    não deixa nada gravado."""
+    lista = ids_sem_repetir(ids)
+    if len(lista) > LIMITE:
+        return {"detalhes": {}, "recusados": [_recusa(i, {}, MOTIVO_LIMITE) for i in lista]}
+    detalhes: dict[str, Any] = {}
+    recusados: list[dict[str, str]] = []
+    try:
+        try:
+            mapa = await _nomes(nomes, lista)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("conferir_varios_falha_nomes", erro=str(e)[:200])
+            await _desfazer(sessao, None, "")
+            mapa = {}
+        for id_ in lista:
+            try:
+                detalhes[id_] = await conferir_um(id_)
+            except HTTPException as e:
+                recusados.append(_recusa(id_, mapa, motivo_de(e)))
+            except Exception as e:  # noqa: BLE001
+                logger.warning("conferir_varios_falha_item", id=id_, erro=str(e)[:200])
+                recusados.append(_recusa(id_, mapa, MOTIVO_FALHA))
+    finally:
+        if sessao is not None:
+            try:
+                await sessao.rollback()
+            except Exception:  # noqa: BLE001
+                logger.warning("conferir_varios_falha_ao_desfazer")
+    return {"detalhes": detalhes, "recusados": recusados}
+
+
+async def responder_lote(
+    body: LoteIn,
+    *,
+    fazer_um: Callable[[str], Awaitable[Any]],
+    conferir_um: Callable[[str], Awaitable[Any]] | None = None,
+    nomes: Nomes = None,
+    sessao: Any = None,
+    ao_falhar: Callable[[], Awaitable[Any]] | None = None,
+    chave: str = "excluidos",
+) -> dict[str, Any]:
+    """A rota de lote inteira: `so_conferir` → `conferir_varios`; senão → `excluir_varios`."""
+    if body.so_conferir:
+        if conferir_um is None:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=MOTIVO_SEM_CONFERENCIA)
+        return await conferir_varios(body.ids, conferir_um, nomes=nomes, sessao=sessao)
+    return await excluir_varios(
+        body.ids, fazer_um, nomes=nomes, sessao=sessao, ao_falhar=ao_falhar, chave=chave
+    )
