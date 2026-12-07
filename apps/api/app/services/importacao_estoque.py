@@ -1028,6 +1028,30 @@ async def _gravar(session: AsyncSession, plano: Plano) -> tuple[int, int]:
     return len(criadas), trocadas
 
 
+def chave_da_trava() -> str:
+    """A chave do advisory lock de quem grava linhas da Importação pelo Estoque (a tela, M-521)."""
+    return f"{get_settings().database_schema}.importacao_linhas_do_estoque"
+
+
+async def sincronizar_na_transacao(
+    session: AsyncSession, vista: VistaEstoque, categorias: Sequence[str]
+) -> tuple[int, int] | None:
+    """Itens 3 e 5 DENTRO da transação de quem chama: sem commit e sem engolir erro. Devolve
+    (criadas, trocadas); None = nada a fazer (nem trava nem grava). A tela chama por
+    `sincronizar_linhas`; o roteiro da M-521 (scripts/compras_refazer_m521), que apaga as linhas e
+    as recria pela regra na mesma transação, chama direto."""
+    cats = [c for c in categorias if c in DEPARTAMENTOS]
+    if (await _planejar_agora(session, vista, cats)).vazio:
+        return None
+    async with session.begin_nested():
+        await session.execute(_TRAVA, {"chave": chave_da_trava()})
+        # Com a trava: lidas de novo (quem abriu junto já pode ter gravado).
+        plano = await _planejar_agora(session, vista, cats)
+        if plano.vazio:
+            return 0, 0
+        return await _gravar(session, plano)
+
+
 async def sincronizar_linhas(
     session: AsyncSession, vista: VistaEstoque | None, categorias: Sequence[str]
 ) -> None:
@@ -1038,15 +1062,8 @@ async def sincronizar_linhas(
         return
     cats = [c for c in categorias if c in DEPARTAMENTOS]
     try:
-        if (await _planejar_agora(session, vista, cats)).vazio:
+        if await sincronizar_na_transacao(session, vista, cats) is None:
             return
-        async with session.begin_nested():
-            chave = f"{get_settings().database_schema}.importacao_linhas_do_estoque"
-            await session.execute(_TRAVA, {"chave": chave})
-            # Com a trava: lidas de novo (quem abriu junto já pode ter gravado).
-            plano = await _planejar_agora(session, vista, cats)
-            if not plano.vazio:
-                await _gravar(session, plano)
         await session.commit()
     except Exception as e:  # noqa: BLE001 — falhou: registra e a lista sai
         logger.warning(
