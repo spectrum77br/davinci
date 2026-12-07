@@ -16,7 +16,9 @@
 //  (f) Novo e Salvado recusados ("condição fixa do sistema");
 //  (g) 1.001 marcadas: a janela avisa e não liga o Excluir; sub-aba, filtro, Atualizar e "×"
 //      limpam; quem não é administrador vê tudo desligado ("Só administrador").
-// E a Categoria de venda fica como antes (+ Novo cadastro, Ações com lápis e lixeira).
+// A Categoria de venda ficou de fora da M-551; veio na M-579 (com a peça dela, rota própria e o teste
+// cadastro-categoria-venda-lote-m579.cjs). Juntas: aqui só se confere que a seleção das seis não passa
+// para lá e que lá também não há Ações nem + Novo cadastro.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -450,13 +452,18 @@ async function montar({ aba = 'produtos-cor', role = 'admin', ...opcoes } = {}) 
     assert.equal(t.contador(), '29 cores · 0 selecionadas', 'voltar à sub-aba não traz a seleção antiga')
     assert.deepEqual(t.marcadas(), [])
     await t.trocarAba('categoria-venda')
-    assert.equal(t.$('[data-selecao]'), null, 'Categoria de venda: sem a peça')
-    assert.equal(t.$('[data-acao="incluir"]'), null)
-    assert.ok(t.$('[data-acao="novo-cadastro"]'), 'Categoria de venda: o + Novo cadastro de antes')
-    assert.ok(t.$('[data-coluna="acoes"] [data-acao="editar"]') && t.$('[data-coluna="acoes"] [data-acao="excluir"]'), 'lápis e lixeira')
-    assert.deepEqual([...t.el.querySelectorAll('thead th')].map(texto), ['Centro de custo', 'Nome', 'Ações'])
+    // M-551 + M-579: a Categoria de venda com a peça dela (M-579), sem a seleção das seis.
+    assert.equal(t.el.querySelectorAll('[data-selecao]').length, 1, 'Categoria de venda: uma peça só, a dela')
+    assert.equal(t.contador(), '1 categoria · 0 selecionadas', 'a seleção das seis não passa para a Categoria de venda')
+    assert.deepEqual(t.marcadas(), [])
+    assert.ok(t.$('[data-acao="incluir"]'), 'Categoria de venda: + Incluir (M-579)')
+    assert.equal(t.$('[data-acao="novo-cadastro"]'), null, 'saiu o + Novo cadastro')
+    assert.equal(t.$('[data-coluna="acoes"]'), null, 'sem Ações')
+    assert.deepEqual([...t.el.querySelectorAll('thead th')].map(texto), ['', 'Centro de custo', 'Nome'])
     await t.clicar(t.linhaDe('Apple').querySelector('[data-coluna="nome"]'))
-    assert.equal(t.$('[data-janela="cadastro"]'), null, 'Categoria de venda: a linha não abre (lápis como antes)')
+    assert.ok(t.$('[data-janela="cadastro"]'), 'Categoria de venda: clicar na linha edita (M-579)')
+    await t.clicar(t.$('[data-janela="cadastro"] button[title="Fechar"]'))
+    assert.equal(t.$('[data-janela="cadastro"]'), null)
     await t.trocarAba('produtos-modelo')
     await t.clicar(t.caixa('M1 Listrada'))
     const antes = t.leituras()

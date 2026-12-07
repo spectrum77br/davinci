@@ -12,9 +12,13 @@ De onde vêm as linhas:
   caso (Caso 006) — 11/11, Vinicius: o pedido da compra de prova "vai confundir".
 - **Logística** — os chamados encaminhados ao jurídico (Chamados › "Encaminhar ao
   jurídico") entram sozinhos; um processo de uma venda também pode ser incluído à mão.
-- **Manual** — o "+ novo processo".
+- **Manual** — o "+ Incluir" (até 06/12/2026, "+ novo processo").
 
 Permissão: a mesma da Denúncia (`denuncia`), que já é quem vê o jurídico hoje.
+
+M-567 (06/12/2026, pedido do dono): excluir como no Estoque — a lixeira dos marcados chama
+POST /processos/excluir-varios, que faz em cada processo o mesmo "apagar processo" de hoje (só o
+incluído à mão sai; o ligado a caso ou a chamado é recusado).
 """
 
 from __future__ import annotations
@@ -44,6 +48,7 @@ from app.models.juridico import (
 from app.models.user import User
 from app.routers import denuncia as den
 from app.services import chamados_juridico, juridico_diario
+from app.services.excluir_varios import LoteIn, responder_lote
 
 router = APIRouter(prefix="/api/juridico", tags=["juridico"])
 sync_router = APIRouter(prefix="/api/juridico/sync", tags=["juridico"], include_in_schema=False)
@@ -430,6 +435,28 @@ async def editar_processo(
     return {"ok": True, "processo": _dict(p, ultima, codigos.get(p.denuncia_caso_id))}
 
 
+# A recusa de hoje do "apagar processo" (a mesma frase que a tela mostrava pelo código).
+MOTIVO_AUTOMATICO = "esse processo veio de um caso/chamado e voltaria sozinho; não dá pra apagar"
+MOTIVO_NAO_ENCONTRADO = "Processo não encontrado (já tinha saído?)."
+_ORIGEM_ROTULO = {"denuncia": "Denúncia", "logistica": "Logística", "manual": "Manual"}
+_MAIOR_ID = 2**63 - 1  # bigint
+
+
+async def _apagar_um(session: AsyncSession, processo_id: int) -> None:
+    """A exclusão de UM processo: o "apagar processo" de hoje (DELETE) e cada id do lote (M-567).
+
+    Só o que foi incluído à mão: o que veio de um caso ou de um chamado voltaria sozinho (409,
+    `juridico_processo_automatico`). A Origem sozinha não decide (o Logística incluído à mão sai).
+    As movimentações saem junto (CASCADE do banco), como sempre. Não faz commit: o DELETE faz; no
+    lote, a peça faz um por processo."""
+    p = await _processo(session, processo_id)
+    if p.denuncia_caso_id or p.chamado_id:
+        raise HTTPException(
+            409, detail={"code": "juridico_processo_automatico", "mensagem": MOTIVO_AUTOMATICO}
+        )
+    await session.delete(p)
+
+
 @router.delete("/processos/{processo_id}")
 async def apagar_processo(
     processo_id: int,
@@ -437,12 +464,93 @@ async def apagar_processo(
     _u: Annotated[User, Depends(_apagar)],
 ) -> dict:
     """Só o que foi incluído à mão: o que veio de um caso ou de um chamado voltaria sozinho."""
-    p = await _processo(session, processo_id)
-    if p.denuncia_caso_id or p.chamado_id:
-        raise HTTPException(409, detail={"code": "juridico_processo_automatico"})
-    await session.delete(p)
+    await _apagar_um(session, processo_id)
     await session.commit()
     return {"ok": True}
+
+
+def _id_do_lote(id_: str) -> int:
+    """O id da tela como número de processo; o que não é número (ou não cabe) não existe."""
+    try:
+        n = int(str(id_).strip())
+    except (ValueError, TypeError) as e:
+        raise HTTPException(404, detail={"mensagem": MOTIVO_NAO_ENCONTRADO}) from e
+    if not 0 < n <= _MAIOR_ID:
+        raise HTTPException(404, detail={"mensagem": MOTIVO_NAO_ENCONTRADO})
+    return n
+
+
+async def _processo_do_lote(session: AsyncSession, id_: str) -> JuridicoProcesso:
+    p = await session.get(JuridicoProcesso, _id_do_lote(id_))
+    if p is None:
+        raise HTTPException(404, detail={"mensagem": MOTIVO_NAO_ENCONTRADO})
+    return p
+
+
+def _referencia(p: JuridicoProcesso, caso_codigo: str | None) -> str:
+    """O nome do processo na janela e nas recusas: o Nº; sem nº, o Pedido / Ref. da tabela (o caso
+    na Denúncia)."""
+    if p.numero:
+        return p.numero
+    if p.denuncia_caso_id:
+        return caso_codigo or "caso"
+    return p.pedido or "sem nº nem Pedido / Ref."
+
+
+async def _nomes_dos_processos(session: AsyncSession, ids: list[str]) -> dict[str, str]:
+    validos: list[int] = []
+    for i in ids:
+        try:
+            validos.append(_id_do_lote(i))
+        except HTTPException:
+            continue
+    if not validos:
+        return {}
+    q = select(JuridicoProcesso).where(JuridicoProcesso.id.in_(validos))
+    procs = (await session.execute(q)).scalars().all()
+    codigos = await _codigos_casos(
+        session, {p.denuncia_caso_id for p in procs if p.denuncia_caso_id}
+    )
+    return {str(p.id): _referencia(p, codigos.get(p.denuncia_caso_id)) for p in procs}
+
+
+@router.post("/processos/excluir-varios")
+async def excluir_varios_processos(
+    body: LoteIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _u: Annotated[User, Depends(_apagar)],
+) -> dict:
+    """M-567 (06/12/2026, pedido do dono; regra 18, a peça da M-550): a lixeira do painel apaga os
+    processos MARCADOS de uma vez (contrato em app/services/excluir_varios.py).
+
+    A mesma permissão do "apagar processo" de hoje (excluir da Denúncia; sem ela, 403 e nada muda)
+    e, em CADA processo, a mesma exclusão (`_apagar_um`): o ligado a caso ou a chamado é recusado
+    com o motivo de hoje e fica; o que não existe é recusado; os outros seguem. Cada processo sai
+    inteiro (com as movimentações) ou não sai — um commit por processo. Até 1.000 de uma vez. O
+    Histórico registra cada um pelo gatilho da tabela, como a exclusão de um hoje (nada a mais).
+
+    O "só conferir" (a mesma URL) só lê: a Origem de cada processo e, no ligado a caso ou a
+    chamado, "será recusado" (a janela mostra antes de a pessoa confirmar)."""
+
+    async def conferir_um(id_: str) -> str:
+        p = await _processo_do_lote(session, id_)
+        origem = _ORIGEM_ROTULO.get(p.origem, p.origem)
+        if p.denuncia_caso_id:
+            return f"{origem} · será recusado: veio de um caso e voltaria sozinho"
+        if p.chamado_id:
+            return f"{origem} · será recusado: veio de um chamado e voltaria sozinho"
+        return origem
+
+    async def fazer_um(id_: str) -> None:
+        await _apagar_um(session, (await _processo_do_lote(session, id_)).id)
+
+    return await responder_lote(
+        body,
+        fazer_um=fazer_um,
+        conferir_um=conferir_um,
+        sessao=session,
+        nomes=lambda ids: _nomes_dos_processos(session, ids),
+    )
 
 
 @router.post("/processos/{processo_id}/diario")

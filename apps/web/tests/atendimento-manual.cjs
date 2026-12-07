@@ -11,7 +11,8 @@
 //  - a tela de verdade (setup + SSR, API falsa): os assuntos na ordem do manual com as ativas e
 //    desativadas, "Sem assunto" no fim e avisado, o assunto fora da lista, os chips, "editada por
 //    Ana em 12/11", a busca e o filtro da plataforma, as ações de hoje (criar no assunto,
-//    editar, ativar/desativar, apagar) — e quem não edita só vê;
+//    editar, ativar/desativar; o excluir de várias da M-563 em tests/atendimento-lote-m563.cjs)
+//    — e quem não edita só vê;
 //  - o formulário: sem o "Tipo"; a regra nova pede o assunto; na edição, a sem assunto salva;
 //  - a API devolve quem mexeu por último (`atualizado_por_nome`) e a aba se chama "Manual do agente".
 const assert = require('node:assert/strict')
@@ -37,6 +38,16 @@ const icones = new Proxy({}, { get: (_, nome) => ({ name: String(nome), render: 
 const cache = new Map()
 function requerer(nome) {
   if (nome === 'lucide-vue-next') return icones
+  // M-563: a peça comum de seleção (composables/useSelecaoLote.ts).
+  const c = /^~\/composables\/(.+)$/.exec(nome)
+  if (c) {
+    if (!cache.has(nome)) {
+      const mod = { exports: {} }
+      new Function('require', 'module', 'exports', transpile(fs.readFileSync(path.resolve(__dirname, `../composables/${c[1]}.ts`), 'utf8')))(requerer, mod, mod.exports)
+      cache.set(nome, mod.exports)
+    }
+    return cache.get(nome)
+  }
   const m = /^~\/components\/(.+\.vue)$/.exec(nome)
   if (!m) return require(nome)
   if (!cache.has(m[1])) {
@@ -132,6 +143,19 @@ const formMod = (() => {
   new Function('require', 'module', 'exports', ...Object.keys(g), transpile(content))(requerer, mod, mod.exports, ...Object.values(g))
   return mod.exports.default
 })()
+// M-563: a peça comum (a barra, a caixinha e o aviso do fim) de verdade.
+function componente(rel) {
+  const { descriptor } = sfc(rel)
+  const { content } = compileScript(descriptor, { id: path.basename(rel), inlineTemplate: true })
+  const mod = { exports: {} }
+  new Function('require', 'module', 'exports', transpile(content))(requerer, mod, mod.exports)
+  return mod.exports.default
+}
+const PECA = {
+  SelecaoLoteBarra: componente('../components/SelecaoLoteBarra.vue'),
+  SelecaoLoteCaixa: componente('../components/SelecaoLoteCaixa.vue'),
+  SelecaoLoteResultado: componente('../components/SelecaoLoteResultado.vue'),
+}
 const script = compileScript(tela.descriptor, { id: 'manual', inlineTemplate: false })
 const tpl = compileTemplate({ source: tela.descriptor.template.content, filename: tela.filename, id: 'manual', compilerOptions: { isTS: true, bindingMetadata: script.bindings } })
 assert.deepEqual(tpl.errors, [], 'o template compila')
@@ -171,6 +195,7 @@ function montar(props, respostas) {
     a.config.warnHandler = () => {}
     a.component('Button', BOTAO)
     a.component('AtendimentoManualForm', formMod)
+    for (const [n, comp] of Object.entries(PECA)) a.component(n, comp)
     return semComentarios(await renderToString(a))
   }
   return { estado, chamadas, avisos, html, async montar() { for (const fn of montados) await fn(); await esperar() } }
@@ -233,8 +258,9 @@ async function principal() {
     assert.match(ras, /data-quem-editou>editada por Ana em 12\/11</)
     assert.match(ras, />#2</, 'o nº no manual inteiro (reembolso é o #1)')
     assert.match(ras, />desativar</)
-    assert.match(ras, /aria-label="editar a regra"/)
-    assert.match(ras, /aria-label="apagar a regra"/)
+    // M-563: sem lápis nem lixeira na linha; a caixinha na frente (tests/atendimento-lote-m563.cjs).
+    assert.doesNotMatch(ras, /aria-label="editar a regra"|aria-label="apagar a regra"/)
+    assert.match(ras, /data-caixa-selecao/)
     const rasMl = /<li[^>]*data-regra="ras-ml"[\s\S]*?<\/li>/.exec(rastreio)[0]
     assert.match(rasMl, /class="[^"]*opacity-60/)
     assert.match(rasMl, />Mercado Livre · Pergunta</)
