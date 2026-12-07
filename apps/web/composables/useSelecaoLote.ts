@@ -25,7 +25,7 @@
 //    menu de destino); `resposta`: a chave dos que passaram, se não for a padrão;
 //  - `aoTerminar`: a releitura da lista depois da ação.
 // Nunca vai ao servidor linha que não esteja marcada e listada na janela (se a seleção perde uma
-// linha com a janela aberta, ela sai da janela; sem nenhuma, a janela fecha); até 1.000 de uma vez
+// linha com a janela aberta, a janela fecha); até 1.000 de uma vez
 // (acima, a janela avisa e o botão não liga; chamada direta recusa todas sem chamar ninguém). Os que
 // passam saem da seleção; os recusados ficam marcados.
 import {
@@ -457,14 +457,13 @@ export function useSelecaoLote<T>(o: OpcoesSelecaoLote<T>) {
     }
   }
 
-  // A janela lista só o que continua marcado: se a seleção perde uma linha com a janela aberta
-  // (limparAo pela volta do navegador, releitura que tirou a linha), ela sai da janela; sem
-  // nenhuma, a janela fecha. Assim o que vai ao servidor é sempre marcado E listado.
+  // A janela vale só para o que continua marcado: se a seleção perde uma linha com a janela aberta
+  // (limparAo pela volta do navegador, releitura que tirou a linha), a janela fecha — o conteúdo da
+  // tela (linhas por pedido, campo, menu) foi montado para a lista antiga. A pessoa abre de novo e
+  // vê a lista de agora. Assim o que vai ao servidor é sempre marcado E listado.
   watch(marcados, (m) => {
     if (!janelaAcao.value || rodando.value) return
-    const ficam = janelaItens.value.filter((t) => m.has(idDe(t)))
-    if (!ficam.length) fechar()
-    else if (ficam.length !== janelaItens.value.length) janelaItens.value = ficam
+    if (janelaItens.value.some((t) => !m.has(idDe(t)))) fechar()
   })
 
   async function abrir(a: AcaoLote<T> | null | undefined) {

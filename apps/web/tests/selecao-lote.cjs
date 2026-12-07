@@ -734,8 +734,15 @@ function montar({ excluir = {}, extras = [], relida = null, comCampo = false, ca
     await t.clicar('[data-acao="excluir-selecionados"]')
     t.lista.value = CORES.filter((c) => c.id !== 2).map((c) => ({ ...c })) // outra aba tirou o Verde
     await esperar()
+    assert.equal(janela(), null, 'a seleção perdeu o Verde: a janela fechou')
+    assert.deepEqual(t.marcadas(), ['Azul', 'Vermelho'])
+    await t.clicar('[data-acao="excluir-selecionados"]')
     assert.deepEqual([...janela().querySelectorAll('[data-lista-selecao] li')].map(texto), ['Azul', 'Vermelho'])
     assert.equal(naJanela('[data-texto="frase"]').textContent, 'Excluir as 2 cores marcadas?')
+    // Releitura que troca as linhas por versões novas (mesmos ids): a janela continua.
+    t.lista.value = t.lista.value.map((c) => ({ ...c }))
+    await esperar()
+    assert.ok(janela())
     await t.clicar(naJanela('[data-acao="confirmar-selecao"]'))
     assert.deepEqual(lotes, [['1', '3']], 'só o que continuou marcado e listado')
     t.fechar()

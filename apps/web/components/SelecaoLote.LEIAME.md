@@ -117,9 +117,9 @@ contagem (M-551, tag em uso), o servidor compara: `body.confirmado(id_, detalhe=
 
 Até 1.000 de uma vez: acima, a janela avisa e o botão não liga (e o servidor recusa todos).
 
-A janela lista só o que continua marcado: se a seleção perde uma linha com a janela aberta (a volta
-do navegador troca a sub-aba, a releitura tira a linha), ela sai da janela; sem nenhuma, a janela
-fecha. O foco vai para a janela ao abrir (Esc fecha, o Tab não sai dela) e volta à lixeira.
+A janela vale só para o que continua marcado: se a seleção perde uma linha com a janela aberta (a
+volta do navegador troca a sub-aba, a releitura tira a linha), a janela fecha e a pessoa abre de novo
+com a lista de agora. O foco vai para a janela ao abrir (Esc fecha, o Tab não sai dela) e volta à lixeira.
 
 ## 2. No servidor (a rota de lote)
 
