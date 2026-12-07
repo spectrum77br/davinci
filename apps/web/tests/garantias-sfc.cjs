@@ -1413,15 +1413,17 @@ async function testarPagina() {
     assert.ok(!/data-ver-todos|Ver todos os pedidos de garantia/.test(h), 'nem o "Ver todos os pedidos de garantia" (06/11/2026)')
     // M-397 (03/12/2026): a barra do Resumo, embaixo das abas: a busca, o período (sempre pela data da
     // venda, 05/11/2026: o "Período por" saiu) e os três botões, nessa ordem.
-    assert.deepEqual(itensDaBarra(h), ['[Buscar SKU ou produto]', 'Vendas de', '[Vendas de]', 'até', '[Até]', 'Como funciona', 'Atualizar', 'Nova garantia'])
+    // M-578 (07/12/2026): o "Nova garantia" virou "+ Incluir" (o "+" é o símbolo; o texto, "Incluir").
+    assert.deepEqual(itensDaBarra(h), ['[Buscar SKU ou produto]', 'Vendas de', '[Vendas de]', 'até', '[Até]', 'Como funciona', 'Atualizar', 'Incluir'])
     assert.match(h, /data-abas[\s\S]*data-barra[\s\S]*data-conteudo[\s\S]*data-garantia-resumo/, 'abas, barra e o conteúdo, nessa ordem')
     assert.match(h, /placeholder="Buscar por SKU ou produto\.\.\."/)
     assert.ok(!/id="gar-periodo"|Período por/.test(h), 'sem o "Período por"')
     assert.ok(!/id="gar-origem"|data-origem/.test(h), 'sem a Origem (05/11/2026, "excluir origem também")')
-    // As classes da barra da Tabela de Preços: 28px, 12px/500; o Atualizar e o Nova garantia na cor do tema.
+    // As classes da barra da Tabela de Preços: 28px, 12px/500; o Atualizar na cor do tema. M-578: o
+    // "+ Incluir" (data-nova-garantia de sempre) branco, como o Como funciona.
     assert.equal(classe(abertura(h, 'data-barra')[0]), 'flex flex-wrap items-center gap-2')
-    assert.equal(classe(abertura(h, 'data-como-funciona')[0]), 'btn btn-sm h-7 py-0')
-    for (const b of ['data-atualizar', 'data-nova-garantia']) assert.equal(classe(abertura(h, b)[0]), 'btn btn-sm btn-primary h-7 py-0', b)
+    for (const b of ['data-como-funciona', 'data-nova-garantia']) assert.equal(classe(abertura(h, b)[0]), 'btn btn-sm h-7 py-0', b)
+    assert.equal(classe(abertura(h, 'data-atualizar')[0]), 'btn btn-sm btn-primary h-7 py-0')
     // 384px, no máximo a largura da tela; os campos com 28px e o nome no aria-label (itensDaBarra).
     assert.equal(classe((/<div[^>]*>(?=<i [^>]*><\/i><input[^>]*data-busca-produto)/.exec(h) || [])[0]), 'relative w-96 max-w-full')
     for (const campo of h.match(/<input\b[^>]*>/g)) assert.match(classe(campo), /^h-7 (w-full )?rounded border /)
@@ -1600,8 +1602,8 @@ async function testarPagina() {
     assert.equal(t.listas().length, 1, 'quem não é admin lê a lista da aba Garantia')
     assert.ok(!/data-garantia-resumo/.test(h))
     assert.ok(!t.chamadas.some((c) => c.url === '/api/garantias/resumo'), 'quem não é admin não chama o /resumo')
-    assert.ok(!/data-nova-garantia/.test(h), 'sem Cadastrar, sem o + Nova garantia')
-    // M-397: a barra de quem só consulta — sem a busca do Resumo e sem o Nova garantia.
+    assert.ok(!/data-nova-garantia/.test(h), 'sem Cadastrar, sem o + Incluir (M-578: era o + Nova garantia)')
+    // M-397: a barra de quem só consulta — sem a busca do Resumo e sem o + Incluir.
     assert.deepEqual(itensDaBarra(h), ['[Buscar]', 'Status', 'Mostrar', 'Vendas de', '[Vendas de]', 'até', '[Até]', 'Como funciona', 'Atualizar'])
     t.cx.estado.aba = 'atendimento'
     assert.deepEqual(itensDaBarra(await t.h()), ['Como funciona', 'Atualizar'])
@@ -1612,7 +1614,7 @@ async function testarPagina() {
     const h = await t.h()
     // M-398 (03/12/2026): uma barra só — a busca, o Status e o Mostrar (menus) antes das datas. Só o nome no
     // botão; o valor fica na dica. Embaixo vem o aviso do SAC e os quadros, a 13px, com 12px entre os blocos.
-    assert.deepEqual(itensDaBarra(h), ['[Buscar]', 'Status', 'Mostrar', 'Vendas de', '[Vendas de]', 'até', '[Até]', 'Como funciona', 'Atualizar', 'Nova garantia'])
+    assert.deepEqual(itensDaBarra(h), ['[Buscar]', 'Status', 'Mostrar', 'Vendas de', '[Vendas de]', 'até', '[Até]', 'Como funciona', 'Atualizar', 'Incluir'])
     assert.equal(classe(abertura(h, 'data-conteudo')[0]), 'space-y-3 !mt-[13px]', '13px da barra ao conteúdo')
     assert.match(h, /data-conteudo[^>]*>\s*<div[^>]*data-sac-sem-pedido[\s\S]*data-indicadores[\s\S]*data-resumo-linha/)
     assert.match(h, /<input[^>]*id="gar-busca"[^>]*placeholder="Buscar por nome, CPF, NF ou pedido\.\.\."/)
@@ -1643,7 +1645,7 @@ async function testarPagina() {
         assert.deepEqual(['status', 'mostrar'].map((k) => dica(botaoDoMenu(hl, k))), ['Status: Sem garantia', 'Mostrar: garantia acionada'])
         assert.deepEqual(['status', 'mostrar'].map((k) => opcoes(hl, k).filter((o) => o[2]).map((o) => o[0])), [['sem_garantia'], ['acionada']])
         for (const k of ['status', 'mostrar']) assert.match(classe(botaoDoMenu(hl, k)), / border-primary bg-primary text-primary-foreground /, `${k}: cheio`)
-        assert.deepEqual(itensDaBarra(hl).filter((x) => !x.startsWith('[')).slice(-5), ['até', 'limpar filtros', 'Como funciona', 'Atualizar', 'Nova garantia'], 'o "limpar filtros" ao lado das datas')
+        assert.deepEqual(itensDaBarra(hl).filter((x) => !x.startsWith('[')).slice(-5), ['até', 'limpar filtros', 'Como funciona', 'Atualizar', 'Incluir'], 'o "limpar filtros" ao lado das datas')
       } finally {
         menusAbertos = false
         t.cx.estado.filtros.status = 'todos'
@@ -1728,7 +1730,7 @@ async function testarPagina() {
     assert.match(h, /data-vista-conversas/)
     assert.ok(!/id="gar-busca"|data-filtro=|data-indicadores/.test(h), 'o Atendimento não tem filtro nem cartões')
     // M-397: só os botões na barra; a frase fixa saiu (está no "Como funciona").
-    assert.deepEqual(itensDaBarra(h), ['Como funciona', 'Atualizar', 'Nova garantia'])
+    assert.deepEqual(itensDaBarra(h), ['Como funciona', 'Atualizar', 'Incluir'])
     assert.match(h, /data-conteudo[^>]*>\s*<div[^>]*data-vista-conversas/, 'a lista vem logo depois da barra')
     assert.ok(!/data-atendimento-explica|Só os casos do SAC do site/.test(h))
     const selos = [...h.matchAll(/<span\b([^>]*data-atendimento="(\w+)"[^>]*)>([\s\S]*?)<\/span>/g)].map((x) => ({ motivo: x[2], texto: texto(x[3]), classe: classe(`<span ${x[1]}>`) }))
