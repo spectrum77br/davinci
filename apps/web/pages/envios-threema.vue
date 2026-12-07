@@ -16,8 +16,16 @@
 // Edição (C7, só admin): na gaveta, para o envio que lê o Cadastro (o do
 // servidor migrado e o do Mac); Grupos e Contatos externos nas abas; e o
 // botão de emergência, que volta TODOS os envios para a configuração antiga.
+//
+// M-558 (Harry 07/12/2026, pedido do dono; regra 18, a peça comum da M-550): em Grupos e Contatos
+// externos, a barra é Ligar a emergência | + Incluir (branco; em Grupos abre o formulário do "Novo
+// grupo", que saiu; em Contatos, a janela do cadastro) e, à direita, a barra da peça de seleção do
+// painel da aba (Selecionar todos | Desativar, só em Contatos | lixeira | "7 grupos · 0
+// selecionados" ×). Cada painel cria a sua seleção e a mostra aqui; trocar de sub-aba tira o
+// painel e limpa a seleção. Só administrador (a dica de hoje). Envios não muda.
 import { computed, onMounted, ref, watch } from 'vue'
 import { MessageSquare, Plus, RefreshCw, Search, X } from 'lucide-vue-next'
+import type { AcaoLote, SelecaoLote } from '~/composables/useSelecaoLote'
 import {
   FREQUENCIA, ONDE_RODA, SITUACAO, classeFaixa, porRegraTexto, quemRecebeTexto, roboDesligado, ultimoEnvioTexto,
   type Envio, type Lista,
@@ -28,6 +36,7 @@ definePageMeta({ middleware: ['admin'] })
 const { api } = useApi()
 const route = useRoute()
 const router = useRouter()
+const isAdmin = useIsAdmin()
 
 const lista = ref<Lista | null>(null)
 const carregando = ref(false)
@@ -152,7 +161,25 @@ const dicaEmergencia = computed(() => {
   return `Emergência: voltar todos para a configuração antiga. ${situacao}`
 })
 // M-416: o "Novo grupo" da aba Grupos fica na barra; quem abre o formulário é o painel dela.
-const grupos = ref<{ novo: () => void } | null>(null)
+// M-558: o "+ Incluir" (Grupos: o formulário do grupo; Contatos: a janela do cadastro) e a barra
+// da peça de seleção do painel da aba.
+const grupos = ref<{ novo: () => void; selecao: SelecaoLote } | null>(null)
+const contatos = ref<{
+  incluir: () => void
+  selecao: SelecaoLote
+  avisos: (acao: AcaoLote<any> | null | undefined, itens: any[]) => string[]
+} | null>(null)
+const selecaoDaAba = computed<SelecaoLote | null>(() =>
+  (aba.value === 'grupos' ? grupos.value?.selecao : aba.value === 'contatos' ? contatos.value?.selecao : null) ?? null,
+)
+function incluir() {
+  if (aba.value === 'grupos') grupos.value?.novo()
+  else if (aba.value === 'contatos') contatos.value?.incluir()
+}
+// Os avisos da janela (o Desativar de Contatos: "<nome> está em N lista(s): vai parar…").
+function avisosDaJanela(acao: AcaoLote<any> | null | undefined, itens: any[]): string[] {
+  return aba.value === 'contatos' ? contatos.value?.avisos(acao, itens) ?? [] : []
+}
 const contagem = computed(() => lista.value?.contagem ?? ({} as Record<string, number>))
 
 // Descrição longa: "ver mais" por linha.
@@ -197,7 +224,8 @@ function fechar() {
             @click="trocarAba(k)"
           >{{ rotulo }}</button>
         </nav>
-        <template v-if="aba !== 'contatos' || lista" #barra>
+        <!-- M-558: a barra sempre (Grupos e Contatos têm o "+ Incluir" e a seleção). -->
+        <template #barra>
           <template v-if="aba === 'envios'">
             <div class="relative flex-1 min-w-[200px] max-w-sm" data-campo-busca>
               <Search class="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -252,16 +280,36 @@ function fechar() {
           >
             <RefreshCw class="size-4 mr-1" :class="{ 'animate-spin': carregando }" /> Atualizar
           </button>
-          <button v-if="aba === 'grupos'" type="button" class="btn btn-sm btn-primary h-7 py-0" data-acao="novo-grupo" @click="grupos?.novo()">
-            <Plus class="size-4 mr-1" /> Novo grupo
+          <!-- M-558: + Incluir branco (saiu o "Novo grupo"); depois, à direita, a peça de seleção. -->
+          <button
+            v-if="aba !== 'envios'"
+            type="button"
+            class="btn btn-sm h-7 py-0"
+            :disabled="!isAdmin"
+            :title="isAdmin ? undefined : 'Só administrador'"
+            data-acao="incluir"
+            @click="incluir"
+          >
+            <Plus class="size-4 mr-1" /> Incluir
           </button>
+          <SelecaoLoteBarra v-if="selecaoDaAba" :key="aba" :selecao="selecaoDaAba">
+            <template #janela="{ acao, itens }">
+              <ul
+                v-if="avisosDaJanela(acao, itens).length"
+                class="max-h-48 overflow-y-auto list-disc pl-4 text-xs space-y-0.5 text-amber-700 dark:text-amber-400"
+                data-avisos-janela
+              >
+                <li v-for="(l, i) in avisosDaJanela(acao, itens)" :key="i">{{ l }}</li>
+              </ul>
+            </template>
+          </SelecaoLoteBarra>
         </template>
       </CadastrosTopo>
 
       <div v-if="erro" class="rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950/30 dark:text-red-300">{{ erro }}</div>
 
       <EnviosThreemaGrupos v-if="aba === 'grupos'" ref="grupos" @mudou="carregar" />
-      <EnviosThreemaContatos v-else-if="aba === 'contatos'" @mudou="carregar" />
+      <EnviosThreemaContatos v-else-if="aba === 'contatos'" ref="contatos" @mudou="carregar" />
       <template v-else>
         <p v-if="carregando && !lista" class="rounded-md border py-10 text-center text-sm text-muted-foreground" data-carregando>
           Carregando envios…
