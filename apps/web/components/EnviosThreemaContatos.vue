@@ -19,7 +19,7 @@
 // servidor (POST /api/threema/contatos/excluir-varios no "só conferir": as listas, ou "—"); só o
 // Excluir apaga (cada um pelo DELETE de hoje): o em uso é recusado com a frase do 409 e segue
 // marcado. Tudo só administrador (a dica de hoje). Trocar de sub-aba limpa a seleção.
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { Plus, X } from 'lucide-vue-next'
 import { numeroLote, rotaDeLote, useSelecaoLote, type AcaoLote, type SelecaoLote } from '~/composables/useSelecaoLote'
 import {
@@ -59,12 +59,15 @@ const idOk = computed(() => threemaIdValido(novo.threema_id))
 const salvando = ref(false)
 const incluindo = ref(false)
 const erroIncluir = ref<string | null>(null)
+const campoNome = ref<HTMLInputElement | null>(null)
 
 function incluir() {
   if (!isAdmin.value) return
   Object.assign(novo, { nome: '', threema_id: '', observacao: '' })
   erroIncluir.value = null
   incluindo.value = true
+  // O cursor já no Nome (e o Esc fecha a janela).
+  nextTick(() => campoNome.value?.focus())
 }
 function fecharIncluir() {
   if (!salvando.value) incluindo.value = false
@@ -270,7 +273,7 @@ defineExpose({ incluir, selecao, avisos })
         <div class="space-y-2" data-form-contato>
           <label class="block text-sm">
             Nome
-            <input v-model="novo.nome" maxlength="80" class="mt-1 block h-9 w-full rounded-md border bg-background px-2 text-sm" data-campo="nome" />
+            <input ref="campoNome" v-model="novo.nome" maxlength="80" class="mt-1 block h-9 w-full rounded-md border bg-background px-2 text-sm" data-campo="nome" />
           </label>
           <label class="block text-sm">
             ID do Threema

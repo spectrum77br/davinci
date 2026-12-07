@@ -438,7 +438,8 @@ async function montar({ admin = true, gruposExtras = 0, aba = 'grupos' } = {}) {
 
     // (e) + Incluir: a janela com a conferência do ID; cadastra ("2 contatos").
     await t.clicar('[data-acao="incluir"]')
-    let inc = t.$('[data-janela="incluir-contato"]')
+    const inc = t.$('[data-janela="incluir-contato"]')
+    assert.equal(document.activeElement, inc.querySelector('[data-campo="nome"]'), 'o cursor já no Nome')
     assert.deepEqual([...inc.querySelectorAll('label')].map((l) => t.texto(l)), ['Nome', 'ID do Threema', 'Observação'])
     await t.digitar(inc.querySelector('[data-campo="nome"]'), 'TESTE C1')
     await t.digitar(inc.querySelector('[data-campo="threema_id"]'), 'abc')
