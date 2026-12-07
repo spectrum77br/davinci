@@ -485,6 +485,57 @@ async def test_desfazer_para_com_linha_mexida_por_pessoa_depois(compras):
     assert await _estado(db) == mexido
 
 
+async def test_codigo_com_espaco_e_maiuscula_e_as_duas_voltagens(compras):
+    """Revisão: a linha antiga com espaço e maiúscula (" DG053.CI ") é o mesmo código da nova
+    (dg053.ci, do Estoque) — a simulação diz que grava e o --gravar grava (antes parava com "item
+    mudou", pela ordem da leitura). E o lote de Eletro com as duas voltagens (EL04–EL06): .110 e
+    .220 são números diferentes, cada item volta para a linha dele."""
+    db = compras.db
+    db.add_all(
+        [
+            _produto(compras.cena, "uaf001m1.220", "airfryer 220v", custo=Decimal("240")),
+            ProdutoRegra(sku_base="uaf001m1.220", compras=True),
+        ]
+    )
+    velha_220 = ImportProduct(categoria="eletro", sku="uaf001m1.220", custo_bling=Decimal("240"))
+    db.add(velha_220)
+    await db.flush()
+    db.add(ImportLoteItem(lote_id=compras.el06.id, product_id=velha_220.id, quantidade=510))
+    await db.execute(
+        update(ImportProduct)
+        .where(ImportProduct.id == compras.linhas["dg053.ci"].id)
+        .values(sku=" DG053.CI ")
+    )
+    await db.commit()
+    antes = await _estado(db)
+
+    sim = await _rodar()
+    assert sim.paradas == [] and sim.sem_linha == [] and sim.outro_codigo == []
+
+    res = await _rodar(gravar=True)
+
+    assert res.gravado is True
+    depois = await _estado(db)
+    abertos = {
+        i: v
+        for i, v in antes["itens"].items()
+        if v["lote_id"] in (compras.ag299.id, compras.el06.id)
+    }
+    assert set(depois["itens"]) == set(abertos)
+    for item_id, velho in abertos.items():
+        agora = depois["itens"][item_id]
+        assert _sem_produto(agora) == _sem_produto(velho)
+        sku_velho = antes["linhas"][velho["product_id"]]["sku"].strip().lower()
+        assert depois["linhas"][agora["product_id"]]["sku"] == sku_velho
+    el06 = sorted(
+        (depois["linhas"][v["product_id"]]["sku"], v["quantidade"])
+        for v in depois["itens"].values()
+        if v["lote_id"] == compras.el06.id
+    )
+    assert el06 == [("uaf001m1.110", 1535), ("uaf001m1.220", 510)]
+    assert res.contas_antes == res.contas_depois
+
+
 # --------------------------------------------------------------- o --gravar para
 
 

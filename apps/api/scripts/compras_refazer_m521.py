@@ -356,7 +356,7 @@ async def itens_abertos(session: AsyncSession) -> list[Item]:
                     f" JOIN {t('import_lotes')} l ON l.id = i.lote_id"
                     f" JOIN {t('import_products')} p ON p.id = i.product_id"
                     " WHERE l.fechamento IS NULL AND p.categoria = ANY(:deps)"
-                    " ORDER BY lower(l.nome), l.nome, lower(p.sku), i.id"
+                    " ORDER BY lower(l.nome), l.nome, lower(btrim(p.sku)), i.id"
                 ),
                 {"deps": list(DEPARTAMENTOS)},
             )
@@ -945,13 +945,17 @@ async def rodar(
         erros.append(f"{res.depois.itens_fechados} itens em lotes fechados")
     if len(depois_itens) != len(res.itens):
         erros.append(f"{len(depois_itens)} itens nos lotes abertos, eram {len(res.itens)}")
-    for antes_it, depois_it in zip(res.itens, depois_itens, strict=False):
-        if (antes_it.id, antes_it.sku.lower(), antes_it.campos()) != (
-            depois_it.id,
-            depois_it.sku.lower(),
+    # Pelo id do item (não pela ordem): o código da linha antiga pode ter espaço em volta ou
+    # maiúscula (" DG053.CI ") e a nova vem do Estoque ("dg053.ci") — o mesmo código, como no
+    # `casar`; a ordem da leitura muda com o espaço e não pode virar "mudou".
+    depois_por_id = {it.id: it for it in depois_itens}
+    for antes_it in res.itens:
+        depois_it = depois_por_id.get(antes_it.id)
+        if depois_it is None or (antes_it.sku.strip().lower(), antes_it.campos()) != (
+            depois_it.sku.strip().lower(),
             depois_it.campos(),
         ):
-            erros.append(f"item {antes_it.lote} {antes_it.sku} mudou")
+            erros.append(f"item {antes_it.lote} {antes_it.sku.strip()} mudou")
     if lotes_antes != lotes_depois:
         erros.append("algum lote mudou")
     if erros:
