@@ -36,6 +36,10 @@ do original, com o centro trocado pela pessoa, fica faltando (vira pergunta);
 troca a fonte da Categoria: quem chama responde o erro temporário (`MSG_ERP_FORA`) e nada é
 criado; (4) o centro sem a Categoria de venda "salvado"/"avulso" ativa faz o Centro de custo
 virar pergunta (`Ficha.perguntas`).
+
+07/12/2026 (M-596, revisão): faltando a Categoria e sem nenhuma Categoria que o ERP aceite no
+centro da ficha (o menu da janela ficaria vazio), o Centro de custo também vira pergunta, com o
+porquê (`Ficha.centro_sem_categoria`, `texto_centro_sem_categoria`).
 """
 
 from __future__ import annotations
@@ -244,15 +248,22 @@ class Ficha:
     # 07/12/2026 (M-596, acabamento): o ERP não respondeu ao ler o original: a Categoria e o NCM
     # dele não se sabem. Quem chama não cria nada e responde MSG_ERP_FORA (erro temporário).
     erp_fora: bool = False
+    # 07/12/2026 (M-596, revisão): a Categoria falta e o centro da ficha não tem nenhuma Categoria
+    # que o ERP aceite (o menu da janela ficaria vazio): quem resolve é outro Centro de custo.
+    centro_sem_categoria: bool = False
 
     @property
     def perguntas(self) -> list[str]:
         """07/12/2026 (M-596, acabamento): os campos que a pessoa responde na janela para criar:
         os que faltam e têm resposta; a Categoria de venda não é perguntada, mas sai do centro, e
         faltando ela (o centro não tem a "salvado"/"avulso" ativa) quem vira pergunta é o Centro
-        de custo. Na ordem de CAMPOS."""
+        de custo. Na ordem de CAMPOS.
+
+        07/12/2026 (M-596, revisão): o Centro de custo também quando falta a Categoria e o centro
+        não tem nenhuma que o ERP aceite (`centro_sem_categoria`): sem isso o menu de Categoria
+        ficava vazio, o centro não era perguntado e o confirmar ficava desligado para sempre."""
         alvo = set(self.faltam)
-        if "Categoria de venda" in alvo:
+        if "Categoria de venda" in alvo or ("Categoria" in alvo and self.centro_sem_categoria):
             alvo.add("Centro de custo")
         return [c for c in CAMPOS if c in alvo and c in _RESPOSTA_DO_CAMPO]
 
@@ -276,6 +287,9 @@ class Ficha:
                 f' O centro de custo {self.centro} não tem a categoria de venda "{alvo}" ativa: '
                 "escolha outro centro."
             )
+        if "Categoria" in self.faltam and self.centro_sem_categoria and self.centro:
+            # 07/12/2026 (M-596, revisão): nenhuma Categoria do centro serve: outro centro.
+            porque += f" {texto_centro_sem_categoria(self.centro)}"
         return f"Falta preencher: {', '.join(self.faltam)}.{porque} Nada foi criado."
 
     def erro(self) -> dict[str, Any]:
@@ -391,6 +405,23 @@ def categoria_no_erp(
     return str(achadas[0]["id"]), None
 
 
+def categorias_aceitas(
+    cadastros: list[tuple[UUID, str, UUID | None]], lista: list[dict[str, Any]] | None
+) -> list[tuple[UUID, str, UUID | None]]:
+    """As Categorias de Cadastros › Produtos que a janela oferece: só as que o ERP tem e aceita
+    (`categoria_no_erp`); com o ERP sem responder (None), todas, como antes."""
+    return [c for c in cadastros if lista is None or categoria_no_erp(lista, c[1])[0] is not None]
+
+
+def texto_centro_sem_categoria(centro: str) -> str:
+    """07/12/2026 (M-596, revisão): por que o Centro de custo vira pergunta quando falta a
+    Categoria e o centro não tem nenhuma que sirva (as mesmas palavras na janela)."""
+    return (
+        f"O centro de custo {centro} não tem nenhuma Categoria que o ERP (Produtos 2) aceite: "
+        "escolha outro centro."
+    )
+
+
 async def categoria_de_venda(
     session: AsyncSession, centro: CentroCusto | None, usado: bool
 ) -> Segment | None:
@@ -500,9 +531,18 @@ async def montar(
         ficha.categoria_cadastro_id = next(
             (i for i, n, _c in cadastros_cat if _chave(n) == _chave(cat_original)), None
         )
+    lista_erp: Any = categorias_erp
+
+    async def _lista_erp() -> list[dict[str, Any]] | None:
+        """A lista de categorias do ERP, lida uma vez só (e só se precisar)."""
+        nonlocal lista_erp
+        if lista_erp is _LER:
+            lista_erp = await devolucao_erp.categorias()
+        return lista_erp
+
     if ficha.categoria:
         # M-596 (revisão): só a que o ERP tem e aceita; ela vai para lá pelo id.
-        lista = await devolucao_erp.categorias() if categorias_erp is _LER else categorias_erp
+        lista = await _lista_erp()
         if lista is not None:
             erp_id, ficha.categoria_aviso = categoria_no_erp(
                 lista, ficha.categoria, ficha.categoria_erp_id
@@ -600,6 +640,14 @@ async def montar(
         "DUIMP padrão": ficha.duimp,
     }
     ficha.faltam = [c for c in CAMPOS if c in presentes and not presentes[c]]
+    if "Categoria" in ficha.faltam and centro is not None:
+        # 07/12/2026 (M-596, revisão): o menu de Categoria da janela é o das que o ERP aceita, do
+        # centro da ficha (sem o centro nas categorias, todas). Vazio: o Centro de custo também é
+        # perguntado (`perguntas`), com o porquê.
+        aceitas = categorias_aceitas(cadastros_cat, await _lista_erp())
+        ficha.centro_sem_categoria = any(c for _i, _n, c in aceitas) and not any(
+            c == centro.id for _i, _n, c in aceitas
+        )
     return ficha
 
 
@@ -631,8 +679,7 @@ async def opcoes(
     categorias = sorted(
         (
             {"id": str(i), "nome": n, "centro_custo_id": str(c) if c is not None else None}
-            for i, n, c in await _cadastros_de_categoria(session)
-            if lista is None or categoria_no_erp(lista, n)[0] is not None
+            for i, n, c in categorias_aceitas(await _cadastros_de_categoria(session), lista)
         ),
         key=lambda c: _chave(c["nome"]),
     )

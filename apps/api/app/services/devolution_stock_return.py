@@ -71,7 +71,8 @@ apagado no Bling.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -415,6 +416,16 @@ async def _get_bling_client(session: AsyncSession) -> BlingClient | None:
         await session.commit()
 
     return BlingClient(creds, on_token_refresh=_persist, integration_id=integ.id)
+
+
+@asynccontextmanager
+async def cliente_bling_a_parte() -> AsyncIterator[BlingClient | None]:
+    """07/12/2026 (M-596, revisão): o cliente do Bling numa sessão só dele, para consultar no meio
+    de uma requisição que ainda pode recusar. A renovação do token grava (commit) na sessão do
+    cliente: com a da requisição, ia junto o que ela já tinha mudado na linha (a condição nova, o
+    "devolver estoque") antes de decidir — um 422 depois deixava a linha lançada sem a entrada."""
+    async with session_scope() as s:
+        yield await _get_bling_client(s)
 
 
 # ── Situação do pedido ───────────────────────────────────────────────────
@@ -1574,6 +1585,46 @@ def sku_e_condicao_efetivos(row: Devolution) -> tuple[str, str] | None:
     return (sku, efetiva) if sku and efetiva in _STOCK_CONDICOES else None
 
 
+def _sku_usado(sku: str | None) -> str | None:
+    """O código do usado de `sku` (o `_return_usado` lança nele se existe): o sufixo (ou as 3
+    últimas letras) vira ".us"."""
+    if not sku:
+        return None
+    if "." in sku:
+        return sku.rsplit(".", 1)[0] + ".us"
+    if len(sku) > 3:
+        return sku[:-3] + ".us"
+    return sku + ".us"
+
+
+async def cria_codigo_sem_escolha(session: AsyncSession, row: Devolution) -> bool:
+    """07/12/2026 (M-596, revisão): a linha SEM "Criar novo" (`estoque_nova_tag`) e sem o produto
+    escolhido vai criar um z em `return_product_to_bling_stock`? Os caminhos de lá que criam: o
+    sufixo do modal antigo (3) sem o código no Bling e o Usado automático (5, `_return_usado`) sem o
+    ".us". Só leitura; o Bling com sessão à parte (`cliente_bling_a_parte`). O Bling sem responder:
+    True (quem chama confere os campos; com eles completos, nada muda)."""
+    if row.estoque_nova_tag or (row.estoque_destino_sku or "").strip():
+        return False  # caminhos 1 e 2: o produto escolhido ou a janela "Criar novo"
+    efetivos = sku_e_condicao_efetivos(row)
+    if efetivos is None:
+        return False
+    sku, condicao = efetivos
+    suffix = (row.estoque_suffix or "").strip().lower().lstrip(".")
+    if not suffix and condicao == "Novo":
+        return False  # 4 e 5: a entrada vai no próprio SKU (sem ele, falha sem criar nada)
+    try:
+        async with cliente_bling_a_parte() as client:
+            if client is None:
+                return False  # sem o Bling nada é lançado (nem o estorno)
+            if suffix:
+                return not await client.find_active_product_by_sku(f"{_sku_base(sku)}.{suffix}")
+            usado = _sku_usado(sku)
+            return not (usado and await _resolve_product_id(session, client, usado))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("devolucao_sem_escolha_bling_falhou", sku=sku, error=str(exc))
+        return True
+
+
 def _ator_id() -> UUID | None:
     """A pessoa do pedido (vai em `atualizado_por`/`criado_por`); no worker, ninguém."""
     from app.historico.contexto import ator_atual
@@ -1884,14 +1935,7 @@ async def _return_usado(
     obs: str, ctx: dict, cost: float | None = None,
 ) -> StockResult:
     sku = sku or ""
-    if not sku:
-        sku_usado = None
-    elif "." in sku:
-        sku_usado = sku.rsplit(".", 1)[0] + ".us"
-    elif len(sku) > 3:
-        sku_usado = sku[:-3] + ".us"
-    else:
-        sku_usado = sku + ".us"
+    sku_usado = _sku_usado(sku)
 
     if cost is None:
         cost = await _resolve_cost(session, row, sku)

@@ -979,6 +979,198 @@ async def test_erp_fora_do_ar_e_erro_temporario_e_nao_falta_ncm(
     assert row.estoque_status == "ok"
 
 
+# ================================================================ revisão (07/12/2026, 3 pontos)
+
+
+def _linha_que_entrou(sku="a073", **extra) -> Devolution:
+    """Uma linha que já entrou Novo no próprio SKU (a entrada ainda sem estorno), sem a janela."""
+    return Devolution(
+        **{
+            "pedido_bling": "311419",
+            "conta": "Shopee KFA",
+            "sku": sku,
+            "produtos": NOME_A073,
+            "condicao_produto": "Novo",
+            "devolver_estoque": True,
+            "quantidade": 1,
+            "estoque_status": "ok",
+            "estoque_mov_sku": sku,
+            "estoque_mov_bling_id": 502,
+            "estoque_mov_action": "entry_novo",
+            "estoque_mov_qty": 1,
+            **extra,
+        }
+    )
+
+
+async def test_patch_para_usado_sem_escolha_confere_os_campos_antes_de_estornar(
+    client, auth_as, db, cena
+):
+    """1) Pela API, a linha que entrou Novo vira Usado sem escolher o destino: o Usado sem o ".us"
+    cria um z (_return_usado). Antes o PATCH estornava no Bling e só depois a criação era recusada
+    (a unidade ficava fora do estoque). Agora: 422 antes de qualquer estorno; nada muda."""
+    auth_as(cena.admin)
+    row = _linha_que_entrou()
+    db.add(row)
+    await db.commit()
+    url = f"/api/devolutions/{row.id}"
+    r = await client.patch(url, json={"condicao_produto": "Usado"})
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["faltam"] == ["Cor"]
+    assert cena.bling.entradas == [] and cena.bling.criados == []  # nem o estorno ("S")
+    await db.refresh(row)
+    assert (row.condicao_produto, row.estoque_mov_revertido_at) == ("Novo", None)
+    # Com a resposta: estorna a anterior e cria o código novo.
+    campos = {"cor_id": str(cena.cores["Preto"].id)}
+    r = await client.patch(url, json={"condicao_produto": "Usado", "estoque_novo_campos": campos})
+    assert r.status_code == 200, r.text
+    assert [e["op"] for e in cena.bling.entradas] == ["S", "E"]
+    assert r.json()["bling_stock_result"]["sku"] == "z0001"
+
+
+async def test_patch_para_usado_com_o_us_existente_nao_confere_e_lanca_nele(
+    client, auth_as, db, cena
+):
+    """1) O mesmo, mas o ".us" existe: nenhum z é criado; estorna e lança no ".us" (a falta da Cor
+    do original não importa)."""
+    auth_as(cena.admin)
+    regra = await db.get(ProdutoRegra, "b005.20")
+    regra.cor_id = None
+    db.add(
+        Product(
+            user_id=cena.admin.id,
+            sku="b005.us",
+            name="Mala usada",
+            stock=0,
+            min_stock=0,
+            situacao="A",
+            bling_product_id=601,
+        )
+    )
+    row = _linha_que_entrou("b005.20")
+    db.add(row)
+    await db.commit()
+    assert "Cor" in (await novo.montar(db, "b005.20", True)).faltam
+    r = await client.patch(f"/api/devolutions/{row.id}", json={"condicao_produto": "Usado"})
+    assert r.status_code == 200, r.text
+    assert [(e["pid"], e["op"]) for e in cena.bling.entradas] == [(502, "S"), (601, "E")]
+    assert cena.bling.criados == []
+
+
+async def test_tentar_de_novo_sem_escolha_com_estorno_confere_antes_de_estornar(
+    client, auth_as, db, cena
+):
+    """1) "Tentar de novo" da linha Usado sem escolha (o estorno da entrada anterior falhou na troca
+    de condição): conferia só o "Criar novo"; agora também o z do Usado automático, antes do
+    estorno. Com a resposta (a janela "só Criar novo" da tela), estorna e cria."""
+    auth_as(cena.admin)
+    row = _linha_que_entrou(condicao_produto="Usado", estoque_status="falhou")
+    db.add(row)
+    await db.commit()
+    url = f"/api/devolutions/{row.id}/estoque/tentar-de-novo"
+    r = await client.post(url, json={})
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["faltam"] == ["Cor"]
+    assert cena.bling.entradas == []
+    await db.refresh(row)
+    assert (row.estoque_status, row.estoque_mov_revertido_at) == ("falhou", None)
+    campos = {"cor_id": str(cena.cores["Preto"].id)}
+    r = await client.post(url, json={"estoque_novo_campos": campos})
+    assert r.status_code == 200, r.text
+    assert [e["op"] for e in cena.bling.entradas] == ["S", "E"]
+    assert r.json()["bling_stock_result"]["sku"] == "z0001"
+    assert cena.bling.criados[0]["name"] == f"{NOME_A073} SALVADO"
+
+
+async def test_renovar_o_token_ao_conferir_o_codigo_nao_grava_a_linha_antes_de_decidir(
+    client, auth_as, db, cena, monkeypatch
+):
+    """2) O código reservado (z0001) ainda não está em products: a conferência pergunta ao Bling.
+    Se o token renovava nessa hora, o commit da renovação ia na sessão da requisição e gravava o
+    "devolver estoque" novo antes do 422: a linha ficava lançada sem a entrada."""
+    auth_as(cena.admin)
+    sessoes = []
+
+    class _Renova:
+        def __getattr__(self, nome):
+            return getattr(cena.bling, nome)
+
+        async def produtos_com_codigo(self, codigo):
+            await sessoes[-1].commit()  # o _persist da renovação do token
+            return await cena.bling.produtos_com_codigo(codigo)
+
+    async def _cliente(sessao):
+        sessoes.append(sessao)
+        return _Renova()
+
+    monkeypatch.setattr(dsr, "_get_bling_client", _cliente)
+    row = Devolution(
+        pedido_bling="311419",
+        conta="Shopee KFA",
+        sku="a073",
+        produtos=NOME_A073,
+        condicao_produto="Novo",
+        devolver_estoque=False,
+        quantidade=1,
+        estoque_nova_tag="-",
+        estoque_destino_sku="z0001",
+    )
+    db.add_all([row, ProdutoRegra(sku_base="z0001")])
+    await db.commit()
+    r = await client.patch(f"/api/devolutions/{row.id}", json={"devolver_estoque": True})
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["faltam"] == ["Cor"]
+    assert sessoes, "perguntou ao Bling"
+    await db.refresh(row)
+    assert (row.devolver_estoque, row.data_devolvido_estoque) == (False, None)
+
+
+async def test_centro_sem_categoria_aceita_pelo_erp_tambem_e_perguntado(client, auth_as, db, cena):
+    """3) Falta a Categoria (a Mala do original está inativa no ERP) e o centro do original (Mala)
+    não tem nenhuma outra que o ERP aceite: o menu de Categoria ficava vazio, o Centro não era
+    perguntado e o confirmar ficava desligado para sempre. Agora o Centro também é, com o porquê."""
+    auth_as(cena.admin)
+    mala = next(c for c in cena.categorias_erp if c["name"] == "Mala")
+    mala["effective_active"] = False
+    params = {"sku": "b005.20", "condicao": "Usado"}
+    p = (await client.get("/api/devolutions/sku-suffixes", params=params)).json()["novo"]
+    assert p["faltam"] == ["Categoria"] and _campos(p)["Centro de custo"] == "Mala"
+    assert [c["campo"] for c in p["campos"] if c["pergunta"]] == ["Centro de custo", "Categoria"]
+    ficha = await novo.montar(db, "b005.20", True)
+    assert ficha.centro_sem_categoria
+    assert ficha.aviso() == (
+        'Falta preencher: Categoria. A Categoria "Mala" está inativa no ERP (Produtos 2). O centro '
+        "de custo Mala não tem nenhuma Categoria que o ERP (Produtos 2) aceite: escolha outro "
+        "centro. Nada foi criado."
+    )
+    # Respondidos outro centro e a Categoria dele: cria.
+    campos = {
+        "centro_custo_id": str(cena.centros["Celular"].id),
+        "categoria_id": str(cena.cats["Acessórios"].id),
+    }
+    corpo = _corpo("b005.20", "Usado", estoque_nova_tag="-", estoque_novo_campos=campos)
+    r = await client.post("/api/devolutions", json=corpo)
+    assert r.status_code == 201 and r.json()["bling_stock_result"]["ok"], r.text
+    # O centro com outra Categoria que o ERP aceita: só a Categoria é perguntada (como antes).
+    db.add(
+        ProdutoCadastro(
+            tipo_id=cena.cats["Mala"].tipo_id,
+            nome="Mala Bordo",
+            centro_custo_id=cena.centros["Mala"].id,
+        )
+    )
+    await db.commit()
+    cena.categorias_erp.append(
+        {**mala, "id": "cat-bordo", "name": "Mala Bordo", "effective_active": True}
+    )
+    ficha = await novo.montar(db, "b005.20", True)
+    assert (ficha.faltam, ficha.centro_sem_categoria, ficha.perguntas) == (
+        ["Categoria"],
+        False,
+        ["Categoria"],
+    )
+
+
 # ================================================================ a migration
 
 
