@@ -1100,8 +1100,11 @@ async def test_shopee_aceita_e_demora_para_mostrar(db, mundo, shopee, monkeypatc
     await flex_motor.rodar_motor()
     est = (await _estados(db))["777"]
     assert est.ultimo_erro == f"desligar: {flex_motor.SHOPEE_CONFIRMANDO}"
-    # 07/12/2026: sem espera — a rodada seguinte relê e, se ainda ligado, desliga de novo.
-    assert est.tentativas == 1 and est.proxima_tentativa is None
+    # Revisão de 07/12/2026: espera curta (5 min menos a folga do passe) — não
+    # reescreve a cada passe sem efeito; a leitura continua.
+    assert est.tentativas == 1
+    espera = est.proxima_tentativa - datetime.now(UTC)
+    assert timedelta(minutes=3) < espera <= timedelta(minutes=4)
     assert ("desligar", "pendente") in await _trilha(db, "777")
 
     # A Shopee passa a mostrar: a rodada seguinte lê, vê desligado (o que o
@@ -1133,7 +1136,9 @@ async def test_tick_desligado_nem_chama_o_motor(mundo, monkeypatch):
     assert chamado == []
     monkeypatch.setattr(mundo["cfg"], "flex_modo", "observar")
     await worker.flex_motor_tick({})
-    assert chamado == [{"origem": "cron"}]
+    # A rodada do cron espera a trava (revisão de 07/12/2026: o passe rápido
+    # segurando a trava fazia a rodada ser pulada).
+    assert chamado == [{"origem": "cron", "esperar_trava": flex_motor.ESPERA_TRAVA_RODADA_S}]
 
 
 @pytest.mark.asyncio

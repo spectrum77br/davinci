@@ -11,17 +11,22 @@ Agora, a cada passada do robô de prioridade (minutos ímpares, worker
 `prioridade_estoque_tick`), para cada pedido Flex com o aviso "o .sp não cobre"
 (`flex_pedido.alerta`), UMA vez por pedido:
 
-  A) o Flex / a Entrega Direta dos anúncios da conta que vendem os SKUs do
-     pedido é desligado na hora (`flex_motor.desligar_pela_venda`, pela escrita
-     do motor: trava por anúncio, trilha `desligar` com o pedido, modo e escrita
-     da Shopee do flex_ajuste — em observar só registra). Nunca liga nada;
+  A) o Flex / a Entrega Direta dos anúncios do pedido — os que a plataforma
+     disse que venderam (`flex_pedido.anuncios`) e, de reserva, os da conta que
+     vendem os SKUs por vínculo vivo — é desligado na hora
+     (`flex_motor.desligar_pela_venda`, pela escrita do motor: trava por
+     anúncio, trilha `desligar` com o pedido, modo e escrita da Shopee do
+     flex_ajuste — em observar só registra). Nunca liga nada;
   B) um aviso curto no Threema (Cadastros › Envios Threema, "Flex: pedido sem
      peça no local" — quem recebe hoje é o grupo Estoque e NF), com a loja, o
      pedido, o SKU, o porquê, o prazo e o que decidir.
 
 "Uma vez" vem da trilha (`flex_log` com o `bling_id`): o desligar deixa linha
-`desligar`; o aviso deixa linha `pedido_sem_sp` com o motivo começando por
-`MOTIVO_AVISO`. Sem Redis: a trilha da tela mostra o que foi feito.
+`desligar` POR ANÚNCIO; o aviso deixa linha `pedido_sem_sp` com o motivo
+começando por `MOTIVO_AVISO`. Sem Redis: a trilha da tela mostra o que foi
+feito. Revisão de 07/12/2026: a conta é por anúncio (`resolvidos`) — o
+anúncio que ficou "ocupado" (sem linha) ou só com erro é tentado de novo na
+passada seguinte, mesmo que outro do mesmo pedido já tenha desligado.
 
 O aviso "reconhecido depois de entrar na fila da NF" (a peça TEM no local; a NF
 saiu com o lote antigo) não desliga nem manda Threema — fica o sino de sempre.
@@ -29,7 +34,7 @@ saiu com o lote antigo) não desliga nem manda Threema — fica o sino de sempre
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -38,6 +43,7 @@ from zoneinfo import ZoneInfo
 
 import structlog
 from sqlalchemy import select, text
+from sqlalchemy.orm import undefer
 
 from app.db import session_scope
 from app.models import BlingOrder, FlexLog, FlexPedido, Integration
@@ -74,14 +80,17 @@ class PedidoSemPeca:
     skus: tuple[str, ...]
     alerta: str
     prazo: datetime | None
+    # Os anúncios que venderam o pedido, como a plataforma disse (vazio = não lidos).
+    anuncios: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
 class Desligar:
-    """Uma linha `desligar` da trilha do pedido (a mais nova de cada anúncio)."""
+    """Uma linha `desligar` da trilha do pedido (a mais nova de cada anúncio),
+    ou o anúncio "ocupado" desta passada (sem linha: tenta de novo)."""
 
     external_id: str | None
-    resultado: str  # ok | pendente | erro | simulado | ignorado
+    resultado: str  # ok | pendente | erro | simulado | ignorado | ocupado
     motivo: str | None = None
     erro: str | None = None
 
@@ -128,9 +137,16 @@ def anuncios_txt(linhas: Sequence[Desligar]) -> str:
         if d.resultado == "ok":
             partes.append(f"Flex do {anuncio} desligado agora")
         elif d.resultado == "pendente":
+            # Revisão de 07/12/2026: a Shopee aceitou, mas a leitura ainda mostra
+            # ligado — no caso de hoje ficou 3 h vendendo. Nunca "desligado".
             partes.append(
-                f"Flex do {anuncio} desligado — a Shopee ainda está confirmando; "
-                "o sistema confere de novo em minutos"
+                f"pedimos para desligar o Flex do {anuncio}, mas a Shopee AINDA MOSTRA "
+                "LIGADO — confira no Seller Center e desligue à mão"
+            )
+        elif d.resultado == "ocupado":
+            partes.append(
+                f"o sistema ainda está tentando desligar o Flex do {anuncio} — confira em "
+                "alguns minutos; se continuar ligado, desligue à mão"
             )
         elif d.resultado == "erro":
             erro = (d.erro or "").strip()[:80]
@@ -177,7 +193,9 @@ async def pedidos_sem_peca(agora: datetime) -> list[PedidoSemPeca]:
         linhas = (
             (
                 await s.execute(
-                    select(FlexPedido).where(
+                    select(FlexPedido)
+                    .options(undefer(FlexPedido.anuncios))
+                    .where(
                         FlexPedido.alerta.is_not(None),
                         FlexPedido.no_sp.is_(False),
                         FlexPedido.acertado_em.is_(None),
@@ -237,6 +255,7 @@ async def pedidos_sem_peca(agora: datetime) -> list[PedidoSemPeca]:
                 skus=tuple(itens[pf.bling_id]),
                 alerta=pf.alerta or "",
                 prazo=pf.prazo,
+                anuncios=tuple(pf.anuncios or ()),
             )
         )
     return out
@@ -266,10 +285,22 @@ async def _trilha(bling_ids: Sequence[int]) -> tuple[dict[int, list[FlexLog]], s
     return desligar, avisados
 
 
-def ja_desligou(linhas: Sequence[FlexLog]) -> bool:
-    """O desligar do pedido já foi feito (ou não tinha o que fazer)? Só erro em
-    tudo tenta de novo, até `TENTATIVAS_DESLIGAR`."""
-    return any(r.resultado != "erro" for r in linhas) or len(linhas) >= TENTATIVAS_DESLIGAR
+def resolvidos(linhas: Sequence[FlexLog]) -> set[str | None]:
+    """Os anúncios do pedido que não precisam de outra tentativa (revisão de
+    07/12/2026 — antes a conta era do pedido inteiro, e o "ok" de um anúncio
+    encerrava o pedido com outro sem tentar): os que têm linha que não é erro
+    (ok, pendente, simulado, ignorado) e os que já erraram
+    `TENTATIVAS_DESLIGAR` vezes. None = o "nenhum anúncio" já registrado. O
+    anúncio sem linha (ficou "ocupado", ou a passada caiu antes dele) e o só
+    com erro voltam na passada seguinte."""
+    erros: Counter[str | None] = Counter()
+    feitos: set[str | None] = set()
+    for r in linhas:
+        if r.resultado == "erro":
+            erros[r.external_id] += 1
+        else:
+            feitos.add(r.external_id)
+    return feitos | {ext for ext, n in erros.items() if n >= TENTATIVAS_DESLIGAR}
 
 
 def resumo_dos_anuncios(linhas: Sequence[FlexLog]) -> list[Desligar]:
@@ -348,23 +379,34 @@ async def tratar(*, agora: datetime | None = None) -> dict:
         local = await flex_local.carregar()
         for p in pedidos:
             try:
-                ocupado = False
-                if not ja_desligou(desligar[p.bling_id]):
+                # Por anúncio (revisão de 07/12/2026): só os que ainda não foram
+                # tratados. Sem nada a fazer, o motor sai sem trilha nova.
+                ocupados: list[str] = []
+                try:
                     feito = await flex_motor.desligar_pela_venda(
                         bling_id=p.bling_id,
                         numero=p.numero,
                         integration_id=p.integration_id,
                         plataforma=p.plataforma,
                         codigos=p.skus,
+                        anuncios=p.anuncios,
+                        pular=resolvidos(desligar[p.bling_id]),
                     )
-                    resumo["desligar"] += 1
-                    ocupado = any(t == "ocupado" for _e, t in feito["anuncios"])
-                if p.bling_id in avisados or ocupado:
-                    continue  # avisado, ou espera o anúncio ocupado na próxima passada
+                except Exception:  # noqa: BLE001 — o aviso sai mesmo assim
+                    logger.exception("flex_sem_peca_desligar_falhou", pedido=p.numero)
+                else:
+                    if feito["resultado"] != flex_motor.VENDA_NADA:
+                        resumo["desligar"] += 1
+                    ocupados = [e for e, t in feito["anuncios"] if t == "ocupado"]
+                if p.bling_id in avisados:
+                    continue
+                # O aviso sai já nesta passada: o anúncio "ocupado" (outro
+                # processo nele) entra como "ainda tentando" e é refeito na
+                # passada seguinte.
                 linhas, _ = await _trilha([p.bling_id])
-                texto = texto_aviso(
-                    p, resumo_dos_anuncios(linhas[p.bling_id]), local=local, agora=agora
-                )
+                por_anuncio = {d.external_id: d for d in resumo_dos_anuncios(linhas[p.bling_id])}
+                por_anuncio.update({e: Desligar(e, "ocupado") for e in ocupados})
+                texto = texto_aviso(p, list(por_anuncio.values()), local=local, agora=agora)
                 if await _avisar(p, texto):
                     resumo["avisados"] += 1
             except Exception:  # noqa: BLE001 — um pedido não segura os outros

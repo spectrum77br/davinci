@@ -19,11 +19,16 @@ Threema falso.
 # ruff: noqa: F811
 from __future__ import annotations
 
+import asyncio
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
+import httpx
 import pytest
+import respx
+from arq.cron import next_cron
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -37,9 +42,18 @@ from app.models import (
     Integration,
     IntegrationPlatform,
 )
-from app.services import flex_local, flex_motor, flex_venda, threema_envios
+from app.services import (
+    flex_envio,
+    flex_local,
+    flex_motor,
+    flex_venda,
+    marketplace_shipment_check,
+    threema_envios,
+)
+from app.services.advisory_lock import SYNC_NAMESPACE
 from app.services.marketplaces import flex_api
 from app.services.marketplaces.flex_api import AssinaturaFlex, ResultadoFlex
+from app.services.marketplaces.shopee import ShopeeClient
 from app.services.threema_catalogo import CATALOGO, K
 from tests.test_flex_motor import (  # noqa: F401 — fixtures
     ORIGEM_PIRACICABA,
@@ -85,6 +99,7 @@ async def _pedido(
     alerta: str = ALERTA,
     situacao: str = "6",
     prazo: datetime | None = None,
+    anuncios: list[str] | None = None,
 ) -> None:
     db.add(
         BlingOrder(
@@ -108,6 +123,7 @@ async def _pedido(
             prazo=prazo or datetime.now(UTC) + timedelta(hours=3),
             no_sp=False,
             alerta=alerta,
+            anuncios=anuncios,
         )
     )
     await db.commit()
@@ -192,7 +208,13 @@ def test_texto_do_aviso_curto_com_o_que_decidir():
 
 def test_texto_do_anuncio_para_cada_resultado():
     t = flex_venda.anuncios_txt
-    assert "confere de novo" in t([flex_venda.Desligar("1", "pendente")])
+    # Revisão de 07/12/2026: "pendente" = a Shopee aceitou e AINDA MOSTRA
+    # ligado (no caso de hoje, 3 h vendendo) — nunca "desligado".
+    pendente = t([flex_venda.Desligar("1", "pendente")])
+    assert "AINDA MOSTRA LIGADO" in pendente and "desligue à mão" in pendente
+    assert "desligado" not in pendente
+    ocupado = t([flex_venda.Desligar("1", "ocupado")])
+    assert "ainda está tentando" in ocupado and "desligado" not in ocupado
     assert "NÃO deu para desligar" in t([flex_venda.Desligar("1", "erro", erro="500 x")])
     assert "desligue à mão" in t(
         [flex_venda.Desligar("1", "simulado", motivo="... : modo observar: não escreve")]
@@ -203,15 +225,25 @@ def test_texto_do_anuncio_para_cada_resultado():
     assert "à mão" in t([])
 
 
-def test_desligar_do_pedido_tenta_de_novo_so_com_erro_em_tudo():
-    def linha(resultado):
-        return FlexLog(acao="desligar", modo="ativo", resultado=resultado)
+def test_desligar_do_pedido_conta_por_anuncio():
+    """Revisão de 07/12/2026: o "ok" de um anúncio não encerra o pedido — o
+    outro anúncio, sem linha (ficou ocupado) ou só com erro, volta."""
 
-    assert flex_venda.ja_desligou([]) is False
-    assert flex_venda.ja_desligou([linha("erro")]) is False
-    assert flex_venda.ja_desligou([linha("erro"), linha("ok")]) is True
-    assert flex_venda.ja_desligou([linha("simulado")]) is True
-    assert flex_venda.ja_desligou([linha("erro")] * flex_venda.TENTATIVAS_DESLIGAR) is True
+    def linha(ext, resultado):
+        return FlexLog(acao="desligar", modo="ativo", resultado=resultado, external_id=ext)
+
+    r = flex_venda.resolvidos
+    assert r([]) == set()
+    assert r([linha("A", "erro")]) == set()
+    assert r([linha("A", "erro"), linha("A", "ok")]) == {"A"}
+    assert r([linha("B", "ok")]) == {"B"}  # o A (sem linha) não está resolvido
+    assert r([linha("A", "simulado"), linha("B", "pendente"), linha("C", "ignorado")]) == {
+        "A",
+        "B",
+        "C",
+    }
+    assert r([linha("A", "erro")] * flex_venda.TENTATIVAS_DESLIGAR) == {"A"}
+    assert r([linha(None, "ignorado")]) == {None}
 
 
 def test_envio_do_threema_no_cadastro():
@@ -408,22 +440,26 @@ def _estado(status: str | None = "active") -> FlexAnuncioEstado:
     )
 
 
-def test_desligar_falhou_em_anuncio_ativo_nao_espera_crescendo():
+def test_desligar_falhou_em_anuncio_ativo_espera_pouco_e_pelo_tipo():
+    """Anúncio ativo que continua ligado vende pelo Flex: a espera é curta, mas
+    não igual para tudo (revisão de 07/12/2026): rede/5xx voltam em 3 min, a
+    Shopee "confirmando" em 5/10/20 min, token e limite crescem até 30 min."""
     agora = datetime(2026, 12, 7, 12, tzinfo=UTC)
-    confirmando = ResultadoFlex(flex_api.REPETIR, detalhe=flex_motor.SHOPEE_CONFIRMANDO)
-    erro = ResultadoFlex(flex_api.ERRO, status_http=500, detalhe="x")
+    rede = ResultadoFlex(flex_api.REPETIR, status_http=500, detalhe="x")
+    estranho = ResultadoFlex(flex_api.ERRO, status_http=400, detalhe="x")
     recusa = ResultadoFlex(flex_api.INELEGIVEL, status_http=403, detalhe="item down")
 
-    est = _estado()
-    flex_motor._aplicar_resultado(est, confirmando, "desligar", agora)
-    assert (est.tentativas, est.proxima_tentativa) == (4, None)
-
-    est = _estado()
-    flex_motor._aplicar_resultado(est, erro, "desligar", agora)
+    est = _estado()  # 3 falhas antes; esta é a 4ª
+    flex_motor._aplicar_resultado(est, rede, "desligar", agora)
+    assert est.tentativas == 4
     assert est.proxima_tentativa == agora + flex_motor._ESPERA_DESLIGAR_ATIVO
     est = _estado(None)  # status desconhecido vale como ativo
-    flex_motor._aplicar_resultado(est, erro, "desligar", agora)
+    flex_motor._aplicar_resultado(est, rede, "desligar", agora)
     assert est.proxima_tentativa == agora + flex_motor._ESPERA_DESLIGAR_ATIVO
+
+    est = _estado()
+    flex_motor._aplicar_resultado(est, estranho, "desligar", agora)
+    assert est.proxima_tentativa == agora + timedelta(minutes=30)
 
     est = _estado()
     flex_motor._aplicar_resultado(est, recusa, "desligar", agora)
@@ -431,22 +467,73 @@ def test_desligar_falhou_em_anuncio_ativo_nao_espera_crescendo():
 
     # Pausado (não vende): a espera crescente de antes.
     est = _estado("paused")
-    flex_motor._aplicar_resultado(est, erro, "desligar", agora)
+    flex_motor._aplicar_resultado(est, rede, "desligar", agora)
     assert est.proxima_tentativa == agora + flex_motor._espera(4)
     # LIGAR também como antes.
     est = _estado()
-    flex_motor._aplicar_resultado(est, erro, "ligar", agora)
+    flex_motor._aplicar_resultado(est, rede, "ligar", agora)
     assert est.proxima_tentativa == agora + flex_motor._espera(4)
+
+
+def test_espera_do_desligar_ativo_por_tipo_de_falha():
+    e = flex_motor.espera_desligar_ativo
+    minutos = timedelta(minutes=1)
+    confirmando = ResultadoFlex(flex_api.REPETIR, detalhe=flex_motor.SHOPEE_CONFIRMANDO)
+    # Shopee aceitou e ainda mostra ligado: 5, 10, 20, 20… (menos 1 min de folga:
+    # os passes são de 5 em 5 min). Antes era SEM espera — ~20 update_item por
+    # anúncio numa noite, sem efeito.
+    assert [e(confirmando, n) for n in (1, 2, 3, 4, 9)] == [
+        4 * minutos,
+        9 * minutos,
+        19 * minutos,
+        19 * minutos,
+        19 * minutos,
+    ]
+    # Rede / 5xx / 409: 3 min, sempre.
+    for st in (None, 409, 500, 503):
+        assert e(ResultadoFlex(flex_api.REPETIR, status_http=st, detalhe="x"), 7) == 3 * minutos
+    # Limite da conta (429 / "rate limit"), token, erro estranho: crescem (15, 30)
+    # e param em 30 min — antes voltavam a cada 3 min, ~36 linhas por anúncio.
+    limite = ResultadoFlex(flex_api.REPETIR, status_http=429, detalhe="too many")
+    limite_shopee = ResultadoFlex(flex_api.REPETIR, status_http=200, detalhe="error_rate_limit")
+    token = ResultadoFlex(flex_api.SEM_PERMISSAO, status_http=401, detalhe="invalid token")
+    estranho = ResultadoFlex(flex_api.ERRO, status_http=400, detalhe="x")
+    for res in (limite, limite_shopee, token, estranho):
+        assert [e(res, n) for n in (1, 2, 3, 12)] == [
+            15 * minutos,
+            30 * minutos,
+            30 * minutos,
+            30 * minutos,
+        ]
+
+
+def test_resposta_que_para_as_escritas_da_conta():
+    para = flex_motor.para_a_conta
+    assert para(ResultadoFlex(flex_api.REPETIR, status_http=429))
+    assert para(ResultadoFlex(flex_api.REPETIR, status_http=200, detalhe="error_rate_limit: x"))
+    assert para(ResultadoFlex(flex_api.SEM_PERMISSAO, status_http=401))
+    assert para(ResultadoFlex(flex_api.SEM_PERMISSAO, detalhe="ml_refresh_failed"))
+    # Um anúncio só (403 de outro vendedor, 5xx, recusa, confirmando): segue.
+    assert not para(ResultadoFlex(flex_api.SEM_PERMISSAO, status_http=403))
+    assert not para(ResultadoFlex(flex_api.REPETIR, status_http=500))
+    assert not para(ResultadoFlex(flex_api.INELEGIVEL, status_http=403, detalhe="item down"))
+    assert not para(ResultadoFlex(flex_api.REPETIR, detalhe=flex_motor.SHOPEE_CONFIRMANDO))
+    assert not para(ResultadoFlex(flex_api.OK, has_flex=False))
 
 
 @pytest.fixture
 def aplicar(monkeypatch):
     """`_aplicar` com a escrita falsa: devolve a ordem das escritas."""
     feitas: list[tuple[str, str]] = []
+    # O que a plataforma "responde" a cada anúncio (o padrão é ok).
+    respostas: dict[str, ResultadoFlex] = {}
 
-    async def escrever(_cli, *, external_id, acao, **_):
+    async def escrever(_cli, *, external_id, acao, ao_chamar=None, **_):
         feitas.append((acao, external_id))
-        return "ok"
+        res = respostas.get(external_id) or ResultadoFlex(flex_api.OK, has_flex=acao == "ligar")
+        if ao_chamar is not None:
+            ao_chamar(res)
+        return res.tipo
 
     async def nao(_iid):
         return False
@@ -458,17 +545,23 @@ def aplicar(monkeypatch):
     monkeypatch.setattr(flex_motor, "_saiu_de_uso", nao)
     monkeypatch.setattr(flex_motor, "montar_cliente", montar)
     iid = uuid.UUID(int=7)
-    integ = Integration(id=iid, platform=IntegrationPlatform.ML, name="x")
+    iid2 = uuid.UUID(int=8)
+    integracoes = {
+        iid: Integration(id=iid, platform=IntegrationPlatform.ML, name="x"),
+        iid2: Integration(id=iid2, platform=IntegrationPlatform.ML, name="y"),
+    }
 
     async def _rodar(acoes, *, teto=50, prazo=None):
         monkeypatch.setattr(get_settings(), "flex_teto_escritas_por_rodada", teto)
         feitas.clear()
         resumo: dict = {}
         await flex_motor._aplicar(
-            acoes, {iid: integ}, {}, modo="ativo", por=None, resumo=resumo, prazo=prazo
+            acoes, integracoes, {}, modo="ativo", por=None, resumo=resumo, prazo=prazo
         )
         return [ext for _a, ext in feitas], resumo
 
+    _rodar.iid2 = iid2
+    _rodar.respostas = respostas
     return iid, _rodar
 
 
@@ -497,6 +590,59 @@ async def test_desligar_sem_teto_o_mais_perigoso_primeiro(aplicar):
     ordem, resumo = await rodar(acoes, prazo=time.monotonic() - 1)
     assert ordem == []
     assert resumo["adiados_prazo"] == 7
+
+
+@pytest.mark.asyncio
+async def test_escritas_param_a_conta_no_limite_ou_token(aplicar, monkeypatch):
+    """Revisão de 07/12/2026: como nas leituras, o 1º 429 (ou o token recusado)
+    tira a conta do resto da rodada — inclusive dos LIGAR; a outra conta segue."""
+    monkeypatch.setattr(flex_motor, "_DESLIGAR_PARALELO", 1)  # ordem estável
+    iid, rodar = aplicar
+    outra = rodar.iid2
+
+    def acao(ext, conta=iid, acao="desligar"):
+        return flex_motor._Acao(conta, ext, "ml", acao, True, None, saldo=0)
+
+    acoes = [acao(f"a{i}") for i in range(4)] + [acao("b1", outra), acao("ligar_a", acao="ligar")]
+    rodar.respostas["a1"] = ResultadoFlex(flex_api.REPETIR, status_http=429, detalhe="too many")
+    ordem, resumo = await rodar(acoes)
+    assert ordem == ["a0", "a1", "b1"]
+    assert resumo["contas_paradas_escrita"] == 1
+    assert resumo["adiados_limite"] == 3  # a2, a3 e o ligar da conta parada
+
+    rodar.respostas.clear()
+    rodar.respostas["a0"] = ResultadoFlex(flex_api.SEM_PERMISSAO, status_http=401)
+    ordem, resumo = await rodar(acoes)
+    assert ordem == ["a0", "b1"]
+    # 403 de um anúncio só (sem "item down") não para a conta.
+    rodar.respostas["a0"] = ResultadoFlex(flex_api.SEM_PERMISSAO, status_http=403)
+    ordem, _resumo = await rodar(acoes)
+    assert ordem == ["a0", "a1", "a2", "a3", "b1", "ligar_a"]
+
+
+@pytest.mark.asyncio
+async def test_desligar_tem_teto_alto_por_conta(aplicar, monkeypatch):
+    """Revisão de 07/12/2026: sem teto nenhum, a conta de outra cidade (~8 mil
+    anúncios lidos ligados) que passasse a sair do local levaria DELETE em
+    todos de uma vez. O teto é por conta (os mais perigosos antes); a outra
+    conta não perde a vez."""
+    monkeypatch.setattr(flex_motor, "_DESLIGAR_PARALELO", 1)
+    monkeypatch.setattr(flex_motor, "_TETO_DESLIGAR_CONTA", 2)
+    iid, rodar = aplicar
+    acoes = [
+        flex_motor._Acao(iid, "com_peca", "ml", "desligar", True, None, saldo=5),
+        flex_motor._Acao(iid, "sem_peca1", "ml", "desligar", True, None, saldo=0),
+        flex_motor._Acao(iid, "sem_peca2", "ml", "desligar", True, None, saldo=0),
+        flex_motor._Acao(rodar.iid2, "outra", "ml", "desligar", True, None, saldo=5),
+    ]
+    ordem, resumo = await rodar(acoes)
+    assert ordem == ["sem_peca1", "sem_peca2", "outra"]
+    assert resumo["adiados_teto_desligar"] == 1
+    assert flex_motor._TETO_DESLIGAR_CONTA == 2  # o de verdade é alto (500)
+
+
+def test_teto_de_desligar_por_conta_e_alto():
+    assert flex_motor._TETO_DESLIGAR_CONTA >= 500
 
 
 # ---- D: passe rápido da Shopee ------------------------------------------------------------
@@ -595,3 +741,386 @@ async def test_conta_de_outra_cidade_continua_uma_vez_por_dia(db, mundo, monkeyp
     await db.commit()
     await flex_motor.rodar_motor()
     assert len(ml.descobertas) == 2
+
+
+# ---- Revisão de 07/12/2026 ----------------------------------------------------------------
+# 1) o cron do passe rápido nunca sai sem minuto (o arq trava a subida do worker);
+# 2) a venda trata cada anúncio: o "ok" de um não encerra o outro;
+# 3) freios das escritas (limite/teto por conta — acima) e o passe rápido só escreve na
+#    Shopee lida no próprio passe; a "confirmando" espera 5/10/20 min;
+# 4) "pendente" no Threema diz que a Shopee AINDA MOSTRA ligado (acima);
+# 5) o pedido guarda os anúncios que venderam e o desligar vai neles, sem depender do vínculo;
+# 6) a rodada do cron espera a trava do passe rápido; o passe cabe entre as rodadas;
+# 7) a espera do desligar ativo depende do tipo de falha (acima).
+
+
+def test_passe_rapido_nunca_registra_cron_sem_minuto(monkeypatch):
+    """FLEX_INTERVALO_MIN=5 (ou 1) deixava o conjunto VAZIO; o arq, com
+    `minute=set()`, procura o próximo horário num laço sem fim — na subida do
+    worker, que travava inteiro sem erro. Sem minuto livre, sem passe rápido."""
+    cfg = get_settings()
+    inicio = datetime(2026, 12, 7, 10, 0, tzinfo=UTC)
+    for intervalo in range(1, 61):
+        monkeypatch.setattr(cfg, "flex_intervalo_min", intervalo)
+        crons = worker._crons_flex_rapida()
+        if not worker._minutos_flex_rapida():
+            assert crons == [], intervalo
+            continue
+        (c,) = crons
+        assert c.minute, intervalo
+        assert not set(c.minute) & worker._minutos_flex(), intervalo
+        assert next_cron(inicio, minute=c.minute) > inicio  # termina
+    for intervalo in (1, 5):
+        monkeypatch.setattr(cfg, "flex_intervalo_min", intervalo)
+        assert worker._crons_flex_rapida() == []
+    # O worker de verdade: nenhum cron com conjunto vazio.
+    for c in worker.WorkerSettings.cron_jobs:
+        assert not (isinstance(c.minute, set) and not c.minute), c.name
+
+
+def test_passe_rapido_cabe_entre_as_rodadas():
+    """O passe rápido segura a trava do motor: o job dele (leituras e escritas
+    com prazo) termina antes da rodada seguinte, 5 min depois — e a rodada
+    ainda espera a trava um pouco."""
+    assert flex_motor._PRAZO_LEITURAS_RAPIDA_S < flex_motor._PRAZO_ESCRITAS_RAPIDA_S
+    assert flex_motor._PRAZO_ESCRITAS_RAPIDA_S + 30 <= worker._FLEX_RAPIDA_TIMEOUT_S
+    assert worker._FLEX_RAPIDA_TIMEOUT_S <= 5 * 60 - 60
+    # A rodada do cron: a espera conta no prazo dela (900 s de job).
+    assert flex_motor._PRAZO_ESCRITAS_S + 60 <= 900
+    assert flex_motor.ESPERA_TRAVA_RODADA_S >= 60
+    crons = {c.name: c for c in worker.WorkerSettings.cron_jobs}
+    rapida = next(c for nome, c in crons.items() if "flex_rapida_tick" in nome)
+    assert rapida.timeout_s == worker._FLEX_RAPIDA_TIMEOUT_S
+
+
+async def _segurar_trava(chave: int, pronto: asyncio.Event, segundos: float) -> None:
+    async with flex_motor.session_scope() as s:
+        await s.execute(
+            text("SELECT pg_advisory_xact_lock(:ns, :k)"), {"ns": SYNC_NAMESPACE, "k": chave}
+        )
+        pronto.set()
+        await asyncio.sleep(segundos)
+
+
+@pytest.mark.asyncio
+async def test_rodada_do_cron_espera_a_trava_em_vez_de_pular(db, mundo):
+    """O passe rápido (ou o gancho do pedido) na trava: antes a rodada inteira
+    era PULADA — 15 min sem ligar, sem descoberta, sem conferir as contas."""
+    pronto = asyncio.Event()
+    segura = asyncio.create_task(_segurar_trava(flex_motor._MOTOR_LOCK_KEY, pronto, 1.5))
+    await pronto.wait()
+    sem_espera = await flex_motor.rodar_motor()
+    assert sem_espera.get("ocupado") is True and sem_espera["rodou"] is False
+    resumo = await flex_motor.rodar_motor(esperar_trava=10)
+    await segura
+    assert resumo["rodou"] is True
+    assert resumo["esperou_trava_s"] >= 1
+
+
+@pytest.mark.asyncio
+async def test_passe_rapido_nao_escreve_no_ml_nem_pelo_estado_velho(db, mundo, shopee, monkeypatch):
+    """O passe rápido é da Shopee: o anúncio do ML lido ligado (estado da
+    rodada) não leva DELETE a cada 5 min, e a Shopee que não deu para ler
+    agora não é desligada pelo estado antigo."""
+    ml = mundo["ml"]
+    conta_shopee = await _conta_shopee(db)
+    monkeypatch.setattr(mundo["cfg"], "flex_contas", f"{mundo['conta_id']},{conta_shopee}")
+
+    async def _montar(integ):
+        return shopee if integ.platform == IntegrationPlatform.SHOPEE else ml
+
+    monkeypatch.setattr(flex_motor, "montar_cliente", _montar)
+    await flex_motor.rodar_motor()  # observar: ML e Shopee lidos
+    est = await _estados(db)
+    assert est["MLB9"].observado == "ligado" and est["MLB9"].desejado != "ligado"
+    monkeypatch.setattr(mundo["cfg"], "flex_modo", "ativo")
+    monkeypatch.setattr(mundo["cfg"], "flex_shopee_escrita", True)
+    ml.chamadas.clear()
+    shopee.chamadas.clear()
+    # A leitura da Shopee falha neste passe; o estado gravado é velho.
+    await db.execute(
+        text(
+            "UPDATE flex_anuncio_estado SET observado_em = now() - interval '2 hours'"
+            " WHERE external_id = '777'"
+        )
+    )
+    await db.commit()
+    ler_de_verdade = shopee.ler_canais_flex
+
+    async def _ler_falha(ids, canais):
+        shopee.chamadas.append(("ler", list(ids)))
+        return {str(i): ResultadoFlex(flex_api.REPETIR, status_http=500) for i in ids}
+
+    monkeypatch.setattr(shopee, "ler_canais_flex", _ler_falha)
+    resumo = await flex_motor.rodar_motor(origem="rapida", rapida=True)
+    assert resumo["rodou"] is True
+    assert ml.chamadas == []  # nem leitura nem DELETE no ML
+    assert shopee.chamadas == [("ler", ["777"])]  # só a leitura do passe
+    db.expire_all()
+    assert (await _estados(db))["777"].leitura_falhas == 1  # a espera da leitura vale
+    # Lido ligado no passe: desliga.
+    monkeypatch.setattr(shopee, "ler_canais_flex", ler_de_verdade)
+    await db.execute(text("UPDATE flex_anuncio_estado SET proxima_leitura = NULL"))
+    await db.commit()
+    await flex_motor.rodar_motor(origem="rapida", rapida=True)
+    assert len(shopee.escritas) == 1
+    assert ml.chamadas == []
+
+
+@pytest.mark.asyncio
+async def test_shopee_confirmando_nao_e_reescrita_a_cada_passe(db, mundo, shopee, monkeypatch):
+    """A Shopee aceitou e ainda mostra ligado: o passe seguinte relê, mas só
+    escreve de novo depois da espera (5, 10, 20 min) — antes eram ~20
+    update_item por anúncio numa noite, sem efeito."""
+    monkeypatch.setattr(mundo["cfg"], "flex_modo", "ativo")
+    monkeypatch.setattr(mundo["cfg"], "flex_shopee_escrita", True)
+
+    async def _aceita_e_nao_mostra(item_id, logistic_info, *, ligar, canais_flex):
+        payload = flex_api.payload_canais(logistic_info, canais_flex, ligar)
+        shopee.chamadas.append(("atualizar", (str(item_id), payload)))
+        return ResultadoFlex(flex_api.OK, has_flex=ligar, status_http=200)
+
+    monkeypatch.setattr(shopee, "atualizar_canal_flex", _aceita_e_nao_mostra)
+    await flex_motor.rodar_motor()
+    assert len(shopee.escritas) == 1
+    resumo = await flex_motor.rodar_motor(origem="rapida", rapida=True)
+    assert len(shopee.escritas) == 1  # releu (ainda ligado) e esperou
+    assert resumo["esperando_nova_tentativa"] == 1
+    # Passou a espera: escreve de novo, e a próxima espera é maior.
+    await db.execute(
+        text("UPDATE flex_anuncio_estado SET proxima_tentativa = now() - interval '1 second'")
+    )
+    await db.commit()
+    await flex_motor.rodar_motor(origem="rapida", rapida=True)
+    assert len(shopee.escritas) == 2
+    db.expire_all()
+    est = (await _estados(db))["777"]
+    assert est.tentativas == 2
+    assert timedelta(minutes=8) < est.proxima_tentativa - datetime.now(UTC) <= timedelta(minutes=9)
+
+
+async def _pedido_ml_tres_anuncios(db, mundo, monkeypatch) -> None:
+    """Pedido ML de dg053.ci: MLB1, MLB2 e MLB3 vendem o SKU (vínculo vivo)."""
+    await flex_motor.rodar_motor()  # observar: assinatura e origem lidas
+    for ext in ("MLB1", "MLB2", "MLB3"):
+        mundo["ml"].estado[ext] = True
+    monkeypatch.setattr(mundo["cfg"], "flex_modo", "piloto")
+    mundo["ml"].chamadas.clear()
+    await _pedido(db, integration_id=mundo["conta_id"], plataforma="ml", codigo="dg053.ci")
+
+
+@pytest.mark.asyncio
+async def test_anuncio_ocupado_e_refeito_mesmo_com_outro_ja_desligado(
+    db, mundo, threema_falso, monkeypatch
+):
+    """Dois (aqui três) anúncios vivos do SKU: um estava com a trava presa e
+    voltou "ocupado". Antes, o "ok" dos outros dava o pedido por tratado e o
+    ocupado NUNCA era tentado de novo; o Threema nem o citava."""
+    await _pedido_ml_tres_anuncios(db, mundo, monkeypatch)
+    monkeypatch.setattr(flex_motor, "_ESPERA_TRAVA_EMERGENCIA", 0.2)
+    pronto = asyncio.Event()
+    segura = asyncio.create_task(
+        _segurar_trava(flex_motor._chave_trava(mundo["conta_id"], "MLB2"), pronto, 2.0)
+    )
+    await pronto.wait()
+    resumo = await flex_venda.tratar()
+    await segura
+    assert sorted(e for a, e in mundo["ml"].escritas) == ["MLB1", "MLB3"]
+    assert resumo["avisados"] == 1  # o aviso não espera o anúncio ocupado
+    ((_chave, texto),) = threema_falso["enviados"]
+    assert "Flex do anúncio MLB1 desligado agora" in texto
+    assert "ainda está tentando desligar o Flex do anúncio MLB2" in texto
+
+    # A passada seguinte refaz SÓ o MLB2 — e não avisa de novo.
+    resumo = await flex_venda.tratar()
+    assert sorted(e for a, e in mundo["ml"].escritas) == ["MLB1", "MLB2", "MLB3"]
+    assert resumo["desligar"] == 1 and resumo["avisados"] == 0
+    assert mundo["ml"].estado["MLB2"] is False
+    # Tudo tratado: as passadas seguintes não chamam nada nem gravam trilha.
+    trilha = await _trilha_do_pedido(db)
+    for _ in range(2):
+        resumo = await flex_venda.tratar()
+        assert (resumo["desligar"], resumo["avisados"]) == (0, 0)
+    assert len(mundo["ml"].escritas) == 3
+    assert await _trilha_do_pedido(db) == trilha
+    assert len(threema_falso["enviados"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_erro_no_meio_do_desligar_avisa_e_refaz_o_resto(
+    db, mundo, threema_falso, monkeypatch
+):
+    """Erro (de banco, por exemplo) depois do 1º anúncio: o aviso sai mesmo
+    assim, e a passada seguinte desliga os anúncios que ficaram sem linha."""
+    await _pedido_ml_tres_anuncios(db, mundo, monkeypatch)
+    escrever = flex_motor._escrever
+    chamadas: list[str] = []
+
+    async def _quebra_no_segundo(cli, **kw):
+        chamadas.append(kw["external_id"])
+        if len(chamadas) == 2:
+            raise RuntimeError("banco caiu")
+        return await escrever(cli, **kw)
+
+    monkeypatch.setattr(flex_motor, "_escrever", _quebra_no_segundo)
+    resumo = await flex_venda.tratar()
+    assert resumo["avisados"] == 1
+    assert [e for a, e in mundo["ml"].escritas] == ["MLB1"]
+    ((_chave, texto),) = threema_falso["enviados"]
+    assert "Flex do anúncio MLB1 desligado agora" in texto
+    await flex_venda.tratar()
+    assert sorted(e for a, e in mundo["ml"].escritas) == ["MLB1", "MLB2", "MLB3"]
+    assert len(threema_falso["enviados"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_desliga_o_anuncio_que_vendeu_mesmo_sem_vinculo(
+    db, mundo, threema_falso, monkeypatch
+):
+    """O anúncio novo sem vínculo (o MLB77, só importado), a variação com
+    vínculo morto ou o SKU trocado à mão: o SKU não acha o anúncio, mas o
+    pedido diz qual vendeu (`flex_pedido.anuncios`)."""
+    await flex_motor.rodar_motor()  # observar: o MLB77 é lido ligado
+    monkeypatch.setattr(mundo["cfg"], "flex_modo", "piloto")
+    mundo["ml"].chamadas.clear()
+    await _pedido(
+        db,
+        integration_id=mundo["conta_id"],
+        plataforma="ml",
+        codigo="dg999.pi",  # sem vínculo nenhum
+        anuncios=["MLB77"],
+    )
+    await flex_venda.tratar()
+    assert mundo["ml"].escritas == [("desligar", "MLB77")]
+    assert mundo["ml"].estado["MLB77"] is False
+    assert await _trilha_do_pedido(db) == [
+        ("desligar", "ok", "MLB77"),
+        ("pedido_sem_sp", "ok", None),
+    ]
+    ((_chave, texto),) = threema_falso["enviados"]
+    assert "Flex do anúncio MLB77 desligado agora" in texto
+
+
+@pytest.mark.asyncio
+async def test_sem_anuncio_no_pedido_vale_o_sku(db, mundo, threema_falso, monkeypatch):
+    """O pedido de antes da 0588 (sem os anúncios): como antes, pelo SKU; e o
+    anúncio do pedido que também vem pelo SKU não é desligado duas vezes."""
+    await flex_motor.rodar_motor()
+    monkeypatch.setattr(mundo["cfg"], "flex_modo", "piloto")
+    mundo["ml"].chamadas.clear()
+    await _pedido(db, integration_id=mundo["conta_id"], plataforma="ml", anuncios=["MLB9"])
+    await flex_venda.tratar()
+    assert mundo["ml"].escritas == [("desligar", "MLB9")]
+
+
+def test_anuncios_do_pedido_ml_e_shopee():
+    ml = {
+        "order_items": [
+            {"item": {"id": "MLB5578281811", "variation_id": 1}},
+            {"item": {"id": "MLB5578281811", "variation_id": 2}},
+            {"item": {"id": "MLB8016647266"}},
+            {"item": None},
+            "lixo",
+        ]
+    }
+    assert flex_envio.anuncios_do_pedido("ml", ml) == ("MLB5578281811", "MLB8016647266")
+    assert flex_envio.anuncios_do_pedido(IntegrationPlatform.ML, {}) == ()
+    shopee = {"itens": ["58204977306", "58204977306", 22998480214]}
+    assert flex_envio.anuncios_do_pedido("shopee", shopee) == ("58204977306", "22998480214")
+    assert flex_envio.anuncios_do_pedido("shopee", None) == ()
+    assert flex_envio.anuncios_do_pedido("amazon", ml) == ()
+
+
+@pytest.mark.asyncio
+async def test_shopee_pede_o_item_list_so_quando_o_envio_e_lido():
+    cliente = ShopeeClient(
+        {"shop_id": 99, "access_token": "tok", "expires_at": int(time.time()) + 3600}
+    )
+    pedido = {
+        "order_sn": "26120798GXWGPP",
+        "order_status": "READY_TO_SHIP",
+        "package_list": [{"logistics_channel_id": 90022}],
+        "shipping_carrier": "Shopee Entrega Direta",
+        "item_list": [
+            {"item_id": 58204977306, "item_name": "Uranyx C51", "model_id": 1},
+            {"item_id": 58204977306, "model_id": 2},
+        ],
+    }
+    corpo = {"error": "", "response": {"order_list": [pedido]}}
+    with respx.mock(base_url=cliente._base) as router:
+        rota = router.get("/api/v2/order/get_order_detail").mock(
+            return_value=httpx.Response(200, json=corpo)
+        )
+        com = await cliente.get_order_status_map(["26120798GXWGPP"], com_itens=True)
+        campos_com = rota.calls.last.request.url.params["response_optional_fields"]
+        sem = await cliente.get_order_status_map(["26120798GXWGPP"])
+        campos_sem = rota.calls.last.request.url.params["response_optional_fields"]
+    assert "item_list" in campos_com.split(",") and "item_list" not in campos_sem.split(",")
+    assert com["26120798GXWGPP"]["itens"] == ["58204977306"]  # só o id
+    assert "itens" not in sem["26120798GXWGPP"]
+
+
+@pytest.mark.asyncio
+async def test_ml_guarda_os_anuncios_do_pedido_sem_chamada_a_mais():
+    marketplace_shipment_check._ml_pack_real_order.clear()
+    marketplace_shipment_check._not_found_until.clear()
+    chamadas: list[str] = []
+
+    class _ML:
+        async def get_order(self, order_id):
+            chamadas.append("order")
+            return {
+                "status": "paid",
+                "shipping": {"status": "ready_to_ship", "id": 777},
+                "order_items": [{"item": {"id": "MLB5578281811"}}],
+            }
+
+        async def get_shipment(self, shipment_id):
+            chamadas.append("shipment")
+            return {"logistic": {"type": "self_service"}, "status": "ready_to_ship"}
+
+        async def get_shipment_sla(self, shipment_id):
+            chamadas.append("sla")
+            return {"expected_date": None}
+
+    o = SimpleNamespace(numeroloja="2000016150267101", bling_id=501, marketplace_ship_deadline=None)
+    envios: dict[int, dict] = {}
+    await marketplace_shipment_check._ml_shipped_for(_ML(), o, {}, envios=envios)
+    assert envios[501]["anuncios"] == ("MLB5578281811",)
+    assert envios[501]["envio_flex"] is True
+    assert chamadas == ["order", "shipment", "sla"]  # as mesmas de antes
+
+
+@pytest.mark.asyncio
+async def test_flex_pedido_guarda_os_anuncios_e_nao_apaga_com_leitura_vazia(db):
+    def lido(anuncios=()):
+        return flex_envio.EnvioLido(
+            bling_id=BLING_ID,
+            plataforma="shopee",
+            integration_id=None,
+            numero=NUMERO,
+            numeroloja="26120798GXWGPP",
+            envio_tipo="90022",
+            envio_flex=True,
+            anuncios=anuncios,
+        )
+
+    db.add(
+        BlingOrder(numero=NUMERO, bling_id=BLING_ID, loja="1", item_index=0,
+                   item_codigo="dg1032.pi+a003.pi", situacao="6")
+    )  # fmt: skip
+    await db.commit()
+
+    async def anuncios_gravados():
+        db.expire_all()
+        return (
+            await db.execute(select(FlexPedido.anuncios).where(FlexPedido.bling_id == BLING_ID))
+        ).scalar_one()
+
+    assert await flex_envio.registrar_pedidos_flex(db, [lido(("58204977306",))]) == 1
+    await db.commit()
+    assert await anuncios_gravados() == ["58204977306"]
+    # A leitura que veio sem os anúncios não apaga (e não conta como mudança).
+    assert await flex_envio.registrar_pedidos_flex(db, [lido()]) == 0
+    await db.commit()
+    assert await anuncios_gravados() == ["58204977306"]

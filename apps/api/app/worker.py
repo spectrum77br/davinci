@@ -4690,7 +4690,13 @@ async def flex_motor_tick(ctx: dict) -> None:
         logger.debug("flex_motor_desligado")
         return
     try:
-        resumo = await flex_motor.rodar_motor(origem="cron")
+        # Revisão de 07/12/2026: o passe rápido da Shopee (ou o gancho do
+        # pedido) segurando a trava fazia a rodada inteira ser PULADA — 15 min
+        # sem ligar, sem descoberta e sem conferir as contas. A rodada espera a
+        # trava um pouco (o prazo dela conta essa espera).
+        resumo = await flex_motor.rodar_motor(
+            origem="cron", esperar_trava=flex_motor.ESPERA_TRAVA_RODADA_S
+        )
     except Exception:  # noqa: BLE001
         logger.exception("flex_motor_unhandled")
         return
@@ -4701,9 +4707,36 @@ async def flex_motor_tick(ctx: dict) -> None:
 def _minutos_flex_rapida() -> set[int]:
     """Minutos do passe rápido da Shopee (07/12/2026): 5 e 10 min depois de
     cada rodada (com 15 → :02/:07/:17/:22/:32/:37/:47/:52). Com a rodada ainda
-    rodando, o passe sai sem fazer nada (trava ocupada)."""
+    rodando, o passe sai sem fazer nada (trava ocupada). Com intervalo 1 ou 5
+    a rodada já ocupa esses minutos e o conjunto sai VAZIO (ver
+    `_crons_flex_rapida`)."""
     minutos = _minutos_flex()
     return {(m + d) % 60 for m in minutos for d in (5, 10)} - minutos
+
+
+# Prazo do job do passe rápido (revisão de 07/12/2026): o passe segura a trava
+# do motor; com 300 s, o de :07 que começasse atrasado ainda estaria nela às
+# :12. As leituras param em 90 s e as escritas em 150 s (flex_motor).
+_FLEX_RAPIDA_TIMEOUT_S = 200
+
+
+def _crons_flex_rapida() -> list:
+    """O cron do passe rápido, só quando sobra minuto para ele. Com
+    `minute=set()` o arq procura o próximo horário num laço sem fim — na SUBIDA
+    do worker, que travaria inteiro (NF, prioridade, logística, Flex) sem dar
+    erro. Com intervalo 1 ou 5 a própria rodada já roda nesses minutos: sem
+    passe rápido."""
+    minutos = _minutos_flex_rapida()
+    if not minutos:
+        return []
+    return [
+        cron(
+            flex_rapida_tick,
+            minute=minutos,
+            run_at_startup=False,
+            timeout=_FLEX_RAPIDA_TIMEOUT_S,
+        )
+    ]
 
 
 async def flex_rapida_tick(ctx: dict) -> None:
@@ -6427,7 +6460,7 @@ class WorkerSettings:
         # escritas da rodada, uma de cada vez.
         func(flex_motor_tick, timeout=900),
         # Passe rápido da Shopee entre as rodadas (07/12/2026): só desliga.
-        func(flex_rapida_tick, timeout=300),
+        func(flex_rapida_tick, timeout=_FLEX_RAPIDA_TIMEOUT_S),
         # Botão "Sincronizar" do Flex com a rodada ocupada: tenta a cada 1 min.
         func(flex_motor_run, timeout=900, max_tries=_FLEX_MOTOR_RUN_TENTATIVAS),
         func(flex_reavaliar_run, timeout=300),
@@ -7226,8 +7259,9 @@ class WorkerSettings:
         # zerou → Flex desligado em até X min" é este intervalo; o gancho do
         # pedido Flex (flex_reavaliar_run) só acelera o desligar.
         cron(flex_motor_tick, minute=_minutos_flex(), run_at_startup=False, timeout=900),
-        # Passe rápido da Shopee (07/12/2026): 5 e 10 min depois de cada rodada.
-        cron(flex_rapida_tick, minute=_minutos_flex_rapida(), run_at_startup=False, timeout=300),
+        # Passe rápido da Shopee (07/12/2026): 5 e 10 min depois de cada rodada
+        # (sem ele quando a rodada já ocupa esses minutos — `_crons_flex_rapida`).
+        *_crons_flex_rapida(),
         # M-365: em :36, entre a rodada de :27 (4 a 8 min) e a de :42.
         cron(flex_tag_conta_tick, minute=36, run_at_startup=False, timeout=900),
         # Vigia de importação (robô da Ouvidoria: pedido pago no ML/Shopee/
