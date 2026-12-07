@@ -15,9 +15,20 @@
 // Destino VAZIO = as DUAS agências veem. É o oposto da coluna Equipe da aba
 // Criativos, onde vazio = ninguém de fora vê. A tela diz isso com todas as
 // letras no seletor, porque a diferença não é adivinhável.
+//
+// ## Incluir e excluir como no Estoque (M-561)
+//
+// Harry 06/12/2026, pedido do dono (regra 18): na lista de roteiros e nos
+// cartões de personagens, caixinha na frente de cada um (no canto do cartão),
+// "+ Incluir" branco na barra (o que o "+" amarelo e o cartão "novo
+// personagem" faziam; os dois saíram) e, à direita, a peça comum da M-550
+// (composables/useSelecaoLote.ts): Selecionar todos | lixeira | "938 roteiros
+// · 0 selecionados". Saíram as lixeiras de dentro do roteiro e da ficha.
+// Clicar no texto abre o editor (no cartão, a ficha); a caixinha só marca.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { numeroLote, rotaDeLote, useSelecaoLote } from '~/composables/useSelecaoLote'
 import {
-  Plus, Trash2, Loader2, Search, Upload, X, Link2, ExternalLink,
+  Plus, Loader2, Search, Upload, X, Link2, ExternalLink,
   Users, NotebookPen, Eye, EyeOff, CornerDownLeft, Image as ImageIcon,
   File as FileIcon, Inbox, Check, Play, Download,
 } from 'lucide-vue-next'
@@ -282,14 +293,60 @@ function aplicaResposta(r: Roteiro, resp: Roteiro) {
   r.ativo = resp.ativo
 }
 
-async function apagarRoteiro(r: Roteiro) {
-  if (!window.confirm(`Apagar o roteiro "${r.titulo}"? Os criativos ligados a ele continuam.`)) return
+// ---- excluir vários roteiros (M-561) ---------------------------------------
+// A seleção é só das linhas que a lista mostra (com o filtro de agora): trocar
+// o filtro ou a sub-aba limpa, e nunca vai roteiro escondido. Quem marca e
+// exclui: quem edita hoje (`edit` de Criativos). A janela: os títulos e o aviso
+// de hoje ("os criativos ligados a ele continuam"); sem conferência por item,
+// o Excluir liga logo. O servidor (POST …/excluir-varios) faz em cada um a
+// exclusão do DELETE de hoje; o recusado (ex. com versão de agência) volta com
+// o motivo e continua marcado.
+const rotaRoteiros = rotaDeLote<Roteiro>({ api, url: '/api/marketing/roteiros/excluir-varios', idDe: (r) => r.id })
+const selRoteiros = useSelecaoLote<Roteiro>({
+  itens: listaFiltrada,
+  idDe: (r) => r.id,
+  nomeDe: (r) => r.titulo,
+  singular: 'roteiro',
+  plural: 'roteiros',
+  limparAo: [q, secao],
+  excluir: {
+    pode: canEdit,
+    frase: (l) => l.length === 1
+      ? 'Excluir o roteiro marcado? Os criativos ligados a ele continuam.'
+      : `Excluir os ${numeroLote(l.length)} roteiros marcados? Os criativos ligados a eles continuam.`,
+    lote: rotaRoteiros.lote,
+  },
+  aoTerminar: (r) => depoisDeExcluirRoteiros(r.feitos),
+})
+
+// O roteiro excluído que estava aberto fecha o editor (não abre outro no lugar).
+// O aberto que ficou continua o MESMO, com o que ainda não foi salvo.
+async function depoisDeExcluirRoteiros(feitos: string[]) {
+  const sairam = new Set(feitos)
+  if (selId.value && sairam.has(selId.value)) selId.value = null
+  if (sairam.size) roteiros.value = roteiros.value.filter((x) => !sairam.has(x.id))
+  await reler()
+}
+
+// Relê a lista depois da lixeira SEM trocar o roteiro aberto: ele continua o
+// mesmo objeto (o texto que está sendo escrito não volta ao do servidor) e dele
+// só vêm os vínculos e as listas, como depois de salvar (`aplicaResposta`).
+// Diferente do `carregar`, não abre o primeiro da lista.
+async function reler(o: { personagens?: boolean } = {}) {
   try {
-    await api(`/api/marketing/roteiros/${r.id}`, { method: 'DELETE' })
-    roteiros.value = roteiros.value.filter((x) => x.id !== r.id)
-    if (selId.value === r.id) selId.value = roteiros.value[0]?.id ?? null
+    const [rs, ps] = await Promise.all([
+      api<Roteiro[]>('/api/marketing/roteiros'),
+      o.personagens ? api<Personagem[]>('/api/marketing/personagens') : Promise.resolve(null),
+    ])
+    const aberto = sel.value
+    roteiros.value = rs.map((r) => {
+      if (!aberto || r.id !== aberto.id) return r
+      aplicaResposta(aberto, r)
+      return aberto
+    })
+    if (ps) personagens.value = ps
   } catch (e: any) {
-    toasts.error('Erro ao apagar', errMsg(e))
+    toasts.error('Erro ao carregar', errMsg(e))
   }
 }
 
@@ -532,16 +589,37 @@ async function tirarArquivo(p: Personagem, a: Anexo) {
   }
 }
 
-async function apagarPersonagem(p: Personagem) {
-  if (!window.confirm(`Apagar o personagem "${p.nome}"? Ele sai dos roteiros que o usam.`)) return
-  try {
-    await api(`/api/marketing/personagens/${p.id}`, { method: 'DELETE' })
-    personagens.value = personagens.value.filter((x) => x.id !== p.id)
-    if (pSel.value?.id === p.id) novoPersonagem()
-    await carregar()
-  } catch (e: any) {
-    toasts.error('Erro ao apagar', errMsg(e))
-  }
+// ---- excluir vários personagens (M-561) ------------------------------------
+// Os cartões de agora (o elenco inteiro); a sub-aba limpa a seleção. Quem marca
+// e exclui: quem edita hoje. A janela: os nomes e o aviso de hoje ("ele sai dos
+// roteiros que o usam"); sem conferência por item. O servidor faz em cada um a
+// exclusão do DELETE de hoje: saem junto só as fotos e a voz dele e o elo com os
+// roteiros (os roteiros ficam).
+const rotaPersonagens = rotaDeLote<Personagem>({ api, url: '/api/marketing/personagens/excluir-varios', idDe: (p) => p.id })
+const selPersonagens = useSelecaoLote<Personagem>({
+  itens: personagens,
+  idDe: (p) => p.id,
+  nomeDe: (p) => p.nome,
+  singular: 'personagem',
+  plural: 'personagens',
+  limparAo: [secao],
+  excluir: {
+    pode: canEdit,
+    frase: (l) => l.length === 1
+      ? 'Excluir o personagem marcado? Ele sai dos roteiros que o usam.'
+      : `Excluir os ${numeroLote(l.length)} personagens marcados? Eles saem dos roteiros que os usam.`,
+    lote: rotaPersonagens.lote,
+  },
+  aoTerminar: (r) => depoisDeExcluirPersonagens(r.feitos),
+})
+
+// Como a lixeira de antes: a ficha do excluído volta a "Novo personagem", e os
+// roteiros são relidos (o personagem sai dos que o usavam).
+async function depoisDeExcluirPersonagens(feitos: string[]) {
+  const sairam = new Set(feitos)
+  if (pSel.value && sairam.has(pSel.value.id)) novoPersonagem()
+  if (sairam.size) personagens.value = personagens.value.filter((x) => !sairam.has(x.id))
+  await reler({ personagens: true })
 }
 
 function destinoLabel(d: string | null): string {
@@ -760,334 +838,340 @@ async function recusarPedido(r: Requisicao) {
     </div>
 
     <!-- ══════════════ roteiros ══════════════ -->
-    <div v-if="secao === 'roteiros'" class="grid gap-3 lg:grid-cols-[280px_1fr]">
-      <!-- lista -->
-      <div class="space-y-2">
-        <div class="flex items-center gap-1.5">
-          <div class="relative flex-1">
-            <Search class="absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-            <input
-              v-model="q"
-              type="text"
-              placeholder="filtrar…"
-              class="h-8 w-full rounded-md border bg-background pl-7 pr-2 text-xs outline-none focus:ring-2 focus:ring-ring"
-            />
-          </div>
-          <button
-            v-if="canEdit"
-            class="btn btn-sm btn-primary shrink-0 gap-1"
-            :disabled="criando"
-            title="Novo roteiro"
-            @click="criarRoteiro"
-          >
-            <Loader2 v-if="criando" class="size-3.5 animate-spin" />
-            <Plus v-else class="size-3.5" />
-          </button>
+    <div v-if="secao === 'roteiros'" class="space-y-3">
+      <!-- M-561: a barra. O filtro de hoje (igual) | + Incluir (branco: o que o "+" amarelo
+           fazia) e, à direita, a peça comum: Selecionar todos | lixeira | "N roteiros · N
+           selecionados" (N = os que o filtro mostra). -->
+      <div class="flex flex-wrap items-center gap-2" data-barra="roteiros">
+        <div class="relative min-w-0 flex-1 sm:w-[280px] sm:flex-none">
+          <Search class="absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+          <input
+            v-model="q"
+            type="text"
+            placeholder="filtrar…"
+            class="h-8 w-full rounded-md border bg-background pl-7 pr-2 text-xs outline-none focus:ring-2 focus:ring-ring"
+          />
         </div>
+        <button
+          v-if="canEdit"
+          type="button"
+          class="btn btn-sm h-7 py-0"
+          :disabled="criando"
+          data-acao="incluir"
+          @click="criarRoteiro"
+        >
+          <Loader2 v-if="criando" class="size-4 mr-1 animate-spin" />
+          <Plus v-else class="size-4 mr-1" /> Incluir
+        </button>
+        <SelecaoLoteBarra :selecao="selRoteiros" />
+      </div>
+      <SelecaoLoteResultado :selecao="selRoteiros" />
 
-        <div class="max-h-[calc(100vh-280px)] space-y-1 overflow-auto rounded-lg border p-1">
+      <div class="grid gap-3 lg:grid-cols-[280px_1fr]">
+        <!-- lista. M-561: a caixinha à esquerda de cada linha só marca; o texto abre o editor. -->
+        <div class="max-h-[calc(100vh-280px)] space-y-1 overflow-auto rounded-lg border p-1" data-lista-roteiros>
           <p v-if="!listaFiltrada.length" class="px-2 py-6 text-center text-xs text-muted-foreground">
             {{ roteiros.length ? 'Nada bate com o filtro.' : 'Nenhum roteiro ainda.' }}
           </p>
-          <button
+          <div
             v-for="r in listaFiltrada"
             :key="r.id"
-            class="w-full rounded-md px-2 py-1.5 text-left transition-colors"
+            class="flex items-start rounded-md transition-colors"
             :class="selId === r.id ? 'bg-primary/10 ring-1 ring-primary/30' : 'hover:bg-muted'"
-            @click="selId = r.id"
+            data-roteiro
           >
-            <div class="flex items-center gap-1">
-              <span class="truncate text-xs font-medium">{{ r.titulo }}</span>
-              <EyeOff v-if="!r.ativo" class="ml-auto size-3 shrink-0 text-muted-foreground" title="desligado — a agência não vê" />
-            </div>
-            <div class="mt-0.5 flex flex-wrap items-center gap-1 text-[10px] text-muted-foreground">
-              <span v-if="r.marca">{{ r.marca }}</span>
-              <span v-if="r.sku" class="font-mono">{{ r.sku }}</span>
-              <span class="pill-muted">{{ destinoLabel(r.equipe_destino) }}</span>
-              <span
-                v-if="r.tipo_conteudo === 'produto'"
-                class="rounded bg-emerald-500/15 px-1 py-px text-emerald-700 dark:text-emerald-400"
-                title="Ideia de produto: o vídeo dela entra também na grade do Instagram"
-              >produto</span>
-              <!-- Sem esta marca, a versão da agência entra na lista com o
-                   mesmo título da ideia e parece duplicata. -->
-              <span
-                v-if="r.origem_id"
-                class="rounded bg-primary/10 px-1 py-px text-primary"
-                :title="`Versão escrita pela agência sobre «${tituloDaOrigem(r.origem_id)}»`"
-              >versão da agência</span>
-              <!-- Ideia NOVA escrita do lado de fora. Sem esta marca ela fica
-                   idêntica ao briefing da casa, e "as duas agências" no
-                   destino mandaria o texto de uma agência para a outra. -->
-              <span
-                v-if="r.criado_pela_equipe"
-                class="rounded bg-amber-500/15 px-1 py-px text-amber-700 dark:text-amber-400"
-                :title="`Escrita do lado de fora, pelo portal da agência ${r.criado_pela_equipe} (a pessoa ou o Claude conectado a ele) — não é briefing da casa`"
-              >ideia da agência · {{ r.criado_pela_equipe }}</span>
-            </div>
-          </button>
-        </div>
-      </div>
-
-      <!-- editor -->
-      <div v-if="sel" class="space-y-3 rounded-lg border p-3">
-        <div class="flex flex-wrap items-start gap-2">
-          <input
-            :value="sel.titulo"
-            type="text"
-            :readonly="!canEdit"
-            class="min-w-0 flex-1 rounded-md border bg-background px-2 py-1.5 text-sm font-medium outline-none focus:ring-2 focus:ring-ring"
-            placeholder="Título do roteiro"
-            @change="salvar('titulo', ($event.target as HTMLInputElement).value)"
-          />
-          <button
-            v-if="canEdit"
-            class="btn btn-sm gap-1"
-            :title="sel.ativo ? 'Desligar: some da tela da agência e para de servir as imagens' : 'Ligar: volta a aparecer pro destinatário'"
-            @click="salvar('ativo', !sel.ativo)"
-          >
-            <Eye v-if="sel.ativo" class="size-3.5" />
-            <EyeOff v-else class="size-3.5" />
-            {{ sel.ativo ? 'visível' : 'desligado' }}
-          </button>
-          <button
-            v-if="canEdit"
-            class="btn btn-sm px-1.5 text-muted-foreground hover:text-destructive"
-            title="Apagar roteiro"
-            @click="apagarRoteiro(sel)"
-          >
-            <Trash2 class="size-3.5" />
-          </button>
-        </div>
-
-        <div class="grid gap-2 sm:grid-cols-4">
-          <div>
-            <label class="mb-1 block text-[11px] font-medium text-muted-foreground">Marca</label>
-            <select
-              :value="sel.marca ?? ''"
-              :disabled="!canEdit"
-              class="h-8 w-full rounded-md border bg-background px-2 text-xs outline-none focus:ring-2 focus:ring-ring"
-              @change="salvar('marca', ($event.target as HTMLSelectElement).value)"
+            <SelecaoLoteCaixa :selecao="selRoteiros" :item="r" class="shrink-0 pl-2 pt-1.5" />
+            <button
+              type="button"
+              class="min-w-0 flex-1 px-2 py-1.5 text-left"
+              data-abrir-roteiro
+              @click="selId = r.id"
             >
-              <option value="">—</option>
-              <option v-if="sel.marca && !marcas.some((m) => m.slug === sel!.marca)" :value="sel.marca">{{ sel.marca }}</option>
-              <option v-for="m in marcas" :key="m.slug" :value="m.slug">{{ m.nome || m.slug }}</option>
-            </select>
+              <div class="flex items-center gap-1">
+                <span class="truncate text-xs font-medium">{{ r.titulo }}</span>
+                <EyeOff v-if="!r.ativo" class="ml-auto size-3 shrink-0 text-muted-foreground" title="desligado — a agência não vê" />
+              </div>
+              <div class="mt-0.5 flex flex-wrap items-center gap-1 text-[10px] text-muted-foreground">
+                <span v-if="r.marca">{{ r.marca }}</span>
+                <span v-if="r.sku" class="font-mono">{{ r.sku }}</span>
+                <span class="pill-muted">{{ destinoLabel(r.equipe_destino) }}</span>
+                <span
+                  v-if="r.tipo_conteudo === 'produto'"
+                  class="rounded bg-emerald-500/15 px-1 py-px text-emerald-700 dark:text-emerald-400"
+                  title="Ideia de produto: o vídeo dela entra também na grade do Instagram"
+                >produto</span>
+                <!-- Sem esta marca, a versão da agência entra na lista com o
+                     mesmo título da ideia e parece duplicata. -->
+                <span
+                  v-if="r.origem_id"
+                  class="rounded bg-primary/10 px-1 py-px text-primary"
+                  :title="`Versão escrita pela agência sobre «${tituloDaOrigem(r.origem_id)}»`"
+                >versão da agência</span>
+                <!-- Ideia NOVA escrita do lado de fora. Sem esta marca ela fica
+                     idêntica ao briefing da casa, e "as duas agências" no
+                     destino mandaria o texto de uma agência para a outra. -->
+                <span
+                  v-if="r.criado_pela_equipe"
+                  class="rounded bg-amber-500/15 px-1 py-px text-amber-700 dark:text-amber-400"
+                  :title="`Escrita do lado de fora, pelo portal da agência ${r.criado_pela_equipe} (a pessoa ou o Claude conectado a ele) — não é briefing da casa`"
+                >ideia da agência · {{ r.criado_pela_equipe }}</span>
+              </div>
+            </button>
           </div>
-          <div>
-            <label class="mb-1 block text-[11px] font-medium text-muted-foreground">SKU</label>
+        </div>
+
+        <!-- editor -->
+        <div v-if="sel" class="space-y-3 rounded-lg border p-3">
+          <div class="flex flex-wrap items-start gap-2">
             <input
-              :value="sel.sku ?? ''"
+              :value="sel.titulo"
               type="text"
               :readonly="!canEdit"
-              class="h-8 w-full rounded-md border bg-background px-2 font-mono text-xs outline-none focus:ring-2 focus:ring-ring"
-              @change="salvar('sku', ($event.target as HTMLInputElement).value)"
+              class="min-w-0 flex-1 rounded-md border bg-background px-2 py-1.5 text-sm font-medium outline-none focus:ring-2 focus:ring-ring"
+              placeholder="Título do roteiro"
+              @change="salvar('titulo', ($event.target as HTMLInputElement).value)"
             />
-          </div>
-          <div>
-            <label class="mb-1 block text-[11px] font-medium text-muted-foreground">
-              Vai para
-            </label>
-            <select
-              :value="sel.equipe_destino ?? ''"
-              :disabled="!canEdit"
-              class="h-8 w-full rounded-md border bg-background px-2 text-xs outline-none focus:ring-2 focus:ring-ring"
-              @change="salvar('equipe_destino', ($event.target as HTMLSelectElement).value)"
-            >
-              <!-- Vazio é a REGRA, não a ausência dela: "se não preenchido vai
-                   para os 2". Por isso o rótulo diz o que acontece. -->
-              <option value="">as duas agências</option>
-              <option v-if="sel.equipe_destino && !destinos.includes(sel.equipe_destino)" :value="sel.equipe_destino">
-                {{ sel.equipe_destino }}
-              </option>
-              <option v-for="d in destinos" :key="d" :value="d">{{ d }}</option>
-            </select>
-          </div>
-          <div>
-            <label class="mb-1 block text-[11px] font-medium text-muted-foreground">
-              Tipo
-            </label>
-            <!-- Reclassificar leva junto as versões e os vídeos já entregues
-                 para esta ideia (o servidor faz isso no PATCH). -->
-            <select
-              :value="sel.tipo_conteudo"
-              :disabled="!canEdit"
-              title="Produto: o vídeo entra também na grade do Instagram. História: só na aba Reels."
-              class="h-8 w-full rounded-md border bg-background px-2 text-xs outline-none focus:ring-2 focus:ring-ring"
-              @change="salvar('tipo_conteudo', ($event.target as HTMLSelectElement).value)"
-            >
-              <option value="historia">história (só Reels)</option>
-              <option value="produto">produto (Reels + grade)</option>
-            </select>
-          </div>
-        </div>
-        <p
-          v-if="sel.criado_pela_equipe"
-          class="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[11px]"
-        >
-          <span class="font-medium text-amber-600 dark:text-amber-400">Escrita pela agência {{ sel.criado_pela_equipe }}</span>
-          no portal (a pessoa ou o Claude conectado a ele), não pela casa. Mandar para
-          "as duas agências" entrega este texto também à outra.
-        </p>
-
-        <!-- o texto -->
-        <div>
-          <label class="mb-1 block text-[11px] font-medium text-muted-foreground">Roteiro</label>
-          <textarea
-            ref="textoEl"
-            v-model="textoLocal"
-            rows="14"
-            :readonly="!canEdit"
-            class="w-full resize-y rounded-md border bg-background px-2.5 py-2 text-xs leading-relaxed outline-none focus:ring-2 focus:ring-ring"
-            placeholder="Cena, fala, texto na tela. Use os personagens abaixo pra inserir a etiqueta do gerador no lugar certo."
-            @change="salvar('texto', textoLocal)"
-          />
-          <p class="mt-1 text-[11px] text-muted-foreground">
-            A agência vê este texto assim que ele deixa de estar vazio. Roteiro em
-            branco não aparece pra ninguém.
-          </p>
-        </div>
-
-        <!-- personagens do roteiro -->
-        <div>
-          <div class="mb-1.5 flex flex-wrap items-center gap-2">
-            <label class="text-[11px] font-medium text-muted-foreground">Personagens deste vídeo</label>
-            <select
-              v-if="canEdit && disponiveis.length"
-              v-model="personagemNovo"
-              class="ml-auto h-7 rounded-md border bg-background px-2 text-[11px] outline-none focus:ring-2 focus:ring-ring"
-              @change="ligarPersonagem"
-            >
-              <option value="">adicionar…</option>
-              <option v-for="p in disponiveis" :key="p.id" :value="p.id">{{ p.nome }}</option>
-            </select>
-          </div>
-          <div v-if="sel.personagens.length" class="flex flex-wrap gap-1.5">
-            <div
-              v-for="p in sel.personagens"
-              :key="p.id"
-              class="flex items-center gap-1.5 rounded-full border bg-muted/50 py-0.5 pl-0.5 pr-1.5"
-            >
-              <img
-                v-if="p.imagens.length"
-                :src="arqUrl(p, p.imagens[0])"
-                :alt="p.nome"
-                class="size-5 rounded-full object-cover"
-              />
-              <Users v-else class="size-3.5 shrink-0 text-muted-foreground" />
-              <span class="text-[11px]">{{ p.nome }}</span>
-              <button
-                v-if="canEdit && p.referencia"
-                class="rounded p-0.5 text-muted-foreground hover:bg-background hover:text-primary"
-                :title="`Inserir ${p.referencia} no texto, na posição do cursor`"
-                @click="inserirNoTexto(p)"
-              >
-                <CornerDownLeft class="size-3" />
-              </button>
-              <button
-                v-if="canEdit"
-                class="rounded p-0.5 text-muted-foreground hover:bg-background hover:text-destructive"
-                title="Tirar do roteiro"
-                @click="desligarPersonagem(sel, p)"
-              >
-                <X class="size-3" />
-              </button>
-            </div>
-          </div>
-          <p v-else class="text-[11px] text-muted-foreground">
-            Nenhum. Escolha acima pra a agência ver a foto e a etiqueta junto do briefing.
-          </p>
-        </div>
-
-        <!-- referências -->
-        <div>
-          <div class="mb-1.5 flex flex-wrap items-center gap-2">
-            <label class="text-[11px] font-medium text-muted-foreground">Referências</label>
-            <span class="text-[11px] text-muted-foreground">imagens e links de produto</span>
             <button
               v-if="canEdit"
-              class="btn btn-xs ml-auto gap-1"
-              :disabled="enviando"
-              @click="refInput?.click()"
+              class="btn btn-sm gap-1"
+              :title="sel.ativo ? 'Desligar: some da tela da agência e para de servir as imagens' : 'Ligar: volta a aparecer pro destinatário'"
+              @click="salvar('ativo', !sel.ativo)"
             >
-              <Loader2 v-if="enviando" class="size-3 animate-spin" />
-              <Upload v-else class="size-3" />
-              anexar
+              <Eye v-if="sel.ativo" class="size-3.5" />
+              <EyeOff v-else class="size-3.5" />
+              {{ sel.ativo ? 'visível' : 'desligado' }}
             </button>
           </div>
 
-          <div
-            v-if="sel.referencias.some((x) => x.tipo === 'imagem')"
-            class="grid grid-cols-[repeat(auto-fill,minmax(96px,1fr))] gap-2"
+          <div class="grid gap-2 sm:grid-cols-4">
+            <div>
+              <label class="mb-1 block text-[11px] font-medium text-muted-foreground">Marca</label>
+              <select
+                :value="sel.marca ?? ''"
+                :disabled="!canEdit"
+                class="h-8 w-full rounded-md border bg-background px-2 text-xs outline-none focus:ring-2 focus:ring-ring"
+                @change="salvar('marca', ($event.target as HTMLSelectElement).value)"
+              >
+                <option value="">—</option>
+                <option v-if="sel.marca && !marcas.some((m) => m.slug === sel!.marca)" :value="sel.marca">{{ sel.marca }}</option>
+                <option v-for="m in marcas" :key="m.slug" :value="m.slug">{{ m.nome || m.slug }}</option>
+              </select>
+            </div>
+            <div>
+              <label class="mb-1 block text-[11px] font-medium text-muted-foreground">SKU</label>
+              <input
+                :value="sel.sku ?? ''"
+                type="text"
+                :readonly="!canEdit"
+                class="h-8 w-full rounded-md border bg-background px-2 font-mono text-xs outline-none focus:ring-2 focus:ring-ring"
+                @change="salvar('sku', ($event.target as HTMLInputElement).value)"
+              />
+            </div>
+            <div>
+              <label class="mb-1 block text-[11px] font-medium text-muted-foreground">
+                Vai para
+              </label>
+              <select
+                :value="sel.equipe_destino ?? ''"
+                :disabled="!canEdit"
+                class="h-8 w-full rounded-md border bg-background px-2 text-xs outline-none focus:ring-2 focus:ring-ring"
+                @change="salvar('equipe_destino', ($event.target as HTMLSelectElement).value)"
+              >
+                <!-- Vazio é a REGRA, não a ausência dela: "se não preenchido vai
+                     para os 2". Por isso o rótulo diz o que acontece. -->
+                <option value="">as duas agências</option>
+                <option v-if="sel.equipe_destino && !destinos.includes(sel.equipe_destino)" :value="sel.equipe_destino">
+                  {{ sel.equipe_destino }}
+                </option>
+                <option v-for="d in destinos" :key="d" :value="d">{{ d }}</option>
+              </select>
+            </div>
+            <div>
+              <label class="mb-1 block text-[11px] font-medium text-muted-foreground">
+                Tipo
+              </label>
+              <!-- Reclassificar leva junto as versões e os vídeos já entregues
+                   para esta ideia (o servidor faz isso no PATCH). -->
+              <select
+                :value="sel.tipo_conteudo"
+                :disabled="!canEdit"
+                title="Produto: o vídeo entra também na grade do Instagram. História: só na aba Reels."
+                class="h-8 w-full rounded-md border bg-background px-2 text-xs outline-none focus:ring-2 focus:ring-ring"
+                @change="salvar('tipo_conteudo', ($event.target as HTMLSelectElement).value)"
+              >
+                <option value="historia">história (só Reels)</option>
+                <option value="produto">produto (Reels + grade)</option>
+              </select>
+            </div>
+          </div>
+          <p
+            v-if="sel.criado_pela_equipe"
+            class="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[11px]"
           >
-            <div
-              v-for="x in sel.referencias.filter((y) => y.tipo === 'imagem')"
-              :key="x.id"
-              class="group relative overflow-hidden rounded-md border bg-muted"
-            >
-              <a :href="refUrl(sel, x)" target="_blank" rel="noopener" class="flex h-20 items-center justify-center">
-                <img
-                  v-if="x.file_mime?.startsWith('image/')"
-                  :src="refUrl(sel, x)"
-                  :alt="x.file_name ?? ''"
-                  class="h-full w-full object-cover"
-                  loading="lazy"
-                />
-                <FileIcon v-else class="size-5 text-muted-foreground" />
-              </a>
-              <button
-                v-if="canEdit"
-                class="absolute right-1 top-1 rounded bg-background/90 p-0.5 text-muted-foreground opacity-0 hover:text-destructive group-hover:opacity-100"
-                title="Tirar"
-                @click="tirarRef(sel, x)"
-              >
-                <X class="size-3" />
-              </button>
-              <div class="truncate px-1 py-0.5 text-[10px] text-muted-foreground">{{ x.file_name }}</div>
-            </div>
-          </div>
+            <span class="font-medium text-amber-600 dark:text-amber-400">Escrita pela agência {{ sel.criado_pela_equipe }}</span>
+            no portal (a pessoa ou o Claude conectado a ele), não pela casa. Mandar para
+            "as duas agências" entrega este texto também à outra.
+          </p>
 
-          <div v-if="sel.referencias.some((x) => x.tipo === 'link')" class="mt-1.5 space-y-1">
-            <div
-              v-for="x in sel.referencias.filter((y) => y.tipo === 'link')"
-              :key="x.id"
-              class="flex items-center gap-1.5 text-xs"
-            >
-              <Link2 class="size-3.5 shrink-0 text-muted-foreground" />
-              <a
-                :href="x.url ?? '#'"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="truncate text-primary hover:underline"
-              >{{ x.titulo || x.url }}</a>
-              <ExternalLink class="size-3 shrink-0 text-muted-foreground" />
-              <button
-                v-if="canEdit"
-                class="ml-auto shrink-0 rounded p-0.5 text-muted-foreground hover:text-destructive"
-                @click="tirarRef(sel, x)"
-              >
-                <X class="size-3" />
-              </button>
-            </div>
-          </div>
-
-          <div v-if="canEdit" class="mt-1.5 flex items-center gap-1.5">
-            <input
-              v-model="linkNovo"
-              type="url"
-              placeholder="https://… link do produto"
-              class="h-7 min-w-0 flex-1 rounded-md border bg-background px-2 text-[11px] outline-none focus:ring-2 focus:ring-ring"
-              @keydown.enter.prevent="addLink"
+          <!-- o texto -->
+          <div>
+            <label class="mb-1 block text-[11px] font-medium text-muted-foreground">Roteiro</label>
+            <textarea
+              ref="textoEl"
+              v-model="textoLocal"
+              rows="14"
+              :readonly="!canEdit"
+              class="w-full resize-y rounded-md border bg-background px-2.5 py-2 text-xs leading-relaxed outline-none focus:ring-2 focus:ring-ring"
+              placeholder="Cena, fala, texto na tela. Use os personagens abaixo pra inserir a etiqueta do gerador no lugar certo."
+              @change="salvar('texto', textoLocal)"
             />
-            <button class="btn btn-xs gap-1" :disabled="enviando || !linkNovo.trim()" @click="addLink">
-              <Plus class="size-3" /> link
-            </button>
+            <p class="mt-1 text-[11px] text-muted-foreground">
+              A agência vê este texto assim que ele deixa de estar vazio. Roteiro em
+              branco não aparece pra ninguém.
+            </p>
+          </div>
+
+          <!-- personagens do roteiro -->
+          <div>
+            <div class="mb-1.5 flex flex-wrap items-center gap-2">
+              <label class="text-[11px] font-medium text-muted-foreground">Personagens deste vídeo</label>
+              <select
+                v-if="canEdit && disponiveis.length"
+                v-model="personagemNovo"
+                class="ml-auto h-7 rounded-md border bg-background px-2 text-[11px] outline-none focus:ring-2 focus:ring-ring"
+                @change="ligarPersonagem"
+              >
+                <option value="">adicionar…</option>
+                <option v-for="p in disponiveis" :key="p.id" :value="p.id">{{ p.nome }}</option>
+              </select>
+            </div>
+            <div v-if="sel.personagens.length" class="flex flex-wrap gap-1.5">
+              <div
+                v-for="p in sel.personagens"
+                :key="p.id"
+                class="flex items-center gap-1.5 rounded-full border bg-muted/50 py-0.5 pl-0.5 pr-1.5"
+              >
+                <img
+                  v-if="p.imagens.length"
+                  :src="arqUrl(p, p.imagens[0])"
+                  :alt="p.nome"
+                  class="size-5 rounded-full object-cover"
+                />
+                <Users v-else class="size-3.5 shrink-0 text-muted-foreground" />
+                <span class="text-[11px]">{{ p.nome }}</span>
+                <button
+                  v-if="canEdit && p.referencia"
+                  class="rounded p-0.5 text-muted-foreground hover:bg-background hover:text-primary"
+                  :title="`Inserir ${p.referencia} no texto, na posição do cursor`"
+                  @click="inserirNoTexto(p)"
+                >
+                  <CornerDownLeft class="size-3" />
+                </button>
+                <button
+                  v-if="canEdit"
+                  class="rounded p-0.5 text-muted-foreground hover:bg-background hover:text-destructive"
+                  title="Tirar do roteiro"
+                  @click="desligarPersonagem(sel, p)"
+                >
+                  <X class="size-3" />
+                </button>
+              </div>
+            </div>
+            <p v-else class="text-[11px] text-muted-foreground">
+              Nenhum. Escolha acima pra a agência ver a foto e a etiqueta junto do briefing.
+            </p>
+          </div>
+
+          <!-- referências -->
+          <div>
+            <div class="mb-1.5 flex flex-wrap items-center gap-2">
+              <label class="text-[11px] font-medium text-muted-foreground">Referências</label>
+              <span class="text-[11px] text-muted-foreground">imagens e links de produto</span>
+              <button
+                v-if="canEdit"
+                class="btn btn-xs ml-auto gap-1"
+                :disabled="enviando"
+                @click="refInput?.click()"
+              >
+                <Loader2 v-if="enviando" class="size-3 animate-spin" />
+                <Upload v-else class="size-3" />
+                anexar
+              </button>
+            </div>
+
+            <div
+              v-if="sel.referencias.some((x) => x.tipo === 'imagem')"
+              class="grid grid-cols-[repeat(auto-fill,minmax(96px,1fr))] gap-2"
+            >
+              <div
+                v-for="x in sel.referencias.filter((y) => y.tipo === 'imagem')"
+                :key="x.id"
+                class="group relative overflow-hidden rounded-md border bg-muted"
+              >
+                <a :href="refUrl(sel, x)" target="_blank" rel="noopener" class="flex h-20 items-center justify-center">
+                  <img
+                    v-if="x.file_mime?.startsWith('image/')"
+                    :src="refUrl(sel, x)"
+                    :alt="x.file_name ?? ''"
+                    class="h-full w-full object-cover"
+                    loading="lazy"
+                  />
+                  <FileIcon v-else class="size-5 text-muted-foreground" />
+                </a>
+                <button
+                  v-if="canEdit"
+                  class="absolute right-1 top-1 rounded bg-background/90 p-0.5 text-muted-foreground opacity-0 hover:text-destructive group-hover:opacity-100"
+                  title="Tirar"
+                  @click="tirarRef(sel, x)"
+                >
+                  <X class="size-3" />
+                </button>
+                <div class="truncate px-1 py-0.5 text-[10px] text-muted-foreground">{{ x.file_name }}</div>
+              </div>
+            </div>
+
+            <div v-if="sel.referencias.some((x) => x.tipo === 'link')" class="mt-1.5 space-y-1">
+              <div
+                v-for="x in sel.referencias.filter((y) => y.tipo === 'link')"
+                :key="x.id"
+                class="flex items-center gap-1.5 text-xs"
+              >
+                <Link2 class="size-3.5 shrink-0 text-muted-foreground" />
+                <a
+                  :href="x.url ?? '#'"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="truncate text-primary hover:underline"
+                >{{ x.titulo || x.url }}</a>
+                <ExternalLink class="size-3 shrink-0 text-muted-foreground" />
+                <button
+                  v-if="canEdit"
+                  class="ml-auto shrink-0 rounded p-0.5 text-muted-foreground hover:text-destructive"
+                  @click="tirarRef(sel, x)"
+                >
+                  <X class="size-3" />
+                </button>
+              </div>
+            </div>
+
+            <div v-if="canEdit" class="mt-1.5 flex items-center gap-1.5">
+              <input
+                v-model="linkNovo"
+                type="url"
+                placeholder="https://… link do produto"
+                class="h-7 min-w-0 flex-1 rounded-md border bg-background px-2 text-[11px] outline-none focus:ring-2 focus:ring-ring"
+                @keydown.enter.prevent="addLink"
+              />
+              <button class="btn btn-xs gap-1" :disabled="enviando || !linkNovo.trim()" @click="addLink">
+                <Plus class="size-3" /> link
+              </button>
+            </div>
           </div>
         </div>
-      </div>
 
-      <div v-else class="rounded-lg border border-dashed p-10 text-center text-sm text-muted-foreground">
-        Escolha um roteiro à esquerda — ou crie o primeiro.
+        <div v-else class="rounded-lg border border-dashed p-10 text-center text-sm text-muted-foreground">
+          Escolha um roteiro à esquerda — ou crie o primeiro.
+        </div>
       </div>
     </div>
 
@@ -1096,142 +1180,164 @@ async function recusarPedido(r: Requisicao) {
          mas com a terceira ele passou a renderizar esta tela inteira embaixo da
          aba Pedidos, porque "não é roteiros" deixou de significar "é
          personagens". Seção nova aqui exige condição própria. -->
-    <div v-else-if="secao === 'personagens'" class="grid gap-3 lg:grid-cols-[1fr_320px]">
-      <div>
-        <p class="mb-2 text-xs text-muted-foreground">
-          Ideias de personagem que as agências podem usar nos vídeos. Além do nome e
-          da descrição, guarde a <b class="text-foreground">etiqueta do gerador</b> —
-          é ela que faz o mesmo rosto sair em todo vídeo.
-        </p>
-        <div class="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-2">
-          <button
-            v-for="p in personagens"
-            :key="p.id"
-            class="flex flex-col overflow-hidden rounded-lg border text-left transition-colors hover:border-primary/50"
-            :class="pSel?.id === p.id ? 'ring-2 ring-primary/40' : ''"
-            @click="editarPersonagem(p)"
-          >
-            <div class="flex h-28 items-center justify-center bg-muted">
-              <img v-if="p.imagens.length" :src="arqUrl(p, p.imagens[0])" :alt="p.nome" class="h-full w-full object-cover" loading="lazy" />
-              <ImageIcon v-else class="size-6 text-muted-foreground" />
-            </div>
-            <div class="space-y-0.5 p-2">
-              <div class="flex items-center gap-1">
-                <span class="truncate text-xs font-medium">{{ p.nome }}</span>
-                <EyeOff v-if="!p.ativo" class="ml-auto size-3 shrink-0 text-muted-foreground" />
-              </div>
-              <p v-if="p.descricao" class="line-clamp-2 text-[11px] text-muted-foreground">{{ p.descricao }}</p>
-              <div class="flex flex-wrap items-center gap-1 text-[10px] text-muted-foreground">
-                <span v-if="p.imagens.length">{{ p.imagens.length }} foto{{ p.imagens.length > 1 ? 's' : '' }}</span>
-                <span v-if="p.vozes.length" class="pill-muted">voz</span>
-                <span v-if="p.video_url" class="pill-muted">vídeo</span>
-              </div>
-            </div>
-          </button>
-          <button
-            v-if="canEdit"
-            class="flex h-full min-h-[140px] flex-col items-center justify-center gap-1 rounded-lg border border-dashed text-xs text-muted-foreground hover:border-primary/50 hover:text-foreground"
-            @click="novoPersonagem"
-          >
-            <Plus class="size-5" /> novo personagem
-          </button>
-        </div>
+    <div v-else-if="secao === 'personagens'" class="space-y-3">
+      <!-- M-561: a barra. + Incluir (branco: abre a ficha "Novo personagem", o que o cartão
+           "novo personagem" fazia) e, à direita, a peça comum: Selecionar todos | lixeira |
+           "N personagens · N selecionados". -->
+      <div class="flex flex-wrap items-center gap-2" data-barra="personagens">
+        <button
+          v-if="canEdit"
+          type="button"
+          class="btn btn-sm h-7 py-0"
+          data-acao="incluir"
+          @click="novoPersonagem"
+        >
+          <Plus class="size-4 mr-1" /> Incluir
+        </button>
+        <SelecaoLoteBarra :selecao="selPersonagens" />
       </div>
+      <SelecaoLoteResultado :selecao="selPersonagens" />
 
-      <!-- ficha -->
-      <div v-if="canEdit" class="space-y-2 rounded-lg border p-3">
-        <h3 class="text-sm font-medium">{{ pSel ? pSel.nome : 'Novo personagem' }}</h3>
+      <div class="grid gap-3 lg:grid-cols-[1fr_320px]">
         <div>
-          <label class="mb-1 block text-[11px] font-medium text-muted-foreground">Nome</label>
-          <input v-model="pForm.nome" type="text" class="h-8 w-full rounded-md border bg-background px-2 text-xs outline-none focus:ring-2 focus:ring-ring" placeholder="ex.: Lívia" />
-        </div>
-        <div>
-          <label class="mb-1 block text-[11px] font-medium text-muted-foreground">Descrição</label>
-          <textarea v-model="pForm.descricao" rows="3" class="w-full resize-y rounded-md border bg-background px-2 py-1.5 text-xs outline-none focus:ring-2 focus:ring-ring" placeholder="ex.: estudante brasileira de 22 anos, cabelo loiro…" />
-        </div>
-        <div>
-          <label class="mb-1 block text-[11px] font-medium text-muted-foreground">Referência em vídeo</label>
-          <input v-model="pForm.video_url" type="url" class="h-8 w-full rounded-md border bg-background px-2 text-xs outline-none focus:ring-2 focus:ring-ring" placeholder="ex.: https://youtube.com/shorts/…" />
-          <p class="mt-1 text-[11px] text-muted-foreground">Como a persona se move e fala.</p>
-        </div>
-        <div>
-          <label class="mb-1 block text-[11px] font-medium text-muted-foreground">
-            Etiqueta do gerador <span class="font-normal">(opcional)</span>
-          </label>
-          <input v-model="pForm.referencia" type="text" class="h-8 w-full rounded-md border bg-background px-2 font-mono text-[11px] outline-none focus:ring-2 focus:ring-ring" placeholder="ex.: <<<48dbb6ed-…>>> ou @Lívia" />
-          <p class="mt-1 text-[11px] text-muted-foreground">
-            Atalho pra quem usa a MESMA ferramenta que gerou o rosto — ela some se o
-            asset for apagado lá ou se a agência usar outro gerador. Quem garante o
-            rosto de verdade é a foto abaixo, que eles baixam.
+          <p class="mb-2 text-xs text-muted-foreground">
+            Ideias de personagem que as agências podem usar nos vídeos. Além do nome e
+            da descrição, guarde a <b class="text-foreground">etiqueta do gerador</b> —
+            é ela que faz o mesmo rosto sair em todo vídeo.
           </p>
-        </div>
-        <div class="flex items-center gap-1.5">
-          <button class="btn btn-sm btn-primary gap-1" :disabled="pSalvando" @click="salvarPersonagem()">
-            <Loader2 v-if="pSalvando" class="size-3.5 animate-spin" /> salvar
-          </button>
-          <button
-            v-if="pSel"
-            class="btn btn-sm gap-1"
-            :disabled="pSalvando"
-            :title="pSel.ativo
-              ? 'Desligar: some do catálogo da agência, sai dos roteiros e para de servir as fotos'
-              : 'Ligar: volta a aparecer pras agências'"
-            @click="alternarAtivo"
-          >
-            <Eye v-if="pSel.ativo" class="size-3.5" />
-            <EyeOff v-else class="size-3.5" />
-            {{ pSel.ativo ? 'visível' : 'desligado' }}
-          </button>
-          <button v-if="pSel" class="btn btn-sm ml-auto px-1.5 text-muted-foreground hover:text-destructive" title="Apagar" @click="apagarPersonagem(pSel)">
-            <Trash2 class="size-3.5" />
-          </button>
+          <p v-if="!personagens.length" class="rounded-lg border border-dashed px-2 py-6 text-center text-xs text-muted-foreground">
+            Nenhum personagem ainda.
+          </p>
+          <!-- M-561: a caixinha no canto de cima à esquerda do cartão só marca; o resto do
+               cartão abre a ficha. -->
+          <div class="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-2">
+            <div
+              v-for="p in personagens"
+              :key="p.id"
+              class="relative flex flex-col overflow-hidden rounded-lg border transition-colors hover:border-primary/50"
+              :class="pSel?.id === p.id ? 'ring-2 ring-primary/40' : ''"
+              data-personagem
+            >
+              <SelecaoLoteCaixa :selecao="selPersonagens" :item="p" canto />
+              <button
+                type="button"
+                class="flex flex-1 flex-col text-left"
+                data-abrir-personagem
+                @click="editarPersonagem(p)"
+              >
+                <div class="flex h-28 w-full items-center justify-center bg-muted">
+                  <img v-if="p.imagens.length" :src="arqUrl(p, p.imagens[0])" :alt="p.nome" class="h-full w-full object-cover" loading="lazy" />
+                  <ImageIcon v-else class="size-6 text-muted-foreground" />
+                </div>
+                <div class="w-full space-y-0.5 p-2">
+                  <div class="flex items-center gap-1">
+                    <span class="truncate text-xs font-medium">{{ p.nome }}</span>
+                    <EyeOff v-if="!p.ativo" class="ml-auto size-3 shrink-0 text-muted-foreground" />
+                  </div>
+                  <p v-if="p.descricao" class="line-clamp-2 text-[11px] text-muted-foreground">{{ p.descricao }}</p>
+                  <div class="flex flex-wrap items-center gap-1 text-[10px] text-muted-foreground">
+                    <span v-if="p.imagens.length">{{ p.imagens.length }} foto{{ p.imagens.length > 1 ? 's' : '' }}</span>
+                    <span v-if="p.vozes.length" class="pill-muted">voz</span>
+                    <span v-if="p.video_url" class="pill-muted">vídeo</span>
+                  </div>
+                </div>
+              </button>
+            </div>
+          </div>
         </div>
 
-        <div v-if="pSel">
-          <div class="mb-1 flex items-center gap-2">
-            <label class="text-[11px] font-medium text-muted-foreground">Fotos de referência</label>
-            <button class="btn btn-xs ml-auto gap-1" :disabled="pSalvando" @click="pedirArquivo('imagem')">
-              <Upload class="size-3" /> subir
+        <!-- ficha -->
+        <div v-if="canEdit" class="space-y-2 rounded-lg border p-3">
+          <h3 class="text-sm font-medium">{{ pSel ? pSel.nome : 'Novo personagem' }}</h3>
+          <div>
+            <label class="mb-1 block text-[11px] font-medium text-muted-foreground">Nome</label>
+            <input v-model="pForm.nome" type="text" class="h-8 w-full rounded-md border bg-background px-2 text-xs outline-none focus:ring-2 focus:ring-ring" placeholder="ex.: Lívia" />
+          </div>
+          <div>
+            <label class="mb-1 block text-[11px] font-medium text-muted-foreground">Descrição</label>
+            <textarea v-model="pForm.descricao" rows="3" class="w-full resize-y rounded-md border bg-background px-2 py-1.5 text-xs outline-none focus:ring-2 focus:ring-ring" placeholder="ex.: estudante brasileira de 22 anos, cabelo loiro…" />
+          </div>
+          <div>
+            <label class="mb-1 block text-[11px] font-medium text-muted-foreground">Referência em vídeo</label>
+            <input v-model="pForm.video_url" type="url" class="h-8 w-full rounded-md border bg-background px-2 text-xs outline-none focus:ring-2 focus:ring-ring" placeholder="ex.: https://youtube.com/shorts/…" />
+            <p class="mt-1 text-[11px] text-muted-foreground">Como a persona se move e fala.</p>
+          </div>
+          <div>
+            <label class="mb-1 block text-[11px] font-medium text-muted-foreground">
+              Etiqueta do gerador <span class="font-normal">(opcional)</span>
+            </label>
+            <input v-model="pForm.referencia" type="text" class="h-8 w-full rounded-md border bg-background px-2 font-mono text-[11px] outline-none focus:ring-2 focus:ring-ring" placeholder="ex.: <<<48dbb6ed-…>>> ou @Lívia" />
+            <p class="mt-1 text-[11px] text-muted-foreground">
+              Atalho pra quem usa a MESMA ferramenta que gerou o rosto — ela some se o
+              asset for apagado lá ou se a agência usar outro gerador. Quem garante o
+              rosto de verdade é a foto abaixo, que eles baixam.
+            </p>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button class="btn btn-sm btn-primary gap-1" :disabled="pSalvando" @click="salvarPersonagem()">
+              <Loader2 v-if="pSalvando" class="size-3.5 animate-spin" /> salvar
+            </button>
+            <button
+              v-if="pSel"
+              class="btn btn-sm gap-1"
+              :disabled="pSalvando"
+              :title="pSel.ativo
+                ? 'Desligar: some do catálogo da agência, sai dos roteiros e para de servir as fotos'
+                : 'Ligar: volta a aparecer pras agências'"
+              @click="alternarAtivo"
+            >
+              <Eye v-if="pSel.ativo" class="size-3.5" />
+              <EyeOff v-else class="size-3.5" />
+              {{ pSel.ativo ? 'visível' : 'desligado' }}
             </button>
           </div>
-          <div v-if="pSel.imagens.length" class="grid grid-cols-3 gap-1.5">
-            <div v-for="img in pSel.imagens" :key="img.id" class="group relative overflow-hidden rounded border bg-muted">
-              <a :href="arqUrl(pSel, img)" target="_blank" rel="noopener">
-                <img :src="arqUrl(pSel, img)" :alt="img.file_name ?? ''" class="h-16 w-full object-cover" loading="lazy" />
-              </a>
+
+          <div v-if="pSel">
+            <div class="mb-1 flex items-center gap-2">
+              <label class="text-[11px] font-medium text-muted-foreground">Fotos de referência</label>
+              <button class="btn btn-xs ml-auto gap-1" :disabled="pSalvando" @click="pedirArquivo('imagem')">
+                <Upload class="size-3" /> subir
+              </button>
+            </div>
+            <div v-if="pSel.imagens.length" class="grid grid-cols-3 gap-1.5">
+              <div v-for="img in pSel.imagens" :key="img.id" class="group relative overflow-hidden rounded border bg-muted">
+                <a :href="arqUrl(pSel, img)" target="_blank" rel="noopener">
+                  <img :src="arqUrl(pSel, img)" :alt="img.file_name ?? ''" class="h-16 w-full object-cover" loading="lazy" />
+                </a>
+                <button
+                  class="absolute right-0.5 top-0.5 rounded bg-background/90 p-0.5 text-muted-foreground opacity-0 hover:text-destructive group-hover:opacity-100"
+                  title="Apagar"
+                  @click="tirarArquivo(pSel, img)"
+                >
+                  <X class="size-3" />
+                </button>
+              </div>
+            </div>
+            <p v-else class="text-[11px] text-muted-foreground">
+              Nenhuma. É o que a agência baixa — rosto, roupa, acessórios. Sem isso
+              sobra só a descrição.
+            </p>
+
+            <div class="mb-1 mt-3 flex items-center gap-2">
+              <label class="text-[11px] font-medium text-muted-foreground">Voz</label>
+              <button class="btn btn-xs ml-auto gap-1" :disabled="pSalvando" @click="pedirArquivo('voz')">
+                <Upload class="size-3" /> subir MP3
+              </button>
+            </div>
+            <div v-for="v in pSel.vozes" :key="v.id" class="mb-1 flex items-center gap-1.5">
+              <audio :src="arqUrl(pSel, v)" controls preload="none" class="h-7 min-w-0 flex-1" />
               <button
-                class="absolute right-0.5 top-0.5 rounded bg-background/90 p-0.5 text-muted-foreground opacity-0 hover:text-destructive group-hover:opacity-100"
-                title="Apagar"
-                @click="tirarArquivo(pSel, img)"
+                class="shrink-0 rounded p-0.5 text-muted-foreground hover:text-destructive"
+                :title="`Apagar ${v.file_name}`"
+                @click="tirarArquivo(pSel, v)"
               >
                 <X class="size-3" />
               </button>
             </div>
+            <p v-if="!pSel.vozes.length" class="text-[11px] text-muted-foreground">
+              Nenhuma. As personas que vocês já usam têm todas um MP3 de voz.
+            </p>
           </div>
-          <p v-else class="text-[11px] text-muted-foreground">
-            Nenhuma. É o que a agência baixa — rosto, roupa, acessórios. Sem isso
-            sobra só a descrição.
-          </p>
-
-          <div class="mb-1 mt-3 flex items-center gap-2">
-            <label class="text-[11px] font-medium text-muted-foreground">Voz</label>
-            <button class="btn btn-xs ml-auto gap-1" :disabled="pSalvando" @click="pedirArquivo('voz')">
-              <Upload class="size-3" /> subir MP3
-            </button>
-          </div>
-          <div v-for="v in pSel.vozes" :key="v.id" class="mb-1 flex items-center gap-1.5">
-            <audio :src="arqUrl(pSel, v)" controls preload="none" class="h-7 min-w-0 flex-1" />
-            <button
-              class="shrink-0 rounded p-0.5 text-muted-foreground hover:text-destructive"
-              :title="`Apagar ${v.file_name}`"
-              @click="tirarArquivo(pSel, v)"
-            >
-              <X class="size-3" />
-            </button>
-          </div>
-          <p v-if="!pSel.vozes.length" class="text-[11px] text-muted-foreground">
-            Nenhuma. As personas que vocês já usam têm todas um MP3 de voz.
-          </p>
         </div>
       </div>
     </div>
