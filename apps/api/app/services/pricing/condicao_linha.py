@@ -9,6 +9,9 @@ Regra (nenhuma nova): cada código sai IGUAL ao Produtos 2 — o `condicao_nomes
 o título não entra lá, então não entra aqui). Código que não serve de chave (a lista pula, em
 `ignorados`) fica sem condição. A linha = as condições de todas as peças, sem repetir, A–Z.
 
+M-547 (06/12/2026): a coluna Cor sai do mesmo leitor (`cor_da_linha`): a cor de TODOS os códigos
+da linha, sem repetir, A–Z sem acento, e a de cada código (None = sem cor).
+
 Puro: quem chama lê o `LeitorProduto` UMA vez (`carregar_leitor`) para a grade inteira.
 """
 

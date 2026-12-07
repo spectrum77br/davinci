@@ -155,6 +155,32 @@ async def test_grade_traz_as_cores_de_cada_linha_e_de_cada_codigo(
     assert s7["condicao_nomes"] == []
 
 
+async def test_cor_apagada_e_produto_sem_cor_nao_quebram_a_grade(
+    client: AsyncClient, auth_as: Callable[[User | None], None], cena, db: AsyncSession
+):
+    """A cor excluída de Cadastros › Produtos (o SET NULL do cor_id) e o produto com linha no
+    Produtos 2 mas sem cor marcada (código novo) saem como null; a grade responde."""
+    auth_as(cena.admin)
+    dourado = (
+        await db.execute(
+            text(f'SELECT id FROM "{TEST_SCHEMA}".produto_cadastros WHERE nome = :n'),  # noqa: S608
+            {"n": "Dourado"},
+        )
+    ).scalar_one()
+    await db.execute(
+        text(f'DELETE FROM "{TEST_SCHEMA}".produto_cadastros WHERE id = :i'),  # noqa: S608
+        {"i": dourado},
+    )
+    db.add(ProdutoRegra(sku_base="dg101", cor_id=None))
+    await db.commit()
+    p = _por_nome(await _grade(client))
+    s7 = p["S7 16.128"]
+    assert s7["cores"] == ["Cinza", "Preto"]
+    assert s7["cores_por_codigo"] == {"dg002.ra": "Preto", "dg003": None, "dg004": "Cinza"}
+    mista = p["linha com um código sem cor"]
+    assert mista["cores_por_codigo"] == {"dg100": "Âmbar", "dg101": None, "dg102": "Azul"}
+
+
 async def test_quem_so_ve_a_tabela_recebe_a_cor(
     client: AsyncClient, auth_as: Callable[[User | None], None], cena
 ):
