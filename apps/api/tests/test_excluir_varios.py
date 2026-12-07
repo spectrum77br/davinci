@@ -562,3 +562,18 @@ async def test_so_conferir_erro_de_banco_num_item_nao_derruba_os_seguintes(
         "recusados": [{"id": ruim, "nome": ruim, "motivo": MOTIVO_FALHA}],
     }
     assert await _existem(db) == {"Erro no banco": 0, "Boa": 0}
+
+
+def test_confirmado_com_o_detalhe_de_agora_so_vale_se_e_o_mesmo_da_janela():
+    """M-551: tag em uso sai confirmada só com a MESMA contagem que a janela mostrou."""
+    corpo = LoteIn(
+        ids=["1", "2", "3"],
+        confirmados=["1", "2"],
+        vistos={"1": "em uso em 3 produtos", "2": "em uso em 5 produtos", "3": "sem uso"},
+    )
+    assert corpo.confirmado("1", detalhe="em uso em 3 produtos")
+    assert corpo.confirmado(1, detalhe={"texto": "em uso em 3 produtos", "produtos": 3})
+    assert not corpo.confirmado("2", detalhe="em uso em 6 produtos"), "a contagem mudou"
+    assert not corpo.confirmado("3", detalhe="sem uso"), "visto sem estar em confirmados"
+    assert corpo.confirmado("2"), "sem o detalhe de agora: só a lista"
+    assert not LoteIn(ids=["1"], confirmados=["1"]).confirmado("1", detalhe="sem uso")

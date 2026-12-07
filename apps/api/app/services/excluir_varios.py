@@ -11,7 +11,10 @@ commit). O lote não confia na tela: cada id passa por essa conferência de novo
 O contrato:
 - o corpo (`LoteIn`): `ids` (até 1.000; acima, recusa TODOS sem tentar nenhum), `confirmados`
   (os ids cujo detalhe a janela mostrou: só eles valem como a confirmação extra por item de hoje —
-  nunca por padrão) e `so_conferir` (o detalhe por item: só lê, nunca apaga);
+  nunca por padrão), `vistos` (id → o texto do detalhe que a janela mostrou: com
+  `body.confirmado(id, detalhe=<o detalhe de agora>)`, a confirmação só vale se o detalhe não
+  mudou — ex. a MESMA contagem da tag em uso) e `so_conferir` (o detalhe por item: só lê, nunca
+  apaga);
 - não é tudo ou nada: cada item vai sozinho e sai inteiro ou não sai — com `sessao`, um commit
   depois de cada item que passou e um rollback depois de cada recusa ou erro (o pedaço que o item
   já tinha gravado volta); a recusa de um não para os outros;
@@ -22,7 +25,10 @@ O contrato:
 - erro inesperado num item: recusado com uma frase simples (o erro vai para o log);
 - a resposta: {"excluidos": [ids], "recusados": [{"id", "nome", "motivo"}], "notas": [{"id",
   "nome", "motivo"}]} — a chave dos que passaram muda nos extras ("arquivados", "inativados"…);
-  no modo "só conferir": {"detalhes": {id: texto ou objeto}, "recusados": [...]}.
+  no modo "só conferir": {"detalhes": {id: texto ou objeto}, "recusados": [...]};
+- `conferir_um` só lê e nunca faz commit (o rollback do fim do "só conferir" não desfaz commit); a
+  rota recebe `LoteIn` (ou um filho dele): corpo próprio que ignore `so_conferir` apagaria ao abrir
+  a janela.
 
 Exemplo (a rota de uma tela, só administrador, com o detalhe "em uso em N produtos"):
 
@@ -38,7 +44,9 @@ Exemplo (a rota de uma tela, só administrador, com o detalhe "em uso em N produ
             return f"em uso em {n} produtos" if n else "sem uso"
 
         async def fazer_um(id_: str) -> None:
-            await _excluir_uma_cor(session, id_uuid(id_), confirmar=body.confirmado(id_))
+            # a confirmação extra só com o MESMO detalhe que a janela mostrou
+            confirmar = body.confirmado(id_, detalhe=await conferir_um(id_))
+            await _excluir_uma_cor(session, id_uuid(id_), confirmar=confirmar)
 
         return await responder_lote(
             body, fazer_um=fazer_um, conferir_um=conferir_um,
@@ -86,19 +94,41 @@ class LoteIn(BaseModel):
     # Os ids cujo detalhe a janela mostrou (ex.: "em uso em 3 produtos"): só nestes a exclusão
     # vale como a confirmação extra por item de hoje. Vazio = nenhum confirmado.
     confirmados: list[int | str] = Field(default_factory=list)
+    # id → o texto do detalhe que a janela mostrou ("em uso em 3 produtos").
+    vistos: dict[str, str] = Field(default_factory=dict)
     # O detalhe por item, para a janela: só confere, nunca apaga.
     so_conferir: bool = False
     _confirmados: set[str] = PrivateAttr(default_factory=set)
+    _vistos: dict[str, str] = PrivateAttr(default_factory=dict)
 
     def model_post_init(self, __context: Any) -> None:
         self._confirmados = set(ids_sem_repetir(self.confirmados)) & set(ids_sem_repetir(self.ids))
+        self._vistos = {_texto(k): v for k, v in self.vistos.items()}
 
     def ids_texto(self) -> list[str]:
         return ids_sem_repetir(self.ids)
 
-    def confirmado(self, id_: Any) -> bool:
-        """O id está entre os marcados E a janela mostrou o detalhe dele."""
-        return _texto(id_) in self._confirmados
+    def confirmado(self, id_: Any, *, detalhe: Any = None) -> bool:
+        """O id está entre os marcados E a janela mostrou o detalhe dele.
+
+        Com `detalhe` (o de agora, do mesmo `conferir_um` da janela: texto ou objeto com
+        `texto`), só confirma se for o MESMO texto que a janela mostrou: o uso que mudou entre a
+        janela e o Excluir não vale como confirmado (o item volta recusado e segue marcado)."""
+        chave = _texto(id_)
+        if chave not in self._confirmados:
+            return False
+        if detalhe is None:
+            return True
+        visto = self._vistos.get(chave)
+        return visto is not None and visto == texto_do_detalhe(detalhe)
+
+
+def texto_do_detalhe(detalhe: Any) -> str:
+    """O texto que a janela mostra de um detalhe (o próprio texto, ou o `texto` do objeto)."""
+    if isinstance(detalhe, Mapping):
+        t = detalhe.get("texto")
+        return t if isinstance(t, str) else ""
+    return detalhe if isinstance(detalhe, str) else ""
 
 
 def _texto(i: Any) -> str:
