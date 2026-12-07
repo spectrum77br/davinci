@@ -5,7 +5,7 @@ const path = require('node:path')
 const ts = require('typescript')
 const Vue = require('vue')
 const { renderToString } = require('vue/server-renderer')
-const { parse, compileTemplate } = require('vue/compiler-sfc')
+const { parse, compileScript, compileTemplate } = require('vue/compiler-sfc')
 const { pecaDaOrdem } = require('./topo-cadastros.cjs')
 const transpile = source => ts.transpileModule(source, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
@@ -21,6 +21,39 @@ const utilitySource = fs.readFileSync(path.join(__dirname, '../utils/certificaco
 // A lib do .xlsx de verdade (o Excel da barra, M-67).
 const planilha = {}
 new Function('exports', transpile(fs.readFileSync(path.join(__dirname, '../lib/planilhaXlsx.ts'), 'utf8')))(planilha)
+// M-611: as regras dos filtros do Layout (lib/importacaoFiltros.ts, a de verdade). A tela recebe os
+// nomes que ela importa (a linha `import { … } from '~/lib/importacaoFiltros'`).
+const filtrosLib = {}
+new Function('exports', transpile(fs.readFileSync(path.join(__dirname, '../lib/importacaoFiltros.ts'), 'utf8')))(filtrosLib)
+const importDosFiltros = descriptor.scriptSetup.content.match(/^import \{([^}]*)\} from '~\/lib\/importacaoFiltros'$/m)
+const NOMES_FILTROS = importDosFiltros
+  ? importDosFiltros[1].split(',').map((s) => s.trim()).filter((s) => s && !s.startsWith('type '))
+  : []
+for (const nome of NOMES_FILTROS) assert.ok(nome in filtrosLib, `importacaoFiltros: ${nome}`)
+// As caixas do "Filtrar" (components/ImportacaoCaixas.vue, o de verdade).
+const CAIXAS = (() => {
+  const arquivo = path.join(__dirname, '../components/ImportacaoCaixas.vue')
+  const sfc = parse(fs.readFileSync(arquivo, 'utf8'), { filename: arquivo })
+  assert.deepEqual(sfc.errors, [])
+  const script = compileScript(sfc.descriptor, { id: 'caixas', inlineTemplate: false })
+  const tpl = compileTemplate({
+    source: sfc.descriptor.template.content, filename: arquivo, id: 'caixas',
+    compilerOptions: { isTS: true, bindingMetadata: script.bindings },
+  })
+  assert.deepEqual(tpl.errors, [])
+  const desenho = {}
+  new Function('exports', 'require', transpile(tpl.code))(desenho, require)
+  const icone = { render: () => Vue.h('i') }
+  const requerer = (nome) => {
+    if (nome === 'vue') return Vue
+    if (nome === 'lucide-vue-next') return new Proxy({}, { get: () => icone })
+    if (nome === '~/lib/importacaoFiltros') return filtrosLib
+    return require(nome)
+  }
+  const mod = { exports: {} }
+  new Function('require', 'module', 'exports', transpile(script.content))(requerer, mod, mod.exports)
+  return { ...mod.exports.default, render: desenho.render }
+})()
 const pageScript = descriptor.scriptSetup.content.replace(/^import .*$/gm, '').replace('await load()', '').replace(/^defineProps.*$/m, '')
 const exportsForTest = `return {
   embutido: false,
@@ -40,7 +73,11 @@ const exportsForTest = `return {
   totalColunas, linhasExcel, linhaOcupada,
   itensLayout, colunasVisiveis, ordemOriginal, pegarColuna, classeDaColuna, estiloDaColuna, dicaDaAlca,
   editando, valorEditado, estaEditando, podeEditarLinha, classeCelula, abrirEdicao, guardarCampo,
-  cancelarEdicao, gravarEdicao, vazio, textoCelula, formatValor, formatValidade
+  cancelarEdicao, gravarEdicao, vazio, textoCelula, formatValor, formatValidade,
+  COLUNA_FIXA, ehMovel, marcarColunasLayout, CHAVE_FILTROS, COMPARACOES, filtrosCaixas, filtroValor, filtrosAbertos,
+  opcoesFiltro, opcoesDoFiltro, desmarcadasDe, definirDesmarcadas, placeholderDe, filtroLigado, layoutLigado,
+  filtroAberto, alternarFiltroAberto, definirComparacao, definirValor, chaveValidade, chaveDaLinha,
+  linhasFiltradas, lerFiltros
 }`
 
 // `opcoes.localStorage`: o armazenamento falso do navegador (Layout, M-67).
@@ -73,7 +110,7 @@ function page(auth = { isAdmin: true }, opcoes = {}) {
   const api = (url, options) => new Promise((resolve, reject) => calls.push({ url, options, resolve, reject }))
   const state = new Function('ref', 'reactive', 'computed', 'onBeforeUnmount', 'definePageMeta',
     'useApi', 'useAuthStore', 'createCertificacoesAutosave', 'fetch', 'document', 'URL', 'setTimeout', 'confirm',
-    'onMounted', 'watch', 'gerarXlsx', 'TIPO_XLSX', 'localStorage', 'useOrdemColunas',
+    'onMounted', 'watch', 'gerarXlsx', 'TIPO_XLSX', 'localStorage', 'useOrdemColunas', ...NOMES_FILTROS,
     transpile(pageScript) + '\n' + exportsForTest)(
     Vue.ref, Vue.reactive, Vue.computed, () => {}, () => {}, () => ({ api, url: v => v }),
     () => auth, util.createCertificacoesAutosave,
@@ -93,7 +130,7 @@ function page(auth = { isAdmin: true }, opcoes = {}) {
       planilhas.push({ linhas, aba, bytes })
       return bytes
     },
-    planilha.TIPO_XLSX, opcoes.localStorage, useOrdemColunas,
+    planilha.TIPO_XLSX, opcoes.localStorage, useOrdemColunas, ...NOMES_FILTROS.map((n) => filtrosLib[n]),
   )
   return { state, calls, downloads, mounted, planilhas, baixados, perguntas, ordem }
 }
@@ -131,6 +168,8 @@ async function render(state) {
   for (const name of ['PopoverRoot', 'PopoverTrigger', 'PopoverPortal', 'PopoverContent']) {
     app.component(name, { setup: (_, { slots }) => () => Vue.h('div', slots.default?.()) })
   }
+  // M-611: as caixas do "Filtrar" do Layout.
+  app.component('ImportacaoCaixas', CAIXAS)
   return renderToString(app)
 }
 

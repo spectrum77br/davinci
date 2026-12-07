@@ -132,7 +132,8 @@ async function run() {
       assert.doesNotMatch(l, /even:|hover:|border-t/, 'sem listra, hover e traço próprios')
     }
     // M-610: sem cor de fundo pela Validade (nem na tabela, nem no cartão).
-    assert.match(template, /<tr v-for="row in rows" :key="row.id"\s*class="h-\[34px\]">/)
+    // M-611: as linhas são as que passam nos filtros do Layout.
+    assert.match(template, /<tr v-for="row in linhasFiltradas" :key="row.id"\s*class="h-\[34px\]">/)
     assert.doesNotMatch(template, /rowStatusClass|bg-red-100|bg-amber-100/)
     // M-207: sem caixinhas. O Certificado é texto (sem borda e sem fundo).
     assert.doesNotMatch(estilo, /\.cell-input/)

@@ -58,6 +58,8 @@ function caixas(html) {
 // certificado" → "Certificado" (as chaves guardadas não mudam).
 const CAB_TUDO = ['Produto', 'Modelo do certificado', 'Nome comercial', 'Certificadora', 'Número', 'Valor', 'Validade',
   'Status', 'Certificado']
+// M-611: as chaves das 9 linhas do Layout, na ordem de fábrica da tabela.
+const TODAS = ['produto', 'modelo', 'nome_comercial', 'certificado', 'numero', 'valor', 'fim', 'situacao', 'pdf']
 // Os títulos que o Layout mostra/esconde (M-144: com a largura mínima;
 // M-207: centralizado). M-240 (02/12/2026): a cor, a letra (11px/700) e a
 // linha vêm da .tabela-padrao; saíram text-[11px] font-semibold
@@ -96,14 +98,25 @@ async function run() {
     assert.deepEqual(s.colunasOcultas.value, [])
     assert.equal(s.totalColunas.value, 10, '9 colunas + lixeira')
     const html = await render(s)
-    assert.deepEqual(caixas(html), [['modelo', true], ['numero', true], ['valor', true], ['situacao', true]])
+    // M-611: as 9 colunas, na ordem da tabela, todas marcadas.
+    assert.deepEqual(caixas(html), TODAS.map((c) => [c, true]))
     const menu = new JSDOM(html).window.document.querySelector('[data-menu-layout-certificacoes]').textContent
-    // M-475: em cima, só o "Ordem original".
-    assert.equal(menu.replace(/\s+/g, ''), 'OrdemoriginalModelodocertificadoNúmeroValorStatus', 'menu sem descrição nem rodapé')
+    // M-611: no alto "Marcar todas · Limpar · Ordem original"; cada linha com o "Filtrar".
+    assert.equal(menu.replace(/\s+/g, ''),
+      'Marcartodas·Limpar·OrdemoriginalProdutoFiltrarModelodocertificadoFiltrarNomecomercialFiltrarCertificadoraFiltrar'
+      + 'NúmeroFiltrarValorFiltrarValidadeFiltrarStatusFiltrarCertificadoFiltrar', 'menu sem descrição nem rodapé')
     // M-206: o nome mudou, a chave guardada ('modelo') não. M-610: "Status", chave 'situacao'.
     assert.deepEqual(s.COLUNAS_LAYOUT.map((c) => [c.chave, c.rotulo]), [
-      ['modelo', 'Modelo do certificado'], ['numero', 'Número'], ['valor', 'Valor'], ['situacao', 'Status'],
+      ['produto', 'Produto'], ['modelo', 'Modelo do certificado'], ['nome_comercial', 'Nome comercial'],
+      ['certificado', 'Certificadora'], ['numero', 'Número'], ['valor', 'Valor'], ['fim', 'Validade'],
+      ['situacao', 'Status'], ['pdf', 'Certificado'],
     ])
+    // O Produto não esconde: a caixinha fica marcada (e travada).
+    assert.match(html, /<input[^>]*\sdisabled[^>]*data-campo="layout-certificacoes-produto"/)
+    assert.equal((html.match(/<input[^>]*\sdisabled[^>]*data-campo="layout-certificacoes-/g) || []).length, 1)
+    // Sem filtro: o botão Layout não fica cheio.
+    assert.match(html, /<button type="button" class="btn btn-sm h-7 py-0" data-acao="layout-certificacoes"/)
+    assert.doesNotMatch(html, /data-filtro-ligado/)
     for (const th of Object.values(TH)) {
       assert.ok(html.includes(th), th)
     }
@@ -133,7 +146,7 @@ async function run() {
     assert.doesNotMatch(html, /data-celula="valor"/, 'célula do Valor some')
     const celulas = html.match(/<td [^>]*data-celula="\w+"[^>]*>/g)
     assert.equal(celulas.length, 5, 'os 6 campos editáveis menos o Valor')
-    assert.deepEqual(caixas(html), [['modelo', true], ['numero', true], ['valor', false], ['situacao', true]])
+    assert.deepEqual(caixas(html), TODAS.map((c) => [c, c !== 'valor']))
     // Marcar de novo volta.
     s.alternarColuna('valor')
     await settle()
@@ -171,7 +184,8 @@ async function run() {
   {
     const CHAVE = 'certificacoes.colunasOrdem'
     const FABRICA = ['modelo', 'nome_comercial', 'certificado', 'numero', 'valor', 'fim', 'situacao']
-    const MENU = ['modelo', 'numero', 'valor', 'situacao']
+    // M-611: as 7 do meio estão no menu e arrastam (Produto e Certificado ficam parados).
+    const MENU = FABRICA
     const TITULO = {
       modelo: 'Modelo do certificado', nome_comercial: 'Nome comercial', certificado: 'Certificadora', numero: 'Número',
       valor: 'Valor', fim: 'Validade', situacao: 'Status',
@@ -209,7 +223,7 @@ async function run() {
     const [antes, cartoesAntes, excelAntes] = [retrato(d), cartoes(d), s.linhasExcel()]
 
     // De fábrica: clicar na alça (a linha fica onde está) ou soltar Situação no fim: nada muda nem grava.
-    for (const [chave, antesDe] of [['modelo', 'numero'], ['numero', 'valor'], ['valor', 'situacao'], ['situacao', null]]) {
+    for (const [chave, antesDe] of FABRICA.map((c, i) => [c, FABRICA[i + 1] ?? null])) {
       ordem.mover(chave, antesDe, MENU)
       assert.deepEqual([ordem.ordem.value, store], [FABRICA, {}], `${chave} no lugar`)
     }
@@ -219,7 +233,7 @@ async function run() {
     const NOVA = ['modelo', 'nome_comercial', 'certificado', 'situacao', 'numero', 'valor', 'fim']
     ordem.mover('situacao', 'numero', MENU)
     d = await doc()
-    assert.deepEqual([titulos(d), noMenu(d)], [naTela(NOVA), ['modelo', 'situacao', 'numero', 'valor']])
+    assert.deepEqual([titulos(d), noMenu(d)], [naTela(NOVA), NOVA])
     assert.deepEqual(retrato(d), antes, 'cada célula sob o seu título, como era')
     assert.deepEqual([calls.length, store], [0, { [CHAVE]: JSON.stringify(NOVA) }])
     assert.deepEqual([cartoes(d), s.linhasExcel()], [cartoesAntes, excelAntes], 'cartões e Excel como hoje')
@@ -227,9 +241,9 @@ async function run() {
     const outra = abrir(store)
     for (const embutido of [false, true]) assert.deepEqual(titulos(await outra.doc(embutido)), naTela(NOVA))
 
-    // EXEMPLO: depois, Modelo solto após a última linha: logo após o Valor, antes da Validade.
+    // EXEMPLO: depois, Modelo solto logo após o Valor, antes da Validade.
     const NOVA2 = ['nome_comercial', 'certificado', 'situacao', 'numero', 'valor', 'modelo', 'fim']
-    ordem.mover('modelo', null, ['modelo', 'situacao', 'numero', 'valor'])
+    ordem.mover('modelo', 'fim', NOVA)
     d = await doc()
     assert.deepEqual([titulos(d), noMenu(d), store[CHAVE]], [naTela(NOVA2), doMenu(NOVA2), JSON.stringify(NOVA2)])
     assert.deepEqual(retrato(d), antes)
@@ -272,15 +286,26 @@ async function run() {
       }
     }
 
-    // No alto, sozinho, o "Ordem original"; a linha com 24px e 12px, a alça fora do label, com a dica.
+    // M-611: no alto "Marcar todas · Limpar · Ordem original"; as 9 linhas com 24px e 12px; nas 7
+    // do meio a alça fora do label, com a dica; Produto (a 1ª) e Certificado (a última) não arrastam.
+    // Cada linha: caixinha, nome e "Filtrar" à direita.
     const [alto, lista] = (await doc()).querySelector('[data-menu-layout-certificacoes]').children
-    assert.equal(alto.innerHTML, '<button type="button" class="text-primary hover:underline" data-acao="layout-certificacoes-ordem-original">Ordem original</button>')
-    assert.equal(lista.children.length, 4)
-    for (const { firstElementChild: linha } of lista.children) {
-      assert.match(linha.className, /^ordem-linha h-6 .*\btext-xs\b/)
-      assert.deepEqual([...linha.children].map((e) => e.tagName), ['SPAN', 'LABEL'])
-      assert.deepEqual([linha.firstElementChild.className, linha.firstElementChild.title], ['ordem-alca', 'Arraste para mudar a ordem'])
+    assert.deepEqual([...alto.querySelectorAll('button')].map((b) => [b.dataset.acao, b.textContent]), [
+      ['layout-certificacoes-marcar-todas', 'Marcar todas'], ['layout-certificacoes-limpar', 'Limpar'],
+      ['layout-certificacoes-ordem-original', 'Ordem original'],
+    ])
+    assert.equal(lista.children.length, 9)
+    assert.deepEqual([...lista.children].map((b) => b.firstElementChild.dataset.layoutItem), ['produto', ...FABRICA, 'pdf'])
+    for (const bloco of lista.children) {
+      const linha = bloco.firstElementChild
+      const movel = FABRICA.includes(linha.dataset.layoutItem)
+      assert.equal(bloco.dataset.ordemItem, movel ? linha.dataset.layoutItem : undefined)
+      assert.match(linha.className, /^flex h-6 items-center\b.*\btext-xs\b/)
+      assert.equal(linha.classList.contains('ordem-linha'), movel)
+      assert.deepEqual([...linha.children].map((e) => e.tagName), movel ? ['SPAN', 'LABEL', 'BUTTON'] : ['LABEL', 'BUTTON'])
+      if (movel) assert.deepEqual([linha.firstElementChild.className, linha.firstElementChild.title], ['ordem-alca', 'Arraste para mudar a ordem'])
       assert.match(linha.querySelector('label > input').className, /\baccent-primary\b/)
+      assert.equal(linha.querySelector('button[data-filtrar]').textContent.trim(), 'Filtrar')
     }
 
     // A peça é a comum: nada dela copiado na tela. As cores dela são do tema (Amarelo e Azul têm as suas).
@@ -386,6 +411,187 @@ async function run() {
     assert.equal(s.exporting.value, false)
   }
 
-  console.log('PASS: Layout (mostrar/esconder, ordem e lembrar) e Excel (colunas à mostra, datas e números) das Certificações')
+  // ---------- M-611: Marcar todas · Limpar e a coluna Certificado (o PDF) escondida
+  {
+    const ls = armazenamento()
+    const { state: s, mounted, planilhas } = page({ isAdmin: true }, { localStorage: ls })
+    mounted[0]()
+    s.rows.value = [row()]
+    s.alternarColuna('produto')
+    assert.deepEqual(s.colunasOcultas.value, [], 'o Produto não esconde')
+    s.marcarColunasLayout(false)
+    await settle()
+    assert.deepEqual(s.colunasOcultas.value, TODAS.filter((c) => c !== 'produto'))
+    assert.equal(s.totalColunas.value, 2, 'Produto + lixeira')
+    let d = new JSDOM((await render(s)).replace(/<!--[\s\S]*?-->/g, '')).window.document
+    assert.deepEqual([...d.querySelectorAll('thead th')].map((th) => th.textContent), ['Produto', ''])
+    assert.equal(d.querySelector('[data-celula-pdf]'), null)
+    assert.equal(d.querySelector('tbody tr').children.length, 2)
+    await s.exportTable()
+    assert.deepEqual(planilhas[0].linhas, [['Produto'], ['Telefone']])
+    s.marcarColunasLayout(true)
+    await settle()
+    assert.deepEqual([s.colunasOcultas.value, ls.store['certificacoes.colunasOcultas']], [[], ''])
+    // Só o Certificado (o PDF) escondido: sai da tabela e do Excel.
+    s.alternarColuna('pdf')
+    assert.equal(s.totalColunas.value, 9)
+    d = new JSDOM((await render(s)).replace(/<!--[\s\S]*?-->/g, '')).window.document
+    assert.deepEqual([...d.querySelectorAll('thead th')].map((th) => th.textContent), [...CAB_TUDO.slice(0, -1), ''])
+    assert.equal(d.querySelector('[data-celula-pdf]'), null)
+    await s.exportTable()
+    assert.deepEqual(planilhas[1].linhas[0], CAB_TUDO.slice(0, -1))
+  }
+
+  // ---------- M-611: os filtros do Layout (exemplos da conferência)
+  {
+    const isoDe = (dias) => {
+      const x = new Date()
+      x.setDate(x.getDate() + dias)
+      return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`
+    }
+    // A faixa da Validade, contada de hoje (o próprio dia ainda vale; 30 dias = Vence em até 30 dias).
+    assert.equal(page().state.chaveValidade('2026-10-28', '2026-12-07'), 'vencida')
+    for (const [fim, faixa] of [['2026-12-06', 'vencida'], ['2026-12-07', 'vence_30'], ['2027-01-06', 'vence_30'],
+      ['2027-01-07', 'em_dia'], [null, 'sem_data'], ['', 'sem_data'], ['abc', 'sem_data']]) {
+      assert.equal(page().state.chaveValidade(fim, '2026-12-07'), faixa, String(fim))
+    }
+
+    const ls = armazenamento()
+    const { state: s, mounted, planilhas } = page({ isAdmin: true }, { localStorage: ls })
+    mounted[0]()
+    s.rows.value = [
+      row({ id: 's41', produto: 'smartphone 4G S41 Plus', modelo: 'S41', fim: isoDe(-40), anatel_numero: 'X', anatel_encontrado: true,
+        anatel_dados: source({ situacao_requerimento: 'Suspensa' }) }),
+      row({ id: 'uaf', produto: 'airfryer', modelo: 'UAF', certificado: 'inmetro', valor: 100, fim: isoDe(10), tem_pdf: false, pdf_nome: null,
+        inmetro_chave: 'K', inmetro_encontrado: true, inmetro_dados: { situacao_certificado: 'Ativo', alertas: [], campos_confirmados: [] } }),
+      row({ id: 'a17', produto: 'bateria a17', modelo: '', certificado: 'anvisa', valor: null, fim: null, tem_pdf: false, pdf_nome: null }),
+      row({ id: 'fone', produto: 'fone', modelo: 'F1', certificado: '', valor: '1234.5', fim: isoDe(200) }),
+    ]
+    const ids = () => s.linhasFiltradas.value.map((r) => r.id)
+    const desenho = async () => new JSDOM((await render(s)).replace(/<!--[\s\S]*?-->/g, '')).window.document
+    assert.deepEqual([ids(), s.layoutLigado.value], [['s41', 'uaf', 'a17', 'fone'], false])
+
+    // As caixas de cada filtro: nomes em A–Z ("(em branco)" no fim); as fixas na ordem do pedido.
+    const rotulos = (f) => s.opcoesDoFiltro(f).map((o) => o.rotulo)
+    assert.deepEqual(rotulos('produto'), ['airfryer', 'bateria a17', 'fone', 'smartphone 4G S41 Plus'])
+    assert.deepEqual(rotulos('modelo'), ['F1', 'S41', 'UAF', '(em branco)'])
+    assert.deepEqual(rotulos('certificado'), ['Anatel', 'Anvisa', 'Inmetro', '(em branco)'])
+    assert.deepEqual(rotulos('situacao'), ['Ativo', 'Inativo', '(em branco)'])
+    assert.deepEqual(rotulos('pdf'), ['Com PDF', 'Sem PDF'])
+    assert.deepEqual(rotulos('fim'), ['Vencida', 'Vence em até 30 dias', 'Em dia (mais de 30 dias)', 'Sem data'])
+    assert.deepEqual(['produto', 'modelo', 'nome_comercial', 'numero', 'certificado', 'valor'].map((f) => s.placeholderDe(f)),
+      ['Buscar produto…', 'Buscar modelo…', 'Buscar nome…', 'Buscar número…', undefined, undefined])
+
+    // Status = Inativo: só o S41 Plus; botão Layout cheio; "Filtro ligado" em negrito; cartões e Excel com 1 linha.
+    s.definirDesmarcadas('situacao', ['ativo', ''])
+    assert.deepEqual([ids(), s.layoutLigado.value, s.filtroLigado('situacao'), s.filtroLigado('certificado')], [['s41'], true, true, false])
+    let d = await desenho()
+    const botao = d.querySelector('[data-acao="layout-certificacoes"]')
+    assert.equal(botao.dataset.filtroLigado, '1')
+    assert.match(botao.className, /\bborder-primary bg-primary text-primary-foreground hover:bg-primary hover:text-primary-foreground\b/)
+    const filtrar = d.querySelector('[data-filtrar="situacao"]')
+    assert.deepEqual([filtrar.textContent.trim(), filtrar.classList.contains('font-bold')], ['Filtro ligado', true])
+    assert.equal(d.querySelectorAll('[data-filtrar]').length, 9)
+    assert.equal(d.querySelectorAll('tbody tr').length, 1)
+    assert.equal(d.querySelectorAll('section article').length, 1)
+    await s.exportTable()
+    assert.deepEqual(planilhas[0].linhas.map((l) => l[0]), ['Produto', 'smartphone 4G S41 Plus'])
+    // Marcar todas de novo: sem filtro.
+    s.definirDesmarcadas('situacao', [])
+    assert.deepEqual([ids().length, s.layoutLigado.value], [4, false])
+
+    // Certificadora = Inmetro; Validade = Vencida; Certificado = Sem PDF; nomes.
+    s.definirDesmarcadas('certificado', ['anatel', 'anvisa', ''])
+    assert.deepEqual(ids(), ['uaf'])
+    s.definirDesmarcadas('certificado', [])
+    s.definirDesmarcadas('fim', ['vence_30', 'em_dia', 'sem_data'])
+    assert.deepEqual(ids(), ['s41'])
+    s.definirDesmarcadas('fim', ['vencida', 'vence_30', 'em_dia'])
+    assert.deepEqual(ids(), ['a17'], 'Sem data')
+    s.definirDesmarcadas('fim', [])
+    s.definirDesmarcadas('pdf', ['com'])
+    assert.deepEqual(ids(), ['uaf', 'a17'])
+    s.definirDesmarcadas('pdf', [])
+    s.definirDesmarcadas('produto', ['fone'])
+    assert.deepEqual(ids(), ['s41', 'uaf', 'a17'])
+    s.definirDesmarcadas('modelo', [''])
+    assert.deepEqual(ids(), ['s41', 'uaf'], 'filtros juntos (e)')
+    // Nada marcado = nenhuma linha (tabela e cartões dizem por quê).
+    s.definirDesmarcadas('produto', s.opcoesDoFiltro('produto').map((o) => o.valor))
+    assert.deepEqual(ids(), [])
+    d = await desenho()
+    assert.equal(d.querySelectorAll('[data-sem-linhas-filtro]').length, 2)
+    assert.equal(d.querySelector('tbody td[data-sem-linhas-filtro]').colSpan, d.querySelectorAll('thead th').length)
+    s.definirDesmarcadas('produto', [])
+    s.definirDesmarcadas('modelo', [])
+
+    // Valor: Igual a / Maior que / Menor que (centavos; vírgula decimal); linha sem valor não passa.
+    s.definirValor('100')
+    assert.deepEqual([ids(), s.filtroLigado('valor'), s.layoutLigado.value], [['uaf'], true, true])
+    s.definirComparacao('gt')
+    assert.deepEqual(ids(), ['s41', 'fone'], 'a bateria a17 (sem valor) some')
+    s.definirComparacao('lt')
+    s.definirValor('1.234,50')
+    assert.deepEqual(ids(), ['uaf'])
+    s.definirComparacao('eq')
+    assert.deepEqual(ids(), ['fone'])
+    s.definirValor('1.23')
+    assert.deepEqual([ids().length, s.filtroLigado('valor')], [4, false], 'valor inválido = sem filtro')
+    s.definirValor('')
+
+    // "Filtrar" abre a caixa logo abaixo (várias ao mesmo tempo): as caixas de marcar e as do Valor.
+    s.alternarFiltroAberto('situacao')
+    s.alternarFiltroAberto('valor')
+    d = await desenho()
+    assert.deepEqual([...d.querySelectorAll('[data-caixa-filtro]')].map((c) => c.dataset.caixaFiltro), ['valor', 'situacao'])
+    assert.deepEqual([...d.querySelectorAll('[data-caixa-filtro="situacao"] input[type="checkbox"]')].map((i) => [i.dataset.opcaoFiltro, i.checked]),
+      [['situacao:ativo', true], ['situacao:inativo', true], ['situacao:', true]])
+    assert.ok(d.querySelector('[data-acao="situacao-marcar-todas"]') && d.querySelector('[data-acao="situacao-limpar"]'))
+    assert.deepEqual([...d.querySelectorAll('[data-comparacao]')].map((i) => [i.dataset.comparacao, i.checked]),
+      [['valor:eq', true], ['valor:gt', false], ['valor:lt', false]])
+    assert.ok(d.querySelector('[data-campo="filtro-valor-valor"]'))
+    s.alternarFiltroAberto('valor')
+    assert.deepEqual(s.filtrosAbertos.value, ['situacao'])
+  }
+
+  // ---------- M-611: os filtros e as colunas escondidas ficam no navegador
+  {
+    const ls = armazenamento({ 'certificacoes.colunasOcultas': 'numero' })
+    const a = page({ isAdmin: true }, { localStorage: ls })
+    a.mounted[0]()
+    assert.deepEqual(a.state.colunasOcultas.value, ['numero'], 'o que já estava escondido continua')
+    assert.equal(ls.store['certificacoes.filtros'], undefined, 'abrir não grava')
+    a.state.definirDesmarcadas('situacao', ['ativo', ''])
+    a.state.definirComparacao('gt')
+    await settle()
+    assert.deepEqual(JSON.parse(ls.store['certificacoes.filtros']), { caixas: { situacao: ['ativo', ''] }, valor: { op: 'gt', texto: '' } })
+    // Recarregar a página: tudo volta.
+    const b = page({ isAdmin: true }, { localStorage: ls })
+    b.mounted[0]()
+    b.state.rows.value = [
+      row({ id: 's41', anatel_numero: 'X', anatel_encontrado: true, anatel_dados: source({ situacao_requerimento: 'Suspensa' }) }),
+      row({ id: 'man' }),
+    ]
+    assert.deepEqual([b.state.colunasOcultas.value, b.state.filtroValor.value.op], [['numero'], 'gt'])
+    assert.deepEqual(b.state.linhasFiltradas.value.map((r) => r.id), ['s41'])
+    assert.equal(b.state.layoutLigado.value, true)
+    // Guardado estragado ou de outro formato: só o que existe.
+    const ler = b.state.lerFiltros
+    assert.deepEqual(ler(null), { caixas: {}, valor: { op: 'eq', texto: '' } })
+    assert.deepEqual(ler('{{{'), { caixas: {}, valor: { op: 'eq', texto: '' } })
+    assert.deepEqual(ler('[1]'), { caixas: {}, valor: { op: 'eq', texto: '' } })
+    assert.deepEqual(ler(JSON.stringify({ caixas: { x: ['a'], pdf: 'com', fim: ['vencida', 3, 'vencida'] }, valor: { op: 'ge', texto: '1' } })),
+      { caixas: { fim: ['vencida'] }, valor: { op: 'eq', texto: '' } })
+    assert.deepEqual(ler(JSON.stringify({ valor: { op: 'lt', texto: '1234567890123456' } })), { caixas: {}, valor: { op: 'lt', texto: '123456789012' } })
+    // Navegador sem armazenamento: sem filtro, e não quebra.
+    const quebrado = { getItem() { throw new Error('bloqueado') }, setItem() { throw new Error('bloqueado') } }
+    const c = page({ isAdmin: true }, { localStorage: quebrado })
+    c.mounted[0]()
+    c.state.definirDesmarcadas('pdf', ['com'])
+    await settle()
+    assert.deepEqual(c.state.filtrosCaixas.value, { pdf: ['com'] }, 'vale só nesta visita')
+  }
+
+  console.log('PASS: Layout (mostrar/esconder, ordem, filtros e lembrar) e Excel (colunas à mostra, linhas filtradas, datas e números) das Certificações')
 }
 run().catch((error) => { console.error(error); process.exitCode = 1 })

@@ -45,12 +45,19 @@
 // Ativo / Inativo (em branco sem situação), em texto preto. Saem as cores da
 // linha pela Validade (decisão do dono). O PDF virou o selo de Importação › Lotes:
 // "+ PDF" escolhe o arquivo; "PDF" abre Baixar / Substituir (quem só vê baixa).
+// M-611 (07/12/2026): o Layout ▾ ficou igual ao de Importação › Produtos: as 9
+// colunas na ordem da tabela, "Marcar todas · Limpar · Ordem original" no alto e
+// "Filtrar" em cada linha (as caixas são o ImportacaoCaixas e as regras, as de
+// lib/importacaoFiltros.ts). Com filtro ligado, o botão Layout fica cheio na cor
+// do tema; tabela, cartões e Excel mostram só as linhas que passam. Colunas
+// escondidas e filtros ficam guardados no navegador.
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ChevronDown, Download, ExternalLink, Loader2, Paperclip, Plus, RefreshCw, Trash2, X } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { createCertificacoesAutosave } from '~/utils/certificacoesAutosave'
 import { gerarXlsx, TIPO_XLSX, type CelulaPlanilha } from '~/lib/planilhaXlsx'
 import { useOrdemColunas } from '~/composables/useOrdemColunas'
+import { caixasLigado, chaveNome, COMPARACOES, EM_BRANCO, numeroLigado, opcoesDeNomes, passaCaixas, passaNumero, ROTULO_EM_BRANCO, type Comparacao, type FiltroNumero, type OpcaoFiltro } from '~/lib/importacaoFiltros'
 
 defineProps<{ embutido?: boolean }>()
 
@@ -177,42 +184,59 @@ onBeforeUnmount(() => { void autosave.flush().catch(() => {}) })
 
 // Layout ▾ (M-67): caixas para mostrar ou esconder colunas da tabela, como o
 // Layout da Tabela de Preços (marcada = aparece; tudo marcado no começo;
-// lembrado neste navegador). Produto, Nome comercial, Certificadora, Validade
-// e Certificado (o PDF) ficam sempre à mostra (M-144: SKU e Garantia saíram).
+// lembrado neste navegador). Até a M-611, Produto, Nome comercial, Certificadora,
+// Validade e Certificado (o PDF) ficavam sempre à mostra (M-144: SKU e Garantia saíram).
 // O menu mostra só a caixa e o nome. O Excel leva só as colunas à mostra.
 // M-206: "Modelo" passa a se chamar "Modelo do certificado" (tabela, Layout,
 // Excel e cartão do celular); a chave continua 'modelo' (a escolha guardada vale).
 // M-610: "Situação" passa a se chamar "Status"; a chave continua 'situacao'.
+// M-611: o menu tem as 9 colunas, na ordem da tabela; todas escondem, menos o
+// Produto (caixinha sempre marcada). O PDF (título "Certificado") tem a chave
+// 'pdf'. As chaves de antes continuam (o que cada um escondeu vale).
 const COLUNAS_LAYOUT = [
+  { chave: 'produto', rotulo: 'Produto' },
   { chave: 'modelo', rotulo: 'Modelo do certificado' },
+  { chave: 'nome_comercial', rotulo: 'Nome comercial' },
+  { chave: 'certificado', rotulo: 'Certificadora' },
   { chave: 'numero', rotulo: 'Número' },
   { chave: 'valor', rotulo: 'Valor' },
+  { chave: 'fim', rotulo: 'Validade' },
   { chave: 'situacao', rotulo: 'Status' },
+  { chave: 'pdf', rotulo: 'Certificado' },
 ]
+// A coluna que não esconde.
+const COLUNA_FIXA = 'produto'
 const CHAVE_COLUNAS_OCULTAS = 'certificacoes.colunasOcultas'
 // Guarda as DESMARCADAS: vazio = tudo à mostra.
 const colunasOcultas = ref<string[]>([])
 
 function mostraColuna(chave: string): boolean {
-  return !colunasOcultas.value.includes(chave)
+  return chave === COLUNA_FIXA || !colunasOcultas.value.includes(chave)
 }
 
 function alternarColuna(chave: string) {
+  if (chave === COLUNA_FIXA) return
   colunasOcultas.value = mostraColuna(chave)
     ? [...colunasOcultas.value, chave]
     : colunasOcultas.value.filter((c) => c !== chave)
 }
 
-// O que veio do navegador ("modelo,valor"): só as chaves que existem.
+// "Marcar todas · Limpar" do alto do menu: só as caixinhas das colunas (o Produto fica).
+function marcarColunasLayout(sim: boolean) {
+  colunasOcultas.value = sim ? [] : COLUNAS_LAYOUT.map((c) => c.chave).filter((c) => c !== COLUNA_FIXA)
+}
+
+// O que veio do navegador ("modelo,valor"): só as chaves que existem (o Produto não).
 function lerColunasOcultas(texto: string | null): string[] {
-  const validas = new Set(COLUNAS_LAYOUT.map((c) => c.chave))
+  const validas = new Set(COLUNAS_LAYOUT.map((c) => c.chave).filter((c) => c !== COLUNA_FIXA))
   return [...new Set((texto || '').split(',').map((s) => s.trim()).filter((s) => validas.has(s)))]
 }
 
 // M-475: as colunas entre o Produto (sempre a 1ª) e o PDF do certificado, na ordem
-// de fábrica (a do "Ordem original"). Nome comercial, Certificado e Validade não
-// estão no menu: ficam paradas, mas na lista, para a coluna solta achar o lugar.
+// de fábrica (a do "Ordem original"). Até a M-611, Nome comercial, Certificado e
+// Validade não estavam no menu (ficavam paradas, mas na lista).
 // M-610: os títulos "Certificadora" (chave 'certificado') e "Status" (chave 'situacao').
+// M-611: as 7 estão no menu e todas arrastam.
 const COLUNAS_MEIO = [
   { chave: 'modelo', rotulo: 'Modelo do certificado', largura: 'min-w-[110px]' },
   { chave: 'nome_comercial', rotulo: 'Nome comercial', largura: 'min-w-[160px]' },
@@ -232,15 +256,168 @@ const {
   estilo: estiloDaColuna,
   dica: dicaDaAlca,
 } = useOrdemColunas(COLUNAS_MEIO, { chave: 'certificacoes.colunasOrdem' })
-// O menu: só as 4 do Layout, na ordem da tabela.
-const itensLayout = computed(() =>
-  colunasOrdenadas.value.flatMap((c) => COLUNAS_LAYOUT.filter((l) => l.chave === c.chave)))
+// O menu (M-611): as 9 na ordem da tabela. Produto (a 1ª) e Certificado (o PDF, a
+// última) ficam paradas, como na tabela; as 7 do meio arrastam.
+const ehMovel = (chave: string) => COLUNAS_MEIO.some((c) => c.chave === chave)
+const itensLayout = computed(() => [
+  ...COLUNAS_LAYOUT.filter((c) => c.chave === COLUNA_FIXA),
+  ...colunasOrdenadas.value.flatMap((c) => COLUNAS_LAYOUT.filter((l) => l.chave === c.chave)),
+  ...COLUNAS_LAYOUT.filter((c) => c.chave === 'pdf'),
+])
 // Cabeçalho e células saem daqui.
 const colunasVisiveis = computed(() => colunasOrdenadas.value.filter((c) => mostraColuna(c.chave)))
 
 // Colunas da tabela (o colspan da linha "Nenhuma certificação"): as do meio à
-// mostra, o Produto, o PDF e a lixeira de quem pode excluir.
-const totalColunas = computed(() => colunasVisiveis.value.length + (canDelete.value ? 3 : 2))
+// mostra, o Produto, o PDF (se à mostra) e a lixeira de quem pode excluir.
+const totalColunas = computed(() =>
+  colunasVisiveis.value.length + 1 + (mostraColuna('pdf') ? 1 : 0) + (canDelete.value ? 1 : 0))
+
+// ── Filtros do Layout ▾ (M-611) ─────────────────────────────────────────
+// O "Filtrar" de cada coluna, com as regras de Importação › Produtos
+// (lib/importacaoFiltros.ts): as caixas guardam as DESMARCADAS (tudo marcado =
+// sem filtro; nada marcado = nenhuma linha; nome novo entra marcado). Produto,
+// Modelo do certificado, Nome comercial e Número: os nomes da lista em A–Z, com
+// a busca; Certificadora, Status e Certificado (o PDF): caixas fixas; Validade:
+// as 4 faixas na ordem do tempo; Valor: Igual a / Maior que / Menor que (linha
+// sem valor não passa). Filtros juntos (e), mesmo com a coluna escondida.
+const FILTROS_CAIXAS: readonly string[] = ['produto', 'modelo', 'nome_comercial', 'certificado', 'numero', 'fim', 'situacao', 'pdf']
+const FILTROS_NOMES: readonly string[] = ['produto', 'modelo', 'nome_comercial', 'numero']
+const PLACEHOLDER_FILTRO: Record<string, string> = {
+  produto: 'Buscar produto…',
+  modelo: 'Buscar modelo…',
+  nome_comercial: 'Buscar nome…',
+  numero: 'Buscar número…',
+}
+const OPCOES_VALIDADE: OpcaoFiltro[] = [
+  { valor: 'vencida', rotulo: 'Vencida' },
+  { valor: 'vence_30', rotulo: 'Vence em até 30 dias' },
+  { valor: 'em_dia', rotulo: 'Em dia (mais de 30 dias)' },
+  { valor: 'sem_data', rotulo: 'Sem data' },
+]
+const OPCOES_STATUS: OpcaoFiltro[] = [
+  { valor: 'ativo', rotulo: 'Ativo' },
+  { valor: 'inativo', rotulo: 'Inativo' },
+  { valor: EM_BRANCO, rotulo: ROTULO_EM_BRANCO },
+]
+const OPCOES_PDF: OpcaoFiltro[] = [
+  { valor: 'com', rotulo: 'Com PDF' },
+  { valor: 'sem', rotulo: 'Sem PDF' },
+]
+const CHAVE_FILTROS = 'certificacoes.filtros'
+const filtroValorVazio = (): FiltroNumero => ({ op: 'eq', texto: '' })
+const filtrosCaixas = ref<Record<string, string[]>>({})
+const filtroValor = ref<FiltroNumero>(filtroValorVazio())
+// Vários "Filtrar" podem ficar abertos ao mesmo tempo (isto não fica guardado).
+const filtrosAbertos = ref<string[]>([])
+
+// Certificadora: Anatel, Anvisa e Inmetro (e um valor antigo que esteja na
+// lista, como 'isento') em A–Z e "(em branco)" no fim.
+function opcoesCertificadora(): OpcaoFiltro[] {
+  const nomes = new Map<string, string>(CERT_OPTIONS.map((o) => [o.valor, o.rotulo] as [string, string]))
+  for (const r of rows.value) {
+    const v = valorCertificado(r)
+    if (v && !nomes.has(v)) nomes.set(v, rotuloCertificado(v))
+  }
+  const az = [...nomes].map(([valor, rotulo]) => ({ valor, rotulo })).sort((a, b) => a.rotulo.localeCompare(b.rotulo, 'pt-BR'))
+  return [...az, { valor: EM_BRANCO, rotulo: ROTULO_EM_BRANCO }]
+}
+// As caixas de cada filtro (os nomes vêm de todas as linhas, não só das à vista).
+const opcoesFiltro = computed<Record<string, OpcaoFiltro[]>>(() => ({
+  produto: opcoesDeNomes(rows.value.map((r) => r.produto)),
+  modelo: opcoesDeNomes(rows.value.map((r) => r.modelo)),
+  nome_comercial: opcoesDeNomes(rows.value.map((r) => r.nome_comercial)),
+  numero: opcoesDeNomes(rows.value.map((r) => r.numero)),
+  certificado: opcoesCertificadora(),
+  fim: OPCOES_VALIDADE,
+  situacao: OPCOES_STATUS,
+  pdf: OPCOES_PDF,
+}))
+function opcoesDoFiltro(f: string): OpcaoFiltro[] {
+  return opcoesFiltro.value[f] || []
+}
+function desmarcadasDe(f: string): string[] {
+  return filtrosCaixas.value[f] || []
+}
+function definirDesmarcadas(f: string, valores: string[]) {
+  filtrosCaixas.value = { ...filtrosCaixas.value, [f]: valores }
+}
+function placeholderDe(f: string): string | undefined {
+  return FILTROS_NOMES.includes(f) ? PLACEHOLDER_FILTRO[f] : undefined
+}
+function filtroLigado(f: string): boolean {
+  if (f === 'valor') return numeroLigado(filtroValor.value)
+  return caixasLigado(desmarcadasDe(f), opcoesDoFiltro(f))
+}
+// Botão Layout cheio na cor do tema: algum filtro ligado.
+const layoutLigado = computed(() => COLUNAS_LAYOUT.some((c) => filtroLigado(c.chave)))
+function filtroAberto(f: string): boolean {
+  return filtrosAbertos.value.includes(f)
+}
+function alternarFiltroAberto(f: string) {
+  filtrosAbertos.value = filtroAberto(f) ? filtrosAbertos.value.filter((x) => x !== f) : [...filtrosAbertos.value, f]
+}
+function definirComparacao(op: Comparacao) {
+  filtroValor.value = { ...filtroValor.value, op }
+}
+function definirValor(texto: string) {
+  filtroValor.value = { ...filtroValor.value, texto }
+}
+
+// Validade: a faixa da data (aaaa-mm-dd) contada a partir de hoje. Vencida =
+// antes de hoje; o próprio dia ainda vale (Vence em até 30 dias).
+function chaveValidade(fim: string | null | undefined, hoje: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(fim ?? '').trim().slice(0, 10))
+  const h = /^(\d{4})-(\d{2})-(\d{2})$/.exec(hoje)
+  if (!m || !h) return 'sem_data'
+  const dias = Math.round((Date.UTC(+m[1], +m[2] - 1, +m[3]) - Date.UTC(+h[1], +h[2] - 1, +h[3])) / 86_400_000)
+  if (!Number.isFinite(dias)) return 'sem_data'
+  return dias < 0 ? 'vencida' : dias <= 30 ? 'vence_30' : 'em_dia'
+}
+// Em que caixa a linha cai em cada filtro.
+function chaveDaLinha(row: Row, f: string, hoje: string): string {
+  if (f === 'certificado') return valorCertificado(row)
+  if (f === 'situacao') return statusCertificacao(row).toLowerCase()
+  if (f === 'pdf') return row.tem_pdf ? 'com' : 'sem'
+  if (f === 'fim') return chaveValidade(row.fim, hoje)
+  return chaveNome(row[f as 'produto' | 'modelo' | 'nome_comercial' | 'numero'])
+}
+function valorDaLinha(row: Row): number | null {
+  if (row.valor == null || String(row.valor).trim() === '') return null
+  const n = Number(row.valor)
+  return Number.isFinite(n) ? n : null
+}
+// As linhas que passam: a tabela, os cartões do celular e o Excel saem daqui.
+// O Valor compara em centavos, como a tela mostra.
+const linhasFiltradas = computed(() => {
+  const ligados = FILTROS_CAIXAS.filter((f) => filtroLigado(f))
+  const valorLigado = numeroLigado(filtroValor.value)
+  if (!ligados.length && !valorLigado) return rows.value
+  const hoje = hojeIso()
+  return rows.value.filter((row) =>
+    ligados.every((f) => passaCaixas(chaveDaLinha(row, f, hoje), desmarcadasDe(f), opcoesDoFiltro(f)))
+    && (!valorLigado || passaNumero(valorDaLinha(row), filtroValor.value, 2)))
+})
+
+// Os filtros guardados ({"caixas": {...}, "valor": {"op", "texto"}}): só o que
+// existe; estragado ou de outro formato = sem filtro.
+function lerFiltros(texto: string | null): { caixas: Record<string, string[]>; valor: FiltroNumero } {
+  const lidos = { caixas: {} as Record<string, string[]>, valor: filtroValorVazio() }
+  let dado: any
+  try {
+    dado = JSON.parse(texto || '')
+  } catch {
+    return lidos
+  }
+  if (!dado || typeof dado !== 'object') return lidos
+  for (const f of FILTROS_CAIXAS) {
+    const v = dado.caixas?.[f]
+    if (Array.isArray(v)) lidos.caixas[f] = [...new Set(v.filter((s: unknown): s is string => typeof s === 'string'))]
+  }
+  const op = dado.valor?.op
+  const t = dado.valor?.texto
+  if ((op === 'eq' || op === 'gt' || op === 'lt') && typeof t === 'string') lidos.valor = { op, texto: t.slice(0, 12) }
+  return lidos
+}
 
 // Lidas só depois de montar (no servidor não há localStorage).
 function lerPreferencia(chave: string): string | null {
@@ -260,6 +437,12 @@ function gravarPreferencia(chave: string, valor: string) {
 onMounted(() => {
   colunasOcultas.value = lerColunasOcultas(lerPreferencia(CHAVE_COLUNAS_OCULTAS))
   watch(colunasOcultas, (v) => gravarPreferencia(CHAVE_COLUNAS_OCULTAS, v.join(',')))
+  // M-611: os filtros também ficam (uma chave só para as 2 rotas).
+  const filtros = lerFiltros(lerPreferencia(CHAVE_FILTROS))
+  filtrosCaixas.value = filtros.caixas
+  filtroValor.value = filtros.valor
+  watch([filtrosCaixas, filtroValor], ([caixas, valor]) =>
+    gravarPreferencia(CHAVE_FILTROS, JSON.stringify({ caixas, valor })))
 })
 
 // Certificado (M-68): a célula mostra só o nome; clicar abre as caixas nesta
@@ -740,6 +923,8 @@ async function downloadPdf(path: string, filename: string) {
 // ("Anatel"). M-144: saíram o SKU e a Garantia (meses), como na tela.
 // M-610: os títulos da tela ("Certificadora", "Status", "Certificado"); o Status
 // sai Ativo / Inativo / vazio e o Certificado escreve "PDF" quando há arquivo.
+// M-611: todas as colunas do Layout podem sair (menos o Produto) e só vão as
+// linhas que passam nos filtros, como a tabela.
 function linhasExcel(): CelulaPlanilha[][] {
   const numero = (v: unknown): number | '' => {
     if (v == null || v === '') return ''
@@ -747,25 +932,21 @@ function linhasExcel(): CelulaPlanilha[][] {
     return Number.isFinite(n) ? n : ''
   }
   const data = (v: string | null): CelulaPlanilha => (v ? { data: v } : '')
-  const cab: CelulaPlanilha[] = ['Produto']
-  if (mostraColuna('modelo')) cab.push('Modelo do certificado')
-  cab.push('Nome comercial', 'Certificadora')
-  if (mostraColuna('numero')) cab.push('Número')
-  if (mostraColuna('valor')) cab.push('Valor')
-  cab.push('Validade')
-  if (mostraColuna('situacao')) cab.push('Status')
-  cab.push('Certificado')
-  const linhas: CelulaPlanilha[][] = [cab]
-  for (const row of rows.value) {
-    const l: CelulaPlanilha[] = [row.produto ?? '']
-    if (mostraColuna('modelo')) l.push(row.modelo ?? '')
-    l.push(row.nome_comercial ?? '', rotuloCertificado(row.certificado))
-    if (mostraColuna('numero')) l.push(row.numero ?? '')
-    if (mostraColuna('valor')) l.push(numero(row.valor))
-    l.push(data(row.fim))
-    if (mostraColuna('situacao')) l.push(statusCertificacao(row))
-    l.push(row.tem_pdf ? 'PDF' : '')
-    linhas.push(l)
+  const todas: Array<[string, string, (row: Row) => CelulaPlanilha]> = [
+    ['produto', 'Produto', (row) => row.produto ?? ''],
+    ['modelo', 'Modelo do certificado', (row) => row.modelo ?? ''],
+    ['nome_comercial', 'Nome comercial', (row) => row.nome_comercial ?? ''],
+    ['certificado', 'Certificadora', (row) => rotuloCertificado(row.certificado)],
+    ['numero', 'Número', (row) => row.numero ?? ''],
+    ['valor', 'Valor', (row) => numero(row.valor)],
+    ['fim', 'Validade', (row) => data(row.fim)],
+    ['situacao', 'Status', (row) => statusCertificacao(row)],
+    ['pdf', 'Certificado', (row) => (row.tem_pdf ? 'PDF' : '')],
+  ]
+  const colunas = todas.filter(([chave]) => mostraColuna(chave))
+  const linhas: CelulaPlanilha[][] = [colunas.map(([, titulo]) => titulo)]
+  for (const row of linhasFiltradas.value) {
+    linhas.push(colunas.map(([, , valor]) => valor(row)))
   }
   return linhas
 }
@@ -873,12 +1054,23 @@ function baixarDoMenu(row: Row) {
          Excel, Atualizar ▾ e, à direita, o botão de criar linha. -->
     <div class="flex flex-wrap items-center gap-2" data-barra-certificacoes>
       <h1 v-if="!embutido" class="mr-1 text-xl font-semibold">Certificações</h1>
-      <!-- Layout ▾: mostra/esconde Modelo, Número, Valor e Situação oficial.
-           Só a caixa e o nome; lembrado neste navegador. M-475: arrastar a linha
-           muda a ordem das colunas; "Ordem original" volta a de fábrica. -->
+      <!-- Layout ▾ (M-611, igual ao de Importação › Produtos): no alto "Marcar
+           todas · Limpar · Ordem original"; uma linha por coluna, na ordem da
+           tabela, com a caixinha (mostra/esconde; a do Produto fica marcada) e o
+           "Filtrar" à direita ("Filtro ligado" em negrito). A caixa do filtro abre
+           logo abaixo e anda junto no arrasto; várias podem ficar abertas (o menu
+           rola por dentro). Produto e Certificado (o PDF) não arrastam.
+           Com filtro ligado, o botão fica cheio na cor do tema. -->
       <PopoverRoot>
         <PopoverTrigger as-child>
-          <button type="button" class="btn btn-sm h-7 py-0" data-acao="layout-certificacoes" title="Escolher as colunas que a tabela mostra">
+          <button
+            type="button"
+            class="btn btn-sm h-7 py-0"
+            :class="layoutLigado ? 'border-primary bg-primary text-primary-foreground hover:bg-primary hover:text-primary-foreground' : ''"
+            data-acao="layout-certificacoes"
+            :data-filtro-ligado="layoutLigado ? '1' : undefined"
+            :title="layoutLigado ? 'Escolher as colunas e filtrar as linhas (há filtro ligado)' : 'Escolher as colunas e filtrar as linhas'"
+          >
             Layout
             <ChevronDown class="h-3 w-3 ml-1" />
           </button>
@@ -890,31 +1082,104 @@ function baixarDoMenu(row: Row) {
             :side-offset="4"
             :collision-padding="8"
             data-menu-layout-certificacoes
-            class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg"
+            class="z-[70] w-64 max-w-[calc(100vw-16px)] overflow-y-auto rounded-md border bg-background p-2 shadow-lg"
+            style="max-height: max(240px, var(--reka-popover-content-available-height))"
           >
-            <div class="flex h-6 items-center px-1 text-xs">
+            <div class="flex h-6 items-center gap-[6px] whitespace-nowrap px-1 text-xs">
+              <button type="button" class="text-primary hover:underline" data-acao="layout-certificacoes-marcar-todas" @click="marcarColunasLayout(true)">Marcar todas</button>
+              <span class="text-muted-foreground">·</span>
+              <button type="button" class="text-primary hover:underline" data-acao="layout-certificacoes-limpar" @click="marcarColunasLayout(false)">Limpar</button>
+              <span class="text-muted-foreground">·</span>
               <button type="button" class="text-primary hover:underline" data-acao="layout-certificacoes-ordem-original" @click="ordemOriginal()">Ordem original</button>
             </div>
             <div class="border-t pt-1">
               <div
                 v-for="c in itensLayout"
                 :key="c.chave"
-                :class="classeDaColuna(c.chave)"
-                :style="estiloDaColuna(c.chave)"
-                :data-ordem-item="c.chave"
+                :class="ehMovel(c.chave) ? classeDaColuna(c.chave) : undefined"
+                :style="ehMovel(c.chave) ? estiloDaColuna(c.chave) : undefined"
+                :data-ordem-item="ehMovel(c.chave) ? c.chave : undefined"
               >
-                <div class="ordem-linha h-6 rounded text-xs hover:bg-muted/50" @pointerdown="pegarColuna(c.chave, $event)">
-                  <span class="ordem-alca" :title="dicaDaAlca" aria-hidden="true"></span>
-                  <label class="flex h-6 cursor-pointer items-center gap-2 px-1">
+                <div
+                  class="flex h-6 items-center gap-2 rounded px-1 text-xs hover:bg-muted/50"
+                  :class="{ 'ordem-linha': ehMovel(c.chave) }"
+                  :data-layout-item="c.chave"
+                  @pointerdown="ehMovel(c.chave) && pegarColuna(c.chave, $event)"
+                >
+                  <span v-if="ehMovel(c.chave)" class="ordem-alca" :title="dicaDaAlca" aria-hidden="true"></span>
+                  <label class="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
                     <input
                       type="checkbox"
                       class="size-4 shrink-0 accent-primary"
                       :checked="mostraColuna(c.chave)"
+                      :disabled="c.chave === COLUNA_FIXA"
                       :data-campo="`layout-certificacoes-${c.chave}`"
                       @change="alternarColuna(c.chave)"
                     />
                     <span class="truncate">{{ c.rotulo }}</span>
                   </label>
+                  <button
+                    type="button"
+                    class="ml-auto shrink-0 text-[11px] text-primary hover:underline"
+                    :class="filtroLigado(c.chave) ? 'font-bold' : 'font-medium'"
+                    :data-filtrar="c.chave"
+                    :aria-expanded="filtroAberto(c.chave) ? 'true' : 'false'"
+                    @click="alternarFiltroAberto(c.chave)"
+                  >
+                    {{ filtroLigado(c.chave) ? 'Filtro ligado' : 'Filtrar' }}
+                  </button>
+                </div>
+                <div
+                  v-if="filtroAberto(c.chave)"
+                  class="mb-1.5 ml-7 mr-1 mt-0.5 rounded border-[0.75px] p-1.5 bg-muted/40"
+                  :data-caixa-filtro="c.chave"
+                >
+                  <ImportacaoCaixas
+                    v-if="c.chave !== 'valor'"
+                    :chave="c.chave"
+                    :opcoes="opcoesDoFiltro(c.chave)"
+                    :desmarcadas="desmarcadasDe(c.chave)"
+                    :placeholder-busca="placeholderDe(c.chave)"
+                    @update:desmarcadas="(v) => definirDesmarcadas(c.chave, v)"
+                  />
+                  <!-- Valor: Igual a (já marcado), Maior que ou Menor que e o valor
+                       em R$. Vazio ou inválido = sem filtro; vírgula é decimal,
+                       ponto é milhar; linha sem valor não passa. -->
+                  <template v-else>
+                    <div role="radiogroup" aria-label="Comparar Valor">
+                      <label
+                        v-for="o in COMPARACOES"
+                        :key="o.valor"
+                        class="flex h-6 cursor-pointer items-center gap-2 px-1 text-xs"
+                      >
+                        <input
+                          type="radio"
+                          class="size-4 shrink-0 accent-primary"
+                          name="certificacoes-comparar-valor"
+                          :value="o.valor"
+                          :checked="filtroValor.op === o.valor"
+                          :data-comparacao="`valor:${o.valor}`"
+                          @change="definirComparacao(o.valor)"
+                        />
+                        {{ o.rotulo }}
+                      </label>
+                    </div>
+                    <label class="mt-1 flex items-center gap-2 px-1 text-xs">
+                      <span>R$</span>
+                      <input
+                        type="text"
+                        inputmode="decimal"
+                        autocomplete="off"
+                        maxlength="12"
+                        class="h-7 w-[88px] rounded border bg-background px-1.5 text-xs"
+                        placeholder="0,00"
+                        :value="filtroValor.texto"
+                        aria-label="Valor: R$"
+                        data-campo="filtro-valor-valor"
+                        @input="(e) => definirValor((e.target as HTMLInputElement).value)"
+                      />
+                    </label>
+                  </template>
                 </div>
               </div>
             </div>
@@ -1014,7 +1279,7 @@ function baixarDoMenu(row: Row) {
       <button class="rounded-lg border px-3 py-2 text-xs" :aria-pressed="mobileTableMode" @click="mobileTableMode = !mobileTableMode">{{ mobileTableMode ? 'Ver cartões' : 'Ver tabela' }}</button>
     </div>
     <section v-if="!mobileTableMode" class="grid gap-3 sm:grid-cols-2 lg:hidden" aria-label="Certificações por produto">
-      <article v-for="row in rows" :key="row.id" class="min-w-0 rounded-xl border p-3">
+      <article v-for="row in linhasFiltradas" :key="row.id" class="min-w-0 rounded-xl border p-3">
         <div class="flex flex-wrap items-start justify-between gap-2">
           <div class="min-w-0"><h2 class="break-words text-sm font-semibold">{{ row.produto || 'Produto não informado' }}</h2><p class="mt-1 break-words text-xs text-muted-foreground">{{ row.modelo || 'Modelo do certificado não informado' }}</p></div>
           <span class="rounded-md bg-muted px-2 py-1 text-xs">{{ rotuloCertificado(row.certificado) || 'Não informado' }}</span>
@@ -1041,6 +1306,7 @@ function baixarDoMenu(row: Row) {
         </div>
       </article>
       <p v-if="!loading && !rows.length" class="py-6 text-center text-sm text-muted-foreground">Nenhuma certificação cadastrada.</p>
+      <p v-else-if="!loading && !linhasFiltradas.length" class="py-6 text-center text-sm text-muted-foreground" data-sem-linhas-filtro>Nenhuma certificação passa nos filtros do Layout.</p>
     </section>
     <div class="border-[0.75px] rounded overflow-x-auto" :class="[mobileTableMode ? '' : 'hidden lg:block', { 'moldura-embutida': embutido }]">
       <!-- M-144: letras da Tabela de Preços só nesta tabela (os cartões ficam
@@ -1060,7 +1326,7 @@ function baixarDoMenu(row: Row) {
           <tr>
             <th class="h-6 px-2 py-0 align-middle text-left whitespace-nowrap min-w-[150px]">Produto</th>
             <th v-for="c in colunasVisiveis" :key="c.chave" class="h-6 px-1 py-0 align-middle text-center whitespace-nowrap" :class="c.largura">{{ c.rotulo }}</th>
-            <th class="h-6 px-1 py-0 align-middle text-center whitespace-nowrap">Certificado</th>
+            <th v-if="mostraColuna('pdf')" class="h-6 px-1 py-0 align-middle text-center whitespace-nowrap">Certificado</th>
             <th v-if="canDelete" class="h-6 px-1 py-0 w-8"></th>
           </tr>
         </thead>
@@ -1070,8 +1336,14 @@ function baixarDoMenu(row: Row) {
               Nenhuma certificação. Clique em "Nova certificação" para começar.
             </td>
           </tr>
-          <!-- M-610: sem cor de fundo pela Validade (a data continua na coluna). -->
-          <tr v-for="row in rows" :key="row.id"
+          <tr v-else-if="!loading && !linhasFiltradas.length">
+            <td :colspan="totalColunas" class="px-2 py-6 text-center text-muted-foreground" data-sem-linhas-filtro>
+              Nenhuma certificação passa nos filtros do Layout.
+            </td>
+          </tr>
+          <!-- M-610: sem cor de fundo pela Validade (a data continua na coluna).
+               M-611: só as linhas que passam nos filtros do Layout. -->
+          <tr v-for="row in linhasFiltradas" :key="row.id"
             class="h-[34px]">
             <!-- M-207: clicar na célula abre o campo (Enter ou sair grava; Esc desiste). -->
             <td class="px-2 py-1 text-left" :class="classeCelula(row, 'produto')" data-celula="produto"
@@ -1175,7 +1447,7 @@ function baixarDoMenu(row: Row) {
             <!-- Certificado (o PDF), M-610: o selo de Importação › Lotes. "+ PDF"
                  (tracejado) escolhe o arquivo; "PDF" (azul) abre Baixar / Substituir;
                  quem só vê baixa direto; sem permissão e sem PDF, "—". -->
-            <td class="px-1 py-1 text-center" data-celula-pdf>
+            <td v-if="mostraColuna('pdf')" class="px-1 py-1 text-center" data-celula-pdf>
               <template v-if="row.tem_pdf">
                 <PopoverRoot v-if="canAttach" :open="menuPdf === row.id" @update:open="(aberto) => abrirMenuPdf(row, aberto)">
                   <PopoverTrigger as-child>
