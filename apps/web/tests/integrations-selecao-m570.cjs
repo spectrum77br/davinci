@@ -294,6 +294,9 @@ async function criar(t, platform, name) {
       const cx = c.querySelector('[data-caixa-selecao]')
       assert.ok(cx && cx.className.includes('absolute left-2 top-2'), 'caixinha no canto de cima à esquerda')
       assert.ok(c.className.includes('relative'))
+      // Fora do espaço entre as linhas do cartão: a 1ª linha continua sendo a 1ª (sem margem nova).
+      assert.equal(c.firstElementChild, cx.parentElement, 'a caixinha dentro da 1ª linha do cartão')
+      assert.ok(c.firstElementChild.className.includes('pl-5'), 'a 1ª linha abre espaço para a caixinha')
       const input = cx.querySelector('input')
       assert.ok(!input.disabled && !input.checked)
       assert.equal(c.querySelector('[aria-label^="Editar integração"], [aria-label^="Excluir integração"], [data-icone="SquarePen"], [data-icone="Trash2"]'), null, 'sem lápis nem lixeira')

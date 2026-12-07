@@ -505,8 +505,10 @@ function atualizar() {
           :data-integracao="i.id"
           @click="abrirCartao(i, $event)"
         >
-          <SelecaoLoteCaixa :selecao="selecao" :item="i" canto />
           <div class="flex flex-wrap items-center gap-2 pl-5">
+            <!-- No canto de cima à esquerda do cartão (ele é o `relative`). Fica dentro da 1ª linha
+                 para o espaço entre as linhas do cartão (space-y-2) não mudar. -->
+            <SelecaoLoteCaixa :selecao="selecao" :item="i" canto />
             <span class="text-xs uppercase font-mono">{{ PLATFORM_LABELS[i.platform] }}</span>
             <span
               v-if="i.vacation_mode"
