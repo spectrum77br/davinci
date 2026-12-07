@@ -16,6 +16,12 @@
 // M-413 (03/12/2026): o topo é o CadastrosTopo (título "Cadastros", as duas fileiras e a barra
 // Atualizar | + Novo cadastro, os dois cheios na cor do tema); saiu o título "Centro de custo"; a
 // moldura rola por dentro só a partir de 1024px.
+// M-552 (06/12/2026): sem a coluna Ações; a caixinha de seleção da peça da M-550 na 1ª coluna; na
+// barra Atualizar | + Incluir (branco, a janela do Novo cadastro) e a barra da peça à direita;
+// clicar na linha (Nome, Tabela de contas) abre o lápis; a lixeira dos marcados exclui pela rota de
+// lote (POST /api/centros-custo/excluir-varios). A tela montada de verdade, com os testes (a)…(j)
+// do pedido: tests/cadastro-centro-custo-lote-m552.cjs. Aqui, o que já era conferido, no desenho
+// novo.
 // Só dados FALSOS; nenhuma rede.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -77,32 +83,60 @@ const script = descriptor.scriptSetup.content
   assert.ok(acoes.length > 0, 'a barra no slot do topo')
   // M-153: "recarregar" virou "Atualizar" (mesmo efeito); botões btn-sm de 28px (12px/500, raio 8px).
   assert.doesNotMatch(tpl, /recarregar/)
-  assert.ok(acoes.indexOf('Atualizar') > 0 && acoes.indexOf('Atualizar') < acoes.indexOf('Novo cadastro'), 'Atualizar, + Novo cadastro')
-  // M-413: só os dois botões, Atualizar cheio na cor do tema (como o Novo cadastro).
+  // M-552: + Incluir no lugar do + Novo cadastro.
+  assert.ok(acoes.indexOf('Atualizar') > 0 && acoes.indexOf('Atualizar') < acoes.indexOf('Incluir'), 'Atualizar, + Incluir')
+  // M-413: só os dois botões, Atualizar cheio na cor do tema. M-552: o Atualizar também limpa a
+  // seleção (`atualizar`, que relê com o `load` de antes).
   assert.equal((acoes.match(/<button\b/g) || []).length, 2)
-  assert.match(acoes, /<button class="btn btn-sm btn-primary h-7 py-0" :disabled="loading" data-acao="atualizar" @click="load">\s*<RefreshCw/)
+  assert.match(acoes, /<button class="btn btn-sm btn-primary h-7 py-0" :disabled="loading" data-acao="atualizar" @click="atualizar">\s*<RefreshCw/)
+  assert.match(script, /async function atualizar\(\) \{\s*selecao\.limpar\(\)\s*await load\(\)\s*\}/)
   assert.doesNotMatch(acoes, /btn-ghost/)
   assert.doesNotMatch(tpl, /Novo tipo/, 'sem + Novo tipo')
-  assert.match(acoes, /<button v-if="isAdmin" class="btn btn-sm btn-primary h-7 py-0" data-acao="novo-cadastro"/, 'Novo cadastro azul e só admin')
+  assert.doesNotMatch(tpl.replace(/<!--[\s\S]*?-->/g, ''), /novo-cadastro|Novo cadastro/, 'M-552: saiu o + Novo cadastro')
+  // M-552: + Incluir branco (sem btn-primary), para todos; desligado com a dica para quem não é admin.
+  assert.match(acoes, /<button\s+type="button"\s+class="btn btn-sm h-7 py-0"\s+:disabled="!isAdmin"\s+:title="isAdmin \? undefined : 'Só administrador'"\s+data-acao="incluir"\s+@click="abrirCadastro\(\)"/, '+ Incluir branco')
+  assert.match(acoes, /<SelecaoLoteBarra :selecao="selecao"/, 'a barra da peça à direita')
   const ths = [...tpl.matchAll(/<th\b[^>]*>([^<]*)<\/th>/g)]
   // M-136: "Tabela de contas" antes de Ações, sem a coluna Tipo. M-153: "Tabela de Preços" entre Nome e ela; M-527 (06/12/2026): o nome virou "Vendas" (a chave tabela_precos fica).
-  assert.deepEqual(ths.map((m) => m[1]), ['Nome', 'Vendas', 'Tabela de contas', 'Ações'], 'sem a coluna Tipo')
+  // M-552: sem Ações; a caixinha de seleção na frente (cabeçalho vazio, com o nome para o leitor de tela).
+  assert.deepEqual(ths.map((m) => m[1]), ['', 'Nome', 'Vendas', 'Tabela de contas'], 'sem a coluna Tipo nem Ações')
   // M-241 (02/12/2026): cabeçalho da .tabela-padrao (11px/700 na cor do tema, no centro e o Nome à
-  // esquerda): no <th> só o recuo.
-  for (const m of ths) assert.match(m[0], /<th class="px-2 py-2">/, 'cabeçalho só com o recuo')
-  // Larguras: table-fixed; Tabela de Preços com 144px; Nome e Tabela de contas sem largura (dividem o
-  // resto em partes iguais); Ações com 80px.
+  // esquerda): no <th> só o recuo. M-552: a 1ª coluna (que a .tabela-padrao põe à esquerda) é a da
+  // caixinha; o Nome segue à esquerda com text-left.
+  assert.equal(ths[0][0], '<th class="px-2 py-2" aria-label="Seleção"></th>')
+  assert.equal(ths[1][0], '<th class="px-2 py-2 text-left">Nome</th>')
+  for (const m of ths.slice(2)) assert.match(m[0], /<th class="px-2 py-2">/, 'cabeçalho só com o recuo')
+  // Larguras: table-fixed; a caixinha com 32px; Tabela de Preços com 144px; Nome e Tabela de contas
+  // sem largura (dividem o resto em partes iguais). M-552: saiu a de Ações (80px).
   assert.match(tpl, /<table class="tabela-padrao w-full table-fixed text-sm border-collapse">/)
   const cols = [...tpl.matchAll(/<col\b([^>]*)\/>/g)].map((m) => m[1].trim())
-  assert.deepEqual(cols, ['', 'class="w-[144px]" data-coluna="tabela-precos"', '', 'class="w-20"'])
+  assert.deepEqual(cols, ['class="w-8" data-coluna="selecao"', '', 'class="w-[144px]" data-coluna="tabela-precos"', ''])
   const thClasse = (i) => ths[i][0].match(/class="([^"]*)"/)[1]
-  assert.equal(thClasse(2), thClasse(0), 'cabeçalho Tabela de contas igual ao de Nome')
+  assert.equal(thClasse(3), thClasse(2), 'cabeçalho Tabela de contas igual ao de Vendas')
   for (const m of ths) assert.doesNotMatch(m[0], /\bw-/, 'as larguras ficam no colgroup')
-  const linha = tpl.slice(tpl.indexOf('<tr v-for="c in centrosAZ"'), tpl.indexOf('</tr>', tpl.indexOf('<tr v-for="c in centrosAZ"')))
-  assert.ok(linha.length > 0, 'as linhas em A–Z (centrosAZ)')
-  assert.match(linha, /class="h-8" /, 'linhas da mesma altura, sem hover próprio')
+  const iLinha = tpl.search(/<tr\s+v-for="c in centrosAZ"/)
+  assert.ok(iLinha > 0, 'as linhas em A–Z (centrosAZ)')
+  const linha = tpl.slice(iLinha, tpl.indexOf('</tr>', iLinha))
+  assert.match(linha, /class="h-8"\s/, 'linhas da mesma altura, sem hover próprio')
   // M-241: sem borda, letra, negrito nem alinhamento próprios nas células (os da .tabela-padrao).
-  for (const td of linha.match(/<td\b[^>]*>/g)) assert.doesNotMatch(td, /border|text-xs|font-medium|text-left|text-center/, td)
+  // M-552: só a caixinha no meio (text-center) e o Nome à esquerda (text-left), porque a 1ª coluna
+  // agora é a da caixinha.
+  const alinhamento = { selecao: 'text-center', nome: 'text-left' }
+  for (const td of linha.match(/<td\b[^>]*>/g)) {
+    assert.doesNotMatch(td, /border|text-xs|font-medium/, td)
+    const col = /data-coluna="([^"]+)"/.exec(td)?.[1]
+    for (const lado of ['text-left', 'text-center']) {
+      if (alinhamento[col] === lado) assert.ok(td.includes(lado), td)
+      else assert.ok(!td.includes(lado), td)
+    }
+  }
+  // M-552: a caixinha de seleção da peça na 1ª célula; ela e a Vendas não deixam o clique chegar à
+  // linha (a linha abre a janela do lápis, só para o administrador; Enter também).
+  assert.match(linha, /<td class="px-2 py-1 text-center" data-coluna="selecao" @click\.stop>\s*<SelecaoLoteCaixa :selecao="selecao" :item="c" \/>/)
+  assert.match(linha, /<td class="px-2 py-1" data-coluna="tabela-precos" :title="tabelaTitulo\(c\)" @click\.stop>/)
+  assert.match(linha, /@click="abrirLinha\(c\)"/)
+  assert.match(linha, /@keydown\.enter\.self="abrirLinha\(c\)"/)
+  assert.match(linha, /:tabindex="isAdmin \? 0 : undefined"/)
   // M-153: a caixinha de 16px no meio da célula; travada nos fixos, para quem não é admin e enquanto grava.
   const caixa = linha.match(/<td [^>]*data-coluna="tabela-precos"[^>]*>([\s\S]*?)<\/td>/)
   assert.ok(caixa, 'célula da Tabela de Preços')
@@ -120,19 +154,14 @@ const script = descriptor.scriptSetup.content
   assert.match(celula[0], /class="px-2 py-1 truncate"/, 'a letra comum, no centro')
   assert.doesNotMatch(celula[0], /@click|<input|<select|<a |NuxtLink|v-model/)
   // + Novo cadastro e lápis continuam só com o nome.
-  const janela = tpl.slice(tpl.indexOf('data-janela="cadastro"'), tpl.indexOf('data-janela="excluir"'))
+  const janela = tpl.slice(tpl.indexOf('data-janela="cadastro"'))
   assert.equal((janela.match(/<input/g) || []).length, 1, 'só o campo Nome')
   assert.doesNotMatch(janela, /<select|tabela_contas|Tabela de contas|tabela_precos|Tabela de Preços|Vendas/, 'centro novo nasce desmarcado (marca-se depois)')
-  assert.match(linha, /<div v-if="isAdmin"[\s\S]*<Pencil[\s\S]*<Trash2/, 'lápis e lixeira, só admin')
+  // M-552: saíram o lápis e a lixeira de um por vez (a linha abre o lápis; a lixeira é a da barra).
+  assert.doesNotMatch(tpl, /<Pencil|<Trash2|data-acao="editar"|data-acao="excluir"/, 'sem lápis nem lixeira na linha')
+  assert.doesNotMatch(script, /Pencil|Trash2/)
   for (const m of tpl.matchAll(/colspan="(\d+)"/g)) assert.equal(m[1], '4')
-  // O mesmo lápis e a mesma lixeira de Cadastros › Produtos.
   const produtos = fs.readFileSync(path.join(__dirname, '../pages/cadastro-produtos.vue'), 'utf8')
-  for (const trecho of [
-    'class="p-1 text-muted-foreground hover:text-foreground hover:bg-muted rounded"',
-    'class="p-1 text-destructive hover:bg-destructive/10 rounded"',
-  ]) {
-    assert.ok(tpl.includes(trecho) && produtos.includes(trecho), trecho)
-  }
   // M-241 (02/12/2026): esta tabela e a de Cadastros › Produtos no mesmo padrão do tema: uma
   // moldura só, por fora (0,75px, raio 4px), e o thead sem fundo próprio (o cabeçalho vem da
   // .tabela-padrao). M-413: rola por dentro só a partir de 1024px (max(240px, 100vh − 290px)).
@@ -148,20 +177,29 @@ const script = descriptor.scriptSetup.content
   assert.match(tpl, /:disabled="cadEditando\?\.fixo"/)
   assert.match(tpl, /<Button v-if="!cadEditando\?\.fixo"[^>]*data-acao="salvar-cadastro"/)
   assert.match(tpl, /maxlength="60"/)
-  // Lixeira: em uso não tem Excluir.
-  assert.match(tpl, /v-if="excluirUso && !excluirUso\.bloqueia"[\s\S]{0,200}data-acao="confirmar-exclusao"/)
+  // M-552: a janela de exclusão de um por vez saiu (a da peça pergunta, com o detalhe do servidor);
+  // a rota de lote no lugar do GET /uso + DELETE.
+  assert.doesNotMatch(tpl, /data-janela="excluir"|confirmar-exclusao/)
+  assert.doesNotMatch(script, /\/uso`|method: 'DELETE'/)
+  assert.match(script, /rotaDeLote<Centro>\(\{ api, url: '\/api\/centros-custo\/excluir-varios', idDe: \(c\) => c\.id \}\)/)
+  // O texto da janela de antes, na janela da peça.
+  assert.match(tpl, /<template #janela="\{ itens, detalhes \}">[\s\S]{0,200}data-aviso="livre">\{\{ ninguemUsa\(itens, detalhes\) \}\}<\/p>/)
 }
 
 // ---------------------------------------------------------------- script setup com api falso
 const pageScript = script.replace(/^import[\s\S]*?from\s+'[^']+'\s*$/gm, '')
+// M-552: a peça de seleção da M-550 (o import que sai acima), de verdade.
+const lote = {}
+new Function('exports', 'require', transpile(fs.readFileSync(path.join(__dirname, '../composables/useSelecaoLote.ts'), 'utf8')))(lote, require)
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
 const factory = new AsyncFunction(
   'ref', 'computed', 'definePageMeta', 'useApi', 'useAuthStore', 'TABS_CADASTROS',
+  'detalheTextoLote', 'numeroLote', 'rotaDeLote', 'useSelecaoLote',
   transpile(pageScript, ts.ModuleKind.ESNext) + `\nreturn {
     centros, error, load, isAdmin, MSG_FIXO,
     centrosAZ, MSG_FIXO_TABELA, tabelaSalvando, tabelaTravada, tabelaTitulo, alternarTabela,
     cadAberto, cadEditando, cadNome, cadErro, abrirCadastro, salvarCadastro,
-    excluindo, excluirUso, excluirErro, pedirExclusao, confirmarExclusao,
+    selecao, atualizar, abrirLinha, fraseLote, ninguemUsa,
   }`,
 )
 
@@ -184,7 +222,7 @@ async function pagina({ role = 'admin', respostas = {} } = {}) {
     if (url === '/api/centros-custo') return Promise.resolve(CENTROS.map((c) => ({ ...c })))
     return Promise.resolve({})
   }
-  const p = await factory(Vue.ref, Vue.computed, () => {}, () => ({ api }), () => ({ user: { role } }), [])
+  const p = await factory(Vue.ref, Vue.computed, () => {}, () => ({ api }), () => ({ user: { role } }), [], lote.detalheTextoLote, lote.numeroLote, lote.rotaDeLote, lote.useSelecaoLote)
   return { p, calls }
 }
 
@@ -237,41 +275,86 @@ async function pagina({ role = 'admin', respostas = {} } = {}) {
     const api = fs.readFileSync(path.join(__dirname, '../../api/app/services/centros_custo.py'), 'utf8')
     assert.ok(api.replace(/"\s*\n\s*"/g, '').includes(p.MSG_FIXO), 'a mesma frase do servidor')
   }
-  // lixeira: pergunta antes; Mala (fixo) mostra quantos usam e não exclui
+  // M-552: a lixeira dos marcados (a peça) — pergunta antes, com o detalhe do servidor (o "só
+  // conferir" da rota de lote); Mala (fixo) é recusada pelo servidor e nada sai.
   {
-    const msg = '“Mala” não pode ser excluído: Celular, Eletro e Mala são fixos do sistema. Hoje usam: 4 categorias de venda, 33 contas, 24 lojas e 39 produtos da Tabela de Preços.'
+    const FIXO = 'fixo, não pode sair'
     const { p, calls } = await pagina({
-      respostas: { 'GET /api/centros-custo/cc-mala/uso': { categorias: 4, contas: 33, lojas: 24, produtos: 39, bloqueia: true, mensagem: msg } },
-    })
-    await p.pedirExclusao(CENTROS[2])
-    assert.equal(p.excluindo.value.id, 'cc-mala')
-    assert.equal(p.excluirUso.value.bloqueia, true)
-    assert.equal(p.excluirUso.value.mensagem, msg)
-    assert.ok(!calls.some((c) => c.method === 'DELETE'), 'nada é excluído')
-  }
-  // lixeira de um centro sem uso: confirma e exclui
-  {
-    const { p, calls } = await pagina({
-      respostas: { 'GET /api/centros-custo/cc-brinq/uso': { categorias: 0, contas: 0, lojas: 0, produtos: 0, bloqueia: false, mensagem: null } },
-    })
-    await p.pedirExclusao(CENTROS[3])
-    assert.ok(!calls.some((c) => c.method === 'DELETE'), 'nada é excluído antes da confirmação')
-    await p.confirmarExclusao()
-    assert.deepEqual(calls.filter((c) => c.method === 'DELETE').map((c) => c.url), ['/api/centros-custo/cc-brinq'])
-    assert.equal(p.excluindo.value, null)
-  }
-  // a recusa do servidor na exclusão aparece como veio
-  {
-    const { p } = await pagina({
       respostas: {
-        'GET /api/centros-custo/cc-brinq/uso': { categorias: 0, contas: 0, lojas: 0, produtos: 0, bloqueia: false, mensagem: null },
-        'DELETE /api/centros-custo/cc-brinq': erro(409, { code: 'centro_em_uso', mensagem: '“Brinquedos” está em uso: 1 conta.' }),
+        'POST /api/centros-custo/excluir-varios': (opts) => Promise.resolve(
+          opts.body.so_conferir
+            ? { detalhes: { 'cc-mala': FIXO }, recusados: [] }
+            : { excluidos: [], recusados: [{ id: 'cc-mala', nome: 'Mala', motivo: FIXO }], notas: [] },
+        ),
       },
     })
-    await p.pedirExclusao(CENTROS[3])
-    await p.confirmarExclusao()
-    assert.equal(p.excluirErro.value, '“Brinquedos” está em uso: 1 conta.')
-    assert.equal(p.excluindo.value.id, 'cc-brinq', 'a janela fica aberta')
+    const mala = p.centros.value.find((c) => c.id === 'cc-mala')
+    p.selecao.alternar(mala)
+    await p.selecao.abrir(p.selecao.excluir)
+    assert.deepEqual(calls.filter((c) => c.method === 'POST'), [{ url: '/api/centros-custo/excluir-varios', method: 'POST', body: { ids: ['cc-mala'], so_conferir: true } }])
+    assert.equal(p.selecao.detalheTexto(mala), FIXO)
+    assert.equal(p.selecao.frase, 'Excluir “Mala”?', 'a pergunta de antes')
+    assert.equal(p.ninguemUsa([mala], p.selecao.detalhes), '', 'em uso/fixo: sem o "Ninguém usa"')
+    assert.ok(!calls.some((c) => c.method === 'DELETE'), 'nada é excluído')
+    await p.selecao.confirmar()
+    assert.deepEqual(p.selecao.resultado.recusados, [{ id: 'cc-mala', nome: 'Mala', motivo: FIXO }])
+    assert.equal(p.selecao.marcado(mala), true, 'a recusada segue marcada')
+  }
+  // a lixeira de um centro sem uso: confirma e exclui (só o Excluir manda a exclusão)
+  {
+    const { p, calls } = await pagina({
+      respostas: {
+        'POST /api/centros-custo/excluir-varios': (opts) => Promise.resolve(
+          opts.body.so_conferir ? { detalhes: { 'cc-brinq': 'sem uso' }, recusados: [] } : { excluidos: ['cc-brinq'], recusados: [], notas: [] },
+        ),
+      },
+    })
+    const brinq = p.centros.value.find((c) => c.id === 'cc-brinq')
+    p.selecao.alternar(brinq)
+    await p.selecao.abrir(p.selecao.excluir)
+    assert.equal(p.ninguemUsa([brinq], p.selecao.detalhes), 'Ninguém usa este centro de custo.')
+    assert.equal(calls.filter((c) => c.method === 'POST' && !c.body.so_conferir).length, 0, 'nada é excluído antes da confirmação')
+    await p.selecao.confirmar()
+    assert.deepEqual(calls.filter((c) => c.method === 'POST' && !c.body.so_conferir).map((c) => c.body), [{ ids: ['cc-brinq'], confirmados: ['cc-brinq'], vistos: { 'cc-brinq': 'sem uso' } }])
+    assert.equal(p.selecao.janelaAcao, null)
+    assert.equal(p.selecao.textoResultado, '1 excluído.')
+    assert.equal(calls.at(-1).url, '/api/centros-custo', 'relê a lista')
+  }
+  // a recusa do servidor na exclusão aparece como veio (e o item segue marcado)
+  {
+    const msg = 'em uso: passou a ser usado agora. Atualize e tente de novo.'
+    const { p } = await pagina({
+      respostas: {
+        'POST /api/centros-custo/excluir-varios': (opts) => Promise.resolve(
+          opts.body.so_conferir ? { detalhes: { 'cc-brinq': 'sem uso' }, recusados: [] } : { excluidos: [], recusados: [{ id: 'cc-brinq', nome: 'Brinquedos', motivo: msg }], notas: [] },
+        ),
+      },
+    })
+    const brinq = p.centros.value.find((c) => c.id === 'cc-brinq')
+    p.selecao.alternar(brinq)
+    await p.selecao.abrir(p.selecao.excluir)
+    await p.selecao.confirmar()
+    assert.equal(p.selecao.textoResultado, '0 excluídos; 1 recusado:')
+    assert.deepEqual(p.selecao.resultado.recusados.map((r) => r.motivo), [msg])
+    assert.equal(p.selecao.marcado(p.centros.value.find((c) => c.id === 'cc-brinq')), true)
+  }
+  // M-552: clicar na linha abre o lápis só para o administrador; o Atualizar limpa a seleção.
+  {
+    const { p, calls } = await pagina()
+    p.abrirLinha(CENTROS[3])
+    assert.equal(p.cadAberto.value, true)
+    assert.equal(p.cadEditando.value.id, 'cc-brinq')
+    p.selecao.alternar(p.centros.value[0])
+    assert.equal(p.selecao.selecionados.length, 1)
+    const n = calls.length
+    await p.atualizar()
+    assert.equal(calls.length, n + 1)
+    assert.equal(p.selecao.selecionados.length, 0)
+    const { p: q } = await pagina({ role: 'user' })
+    q.abrirLinha(CENTROS[3])
+    assert.equal(q.cadAberto.value, false, 'quem não é admin: a linha não abre')
+    q.selecao.alternar(q.centros.value[0])
+    assert.equal(q.selecao.selecionados.length, 0, 'nem marca')
   }
   // M-153: as linhas em A–Z (Brinquedos antes de Celular), só na tela.
   {
