@@ -158,7 +158,10 @@ async def excluir_varios_cadastros(
   do rollback). O `fazer_um` que faz commit no meio (antes da última trava) quebra o "inteiro ou
   nada": deixe o commit para o fim ou para a peça. Histórico/Auditoria: o gatilho marca cada
   transação da pessoa, então fica igual ao de hoje (não registre nada a mais).
-- `conferir_um` só lê e **nunca** faz commit (o rollback do fim não desfaz um commit). A rota tem que
+- `conferir_um` só lê e **nunca** faz commit (o rollback do fim não desfaz um commit). O item que
+  hoje pede confirmação volta como **texto** ("em uso em 3 produtos"), não como recusa: o que
+  `conferir_um` levanta aparece com o motivo mas nunca vale como confirmado (o item ficaria sem
+  como sair). A rota tem que
   receber o `LoteIn` (ou filho dele): rota com corpo próprio que ignora `so_conferir` apagaria ao
   abrir a janela — a peça só percebe depois (a resposta sem `detalhes` vira erro na janela).
 - Resposta: `{"excluidos": [ids], "recusados": [{id, nome, motivo}], "notas": [...]}`; nos extras,
