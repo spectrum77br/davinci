@@ -1,13 +1,30 @@
 <script setup lang="ts">
+// Configurações › Faturas: as assinaturas e planos recorrentes (só administrador).
+// M-575 (Harry 06/12/2026, pedido do dono; regra 18 do PADRAO-ESTETICO): incluir e excluir como
+// Estoque › Produtos, pela peça comum da M-550 (composables/useSelecaoLote.ts; como usar:
+// components/SelecaoLote.LEIAME.md). Caixinha na 1ª coluna (cabeçalho vazio) e no canto de cima
+// à esquerda do cartão (vista estreita): só marca, não abre a janela. Clicar no resto da linha ou
+// do cartão abre o "Editar fatura" de hoje, sem o "remover" (excluir só pela lixeira). Na barra:
+// recarregar | + Incluir (branco, no lugar do "Nova fatura" da direita: a mesma janela "Nova
+// fatura") e, à direita, Selecionar todos | lixeira | "24 faturas · 0 selecionadas" ×. Incluir e
+// excluir = administrador, como hoje (a página e o menu já são só dele). Tela de risco (dinheiro):
+// a janela "Excluir selecionadas" lista as marcadas com Serviço, Detalhes, Valor e Vencimento, o
+// total em R$ (sem valor = zero; "N sem valor"), o aviso em destaque e a pergunta do "remover" de
+// hoje no plural; sem detalhe do servidor, o Excluir liga ao abrir. A rota é POST
+// /api/faturas/excluir-varios: cada fatura pelo "remover" de hoje (apaga de vez: "Não dá para
+// desfazer."); as recusadas seguem marcadas, com o motivo. A seleção não fica guardada: o
+// recarregar limpa.
 import { computed, ref } from 'vue'
 import { TABS_CONFIGURACOES } from '~/lib/navGroups'
-import { Plus, RefreshCw, X, Trash2 } from 'lucide-vue-next'
+import { Plus, RefreshCw, X } from 'lucide-vue-next'
+import { numeroLote, rotaDeLote, useSelecaoLote } from '~/composables/useSelecaoLote'
 
 definePageMeta({
   middleware: ['admin'],
 })
 
 const { api } = useApi()
+const isAdmin = useIsAdmin()
 
 type Fatura = {
   id: string
@@ -133,22 +150,6 @@ async function saveEdit() {
   }
 }
 
-async function removeFatura() {
-  if (!editing.value) return
-  if (!confirm('Remover esta fatura?')) return
-  saving.value = true
-  editErr.value = null
-  try {
-    await api(`/api/faturas/${editing.value.id}`, { method: 'DELETE' })
-    editing.value = null
-    await refresh()
-  } catch (e: any) {
-    editErr.value = e?.data?.detail?.code || e?.message || 'erro'
-  } finally {
-    saving.value = false
-  }
-}
-
 function fmtDate(s: string | null) {
   if (!s) return '—'
   const [y, m, d] = s.split('-').map((n) => Number(n))
@@ -193,6 +194,60 @@ const sortedRows = computed(() =>
   }),
 )
 
+// ===========================================================================
+// M-575: as marcadas e a lixeira (a peça da M-550)
+// ===========================================================================
+// O aviso da janela (do pedido do dono, letra por letra).
+const AVISO_DINHEIRO = 'Atenção: faturas envolvem dinheiro. Confira serviço, valor e vencimento antes de excluir.'
+// O DELETE de hoje apaga a fatura de vez (não há lixeira nem como voltar).
+const SEM_DESFAZER = 'Não dá para desfazer.'
+// A pergunta do "remover" de hoje ("Remover esta fatura?"); com várias, no plural.
+const perguntaRemover = (n: number) => (n === 1 ? 'Remover esta fatura?' : `Remover as ${numeroLote(n)} faturas selecionadas?`)
+// O nome da fatura nas recusas e na caixinha: o mesmo serviço aparece em várias linhas, então vai
+// com o 1º item dos detalhes e o vencimento ("hostinguer · hadken.com · 31/12/2030"). O mesmo do
+// servidor (routers/faturas.nome_da_fatura).
+const nomeDaFatura = (f: Fatura) => [f.servico, splitDetalhes(f.detalhes)[0], fmtDate(f.data_vencimento)].filter(Boolean).join(' · ')
+
+const rotaFaturas = rotaDeLote<Fatura>({ api, url: '/api/faturas/excluir-varios', idDe: (f) => f.id })
+const selecao = useSelecaoLote<Fatura>({
+  itens: sortedRows,
+  idDe: (f) => f.id,
+  nomeDe: nomeDaFatura,
+  singular: 'fatura',
+  plural: 'faturas',
+  genero: 'a', // "24 faturas · 0 selecionadas", "2 excluídas"
+  total: () => rows.value.length, // o total da lista
+  excluir: {
+    pode: isAdmin,
+    dica: 'Só administrador',
+    lote: rotaFaturas.lote,
+    frase: (l) => perguntaRemover(l.length),
+    lista: false, // a janela lista as marcadas com Serviço, Detalhes, Valor e Vencimento (abaixo)
+  },
+  aoTerminar: () => refresh(),
+})
+
+// O total das marcadas na janela, em centavos (sem valor = zero), e quantas estão sem valor.
+function totalDa(lista: Fatura[]): { reais: string; semValor: number } {
+  let centavos = 0
+  let semValor = 0
+  for (const f of lista) {
+    const n = f.valor == null || f.valor === '' ? NaN : Number(f.valor)
+    if (Number.isNaN(n)) semValor++
+    else centavos += Math.round(n * 100)
+  }
+  const reais = (centavos / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  return { reais: `R$ ${reais}`, semValor }
+}
+
+const totalJanela = computed(() => totalDa(selecao.janelaItens as Fatura[]))
+
+// O recarregar de hoje; agora também limpa a seleção.
+async function recarregar() {
+  selecao.limpar()
+  await refresh()
+}
+
 type Status = { label: string; cls: string }
 function statusOf(f: Fatura): Status {
   const dd = daysUntil(f.data_vencimento)
@@ -207,14 +262,52 @@ function statusOf(f: Fatura): Status {
 <template>
   <div class="space-y-4">
     <RouteTabs :tabs="TABS_CONFIGURACOES" />
+    <!-- M-575: à esquerda, recarregar | + Incluir (branco, no tamanho da barra do molde: abre a
+         janela "Nova fatura" de hoje; o "Nova fatura" da direita saiu); à direita, a peça da
+         M-550: Selecionar todos | lixeira | "24 faturas · 0 selecionadas" ×. Na janela da
+         lixeira, depois da pergunta do "remover" de hoje: as marcadas com Serviço, Detalhes,
+         Valor e Vencimento, o total em R$, o aviso do dinheiro e "Não dá para desfazer." -->
     <div class="flex flex-wrap items-center gap-3">
       <h1 class="text-[22px] font-semibold tracking-[-0.55px]">Faturas</h1>
-      <Button size="sm" variant="ghost" :disabled="loading" @click="refresh">
+      <Button size="sm" variant="ghost" :disabled="loading" data-acao="recarregar" @click="recarregar">
         <RefreshCw class="size-4 mr-1" /> recarregar
       </Button>
-      <Button size="sm" class="ml-auto" @click="openNew">
-        <Plus class="size-4 mr-1" /> Nova fatura
-      </Button>
+      <button v-if="isAdmin" type="button" class="btn btn-sm h-7 py-0" data-acao="incluir" @click="openNew">
+        <Plus class="size-4 mr-1" /> Incluir
+      </button>
+      <SelecaoLoteBarra :selecao="selecao">
+        <template #janela="{ itens }">
+          <div class="max-h-48 overflow-y-auto rounded border" data-faturas-janela>
+            <table class="w-full text-xs">
+              <thead class="sticky top-0 bg-background">
+                <tr class="border-b text-left text-muted-foreground">
+                  <th class="px-2 py-1 font-medium">Serviço</th>
+                  <th class="px-2 py-1 font-medium">Detalhes</th>
+                  <th class="px-2 py-1 text-right font-medium">Valor</th>
+                  <th class="px-2 py-1 font-medium">Vencimento</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="f in itens" :key="f.id" class="border-b last:border-b-0 align-top">
+                  <td class="px-2 py-1 break-words">{{ f.servico }}</td>
+                  <td class="px-2 py-1 break-words">{{ splitDetalhes(f.detalhes).join(', ') || '—' }}</td>
+                  <td class="px-2 py-1 text-right whitespace-nowrap">{{ fmtValor(f.valor) }}</td>
+                  <td class="px-2 py-1 whitespace-nowrap">{{ fmtDate(f.data_vencimento) }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="text-xs" data-texto="total">
+            Total: <span class="font-semibold">{{ totalJanela.reais }}</span>
+            <span v-if="totalJanela.semValor" class="text-muted-foreground"> · {{ numeroLote(totalJanela.semValor) }} sem valor</span>
+          </p>
+          <p
+            class="rounded border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs font-medium text-destructive"
+            data-aviso="dinheiro"
+          >{{ AVISO_DINHEIRO }}</p>
+          <p class="text-xs text-muted-foreground" data-aviso="sem-desfazer">{{ SEM_DESFAZER }}</p>
+        </template>
+      </SelecaoLoteBarra>
     </div>
 
     <p class="text-sm text-muted-foreground">
@@ -223,6 +316,9 @@ function statusOf(f: Fatura): Status {
     </p>
 
     <div v-if="error" class="text-sm text-red-500">erro: {{ error }}</div>
+
+    <!-- M-575: o fim da lixeira — "2 excluídas" e, em vermelho, as recusadas com o motivo. -->
+    <SelecaoLoteResultado :selecao="selecao" />
 
     <!-- Desktop table
          M-242 (02/12/2026): tabela no padrão do tema (.tabela-padrao, globals.css): cabeçalho e
@@ -234,12 +330,15 @@ function statusOf(f: Fatura): Status {
          (saiu a grade [&_th]:border/[&_td]:border): só o traço horizontal e uma moldura, a de fora
          (0,75px, raio 4px). Saíram também o fundo cinza e o alinhamento do cabeçalho, o traço e o
          hover da linha e o cinza das células, que venciam os comuns. Ficam os selos de Status e o
-         "nenhuma fatura". -->
+         "nenhuma fatura".
+         M-575: na frente, a caixinha de seleção (cabeçalho vazio; o clique nela só marca); o
+         Serviço deixou de ser a 1ª coluna, então continua à esquerda pelo text-left. -->
     <div class="hidden md:block rounded border-[0.75px] overflow-x-auto">
       <table class="tabela-padrao w-full text-sm min-w-[700px] border-collapse">
         <thead>
           <tr>
-            <th class="px-3 py-2 whitespace-nowrap">Serviço</th>
+            <th class="px-2 py-2 w-8 whitespace-nowrap" aria-label="Seleção" data-coluna="selecao"></th>
+            <th class="px-3 py-2 whitespace-nowrap text-left">Serviço</th>
             <th class="px-3 py-2 whitespace-nowrap text-left">Detalhes</th>
             <th class="px-3 py-2 whitespace-nowrap">Plano</th>
             <th class="px-3 py-2 whitespace-nowrap">Valor</th>
@@ -254,7 +353,10 @@ function statusOf(f: Fatura): Status {
             class="cursor-pointer"
             @click="openEdit(f)"
           >
-            <td class="px-3 py-2 whitespace-nowrap">{{ f.servico }}</td>
+            <td class="px-2 py-1 text-center" data-coluna="selecao" @click.stop>
+              <SelecaoLoteCaixa :selecao="selecao" :item="f" />
+            </td>
+            <td class="px-3 py-2 whitespace-nowrap text-left">{{ f.servico }}</td>
             <td class="px-3 py-2 text-left align-top">
               <template v-if="splitDetalhes(f.detalhes).length">
                 <div v-for="(d, i) in splitDetalhes(f.detalhes)" :key="i" class="whitespace-nowrap leading-relaxed">{{ d }}</div>
@@ -269,20 +371,23 @@ function statusOf(f: Fatura): Status {
             </td>
           </tr>
           <tr v-if="!loading && rows.length === 0">
-            <td colspan="6" class="px-3 py-6 text-center text-muted-foreground">nenhuma fatura</td>
+            <td colspan="7" class="px-3 py-6 text-center text-muted-foreground">nenhuma fatura</td>
           </tr>
         </tbody>
       </table>
     </div>
 
-    <!-- Mobile cards -->
+    <!-- Mobile cards. M-575: a caixinha no canto de cima à esquerda do cartão (só marca); clicar
+         no resto do cartão abre o "Editar fatura". -->
     <div class="md:hidden space-y-2">
       <div
         v-for="f in sortedRows"
         :key="f.id"
-        class="border rounded-md p-3 space-y-2 hover:bg-muted/20 cursor-pointer"
+        class="relative border rounded-md p-3 pl-8 space-y-2 hover:bg-muted/20 cursor-pointer"
+        :data-cartao="f.id"
         @click="openEdit(f)"
       >
+        <SelecaoLoteCaixa :selecao="selecao" :item="f" canto />
         <div class="flex items-start gap-2">
           <div class="flex-1 min-w-0">
             <div class="font-medium truncate">{{ f.servico }}</div>
@@ -387,16 +492,12 @@ function statusOf(f: Fatura): Status {
           </div>
         </div>
         <div v-if="editErr" class="text-sm text-red-500">erro: {{ editErr }}</div>
+        <!-- M-575: o "remover" saiu daqui (excluir só pela lixeira da barra). -->
         <div class="flex justify-end gap-2">
-          <Button variant="ghost" :disabled="saving" class="text-red-500" @click="removeFatura">
-            <Trash2 class="size-4 mr-1" /> remover
+          <Button variant="ghost" :disabled="saving" @click="editing = null">cancelar</Button>
+          <Button :disabled="saving" @click="saveEdit">
+            {{ saving ? 'salvando…' : 'Salvar' }}
           </Button>
-          <div class="ml-auto flex gap-2">
-            <Button variant="ghost" :disabled="saving" @click="editing = null">cancelar</Button>
-            <Button :disabled="saving" @click="saveEdit">
-              {{ saving ? 'salvando…' : 'Salvar' }}
-            </Button>
-          </div>
         </div>
       </div>
     </div>
