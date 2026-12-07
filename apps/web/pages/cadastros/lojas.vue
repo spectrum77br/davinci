@@ -16,13 +16,29 @@
 // "Cadastros", as duas fileiras e a barra da esquerda — busca "código / ID" (384px, com lupa) |
 // Atualizar | + Novo cadastro | "N cadastro(s)". Saiu o título com o nome da sub-aba. A tabela é a
 // de antes; só a moldura muda.
+// M-555 (Harry 06/12/2026, pedido do dono; regra 18): incluir e excluir como Estoque › Produtos, com
+// a peça comum da M-550 (composables/useSelecaoLote.ts, components/SelecaoLote*.vue), igual nas três
+// sub-abas. Saiu a coluna Ações (lápis e lixeira): na frente de cada linha, a caixinha de seleção
+// (cabeçalho vazio; só marca). Na barra, da esquerda: código / ID | Atualizar | + Incluir (branco; o
+// "+ Novo cadastro" de antes, que sai, com a mesma janela e a mesma trava: só quem edita vê) e, à
+// direita, Selecionar todos | lixeira | "48 contas · 0 selecionadas" (as da busca de agora; o ×
+// limpa). Trocar a busca, o Atualizar e outra sub-aba limpam a seleção. A lixeira abre "Excluir
+// selecionadas" com os vínculos de cada conta, vindos do servidor ("ML jlas2", "sem vínculo"), e o
+// aviso de hoje (irreversível; desfaz os vínculos com as plataformas); o Excluir só liga quando os
+// vínculos chegam. A rota é POST /api/cadastros/excluir-varios (uma para as três): cada conta pela
+// exclusão de hoje; as recusadas continuam marcadas, com o motivo no aviso do fim. Quem inclui é
+// quem edita (`cadastro` › editar, como o POST); quem exclui, o de hoje: a lixeira aparecia para
+// quem edita e o DELETE confere `cadastro` › excluir — aqui, as duas. Editar: um clique no Código
+// (na sub-aba servidor, também no ID) abre a janela do lápis; nas outras células, o duplo clique
+// continua.
 import { ref, computed } from 'vue'
-import { AlertCircle, Loader2, Pencil, Plus, RefreshCw, Search, Trash2, X } from 'lucide-vue-next'
+import { AlertCircle, Loader2, Plus, RefreshCw, Search, X } from 'lucide-vue-next'
 import {
   MARKETPLACES,
   MARKETPLACE_SHORT,
   type Marketplace,
 } from '~/composables/useMarketplaces'
+import { rotaDeLote, useSelecaoLote } from '~/composables/useSelecaoLote'
 
 definePageMeta({
   path: '/cadastros/:aba(lojas-email|lojas-celular|lojas-servidor)',
@@ -79,6 +95,9 @@ const search = ref('')
 const showNew = ref(false)
 
 const canEdit = useCan('cadastro', 'edit')
+// M-555: excluir é o de hoje — a lixeira só aparecia para quem edita e o DELETE confere excluir.
+const canDelete = useCan('cadastro', 'delete')
+const podeExcluir = computed(() => canEdit.value && canDelete.value)
 
 const route = useRoute()
 const subAba = computed<SubAba>(() => {
@@ -126,21 +145,47 @@ const filteredRows = computed(() => {
   return rows
 })
 
-// "1 cadastro" / "48 cadastros": as linhas que estão na tela.
-const contador = computed(() => {
-  const n = filteredRows.value.length
-  return `${n} ${n === 1 ? 'cadastro' : 'cadastros'}`
-})
-
 // Larguras das colunas (px). As 11 plataformas com a mesma; a tabela nunca fica mais estreita que
 // a soma (rola para o lado) e, com mais espaço, as colunas crescem na mesma proporção.
-const LARGURAS = { provedor: 96, codigo: 200, id: 120, plataforma: 110, acoes: 72 }
-const larguraTabela = computed(
-  () => LARGURAS.provedor + LARGURAS.codigo + LARGURAS.id
-    + MARKETPLACES.length * LARGURAS.plataforma + (canEdit.value ? LARGURAS.acoes : 0),
-)
-// Provedor, Código, ID, as plataformas e, para quem edita, Ações.
-const colunas = computed(() => 3 + MARKETPLACES.length + (canEdit.value ? 1 : 0))
+// M-555: saiu Ações (72px); entrou a caixinha de seleção na frente (32px).
+const LARGURAS = { selecao: 32, provedor: 96, codigo: 200, id: 120, plataforma: 110 }
+const larguraTabela = LARGURAS.selecao + LARGURAS.provedor + LARGURAS.codigo + LARGURAS.id
+  + MARKETPLACES.length * LARGURAS.plataforma
+// A caixinha, Provedor, Código, ID e as plataformas.
+const colunas = 4 + MARKETPLACES.length
+
+// ── Excluir várias (M-555, a peça da M-550) ───────────────────────────
+// As linhas da peça são as da tela (sub-aba e busca de agora): "48 contas · 0 selecionadas". O nome
+// na janela e nas recusadas é o Código.
+const lote = rotaDeLote<Row>({
+  api,
+  url: '/api/cadastros/excluir-varios',
+  idDe: (r) => r.cadastro.id,
+  corpo: () => ({ tipo: tipoDaAba.value }),
+})
+const selecao = useSelecaoLote<Row>({
+  itens: filteredRows,
+  idDe: (r) => r.cadastro.id,
+  nomeDe: (r) => r.cadastro.codigo,
+  singular: 'conta',
+  plural: 'contas',
+  genero: 'a',
+  // Trocar a busca ou a sub-aba limpa (a releitura depois de uma ação, não).
+  limparAo: [search, subAba],
+  excluir: {
+    pode: podeExcluir,
+    // Os vínculos de cada conta ("ML jlas2", "sem vínculo"): o Excluir só liga quando chegam.
+    detalhe: lote.detalhe,
+    lote: lote.lote,
+  },
+  // A releitura depois do Excluir (as recusadas continuam marcadas).
+  aoTerminar: () => refresh(),
+})
+// O Atualizar limpa a seleção antes de ler de novo.
+async function atualizar() {
+  selecao.limpar()
+  await refresh()
+}
 
 const companyById = computed(() => {
   const m: Record<string, Company> = {}
@@ -281,15 +326,16 @@ async function submitEdit() {
   }
 }
 
-async function deleteCadastro(cad: CadastroOut) {
-  if (!confirm(`apagar cadastro ${cad.codigo}? esta ação é irreversível.`)) return
-  try {
-    await api(`/api/cadastros/${cad.id}`, { method: 'DELETE' })
-    await refresh()
-  } catch (e: any) {
-    error.value = e?.data?.detail?.code || 'erro'
-  }
+// M-555: o fundo da janela de editar fecha no clique, mas não no 2º clique de um duplo clique (quem
+// ainda dá duplo clique no Código abre a janela com o 1º e o 2º cairia no fundo dela).
+function fecharEdicaoPeloFundo(e: MouseEvent) {
+  if (e.detail > 1) return
+  editing.value = null
 }
+
+// M-555: na sub-aba servidor, o ID também abre a edição (um clique); nas outras, o duplo clique
+// edita o ID na célula, como antes.
+const idAbreEdicao = computed(() => tipoDaAba.value === 'servidor')
 
 const storesByCompanyMk = computed(() => {
   const out: Record<string, StoreOut[]> = {}
@@ -312,30 +358,26 @@ function cap(s: string | null | undefined): string {
   return s.charAt(0).toUpperCase() + s.slice(1)
 }
 
-const editingCell = ref<{ rowId: string; field: 'provedor' | 'codigo' | 'label' } | null>(null)
+// M-555: o Código saiu da edição na célula (um clique nele abre a janela do lápis).
+const editingCell = ref<{ rowId: string; field: 'provedor' | 'label' } | null>(null)
 const cellDraft = ref('')
 
-function startCellEdit(cad: CadastroOut, field: 'provedor' | 'codigo' | 'label') {
+function startCellEdit(cad: CadastroOut, field: 'provedor' | 'label') {
   if (!canEdit.value) return
   editingCell.value = { rowId: cad.id, field }
   cellDraft.value = (cad as any)[field] || ''
 }
 
-function isEditingCell(cad: CadastroOut, field: 'provedor' | 'codigo' | 'label'): boolean {
+function isEditingCell(cad: CadastroOut, field: 'provedor' | 'label'): boolean {
   return editingCell.value?.rowId === cad.id && editingCell.value?.field === field
 }
 
 async function saveCellEdit(cad: CadastroOut) {
   if (!editingCell.value) return
   const field = editingCell.value.field
-  const trimmed = cellDraft.value.trim()
-  const newVal: string | null = field === 'codigo' ? trimmed : (trimmed || null)
+  const newVal: string | null = cellDraft.value.trim() || null
   const current = (cad as any)[field] ?? null
   if (newVal === current) {
-    editingCell.value = null
-    return
-  }
-  if (field === 'codigo' && !newVal) {
     editingCell.value = null
     return
   }
@@ -433,19 +475,32 @@ async function submitResolve() {
             data-campo="busca"
           />
         </div>
-        <button class="btn btn-sm btn-primary h-7 py-0" :disabled="loading" data-acao="atualizar" @click="refresh">
+        <button class="btn btn-sm btn-primary h-7 py-0" :disabled="loading" data-acao="atualizar" @click="atualizar">
           <RefreshCw class="size-4 mr-1" :class="{ 'animate-spin': loading }" /> Atualizar
         </button>
-        <button v-if="canEdit" class="btn btn-sm btn-primary h-7 py-0" data-acao="novo-cadastro" @click="abrirNovo">
-          <Plus class="size-4 mr-1" /> Novo cadastro
+        <!-- M-555: "+ Incluir" branco (o "+ Novo cadastro" de antes: a mesma janela, só de quem edita). -->
+        <button v-if="canEdit" type="button" class="btn btn-sm h-7 py-0" data-acao="incluir" @click="abrirNovo">
+          <Plus class="size-4 mr-1" /> Incluir
         </button>
-        <span class="text-xs text-muted-foreground whitespace-nowrap" data-contador>{{ contador }}</span>
+        <!-- M-555: à direita, a peça da M-550: Selecionar todos | lixeira | "48 contas · 0 selecionadas" ×.
+             Na janela, o aviso de hoje (irreversível; desfaz os vínculos) e, na lista, os vínculos de cada conta. -->
+        <SelecaoLoteBarra :selecao="selecao">
+          <template #janela>
+            <p
+              class="rounded border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+              data-aviso="irreversivel"
+            >Esta ação é irreversível e desfaz os vínculos com as plataformas (os de cada conta estão na lista).</p>
+          </template>
+        </SelecaoLoteBarra>
       </template>
     </CadastrosTopo>
 
     <div v-if="error" class="rounded border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm text-destructive flex items-center gap-2">
       <AlertCircle class="h-4 w-4" /> {{ error }}
     </div>
+
+    <!-- M-555: o fim da lixeira — "2 excluídas" ou "1 excluída; 1 recusada:" e as recusadas com o motivo. -->
+    <SelecaoLoteResultado :selecao="selecao" />
 
     <!-- Linhas da mesma altura (h-8). table-fixed + as larguras do colgroup: as 11 plataformas
          ficam com a mesma largura, tenha a célula o nome que tiver.
@@ -456,25 +511,28 @@ async function submitResolve() {
          o mono e a letra própria das células, que venciam as comuns.
          M-413 (03/12/2026): só a moldura muda — 13px abaixo da barra; a partir de 1024px rola por
          dentro com o cabeçalho parado, até calc(100vh − 290px) e nunca menos de 240px; abaixo
-         disso a página rola (aqui só a rolagem de lado, que as 11 plataformas pedem). -->
+         disso a página rola (aqui só a rolagem de lado, que as 11 plataformas pedem).
+         M-555: sem a coluna Ações; na frente, a caixinha de seleção (32px, cabeçalho vazio; o clique
+         nela só marca). O Provedor continua à esquerda. Um clique no Código (na sub-aba servidor,
+         também no ID) abre a janela do lápis; nas outras células, o duplo clique continua. -->
     <div class="rounded border-[0.75px] overflow-x-auto lg:overflow-auto lg:max-h-[max(240px,calc(100vh-290px))]">
       <table class="tabela-padrao w-full table-fixed text-sm border-collapse" :style="{ minWidth: `${larguraTabela}px` }">
         <colgroup>
+          <col :style="{ width: `${LARGURAS.selecao}px` }" data-coluna="selecao" />
           <col :style="{ width: `${LARGURAS.provedor}px` }" />
           <col :style="{ width: `${LARGURAS.codigo}px` }" />
           <col :style="{ width: `${LARGURAS.id}px` }" />
           <col v-for="mk in MARKETPLACES" :key="mk" :style="{ width: `${LARGURAS.plataforma}px` }" data-coluna="plataforma" />
-          <col v-if="canEdit" :style="{ width: `${LARGURAS.acoes}px` }" />
         </colgroup>
         <thead class="sticky top-0 z-10">
           <tr>
-            <th class="px-2 py-2">Provedor</th>
+            <th class="px-2 py-2" aria-label="Seleção" data-coluna="selecao"></th>
+            <th class="px-2 py-2 text-left">Provedor</th>
             <th class="px-2 py-2">Código</th>
             <th class="px-2 py-2">ID</th>
             <th v-for="mk in MARKETPLACES" :key="mk" class="px-2 py-2">
               {{ MARKETPLACE_SHORT[mk] }}
             </th>
-            <th v-if="canEdit" class="px-2 py-2">Ações</th>
           </tr>
         </thead>
         <tbody>
@@ -484,7 +542,10 @@ async function submitResolve() {
             </td>
           </tr>
           <tr v-for="row in filteredRows" :key="row.cadastro.id" class="h-8" :data-cadastro="row.cadastro.codigo">
-            <td class="px-2 py-1">
+            <td class="px-2 py-1 text-center" data-coluna="selecao" @click.stop>
+              <SelecaoLoteCaixa :selecao="selecao" :item="row" />
+            </td>
+            <td class="px-2 py-1 text-left">
               <input
                 v-if="isEditingCell(row.cadastro, 'provedor')"
                 v-model="cellDraft"
@@ -502,21 +563,15 @@ async function submitResolve() {
               >{{ row.cadastro.provedor || '—' }}</span>
             </td>
             <td class="px-2 py-1">
-              <input
-                v-if="isEditingCell(row.cadastro, 'codigo')"
-                v-model="cellDraft"
-                v-focus
-                class="h-6 w-full rounded border border-transparent bg-transparent px-1 text-xs focus:border-input focus:outline-none text-center"
-                @blur="saveCellEdit(row.cadastro)"
-                @keydown.enter.prevent="saveCellEdit(row.cadastro)"
-                @keydown.esc.prevent="cancelCellEdit"
-              />
-              <span
-                v-else
-                class="block truncate"
-                :title="canEdit ? `${row.cadastro.codigo} — duplo-clique para editar` : row.cadastro.codigo"
-                @dblclick="startCellEdit(row.cadastro, 'codigo')"
-              >{{ row.cadastro.codigo }}</span>
+              <button
+                v-if="canEdit"
+                type="button"
+                class="block w-full truncate cursor-pointer hover:underline"
+                :title="`${row.cadastro.codigo} — clique para editar`"
+                data-acao="editar"
+                @click="openEdit(row.cadastro)"
+              >{{ row.cadastro.codigo }}</button>
+              <span v-else class="block truncate" :title="row.cadastro.codigo">{{ row.cadastro.codigo }}</span>
             </td>
             <td class="px-2 py-1">
               <input
@@ -528,6 +583,14 @@ async function submitResolve() {
                 @keydown.enter.prevent="saveCellEdit(row.cadastro)"
                 @keydown.esc.prevent="cancelCellEdit"
               />
+              <button
+                v-else-if="idAbreEdicao && canEdit"
+                type="button"
+                class="block w-full truncate cursor-pointer hover:underline"
+                :title="`${row.cadastro.label || '—'} — clique para editar`"
+                data-acao="editar-id"
+                @click="openEdit(row.cadastro)"
+              >{{ row.cadastro.label || '—' }}</button>
               <span
                 v-else
                 class="block truncate"
@@ -563,28 +626,6 @@ async function submitResolve() {
                     <X class="size-3" />
                   </button>
                 </div>
-              </div>
-            </td>
-            <td v-if="canEdit" class="px-1 py-1 whitespace-nowrap">
-              <div class="flex gap-0.5 justify-center">
-                <button
-                  type="button"
-                  class="p-1 text-muted-foreground hover:text-foreground hover:bg-muted rounded"
-                  title="editar campos"
-                  data-acao="editar"
-                  @click="openEdit(row.cadastro)"
-                >
-                  <Pencil class="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  class="p-1 text-destructive hover:bg-destructive/10 rounded"
-                  title="apagar cadastro"
-                  data-acao="excluir"
-                  @click="deleteCadastro(row.cadastro)"
-                >
-                  <Trash2 class="h-3.5 w-3.5" />
-                </button>
               </div>
             </td>
           </tr>
@@ -656,7 +697,7 @@ async function submitResolve() {
       </div>
     </div>
 
-    <div v-if="editing" class="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4" @click.self="editing = null">
+    <div v-if="editing" class="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4" @click.self="fecharEdicaoPeloFundo">
       <div class="bg-background border rounded-lg w-full max-w-2xl p-5 space-y-4 max-h-[90vh] overflow-auto">
         <div class="flex items-center">
           <h2 class="text-lg font-semibold">Editar cadastro</h2>

@@ -184,7 +184,8 @@ function fileiras(h) {
     // Categoria de venda também ("+ Incluir" branco no lugar do + Novo cadastro, desligado para quem
     // não é administrador, e a peça dela à direita). Juntas: o + Novo cadastro saiu das sete.
     'pages/cadastro-produtos.vue': { novo: 'isAdmin', lote551: true, incluirVenda: true, barra: ['layout', 'excel', 'atualizar', 'incluir'], moldura: 'max-w-3xl' },
-    'pages/cadastros/lojas.vue': { novo: 'canEdit', barra: ['busca', 'atualizar', 'novo-cadastro', 'contador'], moldura: null },
+    // M-555: + Incluir (branco) no lugar do + Novo cadastro e, à direita, a peça da M-550 (o contador é dela).
+    'pages/cadastros/lojas.vue': { novo: 'canEdit', lote555: true, barra: ['busca', 'atualizar', 'incluir', 'selecao'], moldura: null },
     // M-552: + Incluir (branco) no lugar do + Novo cadastro e a peça da M-550 à direita.
     'pages/cadastro-centro-custo.vue': { novo: 'isAdmin', lote552: true, barra: ['atualizar', 'incluir'], moldura: 'max-w-3xl' },
     // M-543: + Incluir (branco) no lugar do + Novo cadastro; a seleção à direita; moldura de 1152px.
@@ -203,7 +204,7 @@ function fileiras(h) {
     assert.equal(subabas.length, 12, '12 sub-abas')
     assert.deepEqual([...subabas].sort(), [...doPedido].sort(), 'as 14 menos Marcas e Redes sociais')
   }
-  for (const [rel, { novo, incluir, lote551, lote552, incluirVenda, barra, moldura }] of Object.entries(PAGINAS)) {
+  for (const [rel, { novo, incluir, lote551, lote552, lote555, incluirVenda, barra, moldura }] of Object.entries(PAGINAS)) {
     const fonte = ler(rel)
     const { descriptor } = parse(fonte)
     const t = descriptor.template.content
@@ -215,14 +216,14 @@ function fileiras(h) {
     // símbolos de hoje; o + Novo cadastro só de quem pode.
     const b = t.slice(t.indexOf('<template #barra>'), t.indexOf('</template>', t.indexOf('<template #barra>')))
     assert.ok(b.length > 0, `${rel}: a barra no topo`)
-    const marca = { layout: 'data-acao="layout"', excel: 'data-acao="excel"', atualizar: 'data-acao="atualizar"', 'novo-cadastro': 'data-acao="novo-cadastro"', incluir: 'data-acao="incluir"', busca: 'data-campo="busca"', contador: 'data-contador' }
+    const marca = { layout: 'data-acao="layout"', excel: 'data-acao="excel"', atualizar: 'data-acao="atualizar"', 'novo-cadastro': 'data-acao="novo-cadastro"', incluir: 'data-acao="incluir"', busca: 'data-campo="busca"', contador: 'data-contador', selecao: '<SelecaoLoteBarra :selecao="selecao">' }
     const pos = barra.map((k) => b.indexOf(marca[k]))
     assert.ok(pos.every((x, k) => x > 0 && (k === 0 || x > pos[k - 1])), `${rel}: ${barra.join(' | ')}`)
     for (const btn of b.slice(0, b.indexOf('<PopoverPortal>') > 0 ? b.indexOf('<PopoverPortal>') : undefined).match(/<button\b[^>]*>/g)) {
       assert.match(btn, /class="btn btn-sm (btn-primary )?h-7 py-0"/, `${rel}: botão de 28px (12px/500): ${btn}`)
     }
     assert.match(b, /class="btn btn-sm btn-primary h-7 py-0"[^>]*data-acao="atualizar"[^>]*>\s*<RefreshCw class="size-4 mr-1"[^>]*\/> Atualizar/, `${rel}: Atualizar cheio, com o símbolo de hoje`)
-    if (lote551 || lote552) {
+    if (lote551 || lote552 || lote555) {
       let direita
       if (lote552) {
         // M-552: "+ Incluir" branco, à vista de todos (para quem não é administrador, desligado com a
@@ -232,6 +233,12 @@ function fileiras(h) {
         assert.doesNotMatch(b, /novo-cadastro|Novo cadastro/, `${rel}: saiu o + Novo cadastro`)
         direita = b.indexOf('<SelecaoLoteBarra :selecao="selecao" class="mr-[max(0px,calc(100%_-_48rem))]">')
         assert.ok(direita > b.indexOf('data-acao="incluir"'), `${rel}: a seleção à direita, depois dos botões`)
+      } else if (lote555) {
+        // M-555: "+ Incluir" branco, só de quem edita (como o + Novo cadastro de antes, que saiu); à
+        // direita, só a barra da peça da M-550 (Selecionar todos | lixeira | contador), na largura da tela.
+        assert.match(b, new RegExp(`<button v-if="${novo}" type="button" class="btn btn-sm h-7 py-0" data-acao="incluir"[^>]*>\\s*<Plus class="size-4 mr-1" \\/> Incluir`), `${rel}: + Incluir só de quem pode`)
+        assert.doesNotMatch(b, /data-acao="novo-cadastro"|\/> Novo cadastro|data-contador/, `${rel}: saiu o + Novo cadastro e o contador de antes`)
+        direita = b.indexOf(marca.selecao)
       } else {
         // M-551: "+ Incluir" branco nas seis sub-abas de produtos (para quem não é administrador,
         // desligado com a dica); à direita, a barra da peça da M-550, terminando na borda da tabela
