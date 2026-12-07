@@ -7,6 +7,9 @@
 // 04/12/2026 (M-447): o Banco é escolhido no menu da célula, pela lista da aba Banco.
 // 04/12/2026 (M-470): a ordem das colunas, arrastando a linha no Layout ▾ (com o composable de
 // verdade, composables/useOrdemColunas.ts; as regras dele em tests/ordem-colunas.cjs).
+// 06/12/2026 (M-576): sem a coluna Ações; a caixinha de seleção na 1ª coluna e "+ Incluir" no lugar
+// do "Nova linha", com a peça de verdade da M-550 (composables/useSelecaoLote.ts; aqui a barra e a
+// caixinha são de mentira — o desenho e a exclusão de várias, no DOM, em tests/consorcio-lote-m576.cjs).
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -47,6 +50,10 @@ function pecaDaOrdem(montados, saidas, armazem) {
   new Function('exports', 'require', 'localStorage', fonteDaOrdem)(exportados, requerer, armazem)
   return exportados
 }
+// A seleção (M-576): a peça comum de verdade.
+const pecaDaSelecao = {}
+new Function('exports', 'require', transpilar(fs.readFileSync(path.resolve(__dirname, '../composables/useSelecaoLote.ts'), 'utf8'), ts.ModuleKind.CommonJS))(
+  pecaDaSelecao, (n) => { if (n === 'vue') return vue; throw new Error(`import inesperado: ${n}`) })
 
 // O template vira função de desenhar; os nomes que ele usa saem do script.
 const desenho = compileTemplate({ source: tpl, filename, id: 'consorcio' })
@@ -65,7 +72,7 @@ const semNuxt = script
   .replace(/^await load\(\)$/m, '')
 assert.doesNotMatch(semNuxt, /useApi|useAuthStore|definePageMeta|await load\(\)/)
 const EXPORTA = [...new Set([
-  ...NOMES_DO_TEMPLATE, 'load', 'rows', 'scheduleSave', 'persist', 'removeRow', 'imposto7', 'imposto1Automatico', 'creditoLiquido',
+  ...NOMES_DO_TEMPLATE, 'load', 'rows', 'scheduleSave', 'persist', 'nomeDaLinha', 'fraseExcluir', 'imposto7', 'imposto1Automatico', 'creditoLiquido',
   'devedor', 'finalizado', 'lerNumero', 'empresaDaLinha', 'passaNaBusca', 'gravarAntesDeSair', 'digitando', 'COLUNAS',
 ])]
 const DE_FORA = { ...vue, ...lib }
@@ -73,6 +80,7 @@ delete DE_FORA.default
 const NOMES_DE_FORA = [...new Set([...script.matchAll(/^import \{([^}]*)\} from '(?:vue|~\/lib\/\w+|~\/composables\/\w+)'$/gm)]
   .flatMap((m) => m[1].split(',').map((n) => n.trim()).filter((n) => n && !n.startsWith('type '))))].filter((n) => !/^on[A-Z]/.test(n))
 assert.ok(NOMES_DE_FORA.includes('useOrdemColunas'), 'a tela usa a peça comum')
+assert.ok(NOMES_DE_FORA.includes('useSelecaoLote') && NOMES_DE_FORA.includes('rotaDeLote'), 'e a peça da seleção (M-576)')
 const montar = new Function('api', 'auth', 'confirm', 'localStorage', 'window', 'document', 'onMounted', 'onBeforeUnmount', ...NOMES_DE_FORA,
   `${transpilar(semNuxt, ts.ModuleKind.ESNext)}\nreturn { ${EXPORTA.join(', ')} }`)
 
@@ -92,6 +100,11 @@ function pagina(dados, { auth = ADMIN, guardado = {} } = {}) {
   let novo = 100
   const api = async (url, opts = {}) => {
     chamadas.push({ url, method: opts.method || 'GET', body: opts.body })
+    if (opts.method === 'POST' && url === '/api/financeiro/consorcio/excluir-varios') { // M-576
+      const ids = opts.body.ids
+      servidor.dados = servidor.dados.filter((r) => !ids.includes(r.id))
+      return { excluidos: ids, recusados: [], notas: [] }
+    }
     if (opts.method === 'POST') return linha({ id: String(novo++), emp: '', alienacao: '' })
     if (opts.method === 'PATCH') return (await servidor.aoGravar?.(opts.body)) ?? {}
     if (opts.method) return {}
@@ -102,8 +115,8 @@ function pagina(dados, { auth = ADMIN, guardado = {} } = {}) {
   }
   const armazem = { getItem: (k) => guardado[k] ?? null, setItem: (k, v) => { guardado[k] = v }, removeItem: (k) => { delete guardado[k] } }
   const janela = { addEventListener() {}, removeEventListener() {} }
-  const fora = { ...DE_FORA, ...pecaDaOrdem(montados, saidas, armazem) }
-  const p = montar(api, auth, () => true, armazem, janela, documento, (f) => montados.push(f), (f) => saidas.push(f), ...NOMES_DE_FORA.map((n) => fora[n]))
+  const fora = { ...DE_FORA, ...pecaDaOrdem(montados, saidas, armazem), ...pecaDaSelecao }
+  const p = montar(api, auth, () => { throw new Error('a tela não usa mais o confirm() do navegador') }, armazem, janela, documento, (f) => montados.push(f), (f) => saidas.push(f), ...NOMES_DE_FORA.map((n) => fora[n]))
   return {
     p, chamadas, guardado, servidor,
     patches: () => chamadas.filter((c) => c.method === 'PATCH'),
@@ -142,7 +155,11 @@ async function desenhar(p) {
   const app = vue.createSSRApp({ setup: () => Object.fromEntries(NOMES_DO_TEMPLATE.map((n) => [n, p[n]])), render: modulo.render })
   for (const n of ['PopoverRoot', 'PopoverPortal', 'PopoverContent']) app.component(n, passa(n))
   app.component('PopoverTrigger', { inheritAttrs: false, render() { return this.$slots.default?.() ?? vue.h('button', this.$attrs) } })
-  for (const n of ['ChevronDown', 'Plus', 'RefreshCw', 'Search', 'Trash2']) app.component(n, { render: () => null })
+  for (const n of ['ChevronDown', 'Plus', 'RefreshCw', 'Search']) app.component(n, { render: () => null })
+  // M-576: a peça da seleção, só a marca de onde ela fica (o desenho dela: tests/consorcio-lote-m576.cjs).
+  app.component('SelecaoLoteBarra', { props: ['selecao'], render() { return vue.h('div', { 'data-selecao': '' }, this.selecao.contador) } })
+  app.component('SelecaoLoteCaixa', { props: ['selecao', 'item'], render() { return vue.h('span', { 'data-caixa-selecao': this.item.id }) } })
+  app.component('SelecaoLoteResultado', { props: ['selecao'], render: () => null })
   app.component('PageHeader', { props: ['title'], render() { return vue.h('h1', this.title) } })
   return renderToString(app)
 }
@@ -551,12 +568,17 @@ const LARGURAS = [72, 96, 72, 52, 52, 88, 92, 64, 92, 84, 84, 84, 96, 80, 80, 96
   c.campo.validity.badInput = false
   p.gravarAntesDeSair()
   assert.deepEqual(patches().map((x) => x.body), [{ atualizado: null }])
-  // Excluir a linha com edição pendente não manda PATCH depois.
+  // Excluir a linha com edição pendente (M-576: pela lixeira da barra) não manda PATCH depois.
   chamadas.length = 0
-  p.scheduleSave(p.rows.value[2], 'obs', 'x')
-  await p.removeRow(p.rows.value[2])
+  const sai = p.rows.value[2]
+  p.scheduleSave(sai, 'obs', 'x')
+  p.selecao.alternar(sai)
+  await p.selecao.abrir(p.selecao.excluir)
+  await p.selecao.confirmar()
   await dormir(650)
-  assert.deepEqual(chamadas.map((x) => x.method), ['DELETE'])
+  assert.deepEqual(chamadas.map((x) => [x.method, x.url]), [['POST', '/api/financeiro/consorcio/excluir-varios'], ['GET', '/api/financeiro/consorcio']])
+  assert.deepEqual(chamadas[0].body, { ids: [sai.id], confirmados: [], vistos: {} })
+  assert.deepEqual(p.rows.value.map((r) => r.id), ['1', '2', '4'])
   // Os de antes (grafias, contas) seguem: a falha de gravar avisa.
   servidor.aoGravar = () => { throw new Error('x') }
   celula(p, '4', 'nf').digitar('NF 11')
@@ -612,17 +634,18 @@ const LARGURAS = [72, 96, 72, 52, 52, 88, 92, 64, 92, 84, 84, 84, 96, 80, 80, 96
     // Menu: a lista inteira (a escondida também); cabeçalho e células: as visíveis, nessa ordem.
     assert.deepEqual(doMenu(h1), guardada)
     const cabecalho = entre(h1, '<thead', '</thead>')
-    assert.deepEqual(textos(cabecalho, 'th'), [...visiveis.map(nomeDe), '']) // a lixeira por último
+    assert.deepEqual(textos(cabecalho, 'th'), ['', ...visiveis.map(nomeDe)]) // M-576: a caixinha em 1º, sem a lixeira
     assert.deepEqual([...cabecalho.matchAll(/style="width:(\d+)px;[^"]*"[^>]*data-coluna="(\w+)"/g)].map((m) => [m[2], Number(m[1])]),
       visiveis.map((x) => [x, LARGURAS[CHAVES.indexOf(x)]]))
     const linhasTabela = entre(h1, '<tbody', '</tbody>').split('<tr').slice(1)
     assert.equal(linhasTabela.length, 4)
     for (const tr of linhasTabela) {
       assert.deepEqual([...tr.matchAll(/data-celula="(\w+)"/g)].map((m) => m[1]), visiveis)
-      assert.ok(tr.lastIndexOf('data-celula=') < tr.indexOf('title="Excluir linha"'), 'a lixeira no fim')
+      assert.ok(tr.indexOf('data-coluna="selecao"') < tr.indexOf('data-celula='), 'a caixinha em 1º')
+      assert.ok(!tr.includes('Excluir linha'), 'sem a lixeira')
     }
     // Cada uma com o alinhamento de hoje (só a Observação à esquerda), agora em 1º.
-    const alinhadas1 = [...h1.matchAll(/<(th|td) class="[^"]*\btext-(left|center)\b[^"]*"[^>]*data-(?:coluna|celula)="(\w+)"/g)]
+    const alinhadas1 = [...h1.matchAll(/<(th|td) class="[^"]*\btext-(left|center)\b[^"]*"[^>]*data-(?:coluna|celula)="(\w+)"/g)].filter((m) => m[3] !== 'selecao')
     assert.equal(alinhadas1.length, 17 * 5)
     for (const m of alinhadas1) assert.equal(m[2], m[3] === 'obs' ? 'left' : 'center', m[3])
     // A ordem não acende o Layout.
@@ -645,7 +668,7 @@ const LARGURAS = [72, 96, 72, 52, 52, 88, 92, 64, 92, 84, 84, 84, 96, 80, 80, 96
     assert.deepEqual(o.guardado, { 'consorcio.colunasOcultas': 'nf' })
     assert.deepEqual([o.p.colunasOcultas.value, o.p.filtros.emp.desmarcadas, o.p.layoutLigado.value], [['nf'], ['KIA'], true])
     const h2 = await desenhar(o.p)
-    assert.deepEqual(textos(entre(h2, '<thead', '</thead>'), 'th'), [...NOMES.filter((n) => n !== 'NF'), ''])
+    assert.deepEqual(textos(entre(h2, '<thead', '</thead>'), 'th'), ['', ...NOMES.filter((n) => n !== 'NF')])
     assert.deepEqual(doMenu(h2), CHAVES)
 
     // Marcar, desmarcar, Marcar todas e Limpar não mexem na ordem (nem na guardada).
@@ -671,7 +694,7 @@ const LARGURAS = [72, 96, 72, 52, 52, 88, 92, 64, 92, 84, 84, 84, 96, 80, 80, 96
   const t = pagina(dados)
   await t.p.load()
   let h = await desenhar(t.p)
-  assert.deepEqual(textos(entre(h, '<thead', '</thead>'), 'th'), [...NOMES, ''])
+  assert.deepEqual(textos(entre(h, '<thead', '</thead>'), 'th'), ['', ...NOMES])
   assert.deepEqual([...entre(h, '<thead', '</thead>').matchAll(/style="width:(\d+)px;min-width:(\d+)px;?"/g)].map((m) => [Number(m[1]), Number(m[2])]), LARGURAS.map((l) => [l, l]))
   // A coluna cresce com o valor (R$ 10.024,00 saía "R$ 10.024,…"); só Banco e Observação cortam.
   assert.doesNotMatch(tpl, /table-fixed/)
@@ -681,7 +704,7 @@ const LARGURAS = [72, 96, 72, 52, 52, 88, 92, 64, 92, 84, 84, 84, 96, 80, 80, 96
   }
   assert.match(h, /<th[^>]*title="Em branco calcula sozinho \(1% do crédito, em cinza\)\. Digite 0 para zerar\."[^>]*>Imposto 1%</)
   // Tudo no centro por classe, menos a Observação (título e células).
-  const alinhadas = (tag) => [...h.matchAll(new RegExp(`<${tag} class="[^"]*\\btext-(left|center)\\b[^"]*"[^>]*data-(?:coluna|celula)="(\\w+)"`, 'g'))]
+  const alinhadas = (tag) => [...h.matchAll(new RegExp(`<${tag} class="[^"]*\\btext-(left|center)\\b[^"]*"[^>]*data-(?:coluna|celula)="(\\w+)"`, 'g'))].filter((m) => m[2] !== 'selecao')
   for (const tag of ['th', 'td']) {
     assert.equal(alinhadas(tag).length, 18 * (tag === 'th' ? 1 : 4))
     for (const m of alinhadas(tag)) assert.equal(m[1], m[2] === 'obs' ? 'left' : 'center', m[2])
@@ -694,8 +717,12 @@ const LARGURAS = [72, 96, 72, 52, 52, 88, 92, 64, 92, 84, 84, 84, 96, 80, 80, 96
   assert.match(linhaDe(1), /value="10000,00"/)
   assert.equal((linhaDe(1).match(/<(input|select)\b/g) || []).length, 13) // e o Banco, que abre o menu
   assert.match(h, /placeholder="Buscar por grupo, cota, empresa, NF ou observação\.\.\."/)
-  assert.deepEqual(textos(entre(h, 'data-barra-consorcio', '<table'), 'button').filter((x) => ['Layout', 'Atualizar', 'Nova linha'].includes(x)), ['Layout', 'Atualizar', 'Nova linha'])
-  for (const fora of ['Recarregar', 'Limpar filtros', 'Todas<', 'Bling', '4 linhas']) assert.ok(!h.includes(fora), fora)
+  assert.deepEqual(textos(entre(h, 'data-barra-consorcio', '<table'), 'button').filter((x) => ['Layout', 'Atualizar', 'Incluir', 'Nova linha'].includes(x)), ['Layout', 'Atualizar', 'Incluir'])
+  for (const fora of ['Recarregar', 'Limpar filtros', 'Todas<', 'Bling', '4 linhas<']) assert.ok(!h.includes(fora), fora)
+  for (const fora of ['Nova linha', 'Excluir linha']) assert.ok(!h.replace(/<!--[\s\S]*?-->/g, '').includes(fora), fora) // M-576
+  // M-576: o contador da peça, à direita da barra; a caixinha na frente de cada linha.
+  assert.match(entre(h, 'data-barra-consorcio', '<table'), /<div data-selecao>4 linhas · 0 selecionadas<\/div>/)
+  assert.equal((entre(h, '<tbody', '</tbody>').match(/<td class="h-\[34px\] px-2 py-0 text-center" data-coluna="selecao"><span data-caixa-selecao="\w+"><\/span><\/td>/g) || []).length, 4)
   // Layout: 18 caixinhas na ordem da tabela; "Filtrar" em 11. Sem ordem guardada, a de fábrica;
   // cada linha com a alça (M-470) antes do label, fora dele.
   const itens = h.split('data-layout-item="').slice(1)
@@ -716,8 +743,9 @@ const LARGURAS = [72, 96, 72, 52, 52, 88, 92, 64, 92, 84, 84, 84, 96, 80, 80, 96
   t.p.mostrarColuna('credito', false)
   h = await desenhar(t.p)
   assert.match(h, /<td colspan="17"/)
-  assert.deepEqual(textos(entre(h, '<thead', '</thead>'), 'th').slice(0, 2), ['Empresa', 'Grupo'])
-  // Sem excluir: sem a lixeira. Sem editar: só texto, sem campo e sem Nova linha.
+  assert.deepEqual(textos(entre(h, '<thead', '</thead>'), 'th').slice(0, 3), ['', 'Empresa', 'Grupo'])
+  // Sem excluir: sem a lixeira (M-576: a da barra fica desligada, tests/consorcio-lote-m576.cjs).
+  // Sem editar: só texto, sem campo e sem + Incluir.
   const perm = (edit) => ({ isAdmin: false, user: { permissions: { financeiro_consorcio: { view: true, edit } } } })
   for (const [edit, campos] of [[true, 13 * 4], [false, 0]]) {
     const q = pagina(dados, { auth: perm(edit) })
@@ -727,8 +755,8 @@ const LARGURAS = [72, 96, 72, 52, 52, 88, 92, 64, 92, 84, 84, 84, 96, 80, 80, 96
     assert.equal((tabela.match(/<(input|select)\b/g) || []).length, campos)
     assert.equal((tabela.match(/data-acao="banco"/g) || []).length, edit ? 4 : 0)
     assert.ok(!tabela.includes('Excluir linha'))
-    assert.equal(h.includes('data-acao="nova-linha"'), edit)
-    assert.equal(textos(entre(h, '<thead', '</thead>'), 'th').length, 18)
+    assert.equal(h.includes('data-acao="incluir"'), edit)
+    assert.equal(textos(entre(h, '<thead', '</thead>'), 'th').length, 19) // a caixinha (desligada) e as 18
     assert.ok(reais(tabela).includes('R$ 10.000,00'))
   }
 
