@@ -160,14 +160,51 @@ async def gravar(session: AsyncSession, banco: Banco, campos: dict[str, Any]) ->
     return apelido
 
 
+async def _onde_em_uso(session: AsyncSession, banco_id: UUID) -> str:
+    """Onde o banco está em uso, como o 409 da exclusão conta: "2 contas e 1 cota do Consórcio"
+    (as contas arquivadas também; a parte com zero sai); "" quando ninguém usa."""
+    contas = await _em_uso(session, StoreInfo.banco_id, banco_id, "conta")
+    cotas = await _em_uso(session, FinanceiroConsorcio.banco_id, banco_id, "cota")
+    partes = [contas, f"{cotas} do Consórcio" if cotas else ""]
+    return " e ".join(p for p in partes if p)
+
+
 async def excluir(session: AsyncSession, banco_id: UUID) -> None:
+    """A exclusão de UM banco (o DELETE e cada item do excluir vários da M-554): o commit é o
+    último passo, e o RESTRICT das contas e das cotas segura o banco em uso."""
     await session.delete(await obter(session, banco_id))
     try:
         await session.commit()
     except IntegrityError:  # o RESTRICT das contas e das cotas (M-438)
         await session.rollback()
-        contas = await _em_uso(session, StoreInfo.banco_id, banco_id, "conta")
-        cotas = await _em_uso(session, FinanceiroConsorcio.banco_id, banco_id, "cota")
-        partes = [contas, f"{cotas} do Consórcio" if cotas else ""]
-        onde = " e ".join(p for p in partes if p) or "outro cadastro"
+        onde = await _onde_em_uso(session, banco_id) or "outro cadastro"
         raise HTTPException(409, f"Banco em uso em {onde}; troque antes de excluir") from None
+
+
+# ---------------------------------------------------------------- M-554: excluir vários
+
+SEM_USO = "sem uso"
+
+
+async def uso_para_excluir(session: AsyncSession, banco_id: UUID) -> str:
+    """M-554: o detalhe da janela "Excluir selecionados": "em uso em 2 contas e 1 cota do
+    Consórcio" (a contagem do 409, sem o "Banco" do começo) ou "sem uso". Só lê: nada sai, nada
+    fica preso."""
+    if await session.get(Banco, banco_id) is None:
+        raise HTTPException(404, "Banco não encontrado")
+    onde = await _onde_em_uso(session, banco_id)
+    return f"em uso em {onde}" if onde else SEM_USO
+
+
+async def nomes_para_lote(session: AsyncSession, ids: Sequence[str]) -> dict[str, str]:
+    """M-554: "Itaú de alfa" (banco de empresa, como a pergunta da lixeira de hoje) de cada id que
+    existe; nunca a agência nem a conta."""
+    validos = {u: id_ for id_ in ids if (u := ler_uuid(id_)) is not None}
+    if not validos:
+        return {}
+    linhas = await session.execute(
+        select(Banco.id, Banco.banco, Company.apelido)
+        .join(Company, Company.id == Banco.company_id)
+        .where(Banco.id.in_(validos))
+    )
+    return {validos[i]: f"{banco} de {apelido}" for i, banco, apelido in linhas.tuples()}
