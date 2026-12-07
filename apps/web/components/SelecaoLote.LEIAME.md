@@ -100,19 +100,26 @@ não abre a edição.
 | `pode`, `dica` | a permissão de hoje (ref/função) e a dica de hoje ("Só administrador") |
 | `titulo`, `frase(itens, detalhes)`, `lista` | a janela; `lista: false` se a frase já diz os nomes |
 | `botao`, `verbo`, `andando` | "Excluir"; o resultado vem do rótulo (Arquivar → "arquivadas", Desabilitar → "desabilitados"); troque com `verbo: 'removid'` |
-| `detalhe(itens)` | opcional: `{ id: 'em uso em 3 produtos' }` ou `{ id: { texto, …dados da tela } }`. Com ele, o botão só liga quando chega |
+| `resposta` | a chave dos que passaram na resposta da rota, se não for `feitos`, `excluidos` ou o verbo sem acento + "os" (`arquivados`, `inativados`, `desabilitados`). Nenhuma outra lista da resposta conta como feita |
+| `detalhe(itens)` | opcional: `{ id: 'em uso em 3 produtos' }` ou `{ id: { texto, …dados da tela } }`. Com ele, o botão só liga quando chega. A consulta que falhou num item: `detalheFalhouLote(motivo)` (mostra o motivo, não confirma) |
 | `podeConfirmar()` | a condição extra da tela (campo EXCLUIR preenchido, situação escolhida) |
 | `aoAbrir(itens)` | zera o campo/menu da tela a cada janela nova |
 | `lote(ids, ctx)` | a rota de lote (`rotaDeLote(...).lote`) |
-| `umPorUm(item, { detalhe, detalheVisto })` | sem rota de lote: a ação de hoje de UM item; erro = recusa; `{ nota }` = feito com nota |
-| `executar(itens, ctx)` | a tela faz tudo (ex. um pedido por grupo) e devolve a resposta do contrato |
+| `umPorUm(item, { detalhe, detalheVisto })` | sem rota de lote: a ação de hoje de UM item; erro = recusa; `{ nota }` = feito com nota. **Chame o `api` direto**: a função da tela que pega o erro e só mostra (sem relançar) faz a peça contar o item como excluído |
+| `executar(itens, ctx)` | a tela faz tudo (ex. um pedido por grupo) e devolve a resposta do contrato. Pegue o erro de **cada** linha e devolva o parcial: se `executar` levantar, todos contam como recusados (mesmo os que já saíram) |
 | `andamento` | "Excluindo 2 de 5…" (item por item; no `executar`, `ctx.aoAndar(n, total)`) |
 
 A confirmação extra por item de hoje (ex. "tag em uso: confirmar") **só** vale para o item cujo
-detalhe a janela mostrou: no lote vai `confirmados` (o `rotaDeLote` manda sozinho); no item por item,
-`detalheVisto`. Nunca por padrão.
+detalhe a janela mostrou: no lote vão `confirmados` e `vistos` (id → o texto mostrado; o `rotaDeLote`
+manda sozinho); no item por item, `detalheVisto`. Nunca por padrão, e nunca para o item cuja consulta
+falhou (o recusado do "só conferir" aparece com o motivo, mas não confirma). Para exigir a MESMA
+contagem (M-551, tag em uso), o servidor compara: `body.confirmado(id_, detalhe=await conferir_um(id_))`.
 
 Até 1.000 de uma vez: acima, a janela avisa e o botão não liga (e o servidor recusa todos).
+
+A janela lista só o que continua marcado: se a seleção perde uma linha com a janela aberta (a volta
+do navegador troca a sub-aba, a releitura tira a linha), ela sai da janela; sem nenhuma, a janela
+fecha. O foco vai para a janela ao abrir (Esc fecha, o Tab não sai dela) e volta à lixeira.
 
 ## 2. No servidor (a rota de lote)
 
@@ -131,7 +138,9 @@ async def excluir_varios_cadastros(
         return f"em uso em {uso.produtos} produtos" if uso.produtos else "sem uso"
 
     async def fazer_um(id_: str) -> None:               # a exclusão de UM item de hoje
-        await _excluir_um(session, id_uuid(id_), confirmar=body.confirmado(id_))
+        # a confirmação extra só com o MESMO detalhe que a janela mostrou (ex. a contagem da tag)
+        confirmar = body.confirmado(id_, detalhe=await conferir_um(id_))
+        await _excluir_um(session, id_uuid(id_), confirmar=confirmar)
 
     return await responder_lote(
         body, fazer_um=fazer_um, conferir_um=conferir_um, sessao=session,
@@ -144,9 +153,14 @@ async def excluir_varios_cadastros(
   para uma função e chame dos dois lados.
 - Recusa = `HTTPException` (o motivo é `detail.mensagem`/`message`, o texto, ou a frase do código).
   `fazer_um` que devolve texto = feito com nota ("já estava inativa", "não encontrada").
-- Com `sessao`: commit por item que passou, rollback em cada recusa/erro — o item sai inteiro ou não
-  sai; os outros seguem. Histórico/Auditoria: o gatilho marca cada transação da pessoa, então fica
-  igual ao de hoje (não registre nada a mais).
+- `sessao` é obrigatória: commit por item que passou, rollback em cada recusa/erro — o item sai
+  inteiro ou não sai; os outros seguem (a pessoa e o que a rota carregou antes são recarregados depois
+  do rollback). O `fazer_um` que faz commit no meio (antes da última trava) quebra o "inteiro ou
+  nada": deixe o commit para o fim ou para a peça. Histórico/Auditoria: o gatilho marca cada
+  transação da pessoa, então fica igual ao de hoje (não registre nada a mais).
+- `conferir_um` só lê e **nunca** faz commit (o rollback do fim não desfaz um commit). A rota tem que
+  receber o `LoteIn` (ou filho dele): rota com corpo próprio que ignora `so_conferir` apagaria ao
+  abrir a janela — a peça só percebe depois (a resposta sem `detalhes` vira erro na janela).
 - Resposta: `{"excluidos": [ids], "recusados": [{id, nome, motivo}], "notas": [...]}`; nos extras,
   `chave="arquivados"` (a peça lê qualquer chave). `so_conferir`: `{"detalhes": {...}, "recusados"}`,
   com rollback no fim.
