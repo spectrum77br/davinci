@@ -270,9 +270,20 @@ async function caixaDeResposta() {
 }
 
 // ─── a aba Respostas prontas ────────────────────────────────────────────────
+const libs = new Map()
 function requerer(nome) {
   if (nome === 'lucide-vue-next') return new Proxy({}, { get: () => ({ render: () => Vue.h('i') }) })
   if (nome === '~/components/AtendimentoPlataforma.vue') return P
+  // M-563: a peça comum de seleção (composables/useSelecaoLote.ts).
+  const m = /^~\/composables\/(.+)$/.exec(nome)
+  if (m) {
+    if (!libs.has(nome)) {
+      const mod = { exports: {} }
+      new Function('require', 'module', 'exports', transpile(fs.readFileSync(path.resolve(__dirname, `../composables/${m[1]}.ts`), 'utf8')))(requerer, mod, mod.exports)
+      libs.set(nome, mod.exports)
+    }
+    return libs.get(nome)
+  }
   return require(nome)
 }
 const EQUIPES = [{ numero: 101, nome: 'Londres' }, { numero: 102, nome: 'Israel' }, { numero: 103, nome: 'Marrocos' }]
@@ -388,7 +399,7 @@ async function aba() {
     assert.equal(a.modelos[0].desativada_na_equipe, false)
   }
 
-  // Quem não é de equipe: só lê (sem "nova resposta" nem botões).
+  // Quem não é de equipe: só lê (sem "+ Incluir" nem botões).
   {
     const g = globais({ lista: [ANTIGA], equipes: { equipes: EQUIPES, minhas: [], todas: false } })
     const a = montarAba({ canEdit: false, canDelete: false }, g)
@@ -399,9 +410,12 @@ async function aba() {
   }
 
   const tpl = modelosSfc.descriptor.template.content
-  assert.match(tpl, /<Button v-if="podeCriar && !formAberto"/)
+  // M-563: "+ Incluir" no lugar do "nova resposta"; a caixinha só onde hoje havia a lixeira; sem
+  // lápis nem lixeira na linha (os testes da tela: tests/atendimento-lote-m563.cjs).
+  assert.match(tpl, /<button v-if="podeCriar" type="button" class="btn btn-sm h-7 py-0" :disabled="formAberto" data-acao="incluir" @click="abrirNova">/)
+  assert.doesNotMatch(tpl.replace(/<!--[\s\S]*?-->/g, ''), /nova resposta|Pencil|Trash2|apagar\(m\)/)
   assert.match(tpl, /<div v-if="podeMexer\(m\)" class="flex shrink-0/)
-  assert.match(tpl, /<Button v-if="podeApagar\(m\)"/)
+  assert.match(tpl, /<SelecaoLoteCaixa v-if="podeApagar\(m\)" :selecao="selecao" :item="m" \/>/)
   assert.match(tpl, /<option v-if="escolheEquipe" value="">para todos<\/option>/)
   assert.match(tpl, /data-equipe-pronta/)
   assert.match(tpl, /<div v-else-if="m\.pode_desativar"[\s\S]*?data-alternar-na-equipe @click="alternarNaEquipe\(m\)">\{\{ m\.desativada_na_equipe \? 'ativar' : 'desativar' \}\}/)

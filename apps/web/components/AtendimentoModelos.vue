@@ -26,12 +26,25 @@
 // pra deixar quais eles querem ... se um desativar e outro nao nao afeta o
 // outro". Na "para todos", o "desativar" de quem é de equipe vale só para ela
 // (PUT .../ativa-na-equipe); o do admin continua valendo para todos.
-import { Check, Loader2, MessageSquareText, Pencil, Plus, RotateCcw, Search, Trash2, X } from 'lucide-vue-next'
+//
+// M-563 (Harry 06/12/2026, pedido do dono, regra 18): incluir e excluir como Estoque › Produtos,
+// pela peça comum da M-550 (composables/useSelecaoLote.ts). Saíram o lápis, a lixeira da linha e o
+// "nova resposta"; o ativar/desativar (e o desativar só na equipe) ficam. Na barra, depois do
+// atualizar, "+ Incluir" (quem via o "nova resposta": abre o mesmo formulário) e, à direita,
+// Selecionar todos | lixeira | "55 respostas · 0 selecionadas" ×. Caixinha na frente de cada
+// linha, só onde hoje aparecia a lixeira (a própria equipe; quem mexe na caixa com o `delete`):
+// nas outras, desligada com a dica "Sem permissão para excluir". Clicar na linha abre a edição
+// do lápis; a caixinha e os botões de ativar não abrem. A lixeira da barra exclui as marcadas
+// uma por uma pelo DELETE de hoje (sem rota nova: as mesmas travas de equipe e permissão; a
+// recusada segue marcada, com a frase do servidor). Trocar a busca, a plataforma ou a equipe e
+// o atualizar limpam a seleção; a releitura depois da exclusão não.
+import { Check, Loader2, MessageSquareText, Plus, RotateCcw, Search, X } from 'lucide-vue-next'
 import {
   LACUNAS,
   PLATAFORMAS_COM_ENVIO,
   canaisDa,
   canalLabel,
+  categoriaLabel,
   comoLista,
   comoObjeto,
   erroDaApi,
@@ -39,9 +52,11 @@ import {
   limiteDe,
   plataformaInfo,
   prontaAtiva,
+  recusaDoLote,
   tamanhoDoEnvio,
   type Modelo,
 } from '~/components/AtendimentoPlataforma.vue'
+import { useSelecaoLote } from '~/composables/useSelecaoLote'
 
 const props = defineProps<{ canEdit: boolean; canDelete: boolean }>()
 const emit = defineEmits<{ (e: 'mudou', lista: Modelo[]): void }>()
@@ -133,13 +148,19 @@ function equipeDaNova(): string {
   if (e && !e.todas && e.minhas.length) return String(e.minhas[0])
   return /^\d+$/.test(filtroEquipe.value) ? filtroEquipe.value : ''
 }
+// O formulário como abriu (a nova vazia ou a resposta da linha): clicar em outra linha só
+// pergunta antes de largar se a pessoa mexeu nele (M-563).
+let formComoAbriu = ''
+const retratoDoForm = () => JSON.stringify(form)
 function abrirNova() {
   Object.assign(form, vazio(), { ordem: (modelos.value.reduce((mx, m) => Math.max(mx, m.ordem ?? 0), 0) || 0) + 10, equipe: equipeDaNova() })
   formAberto.value = true
+  formComoAbriu = retratoDoForm()
 }
 function abrirEdicao(m: Modelo) {
   Object.assign(form, { id: m.id, titulo: m.titulo, texto: m.texto, plataforma: m.plataforma || '', canal: m.canal || '', ativo: m.ativo, ordem: m.ordem ?? 0, equipe: m.equipe == null ? '' : String(m.equipe) })
   formAberto.value = true
+  formComoAbriu = retratoDoForm()
 }
 // As opções do campo "Equipe": o admin escolhe; quem é de equipe fica com a dele.
 const opcoesEquipe = computed(() => {
@@ -232,17 +253,62 @@ async function alternarNaEquipe(m: Modelo) {
   }
 }
 
-async function apagar(m: Modelo) {
-  if (!confirm(`Apagar a resposta pronta "${m.titulo}"?\n\nSe for só por um tempo, use "desativar".`)) return
-  salvando.value = true
-  try {
-    await api(`/api/atendimento/modelos/${encodeURIComponent(m.id)}`, { method: 'DELETE' })
-    modelos.value = modelos.value.filter((x) => x.id !== m.id)
-  } catch (e: any) {
-    falhou(e, 'Não consegui apagar a resposta pronta')
-  } finally {
-    salvando.value = false
-  }
+// ─── incluir e excluir como o Estoque (M-563) ───────────────────────────────
+// A linha cinza da resposta na janela e nos recusados: onde vale · assunto · equipe.
+function linhaCinza(m: Modelo): string {
+  return [alcance(m), m.categoria ? categoriaLabel(m.categoria) : '', rotuloEquipe(m)].filter(Boolean).join(' · ')
+}
+// Quem hoje via a lixeira (sem permissão nova): quem mexe na caixa com o `delete`, quem é de
+// equipe (as da equipe dele) e quem o servidor deixa mexer em alguma linha (`podeApagar`).
+const podeExcluir = computed(
+  () => (props.canEdit && props.canDelete) || (!props.canEdit && !!equipes.value?.minhas.length) || modelos.value.some(podeApagar),
+)
+// Só marca a linha que hoje tinha a lixeira; o contador conta todas as da busca e dos filtros.
+const marcaveis = computed(() => visiveis.value.filter(podeApagar))
+const selecao = useSelecaoLote<Modelo>({
+  itens: marcaveis,
+  idDe: (m) => m.id,
+  nomeDe: (m) => `${m.titulo} — ${linhaCinza(m)}`,
+  singular: 'resposta',
+  plural: 'respostas',
+  genero: 'a',
+  total: () => visiveis.value.length,
+  limparAo: [busca, filtroPlataforma, filtroEquipe],
+  excluir: {
+    pode: podeExcluir,
+    dica: 'Sem permissão para excluir',
+    lista: false, // a janela lista o título com a linha cinza embaixo (slot)
+    andamento: true,
+    // O DELETE de hoje, uma por vez: as mesmas travas (equipe, "para todos" só o admin, a
+    // permissão); a recusa volta com a frase do aviso de hoje.
+    umPorUm: async (m) => {
+      try {
+        await api(`/api/atendimento/modelos/${encodeURIComponent(m.id)}`, { method: 'DELETE' })
+      } catch (e: any) {
+        throw recusaDoLote(e, 'Não consegui apagar a resposta pronta')
+      }
+    },
+  },
+  aoTerminar: async (r) => {
+    const sairam = new Set(r.feitos)
+    modelos.value = modelos.value.filter((m) => !sairam.has(m.id))
+    if (form.id && sairam.has(form.id)) fechar()
+    await carregar()
+  },
+})
+// O atualizar limpa a seleção (a releitura depois da exclusão não).
+function atualizar() {
+  selecao.limpar()
+  void carregar()
+}
+// Clicar na linha = o lápis de antes (só onde a pessoa mexe): abre a edição direto. A linha
+// inteira é mais fácil de clicar sem querer que o lápis: se a pessoa mexeu no formulário aberto
+// (outra resposta ou uma nova), pergunta antes de largar o que escreveu.
+function abrirLinha(m: Modelo) {
+  if (!podeMexer(m) || (formAberto.value && form.id === m.id)) return
+  const mexido = formAberto.value && retratoDoForm() !== formComoAbriu
+  if (mexido && !confirm('Largar o que está no formulário para editar esta resposta?')) return
+  abrirEdicao(m)
 }
 
 // "{rastreio}" — escrito no script porque "}}" dentro de {{ }} fecha a
@@ -271,18 +337,33 @@ const LACUNAS_DA_TELA = LACUNAS.filter((l) => ['numero_pedido', 'rastreio', 'tra
           <option value="">todas</option>
           <option v-for="p in PLATAFORMAS_COM_ENVIO" :key="p.value" :value="p.value">servem para {{ p.nome }}</option>
         </select>
-        <Button size="sm" variant="outline" class="h-8" :disabled="carregando" @click="carregar">
+        <Button size="sm" variant="outline" class="h-8" :disabled="carregando" title="atualizar" aria-label="atualizar" data-acao="atualizar" @click="atualizar">
           <RotateCcw class="size-4" :class="{ 'animate-spin': carregando }" />
         </Button>
-        <Button v-if="podeCriar && !formAberto" size="sm" class="h-8" @click="abrirNova">
-          <Plus class="mr-1.5 size-4" /> nova resposta
-        </Button>
+        <!-- M-563: "+ Incluir" (branco, depois do atualizar) no lugar do "nova resposta": o mesmo
+             formulário, para quem o via. À direita, a peça comum (M-550): Selecionar todos |
+             lixeira | "55 respostas · 0 selecionadas" ×. A janela: o título de cada uma com a
+             linha cinza (onde vale · assunto · equipe) e o aviso de hoje do "desativar". -->
+        <button v-if="podeCriar" type="button" class="btn btn-sm h-7 py-0" :disabled="formAberto" data-acao="incluir" @click="abrirNova">
+          <Plus class="size-4 mr-1" /> Incluir
+        </button>
+        <SelecaoLoteBarra :selecao="selecao">
+          <template #janela="{ itens }">
+            <ul class="max-h-48 overflow-y-auto list-disc pl-4 text-xs space-y-0.5" data-lista-selecao>
+              <li v-for="m in itens" :key="m.id">
+                {{ m.titulo }}<span class="block text-muted-foreground" data-linha-cinza>{{ linhaCinza(m) }}</span>
+              </li>
+            </ul>
+            <p class="text-xs text-muted-foreground" data-aviso="desativar">Se for só por um tempo, use "desativar".</p>
+          </template>
+        </SelecaoLoteBarra>
       </div>
     </div>
 
     <div v-if="erro" class="m-3 rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-600 dark:text-red-400">
       {{ erro }} <button type="button" class="ml-2 text-xs underline" @click="carregar">tentar de novo</button>
     </div>
+    <SelecaoLoteResultado :selecao="selecao" class="m-3" />
 
     <!-- formulário -->
     <div v-if="formAberto" class="space-y-2 border-b bg-muted/30 px-3 py-3">
@@ -354,8 +435,32 @@ const LACUNAS_DA_TELA = LACUNAS.filter((l) => ['numero_pedido', 'rastreio', 'tra
       {{ modelos.length ? 'Nada com esse filtro.' : 'Nenhuma resposta pronta ainda. As mais úteis costumam ser: rastreio enviado, nota fiscal, prazo de envio e agradecimento.' }}
     </div>
 
+    <!-- M-563: a caixinha na frente de cada linha (só marca; onde hoje não havia a lixeira,
+         desligada com a dica). Clicar na linha abre a edição do lápis de antes (Tab até a linha
+         e Enter, pelo teclado); a caixinha e os botões de ativar/desativar não abrem. -->
     <ul class="divide-y">
-      <li v-for="m in visiveis" :key="m.id" class="flex items-start gap-3 px-3 py-2.5" :class="prontaAtiva(m) ? '' : 'opacity-60'">
+      <li
+        v-for="m in visiveis"
+        :key="m.id"
+        class="flex items-start gap-3 px-3 py-2.5"
+        :class="[prontaAtiva(m) ? '' : 'opacity-60', podeMexer(m) ? 'cursor-pointer hover:bg-muted/40' : '']"
+        :tabindex="podeMexer(m) ? 0 : undefined"
+        :data-modelo="m.id"
+        @click="abrirLinha(m)"
+        @keydown.enter.self="abrirLinha(m)"
+      >
+        <span class="mt-0.5 inline-flex shrink-0" data-coluna="selecao" @click.stop>
+          <SelecaoLoteCaixa v-if="podeApagar(m)" :selecao="selecao" :item="m" />
+          <input
+            v-else
+            type="checkbox"
+            disabled
+            class="size-4 align-middle accent-primary cursor-not-allowed"
+            title="Sem permissão para excluir"
+            :aria-label="`Selecionar ${m.titulo}`"
+            data-selecionar-desligada
+          />
+        </span>
         <span class="mt-0.5 w-8 shrink-0 text-right text-[11px] tabular-nums text-muted-foreground" title="ordem no menu">{{ m.ordem ?? 0 }}</span>
         <div class="min-w-0 flex-1">
           <div class="flex flex-wrap items-center gap-1.5">
@@ -376,12 +481,10 @@ const LACUNAS_DA_TELA = LACUNAS.filter((l) => ['numero_pedido', 'rastreio', 'tra
           </div>
           <div class="mt-0.5 line-clamp-3 whitespace-pre-line text-xs text-muted-foreground" :title="m.texto">{{ m.texto }}</div>
         </div>
-        <div v-if="podeMexer(m)" class="flex shrink-0 items-center gap-0.5">
-          <Button size="sm" variant="ghost" class="h-7 px-2 text-xs" :disabled="salvando" @click="alternar(m)">{{ m.ativo ? 'desativar' : 'ativar' }}</Button>
-          <Button size="sm" variant="ghost" class="h-7 px-2" title="editar" @click="abrirEdicao(m)"><Pencil class="size-3.5" /></Button>
-          <Button v-if="podeApagar(m)" size="sm" variant="ghost" class="h-7 px-2 text-red-600" title="apagar" :disabled="salvando" @click="apagar(m)"><Trash2 class="size-3.5" /></Button>
+        <div v-if="podeMexer(m)" class="flex shrink-0 items-center gap-0.5" @click.stop>
+          <Button size="sm" variant="ghost" class="h-7 px-2 text-xs" :disabled="salvando" data-alternar @click="alternar(m)">{{ m.ativo ? 'desativar' : 'ativar' }}</Button>
         </div>
-        <div v-else-if="m.pode_desativar" class="flex shrink-0 items-center gap-0.5">
+        <div v-else-if="m.pode_desativar" class="flex shrink-0 items-center gap-0.5" @click.stop>
           <Button size="sm" variant="ghost" class="h-7 px-2 text-xs" title="só para a sua equipe: as outras continuam vendo" :disabled="salvando" data-alternar-na-equipe @click="alternarNaEquipe(m)">{{ m.desativada_na_equipe ? 'ativar' : 'desativar' }}</Button>
         </div>
       </li>
