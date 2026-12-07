@@ -273,9 +273,9 @@ def snapshot(db):
     return result
 
 
-def usage(db, tags=(), kits=False):
+def usage(db, tags=(), kits=False, excluidos=False):
     """How many products (not deleted) use each category name and end with each given tag — what
-    DaVinci's Cadastros › Produtos asks before a category or a tag leaves the official list
+    DaVinci's Cadastros › Produtos asks before a category or a shipping tag leaves the official list
     (M-29). Read only; DaVinci's API never changes the product → category link (the ERP's own
     screen does, Produtos 2 › Configuração, M-45).
 
@@ -283,7 +283,12 @@ def usage(db, tags=(), kits=False):
     the Produtos 2 list sends DaVinci for it (POST /api/produto-regras/lista): its Tabela de Preços
     line id (`pricing_id`, None without a line) and its category name. DaVinci recognizes a kit's
     Composição from the code in the centro de custo that applies to it, so a Composição a kit
-    shows by its code is in use and does not leave Cadastros."""
+    shows by its code is in use and does not leave Cadastros.
+
+    M-551 (06/12/2026): with `excluidos`, also "com_excluidos": the same counts (and the kits, when
+    asked) over EVERY product, the ones in Excluídos too (inactive ones were always counted). It is
+    what DaVinci's delete (one or many) checks: a category, a tag or a Composição a product in
+    Excluídos still uses does not leave the list either. The keys above stay as they were."""
     rows = db.execute(
         "SELECT p.sku, d.data AS details, c.name AS category FROM products p "
         "LEFT JOIN product_details d ON d.sku=p.sku "
@@ -291,32 +296,60 @@ def usage(db, tags=(), kits=False):
         "LEFT JOIN own_categories c ON c.id=pc.category_id"
     )
     wanted = [t for t in dict.fromkeys(tags) if t]
-    names, without, total, ends = {}, 0, 0, dict.fromkeys(wanted, 0)
-    lines, found = None, []
+    vivos, todos = _UsageCount(wanted), _UsageCount(wanted)
+    lines = None
     for row in rows:
-        if row["details"] and json.loads(row["details"]).get("status") == "deleted":
+        deleted = bool(row["details"]) and json.loads(row["details"]).get("status") == "deleted"
+        if deleted and not excluidos:
             continue
-        total += 1
-        if row["category"]:
-            names[row["category"]] = names.get(row["category"], 0) + 1
-        else:
-            without += 1
-        sku = row["sku"].casefold()
-        for tag in wanted:
-            if sku.endswith(tag.casefold()):
-                ends[tag] += 1
+        kit = None
         if kits and "+" in row["sku"]:
             if lines is None:
                 lines = price_table.index(db)
             line = price_table.for_sku(lines, row["sku"]) or {}
-            found.append(
-                {
-                    "sku": row["sku"],
-                    "pricing_id": line.get("pricing_id") or None,
-                    "category": row["category"] or None,
-                }
-            )
-    out = {"products": total, "categories": names, "without_category": without, "tags": ends}
-    if kits:
-        out["kits"] = found
+            kit = {
+                "sku": row["sku"],
+                "pricing_id": line.get("pricing_id") or None,
+                "category": row["category"] or None,
+            }
+        todos.add(row["sku"], row["category"], kit)
+        if not deleted:
+            vivos.add(row["sku"], row["category"], kit)
+    out = vivos.out(kits)
+    if excluidos:
+        out["com_excluidos"] = todos.out(kits)
     return out
+
+
+class _UsageCount:
+    """The counts of `usage` over one set of products."""
+
+    def __init__(self, wanted):
+        self.wanted = wanted
+        self.names, self.without, self.total = {}, 0, 0
+        self.ends = dict.fromkeys(wanted, 0)
+        self.kits = []
+
+    def add(self, sku, category, kit):
+        self.total += 1
+        if category:
+            self.names[category] = self.names.get(category, 0) + 1
+        else:
+            self.without += 1
+        low = sku.casefold()
+        for tag in self.wanted:
+            if low.endswith(tag.casefold()):
+                self.ends[tag] += 1
+        if kit is not None:
+            self.kits.append(kit)
+
+    def out(self, kits):
+        out = {
+            "products": self.total,
+            "categories": self.names,
+            "without_category": self.without,
+            "tags": self.ends,
+        }
+        if kits:
+            out["kits"] = self.kits
+        return out

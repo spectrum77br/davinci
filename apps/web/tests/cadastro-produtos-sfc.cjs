@@ -82,6 +82,12 @@
 //    Layout abre alinhado à esquerda do botão (sem âncora); a moldura rola por dentro só a partir
 //    de 1024px (max(240px, 100vh − 290px)). No HTML de verdade (o CadastrosTopo de verdade
 //    registrado), "Cadastros" uma vez e o + Novo cadastro só para o administrador.
+//  - M-551: nas seis sub-abas de produtos, a peça de seleção da M-550 — sem Ações; a caixinha na
+//    1ª coluna (a 1ª coluna de dados à esquerda com text-left); + Incluir branco depois do
+//    Atualizar (desligado com "Só administrador" para os outros); à direita Selecionar todos |
+//    lixeira | contador; clicar na linha abre o lápis (só administrador); o Atualizar limpa a
+//    seleção. A Categoria de venda fica como antes (+ Novo cadastro e Ações). Os cliques de verdade
+//    estão em tests/cadastro-produtos-lote-m551.cjs.
 // Só dados FALSOS; nenhuma rede.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -97,6 +103,12 @@ const transpile = (source, module = ts.ModuleKind.CommonJS) => ts.transpileModul
 
 const nav = {}
 new Function('exports', 'require', transpile(fs.readFileSync(path.join(__dirname, '../lib/navGroups.ts'), 'utf8')))(nav, require)
+// M-551: a peça de seleção da M-550 (composables/useSelecaoLote.ts), a de verdade.
+const lote = {}
+new Function('exports', 'require', transpile(fs.readFileSync(path.join(__dirname, '../composables/useSelecaoLote.ts'), 'utf8')))(
+  lote,
+  (nome) => (nome === 'vue' ? Vue : require(nome)),
+)
 
 // As sete sub-abas desta página (cinco na M-148; Produtos composição e Produtos modelo na M-208):
 // caminho, nome e a chave do tipo das linhas.
@@ -168,39 +180,58 @@ const script = descriptor.scriptSetup.content
   assert.doesNotMatch(script, /\/api\/produto-cadastros\/tipos/, 'a tela não cria nem renomeia tipo')
   // M-106 junto: o Layout ▾ abre a barra (Layout | Excel | Atualizar | + Novo cadastro).
   // M-413: a barra são os botões antes do menu do Layout (o espaço e a quebra vêm do CadastrosTopo).
+  // M-551: + Incluir (nas seis sub-abas de produtos) ou + Novo cadastro (Categoria de venda).
   const barra = acoes.slice(0, acoes.indexOf('<PopoverPortal>'))
   assert.ok(barra.length > 0)
-  const ordem = ['Layout', '> Excel', '> Atualizar', '> Novo cadastro'].map((t) => barra.indexOf(t))
-  assert.ok(ordem.every((i, k) => i > 0 && (k === 0 || i > ordem[k - 1])), 'Layout, Excel, Atualizar, + Novo cadastro')
+  const ordem = ['Layout', '> Excel', '> Atualizar', '> Incluir', '> Novo cadastro'].map((t) => barra.indexOf(t))
+  assert.ok(ordem.every((i, k) => i > 0 && (k === 0 || i > ordem[k - 1])), 'Layout, Excel, Atualizar, + Incluir / + Novo cadastro')
   const botoes = [...barra.matchAll(/<button\b[^>]*>/g)].map((m) => m[0])
-  assert.equal(botoes.length, 4, 'só os 4 botões da barra (o menu do Layout fica fora da barra)')
+  assert.equal(botoes.length, 5, 'só os botões da barra (o menu do Layout fica fora da barra)')
   for (const b of botoes) assert.match(b, /class="btn btn-sm (btn-ghost |btn-primary )?h-7 py-0"/, 'btn btn-sm h-7 py-0')
+  // M-551: + Incluir branco (sem btn-primary), nas seis sub-abas; para quem não é administrador,
+  // desligado com a dica "Só administrador"; abre a janela do Novo cadastro.
+  assert.match(barra, /<button\s+v-if="abaComLote"\s+type="button"\s+class="btn btn-sm h-7 py-0"\s+:disabled="!isAdmin"\s+:title="isAdmin \? undefined : 'Só administrador'"\s+data-acao="incluir"\s+@click="abrirCadastro\(\)"\s*>\s*<Plus class="size-4 mr-1" \/> Incluir/)
   assert.match(acoes, /<button\s+class="btn btn-sm h-7 py-0"\s+:disabled="!linhasDaAba\.length"\s+title="Baixar todas as informações desta tabela"\s+data-acao="excel"\s+@click="baixarExcel"\s*>\s*<Download class="h-4 w-4 mr-1" \/> Excel/, 'Excel como o da Tabela de Preços')
   assert.doesNotMatch(barra.slice(barra.indexOf('data-acao="excel"') - 200, barra.indexOf('data-acao="excel"')), /v-if/, 'Excel para quem vê a tela (como o Atualizar)')
   // M-413: Atualizar cheio na cor do tema (era sem fundo), com o mesmo efeito e o mesmo símbolo.
-  assert.match(acoes, /<button class="btn btn-sm btn-primary h-7 py-0" :disabled="loading" data-acao="atualizar" @click="load">\s*<RefreshCw[^>]*\/> Atualizar/, 'Atualizar faz o mesmo de antes, cheio na cor do tema')
+  // M-551: o Atualizar limpa a seleção antes de reler (atualizar = limpar + load).
+  assert.match(acoes, /<button class="btn btn-sm btn-primary h-7 py-0" :disabled="loading" data-acao="atualizar" @click="atualizar">\s*<RefreshCw[^>]*\/> Atualizar/, 'Atualizar cheio na cor do tema')
+  assert.match(script, /async function atualizar\(\) \{\s*selecao\.value\?\.limpar\(\)\s*await load\(\)\s*\}/)
   assert.doesNotMatch(acoes, /btn-ghost/)
-  assert.match(acoes, /<button v-if="isAdmin" class="btn btn-sm btn-primary h-7 py-0" data-acao="novo-cadastro" @click="abrirCadastro\(\)">\s*<Plus /, 'Novo cadastro na cor do tema e só admin')
+  assert.match(acoes, /<button v-else-if="isAdmin" class="btn btn-sm btn-primary h-7 py-0" data-acao="novo-cadastro" @click="abrirCadastro\(\)">\s*<Plus /, 'Novo cadastro na cor do tema e só admin (M-551: só na Categoria de venda)')
+  // M-551: à direita, a peça da M-550 (Selecionar todos | lixeira | contador), terminando na borda
+  // da tabela (48rem), com a confirmação de hoje da tag no slot da janela.
+  assert.match(acoes, /<SelecaoLoteBarra v-if="selecao" :selecao="selecao" class="mr-\[max\(0px,calc\(100%_-_48rem\)\)\]">/)
+  assert.ok(acoes.indexOf('<SelecaoLoteBarra') > acoes.indexOf('</PopoverRoot>'), 'a barra da direita depois dos botões')
+  assert.match(tpl, /<SelecaoLoteResultado v-if="selecao" :selecao="selecao" class="max-w-3xl" \/>/)
   // M-148: Nome | Ações; na Categoria de venda, Centro de custo | Nome | Ações. Sem Tabela nem Tipo.
   // M-208: a Estrutura entre Nome e Ações, só na Produtos composição.
   // M-323: "Obedece a margem mínima" entre Nome e Ações, só na Categoria de venda (abaComMargem).
   // M-361: "Cidade" entre Nome e Ações, só na Tag de envio (abaComCidade).
-  const ths = [...tpl.matchAll(/<th\b[^>]*>([^<]*)<\/th>/g)]
-  assert.deepEqual(ths.map((m) => m[1]), ['Centro de custo', 'Nome', 'Cidade', 'Obedece a margem mínima', 'Estrutura', 'Ações'])
-  assert.match(ths[0][0], /<th v-if="abaComCentro"/, 'Centro de custo só na Categoria de venda, na Produtos categoria (M-203), na Produtos composição e na Produtos modelo (M-208)')
+  // M-551: a caixinha de seleção na frente (cabeçalho vazio), só nas seis sub-abas de produtos; as
+  // Ações só na Categoria de venda.
+  const thsTodos = [...tpl.matchAll(/<th\b[^>]*>([^<]*)<\/th>/g)]
+  assert.deepEqual(thsTodos.map((m) => m[1]), ['', 'Centro de custo', 'Nome', 'Cidade', 'Obedece a margem mínima', 'Estrutura', 'Ações'])
+  assert.match(thsTodos[0][0], /<th v-if="abaComLote" class="h-6 px-2 py-0 align-middle whitespace-nowrap w-8" aria-label="Seleção"><\/th>/)
+  const ths = thsTodos.slice(1)
+  assert.match(ths[0][0], /<th\s+v-if="abaComCentro"/, 'Centro de custo só na Categoria de venda, na Produtos categoria (M-203), na Produtos composição e na Produtos modelo (M-208)')
   assert.match(ths[2][0], /<th v-if="abaComCidade" class="h-6 px-1 py-0 align-middle whitespace-nowrap">/, 'M-361: Cidade no centro, sem largura própria')
   assert.match(ths[3][0], /<th v-if="abaComMargem" class="h-6 px-1 py-0 align-middle whitespace-nowrap w-\[190px\]"/, 'M-323: 190px, numa linha só')
   assert.match(ths[4][0], /<th v-if="abaComEstrutura"/, 'Estrutura só na Produtos composição (M-208)')
+  assert.match(ths[5][0], /<th v-if="abaEhVenda"/, 'M-551: Ações só na Categoria de venda')
   // M-241 (02/12/2026): cabeçalho da .tabela-padrao (globals.css: 11px/700 na cor do tema, no
   // centro e a 1ª coluna à esquerda); no <th> só a altura de 24px, o recuo e a largura de antes,
   // sem fundo, letra, borda nem alinhamento próprios.
   assert.match(tpl, /<thead class="sticky top-0 z-10">/, 'thead sem fundo próprio')
-  for (const m of ths) {
+  // M-551: com a caixinha na frente, a 1ª coluna de dados (Centro de custo; sem ele, o Nome) traz
+  // o text-left (a .tabela-padrao só põe à esquerda a 1ª célula da linha); nenhuma outra alinha.
+  for (const m of thsTodos) {
     assert.match(m[0], /class="h-6 (px-[12] )?py-0 align-middle whitespace-nowrap\b/, `th 24px: ${m[1]}`)
-    assert.doesNotMatch(m[0], /\bborder\b|border-[blr]\b|bg-muted|bg-background|py-2|text-\[11px\]|font-semibold|text-left|text-center/, `th sem borda, fundo, letra nem alinhamento: ${m[1]}`)
+    assert.doesNotMatch(m[0], /\bborder\b|border-[blr]\b|bg-muted|bg-background|py-2|text-\[11px\]|font-semibold|text-center/, `th sem borda, fundo, letra nem alinhamento: ${m[1]}`)
   }
-  assert.match(ths[0][0], /class="h-6 px-2 py-0 align-middle whitespace-nowrap w-48"/, 'Centro de custo: 1ª coluna, recuo de 8px (largura de antes)')
-  assert.match(ths[1][0], /:class="abaComCentro \? 'px-1' : 'px-2'"/, 'Nome: sem Centro de custo, é a 1ª coluna (px-2)')
+  for (const m of ths.slice(2)) assert.doesNotMatch(m[0], /text-left/, `no centro: ${m[1]}`)
+  assert.match(ths[0][0], /class="h-6 px-2 py-0 align-middle whitespace-nowrap w-48"\s+:class="\{ 'text-left': abaComLote \}"/, 'Centro de custo: 1ª coluna de dados, recuo de 8px (largura de antes); à esquerda com a caixinha na frente')
+  assert.match(ths[1][0], /:class="abaComCentro \? 'px-1' : 'px-2 text-left'"/, 'Nome: sem Centro de custo, é a 1ª coluna de dados (px-2, à esquerda)')
   assert.match(ths[4][0], /class="h-6 px-1 py-0 align-middle whitespace-nowrap"/, 'Estrutura')
   assert.match(ths[5][0], /class="h-6 px-1 py-0 align-middle whitespace-nowrap w-20"/, 'Ações (largura de antes)')
   // A moldura: uma só, por fora (0,75px, raio 4px); a largura não muda (max-w-3xl). M-413: rola por
@@ -209,7 +240,8 @@ const script = descriptor.scriptSetup.content
   assert.doesNotMatch(tpl, /100vh-220px/, 'saiu a altura de antes')
   assert.doesNotMatch(tpl, /rounded-lg overflow-auto/, 'saiu o rounded-lg')
   // M-106: as linhas da tela são as que passam nos filtros do Layout.
-  const linha = tpl.slice(tpl.indexOf('<tr v-for="c in cadastrosVisiveis"'), tpl.indexOf('</tr>', tpl.indexOf('<tr v-for="c in cadastrosVisiveis"')))
+  const iLinha = tpl.search(/<tr\s+v-for="c in cadastrosVisiveis"/)
+  const linha = tpl.slice(iLinha, tpl.indexOf('</tr>', iLinha))
   assert.ok(linha.length > 0, 'linhas vêm de cadastrosVisiveis')
   {
     const iLayout = acoes.indexOf('data-acao="layout"')
@@ -238,18 +270,28 @@ const script = descriptor.scriptSetup.content
   assert.doesNotMatch(tpl, /colspan="\d+"/, 'o número de colunas vem da sub-aba')
   // M-209: linhas de 34px; células sem borda (sem linha vertical). M-241: o traço horizontal e o
   // hover são os da .tabela-padrao (saíram o border-t e o hover próprio).
-  assert.match(linha, /<tr v-for="c in cadastrosVisiveis" :key="c\.id" class="h-\[34px\]"/, 'linhas de 34px')
-  const tds = [...linha.matchAll(/<td\b[^>]*>/g)].map((m) => m[0])
-  assert.equal(tds.length, 6, 'Centro de custo | Nome | Cidade | Obedece a margem mínima | Estrutura | Ações')
-  for (const td of tds) assert.doesNotMatch(td, /\bborder\b|border-border/, `célula sem borda: ${td}`)
-  assert.match(tds[0], /class="px-2 py-1"/, 'Centro de custo: 1ª coluna, recuo de 8px')
-  assert.match(tds[1], /class="py-1"\s+:class="\[abaComCentro \? 'px-1' : 'px-2', \{ 'text-muted-foreground': c\.ativa === false \}\]"/, 'Nome: a letra e o alinhamento da classe comum; inativa segue cinza')
-  assert.doesNotMatch(linha, /font-medium|text-xs|font-mono|text-center|text-left/, 'células 12px/400 na letra do sistema, alinhamento da classe comum')
+  assert.match(linha, /<tr\s+v-for="c in cadastrosVisiveis"\s+:key="c\.id"\s+class="h-\[34px\]"/, 'linhas de 34px')
+  // M-551: nas seis sub-abas de produtos, clicar na linha (não na caixinha) abre o lápis, só para o
+  // administrador (linhaAbre); pelo teclado, Tab e Enter.
+  assert.match(linha, /:class="\{ 'cursor-pointer': linhaAbre \}"\s+:tabindex="linhaAbre \? 0 : undefined"\s+:data-cadastro="c\.nome"\s+@click="abrirLinha\(c\)"\s+@keydown\.enter\.self="abrirLinha\(c\)"/)
+  assert.match(script, /const linhaAbre = computed\(\(\) => abaComLote\.value && isAdmin\.value\)/)
+  const tdsTodos = [...linha.matchAll(/<td\b[^>]*>/g)].map((m) => m[0])
+  assert.equal(tdsTodos.length, 7, 'Seleção | Centro de custo | Nome | Cidade | Obedece a margem mínima | Estrutura | Ações')
+  for (const td of tdsTodos) assert.doesNotMatch(td, /\bborder\b|border-border/, `célula sem borda: ${td}`)
+  // M-551: a caixinha da peça (SelecaoLoteCaixa) na 1ª coluna, no centro; o clique nela não abre.
+  assert.match(tdsTodos[0], /<td v-if="selecao" class="px-2 py-1 text-center" data-coluna="selecao" @click\.stop>/)
+  assert.match(linha, /data-coluna="selecao" @click\.stop>\s*<SelecaoLoteCaixa :selecao="selecao" :item="c" \/>\s*<\/td>/)
+  const tds = tdsTodos.slice(1)
+  assert.match(tds[0], /class="px-2 py-1" :class="\{ 'text-left': abaComLote \}"/, 'Centro de custo: 1ª coluna de dados, recuo de 8px; à esquerda com a caixinha na frente')
+  assert.match(tds[1], /class="py-1"\s+:class="\[abaComCentro \? 'px-1' : 'px-2 text-left', \{ 'text-muted-foreground': c\.ativa === false \}\]"/, 'Nome: a letra da classe comum; sem Centro, à esquerda; inativa segue cinza')
+  assert.doesNotMatch(linha, /font-medium|text-xs|font-mono/, 'células 12px/400 na letra do sistema')
+  assert.equal((linha.match(/text-center/g) || []).length, 1, 'só a caixinha no centro por conta própria')
+  assert.equal((linha.match(/text-left/g) || []).length, 2, 'só a 1ª coluna de dados à esquerda')
   assert.match(tds[2], /<td v-if="abaComCidade" class="px-1 py-1" data-coluna="cidade">/, 'M-361: Cidade no centro')
   assert.match(linha, /<td v-if="abaComCidade" class="px-1 py-1" data-coluna="cidade">\{\{ c\.cidade \|\| '—' \}\}<\/td>/, 'M-361: vazia, "—"')
   assert.match(tds[3], /<td v-if="abaComMargem" class="px-1 py-1" data-coluna="margem-minima">/, 'M-323: Obedece a margem mínima')
   assert.match(tds[4], /class="px-1 py-1"/, 'Estrutura')
-  assert.match(tds[5], /class="px-1 py-1"/, 'Ações')
+  assert.match(tds[5], /<td v-if="abaEhVenda" class="px-1 py-1" data-coluna="acoes">/, 'Ações (M-551: só na Categoria de venda)')
   // M-323: a caixinha de 16px na cor do tema, pelo valor (nunca pelo nome); "—" sem valor; travada
   // para quem não é administrador e enquanto grava; sem dica (title).
   {
@@ -328,7 +370,9 @@ const pageScript = script.replace(/^import[\s\S]*?from\s+'[^']+'\s*$/gm, '')
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
 const factory = new AsyncFunction(
   'ref', 'computed', 'definePageMeta', 'useApi', 'useAuthStore', 'useRoute', 'TABS_CADASTROS', 'TABS_CADASTROS_GRUPO', 'isoToday',
+  'detalheTextoLote', 'numeroLote', 'rotaDeLote', 'useSelecaoLote',
   transpile(pageScript, ts.ModuleKind.ESNext) + `\nreturn {
+    selecao, selecoes, abaComLote, linhaAbre, abrirLinha, atualizar, fraseLote, confirmacaoTag, nomeLote,
     tipos, cadastros, error, load, isAdmin, linhasExcel, baixarExcel,
     subAba, abaEhVenda, abaComCentro, linhasDaAba, colunas, cadEhCategoria, centrosDaCategoria,
     abaComEstrutura, cadTemCentro, cadEhComposicao, cadEstrutura, exemploNome,
@@ -412,6 +456,7 @@ async function pagina({ role = 'admin', aba = 'produtos-categoria', respostas = 
   const p = await factory(
     Vue.ref, Vue.computed, () => {}, () => ({ api }), () => ({ user: { role } }), () => ({ params: { aba } }),
     [], nav.TABS_CADASTROS_GRUPO, () => '2026-11-28',
+    lote.detalheTextoLote, lote.numeroLote, lote.rotaDeLote, lote.useSelecaoLote,
   )
   return { p, calls }
 }
@@ -431,6 +476,7 @@ const paginaSfc = (() => {
     if (nome === 'reka-ui') return reka
     if (nome === '~/lib/navGroups') return nav
     if (nome === '~/lib/date') return { isoToday: () => '2026-12-01' }
+    if (nome === '~/composables/useSelecaoLote') return lote // M-551: a peça da M-550
     throw new Error(`import inesperado: ${nome}`)
   }
   const tmod = { exports: {} }
@@ -445,7 +491,18 @@ const paginaSfc = (() => {
     new Function('require', 'module', 'exports', transpile(s.content))(requerer, m, m.exports)
     return m.exports.default
   })()
-  return { codigo: transpile(sc.content), requerer, render: tmod.exports.render, vazio, topo }
+  // M-551: a barra, a caixinha e o resultado da peça da M-550, os de verdade.
+  const pecas = {}
+  for (const nome of ['SelecaoLoteBarra', 'SelecaoLoteCaixa', 'SelecaoLoteResultado']) {
+    const arq = path.join(__dirname, `../components/${nome}.vue`)
+    const { descriptor: d, errors: e } = parse(fs.readFileSync(arq, 'utf8'), { filename: arq })
+    assert.deepEqual(e, [])
+    const s = compileScript(d, { id: nome, inlineTemplate: true })
+    const m = { exports: {} }
+    new Function('require', 'module', 'exports', transpile(s.content))(requerer, m, m.exports)
+    pecas[nome] = m.exports.default
+  }
+  return { codigo: transpile(sc.content), requerer, render: tmod.exports.render, vazio, topo, pecas }
 })()
 
 async function paginaHtml({ aba, role = 'admin', extra = [], comCidade = false } = {}) {
@@ -468,6 +525,7 @@ async function paginaHtml({ aba, role = 'admin', extra = [], comCidade = false }
   const a = Vue.createSSRApp({ render: () => Vue.h(Vue.Suspense, null, { default: () => Vue.h(comp) }) })
   a.config.warnHandler = () => {}
   a.component('CadastrosTopo', paginaSfc.topo)
+  for (const [n, c] of Object.entries(paginaSfc.pecas)) a.component(n, c)
   for (const n of ['RouteTabs', 'CadastrosSubAbas', 'PageHeader', 'Button']) a.component(n, paginaSfc.vazio(n))
   return (await renderToString(a)).replace(/<!--[\s\S]*?-->/g, '')
 }
@@ -1296,6 +1354,9 @@ async function paginaHtml({ aba, role = 'admin', extra = [], comCidade = false }
     const semAlinhar = (cls) => !cls.some((c) => /^text-(left|center|right)$/.test(c))
     const esquerda = (cls) => cls.includes('px-2') && !cls.includes('px-1') && semAlinhar(cls)
     const centro = (cls) => cls.includes('px-1') && !cls.includes('px-2') && semAlinhar(cls)
+    // M-551: com a caixinha na frente, a 1ª coluna de dados traz o text-left (recuo de 8px).
+    const esquerdaDados = (cls) => cls.includes('px-2') && !cls.includes('px-1') && cls.includes('text-left') && !cls.includes('text-center')
+    const caixinha = (html) => /<input\b[^>]*>/.exec(html)?.[0] ?? null
     const semBorda = (h) => {
       for (const m of tabela(h).matchAll(/<t[hd]\b[^>]*>/g)) {
         assert.ok(!classes(m[0]).some((c) => c.startsWith('border')), `sem linha vertical: ${m[0]}`)
@@ -1330,7 +1391,24 @@ async function paginaHtml({ aba, role = 'admin', extra = [], comCidade = false }
         const barra = h.slice(h.indexOf('data-cadastros-barra'), h.indexOf('<table'))
         const ordem = ['data-acao="layout"', 'data-acao="excel"', 'data-acao="atualizar"'].map((t) => barra.indexOf(t))
         assert.ok(ordem.every((i, k) => i > 0 && (k === 0 || i > ordem[k - 1])), `${aba}: Layout | Excel | Atualizar`)
-        assert.equal(barra.includes('data-acao="novo-cadastro"'), role === 'admin', `${aba}: + Novo cadastro só do administrador`)
+        // M-551: nas seis sub-abas de produtos, + Incluir (desligado com a dica para quem não é
+        // administrador) e, à direita, a peça (Selecionar todos | lixeira | contador); na Categoria
+        // de venda, o + Novo cadastro de antes, só do administrador, e nada da peça.
+        const ehLote = aba !== 'categoria-venda'
+        assert.equal(barra.includes('data-acao="novo-cadastro"'), !ehLote && role === 'admin', `${aba}: + Novo cadastro só na Categoria de venda, do administrador`)
+        assert.equal(barra.includes('data-acao="incluir"'), ehLote, `${aba}: + Incluir`)
+        assert.equal(barra.includes('data-selecao'), ehLote, `${aba}: a barra da direita`)
+        if (ehLote) {
+          const inc = /<button[^>]*data-acao="incluir"[^>]*>/.exec(barra)[0]
+          assert.match(inc, /class="btn btn-sm h-7 py-0"/, 'branco')
+          assert.equal(/\sdisabled\b/.test(inc), role !== 'admin', `${aba}: + Incluir só do administrador`)
+          assert.equal(inc.includes('title="Só administrador"'), role !== 'admin')
+          const ord = ['data-acao="atualizar"', 'data-acao="incluir"', 'data-acao="selecionar-todos"', 'data-acao="excluir-selecionados"', 'data-contador'].map((t) => barra.indexOf(t))
+          assert.ok(ord.every((i, k) => i > 0 && (k === 0 || i > ord[k - 1])), `${aba}: Atualizar | + Incluir | Selecionar todos | lixeira | contador`)
+          const lixeira = /<button[^>]*data-acao="excluir-selecionados"[^>]*>/.exec(barra)[0]
+          assert.match(lixeira, /\sdisabled\b/, 'sem marcadas: lixeira desligada')
+          if (role !== 'admin') assert.match(lixeira, /title="Só administrador"/)
+        }
         assert.ok(h.indexOf('data-cadastros-barra') < h.indexOf('<table'), 'a barra antes da tabela')
       }
     }
@@ -1340,31 +1418,39 @@ async function paginaHtml({ aba, role = 'admin', extra = [], comCidade = false }
       cab(h)
       semBorda(h)
       assert.match(h, /<div class="rounded border-\[0\.75px\] overflow-x-auto lg:overflow-auto lg:max-h-\[max\(240px,calc\(100vh-290px\)\)\] max-w-3xl">/)
+      // M-551: a caixinha na frente e sem Ações; clicar na linha abre o lápis (administrador).
       const t = ths(h)
-      assert.deepEqual(t.map((x) => x.texto), ['Centro de custo', 'Nome', 'Ações'])
-      assert.ok(esquerda(t[0].cls), 'Centro de custo à esquerda')
-      assert.ok(centro(t[1].cls) && centro(t[2].cls), 'Nome e Ações no centro')
+      assert.deepEqual(t.map((x) => x.texto), ['', 'Centro de custo', 'Nome'])
+      assert.ok(t[0].cls.includes('w-8') && t[0].cls.includes('px-2'), 'a caixinha na frente')
+      assert.ok(esquerdaDados(t[1].cls), 'Centro de custo à esquerda')
+      assert.ok(centro(t[2].cls), 'Nome no centro')
       const l = linhaHtml(h, 'M1 Listrada')
-      assert.deepEqual(l.tr, ['h-[34px]'])
-      assert.deepEqual(l.tds.map((x) => x.texto), ['Mala', 'M1 Listrada', ''])
-      assert.ok(esquerda(l.tds[0].cls), '"Mala" à esquerda')
-      assert.ok(centro(l.tds[1].cls) && !l.tds[1].cls.includes('text-xs'), '"M1 Listrada" no centro, 12px da classe comum')
-      assert.ok(!l.tds[1].cls.includes('font-medium'), '12px/400')
-      assert.ok(centro(l.tds[2].cls), 'Ações no centro')
-      assert.match(l.tds[2].html, /data-acao="editar"[\s\S]*data-acao="excluir"/, 'lápis e lixeira')
+      assert.deepEqual(l.tr, ['h-[34px]', 'cursor-pointer'])
+      assert.deepEqual(l.tds.map((x) => x.texto), ['', 'Mala', 'M1 Listrada'])
+      assert.ok(l.tds[0].cls.includes('text-center'), 'caixinha no centro da coluna')
+      const cx = caixinha(l.tds[0].html)
+      assert.match(cx, /type="checkbox"/)
+      assert.match(cx, /aria-label="Selecionar M1 Listrada"/)
+      assert.doesNotMatch(cx, /\sdisabled\b|\schecked\b/, 'administrador: livre, desmarcada')
+      assert.ok(esquerdaDados(l.tds[1].cls), '"Mala" à esquerda')
+      assert.ok(centro(l.tds[2].cls) && !l.tds[2].cls.includes('text-xs'), '"M1 Listrada" no centro, 12px da classe comum')
+      assert.ok(!l.tds[2].cls.includes('font-medium'), '12px/400')
+      assert.doesNotMatch(tabela(h), /data-acao="editar"|data-acao="excluir"|data-coluna="acoes"/, 'sem lápis, lixeira nem Ações')
+      assert.match(h, /data-contador[^>]*>\s*4 modelos · 0 selecionados/, 'masculino')
     }
     // Produtos composição
     {
       const h = await paginaHtml({ aba: 'produtos-composicao' })
       cab(h)
       semBorda(h)
-      assert.deepEqual(ths(h).map((x) => x.texto), ['Centro de custo', 'Nome', 'Estrutura', 'Ações'])
-      assert.ok(centro(ths(h)[2].cls), 'Estrutura no centro')
+      assert.deepEqual(ths(h).map((x) => x.texto), ['', 'Centro de custo', 'Nome', 'Estrutura'])
+      assert.ok(centro(ths(h)[3].cls), 'Estrutura no centro')
       const l = linhaHtml(h, 'Kit 10')
-      assert.deepEqual(l.tds.map((x) => x.texto), ['Celular', 'Kit 10', '+a003+a019+a020', ''])
-      assert.ok(esquerda(l.tds[0].cls))
-      assert.ok(centro(l.tds[1].cls) && centro(l.tds[2].cls), '"Kit 10" e a estrutura no centro')
-      assert.ok(!l.tds[2].cls.includes('font-mono') && !l.tds[2].cls.includes('text-xs'), 'letra do sistema 12px (M-241)')
+      assert.deepEqual(l.tds.map((x) => x.texto), ['', 'Celular', 'Kit 10', '+a003+a019+a020'])
+      assert.ok(esquerdaDados(l.tds[1].cls))
+      assert.ok(centro(l.tds[2].cls) && centro(l.tds[3].cls), '"Kit 10" e a estrutura no centro')
+      assert.ok(!l.tds[3].cls.includes('font-mono') && !l.tds[3].cls.includes('text-xs'), 'letra do sistema 12px (M-241)')
+      assert.match(h, /data-contador[^>]*>\s*4 composições · 0 selecionadas/)
       // A ordem das linhas: por centro e nome, com o número na ordem.
       const nomes = [...h.matchAll(/data-cadastro="([^"]+)"/g)].map((m) => m[1])
       assert.deepEqual(nomes, ['Kit 1', 'Kit 2', 'Kit 10', 'Kit 1'])
@@ -1377,13 +1463,28 @@ async function paginaHtml({ aba, role = 'admin', extra = [], comCidade = false }
       cab(h)
       semBorda(h)
       const t = ths(h)
-      assert.deepEqual(t.map((x) => x.texto), ['Nome', 'Ações'])
-      assert.ok(esquerda(t[0].cls), `${aba}: Nome à esquerda`)
-      assert.ok(centro(t[1].cls), `${aba}: Ações no centro`)
+      assert.deepEqual(t.map((x) => x.texto), ['', 'Nome'])
+      assert.ok(esquerdaDados(t[1].cls), `${aba}: Nome à esquerda`)
       const l = linhaHtml(h, nome)
-      assert.ok(esquerda(l.tds[0].cls), `${aba}: "${nome}" à esquerda`)
-      assert.ok(centro(l.tds[1].cls), `${aba}: Ações no centro`)
-      if (role === 'user') assert.doesNotMatch(l.tds[1].html, /data-acao/, 'quem só vê: sem lápis e lixeira')
+      assert.equal(l.tds.length, 2)
+      assert.ok(esquerdaDados(l.tds[1].cls), `${aba}: "${nome}" à esquerda`)
+      // M-551: quem não é administrador vê a caixinha desligada, com a dica, e a linha não abre.
+      const cx = caixinha(l.tds[0].html)
+      assert.equal(/\sdisabled\b/.test(cx), role === 'user', `${aba}: caixinha ${role}`)
+      assert.equal(l.tds[0].html.includes('title="Só administrador"'), role === 'user')
+      assert.deepEqual(l.tr, role === 'user' ? ['h-[34px]'] : ['h-[34px]', 'cursor-pointer'])
+      assert.doesNotMatch(tabela(h), /data-acao=/, `${aba}: sem lápis e lixeira na tabela`)
+    }
+    // M-551: os contadores das seis sub-abas (os dados falsos deste teste).
+    for (const [aba, texto] of [
+      ['produtos-categoria', '2 categorias · 0 selecionadas'],
+      ['produtos-condicoes', '2 condições · 0 selecionadas'],
+      ['produtos-cor', '0 cores · 0 selecionadas'],
+      ['tag-envio', '2 tags · 0 selecionadas'],
+    ]) {
+      const h = await paginaHtml({ aba })
+      assert.match(h, new RegExp(`data-contador[^>]*>\\s*${texto}`), aba)
+      assert.doesNotMatch(h, /data-acao="limpar-selecao"/, `${aba}: sem marcadas, sem o ×`)
     }
     // Categoria de venda: "Queima de estoque" inativa fica cinza, no centro, com a marca
     {
@@ -1447,15 +1548,16 @@ async function paginaHtml({ aba, role = 'admin', extra = [], comCidade = false }
         cab(h)
         semBorda(h)
         const t = ths(h)
-        assert.deepEqual(t.map((x) => x.texto), ['Nome', 'Cidade', 'Ações'])
-        assert.ok(esquerda(t[0].cls), 'Nome à esquerda')
-        assert.ok(centro(t[1].cls) && centro(t[2].cls), 'Cidade e Ações no centro')
-        assert.ok(!t[1].cls.some((c) => /^w-/.test(c)), 'Cidade sem largura própria')
+        // M-551: a caixinha na frente e sem Ações.
+        assert.deepEqual(t.map((x) => x.texto), ['', 'Nome', 'Cidade'])
+        assert.ok(esquerdaDados(t[1].cls), 'Nome à esquerda')
+        assert.ok(centro(t[2].cls), 'Cidade no centro')
+        assert.ok(!t[2].cls.some((c) => /^w-/.test(c)), 'Cidade sem largura própria')
         const cd = linhaHtml(h, '.cd')
-        assert.deepEqual(cd.tds.map((x) => x.texto), ['.cd', 'Saltinho', ''])
-        assert.ok(esquerda(cd.tds[0].cls) && centro(cd.tds[1].cls), '".cd" à esquerda, "Saltinho" no centro')
-        assert.ok(!cd.tds[1].cls.includes('text-xs') && !cd.tds[1].cls.includes('font-medium'), '12px/400 da classe comum')
-        assert.equal(linhaHtml(h, '.sp').tds[1].texto, '—', 'vazia: "—"')
+        assert.deepEqual(cd.tds.map((x) => x.texto), ['', '.cd', 'Saltinho'])
+        assert.ok(esquerdaDados(cd.tds[1].cls) && centro(cd.tds[2].cls), '".cd" à esquerda, "Saltinho" no centro')
+        assert.ok(!cd.tds[2].cls.includes('text-xs') && !cd.tds[2].cls.includes('font-medium'), '12px/400 da classe comum')
+        assert.equal(linhaHtml(h, '.sp').tds[2].texto, '—', 'vazia: "—"')
         assert.match(h, /<div class="rounded border-\[0\.75px\] overflow-x-auto lg:overflow-auto lg:max-h-\[max\(240px,calc\(100vh-290px\)\)\] max-w-3xl">/, 'a largura não muda')
       }
       for (const aba of ['produtos-cor', 'produtos-composicao', 'categoria-venda']) {
@@ -1464,7 +1566,7 @@ async function paginaHtml({ aba, role = 'admin', extra = [], comCidade = false }
         assert.doesNotMatch(tabela(o), /data-coluna="cidade"/, aba)
       }
       const antes = await paginaHtml({ aba: 'tag-envio', extra })
-      assert.deepEqual(ths(antes).map((x) => x.texto), ['Nome', 'Ações'], 'sem tag_com_cidade: como antes')
+      assert.deepEqual(ths(antes).map((x) => x.texto), ['', 'Nome'], 'sem tag_com_cidade: como antes (M-551: caixinha e sem Ações)')
       assert.doesNotMatch(tabela(antes), /data-coluna="cidade"/)
     }
   }

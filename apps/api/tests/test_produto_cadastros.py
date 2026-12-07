@@ -392,12 +392,23 @@ async def test_pergunta_ao_erp_pela_rede_interna(monkeypatch):
     base_url = get_settings().erp_interno_url.rstrip("/")
     with respx.mock(assert_all_called=True) as mock:
         rota = mock.get(f"{base_url}/api/erp-local/catalog/usage").mock(
-            return_value=httpx.Response(200, json={**USO, "tags": {".sp": 639}})
+            return_value=httpx.Response(
+                200,
+                json={
+                    **USO,
+                    "tags": {".sp": 639},
+                    "com_excluidos": {**USO, "tags": {".sp": 640}},
+                },
+            )
         )
         uso = await svc.uso_no_erp([".sp"])
     assert uso["tags"] == {".sp": 639}
     pedido = rota.calls.last.request
     assert pedido.url.params.get_list("tag") == [".sp"]
+    # M-551: sempre pede também as contagens com os produtos em Excluídos.
+    assert pedido.url.params.get_list("excluidos") == ["true"]
+    assert svc.produtos_com_tag(svc.contagem(uso, para_excluir=True), ".sp") == 640
+    assert svc.produtos_com_tag(svc.contagem(uso, para_excluir=False), ".sp") == 639
     assert pedido.headers["x-erp-role"] == "user"
     assert pedido.headers["x-erp-actor"] == svc.ATOR_ERP
     assert svc.produtos_na_categoria(uso, "CELULAR") == 178
@@ -412,18 +423,43 @@ async def test_pergunta_os_kits_ao_erp_e_erp_antigo_sem_a_lista_vira_none():
     kits = [{"sku": "dg002.pi+a001.pi", "pricing_id": None, "category": "Celular Kit"}]
     with respx.mock(assert_all_called=True) as mock:
         rota = mock.get(f"{base_url}/api/erp-local/catalog/usage").mock(
-            return_value=httpx.Response(200, json={**USO, "kits": kits})
+            return_value=httpx.Response(
+                200, json={**USO, "kits": kits, "com_excluidos": {**USO, "kits": kits}}
+            )
         )
         uso = await svc.uso_no_erp(kits=True)
     assert uso["kits"] == kits
     assert rota.calls.last.request.url.params.get_list("kits") == ["true"]
+    com_excluidos = {**USO, "com_excluidos": USO}
     with respx.mock() as mock:
         mock.get(f"{base_url}/api/erp-local/catalog/usage").mock(
-            return_value=httpx.Response(200, json=USO)
+            return_value=httpx.Response(200, json=com_excluidos)
         )
         assert await svc.uso_no_erp(kits=True) is None
         # Sem pedir os kits, a resposta de sempre serve.
-        assert await svc.uso_no_erp() == USO
+        assert await svc.uso_no_erp() == com_excluidos
+
+
+async def test_erp_antigo_sem_contar_os_excluidos_so_trava_a_exclusao():
+    """M-551 (06/12/2026): o ERP que ainda não conta os produtos em Excluídos (antes de o contêiner
+    dele ser refeito) vale como sem resposta SÓ na exclusão (nunca confere menos do que devia);
+    renomear segue com as contagens de hoje."""
+    base_url = get_settings().erp_interno_url.rstrip("/")
+    kits = [{"sku": "dg002.pi+a001.pi", "pricing_id": None, "category": "Celular Kit"}]
+    with respx.mock() as mock:
+        rota = mock.get(f"{base_url}/api/erp-local/catalog/usage")
+        rota.mock(return_value=httpx.Response(200, json=USO))
+        for uso in (await svc.uso_no_erp(), await svc.uso_no_erp([".sp"])):
+            assert uso["com_excluidos"] is None
+            assert svc.contagem(uso, para_excluir=True) is None
+            assert svc.contagem(uso, para_excluir=False) is uso
+        # Conta os Excluídos, mas sem a lista dos kits pedida: também sem resposta na exclusão.
+        rota.mock(
+            return_value=httpx.Response(200, json={**USO, "kits": kits, "com_excluidos": USO})
+        )
+        uso = await svc.uso_no_erp(kits=True)
+        assert svc.contagem(uso, para_excluir=True) is None
+        assert svc.contagem(uso, para_excluir=False)["kits"] == kits
 
 
 @pytest.mark.parametrize(
