@@ -2,7 +2,9 @@
 // Bloco de LANÇAMENTO da janela do painel de Devoluções (16/11/2026, Vinicius:
 // "precisamos colocar o lançar tudo já nesse painel"). O bloco carrega as
 // regras da tela antiga (pages/devolucoes-antigo.vue): travas de link e de
-// vídeo, estoque no Bling pelos modais, manutenção, fotos, lixeira com estorno.
+// vídeo, estoque no Bling pelos modais, manutenção, fotos. A lixeira por peça
+// saiu da janela na M-566 (06/12/2026): remover o lançamento é pela lixeira da
+// lista do painel (pages/devolucoes.vue, tests/devolucoes-selecao-m566.cjs).
 //
 // Monta o components/DevolucaoLancar.vue DE VERDADE no jsdom, com API falsa e
 // modais dublês, e confere os corpos de POST/PATCH e as travas.
@@ -123,7 +125,7 @@ async function montar({ pecas = [], linhas = [], props = {} } = {}) {
   const mudou = []
   const el = window.document.createElement('div')
   window.document.body.appendChild(el)
-  const estado = Vue.reactive({ pedido: '306120', fila: 'acompanhamento', videoLink: null, canEdit: true, canDelete: true, isAdmin: true, ...props })
+  const estado = Vue.reactive({ pedido: '306120', fila: 'acompanhamento', videoLink: null, canEdit: true, isAdmin: true, ...props })
   const alvo = Vue.ref(null)
   const app = Vue.createApp({ render: () => Vue.h(Componente, { ...estado, ref: alvo, onMudou: () => mudou.push(1) }) })
   for (const n of ['DevolucaoManutencaoModal', 'DevolucaoTrocaSkuModal', 'DevolucaoEstoqueModal']) app.component(n, modalDuble(n))
@@ -374,8 +376,8 @@ const titulos = () => avisos.map((a) => a.title)
     await u.escolher(u.campo(c, 'Vai pra manutenção?'), 'nao')
     assert.equal(u.campo(u.cartoes()[0], 'Vai pra manutenção?').value, 'sim')
     assert.ok(titulos().includes('Espere a conferência do estoque'))
-    // lixeira barrada na conferência
-    await u.clicar(c.querySelector('button[title^="Remover lançamento"]'))
+    // M-566: a janela não tem mais lixeira (remover é pela lista)
+    assert.equal(c.querySelector('button[title^="Remover lançamento"]'), null)
     assert.equal(chamadas.filter((x) => x.metodo === 'DELETE').length, 0)
     u.fim()
     email = 'alguem@tuta.com'
@@ -397,45 +399,17 @@ const titulos = () => avisos.map((a) => a.title)
     t.fim()
   }
 
-  // 9 ─ lixeira: confirmação, resposta, peça volta; sem canDelete não aparece
+  // 9 ─ M-566 (06/12/2026): a lixeira por peça SAIU da janela — remover o lançamento é
+  // pela lixeira da lista (linha marcada). Nenhum cartão lançado tem o botão, nem com
+  // todas as permissões, e nada chama o DELETE da peça.
   {
-    let apagada = false
-    const t = await montar({ pecas: [peca({ ja_devolvido: true })], linhas: [linha({ sku: 'b056.24', condicao_produto: 'Sucata', tem_chamado: true, chamado_numero: 'C-1', estoque_mov_sku: null })] })
-    rotas[0].resposta = () => [peca({ ja_devolvido: !apagada })]
-    rotas[1].resposta = () => ({ items: apagada ? [] : [linha({ sku: 'b056.24' })] })
+    const t = await montar({ pecas: [peca({ ja_devolvido: true })], linhas: [linha({ sku: 'b056.24', condicao_produto: 'Sucata', tem_chamado: true, chamado_numero: 'C-1', estoque_mov_sku: 'b056.24.us', estoque_mov_qty: 1 })] })
     const [c] = t.cartoes()
-    respostaConfirm = false
-    await t.clicar(c.querySelector('button[title^="Remover lançamento"]'))
+    assert.equal(c.getAttribute('data-lancamento'), 'L1')
+    assert.equal(c.querySelector('button[title^="Remover lançamento"]'), null)
+    assert.equal(t.el.querySelector('[data-icone="Trash2"]'), null)
     assert.equal(chamadas.filter((x) => x.metodo === 'DELETE').length, 0)
-    assert.match(perguntas[0], /^Remover o lançamento de "b056\.24"\? Esta ação não pode ser desfeita\./)
-    assert.match(perguntas[0], /o prejuízo Sucata que o DaVinci lançou sozinho/)
-    assert.match(perguntas[0], /ela volta no Bling para a de antes da devolução \(hoje: Aguardando Devolução\)/)
-    assert.match(perguntas[0], /o chamado aberto automaticamente é apagado/)
-    respostaConfirm = true
-    rotas.push({ metodo: 'DELETE', url: '/api/devolutions/L1', resposta: () => { apagada = true; return { ok: true, estoque_estornado: false, mensagem: null, prejuizos_apagados: { qtd: 1, total: 612 }, chamado_apagado: true, situacao_revertida: { de: 'x', para: 1, nome: 'Aguardando Devolução' }, prejuizos_mantidos: [{ tipo: 'Sucata', prejuizo: 10, reembolso: null, motivo: 'conferido' }] } } })
-    await t.clicar(c.querySelector('button[title^="Remover lançamento"]'))
-    assert.equal(chamadas.filter((x) => x.metodo === 'DELETE').length, 1)
-    const ok = avisos.find((a) => a.title === 'Lançamento excluído')
-    assert.match(ok.lines[0], /Pedido voltou para Aguardando Devolução · 1 prejuízo apagado \(R\$\s612,00\) · chamado apagado/)
-    const nem = avisos.find((a) => a.title === 'Pedido 306120: nem tudo foi desfeito')
-    assert.ok(nem && nem.ttl === 0 && nem.kind === 'warning')
-    assert.deepEqual(t.cartoes().map((x) => x.getAttribute('data-lancamento')), ['rascunho'], 'a peça excluída volta como rascunho')
-    assert.equal(t.mudou.length, 1)
     t.fim()
-
-    const s = await montar({ linhas: [linha()], props: { canDelete: false } })
-    assert.equal(s.cartoes()[0].querySelector('button[title^="Remover lançamento"]'), null)
-    s.fim()
-    // estorno falhou: relê o estoque
-    const f = await montar({ linhas: [linha({ estoque_mov_sku: 'f105.ci', estoque_mov_qty: 1 })] })
-    rotas.push({ metodo: 'DELETE', url: '/api/devolutions/L1', resposta: () => ({ __erro: { code: 'estoque_estorno_sem_confirmacao', message: 'estorno pode ter saído' } }) })
-    rotas.push({ metodo: 'GET', url: '/api/devolutions/L1', resposta: () => linha({ estoque_mov_sku: 'f105.ci', estoque_status: 'sem_confirmacao', estoque_erro: 'estorno incerto' }) })
-    await f.clicar(f.cartoes()[0].querySelector('button[title^="Remover lançamento"]'))
-    assert.match(perguntas.at(-1), /O estoque devolvido no Bling \(1 un\. de f105\.ci\) será ESTORNADO automaticamente \(saída\)\./)
-    assert.match(f.cartoes()[0].textContent, /Estorno não confirmado/)
-    assert.match(f.cartoes()[0].textContent, /estorno pode ter saído/)
-    assert.ok(f.botao(f.cartoes()[0], 'Estorno já saiu'))
-    f.fim()
   }
 
   // 10 ─ Fraude sem vídeo; valor antigo fora da lista; senha; não-admin; sem editar
@@ -462,7 +436,7 @@ const titulos = () => avisos.map((a) => a.title)
     a.fim()
 
     const r = await montar({ pecas: [peca()], linhas: [linha()], props: { canEdit: false } })
-    assert.deepEqual([...r.el.querySelectorAll('button:not([data-mostrar])')].map((b) => b.title.slice(0, 18)), ['Remover lançamento'], 'sem editar: só a lixeira (canDelete) — fora o mostrar/esconder, que é só de ver')
+    assert.deepEqual([...r.el.querySelectorAll('button:not([data-mostrar])')].map((b) => b.title.slice(0, 18)), [], 'sem editar: nenhum botão — fora o mostrar/esconder, que é só de ver (a lixeira saiu na M-566)')
     assert.ok([...r.el.querySelectorAll('select, input, textarea')].every((x) => x.disabled))
     r.fim()
 
@@ -723,10 +697,12 @@ const titulos = () => avisos.map((a) => a.title)
     const [c] = t.cartoes()
     await t.escolher(t.campo(c, 'Condição'), 'Sucata')
     assert.equal(t.campo(c, 'Condição').value, 'Novo', 'o seletor volta')
-    assert.match(c.textContent, /já entrou no estoque \(f105\.sa\).*apague este lançamento na lixeira/)
+    assert.match(c.textContent, /já entrou no estoque \(f105\.sa\).*marque a linha deste produto na lista e remova o lançamento pela lixeira/)
+    // Pedido resolvido (aberto pelo "procurar no histórico") não está na lista de Abertas: diz onde achar a linha.
+    assert.match(c.textContent, /Pedido já resolvido: a linha aparece em Mostrar: Todas, com o Período começando antes da data do pedido\./)
     await t.escolher(t.campo(c, 'Vai pra manutenção?'), 'sim')
     assert.equal(t.campo(c, 'Vai pra manutenção?').value, 'nao')
-    assert.match(c.textContent, /Pra mandar pra manutenção, apague este lançamento/)
+    assert.match(c.textContent, /Pra mandar pra manutenção, marque a linha deste produto na lista/)
     // Novo → Usado continua passando (o sistema refaz a entrada)
     await t.escolher(t.campo(c, 'Condição'), 'Usado')
     assert.equal(t.campo(c, 'Condição').value, 'Usado')

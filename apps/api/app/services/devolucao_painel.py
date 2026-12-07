@@ -347,3 +347,76 @@ def lancamento_da_linha(
     if linhas_do_pedido == 1 and lancamentos:
         return lancamentos[0], len(lancamentos) - 1
     return None, 0
+
+
+def _partes_do_sku(sku: str | None) -> list[str]:
+    """As peças de um SKU da venda: kit "a+b" vira ["a", "b"] (como a coluna Condição)."""
+    return [p.strip() for p in _txt(sku).lower().split("+") if p.strip()]
+
+
+def lancamentos_por_produto(
+    produtos: list[tuple[str | None, list[str]]],
+    lancados: list[tuple[str | None, int | None]],
+) -> dict[str, list[int]]:
+    """De que PRODUTO do pedido é cada lançamento — a coluna Condição de cada linha e
+    o que a lixeira da lista (M-566) tira quando a pessoa marca a linha. Devolve, por
+    SKU do produto (minúsculo), as posições em `lancados` (na ordem do lançamento).
+
+    `produtos` = (SKU da venda, as peças dele): cada produto do pedido aberto pela
+    MESMA abertura da janela de lançamento (routers/devolutions: composição do kit,
+    "a+b", mala de vários tamanhos), uma peça por unidade. Produto repetido (o mesmo
+    SKU em duas linhas do pedido) é um só. `lancados` = (SKU, quantidade) de cada
+    lançamento do pedido.
+
+    - Pedido de um produto só: leva todos (a peça trocada no lançamento também).
+    - A peça que só um produto tem vai com ele (b079.14 → o kit b079.14.20.24, nunca
+      o b097.16.20.24 do mesmo pedido). O SKU da venda inteiro também casa.
+    - A peça que dois produtos têm (o fone a001 de dois kits de celular, a b056.24
+      avulsa e a do kit b056.18.24) vai com o produto que tem lançada a peça que é só
+      dele (o celular dg054 lançado leva o fone; remover o kit dg053 não faz o fone
+      do dg054 mudar de linha) e que ainda tem unidade dela sem lançamento; no
+      empate, o primeiro na ordem do SKU (como a janela marca as unidades lançadas);
+      passou das unidades, fica com o primeiro.
+    - A peça que não casa com produto nenhum (troca de SKU) vai com o primeiro produto
+      do pedido, na ordem do SKU: senão ficaria sem lixeira.
+    Nunca leva lançamento que é de outro produto. PURA."""
+    casa: dict[str, set[str]] = {}
+    livres: dict[str, dict[str, int]] = {}
+    for sku, pecas in produtos:
+        k = _txt(sku).lower()
+        casa.setdefault(k, set()).update({k, *_partes_do_sku(sku)})
+        un = livres.setdefault(k, defaultdict(int))
+        for p in pecas:
+            p = _txt(p).lower()
+            if p:
+                casa[k].add(p)
+                un[p] += 1
+    chaves = sorted(casa)
+    out: dict[str, list[int]] = {k: [] for k in chaves}
+    if not chaves:
+        return out
+    if len(chaves) == 1:
+        out[chaves[0]] = list(range(len(lancados)))
+        return out
+    # 1º as peças de um produto só (e as soltas); elas dizem de quem é a peça repetida.
+    donos_de = [[k for k in chaves if _txt(s).lower() in casa[k]] for s, _q in lancados]
+    ancoras = dict.fromkeys(chaves, 0)
+    repetidas: list[int] = []
+    for i, donos in enumerate(donos_de):
+        if len(donos) > 1:
+            repetidas.append(i)
+            continue
+        dono = donos[0] if donos else chaves[0]
+        if donos:
+            ancoras[dono] += 1
+            livres[dono][_txt(lancados[i][0]).lower()] -= max(1, int(lancados[i][1] or 1))
+        out[dono].append(i)
+    for i in repetidas:
+        p = _txt(lancados[i][0]).lower()
+        donos = sorted(donos_de[i], key=lambda k: -ancoras[k])  # o empate fica na ordem do SKU
+        dono = next((k for k in donos if livres[k][p] > 0), donos[0])
+        livres[dono][p] -= max(1, int(lancados[i][1] or 1))
+        out[dono].append(i)
+    for posicoes in out.values():
+        posicoes.sort()
+    return out

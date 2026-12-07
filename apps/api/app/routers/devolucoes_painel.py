@@ -60,6 +60,8 @@ from app.services.sku_tags import classify_sku_tag, z_do_centro
 logger = structlog.get_logger()
 router = APIRouter(prefix="/api/devolucoes-painel", tags=["devolutions"])
 SCHEMA = antigo.SCHEMA
+# Lançamento sem data (não acontece: created_at tem default) vai para o fim, como no banco.
+_NUNCA = datetime.min.replace(tzinfo=UTC)
 SAO_PAULO = contas.SAO_PAULO
 
 
@@ -143,6 +145,9 @@ class PainelItemOut(AcompanhamentoItemOut):
     # Lançamentos do PEDIDO (repetidos em cada linha do pedido) e o que a
     # linha mostra na coluna Condição.
     lancamentos: list[PainelLancamentoOut] = Field(default_factory=list)
+    # Os ids (de `lancamentos`) que são DESTA linha (produto): a coluna Condição e o
+    # que a lixeira da lista tira (M-566) — services/devolucao_painel.lancamentos_por_produto.
+    lancamentos_da_linha: list[UUID] = Field(default_factory=list)
     condicao_tela: str | None = None
     sku_lancado: str | None = None
     # Filtros da lista (17/11/2026): o estoque em que a peça da linha entrou
@@ -411,6 +416,24 @@ async def montar_itens(
         for p, prods in produtos_do_pedido.items()
         if contas.produto_sem_lancamento(prods, [_conta_lanc(x) for x in lancs.get(p, [])])
     }
+    # De que PRODUTO é cada lançamento (M-566): a coluna Condição de cada linha e o
+    # que a lixeira da lista tira — a MESMA régua da rota de remover, com cada produto
+    # aberto como a janela de lançamento abre (kit do Bling, "a+b", mala de vários
+    # tamanhos). Pedido de um produto só leva tudo (não precisa abrir).
+    varios = {
+        p: prods
+        for p, prods in produtos_do_pedido.items()
+        if lancs.get(p) and len({(s or "").strip().lower() for s, _q in prods}) > 1
+    }
+    abertos = await antigo.produtos_abertos(session, varios) if varios else {}
+    da_linha_por_pedido: dict[str, dict[str, list[UUID]]] = {}
+    for p, ds in lancs.items():
+        # A ordem da rota de remover (created_at, id): a peça que dois produtos têm
+        # vai para o mesmo lado nas duas.
+        ordem = sorted(ds, key=lambda x: (x.created_at is None, x.created_at or _NUNCA, x.id))
+        produtos = abertos.get(p) or [(s, []) for s, _q in produtos_do_pedido.get(p, [])]
+        por = contas.lancamentos_por_produto(produtos, [(x.sku, x.quantidade) for x in ordem])
+        da_linha_por_pedido[p] = {k: [ordem[i].id for i in pos] for k, pos in por.items()}
 
     vistos: set[str] = set()
     do_centro = await z_do_centro(session)
@@ -497,6 +520,9 @@ async def montar_itens(
             )
             for x, c in zip(do_pedido, da_conta, strict=True)
         ]
+        d["lancamentos_da_linha"] = da_linha_por_pedido.get(pedido, {}).get(
+            (d.get("sku") or "").strip().lower(), []
+        )
         da_linha, a_mais = contas.lancamento_da_linha(
             d.get("sku"), da_conta, linhas_do_pedido=linhas_por_pedido[pedido]
         )
