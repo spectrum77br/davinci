@@ -203,6 +203,7 @@ from app.models.produto_cadastro import (
     NOME_MAX,
 )
 from app.services import categorias_venda as cv
+from app.services import categorias_venda_lote as cv_lote
 from app.services import centros_custo, store_info_flex, tag_cidade
 from app.services import produto_cadastros as svc
 from app.services import produto_composicao as pcomp
@@ -559,17 +560,8 @@ async def _nome_do_centro(session: AsyncSession, raiz: Segment) -> str | None:
 
 
 async def _venda(session: AsyncSession, venda_id: UUID) -> tuple[Segment, Segment]:
-    seg = await session.get(Segment, venda_id)
-    raiz = await cv.raiz_de(session, seg) if seg is not None else None
-    if seg is None or raiz is None:
-        raise HTTPException(
-            status.HTTP_404_NOT_FOUND,
-            detail={
-                "code": "categoria_venda_nao_encontrada",
-                "mensagem": "Categoria de venda não encontrada.",
-            },
-        )
-    return seg, raiz
+    # M-579: o mesmo de antes (404 "Categoria de venda não encontrada."), num lugar só com o lote.
+    return await cv_lote.categoria(session, venda_id)
 
 
 async def _tipo(session: AsyncSession, tipo_id: UUID) -> ProdutoCadastroTipo:
@@ -1785,10 +1777,22 @@ async def excluir_categoria_venda(
     mesmo centro): produtos e contas passam para ela e a categoria sai — tudo num commit só.
     M-91: pode ser a do meio — as seguintes sobem uma posição e a margem/frete de cada conta do
     centro andam junto, no mesmo commit."""
-    seg, raiz = await _venda(session, venda_id)
-    await cv.excluir(session, seg, raiz, destino_id, pela_lixeira=True)
-    # M-86: a coluna "marg" dela sai da aba Contas (ver o criar); o Custo total é recalculado
-    # com as margens que ficaram (já nas posições novas).
-    await recalcular_contas_da_raiz(session, raiz.id)
+    # M-579: a exclusão de UMA (cv_lote.excluir_uma) é a mesma do lote abaixo.
+    await cv_lote.excluir_uma(session, venda_id, destino_id)
     await session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/categorias-venda/excluir-varios")
+async def excluir_varias_categorias_venda(
+    body: cv_lote.LoteVendaIn,
+    _admin: Annotated[User, Depends(require_admin)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> dict:
+    """M-579 (Harry 06/12/2026): Cadastros › Categoria de venda exclui várias de uma vez (a peça
+    da M-550), com UM destino para os produtos das em uso (`destino_id`; null = "Não
+    transferir"). Só administrador, como o DELETE. Cada id passa pelas MESMAS conferências do
+    DELETE de hoje (services/categorias_venda_lote.py): sem uso sai; em uso só com o destino (do
+    mesmo centro, ativo, fora dos marcados) e com o uso que a janela mostrou; "Não transferir":
+    recusada, "em uso: N produtos". `so_conferir`: o centro e o uso de cada uma, sem apagar."""
+    return await cv_lote.excluir_varias(session, body)
