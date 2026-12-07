@@ -153,36 +153,38 @@ async function main() {
     const department = ref('eletro')
     const TYPE_HEADERS = ref({ eletro: ELETRO })
     const fmtMargin = (v) => (v == null || v === '' ? '—' : `${(Number(v) * 100).toFixed(1)}%`)
-    const g = new Function('accounts', 'isAdmin', 'canEditContas', 'api', 'flash', 'ref', 'loadAccounts', 'confirm', 'toast',
-      'department', 'TYPE_HEADERS', 'fmtMargin', 'platformLabel', 'rotuloTipo', 'nomeComTipo', js([
+    const g = new Function('accounts', 'isAdmin', 'canEditContas', 'api', 'flash', 'ref', 'computed', 'loadAccounts', 'toast',
+      'department', 'TYPE_HEADERS', 'fmtMargin', 'platformLabel', 'rotuloTipo', js([
         pega('MAX_CATEGORIAS_VENDA'), computado('tiposAba'), computado('nTiposAba'),
         pega('ehCatalogo'), pega('ordemTipo'), pega('parseDec'),
         computado('linhasPorPar'), pega('parDe'), pega('tituloConta'),
         computado('catalogoPorBase'), pega('catalogoAtivo'), pega('podeTerCatalogo'), pega('margemPropria'),
-        pega('temMargemPropria'), pega('resumoMargemPropria'),
-        pega('catalogoJanelaId'), pega('catalogoJanelaAtivo'), pega('catalogoJanelaMargens'),
+        pega('temMargemPropria'), pega('resumoMargemPropria'), pega('margensPropriasHojeTexto'),
+        pega('catalogoJanelaId'),
         pega('catalogoJanelaUsarDaConta'), pega('catalogoJanelaValores'), pega('catalogoJanelaSalvando'),
         pega('catalogoJanelaErro'), pega('catalogoJanelaUsarAberto'), pega('catalogoJanelaValoresAbertos'),
-        pega('textoMargemCatalogo'), pega('margemDaContaTexto'), pega('abrirCatalogo'), pega('fecharCatalogo'),
-        pega('tituloCatalogoDaConta'), pega('textoErroCatalogo'), pega('salvarCatalogo'),
+        pega('textoMargemCatalogo'), pega('margemDaContaTexto'), pega('podeAbrirMargensCatalogo'),
+        pega('abrirMargensCatalogo'), pega('fecharMargensCatalogo'), computado('contaMargensCatalogo'),
+        pega('textoErroMargensCatalogo'), pega('salvarMargensCatalogo'),
         `return { catalogoJanelaId, catalogoJanelaUsarDaConta, catalogoJanelaValores, temMargemPropria,
-          resumoMargemPropria, margemDaContaTexto, abrirCatalogo, salvarCatalogo, tituloCatalogoDaConta }`,
-      ].join('\n')))(accounts, ref(true), ref(true), api, () => {}, ref, async () => {}, () => true,
-      { success: () => {} }, department, TYPE_HEADERS, fmtMargin, (p) => p, () => 'clássico', (a) => a.name)
+          resumoMargemPropria, margensPropriasHojeTexto, margemDaContaTexto, abrirMargensCatalogo, salvarMargensCatalogo }`,
+      ].join('\n')))(accounts, ref(true), ref(true), api, () => {}, ref, null, async () => {},
+      { success: () => {} }, department, TYPE_HEADERS, fmtMargin, (p) => p, () => 'clássico')
 
-    // Margem própria só na 8ª (cookware): conta como "margens próprias" e aparece no balão.
+    // Margem própria só na 8ª (cookware): conta como "margens próprias" e aparece na confirmação
+    // de desligar (M-585, com vírgula).
     assert.equal(g.temMargemPropria(base), true, 'posição 8 conta como margem própria')
     assert.equal(g.resumoMargemPropria(filha), 'cookware 40.0%')
-    assert.equal(g.tituloCatalogoDaConta(base), 'Catálogo ML ativo — margens próprias: cookware 40.0%')
+    assert.equal(g.margensPropriasHojeTexto(base), 'cookware 40,0%')
     assert.equal(g.margemDaContaTexto(base, 8), '30,0')
     assert.equal(g.margemDaContaTexto(base, 10), '—', 'posição nova sem margem: "—"')
-    g.abrirCatalogo(base)
+    g.abrirMargensCatalogo(base)
     assert.equal(g.catalogoJanelaId.value, 'base')
     assert.equal(g.catalogoJanelaUsarDaConta.value, false)
     assert.deepEqual(g.catalogoJanelaValores.value, ['', '', '', '', '', '', '', '40', '', ''], 'um campo por categoria')
     // Muda só a 10ª (smart cooking): só ela vai, na conta de catálogo.
     g.catalogoJanelaValores.value[9] = '22,5'
-    await g.salvarCatalogo()
+    await g.salvarMargensCatalogo()
     assert.deepEqual(pedidos, [['/api/pricing/accounts/filha', 'PATCH', { margin10: '0.2250' }]])
   }
   console.log('pricing contas 10 categorias: Catálogo ML ok')
@@ -257,7 +259,7 @@ async function main() {
       'fundo sempre opaco (o verde de gravado também)')
     assert.ok(celPlat.includes('data-coluna-fixa="plataforma"'))
     const iConta = linha.indexOf('<!-- conta (o nome')
-    const celConta = linha.slice(iConta, linha.indexOf('<!-- Catálogo ML (M-54)', iConta))
+    const celConta = linha.slice(iConta, linha.indexOf('<!-- Catálogo ML (M-54', iConta))
     assert.match(celConta, /class="[^"]*\bsticky left-\[132px\][^"]*"/)
     assert.match(celConta, /slotPopoverAccountId === acc\.id \? 'z-\[9\]' : 'z-\[1\]'/, 'a janela de Slots sobe junto')
     assert.match(celConta, /isFlashed\(acc\.id, 'name'\) \? 'bg-emerald-50 dark:bg-emerald-950' : 'bg-background'/)
@@ -270,7 +272,7 @@ async function main() {
     // As camadas: cabeçalho (z-10) > célula da janela de Slots aberta (z-[9]) > colunas fixas (z-[1]).
     assert.ok(!/z-\[(1[0-9]|[2-9][0-9])\]/.test(celPlat + celConta), 'nenhuma coluna fixa passa o cabeçalho')
     // Catálogo ML: os campos de margem seguem as categorias da aba.
-    assert.match(linha, /v-for="\(nome, i\) in tiposAba"[\s\S]*?:value="margemDaContaTexto\(acc, i \+ 1\)"[\s\S]*?v-model="catalogoJanelaValores\[i\]"/)
+    assert.match(contas, /v-for="\(nome, i\) in tiposAba"[\s\S]*?:value="margemDaContaTexto\(contaMargensCatalogo, i \+ 1\)"[\s\S]*?v-model="catalogoJanelaValores\[i\]"/)
   }
   console.log('pricing contas 10 categorias: template ok')
 

@@ -154,8 +154,12 @@ assert.deepEqual([...bloco.matchAll(/v-else-if="col\.chave === '([^']+)'/g)].map
 assert.ok(!contas.slice(contas.indexOf('<!-- afiliado / desconto / ads / custo total / margem mínima / obs')).includes("'commission'"))
 // A janela da comissão do ML (M-53) também fica dentro do bloco só ADM.
 assert.ok(bloco.includes('data-janela-comissao-ml'), 'comissão do ML só ADM')
-// Botão "Margens" da janela do Catálogo ML (M-54; antes o link "% margens"): só ADM.
-assert.match(contas, /<template v-if="isAdmin">\s*<div class="px-1 pt-1">\s*<button[^>]*?data-acao="margens-catalogo"/)
+// "Margens" do Catálogo ML (M-54; M-585: ao passar o mouse na célula marcada, abre a
+// janela só das margens): só ADM, com editar Contas e o catálogo ligado.
+assert.match(contas, /<button\s+v-if="podeAbrirMargensCatalogo\(acc\)"[^>]*?data-acao="margens-catalogo"/)
+assert.match(funcao('podeAbrirMargensCatalogo'), /return isAdmin\.value && canEditContas\.value && podeTerCatalogo\(acc\) && catalogoAtivo\(acc\)/)
+assert.match(funcao('abrirMargensCatalogo'), /if \(!podeAbrirMargensCatalogo\(acc\)\) return/)
+assert.match(funcao('salvarMargensCatalogo'), /!podeAbrirMargensCatalogo\(acc\)/)
 // M-51 (25/11/2026): o título e a frase de baixo (com a contagem de pares)
 // saíram da aba Contas.
 assert.doesNotMatch(contas, /pares margem\/frete por tipo/)

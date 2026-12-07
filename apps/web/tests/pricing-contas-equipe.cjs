@@ -86,7 +86,7 @@ const iKit = ths.indexOf('Kit')
 assert.ok(iKit > 0, 'Kit header exists')
 assert.equal(ths[iKit - 1], 'Equipe')
 assert.equal(ths[iKit - 2], 'Catálogo ML')
-const linha = contas.slice(contas.indexOf('<!-- Catálogo ML (M-54)'))
+const linha = contas.slice(contas.indexOf('<!-- Catálogo ML (M-54'))
 assert.ok(linha.indexOf('data-coluna-equipe') < linha.indexOf('<!-- kit -->'),
   'equipe cell comes right before the kit cell')
 assert.match(linha, /data-coluna-equipe\s*>\{\{ rotuloEquipes\(acc\) \}\}<\/td>/)

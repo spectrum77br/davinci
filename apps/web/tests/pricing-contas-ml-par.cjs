@@ -6,8 +6,8 @@
 //   do ADM (PUT /comissao-ml em frações); contadores contam a conta uma vez;
 //   excluir com uma confirmação (M-572: pela lixeira da barra, a linha da janela
 //   avisa que saem o Clássico e o Premium); conta ML nova sem comissão no corpo;
-// - M-54: Catálogo ML "Ativo"/"Inativo" com a janela da conta (Catálogo ativo
-//   + Margens do ADM), gravando pelo id do Clássico.
+// - M-54/M-585: Catálogo ML numa caixinha (marcar liga na hora; desmarcar pede
+//   confirmação) e as Margens do ADM na janela delas, gravando pelo id do Clássico.
 // Executa as funções reais da página e confere o template.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -193,156 +193,212 @@ console.log('pricing contas ML par: par ok')
   process.exit(1)
 })
 
-// ---------- 3) janela do Catálogo ML: grava pelo Clássico, só no Salvar
+// ---------- 3) Catálogo ML (M-585): a caixinha liga na hora, desligar pede
+// confirmação; as margens próprias (só ADM) na janela delas. Grava pelo Clássico.
 async function catalogo() {
   const fpCat2 = { ...fpCat, margens_catalogo: { 1: '0.6400', 2: '0.4400', 3: null, 4: null } }
   const contasDepois = [fpC, fpP, fpCat2, kfa]
   let recarregou = 0
+  let releuGrade = 0
   const loadAccounts = async () => { recarregou++; accounts.value = contasDepois.slice() }
-  const confirmados = []
-  let resposta = true
-  const confirm = (texto) => { confirmados.push(texto); return resposta }
+  const grid = ref({})
+  const loadGrid = async () => { releuGrade++ }
   const toasts = []
-  const toast = { success: (t, d) => toasts.push(`${t} | ${d}`) }
+  const toast = { success: (t, d) => toasts.push(`${t} | ${d}`), error: (t) => toasts.push(`ERRO ${t}`) }
   const department = ref('mala')
+  const DEPARTMENTS = ref([{ value: 'celular', label: 'Celular' }, { value: 'eletro', label: 'Eletro' }, { value: 'mala', label: 'Mala' }])
   const TYPE_HEADERS = ref({ mala: ['Acessórios', '12"', '18" e 20"', '24" acima'] })
   const nTiposAba = ref(4)
   const fmtMargin = (v) => (v == null || v === '' ? '—' : `${(Number(v) * 100).toFixed(1)}%`)
-  const g = new Function('accounts', 'isAdmin', 'canEditContas', 'api', 'flash', 'ref', 'loadAccounts', 'confirm', 'toast',
-    'department', 'TYPE_HEADERS', 'nTiposAba', 'fmtMargin', 'platformLabel', 'rotuloTipo', 'nomeComTipo', 'resumoMargemPropria', js([
+  const computed = (fn) => ({ get value() { return fn() } })
+  const onKeyStroke = () => {}
+  const g = new Function('accounts', 'isAdmin', 'canEditContas', 'api', 'flash', 'ref', 'computed', 'loadAccounts', 'loadGrid', 'grid',
+    'toast', 'department', 'DEPARTMENTS', 'TYPE_HEADERS', 'nTiposAba', 'fmtMargin', 'platformLabel', 'rotuloTipo', 'onKeyStroke', js([
       constante('MAX_CATEGORIAS_VENDA'), funcao('ehCatalogo'), funcao('ordemTipo'), funcao('parseDec'),
       computado('linhasPorPar'), funcao('parDe'), funcao('tituloConta'),
       computado('catalogoPorBase'), funcao('catalogoAtivo'), funcao('podeTerCatalogo'), funcao('margemPropria'),
-      funcao('temMargemPropria'),
-      constante('catalogoJanelaId'), constante('catalogoJanelaAtivo'), constante('catalogoJanelaMargens'),
-      constante('catalogoJanelaUsarDaConta'), constante('catalogoJanelaValores'), constante('catalogoJanelaSalvando'),
-      constante('catalogoJanelaErro'), constante('catalogoJanelaUsarAberto'), constante('catalogoJanelaValoresAbertos'),
-      funcao('textoMargemCatalogo'), funcao('margemDaContaTexto'), funcao('abrirCatalogo'), funcao('fecharCatalogo'),
-      funcao('tituloCatalogoDaConta'), funcao('textoErroCatalogo'), funcao('salvarCatalogo'),
-      `return { catalogoJanelaId, catalogoJanelaAtivo, catalogoJanelaUsarDaConta, catalogoJanelaValores, catalogoJanelaErro,
-        margemDaContaTexto, abrirCatalogo, fecharCatalogo, tituloCatalogoDaConta, salvarCatalogo, catalogoAtivo, textoMargemCatalogo }`,
-    ].join('\n')))(accounts, isAdmin, canEditContas, api, flash, ref, loadAccounts, confirm, toast,
-    department, TYPE_HEADERS, nTiposAba, fmtMargin, platformLabel, rotuloTipo, (a) => a.name, () => 'Acessórios 64.0%')
+      funcao('temMargemPropria'), funcao('resumoMargemPropria'),
+      constante('catalogoGravando'), constante('catalogoDesligarId'),
+      funcao('catalogoMarcadoNaTela'), funcao('caixaCatalogoTravada'), funcao('dicaCaixaCatalogo'),
+      funcao('alternarCaixaCatalogo'), funcao('textoErroCatalogo'), funcao('gravarCatalogo'),
+      computado('contaCatalogoDesligar'), funcao('rotuloDeptDaConta'), funcao('margensPropriasHojeTexto'),
+      funcao('cancelarDesligarCatalogo'), funcao('confirmarDesligarCatalogo'),
+      constante('catalogoJanelaId'), constante('catalogoJanelaUsarDaConta'), constante('catalogoJanelaValores'),
+      constante('catalogoJanelaUsarAberto'), constante('catalogoJanelaValoresAbertos'),
+      constante('catalogoJanelaSalvando'), constante('catalogoJanelaErro'),
+      funcao('textoMargemCatalogo'), funcao('margemDaContaTexto'), funcao('podeAbrirMargensCatalogo'),
+      funcao('abrirMargensCatalogo'), funcao('fecharMargensCatalogo'), computado('contaMargensCatalogo'),
+      funcao('textoErroMargensCatalogo'), funcao('salvarMargensCatalogo'),
+      `return { catalogoGravando, catalogoDesligarId, catalogoMarcadoNaTela, caixaCatalogoTravada, dicaCaixaCatalogo,
+        alternarCaixaCatalogo, gravarCatalogo, contaCatalogoDesligar, rotuloDeptDaConta, margensPropriasHojeTexto,
+        cancelarDesligarCatalogo, confirmarDesligarCatalogo, catalogoJanelaId, catalogoJanelaUsarDaConta,
+        catalogoJanelaValores, catalogoJanelaErro, margemDaContaTexto, abrirMargensCatalogo, fecharMargensCatalogo,
+        salvarMargensCatalogo, catalogoAtivo, textoMargemCatalogo }`,
+    ].join('\n')))(accounts, isAdmin, canEditContas, api, flash, ref, computed, loadAccounts, loadGrid, grid,
+    toast, department, DEPARTMENTS, TYPE_HEADERS, nTiposAba, fmtMargin, platformLabel, rotuloTipo, onKeyStroke)
+  // O clique na caixinha: o evento traz o estado novo do DOM.
+  const clique = (acc, marcada) => {
+    const el = { checked: marcada }
+    const p = g.alternarCaixaCatalogo(acc, { target: el })
+    return { el, p }
+  }
 
+  // ---- Estado da caixinha
   accounts.value = [fpC, fpP, kfa] // sem catálogo
+  assert.equal(g.catalogoMarcadoNaTela(fpC), false)
+  assert.equal(g.caixaCatalogoTravada(fpC), false)
+  assert.equal(g.dicaCaixaCatalogo(fpC), 'Catálogo ML desligado — marque para ligar')
+  // Conta que não é do ML: desmarcada e travada, com a dica.
+  assert.equal(g.catalogoMarcadoNaTela(kfa), false)
+  assert.equal(g.caixaCatalogoTravada(kfa), true)
+  assert.equal(g.dicaCaixaCatalogo(kfa), 'Catálogo só existe em conta do ML')
+  clique(kfa, true)
+  assert.equal(pedidos.length, 0, 'não-ML: nada grava')
+  // Sem editar Contas: travada, no estado de hoje; o clique não grava.
+  canEditContas.value = false
+  assert.equal(g.caixaCatalogoTravada(fpC), true)
+  assert.match(g.dicaCaixaCatalogo(fpC), /sem permissão/)
+  const semPerm = clique(fpC, true)
+  assert.equal(semPerm.el.checked, false, 'o DOM volta ao estado da tela')
+  assert.equal(pedidos.length, 0)
+  canEditContas.value = true
+
+  // ---- Marcar: liga na hora (sem janela), pelo Clássico; trava durante; relê contas e grade.
+  respostas = [{}]
+  const ligar = clique(fpC, true)
+  assert.equal(g.catalogoGravando.value?.ativo, true)
+  assert.equal(g.catalogoMarcadoNaTela(fpC), true, 'durante a gravação mostra marcada')
+  assert.equal(g.caixaCatalogoTravada(fpC), true, 'travada durante a gravação')
+  assert.equal(g.catalogoDesligarId.value, null, 'ligar não abre janela')
+  await ligar.p
+  await tick()
+  assert.deepEqual(pedidos.shift(), ['/api/pricing/accounts/fpC/catalogo', 'POST', { ativo: true }])
+  assert.equal(pedidos.length, 0)
+  assert.equal(recarregou, 1, 'relê as contas')
+  assert.equal(releuGrade, 1, 'relê a grade de Vendas')
+  assert.equal(g.catalogoGravando.value, null)
+  assert.equal(g.catalogoMarcadoNaTela(fpC), true)
+  assert.match(toasts.pop(), /^Catálogo ML ligado \| ML forpaper: colunas novas/)
+  assert.ok(piscadas.includes('fpC:catalogo'))
+
+  // Erro: volta ao estado anterior e avisa (409 tipo_obrigatorio tem o texto dele).
+  accounts.value = [fpC, fpP, kfa]
+  recarregou = 0
+  respostas = [Object.assign(new Error('x'), { status: 409, data: { detail: { code: 'tipo_obrigatorio' } } })]
+  await clique(fpC, true).p
+  assert.equal(g.catalogoMarcadoNaTela(fpC), false, 'voltou a desmarcada')
+  assert.equal(g.catalogoGravando.value, null)
+  assert.equal(toasts.pop(), 'ERRO Preencha o tipo da conta (Clássico ou Premium) antes de ligar o catálogo.')
+  assert.equal(recarregou, 0)
+  respostas = [Object.assign(new Error('x'), { status: 500, data: { detail: { code: 'boom' } } })]
+  await clique(fpC, true).p
+  assert.equal(toasts.pop(), 'ERRO Não foi possível gravar. Tente de novo.')
+  pedidos.length = 0
+
+  // ---- Desmarcar: NÃO grava; abre a confirmação com o nome, o centro de custo e as margens.
+  accounts.value = [fpC, fpP, fpCat2, kfa]
+  assert.equal(g.catalogoMarcadoNaTela(fpC), true)
+  assert.equal(g.dicaCaixaCatalogo(fpC), 'Catálogo ML ligado — desmarque para desligar')
+  const desmarcar = clique(fpC, false)
+  assert.equal(desmarcar.el.checked, true, 'continua marcada até confirmar')
+  assert.equal(pedidos.length, 0)
+  assert.equal(g.catalogoDesligarId.value, 'fpC')
+  assert.equal(g.contaCatalogoDesligar.value, fpC)
+  assert.equal(g.rotuloDeptDaConta(fpC), 'Mala')
+  assert.equal(g.margensPropriasHojeTexto(fpC), 'Acessórios 64,0% · 12" 44,0%')
+  // Cancelar (ou Fechar/Esc): nada muda.
+  g.cancelarDesligarCatalogo()
+  assert.equal(g.catalogoDesligarId.value, null)
+  assert.equal(pedidos.length, 0)
+  // Desligar: POST {ativo: false}, relê.
+  clique(fpC, false)
+  contasDepois.splice(0, contasDepois.length, fpC, fpP, kfa)
+  recarregou = 0
+  releuGrade = 0
+  respostas = [{}]
+  await g.confirmarDesligarCatalogo()
+  assert.equal(g.catalogoDesligarId.value, null)
+  assert.deepEqual(pedidos.pop(), ['/api/pricing/accounts/fpC/catalogo', 'POST', { ativo: false }])
+  assert.equal(pedidos.length, 0, 'desligar não mexe em margem')
+  assert.equal(recarregou, 1)
+  assert.equal(releuGrade, 1)
+  assert.match(toasts.pop(), /^Catálogo ML desligado \| ML forpaper$/)
+  assert.equal(g.catalogoMarcadoNaTela(fpC), false)
+  // Sem margens próprias: "nenhuma".
+  accounts.value = [fpC, fpP, { ...fpCat, margens_catalogo: {} }, kfa]
+  assert.equal(g.margensPropriasHojeTexto(fpC), 'nenhuma')
+
+  // ---- Margens próprias (só ADM, conta ligada): janela própria, grava no Salvar.
+  contasDepois.splice(0, contasDepois.length, fpC, fpP, fpCat2, kfa)
+  accounts.value = [fpC, fpP, kfa]
+  g.abrirMargensCatalogo(fpC)
+  assert.equal(g.catalogoJanelaId.value, null, 'catálogo desligado: sem Margens')
+  accounts.value = contasDepois.slice()
+  isAdmin.value = false
+  g.abrirMargensCatalogo(fpC)
+  assert.equal(g.catalogoJanelaId.value, null, 'só o ADM')
+  isAdmin.value = true
   fpC.margin2 = '0.3000'
   assert.equal(g.margemDaContaTexto(fpC, 2), '30,0')
   assert.equal(g.margemDaContaTexto(fpC, 5), '—')
-  assert.equal(g.tituloCatalogoDaConta(fpC), 'Catálogo ML inativo — clique para ativar')
-  g.abrirCatalogo(kfa)
-  assert.equal(g.catalogoJanelaId.value, null, 'só conta do ML')
-  g.abrirCatalogo(fpC)
+  g.abrirMargensCatalogo(fpC)
   assert.equal(g.catalogoJanelaId.value, 'fpC')
-  assert.equal(g.catalogoJanelaAtivo.value, false)
-  assert.equal(g.catalogoJanelaUsarDaConta.value, true)
-  assert.deepEqual(g.catalogoJanelaValores.value, ['', '', '', ''])
-  // Cancelar não grava nada.
-  g.catalogoJanelaAtivo.value = true
-  g.fecharCatalogo()
-  assert.equal(pedidos.length, 0)
-
-  // Ativar com margens próprias: liga pelo Clássico, relê e grava as margens na
-  // coluna de catálogo nova do Clássico (o servidor copia para a do Premium).
-  g.abrirCatalogo(fpC)
-  g.catalogoJanelaAtivo.value = true
-  g.catalogoJanelaUsarDaConta.value = false
-  g.catalogoJanelaValores.value = ['64', '44', '', '']
-  const novaFilha = { ...fpCat, margens_catalogo: { 1: null, 2: null, 3: null, 4: null } }
-  contasDepois.splice(0, contasDepois.length, fpC, fpP, novaFilha, kfa)
-  respostas = [{}, {}]
-  await g.salvarCatalogo()
-  assert.deepEqual(pedidos.shift(), ['/api/pricing/accounts/fpC/catalogo', 'POST', { ativo: true }])
-  assert.deepEqual(pedidos.shift(), ['/api/pricing/accounts/fpCat', 'PATCH', { margin1: '0.6400', margin2: '0.4400' }])
-  assert.equal(pedidos.length, 0)
-  assert.equal(recarregou, 2, 'relê depois de ligar (a coluna nova) e depois da margem')
-  assert.match(toasts.pop(), /^Catálogo ML ativado \| ML forpaper/)
-  assert.equal(g.catalogoJanelaId.value, null)
-  assert.equal(confirmados.length, 0, 'ligar não pede confirmação')
-
-  // Ativo com margens próprias: abre com a caixa desmarcada e os valores.
-  contasDepois.splice(0, contasDepois.length, fpC, fpP, fpCat2, kfa)
-  accounts.value = contasDepois.slice()
-  recarregou = 0
-  assert.match(g.tituloCatalogoDaConta(fpC), /^Catálogo ML ativo — margens próprias: Acessórios/)
-  g.abrirCatalogo(fpC)
-  assert.equal(g.catalogoJanelaAtivo.value, true)
   assert.equal(g.catalogoJanelaUsarDaConta.value, false)
   assert.deepEqual(g.catalogoJanelaValores.value, ['64', '44', '', ''])
   // Salvar sem mexer: nenhuma margem vai ao servidor.
-  await g.salvarCatalogo()
+  recarregou = 0
+  await g.salvarMargensCatalogo()
   assert.equal(pedidos.length, 0, 'nada mudou: sem PATCH')
   assert.equal(g.catalogoJanelaId.value, null)
-  g.abrirCatalogo(fpC)
+  // Mexer num campo manda só ele, na coluna de catálogo do Clássico (o servidor copia).
+  g.abrirMargensCatalogo(fpC)
+  g.catalogoJanelaValores.value = ['64', '31', '', '']
+  respostas = [{}]
+  await g.salvarMargensCatalogo()
+  assert.deepEqual(pedidos.pop(), ['/api/pricing/accounts/fpCat', 'PATCH', { margin2: '0.3100' }], 'só o campo mexido')
+  assert.equal(recarregou, 1)
+  assert.equal(g.catalogoJanelaId.value, null)
   // "Usar as margens da conta": grava vazio (null) só onde havia margem própria.
+  accounts.value = contasDepois.slice()
+  g.abrirMargensCatalogo(fpC)
   g.catalogoJanelaUsarDaConta.value = true
   respostas = [{}]
-  await g.salvarCatalogo()
+  await g.salvarMargensCatalogo()
   assert.deepEqual(pedidos.pop(), ['/api/pricing/accounts/fpCat', 'PATCH', { margin1: null, margin2: null }])
-  assert.equal(recarregou, 1)
-
-  // Margem com 2 casas (0,4425): abre "44,25" (antes "44,3") e Salvar sem
-  // mexer não regrava arredondada; mexer num campo manda só ele.
+  // Margem com 2 casas (0,4425): abre "44,25" e Salvar sem mexer não regrava arredondada.
   assert.equal(g.textoMargemCatalogo(0.4425), '44,25')
   assert.equal(g.textoMargemCatalogo(0.445), '44,5')
   assert.equal(g.textoMargemCatalogo(0.4), '40')
   assert.equal(g.textoMargemCatalogo(null), '')
   accounts.value = [fpC, fpP, { ...fpCat, margens_catalogo: { 1: '0.4425', 2: '0.3000', 3: null, 4: null } }, kfa]
-  g.abrirCatalogo(fpC)
+  g.abrirMargensCatalogo(fpC)
   assert.deepEqual(g.catalogoJanelaValores.value, ['44,25', '30', '', ''])
-  await g.salvarCatalogo()
+  await g.salvarMargensCatalogo()
   assert.equal(pedidos.length, 0, 'nada mudou: sem PATCH')
-  g.abrirCatalogo(fpC)
-  g.catalogoJanelaValores.value = ['44,25', '31', '', '']
-  respostas = [{}]
-  await g.salvarCatalogo()
-  assert.deepEqual(pedidos.pop(), ['/api/pricing/accounts/fpCat', 'PATCH', { margin2: '0.3100' }], 'só o campo mexido')
   // Desmarcar e marcar de novo a caixa (volta como abriu): nada vai.
-  accounts.value = [fpC, fpP, { ...fpCat, margens_catalogo: { 1: '0.4425', 2: null, 3: null, 4: null } }, kfa]
-  g.abrirCatalogo(fpC)
+  g.abrirMargensCatalogo(fpC)
   g.catalogoJanelaUsarDaConta.value = true
   g.catalogoJanelaUsarDaConta.value = false
-  await g.salvarCatalogo()
+  await g.salvarMargensCatalogo()
   assert.equal(pedidos.length, 0)
-  accounts.value = contasDepois.slice()
-
   // Margem inválida: não grava e avisa na janela.
-  g.abrirCatalogo(fpC)
+  accounts.value = contasDepois.slice()
+  g.abrirMargensCatalogo(fpC)
   g.catalogoJanelaValores.value = ['6x4', '', '', '']
-  await g.salvarCatalogo()
+  await g.salvarMargensCatalogo()
   assert.equal(g.catalogoJanelaErro.value, 'Margem inválida em Acessórios')
   assert.equal(pedidos.length, 0)
-  g.fecharCatalogo()
-
-  // Ativo → Inativo: pede a confirmação (dos dois tipos); sem OK, nada.
-  g.abrirCatalogo(fpC)
-  g.catalogoJanelaAtivo.value = false
-  resposta = false
-  await g.salvarCatalogo()
-  assert.equal(pedidos.length, 0)
-  assert.match(confirmados.pop(), /^Desativar o Catálogo ML de "forpaper"\?[\s\S]*Clássico e do Premium[\s\S]*dos dois tipos/)
-  resposta = true
-  respostas = [{}]
-  contasDepois.splice(0, contasDepois.length, fpC, fpP, kfa)
-  await g.salvarCatalogo()
-  assert.deepEqual(pedidos.pop(), ['/api/pricing/accounts/fpC/catalogo', 'POST', { ativo: false }])
-  assert.equal(pedidos.length, 0, 'desligado: não mexe em margem')
-  assert.match(toasts.pop(), /^Catálogo ML desativado/)
-
+  assert.equal(g.catalogoJanelaId.value, 'fpC', 'fica aberta')
   // Recusa do servidor: fica aberta com o motivo.
-  g.abrirCatalogo(fpC)
-  g.catalogoJanelaAtivo.value = true
-  respostas = [Object.assign(new Error('x'), { status: 409, data: { detail: { code: 'catalogo_desencontrado' } } })]
-  await g.salvarCatalogo()
-  assert.match(g.catalogoJanelaErro.value, /desencontrados; nada foi gravado/)
+  g.catalogoJanelaValores.value = ['65', '44', '', '']
+  respostas = [Object.assign(new Error('x'), { status: 500, data: { detail: {} } })]
+  await g.salvarMargensCatalogo()
+  assert.equal(g.catalogoJanelaErro.value, 'Não foi possível gravar. Tente de novo.')
   assert.equal(g.catalogoJanelaId.value, 'fpC')
   pedidos.length = 0
-  g.fecharCatalogo()
-
-  // Quem não edita Contas não abre.
-  canEditContas.value = false
-  g.abrirCatalogo(fpC)
+  g.fecharMargensCatalogo()
   assert.equal(g.catalogoJanelaId.value, null)
-  canEditContas.value = true
+  accounts.value = [fpP, fpC, fpCat, nexus, kfa]
   console.log('pricing contas ML par: catálogo ok')
 }
 
@@ -640,26 +696,50 @@ function template() {
     '@click="salvarComissaoMl()"',
   ]) assert.ok(com.includes(t), `comissão do par tem ${t}`)
   assert.match(setup, /const TIPOS_COMISSAO_ML = \[\s*\{ chave: 'classico', rotulo: 'Clássico' \},\s*\{ chave: 'premium', rotulo: 'Premium' \},/)
-  // Catálogo ML: só "Ativo"/"Inativo", janela com a caixa e o botão Margens.
+  // Catálogo ML (M-585): a caixinha igual à da seleção, no centro; "Margens" (ADM) ao passar o
+  // mouse; a confirmação de desligar e a janela das margens fora da tabela.
   const cat = linha.slice(linha.indexOf('data-coluna-catalogo'), linha.indexOf('data-coluna-equipe'))
   for (const t of [
-    "{{ catalogoAtivo(acc) ? 'Ativo' : 'Inativo' }}",
-    ':open="catalogoJanelaId === acc.id"',
-    '{{ tituloConta(acc) }}',
-    'v-model="catalogoJanelaAtivo"',
-    'Catálogo ativo',
-    'data-acao="margens-catalogo"',
+    'type="checkbox"',
+    'class="size-4 align-middle accent-primary"',
+    ":class=\"caixaCatalogoTravada(acc) ? 'cursor-not-allowed' : 'cursor-pointer'\"",
+    ':checked="catalogoMarcadoNaTela(acc)"',
+    ':disabled="caixaCatalogoTravada(acc)"',
+    ':title="dicaCaixaCatalogo(acc)"',
+    '@change="alternarCaixaCatalogo(acc, $event)"',
+    'v-if="podeAbrirMargensCatalogo(acc)"',
+    'group-hover/catalogo:opacity-100',
+    'text-[11px] font-medium text-foreground',
+    '@click.stop="abrirMargensCatalogo(acc)"',
+    '>Margens</button>',
+  ]) assert.ok(cat.includes(t), `catálogo tem ${t}`)
+  assert.match(linha, /class="relative px-1 py-1 text-center text-xs group\/catalogo"[\s\S]{0,200}data-coluna-catalogo/)
+  assert.match(cat, /class="absolute right-1 top-1\/2 -translate-y-1\/2/)
+  assert.ok(!/'Ativo' : 'Inativo'|PopoverRoot|Catálogo ativo|confirm\(/.test(cat), 'sem o botão e a janela de antes')
+  const des = tpl.slice(tpl.indexOf('data-janela-desligar-catalogo'), tpl.indexOf('data-janela-margens-catalogo'))
+  for (const t of [
+    'aria-label="Fechar"',
+    'class="pr-6 text-[16px] font-semibold leading-snug text-foreground"',
+    'Desligar o Catálogo ML da conta {{ contaCatalogoDesligar.name }} ({{ rotuloDeptDaConta(contaCatalogoDesligar) }})?',
+    'class="mt-2 text-[12px] leading-relaxed text-foreground"',
+    'As colunas da {{ contaCatalogoDesligar.name }} (Clássico e Premium) saem do grupo ML Catálogo da tela Vendas, e somem os cartões delas. Serão apagados os preços fixados à mão nessas colunas e as margens próprias do catálogo (hoje: {{ margensPropriasHojeTexto(contaCatalogoDesligar) }}). Ligar de novo começa sem eles. A coluna Kit da conta volta a mandar preço também para o anúncio de catálogo.',
+    'h-7 rounded-[8px]',
+    '>Cancelar</button>',
+    'bg-primary',
+    '@click="confirmarDesligarCatalogo"',
+    '>Desligar</button>',
+  ]) assert.ok(des.includes(t), `confirmação tem ${t}`)
+  const mar = tpl.slice(tpl.indexOf('data-janela-margens-catalogo'))
+  for (const t of [
+    'aria-label="Fechar"',
+    'Margens do catálogo · {{ contaMargensCatalogo.name }}',
     'v-model="catalogoJanelaUsarDaConta"',
     'Usar as margens da conta',
     'v-for="(nome, i) in tiposAba"',
-    ':value="margemDaContaTexto(acc, i + 1)"',
+    ':value="margemDaContaTexto(contaMargensCatalogo, i + 1)"',
     'v-model="catalogoJanelaValores[i]"',
-    '@click="fecharCatalogo()"',
-    '@click="salvarCatalogo()"',
-  ]) assert.ok(cat.includes(t), `catálogo tem ${t}`)
-  assert.ok(!/role="switch"|Ligado|Desligado|% margens/.test(cat), 'sem o interruptor e o link de antes')
-  // A janela "Margem do catálogo" de antes saiu.
-  for (const fora of ['Margem do catálogo', 'Em branco = usa a margem da conta', 'usar as da conta', 'data-janela-margens-catalogo']) {
-    assert.ok(!tpl.includes(fora), `saiu: ${fora}`)
-  }
+    '>Cancelar</button>',
+    '@click="salvarMargensCatalogo()"',
+  ]) assert.ok(mar.includes(t), `janela das margens tem ${t}`)
+  assert.ok(!mar.slice(0, mar.indexOf('</Teleport>')).includes('Catálogo ativo'), 'sem a caixa "Catálogo ativo" dentro')
 }

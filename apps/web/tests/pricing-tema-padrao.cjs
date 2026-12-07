@@ -109,12 +109,13 @@ const tp = ler('pages/pricing/[tab].vue')
   assert.doesNotMatch(tp.setup, /function (platformBg|platformHeaderBg|colunaBg|colunaHeaderBg|grupoHeaderBg)\b/)
 
   // 6) Filtro ligado cheio (Contas: Plataforma, Contas, Equipes; Layout da Tabela);
-  //    janelas (Margens do catálogo, Categoria do Ads) continuam com a borda.
+  //    janelas (Categoria do Ads) continuam com a borda. M-585 (07/12/2026): o botão
+  //    Margens da janela do catálogo saiu (agora "Margens" ao passar o mouse na célula).
   const barraContas = tpl.slice(tpl.indexOf('data-barra-contas'), tpl.indexOf('data-acao="excel-contas"'))
   assert.equal(barraContas.split(LIGADO).length - 1, 3)
   assert.doesNotMatch(barraContas, /border-blue-400|text-blue-700/)
   assert.ok(tpl.includes(LAYOUT_LIGADO), 'Layout da Tabela cheio')
-  assert.equal((tpl.match(/'border-blue-400 font-medium'/g) || []).length, 2, 'só as das janelas')
+  assert.equal((tpl.match(/'border-blue-400 font-medium'/g) || []).length, 1, 'só a da janela do Ads')
   assert.doesNotMatch(tpl, /bg-blue-600|class="text-blue-700 hover:underline/)
   assert.equal((tpl.match(/bg-primary text-primary-foreground hover:bg-primary\/90 hover:text-primary-foreground/g) || []).length, 2, 'Atualizar e Executar')
 }

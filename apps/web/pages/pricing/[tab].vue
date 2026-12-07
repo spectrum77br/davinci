@@ -5,6 +5,7 @@ import {
   ChevronDown, Download, Search, Tags,
 } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
+import { onKeyStroke } from '@vueuse/core'
 import { isoToday } from '~/lib/date'
 import { gerarXlsx, TIPO_XLSX, type CelulaPlanilha } from '~/lib/planilhaXlsx'
 import { useOrdemColunas } from '~/composables/useOrdemColunas'
@@ -232,7 +233,7 @@ const AJUDA_CONTAS = {
       titulo: 'Colunas',
       itens: [
         { termo: 'Plataforma e Conta', texto: 'o marketplace e o nome da conta. Com muitas categorias a tabela rola para o lado e estas duas, com a caixinha da frente, ficam fixas à esquerda.' },
-        { termo: 'Catálogo ML', texto: 'só nas contas do Mercado Livre: Ativo ou Inativo; clique para ligar ou desligar o catálogo. As margens próprias do catálogo, só o ADM muda.' },
+        { termo: 'Catálogo ML', texto: 'uma caixinha, só nas contas do Mercado Livre (nas outras fica travada). Marcada = catálogo ligado. Marcar liga na hora; desmarcar pede confirmação, porque apaga os preços fixados à mão e as margens próprias do catálogo. As margens próprias, só o ADM muda: passe o mouse na conta marcada e clique em Margens.' },
         { termo: 'Equipe', texto: 'número da equipe que vê a conta; vem da conta em Cadastros › Contas ou da integração ligada a ela. Sem nenhuma, aparece "Sem equipe".' },
         { termo: 'Kit (ADM)', texto: 'qual dos kits de custo do produto (kit 1 a kit 8 da tela Vendas) a conta usa.' },
         { termo: 'Comissão (ADM)', texto: '% da plataforma. No ML aparece Clássico · Premium; clique para mudar.' },
@@ -2503,21 +2504,114 @@ async function autoMatchAccounts() {
   }
 }
 
-// =========================================================== Catálogo ML da conta (M-54)
+// =========================================================== Catálogo ML da conta (M-54, M-585)
 
-// A célula "Catálogo ML" mostra "Ativo" ou "Inativo" e abre a janela da conta
-// ("ML forpaper"): [x] Catálogo ativo e, para o ADM, o botão Margens com
-// [x] Usar as margens da conta + um % por tipo da categoria. Nada grava antes
-// do Salvar. A escolha vale para a CONTA: grava pelo id do Clássico e o
-// servidor faz o mesmo no Premium (liga/desliga as duas colunas de catálogo e
-// copia as margens para a do Premium). Ativo → Inativo pede confirmação, porque
+// M-585 (07/12/2026): a célula "Catálogo ML" é uma caixinha. Marcada = catálogo
+// ligado (Clássico e Premium juntos: grava pelo id do Clássico e o servidor faz
+// o mesmo no Premium). Marcar liga na hora; desmarcar abre a confirmação, porque
 // desligar APAGA as colunas de catálogo, com os preços fixados à mão e as
-// margens próprias. Margem em branco (ou "Usar as margens da conta") grava
+// margens próprias. Conta que não é do ML: desmarcada e travada. Sem a
+// permissão de editar Contas: travada, no estado de hoje.
+const catalogoGravando = ref<{ id: string; ativo: boolean } | null>(null)
+const catalogoDesligarId = ref<string | null>(null) // a confirmação aberta (Clássico)
+
+// O que a caixinha mostra: durante a gravação, o que está sendo gravado.
+function catalogoMarcadoNaTela(acc: Account): boolean {
+  const g = catalogoGravando.value
+  return g && g.id === acc.id ? g.ativo : catalogoAtivo(acc)
+}
+
+function caixaCatalogoTravada(acc: Account): boolean {
+  return !canEditContas.value || !podeTerCatalogo(acc) || catalogoGravando.value != null
+}
+
+function dicaCaixaCatalogo(acc: Account): string {
+  if (!podeTerCatalogo(acc)) return 'Catálogo só existe em conta do ML'
+  const estado = catalogoAtivo(acc) ? 'Catálogo ML ligado' : 'Catálogo ML desligado'
+  if (!canEditContas.value) return `${estado} (sem permissão para mudar)`
+  return catalogoAtivo(acc) ? `${estado} — desmarque para desligar` : `${estado} — marque para ligar`
+}
+
+// O clique na caixinha: o DOM volta ao estado da tela (quem muda é o dado).
+function alternarCaixaCatalogo(acc: Account, ev: Event) {
+  const el = ev.target as HTMLInputElement | null
+  const marcar = !!el?.checked
+  if (el) el.checked = catalogoMarcadoNaTela(acc)
+  if (caixaCatalogoTravada(acc)) return
+  if (marcar && !catalogoAtivo(acc)) void gravarCatalogo(acc, true)
+  else if (!marcar && catalogoAtivo(acc)) catalogoDesligarId.value = acc.id
+}
+
+function textoErroCatalogo(e: any): string {
+  const d = e?.data?.detail
+  const status = e?.status ?? e?.statusCode ?? e?.response?.status
+  if (status === 409 && d?.code === 'tipo_obrigatorio') {
+    return 'Preencha o tipo da conta (Clássico ou Premium) antes de ligar o catálogo.'
+  }
+  return 'Não foi possível gravar. Tente de novo.'
+}
+
+// Liga/desliga pelo Clássico; depois relê as contas e a grade de Vendas.
+async function gravarCatalogo(acc: Account, ativo: boolean) {
+  if (!canEditContas.value || !podeTerCatalogo(acc) || catalogoGravando.value) return
+  catalogoGravando.value = { id: acc.id, ativo }
+  try {
+    await api(`/api/pricing/accounts/${acc.id}/catalogo`, { method: 'POST', body: { ativo } })
+    await loadAccounts()
+    if (grid.value) await loadGrid()
+    flash(acc.id, 'catalogo')
+    toast.success(
+      ativo ? 'Catálogo ML ligado' : 'Catálogo ML desligado',
+      `${tituloConta(acc)}${ativo ? ': colunas novas no grupo ML Catálogo da tela Vendas' : ''}`,
+    )
+  } catch (e: any) {
+    toast.error(textoErroCatalogo(e))
+  } finally {
+    catalogoGravando.value = null
+  }
+}
+
+// A confirmação de desligar (título, nome da conta e centro de custo).
+const contaCatalogoDesligar = computed(() =>
+  catalogoDesligarId.value ? accounts.value.find((a) => a.id === catalogoDesligarId.value) ?? null : null,
+)
+
+function rotuloDeptDaConta(acc: Account): string {
+  const d = acc.department || department.value
+  return DEPARTMENTS.value.find((x) => x.value === d)?.label ?? String(d ?? '')
+}
+
+// "kit malas 5,0% · Regular 25,0%" (as margens próprias de hoje) ou "nenhuma".
+function margensPropriasHojeTexto(acc: Account): string {
+  const filha = catalogoPorBase.value.get(acc.id)
+  if (!filha || !temMargemPropria(acc)) return 'nenhuma'
+  return resumoMargemPropria(filha).replace(/(\d)\.(\d)/g, '$1,$2')
+}
+
+function cancelarDesligarCatalogo() {
+  catalogoDesligarId.value = null
+}
+
+// Esc: fecha a confirmação ou a janela das margens (sem gravar).
+onKeyStroke('Escape', () => {
+  if (catalogoDesligarId.value) cancelarDesligarCatalogo()
+  else if (catalogoJanelaId.value) fecharMargensCatalogo()
+})
+
+async function confirmarDesligarCatalogo() {
+  const acc = contaCatalogoDesligar.value
+  catalogoDesligarId.value = null
+  if (acc && catalogoAtivo(acc)) await gravarCatalogo(acc, false)
+}
+
+// ---- Margens próprias do catálogo (só o ADM, conta com catálogo ligado)
+// "Margens" aparece ao passar o mouse na célula marcada e abre a janela só com
+// as margens: [x] Usar as margens da conta + um % por tipo da categoria. Nada
+// grava antes do Salvar. Margem em branco (ou "Usar as margens da conta") grava
 // null = o catálogo usa a margem da conta; comissão e frete são sempre os da
-// conta.
+// conta. Grava na coluna de catálogo do Clássico; o servidor copia para a do
+// Premium.
 const catalogoJanelaId = ref<string | null>(null) // a linha (Clássico) da janela aberta
-const catalogoJanelaAtivo = ref(false)
-const catalogoJanelaMargens = ref(false) // botão Margens aberto
 const catalogoJanelaUsarDaConta = ref(true)
 const catalogoJanelaValores = ref<string[]>([])
 // Como a janela abriu: Salvar só manda as margens dos campos cujo texto mudou
@@ -2539,11 +2633,13 @@ function margemDaContaTexto(acc: Account, t: number): string {
   return fmtMargin((acc as any)[`margin${t}`]).replace('%', '').replace('.', ',')
 }
 
-function abrirCatalogo(acc: Account) {
-  if (!canEditContas.value || !podeTerCatalogo(acc)) return
+function podeAbrirMargensCatalogo(acc: Account): boolean {
+  return isAdmin.value && canEditContas.value && podeTerCatalogo(acc) && catalogoAtivo(acc)
+}
+
+function abrirMargensCatalogo(acc: Account) {
+  if (!podeAbrirMargensCatalogo(acc)) return
   const filha = catalogoPorBase.value.get(acc.id)
-  catalogoJanelaAtivo.value = catalogoAtivo(acc)
-  catalogoJanelaMargens.value = false
   catalogoJanelaUsarDaConta.value = !temMargemPropria(acc)
   catalogoJanelaValores.value = Array.from({ length: nTiposAba.value }, (_, i) =>
     textoMargemCatalogo(filha ? margemPropria(filha, i + 1) : null),
@@ -2554,112 +2650,66 @@ function abrirCatalogo(acc: Account) {
   catalogoJanelaId.value = acc.id
 }
 
-// Fechar (Cancelar, Esc, clique fora) descarta o que não foi salvo.
-function fecharCatalogo() {
+// Fechar (Cancelar, Fechar, Esc, clique fora) descarta o que não foi salvo.
+function fecharMargensCatalogo() {
   if (catalogoJanelaSalvando.value) return
   catalogoJanelaId.value = null
   catalogoJanelaErro.value = ''
 }
 
-// Balão da célula: o estado e, para o ADM, as margens próprias do catálogo.
-function tituloCatalogoDaConta(acc: Account): string {
-  if (!catalogoAtivo(acc)) return 'Catálogo ML inativo — clique para ativar'
-  const filha = catalogoPorBase.value.get(acc.id)
-  if (isAdmin.value && filha && temMargemPropria(acc)) {
-    return `Catálogo ML ativo — margens próprias: ${resumoMargemPropria(filha)}`
-  }
-  return 'Catálogo ML ativo — clique para mudar'
-}
+const contaMargensCatalogo = computed(() =>
+  catalogoJanelaId.value ? accounts.value.find((a) => a.id === catalogoJanelaId.value) ?? null : null,
+)
 
-function alternarJanelaCatalogo(acc: Account, aberta: boolean) {
-  if (aberta) abrirCatalogo(acc)
-  else fecharCatalogo()
-}
-
-function textoErroCatalogo(e: any): string {
+function textoErroMargensCatalogo(e: any): string {
   const d = e?.data?.detail
-  if (d?.code === 'tipo_obrigatorio') return 'Esta conta está sem tipo (clássico/premium); o catálogo não pode ser ativado.'
-  if (d?.code === 'catalogo_desencontrado') {
-    return 'O catálogo do Clássico e o do Premium estão desencontrados; nada foi gravado. Recarregue a página e, se continuar, avise o suporte.'
-  }
-  if ((e?.status ?? e?.response?.status) === 403) return 'Sem permissão para mudar o catálogo desta conta.'
-  return d?.mensagem || d?.message || d?.code || 'Não foi possível salvar; tente de novo.'
+  if ((e?.status ?? e?.response?.status) === 403) return 'Sem permissão para mudar as margens do catálogo.'
+  return d?.mensagem || d?.message || 'Não foi possível gravar. Tente de novo.'
 }
 
-async function salvarCatalogo() {
-  const acc = accounts.value.find((a) => a.id === catalogoJanelaId.value)
-  if (!acc || !canEditContas.value || catalogoJanelaSalvando.value) return
-  const par = parDe(acc)
-  const ativoAntes = catalogoAtivo(acc)
-  const ativo = catalogoJanelaAtivo.value
-  // Margens: só o ADM e só com o catálogo ativo. "Usar as margens da conta"
-  // grava null em todos os tipos; desmarcada, o campo vazio também é null.
-  let margens: Record<string, string | null> | null = null
-  if (isAdmin.value && ativo) {
-    margens = {}
-    const nomes = TYPE_HEADERS.value[department.value] ?? []
-    const mudouCaixa = catalogoJanelaUsarDaConta.value !== catalogoJanelaUsarAberto
-    for (let i = 0; i < catalogoJanelaValores.value.length; i++) {
-      // Caixa igual: só os campos que a pessoa mexeu (com a caixa marcada os
-      // campos estão travados, então nenhum).
-      if (!mudouCaixa && (catalogoJanelaUsarDaConta.value || catalogoJanelaValores.value[i] === catalogoJanelaValoresAbertos[i])) continue
-      let valor: string | null = null
-      const raw = catalogoJanelaUsarDaConta.value ? '' : (catalogoJanelaValores.value[i] || '').replace('%', '').trim()
-      if (raw) {
-        const pct = parseDec(raw)
-        if (Number.isNaN(pct)) {
-          catalogoJanelaErro.value = `Margem inválida em ${nomes[i] ?? `tipo ${i + 1}`}`
-          return
-        }
-        valor = (pct / 100).toFixed(4)
+async function salvarMargensCatalogo() {
+  const acc = contaMargensCatalogo.value
+  if (!acc || !podeAbrirMargensCatalogo(acc) || catalogoJanelaSalvando.value) return
+  const filha = catalogoPorBase.value.get(acc.id)
+  if (!filha) return
+  // "Usar as margens da conta" grava null em todos os tipos; desmarcada, o
+  // campo vazio também é null.
+  const margens: Record<string, string | null> = {}
+  const nomes = TYPE_HEADERS.value[department.value] ?? []
+  const mudouCaixa = catalogoJanelaUsarDaConta.value !== catalogoJanelaUsarAberto
+  for (let i = 0; i < catalogoJanelaValores.value.length; i++) {
+    // Caixa igual: só os campos que a pessoa mexeu (com a caixa marcada os
+    // campos estão travados, então nenhum).
+    if (!mudouCaixa && (catalogoJanelaUsarDaConta.value || catalogoJanelaValores.value[i] === catalogoJanelaValoresAbertos[i])) continue
+    let valor: string | null = null
+    const raw = catalogoJanelaUsarDaConta.value ? '' : (catalogoJanelaValores.value[i] || '').replace('%', '').trim()
+    if (raw) {
+      const pct = parseDec(raw)
+      if (Number.isNaN(pct)) {
+        catalogoJanelaErro.value = `Margem inválida em ${nomes[i] ?? `tipo ${i + 1}`}`
+        return
       }
-      margens[`margin${i + 1}`] = valor
+      valor = (pct / 100).toFixed(4)
     }
+    margens[`margin${i + 1}`] = valor
   }
-  if (
-    ativoAntes && !ativo &&
-    !confirm(
-      `Desativar o Catálogo ML de "${par ? acc.name : nomeComTipo(acc)}"?\n\n` +
-        (par
-          ? 'As colunas de catálogo do Clássico e do Premium desta conta saem da tela Vendas; os preços fixados à mão e as margens próprias do catálogo (dos dois tipos) são apagados.'
-          : 'As colunas de catálogo desta conta saem da tela Vendas; os preços fixados à mão e as margens próprias do catálogo são apagados.'),
-    )
-  ) return
+  const body: Record<string, string | null> = {}
+  for (const [campo, valor] of Object.entries(margens)) {
+    const atual = margemPropria(filha, Number(campo.slice('margin'.length)))
+    if ((atual == null ? null : atual.toFixed(4)) !== valor) body[campo] = valor
+  }
   catalogoJanelaSalvando.value = true
   catalogoJanelaErro.value = ''
-  let mudou = false
   try {
-    if (ativo !== ativoAntes) {
-      await api(`/api/pricing/accounts/${acc.id}/catalogo`, { method: 'POST', body: { ativo } })
-      mudou = true
+    if (Object.keys(body).length) {
+      await api(`/api/pricing/accounts/${filha.id}`, { method: 'PATCH', body })
       await loadAccounts()
-      toast.success(
-        ativo ? 'Catálogo ML ativado' : 'Catálogo ML desativado',
-        `${tituloConta(acc)}${ativo ? ': colunas novas no grupo ML Catálogo da tela Vendas' : ''}`,
-      )
+      flash(acc.id, 'catalogo')
     }
-    // A coluna de catálogo do Clássico (nova, se acabou de ativar): só as
-    // margens que mudaram; o servidor copia para a do Premium.
-    const filha = margens ? catalogoPorBase.value.get(acc.id) : undefined
-    if (margens && filha) {
-      const body: Record<string, string | null> = {}
-      for (const [campo, valor] of Object.entries(margens)) {
-        const atual = margemPropria(filha, Number(campo.slice('margin'.length)))
-        if ((atual == null ? null : atual.toFixed(4)) !== valor) body[campo] = valor
-      }
-      if (Object.keys(body).length) {
-        await api(`/api/pricing/accounts/${filha.id}`, { method: 'PATCH', body })
-        mudou = true
-        await loadAccounts()
-      }
-    }
-    if (mudou) flash(acc.id, 'catalogo')
     catalogoJanelaSalvando.value = false
-    fecharCatalogo()
+    fecharMargensCatalogo()
   } catch (e: any) {
-    // Se ativou e só a margem falhou, a lista já foi relida (mostra "Ativo") e
-    // a janela fica aberta para tentar a margem de novo.
-    catalogoJanelaErro.value = textoErroCatalogo(e)
+    catalogoJanelaErro.value = textoErroMargensCatalogo(e)
   } finally {
     catalogoJanelaSalvando.value = false
   }
@@ -6029,7 +6079,8 @@ function linhasExcelContas(): CelulaPlanilha[][] {
   for (const acc of accountsGrouped.value.flatMap((g) => g.rows)) {
     const plataforma = [platformLabel(acc.platform), tipoDaContaSolta(acc)].filter(Boolean).join(' ')
     const l: CelulaPlanilha[] = [plataforma, acc.name]
-    if (mostraColunaConta('catalogo')) l.push(podeTerCatalogo(acc) ? (catalogoAtivo(acc) ? 'Ativo' : 'Inativo') : '')
+    // M-585: "Sim" (marcada) e "Não" (desmarcada ou conta que não é do ML).
+    if (mostraColunaConta('catalogo')) l.push(podeTerCatalogo(acc) && catalogoAtivo(acc) ? 'Sim' : 'Não')
     if (mostraColunaConta('equipe')) l.push(rotuloEquipes(acc))
     if (isAdmin.value) {
       if (mostraColunaConta('kit')) l.push(acc.kit_number ?? '')
@@ -6758,7 +6809,7 @@ watch(department, async () => {
               <th
                 v-if="col.chave === 'catalogo'"
                 class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-24"
-                title="Catálogo ML da conta (Clássico e Premium juntos): Ativo = colunas próprias no grupo ML Catálogo da tela Vendas, calculadas pela coluna Catálogo dos produtos com a comissão e os fretes desta conta, que mandam preço só para o anúncio de catálogo. Clique para mudar."
+                title="Catálogo ML da conta (Clássico e Premium juntos). Marcada = colunas próprias no grupo ML Catálogo da tela Vendas. Desmarcar pede confirmação, porque apaga os preços fixados à mão e as margens próprias do catálogo. Só existe em conta do ML."
               >Catálogo ML</th>
               <th
                 v-else-if="col.chave === 'equipe'"
@@ -7025,137 +7076,38 @@ watch(department, async () => {
                 </div>
               </td>
               <template v-for="col in colunasContasNaTela" :key="col.chave">
-              <!-- Catálogo ML (M-54): só "Ativo" ou "Inativo". Quem edita Contas
-                   clica e abre a janela da conta ("ML forpaper"): [x] Catálogo ativo
-                   e, para o ADM, o botão Margens. Nada grava antes do Salvar. -->
+              <!-- Catálogo ML (M-54; M-585, 07/12/2026): uma caixinha igual à da
+                   seleção da linha, no centro. Marcada = catálogo ligado. Marcar liga
+                   na hora; desmarcar pede confirmação (apaga os preços fixados à mão e
+                   as margens próprias). Conta que não é do ML: desmarcada e travada.
+                   O ADM vê "Margens" ao passar o mouse na conta marcada (à direita, em
+                   posição absoluta: a caixinha não sai do centro). -->
               <td
                 v-if="col.chave === 'catalogo'"
-                class="px-1 py-1 text-center text-xs"
+                class="relative px-1 py-1 text-center text-xs group/catalogo"
                 :class="{ 'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(acc.id, 'catalogo') }"
                 data-coluna-catalogo
               >
-                <template v-if="podeTerCatalogo(acc)">
-                  <PopoverRoot
-                    v-if="canEditContas"
-                    :open="catalogoJanelaId === acc.id"
-                    @update:open="alternarJanelaCatalogo(acc, $event)"
-                  >
-                    <PopoverTrigger as-child>
-                      <button
-                        type="button"
-                        class="rounded px-1.5 py-0.5 text-xs hover:bg-muted"
-                        data-acao="catalogo"
-                        :title="tituloCatalogoDaConta(acc)"
-                      >{{ catalogoAtivo(acc) ? 'Ativo' : 'Inativo' }}</button>
-                    </PopoverTrigger>
-                    <PopoverPortal>
-                      <PopoverContent
-                        side="bottom"
-                        align="start"
-                        :side-offset="4"
-                        :collision-padding="8"
-                        data-janela-catalogo
-                        class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 text-xs shadow-lg"
-                      >
-                        <div class="px-1 pb-2 text-xs font-bold">{{ tituloConta(acc) }}</div>
-                        <label class="flex cursor-pointer items-center gap-2 px-1 py-1">
-                          <input
-                            v-model="catalogoJanelaAtivo"
-                            type="checkbox"
-                            class="size-3.5"
-                            :disabled="catalogoJanelaSalvando"
-                            data-campo="catalogo-ativo"
-                          />
-                          Catálogo ativo
-                        </label>
-                        <!-- Margens: só o ADM (quem via o link das margens antes), com o
-                             catálogo marcado como ativo. -->
-                        <template v-if="isAdmin">
-                          <div class="px-1 pt-1">
-                            <button
-                              type="button"
-                              class="btn btn-sm h-6 py-0 text-xs"
-                              :class="{ 'border-blue-400 font-medium': catalogoJanelaMargens && catalogoJanelaAtivo }"
-                              :disabled="!catalogoJanelaAtivo || catalogoJanelaSalvando"
-                              data-acao="margens-catalogo"
-                              @click="catalogoJanelaMargens = !catalogoJanelaMargens"
-                            >
-                              Margens
-                              <ChevronDown class="h-3 w-3 ml-1" />
-                            </button>
-                          </div>
-                          <div
-                            v-if="catalogoJanelaMargens && catalogoJanelaAtivo"
-                            class="mt-1 space-y-1 border-t px-1 pt-1.5 max-h-80 overflow-y-auto"
-                            data-margens-catalogo
-                          >
-                            <label class="flex cursor-pointer items-center gap-2">
-                              <input
-                                v-model="catalogoJanelaUsarDaConta"
-                                type="checkbox"
-                                class="size-3.5"
-                                :disabled="catalogoJanelaSalvando"
-                                data-campo="catalogo-usar-margens-da-conta"
-                              />
-                              Usar as margens da conta
-                            </label>
-                            <!-- Uma margem por categoria ativa da aba (até 10, M-93). -->
-                            <div
-                              v-for="(nome, i) in tiposAba"
-                              :key="i"
-                              class="flex items-center justify-between gap-2"
-                            >
-                              <label :for="`margem-cat-${acc.id}-${i}`">{{ nome }}</label>
-                              <span class="inline-flex items-center gap-1">
-                                <!-- Marcada: travado, com a margem da conta em cinza. -->
-                                <input
-                                  v-if="catalogoJanelaUsarDaConta"
-                                  :id="`margem-cat-${acc.id}-${i}`"
-                                  :value="margemDaContaTexto(acc, i + 1)"
-                                  type="text"
-                                  disabled
-                                  class="h-6 w-14 rounded border bg-muted px-1 text-right text-xs text-muted-foreground"
-                                />
-                                <input
-                                  v-else
-                                  :id="`margem-cat-${acc.id}-${i}`"
-                                  v-model="catalogoJanelaValores[i]"
-                                  type="text"
-                                  inputmode="decimal"
-                                  class="h-6 w-14 rounded border bg-background px-1 text-right text-xs"
-                                  :placeholder="margemDaContaTexto(acc, i + 1)"
-                                  :disabled="catalogoJanelaSalvando"
-                                  @keydown.enter.prevent="salvarCatalogo()"
-                                />
-                                <span class="text-muted-foreground">%</span>
-                              </span>
-                            </div>
-                          </div>
-                        </template>
-                        <p v-if="catalogoJanelaErro" class="px-1 pt-1 text-[11px] leading-snug text-destructive" role="alert">
-                          {{ catalogoJanelaErro }}
-                        </p>
-                        <div class="mt-2 flex justify-end gap-2 border-t px-1 pt-2">
-                          <button
-                            type="button"
-                            class="btn btn-sm h-7 py-0"
-                            :disabled="catalogoJanelaSalvando"
-                            @click="fecharCatalogo()"
-                          >Cancelar</button>
-                          <button
-                            type="button"
-                            class="btn btn-sm btn-primary h-7 py-0"
-                            :disabled="catalogoJanelaSalvando"
-                            data-acao="salvar-catalogo"
-                            @click="salvarCatalogo()"
-                          >{{ catalogoJanelaSalvando ? 'Salvando…' : 'Salvar' }}</button>
-                        </div>
-                      </PopoverContent>
-                    </PopoverPortal>
-                  </PopoverRoot>
-                  <span v-else>{{ catalogoAtivo(acc) ? 'Ativo' : 'Inativo' }}</span>
-                </template>
-                <span v-else class="text-xs">—</span>
+                <input
+                  type="checkbox"
+                  class="size-4 align-middle accent-primary"
+                  :class="caixaCatalogoTravada(acc) ? 'cursor-not-allowed' : 'cursor-pointer'"
+                  :checked="catalogoMarcadoNaTela(acc)"
+                  :disabled="caixaCatalogoTravada(acc)"
+                  :title="dicaCaixaCatalogo(acc)"
+                  :aria-label="`Catálogo ML de ${acc.name}`"
+                  data-caixa-catalogo
+                  data-campo="catalogo"
+                  @change="alternarCaixaCatalogo(acc, $event)"
+                />
+                <button
+                  v-if="podeAbrirMargensCatalogo(acc)"
+                  type="button"
+                  class="absolute right-1 top-1/2 -translate-y-1/2 text-[11px] font-medium text-foreground opacity-0 group-hover/catalogo:opacity-100 focus:opacity-100 hover:underline"
+                  title="Margens próprias do catálogo desta conta"
+                  data-acao="margens-catalogo"
+                  @click.stop="abrirMargensCatalogo(acc)"
+                >Margens</button>
               </td>
               <!-- equipe: só leitura (vem da equipe de vendas da loja) -->
               <td
@@ -7719,6 +7671,143 @@ watch(department, async () => {
           </tbody>
         </table>
       </div>
+      <!-- M-585 (07/12/2026): a confirmação de desligar o Catálogo ML (no lugar do
+           confirm() do navegador) e a janela das margens próprias do catálogo (só
+           ADM). Fechar no canto superior direito; título 16px/600; texto 12px;
+           botões de 28px com raio 8px. Cancelar, Fechar, Esc e clique fora não
+           mudam nada. -->
+      <Teleport to="body">
+        <div
+          v-if="contaCatalogoDesligar"
+          class="fixed inset-0 z-[75] flex items-center justify-center bg-black/40 p-4"
+          @click.self="cancelarDesligarCatalogo"
+        >
+          <div
+            class="relative w-full max-w-[440px] rounded-[8px] border-[0.75px] border-border bg-background p-4 shadow-xl"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="catalogo-desligar-titulo"
+            data-janela-desligar-catalogo
+          >
+            <button
+              type="button"
+              class="absolute right-2 top-2 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+              aria-label="Fechar"
+              title="Fechar"
+              data-acao="desligar-catalogo-fechar"
+              @click="cancelarDesligarCatalogo"
+            ><X class="size-4" /></button>
+            <h2 id="catalogo-desligar-titulo" class="pr-6 text-[16px] font-semibold leading-snug text-foreground">
+              Desligar o Catálogo ML da conta {{ contaCatalogoDesligar.name }} ({{ rotuloDeptDaConta(contaCatalogoDesligar) }})?
+            </h2>
+            <p class="mt-2 text-[12px] leading-relaxed text-foreground" data-desligar-catalogo-texto>
+              As colunas da {{ contaCatalogoDesligar.name }} (Clássico e Premium) saem do grupo ML Catálogo da tela Vendas, e somem os cartões delas. Serão apagados os preços fixados à mão nessas colunas e as margens próprias do catálogo (hoje: {{ margensPropriasHojeTexto(contaCatalogoDesligar) }}). Ligar de novo começa sem eles. A coluna Kit da conta volta a mandar preço também para o anúncio de catálogo.
+            </p>
+            <div class="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                class="h-7 rounded-[8px] border-[0.75px] border-border bg-background px-2.5 text-xs font-medium text-foreground hover:bg-muted"
+                data-acao="desligar-catalogo-cancelar"
+                @click="cancelarDesligarCatalogo"
+              >Cancelar</button>
+              <button
+                type="button"
+                class="h-7 rounded-[8px] border-[0.75px] border-primary bg-primary px-2.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
+                data-acao="desligar-catalogo-confirmar"
+                @click="confirmarDesligarCatalogo"
+              >Desligar</button>
+            </div>
+          </div>
+        </div>
+        <div
+          v-if="contaMargensCatalogo"
+          class="fixed inset-0 z-[75] flex items-center justify-center bg-black/40 p-4"
+          @click.self="fecharMargensCatalogo"
+        >
+          <div
+            class="relative w-full max-w-[320px] rounded-[8px] border-[0.75px] border-border bg-background p-4 text-xs shadow-xl"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="catalogo-margens-titulo"
+            data-janela-margens-catalogo
+          >
+            <button
+              type="button"
+              class="absolute right-2 top-2 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+              aria-label="Fechar"
+              title="Fechar"
+              :disabled="catalogoJanelaSalvando"
+              data-acao="margens-catalogo-fechar"
+              @click="fecharMargensCatalogo"
+            ><X class="size-4" /></button>
+            <h2 id="catalogo-margens-titulo" class="pr-6 text-[16px] font-semibold leading-snug text-foreground">
+              Margens do catálogo · {{ contaMargensCatalogo.name }}
+            </h2>
+            <div class="mt-3 max-h-80 space-y-1.5 overflow-y-auto text-[12px]" data-margens-catalogo>
+              <label class="flex cursor-pointer items-center gap-2">
+                <input
+                  v-model="catalogoJanelaUsarDaConta"
+                  type="checkbox"
+                  class="size-3.5"
+                  :disabled="catalogoJanelaSalvando"
+                  data-campo="catalogo-usar-margens-da-conta"
+                />
+                Usar as margens da conta
+              </label>
+              <!-- Uma margem por categoria ativa da aba (até 10, M-93). -->
+              <div
+                v-for="(nome, i) in tiposAba"
+                :key="i"
+                class="flex items-center justify-between gap-2"
+              >
+                <label :for="`margem-cat-${contaMargensCatalogo.id}-${i}`">{{ nome }}</label>
+                <span class="inline-flex items-center gap-1">
+                  <!-- Marcada: travado, com a margem da conta em cinza. -->
+                  <input
+                    v-if="catalogoJanelaUsarDaConta"
+                    :id="`margem-cat-${contaMargensCatalogo.id}-${i}`"
+                    :value="margemDaContaTexto(contaMargensCatalogo, i + 1)"
+                    type="text"
+                    disabled
+                    class="h-6 w-14 rounded border bg-muted px-1 text-right text-xs text-muted-foreground"
+                  />
+                  <input
+                    v-else
+                    :id="`margem-cat-${contaMargensCatalogo.id}-${i}`"
+                    v-model="catalogoJanelaValores[i]"
+                    type="text"
+                    inputmode="decimal"
+                    class="h-6 w-14 rounded border bg-background px-1 text-right text-xs"
+                    :placeholder="margemDaContaTexto(contaMargensCatalogo, i + 1)"
+                    :disabled="catalogoJanelaSalvando"
+                    @keydown.enter.prevent="salvarMargensCatalogo()"
+                  />
+                  <span class="text-muted-foreground">%</span>
+                </span>
+              </div>
+            </div>
+            <p v-if="catalogoJanelaErro" class="pt-2 text-[11px] leading-snug text-destructive" role="alert">
+              {{ catalogoJanelaErro }}
+            </p>
+            <div class="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                class="h-7 rounded-[8px] border-[0.75px] border-border bg-background px-2.5 text-xs font-medium text-foreground hover:bg-muted"
+                :disabled="catalogoJanelaSalvando"
+                data-acao="margens-catalogo-cancelar"
+                @click="fecharMargensCatalogo"
+              >Cancelar</button>
+              <button
+                type="button"
+                class="h-7 rounded-[8px] border-[0.75px] border-primary bg-primary px-2.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
+                :disabled="catalogoJanelaSalvando"
+                data-acao="salvar-catalogo"
+                @click="salvarMargensCatalogo()"
+              >{{ catalogoJanelaSalvando ? 'Salvando…' : 'Salvar' }}</button>
+            </div>
+          </div>
+        </div>
+      </Teleport>
     </section>
 
     <!-- ============================================ TABELA DE PREÇOS (grid) -->

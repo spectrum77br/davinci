@@ -277,9 +277,10 @@ const cabTodo = ['Plataforma', 'Conta', 'Catálogo ML', 'Equipe', 'Kit', 'Comiss
   'Afiliado (%)', 'Desconto (%)', 'Ads (%)', 'Custo total (%)', 'Margem mínima (%)', 'Obs']
 assert.deepEqual(linhasExcelContas(), [
   cabTodo,
-  ['ML', 'forpaper', 'Ativo', '1', 2, '14% · 19%', '25.0%', '20', '', '', 4.5, 10, 10, 20, 25, 'ver & conferir'],
-  ['ML Premium', 'solo', 'Inativo', 'Sem equipe', 1, '16%', '', '', '', '', '', '', '', '', '', ''],
-  ['Shopee', 'Bravo', '', 'Sem equipe', '', '', '', '', '', '', '', 0, '', '', '', ''],
+  // M-585: Catálogo ML = "Sim" (marcada) ou "Não" (desmarcada ou conta que não é do ML).
+  ['ML', 'forpaper', 'Sim', '1', 2, '14% · 19%', '25.0%', '20', '', '', 4.5, 10, 10, 20, 25, 'ver & conferir'],
+  ['ML Premium', 'solo', 'Não', 'Sem equipe', 1, '16%', '', '', '', '', '', '', '', '', '', ''],
+  ['Shopee', 'Bravo', 'Não', 'Sem equipe', '', '', '', '', '', '', '', 0, '', '', '', ''],
 ], 'ADM com tudo à mostra: o par do ML numa linha, comissão "14% · 19%" como na tela')
 for (const fora of ['Tipo ML', 'Desconto até', 'Cupom até', 'Oferta limite', 'Nome']) {
   assert.ok(!cabTodo.includes(fora), `coluna removida não volta no Excel: ${fora}`)

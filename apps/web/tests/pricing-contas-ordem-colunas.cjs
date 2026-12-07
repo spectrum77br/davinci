@@ -76,7 +76,8 @@ const SO_ADMIN = ['kit', 'comissao', 'margem-frete', 'margem_minima_pct']
 const TIPOS = ['Acessórios', 'Regular']
 // O que cada coluna mostra: no cabeçalho, na linha de adicionar e nas duas contas (a do ML com par e a Shopee).
 const COLUNAS = {
-  catalogo: [['Catálogo ML'], ['—'], ['Ativo'], ['—']],
+  // M-585: a caixinha (nas duas contas; a da Shopee fica travada).
+  catalogo: [['Catálogo ML'], ['—'], ['[catalogo]'], ['[catalogo]']],
   equipe: [['Equipe'], ['—'], ['Equipe 1'], ['Equipe 2']],
   kit: [['Kit'], ['[novo-kit]'], ['3'], ['4']],
   comissao: [['Comissão'], ['[nova-comissao]'], ['14% · 19%'], ['16%']],
@@ -118,9 +119,12 @@ async function montar({ dept = 'celular', admin = true, guardado = {} } = {}) {
     isEditing: () => false, isFlashed: () => false, editValue: '', textoAnotacao: () => '', anotacaoTravada: () => false,
     estourouCustoTotal: nada, avisoNoCampo: nada, avisoAberto: nada, tituloAnotacao: () => '', modoAds: nada, tituloBotaoAds: () => '', adsErro: false,
     comissaoMlId: null,
+    // M-585: a caixinha do Catálogo ML (a lógica é testada em pricing-contas-ml-par.cjs).
+    catalogoMarcadoNaTela: () => true, caixaCatalogoTravada: () => true, dicaCaixaCatalogo: () => '',
+    podeAbrirMargensCatalogo: () => false, contaCatalogoDesligar: null, contaMargensCatalogo: null,
   }
   for (const f of ['submitNewAcc', 'startEditAccount', 'setEditInputRef', 'commitEditAccount', 'cancelEdit', 'alternarJanelaComissao', 'gravarAnotacao',
-    'desfazerAnotacao', 'abrirOuFecharAds']) fora[f] = nada
+    'desfazerAnotacao', 'abrirOuFecharAds', 'alternarCaixaCatalogo', 'abrirMargensCatalogo']) fora[f] = nada
   const menuAberto = ref(true)
   const el = document.body.appendChild(document.createElement('div'))
   let pg
