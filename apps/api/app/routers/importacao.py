@@ -38,6 +38,12 @@ Compras = Sim (o interruptor da M-518 em produto_regras, sem registro = Não) e
 que não é kit; a Condição "Novo" deixou de contar. O de Compras = Não com
 quantidade em lote aberto fica, com `dica_compras`, até o lote fechar. Nada é
 apagado de import_products (services/importacao_estoque).
+
+M-615 (07/12/2026): o produto excluído no Estoque › Produtos sai da Compras na
+hora — a situação "deleted" vem do cadastro do ERP (o CSV do acerto da Vendas);
+o número com todos os códigos excluídos sai da lista e da contagem, fora a
+linha com quantidade em lote aberto. POST /previa-exclusao (só leitura, quem
+exclui produto no ERP): o que a lixeira faria na Compras.
 """
 from __future__ import annotations
 
@@ -116,8 +122,16 @@ from app.schemas.importacao import (
     ImportResumoList,
     ImportResumoOut,
     ImportResumoPatch,
+    PreviaExclusaoIn,
+    PreviaExclusaoOut,
 )
-from app.services import importacao_estoque, importacao_lote_contas, importacao_lote_excel
+from app.deps.erp import require_erp_pedidos
+from app.services import (
+    disponivel_erp,
+    importacao_estoque,
+    importacao_lote_contas,
+    importacao_lote_excel,
+)
 from app.services.importacao_naming import generate_product_name, parse_kit_variation
 from app.services.pricing.audit import build_match_indexes, match_one_sku_to_keys
 from app.services.pricing.estoque_linha import (
@@ -689,6 +703,124 @@ async def list_products(
             dica_compras=importacao_estoque.dica_da_linha(vista, p.sku, p.id in abertos),
             created_at=p.created_at, updated_at=p.updated_at,
         ))
+    return out
+
+
+# ── M-615: prévia da lixeira do Estoque › Produtos ──────────────────
+
+
+def _como_numero(d: Decimal | None) -> float | None:
+    """O Disponível para a resposta (número no JSON); desconhecido = None."""
+    return None if d is None else float(d)
+
+
+async def _estoque_do_cadastro() -> dict[str, Decimal | None]:
+    """{código minúsculo: Disponível do ERP} — a coluna Estoque do Produtos 2, numa leitura
+    (services/disponivel_erp). ERP sem resposta: vazio (a prévia mostra o Estoque em branco)."""
+    try:
+        saldos = await disponivel_erp.ler_saldos()
+    except disponivel_erp.ErpSemRespostaError as e:
+        logger.warning("importacao.previa_exclusao_sem_estoque", err=str(e)[:200])
+        return {}
+    return {s.sku.strip().lower(): s.disponivel for s in saldos}
+
+
+@router.post("/previa-exclusao", response_model=list[PreviaExclusaoOut])
+async def previa_exclusao(
+    body: PreviaExclusaoIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _u: Annotated[User, Depends(require_erp_pedidos)],
+) -> list[PreviaExclusaoOut]:
+    """M-615 item 6: o que a lixeira do Estoque › Produtos faria na Compras — SÓ LEITURA (nada
+    nasce, nada troca, nada é gravado). Quem pode: quem exclui produto no Estoque (quem entra no
+    ERP inteiro, `deps.erp.require_erp_pedidos`).
+
+    Recebe os códigos como a lixeira manda ao product.delete (com a tag, ex.: dg1021.pi) e devolve,
+    para cada um que está na Compras (a linha do mesmo número que a tela mostra hoje, pela mesma
+    vista: services/importacao_estoque), Nome, Código, Estoque (o Disponível do cadastro), Vendas
+    30 dias e quantidade em lote aberto da linha, e o resultado: "Sai da tabela", "Continua com
+    <outro código do número>" ou "Continua até o lote fechar"."""
+    codigos = body.codigos()
+    if not codigos:
+        return []
+    vista = await importacao_estoque.vista_do_estoque(session)
+    if vista is None:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "compras_sem_leitura",
+                "message": "Não consegui ler o Estoque da tela Compras. Tente de novo.",
+            },
+        )
+    # As linhas da Compras, pelo número (o código sem a tag).
+    linhas_do_numero: dict[str, list] = {}
+    for linha in (
+        await session.execute(
+            select(
+                ImportProduct.id,
+                ImportProduct.categoria,
+                ImportProduct.sku,
+                ImportProduct.modelo_bling,
+            ).order_by(ImportProduct.categoria, ImportProduct.sku)
+        )
+    ).all():
+        if linha.sku and linha.sku.strip():
+            linhas_do_numero.setdefault(vista.base_de(linha.sku), []).append(linha)
+    pedidos = [(c, linhas_do_numero.get(vista.base_de(c), [])) for c in codigos]
+    if not any(linhas for _, linhas in pedidos):
+        return []
+
+    # Quantidade em lote aberto (a mesma regra de com_quantidade_em_lote_aberto: item ≠ 0).
+    em_lote: dict[UUID, int] = {
+        pid: int(qtd or 0)
+        for pid, qtd in (
+            await session.execute(
+                select(ImportLoteItem.product_id, func.sum(ImportLoteItem.quantidade))
+                .join(ImportLote, ImportLote.id == ImportLoteItem.lote_id)
+                .where(ImportLote.fechamento.is_(None), ImportLoteItem.quantidade != 0)
+                .group_by(ImportLoteItem.product_id)
+            )
+        ).all()
+    }
+    vendas = await vendas_por_chave(session, _JANELAS_VENDAS[:1])
+    indices_vendas = build_match_indexes(vendas.keys())
+    estoque = await _estoque_do_cadastro()
+
+    out: list[PreviaExclusaoOut] = []
+    for codigo, linhas in pedidos:
+        base = vista.da_linha(codigo)
+        produto = (
+            next((p for p in base.simples if p.chave == codigo.lower()), None)
+            if base is not None
+            else None
+        )
+        for linha in linhas:
+            resultado = importacao_estoque.efeito_da_exclusao(
+                vista, linha.categoria, linha.sku, codigos, linha.id in em_lote
+            )
+            if resultado is None:
+                continue  # a linha não está na Compras hoje
+            nome = (
+                produto.nome
+                if produto is not None and produto.nome
+                else importacao_estoque.campos_do_estoque(
+                    vista, linha.sku, linha.modelo_bling
+                )["nome_estoque"]
+            )
+            chave = _chave_da_linha(linha.categoria, linha.sku)
+            vendas_30d = _somar_janelas(
+                vendas, match_one_sku_to_keys(chave, linha.categoria, *indices_vendas)
+            )[0]
+            out.append(PreviaExclusaoOut(
+                codigo=codigo,
+                nome=nome,
+                estoque=_como_numero(estoque.get(codigo.lower())),
+                vendas_30d=vendas_30d,
+                quantidade_em_lote=em_lote.get(linha.id, 0),
+                categoria=linha.categoria,
+                codigo_compras=linha.sku,
+                resultado=resultado,
+            ))
     return out
 
 

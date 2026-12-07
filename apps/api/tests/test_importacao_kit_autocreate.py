@@ -20,6 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import ImportKitBase, User, UserRole, UserStatus
+from tests.test_importacao_estoque_m270 import _cadastro_do_erp_fora  # noqa: F401 — sem ERP
 
 PERM_EDIT = {"importacao": {"view": True, "edit": True, "delete": True}}
 

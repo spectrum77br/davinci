@@ -552,3 +552,50 @@ class ImportKitMarkToggle(BaseModel):
     base_id: UUID
     variation_id: UUID
     marked: bool
+
+
+# ── M-615: prévia da lixeira do Estoque › Produtos ──────────────────
+
+
+class PreviaExclusaoItemIn(BaseModel):
+    """Um item como a lixeira manda ao product.delete ({"sku", "version"}); só o sku conta."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    sku: str = Field(max_length=200)
+
+
+class PreviaExclusaoIn(BaseModel):
+    """Os códigos que a lixeira vai excluir, com a tag (ex.: dg1021.pi): em `skus` ou em `items`
+    (o mesmo corpo do product.delete). Até 1000, como o lote do ERP."""
+
+    skus: list[str] = Field(default_factory=list, max_length=1000)
+    items: list[PreviaExclusaoItemIn] = Field(default_factory=list, max_length=1000)
+
+    def codigos(self) -> list[str]:
+        """Os códigos sem espaços em volta, sem repetir (maiúscula/minúscula = o mesmo), na ordem
+        (os de `items` primeiro)."""
+        vistos: set[str] = set()
+        out: list[str] = []
+        for bruto in (*(i.sku for i in self.items), *self.skus):
+            codigo = str(bruto or "").strip()
+            if codigo and codigo.lower() not in vistos:
+                vistos.add(codigo.lower())
+                out.append(codigo)
+        return out
+
+
+class PreviaExclusaoOut(BaseModel):
+    """Um código que está na Compras e o que acontece com a linha dele se for excluído."""
+
+    codigo: str
+    nome: str | None = None
+    # O Estoque do cadastro (o Disponível do ERP, a coluna Estoque do Produtos 2); None = o ERP não
+    # respondeu ou não sabe.
+    estoque: float | None = None
+    vendas_30d: int = 0
+    quantidade_em_lote: int = 0
+    categoria: str
+    # O código da linha na Compras (pode ser outra tag do mesmo número).
+    codigo_compras: str
+    resultado: str

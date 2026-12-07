@@ -49,6 +49,7 @@ from app.services import produto_compras_vendas as pcv
 from scripts import compras_refazer_m521 as carga
 from tests.conftest import TEST_SCHEMA
 from tests.test_importacao_estoque_m270 import (  # noqa: F401 — a cena é fixture
+    _cadastro_do_erp_fora,  # M-615: sem ERP nos testes (fixture automática)
     _contar,
     _linha,
     _listar,
