@@ -693,7 +693,8 @@ async def test_job_antes_da_carga_nao_guarda_nada(db: AsyncSession, cena, redis_
 
 
 def test_worker_roda_a_cada_5_minutos_e_na_fila_da_tela():
-    [c] = [c for c in worker.WorkerSettings.cron_jobs if c.coroutine is worker.vendas_linhas_acerto]
+    # M-549: o cron de 5 min é o ciclo (a queima de estoque e, logo depois, este acerto).
+    [c] = [c for c in worker.WorkerSettings.cron_jobs if c.coroutine is worker.vendas_linhas_ciclo]
     assert c.minute == set(range(1, 60, 5)) and c.run_at_startup is False
     nomes = {getattr(f, "name", None) for f in worker.WorkerSettingsUI.functions}
     assert acerto.JOB in nomes
