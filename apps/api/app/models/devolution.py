@@ -60,7 +60,7 @@ class Devolution(Base, TimestampMixin):
     estoque_nova_tag: Mapped[str | None] = mapped_column(Text, nullable=True)
     # 07/12/2026 (M-596): as respostas da pessoa na janela "Criar novo" para os campos que o
     # original não tem (nome, cor_id, centro_custo_id, categoria_id, custo, ncm, duimp_padrao),
-    # já limpas; a nova tentativa (worker ou Tentar de novo) usa as mesmas. Ver alembic 0588.
+    # já limpas; a nova tentativa (worker ou Tentar de novo) usa as mesmas. Ver alembic 0590.
     estoque_novo_campos: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     # "Novo"/"Usado"/"Sucata" escolhido no modal quando condição == Manutenção.
     manutencao_destino: Mapped[str | None] = mapped_column(Text, nullable=True)

@@ -2,7 +2,7 @@
 
 Nome, Cor, Formato, Código, Centro de custo, Categoria, Categoria de venda, Condição, Custo, NCM e
 DUIMP padrão, tirados do produto ORIGINAL; o que ele não tem a pessoa responde na janela
-(`estoque_novo_campos`, alembic 0588). Faltou algum: nada é criado (422 com a pessoa; sem ela, a
+(`estoque_novo_campos`, alembic 0590). Faltou algum: nada é criado (422 com a pessoa; sem ela, a
 linha fica "falhou" com o aviso e o pedido em "Chegou (falta lançar)"). A ordem: a ficha (só
 leitura), a reserva do código + o cadastro do DaVinci numa transação só, e só depois o Bling.
 
@@ -63,7 +63,7 @@ DUIMP = "produto importado duimp 26BR0001398015-8"
 NCM = "42021210"
 CORRECAO = "/api/devolutions/stock-correction"
 _RAIZ = Path(__file__).resolve().parent.parent
-_MIGRATION = _RAIZ / "alembic" / "versions" / "0588_devolucao_novo_campos.py"
+_MIGRATION = _RAIZ / "alembic" / "versions" / "0590_devolucao_novo_campos.py"
 
 
 class _Bling:
@@ -667,27 +667,28 @@ async def _coluna(db: AsyncSession, schema: str) -> list[tuple]:
     return [tuple(x) for x in r.all()]
 
 
-async def test_migration_0588_sobe_e_desce_sem_mexer_nas_linhas(db: AsyncSession):
+async def test_migration_0590_sobe_e_desce_sem_mexer_nas_linhas(db: AsyncSession):
     from alembic.config import Config
     from alembic.script import ScriptDirectory
 
     cfg = Config(str(_RAIZ / "alembic.ini"))
     cfg.set_main_option("script_location", str(_RAIZ / "alembic"))
     script = ScriptDirectory.from_config(cfg)
-    # Uma ponta só, com a 0588 no caminho (na publicação ela vira 0589, depois da 0588 do Flex).
+    # Uma ponta só, com a 0590 no caminho, depois da 0589 do brinde (07/12/2026: o main ganhou a
+    # 0588 do Flex e a 0589 do brinde; a desta mudança era a 0588 e virou a 0590).
     (ponta,) = script.get_heads()
-    assert "0588_devolucao_novo_campos" in {
+    assert "0590_devolucao_novo_campos" in {
         r.revision for r in script.iterate_revisions(ponta, "base")
     }
-    assert script.get_revision("0588_devolucao_novo_campos").down_revision == (
-        "0587_contas_exige_anuncio_salvado"
+    assert script.get_revision("0590_devolucao_novo_campos").down_revision == (
+        "0589_brinde_3h_lembrete_desligado"
     )
-    spec = importlib.util.spec_from_file_location("migration_0588", _MIGRATION)
+    spec = importlib.util.spec_from_file_location("migration_0590", _MIGRATION)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
 
     modelo = Base.metadata.schema
-    rascunho = f"{modelo}_m0588"
+    rascunho = f"{modelo}_m0590"
     tabela = f'"{rascunho}".devolutions'
     await db.execute(text(f'DROP SCHEMA IF EXISTS "{rascunho}" CASCADE'))
     await db.execute(text(f'CREATE SCHEMA "{rascunho}"'))

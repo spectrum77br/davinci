@@ -22,12 +22,15 @@ de novo.
 
 DOWNGRADE: apaga a coluna (as respostas guardadas se perdem; as devoluções continuam).
 
-ENCADEAMENTO: vem depois da 0587_contas_exige_anuncio_salvado (a ponta única do main em
-07/12/2026, origin/main 1aaa8f563). Se outra 0588 chegar antes ao main, quem publicar por último
-reencadeia a sua e confere `alembic heads` com UMA ponta só antes do deploy.
+ENCADEAMENTO: vem depois da 0589_brinde_3h_lembrete_desligado (a ponta única do main em
+07/12/2026, origin/main c5094778a, que já tem a 0588_flex_pedido_anuncios e a 0589 do brinde).
+07/12/2026 (M-596): nasceu como 0588, depois da 0587; renumerada para 0590 porque o main ganhou a
+0588 do Flex e a 0589 do brinde (com a 0588 aqui, o `alembic upgrade head` teria duas pontas). Se
+outra 0590 chegar antes ao main, quem publicar por último reencadeia a sua e confere
+`alembic heads` com UMA ponta só antes do deploy.
 
-Revision ID: 0588_devolucao_novo_campos
-Revises: 0587_contas_exige_anuncio_salvado
+Revision ID: 0590_devolucao_novo_campos
+Revises: 0589_brinde_3h_lembrete_desligado
 Create Date: 2026-12-07
 """
 
@@ -38,8 +41,8 @@ from sqlalchemy.dialects import postgresql
 
 from alembic import op
 
-revision: str = "0588_devolucao_novo_campos"
-down_revision: str | None = "0587_contas_exige_anuncio_salvado"
+revision: str = "0590_devolucao_novo_campos"
+down_revision: str | None = "0589_brinde_3h_lembrete_desligado"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

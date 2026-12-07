@@ -17,7 +17,7 @@ obrigatórios preenchidos, tirados do produto ORIGINAL (o que voltou):
     DUIMP padrão        a do produto; vazia, a herdada (o cinza do cadastro)
 
 O que o original não tem a pessoa responde na janela (`RESPOSTAS`, guardadas na linha em
-`devolutions.estoque_novo_campos`, alembic 0588). Faltou algum: NADA é criado (`Ficha.faltam`,
+`devolutions.estoque_novo_campos`, alembic 0590). Faltou algum: NADA é criado (`Ficha.faltam`,
 `aviso`). A ficha é só leitura (`montar`); `gravar` escreve o cadastro do DaVinci numa transação
 que quem chama abre junto com a reserva do código (services/devolution_stock_return).
 """
