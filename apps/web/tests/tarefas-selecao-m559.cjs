@@ -269,6 +269,10 @@ const ANA = { id: 'p-ana', role: 'user', email: 'ana@teste', permissions: {} }
     assert.equal(t.$('table.tabela-padrao thead th').getAttribute('aria-label'), 'Seleção', 'a 1ª coluna é a da caixinha, sem título')
     assert.equal(texto(t.$('table.tabela-padrao thead th')), '')
     assert.deepEqual([...t.$$('table.tabela-padrao thead th')].slice(1).map(texto), ['Responsável', 'Data início', 'Data conclusão', 'Tarefa', 'Observação', 'Feita?'], 'as colunas de hoje')
+    // O tema (.tabela-padrao) põe só a 1ª coluna à esquerda: agora ela é a caixinha, e o
+    // Responsável continua à esquerda como hoje pelo text-left (cabeçalho e célula).
+    assert.match(t.$$('table.tabela-padrao thead th')[1].className, /\btext-left\b/, 'cabeçalho Responsável à esquerda, como hoje')
+    assert.match(t.linhas()[0].children[1].className, /\btext-left\b/, 'Responsável à esquerda, como hoje')
     // (h1) sem marcadas, a lixeira fica desligada.
     assert.equal(t.lixeira().disabled, true)
     t.fechar()

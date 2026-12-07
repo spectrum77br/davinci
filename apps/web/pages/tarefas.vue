@@ -384,13 +384,16 @@ function userLabel(u: UserOption) {
          cabeçalho, o traço e o hover da linha e o cinza/alinhamento à direita das
          células, que venciam os comuns. Ficam a linha apagada da tarefa feita, o selo "pendente",
          o botão Concluir/Concluída (verde) e o "nenhuma tarefa". A tabela da janela do Conector
-         do Claude não muda. -->
+         do Claude não muda.
+         M-559: a caixinha virou a 1ª coluna (32px: a caixinha de 16px ocupa a célula); o
+         Responsável continua à esquerda com text-left, cabeçalho e célula (não é mais a 1ª
+         coluna, que o tema põe à esquerda). -->
     <div class="hidden md:block rounded border-[0.75px] overflow-x-auto">
       <table class="tabela-padrao w-full text-sm min-w-[900px]">
         <thead>
           <tr>
             <th class="px-2 py-2 w-8 whitespace-nowrap" aria-label="Seleção"></th>
-            <th class="px-3 py-2 whitespace-nowrap">Responsável</th>
+            <th class="px-3 py-2 whitespace-nowrap text-left">Responsável</th>
             <th class="px-3 py-2 whitespace-nowrap">Data início</th>
             <th class="px-3 py-2 whitespace-nowrap">Data conclusão</th>
             <th class="px-3 py-2 whitespace-nowrap text-left">Tarefa</th>
@@ -409,7 +412,7 @@ function userLabel(u: UserOption) {
             <td class="px-2 py-2" data-coluna="selecao" @click.stop>
               <SelecaoLoteCaixa :selecao="selecao" :item="t" />
             </td>
-            <td class="px-3 py-2 whitespace-nowrap">{{ t.responsavel_name || t.responsavel_email || '—' }}</td>
+            <td class="px-3 py-2 whitespace-nowrap text-left">{{ t.responsavel_name || t.responsavel_email || '—' }}</td>
             <td class="px-3 py-2 whitespace-nowrap">{{ fmtDate(t.data_inicio) }}</td>
             <td class="px-3 py-2 whitespace-nowrap">
               <span v-if="t.data_conclusao">{{ fmtDate(t.data_conclusao) }}</span>

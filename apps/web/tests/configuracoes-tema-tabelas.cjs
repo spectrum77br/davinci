@@ -54,7 +54,10 @@ for (const [rel, marca] of Object.entries(TELAS)) {
   // à esquerda só o th dos textos compridos (Tarefa, Observação, Detalhes), como o corpo deles.
   assert.match(t, /<thead>/, `${rel}: <thead> sem classe`)
   for (const th of t.match(/<th\b[^>]*>[^<]*/g)) {
-    const longo = /^<th class="px-3 py-2 whitespace-nowrap text-left">(Tarefa|Observação|Detalhes)$/.test(th)
+    // M-559: em Tarefas a 1ª coluna virou a caixinha de seleção; o Responsável segue à esquerda
+    // com o próprio text-left (o tema só põe a 1ª coluna à esquerda).
+    const longo = /^<th class="px-3 py-2 whitespace-nowrap text-left">(Tarefa|Observação|Detalhes)$/.test(th) ||
+      (rel === 'tarefas.vue' && th === '<th class="px-3 py-2 whitespace-nowrap text-left">Responsável')
     assert.doesNotMatch(longo ? th.replace(' text-left', '') : th, /text-(left|right|center)|bg-|uppercase|tracking-|font-(medium|semibold|bold)|text-muted-foreground|text-xs/, `${rel}: ${th}`)
   }
   // O cabeçalho não quebra linha, como hoje: a classe comum põe white-space: normal direto no th
