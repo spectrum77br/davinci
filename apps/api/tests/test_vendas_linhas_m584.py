@@ -1,7 +1,8 @@
 """M-584 (07/12/2026): o Produto modelo sai da regra da linha da tela Vendas (pedido do dono: "Se a
 descrição, condição e valor for igual, pode sintetizar o produto na mesma linha").
 
-Atrás da chave config.vendas_linhas_sem_produto_modelo (nasce DESLIGADA):
+Atrás da chave config.vendas_linhas_sem_produto_modelo (nasceu desligada; LIGADA pelo padrão em
+07/12/2026, M-620):
 - item 1: a chave da linha sem o Produto modelo (`agrupar(sem_modelo=True)`); a Categoria de venda
   continua separando (os pares que só ela separa saem numa lista);
 - item 3: a linha que fica é a de mais números → mesma Condição e Categoria → a MAIS ANTIGA → o
@@ -565,8 +566,15 @@ def _ligar(monkeypatch, valor: bool) -> None:
     monkeypatch.setattr(get_settings(), "vendas_linhas_sem_produto_modelo", valor)
 
 
-async def test_acerto_com_a_chave_desligada_nao_muda_nada(db: AsyncSession, carregada):
-    assert get_settings().vendas_linhas_sem_produto_modelo is False
+def test_a_chave_nasce_ligada_desde_a_m620():
+    """M-620 (07/12/2026): ligada pelo padrão em config.py, com o ok do dono."""
+    from app.config import Settings
+
+    assert Settings.model_fields["vendas_linhas_sem_produto_modelo"].default is True
+
+
+async def test_acerto_com_a_chave_desligada_nao_muda_nada(db: AsyncSession, carregada, monkeypatch):
+    _ligar(monkeypatch, False)
     antes = await p1._linhas(db)
     await p2._acertar(db, p2._produtos(), acerto.EM_DIA)
     assert await p1._linhas(db) == antes

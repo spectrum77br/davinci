@@ -6391,7 +6391,12 @@ async def startup(ctx: dict) -> None:
             await threema_envios.sincronizar(s)
     except Exception as e:  # noqa: BLE001
         logger.warning("threema_envios_catalogo_startup_falhou", error=str(e)[:200])
-    logger.info("worker_startup")
+    # M-620: o valor da chave da M-584 que este processo leu (o acerto das linhas roda no worker do
+    # ciclo de 5 min e no da fila da tela; os dois precisam do mesmo valor).
+    logger.info(
+        "worker_startup",
+        vendas_linhas_sem_produto_modelo=get_settings().vendas_linhas_sem_produto_modelo,
+    )
 
 
 async def shutdown(ctx: dict) -> None:

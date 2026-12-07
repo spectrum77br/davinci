@@ -1225,11 +1225,13 @@ class Settings(BaseSettings):
     # Condição, Custo e Categoria de venda = uma linha, mesmo com modelos diferentes); a linha que
     # fica é a de mais números (empate: mesma Condição e Categoria, depois a mais antiga); a linha
     # que perde e tem todos os códigos em linhas que ficam sai mesmo protegida (services/pricing/
-    # linhas_do_cadastro, `agrupar(sem_modelo=…)` e `planejar(juntar=…)`). Nasce DESLIGADA: só
-    # com o ok do dono depois da simulação (scripts/vendas_linhas_carga_m526 --m584). Liga com
-    # VENDAS_LINHAS_SEM_PRODUTO_MODELO=true no .env (refazer api e workers); desligar volta as
-    # linhas (o acerto reativa o mesmo id).
-    vendas_linhas_sem_produto_modelo: bool = False
+    # linhas_do_cadastro, `agrupar(sem_modelo=…)` e `planejar(juntar=…)`). Nasceu desligada;
+    # LIGADA em 07/12/2026 com o ok do dono (M-614/M-620), pelo padrão aqui (não pelo .env).
+    # Desligar: padrão False (ou VENDAS_LINHAS_SEM_PRODUTO_MODELO=false no .env, que vence o
+    # padrão), recriar a API e TODOS os workers juntos e rodar o acerto — ele reativa o mesmo id
+    # (um worker com o valor antigo desfaz o que o outro faz). Cada processo escreve no log, ao
+    # subir, o valor lido (`vendas_linhas_sem_produto_modelo` em `startup` e `worker_startup`).
+    vendas_linhas_sem_produto_modelo: bool = True
 
     # Prioridade de estoque: como o robô troca o SKU do pedido no Bling.
     # False (hoje) = EDITA o item; o Bling guarda a composição antiga colada
