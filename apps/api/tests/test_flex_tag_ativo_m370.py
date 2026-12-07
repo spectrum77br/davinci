@@ -95,6 +95,10 @@ def _robo(c, monkeypatch):  # noqa: F811
     monkeypatch.setattr(flex_motor, "saldos_bling", bling)
     monkeypatch.setattr(flex_motor, "montar_cliente", cliente)
     monkeypatch.setattr(redis_client, "redis", _Redis())
+    # As provas comparam as chamadas e as consultas de duas rodadas, na ordem: o
+    # desligar em paralelo (07/12/2026) embaralha a ordem com o banco de verdade.
+    # Um de cada vez, a ordem é a do `_perigo`.
+    monkeypatch.setattr(flex_motor, "_DESLIGAR_PARALELO", 1)
 
 
 def _chave(c, valor, *, por_conta=True):  # noqa: F811
@@ -595,13 +599,14 @@ async def test_ordem_das_escritas_com_conta_em_outra_tag(c, db):  # noqa: F811
     integ = await flex_motor.integracoes_permitidas(db, {cd, sp})
 
     async def ordem(contas, teto, falhas=0):
-        """`falhas`: as tentativas dos desligar de final 3, menos uma na do .cd."""
+        """`falhas`: as tentativas dos desligar de final 3, menos uma na do .cd
+        (nunca abaixo de 0: desde 07/12/2026 o desligar que menos falhou vai antes)."""
         c.mp.setattr(get_settings(), "flex_teto_escritas_por_rodada", teto)
         feitas.clear()
         acoes = [
             flex_motor._Acao(
                 iid, f"{tag}{n}", "ml", acao, True, None,
-                tentativas=falhas - (tag == "cd") if n == 3 else 0,
+                tentativas=max(0, falhas - (tag == "cd")) if n == 3 else 0,
             )
             for acao, n in (("ligar", 1), ("desligar", 2), ("desligar", 3))
             for iid, tag in ((cd, "cd"), (sp, "sp"))

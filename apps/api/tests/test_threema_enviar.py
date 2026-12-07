@@ -285,6 +285,8 @@ _USOS_DO_NUCLEO = {
     "services/chamados_tiktok_reembolso.py": {"enviar"},
     "services/chamados_pendencias.py": {"enviar"},
     "services/vigia_estoque_familia.py": {"enviar"},
+    # 07/12/2026: pedido Flex vendido sem peça no local (um aviso por pedido)
+    "services/flex_venda.py": {"enviar"},
     # F2/C9a, C9b e C9c: o "Enviar agora" dos Informar migrados (2, 3, 11 e
     # 17; o portão lê o liga/desliga antes de montar o relatório), os prazos
     # da Amazon (4) e o prazo de resposta das Devoluções (10; os dois lidos
