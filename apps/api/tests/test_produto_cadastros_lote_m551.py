@@ -254,8 +254,9 @@ async def test_d_modelo_escolhido_ou_digitado_e_recusado_tambem_um_so(
     db.add_all(
         [
             ProdutoRegra(sku_base="t551m9", produto_modelo_id=escolhido.id),
-            # O Modelo digitado no cadastro, com o mesmo nome (maiúsculas e espaços não contam).
-            ProdutoRegra(sku_base="t551m8", modelo="  m8 teste m551 "),
+            # O Modelo digitado no cadastro, com o mesmo nome (maiúsculas e espaços não contam,
+            # nem os do meio: o digitado guarda como a pessoa pôs).
+            ProdutoRegra(sku_base="t551m8", modelo="  m8   teste m551 "),
         ]
     )
     await db.commit()

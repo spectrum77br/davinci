@@ -702,17 +702,16 @@ async def produtos_com_modelo_na_exclusao(
 ) -> int:
     """M-551: quantos produtos usam o modelo na exclusão — os que o ESCOLHERAM
     (`produto_modelo_id`) mais os que têm o Modelo DIGITADO no cadastro com o mesmo nome
-    (`produto_regras.modelo`, sem olhar maiúsculas nem os espaços das pontas). Cada produto conta
-    uma vez."""
+    (`produto_regras.modelo`, sem olhar maiúsculas nem os espaços: o digitado guarda os do meio
+    como a pessoa pôs, "M2  Lisa", e o nome do cadastro tem um só, como `svc.normalizar`). Cada
+    produto conta uma vez."""
     alvo = svc.normalizar(nome).lower()
+    digitado = func.lower(func.btrim(func.regexp_replace(ProdutoRegra.modelo, r"\s+", " ", "g")))
     return (
         await session.execute(
             select(func.count())
             .select_from(ProdutoRegra)
-            .where(
-                (ProdutoRegra.produto_modelo_id == cadastro_id)
-                | (func.lower(func.btrim(ProdutoRegra.modelo)) == alvo)
-            )
+            .where((ProdutoRegra.produto_modelo_id == cadastro_id) | (digitado == alvo))
         )
     ).scalar_one()
 
