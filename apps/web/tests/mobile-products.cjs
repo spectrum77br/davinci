@@ -27,10 +27,27 @@ function evaluate(source, globals = {}) {
   assert.deepEqual(output.diagnostics, [])
   const exports = {}
   new Function('exports', 'require', ...Object.keys(globals), output.outputText)(
-    exports, require, ...Object.values(globals),
+    exports, requerer, ...Object.values(globals),
   )
   return exports
 }
+// M-577: a peça de seleção da M-550 (composables/useSelecaoLote.ts e components/SelecaoLote*.vue),
+// a de verdade: a caixinha do cartão e a da tabela são dela.
+let pecaDaSelecao = null
+function requerer(nome) {
+  if (nome === '~/composables/useSelecaoLote') {
+    pecaDaSelecao ??= evaluate(fs.readFileSync(path.resolve(__dirname, '../composables/useSelecaoLote.ts'), 'utf8'))
+    return pecaDaSelecao
+  }
+  return require(nome)
+}
+function componentePeca(nome) {
+  const arquivo = path.resolve(__dirname, `../components/${nome}.vue`)
+  const sfc = parse(fs.readFileSync(arquivo, 'utf8'), { filename: arquivo })
+  assert.deepEqual(sfc.errors, [])
+  return evaluate(compileScript(sfc.descriptor, { id: nome, inlineTemplate: true }).content).default
+}
+const PECA = Object.fromEntries(['SelecaoLoteBarra', 'SelecaoLoteCaixa', 'SelecaoLoteResultado'].map((n) => [n, componentePeca(n)]))
 const render = evaluate(template.code).render
 const LINK = {
   product_id: 'p-zero', store_id: null, variation_id: null, external_sku: 'SKU-ZERO',
@@ -71,6 +88,7 @@ function app(component) {
     setup: (_, { slots }) => () => Vue.h('button', slots.default?.()),
   })
   result.component('Input', { setup: () => () => Vue.h('input') })
+  for (const [nome, c] of Object.entries(PECA)) result.component(nome, c)
   return result
 }
 async function page(canWrite, { query = {}, contagens = DEPARTAMENTOS, can = null, saude = null } = {}) {
@@ -158,7 +176,7 @@ async function departamentos() {
   assert.deepEqual(botoes(html, 'Abas de Produtos').map((b) => b.texto), ['Produtos (4)', 'Anúncios (40)'])
 
   // Aba Anúncios: o painel recebe o departamento; a lista de produtos sai.
-  p.state.toggleSelect('p-zero')
+  p.state.selecao.alternar(p.state.items[0])
   p.state.setAba('anuncios')
   p.state.aoTrocarAba('anuncios')
   assert.deepEqual(p.navegacoes.at(-1), ['push', { path: '/produtos', query: { dept: 'mala', aba: 'anuncios' } }])
@@ -258,7 +276,9 @@ async function run() {
   assert.match(summary, /Mínimo/)
   assert.match(summary, /Vínculos/)
   assert.match(summary, /Sem estoque/, 'zero stock is labelled even when minimum is also zero')
-  assert.doesNotMatch(summary, /Selecionar produto/, 'read-only user has no mutation selection')
+  // M-577: a caixinha da peça aparece desligada para quem só vê (sem editar nem excluir).
+  assert.match(summary, /<input(?=[^>]*aria-label="Selecionar SKU-ZERO · Produto sem estoque")(?=[^>]*\bdisabled\b)[^>]*>/,
+    'read-only user has no mutation selection')
   assert.doesNotMatch(summary, /AMAZON-ID/, 'heavy link details are not rendered until expanded')
   assert.match(html, /class="table-card hidden lg:block"/, 'desktop table remains available without being the mobile default')
   reader.state.setMobileProductDetails('p-zero', { target: { open: true } })
@@ -288,10 +308,11 @@ async function run() {
 
   const editor = await page(true)
   summary = cards(await editor.html())
-  assert.match(summary, /Selecionar produto SKU-ZERO/)
-  editor.state.toggleSelect('p-zero')
+  assert.match(summary, /Selecionar SKU-ZERO · Produto sem estoque/)
+  assert.doesNotMatch(summary, /<input(?=[^>]*aria-label="Selecionar SKU-ZERO · Produto sem estoque")(?=[^>]*\bdisabled\b)[^>]*>/)
+  editor.state.selecao.alternar(editor.state.items[0])
   assert.equal(editor.state.selected.has('p-zero'), true, 'card selection reuses existing bulk selection')
-  assert.match(cards(await editor.html()), /<input(?=[^>]*aria-label="Selecionar produto SKU-ZERO")(?=[^>]*\bchecked\b)[^>]*>/)
+  assert.match(cards(await editor.html()), /<input(?=[^>]*aria-label="Selecionar SKU-ZERO · Produto sem estoque")(?=[^>]*\bchecked\b)[^>]*>/)
 }
 run().then(() => console.log('PASS: real Products mobile summary — stock/minimum, scoped link details, lazy expansion, existing filters, read-only guards, bulk selection and optional desktop table')).catch((error) => {
   console.error(error)
