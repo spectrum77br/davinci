@@ -24,6 +24,10 @@
 // (Nenhuma, Plataforma, Equipes, usuários) e INFORMATIVO (Nenhum, Equipes, usuários), gravar só
 // o par do bloco mexido, a tarefa nova com Informativo "Nenhum" e o Excel com as duas colunas —
 // casos (a)–(h) do pedido no bloco "M-505" no fim.
+// M-573 (06/12/2026): sem a coluna da lixeira; a caixinha de seleção na 1ª coluna; "+ Incluir"
+// (branco) no lugar do "Adicionar Tarefa", com o ✓ e o ✕ da linha nova na célula da Tarefa; à
+// direita, a peça da M-550 (aqui um dublê que mostra o contador e o slot da janela; a peça de
+// verdade, a janela e a rota de lote ficam em pricing-tarefas-lote-m573.cjs).
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -63,6 +67,11 @@ assert.match(setup, /const podeEditar = useIsAdmin\(\)/)
 const planilha = {}
 new Function('exports', transpile(fs.readFileSync(path.join(__dirname, '../lib/planilhaXlsx.ts'), 'utf8')))(planilha)
 
+// M-573: a peça de seleção de verdade (composables/useSelecaoLote.ts; só importa do vue).
+const selecaoLote = {}
+new Function('exports', 'require', transpile(fs.readFileSync(path.join(__dirname, '../composables/useSelecaoLote.ts'), 'utf8')))(
+  selecaoLote, (n) => (n === 'vue' ? Vue : require(n)))
+
 const pecaDaOrdem = transpile(fs.readFileSync(path.join(__dirname, '../composables/useOrdemColunas.ts'), 'utf8'))
 const libDaOrdem = {}
 new Function('exports', transpile(fs.readFileSync(path.join(__dirname, '../lib/ordemColunas.ts'), 'utf8')))(libDaOrdem)
@@ -78,7 +87,7 @@ const NOMES = [
   'salvarNova', 'linhas', 'vazioDa', 'estaVerde', 'menu', 'menuAberto', 'alternarMenu', 'opcoesPlataformaDa',
   'alternarPlataforma', 'marcarPlataformas', 'alternarConta', 'marcarContas', 'escolherVezes', 'alternarFimDeSemana',
   'escolherCobranca', 'cobrancaMarcada', 'editandoTarefa', 'valorTarefa', 'guardarCampoTarefa', 'abrirTarefa',
-  'cancelarTarefa', 'gravarTarefa', 'excluir', 'linhasExcel', 'exportarExcel', 'podeEditar',
+  'cancelarTarefa', 'gravarTarefa', 'linhasExcel', 'exportarExcel', 'podeEditar',
   // M-347
   'pedacosPlataformas', 'itensDaTarefa', 'partesDaTarefa', 'textoParaEditar', 'crescer', 'enterNaTarefa', 'enterNaNova',
   // M-349
@@ -95,6 +104,8 @@ const NOMES = [
   'NOTA_OBSERVACAO', 'informativoUsuarioDa',
   // M-478
   'COLUNAS', 'colunasNaTela', 'ordemOriginal', 'pegarColuna', 'classeDaColuna', 'estiloDaColuna', 'dicaDaAlca',
+  // M-573: a peça de seleção (a lixeira da barra)
+  'selecao', 'AVISO_THREEMA', 'tarefaPorId', 'nomeNaJanela', 'nomeCurtoDaTarefa', 'fraseExcluir',
 ]
 
 function armazenamento(inicial = {}) {
@@ -130,7 +141,7 @@ function montar({ admin = true, segmentId = 'seg-cel', departamentoNome = 'Celul
   const s = new Function(
     'ref', 'reactive', 'computed', 'watch', 'nextTick', 'onMounted', 'defineProps', 'defineEmits',
     'useApi', 'useIsAdmin', 'isoToday', 'gerarXlsx', 'TIPO_XLSX', 'document', 'URL', 'Blob', 'confirm',
-    'localStorage', 'setTimeout', 'useOrdemColunas',
+    'localStorage', 'setTimeout', 'useOrdemColunas', 'rotaDeLote', 'useSelecaoLote',
     `${transpile(script)}\nreturn { ${NOMES.join(', ')} }`,
   )(
     Vue.ref, Vue.reactive, Vue.computed, Vue.watch, Vue.nextTick, (fn) => mounted.push(() => { antes.forEach((f) => f()); fn() }), () => props,
@@ -154,6 +165,8 @@ function montar({ admin = true, segmentId = 'seg-cel', departamentoNome = 'Celul
     armaz,
     (fn) => { timers.push(fn); return timers.length },
     (...a) => (ordem = peca.useOrdemColunas(...a)),
+    selecaoLote.rotaDeLote,
+    selecaoLote.useSelecaoLote,
   )
   // Soltar a linha `chave` logo antes da linha `antesDe` do menu (null = depois da última).
   const soltar = (chave, antesDe) => ordem.mover(chave, antesDe, s.COLUNAS_LAYOUT.value.map((c) => c.chave))
@@ -255,6 +268,20 @@ const ICONES = ['AlertCircle', 'Check', 'ChevronDown', 'Download', 'Loader2', 'P
 async function render(s) {
   const app = Vue.createSSRApp({ setup: () => s, render: renderizado.render })
   for (const nome of ICONES) app.component(nome, { render: () => Vue.h('i', { 'data-icone': nome }) })
+  // M-573: dublês da peça (o contador, o slot da janela e a caixinha; a de verdade fica no
+  // pricing-tarefas-lote-m573.cjs).
+  app.component('SelecaoLoteBarra', {
+    props: ['selecao'],
+    setup: (p, { slots }) => () => Vue.h('div', { 'data-selecao': '' }, [
+      Vue.h('span', { 'data-contador': '' }, p.selecao.contador),
+      Vue.h('div', { 'data-slot-janela': '' }, slots.janela?.({ acao: null, itens: [], detalhes: null })),
+    ]),
+  })
+  app.component('SelecaoLoteCaixa', {
+    props: ['selecao', 'item'],
+    setup: (p) => () => Vue.h('input', { type: 'checkbox', 'data-selecionar': p.item.id, disabled: !p.selecao.podeMarcar }),
+  })
+  app.component('SelecaoLoteResultado', { props: ['selecao'], setup: () => () => null })
   // Popovers do reka-ui: aqui sempre abertos, para conferir os menus.
   for (const nome of ['PopoverRoot', 'PopoverTrigger', 'PopoverPortal', 'PopoverContent']) {
     app.component(nome, { inheritAttrs: false, setup: (_, { slots, attrs }) => () => Vue.h('div', nome === 'PopoverContent' ? attrs : {}, slots.default?.()) })
@@ -293,6 +320,7 @@ function textosDasCelulas(html, id) {
   const l = linhaHtml(html, id)
   const out = []
   for (const m of l.matchAll(/<td[^>]*data-coluna="(\w+)"[^>]*>([\s\S]*?)<\/td>/g)) {
+    if (m[1] === 'selecao') continue // M-573: a caixinha de seleção (sem texto)
     const corpo = m[2]
     const cel = /data-celula="\w+"[^>]*>([\s\S]*?)<\/button>/.exec(corpo)
       || /data-leitura="\w+"[^>]*>([\s\S]*?)<\/div>/.exec(corpo)
@@ -373,17 +401,19 @@ async function run() {
     assert.deepEqual(s.tarefasVisiveis.value.map((t) => t.id), ['t1', 't2', 't3'], 'A–Z: Amazon, "Amazon, Shopee", ML')
     const html = await render(s)
 
-    // Barra: Buscar | Plataforma | Contas | Layout | Excel … N tarefa(s) | Adicionar Tarefa.
+    // Barra: Buscar | Plataforma | Contas | Layout | Excel | + Incluir e, à direita, a peça
+    // (M-573: no lugar do "N tarefa(s)" e do "Adicionar Tarefa").
     const barra = html.slice(html.indexOf('data-barra-tarefas'), html.indexOf('data-tabela-tarefas'))
     assert.match(barra, /placeholder="Buscar tarefa\.\.\."/)
     const ordem = ['data-campo="busca-tarefas"', 'data-filtro-plataforma', 'data-filtro-contas', 'data-acao="layout-tarefas"',
-      'data-acao="excel-tarefas"', 'data-contador-tarefas', 'data-acao="adicionar-tarefa"']
+      'data-acao="excel-tarefas"', 'data-acao="incluir"', 'data-selecao', 'data-contador']
     const pos = ordem.map((o) => barra.indexOf(o))
     assert.ok(pos.every((p) => p > 0), `tudo na barra: ${pos}`)
-    assert.deepEqual([...pos].sort((a, b) => a - b), pos, 'na ordem da M-219')
-    assert.match(semTags(barra), /\b3 tarefa\(s\)/)
-    assert.match(barra, /class="btn btn-sm h-7 py-0 btn-primary"[^>]*data-acao="adicionar-tarefa"/, 'Adicionar Tarefa azul')
-    assert.match(semTags(barra), /Adicionar Tarefa/)
+    assert.deepEqual([...pos].sort((a, b) => a - b), pos, 'na ordem da M-573')
+    assert.match(semTags(barra), /\b3 tarefas · 0 selecionadas\b/)
+    assert.doesNotMatch(barra, /tarefa\(s\)|data-contador-tarefas|Adicionar Tarefa|adicionar-tarefa|Atualizar/)
+    assert.match(barra, /<button type="button" class="btn btn-sm h-7 py-0" data-acao="incluir">/, '+ Incluir branco')
+    assert.match(semTags(barra), /\bIncluir\b/)
     assert.doesNotMatch(semTags(barra), /Equipes|Vincular Integrações/, 'sem Equipes e sem Vincular Integrações')
     for (const filtro of ['data-menu-plataforma', 'data-menu-contas', 'data-menu-layout-tarefas']) {
       const i = barra.indexOf(filtro)
@@ -400,8 +430,11 @@ async function run() {
     const ths = [...thead.matchAll(/<th class="([^"]*)" data-coluna="(\w+)">([^<]*)<\/th>/g)].map((m) => [m[2], m[3], m[1]])
     assert.deepEqual(ths.map(([c, t]) => [c, t]), [
       ['plataforma', 'Plataforma'], ['conta', 'Conta'], ['tarefa', 'Tarefa'], ['frequencia', 'Frequência'],
-      ['cobranca', 'Observação'], ['lixeira', ''],
+      ['cobranca', 'Observação'],
     ])
+    // M-573: a caixinha de seleção na 1ª coluna (32px, cabeçalho vazio); sem a lixeira.
+    assert.match(thead.replace(/<!--[\s\S]*?-->/g, ''), /<tr><th class="h-6 px-2 py-0 align-middle w-8 min-w-\[32px\] max-w-\[32px\]" aria-label="Seleção" data-coluna="selecao"><\/th><th[^>]*data-coluna="plataforma"/)
+    assert.doesNotMatch(html, /data-coluna="lixeira"|data-acao="excluir-tarefa"/)
     // 04/12/2026: com um departamento só, sem o filtro e sem a coluna Departamento.
     assert.equal(s.variosDeptos.value, false)
     assert.doesNotMatch(html, /data-filtro-departamento|data-menu-departamento|data-coluna="departamento"/)
@@ -420,7 +453,6 @@ async function run() {
     assert.match(classe.tarefa, /(^| )min-w-\[240px\]( |$)/, 'nunca menos de 240px')
     assert.match(classe.frequencia, /text-center .*w-\[215px\] min-w-\[215px\] max-w-\[215px\]/)
     assert.match(classe.cobranca, /text-left .*w-\[190px\] min-w-\[190px\] max-w-\[190px\]/)
-    assert.match(classe.lixeira, /(^| )w-16( |$)/, 'lixeira igual')
     // Tela estreita: a tabela rola de lado, por dentro da moldura.
     assert.match(html, /<div class="border rounded overflow-auto max-h-\[calc\(100vh-320px\)\]">\s*<table class="tabela-padrao w-full/)
 
@@ -547,8 +579,12 @@ async function run() {
       assert.deepEqual(caixasDe(m, 'data-informativo'), [['nenhum', true], ['equipe', false]])
       assert.deepEqual(caixasDe(m, 'data-informativo-usuario').filter(([, c]) => c), [])
     }
-    // Lixeira em cada linha (administrador).
-    assert.equal((tbody.match(/data-acao="excluir-tarefa"/g) || []).length, 3)
+    // M-573: a caixinha em cada linha (administrador), sem a lixeira por linha; a caixinha não abre
+    // a edição (a célula dela para o clique).
+    assert.equal((tbody.match(/<td class="px-2 py-1 text-xs text-center w-8 min-w-\[32px\] max-w-\[32px\]" data-coluna="selecao">/g) || []).length, 3)
+    assert.deepEqual([...tbody.matchAll(/data-selecionar="(\w+)"/g)].map((m) => m[1]), ['t1', 't2', 't3'])
+    assert.doesNotMatch(tbody, /<input[^>]*data-selecionar[^>]*disabled/, 'administrador marca')
+    assert.doesNotMatch(tbody, /data-acao="excluir-tarefa"|data-icone="Trash2"/)
     assert.doesNotMatch(semTags(html), /Ajuda/)
   }
 
@@ -716,7 +752,7 @@ async function run() {
       assert.ok(caixa, 'caixa de várias linhas')
       assert.match(caixa, / id="nova-tarefa"/)
       assert.match(caixa, / rows="1"/, 'começa com uma linha')
-      assert.match(caixa, / class="block w-full resize-none overflow-hidden rounded border bg-background px-1\.5 py-1 text-xs leading-\[18px\]"/,
+      assert.match(caixa, / class="block w-full min-w-0 flex-1 resize-none overflow-hidden rounded border bg-background px-1\.5 py-1 text-xs leading-\[18px\]"/,
         '12px, borda fina, raio 4px; cresce com o texto')
       assert.doesNotMatch(nova, /<input [^>]*data-campo="nova-tarefa"/)
     }
@@ -730,7 +766,10 @@ async function run() {
     assert.match(nova, /data-icone="Check"/)
     assert.match(nova, /data-icone="X"/)
     assert.doesNotMatch(nova, /data-acao="excluir-tarefa"/)
-    assert.match(html, /disabled[^>]*data-acao="adicionar-tarefa"|data-acao="adicionar-tarefa"[^>]*disabled/, 'um de cada vez')
+    // M-573: o ✓ e o ✕ na célula da Tarefa (a coluna da lixeira saiu); a nova sem caixinha.
+    assert.match(celulaHtml(html, 'nova', 'tarefa'), /data-campo="nova-tarefa"[\s\S]*data-acao="salvar-tarefa"[\s\S]*data-icone="Check"[\s\S]*data-acao="desistir-tarefa"[\s\S]*data-icone="X"/)
+    assert.match(celulaHtml(html, 'nova', 'selecao'), /^<td class="px-2 py-1 text-xs text-center w-8 min-w-\[32px\] max-w-\[32px\]" data-coluna="selecao"><\/td>$/)
+    assert.match(html, /disabled[^>]*data-acao="incluir"|data-acao="incluir"[^>]*disabled/, 'um de cada vez')
     // Contas da nova: só as das plataformas escolhidas.
     const l = () => s.linhas.value[0]
     s.alternarPlataforma(l(), 'amazon')
@@ -804,20 +843,41 @@ async function run() {
     s.fecharNova()
   }
 
-  // ------------------------------------------------ lixeira: pede confirmação e exclui
+  // ------------------------------------------------ M-573: a lixeira da barra (a peça da M-550)
   {
-    const recusa = await carregado({ confirmar: false })
-    await recusa.s.excluir(recusa.s.linhas.value[0])
-    assert.deepEqual(recusa.perguntas, ['Excluir tarefa "Corrigir os anúncios com pendência no DaVinci"?'])
-    assert.equal(recusa.calls.length, 0, 'sem confirmar, nada')
     const { s, calls, emitidos, perguntas } = await carregado()
-    const p = s.excluir(s.linhas.value[2])
-    assert.deepEqual(perguntas, ['Excluir tarefa "Ajustar estoque"?'])
-    assert.deepEqual([calls[0].url, calls[0].opts], ['/api/pricing/tarefas/t3', { method: 'DELETE' }])
-    calls[0].resolve(null)
+    // A pergunta da lixeira de hoje (o mesmo texto) com uma; com várias, a da peça.
+    assert.equal(s.fraseExcluir([s.tarefas.value[2]]), 'Excluir tarefa "Ajustar estoque"?')
+    assert.equal(s.fraseExcluir(s.tarefas.value.slice(0, 2)), 'Excluir as 2 tarefas marcadas?')
+    // O nome na janela: nome · Centro de custo · Plataforma (a célula), o nome antes do "1.".
+    assert.equal(s.nomeNaJanela(s.tarefas.value[2]), 'Ajustar estoque · Celular · ML')
+    assert.equal(s.nomeNaJanela(s.tarefas.value[1]), 'Conferir preços · Celular · Amazon, Shopee')
+    assert.equal(s.nomeCurtoDaTarefa('desconto 1.se o produto nao tiver oferta'), 'desconto')
+    assert.equal(s.nomeCurtoDaTarefa('ads\n1. ativar\n2. excluir'), 'ads')
+    assert.equal(s.nomeCurtoDaTarefa('x'.repeat(100)), `${'x'.repeat(79)}…`)
+    assert.equal(s.AVISO_THREEMA, 'A cobrança e o informativo pelo Threema destas tarefas param de sair.')
+    assert.equal(s.selecao.contador, '3 tarefas · 0 selecionadas')
+    s.selecao.alternar(s.tarefas.value[2])
+    assert.equal(s.selecao.contador, '3 tarefas · 1 selecionada')
+    await s.selecao.abrir(s.selecao.excluir)
+    assert.equal(s.selecao.frase, 'Excluir tarefa "Ajustar estoque"?')
+    assert.equal(s.selecao.podeConfirmar, true, 'sem detalhe do servidor: o Excluir liga logo')
+    assert.equal(calls.length, 0, 'abrir a janela não chama ninguém')
+    const p = s.selecao.confirmar()
+    assert.deepEqual([calls[0].url, calls[0].opts], ['/api/pricing/tarefas/excluir-varios',
+      { method: 'POST', body: { ids: ['t3'], confirmados: [], vistos: {} } }])
+    calls[0].resolve({ excluidos: ['t3'], recusados: [], notas: [] })
+    await settle()
+    // A releitura (a lista e as opções do departamento).
+    assert.deepEqual(calls.slice(1).map((c) => c.url), ['/api/pricing/tarefas?segment_id=seg-cel', '/api/pricing/tarefas/opcoes?segment_id=seg-cel'])
+    calls[1].resolve([T1(), T2()])
+    calls[2].resolve(OPCOES)
     await p
     assert.deepEqual(s.tarefas.value.map((t) => t.id), ['t1', 't2'])
+    assert.equal(s.selecao.textoResultado, '1 excluída.')
+    assert.equal(s.selecao.contador, '2 tarefas · 0 selecionadas')
     assert.deepEqual(emitidos, ['mudou'])
+    assert.deepEqual(perguntas, [], 'sem o confirm() do navegador')
   }
 
   // ------------------------------------------------ filtros e busca
@@ -945,6 +1005,13 @@ async function run() {
     const html = (await render(s)).replace(/<!--[\s\S]*?-->/g, '')
     assert.doesNotMatch(html, /data-acao="adicionar-tarefa"|Adicionar Tarefa/)
     assert.doesNotMatch(html, /data-acao="excluir-tarefa"/)
+    // M-573: "+ Incluir" e as caixinhas desligados, com "Só administrador" (a lixeira da peça
+    // também: s.selecao.podeUsar).
+    assert.match(html, /<button type="button" class="btn btn-sm h-7 py-0" disabled title="Só administrador" data-acao="incluir">/)
+    assert.equal((html.match(/<input[^>]*data-selecionar="\w+"[^>]*disabled/g) || []).length, 3)
+    assert.equal(s.selecao.podeMarcar, false)
+    assert.equal(s.selecao.podeUsar(s.selecao.excluir), false)
+    assert.equal(s.selecao.dicaMarcar, 'Só administrador')
     assert.doesNotMatch(html, /data-menu-celula/, 'sem menus de edição')
     assert.doesNotMatch(html, /cursor-pointer[^"]*"[^>]*data-coluna=/, 'célula sem cara de clicável')
     // Com /tarefas/opcoes (plataformas e contas), o mesmo "Todas (N)" do administrador.
@@ -964,7 +1031,10 @@ async function run() {
     assert.equal(s.editandoTarefa.value, null)
     s.abrirNova()
     assert.equal(s.novaAberta.value, false)
-    await s.excluir(s.linhas.value[0])
+    s.selecao.alternar(s.tarefas.value[0])
+    await s.selecao.abrir(s.selecao.excluir)
+    assert.equal(s.selecao.selecionados.length, 0)
+    assert.equal(s.selecao.janelaAcao, null)
     assert.equal(calls.length, 0)
     // O Excel e os filtros são de todos.
     assert.match(html, /data-acao="excel-tarefas"/)
@@ -982,7 +1052,7 @@ async function run() {
     await settle()
     html = await render(m.s)
     assert.equal((html.match(/<tr[ >]/g) || []).length, 1, 'nasce vazia: só o cabeçalho')
-    assert.match(semTags(html), /\b0 tarefa\(s\)/)
+    assert.match(semTags(html), /\b0 tarefas · 0 selecionadas\b/)
     assert.match(html, /disabled[^>]*data-acao="excel-tarefas"|data-acao="excel-tarefas"[^>]*disabled/)
     const sem = montar({ segmentId: '' })
     sem.mounted[0]()
@@ -1191,7 +1261,8 @@ async function run() {
     // O template: caixas de várias linhas; Enter sozinho não é impedido; nunca v-html.
     const tplT = descriptor.template.content
     assert.match(tplT, /<textarea\s+v-else-if="editandoTarefa === l\.id"\s+:ref="guardarCampoTarefa"\s+v-model="valorTarefa"\s+rows="1"\s+class="block w-full resize-none overflow-hidden rounded border bg-background px-1\.5 py-1 text-xs leading-\[18px\] outline-none"\s+data-campo="tarefa"\s+@input="crescer"\s+@blur="gravarTarefa"\s+@keydown\.enter="enterNaTarefa"\s+@keydown\.escape\.prevent="cancelarTarefa"\s*\/>/)
-    assert.match(tplT, /<textarea\s+v-if="l\.nova"\s+id="nova-tarefa"\s+v-model="nova\.tarefa"\s+rows="1"[\s\S]*?data-campo="nova-tarefa"\s+@input="crescer"\s+@keydown\.enter="enterNaNova"\s+@keydown\.escape\.prevent="fecharNova"\s*\/>/)
+    // M-573: a caixa da nova dentro do <div v-if="l.nova"> (com o ✓ e o ✕ ao lado).
+    assert.match(tplT, /<div v-if="l\.nova" class="flex items-start gap-0\.5">\s*<textarea\s+id="nova-tarefa"\s+v-model="nova\.tarefa"\s+rows="1"[\s\S]*?data-campo="nova-tarefa"\s+@input="crescer"\s+@keydown\.enter="enterNaNova"\s+@keydown\.escape\.prevent="fecharNova"\s*\/>/)
     assert.doesNotMatch(tplT, /@keydown\.enter\.prevent/, 'o Enter sozinho quebra a linha')
     assert.doesNotMatch(tplT, /v-html/, 'sempre como texto')
   }
@@ -1558,7 +1629,7 @@ async function run() {
       'por centro (A–Z) e, dentro dele, a ordem de antes')
     let html = await render(s)
     const barra = html.slice(html.indexOf('data-barra-tarefas'), html.indexOf('data-tabela-tarefas'))
-    assert.match(semTags(barra), /\b5 tarefa\(s\)/)
+    assert.match(semTags(barra), /\b5 tarefas · 0 selecionadas\b/)
     // Departamento ▾: antes de Plataforma ▾, no molde dos outros (caixas, "Marcar todos · Limpar").
     assert.ok(barra.indexOf('data-filtro-departamento') > 0 && barra.indexOf('data-filtro-departamento') < barra.indexOf('data-filtro-plataforma'))
     const menuDepto = barra.slice(barra.indexOf('data-menu-departamento'), barra.indexOf('data-filtro-plataforma'))
@@ -1570,7 +1641,7 @@ async function run() {
     const thead = html.slice(html.indexOf('<thead'), html.indexOf('</thead>'))
     assert.deepEqual([...thead.matchAll(/<th class="[^"]*" data-coluna="(\w+)">([^<]*)<\/th>/g)].map((m) => [m[1], m[2]]), [
       ['departamento', 'Centro de custo'], ['plataforma', 'Plataforma'], ['conta', 'Conta'], ['tarefa', 'Tarefa'],
-      ['frequencia', 'Frequência'], ['cobranca', 'Observação'], ['lixeira', ''],
+      ['frequencia', 'Frequência'], ['cobranca', 'Observação'],
     ])
     assert.equal(s.totalColunas.value, 7)
     // Cada linha com o centro dela; o "Todas (N)" conta as contas do centro DELA.
@@ -1728,8 +1799,9 @@ async function run() {
     // O cabeçalho, as linhas `ids` e o menu com as colunas `naTela`, nesta ordem (as `noMenu`, marcadas ou não).
     async function confere(m, naTela, onde, { ids = ['t1', 'te'], noMenu = naTela } = {}) {
       const h = await render(m.s)
-      assert.deepEqual(colunas(theadDe(h)), [...naTela, 'lixeira'], `${onde}: cabeçalho`)
-      for (const id of ids) assert.deepEqual(colunas(linhaHtml(h, id)), naTela, `${onde}: linha ${id}`)
+      // M-573: a caixinha de seleção na frente (fora do Layout), sem a lixeira no fim.
+      assert.deepEqual(colunas(theadDe(h)), ['selecao', ...naTela], `${onde}: cabeçalho`)
+      for (const id of ids) assert.deepEqual(colunas(linhaHtml(h, id)), ['selecao', ...naTela], `${onde}: linha ${id}`)
       assert.equal(m.s.totalColunas.value, naTela.length + 1, `${onde}: largura do "carregando…"`)
       assert.equal(semTags(menuLayout(h)).replace(/^[^>]*> ?/, ''),
         ['Marcar todas · Limpar · Ordem original', ...noMenu.filter((c) => c !== 'plataforma').map((c) => ROTULOS[c])].join(' '), `${onde}: menu`)
@@ -1755,10 +1827,11 @@ async function run() {
       assert.deepEqual(m.armaz.store, {}, 'solta no lugar, nada grava')
       m.soltar('cobranca', 'conta')
       const h = await confere(m, nova, 'no meio', { ids: ['nova', 't1', 'te'] })
-      assert.equal(m.armaz.store[CHAVE], JSON.stringify(nova), 'a lista inteira, com a Plataforma e sem a lixeira')
+      assert.equal(m.armaz.store[CHAVE], JSON.stringify(nova), 'a lista inteira, com a Plataforma e sem a caixinha')
       assert.deepEqual(celulas(h), antes, 'cada coluna leva a célula dela')
       assert.equal(m.s.nova.tarefa, 'digitado')
-      assert.match(linhaHtml(h, 'nova'), /<\/td>(<!--[^>]*-->)*<td class="px-1 py-1 text-center w-16">[\s\S]*data-acao="salvar-tarefa"[\s\S]*data-acao="desistir-tarefa"/, 'Salvar e Desistir na lixeira')
+      // M-573: Salvar e Desistir na célula da Tarefa (a coluna da lixeira saiu), onde ela estiver.
+      assert.match(celulaHtml(h, 'nova', 'tarefa'), /data-acao="salvar-tarefa"[\s\S]*data-acao="desistir-tarefa"/, 'Salvar e Desistir na Tarefa')
       assert.deepEqual(m.s.linhasExcel(), excel, 'o Excel não muda')
       assert.equal(m.calls.length, 0, 'sem reler o servidor')
       // A busca e os filtros ficam; recarregar: igual.
@@ -1949,7 +2022,7 @@ async function run() {
     // (d) nenhuma tarefa aparece duas vezes (a "ads" tem dois centros).
     assert.deepEqual(s.tarefasVisiveis.value.map((t) => t.id), ['cel', 'ads', 'mala'], '"Celular", "Celular, Eletro", "Mala"')
     assert.equal(html.split('data-linha-tarefa="ads"').length - 1, 1)
-    assert.match(semTags(html), /\b3 tarefa\(s\)/)
+    assert.match(semTags(html), /\b3 tarefas · 0 selecionadas\b/)
 
     // (e) o filtro Centro de custo: a tarefa aparece se tiver algum dos centros marcados.
     s.deptosDesmarcados.value = ['eletro', 'mala']
@@ -2222,7 +2295,8 @@ async function run() {
       s.colunasOcultas.value = s.alternarNaLista(s.colunasOcultas.value, 'cobranca')
       html = await render(s)
       const ths = [...html.slice(html.indexOf('<thead'), html.indexOf('</thead>')).matchAll(/<th class="([^"]*)" data-coluna="(\w+)">([^<]*)<\/th>/g)]
-      assert.deepEqual(ths.map((m) => m[3]), ['Plataforma', 'Observação', 'Conta', 'Tarefa', 'Frequência', ''])
+      // M-573: sem a lixeira no fim (a caixinha, na frente, tem aria-label e fica fora desta lista).
+      assert.deepEqual(ths.map((m) => m[3]), ['Plataforma', 'Observação', 'Conta', 'Tarefa', 'Frequência'])
       // 190px, à esquerda (como a célula).
       assert.match(ths[1][1], /^h-6 px-2 py-0 align-middle text-left text-\[11px\] font-semibold leading-\[14px\] w-\[190px\] min-w-\[190px\] max-w-\[190px\]$/)
     }
