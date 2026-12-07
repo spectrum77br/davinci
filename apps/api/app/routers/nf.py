@@ -96,6 +96,7 @@ from app.services.bling_situacoes import (
     SITUACOES_ENVIADO_ETIQUETA_STR as _SITUACOES_ENVIADO_ETIQUETA_STR,
 )
 from app.services.estoque_fifo import PedidoPecas, conferir_fifo
+from app.services.excluir_varios import LoteIn, responder_lote
 from app.services.melhor_envio import (
     MelhorEnvioApiError,
     MelhorEnvioClient,
@@ -332,6 +333,22 @@ async def conferencia_ncm_faturador(
     )
 
 
+async def _remover(
+    session: AsyncSession, obj: NfFaturador | NfEtiqueta | NfImpressao, evento: str
+) -> None:
+    """O "remover" de UM cadastro (Faturador, Etiqueta ou Impressão), o mesmo de sempre: apaga a
+    linha, grava e anota no log. Não confere uso: as contas que usavam o cadastro ficam sem ele
+    (FK SET NULL em store_info.nf_faturador_id / nf_faturador_produto_id / nf_etiqueta_id /
+    nf_impressao_id e em nf_command.faturador_id; as impressões adicionais da conta,
+    store_info_impressao, saem em cascata). O Histórico registra pelo gatilho da tabela.
+    M-571 (06/12/2026): saiu de dentro dos três DELETE para o excluir vários fazer o MESMO em
+    cada item (a busca e o 404 de cada DELETE continuam nele)."""
+    obj_id = obj.id
+    await session.delete(obj)
+    await session.commit()
+    logger.info(evento, id=str(obj_id))
+
+
 @router.delete("/faturadores/{faturador_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_faturador(
     faturador_id: UUID,
@@ -343,9 +360,7 @@ async def delete_faturador(
     ).scalar_one_or_none()
     if f is None:
         raise HTTPException(404, detail={"code": "nf_faturador_not_found"})
-    await session.delete(f)
-    await session.commit()
-    logger.info("nf_faturador_deleted", id=str(faturador_id))
+    await _remover(session, f, "nf_faturador_deleted")
     return None
 
 
@@ -440,9 +455,7 @@ async def delete_etiqueta(
     ).scalar_one_or_none()
     if e is None:
         raise HTTPException(404, detail={"code": "nf_etiqueta_not_found"})
-    await session.delete(e)
-    await session.commit()
-    logger.info("nf_etiqueta_deleted", id=str(etiqueta_id))
+    await _remover(session, e, "nf_etiqueta_deleted")
     return None
 
 
@@ -546,10 +559,120 @@ async def delete_impressao(
     ).scalar_one_or_none()
     if i is None:
         raise HTTPException(404, detail={"code": "nf_impressao_not_found"})
-    await session.delete(i)
-    await session.commit()
-    logger.info("nf_impressao_deleted", id=str(impressao_id))
+    await _remover(session, i, "nf_impressao_deleted")
     return None
+
+
+# ---------------------------------------------------------------------------
+# EXCLUIR VÁRIOS (M-571, Harry 06/12/2026, pedido do dono; regra 18, a peça comum da M-550 —
+# services/excluir_varios.py): POST /api/nf-cadastro/excluir-varios, uma rota para as três
+# sub-abas de NF Faturador › Cadastros (`tipo`: faturador, etiqueta ou impressao). A mesma
+# permissão do "remover" de hoje (`nf_faturador` › excluir; administrador sempre). Em CADA id: o
+# cadastro é procurado SÓ na tabela do tipo (o id de outra sub-aba, ou que já saiu, volta recusado
+# como não encontrado: nada de cruzar tabelas) e sai pela exclusão de hoje (`_remover`: sem
+# conferência de uso, os mesmos efeitos nas contas). Hoje o "remover" só recusa o que não existe
+# mais e quem não tem a permissão; nada mais é recusado. Não é tudo ou nada: cada um sai inteiro ou
+# não sai, e os recusados voltam com o motivo. Sem detalhe por item: o "só conferir" é recusado sem
+# apagar nada (a janela não consulta o servidor). Os três DELETE de um por vez continuam.
+# ---------------------------------------------------------------------------
+
+
+class _TipoNf(NamedTuple):
+    modelo: type[NfFaturador] | type[NfEtiqueta] | type[NfImpressao]
+    nome: str  # a 1ª coluna da sub-aba (Nome, Plataforma, Tipo): o nome nas recusas
+    codigo_404: str  # o mesmo código do 404 do DELETE de hoje
+    sumiu: str
+    evento: str  # o mesmo log do DELETE de hoje
+
+
+_TIPOS_NF: dict[str, _TipoNf] = {
+    "faturador": _TipoNf(
+        NfFaturador,
+        "nome",
+        "nf_faturador_not_found",
+        "Faturador não encontrado.",
+        "nf_faturador_deleted",
+    ),
+    "etiqueta": _TipoNf(
+        NfEtiqueta,
+        "plataforma",
+        "nf_etiqueta_not_found",
+        "Etiqueta não encontrada.",
+        "nf_etiqueta_deleted",
+    ),
+    "impressao": _TipoNf(
+        NfImpressao,
+        "tipo",
+        "nf_impressao_not_found",
+        "Impressão não encontrada.",
+        "nf_impressao_deleted",
+    ),
+}
+MSG_TIPO_NF_INVALIDO = "Escolha Faturador, Etiqueta ou Impressão."
+
+
+class ExcluirNfCadastrosIn(LoteIn):
+    """O corpo do excluir vários: o da peça (ids, confirmados, vistos, so_conferir) e a sub-aba
+    de onde a pessoa marcou."""
+
+    tipo: str = ""
+
+
+def _tipo_nf(v: str) -> _TipoNf:
+    t = _TIPOS_NF.get((v or "").strip().lower())
+    if t is None:
+        raise HTTPException(400, detail={"code": "tipo_invalido", "mensagem": MSG_TIPO_NF_INVALIDO})
+    return t
+
+
+async def _cadastro_do_tipo(
+    session: AsyncSession, t: _TipoNf, id_: str
+) -> NfFaturador | NfEtiqueta | NfImpressao:
+    """O cadastro do id, procurado só na tabela do tipo; senão, 404 "não encontrado"."""
+    sumiu = {"code": t.codigo_404, "mensagem": t.sumiu}
+    try:
+        uid = UUID(str(id_))
+    except (ValueError, TypeError, AttributeError) as e:
+        raise HTTPException(404, detail=sumiu) from e
+    obj = (await session.execute(select(t.modelo).where(t.modelo.id == uid))).scalar_one_or_none()
+    if obj is None:
+        raise HTTPException(404, detail=sumiu)
+    return obj
+
+
+async def _nomes_do_tipo(session: AsyncSession, t: _TipoNf, ids: list[str]) -> dict[str, str]:
+    """A 1ª coluna de cada id da tabela do tipo (o nome nas recusas que a tela não listou)."""
+    uids: dict[UUID, str] = {}
+    for id_ in ids:
+        try:
+            uids[UUID(id_)] = id_
+        except ValueError:
+            continue
+    if not uids:
+        return {}
+    coluna = getattr(t.modelo, t.nome)
+    q = select(t.modelo.id, coluna).where(t.modelo.id.in_(list(uids)))
+    return {uids[i]: nome for i, nome in (await session.execute(q)).all()}
+
+
+@router.post("/excluir-varios")
+async def excluir_varios_nf_cadastros(
+    body: ExcluirNfCadastrosIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _user: Annotated[User, Depends(_cad_delete)],
+) -> dict:
+    """Excluir os cadastros marcados numa sub-aba (até 1.000), cada um pelo "remover" de hoje."""
+    t = _tipo_nf(body.tipo)
+
+    async def fazer_um(id_: str) -> None:
+        await _remover(session, await _cadastro_do_tipo(session, t, id_), t.evento)
+
+    return await responder_lote(
+        body,
+        fazer_um=fazer_um,
+        sessao=session,
+        nomes=lambda ids: _nomes_do_tipo(session, t, ids),
+    )
 
 
 # ---------------------------------------------------------------------------
