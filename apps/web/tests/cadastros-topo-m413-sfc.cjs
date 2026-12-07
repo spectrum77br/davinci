@@ -180,9 +180,10 @@ function fileiras(h) {
 
   // ─────────────── 4) as 12 telas
   const PAGINAS = {
-    // M-551: nas seis sub-abas de produtos, + Incluir (branco) e a peça da M-550 à direita; na
-    // Categoria de venda, o + Novo cadastro de antes.
-    'pages/cadastro-produtos.vue': { novo: 'isAdmin', lote551: true, barra: ['layout', 'excel', 'atualizar', 'incluir', 'novo-cadastro'], moldura: 'max-w-3xl' },
+    // M-551: nas seis sub-abas de produtos, + Incluir (branco) e a peça da M-550 à direita. M-579: na
+    // Categoria de venda também ("+ Incluir" branco no lugar do + Novo cadastro, desligado para quem
+    // não é administrador, e a peça dela à direita). Juntas: o + Novo cadastro saiu das sete.
+    'pages/cadastro-produtos.vue': { novo: 'isAdmin', lote551: true, incluirVenda: true, barra: ['layout', 'excel', 'atualizar', 'incluir'], moldura: 'max-w-3xl' },
     'pages/cadastros/lojas.vue': { novo: 'canEdit', barra: ['busca', 'atualizar', 'novo-cadastro', 'contador'], moldura: null },
     'pages/cadastro-centro-custo.vue': { novo: 'isAdmin', barra: ['atualizar', 'novo-cadastro'], moldura: 'max-w-3xl' },
     // M-543: + Incluir (branco) no lugar do + Novo cadastro; a seleção à direita; moldura de 1152px.
@@ -201,7 +202,7 @@ function fileiras(h) {
     assert.equal(subabas.length, 12, '12 sub-abas')
     assert.deepEqual([...subabas].sort(), [...doPedido].sort(), 'as 14 menos Marcas e Redes sociais')
   }
-  for (const [rel, { novo, incluir, lote551, barra, moldura }] of Object.entries(PAGINAS)) {
+  for (const [rel, { novo, incluir, lote551, incluirVenda, barra, moldura }] of Object.entries(PAGINAS)) {
     const fonte = ler(rel)
     const { descriptor } = parse(fonte)
     const t = descriptor.template.content
@@ -222,10 +223,12 @@ function fileiras(h) {
     assert.match(b, /class="btn btn-sm btn-primary h-7 py-0"[^>]*data-acao="atualizar"[^>]*>\s*<RefreshCw class="size-4 mr-1"[^>]*\/> Atualizar/, `${rel}: Atualizar cheio, com o símbolo de hoje`)
     if (lote551) {
       // M-551: "+ Incluir" branco nas seis sub-abas de produtos (para quem não é administrador,
-      // desligado com a dica); o + Novo cadastro só na Categoria de venda, de quem pode; à direita,
-      // a barra da peça da M-550, terminando na borda da tabela (48rem).
-      assert.match(b, /<button\s+v-if="abaComLote"\s+type="button"\s+class="btn btn-sm h-7 py-0"\s+:disabled="!isAdmin"[\s\S]{0,120}data-acao="incluir"[^>]*>\s*<Plus class="size-4 mr-1" \/> Incluir/, `${rel}: + Incluir`)
-      assert.match(b, new RegExp(`<button v-else-if="${novo}" class="btn btn-sm btn-primary h-7 py-0" data-acao="novo-cadastro"[^>]*>\\s*<Plus class="size-4 mr-1" \\/> Novo cadastro`), `${rel}: + Novo cadastro só de quem pode`)
+      // desligado com a dica); à direita, a barra da peça da M-550, terminando na borda da tabela
+      // (48rem). M-551 + M-579: o mesmo "+ Incluir" nas sete sub-abas (abaComSelecao) e o + Novo
+      // cadastro saiu de todas.
+      assert.match(b, /<button\s+v-if="abaComSelecao"\s+type="button"\s+class="btn btn-sm h-7 py-0"\s+:disabled="!isAdmin"[\s\S]{0,120}data-acao="incluir"[^>]*>\s*<Plus class="size-4 mr-1" \/> Incluir/, `${rel}: + Incluir`)
+      assert.equal((b.match(/data-acao="incluir"/g) || []).length, 1, `${rel}: um + Incluir só`)
+      assert.doesNotMatch(t, /data-acao="novo-cadastro"/, `${rel}: saiu o + Novo cadastro`)
       const direita = b.indexOf('<SelecaoLoteBarra v-if="selecao" :selecao="selecao" class="mr-[max(0px,calc(100%_-_48rem))]">')
       assert.ok(direita > b.indexOf('</PopoverRoot>'), `${rel}: a seleção à direita, depois dos botões`)
       assert.doesNotMatch(b.slice(0, direita), /btn-ghost|<Button\b|ml-auto|justify-end/, `${rel}: os botões da esquerda`)
@@ -240,6 +243,13 @@ function fileiras(h) {
     } else {
       assert.match(b, new RegExp(`<button v-if="${novo}" class="btn btn-sm btn-primary h-7 py-0" data-acao="novo-cadastro"[^>]*>\\s*<Plus class="size-4 mr-1" \\/> Novo cadastro`), `${rel}: + Novo cadastro só de quem pode`)
       assert.doesNotMatch(b, /btn-ghost|<Button\b|ml-auto|justify-end/, `${rel}: tudo da esquerda`)
+    }
+    if (incluirVenda) {
+      // M-579: o "+ Incluir" branco também na Categoria de venda (desligado com a dica para quem não é
+      // administrador); juntas com a M-551, é o mesmo botão das sete sub-abas.
+      assert.match(b, /<button\s+v-if="abaComSelecao"\s+type="button"\s+class="btn btn-sm h-7 py-0"\s+:disabled="!isAdmin"\s+:title="isAdmin \? undefined : 'Só administrador'"\s+data-acao="incluir"[^>]*>\s*<Plus class="size-4 mr-1" \/> Incluir/, `${rel}: + Incluir branco na Categoria de venda`)
+      assert.match(descriptor.scriptSetup.content, /const abaComSelecao = computed\(\(\) => abaComLote\.value \|\| abaEhVenda\.value\)/, `${rel}: + Incluir também na Categoria de venda`)
+      assert.ok(t.indexOf('<SelecaoLoteBarra v-if="abaEhVenda"') > t.indexOf('</PopoverRoot>'), `${rel}: a seleção à direita, depois dos botões`)
     }
     // O menu do Layout: preso no botão (sem âncora), alinhado à esquerda dele, sem sair da tela.
     assert.doesNotMatch(fonte, /PopoverAnchor/, `${rel}: sem âncora`)

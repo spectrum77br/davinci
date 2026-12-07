@@ -125,13 +125,15 @@ const script = descriptor.scriptSetup.content
   assert.doesNotMatch(janela, /<select|tabela_contas|Tabela de contas|tabela_precos|Tabela de Preços|Vendas/, 'centro novo nasce desmarcado (marca-se depois)')
   assert.match(linha, /<div v-if="isAdmin"[\s\S]*<Pencil[\s\S]*<Trash2/, 'lápis e lixeira, só admin')
   for (const m of tpl.matchAll(/colspan="(\d+)"/g)) assert.equal(m[1], '4')
-  // O mesmo lápis e a mesma lixeira de Cadastros › Produtos.
+  // O mesmo lápis e a mesma lixeira que Cadastros › Produtos tinha. M-551 + M-579: lá saiu a coluna
+  // Ações (as sete sub-abas incluem e excluem pela seleção da M-550); aqui ficam os de sempre.
   const produtos = fs.readFileSync(path.join(__dirname, '../pages/cadastro-produtos.vue'), 'utf8')
   for (const trecho of [
     'class="p-1 text-muted-foreground hover:text-foreground hover:bg-muted rounded"',
     'class="p-1 text-destructive hover:bg-destructive/10 rounded"',
   ]) {
-    assert.ok(tpl.includes(trecho) && produtos.includes(trecho), trecho)
+    assert.ok(tpl.includes(trecho), trecho)
+    assert.ok(!produtos.includes(trecho), `Cadastros › Produtos sem Ações (M-551 + M-579): ${trecho}`)
   }
   // M-241 (02/12/2026): esta tabela e a de Cadastros › Produtos no mesmo padrão do tema: uma
   // moldura só, por fora (0,75px, raio 4px), e o thead sem fundo próprio (o cabeçalho vem da
