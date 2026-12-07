@@ -95,7 +95,30 @@ const VAZIO = {
     opcoes: opcoes(true),
   },
 }
-const PREVIAS = { 'b005.20': B005, a073: A073, x900: VAZIO }
+// 07/12/2026 (M-596, acabamento): o b005.20 gravado no centro Insumos, que não tem a "salvado":
+// a Categoria de venda falta e quem a janela pergunta é o Centro de custo (`pergunta`).
+const pergunta = (c, sim) => ({ ...c, pergunta: sim })
+const INSUMOS = {
+  base: 'b005.21', allowed_suffixes: [], variants: [],
+  novo: {
+    sku: 'z2841', tag_envio: null, condicao: 'Salvado', origem: 'b005.21',
+    campos: [
+      pergunta(campo('Nome', 'nome', 'MALA 21 SALVADO'), false), pergunta(campo('Cor', 'cor_id', 'Preto', ID.preto), false),
+      pergunta(campo('Formato', null, 'Simples'), false), pergunta(campo('Código', null, 'z2841'), false),
+      pergunta(campo('Centro de custo', 'centro_custo_id', 'Insumos', ID.insumos), true),
+      pergunta(campo('Categoria', 'categoria_id', 'Insumos', ID.catIns), false),
+      pergunta(campo('Categoria de venda', null, null, null, true), false), pergunta(campo('Condição', null, 'Salvado', 'cond-salv'), false),
+      pergunta(campo('Custo', 'custo', 50), false), pergunta(campo('NCM', 'ncm', '42021210'), false),
+      pergunta(campo('DUIMP padrão', 'duimp_padrao', 'DUIMP'), false),
+    ],
+    faltam: ['Categoria de venda'],
+    motivo: 'O centro de custo Insumos não tem a categoria de venda "salvado" ativa (Cadastros › Categorias de venda).',
+    opcoes: opcoes(true),
+  },
+}
+// O ERP não respondeu: a prévia vem com o erro temporário (nada a perguntar).
+const ERP_FORA = { ...A073, base: 'a074', novo: { ...A073.novo, origem: 'a074', erro: 'ERP fora do ar, tente de novo em instantes.' } }
+const PREVIAS = { 'b005.20': B005, a073: A073, x900: VAZIO, 'b005.21': INSUMOS, a074: ERP_FORA }
 
 let chamadas = []
 globalThis.ref = Vue.ref; globalThis.computed = Vue.computed; globalThis.watch = Vue.watch
@@ -385,6 +408,80 @@ const erro422 = (detail) => { const e = new Error('422'); e.status = 422; e.data
     assert.deepEqual(p.entradaDaLinha({ condicao_produto: 'Manutenção', sku: 'f105.ci', manutencao_destino: 'Novo' }), { sku: 'f105.ci', condicao: 'Novo' })
     assert.equal(p.entradaDaLinha({ condicao_produto: 'Manutenção', sku: 'f105.ci', manutencao_destino: 'Sucata' }), null)
     assert.deepEqual(p.entradaDaLinha({ condicao_produto: 'Usado', sku: 'b005.20' }), { sku: 'b005.20', condicao: 'Usado' })
+  }
+
+  // 7 ─ M-596 (acabamento): centro sem a "salvado" vira pergunta (o porquê na linha); escolhido
+  //     outro centro, a Categoria do original (de outro centro) também vira pergunta
+  {
+    const t = await montar({ sku: 'b005.21', condicao: 'Usado' })
+    await t.criarNovo()
+    const centro = t.linha('Centro de custo')
+    assert.ok(centro.querySelector('select'), 'o Centro de custo é perguntado')
+    assert.equal(texto(centro.querySelector('td p')), 'o centro de custo Insumos não tem a categoria de venda "salvado" ativa: escolha outro')
+    assert.equal(t.linha('Categoria').querySelector('select'), null, 'a Categoria do original vale enquanto o centro é o dele')
+    assert.equal(texto(t.linha('Categoria').querySelector('td')), 'Insumos')
+    assert.equal(texto(t.el.querySelector('[data-falta-preencher]')), 'Falta preencher: Centro de custo, Categoria de venda')
+    assert.equal(t.confirmar().disabled, true)
+    await t.escolher(centro.querySelector('select'), ID.mala)
+    assert.equal(texto(t.linha('Categoria de venda').querySelector('td')), 'salvado')
+    const categoria = t.linha('Categoria').querySelector('select')
+    assert.ok(categoria, 'outro centro: a Categoria do original (Insumos) vira pergunta')
+    assert.deepEqual([...categoria.options].map((o) => texto(o)), ['escolha a categoria', 'Mala'])
+    assert.equal(texto(t.linha('Categoria').querySelector('td p')), 'a Categoria Insumos do produto de origem é de outro centro de custo: escolha uma do Mala')
+    assert.equal(texto(t.el.querySelector('[data-falta-preencher]')), 'Falta preencher: Categoria')
+    await t.escolher(categoria, ID.catMala)
+    assert.equal(t.confirmar().disabled, false)
+    await t.clicar(t.confirmar())
+    assert.deepEqual(t.emitido, [['confirm', { nova_tag: '-', campos: { centro_custo_id: ID.mala, categoria_id: ID.catMala } }]])
+    t.fim()
+  }
+
+  // 8 ─ M-596 (acabamento): ERP fora do ar: o erro temporário no lugar do bloco, confirmar desligado;
+  //     voltar num existente continua valendo
+  {
+    const t = await montar({ sku: 'a074', condicao: 'Novo' })
+    await t.criarNovo()
+    assert.equal(texto(t.el.querySelector('[data-novo-erro]')), 'ERP fora do ar, tente de novo em instantes.')
+    assert.equal(t.el.querySelector('[data-novo-nasce]'), null)
+    assert.equal(t.el.querySelector('[data-falta-preencher]'), null, 'não vira "Falta preencher"')
+    assert.equal(t.confirmar().disabled, true)
+    await t.clicar([...t.el.querySelectorAll('button')].find((b) => texto(b).startsWith('a073')))
+    assert.equal(t.el.querySelector('[data-novo-erro]'), null)
+    assert.equal(t.confirmar().disabled, false)
+    t.fim()
+  }
+
+  // 9 ─ M-596 (acabamento): a prévia leva o texto "produtos" da linha (o Nome sem o do original);
+  //     o Nome perguntado de quem voltou Usado avisa do " SALVADO"
+  {
+    const t = await montar({ sku: 'x900', condicao: 'Usado', custo: 35, produtos: '  Mala Lisa M2  ' })
+    assert.deepEqual(chamadas, ['/api/devolutions/sku-suffixes?sku=x900&condicao=Usado&custo=35&produtos=Mala%20Lisa%20M2'])
+    await t.criarNovo()
+    assert.equal(texto(t.linha('Nome').querySelector('td p')), 'o produto de origem x900 não tem Nome (vai com " SALVADO" no fim)')
+    t.fim()
+    const n = await montar({ sku: 'x900', condicao: 'Novo' })
+    assert.deepEqual(chamadas, ['/api/devolutions/sku-suffixes?sku=x900&condicao=Novo'], 'sem o texto da linha, sem o parâmetro')
+    await n.criarNovo()
+    assert.equal(texto(n.linha('Nome').querySelector('td p')), 'o produto de origem x900 não tem Nome', 'Novo: sem o aviso')
+    n.fim()
+  }
+
+  // 10 ─ M-596 (acabamento): a recusa que chega antes da lista (Tentar de novo) com a Categoria de
+  //      venda faltando faz o Centro de custo virar pergunta
+  {
+    const t = await montar({
+      sku: 'b005.20', condicao: 'Usado', soNovo: true,
+      recusa: { message: 'Falta preencher: Categoria de venda. Nada foi criado.', faltam: ['Categoria de venda'] },
+    })
+    assert.ok(t.el.querySelector('[data-novo-nasce]'), 'só Criar novo: já escolhido')
+    assert.ok(t.linha('Centro de custo').querySelector('select'), 'o Centro de custo vira pergunta')
+    assert.equal(texto(t.el.querySelector('[data-recusa]')), 'Falta preencher: Categoria de venda. Nada foi criado.')
+    assert.equal(t.confirmar().disabled, true, 'até escolher o centro')
+    await t.escolher(t.linha('Centro de custo').querySelector('select'), ID.mala)
+    assert.equal(t.confirmar().disabled, false, 'o mesmo centro da Categoria: ela continua valendo')
+    await t.clicar(t.confirmar())
+    assert.deepEqual(t.emitido, [['confirm', { nova_tag: '-', campos: { centro_custo_id: ID.mala } }]])
+    t.fim()
   }
 
   console.log('ok — janela Devolver ao estoque: o produto novo nasce com (M-597)')

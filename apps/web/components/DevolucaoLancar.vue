@@ -829,7 +829,13 @@ function skuLancado(row: DevolutionRow): { texto: string; riscado: boolean; cor:
   return { texto: '—', riscado: false, cor: 'text-muted-foreground' }
 }
 
-async function acaoEstoque(c: Cartao, url: string, body: Record<string, unknown>) {
+// `entradaSeRecusar` (07/12/2026, M-596 acabamento): o SKU e a condição que voltam (Tentar de
+// novo). O servidor recusou os campos do produto novo sem a janela aberta (ex.: 422 "Falta
+// preencher"): abre a janela só com o Criar novo, com a recusa, e reenvia com as respostas.
+async function acaoEstoque(
+  c: Cartao, url: string, body: Record<string, unknown>,
+  entradaSeRecusar: { sku: string; condicao: string } | null = null,
+) {
   const row = c.salvo
   if (!row) return
   c.ocupado = 'estoque'
@@ -847,8 +853,26 @@ async function acaoEstoque(c: Cartao, url: string, body: Record<string, unknown>
       dismissToast(aviso)
     }
   }
+  const reaplicar = (r: EstoqueResult) => { body.estoque_novo_campos = r.campos ?? null }
   try {
-    const updated = await comJanelaDoEstoque(enviar, (r) => { body.estoque_novo_campos = r.campos ?? null })
+    const janelaAntes = estoqueModal.value.enviando
+    let updated: DevolutionRow
+    try {
+      updated = await comJanelaDoEstoque(enviar, reaplicar)
+    } catch (e: any) {
+      // 07/12/2026 (M-596, acabamento): a recusa dos campos do produto novo abre a janela só com
+      // o Criar novo; o ERP fora do ar (erro temporário) não: segue como erro, para tentar depois.
+      const recusa = !janelaAntes && entradaSeRecusar && e?.data?.detail?.code !== 'erp_fora_do_ar'
+        ? recusaDoNovo(e)
+        : null
+      if (!recusa || !entradaSeRecusar) throw e
+      const pedido = askEstoque(entradaSeRecusar.sku, entradaSeRecusar.condicao, row.custo_produto ?? null, true, row.produtos ?? null)
+      estoqueModal.value = { ...estoqueModal.value, recusa }
+      const dest = await pedido
+      if (!dest) return // cancelou: nada foi lançado
+      reaplicar(dest)
+      updated = await comJanelaDoEstoque(enviar, reaplicar)
+    }
     aplicarEstoque(row.id, updated)
     if (updated.bling_stock_result) showStockToast(updated.bling_stock_result, row.id, updated)
     else if (updated.estoque_status === 'ok') pushToast({ kind: 'success', title: 'Entrada registrada', lines: [`${updated.estoque_mov_sku || ''} · pedido ${updated.pedido_bling || '—'}`] })
@@ -888,7 +912,7 @@ async function tentarEstoqueDeNovo(c: Cartao) {
     : null
   if (entrada) {
     c.ocupado = 'estoque'
-    const dest = await askEstoque(entrada.sku, entrada.condicao, row.custo_produto ?? null, true)
+    const dest = await askEstoque(entrada.sku, entrada.condicao, row.custo_produto ?? null, true, row.produtos ?? null)
     c.ocupado = ''
     if (!dest) return
     await acaoEstoque(c, url, { confirmo_conferi_no_bling: false, estoque_novo_campos: dest.campos ?? null })
@@ -910,7 +934,8 @@ async function tentarEstoqueDeNovo(c: Cartao) {
           + ' no Bling?'
         : `Lançar de novo a entrada de ${row.quantidade ?? 1} un. ${sku ? `em ${sku}` : '(produto z novo)'} no Bling?`
   if (!confirm(pergunta)) return
-  await acaoEstoque(c, url, { confirmo_conferi_no_bling: semConfirmacao })
+  // M-596 (acabamento): recusado por falta de campo do produto novo, a janela abre (só o Criar novo).
+  await acaoEstoque(c, url, { confirmo_conferi_no_bling: semConfirmacao }, row.devolver_estoque ? entradaDaLinha(row) : null)
 }
 async function estoqueJaEntrou(c: Cartao) {
   const row = c.salvo
@@ -1067,18 +1092,22 @@ type RecusaDoNovo = { message: string; campo: string | null; faltam: string[] }
 type EstoqueModal = {
   open: boolean; sku: string; condicao: string
   custo: number | null; soNovo: boolean; enviando: boolean; recusa: RecusaDoNovo | null
+  // 07/12/2026 (M-596, acabamento): o texto "produtos" da linha (o Nome sem o do original).
+  produtos: string | null
   // Cada pergunta tem o seu número: o envio só mexe na janela que é dele.
   seq: number
   resolve: ((v: EstoqueResult | null) => void) | null
 }
 const ESTOQUE_FECHADO: EstoqueModal = {
-  open: false, sku: '', condicao: '', custo: null, soNovo: false, enviando: false, recusa: null, seq: 0, resolve: null,
+  open: false, sku: '', condicao: '', custo: null, soNovo: false, enviando: false, recusa: null, produtos: null, seq: 0, resolve: null,
 }
 let seqEstoque = 0
 const estoqueModal = ref<EstoqueModal>({ ...ESTOQUE_FECHADO })
-function askEstoque(sku: string, condicao: string, custo: number | null = null, soNovo = false): Promise<EstoqueResult | null> {
+function askEstoque(
+  sku: string, condicao: string, custo: number | null = null, soNovo = false, produtos: string | null = null,
+): Promise<EstoqueResult | null> {
   return new Promise((resolve) => {
-    estoqueModal.value = { ...ESTOQUE_FECHADO, open: true, sku, condicao, custo, soNovo, seq: ++seqEstoque, resolve }
+    estoqueModal.value = { ...ESTOQUE_FECHADO, open: true, sku, condicao, custo, soNovo, produtos, seq: ++seqEstoque, resolve }
   })
 }
 function onEstoqueConfirm(payload: EstoqueResult) {
@@ -1099,7 +1128,12 @@ function destinoDaJanela(r: EstoqueResult) {
   return { estoque_destino_sku: r.destino_sku ?? null, estoque_nova_tag: r.nova_tag ?? null, estoque_novo_campos: r.campos ?? null }
 }
 // A recusa do servidor aos campos do produto novo (M-596): falta campo ou resposta que não serve.
-const CODIGOS_DO_NOVO = new Set(['falta_preencher', 'ncm_invalido', 'custo_invalido', 'id_invalido', 'nome_muito_longo', 'campos_invalidos'])
+// 07/12/2026 (M-596, acabamento): + a Categoria de outro centro e o ERP fora do ar (temporário: a
+// pessoa confirma de novo na janela).
+const CODIGOS_DO_NOVO = new Set([
+  'falta_preencher', 'ncm_invalido', 'custo_invalido', 'id_invalido', 'nome_muito_longo', 'campos_invalidos',
+  'categoria_de_outro_centro', 'erp_fora_do_ar',
+])
 function recusaDoNovo(e: any): RecusaDoNovo | null {
   const d = e?.data?.detail
   const code = typeof d?.code === 'string' ? d.code : ''
@@ -1163,6 +1197,8 @@ async function resolveStockModals(
   sku: string | null,
   // M-597: o custo da linha, para a prévia do produto novo.
   custo: number | null = null,
+  // M-596 (acabamento): o texto "produtos" da linha (o Nome do produto novo sem o do original).
+  produtos: string | null = null,
 ): Promise<StockModalFields | null> {
   const empty: StockModalFields = {
     troca_sku: null, troca_condicao: null, estoque_suffix: null,
@@ -1201,7 +1237,7 @@ async function resolveStockModals(
   }
 
   // Destino de estoque: produto existente ou código novo (M-597: com as respostas da janela).
-  const dest = await askEstoque(effSku, effCondicao, custo)
+  const dest = await askEstoque(effSku, effCondicao, custo, false, produtos)
   if (!dest) return null
   out.estoque_destino_sku = dest.destino_sku ?? null
   out.estoque_nova_tag = dest.nova_tag ?? null
@@ -1600,7 +1636,7 @@ async function lancar(lista: Cartao[]) {
       let extra: StockModalFields | null = null
       if (processAtAdd) {
         // Abre os modais (manutenção / troca / destino) antes da chamada ao Bling.
-        extra = await resolveStockModals(condicao, peca.sku, custoDaLinha(d))
+        extra = await resolveStockModals(condicao, peca.sku, custoDaLinha(d), peca.produtos ?? null)
         if (extra === null) continue // modal cancelado → a peça continua rascunho
       }
       const body = buildPayload(d, peca)
@@ -1844,7 +1880,7 @@ async function salvar(c: Cartao) {
     const manualStock = agora === 'Manutenção' && salvo.devolver_estoque
     if (autoStock || manualStock) {
       c.ocupado = 'salvando'
-      const modal = await resolveStockModals(agora, salvo.sku, custoDaLinha(c))
+      const modal = await resolveStockModals(agora, salvo.sku, custoDaLinha(c), produtoDe(c))
       if (modal === null) {
         // Cancelado: nada foi salvo; o cartão fica como a pessoa deixou.
         c.ocupado = ''
@@ -1879,7 +1915,7 @@ async function alternarVoltaDoTecnico(c: Cartao) {
   const extra: PatchExtra = { devolver_estoque: next }
   if (next && isStockTrigger(c.f.condicao_produto)) {
     c.ocupado = 'salvando'
-    const modal = await resolveStockModals(c.f.condicao_produto, salvo.sku, custoDaLinha(c))
+    const modal = await resolveStockModals(c.f.condicao_produto, salvo.sku, custoDaLinha(c), produtoDe(c))
     if (modal === null) {
       c.ocupado = '' // cancelado → não liga
       return
@@ -2474,6 +2510,7 @@ defineExpose({ recarregar, temMudancaNaoSalva, ocupado, gravarLink, anexarFotos,
         :so-novo="estoqueModal.soNovo"
         :enviando="estoqueModal.enviando"
         :recusa="estoqueModal.recusa"
+        :produtos="estoqueModal.produtos"
         @confirm="onEstoqueConfirm"
         @cancel="onEstoqueCancel"
       />

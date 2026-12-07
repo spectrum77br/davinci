@@ -5,7 +5,9 @@ type Variant = { suffix: string; sku: string; name: string | null; exists: boole
 // 07/12/2026 (M-597): um dos 11 campos com que o produto novo nasce (M-596, CampoNovoOut).
 // `resposta` = a chave em `campos` da confirmação (null = a pessoa não muda); `falta` = o
 // produto de origem não tem.
-type CampoNovo = { campo: string; resposta: string | null; valor: string | number | null; id: string | null; falta: boolean }
+// 07/12/2026 (M-596, acabamento): `pergunta` = a janela pergunta (o que falta e tem resposta; o
+// Centro de custo também quando falta a Categoria de venda dele).
+type CampoNovo = { campo: string; resposta: string | null; valor: string | number | null; id: string | null; falta: boolean; pergunta?: boolean }
 type Opcao = { id: string; nome: string }
 type CentroOpcao = Opcao & { categoria_venda_id: string | null; categoria_venda: string | null; condicao: string }
 type CategoriaOpcao = Opcao & { centro_custo_id: string | null }
@@ -20,6 +22,9 @@ type CodigoNovo = {
   faltam?: string[]
   motivo?: string
   opcoes?: { cores?: Opcao[]; centros?: CentroOpcao[]; categorias?: CategoriaOpcao[] }
+  // M-596 (acabamento): o ERP não respondeu ("ERP fora do ar, tente de novo em instantes."):
+  // agora não dá para criar.
+  erro?: string | null
 }
 type SuffixesResponse = { base: string; variants: Variant[]; novo: CodigoNovo }
 type ProductHit = { sku: string; name: string; cost_price: number | null; saldo_virtual_total: number | null }
@@ -39,6 +44,9 @@ const props = defineProps<{
   // M-597: a página está mandando ao servidor (a janela espera aberta) e a recusa dele.
   enviando?: boolean
   recusa?: Recusa | null
+  // 07/12/2026 (M-596, acabamento): o texto "produtos" da linha (o Nome do produto novo quando o
+  // de origem não tem nome, como na criação).
+  produtos?: string | null
 }>()
 
 const emit = defineEmits<{
@@ -118,10 +126,17 @@ async function fetchVariants() {
   errorMsg.value = null
   try {
     const custo = props.custo != null && props.custo > 0 ? `&custo=${encodeURIComponent(String(props.custo))}` : ''
-    data.value = await api<SuffixesResponse>(`/api/devolutions/sku-suffixes?sku=${encodeURIComponent(props.sku)}&condicao=${encodeURIComponent(props.condicao || 'Novo')}${custo}`)
+    const produtos = (props.produtos || '').trim().slice(0, 200)
+    const nome = produtos ? `&produtos=${encodeURIComponent(produtos)}` : ''
+    data.value = await api<SuffixesResponse>(`/api/devolutions/sku-suffixes?sku=${encodeURIComponent(props.sku)}&condicao=${encodeURIComponent(props.condicao || 'Novo')}${custo}${nome}`)
     // M-597: o que o produto de origem não tem vira pergunta (Formato, Código, Categoria de
-    // venda e Condição nunca: não têm `resposta`).
-    perguntas.value = (data.value.novo.campos ?? []).filter((c) => c.falta && c.resposta).map((c) => c.campo)
+    // venda e Condição nunca: não têm `resposta`). M-596 (acabamento): o servidor diz quais
+    // (`pergunta`: o Centro de custo também quando falta a Categoria de venda dele).
+    perguntas.value = (data.value.novo.campos ?? [])
+      .filter((c) => (c.pergunta ?? c.falta) && c.resposta)
+      .map((c) => c.campo)
+    // A recusa que chegou antes da lista (Tentar de novo recusado): os campos dela também.
+    if (props.recusa) aplicarRecusa(props.recusa)
     if (props.soNovo) criarNovo.value = true
   } catch (e: any) {
     errorMsg.value = e?.data?.detail?.message || e?.message || 'erro ao carregar estoques'
@@ -142,11 +157,16 @@ function campoDe(nome: string) {
 }
 
 // O servidor recusou (422) um campo que o produto de origem tinha: ele também vira pergunta.
-watch(() => props.recusa, (r) => {
-  if (!r) return
-  for (const nome of [...(r.faltam ?? []), r.campo ?? '']) {
+// 07/12/2026 (M-596, acabamento): faltando a Categoria de venda, quem vira pergunta é o Centro de
+// custo (ela sai do centro).
+function aplicarRecusa(r: Recusa) {
+  for (const falta of [...(r.faltam ?? []), r.campo ?? '']) {
+    const nome = falta === 'Categoria de venda' ? 'Centro de custo' : falta
     if (campoDe(nome)?.resposta && !perguntas.value.includes(nome)) perguntas.value = [...perguntas.value, nome]
   }
+}
+watch(() => props.recusa, (r) => {
+  if (r) aplicarRecusa(r)
 })
 function recusado(nome: string) {
   return !!props.recusa && (props.recusa.campo === nome || (props.recusa.faltam ?? []).includes(nome))
@@ -174,6 +194,19 @@ const categoriasDoCentro = computed<CategoriaOpcao[]>(() => {
 watch(categoriasDoCentro, (lista) => {
   const escolhida = resposta('categoria_id')
   if (escolhida && !lista.some((c) => c.id === escolhida)) respostas.value = { ...respostas.value, categoria_id: '' }
+})
+// 07/12/2026 (M-596, acabamento): o centro escolhido não é o da Categoria do produto de origem
+// (ex.: o dele não tem a "salvado"): a Categoria também vira pergunta (o servidor a deixaria
+// faltando).
+const categoriaDeOutroCentro = computed(() => {
+  const centro = centroEscolhido.value
+  const cat = campoDe('Categoria')
+  if (!centro || !cat?.id) return false
+  const dela = (opcoes.value.categorias ?? []).find((c) => c.id === cat.id)?.centro_custo_id
+  return !!dela && dela !== centro.id
+})
+watch(categoriaDeOutroCentro, (sim) => {
+  if (sim && !perguntas.value.includes('Categoria')) perguntas.value = [...perguntas.value, 'Categoria']
 })
 
 function respostaValida(chave: string): boolean {
@@ -250,8 +283,25 @@ function respostasDoNovo(): Record<string, string | number> {
   return out
 }
 
+// M-596 (acabamento): com o ERP fora do ar o servidor não cria (erro temporário): só voltar num
+// produto existente.
+const erroDoNovo = computed(() => data.value?.novo.erro || null)
 const canConfirm = computed(() => !props.enviando
-  && (!!selectedExisting.value || (criarNovo.value && faltamAgora.value.length === 0)))
+  && (!!selectedExisting.value || (criarNovo.value && !erroDoNovo.value && faltamAgora.value.length === 0)))
+
+// Por que a pergunta aparece: o produto de origem não tem o campo; o Centro de custo perguntado
+// porque o dele não tem a Categoria de venda (M-596, acabamento).
+function porqueDaPergunta(l: Linha): string {
+  const c = campoDe(l.campo)
+  if (l.campo === 'Centro de custo' && c?.valor && !c.falta) {
+    const alvo = props.condicao === 'Usado' ? 'salvado' : 'avulso'
+    return `o centro de custo ${c.valor} não tem a categoria de venda "${alvo}" ativa: escolha outro`
+  }
+  if (l.campo === 'Categoria' && c?.valor && !c.falta && centroEscolhido.value) {
+    return `a Categoria ${c.valor} do produto de origem é de outro centro de custo: escolha uma do ${centroEscolhido.value.nome}`
+  }
+  return `o produto de origem ${origem.value} não tem ${l.campo}`
+}
 
 function pickExisting(sku: string) {
   if (props.enviando) return
@@ -379,7 +429,9 @@ function cancelar() {
 
         <!-- 07/12/2026 (M-597): os 11 campos obrigatórios com que o produto novo nasce (M-596).
              O que o produto de origem não tem vira pergunta; sem resposta, nada é criado. -->
-        <div v-if="criarNovo && linhas.length" class="space-y-1.5" data-novo-nasce>
+        <!-- M-596 (acabamento): o ERP não respondeu: agora não dá para criar (tente de novo). -->
+        <p v-if="criarNovo && erroDoNovo" class="text-xs text-red-400" data-novo-erro>{{ erroDoNovo }}</p>
+        <div v-else-if="criarNovo && linhas.length" class="space-y-1.5" data-novo-nasce>
           <p class="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">O produto novo nasce com</p>
           <table class="w-full text-xs border-collapse">
             <tbody>
@@ -451,7 +503,7 @@ function cancelar() {
                       :disabled="enviando"
                     />
                     <p class="mt-0.5 text-[11px]" :class="l.falta || l.erro ? 'text-red-400' : 'text-muted-foreground'">
-                      o produto de origem <span class="font-mono">{{ origem }}</span> não tem {{ l.campo }}
+                      {{ porqueDaPergunta(l) }}<template v-if="l.chave === 'nome' && condicao === 'Usado'"> (vai com " SALVADO" no fim)</template>
                     </p>
                   </template>
                   <span v-else :class="l.falta || l.erro ? 'text-red-400' : ''">{{ l.valor }}</span>
@@ -469,7 +521,7 @@ function cancelar() {
       <p v-if="recusa?.message" class="text-xs text-red-400" data-recusa>{{ recusa.message }}</p>
 
       <div class="flex items-center justify-end gap-2 pt-1">
-        <span v-if="criarNovo && faltamAgora.length" class="text-[11px] text-red-400" data-falta-preencher>
+        <span v-if="criarNovo && !erroDoNovo && faltamAgora.length" class="text-[11px] text-red-400" data-falta-preencher>
           Falta preencher: {{ faltamAgora.join(', ') }}
         </span>
         <Button size="sm" variant="ghost" :disabled="enviando" @click="cancelar">cancelar</Button>

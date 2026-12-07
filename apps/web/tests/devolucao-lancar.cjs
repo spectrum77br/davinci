@@ -85,14 +85,14 @@ window.prompt = (t, sugerido) => { perguntas.push(t); return respostaPrompt === 
 // que continua aberta; o dublê responde com `modalResposta['<nome>:depois']` (ou cancela).
 const modalDuble = (nome) => Vue.defineComponent({
   name: nome,
-  props: ['open', 'sku', 'soldSku', 'condicao', 'fullDestino', 'custo', 'soNovo', 'enviando', 'recusa'],
+  props: ['open', 'sku', 'soldSku', 'condicao', 'fullDestino', 'custo', 'soNovo', 'enviando', 'recusa', 'produtos'],
   emits: ['confirm', 'cancel'],
   setup(p, { emit }) {
     janelas[nome] = p
     Vue.watch(() => p.open, (v) => {
       if (!v) return
       const r = modalResposta[nome]
-      modalResposta.abertos = [...(modalResposta.abertos || []), { nome, sku: p.sku ?? p.soldSku, condicao: p.condicao, custo: p.custo, soNovo: p.soNovo }]
+      modalResposta.abertos = [...(modalResposta.abertos || []), { nome, sku: p.sku ?? p.soldSku, condicao: p.condicao, custo: p.custo, soNovo: p.soNovo, produtos: p.produtos }]
       queueMicrotask(() => (r === undefined || r === null ? emit('cancel') : emit('confirm', r)))
     })
     Vue.watch(() => p.recusa, (rec) => {
@@ -794,6 +794,45 @@ const titulos = () => avisos.map((a) => a.title)
     assert.deepEqual(corpo('POST', /tentar-de-novo$/), [{ confirmo_conferi_no_bling: false, estoque_novo_campos: { cor_id: 'cor-preto' } }])
     assert.equal(janelas.DevolucaoEstoqueModal.open, false)
     assert.match(t.cartoes()[0].textContent, /z2840/)
+    t.fim()
+  }
+  // 18e ─ M-596 (acabamento, 07/12/2026): o Tentar de novo de uma falha comum (com a pergunta de
+  //       sempre) recusado por falta de campo do produto novo: a janela abre só com o Criar novo,
+  //       com a recusa e o texto da linha, e o reenvio vai com as respostas
+  {
+    const falhou = { condicao_produto: 'Usado', devolver_estoque: true, estoque_nova_tag: '-', estoque_status: 'falhou', estoque_erro: 'Bling 500' }
+    const t = await montar({ linhas: [linha(falhou)] })
+    const resp = { nova_tag: '-', campos: { cor_id: 'cor-preto' } }
+    modalResposta.DevolucaoEstoqueModal = resp
+    modalResposta['DevolucaoEstoqueModal:depois'] = resp
+    let n = 0
+    rotas.push({
+      metodo: 'POST', url: '/api/devolutions/L1/estoque/tentar-de-novo',
+      resposta: () => (++n === 1
+        ? { __status: 422, __erro: { code: 'falta_preencher', message: 'Falta preencher: Cor. Nada foi criado.', faltam: ['Cor'] } }
+        : linha({ ...falhou, estoque_status: 'ok', estoque_erro: null, estoque_mov_sku: 'z2842', estoque_mov_qty: 1 })),
+    })
+    await t.clicar(t.botao(t.cartoes()[0], 'Tentar de novo'))
+    assert.equal(perguntas.length, 1, 'a pergunta de sempre antes de mandar')
+    assert.deepEqual(modalResposta.abertos.map((m) => [m.nome, m.sku, m.condicao, m.custo, m.soNovo, m.produtos]), [['DevolucaoEstoqueModal', 'f105.ci', 'Usado', 612, true, 'Fossibot F105']])
+    assert.deepEqual(modalResposta.recusas.map((r) => [r.message, r.faltam]), [['Falta preencher: Cor. Nada foi criado.', ['Cor']]])
+    assert.deepEqual(corpo('POST', /tentar-de-novo$/), [
+      { confirmo_conferi_no_bling: false },
+      { confirmo_conferi_no_bling: false, estoque_novo_campos: { cor_id: 'cor-preto' } },
+    ])
+    assert.equal(janelas.DevolucaoEstoqueModal.open, false, 'deu certo: a janela fecha')
+    assert.match(t.cartoes()[0].textContent, /z2842/)
+    t.fim()
+  }
+  // 18f ─ ERP fora do ar no Tentar de novo: erro temporário, a janela não abre
+  {
+    const t = await montar({ linhas: [linha({ condicao_produto: 'Usado', devolver_estoque: true, estoque_nova_tag: '-', estoque_status: 'falhou', estoque_erro: 'Bling 500' })] })
+    modalResposta.DevolucaoEstoqueModal = { nova_tag: '-', campos: {} }
+    rotas.push({ metodo: 'POST', url: '/api/devolutions/L1/estoque/tentar-de-novo', resposta: () => ({ __status: 503, __erro: { code: 'erp_fora_do_ar', message: 'ERP fora do ar, tente de novo em instantes.' } }) })
+    await t.clicar(t.botao(t.cartoes()[0], 'Tentar de novo'))
+    assert.equal(modalResposta.abertos, undefined, 'o ERP fora do ar não abre a janela')
+    assert.equal(corpo('POST', /tentar-de-novo$/).length, 1)
+    assert.ok(avisos.some((a) => a.title === 'Não deu para registrar o estoque' && (a.lines || []).some((l) => /ERP fora do ar/.test(l))))
     t.fim()
   }
   // 18d ─ M-596 (revisão, 07/12/2026): o produto novo nasceu e o ERP recusou a Categoria: o aviso
