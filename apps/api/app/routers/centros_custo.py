@@ -27,6 +27,18 @@ marcar cria, numa transação só, a raiz ativa em Segmentos com o nome do centr
 `segment_id` (vira botão na Tabela de Preços e aceita categoria de venda); desmarcar só sem
 categoria de venda, conta ou linha, e apaga a raiz vazia. A lixeira de um centro novo marcado faz a
 mesma conferência (dentro da de sempre) e o mesmo fim da raiz. Regras em services/centros_custo.
+
+M-552 (06/12/2026, pedido do dono): excluir vários de uma vez (a peça comum da M-550,
+services/excluir_varios). POST /excluir-varios, só administrador (como o DELETE): os ids marcados,
+até 1.000; cada um pelas MESMAS travas do DELETE de um só (`svc.bloqueio_exclusao`, depois
+`_apagar`), nesta ordem: Celular, Eletro e Mala (o campo `fixo`) nunca saem, mesmo sem uso
+("fixo, não pode sair"); os outros só sem uso ("em uso em 1 categoria de venda e 2 lojas", o mesmo
+uso que o DELETE conta) e, no centro novo marcado em Vendas, sem conta nem número gravado na
+Conferência ("em uso na Conferência"). Não é tudo ou nada: cada um sai inteiro (a linha e, se
+marcado em Vendas, a raiz vazia junto) ou não sai, e os recusados voltam com o motivo. Com
+`so_conferir`, só lê: o detalhe de cada um para a janela ("fixo, não pode sair", "em uso em …" ou
+"sem uso"), nada sai. O DELETE de um só segue com as frases de hoje. O Histórico fica como o do
+DELETE: o gatilho registra cada centro (e raiz) que sai pela pessoa (nada a mais).
 """
 
 from __future__ import annotations
@@ -35,6 +47,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -44,6 +57,7 @@ from app.models import CentroCusto, Segment, User
 from app.routers.produto_cadastros import tabela_contas
 from app.schemas.centros_custo import CentroCustoIn, CentroCustoOut, TabelaPrecosIn, UsoCentroOut
 from app.services import centros_custo as svc
+from app.services.excluir_varios import LoteIn, id_uuid, responder_lote
 
 router = APIRouter(prefix="/api/centros-custo", tags=["centros_custo"])
 
@@ -207,11 +221,104 @@ async def excluir(
                 "produtos": u.produtos,
             },
         )
+    # M-552: o fim da exclusão de hoje, o mesmo de cada item do excluir vários.
+    await _apagar(session, centro)
+    await session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+async def _apagar(session: AsyncSession, centro: CentroCusto) -> None:
+    """O fim da exclusão de UM centro, depois das travas (o DELETE e cada item do POST
+    /excluir-varios, M-552). Só descarrega: quem chama faz o commit (uma operação só)."""
     if not centro.fixo and centro.segment_id is not None:
         # M-153: centro novo marcado — o mesmo fim do desmarcar (confere categoria de venda, conta
-        # e linha, já dentro da conferência acima) e a raiz vazia sai junto, no mesmo commit.
+        # e linha, já dentro da conferência de uso, e a Conferência) e a raiz vazia sai junto.
         await svc.tirar_da_tabela(session, centro)
     # Só a linha do centro sai (e, no centro novo marcado, a raiz vazia dele).
     await session.delete(centro)
-    await session.commit()
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+    await session.flush()
+
+
+# ---------------------------------------------------------------- excluir vários (M-552)
+
+# O detalhe da janela e o motivo da recusa (a mesma frase nos dois).
+DETALHE_FIXO = "fixo, não pode sair"
+DETALHE_SEM_USO = "sem uso"
+DETALHE_CONFERENCIA = "em uso na Conferência"
+MOTIVO_USO_AGORA = "em uso: passou a ser usado agora. Atualize e tente de novo."
+
+
+async def _trava_lote(
+    session: AsyncSession, centro: CentroCusto, quem: User
+) -> tuple[str, str] | None:
+    """As travas do DELETE de um só, na mesma ordem, com a frase curta da janela: (code, frase);
+    None = pode sair. Só lê. A Conferência (que o DELETE confere ao tirar a raiz do centro novo
+    marcado em Vendas) entra aqui também, para a janela não dizer "sem uso" de quem é recusado."""
+    uso, code, _mensagem = await svc.bloqueio_exclusao(session, centro, quem)
+    if code == "centro_fixo":
+        return code, DETALHE_FIXO
+    if code is not None:
+        return code, f"em uso em {uso.texto()}"
+    if (
+        not centro.fixo
+        and centro.segment_id is not None
+        and await svc.usado_na_conferencia(session, centro.segment_id)
+    ):
+        return "centro_em_uso_na_conferencia", DETALHE_CONFERENCIA
+    return None
+
+
+async def _nomes(session: AsyncSession, ids: list[str]) -> dict[str, str]:
+    """O nome de cada id que existe (a recusa que a tela não listou mostra o nome, não o id)."""
+    validos: dict[UUID, str] = {}
+    for id_ in ids:
+        try:
+            validos[UUID(id_)] = id_
+        except ValueError:
+            continue
+    if not validos:
+        return {}
+    linhas = (
+        await session.execute(
+            select(CentroCusto.id, CentroCusto.nome).where(CentroCusto.id.in_(validos))
+        )
+    ).all()
+    return {validos[i]: nome for i, nome in linhas}
+
+
+@router.post("/excluir-varios")
+async def excluir_varios(
+    body: LoteIn,
+    admin: Annotated[User, Depends(require_admin)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> dict:
+    """M-552: excluir os centros marcados (até 1.000), cada um pelas travas do DELETE de um só; com
+    `so_conferir`, só o detalhe de cada um para a janela (nada sai)."""
+
+    async def conferir_um(id_: str) -> str:
+        centro = await svc.obter(session, id_uuid(id_))
+        trava = await _trava_lote(session, centro, admin)
+        return DETALHE_SEM_USO if trava is None else trava[1]
+
+    async def fazer_um(id_: str) -> None:
+        centro = await svc.obter(session, id_uuid(id_))
+        if (trava := await _trava_lote(session, centro, admin)) is not None:
+            code, frase = trava
+            raise HTTPException(status.HTTP_409_CONFLICT, detail={"code": code, "mensagem": frase})
+        try:
+            await _apagar(session, centro)
+        except IntegrityError as e:
+            # Alguém ligou o centro a um cadastro ou produto entre a conferência e a exclusão (os
+            # FK RESTRICT seguram): nada sai (a peça desfaz este item) e os outros seguem.
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                detail={"code": "centro_em_uso", "mensagem": MOTIVO_USO_AGORA},
+            ) from e
+
+    return await responder_lote(
+        body,
+        fazer_um=fazer_um,
+        conferir_um=conferir_um,
+        sessao=session,
+        nomes=lambda ids: _nomes(session, ids),
+    )
