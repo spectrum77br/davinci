@@ -46,6 +46,10 @@ Estornar/Lançar estoque. Desenho: relatorios/mudancas_06dez/m540/desenho_m540.m
   (service_loop.reserva_bling_loop, a cada minuto, `ler_fila_no_bling` com a `trava_do_bling`);
   o fio da rodada nunca chama o Bling, e o Bling lento ou em 429 não atrasa a reserva dos
   pedidos novos.
+- 07/12/2026 (M-592, revisão 4): o 404 guardado não vale mais para sempre. Só solta se foi lido
+  DEPOIS do último sinal de vida do pedido (a última troca no histórico/livro e a última
+  atualização do espelho, `_vida`); se é de antes (o pedido renasceu depois do 404), a resposta é
+  descartada e o pedido volta para a fila de leitura do Bling (`_sem_404_velho`).
 
 Nada é escrito no Bling nem no DaVinci.
 """
@@ -1881,7 +1885,9 @@ def ler_no_bling(bling, ids, controle) -> dict[int, str]:
 
 def gravar_leituras(db, respostas, numeros, agora) -> None:
     """As leituras do Bling de cada pedido (`reserva_pedidos_bling`), na transação de quem chama.
-    Vale para qualquer gravação: o pedido que o Bling não tem nunca volta a ter.
+    Vale para qualquer gravação. 07/12/2026 (M-592, revisão 4): o 404 guardado vale só até o
+    próximo sinal de vida do pedido (`_sem_404_velho`); depois dele, a rodada o descarta e o pedido
+    volta para a fila de leitura.
 
     07/12/2026 (M-592, revisão): a resposta do Bling ("200"/"404", `resposta` e `lido_em`) e a
     última falha (`falha` e `falhou_em`) ficam em colunas separadas. A falha não apaga a última
@@ -1935,6 +1941,43 @@ def _perguntado_desde(lido, desde) -> bool:
         return False
     tentativas = [_instante(lido.get("lido_em")), _instante(lido.get("falhou_em"))]
     return any(t is not None and t >= desde for t in tentativas)
+
+
+def _vida(livro, pedido=None) -> datetime | None:
+    """07/12/2026 (M-592, revisão 4): o sinal de vida mais novo do pedido: a última troca dele no
+    livro (`ultima_troca_em`) e no histórico do DaVinci (`ultimo.quando` do espelho) e a última
+    atualização do espelho (`atualizado_em`, o maior updated_at do bling_orders). Troca nova e
+    espelho atualizado só vêm do Bling: provam que ele tinha o pedido naquela hora. O sumido do
+    espelho só tem o livro. Sem nenhum: None."""
+    momentos = [_instante((livro or {}).get("ultima_troca_em"))]
+    if pedido:
+        momentos.append(_instante((pedido.get("ultimo") or {}).get("quando")))
+        momentos.append(_instante(pedido.get("atualizado_em")))
+    return max((m for m in momentos if m is not None), default=None)
+
+
+def _sem_404_velho(lido, vida) -> tuple[dict | None, bool]:
+    """07/12/2026 (M-592, revisão 4): o 404 guardado só vale se foi lido DEPOIS do último sinal de
+    vida do pedido (`_vida`). Antes, o 404 valia para sempre: um 404 errado uma vez (mesmo com a
+    contraprova 200) soltava a reserva e, cada vez que o pedido renascia (Em aberto → Aguardando
+    Cancelamento → Em aberto, trocas novas que só vêm do Bling), ele era solto de novo na mesma
+    rodada.
+
+    Devolve (lido, velho). 404 lido antes ou na mesma hora do sinal de vida: velho = True e a
+    resposta sai do `lido` (a rodada não solta e manda o pedido para a fila de leitura de novo). A
+    falha também sai se é de antes do sinal de vida; a de depois fica (o pedido já foi perguntado
+    depois e falhou: espera RELER_FALHA, como qualquer falha). Nada é apagado da tabela: a leitura
+    seguinte grava a resposta nova por cima."""
+    if lido is None or lido.get("resposta") != "404" or vida is None:
+        return lido, False
+    lido_em = _instante(lido.get("lido_em"))
+    if lido_em is not None and lido_em > vida:
+        return lido, False
+    out = dict(lido, resposta=None, lido_em=None)
+    falhou = _instante(lido.get("falhou_em"))
+    if falhou is None or falhou <= vida:
+        out.update(falha=None, falhou_em=None)
+    return out, True
 
 
 def _porque_404(lido) -> str:
@@ -2379,7 +2422,8 @@ class _Rodada:
             livros = {
                 r["bling_id"]: dict(r)
                 for r in db.execute(
-                    "SELECT bling_id,numero,estado,situacao,versao FROM reserva_pedidos"
+                    "SELECT bling_id,numero,estado,situacao,versao,ultima_troca_em "
+                    "FROM reserva_pedidos"
                 )
             }
             abertas = {
@@ -2397,6 +2441,9 @@ class _Rodada:
         # M-592: {bling_id: (número, porquê, situação que fica no livro)} com a ausência confirmada,
         # e {bling_id: número} dos que a rodada deixa na fila de leitura do Bling.
         ausentes, no_bling = {}, {}
+        # 07/12/2026 (M-592, revisão 4): os pedidos com o 404 guardado lido antes do último sinal
+        # de vida (`_sem_404_velho`): a resposta é descartada e eles voltam para a fila.
+        velhos = []
         sumidos = [b for b, x in livros.items() if x["estado"] == "viva" and b not in self.pedidos]
         demais = len(sumidos) > SUMIDOS_DEMAIS
         for bid in sumidos:
@@ -2414,7 +2461,11 @@ class _Rodada:
                 if bid in fora_do_erp:
                     ausentes[bid] = (livro["numero"], fora_do_erp[bid], None)
                 continue
-            lido = lidos.get(bid)
+            # 07/12/2026 (M-592, revisão 4): o sumido só tem o livro como sinal de vida. O 404 de
+            # antes da última troca dele não vale; sem a resposta, `_precisa_ler` o põe na fila.
+            lido, velho = _sem_404_velho(lidos.get(bid), _vida(livro))
+            if velho:
+                velhos.append(bid)
             if lido and lido["resposta"] == "404":
                 ausentes[bid] = (livro["numero"], _porque_404(lido), None)
                 continue
@@ -2448,7 +2499,10 @@ class _Rodada:
                 self._divergencia(bid, None)  # voltou ao espelho: as 24 h começam de novo
                 aberta = None
             if viva:
-                lido = lidos.get(bid)
+                # 07/12/2026 (M-592, revisão 4): o 404 lido antes do último sinal de vida (troca
+                # no histórico/livro ou espelho atualizado depois da leitura) não solta: a resposta
+                # é descartada e o pedido volta para a fila de leitura do Bling.
+                lido, velho = _sem_404_velho(lidos.get(bid), _vida(livro, pedido))
                 numero = pedido.get("numero") or livro["numero"]
                 if bid in proprios:
                     # 07/12/2026 (M-592, revisão 2): o pedido próprio só pelo próprio ERP.
@@ -2461,10 +2515,13 @@ class _Rodada:
                     ausentes[bid] = (numero, PORQUE_EXCLUIDO, "excluido")
                 elif lido and lido["resposta"] == "404":
                     ausentes[bid] = (numero, _porque_404(lido), None)
-                elif (davinci is None or _parado(pedido, self.agora)) and _precisa_ler(
-                    lido, self.agora
-                ):
-                    no_bling[bid] = numero
+                else:
+                    if velho:
+                        velhos.append(bid)
+                    # O de 404 velho volta para a fila mesmo sem ser parado nem sem situação.
+                    ler = velho or davinci is None or _parado(pedido, self.agora)
+                    if ler and _precisa_ler(lido, self.agora):
+                        no_bling[bid] = numero
             if davinci is None or davinci == "excluido":
                 if viva:
                     listas["excluidos"].append(bid)
@@ -2496,6 +2553,8 @@ class _Rodada:
             if ultimo_em is not None and ultimo_em > desde:
                 continue
             self._acertar(bid, pedido, conhecida, davinci, aberta["desde"])
+        if velhos:
+            self.resumo["bling_404_velhos"] = sorted(velhos)[:LISTA_MAXIMA]
         soltos = set()
         for bid, (numero, porque, para) in sorted(ausentes.items()):
             if self._soltar(bid, numero, porque, para):
@@ -2551,7 +2610,8 @@ class _Rodada:
         segurava a rodada por minutos e os pedidos novos ficavam sem reserva). Quem lê é
         `ler_fila_no_bling`, no fio próprio da leitura do Bling (07/12/2026, M-592, revisão 3:
         service_loop.reserva_bling_loop), nunca no fio da rodada; a resposta fica em
-        `reserva_pedidos_bling` e a rodada seguinte solta pelo 404 guardado.
+        `reserva_pedidos_bling` e a rodada seguinte solta pelo 404 guardado (07/12/2026, M-592,
+        revisão 4: só o lido depois do último sinal de vida do pedido).
 
         A fila é refeita a cada rodada (sai quem já não precisa ser lido), com a contraprova: o
         pedido mais novo do espelho em Em aberto, Em digitação ou Verificar Cancelamento, fora de
@@ -2714,8 +2774,9 @@ def rodada(erp, reader, *, trava_tomada=False, agora=None, schema=None) -> dict:
     07/12/2026 (M-592, revisão 3): a rodada nunca chama o Bling. Ela deixa na fila os pedidos a
     confirmar (`reserva_pedidos_bling_fila`) e solta só pelo que já está guardado em
     `reserva_pedidos_bling` (o excluído do espelho, o 404 guardado e o sumido há 24 h sobre o qual
-    o Bling já foi perguntado depois do sumiço). Quem lê a fila é o fio próprio da leitura do Bling
-    (`ler_fila_no_bling`, service_loop.reserva_bling_loop)."""
+    o Bling já foi perguntado depois do sumiço). 07/12/2026 (M-592, revisão 4): o 404 guardado só
+    vale se foi lido depois do último sinal de vida do pedido (`_sem_404_velho`). Quem lê a fila é
+    o fio próprio da leitura do Bling (`ler_fila_no_bling`, service_loop.reserva_bling_loop)."""
     if trava_tomada:
         return _rodada(erp, reader, _agora(agora), schema)
     try:

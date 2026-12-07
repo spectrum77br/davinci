@@ -2679,3 +2679,130 @@ def test_m592_soltar_um_pedido_so_confere_no_bling(erp, malas, capsys):
     assert soltar.main(base) == 2
     assert soltar.main([*base, "--nao-existe"], bling=bling) == 0
     assert json.loads(capsys.readouterr().out)["soltam"] == 0
+
+
+# 07/12/2026 (M-592, revisão 4): o 404 guardado só vale se foi lido DEPOIS do último sinal de vida
+# do pedido (a última troca no histórico/livro e a última atualização do espelho). Antes, um 404
+# errado uma vez soltava a reserva e, a cada vez que o pedido renascia, ele era solto de novo.
+
+
+def test_m592_404_vale_so_se_lido_depois_do_ultimo_sinal_de_vida():
+    lido = {"resposta": "404", "lido_em": iso(T0), "falha": None, "falhou_em": None}
+    assert rp._sem_404_velho(lido, T0 - timedelta(seconds=1)) == (lido, False)
+    assert rp._sem_404_velho(lido, None) == (lido, False)  # sem sinal de vida nenhum
+    ok = dict(lido, resposta="200")
+    assert rp._sem_404_velho(ok, T0 + timedelta(hours=1)) == (ok, False)  # o 200 não muda
+    # Lido na mesma hora ou antes do sinal de vida: a resposta sai e o pedido é lido de novo já.
+    for vida in (T0, T0 + timedelta(minutes=1)):
+        sem, velho = rp._sem_404_velho(lido, vida)
+        assert velho and (sem["resposta"], sem["lido_em"]) == (None, None)
+        assert rp._precisa_ler(sem, T0 + timedelta(minutes=2))
+    assert lido["resposta"] == "404"  # nada muda no que veio da tabela
+    # A falha de depois do sinal de vida fica (espera RELER_FALHA); a de antes sai.
+    falhou = dict(lido, falha="falhou: http_503", falhou_em=iso(T0 + timedelta(minutes=2)))
+    sem, velho = rp._sem_404_velho(falhou, T0 + timedelta(minutes=1))
+    assert velho and sem["falha"] == "falhou: http_503"
+    assert not rp._precisa_ler(sem, T0 + timedelta(minutes=30))
+    assert rp._precisa_ler(sem, T0 + timedelta(minutes=62))
+    sem, velho = rp._sem_404_velho(falhou, T0 + timedelta(minutes=3))
+    assert velho and sem["falhou_em"] is None and rp._precisa_ler(sem, T0 + timedelta(minutes=4))
+    # O sinal de vida: o mais novo entre o livro, o histórico e o espelho.
+    pedido = {
+        "ultimo": {"quando": iso(T0 + timedelta(minutes=1))},
+        "atualizado_em": iso(T0 + timedelta(minutes=2)),
+    }
+    assert rp._vida({"ultima_troca_em": iso(T0)}, pedido) == T0 + timedelta(minutes=2)
+    assert rp._vida({"ultima_troca_em": iso(T0 + timedelta(minutes=3))}, pedido) == (
+        T0 + timedelta(minutes=3)
+    )
+    assert rp._vida({"ultima_troca_em": None}) is None
+
+
+def _404_errado_e_renasce(erp, dv, bid, contraprova):
+    """O 404 errado (com a contraprova 200) solta a reserva às 09:01; o pedido renasce às 09:05 (Em
+    aberto → Aguardando Cancelamento → Em aberto, trocas que só vêm do Bling) e a rodada das 09:06
+    o vê. Devolve o resumo dessa rodada."""
+    dv.pedido(bid, "6", itens=(("b027.24", 1),), numero="216692", criado_em=ANTIGO)
+    dv.pedido(contraprova, "6", numero="313000")
+    rodar(erp, dv)  # parado há 30 dias: vai para a fila
+    assert fila(erp) == [bid]
+    r = rodar(erp, dv, T0 + timedelta(minutes=1), bling=Bling(tem={contraprova}))
+    assert reservado(erp, "b027.24") == 0 and r["soltos"] == 1
+    assert lido_no_bling(erp, bid)["lido_em"] == iso(T0 + timedelta(minutes=1))
+    dv.relogio = T0 + timedelta(minutes=5)
+    dv.troca(bid, 6, 83955)  # Retornar reserva, sem viva
+    dv.troca(bid, 83955, 6)  # Lançar reserva: nasce de novo
+    return rodar(erp, dv, T0 + timedelta(minutes=6))
+
+
+def test_m592_404_antigo_nao_solta_o_pedido_que_renasce_e_volta_para_a_fila(erp, malas):
+    dv = malas
+    r = _404_errado_e_renasce(erp, dv, 2001, 2002)
+    # Antes da revisão 4 o 404 das 09:01 soltava de novo nesta mesma rodada.
+    assert reservado(erp, "b027.24") == 1 and r["soltos"] == 0
+    assert livro(erp, 2001)["estado"] == "viva"
+    assert r["bling_404_velhos"] == [2001] and fila(erp) == [2001]
+    assert [x[1] for x in reservas(erp, "b027.24")] == [
+        "Reserva pedido 216692",
+        "Reserva solta: pedido 216692 não existe mais",
+        "Reserva pedido 216692",
+    ]
+    # Rodadas sem leitor não soltam pelo 404 velho: o pedido segue na fila.
+    r = rodar(erp, dv, T0 + timedelta(minutes=7))
+    assert reservado(erp, "b027.24") == 1 and r["soltos"] == 0 and fila(erp) == [2001]
+    # A releitura diz que o Bling tem o pedido: a reserva fica e a fila esvazia.
+    bling = Bling(tem={2001, 2002})
+    r = rodar(erp, dv, T0 + timedelta(minutes=8), bling=bling)
+    assert bling.lidos == [["/pedidos/vendas/2002", "/pedidos/vendas/2001"]]
+    assert reservado(erp, "b027.24") == 1 and r["soltos"] == 0 and fila(erp) == []
+    assert lido_no_bling(erp, 2001)["resposta"] == "200"
+    assert "bling_404_velhos" not in r
+
+
+def test_m592_404_lido_depois_da_ultima_troca_solta(erp, malas):
+    dv = malas
+    _404_errado_e_renasce(erp, dv, 2003, 2004)
+    assert reservado(erp, "b027.24") == 1 and fila(erp) == [2003]
+    # A releitura, depois das trocas das 09:05, diz 404 de novo: esse vale e solta.
+    r = rodar(erp, dv, T0 + timedelta(minutes=7), bling=Bling(tem={2004}))
+    assert reservado(erp, "b027.24") == 0 and r["soltos"] == 1 and fila(erp) == []
+    assert reservas(erp, "b027.24")[-1] == SOLTA_216692
+    # 09:07 UTC = 06:07 em Brasília.
+    assert (
+        livro(erp, 2003)["saiu_troca"]
+        == "não existe mais: o Bling respondeu 404 em 07/12/2026 06:07"
+    )
+
+
+def test_m592_404_antes_do_espelho_atualizado_nao_solta(erp, malas):
+    dv = malas
+    dv.pedido(2005, "21", itens=(("b027.24", 1),), numero="216692", criado_em=ANTIGO)
+    dv.pedido(2006, "6", numero="313000")
+    rodar(erp, dv)
+    bling = Bling(tem={2006})
+    lido = T0 + timedelta(minutes=1)
+    assert rp.ler_fila_no_bling(erp, bling, lido)["nao_existem"] == 1
+    # O espelho do pedido é atualizado depois da leitura (o Bling mandou o pedido de novo), sem
+    # troca de situação.
+    dv.pedidos[2005]["atualizado_em"] = iso(lido + timedelta(seconds=30))
+    r = rodar(erp, dv, lido + timedelta(minutes=1))
+    assert reservado(erp, "b027.24") == 1 and r["soltos"] == 0
+    assert r["bling_404_velhos"] == [2005] and fila(erp) == [2005]
+    # O 404 lido depois da atualização vale.
+    r = rodar(erp, dv, lido + timedelta(minutes=2), bling=bling)
+    assert reservado(erp, "b027.24") == 0 and r["soltos"] == 1
+    assert reservas(erp, "b027.24")[-1] == SOLTA_216692
+
+
+def test_m592_sumido_com_404_antigo_nao_solta_depois_de_renascer(erp, malas):
+    dv = malas
+    _404_errado_e_renasce(erp, dv, 2007, 2008)
+    assert reservado(erp, "b027.24") == 1 and fila(erp) == [2007]
+    del dv.pedidos[2007]  # some do espelho antes da releitura: só o livro tem a troca das 09:05
+    r = rodar(erp, dv, T0 + timedelta(minutes=7))
+    assert reservado(erp, "b027.24") == 1 and r["soltos"] == 0
+    assert r["listas"]["sumidos"] == [2007] and r["bling_404_velhos"] == [2007]
+    assert fila(erp) == [2007]
+    # A releitura diz 404 depois da troca: aí solta, antes das 24 h.
+    r = rodar(erp, dv, T0 + timedelta(minutes=8), bling=Bling(tem={2008}))
+    assert reservado(erp, "b027.24") == 0 and r["soltos"] == 1 and r["listas"]["sumidos"] == []
