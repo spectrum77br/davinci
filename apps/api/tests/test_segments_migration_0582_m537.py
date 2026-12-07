@@ -48,7 +48,7 @@ def test_cabecalho_e_textos():
     mod = _carregar("0582_segments_sem_min_margin.py")
     assert (mod.revision, mod.down_revision) == (
         "0582_segments_sem_min_margin",
-        "0581_origem_fiscal",
+        "0586_produto_regras_vendas_queima",
     )
     assert mod.COPIA == "segments_backup_m537_20261206"
     # Texto que não é o esperado: para, nada muda.

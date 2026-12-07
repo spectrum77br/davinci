@@ -684,7 +684,11 @@ def test_0586_e_a_ponta_unica_e_bate_com_o_model():
     )
     cfg = Config(str(_RAIZ / "alembic.ini"))
     cfg.set_main_option("script_location", str(_RAIZ / "alembic"))
-    assert ScriptDirectory.from_config(cfg).get_heads() == [mod.revision]
+    # Uma ponta só (o deploy recusa duas) e a 0586 no caminho até ela: as 0582–0584 da M-537
+    # (DROPs, com o OK do dono) vêm depois dela.
+    script = ScriptDirectory.from_config(cfg)
+    (ponta,) = script.get_heads()
+    assert mod.revision in {r.revision for r in script.walk_revisions("base", ponta)}
     assert mod.GATILHO == modelo_regras.GATILHO_VENDAS_MARCA
     assert mod.sql_gatilho("s") == modelo_regras.sql_gatilho_vendas_marca("s")
     coluna = ProdutoRegra.__table__.columns[mod.COLUNA]

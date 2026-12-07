@@ -76,9 +76,10 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0582_segments_sem_min_margin"
-# A head do origin/main em 06/12/2026. Se outra migration entrar antes (ex.: a 0581 da M-532),
-# quem publicar depois reencadeia.
-down_revision: str | None = "0581_origem_fiscal"
+# Reencadeada em 06/12/2026 (noite) sobre a head do ar: a 0585 (M-543) e a 0586 (M-549) entraram
+# antes. O número fica 0582 (as três desta frente já estavam numeradas); a ordem é a do encadeamento.
+# Se outra migration entrar antes, quem publicar depois reencadeia.
+down_revision: str | None = "0586_produto_regras_vendas_queima"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
