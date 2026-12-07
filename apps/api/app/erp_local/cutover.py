@@ -37,12 +37,19 @@ def city_code(city, state):
 
 
 def _stores(db):
-    result = {}
-    for row in db.execute("SELECT channel,store,data FROM store_policies"):
-        profile = json.loads(row["data"]).get("source_profile") or {}
-        if profile.get("bling_store_id"):
-            result[str(profile["bling_store_id"])] = (row["channel"], row["store"])
-    return result
+    """Bling's store code → the account here (bling_compat.store_code). When a store is read twice,
+    by its own account and through the copy of Bling, the own account takes the order: it is the
+    one that goes on after the switch."""
+    from app.erp_local.bling_compat import store_code
+
+    result, copies = {}, {}
+    for row in db.execute("SELECT channel,store,data FROM store_policies ORDER BY channel,store"):
+        code = store_code(db, row["channel"], row["store"])
+        if not code:
+            continue
+        own = not json.loads(row["data"]).get("copied_from_bling")
+        (result if own else copies).setdefault(str(code), (row["channel"], row["store"]))
+    return {**copies, **result}
 
 
 def _contact(erp, raw, delivery):
