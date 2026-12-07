@@ -7,11 +7,25 @@
 // nenhum produto usa (`pode_excluir` do servidor: a 0, a do produto novo, nunca sai). Sem título nem frase
 // repetidos: o topo é o de Cadastros. As rotas são as da M-532 (routers/origens_fiscais.py: GET para quem acessa o
 // Produtos 2; POST, PATCH e DELETE só administrador; o Histórico registra pelo gatilho do banco).
+// M-553 (Harry 06/12/2026, pedido do dono; regra 18): incluir e excluir como Estoque › Produtos, com a
+// peça comum da M-550 (composables/useSelecaoLote.ts, components/SelecaoLote*.vue). Saiu a coluna
+// Ações (a lixeira por linha): na frente de cada linha, a caixinha de seleção; Código e Descrição
+// como antes. Na barra, Buscar | Layout | Excel | Atualizar | + Incluir (branco; a mesma linha nova
+// do "Nova origem", que sai: Código e Descrição, com Salvar e Cancelar na célula da Descrição) e, à
+// direita, Selecionar todos | lixeira | "9 origens · 0 selecionadas" (as da busca e do filtro de
+// agora; o × limpa). A lixeira abre "Excluir selecionadas" com a pergunta de hoje e o uso de cada
+// uma, vindo do servidor ("Sem uso", "Em uso por N produtos", "Origem 0 não pode ser excluída"); o
+// Excluir só liga quando ele chega. A rota é POST /api/origens-fiscais/excluir-varios: cada origem
+// pelas travas do DELETE de um só (a 0 nunca sai; a que algum produto usa, também não). As recusadas
+// continuam marcadas, com o motivo no aviso do fim. Trocar a busca ou o filtro do Layout e o
+// Atualizar limpam a seleção; nunca vai ao servidor origem escondida. Só o administrador inclui e
+// exclui (o `pode_editar` do GET): para os outros, + Incluir, lixeira e caixinhas desligados.
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { AlertCircle, ChevronDown, Download, Plus, RefreshCw, Search, Trash2 } from 'lucide-vue-next'
+import { AlertCircle, ChevronDown, Download, Plus, RefreshCw, Search } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { EM_BRANCO, caixasLigado, chaveNome, nomeEscondido, opcoesDeNomes, passaBusca, passaCaixas, semAcento, type OpcaoFiltro } from '~/lib/importacaoFiltros'
 import { useOrdemColunas } from '~/composables/useOrdemColunas'
+import { rotaDeLote, useSelecaoLote } from '~/composables/useSelecaoLote'
 import { isoToday } from '~/lib/date'
 
 definePageMeta({
@@ -20,6 +34,7 @@ definePageMeta({
 })
 
 const { api } = useApi()
+const isAdmin = useIsAdmin()
 
 // A ajuda da tela (o "?" do topo).
 useAjuda({
@@ -31,7 +46,6 @@ useAjuda({
         { termo: 'Origem fiscal', texto: 'as origens da mercadoria (0 a 8). São as opções da Origem fiscal na aba Fiscal da ficha do produto (Estoque › Produtos 2).' },
         { termo: 'Código', texto: 'fixo; não muda.' },
         { termo: 'Descrição', texto: 'clique na célula para mudar; grava ao sair dela (Enter também). Esc desfaz.' },
-        { termo: 'Lixeira', texto: 'só aparece na origem que nenhum produto usa. A 0, a do produto novo, nunca sai.' },
       ],
     },
     {
@@ -40,8 +54,10 @@ useAjuda({
         { termo: 'Buscar', texto: 'procura no Código e na Descrição.' },
         { termo: 'Layout', texto: 'escolhe as colunas e, em "Filtrar", filtra por coluna. Arraste a linha da coluna para mudar a ordem; Ordem original volta como era.' },
         { termo: 'Excel', texto: 'baixa todas as origens.' },
-        { termo: 'Atualizar', texto: 'lê de novo.' },
-        { termo: 'Nova origem', texto: 'abre uma linha no alto para o Código (0 a 8, que ainda não exista) e a Descrição.' },
+        { termo: 'Atualizar', texto: 'lê de novo (e limpa a seleção).' },
+        { termo: '+ Incluir', texto: 'abre uma linha no alto para o Código (0 a 8, que ainda não exista) e a Descrição.' },
+        { termo: 'Selecionar todos', texto: 'marca as origens que estão na tela (as da busca e do filtro de agora). Trocar a busca ou o filtro limpa a seleção.' },
+        { termo: 'Lixeira', texto: 'exclui as origens marcadas, depois de confirmar; a janela mostra o uso de cada uma. A 0, a do produto novo, nunca sai; a que algum produto usa também não: continuam marcadas, com o motivo.' },
       ],
     },
     {
@@ -64,6 +80,9 @@ type Campo = (typeof COLUNAS)[number]['chave']
 const VAZIO = '—'
 // Como está no servidor, na ordem do Código (0 a 8); `lido` = a última leitura deu certo.
 const gravados = ref<Origem[]>([])
+// M-553: o `pode_editar` do GET (só o administrador inclui e exclui); até ele chegar, o papel.
+const podeEditarApi = ref<boolean | null>(null)
+const podeEditar = computed(() => podeEditarApi.value ?? isAdmin.value)
 const lido = ref(false)
 const carregando = ref(false)
 const erro = ref<string | null>(null)
@@ -89,7 +108,8 @@ async function carregar() {
   carregando.value = true
   lido.value = false
   try {
-    const r = await api<{ origens: Origem[] }>(ROTA)
+    const r = await api<{ origens: Origem[], pode_editar?: boolean }>(ROTA)
+    if (typeof r?.pode_editar === 'boolean') podeEditarApi.value = r.pode_editar
     gravados.value = (Array.isArray(r?.origens) ? r.origens : [])
       .map((o) => ({ ...o, codigo: String(o.codigo), descricao: String(o.descricao ?? '') }))
       .sort(porCodigo)
@@ -100,7 +120,7 @@ async function carregar() {
   }
 }
 
-// ── Editar a Descrição e excluir ──────────────────────────────────────
+// ── Editar a Descrição ────────────────────────────────────────────────
 // A célula mostra o valor novo já ao sair dela, por cima do gravado; recusado, o gravado reaparece.
 const emEspera = ref<{ codigo: string, descricao: string }[]>([])
 const origens = computed(() => gravados.value.map((o): Origem =>
@@ -135,22 +155,13 @@ function aoSair(row: Origem, e: Event) {
   if (valor !== entrada.defaultValue) void gravar(row.codigo, valor)
 }
 
-function excluir(row: Origem) {
-  if (!row.pode_excluir) return
-  if (!confirm(`Excluir a origem fiscal ${row.codigo} - ${row.descricao}?`)) return
-  void naFila(async () => {
-    if (!gravados.value.some((o) => o.codigo === row.codigo)) return // segundo clique: já saiu
-    await api(`${ROTA}/${encodeURIComponent(row.codigo)}`, { method: 'DELETE' })
-    gravados.value = gravados.value.filter((o) => o.codigo !== row.codigo)
-  })
-}
-
-// ── Nova origem ───────────────────────────────────────────────────────
+// ── + Incluir (a linha nova) ──────────────────────────────────────────
 // A linha do topo, ainda sem gravar. Enquanto o servidor não responde (`salvando`), ela fica parada.
 const novo = ref<Origem | null>(null)
 const salvando = ref(false)
 const moldura = ref<HTMLElement | null>(null)
 function abrirNovo() {
+  if (novo.value || !podeEditar.value) return
   novo.value = { codigo: '', descricao: '' }
   moldura.value?.scrollTo(0, 0)
 }
@@ -238,8 +249,43 @@ function aplicarFiltros() {
 watch(() => JSON.stringify([semAcento(busca.value), filtros]), aplicarFiltros)
 const naTela = computed(() => origens.value.filter((o) => codigosVisiveis.value.has(o.codigo)))
 const linhas = computed(() => [...(novo.value ? [novo.value] : []), ...naTela.value])
-// "1 origem" / "9 origens": as linhas que estão na tela (sem a linha nova).
-const contagem = computed(() => `${naTela.value.length} ${naTela.value.length === 1 ? 'origem' : 'origens'}`)
+
+// ── Excluir várias (M-553, a peça da M-550) ───────────────────────────
+// As linhas da peça são as da tela (busca e filtro de agora, sem a linha nova): "9 origens · 0
+// selecionadas". O nome na janela e nos recusados é o de hoje: "8 - Nacional, …".
+const nomeDaOrigem = (o: Origem) => `${o.codigo} - ${o.descricao || VAZIO}`
+// A pergunta da lixeira de hoje; com várias, o mesmo jeito para todas (a lista vem embaixo).
+function fraseExcluir(itens: Origem[]): string {
+  return itens.length === 1
+    ? `Excluir a origem fiscal ${nomeDaOrigem(itens[0])}?`
+    : `Excluir as ${itens.length} origens fiscais marcadas?`
+}
+const lote = rotaDeLote<Origem>({ api, url: `${ROTA}/excluir-varios`, idDe: (o) => o.codigo })
+const selecao = useSelecaoLote<Origem>({
+  itens: naTela,
+  idDe: (o) => o.codigo,
+  nomeDe: nomeDaOrigem,
+  singular: 'origem',
+  plural: 'origens',
+  genero: 'a',
+  // Trocar a busca ou o filtro do Layout limpa (a releitura, não).
+  limparAo: [busca, () => JSON.stringify(filtros)],
+  excluir: {
+    pode: podeEditar,
+    dica: 'Só administrador',
+    // O uso de cada uma ("Sem uso", "Em uso por 3 produtos", "Origem 0 não pode ser excluída").
+    detalhe: lote.detalhe,
+    lote: lote.lote,
+    frase: fraseExcluir,
+  },
+  // A releitura depois do Excluir (os recusados continuam marcados).
+  aoTerminar: () => naFila(carregar),
+})
+// O Atualizar limpa a seleção antes de ler de novo.
+function atualizar() {
+  selecao.limpar()
+  return naFila(carregar)
+}
 
 // Quadros do "Filtrar" abertos no Layout ▾ (vários de uma vez): coluna -> a busca de dentro dele.
 const quadros = reactive<Record<string, string>>({})
@@ -405,13 +451,22 @@ await naFila(carregar)
         >
           <Download class="h-4 w-4 mr-1" /> Excel
         </button>
-        <button type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="carregando" data-acao="atualizar" @click="naFila(carregar)">
+        <button type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="carregando" data-acao="atualizar" @click="atualizar">
           <RefreshCw class="size-4 mr-1" :class="{ 'animate-spin': carregando }" /> Atualizar
         </button>
-        <button type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="!!novo" data-acao="nova-origem" @click="abrirNovo">
-          <Plus class="size-4 mr-1" /> Nova origem
+        <!-- M-553: "+ Incluir" branco (a linha nova de antes, do "Nova origem"); só administrador. -->
+        <button
+          type="button"
+          class="btn btn-sm h-7 py-0"
+          :disabled="!!novo || !podeEditar"
+          :title="podeEditar ? undefined : 'Só administrador'"
+          data-acao="incluir"
+          @click="abrirNovo"
+        >
+          <Plus class="size-4 mr-1" /> Incluir
         </button>
-        <span class="ml-auto text-xs text-muted-foreground" data-contagem>{{ contagem }}</span>
+        <!-- M-553: à direita, a peça da M-550: Selecionar todos | lixeira | "9 origens · 0 selecionadas" ×. -->
+        <SelecaoLoteBarra :selecao="selecao" />
       </template>
     </CadastrosTopo>
 
@@ -419,20 +474,24 @@ await naFila(carregar)
       <AlertCircle class="h-4 w-4 shrink-0" /> {{ erro }}
     </div>
 
+    <!-- M-553: o fim da lixeira — "1 excluída; 1 recusada:" e as recusadas com o motivo. -->
+    <SelecaoLoteResultado :selecao="selecao" />
+
     <!-- Tabela no padrão do tema (.tabela-padrao), uma moldura só. A partir de 1024px rola por dentro, com o
          cabeçalho preso (duas fileiras de abas: 290px). O Código no centro, com a largura fixa; a Descrição à
-         esquerda, com o resto. -->
+         esquerda, com o resto. M-553: sem a coluna Ações; na frente, a caixinha de seleção (32px, cabeçalho
+         vazio; o clique nela só marca). A linha nova leva Salvar e Cancelar na célula da Descrição. -->
     <div ref="moldura" class="rounded border-[0.75px] overflow-x-auto scroll-pt-10 lg:overflow-auto lg:max-h-[max(240px,calc(100vh-290px))]">
       <table class="tabela-padrao w-full border-collapse">
         <thead class="sticky top-0 z-10">
           <tr>
+            <th class="h-[34px] w-8 px-2 py-[5px]" aria-label="Seleção" data-coluna="selecao"></th>
             <th
               v-for="c in colunasVisiveis"
               :key="c.chave"
               class="h-[34px] px-2 py-[5px]"
               :class="c.chave === 'codigo' ? 'w-24 text-center' : 'text-left'"
             >{{ c.rotulo }}</th>
-            <th class="h-[34px] w-10 px-2 py-[5px]"></th>
           </tr>
         </thead>
         <tbody>
@@ -442,6 +501,9 @@ await naFila(carregar)
             </td>
           </tr>
           <tr v-for="row in linhas" :key="row === novo ? 'novo' : row.codigo" :data-linha="row === novo ? 'novo' : row.codigo">
+            <td class="h-[34px] w-8 px-2 py-0 text-center" data-coluna="selecao" @click.stop>
+              <SelecaoLoteCaixa v-if="row !== novo" :selecao="selecao" :item="row" />
+            </td>
             <td
               v-for="c in colunasVisiveis"
               :key="c.chave"
@@ -449,20 +511,25 @@ await naFila(carregar)
               :class="c.chave === 'codigo' ? 'text-center' : 'text-left'"
               :data-celula="c.chave"
             >
-              <input
-                v-if="row === novo"
-                v-model="row[c.chave]"
-                type="text"
-                :maxlength="c.chave === 'codigo' ? 1 : 200"
-                :inputmode="c.chave === 'codigo' ? 'numeric' : 'text'"
-                autocomplete="off"
-                :readonly="salvando"
-                :placeholder="`${c.rotulo} *`"
-                :aria-label="c.rotulo"
-                class="h-6 w-full rounded border bg-background px-1 text-xs"
-                :class="c.chave === 'codigo' ? 'text-center' : 'text-left'"
-                @keydown.enter="salvarNovo"
-              />
+              <div v-if="row === novo" class="flex items-center gap-1">
+                <input
+                  v-model="row[c.chave]"
+                  type="text"
+                  :maxlength="c.chave === 'codigo' ? 1 : 200"
+                  :inputmode="c.chave === 'codigo' ? 'numeric' : 'text'"
+                  autocomplete="off"
+                  :readonly="salvando"
+                  :placeholder="`${c.rotulo} *`"
+                  :aria-label="c.rotulo"
+                  class="h-6 w-full min-w-0 flex-1 rounded border bg-background px-1 text-xs"
+                  :class="c.chave === 'codigo' ? 'text-center' : 'text-left'"
+                  @keydown.enter="salvarNovo"
+                />
+                <template v-if="c.chave === 'descricao'">
+                  <button type="button" class="btn btn-sm btn-primary h-6 py-0" data-acao="salvar" :disabled="salvando" @click="salvarNovo">Salvar</button>
+                  <button type="button" class="btn btn-sm h-6 py-0" data-acao="cancelar" :disabled="salvando" @click="cancelarNovo">Cancelar</button>
+                </template>
+              </div>
               <template v-else-if="c.chave === 'codigo'">{{ row.codigo }}</template>
               <template v-else>
                 {{ row.descricao || VAZIO }}
@@ -480,23 +547,6 @@ await naFila(carregar)
                   />
                 </label>
               </template>
-            </td>
-            <td class="h-[34px] whitespace-nowrap px-2 py-0 text-center">
-              <template v-if="row === novo">
-                <button type="button" class="btn btn-sm btn-primary h-6 py-0" data-acao="salvar" :disabled="salvando" @click="salvarNovo">Salvar</button>
-                <button type="button" class="btn btn-sm ml-1 h-6 py-0" data-acao="cancelar" :disabled="salvando" @click="cancelarNovo">Cancelar</button>
-              </template>
-              <button
-                v-else-if="row.pode_excluir"
-                type="button"
-                class="align-middle hover:text-destructive"
-                title="Excluir"
-                :aria-label="`Excluir a origem ${row.codigo}`"
-                data-acao="excluir"
-                @click="excluir(row)"
-              >
-                <Trash2 class="size-3.5" />
-              </button>
             </td>
           </tr>
         </tbody>
