@@ -140,7 +140,8 @@ const ordemDe = (h) => [...barraDe(h).matchAll(/data-(?:acao|campo)="([^"]+)"/g)
 
 // [barra do administrador, quantos botões do fim saem para quem só vê, permissão de ver, fileiras, o título e a frase que saíram]
 const PEDIDO = {
-  marcas: [['busca', 'inativas', 'atualizar', 'nova-marca'], 1, 'marcas', 2, /Marcas da operação/],
+  // M-556 (06/12/2026): "+ Incluir" (branco) no lugar do "+ Nova marca"; a barra da seleção fica à direita.
+  marcas: [['busca', 'inativas', 'atualizar', 'incluir'], 1, 'marcas', 2, /Marcas da operação/],
   redes: [['busca', 'todas-marcas', 'como-verificar', 'atualizar', 'nova-conta'], 1, 'redes_sociais', 2, /Como na planilha/],
   // M-444 (04/12/2026): saiu o menu de plataforma; entrou o Layout ▾; Arquivadas depois do Atualizar.
   // M-568 (06/12/2026): "+ Incluir" (branco) no lugar do "+ Nova conta"; a barra da seleção fica à direita.
@@ -233,10 +234,11 @@ const DICA = { marcas: 'buscar marca, domínio', redes: 'buscar marca, @conta, e
     await p.clicar('inativas')
     assert.deepEqual(await nomes(), ['Marca parada'])
     assert.match(await p.html(), /class="btn btn-sm h-7 py-0 btn-primary"[^>]*data-acao="inativas"[^>]*>[\s\S]*?Ativas/, 'ligado: cheio na cor do tema')
-    await p.clicar('nova-marca')
-    assert.equal(p.estado.showModal, true, '+ Nova marca abre a janela')
+    await p.clicar('incluir')
+    assert.equal(p.estado.showModal, true, '+ Incluir abre a janela do + Nova marca (M-556)')
     // INPI e Classe: o menu de caixinhas fora da moldura (no <body>), em todas as linhas, a última também.
-    const linhas = (await p.html()).match(/<tr class="h-8"[\s\S]*?<\/tr>/g)
+    const linhas = (await p.html()).match(/<tr class="h-8[^"]*"[\s\S]*?<\/tr>/g) // M-556: a linha clicável
+    assert.equal(linhas.length, 1, 'a linha das inativas')
     for (const l of linhas) assert.equal((l.match(/<popover-portal><popover-content>/g) || []).length, 2, 'INPI e Classe no <body>: a rolagem não corta')
     assert.doesNotMatch(p.template.slice(p.template.indexOf('<tbody>'), p.template.indexOf('</tbody>')), /class="absolute /, 'nenhum menu preso na célula')
   }

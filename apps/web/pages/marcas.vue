@@ -41,11 +41,30 @@
 // 32px, moldura com raio 4px, barra com botões btn-sm de 28px e busca de 28px com letra 14px.
 // M-414 (03/12/2026): o topo é o de Cadastros (CadastrosTopo): "Cadastros" em cima, sem o nome da
 // sub-aba; a barra numa linha, da esquerda: busca | Inativas | Atualizar | + Nova marca.
+// M-556 (Harry 06/12/2026, pedido do dono; regra 18 do PADRAO-ESTETICO): incluir e excluir como
+// Estoque › Produtos, com a peça comum da M-550 (composables/useSelecaoLote.ts,
+// components/SelecaoLote*.vue). Saiu a coluna Ações (lápis e lixeira de uma marca por vez): a
+// caixinha de seleção vem na 1ª coluna. Barra: busca | Inativas | Atualizar (limpa a seleção e relê)
+// | + Incluir (branco; a janela do "+ Nova marca", que sai) e, à direita, Selecionar todos |
+// Inativar (em Inativas, Ativar) | lixeira | "9 marcas · 0 selecionadas" ×. Quem pode: incluir e
+// Inativar/Ativar = marcas:edit (o "+ Nova marca" e o botão da coluna Ativo de hoje); lixeira =
+// marcas:delete. A seleção vale só para o que está na tela: a busca, Inativas/Ativas e o Atualizar
+// limpam. Inativar e Ativar perguntam numa janela com os nomes e gravam o estado pedido, fixo (a que
+// já estava nele volta "já estava inativa"/"já estava ativa" e sai da seleção). A lixeira abre
+// "Excluir selecionadas" com o que cada marca leva, do servidor ("1 rede social, 1 padrão de
+// e-mail"; o Excluir só liga quando chega), e o aviso de que é irreversível. As rotas de lote
+// (routers/marcas.py: excluir-varios, inativar-varios, ativar-varios) fazem em CADA marca a ação de
+// hoje; a que já não existe volta com o motivo e sai da seleção; a recusada segue marcada. Clicar na
+// linha abre a janela do lápis (só com marcas:edit, como o lápis de antes): a edição direto na
+// célula da Marca, Usuário, E-mail, Domínio .br, Domínio e Dono deu lugar à janela (os mesmos
+// campos). Continuam na célula, sem abrir a janela: a caixinha, a Senha (olho e copiar), os menus do
+// INPI e da Classe e o botão da coluna Ativo.
 import { apiErrMsg, MARCAS_ERROS } from '~/lib/apiError'
 import { isoToday } from '~/lib/date'
 import { fmtFone, type InpiStatus } from '~/lib/redesSociais'
-import { AlertCircle, Archive, Check, Copy, Eye, EyeOff, Loader2, Pencil, Plus, RefreshCw, Search, Trash2, Upload, X } from 'lucide-vue-next'
+import { AlertCircle, Archive, Check, Copy, Eye, EyeOff, Loader2, Plus, RefreshCw, Search, Trash2, Upload, X } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
+import { numeroLote, rotaDeLote, useSelecaoLote, type AcaoLote } from '~/composables/useSelecaoLote'
 
 definePageMeta({
   // M-148: sub-aba do grupo Cadastros, em /cadastros/marcas; o endereço antigo
@@ -91,23 +110,24 @@ type MarcaOut = {
   updated_at: string
 }
 
-// Campos de texto editáveis inline (clique simples). Senha e validade NÃO:
-// senha só pelo modal (mascarada), validade é <input type=date> no modal.
-// INPI e Classe abrem os menus de caixinhas (M-151 / M-152).
+// Colunas de texto (M-556: editadas na janela, aberta pelo clique na linha). INPI e Classe abrem
+// os menus de caixinhas na célula (M-151 / M-152).
 type TextField = 'nome' | 'usuario' | 'email' | 'dominio_br' | 'dominio' | 'dono_dominio'
-type EditField = TextField | 'inpi_status' | 'classes_inpi'
+type EditField = 'inpi_status' | 'classes_inpi'
 
 // Colunas na ordem da tela — thead, tbody e colspan saem daqui, então não
 // desalinham (padrão dos loops de cadastros/index.vue). `truncate` = célula
 // compacta com o texto inteiro no title.
 type Col =
   | { kind: 'text'; key: TextField; label: string; th?: string; truncate?: boolean }
-  | { kind: 'inpi' | 'classes' | 'senha' | 'validade' | 'ativo' | 'acoes'; key: string; label: string; th?: string }
+  | { kind: 'inpi' | 'classes' | 'senha' | 'validade' | 'ativo'; key: string; label: string; th?: string }
 
 // M-150: Marca | INPI | Classe | Usuário | Senha | E-mail | Domínio .br | Domínio | Dono |
 // Validade domínio | Ativo | (lápis/lixeira). Saíram Empresa, Site, Função, Tipo e Obs.
+// M-556: saiu a última (lápis/lixeira); antes de todas, a da caixinha de seleção (fora do COLS,
+// sem título). A Marca vai escrita à esquerda: deixou de ser a 1ª célula da linha.
 const COLS: Col[] = [
-  { kind: 'text', key: 'nome', label: 'Marca', th: 'min-w-[140px]' },
+  { kind: 'text', key: 'nome', label: 'Marca', th: 'min-w-[140px] text-left' },
   { kind: 'inpi', key: 'inpi_status', label: 'INPI', th: 'min-w-[110px]' },
   { kind: 'classes', key: 'classes_inpi', label: 'Classe', th: 'whitespace-nowrap' },
   { kind: 'text', key: 'usuario', label: 'Usuário', th: 'min-w-[120px]' },
@@ -118,8 +138,9 @@ const COLS: Col[] = [
   { kind: 'text', key: 'dono_dominio', label: 'Dono' },
   { kind: 'validade', key: 'dominio_validade', label: 'Validade domínio', th: 'whitespace-nowrap' },
   { kind: 'ativo', key: 'ativo', label: 'Ativo', th: 'w-16' },
-  { kind: 'acoes', key: 'acoes', label: '', th: 'w-20 whitespace-nowrap' },
 ]
+// As colunas da linha: a caixinha + as do COLS (o colspan de "carregando…" e de nenhuma marca).
+const TOTAL_COLUNAS = COLS.length + 1
 
 const { api } = useApi()
 const canEdit = useCan('marcas', 'edit')
@@ -286,22 +307,11 @@ function validadeClass(s: string | null): string {
   return ''
 }
 
-// =========================================================== inline edit
-// Padrão store-info.vue: clique abre input na célula (ring azul), Enter/blur
-// salva PATCH parcial, Esc cancela, flash verde 1,2 s ao salvar.
-
-const editing = ref<{ id: string; field: EditField } | null>(null)
-const editValue = ref<string>('')
-const editOriginal = ref<string>('')
-const editInputRef = ref<HTMLInputElement | HTMLSelectElement | null>(null)
-function setEditInputRef(el: any) {
-  if (el) editInputRef.value = el
-}
+// =========================================================== verde ao gravar
+// O verde de 1,2 s na célula que gravou (INPI e Classe, no menu da célula). M-556: a edição direto
+// na célula do texto (Marca, Usuário, E-mail, Domínio .br, Domínio, Dono) saiu — o clique na linha
+// abre a janela do lápis, com os mesmos campos.
 const flashed = ref<Set<string>>(new Set())
-
-function isEditing(id: string, field: EditField) {
-  return editing.value?.id === id && editing.value?.field === field
-}
 
 function isFlashed(id: string, field: EditField) {
   return flashed.value.has(`${id}::${field}`)
@@ -311,58 +321,6 @@ function flash(id: string, field: EditField) {
   const k = `${id}::${field}`
   flashed.value.add(k)
   setTimeout(() => flashed.value.delete(k), 1200)
-}
-
-async function startEdit(row: MarcaOut, field: TextField) {
-  if (!canEdit.value) return
-  editing.value = { id: row.id, field }
-  const raw = row[field]
-  const initial = raw == null ? '' : String(raw)
-  editValue.value = initial
-  editOriginal.value = initial
-  await nextTick()
-  const el = editInputRef.value
-  if (el) {
-    el.focus()
-    if ('select' in el) (el as HTMLInputElement).select?.()
-  }
-}
-
-function cancelEdit() {
-  editing.value = null
-  editValue.value = ''
-  editOriginal.value = ''
-}
-
-async function commitEdit() {
-  if (!editing.value) return
-  const { id, field } = editing.value
-  const raw = String(editValue.value ?? '').trim()
-  const changed = editValue.value !== editOriginal.value
-  // Fecha o input ANTES do PATCH: o input dispara Enter E blur — se o estado
-  // ficasse aberto até a resposta, o segundo evento mandaria um PATCH repetido.
-  cancelEdit()
-  if (!changed) return
-  const row = items.value.find((x) => x.id === id)
-  if (!row) return
-
-  // Só o campo mexido vai no corpo (M-150: nunca empresa, site, função, tipo nem obs).
-  const payload: Record<string, unknown> = {}
-  if (field === 'nome') {
-    // nome é obrigatório (schemas/marcas.py nome_required) — vazio não salva.
-    if (!raw) return
-    payload.nome = raw
-  } else {
-    payload[field] = raw || null
-  }
-
-  try {
-    const updated = await api<MarcaOut>(`/api/marcas/${id}`, { method: 'PATCH', body: payload })
-    applyRow(updated)
-    flash(id, field)
-  } catch (e: any) {
-    error.value = apiErrMsg(e, MARCAS_ERROS)
-  }
 }
 
 // =========================================================== INPI (M-151): menu de caixinhas
@@ -455,17 +413,66 @@ async function toggleAtivo(row: MarcaOut) {
   }
 }
 
-// =========================================================== delete
+// =========================================================== as marcadas (M-556)
+// A peça de seleção da M-550: as linhas são as da tela (a busca e a aba Ativas/Inativas de agora);
+// não guarda seleção. Cada ação manda as marcadas à rota de lote, que faz em CADA marca a ação de
+// hoje; depois relê a lista (as inativadas, ativadas e excluídas saem desta aba; a recusada segue
+// marcada).
+const SEM_PERMISSAO = 'Sem permissão'
+const rotaDasMarcas = (acao: string) => rotaDeLote<MarcaOut>({ api, url: `/api/marcas/${acao}`, idDe: (m) => m.id })
+const rotaExcluir = rotaDasMarcas('excluir-varios')
+// O conteúdo próprio da janela da lixeira (pedido do dono): o aviso de que não tem volta. A
+// pergunta de hoje ("Excluir a marca …?") é a frase; o detalhe de cada marca (o que ela leva) vem
+// do servidor, ao lado do nome.
+function avisoExcluir(itens: MarcaOut[]): string {
+  return itens.length === 1
+    ? 'Irreversível: apaga a marca, as redes sociais (com usuário e senha) e os padrões de e-mail dela. Para guardar os dados, use Inativar.'
+    : 'Irreversível: apaga as marcas, as redes sociais (com usuário e senha) e os padrões de e-mail delas. Para guardar os dados, use Inativar.'
+}
+// Inativar (nas Ativas) e Ativar (nas Inativas): o botão da coluna Ativo de hoje, nas marcadas.
+const acaoInativar: AcaoLote<MarcaOut> = {
+  chave: 'inativar',
+  rotulo: 'Inativar',
+  pode: canEdit,
+  dica: SEM_PERMISSAO,
+  lote: rotaDasMarcas('inativar-varios').lote,
+}
+const acaoAtivar: AcaoLote<MarcaOut> = {
+  chave: 'ativar',
+  rotulo: 'Ativar',
+  pode: canEdit,
+  dica: SEM_PERMISSAO,
+  lote: rotaDasMarcas('ativar-varios').lote,
+}
+const selecao = useSelecaoLote<MarcaOut>({
+  itens: filtered,
+  idDe: (m) => m.id,
+  nomeDe: (m) => m.nome,
+  singular: 'marca',
+  plural: 'marcas',
+  genero: 'a',
+  limparAo: [search, showInativas],
+  excluir: {
+    pode: canDelete,
+    dica: SEM_PERMISSAO,
+    detalhe: rotaExcluir.detalhe,
+    lote: rotaExcluir.lote,
+    frase: (l) => (l.length === 1 ? `Excluir a marca "${l[0].nome}"?` : `Excluir as ${numeroLote(l.length)} marcas marcadas?`),
+  },
+  extras: () => (showInativas.value ? [acaoAtivar] : [acaoInativar]),
+  aoTerminar: () => load(),
+})
 
-async function remove(row: MarcaOut) {
-  if (!confirm(`Excluir a marca "${row.nome}"?\n\nAs contas de redes sociais e os padrões de e-mail dessa marca são excluídos junto. Não dá pra desfazer.`)) return
-  try {
-    await api(`/api/marcas/${row.id}`, { method: 'DELETE' })
-    items.value = items.value.filter((x) => x.id !== row.id)
-    hideSenha(row.id)
-  } catch (e: any) {
-    error.value = apiErrMsg(e, MARCAS_ERROS)
-  }
+// O Atualizar limpa a seleção e relê.
+async function atualizar() {
+  selecao.limpar()
+  await load()
+}
+
+// Clicar na linha (menos a caixinha, a Senha, os menus do INPI e da Classe e o botão Ativo) abre a
+// janela do lápis; só com marcas:edit, como o lápis de antes.
+function abrirLinha(m: MarcaOut) {
+  if (canEdit.value && !showModal.value) openEdit(m)
 }
 
 // =========================================================== senha (tabela)
@@ -761,7 +768,10 @@ async function removeLogo() {
   <div class="space-y-4 lg:-mb-[3px]">
     <!-- M-414 (03/12/2026): o topo de Cadastros (components/CadastrosTopo.vue). Barra da esquerda:
          busca de 384 × 28px com a lupa (em tela menor, a largura que couber) | Inativas (ligado =
-         cheio na cor do tema) | Atualizar | + Nova marca. -->
+         cheio na cor do tema) | Atualizar | + Nova marca.
+         M-556: Atualizar (limpa a seleção e relê) | + Incluir (branco; a janela do "+ Nova marca",
+         que sai; como ele, só com marcas:edit) e, à direita, a barra da peça da M-550:
+         Selecionar todos | Inativar (em Inativas, Ativar) | lixeira | "9 marcas · 0 selecionadas" ×. -->
     <CadastrosTopo>
       <CadastrosSubAbas />
       <template #barra>
@@ -786,18 +796,31 @@ async function removeLogo() {
         >
           <Archive class="size-4 mr-1" /> {{ showInativas ? 'Ativas' : 'Inativas' }}
         </button>
-        <button type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="loading" data-acao="atualizar" @click="load">
+        <button type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="loading" data-acao="atualizar" @click="atualizar">
           <RefreshCw class="size-4 mr-1" :class="{ 'animate-spin': loading }" /> Atualizar
         </button>
-        <button v-if="canEdit" type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="showModal" data-acao="nova-marca" @click="openNew">
-          <Plus class="size-4 mr-1" /> Nova marca
+        <button v-if="canEdit" type="button" class="btn btn-sm h-7 py-0" :disabled="showModal" data-acao="incluir" @click="openNew">
+          <Plus class="size-4 mr-1" /> Incluir
         </button>
+        <SelecaoLoteBarra :selecao="selecao">
+          <!-- A lixeira: o aviso de que não tem volta (o Inativar e o Ativar não têm conteúdo próprio). -->
+          <template #janela="{ acao, itens }">
+            <p
+              v-if="acao?.chave === 'excluir'"
+              class="rounded border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+              data-aviso="irreversivel"
+            >{{ avisoExcluir(itens) }}</p>
+          </template>
+        </SelecaoLoteBarra>
       </template>
     </CadastrosTopo>
 
     <div v-if="error" class="rounded border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm text-destructive flex items-center gap-2">
       <AlertCircle class="h-4 w-4" /> {{ error }}
     </div>
+    <!-- M-556: o fim do Inativar, Ativar ou Excluir: "2 inativadas" e, em vermelho, as recusadas com
+         o motivo; as notas ("já estava inativa", "não encontrada") em cinza. -->
+    <SelecaoLoteResultado :selecao="selecao" />
 
     <!-- Células com recuo 6px 8px, linhas de 32px. Os menus do INPI e da Classe vão para o <body>
          (PopoverPortal): a moldura não os corta; o botão da célula é a âncora (o menu abre 6px
@@ -809,11 +832,14 @@ async function removeLogo() {
          alinhamento próprios das células, que venciam os comuns. Ficam o contorno azul de
          edição, o verde ao gravar, a validade vermelha/âmbar e os selos de Ativo.
          M-414 (03/12/2026): só a moldura muda — 13px abaixo da barra; a partir de 1024px rola por
-         dentro com o cabeçalho parado, até calc(100vh − 290px) e nunca menos de 240px. -->
+         dentro com o cabeçalho parado, até calc(100vh − 290px) e nunca menos de 240px.
+         M-556: a 1ª coluna é a da caixinha de seleção (32px, cabeçalho vazio); saiu a última (lápis
+         e lixeira). A Marca fica à esquerda (escrito: a .tabela-padrao põe só a 1ª célula). -->
     <div class="rounded border-[0.75px] overflow-x-auto lg:overflow-auto lg:max-h-[max(240px,calc(100vh-290px))]">
       <table class="tabela-padrao w-full text-sm border-collapse">
         <thead class="sticky top-0 z-10">
           <tr>
+            <th class="px-2 py-2 w-8" aria-label="Seleção" data-coluna="selecao"></th>
             <th
               v-for="col in COLS"
               :key="col.key"
@@ -824,44 +850,47 @@ async function removeLogo() {
         </thead>
         <tbody>
           <tr v-if="loading && !items.length">
-            <td :colspan="COLS.length" class="text-center py-6 text-xs text-muted-foreground">
+            <td :colspan="TOTAL_COLUNAS" class="text-center py-6 text-xs text-muted-foreground">
               <Loader2 class="inline h-4 w-4 animate-spin" /> carregando…
             </td>
           </tr>
           <tr v-else-if="!filtered.length">
-            <td :colspan="COLS.length" class="text-center py-8 text-xs text-muted-foreground">
+            <td :colspan="TOTAL_COLUNAS" class="text-center py-8 text-xs text-muted-foreground">
               nenhuma marca{{ showInativas ? ' inativa' : '' }}{{ search ? ' encontrada' : ' cadastrada' }}
             </td>
           </tr>
 
-          <tr v-for="row in filtered" :key="row.id" class="h-8" :data-marca="row.nome">
+          <!-- M-556: clicar na linha abre a janela do lápis (só com marcas:edit; pelo teclado, Tab até
+               a linha e Enter). A caixinha só marca; a Senha, os menus do INPI e da Classe e o botão
+               Ativo fazem o que faziam (nenhum deles abre a janela). -->
+          <tr
+            v-for="row in filtered"
+            :key="row.id"
+            class="h-8"
+            :class="{ 'cursor-pointer': canEdit }"
+            :tabindex="canEdit ? 0 : undefined"
+            :data-marca="row.nome"
+            @click="abrirLinha(row)"
+            @keydown.enter.self="abrirLinha(row)"
+          >
+            <td class="px-2 py-1 text-center" data-coluna="selecao" @click.stop>
+              <SelecaoLoteCaixa :selecao="selecao" :item="row" />
+            </td>
             <template v-for="col in COLS" :key="col.key">
-              <!-- texto editável inline (nome, usuário, e-mail, domínios, dono) -->
+              <!-- texto (nome, usuário, e-mail, domínios, dono): edita na janela (clique na linha) -->
               <td
                 v-if="col.kind === 'text'"
                 class="px-2 py-1.5"
                 :class="[
                   col.truncate ? 'max-w-[240px]' : '',
-                  canEdit ? 'cursor-pointer' : '',
-                  {
-                    'ring-2 ring-blue-500 ring-inset bg-background': isEditing(row.id, col.key),
-                    'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(row.id, col.key),
-                    'opacity-50': col.key === 'nome' && !row.ativo,
-                  },
+                  col.key === 'nome' ? 'text-left' : '',
+                  { 'opacity-50': col.key === 'nome' && !row.ativo },
                 ]"
                 :title="col.truncate ? (cell(row, col.key) || '') : (col.key === 'nome' ? row.slug : undefined)"
-                @click="!isEditing(row.id, col.key) && startEdit(row, col.key)"
+                :data-coluna="col.key"
               >
-                <input
-                  v-if="isEditing(row.id, col.key)"
-                  :ref="setEditInputRef"
-                  v-model="editValue" type="text"
-                  class="w-full text-xs bg-transparent outline-none"
-                  :class="col.key === 'nome' ? undefined : 'text-center'"
-                  @blur="commitEdit" @keydown.enter.prevent="commitEdit" @keydown.escape.prevent="cancelEdit"
-                />
                 <!-- Marca: miniatura do logo antes do nome (só quando tem; 20px para a linha ficar em 32px) -->
-                <span v-else-if="col.key === 'nome'" class="flex items-center gap-1.5">
+                <span v-if="col.key === 'nome'" class="flex items-center gap-1.5">
                   <img
                     v-if="row.has_logo"
                     :src="logoSrc(row)"
@@ -888,6 +917,7 @@ async function removeLogo() {
                   'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(row.id, 'inpi_status'),
                 }"
                 data-coluna="inpi"
+                @click.stop
               >
                 <PopoverRoot v-if="canEdit" :open="inpiAberto === row.id" @update:open="(v) => abrirInpi(row, v)">
                   <PopoverTrigger as-child>
@@ -934,6 +964,7 @@ async function removeLogo() {
                   'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(row.id, 'classes_inpi'),
                 }"
                 data-coluna="classes"
+                @click.stop
               >
                 <PopoverRoot v-if="canEdit" :open="classesAberto === row.id" @update:open="(v) => abrirClasses(row, v)">
                   <PopoverTrigger as-child>
@@ -977,8 +1008,9 @@ async function removeLogo() {
                 <span v-else>{{ classesTexto(row.classes_inpi) }}</span>
               </td>
 
-              <!-- senha: nunca inline; olho/copiar só com edit (GET /senha exige edit) -->
-              <td v-else-if="col.kind === 'senha'" class="px-2 py-1.5">
+              <!-- senha: nunca inline; olho/copiar só com edit (GET /senha exige edit). M-556: o clique
+                   aqui não abre a janela. -->
+              <td v-else-if="col.kind === 'senha'" class="px-2 py-1.5" data-coluna="senha" @click.stop>
                 <div class="flex items-center justify-center gap-1 group">
                   <span
                     class="truncate flex-1 text-center"
@@ -1019,8 +1051,9 @@ async function removeLogo() {
                 {{ fmtDate(row.dominio_validade) }}{{ validadeVencida(row.dominio_validade) ? ' (vencida)' : '' }}
               </td>
 
-              <!-- ativo: botão-pill do SegmentRow (toggle PATCH {ativo}) -->
-              <td v-else-if="col.kind === 'ativo'" class="px-2 py-1.5">
+              <!-- ativo: botão-pill do SegmentRow (toggle PATCH {ativo}). M-556: o clique aqui não abre a
+                   janela. -->
+              <td v-else-if="col.kind === 'ativo'" class="px-2 py-1.5" data-coluna="ativo" @click.stop>
                 <button
                   v-if="canEdit"
                   type="button"
@@ -1039,27 +1072,6 @@ async function removeLogo() {
                 </span>
               </td>
 
-              <!-- ações: lápis abre o modal, lixeira exclui (cascateia nas redes sociais e nos e-mails) -->
-              <td v-else-if="col.kind === 'acoes'" class="px-1 py-1 whitespace-nowrap">
-                <button
-                  v-if="canEdit"
-                  type="button"
-                  class="p-1 text-muted-foreground hover:text-foreground hover:bg-muted rounded"
-                  :title="`Editar ${row.nome}`"
-                  @click="openEdit(row)"
-                >
-                  <Pencil class="h-3 w-3" />
-                </button>
-                <button
-                  v-if="canDelete"
-                  type="button"
-                  class="p-1 text-destructive hover:bg-destructive/10 rounded"
-                  :title="`Excluir ${row.nome}`"
-                  @click="remove(row)"
-                >
-                  <Trash2 class="h-3 w-3" />
-                </button>
-              </td>
             </template>
           </tr>
         </tbody>
