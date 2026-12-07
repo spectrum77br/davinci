@@ -3040,16 +3040,19 @@ async function loadGrid() {
 const gradePronta = computed(() => !!grid.value && gridDepartamento.value === department.value)
 
 // Maps: pricing_product_id -> integer (stock or units sold)
+// M-548: no stockMap a linha sem número (saldo que o Estoque não sabe) fica de
+// fora — a célula mostra "—".
 const stockMap = ref<Record<string, number>>({})
 const salesMap7d = ref<Record<string, number>>({})
 const salesMap30d = ref<Record<string, number>>({})
-// Parcelas do Estoque (02/11/2026): no celular a coluna soma os lotes
-// (ci, pi, ra, sa, sp, cd); o balão da célula mostra de onde veio o número.
-// `peca` = a peça da linha (base no celular, SKU na mala/eletro), para a
-// Reposição item a item. `conjunto` = linha só de composição do Bling
-// (conjunto de mala, kit com acessório): ali a Reposição não se aplica.
-type ParteEstoque = { sku: string; estoque: number; peca?: string }
-type EstoqueDetalhe = { total: number; partes: ParteEstoque[]; conjunto?: boolean }
+// Parcelas do Estoque. M-548 (06/12/2026): o Disponível do Estoque › Produtos
+// (GET /api/pricing/estoque-vendas, uma leitura por aba): cada código soma ele
+// e as tags dele; o balão da célula mostra de onde veio o número.
+// `peca` = a peça da linha (a string da linha), para a Reposição item a item.
+// `conjunto` = linha só de kits (conjunto de mala, kit com acessório): ali a
+// Reposição não se aplica.
+type ParteEstoque = { sku: string; estoque: number | null; peca?: string }
+type EstoqueDetalhe = { total: number | null; partes: ParteEstoque[]; conjunto?: boolean }
 const stockPartes = ref<Record<string, ParteEstoque[]>>({})
 const stockConjunto = ref<Record<string, boolean>>({})
 const salesPecas30d = ref<Record<string, Record<string, number>>>({})
@@ -3074,20 +3077,16 @@ async function loadStockMap() {
   const temDados = estoqueDoDepartamento === dep && estoqueEstado.value === 'ok'
   if (!temDados) estoqueEstado.value = 'carregando'
   try {
-    const qs = dep ? `&department=${dep}` : ''
-    const r = await api<Record<string, number | EstoqueDetalhe>>(`/api/pricing/stock-map?detalhe=1${qs}`)
+    const qs = dep ? `?department=${dep}` : ''
+    const r = await api<Record<string, EstoqueDetalhe>>(`/api/pricing/estoque-vendas${qs}`)
     if (seq !== seqEstoque) return
     const totais: Record<string, number> = {}
     const partes: Record<string, ParteEstoque[]> = {}
     const conjunto: Record<string, boolean> = {}
     for (const [id, v] of Object.entries(r)) {
-      if (typeof v === 'number') {
-        totais[id] = v
-      } else {
-        totais[id] = Number(v.total) || 0
-        if (v.partes?.length) partes[id] = v.partes
-        if (v.conjunto) conjunto[id] = true
-      }
+      if (typeof v.total === 'number') totais[id] = v.total
+      if (v.partes?.length) partes[id] = v.partes
+      if (v.conjunto) conjunto[id] = true
     }
     stockMap.value = totais
     stockPartes.value = partes
@@ -3162,15 +3161,19 @@ function tituloVendas(estado: EstadoMapa, dias: number): string {
   return `Unidades vendidas nos últimos ${dias} dias (sem cancelados nem transferências internas; peça de kit conta)`
 }
 
+// M-548: "Disponível no Estoque: z0217 9" ou, com mais de uma parte,
+// "Disponível no Estoque, soma: a001.cd 200 + a001.ci 414 + … = 1782".
+const ESTOQUE_INDISPONIVEL = 'Estoque indisponível agora'
+
 function tituloEstoque(prodId: string): string {
   if (estoqueEstado.value === 'carregando') return 'carregando…'
-  if (estoqueEstado.value === 'erro') return 'O estoque não carregou — recarregue a tabela.'
+  if (estoqueEstado.value === 'erro') return ESTOQUE_INDISPONIVEL
   const partes = stockPartes.value[prodId]
-  const total = stockMap.value[prodId] ?? 0
-  if (!partes?.length) return `Estoque no Bling: ${total}`
-  if (partes.length === 1) return `Estoque no Bling: ${partes[0].sku} ${partes[0].estoque}`
-  const oQueSoma = department.value === 'celular' ? 'soma dos lotes' : 'soma dos SKUs da linha'
-  return `Estoque no Bling, ${oQueSoma}: ${partes.map((p) => `${p.sku} ${p.estoque}`).join(' + ')} = ${total}`
+  const total = stockMap.value[prodId]
+  if (total == null) return ESTOQUE_INDISPONIVEL
+  if (!partes?.length) return `Disponível no Estoque: ${total}`
+  if (partes.length === 1) return `Disponível no Estoque: ${partes[0].sku} ${partes[0].estoque ?? '—'}`
+  return `Disponível no Estoque, soma: ${partes.map((p) => `${p.sku} ${p.estoque ?? '—'}`).join(' + ')} = ${total}`
 }
 
 // ---------- Reposição (02/11/2026, tarefas do Eduardo)
@@ -3248,9 +3251,7 @@ const tituloPrazos = computed(() => {
   const quem = prazos.value?.pode_editar
     ? 'O mesmo prazo da tela Compras deste departamento: mudar aqui muda lá.'
     : 'O prazo é o da tela Compras; só quem edita Compras pode mudar.'
-  const estoque = department.value === 'celular'
-    ? 'soma dos lotes (ci, pi, ra, sa, sp, cd) no Bling'
-    : 'soma dos SKUs da linha no Bling'
+  const estoque = 'Disponível no Estoque (o mesmo de Estoque › Produtos), somando cada código da linha e as tags dele'
   const estado = prazosErro.value
     ? 'O prazo da Reposição não carregou — recarregue a página.'
     : !prazos.value
@@ -3303,6 +3304,8 @@ function calcularCelulaReposicao(prodId: string): ReposicaoCelula {
   const tr = prazos.value.tempo_reposicao
   if (prazoDias(tr) == null) return { tipo: 'sem_prazo' }
   if (stockConjunto.value[prodId]) return { tipo: 'conjunto' }
+  // M-548: linha sem número no Estoque (saldo desconhecido): sem conta.
+  if (stockMap.value[prodId] == null) return { tipo: 'erro' }
   const formula = textoFormulaReposicao(tr)
   const porEstoque = estoquePorPeca(prodId)
   const porVendas = salesPecas30d.value[prodId]
@@ -3356,7 +3359,7 @@ function tituloReposicao(prodId: string): string {
   if (c.tipo === 'erro') return 'Estoque, vendas ou o prazo da Reposição não carregaram — recarregue a tabela.'
   if (c.tipo === 'sem_prazo') return 'Sem prazo de reposição para este departamento (o prazo vem de Compras).'
   if (c.tipo === 'conjunto') {
-    return 'Linha de conjunto/kit (composição no Bling): a compra é feita pelos itens avulsos, que têm a Reposição na linha deles. Somar aqui contaria a mesma demanda duas vezes.'
+    return 'Linha de conjunto/kit (kit no Estoque): a compra é feita pelos itens avulsos, que têm a Reposição na linha deles. Somar aqui contaria a mesma demanda duas vezes.'
   }
   return c.titulo
 }
@@ -8511,7 +8514,7 @@ watch(department, async () => {
                   v-else-if="col.chave === 'estoque'"
                   class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-foreground z-30"
                   :style="estiloFixa('estoque')"
-                  title="Estoque no Bling. Celular: soma de todos os lotes do produto (ci, pi, ra, sa, sp e cd), sem kits e sem usados. Mala/eletro: o SKU de cada cor. Passe o mouse no número para ver as parcelas."
+                  title="Disponível no Estoque (o mesmo de Estoque › Produtos). Cada código da linha soma ele e as tags dele (.cd, .ci, .pi, .ra, .sa, .sp…); tamanho, voltagem e kit depois do ponto ficam separados. Kit: o Disponível do kit. Passe o mouse no número para ver as parcelas."
                 >Estoque</th>
                 <th v-else-if="col.chave === 'v7'" class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-foreground z-30" :style="estiloFixa('v7')" :title="tituloVendas('ok', 7)">7d</th>
                 <th v-else-if="col.chave === 'v30'" class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-foreground z-30" :style="estiloFixa('v30')" :title="tituloVendas('ok', 30)">30d</th>
@@ -8656,14 +8659,15 @@ watch(department, async () => {
                      M-198 (30/11/2026): letra preta em tudo (0, negativo, "—" e "…"
                      também). M-237 (02/12/2026): saíram o verde e o negrito; fundo
                      branco opaco (bg-background: a coluna é fixa). -->
-                <!-- Sticky: Estoque (soma dos lotes no celular; balão com as parcelas) -->
+                <!-- Sticky: Estoque (M-548: Disponível do Estoque, código + tags; balão com as parcelas;
+                     sem número = "—") -->
                 <td
                   v-else-if="col.chave === 'estoque'"
                   class="sticky bg-background px-1 py-1 text-center text-xs text-foreground z-10"
                   :style="estiloFixa('estoque')"
                   :title="tituloEstoque(prod.id)"
                 >
-                  {{ estoqueEstado === 'carregando' ? '…' : estoqueEstado === 'erro' ? '—' : stockMap[prod.id] ?? 0 }}
+                  {{ estoqueEstado === 'carregando' ? '…' : estoqueEstado === 'erro' ? '—' : stockMap[prod.id] ?? '—' }}
                 </td>
                 <!-- Sticky: 7d sales -->
                 <td

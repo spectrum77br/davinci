@@ -2573,6 +2573,54 @@ async def get_stock_map(
     return detalhado if detalhe else out
 
 
+@router.get("/estoque-vendas")
+async def get_estoque_vendas(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_permission("tabela_precos", "view"))],
+    department: Annotated[str | None, Query()] = None,
+) -> dict[str, dict]:
+    """M-548 (dono, 06/12/2026): a coluna Estoque da tela Vendas com o Disponível do Estoque ›
+    Produtos (regras em services/pricing/estoque_vendas.py).
+
+    {pricing_product_id: {"total": número ou null, "partes": [{"sku", "estoque", "peca"}, ...],
+    "conjunto": bool}} — o formato do /stock-map?detalhe=1; `total` null = algum saldo que o
+    ERP não sabe (a tela mostra "—"). Uma leitura do ERP para a aba inteira. ERP sem resposta:
+    503 `estoque_indisponivel` (nunca um número velho). O /stock-map continua lendo
+    products.stock para quem ainda o chama."""
+    from app.services.estoque_movimentacao import ErpForaError
+    from app.services.pricing import estoque_vendas
+    from app.services.sku_tag_envio import tags_de_envio
+
+    _, leaves_by_id, root_id_by_slug = await _segment_index(session)
+    stmt = select(PricingProduct).where(user_scope(PricingProduct, user))
+    if department:
+        if root_id_by_slug.get(department) is None:
+            raise HTTPException(400, detail={"code": "invalid_department"})
+        leaf_ids = [lid for lid, (rs, _pt) in leaves_by_id.items() if rs == department]
+        stmt = stmt.where(PricingProduct.segment_id.in_(leaf_ids))
+    pricing_rows = (await session.execute(stmt)).scalars().all()
+    if not pricing_rows:
+        return {}
+
+    tags = await tags_de_envio(session)
+    try:
+        indice = await estoque_vendas.ler_indice(tags)
+    except ErpForaError:
+        logger.warning("pricing.estoque_vendas.erp_fora", department=department)
+        raise HTTPException(503, detail={"code": "estoque_indisponivel"}) from None
+
+    out = {str(pp.id): estoque_vendas.estoque_da_linha(indice, pp.sku) for pp in pricing_rows}
+    logger.info(
+        "pricing.estoque_vendas",
+        user_id=str(user.id),
+        department=department,
+        pricing_products=len(pricing_rows),
+        codigos_no_estoque=len(indice.por_codigo),
+        com_partes=sum(1 for linha in out.values() if linha["partes"]),
+    )
+    return out
+
+
 @router.get("/sales-map")
 async def get_sales_map(
     session: Annotated[AsyncSession, Depends(get_session)],
