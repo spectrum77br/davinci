@@ -141,7 +141,7 @@ def test_simular_nao_grava_e_mostra_o_relatorio(tmp_path, erp, monkeypatch):
     dv = Davinci()
     dv.pedido(1, "6", itens=(("a1", 1),), criado_em=ANTIGO, numero="301")
     dv.pedido(2, "21", itens=(("a1", 2),), criado_em=ANTIGO, numero="302")  # partida igual
-    dv.pedido(3, "21", itens=(("a2", 5),), numero="303")  # criado depois, em 21: regra e
+    dv.pedido(3, "15", itens=(("a2", 5),), numero="303")  # criado depois, fora de 6, 21 e 83962
     dv.pedido(4, "6", itens=(("a2", 1),), numero="304")
     dv.troca(4, 6, 15)  # Retornar reserva: saiu
     dv.pedido(5, "83962", itens=(("b9", 2), ("x.us", 1)), criado_em=ANTIGO, numero="305")

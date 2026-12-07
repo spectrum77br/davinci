@@ -719,7 +719,13 @@ def test_replay_do_pedido_partida_regra_e_e_copia():
     antigo = {"situacao": "21", "criado_em": "2026-11-01T00:00:00+00:00"}
     novo = {"situacao": "21", "criado_em": "2026-12-05T00:00:00+00:00"}
     assert rp.replay_pedido(antigo, [], q, INICIO)["viva"] is True  # partida 21 de antes
-    assert rp.replay_pedido(novo, [], q, INICIO)["viva"] is False  # D3: criado depois, só em 6
+    # 07/12/2026: criado depois do histórico e lido já em Em digitação parte vivo, como no Bling
+    # (até então a regra e, D3, só deixava partir vivo em Em aberto).
+    assert rp.replay_pedido(novo, [], q, INICIO)["viva"] is True
+    fora = {"situacao": "15", "criado_em": "2026-12-05T00:00:00+00:00"}
+    assert rp.replay_pedido(fora, [], q, INICIO)["viva"] is False  # fora de 6, 21 e 83962
+    chegou_em_21 = [{"id": 9, "de": 21, "para": 83962, "quando": "2026-12-05T10:00:00+00:00"}]
+    assert rp.replay_pedido(novo, chegou_em_21, q, INICIO, MARCO)["viva"] is True
     linhas = [
         {"id": 1, "de": 6, "para": 15, "quando": "2026-12-05T10:00:00+00:00"},
         {"id": 2, "de": 9, "para": 6, "quando": "2026-12-05T11:00:00+00:00"},
@@ -1288,18 +1294,37 @@ def test_inativa_com_caixinha_sai_e_sem_viva_nao_mexe(erp, cena):
     assert reservado(erp, "a1") == 0 and eventos(erp, 1037)[-1]["efeito"] == "sem_viva"
 
 
-def test_regra_e_chega_em_outra_situacao_nao_reserva(erp, cena):
+def test_pedido_novo_ja_em_digitacao_reserva_como_no_bling(erp, cena):
+    """07/12/2026 (Marco: "corrige as reservas"): 312983 e 312988 chegaram ao DaVinci já em Em
+    digitação, sem troca no histórico; o Bling segurava o estoque deles e aqui não nascia nada (a
+    regra e, D3, só fazia nascer em Em aberto): o Disponível saía 1 acima do Bling."""
     dv = cena
-    dv.pedido(1040, "21")  # novo em Em digitação
+    dv.pedido(1040, "21")  # novo já em Em digitação, sem linha no histórico
     rodar(erp, dv)
-    assert reservado(erp, "a1") == 0 and livro(erp, 1040) is None
-    dv.troca(1040, 21, 6)
+    linha = livro(erp, 1040)
+    assert reservado(erp, "a1") == 1 and linha["estado"] == "viva"
+    assert (linha["nasceu_origem"], linha["situacao"]) == ("novo", "21")
+    assert linha["nasceu_troca"] == "pedido novo já em Em digitação"
+    rodar(erp, dv)  # a rodada seguinte não nasce de novo
+    assert reservado(erp, "a1") == 1
+    dv.troca(1040, 21, 6)  # volta para Em aberto: continua 1, nunca em dobro
     rodar(erp, dv)
     assert reservado(erp, "a1") == 1
+    dv.pedido(1042, "15")  # novo fora de Em aberto, Em digitação e Verificar Cancelamento
+    rodar(erp, dv)
+    assert reservado(erp, "a1") == 1 and livro(erp, 1042) is None
+    dv.pedido(1043, "21", itens=(("a2", 2),))
+    dv.troca(1043, 21, 12)  # 1ª linha de pedido não visto, já em digitação: nasce e sai
+    rodar(erp, dv)
+    assert reservado(erp, "a2") == 0 and livro(erp, 1043) is None
+    dv.pedido(1044, "21", itens=(("a2", 3),))
+    dv.troca(1044, 21, 83953)  # 1ª linha de pedido não visto, sem caixinha: nasceu em digitação
+    rodar(erp, dv)
+    assert reservado(erp, "a2") == 3 and livro(erp, 1044)["nasceu_origem"] == "novo"
     dv.pedido(1041, "6", itens=(("a2", 1),))
     dv.troca(1041, 6, 21)  # 1ª linha de pedido não visto: nasceu em Em aberto
     rodar(erp, dv)
-    assert reservado(erp, "a2") == 1 and livro(erp, 1041)["nasceu_origem"] == "novo"
+    assert reservado(erp, "a2") == 4 and livro(erp, 1041)["nasceu_origem"] == "novo"
 
 
 def test_acerto_pela_situacao_do_davinci_em_15_minutos(erp, cena):
@@ -1657,7 +1682,7 @@ def test_correcao_grava_substitui_o_parado_e_desfaz(erp, monkeypatch):
     dv.pedido(2, "6", itens=(("a2", 1),))
     dv.troca(2, 6, 15)
     dv.pedido(3, "21", criado_em="2026-11-01T00:00:00+00:00", numero="303")
-    dv.pedido(4, "21", itens=(("a2", 5),))  # criado depois do histórico em 21: regra e
+    dv.pedido(4, "21", itens=(("a2", 5),))  # criado depois do histórico, já em 21: parte vivo
     dv.pedido(5, "6", itens=(("a2", 1),), criado_em="2026-11-01T00:00:00+00:00")
     dv.troca(5, 6, 83957)  # sem linha, 2 menores: continua (a regra antiga tirava)
     with erp.connection() as db:
@@ -1667,10 +1692,10 @@ def test_correcao_grava_substitui_o_parado_e_desfaz(erp, monkeypatch):
         1: True,
         2: False,
         3: True,
-        4: False,
+        4: True,
         5: True,
     }
-    assert d["alvo"]["a1"] == 2 and d["alvo"]["a2"] == 1
+    assert d["alvo"]["a1"] == 2 and d["alvo"]["a2"] == 6
     assert "demo.kit" not in d["alvo"]
     assert d["calculo"]["carga_m543_em"] == MARCO
     assert d["caixinhas"]["por_fonte"] == {"copia": 1, "sem_caminho": 1}
@@ -1684,9 +1709,9 @@ def test_correcao_grava_substitui_o_parado_e_desfaz(erp, monkeypatch):
         feitos = rp.gravar_lotes(erp, g, "teste")
         rp.ligar_gravacao(erp, g, d["calculo"], "teste")
         resumo = rp.rodada(erp, dv, trava_tomada=True, agora=T0, schema="davinci")
-    assert feitos == {"codigos": 2, "zerados": 2, "linhas": 3}
+    assert feitos == {"codigos": 2, "zerados": 2, "linhas": 4}
     assert resumo["comandos"] == 0  # as mesmas linhas não somam
-    assert saldo(erp, "a1") == (5, 2) and saldo(erp, "a2") == (5, 1)
+    assert saldo(erp, "a1") == (5, 2) and saldo(erp, "a2") == (5, 6)
     assert [r for r in reservas(erp, "a1") if r[1] != "Espelho do Bling"] == [
         (-2, "M-540: tira o Reservado parado (era 2)"),
         (1, "Reserva pedido 1"),
@@ -1896,3 +1921,75 @@ def test_pedido_fake_trocado_por_fake_fake_solta_o_produto_de_verdade(erp, cena)
     rodar(erp, dv)
     assert reservado(erp, "a2") == 0 and pecas(erp, 1091) == {}
     assert reservas(erp, "a2")[-1] == (-1, "Reserva pedido 312901 saiu: a2 → item tirado do pedido")
+
+
+# --------------------------------------------------------------- soltar à mão (07/12/2026)
+
+
+def test_soltar_a_mao_a_reserva_presa_de_pedido_que_a_origem_nao_segura(erp, cena, capsys):
+    """07/12/2026 (Marco: "corrige as reservas"): 15 pedidos velhos, abertos só no espelho do
+    DaVinci (excluídos ou cancelados no Bling), seguravam 31 peças aqui."""
+    from app.erp_local import reserva_pedidos_soltar as soltar
+
+    dv = cena
+    antigo = "2025-09-10T00:00:00+00:00"
+    dv.pedido(1900, "21", itens=(("a1", 2),), criado_em=antigo, numero="214902")
+    dv.pedido(1901, "6", itens=(("a2", 1),), numero="274318")
+    dv.pedido(1902, "6", itens=(("a2", 1),), numero="313000")  # vivo de verdade: fica
+    rodar(erp, dv)
+    assert reservado(erp, "a1") == 2 and reservado(erp, "a2") == 2
+    motivo = "não existe mais no Bling"
+    # Sem gravar: só o plano.
+    r = soltar.soltar(erp, "214902, 274318,999999", motivo, "Marco")
+    assert (r["gravado"], r["soltam"], r["pecas"]) == (False, 2, "3")
+    assert [(i["numero"], i["solta"]) for i in r["pedidos"]] == [
+        ("214902", True),
+        ("274318", True),
+        ("999999", False),
+    ]
+    assert r["pedidos"][0]["pecas"] == {"a1": "2"}
+    assert reservado(erp, "a1") == 2 and reservado(erp, "a2") == 2
+    # Gravando: saem as duas, o pedido vivo de verdade fica.
+    r = soltar.soltar(erp, ["214902", "274318", "999999"], motivo, "Marco", gravar=True)
+    assert (r["gravado"], r["soltam"], r["pecas"]) == (True, 2, "3")
+    assert r["recusados"] == [] and r["invariante"] == []
+    assert reservado(erp, "a1") == 0 and reservado(erp, "a2") == 1
+    texto = "não existe mais no Bling (solta à mão por Marco)"
+    linha = livro(erp, 1900)
+    assert (linha["estado"], linha["situacao"]) == ("saiu", "21")  # a situação conhecida fica
+    assert (linha["saiu_origem"], linha["saiu_troca"]) == ("conferencia", texto)
+    assert reservas(erp, "a1")[-1] == (-2, "Reserva pedido 214902 saiu: " + texto)
+    assert pecas(erp, 1900) == {} and pecas(erp, 1902) == {"a2": "1"}
+    # O espelho continua parado: o motor não faz nascer de novo, nem pelos 15 min da conferência.
+    for minutos in (1, 20, 40):
+        rodar(erp, dv, agora=T0 + timedelta(minutes=minutos))
+    assert reservado(erp, "a1") == 0 and reservado(erp, "a2") == 1
+    assert livro(erp, 1900)["estado"] == "saiu"
+    # De novo: nada a soltar.
+    r = soltar.soltar(erp, "214902", motivo, "Marco", gravar=True)
+    assert r["soltam"] == 0 and "sem reserva viva" in r["pedidos"][0]["porque"]
+    # O espelho acerta depois (Cancelado): o motor segue a troca sem erro e sem mexer no saldo.
+    dv.troca(1901, 6, 12)
+    rodar(erp, dv, agora=T0 + timedelta(minutes=41))
+    assert reservado(erp, "a2") == 1 and pendente(erp, 1901) is None
+    # Pela linha de comando, sem --gravar, só mostra.
+    args = ["--database", str(erp.database), "--pedidos", "313000", "--motivo", motivo]
+    assert soltar.main([*args, "--quem", "Marco"]) == 0
+    assert json.loads(capsys.readouterr().out)["pecas"] == "1"
+    assert reservado(erp, "a2") == 1
+
+
+def test_soltar_a_mao_recusa_sem_motivo_sem_pedido_e_com_a_chave_fora_de_ligada(erp, cena):
+    from app.erp_local import reserva_pedidos_soltar as soltar
+
+    dv = cena
+    dv.pedido(1910, "6", numero="274350")
+    rodar(erp, dv)
+    for pedidos, motivo, quem in (("", "m", "q"), ("274350", " ", "q"), ("274350", "m", "")):
+        with pytest.raises(ERPError):
+            soltar.soltar(erp, pedidos, motivo, quem, gravar=True)
+    rp.pausar(erp, "teste")
+    with pytest.raises(ERPError) as recusa:
+        soltar.soltar(erp, "274350", "cancelado no Bling", "Marco", gravar=True)
+    assert recusa.value.code == "reserva_desligada"
+    assert reservado(erp, "a1") == 1 and livro(erp, 1910)["estado"] == "viva"

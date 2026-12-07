@@ -52,16 +52,17 @@ log = logging.getLogger("erp.reserva")
 
 DEPOT = "geral"
 EM_ABERTO = "6"
-# Em aberto, Em digitação e Verificar Cancelamento: a correção parte viva nelas (pedido de antes do
-# histórico, "partida igual") e o relatório não aponta reserva viva nelas. Regra g da M-544: nem
-# em destino de linha com Lançar reserva (`vivas_ok`).
+# Em aberto, Em digitação e Verificar Cancelamento: o pedido parte vivo nelas ("partida igual": o
+# de antes do histórico e, desde 07/12/2026, o lido novo já numa delas) e o relatório não aponta
+# reserva viva nelas. Regra g da M-544: nem em destino de linha com Lançar reserva (`vivas_ok`).
 VIVAS_FIXAS = frozenset({"6", "21", "83962"})
 # De onde vieram as caixinhas de uma decisão (`reserva_pedidos_eventos.fonte`, item 4.3):
 # copia = a cópia gravada com a troca (a partir do marco da carga da M-543); derivada = cópia
 # antiga ou da janela 0585 → carga (destino Em aberto lança; Estornar/Lançar estoque retorna);
 # quadro = a linha do quadro atual (troca sem cópia); caminho = o menor caminho único (regra d);
 # sem_caminho = nenhum ou vários menores caminhos; autolaco = de igual a para; sem_de = 1ª leitura
-# sem situação de antes; novo = pedido lido novo já em Em aberto.
+# sem situação de antes; novo = pedido lido novo já em Em aberto, Em digitação ou Verificar
+# Cancelamento (`VIVAS_FIXAS`).
 FONTES = ("copia", "derivada", "quadro", "caminho", "sem_caminho", "autolaco", "sem_de", "novo")
 ESTADOS = ("desligada", "ligada", "pausada")
 COMMANDS = (
@@ -688,9 +689,11 @@ def replay_pedido(pedido, linhas, quadro, inicio_historico, marco=None, nomes=No
     pedido segurado, item 4.4 passo 2). A mesma decisão da 1ª aplicação pelo motor.
 
     Partida: o `de` da 1ª linha (por quando, id) ou, sem linha, a situação de hoje. Viva na
-    partida: pedido de antes do histórico (`criado_em < inicio_historico`) se a partida é Em aberto,
-    Em digitação ou Verificar Cancelamento ("partida igual"); pedido criado depois, só em Em aberto
-    (regra e, D3). Depois, linha a linha: se o `de` difere do `para` da anterior, aplica antes a
+    partida: se a partida é Em aberto, Em digitação ou Verificar Cancelamento ("partida igual"),
+    seja o pedido de antes do histórico ou criado depois. Até 07/12/2026 o criado depois só partia
+    vivo em Em aberto (regra e, D3): o pedido que o DaVinci lia pela 1ª vez já em Em digitação
+    (312983 e 312988 naquele dia) ficava sem reserva aqui e com reserva no Bling, e o Disponível
+    saía 1 acima. Depois, linha a linha: se o `de` difere do `para` da anterior, aplica antes a
     troca perdida pelo quadro atual (D23); depois a própria linha, com a cópia das caixinhas DELA
     (`caixinhas_da_troca` com o `marco` da carga da M-543). Não aplica a diferença entre o último
     `para` e a situação de hoje (isso é do motor, com os 15 min).
@@ -707,7 +710,7 @@ def replay_pedido(pedido, linhas, quadro, inicio_historico, marco=None, nomes=No
     partida = _de(ordem[0]) if ordem else _sit(pedido.get("situacao"))
     criado, inicio = _instante(pedido.get("criado_em")), _instante(inicio_historico)
     antes_do_historico = inicio is None or criado is None or criado < inicio
-    viva = partida in VIVAS_FIXAS if antes_do_historico else partida == EM_ABERTO
+    viva = partida in VIVAS_FIXAS
     troca = f"partida: {nome_da_situacao(partida, nomes)}" if viva else None
     troca_hist, troca_em = None, None
     anterior, por_linha, alertas, caminhos, perdidas = partida, [], [], [], 0
@@ -828,9 +831,7 @@ def replay_antigo(pedido, linhas, quadro_antigo, inicio_historico) -> bool:
         ),
     )
     partida = _de(ordem[0]) if ordem else _sit(pedido.get("situacao"))
-    criado, inicio = _instante(pedido.get("criado_em")), _instante(inicio_historico)
-    antes_do_historico = inicio is None or criado is None or criado < inicio
-    viva = partida in VIVAS_FIXAS if antes_do_historico else partida == EM_ABERTO
+    viva = partida in VIVAS_FIXAS  # a mesma partida de `replay_pedido`
     anterior = partida
     for linha in ordem:
         de, para = _de(linha), _para(linha)
@@ -1886,8 +1887,9 @@ class _Rodada:
                 anterior = _sit(r.get("anterior_para"))
                 conhecida = livro["situacao"] if livro else anterior
                 passos_, perdida, perdida_ef, novo = [], None, None, False
-                if livro is None and anterior is None and de == EM_ABERTO:
-                    # Regra a: o pedido foi lido novo já em Em aberto (1ª linha, de = 6).
+                if livro is None and anterior is None and de in VIVAS_FIXAS:
+                    # Regra a: o pedido foi lido novo já em Em aberto (1ª linha, de = 6) ou, desde
+                    # 07/12/2026, já em Em digitação ou Verificar Cancelamento.
                     passos_.append(Efeito("nasce", fonte="novo"))
                     novo = True
                 elif conhecida is not None and de is not None and conhecida != de:
@@ -1945,27 +1947,35 @@ class _Rodada:
             )
             self.resumo["linhas"] += 1
 
-    # -- passo 4: os novos já em Em aberto, sem linha no histórico
+    # -- passo 4: os novos já em Em aberto, Em digitação ou Verificar Cancelamento, sem linha no
+    # histórico
     def novos(self, no_livro):
         for bid, pedido in self.pedidos.items():
+            sit = _sit(pedido.get("situacao"))
             if (
-                _sit(pedido.get("situacao")) != EM_ABERTO
+                sit not in VIVAS_FIXAS
                 or pedido.get("primeiro")
                 or bid in no_livro
                 or bid in self.segurados
             ):
                 continue
 
-            def montar(db, livro, bid=bid, pedido=pedido):
+            def montar(db, livro, bid=bid, pedido=pedido, sit=sit):
                 if livro is not None:
                     return None
+                # 07/12/2026: o pedido que chega ao DaVinci já em Em digitação (ou Verificar
+                # Cancelamento), sem passar por Em aberto, não tem troca no histórico; no Bling ele
+                # segura o estoque, então nasce aqui também.
+                texto = "pedido novo em Em aberto"
+                if sit != EM_ABERTO:
+                    texto = f"pedido novo já em {self.nome(sit)}"
                 troca = {
                     "origem": "novo",
                     "hist_id": None,
                     "de": None,
-                    "para": EM_ABERTO,
+                    "para": sit,
                     "quando": pedido.get("criado_em"),
-                    "texto": "pedido novo em Em aberto",
+                    "texto": texto,
                     "fonte": "novo",
                     "efeito": "nasce",
                 }
