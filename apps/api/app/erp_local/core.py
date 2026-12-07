@@ -159,6 +159,7 @@ class LocalERP:
     def __init__(self, database: str | Path):
         from app.erp_local import (
             access,
+            baixa_pedidos,
             bank_statements,
             bling_compat,
             cash_refunds,
@@ -250,6 +251,7 @@ class LocalERP:
                 + stock_allocation.SCHEMA
                 + order_items.SCHEMA
                 + reserva_pedidos.SCHEMA
+                + baixa_pedidos.SCHEMA
             )
             version = db.execute("SELECT version FROM erp_local_meta").fetchone()
             if version and version[0] != 1:
@@ -309,12 +311,14 @@ class LocalERP:
 
         ensure_accounts(self, db)
         ensure_schedules(db)
-        from app.erp_local import reserva_pedidos
+        from app.erp_local import baixa_pedidos, reserva_pedidos
 
         # M-540 (06/12/2026): the reservation by the orders writes no listing preview
         # (stock_intents): ~900 thousand rows a day while the channels are in shadow mode. The day
         # they leave it, the preview has to be computed again or this exception taken out.
-        if kind not in reserva_pedidos.SEM_PREVIA:
+        # 07/12/2026: neither does the physical exit by the orders (baixa_pedidos), for the same
+        # reason.
+        if kind not in reserva_pedidos.SEM_PREVIA and kind not in baixa_pedidos.SEM_PREVIA:
             capture_stock_changes(self, db, operation_key)
         from app.erp_local.bling_compat import capture_events, capture_stock_events
 
@@ -579,6 +583,11 @@ class LocalERP:
 
         if kind in reserva_pedidos.COMMANDS:
             return reserva_pedidos.apply(self, db, key, kind, p)
+
+        from app.erp_local import baixa_pedidos
+
+        if kind in baixa_pedidos.COMMANDS:
+            return baixa_pedidos.apply(self, db, key, kind, p)
 
         if kind in {
             "catalog.follow.add",

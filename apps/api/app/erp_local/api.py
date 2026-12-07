@@ -1547,6 +1547,17 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
                 },
                 status_code=403,
             )
+        from app.erp_local import baixa_pedidos
+
+        # 07/12/2026: the same for the physical exit by the orders (baixa_pedidos).
+        if body.kind in baixa_pedidos.COMMANDS:
+            return JSONResponse(
+                {
+                    "code": "comando_interno",
+                    "message": "A baixa pelos pedidos só é gravada pelo próprio ERP.",
+                },
+                status_code=403,
+            )
         # Behind the gate, the proxy says who is acting; a direct request cannot claim that.
         forwarded = request.headers.get("x-erp-actor")
         actor = forwarded if forwarded and os.environ.get("ERP_TRUST_PROXY") == "1" else None

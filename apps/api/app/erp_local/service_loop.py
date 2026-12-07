@@ -904,6 +904,64 @@ def start_reserva_loop(database, every):
     return thread
 
 
+# 07/12/2026: the physical exit by the orders (baixa_pedidos.rodada). Every minute, its own thread
+# and its own read-only connection to DaVinci: with the key on (and the Estoque's bridge cut), an
+# order that leaves ("Lançar estoque") takes its parts out of the Físico and one whose stock is
+# returned ("Estornar estoque") puts them back. With the key off (as it is born) it only reads
+# baixa_pedidos_meta and sleeps. A failed round waits longer each time, as the reservation's.
+BAIXA_EVERY = 60.0
+BAIXA_TIMEOUT = 20.0
+
+
+def _baixa_news(report, last):
+    """A round worth a line: something launched, or the held orders changed."""
+    return bool(report.get("baixas") or report.get("voltas") or report.get("parada")) or (
+        report.get("segurados") != (last or {}).get("segurados")
+    )
+
+
+def baixa_loop(database, every=BAIXA_EVERY, *, reader=None, stop=None, erp=None, rounds=None):
+    """The loop of the physical exit by the orders (see BAIXA_EVERY). `rounds` and `stop` are for
+    the tests."""
+    from app.erp_local import baixa_pedidos, bling_mirror
+
+    stop = stop or threading.Event()
+    last_warn, last, done, failures = None, None, 0, 0
+    while not stop.is_set() and (rounds is None or done < rounds):
+        started = time.monotonic()
+        done += 1
+        try:
+            if erp is None:
+                erp = LocalERP(database)
+            if reader is None:
+                reader = bling_mirror.OwnReader(BAIXA_TIMEOUT, nome="erp-baixa-pedidos")
+            report = baixa_pedidos.rodada(erp, reader)
+            if done == 1 or _baixa_news(report, last):
+                log.info("rodada do físico pelos pedidos %s", dumps(report)[:2000])
+            last, failures = report, 0
+        except Exception as error:  # noqa: BLE001 - the robot goes on; the next round tries again
+            failures += 1
+            if last_warn is None or time.monotonic() - last_warn >= RESERVA_WARN_EVERY:
+                last_warn = time.monotonic()
+                log.warning("rodada do físico pelos pedidos não feita: %s", type(error).__name__)
+        if failures:
+            stop.wait(min(RESERVA_FAIL_WAIT_MAX, RESERVA_FAIL_WAIT * 2 ** (failures - 1)))
+        else:
+            stop.wait(max(0.0, every - (time.monotonic() - started)))
+
+
+def start_baixa_loop(database, every):
+    """The thread of the physical exit by the orders, only where DaVinci is read on the server
+    (ERP_READ_TRANSPORT local) and with --baixa-every above 0. Returns the thread, or None."""
+    if every <= 0 or os.environ.get("ERP_READ_TRANSPORT") != "local":
+        return None
+    thread = threading.Thread(
+        target=baixa_loop, args=(database, every), name="rodada-do-fisico", daemon=True
+    )
+    thread.start()
+    return thread
+
+
 def arguments(argv=None):
     parser = argparse.ArgumentParser(description="Recepção contínua das lojas")
     parser.add_argument("--database", required=True, type=Path)
@@ -922,6 +980,12 @@ def arguments(argv=None):
         type=float,
         default=RESERVA_EVERY,
         help="Rodada da reserva pelos pedidos (M-540), em segundos (0 desliga a thread)",
+    )
+    parser.add_argument(
+        "--baixa-every",
+        type=float,
+        default=BAIXA_EVERY,
+        help="Rodada do físico pelos pedidos, em segundos (0 desliga a thread)",
     )
     return parser.parse_args(argv)
 
@@ -975,6 +1039,10 @@ def main():
         log.info("rodada de reserva a cada %s s", args.reserva_every)
     else:
         log.info("rodada de reserva sem thread (--reserva-every %s)", args.reserva_every)
+    if start_baixa_loop(args.database, args.baixa_every):
+        log.info("rodada do físico pelos pedidos a cada %s s", args.baixa_every)
+    else:
+        log.info("rodada do físico pelos pedidos sem thread (--baixa-every %s)", args.baixa_every)
     rounds, checked_on, previewed_on, last_full = 0, None, None, None
     reread, copies = {}, {}
     while True:

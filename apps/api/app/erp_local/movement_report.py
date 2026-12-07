@@ -19,6 +19,11 @@ from app.erp_local.core import ERPError
 BRASILIA = ZoneInfo("America/Sao_Paulo")
 OPENING = "saldo e reserva de abertura"
 SALE = "envio"  # a sale's link to the exit it made (bling_mirror.attribute)
+# 07/12/2026: an order whose stock was returned (baixa_pedidos, "Estornar estoque"). DaVinci's
+# detail explains only the sources it knows, so the entry goes out as one made by hand, with the
+# order in the note; the link itself keeps "estorno". The same for the entry an exchange order makes
+# (an item with a negative quantity): it is the order's "envio" link on a posting that goes up.
+RETURN = "estorno"
 PERIOD = ("periodo", "Período inválido.", 422)
 # created_at is UTC text (erp.now()): a day more on each bound keeps the text order safe, the
 # exact window is checked on the moments themselves.
@@ -182,6 +187,7 @@ def postings(db, sku, de, ate):
         return {"sku": None, "tipo": None, "lancamentos": []}
     erp_sku, kind = found
     rows = list(_postings(db, start, end, erp_sku))
+    signs = {movement_id: delta for movement_id, _sku, delta, _moment in rows}
     links = {}
     if rows:
         try:
@@ -191,13 +197,19 @@ def postings(db, sku, de, ate):
                 (erp_sku, (start - MARGIN).isoformat(), (end + MARGIN).isoformat()),
             ):
                 link = dict(link)
+                source, note = link["source"], link.get("note")
+                up = signs.get(link["movement_id"], 0) > 0
+                if source == RETURN or (source == SALE and up):
+                    what = "Estorno do" if source == RETURN else "Entrada pelo"
+                    source = "entrada" if up else "saida"
+                    note = f"{what} pedido {link['number']}" + (f" ({note})" if note else "")
                 links.setdefault(link["movement_id"], []).append(
                     {
                         "numero": link["number"],
                         "quantidade": link["quantity"],
-                        "origem": link["source"],
+                        "origem": source,
                         "hora": link.get("shipped_at"),
-                        "observacao": link.get("note"),
+                        "observacao": note,
                         "quem": link.get("who"),
                     }
                 )
