@@ -14,6 +14,11 @@ recusada por saldo (409 "saldo"). Ela espera: a pendência fica, marcada com `es
 (desde quando), e é tentada de novo a cada 1 h até a reserva sair; a quantidade é recalculada a cada
 tentativa, então repetir é seguro. O aviso das 08:15 conta essas pendências. Com a chave desligada
 (ou um ERP sem a M-540), o 409 "saldo" é descartado como antes; "idempotency_conflict" sempre.
+
+07/12/2026 (M-596): o código z nasce no ERP com a Categoria escolhida na criação (a do original no
+ERP, pelo id; ou a que a pessoa escolheu, pelo nome), que vai junto na entrada guardada
+(`categoria`). A entrada guardada antes, sem ela, segue como antes (a categoria do espelho do
+Bling, pelo nome). `ler_produto` lê o original no ERP (nome, categoria e NCM) para a janela.
 """
 
 from __future__ import annotations
@@ -21,7 +26,9 @@ from __future__ import annotations
 import json
 import re
 import time
+from dataclasses import dataclass
 from typing import Any
+from urllib.parse import quote
 from uuid import uuid4
 
 import httpx
@@ -36,7 +43,8 @@ from app.models import Product, ProductCategory
 logger = structlog.get_logger()
 
 _Z_DA_DEVOLUCAO = re.compile(r"z\d{4,}(\.\w+)?", re.IGNORECASE)
-# {"z2837:entrada:<número único>": {"quantidade", "observacao", "custo", "a_partir_de"}}
+# {"z2837:entrada:<número único>": {"quantidade", "observacao", "custo", "a_partir_de"}} (+ M-596:
+# "categoria" {"id", "nome"} na entrada do código recém-criado)
 PENDENTES_KEY = "devolucao:erp_pendente"
 _NOME_MAX = 120  # limite do ERP
 # M-540: a saída recusada pela reserva pelos pedidos tenta de novo depois de 1 h.
@@ -82,9 +90,86 @@ async def existe(sku: str) -> bool:
         return False
 
 
-async def _criar(erp: httpx.AsyncClient, sku: str, custo: float | None) -> None:
-    """O produto como está no DaVinci (nome e categoria clonados do original). A Cor, a Condição e a
-    Tag de envio o Produtos 2 já lê do DaVinci."""
+@dataclass(frozen=True)
+class ProdutoNoErp:
+    """07/12/2026 (M-596): o produto como o ERP o tem. `lido` = o ERP respondeu (False: fora do ar
+    ou erro, nada se sabe); `existe` = ele tem o código. `categoria_id`/`categoria` = a categoria do
+    produto (a última do caminho), `ncm` = o NCM fiscal dele, como está."""
+
+    lido: bool
+    existe: bool = False
+    nome: str | None = None
+    categoria_id: str | None = None
+    categoria: str | None = None
+    ncm: str | None = None
+
+
+async def ler_produto(sku: str | None) -> ProdutoNoErp:
+    """07/12/2026 (M-596): o nome, a categoria e o NCM do produto no ERP (GET .../full, o que o
+    Produtos 2 abre). Nunca levanta: com o ERP fora do ar, `lido=False`."""
+    codigo = (sku or "").strip()
+    if not codigo:
+        return ProdutoNoErp(lido=True)
+    try:
+        async with _erp() as erp:
+            r = await erp.get(f"/api/erp-local/products/{quote(codigo, safe='')}/full")
+        if r.status_code == 404:
+            return ProdutoNoErp(lido=True)
+        r.raise_for_status()
+        p = r.json()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("devolucao_erp_nao_leu_o_produto", sku=codigo, error=str(exc))
+        return ProdutoNoErp(lido=False)
+    caminho = (p.get("category") or {}).get("path") or []
+    categoria = caminho[-1] if caminho and isinstance(caminho[-1], dict) else {}
+    fiscal = (p.get("tax") or {}).get("data") or {}
+    return ProdutoNoErp(
+        lido=True,
+        existe=True,
+        nome=(str(p.get("name") or "").strip() or None),
+        categoria_id=categoria.get("id") or None,
+        categoria=(str(categoria.get("name") or "").strip() or None),
+        ncm=(str(fiscal.get("ncm") or "").strip() or None),
+    )
+
+
+async def _por_na_categoria(
+    erp: httpx.AsyncClient, sku: str, categoria: dict[str, Any] | None, do_espelho: str | None
+) -> None:
+    """A Categoria do produto recém-criado no ERP. M-596: a escolhida na criação — pelo id (a do
+    original no ERP) ou, sem ele, pelo nome; sem nenhuma (entrada guardada antes da M-596), a do
+    espelho do Bling pelo nome, como antes. Recusada: o produto fica sem, e a pessoa escolhe."""
+    categoria = categoria or {}
+    if categoria.get("id"):
+        r = await erp.post(
+            "/api/erp-local/commands",
+            json={
+                "operation_key": f"devolucao:{sku}:categoria",
+                "kind": "category.assign",
+                "payload": {"items": [{"sku": sku, "version": 0, "category_id": categoria["id"]}]},
+            },
+        )
+        if not r.is_error:
+            return
+        logger.warning("devolucao_erp_sem_categoria", sku=sku, resposta=r.text[:200])
+    nome = categoria.get("nome") or do_espelho
+    if nome:
+        r = await erp.post(
+            "/api/erp-local/catalog/bulk-category", json={"skus": [sku], "category": nome}
+        )
+        if r.is_error:  # categoria que o ERP não tem: o produto fica sem, e a pessoa escolhe
+            logger.warning("devolucao_erp_sem_categoria", sku=sku, resposta=r.text[:200])
+
+
+async def _criar(
+    erp: httpx.AsyncClient,
+    sku: str,
+    custo: float | None,
+    categoria: dict[str, Any] | None = None,
+) -> None:
+    """O produto como está no DaVinci (o nome com que nasceu no Bling) e a Categoria escolhida na
+    criação (M-596; `_por_na_categoria`). A Cor, a Condição e a Tag de envio o Produtos 2 já lê do
+    DaVinci."""
     async with session_scope() as s:
         p = (
             await s.execute(
@@ -120,12 +205,7 @@ async def _criar(erp: httpx.AsyncClient, sku: str, custo: float | None) -> None:
         },
     )
     r.raise_for_status()
-    if p.categoria:
-        r = await erp.post(
-            "/api/erp-local/catalog/bulk-category", json={"skus": [sku], "category": p.categoria}
-        )
-        if r.is_error:  # categoria que o ERP não tem: o produto fica sem, e a pessoa escolhe
-            logger.warning("devolucao_erp_sem_categoria", sku=sku, resposta=r.text[:200])
+    await _por_na_categoria(erp, sku, categoria, p.categoria)
 
 
 async def _no_bling(sku: str) -> int:
@@ -146,7 +226,7 @@ async def _fazer(campo: str, op: dict[str, Any]) -> None:
         if saldo is None:
             if tipo == "saida":
                 return  # a entrada nunca chegou ao ERP: não há o que tirar
-            await _criar(erp, sku, op["custo"])
+            await _criar(erp, sku, op["custo"], op.get("categoria"))
         falta = await _no_bling(sku) - (saldo or 0)
         quantidade = min(op["quantidade"], falta if tipo == "entrada" else -falta)
         if quantidade <= 0:
@@ -259,11 +339,15 @@ async def entrada(
     observacao: str,
     custo: float | None = None,
     espera: float = 0,
+    categoria: dict[str, Any] | None = None,
 ) -> None:
     """A entrada de `quantidade` no Bling, num código z, entra também no ERP (cria o produto, se
     faltar). `espera` (segundos) = não se sabe se o Bling gravou: o saldo dele diz depois. Outro
-    código: não faz nada. Nunca levanta."""
+    código: não faz nada. Nunca levanta. M-596: `categoria` ({"id", "nome"}) = a Categoria com que
+    o código que a Devolução acabou de criar nasce no ERP."""
     op = {"quantidade": quantidade, "observacao": observacao, "custo": custo}
+    if categoria:
+        op["categoria"] = categoria
     await _lancar(sku, "entrada", espera, **op)
 
 
