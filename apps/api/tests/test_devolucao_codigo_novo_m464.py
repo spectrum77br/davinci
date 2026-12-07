@@ -43,7 +43,7 @@ from app.models.produto_cadastro import (
 )
 from app.routers import devolucoes_painel
 from app.routers import devolutions as devolutions_router
-from app.services import devolucao_erp, produto_tag_envio, sku_tags
+from app.services import devolucao_erp, devolucao_produto_novo, produto_tag_envio, sku_tags
 from app.services import devolution_stock_return as dsr
 from app.services.conferencia_shopee import vendas
 from app.services.conferencia_shopee.contas_tabela import Centro, ContaTabela
@@ -382,13 +382,30 @@ async def test_o_codigo_pula_o_que_ja_existe_em_qualquer_lugar(db, cena, erp):
 # ================================================================ nunca dobrar
 
 
+def _erp_cai_depois_da_ficha(monkeypatch, fora: httpx.AsyncBaseTransport) -> None:
+    """07/12/2026 (M-596, acabamento): o ERP cai DEPOIS de a ficha do código novo ler o original
+    (Categoria e NCM), uma vez; com ele fora já na leitura nada é criado (é tentativa adiada:
+    test_devolucao_produto_novo_m596)."""
+    montar = devolucao_produto_novo.montar
+    caiu: list[bool] = []
+
+    async def _le_e_cai(*a, **k):
+        ficha = await montar(*a, **k)
+        if not caiu:
+            caiu.append(True)
+            monkeypatch.setattr(devolucao_erp, "_TRANSPORTE_ERP", fora)
+        return ficha
+
+    monkeypatch.setattr(devolucao_produto_novo, "montar", _le_e_cai)
+
+
 async def test_erp_fora_do_ar_nao_derruba_e_o_worker_completa(db, cena, erp, monkeypatch):
     ligado = devolucao_erp._TRANSPORTE_ERP
 
     def _fora(request):
         raise httpx.ConnectError("fora do ar", request=request)
 
-    monkeypatch.setattr(devolucao_erp, "_TRANSPORTE_ERP", httpx.MockTransport(_fora))
+    _erp_cai_depois_da_ficha(monkeypatch, httpx.MockTransport(_fora))
     row = await _devolver(db)
     assert (await _lancar(db, row))["ok"] and row.estoque_status == "ok"
     assert await devolucao_erp.completar_pendentes() == 0
@@ -582,7 +599,7 @@ async def test_estorno_com_a_entrada_ainda_pendente(db, cena, erp, monkeypatch):
     def _fora(request):
         raise httpx.ConnectError("fora do ar", request=request)
 
-    monkeypatch.setattr(devolucao_erp, "_TRANSPORTE_ERP", httpx.MockTransport(_fora))
+    _erp_cai_depois_da_ficha(monkeypatch, httpx.MockTransport(_fora))
     row = await _devolver(db)
     await _lancar(db, row)
     await dsr.reverse_stock_movement(db, row)

@@ -26,6 +26,16 @@ de cima): a que vem pelo nome (a escolhida na janela, de Cadastros › Produtos,
 Bling) ganha o id do ERP pela regra dele (categories.by_name); a que ele não tem, a inativa ou a de
 nome repetido fica faltando, com o porquê. A janela só oferece as que o ERP tem. Com o ERP fora do
 ar (ou de antes da rota da lista), segue como antes: pelo nome, e a recusa volta como aviso.
+
+07/12/2026 (M-596, acabamento): (1) o Nome respondido para quem voltou Usado também ganha o
+" SALVADO" (`nome_do_novo`), e sem o nome do original vale o texto "produtos" da linha da
+devolução (`produtos_linha`, como antes da M-596) antes de perguntar; (2) a Categoria escolhida
+de outro centro que o da ficha é recusada (`RespostaInvalidaError` "categoria_de_outro_centro"), e a
+do original, com o centro trocado pela pessoa, fica faltando (vira pergunta);
+(3) o ERP fora do ar ao ler o original (`Ficha.erp_fora`) não vira "Falta preencher: NCM" nem
+troca a fonte da Categoria: quem chama responde o erro temporário (`MSG_ERP_FORA`) e nada é
+criado; (4) o centro sem a Categoria de venda "salvado"/"avulso" ativa faz o Centro de custo
+virar pergunta (`Ficha.perguntas`).
 """
 
 from __future__ import annotations
@@ -97,6 +107,10 @@ DUIMP_MAX = 75
 # A Categoria de venda do código novo, pelo que voltou (nome ou slug da filha do centro).
 CV_SALVADO, CV_AVULSO = "salvado", "avulso"
 _IDS = ("cor_id", "centro_custo_id", "categoria_id")
+# 07/12/2026 (M-596, acabamento): o ERP não respondeu ao ler o original (Categoria e NCM vêm dele):
+# nada é criado e a pessoa tenta de novo (o worker conta como tentativa adiada).
+MSG_ERP_FORA = "ERP fora do ar, tente de novo em instantes."
+ERRO_ERP_FORA = "erp_fora_do_ar"
 _MSG_DUIMP = {
     "duimp_padrao_sem_barra": 'A DUIMP padrão não pode ter "|" (ele separa as linhas da etiqueta).',
     "duimp_padrao_muito_longo": "A DUIMP padrão cabe em até 75 letras (é o que cabe na etiqueta).",
@@ -227,6 +241,20 @@ class Ficha:
     categoria_aviso: str | None = None
     respondidos: frozenset[str] = frozenset()
     faltam: list[str] = field(default_factory=list)
+    # 07/12/2026 (M-596, acabamento): o ERP não respondeu ao ler o original: a Categoria e o NCM
+    # dele não se sabem. Quem chama não cria nada e responde MSG_ERP_FORA (erro temporário).
+    erp_fora: bool = False
+
+    @property
+    def perguntas(self) -> list[str]:
+        """07/12/2026 (M-596, acabamento): os campos que a pessoa responde na janela para criar:
+        os que faltam e têm resposta; a Categoria de venda não é perguntada, mas sai do centro, e
+        faltando ela (o centro não tem a "salvado"/"avulso" ativa) quem vira pergunta é o Centro
+        de custo. Na ordem de CAMPOS."""
+        alvo = set(self.faltam)
+        if "Categoria de venda" in alvo:
+            alvo.add("Centro de custo")
+        return [c for c in CAMPOS if c in alvo and c in _RESPOSTA_DO_CAMPO]
 
     @property
     def categoria_erp(self) -> dict[str, Any] | None:
@@ -241,6 +269,13 @@ class Ficha:
             if self.categoria_aviso and "Categoria" in self.faltam
             else ""
         )
+        if "Categoria de venda" in self.faltam and self.centro:
+            # 07/12/2026 (M-596, acabamento): quem resolve é outro Centro de custo.
+            alvo = CV_SALVADO if self.usado else CV_AVULSO
+            porque += (
+                f' O centro de custo {self.centro} não tem a categoria de venda "{alvo}" ativa: '
+                "escolha outro centro."
+            )
         return f"Falta preencher: {', '.join(self.faltam)}.{porque} Nada foi criado."
 
     def erro(self) -> dict[str, Any]:
@@ -249,7 +284,9 @@ class Ficha:
 
     def campos(self) -> list[dict[str, Any]]:
         """Os 11, na ordem da janela: {campo, resposta (a chave em `campos` da confirmação; None =
-        a pessoa não muda), valor, id, falta}."""
+        a pessoa não muda), valor, id, falta, pergunta (M-596, acabamento: a janela pergunta;
+        `perguntas`)}."""
+        perguntas = set(self.perguntas)
 
         def _id(v: UUID | None) -> str | None:
             return str(v) if v is not None else None
@@ -274,6 +311,7 @@ class Ficha:
                 "valor": valores[campo][0],
                 "id": valores[campo][1],
                 "falta": campo in self.faltam,
+                "pergunta": campo in perguntas,
             }
             for campo in CAMPOS
         ]
@@ -396,11 +434,15 @@ async def montar(
     respostas: dict[str, Any] | None = None,
     codigo: str | None = None,
     categorias_erp: list[dict[str, Any]] | None = _LER,
+    produtos_linha: str | None = None,
 ) -> Ficha:
     """Os 11 campos do código novo que sai de `sku_original` (a unidade voltou Usado ou Novo),
     com as `respostas` da pessoa por cima do que vem do original. SÓ LEITURA: nada é reservado,
     gravado nem criado. Resposta com id que não existe (mais) não vale: o campo fica faltando.
-    `categorias_erp` = a lista do ERP já lida (devolucao_erp.categorias); sem ela, lê agora."""
+    `categorias_erp` = a lista do ERP já lida (devolucao_erp.categorias); sem ela, lê agora.
+    `produtos_linha` (M-596, acabamento) = o texto "produtos" da linha da devolução: o Nome sem o
+    do original. A Categoria escolhida que é de outro centro de custo que o da ficha:
+    `RespostaInvalidaError` ("categoria_de_outro_centro", campo "Categoria")."""
     from app.services.devolution_stock_return import (
         _resolve_cost_from_similar,
         departamento_e_tag,
@@ -420,10 +462,14 @@ async def montar(
     regra = await session.get(ProdutoRegra, base) if base else None
     nome_local, categoria_local = await _local(session, original) if original else (None, None)
     erp = await devolucao_erp.ler_produto(original)
+    # 07/12/2026 (M-596, acabamento): o ERP não respondeu: a Categoria e o NCM do original não se
+    # sabem (não viram "falta" nem saem de outro lugar); quem chama não cria e diz MSG_ERP_FORA.
+    ficha.erp_fora = not erp.lido
     cadastros_cat = await _cadastros_de_categoria(session)
 
-    # Nome
-    ficha.nome = resp.get("nome") or nome_do_novo(nome_local or erp.nome, usado)
+    # Nome (M-596, acabamento: o respondido também passa por `nome_do_novo` — " SALVADO" se voltou
+    # Usado —, e sem o nome do original vale o "produtos" da linha, como antes, antes de perguntar)
+    ficha.nome = nome_do_novo(resp.get("nome") or nome_local or erp.nome or produtos_linha, usado)
 
     # Cor (só da lista oficial, tipo Cor)
     cor_id = (
@@ -440,8 +486,10 @@ async def montar(
     # Categoria (a do original: a do ERP pelo id; sem o ERP ou sem o produto lá, a do Bling)
     if erp.lido and erp.existe:
         cat_original, cat_erp_id = erp.categoria, erp.categoria_id
-    else:
+    elif erp.lido:
         cat_original, cat_erp_id = categoria_local, None
+    else:  # M-596 (acabamento): ERP fora do ar: a do espelho do Bling não entra no lugar
+        cat_original, cat_erp_id = None, None
     if "categoria_id" in resp:
         escolhida = pregras.uuid_ou_none(resp["categoria_id"])
         achada = next((c for c in cadastros_cat if c[0] == escolhida), None)
@@ -478,6 +526,28 @@ async def montar(
         centro = (await pregras.centro_herdado(session, linha, cat_original)).centro
     if centro is not None:
         ficha.centro_id, ficha.centro = centro.id, centro.nome
+    # 07/12/2026 (M-596, acabamento): a Categoria tem de ser do centro da ficha. A escolhida de
+    # outro centro é recusada (a janela só oferece as do centro; pela API passava qualquer uma); a
+    # do original, quando a pessoa troca o centro (ex.: o dele não tem a "salvado"), fica faltando
+    # e vira pergunta, com o porquê.
+    respondeu = "categoria_id" in resp or "centro_custo_id" in resp
+    if respondeu and ficha.categoria_cadastro_id is not None and centro is not None:
+        centro_da_cat = next(
+            (c for i, _n, c in cadastros_cat if i == ficha.categoria_cadastro_id), None
+        )
+        if centro_da_cat is not None and centro_da_cat != centro.id:
+            if "categoria_id" in resp:
+                raise RespostaInvalidaError(
+                    "categoria_de_outro_centro",
+                    f'A Categoria "{ficha.categoria}" é de outro centro de custo, não do '
+                    f"{centro.nome}: escolha uma Categoria do {centro.nome}.",
+                    "Categoria",
+                )
+            ficha.categoria_aviso = (
+                f'A Categoria "{ficha.categoria}" do produto de origem é de outro centro de '
+                f"custo, não do {centro.nome}."
+            )
+            ficha.categoria = ficha.categoria_cadastro_id = ficha.categoria_erp_id = None
 
     # Categoria de venda e Condição
     cv = await categoria_de_venda(session, centro, usado)

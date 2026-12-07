@@ -189,6 +189,9 @@ ESTOQUE_FALTAM_CAMPOS = "faltam_campos"
 # A action do resultado (StockResult) quando falta campo, e quando o cadastro não foi gravado.
 ACAO_FALTAM_CAMPOS = "faltam_campos"
 ACAO_CADASTRO_FALHOU = "cadastro_falhou"
+# 07/12/2026 (M-596, acabamento): o ERP não respondeu ao ler o original: nada foi criado; é
+# tentativa adiada (`limite`: o worker tenta de novo sozinho), nunca "falta preencher".
+ACAO_ERP_FORA = "erp_fora_do_ar"
 # Espera antes de cada tentativa: 1,5 / 3 / 6 / 12 / 24 min (dobra a cada
 # vez) — cobre ~45 min de Bling ocupado/bloqueado, não só 10 (revisão 21/10).
 _AUTO_INTERVALO = timedelta(seconds=90)
@@ -1636,18 +1639,33 @@ async def departamento_e_tag(session: AsyncSession, sku: str | None) -> tuple[st
 
 
 async def previa_codigo_novo(
-    session: AsyncSession, sku: str, condicao: str, *, custo: float | None = None
+    session: AsyncSession,
+    sku: str,
+    condicao: str,
+    *,
+    custo: float | None = None,
+    produtos: str | None = None,
 ) -> dict[str, Any]:
     """O que "Criar novo" faria agora com `sku` (a janela mostra; nada é reservado). M-596: os 11
     campos (`campos`), os que faltam, o porquê da Categoria de venda e da Condição (`motivo`) e as
     listas para a pessoa escolher (`opcoes`). `custo` = o da linha da devolução. A Tag de envio é
-    a de antes (pelo departamento do original)."""
+    a de antes (pelo departamento do original).
+
+    07/12/2026 (M-596, acabamento): `produtos` = o texto "produtos" da linha (o Nome sem o do
+    original, como na criação); `erro` = o ERP não respondeu (MSG_ERP_FORA): a janela não deixa
+    criar e a pessoa tenta de novo em instantes."""
     usado = condicao == "Usado"
     codigo = f"z{await proximo_codigo(session):04d}"
     # M-596 (revisão): a lista de categorias do ERP, lida uma vez para a ficha e o menu.
     categorias_erp = await devolucao_erp.categorias()
     ficha = await devolucao_produto_novo.montar(
-        session, sku, usado, custo_linha=custo, codigo=codigo, categorias_erp=categorias_erp
+        session,
+        sku,
+        usado,
+        custo_linha=custo,
+        codigo=codigo,
+        categorias_erp=categorias_erp,
+        produtos_linha=produtos,
     )
     return {
         "sku": codigo,
@@ -1658,6 +1676,7 @@ async def previa_codigo_novo(
         "faltam": list(ficha.faltam),
         "motivo": ficha.motivo,
         "opcoes": await devolucao_produto_novo.opcoes(session, usado, categorias_erp),
+        "erro": devolucao_produto_novo.MSG_ERP_FORA if ficha.erp_fora else None,
     }
 
 
@@ -1711,17 +1730,47 @@ async def _create_z_product(
         target_sku = None  # aquela entrada já foi estornada: esta é outra
     pid = await _id_no_bling(client, target_sku) if target_sku else None
     # Só leitura: os 11 campos, com as respostas guardadas da pessoa por cima do original.
-    ficha = await devolucao_produto_novo.montar(
-        session,
-        eff_sku,
-        eff_condicao == "Usado",
-        custo_linha=row.custo_produto,
-        respostas=row.estoque_novo_campos,
-        codigo=target_sku,
-    )
-    if ficha.custo and ficha.custo > 0:
+    ficha: devolucao_produto_novo.Ficha | None
+    try:
+        ficha = await devolucao_produto_novo.montar(
+            session,
+            eff_sku,
+            eff_condicao == "Usado",
+            custo_linha=row.custo_produto,
+            respostas=row.estoque_novo_campos,
+            codigo=target_sku,
+            produtos_linha=row.produtos,
+        )
+    except devolucao_produto_novo.RespostaInvalidaError as exc:
+        # 07/12/2026 (M-596, acabamento): resposta guardada que não serve mais (a Categoria de
+        # outro centro). Código já no Bling: só a entrada (a ficha só dava o custo); senão, nada
+        # é criado e a pessoa responde de novo na janela.
+        if pid is None:
+            logger.warning("devolution_stock_resposta_invalida", code=exc.code, **ctx)
+            return {
+                **_result(
+                    False, ACAO_FALTAM_CAMPOS, sku=target_sku,
+                    message=f"{exc.message} Nada foi criado.",
+                ),
+                "faltam": [exc.campo] if exc.campo else [],
+            }
+        ficha = None
+    if ficha is not None and ficha.custo and ficha.custo > 0:
         cost = ficha.custo
     if pid is None:
+        assert ficha is not None
+        if ficha.erp_fora:
+            # 07/12/2026 (M-596, acabamento): sem o ERP a Categoria e o NCM do original não se
+            # sabem: nada é criado, e é tentativa adiada (o worker tenta de novo sozinho, como no
+            # Bling ocupado), nunca "falta preencher".
+            logger.warning("devolution_stock_erp_fora_do_ar", **ctx)
+            return {
+                **_result(
+                    False, ACAO_ERP_FORA, sku=target_sku,
+                    message=devolucao_produto_novo.MSG_ERP_FORA,
+                ),
+                "limite": True,
+            }
         if ficha.faltam:
             logger.warning("devolution_stock_faltam_campos", faltam=ficha.faltam, **ctx)
             return {
@@ -1789,7 +1838,8 @@ async def _create_z_product(
     await _ensure_local_product(session, pid, ctx)
     aviso_erp = await _entrada_em_produto_criado(
         client, pid, qty=qty, obs=obs, cost=cost, sku=target_sku,
-        action="product_created_avulso", categoria=ficha.categoria_erp,
+        action="product_created_avulso",
+        categoria=ficha.categoria_erp if ficha is not None else None,
     )
     logger.info(
         "devolution_stock_created_avulso", target_sku=target_sku, bling_product_id=pid, **ctx

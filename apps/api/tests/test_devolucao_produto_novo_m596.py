@@ -376,13 +376,34 @@ async def test_trocar_o_centro_recalcula_a_categoria_de_venda_e_a_condicao(db, c
     assert (ficha.centro, ficha.categoria_venda) == ("Celular", "salvado")
     assert ficha.condicao == "Salvado"
     assert ficha.categoria_venda_id == cena.cv[("Celular", "salvado")].id
+    # 07/12/2026 (M-596, acabamento): a Categoria do original (Mala) é de outro centro: falta.
+    assert ficha.faltam == ["Categoria"] and ficha.categoria_erp is None
+    assert ficha.aviso() == (
+        'Falta preencher: Categoria. A Categoria "Mala" do produto de origem é de outro centro de '
+        "custo, não do Celular. Nada foi criado."
+    )
+    assert ficha.motivo.endswith(
+        'A Categoria "Mala" do produto de origem é de outro centro de custo, não do Celular. '
+        "Escolha outra."
+    )
+    ficha = await novo.montar(
+        db,
+        "b005.20",
+        True,
+        respostas={"centro_custo_id": celular, "categoria_id": str(cena.cats["Acessórios"].id)},
+    )
+    assert ficha.faltam == [] and ficha.categoria == "Acessórios"
+    # o mesmo centro do original: a Categoria dele continua valendo
+    mala = str(cena.centros["Mala"].id)
+    ficha = await novo.montar(db, "b005.20", True, respostas={"centro_custo_id": mala})
+    assert (ficha.faltam, ficha.categoria) == ([], "Mala")
     ficha = await novo.montar(db, "a073", False, respostas={"centro_custo_id": celular})
     assert (ficha.categoria_venda_id, ficha.condicao) == (cena.cv[("Celular", "avulso")].id, "Novo")
     # Centro sem a categoria de venda "avulso": ela falta e o motivo diz por quê.
     insumos = str(cena.centros["Insumos"].id)
     ficha = await novo.montar(db, "a073", False, respostas={"centro_custo_id": insumos})
-    assert ficha.faltam == ["Cor", "Categoria de venda"]
-    assert ficha.motivo == (
+    assert ficha.faltam == ["Cor", "Categoria", "Categoria de venda"]
+    assert ficha.motivo.startswith(
         'O centro de custo Insumos não tem a categoria de venda "avulso" ativa '
         "(Cadastros › Categorias de venda)."
     )
@@ -457,7 +478,13 @@ async def test_completo_cria_com_os_11_campos(client, auth_as, db, cena):
 async def test_com_a_resposta_da_pessoa_cria_e_guarda_as_respostas(client, auth_as, db, cena):
     auth_as(cena.admin)
     vermelho = str(cena.cores["Vermelho"].id)
-    campos = {"cor_id": vermelho, "categoria_id": str(cena.cats["Acessórios"].id), "custo": "12,5"}
+    # M-596 (acabamento): a Categoria escolhida é do centro escolhido (Acessórios é do Celular).
+    campos = {
+        "cor_id": vermelho,
+        "centro_custo_id": str(cena.centros["Celular"].id),
+        "categoria_id": str(cena.cats["Acessórios"].id),
+        "custo": "12,5",
+    }
     r = await client.post(
         "/api/devolutions", json=_corpo(estoque_nova_tag="-", estoque_novo_campos=campos)
     )
@@ -468,6 +495,7 @@ async def test_com_a_resposta_da_pessoa_cria_e_guarda_as_respostas(client, auth_
     assert cena.bling.criados[0]["name"] == NOME_A073
     cad = await _cadastro(db, "z0001")
     assert (cad["cor"], cad["cv"], cad["condicoes"]) == ("Vermelho", "avulso", ["Novo"])
+    assert cad["centro"] == "Celular"
     # A Categoria escolhida (de Cadastros › Produtos) vai ao ERP pelo id que o ERP tem com esse
     # nome (M-596, revisão: antes ia só pelo nome, sem garantia).
     assert cena.erp[0]["categoria"] == {"id": "cat-acessórios", "nome": "Acessórios"}
@@ -681,10 +709,11 @@ async def test_erp_sem_responder_a_lista_segue_como_antes(db, cena, monkeypatch)
     monkeypatch.setattr(devolucao_erp, "categorias", _sem_lista)
     campos = {
         "cor_id": str(cena.cores["Vermelho"].id),
-        "categoria_id": str(cena.cats["Insumos"].id),
+        "centro_custo_id": str(cena.centros["Celular"].id),
+        "categoria_id": str(cena.cats["Acessórios"].id),
     }
     ficha = await novo.montar(db, "a073", False, respostas=campos)
-    assert ficha.faltam == [] and ficha.categoria_erp == {"id": None, "nome": "Insumos"}
+    assert ficha.faltam == [] and ficha.categoria_erp == {"id": None, "nome": "Acessórios"}
     assert len((await novo.opcoes(db, False))["categorias"]) == 3
 
 
@@ -762,6 +791,192 @@ async def test_falha_no_cadastro_nao_deixa_z_pela_metade(db, cena, monkeypatch):
         "duimp": DUIMP,
         "condicoes": ["Salvado"],
     }
+
+
+# ================================================================ acabamento (07/12/2026)
+
+
+def _linha_falhou(**extra) -> Devolution:
+    """Uma linha "falhou" com "devolver estoque" ligado, pronta para o Tentar de novo."""
+    return Devolution(
+        **{
+            "pedido_bling": "311419",
+            "conta": "Shopee KFA",
+            "sku": "a073",
+            "produtos": NOME_A073,
+            "condicao_produto": "Novo",
+            "devolver_estoque": True,
+            "quantidade": 1,
+            "estoque_nova_tag": "-",
+            "estoque_status": "falhou",
+            **extra,
+        }
+    )
+
+
+async def test_tentar_de_novo_com_estorno_confere_os_campos_antes_de_estornar(
+    client, auth_as, db, cena
+):
+    """1) Com a entrada anterior ainda sem estorno, o Tentar de novo estornava no Bling e só
+    depois a criação era recusada (o estoque mexia e nada entrava). Agora: 422 antes."""
+    auth_as(cena.admin)
+    row = _linha_falhou(
+        estoque_mov_sku="a073",
+        estoque_mov_bling_id=502,
+        estoque_mov_action="entry_existing",
+        estoque_mov_qty=1,
+    )
+    db.add(row)
+    await db.commit()
+    url = f"/api/devolutions/{row.id}/estoque/tentar-de-novo"
+    r = await client.post(url, json={})
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["faltam"] == ["Cor"]
+    assert cena.bling.entradas == []  # nem o estorno ("S") nem a entrada
+    await db.refresh(row)
+    assert (row.estoque_status, row.estoque_mov_revertido_at) == ("falhou", None)
+    # Com a resposta: estorna a anterior e cria o código novo.
+    r = await client.post(
+        url, json={"estoque_novo_campos": {"cor_id": str(cena.cores["Preto"].id)}}
+    )
+    assert r.status_code == 200, r.text
+    assert [e["op"] for e in cena.bling.entradas] == ["S", "E"]
+    assert r.json()["bling_stock_result"]["sku"] == "z0001"
+
+
+async def test_tentar_de_novo_com_o_z_ja_no_bling_so_lanca(client, auth_as, db, cena):
+    """7) O z reservado já nasceu no Bling (a linha em products ainda não): o Tentar de novo não
+    confere os campos de novo (o original pode ter mudado) — só lança nele, como o
+    _create_z_product faz."""
+    auth_as(cena.admin)
+    cena.bling.criados.append({"sku": "z0001", "name": NOME_A073, "id": 990001})
+    db.add(ProdutoRegra(sku_base="z0001"))
+    row = _linha_falhou(estoque_destino_sku="z0001")
+    db.add(row)
+    await db.commit()
+    r = await client.post(f"/api/devolutions/{row.id}/estoque/tentar-de-novo", json={})
+    assert r.status_code == 200, r.text
+    assert r.json()["estoque_status"] == "ok" and r.json()["bling_stock_result"]["sku"] == "z0001"
+    assert cena.bling.entradas == [{"pid": 990001, "qty": 1, "op": "E", "custo": 10.0}]
+    assert len(cena.bling.criados) == 1
+
+
+async def test_nome_respondido_de_usado_ganha_salvado_e_o_produtos_da_linha_vale(db, cena):
+    """3) O Nome respondido para Usado também ganha " SALVADO"; sem o nome do original (nem em
+    products nem no ERP), vale o texto "produtos" da linha antes de perguntar."""
+    ficha = await novo.montar(db, "b005.20", True, respostas={"nome": "Mala azul"})
+    assert ficha.nome == "Mala azul SALVADO"
+    ficha = await novo.montar(db, "b005.20", False, respostas={"nome": "Mala azul AVULSO"})
+    assert ficha.nome == "Mala azul"
+    # x999: o original não está em products nem no ERP.
+    assert "Nome" in (await novo.montar(db, "x999", False)).faltam
+    ficha = await novo.montar(db, "x999", True, produtos_linha="Fone X9  preto")
+    assert ficha.nome == "Fone X9 preto SALVADO" and "Nome" not in ficha.faltam
+
+
+async def test_categoria_de_outro_centro_e_recusada(client, auth_as, db, cena):
+    """4) A janela só oferece as Categorias do centro; pela API passava qualquer uma."""
+    auth_as(cena.admin)
+    campos = {
+        "cor_id": str(cena.cores["Vermelho"].id),
+        "categoria_id": str(cena.cats["Acessórios"].id),  # do Celular; o a073 é do Mala
+    }
+    with pytest.raises(novo.RespostaInvalidaError) as e:
+        await novo.montar(db, "a073", False, respostas=campos)
+    assert (e.value.code, e.value.campo) == ("categoria_de_outro_centro", "Categoria")
+    r = await client.post(
+        "/api/devolutions", json=_corpo(estoque_nova_tag="-", estoque_novo_campos=campos)
+    )
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"] == {
+        "code": "categoria_de_outro_centro",
+        "message": (
+            'A Categoria "Acessórios" é de outro centro de custo, não do Mala: escolha uma '
+            "Categoria do Mala."
+        ),
+        "campo": "Categoria",
+    }
+    assert cena.bling.criados == [] and (await db.execute(select(Devolution))).first() is None
+
+
+async def test_centro_sem_a_categoria_de_venda_vira_pergunta(client, auth_as, db, cena):
+    """5) Centro gravado sem a "avulso"/"salvado" ativa (Insumos): a Categoria de venda falta e
+    quem a pessoa responde é o Centro de custo (antes nada era perguntado e o confirmar ficava
+    desligado para sempre)."""
+    auth_as(cena.admin)
+    regra = await db.get(ProdutoRegra, "b005.20")
+    regra.centro_custo_id = cena.centros["Insumos"].id
+    await db.commit()
+    ficha = await novo.montar(db, "b005.20", True)
+    assert ficha.faltam == ["Categoria de venda"]
+    assert ficha.perguntas == ["Centro de custo"]
+    assert ficha.aviso() == (
+        "Falta preencher: Categoria de venda. O centro de custo Insumos não tem a categoria de "
+        'venda "salvado" ativa: escolha outro centro. Nada foi criado.'
+    )
+    r = await client.get(
+        "/api/devolutions/sku-suffixes", params={"sku": "b005.20", "condicao": "Usado"}
+    )
+    p = r.json()["novo"]
+    assert [c["campo"] for c in p["campos"] if c["pergunta"]] == ["Centro de custo"]
+    assert [c["campo"] for c in p["campos"] if c["falta"]] == ["Categoria de venda"]
+    # Respondido o centro (com a Categoria dele), cria com a "salvado" desse centro.
+    campos = {
+        "centro_custo_id": str(cena.centros["Celular"].id),
+        "categoria_id": str(cena.cats["Acessórios"].id),
+    }
+    corpo = _corpo("b005.20", "Usado", estoque_nova_tag="-", estoque_novo_campos=campos)
+    r = await client.post("/api/devolutions", json=corpo)
+    assert r.status_code == 201 and r.json()["bling_stock_result"]["ok"], r.text
+    assert (await _cadastro(db, "z0001"))["cv"] == "salvado"
+    regra_z = await db.get(ProdutoRegra, "z0001", populate_existing=True)
+    assert regra_z.categoria_venda_id == cena.cv[("Celular", "salvado")].id
+
+
+async def test_erp_fora_do_ar_e_erro_temporario_e_nao_falta_ncm(
+    client, auth_as, db, cena, monkeypatch
+):
+    """6) O ERP sem responder ao ler o original não vira "Falta preencher: NCM" nem troca a
+    fonte da Categoria: a janela diz para tentar de novo, a confirmação responde 503 e o Usado
+    automático é tentativa adiada (o worker tenta sozinho), nunca "faltam_campos"."""
+    auth_as(cena.admin)
+    regra = await db.get(ProdutoRegra, "b005.20")
+    regra.ncm = None  # o NCM viria do ERP
+    await db.commit()
+    ler = devolucao_erp.ler_produto
+
+    async def _fora(_sku):
+        return devolucao_erp.ProdutoNoErp(lido=False)
+
+    monkeypatch.setattr(devolucao_erp, "ler_produto", _fora)
+    r = await client.get(
+        "/api/devolutions/sku-suffixes", params={"sku": "b005.20", "condicao": "Usado"}
+    )
+    p = r.json()["novo"]
+    assert p["erro"] == "ERP fora do ar, tente de novo em instantes."
+    assert _campos(p)["Categoria"] is None  # não vem do espelho do Bling no lugar
+    r = await client.post("/api/devolutions", json=_corpo("b005.20", "Usado", estoque_nova_tag="-"))
+    assert r.status_code == 503, r.text
+    assert r.json()["detail"] == {
+        "code": "erp_fora_do_ar",
+        "message": "ERP fora do ar, tente de novo em instantes.",
+    }
+    # O Usado automático (sem a janela): falhou, e o worker tenta de novo sozinho.
+    r = await client.post("/api/devolutions", json=_corpo("b005.20", "Usado"))
+    assert r.status_code == 201, r.text
+    out = r.json()
+    assert out["bling_stock_result"]["action"] == "erp_fora_do_ar"
+    assert (out["estoque_status"], out["estoque_conferir_action"]) == ("falhou", "auto_retry")
+    assert out["estoque_erro"].startswith("ERP fora do ar, tente de novo em instantes.")
+    assert cena.bling.criados == [] and cena.bling.entradas == []
+    # O ERP voltou: o worker cria com a Categoria e o NCM do ERP.
+    monkeypatch.setattr(devolucao_erp, "ler_produto", ler)
+    row = await db.get(Devolution, out["id"])
+    depois = datetime.now(UTC) + timedelta(hours=1)
+    assert await dsr.retentar_entradas_recusadas(db, agora=depois) == {"tentadas": 1, "entraram": 1}
+    assert (await _cadastro(db, "z0001"))["ncm"] == NCM
+    await db.refresh(row)
+    assert row.estoque_status == "ok"
 
 
 # ================================================================ a migration

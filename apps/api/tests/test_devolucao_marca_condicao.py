@@ -317,17 +317,24 @@ async def test_original_salvado_voltando_novo_o_z_nasce_novo(db, cena, monkeypat
 
 
 async def test_sem_o_nome_do_original_falta_o_nome_e_a_resposta_vale(db, cena, monkeypatch):
-    """M-596: o nome do z vem do original (DaVinci ou ERP); sem ele, falta o Nome e nada é criado
-    (antes, valia o nome da linha da devolução). A resposta da pessoa vale."""
+    """M-596: o nome do z vem do original (DaVinci ou ERP); sem ele, o texto "produtos" da linha
+    (07/12/2026, acabamento); sem nenhum dos dois, falta o Nome e nada é criado. A resposta da
+    pessoa vale."""
     fake = _wire(monkeypatch, _Bling(nome=""))
-    linha = _linha(produtos="Mala Lisa M2 AVULSO SALVADO", estoque_nova_tag="-")
-    sr = await dsr.return_product_to_bling_stock(db, linha)
-    assert (sr["ok"], sr["action"], sr["faltam"]) == (False, "faltam_campos", ["Nome"]), sr
-    assert fake.criados == [] and await _marcadas(db) == []
-    linha.estoque_novo_campos = {"nome": "Mala Lisa M2"}
-    sr = await dsr.return_product_to_bling_stock(db, linha)
+    # o texto da linha vale, sem o "AVULSO" (nome_do_novo)
+    sr = await dsr.return_product_to_bling_stock(
+        db, _linha(produtos="Mala Lisa M2 AVULSO", estoque_nova_tag="-")
+    )
     assert sr["ok"] and sr["sku"] == "z0001", sr
     assert fake.criados[0]["name"] == "Mala Lisa M2"
+    linha = _linha(produtos="  ", estoque_nova_tag="-")
+    sr = await dsr.return_product_to_bling_stock(db, linha)
+    assert (sr["ok"], sr["action"], sr["faltam"]) == (False, "faltam_campos", ["Nome"]), sr
+    assert len(fake.criados) == 1, "nada mais foi criado"
+    linha.estoque_novo_campos = {"nome": "Mala Lisa M3"}
+    sr = await dsr.return_product_to_bling_stock(db, linha)
+    assert sr["ok"] and sr["sku"] == "z0002", sr
+    assert fake.criados[-1]["name"] == "Mala Lisa M3"
 
 
 # ================================================================ a cor do original

@@ -393,6 +393,9 @@ class CampoNovoOut(BaseModel):
     valor: str | float | None = None
     id: str | None = None
     falta: bool = False
+    # 07/12/2026 (M-596, acabamento): a janela pergunta este campo (o que falta e tem resposta; o
+    # Centro de custo também quando falta a Categoria de venda dele).
+    pergunta: bool = False
 
 
 class OpcaoNovoOut(BaseModel):
@@ -432,6 +435,9 @@ class CodigoNovoOut(BaseModel):
     faltam: list[str] = []
     motivo: str = ""
     opcoes: OpcoesNovoOut = OpcoesNovoOut()
+    # 07/12/2026 (M-596, acabamento): o ERP não respondeu ("ERP fora do ar, tente de novo em
+    # instantes."): a janela não deixa criar agora.
+    erro: str | None = None
 
 
 class SkuSuffixesOut(BaseModel):

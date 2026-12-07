@@ -2602,22 +2602,59 @@ async def _exigir_campos_do_novo(session: AsyncSession, row: Devolution) -> None
     codigo = codigo_criado(row)
     if (row.estoque_destino_sku or "").strip() and codigo is None:
         return  # voltar num produto que já existe
-    if codigo is not None and await _local_bling_product_id(session, codigo):
+    if (
+        codigo is not None
+        and codigo == (row.estoque_mov_sku or "").strip()
+        and row.estoque_mov_bling_id is not None
+    ):
+        # 07/12/2026 (M-596, acabamento): a entrada anterior foi nesse código e é (ou já foi)
+        # estornada antes de lançar: quem lança cria OUTRO código (_create_z_product).
+        codigo = None
+    if codigo is not None and await _codigo_ja_criado(session, codigo):
         return  # o código já foi criado: a nova tentativa só lança nele
     efetivos = sku_e_condicao_efetivos(row)
     if efetivos is None:
         return
     sku, condicao = efetivos
-    ficha = await devolucao_produto_novo.montar(
-        session,
-        sku,
-        condicao == "Usado",
-        custo_linha=row.custo_produto,
-        respostas=row.estoque_novo_campos,
-        codigo=codigo,
-    )
+    try:
+        ficha = await devolucao_produto_novo.montar(
+            session,
+            sku,
+            condicao == "Usado",
+            custo_linha=row.custo_produto,
+            respostas=row.estoque_novo_campos,
+            codigo=codigo,
+            produtos_linha=row.produtos,
+        )
+    except devolucao_produto_novo.RespostaInvalidaError as e:
+        raise HTTPException(422, detail=e.detail()) from None
+    if ficha.erp_fora:
+        # 07/12/2026 (M-596, acabamento): erro temporário, não "Falta preencher: NCM".
+        raise HTTPException(
+            503,
+            detail={
+                "code": devolucao_produto_novo.ERRO_ERP_FORA,
+                "message": devolucao_produto_novo.MSG_ERP_FORA,
+            },
+        )
     if ficha.faltam:
         raise HTTPException(422, detail=ficha.erro())
+
+
+async def _codigo_ja_criado(session: AsyncSession, codigo: str) -> bool:
+    """07/12/2026 (M-596, acabamento): o código z que a devolução reservou já existe? Em
+    `products` ou, sem ele lá (a linha local não nasceu), no Bling — como `_create_z_product`, que
+    então só lança. O Bling sem responder: não se sabe, e os campos são conferidos."""
+    if await _local_bling_product_id(session, codigo):
+        return True
+    from app.services import devolution_stock_return as dsr
+
+    try:
+        client = await dsr._get_bling_client(session)
+        return client is not None and await dsr._id_no_bling(client, codigo) is not None
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("devolucao_codigo_reservado_sem_bling", sku=codigo, error=str(exc))
+        return False
 
 
 @router.get("/sku-suffixes", response_model=SkuSuffixesOut)
@@ -2627,11 +2664,13 @@ async def sku_suffixes(
     sku: str = Query(..., min_length=1),
     condicao: str = Query("Novo"),
     custo: float | None = Query(None),
+    produtos: str | None = Query(None),
 ) -> SkuSuffixesOut:
     """Para a janela de devolver ao estoque: dado um SKU, diz quais estoques dele já
     existem em products (a base e cada `base.<suffix>`; Usado só entra no `.us` e em
     produto salvado) e, em `novo`, o código que "Criar novo" criaria. M-596: com os 11
-    campos obrigatórios, os que faltam e as listas da janela (`custo` = o da linha)."""
+    campos obrigatórios, os que faltam e as listas da janela (`custo` = o da linha;
+    `produtos` = o texto "produtos" da linha, o Nome sem o do original — M-596, acabamento)."""
     base = _sku_base(sku.strip())
     candidates = {base: "", **{f"{base}.{s}": s for s in _SUFFIX_TAGS}}
     rows = (
@@ -2663,7 +2702,9 @@ async def sku_suffixes(
         base=base,
         allowed_suffixes=list(_SUFFIX_TAGS),
         variants=variants,
-        novo=await previa_codigo_novo(session, sku.strip(), condicao, custo=custo),
+        novo=await previa_codigo_novo(
+            session, sku.strip(), condicao, custo=custo, produtos=produtos
+        ),
     )
 
 
@@ -3256,7 +3297,9 @@ async def tentar_estoque_de_novo(
     # 422 e nada muda (nem a linha).
     if body.estoque_novo_campos is not None:
         row.estoque_novo_campos = _respostas_do_novo(body.estoque_novo_campos)
-    if quer_entrada and not tem_estorno:
+    # 07/12/2026 (M-596, acabamento): também com o estorno pendente — conferir ANTES de estornar
+    # (antes o estorno saía no Bling e só depois a criação era recusada).
+    if quer_entrada:
         await _exigir_campos_do_novo(session, row)
     inicio = datetime.now(UTC)
     row.estoque_status = ESTOQUE_CONFERINDO
