@@ -181,7 +181,8 @@ function fileiras(h) {
   // ─────────────── 4) as 12 telas
   const PAGINAS = {
     'pages/cadastro-produtos.vue': { novo: 'isAdmin', barra: ['layout', 'excel', 'atualizar', 'novo-cadastro'], moldura: 'max-w-3xl' },
-    'pages/cadastros/lojas.vue': { novo: 'canEdit', barra: ['busca', 'atualizar', 'novo-cadastro', 'contador'], moldura: null },
+    // M-555: + Incluir (branco) no lugar do + Novo cadastro e, à direita, a peça da M-550 (o contador é dela).
+    'pages/cadastros/lojas.vue': { novo: 'canEdit', lote555: true, barra: ['busca', 'atualizar', 'incluir', 'selecao'], moldura: null },
     'pages/cadastro-centro-custo.vue': { novo: 'isAdmin', barra: ['atualizar', 'novo-cadastro'], moldura: 'max-w-3xl' },
     // M-543: + Incluir (branco) no lugar do + Novo cadastro; a seleção à direita; moldura de 1152px.
     'pages/cadastro-pedidos-transicoes.vue': { novo: 'podeEditar', incluir: true, barra: ['layout', 'excel', 'atualizar', 'incluir'], moldura: 'max-w-6xl' },
@@ -199,7 +200,7 @@ function fileiras(h) {
     assert.equal(subabas.length, 12, '12 sub-abas')
     assert.deepEqual([...subabas].sort(), [...doPedido].sort(), 'as 14 menos Marcas e Redes sociais')
   }
-  for (const [rel, { novo, incluir, barra, moldura }] of Object.entries(PAGINAS)) {
+  for (const [rel, { novo, incluir, lote555, barra, moldura }] of Object.entries(PAGINAS)) {
     const fonte = ler(rel)
     const { descriptor } = parse(fonte)
     const t = descriptor.template.content
@@ -211,14 +212,21 @@ function fileiras(h) {
     // símbolos de hoje; o + Novo cadastro só de quem pode.
     const b = t.slice(t.indexOf('<template #barra>'), t.indexOf('</template>', t.indexOf('<template #barra>')))
     assert.ok(b.length > 0, `${rel}: a barra no topo`)
-    const marca = { layout: 'data-acao="layout"', excel: 'data-acao="excel"', atualizar: 'data-acao="atualizar"', 'novo-cadastro': 'data-acao="novo-cadastro"', incluir: 'data-acao="incluir"', busca: 'data-campo="busca"', contador: 'data-contador' }
+    const marca = { layout: 'data-acao="layout"', excel: 'data-acao="excel"', atualizar: 'data-acao="atualizar"', 'novo-cadastro': 'data-acao="novo-cadastro"', incluir: 'data-acao="incluir"', busca: 'data-campo="busca"', contador: 'data-contador', selecao: '<SelecaoLoteBarra :selecao="selecao">' }
     const pos = barra.map((k) => b.indexOf(marca[k]))
     assert.ok(pos.every((x, k) => x > 0 && (k === 0 || x > pos[k - 1])), `${rel}: ${barra.join(' | ')}`)
     for (const btn of b.slice(0, b.indexOf('<PopoverPortal>') > 0 ? b.indexOf('<PopoverPortal>') : undefined).match(/<button\b[^>]*>/g)) {
       assert.match(btn, /class="btn btn-sm (btn-primary )?h-7 py-0"/, `${rel}: botão de 28px (12px/500): ${btn}`)
     }
     assert.match(b, /class="btn btn-sm btn-primary h-7 py-0"[^>]*data-acao="atualizar"[^>]*>\s*<RefreshCw class="size-4 mr-1"[^>]*\/> Atualizar/, `${rel}: Atualizar cheio, com o símbolo de hoje`)
-    if (incluir) {
+    if (lote555) {
+      // M-555: "+ Incluir" branco, só de quem edita (como o + Novo cadastro de antes, que saiu); à
+      // direita, só a barra da peça da M-550 (Selecionar todos | lixeira | contador), na largura da tela.
+      assert.match(b, new RegExp(`<button v-if="${novo}" type="button" class="btn btn-sm h-7 py-0" data-acao="incluir"[^>]*>\\s*<Plus class="size-4 mr-1" \\/> Incluir`), `${rel}: + Incluir só de quem pode`)
+      assert.doesNotMatch(b, /data-acao="novo-cadastro"|\/> Novo cadastro|data-contador/, `${rel}: saiu o + Novo cadastro e o contador de antes`)
+      const direita = b.indexOf(marca.selecao)
+      assert.doesNotMatch(b.slice(0, direita), /btn-ghost|<Button\b|ml-auto|justify-end/, `${rel}: os botões da esquerda`)
+    } else if (incluir) {
       // M-543: "+ Incluir" branco (sem btn-primary), só de quem pode; à direita, só o grupo da seleção.
       assert.match(b, new RegExp(`<button v-if="${novo}" type="button" class="btn btn-sm h-7 py-0" data-acao="incluir"[^>]*>\\s*<Plus class="size-4 mr-1" \\/> Incluir`), `${rel}: + Incluir só de quem pode`)
       assert.doesNotMatch(b, /novo-cadastro|Novo cadastro/, `${rel}: saiu o + Novo cadastro`)

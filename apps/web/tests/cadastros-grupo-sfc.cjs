@@ -24,6 +24,9 @@
 //    dele; desde a M-414, Marcas e Redes sociais também. Nas Contas, a barra da esquerda: busca "código / ID"
 //    de 384px com lupa | Atualizar | + Novo cadastro | "N cadastros"; o HTML com o CadastrosTopo de
 //    verdade: "Cadastros" uma vez, sem o nome da sub-aba como título.
+//  - M-555 (06/12/2026): nas Contas, sem a coluna Ações; a caixinha de seleção na frente; barra
+//    busca | Atualizar | + Incluir (branco, a janela do + Novo cadastro de antes) e, à direita, a peça
+//    da M-550 ("2 contas · 0 selecionadas"). A tela inteira com a peça: cadastros-lojas-lote-m555.cjs.
 // Cadastros › Produtos (as cinco sub-abas de produtos), Centro de custo e Pedidos transições têm os
 // testes deles (cadastro-produtos-sfc.cjs, cadastro-centro-custo-sfc.cjs,
 // cadastro-pedidos-transicoes-sfc.cjs). Só dados FALSOS; nenhuma rede.
@@ -312,37 +315,43 @@ const lojasTpl = lojasSfc.template.content
   assert.match(lojasTpl, /<CadastrosTopo>\s*<CadastrosSubAbas \/>/)
   assert.doesNotMatch(lojasTpl, /<RouteTabs\b|<PageHeader\b/)
   assert.doesNotMatch(s, /const titulo\b|TABS_CADASTROS/, 'sem o título com o nome da sub-aba')
-  // A barra (M-413): busca | Atualizar | + Novo cadastro | N cadastro(s), da esquerda.
-  const barra = lojasTpl.slice(lojasTpl.indexOf('<template #barra>'), lojasTpl.indexOf('</template>', lojasTpl.indexOf('<template #barra>')))
+  // A barra (M-413; M-555): busca | Atualizar | + Incluir e, à direita, a peça da M-550 (Selecionar
+  // todos | lixeira | "N contas · N selecionadas"), da esquerda.
+  const barra = lojasTpl.slice(lojasTpl.indexOf('<template #barra>'), lojasTpl.indexOf('</SelecaoLoteBarra>'))
   assert.ok(barra.length > 0)
-  const ordem = ['placeholder="código / ID"', '> Atualizar', '> Novo cadastro', 'data-contador'].map((t) => barra.indexOf(t))
-  assert.ok(ordem.every((i, k) => i > 0 && (k === 0 || i > ordem[k - 1])), 'busca, Atualizar, + Novo cadastro, N cadastro(s)')
-  assert.match(barra, /<span class="text-xs text-muted-foreground whitespace-nowrap" data-contador>\{\{ contador \}\}<\/span>\s*$/, 'contador 12px cinza, por último')
+  const ordem = ['placeholder="código / ID"', '> Atualizar', '> Incluir', '<SelecaoLoteBarra :selecao="selecao">'].map((t) => barra.indexOf(t))
+  assert.ok(ordem.every((i, k) => i > 0 && (k === 0 || i > ordem[k - 1])), 'busca, Atualizar, + Incluir, a peça')
+  assert.doesNotMatch(barra, /data-contador|\{\{ contador \}\}|data-acao="novo-cadastro"/, 'saíram o contador de antes e o + Novo cadastro')
   // Busca de 384 × 28px com a lupa; em tela menor, a largura que couber (encolhe até 200px).
   assert.match(barra, /<div class="relative flex-1 min-w-\[200px\] max-w-sm" data-campo-busca>\s*<Search class="pointer-events-none absolute left-2 top-1\/2 h-3\.5 w-3\.5 -translate-y-1\/2 text-muted-foreground" \/>\s*<input\s+v-model="search"\s+type="text"\s+placeholder="código \/ ID"\s+class="h-7 w-full rounded border border-input bg-background pl-7 pr-2 py-0 text-sm"/, 'busca 384 × 28px com lupa')
-  assert.match(barra, /<button class="btn btn-sm btn-primary h-7 py-0" :disabled="loading" data-acao="atualizar" @click="refresh">\s*<RefreshCw/, 'Atualizar cheio na cor do tema')
-  assert.match(barra, /<button v-if="canEdit" class="btn btn-sm btn-primary h-7 py-0" data-acao="novo-cadastro" @click="abrirNovo">\s*<Plus /)
+  assert.match(barra, /<button class="btn btn-sm btn-primary h-7 py-0" :disabled="loading" data-acao="atualizar" @click="atualizar">\s*<RefreshCw/, 'Atualizar cheio na cor do tema (e limpa a seleção)')
+  assert.match(barra, /<button v-if="canEdit" type="button" class="btn btn-sm h-7 py-0" data-acao="incluir" @click="abrirNovo">\s*<Plus class="size-4 mr-1" \/> Incluir/, '+ Incluir branco, só de quem edita')
   assert.doesNotMatch(barra, /<Button\b|<Input\b|<select|btn-ghost/, 'só botões e busca do padrão')
   // Tabela (M-241, 02/12/2026): no padrão do tema (.tabela-padrao) — cabeçalho e linha com o mouse
   // na cor do tema, células 12px/400 pretas na letra do sistema (Código também, sem mono), sem
   // linha vertical; linhas h-8; uma moldura só, por fora (0,75px, raio 4px).
   const ths = [...lojasTpl.matchAll(/<th\b[^>]*>([\s\S]*?)<\/th>/g)]
-  assert.deepEqual(ths.map((m) => m[1].trim()), ['Provedor', 'Código', 'ID', '{{ MARKETPLACE_SHORT[mk] }}', 'Ações'], 'sem a coluna Tipo')
-  for (const m of ths) assert.match(m[0], /class="px-2 py-2"/, 'cabeçalho só com o recuo (letra e cor da classe comum)')
+  assert.deepEqual(ths.map((m) => m[1].trim()), ['', 'Provedor', 'Código', 'ID', '{{ MARKETPLACE_SHORT[mk] }}'], 'sem a coluna Tipo; M-555: sem Ações, a caixinha na frente (cabeçalho vazio)')
+  for (const m of ths) assert.match(m[0], /class="px-2 py-2( text-left)?"/, 'cabeçalho só com o recuo (letra e cor da classe comum)')
+  assert.match(ths[1][0], /text-left/, 'M-555: o Provedor continua à esquerda (era a 1ª coluna)')
   assert.match(lojasTpl, /<thead class="sticky top-0 z-10">/)
   // M-413: rola por dentro (cabeçalho parado) só a partir de 1024px, até 100vh − 290px e nunca
   // menos de 240px; abaixo disso, a página rola (só a rolagem de lado fica na moldura).
   assert.match(lojasTpl, /<div class="rounded border-\[0\.75px\] overflow-x-auto lg:overflow-auto lg:max-h-\[max\(240px,calc\(100vh-290px\)\)\]">/)
   assert.match(lojasTpl, /<tr v-for="row in filteredRows"[^>]*class="h-8"/)
   const corpoLojas = lojasTpl.slice(lojasTpl.indexOf('<tbody>'), lojasTpl.indexOf('</tbody>'))
-  for (const td of corpoLojas.match(/<td\b[^>]*>/g)) {
-    assert.doesNotMatch(td, /border|font-mono|text-left|text-right|hover:/, `sem borda, mono nem alinhamento próprios: ${td}`)
+  const tds = corpoLojas.match(/<td\b[^>]*>/g)
+  for (const td of tds) {
+    assert.doesNotMatch(td, /border|font-mono|text-right|hover:/, `sem borda, mono nem alinhamento próprios: ${td}`)
   }
+  // M-555: a caixinha no centro; o Provedor, que deixou de ser a 1ª coluna, à esquerda como antes.
+  assert.deepEqual(tds.filter((td) => /text-(left|center)/.test(td) && !/colspan/.test(td)), ['<td class="px-2 py-1 text-center" data-coluna="selecao" @click.stop>', '<td class="px-2 py-1 text-left">'])
   assert.doesNotMatch(corpoLojas, /font-mono/, 'Código na letra do sistema')
   assert.match(lojasTpl, /<td :colspan="colunas"[^>]*>Nenhum cadastro\.<\/td>/)
   // As plataformas com a mesma largura: table-fixed + colgroup com a mesma coluna para todas.
   assert.match(lojasTpl, /<table class="tabela-padrao w-full table-fixed text-sm border-collapse" :style="\{ minWidth: `\$\{larguraTabela\}px` \}">/)
   assert.match(lojasTpl, /<col v-for="mk in MARKETPLACES" :key="mk" :style="\{ width: `\$\{LARGURAS\.plataforma\}px` \}" data-coluna="plataforma" \/>/)
+  assert.doesNotMatch(lojasTpl, />Ações<|data-acao="excluir"|<Pencil|<Trash2|deleteCadastro/, 'M-555: sem a coluna Ações (lápis e lixeira por linha)')
 }
 
 // O setup de verdade fora de um app e o HTML de um app SSR com o MESMO estado.
@@ -362,6 +371,15 @@ const CadastrosTopo = (() => {
   new Function('require', 'module', 'exports', transpile(script.content))(requerer, mod, mod.exports)
   return mod.exports.default
 })()
+// M-555: a peça da M-550 de verdade (a barra, a caixinha e o resultado).
+const PECAS_LOTE = Object.fromEntries(['SelecaoLoteBarra', 'SelecaoLoteCaixa', 'SelecaoLoteResultado'].map((n) => {
+  const { descriptor, errors } = parse(ler(`../components/${n}.vue`), { filename: `${n}.vue` })
+  assert.deepEqual(errors, [])
+  const script = compileScript(descriptor, { id: n, inlineTemplate: true })
+  const mod = { exports: {} }
+  new Function('require', 'module', 'exports', transpile(script.content))(requerer, mod, mod.exports)
+  return [n, mod.exports.default]
+}))
 const semComentarios = (html) => html.replace(/<!--[\s\S]*?-->/g, '')
 const tirarTags = (html) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
 
@@ -417,6 +435,7 @@ async function lojas({ aba = 'lojas-email', role = 'admin', permissions = {}, re
     a.config.warnHandler = () => {}
     a.component('PageHeader', PageHeader)
     a.component('CadastrosTopo', CadastrosTopo)
+    for (const [n, c] of Object.entries(PECAS_LOTE)) a.component(n, c)
     for (const n of ['RouteTabs', 'CadastrosSubAbas', 'Button', 'Input', 'Label']) {
       a.component(n, { inheritAttrs: false, setup: (_, { slots }) => () => Vue.h('span', { 'data-stub': n }, slots.default?.()) })
     }
@@ -445,19 +464,19 @@ async function lojas({ aba = 'lojas-email', role = 'admin', permissions = {}, re
     assert.deepEqual(calls.map((c) => c.url), ['/api/cadastros/grid', '/api/stores', '/api/companies'], 'os mesmos pedidos de antes')
     assert.equal(estado.titulo, undefined, 'sem o título com o nome da sub-aba')
     assert.deepEqual(estado.filteredRows.map((r) => r.cadastro.codigo), codigos)
-    assert.equal(estado.contador, `${codigos.length} ${codigos.length === 1 ? 'cadastro' : 'cadastros'}`)
+    assert.equal(estado.selecao.contador, `${codigos.length} ${codigos.length === 1 ? 'conta' : 'contas'} · 0 selecionadas`)
     const h = await html()
     assert.equal((h.match(/<h1\b/g) || []).length, 1, 'um título só')
     assert.match(h, /<h1 class="cadastros-topo-titulo text-xl sm:text-\[22px\] font-semibold tracking-tight leading-tight"[^>]*>Cadastros<\/h1>/, 'título "Cadastros" 22px/600')
     assert.ok(!h.includes(`>${titulo}</h1>`) && !h.includes('page-header'), 'o nome da sub-aba não se repete')
     assert.ok(h.indexOf('>Cadastros</h1>') < h.indexOf('data-stub="RouteTabs"') && h.indexOf('data-stub="RouteTabs"') < h.indexOf('data-stub="CadastrosSubAbas"'), 'título, 1ª e 2ª fileiras')
     const barraH = h.slice(h.indexOf('data-cadastros-barra'), h.indexOf('<table'))
-    const ordemH = ['data-campo="busca"', 'data-acao="atualizar"', 'data-acao="novo-cadastro"', 'data-contador'].map((t) => barraH.indexOf(t))
-    assert.ok(ordemH.every((i, k) => i > 0 && (k === 0 || i > ordemH[k - 1])), 'busca | Atualizar | + Novo cadastro | contador')
+    const ordemH = ['data-campo="busca"', 'data-acao="atualizar"', 'data-acao="incluir"', 'data-acao="selecionar-todos"', 'data-acao="excluir-selecionados"', 'data-contador'].map((t) => barraH.indexOf(t))
+    assert.ok(ordemH.every((i, k) => i > 0 && (k === 0 || i > ordemH[k - 1])), 'busca | Atualizar | + Incluir | Selecionar todos | lixeira | contador')
     assert.ok(!h.includes('marca.com.br<') || aba === 'lojas-email', 'domínio fora')
     assert.doesNotMatch(h, />Tipo</, 'sem a coluna Tipo')
-    assert.match(h, /data-contador>(\d+) cadastros?<\/span>/)
-    for (const c of codigos) assert.ok(h.includes(`>${c}</span>`), c)
+    assert.match(h, /data-contador>(\d+) contas? · 0 selecionadas/)
+    for (const c of codigos) assert.ok(h.includes(`>${c}</button>`), c)
     assert.ok(!h.includes('>marca.com.br</span>'), 'o cadastro de domínio não aparece')
   }
   // Celular: o Provedor fica (tim, vivo) e as 11 plataformas têm a mesma largura.
@@ -469,8 +488,8 @@ async function lojas({ aba = 'lojas-email', role = 'admin', permissions = {}, re
     const plataformas = cols.filter((m) => m[2]).map((m) => m[1])
     assert.equal(plataformas.length, MARKETPLACES.length)
     assert.ok(plataformas.every((w) => w === '110'), 'mesma largura')
-    assert.equal(estado.colunas, 3 + MARKETPLACES.length + 1)
-    assert.match(h, new RegExp(`min-width:${96 + 200 + 120 + MARKETPLACES.length * 110 + 72}px`))
+    assert.equal(estado.colunas, 4 + MARKETPLACES.length, 'M-555: a caixinha no lugar de Ações')
+    assert.match(h, new RegExp(`min-width:${32 + 96 + 200 + 120 + MARKETPLACES.length * 110}px`))
   }
   // Uma loja por linha na célula da plataforma (ML: KIA e ATLAS no sac@).
   {
@@ -484,15 +503,15 @@ async function lojas({ aba = 'lojas-email', role = 'admin', permissions = {}, re
     const { estado, html } = await lojas({ aba: 'lojas-celular' })
     estado.search = 'c-02'
     assert.deepEqual(estado.filteredRows.map((r) => r.cadastro.id), ['f2'], 'acha pelo ID')
-    assert.equal(estado.contador, '1 cadastro')
+    assert.equal(estado.selecao.contador, '1 conta · 0 selecionadas')
     estado.search = '1190'
     assert.deepEqual(estado.filteredRows.map((r) => r.cadastro.id), ['f3'], 'acha pelo código')
     estado.search = 'sac@'
     assert.deepEqual(estado.filteredRows, [], 'só no tipo da sub-aba')
-    assert.equal(estado.contador, '0 cadastros')
+    assert.equal(estado.selecao.contador, '0 contas · 0 selecionadas')
     assert.match(await html(), />Nenhum cadastro\.<\/td>/)
   }
-  // + Novo cadastro já no tipo da sub-aba; o POST de sempre com esse tipo.
+  // + Incluir (M-555; era o + Novo cadastro) já no tipo da sub-aba; o POST de sempre com esse tipo.
   {
     for (const [aba, tipo] of [['lojas-email', 'email'], ['lojas-celular', 'fone'], ['lojas-servidor', 'servidor']]) {
       const { estado, calls } = await lojas({ aba })
@@ -512,19 +531,26 @@ async function lojas({ aba = 'lojas-email', role = 'admin', permissions = {}, re
     const opcoes = [...h.slice(h.indexOf('Novo cadastro</h2>')).matchAll(/<option value="([^"]+)"/g)].map((m) => m[1]).slice(0, 3)
     assert.deepEqual(opcoes, ['fone', 'email', 'servidor'], 'Tipo sem "domínio"')
   }
-  // Quem só vê: sem + Novo cadastro, sem a coluna Ações.
+  // Quem só vê: sem + Incluir (como o + Novo cadastro de antes); sem Ações; caixinhas e lixeira
+  // desligadas (M-555).
   {
     const { estado, html } = await lojas({ aba: 'lojas-email', role: 'user', permissions: { cadastro: { view: true } } })
     const h = await html()
-    assert.doesNotMatch(h, /data-acao="novo-cadastro"|>Ações</)
-    assert.equal(estado.colunas, 3 + MARKETPLACES.length)
+    assert.doesNotMatch(h, /data-acao="novo-cadastro"|data-acao="incluir"|>Ações</)
+    assert.equal(estado.colunas, 4 + MARKETPLACES.length)
     assert.match(h, /data-acao="atualizar"/, 'Atualizar para quem vê')
+    assert.equal(estado.selecao.podeMarcar, false)
+    assert.match(h, /<input type="checkbox" class="size-4 align-middle accent-primary cursor-not-allowed" disabled/)
+    assert.doesNotMatch(h, /data-acao="editar"/, 'o Código não abre a edição para quem só vê')
   }
-  // Atualizar = o recarregar de antes (os mesmos três pedidos).
+  // Atualizar = o recarregar de antes (os mesmos três pedidos); M-555: e limpa a seleção.
   {
     const { estado, calls } = await lojas()
-    await estado.refresh()
+    estado.selecao.alternar(estado.filteredRows[0])
+    assert.equal(estado.selecao.contador, '2 contas · 1 selecionada')
+    await estado.atualizar()
     assert.deepEqual(calls.slice(3).map((c) => c.url), ['/api/cadastros/grid', '/api/stores', '/api/companies'])
+    assert.equal(estado.selecao.contador, '2 contas · 0 selecionadas')
   }
   console.log('cadastros-grupo-sfc: ok')
 })().catch((e) => { console.error(e); process.exit(1) })
