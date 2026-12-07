@@ -193,15 +193,72 @@ def _by_origin(db):
     return result
 
 
-def apply_opening_balances(erp, balances, *, depot):
-    """Set the physical stock Bling reports. Kits and services never hold their own balance."""
-    report = {"adjusted": 0, "same": 0, "unknown": 0, "skipped_kits": 0, "refused": []}
+def compare_physical(erp, balances, *, depot):
+    """Physical here against the physical Bling reports. Writes nothing.
+
+    Since 03/12/2026 the stock here is its own (estoque_proprio): what is launched on the Estoque
+    screen stays here, and since 07/12/2026 the sales take their units here by the engines "pelos
+    pedidos". Bling's number is no longer the truth to copy, only the other side of a check: each
+    difference is decided by a person and settled with a launch here that says why.
+    `only_here` are the codes holding stock here that Bling's list does not have.
+    """
+    differences, seen, unknown = [], set(), 0
+    with erp.connection() as db:
+        origin = _by_origin(db)
+        for row in balances:
+            sku = origin.get(str(row["produto"]["id"]))
+            if not sku:
+                unknown += 1
+                continue
+            seen.add(sku)
+            if erp.product(db, sku)["kind"] != "simple":
+                continue
+            physical, _ = erp.balance(db, sku, depot)
+            target = Decimal(str(row.get("saldoFisicoTotal") or 0))
+            if physical != target:
+                differences.append({"sku": sku, "here": str(physical), "bling": str(target)})
+        holding = db.execute(
+            "SELECT sku,physical,reserved FROM balances WHERE depot=? ORDER BY sku", (depot,)
+        ).fetchall()
+    only_here = [
+        r["sku"]
+        for r in holding
+        if r["sku"] not in seen and (Decimal(r["physical"]) or Decimal(r["reserved"]))
+    ]
+    return {
+        "checked": len(balances),
+        "differences": differences,
+        "unknown": unknown,
+        "only_here": only_here,
+    }
+
+
+def apply_opening_balances(erp, balances, *, depot, only=None):
+    """Set the physical stock Bling reports. Kits and services never hold their own balance.
+
+    `only` limits the writing to the codes given. With the stock already its own
+    (estoque_proprio.cut) it is required: copying Bling's whole list would undo every launch made
+    here since then. Run compare_physical first and pass the codes a person decided Bling has right.
+    """
+    from app.erp_local import estoque_proprio
+
+    if only is None and estoque_proprio.cut():
+        raise ERPError(
+            "cutover_own_stock",
+            "O Estoque já é próprio: confira com compare_physical e informe os códigos a acertar.",
+            409,
+        )
+    wanted = None if only is None else {str(code) for code in only}
+    report = {"adjusted": 0, "same": 0, "unknown": 0, "skipped_kits": 0, "left": 0, "refused": []}
     with erp.connection() as db:
         origin = _by_origin(db)
     for row in balances:
         sku = origin.get(str(row["produto"]["id"]))
         if not sku:
             report["unknown"] += 1
+            continue
+        if wanted is not None and sku not in wanted:
+            report["left"] += 1
             continue
         target = Decimal(str(row.get("saldoFisicoTotal") or 0))
         with erp.connection() as db:
