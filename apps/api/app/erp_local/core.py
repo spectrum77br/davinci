@@ -539,6 +539,7 @@ class LocalERP:
             logistics,
             native_orders,
             payment_methods,
+            pedido_estoque,
             pos,
             price_lists,
             procurement,
@@ -1058,7 +1059,17 @@ class LocalERP:
             }
             identifier = str(uuid4())
             for sku, quantity in data["requirements"].items():
-                self.move(db, key, sku, depot, Decimal(0), Decimal(quantity), "reserva " + external)
+                pedido_estoque.mover(
+                    self,
+                    db,
+                    data,
+                    key,
+                    sku,
+                    depot,
+                    Decimal(0),
+                    Decimal(quantity),
+                    "reserva " + external,
+                )
             db.execute(
                 "INSERT INTO documents VALUES (?,?,?,?,?)",
                 (identifier, "order", external_key, "reserved", dumps(data)),
@@ -1136,9 +1147,14 @@ class LocalERP:
                     if kind == "order.return"
                     else None
                 )
-                self.move(
-                    db, key, sku, depot, physical, reserved, kind + " " + data["external_id"], cost
-                )
+                reason = kind + " " + data["external_id"]
+                if kind == "order.return":
+                    # The returned piece coming in is never the engines' (pedido_estoque).
+                    self.move(db, key, sku, depot, physical, reserved, reason, cost)
+                else:
+                    pedido_estoque.mover(
+                        self, db, data, key, sku, depot, physical, reserved, reason, cost
+                    )
             if kind == "order.ship":
                 data["stock_posted"] = True
                 if data.get("accounts_policy", "on_dispatch") == "on_dispatch":
