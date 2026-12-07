@@ -21,6 +21,7 @@ from app.models import Tarefa, User, UserRole
 from app.models.enums import AlertSeverity, AlertType
 from app.schemas.tarefas import TarefaCreate, TarefaOut, TarefaPatch
 from app.services.alerts import emit_alert
+from app.services.excluir_varios import LoteIn, id_uuid, responder_lote
 
 logger = structlog.get_logger()
 router = APIRouter(prefix="/api/tarefas", tags=["tarefas"])
@@ -223,18 +224,94 @@ async def patch_tarefa(
     return _to_out(t, resp)
 
 
+async def _excluir_tarefa(session: AsyncSession, tarefa_id: UUID) -> None:
+    """A exclusão de UMA tarefa (o DELETE de hoje e cada marcada do excluir-varios): a tarefa
+    tem que existir; sai do banco (nada aponta para ela: o aviso "Nova tarefa atribuída" guarda o
+    id só no texto). O commit fica com quem chama."""
+    t = (await session.execute(select(Tarefa).where(Tarefa.id == tarefa_id))).scalar_one_or_none()
+    if t is None:
+        raise HTTPException(404, detail={"code": "tarefa_not_found"})
+    await session.delete(t)
+    await session.flush()
+
+
 @router.delete("/{tarefa_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_tarefa(
     tarefa_id: UUID,
     session: Annotated[AsyncSession, Depends(get_session)],
     _admin: Annotated[User, Depends(require_admin)],
 ) -> None:
-    t = (
-        await session.execute(select(Tarefa).where(Tarefa.id == tarefa_id))
-    ).scalar_one_or_none()
-    if t is None:
-        raise HTTPException(404, detail={"code": "tarefa_not_found"})
-    await session.delete(t)
+    await _excluir_tarefa(session, tarefa_id)
     await session.commit()
     logger.info("tarefa_deleted", id=str(tarefa_id))
     return None
+
+
+# M-559 (06/12/2026, pedido do dono; regra 18, a peça da M-550): Configurações › Tarefas exclui as
+# tarefas MARCADAS de uma vez, pela lixeira da barra (o "deletar" saiu da janela da tarefa).
+MOTIVO_TAREFA_SUMIU = "Tarefa não encontrada (já tinha saído)."
+
+
+def _resumo_tarefa(texto: str | None, limite: int = 100) -> str:
+    t = " ".join((texto or "").split())
+    return t if len(t) <= limite else t[: limite - 1].rstrip() + "…"
+
+
+async def _nomes_tarefas(session: AsyncSession, ids: list[str]) -> dict[str, str]:
+    """O nome de cada marcada nos recusados: "tarefa · responsável" (como a janela lista)."""
+    uuids: list[UUID] = []
+    for i in ids:
+        try:
+            uuids.append(UUID(i))
+        except ValueError:
+            continue
+    if not uuids:
+        return {}
+    resp = aliased(User)
+    linhas = (
+        await session.execute(
+            select(Tarefa.id, Tarefa.tarefa, resp.name, resp.email)
+            .outerjoin(resp, resp.id == Tarefa.responsavel_id)
+            .where(Tarefa.id.in_(uuids))
+        )
+    ).all()
+    return {
+        str(tid): f"{_resumo_tarefa(texto)} · {nome or email or '—'}"
+        for (tid, texto, nome, email) in linhas
+    }
+
+
+@router.post("/excluir-varios")
+async def excluir_varias_tarefas(
+    body: LoteIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _admin: Annotated[User, Depends(require_admin)],
+) -> dict:
+    """Exclui as tarefas marcadas (contrato em app/services/excluir_varios.py).
+
+    Cada uma passa pela MESMA exclusão do DELETE de hoje: só administrador (a mesma dependência;
+    quem não é recebe 403 "admin_only" e nada sai), a tarefa tem que existir (a que já saiu volta
+    recusada com o motivo e não para as outras), um commit por tarefa, até 1.000 de uma vez. Sem
+    regra nova e sem detalhe por tarefa: o "só conferir" é recusado sem ler nem apagar nada. O
+    Histórico registra cada uma como hoje (o gatilho da tabela `tarefas`), nada a mais."""
+
+    async def fazer_um(id_: str) -> None:
+        try:
+            await _excluir_tarefa(session, id_uuid(id_))
+        except HTTPException as e:
+            if e.status_code == status.HTTP_404_NOT_FOUND:
+                raise HTTPException(
+                    status.HTTP_404_NOT_FOUND,
+                    detail={"code": "tarefa_not_found", "mensagem": MOTIVO_TAREFA_SUMIU},
+                ) from e
+            raise
+
+    r = await responder_lote(
+        body,
+        fazer_um=fazer_um,
+        sessao=session,
+        nomes=lambda ids: _nomes_tarefas(session, ids),
+    )
+    for id_ in r.get("excluidos", []):
+        logger.info("tarefa_deleted", id=id_, via="excluir_varios")
+    return r
