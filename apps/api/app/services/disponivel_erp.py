@@ -43,6 +43,7 @@ ROTA = "/api/erp-local/estoque-consulta"
 TODAS = "todas"
 PARAMS = {"situacao": TODAS}
 SITUACOES = {"active": True, "inactive": False}
+EXCLUIDO = "deleted"
 
 
 class ErpSemRespostaError(Exception):
@@ -117,7 +118,9 @@ def _decimal(v: object) -> Decimal | None:
 
 def ler_resposta(dados: object) -> list[SaldoCodigo]:
     """A resposta do ERP → os saldos. PURA. Sem a marca "todas" (ERP de antes da M-549, que só
-    manda os ativos) ou com algo que não dá para ler: ErpSemRespostaError."""
+    manda os ativos) ou com algo que não dá para ler: ErpSemRespostaError. O excluído fica fora;
+    uma situação que não conhecemos (nem ativo, nem inativo, nem excluído) entra como DESCONHECIDA
+    (Disponível None): tirar o código da soma faria o número parecer sem peça."""
     if not isinstance(dados, dict) or dados.get("situacoes") != TODAS:
         raise ErpSemRespostaError(
             "O ERP respondeu sem os produtos inativos (o serviço erp é de antes da M-549: refazer "
@@ -131,14 +134,16 @@ def ler_resposta(dados: object) -> list[SaldoCodigo]:
         if not isinstance(p, dict) or not isinstance(p.get("sku"), str):
             raise ErpSemRespostaError("O ERP respondeu um produto sem código.")
         situacao = p.get("situacao")
-        if situacao not in SITUACOES:
-            continue  # excluído (o ERP já não manda) ou situação que não conhecemos
+        if situacao == EXCLUIDO:
+            continue  # excluído (o ERP já não manda)
+        conhecida = situacao in SITUACOES
         out.append(
             SaldoCodigo(
                 sku=p["sku"].strip(),
                 kit=p.get("kit") is True,
-                ativo=SITUACOES[situacao],
-                disponivel=_decimal(p.get("disponivel")),
+                ativo=SITUACOES.get(situacao, False),
+                # Situação que não conhecemos: o saldo dela não decide nada (nem conta 0).
+                disponivel=_decimal(p.get("disponivel")) if conhecida else None,
             )
         )
     return out
