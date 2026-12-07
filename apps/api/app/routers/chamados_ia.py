@@ -50,6 +50,12 @@ from app.schemas.chamados import (
     IaRegraPatch,
 )
 from app.services import chamados as svc
+from app.services.excluir_varios import (
+    MOTIVO_NAO_ENCONTRADO,
+    LoteIn,
+    id_uuid,
+    responder_lote,
+)
 
 logger = structlog.get_logger()
 # incluído ANTES do router da aba (senão "/ia" cairia em "/{chamado_id}")
@@ -253,19 +259,161 @@ async def editar_regra(
     return next(x for x in await _regras_out(session) if x.id == r.id)
 
 
+async def _regra(session: AsyncSession, regra_id: UUID) -> ChamadoIaRegra:
+    r = await session.get(ChamadoIaRegra, regra_id)
+    if r is None:
+        raise HTTPException(404, detail={"code": "regra_nao_encontrada"})
+    return r
+
+
+async def _apagar_regra(session: AsyncSession, regra_id: UUID, user: User) -> None:
+    """Apagar UMA regra, como sempre foi: a que não existe é 404; o registro no log depois do
+    commit. A lixeira das marcadas (M-565) chama esta mesma função para cada regra."""
+    r = await _regra(session, regra_id)
+    await session.delete(r)
+    await session.commit()
+    logger.info("chamados_ia_regra_apagada", regra=str(regra_id), por=_nome(user))
+
+
 @router.delete("/regras/{regra_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def apagar_regra(
     regra_id: UUID,
     session: Annotated[AsyncSession, Depends(get_session)],
     user: Annotated[User, Depends(require_permission("chamados", "edit"))],
 ) -> Response:
-    r = await session.get(ChamadoIaRegra, regra_id)
-    if r is None:
-        raise HTTPException(404, detail={"code": "regra_nao_encontrada"})
-    await session.delete(r)
-    await session.commit()
-    logger.info("chamados_ia_regra_apagada", regra=str(regra_id), por=_nome(user))
+    await _apagar_regra(session, regra_id, user)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# ==================================== M-565: as regras marcadas do Manual
+# Harry 06/12/2026, pedido do dono (regra 18, a peça da M-550: services/excluir_varios.py): a
+# caixinha em cada regra e, na barra, Desativar (ou Ativar, com todas as marcadas desativadas) e a
+# lixeira. Cada regra passa pelo MESMO caminho de hoje: a mesma permissão (editar chamados, a do
+# PATCH e do DELETE), a regra que não existe mais é recusada, e a mesma gravação — apagar é o
+# DELETE de hoje (`_apagar_regra`, com o registro no log); desativar/ativar grava `ativa` e quem
+# mexeu, como o PATCH {ativa} do botão da linha (sem registro no log, como hoje). A que já está
+# desativada (no Ativar: já ativa) é recusada com o motivo e segue marcada na tela. Um commit por
+# regra que passou; a recusada não para as outras. O Histórico fica como hoje (o gatilho da tabela
+# marca cada transação da pessoa). A IA lê só as ativas: nada muda no uso delas.
+MSG_REGRA_NAO_ENCONTRADA = "Regra não encontrada (já foi excluída?)."
+MSG_JA_DESATIVADA = "já desativada"
+MSG_JA_ATIVA = "já ativa"
+_RESUMO_QUANDO = 80
+
+
+def _quando_resumido(quando: str | None) -> str:
+    t = " ".join((quando or "").split())
+    return f"{t[:_RESUMO_QUANDO].rstrip()}…" if len(t) > _RESUMO_QUANDO else t
+
+
+async def _uma_regra_do_lote(fazer, id_: str) -> None:
+    """A ação de hoje numa regra marcada; o "não existe" com a frase da tela."""
+    try:
+        await fazer(id_uuid(id_))
+    except HTTPException as e:
+        d = e.detail
+        codigo = d.get("code") if isinstance(d, dict) else d
+        if e.status_code == 404 and codigo in ("regra_nao_encontrada", MOTIVO_NAO_ENCONTRADO):
+            raise HTTPException(
+                404,
+                detail={"code": "regra_nao_encontrada", "mensagem": MSG_REGRA_NAO_ENCONTRADA},
+            ) from e
+        raise
+
+
+async def _nomes_das_regras(session: AsyncSession, ids: list[str]) -> dict[str, str]:
+    """O "quando" resumido de cada id (para a recusa da regra que a tela não conhece)."""
+    uuids: list[UUID] = []
+    for i in ids:
+        try:
+            uuids.append(UUID(str(i)))
+        except (ValueError, TypeError):
+            continue
+    if not uuids:
+        return {}
+    linhas = (
+        await session.execute(
+            select(ChamadoIaRegra.id, ChamadoIaRegra.quando).where(ChamadoIaRegra.id.in_(uuids))
+        )
+    ).all()
+    return {str(i): _quando_resumido(q) for i, q in linhas}
+
+
+async def _ativa_do_lote(session: AsyncSession, regra_id: UUID, ativa: bool, user: User) -> None:
+    """Desativar (ou ativar) UMA regra marcada: a mesma gravação do PATCH {ativa} de hoje."""
+    r = await _regra(session, regra_id)
+    if r.ativa == ativa:
+        raise HTTPException(
+            409,
+            detail={
+                "code": "regra_ja_ativa" if ativa else "regra_ja_desativada",
+                "mensagem": MSG_JA_ATIVA if ativa else MSG_JA_DESATIVADA,
+            },
+        )
+    r.ativa = ativa
+    r.updated_by = user.id
+
+
+@router.post("/regras/excluir-varios")
+async def excluir_varias_regras(
+    body: LoteIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_permission("chamados", "edit"))],
+) -> dict:
+    """Apagar as regras marcadas (cada uma como o DELETE de hoje). Sem detalhe por regra: o "só
+    conferir" é recusado e nada sai."""
+
+    async def fazer_um(id_: str) -> None:
+        await _uma_regra_do_lote(lambda rid: _apagar_regra(session, rid, user), id_)
+
+    return await responder_lote(
+        body,
+        fazer_um=fazer_um,
+        nomes=lambda ids: _nomes_das_regras(session, ids),
+        sessao=session,
+    )
+
+
+@router.post("/regras/desativar-varios")
+async def desativar_varias_regras(
+    body: LoteIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_permission("chamados", "edit"))],
+) -> dict:
+    """Desativar as regras marcadas (cada uma como o "desativar" de hoje); a que já está
+    desativada é recusada."""
+
+    async def fazer_um(id_: str) -> None:
+        await _uma_regra_do_lote(lambda rid: _ativa_do_lote(session, rid, False, user), id_)
+
+    return await responder_lote(
+        body,
+        fazer_um=fazer_um,
+        nomes=lambda ids: _nomes_das_regras(session, ids),
+        sessao=session,
+        chave="desativados",
+    )
+
+
+@router.post("/regras/ativar-varios")
+async def ativar_varias_regras(
+    body: LoteIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_permission("chamados", "edit"))],
+) -> dict:
+    """Ativar as regras marcadas (cada uma como o "ativar" de hoje); a que já está ativa é
+    recusada."""
+
+    async def fazer_um(id_: str) -> None:
+        await _uma_regra_do_lote(lambda rid: _ativa_do_lote(session, rid, True, user), id_)
+
+    return await responder_lote(
+        body,
+        fazer_um=fazer_um,
+        nomes=lambda ids: _nomes_das_regras(session, ids),
+        sessao=session,
+        chave="ativados",
+    )
 
 
 async def _decisao_da_ia(

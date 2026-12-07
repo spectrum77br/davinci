@@ -149,7 +149,8 @@ const PEDIDO = {
   contas: [['busca', 'layout', 'atualizar', 'arquivadas', 'incluir'], 1, 'lojas_info', 1, /Cadastros completos das contas|clique em qualquer célula/],
   emails: [['atualizar'], 0, 'email_padroes', 1, /E-mails das marcas|Os endereços do Tuta/],
   imobilizado: [['busca', 'responsavel', 'status', 'atualizar', 'novo-item'], null, null, 1, /Bens da empresa|Meus itens|sob a sua responsabilidade/],
-  legendas: [['marca', 'atualizar', 'nova-variacao'], 1, 'marketing_criativos', 1, /Biblioteca de legendas|variaç(ão|ões)\(/],
+  // M-557: "+ Incluir ▾" (branco) no lugar do "+ Nova variação"; quem só vê o vê desligado.
+  legendas: [['marca', 'atualizar', 'incluir'], 0, 'marketing_criativos', 1, /Biblioteca de legendas|variaç(ão|ões)\(/],
 }
 const NOVO = /^(nova|novo)-/
 // M-578 (07/12/2026): o "+ Nova conta" de Redes sociais e o "+ Novo item" do Imobilizado viraram
@@ -358,7 +359,11 @@ const DICA = { marcas: 'buscar marca, domínio', redes: 'buscar marca, @conta, e
     await p.digitar('marca', 'm2')
     assert.equal(p.chamadas.at(-1)[2], 'marca_id=m2')
     const vazia = await tela('legendas', { legendas: [] })
-    assert.match(texto(await vazia.html()), /Nova variação\s+Nenhuma legenda cadastrada para esta marca/, 'sem legenda: o quadro logo depois da barra')
+    assert.match(texto(await vazia.html()), /não tem legenda própria\.\s+Nenhuma legenda cadastrada para esta marca/, 'sem legenda: o quadro logo depois da barra')
+    // M-557: o "+ Incluir ▾" (Nova variação, Criar o padrão da marca) é branco; quem só vê o vê desligado.
+    assert.match(barraDe(await p.html()), /<button type="button" class="btn btn-sm h-7 py-0"[^>]*data-acao="incluir"/)
+    const so = await tela('legendas', { user: pessoa({ marketing_criativos: { view: true } }) })
+    assert.match(barraDe(await so.html()), /<button type="button" class="btn btn-sm h-7 py-0" disabled title="Sem permissão: [^"]*Marketing › Criativos\."[^>]*data-acao="incluir"/)
   }
   console.log('cadastros-topo-m414-m415-sfc: ok')
 })().catch((e) => { console.error(e); process.exit(1) })

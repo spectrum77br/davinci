@@ -50,6 +50,7 @@ from app.schemas.marketing_legendas import (
     LegendaPreviewOut,
     LegendaResolvidaOut,
 )
+from app.services.excluir_varios import LoteIn, responder_lote
 from app.services.marketing import legenda as svc
 
 logger = structlog.get_logger()
@@ -353,6 +354,17 @@ async def patch_modelo(
     return await _out_uma(session, m)
 
 
+async def _apagar(session: AsyncSession, m: MarketingLegendaModelo, user: User) -> None:
+    """A exclusão de UMA variação, a de hoje: o DELETE de um item e o lote (M-557) chamam esta.
+
+    Apaga de verdade, grava e anota no log. O Histórico registra pelo gatilho
+    do banco, como sempre (a transação é da pessoa)."""
+    modelo_id = m.id
+    await session.delete(m)
+    await session.commit()
+    logger.info("marketing_legenda_modelo_apagado", modelo_id=str(modelo_id), user_id=str(user.id))
+
+
 @router.delete("/{modelo_id}")
 async def delete_modelo(
     modelo_id: UUID,
@@ -367,9 +379,98 @@ async def delete_modelo(
     parar de usar sem perder o texto usa `ativo=false`.
     """
     m = await _modelo_or_404(session, modelo_id)
-    await session.delete(m)
-    await session.commit()
-    logger.info(
-        "marketing_legenda_modelo_apagado", modelo_id=str(modelo_id), user_id=str(user.id)
-    )
+    await _apagar(session, m, user)
     return {"status": "deleted"}
+
+
+# ─────────────────────────────────────────── excluir várias de uma vez (M-557)
+# Harry 06/12/2026, pedido do dono (regra 18): Cadastros › Legendas exclui as
+# variações marcadas de uma vez, com a peça comum da M-550
+# (services/excluir_varios.py). Rota própria das legendas: recebe a marca da
+# tela e, em CADA id, confere que é variação DESSA marca (de outra marca ou
+# que não existe: recusada) e que não é o padrão da marca (o padrão sai só
+# pela edição dele, como hoje); passou, é a MESMA exclusão do DELETE de hoje
+# (`_apagar`), com a mesma permissão (`edit` de Criativos). Não é tudo ou
+# nada: cada variação sai inteira ou fica, e a recusa de uma não para as
+# outras. Sem "só conferir": a janela não tem detalhe por item.
+
+MOTIVO_SUMIU = "Essa variação não existe mais."
+MOTIVO_OUTRA_MARCA = "É de outra marca."
+MOTIVO_PADRAO = "O padrão não sai por aqui: abra o padrão da marca para excluir."
+NOME_MAX = 60
+
+
+class LegendasLoteIn(LoteIn):
+    """O corpo do lote das legendas: o contrato da M-550 e a marca da tela."""
+
+    marca_id: UUID
+
+
+def _id_ou_none(id_: str) -> UUID | None:
+    try:
+        return UUID(str(id_))
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
+def _nome_curto(texto: str) -> str:
+    """O texto da variação numa linha, até 60 letras (o nome dela na janela)."""
+    s = " ".join((texto or "").split())
+    return f"{s[:NOME_MAX]}…" if len(s) > NOME_MAX else s
+
+
+async def _variacao_da_marca(
+    session: AsyncSession, id_: str, marca_id: UUID
+) -> MarketingLegendaModelo:
+    """A variação `id_` da marca da tela; senão, a recusa com o motivo."""
+    uid = _id_ou_none(id_)
+    m = None
+    if uid is not None:
+        m = (
+            await session.execute(
+                select(MarketingLegendaModelo).where(MarketingLegendaModelo.id == uid)
+            )
+        ).scalar_one_or_none()
+    if m is None:
+        raise HTTPException(
+            404, detail={"code": "legenda_modelo_not_found", "mensagem": MOTIVO_SUMIU}
+        )
+    if m.marca_id != marca_id:
+        raise HTTPException(
+            409, detail={"code": "legenda_de_outra_marca", "mensagem": MOTIVO_OUTRA_MARCA}
+        )
+    if m.product_id is None:
+        raise HTTPException(409, detail={"code": "padrao_da_marca", "mensagem": MOTIVO_PADRAO})
+    return m
+
+
+async def _nomes(session: AsyncSession, ids: list[str]) -> dict[str, str]:
+    uids = [u for u in (_id_ou_none(i) for i in ids) if u is not None]
+    if not uids:
+        return {}
+    linhas = (
+        await session.execute(
+            select(MarketingLegendaModelo.id, MarketingLegendaModelo.texto).where(
+                MarketingLegendaModelo.id.in_(uids)
+            )
+        )
+    ).all()
+    return {str(i): _nome_curto(t) for i, t in linhas}
+
+
+@router.post("/excluir-varios")
+async def excluir_varias(
+    body: LegendasLoteIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(_edit)],
+) -> dict:
+    """Exclui as variações marcadas (até 1.000): as que passam saem como no
+    DELETE de hoje; as outras voltam em `recusados`, com o motivo."""
+
+    async def fazer_um(id_: str) -> None:
+        m = await _variacao_da_marca(session, id_, body.marca_id)
+        await _apagar(session, m, user)
+
+    return await responder_lote(
+        body, fazer_um=fazer_um, sessao=session, nomes=lambda ids: _nomes(session, ids)
+    )

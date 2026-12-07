@@ -3,8 +3,12 @@
 Assinaturas/planos recorrentes que o admin acompanha (ex.: plano de 12 meses
 do Higgsfield). Um cron avisa 1 dia antes do vencimento via alerta na tela.
 Renovação é manual: o admin edita `data_vencimento` pro próximo ciclo.
+
+M-575 (Harry 06/12/2026, pedido do dono; regra 18, a peça comum da M-550): a tela exclui as
+faturas MARCADAS de uma vez pelo POST /excluir-varios (abaixo); o DELETE de uma continua.
 """
 
+import re
 from datetime import date, timedelta
 from typing import Annotated
 from uuid import UUID
@@ -18,6 +22,7 @@ from app.db import get_session
 from app.deps.auth import require_admin
 from app.models import Fatura, User
 from app.schemas.faturas import FaturaCreate, FaturaOut, FaturaPatch
+from app.services.excluir_varios import LoteIn, responder_lote
 
 logger = structlog.get_logger()
 router = APIRouter(prefix="/api/faturas", tags=["faturas"])
@@ -129,7 +134,87 @@ async def delete_fatura(
     ).scalar_one_or_none()
     if f is None:
         raise HTTPException(404, detail={"code": "fatura_not_found"})
+    await _remover(session, f)
+    return None
+
+
+async def _remover(session: AsyncSession, f: Fatura) -> None:
+    """O "remover" de UMA fatura, o mesmo de sempre: apaga a linha de vez (não há lixeira nem
+    como desfazer), grava e anota no log. Hoje não tem trava nenhuma além de ser administrador e
+    de a fatura existir: nenhuma tabela aponta para `faturas`. O Histórico registra pelo gatilho
+    da tabela (com a pessoa). M-575 (06/12/2026): saiu de dentro do DELETE para o excluir várias
+    fazer o MESMO em cada uma (a busca e o 404 do DELETE continuam nele)."""
+    fatura_id = f.id
     await session.delete(f)
     await session.commit()
     logger.info("fatura_deleted", id=str(fatura_id))
-    return None
+
+
+# ---------------------------------------------------------------------------
+# EXCLUIR VÁRIAS (M-575, Harry 06/12/2026, pedido do dono; regra 18, a peça comum da M-550 —
+# services/excluir_varios.py): POST /api/faturas/excluir-varios. A mesma permissão do "remover"
+# de hoje (só administrador). Em CADA id: a fatura é procurada (a que já saiu, ou o que não é id,
+# volta recusada como não encontrada, como o 404 do DELETE de hoje) e sai pela exclusão de hoje
+# (`_remover`: apaga de vez, o mesmo log, o Histórico pelo gatilho). Hoje o "remover" só recusa o
+# que não existe mais e quem não é administrador; nada mais é recusado, e nada novo é recusado
+# aqui. Não é tudo ou nada: cada uma sai inteira ou não sai; as recusadas voltam com o motivo.
+# Sem detalhe por fatura: o "só conferir" é recusado sem apagar nada (a janela não consulta o
+# servidor; ela mostra o serviço, os detalhes, o valor e o vencimento que já estão na tela).
+# ---------------------------------------------------------------------------
+
+MSG_FATURA_NAO_ENCONTRADA = "Fatura não encontrada."
+
+
+async def _fatura_do_lote(session: AsyncSession, id_: str) -> Fatura:
+    """A fatura do id; senão, o 404 do DELETE de hoje (com a frase da recusa)."""
+    sumiu = {"code": "fatura_not_found", "mensagem": MSG_FATURA_NAO_ENCONTRADA}
+    try:
+        uid = UUID(str(id_))
+    except (ValueError, TypeError, AttributeError) as e:
+        raise HTTPException(404, detail=sumiu) from e
+    f = (await session.execute(select(Fatura).where(Fatura.id == uid))).scalar_one_or_none()
+    if f is None:
+        raise HTTPException(404, detail=sumiu)
+    return f
+
+
+def nome_da_fatura(servico: str, detalhes: str | None, vencimento: date) -> str:
+    """Como a tela chama a fatura nas recusas: o serviço, o 1º item dos detalhes e o vencimento
+    ("hostinguer · hadken.com · 31/12/2030"): o mesmo serviço aparece em várias linhas."""
+    itens = [x.strip() for x in re.split(r"\r?\n|\s*/\s*", detalhes or "") if x.strip()]
+    partes = [servico, *itens[:1], vencimento.strftime("%d/%m/%Y")]
+    return " · ".join(p for p in partes if p)
+
+
+async def _nomes_das_faturas(session: AsyncSession, ids: list[str]) -> dict[str, str]:
+    uids: dict[UUID, str] = {}
+    for id_ in ids:
+        try:
+            uids[UUID(id_)] = id_
+        except ValueError:
+            continue
+    if not uids:
+        return {}
+    q = select(Fatura.id, Fatura.servico, Fatura.detalhes, Fatura.data_vencimento).where(
+        Fatura.id.in_(list(uids))
+    )
+    return {uids[i]: nome_da_fatura(s, d, v) for i, s, d, v in (await session.execute(q)).all()}
+
+
+@router.post("/excluir-varios")
+async def excluir_varias_faturas(
+    body: LoteIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _admin: Annotated[User, Depends(require_admin)],
+) -> dict:
+    """Excluir as faturas marcadas (até 1.000), cada uma pelo "remover" de hoje."""
+
+    async def fazer_um(id_: str) -> None:
+        await _remover(session, await _fatura_do_lote(session, id_))
+
+    return await responder_lote(
+        body,
+        fazer_um=fazer_um,
+        sessao=session,
+        nomes=lambda ids: _nomes_das_faturas(session, ids),
+    )

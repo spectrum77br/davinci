@@ -14,6 +14,9 @@
 //    Pydantic `[{loc, msg}]`), nunca "artigo_colado_no_produto" cru;
 //  · 403/404 degradam com mensagem — a tela não pode morrer;
 //  · apagar pede window.confirm.
+//  · M-557: sem lápis/lixeira por item; a lixeira do padrão da marca fica na
+//    edição dele (o mesmo confirm e o mesmo DELETE); as variações de produto
+//    saem pela peça de seleção da M-550 (o teste dela: legendas-lote-m557.cjs).
 // Só dados FALSOS aqui; nenhuma rede.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -46,6 +49,7 @@ function loadLib(rel) {
   return exp
 }
 const apiError = loadLib('../lib/apiError.ts')
+const selecaoLote = loadLib('../composables/useSelecaoLote.ts')
 const navGroups = loadLib('../lib/navGroups.ts')
 
 // ---------------------------------------------------------------- higiene estática
@@ -57,6 +61,9 @@ assert.match(script, /method: 'POST'[\s\S]{0,200}body: \{ texto, marca_id: marca
 assert.match(script, /\/api\/marketing\/legendas\?marca_id=/, 'lista filtrada por marca')
 assert.match(script, /`\/api\/marketing\/legendas\/\$\{alvo\.id\}`, \{ method: 'PATCH'/, 'PATCH da variação')
 assert.match(script, /`\/api\/marketing\/legendas\/\$\{m\.id\}`, \{ method: 'DELETE' \}/, 'DELETE da variação')
+// M-557: as variações de produto saem pela rota de lote, com a marca da tela.
+assert.match(script, /url: '\/api\/marketing\/legendas\/excluir-varios'/, 'rota de lote das legendas')
+assert.match(script, /corpo: \(\) => \(\{ marca_id: marcaSel\.value \}\)/, 'o lote leva a marca')
 // Apagar é destrutivo do ponto de vista do operador: confirma antes.
 assert.match(script, /async function remover[\s\S]{0,600}window\.confirm/, 'apagar pede confirm')
 // A legenda NUNCA volta a sair do `roteiro` (prompt de vídeo em inglês).
@@ -70,13 +77,15 @@ assert.match(script, /const EXEMPLO_TEXTO/, 'exemplo do textarea fora do atribut
 assert.match(tpl, /:placeholder="EXEMPLO_TEXTO"/, 'textarea usa o exemplo por v-bind')
 // Estado vazio: é o motivo da feature existir.
 assert.match(tpl, /sem_legenda/, 'estado vazio cita o código da recusa')
-assert.match(tpl, /Criar o padrão da marca/, 'estado vazio oferece criar o padrão')
+assert.match(tpl, /Criar o padrão da marca/, '"+ Incluir ▾" oferece criar o padrão')
 // Aviso da armadilha de concordância (SPEC, seção Placeholders).
 assert.match(tpl, /Nunca cole artigo antes do placeholder/, 'aviso do artigo colado')
 assert.match(tpl, /do Cafeteira/, 'o aviso mostra o estrago')
 // Escrita atrás de canEdit; só-view continua enxergando.
 assert.match(tpl, /<Button v-if="canEdit" :disabled="saving \|\| !form\.texto\.trim\(\)" @click="salvar">/, 'Salvar só com edit')
-assert.match(tpl, /v-if="canEdit" size="sm" variant="ghost" aria-label="Apagar variação"/, 'apagar só com edit')
+// M-557: sem lápis/lixeira por item; a lixeira do padrão fica na edição, só com edit.
+assert.ok(!/aria-label="Apagar variação"|Pencil|<Eye/.test(tpl), 'sem lápis e lixeira nos itens')
+assert.match(tpl, /v-if="canEdit && editando && !editando\.product_id"[\s\S]{0,200}data-acao="excluir-padrao"\s+@click="remover\(editando\)"/, 'apagar o padrão: na edição, só com edit')
 
 // Menu: a tela entrou no grupo Cadastros com a permissão dos criativos.
 {
@@ -271,12 +280,14 @@ const exportsForTest = `return {
   produtos, produtoBusca, produtosLoading, produtosBloqueado, buscarProdutos, produtoOptions,
   modalAberto, editando, form, saving, modalErr, modo, avisos,
   abrirCriar, abrirEditar, fecharModal, inserePlaceholder,
+  variacoes, selecao, atualizar, menuIncluir, incluir,
   previa, previaLoading, previaErro, previaStale, agendaPrevia, atualizaPrevia,
   salvar, remover, legendaErrMsg,
 }`
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
 const factory = new AsyncFunction(
   'computed', 'nextTick', 'onMounted', 'ref', 'watch',
+  'numeroLote', 'rotaDeLote', 'useSelecaoLote',
   'definePageMeta', 'useApi', 'useToasts', 'useCan',
   'TABS_CADASTROS', 'apiErrMsg', 'MARCAS_ERROS',
   'setTimeout', 'clearTimeout', 'window',
@@ -380,6 +391,7 @@ async function tela({
   const fakeClear = (id) => { if (timers[id - 1]) timers[id - 1].cleared = true }
   const s = await factory(
     Vue.computed, Vue.nextTick, (fn) => fn(), Vue.ref, Vue.watch,
+    selecaoLote.numeroLote, selecaoLote.rotaDeLote, selecaoLote.useSelecaoLote,
     () => {}, () => ({ api }), () => toasts, (_r, action) => Vue.ref(action === 'view' ? true : canEdit),
     [], apiError.apiErrMsg, apiError.MARCAS_ERROS,
     fakeTimeout, fakeClear,
@@ -726,6 +738,48 @@ async function run() {
     await s.remover(s.lista.value[0])
     assert.equal(confirms.length, 0, 'nem pergunta')
     assert.deepEqual(escritas(calls), [], 'só-view não grava nada')
+  }
+
+  // M-557: apagar o padrão pela edição dele fecha a janela; a seleção só vê
+  // as variações de produto (o padrão não conta), e o Atualizar e a troca de
+  // marca limpam.
+  {
+    const p1 = { product_id: 'p1', product_nome: 'Cafeteira Elétrica', product_sku: 'dg017' }
+    const { s, calls } = await tela({
+      variacoes: [modelo({ id: 'l1' }), modelo({ id: 'l2', ...p1 }), modelo({ id: 'l4', ...p1 }), modelo({ id: 'l3', marca_id: 'm2', marca_nome: 'Charlots' })],
+    })
+    assert.deepEqual(s.variacoes.value.map((x) => x.id), ['l2', 'l4'], 'o padrão fica fora')
+    assert.equal(s.selecao.contador, '2 variações · 0 selecionadas')
+    s.selecao.alternar(s.variacoes.value[0])
+    assert.equal(s.selecao.contador, '2 variações · 1 selecionada')
+    await s.atualizar()
+    assert.equal(s.selecao.contador, '2 variações · 0 selecionadas', 'o Atualizar limpa')
+    s.selecao.alternarTodos()
+    assert.equal(s.selecao.contador, '2 variações · 2 selecionadas')
+    s.marcaSel.value = 'm2'
+    await Vue.nextTick()
+    await settle()
+    assert.equal(s.selecao.contador, '0 variações · 0 selecionadas', 'trocar de marca limpa')
+    s.marcaSel.value = 'm1'
+    await Vue.nextTick()
+    await settle()
+    assert.equal(s.selecao.contador, '2 variações · 0 selecionadas', 'e voltar não traz a seleção')
+    // O padrão: abre a edição e exclui lá dentro.
+    s.abrirEditar(s.separadas.value.padrao[0])
+    await settle()
+    assert.equal(s.modalAberto.value, true)
+    await s.remover(s.editando.value)
+    assert.equal(calls.filter((c) => c.opts?.method === 'DELETE').at(-1).url, '/api/marketing/legendas/l1')
+    assert.equal(s.modalAberto.value, false, 'saiu: a janela fecha')
+    assert.deepEqual(s.separadas.value.padrao, [])
+    // "+ Incluir ▾": as duas opções abrem a janela de criar de hoje e fecham o menu.
+    s.menuIncluir.value = true
+    s.incluir()
+    await settle()
+    assert.equal(s.menuIncluir.value, false)
+    assert.equal(s.modalAberto.value, true)
+    assert.equal(s.modo.value, 'create')
+    assert.deepEqual(s.form.value, { product_id: '', texto: '', ativo: true })
   }
 
   // Fechar o modal cancela o debounce pendente: nenhuma prévia chega depois.

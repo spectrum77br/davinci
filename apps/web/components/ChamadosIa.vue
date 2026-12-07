@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { Bot, BookOpen, Check, Clock, ExternalLink, Loader2, Pencil, Plus, Power, RotateCcw, ThumbsDown, ThumbsUp, Trash2, Undo2, X } from 'lucide-vue-next'
+import { Bot, BookOpen, Check, Clock, ExternalLink, Loader2, Plus, Power, RotateCcw, ThumbsDown, ThumbsUp, Undo2, X } from 'lucide-vue-next'
+import { rotaDeLote, useSelecaoLote, type AcaoLote } from '~/composables/useSelecaoLote'
 
 // Aba Chamados › IA de Chamado (Vinicius 24/09: "essa aba é onde eu vou ensinar
 // ele, e onde vai criando um manual — quando acontecer isso e isso você faz
@@ -7,6 +8,20 @@ import { Bot, BookOpen, Check, Clock, ExternalLink, Loader2, Pencil, Plus, Power
 // passada. Aqui: liga/desliga (sem modo teste — ligada decide de verdade), o
 // manual, e o que ela decidiu nos chamados — com ✓ acertou / ✗ errou (o ✗ leva a
 // correção: ela refaz o chamado e aprende).
+//
+// M-565 (Harry 06/12/2026, pedido do dono, regra 18): o Manual inclui, desativa e exclui como
+// Estoque › Produtos, pela peça comum da M-550 (composables/useSelecaoLote.ts). Saíram da regra o
+// "desativar", o lápis e a lixeira, e o "nova regra". Na barra do Manual, "+ Incluir" (branco; o
+// mesmo formulário do "nova regra", para quem edita chamados) e, à direita, Selecionar todos |
+// Desativar | lixeira | "12 regras · 0 selecionadas" ×. Caixinha antes do número de cada regra;
+// clicar na regra abre a edição de hoje (a caixinha não). Desativar e a lixeira agem nas marcadas,
+// cada uma pelo caminho de hoje no servidor (POST …/regras/desativar-varios e /excluir-varios); a
+// já desativada volta recusada ("já desativada") e segue marcada. Com TODAS as marcadas
+// desativadas, o botão vira "Ativar" (o "ativar" de hoje: a desativada fica na lista, apagada,
+// com o "desativada"). A janela lista o número e o "quando" resumido; a da lixeira traz o aviso
+// de hoje que sugere desativar. Depois de cada ação a lista relê (as recusadas seguem marcadas);
+// o "atualizar" limpa a seleção. Liga/desliga, "quem recebe o aviso" e "O que ela decidiu" não
+// mudam.
 
 const props = defineProps<{ canEdit: boolean }>()
 const { api } = useApi()
@@ -149,27 +164,64 @@ async function salvarEdicao(r: Regra) {
     salvando.value = false
   }
 }
-async function alternarRegra(r: Regra) {
-  salvando.value = true
-  try {
-    trocar(await api<Regra>(`/api/chamados/ia/regras/${r.id}`, { method: 'PATCH', body: { ativa: !r.ativa } }))
-  } catch (e: any) {
-    erro.value = mensagemDeErro(e, 'Não consegui mudar a regra')
-  } finally {
-    salvando.value = false
-  }
+// ─── incluir, desativar e excluir como o Estoque (M-565) ────────────────────
+// O número da regra na tela (a ordem do manual) e o "quando" numa linha, até 80 letras: o nome da
+// regra na janela e nos recusados ("3. a Shopee reabrir a disputa…").
+const QUANDO_RESUMO = 80
+function quandoResumido(r: Pick<Regra, 'quando'>) {
+  const t = String(r.quando ?? '').replace(/\s+/g, ' ').trim()
+  return t.length > QUANDO_RESUMO ? `${t.slice(0, QUANDO_RESUMO).trimEnd()}…` : t
 }
-async function apagar(r: Regra) {
-  if (!confirm(`Apagar a regra?\n\nQuando: ${r.quando}\nFaça: ${r.faca}\n\nSe for só por um tempo, use "desativar" — ela fica guardada.`)) return
-  salvando.value = true
-  try {
-    await api(`/api/chamados/ia/regras/${r.id}`, { method: 'DELETE' })
-    if (estado.value) estado.value.regras = estado.value.regras.filter(x => x.id !== r.id)
-  } catch (e: any) {
-    erro.value = mensagemDeErro(e, 'Não consegui apagar a regra')
-  } finally {
-    salvando.value = false
-  }
+function nomeDaRegra(r: Regra) {
+  const i = estado.value?.regras.findIndex((x) => x.id === r.id) ?? -1
+  return i >= 0 ? `${i + 1}. ${quandoResumido(r)}` : quandoResumido(r)
+}
+const regrasNaTela = computed<Regra[]>(() => estado.value?.regras ?? [])
+const rotaDasRegras = (acao: string) => rotaDeLote<Regra>({ api, url: `/api/chamados/ia/regras/${acao}`, idDe: (r) => r.id })
+// Quem hoje cria, desativa e apaga regra: quem edita chamados (o servidor confere de novo).
+const podeMexer = () => props.canEdit
+const acaoDesativar: AcaoLote<Regra> = {
+  chave: 'desativar',
+  rotulo: 'Desativar',
+  pode: podeMexer,
+  resposta: 'desativados',
+  lote: rotaDasRegras('desativar-varios').lote,
+}
+// O reverso de hoje ("ativar"), com TODAS as marcadas desativadas.
+const acaoAtivar: AcaoLote<Regra> = {
+  chave: 'ativar',
+  rotulo: 'Ativar',
+  pode: podeMexer,
+  resposta: 'ativados',
+  lote: rotaDasRegras('ativar-varios').lote,
+}
+const selecao = useSelecaoLote<Regra>({
+  itens: regrasNaTela,
+  idDe: (r) => r.id,
+  nomeDe: nomeDaRegra,
+  singular: 'regra',
+  plural: 'regras',
+  genero: 'a',
+  excluir: { pode: podeMexer, lote: rotaDasRegras('excluir-varios').lote },
+  extras: () => (todasDesativadas.value ? [acaoAtivar] : [acaoDesativar]),
+  // A lista relê depois de cada ação (o contador mostra o total novo; as recusadas seguem marcadas).
+  aoTerminar: async () => {
+    await carregar()
+    if (editando.value && !estado.value?.regras.some((x) => x.id === editando.value)) editando.value = null
+  },
+})
+const todasDesativadas = computed(() => {
+  const l = selecao.selecionados as Regra[]
+  return l.length > 0 && l.every((r) => !r.ativa)
+})
+// O "atualizar" limpa a seleção (a releitura depois de uma ação não).
+function atualizar() {
+  selecao.limpar()
+  return carregar()
+}
+// Clicar na regra = o lápis de antes (só quem edita).
+function abrirRegra(r: Regra) {
+  if (props.canEdit && editando.value !== r.id) editar(r)
 }
 
 // ─── ✓ acertou / ✗ errou ────────────────────────────────────────────────────
@@ -324,10 +376,25 @@ function resumoDe(texto: string) {
             A IA lê o manual inteiro a cada passada. Escreva como falaria com uma pessoa: <b>quando</b> acontecer isso, <b>faça</b> isso.
             Pra um caso só, use a instrução dentro do histórico do chamado.
           </span>
-          <Button v-if="canEdit && !novaAberta" size="sm" class="ml-auto" @click="novaAberta = true">
-            <Plus class="size-4 mr-1.5" /> nova regra
-          </Button>
         </div>
+        <!-- M-565: a barra do Manual, como Estoque › Produtos. "+ Incluir" (branco) no lugar do
+             "nova regra": o mesmo formulário, para quem edita chamados. À direita, a peça comum
+             (M-550): Selecionar todos | Desativar (Ativar, com todas as marcadas desativadas) |
+             lixeira | "12 regras · 0 selecionadas" ×. A janela lista o número e o "quando"
+             resumido; a da lixeira traz o aviso de hoje que sugere desativar. -->
+        <div class="flex flex-wrap items-center gap-2 border-b px-3 py-1.5" data-barra-manual>
+          <button v-if="canEdit" type="button" class="btn btn-sm h-7 py-0" :disabled="novaAberta" data-acao="incluir" @click="novaAberta = true">
+            <Plus class="size-4 mr-1" /> Incluir
+          </button>
+          <SelecaoLoteBarra :selecao="selecao">
+            <template #janela="{ acao, itens }">
+              <p v-if="acao?.chave === 'excluir'" class="text-xs text-muted-foreground" data-aviso="desativar">
+                Se for só por um tempo, use "Desativar" — {{ itens.length === 1 ? 'ela fica guardada' : 'elas ficam guardadas' }}.
+              </p>
+            </template>
+          </SelecaoLoteBarra>
+        </div>
+        <SelecaoLoteResultado :selecao="selecao" class="mx-3 my-2" />
 
         <div v-if="novaAberta" class="grid gap-2 border-b bg-muted/30 px-3 py-3 lg:grid-cols-[1fr_1fr_180px_auto]">
           <label class="space-y-1">
@@ -357,8 +424,13 @@ function resumoDe(texto: string) {
         </div>
 
         <ol class="divide-y">
-          <li v-for="(r, i) in estado.regras" :key="r.id" class="px-3 py-2.5" :class="r.ativa ? '' : 'opacity-60'">
-            <div v-if="editando === r.id" class="grid gap-2 lg:grid-cols-[1fr_1fr_180px_auto]">
+          <!-- M-565: a caixinha antes do número (só marca). Clicar na regra abre a edição de hoje
+               (Tab até ela e Enter, pelo teclado); a caixinha não. -->
+          <li v-for="(r, i) in estado.regras" :key="r.id" class="flex items-start gap-3 px-3 py-2.5" :class="r.ativa ? '' : 'opacity-60'" :data-regra="r.id">
+            <span class="mt-0.5 inline-flex shrink-0" data-coluna="selecao" @click.stop>
+              <SelecaoLoteCaixa :selecao="selecao" :item="r" />
+            </span>
+            <div v-if="editando === r.id" class="min-w-0 flex-1 grid gap-2 lg:grid-cols-[1fr_1fr_180px_auto]" data-editando>
               <textarea v-model="rascunho.quando" rows="3" class="w-full rounded-md border bg-background px-2 py-1.5 text-sm" />
               <textarea v-model="rascunho.faca" rows="3" class="w-full rounded-md border bg-background px-2 py-1.5 text-sm" />
               <select v-model="rascunho.plataforma" class="h-9 w-full rounded-md border bg-background px-2 text-sm">
@@ -371,7 +443,15 @@ function resumoDe(texto: string) {
                 <Button size="sm" variant="ghost" @click="editando = null"><X class="size-4" /></Button>
               </div>
             </div>
-            <div v-else class="flex items-start gap-3">
+            <div
+              v-else
+              class="min-w-0 flex-1 flex items-start gap-3"
+              :class="{ 'cursor-pointer': canEdit }"
+              :tabindex="canEdit ? 0 : undefined"
+              data-linha-regra
+              @click="abrirRegra(r)"
+              @keydown.enter.self="abrirRegra(r)"
+            >
               <span class="mt-0.5 w-5 shrink-0 text-right text-xs font-semibold tabular-nums text-muted-foreground">{{ i + 1 }}</span>
               <div class="min-w-0 flex-1 grid gap-1 lg:grid-cols-2 lg:gap-4">
                 <div class="text-sm whitespace-pre-line"><span class="text-[11px] font-semibold uppercase text-muted-foreground">Quando </span>{{ r.quando }}</div>
@@ -381,11 +461,6 @@ function resumoDe(texto: string) {
                 <div class="flex items-center gap-1">
                   <span class="rounded-full bg-muted px-2 py-0.5 text-[11px]">{{ r.plataforma ? nomePlataforma(r.plataforma) : 'todas' }}</span>
                   <span v-if="!r.ativa" class="rounded-full bg-gray-500/15 px-2 py-0.5 text-[11px] text-muted-foreground">desativada</span>
-                </div>
-                <div v-if="canEdit" class="flex items-center gap-0.5">
-                  <Button size="sm" variant="ghost" class="h-7 px-2 text-xs" :disabled="salvando" @click="alternarRegra(r)">{{ r.ativa ? 'desativar' : 'ativar' }}</Button>
-                  <Button size="sm" variant="ghost" class="h-7 px-2" title="editar" @click="editar(r)"><Pencil class="size-3.5" /></Button>
-                  <Button size="sm" variant="ghost" class="h-7 px-2 text-red-600" title="apagar" :disabled="salvando" @click="apagar(r)"><Trash2 class="size-3.5" /></Button>
                 </div>
                 <span v-if="r.autor" class="text-[10px] text-muted-foreground">{{ r.autor }} · {{ fmtQuando(r.updated_at) }}</span>
               </div>
@@ -400,7 +475,7 @@ function resumoDe(texto: string) {
           <Bot class="size-4 text-muted-foreground" />
           <h2 class="text-sm font-semibold">O que ela decidiu</h2>
           <span class="text-xs text-muted-foreground">marque <b>acertou</b> ou <b>errou</b> — no errou, diga o que era o certo: ela refaz o chamado e aprende</span>
-          <Button size="sm" variant="outline" class="ml-auto" :disabled="loading" @click="carregar">
+          <Button size="sm" variant="outline" class="ml-auto" :disabled="loading" @click="atualizar">
             <RotateCcw class="size-4 mr-1.5" :class="{ 'animate-spin': loading }" /> atualizar
           </Button>
         </div>
