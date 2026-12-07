@@ -2141,6 +2141,11 @@ async def _excluir_linha(session: AsyncSession, user: User, body: ExcluirVariosI
     except Exception as e:  # noqa: BLE001 — sem os nomes, a recusa mostra o id
         logger.warning("chamados_excluir_varios_nomes", erro=str(e)[:200])
         await session.rollback()
+        # O rollback expira a pessoa (permissão e equipe são lidas nela logo abaixo).
+        try:
+            await session.refresh(user)
+        except Exception:  # noqa: BLE001
+            logger.warning("chamados_excluir_varios_falha_ao_recarregar")
         nomes = {}
 
     def todos_recusados(motivo: str) -> dict:
@@ -2202,6 +2207,15 @@ async def _excluir_linha(session: AsyncSession, user: User, body: ExcluirVariosI
             passos.append(f"{n} lançamento{'s' if n > 1 else ''} já excluído{'s' if n > 1 else ''}")
         await session.rollback()
         motivo = _frase_exclusao(e)
+        if passos:
+            motivo = f"{motivo} · {' · '.join(passos)}; o chamado ficou"
+        return todos_recusados(motivo)
+    except Exception as e:  # noqa: BLE001 — erro inesperado depois de mexer: diz o que já foi feito
+        logger.warning("chamados_excluir_varios_erro", ids=ids, erro=str(e)[:300])
+        await session.rollback()
+        if escolhidas:
+            passos.append("confira em Devoluções os lançamentos deste pedido")
+        motivo = MOTIVO_FALHA_LOTE
         if passos:
             motivo = f"{motivo} · {' · '.join(passos)}; o chamado ficou"
         return todos_recusados(motivo)

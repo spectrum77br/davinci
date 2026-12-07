@@ -118,6 +118,21 @@ async def test_conferir_traz_a_previa_de_cada_um_e_nao_apaga_nada(
     assert ps["lancamentos"] == []
     motivos = {x["id"]: x["motivo"] for x in body["recusados"]}
     assert motivos == {sumido: "Chamado não encontrado (já tinha saído).", "abc": "Não encontrado."}
+    # o "só conferir" é a MESMA URL da exclusão: com a situação e os lançamentos no corpo, ele
+    # continua só lendo (nunca troca a situação nem apaga)
+    r = await client.post(
+        URL,
+        json={
+            "ids": [str(a.id), str(sem.id)],
+            "so_conferir": True,
+            "situacao": "Resolvido",
+            "devolucoes": [str(d1.id), str(d2.id)],
+            "confirmados": [str(a.id), str(sem.id)],
+        },
+    )
+    assert r.status_code == 200, r.text
+    assert set(r.json()["detalhes"]) == {str(a.id), str(sem.id)}
+    assert "excluidos" not in r.json()
     # só leu
     assert fake.situacao_set == []
     for row_id in (a.id, b.id, sem.id):
