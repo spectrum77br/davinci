@@ -15,7 +15,7 @@ from app.models import Integration, IntegrationPlatform, Product, ProductLink, S
 from app.models.enums import LinkSyncStatus, SyncLogAction
 from app.services import estoque_familia, estoque_virtual, saldo_lojas_erp
 from app.services.carrefour_offer_write import sku_do_vinculo_vale
-from app.services.marketplaces.bling import BlingClient
+from app.services.marketplaces.bling import BlingClient, bling_e_o_erp
 from app.services.sync_orchestrator import SyncOrchestrator
 
 
@@ -101,6 +101,20 @@ async def refresh_carrefour_stock_target(link_id: UUID) -> int | None:
                 or integration.archived_at is not None
             ):
                 return None
+            # Saldo das lojas pelo ERP (07/12/2026): com a chave valendo e o produto ativo aqui
+            # e no ERP, o número é o Disponível do ERP e o Bling não é consultado (como no envio
+            # das outras lojas: sync_orchestrator._ler_erp). Inativo no ERP, excluído aqui ou
+            # código de que o ERP não sabe o saldo: confirma no Bling, como sempre.
+            do_erp = (
+                None
+                if source_product.situacao != "A" or bling_e_o_erp()
+                else await saldo_lojas_erp.numero(
+                    source_product.sku, source_product.bling_product_id or source.external_id
+                )
+            )
+            if do_erp is not None and do_erp.ativo:
+                confirmed.append((source_product, source, do_erp.publicar, "erp"))
+                continue
             try:
                 client = await orchestrator._client(integration)
                 if not isinstance(client, BlingClient):
@@ -116,16 +130,16 @@ async def refresh_carrefour_stock_target(link_id: UUID) -> int | None:
             )
             if balance is None:
                 return None
-            # Saldo das lojas pelo ERP (07/12/2026): o Bling confirmou o produto (vivo, mesmo
-            # código); com a chave valendo, o número é o Disponível do ERP. None = segue o Bling.
+            # O Bling confirmou o produto (vivo, mesmo código); com a chave valendo, o número é
+            # o Disponível do ERP (aqui: inativo no ERP, 0). None = segue o Bling.
             do_erp = await saldo_lojas_erp.numero(
                 source_product.sku, source_product.bling_product_id or source.external_id
             )
             if do_erp is not None:
                 balance = do_erp.publicar
-            confirmed.append((source_product, source, balance))
+            confirmed.append((source_product, source, balance, "bling"))
         now = datetime.now(UTC)
-        for source_product, source, balance in confirmed:
+        for source_product, source, balance, lido in confirmed:
             before = source_product.stock
             source_product.stock = source.stock = balance
             source.last_sync_at, source.last_sync_status, source.last_error = (
@@ -145,7 +159,11 @@ async def refresh_carrefour_stock_target(link_id: UUID) -> int | None:
                     status=LinkSyncStatus.OK,
                     qty_before=before,
                     qty_after=balance,
-                    payload={"source": "bling_refresh", "for": "carrefour_stock_write"},
+                    payload={
+                        "source": "bling_refresh",
+                        "for": "carrefour_stock_write",
+                        **({"saldo": "erp", "lido": "erp"} if lido == "erp" else {}),
+                    },
                 )
             )
         await session.flush()

@@ -19,6 +19,10 @@ desligada e liga ou desliga na hora, sem deploy. Ela só VALE com os dois motore
 reserva e sem a baixa pelos pedidos o Disponível daqui não acompanha os pedidos, e o DaVinci volta
 sozinho ao número do Bling (o mesmo se a reserva for pausada).
 
+Junto do número vai o que o envio às lojas precisa saber do cadastro: se o produto está ativo
+aqui ("ativo"). Com a chave valendo o DaVinci manda o número sem consultar o produto no Bling
+(sync_orchestrator._ler_erp): inativo aqui é 0 nas lojas, sem depender de o Bling responder.
+
 Este módulo não grava em loja, no DaVinci nem no Bling: só responde
 GET /api/erp-local/estoque/saldo-lojas, que o worker do DaVinci lê a cada minuto
 (services/saldo_lojas_erp.py).
@@ -73,10 +77,11 @@ def _inteiro(valor) -> int:
 
 
 def saldos(db) -> dict:
-    """{código em minúsculas: {"disponivel", "fisico", "reservado", "bling_id"}} de cada produto e
-    kit de que o ERP sabe o saldo. Kit não tem Físico nem Reservado próprios (None). "bling_id" é o
-    id do produto na origem, quando veio de lá: o DaVinci casa primeiro por ele e depois pelo
-    código, como a prévia. Dois códigos que só diferem pela caixa ficam os dois de fora: o DaVinci
+    """{código em minúsculas: {"disponivel", "fisico", "reservado", "bling_id", "ativo"}} de cada
+    produto e kit de que o ERP sabe o saldo. Kit não tem Físico nem Reservado próprios (None).
+    "bling_id" é o id do produto na origem, quando veio de lá: o DaVinci casa primeiro por ele e
+    depois pelo código, como a prévia. "ativo" é o cadastro daqui (inativo ou excluído: False, e o
+    Disponível já sai 0). Dois códigos que só diferem pela caixa ficam os dois de fora: o DaVinci
     não saberia qual é qual."""
     from app.erp_local import deposits, product_details, stock_publish_preview
 
@@ -107,6 +112,7 @@ def saldos(db) -> dict:
             "fisico": _inteiro(fisico.get(sku, 0)) if simples else None,
             "reservado": _inteiro(reservado.get(sku, 0)) if simples else None,
             "bling_id": origem.get(sku),
+            "ativo": ativo,
         }
     for chave in repetidos:
         del resultado[chave]

@@ -59,18 +59,21 @@ def test_ligada_traz_o_disponivel_de_simples_e_de_kit(erp):
         "fisico": 8,
         "reservado": 0,
         "bling_id": None,
+        "ativo": True,
     }
     assert lido["saldos"]["demo.fone"] == {
         "disponivel": 3,
         "fisico": 5,
         "reservado": 2,
         "bling_id": None,
+        "ativo": True,
     }
     assert lido["saldos"]["demo.kit"] == {
         "disponivel": 3,
         "fisico": None,
         "reservado": None,
         "bling_id": None,
+        "ativo": True,
     }
 
 
@@ -91,6 +94,8 @@ def test_inativo_sai_zero_e_saldo_desconhecido_fica_de_fora(erp):
     sl.ligar(erp, "Marco")
     saldos = sl.leitura(erp)["saldos"]
     assert (saldos["demo.fone"]["disponivel"], saldos["demo.fone"]["bling_id"]) == (0, "55")
+    # O cadastro vai junto: o envio às lojas sabe que é 0 por estar inativo aqui, sem o Bling.
+    assert saldos["demo.fone"]["ativo"] is False and saldos["demo.fone"]["fisico"] == 5
     # O kit depende de uma peça de saldo desconhecido: fica de fora junto com ela.
     assert "demo.aparelho" not in saldos and "demo.kit" not in saldos
 

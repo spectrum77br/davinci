@@ -1368,6 +1368,14 @@ class BlingClient:
             return TestResult(ok=False, detail=f"error: {e}")
 
 
+def bling_e_o_erp() -> bool:
+    """O dia da troca: BLING_API_BASE aponta este cliente para a API compatível do ERP próprio,
+    e tudo que "lê o Bling" já está lendo o ERP. O produto do ERP não tem preço próprio (M-490: a
+    API compatível responde 0.0), então quem espelha o cadastro guarda o último preço em vez de
+    gravar 0 por cima."""
+    return bool(get_settings().bling_api_base)
+
+
 def parse_bling_product(raw: dict) -> dict:
     """Normalize Bling `/produtos` item to the shape used by `BlingPreviewItem`.
 

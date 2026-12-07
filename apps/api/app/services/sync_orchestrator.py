@@ -54,7 +54,7 @@ from app.services import estoque_familia, estoque_virtual, saldo_lojas_erp, vinc
 from app.services.alerts import emit_alert
 from app.services.job_details import append_job_detail
 from app.services.marketplaces.base import SyncResult, SyncStatus
-from app.services.marketplaces.bling import BlingClient, parse_bling_product
+from app.services.marketplaces.bling import BlingClient, bling_e_o_erp, parse_bling_product
 from app.services.marketplaces.factory import client_for
 from app.services.metrics import time_sync
 from app.services.vinculo_manual import eh_manual
@@ -77,6 +77,10 @@ BLING_REFRESH_TTL_SECONDS = 0
 MAX_RESYNC_ROUNDS = 3
 RESYNC_WAIT_FIRST_SECONDS = 30
 RESYNC_WAIT_SUBSEQUENT_SECONDS = 15
+# Avisos do Bling que dizem que o CADASTRO do produto mudou (situação, nome, código). Os de saldo
+# são virtual_stock.* e stock.*. Só estes ainda fazem o envio consultar o Bling quando o saldo das
+# lojas vem do ERP (ver `_ler_erp`).
+_AVISOS_DE_CADASTRO = ("product.", "produto.")
 
 
 @dataclass(slots=True)
@@ -223,6 +227,10 @@ class SyncOrchestrator:
                     error_detail=f"age={int(age)}s ttl={BLING_REFRESH_TTL_SECONDS}s",
                     payload={"source": "bling_refresh_cached"},
                 )
+        # Saldo das lojas pelo ERP: com a chave valendo o envio não consulta o Bling.
+        pelo_erp = await self._ler_erp(product, link)
+        if pelo_erp is not None:
+            return pelo_erp
         integration = await self._get_integration(link.integration_id)
         client = await self._client(integration)
         if not isinstance(client, BlingClient):
@@ -238,7 +246,71 @@ class SyncOrchestrator:
                 error_code="invalid_external_id",
                 error_detail=f"external_id={link.external_id!r}",
             )
-        return await self._ler_bling(client, product, link, bling_product_id)
+        lido = await self._ler_bling(client, product, link, bling_product_id)
+        if lido.error_code == "bling_get_product_failed":
+            # O Bling avisou que o cadastro mudou e não respondeu à consulta: com a chave
+            # valendo o envio não para por causa dele.
+            pelo_erp = await self._ler_erp(product, link, bling_calado=True)
+            if pelo_erp is not None:
+                return pelo_erp
+        return lido
+
+    def _aviso_de_cadastro(self) -> bool:
+        """Este envio nasceu de um aviso do Bling de que o CADASTRO do produto mudou (product.*),
+        e não o saldo (virtual_stock.*, stock.*)."""
+        dados = (self.job.payload or {}) if self.job is not None else {}
+        evento = str(dados.get("event") or "")
+        return dados.get("trigger") == "webhook_bling" and evento.startswith(_AVISOS_DE_CADASTRO)
+
+    async def _ler_erp(
+        self, product: Product, link: ProductLink | None, *, bling_calado: bool = False
+    ) -> SyncResult | None:
+        """Sem o Bling no envio (07/12/2026, Marco: "o Bling não pode fazer mais nada pós troca").
+
+        Com a chave do saldo das lojas valendo e o ERP sabendo o código, o número e o que o envio
+        precisa do cadastro (ativo ou não: inativo no ERP é 0) vêm do ERP, e o produto NÃO é
+        consultado no Bling: Bling fora do ar ou no limite de chamadas não segura mais o envio.
+        Vale como leitura confirmada da origem (`_confirmed_bling_stock`): o número foi lido do
+        ERP há no máximo o prazo de `saldo_lojas_erp.VALIDADE_S` (o worker regrava a cada minuto).
+
+        None = segue a consulta ao Bling de sempre:
+          * a chave não vale ou o ERP não sabe o saldo do código;
+          * produto excluído aqui ('E'): a reconferência no Bling é a de sempre (o ERP não
+            revive nem exclui produto do DaVinci enquanto os dois cadastros convivem);
+          * o próprio Bling avisou que o cadastro do produto mudou (`_aviso_de_cadastro`): aí o
+            Bling é lido, e só se ele não responder (`bling_calado`) o envio segue por aqui;
+          * `BLING_API_BASE` aponta para o ERP (dia da troca): a "consulta ao Bling" já é ao
+            ERP, pela API compatível, com nome, custo e situação de lá.
+        Nome, preço, custo e categoria do espelho não são mexidos aqui."""
+        if product.situacao == "E" or bling_e_o_erp():
+            return None
+        if not bling_calado and self._aviso_de_cadastro():
+            return None
+        do_erp = await saldo_lojas_erp.numero(
+            product.sku,
+            product.bling_product_id or (link.external_id if link is not None else None),
+        )
+        if do_erp is None:
+            return None
+        qty_before = link.stock if link is not None else product.stock
+        saldo = do_erp.publicar
+        if link is not None:
+            link.stock = saldo
+        if saldo != (product.stock or 0):
+            self._esquecer_familia(product)
+        product.stock = saldo
+        return SyncResult(
+            status=SyncStatus.OK,
+            qty_before=qty_before,
+            qty_after=saldo,
+            payload={
+                "source": "bling_refresh",
+                "saldo": "erp",
+                "lido": "erp",
+                **({} if do_erp.ativo else {"inativo_no_erp": True}),
+                **({"bling_calado": True} if bling_calado else {}),
+            },
+        )
 
     async def _ler_bling(
         self,
@@ -294,8 +366,9 @@ class SyncOrchestrator:
         # for both the local cache and the outbound push.
         clamped = max(0, int(new_stock))
         # Saldo das lojas pelo ERP (07/12/2026): com a chave valendo, o número que vai ao espelho
-        # e às lojas é o Disponível do ERP; o Bling segue lido para o cadastro (situação, preço,
-        # nome). None = a chave não vale ou o ERP não sabe o saldo deste código: segue o Bling.
+        # e às lojas é o Disponível do ERP. Só se chega aqui com a chave valendo quando o Bling
+        # avisou mudança de cadastro, o produto é 'E' ou o Bling já é o ERP (ver `_ler_erp`).
+        # None = a chave não vale ou o ERP não sabe o saldo deste código: segue o Bling.
         do_erp = await saldo_lojas_erp.numero(
             product.sku, product.bling_product_id or bling_product_id
         )
@@ -339,7 +412,9 @@ class SyncOrchestrator:
                 .values(custo_bling=new_custo, updated_at=func.now())
                 .execution_options(synchronize_session=False)
             )
-        if parsed.get("price") is not None:
+        if parsed.get("price") is not None and not bling_e_o_erp():
+            # No dia da troca quem responde é o ERP, que não tem preço no produto (0.0): o
+            # espelho guarda o último preço em vez de zerar a cada envio.
             product.price = parsed["price"]
         if parsed.get("name"):
             product.name = parsed["name"]

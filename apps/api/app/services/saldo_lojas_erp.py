@@ -17,6 +17,14 @@ deploy, e só vale com os dois motores ligados). Aqui:
     de estoque, a leitura do produto no sync_orchestrator, o refresh em lote, o "Atualizar Bling"):
     com a chave valendo eles usam este número no lugar do que o Bling disse.
 
+Sem o Bling no envio (07/12/2026, Marco: "o Bling não pode fazer mais nada pós troca… estoque
+aqui, pedidos aqui, baixas aqui, o saldo pras lojas já vem daqui"): junto do número o ERP diz se o
+produto está ativo lá (`Numero.ativo`). Com a chave valendo e o ERP sabendo o código, o envio às
+lojas não consulta mais o produto no Bling (sync_orchestrator._ler_erp, carrefour_stock_source):
+manda o número do ERP, e inativo no ERP é 0. O Bling só é consultado quando o próprio Bling avisa
+que o cadastro do produto mudou (aviso product.*), e mesmo aí, se ele não responder, o envio
+segue com o ERP. Produto excluído no DaVinci ('E') segue a reconferência de sempre.
+
 À prova de falha: chave desligada, motor pausado, ERP fora do ar por mais de 5 min, Redis fora ou
 código de que o ERP não sabe o saldo → `numero` devolve None e tudo segue com o número do Bling,
 como sempre foi. Nada aqui grava no Bling nem no ERP.
@@ -67,11 +75,13 @@ _TRANSPORTE_ERP: httpx.AsyncBaseTransport | None = None
 
 @dataclass(frozen=True)
 class Numero:
-    """O saldo de um código no ERP. Kit não tem Físico nem Reservado próprios (None)."""
+    """O saldo de um código no ERP e se ele está ativo lá. Kit não tem Físico nem Reservado
+    próprios (None). Inativo ou excluído no ERP: `ativo` False e o Disponível já vem 0."""
 
     disponivel: int
     fisico: int | None = None
     reservado: int | None = None
+    ativo: bool = True
 
     @property
     def publicar(self) -> int:
@@ -84,16 +94,24 @@ class Numero:
         return None if self.fisico is None else self.fisico - self.publicar
 
     def texto(self) -> str:
-        return "|".join("" if v is None else str(v) for v in self._tupla())
-
-    def _tupla(self) -> tuple[int, int | None, int | None]:
-        return (self.disponivel, self.fisico, self.reservado)
+        """Como fica guardado no Redis: disponível|físico|reservado|ativo (1 ou 0)."""
+        campos = (self.disponivel, self.fisico, self.reservado, int(self.ativo))
+        return "|".join("" if v is None else str(v) for v in campos)
 
     @staticmethod
     def de_texto(bruto: Any) -> Numero | None:
+        """None para o que não dá para ler. Sem o quarto campo (número guardado pela versão
+        anterior, durante um deploy) o produto conta como ativo."""
         try:
-            d, f, r = str(bruto).split("|")
-            return Numero(int(d), int(f) if f else None, int(r) if r else None)
+            d, f, r, *resto = str(bruto).split("|")
+            if len(resto) > 1 or (resto and resto[0] not in ("0", "1")):
+                return None
+            return Numero(
+                int(d),
+                int(f) if f else None,
+                int(r) if r else None,
+                not resto or resto[0] == "1",
+            )
         except (TypeError, ValueError):
             return None
 
@@ -172,7 +190,12 @@ def saldos_da_leitura(corpo: dict) -> Saldos:
         disponivel = _inteiro(item.get("disponivel"))
         if disponivel is None:
             continue
-        numero = Numero(disponivel, _inteiro(item.get("fisico")), _inteiro(item.get("reservado")))
+        numero = Numero(
+            disponivel,
+            _inteiro(item.get("fisico")),
+            _inteiro(item.get("reservado")),
+            item.get("ativo") is not False,
+        )
         por_sku[sku.lower()] = numero
         if item.get("bling_id"):
             por_bling[str(item["bling_id"])] = numero

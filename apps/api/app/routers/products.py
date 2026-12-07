@@ -55,6 +55,7 @@ from app.services.excluir_varios import LoteIn, id_uuid, responder_lote
 from app.services.marketplaces.bling import (
     BLING_PRODUCTS_PAGE_SIZE,
     BlingClient,
+    bling_e_o_erp,
     parse_bling_product,
 )
 from app.services.relink_hook import trigger_user_relink
@@ -1117,7 +1118,8 @@ async def bling_import(
                         existing.bling_product_id = int(bid)
                         existing.name = norm["name"] or existing.name
                         existing.bling_cost_price = norm["bling_cost_price"]
-                        existing.price = norm["price"]
+                        if not bling_e_o_erp():  # o ERP não tem preço no produto: guarda o último
+                            existing.price = norm["price"]
                         if norm["stock"] is not None:
                             existing.stock = norm["stock"]
                         if norm["min_stock"] is not None:
@@ -1150,7 +1152,8 @@ async def bling_import(
         else:
             p.name = norm["name"] or p.name
             p.bling_cost_price = norm["bling_cost_price"]
-            p.price = norm["price"]
+            if not bling_e_o_erp():  # o ERP não tem preço no produto: guarda o último
+                p.price = norm["price"]
             if norm["stock"] is not None:
                 p.stock = norm["stock"]
             if norm["min_stock"] is not None:
