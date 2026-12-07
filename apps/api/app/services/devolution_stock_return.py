@@ -193,6 +193,11 @@ ACAO_CADASTRO_FALHOU = "cadastro_falhou"
 # 07/12/2026 (M-596, acabamento): o ERP não respondeu ao ler o original: nada foi criado; é
 # tentativa adiada (`limite`: o worker tenta de novo sozinho), nunca "falta preencher".
 ACAO_ERP_FORA = "erp_fora_do_ar"
+# 07/12/2026 (M-596, revisão): o Bling não respondeu à consulta de `cria_codigo_sem_escolha`
+# (429, rede, 5xx): erro temporário (503), nunca "Falta preencher". O código é o que o
+# repositório já usa para o Bling fora (devolutions.py, troca, brinde).
+ERRO_BLING_FORA = "bling_indisponivel"
+MSG_BLING_FORA = "O Bling não respondeu, tente de novo em instantes."
 # Espera antes de cada tentativa: 1,5 / 3 / 6 / 12 / 24 min (dobra a cada
 # vez) — cobre ~45 min de Bling ocupado/bloqueado, não só 10 (revisão 21/10).
 _AUTO_INTERVALO = timedelta(seconds=90)
@@ -231,6 +236,13 @@ def status_estoque(row: Any) -> str | None:
     ):
         return ESTOQUE_OK
     return st
+
+
+class BlingSemRespostaError(Exception):
+    """07/12/2026 (M-596, revisão): a consulta ao Bling de `cria_codigo_sem_escolha` falhou (429,
+    rede, 5xx): não se sabe se um z vai ser criado. Quem chama responde o erro temporário (503,
+    `MSG_BLING_FORA`) sem estornar nem gravar nada. Antes valia "vai criar": a ficha era montada e
+    o PATCH dava 422 "Falta preencher: Cor" — a pessoa achava que faltava campo."""
 
 
 class EntradaIncertaError(Exception):
@@ -1601,8 +1613,13 @@ async def cria_codigo_sem_escolha(session: AsyncSession, row: Devolution) -> boo
     """07/12/2026 (M-596, revisão): a linha SEM "Criar novo" (`estoque_nova_tag`) e sem o produto
     escolhido vai criar um z em `return_product_to_bling_stock`? Os caminhos de lá que criam: o
     sufixo do modal antigo (3) sem o código no Bling e o Usado automático (5, `_return_usado`) sem o
-    ".us". Só leitura; o Bling com sessão à parte (`cliente_bling_a_parte`). O Bling sem responder:
-    True (quem chama confere os campos; com eles completos, nada muda)."""
+    ".us". Só leitura; o Bling com sessão à parte (`cliente_bling_a_parte`).
+
+    07/12/2026 (M-596, revisão): o Bling sem responder (429, rede, 5xx) levanta
+    `BlingSemRespostaError` (quem chama responde 503 "O Bling não respondeu", sem estornar nada).
+    Antes valia True: a ficha era montada e o PATCH dava 422 "Falta preencher: Cor" — enganava a
+    pessoa. O ".us" já no DaVinci (products) basta, sem perguntar ao Bling (como
+    `_resolve_product_id`, que olha lá primeiro)."""
     if row.estoque_nova_tag or (row.estoque_destino_sku or "").strip():
         return False  # caminhos 1 e 2: o produto escolhido ou a janela "Criar novo"
     efetivos = sku_e_condicao_efetivos(row)
@@ -1612,17 +1629,19 @@ async def cria_codigo_sem_escolha(session: AsyncSession, row: Devolution) -> boo
     suffix = (row.estoque_suffix or "").strip().lower().lstrip(".")
     if not suffix and condicao == "Novo":
         return False  # 4 e 5: a entrada vai no próprio SKU (sem ele, falha sem criar nada)
+    usado = None if suffix else _sku_usado(sku)
+    if usado and await _local_bling_product_id(session, usado):
+        return False  # 5: o ".us" existe; `_return_usado` lança nele
     try:
         async with cliente_bling_a_parte() as client:
             if client is None:
                 return False  # sem o Bling nada é lançado (nem o estorno)
             if suffix:
                 return not await client.find_active_product_by_sku(f"{_sku_base(sku)}.{suffix}")
-            usado = _sku_usado(sku)
-            return not (usado and await _resolve_product_id(session, client, usado))
+            return not (usado and await client.find_active_product_by_sku(usado))
     except Exception as exc:  # noqa: BLE001
         logger.warning("devolucao_sem_escolha_bling_falhou", sku=sku, error=str(exc))
-        return True
+        raise BlingSemRespostaError(str(exc)) from exc
 
 
 def _ator_id() -> UUID | None:

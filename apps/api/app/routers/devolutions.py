@@ -78,10 +78,13 @@ from app.services.devolution_stock_return import (
     _SUFFIX_TAGS,
     ACAO_FALTAM_CAMPOS,
     CONFERIR_JANELA,
+    ERRO_BLING_FORA,
     ESTOQUE_CONFERINDO,
     ESTOQUE_FALHOU,
     ESTOQUE_PENDENTES,
     ESTOQUE_SEM_CONFIRMACAO,
+    MSG_BLING_FORA,
+    BlingSemRespostaError,
     _get_bling_client,
     _local_bling_product_id,
     _obs,
@@ -2618,7 +2621,19 @@ async def _exigir_campos_do_novo(session: AsyncSession, row: Devolution) -> None
             codigo = None
         if codigo is not None and await _codigo_ja_criado(session, codigo):
             return  # o código já foi criado: a nova tentativa só lança nele
-    elif not (estorno_pendente(row) and await cria_codigo_sem_escolha(session, row)):
+    elif estorno_pendente(row):
+        # 07/12/2026 (M-596, revisão): o Bling sem responder à consulta do ".us" (ou do sufixo) é
+        # erro temporário, como o ERP fora: 503 antes de estornar ou gravar qualquer coisa. Antes
+        # valia "vai criar" e a pessoa via "Falta preencher: Cor" sem faltar nada de verdade.
+        try:
+            cria = await cria_codigo_sem_escolha(session, row)
+        except BlingSemRespostaError:
+            raise HTTPException(
+                503, detail={"code": ERRO_BLING_FORA, "message": MSG_BLING_FORA}
+            ) from None
+        if not cria:
+            return
+    else:
         return
     efetivos = sku_e_condicao_efetivos(row)
     if efetivos is None:

@@ -1082,6 +1082,51 @@ async def test_tentar_de_novo_sem_escolha_com_estorno_confere_antes_de_estornar(
     assert cena.bling.criados[0]["name"] == f"{NOME_A073} SALVADO"
 
 
+async def test_bling_sem_responder_na_consulta_do_us_e_erro_temporario_sem_estornar(
+    client, auth_as, db, cena, monkeypatch
+):
+    """07/12/2026 (M-596, revisão): a consulta do ".us" no Bling falha (429): não se sabe se um z
+    vai ser criado. Antes valia "vai criar": a ficha montava e o PATCH dava 422 "Falta preencher:
+    Cor" (enganava a pessoa). Agora: 503 "O Bling não respondeu", sem estornar nem gravar nada
+    — no PATCH e no Tentar de novo. O Bling voltou: a conferência dos campos de sempre."""
+    auth_as(cena.admin)
+    consultas: list[str] = []
+    fora = [True]
+
+    async def _consulta(sku):
+        consultas.append(sku)
+        if fora[0]:
+            raise BlingCloudflareError("status=429 cf_html=False")
+        return None
+
+    monkeypatch.setattr(cena.bling, "find_active_product_by_sku", _consulta)
+    entrou = _linha_que_entrou()
+    falhou = _linha_que_entrou(condicao_produto="Usado", estoque_status="falhou")
+    db.add_all([entrou, falhou])
+    await db.commit()
+    esperado = {"code": "bling_indisponivel", "message": dsr.MSG_BLING_FORA}
+    assert dsr.MSG_BLING_FORA == "O Bling não respondeu, tente de novo em instantes."
+    r = await client.patch(f"/api/devolutions/{entrou.id}", json={"condicao_produto": "Usado"})
+    assert r.status_code == 503, r.text
+    assert r.json()["detail"] == esperado
+    url = f"/api/devolutions/{falhou.id}/estoque/tentar-de-novo"
+    r = await client.post(url, json={})
+    assert r.status_code == 503, r.text
+    assert r.json()["detail"] == esperado
+    assert consultas == ["a.us", "a.us"], "perguntou ao Bling pelo .us"
+    assert cena.bling.entradas == [] and cena.bling.criados == []  # nem o estorno ("S")
+    for row, condicao, status in ((entrou, "Novo", "ok"), (falhou, "Usado", "falhou")):
+        await db.refresh(row)
+        assert (row.condicao_produto, row.estoque_status) == (condicao, status)
+        assert row.estoque_mov_revertido_at is None
+    # O Bling voltou (o ".us" não existe): agora sim, falta a Cor do original.
+    fora[0] = False
+    r = await client.patch(f"/api/devolutions/{entrou.id}", json={"condicao_produto": "Usado"})
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["faltam"] == ["Cor"]
+    assert cena.bling.entradas == []
+
+
 async def test_renovar_o_token_ao_conferir_o_codigo_nao_grava_a_linha_antes_de_decidir(
     client, auth_as, db, cena, monkeypatch
 ):
