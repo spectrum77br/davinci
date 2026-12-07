@@ -5,11 +5,12 @@ lixeira da barra remove o LANÇAMENTO das marcadas, pela rota de lote
 POST /api/devolutions/remover-lancamentos (contrato da peça: services/excluir_varios).
 
 Cobre: a régua "linha → lançamentos" (a da coluna Condição); o detalhe da janela
-(só lê, nada sai); cada linha pelas MESMAS travas do remover de hoje (estoque
-conferindo, estorno não confirmado, equipe, permissão de excluir); só sai o
-lançamento da linha marcada (o outro produto do pedido fica) com o estorno de hoje;
-linha sem lançamento recusada e as outras seguem; 1.001 recusadas sem tentar
-nenhuma; peças vistas na janela obrigatórias; a linha continua no painel.
+(só lê, nada sai: o "só conferir" usa a MESMA rota); cada linha pelas MESMAS travas
+do remover de hoje (estoque conferindo, estorno não confirmado, equipe, permissão
+de excluir); só sai o lançamento da linha marcada (o outro produto do pedido fica)
+com o estorno de hoje; linha sem lançamento recusada e as outras seguem; 1.001
+recusadas sem tentar nenhuma; a confirmação de hoje = a janela mostrou ESTE texto
+(contrato da peça: `confirmados` + `vistos`); a linha continua no painel.
 
 Bling FALSO (monkeypatch), sem rede. Só linhas criadas pelo próprio teste.
 """
@@ -91,7 +92,9 @@ async def _pedido(db, numero: str, skus: list[str], *, loja: str = "77") -> None
     await db.commit()
 
 
-async def _lancar(db, numero: str, sku: str, *, estoque: bool = True, **extra) -> Devolution:
+async def _lancar(
+    db, numero: str, sku: str, *, estoque: bool = True, pid: int = 555, **extra
+) -> Devolution:
     row = Devolution(
         pedido_bling=numero,
         conta="Shopee Teste",
@@ -102,7 +105,7 @@ async def _lancar(db, numero: str, sku: str, *, estoque: bool = True, **extra) -
         devolver_estoque=estoque,
         data_devolvido_estoque=datetime.now(UTC) if estoque else None,
         estoque_mov_sku=f"{sku}.us" if estoque else None,
-        estoque_mov_bling_id=555 if estoque else None,
+        estoque_mov_bling_id=pid if estoque else None,
         estoque_mov_action="entrada_existente" if estoque else None,
         estoque_mov_qty=1 if estoque else None,
         estoque_status="ok" if estoque else None,
@@ -143,12 +146,16 @@ async def _conferir(client, ids: list[str]) -> dict:
     return r.json()
 
 
+def _corpo(ids: list[str], detalhes: dict) -> dict:
+    """O que a tela manda (rotaDeLote da peça): as linhas, as que a janela mostrou
+    (`confirmados`) e o texto que ela mostrou de cada uma (`vistos`). A recusada no
+    "só conferir" não confirma."""
+    vistos = {k: v["texto"] for k, v in detalhes.items() if isinstance(v, dict)}
+    return {"ids": ids, "confirmados": [i for i in ids if i in vistos], "vistos": vistos}
+
+
 async def _remover(client, ids: list[str], detalhes: dict) -> dict:
-    """O que a tela manda: as linhas e as peças que a janela mostrou em cada uma."""
-    pecas = {
-        k: [p["id"] for p in v["pecas"]] for k, v in detalhes.items() if isinstance(v, dict)
-    }
-    r = await client.post(URL, json={"ids": ids, "confirmados": ids, "pecas": pecas})
+    r = await client.post(URL, json=_corpo(ids, detalhes))
     assert r.status_code == 200, r.text
     return r.json()
 
@@ -183,10 +190,9 @@ async def test_conferir_mostra_as_pecas_e_nao_remove_nada(client, db, make_user,
     out = await _conferir(client, ["566001|b009.18", "566001|b009.24"])
     d = out["detalhes"]["566001|b009.18"]
     assert [p["id"] for p in d["pecas"]] == [str(lanc.id)]
-    peca = d["pecas"][0]
-    assert peca["estoque_mov_sku"] == "b009.18.us" and peca["estoque_mov_qty"] == 1
-    assert peca["estoque_mov_revertido"] is False and peca["devolvido_ao_estoque"] is True
-    assert peca["condicao_produto"] == "Usado"
+    assert d["pecas"][0]["condicao_produto"] == "Usado"
+    # O texto da janela: a peça e o que acontece com o estoque (a nota de hoje).
+    assert d["texto"] == "b009.18 (Usado): o estoque devolvido sai (1 un. de b009.18.us)"
     assert d["situacao_bling_nome"] == "Aguardando Devolução"
     assert d["outras_decidem"] is False and d["tem_chamado"] is False
     # A linha sem lançamento: o detalhe já diz que vai ser recusada.
@@ -281,8 +287,11 @@ async def test_estorno_nao_confirmado_recusado(client, db, make_user, auth_as, b
     await db.commit()
 
     ids = ["566007|b009.18"]
-    r = await client.post(URL, json={"ids": ids, "pecas": {ids[0]: [str(row.id)]}})
+    r = await client.post(URL, json={"ids": ids, "confirmados": ids, "vistos": {ids[0]: "x"}})
     assert r.json()["recusados"][0]["motivo"] == "O estorno pode ter saído: confira o extrato."
+    conf = await _conferir(client, ids)
+    assert conf["detalhes"] == {}
+    assert conf["recusados"][0]["motivo"] == "O estorno pode ter saído: confira o extrato."
     assert await _existe(db, row.id) and bling.estoque == []
 
 
@@ -292,18 +301,17 @@ async def test_sem_permissao_de_excluir_recusado(client, db, make_user, auth_as,
     await _pedido(db, "566008", ["b009.18"])
     row = await _lancar(db, "566008", "b009.18")
     ids = ["566008|b009.18"]
-    for corpo in (
-        {"ids": ids, "so_conferir": True},
-        {"ids": ids, "pecas": {ids[0]: [str(row.id)]}},
-    ):
+    texto = "b009.18 (Usado): o estoque devolvido sai (1 un. de b009.18.us)"
+    corpo_ok = {"ids": ids, "confirmados": ids, "vistos": {ids[0]: texto}}
+    for corpo in ({"ids": ids, "so_conferir": True}, corpo_ok):
         r = await client.post(URL, json=corpo)
         assert r.status_code == 403
         assert r.json()["detail"]["code"] == "forbidden"
     assert await _existe(db, row.id) and bling.estoque == []
     # O administrador passa (como na lixeira de hoje).
     auth_as(await make_user(role=UserRole.ADMIN))
-    out = await client.post(URL, json={"ids": ids, "pecas": {ids[0]: [str(row.id)]}})
-    assert out.json()["removidos"] == ids
+    out = await client.post(URL, json=corpo_ok)
+    assert out.json()["removidos"] == ids, out.text
 
 
 async def test_mil_e_um_recusados_sem_tentar_nenhum(client, db, make_user, auth_as, bling):
@@ -311,25 +319,36 @@ async def test_mil_e_um_recusados_sem_tentar_nenhum(client, db, make_user, auth_
     await _pedido(db, "566009", ["b009.18"])
     row = await _lancar(db, "566009", "b009.18")
     ids = ["566009|b009.18"] + [f"9{n:05d}|x" for n in range(1000)]
-    r = await client.post(URL, json={"ids": ids, "pecas": {ids[0]: [str(row.id)]}})
+    det = (await _conferir(client, ids[:1]))["detalhes"]
+    r = await client.post(URL, json=_corpo(ids, det))
     body = r.json()
     assert body["removidos"] == [] and len(body["recusados"]) == 1001
     assert {x["motivo"] for x in body["recusados"]} == {MOTIVO_LIMITE}
     assert await _existe(db, row.id) and bling.estoque == []
+    # O "só conferir" com 1.001 também recusa tudo, sem conferir nenhuma.
+    conf = await _conferir(client, ids)
+    assert conf["detalhes"] == {} and len(conf["recusados"]) == 1001
 
 
 async def test_sem_as_pecas_da_janela_ou_com_outra_peca_nao_remove(
     client, db, make_user, auth_as, bling
 ):
-    """Só sai o que a janela mostrou: sem as peças vistas, ou com peça lançada
-    depois que a janela abriu, a linha é recusada e nada sai."""
+    """Só sai o que a janela mostrou: sem a janela (não confirmada), ou com peça
+    lançada depois que a janela abriu (o texto mudou), a linha é recusada e nada
+    sai."""
     auth_as(await make_user(permissions=PERM))
     await _pedido(db, "566010", ["kit2"])
     a = await _lancar(db, "566010", "a", estoque=False)
     ids = ["566010|kit2"]
 
-    r = (await client.post(URL, json={"ids": ids, "confirmados": ids})).json()
-    assert r["recusados"][0]["motivo"] == "Confira na janela antes de remover."
+    # Sem a janela: nem `confirmados`, nem o texto visto.
+    for corpo in (
+        {"ids": ids},
+        {"ids": ids, "confirmados": ids},
+        {"ids": ids, "vistos": {ids[0]: "x"}},
+    ):
+        r = (await client.post(URL, json=corpo)).json()
+        assert r["recusados"][0]["motivo"] == "Confira na janela antes de remover.", corpo
     det = (await _conferir(client, ids))["detalhes"]
     b = await _lancar(db, "566010", "b", estoque=False)  # lançada com a janela aberta
     r = await _remover(client, ids, det)
@@ -344,6 +363,51 @@ async def test_sem_as_pecas_da_janela_ou_com_outra_peca_nao_remove(
     assert not await _existe(db, a.id) and not await _existe(db, b.id)
 
 
+async def test_estoque_mudou_depois_da_janela_recusado(client, db, make_user, auth_as, bling):
+    """A janela disse "o estoque devolvido sai"; o estorno saiu por outro caminho
+    antes do clique: o texto de agora é outro, a linha é recusada e nada sai."""
+    auth_as(await make_user(permissions=PERM))
+    await _pedido(db, "566013", ["b009.18"])
+    row = await _lancar(db, "566013", "b009.18")
+    ids = ["566013|b009.18"]
+    det = (await _conferir(client, ids))["detalhes"]
+    row.estoque_mov_revertido_at = datetime.now(UTC)
+    await db.commit()
+    out = await _remover(client, ids, det)
+    assert out["removidos"] == []
+    assert out["recusados"][0]["motivo"].startswith("O lançamento desta linha mudou")
+    assert await _existe(db, row.id) and bling.estoque == []
+    # Abrindo de novo, a janela mostra o estado de agora e a linha sai.
+    det2 = (await _conferir(client, ids))["detalhes"]
+    assert "NÃO sai" in det2[ids[0]]["texto"]
+    out = await _remover(client, ids, det2)
+    assert out["removidos"] == ids and bling.estoque == []
+    assert not await _existe(db, row.id)
+
+
+async def test_dois_produtos_do_mesmo_pedido_marcados_saem_os_dois(
+    client, db, make_user, auth_as, bling
+):
+    """As duas linhas do pedido marcadas: o texto de cada uma é só das peças dela,
+    então a 2ª não muda quando a 1ª sai — cada uma pelo remover de hoje, com o
+    estorno de cada peça."""
+    auth_as(await make_user(permissions=PERM))
+    await _pedido(db, "566014", ["b009.18", "b009.24"])
+    um = await _lancar(db, "566014", "b009.18")
+    outro = await _lancar(db, "566014", "b009.24", pid=556)
+    ids = ["566014|b009.18", "566014|b009.24"]
+    det = (await _conferir(client, ids))["detalhes"]
+    out = await _remover(client, ids, det)
+    assert out["removidos"] == ids and out["recusados"] == []
+    assert not await _existe(db, um.id) and not await _existe(db, outro.id)
+    assert sorted(m["pid"] for m in bling.estoque) == [555, 556]
+    painel = (await client.get("/api/devolucoes-painel")).json()["items"]
+    linhas = [i for i in painel if i["pedido_bling"] == "566014"]
+    # As linhas continuam no painel, sem lançamento: voltam a Aguardando.
+    assert len(linhas) == 2
+    assert all(i["lancamentos"] == [] and i["etapa"] == "aguardando" for i in linhas)
+
+
 async def test_pedido_de_outra_equipe_recusado(client, db, make_user, auth_as, bling):
     """A cerca de hoje: quem é de uma equipe não remove o que é de loja de outra."""
     await _pedido(db, "566011", ["b009.18"], loja="9109")
@@ -353,7 +417,7 @@ async def test_pedido_de_outra_equipe_recusado(client, db, make_user, auth_as, b
     conf = await _conferir(client, ids)
     assert conf["detalhes"] == {}
     assert "outra equipe" in conf["recusados"][0]["motivo"]
-    r = await client.post(URL, json={"ids": ids, "pecas": {ids[0]: [str(row.id)]}})
+    r = await client.post(URL, json={"ids": ids, "confirmados": ids, "vistos": {ids[0]: "x"}})
     assert "outra equipe" in r.json()["recusados"][0]["motivo"]
     assert await _existe(db, row.id) and bling.estoque == []
 
