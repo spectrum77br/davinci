@@ -51,22 +51,24 @@ MODOS (`flex_modo`):
   desligado  não faz nada;
   observar   calcula, LÊ o estado real e grava estado + log, mas NUNCA
              escreve na plataforma (as escritas viram `simulado` no log);
-  piloto / ativo  escrevem só nas contas de `flex_contas`, até
-             `flex_teto_escritas_por_rodada` por rodada. DESLIGAR é
-             automático; LIGAR fica `aguardando_aprovacao` até uma pessoa
-             aprovar na tela (o ML pede: "evitar processos automáticos de
-             ativação… decisão deliberada do vendedor"). A aprovação vale
-             para UMA ligação: usada (ou a regra deixou de querer ligar), some.
+  piloto / ativo  escrevem só nas contas de `flex_contas`. DESLIGAR é
+             automático e sem teto por rodada (07/12/2026); LIGAR (até
+             `flex_teto_escritas_por_rodada` por rodada) fica
+             `aguardando_aprovacao` até uma pessoa aprovar na tela (o ML
+             pede: "evitar processos automáticos de ativação… decisão
+             deliberada do vendedor"). A aprovação vale para UMA ligação:
+             usada (ou a regra deixou de querer ligar), some.
   Shopee: só LÊ, a menos que `flex_shopee_escrita=True` (a escrita por
   anúncio saiu da lista de parâmetros da doc atual do update_item).
 
 ESCRITA: uma de cada vez por anúncio — `pg_try_advisory_xact_lock` no
 namespace SYNC do projeto, com o estado relido DENTRO da trava; só escreve com
 o estado observado fresco (lido há pouco); falha passageira espera
-(`proxima_tentativa`, com espera crescente); recusa da plataforma ao LIGAR
-(403 "item down", 404) não se repete sozinha (`recusa`); ao DESLIGAR tenta de
-novo em 1 h (anúncio pausado que volta a ficar ativo não pode ficar vendendo
-Flex por um dia). Toda decisão que MUDA e toda escrita viram linha em
+(`proxima_tentativa`, com espera crescente — menos o DESLIGAR de anúncio
+ativo, que tenta de novo em 3 min, desde 07/12/2026); recusa da plataforma ao
+LIGAR (403 "item down", 404) não se repete sozinha (`recusa`); ao DESLIGAR
+tenta de novo em 1 h (anúncio pausado que volta a ficar ativo não pode ficar
+vendendo Flex por um dia). Toda decisão que MUDA e toda escrita viram linha em
 `flex_log` com o antes e o depois.
 
 FATOS DAS CONTAS (revisão de 02/10/2026) — o que o motor confere antes:
