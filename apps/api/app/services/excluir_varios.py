@@ -162,7 +162,25 @@ def _recusa(id_: str, nomes: Mapping[str, str], motivo: str) -> dict[str, str]:
     return {"id": id_, "nome": nomes.get(id_) or id_, "motivo": motivo}
 
 
-async def _desfazer(sessao: Any, ao_falhar: Callable[[], Awaitable[Any]] | None, id_: str) -> None:
+def _ja_carregados(sessao: Any) -> list[Any]:
+    """Os objetos que a rota já tinha na sessão antes do lote (a pessoa do `get_current_user`, o
+    tipo da sub-aba…). O rollback de um item os expira; sem recarregar, o item seguinte que lê um
+    campo deles (`user.id`, `user.role`) cai em erro de IO fora do greenlet e é recusado à toa."""
+    mapa = getattr(sessao, "identity_map", None)
+    if mapa is None:
+        return []
+    try:
+        return list(mapa.values())
+    except Exception:  # noqa: BLE001
+        return []
+
+
+async def _desfazer(
+    sessao: Any,
+    ao_falhar: Callable[[], Awaitable[Any]] | None,
+    id_: str,
+    recarregar: Iterable[Any] = (),
+) -> None:
     for passo in (getattr(sessao, "rollback", None), ao_falhar):
         if passo is None:
             continue
@@ -170,6 +188,12 @@ async def _desfazer(sessao: Any, ao_falhar: Callable[[], Awaitable[Any]] | None,
             await passo()
         except Exception:  # noqa: BLE001 — desfazer não pode derrubar o lote
             logger.warning("excluir_varios_falha_ao_desfazer", id=id_)
+    for obj in recarregar:
+        try:
+            if obj in sessao:
+                await sessao.refresh(obj)
+        except Exception:  # noqa: BLE001 — o que já saiu da sessão fica como está
+            logger.warning("excluir_varios_falha_ao_recarregar", id=id_)
 
 
 async def excluir_varios(
@@ -185,15 +209,17 @@ async def excluir_varios(
 
     Com `sessao` (a AsyncSession da rota): commit depois de cada item que passou (o `fazer_um` que
     já faz o seu não perde nada: o segundo commit não grava de novo) e rollback depois de cada
-    recusa ou erro — o que o item já tinha gravado volta, os anteriores ficam."""
+    recusa ou erro — o que o item já tinha gravado volta, os anteriores ficam. Depois do rollback,
+    os objetos que a rota já tinha carregado (a pessoa) são recarregados para o item seguinte."""
     lista = ids_sem_repetir(ids)
     if len(lista) > LIMITE:
         return {chave: [], "recusados": [_recusa(i, {}, MOTIVO_LIMITE) for i in lista], "notas": []}
+    guardados = _ja_carregados(sessao)
     try:
         mapa = await _nomes(nomes, lista)
     except Exception as e:  # noqa: BLE001 — sem os nomes, a recusa mostra o id
         logger.warning("excluir_varios_falha_nomes", erro=str(e)[:200])
-        await _desfazer(sessao, None, "")
+        await _desfazer(sessao, None, "", guardados)
         mapa = {}
     feitos: list[str] = []
     recusados: list[dict[str, str]] = []
@@ -204,11 +230,11 @@ async def excluir_varios(
             if sessao is not None:
                 await sessao.commit()
         except HTTPException as e:
-            await _desfazer(sessao, ao_falhar, id_)
+            await _desfazer(sessao, ao_falhar, id_, guardados)
             recusados.append(_recusa(id_, mapa, motivo_de(e)))
         except Exception as e:  # noqa: BLE001 — um item com problema não derruba o lote
             logger.warning("excluir_varios_falha_item", id=id_, erro=str(e)[:200])
-            await _desfazer(sessao, ao_falhar, id_)
+            await _desfazer(sessao, ao_falhar, id_, guardados)
             recusados.append(_recusa(id_, mapa, MOTIVO_FALHA))
         else:
             feitos.append(id_)
@@ -234,12 +260,13 @@ async def conferir_varios(
         return {"detalhes": {}, "recusados": [_recusa(i, {}, MOTIVO_LIMITE) for i in lista]}
     detalhes: dict[str, Any] = {}
     recusados: list[dict[str, str]] = []
+    guardados = _ja_carregados(sessao)
     try:
         try:
             mapa = await _nomes(nomes, lista)
         except Exception as e:  # noqa: BLE001
             logger.warning("conferir_varios_falha_nomes", erro=str(e)[:200])
-            await _desfazer(sessao, None, "")
+            await _desfazer(sessao, None, "", guardados)
             mapa = {}
         for id_ in lista:
             try:
@@ -248,6 +275,9 @@ async def conferir_varios(
                 recusados.append(_recusa(id_, mapa, motivo_de(e)))
             except Exception as e:  # noqa: BLE001
                 logger.warning("conferir_varios_falha_item", id=id_, erro=str(e)[:200])
+                # Erro do banco (tempo esgotado…) trava a transação: sem o rollback, os
+                # seguintes também cairiam.
+                await _desfazer(sessao, None, id_, guardados)
                 recusados.append(_recusa(id_, mapa, MOTIVO_FALHA))
     finally:
         if sessao is not None:
@@ -262,13 +292,17 @@ async def responder_lote(
     body: LoteIn,
     *,
     fazer_um: Callable[[str], Awaitable[Any]],
+    sessao: Any,
     conferir_um: Callable[[str], Awaitable[Any]] | None = None,
     nomes: Nomes = None,
-    sessao: Any = None,
     ao_falhar: Callable[[], Awaitable[Any]] | None = None,
     chave: str = "excluidos",
 ) -> dict[str, Any]:
-    """A rota de lote inteira: `so_conferir` → `conferir_varios`; senão → `excluir_varios`."""
+    """A rota de lote inteira: `so_conferir` → `conferir_varios`; senão → `excluir_varios`.
+
+    `sessao` é obrigatória de propósito: sem ela, o que um item recusado já gravou (antes de
+    levantar a recusa) entra no commit do item seguinte. `sessao=None` só para a rota cujo
+    `fazer_um` não grava no banco."""
     if body.so_conferir:
         if conferir_um is None:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=MOTIVO_SEM_CONFERENCIA)

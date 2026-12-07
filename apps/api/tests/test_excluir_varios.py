@@ -208,7 +208,7 @@ def test_corpo_aceita_texto_e_numero_e_so_confirma_o_marcado():
 async def test_responder_lote_sem_conferencia_recusa_o_so_conferir():
     fazer_um, chamados = _duble()
     with pytest.raises(HTTPException) as e:
-        await responder_lote(LoteIn(ids=[1], so_conferir=True), fazer_um=fazer_um)
+        await responder_lote(LoteIn(ids=[1], so_conferir=True), fazer_um=fazer_um, sessao=None)
     assert e.value.status_code == 400
     assert chamados == []
 
@@ -479,3 +479,86 @@ async def test_g_sem_permissao_a_rota_recusa_e_nada_sai(db, tabelas, mini, make_
         assert r.status_code == 403
         assert r.json()["detail"] == {"code": "admin_only"}
     assert await _existem(db) == {"Azul": 0}
+
+
+rota_pessoa = APIRouter()
+
+
+@rota_pessoa.post("/teste-m550/excluir-varios-com-usuario")
+async def _rota_com_usuario(
+    body: LoteIn,
+    admin_: Annotated[User, Depends(require_admin)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> dict:
+    """Como na produção: a pessoa vem da MESMA sessão da rota (get_current_user) e a exclusão de
+    hoje lê um campo dela (a permissão, quem excluiu). A recusa de um item (rollback) não pode
+    derrubar os seguintes."""
+    pessoa = await session.get(User, admin_.id)
+    assert pessoa is not None
+
+    async def fazer_um(id_: str) -> None:
+        if pessoa.role != UserRole.ADMIN:
+            raise HTTPException(403, detail={"code": "admin_only"})
+        await _excluir_hoje(session, id_, confirmado=body.confirmado(id_))
+
+    return await responder_lote(body, fazer_um=fazer_um, sessao=session)
+
+
+_mini.include_router(rota_pessoa)
+
+
+async def test_recusa_no_meio_nao_derruba_os_seguintes_que_leem_a_pessoa(db, tabelas, mini, admin):
+    azul = await _criar(db, "Azul")
+    usada = await _criar(db, "Usada", em_uso=2)
+    verde = await _criar(db, "Verde")
+    r = await mini.post(
+        "/teste-m550/excluir-varios-com-usuario", json={"ids": [azul, usada, verde]}
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["excluidos"] == [azul, verde], r.json()
+    assert await _existem(db) == {"Usada": 0}
+
+
+rota_banco = APIRouter()
+
+
+@rota_banco.post("/teste-m550/conferir-com-erro-de-banco")
+async def _rota_conferir_erro_banco(
+    body: LoteIn,
+    _admin: Annotated[User, Depends(require_admin)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> dict:
+    """Uma conferência que dá erro NO BANCO num item (ex. tempo esgotado): o Postgres trava a
+    transação até o rollback, e sem ele os itens seguintes também cairiam."""
+
+    async def conferir_um(id_: str) -> str:
+        linha = await _uma_linha(session, id_inteiro(id_))
+        if linha is None:
+            raise HTTPException(404, detail={"code": "not_found"})
+        if linha.nome == "Erro no banco":
+            await session.execute(text("SELECT 1/0"))
+        return "sem uso"
+
+    async def fazer_um(id_: str) -> None:
+        await _excluir_hoje(session, id_, confirmado=False)
+
+    return await responder_lote(body, fazer_um=fazer_um, conferir_um=conferir_um, sessao=session)
+
+
+_mini.include_router(rota_banco)
+
+
+async def test_so_conferir_erro_de_banco_num_item_nao_derruba_os_seguintes(
+    db, tabelas, mini, admin
+):
+    ruim = await _criar(db, "Erro no banco")
+    boa = await _criar(db, "Boa")
+    r = await mini.post(
+        "/teste-m550/conferir-com-erro-de-banco", json={"ids": [ruim, boa], "so_conferir": True}
+    )
+    assert r.status_code == 200, r.text
+    assert r.json() == {
+        "detalhes": {boa: "sem uso"},
+        "recusados": [{"id": ruim, "nome": ruim, "motivo": MOTIVO_FALHA}],
+    }
+    assert await _existem(db) == {"Erro no banco": 0, "Boa": 0}
