@@ -493,6 +493,24 @@ function montar({ servidor = dubleServidor(), aberta = false, perms = { admin: t
     assert.equal(t.contador(), '50 empresas · 2 selecionadas')
     t.fechar()
   }
+  {
+    // A chave da senha venceu bem na hora: o servidor recusa (401), a tela tranca e nada sai; ao
+    // abrir de novo, nada marcado e sem o aviso de antes.
+    const t = montar({ aberta: true, servidor: dubleServidor({ recusarLote: erro(401, { code: 'empresas_locked' }) }) })
+    await esperar()
+    await t.clicar(t.caixaDe('EMPRESA 0001'))
+    await t.clicar(t.lixeira())
+    await t.clicar(t.naJanela('input[data-confirmar-de-novo]'))
+    await t.clicar(t.naJanela('[data-acao="confirmar-selecao"]'))
+    assert.ok(t.$('[data-trava]'), 'trancou')
+    assert.equal(t.janela(), null)
+    t.token.value = 'chave-de-teste'
+    await esperar()
+    assert.equal(t.$('[data-aviso="resultado-selecao"]'), null, 'sem o aviso de antes do cadeado')
+    assert.equal(t.contador(), '50 empresas · 0 selecionadas')
+    assert.ok(t.linhaDe('EMPRESA 0001'), 'nada saiu')
+    t.fechar()
+  }
 
   // ─────────────── a seleção é só do que está na tela: busca, filtros, Atualizar e cadeado limpam
   {

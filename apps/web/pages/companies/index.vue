@@ -169,15 +169,20 @@ async function refresh() {
 // ao desbloquear o cartão sai da tela, e o Vue descarta o aviso de componente
 // que já saiu — a tabela ficava vazia (25/09/2026).
 watch(() => trava.token.value, (agora, antes) => {
-  if (agora && !antes) refresh()
+  if (agora && !antes) {
+    // M-569: a grade abre sempre sem nada marcado e sem o aviso da última lixeira (a chave que
+    // venceu no meio dela deixaria o aviso de antes do cadeado).
+    selecao.limpar()
+    selecao.fecharResultado()
+    refresh()
+  }
   // Trancou (os 15 min venceram): a senha de certificado digitada e não
   // confirmada não pode ficar na memória da página esperando o próximo.
   if (!agora && antes) {
     fecharCertificado()
     fecharProxy()
     ipCelular.value = null
-    // M-569: trancou com empresas marcadas (ou a janela de excluir aberta): ao abrir de novo,
-    // começa sem nada marcado.
+    // M-569: trancou com empresas marcadas (ou a janela de excluir aberta): fecha e desmarca.
     selecao.fechar()
     selecao.limpar()
   }
