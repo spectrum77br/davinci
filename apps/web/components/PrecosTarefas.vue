@@ -9,7 +9,7 @@
 // administrador). As duas leem pelo slug do ?dept= (departamento): quem vê a
 // Tabela de Preços sem a permissão segmentos não tem o id da raiz.
 // Moldes, copiados da aba Contas do [tab].vue: a barra (Buscar | Plataforma ▾ |
-// Contas ▾ | Layout ▾ | Excel … N tarefa(s) | Adicionar Tarefa), os filtros
+// Contas ▾ | Layout ▾ | Excel … N tarefa(s) | Adicionar Tarefa; a M-573 trocou o fim), os filtros
 // (guardam as opções DESMARCADAS: vazio = tudo marcado), o Layout lembrado
 // neste navegador, o Excel (~/lib/planilhaXlsx), a edição que grava na hora com
 // o verde de "gravado" e a lixeira com confirmação. A tabela no visual da
@@ -46,12 +46,28 @@
 // recebe o aviso pelo Threema, sem cobrança — informativo_tipo/informativo_usuario_id da M-504).
 // A célula tem duas linhas ("Cobrança: X" / "Informativo: Y"); o menu, um bloco para cada (uma
 // escolha por bloco); gravar manda só o par do bloco mexido; o Excel ganha as duas colunas.
+// M-573 (06/12/2026, pedido do dono; regra 18): incluir e excluir como Estoque › Produtos, com a
+// peça comum da M-550 (composables/useSelecaoLote.ts, components/SelecaoLote*.vue). Saiu a coluna
+// da lixeira (Ações): na 1ª coluna, a caixinha de seleção (cabeçalho vazio, fora do Layout e do
+// Excel; o clique nela só marca, não abre a edição). Na barra, à esquerda: Buscar tarefa... |
+// Centro de custo | Plataforma | Contas | Layout | Excel | + Incluir (branco; a mesma linha nova
+// do "Adicionar Tarefa", que saiu — o ✓ e o ✕ dela ficam na célula da Tarefa); à direita, a peça:
+// Selecionar todos | lixeira | "9 tarefas · 0 selecionadas" ×. A lixeira abre "Excluir
+// selecionadas" com cada tarefa por nome · Centro de custo · Plataforma ("desconto · Celular ·
+// Amazon" e "desconto · Celular · ML"), a pergunta da lixeira de hoje e o aviso de que a cobrança
+// e o informativo pelo Threema delas param de sair; sem detalhe do servidor, o Excluir liga logo.
+// A rota é POST /api/pricing/tarefas/excluir-varios: cada uma pela exclusão de hoje (só
+// administrador; o Resumo já gravado fica). As recusadas continuam marcadas, com o motivo no aviso
+// do fim. Busca e filtros limpam a seleção; nunca vai ao servidor tarefa escondida. Só o
+// administrador inclui e exclui: para os outros, + Incluir, caixinhas e lixeira desligados, com a
+// dica "Só administrador".
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
-import { AlertCircle, Check, ChevronDown, Download, Loader2, Plus, Search, Trash2, X } from 'lucide-vue-next'
+import { AlertCircle, Check, ChevronDown, Download, Loader2, Plus, Search, X } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { isoToday } from '~/lib/date'
 import { gerarXlsx, TIPO_XLSX, type CelulaPlanilha } from '~/lib/planilhaXlsx'
 import { useOrdemColunas } from '~/composables/useOrdemColunas'
+import { rotaDeLote, useSelecaoLote } from '~/composables/useSelecaoLote'
 
 type DepartamentoDasTarefas = { slug: string; nome: string; segmentId: string }
 const props = defineProps<{
@@ -64,7 +80,7 @@ const props = defineProps<{
 const emit = defineEmits<{ (e: 'mudou'): void }>()
 
 const { api } = useApi()
-// Adicionar, mudar e excluir: só o administrador (o papel mesmo, como na rota).
+// Incluir, mudar e excluir: só o administrador (o papel mesmo, como na rota).
 const podeEditar = useIsAdmin()
 
 // M-505: a cobrança pode ser "nenhuma" (M-504) e a tarefa tem o Informativo ("nenhum" é o padrão).
@@ -107,7 +123,7 @@ type Opcoes = {
   usuarios: Usuario[]
   equipes: { equipe: number; nomes: string[] }[]
 }
-// Uma linha da tela: a tarefa gravada ou a nova (a do "Adicionar Tarefa", no alto).
+// Uma linha da tela: a tarefa gravada ou a nova (a do "+ Incluir", no alto; M-573).
 type Linha = {
   id: string
   nova: boolean
@@ -530,11 +546,12 @@ function marcarColunas(marcar: boolean) {
 function naTela(chave: string): boolean {
   return novaAberta.value || mostra(chave)
 }
-// O cabeçalho e as linhas (a nova também) andam por esta lista; a lixeira vem depois dela.
+// O cabeçalho e as linhas (a nova também) andam por esta lista; a caixinha de seleção (M-573)
+// vem antes dela.
 const colunasNaTela = computed(() => colunasOrdenadas.value.filter((c) =>
   c.chave === 'plataforma' || (COLUNAS_LAYOUT.value.includes(c) && naTela(c.chave))))
 
-// Plataforma, as que estão na tela e a lixeira.
+// A caixinha de seleção (M-573; antes, a lixeira no fim), a Plataforma e as que estão na tela.
 const totalColunas = computed(() => 2 + COLUNAS_LAYOUT.value.filter((c) => naTela(c.chave)).length)
 
 // ----------------------------------------------------------------- textos
@@ -1278,19 +1295,54 @@ function enterNaNova(ev: KeyboardEvent) {
   void salvarNova()
 }
 
-// ------------------------------------------------------------- lixeira
-async function excluir(l: Linha) {
-  const t = tarefaPorId(l.id)
-  if (!t || !podeEditar.value) return
-  if (!confirm(`Excluir tarefa "${t.tarefa}"?`)) return
-  try {
-    await api(`/api/pricing/tarefas/${t.id}`, { method: 'DELETE' })
-    tarefas.value = tarefas.value.filter((x) => x.id !== t.id)
-    emit('mudou')
-  } catch (e: any) {
-    erro.value = textoErro(e, 'delete_failed')
-  }
+// ------------------------------------------ excluir várias (M-573, a peça da M-550)
+// O nome da tarefa na janela e nos recusados: o nome em negrito da célula (a 1ª linha de
+// itensDaTarefa: "desconto" de "desconto 1.se o produto…"; o mesmo do servidor), o centro de
+// custo e a plataforma como na linha — há nomes repetidos ("desconto · Celular · Amazon" e
+// "desconto · Celular · ML"). Nome comprido: cortado com "…".
+function nomeCurtoDaTarefa(texto: string, limite = 80): string {
+  const nome = (itensDaTarefa(texto)[0] ?? texto ?? '').replace(/\s+/g, ' ').trim()
+  return nome.length <= limite ? nome : `${nome.slice(0, limite - 1).trimEnd()}…`
 }
+
+function nomeNaJanela(t: Tarefa): string {
+  const centros = centrosDaTarefa(t)
+  return [nomeCurtoDaTarefa(t.tarefa), textoCentros(centros, ''), textoPlataformas(t.plataformas, '', centros)]
+    .filter((x) => x)
+    .join(' · ')
+}
+
+// A pergunta da lixeira de hoje (o mesmo texto); com várias, a da peça (a lista vem embaixo).
+function fraseExcluir(itens: Tarefa[]): string {
+  return itens.length === 1 ? `Excluir tarefa "${itens[0].tarefa}"?` : `Excluir as ${itens.length} tarefas marcadas?`
+}
+
+// NOVO na janela (M-573): o que muda com a exclusão.
+const AVISO_THREEMA = 'A cobrança e o informativo pelo Threema destas tarefas param de sair.'
+
+const rotaExcluir = rotaDeLote<Tarefa>({ api, url: '/api/pricing/tarefas/excluir-varios', idDe: (t) => t.id })
+// As linhas da peça são as da tela (busca e filtros de agora, sem a linha nova): "9 tarefas · 0
+// selecionadas". Sem guardar entre páginas: a busca e os filtros limpam a seleção.
+const selecao = useSelecaoLote<Tarefa>({
+  itens: tarefasVisiveis,
+  idDe: (t) => t.id,
+  nomeDe: nomeNaJanela,
+  singular: 'tarefa',
+  plural: 'tarefas',
+  genero: 'a',
+  limparAo: [busca, deptosDesmarcados, plataformasDesmarcadas, nomesDesmarcados],
+  excluir: {
+    pode: podeEditar,
+    dica: 'Só administrador',
+    lote: rotaExcluir.lote,
+    frase: fraseExcluir,
+  },
+  // A releitura depois do Excluir (as recusadas continuam marcadas).
+  aoTerminar: async (r) => {
+    if (r.feitos.length) emit('mudou')
+    await carregar()
+  },
+})
 
 // --------------------------------------------------------------- Excel
 // As linhas da tela (busca e filtros, na ordem da tabela) com as colunas à
@@ -1376,8 +1428,11 @@ onMounted(() => {
 <template>
   <div class="space-y-3">
     <!-- Barra (molde da aba Contas, tudo com 28px, h-7): Buscar | Plataforma ▾ |
-         Contas ▾ | Layout ▾ | Excel … à direita N tarefa(s) e Adicionar Tarefa
-         (só o administrador). Sem Equipes e sem Vincular Integrações. -->
+         Contas ▾ | Layout ▾ | Excel. Sem Equipes e sem Vincular Integrações.
+         M-573: depois do Excel, "+ Incluir" (branco; no lugar do "Adicionar Tarefa", a
+         mesma linha nova; sem ser administrador, desligado com "Só administrador") e, à
+         direita, a peça da M-550: Selecionar todos | lixeira | "9 tarefas · 0 selecionadas" ×
+         (no lugar do "N tarefa(s)"). Sem Atualizar. -->
     <div class="flex flex-wrap items-center gap-2" data-barra-tarefas>
       <div class="relative flex-1 min-w-[200px] max-w-sm">
         <Search class="absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
@@ -1576,23 +1631,30 @@ onMounted(() => {
       <button class="btn btn-sm h-7 py-0" :disabled="!tarefasVisiveis.length" data-acao="excel-tarefas" @click="exportarExcel">
         <Download class="h-4 w-4 mr-1" /> Excel
       </button>
-      <span class="ml-auto text-xs text-muted-foreground" data-contador-tarefas>
-        {{ tarefasVisiveis.length }} tarefa(s)
-      </span>
       <button
-        v-if="podeEditar"
-        class="btn btn-sm h-7 py-0 btn-primary"
-        :disabled="novaAberta"
-        data-acao="adicionar-tarefa"
+        type="button"
+        class="btn btn-sm h-7 py-0"
+        :disabled="novaAberta || !podeEditar"
+        :title="podeEditar ? undefined : 'Só administrador'"
+        data-acao="incluir"
         @click="abrirNova"
       >
-        <Plus class="h-4 w-4 mr-1" /> Adicionar Tarefa
+        <Plus class="h-4 w-4 mr-1" /> Incluir
       </button>
+      <SelecaoLoteBarra :selecao="selecao">
+        <!-- Na janela, depois da lista: o aviso novo (M-573). -->
+        <template #janela>
+          <p class="text-xs text-amber-800 dark:text-amber-300" data-aviso="threema">{{ AVISO_THREEMA }}</p>
+        </template>
+      </SelecaoLoteBarra>
     </div>
 
     <div v-if="erro" class="rounded border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm text-destructive flex items-center gap-2" data-erro-tarefas>
       <AlertCircle class="h-4 w-4" /> {{ erro }}
     </div>
+
+    <!-- M-573: o fim da lixeira — "2 excluídas" ou "1 excluída; 1 recusada:" e as recusadas com o motivo. -->
+    <SelecaoLoteResultado :selecao="selecao" />
 
     <!-- Visual da sub-aba Tabela de Preços: moldura fina (rounded), cabeçalho
          de 24px, linhas de 34px só com o traço de cima, 12px, sem linha vertical.
@@ -1609,6 +1671,8 @@ onMounted(() => {
       <table class="tabela-padrao w-full text-xs border-collapse" data-tabela-tarefas>
         <thead class="sticky top-0 bg-background z-10">
           <tr>
+            <!-- M-573: a caixinha de seleção na 1ª coluna (32px, cabeçalho vazio; fora do Layout). -->
+            <th class="h-6 px-2 py-0 align-middle w-8 min-w-[32px] max-w-[32px]" aria-label="Seleção" data-coluna="selecao"></th>
             <!-- M-478: as colunas na ordem da pessoa (colunasNaTela), aqui e nas linhas. -->
             <template v-for="col in colunasNaTela" :key="col.chave">
             <th v-if="col.chave === 'departamento'" class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px] w-[110px] min-w-[110px] max-w-[110px]" data-coluna="departamento">Centro de custo</th>
@@ -1618,7 +1682,6 @@ onMounted(() => {
             <th v-else-if="col.chave === 'frequencia'" class="h-6 px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] w-[215px] min-w-[215px] max-w-[215px]" data-coluna="frequencia">Frequência</th>
             <th v-else-if="col.chave === 'cobranca'" class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px] w-[190px] min-w-[190px] max-w-[190px]" data-coluna="cobranca">Observação</th>
             </template>
-            <th class="h-6 px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] w-16" data-coluna="lixeira"></th>
           </tr>
         </thead>
         <tbody>
@@ -1635,6 +1698,10 @@ onMounted(() => {
             :class="l.nova ? 'bg-blue-50/40 dark:bg-blue-900/10' : ''"
             :data-linha-tarefa="l.nova ? 'nova' : l.id"
           >
+            <!-- M-573: a caixinha só marca (o clique nela não chega à célula); a linha nova não tem. -->
+            <td class="px-2 py-1 text-xs text-center w-8 min-w-[32px] max-w-[32px]" data-coluna="selecao" @click.stop>
+              <SelecaoLoteCaixa v-if="!l.nova && tarefaPorId(l.id)" :selecao="selecao" :item="tarefaPorId(l.id)" />
+            </td>
             <template v-for="col in colunasNaTela" :key="col.chave">
             <!-- Centro de custo (04/12/2026, só com vários na tela). M-502: um ou mais, na
                  nova e na gravada, num menu de caixinhas como o da Plataforma ("Marcar
@@ -1835,18 +1902,41 @@ onMounted(() => {
               data-coluna="tarefa"
               @click="abrirTarefa(l)"
             >
-              <textarea
-                v-if="l.nova"
-                id="nova-tarefa"
-                v-model="nova.tarefa"
-                rows="1"
-                placeholder="Descreva a tarefa"
-                class="block w-full resize-none overflow-hidden rounded border bg-background px-1.5 py-1 text-xs leading-[18px]"
-                data-campo="nova-tarefa"
-                @input="crescer"
-                @keydown.enter="enterNaNova"
-                @keydown.escape.prevent="fecharNova"
-              />
+              <!-- M-573: a coluna da lixeira saiu; o ✓ (salva só com tudo preenchido) e o ✕ da
+                   linha nova ficam aqui, ao lado da caixa. -->
+              <div v-if="l.nova" class="flex items-start gap-0.5">
+                <textarea
+                  id="nova-tarefa"
+                  v-model="nova.tarefa"
+                  rows="1"
+                  placeholder="Descreva a tarefa"
+                  class="block w-full min-w-0 flex-1 resize-none overflow-hidden rounded border bg-background px-1.5 py-1 text-xs leading-[18px]"
+                  data-campo="nova-tarefa"
+                  @input="crescer"
+                  @keydown.enter="enterNaNova"
+                  @keydown.escape.prevent="fecharNova"
+                />
+                <button
+                  type="button"
+                  class="mt-0.5 p-1 text-emerald-600 hover:bg-emerald-50 rounded disabled:opacity-40"
+                  :disabled="!novaCompleta || salvandoNova"
+                  title="Salvar"
+                  data-acao="salvar-tarefa"
+                  @click="salvarNova"
+                >
+                  <Loader2 v-if="salvandoNova" class="h-3 w-3 animate-spin" />
+                  <Check v-else class="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  class="mt-0.5 p-1 text-destructive hover:bg-destructive/10 rounded"
+                  title="Desistir"
+                  data-acao="desistir-tarefa"
+                  @click="fecharNova"
+                >
+                  <X class="h-3 w-3" />
+                </button>
+              </div>
               <textarea
                 v-else-if="editandoTarefa === l.id"
                 :ref="guardarCampoTarefa"
@@ -2109,32 +2199,6 @@ onMounted(() => {
               <div v-else :title="tituloObservacao(l)" data-leitura="cobranca"><span class="block truncate" data-observacao="cobranca"><span class="text-muted-foreground">Cobrança:</span> <span>{{ linhasObservacao(l).cobranca }}</span></span><span class="block truncate" data-observacao="informativo"><span class="text-muted-foreground">Informativo:</span> <span>{{ linhasObservacao(l).informativo }}</span></span></div>
             </td>
             </template>
-
-            <!-- ✓ / ✕ na nova; lixeira (só o administrador) nas gravadas. -->
-            <td class="px-1 py-1 text-center w-16">
-              <div v-if="l.nova" class="flex gap-0.5 justify-center">
-                <button
-                  class="p-1 text-emerald-600 hover:bg-emerald-50 rounded disabled:opacity-40"
-                  :disabled="!novaCompleta || salvandoNova"
-                  data-acao="salvar-tarefa"
-                  @click="salvarNova"
-                >
-                  <Loader2 v-if="salvandoNova" class="h-3 w-3 animate-spin" />
-                  <Check v-else class="h-3 w-3" />
-                </button>
-                <button class="p-1 text-destructive hover:bg-destructive/10 rounded" data-acao="desistir-tarefa" @click="fecharNova">
-                  <X class="h-3 w-3" />
-                </button>
-              </div>
-              <button
-                v-else-if="podeEditar"
-                class="p-1 text-destructive hover:bg-destructive/10 rounded"
-                data-acao="excluir-tarefa"
-                @click="excluir(l)"
-              >
-                <Trash2 class="h-3 w-3" />
-              </button>
-            </td>
           </tr>
         </tbody>
       </table>
