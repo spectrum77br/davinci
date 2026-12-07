@@ -780,6 +780,7 @@ def _envios_lidos(
                 envio_tipo=campos.get("envio_tipo"),
                 envio_flex=bool(campos["envio_flex"]),
                 prazo=deadlines.get(int(bid)) or getattr(o, "marketplace_ship_deadline", None),
+                anuncios=tuple(campos.get("anuncios") or ()),
             )
         )
     return out
@@ -1085,10 +1086,13 @@ async def _check_marketplace_shipped(
     elif platform == IntegrationPlatform.SHOPEE:
         client = ShopeeClient(creds, on_token_refresh=_persist)
         order_sns = [str(o.numeroloja) for o in orders if o.numeroloja]
+        # Com os anúncios do pedido quando o envio é lido (o Flex, revisão de
+        # 07/12/2026).
+        extra: dict[str, bool] = {"com_itens": True} if envios is not None else {}
         if ceps is not None:
-            status_map = await client.get_order_status_map(order_sns, com_cep=True)
+            status_map = await client.get_order_status_map(order_sns, com_cep=True, **extra)
         else:
-            status_map = await client.get_order_status_map(order_sns)
+            status_map = await client.get_order_status_map(order_sns, **extra)
         for o in orders:
             if not o.numeroloja or not o.bling_id:
                 continue
@@ -1101,7 +1105,12 @@ async def _check_marketplace_shipped(
             if envios is not None:
                 campos = flex_envio.campos_envio(flex_envio.PLATAFORMA_SHOPEE, info)
                 if campos:
-                    envios[int(o.bling_id)] = campos
+                    # Os anúncios do pedido (revisão de 07/12/2026): o pedido
+                    # Flex sem peça no local desliga o Flex deles.
+                    anuncios = flex_envio.anuncios_do_pedido(flex_envio.PLATAFORMA_SHOPEE, info)
+                    envios[int(o.bling_id)] = (
+                        {**campos, "anuncios": anuncios} if anuncios else campos
+                    )
             if ceps is not None:
                 cep = cep_loja.normalizar(info.get("cep"))
                 if cep:
@@ -1330,7 +1339,9 @@ async def _ml_shipped_for(
         return None
     campos = flex_envio.campos_envio(flex_envio.PLATAFORMA_ML, ship_data)
     if envios is not None and o.bling_id and campos:
-        envios[int(o.bling_id)] = campos
+        # Os anúncios vêm do PEDIDO já lido (revisão de 07/12/2026).
+        anuncios = flex_envio.anuncios_do_pedido(flex_envio.PLATAFORMA_ML, data)
+        envios[int(o.bling_id)] = {**campos, "anuncios": anuncios} if anuncios else campos
     if ceps is not None and o.bling_id:
         # Só o CEP sai do envio; nunca atrapalha a decisão de envio abaixo.
         try:
