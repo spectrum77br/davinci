@@ -37,6 +37,14 @@ const importDosFiltros = descriptor.scriptSetup.content.match(/^import \{([^}]*)
 const NOMES_FILTROS = importDosFiltros
   ? importDosFiltros[1].split(',').map((s) => s.trim()).filter((s) => s && !s.startsWith('type '))
   : []
+// M-612: a peça da seleção (composables/useSelecaoLote.ts), de verdade (a mesma do
+// certificacoes-anatel.cjs), e os nomes que a tela importa dela.
+const { requererPeca } = require('./certificacoes-anatel.cjs')
+const pecaLib = requererPeca('~/composables/useSelecaoLote')
+const importDaPeca = descriptor.scriptSetup.content.match(/^import \{([^}]*)\} from '~\/composables\/useSelecaoLote'$/m)
+const NOMES_PECA = importDaPeca
+  ? importDaPeca[1].split(',').map((s) => s.trim()).filter((s) => s && !s.startsWith('type '))
+  : []
 // M-67: o "Baixar tabela em PDF" virou o botão Excel (.xlsx feito no
 // navegador); `downloads` guarda o nome de cada arquivo baixado.
 function page() {
@@ -45,7 +53,7 @@ function page() {
   const api = (url, options) => save(url, options)
   const state = new Function('ref', 'reactive', 'computed', 'onBeforeUnmount', 'definePageMeta',
     'useApi', 'useAuthStore', 'createCertificacoesAutosave', 'fetch', 'document', 'URL', 'setTimeout',
-    'onMounted', 'watch', 'gerarXlsx', 'TIPO_XLSX', 'useOrdemColunas', ...NOMES_FILTROS,
+    'onMounted', 'watch', 'gerarXlsx', 'TIPO_XLSX', 'useOrdemColunas', ...NOMES_FILTROS, 'defineProps', ...NOMES_PECA,
     transpile(pageScript) + '\nreturn { rows, errorText, exporting, scheduleSave, exportTable, attachPdf };')(
       ref, reactive, computed, () => {}, () => {}, () => ({ api, url: v => v }),
       () => ({ isAdmin: true }), utility,
@@ -60,6 +68,7 @@ function page() {
       { createObjectURL: () => 'blob:test', revokeObjectURL() {} }, () => {},
       () => {}, () => {}, () => new Uint8Array([1]), 'application/test', pecaDaOrdem().useOrdemColunas,
       ...NOMES_FILTROS.map((n) => filtrosLib[n]),
+      () => reactive({ embutido: false, departamento: undefined }), ...NOMES_PECA.map((n) => pecaLib[n]),
     )
   return { state, calls, downloads }
 }
