@@ -361,18 +361,22 @@ def test_m540_a_failed_round_waits_longer_each_time_and_prunes_only_with_the_key
     pruned, calls = [], []
     monkeypatch.setattr(bling_mirror, "prune_changes", lambda erp: pruned.append(1))
 
-    def rodada(erp, reader, agora=None):
+    def rodada(erp, reader, agora=None, bling=None):
         calls.append(agora)
+        leitores.append(bling)
         if len(calls) <= 6:
             raise RuntimeError("DaVinci fora")
         return {"estado": "ligada", "comandos": 0}
 
+    leitores = []
     monkeypatch.setattr(reserva_pedidos, "rodada", rodada)
     waits = _Waits()
     service_loop.reserva_loop(None, 60, reader=object(), erp=erp, stop=waits, rounds=8)
     assert waits.asked[:6] == [5.0, 10.0, 20.0, 40.0, 60.0, 60.0]
     assert all(0 < w <= 60 for w in waits.asked[6:])
     assert pruned == [1]  # once an hour at most, and only with the key on or paused
+    # 07/12/2026 (M-592): the round gets Bling's read-only reader for the orders that may be gone.
+    assert set(leitores) == {reserva_pedidos.leitor_bling}
 
 
 def test_m540_the_boot_line_says_state_recording_and_cursor(erp):

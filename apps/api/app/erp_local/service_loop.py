@@ -831,6 +831,7 @@ def _reserva_news(report):
         or report.get("segurados")
         or report.get("pausada")
         or report.get("relatorio")
+        or report.get("bling")
     )
 
 
@@ -848,10 +849,19 @@ def reserva_boot_line(erp):
 
 
 def reserva_loop(
-    database, every=RESERVA_EVERY, *, reader=None, stop=None, erp=None, rounds=None, clock=None
+    database,
+    every=RESERVA_EVERY,
+    *,
+    reader=None,
+    stop=None,
+    erp=None,
+    rounds=None,
+    clock=None,
+    bling=None,
 ):
     """The reservation round's own loop (see RESERVA_EVERY). `rounds`, `stop` and `clock` are for
-    the tests."""
+    the tests. `bling` (07/12/2026, M-592): Bling's read-only reader, only for the orders the round
+    suspects no longer exist (reserva_pedidos.leitor_bling by default)."""
     from app.erp_local import bling_mirror, reserva_pedidos
 
     stop = stop or threading.Event()
@@ -877,7 +887,12 @@ def reserva_loop(
                 erp = LocalERP(database)
             if reader is None:
                 reader = bling_mirror.OwnReader(RESERVA_TIMEOUT, nome="erp-reserva-pedidos")
-            report = reserva_pedidos.rodada(erp, reader, agora=clock() if clock else None)
+            report = reserva_pedidos.rodada(
+                erp,
+                reader,
+                agora=clock() if clock else None,
+                bling=bling or reserva_pedidos.leitor_bling,
+            )
             if report.get("estado") == "ocupada":
                 warn("rodada de reserva: outra rodada em curso")
             elif _reserva_news(report):
