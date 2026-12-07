@@ -347,3 +347,33 @@ def lancamento_da_linha(
     if linhas_do_pedido == 1 and lancamentos:
         return lancamentos[0], len(lancamentos) - 1
     return None, 0
+
+
+def _partes_do_sku(sku: str | None) -> list[str]:
+    """As peças de um SKU da venda: kit "a+b" vira ["a", "b"] (como a coluna Condição)."""
+    return [p.strip() for p in _txt(sku).lower().split("+") if p.strip()]
+
+
+def lancamentos_do_produto(
+    sku: str | None, skus_lancados: list[str | None], skus_do_pedido: list[str | None]
+) -> list[int]:
+    """Os lançamentos que a linha do PRODUTO leva quando a pessoa a marca e remove o
+    lançamento pela lixeira da lista (M-566). Devolve as posições em `skus_lancados`.
+
+    A mesma régua da coluna Condição: pedido de um produto só leva todos os lançamentos
+    do pedido (kit que virou peças no lançamento); com mais produtos, os do mesmo SKU (kit
+    "a+b": cada peça). A peça que não casa com produto nenhum do pedido (troca de SKU) vai
+    com o 1º produto do pedido (na ordem do SKU), senão ficaria sem lixeira. Nunca leva
+    lançamento de outro produto. PURA."""
+    if len(skus_do_pedido) <= 1:
+        return list(range(len(skus_lancados)))
+    meus = set(_partes_do_sku(sku))
+    todos = {p for s in skus_do_pedido for p in _partes_do_sku(s)}
+    primeiro = min((_txt(s).lower() for s in skus_do_pedido), default="")
+    leva_as_soltas = _txt(sku).lower() == primeiro
+    out: list[int] = []
+    for i, s in enumerate(skus_lancados):
+        lancado = _txt(s).lower()
+        if lancado in meus or (leva_as_soltas and lancado not in todos):
+            out.append(i)
+    return out

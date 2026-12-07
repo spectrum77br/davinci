@@ -10,6 +10,7 @@ import structlog
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from fastapi.responses import Response, StreamingResponse
 from openpyxl import Workbook
+from pydantic import Field
 from sqlalchemy import Text, and_, cast, desc, false, func, null, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -65,6 +66,7 @@ from app.services import (
     espelho_situacao,
     produto_condicao,
 )
+from app.services import devolucao_painel as painel_contas
 from app.services.devolution_delete import (
     EstoqueConferindoError,
     EstornoFalhouError,
@@ -100,6 +102,7 @@ from app.services.devolution_stock_return import (
     reverse_stock_movement,
     status_estoque,
 )
+from app.services.excluir_varios import MOTIVO_FALHA, LoteIn, motivo_de, responder_lote
 from app.services.link_mega import erro_link_mega
 from app.services.margem_audit import record_margem_audit
 from app.services.sku_tags import sql_clause_for_tag, z_do_centro
@@ -3649,15 +3652,39 @@ async def delete_devolution(
     do pedido (volta para a de antes da devolução quando não sobra linha, senão
     recalcula); e o chamado automático (apaga quando não sobra linha que peça
     chamado, senão reaponta a origem). O que alguém mexeu fica e vira aviso.
-    Depois da exclusão nada estoura: falha aqui vira aviso na resposta."""
+    Depois da exclusão nada estoura: falha aqui vira aviso na resposta.
+
+    O miolo é `_remover_um_lancamento`: a lixeira da lista (M-566, POST
+    /remover-lancamentos) chama o MESMO, peça por peça."""
+    return await _remover_um_lancamento(session, devolution_id, user=user)
+
+
+async def _remover_um_lancamento(
+    session: AsyncSession,
+    devolution_id: UUID,
+    *,
+    user: User,
+    scope: TeamScope | None = None,
+) -> dict:
+    """O remover de UM lançamento de hoje (a lixeira): trava a linha, confere a
+    equipe, estorna o estoque devolvido e exclui (services/devolution_delete), e
+    depois desfaz a situação do pedido e o chamado automático. Usado pelo DELETE e
+    pela lixeira da lista (M-566), sem atalho: as mesmas travas, na mesma ordem.
+    `populate_existing`: na lista a linha já foi lida antes (a conferência); com a
+    trava, vale o estado de agora, como no DELETE."""
     row = (
         await session.execute(
-            select(Devolution).where(Devolution.id == devolution_id).with_for_update()
+            select(Devolution)
+            .where(Devolution.id == devolution_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
     ).scalar_one_or_none()
     if row is None:
         raise HTTPException(404, detail={"code": "devolution_not_found"})
-    await _exigir_devolucao_da_equipe(session, await resolve_team_scope(session, user), row.id)
+    if scope is None:
+        scope = await resolve_team_scope(session, user)
+    await _exigir_devolucao_da_equipe(session, scope, row.id)
     pedido = (row.pedido_bling or "").strip() or None
     segurava = status_estoque(row) in ESTOQUE_PENDENTES
     # Situação que as linhas pediam ANTES (com a que sai): só recalcula se a
@@ -3857,6 +3884,252 @@ async def _desfazer_chamado_apos_exclusao(
         "chamado_mantido": ch["mantidos"][0] if ch["mantidos"] else None,
         "chamado_reapontado": ch["reapontado"],
     }
+
+
+# ── Lixeira da lista (M-566, 06/12/2026) ─────────────────────────────────
+# Pedido do dono (regra 18): sem a lixeira por peça na janela; caixinha em cada
+# linha (PRODUTO) do painel e a lixeira da barra remove o LANÇAMENTO das marcadas.
+# A devolução e a linha ficam: a linha volta à etapa que a régua de sempre dá
+# (services/devolucao_painel.etapa) com os lançamentos que sobraram.
+#
+# O id da linha é "<pedido do Bling>|<SKU da venda>". Cada linha passa de novo,
+# aqui, pelas MESMAS travas do remover de hoje (permissão de excluir, equipe do
+# pedido e de cada lançamento, estoque conferindo, estorno não confirmado) e cada
+# peça sai pelo MESMO `_remover_um_lancamento` do DELETE — o estorno, a situação
+# do pedido e o chamado automático como hoje, com o commit de cada passo. O
+# Histórico fica onde já fica (o gatilho marca cada transação da pessoa).
+
+_LINHA_SEP = "|"
+_MOTIVO_SEM_LANCAMENTO = "Sem lançamento."
+_MOTIVO_CONFIRA_NA_JANELA = "Confira na janela antes de remover."
+_MOTIVO_LANCAMENTO_MUDOU = (
+    "O lançamento desta linha mudou depois que a janela abriu. Abra de novo e confira."
+)
+# As condições que não decidem a situação do pedido (espelho da tela: o aviso
+# "recalculada pelas outras linhas" do remover de hoje).
+_CONDICOES_NEUTRAS_TELA = ("Entregue", "Não devolvido")
+
+
+class RemoverLancamentosIn(LoteIn):
+    """O corpo da lixeira da lista: as linhas marcadas (`ids`) e, no remover, as
+    peças que a janela mostrou em cada uma — {id da linha: [ids dos lançamentos]}.
+    Linha sem as peças vistas não sai; peça a mais ou a menos (alguém lançou ou
+    removeu no meio) também não."""
+
+    pecas: dict[str, list[str]] = Field(default_factory=dict)
+
+
+def _linha_do_id(id_: str) -> tuple[str, str]:
+    pedido, _, sku = str(id_).partition(_LINHA_SEP)
+    return pedido.strip(), sku.strip()
+
+
+async def _lancamentos_da_linha(
+    session: AsyncSession, pedido: str, sku: str
+) -> tuple[list[Devolution], list[Devolution]]:
+    """(os lançamentos da linha, todos os do pedido) — a régua da coluna Condição
+    (services/devolucao_painel.lancamentos_do_produto)."""
+    if not pedido:
+        return [], []
+    skus_do_pedido = list(
+        (
+            await session.execute(
+                select(BlingOrder.item_codigo).where(BlingOrder.numero == pedido)
+            )
+        ).scalars()
+    )
+    do_pedido = list(
+        (
+            await session.execute(
+                select(Devolution)
+                .where(Devolution.pedido_bling == pedido)
+                .order_by(Devolution.created_at, Devolution.id)
+            )
+        ).scalars()
+    )
+    posicoes = painel_contas.lancamentos_do_produto(
+        sku, [d.sku for d in do_pedido], skus_do_pedido
+    )
+    return [do_pedido[i] for i in posicoes], do_pedido
+
+
+def _trava_do_remover(row: Devolution) -> str | None:
+    """As travas de estoque do remover de hoje (services/devolution_delete), só
+    lidas: a janela já mostra que a linha vai ser recusada e por quê."""
+    if row.estoque_status == ESTOQUE_CONFERINDO:
+        return _MSG_CONFERINDO
+    if row.estoque_status == ESTOQUE_SEM_CONFIRMACAO and estorno_pendente(row):
+        return row.estoque_erro or "O estorno anterior pode ter saído: confira o extrato antes."
+    return None
+
+
+def _recusa(mensagem: str, status_code: int = 409) -> HTTPException:
+    return HTTPException(status_code, detail={"mensagem": mensagem})
+
+
+def _brl(valor: float | None) -> str:
+    n = float(valor or 0)
+    inteiro, centavos = f"{abs(n):,.2f}".split(".")
+    return f"{'-' if n < 0 else ''}R$ {inteiro.replace(',', '.')},{centavos}"
+
+
+def _nota_da_remocao(out: dict) -> str:
+    """O que o remover desfez junto, em uma frase (o mesmo aviso da lixeira de
+    hoje: situação, prejuízo, chamado, estorno e o que ficou porque alguém mexeu)."""
+    partes: list[str] = []
+    if out.get("situacao_revertida"):
+        partes.append(f"Pedido voltou para {out['situacao_revertida'].get('nome')}")
+    elif out.get("situacao_recalculada"):
+        partes.append(f"Pedido foi para {out['situacao_recalculada'].get('nome')}")
+    apagados = out.get("prejuizos_apagados") or {}
+    n = int(apagados.get("qtd") or 0)
+    if n:
+        s = "s" if n > 1 else ""
+        partes.append(f"{n} prejuízo{s} apagado{s} ({_brl(apagados.get('total'))})")
+    if out.get("chamado_apagado"):
+        partes.append("chamado apagado")
+    frases = [" · ".join(partes)] if partes else []
+    if out.get("estoque_estornado"):
+        frases.append(out.get("mensagem") or "Estoque estornado no Bling.")
+    avisos: list[str] = []
+    if out.get("situacao_aviso"):
+        avisos.append(out["situacao_aviso"])
+    for m in out.get("prejuizos_mantidos") or []:
+        valor = m.get("valor") if m.get("valor") is not None else m.get("prejuizo")
+        de = f" de {_brl(valor)}" if valor is not None else ""
+        motivo = m.get("motivo") or "alguém mexeu nele"
+        avisos.append(
+            f"O prejuízo {m.get('tipo') or ''}{de} ficou: {motivo}. Confira na tela Reembolso."
+        )
+    if out.get("chamado_mantido"):
+        avisos.append(
+            f"O chamado ficou: {out['chamado_mantido'].get('motivo')}. Confira na aba Chamados."
+        )
+    if out.get("chamado_aviso"):
+        avisos.append(out["chamado_aviso"])
+    if avisos:
+        frases.append("Nem tudo foi desfeito: " + " ".join(avisos))
+    return ". ".join(f.rstrip(".") for f in frases if f) + ("." if frases else "")
+
+
+@router.post("/remover-lancamentos")
+async def remover_lancamentos(
+    body: RemoverLancamentosIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    # A MESMA permissão da lixeira de hoje (DELETE /{id}).
+    user: Annotated[User, Depends(require_permission("devolucoes", "delete"))],
+) -> dict:
+    """A lixeira da lista do painel (M-566): remove o LANÇAMENTO das linhas
+    marcadas, uma por vez, pelo remover de hoje. Contrato da peça de seleção
+    (services/excluir_varios): até 1.000; cada linha sai inteira ou é recusada
+    com o motivo, e as outras seguem; `so_conferir` = o detalhe da janela (as
+    peças que saem e o que o remover de hoje pergunta), sem remover nada.
+
+    Linha sem lançamento: recusada ("Sem lançamento."). A devolução, o pedido e
+    a linha do painel NÃO são apagados."""
+    scope = await resolve_team_scope(session, user)
+
+    async def _linha_conferida(id_: str) -> tuple[str, list[Devolution], list[Devolution]]:
+        pedido, sku = _linha_do_id(id_)
+        if pedido:
+            await _exigir_pedido_da_equipe(session, scope, pedido)
+        da_linha, do_pedido = await _lancamentos_da_linha(session, pedido, sku)
+        if not da_linha:
+            raise _recusa(_MOTIVO_SEM_LANCAMENTO)
+        for d in da_linha:
+            await _exigir_devolucao_da_equipe(session, scope, d.id)
+            trava = _trava_do_remover(d)
+            if trava:
+                raise _recusa(trava)
+        return pedido, da_linha, do_pedido
+
+    async def conferir_um(id_: str) -> dict:
+        pedido, da_linha, do_pedido = await _linha_conferida(id_)
+        sit = (await _situacoes_por_pedido(session, {pedido})).get(pedido)
+        tem_chamado = (
+            await session.execute(
+                select(Chamado.id).where(Chamado.pedido_bling == pedido).limit(1)
+            )
+        ).first() is not None
+        ids_da_linha = {d.id for d in da_linha}
+        outras = any(
+            d.id not in ids_da_linha
+            and (d.condicao_produto or "") not in _CONDICOES_NEUTRAS_TELA
+            for d in do_pedido
+        )
+        return {
+            "texto": "",
+            "situacao_bling_nome": sit[1] if sit else None,
+            "tem_chamado": tem_chamado,
+            "outras_decidem": outras,
+            "pecas": [
+                {
+                    "id": str(d.id),
+                    "sku": d.sku,
+                    "produtos": d.produtos,
+                    "quantidade": d.quantidade,
+                    "pedido_bling": d.pedido_bling,
+                    "condicao_produto": d.condicao_produto,
+                    "manutencao": bool(d.manutencao),
+                    "estoque_status": d.estoque_status,
+                    "estoque_mov_sku": d.estoque_mov_sku,
+                    "estoque_mov_qty": d.estoque_mov_qty,
+                    "estoque_mov_revertido": d.estoque_mov_revertido_at is not None,
+                    "devolvido_ao_estoque": d.data_devolvido_estoque is not None,
+                }
+                for d in da_linha
+            ],
+        }
+
+    async def fazer_um(id_: str) -> str | None:
+        _pedido, da_linha, _ = await _linha_conferida(id_)
+        vistas = body.pecas.get(id_)
+        if vistas is None:
+            raise _recusa(_MOTIVO_CONFIRA_NA_JANELA)
+        # Só valores soltos daqui em diante: o remover faz commit/rollback no meio.
+        pecas = [(d.id, (d.sku or "").strip() or "peça") for d in da_linha]
+        ids = [dev_id for dev_id, _ in pecas]
+        if {str(i) for i in ids} != {str(v).strip() for v in vistas}:
+            raise _recusa(_MOTIVO_LANCAMENTO_MUDOU)
+        notas: list[str] = []
+        for k, (dev_id, rotulo) in enumerate(pecas):
+            try:
+                out = await _remover_um_lancamento(session, dev_id, user=user, scope=scope)
+            except HTTPException as e:
+                d = e.detail if isinstance(e.detail, dict) else {}
+                if e.status_code == 404 and d.get("code") == "devolution_not_found":
+                    # Saiu no meio (outra pessoa, a lixeira do chamado): nada a remover.
+                    await session.rollback()
+                    notas.append(f"{rotulo}: já tinha saído")
+                    continue
+                if k == 0:
+                    raise
+                await session.rollback()
+                falta = len(ids) - k
+                raise _recusa(
+                    f"Saiu {k} de {len(ids)} peças desta linha; "
+                    f"{'a outra ficou' if falta == 1 else f'as outras {falta} ficaram'}: "
+                    f"{motivo_de(e)}",
+                    e.status_code,
+                ) from e
+            except Exception as e:
+                if k == 0:
+                    raise
+                await session.rollback()
+                logger.exception(
+                    "remover_lancamentos_falha_no_meio", id=id_, devolution_id=str(dev_id)
+                )
+                raise _recusa(
+                    f"Saiu {k} de {len(ids)} peças desta linha; a que faltou: {MOTIVO_FALHA}"
+                ) from e
+            nota = _nota_da_remocao(out)
+            if nota:
+                notas.append(f"{rotulo}: {nota}" if len(ids) > 1 else nota)
+        return " | ".join(notas) or None
+
+    return await responder_lote(
+        body, fazer_um=fazer_um, conferir_um=conferir_um, sessao=session, chave="removidos"
+    )
 
 
 @router.get("/{devolution_id}", response_model=DevolutionOut)
