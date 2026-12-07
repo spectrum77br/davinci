@@ -21,10 +21,26 @@
 // renderiza "uso do Cafeteira". Renderizada com os dados REAIS da marca
 // (POST /preview, que não grava nada), quem escreve vê o estrago antes de
 // salvar. Depois não dá: post não se edita.
+//
+// M-557 (Harry 06/12/2026, pedido do dono, regra 18): incluir e excluir como
+// Estoque › Produtos, com a peça comum da M-550 (composables/useSelecaoLote.ts
+// e os SelecaoLote*.vue). Na barra: marca | Atualizar | "+ Incluir ▾" (branco:
+// "Nova variação" e "Criar o padrão da marca", as duas abrem a janela de hoje)
+// e, à direita, Selecionar todos | lixeira | "N variações · N selecionadas".
+// Saíram o lápis e a lixeira de cada item: clicar na variação abre a edição de
+// hoje (a caixinha só marca). VARIAÇÃO aqui é a de produto: o padrão da marca
+// não tem caixinha, não conta e não vai no lote; clicar nele abre a edição, e
+// a exclusão dele (a de hoje, com o mesmo aviso) fica lá dentro. A lixeira usa
+// a rota de lote das legendas (POST /api/marketing/legendas/excluir-varios,
+// com a marca da tela), que confere cada id como o DELETE de hoje. Quem inclui
+// e quem exclui não mudou: `marketing_criativos: edit`. A seleção não fica
+// guardada: trocar de marca ou Atualizar limpa.
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { apiErrMsg, MARCAS_ERROS } from '~/lib/apiError'
+import { numeroLote, rotaDeLote, useSelecaoLote } from '~/composables/useSelecaoLote'
 import {
-  AlertCircle, AlertTriangle, Eye, Loader2, Pencil, Plus, RefreshCw, Trash2, X,
+  AlertCircle, AlertTriangle, ChevronDown, Loader2, Plus, RefreshCw, Trash2, X,
 } from 'lucide-vue-next'
 
 definePageMeta({
@@ -245,6 +261,14 @@ function resumoTexto(texto: string, max = 220): string {
   return s.length > max ? `${s.slice(0, max)}…` : s
 }
 
+// M-557: o nome da variação na janela "Excluir selecionadas" e nas recusadas
+// (o texto dela, até 60 letras; o mesmo corte do servidor).
+const NOME_MAX = 60
+
+// O aviso de hoje ao apagar (o mesmo na edição do padrão e na janela do lote).
+const AVISO_EXCLUIR = 'Os posts que já saíram não mudam — a legenda publicada fica gravada na postagem. '
+  + 'Pra parar de usar sem perder o texto, desmarque "ativa".'
+
 // Texto da caixa da prévia quando não há prévia nenhuma. Com erro na tela,
 // "escreva o texto" seria mentira: o texto está escrito — o que faltou foi a
 // resposta do servidor.
@@ -347,6 +371,48 @@ async function carregarLista() {
 async function recarregar() {
   await carregarMarcas()
   await carregarLista()
+}
+
+// ============================================================ seleção (M-557)
+// As variações da marca (as de produto, na ordem da tela). O padrão da marca
+// fica de fora: sem caixinha, fora do contador e do lote.
+const variacoes = computed(() => separadas.value.produtos.flatMap((g) => g.itens))
+
+const rotaLote = rotaDeLote<LegendaModelo>({
+  api,
+  url: '/api/marketing/legendas/excluir-varios',
+  idDe: (m) => m.id,
+  corpo: () => ({ marca_id: marcaSel.value }),
+})
+
+const selecao = useSelecaoLote<LegendaModelo>({
+  itens: variacoes,
+  idDe: (m) => m.id,
+  nomeDe: (m) => resumoTexto(m.texto, NOME_MAX),
+  singular: 'variação',
+  plural: 'variações',
+  genero: 'a',
+  limparAo: [marcaSel],
+  excluir: {
+    pode: canEdit,
+    dica: LEGENDA_ERROS.forbidden,
+    lote: rotaLote.lote,
+    frase: (l) => `${l.length === 1 ? 'Excluir a variação marcada?' : `Excluir as ${numeroLote(l.length)} variações marcadas?`} ${AVISO_EXCLUIR}`,
+  },
+  aoTerminar: () => carregarLista(),
+})
+
+// O Atualizar limpa a seleção e lê tudo de novo.
+async function atualizar() {
+  selecao.limpar()
+  await recarregar()
+}
+
+// "+ Incluir ▾": as duas opções abrem a janela de criar de hoje.
+const menuIncluir = ref(false)
+function incluir() {
+  menuIncluir.value = false
+  abrirCriar(null)
 }
 
 onMounted(() => { void recarregar() })
@@ -568,18 +634,21 @@ async function salvar() {
   }
 }
 
+// M-557: só o padrão da marca sai por aqui (pela edição dele); as variações
+// saem pela lixeira da barra. O aviso e a rota são os de hoje.
 async function remover(m: LegendaModelo) {
-  if (!canEdit.value) return
+  if (!canEdit.value || saving.value) return
   const onde = m.product_id ? produtoLabel(m) : 'padrão da marca'
-  if (!window.confirm(
-    `Apagar esta variação (${onde})?\n\nOs posts que já saíram não mudam — a legenda publicada fica gravada na postagem. `
-    + 'Pra parar de usar sem perder o texto, desmarque "ativa".',
-  )) return
+  if (!window.confirm(`Apagar esta variação (${onde})?\n\n${AVISO_EXCLUIR}`)) return
+  saving.value = true
   try {
     await api(`/api/marketing/legendas/${m.id}`, { method: 'DELETE' })
     lista.value = lista.value.filter((x) => x.id !== m.id)
     toasts.success('Variação apagada')
+    saving.value = false
+    if (editando.value?.id === m.id) fecharModal()
   } catch (e: any) {
+    saving.value = false
     toasts.error('Não deu pra apagar', legendaErrMsg(e))
   }
 }
@@ -588,20 +657,64 @@ async function remover(m: LegendaModelo) {
 <template>
   <div class="space-y-4">
     <!-- M-415 (03/12/2026): o topo de Cadastros (components/CadastrosTopo.vue), sem o título, a
-         frase e a linha "N variação(ões)". Barra da esquerda: marca | Atualizar (o antigo
-         "recarregar") | + Nova variação. -->
+         frase e a linha "N variação(ões)". M-557: barra da esquerda: marca | Atualizar (limpa a
+         seleção e lê de novo) | "+ Incluir ▾" branco (Nova variação, Criar o padrão da marca: a
+         janela de criar de hoje; no lugar dos dois botões de antes; desligado sem a permissão de
+         hoje, com a dica). À direita, a peça da M-550: Selecionar todos | lixeira | contador. -->
     <CadastrosTopo>
       <template #barra>
         <select v-model="marcaSel" class="h-7 rounded border border-input bg-background px-2 py-0 text-xs" aria-label="Marca" :disabled="!marcas.length" data-campo="marca">
           <option v-if="!marcas.length" value="">sem marcas</option>
           <option v-for="m in marcas" :key="m.id" :value="m.id">{{ m.nome }}</option>
         </select>
-        <button type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="loading" data-acao="atualizar" @click="recarregar">
+        <button type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="loading" data-acao="atualizar" @click="atualizar">
           <RefreshCw class="size-4 mr-1" :class="{ 'animate-spin': loading }" /> Atualizar
         </button>
-        <button v-if="canEdit" type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="!marcaSel" data-acao="nova-variacao" @click="abrirCriar(null)">
-          <Plus class="size-4 mr-1" /> Nova variação
-        </button>
+        <PopoverRoot v-model:open="menuIncluir">
+          <PopoverTrigger as-child>
+            <button
+              type="button"
+              class="btn btn-sm h-7 py-0"
+              :disabled="!canEdit || !marcaSel"
+              :title="canEdit ? undefined : LEGENDA_ERROS.forbidden"
+              aria-haspopup="menu"
+              data-acao="incluir"
+            >
+              <Plus class="size-4 mr-1" /> Incluir
+              <ChevronDown class="h-3 w-3 ml-1" />
+            </button>
+          </PopoverTrigger>
+          <PopoverPortal>
+            <PopoverContent
+              side="bottom"
+              align="start"
+              :side-offset="4"
+              :collision-padding="8"
+              data-menu-incluir
+              class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-md border bg-background p-1 shadow-lg"
+            >
+              <button
+                type="button"
+                class="flex w-full flex-col items-start rounded px-2 py-1.5 text-left text-xs font-medium hover:bg-muted"
+                data-acao="nova-variacao"
+                @click="incluir"
+              >
+                Nova variação
+                <span class="text-[11px] font-normal text-muted-foreground">Texto da marca ou de um produto, para o rodízio.</span>
+              </button>
+              <button
+                type="button"
+                class="flex w-full flex-col items-start rounded px-2 py-1.5 text-left text-xs font-medium hover:bg-muted"
+                data-acao="criar-padrao"
+                @click="incluir"
+              >
+                Criar o padrão da marca
+                <span class="text-[11px] font-normal text-muted-foreground">Usado quando o produto do criativo não tem legenda própria.</span>
+              </button>
+            </PopoverContent>
+          </PopoverPortal>
+        </PopoverRoot>
+        <SelecaoLoteBarra :selecao="selecao" />
       </template>
     </CadastrosTopo>
 
@@ -612,24 +725,22 @@ async function remover(m: LegendaModelo) {
       <AlertTriangle class="size-4 shrink-0" />
       Sem permissão em Cadastros › Marcas: aparecem só as marcas que já têm alguma legenda.
     </p>
+    <!-- M-557: o fim da lixeira — "2 excluídas" e, em vermelho, as recusadas com o motivo. -->
+    <SelecaoLoteResultado :selecao="selecao" />
 
     <div v-if="loading && !lista.length" class="rounded-lg border p-8 text-center text-sm text-muted-foreground">
       Carregando legendas…
     </div>
 
     <!-- Vazio: é o estado que a feature inteira existe pra sair. Sem uma
-         variação sequer o robô recusa agendar (sem_legenda). -->
+         variação sequer o robô recusa agendar (sem_legenda). M-557: o
+         "Criar o padrão da marca" daqui foi para o "+ Incluir ▾" da barra. -->
     <EmptyState
       v-else-if="loaded && marcaSel && !lista.length && !erro"
       :icon="AlertTriangle"
       title="Nenhuma legenda cadastrada para esta marca"
       description="Enquanto não existir pelo menos o padrão da marca, a cascata não acha modelo: o robô recusa agendar (sem_legenda) e todo criativo abre “sem legenda” no modal de publicar. Reel sem legenda é criativo queimado — é o único texto que a busca do Instagram lê do vídeo."
-    >
-      <Button v-if="canEdit" @click="abrirCriar(null)">
-        <Plus class="size-4 mr-1" /> Criar o padrão da marca
-      </Button>
-      <p v-else class="text-xs text-muted-foreground">Você não tem permissão pra cadastrar (marketing_criativos: edit).</p>
-    </EmptyState>
+    />
 
     <!-- `!erro` junto: com a lista vazia POR FALHA, o bloco abaixo diria
          "Sem padrão da marca" e mandaria cadastrar o que talvez já exista. -->
@@ -648,22 +759,30 @@ async function remover(m: LegendaModelo) {
         <p v-if="!separadas.padrao.length" class="px-3 py-4 text-sm text-amber-600">
           Sem padrão da marca. Todo criativo cujo produto não tenha legenda própria fica sem legenda, e o robô recusa agendar.
         </p>
+        <!-- M-557: o padrão não tem caixinha nem conta; clicar abre a edição (e a exclusão dele
+             fica lá dentro). -->
         <ul v-else class="divide-y">
-          <li v-for="m in separadas.padrao" :key="m.id" class="flex items-start gap-3 px-3 py-3">
-            <div class="min-w-0 flex-1">
+          <li
+            v-for="m in separadas.padrao"
+            :key="m.id"
+            class="flex cursor-pointer items-start gap-3 px-3 py-3 hover:bg-muted/40"
+            :data-legenda="m.id"
+            data-padrao
+            @click="abrirEditar(m)"
+          >
+            <div
+              class="min-w-0 flex-1"
+              role="button"
+              tabindex="0"
+              :title="canEdit ? 'Editar variação' : 'Ver variação'"
+              data-abrir-legenda
+              @keydown.enter.self="abrirEditar(m)"
+            >
               <p class="text-sm whitespace-pre-wrap break-words" :class="{ 'opacity-50': !m.ativo }">{{ resumoTexto(m.texto) }}</p>
               <p class="mt-1 text-xs text-muted-foreground">
                 {{ contador(m.texto.length) }} no editor
                 <span v-if="!m.ativo" class="ml-2 rounded bg-muted px-1.5 py-0.5">fora do rodízio</span>
               </p>
-            </div>
-            <div class="flex shrink-0 items-center gap-1">
-              <Button size="sm" variant="ghost" :aria-label="canEdit ? 'Editar variação' : 'Ver variação'" @click="abrirEditar(m)">
-                <Pencil v-if="canEdit" class="size-4" /><Eye v-else class="size-4" />
-              </Button>
-              <Button v-if="canEdit" size="sm" variant="ghost" aria-label="Apagar variação" @click="remover(m)">
-                <Trash2 class="size-4 text-destructive" />
-              </Button>
             </div>
           </li>
         </ul>
@@ -679,22 +798,30 @@ async function remover(m: LegendaModelo) {
               <Plus class="size-4 mr-1" /> variação
             </Button>
           </header>
+          <!-- M-557: a caixinha na frente de cada variação (só marca); clicar no resto abre a
+               edição de hoje. -->
           <ul class="divide-y">
-            <li v-for="m in g.itens" :key="m.id" class="flex items-start gap-3 px-3 py-3">
-              <div class="min-w-0 flex-1">
+            <li
+              v-for="m in g.itens"
+              :key="m.id"
+              class="flex cursor-pointer items-start gap-3 px-3 py-3 hover:bg-muted/40"
+              :data-legenda="m.id"
+              @click="abrirEditar(m)"
+            >
+              <SelecaoLoteCaixa :selecao="selecao" :item="m" class="mt-0.5 shrink-0" />
+              <div
+                class="min-w-0 flex-1"
+                role="button"
+                tabindex="0"
+                :title="canEdit ? 'Editar variação' : 'Ver variação'"
+                data-abrir-legenda
+                @keydown.enter.self="abrirEditar(m)"
+              >
                 <p class="text-sm whitespace-pre-wrap break-words" :class="{ 'opacity-50': !m.ativo }">{{ resumoTexto(m.texto) }}</p>
                 <p class="mt-1 text-xs text-muted-foreground">
                   {{ contador(m.texto.length) }} no editor
                   <span v-if="!m.ativo" class="ml-2 rounded bg-muted px-1.5 py-0.5">fora do rodízio</span>
                 </p>
-              </div>
-              <div class="flex shrink-0 items-center gap-1">
-                <Button size="sm" variant="ghost" :aria-label="canEdit ? 'Editar variação' : 'Ver variação'" @click="abrirEditar(m)">
-                  <Pencil v-if="canEdit" class="size-4" /><Eye v-else class="size-4" />
-                </Button>
-                <Button v-if="canEdit" size="sm" variant="ghost" aria-label="Apagar variação" @click="remover(m)">
-                  <Trash2 class="size-4 text-destructive" />
-                </Button>
               </div>
             </li>
           </ul>
@@ -836,6 +963,18 @@ async function remover(m: LegendaModelo) {
 
         <p v-if="modalErr" role="alert" class="text-sm text-destructive">{{ modalErr }}</p>
         <div class="flex items-center justify-end gap-3 border-t pt-4">
+          <!-- M-557: a lixeira do padrão da marca (a de hoje: o mesmo aviso e o mesmo DELETE). As
+               variações de produto saem pela lixeira da barra. -->
+          <Button
+            v-if="canEdit && editando && !editando.product_id"
+            variant="ghost"
+            class="mr-auto text-destructive"
+            :disabled="saving"
+            data-acao="excluir-padrao"
+            @click="remover(editando)"
+          >
+            <Trash2 class="size-4 mr-1" /> Excluir
+          </Button>
           <Button variant="ghost" :disabled="saving" @click="fecharModal">{{ canEdit ? 'Cancelar' : 'Fechar' }}</Button>
           <Button v-if="canEdit" :disabled="saving || !form.texto.trim()" @click="salvar">
             <Loader2 v-if="saving" class="size-4 mr-1 animate-spin" /> Salvar variação
