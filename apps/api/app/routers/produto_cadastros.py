@@ -143,6 +143,25 @@ conta guarda o id).
 M-463 (04/12/2026, migration 0567): a Tag de envio escolhida no cadastro de algum produto também NÃO
 sai nem muda de tipo, mesmo confirmando (409 `tag_no_produto`, com os códigos); renomear pode. GET
 /listas: `tags_produtos` = {código sem tag: tag} (services/produto_tag_envio).
+
+M-551 (06/12/2026, pedido do dono): excluir vários de uma vez nas sub-abas Produtos categoria,
+condições, cor, composição, modelo e Tag de envio (a peça comum da M-550, services/excluir_varios).
+- POST /excluir-varios (só administrador, como o DELETE): `tipo_id` (a sub-aba) e os ids marcados,
+  até 1.000. Cada id passa pela MESMA exclusão de um item (`_excluir_um`, que o DELETE também usa):
+  id de outro tipo é recusado; Categoria de venda e Tipo de conta ficam fora (a Categoria de venda
+  segue com a lixeira dela, que transfere); tipo sem sub-aba também. Não é tudo ou nada: cada item
+  sai inteiro ou não sai, e os recusados voltam com a frase de hoje. Com `so_conferir`, só lê e
+  devolve o uso de cada um para a janela ("em uso em 3 produtos", "sem uso", "condição fixa do
+  sistema"; a tag, também a frase de hoje da contagem).
+- O uso da exclusão (de um ou de vários; também o GET /uso) é o de antes MAIS os produtos em
+  Excluídos (a base do ERP agora conta os dois, `svc.contagem`; os inativos sempre contaram) e, no
+  Modelo, MAIS o Modelo digitado no cadastro com o mesmo nome (`produto_regras.modelo`): nunca
+  menos. Renomear e trocar de tipo (o lápis) seguem com o uso de antes.
+- Tag em uso (produtos terminando com ela) não é recusada: o Excluir da janela vale como a
+  confirmação de hoje, SÓ para a tag cuja contagem a janela mostrou e com a MESMA contagem
+  (`LoteIn.confirmado(id, detalhe=…)`): contagem que mudou volta recusada e segue marcada. A tag no
+  Flex ou no cadastro de um produto continua recusada. Novo e Salvado nunca saem (a trava de hoje).
+- O Histórico fica como hoje: o gatilho registra cada exclusão da pessoa (nada a mais).
 """
 
 from __future__ import annotations
@@ -173,6 +192,7 @@ from app.models.produto_cadastro import (
     CHAVE_COMPOSICAO,
     CHAVE_CONDICAO,
     CHAVE_COR,
+    CHAVE_MODELO,
     CHAVE_TAG_ENVIO,
     CHAVES_POR_CENTRO,
     CIDADE_MAX,
@@ -186,6 +206,7 @@ from app.services import produto_composicao as pcomp
 from app.services import produto_condicao as pcond
 from app.services import produto_regras as pregras
 from app.services import produto_tag_envio as ptag
+from app.services.excluir_varios import LoteIn, id_uuid, responder_lote
 from app.services.pricing.custo_total import recalcular_contas_da_raiz
 
 router = APIRouter(prefix="/api/produto-cadastros", tags=["produto_cadastros"])
@@ -673,8 +694,28 @@ async def produtos_com_composicao_ou_modelo(
     ).scalar_one()
 
 
+async def produtos_com_modelo_na_exclusao(
+    session: AsyncSession, cadastro_id: UUID, nome: str
+) -> int:
+    """M-551: quantos produtos usam o modelo na exclusão — os que o ESCOLHERAM
+    (`produto_modelo_id`) mais os que têm o Modelo DIGITADO no cadastro com o mesmo nome
+    (`produto_regras.modelo`, sem olhar maiúsculas nem os espaços das pontas). Cada produto conta
+    uma vez."""
+    alvo = svc.normalizar(nome).lower()
+    return (
+        await session.execute(
+            select(func.count())
+            .select_from(ProdutoRegra)
+            .where(
+                (ProdutoRegra.produto_modelo_id == cadastro_id)
+                | (func.lower(func.btrim(ProdutoRegra.modelo)) == alvo)
+            )
+        )
+    ).scalar_one()
+
+
 async def produtos_com_composicao_reconhecida(
-    session: AsyncSession, cadastro: ProdutoCadastro
+    session: AsyncSession, cadastro: ProdutoCadastro, para_excluir: bool = False
 ) -> int | None:
     """Revisão M-208/M-210 (01/12/2026): quantos produtos (códigos sem a tag de envio) MOSTRAM esta
     composição reconhecida pelo código (sem escolha gravada). Os kits vêm do ERP (o código, a linha
@@ -686,13 +727,14 @@ async def produtos_com_composicao_reconhecida(
     uso = await svc.uso_no_erp(kits=True)
     if uso is None:
         return None
+    # M-551: na exclusão, também os kits em Excluídos.
     itens = [
         pregras.ItemLista(
             sku=str(k["sku"]),
             linha=str(k["pricing_id"]) if k.get("pricing_id") else None,
             categoria=str(k["category"]) if k.get("category") else None,
         )
-        for k in uso["kits"]
+        for k in svc.contagem(uso, para_excluir).get("kits") or []
         if isinstance(k, dict) and k.get("sku")
     ]
     return len(await pregras.bases_com_composicao_reconhecida(session, itens, cadastro.id))
@@ -811,8 +853,13 @@ async def _uso(
     nome: str,
     session: AsyncSession | None = None,
     cadastro_id: UUID | None = None,
+    para_excluir: bool = False,
 ) -> UsoOut:
-    """Quantos produtos usam este nome, para os tipos que têm regra."""
+    """Quantos produtos usam este nome, para os tipos que têm regra.
+
+    M-551: `para_excluir` (a exclusão de um ou de vários e o GET /uso) conta também os produtos em
+    Excluídos na base do ERP (Categoria, Tag de envio, kits da Composição) e, no Modelo, o Modelo
+    digitado no cadastro com o mesmo nome. Sem ele (renomear, trocar de tipo), o uso de antes."""
     if tipo.chave == CHAVE_COR and session is not None and cadastro_id is not None:
         # M-107: a cor do produto mora no DaVinci, pelo id (não precisa perguntar ao ERP).
         n = await produtos_com_cor(session, cadastro_id)
@@ -830,10 +877,13 @@ async def _uso(
     if tipo.chave in CHAVES_POR_CENTRO and session is not None and cadastro_id is not None:
         # M-208/M-210: a composição e o modelo do produto moram no DaVinci, pelo id (como a cor).
         n = await produtos_com_composicao_ou_modelo(session, tipo.chave, cadastro_id)
+        if tipo.chave == CHAVE_MODELO and para_excluir:
+            # M-551: e o Modelo digitado no cadastro com o mesmo nome (nunca menos).
+            n = await produtos_com_modelo_na_exclusao(session, cadastro_id, nome)
         cad = await session.get(ProdutoCadastro, cadastro_id)
         if tipo.chave == CHAVE_COMPOSICAO and cad is not None:
             # Revisão 01/12/2026: e os kits que a mostram reconhecida pelo código (sem escolha).
-            reconhecidos = await produtos_com_composicao_reconhecida(session, cad)
+            reconhecidos = await produtos_com_composicao_reconhecida(session, cad, para_excluir)
             if reconhecidos is None:
                 return UsoOut(
                     regra=tipo.chave,
@@ -875,7 +925,7 @@ async def _uso(
                     f"categoria “{nome}”. Nada foi mudado; tente de novo em instantes."
                 ),
             )
-        n = svc.produtos_na_categoria(uso, nome)
+        n = svc.produtos_na_categoria(svc.contagem(uso, para_excluir), nome)
         return UsoOut(
             regra=CHAVE_CATEGORIA,
             produtos=n,
@@ -908,7 +958,7 @@ async def _uso(
                     mensagem=_msg_tag_no_produto(codigos, nome),
                 )
         uso = await svc.uso_no_erp([nome])
-        n = None if uso is None else svc.produtos_com_tag(uso, nome)
+        n = None if uso is None else svc.produtos_com_tag(svc.contagem(uso, para_excluir), nome)
         if n is None:
             msg = f"Não consegui contar quantos produtos terminam com “{nome}”."
         elif n:
@@ -925,11 +975,18 @@ async def _pode_tirar(
     confirmar: bool,
     session: AsyncSession | None = None,
     cadastro_id: UUID | None = None,
+    *,
+    para_excluir: bool = False,
+    uso: UsoOut | None = None,
 ) -> None:
-    """O nome deixa de existir no tipo (excluir, renomear, trocar de tipo): confere o uso."""
+    """O nome deixa de existir no tipo (excluir, renomear, trocar de tipo): confere o uso.
+
+    M-551: `para_excluir` = o uso da exclusão (com Excluídos; ver `_uso`); `uso` = o já lido pela
+    exclusão de vários (a MESMA contagem que decidiu se a tag está confirmada)."""
     # 30/11/2026: Novo e Salvado não saem (antes do uso: nem vale desmarcar nos produtos).
     _conferir_condicao_fixa(tipo, nome)
-    uso = await _uso(tipo, nome, session, cadastro_id)
+    if uso is None:
+        uso = await _uso(tipo, nome, session, cadastro_id, para_excluir=para_excluir)
     if uso.regra == CHAVE_COR and uso.bloqueia:
         raise HTTPException(
             status.HTTP_409_CONFLICT,
@@ -1198,9 +1255,11 @@ async def uso(
     _admin: Annotated[User, Depends(require_admin)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> UsoOut:
-    """Para a tela avisar antes de excluir: quantos produtos usam (e se a exclusão é barrada)."""
+    """Para a tela avisar antes de excluir: quantos produtos usam (e se a exclusão é barrada).
+    M-551: o uso da exclusão (com os produtos em Excluídos)."""
     cad = await _cadastro(session, cadastro_id)
-    return await _uso(await _tipo(session, cad.tipo_id), cad.nome, session, cad.id)
+    tipo = await _tipo(session, cad.tipo_id)
+    return await _uso(tipo, cad.nome, session, cad.id, para_excluir=True)
 
 
 # ---------------------------------------------------------------- tipos (só admin)
@@ -1378,20 +1437,22 @@ async def editar(
     return _cadastro_out(cad, depois, centro_nome, cidade if com_cidade else None)
 
 
-@router.delete("/{cadastro_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def excluir(
-    cadastro_id: UUID,
-    _admin: Annotated[User, Depends(require_admin)],
-    session: Annotated[AsyncSession, Depends(get_session)],
-    confirmar: Annotated[bool, Query()] = False,
-) -> Response:
-    cad = await _cadastro(session, cadastro_id)
-    tipo = await _tipo(session, cad.tipo_id)
-    await _pode_tirar(tipo, cad.nome, confirmar, session, cad.id)
-    chave, nome = tipo.chave, cad.nome  # o rollback abaixo expira os objetos da sessão
+async def _excluir_um(
+    session: AsyncSession,
+    cad: ProdutoCadastro,
+    tipo: ProdutoCadastroTipo,
+    confirmar: bool,
+    uso: UsoOut | None = None,
+) -> None:
+    """A exclusão de UM cadastro (o DELETE e cada item do POST /excluir-varios, M-551): confere o
+    uso da exclusão (`_pode_tirar` com Excluídos), apaga e descarrega — quem chama faz o commit. A
+    corrida que passa pela conferência (o FK RESTRICT segura no descarregar) volta como a recusa de
+    hoje, com nada apagado."""
+    await _pode_tirar(tipo, cad.nome, confirmar, session, cad.id, para_excluir=True, uso=uso)
+    chave, nome, cadastro_id = tipo.chave, cad.nome, cad.id  # o rollback expira os objetos
     await session.delete(cad)
     try:
-        await session.commit()
+        await session.flush()
     except IntegrityError as e:
         # M-122: a condição foi marcada num produto entre a conferência e a exclusão (o FK
         # RESTRICT da 0522 segura): nada sai.
@@ -1427,7 +1488,137 @@ async def excluir(
                 "mensagem": _msg_condicao_em_uso(max(n, 1), nome),
             },
         ) from e
+
+
+@router.delete("/{cadastro_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def excluir(
+    cadastro_id: UUID,
+    _admin: Annotated[User, Depends(require_admin)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    confirmar: Annotated[bool, Query()] = False,
+) -> Response:
+    cad = await _cadastro(session, cadastro_id)
+    tipo = await _tipo(session, cad.tipo_id)
+    # M-551: a mesma exclusão de cada item do POST /excluir-varios (o uso com Excluídos).
+    await _excluir_um(session, cad, tipo, confirmar)
+    await session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# ---------------------------------------------------------------- excluir vários (M-551)
+
+# As sub-abas que excluem vários de uma vez (a Categoria de venda tem a lixeira dela).
+CHAVES_LOTE: tuple[str, ...] = (
+    CHAVE_CATEGORIA,
+    CHAVE_COMPOSICAO,
+    CHAVE_CONDICAO,
+    CHAVE_COR,
+    CHAVE_MODELO,
+    CHAVE_TAG_ENVIO,
+)
+DETALHE_CONDICAO_FIXA = "condição fixa do sistema"
+
+
+class ExcluirVariosIn(LoteIn):
+    """M-551: o corpo do lote (ids, confirmados, vistos, so_conferir) e a sub-aba (o tipo)."""
+
+    tipo_id: UUID
+
+
+def _texto_uso(uso: UsoOut) -> str:
+    """O uso de um item, como a janela mostra (e como a confirmação da tag compara)."""
+    if uso.produtos is None:
+        return "não deu para contar os produtos"
+    return f"em uso em {_plural(uso.produtos)}" if uso.produtos else "sem uso"
+
+
+async def _do_lote(
+    session: AsyncSession, tipo_id: UUID, id_: str
+) -> tuple[ProdutoCadastro, ProdutoCadastroTipo]:
+    """O cadastro marcado e o tipo da sub-aba, conferidos: Categoria de venda e tipos sem sub-aba
+    ficam fora; id que não existe, 404; id de outro tipo, recusado."""
+    if tipo_id == cv.TIPO_ID:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail={
+                "code": "categoria_venda_fora",
+                "mensagem": "Categoria de venda sai pela lixeira dela, uma de cada vez.",
+            },
+        )
+    tipo = await session.get(ProdutoCadastroTipo, tipo_id)
+    if tipo is None or tipo.chave not in CHAVES_LOTE:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail={
+                "code": "tipo_fora_do_lote",
+                "mensagem": "Este tipo não exclui vários de uma vez.",
+            },
+        )
+    cad = await _cadastro(session, id_uuid(id_))
+    if cad.tipo_id != tipo.id:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail={"code": "outro_tipo", "mensagem": f"Não é do tipo {tipo.nome}."},
+        )
+    return cad, tipo
+
+
+@router.post("/excluir-varios")
+async def excluir_varios(
+    body: ExcluirVariosIn,
+    _admin: Annotated[User, Depends(require_admin)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> dict:
+    """M-551: excluir vários cadastros da sub-aba de uma vez (contrato de services/excluir_varios).
+    Cada id: a exclusão de um item de hoje (`_excluir_um`). `so_conferir`: o uso de cada um, sem
+    apagar — texto ("em uso em 3 produtos", "sem uso", "condição fixa do sistema"); na tag, objeto
+    com `texto` e `aviso` (a frase de hoje da contagem, para o "Excluir mesmo assim?"). O que hoje é
+    recusado de cara (tag no Flex ou no cadastro de um produto, uso que não deu para conferir) já
+    volta recusado na conferência, com a frase de hoje."""
+
+    async def conferir_um(id_: str) -> str | dict:
+        cad, tipo = await _do_lote(session, body.tipo_id, id_)
+        if tipo.chave == CHAVE_CONDICAO and pcond.chave_da_condicao(cad.nome):
+            return DETALHE_CONDICAO_FIXA
+        uso = await _uso(tipo, cad.nome, session, cad.id, para_excluir=True)
+        if tipo.chave == CHAVE_TAG_ENVIO:
+            if uso.bloqueia:
+                # Tag no Flex de uma conta ou no cadastro de um produto: recusada como hoje.
+                await _pode_tirar(tipo, cad.nome, True, session, cad.id, uso=uso)
+            return {"texto": _texto_uso(uso), "aviso": uso.mensagem}
+        if uso.bloqueia and uso.produtos is None:
+            # Sem resposta do ERP (Categoria, Composição com estrutura): recusada como hoje.
+            await _pode_tirar(tipo, cad.nome, False, session, cad.id, uso=uso)
+        return _texto_uso(uso)
+
+    async def fazer_um(id_: str) -> None:
+        cad, tipo = await _do_lote(session, body.tipo_id, id_)
+        uso: UsoOut | None = None
+        confirmar = False
+        if tipo.chave == CHAVE_TAG_ENVIO:
+            # A confirmação de hoje só para a tag cuja contagem a janela mostrou, e só com a
+            # MESMA contagem (a que decide aqui embaixo).
+            uso = await _uso(tipo, cad.nome, session, cad.id, para_excluir=True)
+            confirmar = body.confirmado(id_, detalhe=_texto_uso(uso))
+        await _excluir_um(session, cad, tipo, confirmar, uso=uso)
+
+    async def nomes(ids: list[str]) -> dict[str, str]:
+        validos: list[UUID] = []
+        for i in ids:
+            try:
+                validos.append(UUID(i))
+            except ValueError:
+                continue
+        if not validos:
+            return {}
+        linhas = await session.execute(
+            select(ProdutoCadastro.id, ProdutoCadastro.nome).where(ProdutoCadastro.id.in_(validos))
+        )
+        return {str(i): n for i, n in linhas.all()}
+
+    return await responder_lote(
+        body, fazer_um=fazer_um, conferir_um=conferir_um, sessao=session, nomes=nomes
+    )
 
 
 # ---------------------------------------------------------------- categorias de venda (M-75)
