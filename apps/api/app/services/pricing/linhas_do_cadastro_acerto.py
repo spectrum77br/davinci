@@ -224,8 +224,11 @@ async def registrar_garantia(
 # --------------------------------------------------------------- o acerto
 
 
-def _acao_historico(m: ldc.Mudanca) -> str:
+def _acao_historico(m: ldc.Mudanca, plano: ldc.Plano | None = None) -> str:
     veio = ldc.texto_veio_de(m)
+    if m.juntada_em and plano is not None and m.acao in (ldc.DESATIVAR, ldc.REDUZIR):
+        # M-584 item 4: "juntada em <id> (Produto modelo saiu da regra)".
+        return f"{MOTIVO}: {ldc.texto_juntada(m, plano)}"
     if m.acao == ldc.CRIAR:
         base = f"{MOTIVO}: linha nova"
     elif m.acao == ldc.DESATIVAR:
@@ -283,22 +286,40 @@ async def numeros_da_queima(session: AsyncSession) -> set[str]:
 
 
 async def planejar(
-    session: AsyncSession, produtos: Sequence[leitura.ProdutoErp]
+    session: AsyncSession,
+    produtos: Sequence[leitura.ProdutoErp],
+    *,
+    juntar: bool | None = None,
 ) -> tuple[ldc.Plano, list[str], list[ldc.LinhaHoje], dict]:
-    """Lê (só leitura) e aplica a regra: (plano do acerto, pendências, linhas lidas, raiz_de)."""
+    """Lê (só leitura) e aplica a regra: (plano do acerto, pendências, linhas lidas, raiz_de).
+    `juntar` (M-584): sem ele, a chave vendas_linhas_sem_produto_modelo; a simulação da M-584
+    (scripts/vendas_linhas_carga_m526 --m584) passa True com a chave desligada."""
     raiz_de, _, _ = await leitura.segmentos(session)
     linhas, _ = await leitura.ler_linhas(session, raiz_de)
-    resultado = ldc.agrupar(await leitura.carregar_codigos(session, produtos))
-    plano = ldc.planejar(resultado, linhas, reativar=True)
+    # M-584: com a chave ligada, o Produto modelo sai da regra (itens 1, 3, 4 e 6).
+    if juntar is None:
+        juntar = bool(get_settings().vendas_linhas_sem_produto_modelo)
+    resultado = ldc.agrupar(await leitura.carregar_codigos(session, produtos), sem_modelo=juntar)
+    plano = ldc.planejar(resultado, linhas, reativar=True, juntar=juntar)
     sem_grupo = [m.linha for m in plano.com(ldc.DESATIVAR) if m.linha is not None]
     if sem_grupo:
         protecoes = await _protecoes(session, sem_grupo)
         # M-549 item 7: a linha da queima de estoque sai mesmo protegida.
         liberadas = ldc.linhas_da_queima(plano, await numeros_da_queima(session))
         plano = ldc.planejar(
-            resultado, linhas, protecoes=protecoes, reativar=True, liberadas=liberadas
+            resultado,
+            linhas,
+            protecoes=protecoes,
+            reativar=True,
+            liberadas=liberadas,
+            juntar=juntar,
         )
     acerto, pendencias = ldc.plano_do_acerto(plano)
+    if juntar:
+        # M-584 item 5: o que a linha que sai tem diferente da que fica (no log do acerto e no
+        # Histórico dela).
+        await leitura.preencher_diferencas(session, acerto)
+        pendencias += ldc.diferencas_das_juntadas(acerto)
     return acerto, pendencias, linhas, raiz_de
 
 
@@ -336,7 +357,7 @@ async def _gravar(
         feito[chave] += 1
         feito["eventos no Histórico"] += bool(
             await historico_sistema.registrar(
-                session, req_id, metodo=metodo, rota=rota, acao=_acao_historico(m)
+                session, req_id, metodo=metodo, rota=rota, acao=_acao_historico(m, plano)
             )
         )
     await historico_sistema.desmarcar(session)

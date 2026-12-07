@@ -1213,6 +1213,16 @@ class Settings(BaseSettings):
     # religado; o que já está desligado fica como está, com a marca.
     vendas_queima_estoque: bool = True
 
+    # M-584 (07/12/2026): o Produto modelo sai da regra da linha da tela Vendas (mesma Descrição,
+    # Condição, Custo e Categoria de venda = uma linha, mesmo com modelos diferentes); a linha que
+    # fica é a de mais números (empate: mesma Condição e Categoria, depois a mais antiga); a linha
+    # que perde e tem todos os códigos em linhas que ficam sai mesmo protegida (services/pricing/
+    # linhas_do_cadastro, `agrupar(sem_modelo=…)` e `planejar(juntar=…)`). Nasce DESLIGADA: só
+    # com o ok do dono depois da simulação (scripts/vendas_linhas_carga_m526 --m584). Liga com
+    # VENDAS_LINHAS_SEM_PRODUTO_MODELO=true no .env (refazer api e workers); desligar volta as
+    # linhas (o acerto reativa o mesmo id).
+    vendas_linhas_sem_produto_modelo: bool = False
+
     # Prioridade de estoque: como o robô troca o SKU do pedido no Bling.
     # False (hoje) = EDITA o item; o Bling guarda a composição antiga colada
     # nesse item e baixa o kit velho, por isso o robô compensa com POST

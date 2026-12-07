@@ -71,6 +71,11 @@ Uso (contêiner avulso da API, que aguenta publicação):
   --produtos-csv ARQ         o CSV de produtos do ERP (sem ele, pede ao serviço erp)
   --csv ARQ                  grava também tudo em CSV (";", para o Excel)
   --tudo                     mostra as listas inteiras no terminal (sem ele, as primeiras)
+  --m584                     SIMULA a M-584 (07/12/2026: o Produto modelo sai da regra da linha;
+                             a chave VENDAS_LINHAS_SEM_PRODUTO_MODELO desligada) — o mesmo acerto
+                             com a chave ligada: linhas antes/depois, de-para (a que fica ← as que
+                             saem), preço por grupo e conta, códigos em duas linhas, o item 5, os
+                             pares que só a Categoria separa e a volta (desligar). Nunca grava.
 """
 
 # ruff: noqa: T201, S608 — a saída é o terminal; o SQL montado só usa o schema da configuração e
@@ -92,6 +97,7 @@ from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -103,6 +109,7 @@ from app.historico.sql import TETO_POR_PEDIDO
 from app.models import PricingAccount, PricingProduct
 from app.models.pricing import CANAL_CATALOGO
 from app.services.pricing import linhas_do_cadastro as ldc
+from app.services.pricing import linhas_do_cadastro_acerto as acerto_svc
 from app.services.pricing import linhas_do_cadastro_leitura as leitura_svc
 from app.services.pricing.calc import calculate
 from app.services.pricing.estoque_linha import pecas_da_linha
@@ -136,6 +143,8 @@ S_PROTEGIDA = "linha protegida (não desativo sem ok)"
 S_LISTA = "lista"
 S_FORA = "fora da tela Vendas"
 S_PARADA = "PARADA"
+# As linhas que ficam ativas depois (a reduzida é da M-584).
+ATIVAS_DEPOIS = (ldc.REAPROVEITAR, ldc.CRIAR, ldc.PROTEGIDA, ldc.SEGURADA, ldc.REDUZIR)
 
 
 # --------------------------------------------------------------- a leitura (o cadastro e as linhas)
@@ -302,7 +311,7 @@ def montar_relatorio(
         muds = [m for m in plano.mudancas if m.departamento == d]
         conta = Counter(m.acao for m in muds)
         antes_n = sum(1 for linha in leitura.linhas if linha.ativa and linha.departamento == d)
-        depois_n = sum(conta[a] for a in (ldc.REAPROVEITAR, ldc.CRIAR, ldc.PROTEGIDA, ldc.SEGURADA))
+        depois_n = sum(conta[a] for a in ATIVAS_DEPOIS)
         rel.contagens[d] = {"antes": antes_n, "depois": depois_n, **conta}
         # De-para.
         for m in sorted(muds, key=lambda m: (m.acao, m.valor("name") or "")):
@@ -1224,6 +1233,331 @@ async def desfazer(
 # --------------------------------------------------------------- linha de comando
 
 
+# --------------------------------------------------------------- M-584: a simulação (nunca grava)
+
+# 07/12/2026 08:27 (o pedido), para comparar.
+ESPERADO_M584 = {
+    "mala": "174 → 76 (35 grupos de 133 linhas; saem 98, todas protegidas; 1.085 pares iguais)",
+    "celular": "56",
+    "eletro": "14",
+}
+FUSO = ZoneInfo("America/Sao_Paulo")
+S4_JUNTA = "M-584 juntada (fica ← saem)"
+S4_REDUZ = "M-584 reduzida (protegida com código fora)"
+S4_PRECO = "M-584 preço do grupo por conta diferente"
+S4_DUAS = "M-584 código em duas linhas ativas"
+S4_DIF = "M-584 item 5 (diferente da que fica)"
+S4_CATEG = "M-584 só a Categoria de venda separa"
+S4_VOLTA = "M-584 volta (desligar)"
+S4_VOLTA_MUDA = "M-584 volta: código em linha diferente de hoje"
+S4_PEND = "M-584 pendência do acerto"
+
+
+def _criada(linha: ldc.LinhaHoje | None) -> str:
+    if linha is None or linha.criada_em is None:
+        return "sem data"
+    return linha.criada_em.astimezone(FUSO).strftime("%d/%m/%Y")
+
+
+def _curto(lid: UUID | str) -> str:
+    return str(lid)[:8]
+
+
+def _preco_hoje(conta: PricingAccount, linha: ldc.LinhaHoje, leitura: Leitura) -> Decimal | None:
+    return _preco(
+        conta,
+        _produto_antes(linha, leitura),
+        leitura.overrides.get((linha.id, conta.id)),
+        leitura.tipo_de.get(linha.segment_id),
+        leitura,
+    )
+
+
+def _preco_depois(conta: PricingAccount, m: ldc.Mudanca, leitura: Leitura) -> Decimal | None:
+    ovr = leitura.overrides.get((m.linha.id, conta.id)) if m.linha is not None else None
+    return _preco(
+        conta,
+        _produto_depois(m, leitura),
+        ovr,
+        leitura.tipo_de.get(m.valor("segment_id")),
+        leitura,
+    )
+
+
+def planejar_volta(
+    plano: ldc.Plano,
+    codigos: Sequence[ldc.Codigo],
+    protecoes: Mapping[UUID, Sequence[str]],
+) -> tuple[ldc.Plano, list[str]]:
+    """Item 9: a chave desligada DEPOIS de gravar o plano — o acerto (com o Produto modelo na
+    regra) sobre as linhas como o plano as deixaria (`ldc.aplicar`). PURA."""
+    depois = ldc.aplicar(plano)
+    res = ldc.agrupar(codigos)
+    pv = ldc.planejar(res, depois, reativar=True)
+    if pv.com(ldc.DESATIVAR):
+        pv = ldc.planejar(res, depois, protecoes=protecoes, reativar=True)
+    return ldc.plano_do_acerto(pv)
+
+
+def montar_m584(
+    plano: ldc.Plano,
+    leitura: Leitura,
+    pendencias: Sequence[str],
+    volta: ldc.Plano,
+) -> Relatorio:
+    """O que a M-584 (item 8) pede para mostrar, por departamento."""
+    rel = Relatorio(plano)
+    add = rel.itens.append
+    por_chave = plano.da_chave()
+    saem_de: dict[str, list[ldc.Mudanca]] = defaultdict(list)
+    for m in plano.mudancas:
+        if m.acao == ldc.DESATIVAR and m.juntada_em:
+            saem_de[m.juntada_em[0]].append(m)
+    hoje_ativas = Counter(
+        x.departamento for x in leitura.linhas if x.ativa and x.departamento in ldc.DEPARTAMENTOS
+    )
+    volta_ativas = Counter(m.departamento for m in volta.mudancas if m.acao in ATIVAS_DEPOIS)
+    for d in ldc.DEPARTAMENTOS:
+        muds = [m for m in plano.mudancas if m.departamento == d]
+        acoes = Counter(m.acao for m in muds)
+        juntadas = [m for m in muds if m.acao == ldc.DESATIVAR and m.juntada_em]
+        grupos = [k for k in saem_de if por_chave[k].departamento == d]
+        c = {
+            "antes": hoje_ativas[d],
+            "depois": sum(acoes[a] for a in ATIVAS_DEPOIS),
+            "grupos com juntada": len(grupos),
+            "linhas nesses grupos": len(grupos) + len(juntadas),
+            "saem (juntadas)": len(juntadas),
+            "saem protegidas": sum(1 for m in juntadas if m.motivos),
+            "reduzidas": acoes[ldc.REDUZIR],
+            "na volta": volta_ativas[d],
+            "na volta: linhas novas": sum(
+                1 for m in volta.mudancas if m.acao == ldc.CRIAR and m.departamento == d
+            ),
+            "na volta: saíram e não voltam": sum(
+                1
+                for m in juntadas
+                if getattr(volta.da_chave().get(m.chave), "acao", None) != ldc.REAPROVEITAR
+            ),
+            **{f"[{a}]": n for a, n in acoes.items()},
+        }
+        contas = leitura.contas.get(d, [])
+        pares = iguais = 0
+        for chave in sorted(grupos, key=lambda k: por_chave[k].valor("name") or ""):
+            fica = por_chave[chave]
+            saem = sorted(saem_de[chave], key=lambda m: str(m.chave))
+            add(
+                Item(
+                    d,
+                    S4_JUNTA,
+                    codigos=fica.valor("sku"),
+                    antes=" + ".join(
+                        f"{m.chave} “{m.linha.name}” ({_criada(m.linha)}"
+                        + (f"; {'; '.join(m.motivos)}" if m.motivos else "")
+                        + ")"
+                        for m in saem
+                    ),
+                    depois=f"{fica.chave} “{fica.valor('name')}” ({_criada(fica.linha)}) FICA",
+                    detalhe=f"{len(saem) + 1} linhas → 1; "
+                    f"{len(pecas_da_linha(fica.valor('sku')))} códigos",
+                )
+            )
+            linhas = [x.linha for x in [fica, *saem] if x.linha is not None]
+            for conta in contas:
+                hoje = [_preco_hoje(conta, x, leitura) for x in linhas]
+                depois = _preco_depois(conta, fica, leitura)
+                pares += 1
+                if len({*hoje, depois}) == 1:
+                    iguais += 1
+                    continue
+                add(
+                    Item(
+                        d,
+                        S4_PRECO,
+                        codigos=f"“{fica.valor('name')}”",
+                        conta=_rotulo_conta(conta),
+                        antes=" / ".join(
+                            f"{_curto(x.id)} {_brl(p)}" for x, p in zip(linhas, hoje, strict=True)
+                        ),
+                        depois=_brl(depois),
+                    )
+                )
+        c["pares grupo × conta"] = pares
+        c["pares com o mesmo preço"] = iguais
+        rel.contagens[d] = c
+        for m in muds:
+            if m.acao != ldc.REDUZIR:
+                continue
+            add(
+                Item(
+                    d,
+                    S4_REDUZ,
+                    codigos=m.valor("sku"),
+                    antes=f"{m.chave} {m.linha.rotulo}",
+                    depois=" e ".join(f"{k} “{por_chave[k].valor('name')}”" for k in m.juntada_em),
+                    detalhe="; ".join(m.motivos),
+                )
+            )
+        # Volta (item 9): a linha que ficou com o grupo — com o que ela fica e quem disputava.
+        vchave = volta.da_chave()
+        for chave in grupos:
+            fica = por_chave[chave]
+            if fica.linha is None:
+                continue
+            mv = vchave.get(str(fica.linha.id))
+            cods = set(pecas_da_linha(fica.valor("sku")))
+            disputa: Counter = Counter()
+            for g in volta.resultado.grupos:
+                if g.departamento == d:
+                    n = len(cods & set(g.numeros))
+                    if n:
+                        disputa[(g.produto_modelo or "sem modelo", g.nome)] += n
+            fica_com = (
+                f"fica com “{mv.grupo.nome}” modelo {mv.grupo.produto_modelo or '—'} "
+                f"({len(mv.grupo.numeros)} códigos)"
+                if mv is not None and mv.grupo is not None
+                else f"fica {mv.acao if mv else 'como está'}"
+            )
+            voltam = [
+                f"{_curto(x.linha.id)} ({x.grupo.produto_modelo or '—'})"
+                for x in volta.mudancas
+                if x.grupo is not None
+                and x.linha is not None
+                and not x.linha.ativa
+                and x.linha.id in {s.linha.id for s in saem_de[chave]}
+            ]
+            add(
+                Item(
+                    d,
+                    S4_VOLTA,
+                    codigos=f"{fica.linha.id} “{fica.valor('name')}”",
+                    antes="disputavam: "
+                    + ", ".join(
+                        f"{mod} ({n})"
+                        for (mod, _), n in sorted(disputa.items(), key=lambda kv: (-kv[1], kv[0]))
+                    ),
+                    depois=fica_com,
+                    detalhe=("voltam " + ", ".join(voltam)) if voltam else "",
+                )
+            )
+        for numero in sorted(plano.antes, key=ordem_natural):
+            hoje_ids = {str(i) for i in plano.antes[numero]}
+            if leitura.linha(plano.antes[numero][0]).departamento != d:
+                continue
+            na_volta = volta.depois.get(numero)
+            if na_volta is not None and na_volta not in hoje_ids:
+                add(
+                    Item(
+                        d,
+                        S4_VOLTA_MUDA,
+                        codigos=numero,
+                        antes=" e ".join(
+                            f"{_curto(i)} {_nome_hoje(leitura, UUID(i))}" for i in hoje_ids
+                        ),
+                        depois=f"{_curto(na_volta)} {_nome(leitura, volta, na_volta)}",
+                    )
+                )
+    for t in plano.avisos:
+        add(Item("", S4_DUAS, detalhe=t))
+    for t in ldc.diferencas_das_juntadas(plano):
+        add(Item("", S4_DIF, detalhe=t))
+    for t in plano.resultado.listas.get(ldc.L_SO_CATEGORIA, []):
+        add(Item("", S4_CATEG, detalhe=t))
+    ja = (ldc.P_DUAS_LINHAS, ldc.P_JUNTADA_DIFERENTE)
+    for t in pendencias:
+        if not t.startswith(ja):
+            add(Item("", S4_PEND, detalhe=t))
+    return rel
+
+
+def imprimir_m584(
+    rel: Relatorio, rel526: Relatorio, *, tudo: bool, saida: Callable[[str], None] = print
+) -> None:
+    saida(
+        "M-584 — o Produto modelo sai da regra da linha (itens 1, 3 e 4): SIMULAÇÃO, nada é "
+        "gravado (a chave VENDAS_LINHAS_SEM_PRODUTO_MODELO continua desligada)"
+    )
+    paradas = rel.plano.paradas
+    if paradas:
+        saida(f"\nPARADO — {len(paradas)} caso(s) (o acerto não gravaria nada):")
+        for p in paradas:
+            saida(f"  {p}")
+    saida("\nResumo (linhas ativas):")
+    for d in ldc.DEPARTAMENTOS:
+        c = rel.contagens.get(d, {})
+        saida(
+            f"  {NOMES[d]}: hoje {c.get('antes', 0)} → depois {c.get('depois', 0)} "
+            f"(esperado {ESPERADO_M584[d]})"
+        )
+        saida("    " + "; ".join(f"{k} {v}" for k, v in c.items() if k not in ("antes", "depois")))
+    secoes_dept = (
+        (S4_JUNTA, "De-para (a que FICA ← as que saem, com o que fica guardado nelas)"),
+        (S4_REDUZ, "Protegidas reduzidas aos códigos que nenhuma outra linha tem"),
+        (S4_PRECO, "Preço do grupo por conta: linhas com preço diferente (o resto é igual)"),
+        (S4_VOLTA, "Volta (item 9): a que ficou, ao desligar"),
+        (S4_VOLTA_MUDA, "Volta: códigos que não voltam para a linha de hoje"),
+    )
+    secoes_526 = (
+        (S_PRECO, "Preço por código e conta, antes × depois (só as diferenças)"),
+        (S_SAEM, "Códigos que saem da tela Vendas"),
+        (S_ANUNCIO_SEM, "Anúncios ativos que ficam sem linha"),
+        (S_ANUNCIO_TROCA, "Anúncios ativos que trocam de linha (passam para a que fica)"),
+    )
+    for d in ldc.DEPARTAMENTOS:
+        saida(f"\n==================== {NOMES[d]} ====================")
+        for secao, titulo in secoes_dept:
+            itens = rel.de(d, secao)
+            saida(f"\n{titulo}: {len(itens)}")
+            _mostrar(itens, tudo, saida)
+        for secao, titulo in secoes_526:
+            itens = rel526.de(d, secao)
+            if secao in _JUNTAR and itens:
+                juntos = _juntar(secao, itens, tudo)
+                saida(f"\n{titulo}: {len(itens)} (em {len(juntos)} grupos)")
+                _mostrar(juntos, tudo, saida)
+                continue
+            saida(f"\n{titulo}: {len(itens)}")
+            _mostrar(itens, tudo, saida)
+    saida("\n==================== Todos os departamentos ====================")
+    for secao, titulo in (
+        (S4_DUAS, "Códigos em duas linhas ativas no fim (item 6)"),
+        (S4_DIF, "Item 5: a que sai com algo diferente da que fica"),
+        (S4_CATEG, "Pares que só a Categoria de venda separa"),
+        (S4_PEND, "Pendências do acerto"),
+    ):
+        itens = [i for i in rel.itens if i.secao == secao]
+        saida(f"\n{titulo}: {len(itens)}")
+        _mostrar(itens, tudo, saida)
+
+
+async def simular_m584(
+    session: AsyncSession,
+    produtos: Sequence[ProdutoErp],
+    *,
+    saida: Callable[[str], None] = print,
+    tudo: bool = False,
+    csv_saida: str | None = None,
+) -> ldc.Plano:
+    """M-584 item 8: o acerto como ficaria com a chave ligada (o mesmo `planejar` do acerto, com
+    `juntar=True`), o que a M-526 já mostra (preço por código e conta, anúncios) e a volta. Só
+    leitura: quem chama passa a sessão do `_engine_so_leitura`."""
+    plano, pendencias, _, _ = await acerto_svc.planejar(session, produtos, juntar=True)
+    leitura = await ler_tudo(session)
+    antes = anuncios_antes(leitura)
+    protecoes = await ler_protecoes(session, leitura, antes)
+    volta, _ = planejar_volta(plano, await carregar_codigos(session, produtos), protecoes)
+    rel = montar_m584(plano, leitura, pendencias, volta)
+    rel526 = montar_relatorio(plano, leitura, antes)
+    imprimir_m584(rel, rel526, tudo=tudo, saida=saida)
+    if csv_saida:
+        tudo_junto = Relatorio(plano, itens=[*rel.itens, *rel526.itens])
+        escrever_csv(tudo_junto, csv_saida)
+        saida(f"\nTudo em CSV: {csv_saida}")
+    await session.rollback()
+    saida("\nSIMULAÇÃO — nada foi gravado; a chave continua desligada.")
+    return plano
+
+
 def _argumentos(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(
         prog="vendas_linhas_carga_m526",
@@ -1242,6 +1576,11 @@ def _argumentos(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--produtos-csv", help="o CSV de produtos do ERP (sem ele, pede ao serviço erp)")
     p.add_argument("--csv", help="grava também tudo em CSV neste arquivo")
     p.add_argument("--tudo", action="store_true", help="listas inteiras no terminal")
+    p.add_argument(
+        "--m584",
+        action="store_true",
+        help="simula a M-584 (o Produto modelo fora da regra da linha); nunca grava",
+    )
     return p.parse_args(argv)
 
 
@@ -1255,6 +1594,24 @@ async def _produtos(args: argparse.Namespace) -> list[ProdutoErp]:
 
 async def _rodar(args: argparse.Namespace) -> int:
     try:
+        if args.m584:
+            if args.gravar or args.desfazer or args.desativar_protegidas:
+                print(
+                    "--m584 só simula: sem --gravar, --desfazer ou --desativar-protegidas "
+                    "(quem grava é o acerto, com a chave ligada).",
+                    file=sys.stderr,
+                )
+                return 2
+            produtos = await _produtos(args)
+            engine = _engine_so_leitura("m584")
+            try:
+                async with async_sessionmaker(engine, expire_on_commit=False)() as session:
+                    plano = await simular_m584(
+                        session, produtos, tudo=args.tudo, csv_saida=args.csv
+                    )
+            finally:
+                await engine.dispose()
+            return 3 if plano.paradas else 0
         if args.desfazer:
             if args.gravar:
                 async with _db.SessionLocal() as session:

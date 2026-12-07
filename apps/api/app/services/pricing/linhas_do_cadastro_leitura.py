@@ -47,6 +47,7 @@ from app.models import (
     ProdutoRegra,
     Segment,
 )
+from app.models.pricing_ads import PricingAdsProduto
 from app.models.pricing_conferencia import SITUACAO_CONFERIDA
 from app.services import produto_compras_vendas as pcv
 from app.services import produto_regras as pregras
@@ -310,6 +311,7 @@ async def ler_linhas(
         *(t.c[f"cost_kit{k}"] for k in ldc.KITS),
         t.c.is_active,
         *(t.c[c] for c in ldc.HERDADOS),
+        t.c.created_at,
     ).order_by(t.c.id)
     if travar:
         q = q.with_for_update()
@@ -340,6 +342,7 @@ async def ler_linhas(
                 embalagens_url=r.embalagens_url,
                 embalagens_path=r.embalagens_path,
                 embalagens_count=r.embalagens_count,
+                criada_em=r.created_at,
             )
         )
         catalogo[r.id] = r.preco_catalogo
@@ -486,3 +489,102 @@ async def ler_protecoes(
         if partes:
             motivos[linha.id].append(f"cartão da Conferência ({', '.join(partes)})")
     return dict(motivos)
+
+
+# --------------------------------------------------------------- M-584 item 5
+
+
+def _fixado(o: PricingOverride | None) -> str | None:
+    """O preço fixado de uma célula (o valor; sem valor, a célula manual/travada), ou nada."""
+    if o is None:
+        return None
+    if o.price_override is not None:
+        return f"{Decimal(o.price_override):.2f}".replace(".", ",")
+    status = _texto_enum(o.cell_status)
+    return f"célula {status}" if status in ("manual", "locked") else None
+
+
+def _pct(v: Decimal | None) -> str:
+    return "—" if v is None else f"{Decimal(v):.2f}".replace(".", ",")
+
+
+async def preencher_diferencas(session: AsyncSession, plano: ldc.Plano) -> None:
+    """M-584 item 5: em cada linha juntada (`ldc.pares_da_juntada`), o que ficou guardado nela
+    diferente da que fica, por conta — preço fixado, margem própria, Ads (% e gasto por dia) —
+    em `Mudanca.diferencas` (o catálogo, a pasta do MEGA, a garantia e o certificado:
+    `ldc.diferencas_da_juntada`). Só leitura."""
+    pares = ldc.pares_da_juntada(plano)
+    if not pares:
+        return
+    ids = {sai.linha.id for sai, _ in pares if sai.linha is not None} | {
+        fica.linha.id for _, fica in pares if fica.linha is not None
+    }
+    fixados: dict[UUID, dict[UUID, str]] = defaultdict(dict)
+    for o in (
+        await session.execute(
+            select(PricingOverride).where(PricingOverride.pricing_product_id.in_(ids))
+        )
+    ).scalars():
+        valor = _fixado(o)
+        if valor is not None:
+            fixados[o.pricing_product_id][o.pricing_account_id] = valor
+    margens = dict(
+        (
+            await session.execute(
+                select(
+                    PricingConferenciaMargemProduto.pricing_product_id,
+                    PricingConferenciaMargemProduto.margem_pct,
+                ).where(PricingConferenciaMargemProduto.pricing_product_id.in_(ids))
+            )
+        ).all()
+    )
+    ads: dict[UUID, dict[UUID, tuple[str, str]]] = defaultdict(dict)
+    for pid, conta, pct, gasto in (
+        await session.execute(
+            select(
+                PricingAdsProduto.pricing_product_id,
+                PricingAdsProduto.pricing_account_id,
+                PricingAdsProduto.pode_gastar_pct,
+                PricingAdsProduto.gasto_dia,
+            ).where(PricingAdsProduto.pricing_product_id.in_(ids))
+        )
+    ).all():
+        ads[pid][conta] = (_pct(pct), _pct(gasto))
+    contas = {c for d in (*fixados.values(), *ads.values()) for c in d}
+    nome_conta = (
+        dict(
+            (
+                await session.execute(
+                    select(PricingAccount.id, PricingAccount.name).where(
+                        PricingAccount.id.in_(contas)
+                    )
+                )
+            ).all()
+        )
+        if contas
+        else {}
+    )
+    for sai, fica in pares:
+        assert sai.linha is not None
+        a = sai.linha.id
+        b = fica.linha.id if fica.linha is not None else None
+        difs: list[str] = []
+        fa, fb = fixados.get(a, {}), fixados.get(b, {}) if b else {}
+        for conta in sorted(set(fa) | set(fb), key=lambda c: nome_conta.get(c, str(c))):
+            if fa.get(conta) != fb.get(conta):
+                difs.append(
+                    f"preço fixado {nome_conta.get(conta, conta)}: {fa.get(conta) or '—'} × "
+                    f"{fb.get(conta) or '—'}"
+                )
+        ma, mb = margens.get(a), margens.get(b) if b else None
+        if ma != mb:
+            difs.append(f"margem própria: {_pct(ma)} × {_pct(mb)}")
+        aa, ab = ads.get(a, {}), ads.get(b, {}) if b else {}
+        for conta in sorted(set(aa) | set(ab), key=lambda c: nome_conta.get(c, str(c))):
+            if aa.get(conta) != ab.get(conta):
+                x, y = aa.get(conta, ("—", "—")), ab.get(conta, ("—", "—"))
+                difs.append(
+                    f"Ads {nome_conta.get(conta, conta)}: {x[0]}% / {x[1]} por dia × "
+                    f"{y[0]}% / {y[1]} por dia"
+                )
+        sai.diferencas = difs

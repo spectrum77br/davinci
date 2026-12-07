@@ -16,8 +16,11 @@ a lista e o Excel. O número entra quando tem código ativo.
 
 REGRA DA LINHA (`agrupar`), itens 1–4 do pedido:
   1. Entram os números ativos com Vendas = Sim e Centro de custo Celular, Mala ou Eletro (o
-     departamento da tela Vendas é a raiz do centro). Linha = mesmos Centro de custo + Descrição +
-     Produto modelo + Custo + Condição + Categoria de venda, Simples separado de Composto.
+     departamento da tela Vendas é a raiz do centro). Linha = mesmos departamento + Descrição +
+     Produto modelo + Custo + Condição + Categoria de venda, Simples separado de Composto. M-584
+     (07/12/2026, atrás da chave config.vendas_linhas_sem_produto_modelo, `sem_modelo`): o Produto
+     modelo SAI — mesma Descrição, Custo, Condição e Categoria de venda = uma linha, mesmo com
+     modelos diferentes ("Mala tamanho 24" M1/M2/M4/M5/M6 a 140 = uma linha).
      Composto = Formato Composto (Tipo kit no ERP) OU número com "+". Descrição letra a letra
      (maiúscula e acento contam, como o Excel de 05/12 contou; só os espaços repetidos não): as que
      só diferem em maiúscula/acento ficam em linhas separadas e saem na lista. Custo = o do
@@ -50,6 +53,17 @@ desativada (is_active falso, nunca apagada) — MENOS a que tem anúncio ativo, 
 cartão da Conferência (`protecoes`, só com `desativar_protegidas`) e a que tem número de
 Insumos/sem centro (nunca).
 
+M-584 (`planejar(juntar=True)`, a mesma chave): (3) a linha que fica com o grupo é a de mais
+números em comum → mesma Condição e Categoria → a MAIS ANTIGA (created_at, `criada_em`) → o menor
+id (a escolha do grupo de cada linha não muda); (4) a linha sem grupo que tem TODOS os códigos em
+linhas que ficam é desativada na mesma rodada MESMO protegida, guardando os códigos (o Histórico diz
+"juntada em <id> (Produto modelo saiu da regra)"; preço fixado, Ads, margem própria e Conferência
+ficam nela; os anúncios casam pelo código e passam para a que fica); com algum código fora de
+linha que fica (saiu do cadastro, Vendas = Não), a protegida fica ativa SÓ com esses (REDUZIR,
+pendência) e a sem proteção é desativada; (6) nenhum código em duas linhas ativas no fim: a
+reduzida perde o código que outra linha tem; o resto vira aviso. Desligar a chave volta: o acerto
+reativa (`_reativar`) as linhas desativadas, com o mesmo id e os códigos que guardaram.
+
 ACERTO SOZINHO (item 7, `planejar(..., reativar=True)` + `plano_do_acerto`): a mesma regra, com
 duas diferenças. (a) Grupo que ficou sem linha ativa volta para a linha INATIVA do mesmo
 departamento que tem mais números em comum (o mesmo id, a mesma pasta do MEGA) antes de criar
@@ -66,9 +80,10 @@ from __future__ import annotations
 import re
 from collections import Counter, defaultdict
 from collections.abc import Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal
-from uuid import UUID
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 from app.services.estoque_movimentacao import titulo_norm
 from app.services.pricing.estoque_linha import pecas_da_linha
@@ -114,6 +129,8 @@ L_TAGS_MAIUSCULA = (
 L_QUASE_IGUAIS = (
     "Linhas separadas só por maiúscula/acento na Descrição (acertar o cadastro junta as duas)"
 )
+# M-584: com o Produto modelo fora da regra, os grupos que só a Categoria de venda separa.
+L_SO_CATEGORIA = "Linhas separadas só pela Categoria de venda"
 
 
 def centavos(v: Decimal | float | int | str | None) -> Decimal | None:
@@ -246,17 +263,31 @@ class Resultado:
         return [g for g in self.grupos if g.departamento == dept]
 
 
-def _chave(n: Numero) -> tuple:
+def _chave(n: Numero, sem_modelo: bool = False) -> tuple:
+    """A chave da linha. A Descrição fica SEMPRE na posição 2 e a Categoria de venda na última
+    (a lista das quase iguais e a das separadas só pela Categoria contam com isso). `sem_modelo`
+    (M-584): sem o Produto modelo."""
     p = n.principal
+    modelo = () if sem_modelo else (titulo_norm(p.produto_modelo),)
     return (
         p.departamento,
         n.composto,
         descricao_chave(p.descricao),
-        titulo_norm(p.produto_modelo),
+        *modelo,
         centavos(p.custo),
         tuple(sorted(titulo_norm(c) for c in p.condicao)),
         p.categoria_id,
     )
+
+
+def _modelos(nums: Sequence[Numero]) -> str | None:
+    """Os Produtos modelo do grupo, sem repetir, na ordem dos números (M-584: vários)."""
+    vistos = dict.fromkeys(
+        " ".join(str(n.principal.produto_modelo).split())
+        for n in nums
+        if n.principal.produto_modelo and str(n.principal.produto_modelo).strip()
+    )
+    return " / ".join(vistos) or None
 
 
 def _garantia(valores: Sequence[int]) -> tuple[int | None, bool]:
@@ -268,8 +299,9 @@ def _garantia(valores: Sequence[int]) -> tuple[int | None, bool]:
     return melhor, len(contagem) > 1
 
 
-def agrupar(codigos: Iterable[Codigo]) -> Resultado:
-    """A regra da linha (itens 1–4) sobre o cadastro inteiro. PURA."""
+def agrupar(codigos: Iterable[Codigo], *, sem_modelo: bool = False) -> Resultado:
+    """A regra da linha (itens 1–4) sobre o cadastro inteiro. PURA. `sem_modelo` (M-584, a chave
+    config.vendas_linhas_sem_produto_modelo): o Produto modelo fora da chave."""
     r = Resultado()
     por_numero: dict[str, list[Codigo]] = defaultdict(list)
     for c in codigos:
@@ -344,7 +376,7 @@ def agrupar(codigos: Iterable[Codigo]) -> Resultado:
             r.listas[L_COMPOSTO_SEM_KIT].append(
                 f"{num.numero} ({p.descricao}; composição: {p.composicao or 'nenhuma'})"
             )
-        juntos.setdefault(_chave(num), []).append(num)
+        juntos.setdefault(_chave(num, sem_modelo), []).append(num)
 
     grupo_da_chave: dict[tuple, Grupo] = {}
     for chave_grupo, nums in juntos.items():
@@ -360,7 +392,7 @@ def agrupar(codigos: Iterable[Codigo]) -> Resultado:
             segment_id=p.categoria_id,  # type: ignore[arg-type] — só entra com categoria
             categoria=p.categoria,
             condicao=p.condicao,
-            produto_modelo=p.produto_modelo,
+            produto_modelo=_modelos(nums) if sem_modelo else p.produto_modelo,
             custo=centavos(p.custo),
             numeros=[n.numero for n in nums],
             garantia_meses=garantia,
@@ -380,6 +412,16 @@ def agrupar(codigos: Iterable[Codigo]) -> Resultado:
     for gs in quase.values():
         if len(gs) > 1:
             r.listas[L_QUASE_IGUAIS].append(" × ".join(g.rotulo for g in gs))
+    if sem_modelo:
+        # M-584: os grupos que só a Categoria de venda (a última da chave) separa.
+        so_categoria: dict[tuple, list[Grupo]] = defaultdict(list)
+        for chave, g in grupo_da_chave.items():
+            so_categoria[chave[:-1]].append(g)
+        for gs in so_categoria.values():
+            if len(gs) > 1:
+                r.listas[L_SO_CATEGORIA].append(
+                    " × ".join(f"{g.rotulo} ({g.categoria or 'sem nome'})" for g in gs)
+                )
 
     do_numero = r.grupo_do_numero()
     for num, n_kit in sorted(kits, key=lambda k: ordem_natural(k[0].numero)):
@@ -448,6 +490,9 @@ class LinhaHoje:
     embalagens_url: str | None = None
     embalagens_path: str | None = None
     embalagens_count: int | None = field(default=None, compare=False)
+    # M-584 item 3: quando a linha nasceu (created_at) — no empate, fica a mais antiga. Fora da
+    # comparação: nunca muda, e a linha nova do plano não tem.
+    criada_em: datetime | None = field(default=None, compare=False)
 
     @property
     def codigos(self) -> frozenset[str]:
@@ -532,6 +577,10 @@ CRIAR = "criada"
 DESATIVAR = "desativada"
 PROTEGIDA = "protegida (não desativo sem ok)"
 SEGURADA = "segura por Insumos/sem centro (não desativo)"
+# M-584 item 4: a protegida que tem algum código fora das linhas que ficam fica ativa SÓ com
+# esses códigos (pendência).
+REDUZIR = "reduzida (fica só com os códigos que nenhuma outra linha tem)"
+MOTIVO_JUNTADA = "Produto modelo saiu da regra"
 COLUNAS = (
     "sku",
     "name",
@@ -581,6 +630,12 @@ class Mudanca:
     vieram: dict[str, list[LinhaHoje]] = field(default_factory=dict)
     motivos: list[str] = field(default_factory=list)
     chave_nova: str = ""  # CRIAR: a chave da linha nova no plano ("nova:N")
+    # M-584 item 4: as linhas que ficam com os códigos desta (DESATIVAR/REDUZIR), a de mais
+    # códigos primeiro.
+    juntada_em: list[str] = field(default_factory=list)
+    # M-584 item 5: o que ficou guardado nela diferente da que fica, por conta (preço fixado,
+    # margem própria, Ads) — quem lê o banco preenche (linhas_do_cadastro_leitura).
+    diferencas: list[str] = field(default_factory=list)
 
     @property
     def chave(self) -> str:
@@ -619,17 +674,19 @@ class Plano:
     # número → chave da linha depois (id ou "nova:N"); fora da tela Vendas: ausente
     depois: dict[str, str] = field(default_factory=dict)
     paradas: list[str] = field(default_factory=list)
+    # M-584 item 6: código em duas linhas ativas no fim que o plano não resolveu (aviso).
+    avisos: list[str] = field(default_factory=list)
 
     def com(self, acao: str) -> list[Mudanca]:
         return [m for m in self.mudancas if m.acao == acao]
 
     @property
     def gravam(self) -> list[Mudanca]:
-        """As que mexem no banco: linha nova, linha que muda e linha desativada."""
+        """As que mexem no banco: linha nova, linha que muda, reduzida e desativada."""
         return [
             m
             for m in self.mudancas
-            if m.acao in (CRIAR, DESATIVAR) or (m.acao == REAPROVEITAR and m.novos)
+            if m.acao in (CRIAR, DESATIVAR, REDUZIR) or (m.acao == REAPROVEITAR and m.novos)
         ]
 
     def da_chave(self) -> dict[str, Mudanca]:
@@ -662,6 +719,7 @@ def planejar(
     desativar_protegidas: bool = False,
     reativar: bool = False,
     liberadas: Collection[UUID] = frozenset(),
+    juntar: bool = False,
 ) -> Plano:
     """O casamento do item 5 e o que muda em cada linha. PURA. `protecoes` = linha → motivos
     (anúncio ativo, preço fixado, cartão da Conferência). `reativar` (o acerto sozinho, item 7): o
@@ -670,7 +728,11 @@ def planejar(
     vez de nascer outra. A carga (item 5) não reativa: linha inativa não entra no casamento.
     `liberadas` (M-549 item 7, `linhas_da_queima`): as linhas que ficaram sem produto porque a
     regra da queima de estoque desligou os números delas — desativadas mesmo com proteção (a
-    proteção vai junto nos motivos, com MOTIVO_QUEIMA)."""
+    proteção vai junto nos motivos, com MOTIVO_QUEIMA). `juntar` (M-584, a chave
+    config.vendas_linhas_sem_produto_modelo, com `agrupar(sem_modelo=True)`): o empate vai para a
+    linha mais antiga (item 3), a linha sem grupo com todos os códigos nas linhas que ficam sai
+    mesmo protegida e a protegida com códigos de fora fica só com eles (item 4), e o código em
+    duas linhas ativas no fim é conferido (item 6)."""
     protecoes = protecoes or {}
     plano = Plano(resultado, list(linhas), paradas=list(resultado.paradas))
     ativas = [linha for linha in linhas if linha.ativa and linha.departamento in DEPARTAMENTOS]
@@ -720,11 +782,13 @@ def planejar(
                 linha.segment_id == g.segment_id
             )
             comuns[(lid, gi)] = n
-            pares.append((-n, -mesma, str(lid), gi, lid))
+            # M-584 item 3: no empate, a mais antiga antes do menor id.
+            idade = (_antiguidade(linha),) if juntar else ()
+            pares.append((-n, -mesma, *idade, str(lid), gi, lid))
     pares.sort()
     linha_do_grupo: dict[int, UUID] = {}
     grupo_da_linha: dict[UUID, int] = {}
-    for _, _, _, gi, lid in pares:
+    for *_, gi, lid in pares:
         if gi in linha_do_grupo or lid in grupo_da_linha:
             continue
         linha_do_grupo[gi] = lid
@@ -755,12 +819,18 @@ def planejar(
         if motivo in FORA_SEGURA_LINHA:
             for i in plano.antes.get(numero, ()):
                 seguras[i].append(f"{numero} ({motivo})")
+    # M-584 item 4: as linhas que ficam com os grupos (para saber se os códigos da linha sem
+    # grupo já estão numa linha que fica).
+    ficam = _indices_das_que_ficam(plano.mudancas) if juntar else {}
     for linha in sorted(ativas, key=lambda x: str(x.id)):
         if linha.id in grupo_da_linha:
             continue
+        protegida = bool(protecoes.get(linha.id)) and not desativar_protegidas
         if seguras.get(linha.id):
             m = Mudanca(SEGURADA, linha=linha, motivos=seguras[linha.id])
-        elif protecoes.get(linha.id) and not desativar_protegidas and linha.id not in liberadas:
+        elif juntar and linha.id not in liberadas:
+            m = _sem_grupo_juntando(linha, plano, ficam, protecoes, protegida)
+        elif protegida and linha.id not in liberadas:
             m = Mudanca(PROTEGIDA, linha=linha, motivos=list(protecoes[linha.id]))
         else:
             m = Mudanca(DESATIVAR, linha=linha, novos={"is_active": False})
@@ -769,7 +839,7 @@ def planejar(
                 m.motivos.append(MOTIVO_QUEIMA)
         plano.mudancas.append(m)
         if m.acao != DESATIVAR:
-            for c in linha.codigos:
+            for c in pecas_da_linha(m.valor("sku")):
                 plano.depois.setdefault(c, m.chave)
 
     # O que ficou de fora (inativo, Vendas = Não…) só sai da tela Vendas se nenhuma linha de depois
@@ -796,8 +866,230 @@ def planejar(
             de = [por_id[i] for i in plano.antes.get(numero, ()) if str(i) != m.chave]
             if de:
                 m.vieram[numero] = de
+    if juntar:
+        _conferir_duas_linhas(plano)
     _conferir_chave_unica(plano)
     return plano
+
+
+# --------------------------------------------------------------- M-584 (o Produto modelo sai)
+
+
+def _antiguidade(linha: LinhaHoje) -> tuple:
+    """A ordem da mais antiga (sem data: depois de todas)."""
+    return (linha.criada_em is None, linha.criada_em)
+
+
+def _indices_das_que_ficam(mudancas: Sequence[Mudanca]) -> dict[str, IndiceLinhas]:
+    """Por departamento, as linhas que ficam com um grupo (reaproveitada, reativada ou nova), com
+    os códigos de depois."""
+    por_dept: dict[str, list[tuple[str, frozenset[str]]]] = defaultdict(list)
+    for m in mudancas:
+        if m.grupo is not None:
+            por_dept[m.departamento].append((m.chave, frozenset(pecas_da_linha(m.valor("sku")))))
+    return {d: IndiceLinhas(d, ls) for d, ls in por_dept.items()}
+
+
+def _sem_grupo_juntando(
+    linha: LinhaHoje,
+    plano: Plano,
+    ficam: Mapping[str, IndiceLinhas],
+    protecoes: Mapping[UUID, Sequence[str]],
+    protegida: bool,
+) -> Mudanca:
+    """M-584 item 4: a linha sem grupo. Todos os códigos dela numa linha que fica → desativada,
+    MESMO protegida (juntada; guarda os códigos). Algum código fora: protegida fica só com esses
+    (REDUZIR, pendência); sem proteção, desativada. Nenhum código numa linha que fica: como antes
+    (protegida fica, PROTEGIDA; sem proteção, desativada). O código é "de uma linha que fica" pelo
+    mesmo corte do casamento (`IndiceLinhas.numeros`) ou, no Celular, por ser o Composto "Kit N"
+    do aparelho de uma linha que fica (vai para o cost_kitN dela)."""
+    idx = ficam.get(linha.departamento or "")
+    chaves_grupo = {m.chave for m in plano.mudancas if m.grupo is not None}
+    destinos: Counter = Counter()
+    sobram: list[str] = []
+    for c in sorted(linha.codigos, key=ordem_natural):
+        achadas = idx.numeros(c) if idx is not None else []
+        if not achadas and plano.depois.get(c) in chaves_grupo:
+            achadas = [plano.depois[c]]
+        if achadas:
+            destinos[achadas[0]] += 1
+        else:
+            sobram.append(c)
+    motivos = list(protecoes.get(linha.id, ()))
+    if not destinos:
+        if protegida:
+            return Mudanca(PROTEGIDA, linha=linha, motivos=motivos)
+        return Mudanca(DESATIVAR, linha=linha, novos={"is_active": False}, motivos=motivos)
+    juntada_em = [k for k, _ in sorted(destinos.items(), key=lambda kv: (-kv[1], kv[0]))]
+    if sobram and protegida:
+        return Mudanca(
+            REDUZIR,
+            linha=linha,
+            novos={"sku": ",".join(sobram)},
+            motivos=motivos,
+            juntada_em=juntada_em,
+        )
+    return Mudanca(
+        DESATIVAR, linha=linha, novos={"is_active": False}, motivos=motivos, juntada_em=juntada_em
+    )
+
+
+def _conferir_duas_linhas(plano: Plano) -> None:
+    """M-584 item 6: nenhum código em duas linhas ativas no fim. A reduzida perde o código que
+    outra linha (não reduzida) também tem — vazia, é desativada; o que sobra (linha segura,
+    protegida, duas reduzidas) vira aviso. Cada volta tira ao menos um código de uma reduzida:
+    termina."""
+    while True:
+        achado = None
+        for (_, codigo), ms in sorted(_linhas_de_cada_codigo(plano).items()):
+            outras = [m for m in ms if m.acao != REDUZIR]
+            if len(ms) > 1 and outras and len(outras) < len(ms):
+                achado = codigo, ms, outras[0]
+                break
+        if achado is None:
+            break
+        codigo, ms, outra = achado
+        for m in ms:
+            if m.acao != REDUZIR:
+                continue
+            resto = [c for c in pecas_da_linha(m.valor("sku")) if c != codigo]
+            if resto:
+                m.novos["sku"] = ",".join(resto)
+            else:
+                m.acao = DESATIVAR
+                m.novos = {"is_active": False}
+            if outra.chave not in m.juntada_em:
+                m.juntada_em.append(outra.chave)
+    for (dept, codigo), ms in sorted(_linhas_de_cada_codigo(plano).items()):
+        if len(ms) > 1:
+            plano.avisos.append(
+                f"{P_DUAS_LINHAS}: {codigo} ({dept}) — "
+                + " e ".join(f"{_rotulo_mudanca(m)} [{m.acao}]" for m in ms)
+            )
+
+
+def _linhas_de_cada_codigo(plano: Plano) -> dict[tuple[str, str], list[Mudanca]]:
+    """(departamento, código) → as linhas ativas no fim que o têm (pelo texto do sku)."""
+    out: dict[tuple[str, str], list[Mudanca]] = defaultdict(list)
+    for m in plano.mudancas:
+        if m.acao == DESATIVAR:
+            continue
+        for c in pecas_da_linha(m.valor("sku")):
+            out[(m.departamento, c)].append(m)
+    return out
+
+
+def diferencas_da_juntada(sai: LinhaHoje, fica: Mudanca) -> list[str]:
+    """M-584 item 5 (o que a linha que sai tem diferente da que fica, do que mora na linha):
+    preço de catálogo, "no catálogo", pasta do MEGA, garantia e certificado. Preço fixado,
+    margem própria e Ads (por conta) a simulação compara à parte. PURA."""
+
+    def _depois(coluna: str):
+        if coluna in fica.novos:
+            return fica.novos[coluna]
+        return _valor_hoje(fica.linha, coluna) if fica.linha is not None else None
+
+    out = []
+    for coluna, rotulo in (
+        ("preco_catalogo", "preço de catálogo"),
+        ("in_catalog", "no catálogo"),
+        ("fotos_path", "pasta do MEGA"),
+        ("garantia_meses", "garantia"),
+        ("certificacao_id", "certificado"),
+    ):
+        a, b = _valor_hoje(sai, coluna), _depois(coluna)
+        if coluna == "preco_catalogo":
+            a, b = centavos(a), centavos(b)
+        if a != b:
+            out.append(f"{rotulo}: {a if a is not None else '—'} × {b if b is not None else '—'}")
+    return out
+
+
+def pares_da_juntada(plano: Plano) -> list[tuple[Mudanca, Mudanca]]:
+    """(a que sai ou é reduzida, a que fica com mais códigos dela) de cada linha juntada."""
+    por_chave = plano.da_chave()
+    return [
+        (m, por_chave[m.juntada_em[0]])
+        for m in plano.mudancas
+        if m.juntada_em and m.acao in (DESATIVAR, REDUZIR) and m.juntada_em[0] in por_chave
+    ]
+
+
+def _onde(plano: Plano, chave: str) -> str:
+    m = plano.da_chave().get(chave)
+    if m is None or m.linha is None:
+        nome = m.valor("name") if m is not None else chave
+        return f"“{nome}” (linha nova)"
+    return f"{m.linha.id} “{m.valor('name')}”"
+
+
+def texto_juntada(m: Mudanca, plano: Plano) -> str:
+    """A frase do Histórico da linha que sai (M-584 item 4): "linha desativada, juntada em <id>
+    “nome” (Produto modelo saiu da regra)", com as proteções que ficam nela e o que ela tem
+    diferente da que fica (item 5)."""
+    onde = " e ".join(_onde(plano, k) for k in m.juntada_em)
+    if m.acao == REDUZIR:
+        texto = (
+            f"linha reduzida a {m.valor('sku')} (os códigos que nenhuma outra linha tem); o resto "
+            f"juntado em {onde} ({MOTIVO_JUNTADA})"
+        )
+    else:
+        texto = f"linha desativada, juntada em {onde} ({MOTIVO_JUNTADA})"
+    if m.motivos:
+        texto += f"; ficam nela: {'; '.join(m.motivos)}"
+    por_chave = plano.da_chave()
+    fica = por_chave.get(m.juntada_em[0]) if m.juntada_em else None
+    difs = [*(diferencas_da_juntada(m.linha, fica) if fica and m.linha else []), *m.diferencas]
+    if difs:
+        texto += f"; diferente da que fica: {'; '.join(difs)}"
+    return texto
+
+
+def diferencas_das_juntadas(plano: Plano) -> list[str]:
+    """M-584 item 5, para o log: as juntadas com algo diferente da que fica."""
+    out = []
+    for sai, fica in pares_da_juntada(plano):
+        assert sai.linha is not None
+        difs = [*diferencas_da_juntada(sai.linha, fica), *sai.diferencas]
+        if difs:
+            out.append(
+                f"{P_JUNTADA_DIFERENTE}: {sai.linha.rotulo} → {_rotulo_mudanca(fica)} — "
+                + "; ".join(difs)
+            )
+    return out
+
+
+def aplicar(plano: Plano) -> list[LinhaHoje]:
+    """As linhas como ficariam depois de gravar o plano (para simular a VOLTA, item 9): a de
+    hoje com os valores novos; a nova com um id de mentira estável (pela chave do plano). PURA."""
+    out: list[LinhaHoje] = []
+    mexidas: set[UUID] = set()
+    for m in plano.mudancas:
+        base = m.linha
+        if base is None:
+            base = LinhaHoje(
+                id=uuid5(NAMESPACE_URL, f"m584:{m.chave}"),
+                departamento=m.departamento,
+                sku="",
+                name="",
+                segment_id=None,
+                user_id=m.origem.user_id if m.origem is not None else None,
+            )
+        else:
+            mexidas.add(base.id)
+        campos: dict = {}
+        for coluna, valor in m.novos.items():
+            if coluna.startswith("cost_kit"):
+                custos = list(campos.get("custos", base.custos))
+                custos[int(coluna[8:]) - 1] = valor
+                campos["custos"] = tuple(custos)
+            elif coluna == "is_active":
+                campos["ativa"] = bool(valor)
+            elif hasattr(base, coluna):
+                campos[coluna] = valor
+        out.append(replace(base, **campos))
+    out += [linha for linha in plano.linhas if linha.id not in mexidas]
+    return sorted(out, key=lambda x: str(x.id))
 
 
 # M-549 item 7: a linha que ficou sem produto porque a regra da queima de estoque desligou os
@@ -1051,12 +1343,21 @@ def plano_do_acerto(plano: Plano) -> tuple[Plano, list[str]]:
     for m in plano.com(PROTEGIDA):
         assert m.linha is not None
         pendencias.append(f"{P_PROTEGIDA}: {m.linha.rotulo} — {'; '.join(m.motivos)}")
+    for m in plano.com(REDUZIR):  # M-584 item 4
+        if m.chave in congeladas:
+            continue
+        assert m.linha is not None
+        pendencias.append(
+            f"{P_REDUZIDA}: {m.linha.rotulo} fica só com {m.valor('sku')} — {'; '.join(m.motivos)}"
+        )
+    pendencias += plano.avisos  # M-584 item 6 (já começam com P_DUAS_LINHAS)
     acerto = Plano(
         res,
         plano.linhas,
         mudancas=[m for m in plano.mudancas if m.chave not in congeladas],
         antes=plano.antes,
         depois=plano.depois,
+        avisos=list(plano.avisos),
     )
     _conferir_chave_unica(acerto)
     try:
@@ -1072,3 +1373,7 @@ P_DUAS_DESCRICOES = "Número com mais de uma Descrição (acerte o cadastro)"
 P_FICOU = "Linha que ficou como está até acertar a Descrição"
 P_PROTEGIDA = "Linha sem produto do cadastro que NÃO desativo sozinho"
 P_NADA = "Nada foi acertado nesta volta"
+# M-584 (chave vendas_linhas_sem_produto_modelo ligada)
+P_REDUZIDA = "Linha protegida juntada que ficou só com os códigos que nenhuma outra tem"
+P_DUAS_LINHAS = "Código em duas linhas ativas da tela Vendas"
+P_JUNTADA_DIFERENTE = "Linha juntada com algo diferente da que fica"
