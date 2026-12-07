@@ -142,7 +142,7 @@ async def _gravar_evento(ator: Ator, scope, corpo: bytes, status: int) -> None:
         # Com alteração no banco, o evento fica mesmo que o pedido termine em
         # erro (rota que comita e depois responde 502: a mudança aconteceu).
         # Sem alteração, só ação conhecida que deu certo.
-        if n == 0 and (acao is None or status >= 400):
+        if n == 0 and (acao is None or status >= 400 or ator.sem_mudanca):
             return  # pedido que não mudou nada (prévia, consulta, senha extra)
 
         pagina = _pagina(scope)
@@ -151,6 +151,9 @@ async def _gravar_evento(ator: Ator, scope, corpo: bytes, status: int) -> None:
             corpo_resumo = resumir_corpo(corpo, _cabecalho(scope, b"content-type") or "")
         if n:
             itens_texto = await congelar(s, ator.req_id)
+        elif ator.itens:
+            # a rota disse o que saiu (a tabela fica fora do gatilho: M-554, bancos)
+            itens_texto = limpar_texto(ator.itens)[:1000]
         else:
             # ação sem mudança no banco: o nome vem do endereço/corpo
             # ("viu a senha da loja kia", "enviou preço de dg053 · ML kia")

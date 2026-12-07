@@ -1,5 +1,17 @@
 """Cadastros › Banco (M-439): o CRUD, só de administrador, e a lista de escolha das Contas e do
-Consórcio, que cada tela lê com a permissão dela e vem sem agência, conta e CNPJ."""
+Consórcio, que cada tela lê com a permissão dela e vem sem agência, conta e CNPJ.
+
+M-554 (07/12/2026, pedido do dono): excluir vários de uma vez (a peça comum da M-550,
+services/excluir_varios). POST /api/bancos/excluir-varios, só administrador (como o DELETE): os ids
+marcados, até 1.000; cada um pela MESMA exclusão do DELETE de um só (`svc.excluir`): o banco em uso
+em Contas (as arquivadas também) ou no Consórcio é recusado com a frase de hoje ("Banco em uso em 1
+cota do Consórcio; troque antes de excluir"). Não é tudo ou nada: cada um sai inteiro ou não sai, e
+os recusados voltam com o motivo. Com `so_conferir`, só lê: o uso de cada um para a janela ("em uso
+em 2 contas e 1 cota do Consórcio", contado como no 409, ou "sem uso"), nada sai. O Histórico fica
+como o do DELETE (a tabela `bancos` fica fora do gatilho e o evento é pela ação): um evento com os
+bancos que saíram ("Itaú de alfa · …", sem agência e conta); o "só conferir" e o lote todo recusado
+não registram nada.
+"""
 
 from typing import Annotated
 from uuid import UUID
@@ -10,9 +22,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
 from app.deps.auth import require_active_user, require_admin, require_permission, user_scope
+from app.historico.contexto import anotar_itens
 from app.models import Banco, StoreInfo, User
 from app.schemas.bancos import BancoIn, BancoOpcaoOut, BancoOut
 from app.services import bancos as svc
+from app.services.excluir_varios import LoteIn, id_uuid, responder_lote
 from app.services.pedido_transicoes import chave_az
 
 router = APIRouter(prefix="/api/bancos", tags=["bancos"])
@@ -94,3 +108,32 @@ async def excluir(
     _admin: Annotated[User, Depends(require_admin)],
 ) -> None:
     await svc.excluir(session, banco_id)
+
+
+@router.post("/excluir-varios")
+async def excluir_varios(
+    body: LoteIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _admin: Annotated[User, Depends(require_admin)],
+) -> dict:
+    """M-554: excluir os bancos marcados (até 1.000), cada um pela exclusão do DELETE de um só; com
+    `so_conferir`, só o uso de cada um para a janela (nada sai)."""
+    nomes: dict[str, str] = {}
+
+    async def ler_nomes(ids: list[str]) -> dict[str, str]:
+        nomes.update(await svc.nomes_para_lote(session, ids))
+        return nomes
+
+    async def conferir_um(id_: str) -> str:
+        return await svc.uso_para_excluir(session, id_uuid(id_))
+
+    async def fazer_um(id_: str) -> None:
+        await svc.excluir(session, id_uuid(id_))
+
+    resposta = await responder_lote(
+        body, fazer_um=fazer_um, conferir_um=conferir_um, sessao=session, nomes=ler_nomes
+    )
+    # O Histórico como o do DELETE: só os que saíram, pelo nome (lido antes de saírem).
+    saiu = [] if body.so_conferir else resposta.get("excluidos", [])
+    anotar_itens([nomes.get(i, i) for i in saiu])
+    return resposta

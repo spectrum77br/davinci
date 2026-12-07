@@ -491,6 +491,9 @@ ACOES: dict[tuple[str, str], str] = {
     ("POST", "/api/bancos"): "cadastrou um banco",
     ("PATCH", "/api/bancos/{banco_id}"): "alterou um banco",
     ("DELETE", "/api/bancos/{banco_id}"): "excluiu um banco",
+    # M-554 (07/12/2026): a lixeira de vários de uma vez. Como a tabela fica fora do gatilho, a rota
+    # diz quais saíram ("Itaú de alfa · …"); o "só conferir" e o lote todo recusado não ficam.
+    ("POST", "/api/bancos/excluir-varios"): "excluiu bancos (vários de uma vez)",
 }
 
 # Só a frase (o evento fica se o banco mudou): GET que carimba e retorno de
