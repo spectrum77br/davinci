@@ -772,6 +772,40 @@ function montar({ excluir = {}, extras = [], relida = null, comCampo = false, ca
     assert.deepEqual(r.recusados.map((x) => x.id), ['2'])
     t.fechar()
   }
+  // Revisão: clique duplo no Excluir manda uma vez só; erro de rede no meio do item por item é
+  // recusa (nunca "excluída") e o item segue marcado.
+  {
+    const pausa = adiado()
+    const chamadas = []
+    const t = montar({
+      excluir: {
+        andamento: true,
+        umPorUm: async (c) => {
+          chamadas.push(c.id)
+          if (c.id === 1) await pausa.p
+          if (c.id === 2) throw new TypeError('Failed to fetch')
+        },
+      },
+    })
+    await esperar()
+    await t.clicar('[data-acao="selecionar-todos"]')
+    await t.clicar('[data-acao="excluir-selecionados"]')
+    await t.clicar('[data-acao="excluir-selecionados"]') // a lixeira duas vezes: uma janela só
+    assert.equal(document.querySelectorAll('[data-janela="selecao-lote"]').length, 1)
+    const botao = naJanela('[data-acao="confirmar-selecao"]')
+    botao.click()
+    botao.click()
+    const terceira = t.selecao.confirmar()
+    await esperar()
+    pausa.resolver()
+    await terceira
+    await esperar()
+    assert.deepEqual(chamadas, [1, 2, 3], 'cada um uma vez')
+    assert.equal(t.$('[data-texto="resultado"]').textContent, '2 excluídas; 1 recusada:')
+    assert.deepEqual([...t.el.querySelectorAll('[data-lista-recusados] li')].map((li) => li.textContent), [`Verde: ${sel.MOTIVO_FALHA_LOTE}`])
+    assert.deepEqual(t.marcadas(), ['Verde'])
+    t.fechar()
+  }
   // Revisão: o foco vai para a janela (Esc fecha, o Tab não sai dela) e volta à lixeira.
   {
     const t = montar({ excluir: { lote: async () => ({}) } })
