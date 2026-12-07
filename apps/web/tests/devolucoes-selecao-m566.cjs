@@ -124,7 +124,7 @@ const item = (over = {}) => ({
   amazon_cancelar_texto: null, video_status: 'nao_solicitado', video_link: null, video_solicitado_em: null,
   video_solicitado_por: null, video_enviado_em: null, video_enviado_por: null, video_sem_motivo: null,
   video_refazer_motivo: null, situacao_bling_id: '83957', situacao_bling_nome: 'Aguardando Devolução', etapa: 'aguardando',
-  falta_lancar: false, prazo_em: null, prazo_tipo: null, prazo_estado: null, prazo_dica: null, lancamentos: [],
+  falta_lancar: false, prazo_em: null, prazo_tipo: null, prazo_estado: null, prazo_dica: null, lancamentos: [], lancamentos_da_linha: [],
   condicao_tela: null, sku_lancado: null, estoque_tag: null, fechado_em: null, lancamentos_a_mais: 0, chamado: null,
   abrir_chamado: null, tem_chamado_aberto: false, conta: null, pronto_resolver: null, resolvido: false, resolvido_at: null,
   resolvido_como: null, resolvido_por_nome: null, primeira_do_pedido: true, linhas_do_pedido: 1,
@@ -140,7 +140,7 @@ function painel(removido) {
   const etapa = removido ? 'aguardando' : 'chegou'
   return {
     items: [
-      item({ sku: 'b009.18', produto: 'Mala 18', lancamentos: doPedido, etapa, linhas_do_pedido: 2, condicao_tela: removido ? null : 'Usado' }),
+      item({ sku: 'b009.18', produto: 'Mala 18', lancamentos: doPedido, lancamentos_da_linha: doPedido.map((l) => l.id), etapa, linhas_do_pedido: 2, condicao_tela: removido ? null : 'Usado' }),
       item({ sku: 'b009.24', produto: 'Mala 24', lancamentos: doPedido, etapa, linhas_do_pedido: 2, primeira_do_pedido: false }),
       item({ pedido_bling: '700002', pedido_marketplace: 'ML700002', plataforma: 'Mercado Livre', loja: 'ML Conta', sku: 'c001.ci', produto: 'Celular' }),
       item({ pedido_bling: '700003', pedido_marketplace: 'MK700003', sku: 'e010', produto: 'Airfryer', etapa: 'fraude', fila: 'fraude' }),
@@ -149,10 +149,10 @@ function painel(removido) {
   }
 }
 // O servidor dublê: a lista, o resumo e a rota de lote (que respeita o "só conferir").
-function novoServidor() {
+function novoServidor(lista = painel) {
   const estado = { removido: false, removerChamadas: [] }
   const fn = async (url, metodo, body) => {
-    if (metodo === 'GET' && url.startsWith('/api/devolucoes-painel?mostrar=')) return painel(estado.removido)
+    if (metodo === 'GET' && url.startsWith('/api/devolucoes-painel?mostrar=')) return lista(estado.removido)
     if (metodo === 'GET' && url === '/api/devolucoes-painel/resumo') return { desde: null, dias: [], ve_custo: false }
     if (metodo === 'GET' && url === '/api/devolutions/situacoes-bling') return { items: [] }
     if (metodo === 'POST' && url === '/api/devolutions/remover-lancamentos') {
@@ -198,14 +198,14 @@ const esperar = async () => {
 const texto = (no) => (no?.textContent || '').replace(/\s+/g, ' ').trim()
 const janelaSel = () => document.querySelector('[data-janela="selecao-lote"]')
 
-async function montar({ permissoes = { edit: true, delete: true } } = {}) {
+async function montar({ permissoes = { edit: true, delete: true }, lista = painel } = {}) {
   perms = permissoes
   chamadas = []
   avisos = []
   perguntas = []
   respostaPrompt = null
   localStorage.clear()
-  servidor = novoServidor()
+  servidor = novoServidor(lista)
   const el = document.createElement('div')
   document.body.appendChild(el)
   const app = Vue.createApp(Pagina)
@@ -459,6 +459,62 @@ const AIRFRYER = 'MK700003 · e010 · Airfryer'
     await esperar()
     await t.clicar(t.linha(CELULAR).children[7])
     assert.match(texto(t.el), /Devolução · 700002 · Celular/, 'clicar na linha abre a janela grande')
+    t.fim()
+  }
+
+  // Revisão de 07/12: a coluna Condição mostra em cada linha as peças que o servidor diz que são
+  // dela (lancamentos_da_linha) — o que a lixeira da linha tira. Mala de vários tamanhos num pedido
+  // de 2 produtos: cada linha com as suas (antes as 6 iam para a 1ª linha visível e a outra ficava
+  // com "—"); a busca que esconde a 1ª linha não joga as peças dela na outra.
+  {
+    const peca = (id, sku) => lanc({ id, sku, sku_lancado: `${sku}.us` })
+    const doPedido = [peca('M1', 'b079.14'), peca('M4', 'b097.16'), peca('M2', 'b079.20'), peca('M5', 'b097.20'), peca('M3', 'b079.24'), peca('M6', 'b097.24')]
+    const comum = { pedido_bling: '700010', pedido_marketplace: 'MK700010', lancamentos: doPedido, linhas_do_pedido: 2, etapa: 'chegou' }
+    const malas = () => ({
+      ...painel(false),
+      items: [
+        item({ ...comum, sku: 'b079.14.20.24', produto: 'Kit Malas 79', lancamentos_da_linha: ['M1', 'M2', 'M3'] }),
+        item({ ...comum, sku: 'b097.16.20.24', produto: 'Kit Malas 97', lancamentos_da_linha: ['M4', 'M5', 'M6'], primeira_do_pedido: false }),
+      ],
+      total_pedidos: 1,
+    })
+    const t = await montar({ lista: malas })
+    const K79 = 'MK700010 · b079.14.20.24 · Kit Malas 79'
+    const K97 = 'MK700010 · b097.16.20.24 · Kit Malas 97'
+    const condicao = (nome) => [...t.linha(nome).querySelector('[data-condicao]').querySelectorAll('span.font-mono')].map(texto)
+    assert.deepEqual(condicao(K79), ['b079.14.us', 'b079.20.us', 'b079.24.us'])
+    assert.deepEqual(condicao(K97), ['b097.16.us', 'b097.20.us', 'b097.24.us'])
+    const busca = t.$('input[placeholder^="buscar pedido"]')
+    busca.value = 'malas 97'
+    busca.dispatchEvent(new window.Event('input'))
+    await esperar()
+    assert.equal(t.linha(K79), undefined, 'a busca esconde a linha da b079')
+    assert.deepEqual(condicao(K97), ['b097.16.us', 'b097.20.us', 'b097.24.us'], 'a b097 não ganha as peças da b079')
+    t.fim()
+  }
+
+  // Revisão de 07/12: o pedido que repete o produto (o mesmo SKU em duas linhas) é UM produto na
+  // seleção — as duas caixinhas marcam juntas, conta 1 e a janela lista 1 (sem chave repetida).
+  {
+    const fone = lanc({ id: 'C1', sku: 'c001.ci', sku_lancado: 'c001.ci' })
+    const repetido = { pedido_bling: '700020', pedido_marketplace: 'MK700020', sku: 'c001.ci', produto: 'Celular', linhas_do_pedido: 2, lancamentos: [fone], lancamentos_da_linha: ['C1'], etapa: 'chegou' }
+    const dup = () => ({
+      ...painel(false),
+      items: [item(repetido), item({ ...repetido, primeira_do_pedido: false }), item({ pedido_bling: '700002', pedido_marketplace: 'ML700002', plataforma: 'Mercado Livre', sku: 'c001.ci', produto: 'Celular' })],
+      total_pedidos: 2,
+    })
+    const t = await montar({ lista: dup })
+    const NOME = 'MK700020 · c001.ci · Celular'
+    assert.equal(t.contador(), '2 produtos · 0 selecionados')
+    await t.clicar(t.caixa(NOME))
+    const caixas = [...t.el.querySelectorAll(`input[data-selecionar][aria-label="Selecionar ${NOME}"]`)]
+    assert.equal(caixas.length, 2)
+    assert.ok(caixas.every((x) => x.checked), 'as duas linhas do mesmo produto marcam juntas')
+    assert.equal(t.contador(), '2 produtos · 1 selecionado')
+    await t.clicar(t.lixeira())
+    assert.deepEqual([...janelaSel().querySelectorAll('[data-lista-selecao] li')].map(texto), [`${NOME} — Sem lançamento.`])
+    assert.deepEqual(servidor.estado.removerChamadas[0].ids, ['700020|c001.ci'])
+    await t.clicar(janelaSel().querySelector('[data-acao="cancelar-selecao"]'))
     t.fim()
   }
 

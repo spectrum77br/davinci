@@ -113,6 +113,8 @@ type Item = {
   prazo_estado: 'vencido' | 'urgente' | null
   prazo_dica: string | null
   lancamentos: Lancamento[]
+  // Os ids de `lancamentos` que são desta linha (produto) — o servidor decide (M-566).
+  lancamentos_da_linha: string[]
   condicao_tela: string | null
   sku_lancado: string | null
   estoque_tag: string | null
@@ -536,8 +538,20 @@ function nomeDaLinha(i: Item): string {
   return [i.pedido_marketplace || i.pedido_bling, i.sku, i.produto].filter(Boolean).join(' · ') || idDaLinha(i)
 }
 const rotaRemover = rotaDeLote<Item>({ api, url: '/api/devolutions/remover-lancamentos', idDe: idDaLinha })
+// O pedido que repete o produto (o mesmo SKU em duas linhas) tem as duas linhas com o mesmo id e
+// os mesmos lançamentos: é UM produto na seleção (as duas caixinhas marcam juntas, conta 1 e a
+// janela lista 1). O contador conta os produtos assim.
+const linhasDaSelecao = computed(() => {
+  const vistos = new Set<string>()
+  return filtrados.value.filter((i) => {
+    const id = idDaLinha(i)
+    if (vistos.has(id)) return false
+    vistos.add(id)
+    return true
+  })
+})
 const selecao = useSelecaoLote<Item>({
-  itens: filtrados,
+  itens: linhasDaSelecao,
   idDe: idDaLinha,
   nomeDe: nomeDaLinha,
   singular: 'produto',
@@ -645,13 +659,12 @@ function contaDaLinha(i: Item, n: number): Item['conta'] {
 function partesDoSku(sku: string | null): string[] {
   return (sku || '').toLowerCase().split('+').map((x) => x.trim()).filter(Boolean)
 }
-function lancamentosDaLinha(i: Item, n: number): Lancamento[] {
-  if (i.linhas_do_pedido <= 1) return i.lancamentos
-  const meus = i.lancamentos.filter((l) => partesDoSku(i.sku).includes((l.sku || '').toLowerCase()))
-  if (meus.length || !primeiraVisivel(n)) return meus
-  // Peça que não casa com produto nenhum do pedido (troca de SKU): na 1ª linha.
-  const todos = new Set(items.value.filter((x) => x.pedido_bling === i.pedido_bling).flatMap((x) => partesDoSku(x.sku)))
-  return i.lancamentos.filter((l) => !todos.has((l.sku || '').toLowerCase()))
+// As peças DESTA linha vêm do servidor (lancamentos_da_linha, M-566): a mesma régua
+// da lixeira da lista, com o produto aberto como a janela de lançamento abre (kit do
+// Bling, mala de vários tamanhos) — a coluna mostra o que a lixeira da linha tira.
+function lancamentosDaLinha(i: Item): Lancamento[] {
+  const meus = new Set(i.lancamentos_da_linha || [])
+  return i.lancamentos.filter((l) => meus.has(l.id))
 }
 function rotuloLanc(l: Lancamento): string {
   return l.manutencao_pendente ? 'no técnico' : (l.condicao_tela || 'sem condição')
@@ -1601,13 +1614,13 @@ const lidoHa = computed(() => {
                   <td class="px-1.5 py-1.5 text-center">
                     <Check v-if="temFoto(i)" class="inline size-3.5 text-emerald-700 dark:text-emerald-400" /><span v-else class="text-muted-foreground">—</span>
                   </td>
-                  <td class="border-l border-l-slate-300 px-1.5 py-1.5 leading-snug dark:border-l-slate-600">
-                    <template v-if="lancamentosDaLinha(i, n).length">
-                      <div v-for="l in lancamentosDaLinha(i, n).slice(0, 3)" :key="l.id" class="flex items-center gap-1.5 py-[1px]" :title="tituloLanc(l)">
+                  <td class="border-l border-l-slate-300 px-1.5 py-1.5 leading-snug dark:border-l-slate-600" data-condicao>
+                    <template v-if="lancamentosDaLinha(i).length">
+                      <div v-for="l in lancamentosDaLinha(i).slice(0, 3)" :key="l.id" class="flex items-center gap-1.5 py-[1px]" :title="tituloLanc(l)">
                         <span class="inline-block min-w-[72px] shrink-0 whitespace-nowrap rounded px-1 py-[1px] text-center text-[10.5px] font-semibold" :class="etiquetaLanc(l).cor">{{ etiquetaLanc(l).texto }}</span>
                         <span class="truncate font-mono text-[10.5px]" :class="l.sku_lancado ? '' : 'text-muted-foreground'">{{ l.sku_lancado || l.sku }}</span>
                       </div>
-                      <div v-if="lancamentosDaLinha(i, n).length > 3" class="text-[10px] text-muted-foreground">+{{ lancamentosDaLinha(i, n).length - 3 }} peça(s)</div>
+                      <div v-if="lancamentosDaLinha(i).length > 3" class="text-[10px] text-muted-foreground">+{{ lancamentosDaLinha(i).length - 3 }} peça(s)</div>
                     </template>
                     <div v-else class="text-center text-muted-foreground">—</div>
                     <div v-if="primeiraVisivel(n) && estoquePendente(i)" class="text-[10px] font-bold text-red-600 dark:text-red-400">estoque não entrou</div>
