@@ -45,15 +45,16 @@ const vueDoTeste = { ...Vue, onMounted: (fn) => montadosAtual.push(fn), onBefore
 function requerer(nome) {
   if (nome === 'lucide-vue-next') return icones
   if (nome === 'vue') return vueDoTeste
-  const m = /^~\/lib\/(.+)$/.exec(nome)
+  // M-558: os painéis de Grupos e Contatos usam a peça de seleção (composables/useSelecaoLote).
+  const m = /^~\/(lib|composables)\/(.+)$/.exec(nome)
   if (!m) return require(nome)
-  if (!libs.has(m[1])) {
+  if (!libs.has(nome)) {
     const exp = {}
-    const fonte = fs.readFileSync(path.resolve(__dirname, '../lib', `${m[1]}.ts`), 'utf8')
+    const fonte = fs.readFileSync(path.resolve(__dirname, '..', m[1], `${m[2]}.ts`), 'utf8')
     new Function('exports', 'require', transpile(fonte))(exp, requerer)
-    libs.set(m[1], exp)
+    libs.set(nome, exp)
   }
-  return libs.get(m[1])
+  return libs.get(nome)
 }
 const lib = requerer('~/lib/enviosThreema')
 const semComentarios = (html) => html.replace(/<!--[\s\S]*?-->/g, '')
@@ -95,6 +96,7 @@ function montar(rel, { responder, props = {}, query = {}, user = { role: 'admin'
     useRoute: () => route,
     useRouter: () => ({ replace: ({ query: q }) => { route.query = { ...q } } }),
     useAuthStore: () => ({ user }),
+    useIsAdmin: () => Vue.computed(() => user?.role === 'admin'),
     confirm: (t) => confirmar(t),
     useApi: () => ({
       api: async (url, opts = {}) => {
@@ -369,9 +371,10 @@ const LISTA = {
     assert.match(html, /Não deu para carregar os envios do Threema/)
   }
   {
-    // Grupos e Contatos externos: o mesmo topo; a emergência também, antes do Novo grupo (que só
-    // existe em Grupos); a busca e os menus são só de Envios
-    for (const [aba, rotulos] of [['grupos', ['Ligar a emergência', 'Novo grupo']], ['contatos', ['Ligar a emergência']]]) {
+    // Grupos e Contatos externos: o mesmo topo; a emergência também, antes do + Incluir (M-558: no
+    // lugar do Novo grupo, e também em Contatos; a peça de seleção vem do painel, que aqui não
+    // monta); a busca e os menus são só de Envios
+    for (const [aba, rotulos] of [['grupos', ['Ligar a emergência', 'Incluir']], ['contatos', ['Ligar a emergência', 'Incluir']]]) {
       const m = montar('../pages/envios-threema.vue', { responder: () => LISTA, query: { aba } })
       await m.montar()
       const html = await m.html()
@@ -380,7 +383,7 @@ const LISTA = {
       assert.deepEqual([...barra.matchAll(/<button\b[^>]*data-acao="[^"]*"[^>]*>([\s\S]*?)<\/button>/g)].map((x) => x[1].replace(/<[^>]*>/g, '').trim()), rotulos, aba)
       assert.doesNotMatch(barra, /<select|<input/, aba)
     }
-    // o Novo grupo da barra abre o formulário do painel
+    // o + Incluir da barra abre o formulário do painel (M-558: o "Novo grupo" saiu)
     const g = montar('../components/EnviosThreemaGrupos.vue', { responder: () => ({ usuarios: [], grupos: [], contatos: [] }) })
     await g.montar()
     assert.doesNotMatch(await g.html(), /data-form-grupo|novo-grupo/)
@@ -388,7 +391,9 @@ const LISTA = {
     assert.match(await g.html(), /data-form-grupo/)
     const m = montar('../pages/envios-threema.vue', { responder: () => LISTA, query: { aba: 'grupos' } })
     assert.match(pagina.template.content, /<EnviosThreemaGrupos v-if="aba === 'grupos'" ref="grupos" @mudou="carregar" \/>/)
-    assert.match(pagina.template.content, /data-acao="novo-grupo" @click="grupos\?\.novo\(\)"/)
+    assert.match(pagina.template.content, /data-acao="incluir"\s+@click="incluir"/)
+    assert.match(fonte, /if \(aba\.value === 'grupos'\) grupos\.value\?\.novo\(\)/)
+    assert.doesNotMatch(pagina.template.content.replace(/<!--[\s\S]*?-->/g, ''), /Novo grupo|novo-grupo/)
     assert.ok('grupos' in m.estado)
   }
 

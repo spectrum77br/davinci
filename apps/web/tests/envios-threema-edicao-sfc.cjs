@@ -41,15 +41,16 @@ const vueDoTeste = { ...Vue, onMounted: (fn) => montadosAtual.push(fn), onBefore
 function requerer(nome) {
   if (nome === 'lucide-vue-next') return icones
   if (nome === 'vue') return vueDoTeste
-  const m = /^~\/lib\/(.+)$/.exec(nome)
+  // M-558: os painéis de Grupos e Contatos usam a peça de seleção (composables/useSelecaoLote).
+  const m = /^~\/(lib|composables)\/(.+)$/.exec(nome)
   if (!m) return require(nome)
-  if (!libs.has(m[1])) {
+  if (!libs.has(nome)) {
     const exp = {}
-    const fonte = fs.readFileSync(path.resolve(__dirname, '../lib', `${m[1]}.ts`), 'utf8')
+    const fonte = fs.readFileSync(path.resolve(__dirname, '..', m[1], `${m[2]}.ts`), 'utf8')
     new Function('exports', 'require', transpile(fonte))(exp, requerer)
-    libs.set(m[1], exp)
+    libs.set(nome, exp)
   }
-  return libs.get(m[1])
+  return libs.get(nome)
 }
 const lib = requerer('~/lib/enviosThreema')
 const semComentarios = (html) => html.replace(/<!--[\s\S]*?-->/g, '')
@@ -84,6 +85,7 @@ function montar(rel, { responder, props = {}, query = {}, user = { role: 'admin'
     useRoute: () => route,
     useRouter: () => ({ replace: ({ query: q }) => { route.query = { ...q } } }),
     useAuthStore: () => ({ user }),
+    useIsAdmin: () => Vue.computed(() => user?.role === 'admin'),
     useApi: () => ({
       api: async (url, opts = {}) => {
         chamadas.push({ url, method: opts.method || 'GET', query: { ...(opts.query || {}) }, body: opts.body })
@@ -235,11 +237,18 @@ const SEM_LOTES = { items: [], mais: false }
         { chave: 'ouvidoria.vigia_correios', nome: 'Correios · configuração antiga', legado: true },
       ],
     }
-    const td = lib.textoDesativarContato(roma)
-    assert.match(td, /^Roma está em 1 lista\(s\): desativado, para de receber por elas\./)
-    assert.match(td, /Roma recebe hoje pela configuração antiga \(Correios · configuração antiga\): desativado, continua recebendo por lá, mas some do seletor/)
-    assert.match(td, /Desativar\?$/)
-    assert.ok(!/lista\(s\)/.test(lib.textoDesativarContato({ ...roma, usado_em: [roma.usado_em[1]] })), 'só antiga: sem o "para de receber"')
+    // M-558: a confirmação do "desativar" da linha virou a janela "Desativar selecionados" (o
+    // aviso antes: "vai parar de receber por elas") e o aviso de hoje no resultado (depois).
+    const antes = lib.avisosDesativarContato({ ...roma, ativo: true })
+    assert.equal(antes[0], 'Roma está em 1 lista(s): vai parar de receber por elas.')
+    assert.match(antes[1], /^Roma recebe hoje pela configuração antiga \(Correios · configuração antiga\): desativado, continua recebendo por lá, mas some do seletor/)
+    assert.equal(antes.length, 2)
+    assert.deepEqual(lib.avisosDesativarContato({ ...roma, ativo: false }), [], 'inativo: fica de fora, sem aviso')
+    assert.deepEqual(lib.avisosDesativarContato({ ...roma, ativo: true, usado_em: [] }), [], 'sem uso: sem aviso')
+    const depois = lib.notaDesativadoContato(roma)
+    assert.match(depois, /^está em 1 lista\(s\): desativado, para de receber por elas\. recebe hoje pela configuração antiga \(Correios · configuração antiga\): desativado, continua recebendo por lá/)
+    assert.ok(!/lista\(s\)/.test(lib.notaDesativadoContato({ ...roma, usado_em: [roma.usado_em[1]] })), 'só antiga: sem o "para de receber"')
+    assert.equal(lib.notaDesativadoContato({ ...roma, usado_em: [] }), '')
   }
 
   // ---------------------------------------------------------------- gaveta: envio do Mac
@@ -440,12 +449,16 @@ const SEM_LOTES = { items: [], mais: false }
   }
 
   // ---------------------------------------------------------------- grupos
+  // M-558: a lixeira da linha saiu; o grupo em uso é recusado pela rota de lote (a frase do 409),
+  // segue marcado e o motivo vai no aviso do fim (a tela inteira em tests/envios-threema-selecao-m558.cjs).
   {
-    let falhar = false
+    const EM_USO = "O grupo 'Estoque e NF' está em uso: Códigos. Tire-o desses envios antes."
     const m = montar('../components/EnviosThreemaGrupos.vue', {
       responder: (url, opts) => {
-        if (opts.method === 'DELETE' && falhar) {
-          const e = new Error('409'); e.data = { detail: { code: 'grupo_em_uso', message: "O grupo 'Estoque e NF' está em uso: Códigos. Tire-o desses envios antes." } }; throw e
+        if (url === '/api/threema/grupos/excluir-varios') {
+          return opts.body.so_conferir
+            ? { detalhes: { 'g-1': 'usado em 1 envio' }, recusados: [] }
+            : { excluidos: [], recusados: [{ id: 'g-1', nome: 'Estoque e NF', motivo: EM_USO }], notas: [] }
         }
         return url === '/api/threema/pessoas' ? PESSOAS : { id: 'g-2', nome: 'Novo', descricao: null }
       },
@@ -460,10 +473,15 @@ const SEM_LOTES = { items: [], mais: false }
     await m.estado.salvar()
     const post = m.chamadas.find((c) => c.method === 'POST')
     assert.deepEqual(post.body, { nome: 'Chamados ML (Mac)', descricao: null, membros: [{ tipo: 'usuario', id: 'u-h' }] })
-    falhar = true
-    await m.estado.apagar(PESSOAS.grupos[0])
+    const sel = m.estado.selecao
+    sel.alternar(PESSOAS.grupos[0])
+    await sel.abrir(sel.excluir)
+    assert.equal(sel.detalheTexto(PESSOAS.grupos[0]), 'usado em 1 envio')
+    await sel.confirmar()
+    assert.ok(!m.chamadas.some((c) => c.method === 'DELETE'), 'sem o DELETE de um por um')
+    assert.deepEqual(sel.resultado.recusados, [{ id: 'g-1', nome: 'Estoque e NF', motivo: EM_USO }])
+    assert.equal(sel.selecionados.length, 1, 'o recusado segue marcado')
     html = await m.html()
-    assert.match(html, /data-erro[^>]*>O grupo &#39;Estoque e NF&#39; está em uso: Códigos\./)
     assert.ok(!/Grupo criado\./.test(html), 'o aviso de sucesso anterior some')
   }
 
@@ -480,9 +498,13 @@ const SEM_LOTES = { items: [], mais: false }
     await m.montar()
     let html = await m.html()
     assert.match(html, /Roma[\s\S]*veio da Ouvidoria[\s\S]*VB…/)
+    // M-558: o formulário de cima virou a janela do "+ Incluir" (os mesmos campos e conferências)
+    assert.ok(!/data-form-contato/.test(html), 'sem o formulário de cima')
+    m.estado.incluir()
     m.estado.novo.nome = 'Lisboa'
     m.estado.novo.threema_id = 'abc'
     html = await m.html()
+    assert.match(html, /data-janela="incluir-contato"[\s\S]*data-form-contato/)
     assert.match(html, /data-id-invalido/)
     await m.estado.criar()
     assert.ok(!m.chamadas.some((c) => c.method === 'POST'), 'ID fora do formato não vai')
@@ -491,13 +513,17 @@ const SEM_LOTES = { items: [], mais: false }
     assert.equal(m.chamadas.at(-1).method, 'POST')
     html = await m.html()
     assert.match(html, /data-erro[^>]*>Esse ID já é de harry potter/)
-    // em uso só pela configuração antiga: desativar pede confirmação, com o texto dela
+    assert.match(html, /data-janela="incluir-contato"/, 'a recusa fica na janela, aberta')
+    // em uso só pela configuração antiga: o Desativar (na barra) avisa na janela, com o texto dela;
+    // Cancelar não manda nada
     const romaAntigo = { ...PESSOAS.contatos[0], usado_em: [{ chave: 'ouvidoria.vigia_correios', nome: 'Correios · configuração antiga', legado: true }] }
-    responderConfirm = false
-    m.estado.alternar(romaAntigo)
-    assert.equal(confirmacoes.at(-1), lib.textoDesativarContato(romaAntigo))
-    assert.ok(!m.chamadas.some((c) => c.method === 'PATCH'), 'recusou: nada vai')
-    responderConfirm = true
+    const desativar = m.estado.selecao.extras[0]
+    assert.equal(desativar.rotulo, 'Desativar')
+    assert.deepEqual(m.estado.avisos(desativar, [romaAntigo]), lib.avisosDesativarContato(romaAntigo))
+    m.estado.selecao.alternar(PESSOAS.contatos[0])
+    await m.estado.selecao.abrir(desativar)
+    m.estado.selecao.fechar()
+    assert.ok(!m.chamadas.some((c) => c.method === 'PATCH'), 'cancelou: nada vai')
   }
 
   // ---------------------------------------------------------------- Usuários
