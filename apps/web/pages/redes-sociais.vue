@@ -1430,7 +1430,10 @@ await load()
   <div class="space-y-4 lg:-mb-[3px]">
     <!-- M-414 (03/12/2026): o topo de Cadastros (components/CadastrosTopo.vue). Barra da esquerda:
          busca de 384 × 28px com a lupa (em tela menor, a largura que couber) | Todas as marcas |
-         Como verificar | Atualizar | + Nova conta. -->
+         Como verificar | Atualizar | + Nova conta. M-578 (07/12/2026, regra 18 do dono, só o
+         botão): o "Nova conta" virou "+ Incluir" branco (a mesma janela, a mesma permissão, o mesmo
+         data-acao="nova-conta" e desligado sem marca na grade); sem caixinha nem lixeira na barra:
+         o Excluir continua só na janela da conta. -->
     <CadastrosTopo>
       <CadastrosSubAbas />
       <template #barra>
@@ -1469,12 +1472,12 @@ await load()
         <button
           v-if="canEdit"
           type="button"
-          class="btn btn-sm btn-primary h-7 py-0"
+          class="btn btn-sm h-7 py-0"
           :disabled="!grid?.rows.length"
           data-acao="nova-conta"
           @click="openCreate()"
         >
-          <Plus class="size-4 mr-1" /> Nova conta
+          <Plus class="size-4 mr-1" /> Incluir
         </button>
       </template>
     </CadastrosTopo>

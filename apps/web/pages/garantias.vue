@@ -48,6 +48,11 @@
 // Garantia na mesma barra (os dois últimos, menus de caixinhas). M-400
 // (03/12/2026): a tabela no padrão da Tabela de Preços e a troca de página em
 // cima dela.
+// M-578 (07/12/2026, regra 18 do dono, só o botão): o "Nova garantia" da barra
+// virou "+ Incluir" branco logo depois do Atualizar (a mesma janela, a mesma
+// permissão de cadastrar, o mesmo data-nova-garantia); no aviso de lista vazia,
+// o botão e o texto também dizem "+ Incluir". Sem caixinha, sem lixeira: a
+// garantia não se exclui.
 import type { LocationQueryRaw } from 'vue-router'
 import { AlertCircle, ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, Headset, Info, Loader2, Plus, RefreshCw, Search, ShieldCheck, Sparkles } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
@@ -504,7 +509,7 @@ const vazio = computed(() => {
           ? 'Nenhum SAC do site foi confirmado ainda neste departamento.'
           : mala
             ? ''
-            : 'Cadastre a primeira pelo + Nova garantia: informe o pedido e a data de entrega vira o início da garantia.'
+            : 'Cadastre a primeira pelo + Incluir: informe o pedido e a data de entrega vira o início da garantia.'
   return { titulo, descricao: [descricao, mala].filter(Boolean).join(' '), mostrarTodas, buscaNosOutros: busca }
 })
 
@@ -773,7 +778,9 @@ function aoVincularSac() {
          quebra a linha). Resumo: busca | Vendas de … até … | Como funciona |
          Atualizar | Nova garantia; Garantia (M-398): a busca dela, o Status e o
          Mostrar, e o resto igual; Atendimento: só os botões (não tem filtro). O
-         período é sempre pela data da venda (05/11/2026: o "Período por" saiu). -->
+         período é sempre pela data da venda (05/11/2026: o "Período por" saiu).
+         M-578 (07/12/2026): o "Nova garantia" virou "+ Incluir" branco (btn btn-sm
+         h-7 py-0, a altura e a letra do Atualizar), nas três abas. -->
     <div class="flex flex-wrap items-center gap-2" data-barra>
       <div v-if="aba !== 'atendimento'" class="relative w-96 max-w-full">
         <Search class="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -838,8 +845,8 @@ function aoVincularSac() {
       <button type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="carregando" data-atualizar @click="carregar(); versaoResumo++">
         <RefreshCw class="mr-1 size-4" :class="{ 'animate-spin': atualizando }" /> Atualizar
       </button>
-      <button v-if="acesso.cadastra" type="button" class="btn btn-sm btn-primary h-7 py-0" data-nova-garantia @click="novaGarantia()">
-        <Plus class="mr-1 size-4" /> Nova garantia
+      <button v-if="acesso.cadastra" type="button" class="btn btn-sm h-7 py-0" data-nova-garantia @click="novaGarantia()">
+        <Plus class="mr-1 size-4" /> Incluir
       </button>
     </div>
 
@@ -959,8 +966,9 @@ function aoVincularSac() {
             <template v-if="vazio.buscaNosOutros">
               <Button v-for="d in outrosDepartamentos" :key="d.chave" size="sm" variant="outline" :data-buscar-em="d.chave" @click="trocarDepartamento(d.chave)">procurar em {{ d.nome }}</Button>
             </template>
+            <!-- M-578: "+ Incluir" branco, como o da barra (a mesma regra: quem cadastra, fora da Mala). -->
             <Button v-if="temFiltro" size="sm" variant="outline" @click="limparFiltros">limpar filtros</Button>
-            <Button v-else-if="acesso.cadastra && departamento !== 'mala'" size="sm" @click="novaGarantia()"><Plus class="mr-1 size-4" /> Nova garantia</Button>
+            <Button v-else-if="acesso.cadastra && departamento !== 'mala'" size="sm" variant="outline" @click="novaGarantia()"><Plus class="mr-1 size-4" /> Incluir</Button>
           </template>
         </div>
       </EmptyState>

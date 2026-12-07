@@ -224,7 +224,10 @@ function dataHoraBR(iso: string | null | undefined): string {
   <div class="space-y-4 lg:-mb-[3px]">
     <!-- M-415 (03/12/2026): o topo de Cadastros (components/CadastrosTopo.vue), sem o título e a
          frase da tela. Barra da esquerda: busca | responsável | status | Atualizar (o antigo
-         "recarregar") | + Novo item; a linha dos filtros veio para cá. -->
+         "recarregar") | + Novo item; a linha dos filtros veio para cá. M-578 (07/12/2026, regra
+         18 do dono, só o botão): o "Novo item" virou "+ Incluir" branco (a mesma janela, a mesma
+         permissão de editar, o mesmo data-acao="novo-item"); sem caixinha nem lixeira: item não
+         se exclui, só "Dar baixa". -->
     <CadastrosTopo>
       <template #barra>
         <div class="relative flex-1 min-w-[200px] max-w-sm" data-campo-busca>
@@ -250,8 +253,8 @@ function dataHoraBR(iso: string | null | undefined): string {
         <button type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="carregando" data-acao="atualizar" @click="carregar">
           <RefreshCw class="size-4 mr-1" :class="{ 'animate-spin': carregando }" /> Atualizar
         </button>
-        <button v-if="podeEditar" type="button" class="btn btn-sm btn-primary h-7 py-0" data-acao="novo-item" @click="novo">
-          <Plus class="size-4 mr-1" /> Novo item
+        <button v-if="podeEditar" type="button" class="btn btn-sm h-7 py-0" data-acao="novo-item" @click="novo">
+          <Plus class="size-4 mr-1" /> Incluir
         </button>
       </template>
     </CadastrosTopo>
