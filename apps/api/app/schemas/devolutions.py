@@ -1,5 +1,5 @@
 from datetime import date, datetime
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -34,12 +34,24 @@ class BlingStockResultOut(BaseModel):
     sku: str | None = None
     bling_product_id: int | None = None
     message: str = ""
+    # 07/12/2026 (M-596): action "faltam_campos" = o código novo não foi criado; os campos que
+    # faltam, na ordem da janela (o `message` traz "Falta preencher: …. Nada foi criado.").
+    faltam: list[str] = []
+
+
+# 07/12/2026 (M-596): as respostas da janela "Criar novo" (o `campos` da confirmação), junto com
+# `estoque_nova_tag: "-"`: {nome, cor_id, centro_custo_id, categoria_id, custo, ncm,
+# duimp_padrao}, todas opcionais (vazio = vale o do original). Quem confere é a rota
+# (services/devolucao_produto_novo.limpar_respostas → 422 {code, message, campo}).
+CamposDoNovo = dict[str, Any] | None
 
 
 class EstoqueTentarDeNovoIn(BaseModel):
     # Obrigatório quando a entrada está "sem confirmação": a pessoa conferiu no
     # extrato do Bling que ela não existe (senão lançar de novo dobra o estoque).
     confirmo_conferi_no_bling: bool = False
+    # M-596: respostas novas para o código que ainda não foi criado (None = as guardadas).
+    estoque_novo_campos: CamposDoNovo = None
 
 
 class EstoqueJaEntrouIn(BaseModel):
@@ -91,6 +103,9 @@ class DevolutionOut(BaseModel):
     quantidade: int = 1
     estoque_destino_sku: str | None = None
     estoque_nova_tag: str | None = None
+    # 07/12/2026 (M-596): as respostas guardadas da janela "Criar novo" (as mesmas chaves de
+    # `campos` da confirmação, já limpas); None = nenhuma.
+    estoque_novo_campos: dict[str, Any] | None = None
     manutencao_destino: str | None = None
     tag: str | None = None
     data_devolvido_estoque: datetime | None = None
@@ -192,6 +207,7 @@ class DevolutionCreate(BaseModel):
     quantidade: int = 1
     estoque_destino_sku: str | None = None
     estoque_nova_tag: str | None = None
+    estoque_novo_campos: CamposDoNovo = None  # M-596
     manutencao_destino: str | None = None
 
     @field_validator(
@@ -261,6 +277,7 @@ class DevolutionPatch(BaseModel):
     quantidade: int | None = None
     estoque_destino_sku: str | None = None
     estoque_nova_tag: str | None = None
+    estoque_novo_campos: CamposDoNovo = None  # M-596
     manutencao_destino: str | None = None
 
     @field_validator(
@@ -309,6 +326,7 @@ class StockCorrectionIn(BaseModel):
     estoque_suffix: str | None = None
     estoque_destino_sku: str | None = None
     estoque_nova_tag: str | None = None
+    estoque_novo_campos: CamposDoNovo = None  # M-596
     manutencao_destino: str | None = None
 
     @field_validator(
@@ -364,12 +382,56 @@ class SkuSuffixVariant(BaseModel):
     exists: bool
 
 
+class CampoNovoOut(BaseModel):
+    """M-596: um dos 11 campos do código novo. `resposta` = a chave em `campos` da confirmação
+    (None = a pessoa não muda: Formato, Código, Categoria de venda, Condição); `id` = o id do
+    cadastro (Cor, Centro de custo, Categoria em Cadastros › Produtos, Categoria de venda,
+    Condição); `falta` = ninguém tem."""
+
+    campo: str
+    resposta: str | None = None
+    valor: str | float | None = None
+    id: str | None = None
+    falta: bool = False
+
+
+class OpcaoNovoOut(BaseModel):
+    id: str
+    nome: str
+
+
+class CentroNovoOut(OpcaoNovoOut):
+    """O centro de custo e o que o código novo teria nele (trocar o centro recalcula)."""
+
+    categoria_venda_id: str | None = None
+    categoria_venda: str | None = None
+    condicao: str
+
+
+class CategoriaNovoOut(OpcaoNovoOut):
+    centro_custo_id: str | None = None
+
+
+class OpcoesNovoOut(BaseModel):
+    cores: list[OpcaoNovoOut] = []
+    centros: list[CentroNovoOut] = []
+    categorias: list[CategoriaNovoOut] = []
+
+
 class CodigoNovoOut(BaseModel):
-    """O código que "Criar novo" vai criar (M-464). `tag_envio` vazia: a pessoa escolhe depois."""
+    """O código que "Criar novo" vai criar (M-464). `tag_envio` vazia: a pessoa escolhe depois.
+    M-596: `origem` = o código de onde ele sai; `campos` = os 11 obrigatórios; `faltam` = os que
+    a pessoa tem de preencher (sem eles nada é criado); `motivo` = por que a Categoria de venda e
+    a Condição; `opcoes` = as listas da janela."""
 
     sku: str
     tag_envio: str | None
     condicao: str
+    origem: str | None = None
+    campos: list[CampoNovoOut] = []
+    faltam: list[str] = []
+    motivo: str = ""
+    opcoes: OpcoesNovoOut = OpcoesNovoOut()
 
 
 class SkuSuffixesOut(BaseModel):

@@ -1,7 +1,7 @@
 import re
 from datetime import UTC, date, datetime, time, timedelta
 from io import BytesIO
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -62,6 +62,7 @@ from app.services import (
     devolucao_exclusao,
     devolucao_mensagem_comprador,
     devolucao_prazo_acompanhamento,
+    devolucao_produto_novo,
     espelho_situacao,
     produto_condicao,
 )
@@ -75,6 +76,7 @@ from app.services.devolution_delete import (
 from app.services.devolution_stock_return import (
     _STOCK_TRIGGER_CONDICOES,
     _SUFFIX_TAGS,
+    ACAO_FALTAM_CAMPOS,
     CONFERIR_JANELA,
     ESTOQUE_CONFERINDO,
     ESTOQUE_FALHOU,
@@ -99,6 +101,7 @@ from app.services.devolution_stock_return import (
     registrar_resultado_estoque,
     return_product_to_bling_stock,
     reverse_stock_movement,
+    sku_e_condicao_efetivos,
     status_estoque,
 )
 from app.services.excluir_varios import MOTIVO_FALHA, LoteIn, motivo_de, responder_lote
@@ -124,6 +127,7 @@ _CAMPOS_DO_ESTOQUE = (
     "devolver_estoque",
     "estoque_destino_sku",
     "estoque_nova_tag",
+    "estoque_novo_campos",  # M-596: as respostas da janela "Criar novo"
     "estoque_suffix",
     "troca_sku",
     "troca_condicao",
@@ -2577,16 +2581,57 @@ async def search_products(
     ]
 
 
+def _respostas_do_novo(bruto: Any) -> dict[str, Any] | None:
+    """07/12/2026 (M-596): as respostas da janela "Criar novo" (o `campos` da confirmação), limpas;
+    nenhuma = None. A que não serve: 422 {code, message, campo}."""
+    try:
+        limpas = devolucao_produto_novo.limpar_respostas(bruto)
+    except devolucao_produto_novo.RespostaInvalidaError as e:
+        raise HTTPException(422, detail=e.detail()) from None
+    return limpas or None
+
+
+async def _exigir_campos_do_novo(session: AsyncSession, row: Devolution) -> None:
+    """07/12/2026 (M-596): a pessoa confirmou "Criar novo" (`estoque_nova_tag`) e o código ainda
+    não existe: faltando algum dos 11 campos obrigatórios, 422 {code "falta_preencher", message
+    "Falta preencher: Cor, NCM. Nada foi criado.", faltam} ANTES de gravar ou criar qualquer coisa
+    (só leitura). O Usado sem escolha (sem a janela) não passa aqui: sem os campos, nada é criado e
+    a linha fica "falhou" com o mesmo aviso (services/devolution_stock_return)."""
+    if not row.estoque_nova_tag:
+        return
+    codigo = codigo_criado(row)
+    if (row.estoque_destino_sku or "").strip() and codigo is None:
+        return  # voltar num produto que já existe
+    if codigo is not None and await _local_bling_product_id(session, codigo):
+        return  # o código já foi criado: a nova tentativa só lança nele
+    efetivos = sku_e_condicao_efetivos(row)
+    if efetivos is None:
+        return
+    sku, condicao = efetivos
+    ficha = await devolucao_produto_novo.montar(
+        session,
+        sku,
+        condicao == "Usado",
+        custo_linha=row.custo_produto,
+        respostas=row.estoque_novo_campos,
+        codigo=codigo,
+    )
+    if ficha.faltam:
+        raise HTTPException(422, detail=ficha.erro())
+
+
 @router.get("/sku-suffixes", response_model=SkuSuffixesOut)
 async def sku_suffixes(
     session: Annotated[AsyncSession, Depends(get_session)],
     _u: Annotated[User, Depends(require_permission("devolucoes", "view"))],
     sku: str = Query(..., min_length=1),
     condicao: str = Query("Novo"),
+    custo: float | None = Query(None),
 ) -> SkuSuffixesOut:
     """Para a janela de devolver ao estoque: dado um SKU, diz quais estoques dele já
     existem em products (a base e cada `base.<suffix>`; Usado só entra no `.us` e em
-    produto salvado) e, em `novo`, o código que "Criar novo" criaria."""
+    produto salvado) e, em `novo`, o código que "Criar novo" criaria. M-596: com os 11
+    campos obrigatórios, os que faltam e as listas da janela (`custo` = o da linha)."""
     base = _sku_base(sku.strip())
     candidates = {base: "", **{f"{base}.{s}": s for s in _SUFFIX_TAGS}}
     rows = (
@@ -2618,7 +2663,7 @@ async def sku_suffixes(
         base=base,
         allowed_suffixes=list(_SUFFIX_TAGS),
         variants=variants,
-        novo=await previa_codigo_novo(session, sku.strip(), condicao),
+        novo=await previa_codigo_novo(session, sku.strip(), condicao, custo=custo),
     )
 
 
@@ -2655,13 +2700,27 @@ async def stock_correction(
         estoque_suffix=body.estoque_suffix,
         estoque_destino_sku=body.estoque_destino_sku,
         estoque_nova_tag=body.estoque_nova_tag,
+        estoque_novo_campos=_respostas_do_novo(body.estoque_novo_campos),
         manutencao_destino=body.manutencao_destino,
     )
+    # M-596: "Criar novo" sem os campos obrigatórios: nada é criado nem lançado.
+    await _exigir_campos_do_novo(session, row)
     sr = await return_product_to_bling_stock(session, row, obs_override=body.observacao)
     if sr is None:
         raise HTTPException(
             422,
             detail={"code": "no_stock_action", "message": "Nenhuma ação de estoque para essa condição"},
+        )
+    if sr.get("action") == ACAO_FALTAM_CAMPOS:
+        # M-596: o Usado sem escolha ia criar um código sem os campos: recusa, sem criar nada e
+        # sem mexer no estoque, com o mesmo aviso.
+        raise HTTPException(
+            422,
+            detail={
+                "code": "falta_preencher",
+                "message": sr.get("message"),
+                "faltam": sr.get("faltam") or [],
+            },
         )
     if sr.get("produto_criado") and not sr.get("incerto"):
         sr = {
@@ -2741,6 +2800,7 @@ async def create_devolution(
         quantidade=body.quantidade or 1,
         estoque_destino_sku=body.estoque_destino_sku,
         estoque_nova_tag=body.estoque_nova_tag,
+        estoque_novo_campos=_respostas_do_novo(body.estoque_novo_campos),
         manutencao_destino=body.manutencao_destino,
         tag=_sku_tag(body.sku, await z_do_centro(session)),
         data_devolvido_estoque=datetime.now(UTC) if devolver_no_add else None,
@@ -2750,6 +2810,11 @@ async def create_devolution(
     await _exigir_video_fraude(session, row)
     _exigir_link_envio(row)
     await _exigir_link_envio_mega(session, row, anterior=None)
+    # M-596: vai lançar com "Criar novo" e falta campo obrigatório: 422, nada é gravado.
+    if body.condicao_produto in ("Novo", "Usado", "Trocado") or (
+        body.condicao_produto == "Manutenção" and devolver_no_add
+    ):
+        await _exigir_campos_do_novo(session, row)
     session.add(row)
     if body.condicao_produto in _REFUND_CONDICOES:
         _maybe_create_refund(session, row, body.condicao_produto)
@@ -2836,6 +2901,8 @@ async def patch_devolution(
     data = body.model_dump(exclude_unset=True)
     if data.get("conta") is None and "conta" in data:
         raise HTTPException(422, detail={"code": "conta_required"})
+    if "estoque_novo_campos" in data:  # M-596
+        data["estoque_novo_campos"] = _respostas_do_novo(data["estoque_novo_campos"])
     # Trocar o pedido ou a conta não pode levar a linha para outra equipe (a
     # tela não manda nenhum dos dois; só a API). Pedido novo: a regra do
     # lançamento. Conta nova: de loja da equipe — escrita à mão, ela passaria
@@ -2869,7 +2936,12 @@ async def patch_devolution(
         ("condicao_produto" in data and data["condicao_produto"] != row.condicao_produto)
         or ("devolver_estoque" in data and data["devolver_estoque"] != row.devolver_estoque)
     ):
-        for k in ("estoque_destino_sku", "estoque_nova_tag", "estoque_suffix"):
+        for k in (
+            "estoque_destino_sku",
+            "estoque_nova_tag",
+            "estoque_suffix",
+            "estoque_novo_campos",
+        ):
             data.pop(k, None)
 
     # "Criar novo" outra vez, com a mesma peça e condição: usa o código que esta
@@ -2881,6 +2953,13 @@ async def patch_devolution(
         and all(data.get(k, getattr(row, k)) == getattr(row, k) for k in _PECA_E_CONDICAO)
     ):
         data.pop("estoque_destino_sku", None)
+    # M-596: outro destino, outra peça ou outra condição sem respostas novas: as da janela
+    # anterior (que eram daquele produto novo) não valem mais.
+    if "estoque_novo_campos" not in data and any(
+        k in data and data[k] != getattr(row, k)
+        for k in ("estoque_nova_tag", "estoque_destino_sku", *_PECA_E_CONDICAO)
+    ):
+        data["estoque_novo_campos"] = None
 
     prev_condicao = row.condicao_produto
     prev_motivo = row.motivo_devolucao
@@ -2891,6 +2970,14 @@ async def patch_devolution(
         setattr(row, key, value)
     if "sku" in data:
         row.tag = _sku_tag(row.sku, await z_do_centro(session))
+    # M-596: vai lançar com "Criar novo" e falta campo obrigatório: 422 antes de gravar qualquer
+    # coisa (a mesma condição do "conferindo" abaixo).
+    if (
+        row.condicao_produto in _STOCK_TRIGGER_CONDICOES
+        and row.devolver_estoque
+        and (row.condicao_produto != prev_condicao or not prev_devolver_estoque)
+    ):
+        await _exigir_campos_do_novo(session, row)
     # Não pede mais entrada (condição sem estoque ou toggle desligado): o
     # resultado da tentativa anterior ("NÃO entrou") deixa de valer.
     # Estorno que pode ter saído fica até alguém conferir ("Estorno já saiu" ou
@@ -3162,6 +3249,12 @@ async def tentar_estoque_de_novo(
                 ),
             },
         )
+    # M-596: respostas novas da janela para o código que ainda não foi criado; faltando campo,
+    # 422 e nada muda (nem a linha).
+    if body.estoque_novo_campos is not None:
+        row.estoque_novo_campos = _respostas_do_novo(body.estoque_novo_campos)
+    if quer_entrada and not tem_estorno:
+        await _exigir_campos_do_novo(session, row)
     inicio = datetime.now(UTC)
     row.estoque_status = ESTOQUE_CONFERINDO
     row.estoque_erro = None
