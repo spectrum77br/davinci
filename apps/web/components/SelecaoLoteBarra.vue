@@ -17,13 +17,50 @@
 // servidor, quando a ação tem; "Conferindo…" até ele chegar) e o slot `janela` da tela (avisos de
 // hoje, menu de destino, campo de confirmação dupla), com { acao, itens, detalhes }. O botão só liga
 // com o detalhe que chegou, a condição da tela cumprida e até 1.000 marcados; enquanto roda, ninguém
-// fecha a janela e o botão diz "Excluindo…" (ou "Excluindo 2 de 5…", com andamento).
-import type { PropType } from 'vue'
+// fecha a janela e o botão diz "Excluindo…" (ou "Excluindo 2 de 5…", com andamento). O foco vai
+// para a janela ao abrir (Esc fecha; o Tab gira só dentro dela) e volta ao botão que a abriu.
+import { nextTick, ref, watch, type PropType } from 'vue'
 import { Loader2, Trash2 } from 'lucide-vue-next'
 import type { AcaoLote, SelecaoLote } from '~/composables/useSelecaoLote'
 import { MOTIVO_LIMITE_LOTE } from '~/composables/useSelecaoLote'
 
 const props = defineProps({ selecao: { type: Object as PropType<SelecaoLote>, required: true } })
+
+// ---------------------------------------------------------------- o foco da janela
+const dialogo = ref<HTMLElement | null>(null)
+let voltarPara: HTMLElement | null = null
+watch(
+  () => !!props.selecao.janelaAcao,
+  (aberta, antes) => {
+    if (typeof document === 'undefined' || aberta === antes) return
+    if (aberta) {
+      voltarPara = document.activeElement instanceof HTMLElement ? document.activeElement : null
+      nextTick(() => dialogo.value?.focus())
+    } else {
+      const alvo = voltarPara
+      voltarPara = null
+      if (alvo?.isConnected) nextTick(() => alvo.focus())
+    }
+  },
+)
+const FOCAVEIS = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
+// O Tab não sai da janela (a página de trás está coberta).
+function girarFoco(e: KeyboardEvent) {
+  const caixa = dialogo.value
+  if (!caixa) return
+  const lista = [...caixa.querySelectorAll<HTMLElement>(FOCAVEIS)]
+  if (!lista.length) return e.preventDefault()
+  const primeiro = lista[0]
+  const ultimo = lista[lista.length - 1]
+  const atual = document.activeElement
+  if (e.shiftKey && (atual === primeiro || atual === caixa)) {
+    e.preventDefault()
+    ultimo.focus()
+  } else if (!e.shiftKey && (atual === ultimo || !caixa.contains(atual))) {
+    e.preventDefault()
+    primeiro.focus()
+  }
+}
 
 // "Excluir selecionadas" (o gênero da tela).
 const marcadosTexto = (a: AcaoLote<any>) => `${a.rotulo} selecionad${props.selecao.genero}s`
@@ -96,11 +133,14 @@ const desligado = (a: AcaoLote<any>) => !props.selecao.selecionados.length || !p
         @click.self="selecao.fechar()"
       >
         <div
-          class="w-full max-w-sm rounded-lg border border-border bg-background p-4 shadow-xl space-y-3"
+          ref="dialogo"
+          class="w-full max-w-sm rounded-lg border border-border bg-background p-4 shadow-xl space-y-3 outline-none"
           role="dialog"
           aria-modal="true"
           :aria-label="selecao.titulo"
+          tabindex="-1"
           @keydown.esc="selecao.fechar()"
+          @keydown.tab="girarFoco"
         >
           <h3 class="text-base font-semibold" data-texto="titulo">{{ selecao.titulo }}</h3>
           <p class="text-xs" data-texto="frase">{{ selecao.frase }}</p>

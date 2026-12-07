@@ -740,5 +740,30 @@ function montar({ excluir = {}, extras = [], relida = null, comCampo = false, ca
     assert.deepEqual(lotes, [['1', '3']], 'só o que continuou marcado e listado')
     t.fechar()
   }
+  // Revisão: o foco vai para a janela (Esc fecha, o Tab não sai dela) e volta à lixeira.
+  {
+    const t = montar({ excluir: { lote: async () => ({}) } })
+    await esperar()
+    await t.clicar(t.linha('Azul'))
+    const lixeira = t.$('[data-acao="excluir-selecionados"]')
+    lixeira.focus()
+    await t.clicar(lixeira)
+    const caixa = naJanela('[role="dialog"]')
+    assert.equal(document.activeElement, caixa, 'o foco foi para a janela')
+    const cancelar = naJanela('[data-acao="cancelar-selecao"]')
+    const excluirBotao = naJanela('[data-acao="confirmar-selecao"]')
+    excluirBotao.focus()
+    caixa.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }))
+    assert.equal(document.activeElement, cancelar, 'Tab no último volta ao primeiro')
+    cancelar.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }))
+    assert.equal(document.activeElement, excluirBotao, 'Shift+Tab no primeiro vai ao último')
+    caixa.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await esperar()
+    assert.equal(janela(), null, 'Esc fechou')
+    assert.equal(document.activeElement, lixeira, 'o foco voltou à lixeira')
+    assert.deepEqual(t.marcadas(), ['Azul'])
+    t.fechar()
+  }
+
   console.log('selecao-lote: ok')
 })().catch((e) => { console.error(e); process.exit(1) })
