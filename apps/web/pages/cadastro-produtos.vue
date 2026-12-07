@@ -105,7 +105,24 @@
 // "Cadastros", as duas fileiras e a barra Layout | Excel | Atualizar | + Novo cadastro, da esquerda
 // (Atualizar e Novo cadastro cheios na cor do tema; o menu do Layout abre alinhado à esquerda do
 // botão). Saiu o título com o nome da sub-aba. A tabela é a de antes; só a moldura muda.
+// M-551 (Harry 06/12/2026, pedido do dono): nas seis sub-abas Produtos categoria, composição,
+// condições, cor, modelo e Tag de envio, incluir e excluir como Estoque › Produtos, com a peça
+// comum da M-550 (composables/useSelecaoLote.ts, components/SelecaoLote*.vue): sem a coluna Ações;
+// a caixinha na 1ª coluna; na barra Layout | Excel | Atualizar | + Incluir (branco; abre a janela
+// do + Novo cadastro, que sai destas sub-abas) e, à direita, Selecionar todos | lixeira | "8
+// categorias · 0 selecionadas" (o × limpa); clicar na linha (não na caixinha) abre a janela do
+// lápis. Só o administrador inclui e exclui, como hoje: para os outros, + Incluir, lixeira e
+// caixinhas desligados com a dica "Só administrador", e a linha não abre. A janela "Excluir
+// selecionadas" traz o uso de cada um, do servidor ("em uso em 3 produtos"; o Excluir só liga
+// quando ele chega), na frase da sub-aba. A rota de lote é POST /api/produto-cadastros/excluir-
+// varios (com o tipo da sub-aba): confere em cada id o que a lixeira de um item confere — cor,
+// condição, categoria, composição e modelo em uso são recusados; Novo e Salvado nunca saem; a tag
+// em uso sai com o Excluir valendo como a confirmação de hoje, só com a MESMA contagem que a janela
+// mostrou. Os recusados ficam marcados, com o motivo no aviso do fim. Sub-aba, filtro do Layout e
+// Atualizar limpam a seleção. A Categoria de venda NÃO muda: + Novo cadastro, coluna Ações com o
+// lápis e a lixeira dela, e a janela de exclusão de um item de antes.
 import { isoToday } from '~/lib/date'
+import { detalheTextoLote, numeroLote, rotaDeLote, useSelecaoLote, type DetalhesLote, type GeneroLote } from '~/composables/useSelecaoLote'
 import { AlertCircle, ChevronDown, Download, Loader2, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 
@@ -259,18 +276,33 @@ const margemNoServidor = computed(() =>
 const abaComMargem = computed(() => abaEhVenda.value && margemNoServidor.value)
 // M-361: a coluna "Cidade", só na Tag de envio (e só com o servidor que já guarda a cidade).
 const abaComCidade = computed(() => chaveDaAba.value === CHAVE_TAG_ENVIO && tagComCidade.value)
+// M-551: as seis sub-abas que incluem e excluem como Estoque › Produtos (todas menos a Categoria de
+// venda) e o que cada uma passa à peça de seleção: o contador ("8 categorias · 0 selecionadas";
+// "16 modelos · 0 selecionados") e a palavra da frase da janela ("Cor em uso por algum produto…").
+type NomesLote = { singular: string; plural: string; genero: GeneroLote; regra: string }
+const NOMES_LOTE: Record<string, NomesLote> = {
+  [CHAVE_CATEGORIA]: { singular: 'categoria', plural: 'categorias', genero: 'a', regra: 'Categoria' },
+  [CHAVE_COMPOSICAO]: { singular: 'composição', plural: 'composições', genero: 'a', regra: 'Composição' },
+  condicao: { singular: 'condição', plural: 'condições', genero: 'a', regra: 'Condição' },
+  cor: { singular: 'cor', plural: 'cores', genero: 'a', regra: 'Cor' },
+  [CHAVE_MODELO]: { singular: 'modelo', plural: 'modelos', genero: 'o', regra: 'Modelo' },
+  [CHAVE_TAG_ENVIO]: { singular: 'tag', plural: 'tags', genero: 'a', regra: 'Tag' },
+}
+const abaComLote = computed(() => chaveDaAba.value in NOMES_LOTE)
 // Centro de custo | Nome | Ações na Categoria de venda, na Produtos categoria e na Produtos
 // modelo; Centro de custo | Nome | Estrutura | Ações na Produtos composição (M-208); Nome | Ações
 // nas outras. M-323: Centro de custo | Nome | Obedece a margem mínima | Ações na Categoria de venda.
-// M-361: Nome | Cidade | Ações na Tag de envio.
+// M-361: Nome | Cidade | Ações na Tag de envio. M-551: nas seis sub-abas de produtos, a caixinha
+// de seleção na frente e sem Ações; só a Categoria de venda segue com Ações no fim.
 const colunas = computed(
   () =>
+    (abaComLote.value ? 1 : 0) +
     (abaComCentro.value ? 1 : 0) +
     1 +
     (abaComCidade.value ? 1 : 0) +
     (abaComEstrutura.value ? 1 : 0) +
     (abaComMargem.value ? 1 : 0) +
-    1,
+    (abaEhVenda.value ? 1 : 0),
 )
 
 // ---------------------------------------------------------------- M-323: caixinha da margem mínima
@@ -590,7 +622,103 @@ async function salvarCadastro(confirmar = false) {
   }
 }
 
+// ---------------------------------------------------------------- M-551: incluir/excluir vários
+// Uma peça de seleção por sub-aba de produtos (cada uma com o contador e o gênero dela); só a da
+// sub-aba aberta recebe linhas. As linhas são as VISÍVEIS (filtro do Layout de agora): nunca vai
+// ao servidor linha escondida. Trocar de sub-aba ou mexer no filtro limpa a seleção; o Atualizar
+// também (a releitura depois do Excluir ou do Salvar, não).
+// O nome na janela e nos recusados: o da linha; com o mesmo nome em outro centro de custo na
+// sub-aba (Kit 1 de Celular e Kit 1 de Mala), "Kit 1 · Celular".
+const nomesRepetidos = computed(() => {
+  const vistos = new Set<string>()
+  const repetidos = new Set<string>()
+  for (const c of linhasDaAba.value) {
+    const k = c.nome.trim().toLowerCase()
+    if (vistos.has(k)) repetidos.add(k)
+    vistos.add(k)
+  }
+  return repetidos
+})
+function nomeLote(c: Cadastro): string {
+  return c.centro_custo && nomesRepetidos.value.has(c.nome.trim().toLowerCase()) ? `${c.nome} · ${c.centro_custo}` : c.nome
+}
+// A frase da janela (item 5 do pedido): "2 cores serão excluídas: Azul (sem uso), Azul Escuro (em
+// uso em 3 produtos). Cor em uso por algum produto é recusada e continua na lista." O uso de cada
+// um (do servidor) vai entre parênteses quando chega; antes, só os nomes.
+function fraseLote(chave: string, itens: Cadastro[], detalhes: DetalhesLote | null): string {
+  const n = NOMES_LOTE[chave]
+  const um = itens.length === 1
+  const nomes = itens
+    .map((c) => {
+      const uso = detalheTextoLote(detalhes?.[c.id])
+      return uso ? `${nomeLote(c)} (${uso})` : nomeLote(c)
+    })
+    .join(', ')
+  const quantos = `${numeroLote(itens.length)} ${um ? n.singular : n.plural}`
+  const inicio = `${quantos} ${um ? 'será' : 'serão'} excluíd${n.genero}${um ? '' : 's'}: ${nomes}.`
+  if (chave === CHAVE_TAG_ENVIO) return `${inicio} Atenção: tags controlam estoque e envio.`
+  const regra = `${n.regra} em uso por algum produto é recusad${n.genero} e continua na lista.`
+  return chave === 'condicao' ? `${inicio} ${regra} Novo e Salvado nunca saem.` : `${inicio} ${regra}`
+}
+// A confirmação de hoje da tag em uso, embaixo da frase: "3 produtos terminam com “.ci”. Excluir
+// mesmo assim?" (o aviso de cada tag em uso, vindo com o uso; o servidor só aceita a tag cuja
+// contagem é a mesma que a janela mostrou).
+function confirmacaoTag(itens: Cadastro[], detalhes: DetalhesLote | null): string {
+  if (chaveDaAba.value !== CHAVE_TAG_ENVIO || !detalhes) return ''
+  const avisos: string[] = []
+  for (const c of itens) {
+    const d = detalhes[c.id]
+    if (d && typeof d === 'object' && d.falhou !== true && typeof d.aviso === 'string' && d.aviso.trim()) avisos.push(d.aviso.trim())
+  }
+  return avisos.length ? `${avisos.join(' ')} Excluir mesmo assim?` : ''
+}
+function criarSelecao(chave: string) {
+  const n = NOMES_LOTE[chave]
+  const rota = rotaDeLote<Cadastro>({
+    api,
+    url: '/api/produto-cadastros/excluir-varios',
+    idDe: (c) => c.id,
+    // O tipo da sub-aba: o servidor recusa o id de outro tipo.
+    corpo: () => ({ tipo_id: tipos.value.find((t) => t.chave === chave)?.id ?? null }),
+  })
+  return useSelecaoLote<Cadastro>({
+    itens: () => (chaveDaAba.value === chave ? cadastrosVisiveis.value : []),
+    idDe: (c) => c.id,
+    nomeDe: nomeLote,
+    singular: n.singular,
+    plural: n.plural,
+    genero: n.genero,
+    limparAo: [subAba, filtrosDesmarcados],
+    excluir: {
+      pode: isAdmin,
+      dica: 'Só administrador',
+      detalhe: rota.detalhe,
+      lote: rota.lote,
+      frase: (itens, detalhes) => fraseLote(chave, itens, detalhes),
+      lista: false, // a frase já diz os nomes (com o uso de cada um)
+    },
+    aoTerminar: () => load(),
+  })
+}
+const selecoes: Record<string, ReturnType<typeof criarSelecao>> = Object.fromEntries(
+  Object.keys(NOMES_LOTE).map((chave) => [chave, criarSelecao(chave)]),
+)
+// A peça da sub-aba aberta (nenhuma na Categoria de venda).
+const selecao = computed(() => selecoes[chaveDaAba.value] ?? null)
+// Clicar na linha (não na caixinha) abre a janela do lápis: só nas seis sub-abas e só para o
+// administrador (como o lápis de antes).
+const linhaAbre = computed(() => abaComLote.value && isAdmin.value)
+function abrirLinha(c: Cadastro) {
+  if (linhaAbre.value) abrirCadastro(c)
+}
+// O Atualizar limpa a seleção antes de reler.
+async function atualizar() {
+  selecao.value?.limpar()
+  await load()
+}
+
 // ---------------------------------------------------------------- lixeira (sempre com confirmação)
+// M-551: só a da Categoria de venda (as outras sub-abas excluem pela seleção).
 const excluindo = ref<Cadastro | null>(null)
 const excluirUso = ref<Uso | null>(null)
 const excluirErro = ref<string | null>(null)
@@ -782,10 +910,24 @@ async function confirmarExclusao() {
           >
             <Download class="h-4 w-4 mr-1" /> Excel
           </button>
-          <button class="btn btn-sm btn-primary h-7 py-0" :disabled="loading" data-acao="atualizar" @click="load">
+          <button class="btn btn-sm btn-primary h-7 py-0" :disabled="loading" data-acao="atualizar" @click="atualizar">
             <RefreshCw class="size-4 mr-1" :class="{ 'animate-spin': loading }" /> Atualizar
           </button>
-          <button v-if="isAdmin" class="btn btn-sm btn-primary h-7 py-0" data-acao="novo-cadastro" @click="abrirCadastro()">
+          <!-- M-551: nas seis sub-abas de produtos, "+ Incluir" branco (a janela do Novo cadastro,
+               no tipo da sub-aba); para quem não é administrador, desligado com a dica. A
+               Categoria de venda segue com o "+ Novo cadastro" de antes. -->
+          <button
+            v-if="abaComLote"
+            type="button"
+            class="btn btn-sm h-7 py-0"
+            :disabled="!isAdmin"
+            :title="isAdmin ? undefined : 'Só administrador'"
+            data-acao="incluir"
+            @click="abrirCadastro()"
+          >
+            <Plus class="size-4 mr-1" /> Incluir
+          </button>
+          <button v-else-if="isAdmin" class="btn btn-sm btn-primary h-7 py-0" data-acao="novo-cadastro" @click="abrirCadastro()">
             <Plus class="size-4 mr-1" /> Novo cadastro
           </button>
           <PopoverPortal>
@@ -843,12 +985,27 @@ async function confirmarExclusao() {
             </PopoverContent>
           </PopoverPortal>
         </PopoverRoot>
+        <!-- M-551: à direita (a peça da M-550): Selecionar todos | lixeira | "29 cores · 0
+             selecionadas" ×. O grupo termina na borda direita da tabela (max-w-3xl = 48rem): em
+             tela larga, a margem da direita é o que sobra além dos 48rem; abaixo disso, zero. -->
+        <SelecaoLoteBarra v-if="selecao" :selecao="selecao" class="mr-[max(0px,calc(100%_-_48rem))]">
+          <template #janela="{ itens, detalhes }">
+            <p
+              v-if="confirmacaoTag(itens, detalhes)"
+              class="text-xs text-amber-800 dark:text-amber-300"
+              data-aviso="contagem"
+            >{{ confirmacaoTag(itens, detalhes) }}</p>
+          </template>
+        </SelecaoLoteBarra>
       </template>
     </CadastrosTopo>
 
     <div v-if="error" class="rounded border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm text-destructive flex items-center gap-2">
       <AlertCircle class="h-4 w-4" /> {{ error }}
     </div>
+
+    <!-- M-551: o fim do Excluir — "2 excluídas" e, em vermelho, as recusadas com o motivo. -->
+    <SelecaoLoteResultado v-if="selecao" :selecao="selecao" class="max-w-3xl" />
 
     <!-- M-209 (Harry 01/12/2026): o visual da sub-aba Tabela de Preços da Tabela de Preços
          (pages/pricing/[tab].vue), sem linha vertical entre as colunas: moldura de 1px cinza-clara
@@ -874,17 +1031,24 @@ async function confirmarExclusao() {
       <table class="tabela-padrao w-full text-sm border-collapse">
         <thead class="sticky top-0 z-10">
           <tr>
-            <th v-if="abaComCentro" class="h-6 px-2 py-0 align-middle whitespace-nowrap w-48">Centro de custo</th>
+            <!-- M-551: a caixinha de seleção na frente (cabeçalho vazio); a 1ª coluna de dados
+                 (Centro de custo; sem ele, o Nome) segue à esquerda. -->
+            <th v-if="abaComLote" class="h-6 px-2 py-0 align-middle whitespace-nowrap w-8" aria-label="Seleção"></th>
+            <th
+              v-if="abaComCentro"
+              class="h-6 px-2 py-0 align-middle whitespace-nowrap w-48"
+              :class="{ 'text-left': abaComLote }"
+            >Centro de custo</th>
             <th
               class="h-6 py-0 align-middle whitespace-nowrap"
-              :class="abaComCentro ? 'px-1' : 'px-2'"
+              :class="abaComCentro ? 'px-1' : 'px-2 text-left'"
             >Nome</th>
             <!-- M-361: só na Tag de envio, no centro (11px/700 da .tabela-padrao). -->
             <th v-if="abaComCidade" class="h-6 px-1 py-0 align-middle whitespace-nowrap">Cidade</th>
             <!-- M-323: só na Categoria de venda, 190px, no centro, numa linha só. -->
             <th v-if="abaComMargem" class="h-6 px-1 py-0 align-middle whitespace-nowrap w-[190px]">Obedece a margem mínima</th>
             <th v-if="abaComEstrutura" class="h-6 px-1 py-0 align-middle whitespace-nowrap">Estrutura</th>
-            <th class="h-6 px-1 py-0 align-middle whitespace-nowrap w-20">Ações</th>
+            <th v-if="abaEhVenda" class="h-6 px-1 py-0 align-middle whitespace-nowrap w-20">Ações</th>
           </tr>
         </thead>
         <tbody>
@@ -900,11 +1064,25 @@ async function confirmarExclusao() {
           <tr v-else-if="!cadastrosVisiveis.length" data-aviso="sem-linhas-filtro">
             <td :colspan="colunas" class="text-center py-6 text-xs text-muted-foreground">Nenhum cadastro com esses filtros.</td>
           </tr>
-          <tr v-for="c in cadastrosVisiveis" :key="c.id" class="h-[34px]" :data-cadastro="c.nome">
-            <td v-if="abaComCentro" class="px-2 py-1" data-coluna="centro">{{ c.centro_custo || '—' }}</td>
+          <!-- M-551: nas seis sub-abas de produtos, clicar na linha (não na caixinha) abre a janela
+               do lápis, só para o administrador; pelo teclado, Tab até a linha e Enter. -->
+          <tr
+            v-for="c in cadastrosVisiveis"
+            :key="c.id"
+            class="h-[34px]"
+            :class="{ 'cursor-pointer': linhaAbre }"
+            :tabindex="linhaAbre ? 0 : undefined"
+            :data-cadastro="c.nome"
+            @click="abrirLinha(c)"
+            @keydown.enter.self="abrirLinha(c)"
+          >
+            <td v-if="selecao" class="px-2 py-1 text-center" data-coluna="selecao" @click.stop>
+              <SelecaoLoteCaixa :selecao="selecao" :item="c" />
+            </td>
+            <td v-if="abaComCentro" class="px-2 py-1" :class="{ 'text-left': abaComLote }" data-coluna="centro">{{ c.centro_custo || '—' }}</td>
             <td
               class="py-1"
-              :class="[abaComCentro ? 'px-1' : 'px-2', { 'text-muted-foreground': c.ativa === false }]"
+              :class="[abaComCentro ? 'px-1' : 'px-2 text-left', { 'text-muted-foreground': c.ativa === false }]"
               data-coluna="nome"
             >
               {{ c.nome }}
@@ -933,7 +1111,7 @@ async function confirmarExclusao() {
             </td>
             <!-- M-208: a Estrutura da Composição 12px ("—" vazia); M-241: na letra do sistema. -->
             <td v-if="abaComEstrutura" class="px-1 py-1" data-coluna="estrutura">{{ c.estrutura || '—' }}</td>
-            <td class="px-1 py-1" data-coluna="acoes">
+            <td v-if="abaEhVenda" class="px-1 py-1" data-coluna="acoes">
               <div v-if="isAdmin" class="flex gap-0.5 justify-center">
                 <button
                   class="p-1 text-muted-foreground hover:text-foreground hover:bg-muted rounded"
