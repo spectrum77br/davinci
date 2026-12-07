@@ -33,7 +33,6 @@ from app.schemas.products import (
     BlingImportSummary,
     BlingPreviewItem,
     BlingPreviewOut,
-    BulkDeleteIn,
     BulkLinkDeleteIn,
     BulkSegmentAssignIn,
     CsvImportSummary,
@@ -52,6 +51,7 @@ from app.services import centros_custo as centros_svc
 from app.services import departamento as dep_svc
 from app.services import estoque_virtual as virtual_svc
 from app.services import organizar, vinculo_saude
+from app.services.excluir_varios import LoteIn, id_uuid, responder_lote
 from app.services.marketplaces.bling import (
     BLING_PRODUCTS_PAGE_SIZE,
     BlingClient,
@@ -499,13 +499,31 @@ def _audit_request_ctx(request: Request) -> dict:
     }
 
 
-@router.delete("/products/{product_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_product(
-    product_id: UUID,
-    request: Request,
-    session: Annotated[AsyncSession, Depends(get_session)],
-    user: Annotated[User, Depends(require_permission("produtos", "delete"))],
+# M-577 (Harry 06/12/2026, pedido do dono; regra 18, a peça da M-550): Operação › Produtos exclui
+# os marcados pela peça comum (apps/web/composables/useSelecaoLote.ts), que chama o bulk-delete de
+# hoje no contrato da M-550 (services/excluir_varios.py). Cada id passa pela MESMA exclusão de UM
+# produto do DELETE de hoje (`_excluir_um_produto`): a mesma permissão (produtos › excluir), o
+# mesmo escopo, apaga os vínculos com os anúncios e recusa o que hoje é recusado (não encontrado;
+# dependência que impede a exclusão) — o item sai inteiro ou não sai e os outros seguem. O
+# Histórico e a auditoria do banco (gatilhos de products/product_links) e a linha
+# "product_deleted" do log ficam como na exclusão de um item de hoje.
+MOTIVO_PRODUTO_NAO_ENCONTRADO = "Produto não encontrado (já foi excluído?)."
+
+
+def _produto_nao_encontrado() -> HTTPException:
+    return HTTPException(
+        404, detail={"code": "product_not_found", "message": MOTIVO_PRODUTO_NAO_ENCONTRADO}
+    )
+
+
+async def _excluir_um_produto(
+    session: AsyncSession, product_id: UUID, user: User, request: Request
 ) -> None:
+    """A exclusão de UM produto de hoje (DELETE /api/products/{id}), com o commit no fim.
+
+    Apaga os vínculos com os anúncios e o produto, na mesma transação. Recusa (sem apagar nada):
+    404 se o produto não existe (ou está fora do escopo da pessoa); 409 se outra tabela segura o
+    produto (dependência que impede a exclusão)."""
     target = (
         await session.execute(
             select(Product.sku, Product.name, Product.bling_product_id).where(
@@ -514,7 +532,7 @@ async def delete_product(
         )
     ).one_or_none()
     if target is None:
-        raise HTTPException(404, detail={"code": "product_not_found"})
+        raise _produto_nao_encontrado()
 
     cascade_links = (
         await session.execute(
@@ -534,7 +552,7 @@ async def delete_product(
             delete(Product).where(and_(Product.id == product_id, user_scope(Product, user)))
         )
         if res.rowcount == 0:
-            raise HTTPException(404, detail={"code": "product_not_found"})
+            raise _produto_nao_encontrado()
         await session.commit()
     except IntegrityError as e:
         await session.rollback()
@@ -553,7 +571,7 @@ async def delete_product(
                     f"Erro: {str(e.orig)[:200]}"
                 ),
             },
-        )
+        ) from e
 
     logger.info(
         "product_deleted",
@@ -566,75 +584,85 @@ async def delete_product(
         cascade_product_links=cascade_links,
         **_audit_request_ctx(request),
     )
+
+
+def _texto_vinculos(n: int) -> str:
+    """O detalhe do produto na janela "Excluir selecionados" (M-577)."""
+    if n <= 0:
+        return "sem vínculos"
+    return "1 vínculo com anúncio" if n == 1 else f"{n} vínculos com anúncios"
+
+
+async def _nomes_produtos(session: AsyncSession, ids: list[str]) -> dict[str, str]:
+    """"SKU · nome" de cada id (o nome dos recusados na resposta do lote)."""
+    uuids: list[UUID] = []
+    for i in ids:
+        try:
+            uuids.append(UUID(str(i)))
+        except (ValueError, TypeError):
+            continue
+    if not uuids:
+        return {}
+    linhas = (
+        await session.execute(
+            select(Product.id, Product.sku, Product.name).where(Product.id.in_(uuids))
+        )
+    ).all()
+    return {str(r.id): f"{r.sku} · {r.name}" if r.name else str(r.sku) for r in linhas}
+
+
+@router.delete("/products/{product_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_product(
+    product_id: UUID,
+    request: Request,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_permission("produtos", "delete"))],
+) -> None:
+    await _excluir_um_produto(session, product_id, user, request)
     return None
 
 
 @router.post("/products/bulk-delete")
 async def bulk_delete_products(
-    body: BulkDeleteIn,
+    body: LoteIn,
     request: Request,
     session: Annotated[AsyncSession, Depends(get_session)],
     user: Annotated[User, Depends(require_permission("produtos", "delete"))],
 ) -> dict:
-    # Snapshot the would-be-deleted set for the audit trail.
-    snapshot = (
-        await session.execute(
-            select(Product.id, Product.sku, Product.bling_product_id).where(
-                and_(Product.id.in_(body.ids), user_scope(Product, user))
-            )
-        )
-    ).all()
-    cascade = (
-        await session.execute(
-            select(func.count(ProductLink.id)).where(
-                ProductLink.product_id.in_(body.ids)
-            )
-        )
-    ).scalar() or 0
+    """Excluir os produtos marcados (M-577; o contrato da peça M-550).
 
-    # Same belt-and-suspenders as delete_product: drop the CASCADE-eligible
-    # children explicitly so an IntegrityError below points at something else.
-    await session.execute(
-        delete(ProductLink).where(ProductLink.product_id.in_(body.ids))
+    A mesma permissão do DELETE de hoje (produtos › excluir) e, em CADA id, a mesma exclusão de um
+    produto (`_excluir_um_produto`). Até 1.000 de uma vez (acima, recusa todos sem apagar nenhum).
+    `so_conferir` (a janela, na mesma URL): só lê e devolve, por id, quantos vínculos com anúncios
+    o produto tem ("2 vínculos com anúncios" ou "sem vínculos") — nunca apaga. Resposta:
+    {"excluidos": [ids], "recusados": [{id, nome, motivo}], "notas": []}."""
+
+    async def conferir_um(id_: str) -> str:
+        pid = id_uuid(id_)
+        existe = (
+            await session.execute(
+                select(Product.id).where(and_(Product.id == pid, user_scope(Product, user)))
+            )
+        ).scalar_one_or_none()
+        if existe is None:
+            raise _produto_nao_encontrado()
+        n = (
+            await session.execute(
+                select(func.count(ProductLink.id)).where(ProductLink.product_id == pid)
+            )
+        ).scalar() or 0
+        return _texto_vinculos(int(n))
+
+    async def fazer_um(id_: str) -> None:
+        await _excluir_um_produto(session, id_uuid(id_), user, request)
+
+    return await responder_lote(
+        body,
+        fazer_um=fazer_um,
+        conferir_um=conferir_um,
+        sessao=session,
+        nomes=lambda ids: _nomes_produtos(session, ids),
     )
-
-    try:
-        res = await session.execute(
-            delete(Product).where(
-                and_(Product.id.in_(body.ids), user_scope(Product, user))
-            )
-        )
-        await session.commit()
-    except IntegrityError as e:
-        await session.rollback()
-        logger.error(
-            "products_bulk_delete_integrity_error",
-            requested=len(body.ids),
-            error=str(e.orig),
-        )
-        raise HTTPException(
-            409,
-            detail={
-                "code": "products_have_dependencies",
-                "message": (
-                    "Alguns produtos possuem dependências que impedem exclusão. "
-                    f"Erro: {str(e.orig)[:200]}"
-                ),
-            },
-        )
-
-    logger.info(
-        "products_bulk_deleted",
-        actor_user_id=str(user.id),
-        actor_email=user.email,
-        requested=len(body.ids),
-        deleted=res.rowcount or 0,
-        cascade_product_links=cascade,
-        sample_skus=[r.sku for r in snapshot[:20]],
-        sample_bling_ids=[r.bling_product_id for r in snapshot[:20] if r.bling_product_id],
-        **_audit_request_ctx(request),
-    )
-    return {"deleted": res.rowcount or 0}
 
 
 @router.post("/products/bulk-segment")
