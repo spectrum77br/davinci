@@ -1,15 +1,29 @@
 <script setup lang="ts">
 // Cadastros › Banco (M-443, 04/12/2026): os bancos (agência e conta) de cada empresa, só para
 // administrador. Barra, Layout ▾ e tabela como no Consórcio; a célula grava ao sair dela.
+// M-554 (07/12/2026, pedido do dono; regra 18 do PADRAO-ESTETICO): incluir e excluir como Estoque ›
+// Produtos, com a peça comum da M-550 (composables/useSelecaoLote.ts, components/SelecaoLote*.vue).
+// Saiu a coluna da lixeira: a caixinha de seleção vem na 1ª coluna, antes da Empresa. Na barra,
+// busca | Layout | Atualizar | + Incluir (branco, no lugar do "Novo banco"; abre a mesma linha nova,
+// agora com Salvar e Cancelar na célula da Conta) e, à direita, Selecionar todos | lixeira | "53
+// bancos · 0 selecionados" ×. A lixeira abre "Excluir selecionados" com cada banco como na pergunta
+// de antes ("Itaú de atlas") e o uso dele, do servidor (POST /api/bancos/excluir-varios no modo "só
+// conferir": "(sem uso)" ou "(em uso em 2 contas e 1 cota do Consórcio)"; o Excluir só liga quando
+// ele chega). Só o Excluir chama a exclusão (a mesma rota, cada id pela exclusão do DELETE de um
+// só); os recusados seguem marcados, com o motivo de hoje no aviso do fim. A seleção não fica
+// guardada: mudar a busca ou o Filtrar do Layout, ou o Atualizar, limpam (nunca se exclui banco
+// escondido). Editar continua na célula; a caixinha só marca.
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { AlertCircle, ChevronDown, Plus, RefreshCw, Search, Trash2 } from 'lucide-vue-next'
+import { AlertCircle, ChevronDown, Plus, RefreshCw, Search } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { EM_BRANCO, caixasLigado, chaveNome, nomeEscondido, opcoesDeNomes, passaBusca, passaCaixas, semAcento, type OpcaoFiltro } from '~/lib/importacaoFiltros'
 import { useOrdemColunas } from '~/composables/useOrdemColunas'
+import { detalheTextoLote, rotaDeLote, useSelecaoLote } from '~/composables/useSelecaoLote'
 
 definePageMeta({ middleware: ['admin'] })
 
 const { api } = useApi()
+const isAdmin = useIsAdmin()
 
 // ── O que vem do servidor (M-439) ─────────────────────────────────────
 const ROTA = '/api/bancos'
@@ -45,6 +59,13 @@ function naFila(tarefa: () => Promise<void>): Promise<void> {
   erro.value = null
   fila = fila.then(tarefa).catch((e) => { erro.value = msgErro(e) })
   return fila
+}
+// M-554: o mesmo lugar na fila para a rota de lote (sai depois da célula que ainda grava), mas a
+// resposta e o erro voltam para a peça, que mostra o motivo (nada vai para o aviso da tela).
+function naVez<T>(tarefa: () => Promise<T>): Promise<T> {
+  const vez = fila.then(tarefa)
+  fila = vez.then(() => {}, () => {})
+  return vez
 }
 
 async function carregar() {
@@ -97,16 +118,7 @@ function aoSair(row: Banco, campo: Campo, e: Event) {
   if (valor !== entrada.defaultValue) void gravar(row.id, { [campo]: valor })
 }
 
-function excluir(row: Banco) {
-  if (!confirm(`Excluir ${row.banco} de ${row.empresa}?`)) return
-  void naFila(async () => {
-    if (!gravados.value.some((b) => b.id === row.id)) return // segundo clique: já saiu
-    await api(`${ROTA}/${row.id}`, { method: 'DELETE' })
-    gravados.value = gravados.value.filter((b) => b.id !== row.id)
-  })
-}
-
-// ── Novo banco ────────────────────────────────────────────────────────
+// ── Novo banco (o "+ Incluir" da barra) ───────────────────────────────
 // A linha do topo, ainda sem id. Enquanto o servidor não responde (`salvando`), ela fica parada.
 const novo = ref<Banco | null>(null)
 const salvando = ref(false)
@@ -211,10 +223,37 @@ function aplicarFiltros() {
     .map((row) => row.id))
 }
 watch(() => JSON.stringify([semAcento(busca.value), filtros]), aplicarFiltros)
-const linhas = computed(() => [
-  ...(novo.value ? [novo.value] : []),
-  ...bancos.value.filter((row) => idsVisiveis.value.has(row.id)),
-])
+// As linhas gravadas à vista (com a busca e o Filtrar do Layout); a linha nova vem no topo.
+const visiveis = computed(() => bancos.value.filter((row) => idsVisiveis.value.has(row.id)))
+const linhas = computed(() => [...(novo.value ? [novo.value] : []), ...visiveis.value])
+
+// ── M-554: incluir e excluir vários (a peça da M-550) ─────────────────
+// Cada banco como na pergunta da lixeira de antes: "Itaú de atlas".
+const nomeBanco = (b: Banco) => `${b.banco} de ${b.empresa}`
+const rotaLote = rotaDeLote<Banco>({ api, url: `${ROTA}/excluir-varios`, idDe: (b) => b.id })
+const selecao = useSelecaoLote<Banco>({
+  itens: visiveis,
+  idDe: (b) => b.id,
+  nomeDe: nomeBanco,
+  singular: 'banco',
+  plural: 'bancos',
+  genero: 'o',
+  // Não fica guardada: mudar a busca ou o Filtrar do Layout limpa (o Atualizar também, abaixo).
+  limparAo: [busca, () => JSON.stringify(filtros)],
+  excluir: {
+    pode: isAdmin,
+    dica: 'Só administrador',
+    detalhe: rotaLote.detalhe,
+    lote: (ids, ctx) => naVez(() => rotaLote.lote(ids, ctx)),
+    lista: false, // a lista da janela é a da tela: "Itaú de atlas (sem uso)"
+  },
+  aoTerminar: () => naFila(carregar),
+})
+// O Atualizar limpa a seleção e relê (a releitura depois do Excluir não limpa os recusados).
+function atualizar() {
+  selecao.limpar()
+  return naFila(carregar)
+}
 
 // Quadros do "Filtrar" abertos no Layout ▾ (vários de uma vez): coluna -> a busca de dentro dele.
 const quadros = reactive<Record<string, string>>({})
@@ -354,12 +393,32 @@ await naFila(carregar)
             </PopoverContent>
           </PopoverPortal>
         </PopoverRoot>
-        <button type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="carregando" data-acao="atualizar" @click="naFila(carregar)">
+        <button type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="carregando" data-acao="atualizar" @click="atualizar">
           <RefreshCw class="size-4 mr-1" :class="{ 'animate-spin': carregando }" /> Atualizar
         </button>
-        <button type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="!!novo" data-acao="novo-banco" @click="abrirNovo">
-          <Plus class="size-4 mr-1" /> Novo banco
+        <!-- M-554: "+ Incluir" (branco) no lugar do "Novo banco": abre a mesma linha nova. -->
+        <button
+          type="button"
+          class="btn btn-sm h-7 py-0"
+          :disabled="!!novo || !isAdmin"
+          :title="isAdmin ? undefined : 'Só administrador'"
+          data-acao="incluir"
+          @click="abrirNovo"
+        >
+          <Plus class="size-4 mr-1" /> Incluir
         </button>
+        <!-- M-554: à direita, a barra da peça: Selecionar todos | lixeira | "53 bancos · 0
+             selecionados" ×. Na janela, cada banco com o uso entre parênteses. -->
+        <SelecaoLoteBarra :selecao="selecao">
+          <template #janela="{ itens, detalhes }">
+            <ul class="max-h-48 overflow-y-auto list-disc pl-4 text-xs space-y-0.5" data-lista-selecao>
+              <li v-for="b in itens" :key="b.id">
+                {{ nomeBanco(b) }}<span v-if="detalheTextoLote(detalhes?.[b.id])" class="text-muted-foreground" data-detalhe> ({{ detalheTextoLote(detalhes?.[b.id]) }})</span>
+              </li>
+            </ul>
+            <p class="text-xs text-muted-foreground" data-aviso="em-uso">Banco em uso em Contas ou no Consórcio é recusado e continua na lista.</p>
+          </template>
+        </SelecaoLoteBarra>
       </template>
     </CadastrosTopo>
 
@@ -367,28 +426,37 @@ await naFila(carregar)
       <AlertCircle class="h-4 w-4 shrink-0" /> {{ erro }}
     </div>
 
+    <!-- M-554: o fim do Excluir — "2 excluídos" e, em vermelho, os recusados com o motivo. -->
+    <SelecaoLoteResultado :selecao="selecao" />
+
     <!-- Tabela no padrão do tema (.tabela-padrao), uma moldura só. A partir de 1024px rola por
          dentro, com o cabeçalho preso. -->
     <div ref="moldura" class="rounded border-[0.75px] overflow-x-auto scroll-pt-10 lg:overflow-auto lg:max-h-[max(240px,calc(100vh-240px))]">
       <table class="tabela-padrao w-full border-collapse">
         <thead class="sticky top-0 z-10">
           <tr>
+            <!-- M-554: a caixinha de seleção na 1ª coluna (cabeçalho vazio); saiu a da lixeira. -->
+            <th class="h-[34px] w-8 px-2 py-[5px]" aria-label="Seleção" data-coluna="selecao"></th>
             <th
               v-for="c in colunasVisiveis"
               :key="c.chave"
               class="h-[34px] w-1/4 min-w-[120px] px-2 py-[5px]"
               :class="c.chave === 'empresa' ? 'text-left' : 'text-center'"
             >{{ c.rotulo }}</th>
-            <th class="h-[34px] px-2 py-[5px]"></th>
           </tr>
         </thead>
         <tbody>
+          <!-- Ocupa também a coluna da caixinha. -->
           <tr v-if="!linhas.length">
             <td :colspan="colunasVisiveis.length + 1" class="py-6 text-center text-muted-foreground">
               {{ carregando ? 'Carregando...' : lido && !bancos.length ? 'Nenhum banco cadastrado' : 'Nenhuma linha' }}
             </td>
           </tr>
           <tr v-for="row in linhas" :key="row.id" :data-linha="row.id || 'novo'">
+            <!-- A caixinha só marca (não abre campo); na linha nova, a célula fica vazia. -->
+            <td class="h-[34px] w-8 px-2 py-0 text-center" data-coluna="selecao" @click.stop>
+              <SelecaoLoteCaixa v-if="row.id" :selecao="selecao" :item="row" />
+            </td>
             <td
               v-for="c in colunasVisiveis"
               :key="c.chave"
@@ -441,18 +509,24 @@ await naFila(carregar)
                   </PopoverContent>
                 </PopoverPortal>
               </PopoverRoot>
-              <input
-                v-else-if="!row.id"
-                v-model="row[c.chave]"
-                type="text"
-                maxlength="200"
-                autocomplete="off"
-                :readonly="salvando"
-                :placeholder="`${c.rotulo} *`"
-                :aria-label="c.rotulo"
-                class="h-6 w-full rounded border bg-background px-1 text-center text-xs"
-                @keydown.enter="salvarNovo"
-              />
+              <!-- Na linha nova, Salvar e Cancelar vão na célula da Conta (M-554). -->
+              <div v-else-if="!row.id" class="flex items-center gap-1">
+                <input
+                  v-model="row[c.chave]"
+                  type="text"
+                  maxlength="200"
+                  autocomplete="off"
+                  :readonly="salvando"
+                  :placeholder="`${c.rotulo} *`"
+                  :aria-label="c.rotulo"
+                  class="h-6 w-full min-w-0 rounded border bg-background px-1 text-center text-xs"
+                  @keydown.enter="salvarNovo"
+                />
+                <template v-if="c.chave === 'conta'">
+                  <button type="button" class="btn btn-sm btn-primary h-6 shrink-0 py-0" data-acao="salvar" :disabled="salvando" @click="salvarNovo">Salvar</button>
+                  <button type="button" class="btn btn-sm h-6 shrink-0 py-0" data-acao="cancelar" :disabled="salvando" @click="cancelarNovo">Cancelar</button>
+                </template>
+              </div>
               <template v-else>
                 {{ row[c.chave] || VAZIO }}
                 <label class="absolute inset-0 flex cursor-text items-center px-0.5">
@@ -468,15 +542,6 @@ await naFila(carregar)
                     @keydown.esc="preencher(row, c.chave, $event); sair($event)"
                   />
                 </label>
-              </template>
-            </td>
-            <td class="h-[34px] whitespace-nowrap px-2 py-0">
-              <button v-if="row.id" type="button" class="align-middle hover:text-destructive" title="Excluir" @click="excluir(row)">
-                <Trash2 class="size-3.5" />
-              </button>
-              <template v-else>
-                <button type="button" class="btn btn-sm btn-primary h-6 py-0" data-acao="salvar" :disabled="salvando" @click="salvarNovo">Salvar</button>
-                <button type="button" class="btn btn-sm ml-1 h-6 py-0" data-acao="cancelar" :disabled="salvando" @click="cancelarNovo">Cancelar</button>
               </template>
             </td>
           </tr>
