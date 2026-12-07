@@ -129,7 +129,7 @@ function abrirConversa(id: string) {
           <Gift class="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
           <div class="min-w-0 flex-1">
             <h2 class="text-sm font-semibold">Brindes a adicionar</h2>
-            <p class="text-[11px] text-muted-foreground">Pedidos pagos depois da oferta. A NF espera até 12 h pelo botão; depois segue sem o brinde.</p>
+            <p class="text-[11px] text-muted-foreground">Pedidos pagos depois da oferta. O sistema põe o brinde sozinho quando o pedido é pago; aqui fica o que ele ainda não pôs ou não conseguiu pôr. A NF espera até 12 h; depois segue sem o brinde.</p>
           </div>
           <Loader2 v-if="carregando" class="size-4 animate-spin text-muted-foreground" />
           <button type="button" class="rounded p-1 hover:bg-muted" aria-label="fechar" @click="fechar"><X class="size-4" /></button>

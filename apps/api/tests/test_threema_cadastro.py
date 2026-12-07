@@ -271,11 +271,11 @@ async def _envios(db) -> dict[str, ThreemaEnvio]:
 
 
 @pytest.mark.asyncio
-async def test_sincronizar_cria_as_62_linhas_sem_semear(db):
+async def test_sincronizar_cria_as_63_linhas_sem_semear(db):
     resumo = await threema_envios.sincronizar(db)
     assert resumo == {"novos": len(ENVIOS), "atualizados": 0, "descontinuados": 0}
     linhas = await _envios(db)
-    assert len(linhas) == len(ENVIOS) == 62
+    assert len(linhas) == len(ENVIOS) == 63
     for d in ENVIOS:
         r = linhas[d.chave]
         assert (r.painel, r.nome, r.descricao) == (d.painel, d.nome, d.descricao)

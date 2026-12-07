@@ -43,6 +43,8 @@ _MIGRATION_MODELOS = _VERSOES / "0491_flex_modelos_shopee.py"
 _MIGRATION_TAG_CONTA = _VERSOES / "0558_flex_tag_conta.py"
 # 0560 (03/12/2026, M-373): o pedido Flex sem a lista fixa de tags.
 _MIGRATION_PEDIDO_TAG = _VERSOES / "0560_flex_pedido_tag.py"
+# 0588 (07/12/2026): os anúncios que venderam o pedido Flex.
+_MIGRATION_PEDIDO_ANUNCIOS = _VERSOES / "0588_flex_pedido_anuncios.py"
 TABELAS = [
     "flex_ajuste",  # 0474: os ajustes da tela (editados por pessoas)
     "flex_anuncio_estado",
@@ -161,6 +163,8 @@ async def test_migration_bate_com_o_model_e_o_downgrade_desfaz(db: AsyncSession)
         "0560_flex_pedido_tag",
         "0559_consorcio_banco",
     )
+    pedido_anuncios = _carregar(_MIGRATION_PEDIDO_ANUNCIOS)
+    assert pedido_anuncios.revision == "0588_flex_pedido_anuncios"
 
     await db.execute(text(f'DROP SCHEMA IF EXISTS "{rascunho}" CASCADE'))
     await db.execute(text(f'CREATE SCHEMA "{rascunho}"'))
@@ -177,8 +181,20 @@ async def test_migration_bate_com_o_model_e_o_downgrade_desfaz(db: AsyncSession)
             # a 0474 cria a flex_ajuste, a 0475 põe nela os kits, a 0477
             # as contas, a 0481 o "Aprovar sozinho" e o "desligado à mão" e
             # a 0491 a lista inteira de variações da Shopee; a 0558 cria as duas
-            # da tag por conta; a 0560 tira a lista fixa do pedido.
-            ordem = [mod, origem, ajuste, kits, contas, aprovar, modelos, tag_conta, pedido_tag]
+            # da tag por conta; a 0560 tira a lista fixa do pedido; a 0588 guarda
+            # os anúncios que venderam o pedido.
+            ordem = [
+                mod,
+                origem,
+                ajuste,
+                kits,
+                contas,
+                aprovar,
+                modelos,
+                tag_conta,
+                pedido_tag,
+                pedido_anuncios,
+            ]
             for m in ordem if passo == "upgrade" else list(reversed(ordem)):
                 getattr(m, passo)()
 
@@ -191,6 +207,7 @@ async def test_migration_bate_com_o_model_e_o_downgrade_desfaz(db: AsyncSession)
     modelos.SCHEMA = rascunho
     tag_conta.SCHEMA = rascunho
     pedido_tag.SCHEMA = rascunho
+    pedido_anuncios.SCHEMA = rascunho
     try:
         conn = await db.connection()
         await conn.run_sync(_rodar, "upgrade")
@@ -240,6 +257,8 @@ async def test_migration_bate_com_o_model_e_o_downgrade_desfaz(db: AsyncSession)
         assert cols[("logistica", "envio_flex")][3:5] == ("YES", None)
         assert cols[("logistica", "envio_tipo")][3:5] == ("YES", None)
         assert cols[("flex_pedido", "no_sp")][3:5] == ("NO", "false")
+        # 0588: os anúncios do pedido nascem vazios (o pedido antigo não foi lido).
+        assert cols[("flex_pedido", "anuncios")][2:5] == ("_text", "YES", None)
         assert cols[("flex_log", "id")][5] == "YES"  # identity
         # 0385: a origem nasce vazia e sem default (o motor pergunta de novo).
         assert cols[("flex_conta", "origem_cep")][2:5] == ("text", "YES", None)

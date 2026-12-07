@@ -4,6 +4,8 @@
 // - Certificado: só o nome, centralizado (Inmetro, Anatel, Anvisa, Isento;
 //   vazio = "—" cinza); clicar abre as caixas Inmetro / Anatel / Anvisa /
 //   Isento, uma por vez; desmarcar tudo deixa vazio; grava em minúsculas.
+//   M-603 (07/12/2026): o Isento sai do menu (só Inmetro / Anatel / Anvisa);
+//   um valor antigo 'isento' ainda aparece escrito na célula.
 // - Situação oficial: só órgão + situação; manual = em branco; cadastro
 //   editado = a situação da fonte; sem "Ver" (clicar no texto abre a janela);
 //   "não localizado" e "observações" viram selos curtos com o texto no title.
@@ -172,13 +174,15 @@ async function run() {
       'a célula é centralizada e o nome é um botão para quem edita')
     assert.equal(s.rotuloCertificado(' ANVISA '), 'Anvisa')
     assert.equal(s.rotuloCertificado(''), '')
-    // O menu: caixas nesta ordem, só a do valor atual marcada.
+    // O menu: caixas nesta ordem, só a do valor atual marcada. M-603: sem Isento.
     const ini = html.indexOf('data-menu-certificado')
     const menu = html.slice(ini, html.indexOf('</div>', ini))
     assert.deepEqual(
       [...menu.matchAll(/<input[^>]*data-campo="certificado-(\w+)"[^>]*>\s*(\w+)/g)].map((m) => [m[1], m[2], /\schecked(\s|>|=)/.test(m[0])]),
-      [['inmetro', 'Inmetro', true], ['anatel', 'Anatel', false], ['anvisa', 'Anvisa', false], ['isento', 'Isento', false]],
+      [['inmetro', 'Inmetro', true], ['anatel', 'Anatel', false], ['anvisa', 'Anvisa', false]],
     )
+    assert.doesNotMatch(menu, /Isento|certificado-isento/, 'M-603: o menu não oferece Isento')
+    assert.deepEqual(s.CERT_OPTIONS.map((o) => o.valor), ['inmetro', 'anatel', 'anvisa'])
     // Cartão do celular também mostra o nome.
     assert.match(html, /<span class="rounded-md bg-muted px-2 py-1 text-xs">Anvisa<\/span>/)
     assert.doesNotMatch(html, /<dt class="text-muted-foreground">Início<\/dt>/, 'Início saiu do cartão do celular')
@@ -217,11 +221,11 @@ async function run() {
     calls.find(c => c.url.endsWith('/inmetro/status')).resolve(null)
     await loading
     // Escolher o que já está: nada a salvar.
-    current.certificado = 'isento'
+    current.certificado = 'inmetro'
     calls.length = 0
-    s.escolherCertificado(current, 'isento', true)
+    s.escolherCertificado(current, 'inmetro', true)
     s.escolherCertificado(current, 'anatel', false)
-    assert.equal(current.certificado, 'isento')
+    assert.equal(current.certificado, 'inmetro')
     loading = s.load()
     await settle()
     assert.equal(calls.length, 3, 'nenhum PATCH, só a releitura')

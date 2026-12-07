@@ -25,6 +25,11 @@ CREATE TABLE IF NOT EXISTS ingest_runs (
  kind TEXT NOT NULL, started_at TEXT NOT NULL, finished_at TEXT, state TEXT,
  reads INTEGER NOT NULL, observed INTEGER NOT NULL, added INTEGER NOT NULL,
  date_from TEXT, date_to TEXT);
+CREATE TABLE IF NOT EXISTS ingest_own_since (
+ channel TEXT NOT NULL, store TEXT NOT NULL, since TEXT NOT NULL, set_at TEXT NOT NULL,
+ PRIMARY KEY(channel,store));
+CREATE INDEX IF NOT EXISTS documents_order_external_id
+ ON documents(json_extract(data,'$.external_id')) WHERE kind='order';
 """
 COMMANDS = {"ingest.account.set"}
 OVERLAP = timedelta(minutes=15)
@@ -66,9 +71,15 @@ CANCELLED = {"CANCELLED", "CANCELED"}
 # the copy ends with Bling. The accounts are bling_copy_order_probe.STORES, by Bling store code.
 copied = bling_copy_order_probe.copied
 VERIFY_CANCELLATION = 83962
+SWITCH_ENV = "ERP_ALLOW_AUTHORITY_SWITCH"
+# How far back the switch may reach for sales (set_authority's `since`): the freeze of Bling's
+# order entry comes a few hours before the switch, not days.
+SINCE_LIMIT = timedelta(hours=24)
 PROMOTION_REFUSALS = {
     "cancelled": "Pedido cancelado na conta.",
     "bling_copy": "Lido pela cópia do Bling: vira pedido próprio só com o app da conta autorizado.",
+    "store_ships": "A plataforma envia esta venda do estoque dela (Full/FBA): não vira pedido "
+    "próprio sozinha.",
     "not_open": "A conta ainda não liberou este pedido para envio.",
     "cart_waiting": "Carrinho ainda em leitura: aguarde a próxima rodada.",
     "no_items": "Pedido sem itens.",
@@ -91,6 +102,14 @@ def _iso(value):
 
 def _when(value):
     return datetime.fromisoformat(value) if value else None
+
+
+def _utc(value):
+    """A moment (text or datetime) with its zone; one without a zone is taken as UTC."""
+    moment = _when(value) if isinstance(value, str) else value
+    if moment is None:
+        return None
+    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
 
 
 def apply(erp, db, p):
@@ -371,6 +390,30 @@ def _is_cancelled(order):
     return str(order.get("status") or "").upper() in CANCELLED
 
 
+# Who ships (07/12/2026, Marco: "venda Full/FBA não foi examinada, veja isso"). A sale the
+# marketplace ships from the stock it keeps (Mercado Livre Full, Amazon FBA, Shopee and TikTok
+# fulfilment) never leaves our deposit, so it never becomes an own order by itself: created like
+# the others it would reserve and take out pieces we still have. That day no active account sold
+# this way (0 of 895 Amazon, 11.548 Shopee, 4.074 TikTok and 2.859 Mercado Livre sales read); a
+# person decides how such a sale is kept when the first one comes.
+SELLER_SHIPS = {None, "MERCHANT"}
+ML_STORE_SHIPS = {"fulfillment"}
+
+
+def store_ships(db, channel, store, key, orders):
+    """True when the marketplace itself ships this sale. Mercado Livre says it in the shipment
+    (its logistic type, kept as `carrier` by the shipment reading); the others in the order."""
+    if any(o.get("fulfilled_by") not in SELLER_SHIPS for o in orders):
+        return True
+    if channel != "ml":
+        return False
+    row = db.execute(
+        "SELECT data FROM store_tracking WHERE channel='ml' AND store=? AND number=?",
+        (store, key),
+    ).fetchone()
+    return bool(row) and str(json.loads(row["data"]).get("carrier") or "").lower() in ML_STORE_SHIPS
+
+
 def _settled(account, orders):
     """A cart is complete once the reading has moved past its newest order."""
     cursor = _when(account["cursor"])
@@ -497,6 +540,8 @@ def _unit_reasons(db, channel, store, account, key, unit):
 
         if ml_shipping.left(db, store, key):
             reasons.add("not_open")
+    if store_ships(db, channel, store, key, live):
+        reasons.add("store_ships")
     if charged(channel, store) and store_charges(db, channel, store, key, live) is None:
         reasons.add("total_unknown")
     if (live[0].get("pack_id") or live[0].get("cart_id")) and not _settled(account, orders):
@@ -542,8 +587,12 @@ def promotion_plan(db, channel, store):
 
 
 def sync_promoted(erp, channel, store):
-    """Cancelled at the store: Bling flags it for a person, and stock stays until they decide."""
-    from app.erp_local.bling_compat import _current_situation, _set_situation
+    """Cancelled at the store: Bling flags it (Verificar Cancelamento) and stock stays until someone
+    decides. With Bling that someone is DaVinci's Robô da Logística (aba Status: Verificar
+    Cancelamento → Cancelado, 44 orders in the 30 days up to 07/12/2026), which reads the situation
+    live; DaVinci's mirror learns of the flag by the notice, so the flag queues one, as every other
+    situation change does (07/12/2026: it queued none)."""
+    from app.erp_local.bling_compat import _current_situation, _set_situation, capture_events
 
     with erp.connection() as db:
         units = _units(db, channel, store)
@@ -558,10 +607,18 @@ def sync_promoted(erp, channel, store):
         if not unit or not any(_is_cancelled(order) for order in unit.values()):
             continue
         with erp.connection() as db:
-            if _current_situation(db, row) == VERIFY_CANCELLATION:
-                continue
             db.execute("BEGIN IMMEDIATE")
-            _set_situation(erp, db, row, VERIFY_CANCELLATION)
+            # Read again inside the write: DaVinci may have cancelled it since the list above.
+            now = db.execute("SELECT status FROM documents WHERE id=?", (row["id"],)).fetchone()
+            if (
+                now is None
+                or now["status"] not in ("draft", "reserved")
+                or _current_situation(db, row) == VERIFY_CANCELLATION
+            ):
+                db.rollback()
+                continue
+            _set_situation(erp, db, row, VERIFY_CANCELLATION, note="Cancelado na loja")
+            capture_events(erp, db, "order.compat_situation", {"id": row["id"]}, None)
             db.commit()
         flagged.append(row["id"])
     return {"flagged": flagged}
@@ -576,6 +633,14 @@ def service_round(erp, channel, store, provider, *, reader=None, now=None):
     report["lookback"] = run_lookback(erp, channel, store, provider, now=now)
     if reader is not None:
         report["recipients"] = recipient_capture.read_due(erp, channel, store, reader, now=now)
+    try:
+        orders = promote_due(erp, channel, store)
+    except (ERPError, ValueError, KeyError, TypeError) as error:
+        # Creating orders never stops the reading or the cancellation check of the account.
+        code = getattr(error, "code", type(error).__name__)
+        orders = {"created": [], "waiting": {}, "error": code}
+    if orders is not None:
+        report["orders"] = orders
     report["status"] = sync_promoted(erp, channel, store)
     return report
 
@@ -646,17 +711,136 @@ def ssh_provider(platform, alias="davinci-prod"):
     return read
 
 
-def set_authority(erp, channel, store, authority):
-    """The store's orders become ours only on purpose: this also needs the server's switch."""
+def set_authority(erp, channel, store, authority, *, since=None, now=None):
+    """The store's orders become ours only on purpose: this also needs the server's switch.
+
+    `since` (a moment, default now) is from when the account's sales are born here (promote_due).
+    On the switch day pass the moment Bling's order entry was frozen: a sale made between the
+    freeze and this call is in neither Bling nor the copy of the open orders. Going back to
+    `bling` forgets the moment."""
     import os
 
-    if os.environ.get("ERP_ALLOW_AUTHORITY_SWITCH") != "1":
+    if os.environ.get(SWITCH_ENV) != "1":
         raise ERPError(
             "ingest_authority_closed", "A troca de autoridade segue fechada neste ambiente.", 409
         )
     if authority not in {"bling", "own"}:
         raise ERPError("ingest_authority", "Escolha Bling ou ERP próprio.")
+    now = _utc(now) or datetime.now(UTC)
+    moment = _utc(since) or now
+    if authority == "own" and not now - SINCE_LIMIT <= moment <= now:
+        raise ERPError(
+            "ingest_since",
+            "O início das vendas da conta tem de estar nas últimas 24 horas e não no futuro.",
+        )
+    with erp.connection() as db:
+        _account(db, channel, store)
     _save(erp, channel, store, authority=authority)
+    with erp.connection() as db:
+        if authority == "own":
+            db.execute(
+                "INSERT INTO ingest_own_since VALUES (?,?,?,?) ON CONFLICT(channel,store) "
+                "DO UPDATE SET since=excluded.since,set_at=excluded.set_at",
+                (channel, store, moment.isoformat(), erp.now()),
+            )
+        else:
+            db.execute("DELETE FROM ingest_own_since WHERE channel=? AND store=?", (channel, store))
+
+
+def own_since(db, channel, store):
+    """The moment from which the account's sales are born here, or None (never switched by
+    set_authority: nothing is created by itself)."""
+    row = db.execute(
+        "SELECT since FROM ingest_own_since WHERE channel=? AND store=?", (channel, store)
+    ).fetchone()
+    return _utc(row[0]) if row else None
+
+
+def sale_depot(db, channel, store):
+    """The depot the account's listings sell from (the most used in its links), else geral."""
+    row = db.execute(
+        "SELECT depot,count(*) n FROM stock_routes WHERE channel=? AND store=? "
+        "AND depot IS NOT NULL GROUP BY depot ORDER BY n DESC LIMIT 1",
+        (channel, store),
+    ).fetchone()
+    return row[0] if row else "geral"
+
+
+def _has_order(db, channel, store, key, unit):
+    """This sale is already an order here: under this account, or under any other name (the
+    copy of the open orders made on the switch day keeps Bling's store when it does not know the
+    account), by the sale's number or the number of any order of its cart."""
+    from app.erp_local.core import dumps
+
+    if db.execute(
+        "SELECT 1 FROM documents WHERE external_key=?", (dumps([channel, store, str(key)]),)
+    ).fetchone():
+        return True
+    numbers = sorted({str(key), *(str(e) for e in unit)})
+    marks = ",".join("?" * len(numbers))
+    return bool(
+        db.execute(
+            "SELECT 1 FROM documents WHERE kind='order' "  # noqa: S608
+            f"AND json_extract(data,'$.external_id') IN ({marks}) LIMIT 1",
+            numbers,
+        ).fetchone()
+    )
+
+
+def promote_due(erp, channel, store):
+    """The production step of the switch: each sale of a switched account becomes an own order
+    by itself, as Bling imports them today (until 07/12/2026 only the homologation did it, on a
+    copy: homolog.auto_import).
+
+    It does nothing, and answers None, unless the three locks are open: the server's switch
+    (ERP_ALLOW_AUTHORITY_SWITCH=1), the account in authority `own` with the reception on, and the
+    moment set_authority recorded for it. A sale becomes an order when the store shows it open for
+    shipping (OPEN_STATUS), it was made at or after that moment and it is not an order here yet.
+    The rest is `promote`'s own review (items linked exactly, buyer kept, freight and coupon read):
+    what it refuses waits for the next round, counted by reason. Sales made before the moment are
+    the ones the switch-day copy brings from Bling (cutover.import_open_orders).
+
+    The order is born Em aberto and DaVinci learns of it by the notice order.import queues. With
+    the engines "pelos pedidos" on, it does not touch the stock (pedido_estoque): the engine
+    reserves once DaVinci has it in the mirror."""
+    import os
+    from collections import Counter
+
+    if os.environ.get(SWITCH_ENV) != "1":
+        return None
+    with erp.connection() as db:
+        account = _account(db, channel, store)
+        if account["authority"] != "own" or not account["enabled"]:
+            return None
+        since = own_since(db, channel, store)
+        if since is None:
+            return {"created": [], "waiting": {"sem_inicio": 1}}
+        allowed = OPEN_STATUS.get(channel) or set()
+        depot = sale_depot(db, channel, store)
+        due, waiting = [], Counter()
+        for key, unit in _units(db, channel, store).items():
+            orders = list(unit.values())
+            try:
+                made = min(_utc(o.get("created_at")) for o in orders)
+            except (TypeError, ValueError):  # a sale without its date: never guessed
+                waiting["leitura_estranha"] += 1
+                continue
+            live = [o for o in orders if not _is_cancelled(o)]
+            if made < since or not live:
+                continue
+            if any(str(o.get("status") or "").upper() not in allowed for o in live):
+                continue  # not paid yet, or already shipped: nothing to create now
+            if not _has_order(db, channel, store, key, unit):
+                due.append(key)
+    created = []
+    for key in due:
+        try:
+            created.append(promote(erp, channel, store, key, depot=depot)["id"])
+        except ERPError as error:
+            waiting[error.code] += 1
+        except (ValueError, KeyError, TypeError):
+            waiting["leitura_estranha"] += 1
+    return {"created": created, "waiting": dict(waiting)}
 
 
 def promote(erp, channel, store, external, *, depot):

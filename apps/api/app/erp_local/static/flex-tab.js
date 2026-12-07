@@ -342,7 +342,7 @@ function fxRegras(){
  out.push(['Só nas ','contas prontas',`: Shopee com a Entrega Direta ligada na conta; Mercado Livre com a saída do Flex em ${cidade}.`]);
  out.push(c.shopee_escrita?['','Shopee em promoção',' não deixa mudar o envio: tire o anúncio da promoção e aprove de novo.']:['Na ','Shopee',' o sistema só confere: ligar e desligar é à mão no Seller Center.']);
  out.push(['',c.kits?'Kits entram':'Kits não entram',(c.kits?` só com tudo no .${lote} (vale o kit .${lote} do Bling, com o estoque da peça mais escassa)`:'')+(c.max_anuncios_por_familia>0?`. No máximo ${c.max_anuncios_por_familia} anúncio(s) com Flex por família.`:'. Sem limite de anúncios por família.')]);
- out.push(['Confere sozinho a cada ',`${c.intervalo_min} min`,` (ou no Sincronizar Flex)${c.pode_escrever?`, até ${c.teto_escritas_por_rodada} anúncios por vez`:''}.`]);
+ out.push(['Confere sozinho a cada ',`${c.intervalo_min} min`,` (ou no Sincronizar Flex)${c.pode_escrever?`, desligando o que for preciso e ligando até ${c.teto_escritas_por_rodada} anúncios por vez`:''}.`]);
  return out;
 }
 function fxVazio(){

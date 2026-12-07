@@ -1841,22 +1841,33 @@ async def _chats_duoke_da_avaliacao(
 
 
 def _devido_do_nao_pago(aut: Any, regra: Any, criado: datetime) -> datetime:
-    """Quando sai a do não pago: a criação mais o atraso da regra. O brinde de 20 h
-    (`antes_da_noite`, 09/11/2026) que cairia de madrugada espera a abertura da manhã
-    se ela vier antes do cancelamento da plataforma; senão, volta para a véspera. O
-    lembrete de 3 h (`antes_da_noite_desde`, 10/11/2026) que passaria das 21h sai antes
-    de fechar se o pedido já tiver 1 h; senão, espera a manhã."""
+    """Quando sai a do não pago: a criação mais o atraso da regra. Fora do horário da regra:
+
+    - `antes_da_noite` (09/11/2026, o brinde com atraso longo): se esperar a abertura da
+      manhã passaria do cancelamento da plataforma, volta para a véspera;
+    - `antes_da_noite_desde` (10/11/2026, o lembrete; desde 07/12/2026 a oferta do brinde,
+      que voltou para as 3 h): o que passaria das 21h sai antes de fechar se o pedido já
+      tiver 1 h E isso for mais perto do combinado do que a abertura (o atraso longo que
+      vence às 6h segue esperando as 9h, não volta 9 h para trás); senão, espera a manhã.
+
+    O que espera a manhã devolve o `devido` cru: quem o leva para a abertura é a decisão."""
     devido = criado + timedelta(minutes=regra.atraso_min)
     janela = cat.janela_da_regra(regra, aut)
     if not janela:
         return devido
-    if aut.antes_da_noite:
-        if cat.ajustar_janela(devido, *janela) > criado + cat.ULTIMA_HORA_NAO_PAGO:
-            devido = cat.devido_antes_da_noite(devido, janela)
-    elif aut.antes_da_noite_desde is not None:
-        antes = cat.devido_antes_da_noite(devido, janela)
-        if antes < devido and antes >= criado + aut.antes_da_noite_desde:
-            devido = antes
+    abre = cat.ajustar_janela(devido, *janela)
+    if abre == devido:
+        return devido
+    antes = cat.devido_antes_da_noite(devido, janela)
+    if aut.antes_da_noite and abre > criado + cat.ULTIMA_HORA_NAO_PAGO:
+        return antes
+    if (
+        aut.antes_da_noite_desde is not None
+        and antes < devido
+        and antes >= criado + aut.antes_da_noite_desde
+        and devido - antes <= abre - devido
+    ):
+        return antes
     return devido
 
 

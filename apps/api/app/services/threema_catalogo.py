@@ -19,8 +19,8 @@ São 60 envios (levantamento de 17–18/11/2026, `docs` da tarefa 16):
   pausado, e 72, o robô do Tuta fora do cron).
 
 Depois do levantamento: a cobrança da Tabela de Preços › Tarefas (M-220,
-01/12/2026), e a Conferência do TikTok (M-435, 04/12/2026), do servidor, que já nascem
-lendo o Cadastro (62 envios).
+01/12/2026), a Conferência do TikTok (M-435, 04/12/2026) e o pedido Flex sem peça
+no local (07/12/2026), do servidor, que já nascem lendo o Cadastro (63 envios).
 
 As chaves são CONSTANTES (`K.LOGISTICA_VIGIA_AUTOMACAO`): um erro de digitação
 vira erro no import (AttributeError), nunca um KeyError engolido num aviso.
@@ -81,6 +81,7 @@ class K:
     LOGISTICA_CORREIOS_GRAVE = "logistica.correios_grave"
     LOGISTICA_VIGIA_AUTOMACAO = "logistica.vigia_automacao"
     LOGISTICA_LOJA_MUDA = "logistica.loja_muda"
+    LOGISTICA_FLEX_SEM_SP = "logistica.flex_sem_sp"
     # Devoluções
     DEVOLUCOES_PACOTE_VOLTA_GRAVE = "devolucoes.pacote_volta_grave"
     DEVOLUCOES_PRAZO_CONTESTACAO = "devolucoes.prazo_contestacao"
@@ -325,6 +326,17 @@ def _servidor() -> list[EnvioDef]:
             "evento", "no 30º minuto seguido sem resposta", "servidor", "logistica",
             L(envs=("shipment_muda_threema_recipients", "threema_recipients")), fatia="F1",
             migrado=True,
+        ),
+        E(
+            # 07/12/2026 (pedido 26120798GXWGPP): o sino sozinho não bastou.
+            K.LOGISTICA_FLEX_SEM_SP, "Logística", "Flex", "Flex: pedido sem peça no local",
+            "Pedido Flex (ML ou Shopee) que vendeu sem peça no local de saída (o .sp não "
+            "cobre): loja, pedido, SKU, porquê, prazo e o que decidir — enviar de outro "
+            "estoque ou cancelar. O Flex do anúncio é desligado na hora. Uma vez por pedido.",
+            "evento", "na passada do robô de prioridade (minutos ímpares)", "servidor",
+            "logistica",
+            L(envs=("nf_sem_estoque_threema_recipients",), grupo=G_ESTOQUE_NF), fatia="F1",
+            leitura="perm:logistica:view", migrado=True,
         ),
         # ── Devoluções ─────────────────────────────────────────────────────
         E(
