@@ -401,8 +401,8 @@ async def test_destino_entre_os_marcados_nada_transfere(client, db, auth_as, cen
 
 async def test_uso_que_mudou_desde_a_janela_recusa(client, db, auth_as, cena):
     """A janela mostrou "1 produto"; entrou outro antes do Excluir: recusada (o número da janela
-    e o da exclusão são o mesmo) e nada é transferido. Sem a janela (vistos vazio), a em uso não
-    transfere; a sem uso sai como no DELETE de hoje."""
+    e o da exclusão são o mesmo) e nada é transferido. Sem a janela (vistos vazio), nada sai: a
+    em uso não transfere e a sem uso não sai sem a confirmação de hoje (revisão)."""
     auth_as(cena["admin"])
     f = cena["folhas"]
     conf = await _conferir(client, f["teste C"])
@@ -419,11 +419,41 @@ async def test_uso_que_mudou_desde_a_janela_recusa(client, db, auth_as, cena):
         "O uso mudou desde a conferência (agora: 2 produtos). Abra a janela de novo."
     )
     r = await _lote(client, [f["teste C"], f["teste D"]], f["teste E"], {})
-    assert r["excluidos"] == [str(f["teste D"].id)]
-    assert (
-        r["recusados"][0]["motivo"] == "Confira o uso antes de transferir: abra a janela de novo."
-    )
+    assert r["excluidos"] == []
+    assert {x["id"]: x["motivo"] for x in r["recusados"]} == {
+        str(f["teste C"].id): "Confira o uso antes de transferir: abra a janela de novo.",
+        str(f["teste D"].id): "Confira antes de excluir: abra a janela de novo.",
+    }
     assert await _segmento_de(db, PricingProduct, cena["p1"].id) == f["teste C"].id
+    assert await _filhas(db, cena["raizes"]["Celular"]) == CELULAR
+
+
+async def test_sem_uso_que_a_janela_nao_conferiu_nao_sai(client, db, auth_as, cena):
+    """A janela mostrou o detalhe de D, mas a consulta de "regular" (sem uso, a 1ª: as outras
+    andariam uma posição) não deu: ela vai marcada e listada, sem ir em `confirmados`. A
+    confirmação de hoje dela (as colunas que andam) não foi mostrada: recusada e nada anda; D, que a
+    janela conferiu, sai."""
+    auth_as(cena["admin"])
+    f = cena["folhas"]
+    conf = await _conferir(client, f["teste D"])
+    vistos = {i: d["texto"] for i, d in conf["detalhes"].items()}
+    r = await _lote(client, [f["regular"], f["teste D"]], None, vistos)
+    assert r["excluidos"] == [str(f["teste D"].id)]
+    assert r["recusados"] == [
+        {
+            "id": str(f["regular"].id),
+            "nome": "Celular › regular",
+            "motivo": "Confira antes de excluir: abra a janela de novo.",
+        }
+    ]
+    assert await _filhas(db, cena["raizes"]["Celular"]) == [
+        "regular",
+        "robusto",
+        "teste C",
+        "teste E",
+    ]
+    c = await _conta(db, cena["conta"].id)
+    assert (c.margin1, c.margin2) == (D("0.31"), D("0.32"))
 
 
 async def test_produto_inativo_conta_como_hoje(client, db, auth_as, cena):
@@ -482,7 +512,9 @@ async def test_lote_com_inexistentes_e_validas(client, db, auth_as, cena):
         str(f["teste C"].id),
         str(f["frasqueira"].id),
     ]
-    r = await client.post(LOTE, json={"ids": ids})
+    conf = await client.post(LOTE, json={"ids": ids, "so_conferir": True})
+    vistos = {i: d["texto"] for i, d in conf.json()["detalhes"].items()}
+    r = await client.post(LOTE, json={"ids": ids, "confirmados": list(vistos), "vistos": vistos})
     assert r.status_code == 200, r.text
     r = r.json()
     assert sorted(r["excluidos"]) == sorted([str(f["teste D"].id), str(f["frasqueira"].id)])

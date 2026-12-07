@@ -23,8 +23,9 @@ transferir") e responde no contrato da peça:
   em uso sem nenhuma outra ativa no centro, posições antigas repetidas) volta recusada com a frase
   de hoje;
 - exclusão, cada id sozinho (sai inteiro ou não sai; a recusa de um não para os outros):
-  * sem uso: sai (com a confirmação de hoje; o destino não vale para ela: os produtos da tela
-    Produtos e o que o Estoque guarda dela ficam sem categoria, como hoje);
+  * sem uso: sai (com a confirmação de hoje, que só vale se a janela mostrou o detalhe dela —
+    a que a janela não conseguiu conferir é recusada; o destino não vale para ela: os produtos da
+    tela Produtos e o que o Estoque guarda dela ficam sem categoria, como hoje);
   * em uso + destino: transfere como hoje e sai — destino de outro centro, inativo, inexistente ou
     ela mesma: recusada com a frase de hoje ("Escolha outra categoria de venda ativa de …");
   * em uso + "Não transferir": recusada, "em uso: N produtos";
@@ -228,6 +229,14 @@ async def excluir_varias(session: AsyncSession, body: LoteVendaIn) -> dict[str, 
                 f"O uso mudou desde a conferência (agora: {agora}). Abra a janela de novo.",
             )
         if not uso.em_uso:
+            if not body.confirmado(id_):
+                # A confirmação de hoje da lixeira (os avisos e, na do meio, as colunas que andam e
+                # a margem/frete que somem) só vale para a que a janela mostrou: a que a janela
+                # não conseguiu conferir não sai.
+                raise _recusa(
+                    "categoria_venda_sem_conferencia",
+                    "Confira antes de excluir: abra a janela de novo.",
+                )
             await excluir_uma(session, seg.id, None)
             return
         if destino_id is None:
