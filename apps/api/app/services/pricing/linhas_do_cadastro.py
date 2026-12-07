@@ -493,6 +493,10 @@ class LinhaHoje:
     # M-584 item 3: quando a linha nasceu (created_at) — no empate, fica a mais antiga. Fora da
     # comparação: nunca muda, e a linha nova do plano não tem.
     criada_em: datetime | None = field(default=None, compare=False)
+    # M-584 item 9: a linha foi desativada pela junção da M-584 (o Histórico do sistema tem
+    # "juntada em … (Produto modelo saiu da regra)" nela). Só essa conta no desempate da volta: com
+    # a chave nunca ligada, nenhuma linha tem a marca e o casamento é o de sempre.
+    juntada: bool = field(default=False, compare=False)
 
     @property
     def codigos(self) -> frozenset[str]:
@@ -770,8 +774,9 @@ def planejar(
     por_id = {linha.id: linha for linha in ativas}
     pares: list[tuple] = []
     comuns: dict[tuple[UUID, int], int] = {}
-    # M-584 item 9 (a volta): a linha empatada entre grupos fica com o que NÃO tem linha inativa
-    # esperando por ele (a que saiu volta com o mesmo id, `_reativar`). Só no acerto (`reativar`).
+    # M-584 item 9 (a volta): a linha empatada entre grupos fica com o que NÃO tem linha juntada
+    # pela M-584 esperando por ele (a que saiu volta com o mesmo id, `_reativar`). Só no acerto
+    # (`reativar`) e só com linha marcada `juntada` — sem ela (chave nunca ligada), como antes.
     dona_inativa = _grupos_com_dona_inativa(resultado, linhas) if reativar else set()
     for gi, g in enumerate(resultado.grupos):
         contagem: Counter = Counter()
@@ -824,7 +829,7 @@ def planejar(
                 seguras[i].append(f"{numero} ({motivo})")
     # M-584 item 4: as linhas que ficam com os grupos (para saber se os códigos da linha sem
     # grupo já estão numa linha que fica).
-    ficam = _indices_das_que_ficam(plano.mudancas) if juntar else {}
+    ficam = _codigos_das_que_ficam(plano.mudancas) if juntar else {}
     for linha in sorted(ativas, key=lambda x: str(x.id)):
         if linha.id in grupo_da_linha:
             continue
@@ -879,10 +884,12 @@ def planejar(
 
 
 def _grupos_com_dona_inativa(resultado: Resultado, linhas: Sequence[LinhaHoje]) -> set[int]:
-    """Os grupos (índice) com número numa linha INATIVA do mesmo departamento (pelo mesmo corte)."""
+    """Os grupos (índice) com número numa linha INATIVA juntada pela M-584 (`juntada`), do mesmo
+    departamento (pelo mesmo corte). Inativa por outro motivo (a carga da M-526, sem códigos…) não
+    conta: o empate fica como sempre foi."""
     por_dept: dict[str, list[tuple[str, frozenset[str]]]] = defaultdict(list)
     for x in linhas:
-        if not x.ativa and x.departamento in DEPARTAMENTOS:
+        if not x.ativa and x.juntada and x.departamento in DEPARTAMENTOS:
             por_dept[x.departamento or ""].append((str(x.id), x.codigos))
     if not por_dept:
         return set()
@@ -899,14 +906,15 @@ def _antiguidade(linha: LinhaHoje) -> tuple:
     return (linha.criada_em is None, linha.criada_em)
 
 
-def _indices_das_que_ficam(mudancas: Sequence[Mudanca]) -> dict[str, IndiceLinhas]:
-    """Por departamento, as linhas que ficam com um grupo (reaproveitada, reativada ou nova), com
-    os códigos de depois."""
-    por_dept: dict[str, list[tuple[str, frozenset[str]]]] = defaultdict(list)
+def _codigos_das_que_ficam(mudancas: Sequence[Mudanca]) -> dict[str, dict[str, list[str]]]:
+    """Por departamento, código (o texto do sku depois) → as linhas que ficam com um grupo
+    (reaproveitada, reativada ou nova)."""
+    out: dict[str, dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
     for m in mudancas:
         if m.grupo is not None:
-            por_dept[m.departamento].append((m.chave, frozenset(pecas_da_linha(m.valor("sku")))))
-    return {d: IndiceLinhas(d, ls) for d, ls in por_dept.items()}
+            for c in pecas_da_linha(m.valor("sku")):
+                out[m.departamento][c].append(m.chave)
+    return out
 
 
 def _sem_grupo_juntando(
@@ -919,15 +927,17 @@ def _sem_grupo_juntando(
     """M-584 item 4: a linha sem grupo. Todos os códigos dela numa linha que fica → desativada,
     MESMO protegida (juntada; guarda os códigos). Algum código fora: protegida fica só com esses
     (REDUZIR, pendência); sem proteção, desativada. Nenhum código numa linha que fica: como antes
-    (protegida fica, PROTEGIDA; sem proteção, desativada). O código é "de uma linha que fica" pelo
-    mesmo corte do casamento (`IndiceLinhas.numeros`) ou, no Celular, por ser o Composto "Kit N"
-    do aparelho de uma linha que fica (vai para o cost_kitN dela)."""
-    idx = ficam.get(linha.departamento or "")
+    (protegida fica, PROTEGIDA; sem proteção, desativada). O código é "de uma linha que fica" se
+    está LITERALMENTE no sku dela, ou se é número de um grupo (ou, no Celular, o Composto "Kit N"
+    do aparelho, que vai para o cost_kitN dela) — pelo `plano.depois`. Nunca pelo corte do código
+    base: "uaf001m1.2l" fora do cadastro não é da linha "uaf001m1.4l" (o anúncio do pote de 2,5 L
+    receberia o preço do de 4 L); a linha fica protegida, como antes."""
+    idx = ficam.get(linha.departamento or "", {})
     chaves_grupo = {m.chave for m in plano.mudancas if m.grupo is not None}
     destinos: Counter = Counter()
     sobram: list[str] = []
     for c in sorted(linha.codigos, key=ordem_natural):
-        achadas = idx.numeros(c) if idx is not None else []
+        achadas = list(idx.get(c, ()))
         if not achadas and plano.depois.get(c) in chaves_grupo:
             achadas = [plano.depois[c]]
         if achadas:
@@ -954,37 +964,103 @@ def _sem_grupo_juntando(
 
 
 def _conferir_duas_linhas(plano: Plano) -> None:
-    """M-584 item 6: nenhum código em duas linhas ativas no fim. A reduzida perde o código que
-    outra linha (não reduzida) também tem — vazia, é desativada; o que sobra (linha segura,
-    protegida, duas reduzidas) vira aviso. Cada volta tira ao menos um código de uma reduzida:
-    termina."""
-    while True:
-        achado = None
-        for (_, codigo), ms in sorted(_linhas_de_cada_codigo(plano).items()):
-            outras = [m for m in ms if m.acao != REDUZIR]
-            if len(ms) > 1 and outras and len(outras) < len(ms):
-                achado = codigo, ms, outras[0]
-                break
-        if achado is None:
-            break
-        codigo, ms, outra = achado
-        for m in ms:
-            if m.acao != REDUZIR:
-                continue
-            resto = [c for c in pecas_da_linha(m.valor("sku")) if c != codigo]
-            if resto:
-                m.novos["sku"] = ",".join(resto)
-            else:
-                m.acao = DESATIVAR
-                m.novos = {"is_active": False}
-            if outra.chave not in m.juntada_em:
-                m.juntada_em.append(outra.chave)
+    """M-584 item 6: nenhum código em duas linhas ativas no fim — fica só na do grupo dele. A
+    reduzida perde o código que outra linha (não reduzida) também tem (vazia, é desativada); a
+    SEGURADA (Insumos, sem Centro de custo) perde o que a linha de um grupo tem (vira reduzida,
+    nunca vazia). A reduzida cujo sku novo bateria na chave única (user_id, sku, department) com
+    outra linha volta a ser como era (protegida/segurada, com aviso) — senão o acerto inteiro
+    pararia. O que sobra (protegida, duas reduzidas) vira aviso. Termina: cada volta tira um código
+    de uma linha que nunca ganha código, ou devolve de vez uma reduzida (`voltou`)."""
+    era = {m.chave: m.acao for m in plano.mudancas}
+    voltou: set[str] = set()
+    while _tirar_um_codigo_repetido(plano, voltou) or _desfazer_reduzida_que_bate(
+        plano, era, voltou
+    ):
+        pass
     for (dept, codigo), ms in sorted(_linhas_de_cada_codigo(plano).items()):
         if len(ms) > 1:
             plano.avisos.append(
                 f"{P_DUAS_LINHAS}: {codigo} ({dept}) — "
-                + " e ".join(f"{_rotulo_mudanca(m)} [{m.acao}]" for m in ms)
+                + " e ".join(f"{_rotulo_depois(m)} [{m.acao}]" for m in ms)
             )
+
+
+def _tirar_um_codigo_repetido(plano: Plano, voltou: Collection[str]) -> bool:
+    """O 1º código em duas linhas ativas que dá para tirar de alguma: fica na do grupo (ou na que
+    não é reduzida) e sai das outras. True se tirou."""
+    for (_, codigo), ms in sorted(_linhas_de_cada_codigo(plano).items()):
+        if len(ms) < 2:
+            continue
+        do_grupo = [m for m in ms if m.grupo is not None]
+        fixas = [m for m in ms if m.acao != REDUZIR]
+        fica = (do_grupo or fixas or [None])[0]
+        if fica is None:
+            continue
+        tirar = [
+            m
+            for m in ms
+            if m is not fica
+            and m.chave not in voltou
+            and (
+                m.acao == REDUZIR
+                or (m.acao == SEGURADA and do_grupo and len(pecas_da_linha(m.valor("sku"))) > 1)
+            )
+        ]
+        if not tirar:
+            continue
+        for m in tirar:
+            resto = [c for c in pecas_da_linha(m.valor("sku")) if c != codigo]
+            if resto:
+                m.acao = REDUZIR
+                m.novos = {"sku": ",".join(resto)}
+            else:
+                m.acao = DESATIVAR
+                m.novos = {"is_active": False}
+            if fica.chave not in m.juntada_em:
+                m.juntada_em.append(fica.chave)
+            if plano.depois.get(codigo) == m.chave:
+                plano.depois[codigo] = fica.chave
+        return True
+    return False
+
+
+def _desfazer_reduzida_que_bate(plano: Plano, era: Mapping[str, str], voltou: set[str]) -> bool:
+    """A 1ª reduzida cujo sku novo bate na chave única com outra linha (ativa ou não) volta a ser
+    como era, com aviso. True se devolveu uma."""
+    na_carga = {m.linha.id for m in plano.mudancas if m.linha is not None}
+    chaves: Counter = Counter(
+        (m.linha.user_id, m.valor("sku"), m.linha.department)
+        for m in plano.mudancas
+        if m.linha is not None and m.linha.department is not None
+    )
+    chaves.update(
+        (x.user_id, x.sku, x.department)
+        for x in plano.linhas
+        if x.id not in na_carga and x.department is not None
+    )
+    for m in sorted(plano.com(REDUZIR), key=lambda x: x.chave):
+        assert m.linha is not None
+        if m.chave in voltou or m.linha.department is None:
+            continue
+        novo = m.valor("sku")
+        if chaves[(m.linha.user_id, novo, m.linha.department)] < 2:
+            continue
+        m.acao = era[m.chave] if era[m.chave] in (PROTEGIDA, SEGURADA) else PROTEGIDA
+        m.novos = {}
+        m.juntada_em = []
+        voltou.add(m.chave)
+        plano.avisos.append(
+            f"{P_REDUZIDA_BATE}: {m.linha.rotulo} continua com todos os códigos — o sku {novo} "
+            "já é de outra linha do mesmo dono e departamento"
+        )
+        return True
+    return False
+
+
+def _rotulo_depois(m: Mudanca) -> str:
+    """A linha como fica (nome e sku depois)."""
+    nova = " (nova)" if m.linha is None else ""
+    return f"“{m.valor('name')}” [{m.valor('sku')}]{nova}"
 
 
 def _linhas_de_cada_codigo(plano: Plano) -> dict[tuple[str, str], list[Mudanca]]:
@@ -1104,6 +1180,9 @@ def aplicar(plano: Plano) -> list[LinhaHoje]:
                 campos["custos"] = tuple(custos)
             elif coluna == "is_active":
                 campos["ativa"] = bool(valor)
+                if not valor and m.juntada_em:
+                    # O Histórico da gravação diria "juntada em …" (a marca da volta).
+                    campos["juntada"] = True
             elif hasattr(base, coluna):
                 campos[coluna] = valor
         out.append(replace(base, **campos))
@@ -1340,6 +1419,10 @@ def plano_do_acerto(plano: Plano) -> tuple[Plano, list[str]]:
 
     for m in plano.mudancas:
         raiz(m.chave)
+        # M-584: a que sai juntada anda com a que fica (fica congelada junto, nunca aponta para
+        # uma linha fora do plano do acerto).
+        for k in m.juntada_em:
+            unir(m.chave, k)
         if m.grupo is None:
             continue
         numeros = [*m.grupo.numeros, *(n for ns in m.grupo.kits.values() for n in ns)]
@@ -1369,7 +1452,7 @@ def plano_do_acerto(plano: Plano) -> tuple[Plano, list[str]]:
         pendencias.append(
             f"{P_REDUZIDA}: {m.linha.rotulo} fica só com {m.valor('sku')} — {'; '.join(m.motivos)}"
         )
-    pendencias += plano.avisos  # M-584 item 6 (já começam com P_DUAS_LINHAS)
+    pendencias += plano.avisos  # M-584 item 6 (já começam com P_DUAS_LINHAS/P_REDUZIDA_BATE)
     acerto = Plano(
         res,
         plano.linhas,
@@ -1393,6 +1476,7 @@ P_FICOU = "Linha que ficou como está até acertar a Descrição"
 P_PROTEGIDA = "Linha sem produto do cadastro que NÃO desativo sozinho"
 P_NADA = "Nada foi acertado nesta volta"
 # M-584 (chave vendas_linhas_sem_produto_modelo ligada)
-P_REDUZIDA = "Linha protegida juntada que ficou só com os códigos que nenhuma outra tem"
+P_REDUZIDA = "Linha juntada que ficou só com os códigos que nenhuma outra tem"
+P_REDUZIDA_BATE = "Linha que não pôde ficar só com os códigos dela (o sku já existe)"
 P_DUAS_LINHAS = "Código em duas linhas ativas da tela Vendas"
 P_JUNTADA_DIFERENTE = "Linha juntada com algo diferente da que fica"

@@ -34,9 +34,11 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
+from app.historico import sistema as historico_sistema
 from app.models import (
     CentroCusto,
     FinanceiroSuprimentos,
+    HistoricoEvento,
     PricingAccount,
     PricingConferencia,
     PricingConferenciaMargemProduto,
@@ -317,6 +319,7 @@ async def ler_linhas(
         q = q.with_for_update()
     linhas: list[ldc.LinhaHoje] = []
     catalogo: dict[UUID, Decimal | None] = {}
+    juntadas = await _linhas_juntadas(session)
     for r in (await session.execute(q)).all():
         linhas.append(
             ldc.LinhaHoje(
@@ -343,10 +346,39 @@ async def ler_linhas(
                 embalagens_path=r.embalagens_path,
                 embalagens_count=r.embalagens_count,
                 criada_em=r.created_at,
+                juntada=r.id in juntadas,
             )
         )
         catalogo[r.id] = r.preco_catalogo
     return linhas, catalogo
+
+
+# A rota do evento do sistema que desativou a linha juntada (M-584): PATCH da linha.
+_ROTA_LINHA = "/api/pricing/products/"
+
+
+async def _linhas_juntadas(session: AsyncSession) -> set[UUID]:
+    """M-584 item 9: as linhas que o acerto desativou juntando (evento do sistema no Histórico com
+    "juntada em … (Produto modelo saiu da regra)"). É a marca do desempate da volta."""
+    ev = HistoricoEvento
+    rotas = (
+        await session.execute(
+            select(ev.rota).where(
+                ev.via == historico_sistema.VIA_SISTEMA,
+                ev.metodo == "PATCH",
+                ev.rota.startswith(_ROTA_LINHA),
+                ev.acao.contains("juntada em "),
+                ev.acao.contains(f"({ldc.MOTIVO_JUNTADA})"),
+            )
+        )
+    ).scalars()
+    out: set[UUID] = set()
+    for rota in rotas:
+        try:
+            out.add(UUID(rota[len(_ROTA_LINHA) :]))
+        except ValueError:
+            continue
+    return out
 
 
 async def _contas(session: AsyncSession, raiz_de: Mapping[UUID, str]) -> list[PricingAccount]:

@@ -528,7 +528,9 @@ def _anuncios(
             (m.chave, pecas_da_linha(m.valor("sku")))
             for m in plano.mudancas
             if m.departamento == d and m.acao != ldc.DESATIVAR
-        ],
+        ]
+        # As congeladas do acerto (M-584) ficam como estão, com os códigos de hoje.
+        + [(str(x.id), x.codigos) for x in fora_do_plano(plano) if x.departamento == d],
     )
     conta_da_integ: dict[UUID, str] = {}
     for c in leitura.contas.get(d, []):
@@ -689,13 +691,16 @@ def escrever_csv(rel: Relatorio, caminho: str) -> None:
 # --------------------------------------------------------------- simular / gravar
 
 
-def _engine_so_leitura(nome: str = "simular"):
-    """A conexão da SIMULAÇÃO: o banco recusa qualquer escrita (default_transaction_read_only)."""
+def _engine_so_leitura(nome: str = "simular", *, isolation_level: str | None = None):
+    """A conexão da SIMULAÇÃO: o banco recusa qualquer escrita (default_transaction_read_only).
+    `isolation_level` (M-584: REPEATABLE READ) = todas as leituras veem a mesma foto do banco."""
     s = get_settings()
+    extra = {"isolation_level": isolation_level} if isolation_level else {}
     return create_async_engine(
         s.database_url,
         pool_size=1,
         max_overflow=0,
+        **extra,
         connect_args={
             "server_settings": {
                 "application_name": f"{s.app_name}-m526-{nome}",
@@ -1284,6 +1289,17 @@ def _preco_depois(conta: PricingAccount, m: ldc.Mudanca, leitura: Leitura) -> De
     )
 
 
+def fora_do_plano(plano: ldc.Plano) -> list[ldc.LinhaHoje]:
+    """As linhas ativas que o plano não traz (as congeladas do acerto, `plano_do_acerto`): ficam
+    como estão. Na carga (plano inteiro) não há nenhuma."""
+    no_plano = {m.linha.id for m in plano.mudancas if m.linha is not None}
+    return [
+        x
+        for x in plano.linhas
+        if x.ativa and x.departamento in ldc.DEPARTAMENTOS and x.id not in no_plano
+    ]
+
+
 def planejar_volta(
     plano: ldc.Plano,
     codigos: Sequence[ldc.Codigo],
@@ -1316,15 +1332,21 @@ def montar_m584(
     hoje_ativas = Counter(
         x.departamento for x in leitura.linhas if x.ativa and x.departamento in ldc.DEPARTAMENTOS
     )
+    # As congeladas (número com mais de uma Descrição) ficam fora do plano do acerto, mas
+    # continuam ativas: entram no "depois" e no "na volta".
+    congeladas = Counter(x.departamento for x in fora_do_plano(plano))
     volta_ativas = Counter(m.departamento for m in volta.mudancas if m.acao in ATIVAS_DEPOIS)
+    volta_ativas.update(x.departamento for x in fora_do_plano(volta))
+    vchave = volta.da_chave()
     for d in ldc.DEPARTAMENTOS:
         muds = [m for m in plano.mudancas if m.departamento == d]
         acoes = Counter(m.acao for m in muds)
         juntadas = [m for m in muds if m.acao == ldc.DESATIVAR and m.juntada_em]
-        grupos = [k for k in saem_de if por_chave[k].departamento == d]
+        grupos = [k for k in saem_de if k in por_chave and por_chave[k].departamento == d]
         c = {
             "antes": hoje_ativas[d],
-            "depois": sum(acoes[a] for a in ATIVAS_DEPOIS),
+            "depois": sum(acoes[a] for a in ATIVAS_DEPOIS) + congeladas[d],
+            "congeladas (ficam como estão)": congeladas[d],
             "grupos com juntada": len(grupos),
             "linhas nesses grupos": len(grupos) + len(juntadas),
             "saem (juntadas)": len(juntadas),
@@ -1337,7 +1359,14 @@ def montar_m584(
             "na volta: saíram e não voltam": sum(
                 1
                 for m in juntadas
-                if getattr(volta.da_chave().get(m.chave), "acao", None) != ldc.REAPROVEITAR
+                if getattr(vchave.get(m.chave), "acao", None) != ldc.REAPROVEITAR
+            ),
+            # A reduzida perdeu os códigos juntados: na volta ela não casa com o grupo dela (o
+            # grupo ganha linha nova) — o preço fixado e o Ads continuam na reduzida.
+            "na volta: reduzidas que não voltam ao grupo": sum(
+                1
+                for m in muds
+                if m.acao == ldc.REDUZIR and getattr(vchave.get(m.chave), "grupo", None) is None
             ),
             **{f"[{a}]": n for a, n in acoes.items()},
         }
@@ -1399,7 +1428,6 @@ def montar_m584(
                 )
             )
         # Volta (item 9): a linha que ficou com o grupo — com o que ela fica e quem disputava.
-        vchave = volta.da_chave()
         for chave in grupos:
             fica = por_chave[chave]
             if fica.linha is None:
@@ -1463,7 +1491,7 @@ def montar_m584(
         add(Item("", S4_DIF, detalhe=t))
     for t in plano.resultado.listas.get(ldc.L_SO_CATEGORIA, []):
         add(Item("", S4_CATEG, detalhe=t))
-    ja = (ldc.P_DUAS_LINHAS, ldc.P_JUNTADA_DIFERENTE)
+    ja = (ldc.P_DUAS_LINHAS, ldc.P_JUNTADA_DIFERENTE, ldc.P_REDUZIDA_BATE)
     for t in pendencias:
         if not t.startswith(ja):
             add(Item("", S4_PEND, detalhe=t))
@@ -1540,7 +1568,8 @@ async def simular_m584(
 ) -> ldc.Plano:
     """M-584 item 8: o acerto como ficaria com a chave ligada (o mesmo `planejar` do acerto, com
     `juntar=True`), o que a M-526 já mostra (preço por código e conta, anúncios) e a volta. Só
-    leitura: quem chama passa a sessão do `_engine_so_leitura`."""
+    leitura: quem chama passa a sessão do `_engine_so_leitura` (com REPEATABLE READ: o acerto de 5
+    em 5 min e as pessoas podem gravar no meio das leituras, e "antes" e "depois" têm de bater)."""
     plano, pendencias, _, _ = await acerto_svc.planejar(session, produtos, juntar=True)
     leitura = await ler_tudo(session)
     antes = anuncios_antes(leitura)
@@ -1603,7 +1632,7 @@ async def _rodar(args: argparse.Namespace) -> int:
                 )
                 return 2
             produtos = await _produtos(args)
-            engine = _engine_so_leitura("m584")
+            engine = _engine_so_leitura("m584", isolation_level="REPEATABLE READ")
             try:
                 async with async_sessionmaker(engine, expire_on_commit=False)() as session:
                     plano = await simular_m584(

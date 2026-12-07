@@ -348,9 +348,97 @@ def test_codigo_em_duas_linhas_ativas_reduzida_perde_e_o_resto_e_aviso():
     assert (por_id[2].acao, por_id[2].novos) == (ldc.DESATIVAR, {"is_active": False})
     assert por_id[2].juntada_em == [str(UUID(int=1)), str(UUID(int=3))]
     assert por_id[3].acao == ldc.PROTEGIDA
+    # O de-para aponta para a linha que ficou com o z1 (não para a reduzida que saiu).
+    assert plano.depois["z1.mala"] == str(UUID(int=3))
     assert [a.split(" — ")[0] for a in plano.avisos] == [f"{ldc.P_DUAS_LINHAS}: z2.mala (mala)"]
     _, pendencias = ldc.plano_do_acerto(plano)
     assert sum(p.startswith(ldc.P_DUAS_LINHAS) for p in pendencias) == 1
+
+
+def test_segurada_perde_o_codigo_que_a_linha_do_grupo_tem():
+    """Item 6: a M1 tem o b003.24 sem Centro de custo (SEGURADA, nunca sai) e perde a disputa para
+    a M2 (mais códigos). O b001/b002 ficam só na M2; a M1 fica só com o b003.24 (reduzida,
+    pendência), em vez de ficar com os 3 e o código em duas linhas ativas."""
+    codigos = [
+        _mala("b001.24", "M1"),
+        _mala("b002.24", "M1"),
+        # Sem departamento e sem Centro de custo: fora, e segura a linha.
+        p1._c("b003.24.ci", "Mala tamanho 24", 140, dept=None, centro="", cat=MALAS),
+        *(_mala(c, "M2") for c in ("b010.24", "b011.24", "b012.24")),
+    ]
+    linhas = [
+        _lm(50, "b001.24,b002.24,b003.24", "Mala tamanho 24", SET04),
+        _lm(60, "b010.24,b011.24,b012.24", "Mala tamanho 24", SET05),
+    ]
+    sem = ldc.planejar(ldc.agrupar(codigos, sem_modelo=True), linhas)
+    assert {m.linha.id.int: m.acao for m in sem.mudancas}[50] == ldc.SEGURADA
+    plano = ldc.planejar(ldc.agrupar(codigos, sem_modelo=True), linhas, juntar=True)
+    por_id = {m.linha.id.int: m for m in plano.mudancas}
+    assert por_id[60].valor("sku") == "b001.24,b002.24,b010.24,b011.24,b012.24"
+    assert (por_id[50].acao, por_id[50].novos) == (ldc.REDUZIR, {"sku": "b003.24"})
+    assert por_id[50].juntada_em == [str(UUID(int=60))]
+    assert plano.avisos == []
+    assert plano.depois["b001.24"] == plano.depois["b002.24"] == str(UUID(int=60))
+    _, pendencias = ldc.plano_do_acerto(plano)
+    assert [p.split(":")[0] for p in pendencias] == [ldc.P_REDUZIDA]
+
+
+def test_reduzida_que_bateria_no_sku_de_outra_linha_fica_como_era_sem_parar_o_acerto():
+    """A M1 protegida ficaria só com o b009.24 (Vendas = Não), mas uma linha antiga inativa do
+    mesmo dono e departamento já tem o sku "b009.24" (chave única). Reduzir pararia o acerto
+    inteiro: ela fica como era (protegida), com aviso; o resto acerta."""
+    codigos = [
+        _mala("b001.24", "M1"),
+        _mala("b002.24", "M1"),
+        _mala("b009.24", "M1", vendas=False),
+        *(_mala(c, "M2") for c in ("b010.24", "b011.24", "b012.24")),
+    ]
+    dep = {"department": "Malas"}
+    linhas = [
+        _lm(50, "b001.24,b002.24,b009.24", "Mala tamanho 24", SET04, **dep),
+        _lm(60, "b010.24,b011.24,b012.24", "Mala tamanho 24", SET05, **dep),
+        replace(_lm(70, "b009.24", "Mala velha", SET04, **dep), ativa=False),
+    ]
+    m1 = UUID(int=50)
+    plano = ldc.planejar(
+        ldc.agrupar(codigos, sem_modelo=True),
+        linhas,
+        protecoes={m1: ["preço fixado (1 contas)"]},
+        juntar=True,
+    )
+    por_id = {m.linha.id.int: m for m in plano.mudancas}
+    assert (por_id[50].acao, por_id[50].novos, por_id[50].juntada_em) == (ldc.PROTEGIDA, {}, [])
+    assert por_id[60].valor("sku") == "b001.24,b002.24,b010.24,b011.24,b012.24"
+    assert plano.paradas == []
+    assert plano.avisos[0].startswith(f"{ldc.P_REDUZIDA_BATE}: ")
+    acerto_, pendencias = ldc.plano_do_acerto(plano)
+    assert acerto_.paradas == [] and not any(p.startswith(ldc.P_NADA) for p in pendencias)
+    assert any(p.startswith(ldc.P_REDUZIDA_BATE) for p in pendencias)
+
+
+def test_codigo_parecido_fora_do_cadastro_nao_junta_pelo_codigo_base():
+    """Eletro: o pote de 2,5 L (uaf001m1.2l, Vendas = Não, anúncio ativo) não está na linha do de
+    4 L — só parece pelo código base. Não é juntado (o anúncio dele receberia o preço do de 4 L):
+    fica protegido, como antes."""
+    codigos = [
+        p1._c("uaf001m1.4l.ci", "Pote de vidro 4L", 100, dept="eletro", cat=p1.AIR),
+        p1._c("uaf001m1.2l.ci", "Pote de vidro 2,5L", 80, dept="eletro", cat=p1.AIR, vendas=False),
+    ]
+    linhas = [
+        p1._l(10, "uaf001m1.4l", "Pote de vidro 4L", dept="eletro", seg=p1.AIR),
+        p1._l(20, "uaf001m1.2l", "Pote de vidro 2,5L", dept="eletro", seg=p1.AIR),
+    ]
+    # O corte do casamento acharia a linha do de 4 L para o código do de 2,5 L.
+    idx = ldc.IndiceLinhas("eletro", [(str(UUID(int=10)), frozenset({"uaf001m1.4l"}))])
+    assert idx.numeros("uaf001m1.2l") == [str(UUID(int=10))]
+    plano = ldc.planejar(
+        ldc.agrupar(codigos, sem_modelo=True),
+        linhas,
+        protecoes={UUID(int=20): ["anúncio ativo (1)"]},
+        juntar=True,
+    )
+    por_id = {m.linha.id.int: m for m in plano.mudancas}
+    assert (por_id[20].acao, por_id[20].juntada_em) == (ldc.PROTEGIDA, [])
 
 
 # ================================================================ item 5: o que é diferente
@@ -447,6 +535,29 @@ def test_desempate_da_volta_nao_mexe_sem_linha_inativa():
         assert m.valor("sku") == "b051.24"
 
 
+def test_desempate_da_volta_so_conta_a_linha_juntada_pela_m584():
+    """Chave nunca ligada: a linha inativa que NÃO foi juntada pela M-584 (desativada pela carga
+    da M-526, por exemplo) não muda o empate — a linha ativa fica com o 1º grupo (P1) e o P3 ganha
+    linha nova, como sempre. Só a marcada `juntada` (o Histórico da M-584) puxa o desempate."""
+    cods = {"P1": ["b051.24", "b052.24"], "P3": ["b055.24", "b056.24"]}
+    codigos = [_mala(c, m, 148) for m, cs in cods.items() for c in cs]
+    ativa = _lm(90, "b051.24,b052.24,b055.24,b056.24", "Mala tamanho 24", SET04)
+    velha = replace(_lm(80, "b051.24,b052.24", "Mala tamanho 24", DEZ06), ativa=False)
+    plano = ldc.planejar(ldc.agrupar(codigos), [ativa, velha], reativar=True)
+    assert {
+        (m.acao, m.linha.id.int if m.linha else None, m.valor("sku")) for m in plano.mudancas
+    } == {
+        (ldc.REAPROVEITAR, 90, "b051.24,b052.24"),
+        (ldc.CRIAR, None, "b055.24,b056.24"),
+    }
+    juntada = replace(velha, juntada=True)
+    plano = ldc.planejar(ldc.agrupar(codigos), [ativa, juntada], reativar=True)
+    assert {(m.acao, m.linha.id.int, m.valor("sku")) for m in plano.mudancas} == {
+        (ldc.REAPROVEITAR, 90, "b055.24,b056.24"),
+        (ldc.REAPROVEITAR, 80, "b051.24,b052.24"),
+    }
+
+
 # ================================================================ o acerto de verdade (banco)
 
 
@@ -509,6 +620,10 @@ async def test_acerto_ligado_junta_mesmo_protegida_e_desligado_volta(
         await db.execute(select(PricingOverride).where(PricingOverride.pricing_product_id == p7))
     ).scalar_one()
     assert ovr.price_override == Decimal("299.00")
+    # A marca da volta: a leitura acha a que saiu pelo Histórico (só ela).
+    raiz_de, _, _ = await leitura.segmentos(db)
+    lidas, _ = await leitura.ler_linhas(db, raiz_de)
+    assert {x.id for x in lidas if x.juntada} == {p7}
     # Idempotente.
     await p2._acertar(db, p2._produtos(), acerto.EM_DIA)
     # Desligar: volta (o mesmo id), a do P8 com os dela.
