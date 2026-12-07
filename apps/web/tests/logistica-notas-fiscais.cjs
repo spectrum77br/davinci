@@ -119,9 +119,11 @@ const logistica = sfc('../pages/logistica.vue')
   assert.match(botao, /@click="tab = 'notas'"/)
   assert.match(botao, />\s*Notas fiscais\s*$/)
   // Botões da Logística somem na aba Notas fiscais.
-  assert.match(tpl, /<template v-if="tab !== 'status' && tab !== 'notas' && !flexAnuncios">\s*<button[\s\S]{0,400}?@click="recarregar"/)
+  // M-580: o Atualizar dos Casos também limpa a seleção (atualizarCasos chama o recarregar).
+  assert.match(tpl, /<template v-if="tab !== 'status' && tab !== 'notas' && !flexAnuncios">\s*<button[\s\S]{0,400}?@click="atualizarCasos"/)
   assert.match(tpl, /v-if="isAdmin && tab !== 'notas'"/)
-  assert.match(tpl, /v-if="canEdit && tab !== 'status' && tab !== 'notas' && !flexAnuncios"/)
+  // M-580: o "novo caso" virou o "+ Incluir", dentro do mesmo bloco que some em Status/Notas fiscais.
+  assert.match(tpl, /<template v-if="tab !== 'status' && tab !== 'notas' && !flexAnuncios">\s*<button[\s\S]{0,400}?@click="atualizarCasos"[\s\S]{0,200}?<\/button>[\s\S]{0,300}?<button[^>]*?data-acao="incluir"/)
   // O conteúdo: a lista dos marketplaces não aparece; o painel fecha a cadeia v-if.
   assert.match(tpl, /<!-- ============ ABAS DE MARKETPLACE \(ML\/Shopee\/Amazon\/TikTok\/Flex\) ============ -->\s*<template v-if="tab !== 'status' && tab !== 'notas' && !flexAnuncios">/)
   assert.match(tpl, /<template v-else-if="tab === 'status'">[\s\S]*?<\/template>\s*(<!--[\s\S]*?-->\s*)*<NotasFiscaisPainel v-else-if="tab === 'notas'" embutido \/>/)
