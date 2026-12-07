@@ -424,7 +424,7 @@ def _sources(db, before=None):
         if s.get("bling_store_id") and s.get("integration_id")
     }
     mirror_raw = dict(_safe(db, "SELECT store_number,items FROM bling_mirror_items"))
-    # Bling's orders of the last 6 months (read once an hour): reread only when they changed.
+    # Bling's orders of the last 3 months (read once an hour): reread only when they changed.
     old_sig = _signature(db, (bling_old_orders.SIGNATURE_SQL,))
     old = before["old"] if before.get("old_sig") == old_sig else bling_old_orders.all_orders(db)
     tracking_raw = {
@@ -752,7 +752,7 @@ def _copy_rows(db, src, recipients):
 
 
 def _old_rows(db, src, have, before):
-    """The orders of the last 6 months the ERP did not read (`have`: the numbers it has), as
+    """The orders of the last 3 months the ERP did not read (`have`: the numbers it has), as
     Bling has them: a copy, in the account the store code belongs to. A row of the previous build
     is kept while nothing it shows changed (the hourly reading changes a few)."""
     before = before or {}
@@ -1053,7 +1053,7 @@ def _chosen(rows, f):
     """What passes the filters, newest first, and the sales found only by their number.
 
     30/11/2026: a sale searched by its whole number shows whatever the other filters say. The list
-    opens on "Em aberto" and, with six months of older orders in it, an order searched by its
+    opens on "Em aberto" and, with three months of older orders in it, an order searched by its
     number was not found when it was in another situation. Only the whole number counts (the
     marketplace's or the system's): no two sales share one (40,449 of 40,449 on 30/11/2026) and
     none is another's (the system's has 6 digits, the shortest marketplace's has 14)."""

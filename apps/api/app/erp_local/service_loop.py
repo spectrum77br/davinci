@@ -1160,7 +1160,7 @@ def main():
             from app.erp_local import bling_mirror
 
             log.info("espelho do Bling %s", bling_mirror.run(erp))
-            # Bling's orders of the last 6 months (the sales the ERP did not read): once an hour.
+            # Bling's orders of the last 3 months (the sales the ERP did not read): once an hour.
             from app.erp_local import bling_old_orders
 
             old = bling_old_orders.run(erp)

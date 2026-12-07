@@ -1,6 +1,6 @@
-"""Bling's orders of the last 6 months in Pedidos 2 (30/11/2026): the hourly reading, the number
-and situation of the sales read more than 30 days ago, and the orders the ERP did not read shown
-as copies. Nothing here reads DaVinci, Bling or the network."""
+"""Bling's orders of the last 3 months in Pedidos 2 (30/11/2026; 6 months until 07/12/2026): the
+hourly reading, the number and situation of the sales read more than 30 days ago, and the orders
+the ERP did not read shown as copies. Nothing here reads DaVinci, Bling or the network."""
 
 # ruff: noqa: F811 - the fixtures come from test_store_sales_lista
 
@@ -100,7 +100,8 @@ def test_reading_keeps_what_reads_well_and_only_once_an_hour(erp):
         "unreadable": 7,
         "changed": True,
     }
-    assert "current_date - 183" in asked[0] and "bling_orders" in asked[0]
+    assert "current_date - 92" in asked[0] and "bling_orders" in asked[0]
+    assert bling_old_orders.DAYS == 92  # 3 months since 07/12/2026 (6 months before)
     assert asked[0].lstrip().upper().startswith("SELECT")
     with erp.connection() as db:
         assert bling_old_orders.one(db, "A1") == (
@@ -133,7 +134,7 @@ def test_table_is_rewritten_only_when_something_changed(erp):
     with erp.connection() as db:
         assert db.execute(bling_old_orders.SIGNATURE_SQL).fetchone()[0] == before
         assert db.execute("SELECT rowid FROM bling_old_orders ORDER BY 1").fetchall() == rowids
-    # A situation changed and an order left the 6 months.
+    # A situation changed and an order left the 3 months.
     reply = read(erp, [raw("A1", "300001", situation="83957")], later + timedelta(hours=2))
     assert reply == {"orders": 1, "unreadable": 0, "changed": True}
     with erp.connection() as db:
