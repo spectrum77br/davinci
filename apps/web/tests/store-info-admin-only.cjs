@@ -58,6 +58,8 @@ async function mount(admin = false, { clipboardError = null } = {}) {
   // M-446: a mensagem da recusa (a lib de verdade).
   const libErros = {}
   new Function('exports', transpile(fs.readFileSync(path.resolve(__dirname, '../lib/apiError.ts'), 'utf8')))(libErros)
+  const pecaDaSelecao = {}
+  new Function('exports', 'require', transpile(fs.readFileSync(path.resolve(__dirname, '../composables/useSelecaoLote.ts'), 'utf8')))(pecaDaSelecao, require)
   const requireMock = (name) => {
     if (name === 'vue') return { ...Vue, withAsyncContext: (fn) => [fn(), () => {}] }
     if (name === '~/lib/categorias') return libCategorias
@@ -66,6 +68,8 @@ async function mount(admin = false, { clipboardError = null } = {}) {
     if (name === 'reka-ui') return new Proxy({}, { get: (_, nome) => (nome === 'PopoverPortal' ? { render: () => null } : { setup: (_p, { slots }) => () => slots.default?.() }) })
     if (name === '~/lib/menuCelula') return { vMenuCelula: {} }
     if (name === '~/composables/useOrdemColunas') return pecaDaOrdem()
+    // M-568: a peça de seleção da M-550 (composables/useSelecaoLote.ts), a de verdade.
+    if (name === '~/composables/useSelecaoLote') return pecaDaSelecao
     if (name === 'lucide-vue-next') return new Proxy({}, { get: () => ({ render: () => Vue.h('i') }) })
     return require(name)
   }
@@ -116,7 +120,11 @@ async function run() {
   assert.equal(s.editing, null)
   const input = { checked: false }
   const operations = [
-    () => s.openStoreTable(row), () => s.openAdd(), () => s.submitNew(), () => s.remove(row), () => s.archiveRow(row), () => s.unarchiveRow(row),
+    () => s.openStoreTable(row), () => s.openAdd(), () => s.submitNew(),
+    // M-568: Arquivar, Desarquivar e Excluir agora são das contas marcadas (a peça da M-550): quem não é
+    // administrador não marca, não abre a janela e não confirma.
+    () => s.selecao.alternar(row), () => s.selecao.alternarTodos(), () => s.selecao.abrir(s.selecao.excluir),
+    () => s.selecao.abrir(s.selecao.extras[0]), () => s.selecao.confirmar(),
     () => s.attachIntegration(row, 'other'), () => s.unlinkIntegration(row), () => s.updateField(row, 'email', 'changed@example.com'),
     () => s.toggleUfPopover(row.id), () => s.toggleUf(row, 'SP', true), () => s.cycleTriBool(row, 'upseseller'),
     () => s.toggleHorPopover(row.id), () => s.setHorarios(row, ['13:00']), () => s.addHorario(row), () => s.removeHorario(row, '10:00'),
@@ -130,6 +138,12 @@ async function run() {
   assert.equal(user.calls.filter((call) => call.options.method).length, 0, 'every mutation entry point blocks a non-admin with legacy edit/delete permissions')
   assert.equal(user.confirmations.length, 0)
   assert.equal(s.showAdd, false)
+  assert.equal(s.selecao.selecionados.length, 0, 'não marca')
+  assert.equal(s.selecao.janelaAcao, null, 'não abre a janela')
+  assert.equal(s.selecao.podeMarcar, false)
+  assert.equal(s.selecao.podeUsar(s.selecao.excluir), false)
+  assert.equal(s.selecao.podeUsar(s.selecao.extras[0]), false)
+  assert.equal(s.selecao.dicaMarcar, 'Só administrador')
   assert.equal(input.checked, true, 'department control restores its displayed value')
   assert.equal(s.openUfRowId, null); assert.equal(s.openHorRowId, null); assert.equal(s.openExcRowId, null)
   assert.equal(s.tipoPopoverFor, null); assert.equal(s.fatPopoverFor, null)
@@ -157,7 +171,7 @@ async function run() {
   s.openUfRowId = row.id; s.openHorRowId = row.id; s.openExcRowId = row.id
   s.tipoPopoverFor = row.id; s.fatPopoverFor = row.id
   let html = await user.render()
-  assert.doesNotMatch(html, /Nova conta|Editar na tabela|Arquivar|Ativar conta|Excluir|Desvincular|Vincular departamentos|adicionar regra|clique em qualquer célula para editar/)
+  assert.doesNotMatch(html, /Nova conta|Incluir|Editar na tabela|Arquivar|Ativar conta|Excluir|Desvincular|Vincular departamentos|adicionar regra|clique em qualquer célula para editar/)
   assert.doesNotMatch(html, /type="checkbox"|type="time"|id="new-store-account"|ring-2 ring-blue-500 ring-inset bg-background/)
   assert.match(html, /Mostrar senha|Ocultar senha/)
   assert.match(html, /Copiar senha|Copiada/)
@@ -195,7 +209,10 @@ async function run() {
   assert.equal(a.canEdit, true); assert.equal(a.canDelete, true)
   a.mobileTableView = true
   const adminHtml = await admin.render()
-  assert.match(adminHtml, /Nova conta/); assert.match(adminHtml, /Excluir/); assert.match(adminHtml, /Arquivar/)
+  // M-568: "+ Incluir" no lugar do "Nova conta"; Arquivar e a lixeira são da barra das marcadas (a peça).
+  assert.match(adminHtml, /data-acao="incluir"[^>]*>[\s\S]*?Incluir/); assert.doesNotMatch(adminHtml, /Nova conta/)
+  assert.equal(a.selecao.podeMarcar, true); assert.equal(a.selecao.podeUsar(a.selecao.excluir), true)
+  assert.deepEqual(a.selecao.extras.map((x) => [x.rotulo, a.selecao.podeUsar(x)]), [['Arquivar', true]])
   // Invoke the compiled template handlers: the copy click must not bubble to
   // the editable table cell (or change editor state) even for administrators.
   for (const tableOnly of [true, false]) {
@@ -217,6 +234,9 @@ async function run() {
   await a.startEdit(adminRow, 'email'); a.editValue = 'admin-changed@example.com'; await a.commitEdit()
   assert.ok(admin.calls.some((call) => call.options.method === 'PATCH' && call.options.body.email === 'admin-changed@example.com'))
   a.openAdd(); assert.equal(a.showAdd, true)
+  // A conta marcada e a janela da lixeira aberta antes de perder o administrador.
+  a.selecao.alternar(adminRow); await a.selecao.abrir(a.selecao.excluir)
+  assert.equal(a.selecao.janelaAcao?.chave, 'excluir')
   a.openUfRowId = adminRow.id; a.openHorRowId = adminRow.id; a.openExcRowId = adminRow.id
   a.tipoPopoverFor = adminRow.id; a.fatPopoverFor = adminRow.id
   await a.startEdit(adminRow, 'password')
@@ -226,7 +246,11 @@ async function run() {
   assert.equal(a.showAdd, false)
   assert.equal(a.openUfRowId, null); assert.equal(a.openHorRowId, null); assert.equal(a.openExcRowId, null)
   assert.equal(a.tipoPopoverFor, null); assert.equal(a.fatPopoverFor, null)
-  await a.commitEdit(); await a.archiveRow(adminRow); await a.remove(adminRow)
+  await a.commitEdit()
+  assert.equal(a.selecao.podeConfirmar, false, 'a janela aberta não confirma mais')
+  await a.selecao.confirmar(); a.selecao.fechar()
+  await a.selecao.abrir(a.selecao.extras[0]); await a.selecao.confirmar()
+  assert.equal(a.selecao.janelaAcao, null)
   assert.equal(admin.calls.filter((call) => call.options.method).length, before)
   console.log('store-info admin-only: mutation guards preserved; full multiline addresses copy on desktop/mobile without editing; clipboard failure visible; revoked role closes editors.')
 }

@@ -89,6 +89,8 @@ async function mount({ admin = true, guardado = '', semServidor = false, erroLis
     if (name === 'vue') return { ...Vue, withAsyncContext: (fn) => [fn(), () => {}] }
     if (name === '~/lib/menuCelula') return { vMenuCelula: {} }
     if (name === '~/composables/useOrdemColunas') return pecaDaOrdem()
+    // M-568: a peça de seleção da M-550 (composables/useSelecaoLote.ts), a de verdade.
+    if (name === '~/composables/useSelecaoLote') return lib(name)
     if (name.startsWith('~/lib/')) return lib(name)
     if (name === 'lucide-vue-next') return new Proxy({}, { get: () => ({ render: () => Vue.h('i') }) })
     // Os menus desenhados no lugar; só o do Banco leva a marca dele.

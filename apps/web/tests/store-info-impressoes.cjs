@@ -55,6 +55,8 @@ async function mount(admin) {
   // M-446: a mensagem da recusa (a lib de verdade).
   const libErros = {}
   new Function('exports', transpile(fs.readFileSync(path.resolve(__dirname, '../lib/apiError.ts'), 'utf8')))(libErros)
+  const pecaDaSelecao = {}
+  new Function('exports', 'require', transpile(fs.readFileSync(path.resolve(__dirname, '../composables/useSelecaoLote.ts'), 'utf8')))(pecaDaSelecao, require)
   const requireMock = (name) => {
     if (name === 'vue') return { ...Vue, withAsyncContext: (fn) => [fn(), () => {}] }
     if (name === '~/lib/categorias') return libCategorias
@@ -63,6 +65,8 @@ async function mount(admin) {
     if (name === 'reka-ui') return new Proxy({}, { get: (_, nome) => (nome === 'PopoverPortal' ? { render: () => null } : { setup: (_p, { slots }) => () => slots.default?.() }) })
     if (name === '~/lib/menuCelula') return { vMenuCelula: {} }
     if (name === '~/composables/useOrdemColunas') return pecaDaOrdem()
+    // M-568: a peça de seleção da M-550 (composables/useSelecaoLote.ts), a de verdade.
+    if (name === '~/composables/useSelecaoLote') return pecaDaSelecao
     if (name === 'lucide-vue-next') return new Proxy({}, { get: () => ({ render: () => Vue.h('i') }) })
     return require(name)
   }

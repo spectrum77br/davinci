@@ -4,8 +4,9 @@ import { vMenuCelula } from '~/lib/menuCelula'
 import { apiErrMsg } from '~/lib/apiError'
 import { EM_BRANCO, caixasLigado, nomeEscondido, opcoesDeNomes, passaCaixas, type OpcaoFiltro } from '~/lib/importacaoFiltros'
 import { useOrdemColunas } from '~/composables/useOrdemColunas'
+import { numeroLote, rotaDeLote, useSelecaoLote, type AcaoLote, type ResultadoLote } from '~/composables/useSelecaoLote'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
-import { Plus, RefreshCw, Search, Trash2, X, Check, Loader2, Eye, EyeOff, Copy, ExternalLink, AlertCircle, Unlink, Link2, Archive, ArchiveRestore, ChevronDown } from 'lucide-vue-next'
+import { Plus, RefreshCw, Search, Trash2, X, Check, Loader2, Eye, EyeOff, Copy, ExternalLink, AlertCircle, Unlink, Link2, Archive, ChevronDown } from 'lucide-vue-next'
 
 definePageMeta({
   // `/store-info.` (trailing period) shows up consistently in prod logs —
@@ -518,11 +519,12 @@ const {
   dica: dicaDaAlca,
 } = useOrdemColunas(COLUNAS, { chave: 'storeInfo.colunasOrdem' })
 const colunasVisiveis = computed(() => colunasOrdenadas.value.filter((c) => vis(c.chave)))
-// + 1: a coluna dos botões (sem título), sempre à vista. É o colSpan das linhas de grupo, de
-// "carregando…" e de nenhuma conta.
+// + 1: a coluna da caixinha de seleção (a 1ª, sem título; M-568 — antes era a dos botões, a
+// última), sempre à vista. É o colSpan das linhas de grupo, de "carregando…" e de nenhuma conta.
 const totalColunas = computed(() => colunasVisiveis.value.length + 1)
-// Linha da Nova conta: Plataforma, Conta e os botões ficam sempre; a célula larga ocupa o resto.
-const larguraNovaConta = computed(() => Math.max(1, totalColunas.value - 3))
+// Linha da conta nova (+ Incluir): a caixinha (vazia), Plataforma, Conta e os botões ficam sempre;
+// a célula larga ocupa o resto.
+const larguraNovaConta = computed(() => Math.max(1, totalColunas.value - 4))
 
 // Lido só depois de montar (no servidor não há localStorage).
 onMounted(() => {
@@ -834,51 +836,66 @@ async function submitNew() {
   }
 }
 
-// =========================================================== delete
+// =========================================================== as marcadas (M-568)
 
-async function remove(row: StoreInfo) {
-  if (!canDelete.value) return
-  if (!confirm(`Excluir conta "${row.account_name || row.platform}"?`)) return
-  try {
-    await api(`/api/pricing/store-info/${row.id}`, { method: 'DELETE' })
-    items.value = items.value.filter((x) => x.id !== row.id)
-  } catch (e: any) {
-    error.value = e?.data?.detail?.code || e?.message || 'erro'
-  }
+// M-568 (Harry 06/12/2026, pedido do dono; regra 18, a peça da M-550 —
+// composables/useSelecaoLote.ts e components/SelecaoLote*.vue): saiu a última coluna (Arquivar ou
+// Desarquivar e a lixeira de cada conta) e, nos cartões, "Arquivar", "Ativar conta" e "Excluir".
+// No lugar: a caixinha na frente de cada conta (as linhas de grupo não têm nem contam) e, à direita
+// da barra, Selecionar todos | Arquivar (nas Arquivadas, Desarquivar) | lixeira | "60 contas · 0
+// selecionadas" ×. Só conta à vista: a busca, o filtro do Layout, a troca entre a lista e as
+// Arquivadas e o Atualizar limpam a seleção; trocar Cartões/Tabela não. Cada ação pergunta numa
+// janela com "Plataforma · Conta" de cada marcada (Arquivar com o aviso de hoje) e manda as marcadas
+// à rota de lote, que faz em CADA conta o mesmo /archive, /unarchive ou DELETE de hoje (só
+// administrador). As que passaram saem da lista (como hoje, sem reler) e da seleção; as recusadas
+// ficam marcadas, com o motivo no aviso do fim.
+const SO_ADMIN = 'Só administrador'
+const visiveisEmOrdem = computed(() => groups.value.flatMap((g) => g.rows))
+function nomeDaConta(row: StoreInfo): string {
+  return `${platformLabel(row.platform)} · ${row.account_name || 'Sem nome de conta'}`
 }
-
-// =========================================================== archive
-
-// Arquivar uma conta suspensa: some de Lojas, Tabela de Preço e Produtos, e o
-// sync para de mirá-la. A integração vinculada é arquivada junto. Reversível
-// pelo botão "Ativar" na aba Arquivadas.
-const archiveBusy = ref<Set<string>>(new Set())
-
-async function archiveRow(row: StoreInfo) {
-  if (!canEdit.value) return
-  if (!confirm(`Arquivar "${row.account_name || row.platform}"? Ela sai de Contas, Vendas e Produtos, e o sync para de empurrar estoque/preço. Reversível em "Arquivadas".`)) return
-  archiveBusy.value.add(row.id)
-  try {
-    await api(`/api/pricing/store-info/${row.id}/archive`, { method: 'POST' })
-    items.value = items.value.filter((x) => x.id !== row.id)
-  } catch (e: any) {
-    error.value = e?.data?.detail?.code || e?.message || 'erro'
-  } finally {
-    archiveBusy.value.delete(row.id)
-  }
+const rotaDasContas = (acao: string) => rotaDeLote<StoreInfo>({ api, url: `/api/pricing/store-info/${acao}`, idDe: (r) => r.id })
+// Arquivar uma conta suspensa: some de Lojas, Tabela de Preço e Produtos, e o sync para de mirá-la.
+// A integração vinculada é arquivada junto. Reversível pelo Desarquivar na aba Arquivadas.
+const acaoArquivar: AcaoLote<StoreInfo> = {
+  chave: 'arquivar',
+  rotulo: 'Arquivar',
+  pode: canEdit,
+  dica: SO_ADMIN,
+  frase: (l) => (l.length === 1
+    ? 'Arquivar a conta marcada? Ela sai de Contas, Vendas e Produtos, e o sync para de empurrar estoque/preço. Reversível em "Arquivadas".'
+    : `Arquivar as ${numeroLote(l.length)} contas marcadas? Elas saem de Contas, Vendas e Produtos, e o sync para de empurrar estoque/preço. Reversível em "Arquivadas".`),
+  lote: rotaDasContas('arquivar-varios').lote,
 }
+const acaoDesarquivar: AcaoLote<StoreInfo> = {
+  chave: 'desarquivar',
+  rotulo: 'Desarquivar',
+  pode: canEdit,
+  dica: SO_ADMIN,
+  lote: rotaDasContas('desarquivar-varios').lote,
+}
+// As que passaram saem da lista aberta (a releitura não é feita, como no botão de cada conta de antes).
+function tirarDaLista(r: ResultadoLote) {
+  const sairam = new Set(r.feitos)
+  if (sairam.size) items.value = items.value.filter((x) => !sairam.has(x.id))
+}
+const selecao = useSelecaoLote<StoreInfo>({
+  itens: visiveisEmOrdem,
+  idDe: (r) => r.id,
+  nomeDe: nomeDaConta,
+  singular: 'conta',
+  plural: 'contas',
+  genero: 'a',
+  limparAo: [search, filtros, archivedView],
+  excluir: { pode: canDelete, dica: SO_ADMIN, lote: rotaDasContas('excluir-varios').lote },
+  extras: () => (archivedView.value ? [acaoDesarquivar] : [acaoArquivar]),
+  aoTerminar: tirarDaLista,
+})
 
-async function unarchiveRow(row: StoreInfo) {
-  if (!canEdit.value) return
-  archiveBusy.value.add(row.id)
-  try {
-    await api(`/api/pricing/store-info/${row.id}/unarchive`, { method: 'POST' })
-    items.value = items.value.filter((x) => x.id !== row.id)
-  } catch (e: any) {
-    error.value = e?.data?.detail?.code || e?.message || 'erro'
-  } finally {
-    archiveBusy.value.delete(row.id)
-  }
+// O Atualizar limpa a seleção e relê.
+async function atualizar() {
+  selecao.limpar()
+  await load()
 }
 
 function toggleArchivedView() {
@@ -1310,7 +1327,9 @@ await load()
     <!-- M-415 (03/12/2026): o topo de Cadastros (components/CadastrosTopo.vue), sem o título e a
          frase da tela. M-444 (04/12/2026): barra da esquerda, numa linha: busca | Layout ▾ |
          Atualizar | Arquivadas (com a classe e a cor do Atualizar; ligado vira "Ativas") | + Nova conta.
-         Saiu o menu de plataforma. -->
+         Saiu o menu de plataforma. M-568 (06/12/2026): "+ Incluir" (branco) no lugar do "+ Nova
+         conta" (a mesma linha nova) e, à direita, a barra da peça de seleção: Selecionar todos |
+         Arquivar (nas Arquivadas, Desarquivar) | lixeira | "N contas · N selecionadas" ×. -->
     <CadastrosTopo>
       <template #barra>
         <div class="relative flex-1 min-w-[200px] max-w-sm" data-campo-busca>
@@ -1432,21 +1451,24 @@ await load()
             </PopoverContent>
           </PopoverPortal>
         </PopoverRoot>
-        <button type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="loading" data-acao="atualizar" @click="load">
+        <button type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="loading" data-acao="atualizar" @click="atualizar">
           <RefreshCw class="size-4 mr-1" :class="{ 'animate-spin': loading }" /> Atualizar
         </button>
         <button type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="loading" data-acao="arquivadas" @click="toggleArchivedView">
           <Archive class="size-4 mr-1" /> {{ archivedView ? 'Ativas' : 'Arquivadas' }}
         </button>
-        <button v-if="canEdit && !archivedView" type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="showAdd" data-acao="nova-conta" @click="mobileTableView = true; openAdd()">
-          <Plus class="size-4 mr-1" /> Nova conta
+        <button v-if="canEdit && !archivedView" type="button" class="btn btn-sm h-7 py-0" :disabled="showAdd" data-acao="incluir" @click="mobileTableView = true; openAdd()">
+          <Plus class="size-4 mr-1" /> Incluir
         </button>
+        <SelecaoLoteBarra :selecao="selecao" />
       </template>
     </CadastrosTopo>
 
     <div v-if="error" class="rounded border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm text-destructive flex items-center gap-2">
       <AlertCircle class="h-4 w-4" /> {{ error }}
     </div>
+    <!-- M-568: o fim de Arquivar, Desarquivar ou Excluir: quantas passaram e as recusadas com o motivo. -->
+    <SelecaoLoteResultado :selecao="selecao" />
 
     <div class="flex flex-wrap items-center justify-between gap-2 lg:hidden">
       <p class="text-xs text-muted-foreground">{{ sorted.length }} conta{{ sorted.length === 1 ? '' : 's' }}{{ archivedView ? ' arquivada' + (sorted.length === 1 ? '' : 's') : '' }}</p>
@@ -1461,10 +1483,12 @@ await load()
       <div v-for="group in groups" :key="group.platform" class="space-y-2">
         <h2 class="text-[11px] font-bold leading-4 tracking-[0.55px] text-muted-foreground">{{ tituloGrupo(group) }}</h2>
         <div class="store-cards grid min-w-0 gap-3">
-          <article v-for="row in group.rows" :key="row.id" class="store-card min-w-0 rounded-xl border bg-card p-3">
+          <article v-for="row in group.rows" :key="row.id" class="store-card relative min-w-0 rounded-xl border bg-card p-3" :data-cartao="row.id">
+            <!-- M-568: a caixinha de seleção no canto (só marca: não abre nada). -->
+            <SelecaoLoteCaixa :selecao="selecao" :item="row" canto />
             <div class="flex items-start justify-between gap-2">
               <!-- M-444: cada pedaço do cartão segue a coluna dele no Layout ▾. -->
-              <div class="min-w-0"><h3 v-if="vis('account_name')" class="break-words text-sm font-semibold">{{ row.account_name || 'Sem nome de conta' }}</h3><p v-if="vis('platform') || vis('commercial_team')" class="mt-1 text-xs text-muted-foreground">{{ [vis('platform') ? platformLabel(row.platform) : '', vis('commercial_team') ? rotuloEquipeLoja(row.commercial_team) : ''].filter(Boolean).join(' · ') }}</p></div>
+              <div class="min-w-0 pl-5"><h3 v-if="vis('account_name')" class="break-words text-sm font-semibold">{{ row.account_name || 'Sem nome de conta' }}</h3><p v-if="vis('platform') || vis('commercial_team')" class="mt-1 text-xs text-muted-foreground">{{ [vis('platform') ? platformLabel(row.platform) : '', vis('commercial_team') ? rotuloEquipeLoja(row.commercial_team) : ''].filter(Boolean).join(' · ') }}</p></div>
               <span v-if="archivedView" class="rounded-md border bg-muted px-2 py-1 text-xs">Arquivada</span>
             </div>
             <div v-if="vis('departments')" class="mt-3 flex flex-wrap gap-1.5" aria-label="Tipos da conta"><span v-for="d in tiposEmOrdem(row)" :key="d" class="rounded-md border bg-muted/40 px-2 py-1 text-xs">{{ DEPARTMENTS.find(x => x.value === d)?.label || d }}</span><span v-if="!row.departments.length" class="text-xs text-muted-foreground">Sem tipo</span></div>
@@ -1511,10 +1535,9 @@ await load()
                 <div v-if="vis('uf_restrictions')"><dt>Restrições de UF</dt><dd>{{ row.uf_restrictions?.join(', ') || 'Nenhuma' }}</dd></div>
                 <div v-if="vis('excecoes')"><dt>Exceções</dt><dd v-for="(regra, idx) in row.excecoes || []" :key="idx">{{ excecaoLabel(regra) }}</dd><dd v-if="!row.excecoes?.length">Nenhuma</dd></div>
               </dl>
-              <div v-if="canEdit || canDelete" class="mt-3 flex flex-wrap gap-2">
-                <Button v-if="canEdit" size="sm" variant="outline" @click="openStoreTable(row)">Editar na tabela</Button>
-                <Button v-if="canEdit" size="sm" variant="outline" :disabled="archiveBusy.has(row.id)" @click="archivedView ? unarchiveRow(row) : archiveRow(row)">{{ archivedView ? 'Ativar conta' : 'Arquivar' }}</Button>
-                <Button v-if="canDelete" size="sm" variant="ghost" @click="remove(row)">Excluir</Button>
+              <!-- M-568: saíram "Arquivar", "Ativar conta" e "Excluir" (agora nas marcadas, na barra). -->
+              <div v-if="canEdit" class="mt-3 flex flex-wrap gap-2">
+                <Button size="sm" variant="outline" @click="openStoreTable(row)">Editar na tabela</Button>
               </div>
             </details>
           </article>
@@ -1535,10 +1558,12 @@ await load()
       <table class="tabela-padrao w-full text-sm border-collapse">
         <thead class="sticky top-0 z-10">
           <tr>
-            <!-- M-444: cada coluna some quando desmarcada no Layout ▾ (a dos botões fica sempre).
-                 M-472: na ordem do Layout ▾, cada uma com a largura, o lado e a dica dela. -->
+            <!-- M-444: cada coluna some quando desmarcada no Layout ▾.
+                 M-472: na ordem do Layout ▾, cada uma com a largura, o lado e a dica dela.
+                 M-568: a 1ª é a da caixinha de seleção (sem título, sempre à vista); saiu a última,
+                 a dos botões. -->
+            <th class="px-2 py-2 w-8" aria-label="Seleção" data-coluna="selecao"></th>
             <th v-for="c in colunasVisiveis" :key="c.chave" class="px-2 py-2" :class="c.th" :title="c.dica">{{ c.rotulo }}</th>
-            <th class="px-2 py-2 w-12"></th>
           </tr>
         </thead>
         <tbody>
@@ -1554,6 +1579,7 @@ await load()
 
           <!-- add row -->
           <tr v-if="canEdit && showAdd" class="bg-blue-50/40 dark:bg-blue-900/10">
+            <td class="px-2 py-1" data-coluna="selecao"></td>
             <td class="px-1 py-1">
               <select v-model="newRow.platform" class="w-full text-xs border rounded px-1 py-1 bg-background">
                 <option v-for="p in PLATFORMS" :key="p.value" :value="p.value">{{ p.label }}</option>
@@ -1591,6 +1617,10 @@ await load()
               <td :colspan="totalColunas" class="px-3 py-1.5 text-left text-[11px] font-bold tracking-[0.55px] text-muted-foreground border-b border-border">{{ tituloGrupo(group) }}</td>
             </tr>
           <tr v-for="row in group.rows" :id="`store-row-${row.id}`" :key="row.id">
+            <!-- M-568: a caixinha de seleção (só marca: não edita nem abre nada). -->
+            <td class="px-2 py-1 text-center" data-coluna="selecao" @click.stop>
+              <SelecaoLoteCaixa :selecao="selecao" :item="row" />
+            </td>
             <!-- M-472: uma célula por coluna à vista, na ordem do Layout ▾, cada uma com o desenho dela.
                  O lado (text-left, text-center) vai escrito: na .tabela-padrao a 1ª célula, seja
                  qual for, iria para a esquerda. -->
@@ -2254,35 +2284,6 @@ await load()
               </component>
             </td>
             </template>
-            <!-- actions: arquivar/ativar + delete -->
-            <td class="px-1 py-1 whitespace-nowrap">
-              <button
-                v-if="canEdit && archivedView"
-                class="p-1 text-emerald-500 hover:bg-emerald-500/10 rounded disabled:opacity-40"
-                :title="`Ativar ${row.account_name || row.platform}`"
-                :disabled="archiveBusy.has(row.id)"
-                @click="unarchiveRow(row)"
-              >
-                <ArchiveRestore class="h-3 w-3" />
-              </button>
-              <button
-                v-else-if="canEdit"
-                class="p-1 text-amber-500 hover:bg-amber-500/10 rounded disabled:opacity-40"
-                :title="`Arquivar ${row.account_name || row.platform}`"
-                :disabled="archiveBusy.has(row.id)"
-                @click="archiveRow(row)"
-              >
-                <Archive class="h-3 w-3" />
-              </button>
-              <button
-                v-if="canDelete"
-                class="p-1 text-destructive hover:bg-destructive/10 rounded"
-                :title="`Excluir ${row.account_name || row.platform}`"
-                @click="remove(row)"
-              >
-                <Trash2 class="h-3 w-3" />
-              </button>
-            </td>
           </tr>
           </template>
         </tbody>

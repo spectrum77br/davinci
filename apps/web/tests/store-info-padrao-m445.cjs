@@ -69,6 +69,8 @@ async function mount({ admin = true } = {}) {
     if (name === 'vue') return { ...Vue, withAsyncContext: (fn) => [fn(), () => {}] }
     if (name === '~/lib/menuCelula') return { vMenuCelula: {} }
     if (name === '~/composables/useOrdemColunas') return pecaDaOrdem()
+    // M-568: a peça de seleção da M-550 (composables/useSelecaoLote.ts), a de verdade.
+    if (name === '~/composables/useSelecaoLote') return lib(name)
     if (name.startsWith('~/lib/')) return lib(name)
     if (name === 'lucide-vue-next') return new Proxy({}, { get: (_, icone) => ({ render: () => Vue.h('i', { 'data-icone': icone }) }) })
     if (name === 'reka-ui') return new Proxy({}, { get: (_, nome) => (nome === 'PopoverPortal' ? { render: () => null } : { setup: (_p, { slots }) => () => slots.default?.() }) })
@@ -99,7 +101,8 @@ async function mount({ admin = true } = {}) {
       return achados
     }
     const [linha] = achar(arvore, (n) => n.type === 'tr' && n.props?.id === `store-row-${id}`)
-    const td = achar(linha, (n) => n.type === 'td')[s.COLUNAS.findIndex((c) => c.chave === chave)]
+    // M-568: a 1ª célula é a da caixinha de seleção; as colunas vêm depois dela.
+    const td = achar(linha, (n) => n.type === 'td')[1 + s.COLUNAS.findIndex((c) => c.chave === chave)]
     return { td, dentro: (evento) => achar(td, (n) => n !== td && n.props?.[evento])[0].props[evento]() }
   }
   return { s, html, celula, calls, avisos }
@@ -114,7 +117,8 @@ const celulas = (h, id) => h.match(new RegExp(`<tr id="store-row-${id}"[\\s\\S]*
 ;(async () => {
   const p = await mount()
   const { s } = p
-  const col = (chave) => s.COLUNAS.findIndex((c) => c.chave === chave)
+  // M-568: + 1, a 1ª célula de cada conta é a da caixinha de seleção.
+  const col = (chave) => 1 + s.COLUNAS.findIndex((c) => c.chave === chave)
   const texto = (h, id, chave) => limpa(celulas(h, id)[col(chave)])
   let h = await p.html()
 
