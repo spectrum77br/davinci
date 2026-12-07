@@ -128,7 +128,8 @@ def test_what_is_refused(erp):
     for payload, code in (
         ({"id": created["id"], "items": one}, "order_items_fields"),
         ({"id": created["id"], "items": one, "reason": "x", "outro": 1}, "order_items_fields"),
-        ({"id": created["id"], "items": [], "reason": "x"}, "invalid_items"),
+        ({"id": created["id"], "items": None, "reason": "x"}, "invalid_items"),
+        ({"id": created["id"], "items": [TWO[0]] * 201, "reason": "x"}, "invalid_items"),
         ({"id": created["id"], "items": one, "reason": "x", "version": 3}, "order_items_version"),
         (
             {"id": created["id"], "items": one, "reason": "x", "discount": "100.01"},
@@ -308,7 +309,8 @@ def test_davinci_gets_the_refusal_with_the_reason_and_nothing_changes(erp, clien
     assert (
         held(erp) == (Decimal(1), Decimal(5)) and doc(erp, created["id"])[1].get("version", 0) == 0
     )
-    # An order with no items, a percent discount and a line without a code are refused too.
+    # Emptied with a discount still on it, a percent discount and a line without a code are
+    # refused too (an order left without product carries no discount: the fake order tests).
     for wrong in (
         {**body, "itens": []},
         {**body, "itens": raw["itens"], "desconto": {"valor": 5, "unidade": "PERCENTUAL"}},
@@ -329,3 +331,76 @@ def test_a_put_that_changes_no_item_is_still_only_the_notes(erp, client):
     assert doc(erp, created["id"])[1].get("version", 0) == 0
     with erp.connection() as db:
         assert order_items.history(db, created["id"]) == []
+
+
+# ---------------------------------------------------------------- the fake order (07/12/2026)
+
+
+def test_an_order_can_be_left_without_product_and_holds_nothing(erp):
+    """The fake order: in Bling it had to carry a fake product, because an order there is not
+    saved without one. Here its product is simply taken out."""
+    created = order(erp, external="FAKE-1", items=TWO)
+    assert held(erp) == (Decimal(1), Decimal(2))
+    out = change(erp, created["id"], [])
+    assert (out["items"], out["total"], out["requirements"]) == ([], "0.00", {})
+    assert held(erp) == (Decimal(0), Decimal(0))
+    status, data = doc(erp, created["id"])
+    assert status == "reserved" and data["items"] == [] and data["subtotal"] == "0.00"
+    with erp.connection() as db:
+        last = order_items.history(db, created["id"])[0]
+    assert [i["sku"] for i in last["items_before"]] == ["demo.aparelho", "demo.fone"]
+    assert last["items"] == []
+    assert (last["total_before"], last["total"]) == ("140.00", "0.00")
+    # The same request again changes nothing; a product can come back, as in any order.
+    assert change(erp, created["id"], []).get("unchanged") is True
+    change(erp, created["id"], TWO[:1])
+    assert held(erp) == (Decimal(1), Decimal(0)) and doc(erp, created["id"])[1]["total"] == "100.00"
+
+
+def test_without_product_the_discount_goes_with_it_unless_another_is_given(erp):
+    created = order(erp, external="FAKE-2", items=TWO)
+    change(erp, created["id"], TWO, discount="15.00")
+    assert doc(erp, created["id"])[1]["total"] == "125.00"
+    change(erp, created["id"], [])
+    data = doc(erp, created["id"])[1]
+    assert (data["discount"], data["total"]) == ("0.00", "0.00")
+    with pytest.raises(ERPError) as refused:
+        change(erp, created["id"], [], discount="1.00")
+    assert refused.value.code == "order_discount"
+
+
+def test_the_fake_order_goes_its_whole_way_without_touching_the_stock(erp, client):
+    """DaVinci's PUT with "itens": [] and the situations after it: label ready, shipped, the
+    margin wait and its way back, the cancellation. No product moves at any step."""
+    created = order(erp, external="LOJA-FAKE", sku="demo.aparelho")
+    start = balance(erp)
+    identifier = go(client.list_pedidos_vendas(numeros_lojas=["LOJA-FAKE"]))[0]["id"]
+    raw = go(client.get_order(identifier))
+    free = (start[0], start[1] - 1, start[2] + 1)
+    go(client.update_order(identifier, {**raw, "itens": [], "desconto": {"valor": 0}}))
+    after = go(client.get_order(identifier))
+    assert (after["itens"], after["totalProdutos"], after["total"]) == ([], 0.0, 0.0)
+    assert after["situacao"]["id"] == 6 and balance(erp) == free
+
+    def status():
+        return next(o for o in erp.snapshot()["orders"] if o["id"] == created["id"])["status"]
+
+    def move(*situations):
+        for situation in situations:
+            assert go(client.update_order_situacao(identifier, situation)) is True
+
+    move(83955, 9, 6, 21)  # the margin wait approved by the two steps, then the label
+    assert balance(erp) == free and status() == "reserved"
+    # An absent "itens" still changes nothing: the order stays without product.
+    go(client.update_order(identifier, {k: v for k, v in after.items() if k != "itens"}))
+    assert go(client.get_order(identifier))["itens"] == []
+    move(15, 83953)  # shipped and delivered: nothing left the stock
+    assert balance(erp) == free and status() == "shipped"
+    listed = go(client.list_pedidos_vendas(numeros_lojas=["LOJA-FAKE"]))[0]
+    assert listed["id"] == identifier and listed["situacao"]["id"] == 83953
+    # Another one, cancelled after its product was taken out.
+    order(erp, external="LOJA-FAKE-2", sku="demo.aparelho")
+    second = go(client.list_pedidos_vendas(numeros_lojas=["LOJA-FAKE-2"]))[0]["id"]
+    go(client.update_order(second, {**go(client.get_order(second)), "itens": []}))
+    assert go(client.update_order_situacao(second, 12)) is True
+    assert balance(erp) == free

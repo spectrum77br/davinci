@@ -1868,3 +1868,31 @@ def test_refazer_grava_a_ultima_troca_e_o_id_da_mesma_linha(erp, cena):
         tarde,
         ultima,
     )
+
+
+def test_pedido_fake_trocado_por_fake_fake_solta_o_produto_de_verdade(erp, cena):
+    """Pedido fake (Marco, 07/12): a equipe tira o produto do pedido e deixa o fake.fake no lugar.
+    A reserva do produto de verdade sai na leitura seguinte e o pedido segue segurando só o
+    fake.fake, até a saída. Tirado o item sem nada no lugar, a reserva sai inteira."""
+    produto(erp, "fake.fake", 50)
+    dv = cena
+    dv.pedido(1090, "6", itens=(("a1", 2),), numero="312900")
+    rodar(erp, dv)
+    assert reservado(erp, "a1") == 2
+    dv.itens(1090, ("fake.fake", 1))
+    assert rodar(erp, dv)["itens"] == 1
+    assert reservado(erp, "a1") == 0 and reservado(erp, "fake.fake") == 1
+    assert reservas(erp, "a1")[-1] == (-2, "Reserva pedido 312900 saiu: a1 → fake.fake")
+    assert pecas(erp, 1090) == {"fake.fake": "1"}
+    assert saldo(erp, "a1")[0] == 5  # o Físico do produto de verdade não mexe
+    dv.troca(1090, 6, 21)
+    dv.troca(1090, 21, 15)  # o pedido segue: a etiqueta e a saída
+    rodar(erp, dv)
+    assert reservado(erp, "fake.fake") == 0 and reservado(erp, "a1") == 0
+    # Outro pedido fake, com o item tirado sem nada no lugar.
+    dv.pedido(1091, "6", itens=(("a2", 1),), numero="312901")
+    rodar(erp, dv)
+    dv.itens(1091)
+    rodar(erp, dv)
+    assert reservado(erp, "a2") == 0 and pecas(erp, 1091) == {}
+    assert reservas(erp, "a2")[-1] == (-1, "Reserva pedido 312901 saiu: a2 → item tirado do pedido")

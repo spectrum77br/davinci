@@ -610,3 +610,26 @@ def test_o_laco_do_robo_roda_e_segue_depois_de_uma_falha(erp, cena, monkeypatch)
 
     service_loop.baixa_loop(erp.database, 0, reader=leitor, stop=Para(), erp=erp, rounds=2)
     assert fisico(erp, "dg1.ci") == 9
+
+
+def test_pedido_fake_baixa_o_fake_fake_e_nao_o_produto_de_verdade(erp, cena):
+    """Pedido fake (Marco, 07/12): com o produto trocado por fake.fake antes da saída, o Físico
+    que sai é o do fake.fake; o produto de verdade fica como estava. Pedido que ficou sem item
+    nenhum sai sem baixar nada e sem ficar segurado."""
+    produto(erp, "fake.fake", 50)
+    dv = cena
+    ligar(erp, dv)
+    dv.pedido(1, 600, ("dg1.ci", 1))
+    dv.pedidos[1]["itens"] = [{"codigo": "fake.fake", "quantidade": 1}]  # a troca da equipe
+    dv.troca(1, 6, 21)
+    dv.troca(1, 21, 15)  # Lançar estoque
+    resumo = rodar(erp, dv)
+    assert (resumo["baixas"], resumo["segurados"]) == (1, 0)
+    assert fisico(erp, "fake.fake") == 49 and fisico(erp, "dg1.ci") == 10
+    assert vinculos(erp, "fake.fake") == [("600", "1", "envio", Decimal(-1))]
+    dv.pedido(2, 601)
+    dv.troca(2, 6, 21)
+    dv.troca(2, 21, 15)
+    resumo = rodar(erp, dv)
+    assert resumo["segurados"] == 0 and segurados(erp) == {}
+    assert [fisico(erp, s) for s in ("fake.fake", "dg1.ci", "a3.ci")] == [49, 10, 10]

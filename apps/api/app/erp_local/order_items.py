@@ -12,7 +12,10 @@ so those functions would stop that day. This is the ERP's own side of it:
   it (nothing is half done: the caller's transaction is rolled back);
 - a line that stays as it was is not judged again (its product may be inactive today); a new or
   changed line must be sellable now, like in a new sale;
-- an order is never left without items, and never with a total below zero;
+- an order may be left with no product at all (the fake order, 07/12/2026: "no Bling tem que
+  incluir para aceitar o fake; como aqui é o nosso, vamos poder retirar o produto"): it holds
+  nothing in stock, nothing leaves at its exit, and its discount goes to zero with the products
+  unless another is given. The total is never below zero;
 - a lot chosen for the order (stock_allocation) is dropped: the items are another order now, and
   the priority sweep chooses again;
 - only before the stock leaves: not after the exit, the label, the accounts or the invoice.
@@ -70,9 +73,9 @@ def guard(db, document, order):
 
 def _lines(erp, db, raw, old):
     """The new lines. One that is the same as before (product, quantity and price) passes as it
-    is; any other is checked as in a new sale."""
-    if not isinstance(raw, list) or not raw or len(raw) > 200:
-        raise ERPError("invalid_items", "Informe de 1 a 200 itens.")
+    is; any other is checked as in a new sale. No line at all is the order left without product."""
+    if not isinstance(raw, list) or len(raw) > 200:
+        raise ERPError("invalid_items", "Informe até 200 itens.")
     kept = Counter((i["sku"], i["quantity"], i["unit_price"]) for i in old)
     lines = []
     for item in raw:
@@ -116,11 +119,11 @@ def apply(erp, db, operation_key, payload):
     old = order["items"]
     items = _lines(erp, db, payload["items"], old)
     discount_before = str(number(order.get("discount") or "0", money=True, zero=True))
-    discount = (
-        discount_before
-        if payload.get("discount") in (None, "")
-        else str(number(payload["discount"], money=True, zero=True))
-    )
+    if payload.get("discount") not in (None, ""):
+        discount = str(number(payload["discount"], money=True, zero=True))
+    else:
+        # With no product left there is nothing to take the discount from.
+        discount = discount_before if items else str(number("0", money=True, zero=True))
     subtotal = total(items)
     order_total = Decimal(subtotal) - Decimal(discount) + Decimal(order.get("freight") or "0")
     if order_total < 0:

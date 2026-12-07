@@ -1480,9 +1480,11 @@ def _items_change(body, current):
     takes it; None when it asks nothing; an error answer when it cannot be read."""
     if not isinstance(body, dict):
         return _error(422, "Corpo do pedido não reconhecido.", field_code="order_items")
+    # "itens": [] is the order left without product (the fake order): it has to be sent, an
+    # absent "itens" changes nothing.
     raw = body.get("itens", current["itens"])
-    if not isinstance(raw, list) or not raw:
-        return _error(422, "O pedido não pode ficar sem itens.", field_code="order_items")
+    if not isinstance(raw, list):
+        return _error(422, "Itens do pedido não reconhecidos.", field_code="order_items")
     items = []
     for item in raw:
         if not isinstance(item, dict) or not str(item.get("codigo") or "").strip():
