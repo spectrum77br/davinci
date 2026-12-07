@@ -32,15 +32,20 @@ Estornar/Lançar estoque. Desenho: relatorios/mudancas_06dez/m540/desenho_m540.m
   reserva_pedidos_soltar --nao-existe.
 - 07/12/2026 (M-592, revisão): a falha de leitura não apaga a última resposta do Bling (200/404
   numa coluna, a última falha em outra). O 200 depois do sumiço segura as 24 h, mesmo que a
-  releitura falhe; e as 24 h só soltam depois de o Bling ter sido perguntado desde o sumiço (a
-  rodada com leitor lê antes de soltar; a rodada sem leitor espera).
+  releitura falhe; e as 24 h só soltam depois de o Bling ter sido perguntado desde o sumiço (até
+  lá, a rodada espera).
 - 07/12/2026 (M-592, revisão 2): o pedido PRÓPRIO do ERP (compat_ids 'order', inclusive o copiado
   do Bling na troca de sistema, com o id de lá) nunca solta pelas 24 h de sumido nem pelo Bling:
   só quando o próprio ERP diz que ele não existe mais (`proprios_fora_do_erp`: na lixeira ou sem o
-  pedido na tabela) ou o espelho marca "excluido". E a rodada não lê mais o Bling com a trava
-  tomada: ela deixa os pedidos a ler na fila (`reserva_pedidos_bling_fila`) e a leitura
-  (`ler_fila_no_bling`) roda antes da rodada seguinte, fora da trava dela; a rodada só usa as
-  respostas guardadas em `reserva_pedidos_bling`.
+  pedido na tabela). E a rodada não lê mais o Bling com a trava tomada: ela deixa os pedidos a
+  ler na fila (`reserva_pedidos_bling_fila`); a rodada só usa as respostas guardadas em
+  `reserva_pedidos_bling`.
+- 07/12/2026 (M-592, revisão 3): o "excluido" do espelho também não solta o pedido próprio (o ERP
+  nunca manda exclusão: para ele o "excluido" só vem do Bling, da cópia velha apagada lá depois
+  da troca de sistema). E a fila é lida no Bling num fio próprio do erp_worker
+  (service_loop.reserva_bling_loop, a cada minuto, `ler_fila_no_bling` com a `trava_do_bling`);
+  o fio da rodada nunca chama o Bling, e o Bling lento ou em 429 não atrasa a reserva dos
+  pedidos novos.
 
 Nada é escrito no Bling nem no DaVinci.
 """
@@ -177,7 +182,8 @@ SUMIDOS_DEMAIS = 20
 # de PARADO no espelho (o 216692 era de 15/09/2025, parado em Em digitação). O pedido próprio do
 # ERP (compat_ids 'order') nunca: o Bling não o tem e responderia 404. Desde 07/12/2026 (M-592,
 # revisão 2) a rodada só deixa o pedido na fila (`reserva_pedidos_bling_fila`); quem lê é
-# `ler_fila_no_bling`, antes da rodada seguinte e fora da trava dela.
+# `ler_fila_no_bling`, no fio próprio da leitura do Bling (07/12/2026, M-592, revisão 3:
+# service_loop.reserva_bling_loop), nunca no fio da rodada.
 PARADO = timedelta(days=30)
 RELER_EXISTE = timedelta(hours=24)
 RELER_FALHA = timedelta(hours=1)
@@ -1822,8 +1828,9 @@ def _hora(momento) -> str:
 
 def leitor_bling(request):
     """07/12/2026 (M-592): a leitura do Bling do ERP (compat_shadow.host_reader: o
-    bling_shadow_probe, só GET, sem renovar o token, na vez do DaVinci), com espera curta para a
-    rodada não ficar parada pelo Bling."""
+    bling_shadow_probe, só GET, sem renovar o token, na vez do DaVinci), com espera curta. Desde
+    07/12/2026 (M-592, revisão 3) só o fio da leitura do Bling (service_loop.reserva_bling_loop)
+    a usa; o fio da rodada nunca."""
     from app.erp_local import compat_shadow
 
     return compat_shadow.host_reader(request, timeout=BLING_ESPERA)
@@ -1956,7 +1963,8 @@ def proprios_fora_do_erp(db) -> dict[int, str]:
     compatível (bling_compat._find_order). O pedido próprio que o ERP tem não entra: para ele, nem
     as 24 h de sumido do espelho nem o Bling valem (o copiado do Bling na troca de sistema fica
     com o id do Bling, mas quem responde por ele agora é o ERP). Com a pergunta impossível (banco
-    sem as tabelas), nenhum entra: na dúvida, a reserva fica."""
+    sem as tabelas), nenhum entra: na dúvida, a reserva fica. 07/12/2026 (M-592, revisão 3): nem o
+    "excluido" do espelho vale para o pedido próprio; só o que está aqui solta."""
     try:
         linhas = db.execute(
             "SELECT c.numeric_id, d.id AS documento, "
@@ -1990,17 +1998,24 @@ def _resumo_bling(ids, respostas) -> dict:
     return out
 
 
-def ler_fila_no_bling(erp, bling, agora) -> dict | None:
-    """07/12/2026 (M-592, revisão 2): lê no Bling os pedidos que a rodada deixou na fila
-    (`reserva_pedidos_bling_fila`: os de bling_id menor primeiro, até BLING_LOTE, com a contraprova
-    que a rodada escolheu no espelho) e guarda as respostas em `reserva_pedidos_bling`
-    (`gravar_leituras`). Roda ANTES da rodada e FORA da trava dela: Bling lento ou em 429 (as
-    esperas do bling_payables) não seguram a rodada, e os pedidos novos ganham a reserva no tempo
-    de sempre. A rodada só usa o que ficou guardado; a regra de quando soltar é a mesma.
+def ler_fila_no_bling(erp, bling=None, agora=None) -> dict | None:
+    """07/12/2026 (M-592, revisão 2): lê no Bling (`bling`, padrão `leitor_bling`) os pedidos que
+    a rodada deixou na fila (`reserva_pedidos_bling_fila`: os de bling_id menor primeiro, até
+    BLING_LOTE, com a contraprova que a rodada escolheu no espelho) e guarda as respostas em
+    `reserva_pedidos_bling` (`gravar_leituras`), com a hora em que a leitura começou. A rodada só
+    usa o que ficou guardado; a regra de quando soltar é a mesma.
+
+    07/12/2026 (M-592, revisão 3): quem chama é o fio próprio da leitura do Bling no erp_worker
+    (service_loop.reserva_bling_loop, a cada minuto), nunca a rodada. Na revisão 2 a rodada chamava
+    esta leitura antes de rodar, no mesmo fio: fora da trava, mas o motor esperava do mesmo jeito
+    (até 4 chamadas de BLING_ESPERA mais as esperas do 429, uns 6,5 min sem reserva para o pedido
+    novo). Agora o Bling lento ou em 429 só segura este fio.
 
     Quem foi perguntado sai da fila (respondeu ou falhou); sem a contraprova o Bling nem é chamado
     e a fila fica. Outra leitura em curso (`trava_do_bling`), chave fora de ligada ou fila vazia:
     não lê. Devolve o resumo da leitura ou None."""
+    bling = bling or leitor_bling
+    agora = _agora(agora)
     try:
         with trava_do_bling(erp):
             with erp.connection() as db:
@@ -2412,9 +2427,9 @@ class _Rodada:
             )
             # 07/12/2026 (M-592, revisão): as 24 h só soltam com o Bling perguntado depois do
             # sumiço (o 200 de pouco antes não conta e a releitura dele só vencia perto das 24 h).
-            # Não perguntado: o pedido vai para a fila e é lido antes da rodada seguinte (revisão
-            # 2); até lá, não solta. A falha não solta por si: perguntado e sem 200 desde o
-            # sumiço, valem as 24 h.
+            # Não perguntado: o pedido vai para a fila e o fio da leitura do Bling o lê (revisão
+            # 3: service_loop.reserva_bling_loop, a cada minuto); até lá, não solta. A falha não
+            # solta por si: perguntado e sem 200 desde o sumiço, valem as 24 h.
             if vencido and _perguntado_desde(lido, desde):
                 ausentes[bid] = (livro["numero"], PORQUE_SUMIDO.format(quando=_hora(desde)), None)
             elif vencido or _precisa_ler(lido, self.agora):
@@ -2435,12 +2450,15 @@ class _Rodada:
             if viva:
                 lido = lidos.get(bid)
                 numero = pedido.get("numero") or livro["numero"]
-                if davinci == "excluido":
-                    ausentes[bid] = (numero, PORQUE_EXCLUIDO, "excluido")
-                elif bid in proprios:
+                if bid in proprios:
                     # 07/12/2026 (M-592, revisão 2): o pedido próprio só pelo próprio ERP.
+                    # 07/12/2026 (M-592, revisão 3): ANTES do "excluido" do espelho. O ERP nunca
+                    # manda exclusão; para o pedido próprio o "excluido" só vem do Bling (a cópia
+                    # velha apagada lá depois da troca de sistema) e o ERP pode ter o pedido vivo.
                     if bid in fora_do_erp:
                         ausentes[bid] = (numero, fora_do_erp[bid], None)
+                elif davinci == "excluido":
+                    ausentes[bid] = (numero, PORQUE_EXCLUIDO, "excluido")
                 elif lido and lido["resposta"] == "404":
                     ausentes[bid] = (numero, _porque_404(lido), None)
                 elif (davinci is None or _parado(pedido, self.agora)) and _precisa_ler(
@@ -2531,8 +2549,9 @@ class _Rodada:
         """M-592: os pedidos de `no_bling` vão para a fila de leitura do Bling. 07/12/2026 (M-592,
         revisão 2): a rodada não lê mais o Bling (com a trava tomada, o Bling lento ou em 429
         segurava a rodada por minutos e os pedidos novos ficavam sem reserva). Quem lê é
-        `ler_fila_no_bling`, antes da rodada seguinte e fora da trava; a resposta fica em
-        `reserva_pedidos_bling` e esta rodada (ou a seguinte) solta pelo 404 guardado.
+        `ler_fila_no_bling`, no fio próprio da leitura do Bling (07/12/2026, M-592, revisão 3:
+        service_loop.reserva_bling_loop), nunca no fio da rodada; a resposta fica em
+        `reserva_pedidos_bling` e a rodada seguinte solta pelo 404 guardado.
 
         A fila é refeita a cada rodada (sai quem já não precisa ser lido), com a contraprova: o
         pedido mais novo do espelho em Em aberto, Em digitação ou Verificar Cancelamento, fora de
@@ -2687,43 +2706,27 @@ def segurar(erp, gravacao, bling_id, numero, passo, erro, agora, *, desde_hist=N
             raise
 
 
-def rodada(erp, reader, *, trava_tomada=False, agora=None, schema=None, bling=None) -> dict:
+def rodada(erp, reader, *, trava_tomada=False, agora=None, schema=None) -> dict:
     """Uma rodada do motor (item 4.4). Sem a trava da rodada (outra em curso): não faz nada.
     `trava_tomada`: quem chama (a correção) já a tem. A leitura que falha sobe (o laço espera e
-    tenta de novo); nada é gravado antes dela. `bling` (M-592): o leitor do Bling para confirmar
-    o pedido que não existe mais (o laço do erp_worker passa `leitor_bling`); sem ele, só o
-    excluído, o 404 já guardado e o sumido há 24 h sobre o qual o Bling já foi perguntado depois
-    do sumiço soltam.
+    tenta de novo); nada é gravado antes dela.
 
-    07/12/2026 (M-592, revisão 2): o Bling é lido ANTES da rodada e FORA da trava dela
-    (`ler_fila_no_bling`, só a fila que a rodada anterior deixou); a rodada só usa as respostas
-    guardadas. Com `trava_tomada` o Bling não é lido (seria com a trava tomada). A leitura do Bling
-    que dá erro nunca impede a rodada. A leitura guarda a hora em que começou; a rodada pega a
-    hora dela depois da leitura (o Bling pode ter demorado)."""
-    lidas = None
-    if bling is not None and not trava_tomada:
-        try:
-            lidas = ler_fila_no_bling(erp, bling, _agora(agora))
-        except Exception as erro:  # noqa: BLE001 - o Bling nunca segura a rodada
-            log.warning("reserva: leitura do Bling falhou: %s", erro)
-            lidas = {"falha": f"{type(erro).__name__}: {erro}"[:120]}
-    agora = _agora(agora)
+    07/12/2026 (M-592, revisão 3): a rodada nunca chama o Bling. Ela deixa na fila os pedidos a
+    confirmar (`reserva_pedidos_bling_fila`) e solta só pelo que já está guardado em
+    `reserva_pedidos_bling` (o excluído do espelho, o 404 guardado e o sumido há 24 h sobre o qual
+    o Bling já foi perguntado depois do sumiço). Quem lê a fila é o fio próprio da leitura do Bling
+    (`ler_fila_no_bling`, service_loop.reserva_bling_loop)."""
     if trava_tomada:
-        return _rodada(erp, reader, agora, schema, lidas)
+        return _rodada(erp, reader, _agora(agora), schema)
     try:
         with trava_da_rodada(erp):
-            return _rodada(erp, reader, agora, schema, lidas)
+            return _rodada(erp, reader, _agora(agora), schema)
     except RodadaOcupadaError:
-        out = {"estado": "ocupada", "nota": "outra rodada em curso"}
-        if lidas:
-            out["bling"] = lidas
-        return out
+        return {"estado": "ocupada", "nota": "outra rodada em curso"}
 
 
-def _rodada(erp, reader, agora, schema, lidas=None) -> dict:
+def _rodada(erp, reader, agora, schema) -> dict:
     resumo = {"em": _iso(agora)}
-    if lidas:
-        resumo["bling"] = lidas  # a leitura do Bling de antes da rodada (M-592, revisão 2)
     with erp.connection() as db:
         m = meta(db)
     # D10 pausava o motor aqui quando havia loja trocada para o ERP, porque a venda da loja

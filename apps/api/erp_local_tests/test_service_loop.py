@@ -361,22 +361,67 @@ def test_m540_a_failed_round_waits_longer_each_time_and_prunes_only_with_the_key
     pruned, calls = [], []
     monkeypatch.setattr(bling_mirror, "prune_changes", lambda erp: pruned.append(1))
 
-    def rodada(erp, reader, agora=None, bling=None):
+    def rodada(erp, reader, agora=None):
         calls.append(agora)
-        leitores.append(bling)
         if len(calls) <= 6:
             raise RuntimeError("DaVinci fora")
         return {"estado": "ligada", "comandos": 0}
 
-    leitores = []
     monkeypatch.setattr(reserva_pedidos, "rodada", rodada)
     waits = _Waits()
     service_loop.reserva_loop(None, 60, reader=object(), erp=erp, stop=waits, rounds=8)
     assert waits.asked[:6] == [5.0, 10.0, 20.0, 40.0, 60.0, 60.0]
     assert all(0 < w <= 60 for w in waits.asked[6:])
     assert pruned == [1]  # once an hour at most, and only with the key on or paused
-    # 07/12/2026 (M-592): the round gets Bling's read-only reader for the orders that may be gone.
-    assert set(leitores) == {reserva_pedidos.leitor_bling}
+
+
+def test_m592_the_bling_reading_thread_starts_only_where_davinci_is_read_and_above_zero(
+    monkeypatch,
+):
+    """07/12/2026 (M-592, revisão 3): a leitura do Bling da reserva num fio próprio, fora do fio
+    da rodada."""
+    started_with = []
+    monkeypatch.setattr(service_loop, "reserva_bling_loop", lambda *a, **k: started_with.append(a))
+    assert service_loop.arguments(["--database", "x.sqlite3"]).reserva_bling_every == 60
+    monkeypatch.delenv("ERP_READ_TRANSPORT", raising=False)
+    assert service_loop.start_reserva_bling_loop("x.sqlite3", 60) is None
+    monkeypatch.setenv("ERP_READ_TRANSPORT", "local")
+    assert service_loop.start_reserva_bling_loop("x.sqlite3", 0) is None
+    thread = service_loop.start_reserva_bling_loop("x.sqlite3", 60)
+    thread.join(5)
+    assert started_with == [("x.sqlite3", 60)] and thread.daemon
+    assert thread.name == "leitura-do-bling-da-reserva"
+
+
+def test_m592_the_bling_reading_loop_uses_the_read_only_reader_and_waits_longer_on_failure(
+    erp, monkeypatch
+):
+    """07/12/2026 (M-592, revisão 3): o fio da leitura do Bling usa o leitor só GET
+    (reserva_pedidos.leitor_bling); a leitura que falha espera mais a cada vez e o fio segue."""
+    from app.erp_local import reserva_pedidos
+
+    calls = []
+
+    def ler(erp_, bling, agora):
+        calls.append((erp_, bling, agora))
+        if len(calls) <= 3:
+            raise RuntimeError("banco ocupado")
+        return None
+
+    monkeypatch.setattr(reserva_pedidos, "ler_fila_no_bling", ler)
+    waits = _Waits()
+    service_loop.reserva_bling_loop(None, 60, erp=erp, stop=waits, rounds=5)
+    assert waits.asked[:3] == [5.0, 10.0, 20.0]
+    assert all(0 < w <= 60 for w in waits.asked[3:]) and len(waits.asked) == 5
+    assert {c[1] for c in calls} == {reserva_pedidos.leitor_bling}
+    assert {c[0] for c in calls} == {erp} and {c[2] for c in calls} == {None}
+
+
+def test_m592_with_the_key_off_the_bling_reading_never_calls_bling(erp):
+    asked = []
+    waits = _Waits()
+    service_loop.reserva_bling_loop(None, 60, bling=asked.append, erp=erp, stop=waits, rounds=3)
+    assert asked == [] and len(waits.asked) == 3
 
 
 def test_m540_the_boot_line_says_state_recording_and_cursor(erp):
