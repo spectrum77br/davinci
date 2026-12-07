@@ -5,6 +5,7 @@ import {
   Smartphone, Briefcase, CircleDashed, Package, Megaphone, EyeOff, Eye, CloudDownload,
 } from 'lucide-vue-next'
 import type ProdutosAnunciosPainel from '~/components/ProdutosAnunciosPainel.vue'
+import { rotaDeLote, useSelecaoLote } from '~/composables/useSelecaoLote'
 
 // 13/11/2026 (Organização do DaVinci, item 2): Anúncios virou aba daqui. Entra
 // quem vê Produtos OU Anúncios; cada aba pede a sua permissão.
@@ -219,7 +220,6 @@ const stockFilter = ref<'' | 'low' | 'ok' | 'zero'>('')
 const filtroVinculos = ref<'' | 'mortos' | 'sku' | 'erro'>('')
 const saude = ref<SaudeVinculos>({ mortos: 0, sku_divergente: 0, erro: 0 })
 const expanded = ref<Set<string>>(new Set())
-const selected = ref<Set<string>>(new Set())
 // Checked product_links in the expanded rows (Item 4 — batch link delete).
 // Keyed by link id (globally unique), so one Set covers every open row.
 const selectedLinks = ref<Set<string>>(new Set())
@@ -446,7 +446,7 @@ onMounted(acertarUrlDoDepartamento)
 function aoTrocarDepartamento() {
   acertarUrlDoDepartamento()
   page.value = 1
-  selected.value = new Set()
+  selecao.limpar()
   selectedLinks.value = new Set()
   expanded.value = new Set()
   // "— sem segmento" vale em todo departamento (o reserva põe produto sem
@@ -463,7 +463,7 @@ function aoTrocarDepartamento() {
 }
 function aoTrocarAba(a: Aba) {
   if (a === 'anuncios') {
-    selected.value = new Set()
+    selecao.limpar()
     return
   }
   if (produtosCarregadosDe.value !== departamento.value) void refreshAll()
@@ -629,6 +629,47 @@ const filteredItems = computed(() => {
   return list
 })
 
+// ── Seleção (M-577, Harry 06/12/2026, pedido do dono; regra 18) ──────────────
+// A peça comum da M-550 (composables/useSelecaoLote.ts): caixinha na frente de cada linha e de cada
+// cartão; à direita da barra, Selecionar todos | lixeira | "1.620 produtos · 0 selecionados" ×.
+// Saíram a coluna Ações (Sincronizar este SKU e Recarregar Vínculo foram para o topo do painel da
+// seta), o "excluir N" e o "Excluir N" da barra de baixo. "segmento (N)", Sincronizar
+// Selecionados e Limpar continuam fora da peça, com a mesma seleção.
+// - Quem marca: como hoje, quem edita OU exclui produtos (o segmento e o Sincronizar Selecionados
+//   usam a seleção); sem excluir, só a lixeira desliga, com a dica.
+// - A seleção fica ao trocar a página, o filtro e a busca (a marcada escondida continua marcada,
+//   conta e vai na janela, como hoje); limpa ao trocar o departamento, ir a Anúncios, no
+//   Atualizar, no × e no Limpar.
+// - A lixeira: POST /api/products/bulk-delete (a MESMA permissão do excluir de hoje, produtos ›
+//   excluir); cada produto passa pela exclusão de um produto de hoje no servidor, que apaga os
+//   vínculos com os anúncios. A janela mostra, por produto, "N vínculos com anúncios" ou "sem
+//   vínculos" (a consulta "só conferir" da mesma rota, que nunca apaga).
+// O N do contador: o total do servidor com a busca e os filtros dele; com o filtro de segmento ou
+// "Estoque OK" (a tela aplica só na página de agora), os desta página que passam.
+const filtroSoNaPagina = computed(() => stockFilter.value === 'ok' || !!filtroSegment.value)
+const rotaExcluir = rotaDeLote<Product>({ api, url: '/api/products/bulk-delete', idDe: (p) => p.id })
+const selecao = useSelecaoLote<Product>({
+  itens: filteredItems,
+  idDe: (p) => p.id,
+  nomeDe: (p) => (p.name ? `${p.sku} · ${p.name}` : p.sku),
+  singular: 'produto',
+  plural: 'produtos',
+  genero: 'o',
+  total: () => (filtroSoNaPagina.value ? filteredItems.value.length : total.value),
+  guardarEntrePaginas: true,
+  podeMarcar: () => canEdit.value || canDelete.value,
+  excluir: {
+    pode: canDelete,
+    dica: 'Sem permissão para excluir produtos',
+    detalhe: rotaExcluir.detalhe,
+    lote: rotaExcluir.lote,
+  },
+  aoTerminar: () => refreshAll(),
+})
+// Os ids marcados (também os escondidos pela página, filtro ou busca), para o segmento (N), o
+// Sincronizar Selecionados e a barra de baixo.
+const selected = computed(() => new Set(selecao.selecionados.map((p) => p.id)))
+
 const segmentsById = computed(() => Object.fromEntries(segments.value.map((s) => [s.id, s])))
 
 // Set of segment ids that are parents (have at least one active child).
@@ -764,7 +805,7 @@ async function runBulkSegment() {
     })
     showBulkSegment.value = false
     bulkSegmentId.value = ''
-    selected.value = new Set()
+    selecao.limpar()
     await refreshAll()
   } catch (e: any) {
     error.value = e?.data?.detail?.code || e?.message || 'erro'
@@ -777,49 +818,11 @@ function toggleExpand(id: string) {
   expanded.value = new Set(expanded.value)
 }
 
-function toggleSelect(id: string) {
-  if (selected.value.has(id)) selected.value.delete(id)
-  else selected.value.add(id)
-  selected.value = new Set(selected.value)
-}
-
 function brl(v: string | number | null | undefined) {
   if (v === null || v === undefined || v === '') return '—'
   const n = typeof v === 'number' ? v : Number(v)
   if (Number.isNaN(n)) return '—'
   return n.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
-}
-
-async function bulkDelete() {
-  if (selected.value.size === 0) return
-  const count = selected.value.size
-  if (!confirm(`Excluir ${count} produto(s)?`)) return
-  try {
-    const ids = new Set(selected.value)
-    await api('/api/products/bulk-delete', {
-      method: 'POST',
-      body: { ids: [...ids] },
-    })
-    // Drop deleted products locally instead of refetching the whole grid.
-    items.value = items.value.filter((p) => !ids.has(p.id))
-    total.value = Math.max(0, total.value - ids.size)
-    selected.value = new Set()
-  } catch (e: any) {
-    const msg = e?.data?.detail?.code || e?.message || 'erro desconhecido'
-    pushToast({ kind: 'error', title: `Falha ao excluir ${count} produto(s)`, lines: [msg] }, 15000)
-  }
-}
-
-async function deleteOne(id: string) {
-  if (!confirm('Excluir produto?')) return
-  try {
-    await api(`/api/products/${id}`, { method: 'DELETE' })
-    items.value = items.value.filter((p) => p.id !== id)
-    total.value = Math.max(0, total.value - 1)
-  } catch (e: any) {
-    const msg = e?.data?.detail?.code || e?.message || 'erro desconhecido'
-    pushToast({ kind: 'error', title: 'Falha ao excluir produto', lines: [msg] }, 15000)
-  }
 }
 
 // Drop links from the in-memory grid without refetching all ~4000 products
@@ -2051,6 +2054,8 @@ async function runAutoLink() {
 // no fim, roda o Vincular sozinho (segurando o robô do Flex até terminar).
 // Só grava no DaVinci. As contas quem monta é o servidor (corpo vazio).
 async function abrirAtualizar() {
+  // M-577: o Atualizar limpa a seleção de produtos (como trocar o departamento).
+  selecao.limpar()
   if (!integrations.value.length) await carregarContas()
   activeJob.value = null
   avisoMassa.value = null
@@ -2537,6 +2542,18 @@ onUnmounted(() => {
           >
             <CloudDownload class="size-4 mr-1.5" /> Atualizar
           </Button>
+          <!-- M-577: "+ Incluir" (branco) no lugar do botão de antes: abre a mesma janela do produto
+               novo, para quem edita produtos (como hoje). Só na aba Produtos. -->
+          <Button
+            v-if="aba === 'produtos'"
+            size="sm"
+            variant="outline"
+            title="Cadastrar um produto novo (SKU, nome, custo e estoque)"
+            data-acao="incluir"
+            @click="openNewProduct"
+          >
+            <Plus class="size-4 mr-1.5" /> Incluir
+          </Button>
           <Button
             size="sm"
             variant="outline"
@@ -2600,11 +2617,18 @@ onUnmounted(() => {
         <Button v-if="canEdit" size="sm" variant="outline" @click="showImportCsv = true">
           <Upload class="size-4 mr-1.5" /> Importar CSV
         </Button>
-        <Button v-if="canEdit" size="sm" @click="showNewProduct = true">
-          <Plus class="size-4 mr-1.5" /> Novo Produto
-        </Button>
         </template>
         </div>
+        <!-- M-577 (regra 18): à direita, Selecionar todos | lixeira | "1.620 produtos · 0
+             selecionados" ×. A janela "Excluir selecionados" lista os marcados com os vínculos
+             de cada um (do servidor) e o aviso dos vínculos. -->
+        <SelecaoLoteBarra v-if="aba === 'produtos'" :selecao="selecao">
+          <template #janela>
+            <p class="rounded border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800" data-aviso="vinculos">
+              Os vínculos destes produtos com os anúncios também serão apagados e os anúncios deixam de receber estoque por eles.
+            </p>
+          </template>
+        </SelecaoLoteBarra>
       </template>
     </PageHeader>
 
@@ -2684,6 +2708,9 @@ onUnmounted(() => {
     <!-- ===================== Aba Produtos ================================ -->
     <template v-else>
 
+    <!-- M-577: o fim da lixeira dos marcados ("2 excluídos"; os recusados com o motivo). -->
+    <SelecaoLoteResultado :selecao="selecao" />
+
     <div class="product-filters flex flex-wrap gap-3 items-center" :class="{ 'product-filters-open': mobileProductFilters }">
       <div class="relative w-full min-w-0 sm:flex-1 sm:min-w-[260px]">
         <Search class="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
@@ -2735,9 +2762,6 @@ onUnmounted(() => {
       </span>
       <Button v-if="canEdit && selected.size > 0" size="sm" variant="outline" @click="showBulkSegment = true">
         <Tags class="size-4 mr-1.5" /> segmento ({{ selected.size }})
-      </Button>
-      <Button v-if="canDelete && selected.size > 0" size="sm" variant="destructive" @click="bulkDelete">
-        <Trash2 class="size-4 mr-1.5" /> excluir {{ selected.size }}
       </Button>
     </div>
 
@@ -2881,14 +2905,15 @@ onUnmounted(() => {
     <section v-if="mobileProductView === 'cards'" class="product-mobile-cards grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:hidden" aria-label="Resumo dos produtos" :aria-busy="loading">
       <article v-for="p in filteredItems" :key="p.id" class="product-mobile-card min-w-0 self-start rounded-xl border bg-card p-3">
         <div class="flex items-start gap-2.5">
+          <!-- M-577: a caixinha da peça na frente do cartão (só marca). -->
+          <span class="flex size-10 shrink-0 items-center justify-center" data-coluna="selecao">
+            <SelecaoLoteCaixa :selecao="selecao" :item="p" />
+          </span>
           <img v-if="p.image_url" :src="p.image_url" alt="" loading="lazy" class="size-11 shrink-0 rounded-md border bg-white object-contain" />
           <div class="min-w-0 flex-1">
             <div class="font-mono text-[11px] text-muted-foreground">{{ p.sku }}</div>
             <h2 class="mt-0.5 text-sm font-semibold leading-snug">{{ p.name }}</h2>
           </div>
-          <label v-if="canEdit || canDelete" class="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-md hover:bg-muted">
-            <input type="checkbox" :checked="selected.has(p.id)" :aria-label="`Selecionar produto ${p.sku}`" @change="toggleSelect(p.id)" />
-          </label>
         </div>
         <dl class="mt-3 grid grid-cols-3 gap-2 rounded-lg bg-muted/40 px-2.5 py-2">
           <div>
@@ -2956,7 +2981,7 @@ onUnmounted(() => {
       <table class="w-full">
         <thead>
           <tr>
-            <th class="w-8"></th>
+            <th class="w-8" aria-label="Seleção" data-coluna="selecao"></th>
             <th class="w-8"></th>
             <th>SKU</th>
             <th>Produto</th>
@@ -2969,14 +2994,13 @@ onUnmounted(() => {
             <th class="text-center">TikTok</th>
             <th class="text-center">Magalu</th>
             <th class="text-center">Status</th>
-            <th class="text-right w-24">Ações</th>
           </tr>
         </thead>
         <tbody>
           <template v-for="p in filteredItems" :key="p.id">
             <tr>
-              <td>
-                <input type="checkbox" :checked="selected.has(p.id)" @change="toggleSelect(p.id)" />
+              <td data-coluna="selecao" @click.stop>
+                <SelecaoLoteCaixa :selecao="selecao" :item="p" />
               </td>
               <td>
                 <button class="size-6 grid place-items-center rounded hover:bg-muted" @click="toggleExpand(p.id)">
@@ -3078,39 +3102,33 @@ onUnmounted(() => {
                   {{ p.stock < p.min_stock ? 'BAIXO' : 'OK' }}
                 </span>
               </td>
-              <td class="text-right">
-                <div class="flex items-center justify-end gap-1 relative">
+            </tr>
+            <tr v-if="expanded.has(p.id)" class="bg-muted/30">
+              <td colspan="13" class="p-3">
+                <!-- M-577: os botões da coluna Ações (que saiu) no topo do painel da seta, com a
+                     mesma função e a mesma permissão (quem edita produtos). -->
+                <div v-if="canEdit" class="flex flex-wrap items-center gap-2 mb-2" data-painel-acoes>
                   <Button
-                    v-if="canEdit"
-                    size="icon"
-                    variant="ghost"
-                    class="text-cyan-600 hover:text-cyan-700 hover:bg-cyan-50"
+                    size="sm"
+                    variant="outline"
+                    class="h-7 border-cyan-300 text-cyan-700 hover:bg-cyan-50"
                     :disabled="syncingProduct.has(p.id)"
                     :title="syncingProduct.has(p.id) ? 'sincronizando…' : 'Sincronizar este SKU'"
+                    data-acao="sincronizar-sku"
                     @click="(ev: MouseEvent) => syncPopoverProductId === p.id ? closeSyncPopover() : openSyncPopover(p, ev)"
                   >
-                    <RefreshCw class="size-4" :class="syncingProduct.has(p.id) ? 'animate-spin' : ''" />
+                    <RefreshCw class="size-4 mr-1.5" :class="syncingProduct.has(p.id) ? 'animate-spin' : ''" /> Sincronizar este SKU
                   </Button>
                   <Button
-                    v-if="canEdit"
-                    size="icon"
-                    variant="ghost"
-                    class="text-violet-600 hover:text-violet-700 hover:bg-violet-50"
+                    size="sm"
+                    variant="outline"
+                    class="h-7 border-violet-300 text-violet-700 hover:bg-violet-50"
                     :disabled="reloadingLinks.has(p.id)"
                     :title="reloadingLinks.has(p.id) ? 'recarregando vínculo…' : 'Recarregar Vínculo — relê o SKU dos anúncios e re-aponta os que mudaram'"
+                    data-acao="recarregar-vinculo"
                     @click="reloadLinks(p.id)"
                   >
-                    <Link2 class="size-4" :class="reloadingLinks.has(p.id) ? 'animate-pulse' : ''" />
-                  </Button>
-                  <Button
-                    v-if="canDelete"
-                    size="icon"
-                    variant="ghost"
-                    class="text-red-600 hover:text-red-700 hover:bg-red-50"
-                    title="Excluir produto"
-                    @click="deleteOne(p.id)"
-                  >
-                    <Trash2 class="size-4" />
+                    <Link2 class="size-4 mr-1.5" :class="reloadingLinks.has(p.id) ? 'animate-pulse' : ''" /> Recarregar Vínculo
                   </Button>
 
                   <!-- Per-product sync popover. Teleportado pra <body>
@@ -3168,10 +3186,6 @@ onUnmounted(() => {
                   </div>
                   </Teleport>
                 </div>
-              </td>
-            </tr>
-            <tr v-if="expanded.has(p.id)" class="bg-muted/30">
-              <td colspan="14" class="p-3">
                 <div v-if="p.links.length === 0" class="text-xs text-muted-foreground">
                   Sem links. Rode o auto-link para vincular este SKU aos canais.
                 </div>
@@ -3255,7 +3269,7 @@ onUnmounted(() => {
             </tr>
           </template>
           <tr v-if="items.length === 0">
-            <td colspan="14" class="py-8 text-center text-sm text-muted-foreground">
+            <td colspan="13" class="py-8 text-center text-sm text-muted-foreground">
               Nenhum produto. Use "importar Bling" para começar.
             </td>
           </tr>
@@ -3363,18 +3377,9 @@ onUnmounted(() => {
           <RefreshCw class="size-4 mr-1.5" /> Sincronizar Selecionados
         </Button>
         <Button
-          v-if="canDelete"
-          size="sm"
-          variant="outline"
-          class="border-red-300 text-red-700 hover:bg-red-50"
-          @click="bulkDelete"
-        >
-          <Trash2 class="size-4 mr-1.5" /> Excluir {{ selected.size }}
-        </Button>
-        <Button
           size="sm"
           variant="ghost"
-          @click="selected = new Set()"
+          @click="selecao.limpar()"
         >
           Limpar
         </Button>

@@ -141,10 +141,6 @@ class ProductPatch(BaseModel):
     observation3: str | None = None
 
 
-class BulkDeleteIn(BaseModel):
-    ids: list[UUID] = Field(min_length=1)
-
-
 class BulkLinkDeleteIn(BaseModel):
     link_ids: list[UUID] = Field(min_length=1, max_length=2000)
 

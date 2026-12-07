@@ -50,6 +50,22 @@ function evaluate(source, globals = {}, requireFn = require) {
   return exports
 }
 
+// M-577: a peça de seleção da M-550 (composables/useSelecaoLote.ts e components/SelecaoLote*.vue),
+// a de verdade.
+const pecaDaSelecao = evaluate(fs.readFileSync(path.resolve(__dirname, '../composables/useSelecaoLote.ts'), 'utf8'))
+function requerer(nome) {
+  if (nome === '~/composables/useSelecaoLote') return pecaDaSelecao
+  return require(nome)
+}
+function componentePeca(nome) {
+  const filename = path.resolve(__dirname, `../components/${nome}.vue`)
+  const { descriptor, errors } = parse(fs.readFileSync(filename, 'utf8'), { filename })
+  assert.deepEqual(errors, [])
+  const s = compileScript(descriptor, { id: nome, inlineTemplate: true })
+  return evaluate(s.content, {}, requerer).default
+}
+const PECA = Object.fromEntries(['SelecaoLoteBarra', 'SelecaoLoteCaixa', 'SelecaoLoteResultado'].map((n) => [n, componentePeca(n)]))
+
 const PRODUTOS = compilar('../pages/produtos.vue', 'produtos-botoes')
 
 const INTEGRACOES = [
@@ -109,6 +125,7 @@ function appProdutos(component) {
   })
   result.component('Button', { setup: (_, { slots }) => () => Vue.h('button', slots.default?.()) })
   result.component('Input', { setup: () => () => Vue.h('input') })
+  for (const [nome, c] of Object.entries(PECA)) result.component(nome, c)
   return result
 }
 
@@ -151,7 +168,7 @@ async function pagina({ query = {}, edita = true, admin = false, rotas = [], sau
         throw new Error(`Unexpected request: ${url}`)
       } }
     },
-  }).default
+  }, requerer).default
   component.render = PRODUTOS.render
   await renderToString(appProdutos(component))
   const state = instance.setupState
@@ -194,15 +211,16 @@ async function barraNasDuasAbas() {
 
   const adminProdutos = await pagina({ admin: true, saude: { mortos: 7, sku_divergente: 1, erro: 0 } })
   html = await adminProdutos.html()
-  assert.deepEqual(barra(html).map((b) => b.texto), ['Atualizar', 'Vincular', 'Sincronizar', 'Organizar'])
+  // M-577: "+ Incluir" (branco) depois do Atualizar, no lugar do "Novo Produto" (só na aba Produtos).
+  assert.deepEqual(barra(html).map((b) => b.texto), ['Atualizar', 'Incluir', 'Vincular', 'Sincronizar', 'Organizar'])
   assert.match(html, /Importar do Bling/)
-  assert.match(html, /Novo Produto/)
+  assert.doesNotMatch(semComentarios(html), /Novo Produto/)
   assert.match(html, /7 mortos \(anúncio encerrado/, 'the Vínculos band stays (only the delete button left)')
   assert.doesNotMatch(semComentarios(html), SAIRAM)
 
   const editorProdutos = await pagina({ saude: { mortos: 7, sku_divergente: 0, erro: 0 } })
   html = await editorProdutos.html()
-  assert.deepEqual(barra(html).map((b) => b.texto), ['Atualizar', 'Vincular', 'Sincronizar'])
+  assert.deepEqual(barra(html).map((b) => b.texto), ['Atualizar', 'Incluir', 'Vincular', 'Sincronizar'])
   assert.doesNotMatch(semComentarios(html), SAIRAM)
   const lista = editorProdutos.calls.find(({ url }) => url.startsWith('/api/products?'))
   assert.match(lista.url, /&departamento=celular&ocultos=esconder(&|$)/,
@@ -298,7 +316,9 @@ async function aviso409() {
   await ativo.state.refreshMassActive()
   html = await ativo.html()
   assert.match(html, /Rodando agora: um Atualizar, disparado por Israel, desde 14:30/)
-  assert.ok(barra(html).every((b) => b.desligado))
+  // M-577: o "+ Incluir" (o Novo Produto de antes) não é botão de massa: segue ligado.
+  assert.ok(barra(html).filter((b) => b.texto !== 'Incluir').every((b) => b.desligado))
+  assert.deepEqual(barra(html).filter((b) => b.texto === 'Incluir'), [{ texto: 'Incluir', desligado: false }])
 }
 
 async function sincronizarDepoisDeSelecionados() {
@@ -315,7 +335,7 @@ async function sincronizarDepoisDeSelecionados() {
     ],
   })
   await p.state.carregarContas()
-  p.state.toggleSelect('p-zero')
+  p.state.selecao.alternar(p.state.items[0])
   p.state.openSyncSelected()
   assert.deepEqual(p.state.syncAllProductIds, ['p-zero'])
   p.state.showSyncAll = false // cancelou
@@ -669,7 +689,7 @@ async function consertosDaRevisao() {
   // o diálogo (mostrariam o andamento da outra massa como se fosse deles).
   p = await pagina({ rotas: [['/api/sync/active', { active: true, meu: false, job_id: 'job-x', tipo: 'import_listings', gatilho: 'botao_atualizar', quem: 'Cairo', desde: hojeAs(9, 5) }]] })
   await p.state.refreshMassActive()
-  p.state.toggleSelect('p-zero')
+  p.state.selecao.alternar(p.state.items[0])
   p.state.openSyncSelected()
   assert.equal(p.state.showSyncAll, false)
   assert.match(p.state.error, /Já tem um Atualizar rodando, disparado por Cairo, desde 09:05/)
