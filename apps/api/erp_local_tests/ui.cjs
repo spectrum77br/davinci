@@ -448,7 +448,8 @@ test('M-70: the product editor shows only the clean head and its tabs, without t
   // M-73: o select de Categoria saiu de Características (foi para a linha 2).
   assert.equal(form.querySelector('[name=product_category]'),null);
   // M-276: o NCM (sem asterisco) entre a Condição de venda e a DUIMP padrão. M-533: os dois na aba Fiscal, iguais.
-  assert.deepEqual(['condicao','custo','condicao_especial','ncm','duimp_padrao'].map(campo=>form.querySelector(`[data-campo=${campo}] label`).firstChild.textContent),['Condição','Custo (R$) *','Condição de venda','NCM','DUIMP padrão *']);
+  // M-595 (07/12/2026): Condição e NCM ganharam o " *".
+  assert.deepEqual(['condicao','custo','condicao_especial','ncm','duimp_padrao'].map(campo=>form.querySelector(`[data-campo=${campo}] label`).firstChild.textContent),['Condição *','Custo (R$) *','Condição de venda','NCM *','DUIMP padrão *']);
   assert.ok(form.querySelector('[data-product-section=fiscal] [data-campo=ncm]')&&form.querySelector('[data-product-section=fiscal] [data-campo=duimp_padrao]'));
   assert.equal(form.querySelector('[data-campo=margem_min]'),null);assert.doesNotMatch(form.textContent,/Margem mín/);
   const characteristics=form.querySelector('[data-product-section=characteristics]');
@@ -553,9 +554,10 @@ test('M-71: the first row reads EAN, model and certificate from the Tabela de Pr
   // M-125: Modelo obrigatório (" *"); o EAN não. M-142: Certificado, Número e Validade deixaram de ser.
   // M-187: + Garantia (meses) depois de Validade (a da cópia do ERP, sem resposta do DaVinci).
   // M-211: "Modelo do certificado *" depois do Certificado; Composição e Produto modelo na linha 1.
-  assert.deepEqual(row(d).map(c=>c.querySelector('label').firstChild.textContent),['EAN','Certificado','Modelo do certificado *','Número','Validade','Garantia (meses)']);
+  // M-595 (07/12/2026): o Modelo do certificado perdeu o " *"; Cor, Formato e Código (SKU) ganharam.
+  assert.deepEqual(row(d).map(c=>c.querySelector('label').firstChild.textContent),['EAN','Certificado','Modelo do certificado','Número','Validade','Garantia (meses)']);
   // M-251: + "Produto modelo fabricante" (sem asterisco) entre Produto modelo e Cor.
-  assert.deepEqual([...d.querySelectorAll('.product-group[data-grupo=descricao] [data-campo]')].map(c=>c.querySelector('label').firstChild.textContent),['Nome *','Composição','Produto modelo','Produto modelo fabricante','Cor','Formato','Código (SKU)','Situação','Compras','Vendas']);
+  assert.deepEqual([...d.querySelectorAll('.product-group[data-grupo=descricao] [data-campo]')].map(c=>c.querySelector('label').firstChild.textContent),['Nome *','Composição','Produto modelo','Produto modelo fabricante','Cor *','Formato *','Código (SKU) *','Situação','Compras','Vendas']);
   assert.deepEqual(values(d),['7908855913175','Anatel','A17 Pro Max','07197-26-18234','20/02/2028','12']);
   for(const input of row(d).map(c=>c.querySelector('input')).filter(Boolean)){assert.equal(input.disabled,true);assert.equal(input.name,'');assert.equal(input.placeholder,'');}
   assert.equal(d.querySelector('[data-campo=certificado] [data-p2-menu]').disabled,true);assert.equal(d.querySelector('[data-campo=certificado] [data-p2-menu]').name,'');
@@ -582,10 +584,10 @@ test('M-72: the third row edits the stored measures in cm and keeps the untouche
   dom.window.HTMLElement.prototype.scrollIntoView=()=>{};
   d.querySelector('nav [data-page=products]').click();d.querySelector('[data-edit-product]').click();
   // M-112: as quatro medidas no grupo DIMENSÕES; Fotos e Embalagem foram para MARKETING (Características).
-  // M-124: a caixa Real (a primeira) é o campo de sempre; M-125: " *" no rótulo da medida.
+  // M-124: a caixa Real (a primeira) é o campo de sempre; M-125: " *" no rótulo da medida (saiu na M-595, 07/12/2026).
   const cells=[...d.querySelectorAll('.product-group[data-grupo=dimensoes] .product-group-cells>[data-campo]')];
   assert.deepEqual(cells.map(c=>[c.querySelector('label').firstChild.textContent,c.querySelector('input').name,c.querySelector('input').value]),
-    [['Comprimento (cm) *','length_cm','17'],['Largura (cm) *','width_cm','9'],['Altura (cm) *','height_cm','5'],['Peso (kg) *','gross_weight_kg','0.45']]);
+    [['Comprimento (cm)','length_cm','17'],['Largura (cm)','width_cm','9'],['Altura (cm)','height_cm','5'],['Peso (kg)','gross_weight_kg','0.45']]);
   // M-126: o terceiro quadro, Fotos salvado, logo depois de Embalagem. M-251: Fotos medidas, o quarto. M-454: Vídeos medidas, o quinto.
   assert.deepEqual([...d.querySelectorAll('[data-product-section=characteristics] .product-group[data-grupo=marketing] [data-campo]')].map(c=>c.dataset.campo),['fotos','embalagem','fotos_salvado','fotos_medidas','videos_medidas']);
   assert.equal(d.querySelector('.product-head [data-campo=fotos],.product-head [data-campo=embalagem],[data-campo=vazio]'),null);
@@ -774,8 +776,9 @@ test('M-74/M-122/M-123: VENDA shows Condição de venda and DUIMP padrão from t
   // M-533 (06/12/2026): NCM e DUIMP padrão saíram de VENDA para a aba Fiscal, iguais (o resto na mesma ordem).
   assert.deepEqual(row.map(c=>c.dataset.campo),['centro_custo','categoria','categoria_venda','condicao','custo','condicao_especial']);
   assert.deepEqual(row.slice(0,3).map(c=>c.querySelector('label').firstChild.textContent),['Centro de custo *','Categoria *','Categoria de venda *']);
-  assert.deepEqual([3,5].map(i=>row[i].querySelector('label').firstChild.textContent),['Condição','Condição de venda']);
-  assert.deepEqual(['ncm','duimp_padrao'].map(c=>e.document.querySelector(`.product-group[data-grupo=fiscal] [data-campo=${c}] label`).firstChild.textContent),['NCM','DUIMP padrão *']);
+  // M-595 (07/12/2026): Condição e NCM com o " *".
+  assert.deepEqual([3,5].map(i=>row[i].querySelector('label').firstChild.textContent),['Condição *','Condição de venda']);
+  assert.deepEqual(['ncm','duimp_padrao'].map(c=>e.document.querySelector(`.product-group[data-grupo=fiscal] [data-campo=${c}] label`).firstChild.textContent),['NCM *','DUIMP padrão *']);
   assert.equal(e.cell('margem_min'),null);assert.equal(e.document.querySelector('[data-p2-regra=margem_min]'),null);
   assert.doesNotMatch(e.document.querySelector('#product-edit-form').textContent,/Margem mín|Condição especial/);
   const duimp=e.input('duimp_padrao'),botao=e.cell('condicao_especial').querySelector('button');
@@ -1421,7 +1424,8 @@ test('M-107: Cor comes right before Formato in row 1 — a menu box without the 
   const e=await menusEditor(dg115(),{rules:regrasDg115()});
   assert.deepEqual(linha1(e.document),['nome','composicao','produto_modelo','produto_modelo_fabricante','cor','formato','codigo','situacao','compras','vendas']);
   const cell=e.cell('cor');assert.ok(cell.classList.contains('product-head-cell'));
-  assert.equal(cell.querySelector('label.p2-menu-cell').firstChild.textContent,'Cor');
+  // M-595 (07/12/2026): obrigatória — " *" e a marca (sem cor: "vazio").
+  assert.equal(cell.querySelector('label.p2-menu-cell').firstChild.textContent,'Cor *');
   const box=e.caixa('cor');
   assert.ok(box.classList.contains('p2-menu-caixa'));assert.equal(box.type,'button');assert.equal(box.name,'');
   assert.equal(box.querySelector('svg'),null,'sem a seta');
@@ -1504,7 +1508,8 @@ test('M-108: Formato right before Código (SKU) only informs — Simples or Comp
     const s=await menusEditor(dg115(),{rules:regrasDg115(),consulta,me:consulta?undefined:{actor:'ana@x.com',admin:false}});
     const row=linha1(s.document);
     assert.deepEqual(row.slice(row.indexOf('cor'),row.indexOf('cor')+4),['cor','formato','codigo','situacao']);
-    assert.equal(s.cell('formato').querySelector('label.p2-menu-cell').firstChild.textContent,'Formato');
+    // M-595 (07/12/2026): obrigatório — " *" e a marca, sempre preenchido.
+    assert.equal(s.cell('formato').querySelector('label.p2-menu-cell').firstChild.textContent,'Formato *');
     const box=s.caixa('formato');
     assert.equal(box.textContent,'Simples');assert.equal(box.querySelector('svg'),null,'sem a seta');assert.equal(box.disabled,false);
     assert.equal(box.title,'Informa se o produto é simples ou composto (kit).');
@@ -1829,8 +1834,8 @@ test('M-122: Condição sits in VENDA where the Margem mín was (between Tag de 
   assert.deepEqual(venda,['centro_custo','categoria','categoria_venda','condicao','custo','condicao_especial']);
   assert.equal(e.cell('margem_min'),null,'a Margem mín (%) saiu');
   const cell=e.cell('condicao');assert.ok(cell.classList.contains('product-head-cell'));
-  assert.equal(cell.querySelector('label.p2-menu-cell').firstChild.textContent,'Condição');
-  assert.doesNotMatch(cell.textContent,/\*/,'opcional: sem asterisco');
+  // M-595 (07/12/2026): obrigatória — " *" (antes, opcional e sem asterisco).
+  assert.equal(cell.querySelector('label.p2-menu-cell').firstChild.textContent,'Condição *');
   const box=e.caixa('condicao');
   assert.ok(box.classList.contains('p2-menu-caixa'));assert.equal(box.type,'button');assert.equal(box.name,'');
   assert.equal(box.querySelector('svg'),null,'sem a seta, como a Cor');assert.equal(box.title,notaM122);
@@ -2292,10 +2297,12 @@ test('M-112/M-358: the head grouped by affinity — DESCRIÇÃO, DIMENSÕES and 
   // Os rótulos de sempre (M-125: os obrigatórios com " *" — 11 desde a M-142; M-251: + Produto modelo
   // fabricante na 1ª linha, sem asterisco; o Fotos medidas saiu do título DIMENSÕES; M-276: + NCM, sem
   // asterisco, antes da DUIMP padrão; M-358: DIMENSÕES antes do CERTIFICADO, sem Tag de envio e Prioridade; M-533: sem
-  // o NCM e a DUIMP padrão, que foram para a aba Fiscal).
-  assert.deepEqual([...head.querySelectorAll('[data-campo] label')].filter(l=>l.closest('[data-campo]').parentElement.closest('[data-campo]')===null).map(l=>l.firstChild.textContent),['Nome *','Composição','Produto modelo','Produto modelo fabricante','Cor','Formato','Código (SKU)','Situação','Compras','Vendas','Comprimento (cm) *','Largura (cm) *','Altura (cm) *','Peso (kg) *','EAN','Certificado','Modelo do certificado *','Número','Validade','Garantia (meses)','Centro de custo *','Categoria *','Categoria de venda *','Condição','Custo (R$) *','Condição de venda']);
+  // o NCM e a DUIMP padrão, que foram para a aba Fiscal). M-595 (07/12/2026): " *" em Cor, Formato, Código (SKU) e
+  // Condição; saiu das medidas e do Modelo do certificado.
+  assert.deepEqual([...head.querySelectorAll('[data-campo] label')].filter(l=>l.closest('[data-campo]').parentElement.closest('[data-campo]')===null).map(l=>l.firstChild.textContent),['Nome *','Composição','Produto modelo','Produto modelo fabricante','Cor *','Formato *','Código (SKU) *','Situação','Compras','Vendas','Comprimento (cm)','Largura (cm)','Altura (cm)','Peso (kg)','EAN','Certificado','Modelo do certificado','Número','Validade','Garantia (meses)','Centro de custo *','Categoria *','Categoria de venda *','Condição *','Custo (R$) *','Condição de venda']);
   // M-533 (06/12/2026): o NCM e a DUIMP padrão saíram do alto para a aba Fiscal, com os mesmos rótulos.
-  assert.deepEqual([...d.querySelectorAll('[data-product-section=fiscal] [data-campo] label')].filter(l=>l.closest('[data-campo]').parentElement.closest('[data-campo]')===null).map(l=>l.firstChild.textContent),['Origem fiscal','NCM','DUIMP padrão *']);
+  // M-595 (07/12/2026): o NCM com o " *".
+  assert.deepEqual([...d.querySelectorAll('[data-product-section=fiscal] [data-campo] label')].filter(l=>l.closest('[data-campo]').parentElement.closest('[data-campo]')===null).map(l=>l.firstChild.textContent),['Origem fiscal','NCM *','DUIMP padrão *']);
 });
 
 // M-362 (03/12/2026): o Fechar salva. O ERP de mentira guarda o produto de verdade (versão, chave do envio e o que
@@ -2737,7 +2744,8 @@ test('M-124: b001 — each measure keeps its label, gets the "Real | Anúncio" s
   const e=await cadastroM124(b001(),{rules:regrasB001(),midias:midiasM126('b001','b001'),consulta:{active:true}});
   const d=e.document;withRealCss(d);
   const css=el=>e.w.getComputedStyle(el);
-  assert.deepEqual(MEDIDAS.map(c=>e.cell(c).querySelector('label').firstChild.textContent),['Comprimento (cm) *','Largura (cm) *','Altura (cm) *','Peso (kg) *']);
+  // M-595 (07/12/2026): as medidas sem o " *".
+  assert.deepEqual(MEDIDAS.map(c=>e.cell(c).querySelector('label').firstChild.textContent),['Comprimento (cm)','Largura (cm)','Altura (cm)','Peso (kg)']);
   for(const campo of MEDIDAS){
     const label=e.cell(campo).querySelector('label'),parts=[...label.children].map(c=>c.className);
     // Rótulo, subtítulo (Real à esquerda, Anúncio à direita) e as duas caixas, nessa ordem.
@@ -2831,33 +2839,38 @@ test('M-124: when one Anúncio box finishes saving, what is being typed in anoth
   assert.equal(e.anuncio('largura').value,'3','o que a pessoa digita não é apagado');
 });
 
-test('M-125/M-141: the required fields (10 since M-366) get " *" and the empty mark, by the examples z0400, dg115.ci and b001; since M-141 no red border (the box looks like any other); nothing else changes',async()=>{
+test('M-125/M-141/M-595: the required fields get " *" and the empty mark, by the examples z0400, dg115.ci and b001; since M-141 no red border (the box looks like any other); nothing else changes',async()=>{
   // M-142: Certificado, Número e Validade saíram da lista dos 14 (não são mais obrigatórios). M-366: e a Tag de envio: sobram 10.
-  const OBRIGATORIOS=['modelo','comprimento','largura','altura','peso','centro_custo','categoria','categoria_venda','custo','duimp_padrao'];
+  // M-595 (07/12/2026): os 11 do dono — saem o Modelo do certificado e as quatro medidas; entram Cor, Formato, Código
+  // (SKU), Condição e NCM. O Nome só tem o " *" (sem a marca, como antes). O NCM sem a chave (DaVinci de antes) não é marcado.
+  const OBRIGATORIOS=['cor','formato','codigo','centro_custo','categoria','categoria_venda','condicao','custo','ncm','duimp_padrao'];
   const vazios=e=>OBRIGATORIOS.filter(c=>e.marca(c)==='vazio');
-  // z0400 (inativo, sem linha na Tabela de Preços).
+  // z0400 (inativo, sem linha na Tabela de Preços, sem cor e sem condição).
   const z=await cadastroM124(z0400M125(),{rules:regrasZ0400M125(),midias:midiasM126('z0400','z0400'),consulta:{active:true}});
   // M-211: sem certificado, o Modelo do certificado fica vazio e travado, sem " *" e sem a marca.
-  assert.deepEqual(vazios(z),['comprimento','largura','altura','peso','categoria_venda','duimp_padrao']);
+  assert.deepEqual(vazios(z),['cor','categoria_venda','condicao','duimp_padrao']);
   assert.deepEqual([z.caixa('modelo').value,z.caixa('modelo').disabled,z.marca('modelo'),z.cell('modelo').querySelector('label').firstChild.textContent],['',true,null,'Modelo do certificado']);
-  assert.deepEqual(['centro_custo','categoria','custo'].map(c=>[z.marca(c),z.caixa(c).textContent||z.caixa(c).value]),[['ok','Celular'],['ok','Celular'],['ok','1.000,00']]);
+  assert.deepEqual(['formato','codigo','centro_custo','categoria','custo'].map(c=>[z.marca(c),z.caixa(c).textContent||z.caixa(c).value]),[['ok','Simples'],['ok','z0400'],['ok','Celular'],['ok','Celular'],['ok','1.000,00']]);
   assert.equal(z.caixa('categoria_venda').textContent,'—');
   for(const campo of ['certificado','numero','validade'])assert.equal(z.cell(campo).querySelector('[data-p2-obrigatorio]'),null,campo);
-  // dg115.ci: só as quatro medidas e a Categoria ("Sem categoria"); o Modelo vem do certificado (USM003).
+  // M-595: as medidas vazias (z0400 não tem) não são mais marcadas.
+  for(const c of MEDIDAS)assert.equal(z.marca(c),null,c);
+  // dg115.ci: a Cor, a Categoria ("Sem categoria") e a Condição; o Modelo vem do certificado (USM003).
   const dg=await cadastroM124(dg115M125(),{rules:regrasDg115M125(),midias:midiasM126('dg115.ci','dg115')});
-  assert.deepEqual(vazios(dg),['comprimento','largura','altura','peso','categoria']);
+  assert.deepEqual(vazios(dg),['cor','categoria','condicao']);
   assert.deepEqual([dg.caixa('modelo').value,dg.caixa('categoria').textContent,dg.caixa('categoria_venda').textContent,dg.caixa('custo').value,dg.caixa('duimp_padrao').value,dg.caixa('duimp_padrao').placeholder],['USM003','Sem categoria','Regular','630,00','','celular importado pela duimp 26BR0003333333-3']);
-  // b001 (mala, medidas 20, 15, 8 e 0,5; sem certificado, M-211: o Modelo do certificado vazio e sem marca): nada vazio.
-  const b=await cadastroM124(b001(),{rules:regrasB001(),midias:midiasM126('b001','b001')});
+  // b001 (mala, medidas 20, 15, 8 e 0,5; sem certificado, M-211: o Modelo do certificado vazio e sem marca), com Cor,
+  // Condição e o NCM em cinza (o do cadastro fiscal do ERP conta como preenchido): nada vazio.
+  const b=await cadastroM124(b001(),{rules:regrasB001({cor_id:'COR-BR',cor:'Branco',condicao_ids:['CN'],condicao_nomes:['Novo'],ncm:null}),midias:midiasM126('b001','b001')});
   assert.deepEqual(vazios(b),[]);
-  // " *" só nos 10 (e no Nome); o resto sem (EAN, Cor, Formato, Código, Situação, Certificado, Número, Validade, Condição, Condição de venda).
-  // M-211: b001 não tem certificado — o "Modelo do certificado" fica sem o " *" (o dg115.ci, com certificado, tem).
-  // M-533 (06/12/2026): + a aba Fiscal (a DUIMP padrão saiu de VENDA para lá, com o " *").
+  assert.deepEqual([b.caixa('ncm').value,b.caixa('ncm').placeholder,b.marca('ncm')],['','8517.12.31','ok']);
+  // " *" só nos 11 do dono; o resto sem (EAN, Situação, Certificado, Modelo do certificado, Número, Validade, as medidas,
+  // Condição de venda, Origem fiscal…). M-533 (06/12/2026): + a aba Fiscal (NCM e DUIMP padrão).
   const rotulos=[...b.document.querySelectorAll('.product-head [data-campo] label,[data-product-section=shipping] [data-campo] label,[data-product-section=fiscal] [data-campo] label')].filter(l=>l.closest('[data-campo]').parentElement.closest('[data-campo]')===null).map(l=>l.firstChild.textContent.trim());
-  assert.equal(b.cell('modelo').querySelector('label').firstChild.textContent,'Modelo do certificado');assert.equal(dg.cell('modelo').querySelector('label').firstChild.textContent,'Modelo do certificado *');
-  assert.deepEqual(rotulos.filter(t=>t.endsWith(' *')),['Nome *','Comprimento (cm) *','Largura (cm) *','Altura (cm) *','Peso (kg) *','Centro de custo *','Categoria *','Categoria de venda *','Custo (R$) *','DUIMP padrão *']);
-  // M-276: o NCM também não é obrigatório.
-  for(const campo of ['ean','cor','formato','codigo','situacao','certificado','numero','validade','condicao','condicao_especial','ncm'])assert.equal(b.cell(campo).querySelector('[data-p2-obrigatorio]'),null,campo);
+  // M-595: o Modelo do certificado sem o " *" também com certificado (dg115.ci).
+  assert.equal(b.cell('modelo').querySelector('label').firstChild.textContent,'Modelo do certificado');assert.equal(dg.cell('modelo').querySelector('label').firstChild.textContent,'Modelo do certificado');
+  assert.deepEqual(rotulos.filter(t=>t.endsWith(' *')),['Nome *','Cor *','Formato *','Código (SKU) *','Centro de custo *','Categoria *','Categoria de venda *','Condição *','Custo (R$) *','NCM *','DUIMP padrão *']);
+  for(const campo of ['ean','situacao','certificado','modelo','numero','validade','condicao_especial','origem_fiscal',...MEDIDAS])assert.equal(b.cell(campo).querySelector('[data-p2-obrigatorio]'),null,campo);
   // A caixa Anúncio nunca é marcada, nem vazia.
   for(const c of MEDIDAS)assert.equal(z.anuncio(c).hasAttribute('data-p2-obrigatorio'),false);
   // Sem o atributo required do HTML em lugar nenhum.
@@ -2887,13 +2900,13 @@ test('M-125: the hint only on the listed fields and only while empty; inherited 
   assert.equal(z.caixa('modelo').title,'Sem certificado: vazio.');assert.equal(z.cell('modelo').querySelector('label').hasAttribute('title'),false);
   // Certificado, Número e Validade: sem dica de obrigatório.
   for(const campo of ['certificado','numero','validade']){assert.doesNotMatch(z.caixa(campo).title,/Obrigatório/,campo);assert.equal(z.cell(campo).querySelector('label').hasAttribute('title'),false,campo);}
-  // Medidas: na caixa Real e no bloco dela (não no Anúncio); Custo idem quando vazio.
-  for(const c of MEDIDAS){assert.equal(z.real(c).title,'Obrigatório. Vem do Bling até a troca.');assert.equal(z.real(c).closest('[data-p2-medida-real]').title,'Obrigatório. Vem do Bling até a troca.');assert.doesNotMatch(z.anuncio(c).title,/Obrigatório/);}
+  // Medidas: M-595 (07/12/2026) — vazias, sem a dica na caixa Real e no bloco dela (nem no Anúncio).
+  for(const c of MEDIDAS){assert.equal(z.real(c).hasAttribute('title'),false,c);assert.equal(z.real(c).closest('[data-p2-medida-real]').hasAttribute('title'),false,c);assert.doesNotMatch(z.anuncio(c).title,/Obrigatório/);}
   // Categoria de venda (M-143: sem linha, a nota do caso + a frase).
   assert.equal(z.caixa('categoria_venda').title,'Categorias de Contas Celular (pelo centro de custo Celular).\nObrigatório. Sem linha na tela Vendas, fica guardada no produto.');
   assert.equal(z.cell('categoria_venda').querySelector('label').title,z.caixa('categoria_venda').title);
-  // Os outros obrigatórios ficam marcados sem frase nova (DUIMP).
-  assert.doesNotMatch(z.caixa('duimp_padrao').title,/Obrigatório/);
+  // Os outros obrigatórios ficam marcados sem frase nova (DUIMP; M-595: Cor, Formato, Código, Condição e NCM).
+  for(const campo of ['duimp_padrao','cor','formato','codigo','condicao','ncm']){assert.doesNotMatch(z.caixa(campo).title,/Obrigatório/,campo);assert.doesNotMatch(z.cell(campo).querySelector('label').title,/Obrigatório/,campo);}
   // Preenchidos: sem a frase (a de hoje continua). dg115.ci: o Modelo vem do certificado, travado.
   const dg=await cadastroM124(dg115M125(),{rules:regrasDg115M125(),midias:midiasM126('dg115.ci','dg115')});
   assert.equal(dg.caixa('modelo').title,'Vem do certificado (smartphone 4G — USM003 — Anatel 07197-26-18234): com número, o modelo é o dele e trava. Para digitar, tire o certificado.');
@@ -2906,10 +2919,12 @@ test('M-125: the hint only on the listed fields and only while empty; inherited 
   // Sem centro (nem herdado) e sem DUIMP (nem herdada): marcados vazios.
   const vazio=await cadastroM124(dg115M125(),{rules:regrasM124(regrasDg115({centro_custo_herdado:null,centro_custo_origem:null,duimp_herdada:null})),midias:midiasM126('dg115.ci','dg115')});
   assert.equal(vazio.marca('centro_custo'),'vazio');assert.equal(vazio.marca('duimp_padrao'),'vazio');
-  // O que vem do DaVinci e não chegou (fora do ar) não é marcado (M-142: o Modelo também); o que o ERP já tem, sim.
+  // O que vem do DaVinci e não chegou (fora do ar) não é marcado (M-142: o Modelo também; M-595: Cor, Condição e NCM);
+  // o que o ERP já tem, sim (M-595: Formato e Código também). M-595: a medida vazia não é mais marcada.
   const off=await cadastroM124(z0400M125(),{midias:midiasM126('z0400','z0400')});
-  for(const campo of ['modelo','centro_custo','categoria_venda','duimp_padrao'])assert.equal(off.marca(campo),null,campo);
-  assert.equal(off.marca('categoria'),'ok');assert.equal(off.marca('comprimento'),'vazio');
+  for(const campo of ['modelo','centro_custo','categoria_venda','duimp_padrao','cor','condicao','ncm'])assert.equal(off.marca(campo),null,campo);
+  for(const campo of ['categoria','formato','codigo'])assert.equal(off.marca(campo),'ok',campo);
+  assert.equal(off.marca('comprimento'),null);
   // Sem o DaVinci, a cópia da Tabela de Preços do ERP aparece travada e sem marca (a antiga, sem a Validade: vazia).
   const antiga=await cadastroM124(fullProduct(),{midias:midiasM126('dg053.sp','dg053')});
   assert.deepEqual([antiga.caixa('modelo').value,antiga.caixa('modelo').disabled,antiga.marca('modelo'),antiga.caixa('validade').value],['A17 Pro Max',true,null,'']);
@@ -2921,9 +2936,8 @@ test('M-125: the mark follows the value at once (fill → gone, empty → back),
   const custo=e.caixa('custo');
   e.type(custo,'0,00');assert.equal(e.marca('custo'),'vazio');assert.equal(custo.title,'Obrigatório. Vem do Bling até a troca.');assert.equal(e.cell('custo').querySelector('label').title,'Obrigatório. Vem do Bling até a troca.');
   e.type(custo,'1.000,00');assert.equal(e.marca('custo'),'ok');assert.equal(custo.hasAttribute('title'),false);assert.equal(e.cell('custo').querySelector('label').hasAttribute('title'),false);
-  e.type(e.real('comprimento'),'20');assert.equal(e.marca('comprimento'),'ok');assert.equal(e.real('comprimento').hasAttribute('title'),false);assert.equal(e.real('comprimento').closest('[data-p2-medida-real]').hasAttribute('title'),false);
-  e.type(e.real('comprimento'),'0');assert.equal(e.marca('comprimento'),'vazio');assert.equal(e.real('comprimento').closest('[data-p2-medida-real]').title,'Obrigatório. Vem do Bling até a troca.');
-  e.type(e.real('comprimento'),'');assert.equal(e.marca('comprimento'),'vazio');
+  // M-595 (07/12/2026): a medida Real não é mais obrigatória — digitar ou apagar não põe marca nem dica.
+  for(const v of ['20','0','']){e.type(e.real('comprimento'),v);assert.equal(e.marca('comprimento'),null,v);assert.equal(e.real('comprimento').hasAttribute('title'),false,v);assert.equal(e.real('comprimento').closest('[data-p2-medida-real]').hasAttribute('title'),false,v);}
   // DUIMP: digitou, some; apagou (sem herdada), volta. Grava como hoje, um campo de cada vez, com outros vazios.
   const duimp=e.caixa('duimp_padrao');
   e.type(duimp,'z0400 pela duimp 9');assert.equal(e.marca('duimp_padrao'),'ok');
@@ -3104,17 +3118,17 @@ test('M-142/M-211: z2813.mala (no line) with a certificate without number — Mo
   const e=await certEditor(z2813(),{rules:regrasZ2813(),ligacoes:{z2813:'F-A17'},consulta:{active:true}});
   const d=e.document;
   assert.ok(d.querySelector('#product-edit-form.read-only'));
-  assert.equal(e.cell('modelo').querySelector('label').firstChild.textContent,'Modelo do certificado *');
+  // M-595 (07/12/2026): sem o " *", sem a marca e sem a dica "Obrigatório." (com certificado e vazio).
+  assert.equal(e.cell('modelo').querySelector('label').firstChild.textContent,'Modelo do certificado');
   assert.equal(e.modelo().getAttribute('aria-label'),'Modelo do certificado');
   const m=e.modelo();
-  assert.deepEqual([m.value,m.disabled,m.readOnly,m.name,m.maxLength,m.getAttribute('data-p2-obrigatorio')],['',false,false,'',120,'vazio']);
-  const dica='Vale para o código z2813 em todas as tags.\nObrigatório. Digite o modelo; com um certificado com número, o modelo vem dele e trava.';
-  assert.equal(m.title,dica);assert.equal(e.cell('modelo').querySelector('label').title,dica);
+  assert.deepEqual([m.value,m.disabled,m.readOnly,m.name,m.maxLength,m.hasAttribute('data-p2-obrigatorio')],['',false,false,'',120,false]);
+  assert.equal(m.title,'Vale para o código z2813 em todas as tags.');assert.equal(e.cell('modelo').querySelector('label').hasAttribute('title'),false);
   // Branca e digitável no modo Consulta (vence a trava geral do formulário), como a DUIMP padrão.
   withRealCss(d);const css=e.w.getComputedStyle(m);
   assert.deepEqual([css.pointerEvents,css.backgroundColor],['auto','rgb(255, 255, 255)']);
-  // Digitando, a marca acompanha (preencheu, some).
-  e.type(m,'M3-24');assert.equal(m.getAttribute('data-p2-obrigatorio'),'ok');assert.equal(e.cell('modelo').querySelector('label').hasAttribute('title'),false);
+  // Digitando, nada de marca nem dica (M-595).
+  e.type(m,'M3-24');assert.equal(m.hasAttribute('data-p2-obrigatorio'),false);assert.equal(e.cell('modelo').querySelector('label').hasAttribute('title'),false);
   // Ao sair da caixa: grava SÓ o Modelo, sem os espaços das pontas, na hora, no DaVinci.
   await e.change(m,'  M3-24  ');
   assert.deepEqual(e.puts().map(c=>[c.url,c.body,c.credentials]),[['/api/produto-regras/z2813.mala?categoria=Celular',{modelo:'M3-24'},'same-origin']]);
@@ -3130,9 +3144,9 @@ test('M-142/M-211: z2813.mala (no line) with a certificate without number — Mo
   e.modelo().dispatchEvent(new e.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
   assert.equal(e.modelo().value,'M3-24');assert.equal(e.puts().length,antes);
   const enter=new e.w.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true});e.modelo().dispatchEvent(enter);assert.equal(enter.defaultPrevented,true);
-  // Em branco apaga o digitado (sem linha: fica vazio e a marca volta).
+  // Em branco apaga o digitado (sem linha: fica vazio; M-595: sem marca).
   await e.change(e.modelo(),'');
-  assert.deepEqual(e.puts().at(-1).body,{modelo:null});assert.equal(e.modelo().value,'');assert.equal(e.modelo().getAttribute('data-p2-obrigatorio'),'vazio');
+  assert.deepEqual(e.puts().at(-1).body,{modelo:null});assert.equal(e.modelo().value,'');assert.equal(e.modelo().hasAttribute('data-p2-obrigatorio'),false);
   assert.equal(e.notice(),'Modelo digitado de z2813 apagado.');
   assert.deepEqual(e.requests,[],'nada vai ao ERP');assert.equal(mudouM362(e),false,'o Modelo grava à parte: o cadastro não fica "sujo"');
   // Fora do modo Consulta: o "Salvar produto" não leva o Modelo (nem o model da Tabela de Preços).
@@ -3146,10 +3160,11 @@ test('M-142/M-211: z2813.mala (no line) with a certificate without number — Mo
 test('M-142: dg115.ci opens with USM003, Anatel 07197-26-18234 and 30/07/2028, locked; Certificado shows only the type, without arrow; Número and Validade only read; none of the three is required',async()=>{
   const e=await certEditor(dg115M125(),{rules:regrasDg115M125Base(),ligacoes:{dg115:'F-USM003'},linhaModelo:'A17 Pro Max'});
   assert.deepEqual(e.valores(),['USM003','Anatel','07197-26-18234','30/07/2028']);
-  assert.deepEqual(['certificado','modelo','numero','validade'].map(c=>e.cell(c).querySelector('label').firstChild.textContent),['Certificado','Modelo do certificado *','Número','Validade']);
+  // M-595 (07/12/2026): o Modelo do certificado sem o " *" e sem a marca, também com certificado.
+  assert.deepEqual(['certificado','modelo','numero','validade'].map(c=>e.cell(c).querySelector('label').firstChild.textContent),['Certificado','Modelo do certificado','Número','Validade']);
   for(const c of ['modelo','numero','validade'])assert.equal(e.caixa(c).disabled,true,c);
   assert.equal(e.modelo().title,'Vem do certificado (smartphone 4G — USM003 — Anatel 07197-26-18234): com número, o modelo é o dele e trava. Para digitar, tire o certificado.');
-  assert.equal(e.modelo().getAttribute('data-p2-obrigatorio'),'ok');
+  assert.equal(e.modelo().hasAttribute('data-p2-obrigatorio'),false);
   const box=e.caixa('certificado');
   assert.ok(box.classList.contains('p2-menu-caixa'));assert.equal(box.type,'button');assert.equal(box.name,'');assert.equal(box.disabled,false);
   assert.equal(box.querySelector('svg'),null,'sem a seta, como a Cor');
@@ -3179,7 +3194,8 @@ test('M-142/M-211: the Certificado menu lists every certification A–Z, one per
   assert.deepEqual(e.puts().at(-1).body,{certificado_id:'F-A17'});assert.equal(e.puts().at(-1).url,'/api/produto-regras/z2813.mala?categoria=Celular');
   assert.equal(e.document.querySelector('[data-p2-menu-box]'),null,'o menu fecha depois de gravar');
   assert.deepEqual(e.valores(),['M3-24','Anatel','','']);assert.equal(e.modelo().disabled,false);
-  assert.equal(e.cell('modelo').querySelector('label').firstChild.textContent,'Modelo do certificado *');
+  // M-595 (07/12/2026): sem o " *" também com certificado.
+  assert.equal(e.cell('modelo').querySelector('label').firstChild.textContent,'Modelo do certificado');
   assert.equal(e.notice(),'Certificado de z2813: bateria a17 — sem modelo — Anatel (sem número).');
   assert.equal(e.srv.ligacoes.z2813,'F-A17');
   // Marcar outra troca (move o código; uma por família). Com número e modelo: o Modelo vem dela e trava.
@@ -3301,13 +3317,13 @@ test('M-211: row 1 is Nome (3 columns) | Composição | Produto modelo | Cor | F
   assert.doesNotMatch([...d.querySelectorAll('.product-group[data-grupo=certificado] input')].map(i=>i.value).join('|'),/ABS/);
   withRealCss(d);assert.equal(b.w.getComputedStyle(modelo).backgroundColor,'rgb(246, 247, 249)','travado: fundo cinza');
   // dg002.pi+a001.pi (Celular, Anatel): Composição "Kit 1" (reconhecida pelo código); Produto modelo "—";
-  // Modelo do certificado * "USM001".
+  // Modelo do certificado "USM001" (M-595, 07/12/2026: sem o " *" e sem a marca).
   const k=await menusEditor(dg002kit(),{rules:regrasDg002(),composicoes:kitsM208,modelos:modelosM208});
   assert.deepEqual([k.caixa('composicao').textContent,k.caixa('produto_modelo').textContent],['Kit 1','—']);
   assert.equal(k.caixa('composicao').title,'Kit 1: +a001.pi. Só as composições do centro de custo Celular (Cadastros › Produtos composição).');
   assert.equal(k.caixa('produto_modelo').title,'Só os modelos do centro de custo Celular (Cadastros › Produtos modelo).');
   const km=k.cell('modelo').querySelector('input');
-  assert.deepEqual([k.cell('modelo').querySelector('label').firstChild.textContent,km.value,km.disabled,km.getAttribute('data-p2-obrigatorio')],['Modelo do certificado *','USM001',true,'ok']);
+  assert.deepEqual([k.cell('modelo').querySelector('label').firstChild.textContent,km.value,km.disabled,km.hasAttribute('data-p2-obrigatorio')],['Modelo do certificado','USM001',true,false]);
   // Nada disso lê os cadastros antes de abrir o menu nem vai no "Salvar produto".
   assert.equal(k.mine('/api/produto-cadastros/composicoes').length+k.mine('/api/produto-cadastros/modelos').length,0);
   fecharCadastro(k.document,{mexe:true});await ticks();
@@ -3430,13 +3446,13 @@ test('M-211: who is not admin sees Composição and Produto modelo locked; witho
   const off=await menusEditor(b019(),{status:502,composicoes:kitsM208,modelos:modelosM208});
   for(const c of ['composicao','produto_modelo']){assert.equal(off.caixa(c).disabled,true);assert.equal(off.caixa(c).textContent,'—');assert.match(off.caixa(c).title,/Não consegui ler do DaVinci/);}
   // A reserva do Modelo do certificado: sem certificado na cópia da Tabela de Preços do ERP, vazio (nunca o
-  // ABS da linha), sem " *" e sem marca; com certificado, como antes (o da cópia, travado).
+  // ABS da linha), sem " *" e sem marca; com certificado, como antes (o da cópia, travado; M-595: sem o " *").
   const om=off.cell('modelo').querySelector('input');
   assert.deepEqual([off.cell('modelo').querySelector('label').firstChild.textContent,om.value,om.disabled,om.hasAttribute('data-p2-obrigatorio')],['Modelo do certificado','',true,false]);
   assert.equal(om.title,'Sem certificado: vazio.\nNão consegui ler do DaVinci agora. Feche e abra o produto de novo.');
   const comCert=await menusEditor(dg115M125(),{status:502});
   const cm=comCert.cell('modelo').querySelector('input');
-  assert.deepEqual([comCert.cell('modelo').querySelector('label').firstChild.textContent,cm.value,cm.disabled],['Modelo do certificado *','USM003',true]);
+  assert.deepEqual([comCert.cell('modelo').querySelector('label').firstChild.textContent,cm.value,cm.disabled],['Modelo do certificado','USM003',true]);
 });
 
 // M-186 (30/11/2026): EAN liberado para preencher (só o administrador; molde do Modelo da M-142) e M-187
@@ -4123,10 +4139,11 @@ test('M-276: dg053.ci — NCM between Condição de venda and DUIMP padrão, typ
   assert.deepEqual(venda.map(c=>c.dataset.campo),['centro_custo','categoria','categoria_venda','condicao','custo','condicao_especial']);
   assert.deepEqual(venda.slice(5).map(c=>c.querySelector('label').firstChild.textContent),['Condição de venda']);
   const fiscal=[...d.querySelectorAll('.product-group[data-grupo=fiscal]>.product-group-cells>[data-campo]')];
-  assert.deepEqual(fiscal.map(c=>[c.dataset.campo,c.querySelector('label').firstChild.textContent]),[['origem_fiscal','Origem fiscal'],['ncm','NCM'],['duimp_padrao','DUIMP padrão *']]);
+  // M-595 (07/12/2026): "NCM *" e a marca; o NCM fiscal em cinza conta como preenchido ("ok").
+  assert.deepEqual(fiscal.map(c=>[c.dataset.campo,c.querySelector('label').firstChild.textContent]),[['origem_fiscal','Origem fiscal'],['ncm','NCM *'],['duimp_padrao','DUIMP padrão *']]);
   const label=e.rotulo(),i=e.caixa();
   assert.ok(label.classList.contains('p2-regra'));assert.ok(e.cell('ncm').classList.contains('product-head-cell'));
-  assert.deepEqual([i.value,i.placeholder,i.disabled,i.readOnly,i.name,i.maxLength,i.type,i.getAttribute('aria-label'),i.hasAttribute('data-p2-obrigatorio'),i.hasAttribute('data-p2-regra')],['','9503.00.80',false,false,'',20,'text','NCM',false,false]);
+  assert.deepEqual([i.value,i.placeholder,i.disabled,i.readOnly,i.name,i.maxLength,i.type,i.getAttribute('aria-label'),i.getAttribute('data-p2-obrigatorio'),i.hasAttribute('data-p2-regra')],['','9503.00.80',false,false,'',20,'text','NCM','ok',false]);
   assert.equal(i.title,`Em cinza, o NCM do cadastro fiscal (só informa). ${FIM_NCM}`);assert.equal(label.title,i.title);
   // Branca e digitável no modo Consulta (vence a trava geral do formulário), como a DUIMP padrão; o cinza é o placeholder.
   withRealCss(d);const css=e.w.getComputedStyle(i);
@@ -4249,8 +4266,8 @@ test('M-276: locks like the DUIMP padrão — who is not admin, loading, without
   }
   const semTax=await ncmEditor(dg053ci({tax:undefined}),{regras:ncmRegras()});
   assert.deepEqual([semTax.caixa().placeholder,semTax.caixa().title],['',`Nada digitado. ${FIM_NCM}`]);
-  // O NCM nunca é obrigatório (sem " *" e sem a marca).
-  assert.equal(semTax.caixa().hasAttribute('data-p2-obrigatorio'),false);assert.doesNotMatch(semTax.rotulo().textContent,/\*/);
+  // M-595 (07/12/2026): o NCM passou a ser obrigatório — " *" e, sem nada guardado e sem o cinza, a marca "vazio".
+  assert.equal(semTax.caixa().getAttribute('data-p2-obrigatorio'),'vazio');assert.equal(semTax.rotulo().firstChild.textContent,'NCM *');
 });
 
 test('M-276: a late answer of another product does not touch the open one; the NCM is by the code without the tag (dg053.ci = dg053.sp) and comes back when reopening; the kit has its own (no grey, nothing from the pieces)',async()=>{
@@ -13083,7 +13100,8 @@ test('M-533 (a): dg108 — tabs Envio, Especificações, Fiscal (the ficha still
   assert.deepEqual(abertasM358(d),['fiscal']);assert.deepEqual(abasM358(d).filter(a=>a[2]).map(a=>a[0]),['Fiscal']);
   const sec=d.querySelector('[data-product-section=fiscal]');
   assert.equal(sec.querySelector('h3,.product-group-title'),null,'sem título, como a Envio');
-  assert.deepEqual([...sec.querySelectorAll('.product-group[data-grupo=fiscal]>.product-group-cells>[data-campo]')].map(c=>[c.dataset.campo,c.querySelector('label').firstChild.textContent]),[['origem_fiscal','Origem fiscal'],['ncm','NCM'],['duimp_padrao','DUIMP padrão *']]);
+  // M-595 (07/12/2026): o NCM com o " *".
+  assert.deepEqual([...sec.querySelectorAll('.product-group[data-grupo=fiscal]>.product-group-cells>[data-campo]')].map(c=>[c.dataset.campo,c.querySelector('label').firstChild.textContent]),[['origem_fiscal','Origem fiscal'],['ncm','NCM *'],['duimp_padrao','DUIMP padrão *']]);
   const caixa=e.caixaOrigem();
   assert.deepEqual([caixa.textContent,caixa.disabled,caixa.type,caixa.name,caixa.classList.contains('sem-seta')],[textoM533(0),false,'button','',true]);
   assert.equal(caixa.title,`${textoM533(0)}\nVale para o código dg108 em todas as tags.`);

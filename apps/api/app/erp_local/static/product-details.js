@@ -155,7 +155,13 @@ const productFiscal=cells=>`<section class="product-group" data-grupo="fiscal"><
 // chegou ou não pôde ser lido (DaVinci carregando ou fora) não é marcado. Dica só em Modelo, Categoria
 // de venda, Custo e medidas, e só enquanto vazios: a de hoje + a frase, na caixa e no bloco do campo
 // (a caixa travada não recebe o mouse no modo Consulta).
-const P2_DICA_MODELO='Obrigatório. Digite o modelo; com um certificado com número, o modelo vem dele e trava.';
+// 07/12/2026 (M-595): o " *" fica SÓ nos 11 obrigatórios do dono: Nome, Cor, Formato, Código (SKU), Centro
+// de custo, Categoria, Categoria de venda, Condição, Custo (R$), NCM (aba Fiscal) e DUIMP padrão. Ganham
+// o " *" e a marca: Cor, Formato, Código (SKU), Condição e NCM (o NCM fiscal do ERP, em cinza, conta como
+// preenchido, como a DUIMP herdada). Perdem o " *", a marca e a dica "Obrigatório.": Comprimento,
+// Largura, Altura e Peso (a caixa Real) e o Modelo do certificado (com ou sem certificado). Nenhum outro
+// rótulo tem " *". Continua só a marca: nada novo é recusado ao fechar (só o Nome vazio, como antes).
+// Dica de obrigatório agora só na Categoria de venda e no Custo.
 const P2_DICA_LINHA='Obrigatório. Vem da linha da tela Vendas.';
 // M-143: sem linha na Tabela de Preços, a categoria de venda é escolhida no produto.
 const P2_DICA_VENDA_PRODUTO='Obrigatório. Sem linha na tela Vendas, fica guardada no produto.';
@@ -238,10 +244,10 @@ function productCertInfo(product){
 function productModeloState(product){
  const {d,c,busy,t}=productCertInfo(product);
  if(!d){
-  if(!String(t.certificate||'').trim()&&!String(t.certificate_number||'').trim())return {value:'',titulo:busy?'':p2Juntar(P2_SEM_CERTIFICADO,P2_NAO_LEU),disabled:true,busy,marca:null,placeholder:busy?'…':'',semCert:true};
-  const value=String(t.model||'');return {value,titulo:busy?'':p2Juntar(value&&'Lido da tela Vendas do DaVinci',P2_NAO_LEU),disabled:true,busy,marca:null,placeholder:busy&&!value?'…':''};
+  if(!String(t.certificate||'').trim()&&!String(t.certificate_number||'').trim())return {value:'',titulo:busy?'':p2Juntar(P2_SEM_CERTIFICADO,P2_NAO_LEU),disabled:true,busy,placeholder:busy?'…':''};
+  const value=String(t.model||'');return {value,titulo:busy?'':p2Juntar(value&&'Lido da tela Vendas do DaVinci',P2_NAO_LEU),disabled:true,busy,placeholder:busy&&!value?'…':''};
  }
- if(!c?.id)return {value:'',titulo:P2_SEM_CERTIFICADO,disabled:true,busy:false,marca:null,placeholder:'',semCert:true};
+ if(!c?.id)return {value:'',titulo:P2_SEM_CERTIFICADO,disabled:true,busy:false,placeholder:''};
  const value=String(d.modelo_efetivo??''),edit=!!d.pode_editar,travado=!!d.modelo_travado,todas=`Vale para o código ${d.sku_base} em todas as tags.`;
  let titulo;
  if(travado)titulo=`Vem do certificado (${c?.rotulo||c?.tipo||'—'}): com número, o modelo é o dele e trava. Para digitar, tire o certificado.`;
@@ -249,11 +255,13 @@ function productModeloState(product){
  else if(d.modelo_origem==='linha')titulo=`O da linha da tela Vendas (nada digitado).${edit?` Digitado, vale para o código ${d.sku_base} em todas as tags.`:''}`;
  else titulo=todas;
  if(!edit)titulo+='\nSó o administrador altera.';
- return {value,titulo,disabled:!edit||travado,busy:productModeloSaving.has(product.sku),marca:!value.trim(),placeholder:''};
+ return {value,titulo,disabled:!edit||travado,busy:productModeloSaving.has(product.sku),placeholder:''};
 }
+// 07/12/2026 (M-595): "Modelo do certificado" sem " *", sem a marca e sem a dica "Obrigatório.", com ou sem
+// certificado; a dica de cada caso (productModeloState) continua.
 function productModeloInput(product){
- const m=productModeloState(product),title=p2Juntar(m.titulo,m.marca&&P2_DICA_MODELO);
- return `<label class="p2-regra"${m.marca&&title?` title="${esc(title)}"`:''}>Modelo do certificado${m.semCert?'':' *'}<input data-p2-modelo maxlength="120" autocomplete="off" aria-label="Modelo do certificado" value="${esc(m.value)}" placeholder="${esc(m.placeholder)}" title="${esc(title)}" data-p2-titulo="${esc(m.titulo)}" data-p2-dica="${esc(P2_DICA_MODELO)}"${m.disabled?' disabled':''}${m.busy?' aria-busy="true"':''}${p2Marca(m.marca)}></label>`;
+ const m=productModeloState(product);
+ return `<label class="p2-regra">Modelo do certificado<input data-p2-modelo maxlength="120" autocomplete="off" aria-label="Modelo do certificado" value="${esc(m.value)}" placeholder="${esc(m.placeholder)}" title="${esc(m.titulo)}"${m.disabled?' disabled':''}${m.busy?' aria-busy="true"':''}></label>`;
 }
 // M-186: o EAN como o Modelo. A dica: a de cada origem (+ o GTIN do cadastro, quando é outro); quem não é
 // administrador, "Só o administrador altera.". Também no rótulo: a caixa travada não recebe o mouse no
@@ -521,13 +529,15 @@ function productAdInput(product,adKey){
  const a=productAdState(product,adKey);
  return `<input data-p2-medida-anuncio="${adKey}" inputmode="decimal" autocomplete="off" maxlength="20" aria-label="${esc(P2_ANUNCIO[adKey])}" value="${esc(a.value)}" placeholder="${esc(a.placeholder)}" title="${esc(a.title)}"${a.disabled?' disabled':''}${a.busy?' aria-busy="true"':''}>`;
 }
+// 07/12/2026 (M-595): as medidas deixam de ser obrigatórias: sem " *", sem a marca e sem a dica
+// "Obrigatório." na caixa Real (continuam aceitas, gravadas e usadas como antes).
 function productMeasureCells(product){
  if(product.kind==='service')return {};
  const d=product.details||{};
  return Object.fromEntries(productMeasures.map(([campo,name,label,adKey])=>{
-  const text=measureText(d[name]),vazio=p2SemNumero(text),dica=vazio?` title="${esc(p2DicaBling())}"`:'';
-  const real=`<span class="p2-medida-caixa" data-p2-medida-real${dica}><input name="${name}" type="number" min="0" step="any" value="${esc(text)}" aria-label="${esc(label)} · Real" data-p2-conta="numero" data-p2-dica="${esc(p2DicaBling())}"${dica}${p2Marca(vazio)}></span>`;
-  return [campo,`<label>${label} *<span class="p2-medida-sub" aria-hidden="true"><span>Real</span><span>Anúncio</span></span><span class="p2-medida-par">${real}<span class="p2-medida-caixa">${productAdInput(product,adKey)}</span></span></label>`];
+  const text=measureText(d[name]);
+  const real=`<span class="p2-medida-caixa" data-p2-medida-real><input name="${name}" type="number" min="0" step="any" value="${esc(text)}" aria-label="${esc(label)} · Real"></span>`;
+  return [campo,`<label>${label}<span class="p2-medida-sub" aria-hidden="true"><span>Real</span><span>Anúncio</span></span><span class="p2-medida-par">${real}<span class="p2-medida-caixa">${productAdInput(product,adKey)}</span></span></label>`];
  }));
 }
 // Põe nas caixas Anúncio o que o DaVinci tem agora, sem redesenhar a medida (a Real pode ter algo
@@ -855,18 +865,21 @@ function p2NcmLimpo(text){
 }
 // O NCM do cadastro fiscal deste produto no ERP (só para o cinza): só quando tem 8 números.
 function p2NcmFiscal(product){const t=p2NcmDigitos(product?.tax?.data?.ncm);return /^[0-9]{8}$/.test(t)?t:'';}
+// 07/12/2026 (M-595): NCM obrigatório — "NCM *" e a marca data-p2-obrigatorio, sem dica nova. O NCM fiscal
+// do ERP (o cinza) conta como preenchido (data-p2-herdado, como a DUIMP herdada). Sem ler do DaVinci
+// (carregando, fora ou o DaVinci de antes, sem a chave ncm): sem marca.
 function productNcmState(product){
  const kept=productRulesData[product.sku],d=kept?.state==='ok'?kept.data:null,busy=!kept||kept.state==='loading';
- if(!d)return {value:'',placeholder:busy?'…':'',titulo:busy?'':P2_NAO_LEU,disabled:true,busy};
- if(!Object.hasOwn(d,'ncm'))return {value:'',placeholder:'',titulo:'',disabled:true,busy:false};
+ if(!d)return {value:'',placeholder:busy?'…':'',titulo:busy?'':P2_NAO_LEU,disabled:true,busy,marca:null};
+ if(!Object.hasOwn(d,'ncm'))return {value:'',placeholder:'',titulo:'',disabled:true,busy:false,marca:null};
  const value=d.ncm===null||d.ncm===undefined?'':p2NcmTexto(p2NcmDigitos(d.ncm)),fiscal=p2NcmFiscal(product),edit=!!d.pode_editar;
  const como=value?'Guardado neste produto. Em branco apaga.':fiscal?'Em cinza, o NCM do cadastro fiscal (só informa).':'Nada digitado.';
  const titulo=`${como} O digitado vale para o código ${d.sku_base} em todas as tags. A nota só usa este NCM nos faturadores liberados para isso.${edit?'':'\nSó o administrador altera.'}`;
- return {value,placeholder:fiscal?p2NcmTexto(fiscal):'',titulo,disabled:!edit,busy:productNcmSaving.has(product.sku)};
+ return {value,placeholder:fiscal?p2NcmTexto(fiscal):'',titulo,disabled:!edit,busy:productNcmSaving.has(product.sku),marca:!value&&!fiscal,herdado:!!fiscal};
 }
 function productNcmInput(product){
  const n=productNcmState(product),title=n.titulo?` title="${esc(n.titulo)}"`:'';
- return `<label class="p2-regra"${title}>NCM<input data-p2-ncm maxlength="20" autocomplete="off" aria-label="NCM" value="${esc(n.value)}" placeholder="${esc(n.placeholder)}"${title}${n.disabled?' disabled':''}${n.busy?' aria-busy="true"':''}></label>`;
+ return `<label class="p2-regra"${title}>NCM *<input data-p2-ncm maxlength="20" autocomplete="off" aria-label="NCM" value="${esc(n.value)}" placeholder="${esc(n.placeholder)}"${title}${n.disabled?' disabled':''}${n.busy?' aria-busy="true"':''}${p2Marca(n.marca)}${n.herdado?' data-p2-herdado="1"':''}></label>`;
 }
 // Põe na caixa do NCM o que o DaVinci tem agora; a caixa em que a pessoa está digitando (ou que está
 // gravando) não muda, a não ser logo depois de gravar (`gravou`). Só ela: gravar o NCM não redesenha a
@@ -881,8 +894,9 @@ function saveProductNcm(input){
  const sku=editingProduct,kept=productRulesData[sku];
  if(kept?.state!=='ok'||!kept.data.pode_editar||!Object.hasOwn(kept.data,'ncm')||productNcmSaving.has(sku))return;
  const d=kept.data,guardado=d.ncm===null||d.ncm===undefined?null:p2NcmDigitos(d.ncm),antes=p2NcmTexto(guardado??''),limpo=p2NcmLimpo(input.value);
- if(limpo.erro){input.value=antes;productAutoFails++;message(limpo.erro,true);return;}
- if(limpo.ncm===guardado){input.value=antes;return;}
+ // M-595: a caixa voltou ao que era: a marca do obrigatório também.
+ if(limpo.erro){input.value=antes;p2Remarcar(input);productAutoFails++;message(limpo.erro,true);return;}
+ if(limpo.ncm===guardado){input.value=antes;p2Remarcar(input);return;}
  productNcmSaving.add(sku);input.setAttribute('aria-busy','true');
  rulesRequest('PUT',rulesUrl(sku),{ncm:limpo.ncm})
   .then(data=>{productRulesData[sku]={state:'ok',data};productRulesChanged=true;const v=Object.hasOwn(data,'ncm')?data.ncm:limpo.ncm;message(v?`NCM de ${data.sku_base}: ${p2NcmTexto(p2NcmDigitos(v))}.`:`NCM de ${data.sku_base} apagado.`);})
@@ -893,7 +907,7 @@ document.addEventListener('change',e=>{const input=e.target.closest?.('[data-p2-
 document.addEventListener('keydown',e=>{
  const input=e.target.closest?.('[data-p2-ncm]');if(!input)return;
  if(e.key==='Enter'){e.preventDefault();input.blur();}
- if(e.key==='Escape'){const d=productRulesData[editingProduct]?.data;if(d&&!productNcmSaving.has(editingProduct))input.value=p2NcmTexto(d.ncm===null||d.ncm===undefined?'':p2NcmDigitos(d.ncm));input.blur();}
+ if(e.key==='Escape'){const d=productRulesData[editingProduct]?.data;if(d&&!productNcmSaving.has(editingProduct)){input.value=p2NcmTexto(d.ncm===null||d.ncm===undefined?'':p2NcmDigitos(d.ncm));p2Remarcar(input);}input.blur();}
 });
 // M-362 (03/12/2026): o Fechar espera as gravações do campo que grava sozinho e, se alguma falhou, fica (productClose).
 const productAutoPending=new Set();
@@ -1185,7 +1199,8 @@ function p2VendaValue(product,d,busy){
 // M-125: os três menus obrigatórios ganham " *" no rótulo; `falta` = vazio (true), preenchido (false)
 // ou ainda não lido (null, sem marca). A dica só na Categoria de venda, só enquanto vazia.
 // `travada`: desligada sem texto a mais na dica (a nota do caso já diz por quê, M-143).
-const p2MenuObrigatorios=new Set(['centro_custo','categoria','categoria_venda']);
+// 07/12/2026 (M-595): + Cor, Formato e Condição (" *" e a marca, sem dica nova).
+const p2MenuObrigatorios=new Set(['cor','formato','centro_custo','categoria','categoria_venda','condicao']);
 function p2MenuBox(campo,{text,grey=false,empty=false,title='',lock='',travada=false,busy=false,arrow=true,falta=null,dica=''}){
  const open=p2Menu.campo===campo&&p2Menu.sku===editingProduct,label=p2MenuLabels[campo],obrigatorio=p2MenuObrigatorios.has(campo);
  const hint=[title,lock,falta&&dica].filter(Boolean).join('\n');
@@ -1279,11 +1294,13 @@ function productMenuCells(product){
   // M-211: Composição e Produto modelo, entre Nome e Cor.
   composicao:p2MenuBox('composicao',p2PorCentroBox('composicao',product,d,busy,lock)),
   produto_modelo:p2MenuBox('produto_modelo',p2PorCentroBox('produto_modelo',product,d,busy,lock)),
-  cor:p2MenuBox('cor',{...p2CorValue(product,d,busy),title:'Só as cores cadastradas em Cadastros › Produtos cor.',lock,busy,arrow:false}),
+  // M-595: obrigatória; sem o DaVinci, sem marca.
+  cor:p2MenuBox('cor',{...p2CorValue(product,d,busy),title:'Só as cores cadastradas em Cadastros › Produtos cor.',lock,busy,arrow:false,falta:d?!d.cor:null}),
   // M-142: sem " *"; o kit (código com "+") herda o da primeira peça e trava.
   certificado:p2MenuBox('certificado',{...p2CertificadoValue(product,d,busy),lock:lock||(cert?.kit?(cert.dica_kit||'Herdado da primeira peça; mude no produto.'):''),busy,arrow:false}),
   // Abre em qualquer modo e para qualquer pessoa (não depende do DaVinci); M-508: com a troca escolhida, "Composto".
-  formato:p2MenuBox('formato',{text:kit||pendente?'Composto':'Simples',title:'Informa se o produto é simples ou composto (kit).',arrow:false}),
+  // M-595: obrigatório e sempre preenchido (Simples ou Composto).
+  formato:p2MenuBox('formato',{text:kit||pendente?'Composto':'Simples',title:'Informa se o produto é simples ou composto (kit).',arrow:false,falta:false}),
   ...(kit||pendente?{tipo_estoque:p2MenuBox('tipo_estoque',{text:'Virtual',title:'Virtual · baixa nas peças',arrow:false})}:{}),
   // M-125: o centro herdado (o departamento, em cinza) conta como preenchido; sem o DaVinci, sem marca.
   centro_custo:p2MenuBox('centro_custo',{...centro,lock,busy,falta:d?!d.centro_custo&&!d.centro_custo_herdado:null}),
@@ -1295,7 +1312,8 @@ function productMenuCells(product){
   categoria_venda:p2MenuBox('categoria_venda',{...p2VendaValue(product,d,busy),lock,travada:!!d&&!cv?.editavel,busy,falta:d?!cv?.segment_id:null,dica:comLinha?P2_DICA_LINHA:d?.linha?P2_DICA_VENDA_PRODUTO_LINHA:P2_DICA_VENDA_PRODUTO}),
   // M-366: a tabela da aba Envio. M-372: com as regras de prioridade.
   prioridade:productEnvio(product),
-  condicao:p2MenuBox('condicao',{...p2CondicaoValue(product,d,busy),title:P2_CONDICAO_NOTA,lock,busy,arrow:false}),
+  // M-595: obrigatória (nenhuma marcada = vazia); sem o DaVinci, sem marca.
+  condicao:p2MenuBox('condicao',{...p2CondicaoValue(product,d,busy),title:P2_CONDICAO_NOTA,lock,busy,arrow:false,falta:d?!(Array.isArray(d.condicao_nomes)&&d.condicao_nomes.length):null}),
   // M-533: a 1ª caixa da aba Fiscal.
   origem_fiscal:p2MenuBox('origem_fiscal',p2OrigemValue(product,d,busy,lock)),
  };
@@ -1911,7 +1929,8 @@ function productDetailsForm(){
  const cells={
   nome:`<label>Nome *<input name="name" value="${esc(product.name??'')}" type="text" maxlength="120"></label>`,
   // M-366: o Código mostra o número (sem a tag); tudo que grava, copia ou liga usa o código aberto (data-sku).
-  codigo:`<label>Código (SKU)<input value="${esc(numeroEscrito(product.sku))}" disabled></label>${state.consulta?.active?'':'<button type="button" class="secondary" id="product-rename-open">Trocar código</button>'}`,
+  // M-595: obrigatório (" *" e a marca; o código aberto sempre tem).
+  codigo:`<label>Código (SKU) *<input value="${esc(numeroEscrito(product.sku))}" disabled${p2Marca(p2EmBranco(numeroEscrito(product.sku)))}></label>${state.consulta?.active?'':'<button type="button" class="secondary" id="product-rename-open">Trocar código</button>'}`,
   situacao:`<label class="product-switch">Situação<span><input type="checkbox" name="status" value="active" ${d.status==='inactive'?'':'checked'}><i></i><small data-status-label>${d.status==='inactive'?'Inativo':'Ativado'}</small></span></label>`,
   // M-518/M-525: os interruptores do DaVinci, logo depois da Situação.
   compras:productSwitchCell(product,'compras'),
