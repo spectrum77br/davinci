@@ -740,6 +740,31 @@ function montar({ excluir = {}, extras = [], relida = null, comCampo = false, ca
     assert.deepEqual(lotes, [['1', '3']], 'só o que continuou marcado e listado')
     t.fechar()
   }
+  // Revisão: o × que a pessoa clica enquanto a tela relê depois da ação vale (os recusados não
+  // voltam a ser marcados por cima); sem mexer, o recusado continua marcado.
+  {
+    const pausa = adiado()
+    const t = montar({
+      excluir: { lote: async () => ({ excluidos: ['1'], recusados: [{ id: '2', motivo: 'Em uso.' }] }) },
+      aoTerminar: async (_r, { reler }) => { await pausa.p; await reler() },
+    })
+    await esperar()
+    await t.clicar(t.linha('Azul'))
+    await t.clicar(t.linha('Verde'))
+    await t.clicar('[data-acao="excluir-selecionados"]')
+    await t.clicar(naJanela('[data-acao="confirmar-selecao"]'))
+    assert.deepEqual(t.marcadas(), ['Verde'])
+    await t.clicar('[data-acao="limpar-selecao"]')
+    assert.deepEqual(t.marcadas(), [])
+    pausa.resolver()
+    await esperar()
+    assert.deepEqual(t.marcadas(), [], 'o × da pessoa valeu')
+    // Resposta torta (notas/recusados que não são lista): não quebra; o que passou conta.
+    const r = await sel.rodarAcaoLote({ chave: 'excluir', rotulo: 'Excluir', lote: async () => ({ excluidos: [1], notas: {}, recusados: 'x' }) }, CORES.slice(0, 2), { idDe: (c) => c.id, nomeDe: (c) => c.nome })
+    assert.deepEqual(r.feitos, ['1'])
+    assert.deepEqual(r.recusados.map((x) => x.id), ['2'])
+    t.fechar()
+  }
   // Revisão: o foco vai para a janela (Esc fecha, o Tab não sai dela) e volta à lixeira.
   {
     const t = montar({ excluir: { lote: async () => ({}) } })

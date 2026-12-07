@@ -214,16 +214,16 @@ function lerResposta(r: RespostaLote, ids: string[], nomes: Map<string, string>,
   const feitos = [...new Set(lista)].filter((id) => pedidos.has(id))
   const vistos = new Set(feitos)
   const notas: RecusaLote[] = []
-  for (const x of r.notas ?? []) {
+  for (const x of Array.isArray(r.notas) ? r.notas : []) {
     const id = String(x?.id)
     if (vistos.has(id) && x?.motivo && !notas.some((n) => n.id === id)) notas.push(recusa(id, String(x.motivo), x.nome))
   }
   const recusados: RecusaLote[] = []
-  for (const x of r.recusados ?? []) {
+  for (const x of Array.isArray(r.recusados) ? r.recusados : []) {
     const id = String(x?.id)
     if (!pedidos.has(id) || vistos.has(id)) continue
     vistos.add(id)
-    recusados.push(recusa(id, x.motivo || MOTIVO_FALHA_LOTE, x.nome))
+    recusados.push(recusa(id, String(x.motivo || MOTIVO_FALHA_LOTE), x.nome))
   }
   for (const id of ids) if (!vistos.has(id)) recusados.push(recusa(id, MOTIVO_FALHA_LOTE))
   const mensagem = typeof r.mensagem === 'string' && r.mensagem.trim() ? r.mensagem.trim() : undefined
@@ -351,8 +351,13 @@ export function useSelecaoLote<T>(o: OpcoesSelecaoLote<T>) {
   const marcado = (t: T) => marcados.value.has(idDe(t))
   const todosMarcados = computed(() => itens.value.length > 0 && itens.value.every((t) => marcado(t)))
 
+  // Enquanto a tela relê depois da ação: a releitura não limpa; o que a PESSOA desmarca nesse
+  // meio tempo (×, caixinha) vale — os recusados não voltam a ser marcados por cima.
+  let terminando = false
+  let mexeuNoTermino = false
   function alternar(t: T) {
     if (!podeMarcar.value) return
+    if (terminando) mexeuNoTermino = true
     const m = new Map(marcados.value)
     if (m.has(idDe(t))) m.delete(idDe(t))
     else m.set(idDe(t), t)
@@ -361,6 +366,7 @@ export function useSelecaoLote<T>(o: OpcoesSelecaoLote<T>) {
   // "Selecionar todos": marca as linhas visíveis; com todas marcadas, desmarca as visíveis.
   function alternarTodos() {
     if (!podeMarcar.value) return
+    if (terminando) mexeuNoTermino = true
     const m = new Map(marcados.value)
     const todos = todosMarcados.value
     for (const t of itens.value) {
@@ -370,6 +376,7 @@ export function useSelecaoLote<T>(o: OpcoesSelecaoLote<T>) {
     marcados.value = m
   }
   function limpar() {
+    if (terminando) mexeuNoTermino = true
     if (marcados.value.size) marcados.value = new Map()
   }
   // A lista mudou (filtro da tela, releitura, linha que saiu): sem guardar entre páginas, só fica
@@ -387,7 +394,6 @@ export function useSelecaoLote<T>(o: OpcoesSelecaoLote<T>) {
     if (m.size !== marcados.value.size || [...m].some(([id, t]) => marcados.value.get(id) !== t)) marcados.value = m
   }, { deep: 1 })
   // A releitura depois da ação não limpa (nem se ela mexer na página).
-  let terminando = false
   if (o.limparAo?.length) watch(o.limparAo, () => { if (!terminando) limpar() }, { deep: true })
 
   const total = computed(() => (o.total === undefined ? itens.value.length : Number(toValue(o.total)) || 0))
@@ -524,20 +530,24 @@ export function useSelecaoLote<T>(o: OpcoesSelecaoLote<T>) {
     marcados.value = m
     resultado.value = { chave: a.chave, verbo: verboDe(a), ...r }
     terminando = true
+    mexeuNoTermino = false
     try {
       await o.aoTerminar?.(resultado.value)
       await nextTick()
     } finally {
       terminando = false
-      // A releitura não limpa os recusados (se a tela esvaziou a lista para reler, volta a marcar).
-      const naTela = new Map(itens.value.map((t) => [idDe(t), t]))
-      const m2 = new Map(marcados.value)
-      for (const t of recusados) {
-        const id = idDe(t)
-        if (naTela.has(id)) m2.set(id, naTela.get(id) as T)
-        else if (o.guardarEntrePaginas) m2.set(id, t)
+      // A releitura não limpa os recusados (se a tela esvaziou a lista para reler, volta a marcar),
+      // a não ser que a pessoa tenha mexido na seleção enquanto ela relia.
+      if (!mexeuNoTermino) {
+        const naTela = new Map(itens.value.map((t) => [idDe(t), t]))
+        const m2 = new Map(marcados.value)
+        for (const t of recusados) {
+          const id = idDe(t)
+          if (naTela.has(id)) m2.set(id, naTela.get(id) as T)
+          else if (o.guardarEntrePaginas) m2.set(id, t)
+        }
+        marcados.value = m2
       }
-      marcados.value = m2
     }
   }
 
