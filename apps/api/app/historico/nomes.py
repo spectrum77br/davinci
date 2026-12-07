@@ -959,6 +959,9 @@ CAMPOS_TABELA: dict[tuple[str, str], str] = {
     ("produto_regras", "garantia_meses"): "Garantia (meses)",
     # M-532 (06/12/2026, migration 0581): o Código de Cadastros › Origem fiscal.
     ("produto_regras", "origem_fiscal"): "Origem fiscal",
+    # M-549 (06/12/2026, migration 0586): a marca de que o sistema desligou o Vendas (queima de
+    # estoque). Some do Histórico de uma pessoa quando ela mexe no Vendas (o gatilho a apaga).
+    ("produto_regras", "vendas_desligado_pelo_sistema_em"): "Vendas desligado pelo sistema",
 }
 
 

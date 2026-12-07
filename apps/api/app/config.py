@@ -1197,6 +1197,14 @@ class Settings(BaseSettings):
     # Set via ANUNCIOS_INATIVOS_APAGAR no .env.
     anuncios_inativos_apagar: bool = False
 
+    # M-549 (06/12/2026): a regra da queima de estoque (services/vendas_queima, a cada 5 min no
+    # worker, logo antes do acerto das linhas da tela Vendas): o número de categoria de venda que
+    # não obedece à margem mínima com o Disponível do ERP ≤ 0 tem o Vendas desligado pelo sistema,
+    # e religado quando volta peça (só o que ela desligou). Nasce LIGADA (pedido do dono). Desliga
+    # com VENDAS_QUEIMA_ESTOQUE=false no .env (refazer o worker): nada mais é desligado nem
+    # religado; o que já está desligado fica como está, com a marca.
+    vendas_queima_estoque: bool = True
+
     # Prioridade de estoque: como o robô troca o SKU do pedido no Bling.
     # False (hoje) = EDITA o item; o Bling guarda a composição antiga colada
     # nesse item e baixa o kit velho, por isso o robô compensa com POST

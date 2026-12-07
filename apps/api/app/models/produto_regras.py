@@ -130,6 +130,11 @@ lida como o NCM (GET/PUT /api/produto-regras, com Histórico). Vazio (NULL) = n�
 carga da M-532 ela fica vazia; com a carga gravada (`CARGA_ORIGEM_M532` em `produto_regras_cargas`)
 a não gravada é lida como 0 — o produto novo nasce com a 0 (services/produto_origem_fiscal). Nada
 da nota lê este campo.
+
+M-549 (06/12/2026, migration 0586): `produto_regras.vendas_desligado_pelo_sistema_em`, a marca de
+que foi o SISTEMA que desligou o Vendas (a regra da queima de estoque: categoria de venda que não
+obedece à margem mínima com o Disponível do número ≤ 0; services/vendas_queima), e o gatilho que a
+apaga quando qualquer outro caminho muda o Vendas.
 """
 
 from datetime import date, datetime, time
@@ -151,11 +156,13 @@ from sqlalchemy import (
     String,
     Text,
     Time,
+    event,
     text,
 )
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.schema import DDL
 
 from app.models.base import Base
 
@@ -361,6 +368,44 @@ class ProdutoRegra(Base):
         nullable=True,
         index=True,
     )
+    # M-549 (migration 0586): quando o SISTEMA desligou o Vendas (a regra da queima de estoque,
+    # services/vendas_queima: categoria que não obedece à margem mínima e Disponível ≤ 0). Vazia =
+    # não foi o sistema (ligado, ou desligado por uma pessoa). Só a regra grava; ela só religa quem
+    # tem a marca. Qualquer outro caminho que muda o Vendas apaga a marca (o gatilho
+    # GATILHO_VENDAS_MARCA, abaixo).
+    vendas_desligado_pelo_sistema_em: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
+# M-549 (migration 0586): mexer no Vendas por QUALQUER caminho (a tela do Produtos 2, um lote, um
+# roteiro, um robô) apaga a marca "desligado pelo sistema": a pessoa decidiu, a regra da queima não
+# religa mais (se ela ligar com Disponível ≤ 0, a próxima rodada desliga de novo, com a marca). A
+# regra grava as duas colunas juntas (desliga: Não + agora; religa: Sim + vazia), então a marca dela
+# fica. FIXOS: a migration 0586 escreve a mesma função e o mesmo gatilho (o teste confere). Nos
+# testes o schema nasce do create_all: o `after_create` abaixo cria os dois.
+GATILHO_VENDAS_MARCA = "produto_regras_vendas_marca_m549"
+
+
+def sql_gatilho_vendas_marca(schema: str) -> tuple[str, str]:
+    """(a função, o gatilho) no `schema`."""
+    funcao = (
+        f'CREATE OR REPLACE FUNCTION "{schema}".{GATILHO_VENDAS_MARCA}() RETURNS trigger '
+        "LANGUAGE plpgsql AS $$ BEGIN "
+        "IF NEW.vendas IS DISTINCT FROM OLD.vendas AND NEW.vendas_desligado_pelo_sistema_em "
+        "IS NOT DISTINCT FROM OLD.vendas_desligado_pelo_sistema_em THEN "
+        "NEW.vendas_desligado_pelo_sistema_em := NULL; END IF; RETURN NEW; END $$"
+    )
+    gatilho = (
+        f"CREATE TRIGGER {GATILHO_VENDAS_MARCA} BEFORE UPDATE OF vendas "
+        f'ON "{schema}".produto_regras FOR EACH ROW '
+        f'EXECUTE FUNCTION "{schema}".{GATILHO_VENDAS_MARCA}()'
+    )
+    return funcao, gatilho
+
+
+for _comando in sql_gatilho_vendas_marca("%(schema)s"):
+    event.listen(ProdutoRegra.__table__, "after_create", DDL(_comando))
 
 
 class ProdutoRegraCarga(Base):
