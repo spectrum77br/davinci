@@ -143,7 +143,8 @@ const PEDIDO = {
   marcas: [['busca', 'inativas', 'atualizar', 'nova-marca'], 1, 'marcas', 2, /Marcas da operação/],
   redes: [['busca', 'todas-marcas', 'como-verificar', 'atualizar', 'nova-conta'], 1, 'redes_sociais', 2, /Como na planilha/],
   // M-444 (04/12/2026): saiu o menu de plataforma; entrou o Layout ▾; Arquivadas depois do Atualizar.
-  contas: [['busca', 'layout', 'atualizar', 'arquivadas', 'nova-conta'], 1, 'lojas_info', 1, /Cadastros completos das contas|clique em qualquer célula/],
+  // M-568 (06/12/2026): "+ Incluir" (branco) no lugar do "+ Nova conta"; a barra da seleção fica à direita.
+  contas: [['busca', 'layout', 'atualizar', 'arquivadas', 'incluir'], 1, 'lojas_info', 1, /Cadastros completos das contas|clique em qualquer célula/],
   emails: [['atualizar'], 0, 'email_padroes', 1, /E-mails das marcas|Os endereços do Tuta/],
   imobilizado: [['busca', 'responsavel', 'status', 'atualizar', 'novo-item'], null, null, 1, /Bens da empresa|Meus itens|sob a sua responsabilidade/],
   legendas: [['marca', 'atualizar', 'nova-variacao'], 1, 'marketing_criativos', 1, /Biblioteca de legendas|variaç(ão|ões)\(/],
@@ -271,7 +272,7 @@ const DICA = { marcas: 'buscar marca, domínio', redes: 'buscar marca, @conta, e
     assert.deepEqual(await nomes(), ['velha'])
     const h = await p.html()
     assert.match(h, /class="btn btn-sm btn-primary h-7 py-0"[^>]*data-acao="arquivadas"[^>]*>[\s\S]*?Ativas/, 'ligado: a mesma cor, "Ativas"')
-    assert.doesNotMatch(ordemDe(h).join(), /nova-conta/, 'nas arquivadas, sem + Nova conta (como antes)')
+    assert.doesNotMatch(ordemDe(h).join(), /incluir|nova-conta/, 'nas arquivadas, sem + Incluir (como o + Nova conta de antes)')
     assert.match(h, /1 conta arquivada</, 'o telefone segue com o contador')
     assert.match(p.template, /aria-label="Contas por plataforma"/, 'e com os cartões')
 

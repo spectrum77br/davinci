@@ -99,6 +99,7 @@ from app.services.certificacao_produto import (
     nome_da_certificacao,
     passar_garantia_aos_produtos,
 )
+from app.services.excluir_varios import LoteIn, id_uuid, responder_lote
 from app.services.mega_fotos import MegaError, sidecar_request
 from app.services.mega_midias import RAIZ_POR_DEPARTAMENTO
 from app.services.pricing import linhas_do_cadastro_acerto as linhas_acerto
@@ -3628,17 +3629,10 @@ async def _resolve_linked_integration(
     return None
 
 
-@router.post("/store-info/{store_info_id}/archive", response_model=StoreInfoOut)
-async def archive_store_info(
-    store_info_id: UUID,
-    session: Annotated[AsyncSession, Depends(get_session)],
-    user: Annotated[User, Depends(require_admin)],
-) -> StoreInfoOut:
-    """Arquiva uma loja suspensa: some de Lojas, da Tabela de Preço e de
-    Produtos, e o sync para de empurrar estoque/preço. Propaga o
-    `archived_at` pra integração vinculada. Reversível pelo /unarchive."""
-    from datetime import UTC, datetime
-
+async def _conta_para_arquivar(
+    session: AsyncSession, user: User, store_info_id: UUID
+) -> StoreInfo:
+    """A conta pelo id, dentro do que a pessoa vê; 404 se não existe."""
     row = (
         await session.execute(
             select(StoreInfo).where(
@@ -3648,6 +3642,17 @@ async def archive_store_info(
     ).scalar_one_or_none()
     if row is None:
         raise HTTPException(404, detail={"code": "store_info_not_found"})
+    return row
+
+
+async def _arquivar_conta(
+    session: AsyncSession, user: User, store_info_id: UUID
+) -> StoreInfo:
+    """O arquivar de UMA conta (o /archive de hoje e o Arquivar das marcadas, M-568): as mesmas
+    conferências, o mesmo efeito e o mesmo registro."""
+    from datetime import UTC, datetime
+
+    row = await _conta_para_arquivar(session, user, store_info_id)
     now = datetime.now(UTC)
     row.archived_at = now
     integ = await _resolve_linked_integration(session, user, row)
@@ -3664,6 +3669,39 @@ async def archive_store_info(
         store_info_id=str(store_info_id),
         integration_id=str(integ.id) if integ else None,
     )
+    return row
+
+
+async def _desarquivar_conta(
+    session: AsyncSession, user: User, store_info_id: UUID
+) -> StoreInfo:
+    """O desarquivar de UMA conta (o /unarchive de hoje e o Desarquivar das marcadas, M-568)."""
+    row = await _conta_para_arquivar(session, user, store_info_id)
+    row.archived_at = None
+    integ = await _resolve_linked_integration(session, user, row)
+    if integ is not None:
+        integ.archived_at = None
+    await session.commit()
+    await session.refresh(row)
+    logger.info(
+        "store_info.unarchived",
+        user_id=str(user.id),
+        store_info_id=str(store_info_id),
+        integration_id=str(integ.id) if integ else None,
+    )
+    return row
+
+
+@router.post("/store-info/{store_info_id}/archive", response_model=StoreInfoOut)
+async def archive_store_info(
+    store_info_id: UUID,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_admin)],
+) -> StoreInfoOut:
+    """Arquiva uma loja suspensa: some de Lojas, da Tabela de Preço e de
+    Produtos, e o sync para de empurrar estoque/preço. Propaga o
+    `archived_at` pra integração vinculada. Reversível pelo /unarchive."""
+    row = await _arquivar_conta(session, user, store_info_id)
     return _store_info_out(row, nomes_bancos=await bancos.nomes_das_contas(session, [row.id]))
 
 
@@ -3676,34 +3714,106 @@ async def unarchive_store_info(
     """Reativa uma loja arquivada (botão "Ativar"): volta pra Lojas, Tabela de
     Preço e Produtos, e o sync volta a mirá-la. Limpa o `archived_at` da loja
     e da integração vinculada."""
-    row = (
-        await session.execute(
-            select(StoreInfo).where(
-                and_(StoreInfo.id == store_info_id, user_scope(StoreInfo, user))
-            )
-        )
-    ).scalar_one_or_none()
-    if row is None:
-        raise HTTPException(404, detail={"code": "store_info_not_found"})
-    row.archived_at = None
-    integ = await _resolve_linked_integration(session, user, row)
-    if integ is not None:
-        integ.archived_at = None
-    await session.commit()
-    await session.refresh(row)
+    row = await _desarquivar_conta(session, user, store_info_id)
     depts, has_pricing, has_integ = await _compute_store_info_badges(
         session, user, row
-    )
-    logger.info(
-        "store_info.unarchived",
-        user_id=str(user.id),
-        store_info_id=str(store_info_id),
-        integration_id=str(integ.id) if integ else None,
     )
     return _store_info_out(
         row, departments=depts, has_pricing=has_pricing, integration_name_match=has_integ,
         nomes_bancos=await bancos.nomes_das_contas(session, [row.id]),
     )
+
+
+# ==================================== M-568: as marcadas de Cadastros › Contas
+# Harry 06/12/2026, pedido do dono (regra 18, a peça da M-550: services/excluir_varios.py):
+# Arquivar, Desarquivar e Excluir das contas marcadas. Cada conta passa pela MESMA função de hoje
+# (a do /archive, do /unarchive e do DELETE): a mesma permissão (só administrador), o mesmo escopo
+# da pessoa, os mesmos efeitos (a integração vinculada junto, o registro do log) e a mesma recusa
+# (a conta que não existe mais). Um commit por conta que passou; a recusada volta inteira e não
+# para as outras. O Histórico fica como hoje (o gatilho da tabela marca cada transação da pessoa).
+MSG_CONTA_NAO_ENCONTRADA = "Conta não encontrada (já foi excluída?)."
+
+
+async def _uma_conta_do_lote(fazer, session: AsyncSession, user: User, id_: str) -> None:
+    """A ação de hoje numa conta marcada; a recusa de "não existe" com a frase da tela."""
+    try:
+        await fazer(session, user, id_uuid(id_))
+    except HTTPException as e:
+        d = e.detail
+        codigo = d.get("code") if isinstance(d, dict) else d
+        if e.status_code == 404 and codigo in ("store_info_not_found", "Não encontrado."):
+            raise HTTPException(
+                404, detail={"code": "store_info_not_found", "mensagem": MSG_CONTA_NAO_ENCONTRADA}
+            ) from e
+        raise
+
+
+async def _nomes_das_contas(session: AsyncSession, user: User, ids: list[str]) -> dict[str, str]:
+    """O "plataforma · conta" de cada id (para o recusado que a tela não conhece)."""
+    uuids: list[UUID] = []
+    for i in ids:
+        try:
+            uuids.append(UUID(str(i)))
+        except (ValueError, TypeError):
+            continue
+    if not uuids:
+        return {}
+    linhas = (
+        await session.execute(
+            select(StoreInfo.id, StoreInfo.platform, StoreInfo.account_name).where(
+                and_(StoreInfo.id.in_(uuids), user_scope(StoreInfo, user))
+            )
+        )
+    ).all()
+    return {
+        str(i): " · ".join(x for x in (plat, (nome or "").strip()) if x)
+        for i, plat, nome in linhas
+    }
+
+
+async def _lote_de_contas(
+    body: LoteIn, fazer, chave: str, session: AsyncSession, user: User
+) -> dict:
+    async def fazer_um(id_: str) -> None:
+        await _uma_conta_do_lote(fazer, session, user, id_)
+
+    return await responder_lote(
+        body,
+        fazer_um=fazer_um,
+        nomes=lambda ids: _nomes_das_contas(session, user, ids),
+        sessao=session,
+        chave=chave,
+    )
+
+
+@router.post("/store-info/arquivar-varios")
+async def arquivar_varias_contas(
+    body: LoteIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_admin)],
+) -> dict:
+    """Arquivar as contas marcadas (cada uma como o /archive de hoje)."""
+    return await _lote_de_contas(body, _arquivar_conta, "arquivados", session, user)
+
+
+@router.post("/store-info/desarquivar-varios")
+async def desarquivar_varias_contas(
+    body: LoteIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_admin)],
+) -> dict:
+    """Desarquivar as contas marcadas (cada uma como o /unarchive de hoje)."""
+    return await _lote_de_contas(body, _desarquivar_conta, "desarquivados", session, user)
+
+
+@router.post("/store-info/excluir-varios")
+async def excluir_varias_contas(
+    body: LoteIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_admin)],
+) -> dict:
+    """Excluir as contas marcadas (cada uma como o DELETE de hoje)."""
+    return await _lote_de_contas(body, _excluir_conta, "excluidos", session, user)
 
 
 @router.get("/store-info/{store_info_id}/password")
@@ -3987,12 +4097,8 @@ async def unbind_store_info_department(
     await session.commit()
 
 
-@router.delete("/store-info/{store_info_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_store_info(
-    store_info_id: UUID,
-    session: Annotated[AsyncSession, Depends(get_session)],
-    user: Annotated[User, Depends(require_admin)],
-) -> None:
+async def _excluir_conta(session: AsyncSession, user: User, store_info_id: UUID) -> None:
+    """A exclusão de UMA conta (o DELETE de hoje e o Excluir das marcadas, M-568)."""
     res = await session.execute(
         delete(StoreInfo).where(
             and_(
@@ -4004,4 +4110,13 @@ async def delete_store_info(
     if res.rowcount == 0:
         raise HTTPException(404, detail={"code": "store_info_not_found"})
     await session.commit()
+
+
+@router.delete("/store-info/{store_info_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_store_info(
+    store_info_id: UUID,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_admin)],
+) -> None:
+    await _excluir_conta(session, user, store_info_id)
     return None
