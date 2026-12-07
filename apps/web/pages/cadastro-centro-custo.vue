@@ -21,7 +21,23 @@
 // M-413 (Harry 03/12/2026): o topo é o de Cadastros (components/CadastrosTopo.vue): título
 // "Cadastros", as duas fileiras e a barra Atualizar | + Novo cadastro, da esquerda. Saiu o título
 // "Centro de custo". A tabela é a de antes; só a moldura muda.
-import { AlertCircle, Loader2, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-vue-next'
+// M-552 (Harry 06/12/2026, pedido do dono; regra 18 do PADRAO-ESTETICO): incluir e excluir como
+// Estoque › Produtos, com a peça comum da M-550 (composables/useSelecaoLote.ts,
+// components/SelecaoLote*.vue). Saiu a coluna Ações (lápis e lixeira de um por vez): a caixinha de
+// seleção vem na 1ª coluna, depois Nome | Vendas | Tabela de contas. Na barra, Atualizar | + Incluir
+// (branco; abre a janela do "+ Novo cadastro", que sai) e, à direita, Selecionar todos | lixeira |
+// "4 centros de custo · 0 selecionados" (o × limpa). Clicar no Nome ou na Tabela de contas abre a
+// janela do lápis; a caixinha Vendas grava como antes, sem marcar a linha nem abrir janela. Só o
+// administrador inclui, edita e exclui (o servidor confere): para os outros, + Incluir, lixeira e
+// caixinhas desligados com a dica "Só administrador", e a linha não abre. A lixeira abre "Excluir
+// selecionados" com o detalhe de cada um, do servidor (POST /api/centros-custo/excluir-varios no
+// modo "só conferir": "fixo, não pode sair", "em uso em …" ou "sem uso"; o Excluir só liga quando
+// ele chega) e o texto da confirmação de antes ("Excluir “Nome”?", "Ninguém usa este centro de
+// custo."). Só o Excluir chama a exclusão (a mesma rota, cada id pelas travas do DELETE de um só);
+// os recusados seguem marcados, com o motivo no aviso do fim ("Celular: fixo, não pode sair"). O
+// Atualizar limpa a seleção; a releitura depois do Excluir, não.
+import { AlertCircle, Loader2, Plus, RefreshCw, X } from 'lucide-vue-next'
+import { detalheTextoLote, numeroLote, rotaDeLote, useSelecaoLote, type DetalhesLote } from '~/composables/useSelecaoLote'
 
 definePageMeta({
   // M-148: sub-aba do grupo Cadastros, em /cadastros/centro-custo; o endereço antigo
@@ -41,15 +57,6 @@ type Centro = {
   tabela_contas?: string | null
   tabela_precos?: boolean
 }
-type Uso = {
-  categorias: number
-  contas: number
-  lojas: number
-  produtos: number
-  bloqueia: boolean
-  mensagem: string | null
-}
-
 // A mesma frase do servidor (services/centros_custo.MSG_FIXO_NOME).
 const MSG_FIXO = 'Celular, Eletro e Mala não mudam de nome: o sistema procura esses nomes em outras telas.'
 
@@ -81,10 +88,53 @@ async function load() {
   }
 }
 
-await load()
-
 // M-153: as linhas em A–Z pelo nome (só a ordem da tela; a API manda como sempre).
 const centrosAZ = computed(() => [...centros.value].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')))
+
+// ---------------------------------------------------------------- M-552: incluir/excluir vários
+// A peça de seleção: as linhas são as da tela (A–Z; sem busca nem filtro); não guarda seleção.
+const LIVRE = 'sem uso'
+const rotaLote = rotaDeLote<Centro>({ api, url: '/api/centros-custo/excluir-varios', idDe: (c) => c.id })
+// A pergunta de antes ("Excluir “Brinquedos”?") com um só; com vários, a da peça.
+function fraseLote(itens: Centro[]): string {
+  if (itens.length === 1) return `Excluir “${itens[0].nome}”?`
+  return `Excluir os ${numeroLote(itens.length)} centros de custo marcados?`
+}
+// O texto de antes de quem ninguém usa ("Ninguém usa este centro de custo."), quando todos os
+// marcados chegaram "sem uso"; o fixo e o em uso ficam com o detalhe ao lado do nome.
+function ninguemUsa(itens: Centro[], detalhes: DetalhesLote | null): string {
+  if (!detalhes || !itens.length) return ''
+  if (!itens.every((c) => detalheTextoLote(detalhes[c.id]) === LIVRE)) return ''
+  return itens.length === 1 ? 'Ninguém usa este centro de custo.' : 'Ninguém usa estes centros de custo.'
+}
+const selecao = useSelecaoLote<Centro>({
+  itens: centrosAZ,
+  idDe: (c) => c.id,
+  nomeDe: (c) => c.nome,
+  singular: 'centro de custo',
+  plural: 'centros de custo',
+  genero: 'o',
+  excluir: {
+    pode: isAdmin,
+    dica: 'Só administrador',
+    detalhe: rotaLote.detalhe,
+    lote: rotaLote.lote,
+    frase: (itens) => fraseLote(itens),
+  },
+  aoTerminar: () => load(),
+})
+// O Atualizar limpa a seleção antes de reler (o mesmo efeito de antes, mais a seleção).
+async function atualizar() {
+  selecao.limpar()
+  await load()
+}
+// Clicar no Nome ou na Tabela de contas (a linha, menos a caixinha de seleção e a Vendas) abre a
+// janela do lápis; só o administrador, como o lápis de antes.
+function abrirLinha(c: Centro) {
+  if (isAdmin.value) abrirCadastro(c)
+}
+
+await load()
 
 // ---------------------------------------------------------------- M-153: caixinha "Tabela de Preços"
 const MSG_FIXO_TABELA = 'Celular, Eletro e Mala ficam sempre na tela Vendas.'
@@ -166,46 +216,6 @@ async function salvarCadastro() {
     cadSalvando.value = false
   }
 }
-
-// ---------------------------------------------------------------- lixeira (sempre com confirmação)
-const excluindo = ref<Centro | null>(null)
-const excluirUso = ref<Uso | null>(null)
-const excluirErro = ref<string | null>(null)
-const excluirCarregando = ref(false)
-
-async function pedirExclusao(c: Centro) {
-  excluindo.value = c
-  excluirUso.value = null
-  excluirErro.value = null
-  excluirCarregando.value = true
-  try {
-    excluirUso.value = await api<Uso>(`/api/centros-custo/${c.id}/uso`)
-  } catch (e: any) {
-    excluirErro.value = msgErro(e)
-  } finally {
-    excluirCarregando.value = false
-  }
-}
-
-function fecharExclusao() {
-  excluindo.value = null
-  excluirUso.value = null
-}
-
-async function confirmarExclusao() {
-  if (!excluindo.value) return
-  excluirCarregando.value = true
-  excluirErro.value = null
-  try {
-    await api(`/api/centros-custo/${excluindo.value.id}`, { method: 'DELETE' })
-    fecharExclusao()
-    await load()
-  } catch (e: any) {
-    excluirErro.value = msgErro(e)
-  } finally {
-    excluirCarregando.value = false
-  }
-}
 </script>
 
 <template>
@@ -217,20 +227,40 @@ async function confirmarExclusao() {
       <CadastrosSubAbas />
       <!-- M-153: Atualizar (o botão de recarga de antes, mesmo efeito) | + Novo cadastro, no tamanho da barra
            de Cadastros › Produtos (btn btn-sm h-7 py-0: 12px, peso 500, 28px, raio 8px). M-413: da
-           esquerda, os dois cheios na cor do tema. -->
+           esquerda, os dois cheios na cor do tema.
+           M-552: Atualizar (limpa a seleção e relê) | + Incluir (branco; a janela do "+ Novo
+           cadastro", que sai; para quem não é administrador, desligado com a dica) e, à direita, a
+           barra da peça da M-550: Selecionar todos | lixeira | "4 centros de custo · 0
+           selecionados" ×. O grupo termina na borda direita da tabela (max-w-3xl = 48rem). -->
       <template #barra>
-        <button class="btn btn-sm btn-primary h-7 py-0" :disabled="loading" data-acao="atualizar" @click="load">
+        <button class="btn btn-sm btn-primary h-7 py-0" :disabled="loading" data-acao="atualizar" @click="atualizar">
           <RefreshCw class="size-4 mr-1" :class="{ 'animate-spin': loading }" /> Atualizar
         </button>
-        <button v-if="isAdmin" class="btn btn-sm btn-primary h-7 py-0" data-acao="novo-cadastro" @click="abrirCadastro()">
-          <Plus class="size-4 mr-1" /> Novo cadastro
+        <button
+          type="button"
+          class="btn btn-sm h-7 py-0"
+          :disabled="!isAdmin"
+          :title="isAdmin ? undefined : 'Só administrador'"
+          data-acao="incluir"
+          @click="abrirCadastro()"
+        >
+          <Plus class="size-4 mr-1" /> Incluir
         </button>
+        <SelecaoLoteBarra :selecao="selecao" class="mr-[max(0px,calc(100%_-_48rem))]">
+          <template #janela="{ itens, detalhes }">
+            <!-- O texto da confirmação de antes, quando ninguém usa os marcados. -->
+            <p v-if="ninguemUsa(itens, detalhes)" class="text-xs text-muted-foreground" data-aviso="livre">{{ ninguemUsa(itens, detalhes) }}</p>
+          </template>
+        </SelecaoLoteBarra>
       </template>
     </CadastrosTopo>
 
     <div v-if="error" class="rounded border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm text-destructive flex items-center gap-2">
       <AlertCircle class="h-4 w-4" /> {{ error }}
     </div>
+
+    <!-- M-552: o fim do Excluir — "2 excluídos" e, em vermelho, os recusados com o motivo. -->
+    <SelecaoLoteResultado :selecao="selecao" class="max-w-3xl" />
 
     <!-- Linhas da mesma altura (h-8).
          M-241 (02/12/2026): tabela no padrão do tema (.tabela-padrao, globals.css): cabeçalho e
@@ -244,21 +274,23 @@ async function confirmarExclusao() {
          (table-fixed: as colunas sem largura no colgroup ficam com a mesma).
          M-413 (03/12/2026): só a moldura muda — 13px abaixo da barra; a partir de 1024px rola por
          dentro com o cabeçalho parado, até calc(100vh − 290px) e nunca menos de 240px; abaixo
-         disso a página rola. -->
+         disso a página rola.
+         M-552: sem a coluna Ações; a caixinha de seleção na 1ª coluna (32px, cabeçalho vazio),
+         depois Nome (à esquerda), Vendas e Tabela de contas. -->
     <div class="rounded border-[0.75px] overflow-x-auto lg:overflow-auto lg:max-h-[max(240px,calc(100vh-290px))] max-w-3xl">
       <table class="tabela-padrao w-full table-fixed text-sm border-collapse">
         <colgroup>
+          <col class="w-8" data-coluna="selecao" />
           <col />
           <col class="w-[144px]" data-coluna="tabela-precos" />
           <col />
-          <col class="w-20" />
         </colgroup>
         <thead class="sticky top-0 z-10">
           <tr>
-            <th class="px-2 py-2">Nome</th>
+            <th class="px-2 py-2" aria-label="Seleção"></th>
+            <th class="px-2 py-2 text-left">Nome</th>
             <th class="px-2 py-2">Vendas</th>
             <th class="px-2 py-2">Tabela de contas</th>
-            <th class="px-2 py-2">Ações</th>
           </tr>
         </thead>
         <tbody>
@@ -270,9 +302,24 @@ async function confirmarExclusao() {
           <tr v-else-if="!centros.length">
             <td colspan="4" class="text-center py-6 text-xs text-muted-foreground">Nenhum centro de custo.</td>
           </tr>
-          <tr v-for="c in centrosAZ" :key="c.id" class="h-8" :data-centro="c.nome">
-            <td class="px-2 py-1 truncate">{{ c.nome }}</td>
-            <td class="px-2 py-1" data-coluna="tabela-precos" :title="tabelaTitulo(c)">
+          <!-- M-552: clicar no Nome ou na Tabela de contas abre a janela do lápis (só o
+               administrador; pelo teclado, Tab até a linha e Enter). A caixinha de seleção só
+               marca; a caixinha Vendas só grava (nenhuma das duas abre a janela). -->
+          <tr
+            v-for="c in centrosAZ"
+            :key="c.id"
+            class="h-8"
+            :class="{ 'cursor-pointer': isAdmin }"
+            :tabindex="isAdmin ? 0 : undefined"
+            :data-centro="c.nome"
+            @click="abrirLinha(c)"
+            @keydown.enter.self="abrirLinha(c)"
+          >
+            <td class="px-2 py-1 text-center" data-coluna="selecao" @click.stop>
+              <SelecaoLoteCaixa :selecao="selecao" :item="c" />
+            </td>
+            <td class="px-2 py-1 truncate text-left" data-coluna="nome">{{ c.nome }}</td>
+            <td class="px-2 py-1" data-coluna="tabela-precos" :title="tabelaTitulo(c)" @click.stop>
               <input
                 type="checkbox"
                 class="size-4 align-middle accent-primary"
@@ -284,26 +331,6 @@ async function confirmarExclusao() {
               />
             </td>
             <td class="px-2 py-1 truncate" data-coluna="tabela-contas">{{ c.tabela_contas || '—' }}</td>
-            <td class="px-1 py-1">
-              <div v-if="isAdmin" class="flex gap-0.5 justify-center">
-                <button
-                  class="p-1 text-muted-foreground hover:text-foreground hover:bg-muted rounded"
-                  title="Editar"
-                  data-acao="editar"
-                  @click="abrirCadastro(c)"
-                >
-                  <Pencil class="h-3.5 w-3.5" />
-                </button>
-                <button
-                  class="p-1 text-destructive hover:bg-destructive/10 rounded"
-                  title="Excluir"
-                  data-acao="excluir"
-                  @click="pedirExclusao(c)"
-                >
-                  <Trash2 class="h-3.5 w-3.5" />
-                </button>
-              </div>
-            </td>
           </tr>
         </tbody>
       </table>
@@ -349,48 +376,6 @@ async function confirmarExclusao() {
           <Button size="sm" variant="ghost" @click="fecharCadastro">{{ cadEditando?.fixo ? 'Fechar' : 'Cancelar' }}</Button>
           <Button v-if="!cadEditando?.fixo" size="sm" :disabled="cadSalvando" data-acao="salvar-cadastro" @click="salvarCadastro">
             <Loader2 v-if="cadSalvando" class="size-4 mr-1 animate-spin" /> Salvar
-          </Button>
-        </div>
-      </div>
-    </div>
-
-    <!-- Lixeira: sempre pergunta antes. Em uso (ou Celular, Eletro e Mala): mostra quantos usam
-         e não tem o botão Excluir. -->
-    <div
-      v-if="excluindo"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-      data-janela="excluir"
-      @click.self="fecharExclusao"
-    >
-      <div class="w-full max-w-sm rounded-lg border border-border bg-background p-4 shadow-xl space-y-3">
-        <h3 class="font-semibold text-sm">Excluir “{{ excluindo.nome }}”?</h3>
-        <p v-if="excluirCarregando && !excluirUso" class="text-xs text-muted-foreground">
-          <Loader2 class="inline h-3.5 w-3.5 animate-spin" /> conferindo quem usa…
-        </p>
-        <div v-if="excluirErro" class="rounded border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs text-destructive flex items-center gap-2">
-          <AlertCircle class="h-3.5 w-3.5 shrink-0" /> {{ excluirErro }}
-        </div>
-        <div
-          v-if="excluirUso?.bloqueia"
-          class="rounded border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs text-destructive"
-          data-aviso="bloqueada"
-        >
-          {{ excluirUso.mensagem }}
-        </div>
-        <p v-else-if="excluirUso" class="text-xs text-muted-foreground" data-aviso="livre">
-          Ninguém usa este centro de custo.
-        </p>
-        <div class="flex justify-end gap-2">
-          <Button size="sm" variant="ghost" @click="fecharExclusao">{{ excluirUso?.bloqueia ? 'Fechar' : 'Cancelar' }}</Button>
-          <Button
-            v-if="excluirUso && !excluirUso.bloqueia"
-            size="sm"
-            variant="destructive"
-            :disabled="excluirCarregando"
-            data-acao="confirmar-exclusao"
-            @click="confirmarExclusao"
-          >
-            Excluir
           </Button>
         </div>
       </div>
