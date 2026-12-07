@@ -68,7 +68,10 @@ assert.match(tpl, /<div v-if="l\.inicio_em" class="grid/, 'sem gravação, sem g
 assert.match(script, /useCan\('marketing_criativos', 'edit'\)/, 'editar pede marketing_criativos.edit')
 assert.match(tpl, /roboSumiu\(l\)/, 'aviso de robô sem sinal na tela')
 assert.match(script, /m >= 3/, 'robô some depois de 3 min sem sinal')
-assert.match(tpl, /l\.status === 'aguardando' \|\| l\.status === 'erro'/, 'só apaga aguardando/erro')
+// M-562: a lixeira do cartão saiu (a da barra exclui várias); gravando/gravada aparecem com "não
+// sai" na janela e o servidor recusa (só aguardando/erro saem: tests/marketing-lives-lote-m562.cjs).
+assert.doesNotMatch(tpl, /aria-label="Apagar"/, 'sem a lixeira do cartão')
+assert.match(script, /const naoSai = \(l: Live\) => l\.status === 'gravando' \|\| l\.status === 'gravada'/, 'gravando/gravada não saem')
 assert.match(script, /\/api\/marketing\/lives\/\$\{l\.id\}\/regravar/, 'tentar de novo chama /regravar')
 
 const marketing = fs.readFileSync(path.join(__dirname, '..', 'pages', 'marketing.vue'), 'utf8')
@@ -78,6 +81,6 @@ assert.match(marketing, /q === 'lives' && canLives\.value/, '?aba=lives abre a a
 assert.match(marketing, /useCan\('marketing_lives', 'view'\)/, 'permissão só de Lives')
 assert.match(marketing, /<button v-if="canLives"/, 'botão da aba Lives pela permissão nova')
 assert.equal((marketing.match(/<button v-if="canCriativos"/g) || []).length, 3, 'Criativos, Roteiros e Desempenho seguem só com Criativos')
-assert.match(script, /useCan\('marketing_lives', 'edit'\)/, 'Nova live com a permissão de Lives')
+assert.match(script, /useCan\('marketing_lives', 'edit'\)/, '+ Incluir com a permissão de Lives')
 
 console.log('marketing-lives-sfc: ok')

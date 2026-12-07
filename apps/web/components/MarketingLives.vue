@@ -11,12 +11,29 @@
  *
  * Só o robô muda o status. A tela recarrega sozinha a cada 30 s enquanto
  * houver live aguardando ou gravando, e avisa quando o robô some.
+ *
+ * M-562 (Harry 06/12/2026, pedido do dono; regra 18 do PADRAO-ESTETICO):
+ * incluir e excluir como Estoque › Produtos, com a peça comum da M-550
+ * (composables/useSelecaoLote.ts, components/SelecaoLote*.vue). Na barra,
+ * recarregar | + Incluir (branco, no lugar do "+ Nova live": abre a mesma
+ * janela de cadastro) e, à direita, Selecionar todos | lixeira | "7 lives · 0
+ * selecionadas" ×. Cada cartão ganhou a caixinha no canto de cima à esquerda
+ * e perdeu o Editar e a lixeira: clicar no cartão abre a edição (a caixinha,
+ * o link e os botões do cartão não abrem). A lixeira abre "Excluir
+ * selecionadas" com cada live marcada (status · plataforma · título · conta ·
+ * início; gravada e gravando com "não sai"), o aviso do pagamento e a pergunta
+ * de antes. O servidor (POST /api/marketing/lives/excluir-varios) faz em cada
+ * uma a exclusão do DELETE de uma só: só aguardando ou erro saem; gravada e
+ * gravando voltam recusadas com o motivo e continuam marcadas. Quem marca,
+ * inclui, edita e exclui: quem edita Lives ou Criativos (a permissão de
+ * hoje). O "recarregar" limpa a seleção; a recarga sozinha de 30 s não.
  */
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import {
-  AlertTriangle, Copy, ExternalLink, Loader2, Pencil, Plus, Radio, RefreshCw, RotateCcw, Trash2, X,
+  AlertTriangle, Copy, ExternalLink, Loader2, Plus, Radio, RefreshCw, RotateCcw, X,
 } from 'lucide-vue-next'
 import { apiErrMsg } from '~/lib/apiError'
+import { rotaDeLote, useSelecaoLote } from '~/composables/useSelecaoLote'
 import {
   ERROS_LIVES, duracaoTxt, minutosSemSinal, numTxt, plataformaDoLink, sparkline, tamanhoTxt,
   type Live, type LojaLive,
@@ -153,16 +170,6 @@ async function regravar(l: Live) {
   }
 }
 
-async function apagar(l: Live) {
-  if (!window.confirm('Apagar esta live da lista?')) return
-  try {
-    await api(`/api/marketing/lives/${l.id}`, { method: 'DELETE' })
-    lives.value = lives.value.filter((x) => x.id !== l.id)
-  } catch (e: any) {
-    toasts.error('Erro ao apagar', errMsg(e))
-  }
-}
-
 async function copiar(texto: string) {
   try {
     await navigator.clipboard.writeText(texto)
@@ -205,6 +212,47 @@ const contagem = computed(() => {
   for (const l of lives.value) c[l.status]++
   return c
 })
+
+// ---- M-562: incluir e excluir várias (a peça da M-550) --------------------
+// Cada live como a janela mostra: "Gravada · TikTok · Live das malas · Barbosa · 03/11, 20:00".
+const tituloDaLive = (l: Live) => l.titulo || l.canal || 'Live sem título ainda'
+const linhaDaLive = (l: Live) =>
+  [STATUS[l.status].rotulo, ROTULO_PLATAFORMA[l.plataforma], tituloDaLive(l), l.loja || '—', dataHora(l.inicio_em)].join(' · ')
+// Gravando: o robô ainda está nela. Gravada: a base do pagamento. O servidor recusa as duas.
+const naoSai = (l: Live) => l.status === 'gravando' || l.status === 'gravada'
+// Na janela aberta, cada live como está agora (a recarga de 30 s pode ter mudado o status).
+const agoraDa = (l: Live) => lives.value.find((x) => x.id === l.id) ?? l
+const rotaLote = rotaDeLote<Live>({ api, url: '/api/marketing/lives/excluir-varios', idDe: (l) => l.id })
+const selecao = useSelecaoLote<Live>({
+  itens: lives,
+  idDe: (l) => l.id,
+  nomeDe: linhaDaLive,
+  singular: 'live',
+  plural: 'lives',
+  genero: 'a',
+  excluir: {
+    pode: canEdit, // a permissão de hoje (Lives ou Criativos), não "só administrador"
+    frase: () => 'Apagar esta live da lista?', // a pergunta de antes
+    lista: false, // a lista da janela é a da tela (com o "não sai")
+    lote: rotaLote.lote,
+  },
+  aoTerminar: () => carregar(),
+})
+// O "recarregar" limpa a seleção e relê; a recarga sozinha de 30 s e a releitura depois do
+// Excluir não limpam (a marcada que sumiu sai da seleção sozinha).
+function atualizar() {
+  selecao.limpar()
+  return carregar()
+}
+// Clicar no cartão abre a edição; a caixinha, o link e os botões do cartão não (nem o clique que
+// termina de selecionar um texto do cartão para copiar).
+function abrirDoCartao(l: Live, e?: Event) {
+  if (!canEdit.value) return
+  const alvo = e?.target as HTMLElement | null
+  if (alvo?.closest?.('a, button, input, label, select, textarea, [data-caixa-selecao]')) return
+  if (e && window.getSelection?.()?.toString()) return
+  abrirEditar(l)
+}
 </script>
 
 <template>
@@ -217,15 +265,39 @@ const contagem = computed(() => {
           quando ela estiver no ar e guarda os números (espectadores, curtidas) para medir o padrão de uma boa live.
         </p>
       </div>
-      <div class="flex items-center gap-2">
-        <Button size="sm" variant="ghost" :disabled="carregando" @click="carregar">
-          <RefreshCw class="size-4 mr-1" :class="{ 'animate-spin': carregando }" /> recarregar
-        </Button>
-        <Button v-if="canEdit" size="sm" @click="abrirNova">
-          <Plus class="size-4 mr-1" /> Nova live
-        </Button>
-      </div>
     </div>
+
+    <!-- M-562: a barra. recarregar | + Incluir (branco: abre a janela do "+ Nova live", que saiu)
+         e, à direita, a peça comum: Selecionar todos | lixeira | "7 lives · 0 selecionadas" ×. -->
+    <div class="flex flex-wrap items-center gap-2" data-barra="lives">
+      <Button size="sm" variant="ghost" :disabled="carregando" data-acao="recarregar" @click="atualizar">
+        <RefreshCw class="size-4 mr-1" :class="{ 'animate-spin': carregando }" /> recarregar
+      </Button>
+      <button
+        type="button"
+        class="btn btn-sm h-7 py-0"
+        :disabled="!canEdit"
+        :title="canEdit ? undefined : 'Sem permissão'"
+        data-acao="incluir"
+        @click="abrirNova"
+      >
+        <Plus class="size-4 mr-1" /> Incluir
+      </button>
+      <SelecaoLoteBarra :selecao="selecao">
+        <template #janela="{ itens }">
+          <ul class="max-h-48 overflow-y-auto list-disc pl-4 text-xs space-y-0.5" data-lista-selecao>
+            <li v-for="l in itens" :key="l.id">
+              {{ linhaDaLive(agoraDa(l)) }}<span v-if="naoSai(agoraDa(l))" class="text-destructive" data-nao-sai> — não sai</span>
+            </li>
+          </ul>
+          <p
+            class="rounded border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs font-medium text-destructive"
+            data-aviso="pagamento"
+          >Estas lives são a base do pagamento das lives gravadas. Excluir tira a live do pagamento.</p>
+        </template>
+      </SelecaoLoteBarra>
+    </div>
+    <SelecaoLoteResultado :selecao="selecao" />
 
     <p v-if="erro" role="alert" class="text-sm text-destructive flex items-center gap-2">
       <AlertTriangle class="size-4 shrink-0" /> {{ erro }}
@@ -247,7 +319,19 @@ const contagem = computed(() => {
     />
 
     <ul v-else class="space-y-3">
-      <li v-for="l in lives" :key="l.id" class="rounded-lg border p-4 space-y-3" :data-live="l.id">
+      <!-- M-562: a caixinha no canto de cima à esquerda só marca; clicar no resto do cartão abre a
+           edição (o link e os botões não). Saíram o Editar e a lixeira do cartão. -->
+      <li
+        v-for="l in lives"
+        :key="l.id"
+        class="relative rounded-lg border p-4 pl-9 space-y-3"
+        :class="canEdit ? 'cursor-pointer hover:border-primary/50' : ''"
+        :tabindex="canEdit ? 0 : undefined"
+        :data-live="l.id"
+        @click="abrirDoCartao(l, $event)"
+        @keydown.enter.self="abrirDoCartao(l)"
+      >
+        <SelecaoLoteCaixa :selecao="selecao" :item="l" canto />
         <div class="flex flex-wrap items-start justify-between gap-3">
           <div class="min-w-0 space-y-1">
             <div class="flex flex-wrap items-center gap-2">
@@ -269,16 +353,9 @@ const contagem = computed(() => {
               {{ l.link }} <ExternalLink class="size-3 shrink-0" />
             </a>
           </div>
-          <div class="flex items-center gap-1">
-            <Button v-if="canEdit" size="sm" variant="ghost" aria-label="Editar" @click="abrirEditar(l)">
-              <Pencil class="size-4" />
-            </Button>
-            <Button v-if="canEdit && l.status === 'erro'" size="sm" variant="outline" @click="regravar(l)">
+          <div v-if="canEdit && l.status === 'erro'" class="flex items-center gap-1">
+            <Button size="sm" variant="outline" @click="regravar(l)">
               <RotateCcw class="size-4 mr-1" /> tentar de novo
-            </Button>
-            <Button v-if="canEdit && (l.status === 'aguardando' || l.status === 'erro')"
-                    size="sm" variant="ghost" aria-label="Apagar" @click="apagar(l)">
-              <Trash2 class="size-4" />
             </Button>
           </div>
         </div>

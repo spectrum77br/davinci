@@ -12,6 +12,8 @@ inteira e, com as gravações, a gente tira o padrão de uma boa live.
     PATCH  /api/marketing/lives/{id}       — corrige o cadastro
     POST   /api/marketing/lives/{id}/regravar — erro → aguardando de novo
     DELETE /api/marketing/lives/{id}       — só o que não está gravando/gravado
+    POST   /api/marketing/lives/excluir-varios — as marcadas, cada uma como o
+           DELETE de uma só (M-562, a peça comum da M-550)
 
   Robô (`X-Agent-Token` = MARKETING_AGENT_TOKEN, o mesmo do executor do TikTok):
     GET  /api/marketing/lives/robo/pendentes    — aguardando + gravando
@@ -20,6 +22,7 @@ inteira e, com as gravações, a gente tira o padrão de uma boa live.
 Só o robô muda o status. O vídeo fica no Mac; aqui vai só o caminho.
 """
 
+import contextlib
 from datetime import UTC, datetime
 from typing import Annotated, Any
 from urllib.parse import urlparse
@@ -43,6 +46,7 @@ from app.models.marketing_live import (
     STATUS_LIVE,
 )
 from app.routers.marketing import _require_agent_token
+from app.services.excluir_varios import LoteIn, id_uuid, responder_lote
 
 logger = structlog.get_logger()
 router = APIRouter(prefix="/api/marketing/lives", tags=["marketing_lives"])
@@ -290,13 +294,89 @@ async def apagar(
     session: Annotated[AsyncSession, Depends(get_session)],
     _u: Annotated[User, Depends(_edit)],
 ) -> None:
-    live = await _live_or_404(session, live_id)
+    await _apagar_um(session, live_id)
+
+
+async def _apagar_um(session: AsyncSession, live_id: UUID) -> None:
+    """A exclusão de UMA live: a do DELETE acima e a de cada item do excluir
+    vários (M-562). Só aguardando ou erro saem; gravando e gravada são
+    recusadas. Sai só a linha do cadastro: o vídeo (quando há) fica no Mac,
+    como sempre ficou.
+
+    A linha é lida travada (FOR UPDATE): o robô que passa a live para
+    "gravando" no mesmo instante espera esta exclusão acabar, ou ela espera o
+    robô e já vê o status novo — a live que começou a gravar não sai."""
+    live = (
+        await session.execute(
+            select(MarketingLive)
+            .where(MarketingLive.id == live_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if live is None:
+        raise HTTPException(
+            404, detail={"code": "live_nao_encontrada", "mensagem": "Live não encontrada."}
+        )
     if live.status not in (STATUS_AGUARDANDO, STATUS_ERRO):
         # Gravando: o robô ainda está nela. Gravada: tem arquivo no Mac e
-        # métricas — apagar o cadastro perderia o elo entre os dois.
-        raise HTTPException(409, detail={"code": "live_nao_apagavel"})
+        # métricas — apagar o cadastro perderia o elo entre os dois (e é a
+        # base do pagamento das lives gravadas).
+        raise HTTPException(
+            409,
+            detail={"code": "live_nao_apagavel", "mensagem": f"Live {live.status} não sai."},
+        )
     await session.delete(live)
     await session.commit()
+
+
+# ── Excluir várias (M-562) ────────────────────────────────────────────────
+#
+# Harry 06/12/2026, pedido do dono (regra 18): os cartões ganharam a caixinha
+# e a lixeira da barra, para excluir várias de uma vez (a peça comum da M-550,
+# services/excluir_varios). Cada live marcada passa pela MESMA exclusão de uma
+# só (`_apagar_um`): a mesma permissão (`edit` de Lives ou de Criativos, como
+# o DELETE), a mesma trava (só aguardando ou erro; gravando e gravada voltam
+# recusadas com o motivo) e o mesmo efeito (só a linha do cadastro). Não é
+# tudo ou nada: cada uma sai inteira ou não sai. Sem detalhe por item: o "só
+# conferir" é recusado (400) sem apagar nada. O Histórico registra pelo
+# gatilho da tabela, como no DELETE (nada a mais).
+
+
+async def _nomes(session: AsyncSession, ids: list[str]) -> dict[str, str]:
+    """O nome de cada live para a recusa: o título (ou o canal) e a plataforma."""
+    uuids: list[UUID] = []
+    for i in ids:
+        with contextlib.suppress(ValueError, TypeError):
+            uuids.append(UUID(i))
+    if not uuids:
+        return {}
+    q = select(
+        MarketingLive.id, MarketingLive.titulo, MarketingLive.canal, MarketingLive.plataforma
+    ).where(MarketingLive.id.in_(uuids))
+    return {
+        str(i): f"{titulo or canal or 'Live sem título ainda'} ({plataforma})"
+        for i, titulo, canal, plataforma in (await session.execute(q)).all()
+    }
+
+
+@router.post("/excluir-varios")
+async def excluir_varias(
+    body: LoteIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _u: Annotated[User, Depends(_edit)],
+) -> dict[str, Any]:
+    """Excluir as lives marcadas (até 1.000), cada uma como o DELETE de uma só."""
+
+    async def fazer_um(id_: str) -> None:
+        await _apagar_um(session, id_uuid(id_))
+
+    return await responder_lote(
+        body,
+        fazer_um=fazer_um,
+        sessao=session,
+        nomes=lambda ids: _nomes(session, ids),
+    )
 
 
 # ── Robô do Mac ───────────────────────────────────────────────────────────
