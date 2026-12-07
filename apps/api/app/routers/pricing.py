@@ -34,6 +34,7 @@ from app.models import (
     BackgroundJobType,
     CellStatus,
     FinanceiroSuprimentos,
+    FlexAnuncioEstado,
     Integration,
     IntegrationPlatform,
     NfImpressao,
@@ -2404,8 +2405,12 @@ async def _celulas_salvado(
     integração — com preço ou sem. O bloco lista os vínculos VIVOS (o morto não conta) que casam
     com a linha pela régua da Conferência e do envio (`resolver_anuncios`, canal Kit, com a D3 no
     ML de catálogo ligado; o anúncio que só casa pelo catálogo também conta). Lista vazia = sem
-    anúncio nesta conta. ML pausado leva o estoque do produto (como o M-329), para o "só sem
-    estoque" não acender. A coluna de catálogo não entra: ela já tem o bloco `catalogo`.
+    anúncio nesta conta. A situação (`status`) é a do vínculo (o ML grava) ou, sem ela (a Shopee
+    não grava no vínculo), a última que o Flex leu (`_status_do_flex`): é assim que o anúncio
+    pausado da Shopee numa linha sem preço vira "Nenhum anúncio à venda" (sem a leitura do Flex:
+    null, como antes — não acende). ML pausado leva o estoque do produto (como o M-329), para o
+    "só sem estoque" não acender; Shopee não (a Conferência da Shopee também não diz "sem
+    estoque"). A coluna de catálogo não entra: ela já tem o bloco `catalogo`.
 
     Sem conta marcada ou sem linha Salvado: nada (nem consulta). Lê os vínculos das integrações
     marcadas de uma vez, num savepoint. Erro: {} — a grade responde, e a tela não acende o
@@ -2461,12 +2466,27 @@ async def _celulas_salvado(
                         for lk in dict.fromkeys([*res.links, *res.so_catalogo])
                         if not conferencia._vinculo_morto(lk.morto_desde, lk.morto_motivo)
                     ]
+            # A situação do anúncio: a do vínculo (o ML grava); sem ela (a Shopee não grava no
+            # vínculo), a última que o Flex leu da conta + anúncio (flex_anuncio_estado).
+            todos = [lk for vivos in achados.values() for lk in vivos]
+            do_flex = await _status_do_flex(
+                session,
+                {
+                    (lk.integration_id, str(lk.external_id))
+                    for lk in todos
+                    if not (lk.anuncio_status or "").strip()
+                },
+            )
+            status_de = {
+                lk.id: (lk.anuncio_status or "").strip()
+                or do_flex.get((lk.integration_id, str(lk.external_id)))
+                for lk in todos
+            }
             pausados = {
                 lk.id
-                for vivos in achados.values()
-                for lk in vivos
+                for lk in todos
                 if getattr(lk.platform, "value", lk.platform) == "ml"
-                and (lk.anuncio_status or "").strip().lower() == "paused"
+                and (status_de[lk.id] or "").lower() == "paused"
             }
             estoques = (
                 await conferencia._estoques_dos_vinculos(session, pausados) if pausados else {}
@@ -2480,13 +2500,39 @@ async def _celulas_salvado(
                 PricingGridSalvadoAnuncio(
                     external_id=lk.external_id,
                     variation_id=lk.variation_id,
-                    status=lk.anuncio_status,
+                    status=status_de.get(lk.id) or None,
                     estoque_produto=estoques.get(lk.id),
                 )
                 for lk in vivos
             ]
         )
         for chave, vivos in achados.items()
+    }
+
+
+async def _status_do_flex(
+    session: AsyncSession, chaves: set[tuple[UUID, str]]
+) -> dict[tuple[UUID, str], str]:
+    """M-586: {(integração, anúncio): situação} que o Flex leu por último (`status_anuncio` de
+    flex_anuncio_estado: active, paused, closed…, os nomes do vínculo do ML). Só as chaves
+    pedidas que têm leitura; nenhuma consulta sem chave."""
+    if not chaves:
+        return {}
+    linhas = (
+        await session.execute(
+            select(
+                FlexAnuncioEstado.integration_id,
+                FlexAnuncioEstado.external_id,
+                FlexAnuncioEstado.status_anuncio,
+            ).where(
+                FlexAnuncioEstado.integration_id.in_({i for i, _ in chaves}),
+                FlexAnuncioEstado.external_id.in_({e for _, e in chaves}),
+                FlexAnuncioEstado.status_anuncio.is_not(None),
+            )
+        )
+    ).all()
+    return {
+        (i, e): st.strip().lower() for i, e, st in linhas if (i, e) in chaves and (st or "").strip()
     }
 
 

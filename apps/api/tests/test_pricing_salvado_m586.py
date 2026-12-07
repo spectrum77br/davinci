@@ -38,6 +38,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import (
     Base,
     CellStatus,
+    FlexAnuncioEstado,
     Integration,
     IntegrationPlatform,
     LinkSyncStatus,
@@ -359,6 +360,51 @@ async def test_grade_manda_os_anuncios_vivos_da_linha_salvado_na_conta_marcada(
         and sku[x["pricing_product_id"]] == "z2817.mala"
     ]
     assert cat[0]["salvado"] is None, "a coluna de catálogo tem o bloco `catalogo`, não este"
+
+
+async def test_shopee_sem_status_no_vinculo_usa_a_leitura_do_flex(
+    client: AsyncClient, auth_as: Callable[[User | None], None], db: AsyncSession, cena
+):
+    """A Shopee não grava a situação no vínculo: o bloco usa a última leitura do Flex da MESMA
+    conta + anúncio (o "lote pausado" da poofy, 22194447669, sem preço). Sem leitura: null."""
+    c = cena.contas
+    c.kfa.exige_anuncio_salvado = True
+    db.add_all(
+        [
+            FlexAnuncioEstado(
+                integration_id=c.inova.integration_id,
+                external_id="SH-17",
+                plataforma="shopee",
+                desejado="inelegivel",
+                status_anuncio="paused",
+            ),
+            # O mesmo número em OUTRA conta não vale para a kfa.
+            FlexAnuncioEstado(
+                integration_id=c.inova.integration_id,
+                external_id="KF-17",
+                plataforma="shopee",
+                desejado="inelegivel",
+                status_anuncio="closed",
+            ),
+        ]
+    )
+    await db.commit()
+    auth_as(cena.admin)
+    r = await client.get("/api/pricing/grid", params={"department": "mala"})
+    assert r.status_code == 200, r.text
+    grade = r.json()
+    sku = {p["id"]: p["sku"] for p in grade["products"]}
+    z17 = {
+        x["pricing_account_id"]: x["salvado"]["anuncios"]
+        for x in grade["cells"]
+        if sku[x["pricing_product_id"]] == "z2817.mala" and x.get("salvado") is not None
+    }
+    assert z17[str(c.inova.id)] == [
+        {"external_id": "SH-17", "variation_id": None, "status": "paused", "estoque_produto": None}
+    ], "pausado pela leitura do Flex; Shopee não leva o estoque (só o ML, M-329)"
+    assert z17[str(c.kfa.id)] == [
+        {"external_id": "KF-17", "variation_id": None, "status": None, "estoque_produto": None}
+    ], "sem leitura do Flex na conta dela: null, como antes"
 
 
 async def test_grade_sem_conta_marcada_nao_le_vinculos(

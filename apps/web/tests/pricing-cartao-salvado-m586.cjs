@@ -65,6 +65,12 @@ assert.deepEqual(
   motivos({ conta: marcada, celula: celula({ salvado: { anuncios: [{ external_id: 'MLB1', status: 'paused', estoque_produto: 0 }] } }), linhaSalvado: true }),
   [], 'M-324/M-329: o só sem estoque não acende',
 )
+// Shopee pausado pela leitura do Flex (o "lote pausado" da poofy): sem estoque_produto
+// (o servidor só manda no ML) = "Nenhum anúncio à venda", como a Conferência da Shopee.
+assert.deepEqual(
+  motivos({ conta: marcada, celula: celula({ salvado: { anuncios: [{ external_id: '22194447669', status: 'paused', estoque_produto: null }] } }), linhaSalvado: true }),
+  [L.CARTAO_NENHUM_A_VENDA, 'Anúncio 22194447669: pausado'],
+)
 assert.deepEqual(
   motivos({ conta: marcada, celula: celula({ salvado: { anuncios: [{ external_id: 'MLB1', status: 'under_review' }, { external_id: 'MLB2', status: 'active' }] } }), linhaSalvado: true }),
   [], 'algum à venda = nada',
