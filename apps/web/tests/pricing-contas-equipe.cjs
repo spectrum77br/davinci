@@ -130,7 +130,10 @@ assert.match(contas, /v-else-if="f\.key === 'ads'"\s+class="[^"]*\btext-center\b
 assert.match(cab, /<div class="flex justify-center gap-3">\s*<span>marg<\/span><span>frete<\/span>/)
 
 // 6) Filtros: Plataforma ▾ e Equipe ▾ com caixas, "Marcar todas" e "Limpar".
-const filtros = contas.slice(contas.indexOf('v-model="contasSearch"'), contas.indexOf('conta(s)\n'))
+// M-572 (07/12/2026): o "N conta(s)" que fechava o trecho saiu; o Vincular
+// Integrações vem logo depois do Excel, no mesmo lugar.
+const filtros = contas.slice(contas.indexOf('v-model="contasSearch"'), contas.indexOf('@click="autoMatchAccounts"'))
+assert.ok(filtros.includes('data-filtro-equipe') && filtros.includes('@click="exportarExcelContas"'), 'trecho dos filtros achado')
 assert.doesNotMatch(filtros, /<select/, 'não são mais select')
 const menuPlat = filtros.slice(filtros.indexOf('data-filtro-plataforma'), filtros.indexOf('</PopoverRoot>'))
 assert.match(menuPlat, /v-for="p in platformsPresentInDept"[\s\S]*?type="checkbox"[\s\S]*?:checked="!contasPlataformasDesmarcadas\.includes\(p\)"[\s\S]*?alternarNaLista\(contasPlataformasDesmarcadas, p\)/)

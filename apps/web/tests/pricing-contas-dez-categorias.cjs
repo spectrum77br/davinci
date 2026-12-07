@@ -206,8 +206,14 @@ async function main() {
     const thPlat = thFixa('plataforma')
     const thConta = thFixa('conta')
     assert.ok(thPlat && thConta, 'Plataforma e Conta marcadas como fixas no cabeçalho')
-    for (const c of ['sticky', 'left-0', 'z-[1]', 'bg-background', 'w-[100px]', 'min-w-[100px]']) assert.ok(thPlat.split(' ').includes(c), `th Plataforma: ${c}`)
-    for (const c of ['sticky', 'left-[100px]', 'z-[1]', 'bg-background']) assert.ok(thConta.split(' ').includes(c), `th Conta: ${c}`)
+    // M-572 (07/12/2026): a caixinha de seleção é a 1ª coluna (32px, fixa também); a
+    // Plataforma encosta nela (left-[32px]) e a Conta na Plataforma (left-[132px]).
+    const thSel = cab.match(/<th class="([^"]*)" aria-label="Seleção" data-coluna-fixa="selecao" data-coluna="selecao"><\/th>/)?.[1]
+    assert.ok(thSel, 'a coluna da caixinha, sem título')
+    for (const c of ['sticky', 'left-0', 'z-[1]', 'bg-background', 'w-[32px]', 'min-w-[32px]', 'max-w-[32px]']) assert.ok(thSel.split(' ').includes(c), `th seleção: ${c}`)
+    assert.ok(cab.indexOf('data-coluna-fixa="selecao"') < cab.indexOf('data-coluna-fixa="plataforma"'), 'a caixinha antes da Plataforma')
+    for (const c of ['sticky', 'left-[32px]', 'z-[1]', 'bg-background', 'w-[100px]', 'min-w-[100px]']) assert.ok(thPlat.split(' ').includes(c), `th Plataforma: ${c}`)
+    for (const c of ['sticky', 'left-[132px]', 'z-[1]', 'bg-background']) assert.ok(thConta.split(' ').includes(c), `th Conta: ${c}`)
     // M-217: nenhuma linha vertical (nem os before:/after: das fixas) e cabeçalho sem borda.
     // Só o <thead> e sem os comentários: antes dele, no mesmo bloco, ficam os menus de
     // filtro (hover:bg-muted/50), e o comentário da M-217 cita os before:/after: que saíram.
@@ -222,12 +228,13 @@ async function main() {
     // letra preta do cabeçalho, sem o cinza).
     assert.match(cab, /<th\s+v-for="\(label, i\) in tiposAba"\s+:key="i"\s+colSpan="2"[\s\S]*?<div>\{\{ label \}\}<\/div>\s*<div class="flex justify-center gap-3">\s*<span>marg<\/span><span>frete<\/span>/)
 
-    // Linha de adicionar: as duas fixas com fundo opaco; os pares com "—".
+    // Linha de adicionar: as três fixas (M-572: a da caixinha, vazia) com fundo opaco; os pares com "—".
     const add = contas.slice(contas.indexOf('<!-- add row'), contas.indexOf('<!-- data rows grouped'))
-    const tdsAdd = [...add.matchAll(/<td class="([^"]*)" data-coluna-fixa="(plataforma|conta)">/g)]
-    assert.deepEqual(tdsAdd.map((m) => m[2]), ['plataforma', 'conta'])
+    const tdsAdd = [...add.matchAll(/<td class="([^"]*)" data-coluna-fixa="(selecao|plataforma|conta)"[ >]/g)]
+    assert.deepEqual(tdsAdd.map((m) => m[2]), ['selecao', 'plataforma', 'conta'])
+    const esquerda = { selecao: 'left-0', plataforma: 'left-[32px]', conta: 'left-[132px]' }
     for (const [, classes, qual] of tdsAdd) {
-      for (const c of ['sticky', 'z-[1]', 'bg-background', qual === 'plataforma' ? 'left-0' : 'left-[100px]']) {
+      for (const c of ['sticky', 'z-[1]', 'bg-background', esquerda[qual]]) {
         assert.ok(classes.split(' ').includes(c), `linha nova, ${qual}: ${c}`)
       }
     }
@@ -241,13 +248,17 @@ async function main() {
     assert.match(linha, /<template v-for="group in accountsGrouped" :key="group\.platform">\s*<template v-for="acc in group\.rows" :key="acc\.id">\s*<tr class="group\/linha border-t">/,
       'as contas na ordem de accountsGrouped, cada linha com o traço de cima (M-237: sem o hover próprio)')
     const celPlat = linha.slice(linha.indexOf('<td\n'), linha.indexOf('data-coluna-plataforma'))
-    assert.match(celPlat, /class="[^"]*\bsticky left-0 z-\[1\] w-\[100px\] min-w-\[100px\][^"]*"/)
+    // M-572: a 1ª célula é a da caixinha (fixa, fundo opaco, não edita).
+    const celSel = linha.slice(linha.indexOf('<td class="sticky left-0'), linha.indexOf('</td>', linha.indexOf('<td class="sticky left-0')))
+    assert.match(celSel, /^<td class="sticky left-0 z-\[1\] bg-background [^"]*\bw-\[32px\][^"]*" data-coluna-fixa="selecao" data-coluna="selecao" @click\.stop>\s*<SelecaoLoteCaixa :selecao="selecaoContas" :item="acc" \/>\s*$/)
+    assert.ok(linha.indexOf('data-coluna-fixa="selecao"') < linha.indexOf('data-coluna-plataforma'), 'a caixinha antes da Plataforma')
+    assert.match(celPlat, /class="[^"]*\bsticky left-\[32px\] z-\[1\] w-\[100px\] min-w-\[100px\][^"]*"/)
     assert.match(celPlat, /isFlashed\(acc\.id, 'platform'\) \? 'bg-emerald-50 dark:bg-emerald-950' : 'bg-background'/,
       'fundo sempre opaco (o verde de gravado também)')
     assert.ok(celPlat.includes('data-coluna-fixa="plataforma"'))
     const iConta = linha.indexOf('<!-- conta (o nome')
     const celConta = linha.slice(iConta, linha.indexOf('<!-- Catálogo ML (M-54)', iConta))
-    assert.match(celConta, /class="[^"]*\bsticky left-\[100px\][^"]*"/)
+    assert.match(celConta, /class="[^"]*\bsticky left-\[132px\][^"]*"/)
     assert.match(celConta, /slotPopoverAccountId === acc\.id \? 'z-\[9\]' : 'z-\[1\]'/, 'a janela de Slots sobe junto')
     assert.match(celConta, /isFlashed\(acc\.id, 'name'\) \? 'bg-emerald-50 dark:bg-emerald-950' : 'bg-background'/)
     assert.ok(celConta.includes('data-coluna-fixa="conta"'))
