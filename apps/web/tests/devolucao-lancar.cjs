@@ -796,6 +796,25 @@ const titulos = () => avisos.map((a) => a.title)
     assert.match(t.cartoes()[0].textContent, /z2840/)
     t.fim()
   }
+  // 18d ─ M-596 (revisão, 07/12/2026): o produto novo nasceu e o ERP recusou a Categoria: o aviso
+  //       verde fica na tela até a pessoa fechar (como o da Tag de envio); o de sempre fecha sozinho
+  for (const [mensagem, fixo] of [
+    ['Produto z2841 criado · +1 unidade(s). A Categoria Mala não entrou no ERP (Categoria ou categoria superior inativa.): Escolha a Categoria de z2841 no Produtos 2.', true],
+    ['Produto z2841 criado · +1 unidade(s)', false],
+  ]) {
+    const t = await montar({ pecas: [peca({ sku: 'b005.20', custo_produto: 100 })] })
+    const c = t.cartoes()[0]
+    await t.escolher(t.campo(c, 'Condição'), 'Usado')
+    modalResposta.DevolucaoEstoqueModal = { nova_tag: '-', campos: {} }
+    rotas.push({
+      metodo: 'POST', url: '/api/devolutions',
+      resposta: ({ body }) => linha({ id: 'N18d', ...body, estoque_status: 'ok', estoque_mov_sku: 'z2841', estoque_mov_qty: 1, bling_stock_result: { ok: true, action: 'product_created_avulso', sku: 'z2841', bling_product_id: 7, message: mensagem } }),
+    })
+    await t.clicar(t.botao(c, 'lançar'))
+    const verdes = avisos.filter((a) => a.kind === 'success' && (a.lines || []).includes(mensagem))
+    assert.deepEqual(verdes.map((a) => a.ttl === 0), [fixo], mensagem)
+    t.fim()
+  }
 
   console.log('ok — DevolucaoLancar')
   process.exit(0)

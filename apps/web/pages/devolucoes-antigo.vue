@@ -543,8 +543,9 @@ function showStockToast(sr: BlingStockResult, rowId?: string, linha?: Devolution
       : sr.action === 'stock_reversed'
         ? 'Bling · estoque estornado'
         : 'Bling · estoque atualizado'
-    // O pedido para escolher a Tag de envio fica na tela até a pessoa fechar.
-    pushToast({ kind: 'success', title, lines }, sr.message?.includes('Escolha a Tag') ? 0 : undefined)
+    // O pedido para escolher a Tag de envio fica na tela até a pessoa fechar. 07/12/2026 (M-596,
+    // revisão): o da Categoria que o ERP recusou ao criar o produto novo também.
+    pushToast({ kind: 'success', title, lines }, /Escolha a (Tag|Categoria)/.test(sr.message || '') ? 0 : undefined)
   } else {
     const titles: Record<string, string> = {
       no_integration: 'Bling não conectado',

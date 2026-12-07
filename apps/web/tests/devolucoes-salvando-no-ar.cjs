@@ -225,7 +225,24 @@ async function main() {
     assert.deepEqual([estoqueModal.value.open, estoqueModal.value.enviando], [true, true], 'nem a fecha')
   }
 
-  console.log('ok devolucoes-salvando-no-ar (4 casos)')
+  // 5) M-596 (revisão, 07/12/2026): o produto novo nasceu e o ERP recusou a Categoria: o aviso
+  //    verde fica na tela até a pessoa fechar (como o da Tag de envio); o de sempre fecha sozinho.
+  {
+    const tempos = []
+    const toasts = { value: [] }
+    const { showStockToast } = new Function(
+      'window', 'toasts', 'tentandoSozinho', 'fecharAvisoConferindo', 'avisoConferindo',
+      transpile(`let _toastId = 0\n\n${pick('pushToast')}\n\n${pick('showStockToast')}\nreturn { showStockToast };`),
+    )({ setTimeout: (_fn, ms) => { tempos.push(ms); return 0 } }, toasts, () => false, () => {}, new Map())
+    const categoria = 'Produto z2841 criado · +1 unidade(s). A Categoria Mala não entrou no ERP (Categoria ou categoria superior inativa.): Escolha a Categoria de z2841 no Produtos 2.'
+    showStockToast({ ok: true, action: 'product_created_avulso', sku: 'z2841', message: categoria })
+    assert.deepEqual(tempos, [], 'o aviso da Categoria fica')
+    showStockToast({ ok: true, action: 'product_created_avulso', sku: 'z2842', message: 'Produto z2842 criado · +1 unidade(s)' })
+    assert.deepEqual(tempos, [6000], 'o de sempre fecha sozinho')
+    assert.deepEqual(toasts.value.map((t) => [t.kind, t.lines[0]]), [['success', categoria], ['success', 'Produto z2842 criado · +1 unidade(s)']])
+  }
+
+  console.log('ok devolucoes-salvando-no-ar (5 casos)')
 }
 
 main().catch((e) => { console.error(e); process.exit(1) })
