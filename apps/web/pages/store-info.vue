@@ -886,7 +886,8 @@ const selecao = useSelecaoLote<StoreInfo>({
   singular: 'conta',
   plural: 'contas',
   genero: 'a',
-  limparAo: [search, filtros, archivedView],
+  // A busca e os filtros do Layout (o mesmo texto que decide quem aparece) e a troca lista/Arquivadas.
+  limparAo: [buscaEFiltros, archivedView],
   excluir: { pode: canDelete, dica: SO_ADMIN, lote: rotaDasContas('excluir-varios').lote },
   extras: () => (archivedView.value ? [acaoDesarquivar] : [acaoArquivar]),
   aoTerminar: tirarDaLista,
