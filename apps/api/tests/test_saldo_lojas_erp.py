@@ -831,3 +831,62 @@ async def test_no_dia_da_troca_o_envio_le_tudo_do_erp_e_nada_do_bling(
     assert loja.envios[-1] == 0 and loja.forcados[-1] is True and relido.stock == 0
     # O ERP não tem preço no produto (responde 0.0): o espelho guarda o último preço.
     assert relido.price == Decimal("199.90")
+
+
+def _saldo_no_erp(base, sku="demo.aparelho"):
+    with base.connection() as db:
+        linha = db.execute(
+            "SELECT physical,reserved FROM balances WHERE sku=? AND depot='geral'", (sku,)
+        ).fetchone()
+    return int(float(linha["physical"])), int(float(linha["reserved"]))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("direta", "caminho", "trocas"),
+    [(True, "direto", [6]), (False, "dois passos", [9, 6])],
+)
+async def test_no_dia_da_troca_a_margem_aprovada_volta_a_reservar(
+    erp, bling_no_erp, monkeypatch, direta, caminho, trocas
+):
+    """A espera da margem com o ERP no lugar do Bling, pela função DE VERDADE que libera o pedido
+    (liberacao_em_aberto: Robô da Margem, Aprovar da aba e do celular, troca do Atendimento).
+    Segurado em Aguardando Cancelamento a reserva fica; aprovado, direto ou por Atendido → Em
+    aberto, o pedido termina reservado, sem saída no Físico, e ainda pode ser cancelado."""
+    from app.services import liberacao_em_aberto as lib
+
+    monkeypatch.setattr(get_settings(), "pedido_liberacao_direta", direta)
+    criado = erp.command(
+        str(uuid.uuid4()),
+        "order.import",
+        {
+            "channel": "local",
+            "store": "demo",
+            "external_id": "LOJA-MARGEM",
+            "depot": "geral",
+            "items": [{"sku": "demo.aparelho", "quantity": "2", "unit_price": "10.00"}],
+        },
+    )
+    antes = _saldo_no_erp(erp)
+    assert antes == (8, 2)
+    pedido = (await bling_no_erp.list_pedidos_vendas(numeros_lojas=["LOJA-MARGEM"]))[0]["id"]
+
+    # A margem segura o pedido: é um rótulo, a reserva continua.
+    assert await bling_no_erp.update_order_situacao(pedido, lib.SITUACAO_AGUARDANDO_CANCELAMENTO)
+    assert _saldo_no_erp(erp) == antes
+
+    andamento = lib.Andamento()
+    feito = await lib.liberar_para_em_aberto(
+        bling_no_erp, pedido, pedido="LOJA-MARGEM", origem="teste", andamento=andamento
+    )
+
+    assert feito.ok and feito.caminho == caminho and feito.resultado == lib.RESULTADO_LIBERADO
+    assert andamento.feitos == trocas
+    assert (await bling_no_erp.get_order(pedido))["situacao"]["id"] == 6
+    assert _saldo_no_erp(erp) == antes  # reservado de novo, nada saiu do Físico
+    situacao = next(o for o in erp.snapshot()["orders"] if o["id"] == criado["id"])["status"]
+    assert situacao == "reserved"
+
+    # Reprovado depois: o cancelamento é aceito e solta a reserva.
+    assert await bling_no_erp.update_order_situacao(pedido, 12)
+    assert _saldo_no_erp(erp) == (8, 0)

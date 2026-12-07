@@ -9,6 +9,7 @@ import json
 import os
 import subprocess
 import sys
+from decimal import Decimal
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
@@ -968,3 +969,79 @@ def test_an_order_leaves_the_stock_when_davinci_marks_it_shipped_as_in_bling(erp
     assert balance(erp)[0] == physical - quantity
     with pytest.raises(httpx.HTTPStatusError):
         go(client.update_order_situacao(identifier, 12))
+
+
+def test_margin_hold_and_approval_bring_the_reservation_back(erp, client):
+    """The margin wait as DaVinci drives it (routers/margens, services/liberacao_em_aberto): held
+    in Aguardando Cancelamento, then approved straight to Em aberto or by the two steps through
+    Atendido. Atendido books the exit and the way back undoes it, as Bling's Estornar estoque:
+    the order reserves again and the real shipment books one exit only."""
+    created = order(erp, external="LOJA-MARGEM", sku="demo.aparelho")
+    physical, reserved, available = start = balance(erp)
+    identifier = go(client.list_pedidos_vendas(numeros_lojas=["LOJA-MARGEM"]))[0]["id"]
+    quantity = Decimal(created_quantity(erp, created["id"], "demo.aparelho"))
+    out = (physical - quantity, reserved - quantity, available)
+
+    def status():
+        return next(o for o in erp.snapshot()["orders"] if o["id"] == created["id"])["status"]
+
+    def move(*situations):
+        for situation in situations:
+            assert go(client.update_order_situacao(identifier, situation)) is True
+
+    # Held for the margin and approved straight: labels, the reservation never moved.
+    move(83955, 6)
+    assert balance(erp) == start and status() == "reserved"
+    # Held again and approved by the two steps (what Bling's account does today).
+    move(83955, 9)
+    assert balance(erp) == out and status() == "shipped"
+    move(6)
+    assert balance(erp) == start and status() == "reserved"
+    assert go(client.get_order(identifier))["situacao"]["id"] == 6
+    # Approved outside the hold (Em aberto → Atendido → Em aberto), back to the label-ready step.
+    move(9, 21)
+    assert balance(erp) == start and status() == "reserved"
+    # The same situation again is Bling's refusal, and moves nothing.
+    assert go(client.update_order_situacao(identifier, 21)) is False
+    assert balance(erp) == start
+    # The real shipment books the exit once; what comes after is a label.
+    move(15)
+    assert balance(erp) == out and status() == "shipped"
+    move(9, 83953)
+    assert balance(erp) == out
+
+
+def test_an_order_approved_through_atendido_can_still_be_cancelled(erp, client):
+    """Before the way back undid the exit, the order stayed "shipped" after Atendido → Em aberto
+    and its cancellation was refused ("Pedido já despachado")."""
+    created = order(erp, external="LOJA-MARGEM-2", sku="demo.aparelho")
+    physical, reserved, available = balance(erp)
+    identifier = go(client.list_pedidos_vendas(numeros_lojas=["LOJA-MARGEM-2"]))[0]["id"]
+    quantity = Decimal(created_quantity(erp, created["id"], "demo.aparelho"))
+    for situation in (83955, 9, 6, 83955, 12):
+        assert go(client.update_order_situacao(identifier, situation)) is True
+    assert balance(erp) == (physical, reserved - quantity, available + quantity)
+    status = next(o for o in erp.snapshot()["orders"] if o["id"] == created["id"])["status"]
+    assert status == "cancelled"
+
+
+def test_the_way_back_is_refused_whole_when_the_exit_cannot_be_undone(erp, client):
+    """A return already registered for the shipped order: the ERP does not undo the exit, so the
+    situation stays where it was and DaVinci gets the refusal instead of a silent label."""
+    created = order(erp, external="LOJA-MARGEM-3", sku="demo.aparelho")
+    identifier = go(client.list_pedidos_vendas(numeros_lojas=["LOJA-MARGEM-3"]))[0]["id"]
+    assert go(client.update_order_situacao(identifier, 9)) is True
+    shipped = balance(erp)
+    run(erp, "returns.open", {"id": created["id"], "reason": "Devolução registrada"})
+    with pytest.raises(httpx.HTTPStatusError) as refused:
+        go(client.update_order_situacao(identifier, 6))
+    assert refused.value.response.status_code == 409
+    assert "devolução" in refused.value.response.json()["error"]["message"]
+    assert balance(erp) == shipped
+    assert go(client.get_order(identifier))["situacao"]["id"] == 9
+
+
+def created_quantity(erp, order_id, sku):
+    with erp.connection() as db:
+        doc, data = erp.document(db, order_id, "order")
+    return data["requirements"][sku]

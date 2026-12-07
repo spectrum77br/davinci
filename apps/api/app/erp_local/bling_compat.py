@@ -61,6 +61,12 @@ MODULE_SALES = 98310
 # shipped) or any later situation. Measured on 23/11: Bling's reserved stock was exactly the units
 # of the orders in 6 and 21 for 181 of 205 SKUs. Cancelled (12) releases instead; Aguardando
 # cancelamento (83955) and Verificar cancelamento (83962) keep it here until someone decides.
+# The way back (07/12/2026, Marco: "Sim, corrigir"): an order that left and returns to one of the
+# reserving situations gets its exit undone and reserves again, as Bling's Estornar estoque on
+# Atendido → Em aberto. DaVinci approves a margin through that step (routers/margens: Aguardando
+# Cancelamento → Atendido → Em aberto, or Atendido → Em aberto for an order outside the hold); with
+# the return as a mere label the stock stayed out, the order stayed "shipped" and a later
+# cancellation was refused.
 RESERVING_SITUATIONS = frozenset({6, 21, 83965})
 NOT_SHIPPED_SITUATIONS = RESERVING_SITUATIONS | {12, 83955, 83962}
 SITUATIONS = {
@@ -1264,6 +1270,14 @@ def router(erp):
         elif situation_id not in NOT_SHIPPED_SITUATIONS and doc["status"] == "reserved":
             # The order left: the stock goes out as in Bling, taking the reservation with it.
             _command(erp, "order.stock", {"id": doc["id"]})
+        elif situation_id in RESERVING_SITUATIONS and doc["status"] == "shipped":
+            # The order came back (Atendido → Em aberto, the second step of approving a margin):
+            # the exit is undone and the order reserves again. Refused whole, with the situation
+            # as it was, when the ERP cannot undo it (a return or a shipment already registered).
+            try:
+                _command(erp, "order.reverse_stock", {"id": doc["id"]})
+            except ERPError as error:
+                return _error(409, error.message, field_code=error.code)
         with erp.connection() as db:
             db.execute("BEGIN IMMEDIATE")
             _set_situation(erp, db, doc, situation_id)
@@ -1529,6 +1543,7 @@ ORDER_EVENTS = {
     "order.notes",
     "order.items",
     "order.stock",
+    "order.reverse_stock",
     "logistics.dispatch",
 }
 
