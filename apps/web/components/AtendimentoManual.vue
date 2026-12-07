@@ -23,7 +23,21 @@
 // política) espera o admin; só o ativo vale. Quem lê vê (com a fonte e onde o
 // fato vale); só ADMIN aprova — com o texto corrigido antes, se quiser — ou
 // reprova, e os dois ficam com quem e quando (o backend recusa com 403).
-import { LACUNAS, categoriaLabel, prioridadeDe, type Categoria, type Regra } from '~/components/AtendimentoPlataforma.vue'
+//
+// M-563 (Harry 06/12/2026, pedido do dono, regra 18): incluir e excluir regras como Estoque ›
+// Produtos, pela peça comum da M-550 (composables/useSelecaoLote.ts). Saíram o lápis, a lixeira
+// da linha e o "nova regra"; o ativar/desativar e o "+ regra" de cada assunto ficam. Na barra,
+// depois do "recarregar o manual", "+ Incluir" (quem via o "nova regra": abre o mesmo formulário)
+// e, à direita, Selecionar todos | lixeira | "49 regras · 0 selecionadas" ×. Caixinha na frente
+// de cada regra (quem não tinha a lixeira — editar + `delete` — vê desligada, com a dica "Sem
+// permissão para excluir"). Clicar na regra abre a edição do lápis; a caixinha, o ativar/
+// desativar e o "em conflito com #N" não abrem. A lixeira da barra exclui as marcadas uma por uma
+// pelo DELETE de hoje (sem rota nova: as mesmas travas — a ativa que vale para loja no automático
+// só admin apaga); a recusada segue marcada, com a frase do servidor. A janela: o "quando" (80
+// letras) com onde vale, quantas estão ativas e o aviso de hoje do "desativar". Trocar a busca,
+// a plataforma ou o "mostrar só essas" e o "recarregar o manual" limpam a seleção. Os Fatos do
+// agente não mudam (sem caixinha).
+import { LACUNAS, categoriaLabel, prioridadeDe, tipoRegraDe, type Categoria, type Regra } from '~/components/AtendimentoPlataforma.vue'
 
 // A regra como o GET /regras manda (o conflito e quem mexeu por último).
 export type RegraDoManual = Regra & { em_conflito?: boolean; conflita_com?: string[]; atualizado_por_nome?: string | null }
@@ -125,10 +139,31 @@ export function agruparPorAssunto(regras: RegraDoManual[], categorias: Pick<Cate
       }
     })
 }
+
+// ─── excluir várias (M-563): os textos da janela, contados na tela ──────────
+// O "quando" numa linha, até 80 letras (o nome da regra na janela e nos recusados).
+export function quandoCurto(r: Pick<Regra, 'quando'>, max = 80): string {
+  const t = String(r.quando ?? '').replace(/\s+/g, ' ').trim()
+  return t.length > max ? `${t.slice(0, max).trimEnd()}…` : t
+}
+// "2 regras ativas, que hoje entram…" (singular "1 regra ativa, que hoje entra…"; 0 também diz).
+export function fraseAtivasDoLote(regras: Pick<Regra, 'ativa'>[]): string {
+  const n = regras.filter((r) => r.ativa).length
+  return n === 1
+    ? '1 regra ativa, que hoje entra nas respostas que o agente manda sozinho.'
+    : `${n} regras ativas, que hoje entram nas respostas que o agente manda sozinho.`
+}
+// "2 são regras de segurança" pelo tipo da regra (singular "1 é…"; com 0, nada). A tela só lista
+// as regras por assunto (as de segurança ficam no banco, fora da tela): hoje nunca aparece.
+export function fraseSegurancaDoLote(regras: Pick<Regra, 'tipo'>[]): string {
+  const n = regras.filter((r) => tipoRegraDe(r) === 'seguranca').length
+  if (!n) return ''
+  return n === 1 ? '1 é regra de segurança.' : `${n} são regras de segurança.`
+}
 </script>
 
 <script setup lang="ts">
-import { BadgeCheck, BookOpen, ExternalLink, Loader2, Pencil, Plus, RotateCcw, Search, Trash2, TriangleAlert, X } from 'lucide-vue-next'
+import { BadgeCheck, BookOpen, ExternalLink, Loader2, Pencil, Plus, RotateCcw, Search, TriangleAlert, X } from 'lucide-vue-next'
 import {
   CATEGORIAS,
   CATEGORIAS_SO_HUMANO,
@@ -147,12 +182,13 @@ import {
   estadoFatoInfo,
   fmtDataHora,
   plataformaInfo,
+  recusaDoLote,
   registrarCategorias,
-  tipoRegraDe,
   type EstadoFato,
   type Fato,
 } from '~/components/AtendimentoPlataforma.vue'
 import type { ConflitoForm, FormRegra } from '~/components/AtendimentoManualForm.vue'
+import { useSelecaoLote } from '~/composables/useSelecaoLote'
 
 const props = defineProps<{ canEdit: boolean; canDelete: boolean }>()
 const { api } = useApi()
@@ -661,18 +697,49 @@ async function criarFato() {
   }
 }
 
-async function apagar(r: Regra) {
-  if (!confirm(`Apagar a regra?\n\nQuando: ${r.quando}\nFaça: ${r.faca}\n\nSe for só por um tempo, use "desativar" — ela fica guardada.`)) return
-  salvando.value = true
-  try {
-    await api(`/api/atendimento/regras/${encodeURIComponent(r.id)}`, { method: 'DELETE' })
-    regras.value = regras.value.filter((x) => x.id !== r.id)
+// ─── incluir e excluir como o Estoque (M-563) ───────────────────────────────
+// As regras na ordem da tela (por assunto, na ordem em que o agente lê): a janela lista nela.
+const naTela = computed(() => grupos.value.flatMap((g) => g.regras))
+const selecao = useSelecaoLote<RegraDoManual>({
+  itens: naTela,
+  idDe: (r) => r.id,
+  nomeDe: (r) => `${quandoCurto(r)} — ${alcance(r)}`,
+  singular: 'regra',
+  plural: 'regras',
+  genero: 'a',
+  total: () => visiveis.value.length,
+  limparAo: [busca, filtroPlataforma, soConflitos],
+  excluir: {
+    // Quem hoje via a lixeira da regra (sem permissão nova).
+    pode: () => props.canEdit && props.canDelete,
+    dica: 'Sem permissão para excluir',
+    lista: false, // a janela lista o "quando" com onde vale (slot)
+    andamento: true,
+    // O DELETE de hoje, uma por vez: as mesmas travas (o `delete`; a ativa que vale para loja
+    // no automático, só admin); a recusa volta com a frase do aviso de hoje.
+    umPorUm: async (r) => {
+      try {
+        await api(`/api/atendimento/regras/${encodeURIComponent(r.id)}`, { method: 'DELETE' })
+      } catch (e: any) {
+        throw recusaDoLote(e, 'Não consegui apagar a regra')
+      }
+    },
+  },
+  aoTerminar: async (fim) => {
+    const sairam = new Set(fim.feitos)
+    regras.value = regras.value.filter((x) => !sairam.has(x.id))
+    if (editando.value && sairam.has(editando.value)) editando.value = null
     await carregar(true)
-  } catch (e: any) {
-    falhou(e, 'Não consegui apagar a regra')
-  } finally {
-    salvando.value = false
-  }
+  },
+})
+// O "recarregar o manual" limpa a seleção (a releitura depois da exclusão não).
+function atualizar() {
+  selecao.limpar()
+  void carregar()
+}
+// Clicar na regra = o lápis de antes (só quem edita).
+function abrirLinha(r: Regra) {
+  if (props.canEdit) editar(r)
 }
 </script>
 
@@ -690,14 +757,33 @@ async function apagar(r: Regra) {
           <option value="">todas as plataformas</option>
           <option v-for="p in PLATAFORMAS_COM_CANAL" :key="p.value" :value="p.value">valem para {{ p.nome }}</option>
         </select>
-        <Button size="sm" variant="outline" class="h-8" :disabled="carregando" title="recarregar o manual" aria-label="recarregar o manual" @click="carregar()">
+        <Button size="sm" variant="outline" class="h-8" :disabled="carregando" title="recarregar o manual" aria-label="recarregar o manual" data-acao="atualizar" @click="atualizar()">
           <RotateCcw class="size-4" :class="{ 'animate-spin': carregando }" />
         </Button>
-        <Button v-if="props.canEdit && !novaAberta" size="sm" class="h-8" @click="abrirNova()">
-          <Plus class="mr-1.5 size-4" /> nova regra
-        </Button>
+        <!-- M-563: "+ Incluir" (branco, depois do "recarregar o manual") no lugar do "nova regra":
+             o mesmo formulário, para quem o via. À direita, a peça comum (M-550): Selecionar
+             todos | lixeira | "49 regras · 0 selecionadas" ×. A janela: o "quando" (80 letras)
+             com onde vale, quantas das marcadas estão ativas e o aviso de hoje do "desativar". -->
+        <button v-if="props.canEdit" type="button" class="btn btn-sm h-7 py-0" :disabled="novaAberta" data-acao="incluir" @click="abrirNova()">
+          <Plus class="size-4 mr-1" /> Incluir
+        </button>
+        <SelecaoLoteBarra :selecao="selecao">
+          <template #janela="{ itens }">
+            <ul class="max-h-48 overflow-y-auto list-disc pl-4 text-xs space-y-0.5" data-lista-selecao>
+              <li v-for="r in itens" :key="r.id">
+                {{ quandoCurto(r) }}<span class="text-muted-foreground" data-linha-cinza> — {{ alcance(r) }}</span>
+              </li>
+            </ul>
+            <p class="text-xs" data-texto="ativas">{{ fraseAtivasDoLote(itens) }}</p>
+            <p v-if="fraseSegurancaDoLote(itens)" class="text-xs" data-texto="seguranca">{{ fraseSegurancaDoLote(itens) }}</p>
+            <p class="text-xs text-muted-foreground" data-aviso="desativar">
+              Se for só por um tempo, use "desativar" — {{ itens.length === 1 ? 'ela fica guardada' : 'elas ficam guardadas' }}.
+            </p>
+          </template>
+        </SelecaoLoteBarra>
       </div>
     </div>
+    <SelecaoLoteResultado :selecao="selecao" />
     <p class="text-xs text-muted-foreground" data-explicacao>
       A fonte principal do agente é o <b>banco de respostas</b>: o que a equipe já respondeu (e a correção mais nova vem
       primeiro). Estas regras ficam para o que o banco não tem: a política e os fatos de cada assunto. Quando os dois divergem,
@@ -783,7 +869,21 @@ async function apagar(r: Regra) {
             @ver-regra="verRegra"
             @editar-regra="editarPorId"
           />
-          <div v-else class="flex flex-wrap items-start gap-x-3 gap-y-2">
+          <!-- M-563: a caixinha na frente da regra (só marca). Clicar na regra abre a edição do
+               lápis de antes (Tab até ela e Enter, pelo teclado); a caixinha, o ativar/desativar e
+               o "em conflito com #N" não abrem. -->
+          <div
+            v-else
+            class="flex flex-wrap items-start gap-x-3 gap-y-2"
+            :class="{ 'cursor-pointer': props.canEdit }"
+            :tabindex="props.canEdit ? 0 : undefined"
+            data-linha-regra
+            @click="abrirLinha(r)"
+            @keydown.enter.self="abrirLinha(r)"
+          >
+            <span class="mt-0.5 inline-flex shrink-0" data-coluna="selecao" @click.stop>
+              <SelecaoLoteCaixa :selecao="selecao" :item="r" />
+            </span>
             <span class="mt-0.5 w-6 shrink-0 text-right text-xs font-semibold tabular-nums" :class="temConflito(r.id) ? 'text-red-600 dark:text-red-400' : 'text-muted-foreground'">#{{ numeros.get(r.id) }}</span>
             <div class="min-w-0 grow basis-72 space-y-1.5">
               <div class="grid gap-x-4 gap-y-1.5 lg:grid-cols-2">
@@ -822,7 +922,7 @@ async function apagar(r: Regra) {
                     type="button"
                     class="max-w-[280px] truncate underline"
                     :title="`Quando: ${o.quando}`"
-                    @click="verRegra(o.id)"
+                    @click.stop="verRegra(o.id)"
                   >{{ o.numero ? `#${o.numero}` : 'outra regra' }} ({{ o.quando }})</button>
                 </template>
                 <span class="text-red-700/80 dark:text-red-300/80">— o agente não sabe qual seguir; desative uma ou mude o assunto/conta/caixa.</span>
@@ -834,10 +934,8 @@ async function apagar(r: Regra) {
                 <span v-if="quemEditou(r)" :title="fmtDataHora(r.updated_at)" data-quem-editou>{{ quemEditou(r) }}</span>
               </div>
             </div>
-            <div v-if="props.canEdit" class="ml-auto flex items-center gap-0.5">
-              <Button size="sm" variant="ghost" class="h-7 px-2 text-xs" :disabled="salvando" @click="alternar(r)">{{ r.ativa ? 'desativar' : 'ativar' }}</Button>
-              <Button size="sm" variant="ghost" class="h-7 px-2" title="editar" aria-label="editar a regra" @click="editar(r)"><Pencil class="size-3.5" /></Button>
-              <Button v-if="props.canDelete" size="sm" variant="ghost" class="h-7 px-2 text-red-600" title="apagar" aria-label="apagar a regra" :disabled="salvando" @click="apagar(r)"><Trash2 class="size-3.5" /></Button>
+            <div v-if="props.canEdit" class="ml-auto flex items-center gap-0.5" @click.stop>
+              <Button size="sm" variant="ghost" class="h-7 px-2 text-xs" :disabled="salvando" data-alternar @click="alternar(r)">{{ r.ativa ? 'desativar' : 'ativar' }}</Button>
             </div>
           </div>
         </li>
