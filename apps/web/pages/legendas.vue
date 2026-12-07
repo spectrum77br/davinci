@@ -636,8 +636,8 @@ async function salvar() {
 
 // M-557: só o padrão da marca sai por aqui (pela edição dele); as variações
 // saem pela lixeira da barra. O aviso e a rota são os de hoje.
-async function remover(m: LegendaModelo) {
-  if (!canEdit.value || saving.value) return
+async function remover(m: LegendaModelo | null) {
+  if (!m || !canEdit.value || saving.value) return
   const onde = m.product_id ? produtoLabel(m) : 'padrão da marca'
   if (!window.confirm(`Apagar esta variação (${onde})?\n\n${AVISO_EXCLUIR}`)) return
   saving.value = true
