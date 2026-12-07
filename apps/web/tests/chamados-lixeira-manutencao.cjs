@@ -2,6 +2,8 @@
 // Lixeira do chamado (caso 300978, revisão de 26/10): a linha que passou por
 // Manutenção e saiu (Usado, manutencao=true) leva junto o débito do conserto —
 // a prévia tem que avisar, como a lixeira da aba Devoluções já avisa.
+// M-564 (06/12/2026): a lixeira virou a da barra (a peça comum de seleção) e a
+// janela lista os lançamentos por linha (um pedido por linha); o aviso é o mesmo.
 //
 // Compila o template REAL do ChamadosPainel e renderiza só o trecho da lista
 // de lançamentos com dados falsos.
@@ -18,8 +20,8 @@ const sfc = parse(fs.readFileSync(file, 'utf8'), { filename: file })
 assert.deepEqual(sfc.errors, [])
 const tpl = sfc.descriptor.template.content
 
-// O trecho da lista de lançamentos da janela "Excluir chamado".
-const ini = tpl.indexOf('v-for="l in excluir.preview.lancamentos"')
+// O trecho da lista de lançamentos de uma linha da janela "Excluir chamados selecionados".
+const ini = tpl.indexOf('v-for="x in l.lancamentos"')
 assert.ok(ini > 0, 'a janela ainda lista os lançamentos')
 const abre = tpl.lastIndexOf('<label', ini)
 const fecha = tpl.indexOf('</label>', ini) + '</label>'.length
@@ -34,9 +36,10 @@ new Function('exports', 'require', ts.transpileModule(compiled.code, {
 async function render(lancamentos) {
   const app = Vue.createSSRApp({
     setup: () => ({
-      excluir: { preview: { lancamentos }, selecionados: new Set(), saving: false },
-      excluirPodeLancamentos: true,
-      toggleLancamento: () => {},
+      l: { chave: 'pedido:1', podeLancamentos: true, lancamentos },
+      selecao: { rodando: false },
+      lancamentoMarcado: () => false,
+      toggleLancamentoLinha: () => {},
       lancamentoTexto: (l) => l.sku,
       estoqueTexto: () => ({ texto: '', alerta: false }),
       CONDICOES_COM_PREJUIZO: ['Extraviado', 'Sucata', 'Manutenção'],

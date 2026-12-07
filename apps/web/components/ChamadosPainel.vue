@@ -27,6 +27,9 @@ import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka
 import { REVISAO_DOT, REVISAO_FILTROS, REVISAO_ORDEM, REVISAO_PRECISA_VER, diaMes, passaNoFiltroRevisao, rotuloRevisao } from '~/lib/chamadosRevisao'
 import type { RevisaoCampos, RevisaoDia, RevisaoDias, RevisaoEstado, RevisaoMarca } from '~/lib/chamadosRevisao'
 import { hojeISO } from '~/lib/conciliacao'
+import { detalheTextoLote, erroLote, rotaDeLote, useSelecaoLote } from '~/composables/useSelecaoLote'
+import type { ContextoLote, DetalhesLote, RecusaLote, RespostaLote } from '~/composables/useSelecaoLote'
+import type { ComputedRef } from 'vue'
 
 // 30/09/2026: a tela virou componente pra aba Jurídico morar também em
 // Ouvidoria › Denúncia (Vinicius: "tira o jurídico do chamado e coloca nesse
@@ -227,8 +230,8 @@ type Lookup = {
 }
 type Draft = Lookup & { origem: Origem | ''; canal: Canal; chamado: string; chamado_url: string; observacao: string }
 
-// 21/09 (Vinicius): janela "Excluir chamado" — a prévia do que vai junto
-// (GET /api/chamados/{id}/exclusao) e a resposta do POST /excluir.
+// 21/09 (Vinicius): janela "Excluir chamado" — a prévia do que vai junto (desde a M-564,
+// 06/12/2026, o "só conferir" de POST /api/chamados/excluir-varios: a mesma prévia de hoje).
 type ExclusaoLancamento = {
   id: string
   sku: string | null
@@ -257,16 +260,6 @@ type ExclusaoPreview = {
   abertura_enviada: boolean
   pode_excluir_lancamentos: boolean
   lancamentos: ExclusaoLancamento[]
-}
-type ExcluirOut = {
-  ok: boolean
-  lancamentos_excluidos: number
-  estornos: { sku: string | null; qty: number | null; mensagem: string | null }[]
-  situacao: string | null
-  // 26/10 (caso 300978): prejuízos automáticos das linhas excluídas — só vêm
-  // quando há o que dizer.
-  prejuizos_apagados?: { qtd: number; total: number }
-  prejuizos_mantidos?: { tipo: string | null; prejuizo: number | null; reembolso: number | null; valor?: number | null; motivo: string | null }[]
 }
 
 const PAGE_SIZE = 100
@@ -585,6 +578,8 @@ function textoDaLeitura(p: AtualizarPedido, st: AtualizarAndamento | null): stri
 }
 async function atualizarTudo() {
   if (atualizando.value) return
+  // M-564: o Atualizar limpa a seleção (a releitura depois de excluir não limpa).
+  selecao.limpar()
   atualizando.value = true
   atualizadoTexto.value = ''
   try {
@@ -1901,68 +1896,234 @@ async function reabrir(row: ChamadoRow) {
   }
 }
 
-// ----------------------------------------------------------------- excluir
+// ----------------------------------------------------------------- excluir vários (M-564)
 
-// 21/09 (Vinicius): a lixeira (lista e histórico) abre esta janela no lugar do
-// confirm(): junto com o chamado vão os lançamentos de devolução do mesmo pedido
-// que a pessoa marcar, e a nova situação no Bling é obrigatória igual ao resolver.
-// O back troca o Bling ANTES de apagar — se o Bling recusar, nada some. O que
-// pode ou não (permissão de devoluções, estoque estornável, o que já vem marcado)
-// é a prévia do back que diz, não a tela.
-const excluir = reactive({
-  open: false,
-  row: null as ChamadoRow | null,
-  loading: false,
-  preview: null as ExclusaoPreview | null,
-  situacao: '' as string,
-  selecionados: new Set<string>(),
-  saving: false,
-  erro: null as string | null,
-})
+// M-564 (06/12/2026, pedido do dono, regra 18): a lixeira saiu do Raio-X e da conversa e a
+// aba usa a peça comum de seleção (M-550, composables/useSelecaoLote.ts): caixinha na frente
+// de cada linha, "+ Incluir" na barra e, à direita, Selecionar todos | lixeira | "73 chamados ·
+// 0 selecionados" ×. A janela da lixeira é a de hoje (21/09, Vinicius) para vários de uma vez:
+// no topo a nova situação do pedido (vale para todos, sem padrão; a linha pode trocar), uma
+// linha por pedido com os chamados dele, a situação atual e os lançamentos de devolução com
+// caixinha e os avisos de hoje; o chamado sem pedido no Bling é uma linha só dele, sem
+// situação nem lançamentos. O que pode ou não (situação obrigatória, permissão dos
+// lançamentos, o que já vem marcado) é a prévia de hoje que diz, pelo "só conferir" da rota
+// nova (POST /api/chamados/excluir-varios, a mesma URL). O Excluir chama a rota UMA LINHA POR
+// VEZ ("Excluindo 2 de 4…"): o servidor confere as travas de hoje em cada chamado, troca a
+// situação uma vez por pedido, tira cada lançamento uma vez e só então apaga os chamados da
+// linha; recusa no meio = os chamados da linha ficam marcados, com o mesmo motivo e os passos
+// já feitos (nada é desfeito).
+type PrejuizoMantido = { tipo: string | null; prejuizo: number | null; reembolso: number | null; valor?: number | null; motivo: string | null }
+type LinhaExclusao = {
+  chave: string
+  pedido: string | null // o pedido Bling da linha (null: chamado sem pedido, linha só dele)
+  chamados: ChamadoRow[]
+  falhas: string[] // a prévia que não carregou (o motivo de cada chamado)
+  exigeSituacao: boolean
+  situacaoAtual: string
+  podeLancamentos: boolean
+  lancamentos: ExclusaoLancamento[]
+  padrao: Set<string> // os lançamentos que a prévia de hoje já marca
+  aberturaEnviada: boolean
+  plataforma: string | null
+  fechamento: string[] // as situações de fechamento da origem (Logística → Resolvido, Perdimento)
+}
+const URL_EXCLUIR_VARIOS = '/api/chamados/excluir-varios'
+const MOTIVO_SEM_PREVIA = 'A prévia deste chamado não carregou.'
 
-// Antes da prévia chegar vale a regra do resolver (tem pedido Bling → exige).
-const excluirExigeSituacao = computed(() => (excluir.preview ? excluir.preview.exige_situacao : !!excluir.row?.pedido_bling))
-const excluirSituacaoOk = computed(() => !excluirExigeSituacao.value || !!excluir.situacao)
-const excluirSituacaoAtual = computed(
-  () => excluir.preview?.status_bling_atual || excluir.row?.status_bling_atual || excluir.row?.status_bling || '—',
-)
-const excluirPodeLancamentos = computed(() => excluir.preview?.pode_excluir_lancamentos === true)
+// "pedido 294263 · chamado 478705311" — o mesmo nome que o servidor dá nas recusas.
+function nomeDoChamado(r: ChamadoRow): string {
+  const pedido = (r.pedido_bling || '').trim() || (r.pedido_marketplace || '').trim()
+  const protocolo = (r.chamado || '').trim()
+  return `${pedido ? `pedido ${pedido}` : 'sem pedido'} · ${protocolo ? `chamado ${protocolo}` : 'chamado sem nº'}`
+}
 
-// Não limpa `erro`: depois de um estorno recusado a prévia recarrega e o aviso fica.
-async function carregarExclusao(row: ChamadoRow) {
-  excluir.loading = true
-  try {
-    const p = await api<ExclusaoPreview>(`/api/chamados/${row.id}/exclusao`)
-    // fechou ou trocou de chamado no meio → resposta velha não entra
-    if (excluir.row?.id !== row.id) return
-    excluir.preview = p
-    excluir.selecionados = new Set(
-      p.pode_excluir_lancamentos ? p.lancamentos.filter((l) => l.marcado_padrao).map((l) => l.id) : [],
-    )
-  } catch (e: any) {
-    if (excluir.row?.id === row.id) excluir.erro = apiError(e)
-  } finally {
-    if (excluir.row?.id === row.id) excluir.loading = false
+// A prévia de hoje de um chamado (o detalhe do "só conferir"); null se não carregou.
+function previaDe(detalhes: DetalhesLote | null, id: string): ExclusaoPreview | null {
+  const d = detalhes?.[id]
+  if (!d || typeof d !== 'object' || d.falhou === true || !Array.isArray((d as any).lancamentos)) return null
+  return d as unknown as ExclusaoPreview
+}
+
+// As linhas da janela: os chamados marcados juntos por pedido Bling (o da prévia; antes dela, o
+// da lista); o chamado sem pedido fica numa linha só dele. A janela e o Excluir usam a MESMA
+// conta, então cada linha da janela é uma chamada à rota.
+function agruparLinhas(itens: ChamadoRow[], detalhes: DetalhesLote | null): LinhaExclusao[] {
+  const linhas = new Map<string, LinhaExclusao>()
+  const previas = new Map<string, ExclusaoPreview[]>()
+  for (const r of itens) {
+    const p = previaDe(detalhes, r.id)
+    const pedido = ((p ? p.pedido_bling : r.pedido_bling) || '').trim() || null
+    const chave = pedido ? `pedido:${pedido}` : `chamado:${r.id}`
+    let l = linhas.get(chave)
+    if (!l) {
+      l = {
+        chave, pedido, chamados: [], falhas: [], exigeSituacao: false, situacaoAtual: '—', podeLancamentos: false,
+        lancamentos: [], padrao: new Set(), aberturaEnviada: false, plataforma: null, fechamento: [],
+      }
+      linhas.set(chave, l)
+      previas.set(chave, [])
+    }
+    l.chamados.push(r)
+    if (p) previas.get(chave)!.push(p)
+    else if (detalhes) l.falhas.push(`${nomeDoChamado(r)}: ${detalheTextoLote(detalhes[r.id]) || MOTIVO_SEM_PREVIA}`)
   }
+  for (const l of linhas.values()) {
+    const ps = previas.get(l.chave)!
+    const primeiro = l.chamados[0]
+    // Antes da prévia (ou sem ela) vale a regra do resolver: tem pedido Bling → exige.
+    l.exigeSituacao = ps.length ? ps.some((p) => p.exige_situacao) : !!l.pedido
+    l.situacaoAtual = ps.find((p) => p.status_bling_atual)?.status_bling_atual || primeiro.status_bling_atual || primeiro.status_bling || '—'
+    // Os lançamentos só com a prévia de TODOS os chamados da linha (o servidor recusa sem ela).
+    l.podeLancamentos = !!l.pedido && !l.falhas.length && ps.length > 0 && ps.every((p) => p.pode_excluir_lancamentos)
+    const porId = new Map<string, ExclusaoLancamento>()
+    for (const p of ps) for (const x of p.lancamentos) if (!porId.has(x.id)) porId.set(x.id, x)
+    l.lancamentos = l.pedido ? [...porId.values()] : []
+    l.padrao = new Set(ps.flatMap((p) => p.lancamentos.filter((x) => x.marcado_padrao).map((x) => x.id)))
+    l.aberturaEnviada = ps.some((p) => p.abertura_enviada)
+    l.plataforma = ps.find((p) => p.plataforma)?.plataforma || primeiro.plataforma
+    l.fechamento = [...new Set(l.chamados.flatMap((c) => opcoesFechamento(c)))]
+  }
+  return [...linhas.values()]
 }
 
-function openExcluir(row: ChamadoRow) {
-  excluir.open = true
-  excluir.row = row
-  excluir.preview = null
-  excluir.situacao = ''
-  excluir.selecionados = new Set()
-  excluir.erro = null
-  void carregarExclusao(row)
+// O que a janela guarda enquanto está aberta (zera a cada janela nova).
+const loteJanela = reactive({
+  situacao: '', // o topo: vale para todas as linhas com pedido
+  situacaoLinha: {} as Record<string, string>, // a troca numa linha
+  marcados: {} as Record<string, string[]>, // linha → lançamentos marcados
+})
+function situacaoDaLinha(l: LinhaExclusao): string {
+  return loteJanela.situacaoLinha[l.chave] || loteJanela.situacao
+}
+function trocarSituacaoLinha(l: LinhaExclusao, valor: string) {
+  loteJanela.situacaoLinha = { ...loteJanela.situacaoLinha, [l.chave]: valor }
+}
+function lancamentoMarcado(l: LinhaExclusao, id: string): boolean {
+  return (loteJanela.marcados[l.chave] || []).includes(id)
+}
+function toggleLancamentoLinha(l: LinhaExclusao, id: string) {
+  const atual = loteJanela.marcados[l.chave] || []
+  loteJanela.marcados = { ...loteJanela.marcados, [l.chave]: atual.includes(id) ? atual.filter((x) => x !== id) : [...atual, id] }
 }
 
-function closeExcluir() {
-  // No meio do POST não fecha: no 502 de estorno a situação no Bling já mudou e
-  // parte dos lançamentos já saiu — a pessoa precisa ver isso na própria janela.
-  if (excluir.saving) return
-  excluir.open = false
-  excluir.row = null
-  excluir.preview = null
+// Cada linha da janela, uma por vez: a resposta de cada chamado volta para a peça (excluído com
+// o que foi feito, ou recusado com o motivo). Erro de uma linha = os chamados dela recusados
+// (seguem marcados); as outras linhas continuam.
+async function excluirLinhas(itens: ChamadoRow[], ctx: ContextoLote): Promise<RespostaLote> {
+  const linhas = agruparLinhas(itens, ctx.detalhes)
+  const confirmados = new Set(ctx.confirmados)
+  const excluidos: string[] = []
+  const recusados: RecusaLote[] = []
+  const notas: RecusaLote[] = []
+  const mantidos: PrejuizoMantido[] = []
+  ctx.aoAndar(0, linhas.length)
+  for (const [i, l] of linhas.entries()) {
+    const ids = l.chamados.map((c) => c.id)
+    const daLinha = new Set(ids)
+    const nome = new Map(l.chamados.map((c) => [c.id, nomeDoChamado(c)]))
+    try {
+      const doPedido = new Set(l.lancamentos.map((x) => x.id))
+      const r = await api<RespostaLote & { prejuizos_mantidos?: PrejuizoMantido[] }>(URL_EXCLUIR_VARIOS, {
+        method: 'POST',
+        body: {
+          ids,
+          situacao: l.exigeSituacao ? situacaoDaLinha(l) || null : null,
+          devolucoes: l.podeLancamentos ? (loteJanela.marcados[l.chave] || []).filter((id) => doPedido.has(id)) : [],
+          confirmados: ids.filter((id) => confirmados.has(id)),
+          vistos: Object.fromEntries(ids.filter((id) => id in ctx.vistos).map((id) => [id, ctx.vistos[id]])),
+        },
+      })
+      for (const id of (r?.excluidos || []).map(String)) if (daLinha.has(id)) excluidos.push(id)
+      for (const x of r?.recusados || []) {
+        const id = String(x?.id)
+        if (daLinha.has(id)) recusados.push({ id, nome: nome.get(id) || id, motivo: String(x.motivo || erroLote(null)) })
+      }
+      for (const x of r?.notas || []) {
+        const id = String(x?.id)
+        if (daLinha.has(id) && x.motivo) notas.push({ id, nome: nome.get(id) || id, motivo: String(x.motivo) })
+      }
+      mantidos.push(...(r?.prejuizos_mantidos || []))
+    } catch (e) {
+      for (const c of l.chamados) recusados.push({ id: c.id, nome: nomeDoChamado(c), motivo: erroLote(e) })
+    }
+    ctx.aoAndar(i + 1, linhas.length)
+  }
+  // Prejuízo que alguém já tinha mexido (valor lançado, conferido, protocolo) fica — aviso até fechar.
+  if (mantidos.length) {
+    toasts.push({
+      kind: 'warning',
+      title: 'Prejuízos que ficaram na tela Reembolso',
+      lines: mantidos.map((m) => {
+        const valor = m.valor ?? m.prejuizo
+        return `${m.tipo || ''}${valor != null ? ` de ${fmtBRL(valor)}` : ''}: ${m.motivo || 'alguém mexeu nele'}`
+      }),
+    }, 0)
+  }
+  return { excluidos, recusados, notas }
+}
+
+// Os totais com os filtros: Status, Revisão e o dia do painel filtram a página carregada (as
+// linhas à vista); os outros filtros já vêm no total do servidor.
+const filtroNaPagina = computed(() => statusFilter.value !== 'all' || revisaoFilter.value !== 'all' || !!diaEscolhido.value)
+const rotaExclusao = rotaDeLote<ChamadoRow>({ api, url: URL_EXCLUIR_VARIOS, idDe: (r) => r.id })
+const selecao = useSelecaoLote<ChamadoRow>({
+  itens: visiveis,
+  idDe: (r) => r.id,
+  nomeDe: nomeDoChamado,
+  singular: 'chamado',
+  plural: 'chamados',
+  genero: 'o', // "73 chamados · 0 selecionados"
+  total: () => (filtroNaPagina.value ? visiveis.value.length : total.value),
+  // Plataforma (as abas), filtros, cartões do resumo, etiquetas da Revisão, dia, página e aba.
+  limparAo: [search, origemFilter, plataformaFilter, contaFilter, mostrar, statusFilter, revisaoFilter, diaEscolhido, page, tab],
+  excluir: {
+    // A de hoje: excluir chamado (chamados.delete), não "Só administrador".
+    pode: canDelete,
+    dica: 'Sem permissão para excluir chamados',
+    titulo: 'Excluir chamados selecionados',
+    frase: (itens) => {
+      const n = itens.length
+      const m = linhasJanela.value.length
+      const somem = n === 1 ? 'O chamado e o histórico dele somem' : 'Os chamados e o histórico deles somem'
+      return `${n === 1 ? '1 chamado' : `${n} chamados`} em ${m === 1 ? '1 linha' : `${m} linhas`} (uma por pedido). ${somem} da aba. Esta ação não pode ser desfeita.`
+    },
+    lista: false,
+    andamento: true,
+    detalhe: rotaExclusao.detalhe,
+    // Com pedido no Bling, a nova situação é obrigatória (a do topo ou a da linha).
+    podeConfirmar: (): boolean => linhasJanela.value.length > 0 && linhasJanela.value.every((l) => !l.exigeSituacao || !!situacaoDaLinha(l)),
+    aoAbrir: () => {
+      loteJanela.situacao = ''
+      loteJanela.situacaoLinha = {}
+      loteJanela.marcados = {}
+    },
+    executar: excluirLinhas,
+  },
+  aoTerminar: async (r) => {
+    if (raioId.value && r.feitos.includes(raioId.value)) raioId.value = null
+    await recarregarLista()
+  },
+})
+// (o tipo escrito: a peça e as linhas da janela se citam)
+const linhasJanela: ComputedRef<LinhaExclusao[]> = computed(() => (selecao.janelaAcao ? agruparLinhas(selecao.janelaItens, selecao.detalhes) : []))
+// A prévia chegou: os lançamentos que ela marca vêm marcados (como hoje), linha por linha.
+watch(() => selecao.detalhes, (d) => {
+  if (!d) return
+  const marcados: Record<string, string[]> = {}
+  for (const l of linhasJanela.value) marcados[l.chave] = l.podeLancamentos ? l.lancamentos.filter((x) => l.padrao.has(x.id)).map((x) => x.id) : []
+  loteJanela.marcados = marcados
+})
+// As situações do topo: as de fechamento das origens marcadas primeiro, depois as outras.
+const fechamentoJanela = computed(() => [...new Set(linhasJanela.value.filter((l) => l.exigeSituacao).flatMap((l) => l.fechamento))])
+const algumaExigeSituacao = computed(() => linhasJanela.value.some((l) => l.exigeSituacao))
+function tituloLinha(l: LinhaExclusao): string {
+  const c = l.chamados[0]
+  if (l.pedido) return `Pedido ${l.pedido}`
+  return (c.pedido_marketplace || '').trim() ? `Sem pedido no Bling · marketplace ${c.pedido_marketplace!.trim()}` : 'Sem pedido'
+}
+function subtituloLinha(l: LinhaExclusao): string {
+  const c = l.chamados[0]
+  return [`${nomePlataforma(l.plataforma || c.plataforma).toUpperCase()} ${c.conta || ''}`.trim(), c.produto || ''].filter(Boolean).join(' · ')
 }
 
 // Nome da plataforma pro aviso ("na Shopee", não "na SHOPEE").
@@ -1976,11 +2137,6 @@ const PLATAFORMA_NA: Record<string, string> = {
 }
 function plataformaNa(p: string | null | undefined): string {
   return PLATAFORMA_NA[nomePlataforma(p)] || 'na plataforma'
-}
-
-function toggleLancamento(id: string) {
-  if (excluir.selecionados.has(id)) excluir.selecionados.delete(id)
-  else excluir.selecionados.add(id)
 }
 
 function lancamentoTexto(l: ExclusaoLancamento) {
@@ -2026,72 +2182,6 @@ function estoqueTexto(l: ExclusaoLancamento): { texto: string; alerta: boolean }
   }
   return { texto: `estoque devolvido em ${quando}, sem registro do movimento — não dá pra estornar daqui`, alerta: true }
 }
-
-async function confirmarExcluir() {
-  const row = excluir.row
-  if (!row || !canDelete.value) return
-  if (!excluirSituacaoOk.value) {
-    excluir.erro = ERROS.chamado_situacao_obrigatoria
-    return
-  }
-  excluir.saving = true
-  excluir.erro = null
-  try {
-    const res = await api<ExcluirOut>(`/api/chamados/${row.id}/excluir`, {
-      method: 'POST',
-      body: { devolucoes: [...excluir.selecionados], situacao: excluir.situacao || null },
-    })
-    items.value = items.value.filter((r) => r.id !== row.id)
-    total.value = Math.max(0, total.value - 1)
-    const n = res.lancamentos_excluidos
-    const estornos = res.estornos.map((x) => `${x.sku || '?'} ×${x.qty ?? '?'}`).join(', ')
-    const np = res.prejuizos_apagados?.qtd || 0
-    toasts.success(
-      'Chamado excluído',
-      [
-        n ? `${n} lançamento${n > 1 ? 's' : ''} removido${n > 1 ? 's' : ''}` : '',
-        estornos ? `estoque estornado: ${estornos}` : '',
-        np ? `${np} prejuízo${np > 1 ? 's' : ''} apagado${np > 1 ? 's' : ''} (${fmtBRL(res.prejuizos_apagados?.total)})` : '',
-        res.situacao ? `Bling → ${res.situacao}` : '',
-      ].filter(Boolean).join(' · '),
-    )
-    // Prejuízo que alguém já tinha mexido (valor lançado, conferido, protocolo) fica — aviso até fechar.
-    const mantidos = res.prejuizos_mantidos || []
-    if (mantidos.length) {
-      toasts.push({
-        kind: 'warning',
-        title: 'Prejuízos que ficaram na tela Reembolso',
-        lines: mantidos.map((m) => {
-          const valor = m.valor ?? m.prejuizo
-          return `${m.tipo || ''}${valor != null ? ` de ${fmtBRL(valor)}` : ''}: ${m.motivo || 'alguém mexeu nele'}`
-        }),
-      }, 0)
-    }
-    closeExcluir()
-    // Excluído de dentro do histórico → o histórico fecha junto (o chamado não existe mais).
-    if (hist.open && hist.row?.id === row.id) closeHistorico()
-  } catch (e: any) {
-    const detail = e?.data?.detail
-    if (detail?.code === 'estoque_estorno_falhou') {
-      // O Bling recusou o estorno de um lançamento: os anteriores já saíram, o chamado
-      // ficou e a situação no Bling JÁ foi trocada (vem antes das exclusões). A prévia
-      // recarrega pra mostrar só o que sobrou.
-      const n = Number(detail.lancamentos_excluidos || 0)
-      const ja = `${n} lançamento${n === 1 ? '' : 's'} já excluído${n === 1 ? '' : 's'}`
-      excluir.erro = `${detail.message || 'o Bling recusou o estorno do estoque'} · ${ja}; o chamado ficou`
-      if (excluir.situacao) {
-        row.status_bling = excluir.situacao
-        row.status_bling_atual = excluir.situacao
-      }
-      excluir.saving = false
-      await carregarExclusao(row)
-      return
-    }
-    excluir.erro = apiError(e)
-  } finally {
-    excluir.saving = false
-  }
-}
 </script>
 
 <template>
@@ -2127,8 +2217,10 @@ async function confirmarExcluir() {
         >
           <RotateCcw class="size-3.5" :class="{ 'animate-spin': loading || atualizando }" /> Atualizar
         </button>
-        <button type="button" class="inline-flex items-center gap-1 whitespace-nowrap rounded-md bg-primary px-2.5 py-1 text-primary-foreground disabled:opacity-50" :disabled="!canEdit" @click="openAdd">
-          <Plus class="size-3.5" /> novo chamado
+        <!-- M-564: "+ Incluir" (branco, depois do Atualizar) no lugar do "novo chamado": abre a
+             mesma busca pelo pedido de hoje, com a mesma permissão (editar chamados). -->
+        <button type="button" class="btn btn-sm h-7 py-0" :disabled="!canEdit" data-acao="incluir" @click="openAdd">
+          <Plus class="size-4 mr-1" /> Incluir
         </button>
       </div>
     </div>
@@ -2290,8 +2382,94 @@ async function confirmarExcluir() {
         <input v-model="search" class="w-64 bg-transparent outline-none" placeholder="buscar pedido, conta, produto, chamado" />
       </label>
       <button type="button" class="text-muted-foreground underline" @click="limparFiltros">limpar</button>
-      <span class="text-muted-foreground">{{ visiveis.length }} de {{ total }} chamados</span>
+      <!-- M-564: à direita, a peça comum (M-550): Selecionar todos | lixeira | "73 chamados · 0
+           selecionados" ×. A janela da lixeira: a nova situação no topo e uma linha por pedido. -->
+      <SelecaoLoteBarra :selecao="selecao">
+        <template #janela>
+          <div v-if="selecao.detalhes" class="max-h-[55vh] space-y-2 overflow-y-auto text-xs" data-janela-chamados>
+            <label v-if="algumaExigeSituacao" class="block space-y-1">
+              <span class="font-medium">Nova situação do pedido (vale para todos) <span class="text-red-500">*</span></span>
+              <select v-model="loteJanela.situacao" :disabled="selecao.rodando" class="h-8 w-full rounded-md border bg-background px-2 text-xs" data-situacao-topo>
+                <option value="" disabled>escolha…</option>
+                <template v-if="fechamentoJanela.length">
+                  <option v-for="s in fechamentoJanela" :key="s" :value="s">{{ s }}</option>
+                  <option disabled>──────</option>
+                </template>
+                <option v-for="s in situacoes.filter((x) => !fechamentoJanela.includes(x))" :key="s" :value="s">{{ s }}</option>
+              </select>
+            </label>
+            <div v-for="l in linhasJanela" :key="l.chave" class="space-y-1 rounded border px-2 py-1.5" :data-linha-exclusao="l.chave">
+              <div class="flex flex-wrap items-baseline gap-x-1.5">
+                <b>{{ tituloLinha(l) }}</b>
+                <span v-if="l.chamados.length > 1" class="font-semibold text-amber-700 dark:text-amber-300" data-aviso="mesmo-pedido">{{ l.chamados.length }} chamados deste pedido</span>
+              </div>
+              <div class="text-[11px] text-muted-foreground">{{ subtituloLinha(l) }}</div>
+              <div class="text-[11px]">Chamado{{ l.chamados.length > 1 ? 's' : '' }}: {{ l.chamados.map((c) => c.chamado || '(sem nº)').join(', ') }}</div>
+              <div v-for="f in l.falhas" :key="f" class="text-[11px] text-red-600 dark:text-red-400" data-aviso="previa-falhou">{{ f }}</div>
+              <div v-if="l.aberturaEnviada" class="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[11px] text-amber-700 dark:text-amber-300">
+                A disputa/revisão já foi aberta {{ plataformaNa(l.plataforma) }} — excluir aqui não cancela lá; feche na plataforma também.
+              </div>
+              <div v-if="l.exigeSituacao" class="flex flex-wrap items-center gap-1.5">
+                <span class="text-muted-foreground">Situação no Bling:</span>
+                <b>{{ l.situacaoAtual }}</b>
+                <span class="text-muted-foreground">→</span>
+                <select
+                  :value="loteJanela.situacaoLinha[l.chave] || ''"
+                  :disabled="selecao.rodando"
+                  class="h-7 min-w-0 flex-1 rounded-md border bg-background px-1.5 text-xs"
+                  :class="situacaoDaLinha(l) ? '' : 'ring-1 ring-red-500/60'"
+                  data-situacao-linha
+                  @change="(e) => trocarSituacaoLinha(l, (e.target as HTMLSelectElement).value)"
+                >
+                  <option value="">{{ loteJanela.situacao ? `${loteJanela.situacao} (a do topo)` : 'escolha…' }}</option>
+                  <template v-if="l.fechamento.length">
+                    <option v-for="s in l.fechamento" :key="s" :value="s">{{ s }}</option>
+                    <option disabled>──────</option>
+                  </template>
+                  <option v-for="s in situacoes.filter((x) => !l.fechamento.includes(x))" :key="s" :value="s">{{ s }}</option>
+                </select>
+              </div>
+              <div v-else class="text-[11px] text-muted-foreground" data-sem-situacao>{{ l.pedido ? 'Nada a trocar no Bling.' : 'Sem pedido no Bling: sem situação nem lançamentos.' }}</div>
+              <template v-if="l.pedido">
+                <div class="font-medium">
+                  Lançamentos de devolução deste pedido
+                  <span v-if="l.falhas.length" class="font-normal text-amber-700 dark:text-amber-300">— sem a prévia, os lançamentos ficam</span>
+                  <span v-else-if="!l.podeLancamentos" class="font-normal text-amber-700 dark:text-amber-300">— sem permissão pra excluir lançamentos</span>
+                </div>
+                <div v-if="!l.lancamentos.length" class="text-[11px] text-muted-foreground">{{ l.falhas.length ? 'não deu pra carregar os lançamentos deste pedido' : 'nenhum lançamento de devolução neste pedido' }}</div>
+                <label
+                  v-for="x in l.lancamentos"
+                  :key="x.id"
+                  class="flex items-start gap-2 rounded border px-2 py-1.5"
+                  :class="l.podeLancamentos && !selecao.rodando ? 'cursor-pointer hover:bg-muted/40' : 'cursor-default opacity-60'"
+                  :data-lancamento="x.id"
+                >
+                  <input
+                    type="checkbox"
+                    class="mt-0.5 size-3.5 shrink-0 accent-primary"
+                    :checked="lancamentoMarcado(l, x.id)"
+                    :disabled="!l.podeLancamentos || selecao.rodando"
+                    @change="toggleLancamentoLinha(l, x.id)"
+                  />
+                  <div class="min-w-0 space-y-0.5">
+                    <div class="text-xs">{{ lancamentoTexto(x) }}</div>
+                    <div class="text-[11px]" :class="estoqueTexto(x).alerta ? 'text-amber-700 dark:text-amber-300' : 'text-muted-foreground'">{{ estoqueTexto(x).texto }}</div>
+                    <div v-if="CONDICOES_COM_PREJUIZO.includes(x.condicao_produto || '')" class="text-[11px] text-muted-foreground">
+                      leva junto o prejuízo {{ x.condicao_produto }} que o DaVinci lançou na tela Reembolso ({{ x.condicao_produto === 'Manutenção' ? 'se o valor ainda for só o débito do conserto e ninguém conferiu' : 'se ninguém lançou reembolso, conferiu, anotou protocolo ou observação' }})
+                    </div>
+                    <div v-if="x.manutencao && x.condicao_produto !== 'Manutenção'" class="text-[11px] text-muted-foreground">
+                      leva junto o débito do conserto (Manutenção) que o DaVinci lançou para esta linha, se ninguém mexeu nele
+                    </div>
+                  </div>
+                </label>
+              </template>
+            </div>
+          </div>
+        </template>
+      </SelecaoLoteBarra>
     </div>
+    <!-- M-564: o fim da exclusão — "5 excluídos" ou os recusados com o motivo (seguem marcados). -->
+    <SelecaoLoteResultado :selecao="selecao" />
 
     <!-- resumo (18/09): total do servidor + grupos da coluna Status na página carregada; clicar filtra -->
     <div v-if="tab === 'chamados'" class="grid grid-cols-2 gap-2" :class="resumoGrupos.length > 4 ? 'lg:grid-cols-6' : 'lg:grid-cols-5'">
@@ -2347,20 +2525,22 @@ async function confirmarExcluir() {
         <!-- 10 linhas de 40px + o cabeçalho: o painel de meses fica à vista; o resto rola aqui dentro. -->
         <div class="max-h-[448px] overflow-auto focus:outline-none" tabindex="0">
           <!-- 09/11 (Vinicius): Equipe logo depois da Data; a Observação saiu da tabela (ficava
-               esmagada) e mora só no Raio-X. min-w = colunas fixas ÷ (1 − soma das %). -->
-          <table class="w-full min-w-[1393px] table-fixed border-collapse text-[11.5px]">
+               esmagada) e mora só no Raio-X. min-w = colunas fixas ÷ (1 − soma das %).
+               M-564: a caixinha de seleção na frente (32px); a linha abre o Raio-X, a caixinha não. -->
+          <table class="w-full min-w-[1439px] table-fixed border-collapse text-[11.5px]">
             <colgroup>
-              <col class="w-[48px]"><col class="w-[68px]"><col class="w-[60px]"><col class="w-[146px]"><col class="w-[96px]"><col class="w-[17.5%]">
+              <col class="w-8" data-coluna="selecao"><col class="w-[48px]"><col class="w-[68px]"><col class="w-[60px]"><col class="w-[146px]"><col class="w-[96px]"><col class="w-[17.5%]">
               <col class="w-[70px]"><col class="w-[104px]"><col class="w-[46px]"><col class="w-[130px]"><col class="w-[12%]">
               <col class="w-[214px]">
             </colgroup>
             <thead class="sticky top-0 z-10 bg-muted text-[10px] uppercase tracking-wide text-muted-foreground">
               <tr>
-                <th class="border-b px-1.5 py-1 text-center font-semibold" colspan="6">Identificação</th>
+                <th class="border-b px-1.5 py-1 text-center font-semibold" colspan="7">Identificação</th>
                 <th class="border-b border-l border-l-slate-300 px-1.5 py-1 text-center font-semibold dark:border-l-slate-600" colspan="5">Chamado</th>
                 <th class="sticky right-0 border-b border-l border-l-slate-300 bg-muted px-1.5 py-1 text-center font-semibold dark:border-l-slate-600">Hoje</th>
               </tr>
               <tr>
+                <th class="border-b px-1.5 py-1" aria-label="Seleção" data-coluna="selecao"></th>
                 <th class="border-b px-1.5 py-1 text-center font-semibold">Data</th>
                 <th class="border-b px-1.5 py-1 text-center font-semibold" title="Equipe de vendas da conta do pedido (Contas › Equipe)">Equipe</th>
                 <th class="border-b px-1.5 py-1 text-center font-semibold">Pedido</th>
@@ -2377,13 +2557,13 @@ async function confirmarExcluir() {
             </thead>
             <tbody>
               <tr v-if="loading && !items.length">
-                <td colspan="12" class="py-8 text-center text-muted-foreground">
+                <td colspan="13" class="py-8 text-center text-muted-foreground">
                   <Loader2 class="size-4 inline animate-spin mr-1.5" />
                   carregando…
                 </td>
               </tr>
               <tr v-else-if="!visiveis.length">
-                <td colspan="12" class="py-8 text-center text-muted-foreground">{{ items.length ? 'nenhum chamado com esse filtro nesta página' : 'sem chamados' }}</td>
+                <td colspan="13" class="py-8 text-center text-muted-foreground">{{ items.length ? 'nenhum chamado com esse filtro nesta página' : 'sem chamados' }}</td>
               </tr>
               <tr
                 v-for="row in visiveis"
@@ -2393,6 +2573,9 @@ async function confirmarExcluir() {
                 :class="[row.id === raioId ? 'bg-blue-50 shadow-[inset_3px_0_0_hsl(var(--primary))] dark:bg-blue-950/30' : '', row.resolvido ? 'opacity-60' : '']"
                 @click="abrirRaio(row)"
               >
+                <td class="px-1.5 text-center" data-coluna="selecao" @click.stop>
+                  <SelecaoLoteCaixa :selecao="selecao" :item="row" />
+                </td>
                 <td class="px-1.5 text-center text-muted-foreground" :title="fmtDate(row.data)">{{ fmtDate(row.data).slice(0, 5) }}</td>
                 <td class="truncate px-1.5 text-center" :title="row.equipes?.length ? row.equipes.join(' · ') : 'sem equipe: a conta do pedido não tem equipe em Contas'">{{ row.equipes?.length ? row.equipes.join(' · ') : '—' }}</td>
                 <td class="px-1.5 text-center font-mono font-bold">{{ row.pedido_bling || '—' }}</td>
@@ -2434,7 +2617,6 @@ async function confirmarExcluir() {
           v-if="raioRow"
           :row="raioRow"
           :can-edit="canEdit"
-          :can-delete="canDelete"
           :pode-encerrar="podeEncerrar"
           :busy="busy.has(raioRow.id)"
           :origem="origemLabel(raioRow.origem)"
@@ -2454,7 +2636,6 @@ async function confirmarExcluir() {
           @aplicar-bling="aplicarStatusBling(raioRow)"
           @resolver="openResolver(raioRow)"
           @reabrir="reabrir(raioRow)"
-          @excluir="openExcluir(raioRow)"
         />
         <template v-else-if="mostrar === 'abertos'">
           <div class="flex min-w-0 flex-col rounded-md border bg-card">
@@ -2918,11 +3099,8 @@ async function confirmarExcluir() {
                 <CheckCircle2 class="size-4 mr-1.5" />
                 Resolver
               </Button>
-              <!-- 21/09 (Vinicius): lixeira ao lado do resolver — abre a janela de exclusão
-                   (chamado + lançamentos de devolução do pedido + nova situação no Bling). -->
-              <Button v-if="canDelete" size="sm" variant="outline" class="px-2 text-red-500 hover:bg-red-500/10 hover:text-red-600" :disabled="busy.has(hist.row.id)" title="excluir chamado e lançamentos" @click="openExcluir(hist.row)">
-                <Trash2 class="size-4" />
-              </Button>
+              <!-- M-564 (06/12/2026): a lixeira do chamado saiu daqui (e do Raio-X) — excluir é
+                   pela caixinha da linha e a lixeira da barra, com a mesma janela. -->
               <Button size="sm" :disabled="!canEdit || hist.sending || !hist.texto.trim()" @click="enviarReplica">
                 <Loader2 v-if="hist.sending" class="size-4 mr-1.5 animate-spin" />
                 <Send v-else class="size-4 mr-1.5" />
@@ -3138,97 +3316,6 @@ async function confirmarExcluir() {
             <Loader2 v-if="resolver.saving" class="size-4 mr-1.5 animate-spin" />
             <CheckCircle2 v-else class="size-4 mr-1.5" />
             Resolver
-          </Button>
-        </div>
-      </div>
-    </div>
-
-    <!-- modal: excluir chamado (21/09, Vinicius): a lixeira da lista e a do histórico
-         abrem esta janela (z-[60], por cima do histórico). Mesmo visual e mesma
-         validação de situação do resolver; os lançamentos de devolução do pedido
-         entram por caixinha, e o texto embaixo diz o que acontece com o estoque. -->
-    <div v-if="excluir.open && excluir.row" class="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4" @click.self="closeExcluir">
-      <div class="chamado-dialog w-full max-w-lg rounded-lg border bg-background shadow-xl">
-        <div class="flex items-start justify-between gap-3 border-b px-4 py-3">
-          <div>
-            <div class="text-sm font-semibold inline-flex items-center gap-1.5">
-              <Trash2 class="size-4 text-red-500" />
-              Excluir chamado · pedido {{ excluir.row.pedido_bling || excluir.row.pedido_marketplace }}
-            </div>
-            <div class="text-xs text-muted-foreground">
-              Chamado {{ excluir.row.chamado || '(sem nº)' }} · {{ nomePlataforma(excluir.row.plataforma).toUpperCase() }} {{ excluir.row.conta || '' }}
-            </div>
-          </div>
-          <button type="button" class="rounded p-1 hover:bg-muted" @click="closeExcluir"><X class="size-4" /></button>
-        </div>
-        <div class="space-y-3 px-4 py-3 text-sm">
-          <p class="text-muted-foreground">O chamado e o histórico dele somem da aba. Esta ação não pode ser desfeita.</p>
-          <div v-if="excluir.preview?.abertura_enviada" class="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-xs text-amber-700 dark:text-amber-300">
-            A disputa/revisão já foi aberta {{ plataformaNa(excluir.preview.plataforma || excluir.row.plataforma) }} — excluir aqui não cancela lá; feche na plataforma também.
-          </div>
-          <template v-if="excluirExigeSituacao">
-            <div class="text-xs">
-              <span class="text-muted-foreground">Situação atual no Bling:</span>
-              <b class="ml-1">{{ excluirSituacaoAtual }}</b>
-            </div>
-            <label class="block space-y-1">
-              <span class="text-xs font-medium">Nova situação no Bling <span class="text-red-500">*</span></span>
-              <select v-model="excluir.situacao" class="h-9 w-full rounded-md border bg-background px-2 text-sm" :class="excluirSituacaoOk ? '' : 'ring-1 ring-red-500/60'">
-                <option value="" disabled>escolha…</option>
-                <template v-if="opcoesFechamento(excluir.row).length">
-                  <option v-for="s in opcoesFechamento(excluir.row)" :key="s" :value="s">{{ s }}</option>
-                  <option disabled>──────</option>
-                </template>
-                <option v-for="s in situacoes.filter((x) => !opcoesFechamento(excluir.row!).includes(x))" :key="s" :value="s">{{ s }}</option>
-              </select>
-            </label>
-          </template>
-          <div v-else class="text-[11px] text-muted-foreground">Sem pedido Bling — nada a trocar no Bling.</div>
-          <div class="space-y-1.5">
-            <div class="text-xs font-medium">
-              Lançamentos de devolução deste pedido
-              <span v-if="excluir.preview && !excluirPodeLancamentos" class="font-normal text-amber-700 dark:text-amber-300">— sem permissão pra excluir lançamentos</span>
-            </div>
-            <div v-if="excluir.loading" class="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
-              <Loader2 class="size-3.5 animate-spin" /> carregando…
-            </div>
-            <div v-else-if="!excluir.preview" class="text-[11px] text-muted-foreground">não deu pra carregar os lançamentos deste pedido</div>
-            <div v-else-if="!excluir.preview.lancamentos.length" class="text-[11px] text-muted-foreground">nenhum lançamento de devolução neste pedido</div>
-            <div v-else class="max-h-60 space-y-1 overflow-auto">
-              <label
-                v-for="l in excluir.preview.lancamentos"
-                :key="l.id"
-                class="flex items-start gap-2 rounded border px-2 py-1.5"
-                :class="excluirPodeLancamentos && !excluir.saving ? 'cursor-pointer hover:bg-muted/40' : 'cursor-default opacity-60'"
-              >
-                <input
-                  type="checkbox"
-                  class="mt-0.5 size-3.5 shrink-0 accent-primary"
-                  :checked="excluir.selecionados.has(l.id)"
-                  :disabled="!excluirPodeLancamentos || excluir.saving"
-                  @change="toggleLancamento(l.id)"
-                />
-                <div class="min-w-0 space-y-0.5">
-                  <div class="text-xs">{{ lancamentoTexto(l) }}</div>
-                  <div class="text-[11px]" :class="estoqueTexto(l).alerta ? 'text-amber-700 dark:text-amber-300' : 'text-muted-foreground'">{{ estoqueTexto(l).texto }}</div>
-                  <div v-if="CONDICOES_COM_PREJUIZO.includes(l.condicao_produto || '')" class="text-[11px] text-muted-foreground">
-                    leva junto o prejuízo {{ l.condicao_produto }} que o DaVinci lançou na tela Reembolso ({{ l.condicao_produto === 'Manutenção' ? 'se o valor ainda for só o débito do conserto e ninguém conferiu' : 'se ninguém lançou reembolso, conferiu, anotou protocolo ou observação' }})
-                  </div>
-                  <div v-if="l.manutencao && l.condicao_produto !== 'Manutenção'" class="text-[11px] text-muted-foreground">
-                    leva junto o débito do conserto (Manutenção) que o DaVinci lançou para esta linha, se ninguém mexeu nele
-                  </div>
-                </div>
-              </label>
-            </div>
-          </div>
-          <div v-if="excluir.erro" class="text-xs text-red-500">{{ excluir.erro }}</div>
-        </div>
-        <div class="flex items-center justify-end gap-2 border-t px-4 py-3">
-          <Button size="sm" variant="ghost" @click="closeExcluir">Cancelar</Button>
-          <Button size="sm" variant="destructive" :disabled="!canDelete || excluir.loading || excluir.saving || !excluirSituacaoOk" @click="confirmarExcluir">
-            <Loader2 v-if="excluir.saving" class="size-4 mr-1.5 animate-spin" />
-            <Trash2 v-else class="size-4 mr-1.5" />
-            Excluir
           </Button>
         </div>
       </div>

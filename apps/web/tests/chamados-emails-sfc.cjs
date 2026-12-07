@@ -45,18 +45,20 @@ function requerer(nome) {
   if (nome === 'vue') return VueSemInstancia
   if (nome === 'lucide-vue-next') return new Proxy({}, { get: () => icone })
   if (nome === 'reka-ui') return new Proxy({}, { get: () => casca })
-  if (nome.startsWith('~/lib/')) {
+  const m = /^~\/(lib|composables)\/(.+)$/.exec(nome)
+  if (m) {
     const mod = { exports: {} }
-    new Function('require', 'module', 'exports', transpile(ler(`../lib/${nome.slice(6)}.ts`)))(require, mod, mod.exports)
+    new Function('require', 'module', 'exports', transpile(ler(`../${m[1]}/${m[2]}.ts`)))(requerer, mod, mod.exports)
     return mod.exports
   }
   return require(nome)
 }
-const AUTO = ['ref', 'computed', 'reactive', 'watch', 'nextTick', 'useApi', 'useToasts', 'useAuthStore', 'useCan', 'useRoute']
+const AUTO = ['ref', 'computed', 'reactive', 'watch', 'nextTick', 'onBeforeUnmount', 'useApi', 'useToasts', 'useAuthStore', 'useCan', 'useRoute']
 async function montar(g) {
   const mod = { exports: {} }
   const valores = {
     ref: Vue.ref, computed: Vue.computed, reactive: Vue.reactive, watch: Vue.watch, nextTick: Vue.nextTick,
+    onBeforeUnmount: () => {}, // fora de um componente (o setup roda solto aqui)
     useApi: () => ({ api: g.api }),
     useToasts: () => ({ success() {}, error() {}, info() {}, warning() {} }),
     useAuthStore: () => ({ user: g.user }),
