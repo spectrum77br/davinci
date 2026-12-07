@@ -464,6 +464,11 @@ const deletes = (w, base) => w.chamadas.filter(([m, u]) => m === 'DELETE' && u.s
     L.linha('m1').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     await esperar()
     assert.equal(tituloCampo()?.value, 'Resposta real m1')
+    // Como o lápis de antes: com a edição aberta e sem mexer, outra linha abre direto (sem
+    // pergunta; o confirm() inesperado quebraria o teste).
+    await t.clicar(L.linha('m3').querySelector('.text-sm.font-medium'))
+    assert.equal(tituloCampo()?.value, 'Resposta real m3', 'sem mexer: troca direto')
+    assert.deepEqual(w.confirms, [])
     await t.clicar([...t.$$('button')].find((b) => texto(b) === 'cancelar'))
     // Com o formulário aberto e escrito, clicar em outra linha pergunta antes de largar.
     await t.clicar('[data-acao="incluir"]')

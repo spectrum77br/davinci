@@ -148,13 +148,19 @@ function equipeDaNova(): string {
   if (e && !e.todas && e.minhas.length) return String(e.minhas[0])
   return /^\d+$/.test(filtroEquipe.value) ? filtroEquipe.value : ''
 }
+// O formulário como abriu (a nova vazia ou a resposta da linha): clicar em outra linha só
+// pergunta antes de largar se a pessoa mexeu nele (M-563).
+let formComoAbriu = ''
+const retratoDoForm = () => JSON.stringify(form)
 function abrirNova() {
   Object.assign(form, vazio(), { ordem: (modelos.value.reduce((mx, m) => Math.max(mx, m.ordem ?? 0), 0) || 0) + 10, equipe: equipeDaNova() })
   formAberto.value = true
+  formComoAbriu = retratoDoForm()
 }
 function abrirEdicao(m: Modelo) {
   Object.assign(form, { id: m.id, titulo: m.titulo, texto: m.texto, plataforma: m.plataforma || '', canal: m.canal || '', ativo: m.ativo, ordem: m.ordem ?? 0, equipe: m.equipe == null ? '' : String(m.equipe) })
   formAberto.value = true
+  formComoAbriu = retratoDoForm()
 }
 // As opções do campo "Equipe": o admin escolhe; quem é de equipe fica com a dele.
 const opcoesEquipe = computed(() => {
@@ -295,13 +301,13 @@ function atualizar() {
   selecao.limpar()
   void carregar()
 }
-// Clicar na linha = o lápis de antes (só onde a pessoa mexe). A linha inteira é mais fácil de
-// clicar sem querer que o lápis: com o formulário aberto e escrito (outra resposta ou uma nova),
-// pergunta antes de largar o que está nele.
+// Clicar na linha = o lápis de antes (só onde a pessoa mexe): abre a edição direto. A linha
+// inteira é mais fácil de clicar sem querer que o lápis: se a pessoa mexeu no formulário aberto
+// (outra resposta ou uma nova), pergunta antes de largar o que escreveu.
 function abrirLinha(m: Modelo) {
   if (!podeMexer(m) || (formAberto.value && form.id === m.id)) return
-  const escrito = formAberto.value && !!(form.titulo.trim() || form.texto.trim())
-  if (escrito && !confirm('Largar o que está no formulário para editar esta resposta?')) return
+  const mexido = formAberto.value && retratoDoForm() !== formComoAbriu
+  if (mexido && !confirm('Largar o que está no formulário para editar esta resposta?')) return
   abrirEdicao(m)
 }
 
