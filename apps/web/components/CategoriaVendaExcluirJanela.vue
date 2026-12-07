@@ -126,9 +126,10 @@ const textosDestino = computed<string[]>(() => {
 })
 
 // a) a confirmação de hoje de cada uma que sai (as sem uso; as em uso só com o destino): os
-// avisos do servidor e, na do meio, as colunas que andam e a margem/frete que somem.
+// avisos do servidor e, na do meio, as colunas que andam e a margem/frete que somem. A em uso
+// também tem o aviso de hoje do nome reservado: aparece quando ela sai (com o destino).
 const saem = computed(() => (destino.value ? conferidas.value : semUso.value))
-const avisos = computed<string[]>(() => semUso.value.flatMap((x) => x.d.avisos ?? []))
+const avisos = computed<string[]>(() => saem.value.flatMap((x) => x.d.avisos ?? []))
 // Por centro: as que ficam e andam (as que também saem não andam); com uma só saindo do centro, a
 // frase de hoje ("anda uma posição"); com várias, cada coluna anda tantas posições quantas saem
 // antes dela, então a frase não diz quantas.
@@ -170,7 +171,7 @@ const textosColunas = computed<string[]>(() => {
 
 <template>
   <div class="space-y-2" data-janela-categoria-venda>
-    <!-- a) os avisos de hoje das sem uso (âmbar, como a confirmação de hoje). -->
+    <!-- a) os avisos de hoje das que saem (âmbar, como a confirmação de hoje). -->
     <ul
       v-if="avisos.length"
       class="max-h-32 overflow-y-auto space-y-1 text-xs text-amber-800 dark:text-amber-300"

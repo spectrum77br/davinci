@@ -138,7 +138,7 @@ function servidor({ role = 'admin' } = {}) {
       contas: 0,
       produtos_tela_produtos: 0,
       mensagem: c.produtos ? `“${c.nome}” (${centroNome(c.centro)}) está em uso: ${qtd(c.produtos)} da Tabela de Preços.` : null,
-      avisos: [],
+      avisos: c.avisos ?? [],
       // as que vêm depois andam uma posição na aba Contas; 2 contas no centro
       sobem: lista.slice(i + 1).map((x) => x.nome),
       contas_centro: 2,
@@ -186,6 +186,7 @@ function servidor({ role = 'admin' } = {}) {
         const agora = c.produtos ? qtd(c.produtos) : 'sem uso'
         const confirmado = b.confirmados.includes(id)
         if (confirmado && b.vistos[id] !== agora) { recusados.push({ id, motivo: `O uso mudou desde a conferência (agora: ${agora}). Abra a janela de novo.` }); continue }
+        if (!c.produtos && !confirmado) { recusados.push({ id, motivo: 'Confira antes de excluir: abra a janela de novo.' }); continue }
         if (!c.produtos) { cats.splice(cats.indexOf(c), 1); excluidos.push(id); continue }
         if (!b.destino_id) { recusados.push({ id, motivo: `em uso: ${agora}` }); continue }
         if (b.ids.includes(b.destino_id)) { recusados.push({ id, motivo: 'O destino escolhido também está marcado para sair: nada foi transferido.' }); continue }
@@ -507,6 +508,26 @@ async function incluir(t, centro, nome) {
     assert.deepEqual([...t.$('[data-lista-recusados]').querySelectorAll('li')].map(texto), ['Celular › teste D2: O uso mudou desde a conferência (agora: 3 produtos). Abra a janela de novo.'])
     assert.deepEqual(t.marcadas(), ['teste D2'])
     assert.ok(srv.porNome('teste D2'), 'não saiu')
+    t.fechar()
+  }
+
+  // Revisão: a em uso com nome reservado tem o aviso de hoje ("não dá para criar de novo"): com
+  // "Não transferir" ela não sai e o aviso não aparece; com o destino ela sai e o aviso aparece,
+  // como na lixeira de hoje. A sem uso cuja conferência falhou não sai (o servidor recusa).
+  {
+    const srv = servidor()
+    const reservado = '“teste R” é um nome reservado: depois de excluída, não dá para criar de novo pela tela.'
+    const R = srv.novo('r-cel', 'teste R', { produtos: 2, avisos: [reservado] })
+    const E = srv.novo('r-cel', 'teste E')
+    const t = await montar({ srv })
+    await t.clicar(t.caixa('teste R'))
+    await t.clicar('[data-acao="excluir-selecionados"]')
+    assert.equal(t.naJanela('[data-aviso="avisos"]'), null, '"Não transferir": a em uso não sai, sem o aviso')
+    await t.escolher(E.id)
+    assert.deepEqual([...t.naJanela('[data-aviso="avisos"]').querySelectorAll('li')].map(texto), [reservado])
+    await t.escolher('')
+    assert.equal(t.naJanela('[data-aviso="avisos"]'), null)
+    await t.clicar(t.naJanela('[data-acao="cancelar-selecao"]'))
     t.fechar()
   }
 
