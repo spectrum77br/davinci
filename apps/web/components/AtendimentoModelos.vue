@@ -295,9 +295,14 @@ function atualizar() {
   selecao.limpar()
   void carregar()
 }
-// Clicar na linha = o lápis de antes (só onde a pessoa mexe).
+// Clicar na linha = o lápis de antes (só onde a pessoa mexe). A linha inteira é mais fácil de
+// clicar sem querer que o lápis: com o formulário aberto e escrito (outra resposta ou uma nova),
+// pergunta antes de largar o que está nele.
 function abrirLinha(m: Modelo) {
-  if (podeMexer(m)) abrirEdicao(m)
+  if (!podeMexer(m) || (formAberto.value && form.id === m.id)) return
+  const escrito = formAberto.value && !!(form.titulo.trim() || form.texto.trim())
+  if (escrito && !confirm('Largar o que está no formulário para editar esta resposta?')) return
+  abrirEdicao(m)
 }
 
 // "{rastreio}" — escrito no script porque "}}" dentro de {{ }} fecha a

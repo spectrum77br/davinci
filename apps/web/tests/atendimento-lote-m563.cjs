@@ -17,7 +17,8 @@
 //      segurança;
 //  (c) Cancelar não apaga nada; (d) sem marcadas, lixeira desligada; "×" limpa;
 //  (e) busca "TESTE padrão": "Selecionar todos" marca só as 2; apagar a busca limpa;
-//  (f) a linha abre a edição; a caixinha, o ativar/desativar e o desativar na equipe não;
+//  (f) a linha abre a edição; a caixinha, o ativar/desativar e o desativar na equipe não (com
+//      outro formulário aberto e escrito, pergunta antes de largar);
 //  (g) sem lixeira e lápis nas linhas; "nova resposta"/"nova regra" sumiram; Fatos sem caixinha.
 // E a exclusão de várias: válidas + recusadas (a recusada segue marcada, com a identificação e o
 // motivo), sem rede, o limite de 1.000 e sem permissão (caixinhas e lixeira desligadas, "Sem
@@ -28,13 +29,17 @@ const path = require('node:path')
 // O DOM antes do Vue (o runtime-dom guarda o `document` ao carregar).
 const { JSDOM } = require('jsdom')
 const { window } = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/atendimento' })
-for (const nome of ['window', 'document', 'navigator', 'Element', 'HTMLElement', 'SVGElement', 'Node', 'Text', 'Comment', 'Event', 'MouseEvent', 'KeyboardEvent', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame']) {
+for (const nome of ['window', 'document', 'navigator', 'Element', 'HTMLElement', 'SVGElement', 'Node', 'Document', 'ShadowRoot', 'Text', 'Comment', 'Event', 'MouseEvent', 'KeyboardEvent', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame']) {
   if (window[nome] !== undefined) globalThis[nome] = nome === 'window' ? window : window[nome]
 }
 window.HTMLElement.prototype.scrollIntoView = function () {}
 window.matchMedia = () => ({ matches: true })
-globalThis.confirm = () => {
-  throw new Error('a tela não pergunta mais pelo confirm() do navegador')
+// O confirm() do navegador: a exclusão não pergunta mais por ele (a janela da peça pergunta); só
+// o "largar o formulário aberto" ao clicar em outra linha. Cada montagem diz a resposta.
+globalThis.confirm = (msg) => {
+  G.confirms.push(msg)
+  if (G.confirmar === undefined) throw new Error(`confirm() inesperado: ${msg}`)
+  return G.confirmar
 }
 const ts = require('typescript')
 const Vue = require('vue')
@@ -123,6 +128,8 @@ const modelo = (id, o = {}) => ({
 function mundoModelos({ n = 55, deEquipe = false, lista = null, recusar = {}, rede = [] } = {}) {
   const w = {
     toasts: [],
+    confirms: [],
+    confirmar: undefined,
     chamadas: [], // [método, url, corpo]
     modelos: lista ?? Array.from({ length: n }, (_, i) => modelo(`m${i + 1}`, { ordem: (i + 1) * 10 })),
     equipes: deEquipe ? { equipes: EQUIPES, minhas: [101], todas: false } : { equipes: EQUIPES, minhas: [], todas: true },
@@ -194,6 +201,8 @@ function regrasReais() {
 function mundoManual({ recusar = {}, rede = [] } = {}) {
   const w = {
     toasts: [],
+    confirms: [],
+    confirmar: undefined,
     chamadas: [],
     regras: regrasReais(),
     recusar,
@@ -328,7 +337,7 @@ const deletes = (w, base) => w.chamadas.filter(([m, u]) => m === 'DELETE' && u.s
   {
     const tm = semComentarios(fonteModelos.slice(fonteModelos.indexOf('<template>')))
     assert.doesNotMatch(tm, /nova resposta|Pencil|Trash2|apagar\(m\)|title="editar"|title="apagar"/, 'lápis, lixeira e "nova resposta" saíram')
-    assert.doesNotMatch(fonteModelos, /confirm\(/, 'sem o confirm() do navegador')
+    assert.doesNotMatch(fonteModelos + fonteManual, /Apagar a resposta pronta|Apagar a regra\?/, 'a exclusão não pergunta mais pelo confirm() do navegador')
     const tr = semComentarios(fonteManual.slice(fonteManual.indexOf('<template>')))
     assert.doesNotMatch(tr, /> nova regra|Trash2|apagar\(r\)|aria-label="editar a regra"|aria-label="apagar a regra"/, 'lápis, lixeira e "nova regra" saíram')
     assert.match(tr, /:title="`nova regra em \$\{g\.titulo\}`" @click="abrirNova\(g\.assunto\)"/, 'o "+ regra" do assunto ficou')
@@ -456,6 +465,24 @@ const deletes = (w, base) => w.chamadas.filter(([m, u]) => m === 'DELETE' && u.s
     await esperar()
     assert.equal(tituloCampo()?.value, 'Resposta real m1')
     await t.clicar([...t.$$('button')].find((b) => texto(b) === 'cancelar'))
+    // Com o formulário aberto e escrito, clicar em outra linha pergunta antes de largar.
+    await t.clicar('[data-acao="incluir"]')
+    await t.digitar(tituloCampo(), 'TESTE padrão rascunho')
+    w.confirmar = false
+    await t.clicar(L.linha('m2').querySelector('.text-sm.font-medium'))
+    assert.deepEqual(w.confirms, ['Largar o que está no formulário para editar esta resposta?'])
+    assert.equal(tituloCampo().value, 'TESTE padrão rascunho', 'não: o rascunho fica')
+    w.confirmar = true
+    await t.clicar(L.linha('m2').querySelector('.text-sm.font-medium'))
+    assert.equal(tituloCampo().value, 'Resposta real m2', 'sim: abre a edição da linha')
+    // A linha da resposta em edição não recomeça a edição (nem pergunta).
+    await t.digitar(tituloCampo(), 'Resposta real m2 mudada')
+    await t.clicar(L.linha('m2').querySelector('.text-sm.font-medium'))
+    assert.equal(tituloCampo().value, 'Resposta real m2 mudada')
+    assert.equal(w.confirms.length, 2)
+    w.confirmar = undefined
+    await t.clicar([...t.$$('button')].find((b) => texto(b) === 'cancelar'))
+    assert.equal(w.chamadas.filter(([m]) => m === 'POST' || m === 'PATCH').length, 0, 'nada gravado')
     // A caixinha só marca.
     await L.marcar('m3')
     assert.equal(tituloCampo(), null, 'a caixinha não abre a edição')
@@ -710,6 +737,19 @@ const deletes = (w, base) => w.chamadas.filter(([m, u]) => m === 'DELETE' && u.s
     await esperar()
     assert.equal(L.linha('r9').querySelector('[data-linha-regra]'), null, 'Enter abre a edição')
     await t.clicar([...L.linha('r9').querySelectorAll('button')].find((b) => texto(b) === 'cancelar'))
+    // Com outra regra em edição, clicar nesta pergunta antes (a pergunta do "editar a outra").
+    await t.clicar(L.linha('r8').querySelector('[data-quando]'))
+    w.confirmar = false
+    await t.clicar(L.linha('r12').querySelector('[data-quando]'))
+    assert.deepEqual(w.confirms, ['Largar a edição desta regra para editar a outra?'])
+    assert.equal(L.linha('r8').querySelector('[data-linha-regra]'), null, 'não: a r8 segue em edição')
+    assert.ok(L.linha('r12').querySelector('[data-linha-regra]'))
+    w.confirmar = true
+    await t.clicar(L.linha('r12').querySelector('[data-quando]'))
+    assert.ok(L.linha('r8').querySelector('[data-linha-regra]'))
+    assert.equal(L.linha('r12').querySelector('[data-linha-regra]'), null, 'sim: a r12 em edição')
+    w.confirmar = undefined
+    await t.clicar([...L.linha('r12').querySelectorAll('button')].find((b) => texto(b) === 'cancelar'))
     // A caixinha só marca; o desativar só desativa.
     await L.marcar('r10')
     assert.ok(L.linha('r10').querySelector('[data-linha-regra]'), 'a caixinha não abre a edição')

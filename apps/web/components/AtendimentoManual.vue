@@ -737,9 +737,12 @@ function atualizar() {
   selecao.limpar()
   void carregar()
 }
-// Clicar na regra = o lápis de antes (só quem edita).
+// Clicar na regra = o lápis de antes (só quem edita). A regra inteira é mais fácil de clicar sem
+// querer que o lápis: com outra em edição, pergunta antes (a mesma pergunta do "editar a outra").
 function abrirLinha(r: Regra) {
-  if (props.canEdit) editar(r)
+  if (!props.canEdit) return
+  if (editando.value && editando.value !== r.id && !confirm('Largar a edição desta regra para editar a outra?')) return
+  editar(r)
 }
 </script>
 
