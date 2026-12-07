@@ -520,9 +520,12 @@ function montar({ excluir = {}, extras = [], relida = null, comCampo = false, ca
     await t.clicar('[data-acao="excluir-selecionados"]')
     assert.deepEqual([...janela().querySelectorAll('[data-lista-selecao] li')].map(texto), ['Azul — sem uso', 'Verde — fixo, não pode sair', 'Vermelho — em uso em 2 produtos'])
     await t.clicar(naJanela('[data-acao="confirmar-selecao"]'))
+    // O Verde só mostrou o motivo da recusa da conferência: não vale como confirmado.
     assert.deepEqual(corpos, [
       ['/api/cores/excluir-varios', 'POST', { destino: null, ids: ['1', '2', '3'], so_conferir: true }],
-      ['/api/cores/excluir-varios', 'POST', { destino: null, ids: ['1', '2', '3'], confirmados: ['1', '2', '3'] }],
+      ['/api/cores/excluir-varios', 'POST', {
+        destino: null, ids: ['1', '2', '3'], confirmados: ['1', '3'], vistos: { 1: 'sem uso', 3: 'em uso em 2 produtos' },
+      }],
     ])
     assert.deepEqual(t.marcadas(), ['Verde', 'Vermelho'])
     t.fechar()
@@ -661,5 +664,81 @@ function montar({ excluir = {}, extras = [], relida = null, comCampo = false, ca
     s.fechar()
   }
 
+  // Revisão: a consulta que FALHOU mostra o motivo mas não confirma o item (nem no item por item,
+  // nem na rota de lote); só o detalhe de verdade confirma.
+  {
+    const vistos = []
+    const consulta = sel.detalheItemPorItem((c) => c.id, async (c) => {
+      if (c.id === 2) throw new Error('rede')
+      return c.id === 1 ? 'em uso em 3 produtos' : { texto: 'sem uso', produtos: 0 }
+    })
+    const t = montar({ excluir: { detalhe: consulta, umPorUm: async (c, ctx) => { vistos.push([c.id, ctx.detalheVisto]) } } })
+    await esperar()
+    await t.clicar('[data-acao="selecionar-todos"]')
+    await t.clicar('[data-acao="excluir-selecionados"]')
+    assert.deepEqual([...janela().querySelectorAll('[data-lista-selecao] li')].map(texto),
+      ['Azul — em uso em 3 produtos', `Verde — ${sel.MOTIVO_FALHA_LOTE}`, 'Vermelho — sem uso'])
+    await t.clicar(naJanela('[data-acao="confirmar-selecao"]'))
+    assert.deepEqual(vistos, [[1, true], [2, false], [3, true]])
+    assert.equal(sel.detalheVistoLote(sel.detalheFalhouLote('x')), false)
+    assert.equal(sel.detalheVistoLote(''), false)
+    assert.equal(sel.detalheVistoLote({ produtos: 3 }), true)
+    t.fechar()
+  }
+  // Revisão: a rota que não conhece o "só conferir" (respondeu como exclusão) não liga o botão.
+  {
+    const api = async (_url, opts) => ({ excluidos: opts.body.ids, recusados: [] })
+    const rota = sel.rotaDeLote({ api, url: '/api/x/excluir-varios', idDe: (c) => c.id })
+    const t = montar({ excluir: { ...rota } })
+    await esperar()
+    await t.clicar(t.linha('Azul'))
+    await t.clicar('[data-acao="excluir-selecionados"]')
+    assert.equal(texto(naJanela('[data-aviso="detalhe-erro"] span')), sel.MOTIVO_SEM_CONFERIR)
+    assert.equal(naJanela('[data-acao="confirmar-selecao"]').disabled, true)
+    await t.clicar(naJanela('[data-acao="cancelar-selecao"]'))
+    t.fechar()
+  }
+  // Revisão: só a lista da chave da ação conta como feita; outra lista da resposta não tira
+  // ninguém da seleção.
+  {
+    const o = { idDe: (c) => c.id, nomeDe: (c) => c.nome }
+    const r = await sel.rodarAcaoLote({ chave: 'arquivar', rotulo: 'Arquivar', lote: async () => ({ pendentes: ['1', '2'], arquivados: [] }) }, CORES.slice(0, 2), o)
+    assert.deepEqual(r.feitos, [])
+    assert.deepEqual(r.recusados.map((x) => x.id), ['1', '2'])
+    const r2 = await sel.rodarAcaoLote({ chave: 'arquivar', rotulo: 'Arquivar', lote: async () => ({ avisos: ['1'], arquivados: ['2'] }) }, CORES.slice(0, 2), o)
+    assert.deepEqual(r2.feitos, ['2'])
+    // A chave da tela (`resposta`) e a do verbo trocado (Excluir com verbo 'removid': 'excluidos').
+    const r3 = await sel.rodarAcaoLote({ chave: 'mover', rotulo: 'Mover', resposta: 'movidos_para_e', lote: async () => ({ movidos_para_e: [1] }) }, CORES.slice(0, 1), o)
+    assert.deepEqual(r3.feitos, ['1'])
+    const r4 = await sel.rodarAcaoLote({ chave: 'excluir', rotulo: 'Excluir', verbo: 'removid', lote: async () => ({ excluidos: [1] }) }, CORES.slice(0, 1), o)
+    assert.deepEqual(r4.feitos, ['1'])
+    const r5 = await sel.rodarAcaoLote({ chave: 'desabilitar', rotulo: 'Desabilitar', lote: async () => ({ desabilitados: [1] }) }, CORES.slice(0, 1), o)
+    assert.deepEqual(r5.feitos, ['1'])
+  }
+  // Revisão: com a janela aberta, a seleção que muda (a volta do navegador troca a sub-aba e
+  // limpa; a releitura tira uma linha) muda a janela: nunca vai linha que deixou de ser marcada.
+  {
+    const lotes = []
+    const t = montar({ excluir: { lote: async (ids) => { lotes.push(ids); return { excluidos: ids } } } })
+    await esperar()
+    await t.clicar('[data-acao="selecionar-todos"]')
+    await t.clicar('[data-acao="excluir-selecionados"]')
+    assert.ok(janela())
+    t.filtro.value = 'quente' // limparAo, com a janela aberta
+    await esperar()
+    assert.equal(janela(), null, 'a seleção limpou: a janela fechou')
+    assert.deepEqual(lotes, [])
+    t.filtro.value = 'todas'
+    await esperar()
+    await t.clicar('[data-acao="selecionar-todos"]')
+    await t.clicar('[data-acao="excluir-selecionados"]')
+    t.lista.value = CORES.filter((c) => c.id !== 2).map((c) => ({ ...c })) // outra aba tirou o Verde
+    await esperar()
+    assert.deepEqual([...janela().querySelectorAll('[data-lista-selecao] li')].map(texto), ['Azul', 'Vermelho'])
+    assert.equal(naJanela('[data-texto="frase"]').textContent, 'Excluir as 2 cores marcadas?')
+    await t.clicar(naJanela('[data-acao="confirmar-selecao"]'))
+    assert.deepEqual(lotes, [['1', '3']], 'só o que continuou marcado e listado')
+    t.fechar()
+  }
   console.log('selecao-lote: ok')
 })().catch((e) => { console.error(e); process.exit(1) })

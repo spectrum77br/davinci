@@ -19,10 +19,13 @@
 //    fazer: `lote` (a rota de lote), `umPorUm` (sem rota de lote: a ação de hoje, item por item) ou
 //    `executar` (a tela faz tudo, ex. um pedido por grupo). `detalhe` (opcional, do servidor: "em
 //    uso em 3 produtos"): o botão só liga depois que ele chega. A confirmação extra por item de hoje
-//    só vai para o item cujo detalhe a janela mostrou (`confirmados` no lote; `detalheVisto` no item
-//    por item). `podeConfirmar`: a condição extra da tela (campo de confirmação, menu de destino);
+//    só vai para o item cujo detalhe a janela mostrou (`confirmados` + `vistos`, o texto mostrado, no
+//    lote; `detalheVisto` no item por item) — nunca para o item cuja consulta falhou (o motivo
+//    aparece, mas com `falhou`). `podeConfirmar`: a condição extra da tela (campo de confirmação,
+//    menu de destino); `resposta`: a chave dos que passaram, se não for a padrão;
 //  - `aoTerminar`: a releitura da lista depois da ação.
-// Nunca vai ao servidor linha que não esteja marcada e listada na janela; até 1.000 de uma vez
+// Nunca vai ao servidor linha que não esteja marcada e listada na janela (se a seleção perde uma
+// linha com a janela aberta, ela sai da janela; sem nenhuma, a janela fecha); até 1.000 de uma vez
 // (acima, a janela avisa e o botão não liga; chamada direta recusa todas sem chamar ninguém). Os que
 // passam saem da seleção; os recusados ficam marcados.
 import {
@@ -41,6 +44,8 @@ import {
 export const LIMITE_LOTE = 1000
 export const MOTIVO_LIMITE_LOTE = 'Mais de 1.000 de uma vez. Marque menos e tente de novo.'
 export const MOTIVO_FALHA_LOTE = 'Não deu para concluir agora. Tente de novo.'
+// A rota de lote que não conhece o "só conferir" (mesma frase do servidor, MOTIVO_SEM_CONFERENCIA).
+export const MOTIVO_SEM_CONFERIR = 'Esta tela não tem a conferência por item.'
 // As recusas que chegam só com o código (as permissões do servidor). Mesmas frases em
 // apps/api/app/services/excluir_varios.py (FRASES_CODIGO).
 export const FRASES_LOTE: Record<string, string> = {
@@ -57,7 +62,9 @@ export type IdLote = string | number
 export type RecusaLote = { id: string; nome: string; motivo: string }
 // O detalhe de um item: o texto que a janela mostra ao lado do nome, ou um objeto da tela (o texto
 // em `texto`; o resto, ex. o centro de custo e o número de produtos, para o conteúdo da janela).
-export type DetalheLote = string | ({ texto?: string | null } & Record<string, unknown>)
+// `falhou: true` = a consulta daquele item não deu (o texto é o motivo): a janela mostra, mas ele
+// NUNCA vale como a confirmação extra do item (não vai em `confirmados`).
+export type DetalheLote = string | ({ texto?: string | null; falhou?: boolean } & Record<string, unknown>)
 export type DetalhesLote = Record<string, DetalheLote>
 type ItemResposta = { id: IdLote; nome?: string | null; motivo?: string | null }
 // A resposta das rotas de lote (services/excluir_varios.py): os ids que passaram (`excluidos`,
@@ -74,7 +81,8 @@ export type RespostaLote = {
 export type FimLote = { feitos: string[]; recusados: RecusaLote[]; notas: RecusaLote[]; mensagem?: string }
 export type ContextoLote = {
   detalhes: DetalhesLote | null
-  confirmados: string[] // os ids marcados cujo detalhe a janela mostrou
+  confirmados: string[] // os ids marcados cujo detalhe a janela mostrou (sem os que falharam)
+  vistos: Record<string, string> // id confirmado → o texto do detalhe que a janela mostrou
   aoAndar: (feitas: number, total?: number) => void // o "N de M" (o `executar` conta como quiser)
 }
 export type AcaoLote<T> = {
@@ -85,6 +93,9 @@ export type AcaoLote<T> = {
   lista?: boolean // os nomes marcados embaixo da frase (padrão: sim; não, se a frase já os diz)
   botao?: string // o botão da janela (padrão: o rótulo)
   verbo?: string // a raiz do resultado: 'excluíd' → "2 excluídas" (padrão: do rótulo)
+  // A chave dos que passaram na resposta da rota (padrão: 'feitos', 'excluidos' ou o verbo sem
+  // acento + "os": 'arquivados', 'inativados'). Nenhuma outra lista conta como feita.
+  resposta?: string
   andando?: string // "Excluindo 2 de 5…" (padrão: do rótulo)
   icone?: unknown // o símbolo do botão extra (lucide), opcional
   pode?: MaybeRefOrGetter<boolean> // a permissão (padrão: pode)
@@ -159,6 +170,7 @@ export function erroLote(e: any): string {
     if (t) return String(t)
     if (d.code) return FRASES_LOTE[d.code] || String(d.code)
   }
+  if (e instanceof Error && e.message === MOTIVO_SEM_CONFERIR) return e.message
   if (typeof d === 'string' && d.trim()) return FRASES_LOTE[d] || d
   return MOTIVO_FALHA_LOTE
 }
@@ -170,13 +182,34 @@ export function detalheTextoLote(d: DetalheLote | null | undefined): string {
   return typeof d.texto === 'string' ? d.texto : ''
 }
 
+// O detalhe que a janela mostrou de verdade: um texto não vazio ou um objeto da tela, nunca o
+// motivo de uma consulta que falhou.
+export function detalheVistoLote(d: DetalheLote | null | undefined): boolean {
+  if (d == null) return false
+  if (typeof d === 'object') return d.falhou !== true
+  return d !== ''
+}
+
+// O detalhe de um item cuja consulta falhou (mostra o motivo; não confirma nada).
+export function detalheFalhouLote(motivo: string): DetalheLote {
+  return { texto: motivo, falhou: true }
+}
+
+const semAcento = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+// As chaves aceitas como "os que passaram", na ordem.
+function chavesFeitos(acao: { resposta?: string; verbo?: string; rotulo: string }): string[] {
+  const raiz = semAcento(acao.verbo ?? participioLote(acao.rotulo)).toLowerCase()
+  return [...new Set([acao.resposta, 'feitos', 'excluidos', raiz ? `${raiz}os` : ''].filter((k): k is string => !!k))]
+}
+
 // ---------------------------------------------------------------- a resposta do servidor
-// Só valem os ids que a janela mandou; quem não voltou em nenhuma lista conta como recusado.
-function lerResposta(r: RespostaLote, ids: string[], nomes: Map<string, string>): FimLote {
+// Só valem os ids que a janela mandou; quem não voltou em nenhuma lista conta como recusado. A
+// lista dos que passaram é só a da chave da ação (`chavesFeitos`): outra lista qualquer da resposta
+// ("pendentes", "avisos") nunca tira um item da seleção como se tivesse saído.
+function lerResposta(r: RespostaLote, ids: string[], nomes: Map<string, string>, chaves: string[]): FimLote {
   const pedidos = new Set(ids)
   const recusa = (id: string, motivo: string, nome?: string | null): RecusaLote => ({ id, nome: nomes.get(id) || nome || id, motivo })
-  const naoSao = new Set(['recusados', 'notas', 'detalhes', 'mensagem'])
-  const chave = ['feitos', 'excluidos'].find((k) => Array.isArray(r[k])) ?? Object.keys(r).find((k) => !naoSao.has(k) && Array.isArray(r[k]))
+  const chave = chaves.find((k) => Array.isArray(r[k]))
   const lista = (chave ? (r[chave] as IdLote[]) : []).map(String)
   const feitos = [...new Set(lista)].filter((id) => pedidos.has(id))
   const vistos = new Set(feitos)
@@ -215,17 +248,16 @@ export async function rodarAcaoLote<T>(
   if (ids.length > LIMITE_LOTE) return todosRecusados(MOTIVO_LIMITE_LOTE)
   if (!ids.length) return { feitos: [], recusados: [], notas: [] }
   const detalhes = o.detalhes ?? null
-  // O detalhe que a janela mostrou: um texto não vazio ou um objeto da tela.
-  const visto = (id: string) => {
-    const d = detalhes?.[id]
-    return d != null && (typeof d === 'object' || detalheTextoLote(d) !== '')
-  }
-  const ctx: ContextoLote = { detalhes, confirmados: ids.filter(visto), aoAndar: (n, total) => o.aoAndar?.(n, total) }
+  // O detalhe que a janela mostrou (o motivo de uma consulta que falhou não conta).
+  const visto = (id: string) => detalheVistoLote(detalhes?.[id])
+  const confirmados = ids.filter(visto)
+  const vistos = Object.fromEntries(confirmados.map((id) => [id, detalheTextoLote(detalhes?.[id])]))
+  const ctx: ContextoLote = { detalhes, confirmados, vistos, aoAndar: (n, total) => o.aoAndar?.(n, total) }
   if (acao.lote || acao.executar) {
     try {
       const r = (await (acao.lote ? acao.lote(ids, ctx) : acao.executar!(itens, ctx))) ?? {}
       o.aoAndar?.(ids.length)
-      return lerResposta(r, ids, nomes)
+      return lerResposta(r, ids, nomes, chavesFeitos(acao))
     } catch (e) {
       return todosRecusados(erroLote(e))
     }
@@ -253,25 +285,30 @@ type ApiLote = (url: string, opts: any) => Promise<any>
 
 // A rota de lote da tela (services/excluir_varios.responder_lote): o `lote` e o `detalhe` prontos.
 // `corpo` junta o que a tela manda a mais (ex. o destino dos produtos). O detalhe é o modo "só
-// conferir" da mesma rota; os recusados dele aparecem como o detalhe do item (o motivo).
+// conferir" da mesma rota; os recusados dele aparecem como o detalhe do item (o motivo), sem
+// confirmar nada. A resposta do "só conferir" sem `detalhes` (rota que não conhece o modo) é erro:
+// a janela não liga o botão.
 export function rotaDeLote<T>(o: { api: ApiLote; url: string; idDe: (t: T) => IdLote; corpo?: () => Record<string, unknown> }) {
   const extra = () => ({ ...(o.corpo?.() ?? {}) })
   return {
     lote: (ids: string[], ctx: ContextoLote): Promise<RespostaLote> =>
-      o.api(o.url, { method: 'POST', body: { ...extra(), ids, confirmados: ctx.confirmados } }),
+      o.api(o.url, { method: 'POST', body: { ...extra(), ids, confirmados: ctx.confirmados, vistos: ctx.vistos } }),
     detalhe: async (itens: T[]): Promise<DetalhesLote> => {
       const ids = itens.map((t) => String(o.idDe(t)))
       const r = await o.api(o.url, { method: 'POST', body: { ...extra(), ids, so_conferir: true } })
+      if (!r || typeof r.detalhes !== 'object' || r.detalhes === null || Array.isArray(r.detalhes)) throw new Error(MOTIVO_SEM_CONFERIR)
       const d: DetalhesLote = {}
-      for (const [id, v] of Object.entries(r?.detalhes ?? {})) d[String(id)] = v as DetalheLote
-      for (const x of r?.recusados ?? []) if (x?.id != null && d[String(x.id)] == null) d[String(x.id)] = String(x.motivo || MOTIVO_FALHA_LOTE)
+      for (const [id, v] of Object.entries(r.detalhes)) d[String(id)] = v as DetalheLote
+      for (const x of r.recusados ?? []) {
+        if (x?.id != null && d[String(x.id)] == null) d[String(x.id)] = detalheFalhouLote(String(x.motivo || MOTIVO_FALHA_LOTE))
+      }
       return d
     },
   }
 }
 
 // O detalhe pela consulta de hoje, um item por vez (tela sem rota de lote; ex. GET /{id}/uso). O
-// item cuja consulta falha mostra o motivo.
+// item cuja consulta falha mostra o motivo (e não fica confirmado).
 export function detalheItemPorItem<T>(idDe: (t: T) => IdLote, consultar: (t: T) => Promise<DetalheLote>) {
   return async (itens: T[]): Promise<DetalhesLote> => {
     const d: DetalhesLote = {}
@@ -279,7 +316,7 @@ export function detalheItemPorItem<T>(idDe: (t: T) => IdLote, consultar: (t: T) 
       try {
         d[String(idDe(t))] = await consultar(t)
       } catch (e) {
-        d[String(idDe(t))] = erroLote(e)
+        d[String(idDe(t))] = detalheFalhouLote(erroLote(e))
       }
     }
     return d
@@ -338,6 +375,7 @@ export function useSelecaoLote<T>(o: OpcoesSelecaoLote<T>) {
   // A lista mudou (filtro da tela, releitura, linha que saiu): sem guardar entre páginas, só fica
   // marcado o que está na tela; com guardar, a marcada pega a versão nova da linha. A lista vazia
   // (a tela que esvazia para reler) não desmarca: o que voltar continua marcado.
+  // `deep: 1`: também a lista que a tela muda no lugar (splice/push no mesmo array).
   watch(itens, (lista) => {
     if (!marcados.value.size || (!lista.length && !o.guardarEntrePaginas)) return
     const naTela = new Map(lista.map((t) => [idDe(t), t]))
@@ -347,7 +385,7 @@ export function useSelecaoLote<T>(o: OpcoesSelecaoLote<T>) {
       else if (o.guardarEntrePaginas) m.set(id, t)
     }
     if (m.size !== marcados.value.size || [...m].some(([id, t]) => marcados.value.get(id) !== t)) marcados.value = m
-  })
+  }, { deep: 1 })
   // A releitura depois da ação não limpa (nem se ela mexer na página).
   let terminando = false
   if (o.limparAo?.length) watch(o.limparAo, () => { if (!terminando) limpar() }, { deep: true })
@@ -413,6 +451,16 @@ export function useSelecaoLote<T>(o: OpcoesSelecaoLote<T>) {
     }
   }
 
+  // A janela lista só o que continua marcado: se a seleção perde uma linha com a janela aberta
+  // (limparAo pela volta do navegador, releitura que tirou a linha), ela sai da janela; sem
+  // nenhuma, a janela fecha. Assim o que vai ao servidor é sempre marcado E listado.
+  watch(marcados, (m) => {
+    if (!janelaAcao.value || rodando.value) return
+    const ficam = janelaItens.value.filter((t) => m.has(idDe(t)))
+    if (!ficam.length) fechar()
+    else if (ficam.length !== janelaItens.value.length) janelaItens.value = ficam
+  })
+
   async function abrir(a: AcaoLote<T> | null | undefined) {
     if (!a || !podeUsar(a) || !selecionados.value.length || rodando.value) return
     janelaAcao.value = a
@@ -445,7 +493,9 @@ export function useSelecaoLote<T>(o: OpcoesSelecaoLote<T>) {
   async function confirmar() {
     const a = janelaAcao.value
     if (!a || !podeConfirmar.value) return
-    const lista = janelaItens.value
+    // Só o que está listado na janela E ainda marcado.
+    const lista = janelaItens.value.filter((t) => marcados.value.has(idDe(t)))
+    if (!lista.length) return fechar()
     rodando.value = true
     feitas.value = 0
     totalAndamento.value = 0
@@ -464,11 +514,13 @@ export function useSelecaoLote<T>(o: OpcoesSelecaoLote<T>) {
       rodando.value = false
     }
     fechar()
-    // Os que passaram saem da seleção; os recusados continuam marcados.
+    // Os que passaram saem da seleção; os recusados continuam marcados (se ainda na tela, ou
+    // guardados entre páginas).
     const sairam = new Set(r.feitos)
     const recusados = lista.filter((t) => !sairam.has(idDe(t)))
+    const naTelaAgora = new Set(itens.value.map(idDe))
     const m = new Map([...marcados.value].filter(([id]) => !sairam.has(id)))
-    for (const t of recusados) m.set(idDe(t), t)
+    for (const t of recusados) if (naTelaAgora.has(idDe(t)) || o.guardarEntrePaginas) m.set(idDe(t), t)
     marcados.value = m
     resultado.value = { chave: a.chave, verbo: verboDe(a), ...r }
     terminando = true
