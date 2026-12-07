@@ -743,6 +743,8 @@ export type Modelo = {
   texto: string
   plataforma: string | null
   canal: string | null
+  // O assunto (o ModeloOut sempre mandou; M-563: a linha cinza da janela de excluir).
+  categoria?: string | null
   ativo: boolean
   ordem: number
   // Por equipe (03/11/2026): null = para todos; senão a equipe dona
@@ -2335,6 +2337,15 @@ export function erroDaApi(e: any, padrao = 'Algo deu errado'): { texto: string; 
   if (!st) return { texto: padrao, motivos: ['sem conexão com o servidor — confira a internet e tente de novo'] }
   if (st >= 500) return { texto: padrao, motivos: [`o servidor não respondeu direito (erro ${st}) — tente de novo em instantes`] }
   return { texto: padrao, motivos: [] }
+}
+
+// M-563: a recusa de UM item na exclusão de várias (a peça da M-550, item por item pelo DELETE de
+// hoje) — a mesma frase do aviso de hoje (`erroDaApi`), no formato que a peça lê
+// (`detail.mensagem`; composables/useSelecaoLote.ts, `erroLote`).
+export function recusaDoLote(e: any, padrao: string): Error & { data: { detail: { mensagem: string } } } {
+  const er = erroDaApi(e, padrao)
+  const mensagem = [er.texto, ...er.motivos].filter(Boolean).join(' — ')
+  return Object.assign(new Error(mensagem), { data: { detail: { mensagem } } })
 }
 
 // Por que a PLATAFORMA recusou (o `erro` gravado na mensagem que não saiu).
