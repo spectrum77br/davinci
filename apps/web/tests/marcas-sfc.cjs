@@ -10,6 +10,10 @@
 // (até 6) num menu de caixinhas que grava a lista inteira a cada clique; barra
 // e as letras do padrão.
 // M-414 (03/12/2026): o topo de Cadastros e a barra busca | Inativas | Atualizar | + Nova marca.
+// M-556 (06/12/2026): sem a coluna Ações; caixinha na frente; "+ Incluir" branco no lugar do
+// "+ Nova marca"; a edição direto na célula do texto deu lugar à janela (clique na linha); a
+// lixeira de uma marca virou a das marcadas (a tela montada de verdade, com a peça e um servidor
+// de mentira, está em marcas-selecao-m556.cjs).
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -54,13 +58,15 @@ new Function('exports', 'require', transpile(compiled.code))({}, require)
   assert.doesNotMatch(tpl, /<PageHeader|<RouteTabs|Marcas da operação/, 'sem título próprio nem frase embaixo')
   assert.doesNotMatch(tpl, /recarregar/, '"recarregar" virou "Atualizar"')
   const barra = tpl.slice(tpl.indexOf('<template #barra>'), tpl.indexOf('</CadastrosTopo>'))
-  const ordem = ['placeholder="buscar marca, domínio"', 'data-acao="inativas"', 'data-acao="atualizar"', 'data-acao="nova-marca"']
+  // M-556: "+ Incluir" no lugar do "+ Nova marca" e, à direita, a barra da peça de seleção.
+  const ordem = ['placeholder="buscar marca, domínio"', 'data-acao="inativas"', 'data-acao="atualizar"', 'data-acao="incluir"', '<SelecaoLoteBarra :selecao="selecao">']
   const pos = ordem.map((x) => barra.indexOf(x))
-  assert.ok(pos.every((p) => p > 0), 'as quatro peças da barra')
-  assert.deepEqual([...pos].sort((a, b) => a - b), pos, 'busca | Inativas | Atualizar | + Nova marca')
+  assert.ok(pos.every((p) => p > 0), 'as cinco peças da barra')
+  assert.deepEqual([...pos].sort((a, b) => a - b), pos, 'busca | Inativas | Atualizar | + Incluir | seleção')
+  assert.doesNotMatch(barra, /nova-marca|Nova marca/, 'saiu o "+ Nova marca"')
   assert.match(barra, /class="h-7 w-full rounded border border-input bg-background pl-7 pr-2 py-0 text-sm"/, 'busca de 28px, letra 14px, raio 4px, com a lupa')
   assert.equal((barra.match(/class="btn btn-sm[^"]*h-7 py-0"/g) || []).length, 3, 'os três botões btn-sm de 28px')
-  assert.match(barra, /class="btn btn-sm btn-primary h-7 py-0"[^>]*data-acao="nova-marca"/, '+ Nova marca na cor do tema')
+  assert.match(barra, /<button v-if="canEdit" type="button" class="btn btn-sm h-7 py-0" :disabled="showModal" data-acao="incluir" @click="openNew">\s*<Plus class="size-4 mr-1" \/> Incluir\s*<\/button>/, '+ Incluir branco, a janela do Nova marca, só com edit (como o + Nova marca)')
   assert.match(barra, /class="btn btn-sm btn-primary h-7 py-0"[^>]*data-acao="atualizar"/, 'Atualizar na cor do tema')
   // M-241 (02/12/2026): tabela no padrão do tema (.tabela-padrao): o cabeçalho só com o recuo
   // (letra, cor e fundo vêm da classe comum); uma moldura só, por fora (0,75px, raio 4px);
@@ -69,10 +75,12 @@ new Function('exports', 'require', transpile(compiled.code))({}, require)
   assert.match(tpl, /<thead class="sticky top-0 z-10">/, 'sem o fundo cinza no thead')
   assert.match(tpl, /<th\s+v-for="col in COLS"\s+:key="col\.key"\s+class="px-2 py-2"\s+:class="col\.th"/)
   assert.match(tpl, /<div class="rounded border-\[0\.75px\] overflow-x-auto lg:overflow-auto lg:max-h-\[max\(240px,calc\(100vh-290px\)\)\]">/, 'M-414: rola por dentro a partir de 1024px')
-  assert.match(tpl, /class="h-8" :data-marca="row\.nome"/)
+  assert.match(tpl, /class="h-8"\s+:class="\{ 'cursor-pointer': canEdit \}"\s+:tabindex="canEdit \? 0 : undefined"\s+:data-marca="row\.nome"\s+@click="abrirLinha\(row\)"/)
   const corpo = tpl.slice(tpl.indexOf('<tbody>'), tpl.indexOf('</tbody>'))
   for (const td of corpo.match(/<td\b[^>]*>/g)) {
-    assert.doesNotMatch(td, /border-border|hover:|font-mono|font-medium|font-normal|text-left|text-right|text-foreground/, `sem borda, hover, mono, letra nem alinhamento próprios: ${td}`)
+    // M-556: só a Marca vai escrita à esquerda (a 1ª célula agora é a da caixinha).
+    const semMarca = td.replace("col.key === 'nome' ? 'text-left' : ''", '')
+    assert.doesNotMatch(semMarca, /border-border|hover:|font-mono|font-medium|font-normal|text-left|text-right|text-foreground/, `sem borda, hover, mono, letra nem alinhamento próprios: ${td}`)
   }
   assert.doesNotMatch(corpo, /font-mono/, 'Senha na letra do sistema')
   assert.match(tpl, /class="h-5 max-w-\[64px\] rounded object-contain shrink-0"/, 'logo de 20px: a linha fica em 32px')
@@ -118,6 +126,7 @@ function loadLib(rel) {
 const redes = loadLib('../lib/redesSociais.ts')
 const apiError = loadLib('../lib/apiError.ts')
 const dateLib = loadLib('../lib/date.ts')
+const peca = loadLib('../composables/useSelecaoLote.ts')
 
 // ---------------------------------------------------------------- script setup
 // Tira os imports (resolvidos por parâmetro abaixo) e mantém o `await load()`
@@ -125,8 +134,8 @@ const dateLib = loadLib('../lib/date.ts')
 const pageScript = descriptor.scriptSetup.content.replace(/^import[\s\S]*?from\s+'[^']+'\s*$/gm, '')
 const exportsForTest = `return {
   items, loading, error, search, showInativas, filtered, load, toggleInativas,
-  editing, editValue, startEdit, cancelEdit, commitEdit, isFlashed,
-  toggleAtivo, remove,
+  isFlashed,
+  toggleAtivo, abrirLinha, atualizar, selecao, avisoExcluir, acaoInativar, acaoAtivar,
   revealed, revealedPasswords, toggleReveal, copySenha, clearRevealed, copiedId,
   showModal, modalEditing, form, saveErr, senhaVisible, limparSenha, senhaRevelada,
   openNew, openEdit, closeModal, toggleSenha, marcarLimparSenha, buildBody, saveModal,
@@ -142,6 +151,7 @@ const factory = new AsyncFunction(
   'definePageMeta', 'useApi', 'useCan',
   'setTimeout', 'clearTimeout', 'navigator', 'confirm',
   'TABS_CADASTROS', 'apiErrMsg', 'MARCAS_ERROS', 'isoToday', 'fmtFone',
+  'useSelecaoLote', 'rotaDeLote', 'numeroLote',
   transpile(pageScript, ts.ModuleKind.ESNext) + '\n' + exportsForTest,
 )
 
@@ -182,6 +192,19 @@ async function page({ canEdit = true, list = [marca()], confirmAnswer = true, po
       return Promise.resolve({ ...row, has_logo: opts?.method === 'PUT', updated_at: `v${logoVersao}` })
     }
     if (opts?.method === 'DELETE') return Promise.resolve(null)
+    // M-556: as rotas de lote (o "só conferir" da lixeira devolve o que cada marca leva).
+    if (url === '/api/marcas/excluir-varios') {
+      const ids = opts.body.ids.map(String)
+      if (opts.body.so_conferir) return Promise.resolve({ detalhes: Object.fromEntries(ids.map((id) => [id, '1 rede social, 1 padrão de e-mail'])), recusados: [] })
+      list = list.filter((x) => !ids.includes(x.id))
+      return Promise.resolve({ excluidos: ids, recusados: [], notas: [] })
+    }
+    if (url === '/api/marcas/inativar-varios' || url === '/api/marcas/ativar-varios') {
+      const ativo = url.endsWith('/ativar-varios')
+      const ids = opts.body.ids.map(String)
+      list = list.map((x) => (ids.includes(x.id) ? { ...x, ativo } : x))
+      return Promise.resolve({ [ativo ? 'ativados' : 'inativados']: ids, recusados: [], notas: [] })
+    }
     if (opts?.method === 'PATCH') {
       if (patchError) return Promise.reject(patchError)
       const row = list.find((x) => `/api/marcas/${x.id}` === url) || marca()
@@ -194,7 +217,9 @@ async function page({ canEdit = true, list = [marca()], confirmAnswer = true, po
     // GET de uma marca (a Classe recarrega a linha quando a gravação falha).
     const uma = list.find((x) => `/api/marcas/${x.id}` === url)
     if (uma) return Promise.resolve({ ...uma })
-    return Promise.resolve(list.map((x) => ({ ...x })))
+    // M-556: a lista da aba (as inativadas pelo lote saem das Ativas).
+    const ativo = /[?&]ativo=(true|false)/.exec(url)?.[1]
+    return Promise.resolve(list.filter((x) => ativo == null || String(x.ativo) === ativo).map((x) => ({ ...x })))
   }
   const fakeTimeout = (fn, ms) => { timers.push({ fn, ms, cleared: false }); return timers.length }
   const fakeClear = (id) => { if (timers[id - 1]) timers[id - 1].cleared = true }
@@ -204,6 +229,7 @@ async function page({ canEdit = true, list = [marca()], confirmAnswer = true, po
     fakeTimeout, fakeClear,
     { clipboard: { writeText: async (t) => { clipboard.push(t) } } }, (msg) => { confirms.push(msg); return confirmAnswer },
     [], apiError.apiErrMsg, apiError.MARCAS_ERROS, dateLib.isoToday, redes.fmtFone,
+    peca.useSelecaoLote, peca.rotaDeLote, peca.numeroLote,
   )
   return { state, calls, timers, clipboard, unmountHooks, confirms }
 }
@@ -233,12 +259,13 @@ async function run() {
     const { state: s, calls } = await page({ list })
     assert.equal(calls[0].url, '/api/marcas?ativo=true')
     assert.equal(s.items.value.length, 3)
-    assert.equal(s.COLS.length, 12)
+    // M-556: saiu a coluna Ações (a caixinha de seleção vem antes de todas, fora do COLS).
+    assert.equal(s.COLS.length, 11)
     assert.deepEqual(s.COLS.map((c) => c.label), [
       'Marca', 'INPI', 'Classe', 'Usuário', 'Senha', 'E-mail',
-      'Domínio .br', 'Domínio', 'Dono', 'Validade domínio', 'Ativo', '',
+      'Domínio .br', 'Domínio', 'Dono', 'Validade domínio', 'Ativo',
     ])
-    assert.deepEqual(s.COLS.map((c) => c.kind), ['text', 'inpi', 'classes', 'text', 'senha', 'text', 'text', 'text', 'text', 'validade', 'ativo', 'acoes'])
+    assert.deepEqual(s.COLS.map((c) => c.kind), ['text', 'inpi', 'classes', 'text', 'senha', 'text', 'text', 'text', 'text', 'validade', 'ativo'])
     for (const fora of ['empresa', 'site', 'funcao', 'tipo', 'obs', 'classe']) {
       assert.ok(!s.COLS.some((c) => c.key === fora), `sem a coluna ${fora}`)
     }
@@ -305,44 +332,33 @@ async function run() {
     assert.equal(s.copiedId.value, 'm1')
   }
 
-  // Edição inline: nome vazio não salva; texto vazio vira null; Enter + blur = um PATCH só; só o
-  // campo mexido vai no corpo (nunca empresa, site, função, tipo, obs ou classe); sem edit não abre.
+  // M-556: a edição direto na célula do texto saiu — o clique na linha abre a janela do lápis (os
+  // mesmos campos; o PATCH só com o que a janela manda, sem empresa, site, função, tipo, obs nem
+  // classe: o teste do modal, abaixo). Sem edit, a linha não abre; nada grava.
   {
     const { state: s, calls } = await page()
     const row = s.items.value[0]
-    await s.startEdit(row, 'nome')
-    s.editValue.value = '   '
-    await s.commitEdit()
-    assert.equal(patches(calls).length, 0, 'nome vazio não salva')
-    assert.equal(s.editing.value, null)
-
-    await s.startEdit(row, 'dono_dominio')
-    assert.equal(s.editValue.value, 'omar', 'abre com o valor atual')
-    await s.commitEdit()
-    assert.equal(patches(calls).length, 0, 'sem mudança não salva')
-    await s.startEdit(row, 'dono_dominio')
-    s.editValue.value = 'jessica'
-    const first = s.commitEdit()
-    const second = s.commitEdit() // blur logo depois do Enter
-    await Promise.all([first, second])
-    assert.equal(patches(calls).length, 1, 'Enter + blur = um PATCH')
-    assert.deepEqual(patches(calls).at(-1).opts.body, { dono_dominio: 'jessica' })
-    await s.startEdit(row, 'dono_dominio')
-    s.editValue.value = ' '
-    await s.commitEdit()
-    assert.deepEqual(patches(calls).at(-1).opts.body, { dono_dominio: null }, 'vazio vira null')
-    assert.ok(s.isFlashed('m1', 'dono_dominio'))
-    await s.startEdit(row, 'usuario')
-    s.editValue.value = ' poofy@y '
-    await s.commitEdit()
-    assert.deepEqual(patches(calls).at(-1).opts.body, { usuario: 'poofy@y' })
-    assert.ok(!patches(calls).some((c) => 'senha' in c.opts.body), 'inline nunca manda senha')
+    s.abrirLinha(row)
+    assert.equal(s.showModal.value, true, 'o clique na linha abre a janela')
+    assert.equal(s.modalEditing.value, row, 'a do lápis, com a marca da linha')
+    assert.equal(s.form.value.nome, 'Poofy')
+    assert.equal(s.form.value.dono_dominio, 'omar')
+    s.form.value.dono_dominio = 'jessica'
+    await s.saveModal()
+    assert.equal(patches(calls).length, 1)
+    assert.equal(patches(calls).at(-1).opts.body.dono_dominio, 'jessica')
+    assert.ok(!('senha' in patches(calls).at(-1).opts.body), 'sem mexer na senha, ela não vai')
     assert.ok(semCamposFora(calls), 'nenhum PATCH com empresa, site, função, tipo, obs ou classe')
+    // Com a janela aberta, outro clique na linha não troca a marca da janela.
+    s.abrirLinha(row)
+    s.abrirLinha({ ...row, id: 'm9', nome: 'Outra' })
+    assert.equal(s.modalEditing.value, row)
+    s.closeModal()
   }
   {
     const { state: s, calls } = await page({ canEdit: false })
-    await s.startEdit(s.items.value[0], 'nome')
-    assert.equal(s.editing.value, null, 'sem edit não abre input')
+    s.abrirLinha(s.items.value[0])
+    assert.equal(s.showModal.value, false, 'sem edit a linha não abre a janela')
     await s.toggleAtivo(s.items.value[0])
     s.abrirInpi(s.items.value[0], true)
     assert.equal(s.inpiAberto.value, null, 'sem edit o menu do INPI não abre')
@@ -439,30 +455,60 @@ async function run() {
     assert.ok(calls.some((c) => c.url === '/api/marcas/m1' && !c.opts), 'recarregou a linha')
   }
 
-  // Ativo (pill) e excluir: PATCH {ativo}, a linha sai da aba; confirm avisa
-  // que as redes sociais (e os padrões de e-mail) vão junto.
+  // Ativo (pill): PATCH {ativo}, a linha sai da aba (M-556: continua na coluna Ativo).
   {
     const { state: s, calls } = await page()
     await s.toggleAtivo(s.items.value[0])
     assert.deepEqual(patches(calls).at(-1).opts.body, { ativo: false })
     assert.equal(s.items.value.length, 0, 'inativada sai da aba Ativas')
   }
+  // M-556: a lixeira e o Inativar/Ativar das marcadas (a peça da M-550). A janela da lixeira mostra
+  // o que cada marca leva (do servidor) e o aviso de que não tem volta; Cancelar não exclui nada.
   {
-    const { state: s, calls, confirms } = await page({ confirmAnswer: false })
-    await s.remove(s.items.value[0])
-    assert.equal(confirms.length, 1)
-    assert.match(confirms[0], /redes sociais/i, 'confirm avisa que as contas de redes sociais vão junto')
-    assert.match(confirms[0], /e-mail/i, 'e os padrões de e-mail')
-    assert.match(confirms[0], /Poofy/)
-    assert.equal(calls.some((c) => c.opts?.method === 'DELETE'), false, 'cancelar o confirm não exclui')
-    assert.equal(s.items.value.length, 1)
+    const list = [marca(), marca({ id: 'm2', nome: '7buyers', slug: '7buyers' })]
+    const { state: s, calls } = await page({ list })
+    const sel = s.selecao
+    assert.equal(sel.contador, '2 marcas · 0 selecionadas')
+    assert.deepEqual(sel.extras.map((a) => a.rotulo), ['Inativar'])
+    sel.alternar(s.items.value[0])
+    assert.equal(sel.contador, '2 marcas · 1 selecionada')
+    await sel.abrir(sel.excluir)
+    assert.equal(sel.frase, 'Excluir a marca "Poofy"?', 'a pergunta de hoje')
+    assert.equal(sel.detalheTexto(s.items.value[0]), '1 rede social, 1 padrão de e-mail')
+    assert.match(s.avisoExcluir(sel.janelaItens), /^Irreversível: apaga a marca, as redes sociais \(com usuário e senha\) e os padrões de e-mail dela\. Para guardar os dados, use Inativar\.$/)
+    assert.deepEqual(calls.at(-1).opts.body, { ids: ['m1'], so_conferir: true }, 'a janela só confere')
+    sel.fechar()
+    assert.equal(calls.some((c) => c.url === '/api/marcas/excluir-varios' && !c.opts.body.so_conferir), false, 'Cancelar não exclui')
+    assert.equal(calls.some((c) => c.opts?.method === 'DELETE'), false, 'nem pelo DELETE de uma')
+    sel.alternar(s.items.value[1])
+    await sel.abrir(sel.excluir)
+    assert.equal(sel.frase, 'Excluir as 2 marcas marcadas?')
+    assert.match(s.avisoExcluir(sel.janelaItens), /^Irreversível: apaga as marcas, .* delas\./)
+    await sel.confirmar()
+    assert.deepEqual(calls.find((c) => c.url === '/api/marcas/excluir-varios' && !c.opts.body.so_conferir).opts.body.ids, ['m1', 'm2'])
+    assert.equal(sel.textoResultado, '2 excluídas.')
+    assert.equal(s.items.value.length, 0, 'a releitura tira as excluídas')
   }
   {
-    const { state: s, calls } = await page()
-    await s.remove(s.items.value[0])
-    assert.equal(calls.at(-1).opts.method, 'DELETE')
-    assert.equal(calls.at(-1).url, '/api/marcas/m1')
-    assert.equal(s.items.value.length, 0)
+    const list = [marca(), marca({ id: 'm2', nome: '7buyers', slug: '7buyers' })]
+    const { state: s, calls } = await page({ list })
+    const sel = s.selecao
+    sel.alternarTodos()
+    await sel.abrir(s.acaoInativar)
+    assert.equal(sel.frase, 'Inativar as 2 marcas marcadas?')
+    await sel.confirmar()
+    assert.deepEqual(calls.find((c) => c.url === '/api/marcas/inativar-varios').opts.body.ids, ['m1', 'm2'])
+    assert.equal(sel.textoResultado, '2 inativadas.')
+    assert.equal(s.items.value.length, 0, 'saem das Ativas')
+    s.toggleInativas()
+    await settle()
+    assert.deepEqual(sel.extras.map((a) => a.rotulo), ['Ativar'], 'em Inativas, o extra é Ativar')
+    assert.equal(s.items.value.length, 2)
+    sel.alternarTodos()
+    await sel.abrir(s.acaoAtivar)
+    await sel.confirmar()
+    assert.equal(sel.textoResultado, '2 ativadas.')
+    assert.equal(patches(calls).length, 0, 'nenhum PATCH de uma por uma')
   }
 
   // Modal: senha só entra no corpo quando digitada; "limpar senha" manda
@@ -742,6 +788,6 @@ async function run() {
     assert.equal(s.saveErr.value, 'nome: Nome muito longo (máx. 128)')
   }
 
-  console.log('PASS: SFC parse/compile; barra/letras/colunas (M-150); carga+busca (+classe M-152); senha (reveal/auto-hide/clear/copy); inline; INPI (M-151); classes (M-152); ativo/excluir; modal POST/PATCH/limpar senha/INPI; buildBody; logo (check/PUT/DELETE); datas; erros')
+  console.log('PASS: SFC parse/compile; barra/letras/colunas (M-150); carga+busca (+classe M-152); senha (reveal/auto-hide/clear/copy); linha abre a janela (M-556); INPI (M-151); classes (M-152); ativo; lixeira/Inativar/Ativar das marcadas (M-556); modal POST/PATCH/limpar senha/INPI; buildBody; logo (check/PUT/DELETE); datas; erros')
 }
 run().catch((error) => { console.error(error); process.exitCode = 1 })
