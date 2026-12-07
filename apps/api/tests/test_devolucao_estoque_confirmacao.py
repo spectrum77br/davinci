@@ -19,7 +19,7 @@ from sqlalchemy import select
 
 from app.models import Devolution, StockMovement
 from app.routers import devolutions as devolutions_router
-from app.services import devolucao_erp
+from app.services import devolucao_erp, devolucao_produto_novo
 from app.services import devolution_stock_return as dsr
 from app.services.marketplaces.bling import BlingCloudflareError
 
@@ -557,6 +557,16 @@ async def test_z_criado_fica_na_linha_e_a_nova_tentativa_usa_ele(db, monkeypatch
     monkeypatch.setattr(dsr, "_resolve_product_id", _nada)
     monkeypatch.setattr(devolucao_erp, "existe", _nada)
     monkeypatch.setattr(devolucao_erp, "entrada", _nada)
+
+    # M-596 (07/12/2026): os 11 campos obrigatórios estão em test_devolucao_produto_novo_m596;
+    # aqui a ficha vem completa e o cadastro do DaVinci não importa.
+    async def _ficha(_s, sku, usado, **kw):
+        return devolucao_produto_novo.Ficha(
+            original=sku, usado=usado, codigo=kw.get("codigo"), nome="Mala SALVADO", custo=130
+        )
+
+    monkeypatch.setattr(devolucao_produto_novo, "montar", _ficha)
+    monkeypatch.setattr(devolucao_produto_novo, "gravar", _nada)
     row = Devolution(
         pedido_bling="304999", conta="Loja", sku="b007.24", produtos="Mala",
         condicao_produto="Usado", quantidade=1, devolver_estoque=True,

@@ -31,10 +31,16 @@ from app.models import (
     ProdutoCadastroTipo,
     ProdutoRegra,
     ProdutoRegraCondicao,
+    Segment,
     StockMovement,
     UserRole,
 )
-from app.models.produto_cadastro import CHAVE_CONDICAO, CHAVE_TAG_ENVIO
+from app.models.produto_cadastro import (
+    CHAVE_CATEGORIA,
+    CHAVE_CONDICAO,
+    CHAVE_COR,
+    CHAVE_TAG_ENVIO,
+)
 from app.routers import devolucoes_painel
 from app.routers import devolutions as devolutions_router
 from app.services import devolucao_erp, produto_tag_envio, sku_tags
@@ -146,17 +152,41 @@ async def cena(db: AsyncSession, make_user, erp, monkeypatch):
     admin = await make_user(role=UserRole.ADMIN)
     tag = ProdutoCadastroTipo(nome="Tag de envio", chave=CHAVE_TAG_ENVIO)
     cond = ProdutoCadastroTipo(nome="Condição", chave=CHAVE_CONDICAO)
-    db.add_all([tag, cond])
+    tipo_cor = ProdutoCadastroTipo(nome="Cor", chave=CHAVE_COR)
+    tipo_cat = ProdutoCadastroTipo(nome="Categoria", chave=CHAVE_CATEGORIA)
+    db.add_all([tag, cond, tipo_cor, tipo_cat])
     await db.flush()
     db.add_all(ProdutoCadastro(tipo_id=tag.id, nome=t) for t in (".cd", ".dv", ".pi", ".sp"))
     db.add_all(ProdutoCadastro(tipo_id=cond.id, nome=n) for n in ("Novo", "Salvado"))
-    for i, nome in ((1, "Celular"), (2, "Mala"), (3, "Eletro")):
-        db.add_all([CentroCusto(nome=nome), ProductCategory(bling_category_id=i, name=nome)])
+    preto = ProdutoCadastro(tipo_id=tipo_cor.id, nome="Preto")
+    db.add(preto)
+    # M-596: cada centro com a tabela de contas e as categorias de venda avulso e salvado (o
+    # código novo nasce com uma delas), e a Categoria de Cadastros › Produtos de mesmo nome.
+    for i, nome in ((1, "Celular"), (2, "Mala"), (3, "Eletro"), (4, "Outros")):
+        raiz = Segment(name=nome, slug=nome.lower())
+        db.add(raiz)
+        await db.flush()
+        db.add_all(
+            Segment(name=n, slug=n, parent_id=raiz.id, sort_order=j)
+            for j, n in enumerate(("avulso", "salvado"))
+        )
+        centro = CentroCusto(nome=nome, segment_id=raiz.id)
+        db.add_all([centro, ProductCategory(bling_category_id=i, name=nome)])
+        await db.flush()
+        db.add(ProdutoCadastro(tipo_id=tipo_cat.id, nome=nome, centro_custo_id=centro.id))
     for i, (sku, (nome, _centro, categoria)) in enumerate(ORIGINAIS.items()):
         db.add(
             Product(
                 user_id=admin.id, sku=sku, name=nome, stock=0, min_stock=0, situacao="A",
                 bling_product_id=100 + i, category=categoria and str(categoria), cost_price=50,
+            )
+        )
+        # M-596: a Cor, o NCM e a DUIMP padrão do original (o centro e a categoria vêm da
+        # categoria do produto; o qq01, sem família, não tem centro nem categoria).
+        db.add(
+            ProdutoRegra(
+                sku_base=sku.removesuffix(".pi"), cor_id=preto.id, ncm="85171300",
+                duimp_padrao="DUIMP 26BR0000000001-0",
             )
         )
     await db.execute(
@@ -272,8 +302,33 @@ async def test_cria_sem_tag_e_aparece_no_erp(db, cena, erp, sku, condicao, fim, 
     assert cena.redis == {}
 
 
+async def _cadastro_id(db: AsyncSession, modelo, nome: str) -> str:
+    """O id (texto) do centro de custo ou da Categoria de Cadastros › Produtos com este nome."""
+    if modelo is CentroCusto:
+        return str(await db.scalar(select(CentroCusto.id).where(CentroCusto.nome == nome)))
+    return str(
+        await db.scalar(
+            select(ProdutoCadastro.id)
+            .join(ProdutoCadastroTipo, ProdutoCadastroTipo.id == ProdutoCadastro.tipo_id)
+            .where(ProdutoCadastroTipo.chave == CHAVE_CATEGORIA, ProdutoCadastro.nome == nome)
+        )
+    )
+
+
 async def test_sem_centro_de_custo_cria_sem_tag_e_avisa(db, cena, erp):
-    sr = await _lancar(db, await _devolver(db, "qq01"))
+    # M-596: sem centro e sem categoria nada é criado; com as respostas da pessoa (um centro que
+    # não é departamento), cria sem a Tag de envio e avisa, como antes.
+    row = await _devolver(db, "qq01")
+    sr = await _lancar(db, row)
+    assert (sr["ok"], sr["action"]) == (False, "faltam_campos"), sr
+    assert sr["faltam"] == ["Centro de custo", "Categoria", "Categoria de venda"]
+    assert cena.bling.criados == {} and row.estoque_destino_sku is None
+    row.estoque_novo_campos = {
+        "centro_custo_id": await _cadastro_id(db, CentroCusto, "Outros"),
+        "categoria_id": await _cadastro_id(db, ProdutoCadastro, "Outros"),
+    }
+    await db.commit()
+    sr = await _lancar(db, row)
     assert sr["ok"] and "Escolha a Tag de envio dele no cadastro" in sr["message"]
     assert await _cadastro("z0001") == (None, ["Novo"])
     assert _no_erp(erp, "z0001") == ("Produto sem família", 1)
@@ -281,9 +336,10 @@ async def test_sem_centro_de_custo_cria_sem_tag_e_avisa(db, cena, erp):
 
 async def test_o_centro_escolhido_no_original_manda_e_vai_para_o_codigo_novo(db, cena):
     mala = await db.scalar(select(CentroCusto.id).where(CentroCusto.nome == "Mala"))
-    db.add(ProdutoRegra(sku_base="qq01", centro_custo_id=mala))
+    (await db.get(ProdutoRegra, "qq01")).centro_custo_id = mala
     await db.commit()
-    await _lancar(db, await _devolver(db, "qq01"))
+    categoria = {"categoria_id": await _cadastro_id(db, ProdutoCadastro, "Mala")}
+    await _lancar(db, await _devolver(db, "qq01", estoque_novo_campos=categoria))
     assert (await _cadastro("z0001"))[0] == ".cd"
     assert (await db.get(ProdutoRegra, "z0001", populate_existing=True)).centro_custo_id == mala
 
@@ -619,10 +675,14 @@ async def test_a_janela_mostra_o_codigo_novo_e_os_que_existem(client, auth_as, d
         r = await client.get(
             "/api/devolutions/sku-suffixes", params={"sku": sku, "condicao": condicao}
         )
-        assert r.status_code == 200 and r.json()["novo"] == novo, r.text
+        assert r.status_code == 200, r.text
+        # M-596: a prévia também traz os 11 campos, o que falta e as listas (test_..._m596).
+        assert {k: r.json()["novo"][k] for k in novo} == novo, r.text
         existem = [v["sku"] for v in r.json()["variants"] if v["exists"]]
         assert existem == ([] if condicao == "Usado" else [sku])  # usado não volta no novo
-    assert await db.scalar(select(ProdutoRegra.sku_base)) is None  # nada reservado
+    # nada reservado (as linhas de produto_regras que existem são as dos originais)
+    z = select(ProdutoRegra.sku_base).where(ProdutoRegra.sku_base.like("z%"))
+    assert await db.scalar(z) is None
 
 
 async def test_a_janela_oferece_o_proprio_salvado_que_voltou_usado(client, auth_as, db, cena):
