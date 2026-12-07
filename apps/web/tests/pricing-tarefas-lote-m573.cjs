@@ -607,6 +607,29 @@ const CABECALHO_EXCEL = ['Centro de custo', 'Plataforma', 'Conta', 'Tarefa', 'Fr
     t.fechar()
   }
 
+  // "+ Incluir" não limpa a seleção (só a busca e os filtros limpam): sem filtro que esconda a
+  // nova, a marcada continua marcada.
+  {
+    const w = mundo({ user: ADMIN })
+    const t = await montar(w)
+    await marcar(t, ['frete'])
+    await t.criar('TESTE lote C')
+    assert.equal(t.contador(), '10 tarefas · 1 selecionada')
+    assert.deepEqual(t.marcadas(), ['frete'])
+    // Com o filtro escondendo a Amazon, a nova (Amazon) volta a marcar o filtro e aparece, como hoje.
+    await t.clicar('[data-filtro-plataforma]')
+    const menu = t.$('[data-menu-plataforma]')
+    await t.clicar([...menu.querySelectorAll('label')].find((l) => texto(l) === 'Amazon').querySelector('input'))
+    assert.equal(t.linha('TESTE lote C'), undefined, 'o filtro esconde a Amazon')
+    assert.deepEqual(t.marcadas(), [], 'e limpa a seleção')
+    await t.clicar('[data-filtro-plataforma]')
+    await t.criar('TESTE lote D')
+    assert.ok(t.linha('TESTE lote D'), 'a nova aparece')
+    assert.ok(t.linha('TESTE lote C'), 'o filtro da Amazon voltou')
+    assert.equal(w.lotes.length, 0)
+    t.fechar()
+  }
+
   // (h) sem ser administrador: caixinhas, "+ Incluir" e lixeira desligados ("Só administrador").
   {
     const w = mundo({ user: LONDRES })

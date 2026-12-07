@@ -835,9 +835,12 @@ async function salvarNova() {
     if (centros.every((c) => deptosDesmarcados.value.includes(c))) {
       deptosDesmarcados.value = deptosDesmarcados.value.filter((d) => !centros.includes(d))
     }
-    plataformasDesmarcadas.value = plataformasDesmarcadas.value.filter((p) => !criada.plataformas.includes(p))
+    // M-573: só troca o filtro que muda de verdade (trocar limpa a seleção da peça).
+    const plataformas = plataformasDesmarcadas.value.filter((p) => !criada.plataformas.includes(p))
+    if (plataformas.length !== plataformasDesmarcadas.value.length) plataformasDesmarcadas.value = plataformas
     const nomes = new Set(criada.contas.map((c) => chaveNome(c.nome)))
-    nomesDesmarcados.value = nomesDesmarcados.value.filter((n) => !nomes.has(n))
+    const contas = nomesDesmarcados.value.filter((n) => !nomes.has(n))
+    if (contas.length !== nomesDesmarcados.value.length) nomesDesmarcados.value = contas
     fecharNova()
     emit('mudou')
   } catch (e: any) {
