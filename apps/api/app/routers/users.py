@@ -28,6 +28,7 @@ from app.schemas.users import (
 from app.security.password import hash_password
 from app.services import imobilizado as imobilizado_svc
 from app.services import threema
+from app.services.excluir_varios import LoteIn, id_uuid, responder_lote
 
 _settings = get_settings()
 
@@ -367,14 +368,19 @@ async def set_user_password(
     return None
 
 
-@router.delete("/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_user(
+async def _desabilitar_um(
+    session: AsyncSession,
+    admin_id: UUID,
     user_id: UUID,
-    session: Annotated[AsyncSession, Depends(get_session)],
-    admin: Annotated[User, Depends(require_admin)],
-    ignorar_imobilizado: bool = False,
-) -> None:
-    if user_id == admin.id:
+    *,
+    ignorar_imobilizado: bool,
+) -> bool:
+    """O "excluir" de UM usuário de hoje: DESABILITA (não apaga). Usado pelo DELETE de hoje e pelo
+    Desabilitar das marcadas (M-574): as mesmas travas, na mesma ordem — nunca a si mesmo, o que
+    não existe, nunca o último administrador ativo, o Imobilizado (RN08) — e o mesmo efeito
+    (`disabled_at` + suspenso). Não faz commit (quem chama faz). Devolve False se já estava
+    desabilitado (nada muda, como hoje)."""
+    if user_id == admin_id:
         raise HTTPException(409, detail={"code": "cannot_delete_self"})
 
     res = await session.execute(select(User).where(User.id == user_id))
@@ -382,7 +388,7 @@ async def delete_user(
     if u is None:
         raise HTTPException(404, detail={"code": "user_not_found"})
     if u.disabled_at is not None:
-        return None
+        return False
 
     if u.role == UserRole.ADMIN:
         remaining = await _count_active_admins(session, exclude_id=u.id)
@@ -392,6 +398,104 @@ async def delete_user(
     await _avisar_imobilizado(session, u, ignorar_imobilizado)
     u.disabled_at = datetime.now(UTC)
     u.status = UserStatus.SUSPENDED
-    await session.commit()
-    logger.info("user_disabled", id=str(u.id))
+    return True
+
+
+@router.delete("/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_user(
+    user_id: UUID,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    admin: Annotated[User, Depends(require_admin)],
+    ignorar_imobilizado: bool = False,
+) -> None:
+    if await _desabilitar_um(session, admin.id, user_id, ignorar_imobilizado=ignorar_imobilizado):
+        await session.commit()
+        logger.info("user_disabled", id=str(user_id))
     return None
+
+
+# ==================================== M-574: Desabilitar os usuários marcados
+# Harry 06/12/2026, pedido do dono (regra 18, a peça da M-550: services/excluir_varios.py): a
+# lixeira da lista de Usuários DESABILITA os marcados (não apaga), como o "excluir" da página da
+# pessoa fazia. Cada marcado passa pela MESMA função do DELETE de hoje (`_desabilitar_um`): só
+# administrador, nunca o próprio usuário, nunca o último administrador ativo, a trava do
+# Imobilizado (quem responde por itens ativos é recusado: a janela de transferência é a da página
+# da pessoa) e o mesmo log. Um commit por usuário; o recusado volta inteiro e não para os outros.
+# Nada é apagado. O Histórico fica como hoje (o gatilho da tabela marca cada transação da pessoa).
+# Sem detalhe por usuário: o "só conferir" é recusado sem ler nem gravar nada.
+MSG_PROPRIO_USUARIO = "Você não pode desabilitar o próprio usuário."
+MSG_USUARIO_NAO_ENCONTRADO = "Usuário não encontrado (já saiu da lista?)."
+MSG_ULTIMO_ADMIN = "É o último administrador ativo: não pode ser desabilitado."
+NOTA_JA_DESABILITADO = "já estava desabilitado"
+
+
+def _recusa_desabilitar(e: HTTPException) -> HTTPException:
+    """A recusa de hoje (só o código) com a frase para a tela; o código continua o mesmo."""
+    d = e.detail if isinstance(e.detail, dict) else {}
+    code = d.get("code")
+    if code == "cannot_delete_self":
+        msg = MSG_PROPRIO_USUARIO
+    elif code == "user_not_found":
+        msg = MSG_USUARIO_NAO_ENCONTRADO
+    elif code == "last_admin":
+        msg = MSG_ULTIMO_ADMIN
+    elif code == "responsavel_imobilizado":
+        n = len(d.get("itens") or [])
+        itens = "item ativo" if n == 1 else "itens ativos"
+        msg = (
+            f"Responde por {n} {itens} do Imobilizado: transfira antes de desabilitar "
+            "(na página da pessoa, ao trocar o Status)."
+        )
+    else:
+        return e
+    return HTTPException(e.status_code, detail={"code": code, "mensagem": msg})
+
+
+async def _nomes_dos_usuarios(session: AsyncSession, ids: list[str]) -> dict[str, str]:
+    """id → o nome (ou o e-mail), como o título da página da pessoa."""
+    uuids: list[UUID] = []
+    for i in ids:
+        try:
+            uuids.append(UUID(i))
+        except ValueError:
+            continue
+    if not uuids:
+        return {}
+    linhas = (
+        await session.execute(select(User.id, User.name, User.email).where(User.id.in_(uuids)))
+    ).all()
+    return {str(x.id): (x.name or x.email) for x in linhas}
+
+
+@router.post("/desabilitar-varios")
+async def desabilitar_varios(
+    body: LoteIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    admin: Annotated[User, Depends(require_admin)],
+) -> dict:
+    admin_id = admin.id
+    desabilitados_agora: set[str] = set()
+
+    async def fazer_um(id_: str) -> str | None:
+        try:
+            mudou = await _desabilitar_um(
+                session, admin_id, id_uuid(id_), ignorar_imobilizado=False
+            )
+        except HTTPException as e:
+            raise _recusa_desabilitar(e) from e
+        if not mudou:
+            return NOTA_JA_DESABILITADO
+        desabilitados_agora.add(id_)
+        return None
+
+    r = await responder_lote(
+        body,
+        fazer_um=fazer_um,
+        sessao=session,
+        nomes=lambda ids: _nomes_dos_usuarios(session, ids),
+        chave="desabilitados",
+    )
+    for id_ in r.get("desabilitados", []):
+        if id_ in desabilitados_agora:
+            logger.info("user_disabled", id=id_)
+    return r

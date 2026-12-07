@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { TABS_CONFIGURACOES, TABS_USUARIOS } from '~/lib/navGroups'
 import { normalizarThreema, textoAvisoPessoa, threemaIdValido, type EnviosDaPessoa } from '~/lib/enviosThreema'
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { Plus, RefreshCw, X } from 'lucide-vue-next'
+import { rotaDeLote, useSelecaoLote } from '~/composables/useSelecaoLote'
 
 definePageMeta({ middleware: ['admin'] })
 
@@ -25,18 +26,23 @@ type UserRow = {
 type UserList = { items: UserRow[]; total: number; page: number; per_page: number }
 
 const { api } = useApi()
+const router = useRouter()
+const isAdmin = useIsAdmin()
 const list = ref<UserList | null>(null)
 const loading = ref(false)
 const q = ref('')
+// M-574: a busca da lista à vista (a do campo vale no Enter ou no recarregar, como hoje).
+const qAplicada = ref('')
 const showNew = ref(false)
 const error = ref<string | null>(null)
 
-async function refresh() {
+async function refresh(busca: string = q.value) {
   loading.value = true
   error.value = null
+  qAplicada.value = busca
   try {
     const params = new URLSearchParams()
-    if (q.value) params.set('q', q.value)
+    if (busca) params.set('q', busca)
     params.set('per_page', '100')
     list.value = await api<UserList>(`/api/users?${params.toString()}`)
   } catch (e: any) {
@@ -47,6 +53,85 @@ async function refresh() {
 }
 
 await refresh()
+
+// ============================================== as marcadas (M-574)
+// Harry 06/12/2026, pedido do dono (regra 18, a peça da M-550 — composables/useSelecaoLote.ts e
+// components/SelecaoLote*.vue): saiu a coluna Ações (o link "permissões" levava à página da pessoa,
+// a mesma do clique no nome). No lugar: a caixinha na frente de cada usuário e, à direita da barra,
+// Selecionar todos | lixeira | "17 usuários · 0 selecionados" ×. A lixeira DESABILITA os marcados
+// (não apaga), como o "excluir" da página da pessoa fazia (que saiu de lá): só administrador, a
+// rota de lote faz em CADA um o mesmo "excluir" de hoje (nunca o próprio usuário, nunca o último
+// administrador, a trava do Imobilizado). Sem detalhe por usuário: o Desabilitar liga assim que a
+// janela abre; a janela traz o aviso de que nada é apagado e os avisos de hoje do Threema ("Fulano
+// recebe N envios"), que não seguram o botão. Só usuário à vista: trocar a busca e o recarregar
+// limpam. Os desabilitados saem da lista (a releitura); os recusados ficam marcados, com o motivo.
+const SO_ADMIN = 'Só administrador'
+const AVISO_DESABILITAR =
+  'Os usuários marcados serão DESABILITADOS, não apagados: deixam de entrar no sistema e o cadastro continua guardado.'
+const usuariosVisiveis = computed(() => list.value?.items ?? [])
+const rotaUsuarios = rotaDeLote<UserRow>({ api, url: '/api/users/desabilitar-varios', idDe: (u) => u.id })
+
+// Os avisos do "excluir" de hoje: quem recebe envios do Threema (Cadastros › Envios Threema,
+// tarefa 16). Melhor esforço, como hoje: a consulta que falha não avisa nem trava nada.
+const avisosThreema = ref<{ id: string; texto: string }[]>([])
+const conferindoThreema = ref(false)
+let pedidoThreema = 0
+async function carregarAvisosThreema(itens: UserRow[]) {
+  const pedido = ++pedidoThreema
+  avisosThreema.value = []
+  conferindoThreema.value = itens.length > 0
+  const achados = new Map<string, string>()
+  const fila = [...itens]
+  const consultar = async () => {
+    for (let u = fila.shift(); u; u = fila.shift()) {
+      try {
+        const r = await api<EnviosDaPessoa>(`/api/threema/pessoas/${u.id}/envios`)
+        // O texto de hoje sem a pergunta do fim (a pergunta é a da janela).
+        const texto = textoAvisoPessoa(r, 'desabilitar este usuário')?.replace(/\nQuer mesmo [^\n]*$/, '')
+        if (texto) achados.set(u.id, texto)
+      } catch {
+        // melhor esforço: sem o aviso desta pessoa
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(4, itens.length) }, consultar))
+  if (pedido !== pedidoThreema) return
+  avisosThreema.value = itens.filter((u) => achados.has(u.id)).map((u) => ({ id: u.id, texto: achados.get(u.id)! }))
+  conferindoThreema.value = false
+}
+
+const selecao = useSelecaoLote<UserRow>({
+  itens: usuariosVisiveis,
+  idDe: (u) => u.id,
+  nomeDe: (u) => u.name || u.email,
+  singular: 'usuário',
+  plural: 'usuários',
+  genero: 'o',
+  total: () => list.value?.total ?? 0, // o número da busca de agora
+  limparAo: [qAplicada],
+  excluir: {
+    rotulo: 'Desabilitar',
+    pode: isAdmin,
+    dica: SO_ADMIN,
+    lote: rotaUsuarios.lote,
+    aoAbrir: (itens) => { void carregarAvisosThreema(itens) },
+  },
+  aoTerminar: () => refresh(qAplicada.value),
+})
+
+// O recarregar limpa a seleção e relê.
+async function atualizar() {
+  selecao.limpar()
+  await refresh()
+}
+
+// Clicar na linha (ou no cartão) abre a página da pessoa, como o nome; na caixinha, no nome (que
+// já é o link), no Threema e no Aprovar, não.
+function abrirPessoa(u: UserRow, e?: Event) {
+  const alvo = e?.target as Element | null
+  if (alvo?.closest?.('a, button, input, select, textarea, label, [data-caixa-selecao]')) return
+  router.push(`/users/${u.id}`)
+}
 
 const draft = ref({
   email: '',
@@ -147,20 +232,38 @@ function fmtDate(s: string | null) {
   <div class="space-y-4">
     <RouteTabs :tabs="TABS_CONFIGURACOES" />
     <RouteTabs :tabs="TABS_USUARIOS" sub />
+    <!-- M-574: à esquerda recarregar | + Incluir (branco, no lugar do "Novo usuário"; abre o
+         mesmo cadastro) | busca; à direita a peça: Selecionar todos | lixeira (Desabilitar) |
+         "17 usuários · 0 selecionados" ×. -->
     <div class="flex flex-wrap items-center gap-3">
       <h1 class="text-[22px] font-semibold tracking-[-0.55px]">Usuários</h1>
-      <Button size="sm" variant="ghost" :disabled="loading" @click="refresh">
+      <Button size="sm" variant="ghost" :disabled="loading" data-acao="recarregar" @click="atualizar()">
         <RefreshCw class="size-4 mr-1" /> recarregar
       </Button>
-      <div class="w-full sm:w-auto sm:ml-auto flex flex-col sm:flex-row gap-2">
-        <Input v-model="q" placeholder="buscar e-mail/nome" class="w-full sm:w-64" @keydown.enter="refresh" />
-        <Button size="sm" @click="showNew = true">
-          <Plus class="size-4 mr-1" /> Novo usuário
-        </Button>
-      </div>
+      <button type="button" class="btn btn-sm h-7 py-0" data-acao="incluir" @click="showNew = true">
+        <Plus class="size-4 mr-1" /> Incluir
+      </button>
+      <Input v-model="q" placeholder="buscar e-mail/nome" class="w-full sm:w-64" data-campo="busca" @keydown.enter="refresh()" />
+      <SelecaoLoteBarra :selecao="selecao">
+        <template #janela>
+          <p class="rounded border border-amber-500/50 bg-amber-500/10 px-3 py-2 text-xs" data-aviso="desabilitar">
+            {{ AVISO_DESABILITAR }}
+          </p>
+          <p v-if="conferindoThreema" class="text-xs text-muted-foreground" data-aviso="threema-conferindo">
+            Conferindo os envios do Threema…
+          </p>
+          <p
+            v-for="a in avisosThreema"
+            :key="a.id"
+            class="max-h-40 overflow-y-auto whitespace-pre-line rounded border px-3 py-2 text-xs"
+            data-aviso="threema"
+          >{{ a.texto }}</p>
+        </template>
+      </SelecaoLoteBarra>
     </div>
 
     <div v-if="error" class="text-sm text-red-500">erro: {{ error }}</div>
+    <SelecaoLoteResultado :selecao="selecao" />
 
     <!-- Desktop table
          M-242 (02/12/2026): tabela no padrão do tema (.tabela-padrao, globals.css): cabeçalho e
@@ -176,7 +279,8 @@ function fmtDate(s: string | null) {
       <table class="tabela-padrao w-full text-sm min-w-[900px]">
         <thead>
           <tr>
-            <th class="px-3 py-2 whitespace-nowrap">Nome</th>
+            <th class="px-2 py-2 w-8 whitespace-nowrap" aria-label="Seleção" data-coluna="selecao"></th>
+            <th class="px-3 py-2 whitespace-nowrap text-left">Nome</th>
             <th class="px-3 py-2 whitespace-nowrap">E-mail</th>
             <th class="px-3 py-2 whitespace-nowrap hidden lg:table-cell">Tuta</th>
             <th class="px-3 py-2 whitespace-nowrap hidden lg:table-cell">Upseller</th>
@@ -187,12 +291,20 @@ function fmtDate(s: string | null) {
             <th class="px-3 py-2 whitespace-nowrap">Role</th>
             <th class="px-3 py-2 whitespace-nowrap">Status</th>
             <th class="px-3 py-2 whitespace-nowrap hidden lg:table-cell">Último login</th>
-            <th class="px-3 py-2 whitespace-nowrap">Ações</th>
           </tr>
         </thead>
         <tbody>
-          <tr v-for="u in list?.items || []" :key="u.id" class="whitespace-nowrap">
-            <td class="px-3 py-2">
+          <tr
+            v-for="u in list?.items || []"
+            :key="u.id"
+            class="whitespace-nowrap cursor-pointer"
+            :data-usuario="u.id"
+            @click="abrirPessoa(u, $event)"
+          >
+            <td class="px-2 py-1 text-center" data-coluna="selecao" @click.stop>
+              <SelecaoLoteCaixa :selecao="selecao" :item="u" />
+            </td>
+            <td class="px-3 py-2 text-left">
               <NuxtLink :to="`/users/${u.id}`" class="hover:underline">
                 {{ u.name || '—' }}
               </NuxtLink>
@@ -229,20 +341,18 @@ function fmtDate(s: string | null) {
                 {{ u.role }}
               </span>
             </td>
-            <td class="px-3 py-2">
+            <!-- M-574: o "Aprovar" de quem está pendente (era da coluna Ações) fica ao lado do status. -->
+            <td class="px-3 py-2 space-x-2">
               <span class="text-xs px-2 py-0.5 rounded border" :class="{
                 'border-green-500 text-green-400': u.status === 'active',
                 'border-amber-500 text-amber-400': u.status === 'pending',
                 'border-red-500 text-red-400': u.status === 'suspended',
               }">{{ u.status }}</span>
-            </td>
-            <td class="px-3 py-2 hidden lg:table-cell">{{ fmtDate(u.last_login_at) }}</td>
-            <td class="px-3 py-2 space-x-2 whitespace-nowrap">
-              <Button v-if="u.status === 'pending'" size="sm" variant="outline" @click="approve(u)">
+              <Button v-if="u.status === 'pending'" size="sm" variant="outline" data-acao="aprovar" @click="approve(u)">
                 Aprovar
               </Button>
-              <NuxtLink :to="`/users/${u.id}`" class="text-xs underline">permissões</NuxtLink>
             </td>
+            <td class="px-3 py-2 hidden lg:table-cell">{{ fmtDate(u.last_login_at) }}</td>
           </tr>
           <tr v-if="!loading && (list?.items?.length || 0) === 0">
             <td colspan="12" class="px-3 py-6 text-center text-muted-foreground">nenhum usuário</td>
@@ -256,8 +366,11 @@ function fmtDate(s: string | null) {
       <div
         v-for="u in list?.items || []"
         :key="u.id"
-        class="border rounded-md p-3 space-y-2 hover:bg-muted/20"
+        class="relative border rounded-md p-3 pl-8 space-y-2 hover:bg-muted/20 cursor-pointer"
+        :data-cartao="u.id"
+        @click="abrirPessoa(u, $event)"
       >
+        <SelecaoLoteCaixa :selecao="selecao" :item="u" canto />
         <div class="flex items-start gap-2">
           <div class="flex-1 min-w-0">
             <NuxtLink :to="`/users/${u.id}`" class="font-medium hover:underline block truncate">
@@ -299,11 +412,10 @@ function fmtDate(s: string | null) {
           </div>
           <div><span class="text-muted-foreground">Último:</span> {{ fmtDate(u.last_login_at) }}</div>
         </div>
-        <div class="flex flex-wrap gap-2 pt-1 border-t">
-          <Button v-if="u.status === 'pending'" size="sm" variant="outline" @click="approve(u)">
+        <div v-if="u.status === 'pending'" class="flex flex-wrap gap-2 pt-1 border-t">
+          <Button size="sm" variant="outline" data-acao="aprovar" @click="approve(u)">
             Aprovar
           </Button>
-          <NuxtLink :to="`/users/${u.id}`" class="text-xs underline text-muted-foreground self-center">permissões</NuxtLink>
         </div>
       </div>
       <div v-if="!loading && (list?.items?.length || 0) === 0" class="text-center text-sm text-muted-foreground py-6 border rounded-md">
@@ -333,7 +445,7 @@ function fmtDate(s: string | null) {
             <Label>Senha</Label>
             <Input v-model="draft.password" type="text" autocomplete="new-password" placeholder="opcional — mín. 8 caracteres" />
             <p class="text-[11px] text-muted-foreground mt-1">
-              Se deixar em branco, defina depois em "permissões". Sem senha, o usuário só entra por código.
+              Se deixar em branco, defina depois na página da pessoa. Sem senha, o usuário só entra por código.
             </p>
           </div>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -365,7 +477,7 @@ function fmtDate(s: string | null) {
         </div>
         <div v-if="createErr" class="text-sm text-red-500">erro: {{ createErr }}</div>
         <div class="text-xs text-muted-foreground">
-          Usuário nasce <code>user/pending</code>. Defina permissões depois em "permissões".
+          Usuário nasce <code>user/pending</code>. Defina permissões depois na página da pessoa.
         </div>
         <div class="flex justify-end gap-2">
           <Button variant="ghost" :disabled="creating" @click="showNew = false">cancelar</Button>

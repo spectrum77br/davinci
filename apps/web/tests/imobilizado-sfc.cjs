@@ -235,8 +235,12 @@ function montar({ perms = { view: true, edit: true, delete: true }, falha = null
   assert.match(u, /query: ignorarImobilizado \? \{ ignorar_imobilizado: true \} : undefined/)
   assert.match(u, /api\('\/api\/imobilizado\/transferir', \{ method: 'POST', body: \{ de_id: userId, para_id: imob\.para_id \} \}\)/)
   // O clique não pode passar o evento como "ignorar".
-  assert.match(usuario.template.content, /@click="removeUser\(\)"/)
   assert.match(usuario.template.content, /@click="saveCadastral\(\)"/)
+  // M-574: o "Excluir" da página saiu (desabilitar é a lixeira dos marcados na lista, que recusa
+  // quem responde por itens ativos); a janela do Imobilizado fica só no Status.
+  assert.doesNotMatch(u, /removeUser|method: 'DELETE'/)
+  assert.doesNotMatch(usuario.template.content, /Excluir\s*<\/Button>/)
+  assert.match(u, /imob\.acao = null\s*await saveCadastral\(!transferir\)/)
 
   console.log('imobilizado-sfc: ok')
 })().catch(e => { console.error(e); process.exit(1) })
