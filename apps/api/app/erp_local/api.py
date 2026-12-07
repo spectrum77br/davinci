@@ -2064,13 +2064,15 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
 
     # 05/12/2026: Estoque › Produtos for who only consults. Read only, asked by DaVinci's server
     # (GET /api/estoque/consulta, which fences each person by tag), without cost.
+    # M-549 (06/12/2026): ?situacao=todas also brings the inactive products (DaVinci's rule of
+    # the stock clearance adds up a number's codes, active or not); any other value, the actives.
     @app.get("/api/erp-local/estoque-consulta")
-    def stock_consult_products():
+    def stock_consult_products(situacao: str = Query("", max_length=10)):
         from app.erp_local import stock_consult
 
         with erp.connection() as db:
             db.execute("BEGIN")
-            return stock_consult.products(erp, db)
+            return stock_consult.products(erp, db, todas=situacao == stock_consult.TODAS)
 
     # M-528 (06/12/2026): tela Vendas, the columns Comprimento/Largura/Altura/Peso real and
     # Categoria. Read only, asked by DaVinci's server (GET /api/pricing/grid), in one call.
