@@ -67,9 +67,14 @@ const exportsForTest = `return {
   inserirNoTexto, addLink, destinoLabel, pForm, salvarPersonagem, novoPersonagem,
   alternarAtivo, editarPersonagem, pSel,
 }`
+// M-561: a peça de seleção de verdade (composables/useSelecaoLote.ts), que a
+// tela importa; o import some junto com os outros, então ela entra aqui.
+const lote = {}
+new Function('exports', 'require', transpile(fs.readFileSync(path.join(__dirname, '../composables/useSelecaoLote.ts'), 'utf8')))(lote, require)
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
 const factory = new AsyncFunction(
-  'computed', 'nextTick', 'onMounted', 'ref', 'watch',
+  'computed', 'nextTick', 'onBeforeUnmount', 'onMounted', 'ref', 'watch',
+  'numeroLote', 'rotaDeLote', 'useSelecaoLote',
   'useApi', 'useToasts', 'useCan',
   'defineProps', 'defineExpose', 'window',
   transpile(pageScript, ts.ModuleKind.ESNext) + '\n' + exportsForTest,
@@ -126,10 +131,12 @@ async function tela({ roteiro = ROTEIRO, personagens = [LIVIA], canEdit = true }
     info: (...a) => toastLog.push(['info', ...a]),
   }
   const state = await factory(
-    Vue.computed, Vue.nextTick, (fn) => fn(), Vue.ref, Vue.watch,
+    Vue.computed, Vue.nextTick, () => {}, (fn) => fn(), Vue.ref, Vue.watch,
+    lote.numeroLote, lote.rotaDeLote, lote.useSelecaoLote,
     () => ({ api }), () => toasts, () => Vue.ref(canEdit),
     () => ({ foco: null }), () => {},
-    { confirm: () => true },
+    // M-561: o atalho do Esc (onMounted) registra no window.
+    { confirm: () => true, addEventListener() {}, removeEventListener() {} },
   )
   await new Promise(setImmediate)
   return { s: state, calls, toastLog }

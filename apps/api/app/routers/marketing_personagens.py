@@ -22,6 +22,9 @@ com o mesmo nome `equipe_destino` do roteiro.
 
 Permissão: `marketing_criativos`, pelo mesmo motivo do router de roteiros —
 recurso novo nasceria fechado pra todo mundo menos admin.
+
+Excluir vários (M-561): `POST /excluir-varios`, os personagens marcados nos
+cartões, cada um pela mesma exclusão do DELETE de um só (`_apagar_um`).
 """
 
 from __future__ import annotations
@@ -52,6 +55,7 @@ from app.models.marketing_personagem_requisicao import (
     MarketingPersonagemRequisicao,
 )
 from app.routers.marketing_creatives import _user_equipes
+from app.services.excluir_varios import LoteIn, id_uuid, responder_lote
 from app.services.marketing.anexos import (
     _EXT_AUDIO,
     _EXT_IMAGEM,
@@ -213,15 +217,88 @@ async def apagar(
     session: Annotated[AsyncSession, Depends(get_session)],
     user: Annotated[User, Depends(_editar)],
 ) -> dict[str, str]:
-    row = await _get(session, personagem_id)
-    base = _dir(row.id)
+    await _apagar_um(session, personagem_id)
+    return {"status": "deleted"}
+
+
+async def _apagar_um(session: AsyncSession, personagem_id: UUID) -> None:
+    """A exclusão de UM personagem: a do DELETE acima e a de cada item do
+    excluir vários (M-561). Sai junto, e só isto:
+    - no banco: as fotos e as vozes dele (`marketing_personagem_arquivos`) e o
+      elo com cada roteiro que o usa (`marketing_roteiro_personagens`, FK
+      CASCADE) — os roteiros ficam; os pedidos de personagem e de ideia que
+      apontavam para ele ficam, sem o apontador (FK SET NULL);
+    - no disco: a pasta dele (`personagens/<id>`, os arquivos dessas fotos e
+      vozes). Nada fora do DaVinci."""
+    await session.delete(await _get(session, personagem_id))
+    await session.commit()
+    # A pasta sai DEPOIS do commit (M-561): o personagem que não chegou a sair
+    # do banco não fica sem as fotos e a voz. Antes ela saía primeiro.
+    base = _dir(personagem_id)
     if base.exists():
         shutil.rmtree(base, ignore_errors=True)
-    # A FK do elo com roteiro é CASCADE: o vínculo some junto, o roteiro fica.
-    await session.delete(row)
-    await session.commit()
     logger.info("personagem_apagado", personagem_id=str(personagem_id))
-    return {"status": "deleted"}
+
+
+# ─── excluir vários (M-561) ────────────────────────────────────────────────
+#
+# Harry 06/12/2026, pedido do dono (regra 18): os cartões ganharam a caixinha
+# e a lixeira da barra, para excluir vários de uma vez (a peça comum da M-550,
+# services/excluir_varios). Cada personagem marcado passa pela MESMA exclusão
+# de um só (`_apagar_um`): a mesma permissão (`edit` de Criativos) e os mesmos
+# efeitos. Não é tudo ou nada: cada um sai inteiro ou não sai, e o recusado
+# volta com a frase que a tela já mostrava. O Histórico registra pelo gatilho
+# do banco, como no DELETE (nada a mais).
+
+# A frase da recusa: a mesma que a tela mostra hoje para o código
+# (components/MarketingRoteiros.vue, ERR_PT).
+_FRASE_RECUSA = {"personagem_nao_encontrado": "Esse personagem não existe mais."}
+
+
+def _com_frase(e: HTTPException) -> HTTPException:
+    d = e.detail if isinstance(e.detail, dict) else {}
+    frase = _FRASE_RECUSA.get(str(d.get("code") or ""))
+    if not frase:
+        return e
+    return HTTPException(e.status_code, detail={**d, "mensagem": frase})
+
+
+async def _nomes(session: AsyncSession, ids: list[str]) -> dict[str, str]:
+    """O nome de cada id, para a recusa (o catálogo é de todos)."""
+    uuids: list[UUID] = []
+    for i in ids:
+        with contextlib.suppress(ValueError, TypeError):
+            uuids.append(UUID(i))
+    if not uuids:
+        return {}
+    q = select(MarketingPersonagem.id, MarketingPersonagem.nome).where(
+        MarketingPersonagem.id.in_(uuids)
+    )
+    return {str(i): n for i, n in (await session.execute(q)).all()}
+
+
+@router.post("/excluir-varios")
+async def excluir_varios(
+    body: LoteIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(_editar)],
+) -> dict[str, Any]:
+    """Excluir os personagens marcados (até 1.000), cada um como o DELETE de
+    um só. Sem detalhe por item: a janela não confere nada antes (o "só
+    conferir" é recusado com 400, sem apagar)."""
+
+    async def fazer_um(id_: str) -> None:
+        try:
+            await _apagar_um(session, id_uuid(id_))
+        except HTTPException as e:
+            raise _com_frase(e) from e
+
+    return await responder_lote(
+        body,
+        fazer_um=fazer_um,
+        sessao=session,
+        nomes=lambda ids: _nomes(session, ids),
+    )
 
 
 # Foto e voz seguem a MESMA rota, separadas por `tipo`. O que muda é só a
