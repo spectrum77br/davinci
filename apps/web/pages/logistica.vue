@@ -5,6 +5,7 @@ import { isoToday } from '~/lib/date'
 import { avisoCepDivergente, consultarUmTracken as consultarTrackenDe, tituloCepDivergente, type TrackenAlvo, type TrackenResultado } from '~/lib/tracken'
 import { AVISO_CONFIGURACAO_ANTIGA_DA_REGRA, CHAVE_MENSAGEM_REGRA, linkDaRegra, quemRecebeDaRegra, textoVaiPara, type QuemRecebeRegras } from '~/lib/enviosThreema'
 import type { FlexPedidoSemPeca } from '~/components/LogisticaFlexPedidosSemPeca.vue'
+import { numeroLote, rotaDeLote, useSelecaoLote } from '~/composables/useSelecaoLote'
 
 definePageMeta({
   middleware: ['permission'],
@@ -2380,18 +2381,47 @@ async function confirmarJuntarRepetidas() {
   }
 }
 
-async function removeStatusRow(s: LogisticaStatus) {
-  if (!confirm('Remover este status?')) return
-  setStatusBusy(s.id, true)
-  statusError.value = null
-  try {
-    await api(`/api/logistica/status/${s.id}`, { method: 'DELETE' })
-    statusRows.value = statusRows.value.filter((r) => r.id !== s.id)
-  } catch (e: any) {
-    statusError.value = e?.data?.detail?.code || e?.message || 'erro'
-  } finally {
-    setStatusBusy(s.id, false)
-  }
+// ---- Incluir e excluir várias regras (M-560) ----
+// M-560 (06/12/2026, pedido do dono; regra 18 do PADRAO-ESTETICO): saiu a coluna Ações (a
+// lixeira de cada regra, com "Remover este status?") e a aba usa a peça comum de seleção da
+// M-550 (composables/useSelecaoLote.ts): caixinha na frente de cada regra (tabela e cartões do
+// celular), "+ Incluir" na barra depois do Atualizar (no lugar do "novo status": abre o mesmo
+// "Novo status") e, à direita dos filtros, Selecionar todos | lixeira | "261 regras · 0
+// selecionadas" ×. A lixeira remove as marcadas pela rota de lote
+// (POST /api/logistica/status/excluir-varios), que faz em CADA regra a remoção de hoje (a do
+// DELETE de uma). A remoção de hoje não confere uso, então a janela não tem detalhe por regra.
+// A mesma permissão de hoje (logistica:edit). O total é o das regras com o chip/Plataforma e a
+// busca de agora; trocar o chip, a Plataforma, a busca ou a aba e o Atualizar limpam a seleção
+// (a releitura automática de 30 s e a do fim da lixeira não limpam).
+const DICA_SEM_EDITAR = 'Sem permissão para editar a Logística'
+// "Shopee · TESTE-XYZ-1" — como a tabela mostra a Plataforma e o Status Plataforma.
+function nomeDaRegra(s: LogisticaStatus): string {
+  return `${plataformaCanonica(s.plataforma) || 'Geral'} · ${s.status_plataforma || '—'}`
+}
+const rotaRegras = rotaDeLote<LogisticaStatus>({ api, url: '/api/logistica/status/excluir-varios', idDe: (s) => s.id })
+const selecaoStatus = useSelecaoLote<LogisticaStatus>({
+  itens: statusRowsFiltradas,
+  idDe: (s) => s.id,
+  nomeDe: nomeDaRegra,
+  singular: 'regra',
+  plural: 'regras',
+  genero: 'a', // "261 regras · 0 selecionadas"
+  limparAo: [statusFiltroPlataforma, statusBusca, tab],
+  excluir: {
+    pode: canEdit,
+    dica: DICA_SEM_EDITAR,
+    frase: (l) => (l.length === 1 ? '1 regra será removida:' : `${numeroLote(l.length)} regras serão removidas:`),
+    botao: 'Remover',
+    verbo: 'removid', // "1 removida", "2 removidas"
+    andando: 'Removendo',
+    lote: rotaRegras.lote,
+  },
+  aoTerminar: () => refreshStatus(),
+})
+// O Atualizar da aba Status limpa a seleção (a releitura automática não).
+function atualizarStatus() {
+  selecaoStatus.limpar()
+  void refreshStatus()
 }
 
 // ---- Mensagem Threema (notifica as pessoas do problema) ----
@@ -3278,9 +3308,21 @@ async function aplicarStatusBling(c: Logistica) {
             class="inline-flex items-center gap-1 rounded-md border px-2.5 py-1 hover:bg-muted disabled:opacity-50"
             :disabled="statusLoading"
             title="Recarrega as regras da aba Status"
-            @click="refreshStatus"
+            @click="atualizarStatus"
           >
             <RefreshCw class="size-3.5" :class="statusLoading ? 'animate-spin' : ''" /> Atualizar
+          </button>
+          <!-- M-560: "+ Incluir" (branco, depois do Atualizar) no lugar do "novo status": abre
+               o mesmo "Novo status". -->
+          <button
+            type="button"
+            class="btn btn-sm h-7 py-0"
+            :disabled="!canEdit"
+            :title="canEdit ? undefined : DICA_SEM_EDITAR"
+            data-acao="incluir"
+            @click="openStatusForm"
+          >
+            <Plus class="size-4 mr-1" /> Incluir
           </button>
           <button
             v-if="canEdit"
@@ -3309,14 +3351,6 @@ async function aplicarStatusBling(c: Logistica) {
           @click="openNew"
         >
           <Plus class="size-3.5" /> novo caso
-        </button>
-        <button
-          v-if="canEdit && tab === 'status'"
-          type="button"
-          class="inline-flex items-center gap-1 whitespace-nowrap rounded-md bg-primary px-2.5 py-1 text-primary-foreground"
-          @click="openStatusForm"
-        >
-          <Plus class="size-3.5" /> novo status
         </button>
       </div>
     </div>
@@ -4340,8 +4374,16 @@ async function aplicarStatusBling(c: Logistica) {
           class="text-muted-foreground underline"
           @click="statusFiltroPlataforma = ''; statusBusca = ''"
         >limpar</button>
-        <span class="text-muted-foreground">{{ statusRowsFiltradas.length }} de {{ statusRows.length }} regras</span>
+        <!-- M-560: à direita, a peça comum (Selecionar todos | lixeira | "261 regras · 0
+             selecionadas" ×), no lugar do "N de M regras". A janela da lixeira: "2 regras serão
+             removidas:", "Plataforma · Status Plataforma" de cada uma e a pergunta de hoje. -->
+        <SelecaoLoteBarra :selecao="selecaoStatus">
+          <template #janela="{ itens }">
+            <p class="text-xs" data-texto="pergunta">{{ itens.length === 1 ? 'Remover este status?' : 'Remover estes status?' }}</p>
+          </template>
+        </SelecaoLoteBarra>
       </div>
+      <SelecaoLoteResultado :selecao="selecaoStatus" />
 
       <!-- cartões: regras por plataforma; clicar filtra (clicar de novo tira o filtro) -->
       <div class="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
@@ -4371,8 +4413,10 @@ async function aplicarStatusBling(c: Logistica) {
         <table class="w-full min-w-[1100px] border-collapse text-[11.5px]">
           <thead class="bg-muted text-[10px] uppercase tracking-wide text-muted-foreground">
             <tr>
+              <!-- M-560: a caixinha de seleção na 1ª coluna, com o cabeçalho vazio. -->
+              <th class="w-8 border-b px-2 py-1" rowspan="2" aria-label="Seleção" data-coluna="selecao"></th>
               <th class="border-b px-2 py-1 text-center font-semibold" colspan="4">Quando vale</th>
-              <th class="border-b border-l border-l-slate-300 px-2 py-1 text-center font-semibold dark:border-l-slate-600" :colspan="canEdit ? 7 : 6">O que o sistema faz</th>
+              <th class="border-b border-l border-l-slate-300 px-2 py-1 text-center font-semibold dark:border-l-slate-600" colspan="6">O que o sistema faz</th>
             </tr>
             <tr class="whitespace-nowrap text-left">
               <th class="border-b px-2 py-1 font-semibold">Plataforma</th>
@@ -4385,11 +4429,14 @@ async function aplicarStatusBling(c: Logistica) {
               <th class="border-b px-2 py-1 font-semibold">Mensagem do Chamado</th>
               <th class="border-b px-2 py-1 font-semibold">Mensagem Bling</th>
               <th class="border-b px-2 py-1 font-semibold">Mensagem Threema</th>
-              <th v-if="canEdit" class="w-10 border-b px-2 py-1"></th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="s in statusRowsFiltradas" :key="s.id" class="border-b align-top hover:bg-muted/40">
+              <!-- M-560: a caixinha só marca (não abre nem edita a célula). -->
+              <td class="px-2 py-1 text-center align-top" data-coluna="selecao" @click.stop>
+                <SelecaoLoteCaixa :selecao="selecaoStatus" :item="s" />
+              </td>
               <!-- Plataforma (lista: as 4 plataformas ou geral) -->
               <td class="px-2 py-1 whitespace-nowrap align-top" @click="startEdit(s, 'plataforma')">
                 <select
@@ -4577,20 +4624,9 @@ async function aplicarStatusBling(c: Logistica) {
                   <ThreemaRegraQuemRecebe :regra-id="s.id" :quem="quemRecebeDaRegra(threemaRegras, s.id)" />
                 </div>
               </td>
-              <!-- Ação -->
-              <td v-if="canEdit" class="px-2 py-1 align-top text-center">
-                <button
-                  class="text-muted-foreground hover:text-red-500 disabled:opacity-50"
-                  title="Remover"
-                  :disabled="statusBusy.has(s.id)"
-                  @click="removeStatusRow(s)"
-                >
-                  <Trash2 class="size-4" />
-                </button>
-              </td>
             </tr>
             <tr v-if="!statusLoading && statusRowsFiltradas.length === 0">
-              <td :colspan="canEdit ? 11 : 10" class="px-3 py-6 text-center text-muted-foreground">
+              <td colspan="11" class="px-3 py-6 text-center text-muted-foreground">
                 {{ statusRows.length ? 'nenhum status bate com o filtro' : 'nenhum status' }}
               </td>
             </tr>
@@ -4606,16 +4642,10 @@ async function aplicarStatusBling(c: Logistica) {
       <!-- Mobile cards (campos editáveis diretos) -->
       <div class="md:hidden space-y-2">
         <div v-for="s in statusRowsFiltradas" :key="s.id" class="border rounded-md p-3 space-y-2">
+          <!-- M-560: a caixinha na frente do cartão (no lugar da lixeira, que foi para a barra). -->
           <div class="flex items-start gap-2">
+            <SelecaoLoteCaixa :selecao="selecaoStatus" :item="s" />
             <div class="flex-1 min-w-0 text-xs text-muted-foreground">Status</div>
-            <button
-              v-if="canEdit"
-              class="text-muted-foreground hover:text-red-500 disabled:opacity-50 shrink-0"
-              :disabled="statusBusy.has(s.id)"
-              @click="removeStatusRow(s)"
-            >
-              <Trash2 class="size-4" />
-            </button>
           </div>
           <div>
             <label class="text-xs text-muted-foreground">Plataforma</label>
