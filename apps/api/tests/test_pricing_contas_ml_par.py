@@ -869,8 +869,8 @@ async def test_quem_nao_e_admin_ve_o_custo_total_mas_nao_grava(
 async def test_patch_nao_deixa_linha_ml_de_kit_sem_tipo(
     db: AsyncSession, client: AsyncClient, auth_as: Callable, cena
 ):
-    """Conta ML só nasce pelo + Adicionar Conta (com o par). O PATCH não vira
-    outra plataforma em ML nem apaga o tipo da ML sem par (nexus); editar os
+    """Conta ML só nasce pelo + Incluir (com o par; antes da M-572, + Adicionar Conta). O PATCH
+    não vira outra plataforma em ML nem apaga o tipo da ML sem par (nexus); editar os
     outros campos da nexus continua valendo."""
     auth_as(cena.admin)
     r = await client.post(
@@ -886,7 +886,7 @@ async def test_patch_nao_deixa_linha_ml_de_kit_sem_tipo(
         r = await client.patch(shopee, json={**mudanca, "observation": "não grava"})
         assert r.status_code == 400, (mudanca, r.text)
         assert r.json()["detail"]["code"] == "tipo_obrigatorio"
-        assert "+ Adicionar Conta" in r.json()["detail"]["message"]
+        assert "+ Incluir" in r.json()["detail"]["message"]
     # A Shopee segue editável.
     assert (await client.patch(shopee, json={"observation": "ok"})).status_code == 200
 

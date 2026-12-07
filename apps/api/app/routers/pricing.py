@@ -99,6 +99,7 @@ from app.services.certificacao_produto import (
     nome_da_certificacao,
     passar_garantia_aos_produtos,
 )
+from app.services.excluir_varios import LoteIn, id_uuid, responder_lote
 from app.services.mega_fotos import MegaError, sidecar_request
 from app.services.mega_midias import RAIZ_POR_DEPARTAMENTO
 from app.services.pricing import linhas_do_cadastro_acerto as linhas_acerto
@@ -659,7 +660,7 @@ def _recusar_troca_de_tipo_no_par(row: PricingAccount, data: dict) -> None:
 def _recusar_ml_sem_tipo(row: PricingAccount, data: dict) -> None:
     """Linha ML de kit não fica sem tipo pelo PATCH (revisão da M-53).
 
-    A conta do Mercado Livre nasce pelo "+ Adicionar Conta", já com o Clássico
+    A conta do Mercado Livre nasce pelo "+ Incluir" (antes "+ Adicionar Conta"), já com o Clássico
     e o Premium (`_novo_par_ml`). O PATCH não vira outra plataforma em ML (a
     linha ficaria sozinha e, em geral, sem tipo) nem apaga o tipo de uma ML sem
     par (ex.: a nexus, só Premium). Editar os outros campos dessas contas
@@ -679,7 +680,7 @@ def _recusar_ml_sem_tipo(row: PricingAccount, data: dict) -> None:
             detail={
                 "code": "tipo_obrigatorio",
                 "message": (
-                    "Conta do Mercado Livre se cria pelo + Adicionar Conta "
+                    "Conta do Mercado Livre se cria pelo + Incluir "
                     "(nasce com Clássico e Premium)."
                 ),
             },
@@ -1233,16 +1234,104 @@ async def delete_account(
         User, Depends(require_permission("tabela_precos_contas", "delete"))
     ],
 ) -> None:
+    await _excluir_uma_conta(session, user, account_id)
+    await session.commit()
+    return None
+
+
+async def _excluir_uma_conta(session: AsyncSession, user: User, account_id: UUID) -> None:
+    """A exclusão de UMA conta da aba Contas — a do DELETE de hoje e, desde a M-572, a de cada
+    conta marcada na lixeira (POST /accounts/excluir-varios). A conta tem que estar dentro da
+    cerca de equipe da Tabela (`_conta_da_cerca`: fora dela, 404, como se não existisse). M-53:
+    excluir uma linha do par exclui as duas (as colunas de catálogo saem junto, pelo ON DELETE
+    CASCADE, como sempre). Não confere uso: hoje nenhuma conta é recusada por estar em uso (o
+    que aponta para ela sai junto ou fica sem a conta, pelas chaves do banco). Não faz commit: o
+    DELETE faz; no lote, a peça faz um por conta."""
     row = await _conta_da_cerca(session, user, account_id)
-    # M-53: excluir uma linha do par exclui as duas (as colunas de catálogo
-    # saem junto, pelo ON DELETE CASCADE, como sempre).
     ids = [row.id]
     irma = await _irma_de(session, row)
     if irma is not None:
         ids.append(irma.id)
     await session.execute(delete(PricingAccount).where(PricingAccount.id.in_(ids)))
-    await session.commit()
-    return None
+
+
+# ==================================== M-572: as marcadas de Vendas › Contas
+# Harry 07/12/2026, pedido do dono (regra 18, a peça da M-550: services/excluir_varios.py): a
+# lixeira da barra exclui as contas MARCADAS de uma vez. Cada conta passa pela MESMA exclusão de
+# hoje (`_excluir_uma_conta`): a mesma permissão (excluir Contas; o administrador passa, como em
+# toda a tela), a mesma cerca de equipe, os mesmos efeitos (na ML, o Clássico, o Premium e os
+# catálogos dos dois). A tela manda 1 id por linha (o da linha; na ML, o do Clássico). Um commit
+# por conta que passou; a recusada volta inteira e não para as outras. O Histórico fica como hoje
+# (o gatilho da tabela marca cada transação da pessoa).
+_CONTA_NAO_ENCONTRADA = {
+    "code": "account_not_found",
+    "mensagem": "Conta não encontrada (já foi excluída?).",
+}
+# Os nomes das plataformas como a aba Contas mostra (PLATFORMS da tela).
+_ROTULO_PLATAFORMA_CONTA = {
+    "aliexpress": "AliExpress",
+    "amazon": "Amazon",
+    "carrefour": "Carrefour",
+    "magalu": "Magalu",
+    "mercadolivre": "ML",
+    "netshoes": "Netshoes",
+    "shein": "Shein",
+    "shopee": "Shopee",
+    "temu": "Temu",
+    "tiktok": "TikTok",
+}
+
+
+async def _nomes_das_contas_de_venda(
+    session: AsyncSession, user: User, ids: list[str]
+) -> dict[str, str]:
+    """O nome de cada id como a tela mostra, "ML forpaper", só das contas dentro da cerca de
+    equipe da pessoa (a de fora fica com o id, como se não existisse)."""
+    uuids: list[UUID] = []
+    for i in ids:
+        try:
+            uuids.append(UUID(str(i)))
+        except (ValueError, TypeError, AttributeError):
+            continue
+    if not uuids:
+        return {}
+    stmt = select(PricingAccount.id, PricingAccount.platform, PricingAccount.name).where(
+        and_(PricingAccount.id.in_(uuids), user_scope(PricingAccount, user))
+    )
+    linhas = (
+        await session.execute(_team_scope_accounts(stmt, await _escopo_precos(session, user)))
+    ).all()
+    nomes: dict[str, str] = {}
+    for i, plataforma, nome in linhas:
+        rotulo = _ROTULO_PLATAFORMA_CONTA.get(str(plataforma), str(plataforma or ""))
+        nomes[str(i)] = " ".join(x for x in (rotulo, (nome or "").strip()) if x)
+    return nomes
+
+
+@router.post("/accounts/excluir-varios")
+async def excluir_varias_contas_de_venda(
+    body: LoteIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_permission("tabela_precos_contas", "delete"))],
+) -> dict:
+    """Excluir as contas marcadas (cada uma como o DELETE de hoje). Até 1.000 de uma vez. Sem
+    detalhe por conta (a exclusão de hoje não confere uso e a janela diz sozinha o que sai): o
+    "só conferir" (a mesma URL) é recusado sem ler nem apagar nada."""
+
+    async def fazer_um(id_: str) -> None:
+        try:
+            await _excluir_uma_conta(session, user, id_uuid(id_))
+        except HTTPException as e:
+            if e.status_code == status.HTTP_404_NOT_FOUND:
+                raise HTTPException(404, detail=_CONTA_NAO_ENCONTRADA) from e
+            raise
+
+    return await responder_lote(
+        body,
+        fazer_um=fazer_um,
+        sessao=session,
+        nomes=lambda ids: _nomes_das_contas_de_venda(session, user, ids),
+    )
 
 
 # =============================================================================
