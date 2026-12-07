@@ -294,6 +294,12 @@ class Resultado:
     novas: list[LinhaNova] = field(default_factory=list)
     contas_antes: dict[UUID, contas.ContasDoLote] = field(default_factory=dict)
     contas_depois: dict[UUID, contas.ContasDoLote] = field(default_factory=dict)
+    # Revisão: os lotes FECHADOS ficam sem itens e a conta da tela deles muda (aba Lote e painel:
+    # previsto 0 sem o digitado, realizado do Celular 0, saldo = −realizado, Produtos e Quantidade
+    # 0). Só mostrar (decisão do dono), para quem roda ver os números antes do --gravar.
+    fechados: list[Lote] = field(default_factory=list)
+    contas_fechados_antes: dict[UUID, contas.ContasDoLote] = field(default_factory=dict)
+    contas_fechados_depois: dict[UUID, contas.ContasDoLote] = field(default_factory=dict)
 
 
 async def contar(session: AsyncSession) -> Contagens:
@@ -327,7 +333,8 @@ async def contar(session: AsyncSession) -> Contagens:
     )
 
 
-async def lotes_abertos(session: AsyncSession) -> list[Lote]:
+async def lotes_abertos(session: AsyncSession, *, fechados: bool = False) -> list[Lote]:
+    """Os lotes abertos (com `fechados`, os fechados), pelo nome."""
     return [
         Lote(*r)
         for r in (
@@ -335,7 +342,8 @@ async def lotes_abertos(session: AsyncSession) -> list[Lote]:
                 text(
                     "SELECT id, nome, categoria, abertura, fechamento, realizado, previsto_manual,"
                     f" taxa, frete_pct, adicional FROM {t('import_lotes')}"
-                    " WHERE fechamento IS NULL ORDER BY lower(nome), nome, id"
+                    f" WHERE fechamento IS {'NOT ' if fechados else ''}NULL"
+                    " ORDER BY lower(nome), nome, id"
                 )
             )
         ).all()
@@ -617,6 +625,40 @@ def mostrar_contas(
     return mudaram
 
 
+def mostrar_contas_fechados(
+    lotes: Sequence[Lote],
+    antes: dict[UUID, contas.ContasDoLote],
+    depois: dict[UUID, contas.ContasDoLote],
+) -> None:
+    """Revisão: os lotes fechados ficam sem itens (decisão do dono) e a conta da tela deles muda
+    (aba Lote e painel do lote) — só mostrar: previsto (sem o digitado, a soma dos itens), realizado
+    (o do Celular é calculado pelos itens; Eletro e Mala, o gravado no lote) e saldo."""
+    if not lotes:
+        return
+    print(
+        "\nLotes FECHADOS — ficam sem itens (decisão do dono); a conta da tela muda (aba Lote e"
+        " painel do lote; o lote em si não muda):"
+    )
+    soma = {"pa": Decimal(0), "pd": Decimal(0), "sa": Decimal(0), "sd": Decimal(0)}
+    for lote in lotes:
+        a, d = antes.get(lote.id), depois.get(lote.id)
+        if a is None or d is None:
+            continue
+        soma["pa"] += a.previsto
+        soma["pd"] += d.previsto
+        soma["sa"] += a.saldo
+        soma["sd"] += d.saldo
+        print(
+            f"  {lote.nome:<6} ({lote.categoria}) previsto {_brl(a.previsto)} → {_brl(d.previsto)};"
+            f" realizado {_brl(a.realizado)} → {_brl(d.realizado)};"
+            f" saldo {_brl(a.saldo)} → {_brl(d.saldo)}"
+        )
+    print(
+        f"  Total dos fechados: previsto {_brl(soma['pa'])} → {_brl(soma['pd'])};"
+        f" saldo {_brl(soma['sa'])} → {_brl(soma['sd'])}"
+    )
+
+
 def mostrar_recolocados(pares: Sequence[tuple[Item, LinhaNova]]) -> None:
     pecas = sum(it.quantidade or 0 for it, _ in pares)
     print(
@@ -800,6 +842,8 @@ async def rodar(
     else:
         print("\nContra a lista do pedido (24 itens, 4.514 peças): nenhuma diferença.")
     res.contas_antes = await contas_dos_lotes(session, res.lotes)
+    res.fechados = await lotes_abertos(session, fechados=True)
+    res.contas_fechados_antes = await contas_dos_lotes(session, res.fechados)
 
     previstas: list[LinhaNova] = []
     if vista is None or not vista.lida:
@@ -846,6 +890,11 @@ async def rodar(
                 session, res.lotes, itens_depois(res.recolocados)
             )
             mostrar_contas(res.lotes, res.contas_antes, res.contas_depois)
+            # Fechados: o --gravar só passa com eles sem item nenhum (a conferência abaixo).
+            res.contas_fechados_depois = await contas_dos_lotes(session, res.fechados, {})
+            mostrar_contas_fechados(
+                res.fechados, res.contas_fechados_antes, res.contas_fechados_depois
+            )
         await session.rollback()
         _fim(res, gravar)
         return res
@@ -967,6 +1016,7 @@ async def rodar(
         {"n": CARGA, "c": res.copia},
     )
     res.contas_depois = await contas_dos_lotes(session, res.lotes)
+    res.contas_fechados_depois = await contas_dos_lotes(session, res.fechados)
     await session.commit()
     res.gravado = True
 
@@ -974,6 +1024,7 @@ async def rodar(
     mostrar_itens("Lotes abertos e itens DEPOIS:", res.lotes, depois_itens)
     mostrar_recolocados(res.recolocados)
     mostrar_contas(res.lotes, res.contas_antes, res.contas_depois)
+    mostrar_contas_fechados(res.fechados, res.contas_fechados_antes, res.contas_fechados_depois)
     print(
         f"\nGravado: {res.antes.linhas_total} linhas apagadas, {criadas} criadas pela regra,"
         f" {len(certos)} itens recolocados. Cópias: {', '.join(copias.values())}"
@@ -1077,21 +1128,21 @@ async def desfazer(
             + "; ".join(f"{lote} {sku} ({o_que})" for lote, sku, o_que in mexidos)
         )
 
-    # c) linhas novas que uma PESSOA mudou depois da carga (Histórico).
+    # c) linhas novas que uma PESSOA mudou (ou criou) depois da carga (Histórico). Sem corte por
+    # hora (revisão): toda linha de hoje nas 3 abas tem id novo (da carga ou de depois), então
+    # qualquer registro de pessoa nela é de depois da carga — e o `criado_em` é a hora em que a
+    # transação da pessoa COMEÇOU: a que esperou a trava da carga fica com hora de antes da marca
+    # e o corte deixaria passar (o desfazer apagaria a linha que ela criou sem avisar).
     por_pessoa = (
         await session.execute(
             text(
                 f"SELECT DISTINCT p.categoria, p.sku FROM {t('historico_alteracao')} a"
                 f" JOIN {t('import_products')} p ON p.id::text = a.registro_id"
-                " WHERE a.tabela = 'import_products' AND a.criado_em >= :desde"
+                " WHERE a.tabela = 'import_products'"
                 " AND a.ator_id IS NOT NULL AND a.ator_id <> :sistema"
                 " AND p.categoria = ANY(:d) ORDER BY 1, 2"
             ),
-            {
-                "desde": desde,
-                "sistema": historico_sistema.ATOR_SISTEMA,
-                "d": list(DEPARTAMENTOS),
-            },
+            {"sistema": historico_sistema.ATOR_SISTEMA, "d": list(DEPARTAMENTOS)},
         )
     ).all()
     if por_pessoa:

@@ -485,6 +485,65 @@ async def test_desfazer_para_com_linha_mexida_por_pessoa_depois(compras):
     assert await _estado(db) == mexido
 
 
+async def test_desfazer_para_com_pessoa_cuja_transacao_comecou_antes_da_marca(compras):
+    """Revisão: o `criado_em` do Histórico é a hora em que a transação da pessoa COMEÇOU — a que
+    esperou a trava da carga fica com hora de antes da marca. A linha de hoje tem id novo, então
+    qualquer registro de pessoa nela é de depois da carga: o desfazer para do mesmo jeito (antes,
+    o corte por hora deixava passar e a linha mexida/criada pela pessoa era apagada calada)."""
+    db = compras.db
+    await _rodar(gravar=True)
+    await db.execute(MARCAR_TRANSACAO, {"ator": str(compras.cena.dono.id), "req": str(uuid4())})
+    await db.execute(
+        update(ImportProduct)
+        .where(ImportProduct.sku == "dg060.ci")
+        .values(duimp="26BR0000000009-9")
+    )
+    await db.commit()
+    linha_id = await db.scalar(select(ImportProduct.id).where(ImportProduct.sku == "dg060.ci"))
+    await db.execute(
+        text(
+            "UPDATE historico_alteracao SET criado_em = criado_em - interval '1 day'"
+            " WHERE tabela = 'import_products' AND registro_id = :r"
+        ),
+        {"r": str(linha_id)},
+    )
+    await db.commit()
+    mexido = await _estado(db)
+
+    simulado = await _desfazer()
+    assert any("celular:dg060.ci" in p for p in simulado.paradas)
+    with pytest.raises(SystemExit, match="celular:dg060.ci"):
+        await _desfazer(gravar=True)
+    assert await _estado(db) == mexido
+
+
+async def test_lotes_fechados_mostram_a_conta_que_muda(compras, capsys):
+    """Revisão: o lote fechado fica sem itens (decisão do dono) e a conta da tela dele muda —
+    previsto (sem o digitado, a soma dos itens) e realizado do Celular vão a 0; o lote em si não
+    muda. A simulação mostra antes → depois, e o --gravar deixa exatamente o que ela mostrou."""
+    sim = await _rodar()
+
+    assert [lote.nome for lote in sim.fechados] == ["AG100"]
+    antes = sim.contas_fechados_antes[compras.ag100.id]
+    # 10 × 630 de previsto; realizado = 10 × (88 × 5,5 × 1,16 + 12 do Adicional da Cotação).
+    assert (antes.previsto, antes.realizado, antes.saldo) == (
+        Decimal("6300.00"),
+        Decimal("5734.40"),
+        Decimal("565.60"),
+    )
+    depois = sim.contas_fechados_depois[compras.ag100.id]
+    assert (depois.previsto, depois.realizado, depois.saldo) == (0, 0, 0)
+    saida = capsys.readouterr().out
+    assert "Lotes FECHADOS" in saida and "AG100" in saida
+
+    res = await _rodar(gravar=True)
+
+    assert res.gravado is True
+    assert res.contas_fechados_antes == sim.contas_fechados_antes
+    assert res.contas_fechados_depois == sim.contas_fechados_depois
+    assert "Lotes FECHADOS" in capsys.readouterr().out
+
+
 async def test_codigo_com_espaco_e_maiuscula_e_as_duas_voltagens(compras):
     """Revisão: a linha antiga com espaço e maiúscula (" DG053.CI ") é o mesmo código da nova
     (dg053.ci, do Estoque) — a simulação diz que grava e o --gravar grava (antes parava com "item
