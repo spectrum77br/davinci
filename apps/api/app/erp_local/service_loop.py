@@ -258,6 +258,10 @@ def once(erp, *, provider_for=native_ingest.ssh_provider, reader=None, channels=
             )
         except (ERPError, OSError, ValueError) as error:
             report[f"{channel}:{store}"] = {"state": "error", "code": type(error).__name__}
+        # A switched account (native_ingest.promote_due): the sales that became own orders.
+        orders = report[f"{channel}:{store}"].get("orders")
+        if orders and (orders.get("created") or orders.get("waiting") or orders.get("error")):
+            log.info("pedidos próprios de %s:%s %s", channel, store, orders)
     return report
 
 
