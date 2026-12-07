@@ -2961,6 +2961,9 @@ test('M-125: the mark follows the value at once (fill → gone, empty → back),
 // herdada contam como preenchidos. Continua só a marca (data-p2-obrigatorio): nada novo é recusado ao fechar.
 const M595_COM_ASTERISCO={nome:'Nome *',cor:'Cor *',formato:'Formato *',codigo:'Código (SKU) *',centro_custo:'Centro de custo *',categoria:'Categoria *',categoria_venda:'Categoria de venda *',condicao:'Condição *',custo:'Custo (R$) *',ncm:'NCM *',duimp_padrao:'DUIMP padrão *'};
 const M595_SAEM={comprimento:'Comprimento (cm)',largura:'Largura (cm)',altura:'Altura (cm)',peso:'Peso (kg)',modelo:'Modelo do certificado'};
+// 07/12/2026 (M-600): no Composto, o NCM e a DUIMP padrão sem o " *" — ficam os outros 9.
+const M600_ROTULOS_KIT={...M595_COM_ASTERISCO,ncm:'NCM',duimp_padrao:'DUIMP padrão'};
+const M600_NOVE_KIT=Object.keys(M595_COM_ASTERISCO).filter(c=>c!=='ncm'&&c!=='duimp_padrao');
 // Os campos (data-campo) com "*" em algum texto da ficha inteira — as abas escondidas também estão na página.
 function camposComAsteriscoM595(e){
   const form=e.document.getElementById('product-edit-form'),andar=e.document.createTreeWalker(form,e.w.NodeFilter.SHOW_TEXT),out=[];
@@ -2977,8 +2980,10 @@ test('M-595: " *" only on the 11 required fields in every tab (Nome, Cor, Format
   assert.ok(kit.document.querySelector('[data-product-section=structure]'),'o kit tem a aba Estrutura');
   for(const [nome,e] of [['b001',b],['dg115.ci',dg],['kit',kit]]){
     // A lista exata, na ordem da ficha, e nenhum outro "*" (nem nas abas Envio, Especificações, Estrutura e Fiscal).
-    assert.deepEqual(camposComAsteriscoM595(e),Object.keys(M595_COM_ASTERISCO),nome);
-    assert.deepEqual(Object.keys(M595_COM_ASTERISCO).map(c=>e.cell(c).querySelector('label').firstChild.textContent),Object.values(M595_COM_ASTERISCO),nome);
+    // 07/12/2026 (M-600): no kit (Composto), 9 — o NCM e a DUIMP padrão ficam sem o " *".
+    const ehKit=nome==='kit';
+    assert.deepEqual(camposComAsteriscoM595(e),ehKit?M600_NOVE_KIT:Object.keys(M595_COM_ASTERISCO),nome);
+    assert.deepEqual(Object.keys(M595_COM_ASTERISCO).map(c=>e.cell(c).querySelector('label').firstChild.textContent),Object.values(ehKit?M600_ROTULOS_KIT:M595_COM_ASTERISCO),nome);
     // Os 5 que saem: o rótulo sem " *", sem a marca e sem a dica "Obrigatório." (nem no bloco, nem nas caixas).
     for(const [c,rotulo] of Object.entries(M595_SAEM)){
       const cell=e.cell(c);
@@ -3000,6 +3005,8 @@ test('M-595: " *" only on the 11 required fields in every tab (Nome, Cor, Format
   // dg115.ci: Cor, Categoria ("Sem categoria"), Condição e NCM vazios; o kit: Composto.
   assert.deepEqual(marcas(dg).filter(([,m])=>m!=='ok'),[['cor','vazio'],['categoria','vazio'],['condicao','vazio'],['ncm','vazio']]);
   assert.deepEqual([kit.caixa('formato').textContent,kit.marca('formato')],['Composto','ok']);
+  // M-600 (07/12/2026): no kit, o NCM e a DUIMP padrão sem a marca (nem "vazio", nem "ok").
+  assert.deepEqual(['ncm','duimp_padrao'].map(c=>kit.marca(c)),[null,null]);
   // A marca do NCM acompanha o que é digitado; recusado (sem 8 números), a caixa volta e a marca também; gravado, "ok".
   const ncm=()=>dg.caixa('ncm');
   dg.type(ncm(),'8517');assert.equal(dg.marca('ncm'),'ok');
@@ -3013,6 +3020,75 @@ test('M-595: " *" only on the 11 required fields in every tab (Nome, Cor, Format
   // Nada novo é recusado: o Fechar com Cor, Condição e NCM vazios salva como antes (o product.update de sempre).
   fecharCadastro(dg.document,{mexe:true});await ticks();
   assert.deepEqual(dg.requests.map(r=>r.kind),['product.update']);
+});
+
+// M-600 (07/12/2026): pedido do dono — "quando o produto for composto não precisa exigir NCM e Duimpi, pois o
+// faturador pega as informaçoes do produto simples". No Composto (p2EhKit como está: kind kit — também sem "+" no
+// código, como o b001.12.20 —, código com "+" ou a troca para Composto ainda não salva) o NCM e a DUIMP padrão ficam
+// sem o " *" e sem a marca data-p2-obrigatorio; continuam à vista e digitáveis, com o cinza de hoje (o NCM fiscal do
+// ERP; a DUIMP juntada das peças). Os outros 9 continuam com " *". No Simples, como na M-595 (também com a troca
+// para Composto desfeita antes de salvar).
+const b0011220M600=(extra={})=>fullProduct({sku:'b001.12.20',name:'Kit Malas Lisa M2 12.20 - Branco',kind:'kit',cost_price:'300.0000',price_table:null,category:{version:1,id:'c1',path:[{name:'Malas'}]},components:[{sku:'b001.12',quantity:'1.000'},{sku:'b001.20',quantity:'1.000'}],structure:{version:2,mode:'virtual',components:[{sku:'b001.12',quantity:'1.000'},{sku:'b001.20',quantity:'1.000'}],expanded:[]},...extra});
+const regrasB0011220M600=(extra={})=>regrasM124({sku:'b001.12.20',sku_base:'b001.12.20',centro_custo_id:null,centro_custo:null,centro_custo_herdado:{id:'MAL',nome:'Mala'},centro_custo_origem:'da categoria Malas',linha:null,ncm:null,duimp_padrao:null,duimp_herdada:'26BR0001111111-1, 26BR0002222222-2',duimp_herdada_origem:'Peças',...extra});
+const rotulosFiscaisM600=e=>['ncm','duimp_padrao'].map(c=>e.cell(c).querySelector('label').firstChild.textContent);
+const marcasFiscaisM600=e=>['ncm','duimp_padrao'].map(c=>e.cell(c).querySelector('input').getAttribute('data-p2-obrigatorio'));
+test('M-600: Composto (kind kit — also without "+" like b001.12.20 — or code with "+"): NCM and DUIMP padrão without " *" and without the mark, still shown and editable with the grey of today; the other 9 keep " *"; typing and saving change nothing else',async()=>{
+  // b001.12.20 (kit sem "+"): sem NCM e sem DUIMP próprios; em cinza, o NCM fiscal do ERP e a DUIMP das peças.
+  const k=await cadastroM124(b0011220M600(),{rules:regrasB0011220M600(),midias:midiasM126('b001.12.20','b001.12.20')});
+  // O kit com "+" sem nada (sem NCM fiscal e sem DUIMP herdada): também sem a marca "vazio".
+  const kp=await cadastroM124(kitUranyx({kind:'kit',tax:semNcmFiscalM595,structure:{version:1,mode:'virtual',components:[{sku:'dg019.ra',quantity:'1'},{sku:'a020.ra',quantity:'1'}],expanded:[]}}),{rules:regrasM124(regrasUranyx({ncm:null,duimp_herdada:null})),midias:midiasM126('dg019.ra+a020.ra','dg019+a020')});
+  for(const [nome,e] of [['b001.12.20',k],['dg019.ra+a020.ra',kp]]){
+    assert.ok(e.document.querySelector('[data-product-section=structure]'),`${nome}: Composto, com a aba Estrutura`);
+    assert.deepEqual(camposComAsteriscoM595(e),M600_NOVE_KIT,nome);
+    assert.deepEqual(Object.keys(M595_COM_ASTERISCO).map(c=>e.cell(c).querySelector('label').firstChild.textContent),Object.values(M600_ROTULOS_KIT),nome);
+    for(const c of ['ncm','duimp_padrao']){
+      const i=e.caixa(c);
+      // Sem a marca e sem o "herdado" (que só serve à marca); à vista e digitável pelo administrador.
+      assert.deepEqual([i.hasAttribute('data-p2-obrigatorio'),i.hasAttribute('data-p2-herdado'),i.disabled,i.closest('[data-campo]').hidden],[false,false,false,false],`${nome}: ${c}`);
+    }
+    assert.equal(e.marca('formato'),'ok',nome);
+  }
+  // O cinza de hoje: o NCM fiscal do ERP e a DUIMP juntada das peças (a dica diz de onde vem).
+  assert.deepEqual([k.caixa('ncm').value,k.caixa('ncm').placeholder],['','8517.12.31']);
+  assert.deepEqual([k.caixa('duimp_padrao').value,k.caixa('duimp_padrao').placeholder],['','26BR0001111111-1, 26BR0002222222-2']);
+  assert.match(k.caixa('duimp_padrao').title,/Em branco, vai na nota a das peças: 26BR0001111111-1, 26BR0002222222-2/);
+  assert.deepEqual([kp.caixa('ncm').placeholder,kp.caixa('duimp_padrao').placeholder],['','']);
+  // Digitar e gravar como hoje; a marca não aparece (nem vazia, nem preenchida).
+  k.type(k.caixa('ncm'),'4202');assert.equal(k.marca('ncm'),null);
+  k.change(k.caixa('ncm'),'4202.12.10');await ticks();
+  assert.deepEqual(k.puts().at(-1).body,{ncm:'42021210'});
+  assert.deepEqual([k.caixa('ncm').value,k.marca('ncm'),rotulosFiscaisM600(k)[0]],['4202.12.10',null,'NCM']);
+  k.change(k.caixa('ncm'),' ');await ticks();
+  assert.deepEqual(k.puts().at(-1).body,{ncm:null});
+  assert.deepEqual([k.caixa('ncm').value,k.caixa('ncm').placeholder,k.marca('ncm')],['','8517.12.31',null]);
+  k.change(k.caixa('duimp_padrao'),'26BR0009999999-9');await ticks();
+  assert.deepEqual(k.puts().at(-1).body,{duimp_padrao:'26BR0009999999-9'});
+  assert.deepEqual([k.caixa('duimp_padrao').value,k.marca('duimp_padrao'),rotulosFiscaisM600(k)[1]],['26BR0009999999-9',null,'DUIMP padrão']);
+  // Nada novo é recusado: o Fechar com o NCM vazio salva como antes.
+  fecharCadastro(kp.document,{mexe:true});await ticks();
+  assert.deepEqual(kp.requests.map(r=>r.kind),['product.update']);
+});
+
+test('M-600: the Formato switched from Simples to Composto, not saved yet — NCM and DUIMP padrão lose " *" and the mark; Simples again (still not saved), both come back with the mark',async()=>{
+  // Simples sem "+" no código, sem NCM (nem o fiscal do ERP) e sem DUIMP: os dois marcados "vazio". O servidor é de
+  // mentira (formatoM508): código sem "+" vem sem peças (a pessoa põe na aba Estrutura).
+  const simples=fullProduct({sku:'b001.12.20',name:'Kit Malas Lisa M2 12.20 - Branco',cost_price:'0.0000',price_table:null,tax:semNcmFiscalM595,category:{version:1,id:'c1',path:[{name:'Malas'}]}});
+  const e=await formatoM508(simples,{plano:{status:200,body:{sku:'b001.12.20',version:0,components:[],refusal:null}},others:[],rules:regrasDg115({sku:'b001.12.20',sku_base:'b001.12.20',ncm:null,duimp_herdada:null})});
+  assert.equal(e.caixa('formato').textContent,'Simples');assert.equal(e.aba(),null);
+  assert.deepEqual(camposComAsteriscoM595(e),Object.keys(M595_COM_ASTERISCO));
+  assert.deepEqual([rotulosFiscaisM600(e),marcasFiscaisM600(e)],[['NCM *','DUIMP padrão *'],['vazio','vazio']]);
+  // Composto escolhido (ainda não salvo): os 9, sem o " *" e sem a marca no NCM e na DUIMP; continuam digitáveis.
+  await e.abrir('formato');await e.marcar('formato','Composto');
+  assert.equal(e.caixa('formato').textContent,'Composto');assert.ok(e.aba());
+  assert.deepEqual(camposComAsteriscoM595(e),M600_NOVE_KIT);
+  assert.deepEqual([rotulosFiscaisM600(e),marcasFiscaisM600(e)],[['NCM','DUIMP padrão'],[null,null]]);
+  for(const c of ['ncm','duimp_padrao'])assert.equal(e.cell(c).querySelector('input').disabled,false,c);
+  // Simples de novo, antes de salvar: voltam o " *" e a marca, como na M-595.
+  await e.abrir('formato');await e.marcar('formato','Simples');
+  assert.equal(e.caixa('formato').textContent,'Simples');assert.equal(e.aba(),null);
+  assert.deepEqual(camposComAsteriscoM595(e),Object.keys(M595_COM_ASTERISCO));
+  assert.deepEqual([rotulosFiscaisM600(e),marcasFiscaisM600(e)],[['NCM *','DUIMP padrão *'],['vazio','vazio']]);
+  assert.equal(e.banco.enviados.length,0,'nada gravado');
 });
 
 test('M-126/M-251: z0400 without a line — Fotos and Embalagem stay off; Fotos salvado (after Embalagem) and Fotos medidas (M-251: the 4th box of Características, no longer on the DIMENSÕES title line) are on with "+ Adicionar" and open the same window by the code',async()=>{

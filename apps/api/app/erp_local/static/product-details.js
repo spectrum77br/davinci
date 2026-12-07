@@ -139,6 +139,7 @@ const productShipping=cells=>`<section class="product-group" data-grupo="envio">
 // M-533 (06/12/2026): a aba Fiscal, a última (sem título, como a Envio e a Especificações): uma linha com Origem
 // fiscal (larga) | NCM | DUIMP padrão * (larga). NCM e DUIMP padrão vieram de VENDA com os mesmos valores, regras,
 // travas, asterisco e gravação (productNcmInput, productRulesCells); a Origem fiscal é a de p2OrigemValue.
+// 07/12/2026 (M-600): no Composto, "NCM" e "DUIMP padrão" sem o " *" (p2FiscalObrigatorio).
 const P2_FISCAL=['origem_fiscal','ncm','duimp_padrao'];
 const productFiscal=cells=>`<section class="product-group" data-grupo="fiscal"><div class="product-group-cells">${P2_FISCAL.map(c=>productCell(c,cells)).join('')}</div></section>`;
 // M-125 (28/11/2026): 14 campos obrigatórios — Modelo, Certificado, Número, Validade, as quatro medidas
@@ -162,6 +163,7 @@ const productFiscal=cells=>`<section class="product-group" data-grupo="fiscal"><
 // Largura, Altura e Peso (a caixa Real) e o Modelo do certificado (com ou sem certificado). Nenhum outro
 // rótulo tem " *". Continua só a marca: nada novo é recusado ao fechar (só o Nome vazio, como antes).
 // Dica de obrigatório agora só na Categoria de venda e no Custo.
+// 07/12/2026 (M-600): no Composto, o NCM e a DUIMP padrão saem da lista (sem " *" e sem a marca): ficam 9.
 const P2_DICA_LINHA='Obrigatório. Vem da linha da tela Vendas.';
 // M-143: sem linha na Tabela de Preços, a categoria de venda é escolhida no produto.
 const P2_DICA_VENDA_PRODUTO='Obrigatório. Sem linha na tela Vendas, fica guardada no produto.';
@@ -174,7 +176,9 @@ const p2EmBranco=v=>!String(v??'').trim();
 const p2SemNumero=v=>{const t=p2Decimal(v);return !t||Number(t)===0;};
 const p2Juntar=(...partes)=>partes.filter(Boolean).join('\n');
 const p2Marca=vazio=>vazio===null||vazio===undefined?'':` data-p2-obrigatorio="${vazio?'vazio':'ok'}"`;
-// A marca acompanha o que é digitado (Custo, medida Real, DUIMP padrão): preencheu, some; esvaziou, volta.
+// A marca acompanha o que é digitado (Custo, NCM, DUIMP padrão): preencheu, some; esvaziou, volta.
+// 07/12/2026 (M-600): "medida Real" virou "NCM" (as medidas perderam a marca na M-595); no Composto o NCM e a
+// DUIMP padrão não têm a marca, e aqui nada muda (sem data-p2-obrigatorio, sai logo no começo).
 function p2Remarcar(input){
  if(!input.hasAttribute('data-p2-obrigatorio'))return;
  const vazio=input.dataset.p2Conta==='numero'?p2SemNumero(input.value):p2EmBranco(input.value)&&!input.hasAttribute('data-p2-herdado');
@@ -403,6 +407,13 @@ const P2_COMPRAS_KIT='Só para produto Simples. Ligado: o produto aparece na tel
 const P2_INTERRUPTOR={compras:{nome:'Compras',dica:'Ligado: o produto aparece na tela Compras.'},vendas:{nome:'Vendas',dica:'Ligado: o produto aparece na tela Vendas.'}};
 const productSwitchSaving=new Set();
 const p2EhKit=product=>product.kind==='kit'||String(product.sku||'').includes('+')||!!p2FormatoDe(product.sku);
+// 07/12/2026 (M-600): pedido do dono — "quando o produto for composto não precisa exigir NCM e DUIMP, pois o
+// faturador pega as informações do produto simples". No Composto (p2EhKit como está: kind kit, código com "+" ou
+// a troca para Composto ainda não salva) o NCM e a DUIMP padrão ficam SEM " *" e sem a marca data-p2-obrigatorio;
+// continuam à vista e digitáveis, com o cinza de hoje (NCM fiscal do ERP; DUIMP herdada das peças). No Simples
+// (também com a troca para Composto desfeita antes de salvar), como na M-595: os dois com " *". Os outros 9
+// obrigatórios não mudam. Só a tela: a nota do kit e a trava M-301…M-308 (nf_falta_duimp_ncm) continuam iguais.
+const p2FiscalObrigatorio=product=>!p2EhKit(product);
 function productSwitchState(product,campo){
  const kept=productRulesData[product.sku],d=kept?.state==='ok'?kept.data:null,busy=!kept||kept.state==='loading';
  if(campo==='compras'&&(p2EhKit(product)||!!d?.compras_kit))return {on:false,disabled:true,apagado:true,titulo:P2_COMPRAS_KIT,busy:false};
@@ -824,11 +835,13 @@ function productRulesCells(product){
  const duimpTitle=!d?(busy?'':naoLeu):`${duimpTexto?`${duimpTexto}\n`:''}${d.duimp_herdada?`Em branco, vai na nota${p2DuimpDe(d)?` ${p2DuimpDe(d)}`:''}: ${d.duimp_herdada}`:'Em branco, a nota não leva DUIMP padrão.'}${d.duimp_importacao?`\nEste produto tem DUIMP na Importação, que vai na nota no lugar desta: ${d.duimp_importacao}`:''}\n${todas}${so}`;
  const resumo=d?d.condicao_resumo:(busy?'…':'—');
  // M-125: DUIMP padrão obrigatória; a herdada da categoria de venda (em cinza) conta como preenchida.
- const duimpMarca=d?`${p2Marca(!d.duimp_padrao&&!d.duimp_herdada)}${d.duimp_herdada?' data-p2-herdado="1"':''}`:'';
+ // 07/12/2026 (M-600): só no Simples; no Composto, sem " *" e sem a marca (a herdada das peças continua em cinza).
+ const obrigatorio=p2FiscalObrigatorio(product);
+ const duimpMarca=d&&obrigatorio?`${p2Marca(!d.duimp_padrao&&!d.duimp_herdada)}${d.duimp_herdada?' data-p2-herdado="1"':''}`:'';
  return {
   condicao_especial:`<label class="p2-regra">Condição de venda<button type="button" class="p2-regra-botao${resumo==='—'?' is-vazio':''}" data-p2-condicao title="${esc(d?`${edit?'Clique para ver, incluir ou remover':'Clique para ver'} a condição de venda deste produto.\n${todas}`:busy?'':naoLeu)}"${d?'':' disabled'}>${esc(resumo)}</button></label>`,
   ncm:productNcmInput(product),
-  duimp_padrao:`<label class="p2-regra">DUIMP padrão *<input data-p2-regra="duimp_padrao" maxlength="75" autocomplete="off" value="${esc(d?.duimp_padrao||'')}" placeholder="${esc(d?d.duimp_herdada||'':busy?'…':'')}" title="${esc(duimpTitle)}"${off}${busy?' aria-busy="true"':''}${duimpMarca}></label>`,
+  duimp_padrao:`<label class="p2-regra">DUIMP padrão${obrigatorio?' *':''}<input data-p2-regra="duimp_padrao" maxlength="75" autocomplete="off" value="${esc(d?.duimp_padrao||'')}" placeholder="${esc(d?d.duimp_herdada||'':busy?'…':'')}" title="${esc(duimpTitle)}"${off}${busy?' aria-busy="true"':''}${duimpMarca}></label>`,
  };
 }
 function refreshProductRulesCells(){
@@ -877,9 +890,11 @@ function productNcmState(product){
  const titulo=`${como} O digitado vale para o código ${d.sku_base} em todas as tags. A nota só usa este NCM nos faturadores liberados para isso.${edit?'':'\nSó o administrador altera.'}`;
  return {value,placeholder:fiscal?p2NcmTexto(fiscal):'',titulo,disabled:!edit,busy:productNcmSaving.has(product.sku),marca:!value&&!fiscal,herdado:!!fiscal};
 }
+// 07/12/2026 (M-600): no Composto, "NCM" sem " *" e sem a marca (o cinza do NCM fiscal do ERP continua).
 function productNcmInput(product){
- const n=productNcmState(product),title=n.titulo?` title="${esc(n.titulo)}"`:'';
- return `<label class="p2-regra"${title}>NCM *<input data-p2-ncm maxlength="20" autocomplete="off" aria-label="NCM" value="${esc(n.value)}" placeholder="${esc(n.placeholder)}"${title}${n.disabled?' disabled':''}${n.busy?' aria-busy="true"':''}${p2Marca(n.marca)}${n.herdado?' data-p2-herdado="1"':''}></label>`;
+ const n=productNcmState(product),title=n.titulo?` title="${esc(n.titulo)}"`:'',obrigatorio=p2FiscalObrigatorio(product);
+ const marca=obrigatorio?`${p2Marca(n.marca)}${n.herdado?' data-p2-herdado="1"':''}`:'';
+ return `<label class="p2-regra"${title}>NCM${obrigatorio?' *':''}<input data-p2-ncm maxlength="20" autocomplete="off" aria-label="NCM" value="${esc(n.value)}" placeholder="${esc(n.placeholder)}"${title}${n.disabled?' disabled':''}${n.busy?' aria-busy="true"':''}${marca}></label>`;
 }
 // Põe na caixa do NCM o que o DaVinci tem agora; a caixa em que a pessoa está digitando (ou que está
 // gravando) não muda, a não ser logo depois de gravar (`gravou`). Só ela: gravar o NCM não redesenha a

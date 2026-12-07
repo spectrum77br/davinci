@@ -1532,7 +1532,10 @@ def test_m276_ncm_em_venda_com_a_duimp_em_uma_coluna():
     caixa = js[js.index("function productNcmInput") :]
     caixa = caixa[: caixa.index("\n}")]
     # M-595 (07/12/2026): o NCM obrigatório, com o " *" (e a marca, em ui.cjs).
-    assert '<label class="p2-regra"${title}>NCM *<input data-p2-ncm maxlength="20" autocomplete="off" aria-label="NCM"' in caixa
+    # 07/12/2026 (M-600): o " *" só no Simples; no Composto (p2EhKit), sem ele e sem a marca (ui.cjs confere os dois).
+    assert "const p2FiscalObrigatorio=product=>!p2EhKit(product);" in js
+    rotulo = "NCM${obrigatorio?' *':''}"
+    assert f'<label class="p2-regra"${{title}}>{rotulo}<input data-p2-ncm maxlength="20" autocomplete="off" aria-label="NCM"' in caixa
     assert "name=" not in caixa, "fora do Salvar produto"
     ncm = js[js.index("// M-276 (02/12/2026): NCM no grupo VENDA") : js.index("// A janela da Condição de venda")]
     # O cadastro fiscal do ERP não muda: o código (fora dos comentários) não usa tax_ncm, product.tax.save
