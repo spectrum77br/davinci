@@ -5,14 +5,24 @@
 // botão Resolver. Uma linha por produto; clicar abre a janela grande, onde
 // tudo acontece: observação, rastreio, vídeo, Fraude, LANÇAMENTO
 // (components/DevolucaoLancar.vue — estoque no Bling, fotos, chamado
-// automático, lixeira), situação do Bling e Resolver.
+// automático), situação do Bling e Resolver.
 // Padrão visual da Logística / Chamados (faixa azul, cartões, Onde agir hoje).
+//
+// M-566 (06/12/2026, pedido do dono, regra 18): sem a lixeira por peça na janela;
+// caixinha na frente de cada linha (produto) e, à direita dos filtros, a peça de
+// seleção (composables/useSelecaoLote.ts): Selecionar todos | lixeira | "N produtos ·
+// N selecionados" ×. A lixeira remove o LANÇAMENTO das linhas marcadas pela rota de
+// lote (POST /api/devolutions/remover-lancamentos), que passa cada linha pelo
+// remover de hoje (as mesmas travas, o estorno do estoque, a situação do pedido e o
+// chamado automático). A devolução e a linha ficam. "+ Incluir" (branco, depois do
+// Atualizar) é o "nova devolução" de antes.
 //
 // A tela de antes (abas Acompanhamento / Fraude / Lançamentos) está guardada
 // em pages/devolucoes-antigo.vue, fora do menu: é o caminho de volta.
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { Check, Copy, Download, ExternalLink, Megaphone, Plus, RefreshCw, Search, X } from 'lucide-vue-next'
 import { isoDateBrt, isoToday } from '~/lib/date'
+import { numeroLote, rotaDeLote, useSelecaoLote, type DetalhesLote } from '~/composables/useSelecaoLote'
 
 definePageMeta({ middleware: ['permission'], permission: { resource: 'devolucoes', action: 'view' } })
 
@@ -500,6 +510,108 @@ function ordenar(rows: Item[]): Item[] {
     return (a.sku || '').localeCompare(b.sku || '')
   })
 }
+// ── Seleção (M-566, regra 18) ───────────────────────────────────────────
+// Uma linha = um produto do pedido; o id vai ao servidor como "<pedido>|<SKU>". A
+// lixeira remove o LANÇAMENTO das marcadas (as peças do produto, como a coluna
+// Condição): o servidor confere cada linha com as travas do remover de hoje e faz o
+// mesmo remover. O detalhe da janela (só conferir, a mesma rota) diz as peças que
+// saem e o que acontece com o estoque de cada uma; a linha só sai se a janela
+// mostrou esse texto. Sem lançamento = recusada, com o motivo, e segue marcada.
+// Permissão: a de hoje (quem remove lançamento); sem ela, lixeira e caixinhas
+// desligadas. A seleção não fica entre filtros: trocar aba, filtro, chip ou busca limpa.
+type PecaRemover = { id: string; sku: string | null; quantidade: number | null; condicao_produto: string | null; manutencao: boolean }
+type DetalheRemover = {
+  texto: string
+  pedido_bling: string
+  situacao_bling_nome: string | null
+  tem_chamado: boolean
+  outras_decidem: boolean
+  pecas: PecaRemover[]
+}
+function idDaLinha(i: Item): string {
+  return `${i.pedido_bling || ''}|${i.sku || ''}`
+}
+// Na janela e nos recusados: Nº na plataforma · SKU · produto.
+function nomeDaLinha(i: Item): string {
+  return [i.pedido_marketplace || i.pedido_bling, i.sku, i.produto].filter(Boolean).join(' · ') || idDaLinha(i)
+}
+const rotaRemover = rotaDeLote<Item>({ api, url: '/api/devolutions/remover-lancamentos', idDe: idDaLinha })
+const selecao = useSelecaoLote<Item>({
+  itens: filtrados,
+  idDe: idDaLinha,
+  nomeDe: nomeDaLinha,
+  singular: 'produto',
+  plural: 'produtos',
+  genero: 'o',
+  limparAo: [plataformaTab, contaFilter, mostrar, etapaFilter, estoqueFilter, periodoPor, dataIni, dataFim, search, recorte],
+  excluir: {
+    // A dica da lixeira: "Remover lançamento dos selecionados".
+    rotulo: 'Remover lançamento dos',
+    titulo: 'Remover lançamento',
+    botao: 'Excluir lançamento',
+    verbo: 'removid',
+    andando: 'Removendo',
+    resposta: 'removidos',
+    pode: canDelete,
+    dica: 'Sem permissão para remover lançamento',
+    frase: (l) => (l.length === 1
+      ? 'Remover o lançamento do produto marcado? Esta ação não pode ser desfeita.'
+      : `Remover o lançamento dos ${numeroLote(l.length)} produtos marcados? Esta ação não pode ser desfeita.`),
+    detalhe: rotaRemover.detalhe,
+    lote: rotaRemover.lote,
+  },
+  aoTerminar: async () => {
+    await load(true)
+    void loadResumo()
+  },
+})
+// O botão Atualizar limpa a seleção (a releitura depois da lixeira não).
+function atualizar() {
+  selecao.limpar()
+  void load()
+  void loadResumo()
+}
+// As confirmações do remover de hoje — o que o DaVinci desfaz junto —, com os
+// pedidos de cada uma quando a janela tem mais de um.
+function detalhesRemover(d: DetalhesLote | null | undefined): DetalheRemover[] {
+  return Object.values(d || {}).filter(
+    (x): x is DetalheRemover => !!x && typeof x === 'object' && (x as { falhou?: boolean }).falhou !== true && Array.isArray((x as DetalheRemover).pecas),
+  )
+}
+function oQueTambemDesfaz(d: DetalhesLote | null | undefined): string[] {
+  const ds = detalhesRemover(d)
+  const varios = new Set(ds.map((x) => x.pedido_bling)).size > 1
+  const de = (pedidos: string[]): string => {
+    if (!varios || !pedidos.length) return ''
+    const mostra = pedidos.slice(0, 5).join(', ')
+    const mais = pedidos.length > 5 ? ` e mais ${numeroLote(pedidos.length - 5)}` : ''
+    return ` — pedido${pedidos.length > 1 ? 's' : ''} ${mostra}${mais}`
+  }
+  const onde = (teste: (x: DetalheRemover) => boolean) => [...new Set(ds.filter(teste).map((x) => x.pedido_bling))]
+  const comPeca = (teste: (p: PecaRemover) => boolean) => onde((x) => x.pecas.some(teste))
+  const out: string[] = []
+  for (const [cond, rotulo] of [['Extraviado', 'Extraviado'], ['Sucata', 'Perdimento']] as const) {
+    const ps = comPeca((p) => p.condicao_produto === cond)
+    if (ps.length) out.push(`o prejuízo ${rotulo} que o DaVinci lançou sozinho na tela Reembolso para a peça (se ninguém lançou reembolso, conferiu, anotou protocolo ou observação)${de(ps)}`)
+  }
+  let ps = comPeca((p) => p.condicao_produto === 'Manutenção')
+  if (ps.length) out.push(`o débito do conserto que o DaVinci lançou sozinho na tela Reembolso para a peça (se o valor ainda for só o débito do conserto e ninguém conferiu, anotou protocolo ou observação)${de(ps)}`)
+  ps = comPeca((p) => p.manutencao && p.condicao_produto !== 'Manutenção')
+  if (ps.length) out.push(`o débito do conserto (Manutenção) que o DaVinci lançou para a peça, se ninguém mexeu nele${de(ps)}`)
+  ps = onde((x) => x.outras_decidem)
+  if (ps.length) out.push(`a situação do pedido é recalculada pelas outras linhas do pedido (se elas não definirem a situação, volta para a de antes da devolução)${de(ps)}`)
+  const porSituacao = new Map<string, string[]>()
+  for (const x of ds.filter((y) => !y.outras_decidem)) {
+    const k = x.situacao_bling_nome || ''
+    porSituacao.set(k, [...new Set([...(porSituacao.get(k) || []), x.pedido_bling])])
+  }
+  for (const [nome, pedidosDela] of porSituacao) {
+    out.push(`se não sobrar outra linha que decida a situação: ela volta para a de antes da devolução${nome ? ` (hoje: ${nome})` : ''}, se ninguém mudou à mão${de(pedidosDela)}`)
+  }
+  ps = onde((x) => x.tem_chamado)
+  if (ps.length) out.push(`o chamado aberto automaticamente é apagado se nenhuma linha que ficar pedir chamado e ninguém tiver mexido nele (sem protocolo, sem resposta, sem observação)${de(ps)}`)
+  return out
+}
 const filtrosAtivos = computed(
   () => contaFilter.value !== 'all' || etapaFilter.value !== 'all' || estoqueFilter.value !== 'all' || periodoPor.value !== 'pedido'
     || !!dataIni.value || !!dataFim.value || !!search.value.trim() || !!recorte.value,
@@ -912,8 +1024,8 @@ function mudarSituacao(valor: string, seletor: HTMLSelectElement) {
     })
   }).finally(() => {
     seletor.value = pedidoItem.value?.situacao_bling_id || ''
-    // As peças que dá pra lançar dependem da situação do Bling (e a lixeira
-    // mostra "hoje: …"): o bloco do lançamento relê, sem perder o digitado.
+    // As peças que dá pra lançar dependem da situação do Bling: o bloco do
+    // lançamento relê, sem perder o digitado.
     void lancarRef.value?.recarregar()
   })
 }
@@ -1180,7 +1292,7 @@ onMounted(() => {
   window.addEventListener('keydown', onTecla)
   // Relê sozinho de 2 em 2 min, só com a janela fechada (não atropela quem digita).
   relogio = setInterval(() => {
-    if (!janela.value && !loading.value && obsEditando.value === null && document.visibilityState === 'visible') void load(true)
+    if (!janela.value && !selecao.janelaAcao && !selecao.rodando && !loading.value && obsEditando.value === null && document.visibilityState === 'visible') void load(true)
   }, 120000)
 })
 onBeforeUnmount(() => {
@@ -1222,8 +1334,12 @@ const lidoHa = computed(() => {
       </div>
       <div class="ml-auto flex flex-wrap items-center justify-end gap-1.5 text-xs font-semibold">
         <span class="text-[11px] font-normal text-muted-foreground">{{ lidoHa }}</span>
-        <button type="button" class="inline-flex items-center gap-1 rounded-md border px-2.5 py-1 hover:bg-muted disabled:opacity-50" :disabled="loading" title="Recarrega a lista (ela também se atualiza sozinha a cada 2 minutos)" @click="load(); loadResumo()">
+        <button type="button" class="inline-flex items-center gap-1 rounded-md border px-2.5 py-1 hover:bg-muted disabled:opacity-50" :disabled="loading" title="Recarrega a lista (ela também se atualiza sozinha a cada 2 minutos)" data-acao="atualizar" @click="atualizar">
           <RefreshCw class="size-3.5" :class="loading ? 'animate-spin' : ''" /> Atualizar
+        </button>
+        <!-- M-566: "+ Incluir" (branco) no lugar do "nova devolução": o mesmo pedido do número. -->
+        <button v-if="canEdit" type="button" class="btn btn-sm h-7 py-0" title="Lançar a devolução de um pedido que não está na lista (digite o número do Bling ou o da plataforma)" data-acao="incluir" @click="novaDevolucao">
+          <Plus class="size-4 mr-1" /> Incluir
         </button>
         <button type="button" class="inline-flex items-center gap-1 rounded-md border px-2.5 py-1 hover:bg-muted disabled:opacity-50" :disabled="!filtrados.length" :title="`Baixa as ${filtrados.length} linhas que estão aparecendo (arquivo que o Excel abre)`" @click="exportar">
           <Download class="size-3.5" /> Excel
@@ -1232,9 +1348,6 @@ const lidoHa = computed(() => {
           <Megaphone class="size-3.5" /> Informar
         </button>
         <a v-if="canEdit" href="/devolucoes-antigo?tab=lancamentos" target="_blank" rel="noopener" class="inline-flex items-center gap-1 rounded-md border px-2.5 py-1 font-normal text-muted-foreground hover:bg-muted" title="O que ainda mora na tela de antes: correção de estoque (entrada sem devolução), histórico completo dos lançamentos com os filtros de tag e a planilha deles">ferramentas antigas</a>
-        <button v-if="canEdit" type="button" class="inline-flex items-center gap-1 whitespace-nowrap rounded-md bg-primary px-2.5 py-1 text-primary-foreground" title="Lançar a devolução de um pedido que não está na lista (digite o número do Bling ou o da plataforma)" @click="novaDevolucao">
-          <Plus class="size-3.5" /> nova devolução
-        </button>
       </div>
     </div>
 
@@ -1292,8 +1405,24 @@ const lidoHa = computed(() => {
         <input v-model="search" class="w-72 bg-transparent outline-none" placeholder="buscar pedido, produto, SKU, cliente, rastreio, obs" />
       </label>
       <button v-if="filtrosAtivos" type="button" class="text-muted-foreground underline" @click="limparFiltros">limpar</button>
-      <span class="text-muted-foreground">{{ pedidos(filtrados) }} pedidos · {{ filtrados.length }} de {{ naAba.length }} produtos</span>
+      <!-- M-566: à direita, Selecionar todos | lixeira | "N produtos · N selecionados" × (a
+           peça de seleção). O N segue aba, chip, filtros e busca. -->
+      <SelecaoLoteBarra :selecao="selecao">
+        <template #janela="{ detalhes }">
+          <p class="rounded border border-amber-400 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200" data-aviso="mexe-no-estoque">
+            Remove só o LANÇAMENTO e MEXE NO ESTOQUE, como o remover de hoje. A devolução NÃO é apagada.
+          </p>
+          <div v-if="oQueTambemDesfaz(detalhes).length" class="space-y-1 text-xs" data-desfaz>
+            <p class="font-semibold">O DaVinci também desfaz:</p>
+            <ul class="max-h-40 list-disc space-y-0.5 overflow-y-auto pl-4">
+              <li v-for="t in oQueTambemDesfaz(detalhes)" :key="t">{{ t }}</li>
+            </ul>
+            <p class="text-muted-foreground">O que alguém já mexeu fica, e você recebe o aviso.</p>
+          </div>
+        </template>
+      </SelecaoLoteBarra>
     </div>
+    <SelecaoLoteResultado :selecao="selecao" />
 
     <!-- Cartões -->
     <div class="grid grid-cols-2 gap-2 lg:grid-cols-6">
@@ -1350,15 +1479,16 @@ const lidoHa = computed(() => {
                  recolhido cabe tudo. O mínimo = soma das larguras fixas + ~120 px pra
                  Localização (16/11: a coluna Cliente entrou com 130 px e a Localização,
                  sem esse acréscimo, ficou com zero e os títulos encavalaram). -->
-            <table class="w-full table-fixed border-collapse text-[11.5px]" :class="veCusto ? 'min-w-[1872px]' : 'min-w-[1788px]'">
+            <table class="w-full table-fixed border-collapse text-[11.5px]" :class="veCusto ? 'min-w-[1904px]' : 'min-w-[1820px]'">
               <colgroup>
-                <col class="w-[42px]"><col class="w-[58px]"><col class="w-[148px]"><col class="w-[88px]"><col class="w-[130px]"><col class="w-[112px]"><col class="w-[168px]">
+                <col class="w-8" data-coluna="selecao"><col class="w-[42px]"><col class="w-[58px]"><col class="w-[148px]"><col class="w-[88px]"><col class="w-[130px]"><col class="w-[112px]"><col class="w-[168px]">
                 <col class="w-[90px]"><col class="w-[36px]"><col class="w-[90px]"><col class="w-[70px]"><col>
                 <col class="w-[40px]"><col class="w-[60px]"><col class="w-[36px]">
                 <col class="w-[150px]"><col class="w-[96px]"><col class="w-[92px]"><col v-if="veCusto" class="w-[84px]"><col class="w-[160px]">
               </colgroup>
               <thead class="sticky top-0 z-10 bg-muted text-[10px] uppercase tracking-wide text-muted-foreground">
                 <tr>
+                  <th class="border-b px-2 py-1" rowspan="2" aria-label="Seleção" data-coluna="selecao" />
                   <th class="border-b px-1.5 py-1 text-center font-semibold" colspan="7">Pedido</th>
                   <th class="border-b border-l border-l-slate-300 px-1.5 py-1 text-center font-semibold dark:border-l-slate-600" colspan="5">Devolução</th>
                   <th class="border-b border-l border-l-slate-300 px-1.5 py-1 text-center font-semibold dark:border-l-slate-600" colspan="3">Provas</th>
@@ -1390,7 +1520,7 @@ const lidoHa = computed(() => {
               </thead>
               <tbody>
                 <tr v-if="loading && !items.length">
-                  <td :colspan="veCusto ? 20 : 19" class="py-8 text-center text-muted-foreground"><RefreshCw class="mr-1.5 inline size-4 animate-spin" /> carregando…</td>
+                  <td :colspan="veCusto ? 21 : 20" class="py-8 text-center text-muted-foreground"><RefreshCw class="mr-1.5 inline size-4 animate-spin" /> carregando…</td>
                 </tr>
                 <tr
                   v-for="(i, n) in filtrados"
@@ -1403,6 +1533,10 @@ const lidoHa = computed(() => {
                   ]"
                   @click="abrirJanela(i)"
                 >
+                  <!-- M-566: a caixinha só marca (o clique nela não abre a janela). -->
+                  <td class="px-2 py-1.5 text-center" data-coluna="selecao" @click.stop>
+                    <SelecaoLoteCaixa :selecao="selecao" :item="i" />
+                  </td>
                   <td v-if="periodoPor === 'fechamento'" class="px-1.5 py-1.5 text-center" :title="`pedido de ${ddmmaaaa(i.data)}${fechamentoDaLinha(i) ? ` · fechou em ${ddmmaaaa(fechamentoDaLinha(i))}` : ' · ainda não fechou'}`" data-fechou>
                     <span v-if="fechamentoDaLinha(i)" class="text-emerald-700 dark:text-emerald-400">{{ ddmm(fechamentoDaLinha(i)) }}</span>
                     <span v-else class="text-muted-foreground">—</span>
@@ -1530,7 +1664,7 @@ const lidoHa = computed(() => {
                   </td>
                 </tr>
                 <tr v-if="!loading && !filtrados.length">
-                  <td :colspan="veCusto ? 20 : 19" class="px-3 py-6 text-center text-muted-foreground">
+                  <td :colspan="veCusto ? 21 : 20" class="px-3 py-6 text-center text-muted-foreground">
                     {{ items.length ? 'nenhuma devolução com esses filtros' : 'nenhuma devolução aqui' }}
                     <template v-if="search.trim()">
                       · <button type="button" class="font-semibold text-primary underline disabled:opacity-50" :disabled="procurando" title="Procura o pedido no histórico inteiro: resolvidas, antigas e pedidos que ainda não caíram em Aguardando Devolução" @click="abrirPedido(search)">{{ procurando ? 'procurando…' : `procurar “${search.trim()}” no histórico` }}</button>
@@ -1868,7 +2002,6 @@ const lidoHa = computed(() => {
                 :observacao="obsDaJanela"
                 @fotos-enviadas="fotosPendentes = []"
                 :can-edit="canEdit"
-                :can-delete="canDelete"
                 :is-admin="isAdmin"
                 @mudou="aoMudarLancamento"
               />
