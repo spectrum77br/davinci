@@ -1337,9 +1337,14 @@ const selecao = useSelecaoLote<Tarefa>({
     lote: rotaExcluir.lote,
     frase: fraseExcluir,
   },
-  // A releitura depois do Excluir (as recusadas continuam marcadas).
+  // A releitura depois do Excluir (as recusadas continuam marcadas). As que saíram somem da tela na
+  // hora, como na lixeira de hoje: se a releitura cair, elas não ficam à vista como se existissem.
   aoTerminar: async (r) => {
-    if (r.feitos.length) emit('mudou')
+    if (r.feitos.length) {
+      const sairam = new Set(r.feitos)
+      tarefas.value = tarefas.value.filter((t) => !sairam.has(t.id))
+      emit('mudou')
+    }
     await carregar()
   },
 })

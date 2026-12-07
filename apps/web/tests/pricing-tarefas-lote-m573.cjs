@@ -202,7 +202,10 @@ function mundo({ user, extras = 0, quebrar = [], rotaRecusa = null } = {}) {
     w.chamadas.push([metodo, url, opts.body === undefined ? undefined : JSON.parse(JSON.stringify(opts.body))])
     await new Promise((r) => setTimeout(r, 0))
     const admin = w.user.role === 'admin'
-    if (url === '/api/pricing/tarefas' && metodo === 'GET') return w.tarefas.map((t) => JSON.parse(JSON.stringify(t)))
+    if (url === '/api/pricing/tarefas' && metodo === 'GET') {
+      if (w.listaCai) throw new Error('rede')
+      return w.tarefas.map((t) => JSON.parse(JSON.stringify(t)))
+    }
     const op = /^\/api\/pricing\/tarefas\/opcoes\?dept=(\w+)$/.exec(url)
     if (op && metodo === 'GET') {
       const seg = DEPTOS.find((d) => d.slug === op[1]).segmentId
@@ -584,6 +587,23 @@ const CABECALHO_EXCEL = ['Centro de custo', 'Plataforma', 'Conta', 'Tarefa', 'Fr
     await t.clicar(naJanela('[data-acao="confirmar-selecao"]'))
     assert.equal(w.lotes.length, 0, 'nada vai ao servidor')
     await t.clicar(naJanela('[data-acao="cancelar-selecao"]'))
+    t.fechar()
+  }
+
+  // A releitura depois do Excluir cai (rede): as excluídas saem da tela assim mesmo (como a lixeira
+  // de hoje tirava a linha na hora), a recusada fica, marcada.
+  {
+    const w = mundo({ user: ADMIN, extras: 3, quebrar: [['x2', 'Não deu para concluir agora. Tente de novo.']] })
+    const t = await montar(w)
+    await marcar(t, ['TESTE extra 1', 'TESTE extra 2', 'TESTE extra 3'])
+    w.listaCai = true
+    await t.clicar(t.lixeira())
+    await t.clicar(naJanela('[data-acao="confirmar-selecao"]'))
+    assert.equal(texto(t.$('[data-texto="resultado"]')), '2 excluídas; 1 recusada:')
+    assert.equal(t.linha('TESTE extra 1'), undefined, 'a excluída saiu da tela sem a releitura')
+    assert.equal(t.linha('TESTE extra 3'), undefined)
+    assert.deepEqual(t.marcadas(), ['TESTE extra 2'], 'a recusada segue na tela, marcada')
+    assert.equal(t.contador(), '10 tarefas · 1 selecionada')
     t.fechar()
   }
 
