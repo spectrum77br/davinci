@@ -789,6 +789,8 @@ CAMPOS: dict[str, str] = {
     "margem_minima_pct": "Margem mínima (%)",
     # M-322 (03/12/2026, migration 0552): a caixinha da Categoria de venda (segments).
     "obedece_margem_minima": "Obedece a margem mínima",
+    # M-586 (07/12/2026, migration 0587): a caixinha Salvado da aba Contas (pricing_accounts).
+    "exige_anuncio_salvado": "Salvado (exige anúncio)",
     # M-361 (03/12/2026): a tag dona da Cidade (produto_tag_cidades).
     "produto_cadastro_id": "Tag de envio",
     # M-74 (26/11/2026, migration 0516): regras do produto no Produtos 2.

@@ -60,6 +60,8 @@ from app.services.importacao_estoque import (
     linha_do_codigo,
 )
 from app.services.pricing import linhas_do_cadastro as ldc
+from app.services.pricing.condicao_linha import condicao_da_linha, linha_salvado, pecas_da_grade
+from app.services.produto_condicao import carregar_leitor
 from app.services.produto_ncm_carga import _sem_protecao
 from app.services.sku_tag_envio import tags_de_envio
 
@@ -475,6 +477,25 @@ def anuncios_antes(leitura: Leitura) -> dict[str, list[tuple[int, list[str]]]]:
     return out
 
 
+def _desmarcada_salvado(leitura: Leitura, conta_id: UUID) -> bool:
+    """M-586: a conta (na coluna de catálogo, a base) está com a caixinha Salvado desmarcada?
+    Conta que a leitura não tem (arquivada) ou sem a base: False — conta como antes."""
+    conta = leitura.contas_por_id.get(conta_id)
+    if conta is not None and conta.conta_base_id is not None:
+        conta = leitura.contas_por_id.get(conta.conta_base_id)
+    return conta is not None and not conta.exige_anuncio_salvado
+
+
+async def linhas_salvado(session: AsyncSession, leitura: Leitura, ids: set[UUID]) -> set[UUID]:
+    """M-586: quais destas linhas são Salvado (todos os códigos com a Condição Salvado do
+    Produtos 2 — o mesmo leitor da coluna Condição do /grid). Uma leitura só, das peças delas."""
+    linhas = [x for x in leitura.linhas if x.id in ids]
+    if not linhas:
+        return set()
+    leitor = await carregar_leitor(session, pecas_da_grade([x.sku for x in linhas]))
+    return {x.id for x in linhas if linha_salvado(condicao_da_linha(leitor, x.sku).codigos)}
+
+
 async def ler_protecoes(
     session: AsyncSession, leitura: Leitura, antes: Mapping[str, list[tuple[int, list[str]]]]
 ) -> dict[UUID, list[str]]:
@@ -488,12 +509,20 @@ async def ler_protecoes(
         motivos[UUID(lid)].append(f"anúncio ativo ({n})")
     fixado: Counter = Counter()
     vermelho: Counter = Counter()
-    for (pid, _), o in leitura.overrides.items():
+    # M-586: o "sem anúncio" (no_link) de conta com a caixinha Salvado desmarcada só conta se a
+    # linha não for Salvado — a mesma regra do cartão da tela (lib/cartaoVermelho.ts).
+    sem_anuncio_desmarcada: list[UUID] = []
+    for (pid, aid), o in leitura.overrides.items():
         status = _texto_enum(o.cell_status)
         if o.price_override is not None or status in ("manual", "locked"):
             fixado[pid] += 1
-        if status in ("error", "no_link"):
+        if status == "no_link" and _desmarcada_salvado(leitura, aid):
+            sem_anuncio_desmarcada.append(pid)
+        elif status in ("error", "no_link"):
             vermelho[pid] += 1
+    if sem_anuncio_desmarcada:
+        salvado = await linhas_salvado(session, leitura, set(sem_anuncio_desmarcada))
+        vermelho.update(pid for pid in sem_anuncio_desmarcada if pid not in salvado)
     for pid, n in fixado.items():
         motivos[pid].append(f"preço fixado ({n} contas)")
     conferidas = dict(

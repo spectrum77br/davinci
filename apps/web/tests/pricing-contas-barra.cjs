@@ -176,11 +176,11 @@ assert.doesNotMatch(setup, /(gravarPreferencia|localStorage)[^\n]*contasNomesDes
 assert.match(pega('submitNewAcc'), /if \(contasNomesDesmarcados\.value\.includes\(chaveNomeConta\(created\)\)\) \{\s*contasNomesDesmarcados\.value = alternarNaLista\(contasNomesDesmarcados\.value, chaveNomeConta\(created\)\)/)
 console.log('pricing contas barra: filtro Contas ok')
 
-// Layout ▾: Catálogo ML, Equipe, Kit, Comissão e Obs; Kit e Comissão só ADM.
+// Layout ▾: Catálogo ML, Salvado (M-586), Equipe, Kit, Comissão e Obs; Kit e Comissão só ADM.
 const rotulosLayout = () => P.opcoesLayoutContas.value.map((c) => c.rotulo)
-assert.deepEqual(rotulosLayout(), ['Catálogo ML', 'Equipe', 'Kit', 'Comissão', 'Obs'])
+assert.deepEqual(rotulosLayout(), ['Catálogo ML', 'Salvado', 'Equipe', 'Kit', 'Comissão', 'Obs'])
 isAdmin.value = false
-assert.deepEqual(rotulosLayout(), ['Catálogo ML', 'Equipe', 'Obs'], 'quem não é ADM não vê Kit e Comissão')
+assert.deepEqual(rotulosLayout(), ['Catálogo ML', 'Salvado', 'Equipe', 'Obs'], 'quem não é ADM não vê Kit e Comissão')
 isAdmin.value = true
 assert.deepEqual(P.colunasOcultasContas.value, [], 'abre com tudo marcado')
 for (const c of P.COLUNAS_LAYOUT_CONTAS) assert.equal(P.mostraColunaConta(c.chave), true)
@@ -244,6 +244,7 @@ const bravo = {
   id: 'b1', name: 'Bravo', platform: 'shopee', kit_number: null, commission: null,
   margin1: null, shipping1: null, margin2: null, shipping2: null,
   afiliado_pct: null, desconto_pct: '0', custo_total_pct: null, observation: null, equipes: [],
+  exige_anuncio_salvado: true, // M-586
 }
 accounts.value = [fpC, fpP, solo, bravo]
 const excelDepartamento = ref('mala')
@@ -272,15 +273,16 @@ const linhasExcelContas = new Function('computed', 'isAdmin', 'department', 'TYP
   ref({ contas: {} }),
   (id) => (id === 'fpC' ? { ads_geral_ligada: true, pode_gastar_pct: 10 } : { ads_geral_ligada: false, pode_gastar_pct: 3 }),
 )
-const cabTodo = ['Plataforma', 'Conta', 'Catálogo ML', 'Equipe', 'Kit', 'Comissão',
+const cabTodo = ['Plataforma', 'Conta', 'Catálogo ML', 'Salvado', 'Equipe', 'Kit', 'Comissão',
   'Acessórios marg', 'Acessórios frete', '12" marg', '12" frete',
   'Afiliado (%)', 'Desconto (%)', 'Ads (%)', 'Custo total (%)', 'Margem mínima (%)', 'Obs']
 assert.deepEqual(linhasExcelContas(), [
   cabTodo,
   // M-585: Catálogo ML = "Sim" (marcada) ou "Não" (desmarcada ou conta que não é do ML).
-  ['ML', 'forpaper', 'Sim', '1', 2, '14% · 19%', '25.0%', '20', '', '', 4.5, 10, 10, 20, 25, 'ver & conferir'],
-  ['ML Premium', 'solo', 'Não', 'Sem equipe', 1, '16%', '', '', '', '', '', '', '', '', '', ''],
-  ['Shopee', 'Bravo', 'Não', 'Sem equipe', '', '', '', '', '', '', '', 0, '', '', '', ''],
+  // M-586: Salvado = "Sim" (caixinha marcada) ou "Não".
+  ['ML', 'forpaper', 'Sim', 'Não', '1', 2, '14% · 19%', '25.0%', '20', '', '', 4.5, 10, 10, 20, 25, 'ver & conferir'],
+  ['ML Premium', 'solo', 'Não', 'Não', 'Sem equipe', 1, '16%', '', '', '', '', '', '', '', '', '', ''],
+  ['Shopee', 'Bravo', 'Não', 'Sim', 'Sem equipe', '', '', '', '', '', '', '', 0, '', '', '', ''],
 ], 'ADM com tudo à mostra: o par do ML numa linha, comissão "14% · 19%" como na tela')
 for (const fora of ['Tipo ML', 'Desconto até', 'Cupom até', 'Oferta limite', 'Nome']) {
   assert.ok(!cabTodo.includes(fora), `coluna removida não volta no Excel: ${fora}`)
@@ -291,8 +293,8 @@ for (const fora of ['Tipo ML', 'Desconto até', 'Cupom até', 'Oferta limite', '
   const cabTpl = tplC.slice(tplC.indexOf("tab === 'contas'"), tplC.indexOf('<section v-else-if="tab === \'tabela\'"'))
   const cabHtml = cabTpl.slice(0, cabTpl.indexOf('</thead>'))
   const ths = [...cabHtml.matchAll(/<th[\s\S]*?>([^<]*)<\/th>/g)].map((m) => m[1].trim()).filter(Boolean)
-  assert.deepEqual(ths, ['Plataforma', 'Conta', 'Catálogo ML', 'Equipe', 'Kit', 'Comissão'])
-  assert.deepEqual(todas, ['catalogo', 'equipe', 'kit', 'comissao', 'margem-frete', 'afiliado_pct', 'desconto_pct', 'ads',
+  assert.deepEqual(ths, ['Plataforma', 'Conta', 'Catálogo ML', 'Salvado', 'Equipe', 'Kit', 'Comissão'])
+  assert.deepEqual(todas, ['catalogo', 'salvado', 'equipe', 'kit', 'comissao', 'margem-frete', 'afiliado_pct', 'desconto_pct', 'ads',
     'custo_total_pct', 'margem_minima_pct', 'obs'], 'a ordem de fábrica (M-477)')
   // As anotações: o título em linhas (Margem mínima, M-85) ou o label.
   assert.match(cabHtml, /v-for="f in col\.campos"[\s\S]*?><template v-if="f\.cabecalho"><span v-for="parte in f\.cabecalho" :key="parte" class="block">\{\{ parte \}\}<\/span><\/template><template v-else>\{\{ f\.label \}\}<\/template><\/th>/)
@@ -300,13 +302,13 @@ for (const fora of ['Tipo ML', 'Desconto até', 'Cupom até', 'Oferta limite', '
     ["label: 'Afiliado'", "label: 'Desconto'", "label: 'Ads'", "label: 'Custo total'", "label: 'Margem mínima'", "label: 'Obs'"])
 }
 P.colunasOcultasContas.value = ['kit', 'obs']
-assert.deepEqual(linhasExcelContas()[0], ['Plataforma', 'Conta', 'Catálogo ML', 'Equipe', 'Comissão',
+assert.deepEqual(linhasExcelContas()[0], ['Plataforma', 'Conta', 'Catálogo ML', 'Salvado', 'Equipe', 'Comissão',
   'Acessórios marg', 'Acessórios frete', '12" marg', '12" frete',
   'Afiliado (%)', 'Desconto (%)', 'Ads (%)', 'Custo total (%)', 'Margem mínima (%)'], 'segue o Layout')
-P.colunasOcultasContas.value = ['comissao', 'catalogo', 'equipe']
+P.colunasOcultasContas.value = ['comissao', 'catalogo', 'salvado', 'equipe']
 assert.deepEqual(linhasExcelContas()[1], ['ML', 'forpaper', 2, '25.0%', '20', '', '', 4.5, 10, 10, 20, 25, 'ver & conferir'])
 isAdmin.value = false
-P.colunasOcultasContas.value = ['catalogo']
+P.colunasOcultasContas.value = ['catalogo', 'salvado']
 const semAdm = linhasExcelContas()
 assert.deepEqual(semAdm[0], ['Plataforma', 'Conta', 'Equipe', 'Afiliado (%)', 'Desconto (%)', 'Ads (%)',
   'Custo total (%)', 'Obs'], 'sem ADM: sem Kit, Comissão, margens e fretes (Custo total todos veem)')
@@ -327,7 +329,7 @@ P.colunasOcultasContas.value = []
   }
   excelDepartamento.value = 'eletro'
   excelGrupos.value = [{ platform: 'amazon', rows: [atlas] }]
-  P.colunasOcultasContas.value = ['catalogo', 'equipe', 'kit', 'comissao', 'obs']
+  P.colunasOcultasContas.value = ['catalogo', 'salvado', 'equipe', 'kit', 'comissao', 'obs']
   const [cab, linha] = linhasExcelContas()
   const nomes = ['Acessórios', 'airfryer', 'barbecue', 'slush', '5', 'cafeteira', 'cooktop', 'cookware', 'purificador',
     'smart cooking']

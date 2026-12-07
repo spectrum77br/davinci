@@ -17,6 +17,8 @@ Puro: quem chama lê o `LeitorProduto` UMA vez (`carregar_leitor`) para a grade 
 
 from __future__ import annotations
 
+import unicodedata
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from app.services.pricing.estoque_linha import pecas_da_linha
@@ -33,6 +35,31 @@ class CondicaoDaLinha:
 
     nomes: tuple[str, ...]
     codigos: tuple[tuple[str, tuple[str, ...]], ...]
+
+
+# M-586 (07/12/2026): o nome fixo da Condição Salvado (produto_condicao: não se troca), comparado
+# sem acento e em minúsculas — igual à tela (lib/cartaoVermelho.ts, `linhaSalvado`).
+CONDICAO_SALVADO = "salvado"
+
+
+def _sem_acento(texto: str) -> str:
+    return "".join(
+        c for c in unicodedata.normalize("NFD", texto) if unicodedata.category(c) != "Mn"
+    )
+
+
+def codigo_salvado(nomes: Sequence[str]) -> bool:
+    """M-586: o código tem a Condição Salvado e só ela (código sem condição = Novo; com Novo e
+    Salvado, dos produtos de antes da regra de uma condição só = não é Salvado)."""
+    limpos = [_sem_acento(str(n)).strip().lower() for n in nomes]
+    return bool(limpos) and all(n == CONDICAO_SALVADO for n in limpos)
+
+
+def linha_salvado(codigos: Sequence[tuple[str, Sequence[str]]]) -> bool:
+    """M-586: a linha é Salvado quando TODOS os códigos dela são Salvado (`codigo_salvado`).
+    Linha sem código ou com algum Novo (ou sem condição) segue a regra de antes. `codigos` =
+    `CondicaoDaLinha.codigos` (o `condicao_codigos` do /grid)."""
+    return bool(codigos) and all(codigo_salvado(nomes) for _, nomes in codigos)
 
 
 def condicao_da_linha(leitor: LeitorProduto, sku_linha: str | None) -> CondicaoDaLinha:

@@ -104,6 +104,9 @@ class PricingAccountBase(BaseModel):
     # M-85 (26/11/2026): Margem mínima % (25 = 25%), só o ADM vê e grava. M-86:
     # preenchida, o Custo total é calculado pelo servidor (não se digita).
     margem_minima_pct: PctConta | None = None
+    # M-586 (07/12/2026): a caixinha "Salvado" (Vendas › Contas) — marcada, a linha Salvado
+    # precisa de anúncio nesta conta (cartão vermelho sem ele, mesmo sem preço).
+    exige_anuncio_salvado: bool = False
     store_info_id: UUID | None = None
     integration_id: UUID | None = None
     sort_order: int = 0
@@ -178,6 +181,8 @@ class PricingAccountPatch(BaseModel):
     desconto_pct: PctConta | None = None
     custo_total_pct: PctConta | None = None
     margem_minima_pct: PctConta | None = None
+    # M-586: só true/false (null = 422; fora do pedido = não mexe). Quem edita Contas grava.
+    exige_anuncio_salvado: bool = False
     store_info_id: UUID | None = None
     integration_id: UUID | None = None
     sort_order: int | None = None
@@ -554,6 +559,28 @@ class PricingGridCatalogo(BaseModel):
     texto: str | None = None
 
 
+class PricingGridSalvadoAnuncio(BaseModel):
+    """M-586 (07/12/2026): um anúncio vinculado VIVO da célula (vínculo morto não entra)."""
+
+    external_id: str
+    variation_id: str | None = None
+    # O status gravado na varredura (hoje só o ML guarda: active/paused/under_review/closed/
+    # inactive); null = não lido (Shopee, TikTok...).
+    status: str | None = None
+    # Como o M-329: só no ML com status 'paused' — o estoque do produto do vínculo (lotes de
+    # venda somados); null nos outros, produto inativo ou erro na leitura.
+    estoque_produto: int | None = None
+
+
+class PricingGridSalvado(BaseModel):
+    """M-586: célula de linha Salvado (todos os códigos com a Condição Salvado) numa conta de
+    Kit com a caixinha Salvado marcada e com integração — com preço ou sem. `anuncios` = os
+    vínculos vivos que casam com a linha (a régua da Conferência e do envio); [] = sem anúncio
+    nesta conta (cartão vermelho "Salvado sem anúncio nesta conta")."""
+
+    anuncios: list[PricingGridSalvadoAnuncio] = []
+
+
 class PricingGridCell(BaseModel):
     pricing_account_id: UUID
     pricing_product_id: UUID
@@ -566,6 +593,9 @@ class PricingGridCell(BaseModel):
     # conta tem o catálogo ligado e o único anúncio que casa é de catálogo
     # (bloqueio 'so_catalogo'); None nas outras.
     catalogo: PricingGridCatalogo | None = None
+    # M-586: só na célula de linha Salvado × conta de Kit marcada (com integração); None nas
+    # outras (e se a leitura falhar: a tela não acende o "sem anúncio" por ela).
+    salvado: PricingGridSalvado | None = None
 
 
 class CondicaoDoCodigoOut(BaseModel):

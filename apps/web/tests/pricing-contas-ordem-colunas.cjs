@@ -71,13 +71,15 @@ assert.deepEqual(tela.errors, [])
 const { render } = rodar(tela.code, require)
 
 const CHAVE = 'precos.contas.colunasOrdem'
-const FABRICA = ['catalogo', 'equipe', 'kit', 'comissao', 'margem-frete', 'afiliado_pct', 'desconto_pct', 'ads', 'custo_total_pct', 'margem_minima_pct', 'obs']
+const FABRICA = ['catalogo', 'salvado', 'equipe', 'kit', 'comissao', 'margem-frete', 'afiliado_pct', 'desconto_pct', 'ads', 'custo_total_pct', 'margem_minima_pct', 'obs']
 const SO_ADMIN = ['kit', 'comissao', 'margem-frete', 'margem_minima_pct']
 const TIPOS = ['Acessórios', 'Regular']
 // O que cada coluna mostra: no cabeçalho, na linha de adicionar e nas duas contas (a do ML com par e a Shopee).
 const COLUNAS = {
   // M-585: a caixinha (nas duas contas; a da Shopee fica travada).
   catalogo: [['Catálogo ML'], ['—'], ['[catalogo]'], ['[catalogo]']],
+  // M-586: a caixinha Salvado (nas duas contas).
+  salvado: [['Salvado'], ['—'], ['[exige_anuncio_salvado]'], ['[exige_anuncio_salvado]']],
   equipe: [['Equipe'], ['—'], ['Equipe 1'], ['Equipe 2']],
   kit: [['Kit'], ['[novo-kit]'], ['3'], ['4']],
   comissao: [['Comissão'], ['[nova-comissao]'], ['14% · 19%'], ['16%']],
@@ -90,7 +92,7 @@ const COLUNAS = {
   obs: [['Obs'], ['—'], ['ver'], ['—']],
 }
 const ROTULO = (c) => COLUNAS[c][0][0]
-const NO_MENU = ['catalogo', 'equipe', 'kit', 'comissao', 'obs']
+const NO_MENU = ['catalogo', 'salvado', 'equipe', 'kit', 'comissao', 'obs']
 const ML = { id: 'ml', name: 'forpaper', platform: 'mercadolivre', par: true, kit_number: 3, commission: '14% · 19%', equipe: 'Equipe 1', observation: 'ver' }
 const SHOPEE = { id: 'sh', name: 'bravo', platform: 'shopee', kit_number: 4, commission: '16%', equipe: 'Equipe 2', observation: null }
 for (const a of [ML, SHOPEE]) for (const n of [1, 2]) Object.assign(a, { [`margin${n}`]: `m${n}`, [`shipping${n}`]: `f${n}` })
@@ -122,9 +124,11 @@ async function montar({ dept = 'celular', admin = true, guardado = {} } = {}) {
     // M-585: a caixinha do Catálogo ML (a lógica é testada em pricing-contas-ml-par.cjs).
     catalogoMarcadoNaTela: () => true, caixaCatalogoTravada: () => true, dicaCaixaCatalogo: () => '',
     podeAbrirMargensCatalogo: () => false, contaCatalogoDesligar: null, contaMargensCatalogo: null,
+    // M-586: a caixinha Salvado (a lógica é testada em pricing-contas-salvado-m586.cjs).
+    salvadoMarcadoNaTela: () => true, caixaSalvadoTravada: () => true, dicaCaixaSalvado: () => '',
   }
   for (const f of ['submitNewAcc', 'startEditAccount', 'setEditInputRef', 'commitEditAccount', 'cancelEdit', 'alternarJanelaComissao', 'gravarAnotacao',
-    'desfazerAnotacao', 'abrirOuFecharAds', 'alternarCaixaCatalogo', 'abrirMargensCatalogo']) fora[f] = nada
+    'desfazerAnotacao', 'abrirOuFecharAds', 'alternarCaixaCatalogo', 'abrirMargensCatalogo', 'alternarCaixaSalvado']) fora[f] = nada
   const menuAberto = ref(true)
   const el = document.body.appendChild(document.createElement('div'))
   let pg
@@ -245,7 +249,7 @@ const sem = (lista, ...fora) => lista.filter((c) => !fora.includes(c))
     await soltar(t, pega)
     const nova = ['obs', ...sem(FABRICA, 'obs')]
     t.confere(nova, 'Obs no começo')
-    assert.deepEqual(t.menu(), ['Obs', 'Catálogo ML', 'Equipe', 'Kit', 'Comissão'])
+    assert.deepEqual(t.menu(), ['Obs', 'Catálogo ML', 'Salvado', 'Equipe', 'Kit', 'Comissão'])
     assert.equal(localStorage.getItem(CHAVE), JSON.stringify(nova), 'a lista inteira, com as paradas do meio')
     assert.deepEqual(celulas(), antes, 'cada célula com o conteúdo de hoje')
     assert.deepEqual([t.q('[data-campo="nova-comissao"]') === campo, campo.value, t.q('#new-acc-name').value], [true, '12', 'conta nova'])
@@ -253,7 +257,7 @@ const sem = (lista, ...fora) => lista.filter((c) => !fora.includes(c))
     assert.equal(t.servidor(), 0)
     // O Excel não segue a ordem da tela.
     assert.deepEqual(t.pg.linhasExcelContas(), excel)
-    assert.deepEqual(excel[0], ['Plataforma', 'Conta', 'Catálogo ML', 'Equipe', 'Kit', 'Comissão', 'Acessórios marg', 'Acessórios frete',
+    assert.deepEqual(excel[0], ['Plataforma', 'Conta', 'Catálogo ML', 'Salvado', 'Equipe', 'Kit', 'Comissão', 'Acessórios marg', 'Acessórios frete',
       'Regular marg', 'Regular frete', 'Afiliado (%)', 'Desconto (%)', 'Ads (%)', 'Custo total (%)', 'Margem mínima (%)', 'Obs'])
     t.ctx.department.value = 'mala'
     await esperar()
@@ -264,7 +268,7 @@ const sem = (lista, ...fora) => lista.filter((c) => !fora.includes(c))
     // ML na linha de adicionar: a comissão usual, no mesmo lugar.
     r.fora.newAcc.platform = 'mercadolivre'
     await esperar()
-    assert.equal(r.linhas()[1][4], '14% · 19%')
+    assert.equal(r.linhas()[1][5], '14% · 19%') // M-586: a Salvado antes da Comissão
     r.fechar()
   }
 
@@ -289,7 +293,7 @@ const sem = (lista, ...fora) => lista.filter((c) => !fora.includes(c))
     for (const c of ['kit', 'obs', 'equipe']) await arrastar(t, c, 'catalogo')
     await arrastar(t, 'equipe', null)
     const paradas = sem(FABRICA, ...NO_MENU)
-    assert.deepEqual(t.guardada(), ['kit', 'obs', 'catalogo', 'comissao', 'equipe', ...paradas])
+    assert.deepEqual(t.guardada(), ['kit', 'obs', 'catalogo', 'salvado', 'comissao', 'equipe', ...paradas])
     // As paradas na mesma ordem entre si.
     assert.deepEqual(t.guardada().filter((c) => paradas.includes(c)), paradas)
     t.fechar()
@@ -313,7 +317,7 @@ const sem = (lista, ...fora) => lista.filter((c) => !fora.includes(c))
     assert.equal(t.caixa('obs').checked, false)
     t.caixa('obs').click()
     await esperar()
-    t.confere(['catalogo', 'equipe', 'obs', ...sem(FABRICA, 'catalogo', 'equipe', 'obs')], 'volta no lugar dela')
+    t.confere(['catalogo', 'salvado', 'equipe', 'obs', ...sem(FABRICA, 'catalogo', 'salvado', 'equipe', 'obs')], 'volta no lugar dela')
     // Esc ou menu redesenhado no meio: nada muda.
     const ordem = localStorage.getItem(CHAVE)
     const a = await levar(t, 'comissao', 'catalogo')
@@ -325,7 +329,7 @@ const sem = (lista, ...fora) => lista.filter((c) => !fora.includes(c))
     ponteiro('pointerup', document.body, b.alvo)
     t.menuAberto.value = true
     await esperar()
-    assert.deepEqual([localStorage.getItem(CHAVE), t.menu()], [ordem, ['Catálogo ML', 'Equipe', 'Obs', 'Kit', 'Comissão']])
+    assert.deepEqual([localStorage.getItem(CHAVE), t.menu()], [ordem, ['Catálogo ML', 'Salvado', 'Equipe', 'Obs', 'Kit', 'Comissão']])
     // Ordem original: a de fábrica, sem a chave nova; as caixinhas ficam.
     t.caixa('equipe').click()
     await esperar()
@@ -338,14 +342,14 @@ const sem = (lista, ...fora) => lista.filter((c) => !fora.includes(c))
 
   // ---------- 10) sem administrador: as do ADM ficam guardadas no lugar; a tela as pula
   {
-    const guardada = ['kit', 'obs', 'comissao', 'catalogo', 'equipe', ...sem(FABRICA, ...NO_MENU)]
+    const guardada = ['kit', 'obs', 'comissao', 'catalogo', 'salvado', 'equipe', ...sem(FABRICA, ...NO_MENU)]
     const t = await montar({ admin: false, guardado: { [CHAVE]: JSON.stringify(guardada) } })
     t.confere(sem(guardada, ...SO_ADMIN), 'sem ADM')
-    assert.deepEqual(t.menu(), ['Obs', 'Catálogo ML', 'Equipe'])
+    assert.deepEqual(t.menu(), ['Obs', 'Catálogo ML', 'Salvado', 'Equipe'])
     await arrastar(t, 'obs', 'catalogo') // onde estava, com a Comissão (escondida dele) no meio
     assert.deepEqual(t.guardada(), guardada)
     await arrastar(t, 'equipe', 'obs')
-    const depois = ['kit', 'equipe', 'obs', 'comissao', 'catalogo', ...sem(FABRICA, ...NO_MENU)]
+    const depois = ['kit', 'equipe', 'obs', 'comissao', 'catalogo', 'salvado', ...sem(FABRICA, ...NO_MENU)]
     assert.deepEqual(t.guardada(), depois)
     t.ctx.isAdmin.value = true
     await esperar()

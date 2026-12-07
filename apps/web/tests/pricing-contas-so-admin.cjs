@@ -80,23 +80,23 @@ let ocultas = []
 const mostraColunaConta = (chave) => !ocultas.includes(chave)
 const colunas = new Function('isAdmin', 'nTiposAba', 'camposAnotacao', 'mostraColunaConta',
   js(`${computado('colunasContas')}\nreturn __f`))(isAdmin, nTiposAba, anotacoes.camposAnotacao, mostraColunaConta)
-// Plataforma, Conta, Catálogo ML, Equipe (Tipo ML saiu na M-53) + Kit, Comissão,
+// Plataforma, Conta, Catálogo ML, Salvado (M-586), Equipe (Tipo ML saiu na M-53) + Kit, Comissão,
 // 5 pares + Afiliado, Desconto, Ads, Custo total, Margem mínima (ADM), Obs + lixeira.
-assert.equal(colunas(), 4 + 2 + 10 + 6 + 1)
+assert.equal(colunas(), 5 + 2 + 10 + 6 + 1)
 isAdmin.value = false
-assert.equal(colunas(), 4 + 5 + 1)
-ocultas = ['catalogo', 'equipe', 'obs']
-assert.equal(colunas(), 2 + 4 + 1, 'sem Catálogo ML, Equipe e Obs (Desconto e Custo total ficam)')
+assert.equal(colunas(), 5 + 5 + 1)
+ocultas = ['catalogo', 'salvado', 'equipe', 'obs']
+assert.equal(colunas(), 2 + 4 + 1, 'sem Catálogo ML, Salvado, Equipe e Obs (Desconto e Custo total ficam)')
 ocultas = ['kit', 'comissao']
-assert.equal(colunas(), 4 + 5 + 1, 'Kit e Comissão escondidos não mudam nada para quem não é ADM')
+assert.equal(colunas(), 5 + 5 + 1, 'Kit e Comissão escondidos não mudam nada para quem não é ADM')
 isAdmin.value = true
-assert.equal(colunas(), 4 + 10 + 6 + 1, 'ADM sem Kit e Comissão')
+assert.equal(colunas(), 5 + 10 + 6 + 1, 'ADM sem Kit e Comissão')
 ocultas = []
 // M-93: com 10 categorias ativas, 10 pares marg/frete (20 colunas) no ADM; os outros não mudam.
 nTiposAba.value = 10
-assert.equal(colunas(), 4 + 2 + 20 + 6 + 1)
+assert.equal(colunas(), 5 + 2 + 20 + 6 + 1)
 isAdmin.value = false
-assert.equal(colunas(), 4 + 5 + 1, 'quem não é ADM não vê os pares')
+assert.equal(colunas(), 5 + 5 + 1, 'quem não é ADM não vê os pares')
 isAdmin.value = true
 nTiposAba.value = 5
 // M-477 (04/12/2026): a tabela desenha só as colunas de colunasContasNaTela (a real): sem ADM, nenhuma
@@ -108,11 +108,11 @@ const naTela = new Function('isAdmin', 'mostraColunaConta', js([
   computado('colunasContasNaTela'), 'return () => __f().map((c) => c.chave)',
 ].join('\n')))(isAdmin, mostraColunaConta)
 const largura = () => 2 + naTela().reduce((n, c) => n + (c === 'margem-frete' ? nTiposAba.value * 2 : 1), 0) + 1
-assert.deepEqual(naTela(), ['catalogo', 'equipe', 'kit', 'comissao', 'margem-frete', 'afiliado_pct', 'desconto_pct', 'ads',
+assert.deepEqual(naTela(), ['catalogo', 'salvado', 'equipe', 'kit', 'comissao', 'margem-frete', 'afiliado_pct', 'desconto_pct', 'ads',
   'custo_total_pct', 'margem_minima_pct', 'obs'])
 assert.equal(largura(), colunas())
 isAdmin.value = false
-assert.deepEqual(naTela(), ['catalogo', 'equipe', 'afiliado_pct', 'desconto_pct', 'ads', 'custo_total_pct', 'obs'])
+assert.deepEqual(naTela(), ['catalogo', 'salvado', 'equipe', 'afiliado_pct', 'desconto_pct', 'ads', 'custo_total_pct', 'obs'])
 assert.equal(largura(), colunas())
 isAdmin.value = true
 console.log('pricing contas só ADM: colspan ok')

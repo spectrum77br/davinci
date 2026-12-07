@@ -114,6 +114,20 @@ export type CatalogoCelulaCartao = {
   bloqueio: string | null
   texto: string | null
 }
+// M-586 (07/12/2026): do /grid, só na célula de linha Salvado × conta de Kit
+// com a caixinha Salvado marcada (com integração), com preço ou sem. `anuncios`
+// = os vínculos VIVOS que casam com a linha; [] = sem anúncio nesta conta.
+// `status`: o gravado (hoje só o ML; null = não lido); `estoque_produto`: só no
+// ML 'paused' (como o M-329). Ausente: a tela não acende nada por ele.
+export type SalvadoAnuncioCartao = {
+  external_id: string
+  variation_id?: string | null
+  status: string | null
+  estoque_produto?: number | null
+}
+export type SalvadoCelulaCartao = {
+  anuncios: SalvadoAnuncioCartao[]
+}
 export type CelulaCartao = {
   pricing_account_id: string
   pricing_product_id: string
@@ -121,14 +135,34 @@ export type CelulaCartao = {
   source: string
   cell_status: string
   catalogo?: CatalogoCelulaCartao | null
+  salvado?: SalvadoCelulaCartao | null
 }
 // A conta que diz se há integração: na coluna de catálogo, a BASE (a filha
-// nunca tem integration_id).
+// nunca tem integration_id). M-586: `exige_anuncio_salvado` = a caixinha
+// Salvado da aba Contas (na coluna de catálogo, a da base); ausente = desmarcada.
 export type ContaCartao = {
   id: string
   integration_id: string | null
   canal?: string
   conta_base_id?: string | null
+  exige_anuncio_salvado?: boolean | null
+}
+
+// ---------- Linha Salvado (M-586, 07/12/2026)
+// A Condição de cada código da linha (o `condicao_codigos` do /grid, a do
+// Produtos 2). A linha é Salvado quando TODOS os códigos têm a Condição
+// Salvado e só ela (sem acento, minúsculas). Código sem condição = Novo; linha
+// com algum Novo (ou sem código) segue a regra de antes. A mesma régua do
+// servidor (services/pricing/condicao_linha.linha_salvado).
+export type CondicaoDoCodigoCartao = { codigo: string; nomes: readonly string[] }
+export const CONDICAO_SALVADO = 'salvado'
+const semAcento = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+export function codigoSalvado(nomes: readonly string[] | null | undefined): boolean {
+  const limpos = (nomes ?? []).map((n) => semAcento(String(n)).trim().toLowerCase())
+  return limpos.length > 0 && limpos.every((n) => n === CONDICAO_SALVADO)
+}
+export function linhaSalvado(codigos: readonly CondicaoDoCodigoCartao[] | null | undefined): boolean {
+  return !!codigos?.length && codigos.every((c) => codigoSalvado(c.nomes))
 }
 
 // Sem linha no banco o servidor manda 5% com as duas caixas ligadas.
@@ -460,14 +494,18 @@ export const MOTIVO_ANUNCIO: Record<string, string> = {
 // lida) não é defeito: sem cartão.
 export type EntradaCartao = {
   // A conta que diz se há integração: na coluna de catálogo, a BASE (a
-  // filha nunca tem integration_id).
-  conta: { integration_id: string | null } | null | undefined
-  celula: Pick<CelulaCartao, 'cell_status' | 'catalogo'> | null | undefined
+  // filha nunca tem integration_id). M-586: e a caixinha Salvado.
+  conta: { integration_id: string | null; exige_anuncio_salvado?: boolean | null } | null | undefined
+  celula: Pick<CelulaCartao, 'cell_status' | 'catalogo' | 'salvado'> | null | undefined
   conferida: CelulaConferida | null | undefined
   divergencia: Divergencia | null | undefined
+  // M-586: a linha é Salvado (`linhaSalvado`). Ausente = Novo (a regra de antes).
+  linhaSalvado?: boolean
 }
 export const CARTAO_SEM_INTEGRACAO = 'Conta sem integração no DaVinci'
 export const CARTAO_SEM_ANUNCIO = 'Sem anúncio vinculado nesta conta'
+// M-586: linha Salvado sem anúncio numa conta com a caixinha Salvado marcada.
+export const CARTAO_SALVADO_SEM_ANUNCIO = 'Salvado sem anúncio nesta conta'
 export const CARTAO_ERRO_ENVIO = 'O último envio de preço deu erro'
 // M-31: a célula tem anúncio vinculado, mas nenhum à venda.
 export const CARTAO_NENHUM_A_VENDA = 'Nenhum anúncio à venda nesta conta'
@@ -504,6 +542,35 @@ export function anuncioCatalogoPulado(an: CatalogoAnuncioCartao): boolean {
 // encerrado/moderado, Shopee/TikTok excluído, catálogo pausado/em revisão.
 export const PADRAO_ANUNCIO_INATIVO = /pausad|em revis|encerrad|exclu[íi]d|modera/i
 
+// M-586: os anúncios do bloco `salvado` do /grid no formato da conferência,
+// para a mesma regra do "Nenhum anúncio à venda" (c). Status gravado 'active'
+// = à venda; paused/under_review/closed/inactive = fora (o motivo é o texto do
+// balão); sem status (Shopee, TikTok... não gravam) = não se sabe, conta como à
+// venda. ML 'paused' com o estoque do produto ≤ 0 = só sem estoque (M-324/
+// M-329: sozinho, não acende).
+const MOTIVO_POR_STATUS_SALVADO = new Map<string, string | null>([
+  ['paused', 'pausado'],
+  ['under_review', 'em revisão'],
+  ['closed', 'encerrado'],
+  ['inactive', null],
+])
+export function anunciosDoSalvado(bloco: SalvadoCelulaCartao | null | undefined): AnuncioConferido[] {
+  return (bloco?.anuncios ?? []).map((a) => {
+    const status = (a.status ?? '').trim().toLowerCase()
+    const fora = MOTIVO_POR_STATUS_SALVADO.has(status)
+    return {
+      anuncio: a.external_id,
+      variacao: a.variation_id ?? null,
+      preco: null,
+      preco_promocional: null,
+      ativo: status === 'active' ? true : fora ? false : null,
+      motivo: fora ? MOTIVO_POR_STATUS_SALVADO.get(status) ?? null : null,
+      sem_estoque: status === 'paused' ? true : null,
+      estoque_produto: a.estoque_produto ?? null,
+    }
+  })
+}
+
 export function motivosDoCartao(e: EntradaCartao): string[] {
   const motivos: string[] = []
   const somar = (m: string) => {
@@ -511,21 +578,32 @@ export function motivosDoCartao(e: EntradaCartao): string[] {
   }
   const cat = e.celula?.catalogo ?? null
   const conf = e.conferida ?? null
+  // M-586: na linha Salvado, a caixinha Salvado da conta decide. Marcada
+  // (`exige`): precisa de anúncio mesmo sem preço — o bloco `salvado` do /grid
+  // diz quando a conferência não leu a célula. Desmarcada (`dispensa`): não
+  // acende "sem integração" nem "sem anúncio" (nem o de catálogo); havendo
+  // anúncio, os outros motivos (c, d, e) continuam. Linha Novo: como antes.
+  const salvado = e.linhaSalvado === true
+  const exige = salvado && e.conta?.exige_anuncio_salvado === true
+  const dispensa = salvado && !exige
+  const blocoSalvado = exige && !cat && !conf ? e.celula?.salvado ?? null : null
 
   // a) Conta sem integração (inclusive a coluna de catálogo de uma conta de
   // kit sem integração).
   const semIntegracao = (!!e.conta && e.conta.integration_id == null)
     || (cat?.bloqueio === 'sem_anuncio' && tipoSemAnuncio(cat.texto) === 'sem_integracao')
-  if (semIntegracao) somar(CARTAO_SEM_INTEGRACAO)
+  if (semIntegracao && !dispensa) somar(CARTAO_SEM_INTEGRACAO)
 
   // b) Sem anúncio vinculado. Célula com `catalogo` (coluna de catálogo, ou
   // de kit que só tem anúncio de catálogo): quem diz é o /grid. Coluna de kit:
-  // a conferência, ou o envio que gravou no_link.
-  if (!semIntegracao) {
+  // a conferência, ou o envio que gravou no_link (M-586: ou, na linha Salvado
+  // de conta marcada sem conferência, o bloco `salvado` vazio).
+  if (!semIntegracao && !dispensa) {
     const semVinculo = e.celula?.cell_status === 'no_link' || (cat
       ? cat.bloqueio === 'sem_anuncio' && tipoSemAnuncio(cat.texto) === 'sem_anuncio'
       : conf?.situacao === 'sem_anuncio' && tipoSemAnuncio(conf.motivo) === 'sem_anuncio')
-    if (semVinculo) somar(CARTAO_SEM_ANUNCIO)
+      || (blocoSalvado != null && !blocoSalvado.anuncios.length)
+    if (semVinculo) somar(exige ? CARTAO_SALVADO_SEM_ANUNCIO : CARTAO_SEM_ANUNCIO)
   }
 
   // c) Anúncio vinculado inativo.
@@ -565,7 +643,9 @@ export function motivosDoCartao(e: EntradaCartao): string[] {
   // M-325: o anúncio só sem estoque (anuncioSemEstoque) não acende sozinho —
   // todos assim, sem cartão. Aceso por outro, entra no balão depois dos
   // outros, com "sem estoque".
-  const lidos = conf?.anuncios ?? []
+  // M-586: sem conferência, na linha Salvado de conta marcada, os anúncios
+  // vivos do bloco `salvado` com o status gravado (anunciosDoSalvado).
+  const lidos = conf?.anuncios ?? anunciosDoSalvado(blocoSalvado)
   if (lidos.length && !lidos.some(anuncioAVenda) && !lidos.every(anuncioSemEstoque)) {
     somar(CARTAO_NENHUM_A_VENDA)
     const ordem = [
@@ -609,15 +689,19 @@ export function motivosDoCartao(e: EntradaCartao): string[] {
 // balão. Uma passada na grade inteira; vale também para célula sem preço
 // (conta sem integração: cartão em todas). `contaParametros`: na coluna de
 // catálogo, a conta de kit dela (quem tem a integração).
+// M-586: `produtos` com o `condicao_codigos` (a linha Salvado) e
+// `contaParametros` com a caixinha Salvado (na coluna de catálogo, a da base).
+export type ProdutoCartao = { id: string; condicao_codigos?: readonly CondicaoDoCodigoCartao[] | null }
 export function cartoesDaGrade(args: {
   contas: readonly ContaCartao[]
-  produtos: readonly { id: string }[]
-  contaParametros: (acc: ContaCartao) => { integration_id: string | null } | null | undefined
+  produtos: readonly ProdutoCartao[]
+  contaParametros: (acc: ContaCartao) => { integration_id: string | null; exige_anuncio_salvado?: boolean | null } | null | undefined
   celulaDe: (chave: string) => CelulaCartao | null | undefined
   conferidaDe: (chave: string) => CelulaConferida | null | undefined
   divergenciaDe: (chave: string) => Divergencia | null | undefined
 }): Map<string, string> {
   const m = new Map<string, string>()
+  const salvado = new Map(args.produtos.map((p) => [p.id, linhaSalvado(p.condicao_codigos)]))
   for (const acc of args.contas) {
     const conta = args.contaParametros(acc)
     for (const prod of args.produtos) {
@@ -627,6 +711,7 @@ export function cartoesDaGrade(args: {
         celula: args.celulaDe(chave),
         conferida: args.conferidaDe(chave),
         divergencia: args.divergenciaDe(chave),
+        linhaSalvado: salvado.get(prod.id) === true,
       })
       if (motivos.length) m.set(chave, motivos.join('\n'))
     }
@@ -645,7 +730,8 @@ export function cartoesDaGrade(args: {
 // - a margem é a da resposta da conferência (margemDaResposta).
 export type GradeCartao = {
   accounts: readonly ContaCartao[]
-  products: readonly { id: string }[]
+  // M-586: com o `condicao_codigos` de cada linha (a linha Salvado).
+  products: readonly ProdutoCartao[]
   cells: readonly CelulaCartao[]
 }
 export type ConferenciaCartao = {

@@ -173,6 +173,14 @@ class PricingAccount(Base, TimestampMixin):
     # motivo (_MOTIVO_SEM_MINIMA_SQL). A Condição de venda do produto vigente
     # continua valendo por cima.
     margem_minima_pct: Mapped[Decimal | None] = mapped_column(Numeric(5, 2), nullable=True)
+    # M-586 (07/12/2026, migration 0587): a caixinha "Salvado" da aba Contas. Marcada, a linha
+    # Salvado (todos os códigos com a Condição Salvado) precisa de anúncio nesta conta, mesmo sem
+    # preço — sem anúncio, cartão vermelho; desmarcada, a linha Salvado não acende "sem
+    # integração" nem "sem anúncio" aqui (lib/cartaoVermelho.ts). No ML o par grava junto; a
+    # coluna de catálogo segue a da conta base. Nada a ver com a categoria de venda "salvado".
+    exige_anuncio_salvado: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
     # M-53 (migration 0511): o Clássico e o Premium da mesma conta ML de kit
     # têm o mesmo `par_id` (nas outras linhas NULL). A aba Contas mostra o par
     # numa linha e a API grava as duas juntas; a grade, o cálculo, o envio e a

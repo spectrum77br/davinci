@@ -68,6 +68,8 @@ from app.schemas.pricing import (
     PricingGridCell,
     PricingGridOut,
     PricingGridProductOut,
+    PricingGridSalvado,
+    PricingGridSalvadoAnuncio,
     PricingOverrideCellColor,
     PricingOverrideCellStatus,
     PricingOverrideOut,
@@ -124,7 +126,12 @@ from app.services.pricing.cadastro_linha import (
 from app.services.pricing.calc import CalcOutcome, calculate
 from app.services.pricing.colunas_cadastro import LeitorColunas, carregar_colunas
 from app.services.pricing.competitor import search_competitors
-from app.services.pricing.condicao_linha import condicao_da_linha, cor_da_linha, pecas_da_grade
+from app.services.pricing.condicao_linha import (
+    condicao_da_linha,
+    cor_da_linha,
+    linha_salvado,
+    pecas_da_grade,
+)
 from app.services.pricing.custo_total import (
     CAMPOS_DA_MARGEM_MINIMA,
     EstadoAds,
@@ -311,6 +318,8 @@ _CAMPOS_HERDADOS_DA_BASE = (
     # M-85: a Margem mínima também é a da base (o Custo total calculado dela, M-86, idem).
     "margem_minima_pct",
     "observation", "observation2", "observation3",
+    # M-586: a caixinha Salvado da coluna de catálogo é a da base (como a integração).
+    "exige_anuncio_salvado",
 )
 
 # O que a filha copia da base na criação e acompanha quando a base muda.
@@ -381,6 +390,8 @@ _CAMPOS_DO_PAR = (
     "desconto_ate",
     "cupom_ate",
     "oferta_limite_pct",
+    # M-586: a caixinha Salvado vale para a conta (Clássico e Premium juntos).
+    "exige_anuncio_salvado",
     *CAMPOS_SLOT,
 )
 
@@ -2333,6 +2344,13 @@ async def get_grid(
     pecas = pecas_da_grade([p.sku for p in products])
     leitor = await carregar_leitor(session, pecas)
     condicoes_cadastradas = await nomes_das_condicoes(session)
+    # M-586 (07/12/2026): a célula de linha Salvado × conta de Kit com a caixinha Salvado
+    # marcada diz os anúncios vivos dela, mesmo sem preço (`_celulas_salvado`).
+    salvado = await _celulas_salvado(
+        session, products, accounts, leitor, _dept_da_conta, linhas, com_catalogo
+    )
+    for cell in cells if salvado else ():
+        cell.salvado = salvado.get((cell.pricing_product_id, cell.pricing_account_id))
     # M-288 (02/12/2026): Produto modelo, Condição de venda (só ADM) e as listas
     # de Cadastros do centro do departamento — até 4 consultas para a grade
     # inteira, cada uma num savepoint (services/pricing/cadastro_linha). ADM =
@@ -2370,6 +2388,106 @@ async def get_grid(
         categorias_venda_cadastradas=list(cadastro.categorias_venda_cadastradas),
         cadastro_erp_lido=colunas.erp_lido,
     )
+
+
+async def _celulas_salvado(
+    session: AsyncSession,
+    products,
+    accounts: list[PricingAccount],
+    leitor,
+    dept_da_conta,
+    linhas: LinhasDoDepartamento,
+    com_catalogo: set[UUID],
+) -> dict[tuple[UUID, UUID], PricingGridSalvado]:
+    """M-586 (07/12/2026): {(linha, conta): bloco} das linhas Salvado (`linha_salvado`: todos
+    os códigos com a Condição Salvado) nas contas de Kit com a caixinha Salvado marcada e com
+    integração — com preço ou sem. O bloco lista os vínculos VIVOS (o morto não conta) que casam
+    com a linha pela régua da Conferência e do envio (`resolver_anuncios`, canal Kit, com a D3 no
+    ML de catálogo ligado; o anúncio que só casa pelo catálogo também conta). Lista vazia = sem
+    anúncio nesta conta. ML pausado leva o estoque do produto (como o M-329), para o "só sem
+    estoque" não acender. A coluna de catálogo não entra: ela já tem o bloco `catalogo`.
+
+    Sem conta marcada ou sem linha Salvado: nada (nem consulta). Lê os vínculos das integrações
+    marcadas de uma vez, num savepoint. Erro: {} — a grade responde, e a tela não acende o
+    "Salvado sem anúncio" por falta do bloco."""
+    marcadas = [
+        a
+        for a in accounts
+        if a.canal != CANAL_CATALOGO and a.exige_anuncio_salvado and a.integration_id is not None
+    ]
+    if not marcadas:
+        return {}
+    salvado = [p for p in products if linha_salvado(condicao_da_linha(leitor, p.sku).codigos)]
+    if not salvado:
+        return {}
+    try:
+        from app.services.pricing import conferencia  # tardio: módulo pesado
+
+        async with session.begin_nested():
+            integs = {a.integration_id for a in marcadas}
+            plataformas = {
+                i: getattr(p, "value", p)
+                for i, p in (
+                    await session.execute(
+                        select(Integration.id, Integration.platform).where(
+                            Integration.id.in_(integs)
+                        )
+                    )
+                ).all()
+            }
+            vinculos = await conferencia._carregar_vinculos(session, plataformas)
+            achados: dict[tuple[UUID, UUID], list[ProductLink]] = {}
+            for acc in marcadas:
+                plataforma = plataformas.get(acc.integration_id)
+                if plataforma is None:
+                    continue
+                fonte = vinculos[acc.integration_id]
+                dept = dept_da_conta(acc)
+                pula = plataforma == "ml" and kit_pula_catalogo(acc.id in com_catalogo)
+                for prod in salvado:
+                    res = resolver_anuncios(
+                        fonte.da_linha(prod),
+                        fonte.sku_por_produto,
+                        pricing_sku=prod.sku,
+                        dept=dept,
+                        plataforma=plataforma,
+                        canal=CANAL_KIT,
+                        listing_type_conta=acc.listing_type,
+                        pula_catalogo=pula,
+                        skus_outras_linhas=linhas.outras(dept, prod.id),
+                    )
+                    achados[(prod.id, acc.id)] = [
+                        lk
+                        for lk in dict.fromkeys([*res.links, *res.so_catalogo])
+                        if not conferencia._vinculo_morto(lk.morto_desde, lk.morto_motivo)
+                    ]
+            pausados = {
+                lk.id
+                for vivos in achados.values()
+                for lk in vivos
+                if getattr(lk.platform, "value", lk.platform) == "ml"
+                and (lk.anuncio_status or "").strip().lower() == "paused"
+            }
+            estoques = (
+                await conferencia._estoques_dos_vinculos(session, pausados) if pausados else {}
+            )
+    except Exception as e:  # noqa: BLE001 — sem o bloco, a grade responde
+        logger.warning("grid_salvado_falhou", erro=str(e)[:200])
+        return {}
+    return {
+        chave: PricingGridSalvado(
+            anuncios=[
+                PricingGridSalvadoAnuncio(
+                    external_id=lk.external_id,
+                    variation_id=lk.variation_id,
+                    status=lk.anuncio_status,
+                    estoque_produto=estoques.get(lk.id),
+                )
+                for lk in vivos
+            ]
+        )
+        for chave, vivos in achados.items()
+    }
 
 
 async def _estoques_dos_pausados(

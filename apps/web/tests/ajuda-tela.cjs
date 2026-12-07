@@ -353,7 +353,8 @@ async function principal() {
     assert.deepEqual(CONTAS.conteudo.map((s) => s.titulo), ['Para que serve', 'Colunas', 'Barra de botões', 'Passo a passo', 'Observação'])
     const secaoC = (t) => CONTAS.conteudo.find((s) => s.titulo === t)
     const termosC = (t) => secaoC(t).itens.map((i) => i.termo)
-    assert.deepEqual(termosC('Colunas'), ['Plataforma e Conta', 'Catálogo ML', 'Equipe', 'Kit (ADM)', 'Comissão (ADM)',
+    // M-586 (07/12/2026): a caixinha Salvado, logo depois do Catálogo ML.
+    assert.deepEqual(termosC('Colunas'), ['Plataforma e Conta', 'Catálogo ML', 'Salvado', 'Equipe', 'Kit (ADM)', 'Comissão (ADM)',
       'marg e frete (ADM)', 'Afiliado e Desconto', 'Ads', 'Custo total (ADM)', 'Margem mínima (ADM)'])
     // M-104: na ordem da barra (Equipes antes do Layout, Layout logo antes do Excel).
     // M-572 (07/12/2026): "Adicionar Conta" virou "+ Incluir"; as caixinhas e a lixeira excluem várias.
@@ -363,7 +364,7 @@ async function principal() {
     assert.doesNotMatch(JSON.stringify(CONTAS), /Adicionar Conta/)
     // M-477 (04/12/2026): a frase da ordem, no fim do Layout.
     assert.equal(secaoC('Barra de botões').itens.find((i) => i.termo === 'Layout').texto,
-      'mostra ou esconde Catálogo ML, Equipe, Kit, Comissão e Obs; fica lembrado neste navegador. Arraste a linha da coluna para mudar a ordem; Ordem original volta como era.')
+      'mostra ou esconde Catálogo ML, Salvado, Equipe, Kit, Comissão e Obs; fica lembrado neste navegador. Arraste a linha da coluna para mudar a ordem; Ordem original volta como era.')
     assert.equal(secaoC('Passo a passo').numerada, true)
     assert.equal(secaoC('Passo a passo').itens.length, 5)
     for (const i of [...secaoC('Colunas').itens, ...secaoC('Barra de botões').itens]) {

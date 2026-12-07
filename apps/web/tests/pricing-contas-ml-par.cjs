@@ -660,10 +660,10 @@ function template() {
   const contas = tpl.slice(tpl.indexOf("tab === 'contas'"), tpl.indexOf("tab === 'tabela'")) // M-529: a seção da sub-aba Produtos (que vinha depois) saiu; a de Vendas é a seguinte
   const cab = contas.slice(0, contas.indexOf('</thead>'))
   const ths = [...cab.matchAll(/<th[\s\S]*?>([^<]*)<\/th>/g)].map((m) => m[1].trim()).filter(Boolean)
-  assert.deepEqual(ths.slice(0, 4), ['Plataforma', 'Conta', 'Catálogo ML', 'Equipe'], 'M-52/M-53: ordem das colunas')
+  assert.deepEqual(ths.slice(0, 5), ['Plataforma', 'Conta', 'Catálogo ML', 'Salvado', 'Equipe'], 'M-52/M-53 (M-586: Salvado): ordem das colunas')
   assert.ok(!ths.includes('Tipo ML') && !ths.includes('Nome'))
   const linha = contas.slice(contas.indexOf('<!-- data rows grouped by platform'))
-  const ordem = ['data-coluna-plataforma', '<!-- conta (o nome', 'data-coluna-catalogo', 'data-coluna-equipe']
+  const ordem = ['data-coluna-plataforma', '<!-- conta (o nome', 'data-coluna-catalogo', 'data-coluna-salvado', 'data-coluna-equipe']
     .map((t) => linha.indexOf(t))
   assert.ok(ordem.every((i, k) => i > 0 && (k === 0 || i > ordem[k - 1])), `células na ordem do cabeçalho: ${ordem}`)
   // M-572: a caixinha de seleção vem antes; a Plataforma encosta nela (32px).

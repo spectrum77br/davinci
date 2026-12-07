@@ -13,7 +13,7 @@ import { rotaDeLote, useSelecaoLote } from '~/composables/useSelecaoLote'
 import {
   MOTIVO_ANUNCIO, cartoesDaGrade, celulaComparavel, divergenciasDaConferencia, margemDaResposta,
   tipoSemAnuncio, variacoesDaPergunta,
-  type CelulaConferida, type Divergencia, type MargemConferencia,
+  type CelulaConferida, type Divergencia, type MargemConferencia, type SalvadoCelulaCartao,
 } from '~/lib/cartaoVermelho'
 import {
   calcularReposicao, explicarReposicao, prazoDias, reposicaoPorPeca, textoFormulaReposicao,
@@ -234,6 +234,7 @@ const AJUDA_CONTAS = {
       itens: [
         { termo: 'Plataforma e Conta', texto: 'o marketplace e o nome da conta. Com muitas categorias a tabela rola para o lado e estas duas, com a caixinha da frente, ficam fixas à esquerda.' },
         { termo: 'Catálogo ML', texto: 'uma caixinha, só nas contas do Mercado Livre (nas outras fica travada). Marcada = catálogo ligado. Marcar liga na hora; desmarcar pede confirmação, porque apaga os preços fixados à mão e as margens próprias do catálogo. As margens próprias, só o ADM muda: passe o mouse na conta marcada e clique em Margens.' },
+        { termo: 'Salvado', texto: 'uma caixinha por conta. Marcada = os produtos de Condição Salvado precisam ter anúncio nesta conta; sem anúncio, viram pendência (cartão vermelho "Salvado sem anúncio nesta conta"), mesmo sem preço. Desmarcada = produto Salvado não precisa de anúncio aqui: não acende "sem anúncio" nem "sem integração"; se tiver anúncio, os outros avisos continuam. Produto Novo continua como hoje; não mexe na margem salvado. No ML vale para o Clássico e o Premium (e o Catálogo ML da conta). Marcar ou desmarcar grava na hora. Exige a permissão de editar Contas.' },
         { termo: 'Equipe', texto: 'número da equipe que vê a conta; vem da conta em Cadastros › Contas ou da integração ligada a ela. Sem nenhuma, aparece "Sem equipe".' },
         { termo: 'Kit (ADM)', texto: 'qual dos kits de custo do produto (kit 1 a kit 8 da tela Vendas) a conta usa.' },
         { termo: 'Comissão (ADM)', texto: '% da plataforma. No ML aparece Clássico · Premium; clique para mudar.' },
@@ -250,7 +251,7 @@ const AJUDA_CONTAS = {
         { termo: 'Buscar', texto: 'procura a conta pelo nome, plataforma ou e-mail.' },
         { termo: 'Plataforma e Contas', texto: 'escolhem quais linhas aparecem.' },
         { termo: 'Equipes', texto: 'mostra só as contas das equipes marcadas (ou "Sem equipe").' },
-        { termo: 'Layout', texto: 'mostra ou esconde Catálogo ML, Equipe, Kit, Comissão e Obs; fica lembrado neste navegador. Arraste a linha da coluna para mudar a ordem; Ordem original volta como era.' },
+        { termo: 'Layout', texto: 'mostra ou esconde Catálogo ML, Salvado, Equipe, Kit, Comissão e Obs; fica lembrado neste navegador. Arraste a linha da coluna para mudar a ordem; Ordem original volta como era.' },
         { termo: 'Excel', texto: 'baixa as contas que estão na tela (busca e filtros), só com as colunas à mostra.' },
         { termo: 'Vincular Integrações', texto: 'liga as contas sem integração à conexão do marketplace; não troca vínculo que já existe.' },
         { termo: '+ Incluir', texto: 'cria uma conta nova; no ML ela já nasce com Clássico e Premium, com a comissão usual da categoria.' },
@@ -955,6 +956,10 @@ type Account = {
   // muda (para os outros o servidor manda null). M-86: preenchida, o Custo total
   // acima é calculado pelo servidor e não se digita.
   margem_minima_pct?: string | number | null
+  // M-586 (07/12/2026, migration 0587): a caixinha Salvado (Clássico e Premium
+  // juntos; na coluna de catálogo, a da base). Marcada = a linha Salvado precisa
+  // de anúncio nesta conta (cartão vermelho sem ele, mesmo sem preço).
+  exige_anuncio_salvado?: boolean
   // M-53 (25/11/2026, migration 0511): o mesmo valor no Clássico e no Premium
   // da mesma conta ML de kit; nas outras linhas, null.
   par_id?: string | null
@@ -1308,6 +1313,8 @@ const nTiposAba = computed(() => tiposAba.value.length)
 // O menu mostra só a caixa e o nome (M-61); a explicação fica na Ajuda.
 const COLUNAS_LAYOUT_CONTAS = [
   { chave: 'catalogo', rotulo: 'Catálogo ML', soAdmin: false },
+  // M-586 (07/12/2026): logo depois do Catálogo ML.
+  { chave: 'salvado', rotulo: 'Salvado', soAdmin: false },
   { chave: 'equipe', rotulo: 'Equipe', soAdmin: false },
   { chave: 'kit', rotulo: 'Kit', soAdmin: true },
   { chave: 'comissao', rotulo: 'Comissão', soAdmin: true },
@@ -1339,6 +1346,7 @@ const colunasContas = computed(() =>
   1
   + 2
   + (mostraColunaConta('catalogo') ? 1 : 0)
+  + (mostraColunaConta('salvado') ? 1 : 0)
   + (mostraColunaConta('equipe') ? 1 : 0)
   + (isAdmin.value
     ? (mostraColunaConta('kit') ? 1 : 0) + (mostraColunaConta('comissao') ? 1 : 0) + nTiposAba.value * 2
@@ -1714,6 +1722,7 @@ const camposAnotacao = computed(() => STORE_NOTE_FIELDS.filter((f) => !f.soAdmin
 type ColunaConta = { chave: string; soAdmin?: boolean; campos: CampoAnotacao[] }
 const COLUNAS_CONTAS: ColunaConta[] = [
   { chave: 'catalogo', campos: [] },
+  { chave: 'salvado', campos: [] }, // M-586
   { chave: 'equipe', campos: [] },
   { chave: 'kit', soAdmin: true, campos: [] },
   { chave: 'comissao', soAdmin: true, campos: [] },
@@ -2504,6 +2513,65 @@ async function autoMatchAccounts() {
   }
 }
 
+// =========================================================== Salvado da conta (M-586)
+
+// M-586 (07/12/2026): a caixinha "Salvado" da aba Contas. Marcada = a linha
+// Salvado (todos os códigos com a Condição Salvado) precisa de anúncio nesta
+// conta: sem anúncio, cartão vermelho mesmo sem preço. Desmarcada = a linha
+// Salvado não acende "sem anúncio" nem "sem integração" aqui (a regra:
+// lib/cartaoVermelho.ts). Grava na hora pelo PATCH da conta (no ML, pelo
+// Clássico; o servidor grava o Premium junto) e relê a grade. Sem a permissão
+// de editar Contas: travada, no estado de hoje.
+const DICA_SALVADO = 'Condição Salvado: marcada = os produtos de Condição Salvado precisam ter anúncio nesta conta; sem anúncio, viram pendência (cartão vermelho), mesmo sem preço. Desmarcada = produto Salvado não precisa de anúncio aqui: não acende "sem anúncio" nem "sem integração"; se tiver anúncio, os outros avisos continuam. Produto Novo continua como hoje. Não mexe na margem salvado.'
+const salvadoGravando = ref<{ id: string; ativo: boolean } | null>(null)
+
+function salvadoMarcadoNaTela(acc: Account): boolean {
+  const g = salvadoGravando.value
+  return g && g.id === acc.id ? g.ativo : !!acc.exige_anuncio_salvado
+}
+
+function caixaSalvadoTravada(acc: Account): boolean {
+  return !canEditContas.value || salvadoGravando.value != null || ehCatalogo(acc)
+}
+
+function dicaCaixaSalvado(_acc: Account): string {
+  return canEditContas.value ? DICA_SALVADO : `${DICA_SALVADO} (sem permissão para mudar)`
+}
+
+// O clique: o DOM volta ao estado da tela (quem muda é o dado) e grava.
+function alternarCaixaSalvado(acc: Account, ev: Event) {
+  const el = ev.target as HTMLInputElement | null
+  const marcar = !!el?.checked
+  if (el) el.checked = salvadoMarcadoNaTela(acc)
+  if (caixaSalvadoTravada(acc) || marcar === !!acc.exige_anuncio_salvado) return
+  void gravarSalvado(acc, marcar)
+}
+
+async function gravarSalvado(acc: Account, ativo: boolean) {
+  if (!canEditContas.value || salvadoGravando.value) return
+  salvadoGravando.value = { id: acc.id, ativo }
+  try {
+    await api(`/api/pricing/accounts/${acc.id}`, { method: 'PATCH', body: { exige_anuncio_salvado: ativo } })
+  } catch {
+    // Volta ao estado anterior (nada foi gravado) e avisa.
+    salvadoGravando.value = null
+    toast.error('Não foi possível gravar. Tente de novo.')
+    return
+  }
+  // Gravou: a tela já fica com o valor novo (no ML, o par junto), mesmo se a
+  // releitura falhar; depois relê as contas e a grade de Vendas.
+  for (const a of accounts.value) {
+    if (a.id === acc.id || (acc.par_id && a.par_id === acc.par_id)) a.exige_anuncio_salvado = ativo
+  }
+  try {
+    await loadAccounts()
+    if (grid.value) await loadGrid()
+    flash(acc.id, 'exige_anuncio_salvado')
+  } finally {
+    salvadoGravando.value = null
+  }
+}
+
 // =========================================================== Catálogo ML da conta (M-54, M-585)
 
 // M-585 (07/12/2026): a célula "Catálogo ML" é uma caixinha. Marcada = catálogo
@@ -2947,6 +3015,8 @@ type GridCell = {
   has_override: boolean
   cell_color: CellColor | null
   catalogo?: CatalogoCelula | null
+  // M-586: só na linha Salvado × conta de Kit com a caixinha Salvado marcada.
+  salvado?: SalvadoCelulaCartao | null
 }
 // M-195 (30/11/2026): a linha da grade traz a Condição (a do Produtos 2) —
 // `condicao_nomes` = as da linha (soma das peças, sem repetir, A–Z) e
@@ -6047,7 +6117,7 @@ function handleExportExcel() {
 
 // Excel da aba Contas (M-51, 25/11/2026): as contas que estão na tela (busca e
 // filtros, na ordem da tabela) com as colunas à vista (Layout), na ordem de
-// fábrica: Plataforma | Conta | Catálogo ML | Equipe | Kit | Comissão |
+// fábrica: Plataforma | Conta | Catálogo ML | Salvado | Equipe | Kit | Comissão |
 // marg/frete | Afiliado | Desconto | Ads | Custo total | Margem mínima | Obs. Quem
 // não é ADM não recebe Kit, Comissão, margens, fretes nem a Margem mínima (M-85;
 // nem vêm do /accounts). A conta do ML
@@ -6068,6 +6138,7 @@ function linhasExcelContas(): CelulaPlanilha[][] {
   const notas = camposAnotacao.value.filter((f) => f.key !== 'observation' || mostraColunaConta('obs'))
   const cab: CelulaPlanilha[] = ['Plataforma', 'Conta']
   if (mostraColunaConta('catalogo')) cab.push('Catálogo ML')
+  if (mostraColunaConta('salvado')) cab.push('Salvado')
   if (mostraColunaConta('equipe')) cab.push('Equipe')
   if (isAdmin.value) {
     if (mostraColunaConta('kit')) cab.push('Kit')
@@ -6081,6 +6152,8 @@ function linhasExcelContas(): CelulaPlanilha[][] {
     const l: CelulaPlanilha[] = [plataforma, acc.name]
     // M-585: "Sim" (marcada) e "Não" (desmarcada ou conta que não é do ML).
     if (mostraColunaConta('catalogo')) l.push(podeTerCatalogo(acc) && catalogoAtivo(acc) ? 'Sim' : 'Não')
+    // M-586: a caixinha Salvado.
+    if (mostraColunaConta('salvado')) l.push(acc.exige_anuncio_salvado ? 'Sim' : 'Não')
     if (mostraColunaConta('equipe')) l.push(rotuloEquipes(acc))
     if (isAdmin.value) {
       if (mostraColunaConta('kit')) l.push(acc.kit_number ?? '')
@@ -6811,6 +6884,13 @@ watch(department, async () => {
                 class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-24"
                 title="Catálogo ML da conta (Clássico e Premium juntos). Marcada = colunas próprias no grupo ML Catálogo da tela Vendas. Desmarcar pede confirmação, porque apaga os preços fixados à mão e as margens próprias do catálogo. Só existe em conta do ML."
               >Catálogo ML</th>
+              <!-- M-586 (07/12/2026): Salvado, logo depois do Catálogo ML, do mesmo tamanho. -->
+              <th
+                v-else-if="col.chave === 'salvado'"
+                class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-24"
+                title="Condição Salvado: marcada = os produtos de Condição Salvado precisam ter anúncio nesta conta; sem anúncio, viram pendência (cartão vermelho), mesmo sem preço. Desmarcada = produto Salvado não precisa de anúncio aqui: não acende &quot;sem anúncio&quot; nem &quot;sem integração&quot;; se tiver anúncio, os outros avisos continuam. Produto Novo continua como hoje. Não mexe na margem salvado."
+                data-coluna="salvado"
+              >Salvado</th>
               <th
                 v-else-if="col.chave === 'equipe'"
                 class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] min-w-[70px]"
@@ -6927,7 +7007,7 @@ watch(department, async () => {
               <template v-else-if="col.chave === 'margem-frete'">
               <td v-for="i in nTiposAba * 2" :key="i" class="text-center text-xs text-muted-foreground">—</td>
               </template>
-              <!-- As outras (Catálogo ML, Equipe e as anotações): definidas depois, na linha criada. -->
+              <!-- As outras (Catálogo ML, Salvado, Equipe e as anotações): definidas depois, na linha criada. -->
               <td v-else class="text-center text-xs text-muted-foreground">—</td>
               </template>
             </tr>
@@ -7108,6 +7188,29 @@ watch(department, async () => {
                   data-acao="margens-catalogo"
                   @click.stop="abrirMargensCatalogo(acc)"
                 >Margens</button>
+              </td>
+              <!-- Salvado (M-586, 07/12/2026): a caixinha igual à da seleção, no
+                   centro. Grava na hora (no ML, Clássico e Premium juntos), sem
+                   janela; trava durante a gravação; sem a permissão de editar
+                   Contas, travada. -->
+              <td
+                v-else-if="col.chave === 'salvado'"
+                class="px-1 py-1 text-center text-xs"
+                :class="{ 'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(acc.id, 'exige_anuncio_salvado') }"
+                data-coluna-salvado
+              >
+                <input
+                  type="checkbox"
+                  class="size-4 align-middle accent-primary"
+                  :class="caixaSalvadoTravada(acc) ? 'cursor-not-allowed' : 'cursor-pointer'"
+                  :checked="salvadoMarcadoNaTela(acc)"
+                  :disabled="caixaSalvadoTravada(acc)"
+                  :title="dicaCaixaSalvado(acc)"
+                  :aria-label="`Salvado de ${acc.name}`"
+                  data-caixa-salvado
+                  data-campo="exige_anuncio_salvado"
+                  @change="alternarCaixaSalvado(acc, $event)"
+                />
               </td>
               <!-- equipe: só leitura (vem da equipe de vendas da loja) -->
               <td
