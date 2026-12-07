@@ -134,6 +134,7 @@ from app.services.bling_situacoes import (
     SITUACAO_EM_ABERTO,
 )
 from app.services.logistica_bling import build_observacoes_put_body, compose_observacoes
+from app.services.marketplaces.bling import bling_e_o_erp
 from app.services.nf_auto_enfileirar import _SWEEP_LOCK_KEY as _CHAVE_NF
 from app.services.prioridade_estoque import _SWEEP_LOCK_KEY as _CHAVE_PRIORIDADE
 from app.services.prioridade_estoque import ORIGEM_NA_ALTERACAO as _ORIGEM_ROBO_PRIORIDADE
@@ -507,12 +508,18 @@ async def consultar(
         and p is not None
         and (len(p.itens) >= 2 or await tem_tirar_pendente(session, numero))
     )
+    # O pedido fake (07/12/2026): no ERP próprio o único produto pode sair e o pedido fica sem
+    # produto. No sistema de pedidos de antes o pedido não fica sem item (levava o fake.fake).
+    pode_tirar_o_unico = (
+        pode_incluir and p is not None and len(p.itens) == 1 and tirar_o_unico_liberado()
+    )
     return {
         "numero": numero,
         "pode_alterar": pode_alterar,
         "motivo": motivo[1] if motivo else None,
         "pode_incluir": pode_incluir,
         "pode_tirar": pode_tirar,
+        "pode_tirar_o_unico": pode_tirar_o_unico,
         "estoque": estoque,
         "alteracoes": [alteracao_out(a) for a in await listar(session, numero)],
     }
@@ -1459,6 +1466,86 @@ def corpo_so_tira(
     return q_antes == q_depois and v_depois - v_antes == tirado and s_antes == s_depois
 
 
+def tirar_o_unico_liberado() -> bool:
+    """Tirar o ÚNICO produto do pedido (o pedido fake) só vale com os pedidos no ERP próprio."""
+    return bling_e_o_erp()
+
+
+def corpo_para_tirar_o_unico(
+    order: Mapping[str, Any], *, sku: str
+) -> tuple[dict[str, Any], Retirada]:
+    """O pedido fake (Marco, 07/12/2026: "no Bling tem que incluir pra aceitar o fake; como aqui
+    é o nosso vamos poder retirar o produto"): o corpo do ÚLTIMO GET sem produto nenhum e com o
+    desconto zerado (não há de onde descontar). Só quando o `sku` é o único produto do pedido;
+    ninguém recebe o valor: o total da venda cai para o frete. Situação, Observações, frete e
+    parcelas como vieram. PURA."""
+    body = _corpo_base(order)
+    itens = [dict(it) for it in (body.get("itens") or []) if isinstance(it, Mapping)]
+    saem = [it for it in itens if _chave(str(it.get("codigo") or "")) == _chave(sku)]
+    if not saem:
+        raise AlteracaoRecusada("item_nao_encontrado")
+    if len(saem) != len(itens):
+        raise AlteracaoRecusada("campos_vazios_tirar", status=422)
+    tirado = _soma_dos_itens(saem)
+    q_saem = [_inteiro(it.get("quantidade")) for it in saem]
+    if tirado is None or None in q_saem:
+        raise AlteracaoRecusada("indisponivel")
+    body["itens"] = []
+    body["desconto"] = {"valor": 0, "unidade": "REAL"}
+    return body, Retirada(
+        codigo=str(saem[0].get("codigo") or sku).strip(),
+        quantidade=sum(q_saem),
+        valor=tirado.quantize(Decimal("0.01")),
+        codigo_recebe="",
+        id_recebe=None,
+        quantidade_recebe=0,
+        unitario=Decimal(0),
+        nome=(str(saem[0].get("descricao") or "").strip() or None),
+    )
+
+
+def corpo_so_tira_o_unico(order: Mapping[str, Any], body: Mapping[str, Any], sku: str) -> bool:
+    """No molde do `corpo_so_tira`: o pedido só tinha o `sku`, o corpo vai sem item nenhum e com
+    o desconto zerado; a situação, as Observações, o frete, as outras despesas e as parcelas
+    iguais. PURA."""
+    if not _resto_igual(order, body):
+        return False
+    antes = _itens(order)
+    if not antes or any(_chave(str(i.get("codigo") or "")) != _chave(sku) for i in antes):
+        return False
+    return body.get("itens") == [] and _desconto_em_reais(body) == 0
+
+
+def retirada_do_unico_feita(
+    antes: Sequence[Mapping[str, Any]], order: Mapping[str, Any], *, sku: str
+) -> Retirada | None:
+    """O pedido lido é o Tirar do único produto JÁ FEITO (o PUT de um `incerto` valeu)? Bate só
+    quando o pedido de antes tinha só o `sku` e o de agora está sem produto nenhum. PURA."""
+    k = _chave(sku)
+    if _itens(order) or not antes:
+        return None
+    if any(_chave(str(i.get("codigo") or "")) != k for i in antes):
+        return None
+    total = Decimal(0)
+    quantidades = []
+    for it in antes:
+        q, v = _inteiro(it.get("quantidade")), _centavos(it.get("valor"))
+        if q is None or v is None:
+            return None
+        total += q * v
+        quantidades.append(q)
+    return Retirada(
+        codigo=str(antes[0].get("codigo") or sku).strip(),
+        quantidade=sum(quantidades),
+        valor=total.quantize(Decimal("0.01")),
+        codigo_recebe="",
+        id_recebe=None,
+        quantidade_recebe=0,
+        unitario=Decimal(0),
+        nome=(str(antes[0].get("descricao") or "").strip() or None),
+    )
+
+
 def texto_produto_incluido(nome: str | None, sku: str) -> str:
     """ "Produto incluído: nome (sku) · Qtd 1 · 0,01". PURA."""
     return f"Produto incluído: {_parte(nome, sku)} · Qtd 1 · {_reais(VALOR_INCLUIDO)}"
@@ -1467,11 +1554,10 @@ def texto_produto_incluido(nome: str | None, sku: str) -> str:
 def texto_produto_removido(
     nome: str | None, sku: str, quantidade: int, valor: Decimal, sku_recebe: str
 ) -> str:
-    """ "Produto tirado: nome (sku) · Qtd q · valor; o valor passou para sku". PURA."""
-    return (
-        f"Produto tirado: {_parte(nome, sku)} · Qtd {quantidade} · {_reais(valor)}; "
-        f"o valor passou para {sku_recebe}"
-    )
+    """ "Produto tirado: nome (sku) · Qtd q · valor; o valor passou para sku" ou, sem quem
+    receba (o único produto do pedido), "…; o pedido ficou sem produto". PURA."""
+    destino = f"o valor passou para {sku_recebe}" if sku_recebe else "o pedido ficou sem produto"
+    return f"Produto tirado: {_parte(nome, sku)} · Qtd {quantidade} · {_reais(valor)}; {destino}"
 
 
 def _centavos(valor: Any) -> Decimal | None:
@@ -1744,6 +1830,14 @@ async def _travas_tirar(
     se o Tirar valeu."""
     p = await _travas_do_pedido(session, numero)
     pendente = await _tirar_pendente(session, numero, sku, sku_recebe)
+    if not sku_recebe:
+        # O único produto do pedido (o pedido fake no ERP próprio): ninguém recebe o valor.
+        if p.item(sku) is None:
+            if pendente is None:
+                raise AlteracaoRecusada("item_nao_encontrado")
+        elif len(p.itens) != 1:
+            raise AlteracaoRecusada("campos_vazios_tirar", status=422)
+        return p, pendente
     if p.item(sku) is None:
         if pendente is None:
             raise AlteracaoRecusada("item_nao_encontrado")
@@ -2489,12 +2583,19 @@ async def _concluir_retirada(
     Tirar pendente. `antes` = o total e as parcelas de antes do PUT (o GET do clique, ou o que o
     pendente guardou); `sem_put` = o clique seguinte registra o que o PUT de um `incerto` fez."""
     numero = p.numero
-    await _espelhar_do_pedido(session, p, depois, evento="tirar", saiu=r.codigo, decisoes=decisoes)
+    if r.codigo_recebe:
+        await _espelhar_do_pedido(
+            session, p, depois, evento="tirar", saiu=r.codigo, decisoes=decisoes
+        )
+    else:
+        # O único produto saiu: a linha do pedido fica no espelho, sem item (o upsert do pedido
+        # sem itens), com a hora em que o pedido entrou. Nenhuma decisão a devolver.
+        await _espelhar_do_pedido(session, p, depois, evento="tirar")
     dados: dict[str, Any] = {
         "pedido": dict(pedido),
         "quantidade": r.quantidade,
         "valor": float(r.valor),
-        "sku_recebe": r.codigo_recebe,
+        "sku_recebe": r.codigo_recebe or None,
         "recebe_unitario": float(r.unitario),
         "recebe_quantidade": r.quantidade_recebe,
         "recebe_linha_nova": r.quantidade_extra,
@@ -2556,7 +2657,9 @@ async def tirar_produto(
     """A lixeira (M-189). Devolve (a alteração, nova?). `AlteracaoRecusada` = nada gravado (fora o
     Tirar pendente, guardado antes do PUT e que só fica quando o PUT ficou `incerto`)."""
     numero, sku, sku_recebe = numero.strip(), sku.strip(), sku_recebe.strip()
-    if not sku or not sku_recebe:
+    # Sem quem receba o valor = tirar o ÚNICO produto (o pedido fake): só no ERP próprio.
+    unico = not sku_recebe
+    if not sku or (unico and not tirar_o_unico_liberado()):
         raise AlteracaoRecusada("campos_vazios_tirar", status=422)
     pedido = {"tipo": "tirar", "sku": sku, "sku_recebe": sku_recebe}
 
@@ -2592,7 +2695,11 @@ async def tirar_produto(
         feita = None
         if not await _ja_registrada(session, numero, TIPO_PRODUTO_REMOVIDO, sku):
             linhas = dados.get("linhas") or await _itens_do_espelho(session, p)
-            feita = retirada_feita(linhas, order, sku=sku, sku_recebe=sku_recebe)
+            feita = (
+                retirada_do_unico_feita(linhas, order, sku=sku)
+                if unico
+                else retirada_feita(linhas, order, sku=sku, sku_recebe=sku_recebe)
+            )
         if feita is None:
             await _apagar_pendente(numero, pendente.id if pendente is not None else None)
             raise AlteracaoRecusada("item_nao_encontrado")
@@ -2611,13 +2718,21 @@ async def tirar_produto(
             nome=nome,
             **contexto,
         )
-    body, r = corpo_para_tirar(order, sku=sku, sku_recebe=sku_recebe)
+    if unico:
+        body, r = corpo_para_tirar_o_unico(order, sku=sku)
+    else:
+        body, r = corpo_para_tirar(order, sku=sku, sku_recebe=sku_recebe)
     nome = await _nome_no_cadastro(session, r.codigo) or r.nome
 
     nota = await conferir_nota(session, numero)
     if nota is not None:
         raise AlteracaoRecusada(nota)
-    if not corpo_so_tira(order, body, r.codigo, r.codigo_recebe):
+    so_tira = (
+        corpo_so_tira_o_unico(order, body, r.codigo)
+        if unico
+        else corpo_so_tira(order, body, r.codigo, r.codigo_recebe)
+    )
+    if not so_tira:
         logger.error("pedido_alteracao_corpo_mudaria_o_pedido", numero=numero, tipo="tirar")
         raise AlteracaoRecusada("indisponivel")
 

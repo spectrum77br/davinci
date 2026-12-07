@@ -1050,6 +1050,29 @@ test('M-189/M-190 (revisão 30/11): the trash only with the account summary read
  assert.equal(lixeiras().length,0);assert.equal(e.panel().querySelectorAll('[data-pv-alterar]').length,1);
 });
 
+test('Pedido fake (07/12): with the orders in the own ERP (pode_tirar_o_unico) the trash also shows on the ONLY product; the question says the order is left without product and the request goes without a receiver; without the flag, no trash on one product',async()=>{
+ const e=await setup();
+ const open=n=>e.cell(n,'Pedido marketplace').querySelector('[data-pv-resumo]').click();
+ const lixeiras=()=>[...e.panel().querySelectorAll('[data-pv-tirar]')];
+ const preto=RESUMO['2000016301250687'].produtos.find(x=>x.sku==='b115.16.20.24');
+ e.f.resumoResp=[200,{...RESUMO['2000016301250687'],produtos:[preto]}];
+ // Sem a marca da rota (os pedidos ainda no sistema de antes): 1 produto, sem lixeira.
+ e.f.altExtra['310854']={...PODE_TUDO,pode_tirar:false};open('2000016301250687');await settle();
+ assert.equal(lixeiras().length,0);
+ // Com a marca: a lixeira no único produto.
+ e.f.altExtra['310854']={...PODE_TUDO,pode_tirar:false,pode_tirar_o_unico:true};e.key(e.d.body,'Escape');open('2000016301250687');await settle();
+ assert.deepEqual(lixeiras().map(l=>l.getAttribute('aria-label')),['Tirar b115.16.20.24 do pedido']);
+ lixeiras()[0].click();
+ const aviso=e.panel().querySelector('tr.pv-tirar .pv-trocar-aviso').textContent;
+ assert.match(aviso,/\(b115\.16\.20\.24\) sai do pedido e o pedido fica sem produto: nada fica reservado nem sai do estoque por ele\. O total da venda deixa de ser .+ e a nota não sai sozinha\.$/);
+ assert.doesNotMatch(aviso,/passa para/);
+ e.panel().querySelector('[data-pv-tirar-confirmar]').click();await settle();
+ assert.deepEqual(e.calls('/api/pedidos-venda/310854/tirar-produto').map(c=>c.body),[{sku:'b115.16.20.24',sku_recebe:''}]);
+ // Com 2 produtos a marca não muda nada: a lixeira segue pela regra de sempre (pode_tirar).
+ e.f.resumoResp=null;e.f.alt['310854']=[];e.f.altExtra['310854']={...PODE_TUDO,pode_tirar:false,pode_tirar_o_unico:true};e.key(e.d.body,'Escape');open('2000016301250687');await settle();
+ assert.equal(lixeiras().length,0);
+});
+
 test('M-188/M-189: when the order changed but the total or the installments did not stay as paid, the route\'s aviso shows (as an error) instead of "done"; the line still changes',async()=>{
  const e=await setup(),d=e.d;semEspera(e);
  const open=n=>e.cell(n,'Pedido marketplace').querySelector('[data-pv-resumo]').click();

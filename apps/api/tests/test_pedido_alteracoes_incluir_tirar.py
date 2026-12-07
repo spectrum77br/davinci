@@ -1822,3 +1822,137 @@ async def test_tirar_incerto_com_a_linha_do_robo_no_meio_registra(
         ("produto_removido", "harry potter", FONE),
     ]
     assert linhas[-1].dados["sem_put"] is True
+
+
+# ── O pedido fake: tirar o ÚNICO produto, só com os pedidos no ERP próprio (07/12/2026) ──
+
+
+@pytest.fixture
+def no_erp(monkeypatch):
+    """O dia da troca: o cliente de pedidos fala com o ERP próprio (`bling_e_o_erp`)."""
+    monkeypatch.setattr(svc, "tirar_o_unico_liberado", lambda: True)
+
+
+async def test_tirar_o_unico_com_o_sistema_de_antes_segue_recusado(client, db, harry, monkeypatch):
+    """Lá o pedido não fica sem item (o fake leva o fake.fake): sem quem receba o valor, 422 sem
+    chamar nada; e a lixeira não aparece no pedido de 1 produto."""
+    pedido = await _cenario(db, monkeypatch, harry, itens=((AZUL, 1, 546.0),))
+    g = (await client.get(f"{URL}/alteracoes")).json()
+    assert (g["pode_tirar"], g["pode_tirar_o_unico"]) == (False, False)
+    r = await _tirar(client, AZUL, "")
+    assert r.status_code == 422 and r.json()["detail"]["code"] == "campos_vazios_tirar"
+    assert [c for c in pedido.chamadas if c[0] != "SALDOS"] == []
+    assert await _linhas(db) == []
+
+
+async def test_tirar_o_unico_no_erp_deixa_o_pedido_sem_produto(
+    client, db, harry, monkeypatch, no_erp, _ambiente
+):
+    pedido = await _cenario(db, monkeypatch, harry, itens=((AZUL, 1, 546.0),))
+    g = (await client.get(f"{URL}/alteracoes")).json()
+    assert (g["pode_tirar"], g["pode_tirar_o_unico"]) == (False, True)
+    r = await _tirar(client, AZUL, "")
+    assert r.status_code == 201, r.text
+    saida = r.json()
+    # O corpo: sem item nenhum e com o desconto zerado; o resto como veio.
+    (body,) = pedido.puts()
+    assert body["itens"] == [] and body["desconto"] == {"valor": 0, "unidade": "REAL"}
+    assert body["observacoes"] == "obs do pedido" and body["situacao"] == {"id": 6}
+    assert body["parcelas"] == PARCELAS
+    # A alteração e o aviso: o total mudou, a nota não sai sozinha.
+    alteracao = saida["alteracao"]
+    assert alteracao["texto"] == (
+        f"Produto tirado: {NOME[AZUL]} ({AZUL}) · Qtd 1 · 546,00; o pedido ficou sem produto"
+    )
+    assert (alteracao["sku_antes"], alteracao["sku_recebe"]) == (AZUL, None)
+    assert saida["aviso"] == (
+        "Produto tirado, mas o total da venda mudou de 543,00 para 0,00. A nota não sai "
+        "sozinha: confira o pedido antes de emitir a nota."
+    )
+    assert (saida["pode_tirar"], saida["pode_tirar_o_unico"]) == (False, False)
+    fat = (await db.execute(select(NfFaturamento))).scalar_one()
+    assert fat.status_faturamento == "erro" and f"Tirar {AZUL}" in fat.erro_faturamento
+    # O espelho: a linha do pedido fica, sem item, com o total novo.
+    assert await _espelho(db) == [(0, None, None, None, None, None, Decimal("0.00"), None)]
+    assert [k["pedido_bling"] for k in _ambiente] == [NUMERO]  # o retrato da Margem refeito
+    # O mesmo clique de novo não manda outro PUT; outro clique já não acha o produto.
+    assert len(await _linhas(db)) == 1
+    r2 = await _tirar(client, AZUL, "")
+    assert r2.status_code == 409 and r2.json()["detail"]["code"] == "item_nao_encontrado"
+    assert len(pedido.puts()) == 1
+
+
+async def test_tirar_o_unico_no_erp_so_quando_e_o_unico(client, db, harry, monkeypatch, no_erp):
+    """Com 2 produtos, sem quem receba o valor é 422; e o pedido lido na hora com outro produto
+    além do tirado também recusa, sem PUT."""
+    pedido = await _cenario(db, monkeypatch, harry)
+    g = (await client.get(f"{URL}/alteracoes")).json()
+    assert (g["pode_tirar"], g["pode_tirar_o_unico"]) == (True, False)
+    r = await _tirar(client, ROSA, "")
+    assert r.status_code == 422 and r.json()["detail"]["code"] == "campos_vazios_tirar"
+    assert pedido.puts() == [] and await _linhas(db) == []
+    # O caminho de sempre continua: com quem recebe, o valor passa.
+    assert (await _tirar(client)).status_code == 201
+
+
+async def test_tirar_o_unico_espelho_atrasado_e_pedido_com_dois_recusa(
+    client, db, harry, monkeypatch, no_erp
+):
+    await _espelho_do_pedido(db, ((AZUL, 1, 546.0),))
+    await _cadastro(db, harry)
+    pedido = _ligar(monkeypatch, PedidoFalso())  # ao vivo o pedido tem os dois
+    r = await _tirar(client, AZUL, "")
+    assert r.status_code == 422 and r.json()["detail"]["code"] == "campos_vazios_tirar"
+    assert pedido.puts() == [] and await _linhas(db) == []
+
+
+@pytest.mark.parametrize("como", ["outra_chave", "aviso_antes"])
+async def test_tirar_o_unico_incerto_e_o_clique_seguinte_registra_sem_put(
+    client, db, harry, monkeypatch, no_erp, como
+):
+    """O PUT vale e não responde, os GETs da conferência falham → `incerto`. O clique seguinte
+    (mesmo depois de o aviso do pedido gravar o pedido sem produto no espelho) vê o Tirar feito
+    e registra SEM PUT."""
+    itens = ((AZUL, 2, 273.0),)
+    await _espelho_do_pedido(db, itens)
+    await _cadastro(db, harry)
+    pedido = _ligar(monkeypatch, PedidoQueSomeNaConferencia(itens=itens))
+    pedido.falha_put = "timeout_aplica"
+    r = await _tirar(client, AZUL, "")
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "incerto"
+    assert [a.tipo for a in await _linhas(db)] == [svc.TIPO_PRODUTO_REMOVIDO_PENDENTE]
+    assert pedido.order["itens"] == []
+    pedido.falha_put = None
+    if como == "aviso_antes":
+        await _aviso_do_pedido(pedido.order)
+        assert [linha[:4] for linha in await _espelho(db)] == [(0, None, None, None)]
+    r = await _tirar(client, AZUL, "")
+    assert r.status_code == 201, r.text
+    assert len(pedido.puts()) == 1  # o do primeiro clique: o segundo só registrou
+    (alteracao,) = await _linhas(db)
+    assert alteracao.tipo == svc.TIPO_PRODUTO_REMOVIDO and alteracao.dados["sem_put"] is True
+    assert alteracao.texto.endswith("· Qtd 2 · 546,00; o pedido ficou sem produto")
+
+
+def test_o_corpo_e_as_conferencias_do_unico_produto_puros():
+    order = PedidoFalso(itens=((AZUL, 2, 273.0),)).order
+    body, r = svc.corpo_para_tirar_o_unico(order, sku=AZUL.upper())
+    assert (r.codigo, r.quantidade, r.valor, r.codigo_recebe) == (AZUL, 2, Decimal("546.00"), "")
+    assert svc.corpo_so_tira_o_unico(order, body, AZUL)
+    # Qualquer outra mudança no corpo é pega.
+    assert not svc.corpo_so_tira_o_unico(order, {**body, "observacoes": "outra"}, AZUL)
+    assert not svc.corpo_so_tira_o_unico(order, {**body, "desconto": {"valor": 3.0}}, AZUL)
+    assert not svc.corpo_so_tira_o_unico(order, {**body, "itens": order["itens"]}, AZUL)
+    dois = PedidoFalso().order
+    assert not svc.corpo_so_tira_o_unico(dois, svc._corpo_base(dois) | {"itens": []}, AZUL)
+    with pytest.raises(svc.AlteracaoRecusada) as recusa:
+        svc.corpo_para_tirar_o_unico(dois, sku=AZUL)
+    assert recusa.value.code == "campos_vazios_tirar"
+    # O clique seguinte: bate só com o pedido sem produto e o de antes só com aquele código.
+    antes = svc._linhas_do_pedido(order)
+    assert svc.retirada_do_unico_feita(antes, {**order, "itens": []}, sku=AZUL).valor == Decimal(
+        "546.00"
+    )
+    assert svc.retirada_do_unico_feita(antes, order, sku=AZUL) is None
+    assert svc.retirada_do_unico_feita(svc._linhas_do_pedido(dois), {"itens": []}, sku=AZUL) is None
+    assert svc.tirar_o_unico_liberado() is False

@@ -24,6 +24,8 @@ Arquivo da frente ALT (o esqueleto e o registro em app/main.py vieram da BASE). 
        do pedido.
   POST /api/pedidos-venda/{numero}/incluir-produto   {"sku"}
   POST /api/pedidos-venda/{numero}/tirar-produto     {"sku", "sku_recebe"}
+       sem `sku_recebe` = tirar o ÚNICO produto (o pedido fake fica sem produto): só com os
+       pedidos no ERP próprio (`pode_tirar_o_unico` no GET).
        as mesmas regras do trocar-produto (Idempotency-Key, 201/409/404/422) e, enquanto
        `svc.INCLUIR_TIRAR_PARA_TODOS` for False, SÓ ADMINISTRADOR (senão 403 `so_administrador`).
        O 201 traz `aviso` (texto, senão null) quando o pedido mudou mas o total ou as parcelas
@@ -102,6 +104,7 @@ async def _resposta(session: AsyncSession, numero: str, alteracao, user_flags) -
         "motivo": saida["motivo"],
         "pode_incluir": saida["pode_incluir"],
         "pode_tirar": saida["pode_tirar"],
+        "pode_tirar_o_unico": saida["pode_tirar_o_unico"],
         "estoque": saida["estoque"],
         # Incluir/Tirar: o PUT valeu, mas o total ou as parcelas mudaram (a nota fica segura).
         "aviso": svc.aviso_da_alteracao(alteracao),
@@ -119,7 +122,8 @@ class IncluirProdutoIn(BaseModel):
 
 class TirarProdutoIn(BaseModel):
     sku: str = Field(..., max_length=200)
-    sku_recebe: str = Field(..., max_length=200)
+    # Vazio = tirar o ÚNICO produto (o pedido fake, só com os pedidos no ERP próprio).
+    sku_recebe: str = Field("", max_length=200)
 
 
 @router.get("/{numero}/alteracoes")

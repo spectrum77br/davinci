@@ -210,6 +210,10 @@ elif what["kind"] == "incluir":
         order, sku=what["sku"], produto={"id": what["id"]}, nome=what["sku"]
     )
     assert pedido_alteracoes.corpo_so_inclui(order, body, what["sku"])
+elif what["kind"] == "tirar_o_unico":
+    # Pedidos › lixeira no único produto (o pedido fake, 07/12): o pedido fica sem produto.
+    body, _ = pedido_alteracoes.corpo_para_tirar_o_unico(order, sku=what["sku"])
+    assert pedido_alteracoes.corpo_so_tira_o_unico(order, body, what["sku"])
 else:
     # Pedidos 2 › lixeira (M-189): a linha sai e o valor dela passa para o `recebe`.
     body, _ = pedido_alteracoes.corpo_para_tirar(
@@ -377,8 +381,12 @@ def test_the_fake_order_goes_its_whole_way_without_touching_the_stock(erp, clien
     identifier = go(client.list_pedidos_vendas(numeros_lojas=["LOJA-FAKE"]))[0]["id"]
     raw = go(client.get_order(identifier))
     free = (start[0], start[1] - 1, start[2] + 1)
-    go(client.update_order(identifier, {**raw, "itens": [], "desconto": {"valor": 0}}))
+    # The body DaVinci's trash builds for the only product of the order (its own code).
+    body = davinci_body(raw, kind="tirar_o_unico", sku="demo.aparelho")
+    assert body["itens"] == [] and body["desconto"] == {"valor": 0, "unidade": "REAL"}
+    go(client.update_order(identifier, body))
     after = go(client.get_order(identifier))
+    assert after["parcelas"] == [] or sum(p["valor"] for p in after["parcelas"]) == 0
     assert (after["itens"], after["totalProdutos"], after["total"]) == ([], 0.0, 0.0)
     assert after["situacao"]["id"] == 6 and balance(erp) == free
 

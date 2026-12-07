@@ -333,7 +333,7 @@ async function pvLerResumo(p){
  await Promise.all([resumo,frete,alt,sit]);
 }
 // A resposta das ALTERAÇÕES (GET, ou a das rotas que gravam): a lista, quem pode o quê e o estoque.
-const pvAltDe=d=>({estado:'ok',alteracoes:Array.isArray(d.alteracoes)?d.alteracoes:[],pode_alterar:d.pode_alterar===true,motivo:d.motivo||null,pode_incluir:d.pode_incluir===true,pode_tirar:d.pode_tirar===true,estoque:d.estoque&&typeof d.estoque==='object'?d.estoque:null});
+const pvAltDe=d=>({estado:'ok',alteracoes:Array.isArray(d.alteracoes)?d.alteracoes:[],pode_alterar:d.pode_alterar===true,motivo:d.motivo||null,pode_incluir:d.pode_incluir===true,pode_tirar:d.pode_tirar===true,pode_tirar_o_unico:d.pode_tirar_o_unico===true,estoque:d.estoque&&typeof d.estoque==='object'?d.estoque:null});
 const pvCampo=(rotulo,valor)=>`<div class="pv-campo"><span class="pv-rotulo">${esc(rotulo)}</span><span class="pv-valor">${valor}</span></div>`;
 const pvTexto=t=>t===null||t===undefined||t===''?pvDash:esc(String(t));
 // Os produtos do cadastro (Produtos 2): nome e composição de cada código.
@@ -387,7 +387,9 @@ const pvPodeAlterar=p=>!!pvNumeroDe(p.venda)&&!pvCopia(p.venda)&&p.alt?.estado==
 const pvPodeIncluir=p=>pvPodeAlterar(p)&&p.alt.pode_incluir===true;
 // A lixeira só com o resumo da conta lido: a pergunta diz o valor da linha (sem ele, "—"), e a lista
 // que vem antes do resumo (a da tela) pode vir em outra ordem.
-const pvPodeTirar=(p,itens)=>pvPodeAlterar(p)&&p.alt.pode_tirar===true&&p.resumoEstado==='ok'&&itens.length>=2;
+// O pedido fake (07/12/2026): com os pedidos no ERP próprio (`pode_tirar_o_unico`) a lixeira vale também para o único
+// produto: ninguém recebe o valor e o pedido fica sem produto.
+const pvPodeTirar=(p,itens)=>pvPodeAlterar(p)&&p.resumoEstado==='ok'&&((p.alt.pode_tirar===true&&itens.length>=2)||(p.alt.pode_tirar_o_unico===true&&itens.length===1));
 // A linha da caixa aberta é achada pelo CÓDIGO guardado ao abrir (a lista muda quando o resumo chega).
 const pvIndiceDe=(itens,sku)=>sku===undefined||sku===null?-1:itens.findIndex(i=>pvMesmo(i.sku,sku));
 // O estoque do produto (M-190): {disponivel, falta} da rota; null = sem leitura (nada após o código).
@@ -566,18 +568,18 @@ function pvTirarAbrir(idx){
 function pvTirarCancelar(){const p=pvPainel;if(!p?.tirar||p.tirar.enviando)return;pvFecharCaixas(p);pvPainelDesenhar();}
 const pvQueFica=(itens,idx)=>itens.find((_,k)=>k!==idx)||null;
 function pvTirarHtml(p,itens,cols){
- const t=p.tirar,k=pvIndiceDe(itens,t.sku),item=itens[k],fica=pvQueFica(itens,k);if(!item||!fica)return '';
+ const t=p.tirar,k=pvIndiceDe(itens,t.sku),item=itens[k],fica=pvQueFica(itens,k);if(!item)return '';
  const total=pvMoney(pvTotais(p).total??p.venda.total);
- const texto=`${item.nome||item.sku} (${item.sku}) sai do pedido. O valor dele (${pvMoney(item.valor_total)}) passa para ${fica.nome||fica.sku}: o total da venda e a nota continuam ${total}.`;
+ const texto=!fica?`${item.nome||item.sku} (${item.sku}) sai do pedido e o pedido fica sem produto: nada fica reservado nem sai do estoque por ele. O total da venda deixa de ser ${total} e a nota não sai sozinha.`:`${item.nome||item.sku} (${item.sku}) sai do pedido. O valor dele (${pvMoney(item.valor_total)}) passa para ${fica.nome||fica.sku}: o total da venda e a nota continuam ${total}.`;
  return `<tr class="pv-trocar pv-tirar"><td colspan="${cols}"><div class="pv-trocar-caixa" data-idem-scope="${esc(t.escopo)}"><div class="pv-trocar-titulo">Tirar este produto do pedido?</div><p class="pv-trocar-aviso">${esc(texto)}</p><div class="pv-trocar-pe"><button type="button" class="pv-botao" data-pv-tirar-cancelar ${t.enviando?'disabled':''}>Cancelar</button><button type="button" class="pv-botao is-primario" data-pv-tirar-confirmar data-pv-focus="tirar-confirmar" ${t.enviando?'disabled':''}>${t.enviando?'Tirando…':'Tirar'}</button></div></div></td></tr>`;
 }
 async function pvTirarSalvar(){
  const p=pvPainel,t=p?.tirar;if(!t||t.enviando)return;
- const itens=pvProdutos(p),k=pvIndiceDe(itens,t.sku),item=itens[k],fica=pvQueFica(itens,k);if(!item||!fica||!pvPodeTirar(p,itens))return;
+ const itens=pvProdutos(p),k=pvIndiceDe(itens,t.sku),item=itens[k],fica=pvQueFica(itens,k);if(!item||!pvPodeTirar(p,itens))return;
  const n=pvNumeroDe(p.venda);
  t.enviando=true;pvPainelDesenhar();
  try{
-  const r=await davinciPost(`/api/pedidos-venda/${encodeURIComponent(n)}/tirar-produto`,{sku:String(item.sku),sku_recebe:String(fica.sku)},{idempotent:true,scope:t.escopo});
+  const r=await davinciPost(`/api/pedidos-venda/${encodeURIComponent(n)}/tirar-produto`,{sku:String(item.sku),sku_recebe:fica?String(fica.sku):''},{idempotent:true,scope:t.escopo});
   pvDepoisDeGravar(p,r);
   actionKeysDrop(t.escopo);p.tirar=null;
   if(pvPainel===p)pvPainelDesenhar();
