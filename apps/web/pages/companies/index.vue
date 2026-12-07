@@ -3,6 +3,7 @@ import type { IpCelularAlvo } from '~/lib/ipCelular'
 import { vMenuCelula } from '~/lib/menuCelula'
 import { fmtPct } from '~/lib/nfse'
 import { PCT_EMPRESA_DICA, lerPctEmpresa, pctNormal, pctParaCampo } from '~/lib/percentualEmpresa'
+import { rotaDeLote, useSelecaoLote } from '~/composables/useSelecaoLote'
 import { ref, computed, reactive, watch, nextTick } from 'vue'
 import { Plus, RefreshCw, Search, X, ExternalLink, Trash2, Lock, SlidersHorizontal, ShieldCheck, KeyRound, Download, Pencil, Upload, Eye, EyeOff, Smartphone } from 'lucide-vue-next'
 import {
@@ -168,13 +169,22 @@ async function refresh() {
 // ao desbloquear o cartão sai da tela, e o Vue descarta o aviso de componente
 // que já saiu — a tabela ficava vazia (25/09/2026).
 watch(() => trava.token.value, (agora, antes) => {
-  if (agora && !antes) refresh()
+  if (agora && !antes) {
+    // M-569: a grade abre sempre sem nada marcado e sem o aviso da última lixeira (a chave que
+    // venceu no meio dela deixaria o aviso de antes do cadeado).
+    selecao.limpar()
+    selecao.fecharResultado()
+    refresh()
+  }
   // Trancou (os 15 min venceram): a senha de certificado digitada e não
   // confirmada não pode ficar na memória da página esperando o próximo.
   if (!agora && antes) {
     fecharCertificado()
     fecharProxy()
     ipCelular.value = null
+    // M-569: trancou com empresas marcadas (ou a janela de excluir aberta): fecha e desmarca.
+    selecao.fechar()
+    selecao.limpar()
   }
 })
 // A lista e a ficha dividem a chave: vindo de uma para a outra ela já existe
@@ -1411,20 +1421,45 @@ async function removeStoreCell(row: GridRow, mk: Marketplace) {
   }
 }
 
-async function deleteCompany(row: GridRow) {
-  if (!canDelete.value) return
-  const { razao_social, apelido } = row.company
-  // Cascade: apaga lojas, store_info e vínculos de Cadastros da empresa.
-  if (!confirm(
-    `Excluir a empresa "${apelido}" (${razao_social})?\n\n` +
-    `Isso apaga TODAS as contas e vínculos dela. Não dá pra desfazer.`,
-  )) return
-  try {
-    await apiE(`/api/companies/${row.company.id}`, { method: 'DELETE' })
-    await refresh()
-  } catch (e: any) {
-    error.value = e?.data?.detail?.code || e?.message || 'erro ao excluir'
-  }
+// ---------- incluir e excluir como Estoque › Produtos (M-569) ----------
+// Harry 06/12/2026, pedido do dono (regra 18): saem a lixeira do nome e o "excluir" da página da
+// empresa; caixinha na frente de cada linha (e no canto do cartão, no celular); na barra
+// Atualizar | + Incluir (o "Nova empresa" de antes: a mesma janela) e, à direita, a peça comum da
+// M-550 (components/SelecaoLoteBarra.vue): Selecionar todos | lixeira | "50 empresas · 0
+// selecionadas" ×. Tudo só com a grade aberta pela senha extra, como o "Nova empresa".
+// Quem marca e exclui: a permissão `empresa`/excluir de hoje (sem ela, caixinhas e lixeira
+// desligadas). A seleção é só do que está na tela: a busca, os filtros, o Atualizar e o cadeado
+// limpam; nunca vai linha escondida.
+// A janela "Excluir selecionadas": a pergunta, os nomes (apelido e razão social, como na
+// confirmação de hoje), o aviso de hoje ("apaga TODAS as contas e vínculos") e a 2ª confirmação
+// de hoje da página da empresa ("Confirmar novamente — ação irreversível.", agora uma caixinha):
+// Excluir só liga com ela marcada, e ela volta desmarcada a cada janela. Sem detalhe por empresa
+// (a confirmação de hoje não mostra quantas contas a empresa tem). O servidor (POST
+// /api/companies/excluir-varios) faz em cada uma a mesma exclusão do DELETE de hoje; as que não
+// saem (ex. com banco cadastrado) continuam marcadas, com o motivo.
+const confirmouDeNovo = ref(false)
+const rotaExcluir = rotaDeLote<GridRow>({ api: apiE, url: '/api/companies/excluir-varios', idDe: (r) => r.company.id })
+const selecao = useSelecaoLote<GridRow>({
+  itens: filteredRows,
+  idDe: (r) => r.company.id,
+  nomeDe: (r) => `${r.company.apelido} (${r.company.razao_social})`,
+  singular: 'empresa',
+  plural: 'empresas',
+  genero: 'a',
+  limparAo: [search, filterUf, filterMk, filterResponsavel, filterContabilidade],
+  excluir: {
+    pode: canDelete,
+    lote: rotaExcluir.lote,
+    podeConfirmar: () => confirmouDeNovo.value,
+    aoAbrir: () => { confirmouDeNovo.value = false },
+  },
+  // Relê a grade (os recusados continuam marcados); trancada no meio, não relê.
+  aoTerminar: () => (trava.token.value ? refresh() : undefined),
+})
+// O Atualizar limpa a seleção e relê.
+async function atualizar() {
+  selecao.limpar()
+  await refresh()
 }
 
 async function toggleMarketplaceEnabled(row: GridRow, mk: Marketplace) {
@@ -1488,17 +1523,38 @@ async function toggleMarketplaceEnabled(row: GridRow, mk: Marketplace) {
         <button type="button" class="btn btn-sm h-7 py-0" title="tranca a página de novo nesta aba" data-acao="bloquear" @click="bloquear">
           <Lock class="size-4 mr-1" /> Bloquear
         </button>
-        <button type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="loading" data-acao="atualizar" @click="refresh">
+        <button type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="loading" data-acao="atualizar" @click="atualizar">
           <RefreshCw class="size-4 mr-1" /> Atualizar
         </button>
-        <button v-if="canEdit" type="button" class="btn btn-sm btn-primary h-7 py-0" data-acao="nova-empresa" @click="showNew = true">
-          <Plus class="size-4 mr-1" /> Nova empresa
+        <!-- M-569: "+ Incluir" branco no lugar do "Nova empresa" (a mesma janela, a mesma permissão)
+             e, à direita, a peça comum: Selecionar todos | lixeira | "50 empresas · 0 selecionadas". -->
+        <button v-if="canEdit" type="button" class="btn btn-sm h-7 py-0" data-acao="incluir" @click="showNew = true">
+          <Plus class="size-4 mr-1" /> Incluir
         </button>
+        <SelecaoLoteBarra :selecao="selecao">
+          <template #janela="{ itens }">
+            <p class="rounded border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs text-destructive" data-aviso="contas-vinculos">
+              Isso apaga TODAS as contas e vínculos {{ itens.length === 1 ? 'dela' : 'de cada uma' }}. Não dá pra desfazer.
+            </p>
+            <label class="flex cursor-pointer items-center gap-1.5 text-xs font-medium">
+              <input
+                v-model="confirmouDeNovo"
+                type="checkbox"
+                class="size-4 shrink-0 accent-primary"
+                :disabled="selecao.rodando"
+                data-confirmar-de-novo
+              />
+              Confirmar novamente — ação irreversível.
+            </label>
+          </template>
+        </SelecaoLoteBarra>
       </template>
     </CadastrosTopo>
     <SenhaExtraTrava v-if="!trava.token.value" titulo="Empresas" :trava="trava" />
     <template v-else>
     <div v-if="error" class="text-sm text-red-500">erro: {{ error }}</div>
+    <!-- M-569: o fim da lixeira (quantas saíram e, em vermelho, as recusadas com o motivo). -->
+    <SelecaoLoteResultado :selecao="selecao" />
 
     <div class="flex flex-wrap items-center justify-between gap-2 lg:hidden">
       <p class="text-xs text-muted-foreground">{{ filteredRows.length }} empresa{{ filteredRows.length === 1 ? '' : 's' }}</p>
@@ -1510,8 +1566,10 @@ async function toggleMarketplaceEnabled(row: GridRow, mk: Marketplace) {
     <section v-if="!mobileTableView" class="company-cards grid min-w-0 gap-3 lg:hidden" aria-label="Empresas" :aria-busy="loading">
       <p v-if="loading && !grid" class="text-sm text-muted-foreground" role="status">Carregando empresas…</p>
       <p v-else-if="!filteredRows.length" class="rounded-lg border p-4 text-sm text-muted-foreground">Nenhuma empresa encontrada.</p>
-      <article v-for="row in filteredRows" :key="row.company.id" class="registry-card min-w-0 rounded-xl border bg-card p-3">
-        <div class="flex items-start justify-between gap-2">
+      <article v-for="row in filteredRows" :key="row.company.id" class="registry-card relative min-w-0 rounded-xl border bg-card p-3">
+        <!-- M-569: a caixinha de seleção no canto do cartão (só marca). -->
+        <SelecaoLoteCaixa :selecao="selecao" :item="row" canto />
+        <div class="flex items-start justify-between gap-2 pl-5">
           <div class="min-w-0">
             <h2 class="break-words text-sm font-semibold">{{ row.company.apelido || row.company.razao_social }}</h2>
             <p class="mt-1 break-words text-xs text-muted-foreground">{{ row.company.razao_social }}</p>
@@ -1567,6 +1625,7 @@ async function toggleMarketplaceEnabled(row: GridRow, mk: Marketplace) {
       <table class="tabela-padrao w-full text-sm">
         <thead class="sticky top-0 z-20">
           <tr>
+            <th class="w-8 px-2 py-2" aria-label="Seleção" data-coluna="selecao"></th>
             <th class="px-3 py-2 sticky left-0 z-20">Empresa</th>
             <th class="px-3 py-2">UF</th>
             <th class="px-3 py-2">CNPJ</th>
@@ -1586,6 +1645,10 @@ async function toggleMarketplaceEnabled(row: GridRow, mk: Marketplace) {
         </thead>
         <tbody>
           <tr v-for="row in filteredRows" :id="`company-row-${row.company.id}`" :key="row.company.id">
+            <!-- M-569: a caixinha de seleção (1ª coluna; só marca, não abre nem edita). -->
+            <td class="w-8 px-2 py-2 text-center" data-coluna="selecao" @click.stop>
+              <SelecaoLoteCaixa :selecao="selecao" :item="row" />
+            </td>
             <td
               class="px-3 py-2 sticky left-0 z-10 bg-background"
               :class="{ 'cursor-pointer': canEdit && !isEditingCell(row, 'razao_social') }"
@@ -1602,26 +1665,12 @@ async function toggleMarketplaceEnabled(row: GridRow, mk: Marketplace) {
                 @keydown.enter.prevent="commitEditCell(row, 'razao_social')"
                 @keydown.escape.prevent="cancelEditCell"
               />
-              <div v-else class="flex items-center gap-1 group">
+              <!-- M-569: sem a lixeira e sem o "Abrir empresa" do nome (abrir passou ao apelido, na
+                   coluna conta); excluir só pela lixeira da barra. -->
+              <div v-else class="flex items-center gap-1">
                 <span class="company-name min-w-0 flex-1 truncate" :title="row.company.razao_social">
                   {{ row.company.razao_social }}
                 </span>
-                <NuxtLink
-                  :to="`/companies/${row.company.id}`"
-                  class="company-row-action opacity-100 sm:opacity-0 group-hover:opacity-100 shrink-0 p-1.5 sm:p-0.5 hover:bg-muted rounded"
-                  title="Abrir empresa"
-                  @click.stop
-                >
-                  <ExternalLink class="size-3 text-muted-foreground" />
-                </NuxtLink>
-                <button
-                  v-if="canDelete"
-                  class="company-row-action opacity-100 sm:opacity-0 group-hover:opacity-100 shrink-0 p-1.5 sm:p-0.5 hover:bg-destructive/10 rounded"
-                  title="Excluir empresa"
-                  @click.stop="deleteCompany(row)"
-                >
-                  <Trash2 class="size-3 text-destructive" />
-                </button>
               </div>
             </td>
             <td
@@ -1697,7 +1746,16 @@ async function toggleMarketplaceEnabled(row: GridRow, mk: Marketplace) {
                 @keydown.enter.prevent="commitEditCell(row, 'apelido')"
                 @keydown.escape.prevent="cancelEditCell"
               />
-              <span v-else>{{ row.company.apelido }}</span>
+              <!-- M-569: o apelido abre a página da empresa (era o símbolo "Abrir empresa" ao lado
+                   da razão social). O resto da célula continua editando o apelido, como hoje. -->
+              <NuxtLink
+                v-else
+                :to="`/companies/${row.company.id}`"
+                class="text-primary hover:underline"
+                title="Abrir empresa"
+                data-abrir-empresa
+                @click.stop
+              >{{ row.company.apelido }}</NuxtLink>
             </td>
             <td
               class="px-3 py-2 max-w-40"
@@ -2276,7 +2334,7 @@ async function toggleMarketplaceEnabled(row: GridRow, mk: Marketplace) {
             </td>
           </tr>
           <tr v-if="!loading && filteredRows.length === 0">
-            <td :colspan="isAdmin ? 21 : 20" class="px-3 py-6 text-center text-muted-foreground">nenhuma empresa</td>
+            <td :colspan="MARKETPLACES.length + (isAdmin ? 13 : 12)" class="px-3 py-6 text-center text-muted-foreground">nenhuma empresa</td>
           </tr>
         </tbody>
       </table>
@@ -2637,11 +2695,15 @@ async function toggleMarketplaceEnabled(row: GridRow, mk: Marketplace) {
 .registry-card-data > div { min-width: 0; }
 .registry-card-data dt { color: hsl(var(--muted-foreground)); }
 .registry-card-data dd { margin-top: .25rem; overflow-wrap: anywhere; }
+/* M-569: a Empresa continua à esquerda. O padrão das tabelas (.tabela-padrao, globals.css) põe à
+   esquerda só a 1ª coluna, que agora é a caixinha de seleção; sem isto a razão social (e o
+   título "Empresa") iria para o centro. */
+.companies-table > table > :is(thead, tbody) > tr > :is(th, td):nth-child(2):not(:only-child) { text-align: left; }
 @media (max-width: 1023px) {
   .companies-table > table { min-width: 90rem; }
-  .companies-table :is(th, td):first-child { width: 10.5rem; min-width: 10.5rem; max-width: 10.5rem; padding-inline: .5rem; }
+  /* A Empresa (a 2ª: a 1ª é a caixinha de seleção, M-569). */
+  .companies-table :is(th, td):nth-child(2) { width: 10.5rem; min-width: 10.5rem; max-width: 10.5rem; padding-inline: .5rem; }
   .company-name { white-space: normal; overflow-wrap: anywhere; font-size: .75rem; line-height: 1.2rem; }
-  .company-row-action { padding: .375rem; }
   .company-dialog :deep(input), .company-dialog select { min-width: 0; max-width: 100%; }
   .company-dialog :deep(button) { min-height: 2.5rem; }
 }
