@@ -45,6 +45,7 @@ from app.services import (
     flex_config,
     flex_motor,
     flex_tag_conta,
+    flex_venda,
     threema_envios,
     threema_registro,
 )
@@ -4625,6 +4626,13 @@ async def prioridade_estoque_tick(ctx: dict) -> None:
             logger.debug("prioridade_estoque_noop", **summary)
     except Exception:  # noqa: BLE001
         logger.exception("prioridade_estoque_unhandled")
+    # Pedido Flex sem peça no local (07/12/2026): logo depois do robô gravar o
+    # aviso, desliga o Flex do anúncio na hora e avisa no Threema — uma vez por
+    # pedido (services/flex_venda). Sem pedido assim: 1 SELECT.
+    try:
+        await flex_venda.tratar()
+    except Exception:  # noqa: BLE001
+        logger.exception("flex_sem_peca_unhandled")
 
 
 async def prioridade_estoque_estorno_tick(ctx: dict) -> None:

@@ -85,6 +85,8 @@ _ANTES_DA_F1 = {
     K.DEVOLUCOES_PACOTE_VOLTA_GRAVE: lambda db: P(get_settings().threema_recipients),
     # worker.logistica_vigia
     K.LOGISTICA_VIGIA_AUTOMACAO: lambda db: P(get_settings().nf_sem_estoque_threema_recipients),
+    # flex_venda._avisar (07/12/2026): nasceu no Cadastro com a lista do sem estoque de reserva
+    K.LOGISTICA_FLEX_SEM_SP: lambda db: P(get_settings().nf_sem_estoque_threema_recipients),
     # marketplace_shipment_check._destinos_do_aviso
     K.LOGISTICA_LOJA_MUDA: lambda db: P(
         get_settings().shipment_muda_threema_recipients or get_settings().threema_recipients
@@ -328,12 +330,12 @@ GERENCIADOS = sorted(d.chave for d in ENVIOS if d.onde_roda == "servidor" and d.
 
 
 def test_a_paridade_cobre_todos_os_envios_gerenciados_do_servidor():
-    assert len(GERENCIADOS) == 49  # 47 + Tarefas (M-220) + Conferência do TikTok (M-435)
+    assert len(GERENCIADOS) == 50  # 47 + Tarefas, Conferência do TikTok e Flex sem peça
     robos = {chave_ouvidoria(r) for r in ouvidoria.ROBOS} - {None}
     assert robos <= set(GERENCIADOS)
     # tudo que não é Ouvidoria tem o "hoje" na tabela de _hoje (KeyError lá)
     fora_da_ouvidoria = [c for c in GERENCIADOS if not c.startswith("ouvidoria.")]
-    assert len(fora_da_ouvidoria) == 49 - len(robos)
+    assert len(fora_da_ouvidoria) == 50 - len(robos)
 
 
 @pytest.mark.asyncio

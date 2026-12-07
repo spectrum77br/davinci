@@ -17,7 +17,7 @@ from app.services import ouvidoria, threema
 from app.services import threema_catalogo as cat
 from app.services.threema_catalogo import CATALOGO, ENVIOS, K
 
-# Foto congelada das 62 chaves. Renomear uma chave exige migração com UPDATE
+# Foto congelada das 63 chaves. Renomear uma chave exige migração com UPDATE
 # no registro (e no cadastro, quando existir) e uma entrada em RENOMEADAS.
 CHAVES = {
     "logistica.mensagem_regra",
@@ -27,6 +27,7 @@ CHAVES = {
     "logistica.correios_grave",
     "logistica.vigia_automacao",
     "logistica.loja_muda",
+    "logistica.flex_sem_sp",
     "devolucoes.pacote_volta_grave",
     "devolucoes.prazo_contestacao",
     "devolucoes.prazo_resposta_loja",
@@ -96,6 +97,7 @@ REMETENTES = {
     K.LOGISTICA_CORREIOS_GRAVE: "logistica",
     K.LOGISTICA_VIGIA_AUTOMACAO: "logistica",
     K.LOGISTICA_LOJA_MUDA: "logistica",
+    K.LOGISTICA_FLEX_SEM_SP: "logistica",
     K.DEVOLUCOES_PACOTE_VOLTA_GRAVE: "logistica",
     K.DEVOLUCOES_PRAZO_CONTESTACAO: "devolucoes",
     K.DEVOLUCOES_PRAZO_RESPOSTA_LOJA: "devolucoes",
@@ -147,8 +149,8 @@ def _gerenciados_servidor():
 
 def test_constantes_tem_formato_e_nao_repetem():
     const = cat.constantes()
-    assert len(const) == 62
-    assert len(set(const.values())) == 62
+    assert len(const) == 63
+    assert len(set(const.values())) == 63
     for nome, chave in const.items():
         assert re.fullmatch(r"[a-z_]+\.[a-z0-9_]+", chave), chave
         assert len(chave) <= 60, chave
@@ -158,7 +160,7 @@ def test_constantes_tem_formato_e_nao_repetem():
 
 def test_foto_congelada_das_chaves():
     assert set(CATALOGO) == CHAVES
-    assert len(ENVIOS) == len(CATALOGO) == 62
+    assert len(ENVIOS) == len(CATALOGO) == 63
     # Toda constante aponta para um envio e todo envio tem constante.
     assert set(cat.constantes().values()) == set(CATALOGO)
     # Renomeada aponta para chave que existe e não é ela mesma.
@@ -175,7 +177,8 @@ def test_contagem_por_onde_roda():
     def n(onde, gerenciado):
         return sum(1 for d in ENVIOS if d.onde_roda == onde and d.gerenciado is gerenciado)
 
-    assert n("servidor", True) == 49  # 47 + Tarefas (M-220) + Conferência do TikTok (M-435)
+    # 47 + Tarefas (M-220) + Conferência do TikTok (M-435) + Flex sem peça (07/12/2026)
+    assert n("servidor", True) == 50
     assert n("servidor", False) == 1  # a fila sem consumidor
     assert n("externo", False) == 1  # o job do Hermes
     assert n("mac", True) == 9
@@ -261,6 +264,8 @@ MIGRADOS = [
     K.LOGISTICA_CORREIOS_GRAVE,
     K.LOGISTICA_VIGIA_AUTOMACAO,
     K.LOGISTICA_LOJA_MUDA,
+    # 07/12/2026: o pedido Flex sem peça no local nasce no Cadastro (lista do .env de reserva)
+    K.LOGISTICA_FLEX_SEM_SP,
     K.DEVOLUCOES_PACOTE_VOLTA_GRAVE,
     K.DEVOLUCOES_PRAZO_CONTESTACAO,
     # F2/C9c: prazo de resposta da loja e Informar das Devoluções (10 e 11)
@@ -362,6 +367,8 @@ def test_ao_desligar_dos_migrados_e_o_comportamento_real_do_ponto():
         K.LOGISTICA_VIGIA_AUTOMACAO: "descarta",
         # só no 30º minuto mudo
         K.LOGISTICA_LOJA_MUDA: "descarta",
+        # desligado, a trilha do pedido marca "desligado" e o aviso não volta
+        K.LOGISTICA_FLEX_SEM_SP: "descarta",
         K.DEVOLUCOES_PACOTE_VOLTA_GRAVE: "descarta",
         # `aviso_prazo_at` só é carimbado quando o aviso sai
         K.DEVOLUCOES_PRAZO_CONTESTACAO: "acumula",

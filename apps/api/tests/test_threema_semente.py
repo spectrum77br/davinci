@@ -418,7 +418,7 @@ async def test_linha_de_comando_mascara_e_reprova_a_diferenca(db, monkeypatch):
     for rid in ID.values():
         assert rid not in texto
     assert await threema_envios.executar(["sincronizar"], saida.append) == 0
-    assert "62 envios" in saida[-1]
+    assert "63 envios" in saida[-1]
 
 
 @pytest.mark.asyncio
