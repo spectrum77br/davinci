@@ -14,7 +14,8 @@ Postgres, ele roda:
   (a) logo depois das gravações do DaVinci que mudam esses campos (PUT /api/produto-regras/{sku}
       com um dos CAMPOS_DA_LINHA → `pedir`: um job na fila da tela, `vendas_linhas_acerto`, uns
       segundos depois, um só para a rajada de cliques);
-  (b) a cada 5 min no worker (cron `vendas_linhas_acerto`), que pega também o que mudou no ERP.
+  (b) a cada 5 min no worker (cron `vendas_linhas_ciclo` desde a M-549: a queima de estoque e,
+      logo depois, este acerto), que pega também o que mudou no ERP.
 
 O QUE ELE NUNCA FAZ SOZINHO (fica como está e vira pendência — `ultimo`, para a tela e o registro):
   * desativar linha protegida (anúncio ativo, preço fixado ou cartão da Conferência) — menos a da

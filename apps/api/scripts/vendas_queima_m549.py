@@ -16,6 +16,9 @@ Uso (contêiner avulso da API, que aguenta publicação):
     cd /opt/davinci && docker compose -f docker-compose.yml -f docker-compose.prod.yml \\
       run --rm --no-deps -T api python -m scripts.vendas_queima_m549
   --tudo    listas inteiras (sem ele, as primeiras 60 de cada)
+Só roda com a migration 0586 aplicada (o modelo lê a coluna da marca) e o contêiner erp refeito
+(sem o ?situacao=todas da M-549 a resposta é "ERP sem resposta"). Como a chave nasce LIGADA, para
+simular ANTES da primeira rodada de verdade publique com VENDAS_QUEIMA_ESTOQUE=false no .env.
 """
 
 # ruff: noqa: T201 — a saída é o terminal
