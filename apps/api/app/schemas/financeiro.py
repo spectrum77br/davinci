@@ -7,6 +7,11 @@ from pydantic import BaseModel, Field, field_validator
 from app.models.financeiro import CERTIFICADOS
 from app.services.certificacao_produto import skus_da_entrada
 
+# O que a tela de Certificações aceita gravar (M-603, 07/12/2026): sem o
+# 'isento' — produto isento não entra nesta tabela. A trava do banco
+# (CERTIFICADOS) continua aceitando 'isento'; só a entrada nova deixa de aceitar.
+CERTIFICADOS_ACEITOS = tuple(c for c in CERTIFICADOS if c != "isento")
+
 # ── Consórcio ──────────────────────────────────────────────────────────
 
 
@@ -100,7 +105,8 @@ class SuprimentosPatch(BaseModel):
     produto: str | None = None
     modelo: str | None = None
     nome_comercial: str | None = None
-    # Anatel, Inmetro, Anvisa (M-68, só manual) ou Isento; '' = sem. Grava em
+    # Anatel, Inmetro ou Anvisa (M-68, só manual); '' = sem. Isento saiu na
+    # M-603 (produto isento não entra nesta tabela). Grava em
     # minúsculas (é o que as consultas e a Tabela de Preços comparam).
     certificado: str | None = None
     numero: str | None = None
@@ -127,8 +133,8 @@ class SuprimentosPatch(BaseModel):
         if valor is None:
             return None
         limpo = valor.strip().lower()
-        if limpo and limpo not in CERTIFICADOS:
-            raise ValueError("Certificado: use Anatel, Inmetro, Anvisa, Isento ou deixe vazio.")
+        if limpo and limpo not in CERTIFICADOS_ACEITOS:
+            raise ValueError("Certificado: use Anatel, Inmetro, Anvisa ou deixe vazio.")
         return limpo
 
 

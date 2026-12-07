@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// Suprimentos — certificações (Anatel/Inmetro/Anvisa/isento) com alerta visual
+// Suprimentos — certificações (Anatel/Inmetro/Anvisa) com alerta visual
 // de validade: linha âmbar quando faltam < 30 dias, vermelha quando já
 // venceu. Auto-save inline, mesmo padrão da página Consórcio.
 // Desde 05/11/2026 é componente: aba "Certificações" da Importação (no
@@ -258,16 +258,18 @@ onMounted(() => {
 // ordem. Uma marcada por vez; desmarcar a marcada deixa vazio. Grava em
 // minúsculas no mesmo campo (as consultas comparam 'anatel'/'inmetro').
 // Anvisa é só manual: não existe consulta de Anvisa.
+// M-603 (07/12/2026): sai o Isento. Produto isento não entra nesta tabela; quem
+// não tem certificado desmarca o Certificado no cadastro do produto (Produtos 2).
 const CERT_OPTIONS = [
   { valor: 'inmetro', rotulo: 'Inmetro' },
   { valor: 'anatel', rotulo: 'Anatel' },
   { valor: 'anvisa', rotulo: 'Anvisa' },
-  { valor: 'isento', rotulo: 'Isento' },
 ]
 function valorCertificado(row: Row): string {
   return (row.certificado || '').trim().toLowerCase()
 }
-// O nome na tela: "Inmetro", "Anatel", "Anvisa", "Isento"; vazio = ''.
+// O nome na tela: "Inmetro", "Anatel", "Anvisa"; vazio = ''. Valor antigo fora
+// da lista (ex.: 'isento') aparece com a primeira letra maiúscula.
 function rotuloCertificado(valor: string | null | undefined): string {
   const v = (valor || '').trim().toLowerCase()
   if (!v) return ''
