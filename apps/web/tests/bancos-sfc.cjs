@@ -4,6 +4,10 @@
 // A–Z, com o item Cadastros do menu aceso) está em menu-configuracoes-integracoes.cjs.
 // M-471 (04/12/2026): a ordem das colunas, arrastando a linha no Layout ▾ (com a peça comum de
 // verdade, composables/useOrdemColunas.ts; as regras dela em tests/ordem-colunas.cjs).
+// M-554 (07/12/2026): sem a coluna da lixeira — a caixinha de seleção na 1ª coluna, "+ Incluir"
+// (branco) no lugar do "Novo banco", Salvar e Cancelar na célula da Conta da linha nova; a barra, a
+// caixinha e o resultado são os da peça da M-550, de verdade. O excluir vários (a janela, o uso, as
+// recusas, a seleção que limpa) está em tests/bancos-selecao-m554.cjs, com a página no jsdom.
 const assert = require('node:assert/strict')
 const Vue = require('vue')
 const { renderToString } = require('vue/server-renderer')
@@ -24,6 +28,12 @@ new Function('exports', transpile(ler('lib/importacaoFiltros.ts')))(lib)
 const libOrdem = {}
 new Function('exports', transpile(ler('lib/ordemColunas.ts')))(libOrdem)
 const pecaDaOrdem = transpile(ler('composables/useOrdemColunas.ts'))
+// M-554: a peça de seleção da M-550 (o composable e os 3 componentes), de verdade.
+const fonteSelecao = transpile(ler('composables/useSelecaoLote.ts'))
+const COMPONENTES_SELECAO = ['SelecaoLoteBarra', 'SelecaoLoteCaixa', 'SelecaoLoteResultado'].map((nome) => {
+  const { descriptor } = parse(ler(`components/${nome}.vue`), { filename: `${nome}.vue` })
+  return [nome, transpile(compileScript(descriptor, { id: nome, inlineTemplate: true }).content)]
+})
 // Menus fechados não aparecem: o de empresa só quando `aberto`; o Layout ▾, sempre.
 const caixa = { inheritAttrs: false, setup: (_, { slots, attrs }) => () => Vue.h('span', { class: attrs.class, disabled: attrs.disabled }, slots.default?.()) }
 const popover = { props: { open: { default: true } }, setup: (p, { slots }) => { Vue.provide('aberto', () => p.open); return () => slots.default?.() } }
@@ -38,7 +48,7 @@ const BANCOS = () => [
 ]
 const recusa = (status, detail) => Object.assign(new Error(`[API] ${status}`), { data: { detail } })
 
-async function pagina(bancos = BANCOS(), { guardado = {}, confirma = true, recusar = null } = {}) {
+async function pagina(bancos = BANCOS(), { guardado = {}, recusar = null } = {}) {
   const chamadas = []
   const montados = []
   const servidor = { bancos, recusar, antes: null }
@@ -47,6 +57,12 @@ async function pagina(bancos = BANCOS(), { guardado = {}, confirma = true, recus
     await servidor.antes?.(method)
     if (url === '/api/companies') return structuredClone(EMPRESAS)
     if (servidor.recusar) throw servidor.recusar
+    // M-554: a rota de lote (aqui, nenhum banco em uso): o "só conferir" só lê.
+    if (url === '/api/bancos/excluir-varios') {
+      if (body.so_conferir) return { detalhes: Object.fromEntries(body.ids.map((i) => [i, 'sem uso'])), recusados: [] }
+      servidor.bancos = servidor.bancos.filter((b) => !body.ids.includes(b.id))
+      return { excluidos: body.ids, recusados: [], notas: [] }
+    }
     const id = url.split('/')[3]
     if (method === 'GET') return structuredClone(servidor.bancos)
     if (method === 'POST') {
@@ -60,17 +76,22 @@ async function pagina(bancos = BANCOS(), { guardado = {}, confirma = true, recus
     return {}
   }
   const globais = {
-    definePageMeta: () => {}, useApi: () => ({ api }), confirm: (t) => { chamadas.push(['confirm', t]); return confirma },
+    definePageMeta: () => {}, useApi: () => ({ api }), useIsAdmin: () => Vue.computed(() => true),
     localStorage: { getItem: (k) => guardado[k] ?? null, setItem: (k, v) => { guardado[k] = v }, removeItem: (k) => { delete guardado[k] } },
   }
   // A peça da ordem, uma por página; `ordem` = o que ela deu à tela (o `mover` é o soltar do arrasto).
   let ordem
+  let selecao
   const requerer = (n) => {
     if (n === 'vue') return { ...Vue, withAsyncContext: (f) => [f(), () => {}], onMounted: (f) => montados.push(f), onBeforeUnmount: () => {} }
     if (n === '~/composables/useOrdemColunas') {
       const peca = {}
       new Function('exports', 'require', 'localStorage', pecaDaOrdem)(peca, requerer, globais.localStorage)
       return { useOrdemColunas: (...a) => (ordem = peca.useOrdemColunas(...a)) }
+    }
+    if (n === '~/composables/useSelecaoLote') {
+      selecao ??= (() => { const m = {}; new Function('exports', 'require', fonteSelecao)(m, requerer); return m })()
+      return selecao
     }
     if (n === 'lucide-vue-next') return new Proxy({}, { get: (_, icone) => ({ render: () => Vue.h('i', { 'data-icone': String(icone) }) }) })
     return { 'reka-ui': reka, '~/lib/importacaoFiltros': lib, '~/lib/ordemColunas': libOrdem, '~/assets/css/ordemColunas.css': {} }[n] ?? require(n)
@@ -87,6 +108,11 @@ async function pagina(bancos = BANCOS(), { guardado = {}, confirma = true, recus
     new Function('require', 'exports', desenho)(requerer, t)
     const app = Vue.createSSRApp({ ...mod.exports.default, setup: () => cru, render: t.render })
     registrarTopo(app, { user: { role: 'admin', status: 'active' }, rota: '/bancos' })
+    for (const [nome, fonte] of COMPONENTES_SELECAO) {
+      const c = { exports: {} }
+      new Function('require', 'module', 'exports', fonte)(requerer, c, c.exports)
+      app.component(nome, c.exports.default)
+    }
     return (await renderToString(app)).replace(/<!--[\s\S]*?-->/g, '')
   }
   const campo = () => ({ target: { value: '', defaultValue: '', blur() {} } })
@@ -118,19 +144,24 @@ const item = (h, coluna) => texto(h.split(`data-layout-item="${coluna}">`)[1])
     assert.match(h, /<h1 [^>]*>Cadastros<\/h1>/)
     assert.equal((h.match(/<nav\b/g) || []).length, 1, 'sem 2ª fileira')
     assert.match(h, /<a href="\/bancos" class="[^"]*aba-ativa/)
-    assert.deepEqual([...h.matchAll(/data-(?:acao|campo)="(busca|layout|atualizar|novo-banco)"/g)].map((m) => m[1]), ['busca', 'layout', 'atualizar', 'novo-banco'])
+    // M-554: busca | Layout | Atualizar | + Incluir (branco, no lugar do "Novo banco") e, à direita,
+    // a barra da peça: Selecionar todos | lixeira | "3 bancos · 0 selecionados".
+    assert.deepEqual([...h.matchAll(/data-(?:acao|campo)="(busca|layout|atualizar|incluir|selecionar-todos|excluir-selecionados)"/g)].map((m) => m[1]), ['busca', 'layout', 'atualizar', 'incluir', 'selecionar-todos', 'excluir-selecionados'])
+    assert.doesNotMatch(h, /novo-banco|Novo banco/)
     assert.match(h, /placeholder="buscar banco, agência, conta\.\.\."/)
-    for (const [acao, icone] of [['atualizar', 'RefreshCw'], ['novo-banco', 'Plus']]) {
-      assert.match(h, new RegExp(`class="btn btn-sm btn-primary h-7 py-0"[^>]*data-acao="${acao}"[^>]*><i data-icone="${icone}"`), acao)
-    }
-    assert.deepEqual(titulos(h), ['Empresa', 'Banco', 'Agência', 'Conta', ''])
-    assert.deepEqual(corpo(h).map((l) => l.slice(0, 4)), [
-      ['atlas', 'Itaú', '1234', '56789-0'], ['KIA', 'Bradesco', '20', '111-1'], ['KIA', 'Itaú', '3', '—'],
+    assert.match(h, /class="btn btn-sm btn-primary h-7 py-0"[^>]*data-acao="atualizar"[^>]*><i data-icone="RefreshCw"/)
+    assert.match(h, /<button type="button" class="btn btn-sm h-7 py-0"[^>]*data-acao="incluir"><i data-icone="Plus" class="size-4 mr-1"><\/i> Incluir <\/button>/)
+    assert.match(texto(h.split('data-selecao')[1]), /^> Selecionar todos 3 bancos · 0 selecionados/)
+    assert.deepEqual(titulos(h), ['', 'Empresa', 'Banco', 'Agência', 'Conta'], 'a caixinha na 1ª; sem a coluna da lixeira')
+    assert.match(tabela(h), /<th class="h-\[34px\] w-8 px-2 py-\[5px\]" aria-label="Seleção" data-coluna="selecao"><\/th>/)
+    assert.deepEqual(corpo(h).map((l) => l.slice(0, 5)), [
+      ['', 'atlas', 'Itaú', '1234', '56789-0'], ['', 'KIA', 'Bradesco', '20', '111-1'], ['', 'KIA', 'Itaú', '3', '—'],
     ], 'na ordem do servidor; vazio = "—"')
-    for (const tag of ['th', 'td']) {
-      const lados = [...tabela(h).matchAll(new RegExp(`<${tag} class="[^"]*\\btext-(left|center)\\b`, 'g'))].map((m) => m[1])
-      assert.deepEqual(lados.slice(0, 4), ['left', 'center', 'center', 'center'], 'só a Empresa à esquerda')
-    }
+    assert.equal((tabela(h).match(/data-caixa-selecao/g) || []).length, 3)
+    assert.doesNotMatch(tabela(h), /title="Excluir"|data-icone="Trash2"/)
+    const lados = (tag) => [...tabela(h).matchAll(new RegExp(`<${tag} class="[^"]*\\btext-(left|center)\\b`, 'g'))].map((m) => m[1])
+    assert.deepEqual(lados('th').slice(0, 4), ['left', 'center', 'center', 'center'], 'só a Empresa à esquerda')
+    assert.deepEqual(lados('td').slice(0, 5), ['center', 'left', 'center', 'center', 'center'], 'a caixinha no centro, a Empresa à esquerda')
     // Cores só pelo tema (Amarelo, Azul…): nenhuma fixa; e a tela não cita o Bling.
     assert.match(h, /<table class="tabela-padrao /)
     assert.doesNotMatch(tpl, /#[0-9a-fA-F]{6}\b|rgb\(|\b(bg|text|border|ring)-(white|black|blue|yellow|amber|sky|red|green|emerald|gray|slate)\b/)
@@ -163,12 +194,15 @@ const item = (h, coluna) => texto(h.split(`data-layout-item="${coluna}">`)[1])
   {
     const t = await pagina([], { guardado: { 'bancos.colunasOcultas': 'agencia,conta' } })
     const { p, chamadas, gravacoes } = t
-    assert.deepEqual(titulos(await t.html()), ['Empresa', 'Banco', ''])
+    assert.deepEqual(titulos(await t.html()), ['', 'Empresa', 'Banco'])
     p.abrirNovo()
     let h = await t.html()
-    assert.deepEqual(titulos(h), ['Empresa', 'Banco', 'Agência', 'Conta', ''], 'com as 4, mesmo escondidas')
+    assert.deepEqual(titulos(h), ['', 'Empresa', 'Banco', 'Agência', 'Conta'], 'com as 4, mesmo escondidas')
     assert.deepEqual(p.colunasOcultas, ['agencia', 'conta'], 'o Layout não muda')
-    assert.deepEqual(corpo(h), [['Escolher empresa *', '', '', '', 'Salvar Cancelar']], 'sem "Nenhum banco cadastrado"')
+    // M-554: a célula da caixinha vazia; Salvar e Cancelar na célula da Conta.
+    assert.deepEqual(corpo(h), [['', 'Escolher empresa *', '', '', 'Salvar Cancelar']], 'sem "Nenhum banco cadastrado"')
+    assert.match(tabela(h), /<td class="[^"]*" data-coluna="selecao"><\/td>/)
+    assert.match(tabela(h), /data-celula="conta"><div class="flex items-center gap-1"><input[^>]*placeholder="Conta \*"[^>]*><button type="button" class="btn btn-sm btn-primary h-6 shrink-0 py-0" data-acao="salvar">Salvar<\/button><button type="button" class="btn btn-sm h-6 shrink-0 py-0" data-acao="cancelar">Cancelar<\/button><\/div><\/td>/)
     assert.deepEqual([...tabela(h).matchAll(/placeholder="([^"]+)"/g)].map((m) => m[1]), ['Banco *', 'Agência *', 'Conta *'])
     assert.doesNotMatch(tpl, /\brequired\b/, 'sem borda vermelha')
     assert.match(tabela(h), /class="btn btn-sm btn-primary [^"]*"[^>]*data-acao="salvar"/)
@@ -182,9 +216,9 @@ const item = (h, coluna) => texto(h.split(`data-layout-item="${coluna}">`)[1])
     assert.match(tabela(h), /value="Itaú"[\s\S]*value="1234"[\s\S]*value="56789-0"/)
     // Desmarcar a empresa volta a "Escolher empresa *".
     p.escolherEmpresa(p.novo, EMPRESAS[0], true)
-    assert.equal(corpo(await t.html())[0][0], 'KIA')
+    assert.equal(corpo(await t.html())[0][1], 'KIA')
     p.escolherEmpresa(p.novo, EMPRESAS[0], false)
-    assert.equal(corpo(await t.html())[0][0], 'Escolher empresa *')
+    assert.equal(corpo(await t.html())[0][1], 'Escolher empresa *')
     // Repetido (409); depois grava, uma vez só no clique duplo, e relê a lista.
     p.escolherEmpresa(p.novo, EMPRESAS[0], true)
     t.servidor.recusar = recusa(409, 'Esse banco já está cadastrado para essa empresa')
@@ -196,7 +230,7 @@ const item = (h, coluna) => texto(h.split(`data-layout-item="${coluna}">`)[1])
     p.salvarNovo()
     h = await t.html()
     assert.deepEqual(chamadas, [['POST', '/api/bancos', { company_id: 'e1', banco: 'Itaú', agencia: '1234', conta: '56789-0' }], ['GET', '/api/companies'], ['GET', '/api/bancos']])
-    assert.deepEqual([titulos(h), corpo(h)], [['Empresa', 'Banco', ''], [['KIA', 'Itaú', '']]])
+    assert.deepEqual([titulos(h), corpo(h)], [['', 'Empresa', 'Banco'], [['', 'KIA', 'Itaú']]])
     assert.doesNotMatch(h, /role="alert"/)
     // Até a resposta a linha nova fica parada: nada se digita, cancela nem salva de novo.
     const s = await pagina()
@@ -219,10 +253,13 @@ const item = (h, coluna) => texto(h.split(`data-layout-item="${coluna}">`)[1])
     u.p.abrirNovo()
     Object.assign(u.p.novo, { company_id: 'e4', banco: 'Caixa', agencia: '1', conta: '2' })
     u.p.salvarNovo()
-    assert.deepEqual(corpo(await u.html()).map((l) => l[1]), ['Itaú', 'Caixa', 'Itaú'])
+    assert.deepEqual(corpo(await u.html()).map((l) => l[2]), ['Itaú', 'Caixa', 'Itaú'])
     u.p.abrirNovo()
     u.p.cancelarNovo()
     assert.equal(corpo(await u.html()).length, 3)
+    // M-554: + Incluir desligado com a linha nova aberta (como o "Novo banco").
+    u.p.abrirNovo()
+    assert.match(await u.html(), /<button type="button" class="btn btn-sm h-7 py-0" disabled[^>]*data-acao="incluir"/)
   }
 
   // ─────────────── menu da empresa
@@ -244,13 +281,13 @@ const item = (h, coluna) => texto(h.split(`data-layout-item="${coluna}">`)[1])
     p.escolherEmpresa(row('b2'), EMPRESAS[0], false)
     assert.deepEqual([gravacoes(), row('b2').empresa, p.menuEmpresa], [[], 'KIA', null])
     p.escolherEmpresa(row('b2'), EMPRESAS[2], true)
-    assert.equal(corpo(await html())[1][0], 'Órion')
+    assert.equal(corpo(await html())[1][1], 'Órion')
     assert.deepEqual(gravacoes(), [['PATCH', '/api/bancos/b2', { company_id: 'e3' }]])
     servidor.recusar = recusa(409, 'Banco em uso em 2 contas; a empresa não pode mudar')
     p.escolherEmpresa(row('b1'), EMPRESAS[0], true)
     const recusado = await html()
     assert.match(recusado, /Banco em uso em 2 contas; a empresa não pode mudar/)
-    assert.deepEqual([corpo(recusado)[0][0], row('b1').company_id], ['atlas', 'e2'], 'a célula volta')
+    assert.deepEqual([corpo(recusado)[0][1], row('b1').company_id], ['atlas', 'e2'], 'a célula volta')
   }
 
   // ─────────────── editar a célula
@@ -315,24 +352,40 @@ const item = (h, coluna) => texto(h.split(`data-layout-item="${coluna}">`)[1])
     assert.deepEqual([row('b1').agencia, servidor.bancos[0].agencia, gravacoes().length], ['A2', 'A2', 3])
   }
 
-  // ─────────────── Excluir
+  // ─────────────── Excluir (M-554: só pela lixeira da barra, a peça da M-550)
   {
-    const nao = await pagina(BANCOS(), { confirma: false })
-    nao.p.excluir(nao.row('b1'))
-    await nao.assentar()
-    assert.deepEqual([nao.chamadas.at(-1), nao.gravacoes()], [['confirm', 'Excluir Itaú de atlas?'], []])
-    const { p, html, row, servidor, gravacoes } = await pagina()
-    servidor.recusar = recusa(409, 'Banco em uso em 1 conta; troque antes de excluir')
-    p.excluir(row('b1'))
+    const t = await pagina()
+    const { p, html, servidor, chamadas, row } = t
+    assert.equal(p.excluir, undefined, 'sem a lixeira de um por vez')
+    // A rota de lote espera a vez na fila (uma ida ao servidor por vez): sai só depois da célula
+    // que ainda grava; o "só conferir" é leitura e não espera.
+    let soltar
+    servidor.antes = (m) => (m === 'PATCH' ? new Promise((ok) => { soltar = ok }) : null)
+    await t.editar('b2', 'agencia', '21')
+    p.selecao.alternar(row('b1'))
+    assert.match(texto(await html()), /3 bancos · 1 selecionado ×/)
+    await p.selecao.abrir(p.selecao.excluir)
+    assert.equal(p.selecao.detalheTexto(row('b1')), 'sem uso')
+    const fim = p.selecao.confirmar()
+    await t.assentar()
+    const lote = '/api/bancos/excluir-varios'
+    assert.deepEqual(chamadas.slice(-2), [['PATCH', '/api/bancos/b2', { agencia: '21' }], ['POST', lote, { ids: ['b1'], so_conferir: true }]])
+    soltar()
+    await fim
+    await t.assentar()
+    assert.deepEqual(chamadas.slice(-3), [
+      ['POST', lote, { ids: ['b1'], confirmados: ['b1'], vistos: { b1: 'sem uso' } }], ['GET', '/api/companies'], ['GET', '/api/bancos'],
+    ])
     let h = await html()
-    assert.match(h, /Banco em uso em 1 conta; troque antes de excluir/)
-    assert.equal(corpo(h).length, 3)
-    servidor.recusar = null
-    const b1 = row('b1')
-    p.excluir(b1)
-    p.excluir(b1) // segundo clique antes da resposta: sai um DELETE só
+    assert.deepEqual(corpo(h).map((l) => l.slice(1, 4)), [['KIA', 'Bradesco', '21'], ['KIA', 'Itaú', '3']])
+    assert.match(h, /data-aviso="resultado-selecao"[\s\S]*1 excluído\./)
+    assert.match(texto(h), /2 bancos · 0 selecionados/)
+    // O Atualizar limpa a seleção e relê.
+    p.selecao.alternar(row('b2'))
+    assert.equal(p.selecao.selecionados.length, 1)
+    await p.atualizar()
+    assert.deepEqual([p.selecao.selecionados.length, chamadas.slice(-2).map(([m, u]) => `${m} ${u}`)], [0, ['GET /api/companies', 'GET /api/bancos']])
     h = await html()
-    assert.deepEqual([corpo(h).length, gravacoes()], [2, Array(2).fill(['DELETE', '/api/bancos/b1'])], 'o recusado e o que excluiu')
     assert.doesNotMatch(h, /role="alert"/)
   }
 
@@ -365,7 +418,7 @@ const item = (h, coluna) => texto(h.split(`data-layout-item="${coluna}">`)[1])
     assert.equal(p.layoutLigado, false)
     // No navegador ficam só as colunas escondidas.
     p.mostrarColuna('agencia', false)
-    assert.deepEqual(titulos(await html()), ['Empresa', 'Banco', 'Conta', ''])
+    assert.deepEqual(titulos(await html()), ['', 'Empresa', 'Banco', 'Conta'])
     assert.deepEqual(guardado, { 'bancos.colunasOcultas': 'agencia' })
     const outra = await pagina(BANCOS(), { guardado: { 'bancos.colunasOcultas': 'coluna_velha,banco,{{' } })
     assert.deepEqual(outra.p.colunasOcultas, ['banco'])
@@ -390,10 +443,11 @@ const item = (h, coluna) => texto(h.split(`data-layout-item="${coluna}">`)[1])
     const lidas = t.chamadas.length
     ordem.mover('conta', 'banco', FABRICA)
     let h = await html()
-    assert.deepEqual([noMenu(h), titulos(h)], [NOVA, ['Empresa', 'Conta', 'Banco', 'Agência', '']])
+    assert.deepEqual([noMenu(h), titulos(h)], [NOVA, ['', 'Empresa', 'Conta', 'Banco', 'Agência']])
     assert.deepEqual(celulas(h), Array(3).fill(NOVA.join()))
-    assert.deepEqual(corpo(h)[0], ['atlas', '56789-0', 'Itaú', '1234', ''])
-    for (const tr of tabela(h).split('<tr data-linha').slice(1)) assert.ok(tr.lastIndexOf('data-celula=') < tr.indexOf('title="Excluir"'), 'as ações no fim')
+    assert.deepEqual(corpo(h)[0], ['', 'atlas', '56789-0', 'Itaú', '1234'])
+    // M-554: a caixinha fica na 1ª coluna, fora da ordem do Layout.
+    for (const tr of tabela(h).split('<tr data-linha').slice(1)) assert.ok(tr.indexOf('data-coluna="selecao"') < tr.indexOf('data-celula='), 'a caixinha antes')
     assert.deepEqual([t.chamadas.length, p.busca, guardado], [lidas, 'a', { [CHAVE]: JSON.stringify(NOVA) }])
     // A caixa aberta do Filtrar anda com a linha (o mesmo bloco); a ordem não acende o Layout.
     const blocos = h.split('data-menu-layout')[1].split('</table>')[0].split('data-ordem-item="').slice(1)
@@ -409,25 +463,26 @@ const item = (h, coluna) => texto(h.split(`data-layout-item="${coluna}">`)[1])
     // Esconder, mostrar, Marcar todas e Limpar não mudam a ordem: a coluna volta para o lugar dela.
     p.mostrarColuna('banco', false)
     h = await html()
-    assert.deepEqual([titulos(h), noMenu(h)], [['Empresa', 'Conta', 'Agência', ''], NOVA])
+    assert.deepEqual([titulos(h), noMenu(h)], [['', 'Empresa', 'Conta', 'Agência'], NOVA])
     p.mostrarColuna('banco', true)
-    assert.deepEqual(titulos(await html()), ['Empresa', 'Conta', 'Banco', 'Agência', ''])
+    assert.deepEqual(titulos(await html()), ['', 'Empresa', 'Conta', 'Banco', 'Agência'])
     p.marcarColunas(false)
     h = await html()
     assert.deepEqual([titulos(h), noMenu(h)], [[''], NOVA])
     p.marcarColunas(true)
-    assert.deepEqual(titulos(await html()), ['Empresa', 'Conta', 'Banco', 'Agência', ''])
+    assert.deepEqual(titulos(await html()), ['', 'Empresa', 'Conta', 'Banco', 'Agência'])
     assert.equal(guardado[CHAVE], JSON.stringify(NOVA))
 
     // Recarregar mantém. Linha nova: as 4, mesmo escondidas, na ordem; o digitado anda com a coluna.
     const r = await pagina(BANCOS(), { guardado: { [CHAVE]: JSON.stringify(NOVA), 'bancos.colunasOcultas': 'agencia' } })
-    assert.deepEqual(titulos(await r.html()), ['Empresa', 'Conta', 'Banco', ''])
+    assert.deepEqual(titulos(await r.html()), ['', 'Empresa', 'Conta', 'Banco'])
     r.p.abrirNovo()
     h = await r.html()
     assert.deepEqual([...tabela(h).matchAll(/placeholder="([^"]+)"/g)].map((m) => m[1]), ['Conta *', 'Banco *', 'Agência *'])
-    assert.deepEqual([corpo(h)[0][0], corpo(h)[0].at(-1)], ['Escolher empresa *', 'Salvar Cancelar'])
+    // M-554: Salvar e Cancelar andam com a Conta (a célula dela), não ficam no fim.
+    assert.deepEqual(corpo(h)[0], ['', 'Escolher empresa *', 'Salvar Cancelar', '', ''])
     Object.assign(r.p.novo, { banco: 'Itaú', agencia: '1234', conta: '56789-0' })
-    const digitado = async () => [...tabela(await r.html()).split('data-linha="novo"')[1].split('</tr>')[0].matchAll(/data-celula="(\w+)"[^>]*>(?:<input[^>]* value="([^"]*)")?/g)].map((m) => [m[1], m[2]])
+    const digitado = async () => [...tabela(await r.html()).split('data-linha="novo"')[1].split('</tr>')[0].matchAll(/data-celula="(\w+)"[^>]*>(?:<div[^>]*>)?(?:<input[^>]* value="([^"]*)")?/g)].map((m) => [m[1], m[2]])
     assert.deepEqual(await digitado(), [['empresa', undefined], ['conta', '56789-0'], ['banco', 'Itaú'], ['agencia', '1234']])
     r.ordem.mover('empresa', null, NOVA)
     assert.deepEqual(await digitado(), [['conta', '56789-0'], ['banco', 'Itaú'], ['agencia', '1234'], ['empresa', undefined]])
@@ -435,9 +490,9 @@ const item = (h, coluna) => texto(h.split(`data-layout-item="${coluna}">`)[1])
     h = await r.html()
     for (const tag of ['th', 'td']) {
       const lados = [...tabela(h).matchAll(new RegExp(`<${tag} class="[^"]*\\btext-(left|center)\\b`, 'g'))].map((m) => m[1])
-      assert.deepEqual(lados.slice(0, 4), ['center', 'center', 'center', 'left'], tag)
+      assert.deepEqual(lados.slice(tag === 'td' ? 1 : 0).slice(0, 4), ['center', 'center', 'center', 'left'], tag)
     }
-    assert.equal(corpo(h)[0][3], 'Escolher empresa *')
+    assert.equal(corpo(h)[0][4], 'Escolher empresa *')
 
     // Ordem original: a de fábrica, sem a chave nova; caixinhas, filtros e o digitado ficam.
     r.p.marcarValor('banco', r.p.opcoes.banco[0].valor, false)
