@@ -563,3 +563,53 @@ async def test_j_historico_igual_ao_delete_de_hoje(client, db, cena):
     assert r["excluidos"] == [str(f["teste C"].id)]
     com_destino = await _historico(db)
     assert ("segments", "D") in com_destino and ("pricing_products", "U") in com_destino
+
+
+# ============================================================ a posição de agora, não a do começo
+
+
+async def test_lote_rele_o_centro_antes_de_cada_item(db, cena):
+    """O lote anda um item depois do outro na MESMA sessão, que não expira no commit: a posição
+    de cada categoria tem de ser a de AGORA, e não pode depender de a sessão ainda guardar (ou
+    não) as categorias lidas antes. Aqui a sessão do lote ainda tem o Celular lido quando outra
+    pessoa exclui "regular" (a 1ª; as seguintes sobem uma posição). "teste D" sai da coluna dela
+    de agora: a margem e o frete de E andam para o lugar de D, como no DELETE de hoje (com a
+    posição velha, a margem de D ficava, a de E sumia e E ficava numa posição a mais)."""
+    from app import db as _db
+    from app.services import categorias_venda as cv
+    from app.services import categorias_venda_lote as cv_lote
+
+    f = cena["folhas"]
+    celular = cena["raizes"]["Celular"]
+    d = str(f["teste D"].id)
+    async with _db.SessionLocal() as lote:
+        # As categorias do Celular já lidas e ainda guardadas na sessão do lote.
+        ja_lidas = await cv.filhas(lote, celular.id)
+        async with _db.SessionLocal() as outra:
+            await cv_lote.excluir_uma(outra, f["regular"].id, None)
+            await outra.commit()
+        r = await cv_lote.excluir_varias(
+            lote, cv_lote.LoteVendaIn(ids=[d], confirmados=[d], vistos={d: "sem uso"})
+        )
+        assert len(ja_lidas) == 5
+    assert r["excluidos"] == [d] and r["recusados"] == []
+    assert await _filhas(db, celular) == ["robusto", "teste C", "teste E"]
+    posicoes = {
+        s.name: s.sort_order
+        for s in (
+            await db.execute(
+                select(Segment)
+                .where(Segment.parent_id == celular.id)
+                .execution_options(populate_existing=True)
+            )
+        ).scalars()
+    }
+    assert posicoes == {"robusto": 0, "teste C": 1, "teste E": 2}
+    c = await _conta(db, cena["conta"].id)
+    assert [(getattr(c, f"margin{n}"), getattr(c, f"shipping{n}")) for n in range(1, 6)] == [
+        (D("0.32"), D("12")),
+        (D("0.33"), D("13")),
+        (D("0.35"), D("15")),
+        (None, None),
+        (None, None),
+    ]

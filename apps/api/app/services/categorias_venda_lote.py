@@ -46,7 +46,7 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Segment
@@ -98,6 +98,32 @@ async def categoria(session: AsyncSession, venda_id: UUID) -> tuple[Segment, Seg
             },
         )
     return seg, raiz
+
+
+async def categoria_de_agora(session: AsyncSession, venda_id: UUID) -> tuple[Segment, Segment]:
+    """A categoria e o centro lidos de novo do banco, já com o centro travado (a mesma trava da
+    exclusão de hoje). O lote roda um item depois do outro na MESMA sessão, que não expira no
+    commit (app/db.py): sem reler, a posição, o "ativa" e a margem mínima das categorias do centro
+    seriam as do começo do lote — se outra pessoa excluiu ou (des)ativou uma categoria do mesmo
+    centro no meio do lote, as colunas de margem/frete das contas andariam erradas. O DELETE de
+    hoje (um pedido por categoria) sempre lê do banco."""
+    _seg, raiz = await categoria(session, venda_id)
+    await cv.travar_centro(session, raiz.id)
+    await session.execute(
+        select(Segment)
+        .where(or_(Segment.id == raiz.id, Segment.parent_id == raiz.id))
+        .execution_options(populate_existing=True)
+    )
+    # Saiu do banco enquanto o lote andava: "não encontrada", como o DELETE de hoje.
+    if await session.get(Segment, venda_id, populate_existing=True) is None:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND,
+            detail={
+                "code": "categoria_venda_nao_encontrada",
+                "mensagem": "Categoria de venda não encontrada.",
+            },
+        )
+    return await categoria(session, venda_id)
 
 
 async def excluir_uma(
@@ -188,7 +214,8 @@ async def excluir_varias(session: AsyncSession, body: LoteVendaIn) -> dict[str, 
         return await conferir(session, id_uuid(id_))
 
     async def fazer_um(id_: str) -> None:
-        seg, raiz = await categoria(session, id_uuid(id_))
+        # Relida do banco com o centro travado: a posição de AGORA (ver categoria_de_agora).
+        seg, raiz = await categoria_de_agora(session, id_uuid(id_))
         # As travas de hoje primeiro (trava o centro e conta o uso): a barrada volta com a frase
         # de hoje (subsegmentos, em uso sem outra ativa no centro, posições repetidas).
         uso, bloqueio = await cv.bloqueio_exclusao(session, seg, raiz, pela_lixeira=True)
