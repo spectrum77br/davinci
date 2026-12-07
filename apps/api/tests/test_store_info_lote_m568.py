@@ -9,7 +9,10 @@ Cada conta passa pela MESMA função do /archive, do /unarchive e do DELETE de h
 - a recusa por conta: a que não existe mais ("Conta não encontrada") não para as outras; a conta
   com erro no meio volta inteira (nada dela fica gravado) e as outras seguem;
 - até 1.000 de uma vez: 1.001 recusa todas sem mexer em nenhuma;
-- o Histórico registra cada conta como hoje registra a ação de uma (o gatilho da tabela).
+- o "só conferir" (a mesma URL, `so_conferir`): a tela não tem detalhe por conta, então a rota recusa
+  sem ler nem gravar nada (nunca arquiva, desarquiva ou exclui ao abrir a janela);
+- o Histórico registra cada conta como hoje registra a ação de uma (o gatilho da tabela), também a
+  que passa depois de uma recusada (a pessoa é relida depois de cada rollback).
 Só contas criadas pelo próprio teste (banco de teste).
 """
 
@@ -36,7 +39,12 @@ from app.models import (
 )
 from app.routers import pricing as rota_pricing
 from app.security.jwt import issue_session_token
-from app.services.excluir_varios import LIMITE, MOTIVO_FALHA, MOTIVO_LIMITE
+from app.services.excluir_varios import (
+    LIMITE,
+    MOTIVO_FALHA,
+    MOTIVO_LIMITE,
+    MOTIVO_SEM_CONFERENCIA,
+)
 
 BASE = "/api/pricing/store-info"
 NAO_ENCONTRADA = "Conta não encontrada (já foi excluída?)."
@@ -262,6 +270,31 @@ async def test_mil_e_uma_contas_recusa_todas_sem_mexer(db, client, make_user, au
     assert await _foto(db) == antes
 
 
+# ─────────────────────────────────────────── o "só conferir" nunca mexe em nada
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("acao", ["arquivar-varios", "desarquivar-varios", "excluir-varios"])
+async def test_so_conferir_nao_arquiva_nao_desarquiva_nao_exclui(
+    db, client, make_user, auth_as, acao
+):
+    """A consulta "só conferir" usa a MESMA URL da ação. A tela de Contas não tem detalhe por
+    conta: a rota recusa a consulta (a frase da peça) e nenhuma conta muda — nem a ativa, nem a
+    arquivada, nem a integração vinculada, nem a conta de Vendas."""
+    eu = await _admin(make_user, auth_as)
+    c = await _contas(db, eu, arquivadas=acao == "desarquivar-varios")
+    ids = [str(c["a"].id), str(c["b"].id)]
+    antes = await _foto(db)
+
+    r = await client.post(
+        f"{BASE}/{acao}", json={"ids": ids, "so_conferir": True, "confirmados": ids}
+    )
+    assert r.status_code == 400, r.text
+    assert r.json()["detail"] == MOTIVO_SEM_CONFERENCIA
+    assert await _foto(db) == antes
+    assert set(await _relidas(db, c["a"].id, c["b"].id)) == set(ids), "nenhuma saiu"
+
+
 # ─────────────────────────────────────────── o Histórico, como hoje
 
 
@@ -306,3 +339,28 @@ async def test_historico_registra_cada_conta_como_a_acao_de_uma(db, client, make
     r = await client.post(f"{BASE}/excluir-varios", json={"ids": [a, b]})
     assert r.json()["excluidos"] == [a, b]
     assert sorted(x.registro_id for x in await _alteracoes(db, "D")) == sorted([a, b])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("acao", ["arquivar-varios", "excluir-varios"])
+async def test_recusada_no_comeco_nao_atrapalha_as_seguintes(db, client, make_user, acao):
+    """Pelo login de verdade (a pessoa lida na mesma sessão do lote): a 1ª marcada já tinha
+    saído (recusada, rollback); as duas seguintes passam e o Histórico de cada uma é da pessoa."""
+    eu = await make_user(role=UserRole.ADMIN)
+    _logar(client, eu)
+    c = await _contas(db, eu)
+    a, b = str(c["a"].id), str(c["b"].id)
+    sumida = str(uuid.uuid4())
+    operacao = "U" if acao == "arquivar-varios" else "D"
+    antes = len(await _alteracoes(db, operacao))
+
+    r = await client.post(f"{BASE}/{acao}", json={"ids": [sumida, a, b]})
+    assert r.status_code == 200, r.text
+    corpo = r.json()
+    chave = "arquivados" if acao == "arquivar-varios" else "excluidos"
+    assert corpo[chave] == [a, b]
+    assert corpo["recusados"] == [{"id": sumida, "nome": sumida, "motivo": NAO_ENCONTRADA}]
+
+    novas = [x for x in (await _alteracoes(db, operacao))[antes:] if x.registro_id in (a, b)]
+    assert sorted(x.registro_id for x in novas) == sorted([a, b])
+    assert {x.ator_id for x in novas} == {eu.id}
