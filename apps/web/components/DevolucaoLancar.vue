@@ -1260,7 +1260,7 @@ function travaEstoqueJaEntrou(row: DevolutionRow, nova: string): string | null {
   const sai = CONDICOES_SEM_ESTOQUE.includes(nova) || (nova === 'Manutenção' && row.condicao_produto !== 'Manutenção')
   if (!sai) return null
   const destino = nova === 'Manutenção' ? 'mandar pra manutenção' : `mudar pra ${rotuloCondicao(nova) || 'sem condição'}`
-  return `Esta peça já entrou no estoque (${row.estoque_mov_sku}). Pra ${destino}, marque a linha deste produto na lista e remova o lançamento pela lixeira (ela tira a peça do estoque); depois lance de novo.`
+  return `Esta peça já entrou no estoque (${row.estoque_mov_sku}). Pra ${destino}, marque a linha deste produto na lista e remova o lançamento pela lixeira (ela tira a peça do estoque); depois lance de novo. Pedido já resolvido: a linha aparece em Mostrar: Todas, com o Período começando antes da data do pedido.`
 }
 // Troca a condição no cartão. false = barrada (o seletor volta ao que estava).
 function trocarCondicao(c: Cartao, valor: string): boolean {

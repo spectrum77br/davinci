@@ -698,6 +698,8 @@ const titulos = () => avisos.map((a) => a.title)
     await t.escolher(t.campo(c, 'Condição'), 'Sucata')
     assert.equal(t.campo(c, 'Condição').value, 'Novo', 'o seletor volta')
     assert.match(c.textContent, /já entrou no estoque \(f105\.sa\).*marque a linha deste produto na lista e remova o lançamento pela lixeira/)
+    // Pedido resolvido (aberto pelo "procurar no histórico") não está na lista de Abertas: diz onde achar a linha.
+    assert.match(c.textContent, /Pedido já resolvido: a linha aparece em Mostrar: Todas, com o Período começando antes da data do pedido\./)
     await t.escolher(t.campo(c, 'Vai pra manutenção?'), 'sim')
     assert.equal(t.campo(c, 'Vai pra manutenção?').value, 'nao')
     assert.match(c.textContent, /Pra mandar pra manutenção, marque a linha deste produto na lista/)
