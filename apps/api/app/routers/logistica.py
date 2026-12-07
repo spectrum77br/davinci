@@ -148,6 +148,7 @@ from app.services import (
     threema_envios,
     tracken,
 )
+from app.services.excluir_varios import LoteIn, responder_lote
 from app.services.threema_catalogo import K
 from app.worker_pool import get_arq_marketplace_pool
 
@@ -993,20 +994,97 @@ async def _mandar_mensagem_da_regra(
     return result
 
 
+# A regra que não existe (já removida em outra aba, ou o id nem é de regra da aba Status). O
+# `code` é o de sempre (a tela de antes mostrava só ele); a frase é a das recusas da lixeira.
+_REGRA_NAO_ENCONTRADA = {
+    "code": "logistica_status_not_found",
+    "mensagem": "Regra não encontrada (já foi removida?).",
+}
+
+
+async def _remover_regra_status(session: AsyncSession, status_id: UUID) -> None:
+    """A remoção de UMA regra da aba Status — a do DELETE de hoje e, desde a M-560, a de cada
+    regra marcada na lixeira (POST /status/excluir-varios). A regra tem que existir na tabela da
+    aba Status (id de caso ou de outra coisa não acha nada: 404). As imagens dela e a lista própria
+    de quem recebe a Mensagem Threema saem junto (CASCADE), como sempre. NÃO confere uso: hoje
+    nenhuma regra é recusada por casar com caso (nenhum caso aponta para a regra). Não faz commit:
+    o DELETE faz; no lote, a peça faz um por regra."""
+    s = (
+        await session.execute(select(LogisticaStatus).where(LogisticaStatus.id == status_id))
+    ).scalar_one_or_none()
+    if s is None:
+        raise HTTPException(404, detail=_REGRA_NAO_ENCONTRADA)
+    await session.delete(s)
+
+
 @router.delete("/status/{status_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_status(
     status_id: UUID,
     session: Annotated[AsyncSession, Depends(get_session)],
     _user: Annotated[User, Depends(require_permission("logistica", "edit"))],
 ) -> None:
-    s = (
-        await session.execute(select(LogisticaStatus).where(LogisticaStatus.id == status_id))
-    ).scalar_one_or_none()
-    if s is None:
-        raise HTTPException(404, detail={"code": "logistica_status_not_found"})
-    await session.delete(s)
+    await _remover_regra_status(session, status_id)
     await session.commit()
     return None
+
+
+def _id_da_regra(id_: str) -> UUID:
+    """O id da tela como UUID; o que não é UUID não é regra (a mesma recusa da que não existe)."""
+    try:
+        return UUID(str(id_).strip())
+    except (ValueError, TypeError, AttributeError) as e:
+        raise HTTPException(404, detail=_REGRA_NAO_ENCONTRADA) from e
+
+
+async def _nomes_das_regras(session: AsyncSession, ids: list[str]) -> dict[str, str]:
+    """"Plataforma · Status plataforma" de cada regra (o nome da janela e das recusas)."""
+    validos: list[UUID] = []
+    for i in ids:
+        try:
+            validos.append(UUID(i))
+        except ValueError:
+            continue
+    if not validos:
+        return {}
+    linhas = (
+        await session.execute(
+            select(
+                LogisticaStatus.id, LogisticaStatus.plataforma, LogisticaStatus.status_plataforma
+            ).where(LogisticaStatus.id.in_(validos))
+        )
+    ).all()
+    nomes: dict[str, str] = {}
+    for r in linhas:
+        plataforma = (r.plataforma or "").strip() or "Geral"
+        nomes[str(r.id)] = f"{plataforma} · {(r.status_plataforma or '').strip() or '—'}"
+    return nomes
+
+
+@router.post("/status/excluir-varios")
+async def excluir_varias_regras_status(
+    body: LoteIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _user: Annotated[User, Depends(require_permission("logistica", "edit"))],
+) -> dict:
+    """M-560 (06/12/2026, pedido do dono; regra 18, a peça da M-550): a lixeira da aba Status
+    remove as regras MARCADAS de uma vez (contrato em app/services/excluir_varios.py).
+
+    A mesma permissão do DELETE de hoje (logistica:edit) e, em CADA regra, a mesma remoção
+    (`_remover_regra_status`): a que não existe é recusada com o motivo e as outras seguem; cada
+    regra sai inteira (com as imagens e a lista própria do Threema) ou não sai — um commit por
+    regra. Até 1.000 de uma vez. O Histórico registra cada uma pelo gatilho da tabela, como a
+    remoção de uma hoje (nada a mais). Sem detalhe por regra: a remoção de hoje não confere uso,
+    então o "só conferir" (a mesma URL) é recusado sem ler nem gravar nada."""
+
+    async def fazer_um(id_: str) -> None:
+        await _remover_regra_status(session, _id_da_regra(id_))
+
+    return await responder_lote(
+        body,
+        fazer_um=fazer_um,
+        sessao=session,
+        nomes=lambda ids: _nomes_das_regras(session, ids),
+    )
 
 
 # ---- Anexos (imagens) da aba Status ----
