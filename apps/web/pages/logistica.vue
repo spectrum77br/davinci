@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { Plus, RefreshCw, X, Trash2, Search, Send, ImagePlus, ChevronLeft, ChevronRight, Copy, NotebookPen, ArrowLeftRight, MessageCircle, Megaphone, MapPin, Mail, Ban, ExternalLink, Combine, Download, Truck, PackageX } from 'lucide-vue-next'
+import { Plus, RefreshCw, X, Search, Send, ImagePlus, ChevronLeft, ChevronRight, Copy, NotebookPen, ArrowLeftRight, MessageCircle, Megaphone, MapPin, Mail, Ban, ExternalLink, Combine, Download, Truck, PackageX } from 'lucide-vue-next'
 import { isoToday } from '~/lib/date'
 import { avisoCepDivergente, consultarUmTracken as consultarTrackenDe, tituloCepDivergente, type TrackenAlvo, type TrackenResultado } from '~/lib/tracken'
 import { AVISO_CONFIGURACAO_ANTIGA_DA_REGRA, CHAVE_MENSAGEM_REGRA, linkDaRegra, quemRecebeDaRegra, textoVaiPara, type QuemRecebeRegras } from '~/lib/enviosThreema'
@@ -1389,22 +1389,6 @@ async function save() {
   }
 }
 
-async function remove() {
-  if (!editingId.value) return
-  if (!confirm('Remover este caso?')) return
-  saving.value = true
-  formErr.value = null
-  try {
-    await api(`/api/logistica/${editingId.value}`, { method: 'DELETE' })
-    closeModal()
-    await refresh()
-  } catch (e: any) {
-    formErr.value = e?.data?.detail?.code || e?.message || 'erro'
-  } finally {
-    saving.value = false
-  }
-}
-
 // ---- Sugestão de Status Bling (ao vivo, conforme os status do Meli) ----
 const candidatos = ref<Candidato[]>([])
 let suggestTimer: any = null
@@ -2585,6 +2569,62 @@ async function reenviarMensagemCliente(c: Logistica, m: { evento: string; evento
   }
 }
 
+// ---- Incluir e remover vários casos (M-580) ----
+// M-580 (07/12/2026, pedido do dono; regra 18 do PADRAO-ESTETICO): saiu o "remover" da janela do
+// caso (com "Remover este caso?") e os Casos das abas Mercado Livre, Shopee, Amazon, TikTok, Temu
+// e Flex usam a peça comum de seleção da M-550 (composables/useSelecaoLote.ts): caixinha na frente
+// de cada caso (1ª coluna da tabela, cabeçalho vazio, e cartões do celular), "+ Incluir" na barra
+// depois do Atualizar (no lugar do "novo caso": abre o mesmo "Novo caso") e, à direita dos
+// filtros, Selecionar todos | lixeira | "6 casos · 0 selecionados" ×. A linha abre o Raio-X (e o
+// cartão do celular, o "Editar caso") como hoje; a caixinha só marca. A lixeira remove do
+// acompanhamento os marcados pela rota de lote (POST /api/logistica/excluir-varios), que faz em
+// CADA caso a remoção de hoje (a do DELETE de um: a mesma permissão, a mesma cerca da equipe, os
+// mesmos efeitos). A janela mostra o chamado ligado a cada caso ("com chamado N" / "sem chamado",
+// do servidor: o "só conferir" da mesma rota) e o Remover só liga quando ele chega. A mesma
+// permissão de hoje (logistica:edit; não há permissão própria de remover). O total é o dos casos
+// com a aba, o cartão, os filtros e a busca de agora (todas as páginas); "Selecionar todos" marca
+// os da página. Trocar a aba, o cartão, um filtro, a busca ou a página e o Atualizar limpam a
+// seleção (a releitura automática de 30 s e a do fim da lixeira não limpam): nunca remove caso
+// escondido.
+// O que a remoção de hoje faz com o pedido e o chamado (routers/logistica._remover_caso): só a
+// linha do acompanhamento sai; o pedido e o chamado da aba Chamados ficam; a importação
+// (services/logistica_ingest: 60 dias, menos Cancelado/Resolvido/Perdimento) põe de volta o pedido
+// vivo, sem as anotações do caso.
+const EFEITO_REMOVER_CASO =
+  'O pedido do cliente e o chamado ligado não mudam. Se o pedido é dos últimos 60 dias e não está Cancelado, Resolvido ou Perdimento, o robô o põe de volta na lista na próxima rodada, sem as anotações do caso.'
+// "05/12/2026 · 2000012345678 · inova" — data · Nº na plataforma · conta.
+function nomeDoCaso(c: Logistica): string {
+  return `${fmtDate(c.data)} · ${(c.pedido_marketplace || '').trim() || '—'} · ${(c.conta || '').trim() || '—'}`
+}
+const rotaCasos = rotaDeLote<Logistica>({ api, url: '/api/logistica/excluir-varios', idDe: (c) => c.id })
+const selecaoCasos = useSelecaoLote<Logistica>({
+  itens: pagedRows,
+  idDe: (c) => c.id,
+  nomeDe: nomeDoCaso,
+  singular: 'caso',
+  plural: 'casos',
+  genero: 'o', // "6 casos · 0 selecionados"
+  total: () => filteredRows.value.length,
+  limparAo: [
+    tab, flexSub, cartaoFiltro, statusBlingFilter, contaFilter, search, dataInicioFilter, dataFimFilter,
+    amazonEnvioFilter, flexPlataformaFilter, mostrarTudo, page,
+  ],
+  excluir: {
+    rotulo: 'Remover', // "Remover selecionados", o botão "Remover", "2 removidos", "Removendo…"
+    pode: canEdit,
+    dica: DICA_SEM_EDITAR,
+    frase: (l) => (l.length === 1 ? '1 caso será removido do acompanhamento:' : `${numeroLote(l.length)} casos serão removidos do acompanhamento:`),
+    detalhe: rotaCasos.detalhe, // "com chamado N" / "sem chamado"
+    lote: rotaCasos.lote,
+  },
+  aoTerminar: () => refresh(),
+})
+// O Atualizar dos Casos limpa a seleção e faz o de hoje (a releitura automática não limpa).
+async function atualizarCasos() {
+  selecaoCasos.limpar()
+  await recarregar()
+}
+
 // ---- Anexos de imagem na "Mensagem do Chamado" ----
 function anexoUrl(id: string) {
   // Relativo → o cookie de sessão vai junto no <img src>/<a href>.
@@ -3241,9 +3281,21 @@ async function aplicarStatusBling(c: Logistica) {
             class="inline-flex items-center gap-1 rounded-md border px-2.5 py-1 hover:bg-muted disabled:opacity-50"
             :disabled="loading || statusLoading || recarregando"
             title="Relê as plataformas e recarrega a lista (a tela também se atualiza sozinha a cada 30 s)"
-            @click="recarregar"
+            @click="atualizarCasos"
           >
             <RefreshCw class="size-3.5" :class="loading || statusLoading || recarregando ? 'animate-spin' : ''" /> Atualizar
+          </button>
+          <!-- M-580: "+ Incluir" (branco, depois do Atualizar) no lugar do "novo caso": abre o
+               mesmo "Novo caso". -->
+          <button
+            type="button"
+            class="btn btn-sm h-7 py-0"
+            :disabled="!canEdit"
+            :title="!canEdit ? DICA_SEM_EDITAR : tab === 'flex' ? 'O caso criado à mão aparece na aba da plataforma (Mercado Livre ou Shopee), não na aba Flex.' : undefined"
+            data-acao="incluir"
+            @click="openNew"
+          >
+            <Plus class="size-4 mr-1" /> Incluir
           </button>
           <!-- O robô já faz isso de 15 em 15 min; o botão é pra quando o operador
                não quer esperar. Some na aba Flex: o Flex não passa pelos Correios. -->
@@ -3343,15 +3395,6 @@ async function aplicarStatusBling(c: Logistica) {
         >
           <Megaphone class="size-3.5" /> Informar
         </button>
-        <button
-          v-if="canEdit && tab !== 'status' && tab !== 'notas' && !flexAnuncios"
-          type="button"
-          class="inline-flex items-center gap-1 whitespace-nowrap rounded-md bg-primary px-2.5 py-1 text-primary-foreground"
-          :title="tab === 'flex' ? 'O caso criado à mão aparece na aba da plataforma (Mercado Livre ou Shopee), não na aba Flex.' : undefined"
-          @click="openNew"
-        >
-          <Plus class="size-3.5" /> novo caso
-        </button>
       </div>
     </div>
 
@@ -3441,8 +3484,19 @@ async function aplicarStatusBling(c: Logistica) {
           <input v-model="search" class="w-64 bg-transparent outline-none" placeholder="buscar pedido, produto, SKU, conta, rastreio" />
         </label>
         <button v-if="filtrosAtivos" type="button" class="text-muted-foreground underline" @click="limparFiltros">limpar</button>
-        <span class="text-muted-foreground">{{ filteredRows.length }} de {{ rows.length }} pedidos</span>
+        <!-- M-580: à direita, a peça comum (Selecionar todos | lixeira | "6 casos · 0
+             selecionados" ×), no lugar do "N de M pedidos". A janela da lixeira: "2 casos serão
+             removidos do acompanhamento:", "data · Nº na plataforma · conta" de cada um com o
+             chamado ligado (do servidor), a pergunta de hoje e o que acontece com o pedido e o
+             chamado. -->
+        <SelecaoLoteBarra :selecao="selecaoCasos">
+          <template #janela="{ itens }">
+            <p class="text-xs" data-texto="pergunta">{{ itens.length === 1 ? 'Remover este caso?' : 'Remover estes casos?' }}</p>
+            <p class="text-xs text-muted-foreground" data-texto="efeito">{{ EFEITO_REMOVER_CASO }}</p>
+          </template>
+        </SelecaoLoteBarra>
       </div>
+      <SelecaoLoteResultado :selecao="selecaoCasos" />
 
       <!-- cartões: clicar filtra a lista (clicar de novo tira o filtro) -->
       <div class="grid grid-cols-2 gap-2" :class="cartoes.length > 5 ? 'lg:grid-cols-6' : 'lg:grid-cols-5'">
@@ -3506,9 +3560,11 @@ async function aplicarStatusBling(c: Logistica) {
             <!-- 13/11/2026: na aba Amazon, DBA e Envio próprio juntos — a coluna Envio
                  (96px: cabe "Envio próprio" na etiqueta) entra depois da Data; Previsão,
                  Entregar até e Suspensão ficam pra todos e saem "—" no DBA. -->
-            <table class="w-full table-fixed border-collapse text-[11.5px]" :class="ehAmazonTab ? 'min-w-[1680px]' : ehFlexTab ? 'min-w-[1680px] [&_td]:text-center [&_th]:text-center' : 'min-w-[1460px]'">
+            <!-- M-580: a coluna da caixinha (32px) entra na frente; a largura mínima cresce o mesmo,
+                 para as outras colunas não mudarem. -->
+            <table class="w-full table-fixed border-collapse text-[11.5px]" :class="ehAmazonTab ? 'min-w-[1712px]' : ehFlexTab ? 'min-w-[1712px] [&_td]:text-center [&_th]:text-center' : 'min-w-[1492px]'">
               <colgroup>
-                <col class="w-[46px]"><col v-if="ehAmazonTab" class="w-[96px]"><col class="w-[76px]"><col :class="ehAmazonTab ? 'w-[160px]' : 'w-[150px]'"><col :class="ehAmazonTab ? 'w-[70px]' : 'w-[84px]'">
+                <col class="w-8" data-coluna="selecao"><col class="w-[46px]"><col v-if="ehAmazonTab" class="w-[96px]"><col class="w-[76px]"><col :class="ehAmazonTab ? 'w-[160px]' : 'w-[150px]'"><col :class="ehAmazonTab ? 'w-[70px]' : 'w-[84px]'">
                 <!-- Aba Flex (16/11/2026): Cliente depois da Conta; sem Localização (quem diz onde está o pacote é o Tracken, que fica com a sobra). -->
                 <col v-if="ehFlexTab" class="w-[150px]">
                 <col class="w-[130px]"><col :class="ehAmazonTab ? 'w-[200px]' : 'w-[250px]'"><col :class="ehAmazonTab ? 'w-[140px]' : 'w-[190px]'"><col v-if="!ehFlexTab">
@@ -3521,6 +3577,8 @@ async function aplicarStatusBling(c: Logistica) {
               </colgroup>
               <thead class="bg-muted text-[10px] uppercase tracking-wide text-muted-foreground">
                 <tr>
+                  <!-- M-580: a caixinha de seleção na 1ª coluna, com o cabeçalho vazio. -->
+                  <th class="w-8 border-b px-2 py-1" rowspan="2" aria-label="Seleção" data-coluna="selecao"></th>
                   <th class="border-b px-1.5 py-1 text-center font-semibold" :colspan="ehAmazonTab ? 7 : ehFlexTab ? 7 : 6">Pedido</th>
                   <th class="border-b border-l border-l-slate-300 px-1.5 py-1 text-center font-semibold dark:border-l-slate-600" :colspan="ehAmazonTab ? 4 : ehFlexTab ? 1 : ehTemuTab ? 3 : 2">Plataforma</th>
                   <th class="border-b border-l border-l-slate-300 px-1.5 py-1 text-center font-semibold dark:border-l-slate-600">Bling</th>
@@ -3552,7 +3610,7 @@ async function aplicarStatusBling(c: Logistica) {
               </thead>
               <tbody>
                 <tr v-if="loading && !rows.length">
-                  <td :colspan="(ehAmazonTab ? 15 : 11) + (ehFlexTab ? 1 : 0) + (ehTemuTab ? 1 : 0)" class="py-8 text-center text-muted-foreground">
+                  <td :colspan="(ehAmazonTab ? 16 : 12) + (ehFlexTab ? 1 : 0) + (ehTemuTab ? 1 : 0)" class="py-8 text-center text-muted-foreground">
                     <RefreshCw class="mr-1.5 inline size-4 animate-spin" /> carregando…
                   </td>
                 </tr>
@@ -3567,6 +3625,10 @@ async function aplicarStatusBling(c: Logistica) {
                   :title="precisaAtencao(c) ? (c.envio_flex === true ? `Pedido Flex sem regra ${plataformaRegraDe(c)} na aba Status para esta combinação` : 'Sem regra na aba Status para esta combinação') : undefined"
                   @click="abrirRaio(c)"
                 >
+                  <!-- M-580: a caixinha só marca (não abre o Raio-X). -->
+                  <td class="px-2 py-1.5 text-center" data-coluna="selecao" @click.stop>
+                    <SelecaoLoteCaixa :selecao="selecaoCasos" :item="c" />
+                  </td>
                   <td class="px-1.5 py-1.5 text-center text-muted-foreground" :title="fmtDate(c.data)">{{ fmtDate(c.data).slice(0, 5) }}</td>
                   <td v-if="ehAmazonTab" class="px-1.5 py-1.5 text-center">
                     <span
@@ -3775,7 +3837,7 @@ async function aplicarStatusBling(c: Logistica) {
                   </td>
                 </tr>
                 <tr v-if="!loading && filteredRows.length === 0">
-                  <td :colspan="(ehAmazonTab ? 15 : 11) + (ehFlexTab ? 1 : 0) + (ehTemuTab ? 1 : 0)" class="px-3 py-6 text-center text-muted-foreground">
+                  <td :colspan="(ehAmazonTab ? 16 : 12) + (ehFlexTab ? 1 : 0) + (ehTemuTab ? 1 : 0)" class="px-3 py-6 text-center text-muted-foreground">
                     {{ rows.length === 0 ? 'nenhum caso' : 'nenhum caso com esses filtros' }}
                   </td>
                 </tr>
@@ -4137,7 +4199,9 @@ async function aplicarStatusBling(c: Logistica) {
           :class="precisaAtencao(c) ? 'border-red-300 bg-red-50 hover:bg-red-100 dark:bg-red-950/40' : 'hover:bg-muted/20'"
           @click="openEdit(c)"
         >
+          <!-- M-580: a caixinha na frente do cartão (só marca; o cartão abre o "Editar caso"). -->
           <div class="flex items-start gap-2">
+            <SelecaoLoteCaixa :selecao="selecaoCasos" :item="c" />
             <div class="flex-1 min-w-0">
               <div class="font-medium truncate">{{ c.pedido_bling || '—' }}</div>
               <div class="text-xs text-muted-foreground truncate">
@@ -5291,9 +5355,6 @@ async function aplicarStatusBling(c: Logistica) {
 
         <div v-if="formErr" class="text-sm text-red-500">erro: {{ formErr }}</div>
         <div v-if="canEdit" class="flex justify-end gap-2">
-          <Button v-if="editingId" variant="ghost" :disabled="saving" class="text-red-500 mr-auto" @click="remove">
-            <Trash2 class="size-4 mr-1" /> remover
-          </Button>
           <Button variant="ghost" :disabled="saving" @click="closeModal">cancelar</Button>
           <Button :disabled="saving" @click="save">
             {{ saving ? 'salvando…' : 'Salvar' }}
