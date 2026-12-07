@@ -67,10 +67,11 @@ async function run() {
       }),
     ]
     const html = semComentarios(await render(s))
+    // M-610: a 8ª coluna é o Status (Ativo / Inativo; manual em branco, sem "—").
     assert.deepEqual(linhasDaTabela(html).map((l) => l.slice(0, 8)), [
-      ['bateria f109', 'F109', '—', 'Anatel', '08214-25-18234', '10.000,00', '19/01/2028', 'Anatel · Homologação Emitida'],
+      ['bateria f109', 'F109', '—', 'Anatel', '08214-25-18234', '10.000,00', '19/01/2028', 'Ativo'],
       ['bateria a17', '—', '—', 'Anatel', '—', '10.000,00', '—', ''],
-      ['airfryer', 'UAF001', 'M1, M2, M3, M4, M5, M6, M7, M8, M9, M10', 'Inmetro', 'MODERNA-0069/25', '—', '30/04/2032', 'Inmetro · Ativo'],
+      ['airfryer', 'UAF001', 'M1, M2, M3, M4, M5, M6, M7, M8, M9, M10', 'Inmetro', 'MODERNA-0069/25', '—', '30/04/2032', 'Ativo'],
     ])
     const tabela = html.slice(html.indexOf('<table'), html.indexOf('</table>'))
     // Nenhum campo aberto: sem caixinha, sem o calendário da data.

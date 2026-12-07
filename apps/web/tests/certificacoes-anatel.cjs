@@ -32,8 +32,9 @@ const exportsForTest = `return {
   menuAtualizarAberto, atualizarAnatel, atualizarInmetro, atualizandoAlgo, rotuloAtualizar,
   abrirMenuAtualizar, executarAtualizar,
   valorCertificado, rotuloCertificado, menuCertificado, abrirMenuCertificado, escolherCertificado,
-  attachPdf, addRow, removeRow, perguntaExcluir, downloadCertificate, rowStatusClass, officialSituation,
-  officialSituationClass, officialSituationTitle, isLinked, isOfficialField, hasManualOfficialFields, officialSource, officialData,
+  attachPdf, addRow, removeRow, perguntaExcluir, downloadCertificate, situacaoDaFonte, statusCertificacao,
+  menuPdf, abrirMenuPdf, escolherPdf, baixarDoMenu, guardarArquivoPdf,
+  officialSituationTitle, isLinked, isOfficialField, hasManualOfficialFields, officialSource, officialData,
   isMissingSource, officialAlerts, fieldSourceTitle, openDetails, formatTimestamp, formatDate, formatCnpj,
   COLUNAS_LAYOUT, CHAVE_COLUNAS_OCULTAS, colunasOcultas, mostraColuna, alternarColuna, lerColunasOcultas,
   totalColunas, linhasExcel, linhaOcupada,
@@ -266,10 +267,10 @@ async function run() {
     await loading
     const saved = s.rows.value[0]
     for (const [field, value] of Object.entries(changes)) assert.equal(saved[field], value)
-    // M-68: "Cadastro editado · consultar fonte" deu lugar à situação da fonte
-    // (em cinza, como hoje, porque o cadastro foi editado).
-    assert.equal(s.officialSituation(saved), 'Anatel · Homologação Emitida')
-    assert.doesNotMatch(s.officialSituationClass(saved), /emerald/)
+    // M-68: "Cadastro editado · consultar fonte" deu lugar à situação da fonte.
+    // M-610: o Status sai dela (Ativo), sem cor.
+    assert.equal(s.situacaoDaFonte(saved), 'Homologação Emitida')
+    assert.equal(s.statusCertificacao(saved), 'Ativo')
     s.selectedRow.value = saved
     const html = await render(s)
     // M-207: as células são texto (sem caixinha); para quem edita, clicáveis.
@@ -333,21 +334,24 @@ async function run() {
     const pending = row({ id: 'two', anatel_numero: 'ANATEL-2', anatel_dados: source({ situacao_requerimento: 'Em Análise - RE' }), anatel_encontrado: true })
     s.rows.value = [emitted, pending, row({ id: 'three', certificado: 'inmetro' })]
     const html = await render(s)
-    assert.match(html, /Homologação Emitida/)
-    assert.match(html, /Em Análise - RE/)
-    // M-68: linha manual = Situação oficial em branco (sem "Manual · …").
+    // M-610: a tabela mostra o Status (Ativo / Inativo), não o texto da fonte.
+    assert.equal(s.statusCertificacao(emitted), 'Ativo')
+    assert.equal(s.statusCertificacao(pending), 'Inativo', 'Em Análise = Inativo')
+    assert.match(html, /data-situacao-oficial[^>]*>Ativo<\/button>/)
+    assert.match(html, /data-situacao-oficial[^>]*>Inativo<\/button>/)
+    // M-68: linha manual = Status em branco (sem "Manual · …").
     assert.doesNotMatch(html, /Manual · sem confirmação automática/)
-    assert.equal(s.officialSituation(s.rows.value[2]), '')
+    assert.equal(s.statusCertificacao(s.rows.value[2]), '')
     // M-66: os blocos Anatel/Inmetro saíram do topo.
     assert.doesNotMatch(html, /Atualização diária/)
     assert.equal((html.match(/readonly/g) || []).length, 0, 'linked source fields are editable in the table')
     assert.equal((html.match(/aria-label="Excluir certificação"/g) || []).length, 1, 'only manual row exposes delete')
-    assert.match(s.rowStatusClass(emitted), /red/, 'expiry styling is independent of official status')
-    assert.match(s.officialSituationClass(emitted), /emerald/)
-    assert.match(s.officialSituationClass(pending), /amber/)
-    assert.doesNotMatch(s.officialSituationClass({ ...emitted, anatel_encontrado: false }), /emerald/)
+    // M-610: nenhuma cor na linha (nem a vencida) e nenhuma no texto do Status.
+    assert.doesNotMatch(html, /bg-red-|bg-amber-|text-emerald-|text-amber-700/)
+    assert.equal(s.statusCertificacao({ ...emitted, anatel_encontrado: false }), 'Ativo', 'não localizado: o selo fica ao lado')
     assert.match(html, /data-acao="excel-certificacoes"/)
-    assert.match(html, /PDF do certificado/)
+    assert.match(html, /<th[^>]*>Certificado<\/th>/)
+    assert.doesNotMatch(html, /PDF do certificado/)
     s.selectedRow.value = { ...emitted, anatel_encontrado: false }
     const details = await render(s)
     assert.match(details, /40.191.104\/0001-45/)
@@ -432,8 +436,8 @@ async function run() {
       assert.match(caixa[0], /checked/, `${campo} marcado por padrão`)
     }
     assert.match(html, /data-acao="atualizar-executar"/)
-    // As cores das linhas continuam (só a legenda saiu).
-    assert.match(s.rowStatusClass(s.rows.value[1]), /red/)
+    // M-610: as cores das linhas saíram também (a vencida fica sem fundo).
+    assert.doesNotMatch(html, /bg-red-|bg-amber-/)
     // Abrir o menu de novo volta com as duas marcadas.
     s.atualizarAnatel.value = false
     s.atualizarInmetro.value = false
