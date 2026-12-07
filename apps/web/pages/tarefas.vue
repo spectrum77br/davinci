@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { TABS_CONFIGURACOES, TABS_USUARIOS } from '~/lib/navGroups'
 import { computed, ref } from 'vue'
-import { Plus, RefreshCw, X, Trash2, Bot, Copy, Check, Loader2 } from 'lucide-vue-next'
+import { Plus, RefreshCw, X, Bot, Copy, Check, Loader2 } from 'lucide-vue-next'
 import { isoToday } from '~/lib/date'
+import { rotaDeLote, useSelecaoLote } from '~/composables/useSelecaoLote'
 
 const { api } = useApi()
 const auth = useAuthStore()
@@ -39,6 +40,42 @@ const filteredRows = computed(() => {
   if (!isAdmin.value || filterResponsavel.value === 'all') return rows.value
   return rows.value.filter((t) => t.responsavel_id === filterResponsavel.value)
 })
+
+// ---- M-559 (06/12/2026, pedido do dono; regra 18 do PADRAO-ESTETICO): incluir e excluir como
+// Estoque › Produtos, pela peça comum da M-550 (composables/useSelecaoLote.ts; como usar:
+// components/SelecaoLote.LEIAME.md). Caixinha na frente de cada linha (marca sem abrir a janela da
+// tarefa); "+ Incluir" (branco) na barra, no lugar do "Nova tarefa" (a mesma janela, para quem via
+// o "Nova tarefa": administrador); à direita, Selecionar todos | lixeira | "61 tarefas · 0
+// selecionadas" ×. A lixeira exclui as marcadas pela rota de lote (POST
+// /api/tarefas/excluir-varios: cada uma passa pela mesma exclusão do "deletar" de hoje, que saiu
+// da janela da tarefa). Quem pode excluir = quem via o "deletar" (administrador); os outros veem a
+// lixeira e as caixinhas desligadas, com a dica. Sem detalhe por tarefa (o Excluir liga assim que
+// a janela abre); a janela lista as marcadas (tarefa · responsável) e pergunta como o "deletar"
+// perguntava. Não guarda seleção: trocar o responsável ou recarregar limpa. As recusadas seguem
+// marcadas, com o motivo.
+const responsavelDe = (t: Tarefa) => t.responsavel_name || t.responsavel_email || '—'
+function resumoTarefa(texto: string, limite = 100): string {
+  const t = (texto || '').replace(/\s+/g, ' ').trim()
+  return t.length <= limite ? t : `${t.slice(0, limite - 1).trimEnd()}…`
+}
+const rotaLote = rotaDeLote<Tarefa>({ api, url: '/api/tarefas/excluir-varios', idDe: (t) => t.id })
+const selecao = useSelecaoLote<Tarefa>({
+  itens: filteredRows,
+  idDe: (t) => t.id,
+  nomeDe: (t) => `${resumoTarefa(t.tarefa)} · ${responsavelDe(t)}`,
+  singular: 'tarefa',
+  plural: 'tarefas',
+  genero: 'a', // "61 tarefas · 0 selecionadas", "2 excluídas"
+  limparAo: [filterResponsavel],
+  excluir: { pode: isAdmin, dica: 'Só administrador', lote: rotaLote.lote },
+  aoTerminar: () => refresh(),
+})
+
+// O recarregar de hoje; agora também limpa a seleção.
+async function recarregar() {
+  selecao.limpar()
+  await refresh()
+}
 
 // ---- Botão do canto da linha (17/11/2026): "Concluir" marca a tarefa como feita
 // (conclusão = hoje, BRT); "Concluída" volta para pendente, com confirmação. Antes
@@ -289,22 +326,6 @@ async function saveEdit() {
   }
 }
 
-async function removeTarefa() {
-  if (!editing.value) return
-  if (!confirm('Deletar esta tarefa?')) return
-  saving.value = true
-  editErr.value = null
-  try {
-    await api(`/api/tarefas/${editing.value.id}`, { method: 'DELETE' })
-    editing.value = null
-    await refresh()
-  } catch (e: any) {
-    editErr.value = e?.data?.detail?.code || e?.message || 'erro'
-  } finally {
-    saving.value = false
-  }
-}
-
 function fmtDate(s: string | null) {
   if (!s) return '—'
   // s is YYYY-MM-DD; parse as local date to avoid TZ shift.
@@ -322,15 +343,22 @@ function userLabel(u: UserOption) {
   <div class="space-y-4">
     <RouteTabs :tabs="TABS_CONFIGURACOES" />
     <RouteTabs :tabs="TABS_USUARIOS" sub />
+    <!-- M-559: à esquerda, recarregar | + Incluir | Todos responsáveis | Conector do Claude (o
+         "+ Incluir" branco, no tamanho da barra do molde, abre a janela do "Nova tarefa" de hoje,
+         que saiu da direita); à direita, a peça da M-550: Selecionar todos | lixeira | contador. -->
     <div class="flex flex-wrap items-center gap-3">
       <h1 class="text-[22px] font-semibold tracking-[-0.55px]">Tarefas</h1>
-      <Button size="sm" variant="ghost" :disabled="loading" @click="refresh">
+      <Button size="sm" variant="ghost" :disabled="loading" data-acao="recarregar" @click="recarregar">
         <RefreshCw class="size-4 mr-1" /> recarregar
       </Button>
+      <button v-if="isAdmin" type="button" class="btn btn-sm h-7 py-0" data-acao="incluir" @click="openNew">
+        <Plus class="size-4 mr-1" /> Incluir
+      </button>
       <select
         v-if="isAdmin"
         v-model="filterResponsavel"
-        class="ml-auto border rounded-md px-2 py-1 text-sm bg-background"
+        class="border rounded-md px-2 py-1 text-sm bg-background"
+        data-filtro="responsavel"
       >
         <option value="all">Todos responsáveis</option>
         <option v-for="u in users" :key="u.id" :value="u.id">{{ u.name || u.email }}</option>
@@ -338,12 +366,13 @@ function userLabel(u: UserOption) {
       <Button v-if="isAdmin" size="sm" variant="outline" @click="openConector">
         <Bot class="size-4 mr-1" /> Conector do Claude
       </Button>
-      <Button v-if="isAdmin" size="sm" @click="openNew">
-        <Plus class="size-4 mr-1" /> Nova tarefa
-      </Button>
+      <SelecaoLoteBarra :selecao="selecao" />
     </div>
 
     <div v-if="error" class="text-sm text-red-500">erro: {{ error }}</div>
+
+    <!-- M-559: o fim da lixeira — "2 excluídas" e, em vermelho, as recusadas com o motivo. -->
+    <SelecaoLoteResultado :selecao="selecao" />
 
     <!-- Desktop table
          M-242 (02/12/2026): tabela no padrão do tema (.tabela-padrao, globals.css): cabeçalho e
@@ -360,6 +389,7 @@ function userLabel(u: UserOption) {
       <table class="tabela-padrao w-full text-sm min-w-[900px]">
         <thead>
           <tr>
+            <th class="px-2 py-2 w-8 whitespace-nowrap" aria-label="Seleção"></th>
             <th class="px-3 py-2 whitespace-nowrap">Responsável</th>
             <th class="px-3 py-2 whitespace-nowrap">Data início</th>
             <th class="px-3 py-2 whitespace-nowrap">Data conclusão</th>
@@ -376,6 +406,9 @@ function userLabel(u: UserOption) {
             :class="{ 'opacity-60': t.data_conclusao }"
             @click="openEdit(t)"
           >
+            <td class="px-2 py-2" data-coluna="selecao" @click.stop>
+              <SelecaoLoteCaixa :selecao="selecao" :item="t" />
+            </td>
             <td class="px-3 py-2 whitespace-nowrap">{{ t.responsavel_name || t.responsavel_email || '—' }}</td>
             <td class="px-3 py-2 whitespace-nowrap">{{ fmtDate(t.data_inicio) }}</td>
             <td class="px-3 py-2 whitespace-nowrap">
@@ -406,7 +439,7 @@ function userLabel(u: UserOption) {
             </td>
           </tr>
           <tr v-if="!loading && filteredRows.length === 0">
-            <td :colspan="isAdmin ? 6 : 5" class="px-3 py-6 text-center text-muted-foreground">nenhuma tarefa</td>
+            <td :colspan="isAdmin ? 7 : 6" class="px-3 py-6 text-center text-muted-foreground">nenhuma tarefa</td>
           </tr>
         </tbody>
       </table>
@@ -422,6 +455,7 @@ function userLabel(u: UserOption) {
         @click="openEdit(t)"
       >
         <div class="flex items-start gap-2">
+          <SelecaoLoteCaixa :selecao="selecao" :item="t" class="mt-0.5" />
           <div class="flex-1 min-w-0">
             <div class="font-medium truncate">{{ t.tarefa }}</div>
             <div class="text-xs text-muted-foreground truncate">{{ t.responsavel_name || t.responsavel_email || '—' }}</div>
@@ -682,16 +716,12 @@ function userLabel(u: UserOption) {
         </template>
 
         <div v-if="editErr" class="text-sm text-red-500">erro: {{ editErr }}</div>
+        <!-- M-559: o "deletar" saiu daqui (excluir só pela lixeira da barra). -->
         <div class="flex justify-end gap-2">
-          <Button v-if="isAdmin" variant="ghost" :disabled="saving" class="text-red-500" @click="removeTarefa">
-            <Trash2 class="size-4 mr-1" /> deletar
+          <Button variant="ghost" :disabled="saving" @click="editing = null">cancelar</Button>
+          <Button :disabled="saving" @click="saveEdit">
+            {{ saving ? 'salvando…' : 'Salvar' }}
           </Button>
-          <div class="ml-auto flex gap-2">
-            <Button variant="ghost" :disabled="saving" @click="editing = null">cancelar</Button>
-            <Button :disabled="saving" @click="saveEdit">
-              {{ saving ? 'salvando…' : 'Salvar' }}
-            </Button>
-          </div>
         </div>
       </div>
     </div>
