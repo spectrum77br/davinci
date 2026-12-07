@@ -147,7 +147,8 @@ assert.match(tpl, /@click\.stop="startEdit\(row, 'whatsapp_verificacao_status'\)
 // M-149: título sem a frase de baixo; barra no padrão (btn btn-sm h-7).
 // M-414 (03/12/2026): o topo de Cadastros no lugar das fileiras e do título próprios; a barra dele,
 // da esquerda: busca | Todas as marcas | Como verificar | Atualizar | + Nova conta (a tela montada com
-// o topo de verdade está em cadastros-topo-m414-m415-sfc.cjs).
+// o topo de verdade está em cadastros-topo-m414-m415-sfc.cjs). M-578 (07/12/2026): o "+ Nova conta"
+// virou "+ Incluir" branco, com o mesmo data-acao="nova-conta".
 {
   assert.match(tpl, /<CadastrosTopo>\s*<CadastrosSubAbas \/>\s*<template #barra>/, 'o topo de Cadastros, com a 2ª fileira e a barra')
   assert.ok(!/<PageHeader|<RouteTabs|Como na planilha/.test(tpl), 'sem título próprio nem a frase "Como na planilha: …"')
@@ -155,11 +156,12 @@ assert.match(tpl, /@click\.stop="startEdit\(row, 'whatsapp_verificacao_status'\)
   const ordem = ['data-campo="busca"', 'data-acao="todas-marcas"', 'data-acao="como-verificar"', 'data-acao="atualizar"', 'data-acao="nova-conta"']
     .map((s) => barra.indexOf(s))
   assert.ok(ordem.every((p) => p >= 0), `itens da barra presentes: ${ordem}`)
-  assert.deepEqual([...ordem].sort((a, b) => a - b), ordem, 'busca | Todas as marcas | Como verificar | Atualizar | + Nova conta')
+  assert.deepEqual([...ordem].sort((a, b) => a - b), ordem, 'busca | Todas as marcas | Como verificar | Atualizar | + Incluir')
   assert.match(barra, /placeholder="buscar marca, @conta, e-mail ou fone\.\.\."/, 'dica da busca como no pedido (M-414)')
   assert.match(barra, /class="h-7 w-full rounded border border-input bg-background pl-7 pr-2 py-0 text-sm"/, 'busca com 28px, letra 14px, raio 4px, com a lupa')
   assert.equal((barra.match(/class="btn btn-sm[^"]*h-7 py-0"/g) || []).length, 4, 'quatro botões de 28px')
-  assert.match(barra, /class="btn btn-sm btn-primary h-7 py-0"[^>]*data-acao="nova-conta"[\s\S]*?Nova conta/, '+ Nova conta na cor do tema')
+  assert.match(barra, /class="btn btn-sm h-7 py-0"\s+:disabled="!grid\?\.rows\.length"\s+data-acao="nova-conta"\s+@click="openCreate\(\)"\s*>\s*<Plus class="size-4 mr-1" \/> Incluir\s*<\/button>/, '+ Incluir branco (M-578), a mesma janela e desligado sem marca')
+  assert.doesNotMatch(barra, />\s*Nova conta\s*</, 'sem o botão "Nova conta" na barra (M-578)')
   assert.match(barra, /class="btn btn-sm btn-primary h-7 py-0"[^>]*data-acao="atualizar"[^>]*@click="load"[\s\S]*?Atualizar/, 'Atualizar recarrega a grade (o antigo "recarregar")')
   assert.ok(!/recarregar\s*</.test(barra), 'sem o botão "recarregar"')
 }

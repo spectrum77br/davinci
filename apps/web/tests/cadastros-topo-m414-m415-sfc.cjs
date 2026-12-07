@@ -6,7 +6,8 @@
 //  - "Cadastros" uma vez só e primeiro; sem PageHeader, sem o título e a frase da tela, sem
 //    "recarregar"; as fileiras (duas em Marcas e Redes sociais, uma nas outras) com a aba da vez;
 //  - a barra numa linha, da esquerda, na ordem do pedido: busca de 384 × 28px com lupa, menus e botões
-//    de 28px, Atualizar e + Novo cheios na cor do tema, os de gravar só para quem pode;
+//    de 28px, Atualizar e + Novo cheios na cor do tema, os de gravar só para quem pode (M-578,
+//    07/12/2026: em Redes sociais e Imobilizado o + Novo virou "+ Incluir" branco, mesmo data-acao);
 //  - busca, Inativas, Todas as marcas, Arquivadas, menus e Atualizar fazendo o que faziam (pelo clique);
 //  - as medidas (tabela em 268,5 com duas fileiras e 218,5 com uma) e a altura máxima da moldura;
 //  - os menus que abrem na célula fora da rolagem, também na última linha; cores só pelo tema;
@@ -149,6 +150,9 @@ const PEDIDO = {
   legendas: [['marca', 'atualizar', 'nova-variacao'], 1, 'marketing_criativos', 1, /Biblioteca de legendas|variaç(ão|ões)\(/],
 }
 const NOVO = /^(nova|novo)-/
+// M-578 (07/12/2026): o "+ Nova conta" de Redes sociais e o "+ Novo item" do Imobilizado viraram
+// "+ Incluir" branco (btn btn-sm h-7 py-0), com o mesmo data-acao; os outros + Novo seguem cheios.
+const INCLUIR = { redes: 'nova-conta', imobilizado: 'novo-item' }
 // O texto da busca, como no pedido.
 const DICA = { marcas: 'buscar marca, domínio', redes: 'buscar marca, @conta, e-mail ou fone...', contas: 'buscar conta, CPF, e-mail, CNPJ...', imobilizado: 'Buscar por número ou descrição' }
 
@@ -181,7 +185,11 @@ const DICA = { marcas: 'buscar marca, domínio', redes: 'buscar marca, @conta, e
     for (const s of b.match(/<select\b[^>]*>/g) ?? []) assert.match(s, /class="h-7 rounded border border-input bg-background px-2 py-0 text-xs"/, `${qual}: menu de 28px (12px, raio 4px)`)
     if (barra.includes('busca')) assert.match(h, /<div class="relative flex-1 min-w-\[200px\] max-w-sm" data-campo-busca[^>]*><i data-icone="Search"[^>]*><\/i><input[^>]*class="h-7 w-full rounded [^"]*"/, `${qual}: busca de 384 × 28px com lupa`)
     if (barra.includes('busca')) assert.ok(b.includes(`placeholder="${DICA[qual]}"`), `${qual}: a dica da busca`)
-    for (const k of barra.filter((x) => x === 'atualizar' || NOVO.test(x))) assert.match(b, new RegExp(`class="btn btn-sm btn-primary h-7 py-0"[^>]*data-acao="${k}"`), `${qual}: ${k} cheio na cor do tema`)
+    for (const k of barra.filter((x) => x === 'atualizar' || (NOVO.test(x) && x !== INCLUIR[qual]))) assert.match(b, new RegExp(`class="btn btn-sm btn-primary h-7 py-0"[^>]*data-acao="${k}"`), `${qual}: ${k} cheio na cor do tema`)
+    if (INCLUIR[qual]) {
+      assert.match(b, new RegExp(`class="btn btn-sm h-7 py-0"[^>]*data-acao="${INCLUIR[qual]}"`), `${qual}: + Incluir branco (M-578)`)
+      assert.match(texto(barraDe(h)), /Atualizar Incluir$/, `${qual}: a barra termina em Atualizar | + Incluir (M-578)`)
+    }
     assert.doesNotMatch(b, /ml-auto|justify-end|#[0-9a-fA-F]{6}\b|rgb\(|(bg|text)-(blue|yellow|amber|sky|white)\b/, `${qual}: da esquerda, cores só pelo tema`)
     assert.doesNotMatch(b.replace(/<!--[\s\S]*?-->/g, ''), /bling/i, `${qual}: sem citar o Bling`)
 
@@ -334,8 +342,8 @@ const DICA = { marcas: 'buscar marca, domínio', redes: 'buscar marca, @conta, e
 
     const comum = await tela('imobilizado', { user: pessoa({}) })
     const h = await comum.html()
-    assert.deepEqual(ordemDe(h), ['busca', 'status', 'atualizar'], 'sem o menu de responsáveis e sem + Novo item')
-    assert.doesNotMatch(texto(h), /Meus itens|sob a sua responsabilidade|Todos os responsáveis|Novo item/)
+    assert.deepEqual(ordemDe(h), ['busca', 'status', 'atualizar'], 'sem o menu de responsáveis e sem + Incluir (M-578: era o + Novo item)')
+    assert.doesNotMatch(texto(h), /Meus itens|sob a sua responsabilidade|Todos os responsáveis|Novo item|Incluir/)
     assert.deepEqual(comum.chamadas, [['GET', '/api/imobilizado', 'status=ativo']], 'só a lista (os itens dele, quem decide é o servidor); não pede a lista de pessoas')
     assert.match(texto(h), /IMB-000001/)
   }
