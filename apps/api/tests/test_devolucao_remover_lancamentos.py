@@ -163,20 +163,69 @@ async def _remover(client, ids: list[str], detalhes: dict) -> dict:
 # ── A régua: os lançamentos de cada linha (pura) ─────────────────────────
 
 
-async def test_lancamentos_do_produto_a_regua_da_coluna_condicao() -> None:
-    f = contas.lancamentos_do_produto
+async def test_lancamentos_por_produto_a_regua_da_coluna_condicao() -> None:
+    f = contas.lancamentos_por_produto
+
+    def lanc(*skus: str) -> list[tuple[str, int]]:
+        return [(s, 1) for s in skus]
+
     # Pedido de um produto só: leva todos (o kit que virou peças no lançamento).
-    assert f("kit6", ["a", "b", "c"], ["kit6"]) == [0, 1, 2]
+    assert f([("kit6", [])], lanc("a", "b", "c")) == {"kit6": [0, 1, 2]}
+    # O mesmo SKU em duas linhas do pedido é um produto só.
+    assert f([("b009.18", ["b009.18"]), ("B009.18", ["b009.18"])], lanc("b009.18")) == {
+        "b009.18": [0]
+    }
     # Dois produtos: só os do mesmo SKU; o outro produto nunca vai junto.
-    assert f("b009.18", ["b009.18", "b009.24"], ["b009.18", "b009.24"]) == [0]
-    assert f("B009.24", ["b009.18", "b009.24"], ["b009.18", "b009.24"]) == [1]
+    dois = [("b009.18", ["b009.18"]), ("b009.24", ["b009.24"])]
+    assert f(dois, lanc("b009.18", "b009.24")) == {"b009.18": [0], "b009.24": [1]}
     # Kit "a+b" numa linha: cada peça.
-    assert f("a+b", ["a", "b", "z"], ["a+b", "z"]) == [0, 1]
+    assert f([("a+b", ["a", "b"]), ("z", ["z"])], lanc("a", "b", "z")) == {"a+b": [0, 1], "z": [2]}
+    # Mala de vários tamanhos (a janela abre b079.14.20.24 em b079.14/.20/.24): cada
+    # peça com o SEU produto (revisão de 07/12: antes tudo ia para o menor SKU).
+    malas = [
+        ("b079.14.20.24", ["b079.14", "b079.20", "b079.24"]),
+        ("b097.16.20.24", ["b097.16", "b097.20", "b097.24"]),
+    ]
+    pecas = lanc("b079.14", "b097.16", "b079.20", "b097.20", "b079.24", "b097.24")
+    assert f(malas, pecas) == {"b079.14.20.24": [0, 2, 4], "b097.16.20.24": [1, 3, 5]}
+    # Produto simples + mala de vários tamanhos (pedido 307642).
+    assert f(
+        [("b014.18", ["b014.18"]), ("b017.12.18", ["b017.12", "b017.18"])],
+        lanc("b017.12", "b014.18", "b017.18"),
+    ) == {"b014.18": [1], "b017.12.18": [0, 2]}
+    # A peça que dois produtos têm (o fone de dois kits de celular): uma para cada,
+    # na ordem do SKU — nenhum leva o fone do outro.
+    fones = [
+        ("dg054.sp+a001.sp", ["dg054.sp", "a001.sp"]),
+        ("dg053.sp+a001.sp", ["dg053.sp", "a001.sp"]),
+    ]
+    assert f(fones, lanc("a001.sp", "dg053.sp", "a001.sp", "dg054.sp")) == {
+        "dg053.sp+a001.sp": [0, 1],
+        "dg054.sp+a001.sp": [2, 3],
+    }
+    # O fone vai com o celular lançado: o do kit dg054 não muda de linha quando o
+    # kit dg053 sai.
+    assert f(fones, lanc("a001.sp", "dg054.sp")) == {
+        "dg053.sp+a001.sp": [],
+        "dg054.sp+a001.sp": [0, 1],
+    }
+    # A b056.24 avulsa e a do kit b056.18.24 (302146): quantidade conta; passou das
+    # unidades, fica com o primeiro.
+    b056 = [("b056.24", ["b056.24", "b056.24"]), ("b056.18.24", ["b056.18", "b056.24"])]
+    assert f(b056, lanc("b056.24", "b056.24", "b056.24", "b056.24")) == {
+        "b056.18.24": [0, 3],
+        "b056.24": [1, 2],
+    }
+    assert f(b056, [("b056.24", 2), ("b056.24", 1)]) == {"b056.18.24": [0], "b056.24": [1]}
+    # O SKU da venda inteiro também casa (lançamento sem abrir).
+    assert f(malas, lanc("b097.16.20.24")) == {"b079.14.20.24": [], "b097.16.20.24": [0]}
     # Peça solta (troca de SKU, não casa com produto nenhum): vai com o 1º produto.
-    assert f("a001", ["a001", "x999"], ["b002", "a001"]) == [0, 1]
-    assert f("b002", ["a001", "x999"], ["b002", "a001"]) == []
-    # Linha sem lançamento do seu SKU: nada.
-    assert f("c003", ["a001"], ["a001", "c003"]) == []
+    assert f([("b002", ["b002"]), ("a001", ["a001"])], lanc("a001", "x999")) == {
+        "a001": [0, 1],
+        "b002": [],
+    }
+    # Linha sem lançamento do seu produto: nada.
+    assert f([("a001", ["a001"]), ("c003", ["c003"])], lanc("a001"))["c003"] == []
 
 
 # ── A rota ───────────────────────────────────────────────────────────────
@@ -433,3 +482,171 @@ async def test_delete_de_hoje_continua_igual(client, db, make_user, auth_as, bli
     assert bling.estoque == [{"pid": 555, "qty": 1, "op": "S"}]
     assert not await _existe(db, row.id)
     assert (await client.delete(f"/api/devolutions/{row.id}")).status_code == 404
+
+
+# ── Revisão de 07/12: o produto aberto como a janela abre ────────────────
+# A régua só abria o kit "a+b": a mala de vários tamanhos (b079.14.20.24 → b079.14,
+# .20, .24) e a composição do kit do Bling ficavam "soltas" e iam TODAS para a linha
+# de menor SKU — marcar um produto tirava (e estornava) os lançamentos do outro.
+
+
+async def _painel_do_pedido(client, numero: str) -> dict[str, dict]:
+    painel = (await client.get("/api/devolucoes-painel")).json()["items"]
+    return {i["sku"]: i for i in painel if i["pedido_bling"] == numero}
+
+
+async def test_mala_de_varios_tamanhos_marcar_um_produto_tira_so_as_pecas_dele(
+    client, db, make_user, auth_as, bling
+):
+    """b079.14.20.24 + b097.16.20.24 lançados peça por peça (6 lançamentos): marcar
+    só a b079 tira as 3 peças dela (3 estornos); a b097 fica, com a lixeira dela."""
+    auth_as(await make_user(permissions=PERM))
+    await _pedido(db, "566020", ["b079.14.20.24", "b097.16.20.24"])
+    b079, b097 = [], []
+    for k, t in enumerate((14, 20, 24)):
+        b079.append(await _lancar(db, "566020", f"b079.{t}", pid=600 + k))
+    for k, t in enumerate((16, 20, 24)):
+        b097.append(await _lancar(db, "566020", f"b097.{t}", pid=700 + k))
+    l79, l97 = "566020|b079.14.20.24", "566020|b097.16.20.24"
+
+    conf = await _conferir(client, [l79, l97])
+    assert conf["recusados"] == []
+    assert [p["id"] for p in conf["detalhes"][l79]["pecas"]] == [str(x.id) for x in b079]
+    assert [p["id"] for p in conf["detalhes"][l97]["pecas"]] == [str(x.id) for x in b097]
+    assert conf["detalhes"][l79]["texto"].startswith("3 peças — b079.14 (Usado)")
+    assert "b097" not in conf["detalhes"][l79]["texto"]
+    # A coluna Condição de cada linha mostra o que a lixeira dela tira.
+    linhas = await _painel_do_pedido(client, "566020")
+    assert linhas["b079.14.20.24"]["lancamentos_da_linha"] == [str(x.id) for x in b079]
+    assert linhas["b097.16.20.24"]["lancamentos_da_linha"] == [str(x.id) for x in b097]
+
+    det = (await _conferir(client, [l79]))["detalhes"]
+    out = await _remover(client, [l79], det)
+    assert out["removidos"] == [l79] and out["recusados"] == []
+    assert sorted(m["pid"] for m in bling.estoque) == [600, 601, 602]
+    assert [await _existe(db, x.id) for x in b079] == [False] * 3
+    assert [await _existe(db, x.id) for x in b097] == [True] * 3
+    linhas = await _painel_do_pedido(client, "566020")
+    assert linhas["b079.14.20.24"]["lancamentos_da_linha"] == []
+    assert linhas["b097.16.20.24"]["lancamentos_da_linha"] == [str(x.id) for x in b097]
+
+    # A linha da b097 tem a lixeira dela (antes: "Sem lançamento.").
+    det = (await _conferir(client, [l97]))["detalhes"]
+    out = await _remover(client, [l97], det)
+    assert out["removidos"] == [l97]
+    assert sorted(m["pid"] for m in bling.estoque) == [600, 601, 602, 700, 701, 702]
+    assert [await _existe(db, x.id) for x in b097] == [False] * 3
+
+
+async def test_produto_simples_e_mala_de_varios_tamanhos_no_mesmo_pedido(
+    client, db, make_user, auth_as, bling
+):
+    """O formato do 307642 (b014.18 + b017.12.18): a linha b014.18 tira só a b014.18;
+    as b017.12 e b017.18 são da outra linha."""
+    auth_as(await make_user(permissions=PERM))
+    await _pedido(db, "566021", ["b014.18", "b017.12.18"])
+    l12 = await _lancar(db, "566021", "b017.12", pid=801)
+    l14 = await _lancar(db, "566021", "b014.18", pid=800)
+    l18 = await _lancar(db, "566021", "b017.18", pid=802)
+    simples, kit = "566021|b014.18", "566021|b017.12.18"
+    conf = await _conferir(client, [simples, kit])
+    assert [p["id"] for p in conf["detalhes"][simples]["pecas"]] == [str(l14.id)]
+    assert [p["id"] for p in conf["detalhes"][kit]["pecas"]] == [str(l12.id), str(l18.id)]
+
+    out = await _remover(client, [simples], {simples: conf["detalhes"][simples]})
+    assert out["removidos"] == [simples]
+    assert bling.estoque == [{"pid": 800, "qty": 1, "op": "S"}]
+    assert not await _existe(db, l14.id)
+    assert await _existe(db, l12.id) and await _existe(db, l18.id)
+
+
+async def test_kit_do_bling_e_fone_de_dois_kits_a_coluna_e_a_lixeira_batem(
+    client, db, make_user, auth_as, bling
+):
+    """A composição do kit do Bling (k566 → b566.10 + a566) abre como na janela; o
+    fone a001 que dois kits de celular têm vai um para cada. O painel (coluna
+    Condição) e a lixeira dizem as MESMAS peças em cada linha, e marcar uma linha
+    não leva peça da outra."""
+    from app.models import BlingKitComponent, Product
+
+    dono = await make_user(permissions=PERM)
+    auth_as(dono)
+    kit, b566, a566 = 756600001, 756600002, 756600003
+    db.add_all(
+        [
+            Product(
+                user_id=dono.id,
+                sku="k566",
+                name="Kit 566",
+                bling_product_id=kit,
+                formato="E",
+                situacao="A",
+            ),
+            Product(
+                user_id=dono.id,
+                sku="b566.10",
+                name="Mala 566",
+                bling_product_id=b566,
+                formato="S",
+                situacao="A",
+            ),
+            Product(
+                user_id=dono.id,
+                sku="a566",
+                name="Alça 566",
+                bling_product_id=a566,
+                formato="S",
+                situacao="A",
+            ),
+            BlingKitComponent(
+                kit_bling_product_id=kit, component_bling_product_id=b566, quantidade=1
+            ),
+            BlingKitComponent(
+                kit_bling_product_id=kit, component_bling_product_id=a566, quantidade=1
+            ),
+        ]
+    )
+    await db.commit()
+    try:
+        await _pedido(db, "566022", ["k566", "b009.18"])
+        alca = await _lancar(db, "566022", "a566", estoque=False)
+        mala = await _lancar(db, "566022", "b009.18", estoque=False)
+        corpo = await _lancar(db, "566022", "b566.10", estoque=False)
+        await _pedido(db, "566023", ["dg053.sp+a001.sp", "dg054.sp+a001.sp"])
+        f1 = await _lancar(db, "566023", "a001.sp", estoque=False)
+        c53 = await _lancar(db, "566023", "dg053.sp", estoque=False)
+        f2 = await _lancar(db, "566023", "a001.sp", estoque=False)
+        c54 = await _lancar(db, "566023", "dg054.sp", estoque=False)
+
+        ids = [
+            "566022|k566",
+            "566022|b009.18",
+            "566023|dg053.sp+a001.sp",
+            "566023|dg054.sp+a001.sp",
+        ]
+        conf = await _conferir(client, ids)
+        assert conf["recusados"] == []
+        pecas = {i: [p["id"] for p in conf["detalhes"][i]["pecas"]] for i in ids}
+        assert pecas == {
+            "566022|k566": [str(alca.id), str(corpo.id)],
+            "566022|b009.18": [str(mala.id)],
+            "566023|dg053.sp+a001.sp": [str(f1.id), str(c53.id)],
+            "566023|dg054.sp+a001.sp": [str(f2.id), str(c54.id)],
+        }
+        for numero in ("566022", "566023"):
+            for sku, linha in (await _painel_do_pedido(client, numero)).items():
+                assert linha["lancamentos_da_linha"] == pecas[f"{numero}|{sku}"], sku
+
+        marcado = "566023|dg053.sp+a001.sp"
+        out = await _remover(client, [marcado], {marcado: conf["detalhes"][marcado]})
+        assert out["removidos"] == [marcado]
+        assert [await _existe(db, x.id) for x in (f1, c53, f2, c54)] == [False, False, True, True]
+        linhas = await _painel_do_pedido(client, "566023")
+        assert linhas["dg054.sp+a001.sp"]["lancamentos_da_linha"] == [str(f2.id), str(c54.id)]
+    finally:
+        from sqlalchemy import delete
+
+        await db.execute(
+            delete(BlingKitComponent).where(BlingKitComponent.kit_bling_product_id == kit)
+        )
+        await db.commit()

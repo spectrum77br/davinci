@@ -3920,29 +3920,67 @@ def _linha_do_id(id_: str) -> tuple[str, str]:
     return pedido.strip(), sku.strip()
 
 
-async def _skus_do_pedido(session: AsyncSession, pedido: str) -> list[str | None]:
-    """Os SKUs (um por produto) do pedido no espelho. O `numero` se repete entre
-    anos: vale o pedido mais recente (como `_situacoes_por_pedido`)."""
+async def _itens_do_pedido(session: AsyncSession, pedido: str) -> list[tuple[str | None, int]]:
+    """Os produtos do pedido no espelho: (SKU, quantidade), um por linha do pedido. O
+    `numero` se repete entre anos: vale o pedido mais recente (como
+    `_situacoes_por_pedido`)."""
     rows = (
         await session.execute(
-            select(BlingOrder.item_codigo, BlingOrder.data).where(BlingOrder.numero == pedido)
+            select(BlingOrder.item_codigo, BlingOrder.item_quantidade, BlingOrder.data)
+            .where(BlingOrder.numero == pedido)
+            .order_by(BlingOrder.item_index)
         )
     ).all()
-    datas = [d for _sku, d in rows if d is not None]
+    datas = [d for _sku, _q, d in rows if d is not None]
     if datas:
         recente = max(datas)
-        return [sku for sku, d in rows if d == recente]
-    return [sku for sku, _d in rows]
+        rows = [r for r in rows if r[2] == recente]
+    return [(sku, int(q or 1)) for sku, q, _d in rows]
+
+
+async def produtos_abertos(
+    session: AsyncSession, por_pedido: dict[str, list[tuple[str | None, int | None]]]
+) -> dict[str, list[tuple[str | None, list[str]]]]:
+    """Cada produto (SKU, quantidade) de cada pedido aberto em peças pela MESMA
+    abertura da janela de lançamento (`pecas_do_pedido`): a composição do kit
+    (`_split_kit_composition`), o "a+b" (`_split_compound_skus`) e a mala de
+    vários tamanhos (`_split_mala_sizes`), uma peça por unidade. É o que liga cada
+    lançamento ao produto dele (services/devolucao_painel.lancamentos_por_produto):
+    a coluna Condição de cada linha do painel e a lixeira da lista (M-566). Só lê.
+    Uma ida ao banco para todos os pedidos (a composição do kit)."""
+    unidades: list[dict] = []
+    for pedido, itens in por_pedido.items():
+        for n, (sku, qtd) in enumerate(itens):
+            for _u in range(max(1, int(qtd or 1))):
+                unidades.append({
+                    "pedido_bling": pedido,
+                    "sku": sku,
+                    "produtos": None,
+                    "custo_produto": 0.0,
+                    "quantidade": 1,
+                    "_produto": (pedido, n),
+                })
+    pecas: dict[tuple[str, int], list[str]] = {}
+    if unidades:
+        abertas = _split_mala_sizes(
+            _split_compound_skus(await _split_kit_composition(session, unidades))
+        )
+        for r in abertas:
+            pecas.setdefault(r["_produto"], []).append((r.get("sku") or "").strip().lower())
+    return {
+        pedido: [(sku, pecas.get((pedido, n), [])) for n, (sku, _q) in enumerate(itens)]
+        for pedido, itens in por_pedido.items()
+    }
 
 
 async def _lancamentos_da_linha(
     session: AsyncSession, pedido: str, sku: str
 ) -> tuple[list[Devolution], list[Devolution]]:
-    """(os lançamentos da linha, todos os do pedido) — a régua da coluna Condição
-    (services/devolucao_painel.lancamentos_do_produto)."""
+    """(os lançamentos da linha, todos os do pedido) — a MESMA régua da coluna
+    Condição (services/devolucao_painel.lancamentos_por_produto, com os produtos
+    abertos como a janela de lançamento abre)."""
     if not pedido:
         return [], []
-    skus_do_pedido = await _skus_do_pedido(session, pedido)
     do_pedido = list(
         (
             await session.execute(
@@ -3953,9 +3991,15 @@ async def _lancamentos_da_linha(
             )
         ).scalars()
     )
-    posicoes = painel_contas.lancamentos_do_produto(
-        sku, [d.sku for d in do_pedido], skus_do_pedido
+    if not do_pedido:
+        return [], []
+    produtos = (await produtos_abertos(session, {pedido: await _itens_do_pedido(session, pedido)}))[
+        pedido
+    ]
+    por_produto = painel_contas.lancamentos_por_produto(
+        produtos, [(d.sku, d.quantidade) for d in do_pedido]
     )
+    posicoes = por_produto.get(sku.strip().lower(), [])
     return [do_pedido[i] for i in posicoes], do_pedido
 
 
