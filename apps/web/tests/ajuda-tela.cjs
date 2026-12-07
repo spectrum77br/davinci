@@ -356,8 +356,11 @@ async function principal() {
     assert.deepEqual(termosC('Colunas'), ['Plataforma e Conta', 'Catálogo ML', 'Equipe', 'Kit (ADM)', 'Comissão (ADM)',
       'marg e frete (ADM)', 'Afiliado e Desconto', 'Ads', 'Custo total (ADM)', 'Margem mínima (ADM)'])
     // M-104: na ordem da barra (Equipes antes do Layout, Layout logo antes do Excel).
+    // M-572 (07/12/2026): "Adicionar Conta" virou "+ Incluir"; as caixinhas e a lixeira excluem várias.
     assert.deepEqual(termosC('Barra de botões'), ['Buscar', 'Plataforma e Contas', 'Equipes', 'Layout', 'Excel',
-      'Vincular Integrações', 'Adicionar Conta'])
+      'Vincular Integrações', '+ Incluir', 'Caixinhas e lixeira'])
+    assert.match(secaoC('Barra de botões').itens.find((i) => i.termo === 'Caixinhas e lixeira').texto, /excluem várias contas de uma vez/)
+    assert.doesNotMatch(JSON.stringify(CONTAS), /Adicionar Conta/)
     // M-477 (04/12/2026): a frase da ordem, no fim do Layout.
     assert.equal(secaoC('Barra de botões').itens.find((i) => i.termo === 'Layout').texto,
       'mostra ou esconde Catálogo ML, Equipe, Kit, Comissão e Obs; fica lembrado neste navegador. Arraste a linha da coluna para mudar a ordem; Ordem original volta como era.')

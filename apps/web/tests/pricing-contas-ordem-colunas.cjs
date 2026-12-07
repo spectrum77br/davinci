@@ -1,7 +1,7 @@
 // Run from apps/web: node tests/pricing-contas-ordem-colunas.cjs
 // Tabela de Preços › Contas — M-477 (04/12/2026): no Layout ▾, arrastar Catálogo ML, Equipe, Kit, Comissão
 // ou Obs muda a ordem das colunas; as outras ficam paradas. Num DOM de mentira (jsdom), o trecho real da
-// página (menu, cabeçalho, linha de Adicionar Conta, linhas e Excel) com a peça comum de verdade
+// página (menu, cabeçalho, linha nova do + Incluir, linhas e Excel) com a peça comum de verdade
 // (composables/useOrdemColunas.ts; as regras dela em ordem-colunas.cjs). Só dados FALSOS.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -113,13 +113,14 @@ async function montar({ dept = 'celular', admin = true, guardado = {} } = {}) {
   const fora = {
     newAcc: reactive({ platform: 'shopee', name: '', kit_number: null, commission: '' }), showAddAcc: ref(true), addingAcc: false, PLATFORMS: [],
     accountsLoading: false, accounts: grupos.flatMap((g) => g.rows), accountsFiltered: grupos.flatMap((g) => g.rows), accountsCurrent: [],
-    comissaoPadraoMl: () => '14% · 19%', canEditContas: false, canDeleteContas: true, erroPlataforma: null, slotPopoverAccountId: null,
+    comissaoPadraoMl: () => '14% · 19%', canEditContas: false, erroPlataforma: null, slotPopoverAccountId: null,
+    selecaoContas: {}, // M-572: a caixinha (componente da peça da M-550) é dublê aqui; ela é testada em pricing-contas-selecao-m572.cjs
     isEditing: () => false, isFlashed: () => false, editValue: '', textoAnotacao: () => '', anotacaoTravada: () => false,
     estourouCustoTotal: nada, avisoNoCampo: nada, avisoAberto: nada, tituloAnotacao: () => '', modoAds: nada, tituloBotaoAds: () => '', adsErro: false,
     comissaoMlId: null,
   }
   for (const f of ['submitNewAcc', 'startEditAccount', 'setEditInputRef', 'commitEditAccount', 'cancelEdit', 'alternarJanelaComissao', 'gravarAnotacao',
-    'desfazerAnotacao', 'abrirOuFecharAds', 'deleteAccount']) fora[f] = nada
+    'desfazerAnotacao', 'abrirOuFecharAds']) fora[f] = nada
   const menuAberto = ref(true)
   const el = document.body.appendChild(document.createElement('div'))
   let pg
@@ -137,7 +138,7 @@ async function montar({ dept = 'celular', admin = true, guardado = {} } = {}) {
   })
   const soSlot = { inheritAttrs: false, setup: (_, { slots }) => () => slots.default?.() }
   for (const c of ['PopoverRoot', 'PopoverTrigger']) app.component(c, soSlot)
-  for (const c of ['PopoverPortal', 'PopoverContent', 'Loader2', 'Check', 'X', 'Tags', 'Trash2', 'ChevronDown', 'Search']) {
+  for (const c of ['PopoverPortal', 'PopoverContent', 'Loader2', 'Check', 'X', 'Tags', 'ChevronDown', 'Search', 'SelecaoLoteCaixa']) {
     app.component(c, { inheritAttrs: false, render: () => null })
   }
   app.config.warnHandler = (m) => { throw new Error(m) }
@@ -149,15 +150,16 @@ async function montar({ dept = 'celular', admin = true, guardado = {} } = {}) {
   const t = {
     el, q, qq, pg, fora, menuAberto, ctx, servidor: () => servidor,
     menu: () => qq('[data-ordem-item]').map((x) => x.textContent.trim()),
-    linhas: () => [q('thead tr'), ...qq('tbody tr')].map((tr) => [...tr.cells].slice(2).map(texto)),
+    // M-572 (07/12/2026): 3 fixas no começo (a caixinha, Plataforma e Conta) e nenhuma no fim (a lixeira saiu).
+    linhas: () => [q('thead tr'), ...qq('tbody tr')].map((tr) => [...tr.cells].slice(3).map(texto)),
     // As quatro linhas (cabeçalho, adicionar e as duas contas) com as colunas `chaves`, alinhadas.
     confere: (chaves, onde) => {
-      const esperadas = [0, 1, 2, 3].map((i) => [...chaves.flatMap((c) => COLUNAS[c][i]), ''])
+      const esperadas = [0, 1, 2, 3].map((i) => chaves.flatMap((c) => COLUNAS[c][i]))
       assert.deepEqual(t.linhas(), esperadas, onde)
       const larguras = [q('thead tr'), ...qq('tbody tr')].map((tr) => [...tr.cells].reduce((n, c) => n + c.colSpan, 0))
       assert.deepEqual(larguras, Array(4).fill(pg.colunasContas.value), `${onde}: largura`)
       for (const tr of [q('thead tr'), ...qq('tbody tr')]) {
-        assert.deepEqual([...tr.cells].slice(0, 2).map((c) => c.dataset.colunaFixa), ['plataforma', 'conta'], `${onde}: grudadas no começo`)
+        assert.deepEqual([...tr.cells].slice(0, 3).map((c) => c.dataset.colunaFixa), ['selecao', 'plataforma', 'conta'], `${onde}: grudadas no começo`)
       }
     },
     guardada: () => JSON.parse(localStorage.getItem(CHAVE)),
@@ -224,7 +226,7 @@ const sem = (lista, ...fora) => lista.filter((c) => !fora.includes(c))
   // ---------- 3, 4, 6, 9 e 10) o exemplo: Obs antes de Catálogo ML; igual em Mala e ao recarregar
   {
     const t = await montar()
-    // O digitado em Adicionar Conta, os th e os td de hoje (largura, alinhamento, título, data-*) ficam.
+    // O digitado na linha nova (+ Incluir), os th e os td de hoje (largura, alinhamento, título, data-*) ficam.
     t.fora.newAcc.name = 'conta nova'
     t.q('[data-campo="nova-comissao"]').value = '12'
     t.q('[data-campo="nova-comissao"]').dispatchEvent(new window.Event('input'))

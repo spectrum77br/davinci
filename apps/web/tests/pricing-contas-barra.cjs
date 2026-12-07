@@ -2,7 +2,8 @@
 // M-51 (25/11/2026): a aba Contas perdeu o título "Contas de Venda — …" e a
 // frase de baixo; ficou uma barra só, no estilo da Tabela de Preços:
 // Buscar | Plataforma ▾ | Contas ▾ | Layout ▾ | Equipes ▾ | Excel … N conta(s) |
-// Vincular Integrações | + Adicionar Conta. Junto com as M-52..M-57 (conta do
+// Vincular Integrações | + Adicionar Conta (M-572: Vincular | + Incluir | peça
+// das marcadas, sem o "N conta(s)"). Junto com as M-52..M-57 (conta do
 // ML em uma linha, sem Tipo ML, Desconto e Custo total, Catálogo Ativo/Inativo).
 // Executa os helpers reais da página
 // (filtro Contas, Layout, linhas do Excel) e a lib do .xlsx (abre o zip gerado
@@ -366,8 +367,11 @@ const barra = contas.slice(contas.indexOf('data-barra-contas'), contas.indexOf('
   .replace(/<!--[\s\S]*?-->/g, '')
 // M-104 (27/11/2026): Equipes ▾ antes do Layout ▾, e o Layout logo antes do Excel.
 const ordem = ['v-model="contasSearch"', 'data-filtro-plataforma', 'data-filtro-contas', 'data-filtro-equipe',
-  'data-acao="layout-contas"', '@click="exportarExcelContas"', '{{ accountsFiltered.length }} conta(s)',
-  '@click="autoMatchAccounts"', '@click="openAddAcc"']
+  'data-acao="layout-contas"', '@click="exportarExcelContas"',
+  // M-572 (07/12/2026): o "N conta(s)" e o "Adicionar Conta" saíram; + Incluir
+  // logo depois do Vincular e, encostada à direita, a peça das marcadas
+  // ("37 contas · 0 selecionadas", Selecionar todos, ×, lixeira).
+  '@click="autoMatchAccounts"', '@click="openAddAcc"', '<SelecaoLoteBarra :selecao="selecaoContas"']
 let antes = -1
 for (const marca of ordem) {
   const i = barra.indexOf(marca)
@@ -388,10 +392,12 @@ assert.match(tpl, /v-model="gridSearch"\s+placeholder="[^"]*"\s+class="h-7 borde
   'mesma classe da busca da Tabela')
 // Botões no tamanho da barra da Tabela.
 const botoes = [...barra.matchAll(/class="(btn [^"]*)"/g)].map((m) => m[1])
-assert.equal(botoes.length, 7, 'Plataforma, Contas, Equipes, Layout, Excel, Vincular e Adicionar')
+assert.equal(botoes.length, 7, 'Plataforma, Contas, Equipes, Layout, Excel, Vincular e + Incluir')
 for (const b of botoes) assert.match(b, /^btn btn-sm h-7 py-0\b/, `botão no tamanho da barra: ${b}`)
-// Contador, Vincular e Adicionar encostados à direita.
-assert.match(barra, /<span class="ml-auto text-xs text-muted-foreground">\s*\{\{ accountsFiltered\.length \}\} conta\(s\)\s*<\/span>\s*<button v-if="canEditContas"[^>]*@click="autoMatchAccounts">[\s\S]*?Vincular Integrações\s*<\/button>\s*<button v-if="canEditContas"[^>]*@click="openAddAcc">[\s\S]*?Adicionar Conta\s*<\/button>\s*<\/div>\s*$/)
+// M-572: Vincular e + Incluir (branco, desligado sem a permissão de editar);
+// o contador é o da peça, encostada à direita, a última coisa da barra.
+assert.match(barra, /<button v-if="canEditContas"[^>]*@click="autoMatchAccounts">[\s\S]*?Vincular Integrações\s*<\/button>\s*<button\s+type="button"\s+class="btn btn-sm h-7 py-0"\s+:disabled="!canEditContas \|\| showAddAcc"[^>]*@click="openAddAcc"\s*>\s*<Plus class="h-4 w-4 mr-1" \/> Incluir\s*<\/button>\s*<SelecaoLoteBarra :selecao="selecaoContas">[\s\S]*?<\/SelecaoLoteBarra>\s*<\/div>\s*$/)
+assert.doesNotMatch(barra, /conta\(s\)|Adicionar Conta|btn-primary|Atualizar/, 'sem o contador antigo, sem Adicionar Conta, sem botão azul, sem Atualizar')
 // Contas ▾ igual ao da Tabela (busca, Marcar todas · Limpar, caixas).
 assert.match(barra, /\{\{ rotuloNomesContas \}\}/)
 assert.match(barra, /data-menu-contas[\s\S]*?v-model="buscaNomesContas"[\s\S]*?Marcar todas[\s\S]*?Limpar[\s\S]*?v-for="o in opcoesNomesContasBuscadas"[\s\S]*?type="checkbox"[\s\S]*?:checked="!contasNomesDesmarcados\.includes\(o\.valor\)"[\s\S]*?alternarNaLista\(contasNomesDesmarcados, o\.valor\)/)

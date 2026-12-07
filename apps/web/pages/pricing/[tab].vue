@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {
-  Plus, Trash2, RefreshCw, X, AlertCircle, Loader2,
+  Plus, RefreshCw, X, AlertCircle, Loader2,
   Check, Link2, Copy, Minus,
   ChevronDown, Download, Search, Tags,
 } from 'lucide-vue-next'
@@ -8,6 +8,7 @@ import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka
 import { isoToday } from '~/lib/date'
 import { gerarXlsx, TIPO_XLSX, type CelulaPlanilha } from '~/lib/planilhaXlsx'
 import { useOrdemColunas } from '~/composables/useOrdemColunas'
+import { rotaDeLote, useSelecaoLote } from '~/composables/useSelecaoLote'
 import {
   MOTIVO_ANUNCIO, cartoesDaGrade, celulaComparavel, divergenciasDaConferencia, margemDaResposta,
   tipoSemAnuncio, variacoesDaPergunta,
@@ -215,6 +216,8 @@ const AJUDA_TABELA = {
 // mínima" (Cadastros › Categoria de venda).
 // M-536 (06/12/2026): a Margem mínima é a que segura o pedido na Margem (M-497/M-506); a frase
 // que dizia que era "diferente da Margem Mín da categoria e da do produto" saiu.
+// M-572 (07/12/2026): "Adicionar Conta" virou "+ Incluir" (barra, passo a passo e observação) e
+// entrou "Caixinhas e lixeira" (excluem várias contas de uma vez).
 const AJUDA_CONTAS = {
   titulo: 'Contas',
   conteudo: [
@@ -228,7 +231,7 @@ const AJUDA_CONTAS = {
     {
       titulo: 'Colunas',
       itens: [
-        { termo: 'Plataforma e Conta', texto: 'o marketplace e o nome da conta. Com muitas categorias a tabela rola para o lado e estas duas ficam fixas à esquerda.' },
+        { termo: 'Plataforma e Conta', texto: 'o marketplace e o nome da conta. Com muitas categorias a tabela rola para o lado e estas duas, com a caixinha da frente, ficam fixas à esquerda.' },
         { termo: 'Catálogo ML', texto: 'só nas contas do Mercado Livre: Ativo ou Inativo; clique para ligar ou desligar o catálogo. As margens próprias do catálogo, só o ADM muda.' },
         { termo: 'Equipe', texto: 'número da equipe que vê a conta; vem da conta em Cadastros › Contas ou da integração ligada a ela. Sem nenhuma, aparece "Sem equipe".' },
         { termo: 'Kit (ADM)', texto: 'qual dos kits de custo do produto (kit 1 a kit 8 da tela Vendas) a conta usa.' },
@@ -249,14 +252,15 @@ const AJUDA_CONTAS = {
         { termo: 'Layout', texto: 'mostra ou esconde Catálogo ML, Equipe, Kit, Comissão e Obs; fica lembrado neste navegador. Arraste a linha da coluna para mudar a ordem; Ordem original volta como era.' },
         { termo: 'Excel', texto: 'baixa as contas que estão na tela (busca e filtros), só com as colunas à mostra.' },
         { termo: 'Vincular Integrações', texto: 'liga as contas sem integração à conexão do marketplace; não troca vínculo que já existe.' },
-        { termo: 'Adicionar Conta', texto: 'cria uma conta nova; no ML ela já nasce com Clássico e Premium, com a comissão usual da categoria.' },
+        { termo: '+ Incluir', texto: 'cria uma conta nova; no ML ela já nasce com Clássico e Premium, com a comissão usual da categoria.' },
+        { termo: 'Caixinhas e lixeira', texto: 'excluem várias contas de uma vez: marque a caixinha na frente de cada conta (ou Selecionar todos, que marca as contas da tela) e clique na lixeira. A janela lista as marcadas e, no ML, avisa que saem o Clássico e o Premium (e o Catálogo ML, se estiver ligado); nada sai antes do Excluir. A conta que não puder sair continua marcada, com o motivo. Mudar a busca, um filtro ou trocar Celular, Eletro e Mala desmarca tudo. Exige a permissão de excluir Contas.' },
       ],
     },
     {
       titulo: 'Passo a passo',
       numerada: true,
       itens: [
-        'Crie a conta em Adicionar Conta.',
+        'Crie a conta em + Incluir.',
         'Preencha kit, comissão, margens e fretes (ADM).',
         'Clique em Vincular Integrações.',
         'Confira se a Equipe apareceu.',
@@ -268,7 +272,7 @@ const AJUDA_CONTAS = {
       itens: [
         'Afiliado, Desconto, Ads, Custo total e Margem mínima não mudam o preço da Tabela.',
         'Conta sem integração não envia preço e acende o cartão vermelho.',
-        'Mudar as contas, Vincular Integrações e Adicionar Conta exigem a permissão de editar Contas.',
+        'Mudar as contas, Vincular Integrações e + Incluir exigem a permissão de editar Contas.',
       ],
     },
   ],
@@ -497,7 +501,7 @@ const PLATFORMS = [
   { value: 'tiktok', label: 'TikTok' },
 ] as const
 
-// Troca de plataforma na célula: conta ML só nasce pelo "+ Adicionar Conta"
+// Troca de plataforma na célula: conta ML só nasce pelo "+ Incluir" (M-572; antes "+ Adicionar Conta")
 // (com Clássico e Premium juntos), então "ML" só aparece para quem já é do ML
 // (o servidor recusa a troca para ML com 400 tipo_obrigatorio).
 function plataformasDaTroca(acc: Account) {
@@ -1326,18 +1330,19 @@ function lerColunasOcultasContas(texto: string | null): string[] {
 }
 
 // Colunas da tabela da aba Contas (o colspan das linhas de grupo e de aviso):
+// a caixinha de seleção (M-572, a 1ª; antes, no lugar dela, a lixeira, a última),
 // Plataforma, Conta, Catálogo ML, Equipe, [Kit, Comissão e os pares
-// marg/frete — só ADM, M-10], as anotações (a Margem mínima só ADM, M-85) e a
-// lixeira. (Tipo ML saiu na M-53.) Menos as que o Layout esconde (M-51).
+// marg/frete — só ADM, M-10] e as anotações (a Margem mínima só ADM, M-85).
+// (Tipo ML saiu na M-53.) Menos as que o Layout esconde (M-51).
 const colunasContas = computed(() =>
-  2
+  1
+  + 2
   + (mostraColunaConta('catalogo') ? 1 : 0)
   + (mostraColunaConta('equipe') ? 1 : 0)
   + (isAdmin.value
     ? (mostraColunaConta('kit') ? 1 : 0) + (mostraColunaConta('comissao') ? 1 : 0) + nTiposAba.value * 2
     : 0)
-  + camposAnotacao.value.length - (mostraColunaConta('obs') ? 0 : 1)
-  + 1,
+  + camposAnotacao.value.length - (mostraColunaConta('obs') ? 0 : 1),
 )
 
 // SSH-style contas filters
@@ -2419,22 +2424,60 @@ async function _patchMargemCatalogo(filha: Account, field: string, raw: string) 
   }
 }
 
-// Conta ML com par (M-53): uma confirmação só; o servidor exclui o Clássico e o
-// Premium (e os catálogos deles).
-async function deleteAccount(a: Account) {
-  const par = parDe(a)
-  const linhas = par ? [par.classico, par.premium] : [a]
-  const avisoPar = par ? '\n\nSaem o Clássico e o Premium desta conta (as duas colunas da tela Vendas).' : ''
-  const avisoCatalogo = linhas.some(catalogoAtivo) ? '\n\nO Catálogo ML desta conta também sai.' : ''
-  if (!confirm(`Excluir conta "${par ? a.name : nomeComTipo(a)}"?${avisoPar}${avisoCatalogo}`)) return
-  try {
-    await api(`/api/pricing/accounts/${a.id}`, { method: 'DELETE' })
-    const ids = new Set(linhas.map((x) => x.id))
-    accounts.value = accounts.value.filter((x) => !ids.has(x.id) && !(x.conta_base_id && ids.has(x.conta_base_id)))
-  } catch (e: any) {
-    accountsErr.value = e?.data?.detail?.code ?? 'delete_failed'
-  }
+// =========================================================== excluir várias (M-572)
+// M-572 (Harry 07/12/2026, pedido do dono; regra 18 do PADRAO-ESTETICO, a peça da M-550:
+// composables/useSelecaoLote.ts e components/SelecaoLote*.vue): saiu a coluna Ações (a lixeira de
+// cada linha, com o confirm). Cada conta tem a caixinha na 1ª coluna (só marca; editar continua na
+// célula); à direita da barra, Selecionar todos | lixeira | "37 contas · 0 selecionadas" ×. O
+// contador é o "N conta(s)" de antes: as contas da tela com a busca e os filtros de agora.
+// A lixeira abre a janela "Excluir selecionadas" com a plataforma e a conta de cada marcada e os
+// avisos de hoje (no ML, saem o Clássico e o Premium e, se ligado, o Catálogo ML); sem detalhe do
+// servidor, o Excluir liga logo. Vai 1 id por linha, o da lixeira de hoje (na ML, o do Clássico,
+// nunca os 2 do par) para a rota de lote, que confere CADA conta como o DELETE de hoje (excluir
+// Contas, a cerca de equipe, os mesmos efeitos). Recusada continua marcada, com o motivo.
+// Sem guardar entre páginas: a busca, os filtros e a troca de Celular/Eletro/Mala limpam a
+// seleção (nunca exclui conta escondida). Caixinhas, Selecionar todos e lixeira pela permissão de
+// excluir Contas (sem ela, desligados com a dica); o + Incluir, pela de editar. Ninguém ganha nem
+// perde acesso: o servidor decide como antes.
+const SEM_PERMISSAO_EXCLUIR_CONTAS = 'Sem a permissão de excluir Contas'
+const SEM_PERMISSAO_INCLUIR_CONTAS = 'Sem a permissão de editar Contas'
+
+// "ML forpaper", "Amazon kfa", "ML Premium nexus" (conta do ML sem par: o tipo, como na coluna).
+function nomeDaContaNaSelecao(a: Account): string {
+  return [platformLabel(a.platform), tipoDaContaSolta(a), (a.name || '').trim()].filter(Boolean).join(' ')
 }
+
+// A linha da janela "Excluir selecionadas": plataforma e conta, com os avisos de hoje.
+function linhaDaJanelaExcluir(a: Account): string {
+  const par = parDe(a)
+  const catalogo = (par ? [par.classico, par.premium] : [a]).some(catalogoAtivo)
+  const nome = nomeDaContaNaSelecao(a)
+  if (par) return `${nome}: saem o Clássico e o Premium${catalogo ? ' e o Catálogo ML' : ''}`
+  return catalogo ? `${nome}: sai também o Catálogo ML` : nome
+}
+
+// As contas da tela (a busca e os filtros de agora) na ordem das linhas (por plataforma, A–Z): a
+// janela lista as marcadas nessa ordem. São as mesmas do contador de antes (accountsFiltered).
+const contasNaOrdemDaTela = computed(() => accountsGrouped.value.flatMap((g) => g.rows))
+
+const selecaoContas = useSelecaoLote<Account>({
+  itens: contasNaOrdemDaTela,
+  idDe: (a) => a.id,
+  nomeDe: nomeDaContaNaSelecao,
+  singular: 'conta',
+  plural: 'contas',
+  genero: 'a',
+  // A busca, os 3 filtros (Plataforma, Contas, Equipes), Celular/Eletro/Mala e a sub-aba.
+  limparAo: [contasSearch, contasPlataformasDesmarcadas, contasNomesDesmarcados, contasEquipesDesmarcadas, department, tab],
+  excluir: {
+    pode: canDeleteContas,
+    dica: SEM_PERMISSAO_EXCLUIR_CONTAS,
+    lista: false, // a janela tem a lista própria (com os avisos do ML), no slot
+    lote: rotaDeLote<Account>({ api, url: '/api/pricing/accounts/excluir-varios', idDe: (a) => a.id }).lote,
+  },
+  // Relê a lista: as que saíram somem (com o Premium e os catálogos); as recusadas seguem marcadas.
+  aoTerminar: () => loadAccounts(),
+})
 
 async function autoMatchAccounts() {
   try {
@@ -2629,6 +2672,7 @@ const newAcc = reactive({ name: '', platform: 'mercadolivre', kit_number: 1, com
 const addingAcc = ref(false)
 
 function openAddAcc() {
+  if (!canEditContas.value) return
   newAcc.name = ''
   newAcc.platform = 'mercadolivre'
   newAcc.kit_number = 1
@@ -6431,7 +6475,10 @@ watch(department, async () => {
       <!-- Barra (M-51, 25/11/2026; saíram o título da categoria e a frase de
            baixo): no estilo da barra da Tabela de Preços, tudo com
            28px (h-7). Buscar | Plataforma ▾ | Contas ▾ | Equipes ▾ | Layout ▾ |
-           Excel (M-104: Layout logo antes do Excel) … e à direita N conta(s), Vincular Integrações e + Adicionar Conta. -->
+           Excel (M-104: Layout logo antes do Excel) … e à direita N conta(s), Vincular Integrações e + Adicionar Conta.
+           M-572 (07/12/2026, regra 18, a peça da M-550): … Excel | Vincular Integrações | + Incluir
+           (branco, no lugar do + Adicionar Conta; a mesma linha nova) e, à direita, Selecionar todos |
+           lixeira | "37 contas · 0 selecionadas" × (o contador da peça no lugar do "N conta(s)"). -->
       <div class="flex flex-wrap items-center gap-2" data-barra-contas>
         <div class="relative flex-1 min-w-[200px] max-w-sm">
           <Search class="absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
@@ -6645,20 +6692,34 @@ watch(department, async () => {
         <button class="btn btn-sm h-7 py-0" :disabled="!accountsFiltered.length" data-acao="excel-contas" @click="exportarExcelContas">
           <Download class="h-4 w-4 mr-1" /> Excel
         </button>
-        <span class="ml-auto text-xs text-muted-foreground">
-          {{ accountsFiltered.length }} conta(s)
-        </span>
         <button v-if="canEditContas" class="btn btn-sm h-7 py-0" @click="autoMatchAccounts">
           <Link2 class="h-4 w-4 mr-1" /> Vincular Integrações
         </button>
-        <button v-if="canEditContas" class="btn btn-sm h-7 py-0 btn-primary" :disabled="showAddAcc" @click="openAddAcc">
-          <Plus class="h-4 w-4 mr-1" /> Adicionar Conta
+        <button
+          type="button"
+          class="btn btn-sm h-7 py-0"
+          :disabled="!canEditContas || showAddAcc"
+          :title="canEditContas ? undefined : SEM_PERMISSAO_INCLUIR_CONTAS"
+          data-acao="incluir-conta"
+          @click="openAddAcc"
+        >
+          <Plus class="h-4 w-4 mr-1" /> Incluir
         </button>
+        <SelecaoLoteBarra :selecao="selecaoContas">
+          <!-- A janela "Excluir selecionadas": plataforma e conta de cada marcada, com os avisos de hoje. -->
+          <template #janela="{ itens }">
+            <ul class="max-h-48 overflow-y-auto list-disc pl-4 text-xs space-y-0.5" data-lista-contas-excluir>
+              <li v-for="a in itens" :key="a.id">{{ linhaDaJanelaExcluir(a) }}</li>
+            </ul>
+          </template>
+        </SelecaoLoteBarra>
       </div>
 
       <div v-if="accountsErr" class="rounded border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm text-destructive flex items-center gap-2">
         <AlertCircle class="h-4 w-4" /> {{ accountsErr }}
       </div>
+      <!-- M-572: o fim da lixeira das marcadas: "2 excluídas" e as recusadas com o motivo. -->
+      <SelecaoLoteResultado :selecao="selecaoContas" />
 
       <!-- M-217 (01/12/2026): no visual da sub-aba Tabela de Preços (M-198):
            moldura fina com raio de 4px (rounded), cabeçalho branco, nenhuma
@@ -6681,10 +6742,14 @@ watch(department, async () => {
                  linhas): sticky com fundo opaco. A Plataforma tem 100px fixos e
                  a Conta encosta nela (left-[100px]). M-217: sem linhas verticais
                  (saíram as bordas das células e os before:/after: das fixas); o
-                 cabeçalho fica sem borda, como na Tabela de Preços. -->
+                 cabeçalho fica sem borda, como na Tabela de Preços.
+                 M-572 (07/12/2026): a 1ª coluna é a da caixinha de seleção (32px, sem
+                 título, fixa também); a Plataforma encosta nela (left-[32px]) e a
+                 Conta na Plataforma (left-[132px]). Saiu a última, a da lixeira. -->
             <tr>
-              <th class="sticky left-0 z-[1] bg-background text-left px-2 py-2 text-[11px] font-semibold leading-[14px] w-[100px] min-w-[100px] max-w-[100px]" data-coluna-fixa="plataforma">Plataforma</th>
-              <th class="sticky left-[100px] z-[1] bg-background text-left px-2 py-2 text-[11px] font-semibold leading-[14px] min-w-[120px]" data-coluna-fixa="conta">Conta</th>
+              <th class="sticky left-0 z-[1] bg-background text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-[32px] min-w-[32px] max-w-[32px]" aria-label="Seleção" data-coluna-fixa="selecao" data-coluna="selecao"></th>
+              <th class="sticky left-[32px] z-[1] bg-background text-left px-2 py-2 text-[11px] font-semibold leading-[14px] w-[100px] min-w-[100px] max-w-[100px]" data-coluna-fixa="plataforma">Plataforma</th>
+              <th class="sticky left-[132px] z-[1] bg-background text-left px-2 py-2 text-[11px] font-semibold leading-[14px] min-w-[120px]" data-coluna-fixa="conta">Conta</th>
               <!-- Catálogo ML, Equipe, Kit, Comissão e Obs: escondidos pelo
                    Layout ▾ (M-51). Desconto e Custo total ficam sempre. M-477
                    (04/12/2026): as colunas na ordem da pessoa (colunasContasNaTela),
@@ -6733,7 +6798,6 @@ watch(department, async () => {
               ><template v-if="f.cabecalho"><span v-for="parte in f.cabecalho" :key="parte" class="block">{{ parte }}</span></template><template v-else>{{ f.label }}</template></th>
               </template>
               </template>
-              <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-16"></th>
             </tr>
           </thead>
           <tbody>
@@ -6752,22 +6816,34 @@ watch(department, async () => {
                  e Premium, sem escolher tipo (M-53). -->
             <tr v-if="showAddAcc" class="border-t bg-blue-50/40 dark:bg-blue-900/10">
               <!-- M-93: as duas fixas têm fundo opaco com a mesma cor da linha por cima.
-                   M-217: sem linhas verticais; só o traço de cima da linha. -->
-              <td class="sticky left-0 z-[1] bg-background [background-image:linear-gradient(rgb(239_246_255/0.4),rgb(239_246_255/0.4))] dark:[background-image:linear-gradient(rgb(30_58_138/0.1),rgb(30_58_138/0.1))] px-1 py-1 w-[100px] min-w-[100px] max-w-[100px]" data-coluna-fixa="plataforma">
+                   M-217: sem linhas verticais; só o traço de cima da linha.
+                   M-572: a caixinha fica vazia (a conta ainda não existe); o ✓ e o × saíram
+                   da coluna da lixeira (que saiu) e ficam ao lado do nome da conta. -->
+              <td class="sticky left-0 z-[1] bg-background [background-image:linear-gradient(rgb(239_246_255/0.4),rgb(239_246_255/0.4))] dark:[background-image:linear-gradient(rgb(30_58_138/0.1),rgb(30_58_138/0.1))] px-2 py-1 w-[32px] min-w-[32px] max-w-[32px]" data-coluna-fixa="selecao" data-coluna="selecao"></td>
+              <td class="sticky left-[32px] z-[1] bg-background [background-image:linear-gradient(rgb(239_246_255/0.4),rgb(239_246_255/0.4))] dark:[background-image:linear-gradient(rgb(30_58_138/0.1),rgb(30_58_138/0.1))] px-1 py-1 w-[100px] min-w-[100px] max-w-[100px]" data-coluna-fixa="plataforma">
                 <select v-model="newAcc.platform" class="w-full text-xs border rounded px-1 py-1 bg-background">
                   <option v-for="p in PLATFORMS" :key="p.value" :value="p.value">{{ p.label }}</option>
                 </select>
               </td>
-              <td class="sticky left-[100px] z-[1] bg-background [background-image:linear-gradient(rgb(239_246_255/0.4),rgb(239_246_255/0.4))] dark:[background-image:linear-gradient(rgb(30_58_138/0.1),rgb(30_58_138/0.1))] px-1 py-1" data-coluna-fixa="conta">
-                <input
-                  id="new-acc-name"
-                  v-model="newAcc.name"
-                  type="text"
-                  placeholder="Conta"
-                  class="w-full text-xs border rounded px-1.5 py-1 bg-background"
-                  @keydown.enter="submitNewAcc"
-                  @keydown.escape="showAddAcc = false"
-                />
+              <td class="sticky left-[132px] z-[1] bg-background [background-image:linear-gradient(rgb(239_246_255/0.4),rgb(239_246_255/0.4))] dark:[background-image:linear-gradient(rgb(30_58_138/0.1),rgb(30_58_138/0.1))] px-1 py-1" data-coluna-fixa="conta">
+                <div class="flex items-center gap-0.5">
+                  <input
+                    id="new-acc-name"
+                    v-model="newAcc.name"
+                    type="text"
+                    placeholder="Conta"
+                    class="min-w-0 flex-1 text-xs border rounded px-1.5 py-1 bg-background"
+                    @keydown.enter="submitNewAcc"
+                    @keydown.escape="showAddAcc = false"
+                  />
+                  <button class="shrink-0 p-1 text-emerald-600 hover:bg-emerald-50 rounded" title="Criar a conta" data-acao="criar-conta" :disabled="addingAcc" @click="submitNewAcc">
+                    <Loader2 v-if="addingAcc" class="h-3 w-3 animate-spin" />
+                    <Check v-else class="h-3 w-3" />
+                  </button>
+                  <button class="shrink-0 p-1 text-destructive hover:bg-destructive/10 rounded" title="Desistir" data-acao="desistir-conta" @click="showAddAcc = false">
+                    <X class="h-3 w-3" />
+                  </button>
+                </div>
               </td>
               <template v-for="col in colunasContasNaTela" :key="col.chave">
               <td v-if="col.chave === 'kit'" class="px-1 py-1">
@@ -6803,17 +6879,6 @@ watch(department, async () => {
               <!-- As outras (Catálogo ML, Equipe e as anotações): definidas depois, na linha criada. -->
               <td v-else class="text-center text-xs text-muted-foreground">—</td>
               </template>
-              <td class="px-1 py-1 text-center">
-                <div class="flex gap-0.5 justify-center">
-                  <button class="p-1 text-emerald-600 hover:bg-emerald-50 rounded" :disabled="addingAcc" @click="submitNewAcc">
-                    <Loader2 v-if="addingAcc" class="h-3 w-3 animate-spin" />
-                    <Check v-else class="h-3 w-3" />
-                  </button>
-                  <button class="p-1 text-destructive hover:bg-destructive/10 rounded" @click="showAddAcc = false">
-                    <X class="h-3 w-3" />
-                  </button>
-                </div>
-              </td>
             </tr>
 
             <!-- data rows grouped by platform: a ordem vem de accountsGrouped
@@ -6823,13 +6888,18 @@ watch(department, async () => {
             <template v-for="group in accountsGrouped" :key="group.platform">
               <template v-for="acc in group.rows" :key="acc.id">
               <tr class="group/linha border-t">
+              <!-- M-572: a caixinha de seleção (1ª coluna, fixa; só marca: não edita nem abre
+                   nada). Na ML, uma por conta (a linha do Clássico, que vale pelo par). -->
+              <td class="sticky left-0 z-[1] bg-background px-2 py-1 text-center w-[32px] min-w-[32px] max-w-[32px]" data-coluna-fixa="selecao" data-coluna="selecao" @click.stop>
+                <SelecaoLoteCaixa :selecao="selecaoContas" :item="acc" />
+              </td>
               <!-- plataforma (M-52: primeira coluna, à esquerda). Conta ML com
                    Clássico e Premium não troca de plataforma por aqui; conta ML
                    sem par (só um tipo) mostra o tipo ao lado de "ML". -->
               <!-- M-93: fixa à esquerda (sticky, 100px); fundo opaco — o verde de
                    "gravado" é o opaco equivalente e o realce da linha vem por cima. -->
               <td
-                class="px-2 py-1.5 text-xs text-left whitespace-nowrap sticky left-0 z-[1] w-[100px] min-w-[100px] max-w-[100px]"
+                class="px-2 py-1.5 text-xs text-left whitespace-nowrap sticky left-[32px] z-[1] w-[100px] min-w-[100px] max-w-[100px]"
                 :class="[
                   isFlashed(acc.id, 'platform') ? 'bg-emerald-50 dark:bg-emerald-950' : 'bg-background',
                   {
@@ -6866,12 +6936,13 @@ watch(department, async () => {
                 >{{ erroPlataforma?.mensagem }}</p>
               </td>
               <!-- conta (o nome, como está cadastrado; M-52: segunda coluna).
-                   M-93: fixa à esquerda, encostada na Plataforma (left-[100px]). A
+                   M-93: fixa à esquerda, encostada na Plataforma (left-[100px]; M-572: left-[132px],
+                   depois da caixinha). A
                    janela de Slots sai daqui de dentro: com ela aberta a célula sobe
                    (z-[9], abaixo do cabeçalho) para a janela não ficar por baixo
                    das colunas fixas das linhas de baixo. -->
               <td
-                class="px-2 py-1.5 text-xs text-left sticky left-[100px]"
+                class="px-2 py-1.5 text-xs text-left sticky left-[132px]"
                 :class="[
                   slotPopoverAccountId === acc.id ? 'z-[9]' : 'z-[1]',
                   isFlashed(acc.id, 'name') ? 'bg-emerald-50 dark:bg-emerald-950' : 'bg-background',
@@ -7642,17 +7713,6 @@ watch(department, async () => {
               </template>
               </template>
               </template>
-              <!-- actions -->
-              <td class="px-1 py-1 text-center">
-                <button
-                  v-if="canDeleteContas"
-                  class="p-1 text-destructive hover:bg-destructive/10 rounded"
-                  :title="`Excluir ${acc.name}`"
-                  @click="deleteAccount(acc)"
-                >
-                  <Trash2 class="h-3 w-3" />
-                </button>
-              </td>
               </tr>
               </template>
             </template>

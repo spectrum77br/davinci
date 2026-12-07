@@ -4,7 +4,8 @@
 // - M-53: Clássico e Premium da mesma conta ML (mesmo par_id) viram UMA linha
 //   (a do Clássico), sem a coluna Tipo ML; Comissão "14% · 19%" com a janela
 //   do ADM (PUT /comissao-ml em frações); contadores contam a conta uma vez;
-//   excluir com uma confirmação; conta ML nova sem comissão no corpo;
+//   excluir com uma confirmação (M-572: pela lixeira da barra, a linha da janela
+//   avisa que saem o Clássico e o Premium); conta ML nova sem comissão no corpo;
 // - M-54: Catálogo ML "Ativo"/"Inativo" com a janela da conta (Catálogo ativo
 //   + Margens do ADM), gravando pelo id do Clássico.
 // Executa as funções reais da página e confere o template.
@@ -345,26 +346,39 @@ async function catalogo() {
   console.log('pricing contas ML par: catálogo ok')
 }
 
-// ---------- 4) excluir o par (uma confirmação) e criar conta ML
+// ---------- 4) excluir o par e criar conta ML
+// M-572 (07/12/2026): a lixeira de cada linha (com o confirm) saiu; o par sai
+// pelas caixinhas e pela lixeira da barra, com a janela da peça comum. Aqui, a
+// linha dessa janela (o aviso de hoje); o envio de 1 id só (o do Clássico) e a
+// lista relida, com a tela montada, em pricing-contas-selecao-m572.cjs.
 async function excluirECriar() {
   const fpCat2 = { ...fpCat }
-  const confirmados = []
-  const confirm = (t) => { confirmados.push(t); return true }
   const accountsErr = ref(null)
-  const h = new Function('accounts', 'api', 'confirm', 'accountsErr', 'nomeComTipo', js([
+  const h = new Function('accounts', 'platformLabel', 'rotuloTipo', js([
     funcao('ehCatalogo'), funcao('ordemTipo'),
     computado('linhasPorPar'), funcao('parDe'),
     computado('catalogoPorBase'), funcao('catalogoAtivo'),
-    funcao('deleteAccount'),
-    'return { deleteAccount }',
-  ].join('\n')))(accounts, api, confirm, accountsErr, (a) => `${a.name} ${a.listing_type}`)
-  accounts.value = [fpC, fpP, fpCat2, kfa]
-  respostas = [{}]
-  await h.deleteAccount(fpC)
-  assert.equal(confirmados.length, 1, 'uma confirmação só')
-  assert.match(confirmados[0], /^Excluir conta "forpaper"\?[\s\S]*Saem o Clássico e o Premium[\s\S]*O Catálogo ML desta conta também sai\./)
-  assert.deepEqual(pedidos.pop(), ['/api/pricing/accounts/fpC', 'DELETE', undefined])
-  assert.deepEqual(accounts.value.map((a) => a.id), ['kfa'], 'saem as duas linhas e o catálogo')
+    funcao('tipoDaContaSolta'), funcao('nomeDaContaNaSelecao'), funcao('linhaDaJanelaExcluir'),
+    'return { nomeDaContaNaSelecao, linhaDaJanelaExcluir }',
+  ].join('\n')))(accounts, platformLabel, rotuloTipo)
+  accounts.value = [fpC, fpP, fpCat2, kfa, nexus]
+  assert.equal(h.nomeDaContaNaSelecao(fpC), 'ML forpaper')
+  assert.equal(h.linhaDaJanelaExcluir(fpC), 'ML forpaper: saem o Clássico e o Premium e o Catálogo ML',
+    'uma linha para o par, com o catálogo ligado')
+  assert.equal(h.linhaDaJanelaExcluir(kfa), 'Amazon kfa', 'fora do ML, só plataforma e conta')
+  assert.equal(h.linhaDaJanelaExcluir(nexus), 'ML Premium nexus', 'ML sem par: o tipo, como na coluna Plataforma')
+  // Catálogo ligado só no Premium do par: o aviso sai igual.
+  accounts.value = [fpC, fpP, { ...fpCat2, conta_base_id: 'fpP' }, kfa]
+  assert.match(h.linhaDaJanelaExcluir(fpC), /e o Catálogo ML$/)
+  // Sem catálogo: só o par.
+  accounts.value = [fpC, fpP, kfa]
+  assert.equal(h.linhaDaJanelaExcluir(fpC), 'ML forpaper: saem o Clássico e o Premium')
+  // Conta solta com catálogo.
+  accounts.value = [nexus, { ...fpCat2, conta_base_id: 'nexus' }]
+  assert.equal(h.linhaDaJanelaExcluir(nexus), 'ML Premium nexus: sai também o Catálogo ML')
+  // A função de excluir uma por uma (com o confirm) não existe mais.
+  assert.ok(!source.statements.some((s) => ts.isFunctionDeclaration(s) && s.name?.text === 'deleteAccount'))
+  accounts.value = [kfa]
 
   // Conta ML nova: sem comissão no corpo (o servidor usa a da categoria) e a
   // lista é relida para trazer o Premium.
@@ -596,11 +610,12 @@ function template() {
   const ordem = ['data-coluna-plataforma', '<!-- conta (o nome', 'data-coluna-catalogo', 'data-coluna-equipe']
     .map((t) => linha.indexOf(t))
   assert.ok(ordem.every((i, k) => i > 0 && (k === 0 || i > ordem[k - 1])), `células na ordem do cabeçalho: ${ordem}`)
-  assert.match(linha, /<td\s+class="px-2 py-1\.5 text-xs text-left whitespace-nowrap sticky left-0 [^"]*"[\s\S]*?data-coluna-plataforma/)
+  // M-572: a caixinha de seleção vem antes; a Plataforma encosta nela (32px).
+  assert.match(linha, /<td\s+class="px-2 py-1\.5 text-xs text-left whitespace-nowrap sticky left-\[32px\] [^"]*"[\s\S]*?data-coluna-plataforma/)
   assert.match(linha, /data-tipo-conta-solta>\{\{ tipoDaContaSolta\(acc\) \}\}/)
   assert.ok(!contas.includes('definirTipoMl') && !contas.includes('rotuloTipoMl'))
   // T5: a troca de plataforma usa a lista sem ML; o erro do servidor no campo.
-  const celPlat = linha.slice(linha.indexOf('<td\n                class="px-2 py-1.5 text-xs text-left whitespace-nowrap sticky left-0'), linha.indexOf('<!-- conta (o nome'))
+  const celPlat = linha.slice(linha.indexOf('<td\n                class="px-2 py-1.5 text-xs text-left whitespace-nowrap sticky left-[32px]'), linha.indexOf('<!-- conta (o nome'))
   assert.ok(celPlat.length > 200, 'célula da Plataforma')
   assert.ok(celPlat.includes('<option v-for="p in plataformasDaTroca(acc)" :key="p.value" :value="p.value">{{ p.label }}</option>'))
   assert.match(celPlat, /v-if="erroPlataforma\?\.id === acc\.id"[\s\S]*?role="alert"[\s\S]*?data-erro-plataforma\s*>\{\{ erroPlataforma\?\.mensagem \}\}<\/p>/)
