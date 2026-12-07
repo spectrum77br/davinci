@@ -174,6 +174,48 @@ def test_usage_lists_the_kits_with_line_and_category_for_the_recognized_composic
     ]
 
 
+def test_usage_with_excluidos_also_counts_inactive_and_deleted_products(erp):
+    """M-551 (06/12/2026): DaVinci's delete (one or many) of a category, a tag or a Composição also
+    counts the products in Excluídos ("com_excluidos"); inactive products were always counted. The
+    keys of before stay the same (without the deleted ones)."""
+    from test_product_details import batch_items
+
+    celular = save(erp, "Celular Teste M551")
+    for sku in ("t551a.sp", "t551b.sp", "t551c.pi", "a551.sp", "a551.pi"):
+        run(erp, "product.create", {"sku": sku, "name": sku})
+    kit(erp, "t551c.pi+a551.pi")
+    run(
+        erp,
+        "category.assign",
+        {
+            "items": [
+                {"sku": "t551a.sp", "category_id": celular, "version": 0},
+                {"sku": "t551b.sp", "category_id": celular, "version": 0},
+                {"sku": "t551c.pi+a551.pi", "category_id": celular, "version": 0},
+            ]
+        },
+    )
+    run(erp, "product.batch", {"items": batch_items(erp, "t551a.sp"), "status": "inactive"})
+    run(erp, "product.delete", {"items": batch_items(erp, "t551b.sp")})
+    run(erp, "product.delete", {"items": batch_items(erp, "t551c.pi+a551.pi")})
+    with erp.connection() as db:
+        hoje = categories.usage(db, [".sp", ".pi"], kits=True)
+        tudo = categories.usage(db, [".sp", ".pi"], kits=True, excluidos=True)
+    # Without `excluidos`: as before (the inactive one counts, the deleted ones do not).
+    assert "com_excluidos" not in hoje
+    assert hoje["categories"].get("Celular Teste M551") == 1
+    assert not any(k["sku"] == "t551c.pi+a551.pi" for k in hoje["kits"])
+    # The same keys come back unchanged next to "com_excluidos".
+    assert {k: v for k, v in tudo.items() if k != "com_excluidos"} == hoje
+    todos = tudo["com_excluidos"]
+    assert todos["products"] == hoje["products"] + 2
+    assert todos["categories"]["Celular Teste M551"] == 3
+    assert todos["tags"][".sp"] == hoje["tags"][".sp"] + 1
+    assert todos["tags"][".pi"] == hoje["tags"][".pi"] + 1
+    kit_excluido = {"sku": "t551c.pi+a551.pi", "pricing_id": None, "category": "Celular Teste M551"}
+    assert kit_excluido in todos["kits"]
+
+
 def test_usage_route_answers_davinci_behind_the_gate_read_only(tmp_path, monkeypatch):
     """DaVinci's API calls http://erp:8765 inside davinci_net as a plain user: a read is allowed,
     the same headers never post."""
@@ -190,6 +232,17 @@ def test_usage_route_answers_davinci_behind_the_gate_read_only(tmp_path, monkeyp
         reply = c.get("/api/erp-local/catalog/usage", params={"tag": ".sp"}, headers=who)
         assert reply.status_code == 200, reply.text
         assert reply.json() == {
+            "products": 3,
+            "categories": {},
+            "without_category": 3,
+            "tags": {".sp": 0},
+        }
+        # M-551: `excluidos=1` brings the same counts over every product, Excluídos too.
+        reply = c.get(
+            "/api/erp-local/catalog/usage", params={"tag": ".sp", "excluidos": "true"}, headers=who
+        )
+        assert reply.status_code == 200, reply.text
+        assert reply.json()["com_excluidos"] == {
             "products": 3,
             "categories": {},
             "without_category": 3,

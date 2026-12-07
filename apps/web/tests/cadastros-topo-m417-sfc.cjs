@@ -68,6 +68,9 @@ async function topo(rel, tag, estado) {
   for (const n of ['Search', 'RefreshCw', 'Plus', 'Lock', 'SlidersHorizontal', 'UserCheck', 'RotateCcw', 'FilePlus2', 'ChevronDown', 'CheckCircle2', 'ShieldAlert', 'Loader2']) app.component(n, { render: () => Vue.h('svg') })
   for (const n of ['PopoverRoot', 'PopoverTrigger', 'NfseDica']) app.component(n, { setup: (_, { slots: s }) => () => s.default?.() })
   for (const n of ['PopoverPortal']) app.component(n, { render: () => null })
+  // M-569: a peça de seleção (Selecionar todos | lixeira | contador) tem teste próprio
+  // (selecao-lote.cjs e companies-lote-m569.cjs); aqui só o lugar dela na barra.
+  app.component('SelecaoLoteBarra', { props: ['selecao'], render: () => Vue.h('div', { 'data-selecao': '' }, 'Selecionar todos') })
   return (await renderToString(app)).replace(/<!--[\s\S]*?-->/g, '')
 }
 const texto = (h) => h.replace(/<option[\s\S]*?<\/option>/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
@@ -186,9 +189,11 @@ const marca = (lista, qual) => lista.map((n) => (n === qual ? `*${n}` : n))
     const h = await ver()
     umTitulo(h, 'Empresas')
     assert.equal(fileiras(h).length, 1, 'uma fileira: barra em 177,5 e tabela em 218,5')
-    ordem(barra(h), ['Buscar empresa, conta ou CNPJ', 'placeholder="UF"', 'todos marketplaces', 'todos responsáveis', 'todas contabilidades', '> Bloquear', '> Atualizar', '> Nova empresa'], 'Empresas')
+    // M-569: "+ Incluir" (branco) no lugar do "Nova empresa" e, à direita, a peça de seleção.
+    ordem(barra(h), ['Buscar empresa, conta ou CNPJ', 'placeholder="UF"', 'todos marketplaces', 'todos responsáveis', 'todas contabilidades', '> Bloquear', '> Atualizar', '> Incluir', 'data-selecao'], 'Empresas')
+    assert.doesNotMatch(h, /Nova empresa/)
     est.canEdit = false
-    assert.doesNotMatch(await ver(), /Nova empresa/, 'Nova empresa só de quem pode')
+    assert.doesNotMatch(await ver(), /> Incluir/, '+ Incluir só de quem pode')
     token.value = null
     trancada(await ver())
 

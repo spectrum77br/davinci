@@ -180,7 +180,9 @@ function fileiras(h) {
 
   // ─────────────── 4) as 12 telas
   const PAGINAS = {
-    'pages/cadastro-produtos.vue': { novo: 'isAdmin', barra: ['layout', 'excel', 'atualizar', 'novo-cadastro'], moldura: 'max-w-3xl' },
+    // M-551: nas seis sub-abas de produtos, + Incluir (branco) e a peça da M-550 à direita; na
+    // Categoria de venda, o + Novo cadastro de antes.
+    'pages/cadastro-produtos.vue': { novo: 'isAdmin', lote551: true, barra: ['layout', 'excel', 'atualizar', 'incluir', 'novo-cadastro'], moldura: 'max-w-3xl' },
     'pages/cadastros/lojas.vue': { novo: 'canEdit', barra: ['busca', 'atualizar', 'novo-cadastro', 'contador'], moldura: null },
     // M-552: + Incluir (branco) no lugar do + Novo cadastro e a peça da M-550 à direita.
     'pages/cadastro-centro-custo.vue': { novo: 'isAdmin', lote552: true, barra: ['atualizar', 'incluir'], moldura: 'max-w-3xl' },
@@ -200,7 +202,7 @@ function fileiras(h) {
     assert.equal(subabas.length, 12, '12 sub-abas')
     assert.deepEqual([...subabas].sort(), [...doPedido].sort(), 'as 14 menos Marcas e Redes sociais')
   }
-  for (const [rel, { novo, incluir, lote552, barra, moldura }] of Object.entries(PAGINAS)) {
+  for (const [rel, { novo, incluir, lote551, lote552, barra, moldura }] of Object.entries(PAGINAS)) {
     const fonte = ler(rel)
     const { descriptor } = parse(fonte)
     const t = descriptor.template.content
@@ -219,14 +221,25 @@ function fileiras(h) {
       assert.match(btn, /class="btn btn-sm (btn-primary )?h-7 py-0"/, `${rel}: botão de 28px (12px/500): ${btn}`)
     }
     assert.match(b, /class="btn btn-sm btn-primary h-7 py-0"[^>]*data-acao="atualizar"[^>]*>\s*<RefreshCw class="size-4 mr-1"[^>]*\/> Atualizar/, `${rel}: Atualizar cheio, com o símbolo de hoje`)
-    if (lote552) {
-      // M-552: "+ Incluir" branco, à vista de todos (para quem não é administrador, desligado com a
-      // dica); saiu o + Novo cadastro; à direita, a barra da peça da M-550, terminando na borda da
-      // tabela (48rem).
-      assert.match(b, /<button\s+type="button"\s+class="btn btn-sm h-7 py-0"\s+:disabled="!isAdmin"\s+:title="isAdmin \? undefined : 'Só administrador'"\s+data-acao="incluir"[^>]*>\s*<Plus class="size-4 mr-1" \/> Incluir/, `${rel}: + Incluir`)
-      assert.doesNotMatch(b, /novo-cadastro|Novo cadastro/, `${rel}: saiu o + Novo cadastro`)
-      const direita = b.indexOf('<SelecaoLoteBarra :selecao="selecao" class="mr-[max(0px,calc(100%_-_48rem))]">')
-      assert.ok(direita > b.indexOf('data-acao="incluir"'), `${rel}: a seleção à direita, depois dos botões`)
+    if (lote551 || lote552) {
+      let direita
+      if (lote552) {
+        // M-552: "+ Incluir" branco, à vista de todos (para quem não é administrador, desligado com a
+        // dica); saiu o + Novo cadastro; à direita, a barra da peça da M-550, terminando na borda da
+        // tabela (48rem).
+        assert.match(b, /<button\s+type="button"\s+class="btn btn-sm h-7 py-0"\s+:disabled="!isAdmin"\s+:title="isAdmin \? undefined : 'Só administrador'"\s+data-acao="incluir"[^>]*>\s*<Plus class="size-4 mr-1" \/> Incluir/, `${rel}: + Incluir`)
+        assert.doesNotMatch(b, /novo-cadastro|Novo cadastro/, `${rel}: saiu o + Novo cadastro`)
+        direita = b.indexOf('<SelecaoLoteBarra :selecao="selecao" class="mr-[max(0px,calc(100%_-_48rem))]">')
+        assert.ok(direita > b.indexOf('data-acao="incluir"'), `${rel}: a seleção à direita, depois dos botões`)
+      } else {
+        // M-551: "+ Incluir" branco nas seis sub-abas de produtos (para quem não é administrador,
+        // desligado com a dica); o + Novo cadastro só na Categoria de venda, de quem pode; à direita,
+        // a barra da peça da M-550, terminando na borda da tabela (48rem).
+        assert.match(b, /<button\s+v-if="abaComLote"\s+type="button"\s+class="btn btn-sm h-7 py-0"\s+:disabled="!isAdmin"[\s\S]{0,120}data-acao="incluir"[^>]*>\s*<Plus class="size-4 mr-1" \/> Incluir/, `${rel}: + Incluir`)
+        assert.match(b, new RegExp(`<button v-else-if="${novo}" class="btn btn-sm btn-primary h-7 py-0" data-acao="novo-cadastro"[^>]*>\\s*<Plus class="size-4 mr-1" \\/> Novo cadastro`), `${rel}: + Novo cadastro só de quem pode`)
+        direita = b.indexOf('<SelecaoLoteBarra v-if="selecao" :selecao="selecao" class="mr-[max(0px,calc(100%_-_48rem))]">')
+        assert.ok(direita > b.indexOf('</PopoverRoot>'), `${rel}: a seleção à direita, depois dos botões`)
+      }
       assert.doesNotMatch(b.slice(0, direita), /btn-ghost|<Button\b|ml-auto|justify-end/, `${rel}: os botões da esquerda`)
     } else if (incluir) {
       // M-543: "+ Incluir" branco (sem btn-primary), só de quem pode; à direita, só o grupo da seleção.

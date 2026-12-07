@@ -60,7 +60,6 @@ type CompanyCertificate = {
 }
 
 const route = useRoute()
-const router = useRouter()
 const { api } = useApi()
 
 // Senha extra da tela Empresas (a mesma do Valuation) — ver pages/companies/index.vue.
@@ -93,7 +92,6 @@ function mudarTexto(k: CampoTexto, v: string | number) {
 }
 
 const canEdit = useCan('empresa', 'edit')
-const canDelete = useCan('empresa', 'delete')
 
 const STORE_STATUSES: StoreStatus[] = ['active', 'inactive', 'closing', 'banned', 'pending', 'under_review']
 
@@ -456,18 +454,6 @@ async function deleteStore(s: StoreOut) {
   }
 }
 
-async function deleteCompany() {
-  if (!company.value) return
-  if (!confirm('Excluir empresa? Contas e vínculos serão removidos em cascade.')) return
-  if (!confirm('Confirmar novamente — ação irreversível.')) return
-  try {
-    await apiE(`/api/companies/${company.value.id}`, { method: 'DELETE' })
-    router.push('/companies')
-  } catch (e: any) {
-    error.value = e?.data?.detail?.code || 'erro'
-  }
-}
-
 // A chave só existe no navegador: carrega depois de montar a página, e de novo
 // quando a pessoa desbloqueia.
 async function carregarTudo() {
@@ -500,9 +486,8 @@ onMounted(() => { if (trava.iniciar()) carregarTudo() })
       </NuxtLink>
       <h1 class="text-2xl font-semibold">{{ company.apelido }}</h1>
       <span class="text-sm text-muted-foreground">{{ company.razao_social }}</span>
-      <Button v-if="canDelete" class="ml-auto" size="sm" variant="ghost" @click="deleteCompany">
-        <Trash2 class="size-4 mr-1" /> excluir
-      </Button>
+      <!-- M-569 (Harry 06/12/2026): saiu o "excluir" daqui; a empresa sai pela lixeira da barra
+           de Cadastros › Empresas (marcar e excluir), com as duas confirmações de antes. -->
     </div>
 
     <div v-if="error" class="text-sm text-red-500">erro: {{ error }}</div>

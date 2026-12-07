@@ -55,8 +55,10 @@ for (const [rel, marca] of Object.entries(TELAS)) {
   assert.match(t, /<thead>/, `${rel}: <thead> sem classe`)
   for (const th of t.match(/<th\b[^>]*>[^<]*/g)) {
     // M-574: em Usuários o Nome continua à esquerda depois da coluna da caixinha (a classe comum
-    // só põe à esquerda a 1ª coluna).
-    const longo = /^<th class="px-3 py-2 whitespace-nowrap text-left">(Tarefa|Observação|Detalhes|Nome)$/.test(th)
+    // só põe à esquerda a 1ª coluna). M-559: em Tarefas a 1ª coluna virou a caixinha de seleção; o
+    // Responsável segue à esquerda com o próprio text-left.
+    const longo = /^<th class="px-3 py-2 whitespace-nowrap text-left">(Tarefa|Observação|Detalhes|Nome)$/.test(th) ||
+      (rel === 'tarefas.vue' && th === '<th class="px-3 py-2 whitespace-nowrap text-left">Responsável')
     assert.doesNotMatch(longo ? th.replace(' text-left', '') : th, /text-(left|right|center)|bg-|uppercase|tracking-|font-(medium|semibold|bold)|text-muted-foreground|text-xs/, `${rel}: ${th}`)
   }
   // O cabeçalho não quebra linha, como hoje: a classe comum põe white-space: normal direto no th

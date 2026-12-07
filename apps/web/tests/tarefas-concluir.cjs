@@ -35,7 +35,8 @@ for (const b of botoes) {
 // cabeçalho segue sem quebrar linha (whitespace-nowrap no próprio th).
 assert.match(tpl, /<td v-if="isAdmin" class="px-3 py-2 whitespace-nowrap">\s*<button/, 'última coluna da tabela, só admin')
 assert.match(tpl, /<th v-if="isAdmin" class="px-3 py-2 whitespace-nowrap">Feita\?<\/th>/)
-assert.match(tpl, /<td :colspan="isAdmin \? 6 : 5"/)
+// M-559 (06/12/2026): a 1ª coluna é a caixinha de seleção (peça da M-550): "nenhuma tarefa" ocupa 7/6.
+assert.match(tpl, /<td :colspan="isAdmin \? 7 : 6"/)
 assert.match(tpl, /<button\s+v-if="isAdmin"\s+type="button"\s+data-concluir/, 'no celular: o botão no canto do cartão, só admin')
 assert.match(tpl, /<span\s+v-else-if="!t\.data_conclusao"[^>]*>pendente<\/span>/, 'quem não é admin continua vendo "pendente"')
 
@@ -45,6 +46,15 @@ const setupSrc = descriptor.scriptSetup.content.replace(/^import[\s\S]*?from\s+'
 const js = ts.transpileModule(setupSrc, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
 }).outputText
+
+// M-559: a peça de seleção de verdade (composables/useSelecaoLote.ts), sem o Nuxt.
+const selecaoLote = (() => {
+  const src = fs.readFileSync(path.resolve(__dirname, '../composables/useSelecaoLote.ts'), 'utf8')
+  const cjs = ts.transpileModule(src, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText
+  const exp = {}
+  new Function('exports', 'require', cjs)(exp, (n) => (n === 'vue' ? Vue : require(n)))
+  return exp
+})()
 
 const EU = 'u-eu'
 const linha = (id, resp, conclusao) => ({
@@ -75,7 +85,8 @@ async function montar({ admin = true, falhar = false, confirma = true, pendentes
     confirm: () => confirma,
     navigator: {}, setTimeout,
     TABS_CONFIGURACOES: [], TABS_USUARIOS: [],
-    Plus: {}, RefreshCw: {}, X: {}, Trash2: {}, Bot: {}, Copy: {}, Check: {}, Loader2: {},
+    Plus: {}, RefreshCw: {}, X: {}, Bot: {}, Copy: {}, Check: {}, Loader2: {},
+    useSelecaoLote: selecaoLote.useSelecaoLote, rotaDeLote: selecaoLote.rotaDeLote,
   }
   const nomes = Object.keys(globais)
   const s = await new AsyncFunction(...nomes, `${js}\nreturn { rows, alternarFeita, marcando, minhasPendentes }`)(

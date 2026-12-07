@@ -3,6 +3,9 @@
 // mentira (as rotas da M-532, /api/origens-fiscais) e o topo de Cadastros de verdade. Só dados FALSOS;
 // nenhuma rede. Teste (d) do pedido: 9 linhas, 0 a 8, e "9 origens" à direita; teste (e): quem não é
 // administrador não vê a sub-aba (nem entra na página: middleware admin).
+// M-553 (06/12/2026): sem a coluna Ações; a caixinha de seleção na frente; "+ Incluir" (branco) no lugar
+// do "Nova origem"; à direita, a peça da M-550 (Selecionar todos | lixeira | "9 origens · 0
+// selecionadas"). Os cliques da seleção e da lixeira: tests/cadastro-origem-fiscal-lote-m553.cjs.
 const assert = require('node:assert/strict')
 const Vue = require('vue')
 const { renderToString } = require('vue/server-renderer')
@@ -25,6 +28,17 @@ new Function('exports', transpile(ler('lib/importacaoFiltros.ts')))(lib)
 const libOrdem = {}
 new Function('exports', transpile(ler('lib/ordemColunas.ts')))(libOrdem)
 const pecaDaOrdem = transpile(ler('composables/useOrdemColunas.ts'))
+// M-553: a peça da M-550 de verdade (o composable e os três componentes).
+const icones = new Proxy({}, { get: (_, icone) => ({ render: () => Vue.h('i', { 'data-icone': String(icone) }) }) })
+const pecaLote = {}
+new Function('exports', 'require', transpile(ler('composables/useSelecaoLote.ts')))(pecaLote, (n) => (n === 'vue' ? Vue : require(n)))
+const COMPONENTES_LOTE = Object.fromEntries(['SelecaoLoteBarra', 'SelecaoLoteCaixa', 'SelecaoLoteResultado'].map((nome) => {
+  const { descriptor } = parse(ler(`components/${nome}.vue`), { filename: `${nome}.vue` })
+  const mod = { exports: {} }
+  const requerer = (n) => ({ vue: Vue, 'lucide-vue-next': icones, '~/composables/useSelecaoLote': pecaLote })[n] ?? require(n)
+  new Function('require', 'module', 'exports', transpile(compileScript(descriptor, { id: nome, inlineTemplate: true }).content))(requerer, mod, mod.exports)
+  return [nome, mod.exports.default]
+}))
 const caixa = { inheritAttrs: false, setup: (_, { slots, attrs }) => () => Vue.h('span', { class: attrs.class, disabled: attrs.disabled }, slots.default?.()) }
 const popover = { props: { open: { default: true } }, setup: (p, { slots }) => { Vue.provide('aberto', () => p.open); return () => slots.default?.() } }
 const conteudo = { inheritAttrs: false, setup: (_, { slots, attrs }) => { const aberto = Vue.inject('aberto'); return () => (aberto() ? Vue.h('div', attrs, slots.default?.()) : null) } }
@@ -48,7 +62,7 @@ const saida = (c, d) => ({ codigo: String(c), descricao: d, texto: `${c} - ${d}`
 const ORIGENS = () => [3, 0, 8, 1, 2, 4, 5, 6, 7].map((c) => saida(c, DESCRICOES[c]))
 const recusa = (status, detail) => Object.assign(new Error(`[API] ${status}`), { data: { detail } })
 
-async function pagina(origens = ORIGENS(), { guardado = {}, confirma = true, recusar = null, user = { role: 'admin', status: 'active' } } = {}) {
+async function pagina(origens = ORIGENS(), { guardado = {}, recusar = null, user = { role: 'admin', status: 'active' } } = {}) {
   const chamadas = []
   const montados = []
   const baixados = []
@@ -60,7 +74,7 @@ async function pagina(origens = ORIGENS(), { guardado = {}, confirma = true, rec
     const cod = url.split('/')[3]
     if (method === 'GET') {
       assert.equal(url, '/api/origens-fiscais')
-      return { origens: structuredClone(servidor.origens), total: servidor.origens.length, pode_editar: true }
+      return { origens: structuredClone(servidor.origens), total: servidor.origens.length, pode_editar: user.role === 'admin' }
     }
     if (method === 'POST') {
       const criada = saida(Number(body.codigo), body.descricao)
@@ -68,7 +82,6 @@ async function pagina(origens = ORIGENS(), { guardado = {}, confirma = true, rec
       return structuredClone(criada)
     }
     const i = servidor.origens.findIndex((o) => o.codigo === cod)
-    if (method === 'DELETE') { servidor.origens.splice(i, 1); return null }
     servidor.origens[i] = saida(Number(cod), body.descricao)
     return structuredClone(servidor.origens[i])
   }
@@ -77,7 +90,7 @@ async function pagina(origens = ORIGENS(), { guardado = {}, confirma = true, rec
   const URLfalsa = { createObjectURL: (b) => { const u = `blob:${blobs.size}`; blobs.set(u, b); return u }, revokeObjectURL: () => {} }
   const globais = {
     definePageMeta: () => {}, useApi: () => ({ api }), useAjuda: (a) => ajudas.push(a),
-    confirm: (t) => { chamadas.push(['confirm', t]); return confirma },
+    useIsAdmin: () => Vue.computed(() => user.role === 'admin'),
     localStorage: { getItem: (k) => guardado[k] ?? null, setItem: (k, v) => { guardado[k] = v }, removeItem: (k) => { delete guardado[k] } },
     document: documento, URL: URLfalsa,
   }
@@ -88,7 +101,8 @@ async function pagina(origens = ORIGENS(), { guardado = {}, confirma = true, rec
       new Function('exports', 'require', 'localStorage', pecaDaOrdem)(peca, requerer, globais.localStorage)
       return peca
     }
-    if (n === 'lucide-vue-next') return new Proxy({}, { get: (_, icone) => ({ render: () => Vue.h('i', { 'data-icone': String(icone) }) }) })
+    if (n === 'lucide-vue-next') return icones
+    if (n === '~/composables/useSelecaoLote') return pecaLote
     if (n === '~/lib/date') return { isoToday: () => '2026-12-06' }
     return { 'reka-ui': reka, '~/lib/importacaoFiltros': lib, '~/lib/ordemColunas': libOrdem, '~/assets/css/ordemColunas.css': {} }[n] ?? require(n)
   }
@@ -104,6 +118,7 @@ async function pagina(origens = ORIGENS(), { guardado = {}, confirma = true, rec
     new Function('require', 'exports', desenho)(requerer, t)
     const app = Vue.createSSRApp({ ...mod.exports.default, setup: () => cru, render: t.render })
     registrarTopo(app, { user, rota: '/cadastros/origem-fiscal' })
+    for (const [nome, c] of Object.entries(COMPONENTES_LOTE)) app.component(nome, c)
     return (await renderToString(app)).replace(/<!--[\s\S]*?-->/g, '')
   }
   const campo = () => ({ target: { value: '', defaultValue: '', blur() {} } })
@@ -112,7 +127,7 @@ async function pagina(origens = ORIGENS(), { guardado = {}, confirma = true, rec
     p, chamadas, servidor, guardado, html, assentar, baixados, blobs, ajudas, row,
     // Entrar na Descrição, digitar e sair dela (Enter também sai do campo).
     async editar(c, valor) { const e = campo(); p.preencher(row(c), e); e.target.value = valor; p.aoSair(row(c), e); await assentar() },
-    gravacoes: () => chamadas.filter(([m]) => !['GET', 'confirm'].includes(m)),
+    gravacoes: () => chamadas.filter(([m]) => m !== 'GET'),
   }
 }
 
@@ -121,7 +136,8 @@ const tabela = (h) => h.slice(h.indexOf('<table'), h.indexOf('</table>'))
 const titulos = (h) => [...tabela(h).matchAll(/<th\b[^>]*>([\s\S]*?)<\/th>/g)].map((m) => texto(m[1]))
 const linhasDe = (h) => [...tabela(h).split('<tbody>')[1].matchAll(/<tr\b[\s\S]*?<\/tr>/g)].map((m) => m[0])
 const corpo = (h) => linhasDe(h).map((tr) => [...tr.matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/g)].map((m) => texto(m[1])))
-const contagem = (h) => texto(/<span class="ml-auto text-xs text-muted-foreground" data-contagem>([\s\S]*?)<\/span>/.exec(h)[1])
+// M-553: o contador da peça ("9 origens · 0 selecionadas"; o × só com marcadas).
+const contagem = (h) => texto(/data-contador>([\s\S]*?)<\/span>/.exec(h)[1]).replace(/\s*×$/, '')
 
 ;(async () => {
   // ─────────────── (d) a tela: topo, barra, 9 linhas de 0 a 8 e "9 origens"
@@ -135,36 +151,44 @@ const contagem = (h) => texto(/<span class="ml-auto text-xs text-muted-foregroun
     assert.doesNotMatch(h, /<h2\b|<h3\b|<p\b/, 'sem título nem frase da sub-aba')
     assert.equal((h.match(/<nav\b/g) || []).length, 2, 'as duas fileiras de Cadastros')
     assert.match(h, /<a href="\/cadastros\/origem-fiscal" class="[^"]*aba-ativa[^"]*"[^>]*>Origem fiscal\s*<\/a>/)
-    // A barra: Buscar | Layout | Excel | Atualizar | Nova origem e, à direita, "9 origens".
-    const barra = h.slice(h.indexOf('data-campo-busca'), h.indexOf('data-contagem'))
-    assert.deepEqual([...barra.matchAll(/data-(?:acao|campo)="(busca|layout|excel|atualizar|nova-origem)"/g)].map((m) => m[1]), ['busca', 'layout', 'excel', 'atualizar', 'nova-origem'])
+    // A barra: Buscar | Layout | Excel | Atualizar | + Incluir e, à direita, a peça da M-553:
+    // Selecionar todos | lixeira | "9 origens · 0 selecionadas" (sem marcadas: sem ×, lixeira desligada).
+    const barra = h.slice(h.indexOf('data-campo-busca'), h.indexOf('data-selecao'))
+    assert.deepEqual([...barra.matchAll(/data-(?:acao|campo)="(busca|layout|excel|atualizar|incluir)"/g)].map((m) => m[1]), ['busca', 'layout', 'excel', 'atualizar', 'incluir'])
     assert.match(h, /placeholder="buscar código, descrição\.\.\."/)
-    for (const [acao, icone] of [['atualizar', 'RefreshCw'], ['nova-origem', 'Plus']]) {
-      assert.match(h, new RegExp(`class="btn btn-sm btn-primary h-7 py-0"[^>]*data-acao="${acao}"[^>]*><i data-icone="${icone}"`), acao)
-    }
+    assert.match(h, /class="btn btn-sm btn-primary h-7 py-0"[^>]*data-acao="atualizar"[^>]*><i data-icone="RefreshCw"/)
+    assert.match(h, /<button type="button" class="btn btn-sm h-7 py-0" data-acao="incluir"><i data-icone="Plus"[^>]*><\/i> Incluir <\/button>/, '+ Incluir branco, ligado')
     assert.match(h, /class="btn btn-sm h-7 py-0"[^>]*data-acao="excel"[^>]*><i data-icone="Download"[^>]*><\/i> Excel/)
-    assert.match(h, /> Nova origem\s*<\/button>/)
-    assert.equal(contagem(h), '9 origens')
-    // A tabela no padrão da tela Vendas: Código (no centro, largura fixa) e Descrição (à esquerda).
+    assert.doesNotMatch(h, /Nova origem|data-acao="nova-origem"/, 'o "Nova origem" sai')
+    const direita = h.slice(h.indexOf('data-selecao'))
+    assert.deepEqual([...direita.matchAll(/data-acao="(selecionar-todos|excluir-selecionados)"/g)].map((m) => m[1]), ['selecionar-todos', 'excluir-selecionados'])
+    assert.match(direita, /<button type="button" class="btn btn-sm h-7 w-7 p-0 max-lg:w-10" disabled title="Excluir selecionadas" aria-label="Excluir selecionadas" data-acao="excluir-selecionados">/)
+    assert.doesNotMatch(h, /data-acao="limpar-selecao"/)
+    assert.equal(contagem(h), '9 origens · 0 selecionadas')
+    // A tabela no padrão da tela Vendas: a caixinha (cabeçalho vazio), Código (no centro, largura fixa)
+    // e Descrição (à esquerda). Sem a coluna Ações.
     assert.match(h, /<table class="tabela-padrao /)
-    assert.deepEqual(titulos(h), ['Código', 'Descrição', ''])
+    assert.deepEqual(titulos(h), ['', 'Código', 'Descrição'])
     const ths = [...tabela(h).matchAll(/<th class="([^"]*)"/g)].map((m) => m[1])
-    assert.match(ths[0], /\bw-24\b/)
-    assert.match(ths[0], /\btext-center\b/)
-    assert.match(ths[1], /\btext-left\b/)
+    assert.match(ths[0], /\bw-8\b/)
+    assert.match(ths[1], /\bw-24\b/)
+    assert.match(ths[1], /\btext-center\b/)
+    assert.match(ths[2], /\btext-left\b/)
     const linhas = corpo(h)
     assert.equal(linhas.length, 9, '9 linhas')
-    assert.deepEqual(linhas.map((l) => l[0]), ['0', '1', '2', '3', '4', '5', '6', '7', '8'], 'na ordem do Código')
-    assert.deepEqual(linhas.map((l) => l[1]), DESCRICOES, 'a Descrição inteira')
+    assert.deepEqual(linhas.map((l) => l[1]), ['0', '1', '2', '3', '4', '5', '6', '7', '8'], 'na ordem do Código')
+    assert.deepEqual(linhas.map((l) => l[2]), DESCRICOES, 'a Descrição inteira')
     for (const tr of linhasDe(h)) {
+      assert.match(tr, /<td class="h-\[34px\] w-8 px-2 py-0 text-center" data-coluna="selecao"><span class="inline-flex align-middle" data-caixa-selecao><input type="checkbox" class="size-4 align-middle accent-primary cursor-pointer" aria-label="Selecionar \d - [^"]+" data-selecionar>/, 'a caixinha na frente, em todas as 9 (a 0 também)')
       assert.match(tr, /<td class="[^"]*\btext-center\b[^"]*" data-celula="codigo"/)
       assert.match(tr, /<td class="[^"]*\btext-left\b[^"]*" data-celula="descricao"/)
       assert.match(tr, /data-celula="descricao"[\s\S]*?<input type="text" maxlength="200"/, 'a Descrição muda na célula')
-      assert.doesNotMatch(tr.slice(0, tr.indexOf('data-celula="descricao"')), /<input/, 'o Código não muda')
+      assert.doesNotMatch(tr.slice(tr.indexOf('data-celula="codigo"'), tr.indexOf('data-celula="descricao"')), /<input/, 'o Código não muda')
+      assert.equal((tr.match(/<td\b/g) || []).length, 3, 'caixinha, Código e Descrição')
     }
-    // A lixeira só na origem que nenhum produto usa (nunca na 0).
-    const comLixeira = linhasDe(h).filter((tr) => /data-acao="excluir"/.test(tr)).map((tr) => /data-linha="(\d)"/.exec(tr)[1])
-    assert.deepEqual(comLixeira, ['2', '3', '4', '5', '6', '7', '8'])
+    // Sem lixeira por linha (nem a do servidor, nem a confirmação de antes).
+    assert.doesNotMatch(tabela(h), /data-acao="excluir"|Trash2/)
+    assert.doesNotMatch(fonte, /confirm\(|method: 'DELETE'/)
     // Cores só pelo tema; e a tela não cita o Bling.
     assert.doesNotMatch(tpl, /#[0-9a-fA-F]{6}\b|rgb\(|\b(bg|text|border|ring)-(white|black|blue|yellow|amber|sky|red|green|emerald|gray|slate)\b/)
     assert.doesNotMatch(fonte, /bling/i)
@@ -174,7 +198,8 @@ const contagem = (h) => texto(/<span class="ml-auto text-xs text-muted-foregroun
     assert.equal(ajudas[0].titulo, 'Cadastros')
     const itens = ajudas[0].conteudo.flatMap((s) => s.itens)
     assert.match(itens.find((i) => i.termo === 'Origem fiscal')?.texto ?? '', /0 a 8/)
-    assert.deepEqual(ajudas[0].conteudo.find((s) => s.titulo === 'Barra de botões').itens.map((i) => i.termo), ['Buscar', 'Layout', 'Excel', 'Atualizar', 'Nova origem'])
+    assert.deepEqual(ajudas[0].conteudo.find((s) => s.titulo === 'Barra de botões').itens.map((i) => i.termo), ['Buscar', 'Layout', 'Excel', 'Atualizar', '+ Incluir', 'Selecionar todos', 'Lixeira'])
+    assert.ok(!itens.some((i) => /só aparece/.test(i.texto ?? '')), 'a lixeira por linha saiu da ajuda')
   }
 
   // ─────────────── só administrador: a página (middleware admin) e a sub-aba
@@ -204,8 +229,8 @@ const contagem = (h) => texto(/<span class="ml-auto text-xs text-muted-foregroun
     await t.editar('3', '  Nacional, teste  ')
     assert.deepEqual(t.gravacoes(), [['PATCH', '/api/origens-fiscais/3', { descricao: 'Nacional, teste' }]])
     const h = await t.html()
-    assert.deepEqual(corpo(h)[3].slice(0, 2), ['3', 'Nacional, teste'])
-    assert.equal(contagem(h), '9 origens')
+    assert.deepEqual(corpo(h)[3].slice(1, 3), ['3', 'Nacional, teste'])
+    assert.equal(contagem(h), '9 origens · 0 selecionadas')
   }
 
   // ─────────────── recusa do servidor: a frase dele e o gravado de volta
@@ -215,31 +240,10 @@ const contagem = (h) => texto(/<span class="ml-auto text-xs text-muted-foregroun
     await t.editar('5', 'x')
     const h = await t.html()
     assert.match(h, /role="alert"[\s\S]*A Descrição não pode ficar em branco\./)
-    assert.equal(corpo(h)[5][1], DESCRICOES[5], 'o gravado reaparece')
+    assert.equal(corpo(h)[5][2], DESCRICOES[5], 'o gravado reaparece')
   }
 
-  // ─────────────── excluir (só a origem sem produto) com confirmação
-  {
-    const t = await pagina(ORIGENS(), { confirma: false })
-    t.p.excluir(t.row('8'))
-    await t.assentar()
-    assert.deepEqual(t.chamadas.slice(1), [['confirm', `Excluir a origem fiscal 8 - ${DESCRICOES[8]}?`]], 'Cancelar: nada')
-    t.p.excluir(t.row('0')) // sem lixeira: nem pergunta
-    t.p.excluir(t.row('1'))
-    await t.assentar()
-    assert.equal(t.chamadas.length, 2)
-  }
-  {
-    const t = await pagina()
-    t.p.excluir(t.row('8'))
-    await t.assentar()
-    assert.deepEqual(t.gravacoes(), [['DELETE', '/api/origens-fiscais/8']])
-    const h = await t.html()
-    assert.equal(corpo(h).length, 8)
-    assert.equal(contagem(h), '8 origens')
-  }
-
-  // ─────────────── Nova origem
+  // ─────────────── + Incluir (a linha nova de antes, do "Nova origem")
   {
     const sem8 = ORIGENS().filter((o) => o.codigo !== '8')
     const t = await pagina(sem8)
@@ -247,8 +251,12 @@ const contagem = (h) => texto(/<span class="ml-auto text-xs text-muted-foregroun
     let h = await t.html()
     assert.match(linhasDe(h)[0], /data-linha="novo"/, 'a linha nova no alto')
     assert.match(linhasDe(h)[0], /maxlength="1" inputmode="numeric"[^>]*placeholder="Código \*"/)
-    assert.match(h, /data-acao="nova-origem"[^>]*disabled|disabled[^>]*data-acao="nova-origem"/, 'uma linha nova por vez')
-    assert.equal(contagem(h), '8 origens', 'a linha nova não conta')
+    assert.doesNotMatch(linhasDe(h)[0], /data-selecionar/, 'a linha nova sem caixinha')
+    // Salvar e Cancelar na célula da Descrição (a coluna Ações saiu).
+    const celulaDescricao = linhasDe(h)[0].slice(linhasDe(h)[0].indexOf('data-celula="descricao"'))
+    assert.match(celulaDescricao, /placeholder="Descrição \*"[\s\S]*data-acao="salvar"[^>]*>Salvar<[\s\S]*data-acao="cancelar"[^>]*>Cancelar</)
+    assert.match(h, /data-acao="incluir"[^>]*disabled|disabled[^>]*data-acao="incluir"/, 'uma linha nova por vez')
+    assert.equal(contagem(h), '8 origens · 0 selecionadas', 'a linha nova não conta')
     t.p.novo.codigo = ' 8 '
     t.p.novo.descricao = DESCRICOES[8]
     t.p.salvarNovo()
@@ -256,8 +264,19 @@ const contagem = (h) => texto(/<span class="ml-auto text-xs text-muted-foregroun
     assert.deepEqual(t.gravacoes(), [['POST', '/api/origens-fiscais', { codigo: '8', descricao: DESCRICOES[8] }]])
     h = await t.html()
     assert.equal(corpo(h).length, 9)
-    assert.equal(corpo(h)[8][0], '8')
-    assert.equal(contagem(h), '9 origens')
+    assert.equal(corpo(h)[8][1], '8')
+    assert.equal(contagem(h), '9 origens · 0 selecionadas')
+  }
+  {
+    // Cancelar some com a linha nova, sem gravar.
+    const t = await pagina()
+    t.p.abrirNovo()
+    t.p.novo.codigo = '7'
+    t.p.cancelarNovo()
+    const h = await t.html()
+    assert.doesNotMatch(h, /data-linha="novo"/)
+    assert.deepEqual(t.gravacoes(), [])
+    assert.equal(contagem(h), '9 origens · 0 selecionadas')
   }
 
   // ─────────────── Buscar: "1 origem"
@@ -265,12 +284,12 @@ const contagem = (h) => texto(/<span class="ml-auto text-xs text-muted-foregroun
     const t = await pagina()
     t.p.busca = 'camex'
     let h = await t.html()
-    assert.deepEqual(corpo(h).map((l) => l[0]), ['6', '7'])
-    assert.equal(contagem(h), '2 origens')
+    assert.deepEqual(corpo(h).map((l) => l[1]), ['6', '7'])
+    assert.equal(contagem(h), '2 origens · 0 selecionadas')
     t.p.busca = 'superior a 70'
     h = await t.html()
-    assert.deepEqual(corpo(h).map((l) => l[0]), ['8'])
-    assert.equal(contagem(h), '1 origem')
+    assert.deepEqual(corpo(h).map((l) => l[1]), ['8'])
+    assert.equal(contagem(h), '1 origem · 0 selecionadas')
   }
 
   // ─────────────── Layout: esconder a Descrição fica neste navegador
@@ -278,11 +297,11 @@ const contagem = (h) => texto(/<span class="ml-auto text-xs text-muted-foregroun
     const t = await pagina()
     t.p.mostrarColuna('descricao', false)
     let h = await t.html()
-    assert.deepEqual(titulos(h), ['Código', ''])
+    assert.deepEqual(titulos(h), ['', 'Código'])
     assert.equal(t.guardado['origemFiscal.colunasOcultas'], 'descricao')
     const t2 = await pagina(ORIGENS(), { guardado: t.guardado })
     h = await t2.html()
-    assert.deepEqual(titulos(h), ['Código', ''])
+    assert.deepEqual(titulos(h), ['', 'Código'])
   }
 
   // ─────────────── Excel: todas as origens, Código | Descrição
@@ -305,7 +324,7 @@ const contagem = (h) => texto(/<span class="ml-auto text-xs text-muted-foregroun
     const { html } = await pagina([])
     const h = await html()
     assert.match(h, /Nenhuma origem cadastrada/)
-    assert.equal(contagem(h), '0 origens')
+    assert.equal(contagem(h), '0 origens · 0 selecionadas')
   }
 
   console.log('cadastro-origem-fiscal-sfc: ok')

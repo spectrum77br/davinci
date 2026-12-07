@@ -28,6 +28,7 @@ from app.schemas.companies import (
 )
 from app.security import senha_extra
 from app.security.senha_extra import require_empresas_unlock
+from app.services.excluir_varios import MOTIVO_NAO_ENCONTRADO, LoteIn, id_uuid, responder_lote
 
 logger = structlog.get_logger()
 router = APIRouter(prefix="/api/companies", tags=["companies"])
@@ -296,16 +297,100 @@ async def patch_company(
     return CompanyOut.model_validate(c)
 
 
+async def _apagar_empresa(session: AsyncSession, company_id: UUID) -> None:
+    """A exclusão de UMA empresa (a de sempre): some com ela, e o banco leva junto as contas
+    (stores), os vínculos de Cadastros, os certificados e o resto que aponta para ela com
+    CASCADE. Não faz commit: quem chama decide (o DELETE logo depois; o lote, empresa por
+    empresa). O que aponta para ela com RESTRICT (banco, nota de serviço emitida, compra) barra
+    no flush, como barrava no commit."""
+    q = select(Company).where(Company.id == company_id)
+    c = (await session.execute(q)).scalar_one_or_none()
+    if c is None:
+        raise HTTPException(404, detail={"code": "company_not_found"})
+    await session.delete(c)
+    await session.flush()
+
+
 @router.delete("/{company_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=_TRAVA)
 async def delete_company(
     company_id: UUID,
     session: Annotated[AsyncSession, Depends(get_session)],
     _u: Annotated[User, Depends(require_permission("empresa", "delete"))],
 ) -> None:
-    c = (await session.execute(select(Company).where(Company.id == company_id))).scalar_one_or_none()
-    if c is None:
-        raise HTTPException(404, detail={"code": "company_not_found"})
-    await session.delete(c)
+    await _apagar_empresa(session, company_id)
     await session.commit()
     logger.info("company_deleted", id=str(company_id))
     return None
+
+
+# M-569 (Harry 06/12/2026, pedido do dono): o motivo da empresa que não sai porque outro cadastro
+# ainda aponta para ela (FK RESTRICT: o banco não deixa apagar — hoje o DELETE responde erro 500).
+# Pelo nome da trava no banco.
+_PRESA_POR = {
+    "fk_bancos_company_id_companies": "Tem banco cadastrado.",
+    "fk_nfse_emissao_company_id_companies": "Tem nota de serviço emitida.",
+    "fk_compra_pedido_company_id_companies": "Tem compra lançada.",
+}
+MOTIVO_PRESA = "Está ligada a outro cadastro."
+
+
+def _motivo_presa(e: IntegrityError) -> str | None:
+    """O motivo, se o erro é da trava de FK (SQLSTATE 23001, ON DELETE RESTRICT, ou 23503);
+    senão None (o erro segue como erro e a peça recusa com a frase comum)."""
+    orig = getattr(e, "orig", None)
+    causa = getattr(orig, "__cause__", None) or orig
+    if getattr(causa, "sqlstate", None) not in ("23001", "23503"):
+        return None
+    trava = getattr(causa, "constraint_name", None) or ""
+    if not trava:
+        trava = next((k for k in _PRESA_POR if k in str(orig)), "")
+    return _PRESA_POR.get(trava, MOTIVO_PRESA)
+
+
+@router.post("/excluir-varios", dependencies=_TRAVA)
+async def excluir_varias_empresas(
+    body: LoteIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _u: Annotated[User, Depends(require_permission("empresa", "delete"))],
+) -> dict:
+    """Excluir as empresas marcadas (M-569; a peça comum da M-550, services/excluir_varios.py).
+
+    A MESMA exclusão do DELETE de hoje (`_apagar_empresa`), empresa por empresa: a senha extra (a
+    chave da tela) e a permissão `empresa`/excluir valem para o pedido inteiro, como no DELETE;
+    cada id é conferido de novo (o que não existe volta "Não encontrado."); cada empresa sai
+    inteira — com as contas e os vínculos — ou não sai: erro no meio desfaz aquela empresa, que
+    volta recusada com o motivo (a peça faz um commit por empresa que passou e um rollback por
+    recusa). Sem detalhe por empresa (a confirmação de hoje não mostra contagem): a rota não tem
+    o "só conferir". O Histórico registra cada empresa como no DELETE (o gatilho do banco); o
+    log `company_deleted` também, uma linha por empresa que saiu."""
+
+    async def fazer_um(id_: str) -> None:
+        try:
+            await _apagar_empresa(session, id_uuid(id_))
+        except HTTPException as e:
+            if e.status_code == 404:
+                raise HTTPException(404, detail=MOTIVO_NAO_ENCONTRADO) from e
+            raise
+        except IntegrityError as e:
+            motivo = _motivo_presa(e)
+            if motivo is None:
+                raise
+            raise HTTPException(409, detail={"code": "empresa_presa", "mensagem": motivo}) from e
+
+    async def apelidos(ids: list[str]) -> dict[str, str]:
+        validos: list[UUID] = []
+        for i in ids:
+            try:
+                validos.append(UUID(i))
+            except ValueError:
+                continue
+        if not validos:
+            return {}
+        q = select(Company.id, Company.apelido).where(Company.id.in_(validos))
+        linhas = (await session.execute(q)).all()
+        return {str(i): a for i, a in linhas}
+
+    r = await responder_lote(body, fazer_um=fazer_um, sessao=session, nomes=apelidos)
+    for id_ in r.get("excluidos", []):
+        logger.info("company_deleted", id=id_)
+    return r
