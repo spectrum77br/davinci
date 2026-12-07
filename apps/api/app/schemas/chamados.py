@@ -7,6 +7,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.schemas.atendimento_painel import AdsPowerOut
+from app.services.excluir_varios import LoteIn
 
 Origem = Literal["margem", "logistica", "devolucao", "vendas"]
 Canal = Literal["api", "robo", "manual"]
@@ -468,6 +469,24 @@ class ExcluirIn(BaseModel):
     @classmethod
     def _sem_null(cls, v: object) -> object:
         # `null` explícito vale como "nenhum lançamento".
+        return [] if v is None else v
+
+
+class ExcluirVariosIn(LoteIn):
+    """M-564 (06/12/2026): a exclusão de vários pela peça comum (POST
+    /api/chamados/excluir-varios). Com `so_conferir`, `ids` são os chamados
+    marcados e a resposta traz a prévia de hoje de cada um. Sem ele, `ids` são
+    os chamados de UMA linha da janela — um pedido com os seus chamados, ou um
+    chamado sem pedido —, com a nova situação e os lançamentos marcados dela."""
+
+    devolucoes: list[UUID] = Field(default_factory=list)
+    situacao: str | None = None
+
+    _clean = field_validator("situacao", mode="before")(_clean_optional_text)
+
+    @field_validator("devolucoes", mode="before")
+    @classmethod
+    def _sem_null(cls, v: object) -> object:
         return [] if v is None else v
 
 

@@ -127,6 +127,7 @@ from app.schemas.chamados import (
     ExcluirOut,
     ExcluirPrejuizoMantidoOut,
     ExcluirPrejuizosOut,
+    ExcluirVariosIn,
     ExclusaoLancamentoOut,
     ExclusaoPreviewOut,
     IaAvaliacaoOut,
@@ -165,6 +166,11 @@ from app.services.devolution_stock_return import (
     estorno_pendente,
     status_estoque,
 )
+from app.services.excluir_varios import LIMITE as LIMITE_LOTE
+from app.services.excluir_varios import MOTIVO_FALHA as MOTIVO_FALHA_LOTE
+from app.services.excluir_varios import MOTIVO_LIMITE as MOTIVO_LIMITE_LOTE
+from app.services.excluir_varios import conferir_varios, id_uuid
+from app.services.excluir_varios import motivo_de as motivo_do_lote
 from app.services.texto_html import limpar_html
 from app.worker_pool import get_arq_ui_pool
 
@@ -1756,17 +1762,13 @@ def _estornavel(dev: Devolution) -> bool:
     return bool(dev.estoque_mov_bling_id) and dev.estoque_mov_revertido_at is None
 
 
-@router.get("/{chamado_id}/exclusao", response_model=ExclusaoPreviewOut)
-async def exclusao_preview(
-    chamado_id: UUID,
-    session: Annotated[AsyncSession, Depends(get_session)],
-    user: Annotated[User, Depends(require_permission("chamados", "delete"))],
+async def _previa_exclusao(
+    session: AsyncSession, user: User, ch: Chamado, *, so_do_pedido: bool = False
 ) -> ExclusaoPreviewOut:
-    """O que a janela da lixeira mostra antes de apagar: situação viva do pedido
-    no Bling, se a nova situação é obrigatória, se a disputa já foi aberta na
-    plataforma e os lançamentos de devolução do pedido (marcados por padrão os
-    de motivo que abre chamado)."""
-    ch = await _get_da_equipe(session, user, chamado_id)
+    """A prévia da lixeira de um chamado (GET /{id}/exclusao e o "só conferir" da
+    exclusão de vários). `so_do_pedido` (M-564): chamado sem pedido não leva
+    lançamento nenhum — a janela de vários mostra a linha sem situação nem
+    lançamentos."""
     numero = (ch.pedido_bling or "").strip()
     status_map = await svc.status_bling_atual_map(session, {numero}) if numero else {}
     abertura_enviada = (
@@ -1801,6 +1803,7 @@ async def exclusao_preview(
                 .limit(1)
             )
         ).scalar_one_or_none() is not None
+    devs = [] if so_do_pedido and not numero else await _lancamentos_do_chamado(session, ch)
     lancamentos = [
         ExclusaoLancamentoOut(
             id=dev.id,
@@ -1816,7 +1819,7 @@ async def exclusao_preview(
             marcado_padrao=svc.motivo_pede_chamado(dev) and not substituido,
             manutencao=bool(dev.manutencao),
         )
-        for dev in await _lancamentos_do_chamado(session, ch)
+        for dev in devs
     ]
     return ExclusaoPreviewOut(
         chamado_id=ch.id,
@@ -1830,34 +1833,49 @@ async def exclusao_preview(
     )
 
 
-# exclude_unset: os prejuízos só aparecem quando há o que dizer (caso 300978).
-@router.post(
-    "/{chamado_id}/excluir", response_model=ExcluirOut, response_model_exclude_unset=True
-)
-async def excluir_chamado(
+@router.get("/{chamado_id}/exclusao", response_model=ExclusaoPreviewOut)
+async def exclusao_preview(
     chamado_id: UUID,
-    body: ExcluirIn,
     session: Annotated[AsyncSession, Depends(get_session)],
     user: Annotated[User, Depends(require_permission("chamados", "delete"))],
-) -> ExcluirOut:
-    """Apaga o chamado e os lançamentos escolhidos. Ordem: valida tudo, troca a
-    situação no Bling (se o Bling recusar, nada é apagado), exclui as linhas uma
-    a uma com commit por linha (o estorno feito no Bling nunca fica sem a
-    exclusão correspondente; se um estorno falhar, para ali e o chamado FICA),
-    e só então apaga o chamado.
-
-    Cada linha leva junto o prejuízo automático que o DaVinci criou para ela,
-    se ninguém mexeu (mesma regra da lixeira da aba Devoluções — caso 300978);
-    a resposta diz quantos saíram e quais ficaram. A situação NÃO é mexida
-    aqui além da que a pessoa escolheu."""
+) -> ExclusaoPreviewOut:
+    """O que a janela da lixeira mostra antes de apagar: situação viva do pedido
+    no Bling, se a nova situação é obrigatória, se a disputa já foi aberta na
+    plataforma e os lançamentos de devolução do pedido (marcados por padrão os
+    de motivo que abre chamado)."""
     ch = await _get_da_equipe(session, user, chamado_id)
-    if (ch.pedido_bling or "").strip() and not body.situacao:
+    return await _previa_exclusao(session, user, ch)
+
+
+# A exclusão de hoje em quatro passos — a lixeira de um chamado (POST
+# /{id}/excluir) e a exclusão de vários (POST /excluir-varios, M-564) chamam os
+# MESMOS, na mesma ordem: conferir, trocar a situação, excluir os lançamentos,
+# apagar o chamado.
+
+
+async def _conferir_exclusao(
+    session: AsyncSession,
+    user: User,
+    ch: Chamado,
+    situacao: str | None,
+    devolucoes: list[UUID],
+    *,
+    so_do_pedido: bool = False,
+) -> list[Devolution]:
+    """As travas de hoje, antes de mexer em qualquer coisa: a nova situação
+    (obrigatória com pedido no Bling), a permissão de excluir lançamentos, os
+    lançamentos do pedido e o estoque em conferência. Devolve os lançamentos
+    escolhidos (na ordem do pedido de quem escolheu). `so_do_pedido` (M-564):
+    chamado sem pedido não leva lançamento nenhum."""
+    numero = (ch.pedido_bling or "").strip()
+    if numero and not situacao:
         raise HTTPException(422, detail={"code": "chamado_situacao_obrigatoria"})
-    if body.devolucoes and not _pode(user, "devolucoes", "delete"):
+    if devolucoes and not _pode(user, "devolucoes", "delete"):
         raise HTTPException(403, detail={"code": "devolucoes_delete_forbidden"})
-    por_id = {dev.id: dev for dev in await _lancamentos_do_chamado(session, ch)}
+    do_pedido = [] if so_do_pedido and not numero else await _lancamentos_do_chamado(session, ch)
+    por_id = {dev.id: dev for dev in do_pedido}
     escolhidas: list[Devolution] = []
-    for did in dict.fromkeys(body.devolucoes):
+    for did in dict.fromkeys(devolucoes):
         dev = por_id.get(did)
         if dev is None:
             raise HTTPException(422, detail={"code": "devolucao_fora_do_pedido"})
@@ -1872,25 +1890,33 @@ async def excluir_chamado(
         for dev in escolhidas
     ):
         raise HTTPException(409, detail={"code": "estoque_estorno_sem_confirmacao"})
+    return escolhidas
 
-    situacao_aplicada: str | None = None
-    if body.situacao:
-        try:
-            res = await svc.aplicar_status_bling(
-                session, ch, body.situacao, actor_id=user.id
-            )
-        except svc.ChamadoError as e:
-            raise HTTPException(422, detail={"code": e.code}) from e
-        except Exception as e:  # noqa: BLE001
-            raise HTTPException(
-                502, detail={"code": "chamado_status_bling_erro", "erro": str(e)[:300]}
-            ) from e
-        ch.alterar_status_bling = body.situacao
-        situacao_aplicada = res["situacao"]
-        # Commit antes das exclusões: o Bling já mudou, então o snapshot e o
-        # histórico ficam certos mesmo que um estorno falhe e o chamado sobreviva.
-        await session.commit()
 
+async def _trocar_situacao(session: AsyncSession, user: User, ch: Chamado, situacao: str) -> str:
+    """Troca a situação do pedido no Bling (se o Bling recusar, nada mais é
+    feito) e grava. Devolve o nome aplicado."""
+    try:
+        res = await svc.aplicar_status_bling(session, ch, situacao, actor_id=user.id)
+    except svc.ChamadoError as e:
+        raise HTTPException(422, detail={"code": e.code}) from e
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(
+            502, detail={"code": "chamado_status_bling_erro", "erro": str(e)[:300]}
+        ) from e
+    ch.alterar_status_bling = situacao
+    # Commit antes das exclusões: o Bling já mudou, então o snapshot e o
+    # histórico ficam certos mesmo que um estorno falhe e o chamado sobreviva.
+    await session.commit()
+    return res["situacao"]
+
+
+async def _excluir_lancamentos(
+    session: AsyncSession, user: User, escolhidas: list[Devolution], *, chamado_id: UUID
+) -> tuple[int, list[ExcluirEstornoOut], list[dict]]:
+    """Exclui os lançamentos um a um, com commit por linha (o estorno feito no
+    Bling nunca fica sem a exclusão correspondente). Se um estorno falhar, para
+    ali: 409/502 com quantos já saíram em `lancamentos_excluidos`."""
     excluidos = 0
     estornos: list[ExcluirEstornoOut] = []
     prejuizos: list[dict] = []
@@ -1928,10 +1954,45 @@ async def excluir_chamado(
         prejuizos.extend(r.get("prejuizos") or [])
         if r.get("estoque_estornado"):
             estornos.append(ExcluirEstornoOut(sku=sku, qty=qty, mensagem=r.get("mensagem")))
+    return excluidos, estornos, prejuizos
 
-    pedido_bling = ch.pedido_bling
+
+async def _apagar_chamado(session: AsyncSession, user: User, ch: Chamado) -> None:
+    """Apaga o chamado (o histórico vai junto). Não commita."""
     await chamado_frete_ml.ao_apagar_chamado(session, ch, _autor(user))
     await session.delete(ch)
+
+
+# exclude_unset: os prejuízos só aparecem quando há o que dizer (caso 300978).
+@router.post(
+    "/{chamado_id}/excluir", response_model=ExcluirOut, response_model_exclude_unset=True
+)
+async def excluir_chamado(
+    chamado_id: UUID,
+    body: ExcluirIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_permission("chamados", "delete"))],
+) -> ExcluirOut:
+    """Apaga o chamado e os lançamentos escolhidos. Ordem: valida tudo, troca a
+    situação no Bling (se o Bling recusar, nada é apagado), exclui as linhas uma
+    a uma com commit por linha (o estorno feito no Bling nunca fica sem a
+    exclusão correspondente; se um estorno falhar, para ali e o chamado FICA),
+    e só então apaga o chamado.
+
+    Cada linha leva junto o prejuízo automático que o DaVinci criou para ela,
+    se ninguém mexeu (mesma regra da lixeira da aba Devoluções — caso 300978);
+    a resposta diz quantos saíram e quais ficaram. A situação NÃO é mexida
+    aqui além da que a pessoa escolheu."""
+    ch = await _get_da_equipe(session, user, chamado_id)
+    escolhidas = await _conferir_exclusao(session, user, ch, body.situacao, body.devolucoes)
+    situacao_aplicada: str | None = None
+    if body.situacao:
+        situacao_aplicada = await _trocar_situacao(session, user, ch, body.situacao)
+    excluidos, estornos, prejuizos = await _excluir_lancamentos(
+        session, user, escolhidas, chamado_id=chamado_id
+    )
+    pedido_bling = ch.pedido_bling
+    await _apagar_chamado(session, user, ch)
     await session.commit()
     logger.info(
         "chamado_excluido",
@@ -1956,6 +2017,270 @@ async def excluir_chamado(
             ExcluirPrejuizoMantidoOut(**m) for m in resumo["prejuizos_mantidos"]
         ]
     return out
+
+
+# ------------------------------------------------------------- excluir vários
+# M-564 (06/12/2026, pedido do dono, regra 18): a coluna da lixeira saiu (do Raio-X
+# e da conversa) e a aba usa a peça comum de seleção (M-550). A janela junta os
+# chamados marcados por pedido — uma linha por pedido, com a nova situação e os
+# lançamentos dele; o chamado sem pedido é uma linha só dele, sem situação nem
+# lançamentos — e a tela chama esta rota UMA LINHA POR VEZ, no ritmo do Bling.
+# Cada chamado da linha passa pelas MESMAS travas da lixeira de hoje antes de
+# qualquer efeito; os efeitos de hoje acontecem uma vez por pedido (uma troca de
+# situação, cada lançamento uma vez) e só então os chamados saem, juntos. Nada é
+# desfeito: se algo é recusado no meio, todos os chamados da linha ficam, com o
+# mesmo motivo e os passos que já tinham sido feitos.
+
+_FRASES_EXCLUSAO: dict[str, str] = {
+    "chamado_not_found": "Chamado não encontrado (já tinha saído).",
+    "chamado_situacao_obrigatoria": "Escolha a nova situação do pedido.",
+    "devolucoes_delete_forbidden": "Sem permissão para excluir lançamentos de devolução.",
+    "devolucao_fora_do_pedido": (
+        "Lançamento escolhido não é deste pedido: feche e abra a janela de novo."
+    ),
+    "estoque_conferindo": (
+        "A entrada no estoque de um desses lançamentos ainda está sendo conferida: "
+        "espere até 10 min."
+    ),
+    "estoque_estorno_sem_confirmacao": (
+        'O estorno de um desses lançamentos pode ter saído: confira o extrato e use '
+        '"Estorno já saiu" em Devoluções antes de excluir.'
+    ),
+    "estoque_estorno_falhou": "Não consegui estornar o estoque devolvido.",
+    "chamado_sem_pedido_bling": "Linha sem pedido: não há situação para trocar.",
+    "chamado_pedido_bling_nao_achado": "Pedido não encontrado no DaVinci.",
+    "chamado_status_bling_desconhecido": "Situação desconhecida.",
+    "chamado_sem_status_bling": "Escolha a nova situação do pedido.",
+    "chamado_sem_integracao_bling": "Sem a integração para trocar a situação.",
+    "chamado_status_bling_erro": "A troca de situação do pedido foi recusada.",
+}
+
+
+def _frase_exclusao(e: HTTPException) -> str:
+    """A frase da recusa (a mesma da janela de hoje), com o erro de fora quando há."""
+    d = e.detail
+    if isinstance(d, dict):
+        texto = d.get("mensagem") or d.get("message")
+        if texto:
+            return str(texto)
+        frase = _FRASES_EXCLUSAO.get(str(d.get("code") or ""))
+        if frase:
+            erro = str(d.get("erro") or "").strip()
+            return f"{frase} ({erro})" if erro else frase
+    return motivo_do_lote(e)
+
+
+async def _nomes_dos_chamados(session: AsyncSession, ids: list[str]) -> dict[str, str]:
+    """"pedido 294263 · chamado 478705311" — o nome do chamado nas recusas."""
+    uuids: list[UUID] = []
+    for i in ids:
+        try:
+            uuids.append(UUID(i))
+        except ValueError:
+            continue
+    if not uuids:
+        return {}
+    rows = await session.execute(
+        select(Chamado.id, Chamado.pedido_bling, Chamado.pedido_marketplace, Chamado.chamado)
+        .where(Chamado.id.in_(uuids))
+    )
+    out: dict[str, str] = {}
+    for cid, bling, marketplace, protocolo in rows.all():
+        pedido = (bling or "").strip() or (marketplace or "").strip()
+        out[str(cid)] = (
+            f"{f'pedido {pedido}' if pedido else 'sem pedido'} · "
+            f"{f'chamado {protocolo}' if (protocolo or '').strip() else 'chamado sem nº'}"
+        )
+    return out
+
+
+def _texto_feito(situacao: str | None, excluidos: int, estornos: list, prejuizos: dict) -> str:
+    """O que a exclusão da linha fez (a nota de cada chamado que saiu)."""
+    partes: list[str] = []
+    if situacao:
+        partes.append(f"situação do pedido → {situacao}")
+    if excluidos:
+        partes.append(
+            f"{excluidos} lançamento{'s' if excluidos > 1 else ''} "
+            f"removido{'s' if excluidos > 1 else ''}"
+        )
+    if estornos:
+        lista = ", ".join(
+            f"{x.sku or '?'} ×{x.qty if x.qty is not None else '?'}" for x in estornos
+        )
+        partes.append(f"estoque estornado: {lista}")
+    apagados = prejuizos["prejuizos_apagados"]
+    if apagados["qtd"]:
+        n = apagados["qtd"]
+        total = f"R$ {apagados['total']:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+        partes.append(f"{n} prejuízo{'s' if n > 1 else ''} apagado{'s' if n > 1 else ''} ({total})")
+    if prejuizos["prejuizos_mantidos"]:
+        n = len(prejuizos["prejuizos_mantidos"])
+        partes.append(
+            "1 prejuízo ficou na tela Reembolso"
+            if n == 1
+            else f"{n} prejuízos ficaram na tela Reembolso"
+        )
+    return " · ".join(partes)
+
+
+async def _excluir_linha(session: AsyncSession, user: User, body: ExcluirVariosIn) -> dict:
+    """Uma linha da janela: os chamados de um pedido (ou um chamado sem pedido),
+    a nova situação e os lançamentos marcados. Resultado por chamado."""
+    ids = body.ids_texto()
+    if len(ids) > LIMITE_LOTE:
+        return {
+            "excluidos": [],
+            "recusados": [{"id": i, "nome": i, "motivo": MOTIVO_LIMITE_LOTE} for i in ids],
+            "notas": [],
+        }
+    if not ids:
+        return {"excluidos": [], "recusados": [], "notas": []}
+    try:
+        nomes = await _nomes_dos_chamados(session, ids)
+    except Exception as e:  # noqa: BLE001 — sem os nomes, a recusa mostra o id
+        logger.warning("chamados_excluir_varios_nomes", erro=str(e)[:200])
+        await session.rollback()
+        nomes = {}
+
+    def todos_recusados(motivo: str) -> dict:
+        return {
+            "excluidos": [],
+            "recusados": [{"id": i, "nome": nomes.get(i) or i, "motivo": motivo} for i in ids],
+            "notas": [],
+        }
+
+    # 1) As travas de hoje em CADA chamado, antes de qualquer efeito. Um recusado
+    # recusa a linha inteira (nada foi feito).
+    try:
+        chs = [await _get_da_equipe(session, user, id_uuid(i)) for i in ids]
+        numeros = {(c.pedido_bling or "").strip() for c in chs}
+        if len(numeros) > 1 or (numeros == {""} and len(chs) > 1):
+            raise HTTPException(
+                422,
+                detail={
+                    "code": "chamados_de_pedidos_diferentes",
+                    "message": "Os chamados não são do mesmo pedido: abra a janela de novo.",
+                },
+            )
+        # Lançamento só sai com a prévia mostrada na janela (a confirmação por
+        # item da peça): nunca por padrão.
+        if body.devolucoes and not all(body.confirmado(i) for i in ids):
+            raise HTTPException(
+                422,
+                detail={
+                    "code": "exclusao_sem_previa",
+                    "message": "Os lançamentos só saem com a prévia deste pedido na janela: "
+                    "abra a janela de novo.",
+                },
+            )
+        escolhidas: list[Devolution] = []
+        for ch in chs:
+            escolhidas = await _conferir_exclusao(
+                session, user, ch, body.situacao, body.devolucoes, so_do_pedido=True
+            )
+    except HTTPException as e:
+        await session.rollback()
+        return todos_recusados(_frase_exclusao(e))
+
+    # 2) Os efeitos de hoje, uma vez por pedido: uma troca de situação e cada
+    # lançamento uma vez. O que já foi feito fica (nada é desfeito) e vai junto
+    # no motivo de cada chamado que ficou.
+    principal = chs[0]
+    passos: list[str] = []
+    situacao_aplicada: str | None = None
+    try:
+        if body.situacao:
+            situacao_aplicada = await _trocar_situacao(session, user, principal, body.situacao)
+            passos.append(f"situação do pedido já trocada para {situacao_aplicada}")
+        excluidos, estornos, prejuizos = await _excluir_lancamentos(
+            session, user, escolhidas, chamado_id=principal.id
+        )
+    except HTTPException as e:
+        n = e.detail.get("lancamentos_excluidos") if isinstance(e.detail, dict) else None
+        if n:
+            passos.append(f"{n} lançamento{'s' if n > 1 else ''} já excluído{'s' if n > 1 else ''}")
+        await session.rollback()
+        motivo = _frase_exclusao(e)
+        if passos:
+            motivo = f"{motivo} · {' · '.join(passos)}; o chamado ficou"
+        return todos_recusados(motivo)
+
+    # 3) Os chamados da linha saem juntos (um commit): ou todos, ou nenhum.
+    resumo = devolucao_exclusao.resumo_prejuizos(prejuizos)
+    try:
+        for ch in chs:
+            await _apagar_chamado(session, user, ch)
+        await session.commit()
+    except Exception as e:  # noqa: BLE001
+        logger.warning("chamados_excluir_varios_falhou", ids=ids, erro=str(e)[:300])
+        await session.rollback()
+        motivo = MOTIVO_FALHA_LOTE
+        if passos or excluidos:
+            feitos = [*passos]
+            if excluidos:
+                feitos.append(
+                    f"{excluidos} lançamento{'s' if excluidos > 1 else ''} "
+                    f"já excluído{'s' if excluidos > 1 else ''}"
+                )
+            motivo = f"{motivo} · {' · '.join(feitos)}; o chamado ficou"
+        return todos_recusados(motivo)
+    for i in ids:
+        logger.info(
+            "chamado_excluido",
+            id=i,
+            pedido_bling=next(iter(numeros)) or None,
+            lancamentos_excluidos=excluidos,
+            estornos=len(estornos),
+            situacao=situacao_aplicada,
+            autor=_autor(user),
+            junto=len(ids),
+        )
+    feito = _texto_feito(situacao_aplicada, excluidos, estornos, resumo)
+    out: dict = {
+        "excluidos": ids,
+        "recusados": [],
+        "notas": (
+            [{"id": i, "nome": nomes.get(i) or i, "motivo": feito} for i in ids] if feito else []
+        ),
+    }
+    if resumo["prejuizos_mantidos"]:
+        out["prejuizos_mantidos"] = resumo["prejuizos_mantidos"]
+    return out
+
+
+@router.post("/excluir-varios")
+async def excluir_varios_chamados(
+    body: ExcluirVariosIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_permission("chamados", "delete"))],
+) -> dict:
+    """M-564: a exclusão de vários pela peça comum, com a MESMA permissão da
+    lixeira de hoje (`chamados.delete`, não só administrador).
+
+    - `so_conferir`: a prévia de hoje de cada chamado marcado (até 1.000), para
+      a janela montar as linhas por pedido; só lê (rollback no fim);
+    - senão: UMA linha da janela (os chamados de um pedido, ou um chamado sem
+      pedido), com `situacao` e `devolucoes`; até 1.000 ids, acima recusa todos
+      sem tocar em nada. Resposta da peça: {"excluidos", "recusados", "notas"}
+      (+ "prejuizos_mantidos", o aviso de hoje, quando há)."""
+    if body.so_conferir:
+
+        async def conferir_um(id_: str) -> dict:
+            try:
+                ch = await _get_da_equipe(session, user, id_uuid(id_))
+                previa = await _previa_exclusao(session, user, ch, so_do_pedido=True)
+            except HTTPException as e:
+                raise HTTPException(e.status_code, detail={"mensagem": _frase_exclusao(e)}) from e
+            return previa.model_dump(mode="json")
+
+        return await conferir_varios(
+            body.ids,
+            conferir_um,
+            nomes=lambda ids: _nomes_dos_chamados(session, ids),
+            sessao=session,
+        )
+    return await _excluir_linha(session, user, body)
 
 
 @router.post("/{chamado_id}/reler", response_model=ChamadoOut)
