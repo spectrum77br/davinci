@@ -30,6 +30,10 @@ Estornar/Lançar estoque. Desenho: relatorios/mudancas_06dez/m540/desenho_m540.m
   mais". O motor lê o Bling (`ler_no_bling`, só GET) apenas do sumido, do vivo sem situação e do
   parado há 30 dias; as respostas ficam em `reserva_pedidos_bling`. Um pedido só, à mão:
   reserva_pedidos_soltar --nao-existe.
+- 07/12/2026 (M-592, revisão): a falha de leitura não apaga a última resposta do Bling (200/404
+  numa coluna, a última falha em outra). O 200 depois do sumiço segura as 24 h, mesmo que a
+  releitura falhe; e as 24 h só soltam depois de o Bling ter sido perguntado desde o sumiço (a
+  rodada com leitor lê antes de soltar; a rodada sem leitor espera).
 
 Nada é escrito no Bling nem no DaVinci.
 """
@@ -167,6 +171,8 @@ RELER_EXISTE = timedelta(hours=24)
 RELER_FALHA = timedelta(hours=1)
 BLING_LOTE = 19  # + a contraprova = 20 chamadas, o lote do bling_payables (BATCH)
 BLING_ESPERA = 90  # segundos para a leitura no Bling (compat_shadow.host_reader)
+# Sem a contraprova o Bling nem é chamado: a resposta não é guardada (não conta como pergunta).
+SEM_CONTRAPROVA = "falhou: sem contraprova"
 BRASILIA = ZoneInfo("America/Sao_Paulo")
 
 SCHEMA = """
@@ -212,7 +218,8 @@ CREATE TABLE IF NOT EXISTS reserva_pedidos_copia_m540 (
 CREATE TABLE IF NOT EXISTS reserva_pedidos_relatorios (
  dia TEXT PRIMARY KEY, feito_em TEXT NOT NULL, dados TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS reserva_pedidos_bling (
- bling_id INTEGER PRIMARY KEY, numero TEXT, resposta TEXT NOT NULL, lido_em TEXT NOT NULL);
+ bling_id INTEGER PRIMARY KEY, numero TEXT, resposta TEXT, lido_em TEXT, falha TEXT,
+ falhou_em TEXT);
 """
 COLUNAS_LIVRO = (
     "bling_id",
@@ -1808,7 +1815,7 @@ def ler_no_bling(bling, ids, controle) -> dict[int, str]:
     if not ids:
         return {}
     if controle is None:
-        return dict.fromkeys(ids, "falhou: sem contraprova")
+        return dict.fromkeys(ids, SEM_CONTRAPROVA)
     chamadas = [(f"/pedidos/vendas/{int(c)}", []) for c in (controle, *ids)]
     try:
         lidos = _read(bling, chamadas)
@@ -1830,23 +1837,61 @@ def ler_no_bling(bling, ids, controle) -> dict[int, str]:
 
 
 def gravar_leituras(db, respostas, numeros, agora) -> None:
-    """A última resposta do Bling de cada pedido (`reserva_pedidos_bling`), na transação de quem
-    chama. Vale para qualquer gravação: o pedido que o Bling não tem nunca volta a ter."""
-    db.executemany(
-        "INSERT OR REPLACE INTO reserva_pedidos_bling VALUES (?,?,?,?)",
-        [
-            (int(bid), str(numeros.get(bid) or bid), resposta[:200], _iso(agora))
-            for bid, resposta in sorted(respostas.items())
-        ],
-    )
+    """As leituras do Bling de cada pedido (`reserva_pedidos_bling`), na transação de quem chama.
+    Vale para qualquer gravação: o pedido que o Bling não tem nunca volta a ter.
+
+    07/12/2026 (M-592, revisão): a resposta do Bling ("200"/"404", `resposta` e `lido_em`) e a
+    última falha (`falha` e `falhou_em`) ficam em colunas separadas. A falha não apaga a última
+    resposta boa: um 200 depois do sumiço, com a releitura das 24 h falhando (401, 429, 5xx, rede),
+    soltava a reserva de um pedido que o Bling confirmou que tem. Sem a contraprova o Bling nem
+    foi chamado: nada é guardado."""
+    for bid, resposta in sorted(respostas.items()):
+        if resposta == SEM_CONTRAPROVA:
+            continue
+        boa = resposta in ("200", "404")
+        db.execute(
+            "INSERT INTO reserva_pedidos_bling (bling_id,numero,"
+            + ("resposta,lido_em" if boa else "falha,falhou_em")
+            + ") VALUES (?,?,?,?) ON CONFLICT(bling_id) DO UPDATE SET numero=excluded.numero,"
+            + (
+                "resposta=excluded.resposta,lido_em=excluded.lido_em"
+                if boa
+                else "falha=excluded.falha,falhou_em=excluded.falhou_em"
+            ),
+            (int(bid), str(numeros.get(bid) or bid), resposta[:200], _iso(agora)),
+        )
 
 
 def _precisa_ler(lido, agora) -> bool:
-    """O pedido que o Bling tem é lido de novo depois de 24 h; o que falhou, depois de 1 h."""
+    """O pedido que o Bling tem é lido de novo depois de 24 h; o que falhou (a última leitura foi
+    falha), depois de 1 h."""
     if not lido:
         return True
-    quando = _instante(lido["lido_em"]) or _MINIMO
-    return agora - quando >= (RELER_EXISTE if lido["resposta"] == "200" else RELER_FALHA)
+    respondeu = _instante(lido.get("lido_em"))
+    falhou = _instante(lido.get("falhou_em"))
+    if falhou is not None and (respondeu is None or falhou >= respondeu):
+        return agora - falhou >= RELER_FALHA
+    quando = respondeu or _MINIMO
+    return agora - quando >= (RELER_EXISTE if lido.get("resposta") == "200" else RELER_FALHA)
+
+
+def _existe_desde(lido, desde) -> bool:
+    """07/12/2026 (M-592, revisão): o Bling disse que tem o pedido (200) em `desde` ou depois.
+    Basta ter tido: a falha de uma leitura mais nova não desfaz."""
+    return (
+        lido is not None
+        and lido.get("resposta") == "200"
+        and (_instante(lido.get("lido_em")) or _MINIMO) >= desde
+    )
+
+
+def _perguntado_desde(lido, desde) -> bool:
+    """07/12/2026 (M-592, revisão): o Bling foi perguntado sobre o pedido em `desde` ou depois
+    (respondeu ou falhou)."""
+    if lido is None:
+        return False
+    tentativas = [_instante(lido.get("lido_em")), _instante(lido.get("falhou_em"))]
+    return any(t is not None and t >= desde for t in tentativas)
 
 
 def _porque_404(lido) -> str:
@@ -2222,17 +2267,23 @@ class _Rodada:
             else:
                 desde = _instante(aberta["desde"]) or self.agora
             lido = None if bid in proprios else lidos.get(bid)
-            # O Bling disse que tem o pedido depois que ele sumiu: as 24 h não confirmam nada.
-            existe = (
-                lido is not None
-                and lido["resposta"] == "200"
-                and (_instante(lido["lido_em"]) or _MINIMO) >= desde
-            )
             if lido and lido["resposta"] == "404":
                 ausentes[bid] = (livro["numero"], _porque_404(lido), None)
-            elif self.agora - desde >= SUMIDO_CONFIRMA and not demais and not existe:
+                continue
+            # O Bling disse que tem o pedido depois que ele sumiu: as 24 h não confirmam nada,
+            # nem se a releitura mais nova falhou (07/12/2026, M-592, revisão).
+            vencido = (
+                self.agora - desde >= SUMIDO_CONFIRMA
+                and not demais
+                and not _existe_desde(lido, desde)
+            )
+            # 07/12/2026 (M-592, revisão): as 24 h só soltam com o Bling perguntado depois do
+            # sumiço (o 200 de pouco antes não conta e a releitura dele só vencia perto das 24 h).
+            # Não perguntado: a rodada com leitor lê antes de soltar; a sem leitor espera. A
+            # falha não solta por si: perguntado e sem 200 desde o sumiço, valem as 24 h.
+            if vencido and (bid in proprios or _perguntado_desde(lido, desde)):
                 ausentes[bid] = (livro["numero"], PORQUE_SUMIDO.format(quando=_hora(desde)), None)
-            elif bid not in proprios and _precisa_ler(lido, self.agora):
+            elif bid not in proprios and (vencido or _precisa_ler(lido, self.agora)):
                 no_bling[bid] = livro["numero"]
         if demais:
             self.resumo.setdefault("avisos", []).append(
@@ -2491,7 +2542,8 @@ def rodada(erp, reader, *, trava_tomada=False, agora=None, schema=None, bling=No
     `trava_tomada`: quem chama (a correção) já a tem. A leitura que falha sobe (o laço espera e
     tenta de novo); nada é gravado antes dela. `bling` (M-592): o leitor do Bling para confirmar
     o pedido que não existe mais (o laço do erp_worker passa `leitor_bling`); sem ele, só o
-    excluído e o sumido há 24 h soltam."""
+    excluído, o 404 já guardado e o sumido há 24 h sobre o qual o Bling já foi perguntado depois
+    do sumiço (ou o pedido próprio do ERP) soltam."""
     if trava_tomada:
         return _rodada(erp, reader, _agora(agora), schema, bling)
     try:
