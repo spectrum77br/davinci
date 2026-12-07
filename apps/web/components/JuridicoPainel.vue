@@ -7,10 +7,22 @@
 // tirar" (saiu o Próximo prazo) e entrou o Pedido / referência — na Denúncia é o próprio caso (Caso 006:
 // "as denúncias não têm pedido, vai confundir"), na Logística o pedido do Bling, no Manual o que digitarem.
 // Os casos da Denúncia que foram ao advogado e os chamados encaminhados ao jurídico entram
-// sozinhos (backend: routers/juridico.py); o resto pelo "+ novo processo".
+// sozinhos (backend: routers/juridico.py); o resto pelo "+ Incluir".
+// M-567 (Harry 06/12/2026, pedido do dono, regra 18): incluir e excluir como no Estoque › Produtos,
+// pela peça comum da M-550 (composables/useSelecaoLote.ts; LEIAME em components/SelecaoLote.LEIAME.md):
+// caixinha na frente de cada linha (a caixinha só marca; clicar no resto da linha abre o processo);
+// "+ Incluir" branco depois do Atualizar, no lugar do "novo processo" (abre o mesmo formulário, com
+// a mesma permissão: editar da Denúncia); à direita dos filtros, Selecionar todos | lixeira | "12
+// processos · 0 selecionados" × (no lugar do "N de M processos": conta a aba, o chip, os filtros e
+// a busca de agora). Caixinhas, Selecionar todos e lixeira só com a de excluir da Denúncia. O
+// "apagar processo" saiu da janela do processo: a lixeira faz o mesmo para os marcados, pela rota
+// POST /api/juridico/processos/excluir-varios (em cada um o "apagar processo" de hoje: o ligado a
+// caso ou chamado é recusado com o motivo e segue marcado). Trocar aba, chip, filtro ou busca e o
+// Atualizar limpam a seleção; nunca vai linha escondida.
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { AlertCircle, ExternalLink, Loader2, Plus, RotateCcw, Search, Trash2, X } from 'lucide-vue-next'
+import { AlertCircle, ExternalLink, Loader2, Plus, RotateCcw, Search, X } from 'lucide-vue-next'
 import { isoDateBrt, isoToday } from '~/lib/date'
+import { rotaDeLote, useSelecaoLote } from '~/composables/useSelecaoLote'
 
 type Origem = 'denuncia' | 'logistica' | 'manual'
 type Situacao = 'aguardando_numero' | 'em_andamento' | 'audiencia' | 'sentenca' | 'encerrado'
@@ -181,6 +193,37 @@ function limpar() {
   filtroLado.value = 'all'
   busca.value = ''
 }
+
+// ── M-567: a seleção (peça comum da M-550) ──────────────────────────────────
+// O nome de cada marcado na janela e nas recusas: o Nº do processo; sem nº, o Pedido / Ref. da
+// tabela (na Denúncia, o caso). O mesmo nome que o servidor dá (routers/juridico.py, _referencia).
+function referencia(p: Processo): string {
+  if (p.numero) return p.numero
+  if (p.denuncia_caso_id) return p.caso_codigo || 'caso'
+  return p.pedido || 'sem nº nem Pedido / Ref.'
+}
+// A janela mostra, ao lado de cada um, o detalhe do servidor (o "só conferir" da mesma rota): a
+// Origem e, no ligado a caso ou chamado, "será recusado".
+const rotaExclusao = rotaDeLote<Processo>({ api, url: '/api/juridico/processos/excluir-varios', idDe: (p) => p.id })
+const selecao = useSelecaoLote<Processo>({
+  itens: visiveis,
+  idDe: (p) => p.id,
+  nomeDe: referencia,
+  singular: 'processo',
+  plural: 'processos',
+  genero: 'o', // "12 processos · 0 selecionados"
+  limparAo: [aba, filtroSituacao, filtroLado, busca],
+  excluir: {
+    pode: podeApagar,
+    dica: 'Sem permissão para excluir processos',
+    frase: (l) => (l.length === 1
+      ? 'Apagar este processo do painel? Não dá pra desfazer.'
+      : 'Apagar estes processos do painel? Não dá pra desfazer.'),
+    detalhe: rotaExclusao.detalhe,
+    lote: rotaExclusao.lote,
+  },
+  aoTerminar: () => carregar(),
+})
 
 // ── Raio-X ────────────────────────────────────────────────────────────────
 const aberto = ref<Detalhe | null>(null)
@@ -386,6 +429,8 @@ async function buscarDiarioTodos() {
 const atualizando = ref(false)
 async function atualizarTudo() {
   if (atualizando.value) return
+  // M-567: o Atualizar limpa a seleção (a releitura depois de excluir e a de 30 s não limpam).
+  selecao.limpar()
   atualizando.value = true
   try {
     await carregar()
@@ -444,17 +489,6 @@ const statusTopo = computed(() => {
   return partes
 })
 
-const podeApagarAberto = computed(() => !!aberto.value && !aberto.value.denuncia_caso_id && !aberto.value.chamado_id && podeApagar.value)
-async function apagarProcesso() {
-  if (!aberto.value || !confirm('Apagar este processo do painel? Não dá pra desfazer.')) return
-  try {
-    await api(`/api/juridico/processos/${aberto.value.id}`, { method: 'DELETE' })
-    aberto.value = null
-    await carregar()
-  } catch (e) {
-    erroRaio.value = erroDe(e)
-  }
-}
 const casoUrl = (id: number) => `/denuncia?aba=casos&caso=${id}`
 const valorBr = (v: number | null) => (v === null ? '' : v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }))
 
@@ -498,35 +532,54 @@ const selectCls = 'h-7 w-full rounded-md border bg-background px-1.5 text-xs dis
         >
           <RotateCcw class="size-3.5" :class="{ 'animate-spin': carregando || atualizando }" /> Atualizar
         </button>
-        <button type="button" class="inline-flex items-center gap-1 whitespace-nowrap rounded-md bg-primary px-2.5 py-1 text-primary-foreground disabled:opacity-50" :disabled="!podeEditar" @click="abrirNovo">
-          <Plus class="size-3.5" /> novo processo
+        <!-- M-567: "+ Incluir" (branco, depois do Atualizar) no lugar do "novo processo": abre o
+             mesmo formulário, com a mesma permissão (editar da Denúncia). -->
+        <button
+          type="button"
+          class="btn btn-sm h-7 py-0"
+          :disabled="!podeEditar"
+          :title="podeEditar ? undefined : 'Sem permissão para incluir processos'"
+          data-acao="incluir"
+          @click="abrirNovo"
+        >
+          <Plus class="size-4 mr-1" /> Incluir
         </button>
       </div>
     </div>
 
-    <div class="flex flex-wrap items-center justify-center gap-2 text-xs">
-      <label class="inline-flex h-7 items-center gap-1 rounded-md border bg-card px-2">
-        <span class="font-semibold text-muted-foreground">Situação</span>
-        <select v-model="filtroSituacao" class="bg-transparent outline-none">
-          <option value="all">Todas</option>
-          <option v-for="s in SITUACOES" :key="s.value" :value="s.value">{{ s.label }}</option>
-        </select>
-      </label>
-      <label class="inline-flex h-7 items-center gap-1 rounded-md border bg-card px-2" title="de que lado nós estamos no processo">
-        <span class="font-semibold text-muted-foreground">Lado</span>
-        <select v-model="filtroLado" class="bg-transparent outline-none">
-          <option value="all">Todos</option>
-          <option value="autor">Nós somos o autor</option>
-          <option value="reu">Nós somos o réu</option>
-        </select>
-      </label>
-      <label class="inline-flex h-7 min-w-0 items-center gap-1 rounded-md border bg-card px-2">
-        <Search class="size-3.5 text-muted-foreground" />
-        <input v-model="busca" class="w-64 bg-transparent outline-none" placeholder="buscar nº do processo, autor, réu, caso">
-      </label>
-      <button type="button" class="text-muted-foreground underline" @click="limpar">limpar</button>
-      <span class="text-muted-foreground">{{ visiveis.length }} de {{ daAba.length }} processos</span>
+    <!-- M-567: os filtros continuam no meio; à direita, a peça comum (M-550): Selecionar todos |
+         lixeira | "12 processos · 0 selecionados" × (no lugar do "N de M processos"). O vão da
+         esquerda (só com espaço para tudo numa linha) segura os filtros no meio. -->
+    <div class="flex flex-wrap items-center gap-2 text-xs">
+      <div class="hidden flex-1 min-[1400px]:block" aria-hidden="true" />
+      <div class="flex flex-wrap items-center justify-center gap-2" data-filtros>
+        <label class="inline-flex h-7 items-center gap-1 rounded-md border bg-card px-2">
+          <span class="font-semibold text-muted-foreground">Situação</span>
+          <select v-model="filtroSituacao" class="bg-transparent outline-none">
+            <option value="all">Todas</option>
+            <option v-for="s in SITUACOES" :key="s.value" :value="s.value">{{ s.label }}</option>
+          </select>
+        </label>
+        <label class="inline-flex h-7 items-center gap-1 rounded-md border bg-card px-2" title="de que lado nós estamos no processo">
+          <span class="font-semibold text-muted-foreground">Lado</span>
+          <select v-model="filtroLado" class="bg-transparent outline-none">
+            <option value="all">Todos</option>
+            <option value="autor">Nós somos o autor</option>
+            <option value="reu">Nós somos o réu</option>
+          </select>
+        </label>
+        <label class="inline-flex h-7 min-w-0 items-center gap-1 rounded-md border bg-card px-2">
+          <Search class="size-3.5 text-muted-foreground" />
+          <input v-model="busca" class="w-64 bg-transparent outline-none" placeholder="buscar nº do processo, autor, réu, caso">
+        </label>
+        <button type="button" class="text-muted-foreground underline" @click="limpar">limpar</button>
+      </div>
+      <div class="flex flex-1 justify-end">
+        <SelecaoLoteBarra :selecao="selecao" />
+      </div>
     </div>
+    <!-- M-567: o fim da exclusão — "2 excluídos" ou os recusados com o motivo (seguem marcados). -->
+    <SelecaoLoteResultado :selecao="selecao" />
 
     <div class="grid grid-cols-2 gap-2 lg:grid-cols-4">
       <button type="button" class="rounded-md border bg-card px-3 py-1.5 text-center hover:bg-muted/40" title="mostrar todos" @click="filtroSituacao = 'all'">
@@ -568,19 +621,23 @@ const selectCls = 'h-7 w-full rounded-md border bg-background px-1.5 text-xs dis
                vertical: no lugar da divisória dos grupos, 16px à esquerda em Autor e Assunto
                (cabeçalho e corpo; as duas colunas ganham os 10px a mais, nada é cortado). A linha
                aberta leva aria-selected="true" (fica azul, sem a cor do mouse). -->
-          <table class="tabela-padrao w-full min-w-[1364px] table-fixed border-collapse">
+          <!-- M-567: a 1ª coluna é a da caixinha (32px; a tabela cresce o mesmo tanto); a célula vazia
+               na linha dos grupos segura Identificação, Partes e Acompanhamento no lugar. -->
+          <table class="tabela-padrao w-full min-w-[1396px] table-fixed border-collapse">
             <colgroup>
-              <col class="w-[48px]"><col class="w-[178px]"><col class="w-[130px]"><col class="w-[104px]">
+              <col class="w-8" data-coluna="selecao"><col class="w-[48px]"><col class="w-[178px]"><col class="w-[130px]"><col class="w-[104px]">
               <col class="w-[140px]"><col class="w-[170px]"><col class="w-[116px]">
               <col class="w-[142px]"><col class="w-[92px]"><col class="w-[118px]"><col>
             </colgroup>
             <thead class="sticky top-0 z-10">
               <tr>
+                <th class="px-2 py-1" aria-hidden="true" data-coluna="selecao"></th>
                 <th class="px-1.5 py-1" colspan="4">Identificação</th>
                 <th class="px-1.5 py-1" colspan="3">Partes</th>
                 <th class="px-1.5 py-1" colspan="4">Acompanhamento</th>
               </tr>
               <tr>
+                <th class="px-2 py-1" aria-label="Seleção" data-coluna="selecao"></th>
                 <th class="px-1.5 py-1" title="Quando foi encaminhado ao jurídico">Data</th>
                 <th class="px-1.5 py-1">Nº do processo</th>
                 <th class="px-1.5 py-1" title="Denúncia: o caso · Logística: o pedido do Bling · Manual: a referência que digitarem">Pedido / Ref.</th>
@@ -597,10 +654,10 @@ const selectCls = 'h-7 w-full rounded-md border bg-background px-1.5 text-xs dis
             </thead>
             <tbody>
               <tr v-if="carregando && !itens.length">
-                <td colspan="11" class="py-8 text-center text-muted-foreground"><Loader2 class="mr-1.5 inline size-4 animate-spin" />carregando…</td>
+                <td colspan="12" class="py-8 text-center text-muted-foreground"><Loader2 class="mr-1.5 inline size-4 animate-spin" />carregando…</td>
               </tr>
               <tr v-else-if="!visiveis.length">
-                <td colspan="11" class="py-8 text-center text-muted-foreground">{{ itens.length ? 'nenhum processo com esse filtro' : 'nenhum processo ainda' }}</td>
+                <td colspan="12" class="py-8 text-center text-muted-foreground">{{ itens.length ? 'nenhum processo com esse filtro' : 'nenhum processo ainda' }}</td>
               </tr>
               <tr
                 v-for="p in visiveis"
@@ -608,8 +665,12 @@ const selectCls = 'h-7 w-full rounded-md border bg-background px-1.5 text-xs dis
                 class="h-10 cursor-pointer"
                 :class="[aberto?.id === p.id ? 'bg-blue-50 shadow-[inset_3px_0_0_hsl(var(--primary))] dark:bg-blue-950/30' : '', p.situacao === 'encerrado' ? 'opacity-60' : '']"
                 :aria-selected="aberto?.id === p.id ? 'true' : undefined"
+                :data-processo="p.id"
                 @click="abrir(p.id)"
               >
+                <td class="px-2 text-center" data-coluna="selecao" @click.stop>
+                  <SelecaoLoteCaixa :selecao="selecao" :item="p" />
+                </td>
                 <td class="px-1.5 text-center" :title="dma(p.encaminhado_em)">{{ dm(p.encaminhado_em) }}</td>
                 <td class="truncate px-1.5 text-center">
                   <span v-if="p.numero" class="cursor-text select-all" :title="p.numero" @click.stop>{{ p.numero }}</span>
@@ -678,7 +739,7 @@ const selectCls = 'h-7 w-full rounded-md border bg-background px-1.5 text-xs dis
             </tbody>
           </table>
         </div>
-        <div class="border-t px-3 py-1.5 text-center text-[11px] text-muted-foreground">Data = quando foi encaminhado ao jurídico. Os casos da Denúncia que vão ao advogado entram sozinhos; o resto pelo "+ novo processo".</div>
+        <div class="border-t px-3 py-1.5 text-center text-[11px] text-muted-foreground">Data = quando foi encaminhado ao jurídico. Os casos da Denúncia que vão ao advogado entram sozinhos; o resto pelo "+ Incluir".</div>
       </div>
 
       <!-- 11/11 (Vinicius): "tirar o raio-x do lado … quando clicar no processo ele abre uma tela no
@@ -862,7 +923,6 @@ const selectCls = 'h-7 w-full rounded-md border bg-background px-1.5 text-xs dis
             <span v-if="aberto.atualizado_por">alterado por {{ aberto.atualizado_por }}</span>
             <span v-else-if="aberto.criado_por">criado por {{ aberto.criado_por }}</span>
             <span v-if="salvando" class="inline-flex items-center gap-1"><Loader2 class="size-3 animate-spin" /> salvando…</span>
-            <button v-if="podeApagarAberto" type="button" class="ml-auto inline-flex items-center gap-1 text-red-600 hover:underline" @click="apagarProcesso"><Trash2 class="size-3" /> apagar processo</button>
           </div>
         </div>
         </div>

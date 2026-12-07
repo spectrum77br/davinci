@@ -231,7 +231,8 @@ function resto() {
     assert.match(jp, /<td class="pl-4 pr-1\.5">/)
     assert.match(jp, /<td class="truncate pl-4 pr-1\.5" :title="p\.assunto \|\| ''">/)
     assert.match(jp, /<col class="w-\[140px\]">[\s\S]*<col class="w-\[142px\]">/, 'Autor e Assunto com os 10px a mais (nada cortado)')
-    assert.match(jp, /min-w-\[1364px\]/)
+    // M-567: a caixinha de seleção na 1ª coluna (32px) — a tabela cresce o mesmo tanto.
+    assert.match(jp, /min-w-\[1396px\]/)
     assert.match(jp, /<th class="px-1\.5 py-1 text-left">Última movimentação<\/th>/, 'texto comprido à esquerda')
     assert.doesNotMatch(jp.slice(jp.indexOf('<table'), jp.indexOf('</table>')), /text-\[10\.5px\]|text-\[11\.5px\]/, '2ª linha 12px como a 1ª')
     // filtros, cartões e rodapé do Jurídico ficam
