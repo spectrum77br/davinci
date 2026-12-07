@@ -204,6 +204,11 @@ watch(() => perguntas.value.includes('Categoria') && centroSemCategoria.value, (
     perguntas.value = [...perguntas.value, 'Centro de custo']
   }
 })
+// 07/12/2026 (M-597, revisão): a lista de Categorias que o ERP aceita veio vazia (nenhuma em
+// nenhum centro): trocar o centro não resolve; a linha da Categoria diz por que o confirmar está
+// desligado e onde cadastrar.
+const nenhumaCategoria = computed(() => !(opcoes.value.categorias ?? []).length)
+const TEXTO_NENHUMA_CATEGORIA = 'nenhuma Categoria cadastrada que o ERP aceite: cadastre em Cadastros › Produtos'
 // Trocou o centro: a Categoria escolhida que não é dele sai.
 watch(categoriasDoCentro, (lista) => {
   const escolhida = resposta('categoria_id')
@@ -317,6 +322,7 @@ function porqueDaPergunta(l: Linha): string {
     if (semCategoria) return `o centro de custo ${c.valor} não tem ${semNenhuma}: escolha outro`
     return `o centro de custo ${c.valor} não tem a categoria de venda "${alvo}" ativa: escolha outro`
   }
+  if (l.campo === 'Categoria' && nenhumaCategoria.value) return TEXTO_NENHUMA_CATEGORIA
   if (l.campo === 'Categoria' && c?.valor && !c.falta && centroEscolhido.value) {
     return `a Categoria ${c.valor} do produto de origem é de outro centro de custo: escolha uma do ${centroEscolhido.value.nome}`
   }
@@ -483,7 +489,7 @@ function cancelar() {
                       :class="[CAMPO, l.falta || l.erro ? CAMPO_ERRO : '']"
                       :disabled="enviando || !categoriasDoCentro.length"
                     >
-                      <option value="">{{ categoriasDoCentro.length ? 'escolha a categoria' : 'escolha o centro de custo antes' }}</option>
+                      <option value="">{{ categoriasDoCentro.length ? 'escolha a categoria' : nenhumaCategoria ? 'nenhuma Categoria' : 'escolha o centro de custo antes' }}</option>
                       <option v-for="o in categoriasDoCentro" :key="o.id" :value="o.id">{{ o.nome }}</option>
                     </select>
                     <input

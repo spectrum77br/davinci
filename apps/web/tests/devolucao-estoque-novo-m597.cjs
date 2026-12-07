@@ -149,9 +149,18 @@ const semCategoria = (sku, comPergunta) => {
     },
   }
 }
+// 07/12/2026 (M-597, revisão): falta a Categoria e o ERP não aceita NENHUMA Categoria cadastrada
+// (a lista veio vazia, em nenhum centro): trocar o centro não resolve, o Centro não é perguntado.
+const NENHUMA_CATEGORIA = (() => {
+  const b = semCategoria('b005.24', true)
+  b.novo.campos = b.novo.campos.map((c) => (c.campo === 'Centro de custo' ? { ...c, pergunta: false } : c))
+  b.novo.opcoes = { ...b.novo.opcoes, categorias: [] }
+  return b
+})()
 const PREVIAS = {
   'b005.20': B005, a073: A073, x900: VAZIO, 'b005.21': INSUMOS, a074: ERP_FORA,
   'b005.22': semCategoria('b005.22', true), 'b005.23': semCategoria('b005.23', false),
+  'b005.24': NENHUMA_CATEGORIA,
 }
 
 let chamadas = []
@@ -215,6 +224,17 @@ function telaAntiga() {
     'soltarJanelaDoEstoque', 'destinoDaJanela', 'CODIGOS_DO_NOVO', 'recusaDoNovo', 'comJanelaDoEstoque', 'entradaDaLinha'].map(pegar).join('\n\n')
   return new Function('ref', transpile(`${fonte}
 return { estoqueModal, askEstoque, onEstoqueConfirm, onEstoqueCancel, soltarJanelaDoEstoque, comJanelaDoEstoque, destinoDaJanela, entradaDaLinha };`))(Vue.ref)
+}
+// 07/12/2026 (M-596, revisão): o acaoEstoque de verdade da tela antiga (Tentar de novo), com o
+// servidor e os avisos de mentira.
+function telaAntigaEstoque(api) {
+  const avisos = []
+  const fonte = ['ESTOQUE_FECHADO', 'seqEstoque', 'estoqueModal', 'askEstoque', 'onEstoqueConfirm', 'onEstoqueCancel',
+    'destinoDaJanela', 'CODIGOS_DO_NOVO', 'ERROS_TEMPORARIOS', 'recusaDoNovo', 'comJanelaDoEstoque', 'tentandoEstoque',
+    'acaoEstoque', 'apiError'].map(pegar).join('\n\n')
+  const p = new Function('ref', 'api', 'pushToast', 'dismissToast', 'aplicarEstoque', 'showStockToast', 'agendarConferencia', transpile(`${fonte}
+return { estoqueModal, onEstoqueCancel, acaoEstoque };`))(Vue.ref, api, (t) => { avisos.push(t); return avisos.length }, () => {}, () => {}, () => {}, () => {})
+  return { ...p, avisos }
 }
 const erro422 = (detail) => { const e = new Error('422'); e.status = 422; e.data = { detail }; return e }
 
@@ -542,6 +562,56 @@ const erro422 = (detail) => { const e = new Error('422'); e.status = 422; e.data
     await t.clicar(t.confirmar())
     assert.deepEqual(t.emitido, [['confirm', { nova_tag: '-', campos: { centro_custo_id: ID_CEL.centro, categoria_id: ID_CEL.catAcess } }]])
     t.fim()
+  }
+
+  // 12 ─ 07/12/2026 (M-597, revisão): falta a Categoria e a lista das que o ERP aceita veio vazia
+  //      (nenhuma em nenhum centro): a linha da Categoria diz por que o confirmar está desligado
+  {
+    const t = await montar({ sku: 'b005.24', condicao: 'Usado' })
+    await t.criarNovo()
+    assert.equal(t.linha('Centro de custo').querySelector('select'), null, 'trocar o centro não resolve: não é perguntado')
+    const categoria = t.linha('Categoria')
+    assert.ok(categoria.querySelector('select'), 'a Categoria é perguntada')
+    assert.equal(categoria.querySelector('select').disabled, true)
+    assert.equal(texto(categoria.querySelector('select').options[0]), 'nenhuma Categoria')
+    assert.equal(texto(categoria.querySelector('td p')), 'nenhuma Categoria cadastrada que o ERP aceite: cadastre em Cadastros › Produtos')
+    assert.match(categoria.querySelector('td p').className, /text-red-400/)
+    assert.equal(texto(t.el.querySelector('[data-falta-preencher]')), 'Falta preencher: Categoria')
+    assert.equal(t.confirmar().disabled, true)
+    t.fim()
+    // com Categorias aceitas em algum centro, o texto de sempre (não o da lista vazia)
+    const c = await montar({ sku: 'b005.22', condicao: 'Usado' })
+    await c.criarNovo()
+    assert.doesNotMatch(texto(c.linha('Categoria')), /nenhuma Categoria cadastrada/)
+    c.fim()
+  }
+
+  // 13 ─ 07/12/2026 (M-596, revisão): tela antiga, Tentar de novo da linha sem escolha: o Bling sem
+  //      responder (503) e o ERP fora são erros temporários: o aviso de erro aparece e a janela
+  //      "só Criar novo" NÃO abre. A recusa dos campos (422) abre, como antes.
+  for (const [code, message] of [
+    ['bling_indisponivel', 'O Bling não respondeu, tente de novo em instantes.'],
+    ['erp_fora_do_ar', 'ERP fora do ar, tente de novo em instantes.'],
+  ]) {
+    const urls = []
+    const erro = Object.assign(new Error('503'), { status: 503, data: { detail: { code, message } } })
+    const p = telaAntigaEstoque(async (url) => { urls.push(url); throw erro })
+    const row = { id: 'L1', pedido_bling: '311419', custo_produto: 100, produtos: 'Kit 2 Rodinha Omaska' }
+    await p.acaoEstoque(row, '/api/devolutions/L1/estoque/tentar-de-novo', { confirmo_conferi_no_bling: false }, { sku: 'a073', condicao: 'Usado' })
+    assert.equal(urls.length, 1, `${code}: mandou uma vez`)
+    assert.equal(p.estoqueModal.value.open, false, `${code}: a janela "só Criar novo" não abre`)
+    assert.ok(p.avisos.some((a) => a.kind === 'error' && (a.lines || []).includes(message)), `${code}: o erro aparece`)
+  }
+  {
+    const p = telaAntigaEstoque(async () => { throw erro422({ code: 'falta_preencher', message: 'Falta preencher: Cor. Nada foi criado.', faltam: ['Cor'] }) })
+    const row = { id: 'L1', pedido_bling: '311419', custo_produto: 100, produtos: 'Kit 2 Rodinha Omaska' }
+    const acao = p.acaoEstoque(row, '/api/devolutions/L1/estoque/tentar-de-novo', {}, { sku: 'a073', condicao: 'Usado' })
+    await tick()
+    assert.deepEqual([p.estoqueModal.value.open, p.estoqueModal.value.soNovo], [true, true], 'a recusa dos campos abre só o Criar novo')
+    assert.equal(p.estoqueModal.value.recusa.message, 'Falta preencher: Cor. Nada foi criado.')
+    p.onEstoqueCancel()
+    await acao
+    assert.equal(p.estoqueModal.value.open, false)
   }
 
   console.log('ok — janela Devolver ao estoque: o produto novo nasce com (M-597)')
