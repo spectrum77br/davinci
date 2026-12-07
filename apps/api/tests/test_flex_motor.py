@@ -769,14 +769,15 @@ async def test_sp_inativo_ou_gemeo_de_sku(db, mundo, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_teto_de_escritas_por_rodada(db, mundo, monkeypatch):
+async def test_desligar_nao_tem_teto_por_rodada(db, mundo, monkeypatch):
+    """07/12/2026: o teto da rodada vale só para LIGAR. Os dois desligar
+    (MLB9 e MLB77) saem na mesma rodada, mesmo com teto 1."""
     monkeypatch.setattr(mundo["cfg"], "flex_modo", "piloto")
     monkeypatch.setattr(mundo["cfg"], "flex_teto_escritas_por_rodada", 1)
     resumo = await flex_motor.rodar_motor()
-    assert len(mundo["ml"].escritas) == 1
-    assert resumo["adiados_teto"] == 1
-    await flex_motor.rodar_motor()
-    assert len(mundo["ml"].escritas) == 2
+    assert sorted(mundo["ml"].escritas) == [("desligar", "MLB77"), ("desligar", "MLB9")]
+    assert "adiados_teto" not in resumo
+    assert resumo["desligar_ok"] == 2
 
 
 @pytest.mark.asyncio
@@ -818,7 +819,10 @@ async def test_409_espera_antes_de_tentar_de_novo(db, mundo, monkeypatch):
     assert resumo["desligar_falhou"] == 1
     est = await _estados(db)
     assert est["MLB9"].tentativas == 1
-    assert est["MLB9"].proxima_tentativa > datetime.now(UTC) + timedelta(minutes=10)
+    # 07/12/2026: anúncio ativo — espera curta e fixa (antes, 15 min dobrando).
+    agora = datetime.now(UTC)
+    assert agora + timedelta(minutes=2) < est["MLB9"].proxima_tentativa
+    assert est["MLB9"].proxima_tentativa < agora + timedelta(minutes=4)
     assert est["MLB9"].ultimo_erro.startswith("desligar: 409")
     assert est["MLB9"].observado_em is None  # vale só depois de ler de novo
 
@@ -1096,7 +1100,8 @@ async def test_shopee_aceita_e_demora_para_mostrar(db, mundo, shopee, monkeypatc
     await flex_motor.rodar_motor()
     est = (await _estados(db))["777"]
     assert est.ultimo_erro == f"desligar: {flex_motor.SHOPEE_CONFIRMANDO}"
-    assert est.tentativas == 1 and est.proxima_tentativa is not None
+    # 07/12/2026: sem espera — a rodada seguinte relê e, se ainda ligado, desliga de novo.
+    assert est.tentativas == 1 and est.proxima_tentativa is None
     assert ("desligar", "pendente") in await _trilha(db, "777")
 
     # A Shopee passa a mostrar: a rodada seguinte lê, vê desligado (o que o

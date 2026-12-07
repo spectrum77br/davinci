@@ -614,14 +614,15 @@ async def test_ordem_das_escritas_com_conta_em_outra_tag(c, db):  # noqa: F811
     outra = flex_local.TagsEmUso({cd: tag("Saltinho", "cd"), sp: tag(SBC, "sp")})
     todos = ["sp2", "sp3", "cd2", "cd3"]
     assert await ordem(outra, 50) == [*todos, "sp1", "cd1"]
-    assert await ordem(outra, 4) == todos
-    # O que já falhou 2 vezes vem depois dos outros desligar, e os ligar têm uma vaga guardada.
+    # 07/12/2026: o teto é só dos ligar — todo desligar sai.
+    assert await ordem(outra, 1) == [*todos, "sp1"]
+    assert await ordem(outra, 0) == todos
+    # O que já falhou 2 vezes vem depois dos outros desligar.
     assert await ordem(outra, 50, falhas=9) == ["sp2", "cd2", "cd3", "sp3", "sp1", "cd1"]
-    assert await ordem(outra, 4, falhas=9) == ["sp2", "cd2", "cd3", "sp1"]
-    assert await ordem(outra, 2, falhas=9) == ["sp2", "cd2"]
-    # Sem conta em outra tag, como hoje: uma vaga guardada para ligar.
+    assert await ordem(outra, 0, falhas=9) == ["sp2", "cd2", "cd3", "sp3"]
+    # Sem conta em outra tag, como hoje.
     mesma = flex_local.TagsEmUso({cd: tag(SBC, "sp"), sp: tag(SBC, "sp")})
-    assert await ordem(mesma, 4) == await ordem(None, 4) == ["cd2", "cd3", "sp2", "cd1"]
+    assert await ordem(mesma, 1) == await ordem(None, 1) == ["cd2", "cd3", "sp2", "sp3", "cd1"]
 
 
 # ---- Item 10: o que não deu para ler -----------------------------------------------------------

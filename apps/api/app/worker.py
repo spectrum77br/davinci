@@ -4690,6 +4690,32 @@ async def flex_motor_tick(ctx: dict) -> None:
         logger.info("flex_motor_ocupado")
 
 
+def _minutos_flex_rapida() -> set[int]:
+    """Minutos do passe rápido da Shopee (07/12/2026): 5 e 10 min depois de
+    cada rodada (com 15 → :02/:07/:17/:22/:32/:37/:47/:52). Com a rodada ainda
+    rodando, o passe sai sem fazer nada (trava ocupada)."""
+    minutos = _minutos_flex()
+    return {(m + d) % 60 for m in minutos for d in (5, 10)} - minutos
+
+
+async def flex_rapida_tick(ctx: dict) -> None:
+    """Passe rápido da Shopee entre as rodadas do Flex (07/12/2026): relê só os
+    anúncios da Shopee que a regra não quer ligados (até 1.000, de 50 em 50) e
+    desliga o que estiver ligado — a Entrega Direta ligada por fora (ou a que a
+    Shopee demora para mostrar desligada) não espera a rodada seguinte. Só com
+    modo e escrita da Shopee que escrevem; nunca liga."""
+    await flex_config.carregar(forcar=True)
+    if flex_config.modo() == flex_config.MODO_DESLIGADO:
+        return
+    try:
+        resumo = await flex_motor.rodar_motor(origem="rapida", rapida=True)
+    except Exception:  # noqa: BLE001
+        logger.exception("flex_rapida_unhandled")
+        return
+    if resumo.get("ocupado"):
+        logger.debug("flex_rapida_ocupado")
+
+
 async def flex_tag_conta_tick(ctx: dict) -> None:
     """M-365: o que o robô do Flex faria em cada conta pela tag de envio dela (só registra, em
     tabelas próprias). `flex_tag_por_conta` desligada (o padrão): sai na hora, sem banco."""
@@ -6392,6 +6418,8 @@ class WorkerSettings:
         # gancho do pedido Flex. 15 min de teto: até 400 leituras do ML + as
         # escritas da rodada, uma de cada vez.
         func(flex_motor_tick, timeout=900),
+        # Passe rápido da Shopee entre as rodadas (07/12/2026): só desliga.
+        func(flex_rapida_tick, timeout=300),
         # Botão "Sincronizar" do Flex com a rodada ocupada: tenta a cada 1 min.
         func(flex_motor_run, timeout=900, max_tries=_FLEX_MOTOR_RUN_TENTATIVAS),
         func(flex_reavaliar_run, timeout=300),
@@ -7190,6 +7218,8 @@ class WorkerSettings:
         # zerou → Flex desligado em até X min" é este intervalo; o gancho do
         # pedido Flex (flex_reavaliar_run) só acelera o desligar.
         cron(flex_motor_tick, minute=_minutos_flex(), run_at_startup=False, timeout=900),
+        # Passe rápido da Shopee (07/12/2026): 5 e 10 min depois de cada rodada.
+        cron(flex_rapida_tick, minute=_minutos_flex_rapida(), run_at_startup=False, timeout=300),
         # M-365: em :36, entre a rodada de :27 (4 a 8 min) e a de :42.
         cron(flex_tag_conta_tick, minute=36, run_at_startup=False, timeout=900),
         # Vigia de importação (robô da Ouvidoria: pedido pago no ML/Shopee/
