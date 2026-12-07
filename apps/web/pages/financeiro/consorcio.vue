@@ -26,7 +26,7 @@ import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka
 import { apiErrMsg } from '~/lib/apiError'
 import { EM_BRANCO, ROTULO_EM_BRANCO, caixasLigado, chaveNome, nomeEscondido, opcoesDeNomes, passaBusca, passaCaixas, semAcento, type OpcaoFiltro } from '~/lib/importacaoFiltros'
 import { useOrdemColunas } from '~/composables/useOrdemColunas'
-import { rotaDeLote, useSelecaoLote } from '~/composables/useSelecaoLote'
+import { numeroLote, rotaDeLote, useSelecaoLote } from '~/composables/useSelecaoLote'
 
 definePageMeta({
   middleware: ['permission'],
@@ -569,7 +569,7 @@ function nomeDaLinha(row: Row): string {
 }
 // A pergunta da lixeira de hoje ("Excluir esta linha?"); com várias, a lista vem embaixo.
 function fraseExcluir(itens: Row[]): string {
-  return itens.length === 1 ? 'Excluir esta linha?' : `Excluir as ${itens.length} linhas marcadas?`
+  return itens.length === 1 ? 'Excluir esta linha?' : `Excluir as ${numeroLote(itens.length)} linhas marcadas?`
 }
 // NOVO na janela (M-576): a exclusão é física, como a de hoje.
 function avisoExclusao(n: number): string {

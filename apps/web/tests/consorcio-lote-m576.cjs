@@ -546,6 +546,7 @@ const NOMES = ['Banco', 'Crédito', 'Empresa', 'Grupo', 'Cota', 'Alienação', '
     assert.equal(t.contador(), '1.001 linhas · 1.000 selecionadas')
     await t.clicar(t.lixeira())
     assert.equal(naJanela('[data-aviso="limite"]'), null)
+    assert.equal(texto(naJanela('[data-texto="frase"]')), 'Excluir as 1.000 linhas marcadas?', 'o número com ponto, como o contador')
     assert.equal(naJanela('[data-acao="confirmar-selecao"]').disabled, false)
     await t.clicar(naJanela('[data-acao="confirmar-selecao"]'))
     assert.equal(lotes(w).length, 1)
