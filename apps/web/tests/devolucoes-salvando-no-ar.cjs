@@ -53,6 +53,14 @@ const fonte = [
   pick('linkEnvioInvalido'),
   pick('linkEnvioLegado'),
   pick('rowPatchPayload'),
+  // M-597: o PATCH passa pela janela "Devolver ao estoque" (a recusa dos campos volta para ela).
+  pickVar('ESTOQUE_FECHADO'),
+  pickVar('estoqueModal'),
+  pickVar('CODIGOS_DO_NOVO'),
+  pick('recusaDoNovo'),
+  pick('destinoDaJanela'),
+  pick('onEstoqueConfirm'),
+  pick('comJanelaDoEstoque'),
   pick('saveRow'),
 ].join('\n\n')
 
@@ -69,24 +77,24 @@ function montar(linhaInicial) {
     chamadas: [],
     stockToasts: [],
   }
-  const api = (url, init) => new Promise((resolve) => {
-    ctx.chamadas.push({ url, body: JSON.parse(JSON.stringify(init.body)), responder: resolve })
+  const api = (url, init) => new Promise((resolve, reject) => {
+    ctx.chamadas.push({ url, body: JSON.parse(JSON.stringify(init.body)), responder: resolve, recusar: reject })
   })
   const nomes = [
     'window', 'toasts', 'dirtyRows', 'savingRows', 'linkEnvioTocado', 'items', 'canEdit', 'error', 'api',
     'linkRequired', 'linkEnvioRequired', 'linkEnvioNaoMegaRow', 'videoFraudeRequired', 'bloqueiaSave',
     'showTrocaMotivoToast', 'platNome', 'refreshTotals', 'showStockToast',
-    'agendarConferencia', 'apiError',
+    'agendarConferencia', 'apiError', 'ref',
   ]
   const fns = new Function(...nomes, transpile(`${fonte}
-return { saveRow, setRowText, markDirty, hasDirty, isSaving };`))(
+return { saveRow, setRowText, markDirty, hasDirty, isSaving, estoqueModal, onEstoqueConfirm };`))(
     { setTimeout: () => 0 },
     ctx.toasts, ctx.dirtyRows, ctx.savingRows, ctx.linkEnvioTocado, ctx.items, ctx.canEdit, ctx.error, api,
     () => false, () => false, () => null, () => false,
     (msg) => { throw new Error(`save barrado: ${msg}`) },
     () => {}, () => '', async () => {},
     (sr) => ctx.stockToasts.push(sr),
-    () => {}, (e) => String(e),
+    () => {}, (e) => String(e), (v) => ({ value: v }),
   )
   return { ctx, ...fns }
 }
@@ -179,7 +187,45 @@ async function main() {
     await salvando
   }
 
-  console.log('ok devolucoes-salvando-no-ar (3 casos)')
+  // 4) M-597: "Criar novo" recusado pelo servidor (422 dos campos do produto novo): a janela,
+  //    que esperava aberta, recebe a recusa; confirmar de novo reenvia o PATCH com as respostas
+  //    novas e, salvo, a janela fecha. O aviso do Bling sai enquanto a pessoa responde.
+  {
+    const { ctx, saveRow, markDirty, hasDirty, estoqueModal, onEstoqueConfirm } = montar(linha({ estoque_novo_campos: null }))
+    const row = ctx.items.value[0]
+    markDirty(row.id)
+    estoqueModal.value = { ...estoqueModal.value, open: true, sku: 'dg011.pi', condicao: 'Usado', enviando: true, seq: 7 }
+    const salvando = saveRow(row, { estoque: true, janela: true })
+    await tick()
+    assert.equal(ctx.chamadas[0].body.estoque_novo_campos, null)
+    ctx.chamadas[0].recusar(Object.assign(new Error('422'), { data: { detail: { code: 'falta_preencher', message: 'Falta preencher: Cor. Nada foi criado.', faltam: ['Cor'] } } }))
+    await tick()
+    assert.equal(estoqueModal.value.open, true, 'a janela continua aberta')
+    assert.equal(estoqueModal.value.enviando, false)
+    assert.equal(estoqueModal.value.recusa.message, 'Falta preencher: Cor. Nada foi criado.')
+    assert.equal(ctx.toasts.value.length, 0, 'sem o aviso do Bling enquanto a pessoa responde')
+    onEstoqueConfirm({ nova_tag: '-', campos: { cor_id: 'cor-preto' } })
+    assert.equal(estoqueModal.value.enviando, true, 'confirmou: a janela volta a esperar o servidor')
+    await tick()
+    assert.equal(ctx.chamadas.length, 2, 'reenviou')
+    assert.deepEqual(ctx.chamadas[1].body.estoque_novo_campos, { cor_id: 'cor-preto' })
+    assert.equal(ctx.chamadas[1].body.estoque_nova_tag, '-')
+    ctx.chamadas[1].responder({ ...linha(), estoque_novo_campos: { cor_id: 'cor-preto' } })
+    await salvando
+    assert.equal(hasDirty(row.id), false)
+    assert.equal(estoqueModal.value.open, false, 'salvo: a janela fecha')
+    // save comum (blur de outro campo) com a janela esperando: não mexe nela
+    markDirty(row.id)
+    estoqueModal.value = { ...estoqueModal.value, open: true, enviando: true, seq: 8 }
+    const comum = saveRow(row)
+    await tick()
+    ctx.chamadas[2].recusar(Object.assign(new Error('422'), { data: { detail: { code: 'falta_preencher', message: 'x', faltam: ['Cor'] } } }))
+    await assert.rejects(comum, /save barrado/, 'o erro segue o caminho de sempre')
+    assert.equal(estoqueModal.value.recusa, null, 'a recusa de outro save não vai para a janela')
+    assert.deepEqual([estoqueModal.value.open, estoqueModal.value.enviando], [true, true], 'nem a fecha')
+  }
+
+  console.log('ok devolucoes-salvando-no-ar (4 casos)')
 }
 
 main().catch((e) => { console.error(e); process.exit(1) })
