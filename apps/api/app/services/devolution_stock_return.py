@@ -54,10 +54,18 @@ pessoa confere no extrato antes de tentar de novo, senão dobra o estoque).
 Enquanto a entrada não está ok, o item NÃO conta como resolvido na situação do
 pedido (o pedido não vai para Resolvido com o produto fora do estoque).
 
-Cor e Condição pelo campo (30/11/2026): o código criado já nasce com a Condição
-marcada no Produtos 2 — Novo, ou Salvado quando voltou como usado OU quando o produto
-original já é salvado — e com a Cor do original (services/produto_condicao). A marca é
-best-effort: falhou, fica só o aviso no log e a volta ao estoque segue.
+Os 11 campos obrigatórios (07/12/2026, M-596; services/devolucao_produto_novo): o código
+novo só nasce com Nome, Cor, Formato, Código, Centro de custo, Categoria, Categoria de venda,
+Condição, Custo, NCM e DUIMP padrão — tirados do original, ou respondidos pela pessoa na
+janela (`estoque_novo_campos`). A Condição é Salvado quando a Categoria de venda é a
+"salvado" (voltou Usado) e Novo no resto (a regra "original já salvado" saiu). Faltou algum:
+NADA é criado nem reservado (action "faltam_campos"; sem pessoa, a linha fica "falhou" com o
+aviso e o pedido em "Chegou (falta lançar)"). A ordem da criação: (1) a ficha, só leitura;
+(2) numa transação só, a reserva do código em produto_regras e o cadastro do DaVinci (Cor,
+Centro, Categoria de venda, NCM, DUIMP, Condição; a Origem fiscal e a Tag de envio num
+savepoint cada) — falhou, nada fica; (3) depois do commit, o Bling (nome, custo, a categoria
+do original no Bling), products e a entrada; (4) o ERP com a Categoria escolhida. Nada é
+apagado no Bling.
 """
 
 from __future__ import annotations
@@ -69,14 +77,13 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 import structlog
-from sqlalchemy import func, or_, select, union, update
+from sqlalchemy import func, or_, select, union
 from sqlalchemy.dialects.postgresql import insert
 
 from app.config import get_settings
 from app.db import session_scope
 from app.models import (
     BlingOrder,
-    CentroCusto,
     Devolution,
     EstoqueEntrada,
     EstoqueTransferenciaLinha,
@@ -91,11 +98,9 @@ from app.models.enums import AlertSeverity, AlertType, IntegrationPlatform
 from app.security.cipher import decrypt_json, encrypt_json
 from app.services import (
     devolucao_erp,
+    devolucao_produto_novo,
     espelho_situacao,
     importacao_estoque,
-    produto_condicao,
-    produto_origem_fiscal,
-    produto_tag_envio,
 )
 from app.services.alerts import emit_alert
 from app.services.departamento import departamento_do_centro, departamento_reserva
@@ -178,6 +183,15 @@ _CANDIDATO_JANELA = timedelta(minutes=3)
 # o 429 das 09:15 fez a thatcher excluir e lançar de novo à mão).
 ESTOQUE_AUTO = "auto_retry"
 AUTO_MAX = 5
+# 07/12/2026 (M-596): marca (em estoque_conferir_action) da linha "falhou" porque o código novo
+# não tem todos os campos obrigatórios: nada foi criado; o pedido fica em "Chegou (falta lançar)".
+ESTOQUE_FALTAM_CAMPOS = "faltam_campos"
+# A action do resultado (StockResult) quando falta campo, e quando o cadastro não foi gravado.
+ACAO_FALTAM_CAMPOS = "faltam_campos"
+ACAO_CADASTRO_FALHOU = "cadastro_falhou"
+# 07/12/2026 (M-596, acabamento): o ERP não respondeu ao ler o original: nada foi criado; é
+# tentativa adiada (`limite`: o worker tenta de novo sozinho), nunca "falta preencher".
+ACAO_ERP_FORA = "erp_fora_do_ar"
 # Espera antes de cada tentativa: 1,5 / 3 / 6 / 12 / 24 min (dobra a cada
 # vez) — cobre ~45 min de Bling ocupado/bloqueado, não só 10 (revisão 21/10).
 _AUTO_INTERVALO = timedelta(seconds=90)
@@ -228,6 +242,9 @@ class EntradaIncertaError(Exception):
         self.sku = sku
         self.action = action
         self.causa = causa
+        # 07/12/2026 (M-596, revisão): a entrada do ERP já ficou guardada, com a Categoria do
+        # código criado (`_entrada_em_produto_criado`): a Correção não guarda outra.
+        self.erp_guardado = False
         super().__init__(str(causa))
 
 
@@ -287,16 +304,19 @@ async def _lancar_entrada(
     cost: float | None,
     sku: str | None,
     action: str,
-) -> None:
+    categoria: dict[str, Any] | None = None,
+) -> str | None:
     """POST /estoques de entrada. Erro depois de o Bling receber vira
-    EntradaIncertaError (a conferência decide); o resto sobe como está."""
+    EntradaIncertaError (a conferência decide); o resto sobe como está.
+    `categoria` (M-596) = a do código que acabou de ser criado, para o ERP. Devolve o aviso do
+    ERP para a pessoa (a Categoria recusada ao criar o z; None = nada)."""
     try:
         await client.update_stock_by_id(pid, qty=qty, operation="E", observacao=obs, custo=cost)
     except Exception as exc:
         if _resposta_incerta(exc):
             raise EntradaIncertaError(pid, sku, action, exc) from exc
         raise
-    await devolucao_erp.entrada(sku, qty, obs, cost)
+    return await devolucao_erp.entrada(sku, qty, obs, cost, categoria=categoria)
 
 
 class ProdutoCriadoSemEntradaError(Exception):
@@ -313,11 +333,25 @@ class ProdutoCriadoSemEntradaError(Exception):
 
 async def _entrada_em_produto_criado(
     client: BlingClient, pid: int, *, qty: int, obs: str, cost: float | None,
-    sku: str, action: str,
-) -> None:
+    sku: str, action: str, categoria: dict[str, Any] | None = None,
+) -> str | None:
+    """A entrada no código que esta devolução criou. Devolve o aviso do ERP (`_lancar_entrada`).
+
+    07/12/2026 (M-596, revisão): resposta incerta do Bling: a entrada no ERP vem depois, pela
+    conferência do worker, pelo "Já entrou" ou pela Correção, que não sabem a Categoria da ficha.
+    Antes de subir, ela fica guardada aqui numa entrada do ERP que espera a janela da conferência
+    (`espera`); a que chegar antes, sem a Categoria, cria o z com esta (devolucao_erp). A
+    quantidade é recalculada pelo saldo do Bling: as duas juntas nunca dobram."""
     try:
-        await _lancar_entrada(client, pid, qty=qty, obs=obs, cost=cost, sku=sku, action=action)
-    except EntradaIncertaError:
+        return await _lancar_entrada(
+            client, pid, qty=qty, obs=obs, cost=cost, sku=sku, action=action, categoria=categoria
+        )
+    except EntradaIncertaError as exc:
+        if categoria:
+            await devolucao_erp.entrada(
+                sku, qty, obs, cost, espera=CONFERIR_JANELA.total_seconds(), categoria=categoria
+            )
+            exc.erp_guardado = True
         raise
     except Exception as exc:
         raise ProdutoCriadoSemEntradaError(pid, sku, exc) from exc
@@ -799,6 +833,9 @@ def registrar_resultado_estoque(
     row.estoque_status = ESTOQUE_FALHOU
     motivo = sr.get("message") or "O Bling não confirmou a entrada."
     _limpar_conferencia(row)
+    if sr.get("action") == ACAO_FALTAM_CAMPOS:
+        # M-596: nada foi criado; a pessoa preenche na janela (o worker não tenta sozinho).
+        row.estoque_conferir_action = ESTOQUE_FALTAM_CAMPOS
     if sr.get("limite"):
         if (row.estoque_auto_tentativas or 0) < AUTO_MAX:
             # O Bling não gravou nada: o worker tenta de novo sozinho.
@@ -1326,6 +1363,7 @@ async def return_product_to_bling_stock(
             "incerto": True,
             "acao_entrada": exc.action,
             "produto_criado": exc.action.startswith("product_created"),
+            "erp_guardado": exc.erp_guardado,
         }
     except ProdutoCriadoSemEntradaError as exc:
         logger.error(
@@ -1519,25 +1557,68 @@ async def _id_no_bling(client: BlingClient, codigo: str) -> int | None:
     return int(achados[0]["id"]) if achados else None
 
 
-async def _reservar_codigo(session: AsyncSession, client: BlingClient, row: Devolution) -> str:
-    """O próximo z sem tag, livre em products, produto_regras, Bling e ERP. Duas devoluções ao mesmo
-    tempo não pegam o mesmo: quem escolhe grava a linha dele em produto_regras (chave única), numa
-    transação própria e curta. O código fica na devolução antes de existir no Bling."""
-    n = await proximo_codigo(session)
-    while True:
-        codigo = f"z{n:04d}"
-        n += 1
-        if await client.produtos_com_codigo(codigo) or await devolucao_erp.existe(codigo):
-            continue
+def sku_e_condicao_efetivos(row: Devolution) -> tuple[str, str] | None:
+    """07/12/2026 (M-596): (o SKU que volta, "Novo"/"Usado") da linha, pela mesma regra de
+    `return_product_to_bling_stock` (Trocado: o item da troca; Manutenção: o destino). Sem entrada
+    (Sucata, nada escolhido, sem SKU): None."""
+    condicao = (row.condicao_produto or "").strip()
+    if condicao == "Trocado":
+        sku, efetiva = row.troca_sku, row.troca_condicao
+    elif condicao == "Manutenção":
+        sku, efetiva = row.sku, row.manutencao_destino
+    elif condicao in _STOCK_CONDICOES:
+        sku, efetiva = row.sku, condicao
+    else:
+        return None
+    sku, efetiva = (sku or "").strip(), (efetiva or "").strip()
+    return (sku, efetiva) if sku and efetiva in _STOCK_CONDICOES else None
+
+
+def _ator_id() -> UUID | None:
+    """A pessoa do pedido (vai em `atualizado_por`/`criado_por`); no worker, ninguém."""
+    from app.historico.contexto import ator_atual
+
+    ator = ator_atual()
+    return ator.user_id if ator is not None and ator.grava else None
+
+
+async def _reservar_e_gravar(
+    session: AsyncSession,
+    client: BlingClient,
+    row: Devolution,
+    ficha: devolucao_produto_novo.Ficha,
+    codigo: str | None,
+) -> str:
+    """M-596: numa transação só, o código e o cadastro dele no DaVinci
+    (`devolucao_produto_novo.gravar`). O código: o que esta devolução já reservou ou o próximo z
+    sem tag, livre em products, produto_regras, Bling e ERP; duas devoluções ao mesmo tempo não
+    pegam o mesmo (a linha em produto_regras tem chave única). Falhou: nada fica, nem a reserva, e
+    o erro sobe. O código fica na devolução ANTES de existir no Bling: a nova tentativa usa o
+    mesmo, nunca cria outro."""
+    ator = _ator_id()
+    if codigo is not None:
         async with session_scope() as s:
-            reservado = await s.scalar(
-                insert(ProdutoRegra)
-                .values(sku_base=codigo)
-                .on_conflict_do_nothing()
-                .returning(ProdutoRegra.sku_base)
-            )
-        if reservado:
-            break
+            await s.execute(insert(ProdutoRegra).values(sku_base=codigo).on_conflict_do_nothing())
+            await devolucao_produto_novo.gravar(s, codigo, ficha, ator=ator)
+    else:
+        n = await proximo_codigo(session)
+        while True:
+            codigo = f"z{n:04d}"
+            n += 1
+            if await client.produtos_com_codigo(codigo) or await devolucao_erp.existe(codigo):
+                continue
+            async with session_scope() as s:
+                reservado = await s.scalar(
+                    insert(ProdutoRegra)
+                    .values(sku_base=codigo)
+                    .on_conflict_do_nothing()
+                    .returning(ProdutoRegra.sku_base)
+                )
+                if reservado:
+                    await devolucao_produto_novo.gravar(s, codigo, ficha, ator=ator)
+            if reservado:
+                break
+    ficha.codigo = codigo
     row.estoque_destino_sku, row.estoque_nova_tag, row.estoque_suffix = codigo, NOVA_TAG_SEM, None
     if row in session:  # a Correção de estoque usa uma linha que não é gravada
         await session.commit()
@@ -1557,17 +1638,45 @@ async def departamento_e_tag(session: AsyncSession, sku: str | None) -> tuple[st
     return departamento, _TAG_DO_DEPARTAMENTO.get(departamento)
 
 
-async def previa_codigo_novo(session: AsyncSession, sku: str, condicao: str) -> dict[str, Any]:
-    """O que "Criar novo" faria agora com `sku` (a janela mostra; nada é reservado)."""
-    nome = await session.scalar(
-        select(Product.name).where(func.lower(func.btrim(Product.sku)) == sku.lower()).limit(1)
+async def previa_codigo_novo(
+    session: AsyncSession,
+    sku: str,
+    condicao: str,
+    *,
+    custo: float | None = None,
+    produtos: str | None = None,
+) -> dict[str, Any]:
+    """O que "Criar novo" faria agora com `sku` (a janela mostra; nada é reservado). M-596: os 11
+    campos (`campos`), os que faltam, o porquê da Categoria de venda e da Condição (`motivo`) e as
+    listas para a pessoa escolher (`opcoes`). `custo` = o da linha da devolução. A Tag de envio é
+    a de antes (pelo departamento do original).
+
+    07/12/2026 (M-596, acabamento): `produtos` = o texto "produtos" da linha (o Nome sem o do
+    original, como na criação); `erro` = o ERP não respondeu (MSG_ERP_FORA): a janela não deixa
+    criar e a pessoa tenta de novo em instantes."""
+    usado = condicao == "Usado"
+    codigo = f"z{await proximo_codigo(session):04d}"
+    # M-596 (revisão): a lista de categorias do ERP, lida uma vez para a ficha e o menu.
+    categorias_erp = await devolucao_erp.categorias()
+    ficha = await devolucao_produto_novo.montar(
+        session,
+        sku,
+        usado,
+        custo_linha=custo,
+        codigo=codigo,
+        categorias_erp=categorias_erp,
+        produtos_linha=produtos,
     )
-    leitor = await produto_condicao.carregar_leitor(session, [sku])
-    salvado = condicao == "Usado" or leitor.eh_salvado(sku, nome)
     return {
-        "sku": f"z{await proximo_codigo(session):04d}",
-        "tag_envio": (await departamento_e_tag(session, sku))[1],
-        "condicao": "Salvado" if salvado else "Novo",
+        "sku": codigo,
+        "tag_envio": ficha.tag_envio,
+        "condicao": ficha.condicao,
+        "origem": ficha.original or None,
+        "campos": ficha.campos(),
+        "faltam": list(ficha.faltam),
+        "motivo": ficha.motivo,
+        "opcoes": await devolucao_produto_novo.opcoes(session, usado, categorias_erp),
+        "erro": devolucao_produto_novo.MSG_ERP_FORA if ficha.erp_fora else None,
     }
 
 
@@ -1603,151 +1712,101 @@ async def _ensure_local_product(
         )
 
 
-async def _marcar_condicao_do_criado(
-    sku_novo: str,
-    sku_original: str | None,
-    *,
-    salvado: bool,
-    ctx: dict,
-    nome_original: str | None = None,
-) -> str | None:
-    """Cor e Condição pelo campo (30/11/2026): o código que a devolução acabou de
-    CRIAR ganha a Condição (Novo; ou só Salvado quando voltou como usado — M-201,
-    uma condição só) e a Cor do produto original, pela chave sku_base
-    (services/produto_condicao). M-464: também a Tag de envio (devolve a que ficou;
-    None = a pessoa escolhe no cadastro) e o centro de custo do departamento do original,
-    que diz de qual estoque é o código (sku_tags: mala, eletro ou usado). M-532: e a Origem
-    fiscal do original (a 0, se ele está sem; services/produto_origem_fiscal).
-
-    `nome_original` = o nome que o código novo clonou do original (sem o sufixo
-    que a devolução acrescenta): original que JÁ é salvado — Salvado no campo ou,
-    sem condição marcada, SALVADO/AVARIAD* nesse nome — faz o código novo nascer
-    Salvado também, mesmo voltando como Novo (o nome dele continua dizendo
-    SALVADO e o campo não pode dizer o contrário).
-
-    Em sessão PRÓPRIA, com commit próprio: a correção manual de estoque não faz
-    commit, e uma falha aqui (banco, condição que não existe mais) não pode sujar
-    a transação de quem chamou. Best-effort como `_ensure_local_product`: NUNCA
-    derruba a volta ao estoque — só avisa no log (a carga
-    scripts/produto_cor_condicao_carga.py marca depois o código que ficou SEM
-    condição nenhuma; o que ficou pela metade ela mostra em "Dúvidas").
-    Dentro do pedido de uma pessoa o Histórico registra sozinho (gatilho do banco)
-    e ela fica como quem marcou; no worker (nova tentativa) fica sem pessoa."""
-    try:
-        from app.historico.contexto import ator_atual
-
-        ator = ator_atual()
-        ator_id = ator.user_id if ator is not None and ator.grava else None
-        async with session_scope() as s:
-            feito = await produto_condicao.marcar_produto_criado(
-                s,
-                sku_novo,
-                sku_original,
-                salvado=salvado,
-                ator=ator_id,
-                nome_original=nome_original,
-            )
-            departamento, tag = await departamento_e_tag(s, sku_original)
-            centros = await s.execute(select(CentroCusto.nome, CentroCusto.id))
-            centro = {departamento_do_centro(nome): id_ for nome, id_ in centros}.get(departamento)
-            await s.execute(
-                update(ProdutoRegra)
-                .where(ProdutoRegra.sku_base == sku_novo, ProdutoRegra.centro_custo_id.is_(None))
-                .values(centro_custo_id=centro)
-            )
-            # M-532 (06/12/2026): a Origem fiscal do produto de onde o código sai (a 0, se ele
-            # está sem). Num savepoint: falhar aqui só deixa o código sem a origem gravada (depois
-            # da carga da M-532 ele é lido com a 0) e não desfaz a Condição, a Cor e o centro.
-            try:
-                async with s.begin_nested():
-                    await produto_origem_fiscal.copiar_do_original(
-                        s, sku_novo, sku_original, ator=ator_id
-                    )
-            except Exception as exc:  # noqa: BLE001
-                logger.warning(
-                    "devolution_stock_origem_fiscal_falhou",
-                    sku_novo=sku_novo,
-                    error=str(exc),
-                    **ctx,
-                )
-            if tag:
-                try:
-                    await produto_tag_envio.gravar(s, sku_novo, tag, ator=ator_id, so_vazio=True)
-                except produto_tag_envio.TagEnvioRecusadaError as exc:
-                    logger.warning(
-                        "devolution_stock_tag_recusada", sku_novo=sku_novo, error=str(exc), **ctx
-                    )
-                    tag = None
-        marcacao, cor = feito.marcacao, feito.cor
-        if marcacao is not None and (marcacao.motivo or marcacao.sem_cadastro):
-            # Código que não serve de chave, Novo/Salvado fora de Cadastros › Produtos ou
-            # (M-201) o código já tinha outra condição: uma só, a que está fica.
-            logger.warning(
-                "devolution_stock_condicao_incompleta",
-                sku_novo=sku_novo,
-                motivo=marcacao.motivo,
-                sem_cadastro=list(marcacao.sem_cadastro),
-                **ctx,
-            )
-        logger.info(
-            "devolution_stock_condicao_marcada",
-            sku_novo=sku_novo,
-            condicoes=list(marcacao.marcadas) if marcacao is not None else [],
-            salvado_do_original=feito.salvado_do_original,
-            cor=cor.cor if cor is not None and cor.gravou else None,
-            tag=tag,
-            **ctx,
-        )
-        return tag
-    except Exception as exc:  # noqa: BLE001
-        logger.warning(
-            "devolution_stock_condicao_falhou", sku_novo=sku_novo, error=str(exc), **ctx
-        )
-        return None
-
-
 async def _create_z_product(
     client: BlingClient, session: AsyncSession,
     eff_sku: str, eff_condicao: str, row: Devolution, qty: int, obs: str, ctx: dict,
     cost: float | None = None,
 ) -> StockResult:
-    """Cria o próximo z sem tag (M-464), com o nome e a categoria do original, e lança qty. Numa
-    nova tentativa, usa o código que esta devolução já tinha."""
+    """Cria o próximo z sem tag (M-464) com os 11 campos obrigatórios (M-596) e lança qty. Numa
+    nova tentativa, usa o código que esta devolução já tinha; se ele já está no Bling, só lança.
+
+    A ordem (M-596): (1) a ficha dos campos, só leitura — faltou algum, NADA é reservado nem
+    criado (action "faltam_campos", com `faltam` e o aviso); (2) a reserva do código e o cadastro
+    do DaVinci numa transação só (`_reservar_e_gravar`) — falhou, nada fica (action
+    "cadastro_falhou"); (3) depois do commit, o Bling (o nome da ficha, o custo e a categoria do
+    original no Bling), a linha em products e a entrada; (4) o ERP, com a Categoria da ficha."""
     target_sku = codigo_criado(row)
     if target_sku and target_sku == row.estoque_mov_sku and row.estoque_mov_revertido_at:
         target_sku = None  # aquela entrada já foi estornada: esta é outra
-    repetida = target_sku is not None
-    if target_sku is None:
-        target_sku = await _reservar_codigo(session, client, row)
-
-    # Produto original: resolve id pela tabela local (robusto p/ SKUs com ponto)
-    # e busca o detalhe no Bling para clonar nome/categoria.
-    category_id = None
-    bling_name = None
-    orig_pid = await _resolve_product_id(session, client, eff_sku) if eff_sku else None
-    if orig_pid:
-        try:
-            raw = await client.get_product(orig_pid)
-            bling_name = (raw or {}).get("nome")
-            cat = (raw or {}).get("categoria")
-            if isinstance(cat, dict):
-                category_id = cat.get("id")
-        except Exception as exc:  # noqa: BLE001
-            logger.warning(
-                "devolution_stock_clone_original_failed", orig_pid=orig_pid, error=str(exc)
-            )
-    name = bling_name or row.produtos or eff_sku or target_sku
-    name = base_name = re.sub(r"\s+AVULSO\b", "", name, flags=re.IGNORECASE).strip()
-    if eff_condicao == "Usado" and not name.upper().endswith("SALVADO"):
-        name = f"{name} SALVADO"
-
-    if cost is None:
-        cost = await _resolve_cost(session, row, eff_sku)
-    pid = await _id_no_bling(client, target_sku) if repetida else None
+    pid = await _id_no_bling(client, target_sku) if target_sku else None
+    # Só leitura: os 11 campos, com as respostas guardadas da pessoa por cima do original.
+    ficha: devolucao_produto_novo.Ficha | None
+    try:
+        ficha = await devolucao_produto_novo.montar(
+            session,
+            eff_sku,
+            eff_condicao == "Usado",
+            custo_linha=row.custo_produto,
+            respostas=row.estoque_novo_campos,
+            codigo=target_sku,
+            produtos_linha=row.produtos,
+        )
+    except devolucao_produto_novo.RespostaInvalidaError as exc:
+        # 07/12/2026 (M-596, acabamento): resposta guardada que não serve mais (a Categoria de
+        # outro centro). Código já no Bling: só a entrada (a ficha só dava o custo); senão, nada
+        # é criado e a pessoa responde de novo na janela.
+        if pid is None:
+            logger.warning("devolution_stock_resposta_invalida", code=exc.code, **ctx)
+            return {
+                **_result(
+                    False, ACAO_FALTAM_CAMPOS, sku=target_sku,
+                    message=f"{exc.message} Nada foi criado.",
+                ),
+                "faltam": [exc.campo] if exc.campo else [],
+            }
+        ficha = None
+    if ficha is not None and ficha.custo and ficha.custo > 0:
+        cost = ficha.custo
     if pid is None:
+        assert ficha is not None
+        if ficha.erp_fora:
+            # 07/12/2026 (M-596, acabamento): sem o ERP a Categoria e o NCM do original não se
+            # sabem: nada é criado, e é tentativa adiada (o worker tenta de novo sozinho, como no
+            # Bling ocupado), nunca "falta preencher".
+            logger.warning("devolution_stock_erp_fora_do_ar", **ctx)
+            return {
+                **_result(
+                    False, ACAO_ERP_FORA, sku=target_sku,
+                    message=devolucao_produto_novo.MSG_ERP_FORA,
+                ),
+                "limite": True,
+            }
+        if ficha.faltam:
+            logger.warning("devolution_stock_faltam_campos", faltam=ficha.faltam, **ctx)
+            return {
+                **_result(False, ACAO_FALTAM_CAMPOS, sku=target_sku, message=ficha.aviso()),
+                "faltam": list(ficha.faltam),
+            }
+        try:
+            target_sku = await _reservar_e_gravar(session, client, row, ficha, target_sku)
+        except Exception as exc:
+            if _falha_sem_envio(exc) or isinstance(exc, httpx.HTTPError):
+                raise  # o Bling/ERP na escolha do código: o tratamento de sempre
+            logger.error("devolution_stock_cadastro_falhou", error=str(exc), **ctx)
+            return _result(
+                False,
+                ACAO_CADASTRO_FALHOU,
+                message=(
+                    "O cadastro do código novo não foi gravado no DaVinci "
+                    f"({str(exc)[:200]}). Nada foi criado."
+                ),
+            )
+        tag_ok = ficha.tag_envio is not None
+        # A categoria do original no Bling (o produto nasce lá com ela, como antes).
+        category_id = None
+        orig_pid = await _resolve_product_id(session, client, eff_sku) if eff_sku else None
+        if orig_pid:
+            try:
+                cat = ((await client.get_product(orig_pid)) or {}).get("categoria")
+                if isinstance(cat, dict):
+                    category_id = cat.get("id")
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "devolution_stock_clone_original_failed", orig_pid=orig_pid, error=str(exc)
+                )
         try:
             new_data = await client.create_product(
-                sku=target_sku, name=name, price=cost, category_id=category_id
+                sku=target_sku, name=ficha.nome, price=cost, category_id=category_id
             )
             pid = (new_data or {}).get("id")
         except httpx.HTTPError:
@@ -1755,12 +1814,17 @@ async def _create_z_product(
             pid = await _id_no_bling(client, target_sku)
             if pid is None:
                 raise
-    if not pid:
-        logger.warning("devolution_stock_create_z_no_id", target_sku=target_sku, **ctx)
-        return _result(
-            False, "create_failed", sku=target_sku,
-            message=f"Falha ao criar produto {target_sku} no Bling",
-        )
+        if not pid:
+            logger.warning("devolution_stock_create_z_no_id", target_sku=target_sku, **ctx)
+            return _result(
+                False, "create_failed", sku=target_sku,
+                message=f"Falha ao criar produto {target_sku} no Bling",
+            )
+    else:
+        # Já está no Bling (nova tentativa): o cadastro foi gravado na reserva (ou, no z de antes
+        # da M-596, ficou como ficou); só a entrada.
+        regra = await session.get(ProdutoRegra, target_sku, populate_existing=True)
+        tag_ok = regra is not None and regra.tag_envio_id is not None
 
     pid = int(pid)
     await _persist_cost(client, pid, cost, ctx)
@@ -1772,24 +1836,20 @@ async def _create_z_product(
     # ANTES da entrada (15/10): o webhook de estoque só grava o movimento de
     # produto que já está em products — a conferência precisa dele.
     await _ensure_local_product(session, pid, ctx)
-    # `base_name` é o nome clonado: se o original já é salvado, o z nasce Salvado.
-    tag = await _marcar_condicao_do_criado(
-        target_sku,
-        eff_sku,
-        salvado=eff_condicao == "Usado",
-        ctx=ctx,
-        nome_original=base_name,
-    )
-    await _entrada_em_produto_criado(
-        client, pid, qty=qty, obs=obs, cost=cost, sku=target_sku, action="product_created_avulso"
+    aviso_erp = await _entrada_em_produto_criado(
+        client, pid, qty=qty, obs=obs, cost=cost, sku=target_sku,
+        action="product_created_avulso",
+        categoria=ficha.categoria_erp if ficha is not None else None,
     )
     logger.info(
-        "devolution_stock_created_avulso",
-        target_sku=target_sku, bling_product_id=pid, name=name, **ctx,
+        "devolution_stock_created_avulso", target_sku=target_sku, bling_product_id=pid, **ctx
     )
     message = f"Produto {target_sku} criado · +{qty} unidade(s)"
-    if tag is None:
+    if not tag_ok:
         message += ". Escolha a Tag de envio dele no cadastro do produto."
+    if aviso_erp:
+        # M-596 (revisão): a Categoria que o ERP recusou ao criar o z vai para a pessoa.
+        message += f"{' ' if message.endswith('.') else '. '}{aviso_erp}"
     return _result(
         True, "product_created_avulso", sku=target_sku, bling_product_id=pid, message=message
     )

@@ -31,13 +31,19 @@ from app.models import (
     ProdutoCadastroTipo,
     ProdutoRegra,
     ProdutoRegraCondicao,
+    Segment,
     StockMovement,
     UserRole,
 )
-from app.models.produto_cadastro import CHAVE_CONDICAO, CHAVE_TAG_ENVIO
+from app.models.produto_cadastro import (
+    CHAVE_CATEGORIA,
+    CHAVE_CONDICAO,
+    CHAVE_COR,
+    CHAVE_TAG_ENVIO,
+)
 from app.routers import devolucoes_painel
 from app.routers import devolutions as devolutions_router
-from app.services import devolucao_erp, produto_tag_envio, sku_tags
+from app.services import devolucao_erp, devolucao_produto_novo, produto_tag_envio, sku_tags
 from app.services import devolution_stock_return as dsr
 from app.services.conferencia_shopee import vendas
 from app.services.conferencia_shopee.contas_tabela import Centro, ContaTabela
@@ -141,22 +147,57 @@ def _no_erp(erp, sku: str) -> tuple[str, int] | None:
         return (linha[0], int(erp.balance(db, sku, "geral")[0])) if linha else None
 
 
+def _categoria_no_erp(erp, sku: str) -> str | None:
+    """O nome da Categoria do produto no ERP (None = sem)."""
+    with erp.connection() as db:
+        linha = db.execute(
+            "SELECT c.name FROM own_product_categories p JOIN own_categories c"
+            " ON c.id=p.category_id WHERE p.sku=?",
+            (sku,),
+        ).fetchone()
+    return linha[0] if linha else None
+
+
 @pytest_asyncio.fixture
 async def cena(db: AsyncSession, make_user, erp, monkeypatch):
     admin = await make_user(role=UserRole.ADMIN)
     tag = ProdutoCadastroTipo(nome="Tag de envio", chave=CHAVE_TAG_ENVIO)
     cond = ProdutoCadastroTipo(nome="Condição", chave=CHAVE_CONDICAO)
-    db.add_all([tag, cond])
+    tipo_cor = ProdutoCadastroTipo(nome="Cor", chave=CHAVE_COR)
+    tipo_cat = ProdutoCadastroTipo(nome="Categoria", chave=CHAVE_CATEGORIA)
+    db.add_all([tag, cond, tipo_cor, tipo_cat])
     await db.flush()
     db.add_all(ProdutoCadastro(tipo_id=tag.id, nome=t) for t in (".cd", ".dv", ".pi", ".sp"))
     db.add_all(ProdutoCadastro(tipo_id=cond.id, nome=n) for n in ("Novo", "Salvado"))
-    for i, nome in ((1, "Celular"), (2, "Mala"), (3, "Eletro")):
-        db.add_all([CentroCusto(nome=nome), ProductCategory(bling_category_id=i, name=nome)])
+    preto = ProdutoCadastro(tipo_id=tipo_cor.id, nome="Preto")
+    db.add(preto)
+    # M-596: cada centro com a tabela de contas e as categorias de venda avulso e salvado (o
+    # código novo nasce com uma delas), e a Categoria de Cadastros › Produtos de mesmo nome.
+    for i, nome in ((1, "Celular"), (2, "Mala"), (3, "Eletro"), (4, "Outros")):
+        raiz = Segment(name=nome, slug=nome.lower())
+        db.add(raiz)
+        await db.flush()
+        db.add_all(
+            Segment(name=n, slug=n, parent_id=raiz.id, sort_order=j)
+            for j, n in enumerate(("avulso", "salvado"))
+        )
+        centro = CentroCusto(nome=nome, segment_id=raiz.id)
+        db.add_all([centro, ProductCategory(bling_category_id=i, name=nome)])
+        await db.flush()
+        db.add(ProdutoCadastro(tipo_id=tipo_cat.id, nome=nome, centro_custo_id=centro.id))
     for i, (sku, (nome, _centro, categoria)) in enumerate(ORIGINAIS.items()):
         db.add(
             Product(
                 user_id=admin.id, sku=sku, name=nome, stock=0, min_stock=0, situacao="A",
                 bling_product_id=100 + i, category=categoria and str(categoria), cost_price=50,
+            )
+        )
+        # M-596: a Cor, o NCM e a DUIMP padrão do original (o centro e a categoria vêm da
+        # categoria do produto; o qq01, sem família, não tem centro nem categoria).
+        db.add(
+            ProdutoRegra(
+                sku_base=sku.removesuffix(".pi"), cor_id=preto.id, ncm="85171300",
+                duimp_padrao="DUIMP 26BR0000000001-0",
             )
         )
     await db.execute(
@@ -272,18 +313,53 @@ async def test_cria_sem_tag_e_aparece_no_erp(db, cena, erp, sku, condicao, fim, 
     assert cena.redis == {}
 
 
+async def _cadastro_id(db: AsyncSession, modelo, nome: str) -> str:
+    """O id (texto) do centro de custo ou da Categoria de Cadastros › Produtos com este nome."""
+    if modelo is CentroCusto:
+        return str(await db.scalar(select(CentroCusto.id).where(CentroCusto.nome == nome)))
+    return str(
+        await db.scalar(
+            select(ProdutoCadastro.id)
+            .join(ProdutoCadastroTipo, ProdutoCadastroTipo.id == ProdutoCadastro.tipo_id)
+            .where(ProdutoCadastroTipo.chave == CHAVE_CATEGORIA, ProdutoCadastro.nome == nome)
+        )
+    )
+
+
 async def test_sem_centro_de_custo_cria_sem_tag_e_avisa(db, cena, erp):
-    sr = await _lancar(db, await _devolver(db, "qq01"))
+    # M-596: sem centro e sem categoria nada é criado; com as respostas da pessoa (um centro que
+    # não é departamento), cria sem a Tag de envio e avisa, como antes.
+    row = await _devolver(db, "qq01")
+    sr = await _lancar(db, row)
+    assert (sr["ok"], sr["action"]) == (False, "faltam_campos"), sr
+    assert sr["faltam"] == ["Centro de custo", "Categoria", "Categoria de venda"]
+    assert cena.bling.criados == {} and row.estoque_destino_sku is None
+    row.estoque_novo_campos = {
+        "centro_custo_id": await _cadastro_id(db, CentroCusto, "Outros"),
+        "categoria_id": await _cadastro_id(db, ProdutoCadastro, "Outros"),
+    }
+    await db.commit()
+    # M-596 (revisão): a Categoria "Outros" é de Cadastros › Produtos e o ERP não a tem: ela falta
+    # e nada é criado (antes o z nascia no ERP sem Categoria e ficava só o aviso no log).
+    sr = await _lancar(db, row)
+    assert (sr["ok"], sr["action"], sr["faltam"]) == (False, "faltam_campos", ["Categoria"]), sr
+    assert 'A Categoria "Outros" não existe no ERP (Produtos 2).' in sr["message"]
+    assert cena.bling.criados == {} and _no_erp(erp, "z0001") is None
+    erp.command("cat-outros", "category.save", {"data": {"name": "Outros"}})
+    sr = await _lancar(db, row)
     assert sr["ok"] and "Escolha a Tag de envio dele no cadastro" in sr["message"]
+    assert "ERP" not in sr["message"]
     assert await _cadastro("z0001") == (None, ["Novo"])
     assert _no_erp(erp, "z0001") == ("Produto sem família", 1)
+    assert _categoria_no_erp(erp, "z0001") == "Outros"
 
 
 async def test_o_centro_escolhido_no_original_manda_e_vai_para_o_codigo_novo(db, cena):
     mala = await db.scalar(select(CentroCusto.id).where(CentroCusto.nome == "Mala"))
-    db.add(ProdutoRegra(sku_base="qq01", centro_custo_id=mala))
+    (await db.get(ProdutoRegra, "qq01")).centro_custo_id = mala
     await db.commit()
-    await _lancar(db, await _devolver(db, "qq01"))
+    categoria = {"categoria_id": await _cadastro_id(db, ProdutoCadastro, "Mala")}
+    await _lancar(db, await _devolver(db, "qq01", estoque_novo_campos=categoria))
     assert (await _cadastro("z0001"))[0] == ".cd"
     assert (await db.get(ProdutoRegra, "z0001", populate_existing=True)).centro_custo_id == mala
 
@@ -306,13 +382,30 @@ async def test_o_codigo_pula_o_que_ja_existe_em_qualquer_lugar(db, cena, erp):
 # ================================================================ nunca dobrar
 
 
+def _erp_cai_depois_da_ficha(monkeypatch, fora: httpx.AsyncBaseTransport) -> None:
+    """07/12/2026 (M-596, acabamento): o ERP cai DEPOIS de a ficha do código novo ler o original
+    (Categoria e NCM), uma vez; com ele fora já na leitura nada é criado (é tentativa adiada:
+    test_devolucao_produto_novo_m596)."""
+    montar = devolucao_produto_novo.montar
+    caiu: list[bool] = []
+
+    async def _le_e_cai(*a, **k):
+        ficha = await montar(*a, **k)
+        if not caiu:
+            caiu.append(True)
+            monkeypatch.setattr(devolucao_erp, "_TRANSPORTE_ERP", fora)
+        return ficha
+
+    monkeypatch.setattr(devolucao_produto_novo, "montar", _le_e_cai)
+
+
 async def test_erp_fora_do_ar_nao_derruba_e_o_worker_completa(db, cena, erp, monkeypatch):
     ligado = devolucao_erp._TRANSPORTE_ERP
 
     def _fora(request):
         raise httpx.ConnectError("fora do ar", request=request)
 
-    monkeypatch.setattr(devolucao_erp, "_TRANSPORTE_ERP", httpx.MockTransport(_fora))
+    _erp_cai_depois_da_ficha(monkeypatch, httpx.MockTransport(_fora))
     row = await _devolver(db)
     assert (await _lancar(db, row))["ok"] and row.estoque_status == "ok"
     assert await devolucao_erp.completar_pendentes() == 0
@@ -361,6 +454,120 @@ async def test_entrada_conferida_depois_tambem_vai_ao_erp(db, cena, erp, monkeyp
         assert row.estoque_status == "ok" and _no_erp(erp, "z0001")[1] == 1
 
 
+async def _escolheu_mala(db: AsyncSession) -> dict:
+    """As respostas da janela para o dg077.pi (Celular no espelho do Bling): o centro e a
+    Categoria Mala (no ERP, a c2)."""
+    return {
+        "centro_custo_id": await _cadastro_id(db, CentroCusto, "Mala"),
+        "categoria_id": await _cadastro_id(db, ProdutoCadastro, "Mala"),
+    }
+
+
+def _depois_da_janela(monkeypatch) -> None:
+    """O relógio do ERP passa a janela da conferência (a entrada guardada chega na hora dela)."""
+    agora = devolucao_erp.time.time()
+    monkeypatch.setattr(devolucao_erp.time, "time", lambda: agora + 601)
+
+
+async def test_resposta_incerta_conferida_depois_leva_a_categoria_da_ficha(
+    db, cena, erp, monkeypatch
+):
+    """07/12/2026 (M-596, revisão): o Bling respondeu erro depois de receber a entrada do z que
+    acabou de ser criado. A entrada no ERP vem pela conferência do worker, que não sabe a
+    Categoria: antes o z nascia no ERP com a do espelho do Bling (Celular, a do original lá).
+    Agora a criação deixa guardada a da ficha (Mala), e quem cria o z usa ela."""
+
+    async def _nada(*_a, **_k):
+        return None
+
+    monkeypatch.setattr(dsr, "apply_order_situacao", _nada)
+    cena.bling.falha_entrada = 504  # gravou e respondeu erro
+    row = await _devolver(db, estoque_novo_campos=await _escolheu_mala(db))
+    await _lancar(db, row)
+    assert row.estoque_status == "conferindo" and _no_erp(erp, "z0001") is None
+    assert len(cena.redis) == 1  # a entrada do ERP com a Categoria, esperando a janela
+    db.add(
+        StockMovement(
+            bling_product_id=row.estoque_conferir_bling_id, sku="z0001", tipo="E", quantidade=1,
+            date=row.estoque_tentativa_at,
+        )
+    )
+    await db.commit()
+    await dsr.conferir_entradas_pendentes(db)
+    assert row.estoque_status == "ok" and _no_erp(erp, "z0001")[1] == 1
+    assert _categoria_no_erp(erp, "z0001") == "Mala"
+    # A guardada, na hora dela, não dobra a entrada.
+    _depois_da_janela(monkeypatch)
+    assert await devolucao_erp.completar_pendentes() == 1 and cena.redis == {}
+    assert (_no_erp(erp, "z0001")[1], _categoria_no_erp(erp, "z0001")) == (1, "Mala")
+
+
+async def test_resposta_incerta_e_ja_entrou_leva_a_categoria_da_ficha(
+    client, auth_as, db, cena, erp, monkeypatch
+):
+    """O mesmo pelo "Já entrou (conferi no Bling)": a rota não sabe a Categoria."""
+    auth_as(cena.admin)
+    cena.bling.falha_entrada = 504
+    row = await _devolver(db, estoque_novo_campos=await _escolheu_mala(db))
+    await _lancar(db, row)
+    row.estoque_status = "sem_confirmacao"
+    await db.commit()
+    r = await client.post(f"/api/devolutions/{row.id}/estoque/ja-entrou", json={"sku": "z0001"})
+    assert r.status_code == 200 and r.json()["estoque_status"] == "ok", r.text
+    assert (_no_erp(erp, "z0001")[1], _categoria_no_erp(erp, "z0001")) == (1, "Mala")
+    _depois_da_janela(monkeypatch)
+    assert await devolucao_erp.completar_pendentes() == 1
+    assert (_no_erp(erp, "z0001")[1], _categoria_no_erp(erp, "z0001")) == (1, "Mala")
+
+
+async def test_correcao_com_resposta_incerta_cria_o_z_com_a_categoria_da_ficha(
+    client, auth_as, db, cena, erp, monkeypatch
+):
+    """O mesmo pela Correção de estoque: a entrada do ERP que a criação guardou (com a Categoria)
+    é a única; a rota não guarda outra sem ela."""
+    auth_as(cena.admin)
+    cena.bling.falha_entrada = 504
+    corpo = {
+        "sku": "dg077.pi",
+        "condicao_produto": "Novo",
+        "quantidade": 1,
+        "estoque_nova_tag": "-",
+        "estoque_novo_campos": await _escolheu_mala(db),
+    }
+    r = await client.post(CORRECAO, json=corpo)
+    assert r.json()["action"] == "unconfirmed_correcao", r.text
+    assert len(cena.redis) == 1 and _no_erp(erp, "z0001") is None
+    _depois_da_janela(monkeypatch)
+    assert await devolucao_erp.completar_pendentes() == 1 and cena.redis == {}
+    assert (_no_erp(erp, "z0001")[1], _categoria_no_erp(erp, "z0001")) == (1, "Mala")
+
+
+async def test_categoria_recusada_pelo_erp_na_criacao_avisa_a_pessoa(db, cena, erp, monkeypatch):
+    """A lista lida na ficha dizia ativa, e na criação o ERP recusou (ficou inativa no meio): o
+    z fica sem Categoria no ERP e a pessoa recebe o aviso (antes, só o log)."""
+    lista = await devolucao_erp.categorias()
+    assert {c["name"]: c["effective_active"] for c in lista} == {
+        "Celular": True,
+        "Eletro": True,
+        "Mala": True,
+    }
+
+    async def _a_de_antes():
+        return lista
+
+    monkeypatch.setattr(devolucao_erp, "categorias", _a_de_antes)
+    with erp.connection() as s:
+        s.execute("UPDATE own_categories SET status='inactive' WHERE id='c2'")
+        s.commit()
+    sr = await _lancar(db, await _devolver(db, "b024.20", "Usado"))
+    assert sr["ok"] and sr["sku"] == "z0001", sr
+    assert sr["message"].endswith(
+        ". A Categoria Mala não entrou no ERP (Categoria ou categoria superior inativa.): "
+        "Escolha a Categoria de z0001 no Produtos 2."
+    )
+    assert _no_erp(erp, "z0001")[1] == 1 and _categoria_no_erp(erp, "z0001") is None
+
+
 async def test_duas_devolucoes_ao_mesmo_tempo(db, cena, erp):
     ids = [(await _devolver(db)).id for _ in range(3)]
 
@@ -392,7 +599,7 @@ async def test_estorno_com_a_entrada_ainda_pendente(db, cena, erp, monkeypatch):
     def _fora(request):
         raise httpx.ConnectError("fora do ar", request=request)
 
-    monkeypatch.setattr(devolucao_erp, "_TRANSPORTE_ERP", httpx.MockTransport(_fora))
+    _erp_cai_depois_da_ficha(monkeypatch, httpx.MockTransport(_fora))
     row = await _devolver(db)
     await _lancar(db, row)
     await dsr.reverse_stock_movement(db, row)
@@ -619,10 +826,14 @@ async def test_a_janela_mostra_o_codigo_novo_e_os_que_existem(client, auth_as, d
         r = await client.get(
             "/api/devolutions/sku-suffixes", params={"sku": sku, "condicao": condicao}
         )
-        assert r.status_code == 200 and r.json()["novo"] == novo, r.text
+        assert r.status_code == 200, r.text
+        # M-596: a prévia também traz os 11 campos, o que falta e as listas (test_..._m596).
+        assert {k: r.json()["novo"][k] for k in novo} == novo, r.text
         existem = [v["sku"] for v in r.json()["variants"] if v["exists"]]
         assert existem == ([] if condicao == "Usado" else [sku])  # usado não volta no novo
-    assert await db.scalar(select(ProdutoRegra.sku_base)) is None  # nada reservado
+    # nada reservado (as linhas de produto_regras que existem são as dos originais)
+    z = select(ProdutoRegra.sku_base).where(ProdutoRegra.sku_base.like("z%"))
+    assert await db.scalar(z) is None
 
 
 async def test_a_janela_oferece_o_proprio_salvado_que_voltou_usado(client, auth_as, db, cena):

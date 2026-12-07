@@ -23,7 +23,9 @@ new Function('exports', 'require', transpile(template.code))(compiled, require)
 const script = modal.descriptor.scriptSetup.content.replace(/^import.*from\s+'[^']+'\s*$/gm, '')
 const factory = new Function('ref', 'computed', 'watch', 'defineProps', 'defineEmits', 'useApi', transpile(script + `
 return { loading, errorMsg, data, selectedExisting, criarNovo, q, searching, searchResults, searchErr,
-  existing, canConfirm, saldo, runSearch, fetchVariants, pickExisting, pickNovo, confirm, emit };
+  existing, canConfirm, saldo, runSearch, fetchVariants, pickExisting, pickNovo, confirm, emit,
+  CAMPO, CAMPO_ERRO, perguntas, respostas, opcoes, origem, categoriasDoCentro, linhas, faltamAgora, motivo,
+  digitarNcm, cancelar };
 `))
 
 async function mountModal(props) {
@@ -50,7 +52,8 @@ async function mountModal(props) {
     } }))
   await state.fetchVariants()
   const component = {
-    setup: () => ({ ...props, ...state }),
+    // M-597: as props novas da janela, no valor de quem não as passa.
+    setup: () => ({ custo: null, soNovo: false, enviando: false, recusa: null, ...props, ...state }),
     render: compiled.render,
   }
   const app = Vue.createSSRApp(component)
@@ -93,7 +96,8 @@ async function main() {
   assert.equal(usado.state.canConfirm.value, false)
   usado.state.pickNovo()
   usado.state.confirm()
-  assert.deepEqual(usado.emitted.at(-1), ['confirm', { nova_tag: '-' }])
+  // M-597: o "Criar novo" vai com as respostas da janela (nenhuma pergunta aqui).
+  assert.deepEqual(usado.emitted.at(-1), ['confirm', { nova_tag: '-', campos: {} }])
   usado.state.pickExisting('b037.28.us')
   usado.state.confirm()
   assert.deepEqual(usado.emitted.at(-1), ['confirm', { destino_sku: 'b037.28.us' }])

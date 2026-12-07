@@ -72,7 +72,7 @@ Object.assign(globalThis, {
       const r = rotas.find((x) => x.metodo === metodo && (typeof x.url === 'string' ? x.url === url : x.url.test(url)))
       if (!r) throw new Error(`rota inesperada: ${metodo} ${url}`)
       const out = typeof r.resposta === 'function' ? r.resposta({ url, body }) : r.resposta
-      if (out && out.__erro) { const e = new Error('falhou'); e.data = { detail: out.__erro }; throw e }
+      if (out && out.__erro) { const e = new Error('falhou'); e.data = { detail: out.__erro }; if (out.__status) e.status = out.__status; throw e }
       return JSON.parse(JSON.stringify(out))
     },
   }),
@@ -81,20 +81,31 @@ Object.assign(globalThis, {
 window.prompt = (t, sugerido) => { perguntas.push(t); return respostaPrompt === '__sugerido' ? sugerido : respostaPrompt }
 
 // Modal dublê: aberto, responde sozinho (confirm com a resposta programada, ou cancel).
+// M-597: a recusa do servidor (422 dos campos do produto novo) volta para a janela de estoque,
+// que continua aberta; o dublê responde com `modalResposta['<nome>:depois']` (ou cancela).
 const modalDuble = (nome) => Vue.defineComponent({
   name: nome,
-  props: ['open', 'sku', 'soldSku', 'condicao', 'fullDestino'],
+  props: ['open', 'sku', 'soldSku', 'condicao', 'fullDestino', 'custo', 'soNovo', 'enviando', 'recusa', 'produtos'],
   emits: ['confirm', 'cancel'],
   setup(p, { emit }) {
+    janelas[nome] = p
     Vue.watch(() => p.open, (v) => {
       if (!v) return
       const r = modalResposta[nome]
-      modalResposta.abertos = [...(modalResposta.abertos || []), { nome, sku: p.sku ?? p.soldSku, condicao: p.condicao }]
+      modalResposta.abertos = [...(modalResposta.abertos || []), { nome, sku: p.sku ?? p.soldSku, condicao: p.condicao, custo: p.custo, soNovo: p.soNovo, produtos: p.produtos }]
+      queueMicrotask(() => (r === undefined || r === null ? emit('cancel') : emit('confirm', r)))
+    })
+    Vue.watch(() => p.recusa, (rec) => {
+      if (!rec) return
+      modalResposta.recusas = [...(modalResposta.recusas || []), { nome, open: p.open, enviando: p.enviando, ...rec }]
+      const r = modalResposta[`${nome}:depois`]
       queueMicrotask(() => (r === undefined || r === null ? emit('cancel') : emit('confirm', r)))
     })
     return () => null
   },
 })
+// As props vivas de cada dublê (a janela está aberta? esperando o servidor?).
+const janelas = {}
 
 // Relógio falso do componente (o de 60 s da conferência): o teste dispara na mão.
 let relogios = []
@@ -723,6 +734,124 @@ const titulos = () => avisos.map((a) => a.title)
     rotas.push({ metodo: 'PATCH', url: '/api/devolutions/L1', resposta: ({ body }) => linha({ ...body }) })
     assert.equal(await t.alvo.value.gravarLink('observacao', 'veio um sabonete'), null)
     assert.deepEqual(corpo('PATCH', /L1$/).at(-1), { observacao: 'veio um sabonete' })
+    t.fim()
+  }
+
+  // 18 ─ M-597: "Criar novo" recusado pelo servidor (422 dos campos do produto novo): a recusa
+  //      vai para a janela, que continua aberta; confirmar de novo reenvia com as respostas novas
+  {
+    const t = await montar({ pecas: [peca({ sku: 'a073', produtos: 'Kit 2 Rodinha Omaska', custo_produto: 10 })] })
+    const c = t.cartoes()[0]
+    await t.escolher(t.campo(c, 'Condição'), 'Novo')
+    modalResposta.DevolucaoEstoqueModal = { nova_tag: '-', campos: {} }
+    modalResposta['DevolucaoEstoqueModal:depois'] = { nova_tag: '-', campos: { cor_id: 'cor-preto' } }
+    let n = 0
+    rotas.push({
+      metodo: 'POST', url: '/api/devolutions',
+      resposta: ({ body }) => (++n === 1
+        ? { __status: 422, __erro: { code: 'falta_preencher', message: 'Falta preencher: Cor. Nada foi criado.', faltam: ['Cor'] } }
+        : linha({ id: 'N18', ...body, estoque_status: 'ok', estoque_mov_sku: 'z2839', estoque_mov_qty: 1, bling_stock_result: { ok: true, action: 'product_created', sku: 'z2839', bling_product_id: 5, message: 'z2839 · +1' } })),
+    })
+    await t.clicar(t.botao(c, 'lançar'))
+    assert.deepEqual(modalResposta.abertos.map((m) => `${m.nome}:${m.sku}:${m.condicao}:${m.custo}`), ['DevolucaoEstoqueModal:a073:Novo:10'], 'a janela recebe o custo da linha')
+    assert.deepEqual(modalResposta.recusas.map((r) => [r.open, r.enviando, r.message, r.faltam]), [[true, false, 'Falta preencher: Cor. Nada foi criado.', ['Cor']]], 'a recusa aparece na janela aberta')
+    const bs = corpo('POST', /devolutions$/)
+    assert.equal(bs.length, 2, 'reenviou depois da resposta')
+    assert.deepEqual([bs[0].estoque_nova_tag, bs[0].estoque_novo_campos], ['-', {}])
+    assert.deepEqual([bs[1].estoque_nova_tag, bs[1].estoque_novo_campos, bs[1].devolver_estoque], ['-', { cor_id: 'cor-preto' }, true])
+    assert.equal(janelas.DevolucaoEstoqueModal.open, false, 'deu certo: a janela fecha')
+    assert.equal(t.cartoes()[0].getAttribute('data-lancamento'), 'N18')
+    assert.ok(!titulos().includes('Peça não lançada'), 'a recusa não virou erro do cartão')
+    t.fim()
+  }
+  // 18b ─ cancelar depois da recusa: nada é criado, o cartão mostra o erro de sempre e a janela fecha
+  {
+    const t = await montar({ pecas: [peca({ sku: 'a073', custo_produto: 10 })] })
+    const c = t.cartoes()[0]
+    await t.escolher(t.campo(c, 'Condição'), 'Usado')
+    modalResposta.DevolucaoEstoqueModal = { nova_tag: '-', campos: { ncm: '123' } }
+    rotas.push({ metodo: 'POST', url: '/api/devolutions', resposta: () => ({ __status: 422, __erro: { code: 'ncm_invalido', message: 'NCM inválido: use os 8 números, com ou sem pontos (ex.: 8517.13.00).', campo: 'NCM' } }) })
+    await t.clicar(t.botao(c, 'lançar'))
+    assert.equal(modalResposta.recusas[0].campo, 'NCM')
+    assert.equal(corpo('POST', /devolutions$/).length, 1)
+    assert.equal(janelas.DevolucaoEstoqueModal.open, false)
+    assert.deepEqual(t.cartoes().map((x) => x.getAttribute('data-lancamento')), ['rascunho'])
+    assert.match(t.cartoes()[0].textContent, /NCM inválido/)
+    assert.ok(titulos().includes('Peça não lançada'))
+    t.fim()
+  }
+  // 18c ─ o produto novo não nasceu por falta de campo ("faltam_campos"): o Tentar de novo abre a
+  //       janela só com o Criar novo e vai com as respostas (sem a pergunta do confirm)
+  {
+    const t = await montar({ linhas: [linha({ condicao_produto: 'Usado', devolver_estoque: true, estoque_nova_tag: '-', estoque_status: 'falhou', estoque_conferir_action: 'faltam_campos', estoque_erro: 'Falta preencher: Cor. Nada foi criado.' })] })
+    const c = t.cartoes()[0]
+    assert.match(c.textContent, /Falta preencher: Cor\. Nada foi criado\./)
+    modalResposta.DevolucaoEstoqueModal = { nova_tag: '-', campos: { cor_id: 'cor-preto' } }
+    rotas.push({ metodo: 'POST', url: '/api/devolutions/L1/estoque/tentar-de-novo', resposta: () => linha({ condicao_produto: 'Usado', devolver_estoque: true, estoque_nova_tag: '-', estoque_status: 'ok', estoque_mov_sku: 'z2840', estoque_mov_qty: 1 }) })
+    await t.clicar(t.botao(c, 'Tentar de novo'))
+    assert.deepEqual(modalResposta.abertos.map((m) => [m.nome, m.sku, m.condicao, m.custo, m.soNovo]), [['DevolucaoEstoqueModal', 'f105.ci', 'Usado', 612, true]])
+    assert.deepEqual(perguntas, [], 'a janela é a confirmação')
+    assert.deepEqual(corpo('POST', /tentar-de-novo$/), [{ confirmo_conferi_no_bling: false, estoque_novo_campos: { cor_id: 'cor-preto' } }])
+    assert.equal(janelas.DevolucaoEstoqueModal.open, false)
+    assert.match(t.cartoes()[0].textContent, /z2840/)
+    t.fim()
+  }
+  // 18e ─ M-596 (acabamento, 07/12/2026): o Tentar de novo de uma falha comum (com a pergunta de
+  //       sempre) recusado por falta de campo do produto novo: a janela abre só com o Criar novo,
+  //       com a recusa e o texto da linha, e o reenvio vai com as respostas
+  {
+    const falhou = { condicao_produto: 'Usado', devolver_estoque: true, estoque_nova_tag: '-', estoque_status: 'falhou', estoque_erro: 'Bling 500' }
+    const t = await montar({ linhas: [linha(falhou)] })
+    const resp = { nova_tag: '-', campos: { cor_id: 'cor-preto' } }
+    modalResposta.DevolucaoEstoqueModal = resp
+    modalResposta['DevolucaoEstoqueModal:depois'] = resp
+    let n = 0
+    rotas.push({
+      metodo: 'POST', url: '/api/devolutions/L1/estoque/tentar-de-novo',
+      resposta: () => (++n === 1
+        ? { __status: 422, __erro: { code: 'falta_preencher', message: 'Falta preencher: Cor. Nada foi criado.', faltam: ['Cor'] } }
+        : linha({ ...falhou, estoque_status: 'ok', estoque_erro: null, estoque_mov_sku: 'z2842', estoque_mov_qty: 1 })),
+    })
+    await t.clicar(t.botao(t.cartoes()[0], 'Tentar de novo'))
+    assert.equal(perguntas.length, 1, 'a pergunta de sempre antes de mandar')
+    assert.deepEqual(modalResposta.abertos.map((m) => [m.nome, m.sku, m.condicao, m.custo, m.soNovo, m.produtos]), [['DevolucaoEstoqueModal', 'f105.ci', 'Usado', 612, true, 'Fossibot F105']])
+    assert.deepEqual(modalResposta.recusas.map((r) => [r.message, r.faltam]), [['Falta preencher: Cor. Nada foi criado.', ['Cor']]])
+    assert.deepEqual(corpo('POST', /tentar-de-novo$/), [
+      { confirmo_conferi_no_bling: false },
+      { confirmo_conferi_no_bling: false, estoque_novo_campos: { cor_id: 'cor-preto' } },
+    ])
+    assert.equal(janelas.DevolucaoEstoqueModal.open, false, 'deu certo: a janela fecha')
+    assert.match(t.cartoes()[0].textContent, /z2842/)
+    t.fim()
+  }
+  // 18f ─ ERP fora do ar no Tentar de novo: erro temporário, a janela não abre
+  {
+    const t = await montar({ linhas: [linha({ condicao_produto: 'Usado', devolver_estoque: true, estoque_nova_tag: '-', estoque_status: 'falhou', estoque_erro: 'Bling 500' })] })
+    modalResposta.DevolucaoEstoqueModal = { nova_tag: '-', campos: {} }
+    rotas.push({ metodo: 'POST', url: '/api/devolutions/L1/estoque/tentar-de-novo', resposta: () => ({ __status: 503, __erro: { code: 'erp_fora_do_ar', message: 'ERP fora do ar, tente de novo em instantes.' } }) })
+    await t.clicar(t.botao(t.cartoes()[0], 'Tentar de novo'))
+    assert.equal(modalResposta.abertos, undefined, 'o ERP fora do ar não abre a janela')
+    assert.equal(corpo('POST', /tentar-de-novo$/).length, 1)
+    assert.ok(avisos.some((a) => a.title === 'Não deu para registrar o estoque' && (a.lines || []).some((l) => /ERP fora do ar/.test(l))))
+    t.fim()
+  }
+  // 18d ─ M-596 (revisão, 07/12/2026): o produto novo nasceu e o ERP recusou a Categoria: o aviso
+  //       verde fica na tela até a pessoa fechar (como o da Tag de envio); o de sempre fecha sozinho
+  for (const [mensagem, fixo] of [
+    ['Produto z2841 criado · +1 unidade(s). A Categoria Mala não entrou no ERP (Categoria ou categoria superior inativa.): Escolha a Categoria de z2841 no Produtos 2.', true],
+    ['Produto z2841 criado · +1 unidade(s)', false],
+  ]) {
+    const t = await montar({ pecas: [peca({ sku: 'b005.20', custo_produto: 100 })] })
+    const c = t.cartoes()[0]
+    await t.escolher(t.campo(c, 'Condição'), 'Usado')
+    modalResposta.DevolucaoEstoqueModal = { nova_tag: '-', campos: {} }
+    rotas.push({
+      metodo: 'POST', url: '/api/devolutions',
+      resposta: ({ body }) => linha({ id: 'N18d', ...body, estoque_status: 'ok', estoque_mov_sku: 'z2841', estoque_mov_qty: 1, bling_stock_result: { ok: true, action: 'product_created_avulso', sku: 'z2841', bling_product_id: 7, message: mensagem } }),
+    })
+    await t.clicar(t.botao(c, 'lançar'))
+    const verdes = avisos.filter((a) => a.kind === 'success' && (a.lines || []).includes(mensagem))
+    assert.deepEqual(verdes.map((a) => a.ttl === 0), [fixo], mensagem)
     t.fim()
   }
 

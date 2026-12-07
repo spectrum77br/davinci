@@ -14,6 +14,17 @@ recusada por saldo (409 "saldo"). Ela espera: a pendência fica, marcada com `es
 (desde quando), e é tentada de novo a cada 1 h até a reserva sair; a quantidade é recalculada a cada
 tentativa, então repetir é seguro. O aviso das 08:15 conta essas pendências. Com a chave desligada
 (ou um ERP sem a M-540), o 409 "saldo" é descartado como antes; "idempotency_conflict" sempre.
+
+07/12/2026 (M-596): o código z nasce no ERP com a Categoria escolhida na criação (a do original no
+ERP, pelo id; ou a que a pessoa escolheu, pelo nome), que vai junto na entrada guardada
+(`categoria`). A entrada guardada antes, sem ela, segue como antes (a categoria do espelho do
+Bling, pelo nome). `ler_produto` lê o original no ERP (nome, categoria e NCM) para a janela.
+
+07/12/2026 (M-596, revisão): `categorias` lê a lista do ERP (a janela só cria com uma Categoria que
+o ERP tem e aceita, pelo id). A entrada que só vem depois (a conferência do worker, o "Já entrou" e
+a Correção com resposta incerta do Bling) não traz a Categoria: quem cria o z no ERP usa a de outra
+entrada guardada do mesmo código (a que a criação deixou ao receber a resposta incerta). Categoria
+recusada pelo ERP: `entrada` devolve o aviso para a pessoa (antes ficava só no log).
 """
 
 from __future__ import annotations
@@ -21,7 +32,9 @@ from __future__ import annotations
 import json
 import re
 import time
+from dataclasses import dataclass
 from typing import Any
+from urllib.parse import quote
 from uuid import uuid4
 
 import httpx
@@ -36,7 +49,8 @@ from app.models import Product, ProductCategory
 logger = structlog.get_logger()
 
 _Z_DA_DEVOLUCAO = re.compile(r"z\d{4,}(\.\w+)?", re.IGNORECASE)
-# {"z2837:entrada:<número único>": {"quantidade", "observacao", "custo", "a_partir_de"}}
+# {"z2837:entrada:<número único>": {"quantidade", "observacao", "custo", "a_partir_de"}} (+ M-596:
+# "categoria" {"id", "nome"} na entrada do código recém-criado)
 PENDENTES_KEY = "devolucao:erp_pendente"
 _NOME_MAX = 120  # limite do ERP
 # M-540: a saída recusada pela reserva pelos pedidos tenta de novo depois de 1 h.
@@ -82,9 +96,125 @@ async def existe(sku: str) -> bool:
         return False
 
 
-async def _criar(erp: httpx.AsyncClient, sku: str, custo: float | None) -> None:
-    """O produto como está no DaVinci (nome e categoria clonados do original). A Cor, a Condição e a
-    Tag de envio o Produtos 2 já lê do DaVinci."""
+@dataclass(frozen=True)
+class ProdutoNoErp:
+    """07/12/2026 (M-596): o produto como o ERP o tem. `lido` = o ERP respondeu (False: fora do ar
+    ou erro, nada se sabe); `existe` = ele tem o código. `categoria_id`/`categoria` = a categoria do
+    produto (a última do caminho), `ncm` = o NCM fiscal dele, como está."""
+
+    lido: bool
+    existe: bool = False
+    nome: str | None = None
+    categoria_id: str | None = None
+    categoria: str | None = None
+    ncm: str | None = None
+
+
+async def ler_produto(sku: str | None) -> ProdutoNoErp:
+    """07/12/2026 (M-596): o nome, a categoria e o NCM do produto no ERP (GET .../full, o que o
+    Produtos 2 abre). Nunca levanta: com o ERP fora do ar, `lido=False`."""
+    codigo = (sku or "").strip()
+    if not codigo:
+        return ProdutoNoErp(lido=True)
+    try:
+        async with _erp() as erp:
+            r = await erp.get(f"/api/erp-local/products/{quote(codigo, safe='')}/full")
+        if r.status_code == 404:
+            return ProdutoNoErp(lido=True)
+        r.raise_for_status()
+        p = r.json()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("devolucao_erp_nao_leu_o_produto", sku=codigo, error=str(exc))
+        return ProdutoNoErp(lido=False)
+    caminho = (p.get("category") or {}).get("path") or []
+    categoria = caminho[-1] if caminho and isinstance(caminho[-1], dict) else {}
+    fiscal = (p.get("tax") or {}).get("data") or {}
+    return ProdutoNoErp(
+        lido=True,
+        existe=True,
+        nome=(str(p.get("name") or "").strip() or None),
+        categoria_id=categoria.get("id") or None,
+        categoria=(str(categoria.get("name") or "").strip() or None),
+        ncm=(str(fiscal.get("ncm") or "").strip() or None),
+    )
+
+
+async def categorias() -> list[dict[str, Any]] | None:
+    """07/12/2026 (M-596, revisão): as categorias do ERP, [{id, name, parent_id, status,
+    effective_active}] (GET /api/erp-local/catalog/categories). None = não deu para ler (ERP fora
+    do ar, ou um ERP de antes da rota, até o contêiner dele ser refeito): quem chama segue como
+    antes, sem conferir. Nunca levanta."""
+    try:
+        async with _erp() as erp:
+            r = await erp.get("/api/erp-local/catalog/categories")
+        r.raise_for_status()
+        lista = r.json().get("categories")
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("devolucao_erp_nao_leu_as_categorias", error=str(exc))
+        return None
+    if not isinstance(lista, list):
+        return None
+    return [c for c in lista if isinstance(c, dict) and c.get("id") and c.get("name")]
+
+
+def _motivo_da_recusa(r: httpx.Response) -> str:
+    """O texto do ERP para a recusa (o "message" da resposta; sem ele, o código HTTP)."""
+    try:
+        texto = str((r.json() or {}).get("message") or "").strip()
+    except ValueError:
+        texto = ""
+    return texto[:200] or f"HTTP {r.status_code}"
+
+
+async def _por_na_categoria(
+    erp: httpx.AsyncClient, sku: str, categoria: dict[str, Any] | None, do_espelho: str | None
+) -> str | None:
+    """A Categoria do produto recém-criado no ERP. M-596: a escolhida na criação — pelo id (a do
+    original no ERP) ou, sem ele, pelo nome; sem nenhuma (entrada guardada antes da M-596), a do
+    espelho do Bling pelo nome, como antes. Recusada: o produto fica sem, e a pessoa escolhe.
+    07/12/2026 (M-596, revisão): a recusa volta como aviso para a pessoa (antes, só o log)."""
+    categoria = categoria or {}
+    motivo = None
+    if categoria.get("id"):
+        r = await erp.post(
+            "/api/erp-local/commands",
+            json={
+                "operation_key": f"devolucao:{sku}:categoria",
+                "kind": "category.assign",
+                "payload": {"items": [{"sku": sku, "version": 0, "category_id": categoria["id"]}]},
+            },
+        )
+        if not r.is_error:
+            return None
+        logger.warning("devolucao_erp_sem_categoria", sku=sku, resposta=r.text[:200])
+        motivo = _motivo_da_recusa(r)
+    nome = categoria.get("nome") or do_espelho
+    if nome:
+        r = await erp.post(
+            "/api/erp-local/catalog/bulk-category", json={"skus": [sku], "category": nome}
+        )
+        if not r.is_error:
+            return None
+        # categoria que o ERP não tem: o produto fica sem, e a pessoa escolhe
+        logger.warning("devolucao_erp_sem_categoria", sku=sku, resposta=r.text[:200])
+        motivo = _motivo_da_recusa(r)
+    if motivo is None:
+        return None
+    return (
+        f"A Categoria {nome or categoria.get('id')} não entrou no ERP ({motivo}): "
+        f"Escolha a Categoria de {sku} no Produtos 2."
+    )
+
+
+async def _criar(
+    erp: httpx.AsyncClient,
+    sku: str,
+    custo: float | None,
+    categoria: dict[str, Any] | None = None,
+) -> str | None:
+    """O produto como está no DaVinci (o nome com que nasceu no Bling) e a Categoria escolhida na
+    criação (M-596; `_por_na_categoria`). A Cor, a Condição e a Tag de envio o Produtos 2 já lê do
+    DaVinci. Devolve o aviso da Categoria recusada (None = entrou)."""
     async with session_scope() as s:
         p = (
             await s.execute(
@@ -120,12 +250,7 @@ async def _criar(erp: httpx.AsyncClient, sku: str, custo: float | None) -> None:
         },
     )
     r.raise_for_status()
-    if p.categoria:
-        r = await erp.post(
-            "/api/erp-local/catalog/bulk-category", json={"skus": [sku], "category": p.categoria}
-        )
-        if r.is_error:  # categoria que o ERP não tem: o produto fica sem, e a pessoa escolhe
-            logger.warning("devolucao_erp_sem_categoria", sku=sku, resposta=r.text[:200])
+    return await _por_na_categoria(erp, sku, categoria, p.categoria)
 
 
 async def _no_bling(sku: str) -> int:
@@ -139,18 +264,24 @@ async def _no_bling(sku: str) -> int:
     return max(0, fisico)
 
 
-async def _fazer(campo: str, op: dict[str, Any]) -> None:
+async def _fazer(
+    campo: str, op: dict[str, Any], categoria_guardada: dict[str, Any] | None = None
+) -> str | None:
+    """Faz a operação no ERP. Devolve o aviso da Categoria recusada ao criar o z (None = nada).
+    M-596 (revisão): `categoria_guardada` = a de outra entrada guardada do mesmo código, para a
+    entrada que veio sem ela (conferência, "Já entrou", Correção) não criar o z sem a Categoria."""
     sku, tipo, _ = campo.split(":")
+    aviso = None
     async with _erp() as erp:
         saldo = await _saldo(erp, sku)
         if saldo is None:
             if tipo == "saida":
-                return  # a entrada nunca chegou ao ERP: não há o que tirar
-            await _criar(erp, sku, op["custo"])
+                return None  # a entrada nunca chegou ao ERP: não há o que tirar
+            aviso = await _criar(erp, sku, op["custo"], op.get("categoria") or categoria_guardada)
         falta = await _no_bling(sku) - (saldo or 0)
         quantidade = min(op["quantidade"], falta if tipo == "entrada" else -falta)
         if quantidade <= 0:
-            return
+            return aviso
         r = await erp.post(
             f"/api/erp-local/estoque/{tipo}s",
             headers={"Idempotency-Key": f"devolucao:{campo}"},
@@ -162,8 +293,9 @@ async def _fazer(campo: str, op: dict[str, Any]) -> None:
                 raise EsperandoReservaError(r.json().get("message") or "saldo")
             # As unidades estão reservadas no ERP, ou esta entrada/saída já foi feita.
             logger.warning("devolucao_erp_recusou", sku=sku, tipo=tipo, resposta=r.text[:200])
-            return
+            return aviso
         r.raise_for_status()
+    return aviso
 
 
 async def _reserva_ligada(erp: httpx.AsyncClient) -> bool:
@@ -182,18 +314,33 @@ async def _reserva_ligada(erp: httpx.AsyncClient) -> bool:
     return chave in alerta.LIGADA
 
 
-async def completar_pendentes(sku: str | None = None) -> int:
+def _categorias_guardadas(pendentes: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """07/12/2026 (M-596, revisão): {código: Categoria} das entradas guardadas que a levam (mesmo
+    as que ainda esperam a hora delas). A criação do z que recebe resposta incerta do Bling deixa
+    uma assim (devolution_stock_return._entrada_em_produto_criado); a entrada que chega antes dela
+    sem a Categoria cria o z com esta."""
+    out: dict[str, dict[str, Any]] = {}
+    for campo, op in pendentes.items():
+        if campo.split(":")[1] == "entrada" and isinstance(op.get("categoria"), dict):
+            out.setdefault(campo.split(":")[0], op["categoria"])
+    return out
+
+
+async def completar_pendentes(sku: str | None = None, avisos: list[str] | None = None) -> int:
     """Faz no ERP o que está guardado; o que falhar fica para a próxima. Devolve quantas operações
-    terminaram."""
+    terminaram. M-596 (revisão): `avisos` recebe o aviso da Categoria recusada ao criar o z."""
     from app.redis_client import redis
 
     feitas = 0
-    for campo, valor in (await redis.hgetall(PENDENTES_KEY)).items():
-        op = json.loads(valor)
+    pendentes = {
+        campo: json.loads(valor) for campo, valor in (await redis.hgetall(PENDENTES_KEY)).items()
+    }
+    guardadas = _categorias_guardadas(pendentes)
+    for campo, op in pendentes.items():
         if sku not in (None, campo.split(":")[0]) or op["a_partir_de"] > time.time():
             continue
         try:
-            await _fazer(campo, op)
+            aviso = await _fazer(campo, op, guardadas.get(campo.split(":")[0]))
         except EsperandoReservaError as exc:
             # M-540: fica, e só volta a tentar daqui a 1 h (a quantidade é recalculada).
             agora = time.time()
@@ -212,6 +359,8 @@ async def completar_pendentes(sku: str | None = None) -> int:
             continue
         await redis.hdel(PENDENTES_KEY, campo)
         feitas += 1
+        if aviso and avisos is not None:
+            avisos.append(aviso)
     return feitas
 
 
@@ -233,24 +382,27 @@ async def esperando_reserva() -> int:
     return n
 
 
-async def _lancar(sku: str | None, tipo: str, espera: float = 0, **op: Any) -> None:
+async def _lancar(sku: str | None, tipo: str, espera: float = 0, **op: Any) -> str | None:
+    """Guarda a operação e tenta na hora. Devolve o aviso da Categoria recusada (M-596)."""
     from app.redis_client import redis
 
     # Com o ERP respondendo no lugar do Bling, lançar aqui dobraria.
     if get_settings().bling_api_base or not _Z_DA_DEVOLUCAO.fullmatch(sku or ""):
-        return
+        return None
     sku = sku.lower()
     campo = f"{sku}:{tipo}:{uuid4().hex}"
     op["a_partir_de"] = time.time() + espera
+    avisos: list[str] = []
     try:
         try:
             await redis.hset(PENDENTES_KEY, campo, json.dumps(op))
         except RedisError:  # sem onde guardar: só dá para fazer agora
-            await _fazer(campo, op)
+            avisos.append(await _fazer(campo, op) or "")
         else:
-            await completar_pendentes(sku)
+            await completar_pendentes(sku, avisos)
     except Exception as exc:  # noqa: BLE001
         logger.error("devolucao_erp_falhou", sku=sku, tipo=tipo, error=str(exc))
+    return " ".join(a for a in avisos if a) or None
 
 
 async def entrada(
@@ -259,12 +411,18 @@ async def entrada(
     observacao: str,
     custo: float | None = None,
     espera: float = 0,
-) -> None:
+    categoria: dict[str, Any] | None = None,
+) -> str | None:
     """A entrada de `quantidade` no Bling, num código z, entra também no ERP (cria o produto, se
     faltar). `espera` (segundos) = não se sabe se o Bling gravou: o saldo dele diz depois. Outro
-    código: não faz nada. Nunca levanta."""
+    código: não faz nada. Nunca levanta. M-596: `categoria` ({"id", "nome"}) = a Categoria com que
+    o código que a Devolução acabou de criar nasce no ERP; sem ela, vale a de outra entrada
+    guardada do mesmo código. Devolve o aviso para a pessoa quando o ERP recusou a Categoria ao
+    criar o z agora (None = nada a avisar)."""
     op = {"quantidade": quantidade, "observacao": observacao, "custo": custo}
-    await _lancar(sku, "entrada", espera, **op)
+    if categoria:
+        op["categoria"] = categoria
+    return await _lancar(sku, "entrada", espera, **op)
 
 
 async def saida(sku: str | None, quantidade: int, observacao: str) -> None:

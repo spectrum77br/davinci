@@ -67,6 +67,9 @@ class Lancamento:
     prazo_manutencao: datetime | None = None
     prazo_contestacao: datetime | None = None
     quantidade: int = 1
+    # 07/12/2026 (M-596): a entrada não aconteceu porque o código novo não tem todos os campos
+    # obrigatórios (nada foi criado): a peça ainda falta lançar.
+    faltam_campos: bool = False
 
 
 def _txt(valor: str | None) -> str:
@@ -138,8 +141,9 @@ def etapa(
 
 
 def falta_lancar(etapa_: str, lancamentos: list[Lancamento]) -> bool:
-    """Chegou e ninguém lançou ainda (o cartão "Chegou (falta lançar)")."""
-    return etapa_ == CHEGOU and not lancamentos
+    """Chegou e ninguém lançou ainda (o cartão "Chegou (falta lançar)"). M-596: também quando
+    alguma peça lançada não entrou porque o código novo ficou sem campo obrigatório."""
+    return etapa_ == CHEGOU and (not lancamentos or any(x.faltam_campos for x in lancamentos))
 
 
 def _fim_do_dia(dia: date) -> datetime:

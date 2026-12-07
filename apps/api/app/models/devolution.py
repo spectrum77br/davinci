@@ -2,6 +2,7 @@ from datetime import datetime
 from uuid import UUID, uuid4
 
 from sqlalchemy import BigInteger, Boolean, DateTime, Float, Integer, SmallInteger, Text, text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -57,6 +58,10 @@ class Devolution(Base, TimestampMixin):
     #                          têm a tag do código, que não vale mais).
     estoque_destino_sku: Mapped[str | None] = mapped_column(Text, nullable=True)
     estoque_nova_tag: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # 07/12/2026 (M-596): as respostas da pessoa na janela "Criar novo" para os campos que o
+    # original não tem (nome, cor_id, centro_custo_id, categoria_id, custo, ncm, duimp_padrao),
+    # já limpas; a nova tentativa (worker ou Tentar de novo) usa as mesmas. Ver alembic 0590.
+    estoque_novo_campos: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     # "Novo"/"Usado"/"Sucata" escolhido no modal quando condição == Manutenção.
     manutencao_destino: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Tags de sufixo regional dos SKUs do pedido (`.sp`, `.ra`, …); ver 0105.

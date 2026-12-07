@@ -54,7 +54,12 @@ from app.services import (
 from app.services import devolucao_conferencia as conferencia
 from app.services import devolucao_painel as contas
 from app.services import devolucao_resolver_sozinho as resolver_sozinho
-from app.services.devolution_stock_return import codigo_criado, status_estoque
+from app.services.devolution_stock_return import (
+    ESTOQUE_FALHOU,
+    ESTOQUE_FALTAM_CAMPOS,
+    codigo_criado,
+    status_estoque,
+)
 from app.services.sku_tags import classify_sku_tag, z_do_centro
 
 logger = structlog.get_logger()
@@ -258,6 +263,10 @@ def _conta_lanc(d: Devolution) -> contas.Lancamento:
         prazo_manutencao=d.prazo,
         prazo_contestacao=d.prazo_contestacao,
         quantidade=d.quantidade or 1,
+        faltam_campos=(
+            d.estoque_status == ESTOQUE_FALHOU
+            and d.estoque_conferir_action == ESTOQUE_FALTAM_CAMPOS
+        ),
     )
 
 
