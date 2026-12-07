@@ -82,6 +82,13 @@
 //    Layout abre alinhado à esquerda do botão (sem âncora); a moldura rola por dentro só a partir
 //    de 1024px (max(240px, 100vh − 290px)). No HTML de verdade (o CadastrosTopo de verdade
 //    registrado), "Cadastros" uma vez e o + Novo cadastro só para o administrador.
+//  - M-579: na Categoria de venda, incluir e excluir como no Estoque (a peça da M-550): sem a coluna
+//    Ações; a caixinha de seleção na 1ª coluna; "+ Incluir" branco no lugar do "+ Novo cadastro"
+//    (a mesma janela; quem não é administrador vê desligado com "Só administrador"); à direita
+//    Selecionar todos | lixeira | "4 categorias · 0 selecionadas"; clicar na linha (fora das
+//    caixinhas) abre o lápis; a lixeira vai num pedido só (POST /categorias-venda/excluir-varios,
+//    "só conferir" para a janela e o lote com o `destino_id`). A lixeira de antes (M-75/M-90/M-91)
+//    fica para as outras sub-abas. A janela e os cliques de verdade: tests/cadastro-categoria-venda-lote-m579.cjs.
 // Só dados FALSOS; nenhuma rede.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -170,46 +177,68 @@ const script = descriptor.scriptSetup.content
   // M-413: a barra são os botões antes do menu do Layout (o espaço e a quebra vêm do CadastrosTopo).
   const barra = acoes.slice(0, acoes.indexOf('<PopoverPortal>'))
   assert.ok(barra.length > 0)
-  const ordem = ['Layout', '> Excel', '> Atualizar', '> Novo cadastro'].map((t) => barra.indexOf(t))
-  assert.ok(ordem.every((i, k) => i > 0 && (k === 0 || i > ordem[k - 1])), 'Layout, Excel, Atualizar, + Novo cadastro')
+  const ordem = ['Layout', '> Excel', '> Atualizar', '> Novo cadastro', '> Incluir'].map((t) => barra.indexOf(t))
+  assert.ok(ordem.every((i, k) => i > 0 && (k === 0 || i > ordem[k - 1])), 'Layout, Excel, Atualizar, + Novo cadastro (M-579: + Incluir na Categoria de venda)')
   const botoes = [...barra.matchAll(/<button\b[^>]*>/g)].map((m) => m[0])
-  assert.equal(botoes.length, 4, 'só os 4 botões da barra (o menu do Layout fica fora da barra)')
+  assert.equal(botoes.length, 5, 'os 4 botões da barra + o "+ Incluir" da Categoria de venda (o menu do Layout fica fora da barra)')
   for (const b of botoes) assert.match(b, /class="btn btn-sm (btn-ghost |btn-primary )?h-7 py-0"/, 'btn btn-sm h-7 py-0')
   assert.match(acoes, /<button\s+class="btn btn-sm h-7 py-0"\s+:disabled="!linhasDaAba\.length"\s+title="Baixar todas as informações desta tabela"\s+data-acao="excel"\s+@click="baixarExcel"\s*>\s*<Download class="h-4 w-4 mr-1" \/> Excel/, 'Excel como o da Tabela de Preços')
   assert.doesNotMatch(barra.slice(barra.indexOf('data-acao="excel"') - 200, barra.indexOf('data-acao="excel"')), /v-if/, 'Excel para quem vê a tela (como o Atualizar)')
   // M-413: Atualizar cheio na cor do tema (era sem fundo), com o mesmo efeito e o mesmo símbolo.
-  assert.match(acoes, /<button class="btn btn-sm btn-primary h-7 py-0" :disabled="loading" data-acao="atualizar" @click="load">\s*<RefreshCw[^>]*\/> Atualizar/, 'Atualizar faz o mesmo de antes, cheio na cor do tema')
+  assert.match(acoes, /<button class="btn btn-sm btn-primary h-7 py-0" :disabled="loading" data-acao="atualizar" @click="atualizar">\s*<RefreshCw[^>]*\/> Atualizar/, 'Atualizar cheio na cor do tema')
+  // M-579: o Atualizar relê como antes e limpa a seleção.
+  assert.match(script, /async function atualizar\(\) \{\s*selecaoVenda\.limpar\(\)\s*await load\(\)\s*\}/)
   assert.doesNotMatch(acoes, /btn-ghost/)
-  assert.match(acoes, /<button v-if="isAdmin" class="btn btn-sm btn-primary h-7 py-0" data-acao="novo-cadastro" @click="abrirCadastro\(\)">\s*<Plus /, 'Novo cadastro na cor do tema e só admin')
+  assert.match(acoes, /<button v-if="isAdmin && !abaEhVenda" class="btn btn-sm btn-primary h-7 py-0" data-acao="novo-cadastro" @click="abrirCadastro\(\)">\s*<Plus /, 'Novo cadastro na cor do tema e só admin (M-579: fora da Categoria de venda)')
+  // M-579: na Categoria de venda, "+ Incluir" branco (a janela do + Novo cadastro); quem não é
+  // administrador vê desligado com a dica.
+  assert.match(acoes, /<button\s+v-if="abaEhVenda"\s+type="button"\s+class="btn btn-sm h-7 py-0"\s+:disabled="!isAdmin"\s+:title="isAdmin \? undefined : 'Só administrador'"\s+data-acao="incluir"\s+@click="abrirCadastro\(\)"\s*>\s*<Plus class="size-4 mr-1" \/> Incluir\s*<\/button>/)
+  // M-579: à direita, a peça (Selecionar todos | lixeira | contador), terminando na borda direita
+  // da tabela (48rem), com o conteúdo da tela na janela; o fim da lixeira embaixo da barra.
+  assert.match(tpl, /<\/PopoverRoot>\s*(<!--[\s\S]*?-->\s*)?<SelecaoLoteBarra v-if="abaEhVenda" :selecao="selecaoVenda" class="mr-\[max\(0px,calc\(100%_-_48rem\)\)\]">\s*<template #janela="\{ itens, detalhes \}">\s*<CategoriaVendaExcluirJanela v-model="destinoLote" :itens="itens" :detalhes="detalhes" \/>\s*<\/template>\s*<\/SelecaoLoteBarra>/)
+  assert.match(tpl, /<SelecaoLoteResultado v-if="abaEhVenda" :selecao="selecaoVenda" class="max-w-3xl" \/>/)
+  assert.ok(tpl.indexOf('<SelecaoLoteResultado') < tpl.indexOf('<table'), 'o resultado acima da tabela')
+  assert.match(script, /url: '\/api\/produto-cadastros\/categorias-venda\/excluir-varios',/)
+  assert.match(script, /corpo: \(\) => \(\{ destino_id: destinoLote\.value \|\| null \}\)/)
+  assert.match(script, /singular: 'categoria',\s*plural: 'categorias',\s*genero: 'a',/)
+  assert.match(script, /pode: isAdmin,\s*dica: 'Só administrador',/)
+  assert.match(script, /limparAo: \[subAba, filtrosDesmarcados\],/)
+  assert.doesNotMatch(script, /extras:/, 'sem botões extras')
   // M-148: Nome | Ações; na Categoria de venda, Centro de custo | Nome | Ações. Sem Tabela nem Tipo.
   // M-208: a Estrutura entre Nome e Ações, só na Produtos composição.
   // M-323: "Obedece a margem mínima" entre Nome e Ações, só na Categoria de venda (abaComMargem).
   // M-361: "Cidade" entre Nome e Ações, só na Tag de envio (abaComCidade).
+  // M-579: na Categoria de venda, a caixinha de seleção na frente (cabeçalho vazio) e sem Ações.
   const ths = [...tpl.matchAll(/<th\b[^>]*>([^<]*)<\/th>/g)]
-  assert.deepEqual(ths.map((m) => m[1]), ['Centro de custo', 'Nome', 'Cidade', 'Obedece a margem mínima', 'Estrutura', 'Ações'])
-  assert.match(ths[0][0], /<th v-if="abaComCentro"/, 'Centro de custo só na Categoria de venda, na Produtos categoria (M-203), na Produtos composição e na Produtos modelo (M-208)')
-  assert.match(ths[2][0], /<th v-if="abaComCidade" class="h-6 px-1 py-0 align-middle whitespace-nowrap">/, 'M-361: Cidade no centro, sem largura própria')
-  assert.match(ths[3][0], /<th v-if="abaComMargem" class="h-6 px-1 py-0 align-middle whitespace-nowrap w-\[190px\]"/, 'M-323: 190px, numa linha só')
-  assert.match(ths[4][0], /<th v-if="abaComEstrutura"/, 'Estrutura só na Produtos composição (M-208)')
+  assert.deepEqual(ths.map((m) => m[1]), ['', 'Centro de custo', 'Nome', 'Cidade', 'Obedece a margem mínima', 'Estrutura', 'Ações'])
+  assert.match(ths[0][0], /^<th v-if="abaEhVenda" class="h-6 px-2 py-0 align-middle whitespace-nowrap w-8" aria-label="Seleção"><\/th>$/, 'M-579: a seleção, só na Categoria de venda')
+  assert.match(ths[1][0], /<th\s+v-if="abaComCentro"/, 'Centro de custo só na Categoria de venda, na Produtos categoria (M-203), na Produtos composição e na Produtos modelo (M-208)')
+  assert.match(ths[3][0], /<th v-if="abaComCidade" class="h-6 px-1 py-0 align-middle whitespace-nowrap">/, 'M-361: Cidade no centro, sem largura própria')
+  assert.match(ths[4][0], /<th v-if="abaComMargem" class="h-6 px-1 py-0 align-middle whitespace-nowrap w-\[190px\]"/, 'M-323: 190px, numa linha só')
+  assert.match(ths[5][0], /<th v-if="abaComEstrutura"/, 'Estrutura só na Produtos composição (M-208)')
+  assert.match(ths[6][0], /<th v-if="!abaEhVenda"/, 'M-579: Ações fora da Categoria de venda')
   // M-241 (02/12/2026): cabeçalho da .tabela-padrao (globals.css: 11px/700 na cor do tema, no
   // centro e a 1ª coluna à esquerda); no <th> só a altura de 24px, o recuo e a largura de antes,
   // sem fundo, letra, borda nem alinhamento próprios.
   assert.match(tpl, /<thead class="sticky top-0 z-10">/, 'thead sem fundo próprio')
   for (const m of ths) {
     assert.match(m[0], /class="h-6 (px-[12] )?py-0 align-middle whitespace-nowrap\b/, `th 24px: ${m[1]}`)
-    assert.doesNotMatch(m[0], /\bborder\b|border-[blr]\b|bg-muted|bg-background|py-2|text-\[11px\]|font-semibold|text-left|text-center/, `th sem borda, fundo, letra nem alinhamento: ${m[1]}`)
+    // M-579: o Centro de custo deixa de ser a 1ª coluna na Categoria de venda e segue à esquerda.
+    const semExcecao = m[0].replace(` :class="{ 'text-left': abaEhVenda }"`, '')
+    assert.doesNotMatch(semExcecao, /\bborder\b|border-[blr]\b|bg-muted|bg-background|py-2|text-\[11px\]|font-semibold|text-left|text-center/, `th sem borda, fundo, letra nem alinhamento: ${m[1]}`)
   }
-  assert.match(ths[0][0], /class="h-6 px-2 py-0 align-middle whitespace-nowrap w-48"/, 'Centro de custo: 1ª coluna, recuo de 8px (largura de antes)')
-  assert.match(ths[1][0], /:class="abaComCentro \? 'px-1' : 'px-2'"/, 'Nome: sem Centro de custo, é a 1ª coluna (px-2)')
-  assert.match(ths[4][0], /class="h-6 px-1 py-0 align-middle whitespace-nowrap"/, 'Estrutura')
-  assert.match(ths[5][0], /class="h-6 px-1 py-0 align-middle whitespace-nowrap w-20"/, 'Ações (largura de antes)')
+  assert.match(ths[1][0], /class="h-6 px-2 py-0 align-middle whitespace-nowrap w-48"\s+:class="\{ 'text-left': abaEhVenda \}"/, 'Centro de custo: 1ª coluna, recuo de 8px (largura de antes); M-579: à esquerda depois da seleção')
+  assert.match(ths[2][0], /:class="abaComCentro \? 'px-1' : 'px-2'"/, 'Nome: sem Centro de custo, é a 1ª coluna (px-2)')
+  assert.match(ths[5][0], /class="h-6 px-1 py-0 align-middle whitespace-nowrap"/, 'Estrutura')
+  assert.match(ths[6][0], /class="h-6 px-1 py-0 align-middle whitespace-nowrap w-20"/, 'Ações (largura de antes)')
   // A moldura: uma só, por fora (0,75px, raio 4px); a largura não muda (max-w-3xl). M-413: rola por
   // dentro (cabeçalho parado) só a partir de 1024px, até 100vh − 290px e nunca menos de 240px.
   assert.match(tpl, /<div class="rounded border-\[0\.75px\] overflow-x-auto lg:overflow-auto lg:max-h-\[max\(240px,calc\(100vh-290px\)\)\] max-w-3xl">\s*<table class="tabela-padrao w-full text-sm border-collapse">/)
   assert.doesNotMatch(tpl, /100vh-220px/, 'saiu a altura de antes')
   assert.doesNotMatch(tpl, /rounded-lg overflow-auto/, 'saiu o rounded-lg')
   // M-106: as linhas da tela são as que passam nos filtros do Layout.
-  const linha = tpl.slice(tpl.indexOf('<tr v-for="c in cadastrosVisiveis"'), tpl.indexOf('</tr>', tpl.indexOf('<tr v-for="c in cadastrosVisiveis"')))
+  const iTr = tpl.search(/<tr\s+v-for="c in cadastrosVisiveis"/)
+  const linha = iTr < 0 ? '' : tpl.slice(iTr, tpl.indexOf('</tr>', iTr))
   assert.ok(linha.length > 0, 'linhas vêm de cadastrosVisiveis')
   {
     const iLayout = acoes.indexOf('data-acao="layout"')
@@ -238,18 +267,24 @@ const script = descriptor.scriptSetup.content
   assert.doesNotMatch(tpl, /colspan="\d+"/, 'o número de colunas vem da sub-aba')
   // M-209: linhas de 34px; células sem borda (sem linha vertical). M-241: o traço horizontal e o
   // hover são os da .tabela-padrao (saíram o border-t e o hover próprio).
-  assert.match(linha, /<tr v-for="c in cadastrosVisiveis" :key="c\.id" class="h-\[34px\]"/, 'linhas de 34px')
+  // M-579: clicar na linha abre o lápis (Categoria de venda, administrador; Enter na linha também).
+  assert.match(linha, /<tr\s+v-for="c in cadastrosVisiveis"\s+:key="c\.id"\s+class="h-\[34px\]"\s+:class="\{ 'cursor-pointer': linhaEdita \}"\s+:data-cadastro="c\.nome"\s+:tabindex="linhaEdita \? 0 : undefined"\s+@click="clicarLinha\(c\)"\s+@keydown\.enter\.self="clicarLinha\(c\)"\s*>/, 'linhas de 34px')
+  assert.match(script, /const linhaEdita = computed\(\(\) => abaEhVenda\.value && isAdmin\.value\)/)
   const tds = [...linha.matchAll(/<td\b[^>]*>/g)].map((m) => m[0])
-  assert.equal(tds.length, 6, 'Centro de custo | Nome | Cidade | Obedece a margem mínima | Estrutura | Ações')
+  assert.equal(tds.length, 7, 'Seleção | Centro de custo | Nome | Cidade | Obedece a margem mínima | Estrutura | Ações')
   for (const td of tds) assert.doesNotMatch(td, /\bborder\b|border-border/, `célula sem borda: ${td}`)
-  assert.match(tds[0], /class="px-2 py-1"/, 'Centro de custo: 1ª coluna, recuo de 8px')
-  assert.match(tds[1], /class="py-1"\s+:class="\[abaComCentro \? 'px-1' : 'px-2', \{ 'text-muted-foreground': c\.ativa === false \}\]"/, 'Nome: a letra e o alinhamento da classe comum; inativa segue cinza')
-  assert.doesNotMatch(linha, /font-medium|text-xs|font-mono|text-center|text-left/, 'células 12px/400 na letra do sistema, alinhamento da classe comum')
-  assert.match(tds[2], /<td v-if="abaComCidade" class="px-1 py-1" data-coluna="cidade">/, 'M-361: Cidade no centro')
+  // M-579: a caixinha da peça no centro, sem abrir o lápis (@click.stop).
+  assert.equal(tds[0], '<td v-if="abaEhVenda" class="px-2 py-1 text-center" data-coluna="selecao" @click.stop>')
+  assert.match(linha, /data-coluna="selecao" @click\.stop>\s*<SelecaoLoteCaixa :selecao="selecaoVenda" :item="c" \/>\s*<\/td>/)
+  assert.match(tds[1], /class="px-2 py-1" :class="\{ 'text-left': abaEhVenda \}"/, 'Centro de custo: 1ª coluna, recuo de 8px (M-579: à esquerda depois da seleção)')
+  assert.match(tds[2], /class="py-1"\s+:class="\[abaComCentro \? 'px-1' : 'px-2', \{ 'text-muted-foreground': c\.ativa === false \}\]"/, 'Nome: a letra e o alinhamento da classe comum; inativa segue cinza')
+  const semExcecoes = linha.replace('class="px-2 py-1 text-center" data-coluna="selecao"', '').replace(`:class="{ 'text-left': abaEhVenda }" data-coluna="centro"`, '')
+  assert.doesNotMatch(semExcecoes, /font-medium|text-xs|font-mono|text-center|text-left/, 'células 12px/400 na letra do sistema, alinhamento da classe comum')
+  assert.match(tds[3], /<td v-if="abaComCidade" class="px-1 py-1" data-coluna="cidade">/, 'M-361: Cidade no centro')
   assert.match(linha, /<td v-if="abaComCidade" class="px-1 py-1" data-coluna="cidade">\{\{ c\.cidade \|\| '—' \}\}<\/td>/, 'M-361: vazia, "—"')
-  assert.match(tds[3], /<td v-if="abaComMargem" class="px-1 py-1" data-coluna="margem-minima">/, 'M-323: Obedece a margem mínima')
-  assert.match(tds[4], /class="px-1 py-1"/, 'Estrutura')
-  assert.match(tds[5], /class="px-1 py-1"/, 'Ações')
+  assert.match(tds[4], /<td v-if="abaComMargem" class="px-1 py-1" data-coluna="margem-minima" @click\.stop>/, 'M-323: Obedece a margem mínima (M-579: não abre o lápis)')
+  assert.match(tds[5], /class="px-1 py-1"/, 'Estrutura')
+  assert.match(tds[6], /<td v-if="!abaEhVenda" class="px-1 py-1" data-coluna="acoes">/, 'Ações (M-579: fora da Categoria de venda)')
   // M-323: a caixinha de 16px na cor do tema, pelo valor (nunca pelo nome); "—" sem valor; travada
   // para quem não é administrador e enquanto grava; sem dica (title).
   {
@@ -265,8 +300,13 @@ const script = descriptor.scriptSetup.content
   assert.doesNotMatch(linha, /c\.tabela|c\.tipo_nome|podeMexer|so-ver/, 'sem Tabela, Tipo e o "—" do Tipo de conta')
   assert.match(linha, /<div v-if="isAdmin"[\s\S]*<Pencil[\s\S]*<Trash2/, 'lápis e lixeira, só admin')
   assert.match(linha, /\{ 'text-muted-foreground': c\.ativa === false \}\]"[\s\S]*v-if="c\.ativa === false"[\s\S]*>inativa<\/span>/)
-  const ordemCols = ["{{ c.centro_custo || '—' }}", '{{ c.nome }}', 'data-coluna="cidade"', 'data-coluna="margem-minima"', "{{ c.estrutura || '—' }}", '<Pencil'].map((t) => linha.indexOf(t))
-  assert.ok(ordemCols.every((i, k) => i > 0 && (k === 0 || i > ordemCols[k - 1])), 'Centro de custo | Nome | Cidade | Obedece a margem mínima | Estrutura | Ações')
+  const ordemCols = ['data-coluna="selecao"', "{{ c.centro_custo || '—' }}", '{{ c.nome }}', 'data-coluna="cidade"', 'data-coluna="margem-minima"', "{{ c.estrutura || '—' }}", '<Pencil'].map((t) => linha.indexOf(t))
+  assert.ok(ordemCols.every((i, k) => i > 0 && (k === 0 || i > ordemCols[k - 1])), 'Seleção | Centro de custo | Nome | Cidade | Obedece a margem mínima | Estrutura | Ações')
+  // M-579: a lixeira de antes (janela "excluir") ficou para as outras sub-abas; sem os textos da
+  // Categoria de venda (M-90/M-91), que passaram para a janela da peça.
+  assert.doesNotMatch(tpl, /precisaDestino|escolherDestino|textosDoMeio|Transferir e excluir|data-aviso="do-meio"/)
+  assert.match(script, /function rotaDe\(c: Cadastro\): string \{\s*return `\/api\/produto-cadastros\/\$\{c\.id\}`\s*\}/, 'a lixeira de um item não vai mais à rota da Categoria de venda')
+  assert.match(script, /await api\(`\$\{rotaDe\(excluindo\.value\)\}\?confirmar=true`, \{ method: 'DELETE' \}\)/, 'a lixeira das outras sub-abas como antes')
   // M-361: a janela — o campo Cidade embaixo do Nome, só na Tag de envio, com a mesma letra e
   // altura do Nome, opcional (sem asterisco), até 60 letras.
   {
@@ -325,9 +365,13 @@ const script = descriptor.scriptSetup.content
 
 // ---------------------------------------------------------------- script setup com api falso
 const pageScript = script.replace(/^import[\s\S]*?from\s+'[^']+'\s*$/gm, '')
+// M-579: a peça da M-550 de verdade (a seleção e a rota de lote).
+const lote = {}
+new Function('exports', 'require', transpile(fs.readFileSync(path.join(__dirname, '../composables/useSelecaoLote.ts'), 'utf8')))(lote, require)
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
 const factory = new AsyncFunction(
   'ref', 'computed', 'definePageMeta', 'useApi', 'useAuthStore', 'useRoute', 'TABS_CADASTROS', 'TABS_CADASTROS_GRUPO', 'isoToday',
+  'useSelecaoLote', 'rotaDeLote',
   transpile(pageScript, ts.ModuleKind.ESNext) + `\nreturn {
     tipos, cadastros, error, load, isAdmin, linhasExcel, baixarExcel,
     subAba, abaEhVenda, abaComCentro, linhasDaAba, colunas, cadEhCategoria, centrosDaCategoria,
@@ -335,8 +379,7 @@ const factory = new AsyncFunction(
     cadAberto, cadTipo, cadNome, cadErro, cadAviso, abrirCadastro, salvarCadastro,
     excluindo, excluirUso, excluirErro, pedirExclusao, confirmarExclusao,
     centros, cadCentro, cadEhVenda, tiposDoMenu, tiposDaJanela, centrosDoMenu, cadEditando,
-    excluirDestino, escolherDestino, precisaDestino, textoTransferencia, textoPrecos, textoTelaProdutos,
-    doMeio, textosDoMeio,
+    selecaoVenda, destinoLote, atualizar, linhaEdita, clicarLinha,
     FILTROS_LAYOUT, opcoesFiltro, marcado, alternarFiltro, marcarFiltro, filtroLigado, cadastrosVisiveis,
     margemNoServidor, abaComMargem, margemSalvando, margemTravada, alternarMargem,
     cadMargem, cadMargemInicial, cadComMargem, fecharCadastro,
@@ -411,7 +454,7 @@ async function pagina({ role = 'admin', aba = 'produtos-categoria', respostas = 
   }
   const p = await factory(
     Vue.ref, Vue.computed, () => {}, () => ({ api }), () => ({ user: { role } }), () => ({ params: { aba } }),
-    [], nav.TABS_CADASTROS_GRUPO, () => '2026-11-28',
+    [], nav.TABS_CADASTROS_GRUPO, () => '2026-11-28', lote.useSelecaoLote, lote.rotaDeLote,
   )
   return { p, calls }
 }
@@ -431,21 +474,27 @@ const paginaSfc = (() => {
     if (nome === 'reka-ui') return reka
     if (nome === '~/lib/navGroups') return nav
     if (nome === '~/lib/date') return { isoToday: () => '2026-12-01' }
+    if (nome === '~/composables/useSelecaoLote') return lote // M-579
     throw new Error(`import inesperado: ${nome}`)
   }
   const tmod = { exports: {} }
   new Function('require', 'module', 'exports', transpile(tp.code))(requerer, tmod, tmod.exports)
-  // M-413: o CadastrosTopo DE VERDADE (não uma caixa vazia): o título, as fileiras e a barra.
-  const topo = (() => {
-    const arq = path.join(__dirname, '../components/CadastrosTopo.vue')
+  const componente = (nome) => {
+    const arq = path.join(__dirname, `../components/${nome}.vue`)
     const { descriptor: d, errors: e } = parse(fs.readFileSync(arq, 'utf8'), { filename: arq })
     assert.deepEqual(e, [])
-    const s = compileScript(d, { id: 'cad-topo', inlineTemplate: true })
+    const s = compileScript(d, { id: nome, inlineTemplate: true })
     const m = { exports: {} }
     new Function('require', 'module', 'exports', transpile(s.content))(requerer, m, m.exports)
     return m.exports.default
-  })()
-  return { codigo: transpile(sc.content), requerer, render: tmod.exports.render, vazio, topo }
+  }
+  // M-413: o CadastrosTopo DE VERDADE (não uma caixa vazia): o título, as fileiras e a barra.
+  const topo = componente('CadastrosTopo')
+  // M-579: a peça da M-550 e a janela da Categoria de venda, de verdade.
+  const pecas = Object.fromEntries(
+    ['SelecaoLoteBarra', 'SelecaoLoteCaixa', 'SelecaoLoteResultado', 'CategoriaVendaExcluirJanela'].map((n) => [n, componente(n)]),
+  )
+  return { codigo: transpile(sc.content), requerer, render: tmod.exports.render, vazio, topo, pecas }
 })()
 
 async function paginaHtml({ aba, role = 'admin', extra = [], comCidade = false } = {}) {
@@ -468,6 +517,7 @@ async function paginaHtml({ aba, role = 'admin', extra = [], comCidade = false }
   const a = Vue.createSSRApp({ render: () => Vue.h(Vue.Suspense, null, { default: () => Vue.h(comp) }) })
   a.config.warnHandler = () => {}
   a.component('CadastrosTopo', paginaSfc.topo)
+  for (const [n, c] of Object.entries(paginaSfc.pecas)) a.component(n, c)
   for (const n of ['RouteTabs', 'CadastrosSubAbas', 'PageHeader', 'Button']) a.component(n, paginaSfc.vazio(n))
   return (await renderToString(a)).replace(/<!--[\s\S]*?-->/g, '')
 }
@@ -780,187 +830,132 @@ async function paginaHtml({ aba, role = 'admin', extra = [], comCidade = false }
     p.abrirCadastro()
     assert.deepEqual(p.tiposDaJanela.value.map((t) => t.id), ['t1', 'tcomp', 'tcond', 'tcor', 'tmod', 't2'], 'Novo cadastro: os seis')
   }
-  // M-75: lixeira de Categoria de venda — uso pela rota dela; bloqueada (ex.: em uso sem destino
-  // possível) não tem Excluir; livre, exclui sem confirmar=true
+  // M-579: a Categoria de venda sem a lixeira de um item (M-75/M-90/M-91): a seleção e o lote da
+  // peça da M-550. As regras da exclusão de hoje ficam no servidor (a rota de lote chama a mesma
+  // exclusão; tests/test_categorias_venda_lote_m579.py); a janela e os cliques de verdade em
+  // tests/cadastro-categoria-venda-lote-m579.cjs.
   {
-    const doMeio = '“Apple” (Celular) está em uso: 1 produto da Tabela de Preços, e não há outra categoria de venda ativa em Celular para recebê-los.'
-    const { p, calls } = await pagina({
-      aba: 'categoria-venda',
-      respostas: {
-        'GET /api/produto-cadastros/categorias-venda/s1/uso': { regra: 'categoria_venda', produtos: 0, bloqueia: true, mensagem: doMeio, precisa_destino: false, destinos: [], avisos: [] },
-        'GET /api/produto-cadastros/categorias-venda/s2/uso': { regra: 'categoria_venda', produtos: 0, bloqueia: false, mensagem: null, precisa_destino: false, destinos: [], avisos: [] },
+    const ROTA = '/api/produto-cadastros/categorias-venda/excluir-varios'
+    const posts = (calls) => calls.filter((c) => c.method === 'POST' && c.url === ROTA)
+    const leituras = (calls) => calls.filter((c) => c.url === '/api/produto-cadastros').length
+    const DETALHES = {
+      s1: { texto: 'sem uso', centro_custo: 'Celular', centro_id: 'r-cel', em_uso: false, produtos: 0, contas: 0, avisos: [], sobem: ['Diversos'], contas_centro: 40, destinos: [] },
+      s4: {
+        texto: '11 produtos', centro_custo: 'Celular', centro_id: 'r-cel', em_uso: true, produtos: 11, contas: 0,
+        mensagem: '“Diversos” (Celular) está em uso: 11 produtos da Tabela de Preços.', avisos: [], sobem: [], contas_centro: 40,
+        destinos: [{ id: 's1', nome: 'Apple' }, { id: 'd3', nome: 'Regular' }],
       },
-    })
-    await p.pedirExclusao(linhaDe('s1'))
-    assert.equal(p.excluirUso.value.bloqueia, true)
-    assert.equal(p.excluirUso.value.mensagem, doMeio)
-    assert.equal(p.precisaDestino.value, false, 'bloqueada não pede destino')
-    await p.pedirExclusao(linhaDe('s2'))
-    await p.confirmarExclusao()
-    assert.deepEqual(
-      calls.filter((c) => c.method === 'DELETE').map((c) => c.url),
-      ['/api/produto-cadastros/categorias-venda/s2'],
+    }
+    const respostaLote = (opts) => Promise.resolve(
+      opts.body.so_conferir
+        ? { detalhes: Object.fromEntries(opts.body.ids.map((id) => [id, DETALHES[id]])), recusados: [] }
+        : { excluidos: ['s1'], recusados: [{ id: 's4', nome: 'Celular › Diversos', motivo: 'em uso: 11 produtos' }], notas: [] },
     )
-  }
-  // M-90: Categoria de venda sem uso na tabela dela — confirmação simples com os avisos do
-  // servidor (nome reservado; produtos da tela Produtos sem segmento); DELETE sem destino
-  {
-    const avisos = [
-      '“Apple” é um nome reservado: depois de excluída, não dá para criar de novo pela tela.',
-      '264 produtos da tela Produtos ficam sem segmento.',
-    ]
-    const { p, calls } = await pagina({
-      aba: 'categoria-venda',
-      respostas: {
-        'GET /api/produto-cadastros/categorias-venda/s1/uso': {
-          regra: 'categoria_venda', produtos: 0, bloqueia: false, mensagem: null, contas: 0,
-          produtos_tela_produtos: 264, precisa_destino: false, destinos: [], centro_custo: 'Celular', avisos,
-        },
-      },
-    })
-    await p.pedirExclusao(linhaDe('s1'))
-    assert.equal(p.precisaDestino.value, false)
-    assert.deepEqual(p.excluirUso.value.avisos, avisos)
-    await p.confirmarExclusao()
-    assert.deepEqual(
-      calls.filter((c) => c.method === 'DELETE').map((c) => c.url),
-      ['/api/produto-cadastros/categorias-venda/s1'],
-    )
-    assert.match(tpl, /v-for="a in excluirUso\?\.avisos \?\? \[\]"[\s\S]{0,120}data-aviso="aviso"/)
-  }
-  // M-90: Categoria de venda em uso na tabela dela — pede o destino, mostra o que vai acontecer
-  // e manda ?destino_id=; sem destino, nada vai ao servidor
-  {
-    const emUso = '“Apple” (Celular) está em uso: 12 produtos da Tabela de Preços e 40 contas. Escolha para qual categoria de venda eles vão antes de excluir.'
-    const { p, calls } = await pagina({
-      aba: 'categoria-venda',
-      respostas: {
-        'GET /api/produto-cadastros/categorias-venda/s1/uso': {
-          regra: 'categoria_venda', produtos: 12, bloqueia: false, mensagem: emUso, contas: 40,
-          produtos_tela_produtos: 264, precisa_destino: true, centro_custo: 'Celular', avisos: [],
-          destinos: [{ id: 'd1', nome: 'Acessórios' }, { id: 'd2', nome: 'Robusto' }],
-        },
-      },
-    })
-    await p.pedirExclusao(linhaDe('s1'))
-    assert.equal(p.precisaDestino.value, true)
-    assert.equal(p.excluirUso.value.mensagem, emUso)
-    assert.equal(p.textoTransferencia.value, null, 'sem destino, sem texto')
-    await p.confirmarExclusao()
-    assert.ok(!calls.some((c) => c.method === 'DELETE'), 'sem destino nada é excluído')
-    // escolha única
-    p.escolherDestino('d1')
-    p.escolherDestino('d2')
-    assert.equal(p.excluirDestino.value, 'd2')
-    p.escolherDestino('d2')
-    assert.equal(p.excluirDestino.value, null, 'clicar na marcada desmarca')
-    p.escolherDestino('d1')
-    assert.equal(
-      p.textoTransferencia.value,
-      'Os 12 produtos e as 40 contas passam para “Acessórios” (Celular) e a categoria “Apple” é excluída. Não dá para desfazer.',
-    )
-    assert.equal(p.textoPrecos.value, 'Os preços desses produtos passam a usar a margem e o frete de “Acessórios”.')
-    assert.equal(p.textoTelaProdutos.value, '264 produtos da tela Produtos vão junto para “Acessórios”.')
-    await p.confirmarExclusao()
-    assert.deepEqual(
-      calls.filter((c) => c.method === 'DELETE').map((c) => c.url),
-      ['/api/produto-cadastros/categorias-venda/s1?destino_id=d1'],
-    )
-    assert.equal(p.excluindo.value, null, 'a janela fecha')
-    assert.equal(p.excluirDestino.value, null)
-    // o desenho: quadro vermelho, "Transferir para" com caixinhas e o botão apagado até escolher
-    assert.match(tpl, /v-else-if="precisaDestino"[\s\S]{0,250}data-aviso="em-uso"/)
-    assert.match(tpl, /data-campo="transferir-para"[\s\S]{0,150}Transferir para[\s\S]{0,700}type="checkbox" :checked="excluirDestino === d\.id" @change="escolherDestino\(d\.id\)"/)
-    assert.match(tpl, /:disabled="excluirCarregando \|\| \(precisaDestino && !excluirDestino\)"/)
-    assert.match(tpl, /\{\{ precisaDestino \? 'Transferir e excluir' : 'Excluir' \}\}/)
-  }
-  // M-90: só uma conta, sem produto da Tabela de Preços — singular e sem o texto dos preços
-  {
-    const { p } = await pagina({
-      aba: 'categoria-venda',
-      respostas: {
-        'GET /api/produto-cadastros/categorias-venda/s1/uso': {
-          regra: 'categoria_venda', produtos: 0, bloqueia: false, mensagem: 'x', contas: 1,
-          produtos_tela_produtos: 0, precisa_destino: true, centro_custo: 'Celular', avisos: [],
-          destinos: [{ id: 'd1', nome: 'Acessórios' }],
-        },
-      },
-    })
-    await p.pedirExclusao(linhaDe('s1'))
-    p.escolherDestino('d1')
-    assert.equal(
-      p.textoTransferencia.value,
-      'A conta passa para “Acessórios” (Celular) e a categoria “Apple” é excluída. Não dá para desfazer.',
-    )
-    assert.equal(p.textoPrecos.value, null)
-    assert.equal(p.textoTelaProdutos.value, null)
-    assert.equal(p.doMeio.value, false, 'a última: sem a lista da M-91')
-    assert.deepEqual(p.textosDoMeio.value, [])
-  }
-  // M-91: Categoria de venda do meio, em uso — "Diversos" (Celular) com destino "Regular": a lista
-  // abaixo de "Transferir para" (transferência com os preços, colunas que andam, margem/frete
-  // apagados, "Não dá para desfazer."), sem os textos da M-90; DELETE com ?destino_id=
-  {
-    const { p, calls } = await pagina({
-      aba: 'categoria-venda',
-      respostas: {
-        'GET /api/produto-cadastros/categorias-venda/s4/uso': {
-          regra: 'categoria_venda', produtos: 11, bloqueia: false, mensagem: 'x', contas: 0,
-          produtos_tela_produtos: 0, precisa_destino: true, centro_custo: 'Celular', avisos: [],
-          destinos: [{ id: 'd1', nome: 'Acessórios' }, { id: 'd3', nome: 'Regular' }, { id: 'd4', nome: 'Robusto' }],
-          sobem: ['Regular', 'Robusto'], contas_centro: 40,
-        },
-      },
-    })
-    await p.pedirExclusao(linhaDe('s4'))
-    assert.equal(p.doMeio.value, true)
-    // Antes de escolher o destino: só as colunas e o apagar.
-    assert.deepEqual(p.textosDoMeio.value, [
-      'Na aba Contas, as colunas “Regular” e “Robusto” andam uma posição, levando a margem e o frete de cada conta.',
-      'A margem e o frete de “Diversos” nas 40 contas são apagados.',
-      'Não dá para desfazer.',
-    ])
-    p.escolherDestino('d3')
-    assert.deepEqual(p.textosDoMeio.value, [
-      'Os 11 produtos passam para “Regular” e os preços deles passam a usar a margem e o frete de “Regular”.',
-      'Na aba Contas, as colunas “Regular” e “Robusto” andam uma posição, levando a margem e o frete de cada conta.',
-      'A margem e o frete de “Diversos” nas 40 contas são apagados.',
-      'Não dá para desfazer.',
-    ])
-    await p.confirmarExclusao()
-    assert.deepEqual(
-      calls.filter((c) => c.method === 'DELETE').map((c) => c.url),
-      ['/api/produto-cadastros/categorias-venda/s4?destino_id=d3'],
-    )
-    // o desenho: a lista fica abaixo de "Transferir para" e os textos da M-90 somem no "do meio"
-    assert.match(tpl, /v-if="textoTransferencia && !doMeio"/)
-    assert.ok(tpl.indexOf('data-campo="transferir-para"') < tpl.indexOf('data-aviso="do-meio"'))
-    assert.match(tpl, /v-if="textosDoMeio\.length"[\s\S]{0,120}data-aviso="do-meio"[\s\S]{0,80}v-for="t in textosDoMeio"/)
-  }
-  // M-91: do meio, sem uso — só uma coluna anda, uma conta; botão "Excluir" e DELETE simples
-  {
-    const { p, calls } = await pagina({
-      aba: 'categoria-venda',
-      respostas: {
-        'GET /api/produto-cadastros/categorias-venda/s1/uso': {
-          regra: 'categoria_venda', produtos: 0, bloqueia: false, mensagem: null, contas: 0,
-          produtos_tela_produtos: 0, precisa_destino: false, destinos: [], centro_custo: 'Eletro',
-          avisos: [], sobem: ['3'], contas_centro: 1,
-        },
-      },
-    })
-    await p.pedirExclusao({ ...linhaDe('s1'), nome: '2' })
-    assert.equal(p.precisaDestino.value, false)
-    assert.deepEqual(p.textosDoMeio.value, [
-      'Na aba Contas, a coluna “3” anda uma posição, levando a margem e o frete de cada conta.',
-      'A margem e o frete de “2” na conta são apagados.',
-      'Não dá para desfazer.',
-    ])
-    await p.confirmarExclusao()
-    assert.deepEqual(
-      calls.filter((c) => c.method === 'DELETE').map((c) => c.url),
-      ['/api/produto-cadastros/categorias-venda/s1'],
-    )
+    // (a) o contador da peça com as linhas da tela; nas outras sub-abas, a peça fica sem linhas.
+    {
+      const { p } = await pagina({ aba: 'categoria-venda' })
+      const s = p.selecaoVenda
+      assert.equal(s.contador, '4 categorias · 0 selecionadas')
+      assert.equal(s.podeMarcar, true)
+      assert.equal(s.excluir.dica, 'Só administrador')
+      assert.deepEqual(s.extras, [], 'sem botões extras')
+      s.alternarTodos()
+      assert.equal(s.contador, '4 categorias · 4 selecionadas', 'Selecionar todos: as linhas da tela')
+      s.limpar()
+      assert.equal(s.contador, '4 categorias · 0 selecionadas', 'o × limpa')
+      for (const [rota, , chave] of SUBABAS) {
+        if (chave === 'categoria_venda') continue
+        const { p: o } = await pagina({ aba: rota })
+        assert.equal(o.selecaoVenda.itens.length, 0, `${rota}: a peça não pega linha de outra sub-aba`)
+        assert.equal(o.linhaEdita.value, false, `${rota}: o lápis de antes`)
+      }
+    }
+    // (b)+(c)+(d) duas marcadas: a janela pede o "só conferir" (o destino zerado: "Não
+    // transferir"); com o destino escolhido, o lote vai com os ids, o que a janela mostrou e o
+    // destino; a recusada segue marcada, a que saiu sai da seleção e a tabela é relida.
+    {
+      const { p, calls } = await pagina({ aba: 'categoria-venda', respostas: { [`POST ${ROTA}`]: respostaLote } })
+      const s = p.selecaoVenda
+      const linha = (id) => p.cadastrosVisiveis.value.find((c) => c.id === id)
+      s.alternar(linha('s1'))
+      s.alternar(linha('s4'))
+      assert.equal(s.contador, '4 categorias · 2 selecionadas')
+      p.destinoLote.value = 'velho'
+      await s.abrir(s.excluir)
+      assert.equal(p.destinoLote.value, '', 'cada janela começa em "Não transferir"')
+      assert.deepEqual(posts(calls).map((c) => c.body), [{ destino_id: null, ids: ['s1', 's4'], so_conferir: true }])
+      assert.equal(s.titulo, 'Excluir selecionadas')
+      assert.equal(s.detalheTexto(linha('s4')), '11 produtos')
+      assert.equal(s.nomeDe(linha('s4')), 'Celular › Diversos')
+      assert.equal(s.podeConfirmar, true, 'o Excluir liga quando o detalhe chega')
+      p.destinoLote.value = 'd3'
+      const antes = leituras(calls)
+      await s.confirmar()
+      assert.deepEqual(posts(calls).at(-1).body, {
+        destino_id: 'd3', ids: ['s1', 's4'], confirmados: ['s1', 's4'], vistos: { s1: 'sem uso', s4: '11 produtos' },
+      })
+      assert.equal(posts(calls).length, 2, 'um pedido só para o lote')
+      assert.ok(!calls.some((c) => c.method === 'DELETE'), 'nada pela rota de um item')
+      assert.deepEqual(s.selecionados.map((c) => c.id), ['s4'], 'a recusada segue marcada')
+      assert.equal(s.resultado.feitos.length, 1)
+      assert.deepEqual(s.resultado.recusados, [{ id: 's4', nome: 'Celular › Diversos', motivo: 'em uso: 11 produtos' }])
+      assert.equal(s.textoResultado, '1 excluída; 1 recusada:')
+      assert.equal(leituras(calls), antes + 1, 'relê a tabela depois')
+    }
+    // Layout e Atualizar limpam a seleção (a sub-aba também: limparAo).
+    {
+      const { p, calls } = await pagina({ aba: 'categoria-venda' })
+      const s = p.selecaoVenda
+      s.alternarTodos()
+      p.marcarFiltro('nome', false)
+      await Vue.nextTick()
+      assert.equal(s.selecionados.length, 0, 'o Layout limpa')
+      p.marcarFiltro('nome', true)
+      s.alternarTodos()
+      assert.equal(s.selecionados.length, 4)
+      const antes = leituras(calls)
+      await p.atualizar()
+      assert.equal(s.selecionados.length, 0, 'o Atualizar limpa')
+      assert.equal(leituras(calls), antes + 1, 'e relê')
+    }
+    // (f) clicar na linha abre a janela do lápis (administrador); (h) quem não é administrador:
+    // caixinhas, Selecionar todos e lixeira desligados com "Só administrador"; a linha não abre.
+    {
+      const { p } = await pagina({ aba: 'categoria-venda' })
+      assert.equal(p.linhaEdita.value, true)
+      p.clicarLinha(linhaDe('s4'))
+      assert.equal(p.cadAberto.value, true)
+      assert.equal(p.cadEditando.value.id, 's4')
+      assert.equal(p.cadEhVenda.value, true)
+      const { p: q, calls } = await pagina({ aba: 'categoria-venda', role: 'user' })
+      const s = q.selecaoVenda
+      assert.equal(q.linhaEdita.value, false)
+      q.clicarLinha(linhaDe('s4'))
+      assert.equal(q.cadAberto.value, false)
+      assert.equal(s.podeMarcar, false)
+      assert.equal(s.dicaMarcar, 'Só administrador')
+      s.alternarTodos()
+      s.alternar(linhaDe('s4'))
+      assert.equal(s.contador, '4 categorias · 0 selecionadas')
+      await s.abrir(s.excluir)
+      assert.equal(s.janelaAcao, null)
+      assert.ok(!calls.some((c) => c.method === 'POST'))
+    }
+    // Limite da peça: mais de 1.000 de uma vez recusa tudo sem chamar o servidor.
+    {
+      const muitas = Array.from({ length: 1001 }, (_, i) => venda(`x${i}`, `Teste ${i}`, 'Celular'))
+      const { p, calls } = await pagina({
+        aba: 'categoria-venda',
+        respostas: { 'GET /api/produto-cadastros': { tipos: TIPOS, cadastros: muitas, centros_custo: CENTROS } },
+      })
+      const s = p.selecaoVenda
+      s.alternarTodos()
+      assert.equal(s.contador, '1.001 categorias · 1.001 selecionadas')
+      await s.abrir(s.excluir)
+      assert.equal(s.acimaDoLimite, true)
+      assert.equal(s.podeConfirmar, false)
+      assert.ok(!calls.some((c) => c.method === 'POST'), 'nem o "só conferir" vai')
+    }
   }
   // M-106 + M-148: Layout ▾ — um filtro por coluna da sub-aba (múltipla escolha): Nome; na
   // Categoria de venda, Centro de custo e Nome
@@ -1330,7 +1325,32 @@ async function paginaHtml({ aba, role = 'admin', extra = [], comCidade = false }
         const barra = h.slice(h.indexOf('data-cadastros-barra'), h.indexOf('<table'))
         const ordem = ['data-acao="layout"', 'data-acao="excel"', 'data-acao="atualizar"'].map((t) => barra.indexOf(t))
         assert.ok(ordem.every((i, k) => i > 0 && (k === 0 || i > ordem[k - 1])), `${aba}: Layout | Excel | Atualizar`)
-        assert.equal(barra.includes('data-acao="novo-cadastro"'), role === 'admin', `${aba}: + Novo cadastro só do administrador`)
+        if (aba === 'categoria-venda') {
+          // M-579: "+ Incluir" branco no lugar do "+ Novo cadastro"; desligado com a dica para os outros.
+          assert.ok(!barra.includes('data-acao="novo-cadastro"'), `${aba}: sem + Novo cadastro`)
+          const incluir = /<button[^>]*data-acao="incluir"[^>]*>/.exec(barra)?.[0]
+          assert.ok(incluir && barra.indexOf('data-acao="incluir"') > barra.indexOf('data-acao="atualizar"'), `${aba}: + Incluir depois do Atualizar`)
+          assert.match(incluir, /class="btn btn-sm h-7 py-0"/)
+          assert.equal(/\sdisabled\b/.test(incluir), role !== 'admin', `${aba}: + Incluir (${role})`)
+          assert.equal(incluir.includes('title="Só administrador"'), role !== 'admin')
+          // À direita: Selecionar todos | lixeira (desligada sem seleção) | contador, depois do Incluir.
+          const iSel = barra.indexOf('data-selecao')
+          assert.ok(iSel > barra.indexOf('data-acao="incluir"'), 'a peça à direita')
+          const direita = barra.slice(iSel)
+          assert.ok(direita.indexOf('data-acao="selecionar-todos"') < direita.indexOf('data-acao="excluir-selecionados"'))
+          assert.ok(direita.indexOf('data-acao="excluir-selecionados"') < direita.indexOf('data-contador'))
+          assert.match(direita, /<button[^>]*disabled[^>]*data-acao="excluir-selecionados"/, 'lixeira desligada sem seleção')
+          assert.match(direita, /data-contador[^>]*>\s*4 categorias · 0 selecionadas/)
+          assert.doesNotMatch(direita, /data-acao="limpar-selecao"/, 'sem "×" sem seleção')
+          const todos = /<input[^>]*data-acao="selecionar-todos"[^>]*>/.exec(direita)[0]
+          assert.equal(/\sdisabled\b/.test(todos), role !== 'admin', `Selecionar todos (${role})`)
+          assert.equal(direita.includes('title="Só administrador"'), role !== 'admin', 'a dica para quem não é administrador')
+          assert.match(barra, /class="ml-auto flex items-center gap-2 mr-\[max\(0px,calc\(100%_-_48rem\)\)\]" data-selecao/, 'termina na borda direita da tabela')
+        } else {
+          assert.equal(barra.includes('data-acao="novo-cadastro"'), role === 'admin', `${aba}: + Novo cadastro só do administrador`)
+          assert.ok(!barra.includes('data-acao="incluir"') && !barra.includes('data-selecao'), `${aba}: como antes`)
+          assert.doesNotMatch(h, /data-coluna="selecao"/, `${aba}: sem a caixinha de seleção`)
+        }
         assert.ok(h.indexOf('data-cadastros-barra') < h.indexOf('<table'), 'a barra antes da tabela')
       }
     }
@@ -1385,17 +1405,26 @@ async function paginaHtml({ aba, role = 'admin', extra = [], comCidade = false }
       assert.ok(centro(l.tds[1].cls), `${aba}: Ações no centro`)
       if (role === 'user') assert.doesNotMatch(l.tds[1].html, /data-acao/, 'quem só vê: sem lápis e lixeira')
     }
-    // Categoria de venda: "Queima de estoque" inativa fica cinza, no centro, com a marca
+    // Categoria de venda: "Queima de estoque" inativa fica cinza, no centro, com a marca.
+    // M-579: a caixinha de seleção na 1ª coluna (no centro), o Centro de custo à esquerda e sem Ações.
+    const esquerdaDepoisDaSelecao = (cls) => cls.includes('px-2') && cls.includes('text-left') && !cls.includes('text-center')
     {
       const h = await paginaHtml({ aba: 'categoria-venda' })
       semBorda(h)
       const l = linhaHtml(h, 'Queima de estoque')
-      assert.ok(esquerda(l.tds[0].cls) && centro(l.tds[1].cls))
-      assert.ok(l.tds[1].cls.includes('text-muted-foreground'))
-      assert.match(l.tds[1].html, /data-marca="inativa">inativa<\/span>/)
-      // M-323: sem o campo em nenhuma linha, a tabela de antes.
-      assert.deepEqual(ths(h).map((x) => x.texto), ['Centro de custo', 'Nome', 'Ações'])
-      assert.doesNotMatch(tabela(h), /margem-minima/)
+      assert.ok(l.tds[0].cls.includes('text-center'), 'a caixinha no centro')
+      assert.match(l.tds[0].html, /<input type="checkbox" class="size-4 align-middle accent-primary cursor-pointer"[^>]*aria-label="Selecionar Mala › Queima de estoque"/)
+      assert.ok(esquerdaDepoisDaSelecao(l.tds[1].cls) && centro(l.tds[2].cls))
+      assert.ok(l.tds[2].cls.includes('text-muted-foreground'))
+      assert.match(l.tds[2].html, /data-marca="inativa">inativa<\/span>/)
+      assert.ok(l.tr.includes('cursor-pointer'), 'clicar na linha edita (administrador)')
+      // M-323: sem o campo em nenhuma linha, a tabela de antes (M-579: sem Ações).
+      assert.deepEqual(ths(h).map((x) => x.texto), ['', 'Centro de custo', 'Nome'])
+      assert.doesNotMatch(tabela(h), /margem-minima|data-coluna="acoes"|data-acao="editar"|data-acao="excluir"/)
+      const u = await paginaHtml({ aba: 'categoria-venda', role: 'user' })
+      const lu = linhaHtml(u, 'Queima de estoque')
+      assert.ok(!lu.tr.includes('cursor-pointer'), 'quem não é administrador: a linha não abre')
+      assert.match(lu.tds[0].html, /<input[^>]*disabled[^>]*>/, 'caixinha desligada')
     }
     // M-323: com o campo — Centro de custo | Nome | Obedece a margem mínima | Ações; a caixinha pelo
     // valor (inativa também), "—" sem valor; administrador destravada, os outros travada.
@@ -1412,13 +1441,13 @@ async function paginaHtml({ aba, role = 'admin', extra = [], comCidade = false }
         cab(h)
         semBorda(h)
         const t = ths(h)
-        assert.deepEqual(t.map((x) => x.texto), ['Centro de custo', 'Nome', 'Obedece a margem mínima', 'Ações'])
-        assert.ok(centro(t[2].cls) && t[2].cls.includes('w-[190px]') && t[2].cls.includes('whitespace-nowrap'), '190px, no centro, numa linha')
+        assert.deepEqual(t.map((x) => x.texto), ['', 'Centro de custo', 'Nome', 'Obedece a margem mínima'])
+        assert.ok(centro(t[3].cls) && t[3].cls.includes('w-[190px]') && t[3].cls.includes('whitespace-nowrap'), '190px, no centro, numa linha')
         for (const [nome, marcada] of [['Robusto', true], ['Avulso', false], ['Velha', false], ['Salvado', true]]) {
           const l = linhaHtml(h, nome)
           assert.equal(l.tds.length, 4)
-          assert.ok(centro(l.tds[2].cls), `${nome}: no centro`)
-          const cx = caixinha(l.tds[2].html)
+          assert.ok(centro(l.tds[3].cls), `${nome}: no centro`)
+          const cx = caixinha(l.tds[3].html)
           assert.ok(cx, `${nome}: caixinha`)
           assert.match(cx, /type="checkbox"/)
           assert.match(cx, /class="size-4 align-middle accent-primary"/, '16px na cor do tema')
@@ -1428,8 +1457,8 @@ async function paginaHtml({ aba, role = 'admin', extra = [], comCidade = false }
         }
         // As linhas de antes, sem o campo: "—".
         const apple = linhaHtml(h, 'Apple')
-        assert.equal(apple.tds[2].texto, '—')
-        assert.equal(caixinha(apple.tds[2].html), null)
+        assert.equal(apple.tds[3].texto, '—')
+        assert.equal(caixinha(apple.tds[3].html), null)
       }
       // Outras sub-abas: nada muda, mesmo com o campo nas Categorias de venda.
       for (const aba of ['tag-envio', 'produtos-modelo']) {

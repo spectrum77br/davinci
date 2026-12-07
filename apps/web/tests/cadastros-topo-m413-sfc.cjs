@@ -180,7 +180,9 @@ function fileiras(h) {
 
   // ─────────────── 4) as 12 telas
   const PAGINAS = {
-    'pages/cadastro-produtos.vue': { novo: 'isAdmin', barra: ['layout', 'excel', 'atualizar', 'novo-cadastro'], moldura: 'max-w-3xl' },
+    // M-579: na sub-aba Categoria de venda, "+ Incluir" branco no lugar do + Novo cadastro (desligado
+    // para quem não é administrador) e a seleção (a peça da M-550) à direita.
+    'pages/cadastro-produtos.vue': { novo: 'isAdmin && !abaEhVenda', incluirVenda: true, barra: ['layout', 'excel', 'atualizar', 'novo-cadastro', 'incluir'], moldura: 'max-w-3xl' },
     'pages/cadastros/lojas.vue': { novo: 'canEdit', barra: ['busca', 'atualizar', 'novo-cadastro', 'contador'], moldura: null },
     'pages/cadastro-centro-custo.vue': { novo: 'isAdmin', barra: ['atualizar', 'novo-cadastro'], moldura: 'max-w-3xl' },
     // M-543: + Incluir (branco) no lugar do + Novo cadastro; a seleção à direita; moldura de 1152px.
@@ -199,7 +201,7 @@ function fileiras(h) {
     assert.equal(subabas.length, 12, '12 sub-abas')
     assert.deepEqual([...subabas].sort(), [...doPedido].sort(), 'as 14 menos Marcas e Redes sociais')
   }
-  for (const [rel, { novo, incluir, barra, moldura }] of Object.entries(PAGINAS)) {
+  for (const [rel, { novo, incluir, incluirVenda, barra, moldura }] of Object.entries(PAGINAS)) {
     const fonte = ler(rel)
     const { descriptor } = parse(fonte)
     const t = descriptor.template.content
@@ -229,6 +231,10 @@ function fileiras(h) {
     } else {
       assert.match(b, new RegExp(`<button v-if="${novo}" class="btn btn-sm btn-primary h-7 py-0" data-acao="novo-cadastro"[^>]*>\\s*<Plus class="size-4 mr-1" \\/> Novo cadastro`), `${rel}: + Novo cadastro só de quem pode`)
       assert.doesNotMatch(b, /btn-ghost|<Button\b|ml-auto|justify-end/, `${rel}: tudo da esquerda`)
+    }
+    if (incluirVenda) {
+      assert.match(b, /<button\s+v-if="abaEhVenda"\s+type="button"\s+class="btn btn-sm h-7 py-0"\s+:disabled="!isAdmin"\s+:title="isAdmin \? undefined : 'Só administrador'"\s+data-acao="incluir"[^>]*>\s*<Plus class="size-4 mr-1" \/> Incluir/, `${rel}: + Incluir branco na Categoria de venda`)
+      assert.ok(t.indexOf('<SelecaoLoteBarra v-if="abaEhVenda"') > t.indexOf('</PopoverRoot>'), `${rel}: a seleção à direita, depois dos botões`)
     }
     // O menu do Layout: preso no botão (sem âncora), alinhado à esquerda dele, sem sair da tela.
     assert.doesNotMatch(fonte, /PopoverAnchor/, `${rel}: sem âncora`)

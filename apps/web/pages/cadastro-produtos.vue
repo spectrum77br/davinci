@@ -105,7 +105,25 @@
 // "Cadastros", as duas fileiras e a barra Layout | Excel | Atualizar | + Novo cadastro, da esquerda
 // (Atualizar e Novo cadastro cheios na cor do tema; o menu do Layout abre alinhado à esquerda do
 // botão). Saiu o título com o nome da sub-aba. A tabela é a de antes; só a moldura muda.
+// M-579 (Harry 06/12/2026, regra 18): na Categoria de venda, incluir e excluir como no Estoque, com a
+// peça comum da M-550 (composables/useSelecaoLote.ts; como usar: components/SelecaoLote.LEIAME.md).
+// Saiu a coluna Ações (lápis e lixeira); na 1ª coluna, a caixinha de seleção; clicar na linha (fora
+// da caixinha e da "Obedece a margem mínima", que grava como antes) abre a janela do lápis. Barra:
+// Layout | Excel | Atualizar | + Incluir (branco; a janela do "+ Novo cadastro", que saiu desta
+// sub-aba) e, à direita, Selecionar todos | lixeira | "18 categorias · 0 selecionadas". Incluir e
+// excluir só administrador (os outros veem + Incluir, Selecionar todos, caixinhas e lixeira
+// desligados com a dica "Só administrador"). Seleção padrão: sub-aba, Layout e Atualizar limpam.
+// A lixeira abre "Excluir selecionadas" com o detalhe de cada uma vindo do servidor ("Celular ›
+// regular — 25 produtos"; o Excluir liga quando ele chega) e o conteúdo da tela
+// (components/CategoriaVendaExcluirJanela.vue): a confirmação de hoje das sem uso, o quadro de hoje
+// das em uso com o TOTAL que muda e "Isso não volta sozinho.", e o menu "Transferir os produtos
+// para" ("Não transferir" já escolhida; as outras ativas do centro das em uso, fora as marcadas).
+// Vai tudo num pedido só (POST /categorias-venda/excluir-varios, com `destino_id`): sem uso sai;
+// em uso só com o destino; "Não transferir": recusada ("em uso: N produtos") e segue marcada. O
+// resultado diz quantas saíram, as recusadas com o motivo e quantos produtos foram e para onde.
+// As outras sub-abas ficam como estavam.
 import { isoToday } from '~/lib/date'
+import { rotaDeLote, useSelecaoLote } from '~/composables/useSelecaoLote'
 import { AlertCircle, ChevronDown, Download, Loader2, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 
@@ -139,17 +157,6 @@ type Uso = {
   produtos: number | null
   bloqueia: boolean
   mensagem: string | null
-  // M-90: só na Categoria de venda (rota /categorias-venda/{id}/uso).
-  contas?: number
-  produtos_tela_produtos?: number
-  precisa_destino?: boolean
-  destinos?: { id: string; nome: string }[]
-  centro_custo?: string | null
-  avisos?: string[]
-  // M-91: as categorias que andam uma posição na aba Contas (vazia se for a última) e em
-  // quantas contas do centro a margem/frete da excluída são apagados.
-  sobem?: string[]
-  contas_centro?: number
 }
 const CHAVE_VENDA = 'categoria_venda'
 const CHAVE_CATEGORIA = 'categoria' // M-203: a Categoria também tem centro de custo
@@ -263,14 +270,16 @@ const abaComCidade = computed(() => chaveDaAba.value === CHAVE_TAG_ENVIO && tagC
 // modelo; Centro de custo | Nome | Estrutura | Ações na Produtos composição (M-208); Nome | Ações
 // nas outras. M-323: Centro de custo | Nome | Obedece a margem mínima | Ações na Categoria de venda.
 // M-361: Nome | Cidade | Ações na Tag de envio.
+// M-579: na Categoria de venda, a caixinha de seleção na frente e sem Ações.
 const colunas = computed(
   () =>
+    (abaEhVenda.value ? 1 : 0) +
     (abaComCentro.value ? 1 : 0) +
     1 +
     (abaComCidade.value ? 1 : 0) +
     (abaComEstrutura.value ? 1 : 0) +
     (abaComMargem.value ? 1 : 0) +
-    1,
+    (abaEhVenda.value ? 0 : 1),
 )
 
 // ---------------------------------------------------------------- M-323: caixinha da margem mínima
@@ -419,6 +428,46 @@ const filtroLigado = computed(() =>
 const cadastrosVisiveis = computed(() =>
   linhasDaAba.value.filter((c) => FILTROS_LAYOUT.value.every((f) => marcado(f.campo, valorDoFiltro(c, f.campo)))),
 )
+
+// ---------------------------------------------------------------- M-579: seleção e lixeira (Categoria de venda)
+// O destino dos produtos das em uso, escolhido na janela ('' = "Não transferir"); zera a cada janela.
+const destinoLote = ref('')
+const rotaVenda = rotaDeLote<Cadastro>({
+  api,
+  url: '/api/produto-cadastros/categorias-venda/excluir-varios',
+  idDe: (c) => c.id,
+  corpo: () => ({ destino_id: destinoLote.value || null }),
+})
+const selecaoVenda = useSelecaoLote<Cadastro>({
+  // As linhas da tela (sub-aba e Layout de agora); nas outras sub-abas, nenhuma.
+  itens: () => (abaEhVenda.value ? cadastrosVisiveis.value : []),
+  idDe: (c) => c.id,
+  nomeDe: (c) => `${c.centro_custo || '—'} › ${c.nome}`,
+  singular: 'categoria',
+  plural: 'categorias',
+  genero: 'a', // "18 categorias · 0 selecionadas", "2 excluídas"
+  limparAo: [subAba, filtrosDesmarcados],
+  excluir: {
+    pode: isAdmin,
+    dica: 'Só administrador',
+    detalhe: rotaVenda.detalhe, // "25 produtos" / "sem uso" de cada uma; o Excluir liga quando chega
+    lote: rotaVenda.lote,
+    aoAbrir: () => {
+      destinoLote.value = ''
+    },
+  },
+  aoTerminar: () => load(), // a releitura não limpa as recusadas
+})
+// Clicar na linha abre a janela do lápis (só administrador, como o lápis de antes).
+const linhaEdita = computed(() => abaEhVenda.value && isAdmin.value)
+function clicarLinha(c: Cadastro) {
+  if (linhaEdita.value) abrirCadastro(c)
+}
+// O Atualizar limpa a seleção e relê.
+async function atualizar() {
+  selecaoVenda.limpar()
+  await load()
+}
 
 // ---------------------------------------------------------------- + Novo cadastro / lápis
 // M-148: o "+ Novo cadastro" já abre no tipo da sub-aba. Nas de produtos, o menu Tipo tem os
@@ -591,119 +640,21 @@ async function salvarCadastro(confirmar = false) {
 }
 
 // ---------------------------------------------------------------- lixeira (sempre com confirmação)
+// M-579: a Categoria de venda saiu daqui (vai pela seleção e pelo lote, acima); esta é a lixeira das
+// outras sub-abas.
 const excluindo = ref<Cadastro | null>(null)
 const excluirUso = ref<Uso | null>(null)
 const excluirErro = ref<string | null>(null)
 const excluirCarregando = ref(false)
-// M-90: o destino escolhido em "Transferir para" (Categoria de venda em uso).
-const excluirDestino = ref<string | null>(null)
 
-// Escolha única: marcar uma desmarca a outra; clicar na marcada desmarca.
-function escolherDestino(id: string) {
-  excluirDestino.value = excluirDestino.value === id ? null : id
-}
-
-const precisaDestino = computed(() => !!excluirUso.value?.precisa_destino && !excluirUso.value?.bloqueia)
-const destinoNome = computed(
-  () => excluirUso.value?.destinos?.find((d) => d.id === excluirDestino.value)?.nome ?? null,
-)
-
-function numero(n: number): string {
-  return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.')
-}
-
-// «Os N produtos e as N contas passam para “Y” (Centro) e a categoria “X” é excluída. …»
-const textoTransferencia = computed(() => {
-  const u = excluirUso.value
-  const nome = excluindo.value?.nome
-  if (!precisaDestino.value || !u || !destinoNome.value || !nome) return null
-  const p = u.produtos ?? 0
-  const c = u.contas ?? 0
-  const partes: string[] = []
-  if (p) partes.push(p === 1 ? 'o produto' : `os ${numero(p)} produtos`)
-  if (c) partes.push(c === 1 ? 'a conta' : `as ${numero(c)} contas`)
-  if (!partes.length) return null
-  const quem = partes.join(' e ')
-  const centro = u.centro_custo ? ` (${u.centro_custo})` : ''
-  return (
-    `${quem.charAt(0).toUpperCase()}${quem.slice(1)} ${p + c === 1 ? 'passa' : 'passam'} para ` +
-    `“${destinoNome.value}”${centro} e a categoria “${nome}” é excluída. Não dá para desfazer.`
-  )
-})
-// Com produtos da Tabela de Preços: o preço deles muda de margem/frete.
-const textoPrecos = computed(() => {
-  const p = excluirUso.value?.produtos ?? 0
-  if (!precisaDestino.value || !destinoNome.value || !p) return null
-  return p === 1
-    ? `O preço desse produto passa a usar a margem e o frete de “${destinoNome.value}”.`
-    : `Os preços desses produtos passam a usar a margem e o frete de “${destinoNome.value}”.`
-})
-// Produtos da tela Produtos (não travam): vão junto para o destino.
-const textoTelaProdutos = computed(() => {
-  const n = excluirUso.value?.produtos_tela_produtos ?? 0
-  if (!precisaDestino.value || !destinoNome.value || !n) return null
-  return n === 1
-    ? `1 produto da tela Produtos vai junto para “${destinoNome.value}”.`
-    : `${numero(n)} produtos da tela Produtos vão junto para “${destinoNome.value}”.`
-})
-
-// M-91: Categoria de venda "do meio" — sai, e as seguintes andam uma posição na aba Contas
-// levando a margem e o frete de cada conta. A janela troca os textos da M-90 por esta lista.
-const doMeio = computed(() => !excluirUso.value?.bloqueia && (excluirUso.value?.sobem?.length ?? 0) > 0)
-
-// ["A", "B", "C"] → “A”, “B” e “C”
-function entreAspas(nomes: string[]): string {
-  const itens = nomes.map((n) => `“${n}”`)
-  return itens.length === 1 ? itens[0] : `${itens.slice(0, -1).join(', ')} e ${itens[itens.length - 1]}`
-}
-
-const textosDoMeio = computed<string[]>(() => {
-  const u = excluirUso.value
-  const nome = excluindo.value?.nome
-  if (!doMeio.value || !u || !nome) return []
-  const linhas: string[] = []
-  const p = u.produtos ?? 0
-  const c = u.contas ?? 0
-  if (precisaDestino.value && destinoNome.value && (p || c)) {
-    const destino = `“${destinoNome.value}”`
-    const partes: string[] = []
-    if (p) partes.push(p === 1 ? 'o produto' : `os ${numero(p)} produtos`)
-    if (c) partes.push(c === 1 ? 'a conta' : `as ${numero(c)} contas`)
-    const quem = partes.join(' e ')
-    let t = `${quem.charAt(0).toUpperCase()}${quem.slice(1)} ${p + c === 1 ? 'passa' : 'passam'} para ${destino}`
-    if (p === 1) t += ` e o preço ${c ? 'do produto' : 'dele'} passa a usar a margem e o frete de ${destino}`
-    else if (p) t += ` e os preços ${c ? 'dos produtos' : 'deles'} passam a usar a margem e o frete de ${destino}`
-    linhas.push(`${t}.`)
-  }
-  if (precisaDestino.value && textoTelaProdutos.value) linhas.push(textoTelaProdutos.value)
-  const sobem = u.sobem ?? []
-  linhas.push(
-    sobem.length === 1
-      ? `Na aba Contas, a coluna ${entreAspas(sobem)} anda uma posição, levando a margem e o frete de cada conta.`
-      : `Na aba Contas, as colunas ${entreAspas(sobem)} andam uma posição, levando a margem e o frete de cada conta.`,
-  )
-  const n = u.contas_centro ?? 0
-  if (n) {
-    linhas.push(
-      n === 1
-        ? `A margem e o frete de “${nome}” na conta são apagados.`
-        : `A margem e o frete de “${nome}” nas ${numero(n)} contas são apagados.`,
-    )
-  }
-  linhas.push('Não dá para desfazer.')
-  return linhas
-})
-
-// Categoria de venda (M-75) tem rota própria: a linha é o segmento filho.
 function rotaDe(c: Cadastro): string {
-  return ehVenda(c) ? `/api/produto-cadastros/categorias-venda/${c.id}` : `/api/produto-cadastros/${c.id}`
+  return `/api/produto-cadastros/${c.id}`
 }
 
 async function pedirExclusao(c: Cadastro) {
   excluindo.value = c
   excluirUso.value = null
   excluirErro.value = null
-  excluirDestino.value = null
   excluirCarregando.value = true
   try {
     excluirUso.value = await api<Uso>(`${rotaDe(c)}/uso`)
@@ -717,26 +668,15 @@ async function pedirExclusao(c: Cadastro) {
 function fecharExclusao() {
   excluindo.value = null
   excluirUso.value = null
-  excluirDestino.value = null
 }
 
 async function confirmarExclusao() {
   if (!excluindo.value) return
-  // M-90: Categoria de venda em uso só vai com o destino escolhido.
-  if (ehVenda(excluindo.value) && precisaDestino.value && !excluirDestino.value) return
   excluirCarregando.value = true
   excluirErro.value = null
   try {
     // A pessoa já viu a contagem (tag em uso) nesta janela: vai com confirmar.
-    // Categoria de venda não tem confirmar: em uso vai com o destino (M-90), e o servidor
-    // transfere e exclui de uma vez.
-    let url = `${rotaDe(excluindo.value)}?confirmar=true`
-    if (ehVenda(excluindo.value)) {
-      url = precisaDestino.value
-        ? `${rotaDe(excluindo.value)}?destino_id=${encodeURIComponent(excluirDestino.value ?? '')}`
-        : rotaDe(excluindo.value)
-    }
-    await api(url, { method: 'DELETE' })
+    await api(`${rotaDe(excluindo.value)}?confirmar=true`, { method: 'DELETE' })
     fecharExclusao()
     await load()
   } catch (e: any) {
@@ -782,11 +722,24 @@ async function confirmarExclusao() {
           >
             <Download class="h-4 w-4 mr-1" /> Excel
           </button>
-          <button class="btn btn-sm btn-primary h-7 py-0" :disabled="loading" data-acao="atualizar" @click="load">
+          <button class="btn btn-sm btn-primary h-7 py-0" :disabled="loading" data-acao="atualizar" @click="atualizar">
             <RefreshCw class="size-4 mr-1" :class="{ 'animate-spin': loading }" /> Atualizar
           </button>
-          <button v-if="isAdmin" class="btn btn-sm btn-primary h-7 py-0" data-acao="novo-cadastro" @click="abrirCadastro()">
+          <button v-if="isAdmin && !abaEhVenda" class="btn btn-sm btn-primary h-7 py-0" data-acao="novo-cadastro" @click="abrirCadastro()">
             <Plus class="size-4 mr-1" /> Novo cadastro
+          </button>
+          <!-- M-579: na Categoria de venda, "+ Incluir" branco (como Pedidos transições) no lugar do
+               "+ Novo cadastro" (a mesma janela). Quem não é administrador vê desligado, com a dica. -->
+          <button
+            v-if="abaEhVenda"
+            type="button"
+            class="btn btn-sm h-7 py-0"
+            :disabled="!isAdmin"
+            :title="isAdmin ? undefined : 'Só administrador'"
+            data-acao="incluir"
+            @click="abrirCadastro()"
+          >
+            <Plus class="size-4 mr-1" /> Incluir
           </button>
           <PopoverPortal>
             <PopoverContent
@@ -843,12 +796,24 @@ async function confirmarExclusao() {
             </PopoverContent>
           </PopoverPortal>
         </PopoverRoot>
+        <!-- M-579: à direita (a peça da M-550): Selecionar todos | lixeira | "18 categorias · 0
+             selecionadas" ×, terminando na borda direita da tabela (48rem). A janela "Excluir
+             selecionadas" ganha o conteúdo da tela: os avisos de hoje e o destino dos produtos. -->
+        <SelecaoLoteBarra v-if="abaEhVenda" :selecao="selecaoVenda" class="mr-[max(0px,calc(100%_-_48rem))]">
+          <template #janela="{ itens, detalhes }">
+            <CategoriaVendaExcluirJanela v-model="destinoLote" :itens="itens" :detalhes="detalhes" />
+          </template>
+        </SelecaoLoteBarra>
       </template>
     </CadastrosTopo>
 
     <div v-if="error" class="rounded border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm text-destructive flex items-center gap-2">
       <AlertCircle class="h-4 w-4" /> {{ error }}
     </div>
+
+    <!-- M-579: o fim da lixeira (a peça): "2 excluídas", as recusadas com o motivo e quantos
+         produtos foram e para onde. -->
+    <SelecaoLoteResultado v-if="abaEhVenda" :selecao="selecaoVenda" class="max-w-3xl" />
 
     <!-- M-209 (Harry 01/12/2026): o visual da sub-aba Tabela de Preços da Tabela de Preços
          (pages/pricing/[tab].vue), sem linha vertical entre as colunas: moldura de 1px cinza-clara
@@ -874,7 +839,13 @@ async function confirmarExclusao() {
       <table class="tabela-padrao w-full text-sm border-collapse">
         <thead class="sticky top-0 z-10">
           <tr>
-            <th v-if="abaComCentro" class="h-6 px-2 py-0 align-middle whitespace-nowrap w-48">Centro de custo</th>
+            <!-- M-579: a caixinha de seleção na frente (cabeçalho vazio), só na Categoria de venda. -->
+            <th v-if="abaEhVenda" class="h-6 px-2 py-0 align-middle whitespace-nowrap w-8" aria-label="Seleção"></th>
+            <th
+              v-if="abaComCentro"
+              class="h-6 px-2 py-0 align-middle whitespace-nowrap w-48"
+              :class="{ 'text-left': abaEhVenda }"
+            >Centro de custo</th>
             <th
               class="h-6 py-0 align-middle whitespace-nowrap"
               :class="abaComCentro ? 'px-1' : 'px-2'"
@@ -884,7 +855,7 @@ async function confirmarExclusao() {
             <!-- M-323: só na Categoria de venda, 190px, no centro, numa linha só. -->
             <th v-if="abaComMargem" class="h-6 px-1 py-0 align-middle whitespace-nowrap w-[190px]">Obedece a margem mínima</th>
             <th v-if="abaComEstrutura" class="h-6 px-1 py-0 align-middle whitespace-nowrap">Estrutura</th>
-            <th class="h-6 px-1 py-0 align-middle whitespace-nowrap w-20">Ações</th>
+            <th v-if="!abaEhVenda" class="h-6 px-1 py-0 align-middle whitespace-nowrap w-20">Ações</th>
           </tr>
         </thead>
         <tbody>
@@ -900,8 +871,22 @@ async function confirmarExclusao() {
           <tr v-else-if="!cadastrosVisiveis.length" data-aviso="sem-linhas-filtro">
             <td :colspan="colunas" class="text-center py-6 text-xs text-muted-foreground">Nenhum cadastro com esses filtros.</td>
           </tr>
-          <tr v-for="c in cadastrosVisiveis" :key="c.id" class="h-[34px]" :data-cadastro="c.nome">
-            <td v-if="abaComCentro" class="px-2 py-1" data-coluna="centro">{{ c.centro_custo || '—' }}</td>
+          <!-- M-579: na Categoria de venda, clicar na linha abre a janela do lápis (administrador; pelo
+               teclado, Tab até a linha e Enter); a caixinha de seleção e a da margem mínima não abrem. -->
+          <tr
+            v-for="c in cadastrosVisiveis"
+            :key="c.id"
+            class="h-[34px]"
+            :class="{ 'cursor-pointer': linhaEdita }"
+            :data-cadastro="c.nome"
+            :tabindex="linhaEdita ? 0 : undefined"
+            @click="clicarLinha(c)"
+            @keydown.enter.self="clicarLinha(c)"
+          >
+            <td v-if="abaEhVenda" class="px-2 py-1 text-center" data-coluna="selecao" @click.stop>
+              <SelecaoLoteCaixa :selecao="selecaoVenda" :item="c" />
+            </td>
+            <td v-if="abaComCentro" class="px-2 py-1" :class="{ 'text-left': abaEhVenda }" data-coluna="centro">{{ c.centro_custo || '—' }}</td>
             <td
               class="py-1"
               :class="[abaComCentro ? 'px-1' : 'px-2', { 'text-muted-foreground': c.ativa === false }]"
@@ -918,7 +903,7 @@ async function confirmarExclusao() {
             <td v-if="abaComCidade" class="px-1 py-1" data-coluna="cidade">{{ c.cidade || '—' }}</td>
             <!-- M-323: caixinha de 16px na cor do tema (inativa também); "—" sem valor. Só o
                  administrador altera e, enquanto uma grava, a coluna toda fica travada. -->
-            <td v-if="abaComMargem" class="px-1 py-1" data-coluna="margem-minima">
+            <td v-if="abaComMargem" class="px-1 py-1" data-coluna="margem-minima" @click.stop>
               <input
                 v-if="typeof c.obedece_margem_minima === 'boolean'"
                 type="checkbox"
@@ -933,7 +918,7 @@ async function confirmarExclusao() {
             </td>
             <!-- M-208: a Estrutura da Composição 12px ("—" vazia); M-241: na letra do sistema. -->
             <td v-if="abaComEstrutura" class="px-1 py-1" data-coluna="estrutura">{{ c.estrutura || '—' }}</td>
-            <td class="px-1 py-1" data-coluna="acoes">
+            <td v-if="!abaEhVenda" class="px-1 py-1" data-coluna="acoes">
               <div v-if="isAdmin" class="flex gap-0.5 justify-center">
                 <button
                   class="p-1 text-muted-foreground hover:text-foreground hover:bg-muted rounded"
@@ -1119,7 +1104,7 @@ async function confirmarExclusao() {
     </div>
 
     <!-- Lixeira: sempre pergunta antes. Categoria com produto: só avisa (não exclui).
-         M-90: Categoria de venda em uso pede "Transferir para" e vira "Transferir e excluir". -->
+         M-579: a Categoria de venda saiu daqui (a janela da peça, acima). -->
     <div
       v-if="excluindo"
       class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
@@ -1141,64 +1126,20 @@ async function confirmarExclusao() {
         >
           {{ excluirUso.mensagem }}
         </div>
-        <div
-          v-else-if="precisaDestino"
-          class="rounded border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs text-destructive"
-          data-aviso="em-uso"
-        >
-          {{ excluirUso?.mensagem }}
-        </div>
         <p v-else-if="excluirUso?.mensagem" class="text-xs text-amber-800 dark:text-amber-300" data-aviso="contagem">
           {{ excluirUso.mensagem }} Excluir mesmo assim?
         </p>
-        <!-- M-90: nome reservado; produtos da tela Produtos que ficam sem segmento. -->
-        <p
-          v-for="a in excluirUso?.avisos ?? []"
-          :key="a"
-          class="text-xs text-amber-800 dark:text-amber-300"
-          data-aviso="aviso"
-        >
-          {{ a }}
-        </p>
-        <!-- M-90: o destino (escolha única) entre as outras categorias de venda ativas do centro. -->
-        <div v-if="precisaDestino" class="space-y-1" data-campo="transferir-para">
-          <div class="text-xs text-muted-foreground">Transferir para</div>
-          <div class="max-h-48 overflow-y-auto rounded border border-border divide-y divide-border">
-            <label
-              v-for="d in excluirUso?.destinos ?? []"
-              :key="d.id"
-              class="flex items-center gap-2 px-2 h-8 text-xs cursor-pointer hover:bg-accent/30"
-              :data-destino="d.nome"
-            >
-              <input type="checkbox" :checked="excluirDestino === d.id" @change="escolherDestino(d.id)" />
-              {{ d.nome }}
-            </label>
-          </div>
-          <div v-if="textoTransferencia && !doMeio" class="space-y-1 pt-1 text-xs text-destructive" data-aviso="transferencia">
-            <p>{{ textoTransferencia }}</p>
-            <p v-if="textoPrecos">{{ textoPrecos }}</p>
-            <p v-if="textoTelaProdutos">{{ textoTelaProdutos }}</p>
-          </div>
-        </div>
-        <!-- M-91: categoria do meio — o que acontece, abaixo de "Transferir para". -->
-        <ul
-          v-if="textosDoMeio.length"
-          class="list-disc space-y-1 pl-4 text-xs text-destructive"
-          data-aviso="do-meio"
-        >
-          <li v-for="t in textosDoMeio" :key="t">{{ t }}</li>
-        </ul>
         <div class="flex justify-end gap-2">
           <Button size="sm" variant="ghost" @click="fecharExclusao">{{ excluirUso?.bloqueia ? 'Fechar' : 'Cancelar' }}</Button>
           <Button
             v-if="excluirUso && !excluirUso.bloqueia"
             size="sm"
             variant="destructive"
-            :disabled="excluirCarregando || (precisaDestino && !excluirDestino)"
+            :disabled="excluirCarregando"
             data-acao="confirmar-exclusao"
             @click="confirmarExclusao"
           >
-            {{ precisaDestino ? 'Transferir e excluir' : 'Excluir' }}
+            Excluir
           </Button>
         </div>
       </div>
