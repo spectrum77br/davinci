@@ -77,7 +77,9 @@ const codigo = js([
     // M-528: as células do Código e das colunas do cadastro e as partes da caixa do Filtrar.
     'LARGURA_TEXTO_CODIGO', 'codigosDaLinha', 'partesDoCodigo', 'celulaCodigo', 'tituloCodigo', 'CAMPO_DO_CADASTRO', 'ehColunaCadastro',
     'COLUNAS_DO_ERP', 'numeroBr', 'campoDoCadastro', 'textoDoCadastro', 'cadastroDivergente', 'dicaDoCabecalhoCadastro', 'tituloDoCadastro',
-    'ehFiltroPorValor', 'filtrosDaCaixa'].map(declaracao),
+    'ehFiltroPorValor', 'filtrosDaCaixa',
+    // M-547 (06/12/2026): a célula da Cor.
+    'textoCor', 'codigosDaCor', 'tituloCor'].map(declaracao),
   // Das larguras ao estiloFixa, inteiro: as colunas, a ordem, o menu e a posição das fixas.
   entre(setup, 'const LARGURA_PRODUTO', '// =========================================================== accounts state'),
   `let paginaMontada = false\n${aoMontar}`,
@@ -105,19 +107,23 @@ const PRODS = ['p1', 'p2'].map((id, i) => ({
   codigos: [`sku${i}`], comprimento_cm: { valor: 20, divergente: false, diferentes: [] }, largura_cm: vazio, altura_cm: vazio,
   peso_kg: { valor: 0.5, divergente: false, diferentes: [] }, certificado: vazio, modelo_certificado: vazio, garantia: vazio,
   centro_custo: vazio, categoria: vazio,
+  // M-547: a Cor da linha (A–Z) e a de cada código.
+  cores: ['Azul', 'Preto'], cores_por_codigo: { [`sku${i}`]: 'Azul' },
 }))
 const CHAVE = 'precos.colunasOrdem'
 const KITS = [1, 2, 3, 4, 5, 6, 7, 8]
 const COLUNAS_KIT = KITS.map((k) => `kit${k}`)
 const CADASTRO = ['comprimento', 'largura', 'altura', 'peso', 'certificado', 'modeloCertificado', 'garantia', 'centroCusto', 'categoria']
-const NOVAS_M528 = ['codigo', ...CADASTRO]
+// M-547 (06/12/2026): a Cor escondida junto nos exemplos de antes.
+const NOVAS_M528 = ['codigo', 'cor', ...CADASTRO]
 // M-529 (06/12/2026): + Catálogo (digitado na grade), depois do custo (no Celular, depois do kit 8).
-const FABRICA = ['codigo', 'condicao', 'modelo', ...CADASTRO, 'categoriaVenda', 'condicaoVenda', 'estoque', 'v7', 'v30', 'reposicao',
+// M-547: + Cor logo depois da Condição.
+const FABRICA = ['codigo', 'condicao', 'cor', 'modelo', ...CADASTRO, 'categoriaVenda', 'condicaoVenda', 'estoque', 'v7', 'v30', 'reposicao',
   ...COLUNAS_KIT, 'custo', 'catalogo']
 // A ordem guardada antes da M-528 (com "kit", os 8 juntos).
 const FABRICA_ANTIGA = ['condicao', 'modelo', 'categoriaVenda', 'condicaoVenda', 'estoque', 'v7', 'v30', 'reposicao', 'kit']
 const ROTULOS = {
-  codigo: 'Código', condicao: 'Condição', modelo: 'Produto modelo', comprimento: 'Comprimento real cm', largura: 'Largura real cm',
+  codigo: 'Código', condicao: 'Condição', cor: 'Cor', modelo: 'Produto modelo', comprimento: 'Comprimento real cm', largura: 'Largura real cm',
   altura: 'Altura real cm', peso: 'Peso real kg', certificado: 'Certificado', modeloCertificado: 'Modelo do certificado',
   garantia: 'Garantia meses', centroCusto: 'Centro de custo', categoria: 'Categoria', categoriaVenda: 'Categoria de venda',
   condicaoVenda: 'Condição de venda', estoque: 'Estoque', v7: '7d', v30: '30d', reposicao: 'Reposição',
@@ -127,7 +133,7 @@ const ROTULOS = {
 const CAB = { ...ROTULOS, custo: 'custo' }
 // O que cada coluna mostra na linha p1.
 const CELULA = {
-  codigo: 'sku0', condicao: 'Novo', modelo: 'Modelo 0', comprimento: '20', largura: '—', altura: '—', peso: '0,50', certificado: '—',
+  codigo: 'sku0', condicao: 'Novo', cor: 'Azul, Preto', modelo: 'Modelo 0', comprimento: '20', largura: '—', altura: '—', peso: '0,50', certificado: '—',
   modeloCertificado: '—', garantia: '—', centroCusto: '—', categoria: '—', categoriaVenda: 'regular', condicaoVenda: 'piso 5%',
   estoque: '7', v7: '8', v30: '9', reposicao: '-3', ...Object.fromEntries(KITS.map((k) => [`kit${k}`, String(100 + k)])), custo: '101',
   catalogo: '—',
@@ -184,7 +190,9 @@ async function montar({ dept = 'celular', admin = true, guardado = {} } = {}) {
         // M-528
         'secoesLayout', 'pegarItemLayout', 'classeDoItemLayout', 'estiloDoItemLayout', 'voltarOrdemOriginal', 'segmentosCabecalho',
         'ehColunaKit', 'numeroDaColunaKit', 'ehColunaCadastro', 'ehFiltroPorValor', 'filtrosDaCaixa', 'celulaCodigo', 'tituloCodigo',
-        'textoDoCadastro', 'cadastroDivergente', 'tituloDoCadastro', 'dicaDoCabecalhoCadastro', 'colunasOcultas']
+        'textoDoCadastro', 'cadastroDivergente', 'tituloDoCadastro', 'dicaDoCabecalhoCadastro', 'colunasOcultas',
+        // M-547
+        'textoCor', 'tituloCor']
       const nomes = Object.keys(de).filter((n) => /^[A-Za-z_]\w*$/.test(n))
       pg = new Function(...nomes, `${codigo}\nreturn { ${expor.join(', ')} }`)(...nomes.map((n) => de[n]))
       return { ...ctx, ...fora, ...pg, menuAberto }
@@ -408,7 +416,7 @@ async function arrastar(t, c, antesDe, op) { await soltar(t, await levar(t, c, a
     assert.deepEqual(COLUNAS_KIT.map((k) => t.linhaDe(k).querySelector('input').checked), KITS.map(() => false))
     await arrastar(t, 'reposicao', 'codigo')
     const nova = ['reposicao', ...FABRICA.filter((c) => c !== 'reposicao')]
-    assert.equal(localStorage.getItem(CHAVE), JSON.stringify(nova), 'a lista das 28 chaves (M-529: + catalogo), gravada ao soltar')
+    assert.equal(localStorage.getItem(CHAVE), JSON.stringify(nova), 'a lista das 29 chaves (M-529: + catalogo; M-547: + cor), gravada ao soltar')
     assert.equal(localStorage.getItem('precos.ocultarKits'), '1')
     t.ctx.filtros.value = ['condicao']
     const ocultar = () => Object.keys(localStorage).filter((k) => k.startsWith('precos.ocultar') || k === 'precos.colunasOcultas').sort()
@@ -447,10 +455,11 @@ async function arrastar(t, c, antesDe, op) { await soltar(t, await levar(t, c, a
     assert.deepEqual(t.cab(), ['Descrição', 'Estoque', 'Condição', 'Produto modelo', 'Categoria de venda', '7d', '30d', 'Reposição', 'custo', '', ''])
     assert.deepEqual(t.guardada(), [...COLUNAS_KIT, 'estoque', 'condicaoVenda', 'condicao', 'modelo', 'categoriaVenda', 'v7', 'v30', 'reposicao',
       'custo'], 'convertida sem mudar a ordem')
-    assert.deepEqual(t.pg.colunasOrdenadas.value.map((c) => c.chave), ['codigo', ...COLUNAS_KIT, 'estoque', 'condicaoVenda', 'condicao', 'modelo',
+    // M-547: a Cor entra logo depois da Condição, onde ela estiver.
+    assert.deepEqual(t.pg.colunasOrdenadas.value.map((c) => c.chave), ['codigo', ...COLUNAS_KIT, 'estoque', 'condicaoVenda', 'condicao', 'cor', 'modelo',
       ...CADASTRO, 'categoriaVenda', 'v7', 'v30', 'reposicao', 'custo', 'catalogo'])
     await arrastar(t, 'v7', 'condicao')
-    const depois = ['codigo', ...COLUNAS_KIT, 'estoque', 'condicaoVenda', 'v7', 'condicao', 'modelo', ...CADASTRO, 'categoriaVenda', 'v30',
+    const depois = ['codigo', ...COLUNAS_KIT, 'estoque', 'condicaoVenda', 'v7', 'condicao', 'cor', 'modelo', ...CADASTRO, 'categoriaVenda', 'v30',
       'reposicao', 'custo', 'catalogo']
     assert.deepEqual(t.guardada(), depois)
     t.ctx.department.value = 'celular'
@@ -480,11 +489,11 @@ async function arrastar(t, c, antesDe, op) { await soltar(t, await levar(t, c, a
     [JSON.stringify(['estoque', 'produto', 'olho', ...FABRICA.filter((c) => c !== 'estoque')]), ['estoque', ...FABRICA.filter((c) => c !== 'estoque')]],
     [JSON.stringify(['kit1', ...FABRICA]), ['kit1', ...FABRICA.filter((c) => c !== 'kit1')]],
     [JSON.stringify(['kit', 'condicao', 'estoque', 'v30']),
-      ['codigo', ...COLUNAS_KIT, 'condicao', 'modelo', ...CADASTRO, 'categoriaVenda', 'condicaoVenda', 'estoque', 'v7', 'v30', 'reposicao', 'custo',
+      ['codigo', ...COLUNAS_KIT, 'condicao', 'cor', 'modelo', ...CADASTRO, 'categoriaVenda', 'condicaoVenda', 'estoque', 'v7', 'v30', 'reposicao', 'custo',
         'catalogo'],
       JSON.stringify([...COLUNAS_KIT, 'condicao', 'estoque', 'v30', 'custo'])],
     [JSON.stringify(['olho', ...FABRICA_ANTIGA]),
-      ['codigo', 'condicao', 'modelo', ...CADASTRO, 'categoriaVenda', 'condicaoVenda', 'estoque', 'v7', 'v30', 'reposicao', ...COLUNAS_KIT, 'custo',
+      ['codigo', 'condicao', 'cor', 'modelo', ...CADASTRO, 'categoriaVenda', 'condicaoVenda', 'estoque', 'v7', 'v30', 'reposicao', ...COLUNAS_KIT, 'custo',
         'catalogo'],
       JSON.stringify(['olho', ...FABRICA_ANTIGA.slice(0, -1), ...COLUNAS_KIT, 'custo'])],
   ]) {

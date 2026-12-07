@@ -158,6 +158,8 @@ const AJUDA_TABELA = {
         { termo: '"(1) 1175"', texto: 'em verde: variação com outros acessórios no preço projetado (1 = quantos preços; 1175 = o do anúncio).' },
         // M-291 (02/12/2026): saiu o item "Olho" (o botão "Comparar com preço real" saiu da tela).
         { termo: 'Condição', texto: 'a mesma da tela Estoque; linha com mais de um código mostra todas; passe o mouse para ver a de cada um.' },
+        // M-547 (06/12/2026): a Cor, logo depois da Condição.
+        { termo: 'Cor', texto: 'a do Produtos 2; linha com mais de um código mostra todas, em ordem alfabética; passe o mouse para ver a de cada código. Em Layout › Cor › Filtrar, "Sem cor" mostra as linhas com algum código sem cor.' },
         // M-289 (02/12/2026): as três colunas novas, na ordem da tela (depois da Condição).
         { termo: 'Produto modelo', texto: 'o da tela Estoque; passe o mouse para ver por código.' },
         { termo: 'Categoria de venda', texto: 'a da linha.' },
@@ -576,7 +578,7 @@ function kitTitulo(k: number): string {
 }
 
 // Colunas fixas da grade (02/11/2026): Descrição (antes Produto, M-289
-// 02/12/2026) · Código (M-528) · Condição (M-195) · Produto modelo · Dimensões ·
+// 02/12/2026) · Código (M-528) · Condição (M-195) · Cor (M-547) · Produto modelo · Dimensões ·
 // Certificado · Centro de custo · Categoria (M-528) · Categoria de venda ·
 // Condição de venda (ADM; M-289) · Estoque · 7d · 30d · Reposição · kit 1..8
 // (celular) ou custo (mala/eletro). A posição (left) de cada uma sai da soma das
@@ -624,7 +626,7 @@ type ColunaKit = `kit${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8}`
 // M-528: as colunas que vêm do cadastro do produto (o /grid manda {valor, divergente, diferentes}).
 type ColunaCadastro = 'comprimento' | 'largura' | 'altura' | 'peso' | 'certificado' | 'modeloCertificado' | 'garantia'
   | 'centroCusto' | 'categoria'
-type ColunaLayout = 'codigo' | 'condicao' | 'modelo' | ColunaCadastro | 'categoriaVenda' | 'condicaoVenda' | 'estoque' | 'v7'
+type ColunaLayout = 'codigo' | 'condicao' | 'cor' | 'modelo' | ColunaCadastro | 'categoriaVenda' | 'condicaoVenda' | 'estoque' | 'v7'
   | 'v30' | 'reposicao' | ColunaKit | 'custo' | 'catalogo'
 // M-528: os grupos do cabeçalho (o nome na 2ª linha, por cima das colunas dele, e 16px de espaço
 // antes e depois). Uma coluna do grupo levada para longe dele leva o nome por cima dela também.
@@ -634,6 +636,9 @@ const COLUNAS_LAYOUT: ColunaDoLayout[] = [
   // M-528: Código com 152px fixos (os códigos inteiros que couberem, até 2, e " +N").
   { chave: 'codigo', rotulo: 'Código', largura: 152 },
   { chave: 'condicao', rotulo: 'Condição', largura: LARGURA_CONDICAO },
+  // M-547 (06/12/2026): a Cor logo depois da Condição, 240px fixos (as cores da linha, ", ";
+  // corta com "…"). Numa ordem guardada antes desta mudança ela entra logo depois da Condição.
+  { chave: 'cor', rotulo: 'Cor', largura: 240 },
   { chave: 'modelo', rotulo: 'Produto modelo', largura: LARGURA_MODELO },
   // M-528: as medidas REAIS do cadastro (não as de anúncio), 64px (Comprimento 80px: a palavra cabe).
   { chave: 'comprimento', rotulo: 'Comprimento real cm', largura: 80, grupo: 'dimensoes' },
@@ -873,7 +878,7 @@ const segmentosCabecalho = computed(() => {
 // As que têm largura exata (Condição, M-195; as três da M-289; Código e as do cadastro, M-528)
 // ganham também width e maxWidth: o conteúdo nunca alarga a coluna (o left das da direita
 // depende disso).
-const COLUNAS_LARGURA_EXATA = new Set(['codigo', 'condicao', 'modelo', 'comprimento', 'largura', 'altura', 'peso', 'certificado',
+const COLUNAS_LARGURA_EXATA = new Set(['codigo', 'condicao', 'cor', 'modelo', 'comprimento', 'largura', 'altura', 'peso', 'certificado',
   'modeloCertificado', 'garantia', 'centroCusto', 'categoria', 'categoriaVenda', 'condicaoVenda'])
 function estiloFixa(chave: string): Record<string, string> {
   const c = colunaFixaPorChave.value.get(chave)
@@ -2882,6 +2887,10 @@ type GridProduct = PricingProduct & {
   garantia?: CampoDoCadastro
   centro_custo?: CampoDoCadastro
   categoria?: CampoDoCadastro
+  // M-547 (06/12/2026): as cores de todos os códigos da linha (sem repetir, A–Z sem acento) e a de
+  // cada código (null = sem cor). Campo ausente (servidor de antes) = "—".
+  cores?: string[]
+  cores_por_codigo?: Record<string, string | null>
 }
 // M-528: uma coluna do cadastro na linha — o valor que vale (o mais comum entre os códigos da
 // linha), se os códigos discordam e a dica pronta de quem difere ("dg115: sem medida").
@@ -5072,6 +5081,28 @@ function tituloCondicao(prod: GridProduct): string {
   return codigos.map((c) => `${c.codigo}: ${c.nomes.length ? c.nomes.join(', ') : '—'}`).join('; ')
 }
 
+// ---------- Coluna Cor (M-547, 06/12/2026)
+// O texto da célula: as cores de todos os códigos da linha, A–Z, separadas por ", " ("Cinza,
+// Dourado, Preto"); sem nenhuma, "—". A dica: a de cada código, na ordem da coluna Código
+// ("dg002: Preto; dg003: Dourado"; código sem cor: "—").
+function textoCor(prod: GridProduct): string {
+  const cores = prod.cores ?? []
+  return cores.length ? cores.join(', ') : '—'
+}
+function codigosDaCor(prod: GridProduct): string[] {
+  const mapa = prod.cores_por_codigo ?? {}
+  const chaves = Object.keys(mapa)
+  // A ordem de `codigos` (A–Z, o número na ordem); a do objeto só se o /grid não mandar a lista.
+  const ordem = (prod.codigos ?? []).filter((c) => c in mapa)
+  return [...ordem, ...chaves.filter((c) => !ordem.includes(c))]
+}
+function tituloCor(prod: GridProduct): string {
+  const mapa = prod.cores_por_codigo ?? {}
+  const codigos = codigosDaCor(prod)
+  if (!codigos.length) return '—'
+  return codigos.map((c) => `${c}: ${mapa[c] || '—'}`).join('; ')
+}
+
 // ---------- Produto modelo, Categoria de venda e Condição de venda (M-289, 02/12/2026)
 // Valor só do /grid (M-288), como a Condição: vários com ", "; vazio (ou o
 // /grid sem o campo) "—". A dica é por código, como a da Condição ("dg019:
@@ -5225,13 +5256,15 @@ function tituloDoCadastro(prod: GridProduct, col: ColunaCadastro): string {
 // na coluna — Código (cada código da linha), as do cadastro, cada kit, o custo, cada grupo de
 // contas (os preços das colunas dele) e, embaixo das opções de sempre, os números de Estoque, 7d,
 // 30d e Reposição ('valores:estoque'...).
-type FiltroLinha = 'condicao' | 'modelo' | 'categoriaVenda' | 'condicaoVenda' | 'kit' | 'estoque' | 'v7' | 'v30' | 'reposicao' | 'pendencias'
+type FiltroLinha = 'condicao' | 'cor' | 'modelo' | 'categoriaVenda' | 'condicaoVenda' | 'kit' | 'estoque' | 'v7' | 'v30' | 'reposicao' | 'pendencias'
   | FiltroPorValor
 type FiltroNumero = 'estoque' | 'v7' | 'v30' | 'reposicao'
 type FiltroPorValor = 'codigo' | ColunaCadastro | ColunaKit | 'custo' | 'catalogo' | `grupo:${string}` | `valores:${FiltroNumero}`
 type OpcaoFiltro = { value: string; label: string }
 // "Sem condição" (linha sem nenhuma condição) — fica sempre por último.
 const SEM_CONDICAO = '__sem_condicao__'
+// M-547: "Sem cor" (linha com pelo menos um código sem cor) — também sempre por último.
+const SEM_COR = '__sem_cor__'
 // M-289: "(em branco)" (linha sem Produto modelo ou sem Categoria de venda) —
 // também sempre por último.
 const EM_BRANCO = '__em_branco__'
@@ -5266,6 +5299,17 @@ const opcoesFiltroCondicao = computed<OpcaoFiltro[]>(() => {
   for (const p of grid.value?.products ?? []) for (const n of p.condicao_nomes ?? []) nomes.add(n)
   const az = [...nomes].sort((a, b) => a.localeCompare(b, 'pt-BR', { sensitivity: 'base' }))
   return [...az.map((n) => ({ value: n, label: n })), { value: SEM_CONDICAO, label: 'Sem condição' }]
+})
+
+// M-547 (06/12/2026): opções da Cor — só as cores que aparecem nas linhas da aba aberta, A–Z sem
+// olhar acento nem maiúscula; por último "Sem cor", só se alguma linha tiver um código sem cor.
+const opcoesFiltroCor = computed<OpcaoFiltro[]>(() => {
+  const linhas = grid.value?.products ?? []
+  const nomes = new Set<string>()
+  for (const p of linhas) for (const n of p.cores ?? []) if (n && n.trim()) nomes.add(n)
+  const az = [...nomes].sort((a, b) => a.localeCompare(b, 'pt-BR', { sensitivity: 'base' }))
+  const opcoes = az.map((n) => ({ value: n, label: n }))
+  return linhas.some((p) => linhaTemCodigoSemCor(p)) ? [...opcoes, { value: SEM_COR, label: 'Sem cor' }] : opcoes
 })
 
 // M-289: sem repetir e sem vazio, A–Z sem olhar maiúscula nem acento, com o
@@ -5345,6 +5389,7 @@ const pisoCondicaoVendaFiltro = computed(() =>
 function opcoesDoFiltro(f: FiltroLinha): OpcaoFiltro[] {
   switch (f) {
     case 'condicao': return opcoesFiltroCondicao.value
+    case 'cor': return opcoesFiltroCor.value
     case 'modelo': return opcoesFiltroModelo.value
     case 'categoriaVenda': return opcoesFiltroCategoriaVenda.value
     // Sem caixinhas: só o número (pisoCondicaoVendaFiltro).
@@ -5394,7 +5439,7 @@ function filtroLinhaLigado(f: FiltroLinha): boolean {
 
 // M-290 (02/12/2026): + 'kit' (o filtro das contas), para o "Filtro ligado" e o
 // botão Layout cheio; ele não entra em passaFiltrosLayout.
-const FILTROS_LINHA: FiltroLinha[] = ['condicao', 'modelo', 'categoriaVenda', 'condicaoVenda', 'kit', 'estoque', 'v7', 'v30', 'reposicao', 'pendencias']
+const FILTROS_LINHA: FiltroLinha[] = ['condicao', 'cor', 'modelo', 'categoriaVenda', 'condicaoVenda', 'kit', 'estoque', 'v7', 'v30', 'reposicao', 'pendencias']
 // Algum filtro de linha ligado: o botão Layout fica cheio na cor do tema (M-237); M-528: os por
 // valor também.
 const filtroLayoutLigado = computed(() => FILTROS_LINHA.some((f) => filtroLinhaLigado(f)) || filtrosPorValorLigados.value.length > 0)
@@ -5525,6 +5570,18 @@ function temPendencia(prodId: string): boolean {
 function chavesCondicaoDaLinha(prod: GridProduct): string[] {
   const nomes = prod.condicao_nomes ?? []
   return nomes.length ? nomes : [SEM_CONDICAO]
+}
+// M-547: algum código da linha sem cor (ou a linha sem nenhum código com cor).
+function linhaTemCodigoSemCor(prod: GridProduct): boolean {
+  const mapa = prod.cores_por_codigo ?? {}
+  const valores = Object.values(mapa)
+  return !(prod.cores ?? []).length || !valores.length || valores.some((v) => !v || !v.trim())
+}
+// M-547: em que opções da Cor a linha cai: cada cor dela e, se algum código não tem cor, também
+// "Sem cor" (passa se QUALQUER uma estiver marcada).
+function chavesCorDaLinha(prod: GridProduct): string[] {
+  const cores = (prod.cores ?? []).filter((n) => n && n.trim())
+  return linhaTemCodigoSemCor(prod) ? [...cores, SEM_COR] : cores
 }
 // M-289: em que opções do Produto modelo e da Categoria de venda a linha cai:
 // cada nome dela; sem nenhum (ou /grid sem o campo), "(em branco)".
@@ -5671,6 +5728,8 @@ function passaFiltrosLayout(prod: GridProduct): boolean {
     const off = desmarcadasDoFiltro('condicao')
     if (!chavesCondicaoDaLinha(prod).some((k) => !off.has(k))) return false
   }
+  // M-547: a Cor (alguma cor da linha marcada, ou "Sem cor" com algum código sem cor).
+  if (!passaFiltroDeNomes('cor', chavesCorDaLinha(prod))) return false
   // M-289: Produto modelo, Categoria de venda e Condição de venda (só ADM).
   if (!passaFiltroDeNomes('modelo', chavesModeloDaLinha(prod))) return false
   if (!passaFiltroDeNomes('categoriaVenda', chavesCategoriaVendaDaLinha(prod))) return false
@@ -5829,6 +5888,8 @@ function textoExcelDaColuna(chave: ColunaLayout, p: GridProduct): string {
   if (ehColunaKit(chave)) return String(Number((p as Record<string, unknown>)[`cost_${chave}`] || 0).toFixed(0))
   switch (chave) {
     case 'condicao': return textoCondicao(p)
+    // M-547: o mesmo texto da célula ("—" sem nenhuma cor).
+    case 'cor': return textoCor(p)
     case 'modelo': return textoModelo(p)
     case 'categoriaVenda': return textoCategoriaVenda(p)
     case 'condicaoVenda': return textoCondicaoVenda(p)
@@ -7917,8 +7978,9 @@ watch(department, async () => {
                           <span class="text-muted-foreground">·</span>
                           <button type="button" class="text-primary hover:underline" :data-acao="`filtro-${sub}-limpar`" @click="marcarTodasDoFiltro(sub, false)">Limpar</button>
                         </div>
-                        <!-- M-289: a lista do Produto modelo tem até 120px, com rolagem (M-528: as por valor também). -->
-                        <div :class="sub === 'modelo' || ehFiltroPorValor(sub) ? 'max-h-[120px] overflow-y-auto' : ''" :data-lista-filtro="sub">
+                        <!-- M-289: a lista do Produto modelo tem até 120px, com rolagem (M-528: as por valor
+                             também; M-547: a da Cor, que na Mala passa de 20 cores). -->
+                        <div :class="sub === 'modelo' || sub === 'cor' || ehFiltroPorValor(sub) ? 'max-h-[120px] overflow-y-auto' : ''" :data-lista-filtro="sub">
                           <div
                             v-for="o in opcoesNaCaixa(sub)"
                             :key="o.value"
@@ -8409,6 +8471,15 @@ watch(department, async () => {
                   title="Condição do produto, a mesma da tela Estoque. Linha com mais de um código mostra todas; passe o mouse na célula para ver a de cada código."
                   data-coluna="condicao"
                 >Condição</th>
+                <!-- M-547 (06/12/2026): Cor, logo depois da Condição, 240px fixos, com as classes
+                     dela. -->
+                <th
+                  v-else-if="col.chave === 'cor'"
+                  class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] z-30"
+                  :style="estiloFixa('cor')"
+                  title="Cor do produto, a mesma do Produtos 2. Linha com mais de um código mostra todas, em ordem alfabética; passe o mouse na célula para ver a de cada código."
+                  data-coluna="cor"
+                >Cor</th>
                 <!-- M-289 (02/12/2026): Produto modelo (112px), Categoria de venda
                      (100px) e Condição de venda (88px, só ADM) logo depois da
                      Condição, com as classes e a largura travada dela, sem linha
@@ -8538,6 +8609,17 @@ watch(department, async () => {
                   data-coluna="condicao"
                 >
                   <div class="w-16 truncate">{{ textoCondicao(prod) }}</div>
+                </td>
+                <!-- M-547 (06/12/2026): Cor — as cores da linha (A–Z, ", "; sem nenhuma "—") numa
+                     linha só, cortadas com "…" em 232px; a dica mostra a de cada código. -->
+                <td
+                  v-else-if="col.chave === 'cor'"
+                  class="sticky bg-background px-1 py-1 text-center text-xs text-foreground z-10"
+                  :style="estiloFixa('cor')"
+                  :title="tituloCor(prod)"
+                  data-coluna="cor"
+                >
+                  <div class="w-[232px] truncate">{{ textoCor(prod) }}</div>
                 </td>
                 <!-- M-289 (02/12/2026): Produto modelo, Categoria de venda e Condição
                      de venda (só ADM), como a Condição: valor do /grid (vários com

@@ -57,6 +57,8 @@ const CELULAR = {
   comprimento_cm: campo(20, SEM_MEDIDA), largura_cm: campo(15, SEM_MEDIDA), altura_cm: campo(8, SEM_MEDIDA), peso_kg: campo(0.5, SEM_MEDIDA),
   certificado: campo('Anatel'), modelo_certificado: campo('USM003'), garantia: campo(12), centro_custo: campo('Celular'),
   categoria: campo('Celular'), condicao_nomes: ['Novo'], modelo_nomes: [], categoria_venda: 'regular', cost_kit1: 900, cost_kit2: 1800,
+  // M-547 (06/12/2026): a Cor (o teste dela é o pricing-cor.cjs).
+  cores: ['Cinza', 'Dourado', 'Preto'],
 }
 // Mala: um código só, tudo igual.
 const MALA = {
@@ -192,8 +194,9 @@ const celulas = (async () => {
 })()
 
 // ---------- 4) o filtro da Categoria de venda e os "Filtrar" por valor
-const NOMES_FILTROS = ['SEM_CONDICAO', 'EM_BRANCO', 'OPCAO_EM_BRANCO', 'filtrosLinhas', 'filtrosMaiorQue', 'filtroLayoutAberto', 'OPCAO_MAIOR_QUE',
-  'OPCOES_ESTOQUE', 'OPCOES_VENDAS', 'OPCOES_PENDENCIAS', 'opcoesFiltroCondicao', 'ordenarNomes', 'opcoesFiltroModelo',
+const NOMES_FILTROS = ['SEM_CONDICAO', 'SEM_COR', 'EM_BRANCO', 'OPCAO_EM_BRANCO', 'filtrosLinhas', 'filtrosMaiorQue', 'filtroLayoutAberto', 'OPCAO_MAIOR_QUE',
+  'OPCOES_ESTOQUE', 'OPCOES_VENDAS', 'OPCOES_PENDENCIAS', 'opcoesFiltroCondicao', 'opcoesFiltroCor', 'linhaTemCodigoSemCor', 'chavesCorDaLinha',
+  'ordenarNomes', 'opcoesFiltroModelo',
   'opcoesFiltroCategoriaVenda', 'LIMITE_BUSCA_MODELO', 'buscaFiltroModelo', 'temBuscaFiltroModelo', 'semAcento', 'opcoesNaCaixa',
   'ESPERA_PISO_CONDICAO_VENDA', 'textoPisoCondicaoVenda', 'pisoCondicaoVendaAplicado', 'timerPisoCondicaoVenda',
   'numeroPisoCondicaoVenda', 'pisoCondicaoVendaFiltro', 'opcoesDoFiltro', 'desmarcadasDoFiltro', 'opcaoFiltroMarcada',
@@ -298,7 +301,8 @@ const so = (f, item, ...marcadas) => {
 const { COLUNAS_LAYOUT } = modulo(['LARGURA_FIXA', 'LARGURA_REPOSICAO', 'LARGURA_CONDICAO', 'LARGURA_MODELO', 'LARGURA_CATEGORIA_VENDA',
   'LARGURA_CONDICAO_VENDA', 'COLUNAS_LAYOUT'], {}, ['COLUNAS_LAYOUT'])
 const KITS = ['kit1', 'kit2', 'kit3', 'kit4', 'kit5', 'kit6', 'kit7', 'kit8']
-const ORDEM_PEDIDA = ['codigo', 'condicao', 'modelo', ...CADASTRO, 'categoriaVenda', 'condicaoVenda', 'estoque', 'v7', 'v30', 'reposicao']
+// M-547 (06/12/2026): + Cor logo depois da Condição (240px).
+const ORDEM_PEDIDA = ['codigo', 'condicao', 'cor', 'modelo', ...CADASTRO, 'categoriaVenda', 'condicaoVenda', 'estoque', 'v7', 'v30', 'reposicao']
 // M-529 (06/12/2026): + Catálogo (digitado na grade), logo depois do custo (Celular: depois do kit 8).
 assert.deepEqual(COLUNAS_LAYOUT.map((c) => c.chave), [...ORDEM_PEDIDA, ...KITS, 'custo', 'catalogo'])
 const NOMES_LAYOUT = ['LARGURA_PRODUTO', 'LARGURA_FIXA', 'LARGURA_REPOSICAO', 'LARGURA_CONDICAO', 'LARGURA_MODELO', 'LARGURA_CATEGORIA_VENDA',
@@ -330,7 +334,7 @@ const segs = (m) => m.segmentosCabecalho.value.map((s) => `${s.rotulo || '·'}×
   // Categoria de venda | Condição de venda | Estoque | 7d | 30d | Reposição | kits | contas.
   const m = montarLayout()
   assert.deepEqual(chaves(m), [...ORDEM_PEDIDA, ...KITS, 'catalogo'])
-  assert.deepEqual(m.itensLayout.value.map((i) => i.rotulo), ['Código', 'Condição', 'Produto modelo', 'Comprimento real cm', 'Largura real cm',
+  assert.deepEqual(m.itensLayout.value.map((i) => i.rotulo), ['Código', 'Condição', 'Cor', 'Produto modelo', 'Comprimento real cm', 'Largura real cm',
     'Altura real cm', 'Peso real kg', 'Certificado', 'Modelo do certificado', 'Garantia meses', 'Centro de custo', 'Categoria',
     'Categoria de venda', 'Condição de venda', 'Estoque', '7d', '30d', 'Reposição', 'kit 1', 'kit 2', 'kit 3', 'kit 4', 'kit 5', 'kit 6',
     'kit 7', 'kit 8', 'Catálogo', 'Amazon kit 1', 'Shopee kit 1', 'Pendências'])
@@ -339,24 +343,26 @@ const segs = (m) => m.segmentosCabecalho.value.map((s) => `${s.rotulo || '·'}×
   assert.deepEqual(kit3, { chave: 'kit3', rotulo: 'kit 3', coluna: true, filtro: 'kit3', ordem: 'kit3' })
   assert.deepEqual(m.itensLayout.value.find((i) => i.chave === 'grupo:shopee-kit1'),
     { chave: 'grupo:shopee-kit1', rotulo: 'Shopee kit 1', coluna: true, filtro: 'grupo:shopee-kit1', ordem: 'shopee-kit1', grupoContas: true })
-  assert.deepEqual(m.secoesLayout.value.map((s) => [s.titulo, s.itens.length]), [['', 27], ['Contas', 3]])
+  assert.deepEqual(m.secoesLayout.value.map((s) => [s.titulo, s.itens.length]), [['', 28], ['Contas', 3]])
   // Os grupos do cabeçalho: Dimensões (4) e Certificado (3), 16px antes de cada um e da coluna depois.
-  assert.deepEqual(segs(m), ['·×4', 'Dimensões×4', 'Certificado×3', '·×17'])
+  assert.deepEqual(segs(m), ['·×5', 'Dimensões×4', 'Certificado×3', '·×17'])
   assert.deepEqual([...m.colunasComEspaco.value], ['comprimento', 'certificado', 'centroCusto'])
-  assert.deepEqual(m.estiloFixa('comprimento'), { left: '552px', paddingLeft: '20px', minWidth: '96px', width: '96px', maxWidth: '96px' })
-  assert.deepEqual(m.estiloFixa('largura'), { left: '648px', minWidth: '64px', width: '64px', maxWidth: '64px' })
-  assert.deepEqual(m.segmentosCabecalho.value[1].estilo, { left: '552px', paddingLeft: '20px' })
+  // M-547: a Cor (240px, largura exata) empurra as da direita: 216 + 152 + 72 + 240 + 112 = 792.
+  assert.deepEqual(m.estiloFixa('cor'), { left: '440px', minWidth: '240px', width: '240px', maxWidth: '240px' })
+  assert.deepEqual(m.estiloFixa('comprimento'), { left: '792px', paddingLeft: '20px', minWidth: '96px', width: '96px', maxWidth: '96px' })
+  assert.deepEqual(m.estiloFixa('largura'), { left: '888px', minWidth: '64px', width: '64px', maxWidth: '64px' })
+  assert.deepEqual(m.segmentosCabecalho.value[1].estilo, { left: '792px', paddingLeft: '20px' })
   // Esconder: a coluna sai da tela, as da direita encostam, o grupo encolhe; fica lembrada (colunasOcultas).
   m.mostrarColunaLayout('peso', false)
   m.mostrarColunaLayout('kit5', false)
   assert.ok(!chaves(m).includes('peso') && !chaves(m).includes('kit5'))
   assert.deepEqual([...m.ctx.colunasOcultas.value], ['peso', 'kit5'])
   assert.equal(m.colunaLayoutVisivel('peso'), false)
-  assert.deepEqual(segs(m), ['·×4', 'Dimensões×3', 'Certificado×3', '·×16'])
+  assert.deepEqual(segs(m), ['·×5', 'Dimensões×3', 'Certificado×3', '·×16'])
   // O grupo inteiro escondido: sem o nome e sem o espaço.
   for (const c of ['comprimento', 'largura', 'altura']) m.mostrarColunaLayout(c, false)
   for (const c of ['certificado', 'modeloCertificado', 'garantia']) m.mostrarColunaLayout(c, false)
-  assert.deepEqual(segs(m), ['·×20'])
+  assert.deepEqual(segs(m), ['·×21'])
   assert.equal(m.colunasComEspaco.value.size, 0)
   m.marcarColunasLayout(true)
   assert.equal(m.ctx.colunasOcultas.value.size, 0)
@@ -367,7 +373,7 @@ const segs = (m) => m.segmentosCabecalho.value.map((s) => `${s.rotulo || '·'}×
   assert.deepEqual(chaves(m), [...ORDEM_PEDIDA, ...KITS, 'catalogo'], 'as colunas fixas não mudam')
   // Tela estreita: a Descrição num pedaço só dela (a única presa).
   const estreita = montarLayout({ soltas: true })
-  assert.deepEqual(segs(estreita), ['·×1', '·×3', 'Dimensões×4', 'Certificado×3', '·×17'])
+  assert.deepEqual(segs(estreita), ['·×1', '·×4', 'Dimensões×4', 'Certificado×3', '·×17'])
   assert.deepEqual(estreita.segmentosCabecalho.value.map((s) => s.fixa), [true, false, false, false, false])
   // Mala: sem os kits, com o Custo; quem não é ADM, sem a Condição de venda.
   assert.deepEqual(chaves(montarLayout({ dept: 'mala', admin: false })), [...ORDEM_PEDIDA.filter((c) => c !== 'condicaoVenda'), 'custo', 'catalogo'])
@@ -380,11 +386,11 @@ const segs = (m) => m.segmentosCabecalho.value.map((s) => `${s.rotulo || '·'}×
   ordem = lib.moverColuna(ordem, 'kit3', 'estoque')
   ordem = lib.moverColuna(ordem, 'garantia', 'reposicao')
   const m = montarLayout({ ordem })
-  assert.deepEqual(chaves(m), ['categoria', 'codigo', 'condicao', 'modelo', 'comprimento', 'largura', 'altura', 'peso', 'certificado',
+  assert.deepEqual(chaves(m), ['categoria', 'codigo', 'condicao', 'cor', 'modelo', 'comprimento', 'largura', 'altura', 'peso', 'certificado',
     'modeloCertificado', 'centroCusto', 'categoriaVenda', 'condicaoVenda', 'kit3', 'estoque', 'v7', 'v30', 'garantia', 'reposicao', 'kit1',
     'kit2', 'kit4', 'kit5', 'kit6', 'kit7', 'kit8', 'catalogo'])
   // O cabeçalho e as células andam pela mesma lista; a Garantia longe leva o nome do grupo por cima.
-  assert.deepEqual(segs(m), ['·×5', 'Dimensões×4', 'Certificado×2', '·×7', 'Certificado×1', '·×9'])
+  assert.deepEqual(segs(m), ['·×6', 'Dimensões×4', 'Certificado×2', '·×7', 'Certificado×1', '·×9'])
   assert.deepEqual(m.colunasFixas.value.slice(0, 3).map((c) => `${c.chave}@${c.left}`), ['produto@0', 'categoria@216', 'codigo@304'])
   // O menu segue a ordem.
   assert.deepEqual(m.itensLayout.value.slice(0, 2).map((i) => i.rotulo), ['Categoria', 'Código'])
@@ -397,8 +403,9 @@ const segs = (m) => m.segmentosCabecalho.value.map((s) => `${s.rotulo || '·'}×
   const antiga = ['kit', 'estoque', 'condicao', 'modelo', 'categoriaVenda', 'condicaoVenda', 'v7', 'v30', 'reposicao']
   const convertida = JSON.parse(conv(JSON.stringify(antiga)))
   assert.deepEqual(convertida, [...KITS, 'estoque', 'condicao', 'modelo', 'categoriaVenda', 'condicaoVenda', 'v7', 'v30', 'reposicao', 'custo'])
+  // M-547: a Cor entra logo depois da Condição, onde ela estiver.
   assert.deepEqual(lib.lerOrdem(JSON.stringify(convertida), COLUNAS_LAYOUT.map((c) => c.chave)), ['codigo', ...KITS, 'estoque', 'condicao',
-    'modelo', ...CADASTRO, 'categoriaVenda', 'condicaoVenda', 'v7', 'v30', 'reposicao', 'custo', 'catalogo'])
+    'cor', 'modelo', ...CADASTRO, 'categoriaVenda', 'condicaoVenda', 'v7', 'v30', 'reposicao', 'custo', 'catalogo'])
   // A nova (sem "kit"), estragada ou vazia: nada a converter.
   for (const t of [JSON.stringify([...KITS, 'estoque']), '{{{', '', null, '[]']) assert.equal(conv(t), null, String(t))
   // A conversão roda antes da leitura da peça comum (o onMounted dela vem logo depois).
@@ -458,7 +465,7 @@ function excel({ ordem = null, ocultas = [], ocultasGrupos = [], dept = 'celular
     colunasOrdenadas.value = lib.lerOrdem(JSON.stringify(ordem), COLUNAS_LAYOUT.map((c) => c.chave)).map((c) => porChave.get(c))
   }
   const { GRUPOS_FABRICA } = modulo(['PLATFORM_ORDER', 'GRUPOS_FABRICA'], {}, ['GRUPOS_FABRICA'])
-  const m = modulo(['textoCondicao', 'textoModelo', 'textoCategoriaVenda', 'textoCondicaoVenda', 'ehColunaKit', 'numeroDaColunaKit',
+  const m = modulo(['textoCondicao', 'textoCor', 'textoModelo', 'textoCategoriaVenda', 'textoCondicaoVenda', 'ehColunaKit', 'numeroDaColunaKit',
     'colunasDoLayout', 'OCULTAR_COLUNA', 'colunaLayoutVisivel', 'codigosDaLinha', ...NOMES_CADASTRO, ...NOMES_GRUPOS.filter((n) => n !== 'GRUPOS_FABRICA'),
     'textoCatalogo', 'textoExcelDaColuna', 'handleExportExcel'], {
     ...ocultos(), colunasOrdenadas, colunasOcultas: ref(new Set([...ocultas, ...ocultasGrupos])), isAdmin: ref(true), department: ref(dept),
@@ -477,14 +484,15 @@ function excel({ ordem = null, ocultas = [], ocultasGrupos = [], dept = 'celular
 {
   const [cabecalho, l1, l2] = excel()
   const KIT_EXCEL = ['Kit1', 'Kit2', 'Kit3', 'Kit4', 'Kit5', 'Kit6', 'Kit7', 'Kit8']
-  assert.deepEqual(cabecalho, ['SKU', 'Descrição', 'Código', 'Condição', 'Produto modelo', 'Comprimento real cm', 'Largura real cm',
+  // M-547: a Cor depois da Condição, com o texto da célula ("—" sem cor).
+  assert.deepEqual(cabecalho, ['SKU', 'Descrição', 'Código', 'Condição', 'Cor', 'Produto modelo', 'Comprimento real cm', 'Largura real cm',
     'Altura real cm', 'Peso real kg', 'Certificado', 'Modelo do certificado', 'Garantia meses', 'Centro de custo', 'Categoria',
     'Categoria de venda', 'Condição de venda', 'Estoque', '7d', '30d', 'Reposição', ...KIT_EXCEL, 'Catálogo', 'atlas', 'kia', 'atlas', 'fiore'])
   // O Código com todos os códigos; o texto da tela (o cinza não vai: só o valor); vazio em branco.
-  assert.deepEqual(l1.slice(0, 16), ['dg052', 'Doogee S118 Pro 8.256', 'dg052, dg053, dg054, dg115', 'Novo', '—', '20', '15', '8', '0,50',
-    'Anatel', 'USM003', '12', 'Celular', 'Celular', 'regular', '—'])
-  assert.deepEqual(l2.slice(2, 14), ['', '—', '—', '', '', '', '', '', '', '', '', ''])
-  assert.deepEqual(l1.slice(20, 22), ['900', '1800'])
+  assert.deepEqual(l1.slice(0, 17), ['dg052', 'Doogee S118 Pro 8.256', 'dg052, dg053, dg054, dg115', 'Novo', 'Cinza, Dourado, Preto', '—', '20',
+    '15', '8', '0,50', 'Anatel', 'USM003', '12', 'Celular', 'Celular', 'regular', '—'])
+  assert.deepEqual(l2.slice(2, 15), ['', '—', '—', '—', '', '', '', '', '', '', '', '', ''])
+  assert.deepEqual(l1.slice(21, 23), ['900', '1800'])
   assert.deepEqual(l1.slice(-4), ['1349', '1349', '1299', '1349'])
   // Com o Layout: Peso e kits 3–8 escondidos, a Categoria antes do Código, o grupo Shopee kit 2 escondido e a Shopee kit 1 primeiro.
   const ordem = lib.moverColuna(COLUNAS_LAYOUT.map((c) => c.chave), 'categoria', 'codigo')
@@ -496,7 +504,7 @@ function excel({ ordem = null, ocultas = [], ocultasGrupos = [], dept = 'celular
   assert.deepEqual(linha2.slice(2, 4), ['Celular', 'dg052, dg053, dg054, dg115'])
   // Mala: o Custo no lugar dele.
   const [cabMala] = excel({ dept: 'mala' })
-  assert.deepEqual(cabMala.slice(18, 22), ['30d', 'Reposição', 'Custo', 'Catálogo'])
+  assert.deepEqual(cabMala.slice(19, 23), ['30d', 'Reposição', 'Custo', 'Catálogo'])
   console.log('pricing-colunas-m528: Excel ok')
 }
 

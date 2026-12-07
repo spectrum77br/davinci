@@ -125,7 +125,9 @@ const declaracao = (nome) => {
 }
 // M-528 (06/12/2026): as colunas novas (Código e as do cadastro) entram à vista; escondidas no
 // Layout, as outras voltam exatamente para onde estavam.
-const NOVAS_M528 = ['codigo', 'comprimento', 'largura', 'altura', 'peso', 'certificado', 'modeloCertificado', 'garantia', 'centroCusto', 'categoria']
+// M-547 (06/12/2026): a Cor (240px, logo depois da Condição) também.
+const NOVAS_M528 = ['codigo', 'comprimento', 'largura', 'altura', 'peso', 'certificado', 'modeloCertificado', 'garantia', 'centroCusto', 'categoria',
+  'cor']
 function colunas({ admin = true, dept = 'celular', ocultas = [] } = {}) {
   const ctx = {
     ocultarCondicao: ref(false), ocultarEstoque: ref(false), ocultar7d: ref(false), ocultar30d: ref(false), ocultarReposicao: ref(false),
@@ -160,15 +162,17 @@ async function principal() {
   }
   // M-528: com as novas à vista (o padrão), na ordem pedida; +16px antes de Dimensões, de
   // Certificado e de Centro de custo (a que vem logo depois do grupo).
-  assert.deepEqual(pos(colunas({ dept: 'mala' })), ['produto@0', 'codigo@216', 'condicao@368', 'modelo@440', 'comprimento@552',
-    'largura@648', 'altura@712', 'peso@776', 'certificado@840', 'modeloCertificado@936', 'garantia@1024', 'centroCusto@1088',
-    'categoria@1192', 'categoriaVenda@1280', 'condicaoVenda@1380', 'estoque@1468', 'v7@1524', 'v30@1580', 'reposicao@1636', 'custo@1700',
-    'catalogo@1756'])
+  // M-547: + Cor (240px) logo depois da Condição; as da direita andam 240px.
+  assert.deepEqual(pos(colunas({ dept: 'mala' })), ['produto@0', 'codigo@216', 'condicao@368', 'cor@440', 'modelo@680', 'comprimento@792',
+    'largura@888', 'altura@952', 'peso@1016', 'certificado@1080', 'modeloCertificado@1176', 'garantia@1264', 'centroCusto@1328',
+    'categoria@1432', 'categoriaVenda@1520', 'condicaoVenda@1620', 'estoque@1708', 'v7@1764', 'v30@1820', 'reposicao@1876', 'custo@1940',
+    'catalogo@1996'])
   {
     const m = colunas({ dept: 'mala' })
     assert.deepEqual(m.estiloFixa('codigo'), { left: '216px', minWidth: '152px', width: '152px', maxWidth: '152px' })
-    assert.deepEqual(m.estiloFixa('comprimento'), { left: '552px', paddingLeft: '20px', minWidth: '96px', width: '96px', maxWidth: '96px' })
-    assert.deepEqual(m.estiloFixa('largura'), { left: '648px', minWidth: '64px', width: '64px', maxWidth: '64px' })
+    assert.deepEqual(m.estiloFixa('cor'), { left: '440px', minWidth: '240px', width: '240px', maxWidth: '240px' })
+    assert.deepEqual(m.estiloFixa('comprimento'), { left: '792px', paddingLeft: '20px', minWidth: '96px', width: '96px', maxWidth: '96px' })
+    assert.deepEqual(m.estiloFixa('largura'), { left: '888px', minWidth: '64px', width: '64px', maxWidth: '64px' })
   }
 
   // A linha de verdade (abertura do <tr> + a célula do nome) com as linhas do exemplo.

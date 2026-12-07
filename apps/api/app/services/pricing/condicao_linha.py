@@ -18,6 +18,7 @@ from dataclasses import dataclass
 
 from app.services.pricing.estoque_linha import pecas_da_linha
 from app.services.produto_cadastros import ordem as ordem_nome
+from app.services.produto_composicao import ordem_natural
 from app.services.produto_condicao import LeitorProduto
 from app.services.produto_regras import base_valida
 
@@ -40,6 +41,28 @@ def condicao_da_linha(leitor: LeitorProduto, sku_linha: str | None) -> CondicaoD
         for n in nomes:
             todos.setdefault(n, None)
     return CondicaoDaLinha(tuple(sorted(todos, key=ordem_nome)), tuple(codigos))
+
+
+@dataclass(frozen=True)
+class CorDaLinha:
+    """M-547 (06/12/2026): a coluna Cor da tela Vendas. `cores` = as cores de TODOS os códigos da
+    linha, sem repetir, A–Z sem acento (ex.: ("Azul", "Laranja", "Preto")); `por_codigo` = cada
+    código, na ordem da coluna Código (A–Z com o número na ordem), com o nome da cor ou None."""
+
+    cores: tuple[str, ...]
+    por_codigo: tuple[tuple[str, str | None], ...]
+
+
+def cor_da_linha(leitor: LeitorProduto, sku_linha: str | None) -> CorDaLinha:
+    """Mesmo molde da Condição: a cor de cada código é a do Produtos 2 (`produto_regras.cor_id`,
+    pela chave `sku_base`; o kit tem a sua). Código que não serve de chave fica sem cor. Não é o
+    "resumir" da M-528 (só o valor mais comum): aqui entram todas."""
+    por_codigo: list[tuple[str, str | None]] = []
+    for peca in sorted(pecas_da_linha(sku_linha), key=ordem_natural):
+        cor = leitor.cor(peca) if base_valida(peca, leitor.tags) is not None else None
+        por_codigo.append((peca, (cor or "").strip() or None))
+    cores = sorted({c for _, c in por_codigo if c}, key=ordem_nome)
+    return CorDaLinha(tuple(cores), tuple(por_codigo))
 
 
 def pecas_da_grade(skus_das_linhas: list[str | None]) -> list[str]:

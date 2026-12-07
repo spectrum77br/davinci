@@ -100,8 +100,9 @@ const tp = ler('pages/pricing/[tab].vue')
   assert.doesNotMatch(cgo, /bg-\[#f8fefd\]|colunaBg|font-bold text-foreground|'text-muted-foreground',/)
   // M-289 (02/12/2026): + Produto modelo, Categoria de venda e Condição de venda, com as classes da Condição.
   // M-528 (06/12/2026): + Código e as do cadastro (Dimensões, Certificado, Centro de custo, Categoria: um td só).
-  assert.equal((cgo.match(/class="sticky bg-background px-1 py-1 text-center text-xs text-foreground z-10"/g) || []).length, 10,
-    'Condição, Produto modelo, Categoria de venda, Condição de venda, Estoque, 7d, 30d, Reposição, Código e as do cadastro brancos, sem negrito')
+  // M-547 (06/12/2026): + Cor (as classes da Condição).
+  assert.equal((cgo.match(/class="sticky bg-background px-1 py-1 text-center text-xs text-foreground z-10"/g) || []).length, 11,
+    'Condição, Cor, Produto modelo, Categoria de venda, Condição de venda, Estoque, 7d, 30d, Reposição, Código e as do cadastro brancos, sem negrito')
   assert.match(cgo, /class="sticky bg-background text-blue-700 font-bold px-1 py-1 text-center text-xs z-10 cursor-pointer"/, 'valor azul do custo fica')
   assert.match(cgo, /'ring-2 ring-blue-500 ring-inset' : ''/, 'anel da célula selecionada fica')
   assert.match(cgo, /'bg-blue-100\/80': pushStates/, 'envio em andamento fica')

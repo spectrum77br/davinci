@@ -92,7 +92,9 @@ const ocultos = (o = {}) => ({
 })
 // M-528 (06/12/2026): Código e as colunas do cadastro (aqui escondidas: a posição delas está em
 // pricing-colunas-m528.cjs) e um custo de kit por coluna (aqui só o kit 1 à vista).
-const NOVAS_M528 = ['codigo', 'comprimento', 'largura', 'altura', 'peso', 'certificado', 'modeloCertificado', 'garantia', 'centroCusto', 'categoria']
+// M-547 (06/12/2026): a Cor também escondida aqui (o teste dela é o pricing-cor.cjs).
+const NOVAS_M528 = ['codigo', 'comprimento', 'largura', 'altura', 'peso', 'certificado', 'modeloCertificado', 'garantia', 'centroCusto', 'categoria',
+  'cor']
 const SO_KIT1 = ['kit2', 'kit3', 'kit4', 'kit5', 'kit6', 'kit7', 'kit8']
 {
   const montar = ({ admin = true, dept = 'celular', ...oc } = {}) => modulo(
@@ -154,7 +156,8 @@ const SO_KIT1 = ['kit2', 'kit3', 'kit4', 'kit5', 'kit6', 'kit7', 'kit8']
   const CADASTRO = ['Comprimento real cm', 'Largura real cm', 'Altura real cm', 'Peso real kg', 'Certificado', 'Modelo do certificado',
     'Garantia meses', 'Centro de custo', 'Categoria']
   const KITS = ['kit 1', 'kit 2', 'kit 3', 'kit 4', 'kit 5', 'kit 6', 'kit 7', 'kit 8']
-  assert.deepEqual(rotulos(), ['Código', 'Condição', 'Produto modelo', ...CADASTRO, 'Categoria de venda', 'Condição de venda', 'Estoque', '7d',
+  // M-547: + Cor logo depois da Condição.
+  assert.deepEqual(rotulos(), ['Código', 'Condição', 'Cor', 'Produto modelo', ...CADASTRO, 'Categoria de venda', 'Condição de venda', 'Estoque', '7d',
     '30d', 'Reposição', ...KITS, 'Catálogo', 'Pendências']) // M-529: + Catálogo
   for (const chave of ['modelo', 'categoriaVenda', 'condicaoVenda']) {
     const item = m.itensLayout.value.find((i) => i.chave === chave)
@@ -173,18 +176,18 @@ const SO_KIT1 = ['kit2', 'kit3', 'kit4', 'kit5', 'kit6', 'kit7', 'kit8']
   assert.equal(colunasOcultas.value.size, 0)
   // Equipe: o item Condição de venda não existe (nem caixinha nem "Filtrar"); Limpar não mexe na caixa dela.
   isAdmin.value = false
-  assert.deepEqual(rotulos(), ['Código', 'Condição', 'Produto modelo', ...CADASTRO, 'Categoria de venda', 'Estoque', '7d', '30d', 'Reposição',
+  assert.deepEqual(rotulos(), ['Código', 'Condição', 'Cor', 'Produto modelo', ...CADASTRO, 'Categoria de venda', 'Estoque', '7d', '30d', 'Reposição',
     ...KITS, 'Catálogo', 'Pendências'])
   m.marcarColunasLayout(false)
   assert.equal(o.ocultarCondicaoVenda.value, false)
   assert.equal(o.ocultarModelo.value, true)
-  assert.deepEqual([...colunasOcultas.value], ['codigo', 'comprimento', 'largura', 'altura', 'peso', 'certificado', 'modeloCertificado', 'garantia',
+  assert.deepEqual([...colunasOcultas.value], ['codigo', 'cor', 'comprimento', 'largura', 'altura', 'peso', 'certificado', 'modeloCertificado', 'garantia',
     'centroCusto', 'categoria', 'kit1', 'kit2', 'kit3', 'kit4', 'kit5', 'kit6', 'kit7', 'kit8', 'catalogo'], 'as novas na lista das escondidas')
   m.marcarColunasLayout(true)
   // Mala/Eletro: sem os kits, com o Custo.
   isAdmin.value = true
   department.value = 'mala'
-  assert.deepEqual(rotulos(), ['Código', 'Condição', 'Produto modelo', ...CADASTRO, 'Categoria de venda', 'Condição de venda', 'Estoque', '7d',
+  assert.deepEqual(rotulos(), ['Código', 'Condição', 'Cor', 'Produto modelo', ...CADASTRO, 'Categoria de venda', 'Condição de venda', 'Estoque', '7d',
     '30d', 'Reposição', 'Custo', 'Catálogo', 'Pendências'])
   // Chaves novas, uma por coluna (precos.ocultar…), lidas e gravadas no onMounted.
   assert.match(setup, /const CHAVE_OCULTAR_MODELO = 'precos\.ocultarModelo'/)
@@ -221,15 +224,15 @@ function montarFiltros(produtos, { modelos = [], categorias = [], admin = true, 
     pushItemsBatch: async (items) => { enviados.push(...items.map((x) => `${x.pricing_product_id}::${x.pricing_account_id}`)) },
   }
   const m = modulo(
-    ['SEM_CONDICAO', 'EM_BRANCO', 'OPCAO_EM_BRANCO', 'filtrosLinhas', 'filtrosMaiorQue', 'filtroLayoutAberto', 'OPCAO_MAIOR_QUE',
-      'OPCOES_ESTOQUE', 'OPCOES_VENDAS', 'OPCOES_PENDENCIAS', 'opcoesFiltroCondicao', 'ordenarNomes', 'opcoesFiltroModelo',
+    ['SEM_CONDICAO', 'SEM_COR', 'EM_BRANCO', 'OPCAO_EM_BRANCO', 'filtrosLinhas', 'filtrosMaiorQue', 'filtroLayoutAberto', 'OPCAO_MAIOR_QUE',
+      'OPCOES_ESTOQUE', 'OPCOES_VENDAS', 'OPCOES_PENDENCIAS', 'opcoesFiltroCondicao', 'opcoesFiltroCor', 'ordenarNomes', 'opcoesFiltroModelo',
       'opcoesFiltroCategoriaVenda', 'LIMITE_BUSCA_MODELO', 'buscaFiltroModelo', 'temBuscaFiltroModelo', 'semAcento', 'opcoesNaCaixa',
       'ESPERA_PISO_CONDICAO_VENDA', 'textoPisoCondicaoVenda', 'pisoCondicaoVendaAplicado', 'timerPisoCondicaoVenda',
       'definirPisoCondicaoVenda', 'numeroPisoCondicaoVenda', 'pisoCondicaoVendaFiltro', 'opcoesDoFiltro', 'desmarcadasDoFiltro',
       'opcaoFiltroMarcada', 'marcarOpcaoFiltro', 'marcarTodasDoFiltro', 'filtroLinhaLigado', 'FILTROS_LINHA', 'filtroLayoutLigado',
       'alternarFiltroLayoutAberto', 'zerarFiltrosLinhas', 'textoMaiorQue', 'definirMaiorQue', 'numeroMaiorQue', 'valorDaLinha',
-      'passaFiltroNumero', 'temPendencia', 'chavesCondicaoDaLinha', 'chavesModeloDaLinha', 'chavesCategoriaVendaDaLinha',
-      'passaFiltroDeNomes', 'passaFiltroCondicaoVenda',
+      'passaFiltroNumero', 'temPendencia', 'chavesCondicaoDaLinha', 'linhaTemCodigoSemCor', 'chavesCorDaLinha', 'chavesModeloDaLinha',
+      'chavesCategoriaVendaDaLinha', 'passaFiltroDeNomes', 'passaFiltroCondicaoVenda',
       // M-528 (06/12/2026): os filtros por valor (Código, as do cadastro, kits, custo e grupos de contas).
       'ehColunaKit', 'CAMPO_DO_CADASTRO', 'ehColunaCadastro', 'ehFiltroPorValor', 'filtrosDaCaixa', 'codigosDaLinha', 'numeroBr',
       'campoDoCadastro', 'textoDoCadastro', 'textoCatalogo', 'chavesPorValor', 'numeroDoValor', 'ordenarValores', 'opcoesPorValorCalculadas',
@@ -629,7 +632,8 @@ assert.equal(prodsMala.filter((p) => p.modelo_nomes.length).length, 32)
   assert.match(resto, /<template v-for="sub in filtrosDaCaixa\(item\.filtro\)" :key="sub">/)
   assert.match(resto, /v-if="sub === 'modelo' && temBuscaFiltroModelo"\s*v-model="buscaFiltroModelo"[\s\S]*?placeholder="Buscar modelo…"/)
   assert.ok(resto.indexOf('Buscar modelo…') < resto.indexOf('Marcar todas'), 'a busca em cima')
-  assert.match(resto, /:class="sub === 'modelo' \|\| ehFiltroPorValor\(sub\) \? 'max-h-\[120px\] overflow-y-auto' : ''"/)
+  // M-547: a lista da Cor também rola.
+  assert.match(resto, /:class="sub === 'modelo' \|\| sub === 'cor' \|\| ehFiltroPorValor\(sub\) \? 'max-h-\[120px\] overflow-y-auto' : ''"/)
   assert.match(resto, /v-for="o in opcoesNaCaixa\(sub\)"/)
   // O Excel continua com o botão de sempre; o Atualizar ▾ não mudou de lugar.
   assert.match(tabela, /@click="handleExportExcel"/)

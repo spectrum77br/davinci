@@ -281,10 +281,12 @@ async function principal() {
     // M-528 (06/12/2026): Código, Dimensões, Certificado, Centro de custo e Categoria e o valor em cinza, depois da Condição de venda.
     // M-529 (06/12/2026): a sub-aba Produtos saiu — "kit 1 a kit 8 e custo" (só leitura, do cadastro) e o
     // "Catálogo" (digitado na grade) entram antes do "Valor em cinza".
-    assert.deepEqual(termos('Como ler uma célula'), ['Número', '"—"', 'Cartão vermelho', '"(!) 3863 +2"', '"(1) 1175"', 'Condição',
+    // M-547 (06/12/2026): a Cor logo depois da Condição, com o filtro "Sem cor".
+    assert.deepEqual(termos('Como ler uma célula'), ['Número', '"—"', 'Cartão vermelho', '"(!) 3863 +2"', '"(1) 1175"', 'Condição', 'Cor',
       'Produto modelo', 'Categoria de venda', 'Condição de venda (ADM)', 'Código', 'Dimensões', 'Certificado',
       'Centro de custo e Categoria', 'kit 1 a kit 8 e custo', 'Catálogo', 'Valor em cinza', 'Cor de fundo'])
-    assert.equal(secao('Como ler uma célula').itens.length, 17)
+    assert.equal(secao('Como ler uma célula').itens.length, 18)
+    assert.match(secao('Como ler uma célula').itens.find((i) => i.termo === 'Cor').texto, /Produtos 2[\s\S]*"Sem cor"/)
     assert.match(secao('Como ler uma célula').itens.find((i) => i.termo === 'Catálogo').texto, /clique para digitar/)
     assert.match(secao('Como ler uma célula').itens.find((i) => i.termo === 'kit 1 a kit 8 e custo').texto, /cadastro do produto/)
     assert.doesNotMatch(JSON.stringify(AJUDA), /aba Produtos|sub-aba Produtos|Bling/, 'a Ajuda não manda mais para a sub-aba Produtos nem cita o Bling')

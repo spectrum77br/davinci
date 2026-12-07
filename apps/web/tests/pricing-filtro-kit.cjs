@@ -95,6 +95,8 @@ const NOMES = [
   // filtros do Layout (os de linha e o do Kit)
   'SEM_CONDICAO', 'EM_BRANCO', 'OPCAO_EM_BRANCO', 'filtrosLinhas', 'filtrosMaiorQue', 'filtroLayoutAberto', 'OPCAO_MAIOR_QUE',
   'OPCOES_ESTOQUE', 'OPCOES_VENDAS', 'OPCOES_PENDENCIAS', 'opcoesFiltroCondicao', 'ordenarNomes', 'opcoesFiltroModelo',
+  // M-547 (06/12/2026): o filtro da Cor (sem nada ligado aqui)
+  'SEM_COR', 'opcoesFiltroCor', 'linhaTemCodigoSemCor', 'chavesCorDaLinha', 'textoCor',
   'opcoesFiltroCategoriaVenda', 'LIMITE_BUSCA_MODELO', 'buscaFiltroModelo', 'temBuscaFiltroModelo', 'semAcento', 'opcoesNaCaixa',
   'ESPERA_PISO_CONDICAO_VENDA', 'textoPisoCondicaoVenda', 'pisoCondicaoVendaAplicado', 'timerPisoCondicaoVenda',
   'numeroPisoCondicaoVenda', 'pisoCondicaoVendaFiltro', 'opcoesDoFiltro', 'desmarcadasDoFiltro', 'opcaoFiltroMarcada',
@@ -117,7 +119,9 @@ const NOMES = [
   'textoCondicao', 'textoModelo', 'textoCategoriaVenda', 'textoCondicaoVenda', 'textoCatalogo', 'textoExcelDaColuna', 'handleExportExcel',
 ]
 // M-528 (06/12/2026): Código e as colunas do cadastro escondidas aqui (o teste delas é o pricing-colunas-m528.cjs).
-const NOVAS_M528 = ['codigo', 'comprimento', 'largura', 'altura', 'peso', 'certificado', 'modeloCertificado', 'garantia', 'centroCusto', 'categoria']
+// M-547 (06/12/2026): a Cor também (o teste dela é o pricing-cor.cjs).
+const NOVAS_M528 = ['codigo', 'comprimento', 'largura', 'altura', 'peso', 'certificado', 'modeloCertificado', 'garantia', 'centroCusto', 'categoria',
+  'cor']
 const COLUNAS_KIT = ['kit1', 'kit2', 'kit3', 'kit4', 'kit5', 'kit6', 'kit7', 'kit8']
 const EXPOR = ['gridAccounts', 'gridPlatformOptions', 'gridContaOptions', 'alternarFiltro', 'marcarEquipes', 'accountGroups',
   'opcoesDoFiltro', 'opcoesNaCaixa', 'marcarOpcaoFiltro', 'marcarTodasDoFiltro', 'filtroLinhaLigado', 'filtroLayoutLigado',
@@ -182,7 +186,7 @@ const grupos = (f) => f.accountGroups.value.map((g) => `${g.label}: ${g.accounts
     { chave: 'kitContas', rotulo: 'Kit das contas', coluna: false, filtro: 'kit', ordem: null })
   assert.deepEqual(f.itensLayout.value.find((i) => i.chave === 'kit3'), { chave: 'kit3', rotulo: 'kit 3', coluna: true, filtro: 'kit3', ordem: 'kit3' })
   // Na ordem da tabela (M-476, 04/12/2026; antes em A–Z): …, Reposição, os kits e, no fim, Kit das contas e Pendências.
-  assert.deepEqual(f.itensLayout.value.map((i) => i.rotulo), ['Código', 'Condição', 'Produto modelo', 'Comprimento real cm',
+  assert.deepEqual(f.itensLayout.value.map((i) => i.rotulo), ['Código', 'Condição', 'Cor', 'Produto modelo', 'Comprimento real cm',
     'Largura real cm', 'Altura real cm', 'Peso real kg', 'Certificado', 'Modelo do certificado', 'Garantia meses', 'Centro de custo',
     'Categoria', 'Categoria de venda', 'Condição de venda', 'Estoque', '7d', '30d', 'Reposição', 'kit 1', 'kit 2', 'kit 3', 'kit 4',
     'kit 5', 'kit 6', 'kit 7', 'kit 8', 'Catálogo', 'Kit das contas', 'Pendências']) // M-529: + Catálogo

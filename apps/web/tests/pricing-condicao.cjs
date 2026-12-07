@@ -71,6 +71,9 @@ const colunasOrdenadas = ref(COLUNAS_LAYOUT)
 // M-528 (06/12/2026): Código e as colunas do cadastro escondidas aqui (o teste delas é o
 // pricing-colunas-m528.cjs).
 const NOVAS_M528 = ['codigo', 'comprimento', 'largura', 'altura', 'peso', 'certificado', 'modeloCertificado', 'garantia', 'centroCusto', 'categoria']
+// M-547 (06/12/2026): a Cor (logo depois da Condição) também escondida nas contas de posição (o
+// teste dela é o pricing-cor.cjs).
+const ESCONDIDAS = [...NOVAS_M528, 'cor']
 
 // ---------- 2) colunas fixas: Condição depois de Produto, 72px; as da direita andam 72px
 {
@@ -81,7 +84,7 @@ const NOVAS_M528 = ['codigo', 'comprimento', 'largura', 'altura', 'peso', 'certi
     {
       ocultarCondicao: ref(oculta), ocultarEstoque: ref(!estoque), ocultar7d: ref(!estoque), ocultar30d: ref(!estoque),
       // M-528: cada kit é uma coluna do Layout (os 8 à vista; o Kit das contas desligado).
-      ocultarReposicao: ref(!estoque), department: ref(dept), colunasOcultas: ref(new Set(NOVAS_M528)), kitsMarcadosFiltro: ref(null),
+      ocultarReposicao: ref(!estoque), department: ref(dept), colunasOcultas: ref(new Set(ESCONDIDAS)), kitsMarcadosFiltro: ref(null),
       // M-289 (02/12/2026): as três colunas novas escondidas aqui (o teste delas é o pricing-colunas-cadastro.cjs).
       ocultarModelo: ref(true), ocultarCategoriaVenda: ref(true), ocultarCondicaoVenda: ref(true), isAdmin: ref(false),
       colunasOrdenadas,
@@ -117,15 +120,15 @@ function montarFiltro(produtos, cadastradas = ['Avulso', 'Novo', 'Salvado']) {
     isAdmin: ref(true),
   }
   return modulo(
-    ['SEM_CONDICAO', 'EM_BRANCO', 'OPCAO_EM_BRANCO', 'filtrosLinhas', 'filtrosMaiorQue', 'filtroLayoutAberto', 'OPCAO_MAIOR_QUE',
-      'OPCOES_ESTOQUE', 'OPCOES_VENDAS', 'OPCOES_PENDENCIAS', 'opcoesFiltroCondicao', 'ordenarNomes', 'opcoesFiltroModelo',
+    ['SEM_CONDICAO', 'SEM_COR', 'EM_BRANCO', 'OPCAO_EM_BRANCO', 'filtrosLinhas', 'filtrosMaiorQue', 'filtroLayoutAberto', 'OPCAO_MAIOR_QUE',
+      'OPCOES_ESTOQUE', 'OPCOES_VENDAS', 'OPCOES_PENDENCIAS', 'opcoesFiltroCondicao', 'opcoesFiltroCor', 'ordenarNomes', 'opcoesFiltroModelo',
       'opcoesFiltroCategoriaVenda', 'LIMITE_BUSCA_MODELO', 'buscaFiltroModelo', 'ESPERA_PISO_CONDICAO_VENDA', 'textoPisoCondicaoVenda',
       'pisoCondicaoVendaAplicado', 'timerPisoCondicaoVenda', 'numeroPisoCondicaoVenda', 'pisoCondicaoVendaFiltro',
       'opcoesDoFiltro', 'desmarcadasDoFiltro',
       'opcaoFiltroMarcada', 'marcarOpcaoFiltro', 'marcarTodasDoFiltro', 'filtroLinhaLigado', 'FILTROS_LINHA', 'filtroLayoutLigado',
       'alternarFiltroLayoutAberto', 'zerarFiltrosLinhas', 'textoMaiorQue', 'definirMaiorQue', 'numeroMaiorQue', 'valorDaLinha',
-      'passaFiltroNumero', 'temPendencia', 'chavesCondicaoDaLinha', 'chavesModeloDaLinha', 'chavesCategoriaVendaDaLinha',
-      'passaFiltroDeNomes', 'passaFiltroCondicaoVenda',
+      'passaFiltroNumero', 'temPendencia', 'chavesCondicaoDaLinha', 'linhaTemCodigoSemCor', 'chavesCorDaLinha', 'chavesModeloDaLinha',
+      'chavesCategoriaVendaDaLinha', 'passaFiltroDeNomes', 'passaFiltroCondicaoVenda',
       // M-528 (06/12/2026): os filtros por valor (sem nenhum ligado aqui).
       'ehColunaKit', 'CAMPO_DO_CADASTRO', 'ehColunaCadastro', 'ehFiltroPorValor', 'filtrosDaCaixa', 'codigosDaLinha', 'numeroBr',
       'campoDoCadastro', 'textoDoCadastro', 'textoCatalogo', 'chavesPorValor', 'numeroDoValor', 'ordenarValores', 'opcoesPorValorCalculadas',
@@ -213,7 +216,8 @@ function montarFiltro(produtos, cadastradas = ['Avulso', 'Novo', 'Salvado']) {
   assert.ok(rotulos().includes('Condição'))
   // M-476 (04/12/2026): na ordem da tabela, Pendências no fim (antes em A–Z).
   // M-528 (06/12/2026): + Código antes, as do cadastro depois do Produto modelo e um "kit N" por coluna.
-  assert.deepEqual(rotulos(), ['Código', 'Condição', 'Produto modelo', 'Comprimento real cm', 'Largura real cm', 'Altura real cm',
+  // M-547 (06/12/2026): + Cor logo depois da Condição.
+  assert.deepEqual(rotulos(), ['Código', 'Condição', 'Cor', 'Produto modelo', 'Comprimento real cm', 'Largura real cm', 'Altura real cm',
     'Peso real kg', 'Certificado', 'Modelo do certificado', 'Garantia meses', 'Centro de custo', 'Categoria', 'Categoria de venda',
     'Estoque', '7d', '30d', 'Reposição', 'kit 1', 'kit 2', 'kit 3', 'kit 4', 'kit 5', 'kit 6', 'kit 7', 'kit 8', 'Catálogo', 'Pendências'])
   assert.equal(m.itensLayout.value.find((i) => i.chave === 'condicao').filtro, 'condicao', 'Condição tem "Filtrar"')
@@ -244,8 +248,8 @@ function montarFiltro(produtos, cadastradas = ['Avulso', 'Novo', 'Salvado']) {
     grid: ref({ products: [] }),
     gridAccountsOrdenadas: ref([]),
     filteredGridProducts: ref([
-      { id: 'p1', sku: 'dg019,dg020', name: 'Linha "aspas"', cost_kit1: 100, condicao_nomes: ['Avulso', 'Novo'] },
-      { id: 'p2', sku: 'dg021', name: 'Sem', cost_kit1: 50, condicao_nomes: [] },
+      { id: 'p1', sku: 'dg019,dg020', name: 'Linha "aspas"', cost_kit1: 100, condicao_nomes: ['Avulso', 'Novo'], cores: ['Azul', 'Preto'] },
+      { id: 'p2', sku: 'dg021', name: 'Sem', cost_kit1: 50, condicao_nomes: [], cores: [] },
     ]),
     department: ref('mala'),
     estoqueEstado: ref('ok'), vendas7Estado: ref('ok'), vendasEstado: ref('ok'),
@@ -264,7 +268,7 @@ function montarFiltro(produtos, cadastradas = ['Avulso', 'Novo', 'Salvado']) {
     URL: { createObjectURL: () => 'blob:x', revokeObjectURL: () => {} },
     document: { createElement: () => ({ click() {} }) },
   }
-  const m = modulo(['textoCondicao', 'textoModelo', 'textoCategoriaVenda', 'textoCondicaoVenda', 'ehColunaKit', 'numeroDaColunaKit',
+  const m = modulo(['textoCondicao', 'textoCor', 'textoModelo', 'textoCategoriaVenda', 'textoCondicaoVenda', 'ehColunaKit', 'numeroDaColunaKit',
     'colunasDoLayout', 'OCULTAR_COLUNA', 'colunaLayoutVisivel', 'textoCatalogo', 'textoExcelDaColuna', 'handleExportExcel'], ctx, ['handleExportExcel'])
   ctx.grid.value = { products: ctx.filteredGridProducts.value }
   m.handleExportExcel()
@@ -272,10 +276,11 @@ function montarFiltro(produtos, cadastradas = ['Avulso', 'Novo', 'Salvado']) {
   assert.equal(conteudo.charCodeAt(0), 0xfeff, 'o arquivo começa com o BOM')
   const linhas = conteudo.slice(1).split('\n')
   // M-289 (02/12/2026): "Produto" virou "Descrição"; Produto modelo e Categoria de venda
-  // logo depois de "Condição" ("—" com o /grid sem os campos).
-  assert.equal(linhas[0], '"SKU","Descrição","Condição","Produto modelo","Categoria de venda","Estoque","7d","30d","Reposição","Custo","Catálogo"')
-  assert.ok(linhas[1].startsWith('"dg019,dg020","Linha ""aspas""","Avulso, Novo","—","—","3",'), linhas[1])
-  assert.ok(linhas[2].startsWith('"dg021","Sem","—","—","—",'), linhas[2])
+  // logo depois de "Condição" ("—" com o /grid sem os campos). M-547: a Cor entre a Condição e o
+  // Produto modelo, com o texto da tela ("—" sem cor).
+  assert.equal(linhas[0], '"SKU","Descrição","Condição","Cor","Produto modelo","Categoria de venda","Estoque","7d","30d","Reposição","Custo","Catálogo"')
+  assert.ok(linhas[1].startsWith('"dg019,dg020","Linha ""aspas""","Avulso, Novo","Azul, Preto","—","—","3",'), linhas[1])
+  assert.ok(linhas[2].startsWith('"dg021","Sem","—","—","—","—",'), linhas[2])
   console.log('pricing-condicao: Excel ok')
 }
 

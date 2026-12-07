@@ -643,6 +643,11 @@ class PricingGridProductOut(PricingProductOut):
     # M-528: o Centro de custo do produto (em branco no produto: o do departamento da linha).
     centro_custo: CampoDoCadastroOut = Field(default_factory=CampoDoCadastroOut)
     categoria: CampoDoCadastroOut = Field(default_factory=CampoDoCadastroOut)
+    # M-547 (06/12/2026): a coluna Cor — as cores de TODOS os códigos da linha, sem repetir, A–Z
+    # sem acento ([] = nenhum código com cor); e a de cada código, na ordem de `codigos` (a dica;
+    # None = código sem cor).
+    cores: list[str] = Field(default_factory=list)
+    cores_por_codigo: dict[str, str | None] = Field(default_factory=dict)
 
 
 class PricingGridOut(BaseModel):

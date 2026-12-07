@@ -316,7 +316,8 @@ const principal = async () => {
         ocultarCondicao: ref(false), ocultarEstoque: ref(true), ocultar7d: ref(true), ocultar30d: ref(true), ocultarReposicao: ref(true),
         ocultarModelo: ref(true), ocultarCategoriaVenda: ref(true), ocultarCondicaoVenda: ref(true),
         colunasOrdenadas: ref(COLUNAS_LAYOUT), isAdmin: ref(true), department: ref(dept),
-        colunasOcultas: ref(new Set(['codigo', 'comprimento', 'largura', 'altura', 'peso', 'certificado', 'modeloCertificado', 'garantia',
+        // M-547 (06/12/2026): a Cor escondida aqui também (o teste dela é o pricing-cor.cjs).
+        colunasOcultas: ref(new Set(['codigo', 'cor', 'comprimento', 'largura', 'altura', 'peso', 'certificado', 'modeloCertificado', 'garantia',
           'centroCusto', 'categoria', 'kit2', 'kit3', 'kit4', 'kit5', 'kit6', 'kit7', 'kit8', ...ocultas])),
         grid: ref({ products: [P1, P2], cadastro_erp_lido: true }), filteredGridProducts: ref([P1, P2]), gridAccountsOrdenadas: ref([]),
         gruposOrdenados: ref([]), contasNaOrdemDoLayout: () => [], estoqueEstado: ref('ok'), vendas7Estado: ref('ok'), vendasEstado: ref('ok'),

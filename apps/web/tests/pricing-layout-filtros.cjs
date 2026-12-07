@@ -52,7 +52,9 @@ const ocultos = () => ({
   ocultarCondicaoVenda: ref(false),
 })
 // M-528 (06/12/2026): Código e as colunas do cadastro (caixas na lista colunasOcultas) e um "kit N" por coluna.
-const NOVAS_M528 = ['codigo', 'comprimento', 'largura', 'altura', 'peso', 'certificado', 'modeloCertificado', 'garantia', 'centroCusto', 'categoria']
+// M-547 (06/12/2026): a Cor também fica nessa lista (o teste dela é o pricing-cor.cjs).
+const NOVAS_M528 = ['codigo', 'comprimento', 'largura', 'altura', 'peso', 'certificado', 'modeloCertificado', 'garantia', 'centroCusto', 'categoria',
+  'cor']
 const COLUNAS_KIT = ['kit1', 'kit2', 'kit3', 'kit4', 'kit5', 'kit6', 'kit7', 'kit8']
 const CADASTRO = ['Comprimento real cm', 'Largura real cm', 'Altura real cm', 'Peso real kg', 'Certificado', 'Modelo do certificado',
   'Garantia meses', 'Centro de custo', 'Categoria']
@@ -69,7 +71,7 @@ const KITS = ['kit 1', 'kit 2', 'kit 3', 'kit 4', 'kit 5', 'kit 6', 'kit 7', 'ki
     'marcarColunasLayout'],
   { ...o, department, isAdmin, filtroKitExiste, colunasOrdenadas, colunasOcultas, gruposDoLayout: ref([]) },
   ['itensLayout', 'colunaLayoutVisivel', 'mostrarColunaLayout', 'marcarColunasLayout'])
-  assert.deepEqual(m.itensLayout.value.map((i) => i.rotulo), ['Código', 'Condição', 'Produto modelo', ...CADASTRO, 'Categoria de venda',
+  assert.deepEqual(m.itensLayout.value.map((i) => i.rotulo), ['Código', 'Condição', 'Cor', 'Produto modelo', ...CADASTRO, 'Categoria de venda',
     'Condição de venda', 'Estoque', '7d', '30d', 'Reposição', ...KITS, 'Catálogo', 'Pendências'])
   // M-528: "Filtrar" em todas (os kits e as novas, pelos valores); Pendências só Filtrar (sem coluna).
   assert.deepEqual(m.itensLayout.value.filter((i) => !i.filtro).map((i) => i.rotulo), [])
@@ -82,11 +84,11 @@ const KITS = ['kit 1', 'kit 2', 'kit 3', 'kit 4', 'kit 5', 'kit 6', 'kit 7', 'ki
   assert.deepEqual(m.itensLayout.value.filter((i) => !i.coluna).map((i) => i.rotulo), ['Pendências'])
   // M-289: quem não é administrador não tem a Condição de venda.
   isAdmin.value = false
-  assert.deepEqual(m.itensLayout.value.map((i) => i.rotulo), ['Código', 'Condição', 'Produto modelo', ...CADASTRO, 'Categoria de venda',
+  assert.deepEqual(m.itensLayout.value.map((i) => i.rotulo), ['Código', 'Condição', 'Cor', 'Produto modelo', ...CADASTRO, 'Categoria de venda',
     'Estoque', '7d', '30d', 'Reposição', ...KITS, 'Catálogo', 'Pendências'])
   isAdmin.value = true
   department.value = 'mala'
-  assert.deepEqual(m.itensLayout.value.map((i) => i.rotulo), ['Código', 'Condição', 'Produto modelo', ...CADASTRO, 'Categoria de venda',
+  assert.deepEqual(m.itensLayout.value.map((i) => i.rotulo), ['Código', 'Condição', 'Cor', 'Produto modelo', ...CADASTRO, 'Categoria de venda',
     'Condição de venda', 'Estoque', '7d', '30d', 'Reposição', 'Custo', 'Catálogo', 'Pendências'])
   department.value = 'celular'
   // Uma caixa por coluna.
@@ -244,14 +246,15 @@ function montarFiltros({ reposicao = REPO, cartoes = new Map(), contas = [], est
     isAdmin: ref(true),
   }
   const m = modulo(
-    ['SEM_CONDICAO', 'EM_BRANCO', 'OPCAO_EM_BRANCO', 'filtrosLinhas', 'filtrosMaiorQue', 'filtroLayoutAberto', 'OPCAO_MAIOR_QUE',
-      'OPCOES_ESTOQUE', 'OPCOES_VENDAS', 'OPCOES_PENDENCIAS', 'opcoesFiltroCondicao', 'ordenarNomes', 'opcoesFiltroModelo',
+    ['SEM_CONDICAO', 'SEM_COR', 'EM_BRANCO', 'OPCAO_EM_BRANCO', 'filtrosLinhas', 'filtrosMaiorQue', 'filtroLayoutAberto', 'OPCAO_MAIOR_QUE',
+      'OPCOES_ESTOQUE', 'OPCOES_VENDAS', 'OPCOES_PENDENCIAS', 'opcoesFiltroCondicao', 'opcoesFiltroCor', 'ordenarNomes', 'opcoesFiltroModelo',
       'opcoesFiltroCategoriaVenda', 'LIMITE_BUSCA_MODELO', 'buscaFiltroModelo', 'ESPERA_PISO_CONDICAO_VENDA', 'textoPisoCondicaoVenda',
       'pisoCondicaoVendaAplicado', 'timerPisoCondicaoVenda', 'numeroPisoCondicaoVenda', 'pisoCondicaoVendaFiltro',
       'opcoesDoFiltro', 'desmarcadasDoFiltro', 'opcaoFiltroMarcada', 'marcarOpcaoFiltro',
       'marcarTodasDoFiltro', 'filtroLinhaLigado', 'FILTROS_LINHA', 'filtroLayoutLigado', 'alternarFiltroLayoutAberto',
       'zerarFiltrosLinhas', 'textoMaiorQue', 'definirMaiorQue', 'numeroMaiorQue', 'valorDaLinha', 'passaFiltroNumero', 'temPendencia',
-      'chavesCondicaoDaLinha', 'chavesModeloDaLinha', 'chavesCategoriaVendaDaLinha', 'passaFiltroDeNomes', 'passaFiltroCondicaoVenda',
+      'chavesCondicaoDaLinha', 'linhaTemCodigoSemCor', 'chavesCorDaLinha', 'chavesModeloDaLinha', 'chavesCategoriaVendaDaLinha',
+      'passaFiltroDeNomes', 'passaFiltroCondicaoVenda',
       // M-528 (06/12/2026): os filtros por valor (o teste deles é o pricing-colunas-m528.cjs).
       'ehColunaKit', 'CAMPO_DO_CADASTRO', 'ehColunaCadastro', 'ehFiltroPorValor', 'filtrosDaCaixa', 'codigosDaLinha', 'numeroBr',
       'campoDoCadastro', 'textoDoCadastro', 'textoCatalogo', 'chavesPorValor', 'numeroDoValor', 'ordenarValores', 'opcoesPorValorCalculadas',

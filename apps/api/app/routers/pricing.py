@@ -123,7 +123,7 @@ from app.services.pricing.cadastro_linha import (
 from app.services.pricing.calc import CalcOutcome, calculate
 from app.services.pricing.colunas_cadastro import LeitorColunas, carregar_colunas
 from app.services.pricing.competitor import search_competitors
-from app.services.pricing.condicao_linha import condicao_da_linha, pecas_da_grade
+from app.services.pricing.condicao_linha import condicao_da_linha, cor_da_linha, pecas_da_grade
 from app.services.pricing.custo_total import (
     CAMPOS_DA_MARGEM_MINIMA,
     EstadoAds,
@@ -2316,8 +2316,9 @@ def _produto_da_grade(
 ) -> PricingGridProductOut:
     """A linha da grade: a mesma do /products + a Condição (M-195) + Produto
     modelo, Categoria de venda e Condição de venda (M-288, 02/12/2026) + Código,
-    Dimensões reais, Certificado, Garantia, Centro de custo e Categoria (M-528)."""
+    Dimensões reais, Certificado, Garantia, Centro de custo e Categoria (M-528) + Cor (M-547)."""
     cond = condicao_da_linha(leitor, row.sku)
+    cor = cor_da_linha(leitor, row.sku)
     cad = cadastro.linha(row.sku)
     col = colunas.linha(
         row.sku,
@@ -2339,6 +2340,8 @@ def _produto_da_grade(
         ],
         condicao_venda_piso=cad.condicao_venda_piso,
         **col.como_dict(),
+        cores=list(cor.cores),
+        cores_por_codigo=dict(cor.por_codigo),
     )
 
 
