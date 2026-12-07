@@ -15,8 +15,17 @@ Descrição. A tela (a sub-aba de Cadastros e a aba Fiscal da ficha) é a M-533;
 - DELETE /api/origens-fiscais/{codigo}: só administrador. A 0 nunca sai (é a do produto novo, 409
   `origem_padrao`); origem que algum produto gravou também não (409 `origem_em_uso`, com a
   quantidade em `produtos` e na frase). O FK RESTRICT segura a corrida.
+- POST   /api/origens-fiscais/excluir-varios (M-553, 06/12/2026, pedido do dono): só administrador.
+  Excluir as marcadas na tela de uma vez (a peça comum da M-550, services/excluir_varios): os
+  Códigos marcados (até 1.000), cada um pelas MESMAS travas do DELETE de um só (`_trava`), nesta
+  ordem: a 0 nunca sai, mesmo em uso ("Origem 0 não pode ser excluída"); depois, a origem que algum
+  produto gravou ("Em uso por N produtos", contado como no DELETE). Não é tudo ou nada: cada uma
+  sai inteira ou não sai, e as recusadas voltam com a frase. Com `so_conferir`, só lê e devolve o
+  uso de cada uma para a janela ("Sem uso", "Em uso por N produtos"; a 0 com "Origem 0 não pode ser
+  excluída").
 
-O Histórico registra pelo gatilho do banco (quem, o antes e o depois).
+O Histórico registra pelo gatilho do banco (quem, o antes e o depois); no excluir vários, cada
+origem que sai fica como a do DELETE (nada a mais).
 """
 
 from __future__ import annotations
@@ -32,6 +41,7 @@ from app.deps.auth import require_admin, require_permission_any
 from app.models import OrigemFiscal, User, UserRole
 from app.models.origem_fiscal import CODIGO_MAX, CODIGO_MIN, ORIGEM_PADRAO
 from app.services import produto_origem_fiscal as pof
+from app.services.excluir_varios import LoteIn, id_inteiro, responder_lote
 
 router = APIRouter(prefix="/api/origens-fiscais", tags=["origens_fiscais"])
 
@@ -70,6 +80,16 @@ async def _achar(session: AsyncSession, codigo: int) -> OrigemFiscal:
             404,
         )
     return o
+
+
+async def _trava(session: AsyncSession, o: OrigemFiscal) -> tuple[str, int] | None:
+    """M-553: as travas da exclusão (do DELETE de um só e de cada item do excluir vários), nesta
+    ordem: a 0 nunca sai, mesmo em uso; depois, a origem que algum produto gravou. Devolve o código
+    da recusa e quantos produtos usam a origem (0 na origem 0, que nem conta); None = pode sair."""
+    if o.codigo == ORIGEM_PADRAO:
+        return "origem_padrao", 0
+    n = (await pof.uso(session)).get(o.codigo, 0)
+    return ("origem_em_uso", n) if n else None
 
 
 @router.get("")
@@ -151,11 +171,12 @@ async def excluir(
     _admin: Annotated[User, Depends(require_admin)],
 ) -> Response:
     o = await _achar(session, codigo)
-    if o.codigo == ORIGEM_PADRAO:
-        raise _erro("origem_padrao", pof.MSG_PADRAO, 409)
-    n = (await pof.uso(session)).get(o.codigo, 0)
-    if n:
-        raise _erro("origem_em_uso", pof.msg_em_uso(o.codigo, n), 409, produtos=n)
+    # M-553: as mesmas travas do excluir vários (`_trava`), com as frases de sempre.
+    if (trava := await _trava(session, o)) is not None:
+        code, n = trava
+        if code == "origem_padrao":
+            raise _erro(code, pof.MSG_PADRAO, 409)
+        raise _erro(code, pof.msg_em_uso(o.codigo, n), 409, produtos=n)
     await session.delete(o)
     try:
         await session.commit()
@@ -164,3 +185,62 @@ async def excluir(
         n = (await pof.uso(session)).get(codigo, 0) or 1
         raise _erro("origem_em_uso", pof.msg_em_uso(codigo, n), 409, produtos=n) from e
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# ---------------------------------------------------------------- excluir vários (M-553)
+
+
+def _frase_lote(code: str, n: int) -> str:
+    """A frase do excluir vários (a recusa e o detalhe da janela), na ordem das travas."""
+    return pof.MSG_LOTE_PADRAO if code == "origem_padrao" else pof.msg_lote_em_uso(n)
+
+
+async def _nomes(session: AsyncSession, ids: list[str]) -> dict[str, str]:
+    """O nome de cada id na resposta ("8 - Nacional, …"), para a recusa que a tela não listou."""
+    cadastro = await pof.cadastro(session)
+    nomes: dict[str, str] = {}
+    for id_ in ids:
+        try:
+            codigo = int(id_.strip())
+        except ValueError:
+            continue
+        if codigo in cadastro:
+            nomes[id_] = pof.texto(codigo, cadastro) or id_
+    return nomes
+
+
+@router.post("/excluir-varios")
+async def excluir_varios(
+    body: LoteIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _admin: Annotated[User, Depends(require_admin)],
+) -> dict:
+    """Excluir as origens marcadas (o Código de cada uma em `ids`), cada uma pelas travas do DELETE
+    de um só; com `so_conferir`, só o uso de cada uma (nada sai)."""
+
+    async def conferir_um(id_: str) -> str:
+        trava = await _trava(session, await _achar(session, id_inteiro(id_)))
+        return pof.MSG_LOTE_SEM_USO if trava is None else _frase_lote(*trava)
+
+    async def fazer_um(id_: str) -> None:
+        codigo = id_inteiro(id_)
+        o = await _achar(session, codigo)
+        if (trava := await _trava(session, o)) is not None:
+            code, n = trava
+            extra = {"produtos": n} if code == "origem_em_uso" else {}
+            raise _erro(code, _frase_lote(code, n), 409, **extra)
+        await session.delete(o)
+        try:
+            await session.flush()  # o commit é da peça, depois de cada origem que passou
+        except IntegrityError as e:  # um produto gravou esta origem no meio (FK RESTRICT)
+            await session.rollback()
+            n = (await pof.uso(session)).get(codigo, 0) or 1
+            raise _erro("origem_em_uso", pof.msg_lote_em_uso(n), 409, produtos=n) from e
+
+    return await responder_lote(
+        body,
+        fazer_um=fazer_um,
+        conferir_um=conferir_um,
+        sessao=session,
+        nomes=lambda ids: _nomes(session, ids),
+    )

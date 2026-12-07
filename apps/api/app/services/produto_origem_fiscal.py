@@ -218,3 +218,12 @@ def msg_em_uso(codigo: int, n: int) -> str:
 MSG_PADRAO = (
     f"A origem fiscal {ORIGEM_PADRAO} é a que todo produto novo recebe: não pode ser excluída."
 )
+
+# M-553: as frases do excluir vários (Cadastros › Origem fiscal, a peça da M-550), nas mesmas
+# travas do excluir de um só: a recusa e o uso que a janela mostra.
+MSG_LOTE_PADRAO = f"Origem {ORIGEM_PADRAO} não pode ser excluída"
+MSG_LOTE_SEM_USO = "Sem uso"
+
+
+def msg_lote_em_uso(n: int) -> str:
+    return f"Em uso por {'1 produto' if n == 1 else f'{n} produtos'}"
