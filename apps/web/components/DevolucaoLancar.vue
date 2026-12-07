@@ -19,7 +19,6 @@ import {
   Loader2,
   Plus,
   RotateCcw,
-  Trash2,
   Undo2,
   Wrench,
   X,
@@ -47,7 +46,6 @@ const props = defineProps<{
   // cartão não tem mais o campo. No banco segue por lançamento (`observacao`).
   observacao?: string
   canEdit: boolean
-  canDelete: boolean
   isAdmin: boolean
 }>()
 
@@ -187,7 +185,7 @@ const CAMPOS = [
 type Campo = (typeof CAMPOS)[number]
 type Campos = Record<Campo, string>
 
-type Ocupado = '' | 'salvando' | 'lancando' | 'excluindo' | 'estoque' | 'foto' | 'senha'
+type Ocupado = '' | 'salvando' | 'lancando' | 'estoque' | 'foto' | 'senha'
 
 // Um cartão = uma peça. `salvo` preenchido = lançamento que já existe (editável);
 // `peca` preenchida = peça do pedido que ainda falta lançar (rascunho).
@@ -298,10 +296,6 @@ function apiError(e: any): string {
 }
 
 // ── formatação ───────────────────────────────────────────────────────────────
-function brl(v: number | null | undefined) {
-  if (v == null) return '—'
-  return v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
-}
 function fmtDateTime(v: string | null | undefined) {
   if (!v) return '—'
   const d = new Date(v)
@@ -1258,14 +1252,15 @@ function entrouNoEstoque(row: DevolutionRow): boolean {
 //   2) "Vai pra manutenção? Sim" numa peça que já entrou no estoque: o sistema
 //      perguntava como ela voltou do técnico e lançava no estoque DE NOVO.
 // Nos dois casos o caminho certo é apagar o lançamento (a lixeira estorna o
-// estoque) e lançar de novo. Mensagem, ou null se pode trocar.
+// estoque) e lançar de novo — desde a M-566 (06/12/2026), a lixeira da lista,
+// com a linha do produto marcada. Mensagem, ou null se pode trocar.
 const CONDICOES_SEM_ESTOQUE = ['', 'Sucata', 'Extraviado', 'Não devolvido']
 function travaEstoqueJaEntrou(row: DevolutionRow, nova: string): string | null {
   if (!entrouNoEstoque(row) || nova === (row.condicao_produto || '')) return null
   const sai = CONDICOES_SEM_ESTOQUE.includes(nova) || (nova === 'Manutenção' && row.condicao_produto !== 'Manutenção')
   if (!sai) return null
   const destino = nova === 'Manutenção' ? 'mandar pra manutenção' : `mudar pra ${rotuloCondicao(nova) || 'sem condição'}`
-  return `Esta peça já entrou no estoque (${row.estoque_mov_sku}). Pra ${destino}, apague este lançamento na lixeira (ela tira a peça do estoque) e lance de novo.`
+  return `Esta peça já entrou no estoque (${row.estoque_mov_sku}). Pra ${destino}, marque a linha deste produto na lista e remova o lançamento pela lixeira (ela tira a peça do estoque); depois lance de novo.`
 }
 // Troca a condição no cartão. false = barrada (o seletor volta ao que estava).
 function trocarCondicao(c: Cartao, valor: string): boolean {
@@ -1867,168 +1862,6 @@ async function gravarEmTodos(campo: 'link_envio' | 'link_abertura' | 'observacao
   return erro
 }
 
-// ── lixeira ──────────────────────────────────────────────────────────────────
-// Resposta da lixeira (26/10, caso 300978): além do estorno, o que o DaVinci
-// desfez sozinho — prejuízo automático, situação do pedido e chamado — e o que
-// ficou porque alguém já tinha mexido.
-type ExclusaoResult = {
-  ok: boolean
-  estoque_estornado: boolean
-  mensagem: string | null
-  prejuizos_apagados?: { qtd: number; total: number }
-  prejuizos_mantidos?: { tipo: string | null; prejuizo: number | null; reembolso: number | null; valor?: number | null; motivo: string | null }[]
-  situacao_revertida?: { de: string; para: number; nome: string; nome_de?: string | null }
-  situacao_recalculada?: { para: number; nome: string }
-  situacao_aviso?: string
-  situacao_devia_ser?: { para: number; nome: string }
-  chamado_apagado?: boolean
-  chamado_mantido?: { id: string; motivo: string } | null
-  chamado_reapontado?: boolean
-  // O passo do chamado falhou depois de a situação já ter sido gravada.
-  chamado_aviso?: string
-}
-const CONDICOES_COM_PREJUIZO = ['Extraviado', 'Sucata', 'Manutenção']
-// Linhas neutras não decidem a situação do pedido (espelho de
-// linhas_que_contam no back): sobrando só elas, a situação volta.
-const CONDICOES_NEUTRAS = ['Entregue', 'Não devolvido']
-// O que a exclusão desfaz, em português simples, pro diálogo de confirmação.
-// A regra fina é do back, então o texto é condicional.
-function textoDoQueDesfaz(row: DevolutionRow): string {
-  const itens: string[] = []
-  const cond = row.condicao_produto || ''
-  if (CONDICOES_COM_PREJUIZO.includes(cond)) {
-    itens.push(cond === 'Manutenção'
-      ? '• o débito do conserto que o DaVinci lançou sozinho na tela Reembolso para esta linha (se o valor ainda for só o débito do conserto e ninguém conferiu, anotou protocolo ou observação)'
-      : `• o prejuízo ${cond} que o DaVinci lançou sozinho na tela Reembolso para esta linha (se ninguém lançou reembolso, conferiu, anotou protocolo ou observação)`)
-  }
-  if (row.manutencao && cond !== 'Manutenção') {
-    itens.push('• o débito do conserto (Manutenção) que o DaVinci lançou para esta linha, se ninguém mexeu nele')
-  }
-  if (row.pedido_bling) {
-    const outras = lancados.value.some((c) =>
-      !!c.salvo && c.salvo.id !== row.id && c.salvo.pedido_bling === row.pedido_bling
-      && !CONDICOES_NEUTRAS.includes(c.salvo.condicao_produto || ''))
-    if (outras) {
-      itens.push('• a situação do pedido no Bling é recalculada pelas outras linhas do pedido (se elas não definirem a situação, volta para a de antes da devolução)')
-    } else {
-      const hoje = row.situacao_bling_nome ? ` (hoje: ${row.situacao_bling_nome})` : ''
-      itens.push(`• se não sobrar outra linha que decida a situação: ela volta no Bling para a de antes da devolução${hoje}, se ninguém mudou à mão`)
-    }
-  }
-  if (row.tem_chamado) {
-    itens.push('• o chamado aberto automaticamente é apagado se nenhuma linha que ficar pedir chamado e ninguém tiver mexido nele (sem protocolo, sem resposta, sem observação)')
-  }
-  return itens.length ? `\n\nO DaVinci também desfaz:\n${itens.join('\n')}\n\nO que alguém já mexeu fica, e você recebe o aviso.` : ''
-}
-// Toast do resultado: o resumo some sozinho; o que NÃO foi desfeito fica até fechar.
-function avisarExclusao(row: DevolutionRow, res: ExclusaoResult) {
-  const partes: string[] = []
-  if (res.situacao_revertida) partes.push(`Pedido voltou para ${res.situacao_revertida.nome}`)
-  else if (res.situacao_recalculada) partes.push(`Pedido foi para ${res.situacao_recalculada.nome}`)
-  const np = res.prejuizos_apagados?.qtd || 0
-  if (np) partes.push(`${np} prejuízo${np > 1 ? 's' : ''} apagado${np > 1 ? 's' : ''} (${brl(res.prejuizos_apagados?.total)})`)
-  if (res.chamado_apagado) partes.push('chamado apagado')
-  const linhas = partes.length ? [partes.join(' · ')] : []
-  if (res.estoque_estornado) linhas.push(res.mensagem || 'Estoque estornado no Bling.')
-  pushToast({ kind: 'success', title: 'Lançamento excluído', lines: linhas })
-
-  const avisos: string[] = []
-  if (res.situacao_aviso) avisos.push(res.situacao_aviso)
-  for (const m of res.prejuizos_mantidos || []) {
-    const valor = m.valor ?? m.prejuizo
-    const de = valor != null ? ` de ${brl(valor)}` : ''
-    avisos.push(`O prejuízo ${m.tipo || ''}${de} ficou: ${m.motivo || 'alguém mexeu nele'}. Confira na tela Reembolso.`)
-  }
-  if (res.chamado_mantido) avisos.push(`O chamado ficou: ${res.chamado_mantido.motivo}. Confira na aba Chamados.`)
-  if (res.chamado_aviso) avisos.push(res.chamado_aviso)
-  if (avisos.length) {
-    pushToast({
-      kind: res.situacao_devia_ser ? 'error' : 'warning',
-      title: row.pedido_bling ? `Pedido ${row.pedido_bling}: nem tudo foi desfeito` : 'Nem tudo foi desfeito',
-      lines: avisos,
-    }, 0)
-  }
-  // Situação nova (voltou ou recalculada): as outras peças do pedido refletem na
-  // hora — o back já gravou o espelho. (O chamado apagado/reapontado das outras
-  // peças vem na releitura que a lixeira dispara logo depois.)
-  const nova = res.situacao_revertida
-    ? { para: res.situacao_revertida.para, nome: res.situacao_revertida.nome }
-    : res.situacao_recalculada
-  if (nova && row.pedido_bling) {
-    for (const c of lancados.value) {
-      if (c.salvo && c.salvo.pedido_bling === row.pedido_bling) {
-        c.salvo.situacao_bling_id = nova.para
-        c.salvo.situacao_bling_nome = nova.nome
-      }
-    }
-  }
-}
-async function excluir(c: Cartao) {
-  const row = c.salvo
-  if (!props.canDelete || !row || c.ocupado) return
-  const label = row.sku || row.pedido_bling || 'esta devolução'
-  if (row.estoque_status === 'conferindo') {
-    pushToast({
-      kind: 'warning',
-      title: 'Espere a conferência do estoque',
-      lines: ['O DaVinci ainda está conferindo no Bling se a entrada deste item entrou (até 10 min).'],
-    }, 0)
-    return
-  }
-  if (row.estoque_status === 'sem_confirmacao' && temEstornoPendente(row)) {
-    pushToast({
-      kind: 'warning',
-      title: 'Confira o estorno antes de excluir',
-      lines: ['O estorno anterior pode ter saído no Bling — use “Estorno já saiu” ou “Tentar de novo” no cartão da peça (excluir agora daria baixa 2×).'],
-    }, 0)
-    return
-  }
-  // Estoque já devolvido ao Bling: com o movimento registrado, o back dá BAIXA
-  // da mesma quantidade antes de excluir (03/09, Eduardo). Lançamento antigo
-  // sem registro não tem como ser estornado daqui.
-  const estornavel = !!row.estoque_mov_sku && !row.estoque_mov_revertido_at
-  const stockNote = estornavel
-    ? ` O estoque devolvido no Bling (${row.estoque_mov_qty ?? 1} un. de ${row.estoque_mov_sku}) será ESTORNADO automaticamente (saída).`
-    : row.estoque_status === 'falhou'
-      ? '' // a entrada não aconteceu: nada a estornar
-      : row.estoque_status === 'sem_confirmacao'
-        ? ' A entrada deste item no Bling NÃO foi confirmada: confira o extrato do SKU — se ela entrou, ajuste direto no Bling.'
-        : (row.data_devolvido_estoque
-            ? ' O estoque já devolvido no Bling NÃO será estornado (lançamento antigo, sem registro do movimento) — ajuste-o direto no Bling.'
-            : '')
-  if (!confirm(`Remover o lançamento de "${label}"? Esta ação não pode ser desfeita.${stockNote}${textoDoQueDesfaz(row)}`)) return
-  c.ocupado = 'excluindo'
-  c.erro = null
-  try {
-    const res = await api<ExclusaoResult>(
-      `/api/devolutions/${encodeURIComponent(row.id)}`,
-      { method: 'DELETE' },
-    )
-    lancados.value = lancados.value.filter((x) => x.key !== c.key)
-    fecharAvisoConferindo(row.id)
-    if (res) avisarExclusao(row, res)
-    emit('mudou')
-    // Excluir para relançar (ex.: como Usado, 302146): a unidade excluída volta
-    // na hora como peça a lançar — e as outras peças releem o selo do chamado.
-    void carregar()
-  } catch (e: any) {
-    bloqueia(c, apiError(e), 'Lançamento não excluído')
-    // O servidor pode ter marcado a linha (estorno que pode ter saído): relê
-    // para os botões certos aparecerem.
-    const code = e?.data?.detail?.code
-    if (code === 'estoque_estorno_falhou' || code === 'estoque_estorno_sem_confirmacao' || code === 'estoque_conferindo') {
-      try {
-        aplicarEstoque(row.id, await api<DevolutionRow>(`/api/devolutions/${encodeURIComponent(row.id)}`))
-        agendarConferencia()
-      } catch {
-        // a próxima releitura corrige
-      }
-    }
-  } finally {
-    c.ocupado = ''
-  }
-}
-
 // ── ciclo de vida ────────────────────────────────────────────────────────────
 onMounted(() => {
   window.addEventListener('keydown', aoTeclar, true)
@@ -2188,7 +2021,8 @@ defineExpose({ recarregar, temMudancaNaoSalva, ocupado, gravarLink, anexarFotos,
         :class="c.salvo ? (temMudanca(c) ? 'border-amber-400 dark:border-amber-600' : '') : 'border-dashed'"
         :data-lancamento="c.salvo ? c.salvo.id : 'rascunho'"
       >
-        <!-- Cabeçalho: SKU · produto · ×qtd · lançada/falta lançar · estoque · lixeira -->
+        <!-- Cabeçalho: SKU · produto · ×qtd · lançada/falta lançar · estoque. A lixeira saiu
+             (M-566, 06/12/2026): remover o lançamento é pela lixeira da lista, linha marcada. -->
         <div class="flex items-center gap-2">
           <span class="shrink-0 font-mono text-[10.5px] text-muted-foreground">{{ skuDe(c) || '—' }}</span>
           <span class="min-w-0 flex-1 truncate font-semibold" :title="produtoDe(c) || ''">{{ produtoDe(c) || '—' }}</span>
@@ -2217,17 +2051,6 @@ defineExpose({ recarregar, temMudancaNaoSalva, ocupado, gravarLink, anexarFotos,
               <Loader2 v-if="etiquetaEstoque(c.salvo).girando" class="size-3 shrink-0 animate-spin" />
               {{ etiquetaEstoque(c.salvo).texto }}<template v-if="etiquetaEstoque(c.salvo).texto === 'estoque ok' && c.salvo.estoque_mov_sku"> · <span class="font-mono">{{ c.salvo.estoque_mov_sku }}</span></template>
             </span>
-            <button
-              v-if="canDelete"
-              type="button"
-              class="inline-flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-red-100 hover:text-red-600 disabled:cursor-default disabled:opacity-50 dark:hover:bg-red-900/30 dark:hover:text-red-400"
-              :disabled="!!c.ocupado"
-              title="Remover lançamento (estoque devolvido ao Bling é estornado automaticamente quando o movimento está registrado)"
-              @click="excluir(c)"
-            >
-              <Loader2 v-if="c.ocupado === 'excluindo'" class="size-3.5 animate-spin" />
-              <Trash2 v-else class="size-3.5" />
-            </button>
           </template>
           <span v-else class="shrink-0 whitespace-nowrap" :class="[ETIQUETA, COR.atencao]">falta lançar</span>
           <button
