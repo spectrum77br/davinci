@@ -15,17 +15,18 @@ from uuid import UUID
 
 import structlog
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import undefer
 
 from app.db import get_session, is_unique_violation
 from app.deps.auth import require_permission, require_permission_any
-from app.models import Company, Marca, User
+from app.models import Company, Marca, MarcaEmail, MarcaEmailPadrao, RedeSocial, User
 from app.schemas.marcas import EmpresaRef, MarcaCreate, MarcaOut, MarcaPatch, SenhaOut
 from app.schemas.segments import _slugify
 from app.security.cipher import decrypt, encrypt
+from app.services.excluir_varios import LoteIn, responder_lote
 
 logger = structlog.get_logger()
 router = APIRouter(prefix="/api/marcas", tags=["marcas"])
@@ -245,6 +246,14 @@ async def patch_marca(
     return marca_out(m, await _razao_social(session, m.company_id))
 
 
+async def _excluir_marca(session: AsyncSession, m: Marca) -> None:
+    """A exclusão de UMA marca, a do DELETE de hoje e a de cada marcada (M-556). As redes sociais
+    (com usuário e senha), os e-mails e os padrões de e-mail da marca vão junto — e o que mais o
+    banco cascateia (FK ON DELETE CASCADE). Quem chama faz o commit."""
+    await session.delete(m)
+    await session.flush()
+
+
 @router.delete("/{marca_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_marca(
     marca_id: UUID,
@@ -253,10 +262,163 @@ async def delete_marca(
 ) -> None:
     m = await _get_or_404(session, marca_id)
     # As redes sociais e os padrões de e-mail da marca vão junto (FK CASCADE).
-    await session.delete(m)
+    await _excluir_marca(session, m)
     await session.commit()
     logger.info("marca_deleted", marca_id=str(marca_id))
     return None
+
+
+# ============================================================ as marcadas (M-556)
+# M-556 (Harry 06/12/2026, pedido do dono; regra 18, a peça da M-550 —
+# app/services/excluir_varios.py): a tela Marcas exclui, inativa e ativa as marcas MARCADAS de uma
+# vez. Cada marca passa pela mesma conferência da ação de uma marca de hoje: a permissão (excluir =
+# `marcas:delete`, como a lixeira; inativar e ativar = `marcas:edit`, como o botão da coluna Ativo),
+# a marca existir e os mesmos efeitos (a exclusão leva junto as redes sociais e os padrões de
+# e-mail; inativar grava `ativo = false` fixo, nunca alterna). O Histórico fica onde a ação de hoje
+# já fica (o gatilho das tabelas, por marca). A marca que já não existe (excluída em outra aba)
+# conta como feita, com a nota; a que já estava no estado pedido não muda e conta como feita, com
+# "já estava inativa"/"já estava ativa". Só a recusada (erro no meio) segue marcada na tela.
+
+NOTA_NAO_ENCONTRADA = "não encontrada (já tinha sido excluída)"
+NOTA_JA_INATIVA = "já estava inativa"
+NOTA_JA_ATIVA = "já estava ativa"
+MOTIVO_NAO_ENCONTRADA = "Marca não encontrada (já tinha sido excluída)."
+
+
+async def _marca_do_lote(session: AsyncSession, id_: str) -> Marca | None:
+    """A marca de um id da tela; o que não é UUID não existe."""
+    try:
+        marca_id = UUID(str(id_))
+    except (ValueError, TypeError, AttributeError):
+        return None
+    return (await session.execute(select(Marca).where(Marca.id == marca_id))).scalar_one_or_none()
+
+
+def _nomes_das_marcas(session: AsyncSession):
+    async def nomes(ids: list[str]) -> dict[str, str]:
+        uuids = []
+        for i in ids:
+            try:
+                uuids.append(UUID(str(i)))
+            except (ValueError, TypeError, AttributeError):
+                continue
+        if not uuids:
+            return {}
+        rows = (
+            await session.execute(select(Marca.id, Marca.nome).where(Marca.id.in_(uuids)))
+        ).all()
+        return {str(i): n for i, n in rows}
+
+    return nomes
+
+
+def _quantos(n: int, um: str, varios: str, nenhum: str) -> str:
+    if not n:
+        return nenhum
+    return f"{n:,}".replace(",", ".") + f" {um if n == 1 else varios}"
+
+
+async def _levados_na_exclusao(session: AsyncSession, marca_id: UUID) -> str:
+    """O que a exclusão leva junto da marca, para a janela: as redes sociais (todas as linhas da
+    marca em Redes sociais) e os padrões de e-mail (os endereços de "E-mails das marcas" e os
+    modelos de e-mail da marca). Só lê."""
+
+    async def conta(modelo) -> int:
+        return int(
+            (
+                await session.execute(
+                    select(func.count()).select_from(modelo).where(modelo.marca_id == marca_id)
+                )
+            ).scalar_one()
+        )
+
+    redes = await conta(RedeSocial)
+    padroes = await conta(MarcaEmail) + await conta(MarcaEmailPadrao)
+    return ", ".join(
+        (
+            _quantos(redes, "rede social", "redes sociais", "nenhuma rede social"),
+            _quantos(padroes, "padrão de e-mail", "padrões de e-mail", "nenhum padrão de e-mail"),
+        )
+    )
+
+
+@router.post("/excluir-varios")
+async def excluir_varias_marcas(
+    body: LoteIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _u: Annotated[User, Depends(_delete)],
+) -> dict:
+    """Exclui as marcas marcadas, cada uma pela exclusão de hoje. No "só conferir" (a janela),
+    o detalhe de cada uma: quantas redes sociais e padrões de e-mail ela leva."""
+
+    async def conferir_um(id_: str) -> str:
+        m = await _marca_do_lote(session, id_)
+        if m is None:
+            raise HTTPException(
+                404, detail={"code": "marca_not_found", "mensagem": MOTIVO_NAO_ENCONTRADA}
+            )
+        return await _levados_na_exclusao(session, m.id)
+
+    async def fazer_um(id_: str) -> str | None:
+        m = await _marca_do_lote(session, id_)
+        if m is None:
+            return NOTA_NAO_ENCONTRADA
+        await _excluir_marca(session, m)
+        return None
+
+    r = await responder_lote(
+        body,
+        fazer_um=fazer_um,
+        conferir_um=conferir_um,
+        sessao=session,
+        nomes=_nomes_das_marcas(session),
+    )
+    if not body.so_conferir and r.get("excluidos"):
+        logger.info("marcas_deleted", marca_ids=r["excluidos"])
+    return r
+
+
+async def _gravar_ativo_varias(body: LoteIn, session: AsyncSession, *, ativo: bool) -> dict:
+    """Inativar (ativo=False) ou ativar (ativo=True) as marcadas: grava o estado pedido, fixo —
+    a que já estava nele não muda e volta com a nota."""
+
+    async def fazer_um(id_: str) -> str | None:
+        m = await _marca_do_lote(session, id_)
+        if m is None:
+            return NOTA_NAO_ENCONTRADA
+        if m.ativo == ativo:
+            return NOTA_JA_ATIVA if ativo else NOTA_JA_INATIVA
+        m.ativo = ativo
+        await session.flush()
+        return None
+
+    # Sem `conferir_um`: a janela do Inativar/Ativar não tem detalhe; o "só conferir" é recusado
+    # sem ler nem gravar nada.
+    return await responder_lote(
+        body,
+        fazer_um=fazer_um,
+        sessao=session,
+        nomes=_nomes_das_marcas(session),
+        chave="ativados" if ativo else "inativados",
+    )
+
+
+@router.post("/inativar-varios")
+async def inativar_varias_marcas(
+    body: LoteIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _u: Annotated[User, Depends(_edit)],
+) -> dict:
+    return await _gravar_ativo_varias(body, session, ativo=False)
+
+
+@router.post("/ativar-varios")
+async def ativar_varias_marcas(
+    body: LoteIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _u: Annotated[User, Depends(_edit)],
+) -> dict:
+    return await _gravar_ativo_varias(body, session, ativo=True)
 
 
 @router.get("/{marca_id}/senha", response_model=SenhaOut)
