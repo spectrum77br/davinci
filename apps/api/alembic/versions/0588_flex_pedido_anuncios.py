@@ -17,7 +17,7 @@ Sobe antes do código novo, com o de hoje atendendo: ele não lê nem grava a co
 DOWNGRADE: apaga a coluna (o desligar volta a achar o anúncio só pelo SKU).
 
 Revision ID: 0588_flex_pedido_anuncios
-Revises: 0584_segmento_sem_condicao_especial
+Revises: 0587_contas_exige_anuncio_salvado
 Create Date: 2026-12-07
 """
 
@@ -29,7 +29,7 @@ from sqlalchemy.dialects import postgresql
 from alembic import op
 
 revision: str = "0588_flex_pedido_anuncios"
-down_revision: str | None = "0584_segmento_sem_condicao_especial"
+down_revision: str | None = "0587_contas_exige_anuncio_salvado"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
