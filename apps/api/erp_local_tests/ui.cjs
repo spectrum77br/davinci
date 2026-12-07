@@ -2954,6 +2954,67 @@ test('M-125: the mark follows the value at once (fill → gone, empty → back),
   assert.ok(!('model' in data)&&!('certificate' in data)&&!('duimp_padrao' in data));
 });
 
+// M-595 (07/12/2026): o pedido do dono — o " *" SÓ nos 11 obrigatórios, em todas as abas (o alto da ficha, Envio,
+// Especificações, Estrutura e Fiscal): Nome, Cor, Formato, Código (SKU), Centro de custo, Categoria, Categoria de venda,
+// Condição, Custo (R$), NCM e DUIMP padrão. Saem Comprimento, Largura, Altura e Peso (a caixa Real) e o Modelo do
+// certificado (com ou sem certificado), com a marca e a dica "Obrigatório.". O NCM fiscal do ERP (em cinza) e a DUIMP
+// herdada contam como preenchidos. Continua só a marca (data-p2-obrigatorio): nada novo é recusado ao fechar.
+const M595_COM_ASTERISCO={nome:'Nome *',cor:'Cor *',formato:'Formato *',codigo:'Código (SKU) *',centro_custo:'Centro de custo *',categoria:'Categoria *',categoria_venda:'Categoria de venda *',condicao:'Condição *',custo:'Custo (R$) *',ncm:'NCM *',duimp_padrao:'DUIMP padrão *'};
+const M595_SAEM={comprimento:'Comprimento (cm)',largura:'Largura (cm)',altura:'Altura (cm)',peso:'Peso (kg)',modelo:'Modelo do certificado'};
+// Os campos (data-campo) com "*" em algum texto da ficha inteira — as abas escondidas também estão na página.
+function camposComAsteriscoM595(e){
+  const form=e.document.getElementById('product-edit-form'),andar=e.document.createTreeWalker(form,e.w.NodeFilter.SHOW_TEXT),out=[];
+  for(let n=andar.nextNode();n;n=andar.nextNode())if(n.textContent.includes('*'))out.push(n.parentElement.closest('[data-campo]')?.dataset.campo||`fora: ${n.textContent.trim()}`);
+  return out;
+}
+const semNcmFiscalM595={version:3,data:{origin:'1',ncm:'',cest:'',item_type:'00'}};
+test('M-595: " *" only on the 11 required fields in every tab (Nome, Cor, Formato, Código (SKU), Centro de custo, Categoria, Categoria de venda, Condição, Custo (R$), NCM, DUIMP padrão); Comprimento, Largura, Altura, Peso and Modelo do certificado lose it with the mark and the hint; the grey NCM and the inherited DUIMP count as filled; nothing new is refused on closing',async()=>{
+  // b001 (mala sem certificado, com Cor, Condição e o NCM em cinza); dg115.ci (celular COM certificado e o Modelo vazio,
+  // sem medidas, sem Cor, sem Condição e sem NCM nenhum); o kit dg019.ra+a020.ra (com a aba Estrutura).
+  const b=await cadastroM124(b001(),{rules:regrasB001({cor_id:'COR-BR',cor:'Branco',condicao_ids:['CN'],condicao_nomes:['Novo'],ncm:null}),midias:midiasM126('b001','b001')});
+  const dg=await cadastroM124(dg115M125({tax:semNcmFiscalM595}),{rules:regrasDg115M125Base({ncm:null,modelo_efetivo:null,modelo_origem:null,modelo_travado:false,certificado:certDoProduto('dg115','coluna_sku',certUSM003)}),midias:midiasM126('dg115.ci','dg115')});
+  const kit=await cadastroM124(kitUranyx({kind:'kit',structure:{version:1,mode:'virtual',components:[{sku:'dg019.ra',quantity:'1'},{sku:'a020.ra',quantity:'1'}],expanded:[]}}),{rules:regrasM124(regrasUranyx()),midias:midiasM126('dg019.ra+a020.ra','dg019+a020')});
+  assert.ok(kit.document.querySelector('[data-product-section=structure]'),'o kit tem a aba Estrutura');
+  for(const [nome,e] of [['b001',b],['dg115.ci',dg],['kit',kit]]){
+    // A lista exata, na ordem da ficha, e nenhum outro "*" (nem nas abas Envio, Especificações, Estrutura e Fiscal).
+    assert.deepEqual(camposComAsteriscoM595(e),Object.keys(M595_COM_ASTERISCO),nome);
+    assert.deepEqual(Object.keys(M595_COM_ASTERISCO).map(c=>e.cell(c).querySelector('label').firstChild.textContent),Object.values(M595_COM_ASTERISCO),nome);
+    // Os 5 que saem: o rótulo sem " *", sem a marca e sem a dica "Obrigatório." (nem no bloco, nem nas caixas).
+    for(const [c,rotulo] of Object.entries(M595_SAEM)){
+      const cell=e.cell(c);
+      assert.equal(cell.querySelector('label').firstChild.textContent,rotulo,`${nome}: ${c}`);
+      assert.equal(cell.querySelector('[data-p2-obrigatorio]'),null,`${nome}: ${c}`);
+      assert.deepEqual([...cell.querySelectorAll('[title]')].map(el=>el.getAttribute('title')).filter(t=>/Obrigatório/.test(t)),[],`${nome}: ${c}`);
+    }
+  }
+  // Com certificado e vazio, o Modelo do certificado também fica sem nada (antes: " *", "vazio" e a dica).
+  assert.deepEqual([dg.caixa('modelo').value,dg.caixa('modelo').disabled,dg.caixa('modelo').title],['',false,'Vale para o código dg115 em todas as tags.']);
+  // A marca de hoje nos 10 com caixa ("ok"/"vazio"); o Nome só com o " *", como antes.
+  const marcas=e=>Object.keys(M595_COM_ASTERISCO).filter(c=>c!=='nome').map(c=>[c,e.marca(c)]);
+  for(const e of [b,dg,kit])assert.equal(e.cell('nome').querySelector('[data-p2-obrigatorio]'),null);
+  // b001: tudo preenchido — o NCM pelo cinza do cadastro fiscal do ERP e a DUIMP pela herdada contam.
+  assert.deepEqual(marcas(b).filter(([,m])=>m!=='ok'),[]);
+  assert.deepEqual([b.caixa('ncm').value,b.caixa('ncm').placeholder,b.caixa('ncm').hasAttribute('data-p2-herdado')],['','8517.12.31',true]);
+  assert.deepEqual([b.caixa('duimp_padrao').value,b.caixa('duimp_padrao').placeholder],['','mala importada pela duimp 26BR0007777777-7']);
+  assert.deepEqual(['cor','formato','codigo','condicao'].map(c=>b.caixa(c).textContent||b.caixa(c).value),['Branco','Simples','b001','Novo']);
+  // dg115.ci: Cor, Categoria ("Sem categoria"), Condição e NCM vazios; o kit: Composto.
+  assert.deepEqual(marcas(dg).filter(([,m])=>m!=='ok'),[['cor','vazio'],['categoria','vazio'],['condicao','vazio'],['ncm','vazio']]);
+  assert.deepEqual([kit.caixa('formato').textContent,kit.marca('formato')],['Composto','ok']);
+  // A marca do NCM acompanha o que é digitado; recusado (sem 8 números), a caixa volta e a marca também; gravado, "ok".
+  const ncm=()=>dg.caixa('ncm');
+  dg.type(ncm(),'8517');assert.equal(dg.marca('ncm'),'ok');
+  dg.type(ncm(),'');assert.equal(dg.marca('ncm'),'vazio');
+  dg.change(ncm(),'8517');await ticks();
+  assert.deepEqual([ncm().value,dg.marca('ncm'),dg.puts().length],['','vazio',0]);
+  dg.change(ncm(),'8517.13.00');await ticks();
+  assert.deepEqual(dg.puts().at(-1).body,{ncm:'85171300'});assert.deepEqual([ncm().value,dg.marca('ncm')],['8517.13.00','ok']);
+  dg.change(ncm(),' ');await ticks();
+  assert.deepEqual(dg.puts().at(-1).body,{ncm:null});assert.deepEqual([ncm().value,dg.marca('ncm')],['','vazio']);
+  // Nada novo é recusado: o Fechar com Cor, Condição e NCM vazios salva como antes (o product.update de sempre).
+  fecharCadastro(dg.document,{mexe:true});await ticks();
+  assert.deepEqual(dg.requests.map(r=>r.kind),['product.update']);
+});
+
 test('M-126/M-251: z0400 without a line — Fotos and Embalagem stay off; Fotos salvado (after Embalagem) and Fotos medidas (M-251: the 4th box of Características, no longer on the DIMENSÕES title line) are on with "+ Adicionar" and open the same window by the code',async()=>{
   const e=await cadastroM124(z0400M125(),{rules:regrasZ0400M125(),midias:midiasM126('z0400','z0400'),consulta:{active:true}});
   const d=e.document;
