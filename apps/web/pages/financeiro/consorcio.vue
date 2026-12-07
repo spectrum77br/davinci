@@ -579,6 +579,9 @@ function avisoExclusao(n: number): string {
 }
 
 const rotaExcluir = rotaDeLote<Row>({ api, url: '/api/financeiro/consorcio/excluir-varios', idDe: (r) => r.id })
+// A busca e os filtros do Layout como a pessoa deixou: só a troca de verdade limpa a seleção
+// ("Marcar todas" com tudo já marcado não troca nada).
+const buscaEFiltros = computed(() => JSON.stringify([busca.value, filtros]))
 // As linhas da peça são as da tela (busca e filtros de agora): "62 linhas · 0 selecionadas".
 // Sem guardar entre páginas (não há páginas): a busca e os filtros limpam a seleção.
 const selecao = useSelecaoLote<Row>({
@@ -588,7 +591,7 @@ const selecao = useSelecaoLote<Row>({
   singular: 'linha',
   plural: 'linhas',
   genero: 'a',
-  limparAo: [busca, () => JSON.stringify(filtros)],
+  limparAo: [buscaEFiltros],
   excluir: {
     pode: canDelete,
     dica: 'Sem permissão para excluir',
