@@ -333,7 +333,7 @@ async def test_certificado_aceita_anvisa_e_grava_em_minusculas(client, make_user
     assert created.json()["certificado"] == "anvisa"
     row_id = created.json()["id"]
     for enviado, gravado in (
-        (" Isento ", "isento"), ("INMETRO", "inmetro"), ("anatel", "anatel"),
+        ("INMETRO", "inmetro"), ("anatel", "anatel"),
         ("", ""), ("anvisa", "anvisa"), (None, None),
     ):
         response = await client.patch(f"{BASE}/{row_id}", json={"certificado": enviado})
@@ -341,7 +341,27 @@ async def test_certificado_aceita_anvisa_e_grava_em_minusculas(client, make_user
         assert response.json()["certificado"] == gravado
     response = await client.patch(f"{BASE}/{row_id}", json={"certificado": "ANVISA"})
     assert response.json()["certificado"] == "anvisa"
-    for ruim in ("anvisaa", "outro", "INPI"):
+    # M-603: Isento saiu da lista (produto isento não entra nesta tabela).
+    for ruim in ("anvisaa", "outro", "INPI", "isento", " Isento "):
         response = await client.patch(f"{BASE}/{row_id}", json={"certificado": ruim})
         assert response.status_code == 422, ruim
     assert (await client.get(BASE)).json()[0]["certificado"] == "anvisa"
+
+
+async def test_certificado_isento_nao_grava_nem_na_nova_nem_na_alterada(client, make_user, auth_as):
+    """M-603: o servidor recusa 'isento' ao criar e ao alterar, com a mensagem
+    sem o Isento; nada grava."""
+    auth_as(await make_user(role=UserRole.ADMIN))
+    nova = await client.post(BASE, json={"produto": "Produto isento", "certificado": "Isento"})
+    assert nova.status_code == 422
+    assert "Certificado: use Anatel, Inmetro, Anvisa ou deixe vazio." in nova.text
+    assert "Isento" not in nova.json()["detail"][0]["msg"]
+    assert not [r for r in (await client.get(BASE)).json() if r["produto"] == "Produto isento"]
+    created = await client.post(BASE, json={"produto": "Produto Inmetro", "certificado": "inmetro"})
+    assert created.status_code == 201
+    row_id = created.json()["id"]
+    alterada = await client.patch(f"{BASE}/{row_id}", json={"certificado": "isento"})
+    assert alterada.status_code == 422
+    assert "Certificado: use Anatel, Inmetro, Anvisa ou deixe vazio." in alterada.text
+    gravada = next(r for r in (await client.get(BASE)).json() if r["id"] == row_id)
+    assert gravada["certificado"] == "inmetro"
