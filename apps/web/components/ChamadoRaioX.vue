@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { ArrowLeftRight, CheckCircle2, ExternalLink, History, Loader2, Trash2, Undo2 } from 'lucide-vue-next'
+import { ArrowLeftRight, CheckCircle2, ExternalLink, History, Loader2, Undo2 } from 'lucide-vue-next'
 import type { RevisaoCampos, RevisaoMarca } from '~/lib/chamadosRevisao'
 
 // Raio-X do chamado (05/11/2026, mesmo lugar do Raio-X da Conciliação): clicou na
 // linha, abre aqui o que saiu da tabela — pedido, canal, status Bling, valor e
 // fechar. A conversa continua na janela do histórico. Quem salva é o painel: aqui
-// só avisa o que mudou (`salvar`).
+// só avisa o que mudou (`salvar`). M-564 (06/12/2026, pedido do dono): a lixeira saiu
+// daqui (e da conversa) — excluir é pela caixinha da linha e a lixeira da barra.
 type Linha = RevisaoCampos & {
   id: string
   pedido_bling: string | null
@@ -29,7 +30,6 @@ type Linha = RevisaoCampos & {
 const props = defineProps<{
   row: Linha
   canEdit: boolean
-  canDelete: boolean
   // 11/11/2026 (Vinicius): só quem vê todas as lojas conclui; a equipe marca Encerrar.
   podeEncerrar: boolean
   busy: boolean
@@ -46,7 +46,7 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  (e: 'fechar' | 'historico' | 'aplicarBling' | 'resolver' | 'reabrir' | 'excluir'): void
+  (e: 'fechar' | 'historico' | 'aplicarBling' | 'resolver' | 'reabrir'): void
   (e: 'marcar', marca: RevisaoMarca): void
   (e: 'salvar', campos: Record<string, unknown>): void
 }>()
@@ -195,9 +195,6 @@ async function enviarInstrucao() {
           <span v-else-if="!row.resolvido" class="text-[11px] text-muted-foreground">pra encerrar, marque Encerrar na Revisão</span>
           <button v-else type="button" class="inline-flex items-center gap-1 rounded-md border px-2.5 py-1 font-semibold hover:bg-muted disabled:opacity-40" :disabled="!canEdit || busy" @click="emit('reabrir')">
             <Undo2 class="size-3.5" /> reabrir
-          </button>
-          <button v-if="canDelete" type="button" class="inline-flex items-center rounded-md border p-1 text-red-500 hover:bg-red-500/10 disabled:opacity-40" :disabled="busy" title="excluir chamado e lançamentos" @click="emit('excluir')">
-            <Trash2 class="size-3.5" />
           </button>
         </div>
       </section>
