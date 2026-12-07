@@ -118,7 +118,41 @@ const INSUMOS = {
 }
 // O ERP não respondeu: a prévia vem com o erro temporário (nada a perguntar).
 const ERP_FORA = { ...A073, base: 'a074', novo: { ...A073.novo, origem: 'a074', erro: 'ERP fora do ar, tente de novo em instantes.' } }
-const PREVIAS = { 'b005.20': B005, a073: A073, x900: VAZIO, 'b005.21': INSUMOS, a074: ERP_FORA }
+// 07/12/2026 (M-596, revisão): falta a Categoria (a do original está inativa no ERP) e o centro
+// do original (Mala) não tem nenhuma que o ERP aceite: o servidor pergunta também o Centro de
+// custo (`pergunta`). Sem os `pergunta` (a recusa que chega depois), a janela pergunta sozinha.
+const ID_CEL = { centro: 'cc-cel', cvSalvado: 'cv-cel-salv', catAcess: 'k-acess' }
+const semCategoria = (sku, comPergunta) => {
+  const p = (c, sim) => (comPergunta ? pergunta(c, sim) : c)
+  return {
+    base: sku, allowed_suffixes: [], variants: [],
+    novo: {
+      sku: 'z2842', tag_envio: '.cd', condicao: 'Salvado', origem: sku,
+      campos: [
+        p(campo('Nome', 'nome', 'MALA 22 SALVADO'), false), p(campo('Cor', 'cor_id', 'Preto', ID.preto), false),
+        p(campo('Formato', null, 'Simples'), false), p(campo('Código', null, 'z2842'), false),
+        p(campo('Centro de custo', 'centro_custo_id', 'Mala', ID.mala), true),
+        p(campo('Categoria', 'categoria_id', null, null, true), true),
+        p(campo('Categoria de venda', null, 'salvado', ID.cvSalvado), false), p(campo('Condição', null, 'Salvado', 'cond-salv'), false),
+        p(campo('Custo', 'custo', 50), false), p(campo('NCM', 'ncm', '42021210'), false), p(campo('DUIMP padrão', 'duimp_padrao', 'DUIMP'), false),
+      ],
+      faltam: ['Categoria'],
+      motivo: 'Categoria de venda "salvado" porque voltou Usado; Condição Salvado. A Categoria "Mala" está inativa no ERP (Produtos 2). Escolha outra.',
+      opcoes: {
+        cores: opcoes(true).cores,
+        centros: [
+          { id: ID_CEL.centro, nome: 'Celular', categoria_venda_id: ID_CEL.cvSalvado, categoria_venda: 'salvado', condicao: 'Salvado' },
+          { id: ID.mala, nome: 'Mala', categoria_venda_id: ID.cvSalvado, categoria_venda: 'salvado', condicao: 'Salvado' },
+        ],
+        categorias: [{ id: ID_CEL.catAcess, nome: 'Acessórios', centro_custo_id: ID_CEL.centro }],
+      },
+    },
+  }
+}
+const PREVIAS = {
+  'b005.20': B005, a073: A073, x900: VAZIO, 'b005.21': INSUMOS, a074: ERP_FORA,
+  'b005.22': semCategoria('b005.22', true), 'b005.23': semCategoria('b005.23', false),
+}
 
 let chamadas = []
 globalThis.ref = Vue.ref; globalThis.computed = Vue.computed; globalThis.watch = Vue.watch
@@ -481,6 +515,32 @@ const erro422 = (detail) => { const e = new Error('422'); e.status = 422; e.data
     assert.equal(t.confirmar().disabled, false, 'o mesmo centro da Categoria: ela continua valendo')
     await t.clicar(t.confirmar())
     assert.deepEqual(t.emitido, [['confirm', { nova_tag: '-', campos: { centro_custo_id: ID.mala } }]])
+    t.fim()
+  }
+
+  // 11 ─ 07/12/2026 (M-596, revisão): falta a Categoria e o centro do produto de origem não tem
+  //      nenhuma que o ERP aceite: o menu de Categoria ficava vazio, o Centro não era perguntado e
+  //      o confirmar ficava desligado para sempre. Agora o Centro também é perguntado, com o porquê.
+  for (const [sku, como] of [['b005.22', 'o servidor manda'], ['b005.23', 'sem o `pergunta` do servidor']]) {
+    const t = await montar({ sku, condicao: 'Usado' })
+    await t.criarNovo()
+    const centro = t.linha('Centro de custo')
+    assert.ok(centro.querySelector('select'), `o Centro de custo é perguntado (${como})`)
+    assert.equal(texto(centro.querySelector('td p')), 'o centro de custo Mala não tem nenhuma Categoria que o ERP (Produtos 2) aceite: escolha outro')
+    const categoria = () => t.linha('Categoria').querySelector('select')
+    assert.equal(categoria().disabled, true, 'o centro do original não tem Categoria: espera o centro')
+    assert.equal(texto(categoria().options[0]), 'escolha o centro de custo antes')
+    assert.equal(texto(t.el.querySelector('[data-falta-preencher]')), 'Falta preencher: Centro de custo, Categoria')
+    assert.equal(t.confirmar().disabled, true)
+    await t.escolher(centro.querySelector('select'), ID_CEL.centro)
+    assert.deepEqual([...categoria().options].map((o) => texto(o)), ['escolha a categoria', 'Acessórios'], 'as do centro escolhido')
+    assert.equal(texto(t.linha('Categoria de venda').querySelector('td')), 'salvado')
+    assert.equal(texto(t.el.querySelector('[data-falta-preencher]')), 'Falta preencher: Categoria')
+    await t.escolher(categoria(), ID_CEL.catAcess)
+    assert.equal(t.el.querySelector('[data-falta-preencher]'), null)
+    assert.equal(t.confirmar().disabled, false, 'respondidos o centro e a Categoria: confirmar ligado')
+    await t.clicar(t.confirmar())
+    assert.deepEqual(t.emitido, [['confirm', { nova_tag: '-', campos: { centro_custo_id: ID_CEL.centro, categoria_id: ID_CEL.catAcess } }]])
     t.fim()
   }
 
