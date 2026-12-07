@@ -71,7 +71,7 @@ test('M-176: Pedidos 2 opens on the new bar with Situação (1) and 197 pedidos;
  assert.equal(e.lists()[0].headers['X-ERP-Local'],'1');
  const search=d.querySelector('#pv-bar [name=query]');
  assert.equal(search.placeholder,'Buscar por número ou nome...');
- assert.equal(search.title,'Número do pedido no sistema ou no marketplace, cliente, conta, SKU ou produto');
+ assert.equal(search.title,'Número do pedido no sistema ou no marketplace, cliente, conta, código ou produto');
  // 03/12/2026: a Logística saiu da barra (foi para o Layout, coluna e "Filtrar").
  assert.deepEqual(e.bar(),['Plataforma','Contas','Equipes','Situação (1)','Data','Layout','Excel','Atualizar']);
  assert.ok(d.querySelector('[data-pv-menu="situacao"]').classList.contains('is-filtered'));
@@ -436,12 +436,12 @@ test('M-177: Layout has the 20 columns in table order (M-469; the 10 of M-177 an
  const e=await setup({labels:true}),d=e.d;
  const box=e.menu('layout');
  assert.deepEqual([...box.querySelectorAll('[data-pv-layout-row]')].map(r=>[r.querySelector('label').textContent,r.querySelector('input').checked]),[
-  ['Data',true],['Cliente',true],['Total (R$)',true],['Situação',true],['Status na plataforma',true],['Envio',true],['Logística',false],['Previsão de entrega',true],['Conta',true],['Número',false],['Produtos',false],['SKU',false],
+  ['Data',true],['Cliente',true],['Total (R$)',true],['Situação',true],['Status na plataforma',true],['Envio',true],['Logística',false],['Previsão de entrega',true],['Conta',true],['Número',false],['Produtos',false],['Código',false],
   ['Produtos categoria',false],['Produtos condições',false],['Centro de custo',false],['Tag de envio',false],['CEP',false],['Etiqueta',false],['Rastreamento',false],['Chamado',false]]);
  // "Filtrar" nas novas menos CEP, e na Logística (03/12/2026: o filtro dela saiu da barra); as de antes filtram pela barra.
  assert.deepEqual([...box.querySelectorAll('[data-pv-layout-filter]')].map(b=>b.dataset.pvLayoutFilter).sort(),['centro_custo','chamado','etiqueta','logistica','produtos','produtos_categoria','produtos_condicoes','rastreamento','sku','tag_envio']);
  d.querySelector('[data-pv-layout-all]').click();await settle();await settle();
- assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Total (R$)','Situação','Status','Envio','Logística','Prev. entrega','Conta','Número','Produtos','SKU','Produtos categoria','Produtos condições','Centro de custo','Tag de envio','CEP','Etiqueta','Rastreamento','Chamado']);
+ assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Total (R$)','Situação','Status','Envio','Logística','Prev. entrega','Conta','Número','Produtos','Código','Produtos categoria','Produtos condições','Centro de custo','Tag de envio','CEP','Etiqueta','Rastreamento','Chamado']);
  assert.deepEqual([...d.querySelectorAll('table.pv-grid col')].slice(7).map(c=>e.css(c).width),['104px','170px','96px','170px','78px','300px','170px','130px','130px','130px','130px','90px','156px','170px','104px','auto']);
  assert.equal(d.querySelector('table.pv-grid').style.minWidth,`${34+214+88+210+96+196+150+104+170+96+170+78+300+170+130*4+90+156+170+104}px`);assert.equal(d.querySelector('table.pv-grid').style.width,'100%');
  assert.equal(e.cell('261130KQCTTCRB','Número').textContent,'311299','marcado no Layout, o número do sistema aparece');
@@ -450,7 +450,7 @@ test('M-177: Layout has the 20 columns in table order (M-469; the 10 of M-177 an
  const prod=e.cell('2000016301250687','Produtos');
  assert.deepEqual([...prod.querySelectorAll('.pv-linha')].map(l=>l.textContent),['Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Preto','2× Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Rosa']);
  assert.match(prod.querySelectorAll('.pv-linha')[1].title,/Mala 16 Rosa \(b112\.16\)/);
- assert.deepEqual([...e.cell('2000016301250687','SKU').querySelectorAll('.pv-linha')].map(l=>l.textContent),['b115.16.20.24','b112.16.20.24']);assert.ok(e.cell('2000016301250687','SKU').classList.contains('pv-mono'));
+ assert.deepEqual([...e.cell('2000016301250687','Código').querySelectorAll('.pv-linha')].map(l=>l.textContent),['b115.16.20.24','b112.16.20.24']);assert.ok(e.cell('2000016301250687','Código').classList.contains('pv-mono'));
  assert.deepEqual([...e.cell('2000016301250687','Produtos categoria').querySelectorAll('.pv-linha')].map(l=>l.textContent),['Mala Kit','Mala Kit']);
  assert.deepEqual([...e.cell('2000016301250687','Tag de envio').querySelectorAll('.pv-linha')].map(l=>l.textContent),['—','—']);
  // Centro de custo e condições vêm do DaVinci (o mesmo corpo do Produtos 2), item a item.

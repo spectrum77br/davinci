@@ -66,7 +66,7 @@ const pvColumns=[
  // onde a loja não diz (TikTok, cópias), "—". No cabeçalho vai abreviada (96px: com ela as colunas de
  // sempre ainda cabem na lista ao lado do painel, sem rolar); no Layout e no Excel, o nome inteiro.
  ['previsao_entrega','Previsão de entrega',96,'Prev. entrega'],['conta','Conta',170],
- ['numero','Número',78],['produtos','Produtos',300],['sku','SKU',170],['produtos_categoria','Produtos categoria',130],
+ ['numero','Número',78],['produtos','Produtos',300],['sku','Código',170],['produtos_categoria','Produtos categoria',130],
  ['produtos_condicoes','Produtos condições',130],['centro_custo','Centro de custo',130],['tag_envio','Tag de envio',130],['cep','CEP',90],
  ['etiqueta','Etiqueta',156],['rastreamento','Rastreamento',170],['chamado','Chamado',104],
 ].map(([key,label,width,head])=>({key,label,width,head:head||label}));
@@ -605,7 +605,7 @@ function pvCount(){
  return `${plural(Number(storeSales.total||0),'pedido','pedidos')} · ${plural(n,'selecionado','selecionados')}${n?'<button type="button" data-pv-picks-clear aria-label="Limpar seleção" title="Limpar seleção">×</button>':''}`;
 }
 function pvBar(){
- return `<form id="pv-bar" class="catalog-bar pv-bar" role="search" data-pv-bar><label class="catalog-bar-search">${catalogBarIcons.search}<input name="query" data-pv-focus="q" value="${esc(storeSalesQuery)}" maxlength="${PV_QUERY_MAX}" placeholder="Buscar por número ou nome..." aria-label="Buscar por número ou nome" title="Número do pedido no sistema ou no marketplace, cliente, conta, SKU ou produto" autocomplete="off"></label>${['plataforma','conta','equipe','situacao','envio'].map(pvFilterMenu).join('')}${pvDataMenu()}${pvLayoutMenu()}<button type="button" class="catalog-bar-button" data-pv-excel ${pvExcelBusy?'disabled':''} title="Baixar os marcados ou, sem marcados, a lista filtrada, nas colunas do Layout">${catalogBarIcons.download}Excel</button><button type="button" class="catalog-bar-button catalog-bar-primary" data-pv-refresh title="Ler de novo os pedidos">${catalogBarIcons.refresh}Atualizar</button><div class="catalog-bar-end"><span class="catalog-bar-count" data-pv-count>${pvCount()}</span></div></form>`;
+ return `<form id="pv-bar" class="catalog-bar pv-bar" role="search" data-pv-bar><label class="catalog-bar-search">${catalogBarIcons.search}<input name="query" data-pv-focus="q" value="${esc(storeSalesQuery)}" maxlength="${PV_QUERY_MAX}" placeholder="Buscar por número ou nome..." aria-label="Buscar por número ou nome" title="Número do pedido no sistema ou no marketplace, cliente, conta, código ou produto" autocomplete="off"></label>${['plataforma','conta','equipe','situacao','envio'].map(pvFilterMenu).join('')}${pvDataMenu()}${pvLayoutMenu()}<button type="button" class="catalog-bar-button" data-pv-excel ${pvExcelBusy?'disabled':''} title="Baixar os marcados ou, sem marcados, a lista filtrada, nas colunas do Layout">${catalogBarIcons.download}Excel</button><button type="button" class="catalog-bar-button catalog-bar-primary" data-pv-refresh title="Ler de novo os pedidos">${catalogBarIcons.refresh}Atualizar</button><div class="catalog-bar-end"><span class="catalog-bar-count" data-pv-count>${pvCount()}</span></div></form>`;
 }
 
 // ─── Tabela ──────────────────────────────────────────────────────────────────────────────────────

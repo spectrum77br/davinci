@@ -25,7 +25,7 @@ COLUMNS = {
     "conta": ("Conta", 26),
     "pedido_marketplace": ("Pedido marketplace", 24),
     "produtos": ("Produtos", 48),
-    "sku": ("SKU", 26),
+    "sku": ("Código", 26),
     "produtos_categoria": ("Produtos categoria", 20),
     "produtos_condicoes": ("Produtos condições", 20),
     "centro_custo": ("Centro de custo", 20),

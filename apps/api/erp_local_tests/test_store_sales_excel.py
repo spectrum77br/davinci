@@ -67,7 +67,7 @@ def test_excel_has_the_layout_columns_in_the_screen_order(base):
         "Conta",
         "Número",
         "Produtos",
-        "SKU",
+        "Código",
         "Produtos categoria",
         "Produtos condições",
         "Centro de custo",
@@ -127,7 +127,7 @@ def test_excel_marked_ones_ignore_filters_and_the_account_number_comes_first(bas
         content, count = store_sales_excel.workbook(db, body)
     assert count == 1
     assert sheet_of(content) == [
-        ["Pedido marketplace", "SKU", "Produtos"],
+        ["Pedido marketplace", "Código", "Produtos"],
         ["V2", "2× b007.20", "2× Mala Escudo tamanho 20 - Preta"],
     ]
 
@@ -198,7 +198,7 @@ def test_route_of_the_excel_answers_while_in_consulta(tmp_path, monkeypatch):
         assert 'filename="pedidos-de-venda.xlsx"' in sheet.headers["content-disposition"]
         head, first = sheet_of(sheet.content)[:2]
         # The order's number at the account names the row; the system's own number is not there.
-        assert head == ["Pedido marketplace", "SKU"]
+        assert head == ["Pedido marketplace", "Código"]
         assert first[0] not in ("", "—") and first[1] == "dg090.pi+a001.pi"
         refused = c.post(
             "/api/erp-local/store-sales/excel", json={"colunas": ["loja"]}, headers=LOCAL
