@@ -7,6 +7,12 @@ O ERP confia nos cabeçalhos X-ERP-Actor/X-ERP-Role só porque o Caddy os apaga 
 API os escreve; aqui a API se apresenta como uma pessoa comum (papel "user"), que só lê.
 
 Sem resposta do ERP o uso é `None`: quem chama decide (categoria: recusa; tag: pede confirmação).
+
+M-551 (06/12/2026): a pergunta vai sempre com `excluidos=true` e o ERP devolve, além das contagens
+de antes (sem os produtos em Excluídos), as mesmas sobre TODOS os produtos em "com_excluidos" (os
+inativos sempre entraram). A exclusão (de um ou de vários) lê essas (`para_excluir`); renomear e
+trocar de tipo seguem lendo as de antes. O ERP antigo, que não manda "com_excluidos", vale como sem
+resposta (`None`): nunca conta menos do que devia.
 """
 
 from __future__ import annotations
@@ -57,6 +63,8 @@ async def uso_no_erp(tags: list[str] | None = None, kits: bool = False) -> dict 
     params = [("tag", t) for t in tags or []]
     if kits:
         params.append(("kits", "true"))
+    # M-551: as contagens com os produtos em Excluídos vêm junto ("com_excluidos").
+    params.append(("excluidos", "true"))
     try:
         async with httpx.AsyncClient(timeout=TIMEOUT_ERP) as client:
             r = await client.get(
@@ -75,7 +83,23 @@ async def uso_no_erp(tags: list[str] | None = None, kits: bool = False) -> dict 
         return None
     if kits and not isinstance(dados.get("kits"), list):
         return None
+    todos = dados.get("com_excluidos")
+    if not isinstance(todos, dict) or not isinstance(todos.get("categories"), dict):
+        # M-551: o ERP antigo não conta os produtos em Excluídos = sem resposta.
+        return None
+    if kits and not isinstance(todos.get("kits"), list):
+        return None
     return dados
+
+
+def contagem(uso: dict, para_excluir: bool) -> dict:
+    """M-551: as contagens que valem — na exclusão (de um ou de vários), as sobre TODOS os
+    produtos ("com_excluidos", que `uso_no_erp` sempre traz); no resto, as de antes."""
+    if para_excluir:
+        todos = uso.get("com_excluidos")
+        if isinstance(todos, dict):
+            return todos
+    return uso
 
 
 def produtos_na_categoria(uso: dict, nome: str) -> int:
