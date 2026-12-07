@@ -1,7 +1,20 @@
 <script setup lang="ts">
+// M-570 (07/12/2026, pedido do dono; regra 18 do PADRAO-ESTETICO): incluir e excluir como Estoque ›
+// Produtos, com a peça comum da M-550 (composables/useSelecaoLote.ts, components/SelecaoLote*.vue).
+// Saíram o lápis e a lixeira de cada cartão: a caixinha de seleção fica no canto de cima à esquerda
+// do cartão (só marca) e clicar no cartão (ou no nome) abre a mesma edição do lápis, só para quem
+// tem integracoes/edit. Os botões do cartão (testar, Autorizar, Modo férias, envio de estoque e de
+// preços) ficam iguais e não abrem a edição nem marcam. Na barra, filtro | Atualizar | + Incluir
+// (branco, no lugar do "Nova (manual)": a mesma janela; sem integracoes/edit, desligado com a dica)
+// e, à direita, Selecionar todos | lixeira | "46 integrações · 0 selecionadas" ×. A lixeira (sem
+// integracoes/delete, desligada com a dica) abre "Excluir selecionadas" com cada marcada como
+// "Shopee · Barbosa" e o aviso das credenciais; só o Excluir chama o servidor (POST
+// /api/integrations/excluir-varios: cada uma pela exclusão de hoje). As recusadas seguem marcadas,
+// com o motivo. A seleção não fica guardada: o filtro, a aba Automações e o Atualizar limpam.
 import { TABS_INTEGRACOES } from '~/lib/navGroups'
 import { ref, computed, onMounted, onUnmounted } from 'vue'
-import { SquarePen, Plus, RefreshCw, Trash2, Zap, Search, KeyRound } from 'lucide-vue-next'
+import { Plus, RefreshCw, Zap, Search, KeyRound } from 'lucide-vue-next'
+import { rotaDeLote, useSelecaoLote } from '~/composables/useSelecaoLote'
 
 definePageMeta({ middleware: ['permission'], permission: { resource: 'integracoes', action: 'view' } })
 
@@ -224,6 +237,16 @@ function openEdit(i: Integration) {
   editing.value = i
   showNew.value = true
 }
+// M-570: clicar no cartão (ou no nome) abre a edição do lápis de antes, só para quem tem
+// integracoes/edit. O clique na caixinha, num botão do cartão (testar, Autorizar, Modo férias,
+// envio de estoque e de preços) ou num link não edita; nem o arrastar para copiar um texto.
+function abrirCartao(i: Integration, e: MouseEvent) {
+  if (!canEdit.value) return
+  const alvo = e.target as Element | null
+  if (alvo?.closest?.('a, button, input, select, textarea, label, [data-caixa-selecao]')) return
+  if (window.getSelection?.()?.toString()) return
+  openEdit(i)
+}
 function onModalClose(open: boolean) {
   showNew.value = open
   if (!open) editing.value = null
@@ -256,16 +279,6 @@ async function authorizeOAuth(i: Integration) {
     error.value = e?.data?.detail?.code || e?.message || 'authorize_failed'
   } finally {
     authorizingId.value = null
-  }
-}
-
-async function deleteIntegration(i: Integration) {
-  if (!confirm(`Excluir integração ${i.name}?`)) return
-  try {
-    await api(`/api/integrations/${i.id}`, { method: 'DELETE' })
-    await refresh()
-  } catch (e: any) {
-    error.value = e?.data?.detail?.code || 'erro'
   }
 }
 
@@ -373,6 +386,35 @@ const oauthBanner = computed(() => route.query.oauth === 'ok' ? `OAuth concluíd
 const tab = ref<'integracoes' | 'automacoes'>(
   route.query.tab === 'automacoes' ? 'automacoes' : 'integracoes',
 )
+
+// ── M-570: incluir e excluir várias (a peça da M-550) ─────────────────
+// Os cartões à vista, na ordem da tela (seções por plataforma e, dentro, A–Z): o contador conta
+// eles (com o filtro), o Selecionar todos marca eles e a janela lista nessa ordem.
+const visiveis = computed(() => grouped.value.flatMap((g) => g.items))
+// Cada marcada como no cartão: "Shopee · Barbosa".
+const nomeIntegracao = (i: Integration) => `${PLATFORM_LABELS[i.platform] || i.platform} · ${i.name}`
+const rotaLote = rotaDeLote<Integration>({ api, url: '/api/integrations/excluir-varios', idDe: (i) => i.id })
+const selecao = useSelecaoLote<Integration>({
+  itens: visiveis,
+  idDe: (i) => i.id,
+  nomeDe: nomeIntegracao,
+  singular: 'integração',
+  plural: 'integrações',
+  genero: 'a',
+  // Não fica guardada: mudar o filtro ou ir para Automações limpa (o Atualizar também, abaixo).
+  limparAo: [filter, tab],
+  excluir: {
+    pode: canDelete,
+    dica: 'Sem permissão para excluir integrações',
+    lote: rotaLote.lote,
+  },
+  aoTerminar: () => refresh(),
+})
+// O Atualizar limpa a seleção e relê (a releitura depois do Excluir não limpa as recusadas).
+function atualizar() {
+  selecao.limpar()
+  return refresh()
+}
 </script>
 
 <template>
@@ -410,12 +452,30 @@ const tab = ref<'integracoes' | 'automacoes'>(
             class="h-7 w-full rounded border border-input bg-background pl-7 pr-2 py-0 text-sm"
           />
         </div>
-        <button type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="loading" data-acao="atualizar" @click="refresh">
+        <button type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="loading" data-acao="atualizar" @click="atualizar">
           <RefreshCw class="size-4 mr-1" /> Atualizar
         </button>
-        <button v-if="canEdit" type="button" class="btn btn-sm btn-primary h-7 py-0" data-acao="nova-integracao" @click="showNew = true">
-          <Plus class="size-4 mr-1" /> Nova (manual)
+        <!-- M-570: "+ Incluir" (branco) no lugar do "Nova (manual)": abre a mesma janela. Sem
+             integracoes/edit fica desligado, com a dica (antes sumia). -->
+        <button
+          type="button"
+          class="btn btn-sm h-7 py-0"
+          :disabled="!canEdit"
+          :title="canEdit ? undefined : 'Sem permissão para incluir integrações'"
+          data-acao="incluir"
+          @click="showNew = true"
+        >
+          <Plus class="size-4 mr-1" /> Incluir
         </button>
+        <!-- M-570: à direita, a peça: Selecionar todos | lixeira | "46 integrações · 0
+             selecionadas" ×. Na janela, embaixo das marcadas, o aviso das credenciais. -->
+        <SelecaoLoteBarra :selecao="selecao">
+          <template #janela>
+            <p class="rounded border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs font-medium text-destructive" data-aviso="credenciais">
+              Estas são as credenciais de acesso às plataformas. Depois de excluir, a conta deixa de se comunicar com a plataforma até ser incluída e autorizada de novo.
+            </p>
+          </template>
+        </SelecaoLoteBarra>
       </template>
     </CadastrosTopo>
 
@@ -425,6 +485,8 @@ const tab = ref<'integracoes' | 'automacoes'>(
       {{ oauthBanner }}
     </div>
     <div v-if="error" class="text-sm text-red-500">erro: {{ error }}</div>
+    <!-- M-570: o fim da lixeira — "2 excluídas" e, em vermelho, as recusadas com o motivo. -->
+    <SelecaoLoteResultado :selecao="selecao" />
 
     <div v-for="group in grouped" :key="group.platform" class="space-y-2">
       <h2 class="font-bold text-xs uppercase tracking-wide text-foreground/80 border-b border-border pb-1">
@@ -434,8 +496,19 @@ const tab = ref<'integracoes' | 'automacoes'>(
         </span>
       </h2>
       <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-        <div v-for="i in group.items" :key="i.id" class="integration-card min-w-0 border rounded-md p-3 space-y-2">
-          <div class="flex flex-wrap items-center gap-2">
+        <!-- M-570: a caixinha no canto do cartão (só marca); clicar no cartão edita (integracoes/edit). -->
+        <div
+          v-for="i in group.items"
+          :key="i.id"
+          class="integration-card relative min-w-0 border rounded-md p-3 space-y-2"
+          :class="{ 'cursor-pointer hover:bg-muted/20': canEdit }"
+          :data-integracao="i.id"
+          @click="abrirCartao(i, $event)"
+        >
+          <div class="flex flex-wrap items-center gap-2 pl-5">
+            <!-- No canto de cima à esquerda do cartão (ele é o `relative`). Fica dentro da 1ª linha
+                 para o espaço entre as linhas do cartão (space-y-2) não mudar. -->
+            <SelecaoLoteCaixa :selecao="selecao" :item="i" canto />
             <span class="text-xs uppercase font-mono">{{ PLATFORM_LABELS[i.platform] }}</span>
             <span
               v-if="i.vacation_mode"
@@ -548,12 +621,6 @@ const tab = ref<'integracoes' | 'automacoes'>(
               @click="toggleTemuStockWrite(i)"
             >
               {{ temuWriteId === i.id ? '…' : (i.temu_stock_write_enabled ? 'Desativar envio de estoque' : 'Habilitar envio de estoque') }}
-            </Button>
-            <Button v-if="canEdit" size="sm" variant="ghost" :aria-label="`Editar integração ${i.name}`" title="editar" @click="openEdit(i)">
-              <SquarePen class="size-4" />
-            </Button>
-            <Button v-if="canDelete" size="sm" variant="ghost" :aria-label="`Excluir integração ${i.name}`" @click="deleteIntegration(i)">
-              <Trash2 class="size-3" />
             </Button>
           </div>
         </div>

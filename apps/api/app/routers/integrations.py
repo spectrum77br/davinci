@@ -34,6 +34,7 @@ from app.schemas.integrations import (
     TestConnectionOut,
 )
 from app.security.cipher import decrypt_json, encrypt_json
+from app.services.excluir_varios import LoteIn, id_uuid, responder_lote
 from app.services.marketplaces import client_for
 from app.services.marketplaces.bling import BlingClient
 from app.services.marketplaces.magalu import MagaluClient
@@ -553,12 +554,9 @@ async def patch_integration(
     return _to_out(i, s.company_id if s else None, s.id if s else None)
 
 
-@router.delete("/{integration_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_integration(
-    integration_id: UUID,
-    session: Annotated[AsyncSession, Depends(get_session)],
-    _u: Annotated[User, Depends(require_permission("integracoes", "delete"))],
-) -> None:
+async def _excluir_integracao(session: AsyncSession, integration_id: UUID) -> None:
+    """A exclusão de UMA integração: a lixeira de hoje (DELETE) e cada item do excluir várias da
+    M-570. O commit é o último passo (a integração sai inteira ou não sai)."""
     i = (await session.execute(select(Integration).where(Integration.id == integration_id))).scalar_one_or_none()
     if i is None:
         raise HTTPException(404, detail={"code": "integration_not_found"})
@@ -570,7 +568,99 @@ async def delete_integration(
             s.integration_id = None
     await session.delete(i)
     await session.commit()
+
+
+@router.delete("/{integration_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_integration(
+    integration_id: UUID,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _u: Annotated[User, Depends(require_permission("integracoes", "delete"))],
+) -> None:
+    await _excluir_integracao(session, integration_id)
     return None
+
+
+# ---------------------------------------------------------------- M-570: excluir várias
+# Cadastros › Integrações (07/12/2026, pedido do dono; regra 18): a lixeira da barra exclui as
+# integrações marcadas de uma vez (a peça comum da M-550, services/excluir_varios). A MESMA
+# permissão do DELETE de hoje (integracoes/delete; administrador passa) e, em cada id, a MESMA
+# exclusão (`_excluir_integracao`: a loja desligada, a integração apagada com o que o banco apaga
+# junto). Não é tudo ou nada: cada uma sai inteira ou não sai, e as recusadas voltam com o motivo.
+# O Histórico fica como o do DELETE: o gatilho da tabela `integrations` marca cada uma que saiu.
+# Sem detalhe por item (a lixeira de hoje não mostra nenhum): o "só conferir" só confere se cada
+# uma ainda existe e nunca apaga.
+
+# O nome de cada integração na recusa, como no cartão: "Shopee · Barbosa".
+ROTULO_PLATAFORMA = {
+    "bling": "Bling (ERP)",
+    "ml": "Mercado Livre",
+    "shopee": "Shopee",
+    "amazon": "Amazon",
+    "tiktok": "TikTok Shop",
+    "temu": "Temu",
+    "magalu": "Magalu",
+    "carrefour": "Carrefour",
+}
+MOTIVO_INTEGRACAO_SUMIU = "Integração não encontrada."
+
+
+def _sumiu() -> HTTPException:
+    return HTTPException(
+        404, detail={"code": "integration_not_found", "mensagem": MOTIVO_INTEGRACAO_SUMIU}
+    )
+
+
+async def _nomes_integracoes(session: AsyncSession, ids: list[str]) -> dict[str, str]:
+    validos: dict[UUID, str] = {}
+    for id_ in ids:
+        try:
+            validos[UUID(id_)] = id_
+        except (ValueError, TypeError):
+            continue
+    if not validos:
+        return {}
+    linhas = await session.execute(
+        select(Integration.id, Integration.platform, Integration.name).where(
+            Integration.id.in_(list(validos))
+        )
+    )
+    nomes: dict[str, str] = {}
+    for iid, plataforma, nome in linhas.tuples():
+        chave = getattr(plataforma, "value", plataforma)
+        nomes[validos[iid]] = f"{ROTULO_PLATAFORMA.get(chave, chave)} · {nome}"
+    return nomes
+
+
+@router.post("/excluir-varios")
+async def excluir_varias_integracoes(
+    body: LoteIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _u: Annotated[User, Depends(require_permission("integracoes", "delete"))],
+) -> dict:
+    """M-570: exclui as integrações marcadas (até 1.000), cada uma pela exclusão do DELETE de uma
+    só; com `so_conferir`, só confere que cada uma existe (nada sai)."""
+
+    async def conferir_um(id_: str) -> str:
+        uid = id_uuid(id_)
+        if await session.scalar(select(Integration.id).where(Integration.id == uid)) is None:
+            raise _sumiu()
+        return ""  # sem detalhe por item
+
+    async def fazer_um(id_: str) -> None:
+        try:
+            await _excluir_integracao(session, id_uuid(id_))
+        except HTTPException as e:
+            if e.status_code == 404 and isinstance(e.detail, dict):
+                raise _sumiu() from e
+            raise
+
+    return await responder_lote(
+        body,
+        fazer_um=fazer_um,
+        conferir_um=conferir_um,
+        sessao=session,
+        nomes=lambda ids: _nomes_integracoes(session, ids),
+    )
 
 
 @router.post("/{integration_id}/test", response_model=TestConnectionOut)
