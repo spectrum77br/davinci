@@ -1313,6 +1313,11 @@ async def _flex_avisar_pessoas(
     return int(criado is not None)
 
 
+def _na_fila_do_aviso(alerta: str) -> bool:
+    """O aviso do pedido Flex é o da fila da NF (não o "o .sp não cobre")?"""
+    return alerta.startswith(ALERTA_FLEX_NA_FILA_DA_NF)
+
+
 async def _flex_registrar(
     session: AsyncSession,
     pf: _PedidoFlex,
@@ -1332,11 +1337,18 @@ async def _flex_registrar(
     NOVO. Num SAVEPOINT: o registro nunca desfaz o que já foi feito no Bling
     nem o espelho e a auditoria da mesma transação (commit é do caller)."""
     alerta_novo = alerta is not None and alerta != pf.alerta
+    # 07/12/2026: a trilha `pedido_sem_sp` só ganha linha quando o TIPO do
+    # aviso muda ("o .sp não cobre" × "na fila da NF") — o texto das faltas
+    # pode mudar de uma rodada para a outra (saldo lido no Bling) sem ser
+    # notícia; o estado do pedido guarda sempre o texto de agora.
+    trilha_nova = alerta is not None and (
+        pf.alerta is None or _na_fila_do_aviso(alerta) != _na_fila_do_aviso(pf.alerta)
+    )
     try:
         async with session.begin_nested():
             await _flex_gravar_estado(session, pf, no_sp=no_sp, alerta=alerta, sp_em=sp_em)
             # O aviso repetido a cada rodada não vira linha nova na trilha.
-            if acao and (acao != "pedido_sem_sp" or alerta_novo):
+            if acao and (acao != "pedido_sem_sp" or trilha_nova):
                 session.add(
                     FlexLog(
                         integration_id=pf.integration_id,
@@ -1651,16 +1663,7 @@ async def _aplicar_prioridade_estoque(
         try:
             if tag_do_pedido.get(numero, da_rodada) is None:
                 raise _ConsultaFalhouError("códigos sem tag no Flex")
-            if pf is not None and numero in flex_na_fila and not all(
-                flex_envio.item_no_sp(c) for c in qtd_por_codigo
-            ):
-                # A planilha da NF já saiu com o lote antigo: trocar agora
-                # deixaria a NF e o pedido com SKUs diferentes. Uma pessoa
-                # decide (troca à mão e refaz a NF, ou acerta o estoque).
-                summary["flex_pedidos"] = summary.get("flex_pedidos", 0) + 1
-                faltas_flex = [_falta_na_fila_da_nf()]
-                trocas = []
-            elif pf is not None:
+            if pf is not None:
                 # Pedido Flex: o mapa, o estoque único e os irmãos não entram.
                 summary["flex_pedidos"] = summary.get("flex_pedidos", 0) + 1
                 plano_flex = await _decidir_flex(
@@ -1668,10 +1671,24 @@ async def _aplicar_prioridade_estoque(
                 )
                 faltas_flex = plano_flex["faltas"]
                 trocas = plano_flex["trocas"]
-                for chave, qtd in plano_flex["consumo"].items():
-                    prod = alvo_cache.get(_chave(chave))
-                    if prod and prod.get("stock") is not None:
-                        descontos.descontar(prod, qtd)
+                if (
+                    not faltas_flex
+                    and numero in flex_na_fila
+                    and not all(flex_envio.item_no_sp(c) for c in qtd_por_codigo)
+                ):
+                    # A planilha da NF já saiu com o lote antigo: trocar agora
+                    # deixaria a NF e o pedido com SKUs diferentes. Uma pessoa
+                    # decide (troca à mão e refaz a NF, ou acerta o estoque).
+                    # 07/12/2026: só quando o .sp COBRE — sem peça, vale o aviso
+                    # "o .sp não cobre" (antes os dois se revezavam a cada
+                    # rodada: 15 linhas na trilha do pedido 312990).
+                    faltas_flex = [_falta_na_fila_da_nf()]
+                    trocas = []
+                else:
+                    for chave, qtd in plano_flex["consumo"].items():
+                        prod = alvo_cache.get(_chave(chave))
+                        if prod and prod.get("stock") is not None:
+                            descontos.descontar(prod, qtd)
             elif regras is not None and numero in regras.entradas:
                 trocas = await regras.trocas(
                     client,
