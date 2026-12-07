@@ -29,6 +29,11 @@ roteiros sem destino, que são de todos por definição. Sem isso, um usuário
 restrito passaria a ler o briefing de todas as equipes no dia do deploy, sem
 ninguém conceder nada: hoje o texto mora na linha do criativo, e a linha já é
 filtrada (`list_creatives`).
+
+## Excluir vários (M-561)
+
+`POST /excluir-varios`: os roteiros marcados na lista, cada um pela mesma
+exclusão do DELETE de um só (`_apagar_um`). Ver o bloco "excluir vários".
 """
 
 from __future__ import annotations
@@ -72,6 +77,7 @@ from app.models.marketing_ideia_requisicao import (
 )
 from app.models.marketing_roteiro import TIPO_HISTORIA, TipoConteudo
 from app.routers.marketing_creatives import _user_equipes
+from app.services.excluir_varios import LoteIn, id_uuid, responder_lote
 from app.services.marketing.anexos import (
     _EXT_REFERENCIA,
     MAX_ANEXOS_POR_LINHA,
@@ -467,6 +473,14 @@ async def apagar(
 ) -> dict[str, str]:
     """`edit` e não `delete`: é a norma do módulo (Criativos apaga com edit), e
     mudar a régua só aqui faria quem apaga criativo não apagar roteiro."""
+    await _apagar_um(session, roteiro_id, user)
+    return {"status": "deleted"}
+
+
+async def _apagar_um(session: AsyncSession, roteiro_id: UUID, user: User) -> None:
+    """A exclusão de UM roteiro: a do DELETE acima e a de cada item do excluir
+    vários (M-561). As mesmas conferências nos dois: o roteiro existe, é da
+    equipe de quem apaga (ou de todos) e não tem versão de agência."""
     row = await _get(session, roteiro_id, user)
 
     # Apagar a ideia de partida apagava o SENTIDO da versão, não a versão: a FK
@@ -493,15 +507,89 @@ async def apagar(
             },
         )
 
-    base = _ref_dir(row.id)
-    if base.exists():
-        shutil.rmtree(base, ignore_errors=True)
     # A FK de `marketing_creatives.roteiro_id` é SET NULL: a linha de produção
     # e a entrega que a agência já mandou sobrevivem ao briefing.
     await session.delete(row)
     await session.commit()
+    # A pasta das referências sai DEPOIS do commit (M-561): o roteiro que não
+    # chegou a sair do banco não fica sem as imagens. Antes ela saía primeiro.
+    base = _ref_dir(roteiro_id)
+    if base.exists():
+        shutil.rmtree(base, ignore_errors=True)
     logger.info("roteiro_apagado", roteiro_id=str(roteiro_id), user_id=str(user.id))
-    return {"status": "deleted"}
+
+
+# ─── excluir vários (M-561) ────────────────────────────────────────────────
+#
+# Harry 06/12/2026, pedido do dono (regra 18): a lista de roteiros ganhou a
+# caixinha e a lixeira da barra, para excluir vários de uma vez (a peça comum
+# da M-550, services/excluir_varios). Cada roteiro marcado passa pela MESMA
+# exclusão de um só (`_apagar_um`): a mesma permissão (`edit` de Criativos), o
+# recorte por equipe, a trava das versões de agência e os mesmos efeitos (as
+# referências e os personagens ligados saem com ele; os criativos ficam). Não
+# é tudo ou nada: cada um sai inteiro ou não sai, e o recusado volta com a
+# frase que a tela já mostrava para ele. O Histórico registra pelo gatilho do
+# banco, como no DELETE (nada a mais).
+
+# A frase de cada recusa: a mesma que a tela mostra hoje para o código
+# (components/MarketingRoteiros.vue, ERR_PT). `tem_versoes` já vem com ela.
+_FRASE_RECUSA = {
+    "roteiro_nao_encontrado": "Esse roteiro não existe mais.",
+    "fora_da_sua_equipe": "Esse roteiro é de outra equipe de marketing.",
+}
+
+
+def _com_frase(e: HTTPException) -> HTTPException:
+    d = e.detail if isinstance(e.detail, dict) else {}
+    frase = _FRASE_RECUSA.get(str(d.get("code") or ""))
+    if not frase:
+        return e
+    return HTTPException(e.status_code, detail={**d, "mensagem": frase})
+
+
+async def _titulos(session: AsyncSession, ids: list[str], user: User) -> dict[str, str]:
+    """O título de cada id, para a recusa. Só os que a pessoa enxerga (o mesmo
+    recorte da lista): o id de outra equipe aparece sem o título."""
+    uuids: list[UUID] = []
+    for i in ids:
+        with contextlib.suppress(ValueError, TypeError):
+            uuids.append(UUID(i))
+    if not uuids:
+        return {}
+    q = select(MarketingRoteiro.id, MarketingRoteiro.titulo).where(MarketingRoteiro.id.in_(uuids))
+    permitidas = _user_equipes(user)
+    if permitidas is not None:
+        q = q.where(
+            or_(
+                MarketingRoteiro.equipe_destino.is_(None),
+                func.lower(MarketingRoteiro.equipe_destino).in_(permitidas),
+            )
+        )
+    return {str(i): t for i, t in (await session.execute(q)).all()}
+
+
+@router.post("/excluir-varios")
+async def excluir_varios(
+    body: LoteIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(_editar)],
+) -> dict[str, Any]:
+    """Excluir os roteiros marcados (até 1.000), cada um como o DELETE de um
+    só. Sem detalhe por item: a janela não confere nada antes (o "só
+    conferir" é recusado com 400, sem apagar)."""
+
+    async def fazer_um(id_: str) -> None:
+        try:
+            await _apagar_um(session, id_uuid(id_), user)
+        except HTTPException as e:
+            raise _com_frase(e) from e
+
+    return await responder_lote(
+        body,
+        fazer_um=fazer_um,
+        sessao=session,
+        nomes=lambda ids: _titulos(session, ids, user),
+    )
 
 
 # ─── referências do briefing ───────────────────────────────────────────────
