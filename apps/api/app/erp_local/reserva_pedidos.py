@@ -34,6 +34,13 @@ Estornar/Lançar estoque. Desenho: relatorios/mudancas_06dez/m540/desenho_m540.m
   numa coluna, a última falha em outra). O 200 depois do sumiço segura as 24 h, mesmo que a
   releitura falhe; e as 24 h só soltam depois de o Bling ter sido perguntado desde o sumiço (a
   rodada com leitor lê antes de soltar; a rodada sem leitor espera).
+- 07/12/2026 (M-592, revisão 2): o pedido PRÓPRIO do ERP (compat_ids 'order', inclusive o copiado
+  do Bling na troca de sistema, com o id de lá) nunca solta pelas 24 h de sumido nem pelo Bling:
+  só quando o próprio ERP diz que ele não existe mais (`proprios_fora_do_erp`: na lixeira ou sem o
+  pedido na tabela) ou o espelho marca "excluido". E a rodada não lê mais o Bling com a trava
+  tomada: ela deixa os pedidos a ler na fila (`reserva_pedidos_bling_fila`) e a leitura
+  (`ler_fila_no_bling`) roda antes da rodada seguinte, fora da trava dela; a rodada só usa as
+  respostas guardadas em `reserva_pedidos_bling`.
 
 Nada é escrito no Bling nem no DaVinci.
 """
@@ -156,6 +163,9 @@ MOTIVO_SOLTA = "Reserva solta: pedido {numero} não existe mais"
 PORQUE_EXCLUIDO = "excluído no Bling (o espelho do DaVinci marcou excluído)"
 PORQUE_404 = "o Bling respondeu 404 em {quando}"
 PORQUE_SUMIDO = "sumido do espelho do DaVinci desde {quando}"
+# 07/12/2026 (M-592, revisão 2): o pedido próprio do ERP só solta pelo que o próprio ERP diz dele.
+PORQUE_ERP_LIXEIRA = "pedido próprio do ERP, excluído no ERP (lixeira)"
+PORQUE_ERP_SEM = "pedido próprio do ERP que o ERP não tem mais"
 # `reserva_pedidos_divergencias.davinci` do pedido vivo que não veio na leitura do espelho: a linha
 # guarda desde quando (`desde`) e sai quando ele volta ou quando a reserva é solta.
 SUMIDO = "sumido"
@@ -165,7 +175,9 @@ SUMIDO_CONFIRMA = timedelta(hours=24)
 SUMIDOS_DEMAIS = 20
 # Quem é lido no Bling: o sumido (antes das 24 h), o vivo sem situação no espelho e o vivo há mais
 # de PARADO no espelho (o 216692 era de 15/09/2025, parado em Em digitação). O pedido próprio do
-# ERP (compat_ids 'order') nunca: o Bling não o tem e responderia 404.
+# ERP (compat_ids 'order') nunca: o Bling não o tem e responderia 404. Desde 07/12/2026 (M-592,
+# revisão 2) a rodada só deixa o pedido na fila (`reserva_pedidos_bling_fila`); quem lê é
+# `ler_fila_no_bling`, antes da rodada seguinte e fora da trava dela.
 PARADO = timedelta(days=30)
 RELER_EXISTE = timedelta(hours=24)
 RELER_FALHA = timedelta(hours=1)
@@ -220,6 +232,8 @@ CREATE TABLE IF NOT EXISTS reserva_pedidos_relatorios (
 CREATE TABLE IF NOT EXISTS reserva_pedidos_bling (
  bling_id INTEGER PRIMARY KEY, numero TEXT, resposta TEXT, lido_em TEXT, falha TEXT,
  falhou_em TEXT);
+CREATE TABLE IF NOT EXISTS reserva_pedidos_bling_fila (
+ bling_id INTEGER PRIMARY KEY, numero TEXT, pedido_em TEXT NOT NULL, controle INTEGER);
 """
 COLUNAS_LIVRO = (
     "bling_id",
@@ -395,9 +409,15 @@ def trava_da_rodada(erp, esperar: float = 0.0):
     bling_mirror.stock_lock (vale entre threads e entre contêineres do mesmo volume). Com `esperar`
     0, quem não pega desiste na hora (RodadaOcupadaError); a correção espera até TRAVA_ESPERA.
     Ordem das travas, sempre: esta, depois a do saldo."""
+    with _travar(_trava_path(erp), esperar, RodadaOcupadaError):
+        yield
+
+
+@contextmanager
+def _travar(caminho, esperar, ocupada):
     import fcntl
 
-    handle = open(_trava_path(erp), "a+b")  # noqa: SIM115 - fechado abaixo, o que solta a trava
+    handle = open(caminho, "a+b")  # noqa: SIM115 - fechado abaixo, o que solta a trava
     try:
         limite = time.monotonic() + esperar
         while True:
@@ -406,11 +426,27 @@ def trava_da_rodada(erp, esperar: float = 0.0):
                 break
             except BlockingIOError:
                 if time.monotonic() >= limite:
-                    raise RodadaOcupadaError() from None
+                    raise ocupada() from None
                 time.sleep(0.05)
         yield
     finally:
         handle.close()
+
+
+class LeituraOcupadaError(ERPError):
+    def __init__(self):
+        super().__init__(
+            "reserva_bling_ocupada", "Outra leitura do Bling da reserva está em curso.", 409
+        )
+
+
+@contextmanager
+def trava_do_bling(erp):
+    """07/12/2026 (M-592, revisão 2): uma leitura do Bling da reserva por vez (flock próprio ao
+    lado do banco). É outra trava, separada da `trava_da_rodada`: a leitura nunca segura a rodada.
+    Quem não pega desiste na hora (LeituraOcupadaError)."""
+    with _travar(Path(f"{erp.database}.reserva_bling.lock"), 0.0, LeituraOcupadaError):
+        yield
 
 
 # --------------------------------------------------------------- as regras (puras, M-544)
@@ -1913,13 +1949,102 @@ def pedidos_proprios(db) -> set[int]:
         return set()
 
 
+def proprios_fora_do_erp(db) -> dict[int, str]:
+    """07/12/2026 (M-592, revisão 2): os pedidos próprios do ERP com reserva viva que o PRÓPRIO
+    ERP diz que não existem mais, com o porquê: na lixeira (order.discard grava `discarded` no
+    pedido) ou sem o pedido na tabela de pedidos do ERP (`documents`). É o critério do 404 da API
+    compatível (bling_compat._find_order). O pedido próprio que o ERP tem não entra: para ele, nem
+    as 24 h de sumido do espelho nem o Bling valem (o copiado do Bling na troca de sistema fica
+    com o id do Bling, mas quem responde por ele agora é o ERP). Com a pergunta impossível (banco
+    sem as tabelas), nenhum entra: na dúvida, a reserva fica."""
+    try:
+        linhas = db.execute(
+            "SELECT c.numeric_id, d.id AS documento, "
+            "CASE WHEN json_valid(d.data) THEN json_type(d.data,'$.discarded') END AS lixeira "
+            "FROM compat_ids c "
+            "JOIN reserva_pedidos r ON r.bling_id=c.numeric_id AND r.estado='viva' "
+            "LEFT JOIN documents d ON d.id=c.local_id AND d.kind='order' "
+            "WHERE c.kind='order'"
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return {}
+    out = {}
+    for linha in linhas:
+        if linha["documento"] is None:
+            out[int(linha["numeric_id"])] = PORQUE_ERP_SEM
+        elif linha["lixeira"] not in (None, "null", "false"):
+            out[int(linha["numeric_id"])] = PORQUE_ERP_LIXEIRA
+    return out
+
+
+def _resumo_bling(ids, respostas) -> dict:
+    falhas = sorted({r for r in respostas.values() if r not in ("200", "404")})
+    out = {
+        "lidos": len(ids),
+        "existem": sum(1 for r in respostas.values() if r == "200"),
+        "nao_existem": sum(1 for r in respostas.values() if r == "404"),
+        "falharam": sum(1 for r in respostas.values() if r not in ("200", "404")),
+    }
+    if falhas:
+        out["falha"] = falhas[0][:120]
+    return out
+
+
+def ler_fila_no_bling(erp, bling, agora) -> dict | None:
+    """07/12/2026 (M-592, revisão 2): lê no Bling os pedidos que a rodada deixou na fila
+    (`reserva_pedidos_bling_fila`: os de bling_id menor primeiro, até BLING_LOTE, com a contraprova
+    que a rodada escolheu no espelho) e guarda as respostas em `reserva_pedidos_bling`
+    (`gravar_leituras`). Roda ANTES da rodada e FORA da trava dela: Bling lento ou em 429 (as
+    esperas do bling_payables) não seguram a rodada, e os pedidos novos ganham a reserva no tempo
+    de sempre. A rodada só usa o que ficou guardado; a regra de quando soltar é a mesma.
+
+    Quem foi perguntado sai da fila (respondeu ou falhou); sem a contraprova o Bling nem é chamado
+    e a fila fica. Outra leitura em curso (`trava_do_bling`), chave fora de ligada ou fila vazia:
+    não lê. Devolve o resumo da leitura ou None."""
+    try:
+        with trava_do_bling(erp):
+            with erp.connection() as db:
+                if meta(db)["estado"] != "ligada":
+                    return None
+                # O pedido que virou próprio do ERP depois de entrar na fila (troca de sistema no
+                # meio) não é lido: o Bling não responde mais por ele.
+                proprios = pedidos_proprios(db)
+                fila = [
+                    dict(r)
+                    for r in db.execute(
+                        "SELECT bling_id,numero,controle FROM reserva_pedidos_bling_fila "
+                        "ORDER BY bling_id"
+                    )
+                    if r["bling_id"] not in proprios
+                ][:BLING_LOTE]
+            if not fila:
+                return None
+            ids = [int(f["bling_id"]) for f in fila]
+            numeros = {int(f["bling_id"]): f["numero"] for f in fila}
+            # A rodada refaz a fila inteira com uma contraprova só.
+            respostas = ler_no_bling(bling, ids, fila[0]["controle"])
+            with erp.connection() as db:
+                db.execute("BEGIN IMMEDIATE")
+                try:
+                    gravar_leituras(db, respostas, numeros, agora)
+                    db.executemany(
+                        "DELETE FROM reserva_pedidos_bling_fila WHERE bling_id=?",
+                        [(b,) for b, r in sorted(respostas.items()) if r != SEM_CONTRAPROVA],
+                    )
+                    db.commit()
+                except BaseException:
+                    db.rollback()
+                    raise
+    except LeituraOcupadaError:
+        return None
+    return _resumo_bling(ids, respostas)
+
+
 class _Rodada:
     """Uma passada do motor: lida uma vez, cada pedido decidido numa transação própria."""
 
-    def __init__(self, erp, gravacao, agora, leitura, resumo, marco=None, bling=None):
+    def __init__(self, erp, gravacao, agora, leitura, resumo, marco=None):
         self.erp, self.g, self.agora = erp, gravacao, agora
-        # 07/12/2026 (M-592): o leitor do Bling (None: o motor não lê o Bling nesta rodada).
-        self.bling = bling
         # O marco da carga da M-543 (D30), gravado pela correção no meta: a cópia das caixinhas com
         # as chaves novas só vale a partir dele.
         self.marco = marco
@@ -2252,9 +2377,10 @@ class _Rodada:
                 r["bling_id"]: dict(r) for r in db.execute("SELECT * FROM reserva_pedidos_bling")
             }
             proprios = pedidos_proprios(db)
+            fora_do_erp = proprios_fora_do_erp(db)
         listas = self.resumo["listas"]
         # M-592: {bling_id: (número, porquê, situação que fica no livro)} com a ausência confirmada,
-        # e {bling_id: número} dos que a rodada lê no Bling.
+        # e {bling_id: número} dos que a rodada deixa na fila de leitura do Bling.
         ausentes, no_bling = {}, {}
         sumidos = [b for b, x in livros.items() if x["estado"] == "viva" and b not in self.pedidos]
         demais = len(sumidos) > SUMIDOS_DEMAIS
@@ -2266,7 +2392,14 @@ class _Rodada:
                 self._divergencia(bid, (livro["numero"], livro["situacao"], SUMIDO, _iso(desde)))
             else:
                 desde = _instante(aberta["desde"]) or self.agora
-            lido = None if bid in proprios else lidos.get(bid)
+            if bid in proprios:
+                # 07/12/2026 (M-592, revisão 2): o pedido próprio do ERP (inclusive o copiado do
+                # Bling na troca de sistema) não solta pelas 24 h de sumido nem pelo Bling. Só
+                # quando o próprio ERP diz que ele não existe mais.
+                if bid in fora_do_erp:
+                    ausentes[bid] = (livro["numero"], fora_do_erp[bid], None)
+                continue
+            lido = lidos.get(bid)
             if lido and lido["resposta"] == "404":
                 ausentes[bid] = (livro["numero"], _porque_404(lido), None)
                 continue
@@ -2279,11 +2412,12 @@ class _Rodada:
             )
             # 07/12/2026 (M-592, revisão): as 24 h só soltam com o Bling perguntado depois do
             # sumiço (o 200 de pouco antes não conta e a releitura dele só vencia perto das 24 h).
-            # Não perguntado: a rodada com leitor lê antes de soltar; a sem leitor espera. A
-            # falha não solta por si: perguntado e sem 200 desde o sumiço, valem as 24 h.
-            if vencido and (bid in proprios or _perguntado_desde(lido, desde)):
+            # Não perguntado: o pedido vai para a fila e é lido antes da rodada seguinte (revisão
+            # 2); até lá, não solta. A falha não solta por si: perguntado e sem 200 desde o
+            # sumiço, valem as 24 h.
+            if vencido and _perguntado_desde(lido, desde):
                 ausentes[bid] = (livro["numero"], PORQUE_SUMIDO.format(quando=_hora(desde)), None)
-            elif bid not in proprios and (vencido or _precisa_ler(lido, self.agora)):
+            elif vencido or _precisa_ler(lido, self.agora):
                 no_bling[bid] = livro["numero"]
         if demais:
             self.resumo.setdefault("avisos", []).append(
@@ -2299,16 +2433,18 @@ class _Rodada:
                 self._divergencia(bid, None)  # voltou ao espelho: as 24 h começam de novo
                 aberta = None
             if viva:
-                lido = None if bid in proprios else lidos.get(bid)
+                lido = lidos.get(bid)
                 numero = pedido.get("numero") or livro["numero"]
                 if davinci == "excluido":
                     ausentes[bid] = (numero, PORQUE_EXCLUIDO, "excluido")
+                elif bid in proprios:
+                    # 07/12/2026 (M-592, revisão 2): o pedido próprio só pelo próprio ERP.
+                    if bid in fora_do_erp:
+                        ausentes[bid] = (numero, fora_do_erp[bid], None)
                 elif lido and lido["resposta"] == "404":
                     ausentes[bid] = (numero, _porque_404(lido), None)
-                elif (
-                    bid not in proprios
-                    and (davinci is None or _parado(pedido, self.agora))
-                    and _precisa_ler(lido, self.agora)
+                elif (davinci is None or _parado(pedido, self.agora)) and _precisa_ler(
+                    lido, self.agora
                 ):
                     no_bling[bid] = numero
             if davinci is None or davinci == "excluido":
@@ -2347,7 +2483,7 @@ class _Rodada:
             if self._soltar(bid, numero, porque, para):
                 soltos.add(bid)
         evitar = set(ausentes) | proprios | {b for b, x in lidos.items() if x["resposta"] == "404"}
-        soltos |= self._ler_no_bling(no_bling, evitar)
+        self._pedir_no_bling(no_bling, evitar)
         listas["sumidos"] = [b for b in listas["sumidos"] if b not in soltos]
         listas["excluidos"] = [b for b in listas["excluidos"] if b not in soltos]
 
@@ -2391,14 +2527,16 @@ class _Rodada:
         )
         return True
 
-    def _ler_no_bling(self, no_bling, evitar) -> set:
-        """M-592: lê no Bling os pedidos de `no_bling` (os de bling_id menor primeiro, até
-        BLING_LOTE por rodada; o resto fica para a seguinte), guarda as respostas e solta os que
-        deram 404. A contraprova é o pedido mais novo do espelho em Em aberto, Em digitação ou
-        Verificar Cancelamento, fora de `evitar`."""
-        if self.bling is None or not no_bling:
-            return set()
-        ids = sorted(no_bling)[:BLING_LOTE]
+    def _pedir_no_bling(self, no_bling, evitar) -> None:
+        """M-592: os pedidos de `no_bling` vão para a fila de leitura do Bling. 07/12/2026 (M-592,
+        revisão 2): a rodada não lê mais o Bling (com a trava tomada, o Bling lento ou em 429
+        segurava a rodada por minutos e os pedidos novos ficavam sem reserva). Quem lê é
+        `ler_fila_no_bling`, antes da rodada seguinte e fora da trava; a resposta fica em
+        `reserva_pedidos_bling` e esta rodada (ou a seguinte) solta pelo 404 guardado.
+
+        A fila é refeita a cada rodada (sai quem já não precisa ser lido), com a contraprova: o
+        pedido mais novo do espelho em Em aberto, Em digitação ou Verificar Cancelamento, fora de
+        `evitar`. Igual à que já está lá: nada é gravado."""
         fora = set(evitar) | set(no_bling)
         controle = max(
             (
@@ -2408,26 +2546,38 @@ class _Rodada:
             ),
             default=None,
         )
-        respostas = ler_no_bling(self.bling, ids, controle)
+        desejada = {int(b): str(n or b) for b, n in no_bling.items()}
+        if desejada:
+            self.resumo["bling_fila"] = len(desejada)
         with self.erp.connection() as db:
+            atual = {
+                r["bling_id"]: dict(r)
+                for r in db.execute("SELECT * FROM reserva_pedidos_bling_fila")
+            }
+            if set(atual) == set(desejada) and all(
+                x["controle"] == controle for x in atual.values()
+            ):
+                return
             db.execute("BEGIN IMMEDIATE")
-            gravar_leituras(db, respostas, no_bling, self.agora)
-            db.commit()
-        falhas = sorted({r for r in respostas.values() if r not in ("200", "404")})
-        self.resumo["bling"] = {
-            "lidos": len(ids),
-            "existem": sum(1 for r in respostas.values() if r == "200"),
-            "nao_existem": sum(1 for r in respostas.values() if r == "404"),
-            "falharam": sum(1 for r in respostas.values() if r not in ("200", "404")),
-        }
-        if falhas:
-            self.resumo["bling"]["falha"] = falhas[0][:120]
-        porque = PORQUE_404.format(quando=_hora(self.agora))
-        return {
-            bid
-            for bid in ids
-            if respostas.get(bid) == "404" and self._soltar(bid, no_bling[bid], porque, None)
-        }
+            try:
+                db.execute("DELETE FROM reserva_pedidos_bling_fila")
+                db.executemany(
+                    "INSERT INTO reserva_pedidos_bling_fila (bling_id,numero,pedido_em,controle) "
+                    "VALUES (?,?,?,?)",
+                    [
+                        (
+                            bid,
+                            numero,
+                            (atual.get(bid) or {}).get("pedido_em") or _iso(self.agora),
+                            controle,
+                        )
+                        for bid, numero in sorted(desejada.items())
+                    ],
+                )
+                db.commit()
+            except BaseException:
+                db.rollback()
+                raise
 
     def _divergencia(self, bid, nova):
         with self.erp.connection() as db:
@@ -2543,18 +2693,37 @@ def rodada(erp, reader, *, trava_tomada=False, agora=None, schema=None, bling=No
     tenta de novo); nada é gravado antes dela. `bling` (M-592): o leitor do Bling para confirmar
     o pedido que não existe mais (o laço do erp_worker passa `leitor_bling`); sem ele, só o
     excluído, o 404 já guardado e o sumido há 24 h sobre o qual o Bling já foi perguntado depois
-    do sumiço (ou o pedido próprio do ERP) soltam."""
+    do sumiço soltam.
+
+    07/12/2026 (M-592, revisão 2): o Bling é lido ANTES da rodada e FORA da trava dela
+    (`ler_fila_no_bling`, só a fila que a rodada anterior deixou); a rodada só usa as respostas
+    guardadas. Com `trava_tomada` o Bling não é lido (seria com a trava tomada). A leitura do Bling
+    que dá erro nunca impede a rodada. A leitura guarda a hora em que começou; a rodada pega a
+    hora dela depois da leitura (o Bling pode ter demorado)."""
+    lidas = None
+    if bling is not None and not trava_tomada:
+        try:
+            lidas = ler_fila_no_bling(erp, bling, _agora(agora))
+        except Exception as erro:  # noqa: BLE001 - o Bling nunca segura a rodada
+            log.warning("reserva: leitura do Bling falhou: %s", erro)
+            lidas = {"falha": f"{type(erro).__name__}: {erro}"[:120]}
+    agora = _agora(agora)
     if trava_tomada:
-        return _rodada(erp, reader, _agora(agora), schema, bling)
+        return _rodada(erp, reader, agora, schema, lidas)
     try:
         with trava_da_rodada(erp):
-            return _rodada(erp, reader, _agora(agora), schema, bling)
+            return _rodada(erp, reader, agora, schema, lidas)
     except RodadaOcupadaError:
-        return {"estado": "ocupada", "nota": "outra rodada em curso"}
+        out = {"estado": "ocupada", "nota": "outra rodada em curso"}
+        if lidas:
+            out["bling"] = lidas
+        return out
 
 
-def _rodada(erp, reader, agora, schema, bling=None) -> dict:
+def _rodada(erp, reader, agora, schema, lidas=None) -> dict:
     resumo = {"em": _iso(agora)}
+    if lidas:
+        resumo["bling"] = lidas  # a leitura do Bling de antes da rodada (M-592, revisão 2)
     with erp.connection() as db:
         m = meta(db)
     # D10 pausava o motor aqui quando havia loja trocada para o ERP, porque a venda da loja
@@ -2618,7 +2787,7 @@ def _rodada(erp, reader, agora, schema, bling=None) -> dict:
         soltos=0,
         listas={"sumidos": [], "excluidos": [], "soltos": []},
     )
-    r = _Rodada(erp, g, agora, leitura, resumo, m.get("carga_m543_em"), bling)
+    r = _Rodada(erp, g, agora, leitura, resumo, m.get("carga_m543_em"))
     # O quadro desta leitura, curto, para o relatório do dia (regra g, D19; D34).
     resumo["quadro"] = {
         "linhas": len(r.quadro),
