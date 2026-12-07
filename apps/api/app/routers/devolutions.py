@@ -2734,12 +2734,15 @@ async def stock_correction(
     if sr.get("incerto"):
         # Aqui não há linha para o worker conferir (revisão de 15/10): quem
         # confere é a pessoa, no extrato, antes de repetir. O ERP acerta depois.
-        await devolucao_erp.entrada(
-            sr.get("sku"),
-            row.quantidade,
-            body.observacao or _obs(row),
-            espera=CONFERIR_JANELA.total_seconds(),
-        )
+        # 07/12/2026 (M-596, revisão): no código que acabou de ser criado, a entrada do ERP já
+        # ficou guardada com a Categoria dele (`erp_guardado`); guardar outra sem ela, não.
+        if not sr.get("erp_guardado"):
+            await devolucao_erp.entrada(
+                sr.get("sku"),
+                row.quantidade,
+                body.observacao or _obs(row),
+                espera=CONFERIR_JANELA.total_seconds(),
+            )
         sr = {
             **sr,
             "action": "unconfirmed_correcao",

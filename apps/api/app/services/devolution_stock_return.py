@@ -239,6 +239,9 @@ class EntradaIncertaError(Exception):
         self.sku = sku
         self.action = action
         self.causa = causa
+        # 07/12/2026 (M-596, revisão): a entrada do ERP já ficou guardada, com a Categoria do
+        # código criado (`_entrada_em_produto_criado`): a Correção não guarda outra.
+        self.erp_guardado = False
         super().__init__(str(causa))
 
 
@@ -299,17 +302,18 @@ async def _lancar_entrada(
     sku: str | None,
     action: str,
     categoria: dict[str, Any] | None = None,
-) -> None:
+) -> str | None:
     """POST /estoques de entrada. Erro depois de o Bling receber vira
     EntradaIncertaError (a conferência decide); o resto sobe como está.
-    `categoria` (M-596) = a do código que acabou de ser criado, para o ERP."""
+    `categoria` (M-596) = a do código que acabou de ser criado, para o ERP. Devolve o aviso do
+    ERP para a pessoa (a Categoria recusada ao criar o z; None = nada)."""
     try:
         await client.update_stock_by_id(pid, qty=qty, operation="E", observacao=obs, custo=cost)
     except Exception as exc:
         if _resposta_incerta(exc):
             raise EntradaIncertaError(pid, sku, action, exc) from exc
         raise
-    await devolucao_erp.entrada(sku, qty, obs, cost, categoria=categoria)
+    return await devolucao_erp.entrada(sku, qty, obs, cost, categoria=categoria)
 
 
 class ProdutoCriadoSemEntradaError(Exception):
@@ -327,12 +331,24 @@ class ProdutoCriadoSemEntradaError(Exception):
 async def _entrada_em_produto_criado(
     client: BlingClient, pid: int, *, qty: int, obs: str, cost: float | None,
     sku: str, action: str, categoria: dict[str, Any] | None = None,
-) -> None:
+) -> str | None:
+    """A entrada no código que esta devolução criou. Devolve o aviso do ERP (`_lancar_entrada`).
+
+    07/12/2026 (M-596, revisão): resposta incerta do Bling: a entrada no ERP vem depois, pela
+    conferência do worker, pelo "Já entrou" ou pela Correção, que não sabem a Categoria da ficha.
+    Antes de subir, ela fica guardada aqui numa entrada do ERP que espera a janela da conferência
+    (`espera`); a que chegar antes, sem a Categoria, cria o z com esta (devolucao_erp). A
+    quantidade é recalculada pelo saldo do Bling: as duas juntas nunca dobram."""
     try:
-        await _lancar_entrada(
+        return await _lancar_entrada(
             client, pid, qty=qty, obs=obs, cost=cost, sku=sku, action=action, categoria=categoria
         )
-    except EntradaIncertaError:
+    except EntradaIncertaError as exc:
+        if categoria:
+            await devolucao_erp.entrada(
+                sku, qty, obs, cost, espera=CONFERIR_JANELA.total_seconds(), categoria=categoria
+            )
+            exc.erp_guardado = True
         raise
     except Exception as exc:
         raise ProdutoCriadoSemEntradaError(pid, sku, exc) from exc
@@ -1344,6 +1360,7 @@ async def return_product_to_bling_stock(
             "incerto": True,
             "acao_entrada": exc.action,
             "produto_criado": exc.action.startswith("product_created"),
+            "erp_guardado": exc.erp_guardado,
         }
     except ProdutoCriadoSemEntradaError as exc:
         logger.error(
@@ -1627,8 +1644,10 @@ async def previa_codigo_novo(
     a de antes (pelo departamento do original)."""
     usado = condicao == "Usado"
     codigo = f"z{await proximo_codigo(session):04d}"
+    # M-596 (revisão): a lista de categorias do ERP, lida uma vez para a ficha e o menu.
+    categorias_erp = await devolucao_erp.categorias()
     ficha = await devolucao_produto_novo.montar(
-        session, sku, usado, custo_linha=custo, codigo=codigo
+        session, sku, usado, custo_linha=custo, codigo=codigo, categorias_erp=categorias_erp
     )
     return {
         "sku": codigo,
@@ -1638,7 +1657,7 @@ async def previa_codigo_novo(
         "campos": ficha.campos(),
         "faltam": list(ficha.faltam),
         "motivo": ficha.motivo,
-        "opcoes": await devolucao_produto_novo.opcoes(session, usado),
+        "opcoes": await devolucao_produto_novo.opcoes(session, usado, categorias_erp),
     }
 
 
@@ -1768,7 +1787,7 @@ async def _create_z_product(
     # ANTES da entrada (15/10): o webhook de estoque só grava o movimento de
     # produto que já está em products — a conferência precisa dele.
     await _ensure_local_product(session, pid, ctx)
-    await _entrada_em_produto_criado(
+    aviso_erp = await _entrada_em_produto_criado(
         client, pid, qty=qty, obs=obs, cost=cost, sku=target_sku,
         action="product_created_avulso", categoria=ficha.categoria_erp,
     )
@@ -1778,6 +1797,9 @@ async def _create_z_product(
     message = f"Produto {target_sku} criado · +{qty} unidade(s)"
     if not tag_ok:
         message += ". Escolha a Tag de envio dele no cadastro do produto."
+    if aviso_erp:
+        # M-596 (revisão): a Categoria que o ERP recusou ao criar o z vai para a pessoa.
+        message += f"{' ' if message.endswith('.') else '. '}{aviso_erp}"
     return _result(
         True, "product_created_avulso", sku=target_sku, bling_product_id=pid, message=message
     )

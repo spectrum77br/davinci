@@ -20,6 +20,12 @@ O que o original não tem a pessoa responde na janela (`RESPOSTAS`, guardadas na
 `devolutions.estoque_novo_campos`, alembic 0590). Faltou algum: NADA é criado (`Ficha.faltam`,
 `aviso`). A ficha é só leitura (`montar`); `gravar` escreve o cadastro do DaVinci numa transação
 que quem chama abre junto com a reserva do código (services/devolution_stock_return).
+
+07/12/2026 (M-596, revisão): a Categoria só vale se o ERP (Produtos 2) a tem e aceita (ativa, com as
+de cima): a que vem pelo nome (a escolhida na janela, de Cadastros › Produtos, ou a do espelho do
+Bling) ganha o id do ERP pela regra dele (categories.by_name); a que ele não tem, a inativa ou a de
+nome repetido fica faltando, com o porquê. A janela só oferece as que o ERP tem. Com o ERP fora do
+ar (ou de antes da rota da lista), segue como antes: pelo nome, e a recusa volta como aviso.
 """
 
 from __future__ import annotations
@@ -217,6 +223,8 @@ class Ficha:
     duimp: str | None = None
     tag_envio: str | None = None
     motivo: str = ""
+    # M-596 (revisão): por que a Categoria do original (ou a escolhida) não serve no ERP.
+    categoria_aviso: str | None = None
     respondidos: frozenset[str] = frozenset()
     faltam: list[str] = field(default_factory=list)
 
@@ -228,7 +236,12 @@ class Ficha:
         return {"id": self.categoria_erp_id, "nome": self.categoria}
 
     def aviso(self) -> str:
-        return f"Falta preencher: {', '.join(self.faltam)}. Nada foi criado."
+        porque = (
+            f" {self.categoria_aviso}"
+            if self.categoria_aviso and "Categoria" in self.faltam
+            else ""
+        )
+        return f"Falta preencher: {', '.join(self.faltam)}.{porque} Nada foi criado."
 
     def erro(self) -> dict[str, Any]:
         """O detail do 422 de quem confirmou com campo faltando."""
@@ -314,6 +327,32 @@ def _chave(nome: str | None) -> str:
     return " ".join(str(nome or "").split()).casefold()
 
 
+# `montar`/`opcoes` sem a lista do ERP: lê agora.
+_LER: Any = object()
+
+
+def categoria_no_erp(
+    lista: list[dict[str, Any]], nome: str | None, categoria_id: str | None = None
+) -> tuple[str | None, str | None]:
+    """07/12/2026 (M-596, revisão): (o id no ERP, None) da Categoria que o ERP tem e aceita; (None,
+    o porquê) da que não serve. Pelo id quando ele veio do ERP (a do original); senão pelo nome,
+    com a regra do ERP (categories.by_name: sem maiúsculas; a de cima ganha da subcategoria de
+    mesmo nome; duas iguais = não se sabe qual). Inativa (ela ou uma de cima): o ERP recusa."""
+    if categoria_id:
+        achadas = [c for c in lista if c.get("id") == categoria_id]
+    else:
+        alvo = str(nome or "").strip().casefold()
+        mesmas = [c for c in lista if str(c.get("name") or "").strip().casefold() == alvo]
+        achadas = [c for c in mesmas if not c.get("parent_id")] or mesmas
+        if len(achadas) > 1:
+            return None, f'Há mais de uma Categoria "{nome}" no ERP (Produtos 2).'
+    if not achadas:
+        return None, f'A Categoria "{nome}" não existe no ERP (Produtos 2).'
+    if not achadas[0].get("effective_active"):
+        return None, f'A Categoria "{nome}" está inativa no ERP (Produtos 2).'
+    return str(achadas[0]["id"]), None
+
+
 async def categoria_de_venda(
     session: AsyncSession, centro: CentroCusto | None, usado: bool
 ) -> Segment | None:
@@ -356,10 +395,12 @@ async def montar(
     custo_linha: float | None = None,
     respostas: dict[str, Any] | None = None,
     codigo: str | None = None,
+    categorias_erp: list[dict[str, Any]] | None = _LER,
 ) -> Ficha:
     """Os 11 campos do código novo que sai de `sku_original` (a unidade voltou Usado ou Novo),
     com as `respostas` da pessoa por cima do que vem do original. SÓ LEITURA: nada é reservado,
-    gravado nem criado. Resposta com id que não existe (mais) não vale: o campo fica faltando."""
+    gravado nem criado. Resposta com id que não existe (mais) não vale: o campo fica faltando.
+    `categorias_erp` = a lista do ERP já lida (devolucao_erp.categorias); sem ela, lê agora."""
     from app.services.devolution_stock_return import (
         _resolve_cost_from_similar,
         departamento_e_tag,
@@ -411,6 +452,16 @@ async def montar(
         ficha.categoria_cadastro_id = next(
             (i for i, n, _c in cadastros_cat if _chave(n) == _chave(cat_original)), None
         )
+    if ficha.categoria:
+        # M-596 (revisão): só a que o ERP tem e aceita; ela vai para lá pelo id.
+        lista = await devolucao_erp.categorias() if categorias_erp is _LER else categorias_erp
+        if lista is not None:
+            erp_id, ficha.categoria_aviso = categoria_no_erp(
+                lista, ficha.categoria, ficha.categoria_erp_id
+            )
+            ficha.categoria_erp_id = erp_id
+            if erp_id is None:  # não serve: fica faltando, e o porquê vai no motivo
+                ficha.categoria = ficha.categoria_cadastro_id = None
 
     # Centro de custo (o escolhido no original; vazio, o herdado — como o Produtos 2 mostra)
     centro: CentroCusto | None = None
@@ -433,6 +484,8 @@ async def montar(
     if cv is not None:
         ficha.categoria_venda_id, ficha.categoria_venda = cv.id, cv.name
     ficha.motivo = _motivo(centro, cv, usado)
+    if ficha.categoria_aviso:
+        ficha.motivo = f"{ficha.motivo} {ficha.categoria_aviso} Escolha outra."
     cadastros = await produto_condicao.carregar_cadastros(session)
     ficha.condicao_id = cadastros.condicao_ids.get(
         produto_condicao.CHAVE_SALVADO if usado else produto_condicao.CHAVE_NOVO
@@ -480,10 +533,13 @@ async def montar(
     return ficha
 
 
-async def opcoes(session: AsyncSession, usado: bool) -> dict[str, list[dict[str, Any]]]:
+async def opcoes(
+    session: AsyncSession, usado: bool, categorias_erp: list[dict[str, Any]] | None = _LER
+) -> dict[str, list[dict[str, Any]]]:
     """As listas da janela: as cores (oficiais), os centros de custo (cada um com a Categoria de
     venda e a Condição que o código novo teria nele: trocar o centro recalcula as duas) e as
-    Categorias de Cadastros › Produtos com o centro de cada uma."""
+    Categorias de Cadastros › Produtos com o centro de cada uma. M-596 (revisão): só as que o ERP
+    tem e aceita (`categoria_no_erp`); com o ERP sem responder (None), todas, como antes."""
     cadastros = await produto_condicao.carregar_cadastros(session)
     cores = sorted(
         ({"id": str(i), "nome": n} for i, n in cadastros.cores.values()),
@@ -501,10 +557,12 @@ async def opcoes(session: AsyncSession, usado: bool) -> dict[str, list[dict[str,
                 "condicao": "Salvado" if usado else "Novo",
             }
         )
+    lista = await devolucao_erp.categorias() if categorias_erp is _LER else categorias_erp
     categorias = sorted(
         (
             {"id": str(i), "nome": n, "centro_custo_id": str(c) if c is not None else None}
             for i, n, c in await _cadastros_de_categoria(session)
+            if lista is None or categoria_no_erp(lista, n)[0] is not None
         ),
         key=lambda c: _chave(c["nome"]),
     )

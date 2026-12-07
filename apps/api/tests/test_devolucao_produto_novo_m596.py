@@ -178,6 +178,17 @@ async def cena(db: AsyncSession, make_user, monkeypatch):
         for sku, nome in (("b005.20", NOME_B005), ("a073", NOME_A073))
     }
     erp_entradas: list[dict] = []
+    # M-596 (revisão): as categorias do ERP (a Categoria só vale se ele a tem e aceita).
+    categorias_erp = [
+        {
+            "id": f"cat-{n.lower()}",
+            "name": n,
+            "parent_id": None,
+            "status": "active",
+            "effective_active": True,
+        }
+        for n in ("Mala", "Acessórios", "Insumos")
+    ]
 
     async def _client(_session):
         return bling
@@ -194,7 +205,11 @@ async def cena(db: AsyncSession, make_user, monkeypatch):
     async def _entrada(sku, quantidade, observacao, custo=None, espera=0, categoria=None):
         erp_entradas.append({"sku": sku, "qtd": quantidade, "custo": custo, "categoria": categoria})
 
+    async def _categorias():
+        return categorias_erp
+
     monkeypatch.setattr(devolucao_erp, "ler_produto", _ler)
+    monkeypatch.setattr(devolucao_erp, "categorias", _categorias)
     monkeypatch.setattr(devolucao_erp, "existe", _fora)
     monkeypatch.setattr(devolucao_erp, "entrada", _entrada)
     monkeypatch.setattr(dsr, "_get_bling_client", _client)
@@ -207,6 +222,7 @@ async def cena(db: AsyncSession, make_user, monkeypatch):
         bling=bling,
         erp=erp_entradas,
         no_erp=no_erp,
+        categorias_erp=categorias_erp,
         cores=cores,
         cond=cond,
         centros=centros,
@@ -452,8 +468,9 @@ async def test_com_a_resposta_da_pessoa_cria_e_guarda_as_respostas(client, auth_
     assert cena.bling.criados[0]["name"] == NOME_A073
     cad = await _cadastro(db, "z0001")
     assert (cad["cor"], cad["cv"], cad["condicoes"]) == ("Vermelho", "avulso", ["Novo"])
-    # A Categoria escolhida vai ao ERP pelo nome (ela é de Cadastros › Produtos).
-    assert cena.erp[0]["categoria"] == {"id": None, "nome": "Acessórios"}
+    # A Categoria escolhida (de Cadastros › Produtos) vai ao ERP pelo id que o ERP tem com esse
+    # nome (M-596, revisão: antes ia só pelo nome, sem garantia).
+    assert cena.erp[0]["categoria"] == {"id": "cat-acessórios", "nome": "Acessórios"}
     assert cena.erp[0]["custo"] == 12.5
 
 
@@ -564,6 +581,111 @@ async def test_correcao_de_estoque_recusa_sem_criar_e_sem_mexer_no_estoque(clien
     corpo = {**base, "condicao_produto": "Novo", "estoque_nova_tag": "-"}
     r = await client.post(CORRECAO, json={**corpo, "estoque_novo_campos": campos})
     assert r.status_code == 200 and r.json()["ok"] and r.json()["sku"] == "z0001", r.text
+
+
+# ================================================================ a Categoria no ERP (revisão)
+
+
+def _cat_erp(id_, nome, *, pai=None, ativa=True) -> dict:
+    return {
+        "id": id_,
+        "name": nome,
+        "parent_id": pai,
+        "status": "active" if ativa else "inactive",
+        "effective_active": ativa,
+    }
+
+
+async def test_categoria_no_erp_segue_a_regra_do_erp():
+    """07/12/2026 (M-596, revisão): pelo id (a do original) ou pelo nome como o ERP acha
+    (categories.by_name): sem maiúsculas, a de cima ganha da subcategoria de mesmo nome, duas
+    iguais não servem; inativa (ela ou uma de cima) não serve."""
+    lista = [
+        _cat_erp("c-mala", "Mala"),
+        _cat_erp("c-sub", "mala", pai="c-outra"),
+        _cat_erp("c-sub2", "Bordo", pai="c-mala"),
+        _cat_erp("c-velha", "Velha", ativa=False),
+        _cat_erp("c-d1", "Dupla", pai="c-mala"),
+        _cat_erp("c-d2", "dupla", pai="c-velha"),
+    ]
+    assert novo.categoria_no_erp(lista, " MALA ") == ("c-mala", None)
+    assert novo.categoria_no_erp(lista, "Bordo") == ("c-sub2", None)
+    assert novo.categoria_no_erp(lista, "Mala", "c-sub") == ("c-sub", None)
+    assert novo.categoria_no_erp(lista, "Outros") == (
+        None,
+        'A Categoria "Outros" não existe no ERP (Produtos 2).',
+    )
+    assert novo.categoria_no_erp(lista, "Velha") == (
+        None,
+        'A Categoria "Velha" está inativa no ERP (Produtos 2).',
+    )
+    assert novo.categoria_no_erp(lista, "Dupla") == (
+        None,
+        'Há mais de uma Categoria "Dupla" no ERP (Produtos 2).',
+    )
+
+
+async def test_categoria_que_o_erp_nao_tem_fica_faltando_e_sai_do_menu(client, auth_as, db, cena):
+    """O problema da revisão: a Categoria escolhida (de Cadastros › Produtos) ia ao ERP só pelo
+    nome; sem ela lá, o z nascia sem Categoria e ficava só um aviso no log. Agora ela falta (nada
+    é criado), com o porquê, e a janela nem a oferece."""
+    auth_as(cena.admin)
+    cena.categorias_erp[:] = [c for c in cena.categorias_erp if c["name"] != "Acessórios"]
+    campos = {
+        "cor_id": str(cena.cores["Vermelho"].id),
+        "categoria_id": str(cena.cats["Acessórios"].id),
+    }
+    ficha = await novo.montar(db, "a073", False, respostas=campos)
+    assert (ficha.faltam, ficha.categoria, ficha.categoria_erp) == (["Categoria"], None, None)
+    porque = 'A Categoria "Acessórios" não existe no ERP (Produtos 2).'
+    assert ficha.aviso() == f"Falta preencher: Categoria. {porque} Nada foi criado."
+    assert ficha.motivo.endswith(f"Condição Novo. {porque} Escolha outra.")
+    # A janela só oferece as que o ERP tem.
+    opcoes = await novo.opcoes(db, False)
+    assert [c["nome"] for c in opcoes["categorias"]] == ["Insumos", "Mala"]
+    # A confirmação recusa (422) sem criar nada.
+    r = await client.post(
+        "/api/devolutions", json=_corpo(estoque_nova_tag="-", estoque_novo_campos=campos)
+    )
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"] == {
+        "code": "falta_preencher",
+        "message": f"Falta preencher: Categoria. {porque} Nada foi criado.",
+        "faltam": ["Categoria"],
+    }
+    assert cena.bling.criados == [] and cena.erp == []
+    assert await db.scalar(select(ProdutoRegra).where(ProdutoRegra.sku_base.like("z%"))) is None
+
+
+async def test_categoria_do_original_inativa_no_erp_fica_faltando(client, auth_as, cena):
+    """A do original (pelo id do ERP) inativa: o ERP recusaria a atribuição; ela falta."""
+    auth_as(cena.admin)
+    mala = next(c for c in cena.categorias_erp if c["name"] == "Mala")
+    mala["effective_active"] = False
+    r = await client.get(
+        "/api/devolutions/sku-suffixes", params={"sku": "b005.20", "condicao": "Usado"}
+    )
+    p = r.json()["novo"]
+    assert p["faltam"] == ["Categoria"] and _campos(p)["Categoria"] is None
+    assert 'A Categoria "Mala" está inativa no ERP (Produtos 2). Escolha outra.' in p["motivo"]
+    assert [c["nome"] for c in p["opcoes"]["categorias"]] == ["Acessórios", "Insumos"]
+
+
+async def test_erp_sem_responder_a_lista_segue_como_antes(db, cena, monkeypatch):
+    """ERP fora do ar (ou de antes da rota, até o contêiner ser refeito): sem conferir, como
+    antes — a Categoria vai pelo nome e o menu traz todas."""
+
+    async def _sem_lista():
+        return None
+
+    monkeypatch.setattr(devolucao_erp, "categorias", _sem_lista)
+    campos = {
+        "cor_id": str(cena.cores["Vermelho"].id),
+        "categoria_id": str(cena.cats["Insumos"].id),
+    }
+    ficha = await novo.montar(db, "a073", False, respostas=campos)
+    assert ficha.faltam == [] and ficha.categoria_erp == {"id": None, "nome": "Insumos"}
+    assert len((await novo.opcoes(db, False))["categorias"]) == 3
 
 
 # ================================================================ nova tentativa e falha
