@@ -720,6 +720,19 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
             db.execute("BEGIN")
             return categories.usage(db, tags, kits=kits, excluidos=excluidos)
 
+    @app.get("/api/erp-local/catalog/categories")
+    def catalog_categories():
+        """07/12/2026 (M-596): the ERP's categories (id, name, parent, status and whether it and
+        every category above it are active), for DaVinci's Devolução › Criar novo: the z is only
+        created with a Categoria this ERP has and takes (`category.assign` refuses an inactive
+        one). Read only, in Cadastros like catalog/usage."""
+        from app.erp_local import categories
+
+        keys = ("id", "name", "parent_id", "status", "effective_active")
+        with erp.connection() as db:
+            db.execute("BEGIN")
+            return {"categories": [{k: c[k] for k in keys} for c in categories.snapshot(db)]}
+
     @app.get("/api/erp-local/catalog/tipos")
     def catalog_tipos():
         """M-518 (revisão, 06/12/2026): Simples ou kit de cada código sem "+", para o DaVinci

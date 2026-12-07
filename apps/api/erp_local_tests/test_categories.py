@@ -254,3 +254,49 @@ def test_usage_route_answers_davinci_behind_the_gate_read_only(tmp_path, monkeyp
             json={"operation_key": "k", "kind": "category.save", "payload": {}},
         )
         assert posted.status_code == 403
+
+
+def test_categories_route_lists_id_name_and_active_for_davinci(tmp_path, monkeypatch):
+    """07/12/2026 (M-596): Devolução › Criar novo only creates the z with a Categoria the ERP has
+    and takes. The list says, for each one, whether it and every category above it are active
+    (category.assign refuses the inactive one). Read only, behind the gate."""
+    from fastapi.testclient import TestClient
+
+    from app.erp_local.api import create_app
+
+    monkeypatch.setenv("ERP_TRUST_PROXY", "1")
+    monkeypatch.setenv("ERP_ALLOWED_HOSTS", "erp")
+    with TestClient(create_app(tmp_path / "api.sqlite3"), base_url="http://erp:8765") as c:
+        base = c.app.state.erp
+        mala = save(base, "Mala")
+        velha = save(base, "Velha", status="inactive")
+        filha = save(base, "Bordo", parent_id=velha)
+        who = {"x-erp-actor": "devolucoes", "x-erp-role": "admin"}
+        assert c.get("/api/erp-local/catalog/categories").status_code == 403
+        reply = c.get("/api/erp-local/catalog/categories", headers=who)
+        assert reply.status_code == 200, reply.text
+        assert reply.json() == {
+            "categories": [
+                {
+                    "id": filha,
+                    "name": "Bordo",
+                    "parent_id": velha,
+                    "status": "active",
+                    "effective_active": False,
+                },
+                {
+                    "id": mala,
+                    "name": "Mala",
+                    "parent_id": None,
+                    "status": "active",
+                    "effective_active": True,
+                },
+                {
+                    "id": velha,
+                    "name": "Velha",
+                    "parent_id": None,
+                    "status": "inactive",
+                    "effective_active": False,
+                },
+            ]
+        }
