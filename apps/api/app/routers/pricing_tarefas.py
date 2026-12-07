@@ -17,6 +17,10 @@ Tarefas (tabela `pricing_tarefas`; os centros em `pricing_tarefa_centros`, M-501
 - PATCH  /api/pricing/tarefas/{id}          — só administrador; corpo parcial (M-501: troca
   os centros com `segment_ids` ou `segment_id`).
 - DELETE /api/pricing/tarefas/{id}          — só administrador (204; a confirmação é na tela).
+- POST   /api/pricing/tarefas/excluir-varios — só administrador. M-573 (06/12/2026, pedido do
+  dono; regra 18, a peça da M-550): Vendas › Tarefas exclui as MARCADAS de uma vez, pela lixeira
+  da barra (a lixeira de cada linha saiu). Contrato em `services/excluir_varios.py`; cada tarefa
+  passa pela MESMA exclusão do DELETE (`_excluir_tarefa`).
 Criar, editar e excluir são conferidos na rota (`require_admin`), como em /tarefas. As regras
 da M-218 (422 com frase curta) ficam em `services/precos_tarefas.aplicar`. M-504 (05/12/2026): o
 corpo aceita a cobrança "nenhuma" e o Informativo (`informativo_tipo`, `informativo_usuario_id`;
@@ -58,6 +62,8 @@ from app.schemas.pricing_tarefas import (
     TarefasOpcoesOut,
 )
 from app.services import precos_tarefas as svc
+from app.services.excluir_varios import LoteIn, id_uuid, responder_lote
+from app.services.precos_tarefas_disparo import itens_da_tarefa
 
 logger = structlog.get_logger()
 router = APIRouter(prefix="/api/pricing", tags=["pricing"])
@@ -195,18 +201,116 @@ async def editar_tarefa(
     return (await svc.tarefas_out(session, [t]))[0]
 
 
+async def _excluir_tarefa(session: AsyncSession, tarefa_id: UUID) -> None:
+    """A exclusão de UMA tarefa (o DELETE de hoje e cada marcada do excluir-varios, M-573): a
+    tarefa tem que existir (404 "tarefa_not_found"); sai do banco. As linhas do Resumo ficam
+    (tarefa_id vira NULL pela FK: a foto do disparo continua) e os centros dela saem junto (a
+    ligação é CASCADE). O commit fica com quem chama."""
+    t = await _tarefa(session, tarefa_id)
+    await session.delete(t)
+    await session.flush()
+
+
 @router.delete("/tarefas/{tarefa_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def excluir_tarefa(
     tarefa_id: UUID,
     session: Annotated[AsyncSession, Depends(get_session)],
     _admin: Annotated[User, Depends(require_admin)],
 ) -> Response:
-    t = await _tarefa(session, tarefa_id)
-    # As linhas do Resumo ficam (tarefa_id vira NULL: a foto do disparo continua).
-    await session.delete(t)
+    await _excluir_tarefa(session, tarefa_id)
     await session.commit()
     logger.info("precos_tarefa_excluida", id=str(tarefa_id))
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# M-573 (06/12/2026, pedido do dono; regra 18, a peça da M-550): a lixeira da barra exclui as
+# tarefas MARCADAS de uma vez. A que não existe mais volta recusada com esta frase (o DELETE de
+# hoje continua com o código "tarefa_not_found").
+MOTIVO_TAREFA_SUMIU = "Tarefa não encontrada (já tinha saído)."
+
+
+def _nome_curto(texto: str | None, limite: int = 80) -> str:
+    """O nome da tarefa como a tela mostra em negrito: a 1ª linha de `itens_da_tarefa`
+    ("desconto 1.se o produto…" → "desconto"); comprida, cortada com "…"."""
+    try:
+        itens = itens_da_tarefa(texto or "")
+    except Exception:  # noqa: BLE001 — o nome nunca derruba o lote
+        itens = []
+    nome = " ".join((itens[0] if itens else (texto or "")).split())
+    return nome if len(nome) <= limite else nome[: limite - 1].rstrip() + "…"
+
+
+async def _nomes_tarefas(session: AsyncSession, ids: list[str]) -> dict[str, str]:
+    """O nome de cada marcada nos recusados: "tarefa · Centro de custo · Plataforma", como a
+    janela lista (há nomes repetidos: "desconto · Celular · Amazon" e "desconto · Celular · ML")."""
+    uuids: list[UUID] = []
+    for i in ids:
+        try:
+            uuids.append(UUID(i))
+        except ValueError:
+            continue
+    if not uuids:
+        return {}
+    tarefas = (
+        (await session.execute(select(PricingTarefa).where(PricingTarefa.id.in_(uuids))))
+        .scalars()
+        .all()
+    )
+    centros = await svc.centros_das_tarefas(session, tarefas)
+    nomes_centros = await svc.nomes_dos_centros(
+        session, {c for lista in centros.values() for c in lista}
+    )
+    out: dict[str, str] = {}
+    for t in tarefas:
+        partes = [_nome_curto(t.tarefa)]
+        centro = ", ".join(nomes_centros.get(c, "") for c in centros.get(t.id, []) if c)
+        if centro:
+            partes.append(centro)
+        plataformas = sorted(
+            (svc.rotulo_plataforma(p) for p in t.plataformas or []), key=str.casefold
+        )
+        if plataformas:
+            partes.append(", ".join(plataformas))
+        out[str(t.id)] = " · ".join(partes)
+    return out
+
+
+@router.post("/tarefas/excluir-varios")
+async def excluir_varias_tarefas(
+    body: LoteIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _admin: Annotated[User, Depends(require_admin)],
+) -> dict:
+    """Exclui as tarefas marcadas (contrato em app/services/excluir_varios.py).
+
+    Cada uma passa pela MESMA exclusão do DELETE de hoje (`_excluir_tarefa`): só administrador
+    (a mesma dependência; quem não é recebe 403 "admin_only" e nada sai), a tarefa tem que
+    existir (a que já saiu volta recusada com o motivo e não para as outras), um commit por
+    tarefa, até 1.000 de uma vez. O Resumo já gravado fica como o DELETE deixa (tarefa_id
+    NULL). Sem detalhe por tarefa: o "só conferir" é recusado sem ler nem apagar nada. O
+    Histórico registra cada uma como hoje (o gatilho das tabelas), nada a mais. Com a tarefa
+    fora do banco, o disparo do worker não a acha mais: a cobrança e o informativo param."""
+
+    async def fazer_um(id_: str) -> None:
+        try:
+            await _excluir_tarefa(session, id_uuid(id_))
+        except HTTPException as e:
+            if e.status_code == status.HTTP_404_NOT_FOUND:
+                raise HTTPException(
+                    status.HTTP_404_NOT_FOUND,
+                    detail={"code": "tarefa_not_found", "mensagem": MOTIVO_TAREFA_SUMIU},
+                ) from e
+            raise
+
+    r = await responder_lote(
+        body,
+        fazer_um=fazer_um,
+        sessao=session,
+        nomes=lambda ids: _nomes_tarefas(session, ids),
+    )
+    for id_ in r.get("excluidos", []):
+        logger.info("precos_tarefa_excluida", id=id_, via="excluir_varios")
+    return r
 
 
 # =============================================================================
