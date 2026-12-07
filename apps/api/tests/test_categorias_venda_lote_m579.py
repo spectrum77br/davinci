@@ -396,6 +396,33 @@ async def test_destino_entre_os_marcados_nada_transfere(client, db, auth_as, cen
     assert await _segmento_de(db, PricingProduct, cena["p1"].id) == f["teste C"].id
 
 
+async def test_destino_marcado_escrito_de_outro_jeito(client, db, auth_as, cena):
+    """O id do destino marcado em maiúsculas é a MESMA categoria: C (em uso) é recusada e nada é
+    transferido para E, que também está marcada (revisão)."""
+    auth_as(cena["admin"])
+    f = cena["folhas"]
+    ids = [str(f["teste C"].id), str(f["teste E"].id).upper()]
+    conf = await client.post(LOTE, json={"ids": ids, "so_conferir": True})
+    vistos = {i: d["texto"] for i, d in conf.json()["detalhes"].items()}
+    assert len(vistos) == 2
+    r = await client.post(
+        LOTE,
+        json={
+            "ids": ids,
+            "destino_id": str(f["teste E"].id),
+            "confirmados": list(vistos),
+            "vistos": vistos,
+        },
+    )
+    r = r.json()
+    motivos = {x["id"]: x["motivo"] for x in r["recusados"]}
+    assert motivos[ids[0]] == (
+        "O destino escolhido também está marcado para sair: nada foi transferido."
+    )
+    assert "mensagem" not in r
+    assert await _segmento_de(db, PricingProduct, cena["p1"].id) == f["teste C"].id
+
+
 # ============================================================ a janela e o mesmo número
 
 

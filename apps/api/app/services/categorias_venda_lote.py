@@ -146,14 +146,20 @@ async def _nome_do_centro(session: AsyncSession, raiz: Segment) -> str:
     return (await centros_custo.nomes_por_raiz(session)).get(raiz.id) or raiz.name
 
 
-async def nomes(session: AsyncSession, ids: Iterable[str]) -> dict[str, str]:
-    """{id: "Celular › regular"} dos ids que são categorias de venda (o nome das recusas)."""
+def _uuids(ids: Iterable[str]) -> list[UUID]:
+    """Os ids que são UUID (o resto não é categoria nenhuma)."""
     uuids: list[UUID] = []
     for i in ids:
         try:
-            uuids.append(UUID(str(i)))
+            uuids.append(UUID(str(i).strip()))
         except (ValueError, TypeError):
             continue
+    return uuids
+
+
+async def nomes(session: AsyncSession, ids: Iterable[str]) -> dict[str, str]:
+    """{id: "Celular › regular"} dos ids que são categorias de venda (o nome das recusas)."""
+    uuids = _uuids(ids)
     if not uuids:
         return {}
     segs = list((await session.execute(select(Segment).where(Segment.id.in_(uuids)))).scalars())
@@ -204,9 +210,10 @@ async def conferir(session: AsyncSession, venda_id: UUID) -> dict[str, Any]:
 
 async def excluir_varias(session: AsyncSession, body: LoteVendaIn) -> dict[str, Any]:
     """O lote da tela (ver o topo): cada id pelas conferências da exclusão de hoje."""
-    marcados = set(body.ids_texto())
     destino_id = body.destino_id
-    destino_marcado = destino_id is not None and str(destino_id) in marcados
+    # O destino também marcado (comparado como UUID: o mesmo id em maiúsculas ou com espaços é a
+    # mesma categoria).
+    destino_marcado = destino_id is not None and destino_id in _uuids(body.ids_texto())
     # id → (nome do destino, produtos, contas) das que transferiram; a frase do fim só conta as
     # que saíram de verdade (o commit do item é da peça).
     transferidas: dict[str, tuple[str, int, int]] = {}
