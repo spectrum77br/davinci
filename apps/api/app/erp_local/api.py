@@ -866,6 +866,16 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
     def own_exit(request: Request, body: dict = Body(...)):
         return _own_manual(request, body, "S")
 
+    # 07/12/2026: the stores' balance from the ERP. Read only, asked every minute by DaVinci's
+    # worker (services/saldo_lojas_erp.py): the key and, while it is on with both engines on (the
+    # reservation and the physical exit by the orders), the available of every code. With the
+    # key off the balances come empty and DaVinci keeps Bling's number.
+    @app.get("/api/erp-local/estoque/saldo-lojas")
+    def stores_balance():
+        from app.erp_local import saldo_lojas
+
+        return saldo_lojas.leitura(erp)
+
     @app.get("/api/erp-local/estoque/disponivel")
     def own_available(sku: str = Query(..., max_length=120)):
         from app.erp_local import estoque_proprio

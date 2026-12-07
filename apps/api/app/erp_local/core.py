@@ -195,6 +195,7 @@ class LocalERP:
             recipient_capture,
             reserva_pedidos,
             returns,
+            saldo_lojas,
             sellers,
             stock_allocation,
             stock_priority,
@@ -252,6 +253,7 @@ class LocalERP:
                 + order_items.SCHEMA
                 + reserva_pedidos.SCHEMA
                 + baixa_pedidos.SCHEMA
+                + saldo_lojas.SCHEMA
             )
             version = db.execute("SELECT version FROM erp_local_meta").fetchone()
             if version and version[0] != 1:

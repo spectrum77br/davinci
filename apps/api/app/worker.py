@@ -5688,6 +5688,21 @@ async def reserva_pedidos_chave_tick(ctx: dict) -> None:
         logger.exception("reserva_pedidos_chave_failed")
 
 
+async def saldo_lojas_erp_tick(ctx: dict) -> None:
+    """Saldo das lojas pelo ERP (07/12/2026): a cada minuto lê a chave e o Disponível no ERP,
+    guarda os números e manda às lojas o que mudou (services/saldo_lojas_erp). Chave desligada =
+    1 GET leve e nada mais."""
+    from app.services import saldo_lojas_erp
+
+    try:
+        async with session_scope() as s:
+            resumo = await saldo_lojas_erp.rodada(s)
+        if resumo.get("mudaram") or resumo.get("so_reserva") or resumo.get("erp"):
+            logger.info("saldo_lojas_erp_done", **resumo)
+    except Exception:  # noqa: BLE001 — nunca derruba o worker
+        logger.exception("saldo_lojas_erp_failed")
+
+
 # A varredura das 10h espera a massa em andamento (ver varredura_vinculos).
 # Módulo-level para os testes encurtarem; o cron tem 3 h de teto.
 _VARREDURA_ESPERA_MAX_S = 3600.0
@@ -6760,6 +6775,9 @@ class WorkerSettings:
         cron(reserva_pedidos_alerta_tick, hour=11, minute=15, run_at_startup=False),  # 08:15 BRT
         # M-540: a última chave vista da reserva pelos pedidos (o "não saiu" das 08:15 usa ela).
         cron(reserva_pedidos_chave_tick, minute=_TEN_MIN, run_at_startup=False),
+        # Saldo das lojas pelo ERP: todo minuto, no segundo 20 (fora dos crons do minuto cheio).
+        # Chave desligada = 1 GET leve; ligada = 1 SELECT e o envio do que mudou.
+        cron(saldo_lojas_erp_tick, second=20, run_at_startup=False, timeout=120),
         # SSH parity: 30-min safety timeout for stuck sync advisory locks.
         # Runs every 5 minutes so the worst-case stuck duration is 35min.
         cron(sync_lock_safety_release, minute=_FIVE_MIN, run_at_startup=False),

@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 from app import db
 from app.models import Integration, IntegrationPlatform, Product, ProductLink, SyncLog
 from app.models.enums import LinkSyncStatus, SyncLogAction
-from app.services import estoque_familia, estoque_virtual
+from app.services import estoque_familia, estoque_virtual, saldo_lojas_erp
 from app.services.carrefour_offer_write import sku_do_vinculo_vale
 from app.services.marketplaces.bling import BlingClient
 from app.services.sync_orchestrator import SyncOrchestrator
@@ -116,6 +116,13 @@ async def refresh_carrefour_stock_target(link_id: UUID) -> int | None:
             )
             if balance is None:
                 return None
+            # Saldo das lojas pelo ERP (07/12/2026): o Bling confirmou o produto (vivo, mesmo
+            # código); com a chave valendo, o número é o Disponível do ERP. None = segue o Bling.
+            do_erp = await saldo_lojas_erp.numero(
+                source_product.sku, source_product.bling_product_id or source.external_id
+            )
+            if do_erp is not None:
+                balance = do_erp.publicar
             confirmed.append((source_product, source, balance))
         now = datetime.now(UTC)
         for source_product, source, balance in confirmed:

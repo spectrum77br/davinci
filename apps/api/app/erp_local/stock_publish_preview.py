@@ -180,15 +180,22 @@ def compare(db, links, davinci_products, family):
             ] += 1
             continue
         sku = link.get("sku") or ""
-        today = capped(
-            published(
-                sku,
-                _int(link.get("product_stock")),
-                link.get("situation") == "A",
-                lambda name: davinci_stock.get(name, 0),
-                family,
-            ),
-            link,
+        # DaVinci sends 0 for an excluded product whatever its mirror says
+        # (estoque_familia.saldo_publicavel, 09/11/2026); without this the 311 listings of kits
+        # excluded in Bling looked as if they would lose stock (07/12/2026).
+        today = (
+            0
+            if link.get("situation") == "E"
+            else capped(
+                published(
+                    sku,
+                    _int(link.get("product_stock")),
+                    link.get("situation") == "A",
+                    lambda name: davinci_stock.get(name, 0),
+                    family,
+                ),
+                link,
+            )
         )
         erp_sku = by_bling.get(str(link.get("bling_id"))) or by_lower.get(sku.lower())
         if not erp_sku:

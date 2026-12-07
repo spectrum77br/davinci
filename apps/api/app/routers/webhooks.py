@@ -55,7 +55,7 @@ from app.models.instagram_dm import (
     MSG_RECEBIDA,
 )
 from app.redis_client import redis
-from app.services import dm_alerta
+from app.services import dm_alerta, saldo_lojas_erp
 from app.services.produto_renomeio import aplicar_codigo_do_bling, resolver_produto
 from app.worker_pool import get_arq_pool, get_arq_sync_pool
 
@@ -412,6 +412,17 @@ async def receive_bling_webhook(
     # "Trocar a tag" do Produtos 2 (M-46): services/produto_renomeio.py.
     aplicar_codigo_do_bling(product, sku, bling_product_id)
 
+    # Saldo das lojas pelo ERP (07/12/2026): com a chave valendo (services/saldo_lojas_erp), o
+    # número do produto é o Disponível do ERP e não o que o Bling mandou neste aviso. O resto do
+    # aviso segue igual: o diário guarda o movimento do Bling, e a ida às lojas usa a mesma regra
+    # abaixo, agora comparando o número do ERP com o espelho. None = segue o Bling, como sempre.
+    stock_bling = stock
+    do_erp = None
+    if product is not None and stock is not None:
+        do_erp = await saldo_lojas_erp.numero(product.sku, product.bling_product_id)
+        if do_erp is not None:
+            stock = do_erp.publicar
+
     # ── Intelligent threshold logic (matches SSH behavior) ──
     # Old approach: drop all webhooks with stock > 10.
     # New approach:
@@ -446,10 +457,14 @@ async def receive_bling_webhook(
                     observacao=obs_e,
                     origem=None,  # filled lazily on first /api/estoque/produtos read
                     saldo_fisico=saldo_fisico_e,
-                    saldo_virtual=float(stock),
+                    saldo_virtual=float(stock_bling),
                 )
             )
-        if saldo_fisico_e is not None:
+        if do_erp is not None:
+            # A reserva do espelho também é a do ERP (kit não tem: fica como está).
+            if do_erp.reserva_do_espelho is not None:
+                product.reserved_stock = do_erp.reserva_do_espelho
+        elif saldo_fisico_e is not None:
             # Sem piso em zero: pedido em aberto com quantidade NEGATIVA
             # (transferência de lote, ex. 298725 com -500 de a001.sp) faz o
             # Bling somar no virtual, e a reserva fica negativa. Zerar aqui
@@ -578,6 +593,7 @@ async def receive_bling_webhook(
             "link_ids": link_ids,
             "stock": stock,
             "bling_store_id": bling_store_id,
+            **({"saldo": "erp", "stock_bling": stock_bling} if do_erp is not None else {}),
         },
     )
     session.add(job)

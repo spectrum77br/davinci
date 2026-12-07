@@ -43,6 +43,7 @@ from app.models import (
     ProductLink,
 )
 from app.security.cipher import decrypt_json, encrypt_json
+from app.services import saldo_lojas_erp
 from app.services.job_details import append_job_detail
 from app.services.marketplaces.bling import (
     BLING_PRODUCTS_PAGE_SIZE,
@@ -390,6 +391,10 @@ async def run_refresh_bling_stock(
                 str(link.external_id): link for link in bling_links
             }
 
+            # Saldo das lojas pelo ERP (07/12/2026): com a chave valendo, o espelho recebe o
+            # Disponível do ERP; vazio = segue o número do Bling, como sempre.
+            do_erp = await saldo_lojas_erp.todos()
+
             page = 1
             while True:
                 items = await client.list_products_page(
@@ -415,7 +420,9 @@ async def run_refresh_bling_stock(
                     if product is None:
                         page_missing += 1
                         continue
-                    product.stock = int(new_stock)
+                    n_erp = do_erp.de(product.sku, bpid)
+                    saldo = n_erp.publicar if n_erp is not None else int(new_stock)
+                    product.stock = saldo
                     if parsed.get("min_stock") is not None:
                         product.min_stock = int(parsed["min_stock"])
                     # Nome acompanha o Bling: renomeou lá → reflete aqui no
@@ -436,7 +443,7 @@ async def run_refresh_bling_stock(
                         product.formato = parsed["formato"]
                     bling_link = bling_link_by_external.get(str(bpid))
                     if bling_link is not None:
-                        bling_link.stock = int(new_stock)
+                        bling_link.stock = saldo
                         bling_link.last_sync_status = LinkSyncStatus.OK
                         bling_link.last_sync_at = _now()
                         bling_link.last_error = None

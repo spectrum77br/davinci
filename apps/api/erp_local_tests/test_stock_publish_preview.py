@@ -126,12 +126,28 @@ def test_inactive_product_sends_zero(erp):
             ("demo.fone", json.dumps({"bling_product_id": "55", "stock_state": "known"})),
         )
     catalog_follow.follow_status(erp, [{"bling_product_id": "55", "situacao": "E"}])
-    links = [link("demo.fone", 5, situation="E"), link("demo.fone", 0, situation="E")]
+    # Inactive here while DaVinci still has it active: the listing would lose its 5.
+    links = [link("demo.fone", 5), link("demo.fone", 0)]
     with erp.connection() as db:
         result = preview.compare(db, links, [], OFF)
     assert result["iguais"] == 1
     assert result["diferencas"][0]["erp_mandaria"] == 0
     assert result["diferencas"][0]["motivo"] == preview.REASONS["inativo"]
+
+
+def test_excluded_in_davinci_already_sends_zero(erp):
+    # DaVinci publishes 0 for an excluded product whatever its mirror says: no difference.
+    from app.erp_local import catalog_follow
+
+    with erp.connection() as db:
+        db.execute(
+            "INSERT INTO catalog_origin VALUES (?,?)",
+            ("demo.fone", json.dumps({"bling_product_id": "55", "stock_state": "known"})),
+        )
+    catalog_follow.follow_status(erp, [{"bling_product_id": "55", "situacao": "E"}])
+    with erp.connection() as db:
+        result = preview.compare(db, [link("demo.fone", 5, situation="E")], [], OFF)
+    assert (result["iguais"], result["diferentes"]) == (1, 0)
 
 
 def test_without_davinci_keys_the_family_rule_of_10_11_is_used_and_named(monkeypatch):

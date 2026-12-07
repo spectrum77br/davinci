@@ -2276,6 +2276,12 @@ async def sync_stocks(
     }
     bling_ids = list(by_bling_id.keys())
 
+    # Saldo das lojas pelo ERP (07/12/2026): com a chave valendo, o espelho recebe o número do
+    # ERP; vazio = segue o que o Bling respondeu, como sempre.
+    from app.services import saldo_lojas_erp
+
+    do_erp = await saldo_lojas_erp.todos()
+
     updated = 0
     missing = 0
     chunk_size = 50
@@ -2311,6 +2317,13 @@ async def sync_stocks(
                 f = int(float(fisico)) if fisico is not None else v
             except (TypeError, ValueError):
                 missing += 1
+                continue
+            n_erp = do_erp.de(p.sku, bid)
+            if n_erp is not None:
+                p.stock = n_erp.publicar
+                if n_erp.reserva_do_espelho is not None:
+                    p.reserved_stock = n_erp.reserva_do_espelho
+                updated += 1
                 continue
             p.stock = v
             # Pode ser negativa (pedido em aberto com quantidade negativa);

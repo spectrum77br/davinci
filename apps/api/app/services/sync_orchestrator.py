@@ -50,7 +50,7 @@ from app.models import (
 )
 from app.models.alert import ESCOPO_EQUIPE
 from app.security.cipher import decrypt_json, encrypt_json
-from app.services import estoque_familia, estoque_virtual, vinculo_saude
+from app.services import estoque_familia, estoque_virtual, saldo_lojas_erp, vinculo_saude
 from app.services.alerts import emit_alert
 from app.services.job_details import append_job_detail
 from app.services.marketplaces.base import SyncResult, SyncStatus
@@ -293,6 +293,14 @@ class SyncOrchestrator:
         # reject negative quantities, so a negative bling stock counts as 0
         # for both the local cache and the outbound push.
         clamped = max(0, int(new_stock))
+        # Saldo das lojas pelo ERP (07/12/2026): com a chave valendo, o número que vai ao espelho
+        # e às lojas é o Disponível do ERP; o Bling segue lido para o cadastro (situação, preço,
+        # nome). None = a chave não vale ou o ERP não sabe o saldo deste código: segue o Bling.
+        do_erp = await saldo_lojas_erp.numero(
+            product.sku, product.bling_product_id or bling_product_id
+        )
+        if do_erp is not None:
+            clamped = do_erp.publicar
         if link is not None:
             link.stock = clamped
         if clamped != (product.stock or 0):
@@ -340,8 +348,8 @@ class SyncOrchestrator:
         return SyncResult(
             status=SyncStatus.OK,
             qty_before=qty_before,
-            qty_after=int(new_stock),
-            payload={"source": "bling_refresh"},
+            qty_after=clamped if do_erp is not None else int(new_stock),
+            payload={"source": "bling_refresh", **({"saldo": "erp"} if do_erp is not None else {})},
         )
 
     def _esquecer_familia(self, product: Product) -> None:
