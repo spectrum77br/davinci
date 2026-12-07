@@ -55,8 +55,10 @@ duas diferenças. (a) Grupo que ficou sem linha ativa volta para a linha INATIVA
 departamento que tem mais números em comum (o mesmo id, a mesma pasta do MEGA) antes de criar
 uma nova. (b) Número com mais de uma Descrição NÃO para tudo: só as linhas ligadas a ele (o
 componente: grupos e linhas que dividem números) ficam como estão, e o resto é acertado; a linha
-protegida nunca é desativada sozinha. O que ficou de fora vira pendência (texto para a tela e o
-log). Quem lê o banco e grava é services/pricing/linhas_do_cadastro_acerto.
+protegida nunca é desativada sozinha — MENOS a da queima de estoque (M-549 item 7,
+`linhas_da_queima`: todos os números dela desligados pela regra da queima), que sai mesmo com
+anúncio ativo, preço fixado ou cartão da Conferência. O que ficou de fora vira pendência (texto
+para a tela e o log). Quem lê o banco e grava é services/pricing/linhas_do_cadastro_acerto.
 """
 
 from __future__ import annotations
@@ -659,12 +661,16 @@ def planejar(
     protecoes: Mapping[UUID, Sequence[str]] | None = None,
     desativar_protegidas: bool = False,
     reativar: bool = False,
+    liberadas: Collection[UUID] = frozenset(),
 ) -> Plano:
     """O casamento do item 5 e o que muda em cada linha. PURA. `protecoes` = linha → motivos
     (anúncio ativo, preço fixado, cartão da Conferência). `reativar` (o acerto sozinho, item 7): o
     grupo que não achou linha ATIVA casa, pela mesma regra, com uma linha INATIVA do departamento
     (a que ficou sem códigos e foi desativada) — ela volta (o mesmo id, com o que pendura nela) em
-    vez de nascer outra. A carga (item 5) não reativa: linha inativa não entra no casamento."""
+    vez de nascer outra. A carga (item 5) não reativa: linha inativa não entra no casamento.
+    `liberadas` (M-549 item 7, `linhas_da_queima`): as linhas que ficaram sem produto porque a
+    regra da queima de estoque desligou os números delas — desativadas mesmo com proteção (a
+    proteção vai junto nos motivos, com MOTIVO_QUEIMA)."""
     protecoes = protecoes or {}
     plano = Plano(resultado, list(linhas), paradas=list(resultado.paradas))
     ativas = [linha for linha in linhas if linha.ativa and linha.departamento in DEPARTAMENTOS]
@@ -754,11 +760,13 @@ def planejar(
             continue
         if seguras.get(linha.id):
             m = Mudanca(SEGURADA, linha=linha, motivos=seguras[linha.id])
-        elif protecoes.get(linha.id) and not desativar_protegidas:
+        elif protecoes.get(linha.id) and not desativar_protegidas and linha.id not in liberadas:
             m = Mudanca(PROTEGIDA, linha=linha, motivos=list(protecoes[linha.id]))
         else:
             m = Mudanca(DESATIVAR, linha=linha, novos={"is_active": False})
             m.motivos = list(protecoes.get(linha.id, ()))
+            if linha.id in liberadas:
+                m.motivos.append(MOTIVO_QUEIMA)
         plano.mudancas.append(m)
         if m.acao != DESATIVAR:
             for c in linha.codigos:
@@ -790,6 +798,36 @@ def planejar(
                 m.vieram[numero] = de
     _conferir_chave_unica(plano)
     return plano
+
+
+# M-549 item 7: a linha que ficou sem produto porque a regra da queima de estoque desligou os
+# números dela sai mesmo com anúncio ativo, preço fixado ou cartão da Conferência (decisão do
+# dono: queima não vira pendência). Desativada, nunca apagada: quando a peça volta e a regra religa
+# o número, a MESMA linha volta (`_reativar`), com os preços, o preço fixado, os vínculos e os
+# cartões.
+MOTIVO_QUEIMA = "queima de estoque sem Disponível (M-549)"
+
+
+def linhas_da_queima(plano: Plano, queima: Collection[str]) -> set[UUID]:
+    """As linhas sem grupo (que o plano desativaria ou seguraria por proteção) cujos números do
+    cadastro foram TODOS desligados pela regra da queima (`queima` = os números com a marca
+    produto_regras.vendas_desligado_pelo_sistema_em). Linha com algum número que saiu por outro
+    motivo (Vendas desligado à mão, inativo…) não entra: a proteção dela continua. PURA."""
+    if not queima:
+        return set()
+    numeros: dict[UUID, set[str]] = defaultdict(set)
+    for numero, ids in plano.antes.items():
+        for i in ids:
+            numeros[i].add(numero)
+    marcados = set(queima)
+    return {
+        m.linha.id
+        for m in plano.mudancas
+        if m.acao in (DESATIVAR, PROTEGIDA)
+        and m.linha is not None
+        and numeros.get(m.linha.id)
+        and numeros[m.linha.id] <= marcados
+    }
 
 
 def _reativar(

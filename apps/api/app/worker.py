@@ -2674,6 +2674,49 @@ async def vendas_linhas_acerto(ctx: dict) -> dict:
     return r.como_dict()
 
 
+async def vendas_queima_estoque(ctx: dict) -> dict:
+    """M-549 (06/12/2026): a queima de estoque (services/vendas_queima). O número de categoria de
+    venda que não obedece à margem mínima com o Disponível do ERP ≤ 0 tem o Vendas desligado pelo
+    sistema; o que ela desligou volta quando chega peça. Chave VENDAS_QUEIMA_ESTOQUE (nasce
+    ligada); ERP sem resposta: nada muda. Nunca levanta (o acerto das linhas roda depois)."""
+    from app.services import vendas_queima as queima
+
+    try:
+        async with session_scope() as s:
+            r = await queima.rodar(s)
+    except Exception:  # noqa: BLE001 — a próxima rodada (5 min) tenta de novo
+        logger.exception("vendas_queima_estoque_unhandled")
+        return {"situacao": "erro"}
+    out = r.como_dict()
+    if r.situacao == queima.DESLIGADA:
+        return out
+    dados = {
+        "situacao": r.situacao,
+        "desligou": len(r.desligados),
+        "religou": len(r.religados),
+        "divergentes": len(r.plano.divergentes),
+        "desconhecidos": len(r.plano.desconhecidos),
+    }
+    listas = {
+        "lista_desligou": r.desligados[:50],
+        "lista_religou": r.religados[:50],
+        "lista_divergentes": r.plano.divergentes[:20],
+        "lista_desconhecidos": r.plano.desconhecidos[:20],
+    }
+    if r.situacao == queima.ERP_FORA:
+        logger.warning("vendas_queima_estoque", **dados, erro=r.erro)
+    else:
+        logger.info("vendas_queima_estoque", **dados, **listas)
+    return out
+
+
+async def vendas_linhas_ciclo(ctx: dict) -> dict:
+    """O ciclo de 5 min da tela Vendas: a queima de estoque (M-549) logo ANTES do acerto das linhas
+    (M-526), então o número que a queima desliga ou religa sai ou volta na linha no mesmo ciclo."""
+    queima = await vendas_queima_estoque(ctx)
+    return {"queima": queima, "acerto": await vendas_linhas_acerto(ctx)}
+
+
 async def nfse_nfeio_reconciliar(ctx: dict) -> None:
     """A cada 2 min: notas de serviço ainda em andamento na NFE.io (enviando,
     incerta, processando, cancelando — últimos 15 dias) → GET e traduz o
@@ -6750,8 +6793,10 @@ class WorkerSettings:
         # M-526 item 7 (06/12/2026): a linha da tela Vendas se acerta sozinha pelo cadastro, a cada
         # 5 min (:01/:06/…), para pegar o que muda no ERP (que não avisa o Postgres). Quase sempre
         # só lê (~2.800 produtos); antes da carga da M-526 gravada, nem lê. Quem grava no cadastro
-        # do DaVinci adianta pela fila da tela (WorkerSettingsUI).
-        cron(vendas_linhas_acerto, minute=set(range(1, 60, 5)), run_at_startup=False, timeout=240),
+        # do DaVinci adianta pela fila da tela (WorkerSettingsUI). M-549: no mesmo ciclo, LOGO
+        # ANTES, a queima de estoque (o Vendas que desliga com o Disponível ≤ 0 e religa quando
+        # volta peça) — `vendas_linhas_ciclo` roda as duas, uma depois da outra.
+        cron(vendas_linhas_ciclo, minute=set(range(1, 60, 5)), run_at_startup=False, timeout=300),
         # Vigia da soma por família: 9h20 e 16h20 BRT. Estava só na lista de
         # funções, sem cron — nunca tinha rodado (auditoria de 28/09/2026).
         cron(vigia_estoque_familia_tick, hour={12, 19}, minute=20, run_at_startup=False),

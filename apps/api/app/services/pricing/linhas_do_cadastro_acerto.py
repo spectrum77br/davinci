@@ -17,7 +17,10 @@ Postgres, ele roda:
   (b) a cada 5 min no worker (cron `vendas_linhas_acerto`), que pega também o que mudou no ERP.
 
 O QUE ELE NUNCA FAZ SOZINHO (fica como está e vira pendência — `ultimo`, para a tela e o registro):
-  * desativar linha protegida (anúncio ativo, preço fixado ou cartão da Conferência);
+  * desativar linha protegida (anúncio ativo, preço fixado ou cartão da Conferência) — menos a da
+    queima de estoque (M-549 item 7): a linha cujos números foram todos desligados pela regra da
+    queima (services/vendas_queima, a marca produto_regras.vendas_desligado_pelo_sistema_em) é
+    desativada mesmo protegida, e volta (o mesmo id) quando a regra os religa;
   * resolver "número com mais de uma Descrição": as linhas ligadas a ele ficam como estão
     (linhas_do_cadastro.plano_do_acerto).
 Além disso: reativa (o mesmo id) a linha que ficou sem códigos e foi desativada, quando os códigos
@@ -50,12 +53,12 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import structlog
-from sqlalchemy import func, text
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.historico import sistema as historico_sistema
-from app.models import PricingGarantiaPrazo, PricingProduct
+from app.models import PricingGarantiaPrazo, PricingProduct, ProdutoRegra
 from app.services.pricing import linhas_do_cadastro as ldc
 from app.services.pricing import linhas_do_cadastro_leitura as leitura
 
@@ -225,6 +228,11 @@ def _acao_historico(m: ldc.Mudanca) -> str:
     if m.acao == ldc.CRIAR:
         base = f"{MOTIVO}: linha nova"
     elif m.acao == ldc.DESATIVAR:
+        if ldc.MOTIVO_QUEIMA in m.motivos:
+            # M-549 item 7: a proteção não segura a linha da queima de estoque.
+            outros = [x for x in m.motivos if x != ldc.MOTIVO_QUEIMA]
+            mesmo = f"; mesmo com {'; '.join(outros)}" if outros else ""
+            return f"{MOTIVO}: linha desativada ({ldc.MOTIVO_QUEIMA}{mesmo})"
         return f"{MOTIVO}: linha desativada (nenhum produto do cadastro ficou nela)"
     elif m.linha is not None and not m.linha.ativa:
         base = f"{MOTIVO}: linha reativada"
@@ -259,6 +267,20 @@ async def _protecoes(
     return {k: v for k, v in motivos.items() if k in ids}
 
 
+async def numeros_da_queima(session: AsyncSession) -> set[str]:
+    """M-549: os números com o Vendas desligado pela regra da queima de estoque (a marca)."""
+    return set(
+        (
+            await session.execute(
+                select(ProdutoRegra.sku_base).where(
+                    ProdutoRegra.vendas.is_(False),
+                    ProdutoRegra.vendas_desligado_pelo_sistema_em.is_not(None),
+                )
+            )
+        ).scalars()
+    )
+
+
 async def planejar(
     session: AsyncSession, produtos: Sequence[leitura.ProdutoErp]
 ) -> tuple[ldc.Plano, list[str], list[ldc.LinhaHoje], dict]:
@@ -270,7 +292,11 @@ async def planejar(
     sem_grupo = [m.linha for m in plano.com(ldc.DESATIVAR) if m.linha is not None]
     if sem_grupo:
         protecoes = await _protecoes(session, sem_grupo)
-        plano = ldc.planejar(resultado, linhas, protecoes=protecoes, reativar=True)
+        # M-549 item 7: a linha da queima de estoque sai mesmo protegida.
+        liberadas = ldc.linhas_da_queima(plano, await numeros_da_queima(session))
+        plano = ldc.planejar(
+            resultado, linhas, protecoes=protecoes, reativar=True, liberadas=liberadas
+        )
     acerto, pendencias = ldc.plano_do_acerto(plano)
     return acerto, pendencias, linhas, raiz_de
 
