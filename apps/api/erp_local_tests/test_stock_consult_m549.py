@@ -6,10 +6,11 @@ answer is the one of before (the actives, no situacao): the Consulta tab does no
 
 import json
 
+import pytest
 from fastapi.testclient import TestClient
 from test_core import run
 
-from app.erp_local import stock_consult
+from app.erp_local import estoque_proprio, stock_consult
 from app.erp_local.api import create_app
 
 
@@ -103,3 +104,67 @@ def test_the_route_takes_situacao_todas(tmp_path):
     assert todas["situacoes"] == "todas" and "situacoes" not in ativos
     assert [p["sku"] for p in todas["produtos"]] == [p["sku"] for p in ativos["produtos"]]
     assert all(p["situacao"] == "active" for p in todas["produtos"])
+
+
+# ---- Item 4 of M-549: a tag change (Transferir between lots) is one ERP transaction.
+
+
+def _sum_of_the_number(erp, prefix):
+    return sum(
+        int(p["disponivel"]) for p in _read(erp, True)["produtos"] if p["sku"].startswith(prefix)
+    )
+
+
+def test_a_transfer_between_tags_of_a_number_keeps_its_sum(monkeypatch, erp):
+    monkeypatch.setenv(estoque_proprio.ENV, "0")
+    _product(erp, "z9101.cd")
+    _product(erp, "z9101.sp")
+    erp.command(
+        "e1", "stock.own.post", {"sku": "z9101.cd", "type": "E", "quantity": 4, "note": None}
+    )
+    assert _sum_of_the_number(erp, "z9101") == 4
+    erp.command(
+        "t1",
+        "stock.own.transfer",
+        {
+            "linhas": [{"origem": "z9101.cd", "quantidade": 3, "tag_destino": "sp"}],
+            "observacao": None,
+            "tags": [".cd", ".sp"],
+        },
+    )
+    todas = {p["sku"]: p["disponivel"] for p in _read(erp, True)["produtos"]}
+    assert (todas["z9101.cd"], todas["z9101.sp"]) == ("1", "3")
+    assert _sum_of_the_number(erp, "z9101") == 4
+
+
+def test_a_transfer_that_breaks_in_the_middle_changes_nothing(monkeypatch, erp):
+    """The exit and the entry are in the same SQLite transaction: no reader ever sees the exit
+    without the entry (the number at 0 for a moment)."""
+    monkeypatch.setenv(estoque_proprio.ENV, "0")
+    _product(erp, "z9102.cd")
+    _product(erp, "z9102.sp")
+    erp.command(
+        "e1", "stock.own.post", {"sku": "z9102.cd", "type": "E", "quantity": 2, "note": None}
+    )
+    original, calls = erp.move, []
+
+    def _breaks_at_the_entry(db, key, sku, *args, **kwargs):
+        calls.append(sku)
+        if len(calls) == 2:
+            raise RuntimeError("the entry broke")
+        return original(db, key, sku, *args, **kwargs)
+
+    monkeypatch.setattr(erp, "move", _breaks_at_the_entry)
+    with pytest.raises(RuntimeError):
+        erp.command(
+            "t1",
+            "stock.own.transfer",
+            {
+                "linhas": [{"origem": "z9102.cd", "quantidade": 2, "tag_destino": "sp"}],
+                "observacao": None,
+                "tags": [".cd", ".sp"],
+            },
+        )
+    assert calls == ["z9102.cd", "z9102.sp"]
+    todas = {p["sku"]: p["disponivel"] for p in _read(erp, True)["produtos"]}
+    assert (todas["z9102.cd"], todas["z9102.sp"]) == ("2", "0")
