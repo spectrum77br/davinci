@@ -812,6 +812,7 @@ def test_m142_certificado_menu_de_480px_e_modelo_digitavel_no_modo_consulta():
 # Situação; "Modelo do certificado *" numa linha só, depois do Certificado (em tela larga a coluna dele
 # não fica mais estreita que o rótulo); os menus da Composição (280px, com a estrutura em letra de máquina
 # 12px cinza à direita) e do Produto modelo no padrão. O comportamento está em ui.cjs.
+# M-595 (07/12/2026): o Modelo do certificado perdeu o " *" (com ou sem certificado); o resto igual.
 def test_m211_composicao_e_produto_modelo_na_linha_1_e_modelo_do_certificado_numa_linha_so():
     css = _css()
     # M-251 (02/12/2026): o Nome passou a 2 colunas (test_m251_…).
@@ -834,7 +835,9 @@ def test_m211_composicao_e_produto_modelo_na_linha_1_e_modelo_do_certificado_num
         "'compras','vendas']}]" in js
     )
     caixa = js[js.index("function productModeloInput") :]
-    assert "Modelo do certificado${m.semCert?'':' *'}" in caixa and 'aria-label="Modelo do certificado"' in caixa
+    caixa = caixa[: caixa.index("\n}")]
+    assert ">Modelo do certificado<input " in caixa and 'aria-label="Modelo do certificado"' in caixa
+    assert " *" not in caixa and "data-p2-obrigatorio" not in caixa and "p2Marca" not in caixa
 
 
 def test_m518_compras_e_vendas_na_mesma_linha_so_onde_as_caixas_cabem():
@@ -1528,7 +1531,11 @@ def test_m276_ncm_em_venda_com_a_duimp_em_uma_coluna():
     assert "const P2_FISCAL=['origem_fiscal','ncm','duimp_padrao'];" in js
     caixa = js[js.index("function productNcmInput") :]
     caixa = caixa[: caixa.index("\n}")]
-    assert '<label class="p2-regra"${title}>NCM<input data-p2-ncm maxlength="20" autocomplete="off" aria-label="NCM"' in caixa
+    # M-595 (07/12/2026): o NCM obrigatório, com o " *" (e a marca, em ui.cjs).
+    # 07/12/2026 (M-600): o " *" só no Simples; no Composto (p2EhKit), sem ele e sem a marca (ui.cjs confere os dois).
+    assert "const p2FiscalObrigatorio=product=>!p2EhKit(product);" in js
+    rotulo = "NCM${obrigatorio?' *':''}"
+    assert f'<label class="p2-regra"${{title}}>{rotulo}<input data-p2-ncm maxlength="20" autocomplete="off" aria-label="NCM"' in caixa
     assert "name=" not in caixa, "fora do Salvar produto"
     ncm = js[js.index("// M-276 (02/12/2026): NCM no grupo VENDA") : js.index("// A janela da Condição de venda")]
     # O cadastro fiscal do ERP não muda: o código (fora dos comentários) não usa tax_ncm, product.tax.save
