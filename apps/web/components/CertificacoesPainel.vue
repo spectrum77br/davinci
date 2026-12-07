@@ -1,7 +1,7 @@
 <script setup lang="ts">
-// Suprimentos — certificações (Anatel/Inmetro/Anvisa) com alerta visual
-// de validade: linha âmbar quando faltam < 30 dias, vermelha quando já
-// venceu. Auto-save inline, mesmo padrão da página Consórcio.
+// Suprimentos — certificações (Anatel/Inmetro/Anvisa). Auto-save inline, mesmo
+// padrão da página Consórcio. (Até a M-610 a linha ficava âmbar faltando < 30
+// dias para a Validade e vermelha depois de vencida; saiu.)
 // Desde 05/11/2026 é componente: aba "Certificações" da Importação (no
 // lugar da antiga aba Kit) e a rota antiga /financeiro/suprimentos, que
 // saiu do menu.
@@ -39,6 +39,12 @@
 // da esquerda e a tabela rolando por dentro. Em Suprimentos, tudo como era.
 // M-475 (04/12/2026): a ordem das 4 colunas do Layout muda arrastando a linha no
 // menu, com a peça comum (composables/useOrdemColunas.ts). As outras ficam paradas.
+// M-610 (07/12/2026): só os nomes mudam (tabela, cartão, Layout e Excel):
+// "Certificado" → "Certificadora", "Situação oficial" → "Status" e "PDF do
+// certificado" → "Certificado"; as chaves guardadas continuam. O Status diz só
+// Ativo / Inativo (em branco sem situação), em texto preto. Saem as cores da
+// linha pela Validade (decisão do dono). O PDF virou o selo de Importação › Lotes:
+// "+ PDF" escolhe o arquivo; "PDF" abre Baixar / Substituir (quem só vê baixa).
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ChevronDown, Download, ExternalLink, Loader2, Paperclip, Plus, RefreshCw, Trash2, X } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
@@ -171,16 +177,17 @@ onBeforeUnmount(() => { void autosave.flush().catch(() => {}) })
 
 // Layout ▾ (M-67): caixas para mostrar ou esconder colunas da tabela, como o
 // Layout da Tabela de Preços (marcada = aparece; tudo marcado no começo;
-// lembrado neste navegador). Produto, Nome comercial, Certificado, Validade
-// e PDF do certificado ficam sempre à mostra (M-144: SKU e Garantia saíram).
+// lembrado neste navegador). Produto, Nome comercial, Certificadora, Validade
+// e Certificado (o PDF) ficam sempre à mostra (M-144: SKU e Garantia saíram).
 // O menu mostra só a caixa e o nome. O Excel leva só as colunas à mostra.
 // M-206: "Modelo" passa a se chamar "Modelo do certificado" (tabela, Layout,
 // Excel e cartão do celular); a chave continua 'modelo' (a escolha guardada vale).
+// M-610: "Situação" passa a se chamar "Status"; a chave continua 'situacao'.
 const COLUNAS_LAYOUT = [
   { chave: 'modelo', rotulo: 'Modelo do certificado' },
   { chave: 'numero', rotulo: 'Número' },
   { chave: 'valor', rotulo: 'Valor' },
-  { chave: 'situacao', rotulo: 'Situação' },
+  { chave: 'situacao', rotulo: 'Status' },
 ]
 const CHAVE_COLUNAS_OCULTAS = 'certificacoes.colunasOcultas'
 // Guarda as DESMARCADAS: vazio = tudo à mostra.
@@ -205,14 +212,15 @@ function lerColunasOcultas(texto: string | null): string[] {
 // M-475: as colunas entre o Produto (sempre a 1ª) e o PDF do certificado, na ordem
 // de fábrica (a do "Ordem original"). Nome comercial, Certificado e Validade não
 // estão no menu: ficam paradas, mas na lista, para a coluna solta achar o lugar.
+// M-610: os títulos "Certificadora" (chave 'certificado') e "Status" (chave 'situacao').
 const COLUNAS_MEIO = [
   { chave: 'modelo', rotulo: 'Modelo do certificado', largura: 'min-w-[110px]' },
   { chave: 'nome_comercial', rotulo: 'Nome comercial', largura: 'min-w-[160px]' },
-  { chave: 'certificado', rotulo: 'Certificado' },
+  { chave: 'certificado', rotulo: 'Certificadora' },
   { chave: 'numero', rotulo: 'Número', largura: 'min-w-[140px]' },
   { chave: 'valor', rotulo: 'Valor', largura: 'min-w-[92px]' },
   { chave: 'fim', rotulo: 'Validade' },
-  { chave: 'situacao', rotulo: 'Situação oficial' },
+  { chave: 'situacao', rotulo: 'Status' },
 ]
 // A ordem (das marcadas ou não) fica neste navegador, uma chave só para as 2 rotas
 // e os 3 departamentos. As caixinhas não mexem nela.
@@ -539,36 +547,36 @@ function fieldSourceTitle(row: Row, field: keyof Row) {
   return ''
 }
 
-// Situação oficial (M-68): só órgão + situação, por exemplo "Anatel ·
-// Homologação Emitida" ou "Inmetro · Ativo". Linha manual (sem ligação com a
-// Anatel ou o Inmetro) fica em branco; linha com o cadastro editado mostra a
-// situação que veio da fonte; fonte sem situação = em branco. Clicar no texto
-// abre a janela dos dados da fonte.
-function officialSituation(row: Row) {
+// A situação como veio da fonte, sem o órgão: Anatel = situação do
+// requerimento ("Homologação Emitida"); Inmetro = situação do certificado
+// ("Ativo"). Linha manual (sem ligação com a Anatel ou o Inmetro) = ''.
+function situacaoDaFonte(row: Row): string {
   if (!isLinked(row)) return ''
   const situation = row.anatel_numero ? row.anatel_dados?.situacao_requerimento : row.inmetro_dados?.situacao_certificado
-  return situation?.trim() ? `${officialSource(row)} · ${situation.trim()}` : ''
+  return (situation || '').trim()
 }
 
-// O balão do texto da situação. Cadastro editado à mão: a situação é a da
-// fonte e o texto fica cinza (como hoje), então o balão explica.
+// Status (M-610; antes "Situação oficial", M-68): "Ativo" quando alguma parte
+// da situação (texto juntado com ";" é lido parte por parte; sem diferenciar
+// maiúscula; sem espaços nas pontas) é "Ativo" (Inmetro) ou "Homologação
+// Emitida" (Anatel); "Inativo" para qualquer outra (Expirado, Suspenso, Em
+// Análise…); em branco sem situação (manual, Anvisa, sem número). Linha com o
+// cadastro editado usa a situação que veio da fonte. Clicar no texto abre a
+// janela dos dados da fonte.
+const SITUACOES_ATIVAS = new Set(['ativo', 'homologação emitida'])
+function statusCertificacao(row: Row): '' | 'Ativo' | 'Inativo' {
+  const situacao = situacaoDaFonte(row)
+  if (!situacao) return ''
+  const partes = situacao.split(';').map((p) => p.normalize('NFC').trim().toLocaleLowerCase('pt-BR')).filter(Boolean)
+  if (!partes.length) return ''
+  return partes.some((p) => SITUACOES_ATIVAS.has(p)) ? 'Ativo' : 'Inativo'
+}
+
+// O balão do Status. Cadastro editado à mão: a situação é a da fonte, então o
+// balão explica. (M-610: o texto é preto, sem cor; saiu o officialSituationClass.)
 function officialSituationTitle(row: Row) {
   if (hasManualOfficialFields(row)) return `Cadastro editado à mão: esta é a situação da fonte (${officialSource(row)}). Clique para ver os dados.`
   return `Clique para ver os dados de ${officialSource(row)}.`
-}
-
-function officialSituationClass(row: Row) {
-  if (!isLinked(row) || isMissingSource(row) || hasManualOfficialFields(row)) return 'text-muted-foreground'
-  if (row.inmetro_chave && !row.anatel_numero) {
-    const situation = row.inmetro_dados?.situacao_certificado?.toLocaleLowerCase('pt-BR') || ''
-    if (situation === 'ativo') return 'text-emerald-700 dark:text-emerald-400'
-    if (situation === 'suspenso') return 'text-amber-700 dark:text-amber-400'
-    return 'text-muted-foreground'
-  }
-  const situation = row.anatel_dados?.situacao_requerimento?.toLocaleLowerCase('pt-BR') || ''
-  if (situation === 'homologação emitida') return 'text-emerald-700 dark:text-emerald-400'
-  if (situation.includes('análise')) return 'text-amber-700 dark:text-amber-400'
-  return 'text-muted-foreground'
 }
 
 // Mesmo contrato do syncAnatel (devolve false se as edições não foram salvas).
@@ -730,6 +738,8 @@ async function downloadPdf(path: string, filename: string) {
 // certificado" leva o nome do arquivo anexado. M-68: o Início saiu (não está
 // mais na tela), Fim virou Validade e o Certificado sai com o nome da tela
 // ("Anatel"). M-144: saíram o SKU e a Garantia (meses), como na tela.
+// M-610: os títulos da tela ("Certificadora", "Status", "Certificado"); o Status
+// sai Ativo / Inativo / vazio e o Certificado escreve "PDF" quando há arquivo.
 function linhasExcel(): CelulaPlanilha[][] {
   const numero = (v: unknown): number | '' => {
     if (v == null || v === '') return ''
@@ -739,12 +749,12 @@ function linhasExcel(): CelulaPlanilha[][] {
   const data = (v: string | null): CelulaPlanilha => (v ? { data: v } : '')
   const cab: CelulaPlanilha[] = ['Produto']
   if (mostraColuna('modelo')) cab.push('Modelo do certificado')
-  cab.push('Nome comercial', 'Certificado')
+  cab.push('Nome comercial', 'Certificadora')
   if (mostraColuna('numero')) cab.push('Número')
   if (mostraColuna('valor')) cab.push('Valor')
   cab.push('Validade')
-  if (mostraColuna('situacao')) cab.push('Situação oficial')
-  cab.push('PDF do certificado')
+  if (mostraColuna('situacao')) cab.push('Status')
+  cab.push('Certificado')
   const linhas: CelulaPlanilha[][] = [cab]
   for (const row of rows.value) {
     const l: CelulaPlanilha[] = [row.produto ?? '']
@@ -753,8 +763,8 @@ function linhasExcel(): CelulaPlanilha[][] {
     if (mostraColuna('numero')) l.push(row.numero ?? '')
     if (mostraColuna('valor')) l.push(numero(row.valor))
     l.push(data(row.fim))
-    if (mostraColuna('situacao')) l.push(officialSituation(row))
-    l.push(row.tem_pdf ? (row.pdf_nome || 'Sim') : '')
+    if (mostraColuna('situacao')) l.push(statusCertificacao(row))
+    l.push(row.tem_pdf ? 'PDF' : '')
     linhas.push(l)
   }
   return linhas
@@ -827,23 +837,33 @@ async function attachPdf(row: Row, event: Event) {
   }
 }
 
-// ── Status de validade ────────────────────────────────────────────────
-function daysUntil(dateStr: string | null): number | null {
-  if (!dateStr) return null
-  const [y, m, d] = dateStr.split('-').map(Number)
-  if (!y || !m || !d) return null
-  const target = new Date(y, m - 1, d).getTime()
-  const today = new Date()
-  today.setHours(0, 0, 0, 0)
-  return Math.floor((target - today.getTime()) / (24 * 60 * 60 * 1000))
+// ── Coluna Certificado (o PDF), M-610 ─────────────────────────────────
+// O selo de Importação › Lotes (.selo-pdf / .selo-pdf-vazio, no globals.css).
+// Sem PDF: "+ PDF" abre a escolha do arquivo (o antigo Anexar). Com PDF: "PDF"
+// abre o menu Baixar / Substituir; quem só vê baixa direto. A escolha do
+// arquivo é um <input type="file"> escondido na célula (fora do menu, para o
+// menu poder fechar sem perder o arquivo); attachPdf segue igual (8 MB etc.).
+const menuPdf = ref<string | null>(null)
+const arquivosPdf: Record<string, HTMLInputElement | null> = {}
+
+function guardarArquivoPdf(id: string, el: unknown) {
+  arquivosPdf[id] = (el as HTMLInputElement | null) || null
 }
 
-function rowStatusClass(row: Row): string {
-  const d = daysUntil(row.fim)
-  if (d == null) return ''
-  if (d < 0) return 'bg-red-100/60 dark:bg-red-900/30'
-  if (d < 30) return 'bg-amber-100/60 dark:bg-amber-900/30'
-  return ''
+function abrirMenuPdf(row: Row, aberto: boolean) {
+  if (aberto) menuPdf.value = row.id
+  else if (menuPdf.value === row.id) menuPdf.value = null
+}
+
+function escolherPdf(row: Row) {
+  menuPdf.value = null
+  if (!canAttach.value || busy.value || rowBusy[row.id]) return
+  arquivosPdf[row.id]?.click()
+}
+
+function baixarDoMenu(row: Row) {
+  menuPdf.value = null
+  void downloadCertificate(row)
 }
 </script>
 
@@ -994,14 +1014,14 @@ function rowStatusClass(row: Row): string {
       <button class="rounded-lg border px-3 py-2 text-xs" :aria-pressed="mobileTableMode" @click="mobileTableMode = !mobileTableMode">{{ mobileTableMode ? 'Ver cartões' : 'Ver tabela' }}</button>
     </div>
     <section v-if="!mobileTableMode" class="grid gap-3 sm:grid-cols-2 lg:hidden" aria-label="Certificações por produto">
-      <article v-for="row in rows" :key="row.id" class="min-w-0 rounded-xl border p-3" :class="rowStatusClass(row)">
+      <article v-for="row in rows" :key="row.id" class="min-w-0 rounded-xl border p-3">
         <div class="flex flex-wrap items-start justify-between gap-2">
           <div class="min-w-0"><h2 class="break-words text-sm font-semibold">{{ row.produto || 'Produto não informado' }}</h2><p class="mt-1 break-words text-xs text-muted-foreground">{{ row.modelo || 'Modelo do certificado não informado' }}</p></div>
           <span class="rounded-md bg-muted px-2 py-1 text-xs">{{ rotuloCertificado(row.certificado) || 'Não informado' }}</span>
         </div>
         <dl class="mt-3 space-y-2 text-xs">
           <div class="flex justify-between gap-3"><dt class="text-muted-foreground">Validade</dt><dd class="text-right font-medium">{{ formatDate(row.fim) }}</dd></div>
-          <div v-if="officialSituation(row)" class="flex justify-between gap-3"><dt class="text-muted-foreground">Situação oficial</dt><dd class="text-right" :class="officialSituationClass(row)">{{ officialSituation(row) }}</dd></div>
+          <div v-if="statusCertificacao(row)" class="flex justify-between gap-3"><dt class="text-muted-foreground">Status</dt><dd class="text-right">{{ statusCertificacao(row) }}</dd></div>
         </dl>
         <p v-if="isMissingSource(row)" class="mt-2 text-xs text-amber-700 dark:text-amber-400">Não localizado na última consulta · dados anteriores</p>
         <details class="mt-3 border-t pt-2 text-xs">
@@ -1032,15 +1052,15 @@ function rowStatusClass(row: Row): string {
            ao clicar para editar.
            M-240 (02/12/2026): no padrão do tema (.tabela-padrao, globals.css):
            cabeçalho na cor do tema, 11px/700; célula branca 12px/400; só o traço
-           de baixo rgb(229,231,235); linha com o mouse na cor do cabeçalho (a
-           vencida continua vermelha; a a vencer, âmbar, pega a cor do tema).
+           de baixo rgb(229,231,235); linha com o mouse na cor do cabeçalho.
+           M-610: as linhas não têm mais cor pela Validade (vermelha/âmbar).
            Uma moldura só, a de fora (0,75px, raio 4px). -->
       <table class="tabela-padrao grid-table w-full text-xs border-collapse">
         <thead>
           <tr>
             <th class="h-6 px-2 py-0 align-middle text-left whitespace-nowrap min-w-[150px]">Produto</th>
             <th v-for="c in colunasVisiveis" :key="c.chave" class="h-6 px-1 py-0 align-middle text-center whitespace-nowrap" :class="c.largura">{{ c.rotulo }}</th>
-            <th class="h-6 px-1 py-0 align-middle text-center whitespace-nowrap">PDF do certificado</th>
+            <th class="h-6 px-1 py-0 align-middle text-center whitespace-nowrap">Certificado</th>
             <th v-if="canDelete" class="h-6 px-1 py-0 w-8"></th>
           </tr>
         </thead>
@@ -1050,9 +1070,9 @@ function rowStatusClass(row: Row): string {
               Nenhuma certificação. Clique em "Nova certificação" para começar.
             </td>
           </tr>
+          <!-- M-610: sem cor de fundo pela Validade (a data continua na coluna). -->
           <tr v-for="row in rows" :key="row.id"
-            class="h-[34px]"
-            :class="rowStatusClass(row)">
+            class="h-[34px]">
             <!-- M-207: clicar na célula abre o campo (Enter ou sair grava; Esc desiste). -->
             <td class="px-2 py-1 text-left" :class="classeCelula(row, 'produto')" data-celula="produto"
               @click="abrirEdicao(row, 'produto')">
@@ -1134,14 +1154,15 @@ function rowStatusClass(row: Row): string {
                 <span v-else :class="{ 'text-muted-foreground': vazio(row.fim) }">{{ formatValidade(row.fim) }}</span>
               </td>
               <td v-else-if="c.chave === 'situacao'" class="official-status-cell px-1 py-1 text-center">
-                <!-- M-68: só órgão + situação; clicar abre os dados da fonte. Os
-                     avisos da linha viraram selos curtos (texto completo no title).
-                     M-144: tudo numa linha só. M-207: centralizada. -->
+                <!-- M-68: clicar abre os dados da fonte. Os avisos da linha viraram
+                     selos curtos (texto completo no title). M-144: tudo numa linha só.
+                     M-207: centralizada. M-610: Status = Ativo / Inativo, texto
+                     preto sem cor; sem situação, em branco. -->
                 <div class="flex flex-nowrap items-center justify-center gap-1.5">
-                  <button v-if="officialSituation(row)" type="button" class="situacao-link" :class="officialSituationClass(row)"
+                  <button v-if="statusCertificacao(row)" type="button" class="situacao-link"
                     data-situacao-oficial :title="officialSituationTitle(row)"
                     :aria-label="`Ver dados de ${officialSource(row)} de ${row.produto || row.numero}`"
-                    @click="openDetails(row)">{{ officialSituation(row) }}</button>
+                    @click="openDetails(row)">{{ statusCertificacao(row) }}</button>
                   <button v-if="isMissingSource(row)" type="button" class="selo-aviso" data-selo-aviso="nao-localizado"
                     title="Não localizado na última consulta. Os dados são da consulta anterior."
                     @click="openDetails(row)">não localizado</button>
@@ -1151,24 +1172,48 @@ function rowStatusClass(row: Row): string {
                 </div>
               </td>
             </template>
-            <td class="px-1 py-1 text-center">
-              <div class="flex items-center justify-center gap-2">
-                <button v-if="row.tem_pdf" class="inline-flex items-center gap-1 text-primary hover:underline disabled:opacity-50"
+            <!-- Certificado (o PDF), M-610: o selo de Importação › Lotes. "+ PDF"
+                 (tracejado) escolhe o arquivo; "PDF" (azul) abre Baixar / Substituir;
+                 quem só vê baixa direto; sem permissão e sem PDF, "—". -->
+            <td class="px-1 py-1 text-center" data-celula-pdf>
+              <template v-if="row.tem_pdf">
+                <PopoverRoot v-if="canAttach" :open="menuPdf === row.id" @update:open="(aberto) => abrirMenuPdf(row, aberto)">
+                  <PopoverTrigger as-child>
+                    <button type="button" class="selo-pdf disabled:opacity-50" data-pdf="certificado"
+                      :disabled="busy || rowBusy[row.id]" :title="row.pdf_nome || 'Baixar ou substituir o PDF'"
+                      :aria-label="`PDF de ${row.produto || 'certificado'}: baixar ou substituir`">{{ rowBusy[row.id] ? 'Aguarde...' : 'PDF' }}</button>
+                  </PopoverTrigger>
+                  <PopoverPortal>
+                    <PopoverContent
+                      side="bottom"
+                      align="center"
+                      :side-offset="2"
+                      :collision-padding="8"
+                      data-menu-pdf
+                      class="z-[70] w-36 rounded-md border bg-background p-1 shadow-lg"
+                    >
+                      <button type="button" class="flex w-full items-center gap-2 rounded px-2 py-1 text-sm hover:bg-muted/50"
+                        data-acao="pdf-baixar" :aria-label="`Baixar PDF de ${row.produto || 'certificado'}`" @click="baixarDoMenu(row)">
+                        <Download class="size-3.5" /> Baixar
+                      </button>
+                      <button type="button" class="flex w-full items-center gap-2 rounded px-2 py-1 text-sm hover:bg-muted/50"
+                        data-acao="pdf-substituir" title="Substituir o PDF anexado (até 8 MB)" @click="escolherPdf(row)">
+                        <Paperclip class="size-3.5" /> Substituir
+                      </button>
+                    </PopoverContent>
+                  </PopoverPortal>
+                </PopoverRoot>
+                <button v-else type="button" class="selo-pdf disabled:opacity-50" data-pdf="certificado"
                   :disabled="busy || rowBusy[row.id]" :title="row.pdf_nome || 'Baixar certificado'"
-                  :aria-label="`Baixar PDF de ${row.produto || 'certificado'}`" @click="downloadCertificate(row)">
-                  <Download class="size-3.5" /> Baixar
-                </button>
-                <label v-if="canAttach" class="relative inline-flex items-center gap-1 text-primary cursor-pointer hover:underline rounded focus-within:ring-1 focus-within:ring-primary"
-                  :class="{ 'opacity-50 pointer-events-none': busy || rowBusy[row.id] }"
-                  :title="row.tem_pdf ? 'Substituir o PDF anexado (até 8 MB)' : 'Anexar PDF (até 8 MB)'">
-                  <Paperclip class="size-3.5" />
-                  {{ rowBusy[row.id] ? 'Aguarde...' : row.tem_pdf ? 'Substituir' : 'Anexar' }}
-                  <input type="file" accept=".pdf,application/pdf" class="absolute inset-0 opacity-0 w-full cursor-pointer"
-                    :aria-label="`${row.tem_pdf ? 'Substituir' : 'Anexar'} PDF de ${row.produto || 'certificado'}`"
-                    :disabled="busy || rowBusy[row.id]" @change="attachPdf(row, $event)" />
-                </label>
-                <span v-else-if="!row.tem_pdf" class="text-muted-foreground">Sem PDF</span>
-              </div>
+                  :aria-label="`Baixar PDF de ${row.produto || 'certificado'}`" @click="downloadCertificate(row)">{{ rowBusy[row.id] ? 'Aguarde...' : 'PDF' }}</button>
+              </template>
+              <button v-else-if="canAttach" type="button" class="selo-pdf-vazio disabled:opacity-50" data-pdf="certificado"
+                :disabled="busy || rowBusy[row.id]" title="Anexar PDF (até 8 MB)"
+                :aria-label="`Anexar PDF de ${row.produto || 'certificado'}`" @click="escolherPdf(row)">{{ rowBusy[row.id] ? 'Aguarde...' : '+ PDF' }}</button>
+              <span v-else class="text-muted-foreground" data-pdf-vazio="certificado">—</span>
+              <input v-if="canAttach" :ref="(el) => guardarArquivoPdf(row.id, el)" type="file" accept=".pdf,application/pdf" class="hidden"
+                :aria-label="`${row.tem_pdf ? 'Substituir' : 'Anexar'} PDF de ${row.produto || 'certificado'}`"
+                :disabled="busy || rowBusy[row.id]" @change="attachPdf(row, $event)" />
             </td>
             <td v-if="canDelete" class="px-1 py-1 text-center">
               <button v-if="!isLinked(row)" class="text-muted-foreground hover:text-destructive disabled:opacity-50" :disabled="busy || rowBusy[row.id]"

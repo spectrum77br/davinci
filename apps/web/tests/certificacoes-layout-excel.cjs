@@ -54,8 +54,10 @@ function caixas(html) {
 // M-68: o Início saiu da tela (e do Excel) e o Fim virou Validade.
 // M-69: o SKU ia logo depois do Produto. M-144: saíram o SKU e a Garantia (meses).
 // M-206: "Modelo" virou "Modelo do certificado" (o valor da coluna não muda).
-const CAB_TUDO = ['Produto', 'Modelo do certificado', 'Nome comercial', 'Certificado', 'Número', 'Valor', 'Validade',
-  'Situação oficial', 'PDF do certificado']
+// M-610: "Certificado" → "Certificadora", "Situação oficial" → "Status" e "PDF do
+// certificado" → "Certificado" (as chaves guardadas não mudam).
+const CAB_TUDO = ['Produto', 'Modelo do certificado', 'Nome comercial', 'Certificadora', 'Número', 'Valor', 'Validade',
+  'Status', 'Certificado']
 // Os títulos que o Layout mostra/esconde (M-144: com a largura mínima;
 // M-207: centralizado). M-240 (02/12/2026): a cor, a letra (11px/700) e a
 // linha vêm da .tabela-padrao; saíram text-[11px] font-semibold
@@ -65,7 +67,7 @@ const TH = {
   modelo: `<th class="${CAB} min-w-[110px]">Modelo do certificado</th>`,
   numero: `<th class="${CAB} min-w-[140px]">Número</th>`,
   valor: `<th class="${CAB} min-w-[92px]">Valor</th>`,
-  situacao: `<th class="${CAB}">Situação oficial</th>`,
+  situacao: `<th class="${CAB}">Status</th>`,
 }
 
 async function run() {
@@ -97,10 +99,10 @@ async function run() {
     assert.deepEqual(caixas(html), [['modelo', true], ['numero', true], ['valor', true], ['situacao', true]])
     const menu = new JSDOM(html).window.document.querySelector('[data-menu-layout-certificacoes]').textContent
     // M-475: em cima, só o "Ordem original".
-    assert.equal(menu.replace(/\s+/g, ''), 'OrdemoriginalModelodocertificadoNúmeroValorSituação', 'menu sem descrição nem rodapé')
-    // M-206: o nome mudou, a chave guardada ('modelo') não.
+    assert.equal(menu.replace(/\s+/g, ''), 'OrdemoriginalModelodocertificadoNúmeroValorStatus', 'menu sem descrição nem rodapé')
+    // M-206: o nome mudou, a chave guardada ('modelo') não. M-610: "Status", chave 'situacao'.
     assert.deepEqual(s.COLUNAS_LAYOUT.map((c) => [c.chave, c.rotulo]), [
-      ['modelo', 'Modelo do certificado'], ['numero', 'Número'], ['valor', 'Valor'], ['situacao', 'Situação'],
+      ['modelo', 'Modelo do certificado'], ['numero', 'Número'], ['valor', 'Valor'], ['situacao', 'Status'],
     ])
     for (const th of Object.values(TH)) {
       assert.ok(html.includes(th), th)
@@ -171,10 +173,10 @@ async function run() {
     const FABRICA = ['modelo', 'nome_comercial', 'certificado', 'numero', 'valor', 'fim', 'situacao']
     const MENU = ['modelo', 'numero', 'valor', 'situacao']
     const TITULO = {
-      modelo: 'Modelo do certificado', nome_comercial: 'Nome comercial', certificado: 'Certificado', numero: 'Número',
-      valor: 'Valor', fim: 'Validade', situacao: 'Situação oficial',
+      modelo: 'Modelo do certificado', nome_comercial: 'Nome comercial', certificado: 'Certificadora', numero: 'Número',
+      valor: 'Valor', fim: 'Validade', situacao: 'Status',
     }
-    const naTela = (chaves) => ['Produto', ...chaves.map((c) => TITULO[c]), 'PDF do certificado', '']
+    const naTela = (chaves) => ['Produto', ...chaves.map((c) => TITULO[c]), 'Certificado', '']
     const doMenu = (chaves) => chaves.filter((c) => MENU.includes(c))
     const armazem = (inicial) => {
       const ls = armazenamento(inicial)
@@ -298,12 +300,13 @@ async function run() {
     assert.equal(s.errorText.value, null)
     assert.equal(planilhas.length, 1)
     assert.equal(planilhas[0].aba, 'Certificações')
-    // M-68: Certificado com o nome da tela; Situação de linha manual em branco.
+    // M-68: Certificadora com o nome da tela; Status de linha manual em branco.
     // M-144: sem o SKU e a Garantia (meses), mesmo com códigos ligados e garantia.
+    // M-610: o Certificado escreve "PDF" quando há arquivo (vazio quando não há).
     assert.deepEqual(planilhas[0].linhas, [
       CAB_TUDO,
       ['Telefone', 'USM003', 'Modelo comercial', 'Anatel', '07197-26-18234', 53000, { data: '2028-07-30' },
-        '', 'certificado.pdf'],
+        '', 'PDF'],
       ['Fone', 'USM003', 'Modelo comercial', 'Anatel', '07197-26-18234', 1234.5, { data: '2027-01-15' },
         '', ''],
     ])
@@ -314,6 +317,26 @@ async function run() {
     assert.ok(sheet.includes(`<c r="G2" s="2"><v>${X.serialDaData('2028-07-30')}</v></c>`), 'Validade como data')
     assert.ok(!sheet.includes(`<v>${X.serialDaData('2026-07-30')}</v>`), 'sem o Início')
     assert.ok(!sheet.includes('<v>12</v>'), 'sem a Garantia')
+  }
+
+  // ---------- Excel (M-610): Status Ativo / Inativo / vazio, como na tela
+  {
+    const { state: s, planilhas } = page()
+    s.rows.value = [
+      row({ id: 'uaf001', produto: 'airfryer', certificado: 'inmetro', inmetro_chave: 'K', inmetro_encontrado: true,
+        inmetro_dados: { situacao_certificado: 'Ativo', alertas: [], campos_confirmados: [] } }),
+      row({ id: 's41', produto: 'smartphone 4G S41 Plus', anatel_numero: 'X', anatel_encontrado: true, tem_pdf: false, pdf_nome: null,
+        anatel_dados: source({ situacao_requerimento: 'Suspensa' }) }),
+      row({ id: 'a17', produto: 'bateria a17', tem_pdf: false, pdf_nome: null }),
+    ]
+    await s.exportTable()
+    const [cab, ...linhas] = planilhas[0].linhas
+    const i = cab.indexOf('Status')
+    assert.ok(i > 0)
+    assert.deepEqual(linhas.map((l) => [l[0], l[i], l[cab.indexOf('Certificado')]]), [
+      ['airfryer', 'Ativo', 'PDF'], ['smartphone 4G S41 Plus', 'Inativo', ''], ['bateria a17', '', ''],
+    ])
+    assert.ok(!cab.includes('Situação oficial') && !cab.includes('PDF do certificado'))
   }
 
   // ---------- Excel: sem a coluna Valor quando ela está desmarcada (exemplo do pedido)
@@ -333,7 +356,7 @@ async function run() {
     s.alternarColuna('numero')
     s.alternarColuna('situacao')
     await s.exportTable()
-    assert.deepEqual(planilhas[1].linhas[0], ['Produto', 'Nome comercial', 'Certificado', 'Validade', 'PDF do certificado'])
+    assert.deepEqual(planilhas[1].linhas[0], ['Produto', 'Nome comercial', 'Certificadora', 'Validade', 'Certificado'])
   }
 
   // ---------- Excel: salva as edições pendentes antes e sai com elas
