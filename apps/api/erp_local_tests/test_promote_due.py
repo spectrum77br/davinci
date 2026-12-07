@@ -194,3 +194,53 @@ def test_dia_da_troca_o_pedido_nasce_sem_mexer_no_saldo_e_o_motor_reserva_uma_ve
     assert saldo(erp) == (5, 1)
     assert criar(erp) == {"created": [], "waiting": {}}
     assert saldo(erp) == (5, 1)
+
+
+# ------------------------------------------------------------ quem envia é a plataforma
+
+
+def envio(erp, externo, tipo):
+    """O tipo de logística que o Mercado Livre disse no envio (guardado como `carrier`)."""
+    with erp.connection() as db:
+        onde = "channel='ml' AND store=? AND number=?"
+        (dados,) = db.execute(
+            f"SELECT data FROM store_tracking WHERE {onde}",  # noqa: S608
+            (ML_STORE, externo),
+        ).fetchone()
+        db.execute(
+            f"UPDATE store_tracking SET data=? WHERE {onde}",  # noqa: S608
+            (json.dumps({**json.loads(dados), "carrier": tipo}), ML_STORE, externo),
+        )
+
+
+def test_venda_full_do_mercado_livre_nao_vira_pedido_nem_mexe_no_saldo(trocada):
+    """Full: a peça sai do depósito do Mercado Livre, não do nosso (07/12/2026, Marco: "venda
+    Full/FBA não foi examinada, veja isso")."""
+    erp = trocada
+    venda(erp, "F1")
+    envio(erp, "F1", "fulfillment")
+    venda(erp, "A1")
+    envio(erp, "A1", "xd_drop_off")  # agência: é nossa, nasce
+    reservado = balance(erp)[1]
+    feito = criar(erp)
+    assert len(feito["created"]) == 1 and feito["waiting"] == {"ingest_store_ships": 1}
+    assert pedidos(erp) == ["A1"]
+    assert balance(erp)[1] - reservado == 1  # só a venda nossa reservou
+    with erp.connection() as db:
+        plano = native_ingest.promotion_plan(db, CANAL, ML_STORE)
+    assert plano["blocked"] == {"store_ships": 1}
+    with pytest.raises(ERPError, match="Full/FBA"):
+        native_ingest.promote(erp, CANAL, ML_STORE, "F1", depot="geral")
+
+
+@pytest.mark.parametrize("quem", ["AMAZON", "SHOPEE", "TIKTOK"])
+def test_venda_que_a_plataforma_diz_que_ela_envia_nao_vira_pedido(trocada, quem):
+    """FBA da Amazon e o Full da Shopee e do TikTok vêm na própria venda (`fulfilled_by`)."""
+    erp = trocada
+    observe_orders(erp, CANAL, ML_STORE, {**sale("F2"), "fulfilled_by": quem})
+    capture_buyer(erp, "F2")
+    observe_orders(erp, CANAL, ML_STORE, {**sale("A2"), "fulfilled_by": "MERCHANT"})
+    capture_buyer(erp, "A2")
+    feito = criar(erp)
+    assert len(feito["created"]) == 1 and feito["waiting"] == {"ingest_store_ships": 1}
+    assert pedidos(erp) == ["A2"]

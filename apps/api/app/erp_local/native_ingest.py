@@ -78,6 +78,8 @@ SINCE_LIMIT = timedelta(hours=24)
 PROMOTION_REFUSALS = {
     "cancelled": "Pedido cancelado na conta.",
     "bling_copy": "Lido pela cópia do Bling: vira pedido próprio só com o app da conta autorizado.",
+    "store_ships": "A plataforma envia esta venda do estoque dela (Full/FBA): não vira pedido "
+    "próprio sozinha.",
     "not_open": "A conta ainda não liberou este pedido para envio.",
     "cart_waiting": "Carrinho ainda em leitura: aguarde a próxima rodada.",
     "no_items": "Pedido sem itens.",
@@ -388,6 +390,30 @@ def _is_cancelled(order):
     return str(order.get("status") or "").upper() in CANCELLED
 
 
+# Who ships (07/12/2026, Marco: "venda Full/FBA não foi examinada, veja isso"). A sale the
+# marketplace ships from the stock it keeps (Mercado Livre Full, Amazon FBA, Shopee and TikTok
+# fulfilment) never leaves our deposit, so it never becomes an own order by itself: created like
+# the others it would reserve and take out pieces we still have. That day no active account sold
+# this way (0 of 895 Amazon, 11.548 Shopee, 4.074 TikTok and 2.859 Mercado Livre sales read); a
+# person decides how such a sale is kept when the first one comes.
+SELLER_SHIPS = {None, "MERCHANT"}
+ML_STORE_SHIPS = {"fulfillment"}
+
+
+def store_ships(db, channel, store, key, orders):
+    """True when the marketplace itself ships this sale. Mercado Livre says it in the shipment
+    (its logistic type, kept as `carrier` by the shipment reading); the others in the order."""
+    if any(o.get("fulfilled_by") not in SELLER_SHIPS for o in orders):
+        return True
+    if channel != "ml":
+        return False
+    row = db.execute(
+        "SELECT data FROM store_tracking WHERE channel='ml' AND store=? AND number=?",
+        (store, key),
+    ).fetchone()
+    return bool(row) and str(json.loads(row["data"]).get("carrier") or "").lower() in ML_STORE_SHIPS
+
+
 def _settled(account, orders):
     """A cart is complete once the reading has moved past its newest order."""
     cursor = _when(account["cursor"])
@@ -514,6 +540,8 @@ def _unit_reasons(db, channel, store, account, key, unit):
 
         if ml_shipping.left(db, store, key):
             reasons.add("not_open")
+    if store_ships(db, channel, store, key, live):
+        reasons.add("store_ships")
     if charged(channel, store) and store_charges(db, channel, store, key, live) is None:
         reasons.add("total_unknown")
     if (live[0].get("pack_id") or live[0].get("cart_id")) and not _settled(account, orders):

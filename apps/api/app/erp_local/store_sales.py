@@ -11,6 +11,7 @@ from app.erp_local import bling_copy_order_probe
 REASONS = {
     "cancelled": "Cancelado na conta",
     "bling_copy": "Pela cópia do Bling: vira pedido próprio só com o app da conta",
+    "store_ships": "Enviada pela plataforma, do estoque dela (Full/FBA)",
     "not_open": "Fora da fase de envio (não pago ou já enviado)",
     "cart_waiting": "Carrinho em leitura",
     "no_items": "Sem itens",
