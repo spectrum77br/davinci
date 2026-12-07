@@ -289,6 +289,12 @@ const PESSOA = { id: 'u-pessoa', role: 'user', email: 'pessoa@teste', permission
       const cx = c.querySelector(':scope > [data-caixa-selecao]')
       assert.ok(cx, 'caixinha no cartão')
       assert.match(cx.className, /\babsolute left-2 top-2\b/, 'no canto de cima à esquerda')
+      // O space-y-2 do Tailwind 3 põe margem em cima de quem vem depois do 1º filho: no cartão,
+      // a caixinha (1º filho) empurraria o cabeçalho para baixo. O espaçamento de hoje fica no miolo.
+      assert.doesNotMatch(c.className, /\bspace-y-/, 'o cartão sem space-y (a caixinha é o 1º filho)')
+      const miolo = c.querySelector(':scope > [data-cartao-miolo]')
+      assert.ok(miolo && cx.nextElementSibling === miolo && miolo.nextElementSibling === null, 'caixinha + o miolo de hoje')
+      assert.match(miolo.className, /\bspace-y-2\b/, 'o espaçamento de hoje entre as partes do cartão')
     }
     assert.equal(t.lixeira().disabled, true, '(d) sem marcadas, lixeira desligada')
     assert.equal(t.$('[data-acao="selecionar-todos"]').disabled, false)

@@ -378,30 +378,34 @@ function statusOf(f: Fatura): Status {
     </div>
 
     <!-- Mobile cards. M-575: a caixinha no canto de cima à esquerda do cartão (só marca); clicar
-         no resto do cartão abre o "Editar fatura". -->
+         no resto do cartão abre o "Editar fatura". O conteúdo de hoje vai num miolo com o
+         space-y-2: no cartão, a caixinha (1º filho, absoluta) faria o space-y (Tailwind 3: margem
+         em cima de quem vem depois do 1º) empurrar o cabeçalho do cartão 8px para baixo. -->
     <div class="md:hidden space-y-2">
       <div
         v-for="f in sortedRows"
         :key="f.id"
-        class="relative border rounded-md p-3 pl-8 space-y-2 hover:bg-muted/20 cursor-pointer"
+        class="relative border rounded-md p-3 pl-8 hover:bg-muted/20 cursor-pointer"
         :data-cartao="f.id"
         @click="openEdit(f)"
       >
         <SelecaoLoteCaixa :selecao="selecao" :item="f" canto />
-        <div class="flex items-start gap-2">
-          <div class="flex-1 min-w-0">
-            <div class="font-medium truncate">{{ f.servico }}</div>
-            <div class="text-xs text-muted-foreground truncate">{{ f.plano || '—' }}</div>
+        <div class="space-y-2" data-cartao-miolo>
+          <div class="flex items-start gap-2">
+            <div class="flex-1 min-w-0">
+              <div class="font-medium truncate">{{ f.servico }}</div>
+              <div class="text-xs text-muted-foreground truncate">{{ f.plano || '—' }}</div>
+            </div>
+            <span class="text-[10px] px-1.5 py-0.5 rounded border shrink-0" :class="statusOf(f).cls">{{ statusOf(f).label }}</span>
           </div>
-          <span class="text-[10px] px-1.5 py-0.5 rounded border shrink-0" :class="statusOf(f).cls">{{ statusOf(f).label }}</span>
-        </div>
-        <div v-if="splitDetalhes(f.detalhes).length" class="text-xs">
-          <div class="text-muted-foreground">Detalhes:</div>
-          <div v-for="(d, i) in splitDetalhes(f.detalhes)" :key="i" class="break-words">{{ d }}</div>
-        </div>
-        <div class="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
-          <div><span class="text-muted-foreground">Vencimento:</span> {{ fmtDate(f.data_vencimento) }}</div>
-          <div><span class="text-muted-foreground">Valor:</span> {{ fmtValor(f.valor) }}</div>
+          <div v-if="splitDetalhes(f.detalhes).length" class="text-xs">
+            <div class="text-muted-foreground">Detalhes:</div>
+            <div v-for="(d, i) in splitDetalhes(f.detalhes)" :key="i" class="break-words">{{ d }}</div>
+          </div>
+          <div class="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
+            <div><span class="text-muted-foreground">Vencimento:</span> {{ fmtDate(f.data_vencimento) }}</div>
+            <div><span class="text-muted-foreground">Valor:</span> {{ fmtValor(f.valor) }}</div>
+          </div>
         </div>
       </div>
       <div v-if="!loading && rows.length === 0" class="text-center text-sm text-muted-foreground py-6 border rounded-md">
