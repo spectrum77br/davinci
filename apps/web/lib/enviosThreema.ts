@@ -435,23 +435,40 @@ function nomeDoUso(e: EnviosDaPessoa['envios'][number]): string {
   return e.regras.length === 1 ? `${e.nome} (regra ${e.regras[0]})` : `${e.nome} (${e.regras.length} regras)`
 }
 
-/** A confirmação ao desativar um contato externo em uso. Na configuração
- *  antiga ele continua recebendo (a lista guarda o ID), mas some do seletor
- *  da Ouvidoria e do Informar — e sai calado da lista quando alguém a salvar. */
-export function textoDesativarContato(c: Pick<ContatoOut, 'nome' | 'usado_em'>): string {
+// Os avisos de desativar um contato externo em uso (sem o nome na frente): as listas daqui ("está
+// em N lista(s): …") e as da configuração antiga, onde ele continua recebendo (a lista guarda o
+// ID), mas some do seletor da Ouvidoria e do Informar — e sai calado da lista quando alguém a
+// salvar. `depois` = o texto de hoje, do que aconteceu. M-558: era a confirmação do "desativar" da
+// linha; virou a janela "Desativar selecionados" (avisosDesativarContato) e o aviso do resultado
+// (notaDesativadoContato).
+function avisosDoContato(c: Pick<ContatoOut, 'usado_em'>, depois: boolean): string[] {
   const daqui = c.usado_em.filter((u) => !u.legado)
   const antigas = c.usado_em.filter((u) => u.legado)
   const linhas: string[] = []
-  if (daqui.length) linhas.push(`${c.nome} está em ${daqui.length} lista(s): desativado, para de receber por elas.`)
+  if (daqui.length) {
+    linhas.push(`está em ${daqui.length} lista(s): ${depois ? 'desativado, para de receber por elas' : 'vai parar de receber por elas'}.`)
+  }
   if (antigas.length) {
     linhas.push(
-      `${c.nome} recebe hoje pela configuração antiga (${antigas.map((u) => u.nome).join(', ')}): `
+      `recebe hoje pela configuração antiga (${antigas.map((u) => u.nome).join(', ')}): `
       + 'desativado, continua recebendo por lá, mas some do seletor da Ouvidoria e do Informar '
       + 'e sai da lista na próxima vez que alguém salvá-la.',
     )
   }
-  linhas.push('Desativar?')
-  return linhas.join('\n')
+  return linhas
+}
+
+/** M-558: a janela "Desativar selecionados", para cada contato ATIVO em uso (do Uso da linha):
+ *  "<nome> está em N lista(s): vai parar de receber por elas." (e o aviso da configuração antiga,
+ *  o de hoje). Inativo ou sem uso: nada. */
+export function avisosDesativarContato(c: Pick<ContatoOut, 'nome' | 'usado_em' | 'ativo'>): string[] {
+  return c.ativo ? avisosDoContato(c, false).map((l) => `${c.nome} ${l}`) : []
+}
+
+/** M-558: o aviso de hoje no resultado do Desativar (a peça põe o nome na frente):
+ *  "está em N lista(s): desativado, para de receber por elas." ('' sem uso). */
+export function notaDesativadoContato(c: Pick<ContatoOut, 'usado_em'>): string {
+  return avisosDoContato(c, true).join(' ')
 }
 
 // ─── atalho dos painéis de origem (components/ThreemaQuemRecebe.vue, F2) ───

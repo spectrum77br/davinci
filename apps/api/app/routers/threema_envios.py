@@ -21,20 +21,33 @@ A edição (C7, só admin) vale só para o envio que lê o Cadastro — o do
 servidor migrado e o do Mac; o do servidor não migrado responde 422
 `envio_nao_migrado` (editar aqui não mudaria nada). Grupos, contatos
 externos, o envio de teste e o botão de emergência também são só de admin.
+
+M-558 (07/12/2026, pedido do dono; a peça comum da M-550, services/excluir_varios): excluir vários
+de uma vez em Grupos e em Contatos externos — POST /grupos/excluir-varios e
+/contatos/excluir-varios, só admin (como o DELETE). Cada id passa pela MESMA exclusão do DELETE de
+um só (`edicao.apagar_grupo` / `edicao.apagar_contato`): o que está em uso é recusado com a mesma
+frase do 409 de hoje e segue lá; o que não existe mais, com a do 404. Cada um sai inteiro ou não
+sai (os outros seguem); até 1.000 de uma vez. Com `so_conferir`, só lê: o detalhe de cada um para a
+janela é o texto da coluna Uso de hoje ("usado em 4 envios" ou "não está em nenhum envio"; no
+contato, as listas ou "—"), da mesma consulta da tela (`tela.pessoas`). O Histórico fica como o do
+DELETE: o gatilho registra cada grupo/contato que sai pela pessoa (nada a mais). O DELETE de um
+só continua.
 """
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
 from app.deps.auth import require_active_user, require_admin
-from app.models import User, UserRole
+from app.models import ThreemaContato, ThreemaGrupo, User, UserRole
 from app.routers.nf import _require_nf_agent_token
 from app.schemas.threema_envios import (
     ContatoIn,
@@ -50,6 +63,7 @@ from app.schemas.threema_envios import (
 from app.services import threema
 from app.services import threema_envios_edicao as edicao
 from app.services import threema_envios_tela as tela
+from app.services.excluir_varios import LoteIn, id_uuid, responder_lote
 from app.services.threema_catalogo import CATALOGO
 
 router = APIRouter(prefix="/api/threema", tags=["threema"])
@@ -420,3 +434,110 @@ async def apagar_contato(contato_id: UUID, session: Sessao, _admin: Admin) -> No
         await session.rollback()
         raise _erro(e) from e
     await session.commit()
+
+
+# --- excluir vários (M-558) ---------------------------------------------------------
+
+# O texto da coluna Uso de hoje (components/EnviosThreemaGrupos.vue `usadoEm` e a coluna Uso de
+# EnviosThreemaContatos.vue): o detalhe de cada um na janela "Excluir selecionados".
+USO_GRUPO_LIVRE = "não está em nenhum envio"
+USO_CONTATO_LIVRE = "—"
+# As frases do 404 do DELETE de hoje (services/threema_envios_edicao).
+GRUPO_INEXISTENTE = tela.TelaError(404, "grupo_inexistente", "Esse grupo não existe mais.")
+CONTATO_INEXISTENTE = tela.TelaError(404, "contato_inexistente", "Esse contato não existe mais.")
+
+
+def uso_grupo_texto(usado_em: list[dict]) -> str:
+    """O texto do Uso do grupo: "usado em 4 envios" (os envios distintos, como a coluna Uso) ou
+    "não está em nenhum envio"."""
+    n = len({u.get("chave") for u in usado_em})
+    if not n:
+        return USO_GRUPO_LIVRE
+    return f"usado em {n} {'envio' if n == 1 else 'envios'}"
+
+
+def uso_contato_texto(usado_em: list[dict]) -> str:
+    """As listas em que o contato está (o Cadastro e a configuração antiga), como a coluna Uso,
+    ou "—"."""
+    return ", ".join(u["nome"] for u in usado_em) if usado_em else USO_CONTATO_LIVRE
+
+
+async def _nomes_por_id(
+    session: AsyncSession, modelo: type[ThreemaGrupo] | type[ThreemaContato], ids: list[str]
+) -> dict[str, str]:
+    """O nome de cada id que existe (a recusa mostra o nome, não o id)."""
+    validos: dict[UUID, str] = {}
+    for id_ in ids:
+        try:
+            validos[UUID(id_)] = id_
+        except (ValueError, TypeError, AttributeError):
+            continue
+    if not validos:
+        return {}
+    linhas = (
+        await session.execute(select(modelo.id, modelo.nome).where(modelo.id.in_(validos)))
+    ).all()
+    return {validos[i]: nome for i, nome in linhas}
+
+
+def _conferir_uso(
+    session: AsyncSession,
+    chave: str,
+    inexistente: tela.TelaError,
+    texto: Callable[[list[dict]], str],
+) -> Callable[[str], Awaitable[str]]:
+    """O "só conferir": o texto do Uso de cada id, da MESMA consulta da lista da tela
+    (`tela.pessoas`, lida uma vez por pedido). Só lê."""
+    usos: dict[str, list[dict]] | None = None
+
+    async def conferir_um(id_: str) -> str:
+        nonlocal usos
+        chave_id = str(id_uuid(id_))
+        if usos is None:
+            usos = {x["id"]: x["usado_em"] for x in (await tela.pessoas(session))[chave]}
+        if chave_id not in usos:
+            raise _erro(inexistente)
+        return texto(usos[chave_id])
+
+    return conferir_um
+
+
+@router.post("/grupos/excluir-varios")
+async def excluir_varios_grupos(body: LoteIn, session: Sessao, _admin: Admin) -> dict:
+    """M-558: excluir os grupos marcados (até 1.000), cada um pelo DELETE de hoje (em uso: a
+    frase do 409; já saiu: a do 404). Com `so_conferir`, só o Uso de cada um (nada sai)."""
+
+    async def fazer_um(id_: str) -> None:
+        try:
+            await edicao.apagar_grupo(session, id_uuid(id_))
+        except tela.TelaError as e:
+            raise _erro(e) from e
+
+    return await responder_lote(
+        body,
+        fazer_um=fazer_um,
+        conferir_um=_conferir_uso(session, "grupos", GRUPO_INEXISTENTE, uso_grupo_texto),
+        sessao=session,
+        nomes=lambda ids: _nomes_por_id(session, ThreemaGrupo, ids),
+    )
+
+
+@router.post("/contatos/excluir-varios")
+async def excluir_varios_contatos(body: LoteIn, session: Sessao, _admin: Admin) -> dict:
+    """M-558: excluir os contatos externos marcados (até 1.000), cada um pelo DELETE de hoje (em
+    uso no Cadastro ou na configuração antiga: a frase do 409; já saiu: a do 404). Com
+    `so_conferir`, só o Uso de cada um (as listas ou "—"; nada sai)."""
+
+    async def fazer_um(id_: str) -> None:
+        try:
+            await edicao.apagar_contato(session, id_uuid(id_))
+        except tela.TelaError as e:
+            raise _erro(e) from e
+
+    return await responder_lote(
+        body,
+        fazer_um=fazer_um,
+        conferir_um=_conferir_uso(session, "contatos", CONTATO_INEXISTENTE, uso_contato_texto),
+        sessao=session,
+        nomes=lambda ids: _nomes_por_id(session, ThreemaContato, ids),
+    )
