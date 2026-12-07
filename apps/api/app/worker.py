@@ -1570,6 +1570,33 @@ async def atendimento_troca_lote(ctx: dict) -> dict | None:
         return None
 
 
+# O brinde automático (07/12/2026, o dono): a cada 2 min, no segundo 30 dos minutos PARES.
+# O robô da prioridade de estoque (`prioridade_estoque_tick`) começa no segundo 0 dos
+# ímpares e reescreve o pedido inteiro em Em aberto: a rodada daqui não começa pedido
+# depois de 15 s (`brinde_auto.ORCAMENTO_S`) e ainda segura o lock da volta dele. O sweep
+# da NF roda no segundo 0 dos pares e leva de 0 a 3 s.
+_ATENDIMENTO_BRINDE_AUTO_MINUTOS = set(range(0, 60, 2))
+
+
+async def atendimento_brinde_auto(ctx: dict) -> dict | None:
+    """A cada 2 min: põe o brinde no pedido não pago que foi pago depois da oferta.
+
+    Pelos passos e travas do botão do Comunicador (`brinde.adicionar` sem pessoa: um
+    PUT, a linha a R$ 0,01, o total igual, a linha na tela Pedidos) — ver
+    services/atendimento/brinde_auto.py. Até 5 pedidos por rodada, uma rodada por vez
+    (trava no Redis, 300 s). Sai na hora com `atendimento_brinde_auto` desligada.
+    """
+    if not _settings.atendimento_brinde_auto:
+        return None
+    from app.services.atendimento import brinde_auto as _brinde_auto
+
+    try:
+        return await _brinde_auto.atendimento_brinde_auto(ctx)
+    except Exception as e:  # noqa: BLE001 — o serviço já não levanta; cinto
+        logger.error("atendimento_brinde_auto_falhou", err=type(e).__name__)
+        return None
+
+
 async def atendimento_redes(ctx: dict) -> dict | None:
     """A cada 15 min (:09/:24/:39/:54): comentários e menções do Instagram e do Facebook.
 
@@ -6526,6 +6553,9 @@ class WorkerSettings:
         # para enfileirar uma rodada à mão (a primeira é acompanhada pelo
         # dono). Uma tentativa só: quem escreve no Bling não repete sozinho.
         func(atendimento_troca_lote, timeout=540, max_tries=1),
+        # O brinde automático (07/12/2026): aqui também para dar para enfileirar uma
+        # rodada à mão. Uma tentativa só: quem escreve no Bling não repete sozinho.
+        func(atendimento_brinde_auto, timeout=300, max_tries=1),
         # O agente (20/10/2026): aqui também para dar para enfileirar à mão.
         # O replay tenta uma vez só: cada tentativa chama o modelo (custo).
         func(atendimento_indexar_pares, timeout=600),
@@ -7041,6 +7071,17 @@ class WorkerSettings:
             minute=_ATENDIMENTO_TROCA_LOTE_MINUTOS,
             run_at_startup=False,
             timeout=540,
+        ),
+        # O brinde automático (07/12/2026), no segundo 30 dos minutos pares.
+        # `timeout=300` = a trava da rodada no Redis; nenhum pedido começa depois de
+        # 15 s, então o arq não mata o job no meio de um PUT. Sai na hora com a chave
+        # `atendimento_brinde_auto` desligada.
+        cron(
+            atendimento_brinde_auto,
+            minute=_ATENDIMENTO_BRINDE_AUTO_MINUTOS,
+            second=30,
+            run_at_startup=False,
+            timeout=300,
         ),
         # O agente (20/10/2026, ver _ATENDIMENTO_PARES_MINUTOS): os pares de
         # hora em hora (até 500 conversas por rodada; cerca de 42 por hora em

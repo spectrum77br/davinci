@@ -1,13 +1,27 @@
-"""O BRINDE do pedido não pago: o botão e a trava da NF (o dono, 05/11/2026).
+"""O BRINDE do pedido não pago: a inclusão no pedido e a trava da NF (o dono, 05/11/2026).
 
 3 h depois de um pedido criado e não finalizado, o motor manda a oferta (celular
-ganha AirTag, mala ganha chaveiro). Se a pessoa comprar, alguém põe o brinde NO
-MESMO PEDIDO DO BLING por um botão do Comunicador. Quem tem o brinde prometido é
+ganha AirTag, mala ganha chaveiro). Se a pessoa comprar, o brinde entra NO MESMO
+PEDIDO DO BLING. Desde 07/12/2026 (o dono: "se a compra foi feita daí já altera no
+pedidos aqui do DaVinci e Bling … alteração agora é automática pelo sistema") quem põe
+é o SISTEMA, assim que o pedido chega pago ao espelho (`brinde_auto.py`, que chama o
+`adicionar` daqui com `user=None`); o botão do Comunicador fica de reserva para o que o
+sistema não conseguir (sem saldo do brinde, Margem em análise, Bling fora do ar). Em 30
+dias (até 07/12), 8 de 12 ofertas pagas ficaram sem o brinde porque ninguém clicou em
+12 h. Quem tem o brinde prometido é
 a linha do motor em `atendimento_automacao_registros` (`AUTOMACOES_BRINDE`) para
 (loja, pedido) em `enviado`, `enviando` ou `revisar` (`ESTADOS_OFERTA_BRINDE`: o envio
 ambíguo pode ter entregue, e a pessoa pode ter lido e pago): só o MESMO pedido — quem
 cancela e compra de novo fica de fora nesta versão. O motor não grava nada além
-disso; `atendimento_brindes` só ganha linha quando alguém age ou quando o prazo vence.
+disso; `atendimento_brindes` só ganha linha quando alguém (ou o sistema) age ou quando
+o prazo vence.
+
+A TELA PEDIDOS (`_registrar_no_pedidos`, 07/12/2026): o resumo do pedido em Pedidos
+mostra a venda lida na conta mais as linhas de `pedido_alteracoes`; o brinde só aparece
+lá com uma linha `produto_incluido` (a mesma do "Incluir" de Pedidos, que tem o mesmo
+molde de PUT). Ela nasce junto com o estado, no clique e no automático, uma por pedido
+(`idem_key`). O espelho (`bling_orders`) continua sendo o que a NF, a Margem e o
+estoque leem.
 
 A TRAVA DA NF (`segurados_pela_oferta`, chamada no `_candidatos` do sweep): o Bling
 só recebe pedido PAGO, em situação 6, e o sweep pega em até 2 min — sem a trava a
@@ -75,8 +89,10 @@ from app.models import (
     User,
 )
 from app.models.atendimento_brinde import AtendimentoBrinde
+from app.models.pedido_situacao import TIPO_PRODUTO_INCLUIDO, PedidoAlteracao
 from app.services import bling_orders as bling_orders_svc
 from app.services import verificar_margem
+from app.services.advisory_lock import SYNC_NAMESPACE
 from app.services.atendimento import troca as _troca
 from app.services.atendimento.automacoes_catalogo import ESTADOS_OFERTA_BRINDE, brinde_do_resumo
 from app.services.atendimento.constantes import (
@@ -88,6 +104,9 @@ from app.services.atendimento.constantes import (
 )
 from app.services.logistica_bling import build_observacoes_put_body, compose_observacoes
 from app.services.margem_audit import record_margem_audit
+from app.services.prioridade_estoque import (
+    _SWEEP_LOCK_KEY as _CHAVE_ROBO_PRIORIDADE,
+)
 from app.services.prioridade_estoque import (
     _ConsultaFalhouError,
     _produto_exato,
@@ -112,6 +131,10 @@ PINO_APROVADO = "Aprovado"
 PINOS_EM_ANALISE = frozenset({"Pendente", "Reprovado"})
 
 ROTULOS = {"airtag": "AirTag", "chaveiro": "chaveiro"}
+# Sem pessoa (`user=None`, o brinde automático): o nome nas notas, em Pedidos e no log.
+NOME_ROBO = "Sistema"
+# A origem gravada em `pedido_alteracoes.dados` da linha do brinde em Pedidos.
+ORIGEM_NO_PEDIDOS = "atendimento_brinde"
 # `.us` é capa de iPhone (`a019.us`, `a075.us`), não o brinde: nunca.
 LOTE_PROIBIDO = "us"
 LOTE_RESERVA = "cd"
@@ -169,7 +192,15 @@ TEXTOS = {
         "O brinde pode já estar no pedido: clique em adicionar para conferir."
     ),
     "sem_permissao": "Quem responde no atendimento é quem adiciona o brinde.",
+    # Só o automático: o robô da prioridade de estoque está escrevendo nos pedidos agora.
+    "robo_ocupado": "O robô do estoque está mexendo nos pedidos agora: tento na próxima rodada.",
 }
+
+
+# O `incerto` que passa sozinho (o Bling não respondeu, o espelho atrasou): o automático
+# volta a ele. O outro `incerto` leva o aviso de valores (`divergencia_de_valores`: o total
+# ou as parcelas mudaram) e é da pessoa: repetir o clique aceita a diferença.
+ERROS_QUE_PASSAM = (TEXTOS["incerto"], TEXTOS["espelho_atrasado"])
 
 
 class BrindeRecusado(Exception):  # noqa: N818 — nome do domínio, como TrocaRecusada
@@ -248,9 +279,29 @@ def skus_candidatos(tipo: str, lote: str | None) -> list[str]:
     return nomes if reserva in nomes else [*nomes, reserva]
 
 
-def linha_observacao(sku: str, nome: str) -> str:
-    """A linha nas Observações (`compose_observacoes` põe o "dd/mm - " na frente). PURA."""
-    return f"BRINDE {sku} (oferta do não pago, por {nome})"
+def _nome(user: User | None) -> str:
+    """Quem pôs o brinde: a pessoa do clique; sem pessoa, o sistema (`NOME_ROBO`). PURA."""
+    return _troca._nome(user) if user is not None else NOME_ROBO
+
+
+def _uid(user: User | None) -> UUID | None:
+    return user.id if user is not None else None
+
+
+def linha_observacao(sku: str, nome: str | None) -> str:
+    """A linha nas Observações (`compose_observacoes` põe o "dd/mm - " na frente). PURA.
+
+    Sem nome = o automático. O começo, até a vírgula, é a marca que o "Incluir" de Pedidos
+    procura para não tomar o brinde por um Incluir (`pedido_alteracoes.linha_incluida`).
+    """
+    quem = f"por {nome}" if nome else "automático"
+    return f"BRINDE {sku} (oferta do não pago, {quem})"
+
+
+def texto_no_pedidos(nome: str | None, sku: str) -> str:
+    """O texto da linha em ALTERAÇÕES da tela Pedidos, no molde do "Produto incluído". PURA."""
+    produto = f"{nome} ({sku})" if nome else sku
+    return f"Brinde incluído (oferta do não pago): {produto} · Qtd 1 · 0,01"
 
 
 def brinde_nos_itens(order: Mapping[str, Any], tipo: str) -> str | None:
@@ -286,7 +337,7 @@ def compensar_desconto(body: dict[str, Any]) -> None:
 
 
 def corpo_do_put(
-    order: Mapping[str, Any], *, sku: str, produto: Mapping[str, Any], nome: str
+    order: Mapping[str, Any], *, sku: str, produto: Mapping[str, Any], nome: str | None
 ) -> dict[str, Any]:
     """O corpo do último GET + o item novo SEM `id` + a linha nas Observações. PURA."""
     body = build_observacoes_put_body(
@@ -337,6 +388,19 @@ def divergencia_de_valores(
     if total is not None and parcelas and sum(parcelas, Decimal(0)) != total:
         return f"Atenção: as parcelas não somam o total ({total}) no Bling. {fim}"
     return None
+
+
+def retrato_dos_valores(order: Mapping[str, Any]) -> dict[str, Any]:
+    """O total e as parcelas de um GET, só o que o `divergencia_de_valores` lê. PURA.
+
+    O automático guarda o retrato de ANTES do PUT que ficou sem resposta e devolve na
+    tentativa seguinte (`adicionar(antes=...)`): sem ele, o "já estava" só conferia a soma.
+    """
+    total = _troca._dec(order.get("total"))
+    return {
+        "total": str(total) if total is not None else None,
+        "parcelas": [{"valor": str(v)} for v in _valores_das_parcelas(order)],
+    }
 
 
 # ── A trava da NF ─────────────────────────────────────────────────────────
@@ -553,6 +617,22 @@ async def _lock(session: AsyncSession, integration_id: UUID, pedido: str) -> Non
     )
 
 
+async def _sem_o_robo_do_estoque(session: AsyncSession) -> None:
+    """Só o automático: o lock que o robô da prioridade de estoque toma na volta dele
+    (`prioridade_estoque_sweep`, nos minutos ímpares: GET e PUT do pedido inteiro em Em
+    aberto, logo que o pedido entra — a mesma hora do brinde). Com ele rodando, um PUT
+    apagaria o do outro: recusa (`robo_ocupado`) e a rodada seguinte tenta. Enquanto esta
+    transação segura o lock, o robô não começa uma volta (ele usa `pg_try_`, como o
+    "Incluir" de Pedidos em `pedido_alteracoes._segurar`). Solta no commit.
+    """
+    pegou = await session.scalar(
+        text("SELECT pg_try_advisory_xact_lock(:ns, :key)"),
+        {"ns": SYNC_NAMESPACE, "key": _CHAVE_ROBO_PRIORIDADE},
+    )
+    if not pegou:
+        raise BrindeRecusado("robo_ocupado")
+
+
 async def _gravar(
     session: AsyncSession,
     linha: AtendimentoBrinde | None,
@@ -618,6 +698,15 @@ def _saida(
     }
 
 
+def _com_o_retrato(
+    saida: dict[str, Any], antes: Mapping[str, Any], user: User | None
+) -> dict[str, Any]:
+    """A saída do `incerto` do automático leva o retrato de antes do PUT (ver `adicionar`)."""
+    if user is None:
+        saida["antes"] = retrato_dos_valores(antes)
+    return saida
+
+
 async def _get(cliente, bling_id: int) -> dict[str, Any]:
     try:
         order = await cliente.get_order(int(bling_id))
@@ -653,13 +742,19 @@ async def _escolher_produto(
     raise BrindeRecusado("sem_saldo")
 
 
-async def _aprovar_na_margem(session: AsyncSession, e: _Espelho, user: User, sku: str) -> None:
+async def _aprovar_na_margem(
+    session: AsyncSession, e: _Espelho, user: User | None, sku: str
+) -> None:
     """O pino `Aprovado` SÓ na linha do brinde: sem ele o robô reprovaria por ela.
 
     As outras linhas ficam como estão: o celular segue sendo julgado (05/11/2026). A
     linha de R$ 0,01 sem pino voltaria a contar no BOOL_OR do robô, também no pedido
-    que já estava aprovado (daí o `aprovado_por` de quem aprovou).
+    que já estava aprovado (daí o `aprovado_por` de quem aprovou). No automático não há
+    pessoa: o pino fica sem autor (como o `Aprovado` do próprio robô da Margem) e a trilha
+    diz a origem (`ORIGEM_MARGEM`, `mudado_por` vazio = o sistema). É a decisão do dono
+    (o brinde a R$ 0,01), não uma aprovação da margem do pedido.
     """
+    uid = _uid(user)
     pino = (e.pino or "").strip()
     await session.execute(
         update(BlingOrder)
@@ -668,7 +763,7 @@ async def _aprovar_na_margem(session: AsyncSession, e: _Espelho, user: User, sku
             func.lower(func.btrim(BlingOrder.item_codigo)) == sku.strip().lower(),
             BlingOrder.status.is_(None),
         )
-        .values(status=PINO_APROVADO, aprovado_por=e.aprovado_por or user.id, verificado=True)
+        .values(status=PINO_APROVADO, aprovado_por=e.aprovado_por or uid, verificado=True)
         .execution_options(synchronize_session=False)
     )
     if pino != PINO_APROVADO:
@@ -681,8 +776,89 @@ async def _aprovar_na_margem(session: AsyncSession, e: _Espelho, user: User, sku
             valor_antigo=pino or None,
             valor_novo=PINO_APROVADO,
             origem=ORIGEM_MARGEM,
-            mudado_por=user.id,
+            mudado_por=uid,
         )
+
+
+async def _registrar_no_pedidos(
+    session: AsyncSession,
+    e: _Espelho,
+    order: Mapping[str, Any],
+    *,
+    integration_id: UUID,
+    pedido: str,
+    sku: str,
+    user: User | None,
+) -> None:
+    """A linha "Brinde incluído" nas ALTERAÇÕES do pedido: é ela que põe o brinde na tela
+    Pedidos (07/12/2026, o dono: "já altera no pedidos aqui do DaVinci e Bling").
+
+    O resumo de Pedidos desenha a venda lida na conta mais as linhas de `pedido_alteracoes`
+    (`produto_incluido` = uma linha no fim, Qtd 1 a 0,01, e o mesmo valor somado aos Produtos
+    e ao Desconto): só o espelho não basta. Uma por pedido (`idem_key`): o `_confirmar` roda
+    de novo no clique seguinte de um `incerto`. Num SAVEPOINT: se falhar, vai para o log e o
+    brinde, o espelho e o estado ficam; o commit é de quem chamou.
+    """
+    idem = f"atendimento_brinde:{integration_id}:{pedido}"
+    alvo = sku.strip().lower()
+    try:
+        async with session.begin_nested():
+            # Já gravada por aqui, ou o mesmo código já incluído por Pedidos (a tela soma o
+            # valor de cada linha `produto_incluido` aos Produtos e ao Desconto: duas, soma dois).
+            ja = await session.scalar(
+                select(PedidoAlteracao.id)
+                .where(
+                    or_(
+                        PedidoAlteracao.idem_key == idem,
+                        and_(
+                            PedidoAlteracao.numero == str(e.numero),
+                            PedidoAlteracao.tipo == TIPO_PRODUTO_INCLUIDO,
+                            func.lower(func.btrim(PedidoAlteracao.sku_depois)) == alvo,
+                        ),
+                    )
+                )
+                .limit(1)
+            )
+            if ja is not None:
+                return
+            item = next(
+                (
+                    i
+                    for i in _troca._itens_vivos(order)
+                    if str(i.get("codigo") or "").strip().lower() == alvo
+                ),
+                {},
+            )
+            nome = str(item.get("descricao") or "").strip() or None
+            produto = item.get("produto") if isinstance(item.get("produto"), Mapping) else {}
+            dados: dict[str, Any] = {
+                "origem": ORIGEM_NO_PEDIDOS,
+                "pedido_da_loja": pedido,
+                "automatico": user is None,
+                "quantidade": 1,
+                "valor": float(BRINDE_VALOR_NF),
+                "situacao": _troca._id_situacao(order),
+            }
+            if produto.get("id"):
+                dados["produto_id_depois"] = int(produto["id"])
+            session.add(
+                PedidoAlteracao(
+                    numero=str(e.numero),
+                    bling_id=int(e.bling_id) if e.bling_id else None,
+                    quando=_agora(),
+                    usuario_id=_uid(user),
+                    usuario_nome=_nome(user),
+                    tipo=TIPO_PRODUTO_INCLUIDO,
+                    texto=texto_no_pedidos(nome, sku),
+                    sku_depois=sku,
+                    nome_depois=nome,
+                    dados=dados,
+                    idem_key=idem,
+                )
+            )
+            await session.flush()
+    except Exception as exc:  # noqa: BLE001 — a tela Pedidos fica sem a linha; o brinde está lá
+        logger.warning("atendimento_brinde_pedidos_falhou", pedido=e.numero, err=type(exc).__name__)
 
 
 async def _confirmar(
@@ -696,11 +872,12 @@ async def _confirmar(
     tipo: str,
     sku: str,
     e: _Espelho,
-    user: User,
+    user: User | None,
     ja_estava: bool,
     antes: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """O brinde ESTÁ no pedido vivo: o espelho (a planilha da NF lê dele), o pino e o estado.
+    """O brinde ESTÁ no pedido vivo: o espelho (a planilha da NF lê dele), o pino, a linha
+    da tela Pedidos e o estado. `user` None = o automático.
 
     Espelho que falhou = `incerto`, não `adicionado`: a NF seguiria sem a linha do
     brinde. O clique seguinte vê o brinde no GET e refaz só isto, sem PUT. Total ou
@@ -710,13 +887,17 @@ async def _confirmar(
     testado no Bling real: esta é a defesa do 1º clique em pedido de cliente.
     """
     linha = await _linha(session, integration_id, pedido)
-    uid = user.id
+    uid = _uid(user)
+    # Antes do espelho: se ele falhar, o aviso dos valores não se perde (a tentativa
+    # seguinte chega aqui sem o `antes` e só conferiria a soma).
+    aviso = divergencia_de_valores(order, antes)
     try:
         async with session.begin_nested():
             await bling_orders_svc.upsert_order(session, order, client=cliente)
     except Exception as exc:  # noqa: BLE001
         # Só o tipo: a mensagem do SQLAlchemy traz os parâmetros (dados do comprador).
         logger.warning("atendimento_brinde_espelho_falhou", pedido=e.numero, err=type(exc).__name__)
+        erro = aviso or TEXTOS["espelho_atrasado"]
         linha = await _gravar(
             session,
             linha,
@@ -727,12 +908,14 @@ async def _confirmar(
             sku=sku,
             bling_id=e.bling_id,
             por=uid,
-            erro=TEXTOS["espelho_atrasado"],
+            erro=erro,
         )
         await session.commit()
-        return _saida(linha, ok=False, mensagem=TEXTOS["espelho_atrasado"], numero=e.numero)
+        return _saida(linha, ok=False, mensagem=erro, numero=e.numero)
     await _aprovar_na_margem(session, e, user, sku)
-    aviso = divergencia_de_valores(order, antes)
+    await _registrar_no_pedidos(
+        session, e, order, integration_id=integration_id, pedido=pedido, sku=sku, user=user
+    )
     linha = await _gravar(
         session,
         linha,
@@ -753,7 +936,12 @@ async def _confirmar(
             integration_id,
             pedido,
             conversa_id,
-            f"Brinde adicionado ao pedido {e.numero}: {sku} (por {_troca._nome(user)}).",
+            (
+                f"Brinde adicionado ao pedido {e.numero}: {sku} (por {_nome(user)})."
+                if user is not None
+                else f"Brinde adicionado ao pedido {e.numero}: {sku} "
+                "(automático: o pedido da oferta foi pago)."
+            ),
             uid,
         )
         mensagem = (
@@ -767,7 +955,13 @@ async def _confirmar(
     if aviso:
         logger.warning("atendimento_brinde_valores_divergem", pedido=e.numero, sku=sku)
     else:
-        logger.info("atendimento_brinde_adicionado", pedido=e.numero, sku=sku, ja_estava=ja_estava)
+        logger.info(
+            "atendimento_brinde_adicionado",
+            pedido=e.numero,
+            sku=sku,
+            ja_estava=ja_estava,
+            automatico=user is None,
+        )
     # Depois do commit (falha aqui não desfaz nada): as Observações do painel e o
     # retrato da Margem, com a linha nova e o pino. O pino no retrato só na linha do
     # brinde: o refresh pula o pedido que já tem linha decidida.
@@ -788,7 +982,8 @@ async def _confirmar(
             ),
             {
                 "pino": PINO_APROVADO,
-                "por": str(e.aprovado_por or uid),
+                # Sem autor (o automático num pedido sem aprovador) = NULL, nunca o texto "None".
+                "por": str(e.aprovado_por or uid) if (e.aprovado_por or uid) else None,
                 "numero": e.numero,
                 "sku": sku.strip().lower(),
             },
@@ -820,12 +1015,24 @@ async def adicionar(
     session: AsyncSession,
     integration_id: UUID,
     pedido: str,
-    user: User,
+    user: User | None,
     sku: str | None = None,
+    *,
+    antes: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """O botão. `BrindeRecusado` = nada mudou no pedido; `ok=False` = `incerto`."""
+    """O botão, e o automático (`user=None`, de `brinde_auto`): os mesmos passos e travas.
+
+    `BrindeRecusado` = nada mudou no pedido; `ok=False` = `incerto`. O automático ainda
+    segura o lock do robô da prioridade de estoque (`_sem_o_robo_do_estoque`).
+
+    `antes` (só o automático): o `retrato_dos_valores` de antes do PUT de uma tentativa
+    que ficou `incerto`. Vale se o brinde JÁ ESTÁ no pedido; a saída do `incerto` do
+    automático traz o retrato novo em `antes`.
+    """
     pedido = (pedido or "").strip()
     await _lock(session, integration_id, pedido)
+    if user is None:
+        await _sem_o_robo_do_estoque(session)
     oferta = await _oferta(session, integration_id, pedido)
     if oferta is None:
         raise BrindeRecusado("sem_oferta", status=404)
@@ -863,7 +1070,9 @@ async def adicionar(
     order = await _get(cliente, e.bling_id)
     presente = brinde_nos_itens(order, tipo)
     if presente:
-        return await _confirmar(session, cliente, order, sku=presente, ja_estava=True, **contexto)
+        return await _confirmar(
+            session, cliente, order, sku=presente, ja_estava=True, antes=antes, **contexto
+        )
     _conferir_vivo(order)
     if (
         linha is not None
@@ -880,9 +1089,13 @@ async def adicionar(
     order = await _get(cliente, e.bling_id)
     presente = brinde_nos_itens(order, tipo)
     if presente:
-        return await _confirmar(session, cliente, order, sku=presente, ja_estava=True, **contexto)
+        return await _confirmar(
+            session, cliente, order, sku=presente, ja_estava=True, antes=antes, **contexto
+        )
     _conferir_vivo(order)
-    body = corpo_do_put(order, sku=sku_final, produto=produto, nome=_troca._nome(user))
+    body = corpo_do_put(
+        order, sku=sku_final, produto=produto, nome=_nome(user) if user is not None else None
+    )
 
     try:
         await cliente.update_order(int(e.bling_id), body)
@@ -911,11 +1124,12 @@ async def adicionar(
             tipo=tipo,
             sku=sku_final,
             bling_id=e.bling_id,
-            por=user.id,
+            por=_uid(user),
             erro=TEXTOS["espelho_atrasado"],
         )
         await session.commit()
-        return _saida(linha, ok=False, mensagem=TEXTOS["espelho_atrasado"], numero=e.numero)
+        saida = _saida(linha, ok=False, mensagem=TEXTOS["espelho_atrasado"], numero=e.numero)
+        return _com_o_retrato(saida, order, user)
     # Não desfaz (o brinde entrou): `_confirmar` compara os valores e segura a NF.
     return await _confirmar(
         session, cliente, depois, sku=sku_final, ja_estava=False, antes=order, **contexto
@@ -934,7 +1148,7 @@ async def _put_incerto(
     conversa_id: UUID | None,
     tipo: str,
     e: _Espelho,
-    user: User,
+    user: User | None,
 ) -> dict[str, Any]:
     """O PUT falhou sem resposta clara: `incerto`, COMMIT e os GETs decidem. Nunca repete."""
     linha = await _gravar(
@@ -946,14 +1160,15 @@ async def _put_incerto(
         tipo=tipo,
         sku=sku,
         bling_id=e.bling_id,
-        por=user.id,
+        por=_uid(user),
         erro=TEXTOS["incerto"],
     )
     await session.commit()
     logger.warning("atendimento_brinde_put_incerto", pedido=e.numero, sku=sku)
     visto = await _conferir_put(cliente, int(e.bling_id), tipo)
     if visto is None:
-        return _saida(linha, ok=False, mensagem=TEXTOS["incerto"], numero=e.numero)
+        saida = _saida(linha, ok=False, mensagem=TEXTOS["incerto"], numero=e.numero)
+        return _com_o_retrato(saida, antes, user)
     await _lock(session, integration_id, pedido)
     return await _confirmar(
         session,

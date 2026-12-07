@@ -721,6 +721,14 @@ class Settings(BaseSettings):
     #     pedido não pago conta como critério (erro 45109003).
     atendimento_tiktok_nao_pagos_ativa: bool = False
     atendimento_tiktok_criar_conversa: bool = False
+    # O BRINDE AUTOMÁTICO (07/12/2026, o dono: "se a compra foi feita daí já altera no pedidos
+    # aqui do DaVinci e Bling adicionando já o chaveiro … alteração agora é automática pelo
+    # sistema"): o cron `atendimento_brinde_auto` põe o brinde no pedido da oferta assim que
+    # ele chega pago ao espelho do Bling (`services/atendimento/brinde_auto.py`), pelos mesmos
+    # passos e travas do botão. Em 30 dias, 8 de 12 ofertas pagas ficaram sem o brinde porque
+    # ninguém clicou em 12 h. LIGADO de fábrica (é o pedido do dono); `false` volta a depender
+    # só do botão (ATENDIMENTO_BRINDE_AUTO=false).
+    atendimento_brinde_auto: bool = True
 
     # Sugestões de TROCA DE PRODUTO no pedido em "Aguardando Cancelamento" por
     # falta de estoque (item 4, fase 4b, 05/10/2026): o painel do pedido e a
