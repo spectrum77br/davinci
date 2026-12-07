@@ -18,7 +18,8 @@
 //      "Só administrador" (o pedido direto ao servidor: tests/test_users_desabilitar_varios_m574.py);
 //  (f) com teste1 e teste2: a janela lista os 2, diz que vai DESABILITAR (não apagar) e o
 //      Desabilitar já vem ligado (os avisos do Threema não seguram o botão); Cancelar não muda nada;
-//  (g) Desabilitar: "2 desabilitados"; saem da lista; 22 → 20; ficam guardados, desabilitados;
+//  (g) Desabilitar: "2 desabilitados"; saem da lista; 22 → 20; ficam guardados, desabilitados; quem
+//      responde por itens do Imobilizado é recusado com o motivo e segue marcado;
 //  (h) logado como teste4: teste4 e teste3; teste4 recusado com o motivo e segue marcado; teste3
 //      desabilitado;
 //  (i) com o admin de sempre: desabilitar teste4 e teste5 (nenhum de teste fica ativo).
@@ -78,6 +79,8 @@ const { textoAvisoPessoa } = requerer('~/lib/enviosThreema')
 const AVISO = 'Os usuários marcados serão DESABILITADOS, não apagados: deixam de entrar no sistema e o cadastro continua guardado.'
 const PROPRIO = 'Você não pode desabilitar o próprio usuário.'
 const NAO_ENCONTRADO = 'Usuário não encontrado (já saiu da lista?).'
+// A frase do servidor para quem responde por itens ativos do Imobilizado (a trava de hoje).
+const IMOBILIZADO = 'Responde por 2 itens ativos do Imobilizado: transfira antes de desabilitar (na página da pessoa, ao trocar o Status).'
 const SEM_CONFERIR = 'Esta tela não tem a conferência por item.'
 const FALHA = 'Não deu para concluir agora. Tente de novo.'
 const erro = (status, detail) => Object.assign(new Error(String(status)), { statusCode: status, data: { detail } })
@@ -125,6 +128,7 @@ function dubleApi(estado) {
         if (id === estado.logado) { recusados.push({ id, nome: u.name, motivo: PROPRIO }); continue }
         if (!u) { recusados.push({ id, nome: id, motivo: NAO_ENCONTRADO }); continue }
         if (u.disabled_at) { desabilitados.push(id); notas.push({ id, nome: u.name, motivo: 'já estava desabilitado' }); continue }
+        if (u.imobilizado) { recusados.push({ id, nome: u.name, motivo: IMOBILIZADO }); continue }
         u.disabled_at = '2026-12-07T03:00:00Z'
         u.status = 'suspended'
         desabilitados.push(id)
@@ -463,6 +467,20 @@ async function montar({ estado, rel = 'lista', id = null }) {
       assert.ok(u && u.disabled_at && u.status === 'suspended', `${id} guardado, desabilitado`)
     }
     assert.equal(t.calls.filter(([m]) => m === 'DELETE').length, 0, 'nada é apagado')
+
+    // Quem responde por itens do Imobilizado (em uso) é recusado com o motivo e segue marcado.
+    const p03 = estado.banco.find((u) => u.id === 'p03')
+    p03.imobilizado = 2
+    await t.clicar(t.caixaDe('p03'))
+    await t.clicar('[data-acao="excluir-selecionados"]')
+    await t.clicar(t.janela().querySelector('[data-acao="confirmar-selecao"]'))
+    assert.equal(t.texto(t.$('[data-texto="resultado"]')), '0 desabilitados; 1 recusado:')
+    assert.deepEqual(t.$$('[data-lista-recusados] li').map(t.texto), [`Pessoa 3: ${IMOBILIZADO}`])
+    assert.deepEqual(t.marcados(), ['p03'], 'segue marcado')
+    assert.ok(t.linhas().includes('p03') && !p03.disabled_at, 'segue ativo e na lista')
+    assert.equal(t.contador(), '20 usuários · 1 selecionado')
+    await t.clicar('[data-acao="limpar-selecao"]')
+    p03.imobilizado = 0
     t.fechar()
   }
 
