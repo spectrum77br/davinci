@@ -406,11 +406,12 @@ def test_volta_reativa_as_que_sairam_com_o_mesmo_id():
     assert all(not m.linha.ativa for i, m in por_id.items() if i != UUID(int=ID_140["M2"]))
 
 
-def test_volta_no_empate_a_que_ficou_pega_o_primeiro_modelo():
-    """O empate da volta (item 9, a simulação mostra): a linha que ficou tem 2 códigos de cada
-    modelo (P1, P2, P3) e pega o grupo que vem primeiro (o 1º número, o P1), não o dela (P3). A
-    do P2 volta (o mesmo id); a do P1 continua inativa (o P1 está na que ficou) e o P3 ganha
-    linha nova — a simulação lista os dois."""
+def test_volta_no_empate_cada_linha_volta_com_o_seu_modelo():
+    """O empate da volta (item 9): a linha que ficou tem 2 códigos de cada modelo (P1, P2, P3) e
+    era a do P3. Ela fica com o grupo que NÃO tem linha inativa esperando (o P3, o dela); P1 e P2
+    voltam para as linhas deles (o mesmo id). Nenhuma linha nova. Sem isso ela pegaria o 1º grupo
+    (P1), o P3 ganharia linha nova e a do P1 ficaria inativa (visto na simulação de 07/12 em 3
+    kits de mala)."""
     cods = {
         "P1": ["b051.24", "b052.24"],
         "P2": ["b053.24", "b054.24"],
@@ -425,13 +426,25 @@ def test_volta_no_empate_a_que_ficou_pega_o_primeiro_modelo():
     plano = ldc.planejar(ldc.agrupar(codigos, sem_modelo=True), linhas, juntar=True)
     [fica] = plano.com(ldc.REAPROVEITAR)
     assert fica.linha.id == UUID(int=90)  # a mais antiga
-    volta, _ = carga.planejar_volta(plano, codigos, {})
-    por_linha = {m.linha.id.int: m.valor("sku") for m in volta.mudancas if m.linha is not None}
-    assert por_linha[90] == "b051.24,b052.24"
-    assert por_linha[70] == "b053.24,b054.24"
-    assert 80 not in por_linha or not volta.da_chave()[str(UUID(int=80))].valor("is_active")
-    [nova] = volta.com(ldc.CRIAR)
-    assert nova.valor("sku") == "b055.24,b056.24"
+    volta, pend = carga.planejar_volta(plano, codigos, {})
+    assert pend == [] and not volta.com(ldc.CRIAR)
+    assert {m.linha.id.int: m.valor("sku") for m in volta.mudancas} == {
+        90: "b055.24,b056.24",
+        80: "b051.24,b052.24",
+        70: "b053.24,b054.24",
+    }
+    assert all(m.valor("is_active") for m in volta.mudancas)
+
+
+def test_desempate_da_volta_nao_mexe_sem_linha_inativa():
+    """Sem linha inativa (ou fora do acerto, `reativar` falso) o empate continua o de antes: o
+    grupo que vem primeiro."""
+    codigos = [_mala("b051.24", "P1", 148), _mala("b055.24", "P3", 148)]
+    linha = _lm(90, "b051.24,b055.24", "Mala tamanho 24", SET04)
+    for reativar in (False, True):
+        plano = ldc.planejar(ldc.agrupar(codigos), [linha], reativar=reativar)
+        [m] = plano.com(ldc.REAPROVEITAR)
+        assert m.valor("sku") == "b051.24"
 
 
 # ================================================================ o acerto de verdade (banco)

@@ -770,6 +770,9 @@ def planejar(
     por_id = {linha.id: linha for linha in ativas}
     pares: list[tuple] = []
     comuns: dict[tuple[UUID, int], int] = {}
+    # M-584 item 9 (a volta): a linha empatada entre grupos fica com o que NÃO tem linha inativa
+    # esperando por ele (a que saiu volta com o mesmo id, `_reativar`). Só no acerto (`reativar`).
+    dona_inativa = _grupos_com_dona_inativa(resultado, linhas) if reativar else set()
     for gi, g in enumerate(resultado.grupos):
         contagem: Counter = Counter()
         for numero in g.numeros:
@@ -784,7 +787,7 @@ def planejar(
             comuns[(lid, gi)] = n
             # M-584 item 3: no empate, a mais antiga antes do menor id.
             idade = (_antiguidade(linha),) if juntar else ()
-            pares.append((-n, -mesma, *idade, str(lid), gi, lid))
+            pares.append((-n, -mesma, *idade, str(lid), gi in dona_inativa, gi, lid))
     pares.sort()
     linha_do_grupo: dict[int, UUID] = {}
     grupo_da_linha: dict[UUID, int] = {}
@@ -873,6 +876,22 @@ def planejar(
 
 
 # --------------------------------------------------------------- M-584 (o Produto modelo sai)
+
+
+def _grupos_com_dona_inativa(resultado: Resultado, linhas: Sequence[LinhaHoje]) -> set[int]:
+    """Os grupos (índice) com número numa linha INATIVA do mesmo departamento (pelo mesmo corte)."""
+    por_dept: dict[str, list[tuple[str, frozenset[str]]]] = defaultdict(list)
+    for x in linhas:
+        if not x.ativa and x.departamento in DEPARTAMENTOS:
+            por_dept[x.departamento or ""].append((str(x.id), x.codigos))
+    if not por_dept:
+        return set()
+    indices = {d: IndiceLinhas(d, ls) for d, ls in por_dept.items()}
+    return {
+        gi
+        for gi, g in enumerate(resultado.grupos)
+        if g.departamento in indices and any(indices[g.departamento].numeros(n) for n in g.numeros)
+    }
 
 
 def _antiguidade(linha: LinhaHoje) -> tuple:
