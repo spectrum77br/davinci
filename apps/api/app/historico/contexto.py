@@ -45,6 +45,11 @@ class Ator:
     # Registra o evento mesmo sem alteração no banco (ver a senha, enviar
     # preço ao marketplace, mandar mensagem).
     evento_sempre: bool = False
+    # Rota cuja tabela fica fora do gatilho e diz ela mesma o que mudou (`anotar_itens`; M-554,
+    # excluir vários bancos): os nomes do que saiu vão para o evento; `sem_mudanca` = o pedido
+    # não mudou nada (o "só conferir", o lote todo recusado) e não fica evento.
+    itens: str | None = None
+    sem_mudanca: bool = False
     user_id: UUID | None = None
     nome: str | None = None
     via: str = "tela"
@@ -63,6 +68,17 @@ def abrir(ator: Ator):
 
 def fechar(token) -> None:
     _ator.reset(token)
+
+
+def anotar_itens(itens: list[str]) -> None:
+    """Para rota cuja tabela fica fora do gatilho (o Histórico não vê a linha mudar): diz o que
+    o pedido mudou. Com nomes, o evento da ação fica com eles (no lugar do nome pelo endereço,
+    que não acha mais a linha que saiu); sem nenhum, o pedido não mudou nada e não fica evento."""
+    a = ator_atual()
+    if a is None:
+        return
+    a.itens = " · ".join(itens) or None
+    a.sem_mudanca = not itens
 
 
 def deve_marcar(a: Ator | None) -> bool:
