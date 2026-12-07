@@ -18,6 +18,13 @@ parou), o pedido próprio segue mudando de situação (reservado, despachado, ca
 e avisa o DaVinci como antes, mas NÃO mexe no saldo: quem reserva e quem baixa é o motor, uma vez
 só, quando o pedido e a troca chegam ao espelho e ao histórico do DaVinci.
 
+Por isso o motor da reserva não pausa mais sozinho quando uma loja é trocada para o ERP (era a D10
+da M-540, do tempo em que a venda da loja reservava por order.import): com a regra daqui a pausa
+deixava a reserva sem dono, nem o motor nem o pedido (achado em 07/12/2026 pelo teste
+test_cancelamento_da_loja, que troca a loja de verdade; os testes de antes criavam o pedido sem
+trocar loja nenhuma). Pausar o motor À MÃO com loja trocada tem o mesmo efeito enquanto durar a
+pausa: os pedidos nascem marcados e o motor os reserva ao retomar.
+
 O pedido que deixou de mexer uma vez fica marcado (`estoque_pelos_pedidos` no documento) e não
 volta a mexer nem com os motores desligados depois: a reserva que ele soltaria nunca foi dele.
 

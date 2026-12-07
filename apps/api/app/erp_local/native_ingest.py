@@ -542,8 +542,12 @@ def promotion_plan(db, channel, store):
 
 
 def sync_promoted(erp, channel, store):
-    """Cancelled at the store: Bling flags it for a person, and stock stays until they decide."""
-    from app.erp_local.bling_compat import _current_situation, _set_situation
+    """Cancelled at the store: Bling flags it (Verificar Cancelamento) and stock stays until someone
+    decides. With Bling that someone is DaVinci's Robô da Logística (aba Status: Verificar
+    Cancelamento → Cancelado, 44 orders in the 30 days up to 07/12/2026), which reads the situation
+    live; DaVinci's mirror learns of the flag by the notice, so the flag queues one, as every other
+    situation change does (07/12/2026: it queued none)."""
+    from app.erp_local.bling_compat import _current_situation, _set_situation, capture_events
 
     with erp.connection() as db:
         units = _units(db, channel, store)
@@ -558,10 +562,18 @@ def sync_promoted(erp, channel, store):
         if not unit or not any(_is_cancelled(order) for order in unit.values()):
             continue
         with erp.connection() as db:
-            if _current_situation(db, row) == VERIFY_CANCELLATION:
-                continue
             db.execute("BEGIN IMMEDIATE")
-            _set_situation(erp, db, row, VERIFY_CANCELLATION)
+            # Read again inside the write: DaVinci may have cancelled it since the list above.
+            now = db.execute("SELECT status FROM documents WHERE id=?", (row["id"],)).fetchone()
+            if (
+                now is None
+                or now["status"] not in ("draft", "reserved")
+                or _current_situation(db, row) == VERIFY_CANCELLATION
+            ):
+                db.rollback()
+                continue
+            _set_situation(erp, db, row, VERIFY_CANCELLATION, note="Cancelado na loja")
+            capture_events(erp, db, "order.compat_situation", {"id": row["id"]}, None)
             db.commit()
         flagged.append(row["id"])
     return {"flagged": flagged}
