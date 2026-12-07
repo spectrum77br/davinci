@@ -104,6 +104,12 @@ const fonteFicha = ler('../pages/companies/[id].vue')
   // A Empresa do celular (10,5rem) passa a ser a 2ª coluna.
   assert.match(fonte, /\.companies-table :is\(th, td\):nth-child\(2\) \{ width: 10\.5rem;/)
   assert.doesNotMatch(fonte, /:first-child \{ width: 10\.5rem|company-row-action/)
+  // A Empresa continua à esquerda: o padrão da tabela só alinha à esquerda a 1ª coluna (agora a
+  // caixinha), então a 2ª ganha a regra própria, fora da faixa do celular.
+  const estilo = fonte.slice(fonte.indexOf('<style scoped>'))
+  const esquerda = estilo.indexOf('.companies-table > table > :is(thead, tbody) > tr > :is(th, td):nth-child(2):not(:only-child) { text-align: left; }')
+  assert.ok(esquerda > 0, 'a Empresa à esquerda')
+  assert.ok(esquerda < estilo.indexOf('@media (max-width: 1023px)'), 'em qualquer largura')
   // A linha de "nenhuma empresa" ocupa todas as colunas (a caixinha a mais).
   assert.match(tpl, /<td :colspan="MARKETPLACES\.length \+ \(isAdmin \? 13 : 12\)"[^>]*>nenhuma empresa<\/td>/)
   // A peça: a permissão de excluir de hoje, sem detalhe por empresa, a 2ª confirmação na condição.

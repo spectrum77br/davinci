@@ -2695,6 +2695,10 @@ async function toggleMarketplaceEnabled(row: GridRow, mk: Marketplace) {
 .registry-card-data > div { min-width: 0; }
 .registry-card-data dt { color: hsl(var(--muted-foreground)); }
 .registry-card-data dd { margin-top: .25rem; overflow-wrap: anywhere; }
+/* M-569: a Empresa continua à esquerda. O padrão das tabelas (.tabela-padrao, globals.css) põe à
+   esquerda só a 1ª coluna, que agora é a caixinha de seleção; sem isto a razão social (e o
+   título "Empresa") iria para o centro. */
+.companies-table > table > :is(thead, tbody) > tr > :is(th, td):nth-child(2):not(:only-child) { text-align: left; }
 @media (max-width: 1023px) {
   .companies-table > table { min-width: 90rem; }
   /* A Empresa (a 2ª: a 1ª é a caixinha de seleção, M-569). */
