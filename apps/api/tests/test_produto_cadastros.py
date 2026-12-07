@@ -440,16 +440,26 @@ async def test_pergunta_os_kits_ao_erp_e_erp_antigo_sem_a_lista_vira_none():
         assert await svc.uso_no_erp() == com_excluidos
 
 
-async def test_erp_antigo_sem_contar_os_excluidos_vira_none():
+async def test_erp_antigo_sem_contar_os_excluidos_so_trava_a_exclusao():
     """M-551 (06/12/2026): o ERP que ainda não conta os produtos em Excluídos (antes de o contêiner
-    dele ser refeito) vale como sem resposta: a exclusão nunca confere menos do que devia."""
+    dele ser refeito) vale como sem resposta SÓ na exclusão (nunca confere menos do que devia);
+    renomear segue com as contagens de hoje."""
     base_url = get_settings().erp_interno_url.rstrip("/")
+    kits = [{"sku": "dg002.pi+a001.pi", "pricing_id": None, "category": "Celular Kit"}]
     with respx.mock() as mock:
-        mock.get(f"{base_url}/api/erp-local/catalog/usage").mock(
-            return_value=httpx.Response(200, json=USO)
+        rota = mock.get(f"{base_url}/api/erp-local/catalog/usage")
+        rota.mock(return_value=httpx.Response(200, json=USO))
+        for uso in (await svc.uso_no_erp(), await svc.uso_no_erp([".sp"])):
+            assert uso["com_excluidos"] is None
+            assert svc.contagem(uso, para_excluir=True) is None
+            assert svc.contagem(uso, para_excluir=False) is uso
+        # Conta os Excluídos, mas sem a lista dos kits pedida: também sem resposta na exclusão.
+        rota.mock(
+            return_value=httpx.Response(200, json={**USO, "kits": kits, "com_excluidos": USO})
         )
-        assert await svc.uso_no_erp() is None
-        assert await svc.uso_no_erp([".sp"]) is None
+        uso = await svc.uso_no_erp(kits=True)
+        assert svc.contagem(uso, para_excluir=True) is None
+        assert svc.contagem(uso, para_excluir=False)["kits"] == kits
 
 
 @pytest.mark.parametrize(

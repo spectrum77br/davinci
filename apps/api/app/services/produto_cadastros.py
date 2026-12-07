@@ -84,22 +84,28 @@ async def uso_no_erp(tags: list[str] | None = None, kits: bool = False) -> dict 
     if kits and not isinstance(dados.get("kits"), list):
         return None
     todos = dados.get("com_excluidos")
-    if not isinstance(todos, dict) or not isinstance(todos.get("categories"), dict):
-        # M-551: o ERP antigo não conta os produtos em Excluídos = sem resposta.
-        return None
-    if kits and not isinstance(todos.get("kits"), list):
-        return None
+    if (
+        not isinstance(todos, dict)
+        or not isinstance(todos.get("categories"), dict)
+        or (kits and not isinstance(todos.get("kits"), list))
+    ):
+        # M-551: o ERP antigo (antes de o contêiner dele ser refeito) não conta os produtos em
+        # Excluídos: renomear segue com as contagens de hoje; excluir fica sem resposta.
+        dados = {**dados, "com_excluidos": None}
     return dados
 
 
-def contagem(uso: dict, para_excluir: bool) -> dict:
-    """M-551: as contagens que valem — na exclusão (de um ou de vários), as sobre TODOS os
-    produtos ("com_excluidos", que `uso_no_erp` sempre traz); no resto, as de antes."""
-    if para_excluir:
-        todos = uso.get("com_excluidos")
-        if isinstance(todos, dict):
-            return todos
-    return uso
+def contagem(uso: dict, para_excluir: bool) -> dict | None:
+    """M-551: as contagens que valem. Na exclusão (de um ou de vários), as sobre TODOS os
+    produtos ("com_excluidos"); None se o ERP não contou os Excluídos (a exclusão fica sem
+    resposta e nunca confere menos). No resto (renomear), as de antes.
+
+    `uso_no_erp` sempre põe a chave; sem ela é o ERP falso dos testes de antes da M-551, que já
+    conta tudo junto."""
+    if not para_excluir or "com_excluidos" not in uso:
+        return uso
+    todos = uso["com_excluidos"]
+    return todos if isinstance(todos, dict) else None
 
 
 def produtos_na_categoria(uso: dict, nome: str) -> int:

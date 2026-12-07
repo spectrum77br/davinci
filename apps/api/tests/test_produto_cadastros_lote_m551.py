@@ -79,6 +79,7 @@ def erp(monkeypatch):
         "todos": {"categories": {}, "tags": {}},
         "kits_todos": [],
         "fora": False,
+        "antigo": False,  # o ERP de antes da M-551 (não conta os Excluídos)
     }
 
     def _parte(c: dict, tags, kits: list | None) -> dict:
@@ -96,6 +97,8 @@ def erp(monkeypatch):
         if estado["fora"]:
             return None
         hoje = _parte(estado["hoje"], tags, [] if kits else None)
+        if estado["antigo"]:
+            return {**hoje, "com_excluidos": None}  # como uso_no_erp marca o ERP antigo
         todos = _parte(estado["todos"], tags, list(estado["kits_todos"]) if kits else None)
         return {**hoje, "com_excluidos": todos}
 
@@ -214,6 +217,20 @@ async def test_c_categoria_usada_so_por_produto_em_excluidos(
         f"/api/produto-cadastros/{usada.id}", json={"nome": "Categoria Teste M551 B"}
     )
     assert r2.status_code == 200, r2.text
+
+    # O ERP antigo (antes de o contêiner dele ser refeito): só a exclusão fica sem resposta; o
+    # lápis segue.
+    erp["antigo"] = True
+    conf = await _lote(client, cena, "categoria", [usada.id], so_conferir=True)
+    assert _motivos(conf)[str(usada.id)].startswith("Não consegui conferir")
+    r1 = await client.delete(f"/api/produto-cadastros/{usada.id}")
+    assert r1.status_code == 503, r1.text
+    r2 = await client.patch(
+        f"/api/produto-cadastros/{usada.id}", json={"nome": "Categoria Teste M551 C"}
+    )
+    assert r2.status_code == 200, r2.text
+    assert await _existe(db, usada.id)
+    erp["antigo"] = False
 
     # Sem resposta do ERP: a conferência já mostra o motivo de hoje e a exclusão recusa.
     erp["fora"] = True

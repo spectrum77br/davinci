@@ -156,7 +156,10 @@ condições, cor, composição, modelo e Tag de envio (a peça comum da M-550, s
 - O uso da exclusão (de um ou de vários; também o GET /uso) é o de antes MAIS os produtos em
   Excluídos (a base do ERP agora conta os dois, `svc.contagem`; os inativos sempre contaram) e, no
   Modelo, MAIS o Modelo digitado no cadastro com o mesmo nome (`produto_regras.modelo`): nunca
-  menos. Renomear e trocar de tipo (o lápis) seguem com o uso de antes.
+  menos. Renomear e trocar de tipo (o lápis) seguem com o uso de antes. O ERP de antes da M-551
+  (contêiner ainda não refeito) não conta os Excluídos: na exclusão vale como ERP fora, como hoje
+  (categoria e composição recusadas com "Não consegui conferir…"; a tag só sai confirmada, com
+  "Não consegui contar…"); o lápis segue.
 - Tag em uso (produtos terminando com ela) não é recusada: o Excluir da janela vale como a
   confirmação de hoje, SÓ para a tag cuja contagem a janela mostrou e com a MESMA contagem
   (`LoteIn.confirmado(id, detalhe=…)`): contagem que mudou volta recusada e segue marcada. A tag no
@@ -725,16 +728,17 @@ async def produtos_com_composicao_reconhecida(
     if pcomp.normalizar_estrutura(cadastro.estrutura, ()) is None:
         return 0
     uso = await svc.uso_no_erp(kits=True)
-    if uso is None:
+    # M-551: na exclusão, também os kits em Excluídos (o ERP que não os conta = sem resposta).
+    todos = None if uso is None else svc.contagem(uso, para_excluir)
+    if todos is None:
         return None
-    # M-551: na exclusão, também os kits em Excluídos.
     itens = [
         pregras.ItemLista(
             sku=str(k["sku"]),
             linha=str(k["pricing_id"]) if k.get("pricing_id") else None,
             categoria=str(k["category"]) if k.get("category") else None,
         )
-        for k in svc.contagem(uso, para_excluir).get("kits") or []
+        for k in todos.get("kits") or []
         if isinstance(k, dict) and k.get("sku")
     ]
     return len(await pregras.bases_com_composicao_reconhecida(session, itens, cadastro.id))
@@ -915,7 +919,9 @@ async def _uso(
         )
     if tipo.chave == CHAVE_CATEGORIA:
         uso = await svc.uso_no_erp()
-        if uso is None:
+        # M-551: na exclusão, a contagem com os Excluídos (None = o ERP não contou).
+        contagem = None if uso is None else svc.contagem(uso, para_excluir)
+        if contagem is None:
             return UsoOut(
                 regra=CHAVE_CATEGORIA,
                 produtos=None,
@@ -925,7 +931,7 @@ async def _uso(
                     f"categoria “{nome}”. Nada foi mudado; tente de novo em instantes."
                 ),
             )
-        n = svc.produtos_na_categoria(svc.contagem(uso, para_excluir), nome)
+        n = svc.produtos_na_categoria(contagem, nome)
         return UsoOut(
             regra=CHAVE_CATEGORIA,
             produtos=n,
@@ -958,7 +964,8 @@ async def _uso(
                     mensagem=_msg_tag_no_produto(codigos, nome),
                 )
         uso = await svc.uso_no_erp([nome])
-        n = None if uso is None else svc.produtos_com_tag(svc.contagem(uso, para_excluir), nome)
+        contagem = None if uso is None else svc.contagem(uso, para_excluir)
+        n = None if contagem is None else svc.produtos_com_tag(contagem, nome)
         if n is None:
             msg = f"Não consegui contar quantos produtos terminam com “{nome}”."
         elif n:
