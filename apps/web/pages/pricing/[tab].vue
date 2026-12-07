@@ -2456,8 +2456,12 @@ function linhaDaJanelaExcluir(a: Account): string {
   return catalogo ? `${nome}: sai também o Catálogo ML` : nome
 }
 
+// As contas da tela (a busca e os filtros de agora) na ordem das linhas (por plataforma, A–Z): a
+// janela lista as marcadas nessa ordem. São as mesmas do contador de antes (accountsFiltered).
+const contasNaOrdemDaTela = computed(() => accountsGrouped.value.flatMap((g) => g.rows))
+
 const selecaoContas = useSelecaoLote<Account>({
-  itens: accountsFiltered,
+  itens: contasNaOrdemDaTela,
   idDe: (a) => a.id,
   nomeDe: nomeDaContaNaSelecao,
   singular: 'conta',
