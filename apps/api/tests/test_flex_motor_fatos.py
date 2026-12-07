@@ -538,7 +538,7 @@ async def test_desligar_recusado_tenta_de_novo_em_1h(db, mundo, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_ligar_aprovado_tem_vaga_reservada_no_teto(db, mundo, monkeypatch):
+async def test_ligar_aprovado_sai_junto_com_todos_os_desligar(db, mundo, monkeypatch):
     ml = mundo["ml"]
     await flex_motor.rodar_motor()  # observar: MLB1 lido desligado, pede aprovação
     await flex_motor.aprovar(mundo["conta_id"], "MLB1", por=None)
@@ -546,11 +546,11 @@ async def test_ligar_aprovado_tem_vaga_reservada_no_teto(db, mundo, monkeypatch)
     monkeypatch.setattr(mundo["cfg"], "flex_teto_escritas_por_rodada", 2)
     ml.chamadas.clear()
     resumo = await flex_motor.rodar_motor()
-    # Dois desligar na fila (MLB9, MLB77) e o teto é 2: um fica para a
-    # próxima, o LIGAR aprovado sai já.
+    # Dois desligar na fila (MLB9, MLB77) e o teto é 2: desligar não conta no
+    # teto (07/12/2026) — os dois saem, e o LIGAR aprovado também.
     assert ("ligar", "MLB1") in ml.escritas
-    assert len([c for c in ml.escritas if c[0] == "desligar"]) == 1
-    assert resumo["adiados_teto"] == 1
+    assert len([c for c in ml.escritas if c[0] == "desligar"]) == 2
+    assert "adiados_teto" not in resumo
 
 
 @pytest.mark.asyncio

@@ -654,7 +654,7 @@ def test_todo_envio_gerenciado_do_servidor_tem_marca():
     usadas |= set(threema_aviso.CHAVE_ENVIO.values())
     usadas |= {c for r in ouvidoria.ROBOS if (c := chave_ouvidoria(r))}
     gerenciados = {d.chave for d in CATALOGO.values() if d.onde_roda == "servidor" and d.gerenciado}
-    assert len(gerenciados) == 49  # 47 + Tarefas (M-220) + Conferência do TikTok (M-435)
+    assert len(gerenciados) == 50  # 47 + Tarefas, Conferência do TikTok e Flex sem peça
     assert gerenciados - usadas == set()
     # e nenhuma marca usa envio do Mac, externo ou informativo
     assert usadas - gerenciados == set()
@@ -685,6 +685,8 @@ _PELO_CADASTRO = {
     ("worker.py", "logistica_vigia", "K.LOGISTICA_VIGIA_AUTOMACAO"): 1,  # 6
     ("services/logistica_track_sync.py", "avisar_graves", "chave"): 1,  # 5 e 8
     ("services/marketplace_shipment_check.py", "_avisar_threema", "K.LOGISTICA_LOJA_MUDA"): 1,  # 7
+    # 07/12/2026: pedido Flex sem peça no local
+    ("services/flex_venda.py", "_avisar", "K.LOGISTICA_FLEX_SEM_SP"): 1,
     ("services/devolucao_prazo.py", "avisar_prazos", "K.DEVOLUCOES_PRAZO_CONTESTACAO"): 1,  # 9
     ("services/tuta_devolucoes.py", "entregar_resultado", "K.DEVOLUCOES_CODIGOS_TUTA_SERVIDOR"): 1,
     # F1/C8b: movido para Aguardando Cancelamento (18), os avisos com marca de

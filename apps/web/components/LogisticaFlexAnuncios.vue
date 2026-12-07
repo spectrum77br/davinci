@@ -574,7 +574,7 @@ const regras = computed<{ forte: string; resto: string; antes?: string }[]>(() =
   out.push({
     antes: 'Confere sozinho a cada ',
     forte: `${c.intervalo_min} min`,
-    resto: ` (ou no Sincronizar Flex)${c.pode_escrever ? `, até ${c.teto_escritas_por_rodada} anúncios por vez` : ''}.`,
+    resto: ` (ou no Sincronizar Flex)${c.pode_escrever ? `, desligando o que for preciso e ligando até ${c.teto_escritas_por_rodada} anúncios por vez` : ''}.`,
   })
   return out
 })

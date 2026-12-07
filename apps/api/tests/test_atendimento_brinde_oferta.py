@@ -58,13 +58,14 @@ TEXTO_CHAVEIRO = (
     "Oi! Vimos que seu pedido ainda está aguardando pagamento. Finalizando o pagamento, "
     "você ganha 1 chaveiro exclusivo de presente, enviado junto com a sua mala. 🎁"
 )
-# 09/11/2026, o dono: o brinde vai às 20 h (às 3 h, o lembrete sem brinde).
+# 07/12/2026, o dono: a oferta do brinde voltou para as 3 h e é a única mensagem do não
+# pago (de 09/11 a 07/12/2026 ela ia às 20 h, com um lembrete sem brinde às 3 h).
 ATRASO = timedelta(minutes=180)
 
 
 async def _regra(db, integ, codigo, modo="simular", **campos):
-    """As regras destes testes com o atraso de antes (3 h): o mecanismo da oferta não muda
-    com a hora. As 20 h e a madrugada (09/11/2026) têm os testes delas."""
+    """As regras destes testes com as 3 h escritas: o mecanismo da oferta não muda com a
+    hora. A regra de atraso longo (as 20 h de 09/11/2026) e a noite têm os testes delas."""
     if codigo in ("shopee_nao_pago_brinde", "tiktok_nao_pago_brinde"):
         campos.setdefault("atraso_min", 180)
     return await _regra_motor(db, integ, codigo, modo, **campos)
@@ -183,12 +184,15 @@ def test_catalogo_da_oferta():
         cat.GATILHO_NAO_PAGO,
         cat.ALVO_PEDIDO,
         "chat",
-        1200,
+        180,
     )
     assert aut.campanha and aut.duoke_nao_manda and aut.so_simular is None
     assert aut.janela == (time(9, 0), time(21, 0))
-    # A madrugada volta para a véspera (`antes_da_noite`): a Shopee cancela com 24 h.
+    # A madrugada volta para a véspera (`antes_da_noite`): a Shopee cancela com 24 h. Só
+    # pesa na regra de atraso longo; nas 3 h vale o `antes_da_noite_desde` (a mesma noite).
     assert aut.antes_da_noite and aut.validade >= timedelta(hours=12), "cobre a madrugada"
+    assert aut.antes_da_noite_desde == timedelta(hours=1)
+    assert "única mensagem" in aut.descricao and "sozinho" in aut.descricao
     assert aut.condicoes["um_por_comprador_h"] == 168
     assert [p["tipo"] for p in aut.partes] == ["cartao_pedido", "texto"]
     # Todas as lojas Shopee de produção, com os nomes antigos e os novos.
@@ -561,6 +565,8 @@ def test_madrugada_volta_para_a_vespera():
     ],
 )
 def test_o_brinde_de_20_h_nunca_passa_do_cancelamento(hora, minuto, esperado):
+    """A regra com as 20 h escritas (a de 09/11 a 07/12/2026, ou a loja que alguém ajustar
+    para um atraso longo) segue como era: as 3 h de fábrica não mexem nesta conta."""
     sp = ZoneInfo("America/Sao_Paulo")
     aut = cat.CATALOGO[BRINDE]
     regra = SimpleNamespace(atraso_min=1200, janela_inicio=time(9, 0), janela_fim=time(21, 0))
@@ -590,7 +596,58 @@ def test_catalogo_do_lembrete():
         assert "AirTag" not in str(aut.partes) and "brinde" not in str(aut.partes)
         # Não é oferta: a IA segue respondendo e o botão do brinde não aparece.
         assert codigo not in AUTOMACOES_BRINDE and codigo in AUTOMACOES_NAO_PAGO_AVISO
-    assert cat.CATALOGO["tiktok_nao_pago_brinde"].atraso_min == 1200
+    assert cat.CATALOGO["tiktok_nao_pago_brinde"].atraso_min == 180
+
+
+def test_o_lembrete_acabou_e_o_catalogo_avisa():
+    """07/12/2026, o dono: "tiramos a 1ª mensagem". O lembrete fica no catálogo (o histórico
+    e o filtro "Aguardando pagamento" leem dele) e quem abrir a tela lê que está desligado;
+    as regras das lojas vão para `desligado` na migration 0589."""
+    for codigo in ("shopee_nao_pago_lembrete", "tiktok_nao_pago_lembrete"):
+        aut = cat.CATALOGO[codigo]
+        assert "desligada em 07/12/2026" in aut.nome
+        assert "DESLIGADA em 07/12/2026" in aut.descricao and "DUAS mensagens" in aut.descricao
+
+
+@pytest.mark.parametrize(
+    ("hora", "minuto", "esperado"),
+    [
+        # Dentro da janela: 3 h cravadas.
+        (9, 0, (10, 12, 0)),
+        (15, 0, (10, 18, 0)),
+        (17, 59, (10, 20, 59)),
+        # 3 h depois cairia depois das 21h: sai às 20h45 da mesma noite (o pedido tem 1 h).
+        (18, 38, (10, 20, 45)),
+        (19, 45, (10, 20, 45)),
+        # Menos de 1 h de pedido às 20h45: espera as 9h.
+        (19, 50, (11, 9, 0)),
+        (22, 30, (11, 9, 0)),
+        # De madrugada: sai às 9h (nunca na véspera, antes de o pedido existir).
+        (0, 30, (10, 9, 0)),
+        (5, 0, (10, 9, 0)),
+        (5, 59, (10, 9, 0)),
+    ],
+)
+def test_a_oferta_das_3_h_sai_no_mesmo_dia(hora, minuto, esperado):
+    """07/12/2026: a oferta do brinde às 3 h, nas duas plataformas. A do pedido das 16h38 do
+    print do dono sai às 19h38 do mesmo dia (antes: 12h40 do dia seguinte)."""
+    sp = ZoneInfo("America/Sao_Paulo")
+    for codigo in (BRINDE, "tiktok_nao_pago_brinde"):
+        aut = cat.CATALOGO[codigo]
+        regra = SimpleNamespace(
+            atraso_min=aut.atraso_min, janela_inicio=time(9, 0), janela_fim=time(21, 0)
+        )
+        criado = datetime(2026, 11, 10, hora, minuto, tzinfo=sp)
+        devido = automacoes._devido_do_nao_pago(aut, regra, criado)
+        sai = cat.ajustar_janela(devido, time(9), time(21))
+        dia, h, m = esperado
+        assert sai == datetime(2026, 11, dia, h, m, tzinfo=sp), codigo
+        assert criado + timedelta(hours=1) <= sai <= criado + timedelta(hours=14), codigo
+    criado = datetime(2026, 12, 6, 16, 38, tzinfo=sp)
+    regra = SimpleNamespace(atraso_min=180, janela_inicio=time(9, 0), janela_fim=time(21, 0))
+    assert automacoes._devido_do_nao_pago(cat.CATALOGO[BRINDE], regra, criado) == datetime(
+        2026, 12, 6, 19, 38, tzinfo=sp
+    )
 
 
 @pytest.mark.parametrize(
@@ -658,11 +715,28 @@ def test_o_nao_pago_das_20h59_ainda_sai_na_rodada_das_21h():
     assert abre == datetime(2026, 11, 11, 9, 0, tzinfo=sp)
 
 
-async def test_o_brinde_de_20_h_nasce_com_a_vespera(db, sem_plataforma):  # noqa: F811
+async def test_a_oferta_nasce_com_as_3_h_da_regra(db, sem_plataforma):  # noqa: F811
+    """A regra criada sem atraso escrito nasce com o do catálogo (3 h desde 07/12/2026), e a
+    linha da fila sai com a hora que `_devido_do_nao_pago` dá para ela."""
     dono = await _dono(db)
     integ, _ = await _loja(db, dono, "barbosa")
     regra = await _regra_motor(db, integ, BRINDE)
-    assert regra.atraso_min == 1200
+    assert regra.atraso_min == 180
+    criado = T - timedelta(minutes=70)
+    await _nao_pago(db, integ, "ACEL", criado=criado)
+    await _rodada()
+    [x] = await _linhas(db, automacao=BRINDE)
+    assert x.estado == "agendado"
+    assert x.devido_em == automacoes._devido_do_nao_pago(cat.CATALOGO[BRINDE], regra, criado)
+    sai = cat.ajustar_janela(x.devido_em, time(9), time(21))
+    assert criado + timedelta(hours=1) <= sai <= criado + timedelta(hours=14)
+
+
+async def test_a_regra_de_20_h_ainda_nasce_com_a_vespera(db, sem_plataforma):  # noqa: F811
+    """A loja com as 20 h escritas na regra (o atraso é da regra, não do catálogo)."""
+    dono = await _dono(db)
+    integ, _ = await _loja(db, dono, "barbosa")
+    regra = await _regra_motor(db, integ, BRINDE, atraso_min=1200)
     criado = T - timedelta(minutes=70)
     await _nao_pago(db, integ, "ACEL", criado=criado)
     await _rodada()
@@ -862,7 +936,7 @@ async def test_lista_e_botao_de_simular_em_todas(db, client, pessoa):  # noqa: F
     assert set(aut["placeholders"]) == {"comprador", "brinde_oferta"}
     for loja in aut["lojas"]:
         assert loja["regra"]["modo"] == "simular"
-        assert loja["regra"]["atraso_min"] == 1200
+        assert loja["regra"]["atraso_min"] == 180
         # Sem critério de troca: nada a comparar com o Duoke.
         assert loja["pode_trocar"] is True and loja["por_que_nao_trocar"] == []
 

@@ -135,7 +135,10 @@ TIPO_POS = "pos"
 TIPO_NAO_PAGO = "nao_pago"
 # O brinde do pedido não pago (05/11/2026): nunca casa com modelo do Duoke (`automacao_do_modelo`).
 TIPO_NAO_PAGO_BRINDE = "nao_pago_brinde"
-# O lembrete do não pago (o dono, 09/11/2026): 3 h depois, sem brinde; o brinde vai às 20 h.
+# O lembrete do não pago (o dono, 09/11/2026): 3 h depois, sem brinde; o brinde ia às 20 h.
+# 07/12/2026, o dono: o lembrete acabou e a oferta do brinde voltou a ser a ÚNICA mensagem, às
+# 3 h. As duas automações de lembrete ficam no catálogo (o registro antigo, o filtro), desligadas
+# pela migration 0589.
 TIPO_NAO_PAGO_LEMBRETE = "nao_pago_lembrete"
 # A Shopee e o TikTok cancelam o não pago com 24 h exatas (453 de 453 e 155 de 155
 # medidos): a mensagem depois disso não acha mais o pedido. 1 h de folga.
@@ -421,12 +424,13 @@ TEXTO_NAO_PAGO = (
     "É só aplicar o cupom no checkout e garantir seu desconto! 🛒✨\n\n"
     "E fico a disposição para tirar qualquer duvida sobre o produto!"
 )
-# O brinde do pedido não pago (o dono, 05/11/2026): 3 h depois da criação, sem
-# cupom. A lacuna é o que muda entre celular e mala (`BRINDE_OFERTA`).
+# O lembrete do não pago (09/11/2026; desligado em 07/12/2026: a oferta do brinde é a única).
 TEXTO_NAO_PAGO_LEMBRETE = (
     "Oi! Vimos que tem um pedido seu aguardando pagamento. Aconteceu algum problema ou "
     "ficou alguma dúvida? Se quiser, a gente te ajuda a finalizar 😊"
 )
+# O brinde do pedido não pago (o dono, 05/11/2026): 3 h depois da criação, sem
+# cupom. A lacuna é o que muda entre celular e mala (`BRINDE_OFERTA`).
 TEXTO_NAO_PAGO_BRINDE = (
     "Oi! Vimos que seu pedido ainda está aguardando pagamento. Finalizando o pagamento, "
     "você ganha {brinde_oferta} 🎁"
@@ -731,11 +735,15 @@ class Automacao:
     # chaves gerais e a regra em `enviar` continuam obrigatórias.
     duoke_nao_manda: bool = False
     # O que cairia fora da janela VOLTA para o fim da janela anterior em vez de esperar a
-    # abertura (`devido_antes_da_noite`): o brinde do não pago às 20 h (09/11/2026).
+    # abertura (`devido_antes_da_noite`) quando a abertura passaria do cancelamento da
+    # plataforma: o brinde do não pago com atraso longo (às 20 h, de 09/11 a 07/12/2026).
     antes_da_noite: bool = False
     # O que cairia DEPOIS de fechar sai antes de fechar (`devido_antes_da_noite`) se ainda
-    # ficar este tanto depois do evento; senão espera a abertura. O lembrete do não pago
-    # (10/11/2026, o dono): o pedido das 18h38 levava o lembrete às 9h e o brinde às 14h38.
+    # ficar este tanto depois do evento e se isso for mais perto do combinado do que a
+    # abertura; senão espera a abertura. O lembrete do não pago (10/11/2026, o dono): o pedido
+    # das 18h38 levava o lembrete às 9h e o brinde às 14h38. Desde 07/12/2026 vale para a
+    # oferta do brinde, que voltou para as 3 h. As duas bandeiras convivem
+    # (`automacoes._devido_do_nao_pago`).
     antes_da_noite_desde: timedelta | None = None
     # Do pedido, mas comparada com o Duoke NA CONVERSA (o TikTok: o aviso de
     # pedido da TikTok não traz o nº, e a conversa é a do comprador).
@@ -1053,21 +1061,27 @@ def _montar() -> dict[str, Automacao]:
             alvo=ALVO_PEDIDO,
             familia=FAMILIA_PEDIDO,
             descricao=(
-                "Pedido criado e ainda não pago → 20 h depois da criação, das 9h às 21h (de "
-                "madrugada, espera as 9h; se passar de 23 h de pedido, sai às 20h45 da véspera: a "
-                "Shopee cancela com 24 h), uma vez "
+                "Pedido criado e ainda não pago → 3 h depois da criação, das 9h às 21h (o que "
+                "passaria das 21h sai às 20h45, se o pedido tiver 1 h; senão, às 9h), uma vez "
                 "por pedido e uma por comprador em 7 dias: 1 AirTag para celular, 1 chaveiro para "
-                "mala. Em Enviar, confere na Shopee, na hora, que o pedido segue não pago. O Duoke "
-                "não manda esta mensagem. Depois dela, a IA não responde sozinha por 7 dias."
+                "mala. É a única mensagem do não pago (o lembrete acabou em 07/12/2026). Em "
+                "Enviar, confere na Shopee, na hora, que o pedido segue não pago. Se o comprador "
+                "pagar esse pedido, o sistema põe o brinde nele sozinho (Bling e Pedidos). O Duoke "
+                "não manda esta mensagem. Depois dela, a resposta da IA que fala do brinde fica "
+                "para pessoa por 7 dias."
             ),
             partes=(dict(PARTE_CARTAO), _texto(TEXTO_NAO_PAGO_BRINDE)),
-            # 09/11/2026, o dono: 3 h vai o lembrete (`shopee_nao_pago_lembrete`), o brinde
-            # depois. Às 24 h a Shopee já cancelou (453 de 453 medidos): 20 h.
-            atraso_min=1200,
-            # A espera da madrugada: até 9h se vier antes das 23 h de pedido (`antes_da_noite`
-            # volta para a véspera o que passaria). A conferência ao vivo segura o cancelado.
+            # 07/12/2026, o dono: "voltamos só com 1 depois de 3 h do carrinho parado" — o
+            # lembrete acabou e a oferta voltou para as 3 h (de 09/11 a 07/12 foi às 20 h, e
+            # sobravam ~4 h para pagar antes de a Shopee cancelar, com 24 h).
+            atraso_min=180,
+            # A noite, como o lembrete tinha (10/11/2026): o que passaria das 21h sai às 20h45
+            # com 1 h de pedido (`antes_da_noite_desde`); o resto espera as 9h. `antes_da_noite`
+            # só age na regra com atraso longo (a que esperaria a manhã passando das 23 h de
+            # pedido volta para a véspera). A conferência ao vivo segura o cancelado.
             validade=_h(14),
             antes_da_noite=True,
+            antes_da_noite_desde=_h(1),
             lojas_duoke=SHOPEE_BRINDE,
             janela=(time(9, 0), time(21, 0)),
             # Em TODAS as lojas (o dono), a IA no automático também: em produção, 420
@@ -1083,17 +1097,17 @@ def _montar() -> dict[str, Automacao]:
             codigo="shopee_nao_pago_lembrete",
             plataforma="shopee",
             canal=CANAL_CHAT,
-            nome="Pedido não pago, lembrete (sem brinde)",
+            nome="Pedido não pago, lembrete (sem brinde) — desligada em 07/12/2026",
             tipo=TIPO_NAO_PAGO_LEMBRETE,
             gatilho=GATILHO_NAO_PAGO,
             alvo=ALVO_PEDIDO,
             familia=FAMILIA_PEDIDO,
             descricao=(
-                "Pedido criado e ainda não pago → 3 h depois da criação, das 9h às 21h (o que "
-                "passaria das 21h sai às 20h45, se o pedido tiver 1 h; senão, às 9h), uma vez "
-                "por pedido e uma por comprador em 7 dias: pergunta se aconteceu algum problema, "
-                "sem brinde (o brinde vai às 20 h). Em Enviar, confere na Shopee, na hora, que o "
-                "pedido segue não pago. O Duoke não manda esta mensagem."
+                "DESLIGADA em 07/12/2026 (o dono): a oferta do brinde voltou a ser a única "
+                "mensagem do não pago, às 3 h. Ligar esta de novo manda DUAS mensagens na mesma "
+                "hora. O que ela fazia: 3 h depois da criação, das 9h às 21h, uma vez por pedido "
+                "e uma por comprador em 7 dias, perguntava se aconteceu algum problema, sem "
+                "brinde. O Duoke não manda esta mensagem."
             ),
             partes=(dict(PARTE_CARTAO), _texto(TEXTO_NAO_PAGO_LEMBRETE)),
             atraso_min=180,
@@ -1294,22 +1308,24 @@ def _montar() -> dict[str, Automacao]:
             alvo=ALVO_PEDIDO,
             familia=FAMILIA_PEDIDO,
             descricao=(
-                "Pedido criado e ainda não pago → 20 h depois da criação, das 9h às 21h (de "
-                "madrugada, espera as 9h; se passar de 23 h de pedido, sai às 20h45 da véspera: o "
-                "TikTok cancela com 24 h), uma vez "
+                "Pedido criado e ainda não pago → 3 h depois da criação, das 9h às 21h (o que "
+                "passaria das 21h sai às 20h45, se o pedido tiver 1 h; senão, às 9h), uma vez "
                 "por pedido e uma por comprador em 7 dias: 1 AirTag para celular, 1 chaveiro para "
-                "mala. Só para quem já tem conversa com a loja. Em Enviar, confere no TikTok, na "
-                "hora, que o pedido segue não pago. O Duoke não manda esta mensagem. Depois dela, "
-                "a IA não responde sozinha por 7 dias."
+                "mala. É a única mensagem do não pago (o lembrete acabou em 07/12/2026). Só para "
+                "quem já tem conversa com a loja. Em Enviar, confere no TikTok, na hora, que o "
+                "pedido segue não pago. Se o comprador pagar esse pedido, o sistema põe o brinde "
+                "nele sozinho (Bling e Pedidos). O Duoke não manda esta mensagem. Depois dela, a "
+                "resposta da IA que fala do brinde fica para pessoa por 7 dias."
             ),
             partes=(_texto(TEXTO_NAO_PAGO_BRINDE),),
-            # 09/11/2026, o dono: 3 h o lembrete, o brinde às 20 h. O TikTok cancela às 24 h
-            # da criação (155 de 155 medidos).
-            atraso_min=1200,
-            # A espera da madrugada: até 9h se vier antes das 23 h de pedido (`antes_da_noite`
-            # volta para a véspera o que passaria). A conferência ao vivo segura o cancelado.
+            # 07/12/2026, o dono: a oferta voltou para as 3 h e é a única mensagem (como na
+            # Shopee). O TikTok cancela às 24 h da criação (155 de 155 medidos).
+            atraso_min=180,
+            # A noite como na Shopee: 20h45 com 1 h de pedido, senão as 9h; `antes_da_noite`
+            # só age na regra com atraso longo.
             validade=_h(14),
             antes_da_noite=True,
+            antes_da_noite_desde=_h(1),
             lojas_duoke=TIKTOK_BRINDE,
             janela=(time(9, 0), time(21, 0)),
             condicoes={"um_por_comprador_h": 168, "com_ia_no_automatico": True},
@@ -1320,18 +1336,17 @@ def _montar() -> dict[str, Automacao]:
             codigo="tiktok_nao_pago_lembrete",
             plataforma="tiktok",
             canal=CANAL_CHAT,
-            nome="Pedido não pago, lembrete (sem brinde)",
+            nome="Pedido não pago, lembrete (sem brinde) — desligada em 07/12/2026",
             tipo=TIPO_NAO_PAGO_LEMBRETE,
             gatilho=GATILHO_NAO_PAGO,
             alvo=ALVO_PEDIDO,
             familia=FAMILIA_PEDIDO,
             descricao=(
-                "Pedido criado e ainda não pago → 3 h depois da criação, das 9h às 21h (o que "
-                "passaria das 21h sai às 20h45, se o pedido tiver 1 h; senão, às 9h), uma vez "
-                "por pedido e uma por comprador em 7 dias: pergunta se aconteceu algum problema, "
-                "sem brinde (o brinde vai às 20 h). Só para quem já tem conversa com a loja. Em "
-                "Enviar, confere no TikTok, na hora, que o pedido segue não pago. O Duoke não "
-                "manda esta mensagem."
+                "DESLIGADA em 07/12/2026 (o dono): a oferta do brinde voltou a ser a única "
+                "mensagem do não pago, às 3 h. Ligar esta de novo manda DUAS mensagens na mesma "
+                "hora. O que ela fazia: 3 h depois da criação, das 9h às 21h, uma vez por pedido "
+                "e uma por comprador em 7 dias, perguntava se aconteceu algum problema, sem "
+                "brinde, só para quem já tem conversa com a loja. O Duoke não manda esta mensagem."
             ),
             partes=(_texto(TEXTO_NAO_PAGO_LEMBRETE),),
             atraso_min=180,

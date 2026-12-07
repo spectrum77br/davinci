@@ -1531,7 +1531,9 @@ def test_desfazer_no_meio_da_rodada_nao_e_religado_pelo_fim_dela(erp, cena):
     assert m["estado"] == "desligada" and m["cursor"] == 0 and reservado(erp, "a1") == 0
 
 
-def test_loja_trocada_para_o_erp_pausa_o_motor(erp, cena):
+def test_loja_trocada_para_o_erp_nao_pausa_mais_o_motor(erp, cena):
+    """Era a D10 (pausar: a venda da loja reservava sozinha). Desde pedido_estoque.py o pedido
+    próprio não reserva com o motor ligado; pausado, ninguém reservava (07/12/2026)."""
     with erp.connection() as db:
         colunas = [r[1] for r in db.execute("PRAGMA table_info(ingest_accounts)")]
         valores = {"channel": "ml", "store": "c", "enabled": 1, "authority": "own", "failures": 0}
@@ -1543,8 +1545,8 @@ def test_loja_trocada_para_o_erp_pausa_o_motor(erp, cena):
     dv = cena
     dv.pedido(1073, "6")
     r = rodar(erp, dv)
-    assert r["estado"] == "pausada" and "loja trocada" in r["pausada"]
-    assert meta(erp)["estado"] == "pausada" and reservado(erp, "a1") == 0
+    assert r["estado"] == "ligada" and "pausada" not in r
+    assert meta(erp)["estado"] == "ligada" and reservado(erp, "a1") == 1
 
 
 def test_comando_de_reserva_nunca_pela_porta_http(tmp_path):

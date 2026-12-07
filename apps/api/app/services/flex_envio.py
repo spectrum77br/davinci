@@ -198,6 +198,34 @@ def campos_envio(
     return {"envio_tipo": tipo_envio(plataforma, dados), "envio_flex": flex}
 
 
+def anuncios_do_pedido(plataforma: Any, pedido: Mapping[str, Any] | None) -> tuple[str, ...]:
+    """Os ids dos anúncios que venderam o pedido, como a plataforma diz (revisão
+    de 07/12/2026 — o pedido Flex sem peça no local desliga o Flex deles):
+
+      • ML: o PEDIDO (`GET /orders/{id}`, o que o shipment check já lê):
+        `order_items[].item.id`;
+      • Shopee: o pedido do `get_order_detail` do shipment check, já resumido em
+        `itens` (services/marketplaces/shopee `get_order_status_map`).
+
+    Sem repetir, na ordem do pedido; vazio quando não vieram."""
+    if not isinstance(pedido, Mapping):
+        return ()
+    plat = plataforma_flex(plataforma)
+    brutos: list[Any] = []
+    if plat == PLATAFORMA_ML:
+        for item in pedido.get("order_items") or ():
+            if isinstance(item, Mapping) and isinstance(item.get("item"), Mapping):
+                brutos.append(item["item"].get("id"))
+    elif plat == PLATAFORMA_SHOPEE:
+        brutos = list(pedido.get("itens") or ())
+    out: list[str] = []
+    for bruto in brutos:
+        ext = str(bruto or "").strip()
+        if ext and ext not in out:
+            out.append(ext)
+    return tuple(out)
+
+
 def aplicar_na_linha(row: Logistica, campos: Mapping[str, Any]) -> None:
     """Grava o tipo de envio na linha da Logística (só quando foi lido)."""
     if not campos or campos.get("envio_flex") is None:
@@ -221,6 +249,8 @@ class EnvioLido:
     envio_tipo: str | None
     envio_flex: bool
     prazo: datetime | None = None
+    # Os anúncios que venderam o pedido (`anuncios_do_pedido`); vazio = não lidos.
+    anuncios: tuple[str, ...] = ()
 
 
 # Pedido que já saiu do estoque (em andamento/atendido) ou acabou (cancelado/
@@ -352,6 +382,7 @@ async def registrar_pedidos_flex(session: AsyncSession, lidos: Iterable[EnvioLid
             "prazo": e.prazo,
             "no_sp": no_sp.get(e.bling_id, False),
             "lote": lotes[e.bling_id],
+            "anuncios": list(e.anuncios) or None,
         }
         for e in flex.values()
     ]
@@ -371,6 +402,7 @@ async def registrar_pedidos_flex(session: AsyncSession, lidos: Iterable[EnvioLid
         "envio_tipo": func.coalesce(novo.envio_tipo, FlexPedido.envio_tipo),
         "prazo": func.coalesce(novo.prazo, FlexPedido.prazo),
         "no_sp": novo.no_sp,
+        "anuncios": func.coalesce(novo.anuncios, FlexPedido.anuncios),
     }
     if pela_conta:
         mudar["tag_da_conta"] = func.coalesce(novo.tag_da_conta, FlexPedido.tag_da_conta)

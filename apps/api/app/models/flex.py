@@ -136,6 +136,11 @@ class FlexPedido(Base):
     # M-373 (0560): o lote é a tag da conta? Vazio = o do local de saída; falso = a conta não sai da
     # cidade da tag dela (services/flex_pedido_tag). `deferred`: o resto não lê a coluna.
     tag_da_conta: Mapped[bool | None] = mapped_column(Boolean, nullable=True, deferred=True)
+    # 0588 (07/12/2026): os anúncios que VENDERAM este pedido, como a plataforma diz (ML
+    # `order_items[].item.id`; Shopee `item_list[].item_id`), lidos pelo shipment check na mesma
+    # chamada. O pedido Flex sem peça no local desliga o Flex deles (services/flex_venda) — mesmo o
+    # anúncio sem vínculo vivo no DaVinci. Vazio = não lido (o pedido de antes da 0588).
+    anuncios: Mapped[list[str] | None] = mapped_column(ARRAY(Text), nullable=True, deferred=True)
     # Aviso para a operação: o .sp não cobre o pedido Flex e o robô de
     # prioridade NÃO o trocou de lote (services/prioridade_estoque). Volta a
     # NULL quando o pedido vai para o .sp.

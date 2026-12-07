@@ -14,7 +14,12 @@ from unicodedata import combining, normalize
 
 from app.erp_local.core import ERPError, dumps
 
-OPEN_SITUATIONS = {6, 15, 21}
+# Aguardando Cancelamento (83955: the margin hold, which DaVinci approves through Atendido → Em
+# aberto or cancels) and Verificar Cancelamento (83962: cancelled at the store, which DaVinci's Robô
+# da Logística takes to Cancelado) are still to be decided. Left in Bling, the decision made after
+# the switch would find no order here (07/12/2026, Marco: "Sim, incluir").
+WAITING_SITUATIONS = {83955, 83962}
+OPEN_SITUATIONS = {6, 15, 21} | WAITING_SITUATIONS
 CITIES = json.loads(Path(__file__).with_name("nfe_cities.json").read_text("utf-8"))["cities"]
 
 
@@ -32,12 +37,19 @@ def city_code(city, state):
 
 
 def _stores(db):
-    result = {}
-    for row in db.execute("SELECT channel,store,data FROM store_policies"):
-        profile = json.loads(row["data"]).get("source_profile") or {}
-        if profile.get("bling_store_id"):
-            result[str(profile["bling_store_id"])] = (row["channel"], row["store"])
-    return result
+    """Bling's store code → the account here (bling_compat.store_code). When a store is read twice,
+    by its own account and through the copy of Bling, the own account takes the order: it is the
+    one that goes on after the switch."""
+    from app.erp_local.bling_compat import store_code
+
+    result, copies = {}, {}
+    for row in db.execute("SELECT channel,store,data FROM store_policies ORDER BY channel,store"):
+        code = store_code(db, row["channel"], row["store"])
+        if not code:
+            continue
+        own = not json.loads(row["data"]).get("copied_from_bling")
+        (result if own else copies).setdefault(str(code), (row["channel"], row["store"]))
+    return {**copies, **result}
 
 
 def _contact(erp, raw, delivery):
@@ -79,8 +91,15 @@ def _contact(erp, raw, delivery):
 
 
 def import_open_orders(erp, raws, *, depot):
-    """`raws` are full Bling orders. Closed ones stay history: DaVinci already mirrors them."""
-    report = {"imported": 0, "closed": 0, "already": 0, "blocked": []}
+    """`raws` are full Bling orders. Closed ones stay history: DaVinci already mirrors them.
+
+    An order waiting on a cancellation decision comes with its situation and is counted in
+    `waiting`. With the engines "pelos pedidos" on (pedido_estoque) no copied order touches the
+    balance: the engine already holds, or has released, its pieces. With them off every copied
+    order reserves here, as an own order does in those two situations, while Bling releases the
+    pieces of 83955: compare_balances lists that difference.
+    """
+    report = {"imported": 0, "waiting": 0, "closed": 0, "already": 0, "blocked": []}
     with erp.connection() as db:
         stores = _stores(db)
     for raw in raws:
@@ -144,18 +163,31 @@ def import_open_orders(erp, raws, *, depot):
             report["blocked"].append({"id": identifier, "code": error.code})
             continue
         with erp.connection() as db:
+            # DaVinci already holds this order: importing it is not news to announce. The notice
+            # was queued under the number the order had here before taking Bling's id. Only that
+            # one leaves: the balance notices of the same command are news (the last row of the
+            # queue, which used to be removed, is one of them when the order reserves).
+            born = db.execute(
+                "SELECT numeric_id FROM compat_ids WHERE kind='order' AND local_id=?",
+                (created["id"],),
+            ).fetchone()
+            if born:
+                db.execute(
+                    "DELETE FROM compat_outbox WHERE event='pedido.alteracao' AND delivered_at "
+                    "IS NULL AND json_extract(body,'$.dados.id')=?",
+                    (born[0],),
+                )
             db.execute(
                 "INSERT INTO compat_ids VALUES ('order',?,?) ON CONFLICT(kind,local_id) "
                 "DO UPDATE SET numeric_id=excluded.numeric_id",
                 (created["id"], identifier),
             )
-            # DaVinci already holds this order: importing it is not news to announce.
-            db.execute("DELETE FROM compat_outbox WHERE id=(SELECT max(id) FROM compat_outbox)")
             db.execute(
                 "INSERT OR REPLACE INTO compat_order_situations VALUES (?,?,?,?)",
                 (created["id"], situation, f"cutover-v1:order:{identifier}", erp.now()),
             )
         report["imported"] += 1
+        report["waiting"] += situation in WAITING_SITUATIONS
     return report
 
 
@@ -168,15 +200,72 @@ def _by_origin(db):
     return result
 
 
-def apply_opening_balances(erp, balances, *, depot):
-    """Set the physical stock Bling reports. Kits and services never hold their own balance."""
-    report = {"adjusted": 0, "same": 0, "unknown": 0, "skipped_kits": 0, "refused": []}
+def compare_physical(erp, balances, *, depot):
+    """Physical here against the physical Bling reports. Writes nothing.
+
+    Since 03/12/2026 the stock here is its own (estoque_proprio): what is launched on the Estoque
+    screen stays here, and since 07/12/2026 the sales take their units here by the engines "pelos
+    pedidos". Bling's number is no longer the truth to copy, only the other side of a check: each
+    difference is decided by a person and settled with a launch here that says why.
+    `only_here` are the codes holding stock here that Bling's list does not have.
+    """
+    differences, seen, unknown = [], set(), 0
+    with erp.connection() as db:
+        origin = _by_origin(db)
+        for row in balances:
+            sku = origin.get(str(row["produto"]["id"]))
+            if not sku:
+                unknown += 1
+                continue
+            seen.add(sku)
+            if erp.product(db, sku)["kind"] != "simple":
+                continue
+            physical, _ = erp.balance(db, sku, depot)
+            target = Decimal(str(row.get("saldoFisicoTotal") or 0))
+            if physical != target:
+                differences.append({"sku": sku, "here": str(physical), "bling": str(target)})
+        holding = db.execute(
+            "SELECT sku,physical,reserved FROM balances WHERE depot=? ORDER BY sku", (depot,)
+        ).fetchall()
+    only_here = [
+        r["sku"]
+        for r in holding
+        if r["sku"] not in seen and (Decimal(r["physical"]) or Decimal(r["reserved"]))
+    ]
+    return {
+        "checked": len(balances),
+        "differences": differences,
+        "unknown": unknown,
+        "only_here": only_here,
+    }
+
+
+def apply_opening_balances(erp, balances, *, depot, only=None):
+    """Set the physical stock Bling reports. Kits and services never hold their own balance.
+
+    `only` limits the writing to the codes given. With the stock already its own
+    (estoque_proprio.cut) it is required: copying Bling's whole list would undo every launch made
+    here since then. Run compare_physical first and pass the codes a person decided Bling has right.
+    """
+    from app.erp_local import estoque_proprio
+
+    if only is None and estoque_proprio.cut():
+        raise ERPError(
+            "cutover_own_stock",
+            "O Estoque já é próprio: confira com compare_physical e informe os códigos a acertar.",
+            409,
+        )
+    wanted = None if only is None else {str(code) for code in only}
+    report = {"adjusted": 0, "same": 0, "unknown": 0, "skipped_kits": 0, "left": 0, "refused": []}
     with erp.connection() as db:
         origin = _by_origin(db)
     for row in balances:
         sku = origin.get(str(row["produto"]["id"]))
         if not sku:
             report["unknown"] += 1
+            continue
+        if wanted is not None and sku not in wanted:
+            report["left"] += 1
             continue
         target = Decimal(str(row.get("saldoFisicoTotal") or 0))
         with erp.connection() as db:

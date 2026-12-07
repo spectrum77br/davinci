@@ -9,6 +9,7 @@ import json
 from collections import defaultdict
 from decimal import ROUND_FLOOR, Decimal
 
+from app.erp_local import pedido_estoque
 from app.erp_local.core import ERPError, dumps, text
 from app.erp_local.stock_families import key as family_key
 
@@ -178,8 +179,10 @@ def apply(erp, db, operation_key, payload):
                 order["requirements"].get(sku, "0")
             )
             if delta:
-                erp.move(
+                pedido_estoque.mover(
+                    erp,
                     db,
+                    order,
                     operation_key,
                     sku,
                     order["depot"],

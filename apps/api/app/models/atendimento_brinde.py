@@ -7,6 +7,9 @@ Comunicador põe o brinde no pedido. Quem tem o brinde prometido é a linha
 esta tabela SÓ NASCE quando alguém age ou quando o prazo vence, uma linha por
 loja e pedido.
 
+Desde 07/12/2026 quem põe é o sistema, quando o pedido da oferta chega pago
+(`services/atendimento/brinde_auto.py`); o botão fica para o que ele não conseguir.
+
 `estado`: adicionado (está no pedido do Bling) | dispensado (a pessoa escolheu
 não pôr) | expirado (12 h sem ninguém agir: a NF seguiu sem ele) | incerto (o
 Bling não respondeu ao PUT: a próxima ação começa pelo GET, nunca repete o PUT
@@ -61,7 +64,7 @@ class AtendimentoBrinde(Base, TimestampMixin):
     sku: Mapped[str | None] = mapped_column(String(64), nullable=True)
     estado: Mapped[str] = mapped_column(String(16), nullable=False)
     bling_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
-    # Quem agiu; NULL = o prazo venceu sozinho.
+    # Quem agiu; NULL = o sistema (o brinde automático, desde 07/12/2026) ou o prazo vencido.
     por: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )

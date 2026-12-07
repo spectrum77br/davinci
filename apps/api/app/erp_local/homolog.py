@@ -182,12 +182,7 @@ def _imported(db):
 
 
 def _depot(db, channel, store):
-    row = db.execute(
-        "SELECT depot,count(*) n FROM stock_routes WHERE channel=? AND store=? "
-        "AND depot IS NOT NULL GROUP BY depot ORDER BY n DESC LIMIT 1",
-        (channel, store),
-    ).fetchone()
-    return row[0] if row else "geral"
+    return native_ingest.sale_depot(db, channel, store)
 
 
 def auto_import(erp, started_at):

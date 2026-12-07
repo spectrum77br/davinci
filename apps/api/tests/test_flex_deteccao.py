@@ -440,11 +440,17 @@ async def test_prazo_do_flex_do_ml_nao_ganha_o_dia_da_agencia():
 
 @pytest.mark.asyncio
 async def test_check_shopee_registra_o_canal_do_lote(monkeypatch):
+    pediu_itens: list[bool] = []
+
     class _Cliente:
         def __init__(self, creds, on_token_refresh=None):
             pass
 
-        async def get_order_status_map(self, sns):
+        async def get_order_status_map(self, sns, com_itens=False):
+            pediu_itens.append(com_itens)
+            # Os anúncios do pedido só vêm quando pedidos (`item_list`).
+            if com_itens:
+                return {"S1": {**_SHOPEE_FLEX, "itens": ["58204977306"]}, "S2": _SHOPEE_SPX}
             return {"S1": _SHOPEE_FLEX, "S2": _SHOPEE_SPX}
 
     monkeypatch.setattr(check, "ShopeeClient", _Cliente)
@@ -459,10 +465,20 @@ async def test_check_shopee_registra_o_canal_do_lote(monkeypatch):
     ]
     envios: dict[int, dict] = {}
     await check._check_marketplace_shipped(None, integ, pedidos, {}, envios=envios)
+    assert pediu_itens == [True]  # com o envio, pede os anúncios do pedido
     assert envios == {
-        11: {"envio_tipo": "90022 · Shopee Entrega Direta", "envio_flex": True},
+        11: {
+            "envio_tipo": "90022 · Shopee Entrega Direta",
+            "envio_flex": True,
+            "anuncios": ("58204977306",),
+        },
         12: {"envio_tipo": "90001 · Shopee Xpress", "envio_flex": False},
     }
+    # O EnvioLido leva os anúncios ao flex_pedido.
+    lidos = check._envios_lidos(
+        integ, envios, {11: SimpleNamespace(numero="312990", numeroloja="S1")}, {}
+    )
+    assert [(e.bling_id, e.anuncios) for e in lidos] == [(11, ("58204977306",))]
 
 
 # ─── registro no banco ───────────────────────────────────────────────────────

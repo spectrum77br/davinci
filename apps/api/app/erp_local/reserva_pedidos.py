@@ -2207,22 +2207,15 @@ def rodada(erp, reader, *, trava_tomada=False, agora=None, schema=None) -> dict:
 
 
 def _rodada(erp, reader, agora, schema) -> dict:
-    from app.erp_local import bling_mirror
-
     resumo = {"em": _iso(agora)}
     with erp.connection() as db:
         m = meta(db)
-        if m["estado"] == "ligada" and bling_mirror.switched(db):
-            # D10: uma loja trocada para o ERP reserva pela venda (order.import): contaria em dobro.
-            db.execute(
-                "UPDATE reserva_pedidos_meta SET estado='pausada',mudou_em=?,mudou_por=? "
-                "WHERE id=1 AND estado='ligada'",
-                (_iso(agora), "motor: loja trocada para o ERP"),
-            )
-            m = meta(db)
-            resumo["pausada"] = (
-                "loja trocada para o ERP: o motor pausou (a venda da loja já reserva no ERP)"
-            )
+    # D10 pausava o motor aqui quando havia loja trocada para o ERP, porque a venda da loja
+    # reservava sozinha (order.import) e contaria em dobro. Desde 07/12/2026 (pedido_estoque.py) o
+    # pedido próprio não mexe no saldo com o motor fora de "desligada": pausar deixava a reserva
+    # sem dono no dia da troca (o motor parado e o pedido sem reservar). O motor segue; a correção
+    # (`motivos_para_nao_gravar`) continua recusando LIGAR o motor com loja já trocada, porque aí
+    # os pedidos próprios nascidos com ele desligado já reservaram sozinhos.
     resumo["estado"] = m["estado"]
     if m["estado"] != "ligada":
         if m["estado"] == "pausada":

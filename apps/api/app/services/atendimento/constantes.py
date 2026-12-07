@@ -1677,10 +1677,12 @@ def e_pergunta(texto: str | None) -> bool:
 # ── O brinde do pedido não pago (o dono, 05/11/2026) ───────────────────────
 # 3 h depois de um pedido criado e não pago, a oferta: AirTag para celular,
 # chaveiro exclusivo para mala. Quem finaliza ganha o item no MESMO pedido do
-# Bling, pelo botão do Comunicador (`services/atendimento/brinde.py`).
+# Bling: desde 07/12/2026 o sistema põe sozinho (`services/atendimento/brinde_auto.py`);
+# o botão do Comunicador (`services/atendimento/brinde.py`) fica de reserva.
 AUTOMACOES_BRINDE = frozenset({"shopee_nao_pago_brinde", "tiktok_nao_pago_brinde"})
-# 09/11/2026, o dono: às 3 h vai o lembrete (sem brinde); o brinde, às 20 h. O filtro
-# "Aguardando pagamento" mostra quem recebeu qualquer um dos dois.
+# De 09/11 a 07/12/2026 ia um lembrete (sem brinde) às 3 h e o brinde às 20 h; em 07/12 o
+# dono acabou com o lembrete e a oferta voltou para as 3 h. Os códigos do lembrete ficam
+# aqui: o filtro "Aguardando pagamento" ainda mostra quem recebeu um nos últimos 3 dias.
 AUTOMACOES_NAO_PAGO_AVISO = AUTOMACOES_BRINDE | {
     "shopee_nao_pago_lembrete",
     "tiktok_nao_pago_lembrete",
@@ -1692,5 +1694,6 @@ BRINDE_SKU = {"airtag": "a019", "chaveiro": "a075"}
 # O valor da linha do brinde no pedido do Bling (R$): falta o contador confirmar.
 BRINDE_VALOR_NF = 0.01
 # Quantas horas o pedido pago com brinde prometido fica fora da fila da NF,
-# esperando o botão: a NF entra na fila em até 2 min depois do pagamento.
+# esperando o brinde entrar (o sistema põe em minutos; o que ele não conseguir espera o
+# botão): a NF entra na fila em até 2 min depois do pagamento.
 BRINDE_SEGURA_NF_H = 12

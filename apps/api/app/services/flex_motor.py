@@ -51,22 +51,25 @@ MODOS (`flex_modo`):
   desligado  não faz nada;
   observar   calcula, LÊ o estado real e grava estado + log, mas NUNCA
              escreve na plataforma (as escritas viram `simulado` no log);
-  piloto / ativo  escrevem só nas contas de `flex_contas`, até
-             `flex_teto_escritas_por_rodada` por rodada. DESLIGAR é
-             automático; LIGAR fica `aguardando_aprovacao` até uma pessoa
-             aprovar na tela (o ML pede: "evitar processos automáticos de
-             ativação… decisão deliberada do vendedor"). A aprovação vale
-             para UMA ligação: usada (ou a regra deixou de querer ligar), some.
+  piloto / ativo  escrevem só nas contas de `flex_contas`. DESLIGAR é
+             automático e sem teto por rodada (07/12/2026); LIGAR (até
+             `flex_teto_escritas_por_rodada` por rodada) fica
+             `aguardando_aprovacao` até uma pessoa aprovar na tela (o ML
+             pede: "evitar processos automáticos de ativação… decisão
+             deliberada do vendedor"). A aprovação vale para UMA ligação:
+             usada (ou a regra deixou de querer ligar), some.
   Shopee: só LÊ, a menos que `flex_shopee_escrita=True` (a escrita por
   anúncio saiu da lista de parâmetros da doc atual do update_item).
 
 ESCRITA: uma de cada vez por anúncio — `pg_try_advisory_xact_lock` no
 namespace SYNC do projeto, com o estado relido DENTRO da trava; só escreve com
 o estado observado fresco (lido há pouco); falha passageira espera
-(`proxima_tentativa`, com espera crescente); recusa da plataforma ao LIGAR
-(403 "item down", 404) não se repete sozinha (`recusa`); ao DESLIGAR tenta de
-novo em 1 h (anúncio pausado que volta a ficar ativo não pode ficar vendendo
-Flex por um dia). Toda decisão que MUDA e toda escrita viram linha em
+(`proxima_tentativa`, com espera crescente — menos o DESLIGAR de anúncio
+ativo, desde 07/12/2026: 3 min na falha passageira, 5/10/20 min na Shopee
+"confirmando", até 30 min no resto — `espera_desligar_ativo`); recusa da plataforma ao
+LIGAR (403 "item down", 404) não se repete sozinha (`recusa`); ao DESLIGAR
+tenta de novo em 1 h (anúncio pausado que volta a ficar ativo não pode ficar
+vendendo Flex por um dia). Toda decisão que MUDA e toda escrita viram linha em
 `flex_log` com o antes e o depois.
 
 FATOS DAS CONTAS (revisão de 02/10/2026) — o que o motor confere antes:
@@ -210,6 +213,12 @@ _VALIDADE_CONTA = timedelta(hours=1)
 # a que falhou tenta de novo em 1 h. Até 100 páginas de 100 ids por status e
 # no máximo 3 contas por rodada (a rodada não pode ficar presa nisso).
 _DESCOBERTA_A_CADA = timedelta(hours=24)
+# A conta do ML que o robô controla (a saída do Flex na cidade do local, como a
+# atlas e a fiore): o anúncio NOVO nasce com Flex e vende sem peça no .sp até
+# ser descoberto (07/12/2026). Ela é descoberta de 30 em 30 min e antes das
+# outras; a folga absorve o atraso do cron (senão "30 min" virava 45).
+_DESCOBERTA_PRONTA_A_CADA = timedelta(minutes=30)
+_DESCOBERTA_FOLGA = timedelta(minutes=2)
 _DESCOBERTA_FALHOU_ESPERA = timedelta(hours=1)
 _DESCOBERTA_MAX_PAGINAS = 100
 _DESCOBERTA_CONTAS_POR_RODADA = 3
@@ -253,6 +262,54 @@ _ESPERA_RECUSA_DESLIGAR = timedelta(hours=1)
 # (components/LogisticaFlexAnuncios.vue procura "esperando ela mostrar").
 SHOPEE_CONFIRMANDO = "a Shopee aceitou — esperando ela mostrar a mudança"
 _ESPERA_MAXIMA = timedelta(hours=6)
+# DESLIGAR que falhou num anúncio ATIVO (07/12/2026 — pedido 26120798GXWGPP da
+# Victor Mei: a Shopee mostrou a Entrega Direta ligada umas 3 h depois do nosso
+# desligar, e a espera crescente — 15, 30, 60 min… — deixou o anúncio vendendo
+# pelo Flex sem peça em SP). A espera é curta (`espera_desligar_ativo`). Recusa
+# (403 "item down", promoção) continua com 1 h e o anúncio pausado com a espera
+# crescente.
+_ESPERA_DESLIGAR_ATIVO = timedelta(minutes=3)
+# Revisão de 07/12/2026 — o retorno em 3 min vale só para a falha passageira
+# (rede, 5xx, 409). A Shopee "confirmando" espera 5, 10 e depois 20 min (de
+# madrugada ela levou ~105 min, mediana, para mostrar; reescrever a cada 5 min
+# dava ~20 update_item por anúncio sem efeito). Token quebrado, limite (429) e
+# os outros erros voltam à espera crescente, com teto de 30 min (não as 6 h de
+# antes: o anúncio está vendendo).
+_ESPERA_CONFIRMANDO = timedelta(minutes=5)
+_ESPERA_CONFIRMANDO_MAX = timedelta(minutes=20)
+_FOLGA_CONFIRMANDO = timedelta(minutes=1)
+_ESPERA_DESLIGAR_ATIVO_MAX = timedelta(minutes=30)
+# As escritas da rodada param aqui (contado do começo dela). DESLIGAR não tem
+# mais teto de quantidade por rodada (07/12/2026): o que não couber no tempo do
+# job fica para a próxima (`adiados_prazo`). A rodada inteira (cron e
+# Sincronizar) tem 900 s de job; os passes curtos (pedido Flex, aprovação),
+# 300 s; o passe rápido da Shopee, 200 s (worker `_FLEX_RAPIDA_TIMEOUT_S`).
+_PRAZO_ESCRITAS_S = 780
+_PRAZO_ESCRITAS_CURTO_S = 240
+_PRAZO_ESCRITAS_RAPIDA_S = 150
+# Teto ALTO de DESLIGAR por conta e por rodada (revisão de 07/12/2026): sem ele,
+# uma conta de outra cidade (~8 mil anúncios lidos ligados) que passasse a sair
+# do local mandaria DELETE em todos de uma vez, gastando o limite do app que
+# também serve pedidos e mensagens. O mais perigoso vai antes (`_perigo`); o
+# resto fica para a rodada seguinte (`adiados_teto_desligar`).
+_TETO_DESLIGAR_CONTA = 500
+# DESLIGAR em paralelo, cada chamada num anúncio diferente (o mesmo da emergência).
+_DESLIGAR_PARALELO = 4
+# A rodada do cron espera a trava do motor até isso (revisão de 07/12/2026): o
+# passe rápido (até 200 s) ou o gancho do pedido podem estar nela. O prazo das
+# leituras e escritas da rodada conta desde o começo da espera.
+ESPERA_TRAVA_RODADA_S = 120.0
+# Passe rápido da Shopee (07/12/2026): entre uma rodada e outra, relê só os
+# anúncios da Shopee que a regra NÃO quer ligados (lojas com a Entrega Direta
+# ligada) e desliga o que estiver ligado — a "onda" de Entrega Direta ligada por
+# fora aparece em minutos, não na rodada seguinte. Leitura de 50 em 50: 1.000
+# anúncios = 20 chamadas por passe. Só ESCREVE nos anúncios lidos no próprio
+# passe (revisão de 07/12/2026).
+_TETO_LEITURAS_RAPIDA = 1000
+_PRAZO_LEITURAS_RAPIDA_S = 90
+# Pedido Flex sem peça no local (07/12/2026): o Flex do anúncio que vendeu é
+# desligado na hora (`desligar_pela_venda`), sem esperar a rodada nem o teto.
+_DESLIGAR_VENDA = "desligar_venda"
 # Variações da Shopee (16/11/2026 — o vaivém dos anúncios com "xx1"): a lista
 # INTEIRA do `get_model_list` guardada no estado vale para a regra; os
 # anúncios que a regra quer ligados são relidos depois de `_MODELOS_VALIDADE`.
@@ -2025,23 +2082,27 @@ async def _descobrir(
             .all()
         }
     minimo = datetime.min.replace(tzinfo=UTC)
-    vencidas: list[tuple[datetime, UUID]] = []
+    vencidas: list[tuple[bool, datetime, UUID]] = []
     for iid in candidatas:
         c = linhas.get(iid)
         quando = c.descoberta_em if c else None
+        # 07/12/2026: a conta que sai da cidade do local (o robô mexe nela) é
+        # descoberta de 30 em 30 min e passa na frente das outras.
+        pronta = bloqueio_da_origem(contas[iid], flex_local.da_conta(iid)) is None
+        idade_conta = min(idade, _DESCOBERTA_PRONTA_A_CADA) if pronta else idade
         if quando is None:
-            vencidas.append((minimo, iid))
+            vencidas.append((not pronta, minimo, iid))
         elif c is not None and c.descoberta_ok is False:
-            if quando <= agora - min(idade, _DESCOBERTA_FALHOU_ESPERA):
-                vencidas.append((quando, iid))
-        elif quando <= agora - idade:
-            vencidas.append((quando, iid))
-    vencidas.sort(key=lambda par: (par[0], str(par[1])))
+            if quando <= agora - min(idade_conta, _DESCOBERTA_FALHOU_ESPERA) + _DESCOBERTA_FOLGA:
+                vencidas.append((not pronta, quando, iid))
+        elif quando <= agora - idade_conta + _DESCOBERTA_FOLGA:
+            vencidas.append((not pronta, quando, iid))
+    vencidas.sort(key=lambda par: (par[0], par[1], str(par[2])))
     if maximo_contas is not None:
         vencidas = vencidas[:maximo_contas]
 
     vistos: dict[tuple[UUID, str], str] = {}
-    for _quando, iid in vencidas:
+    for _outra, _quando, iid in vencidas:
         cli = await _cliente(integracoes[iid], clientes)
         listar = getattr(cli, "ids_da_conta", None) if cli is not None else None
         if listar is None:
@@ -2211,6 +2272,20 @@ def _escolher_leituras(
         )
     )
     return ml + sh
+
+
+def da_passada_rapida(
+    escolhidos: list[Anuncio], decisoes: Mapping[tuple[UUID, str], Decisao]
+) -> list[Anuncio]:
+    """As leituras do passe rápido (07/12/2026): só os anúncios da Shopee que
+    a regra NÃO quer ligados, na ordem da fila (`_escolher_leituras`: o que
+    precisa — lido ligado, nunca lido, leitura velha — antes), até
+    `_TETO_LEITURAS_RAPIDA`. Pura."""
+    return [
+        a
+        for a in escolhidos
+        if a.plataforma == flex_envio.PLATAFORMA_SHOPEE and decisoes[a.chave].desejado != LIGADO
+    ][:_TETO_LEITURAS_RAPIDA]
 
 
 async def _ler(
@@ -2443,6 +2518,11 @@ class _Acao:
     # Os .sp do anúncio: o LIGAR confere o saldo deles no Bling antes.
     skus_sp: tuple[str, ...] = ()
     tentativas: int = 0  # as que falharam seguidas
+    # Para a ordem do DESLIGAR (07/12/2026 — o mais perigoso primeiro): o
+    # anúncio está ativo na plataforma e o saldo Flex do .sp dele (None = não
+    # se sabe).
+    ativo: bool = True
+    saldo: int | None = None
 
 
 def _log(
@@ -2460,11 +2540,13 @@ def _log(
     motivo: str | None = None,
     erro: str | None = None,
     por: UUID | None = None,
+    bling_id: int | None = None,
 ) -> FlexLog:
     return FlexLog(
         integration_id=integration_id,
         external_id=external_id,
         plataforma=plataforma,
+        bling_id=bling_id,
         acao=acao,
         modo=modo,
         resultado=resultado,
@@ -2491,13 +2573,20 @@ async def _gravar(
     resumo: dict,
     modelos_lidos: Mapping[tuple[UUID, str], tuple[ModeloShopee, ...]] | None = None,
     modelos_falhou: Collection[tuple[UUID, str]] = (),
+    pelo_ultimo_lido: bool | None = None,
 ) -> list[_Acao]:
     """Grava desejado/observado/aprovação de cada anúncio avaliado e devolve
     as escritas que a rodada pode fazer. Só a MUDANÇA vira linha no log
     (decidir, ler, pedir_aprovacao) — a rodada de 15 em 15 min não enche a
     trilha com a mesma decisão. `modelos_lidos`: as listas inteiras de
     variações da Shopee lidas nesta rodada (vão para o estado);
-    `modelos_falhou`: as leituras que falharam (espera crescente)."""
+    `modelos_falhou`: as leituras que falharam (espera crescente).
+
+    `pelo_ultimo_lido` (padrão: `so_desligar`): DESLIGA pelo último estado
+    lido, mesmo velho (o gancho do pedido Flex, que não lê). O passe rápido
+    da Shopee só desliga, mas com a leitura fresca."""
+    if pelo_ultimo_lido is None:
+        pelo_ultimo_lido = so_desligar
     lista = [a for a in anuncios if alvo is None or a.chave in alvo]
     if not lista:
         return []
@@ -2755,7 +2844,7 @@ async def _gravar(
                 continue
             fresco = _fresco(est.observado_em, agora)
             mudou = mudou_decisao or mudou_obs
-            if d.desejado != LIGADO and est.observado == LIGADO and (fresco or so_desligar):
+            if d.desejado != LIGADO and est.observado == LIGADO and (fresco or pelo_ultimo_lido):
                 acoes.append(
                     _Acao(
                         a.integration_id,
@@ -2765,6 +2854,8 @@ async def _gravar(
                         mudou,
                         LIGADO,
                         tentativas=int(est.tentativas or 0),
+                        ativo=ativo_na_plataforma(est.status_anuncio),
+                        saldo=d.saldo,
                     )
                 )
             elif (
@@ -2928,9 +3019,54 @@ def _aplicar_resultado(
             # em 1 h — com o anúncio reativado, ele não pode ficar o dia
             # inteiro vendendo pelo Flex sem .sp.
             est.proxima_tentativa = agora + _ESPERA_RECUSA_DESLIGAR
+    elif acao != "ligar" and ativo_na_plataforma(est.status_anuncio):
+        # 07/12/2026: anúncio ativo que continua ligado vende pelo Flex — a
+        # espera é curta (`espera_desligar_ativo`).
+        est.proxima_tentativa = agora + espera_desligar_ativo(res, est.tentativas)
     else:
         est.proxima_tentativa = agora + _espera(est.tentativas)
     est.atualizado_em = agora
+
+
+def limite_da_conta(res: flex_api.ResultadoFlex) -> bool:
+    """A plataforma disse que a CONTA passou do limite de chamadas (429, ou o
+    "rate limit" da Shopee)? As próximas chamadas da conta só bateriam no
+    mesmo muro."""
+    if res.tipo != flex_api.REPETIR:
+        return False
+    detalhe = (res.detalhe or "").lower()
+    return res.status_http == 429 or any(
+        t in detalhe for t in ("too_many", "too many", "rate_limit", "rate limit")
+    )
+
+
+def para_a_conta(res: flex_api.ResultadoFlex) -> bool:
+    """Depois desta resposta, as outras escritas da conta nesta rodada ficam
+    para a próxima (revisão de 07/12/2026, como as leituras em `_ler`): o
+    limite da conta (429) ou o token recusado (401 / refresh que falhou)."""
+    if limite_da_conta(res):
+        return True
+    return res.tipo == flex_api.SEM_PERMISSAO and res.status_http in (None, 401)
+
+
+def espera_desligar_ativo(res: flex_api.ResultadoFlex, tentativas: int) -> timedelta:
+    """Quanto o DESLIGAR que falhou num anúncio ATIVO espera (revisão de
+    07/12/2026). Pura.
+
+      • Shopee "confirmando" (aceitou e ainda mostra ligado): 5, 10 e depois
+        20 min — a leitura continua a cada passe; lida desligada, some;
+      • passageira (rede, 5xx, 409): 3 min;
+      • limite da conta (429), token, recusa estranha: a espera crescente de
+        sempre, com teto de 30 min."""
+    n = max(1, int(tentativas or 0))
+    if _confirmando(res):
+        # 1 min a menos: os passes são de 5 em 5 min e a escrita sai segundos
+        # depois do começo deles — sem a folga, "5 min" virava 10.
+        espera = min(_ESPERA_CONFIRMANDO * (2 ** min(n - 1, 4)), _ESPERA_CONFIRMANDO_MAX)
+        return espera - _FOLGA_CONFIRMANDO
+    if res.tipo == flex_api.REPETIR and not limite_da_conta(res):
+        return _ESPERA_DESLIGAR_ATIVO
+    return min(_espera(n), _ESPERA_DESLIGAR_ATIVO_MAX)
 
 
 async def montar_bling(session: AsyncSession) -> Any:
@@ -3129,16 +3265,18 @@ async def _conferir_modelos(
     return None
 
 
-async def _travar_esperando(session: AsyncSession, chave: int, espera: float) -> bool:
-    """A trava do anúncio, esperando até `espera` segundos que o outro
-    processo (a rodada lendo ou escrevendo nele) termine."""
+async def _travar_esperando(
+    session: AsyncSession, chave: int, espera: float, *, passo: float = 0.2
+) -> bool:
+    """A trava do anúncio (ou da rodada), esperando até `espera` segundos que
+    o outro processo (a rodada lendo ou escrevendo nele) termine."""
     fim = time.monotonic() + max(0.0, espera)
     while True:
         if await _travar(session, chave):
             return True
         if time.monotonic() >= fim:
             return False
-        await asyncio.sleep(0.2)
+        await asyncio.sleep(passo)
 
 
 async def _escrever(
@@ -3152,12 +3290,24 @@ async def _escrever(
     por: UUID | None,
     skus_sp: Collection[str] = (),
     esperar_trava: float = 0.0,
+    bling_id: int | None = None,
+    motivo: str | None = None,
+    ao_chamar: Callable[[flex_api.ResultadoFlex], None] | None = None,
 ) -> str:
     """Uma escrita, serializada por anúncio: trava → relê o estado → confere
     se ainda é preciso → chama → grava estado + trilha (commit solta a trava).
 
+    `ao_chamar` recebe a resposta da plataforma (só quando ela foi chamada):
+    é por ela que `_aplicar` para a conta no 1º 429 / token recusado.
+
     LIGAR confere antes o saldo do .sp no Bling (`_conferir_no_bling`): sem
     confirmação, não liga — fica a falha com espera, e a aprovação continua.
+
+    `_DESLIGAR_VENDA` (07/12/2026, `desligar_pela_venda`): o pedido Flex
+    `bling_id` vendeu sem peça no local — desliga SEMPRE, sem olhar o estado
+    gravado (a Shopee que ainda confirma mostra o anúncio desligado no banco e
+    ligado para o cliente): a plataforma é lida antes de escrever (`_chamar`).
+    `motivo` vai para o estado e para a trilha.
 
     Devolve o tipo do resultado, "ocupado" (outro processo está no anúncio),
     "mudou" (o estado relido já não pede a escrita) ou, na emergência e no
@@ -3174,7 +3324,28 @@ async def _escrever(
         if not travou:
             return "ocupado"
         est = await s.get(FlexAnuncioEstado, (integration_id, external_id))
-        if acao in ("emergencia", _DESLIGAR_PESSOA):
+        if acao == _DESLIGAR_VENDA:
+            if est is None:
+                est = FlexAnuncioEstado(
+                    integration_id=integration_id,
+                    external_id=external_id,
+                    plataforma=plataforma,
+                    desejado=DESLIGADO,
+                    tentativas=0,
+                    leitura_falhas=0,
+                    aguardando_aprovacao=False,
+                )
+                s.add(est)
+            # A rodada seguinte refaz o desejado pela regra; até lá a tela
+            # mostra o porquê. A aprovação para ligar (se havia) não vale mais.
+            # NÃO marca "desligado à mão": se o Bling confirmar peça no local,
+            # a regra volta a poder ligar (com a conferência de sempre).
+            est.desejado = DESLIGADO
+            est.motivo = motivo or est.motivo
+            est.aguardando_aprovacao = False
+            est.aprovado_em = None
+            est.aprovado_por = None
+        elif acao in ("emergencia", _DESLIGAR_PESSOA):
             if est is None:
                 if acao == _DESLIGAR_PESSOA:
                     return "mudou"
@@ -3305,12 +3476,13 @@ async def _escrever(
                 "flex_escrita_inesperada", external_id=external_id, erro=str(exc)[:200]
             )
             res = flex_api.ResultadoFlex(flex_api.ERRO, detalhe=f"inesperado: {str(exc)[:200]}")
-        _aplicar_resultado(
-            est, res, "desligar" if acao in ("emergencia", _DESLIGAR_PESSOA) else acao, agora
-        )
+        if ao_chamar is not None:
+            ao_chamar(res)
+        desligar = acao in ("emergencia", _DESLIGAR_PESSOA, _DESLIGAR_VENDA)
+        _aplicar_resultado(est, res, "desligar" if desligar else acao, agora)
         s.add(
             _log(
-                acao="desligar" if acao == _DESLIGAR_PESSOA else acao,
+                acao="desligar" if acao in (_DESLIGAR_PESSOA, _DESLIGAR_VENDA) else acao,
                 modo=modo,
                 resultado="ok" if res.ok else ("pendente" if _confirmando(res) else "erro"),
                 integration_id=integration_id,
@@ -3322,6 +3494,7 @@ async def _escrever(
                 motivo="; ".join(t for t in (est.motivo, res.nota) if t) or None,
                 erro=None if res.ok else res.texto(),
                 por=por,
+                bling_id=bling_id,
             )
         )
         return res.tipo
@@ -3373,18 +3546,24 @@ async def _aplicar(
     modo: str,
     por: UUID | None,
     resumo: dict,
+    prazo: float | None = None,
 ) -> None:
-    """Faz (ou simula) as escritas da rodada. Desligar antes de ligar (é o
-    lado seguro quando o teto corta a rodada) — mas com uma parte do teto
-    GUARDADA para os LIGAR aprovados (1/5, no mínimo 1): no primeiro dia a
-    fila de desligar passa de mil anúncios, e o anúncio que uma pessoa
-    aprovou esperava horas por ela. Vaga guardada que sobra volta para os
-    desligar na rodada seguinte.
+    """Faz (ou simula) as escritas da rodada: primeiro TODO desligar, depois os
+    ligar aprovados.
 
-    Com conta em outra tag (M-370): primeiro todo desligar, sem vaga guardada;
-    depois os ligar; em cada um, as contas do local de saída antes. Só diante do
-    desligar que já falhou 2 vezes os ligar têm a vaga guardada: senão, uma conta
-    com muitos recusados tomaria as vagas de todas."""
+    DESLIGAR não tem teto por rodada (07/12/2026 — antes eram 50, e com a fila
+    cheia o anúncio que vendia sem peça em SP esperava rodadas): vão todos,
+    `_DESLIGAR_PARALELO` de cada vez, o mais perigoso primeiro (`_perigo`:
+    anúncio ativo, sem peça no .sp, o que menos falhou, contas do local de
+    saída antes das de outra tag — M-370). O que não couber no
+    `prazo` (time.monotonic) fica para a próxima rodada (`adiados_prazo`).
+    LIGAR continua com o teto (`flex_teto_escritas_por_rodada`) e só depois
+    dos desligar.
+
+    Freios por conta (revisão de 07/12/2026): no máximo `_TETO_DESLIGAR_CONTA`
+    desligar por conta nesta rodada (`adiados_teto_desligar`), e a conta que
+    responde 429 ou recusa o token (`para_a_conta`) não recebe mais nenhuma
+    escrita nesta rodada (`adiados_limite`) — como as leituras em `_ler`."""
     if not acoes:
         return
     em_outra = flex_local.em_outra_tag()
@@ -3423,59 +3602,115 @@ async def _aplicar(
     shopee_escreve = flex_config.shopee_escrita()
     teto = max(0, int(get_settings().flex_teto_escritas_por_rodada or 0))
     escritas = 0
+    ligados = 0
     ignoradas: list[_Acao] = []
+    paradas: set[UUID] = set()
+    desligar_por_conta: Counter[UUID] = Counter()
+
+    def _vigiar(iid: UUID) -> Callable[[flex_api.ResultadoFlex], None]:
+        def _ver(res: flex_api.ResultadoFlex) -> None:
+            if iid not in paradas and para_a_conta(res):
+                paradas.add(iid)
+                resumo["contas_paradas_escrita"] = resumo.get("contas_paradas_escrita", 0) + 1
+                logger.warning(
+                    "flex_escritas_conta_parada", integration_id=str(iid), resposta=res.texto()
+                )
+
+        return _ver
 
     def _so_leitura(a: _Acao) -> bool:
         return a.plataforma == flex_envio.PLATAFORMA_SHOPEE and not shopee_escreve
 
-    ligar = [a for a in acoes if a.acao == "ligar" and not _so_leitura(a)]
-    reserva = min(len(ligar), max(1, teto // 5)) if teto else 0
+    def _estourou() -> bool:
+        return prazo is not None and time.monotonic() >= prazo
 
-    async def _fazer(lista: list[_Acao], limite: int) -> None:
-        nonlocal escritas
-        for a in lista:
-            if _so_leitura(a):
-                resumo["shopee_so_leitura"] = resumo.get("shopee_so_leitura", 0) + 1
-                if a.mudou:
-                    ignoradas.append(a)
-                continue
-            if escritas >= limite:
-                resumo["adiados_teto"] = resumo.get("adiados_teto", 0) + 1
-                continue
-            integ = integracoes.get(a.integration_id)
-            cli = await _cliente(integ, clientes) if integ is not None else None
-            if cli is None:
-                resumo["sem_cliente"] = resumo.get("sem_cliente", 0) + 1
-                continue
-            if await _saiu_de_uso(a.integration_id):
-                resumo["sem_tag_em_uso"] = resumo.get("sem_tag_em_uso", 0) + 1
-                continue
-            tipo = await _escrever(
-                cli,
-                integration_id=a.integration_id,
-                external_id=a.external_id,
-                plataforma=a.plataforma,
-                acao=a.acao,
-                modo=modo,
-                por=por,
-                skus_sp=a.skus_sp,
-            )
-            if tipo in ("ocupado", "mudou"):
-                resumo[tipo] = resumo.get(tipo, 0) + 1
-                continue
-            escritas += 1
-            chave = f"{a.acao}_{'ok' if tipo == flex_api.OK else 'falhou'}"
-            resumo[chave] = resumo.get(chave, 0) + 1
+    def _perigo(a: _Acao) -> tuple:
+        # Ativo e sem peça no .sp primeiro; com conta em outra tag (M-370), o
+        # que já falhou 2 vezes depois dos outros (senão uma conta cheia de
+        # recusados tomaria o tempo de todas); menos falhas antes; as contas
+        # do local de saída antes das de outra tag.
+        return (
+            0 if a.ativo else 1,
+            0 if a.saldo is None or a.saldo <= 0 else 1,
+            bool(em_outra) and a.tentativas > 1,
+            a.tentativas,
+            a.integration_id in em_outra,
+            str(a.integration_id),
+            a.external_id,
+        )
 
-    def _recusado(a: _Acao) -> bool:
-        return bool(em_outra) and a.tentativas > 1
+    async def _uma(a: _Acao) -> None:
+        nonlocal escritas, ligados
+        if _so_leitura(a):
+            resumo["shopee_so_leitura"] = resumo.get("shopee_so_leitura", 0) + 1
+            if a.mudou:
+                ignoradas.append(a)
+            return
+        if _estourou():
+            resumo["adiados_prazo"] = resumo.get("adiados_prazo", 0) + 1
+            return
+        integ = integracoes.get(a.integration_id)
+        cli = await _cliente(integ, clientes) if integ is not None else None
+        if cli is None:
+            resumo["sem_cliente"] = resumo.get("sem_cliente", 0) + 1
+            return
+        if await _saiu_de_uso(a.integration_id):
+            resumo["sem_tag_em_uso"] = resumo.get("sem_tag_em_uso", 0) + 1
+            return
+        # Os freios por conta, conferidos logo antes de chamar (as outras
+        # tarefas em paralelo podem ter parado a conta enquanto esta esperava).
+        if a.integration_id in paradas:
+            resumo["adiados_limite"] = resumo.get("adiados_limite", 0) + 1
+            return
+        if a.acao == "desligar":
+            if desligar_por_conta[a.integration_id] >= _TETO_DESLIGAR_CONTA:
+                resumo["adiados_teto_desligar"] = resumo.get("adiados_teto_desligar", 0) + 1
+                return
+            desligar_por_conta[a.integration_id] += 1
+        tipo = await _escrever(
+            cli,
+            integration_id=a.integration_id,
+            external_id=a.external_id,
+            plataforma=a.plataforma,
+            acao=a.acao,
+            modo=modo,
+            por=por,
+            skus_sp=a.skus_sp,
+            ao_chamar=_vigiar(a.integration_id),
+        )
+        if tipo in ("ocupado", "mudou"):
+            resumo[tipo] = resumo.get(tipo, 0) + 1
+            if a.acao == "desligar":
+                desligar_por_conta[a.integration_id] -= 1  # não chamou a plataforma
+            return
+        escritas += 1
+        if a.acao == "ligar":
+            ligados += 1
+        chave = f"{a.acao}_{'ok' if tipo == flex_api.OK else 'falhou'}"
+        resumo[chave] = resumo.get(chave, 0) + 1
 
-    desligar = [a for a in acoes if a.acao == "desligar"]
-    novos = [a for a in desligar if not _recusado(a)]
-    await _fazer(novos, teto if em_outra else teto - reserva)
-    recusados = sorted(filter(_recusado, desligar), key=lambda a: a.tentativas)
-    await _fazer(recusados, teto - reserva)
-    await _fazer([a for a in acoes if a.acao == "ligar"], teto)
+    desligar = sorted((a for a in acoes if a.acao == "desligar"), key=_perigo)
+    if desligar:
+        # Os clientes antes (um por conta, sem corrida entre as tarefas — o
+        # refresh do token do ML é de uso único).
+        for iid in sorted({a.integration_id for a in desligar}, key=str):
+            if (integ := integracoes.get(iid)) is not None:
+                await _cliente(integ, clientes)
+        paralelo = asyncio.Semaphore(_DESLIGAR_PARALELO)
+
+        async def _com_vaga(a: _Acao) -> None:
+            async with paralelo:
+                await _uma(a)
+
+        await asyncio.gather(*(_com_vaga(a) for a in desligar))
+        if len(desligar) > teto > 0:
+            # Sem teto, de propósito; mas muitos de uma vez é sinal para olhar.
+            logger.warning("flex_muitos_desligar", desligar=len(desligar), teto=teto)
+    for a in (x for x in acoes if x.acao == "ligar"):
+        if not _so_leitura(a) and ligados >= teto:
+            resumo["adiados_teto"] = resumo.get("adiados_teto", 0) + 1
+            continue
+        await _uma(a)
     resumo["escritas"] = resumo.get("escritas", 0) + escritas
     if ignoradas:
         async with session_scope() as s:
@@ -3518,8 +3753,19 @@ async def rodar_motor(
     por: UUID | None = None,
     origem: str = "cron",
     reler_contas: bool = False,
+    rapida: bool = False,
+    esperar_trava: float = 0.0,
 ) -> dict:
     """Uma rodada do motor. Respeita o modo; uma rodada de cada vez.
+
+    `rapida` (07/12/2026): o passe rápido da Shopee — só desliga, e só com
+    modo e escrita da Shopee que escrevem (em observar não roda: a rodada
+    inteira já registra o que faria). Ver `_rodada`.
+
+    `esperar_trava` (revisão de 07/12/2026, a rodada do cron): espera até
+    esses segundos a trava do motor (o passe rápido ou o gancho do pedido
+    podem estar nela) em vez de pular a rodada. Os prazos da rodada contam
+    desde o começo da espera — o job não passa do tempo dele.
 
     `reler_contas`: pergunta a assinatura (e a origem) de todas as contas sem
     o cache de 1 h — o "Sincronizar agora" (quem trocou o endereço do Flex
@@ -3529,9 +3775,13 @@ async def rodar_motor(
     só banco + os DESLIGAR que o novo saldo pede (pelo último estado lido).
     `somente`: grava/lê/escreve só esses anúncios (a aprovação) — a regra e o
     limite por família continuam olhando todos."""
+    inicio = time.monotonic()
     m = flex_config.modo(modo)
     resumo: dict[str, Any] = {"modo": m, "origem": origem, "rodou": False}
     if m == flex_config.MODO_DESLIGADO:
+        return resumo
+    if rapida and not (flex_config.pode_escrever(m) and flex_config.shopee_escrita()):
+        resumo["motivo"] = "passe rápido só com a escrita da Shopee ligada"
         return resumo
     contas = flex_config.contas()
     if not contas:
@@ -3543,9 +3793,17 @@ async def rodar_motor(
     local = await flex_local.carregar(forcar=True)
     resumo["local"] = f"{local.cidade} (.{local.lote})"
     async with session_scope() as trava:
-        if not await _travar(trava, _MOTOR_LOCK_KEY):
+        travou = (
+            await _travar_esperando(trava, _MOTOR_LOCK_KEY, esperar_trava, passo=1.0)
+            if esperar_trava > 0
+            else await _travar(trava, _MOTOR_LOCK_KEY)
+        )
+        if not travou:
             resumo["ocupado"] = True
             return resumo
+        esperou = time.monotonic() - inicio
+        if esperou >= 1.0:
+            resumo["esperou_trava_s"] = round(esperou)
         resumo["rodou"] = True
         if flex_config.tag_por_conta() == flex_config.TAG_ATIVO:
             from app.services import flex_tag_em_uso
@@ -3562,6 +3820,8 @@ async def rodar_motor(
                 por=por,
                 resumo=resumo,
                 reler_contas=reler_contas,
+                rapida=rapida,
+                inicio=inicio,
             )
     logger.info("flex_motor_rodada", **{k: v for k, v in resumo.items() if v not in (0, None)})
     return resumo
@@ -3595,11 +3855,33 @@ async def _rodada(
     por: UUID | None,
     resumo: dict,
     reler_contas: bool = False,
+    rapida: bool = False,
+    inicio: float | None = None,
 ) -> None:
+    """Uma rodada. `rapida` (passe rápido da Shopee, 07/12/2026): a regra
+    olha todas as contas (o limite por família é de todas), mas só LÊ os
+    anúncios da Shopee que ela não quer ligados — até `_TETO_LEITURAS_RAPIDA`
+    —, sem perguntar das contas à plataforma (vale o banco), sem descoberta
+    nem variações, e só DESLIGA o que a leitura DESTE passe mostrou ligado
+    (revisão de 07/12/2026: antes desligava também pelo último estado lido, e
+    o ML ligado pelo estado antigo levava DELETE a cada 5 min).
+
+    `inicio` (time.monotonic): de quando os prazos contam — o começo do job,
+    com a espera pela trava (`rodar_motor`)."""
     agora = _agora()
-    # Conta desde o começo: a conferência das contas e a descoberta também
-    # gastam o tempo do job.
-    prazo = time.monotonic() + _PRAZO_LEITURAS_S
+    # Conta desde o começo: a espera pela trava, a conferência das contas e a
+    # descoberta também gastam o tempo do job.
+    inicio = time.monotonic() if inicio is None else inicio
+    prazo = inicio + (_PRAZO_LEITURAS_RAPIDA_S if rapida else _PRAZO_LEITURAS_S)
+    rodada_inteira = ler and alvo is None and not rapida
+    if rapida:
+        prazo_escritas = inicio + _PRAZO_ESCRITAS_RAPIDA_S
+    else:
+        prazo_escritas = inicio + (
+            _PRAZO_ESCRITAS_S if rodada_inteira else _PRAZO_ESCRITAS_CURTO_S
+        )
+    if rapida:
+        so_desligar = True
     async with session_scope() as s:
         integracoes = await integracoes_permitidas(s, contas)
     if not integracoes:
@@ -3611,7 +3893,7 @@ async def _rodada(
     # esperando), a assinatura e a origem são lidas de novo, sem o cache de
     # 1 h: o endereço do Flex pode ter saído da cidade do local há pouco.
     forcar: set[UUID] = set()
-    if ler:
+    if ler and not rapida:
         if reler_contas:
             forcar = set(integracoes)
         else:
@@ -3620,10 +3902,16 @@ async def _rodada(
             forcar |= await _contas_com_aprovacao(integracoes.keys())
     relidas: set[UUID] = set()
     contas_flex = await _conferir_contas(
-        integracoes, clientes, agora, resumo, perguntar=ler, forcar=forcar, relidas=relidas
+        integracoes,
+        clientes,
+        agora,
+        resumo,
+        perguntar=ler and not rapida,
+        forcar=forcar,
+        relidas=relidas,
     )
     vistos: dict[tuple[UUID, str], str] = {}
-    if ler and alvo is None:
+    if rodada_inteira:
         vistos = await _descobrir(integracoes, contas_flex, clientes, agora, resumo, modo=modo)
     async with session_scope() as s:
         estados = await _fotos_dos_estados(s, integracoes.keys())
@@ -3641,17 +3929,24 @@ async def _rodada(
     leituras: dict[tuple[UUID, str], flex_api.ResultadoFlex] = {}
     if ler:
         escolhidos = _escolher_leituras(anuncios, decisoes, estados, alvo, agora)
+        if rapida:
+            escolhidos = da_passada_rapida(escolhidos, decisoes)
         leituras = await _ler(escolhidos, integracoes, clientes, resumo, prazo=prazo)
         if leituras:
             anuncios = _com_leituras(anuncios, leituras, agora)
             decisoes = decidir_lote(anuncios, saldos, cfg)
+    if rapida:
+        # Grava e escreve SÓ os anúncios da Shopee lidos neste passe (a
+        # leitura que falhou ganha a espera dela; a escrita pede o estado
+        # fresco, como na rodada).
+        alvo = set(leituras)
 
     # As variações INTEIRAS dos anúncios da Shopee que a regra quer ligados
     # (16/11/2026): a importação guarda um modelo só, e a variação sem vínculo
     # aparecia e sumia — o robô desligava e religava o mesmo anúncio.
     modelos_lidos: dict[tuple[UUID, str], tuple[ModeloShopee, ...]] = {}
     modelos_falhou: set[tuple[UUID, str]] = set()
-    if ler:
+    if ler and not rapida:
         para_modelos = _escolher_modelos(
             anuncios, decisoes, saldos, cfg, alvo, agora, fresco=reler_contas
         )
@@ -3680,6 +3975,7 @@ async def _rodada(
         resumo=resumo,
         modelos_lidos=modelos_lidos,
         modelos_falhou=modelos_falhou,
+        pelo_ultimo_lido=so_desligar and not rapida,
     )
     # LIGAR só na conta cuja assinatura (e origem) foi relida AGORA: a
     # aprovação que chegou no meio da rodada, ou a releitura que falhou,
@@ -3690,7 +3986,9 @@ async def _rodada(
         acoes = [a for a in acoes if not (a.acao == "ligar" and a.integration_id not in relidas)]
     # Tag da conta não lida (M-370): nada é ligado.
     acoes = [a for a in acoes if a.acao != "ligar" or not flex_local.so_desliga(a.integration_id)]
-    await _aplicar(acoes, integracoes, clientes, modo=modo, por=por, resumo=resumo)
+    await _aplicar(
+        acoes, integracoes, clientes, modo=modo, por=por, resumo=resumo, prazo=prazo_escritas
+    )
 
 
 async def aprovar(integration_id: UUID, external_id: str, *, por: UUID | None) -> dict:
@@ -3842,6 +4140,192 @@ async def desligar(integration_id: UUID, external_id: str, *, por: UUID | None) 
         esperar_trava=_ESPERA_TRAVA_EMERGENCIA,
     )
     return {"modo": m, "resultado": tipo}
+
+
+# =============================================================================
+# Venda Flex sem peça no local (07/12/2026)
+# =============================================================================
+
+# Resultado de `desligar_pela_venda` quando não houve chamada à plataforma.
+VENDA_SEM_CONTA = "sem_conta"
+VENDA_CONTA_NAO_PRONTA = "conta_nao_pronta"
+VENDA_SEM_ANUNCIO = "sem_anuncio"
+VENDA_SHOPEE_SO_LEITURA = "shopee_so_leitura"
+VENDA_SIMULADO = "simulado"
+VENDA_DESLIGADO = "flex_desligado"
+# Todos os anúncios do pedido já foram tratados numa passada anterior (`pular`).
+VENDA_NADA = "nada_a_fazer"
+
+
+def motivo_da_venda(numero: str | None, lote: str) -> str:
+    """O porquê no estado e na trilha do anúncio desligado pela venda."""
+    pedido = f"pedido {numero}" if numero else "um pedido Flex"
+    return f"vendeu pelo Flex sem peça no .{lote} ({pedido}) — desligado na hora pelo sistema"
+
+
+async def anuncios_do_pedido(
+    session: AsyncSession, integration_id: UUID, plataforma: str, codigos: Collection[str]
+) -> list[str]:
+    """Os anúncios da conta que vendem os SKUs do pedido: os vínculos VIVOS
+    pelo SKU do produto ou pelo SKU do marketplace (o pedido chega com o SKU do
+    anúncio). Sem repetir, no formato da plataforma (`_id_anuncio`)."""
+    skus = sorted({c.strip().lower() for c in codigos if c and c.strip()})
+    if not skus:
+        return []
+    rows = await session.execute(
+        select(ProductLink.external_id)
+        .join(Product, Product.id == ProductLink.product_id)
+        .where(
+            ProductLink.integration_id == integration_id,
+            ProductLink.morto_desde.is_(None),
+            or_(
+                func.lower(Product.sku).in_(skus),
+                func.lower(ProductLink.external_sku).in_(skus),
+            ),
+        )
+    )
+    return sorted({_id_anuncio(plataforma, ext) for (ext,) in rows.all()} - {""})
+
+
+async def desligar_pela_venda(
+    *,
+    bling_id: int,
+    numero: str | None,
+    integration_id: UUID | None,
+    plataforma: str | None,
+    codigos: Collection[str],
+    anuncios: Collection[str] = (),
+    pular: Collection[str | None] = (),
+) -> dict:
+    """Pedido Flex que vendeu sem peça no local (o robô de prioridade não
+    conseguiu levá-lo ao .sp — `flex_pedido.alerta`): desliga NA HORA o Flex /
+    a Entrega Direta dos anúncios do pedido, sem esperar a rodada, o teto nem
+    a espera de uma falha anterior. Nunca liga.
+
+    Os anúncios (revisão de 07/12/2026): os que VENDERAM o pedido, como a
+    plataforma disse (`anuncios`, `flex_pedido.anuncios` — mesmo o anúncio
+    novo sem vínculo, a variação com vínculo morto, o SKU trocado à mão) e,
+    de reserva, os da conta que vendem os SKUs do pedido por vínculo vivo.
+    `pular`: os já tratados numa passada anterior (None = o "nenhum anúncio"
+    já registrado); sobrando nada, devolve `VENDA_NADA` sem trilha nova.
+
+    Segue o modo do Flex: em observar não escreve — fica a trilha `simulado`;
+    na Shopee, só com a escrita da Shopee ligada. Só em conta PRONTA (a que o
+    robô controla — `bloqueio_da_conta`, como o desligar de uma pessoa). Toda
+    saída deixa trilha `desligar` com o `bling_id` do pedido (menos o anúncio
+    "ocupado", que fica para a próxima passada): é por ela que quem chama
+    (services/flex_venda) sabe que o pedido já foi tratado.
+
+    Devolve {"modo", "resultado", "anuncios": [(id, tipo da escrita)]}:
+    `resultado` = um dos VENDA_* quando nada foi chamado; senão "escreveu"."""
+    m = flex_config.modo()
+    out: dict[str, Any] = {"modo": m, "resultado": None, "anuncios": []}
+    local = await flex_local.carregar()
+    motivo = motivo_da_venda(numero, local.lote)
+    plataforma_ok = plataforma in (flex_envio.PLATAFORMA_ML, flex_envio.PLATAFORMA_SHOPEE)
+    integ = None
+    conta = None
+    externos: list[str] = []
+    if integration_id is not None and plataforma_ok:
+        async with session_scope() as s:
+            if integration_id in flex_config.contas():
+                integ = (await integracoes_permitidas(s, {integration_id})).get(integration_id)
+                conta = await s.get(FlexConta, integration_id)
+            pelo_sku = await anuncios_do_pedido(s, integration_id, plataforma, codigos)
+        do_pedido = {_id_anuncio(plataforma, a) for a in anuncios} - {""}
+        externos = sorted(do_pedido | set(pelo_sku))
+    feitos = set(pular)
+    if (externos and feitos.issuperset(externos)) or (not externos and None in feitos):
+        out["resultado"] = VENDA_NADA
+        return out
+    externos = [e for e in externos if e not in feitos]
+    # Por que não chama a plataforma (None = chama).
+    parar: tuple[str, str, str] | None = None
+    if m == flex_config.MODO_DESLIGADO:
+        parar = (VENDA_DESLIGADO, "ignorado", "o Flex do DaVinci está desligado")
+    elif integration_id is None or not plataforma_ok:
+        parar = (VENDA_SEM_CONTA, "ignorado", "pedido sem conta do ML/Shopee")
+    elif integ is None:
+        parar = (VENDA_CONTA_NAO_PRONTA, "ignorado", "a conta não está em flex_contas")
+    elif bloqueio := bloqueio_da_conta(
+        plataforma,
+        conta_flex_da_linha(conta) if conta is not None else None,
+        flex_local.da_conta(integration_id),
+    ):
+        parar = (VENDA_CONTA_NAO_PRONTA, "ignorado", bloqueio)
+    elif not externos:
+        parar = (
+            VENDA_SEM_ANUNCIO,
+            "ignorado",
+            "nenhum anúncio no pedido nem vínculo vivo da conta com os SKUs",
+        )
+    elif not flex_config.pode_escrever(m):
+        parar = (VENDA_SIMULADO, "simulado", f"modo {m}: não escreve na plataforma")
+    elif plataforma == flex_envio.PLATAFORMA_SHOPEE and not flex_config.shopee_escrita():
+        parar = (
+            VENDA_SHOPEE_SO_LEITURA,
+            "ignorado",
+            "escrita da Shopee desligada (flex_shopee_escrita)",
+        )
+    if parar is not None:
+        out["resultado"], resultado, porque = parar
+        async with session_scope() as s:
+            for ext in externos or [None]:
+                s.add(
+                    _log(
+                        acao="desligar",
+                        modo=m,
+                        resultado=resultado,
+                        integration_id=integration_id,
+                        external_id=ext,
+                        plataforma=plataforma if plataforma_ok else None,
+                        estado_depois=DESLIGADO,
+                        sku=", ".join(sorted(codigos)) or None,
+                        motivo=f"{motivo}: {porque}",
+                        bling_id=bling_id,
+                    )
+                )
+        out["anuncios"] = [(ext, resultado) for ext in externos]
+        return out
+    cli = await _cliente(integ, {})
+    out["resultado"] = "escreveu"
+    for ext in externos:
+        if cli is None:
+            tipo = flex_api.SEM_PERMISSAO
+            async with session_scope() as s:
+                s.add(
+                    _log(
+                        acao="desligar",
+                        modo=m,
+                        resultado="erro",
+                        integration_id=integration_id,
+                        external_id=ext,
+                        plataforma=plataforma,
+                        motivo=motivo,
+                        erro="sem acesso à conta (credencial)",
+                        bling_id=bling_id,
+                    )
+                )
+        else:
+            tipo = await _escrever(
+                cli,
+                integration_id=integration_id,
+                external_id=ext,
+                plataforma=plataforma,
+                acao=_DESLIGAR_VENDA,
+                modo=m,
+                por=None,
+                esperar_trava=_ESPERA_TRAVA_EMERGENCIA,
+                bling_id=bling_id,
+                motivo=motivo,
+            )
+        out["anuncios"].append((ext, tipo))
+    logger.info(
+        "flex_venda_sem_peca_desligar",
+        bling_id=bling_id,
+        anuncios=[f"{e}:{t}" for e, t in out["anuncios"]],
+    )
+    return out
 
 
 # =============================================================================

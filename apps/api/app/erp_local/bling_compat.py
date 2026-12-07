@@ -337,16 +337,41 @@ def _current_situation(db, doc):
     return row[0] if row else DERIVED_SITUATION.get(doc["status"], 6)
 
 
-def _store_id(erp, db, data):
+def store_code(db, channel, store):
+    """Bling's code of a store here, or 0 when nobody knows it. DaVinci finds the store of an order
+    by it (store_info.bling_store_id) and, with the store, the invoice issuer and the label rule.
+
+    In order: the code the account's record took from DaVinci (source_profile); the key itself
+    when the account, or the switch-day copy (channel "bling"), is kept under Bling's code; and
+    DaVinci's own list of stores (the reference) for an account adopted from DaVinci, kept under
+    its integration there. On 07/12/2026 10 of the 66 accounts had only the last two (ML atlas and
+    ML fiore among them) and their orders would reach DaVinci with store 0: no issuer, no invoice.
+    """
+    store = str(store or "")
     row = db.execute(
-        "SELECT data FROM store_policies WHERE channel=? AND store=?",
-        (data.get("channel"), data.get("store")),
+        "SELECT data FROM store_policies WHERE channel=? AND store=?", (channel, store)
     ).fetchone()
-    if row:
-        profile = json.loads(row[0]).get("source_profile") or {}
-        if profile.get("bling_store_id"):
-            return int(profile["bling_store_id"])
-    return 0
+    policy = json.loads(row[0]) if row else {}
+    profile = policy.get("source_profile") or {}
+    if profile.get("bling_store_id"):
+        return int(profile["bling_store_id"])
+    if store.isdigit() and (channel == "bling" or policy.get("copied_from_bling")):
+        return int(store)
+    try:
+        found = db.execute(
+            "SELECT data FROM reference_rows WHERE kind='stores' "
+            "AND json_extract(data,'$.integration_id')=?",
+            (store,),
+        ).fetchall()
+    except sqlite3.OperationalError:  # DaVinci's reference was never read into this base
+        return 0
+    codes = {str(json.loads(r[0]).get("bling_store_id") or "") for r in found} - {""}
+    code = next(iter(codes)) if len(codes) == 1 else ""
+    return int(code) if code.isdigit() else 0
+
+
+def _store_id(erp, db, data):
+    return store_code(db, data.get("channel"), data.get("store"))
 
 
 def _contact_view(db, data):

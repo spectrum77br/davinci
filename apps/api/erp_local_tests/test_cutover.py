@@ -2,11 +2,13 @@
 
 from decimal import Decimal
 
+import pytest
 from test_core import run
 from test_product_details import with_origin
 
 from app.erp_local import cutover, readiness
 from app.erp_local.bling_compat import local_id
+from app.erp_local.core import ERPError
 
 
 def raw_order(identifier=555, situation=6, sku="demo.aparelho", **extra):
@@ -34,6 +36,13 @@ def raw_order(identifier=555, situation=6, sku="demo.aparelho", **extra):
         },
         **extra,
     }
+
+
+def notices(erp, event):
+    with erp.connection() as db:
+        return db.execute("SELECT count(*) FROM compat_outbox WHERE event=?", (event,)).fetchone()[
+            0
+        ]
 
 
 def physical(erp, sku="demo.aparelho"):
@@ -65,6 +74,32 @@ def test_open_orders_keep_their_ids_and_reserve_once(erp):
     assert again["already"] == 1 and physical(erp)[1] == before[1] + Decimal(2)
 
 
+def test_orders_waiting_on_a_cancellation_come_with_their_situation(erp):
+    """Aguardando Cancelamento (83955) and Verificar Cancelamento (83962) are still to be decided:
+    left in Bling, the margin approval or the Robô da Logística would find no order here."""
+    before = physical(erp)
+    orders, balances = notices(erp, "pedido.alteracao"), notices(erp, "estoque.alteracao")
+    raws = [raw_order(71, situation=83955), raw_order(72, situation=83962), raw_order(73)]
+    report = cutover.import_open_orders(erp, raws, depot="geral")
+    assert report["imported"] == 3 and report["waiting"] == 2
+    assert report["closed"] == 0 and report["blocked"] == []
+    with erp.connection() as db:
+        kept = dict(
+            db.execute(
+                "SELECT c.numeric_id,s.situation_id FROM compat_ids c JOIN compat_order_situations"
+                " s ON s.order_id=c.local_id WHERE c.kind='order'"
+            )
+        )
+    assert kept == {71: 83955, 72: 83962, 73: 6}
+    # DaVinci already holds the orders: only the balance that changed here is news.
+    assert notices(erp, "pedido.alteracao") == orders
+    assert notices(erp, "estoque.alteracao") > balances
+    # Engines off: each one holds its pieces here, as an own order does in those situations.
+    assert physical(erp)[1] == before[1] + Decimal(6)
+    again = cutover.import_open_orders(erp, raws, depot="geral")
+    assert again["already"] == 3 and again["waiting"] == 0
+
+
 def test_closed_orders_stay_out_and_unknown_products_are_listed(erp):
     before = physical(erp)
     report = cutover.import_open_orders(
@@ -87,6 +122,38 @@ def test_opening_balances_reach_the_reported_physical_and_replay_safely(erp):
     assert report["adjusted"] == 1 and report["unknown"] == 1
     assert physical(erp)[0] == Decimal(25)
     assert cutover.apply_opening_balances(erp, rows, depot="geral")["same"] == 1
+
+
+def test_with_the_own_stock_bling_is_compared_and_only_the_decided_codes_are_written(
+    erp, monkeypatch
+):
+    """Since 03/12/2026 the launches of the Estoque screen stay here: copying Bling's whole list on
+    the switch day would undo them."""
+    with_origin(erp, "demo.aparelho", 1001)
+    with_origin(erp, "demo.fone", 1002)
+    for sku, units in (("demo.aparelho", "10"), ("demo.fone", "4")):
+        run(
+            erp,
+            "stock.post",
+            {"sku": sku, "depot": "geral", "type": "B", "quantity": units, "reason": "x"},
+        )
+    rows = [
+        {"produto": {"id": 1001}, "saldoFisicoTotal": 12},
+        {"produto": {"id": 1002}, "saldoFisicoTotal": 4},
+        {"produto": {"id": 9999}, "saldoFisicoTotal": 3},
+    ]
+    seen = cutover.compare_physical(erp, rows, depot="geral")
+    assert seen["differences"] == [{"sku": "demo.aparelho", "here": "10.000", "bling": "12"}]
+    assert seen["unknown"] == 1 and "demo.aparelho" not in seen["only_here"]
+    assert physical(erp)[0] == Decimal(10)  # the comparison writes nothing
+    monkeypatch.setenv("ERP_ESTOQUE_PONTE", "0")
+    with pytest.raises(ERPError, match="já é próprio"):
+        cutover.apply_opening_balances(erp, rows, depot="geral")
+    assert physical(erp)[0] == Decimal(10)
+    report = cutover.apply_opening_balances(erp, rows, depot="geral", only=["demo.aparelho"])
+    assert report["adjusted"] == 1 and report["left"] == 1 and report["unknown"] == 1
+    assert physical(erp)[0] == Decimal(12) and physical(erp, "demo.fone")[0] == Decimal(4)
+    assert cutover.compare_physical(erp, rows, depot="geral")["differences"] == []
 
 
 def test_balance_comparison_lists_every_reservation_disagreement(erp):

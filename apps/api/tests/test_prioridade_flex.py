@@ -674,3 +674,31 @@ async def test_flex_reconhecido_depois_da_fila_da_nf_nao_troca(db: AsyncSession,
     assert "fila da NF" in fp.alerta and "refaça a NF" in fp.alerta
     alertas = await _alertas(db)
     assert len(alertas) == 1 and "DEPOIS de entrar na fila da NF" in alertas[0].message
+
+
+@pytest.mark.asyncio
+async def test_flex_na_fila_da_nf_sem_peca_no_sp_fica_no_aviso_sem_peca(db: AsyncSession, cenario):
+    """07/12/2026 (pedido 312990): na fila da NF E sem peça no .sp, o aviso é o
+    "o .sp não cobre" — antes os dois avisos se revezavam a cada rodada e a
+    trilha do pedido ganhou 15 linhas. A trilha só ganha linha quando o TIPO do
+    aviso muda; o texto do momento fica no pedido."""
+    bling = await cenario({"dg053.ci": 10, "dg053.sp": 0}, {"794002": [("dg053.ci", 1)]},
+                          flex=["794002"])  # fmt: skip
+    db.add(NfFaturamento(pedido_bling="794002", status_faturamento="processando"))
+    await db.commit()
+    for _ in range(3):
+        resumo = await prio.aplicar_prioridade_estoque(db, numeros=["794002"])
+        await db.commit()
+    assert bling.puts == []
+    assert "flex_na_fila_da_nf" not in resumo
+    fp = await _flex(db, "794002")
+    assert "não cobre" in fp.alerta and "fila da NF" not in fp.alerta
+    assert "dg053.sp tem 0 livre" in fp.alerta
+    # O .sp sumiu do Bling: outro texto, mesmo tipo de aviso — nada novo na trilha.
+    del bling.fisico["dg053.sp"]
+    await prio.aplicar_prioridade_estoque(db, numeros=["794002"])
+    await db.commit()
+    fp = await _flex(db, "794002")
+    assert "não existe ativo no Bling" in fp.alerta
+    assert await _trilha(db, "794002") == [("pedido_sem_sp", "pendente")]
+    assert len(await _alertas(db)) == 1

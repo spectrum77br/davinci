@@ -329,7 +329,7 @@ async def test_check_shopee_le_o_cep_do_lote(monkeypatch):
         def __init__(self, creds, on_token_refresh=None):
             pass
 
-        async def get_order_status_map(self, sns, com_cep=False):
+        async def get_order_status_map(self, sns, com_cep=False, com_itens=False):
             pedidos_feitos.append(com_cep)
             base = {
                 "status": "READY_TO_SHIP",

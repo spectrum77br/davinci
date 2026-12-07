@@ -119,6 +119,7 @@ from app.models import (
     User,
     UserRole,
 )
+from app.models.atendimento_brinde import AtendimentoBrinde
 from app.models.pedido_situacao import (
     SITUACOES_DA_CARGA,
     TIPO_PRODUTO_INCLUIDO,
@@ -242,6 +243,9 @@ TEXTOS: dict[str, str] = {
     ),
     "recebe_fora": "{sku} não está neste pedido: o valor tem de ir para um produto que fica.",
     "recebe_igual": "O valor tem de ir para outro produto, que fica no pedido.",
+    "brinde_da_oferta": (
+        "{sku} é o brinde da oferta do pedido não pago: ele não sai nem recebe valor por aqui."
+    ),
     "desconto_percentual": (
         "O desconto deste pedido está em percentual: não dá para incluir produto sem mudar o "
         "total da venda."
@@ -1821,6 +1825,29 @@ async def _travas_incluir(
     return p, produto
 
 
+async def _e_o_brinde_da_oferta(session: AsyncSession, bling_id: int | None, sku: str) -> bool:
+    """O código é o brinde que o Atendimento pôs neste pedido (a oferta do não pago).
+
+    Desde 07/12/2026 a linha do brinde aparece na tela Pedidos (`brinde._registrar_no_pedidos`),
+    e com ela a lixeira. Tirar por aqui deixaria o Atendimento dizendo "adicionado" e a linha
+    BRINDE nas Observações: quem tira o brinde é o Bling, à mão. `incerto` também: o PUT do
+    brinde pode ter valido, e o automático poria de novo.
+    """
+    alvo = _chave(sku)
+    if bling_id is None or not alvo:
+        return False
+    achou = await session.scalar(
+        select(AtendimentoBrinde.id)
+        .where(
+            AtendimentoBrinde.bling_id == bling_id,
+            AtendimentoBrinde.estado.in_(("adicionado", "incerto")),
+            func.lower(func.btrim(AtendimentoBrinde.sku)) == alvo,
+        )
+        .limit(1)
+    )
+    return achou is not None
+
+
 async def _travas_tirar(
     session: AsyncSession, numero: str, sku: str, sku_recebe: str
 ) -> tuple[PedidoNoSistema, PedidoAlteracao | None]:
@@ -1829,6 +1856,9 @@ async def _travas_tirar(
     pedido novo antes do clique seguinte): segue para a conferência ao vivo, que registra sem PUT
     se o Tirar valeu."""
     p = await _travas_do_pedido(session, numero)
+    for codigo in (sku, sku_recebe):
+        if await _e_o_brinde_da_oferta(session, p.bling_id, codigo):
+            raise AlteracaoRecusada("brinde_da_oferta", _frase("brinde_da_oferta", codigo))
     pendente = await _tirar_pendente(session, numero, sku, sku_recebe)
     if not sku_recebe:
         # O único produto do pedido (o pedido fake no ERP próprio): ninguém recebe o valor.

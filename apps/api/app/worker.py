@@ -45,6 +45,7 @@ from app.services import (
     flex_config,
     flex_motor,
     flex_tag_conta,
+    flex_venda,
     threema_envios,
     threema_registro,
 )
@@ -1566,6 +1567,33 @@ async def atendimento_troca_lote(ctx: dict) -> dict | None:
         return await _troca_lote_auto.atendimento_troca_lote(ctx)
     except Exception as e:  # noqa: BLE001 — o serviço já não levanta; cinto
         logger.error("atendimento_troca_lote_falhou", err=type(e).__name__)
+        return None
+
+
+# O brinde automático (07/12/2026, o dono): a cada 2 min, no segundo 30 dos minutos PARES.
+# O robô da prioridade de estoque (`prioridade_estoque_tick`) começa no segundo 0 dos
+# ímpares e reescreve o pedido inteiro em Em aberto: a rodada daqui não começa pedido
+# depois de 15 s (`brinde_auto.ORCAMENTO_S`) e ainda segura o lock da volta dele. O sweep
+# da NF roda no segundo 0 dos pares e leva de 0 a 3 s.
+_ATENDIMENTO_BRINDE_AUTO_MINUTOS = set(range(0, 60, 2))
+
+
+async def atendimento_brinde_auto(ctx: dict) -> dict | None:
+    """A cada 2 min: põe o brinde no pedido não pago que foi pago depois da oferta.
+
+    Pelos passos e travas do botão do Comunicador (`brinde.adicionar` sem pessoa: um
+    PUT, a linha a R$ 0,01, o total igual, a linha na tela Pedidos) — ver
+    services/atendimento/brinde_auto.py. Até 5 pedidos por rodada, uma rodada por vez
+    (trava no Redis, 300 s). Sai na hora com `atendimento_brinde_auto` desligada.
+    """
+    if not _settings.atendimento_brinde_auto:
+        return None
+    from app.services.atendimento import brinde_auto as _brinde_auto
+
+    try:
+        return await _brinde_auto.atendimento_brinde_auto(ctx)
+    except Exception as e:  # noqa: BLE001 — o serviço já não levanta; cinto
+        logger.error("atendimento_brinde_auto_falhou", err=type(e).__name__)
         return None
 
 
@@ -4625,6 +4653,13 @@ async def prioridade_estoque_tick(ctx: dict) -> None:
             logger.debug("prioridade_estoque_noop", **summary)
     except Exception:  # noqa: BLE001
         logger.exception("prioridade_estoque_unhandled")
+    # Pedido Flex sem peça no local (07/12/2026): logo depois do robô gravar o
+    # aviso, desliga o Flex do anúncio na hora e avisa no Threema — uma vez por
+    # pedido (services/flex_venda). Sem pedido assim: 1 SELECT.
+    try:
+        await flex_venda.tratar()
+    except Exception:  # noqa: BLE001
+        logger.exception("flex_sem_peca_unhandled")
 
 
 async def prioridade_estoque_estorno_tick(ctx: dict) -> None:
@@ -4682,12 +4717,71 @@ async def flex_motor_tick(ctx: dict) -> None:
         logger.debug("flex_motor_desligado")
         return
     try:
-        resumo = await flex_motor.rodar_motor(origem="cron")
+        # Revisão de 07/12/2026: o passe rápido da Shopee (ou o gancho do
+        # pedido) segurando a trava fazia a rodada inteira ser PULADA — 15 min
+        # sem ligar, sem descoberta e sem conferir as contas. A rodada espera a
+        # trava um pouco (o prazo dela conta essa espera).
+        resumo = await flex_motor.rodar_motor(
+            origem="cron", esperar_trava=flex_motor.ESPERA_TRAVA_RODADA_S
+        )
     except Exception:  # noqa: BLE001
         logger.exception("flex_motor_unhandled")
         return
     if resumo.get("ocupado"):
         logger.info("flex_motor_ocupado")
+
+
+def _minutos_flex_rapida() -> set[int]:
+    """Minutos do passe rápido da Shopee (07/12/2026): 5 e 10 min depois de
+    cada rodada (com 15 → :02/:07/:17/:22/:32/:37/:47/:52). Com a rodada ainda
+    rodando, o passe sai sem fazer nada (trava ocupada). Com intervalo 1 ou 5
+    a rodada já ocupa esses minutos e o conjunto sai VAZIO (ver
+    `_crons_flex_rapida`)."""
+    minutos = _minutos_flex()
+    return {(m + d) % 60 for m in minutos for d in (5, 10)} - minutos
+
+
+# Prazo do job do passe rápido (revisão de 07/12/2026): o passe segura a trava
+# do motor; com 300 s, o de :07 que começasse atrasado ainda estaria nela às
+# :12. As leituras param em 90 s e as escritas em 150 s (flex_motor).
+_FLEX_RAPIDA_TIMEOUT_S = 200
+
+
+def _crons_flex_rapida() -> list:
+    """O cron do passe rápido, só quando sobra minuto para ele. Com
+    `minute=set()` o arq procura o próximo horário num laço sem fim — na SUBIDA
+    do worker, que travaria inteiro (NF, prioridade, logística, Flex) sem dar
+    erro. Com intervalo 1 ou 5 a própria rodada já roda nesses minutos: sem
+    passe rápido."""
+    minutos = _minutos_flex_rapida()
+    if not minutos:
+        return []
+    return [
+        cron(
+            flex_rapida_tick,
+            minute=minutos,
+            run_at_startup=False,
+            timeout=_FLEX_RAPIDA_TIMEOUT_S,
+        )
+    ]
+
+
+async def flex_rapida_tick(ctx: dict) -> None:
+    """Passe rápido da Shopee entre as rodadas do Flex (07/12/2026): relê só os
+    anúncios da Shopee que a regra não quer ligados (até 1.000, de 50 em 50) e
+    desliga o que estiver ligado — a Entrega Direta ligada por fora (ou a que a
+    Shopee demora para mostrar desligada) não espera a rodada seguinte. Só com
+    modo e escrita da Shopee que escrevem; nunca liga."""
+    await flex_config.carregar(forcar=True)
+    if flex_config.modo() == flex_config.MODO_DESLIGADO:
+        return
+    try:
+        resumo = await flex_motor.rodar_motor(origem="rapida", rapida=True)
+    except Exception:  # noqa: BLE001
+        logger.exception("flex_rapida_unhandled")
+        return
+    if resumo.get("ocupado"):
+        logger.debug("flex_rapida_ocupado")
 
 
 async def flex_tag_conta_tick(ctx: dict) -> None:
@@ -6392,6 +6486,8 @@ class WorkerSettings:
         # gancho do pedido Flex. 15 min de teto: até 400 leituras do ML + as
         # escritas da rodada, uma de cada vez.
         func(flex_motor_tick, timeout=900),
+        # Passe rápido da Shopee entre as rodadas (07/12/2026): só desliga.
+        func(flex_rapida_tick, timeout=_FLEX_RAPIDA_TIMEOUT_S),
         # Botão "Sincronizar" do Flex com a rodada ocupada: tenta a cada 1 min.
         func(flex_motor_run, timeout=900, max_tries=_FLEX_MOTOR_RUN_TENTATIVAS),
         func(flex_reavaliar_run, timeout=300),
@@ -6457,6 +6553,9 @@ class WorkerSettings:
         # para enfileirar uma rodada à mão (a primeira é acompanhada pelo
         # dono). Uma tentativa só: quem escreve no Bling não repete sozinho.
         func(atendimento_troca_lote, timeout=540, max_tries=1),
+        # O brinde automático (07/12/2026): aqui também para dar para enfileirar uma
+        # rodada à mão. Uma tentativa só: quem escreve no Bling não repete sozinho.
+        func(atendimento_brinde_auto, timeout=300, max_tries=1),
         # O agente (20/10/2026): aqui também para dar para enfileirar à mão.
         # O replay tenta uma vez só: cada tentativa chama o modelo (custo).
         func(atendimento_indexar_pares, timeout=600),
@@ -6973,6 +7072,17 @@ class WorkerSettings:
             run_at_startup=False,
             timeout=540,
         ),
+        # O brinde automático (07/12/2026), no segundo 30 dos minutos pares.
+        # `timeout=300` = a trava da rodada no Redis; nenhum pedido começa depois de
+        # 15 s, então o arq não mata o job no meio de um PUT. Sai na hora com a chave
+        # `atendimento_brinde_auto` desligada.
+        cron(
+            atendimento_brinde_auto,
+            minute=_ATENDIMENTO_BRINDE_AUTO_MINUTOS,
+            second=30,
+            run_at_startup=False,
+            timeout=300,
+        ),
         # O agente (20/10/2026, ver _ATENDIMENTO_PARES_MINUTOS): os pares de
         # hora em hora (até 500 conversas por rodada; cerca de 42 por hora em
         # produção), os sites da marca de madrugada (cerca de 57 páginas a 1
@@ -7190,6 +7300,9 @@ class WorkerSettings:
         # zerou → Flex desligado em até X min" é este intervalo; o gancho do
         # pedido Flex (flex_reavaliar_run) só acelera o desligar.
         cron(flex_motor_tick, minute=_minutos_flex(), run_at_startup=False, timeout=900),
+        # Passe rápido da Shopee (07/12/2026): 5 e 10 min depois de cada rodada
+        # (sem ele quando a rodada já ocupa esses minutos — `_crons_flex_rapida`).
+        *_crons_flex_rapida(),
         # M-365: em :36, entre a rodada de :27 (4 a 8 min) e a de :42.
         cron(flex_tag_conta_tick, minute=36, run_at_startup=False, timeout=900),
         # Vigia de importação (robô da Ouvidoria: pedido pago no ML/Shopee/

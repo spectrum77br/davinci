@@ -123,6 +123,19 @@ def _cep_recusado(shop_id: int) -> bool:
     return True
 
 
+def _itens_do_pedido(pedido: dict) -> list[str]:
+    """Os `item_id` (anúncios) do `item_list` do pedido, sem repetir — só o id:
+    nome, preço e variação ficam aqui (revisão de 07/12/2026)."""
+    out: list[str] = []
+    for item in pedido.get("item_list") or ():
+        if not isinstance(item, dict):
+            continue
+        ext = str(item.get("item_id") or "").strip()
+        if ext and ext not in out:
+            out.append(ext)
+    return out
+
+
 def _corpo_json(r: httpx.Response, what: str) -> dict:
     """Corpo da resposta como dict — ou erro LEGÍVEL quando a Shopee responde
     fora do JSON (07/09: o nginx do convert_image devolveu 413 em HTML e o
@@ -366,7 +379,7 @@ class ShopeeClient:
         return response if isinstance(response, dict) else {}
 
     async def get_order_status_map(
-        self, order_sns: list[str], *, com_cep: bool = False
+        self, order_sns: list[str], *, com_cep: bool = False, com_itens: bool = False
     ) -> dict[str, dict]:
         """Batch-fetch order_status + update_time for up to 50 order_sns at a time.
 
@@ -395,6 +408,11 @@ class ShopeeClient:
         pedir só o CEP: o resto do endereço (nome, rua, telefone…) é descartado
         aqui mesmo, antes de devolver — nunca chega ao banco nem ao log (ver
         services/cep_loja e o comentário dos campos do atendimento, abaixo).
+
+        `com_itens` (revisão de 07/12/2026 — só o shipment check pede): soma o
+        campo opcional `item_list` e devolve só os ids dos anúncios em
+        `"itens"` (o pedido Flex sem peça no local desliga o Flex deles).
+
         Pedir o CEP nunca custa o resto: QUALQUER recusa do lote com o
         endereço (inclusive `error_permission`/`error_auth`, que a Shopee pode
         dar só pelo campo) faz o mesmo lote ir de novo como sempre foi, sem o
@@ -409,8 +427,11 @@ class ShopeeClient:
         path = "/api/v2/order/get_order_detail"
         # ship_by_date = "despachar até" (epoch UTC) — vira o horário de corte
         # do pedido na aba Pedidos do Controle de Estoque. package_list +
-        # shipping_carrier = o canal de envio (Flex).
+        # shipping_carrier = o canal de envio (Flex). item_list (`com_itens`)
+        # = os anúncios que venderam — só o `item_id` sai daqui.
         campos = "order_status,update_time,ship_by_date,package_list,shipping_carrier"
+        if com_itens:
+            campos += ",item_list"
 
         renovacoes = 0
 
@@ -502,6 +523,8 @@ class ShopeeClient:
                         "package_list": pacotes,
                         "shipping_carrier": o.get("shipping_carrier") or None,
                     }
+                    if com_itens:
+                        out[str(sn)]["itens"] = _itens_do_pedido(o)
                     if com_cep:
                         # SÓ o CEP: o endereço inteiro não sai daqui.
                         out[str(sn)]["cep"] = (

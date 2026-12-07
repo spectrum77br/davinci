@@ -7,6 +7,7 @@ financial posting and never execute channel/fiscal/carrier automations.
 from decimal import Decimal
 from uuid import uuid4
 
+from app.erp_local import pedido_estoque
 from app.erp_local.core import ERPError, dumps, number, text, total
 from app.erp_local.finance import day, paid, today
 
@@ -312,13 +313,23 @@ def apply(erp, db, key, kind, p, *, pos_cash_id=None):
         identifier = previous["id"] if previous else str(uuid4())
         if previous and previous["status"] == "reserved":
             for sku, quantity in old["requirements"].items():
-                erp.move(
-                    db, key, sku, old["depot"], Decimal(0), -Decimal(quantity), "edição de pedido"
+                pedido_estoque.mover(
+                    erp,
+                    db,
+                    old,
+                    key,
+                    sku,
+                    old["depot"],
+                    Decimal(0),
+                    -Decimal(quantity),
+                    "edição de pedido",
                 )
         if status == "reserved":
             for sku, quantity in data["requirements"].items():
-                erp.move(
+                pedido_estoque.mover(
+                    erp,
                     db,
+                    data,
                     key,
                     sku,
                     depot,
@@ -360,8 +371,10 @@ def apply(erp, db, key, kind, p, *, pos_cash_id=None):
                     "sale_review", "Concilie contas e separação antes de voltar à digitação.", 409
                 )
             for sku, quantity in data["requirements"].items():
-                erp.move(
+                pedido_estoque.mover(
+                    erp,
                     db,
+                    data,
                     key,
                     sku,
                     data["depot"],
@@ -396,8 +409,16 @@ def apply(erp, db, key, kind, p, *, pos_cash_id=None):
             erp.items(db, data["fulfillment_items"])
         deposits.require_active(db, data["depot"], sale=True)
         for sku, quantity in data["requirements"].items():
-            erp.move(
-                db, key, sku, data["depot"], Decimal(0), Decimal(quantity), "confirmação de pedido"
+            pedido_estoque.mover(
+                erp,
+                db,
+                data,
+                key,
+                sku,
+                data["depot"],
+                Decimal(0),
+                Decimal(quantity),
+                "confirmação de pedido",
             )
         data["situation"] = "reserved"
         data["version"] = data.get("version", 0) + 1
@@ -473,8 +494,10 @@ def apply(erp, db, key, kind, p, *, pos_cash_id=None):
             "sale_stock_status", "O pedido não possui saída de estoque para estornar.", 409
         )
     for sku, quantity in data["requirements"].items():
-        erp.move(
+        pedido_estoque.mover(
+            erp,
             db,
+            data,
             key,
             sku,
             data["depot"],

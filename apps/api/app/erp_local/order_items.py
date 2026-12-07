@@ -28,6 +28,7 @@ import json
 from collections import Counter
 from decimal import Decimal
 
+from app.erp_local import pedido_estoque
 from app.erp_local.core import ERPError, dumps, number, text, total
 
 SCHEMA = """
@@ -144,8 +145,10 @@ def apply(erp, db, operation_key, payload):
     # What leaves is released first: a swap inside the same parts needs no free balance.
     for sku in sorted(deltas, key=lambda s: (deltas[s] > 0, s)):
         if deltas[sku]:
-            erp.move(
+            pedido_estoque.mover(
+                erp,
                 db,
+                order,
                 operation_key,
                 sku,
                 order["depot"],
