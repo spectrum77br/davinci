@@ -1,7 +1,25 @@
 <script setup lang="ts">
+// NF Faturador › Cadastros: as sub-abas Faturador, Etiqueta e Impressão (cada uma com a sua tabela),
+// usadas na emissão pelas contas (Cadastros › Contas).
+// M-571 (Harry 06/12/2026, pedido do dono; regra 18 do PADRAO-ESTETICO): incluir e excluir como
+// Estoque › Produtos, pela peça comum da M-550 (composables/useSelecaoLote.ts; como usar:
+// components/SelecaoLote.LEIAME.md), do mesmo jeito nas três sub-abas. Caixinha na 1ª coluna
+// (cabeçalho vazio; só marca, não abre a janela); clicar no resto da linha abre a janela de hoje,
+// sem o "remover" (excluir só pela lixeira). Na barra, da esquerda: recarregar | + Incluir (branco,
+// no lugar do "Novo faturador" / "Nova etiqueta" / "Nova impressão": a mesma janela do criar da
+// sub-aba, para quem via o "Novo…", `nf_faturador` › editar) e, à direita, Selecionar todos |
+// lixeira | "8 faturadores · 0 selecionados" / "8 etiquetas · 0 selecionadas" / "4 impressões · 0
+// selecionadas" ×. Quem exclui = quem via o "remover": `nf_faturador` › excluir (administrador
+// sempre); os outros veem a lixeira e as caixinhas desligadas, com a dica da peça ("Sem
+// permissão"). Sem detalhe por item (o Excluir liga assim que a janela abre); a janela lista as
+// marcadas pela 1ª coluna (Nome, Plataforma, Tipo), a pergunta do "remover" de hoje e o aviso da
+// emissão. A rota é POST /api/nf-cadastro/excluir-varios com o tipo da sub-aba: cada id pelo
+// "remover" de hoje, procurado só na tabela do tipo; os recusados seguem marcados, com o motivo.
+// Trocar de sub-aba ou recarregar limpa a seleção (não guarda entre sub-abas).
 import { TABS_NF } from '~/lib/navGroups'
 import { computed, ref, watch } from 'vue'
-import { Plus, RefreshCw, X, Trash2, Lock, Eye, EyeOff } from 'lucide-vue-next'
+import { Plus, RefreshCw, X, Lock, Eye, EyeOff } from 'lucide-vue-next'
+import { numeroLote, rotaDeLote, useSelecaoLote } from '~/composables/useSelecaoLote'
 
 definePageMeta({
   middleware: ['permission'],
@@ -180,15 +198,6 @@ async function saveFat(confirmado = false) {
     fatEditing.value = null; await loadFaturadores()
   } catch (e: any) { saveErr.value = errCode(e) } finally { saving.value = false }
 }
-async function removeFat() {
-  if (!fatEditing.value) return
-  if (!confirm('Remover este faturador?')) return
-  saving.value = true; saveErr.value = null
-  try {
-    await api(`/api/nf-cadastro/faturadores/${fatEditing.value.id}`, { method: 'DELETE' })
-    fatEditing.value = null; await loadFaturadores()
-  } catch (e: any) { saveErr.value = errCode(e) } finally { saving.value = false }
-}
 async function loadFaturadores() {
   loading.value = true; error.value = null
   try { faturadores.value = await api<Faturador[]>('/api/nf-cadastro/faturadores') }
@@ -253,13 +262,6 @@ async function saveEtq() {
   try { await api(`/api/nf-cadastro/etiquetas/${etqEditing.value.id}`, { method: 'PATCH', body: buildEtqBody(etqForm.value) }); etqEditing.value = null; await loadEtiquetas() }
   catch (e: any) { saveErr.value = errCode(e) } finally { saving.value = false }
 }
-async function removeEtq() {
-  if (!etqEditing.value) return
-  if (!confirm('Remover esta etiqueta?')) return
-  saving.value = true; saveErr.value = null
-  try { await api(`/api/nf-cadastro/etiquetas/${etqEditing.value.id}`, { method: 'DELETE' }); etqEditing.value = null; await loadEtiquetas() }
-  catch (e: any) { saveErr.value = errCode(e) } finally { saving.value = false }
-}
 async function loadEtiquetas() {
   loading.value = true; error.value = null
   try { etiquetas.value = await api<Etiqueta[]>('/api/nf-cadastro/etiquetas') }
@@ -318,13 +320,6 @@ async function saveImp() {
   try { await api(`/api/nf-cadastro/impressoes/${impEditing.value.id}`, { method: 'PATCH', body: buildImpBody(impForm.value) }); impEditing.value = null; await loadImpressoes() }
   catch (e: any) { saveErr.value = errCode(e) } finally { saving.value = false }
 }
-async function removeImp() {
-  if (!impEditing.value) return
-  if (!confirm('Remover esta impressão?')) return
-  saving.value = true; saveErr.value = null
-  try { await api(`/api/nf-cadastro/impressoes/${impEditing.value.id}`, { method: 'DELETE' }); impEditing.value = null; await loadImpressoes() }
-  catch (e: any) { saveErr.value = errCode(e) } finally { saving.value = false }
-}
 async function loadImpressoes() {
   loading.value = true; error.value = null
   try { impressoes.value = await api<Impressao[]>('/api/nf-cadastro/impressoes') }
@@ -350,19 +345,102 @@ async function loadCurrent() {
   if (tab.value === 'etiqueta') return loadEtiquetas()
   return loadImpressoes()
 }
-watch(tab, () => { void loadCurrent() })
+
+// ===========================================================================
+// M-571: seleção e excluir vários (a peça da M-550), uma por sub-aba
+// ===========================================================================
+// O aviso da janela (do pedido do dono, letra por letra).
+const AVISO_EMISSAO = 'Atenção: a exclusão pode afetar a emissão de notas e etiquetas das contas que usam este item.'
+const URL_LOTE = '/api/nf-cadastro/excluir-varios'
+// A pergunta do "remover" de hoje, copiada ("Remover este faturador?"); com várias, no plural.
+const perguntaFat = (n: number) => (n === 1 ? 'Remover este faturador?' : `Remover estes ${numeroLote(n)} faturadores?`)
+const perguntaEtq = (n: number) => (n === 1 ? 'Remover esta etiqueta?' : `Remover estas ${numeroLote(n)} etiquetas?`)
+const perguntaImp = (n: number) => (n === 1 ? 'Remover esta impressão?' : `Remover estas ${numeroLote(n)} impressões?`)
+
+const loteFat = rotaDeLote<Faturador>({ api, url: URL_LOTE, idDe: (f) => f.id, corpo: () => ({ tipo: 'faturador' }) })
+const selFat = useSelecaoLote<Faturador>({
+  itens: sortedFaturadores,
+  idDe: (f) => f.id,
+  nomeDe: (f) => f.nome,
+  singular: 'faturador',
+  plural: 'faturadores',
+  genero: 'o', // "8 faturadores · 0 selecionados", "2 excluídos"
+  limparAo: [tab],
+  excluir: { pode: canDelete, lote: loteFat.lote, frase: (l) => perguntaFat(l.length) },
+  aoTerminar: () => loadFaturadores(),
+})
+const loteEtq = rotaDeLote<Etiqueta>({ api, url: URL_LOTE, idDe: (e) => e.id, corpo: () => ({ tipo: 'etiqueta' }) })
+const selEtq = useSelecaoLote<Etiqueta>({
+  itens: sortedEtiquetas,
+  idDe: (e) => e.id,
+  nomeDe: (e) => e.plataforma,
+  singular: 'etiqueta',
+  plural: 'etiquetas',
+  genero: 'a', // "8 etiquetas · 0 selecionadas", "2 excluídas"
+  limparAo: [tab],
+  excluir: { pode: canDelete, lote: loteEtq.lote, frase: (l) => perguntaEtq(l.length) },
+  aoTerminar: () => loadEtiquetas(),
+})
+const loteImp = rotaDeLote<Impressao>({ api, url: URL_LOTE, idDe: (i) => i.id, corpo: () => ({ tipo: 'impressao' }) })
+const selImp = useSelecaoLote<Impressao>({
+  itens: sortedImpressoes,
+  idDe: (i) => i.id,
+  nomeDe: (i) => i.tipo,
+  singular: 'impressão',
+  plural: 'impressões',
+  genero: 'a', // "4 impressões · 0 selecionadas", "2 excluídas"
+  limparAo: [tab],
+  excluir: { pode: canDelete, lote: loteImp.lote, frase: (l) => perguntaImp(l.length) },
+  aoTerminar: () => loadImpressoes(),
+})
+// A peça da sub-aba aberta (a barra e o aviso do fim).
+const selecao = computed(() => (tab.value === 'faturador' ? selFat : tab.value === 'etiqueta' ? selEtq : selImp))
+
+// + Incluir: a janela do criar de hoje da sub-aba aberta.
+function incluir() {
+  if (tab.value === 'faturador') return openFatNew()
+  if (tab.value === 'etiqueta') return openEtqNew()
+  return openImpNew()
+}
+// O recarregar de hoje; agora também limpa a seleção da sub-aba.
+async function recarregar() {
+  selecao.value.limpar()
+  await loadCurrent()
+}
+
+// Trocar de sub-aba relê a lista dela (a seleção já limpa pela peça) e fecha o aviso do fim.
+watch(tab, () => {
+  for (const s of [selFat, selEtq, selImp]) s.fecharResultado()
+  void loadCurrent()
+})
 await loadFaturadores()
 </script>
 
 <template>
   <div class="space-y-4">
     <RouteTabs :tabs="TABS_NF" />
+    <!-- M-571: à esquerda, recarregar | + Incluir (branco, no tamanho da barra do molde: abre a
+         janela do criar de hoje da sub-aba, no lugar do "Novo faturador" / "Nova etiqueta" /
+         "Nova impressão"); à direita, a peça da M-550: Selecionar todos | lixeira | contador ×.
+         Na janela da lixeira, depois da pergunta do "remover" de hoje e da lista, o aviso da
+         emissão. -->
     <div class="flex flex-wrap items-center gap-3">
       <!-- M-241 (02/12/2026): título da tela 22px/600, −0,55px (como o PageHeader). -->
       <h1 class="text-[22px] font-semibold tracking-[-0.55px]">NF — Cadastros</h1>
-      <Button size="sm" variant="ghost" :disabled="loading" @click="loadCurrent">
+      <Button size="sm" variant="ghost" :disabled="loading" data-acao="recarregar" @click="recarregar">
         <RefreshCw class="size-4 mr-1" /> recarregar
       </Button>
+      <button v-if="canEdit" type="button" class="btn btn-sm h-7 py-0" data-acao="incluir" @click="incluir">
+        <Plus class="size-4 mr-1" /> Incluir
+      </button>
+      <SelecaoLoteBarra :selecao="selecao">
+        <template #janela>
+          <p
+            class="rounded border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+            data-aviso="emissao"
+          >{{ AVISO_EMISSAO }}</p>
+        </template>
+      </SelecaoLoteBarra>
     </div>
 
     <!-- Tabs. M-241 (02/12/2026): no padrão das abas do tema (globals.css: .abas-padrao,
@@ -381,29 +459,31 @@ await loadFaturadores()
 
     <div v-if="error" class="text-sm text-red-500">erro: {{ error }}</div>
 
+    <!-- M-571: o fim da lixeira — "2 excluídos" e, em vermelho, os recusados com o motivo. -->
+    <SelecaoLoteResultado :selecao="selecao" />
+
     <!-- ==================== FATURADOR ==================== -->
     <div v-if="tab === 'faturador'" class="space-y-3">
-      <div class="flex items-center">
-        <p class="text-sm text-muted-foreground">
-          Emissores de NF. Cada linha é um tipo (bling avulso, exclusivo, upseller…). Lista aberta —
-          a regra de emissão é programada depois.
-        </p>
-        <Button v-if="canEdit" size="sm" class="ml-auto shrink-0" @click="openFatNew">
-          <Plus class="size-4 mr-1" /> Novo faturador
-        </Button>
-      </div>
+      <!-- M-571: o "Novo faturador" saiu daqui (é o + Incluir da barra). -->
+      <p class="text-sm text-muted-foreground">
+        Emissores de NF. Cada linha é um tipo (bling avulso, exclusivo, upseller…). Lista aberta —
+        a regra de emissão é programada depois.
+      </p>
 
       <!-- M-241 (02/12/2026): as três tabelas (Faturador, Etiqueta, Impressão) no padrão do tema
            (.tabela-padrao, globals.css): cabeçalho e linha com o mouse na cor do tema, células
            brancas 12px/400 pretas na letra do sistema (% e NCM sem mono), tudo no centro e à
            esquerda só a 1ª coluna e a Observação (texto comprido), sem linha vertical; uma
            moldura só, a de fora (0,75px, raio 4px). Saíram a grade da table, o fundo, o hover, o
-           negrito, o cinza e o alinhamento próprios, que venciam os comuns. -->
+           negrito, o cinza e o alinhamento próprios, que venciam os comuns.
+           M-571: na frente, a caixinha de seleção (cabeçalho vazio; o clique nela só marca); a
+           1ª coluna de dados (Nome, Plataforma, Tipo) continua à esquerda com text-left. -->
       <div class="hidden md:block rounded border-[0.75px] overflow-x-auto">
         <table class="tabela-padrao w-full text-sm min-w-[900px] border-collapse">
           <thead>
             <tr class="whitespace-nowrap">
-              <th class="px-3 py-2">Nome</th>
+              <th class="px-2 py-2 w-8" aria-label="Seleção"></th>
+              <th class="px-3 py-2 text-left">Nome</th>
               <th class="px-3 py-2">Modo</th>
               <th class="px-3 py-2">NF cheia</th>
               <th class="px-3 py-2" title="Sim = a nota leva o número da DUIMP cadastrado em Compras para o produto">Obs DUIMP</th>
@@ -418,7 +498,10 @@ await loadFaturadores()
           </thead>
           <tbody>
             <tr v-for="f in sortedFaturadores" :key="f.id" class="cursor-pointer" @click="openFatEdit(f)">
-              <td class="px-3 py-2 whitespace-nowrap">{{ f.nome }}</td>
+              <td class="px-2 py-2 text-center" data-coluna="selecao" @click.stop>
+                <SelecaoLoteCaixa :selecao="selFat" :item="f" />
+              </td>
+              <td class="px-3 py-2 whitespace-nowrap text-left">{{ f.nome }}</td>
               <td class="px-3 py-2 whitespace-nowrap">{{ modoLabel(f.modo) }}</td>
               <td class="px-3 py-2 text-center">{{ f.nf_cheia ? 'Sim' : '—' }}</td>
               <td class="px-3 py-2 text-center">{{ f.observacao_duimp ? 'Sim' : '—' }}</td>
@@ -438,7 +521,7 @@ await loadFaturadores()
               </td>
             </tr>
             <tr v-if="!loading && faturadores.length === 0">
-              <td colspan="11" class="px-3 py-6 text-center text-muted-foreground">nenhum faturador</td>
+              <td colspan="12" class="px-3 py-6 text-center text-muted-foreground">nenhum faturador</td>
             </tr>
           </tbody>
         </table>
@@ -447,6 +530,7 @@ await loadFaturadores()
       <div class="md:hidden space-y-2">
         <div v-for="f in sortedFaturadores" :key="f.id" class="border rounded-md p-3 space-y-2 hover:bg-muted/20 cursor-pointer" @click="openFatEdit(f)">
           <div class="flex items-start gap-2">
+            <SelecaoLoteCaixa :selecao="selFat" :item="f" class="mt-0.5" />
             <div class="flex-1 min-w-0">
               <div class="font-medium truncate">{{ f.nome }}</div>
               <div class="text-xs text-muted-foreground truncate">{{ modoLabel(f.modo) }}</div>
@@ -469,21 +553,18 @@ await loadFaturadores()
 
     <!-- ==================== ETIQUETA ==================== -->
     <div v-else-if="tab === 'etiqueta'" class="space-y-3">
-      <div class="flex items-center">
-        <p class="text-sm text-muted-foreground">
-          Onde a NF já emitida é inserida na plataforma p/ liberar a etiqueta. Só a Amazon tem regra
-          própria (site + agenda); o resto vai pelo Upseller.
-        </p>
-        <Button v-if="canEdit" size="sm" class="ml-auto shrink-0" @click="openEtqNew">
-          <Plus class="size-4 mr-1" /> Nova etiqueta
-        </Button>
-      </div>
+      <!-- M-571: o "Nova etiqueta" saiu daqui (é o + Incluir da barra). -->
+      <p class="text-sm text-muted-foreground">
+        Onde a NF já emitida é inserida na plataforma p/ liberar a etiqueta. Só a Amazon tem regra
+        própria (site + agenda); o resto vai pelo Upseller.
+      </p>
 
       <div class="hidden md:block rounded border-[0.75px] overflow-x-auto">
         <table class="tabela-padrao w-full text-sm min-w-[600px] border-collapse">
           <thead>
             <tr class="whitespace-nowrap">
-              <th class="px-3 py-2">Plataforma</th>
+              <th class="px-2 py-2 w-8" aria-label="Seleção"></th>
+              <th class="px-3 py-2 text-left">Plataforma</th>
               <th class="px-3 py-2">Regra</th>
               <th class="px-3 py-2">AdsPower</th>
               <th class="px-3 py-2 text-left">Observação</th>
@@ -491,13 +572,16 @@ await loadFaturadores()
           </thead>
           <tbody>
             <tr v-for="e in sortedEtiquetas" :key="e.id" class="cursor-pointer" @click="openEtqEdit(e)">
-              <td class="px-3 py-2 whitespace-nowrap">{{ e.plataforma }}</td>
+              <td class="px-2 py-2 text-center" data-coluna="selecao" @click.stop>
+                <SelecaoLoteCaixa :selecao="selEtq" :item="e" />
+              </td>
+              <td class="px-3 py-2 whitespace-nowrap text-left">{{ e.plataforma }}</td>
               <td class="px-3 py-2 whitespace-nowrap">{{ etqModoLabel(e.modo) }}</td>
               <td class="px-3 py-2 whitespace-nowrap">{{ e.ads_power || '—' }}</td>
               <td class="px-3 py-2 text-left">{{ e.observacao || '—' }}</td>
             </tr>
             <tr v-if="!loading && etiquetas.length === 0">
-              <td colspan="4" class="px-3 py-6 text-center text-muted-foreground">nenhuma etiqueta</td>
+              <td colspan="5" class="px-3 py-6 text-center text-muted-foreground">nenhuma etiqueta</td>
             </tr>
           </tbody>
         </table>
@@ -505,7 +589,10 @@ await loadFaturadores()
 
       <div class="md:hidden space-y-2">
         <div v-for="e in sortedEtiquetas" :key="e.id" class="border rounded-md p-3 space-y-1 hover:bg-muted/20 cursor-pointer" @click="openEtqEdit(e)">
-          <div class="font-medium">{{ e.plataforma }}</div>
+          <div class="flex items-start gap-2">
+            <SelecaoLoteCaixa :selecao="selEtq" :item="e" class="mt-0.5" />
+            <div class="font-medium">{{ e.plataforma }}</div>
+          </div>
           <div class="text-xs text-muted-foreground">{{ etqModoLabel(e.modo) }}</div>
           <div v-if="e.ads_power" class="text-xs"><span class="text-muted-foreground">AdsPower:</span> {{ e.ads_power }}</div>
           <div v-if="e.observacao" class="text-xs break-words">{{ e.observacao }}</div>
@@ -516,23 +603,20 @@ await loadFaturadores()
 
     <!-- ==================== IMPRESSÃO ==================== -->
     <div v-else class="space-y-3">
-      <div class="flex items-center">
-        <p class="text-sm text-muted-foreground">
-          Como a etiqueta é impressa depois da NF. Tipos: agência (etiqueta+declaração), correios
-          (etiqueta+NF), próprio (Melhor Envio, só Amazon) e flex (lido de cada pedido). Uma conta
-          pode ter mais de um: o principal, que o robô da NF usa, e os adicionais, marcados em
-          Cadastros › Contas, na coluna Impressão.
-        </p>
-        <Button v-if="canEdit" size="sm" class="ml-auto shrink-0" @click="openImpNew">
-          <Plus class="size-4 mr-1" /> Nova impressão
-        </Button>
-      </div>
+      <!-- M-571: o "Nova impressão" saiu daqui (é o + Incluir da barra). -->
+      <p class="text-sm text-muted-foreground">
+        Como a etiqueta é impressa depois da NF. Tipos: agência (etiqueta+declaração), correios
+        (etiqueta+NF), próprio (Melhor Envio, só Amazon) e flex (lido de cada pedido). Uma conta
+        pode ter mais de um: o principal, que o robô da NF usa, e os adicionais, marcados em
+        Cadastros › Contas, na coluna Impressão.
+      </p>
 
       <div class="hidden md:block rounded border-[0.75px] overflow-x-auto">
         <table class="tabela-padrao w-full text-sm min-w-[720px] border-collapse">
           <thead>
             <tr class="whitespace-nowrap">
-              <th class="px-3 py-2">Tipo</th>
+              <th class="px-2 py-2 w-8" aria-label="Seleção"></th>
+              <th class="px-3 py-2 text-left">Tipo</th>
               <th class="px-3 py-2">Etiqueta</th>
               <th class="px-3 py-2">Declaração</th>
               <th class="px-3 py-2">Nota</th>
@@ -542,7 +626,10 @@ await loadFaturadores()
           </thead>
           <tbody>
             <tr v-for="i in sortedImpressoes" :key="i.id" class="cursor-pointer" @click="openImpEdit(i)">
-              <td class="px-3 py-2 whitespace-nowrap">{{ i.tipo }}</td>
+              <td class="px-2 py-2 text-center" data-coluna="selecao" @click.stop>
+                <SelecaoLoteCaixa :selecao="selImp" :item="i" />
+              </td>
+              <td class="px-3 py-2 whitespace-nowrap text-left">{{ i.tipo }}</td>
               <td class="px-3 py-2 text-center">{{ i.usa_etiqueta ? 'x' : '—' }}</td>
               <td class="px-3 py-2 text-center">{{ i.usa_declaracao ? 'x' : '—' }}</td>
               <td class="px-3 py-2 text-center">{{ i.usa_nota ? 'x' : '—' }}</td>
@@ -550,7 +637,7 @@ await loadFaturadores()
               <td class="px-3 py-2 text-left">{{ i.observacao || '—' }}</td>
             </tr>
             <tr v-if="!loading && impressoes.length === 0">
-              <td colspan="6" class="px-3 py-6 text-center text-muted-foreground">nenhuma impressão</td>
+              <td colspan="7" class="px-3 py-6 text-center text-muted-foreground">nenhuma impressão</td>
             </tr>
           </tbody>
         </table>
@@ -558,7 +645,10 @@ await loadFaturadores()
 
       <div class="md:hidden space-y-2">
         <div v-for="i in sortedImpressoes" :key="i.id" class="border rounded-md p-3 space-y-1 hover:bg-muted/20 cursor-pointer" @click="openImpEdit(i)">
-          <div class="font-medium">{{ i.tipo }}</div>
+          <div class="flex items-start gap-2">
+            <SelecaoLoteCaixa :selecao="selImp" :item="i" class="mt-0.5" />
+            <div class="font-medium">{{ i.tipo }}</div>
+          </div>
           <div class="flex gap-3 text-xs text-muted-foreground">
             <span>Etiqueta: {{ i.usa_etiqueta ? 'x' : '—' }}</span>
             <span>Declaração: {{ i.usa_declaracao ? 'x' : '—' }}</span>
@@ -652,8 +742,8 @@ await loadFaturadores()
           <div><Label>Ordem</Label><Input v-model="fatForm.sort_order" inputmode="numeric" placeholder="0" /></div>
         </div>
         <div v-if="saveErr" class="text-sm text-red-500">erro: {{ saveErr }}</div>
+        <!-- M-571: o "remover" saiu daqui (excluir só pela lixeira da barra). -->
         <div class="flex justify-end gap-2">
-          <Button v-if="fatEditing && canDelete" variant="ghost" :disabled="saving" class="text-red-500 mr-auto" @click="removeFat"><Trash2 class="size-4 mr-1" /> remover</Button>
           <Button variant="ghost" :disabled="saving" @click="fatShowNew = false; fatEditing = null">{{ canEdit ? 'cancelar' : 'fechar' }}</Button>
           <Button v-if="canEdit" :disabled="saving" @click="fatEditing ? saveFat() : createFat()">{{ saving ? 'salvando…' : (fatEditing ? 'Salvar' : 'Criar') }}</Button>
         </div>
@@ -690,8 +780,8 @@ await loadFaturadores()
           <div><Label>Ordem</Label><Input v-model="etqForm.sort_order" inputmode="numeric" placeholder="0" /></div>
         </div>
         <div v-if="saveErr" class="text-sm text-red-500">erro: {{ saveErr }}</div>
+        <!-- M-571: o "remover" saiu daqui (excluir só pela lixeira da barra). -->
         <div class="flex justify-end gap-2">
-          <Button v-if="etqEditing && canDelete" variant="ghost" :disabled="saving" class="text-red-500 mr-auto" @click="removeEtq"><Trash2 class="size-4 mr-1" /> remover</Button>
           <Button variant="ghost" :disabled="saving" @click="etqShowNew = false; etqEditing = null">{{ canEdit ? 'cancelar' : 'fechar' }}</Button>
           <Button v-if="canEdit" :disabled="saving" @click="etqEditing ? saveEtq() : createEtq()">{{ saving ? 'salvando…' : (etqEditing ? 'Salvar' : 'Criar') }}</Button>
         </div>
@@ -717,8 +807,8 @@ await loadFaturadores()
           <div><Label>Ordem</Label><Input v-model="impForm.sort_order" inputmode="numeric" placeholder="0" /></div>
         </div>
         <div v-if="saveErr" class="text-sm text-red-500">erro: {{ saveErr }}</div>
+        <!-- M-571: o "remover" saiu daqui (excluir só pela lixeira da barra). -->
         <div class="flex justify-end gap-2">
-          <Button v-if="impEditing && canDelete" variant="ghost" :disabled="saving" class="text-red-500 mr-auto" @click="removeImp"><Trash2 class="size-4 mr-1" /> remover</Button>
           <Button variant="ghost" :disabled="saving" @click="impShowNew = false; impEditing = null">{{ canEdit ? 'cancelar' : 'fechar' }}</Button>
           <Button v-if="canEdit" :disabled="saving" @click="impEditing ? saveImp() : createImp()">{{ saving ? 'salvando…' : (impEditing ? 'Salvar' : 'Criar') }}</Button>
         </div>

@@ -30,6 +30,15 @@ const OPCOES_HOJE = [['', 'NCM padrão (fixo)'], ['importacao', 'NCM do produto 
 const OPCOES_AZ = [['produto', 'NCM do produto'], ['importacao', 'NCM do produto de importação'], ['', 'NCM padrão (fixo)']]
 
 let responder
+let _selecaoLote
+function selecaoLote() {
+  if (!_selecaoLote) {
+    _selecaoLote = {}
+    const fonte = fs.readFileSync(path.resolve(__dirname, '../composables/useSelecaoLote.ts'), 'utf8')
+    new Function('exports', 'require', transpile(fonte))(_selecaoLote, require)
+  }
+  return _selecaoLote
+}
 function carregar(liberada) {
   let texto = fs.readFileSync(ARQUIVO, 'utf8')
   if (liberada) {
@@ -46,7 +55,8 @@ function carregar(liberada) {
     useCan: () => Vue.computed(() => true),
   }
   const mod = { exports: {} }
-  const req = (n) => (n === 'lucide-vue-next' ? icons : n === '~/lib/navGroups' ? { TABS_NF: [] } : require(n))
+  // M-571: a tela usa a peça de seleção da M-550 (o composable de verdade; os componentes, mudos).
+  const req = (n) => (n === 'lucide-vue-next' ? icons : n === '~/lib/navGroups' ? { TABS_NF: [] } : n === '~/composables/useSelecaoLote' ? selecaoLote() : require(n))
   new Function('require', 'module', 'exports', ...Object.keys(globals), transpile(source))(req, mod, mod.exports, ...Object.values(globals))
   return mod.exports
 }
@@ -93,7 +103,8 @@ async function montar(liberada) {
   const M = carregar(liberada)
   const el = document.createElement('div'); document.body.appendChild(el)
   const app = Vue.createApp({ render: () => Vue.h(Vue.Suspense, null, { default: () => Vue.h(M.default) }) })
-  for (const [n, c] of Object.entries({ Button, Input, Label, RouteTabs: { render: () => null } })) app.component(n, c)
+  const mudo = { render: () => null }
+  for (const [n, c] of Object.entries({ Button, Input, Label, RouteTabs: mudo, SelecaoLoteBarra: mudo, SelecaoLoteCaixa: mudo, SelecaoLoteResultado: mudo })) app.component(n, c)
   const avisos = []; app.config.warnHandler = (m) => { if (!/Suspense/.test(m)) avisos.push(m) }
   app.mount(el); await tick()
   const linhas = [...el.querySelectorAll('table.tabela-padrao')[0].querySelectorAll('tbody tr')]
@@ -124,7 +135,7 @@ async function travaDesligada() {
   await click(botao(el, 'cancelar'))
 
   // Faturador novo: as 2 de hoje, nasce em "NCM padrão (fixo)" e cria sem pergunta.
-  await click(botao(el, 'Novo faturador'))
+  await click(el.querySelector('[data-acao="incluir"]')) // M-571: o + Incluir (era o "Novo faturador")
   assert.deepEqual(opcoes(el), OPCOES_HOJE)
   assert.equal(selectNcm(el).value, '')
   await digitarNome(el, 'novo')
@@ -156,8 +167,9 @@ async function travaDesligada() {
 async function travaLigada() {
   const { el, linhas, gravacoes, fim } = await montar(true)
 
-  // a lista: "produto (4202.12.10)", com a frase no title; o mobile igual
-  const ncmDe = (nome) => linhas.find((t) => t.textContent.includes(nome)).querySelectorAll('td')[7]
+  // a lista: "produto (4202.12.10)", com a frase no title; o mobile igual. M-571: a caixinha de
+  // seleção entrou na frente (o NCM passou de 8ª para 9ª célula).
+  const ncmDe = (nome) => linhas.find((t) => t.textContent.includes(nome)).querySelectorAll('td')[8]
   assert.equal(ncmDe('a padrão').textContent.trim(), '4202.12.10')
   assert.equal(ncmDe('b importação').textContent.trim(), 'produto importação (4202.12.10)')
   assert.equal(ncmDe('c produto').textContent.trim(), 'produto (4202.12.10)')
@@ -214,7 +226,7 @@ async function travaLigada() {
   assert.equal(gravacoes().length, 3); assert.equal(gravacoes()[2].body.ncm_fonte, null)
 
   // faturador novo: nasce em "NCM padrão (fixo)"; criar com "produto" pergunta
-  await click(botao(el, 'Novo faturador'))
+  await click(el.querySelector('[data-acao="incluir"]')) // M-571: o + Incluir (era o "Novo faturador")
   assert.deepEqual(opcoes(el), OPCOES_AZ)
   assert.equal(selectNcm(el).value, '')
   await digitarNome(el, 'novo')
@@ -228,7 +240,7 @@ async function travaLigada() {
   assert.equal(gravacoes().length, 4)
   assert.equal(gravacoes()[3].method, 'POST'); assert.equal(gravacoes()[3].body.ncm_fonte, 'produto')
   // Novo sem mexer na escolha: grava em "NCM padrão (fixo)" sem pergunta.
-  await click(botao(el, 'Novo faturador'))
+  await click(el.querySelector('[data-acao="incluir"]')) // M-571: o + Incluir (era o "Novo faturador")
   await digitarNome(el, 'outro')
   await click(botao(el, 'Criar'))
   assert.equal(el.querySelector('[data-ncm-produto-pergunta]'), null)
