@@ -180,6 +180,33 @@ async def test_conta_de_outra_sub_aba_e_recusada_e_fica(db, client, make_user, a
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("como", ["email", "fone", "servidor"])
+async def test_conta_de_dominio_nao_sai_por_nenhuma_sub_aba(db, client, make_user, auth_as, como):
+    """Revisão M-555: o cadastro de domínio não aparece em nenhuma das três sub-abas; mandado por
+    qualquer uma delas (mesmo com a confirmação forjada), volta recusado e continua existindo."""
+    await _eu(make_user, auth_as)
+    d = Cadastro(tipo=CadastroTipo.DOMINIO, codigo="teste-dominio.com.br", label="TESTE-D")
+    db.add(d)
+    await db.commit()
+    did = str(d.id)
+    rotulo = {"email": "e-mail", "fone": "celular", "servidor": "servidor"}[como]
+    motivo = f"É conta de domínio, não de {rotulo}."
+
+    assert (await _conferir(client, como, [did]))["recusados"] == [
+        {"id": did, "nome": d.codigo, "motivo": motivo}
+    ]
+    r = await client.post(
+        URL, json={"tipo": como, "ids": [did], "confirmados": [did], "vistos": {did: "sem vínculo"}}
+    )
+    assert r.json() == {
+        "excluidos": [],
+        "recusados": [{"id": did, "nome": d.codigo, "motivo": motivo}],
+        "notas": [],
+    }
+    assert await _existem(db) == {did}
+
+
+@pytest.mark.asyncio
 async def test_validas_e_recusadas_no_mesmo_lote(db, client, make_user, auth_as):
     """Não é tudo ou nada: a que não existe, a de outro tipo e o texto que não é id voltam
     recusados com o motivo; as outras saem."""
