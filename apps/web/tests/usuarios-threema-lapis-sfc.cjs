@@ -32,15 +32,16 @@ const vueDoTeste = { ...Vue, withAsyncContext: (fn) => [fn(), () => {}] }
 function requerer(nome) {
   if (nome === 'lucide-vue-next') return icones
   if (nome === 'vue') return vueDoTeste
-  const m = /^~\/lib\/(.+)$/.exec(nome)
+  // M-574: a peça de seleção (composables/useSelecaoLote.ts) também.
+  const m = /^~\/(lib|composables)\/(.+)$/.exec(nome)
   if (!m) return require(nome)
-  if (!libs.has(m[1])) {
+  if (!libs.has(nome)) {
     const exp = {}
-    const fonte = fs.readFileSync(path.resolve(__dirname, '../lib', `${m[1]}.ts`), 'utf8')
+    const fonte = fs.readFileSync(path.resolve(__dirname, '..', m[1], `${m[2]}.ts`), 'utf8')
     new Function('exports', 'require', transpile(fonte))(exp, requerer)
-    libs.set(m[1], exp)
+    libs.set(nome, exp)
   }
-  return libs.get(m[1])
+  return libs.get(nome)
 }
 const confirmacoes = []
 let responderConfirm = true
@@ -59,6 +60,8 @@ globalThis.confirm = (t) => { confirmacoes.push(t); return responderConfirm }
     const USER = { id: 'u-c', email: 'c@x', name: 'cairo sa', role: 'user', status: 'active', threema: 'TSTC0001' }
     const g = {
       definePageMeta: () => {},
+      useRouter: () => ({ push: () => {} }),
+      useIsAdmin: () => Vue.computed(() => true),
       useApi: () => ({
         api: async (url, opts = {}) => {
           chamadas.push({ url, method: opts.method || 'GET', body: opts.body })

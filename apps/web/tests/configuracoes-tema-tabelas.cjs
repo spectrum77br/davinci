@@ -54,7 +54,9 @@ for (const [rel, marca] of Object.entries(TELAS)) {
   // à esquerda só o th dos textos compridos (Tarefa, Observação, Detalhes), como o corpo deles.
   assert.match(t, /<thead>/, `${rel}: <thead> sem classe`)
   for (const th of t.match(/<th\b[^>]*>[^<]*/g)) {
-    const longo = /^<th class="px-3 py-2 whitespace-nowrap text-left">(Tarefa|Observação|Detalhes)$/.test(th)
+    // M-574: em Usuários o Nome continua à esquerda depois da coluna da caixinha (a classe comum
+    // só põe à esquerda a 1ª coluna).
+    const longo = /^<th class="px-3 py-2 whitespace-nowrap text-left">(Tarefa|Observação|Detalhes|Nome)$/.test(th)
     assert.doesNotMatch(longo ? th.replace(' text-left', '') : th, /text-(left|right|center)|bg-|uppercase|tracking-|font-(medium|semibold|bold)|text-muted-foreground|text-xs/, `${rel}: ${th}`)
   }
   // O cabeçalho não quebra linha, como hoje: a classe comum põe white-space: normal direto no th
@@ -69,6 +71,7 @@ for (const [rel, marca] of Object.entries(TELAS)) {
   // Células de dados: sem cinza, negrito, mono nem alinhamento à direita (tudo no centro).
   for (const td of celulasDoCorpo(t)) {
     if (/colspan/.test(td)) continue // linha-título de grupo e "nenhum …" ficam como estão
+    if (/data-coluna="selecao"/.test(td)) continue // M-574: a caixinha da peça (no centro, como nas outras telas)
     assert.doesNotMatch(td, /text-right|text-center|text-muted-foreground|font-mono|font-medium|font-semibold|hover:bg-/, `${rel}: ${td}`)
   }
 }
@@ -77,20 +80,23 @@ for (const [rel, marca] of Object.entries(TELAS)) {
 {
   const src = ler('users/index.vue')
   const t = tabela(src, TELAS['users/index.vue'])
-  assert.match(t, /<th class="px-3 py-2 whitespace-nowrap">Ações<\/th>/)
+  // M-574 (regra 18): sem a coluna Ações; a 1ª coluna é a da caixinha (cabeçalho vazio) e o Nome
+  // segue à esquerda.
+  assert.doesNotMatch(t, />Ações</)
+  assert.match(t, /<th class="px-2 py-2 w-8 whitespace-nowrap" aria-label="Seleção" data-coluna="selecao"><\/th>\s*<th class="px-3 py-2 whitespace-nowrap text-left">Nome<\/th>/)
+  assert.match(t, /<td class="px-2 py-1 text-center" data-coluna="selecao" @click\.stop>\s*<SelecaoLoteCaixa :selecao="selecao" :item="u" \/>\s*<\/td>\s*<td class="px-3 py-2 text-left">/)
   assert.match(t, /<td class="px-3 py-2 hidden lg:table-cell">\{\{ fmtDate\(u\.last_login_at\) \}\}<\/td>/, 'Último login preto, sem cinza')
-  assert.match(t, /<td class="px-3 py-2 space-x-2 whitespace-nowrap">/, 'Ações no centro')
   assert.match(t, /'border-green-500 text-green-400': u\.status === 'active'/, 'selo de Status fica')
   assert.match(t, /u\.role === 'admin' \? 'border-amber-400 text-amber-300' : ''/, 'selo de Role fica')
-  // NÃO MEXER: o link "permissões" (preto, sublinhado): sem o cinza de antes e sem a cor do tema.
-  assert.match(t, /<NuxtLink :to="`\/users\/\$\{u\.id\}`" class="text-xs underline">permissões<\/NuxtLink>/, 'link "permissões" preto e sublinhado')
+  // M-574: o link "permissões" saiu (levava à página da pessoa, a mesma do clique no nome).
+  assert.doesNotMatch(src, />permissões<\/NuxtLink>/, 'sem o link "permissões"')
   // (fora a linha "nenhum usuário", que fica como está)
   assert.doesNotMatch(t.replace(/<tr v-if="!loading[\s\S]*?<\/tr>/, ''), /text-primary|text-muted-foreground/, 'nada cinza nem na cor do tema na tabela')
   // Campo na tabela (Threema, ao clicar no lápis): texto simples, sem caixinha; borda só no foco.
   // Faz o mesmo de antes (Enter/blur salvam, Esc fecha).
   assert.match(t, /<Input\s+v-if="editingThreema === u\.id"\s+v-model="threemaDraft"\s+class="h-7 w-28 text-xs text-center border-transparent bg-transparent focus:border-input"\s+placeholder="ex\. CDSA84BZ"\s+autofocus\s+:disabled="savingThreema"\s+@keydown\.enter="saveThreema\(u\)"\s+@keydown\.esc="editingThreema = null"\s+@blur="saveThreema\(u\)"\s+\/>/)
-  // O cartão do celular não é tabela: fica como estava.
-  assert.match(src, /class="text-xs underline text-muted-foreground self-center">permissões<\/NuxtLink>/)
+  // O cartão do celular não é tabela: só ganha a caixinha no canto (M-574).
+  assert.match(src, /<SelecaoLoteCaixa :selecao="selecao" :item="u" canto \/>/)
 }
 
 // Permissões: a .table-card sai (o recuo dela vem para as células); a linha-título do grupo fica
