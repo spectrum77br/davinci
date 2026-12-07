@@ -2608,18 +2608,142 @@ async def patch_logistica(
     )
 
 
+# ---- Remover casos: o "remover" de um e, desde a M-580, a lixeira de vários ----
+
+# O caso que não existe (já removido em outra aba, ou o id nem é de caso) ou que é de outra
+# equipe (a pessoa não o enxerga na lista: o mesmo 404 da cerca de hoje, sem dizer se existe).
+# O `code` é o de sempre; a frase é a das recusas da lixeira de vários.
+_CASO_NAO_ENCONTRADO = {
+    "code": "logistica_not_found",
+    "mensagem": "Caso não encontrado (já foi removido?).",
+}
+
+
+async def _remover_caso(session: AsyncSession, logistica_id: UUID) -> None:
+    """A remoção de UM caso — a do DELETE de hoje e, desde a M-580, a de cada caso marcado na
+    lixeira (POST /excluir-varios). Só a linha do acompanhamento sai, com o que cai junto em
+    cascata (o registro das mensagens ao comprador, os comandos do robô e a leitura do Tracken
+    daquele caso). O pedido do cliente e o chamado da aba Chamados não mudam: são de outras
+    tabelas, ligados pelo número do pedido. Pedido ainda vivo dentro da janela da importação volta
+    sozinho na próxima rodada (logistica_ingest), sem as anotações. Não confere uso nem pede
+    confirmação por caso (hoje não há). Não faz commit: o DELETE faz; no lote, a peça faz um por
+    caso."""
+    c = (
+        await session.execute(select(Logistica).where(Logistica.id == logistica_id))
+    ).scalar_one_or_none()
+    if c is None:
+        raise HTTPException(404, detail=_CASO_NAO_ENCONTRADO)
+    await session.delete(c)
+
+
 @router.delete("/{logistica_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=_DA_EQUIPE)
 async def delete_logistica(
     logistica_id: UUID,
     session: Annotated[AsyncSession, Depends(get_session)],
     _user: Annotated[User, Depends(require_permission("logistica", "edit"))],
 ) -> None:
-    c = (
-        await session.execute(select(Logistica).where(Logistica.id == logistica_id))
-    ).scalar_one_or_none()
-    if c is None:
-        raise HTTPException(404, detail={"code": "logistica_not_found"})
-    await session.delete(c)
+    await _remover_caso(session, logistica_id)
     await session.commit()
     logger.info("logistica_deleted", id=str(logistica_id))
     return None
+
+
+def _id_do_caso(id_: str) -> UUID:
+    """O id da tela como UUID; o que não é UUID não é caso (a mesma recusa do que não existe)."""
+    try:
+        return UUID(str(id_).strip())
+    except (ValueError, TypeError, AttributeError) as e:
+        raise HTTPException(404, detail=_CASO_NAO_ENCONTRADO) from e
+
+
+async def _caso_da_equipe(session: AsyncSession, logistica_id: UUID, clausula) -> Logistica:
+    """O caso, se a pessoa o enxerga na lista: a mesma cerca de `_exigir_linha_da_equipe` (o
+    DELETE de hoje), com a cláusula da equipe calculada uma vez por pedido. Fora dela, ou caso
+    que não existe: 404 com a mesma frase."""
+    stmt = select(Logistica).where(Logistica.id == logistica_id)
+    if clausula is not None:
+        stmt = stmt.where(clausula)
+    c = (await session.execute(stmt)).scalar_one_or_none()
+    if c is None:
+        raise HTTPException(404, detail=_CASO_NAO_ENCONTRADO)
+    return c
+
+
+async def _detalhe_do_caso(session: AsyncSession, c: Logistica) -> str:
+    """O que a janela da lixeira mostra ao lado de cada caso: o chamado ligado a ele. O número é
+    o protocolo anotado no caso ou, sem ele, o do chamado da aba Chamados do mesmo pedido (o
+    mesmo que a coluna Chamado e o cartão "Com chamado" olham)."""
+    aba = await _chamado_aba_for(session, c)
+    numero = (c.chamado or "").strip() or ((aba.chamado or "").strip() if aba else "")
+    if numero:
+        return f"com chamado {numero}"
+    if aba is not None:
+        return "com chamado (sem número)"
+    return "sem chamado"
+
+
+def _nome_do_caso(c: Logistica) -> str:
+    """O nome do caso na janela e na lista de recusados: "data · Nº na plataforma · conta"."""
+    data = c.data.strftime("%d/%m/%Y") if c.data else "—"
+    numero = (c.pedido_marketplace or "").strip() or "—"
+    conta = (c.conta or "").strip() or "—"
+    return f"{data} · {numero} · {conta}"
+
+
+async def _nomes_dos_casos(session: AsyncSession, ids: list[str], clausula) -> dict[str, str]:
+    """O nome de cada caso marcado — só dos que a pessoa enxerga (o de outra equipe fica só com
+    o id, sem revelar a venda)."""
+    validos: list[UUID] = []
+    for i in ids:
+        try:
+            validos.append(UUID(i))
+        except ValueError:
+            continue
+    if not validos:
+        return {}
+    stmt = select(Logistica).where(Logistica.id.in_(validos))
+    if clausula is not None:
+        stmt = stmt.where(clausula)
+    return {str(c.id): _nome_do_caso(c) for c in (await session.execute(stmt)).scalars().all()}
+
+
+@router.post("/excluir-varios")
+async def excluir_varios_casos(
+    body: LoteIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_permission("logistica", "edit"))],
+) -> dict:
+    """M-580 (07/12/2026, pedido do dono; regra 18, a peça da M-550): a lixeira dos Casos (abas
+    Mercado Livre, Shopee, Amazon, TikTok, Temu e Flex) remove do acompanhamento os casos
+    MARCADOS de uma vez (contrato em app/services/excluir_varios.py).
+
+    A mesma permissão do "remover" de hoje (logistica:edit; não há permissão própria de remover)
+    e, em CADA caso, as mesmas conferências do DELETE de hoje, sem confiar na tela: o id tem que
+    ser de um caso, que a pessoa enxerga (a cerca da equipe), e sai pela mesma remoção
+    (`_remover_caso`, com os mesmos efeitos: o pedido e o chamado não mudam). O recusado vai com
+    o motivo e os outros seguem; cada caso sai inteiro ou não sai (um commit por caso). Até 1.000
+    de uma vez. O Histórico registra cada caso pelo gatilho da tabela, como a remoção de um hoje
+    (nada a mais).
+
+    O "só conferir" (a mesma URL, `so_conferir`): só lê — para cada caso, "com chamado N" ou
+    "sem chamado"; o caso que não existe (ou de outra equipe) volta recusado com o motivo. Hoje
+    não há confirmação extra por caso: `confirmados`/`vistos` não mudam nada."""
+    clausula = _team_scope_clause(await resolve_team_scope(session, user))
+
+    async def conferir_um(id_: str) -> str:
+        c = await _caso_da_equipe(session, _id_do_caso(id_), clausula)
+        return await _detalhe_do_caso(session, c)
+
+    async def fazer_um(id_: str) -> None:
+        logistica_id = _id_do_caso(id_)
+        await _caso_da_equipe(session, logistica_id, clausula)
+        await _remover_caso(session, logistica_id)
+        logger.info("logistica_deleted", id=str(logistica_id), lote=True)
+
+    return await responder_lote(
+        body,
+        fazer_um=fazer_um,
+        conferir_um=conferir_um,
+        sessao=session,
+        nomes=lambda ids: _nomes_dos_casos(session, ids, clausula),
+    )
