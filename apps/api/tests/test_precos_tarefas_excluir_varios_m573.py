@@ -31,8 +31,10 @@ from httpx import AsyncClient
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+import app.db as _db
 from app.config import get_settings
 from app.deps.auth import require_admin
+from app.historico.instalar import instalar
 from app.main import app
 from app.models import (
     HistoricoAlteracao,
@@ -49,6 +51,7 @@ from app.services.excluir_varios import (
     MOTIVO_LIMITE,
     MOTIVO_SEM_CONFERENCIA,
 )
+from tests.conftest import TEST_SCHEMA
 from tests.test_precos_tarefas import _ids, cenario  # noqa: F401 — o fixture do cenário
 from tests.test_precos_tarefas_disparo import (  # noqa: F401 — fixtures (o falso é autouse)
     _alertas,
@@ -394,6 +397,12 @@ async def test_historico_registra_cada_tarefa_como_a_exclusao_de_uma(
     ligação `pricing_tarefa_centros`, com a pessoa). No lote, as MESMAS linhas por tarefa, da
     pessoa (pelo login de verdade, não pelo `auth_as`) — também a que passa depois de uma
     recusada (a pessoa é relida depois do rollback). Nada a mais."""
+    # Em produção as duas tabelas têm o gatilho (a 0331 e o worker, que cobre a tabela criada
+    # depois). Na bateria, o teste da migration 0573 (test_precos_tarefas.py) desce e sobe a
+    # migration e recria pricing_tarefa_centros sem ele: põe de volta como o worker faz.
+    await db.commit()
+    _, faltando = await instalar(_db.engine, TEST_SCHEMA)
+    assert not {"pricing_tarefas", "pricing_tarefa_centros"} & set(faltando)
     c = cenario
     eu = c["admin"]
     _logar(client, eu)
