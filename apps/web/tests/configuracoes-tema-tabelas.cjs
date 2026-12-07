@@ -56,9 +56,10 @@ for (const [rel, marca] of Object.entries(TELAS)) {
   for (const th of t.match(/<th\b[^>]*>[^<]*/g)) {
     // M-574: em Usuários o Nome continua à esquerda depois da coluna da caixinha (a classe comum
     // só põe à esquerda a 1ª coluna). M-559: em Tarefas a 1ª coluna virou a caixinha de seleção; o
-    // Responsável segue à esquerda com o próprio text-left.
+    // Responsável segue à esquerda com o próprio text-left. M-575: em Faturas, o mesmo com o Serviço.
     const longo = /^<th class="px-3 py-2 whitespace-nowrap text-left">(Tarefa|Observação|Detalhes|Nome)$/.test(th) ||
-      (rel === 'tarefas.vue' && th === '<th class="px-3 py-2 whitespace-nowrap text-left">Responsável')
+      (rel === 'tarefas.vue' && th === '<th class="px-3 py-2 whitespace-nowrap text-left">Responsável') ||
+      (rel === 'faturas.vue' && th === '<th class="px-3 py-2 whitespace-nowrap text-left">Serviço')
     assert.doesNotMatch(longo ? th.replace(' text-left', '') : th, /text-(left|right|center)|bg-|uppercase|tracking-|font-(medium|semibold|bold)|text-muted-foreground|text-xs/, `${rel}: ${th}`)
   }
   // O cabeçalho não quebra linha, como hoje: a classe comum põe white-space: normal direto no th
@@ -73,7 +74,7 @@ for (const [rel, marca] of Object.entries(TELAS)) {
   // Células de dados: sem cinza, negrito, mono nem alinhamento à direita (tudo no centro).
   for (const td of celulasDoCorpo(t)) {
     if (/colspan/.test(td)) continue // linha-título de grupo e "nenhum …" ficam como estão
-    if (/data-coluna="selecao"/.test(td)) continue // M-574: a caixinha da peça (no centro, como nas outras telas)
+    if (/data-coluna="selecao"/.test(td)) continue // M-574/M-575: a caixinha da peça (no centro, como nas outras telas)
     assert.doesNotMatch(td, /text-right|text-center|text-muted-foreground|font-mono|font-medium|font-semibold|hover:bg-/, `${rel}: ${td}`)
   }
 }
@@ -128,7 +129,9 @@ for (const [rel, marca] of Object.entries(TELAS)) {
 // Faturas: Serviço sem negrito, Valor sem mono e no centro; selos de Status ficam.
 {
   const src = ler('faturas.vue')
-  assert.match(src, /<td class="px-3 py-2 whitespace-nowrap">\{\{ f\.servico \}\}<\/td>/)
+  // M-575 (regra 18): a 1ª coluna é a da caixinha (cabeçalho vazio) e o Serviço segue à esquerda.
+  assert.match(src, /<th class="px-2 py-2 w-8 whitespace-nowrap" aria-label="Seleção" data-coluna="selecao"><\/th>\s*<th class="px-3 py-2 whitespace-nowrap text-left">Serviço<\/th>/)
+  assert.match(src, /<td class="px-2 py-1 text-center" data-coluna="selecao" @click\.stop>\s*<SelecaoLoteCaixa :selecao="selecao" :item="f" \/>\s*<\/td>\s*<td class="px-3 py-2 whitespace-nowrap text-left">\{\{ f\.servico \}\}<\/td>/)
   assert.match(src, /<td class="px-3 py-2 whitespace-nowrap">\{\{ fmtValor\(f\.valor\) \}\}<\/td>/)
   assert.match(src, /<th class="px-3 py-2 whitespace-nowrap">Valor<\/th>/)
   // Detalhes (uma linha por item) à esquerda, cabeçalho e célula: centralizada ficava serrilhada.
