@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
-import { ArrowLeft, Save, Trash2, X } from 'lucide-vue-next'
+import { ArrowLeft, Save, X } from 'lucide-vue-next'
 import { ACTIONS, RESOURCES, RESOURCE_GROUPS, RESOURCE_LABELS, type Action, type Resource } from '~/composables/useCan'
 import { errosDaApi, formatBRL, type Pessoa } from '~/lib/imobilizado'
 import { normalizarThreema, textoAvisoPessoa, threemaIdValido, type EnviosDaPessoa } from '~/lib/enviosThreema'
@@ -58,7 +58,6 @@ const user = ref<UserDetail | null>(null)
 const error = ref<string | null>(null)
 const saving = ref(false)
 const savingPerms = ref(false)
-const deleting = ref(false)
 
 async function load() {
   user.value = await api<UserDetail>(`/api/users/${userId}`)
@@ -347,20 +346,22 @@ async function setPassword() {
   }
 }
 
-// RN08 do Imobilizado (06/10/2026): desativar (status ou Excluir) quem ainda
-// responde por bens ativos volta 409 com a lista. A janela oferece passar
-// tudo para outra pessoa antes, ou seguir sem transferir.
+// RN08 do Imobilizado (06/10/2026): desativar (status) quem ainda responde por
+// bens ativos volta 409 com a lista. A janela oferece passar tudo para outra
+// pessoa antes, ou seguir sem transferir. M-574 (06/12/2026): o "Excluir"
+// desta página saiu (desabilitar agora é a lixeira dos marcados na lista de
+// Usuários, que recusa quem responde por itens ativos); a janela fica no Status.
 type ItemImob = { id: number; numero: string; descricao: string; valor: string }
 const imob = reactive({
   itens: [] as ItemImob[],
-  acao: null as null | 'salvar' | 'excluir',
+  acao: null as null | 'salvar',
   pessoas: [] as Pessoa[],
   para_id: '',
   enviando: false,
   erro: '',
 })
 
-async function avisarImobilizado(e: any, acao: 'salvar' | 'excluir'): Promise<boolean> {
+async function avisarImobilizado(e: any, acao: 'salvar'): Promise<boolean> {
   const det = e?.data?.detail
   if (det?.code !== 'responsavel_imobilizado') return false
   Object.assign(imob, { itens: det.itens || [], acao, para_id: '', erro: '' })
@@ -382,14 +383,13 @@ async function seguirImobilizado(transferir: boolean) {
       await api('/api/imobilizado/transferir', { method: 'POST', body: { de_id: userId, para_id: imob.para_id } })
     }
     imob.acao = null
-    if (acao === 'salvar') await saveCadastral(!transferir)
-    else await removeUser(!transferir, true)
+    await saveCadastral(!transferir)
   } catch (e) {
     imob.erro = errosDaApi(e).geral || Object.values(errosDaApi(e).campos)[0] || 'erro'
   } finally { imob.enviando = false }
 }
 
-// Antes de suspender, excluir ou mexer no Threema de quem recebe aviso:
+// Antes de suspender ou mexer no Threema de quem recebe aviso:
 // "Fulano recebe N envios; em X é a única" (Cadastros › Envios Threema,
 // tarefa 16). Melhor esforço: se a consulta falhar, segue sem perguntar.
 async function textoEnviosThreema(acao: string): Promise<string | null> {
@@ -465,25 +465,6 @@ async function savePerms() {
     savingPerms.value = false
   }
 }
-
-async function removeUser(ignorarImobilizado = false, jaConfirmou = false) {
-  // Volta da janela do Imobilizado: a pessoa já confirmou a exclusão.
-  if (!jaConfirmou) {
-    const avisoThreema = await textoEnviosThreema('excluir (desabilitar) este usuário')
-    if (!confirm(avisoThreema || 'Excluir (desabilitar) este usuário?')) return
-  }
-  deleting.value = true
-  error.value = null
-  try {
-    await api(`/api/users/${userId}`, {
-      method: 'DELETE', query: ignorarImobilizado ? { ignorar_imobilizado: true } : undefined,
-    })
-    await router.push('/users')
-  } catch (e: any) {
-    if (!(await avisarImobilizado(e, 'excluir'))) error.value = e?.data?.detail?.code || e?.message || 'erro'
-    deleting.value = false
-  }
-}
 </script>
 
 <template>
@@ -495,15 +476,8 @@ async function removeUser(ignorarImobilizado = false, jaConfirmou = false) {
       <h1 class="text-xl sm:text-2xl font-semibold break-all min-w-0">{{ user.name || user.email }}</h1>
       <span class="text-xs px-2 py-0.5 rounded border">{{ user.role }}</span>
       <span class="text-xs px-2 py-0.5 rounded border">{{ user.status }}</span>
-      <Button
-        class="sm:ml-auto"
-        size="sm"
-        variant="outline"
-        :disabled="isSelf || deleting"
-        @click="removeUser()"
-      >
-        <Trash2 class="size-4 mr-1" /> Excluir
-      </Button>
+      <!-- M-574 (06/12/2026): o "Excluir" (que desabilitava) saiu daqui: desabilitar é a lixeira
+           dos marcados na lista de Usuários, com as mesmas travas. -->
     </div>
 
     <div v-if="error" class="text-sm text-red-500">erro: {{ error }}</div>
