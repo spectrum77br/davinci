@@ -14,7 +14,12 @@ from unicodedata import combining, normalize
 
 from app.erp_local.core import ERPError, dumps
 
-OPEN_SITUATIONS = {6, 15, 21}
+# Aguardando Cancelamento (83955: the margin hold, which DaVinci approves through Atendido → Em
+# aberto or cancels) and Verificar Cancelamento (83962: cancelled at the store, which DaVinci's Robô
+# da Logística takes to Cancelado) are still to be decided. Left in Bling, the decision made after
+# the switch would find no order here (07/12/2026, Marco: "Sim, incluir").
+WAITING_SITUATIONS = {83955, 83962}
+OPEN_SITUATIONS = {6, 15, 21} | WAITING_SITUATIONS
 CITIES = json.loads(Path(__file__).with_name("nfe_cities.json").read_text("utf-8"))["cities"]
 
 
@@ -79,8 +84,15 @@ def _contact(erp, raw, delivery):
 
 
 def import_open_orders(erp, raws, *, depot):
-    """`raws` are full Bling orders. Closed ones stay history: DaVinci already mirrors them."""
-    report = {"imported": 0, "closed": 0, "already": 0, "blocked": []}
+    """`raws` are full Bling orders. Closed ones stay history: DaVinci already mirrors them.
+
+    An order waiting on a cancellation decision comes with its situation and is counted in
+    `waiting`. With the engines "pelos pedidos" on (pedido_estoque) no copied order touches the
+    balance: the engine already holds, or has released, its pieces. With them off every copied
+    order reserves here, as an own order does in those two situations, while Bling releases the
+    pieces of 83955: compare_balances lists that difference.
+    """
+    report = {"imported": 0, "waiting": 0, "closed": 0, "already": 0, "blocked": []}
     with erp.connection() as db:
         stores = _stores(db)
     for raw in raws:
@@ -144,18 +156,31 @@ def import_open_orders(erp, raws, *, depot):
             report["blocked"].append({"id": identifier, "code": error.code})
             continue
         with erp.connection() as db:
+            # DaVinci already holds this order: importing it is not news to announce. The notice
+            # was queued under the number the order had here before taking Bling's id. Only that
+            # one leaves: the balance notices of the same command are news (the last row of the
+            # queue, which used to be removed, is one of them when the order reserves).
+            born = db.execute(
+                "SELECT numeric_id FROM compat_ids WHERE kind='order' AND local_id=?",
+                (created["id"],),
+            ).fetchone()
+            if born:
+                db.execute(
+                    "DELETE FROM compat_outbox WHERE event='pedido.alteracao' AND delivered_at "
+                    "IS NULL AND json_extract(body,'$.dados.id')=?",
+                    (born[0],),
+                )
             db.execute(
                 "INSERT INTO compat_ids VALUES ('order',?,?) ON CONFLICT(kind,local_id) "
                 "DO UPDATE SET numeric_id=excluded.numeric_id",
                 (created["id"], identifier),
             )
-            # DaVinci already holds this order: importing it is not news to announce.
-            db.execute("DELETE FROM compat_outbox WHERE id=(SELECT max(id) FROM compat_outbox)")
             db.execute(
                 "INSERT OR REPLACE INTO compat_order_situations VALUES (?,?,?,?)",
                 (created["id"], situation, f"cutover-v1:order:{identifier}", erp.now()),
             )
         report["imported"] += 1
+        report["waiting"] += situation in WAITING_SITUATIONS
     return report
 
 

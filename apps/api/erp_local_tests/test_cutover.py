@@ -36,6 +36,13 @@ def raw_order(identifier=555, situation=6, sku="demo.aparelho", **extra):
     }
 
 
+def notices(erp, event):
+    with erp.connection() as db:
+        return db.execute("SELECT count(*) FROM compat_outbox WHERE event=?", (event,)).fetchone()[
+            0
+        ]
+
+
 def physical(erp, sku="demo.aparelho"):
     with erp.connection() as db:
         return erp.balance(db, sku, "geral")
@@ -63,6 +70,32 @@ def test_open_orders_keep_their_ids_and_reserve_once(erp):
     assert order["data"]["channel_fees"]["shipping_cost"] == "12.5"
     again = cutover.import_open_orders(erp, [raw_order()], depot="geral")
     assert again["already"] == 1 and physical(erp)[1] == before[1] + Decimal(2)
+
+
+def test_orders_waiting_on_a_cancellation_come_with_their_situation(erp):
+    """Aguardando Cancelamento (83955) and Verificar Cancelamento (83962) are still to be decided:
+    left in Bling, the margin approval or the Robô da Logística would find no order here."""
+    before = physical(erp)
+    orders, balances = notices(erp, "pedido.alteracao"), notices(erp, "estoque.alteracao")
+    raws = [raw_order(71, situation=83955), raw_order(72, situation=83962), raw_order(73)]
+    report = cutover.import_open_orders(erp, raws, depot="geral")
+    assert report["imported"] == 3 and report["waiting"] == 2
+    assert report["closed"] == 0 and report["blocked"] == []
+    with erp.connection() as db:
+        kept = dict(
+            db.execute(
+                "SELECT c.numeric_id,s.situation_id FROM compat_ids c JOIN compat_order_situations"
+                " s ON s.order_id=c.local_id WHERE c.kind='order'"
+            )
+        )
+    assert kept == {71: 83955, 72: 83962, 73: 6}
+    # DaVinci already holds the orders: only the balance that changed here is news.
+    assert notices(erp, "pedido.alteracao") == orders
+    assert notices(erp, "estoque.alteracao") > balances
+    # Engines off: each one holds its pieces here, as an own order does in those situations.
+    assert physical(erp)[1] == before[1] + Decimal(6)
+    again = cutover.import_open_orders(erp, raws, depot="geral")
+    assert again["already"] == 3 and again["waiting"] == 0
 
 
 def test_closed_orders_stay_out_and_unknown_products_are_listed(erp):
