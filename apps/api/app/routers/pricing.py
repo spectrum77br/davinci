@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
 from app.deps.auth import require_admin, require_permission, user_scope
+from app.deps.erp import require_erp_pedidos
 from app.deps.team_scope import (
     TeamScope,
     alinhar_equipes_da_loja,
@@ -50,6 +51,7 @@ from app.models import (
     User,
     UserRole,
 )
+from app.schemas.importacao import PreviaExclusaoIn
 from app.schemas.pricing import (
     AccountSetDepartmentIn,
     AutoMatchResult,
@@ -106,6 +108,7 @@ from app.services.excluir_varios import LoteIn, id_uuid, responder_lote
 from app.services.mega_fotos import MegaError, sidecar_request
 from app.services.mega_midias import RAIZ_POR_DEPARTAMENTO
 from app.services.pricing import linhas_do_cadastro_acerto as linhas_acerto
+from app.services.pricing import linhas_do_cadastro_leitura as linhas_leitura
 from app.services.pricing.anuncios import (
     CANAL_CATALOGO,
     CANAL_KIT,
@@ -1394,6 +1397,30 @@ async def linhas_do_cadastro(
         "mensagem": linhas_acerto.MSG_SEM_CRIACAO,
         "ultimo": await linhas_acerto.ultimo() if ligado else None,
     }
+
+
+@router.post("/previa-exclusao")
+async def previa_exclusao(
+    body: PreviaExclusaoIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _u: Annotated[User, Depends(require_erp_pedidos)],
+) -> dict:
+    """M-617 item 4: o que a lixeira do Estoque › Produtos faria na tela Vendas — SÓ LEITURA.
+    Quem pode: quem exclui produto no Estoque (`deps.erp.require_erp_pedidos`, como a prévia da
+    Compras). O corpo é o da prévia da Compras: os códigos com a tag (ex.: dg1021.pi), em `skus`
+    ou em `items` (o mesmo do product.delete). Devolve `saem`, `continuam`, `kits` e `linhas` (uma
+    por código e linha, com o texto da janela) — services/pricing/linhas_do_cadastro_acerto
+    .previa_exclusao."""
+    codigos = body.codigos()
+    try:
+        return await linhas_acerto.previa_exclusao(session, codigos)
+    except linhas_leitura.CadastroErpError as e:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"code": "vendas_sem_cadastro", "message": str(e)},
+        ) from e
+    finally:
+        await session.rollback()
 
 
 @router.get("/products", response_model=list[PricingProductOut])

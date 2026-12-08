@@ -94,6 +94,11 @@ class ProdutoErp:
     def ativo(self) -> bool:
         return self.situacao in ("", "active")
 
+    @property
+    def excluido(self) -> bool:
+        """M-617: excluído na tabela de produtos (a lixeira do Estoque › Produtos ou a API)."""
+        return self.situacao == "deleted"
+
 
 def _decimal(v: str) -> Decimal | None:
     t = v.strip()
@@ -182,9 +187,12 @@ async def carregar_codigos(
         if base:
             validos.append((p, base))
     ativos = [(p, b) for p, b in validos if p.ativo]
+    # M-617: o Composto excluído também vai à lista, só para saber se é um "Kit N" (a coluna
+    # cost_kitN que esvazia na linha do aparelho).
+    kits_excluidos = [(p, b) for p, b in validos if p.excluido and (p.tipo == "kit" or "+" in b)]
     itens = [
         pregras.ItemLista(p.sku, linha_do_codigo(indice, p.sku), p.categoria or None)
-        for p, _ in ativos
+        for p, _ in [*ativos, *kits_excluidos]
     ]
     dados, _ = await pregras.lista(session, itens, datetime.now(_SP).date())
     bases = sorted({b for _, b in ativos})
@@ -210,7 +218,18 @@ async def carregar_codigos(
     for p, b in validos:
         kit = p.tipo == "kit"
         if not p.ativo:
-            out.append(ldc.Codigo(p.sku, b, ativo=False, kit=kit, descricao=p.nome, custo=p.custo))
+            out.append(
+                ldc.Codigo(
+                    p.sku,
+                    b,
+                    ativo=False,
+                    kit=kit,
+                    descricao=p.nome,
+                    custo=p.custo,
+                    composicao=(dados.get(p.sku) or {}).get("composicao") if p.excluido else None,
+                    excluido=p.excluido,
+                )
+            )
             continue
         d = dados.get(p.sku) or {}
         centro = centro_do_produto(d)

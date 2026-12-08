@@ -799,3 +799,28 @@ def test_m529_the_copy_query_brings_the_produto_modelo_by_number():
     assert "JOIN davinci.produto_cadastros c ON c.id=r.produto_modelo_id" in part
     assert "k.chave='modelo'" in part and "btrim(coalesce(c.nome,''))<>''" in part
     assert FIELDS["product_models"] == {"id", "sku", "model"}
+
+
+def test_m617_gaps_skip_products_deleted_in_the_register(erp):
+    """M-617 item 6: the "Cadastro a completar na tela Vendas" panel does not list (nor count) a
+    product deleted in the register (the Estoque › Produtos bin)."""
+    from test_core import run
+    from test_product_details import batch_items
+
+    with erp.connection() as db:
+        simple = [r[0] for r in db.execute("SELECT sku FROM products WHERE kind='simple'")]
+    run(erp, "product.create", {"sku": "fake.fake", "name": "Fake"})
+    with erp.connection() as db:
+        for sku in (*simple[:1], "fake.fake"):
+            db.execute(
+                "INSERT OR REPLACE INTO catalog_origin VALUES (?,?)",
+                (sku, json.dumps({"sellable": True, "stock_state": "known"})),
+            )
+    reference(erp, pricing=[{**LINE, "id": "l9", "sku": "outra"}])
+    with erp.connection() as db:
+        gaps = price_table.gaps(db)
+    assert sorted(r["sku"] for r in gaps["no_line"]) == sorted([simple[0], "fake.fake"])
+    run(erp, "product.delete", {"items": batch_items(erp, "fake.fake")})
+    with erp.connection() as db:
+        gaps = price_table.gaps(db)
+    assert gaps["active"] == 1 and [r["sku"] for r in gaps["no_line"]] == [simple[0]]

@@ -288,11 +288,15 @@ def _decimal(value):
 
 def gaps(db):
     """Active simple products the Tabela de Preços does not cover yet (Novos procedimentos 11,
-    item 2) or that have no department (13, item 3: every product has a revenue category)."""
+    item 2) or that have no department (13, item 3: every product has a revenue category). M-617
+    item 6 (07/12/2026): a product deleted in the register (the Estoque › Produtos bin or the API,
+    product_details status "deleted") is not listed, nor counted."""
     try:
         rows = db.execute(
             "SELECT p.sku,p.name FROM products p JOIN catalog_origin c ON c.sku=p.sku "
-            "WHERE p.kind='simple' AND json_extract(c.data,'$.sellable')=1 ORDER BY p.sku"
+            "LEFT JOIN product_details d ON d.sku=p.sku "
+            "WHERE p.kind='simple' AND json_extract(c.data,'$.sellable')=1 "
+            "AND COALESCE(json_extract(d.data,'$.status'),'active')<>'deleted' ORDER BY p.sku"
         ).fetchall()
     except sqlite3.OperationalError:
         return {"active": 0, "no_line": [], "no_department": []}

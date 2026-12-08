@@ -2702,6 +2702,39 @@ async def vendas_linhas_acerto(ctx: dict) -> dict:
     return r.como_dict()
 
 
+async def produtos_excluidos_no_erp(ctx: dict, codigos: list[str]) -> dict:
+    """Prévia 113 (M-616/M-617/M-618, 07/12/2026): logo depois que um produto é excluído no ERP
+    (a lixeira do Estoque › Produtos ou a API), o vigia (`produtos_excluidos_vigia`) põe este job
+    na fila da tela com os códigos (com a tag). Vendas, cópia products e vínculos dos anúncios
+    (services/produtos_excluidos)."""
+    from app.services import produtos_excluidos
+
+    r = await produtos_excluidos.depois_da_exclusao(codigos)
+    logger.info(
+        "produtos_excluidos_no_erp",
+        codigos=list(codigos or [])[:20],
+        situacoes={k: (v or {}).get("situacao") for k, v in r.items()},
+        vendas=r.get("vendas"),
+    )
+    return r
+
+
+async def produtos_excluidos_vigia(ctx: dict) -> dict:
+    """Prévia 113 (M-617, 07/12/2026): a cada minuto, os códigos que ficaram "deleted" no cadastro
+    do ERP desde a última volta vão para o job `produtos_excluidos_no_erp` na fila da tela
+    (services/produtos_excluidos.vigiar). Só registra quando acha algo (ou o ERP não responde)."""
+    from app.services import produtos_excluidos
+
+    try:
+        r = await produtos_excluidos.vigiar()
+    except Exception:  # noqa: BLE001
+        logger.exception("produtos_excluidos_vigia_unhandled")
+        return {"situacao": "erro"}
+    if r.get("situacao") != "nada":
+        logger.info("produtos_excluidos_vigia", **r)
+    return r
+
+
 async def vendas_queima_estoque(ctx: dict) -> dict:
     """M-549 (06/12/2026): a queima de estoque (services/vendas_queima). O número de categoria de
     venda que não obedece à margem mínima com o Disponível do ERP ≤ 0 tem o Vendas desligado pelo
@@ -6919,6 +6952,10 @@ class WorkerSettings:
         # ANTES, a queima de estoque (o Vendas que desliga com o Disponível ≤ 0 e religa quando
         # volta peça) — `vendas_linhas_ciclo` roda as duas, uma depois da outra.
         cron(vendas_linhas_ciclo, minute=set(range(1, 60, 5)), run_at_startup=False, timeout=300),
+        # Prévia 113 (M-617, 07/12/2026): o produto excluído no ERP (que não avisa) sai das outras
+        # tabelas — o vigia lê o CSV do ERP a cada minuto e põe os novos "deleted" na fila da tela.
+        # O CSV pode levar até 120 s (TIMEOUT_ERP): o prazo cobre a leitura inteira.
+        cron(produtos_excluidos_vigia, minute=set(range(60)), run_at_startup=False, timeout=150),
         # Vigia da soma por família: 9h20 e 16h20 BRT. Estava só na lista de
         # funções, sem cron — nunca tinha rodado (auditoria de 28/09/2026).
         cron(vigia_estoque_familia_tick, hour={12, 19}, minute=20, run_at_startup=False),
@@ -7472,6 +7509,10 @@ class WorkerSettingsUI:
         # resultado guardado (senão o id ficaria preso por 1 h) e sem repetir (o cron de 5 min do
         # worker default refaz).
         func(vendas_linhas_acerto, timeout=240, keep_result=0, max_tries=1),
+        # Prévia 113 (M-617, 07/12/2026): depois de um produto excluído no ERP (o vigia de 1 min
+        # do worker default enfileira, `produtos_excluidos_vigia`). Sem repetir: cada parte tenta
+        # de novo por dentro e o que ficar a rede de segurança dela pega.
+        func(produtos_excluidos_no_erp, timeout=600, max_tries=1),
     ]
     queue_name = ARQ_UI_QUEUE
     # Concorrência baixa — jobs UI são curtos (1-2 chamadas Bling) e
