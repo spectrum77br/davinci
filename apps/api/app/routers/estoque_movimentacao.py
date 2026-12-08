@@ -19,6 +19,10 @@ nao_encontrado). Nada guardado entre pessoas. Regras e fontes em services/estoqu
       [{data_hora, quem, quantidade, observacao}], mais nova primeiro
   GET /api/estoque/movimentacao/saidas?sku=&de=&ate=
       [{data_hora, quem, quantidade, observacao, pedido}], mais nova primeiro
+  GET /api/estoque/conferencia?de=AAAA-MM-DD&ate=AAAA-MM-DD&centro=Mala&centro=Eletro  (M-633)
+      {"de", "ate", "tags": [...], "centros": [...], "dias": [{data, pedidos: {tag: [números]}}]}
+      os pedidos conferidos (a regra de pedidos_conferidos) por dia em cada tag de envio, cada
+      pedido uma vez por tag, no primeiro dia; centro opcional e repetível (sem ele, todos)
 
 Recusas: 422 periodo "Período inválido." (vazio, inválido ou invertido); 503
 movimentacao_indisponivel "Não foi possível ler a movimentação." (ERP fora: nunca zero).
@@ -117,3 +121,23 @@ async def movimentacao_saidas(
     ate: str | None = Query(None),
 ) -> list[dict]:
     return await _detalhe(session, user, sku, de, ate, -1)
+
+
+# M-633: Estoque › aba Conferência — os pedidos conferidos por dia em cada armazém (tag de envio).
+# Mesma permissão, mesma cerca por tag e mesmas recusas da Movimentação.
+conferencia_router = APIRouter(prefix="/api/estoque/conferencia", tags=["estoque"])
+
+
+@conferencia_router.get("")
+async def conferencia(
+    session: Sessao,
+    user: Ver,
+    de: str | None = Query(None),
+    ate: str | None = Query(None),
+    centro: list[str] | None = Query(None),
+) -> dict[str, Any]:
+    inicio, fim = _entrar(user, de, ate)
+    try:
+        return await svc.conferencia(session, user, inicio, fim, centro or [])
+    except svc.ErpForaError:
+        raise _erp_fora() from None

@@ -28,6 +28,8 @@ De onde vem cada coisa:
   * Pedidos conferidos (M-381): dos enviados, os que saíram num dia com a marca de Conferido do
     código feita no próprio dia (em Brasília); marca feita depois não conta. Servem para pagar o
     estoque de terceiros.
+  * Aba Conferência (M-633): os mesmos pedidos conferidos, por dia e por armazém (a tag de envio
+    do código), cada pedido uma vez por armazém, no primeiro dia em que valeu (`conferencia`).
   * O detalhe de um produto: cada venda é uma linha por pedido (hora em que saiu, quem vazio);
     entrada/saída manual (E3/S7, M-252) e transferência (T12, M-245) ligadas pelo espelho
     trazem a hora, o nome e a observação delas; o resto do lançamento é "Ajuste automático".
@@ -41,7 +43,7 @@ import re
 import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -631,13 +633,12 @@ async def pedidos_enviados(de: date, ate: date) -> dict[str, dict[str, list[date
     return out
 
 
-async def lista(
-    session: AsyncSession, user: User, de: date, ate: date
-) -> tuple[list[dict], list[str]]:
-    """(linhas, tags_envio). Uma linha por produto (mesmo sem movimento), só os campos do pedido
-    (vazio null, número 0), em ordem de código. tags_envio: as de Cadastros › Tag de envio, A–Z;
-    quem só vê algumas tags recebe só as tag_envio das suas linhas; sem os cadastros, []."""
-    tags = tags_do_usuario(user)
+async def _produtos_e_pedidos(
+    session: AsyncSession, tags: list[str] | None, de: date, ate: date
+) -> tuple[list[tuple[Any, dict | None]], dict[str, dict[str, list[date]]]]:
+    """Os produtos da lista de quem pede, cada um com a sua linha do ERP (ou None), menos os que
+    o ERP diz que são serviço, em ordem de código; e os pedidos das saídas (M-380). A mesma
+    leitura da Movimentação e da Conferência (M-633). ERP fora: ErpForaError."""
     produtos = (
         await session.execute(
             select(Product.sku, Product.name, Product.stock, Product.reserved_stock)
@@ -675,6 +676,17 @@ async def lista(
         if no_erp is not None and no_erp.get("tipo") == "service":
             continue  # serviço não tem estoque (kind do ERP)
         escolhidos.append((p, no_erp))
+    return escolhidos, pedidos_erp
+
+
+async def lista(
+    session: AsyncSession, user: User, de: date, ate: date
+) -> tuple[list[dict], list[str]]:
+    """(linhas, tags_envio). Uma linha por produto (mesmo sem movimento), só os campos do pedido
+    (vazio null, número 0), em ordem de código. tags_envio: as de Cadastros › Tag de envio, A–Z;
+    quem só vê algumas tags recebe só as tag_envio das suas linhas; sem os cadastros, []."""
+    tags = tags_do_usuario(user)
+    escolhidos, pedidos_erp = await _produtos_e_pedidos(session, tags, de, ate)
     skus = [p.sku for p, _ in escolhidos]
 
     cadastros: dict[str, Cadastro] = {}
@@ -758,6 +770,96 @@ async def lista(
             }
         )
     return out, tags_resposta
+
+
+# ------------------------------------------------------------------ aba Conferência (M-633)
+# Pedido do dono (07/12/2026): uma tabela como a do Excel — os dias nas linhas, os armazéns (as tags
+# de envio) nas colunas e, em cada casa, os pedidos conferidos no dia. Sem regra nova: os mesmos
+# produtos, pedidos e marcas da Movimentação (`_produtos_e_pedidos`, `_conferidos`); o armazém é a
+# tag do código (`tag_do_codigo`, direto, sem a regra dos dois códigos do mesmo número).
+
+
+def _centro_chave(nome: Any) -> str:
+    """O Centro de custo para comparar (sem espaços em volta, sem maiúsculas)."""
+    return str(nome or "").strip().casefold()
+
+
+def _ordem_pedido(numero: str) -> tuple[int, str]:
+    """Os números de pedido em ordem de número (os mais curtos antes: 9999 vem antes de 10000)."""
+    return len(numero), numero
+
+
+async def conferencia(
+    session: AsyncSession, user: User, de: date, ate: date, centros_pedidos: list[str]
+) -> dict[str, Any]:
+    """{de, ate, tags, centros, dias: [{data, pedidos: {tag: [números]}}]}, todos os dias do
+    período (sem pedidos: listas vazias).
+      * Conferido: o pedido saiu (lançamento da venda, dia de Brasília) num dia em que o código tem
+        marca de Conferido feita no próprio dia — a regra de "pedidos_conferidos" da lista, com a
+        mesma cerca das marcas (quem não vê as de todos conta só as suas).
+      * Armazém: a tag do código (`tag_do_codigo`); pedido com itens em dois armazéns conta em
+        cada um, no mesmo armazém uma vez só, no PRIMEIRO dia em que valeu (a soma da coluna é o
+        total sem repetir). Código sem tag, ou com tag fora de `tags`, fica de fora.
+      * tags: administrador, as de Cadastros › Tag de envio (A–Z, mesmo zeradas); os outros, as
+        dos códigos que vê. centros: os Centros de custo (`_centros`) dos códigos que a pessoa vê,
+        A–Z, sem o filtro (o menu não encolhe); `centros_pedidos` vazio = todos.
+    ERP fora: ErpForaError (503), nunca zero."""
+    tags = tags_do_usuario(user)
+    escolhidos, pedidos_erp = await _produtos_e_pedidos(session, tags, de, ate)
+    skus = [p.sku for p, _ in escolhidos]
+    tags_envio = await tags_de_envio(session)
+    gravadas = await tags_gravadas(session)  # M-463
+    centros = await _centros(session, skus)
+    conferidos = await _conferidos(session, user, skus, de, ate)
+
+    tag_de: dict[str, str] = {}
+    for p, no_erp in escolhidos:
+        tag, _ = tag_do_codigo(p.sku, (no_erp or {}).get("categoria"), tags_envio, gravadas)
+        if tag:
+            tag_de[p.sku] = tag
+    if tags is None:
+        colunas = sorted({t for t in tags_envio if t and "+" not in t})
+    else:
+        colunas = sorted(set(tag_de.values()))
+    centros_lista = sorted(
+        {c.strip() for c in (centros.get(s.strip()) for s in skus) if c and c.strip()},
+        key=ordem_nome,
+    )
+    filtro = {_centro_chave(c) for c in centros_pedidos if _centro_chave(c)}
+
+    # (armazém, pedido) → o primeiro dia do período em que ele valeu ali.
+    primeiro: dict[tuple[str, str], date] = {}
+    for p, no_erp in escolhidos:
+        tag = tag_de.get(p.sku)
+        marca = conferidos.get(p.sku)
+        if tag is None or tag not in colunas or marca is None or no_erp is None:
+            continue
+        if filtro and _centro_chave(centros.get(p.sku.strip())) not in filtro:
+            continue
+        for numero, dias in pedidos_erp.get(no_erp["sku"], {}).items():
+            valem = [d for d in dias if d in marca[2] and de <= d <= ate]
+            if not valem:
+                continue
+            chave = (tag, numero)
+            dia = min(valem)
+            if chave not in primeiro or dia < primeiro[chave]:
+                primeiro[chave] = dia
+
+    por_dia: dict[date, dict[str, list[str]]] = {
+        de + timedelta(days=n): {t: [] for t in colunas} for n in range((ate - de).days + 1)
+    }
+    for (tag, numero), dia in primeiro.items():
+        por_dia[dia][tag].append(numero)
+    for casas in por_dia.values():
+        for numeros in casas.values():
+            numeros.sort(key=_ordem_pedido)
+    return {
+        "de": de.isoformat(),
+        "ate": ate.isoformat(),
+        "tags": colunas,
+        "centros": centros_lista,
+        "dias": [{"data": dia.isoformat(), "pedidos": casas} for dia, casas in por_dia.items()],
+    }
 
 
 # ------------------------------------------------------------------ detalhe de um produto
