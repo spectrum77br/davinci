@@ -933,3 +933,316 @@ async def test_carrefour_manual_de_sku_diferente_recebe_estoque(
     assert await fila._source_valid(db, torto) is False
     assert await refresh_carrefour_stock_target(torto.id) is None
     assert "557" not in await _fila_carrefour(db, cf)
+
+
+# --------------------------------------------------------- M-616: produto excluído no cadastro
+
+
+def _cadastro_do_erp(monkeypatch, *excluidos: str, vivos: tuple[str, ...] = ()):
+    """O cadastro do ERP que a M-616 lê (o CSV de produtos): estes códigos "deleted"."""
+    from app.services import produto_excluido_copia
+    from app.services.pricing import linhas_do_cadastro_leitura as leitura
+
+    def _no_erp(sku: str, situacao: str):
+        return leitura.ProdutoErp(sku=sku, nome=sku, tipo="simple", situacao=situacao)
+
+    async def _cadastro() -> list:
+        return [
+            *(_no_erp(s, "deleted") for s in excluidos),
+            *(_no_erp(s, "active") for s in vivos),
+        ]
+
+    produto_excluido_copia.limpar_cache()
+    monkeypatch.setattr(produto_excluido_copia, "_cadastro", _cadastro)
+
+
+@pytest.fixture
+def releituras(monkeypatch):
+    """O ERP de mentira que recebe o pedido de releitura da cópia da aba Anúncios."""
+    import httpx
+
+    from app.services import vinculo_manual
+
+    pedidos: list[str] = []
+
+    def _erp(request: httpx.Request) -> httpx.Response:
+        pedidos.append(f"{request.method} {request.url.path} {request.headers.get('x-erp-actor')}")
+        return httpx.Response(202, json={"pedido_id": 1})
+
+    monkeypatch.setattr(vinculo_manual, "_TRANSPORTE_ERP", httpx.MockTransport(_erp))
+    return pedidos
+
+
+@pytest.mark.asyncio
+async def test_m616_simular_lista_o_que_aconteceria_e_nao_muda_nada(
+    db: AsyncSession, make_user, lojas, releituras
+):
+    """Itens 1 e 3: a simulação (a janela da lixeira, antes de excluir) lista cada anúncio dos
+    códigos EXATOS (outra tag é outro produto; o vínculo do Bling não entra), sem enviar nem
+    gravar."""
+    from app.services import vinculo_manual
+
+    loja, _ = lojas
+    dono = await make_user()
+    shopee = await _conta(db, dono, IntegrationPlatform.SHOPEE, "atlas")
+    ml = await _conta(db, dono, IntegrationPlatform.ML, "fiore")
+    bling = await _conta(db, dono, IntegrationPlatform.BLING, "bling")
+    p = await _produto(db, dono, "z2828.pi", stock=1)
+    outra_tag = await _produto(db, dono, "z2828.sp", stock=1)
+    await _vinculo(db, dono, shopee, p, "700", "1", stock=1)
+    await _variacao(
+        db, shopee, "700", "1", sku_loja="z2828.pi", estoque_loja=1, status_loja="NORMAL"
+    )
+    await _vinculo(db, dono, ml, p, "MLB9", None, stock=0)
+    await _vinculo(db, dono, bling, p, "111", None, stock=1)
+    await _vinculo(db, dono, shopee, outra_tag, "701", "1", stock=4)
+
+    r = await vinculo_manual.desfazer_por_produtos(db, [" Z2828.PI "])
+    assert (r["situacao"], r["total"], r["com_estoque"]) == ("simulado", 2, 1)
+    por_anuncio = {a["anuncio"]: a for a in r["anuncios"]}
+    assert set(por_anuncio) == {"700", "MLB9"}
+    a = por_anuncio["700"]
+    assert (a["plataforma"], a["conta"], a["variacao"], a["sku_loja"], a["codigo_produto"]) == (
+        "shopee", shopee.name, "1", "z2828.pi", "z2828.pi"
+    )
+    assert (a["situacao_loja"], a["origem"], a["estoque"], a["acao"], a["resultado"]) == (
+        "NORMAL", "automatico", 1, "zerar_e_desfazer", "simulado"
+    )
+    assert por_anuncio["MLB9"]["acao"] == "desfazer"
+    assert loja.envios == [] and releituras == []
+    assert len(await _links(db, shopee)) == 2 and await _desfeitos(db, shopee) == []
+
+
+@pytest.mark.asyncio
+async def test_m616_gravar_zera_antes_desfaz_marca_e_o_automatico_nao_religa(
+    db: AsyncSession, make_user, lojas, releituras, monkeypatch
+):
+    """Itens 2, 5, 6 e 8: o anúncio com estoque recebe 0 antes; todo vínculo (automático ou manual,
+    com estoque ou sem) é apagado e a chave fica marcada; o do Bling fica; a cópia da aba é pedida;
+    e o automático (Vincular e a lista) não liga mais nada a esse código."""
+    from app.services import vinculo_manual
+
+    loja, _ = lojas
+    dono = await make_user()
+    shopee = await _conta(db, dono, IntegrationPlatform.SHOPEE, "atlas")
+    ml = await _conta(db, dono, IntegrationPlatform.ML, "fiore")
+    bling = await _conta(db, dono, IntegrationPlatform.BLING, "bling")
+    p = await _produto(db, dono, "z2828.pi", stock=7)  # o DaVinci ainda acha que tem 7
+    com_estoque = await _vinculo(db, dono, shopee, p, "700", "1", stock=1)
+    await _vinculo(db, dono, shopee, p, "701", "1", stock=0)
+    await _vinculo(db, dono, ml, p, "MLB9", None, sku="outro-sku", stock=2, origem="manual")
+    await _vinculo(db, dono, bling, p, "111", None, stock=1)
+    _cadastro_do_erp(monkeypatch, "z2828.pi")
+
+    r = await vinculo_manual.desfazer_por_produtos(db, ["z2828.pi"], simular=False)
+    assert (r["situacao"], r["total"], r["desfeitos"], r["zerados"], r["falharam"]) == (
+        "feito", 3, 3, 2, 0
+    )
+    # Só os dois com estoque receberam envio, e o número foi 0 (não os 7 do produto), sem a
+    # conferência de SKU do ML.
+    assert sorted((e["external_id"], e["qty"], e["force"]) for e in loja.envios) == [
+        ("700", 0, True), ("MLB9", 0, True)
+    ]
+    assert all("sku_esperado" not in e for e in loja.envios)
+    assert await _links(db, shopee) == [] and await _links(db, ml) == []
+    assert len(await _links(db, bling)) == 1
+    marcas = {(m.external_id, m.variation_id): m for m in await _desfeitos(db, shopee)}
+    assert set(marcas) == {("700", "1"), ("701", "1")}
+    assert marcas[("700", "1")].auto_anterior_product_id == p.id
+    assert marcas[("700", "1")].ultimo_product_id == p.id
+    assert marcas[("700", "1")].desfeito_por is None
+    [manual] = await _desfeitos(db, ml)  # manual sem automático de antes: marcado também
+    assert (manual.external_id, manual.auto_anterior_product_id) == ("MLB9", None)
+    assert releituras == ["POST /api/erp-local/anuncios/releitura vinculos"]
+    assert com_estoque.id not in {link.id for link in await _links(db, shopee)}
+
+    # Item 6: nem a chave marcada nem um anúncio NOVO com esse SKU são ligados pelo automático.
+    job = await _job(db, dono)
+    stats = await auto_link._link_via_listings(
+        db, job.id, shopee,
+        _lista(
+            {"external_id": "700", "variation_id": "1", "sku": "z2828.pi", "status": "active"},
+            {"external_id": "999", "variation_id": "1", "sku": "z2828.pi", "status": "active"},
+        ),
+        IntegrationPlatform.SHOPEE, repoint=True,
+    )
+    assert stats["created"] == 0
+    db.add(Listing(user_id=dono.id, integration_id=ml.id, platform=IntegrationPlatform.ML,
+                   external_id="MLB77", sku="z2828.pi", title="z", raw_data={}))
+    await db.commit()
+    assert await listings_import._link_by_sku(db) == 0
+    await db.commit()
+    assert await _links(db, shopee) == []
+
+    # Rodar de novo não acha o que fazer.
+    de_novo = await vinculo_manual.desfazer_por_produtos(db, ["z2828.pi"], simular=False)
+    assert (de_novo["situacao"], de_novo["total"]) == ("nada_a_fazer", 0)
+
+
+@pytest.mark.asyncio
+async def test_m616_gravar_so_mexe_em_codigo_excluido_e_para_sem_o_cadastro(
+    db: AsyncSession, make_user, lojas, releituras, monkeypatch
+):
+    """Item 1: gravando, o código que não está "deleted" no cadastro volta como ignorado; sem a
+    leitura do cadastro, nada muda ("erp_fora": o vigia manda de novo)."""
+    from app.services import produto_excluido_copia, vinculo_manual
+
+    loja, _ = lojas
+    dono = await make_user()
+    shopee = await _conta(db, dono, IntegrationPlatform.SHOPEE)
+    vivo = await _produto(db, dono, "a017.cd", stock=5)
+    await _vinculo(db, dono, shopee, vivo, "500", "7", stock=5)
+    _cadastro_do_erp(monkeypatch, "z1.pi", vivos=("a017.cd",))
+
+    r = await vinculo_manual.desfazer_por_produtos(db, ["a017.cd"], simular=False)
+    assert (r["situacao"], r["ignorados"], r["total"]) == ("nada_a_fazer", ["a017.cd"], 0)
+
+    async def _fora():
+        return None
+
+    produto_excluido_copia.limpar_cache()
+    monkeypatch.setattr(produto_excluido_copia, "_cadastro", _fora)
+    r = await vinculo_manual.desfazer_por_produtos(db, ["a017.cd"], simular=False)
+    assert r["situacao"] == "erp_fora"
+    assert len(await _links(db, shopee)) == 1 and loja.envios == [] and releituras == []
+
+
+@pytest.mark.asyncio
+async def test_m616_sku_da_loja_de_outro_produto_ativo_vai_para_ele_sem_zero_e_sem_marca(
+    db: AsyncSession, make_user, lojas, releituras, monkeypatch
+):
+    """Item 2, a exceção (hoje Shopee Atlas 23699437869 e mega 58258420898: vinculados ao z2815 com
+    SKU z2831): o vínculo vai na hora para o produto do SKU da loja e recebe o estoque DELE."""
+    from app.services import vinculo_manual
+
+    loja, _ = lojas
+    dono = await make_user()
+    shopee = await _conta(db, dono, IntegrationPlatform.SHOPEE, "atlas")
+    velho = await _produto(db, dono, "z2815", stock=0)
+    novo = await _produto(db, dono, "z2831", stock=2)
+    link = await _vinculo(db, dono, shopee, velho, "23699437869", "1", sku="z2831", stock=2)
+    _cadastro_do_erp(monkeypatch, "z2815", vivos=("z2831",))
+
+    r = await vinculo_manual.desfazer_por_produtos(db, ["z2815"], simular=False)
+    [a] = r["anuncios"]
+    assert (a["acao"], a["vai_para"], a["resultado"]) == ("revincular", "z2831", "revinculado")
+    assert (r["situacao"], r["revinculados"], r["desfeitos"]) == ("feito", 1, 0)
+    [ficou] = await _links(db, shopee)
+    assert (ficou.id, ficou.product_id, ficou.origem) == (link.id, novo.id, "automatico")
+    assert await _desfeitos(db, shopee) == []
+    assert [(e["external_id"], e["qty"]) for e in loja.envios] == [("23699437869", 2)]
+    assert len(releituras) == 1
+
+
+@pytest.mark.asyncio
+async def test_m616_loja_que_recusa_o_zero_fica_com_o_vinculo_e_o_motivo(
+    db: AsyncSession, make_user, lojas, releituras, monkeypatch
+):
+    """Item 2: se a loja recusar o 0 (ex.: ML em revisão), o vínculo fica e volta "falhou"; os
+    outros seguem. Vínculo de anúncio morto e conta arquivada: desfeitos sem envio."""
+    from app.services import vinculo_manual
+
+    loja, _ = lojas
+    dono = await make_user()
+    ml = await _conta(db, dono, IntegrationPlatform.ML, "atlas")
+    arquivada = await _conta(db, dono, IntegrationPlatform.SHOPEE, "parada")
+    arquivada.archived_at = datetime.now(UTC)
+    await db.commit()
+    p = await _produto(db, dono, "b027.10", stock=0)
+    recusado = await _vinculo(db, dono, ml, p, "MLB1", None, stock=3)
+    await _vinculo(db, dono, ml, p, "MLB2", None, stock=4)
+    await _vinculo(db, dono, ml, p, "MLB3", None, stock=5, morto_desde=datetime.now(UTC))
+    await _vinculo(db, dono, arquivada, p, "800", "1", stock=6)
+    _cadastro_do_erp(monkeypatch, "b027.10")
+
+    certo = loja.update_stock
+
+    async def _update_stock(link, qty, **kw):
+        if link.external_id == "MLB1":
+            return SyncResult(
+                status=SyncStatus.FATAL, error_code="under_review", error_detail="em revisão"
+            )
+        return await certo(link, qty, **kw)
+
+    monkeypatch.setattr(loja, "update_stock", _update_stock)
+    r = await vinculo_manual.desfazer_por_produtos(db, ["b027.10"], simular=False)
+    assert (r["situacao"], r["desfeitos"], r["zerados"], r["falharam"]) == ("parcial", 3, 1, 1)
+    falhou = next(a for a in r["anuncios"] if a["anuncio"] == "MLB1")
+    assert falhou["resultado"] == "falhou" and "under_review" in falhou["motivo"]
+    assert [link.id for link in await _links(db, ml)] == [recusado.id]
+    assert {m.external_id for m in await _desfeitos(db, ml)} == {"MLB2", "MLB3"}
+    assert [e["external_id"] for e in loja.envios] == ["MLB2"]  # morto e arquivada: sem envio
+    assert await _links(db, arquivada) == []
+
+
+@pytest.mark.asyncio
+async def test_m616_rota_so_para_quem_exclui_produto_e_vale_para_todas_as_contas(
+    db: AsyncSession, client, make_user, auth_as, lojas, releituras, monkeypatch
+):
+    """Item 4: a rota vê todas as contas (não só a equipe de quem pede) e só aceita quem pode
+    excluir produto no Estoque › Produtos (a porta do ERP)."""
+    from app.services import erp_acesso
+
+    outro_dono = await make_user()
+    shopee = await _conta(db, outro_dono, IntegrationPlatform.SHOPEE, "de-outra-equipe")
+    p = await _produto(db, outro_dono, "z9.pi", stock=0)
+    await _vinculo(db, outro_dono, shopee, p, "900", "1", stock=1)
+    _cadastro_do_erp(monkeypatch, "z9.pi")
+
+    comum = await make_user(permissions=PERM)
+    auth_as(comum)
+    r = await client.post("/api/vinculos/desfazer-por-produtos", json={"skus": ["z9.pi"]})
+    assert r.status_code == 403 and r.json()["detail"]["code"] == "sem_permissao"
+
+    admin = await make_user(role=UserRole.ADMIN)
+    monkeypatch.setattr(erp_acesso, "liberado", lambda u: u.id == admin.id)
+    auth_as(admin)
+    r = await client.post("/api/vinculos/desfazer-por-produtos", json={"skus": ["z9.pi"]})
+    assert r.status_code == 200, r.text
+    assert (r.json()["situacao"], r.json()["total"]) == ("simulado", 1)
+    assert len(await _links(db, shopee)) == 1
+    r = await client.post(
+        "/api/vinculos/desfazer-por-produtos", json={"skus": ["z9.pi"], "simular": False}
+    )
+    assert r.status_code == 200, r.text
+    assert (r.json()["situacao"], r.json()["desfeitos"]) == ("feito", 1)
+    [marca] = await _desfeitos(db, shopee)
+    assert marca.desfeito_por == admin.id
+    assert await _links(db, shopee) == []
+
+
+@pytest.mark.asyncio
+async def test_m616_rede_de_seguranca_so_com_a_chave_e_a_parte_do_vigia(
+    db: AsyncSession, make_user, lojas, releituras, monkeypatch
+):
+    """Item 7: a rede de segurança (depois da varredura das 10h) só grava com a chave ligada e
+    pega todo vínculo que ainda aponta para excluído. Item 3: a parte do vigia (logo depois de
+    cada exclusão) devolve o resumo, sem a lista."""
+    from app.config import Settings, get_settings
+    from app.services import produtos_excluidos, vinculo_manual
+
+    assert Settings.model_fields["vinculos_rede_produto_excluido"].default is False
+    dono = await make_user()
+    shopee = await _conta(db, dono, IntegrationPlatform.SHOPEE)
+    a = await _produto(db, dono, "zabs-01", stock=0)
+    b = await _produto(db, dono, "zpp-01", stock=0)
+    vivo = await _produto(db, dono, "a017.cd", stock=5)
+    await _vinculo(db, dono, shopee, a, "1", "1", stock=2)
+    await _vinculo(db, dono, shopee, b, "2", "1", stock=0)
+    await _vinculo(db, dono, shopee, vivo, "3", "1", stock=5)
+    _cadastro_do_erp(monkeypatch, "zABS-01", "zPP-01", vivos=("a017.cd",))
+
+    assert (await vinculo_manual.rede_produto_excluido())["situacao"] == "desligada"
+    simulada = await vinculo_manual.rede_produto_excluido(simular=True)
+    assert (simulada["situacao"], simulada["total"], simulada["com_estoque"]) == ("simulado", 2, 1)
+    assert len(await _links(db, shopee)) == 3
+
+    r = await produtos_excluidos.vinculos(["zABS-01"])
+    assert (r["situacao"], r["desfeitos"], r["falhas"]) == ("feito", 1, [])
+    assert "anuncios" not in r
+
+    monkeypatch.setattr(get_settings(), "vinculos_rede_produto_excluido", True)
+    rede = await vinculo_manual.rede_produto_excluido()
+    assert (rede["situacao"], rede["desfeitos"], rede["chave"]) == ("feito", 1, True)
+    [ficou] = await _links(db, shopee)
+    assert ficou.product_id == vivo.id

@@ -44,7 +44,12 @@ from app.services.auto_link import (
     _tiktok_client_for,
 )
 from app.services.marketplaces.ml import _iter_ml_variants
-from app.services.vinculo_manual import chaves_desfeitas, eh_manual
+from app.services.vinculo_manual import (
+    chaves_desfeitas,
+    codigos_fora_do_automatico,
+    eh_manual,
+    sem_os_excluidos,
+)
 
 logger = structlog.get_logger()
 
@@ -379,7 +384,8 @@ async def lookup_anuncio(
             .scalars()
             .all()
         )
-    sku_index = _SkuIndex(produtos)
+    # M-616: o Sincronizar anúncio não liga a produto "deleted" no cadastro do ERP.
+    sku_index = _SkuIndex(sem_os_excluidos(produtos, await codigos_fora_do_automatico()))
 
     titulo = next((ln.get("title") for ln in linhas if ln.get("title")), None)
     if titulo and " - " in titulo and len(linhas) > 1:

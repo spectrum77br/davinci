@@ -1257,6 +1257,16 @@ class Settings(BaseSettings):
     # subir, o valor lido (`copia_marca_excluido_do_erp` em `startup` e `worker_startup`).
     copia_marca_excluido_do_erp: bool = False
 
+    # 08/12/2026 (M-616 item 7): a rede de segurança dos vínculos de produto excluído — depois
+    # da varredura das 10h, todo vínculo de marketplace que ainda aponte para produto "deleted"
+    # no cadastro do ERP é desfeito pela mesma função da exclusão (o anúncio com estoque recebe 0
+    # antes; services/vinculo_manual.rede_produto_excluido). Nasce DESLIGADA: LIGAR já faz, na 1ª
+    # varredura, a limpeza de todos os que hoje apontam para excluído (ver antes a simulação:
+    # scripts/vinculos_excluidos_limpeza_m616, que só grava com --gravar). A exclusão de cada
+    # produto (o vigia, produtos_excluidos.vinculos) NÃO depende desta chave. Ligar:
+    # VINCULOS_REDE_PRODUTO_EXCLUIDO=true no .env (ou o padrão aqui) e recriar os workers.
+    vinculos_rede_produto_excluido: bool = False
+
     # Prioridade de estoque: como o robô troca o SKU do pedido no Bling.
     # False (hoje) = EDITA o item; o Bling guarda a composição antiga colada
     # nesse item e baixa o kit velho, por isso o robô compensa com POST

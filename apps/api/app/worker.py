@@ -5927,6 +5927,19 @@ async def varredura_vinculos(ctx: dict) -> None:
     if job_id is not None:
         await auto_link_run(ctx, job_id, ids)
 
+    # M-616 item 7: a rede de segurança dos vínculos de produto excluído no cadastro do ERP (só
+    # com a chave vinculos_rede_produto_excluido ligada; o que falhar fica para a de amanhã).
+    try:
+        from app.services import vinculo_manual
+
+        rede = await vinculo_manual.rede_produto_excluido()
+        logger.info(
+            "vinculos_rede_produto_excluido",
+            **{k: v for k, v in rede.items() if k not in ("anuncios", "codigos")},
+        )
+    except Exception:
+        logger.exception("vinculos_rede_produto_excluido_failed")
+
     limite = datetime.now(UTC) - timedelta(days=vinculo_saude.DIAS_ATE_REMOVER)
     removidos = await vinculo_saude.apagar_mortos_em_lotes(antes_de=limite)
     logger.info("vinculos_mortos_removidos", quantidade=removidos)
@@ -6449,6 +6462,8 @@ async def startup(ctx: dict) -> None:
         vendas_linhas_sem_produto_modelo=get_settings().vendas_linhas_sem_produto_modelo,
         # 07/12/2026 (M-618): a chave do "E" na cópia (a parte da M-617 roda na fila da tela).
         copia_marca_excluido_do_erp=get_settings().copia_marca_excluido_do_erp,
+        # 08/12/2026 (M-616): a rede de segurança dos vínculos de produto excluído.
+        vinculos_rede_produto_excluido=get_settings().vinculos_rede_produto_excluido,
     )
 
 

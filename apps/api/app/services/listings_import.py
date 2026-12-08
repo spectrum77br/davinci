@@ -46,6 +46,7 @@ from app.services.marketplaces.ml import MercadoLivreClient
 from app.services.marketplaces.shopee import ShopeeClient
 from app.services.marketplaces.temu import TemuClient, TemuListaPorProduto
 from app.services.marketplaces.tiktok import TikTokClient
+from app.services.vinculo_manual import codigos_fora_do_automatico, sem_os_excluidos
 
 logger = structlog.get_logger()
 
@@ -538,7 +539,11 @@ async def _link_magalu_by_sku(
     if not listings:
         return 0
     products = (await session.execute(select(Product))).scalars().all()
-    sku_index = _SkuIndex(products, normalize=_magalu_sku_key)
+    # M-616: a lista não liga anúncio a produto "deleted" no cadastro do ERP.
+    sku_index = _SkuIndex(
+        sem_os_excluidos(products, await codigos_fora_do_automatico()),
+        normalize=_magalu_sku_key,
+    )
     products_by_id = {product.id: product for product in products}
     # A manually corrected ProductLink is authoritative even if the remote
     # SKU has an unrelated suffix, or a different product later uses that SKU.
@@ -566,6 +571,10 @@ async def _link_magalu_by_sku(
         # alterações ORM. Os vínculos precisam ficar visíveis nesta transação.
         await session.flush()
     return linked
+
+
+# M-616: o teto de códigos excluídos no filtro do UPDATE (o asyncpg aceita 32.767 parâmetros).
+_FORA_MAX = 30000
 
 
 async def _link_by_sku(
@@ -607,6 +616,11 @@ async def _link_by_sku(
     ]
     if integration_ids is not None:
         filtros.append(Listing.integration_id.in_(list(integration_ids)))
+    # M-616: o SKU de produto "deleted" no cadastro do ERP não liga (o casamento é por SKU igual,
+    # então o SKU do anúncio é o código do produto).
+    fora = await codigos_fora_do_automatico()
+    if fora:
+        filtros.append(func.lower(func.btrim(Listing.sku)).not_in(sorted(fora)[:_FORA_MAX]))
     res = await session.execute(
         update(Listing)
         .where(and_(*filtros))

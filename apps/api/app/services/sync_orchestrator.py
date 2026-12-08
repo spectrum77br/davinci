@@ -136,6 +136,7 @@ class SyncOrchestrator:
         force_bling_refresh: bool = False,
         force: bool = False,
         incluir_mortos: bool = False,
+        zerar: bool = False,
     ):
         self.session = session
         self.user_id = user_id
@@ -151,6 +152,10 @@ class SyncOrchestrator:
         # Bling, pedido, irmãos da família e sync_all usam `force` para passar
         # da trava de zero do ML, mas NÃO devem gastar chamada com anúncio morto.
         self.incluir_mortos = incluir_mortos
+        # M-616 (08/12/2026): o anúncio recebe 0 seja qual for o saldo do produto — o vínculo
+        # vai ser desfeito logo depois, porque o produto foi excluído no cadastro do ERP
+        # (vinculo_manual.desfazer_por_produtos). Sem reler o Bling e sem seguir o SKU trocado.
+        self.zerar = zerar
         self.report = OrchestratorReport()
         self._client_cache: dict[UUID, object] = {}
         # Total da familia por chave, so DENTRO de uma passada: evita repetir a
@@ -755,6 +760,8 @@ class SyncOrchestrator:
                         qty, sem_virtual = await estoque_virtual.numero_para_o_anuncio(
                             self.session, product, link, cache=self._familia_cache
                         )
+                        if self.zerar:
+                            qty = 0
                         requested_stock = qty
                         marca_virtual = estoque_virtual.marca_no_payload(link, sem_virtual)
                         # Always push to the marketplace — SSH parity. The earlier
@@ -767,7 +774,9 @@ class SyncOrchestrator:
                         # — sem a conferência, o ML não devolve `sku_trocado`.
                         extra = (
                             {"sku_esperado": product.sku}
-                            if link.platform == IntegrationPlatform.ML and not eh_manual(link)
+                            if link.platform == IntegrationPlatform.ML
+                            and not eh_manual(link)
+                            and not self.zerar
                             else {}
                         )
                         result = await client.update_stock(  # type: ignore[union-attr]
@@ -1069,7 +1078,7 @@ class SyncOrchestrator:
                 processed += 1
                 if processed % HEARTBEAT_EVERY == 0:
                     await self._heartbeat(processed)
-            if not bling_links and other_links:
+            if not bling_links and other_links and not self.zerar:
                 bling_failed, bling_stock_confirmed = await self._excluido_sem_vinculo(product)
             for link in other_links:
                 await self._process_link(

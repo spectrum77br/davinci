@@ -341,11 +341,20 @@ def _sku_do_vinculo(integ: Integration, product: Product, loja: dict[str, Any], 
 
 
 async def enviar_estoque(
-    session: AsyncSession, user: User, product: Product, link: ProductLink, *, trigger: str
+    session: AsyncSession,
+    user: User,
+    product: Product,
+    link: ProductLink,
+    *,
+    trigger: str,
+    zerar: bool = False,
 ) -> dict[str, Any]:
     """Envia na hora o estoque do vínculo pelo envio normal — o mesmo do sincronizar individual
     (`routers/sync.py:sync_product`): job SYNC_PRODUCT, `force`, Bling relido antes, vínculo morto
     incluído (se der certo, revive). Só o vínculo e o vínculo do Bling do produto entram.
+
+    `zerar` (M-616): o anúncio recebe 0 seja qual for o saldo do produto, sem reler o Bling (só
+    este vínculo entra). De `user` só o id é usado.
 
     Devolve o resultado do envio deste vínculo (o SyncLog que ele gravou)."""
     from app.services.sync_orchestrator import SyncOrchestrator
@@ -364,7 +373,9 @@ async def enviar_estoque(
     session.add(job)
     await session.flush()
     bling_ids = (
-        (
+        []
+        if zerar
+        else (
             await session.execute(
                 select(ProductLink.id).where(
                     ProductLink.product_id == product.id,
@@ -383,8 +394,9 @@ async def enviar_estoque(
             user_id=user.id,
             job=job,
             force=True,
-            force_bling_refresh=True,
+            force_bling_refresh=not zerar,
             incluir_mortos=True,
+            zerar=zerar,
         )
         await orch.run([product], only_link_ids=[link_id, *bling_ids])
     except Exception as e:  # noqa: BLE001 — o vínculo já está gravado; a resposta diz que o envio falhou
@@ -745,3 +757,517 @@ async def desfazer(
     if marca:
         avisos.insert(0, AVISO_DESFEITO)
     return _resposta(acao, desfeito_a_mao=marca, avisos=[*avisos, *flex], estoque=estoque)
+
+
+# ------------------------------------------------- produto excluído no cadastro (M-616)
+#
+# 08/12/2026 (M-616, Prévia 113; pedido do dono em 07/12: "Se o produto for excluído e ele estiver
+# atrelado a um anúncio, você tira o vínculo do anúncio porque o produto não existe mais").
+#
+# `desfazer_por_produtos` recebe os códigos com a tag, como no cadastro (dg1021.pi,
+# dg1021.pi+a001.pi, z2817.mala), acha os produtos do DaVinci com EXATAMENTE esses códigos (sem
+# diferenciar maiúscula; outra tag do mesmo número é outro produto) e, para cada vínculo deles que
+# não é do Bling:
+#   - o anúncio com estoque na loja (ou último enviado) acima de 0 recebe 0 antes;
+#   - o vínculo é apagado, sem voltar ao automático anterior, e a chave fica marcada em
+#     `vinculo_desfeito` (sempre: também o manual sem automático anterior e o automático de produto
+#     "E"), para o automático não religar;
+#   - exceção: o SKU do anúncio na loja é o código de OUTRO produto ativo → sem 0 e sem marca, o
+#     vínculo vai na hora para esse produto (o que o automático faria) e o estoque dele é enviado;
+#   - a loja recusou o 0 (ex.: ML em revisão): o vínculo fica e volta "falhou", com o motivo.
+# Gravando (`simular=False`), só entra código que já está "deleted" no cadastro do ERP — a mesma
+# leitura da M-615/M-618 (produto_excluido_copia.excluidos_no_cadastro); os outros voltam em
+# `ignorados`. Simulando, lista o que aconteceria com os códigos dados (a janela da lixeira
+# pergunta ANTES de excluir).
+#
+# Quem chama: o servidor, logo depois de cada exclusão (produtos_excluidos.vinculos, pelo vigia);
+# a rota POST /api/vinculos/desfazer-por-produtos; a rede de segurança (`rede_produto_excluido`,
+# depois da varredura das 10h, atrás da chave `vinculos_rede_produto_excluido`); e a limpeza única
+# (scripts/vinculos_excluidos_limpeza_m616). Vale para todas as contas.
+
+ACAO_P_ZERAR = "zerar_e_desfazer"
+ACAO_P_DESFAZER = "desfazer"
+ACAO_P_REVINCULAR = "revincular"
+RESULTADO_SIMULADO = "simulado"
+RESULTADO_DESFEITO = "desfeito"
+RESULTADO_REVINCULADO = "revinculado"
+RESULTADO_FALHOU = "falhou"
+SITUACAO_ERP_FORA = "erp_fora"
+TRIGGER_PRODUTO_EXCLUIDO = "produto_excluido_vinculo"
+ATOR_ERP_RELEITURA = "vinculos"
+_ROTA_RELEITURA = "/api/erp-local/anuncios/releitura"
+_PEDACO_CODIGOS = 1000
+# Os testes ligam aqui o próprio app do ERP (ou um de mentira); em produção, a rede interna.
+_TRANSPORTE_ERP: Any = None
+
+
+class _Quem:
+    """Quem assina o envio (o SyncOrchestrator e o job só usam o id)."""
+
+    def __init__(self, id_: UUID) -> None:
+        self.id = id_
+
+
+def _chave_codigo(codigo: object) -> str:
+    return str(codigo or "").strip().lower()
+
+
+def _codigos_unicos(codigos) -> list[str]:
+    out: dict[str, None] = {}
+    for c in codigos or ():
+        k = _chave_codigo(c)
+        if k:
+            out.setdefault(k, None)
+    return list(out)
+
+
+async def _produtos_dos_codigos(session: AsyncSession, codigos: list[str]) -> list[Product]:
+    achados: list[Product] = []
+    for i in range(0, len(codigos), _PEDACO_CODIGOS):
+        pedaco = codigos[i : i + _PEDACO_CODIGOS]
+        achados.extend(
+            (
+                await session.execute(
+                    select(Product).where(func.lower(func.btrim(Product.sku)).in_(pedaco))
+                )
+            )
+            .scalars()
+            .all()
+        )
+    return achados
+
+
+async def _o_que_a_loja_diz(session: AsyncSession, links: list[ProductLink]) -> dict[UUID, Any]:
+    """{id do vínculo: a linha da `listing_variations` da chave dele} (o SKU, o estoque e a
+    situação que a aba Anúncios mostra). Sem linha lida, vale o que o vínculo guarda."""
+    por_conta: dict[UUID, set[str]] = {}
+    for link in links:
+        ext = (link.external_id or "").strip()
+        por_conta.setdefault(link.integration_id, set()).add(ext)
+        if link.platform == IntegrationPlatform.SHOPEE and "_" in ext:
+            por_conta[link.integration_id].add(ext.partition("_")[0])
+    lidas: dict[tuple[UUID, str, str], Any] = {}
+    for conta, exts in por_conta.items():
+        lista = sorted(exts)
+        for i in range(0, len(lista), _PEDACO_CODIGOS):
+            for lv in (
+                (
+                    await session.execute(
+                        select(ListingVariation).where(
+                            ListingVariation.integration_id == conta,
+                            ListingVariation.external_id.in_(lista[i : i + _PEDACO_CODIGOS]),
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            ):
+                lidas[(conta, lv.external_id or "", lv.variation_id or "")] = lv
+    out: dict[UUID, Any] = {}
+    for link in links:
+        ext, var = normalizar_chave(link.platform, link.external_id, link.variation_id)
+        tentativas = [(ext, var or "")]
+        if link.platform == IntegrationPlatform.SHOPEE and var == "0":
+            tentativas.append((ext, ""))
+        for e, v in tentativas:
+            lv = lidas.get((link.integration_id, e, v))
+            if lv is not None:
+                out[link.id] = lv
+                break
+    return out
+
+
+def _positivo(valor: object) -> bool:
+    try:
+        return valor is not None and int(valor) > 0
+    except (TypeError, ValueError):
+        return False
+
+
+async def _outros_ativos(
+    session: AsyncSession, skus_loja: set[str], fora: set[str]
+) -> dict[str, Product]:
+    """{SKU da loja (minúsculo): o ÚNICO produto ativo ("A") do DaVinci com esse código}, sem os
+    códigos de `fora` (os que estão sendo ou já foram excluídos no cadastro). Dois produtos com o
+    mesmo código: nenhum (como o automático, que não liga SKU ambíguo)."""
+    quer = sorted(s for s in skus_loja if s and s not in fora)
+    por_sku: dict[str, list[Product]] = {}
+    for p in await _produtos_dos_codigos(session, quer):
+        if (p.situacao or "") == "A":
+            por_sku.setdefault(_chave_codigo(p.sku), []).append(p)
+    return {k: v[0] for k, v in por_sku.items() if len(v) == 1}
+
+
+def _linha_do_anuncio(
+    link: ProductLink, produto: Product, conta: Integration | None, loja: Any, outro: Product | None
+) -> dict[str, Any]:
+    estoque_loja = getattr(loja, "estoque_loja", None) if loja is not None else None
+    sku_loja = (getattr(loja, "sku_loja", None) if loja is not None else None) or link.external_sku
+    status = (
+        getattr(loja, "status_loja", None) if loja is not None else None
+    ) or link.anuncio_status
+    if outro is not None:
+        acao = ACAO_P_REVINCULAR
+    elif link.morto_desde is None and (_positivo(estoque_loja) or _positivo(link.stock)):
+        acao = ACAO_P_ZERAR
+    else:
+        acao = ACAO_P_DESFAZER
+    return {
+        "vinculo_id": str(link.id),
+        "plataforma": link.platform.value,
+        "integration_id": str(link.integration_id),
+        "conta": conta.name if conta is not None else None,
+        "conta_arquivada": bool(conta is not None and conta.archived_at is not None),
+        "anuncio": link.external_id,
+        "variacao": link.variation_id,
+        "titulo": (getattr(loja, "titulo", None) if loja is not None else None)
+        or link.listing_title,
+        "sku_loja": sku_loja,
+        "codigo_produto": produto.sku,
+        "situacao_loja": status,
+        "origem": link.origem or ORIGEM_AUTOMATICO,
+        "estoque": estoque_loja if estoque_loja is not None else link.stock,
+        "ultimo_enviado": link.stock,
+        "acao": acao,
+        "vai_para": outro.sku if outro is not None else None,
+        "resultado": RESULTADO_SIMULADO,
+        "motivo": None,
+    }
+
+
+async def _plano_por_produtos(
+    session: AsyncSession, codigos: list[str], fora: set[str]
+) -> list[tuple[ProductLink, Product, Integration | None, Product | None, dict[str, Any]]]:
+    produtos = await _produtos_dos_codigos(session, codigos)
+    if not produtos:
+        return []
+    por_id = {p.id: p for p in produtos}
+    ids = list(por_id)
+    links: list[ProductLink] = []
+    for i in range(0, len(ids), _PEDACO_CODIGOS):
+        links.extend(
+            (
+                await session.execute(
+                    select(ProductLink)
+                    .where(
+                        ProductLink.product_id.in_(ids[i : i + _PEDACO_CODIGOS]),
+                        ProductLink.platform != IntegrationPlatform.BLING,
+                    )
+                    .order_by(
+                        ProductLink.platform,
+                        ProductLink.integration_id,
+                        ProductLink.external_id,
+                        ProductLink.variation_id,
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+    if not links:
+        return []
+    contas = {
+        c.id: c
+        for c in (
+            await session.execute(
+                select(Integration).where(
+                    Integration.id.in_({link.integration_id for link in links})
+                )
+            )
+        )
+        .scalars()
+        .all()
+    }
+    loja = await _o_que_a_loja_diz(session, links)
+
+    def _sku_loja(link: ProductLink) -> str:
+        if link.platform == IntegrationPlatform.MAGALU:
+            return ""  # na Magalu o SKU do vínculo é o do próprio produto (`_sku_do_vinculo`)
+        lv = loja.get(link.id)
+        return _chave_codigo((getattr(lv, "sku_loja", None) if lv is not None else None) or "") or (
+            _chave_codigo(link.external_sku)
+        )
+
+    outros = await _outros_ativos(session, {_sku_loja(link) for link in links}, fora)
+    plano = []
+    for link in links:
+        produto = por_id[link.product_id]
+        outro = outros.get(_sku_loja(link))
+        if outro is not None and outro.id == produto.id:
+            outro = None
+        conta = contas.get(link.integration_id)
+        plano.append(
+            (
+                link,
+                produto,
+                conta,
+                outro,
+                _linha_do_anuncio(link, produto, conta, loja.get(link.id), outro),
+            )
+        )
+    return plano
+
+
+def _motivo_do_envio(envio: dict[str, Any]) -> str:
+    partes = [str(envio.get(k)) for k in ("error_code", "detalhe") if envio.get(k)]
+    return (": ".join(partes) or f"envio {envio.get('status') or 'sem resposta'}")[:300]
+
+
+async def _desfazer_um(
+    session: AsyncSession,
+    link: ProductLink,
+    produto: Product,
+    conta: Integration,
+    outro: Product | None,
+    linha: dict[str, Any],
+    ator_id: UUID | None,
+) -> None:
+    """Grava UM vínculo do plano (cada um na sua transação); o resultado fica em `linha`."""
+    quem = _Quem(ator_id or link.user_id)
+    link_id = link.id
+    if outro is not None:
+        # O SKU da loja é o código de outro produto ativo: o vínculo vai para ele, automático.
+        link.product_id = outro.id
+        link.origem = ORIGEM_AUTOMATICO
+        link.auto_anterior_product_id = None
+        link.origem_por = ator_id
+        link.origem_em = _agora()
+        link.last_sync_status = LinkSyncStatus.PENDING
+        link.last_error = None
+        apagar_virtual_da_linha(link, quem)
+        await session.commit()
+        envio = await enviar_estoque(session, quem, outro, link, trigger=TRIGGER_PRODUTO_EXCLUIDO)
+        linha.update(resultado=RESULTADO_REVINCULADO, envio=envio.get("status"))
+        logger.info(
+            "vinculo_produto_excluido",
+            acao=ACAO_P_REVINCULAR,
+            link_id=str(link_id),
+            de=produto.sku,
+            para=outro.sku,
+        )
+        return
+    zerou = False
+    if linha["acao"] == ACAO_P_ZERAR and conta.archived_at is None:
+        envio = await enviar_estoque(
+            session, quem, produto, link, trigger=TRIGGER_PRODUTO_EXCLUIDO, zerar=True
+        )
+        if envio.get("status") != LinkSyncStatus.OK.value:
+            linha.update(resultado=RESULTADO_FALHOU, motivo=_motivo_do_envio(envio))
+            logger.warning(
+                "vinculo_produto_excluido_zero_recusado",
+                link_id=str(link_id),
+                codigo=produto.sku,
+                motivo=linha["motivo"],
+            )
+            return
+        zerou = True
+        link = await session.get(ProductLink, link_id)
+        if link is None:
+            linha.update(resultado=RESULTADO_DESFEITO, zerou=True)
+            return
+    ext, var = normalizar_chave(conta.platform, link.external_id, link.variation_id)
+    anterior_id = link.auto_anterior_product_id if eh_manual(link) else link.product_id
+    ultimo = link.product_id
+    desfeito = await _desfeito_na_chave(session, conta, ext, var)
+    if desfeito is None:
+        desfeito = VinculoDesfeito(
+            integration_id=conta.id, platform=conta.platform, external_id=ext, variation_id=var
+        )
+        session.add(desfeito)
+    desfeito.auto_anterior_product_id = anterior_id
+    desfeito.ultimo_product_id = ultimo
+    desfeito.desfeito_por = ator_id
+    desfeito.desfeito_em = _agora()
+    await session.delete(link)
+    await _limpar_produto_da_lista(session, conta, ext, ultimo)
+    await session.commit()
+    linha.update(resultado=RESULTADO_DESFEITO, zerou=zerou)
+    if linha["acao"] == ACAO_P_ZERAR and not zerou:
+        linha["motivo"] = "conta arquivada: o DaVinci não envia estoque para ela"
+    logger.info(
+        "vinculo_produto_excluido",
+        acao=linha["acao"],
+        link_id=str(link_id),
+        codigo=produto.sku,
+        integration_id=str(conta.id),
+        external_id=ext,
+        variation_id=var,
+        zerou=zerou,
+    )
+
+
+async def pedir_releitura_da_copia() -> bool:
+    """Pede ao ERP a cópia que a aba Anúncios lê (links e desfeitos), para ela mostrar "Vincular"
+    logo — o mesmo pedido do botão Atualizar (erp_local/reference.request_refresh). Não deu: a
+    cópia de hora em hora mostra."""
+    import httpx
+
+    from app.config import get_settings
+
+    try:
+        async with httpx.AsyncClient(
+            base_url=get_settings().erp_interno_url,
+            timeout=10,
+            transport=_TRANSPORTE_ERP,
+            headers={"X-ERP-Local": "1", "X-ERP-Role": "admin", "X-ERP-Actor": ATOR_ERP_RELEITURA},
+        ) as erp:
+            r = await erp.post(_ROTA_RELEITURA)
+        return r.status_code < 300
+    except Exception as e:  # noqa: BLE001 — a cópia de hora em hora mostra
+        logger.warning("vinculo_produto_excluido_releitura_falhou", erro=type(e).__name__)
+        return False
+
+
+async def desfazer_por_produtos(
+    session: AsyncSession,
+    skus,
+    *,
+    simular: bool = True,
+    ator_id: UUID | None = None,
+    excluidos: frozenset[str] | None = None,
+) -> dict[str, Any]:
+    """M-616: os vínculos (menos os do Bling) dos produtos com exatamente os códigos `skus`.
+    `simular` (o padrão) só lista; gravando, só entra código "deleted" no cadastro do ERP
+    (`excluidos` = a leitura já feita por quem chama; None = lê agora).
+
+    Devolve {"situacao": "vazio" | "erp_fora" (o cadastro não respondeu: nada mudou) | "simulado"
+    | "nada_a_fazer" | "feito" | "parcial" (algum "falhou"), "codigos", "ignorados", "anuncios":
+    [linhas], "total", "com_estoque", "desfeitos", "zerados", "revinculados", "falharam"}."""
+    codigos = _codigos_unicos(skus)
+    out: dict[str, Any] = {
+        "situacao": "vazio",
+        "simular": bool(simular),
+        "codigos": codigos,
+        "ignorados": [],
+        "anuncios": [],
+        "total": 0,
+        "com_estoque": 0,
+        "desfeitos": 0,
+        "zerados": 0,
+        "revinculados": 0,
+        "falharam": 0,
+    }
+    if not codigos:
+        return out
+    if excluidos is None:
+        from app.services import produto_excluido_copia
+
+        excluidos = await produto_excluido_copia.excluidos_no_cadastro(idade_maxima=0)
+    if excluidos is None and not simular:
+        out["situacao"] = SITUACAO_ERP_FORA
+        logger.warning("vinculo_produto_excluido_erp_fora", codigos=codigos[:20])
+        return out
+    excluidos = excluidos or frozenset()
+    if not simular:
+        out["ignorados"] = [c for c in codigos if c not in excluidos]
+        codigos = [c for c in codigos if c in excluidos]
+    plano = await _plano_por_produtos(session, codigos, set(excluidos) | set(codigos))
+    out["anuncios"] = [linha for *_resto, linha in plano]
+    out["total"] = len(plano)
+    out["com_estoque"] = sum(1 for linha in out["anuncios"] if linha["acao"] == ACAO_P_ZERAR)
+    if simular:
+        out["situacao"] = "simulado"
+        return out
+    if not plano:
+        out["situacao"] = "nada_a_fazer"
+        return out
+    ids = [(link.id, produto, conta, outro, linha) for link, produto, conta, outro, linha in plano]
+    for link_id, produto, conta, outro, linha in ids:
+        try:
+            link = await session.get(ProductLink, link_id)
+            if link is None or link.product_id != produto.id:
+                linha.update(resultado=RESULTADO_DESFEITO, motivo="o vínculo já tinha mudado")
+                continue
+            if conta is None:
+                linha.update(resultado=RESULTADO_FALHOU, motivo="conta não encontrada")
+                continue
+            await _desfazer_um(session, link, produto, conta, outro, linha, ator_id)
+        except Exception as e:  # noqa: BLE001 — um vínculo não segura os outros
+            await session.rollback()
+            linha.update(resultado=RESULTADO_FALHOU, motivo=f"{type(e).__name__}: {str(e)[:200]}")
+            logger.exception("vinculo_produto_excluido_falhou", link_id=str(link_id))
+    linhas = out["anuncios"]
+    out["desfeitos"] = sum(1 for x in linhas if x["resultado"] == RESULTADO_DESFEITO)
+    out["zerados"] = sum(1 for x in linhas if x.get("zerou"))
+    out["revinculados"] = sum(1 for x in linhas if x["resultado"] == RESULTADO_REVINCULADO)
+    out["falharam"] = sum(1 for x in linhas if x["resultado"] == RESULTADO_FALHOU)
+    out["situacao"] = "parcial" if out["falharam"] else "feito"
+    if out["desfeitos"] or out["revinculados"]:
+        out["releitura"] = await pedir_releitura_da_copia()
+    logger.info(
+        "vinculo_produto_excluido_resumo",
+        **{k: out[k] for k in ("situacao", "total", "desfeitos", "zerados", "revinculados")},
+        falharam=out["falharam"],
+        ignorados=len(out["ignorados"]),
+    )
+    return out
+
+
+async def codigos_excluidos_com_vinculo(
+    session: AsyncSession, excluidos: frozenset[str]
+) -> list[str]:
+    """Os códigos "deleted" no cadastro que ainda têm vínculo de marketplace (o que a rede de
+    segurança e a limpeza única tratam)."""
+    if not excluidos:
+        return []
+    skus = (
+        (
+            await session.execute(
+                select(Product.sku)
+                .where(
+                    Product.id.in_(
+                        select(ProductLink.product_id).where(
+                            ProductLink.platform != IntegrationPlatform.BLING
+                        )
+                    )
+                )
+                .distinct()
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return sorted({_chave_codigo(s) for s in skus} & set(excluidos))
+
+
+async def rede_produto_excluido(*, simular: bool | None = None) -> dict[str, Any]:
+    """M-616 item 7, a rede de segurança (depois da varredura das 10h): a mesma função para todo
+    vínculo que ainda aponte para produto "deleted" no cadastro; o que falhar fica para a
+    seguinte. Só grava com a chave `vinculos_rede_produto_excluido` ligada (`simular=None` = o que
+    a chave disser; True = só lista, com a chave ligada ou não)."""
+    from app.config import get_settings
+    from app.db import session_scope
+    from app.services import produto_excluido_copia
+
+    ligada = bool(get_settings().vinculos_rede_produto_excluido)
+    if simular is None:
+        if not ligada:
+            return {"situacao": "desligada", "chave": False}
+        simular = False
+    excluidos = await produto_excluido_copia.excluidos_no_cadastro(idade_maxima=0)
+    if excluidos is None:
+        logger.warning("vinculo_produto_excluido_rede_erp_fora")
+        return {"situacao": SITUACAO_ERP_FORA, "chave": ligada}
+    async with session_scope() as session:
+        codigos = await codigos_excluidos_com_vinculo(session, excluidos)
+        r = await desfazer_por_produtos(session, codigos, simular=simular, excluidos=excluidos)
+    r["chave"] = ligada
+    return r
+
+
+async def codigos_fora_do_automatico() -> frozenset[str]:
+    """M-616 item 6: os códigos "deleted" no cadastro do ERP — o vínculo automático (Vincular,
+    Atualizar, varredura das 10h, promoção da lista, Sincronizar anúncio) não liga anúncio a eles.
+    Leitura guardada por até 60 s; se o cadastro não responde, vale a última boa (até 1 h); sem
+    ela, nenhum (como antes)."""
+    from app.services import produto_excluido_copia as copia
+
+    lidos = await copia.excluidos_no_cadastro()
+    return lidos if lidos is not None else copia._ultima_valida()
+
+
+def sem_os_excluidos(products, fora: frozenset[str]) -> list:
+    """Os produtos que o automático pode ligar: sem os de código "deleted" no cadastro."""
+    if not fora:
+        return list(products)
+    return [p for p in products if _chave_codigo(p.sku) not in fora]

@@ -10,7 +10,8 @@ fechou. Cada parte no seu try, nesta ordem:
 
 1. M-618: o "E" na cópia products (services/produto_excluido_copia.marcar_na_copia);
 2. M-617: a tela Vendas (services/pricing/linhas_do_cadastro_acerto.acertar_excluidos);
-3. M-616: o vínculo anúncio → produto desfeito (ponto vazio, a fazer na M-616).
+3. M-616: o vínculo anúncio → produto desfeito, com 0 antes no anúncio que tem estoque
+   (services/vinculo_manual.desfazer_por_produtos).
 
 Uma parte que falhar não segura as outras; o que ficar, a rede de segurança de cada uma pega. A
 parte que levantar erro, devolver "erro" ou uma situação de TENTA_DE_NOVO — e o job cortado no
@@ -75,8 +76,23 @@ async def vendas(codigos: Sequence[str]) -> dict:
 
 
 async def vinculos(codigos: Sequence[str]) -> dict:
-    """M-616: o vínculo anúncio → produto desfeito. PONTO VAZIO (a M-616 preenche)."""
-    return {"situacao": "a_fazer"}
+    """M-616: o vínculo anúncio → produto desfeito (services/vinculo_manual.desfazer_por_produtos):
+    o anúncio com estoque recebe 0 antes e a chave fica marcada, para o automático não religar.
+    O cadastro do ERP não respondeu → "erp_fora" (TENTA_DE_NOVO): o lote volta ao vigia. A loja
+    que recusa o 0 deixa o vínculo ("parcial"): não volta ao vigia — a rede de segurança da
+    varredura das 10h tenta de novo."""
+    from app.db import session_scope
+    from app.services import vinculo_manual
+
+    async with session_scope() as session:
+        r = await vinculo_manual.desfazer_por_produtos(session, list(codigos), simular=False)
+    return {k: v for k, v in r.items() if k != "anuncios"} | {
+        "falhas": [
+            {k: a.get(k) for k in ("plataforma", "conta", "anuncio", "variacao", "motivo")}
+            for a in r.get("anuncios", [])
+            if a.get("resultado") == vinculo_manual.RESULTADO_FALHOU
+        ][:20]
+    }
 
 
 PARTES = (("copia_products", copia_products), ("vendas", vendas), ("vinculos", vinculos))

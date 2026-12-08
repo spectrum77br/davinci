@@ -50,7 +50,12 @@ from app.services.marketplaces.ml import MercadoLivreClient
 from app.services.marketplaces.shopee import ShopeeClient
 from app.services.marketplaces.temu import TemuClient
 from app.services.marketplaces.tiktok import TikTokClient, _tiktok_status_to_listing
-from app.services.vinculo_manual import chaves_desfeitas, eh_manual
+from app.services.vinculo_manual import (
+    chaves_desfeitas,
+    codigos_fora_do_automatico,
+    eh_manual,
+    sem_os_excluidos,
+)
 
 logger = structlog.get_logger()
 
@@ -376,7 +381,10 @@ async def _link_tiktok_integration(
     `external_id` / `variation_id`.
     """
     products = (await session.execute(select(Product))).scalars().all()
-    sku_index = _SkuIndex(products)
+    # M-616: o automático não liga anúncio a produto "deleted" no cadastro do ERP (os
+    # vínculos que já existem ficam como estão: quem os desfaz é a exclusão).
+    ligaveis = sem_os_excluidos(products, await codigos_fora_do_automatico())
+    sku_index = _SkuIndex(ligaveis)
     products_by_id = {product.id: product for product in products}
     amostras = _Amostras(integ.name)
 
@@ -769,8 +777,11 @@ async def _link_via_listings(
         # M-157: o coletor das variações ouve a lista (o que ela entrega não muda).
         client = coletor.espelhar(client)
     products = (await session.execute(select(Product))).scalars().all()
+    # M-616: o automático não liga anúncio a produto "deleted" no cadastro do ERP (os
+    # vínculos que já existem ficam como estão: quem os desfaz é a exclusão).
+    ligaveis = sem_os_excluidos(products, await codigos_fora_do_automatico())
     sku_index = _SkuIndex(
-        products,
+        ligaveis,
         normalize=_magalu_sku_key if platform == IntegrationPlatform.MAGALU else _norm_sku,
     )
     products_by_id = {product.id: product for product in products}
@@ -1085,7 +1096,10 @@ async def _link_amazon_integration(
         client = coletor.espelhar(client)
 
     products = (await session.execute(select(Product))).scalars().all()
-    sku_index = _SkuIndex(products)
+    # M-616: o automático não liga anúncio a produto "deleted" no cadastro do ERP (os
+    # vínculos que já existem ficam como estão: quem os desfaz é a exclusão).
+    ligaveis = sem_os_excluidos(products, await codigos_fora_do_automatico())
+    sku_index = _SkuIndex(ligaveis)
     products_by_id = {product.id: product for product in products}
     amostras = _Amostras(integ.name)
 

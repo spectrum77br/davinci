@@ -122,3 +122,11 @@ class EstoqueVirtualOut(BaseModel):
     envio: EnvioOut | None = None  # só no POST/PATCH (o GET não envia)
     aviso: str | None = None
     avisos: list[str] = []
+
+
+class DesfazerPorProdutosIn(BaseModel):
+    """M-616: os códigos com a tag, como no cadastro (dg1021.pi, dg1021.pi+a001.pi)."""
+
+    skus: list[str] = Field(min_length=1, max_length=500)
+    # True (o padrão) só lista o que aconteceria; False grava, e só código já excluído no cadastro.
+    simular: bool = True
