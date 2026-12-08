@@ -20,6 +20,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
+import httpx
 import pytest
 import pytest_asyncio
 from alembic.operations import Operations
@@ -52,7 +53,7 @@ from app.services import devolucao_erp, devolucao_painel, nf_emissao_gerar
 from app.services import devolucao_produto_novo as novo
 from app.services import devolution_stock_return as dsr
 from app.services import produto_condicao as pc
-from app.services.marketplaces.bling import BlingCloudflareError
+from app.services.marketplaces.bling import BlingClient, BlingCloudflareError
 from tests.conftest import TEST_SCHEMA
 
 pytestmark = pytest.mark.asyncio
@@ -87,7 +88,8 @@ class _Bling:
     async def get_product(self, _pid):
         return {"nome": "o do Bling", "categoria": {"id": 2}}
 
-    async def find_active_product_by_sku(self, _sku):
+    # 07/12/2026 (M-596, revisão 2): aceita `estrito`/`exato`, como o BlingClient.
+    async def find_active_product_by_sku(self, _sku, **_kw):
         return None
 
     async def update_stock_by_id(self, pid, *, qty, operation, custo=None, **_kw):
@@ -1003,6 +1005,34 @@ def _linha_que_entrou(sku="a073", **extra) -> Devolution:
     )
 
 
+def _consulta_real(consultas: list[str], fora: list[bool], existem: dict[str, int] | None = None):
+    """07/12/2026 (M-596, revisão 2): o `find_active_product_by_sku` DE VERDADE do BlingClient,
+    com o `_request` de mentira. Com `fora[0]`, o `_request` levanta o 429 (BlingCloudflareError,
+    como o de verdade depois das 3 tentativas); sem, o Bling responde: os códigos de `existem`
+    (código → id) ativos, o resto não existe. O método real engole o erro e devolve None quando a
+    consulta não é estrita — um fake que levanta direto não pegava isso."""
+    existem = existem or {}
+
+    async def _request(_metodo, _caminho, *, params=None, **_kw):
+        codigo = (params or {}).get("codigo")
+        consultas.append(codigo)
+        if fora[0]:
+            raise BlingCloudflareError("status=429 cf_html=False")
+        ativo = {"id": existem.get(codigo), "codigo": codigo, "situacao": "A"}
+        data = [ativo] if codigo in existem else []
+        return httpx.Response(200, json={"data": data}, request=httpx.Request("GET", "http://b"))
+
+    async def _get_product(pid):
+        return {"id": pid}
+
+    falso = SimpleNamespace(_request=_request, get_product=_get_product)
+
+    async def _consulta(sku, **kw):
+        return await BlingClient.find_active_product_by_sku(falso, sku, **kw)
+
+    return _consulta
+
+
 async def test_patch_para_usado_sem_escolha_confere_os_campos_antes_de_estornar(
     client, auth_as, db, cena
 ):
@@ -1088,18 +1118,15 @@ async def test_bling_sem_responder_na_consulta_do_us_e_erro_temporario_sem_estor
     """07/12/2026 (M-596, revisão): a consulta do ".us" no Bling falha (429): não se sabe se um z
     vai ser criado. Antes valia "vai criar": a ficha montava e o PATCH dava 422 "Falta preencher:
     Cor" (enganava a pessoa). Agora: 503 "O Bling não respondeu", sem estornar nem gravar nada
-    — no PATCH e no Tentar de novo. O Bling voltou: a conferência dos campos de sempre."""
+    — no PATCH e no Tentar de novo. O Bling voltou: a conferência dos campos de sempre.
+
+    07/12/2026 (M-596, revisão 2): com o método DE VERDADE do BlingClient (`_consulta_real`): ele
+    engole o 429 e devolve None se a consulta não for estrita — o fake que levantava direto deixava
+    o teste passar com a produção dando 422."""
     auth_as(cena.admin)
     consultas: list[str] = []
     fora = [True]
-
-    async def _consulta(sku):
-        consultas.append(sku)
-        if fora[0]:
-            raise BlingCloudflareError("status=429 cf_html=False")
-        return None
-
-    monkeypatch.setattr(cena.bling, "find_active_product_by_sku", _consulta)
+    monkeypatch.setattr(cena.bling, "find_active_product_by_sku", _consulta_real(consultas, fora))
     entrou = _linha_que_entrou()
     falhou = _linha_que_entrou(condicao_produto="Usado", estoque_status="falhou")
     db.add_all([entrou, falhou])
@@ -1125,6 +1152,79 @@ async def test_bling_sem_responder_na_consulta_do_us_e_erro_temporario_sem_estor
     assert r.status_code == 422, r.text
     assert r.json()["detail"]["faltam"] == ["Cor"]
     assert cena.bling.entradas == []
+
+
+async def test_us_so_no_bling_e_o_bling_sem_responder_nao_estorna_nem_cria_z(
+    client, auth_as, db, cena, monkeypatch
+):
+    """07/12/2026 (M-596, revisão 2): o b005.20 tem os 11 campos e o b005.us existe só no Bling
+    (sem linha em products). Com a consulta levando 429, o PATCH para Usado passava: estornava a
+    entrada e criava um z "... SALVADO" no lugar de lançar no .us. Agora: 503, nada estornado nem
+    criado. O Bling voltou: estorna e lança no .us."""
+    auth_as(cena.admin)
+    consultas: list[str] = []
+    fora = [True]
+    consulta = _consulta_real(consultas, fora, {"b005.us": 777})
+    monkeypatch.setattr(cena.bling, "find_active_product_by_sku", consulta)
+    row = _linha_que_entrou("b005.20")
+    db.add(row)
+    await db.commit()
+    r = await client.patch(f"/api/devolutions/{row.id}", json={"condicao_produto": "Usado"})
+    assert r.status_code == 503, r.text
+    assert r.json()["detail"]["code"] == "bling_indisponivel"
+    assert consultas == ["b005.us"]
+    assert cena.bling.entradas == [] and cena.bling.criados == []
+    await db.refresh(row)
+    assert (row.condicao_produto, row.estoque_status, row.estoque_mov_revertido_at) == (
+        "Novo",
+        "ok",
+        None,
+    )
+    fora[0] = False
+    r = await client.patch(f"/api/devolutions/{row.id}", json={"condicao_produto": "Usado"})
+    assert r.status_code == 200, r.text
+    res = r.json()["bling_stock_result"]
+    assert (res["action"], res["sku"], res["bling_product_id"]) == ("entry_usado", "b005.us", 777)
+    assert [(e["pid"], e["op"]) for e in cena.bling.entradas] == [(502, "S"), (777, "E")]
+    assert cena.bling.criados == []
+
+
+@pytest.mark.parametrize("extra", [{}, {"estoque_suffix": "us"}], ids=["usado", "sufixo_antigo"])
+async def test_lancar_com_o_bling_sem_responder_a_consulta_falha_com_limite_sem_criar_z(
+    db, cena, monkeypatch, extra
+):
+    """07/12/2026 (M-596, revisão 2): na hora de lançar (o worker, a linha nova sem estorno antes),
+    a consulta que decide criar um z — o ".us" do Usado (`_return_usado`) e o código do sufixo do
+    modal antigo (caminho 3) — levava 429 e o None virava "não existe": nascia um z. Agora é falha
+    com `limite` (o worker tenta de novo sozinho), nada enviado ao Bling."""
+    consultas: list[str] = []
+    consulta = _consulta_real(consultas, [True], {"b005.us": 777})
+    monkeypatch.setattr(cena.bling, "find_active_product_by_sku", consulta)
+    row = Devolution(
+        pedido_bling="311420",
+        conta="Shopee KFA",
+        sku="b005.20",
+        produtos=NOME_B005,
+        condicao_produto="Usado",
+        devolver_estoque=True,
+        quantidade=1,
+        **extra,
+    )
+    db.add(row)
+    await db.commit()
+    sr = await dsr.return_product_to_bling_stock(db, row)
+    assert consultas, "perguntou ao Bling"
+    assert (sr["ok"], sr["limite"], sr["message"]) == (False, True, dsr.MSG_CONSULTA_SEM_RESPOSTA)
+    assert cena.bling.entradas == [] and cena.bling.criados == []
+    assert await db.get(ProdutoRegra, "z0001") is None  # nenhum código reservado
+    dsr.registrar_resultado_estoque(row, sr, inicio=datetime.now(UTC))
+    await db.commit()  # como o worker (retentar_entradas_recusadas)
+    await db.refresh(row)
+    assert (row.estoque_status, row.estoque_conferir_action) == (
+        dsr.ESTOQUE_FALHOU,
+        dsr.ESTOQUE_AUTO,
+    )
+    assert "tenta de novo sozinho" in row.estoque_erro
 
 
 async def test_renovar_o_token_ao_conferir_o_codigo_nao_grava_a_linha_antes_de_decidir(

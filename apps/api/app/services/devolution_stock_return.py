@@ -242,7 +242,31 @@ class BlingSemRespostaError(Exception):
     """07/12/2026 (M-596, revisão): a consulta ao Bling de `cria_codigo_sem_escolha` falhou (429,
     rede, 5xx): não se sabe se um z vai ser criado. Quem chama responde o erro temporário (503,
     `MSG_BLING_FORA`) sem estornar nem gravar nada. Antes valia "vai criar": a ficha era montada e
-    o PATCH dava 422 "Falta preencher: Cor" — a pessoa achava que faltava campo."""
+    o PATCH dava 422 "Falta preencher: Cor" — a pessoa achava que faltava campo.
+
+    07/12/2026 (M-596, revisão 2): também a consulta que decide criar um z na hora de lançar
+    (`_consulta_estrita`: o ".us" do Usado, o sufixo do modal antigo). Em
+    `return_product_to_bling_stock` vira falha com `limite` (o worker tenta de novo sozinho), nunca
+    um z a mais."""
+
+
+# 07/12/2026 (M-596, revisão 2): o aviso da linha quando o Bling não respondeu à consulta do código.
+MSG_CONSULTA_SEM_RESPOSTA = (
+    "O Bling não respondeu ao conferir o código. Nada entrou no estoque e nenhum código novo "
+    "foi criado."
+)
+
+
+async def _consulta_estrita(client: BlingClient, sku: str) -> dict | None:
+    """07/12/2026 (M-596, revisão 2): o produto ativo do código no Bling, para decidir se um z é
+    criado. O `find_active_product_by_sku` comum devolve None com o Bling fora (429, rede, 5xx) e o
+    None virava "não existe": a conferência deixava passar e um z nascia no lugar do ".us". Aqui o
+    erro sobe como `BlingSemRespostaError`."""
+    try:
+        return await client.find_active_product_by_sku(sku, estrito=True)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("devolucao_consulta_bling_falhou", sku=sku, error=str(exc))
+        raise BlingSemRespostaError(str(exc)) from exc
 
 
 class EntradaIncertaError(Exception):
@@ -1350,9 +1374,11 @@ async def return_product_to_bling_stock(
                 client, session, eff_sku, eff_condicao, row, qty, obs, ctx, cost
             )
         # 3) Legado: sufixo do modal antigo. Só entra em código que já existe.
+        #    07/12/2026 (M-596, revisão 2): consulta estrita — o Bling sem responder não é "não
+        #    existe" (criava um z no lugar do código que já existe).
         if row.estoque_suffix and (suffix := row.estoque_suffix.strip().lower().lstrip(".")):
             existente = f"{_sku_base(eff_sku)}.{suffix}" if eff_sku else ""
-            if existente and await client.find_active_product_by_sku(existente):
+            if existente and await _consulta_estrita(client, existente):
                 return await _return_to_existing(session, client, existente, qty, obs, ctx, cost)
             return await _create_z_product(
                 client, session, eff_sku, eff_condicao, row, qty, obs, ctx, cost
@@ -1387,6 +1413,15 @@ async def return_product_to_bling_stock(
             "acao_entrada": exc.action,
             "produto_criado": exc.action.startswith("product_created"),
             "erp_guardado": exc.erp_guardado,
+        }
+    except BlingSemRespostaError as exc:
+        # 07/12/2026 (M-596, revisão 2): a consulta que decide criar um z (o ".us" do Usado, o
+        # sufixo do modal antigo) ficou sem resposta: nada foi enviado ao Bling. Falha com
+        # `limite` (o worker tenta de novo sozinho), em vez de criar um z a mais.
+        logger.warning("devolution_stock_consulta_sem_resposta", error=str(exc), **ctx)
+        return {
+            **_result(False, "error", message=MSG_CONSULTA_SEM_RESPOSTA),
+            "limite": True,
         }
     except ProdutoCriadoSemEntradaError as exc:
         logger.error(
@@ -1432,14 +1467,21 @@ async def _local_bling_product_id(session: AsyncSession, sku: str) -> int | None
 
 
 async def _resolve_product_id(
-    session: AsyncSession, client: BlingClient, sku: str
+    session: AsyncSession, client: BlingClient, sku: str, *, estrito: bool = False
 ) -> int | None:
     """Resolve o bling_product_id: tabela local primeiro, fallback na busca
-    por código no Bling."""
+    por código no Bling.
+
+    07/12/2026 (M-596, revisão 2): `estrito=True` = o Bling sem responder levanta
+    `BlingSemRespostaError` em vez de None (quem decide criar um z não pode tomar "sem resposta"
+    por "não existe")."""
     pid = await _local_bling_product_id(session, sku)
     if pid:
         return pid
-    product = await client.find_active_product_by_sku(sku)
+    if estrito:
+        product = await _consulta_estrita(client, sku)
+    else:
+        product = await client.find_active_product_by_sku(sku)
     return int(product["id"]) if product else None
 
 
@@ -1619,7 +1661,12 @@ async def cria_codigo_sem_escolha(session: AsyncSession, row: Devolution) -> boo
     `BlingSemRespostaError` (quem chama responde 503 "O Bling não respondeu", sem estornar nada).
     Antes valia True: a ficha era montada e o PATCH dava 422 "Falta preencher: Cor" — enganava a
     pessoa. O ".us" já no DaVinci (products) basta, sem perguntar ao Bling (como
-    `_resolve_product_id`, que olha lá primeiro)."""
+    `_resolve_product_id`, que olha lá primeiro).
+
+    07/12/2026 (M-596, revisão 2): as duas consultas são estritas (`_consulta_estrita`). A comum
+    engolia o 429/rede/5xx e devolvia None ("não existe"): o 503 nunca saía, a pessoa via "Falta
+    preencher: Cor" e, com o original completo, o PATCH estornava e criava um z no lugar do
+    ".us"."""
     if row.estoque_nova_tag or (row.estoque_destino_sku or "").strip():
         return False  # caminhos 1 e 2: o produto escolhido ou a janela "Criar novo"
     efetivos = sku_e_condicao_efetivos(row)
@@ -1637,8 +1684,10 @@ async def cria_codigo_sem_escolha(session: AsyncSession, row: Devolution) -> boo
             if client is None:
                 return False  # sem o Bling nada é lançado (nem o estorno)
             if suffix:
-                return not await client.find_active_product_by_sku(f"{_sku_base(sku)}.{suffix}")
-            return not (usado and await client.find_active_product_by_sku(usado))
+                return not await _consulta_estrita(client, f"{_sku_base(sku)}.{suffix}")
+            return not (usado and await _consulta_estrita(client, usado))
+    except BlingSemRespostaError:
+        raise
     except Exception as exc:  # noqa: BLE001
         logger.warning("devolucao_sem_escolha_bling_falhou", sku=sku, error=str(exc))
         raise BlingSemRespostaError(str(exc)) from exc
@@ -1958,7 +2007,11 @@ async def _return_usado(
 
     if cost is None:
         cost = await _resolve_cost(session, row, sku)
-    pid_usado = await _resolve_product_id(session, client, sku_usado) if sku_usado else None
+    # 07/12/2026 (M-596, revisão 2): consulta estrita — com o Bling sem responder o None virava
+    # "o .us não existe" e nascia um z no lugar do ".us" (BlingSemRespostaError → falha com limite).
+    pid_usado = (
+        await _resolve_product_id(session, client, sku_usado, estrito=True) if sku_usado else None
+    )
     product = {"id": pid_usado} if pid_usado else None
 
     if product is not None:
