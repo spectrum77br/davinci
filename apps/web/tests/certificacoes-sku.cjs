@@ -5,8 +5,9 @@
 // quem confere é o teste do servidor, tests/test_certificacao_sku*.py) e,
 // desde a M-142, é escolhido no cadastro do produto (Produtos 2 › Certificado).
 // A tela ainda recebe os códigos, só para o aviso da lixeira ("ligada a N
-// produtos"), e não manda `skus` em chamada nenhuma (nem lista vazia): gravar
-// outro campo nunca apaga os códigos ligados.
+// produtos"; desde a M-612, na janela "Excluir selecionadas"), e não manda
+// `skus` em chamada nenhuma (nem lista vazia): gravar outro campo nunca apaga
+// os códigos ligados.
 // Usa o page()/render() de certificacoes-anatel.cjs (o <script setup> de
 // verdade com api falsa).
 const assert = require('node:assert/strict')
@@ -43,7 +44,8 @@ async function run() {
     const titulos = [...thead.matchAll(/<th[^>]*>([^<]*)<\/th>/g)].map((m) => m[1].trim())
     assert.ok(!titulos.includes('SKU'), 'sem o título SKU')
     // M-206: "Modelo" virou "Modelo do certificado".
-    assert.deepEqual(titulos.slice(0, 2), ['Produto', 'Modelo do certificado'], 'Modelo do certificado logo depois do Produto')
+    // M-612: a 1ª coluna é a caixinha de seleção (título vazio).
+    assert.deepEqual(titulos.slice(0, 3), ['', 'Produto', 'Modelo do certificado'], 'Modelo do certificado logo depois do Produto')
     assert.doesNotMatch(html, /data-col-skus|data-cert-skus|data-cartao-skus|data-aviso-skus/)
     assert.doesNotMatch(html, /dg115/, 'o código ligado não aparece em lugar nenhum da tela')
     assert.doesNotMatch(html, /<dt class="text-muted-foreground">SKU<\/dt>/, 'nem no cartão do celular')
@@ -109,56 +111,57 @@ async function run() {
     semSkus(calls)
   }
 
-  // ---------- lixeira: com código ligado, avisa a quantos produtos e só exclui se confirmar
-  {
-    let resposta = false
-    const { state: s, calls, perguntas } = page({ isAdmin: true }, { confirm: () => resposta })
-    const ligada = usm003({ id: 'usm003', skus: ['dg115', 'dg116'] })
-    s.rows.value = [ligada]
-    await s.removeRow(ligada)
-    assert.deepEqual(perguntas, ['Esta certificação está ligada a 2 produtos. Excluir esta certificação?'])
-    assert.equal(calls.length, 0, 'não confirmou: nada é excluído')
-    assert.equal(s.rows.value.length, 1)
-    resposta = true
-    const excluindo = s.removeRow(ligada)
-    await settle()
-    assert.equal(calls.length, 1)
-    assert.equal(calls[0].url, '/api/financeiro/suprimentos/usm003')
-    assert.deepEqual(calls[0].options, { method: 'DELETE' }, 'a mesma exclusão de sempre no servidor')
-    calls[0].resolve()
-    await excluindo
-    assert.equal(s.rows.value.length, 0)
-    // Um código: "1 produto". USM003 com 24 códigos (28/11/2026): "24 produtos".
-    assert.equal(s.perguntaExcluir(usm003({ skus: ['dg115'] })), 'Esta certificação está ligada a 1 produto. Excluir esta certificação?')
-    const vinteQuatro = Array.from({ length: 24 }, (_, i) => `dg${String(100 + i)}`)
-    assert.equal(s.perguntaExcluir(usm003({ skus: vinteQuatro })), 'Esta certificação está ligada a 24 produtos. Excluir esta certificação?')
-  }
-
-  // ---------- lixeira: sem código ligado, como hoje
+  // ---------- M-612: a lixeira de cada linha (e o confirm() do navegador) saiu. A janela
+  // "Excluir selecionadas" avisa a quantos produtos cada marcada está ligada (os códigos dela, o
+  // mesmo número do aviso de antes) e, na ligada à Anatel/Inmetro, que será recusada. A exclusão
+  // vai pela rota de lote, sem skus.
   {
     const { state: s, calls, perguntas } = page()
-    for (const skus of [[], undefined]) {
-      const solta = row({ id: 'solta', skus })
-      s.rows.value = [solta]
-      perguntas.length = 0
-      calls.length = 0
-      const excluindo = s.removeRow(solta)
-      await settle()
-      assert.deepEqual(perguntas, ['Excluir esta certificação?'])
-      assert.deepEqual(calls[0].options, { method: 'DELETE' })
-      calls[0].resolve()
-      await excluindo
-    }
-    // Ligada à Anatel/Inmetro: continua sem lixeira (e sem pergunta).
-    const automatica = usm003({ anatel_numero: '07197-26-18234' })
-    s.rows.value = [automatica]
-    perguntas.length = 0
-    calls.length = 0
-    await s.removeRow(automatica)
-    assert.equal(perguntas.length, 0)
-    assert.equal(calls.length, 0)
+    const ligada = usm003({ id: 'usm003', skus: ['dg115', 'dg116'] })
+    const solta = row({ id: 'solta', produto: 'cooktop de indução', modelo: 'CK1', skus: undefined })
+    const automatica = usm003({ id: 'auto', produto: 'bateria a17', modelo: 'A17', anatel_numero: '07197-26-18234', skus: ['dg200'] })
+    s.rows.value = [ligada, solta, automatica]
+    assert.equal(s.detalheDaCertificacao(ligada), 'ligada a 2 produtos')
+    // Um código: "1 produto". USM003 com 24 códigos (28/11/2026): "24 produtos".
+    assert.equal(s.detalheDaCertificacao(usm003({ skus: ['dg115'] })), 'ligada a 1 produto')
+    const vinteQuatro = Array.from({ length: 24 }, (_, i) => `dg${String(100 + i)}`)
+    assert.equal(s.detalheDaCertificacao(usm003({ skus: vinteQuatro })), 'ligada a 24 produtos')
+    assert.equal(s.detalheDaCertificacao(solta), '', 'sem código ligado, nada ao lado do nome')
+    assert.equal(s.detalheDaCertificacao(row({ skus: [] })), '')
+    assert.equal(s.detalheDaCertificacao(automatica), 'ligada a 1 produto · será recusada: atualizada pela Anatel')
+    s.selecao.alternarTodos()
+    assert.equal(s.selecao.contador, '3 certificações · 3 selecionadas')
+    await s.selecao.abrir(s.selecao.excluir)
+    assert.equal(calls.length, 0, 'abrir a janela não chama o servidor')
+    assert.equal(s.selecao.frase, 'Excluir as 3 certificações marcadas?')
+    assert.deepEqual(s.selecao.janelaItens.map((r) => [s.selecao.nomeDe(r), s.selecao.detalheTexto(r)]), [
+      ['smartphone 4G (USM003)', 'ligada a 2 produtos'],
+      ['cooktop de indução (CK1)', ''],
+      ['bateria a17 (A17)', 'ligada a 1 produto · será recusada: atualizada pela Anatel'],
+    ])
+    assert.equal(s.selecao.podeConfirmar, true)
+    const excluindo = s.selecao.confirmar()
+    await settle()
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0].url, '/api/financeiro/suprimentos/excluir-varios')
+    assert.equal(calls[0].options.method, 'POST')
+    assert.deepEqual(calls[0].options.body.ids, ['usm003', 'solta', 'auto'], 'as 3 marcadas, a ligada também (o servidor recusa)')
+    const motivo = 'Atualizada automaticamente pela Anatel: não pode ser excluída.'
+    calls[0].resolve({ excluidos: ['usm003', 'solta'], recusados: [{ id: 'auto', nome: 'bateria a17 (A17)', motivo }], notas: [] })
+    await settle()
+    calls.find((c) => c.url === '/api/financeiro/suprimentos').resolve([automatica])
+    calls.find((c) => c.url.endsWith('/anatel/status')).resolve(status())
+    calls.find((c) => c.url.endsWith('/inmetro/status')).resolve(status())
+    await excluindo
+    assert.equal(s.selecao.textoResultado, '2 excluídas; 1 recusada:')
+    assert.deepEqual(s.selecao.resultado.recusados.map((r) => [r.nome, r.motivo]), [['bateria a17 (A17)', motivo]])
+    assert.deepEqual(s.rows.value.map((r) => r.id), ['auto'])
+    assert.equal(s.selecao.contador, '1 certificação · 1 selecionada', 'a recusada segue marcada')
+    assert.deepEqual(perguntas, [], 'nada perguntado pelo navegador')
+    assert.ok(!calls.some((c) => c.options?.method === 'DELETE'), 'a tela só fala com a rota de lote')
+    semSkus(calls)
   }
 
-  console.log('PASS: M-144 — coluna SKU fora da tela e do Excel, nenhuma chamada com skus, lixeira avisa "ligada a N produtos"')
+  console.log('PASS: M-144 — coluna SKU fora da tela e do Excel, nenhuma chamada com skus, a janela da lixeira avisa "ligada a N produtos"')
 }
 run().catch((error) => { console.error(error); process.exitCode = 1 })

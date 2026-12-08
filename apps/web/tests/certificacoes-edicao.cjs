@@ -22,11 +22,11 @@ const semComentarios = (html) => html.replace(/<!--[\s\S]*?-->/g, '')
 const textoDa = (c) => c.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()
 const SO_VE = { isAdmin: false, user: { permissions: { financeiro_suprimentos: { view: true } } } }
 
-// As linhas da tabela: o texto de cada célula.
+// As linhas da tabela: o texto de cada célula (M-612: sem a da caixinha de seleção, a 1ª).
 function linhasDaTabela(html) {
   const corpo = html.slice(html.indexOf('<tbody>'), html.indexOf('</tbody>'))
   return [...corpo.matchAll(/<tr class="h-\[34px\][^"]*"[^>]*>([\s\S]*?)<\/tr>/g)]
-    .map((m) => [...m[1].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((c) => textoDa(c[1])))
+    .map((m) => [...m[1].matchAll(/<td(?![^>]*data-coluna="selecao")[^>]*>([\s\S]*?)<\/td>/g)].map((c) => textoDa(c[1])))
 }
 
 // Relê a lista (o load salva antes o que está pendente). Devolve o corpo do
@@ -74,8 +74,8 @@ async function run() {
       ['airfryer', 'UAF001', 'M1, M2, M3, M4, M5, M6, M7, M8, M9, M10', 'Inmetro', 'MODERNA-0069/25', '—', '30/04/2032', 'Ativo'],
     ])
     const tabela = html.slice(html.indexOf('<table'), html.indexOf('</table>'))
-    // Nenhum campo aberto: sem caixinha, sem o calendário da data.
-    assert.doesNotMatch(tabela, /<input(?![^>]*type="file")/)
+    // Nenhum campo aberto: sem caixinha, sem o calendário da data (M-612: só a de seleção).
+    assert.doesNotMatch(tabela, /<input(?![^>]*(?:type="file"|data-selecionar))/)
     assert.doesNotMatch(tabela, /cursor-pointer/, 'quem só vê não tem a mãozinha')
     // Nome comercial comprido: numa linha, cortado com "…", inteiro no balão.
     assert.match(tabela, /<span class="mx-auto block max-w-\[240px\] truncate" title="M1, M2, M3, M4, M5, M6, M7, M8, M9, M10">/)

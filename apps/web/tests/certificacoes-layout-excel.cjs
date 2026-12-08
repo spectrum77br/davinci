@@ -96,7 +96,7 @@ async function run() {
     mounted[0]()
     s.rows.value = [row()]
     assert.deepEqual(s.colunasOcultas.value, [])
-    assert.equal(s.totalColunas.value, 10, '9 colunas + lixeira')
+    assert.equal(s.totalColunas.value, 10, 'a caixinha de seleção (M-612) + 9 colunas')
     const html = await render(s)
     // M-611: as 9 colunas, na ordem da tabela, todas marcadas.
     assert.deepEqual(caixas(html), TODAS.map((c) => [c, true]))
@@ -160,10 +160,11 @@ async function run() {
     const { state: s, mounted } = page({ isAdmin: false, user: { permissions: { financeiro_suprimentos: { view: true } } } }, { localStorage: ls })
     mounted[0]()
     assert.deepEqual(s.colunasOcultas.value, ['situacao', 'modelo'])
-    assert.equal(s.totalColunas.value, 7, '9 - 2, sem lixeira')
+    // M-612: a caixinha de seleção também para quem só vê (desligada).
+    assert.equal(s.totalColunas.value, 8, 'a caixinha + 9 - 2')
     s.rows.value = []
     const html = await render(s)
-    assert.match(html, /<td colspan="7"[^>]*>\s*Nenhuma certificação/)
+    assert.match(html, /<td colspan="8"[^>]*>\s*Nenhuma certificação/)
     assert.ok(!html.includes(TH.modelo))
     assert.ok(!html.includes(TH.situacao))
     assert.ok(html.includes(TH.numero))
@@ -190,7 +191,8 @@ async function run() {
       modelo: 'Modelo do certificado', nome_comercial: 'Nome comercial', certificado: 'Certificadora', numero: 'Número',
       valor: 'Valor', fim: 'Validade', situacao: 'Status',
     }
-    const naTela = (chaves) => ['Produto', ...chaves.map((c) => TITULO[c]), 'Certificado', '']
+    // M-612: a caixinha de seleção na 1ª coluna (título vazio); saiu a da lixeira, a última.
+    const naTela = (chaves) => ['', 'Produto', ...chaves.map((c) => TITULO[c]), 'Certificado']
     const doMenu = (chaves) => chaves.filter((c) => MENU.includes(c))
     const armazem = (inicial) => {
       const ls = armazenamento(inicial)
@@ -276,7 +278,7 @@ async function run() {
       assert.deepEqual([titulos(d), noMenu(d), e.store], [naTela(esperada), doMenu(esperada), { [CHAVE]: texto }], texto)
     }
 
-    // "Nenhuma certificação" ocupa todos os títulos à vista, com ou sem a lixeira.
+    // "Nenhuma certificação" ocupa todos os títulos à vista, quem exclui e quem só vê.
     for (const auth of [{ isAdmin: true }, LEITOR]) {
       for (const ocultas of ['', 'valor', 'modelo,numero,valor,situacao']) {
         const v = abrir({ [CHAVE]: JSON.stringify(NOVA), 'certificacoes.colunasOcultas': ocultas }, auth)
@@ -422,9 +424,9 @@ async function run() {
     s.marcarColunasLayout(false)
     await settle()
     assert.deepEqual(s.colunasOcultas.value, TODAS.filter((c) => c !== 'produto'))
-    assert.equal(s.totalColunas.value, 2, 'Produto + lixeira')
+    assert.equal(s.totalColunas.value, 2, 'a caixinha (M-612) + Produto')
     let d = new JSDOM((await render(s)).replace(/<!--[\s\S]*?-->/g, '')).window.document
-    assert.deepEqual([...d.querySelectorAll('thead th')].map((th) => th.textContent), ['Produto', ''])
+    assert.deepEqual([...d.querySelectorAll('thead th')].map((th) => th.textContent), ['', 'Produto'])
     assert.equal(d.querySelector('[data-celula-pdf]'), null)
     assert.equal(d.querySelector('tbody tr').children.length, 2)
     await s.exportTable()
@@ -436,7 +438,7 @@ async function run() {
     s.alternarColuna('pdf')
     assert.equal(s.totalColunas.value, 9)
     d = new JSDOM((await render(s)).replace(/<!--[\s\S]*?-->/g, '')).window.document
-    assert.deepEqual([...d.querySelectorAll('thead th')].map((th) => th.textContent), [...CAB_TUDO.slice(0, -1), ''])
+    assert.deepEqual([...d.querySelectorAll('thead th')].map((th) => th.textContent), ['', ...CAB_TUDO.slice(0, -1)])
     assert.equal(d.querySelector('[data-celula-pdf]'), null)
     await s.exportTable()
     assert.deepEqual(planilhas[1].linhas[0], CAB_TUDO.slice(0, -1))

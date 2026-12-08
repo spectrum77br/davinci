@@ -54,9 +54,44 @@ const CAIXAS = (() => {
   new Function('require', 'module', 'exports', transpile(script.content))(requerer, mod, mod.exports)
   return { ...mod.exports.default, render: desenho.render }
 })()
+// M-612: a peça comum da seleção (composables/useSelecaoLote.ts) e os componentes dela
+// (SelecaoLoteBarra/Caixa/Resultado), de verdade. A tela recebe os nomes que ela importa.
+const libsDaPeca = new Map()
+function requererPeca(nome) {
+  if (nome === 'vue') return Vue
+  if (nome === 'lucide-vue-next') return new Proxy({}, { get: (_, n) => ({ name: String(n), render: () => Vue.h('i', { 'data-icone': String(n) }) }) })
+  const m = /^~\/(lib|composables)\/(.+)$/.exec(nome)
+  if (!m) return require(nome)
+  if (!libsDaPeca.has(nome)) {
+    const exp = {}
+    new Function('exports', 'require', transpile(fs.readFileSync(path.join(__dirname, `../${m[1]}/${m[2]}.ts`), 'utf8')))(exp, requererPeca)
+    libsDaPeca.set(nome, exp)
+  }
+  return libsDaPeca.get(nome)
+}
+const pecaLib = requererPeca('~/composables/useSelecaoLote')
+const importDaPeca = descriptor.scriptSetup.content.match(/^import \{([^}]*)\} from '~\/composables\/useSelecaoLote'$/m)
+const NOMES_PECA = importDaPeca
+  ? importDaPeca[1].split(',').map((s) => s.trim()).filter((s) => s && !s.startsWith('type '))
+  : []
+for (const nome of NOMES_PECA) assert.ok(nome in pecaLib, `useSelecaoLote: ${nome}`)
+function componenteDaPeca(arquivo) {
+  const caminho = path.join(__dirname, `../components/${arquivo}`)
+  const sfc = parse(fs.readFileSync(caminho, 'utf8'), { filename: caminho })
+  assert.deepEqual(sfc.errors, [])
+  const script = compileScript(sfc.descriptor, { id: arquivo, inlineTemplate: true })
+  const mod = { exports: {} }
+  new Function('require', 'module', 'exports', transpile(script.content))(requererPeca, mod, mod.exports)
+  return mod.exports.default
+}
+const PECA = {
+  SelecaoLoteBarra: componenteDaPeca('SelecaoLoteBarra.vue'),
+  SelecaoLoteCaixa: componenteDaPeca('SelecaoLoteCaixa.vue'),
+  SelecaoLoteResultado: componenteDaPeca('SelecaoLoteResultado.vue'),
+}
 const pageScript = descriptor.scriptSetup.content.replace(/^import .*$/gm, '').replace('await load()', '').replace(/^defineProps.*$/m, '')
 const exportsForTest = `return {
-  embutido: false,
+  embutido: false, props, selecao, nomeDaCertificacao, detalheDaCertificacao, fraseExcluir, AVISO_EXCLUSAO,
   rows, mobileTableMode, loading, errorText, syncMessage, exporting, adding, synchronizing,
   anatelStatus, selectedRow, detailsDialog, rowBusy, busy, canEdit, canDelete, canAttach,
   inmetroStatus, inmetroSyncMessage, inmetroSyncError, synchronizingInmetro,
@@ -65,7 +100,7 @@ const exportsForTest = `return {
   menuAtualizarAberto, atualizarAnatel, atualizarInmetro, atualizandoAlgo, rotuloAtualizar,
   abrirMenuAtualizar, executarAtualizar,
   valorCertificado, rotuloCertificado, menuCertificado, abrirMenuCertificado, escolherCertificado,
-  attachPdf, addRow, removeRow, perguntaExcluir, downloadCertificate, situacaoDaFonte, statusCertificacao,
+  attachPdf, addRow, downloadCertificate, situacaoDaFonte, statusCertificacao,
   menuPdf, abrirMenuPdf, escolherPdf, baixarDoMenu, guardarArquivoPdf,
   officialSituationTitle, isLinked, isOfficialField, hasManualOfficialFields, officialSource, officialData,
   isMissingSource, officialAlerts, fieldSourceTitle, openDetails, formatTimestamp, formatDate, formatCnpj,
@@ -85,7 +120,9 @@ const exportsForTest = `return {
 // `planilhas`: cada .xlsx gerado ({ linhas, aba, bytes }); `baixados`: os nomes dos arquivos baixados.
 // `ordem` (M-475): o que a peça da ordem das colunas deu à tela (o `mover` é o soltar do arrasto) e o
 // `montar`, que lê a guardada.
-// `opcoes.confirm`: a resposta da pergunta do navegador (padrão: sim); `perguntas`: o que foi perguntado.
+// `opcoes.confirm`: a resposta da pergunta do navegador (padrão: sim); `perguntas`: o que foi perguntado
+// (M-612: a tela não pergunta mais nada pelo navegador).
+// `opcoes.props` (M-612): as props da tela (reativas; ex. o `departamento` da Importação).
 function page(auth = { isAdmin: true }, opcoes = {}) {
   const calls = []
   const downloads = []
@@ -111,6 +148,7 @@ function page(auth = { isAdmin: true }, opcoes = {}) {
   const state = new Function('ref', 'reactive', 'computed', 'onBeforeUnmount', 'definePageMeta',
     'useApi', 'useAuthStore', 'createCertificacoesAutosave', 'fetch', 'document', 'URL', 'setTimeout', 'confirm',
     'onMounted', 'watch', 'gerarXlsx', 'TIPO_XLSX', 'localStorage', 'useOrdemColunas', ...NOMES_FILTROS,
+    'defineProps', ...NOMES_PECA,
     transpile(pageScript) + '\n' + exportsForTest)(
     Vue.ref, Vue.reactive, Vue.computed, () => {}, () => {}, () => ({ api, url: v => v }),
     () => auth, util.createCertificacoesAutosave,
@@ -131,6 +169,7 @@ function page(auth = { isAdmin: true }, opcoes = {}) {
       return bytes
     },
     planilha.TIPO_XLSX, opcoes.localStorage, useOrdemColunas, ...NOMES_FILTROS.map((n) => filtrosLib[n]),
+    () => opcoes.props ?? Vue.reactive({ embutido: false, departamento: undefined }), ...NOMES_PECA.map((n) => pecaLib[n]),
   )
   return { state, calls, downloads, mounted, planilhas, baixados, perguntas, ordem }
 }
@@ -170,6 +209,8 @@ async function render(state) {
   }
   // M-611: as caixas do "Filtrar" do Layout.
   app.component('ImportacaoCaixas', CAIXAS)
+  // M-612: a peça da seleção (barra, caixinha e resultado), de verdade.
+  for (const [nome, comp] of Object.entries(PECA)) app.component(nome, comp)
   return renderToString(app)
 }
 
@@ -292,7 +333,9 @@ async function run() {
       s.scheduleSave(linked, field, value)
       assert.equal(linked[field], value, `linked ${field} must be editable`)
     }
-    await s.removeRow(linked)
+    // M-612: a lixeira de cada linha saiu; na janela "Excluir selecionadas" a ligada avisa que
+    // será recusada (o servidor recusa com o 409 de hoje). Nada vai ao servidor por isso.
+    assert.equal(s.detalheDaCertificacao(linked), 'será recusada: atualizada pela Anatel')
     assert.equal(calls.length, 0, 'automatic records still cannot be deleted')
     assert.deepEqual(linked.anatel_dados, originalSource, 'editing the registration must never alter official source data')
     const loading = s.load()
@@ -340,6 +383,10 @@ async function run() {
     assert.deepEqual(current, previous)
     const html = await render(s)
     assert.doesNotMatch(html, /Atualizar agora|Nova certificação|Anexar PDF/)
+    // M-612: sem "editar", o "+ Incluir" fica desligado; com "excluir", as caixinhas ligadas.
+    assert.match(html, /<button type="button" class="btn btn-sm h-7 py-0" data-acao="incluir" disabled title="Sem permissão para incluir">/)
+    assert.equal((html.match(/<input type="checkbox"[^>]*data-selecionar>/g) || []).length, 2, 'caixinha na linha e no cartão')
+    assert.doesNotMatch(html, /<input type="checkbox"[^>]*disabled[^>]*data-selecionar>/, 'quem exclui marca')
     assert.match(html, /data-acao="excel-certificacoes"/, 'quem só vê também baixa o Excel (M-67)')
     assert.doesNotMatch(html, /Baixar tabela em PDF/)
     assert.match(html, /Baixar PDF de Telefone/)
@@ -384,7 +431,10 @@ async function run() {
     // M-66: os blocos Anatel/Inmetro saíram do topo.
     assert.doesNotMatch(html, /Atualização diária/)
     assert.equal((html.match(/readonly/g) || []).length, 0, 'linked source fields are editable in the table')
-    assert.equal((html.match(/aria-label="Excluir certificação"/g) || []).length, 1, 'only manual row exposes delete')
+    // M-612: a lixeira de cada linha (e o "—" das ligadas) saiu; todas têm a caixinha.
+    assert.doesNotMatch(html, /aria-label="Excluir certificação"|Dados atualizados automaticamente por/)
+    const corpo = html.slice(html.indexOf('<tbody>'), html.indexOf('</tbody>'))
+    assert.equal((corpo.match(/data-coluna="selecao"/g) || []).length, 3, 'a caixinha em cada linha, manual ou ligada')
     // M-610: nenhuma cor na linha (nem a vencida) e nenhuma no texto do Status.
     assert.doesNotMatch(html, /bg-red-|bg-amber-|text-emerald-|text-amber-700/)
     assert.equal(s.statusCertificacao({ ...emitted, anatel_encontrado: false }), 'Ativo', 'não localizado: o selo fica ao lado')
@@ -443,7 +493,7 @@ async function run() {
   }
   // ── M-66: topo limpo e um só "Atualizar ▾" (Anatel, Inmetro) ──────────
   {
-    // Topo: título e barra [Layout] [Excel] [Atualizar ▾] … [+ Nova certificação];
+    // Topo: título e barra [Layout] [Excel] [Atualizar ▾] [+ Incluir] … [seleção] (M-612);
     // nada de contagem, legenda, blocos, frase e Recarregar / Atualizar agora /
     // Atualizar Inmetro. Sem falha, sem aviso.
     const { state: s } = page()
@@ -461,10 +511,12 @@ async function run() {
     // M-240 (02/12/2026): o Atualizar (e o Atualizar do menu) cheio na cor do tema.
     assert.match(html, /class="btn btn-sm h-7 py-0 bg-primary text-primary-foreground hover:bg-primary\/90 hover:text-primary-foreground" data-acao="atualizar"/, 'Atualizar na cor do tema')
     assert.doesNotMatch(html, /bg-blue-600|hover:bg-blue-700/, 'sem o azul fixo')
-    assert.match(html, /class="btn btn-sm h-7 py-0 btn-primary ml-auto" data-acao="nova-certificacao"/, '+ Nova certificação à direita')
-    const ordem = ['data-acao="layout-certificacoes"', 'data-acao="excel-certificacoes"', 'data-acao="atualizar"', 'data-acao="nova-certificacao"']
+    // M-612: "+ Incluir" branco depois do Atualizar (saiu o "+ Nova certificação") e a peça à direita.
+    assert.doesNotMatch(html, /nova-certificacao|Nova certificação/)
+    assert.match(html, /<button type="button" class="btn btn-sm h-7 py-0" data-acao="incluir" title="Incluir uma certificação em branco no topo"><span class="size-4 mr-1"><\/span> Incluir <\/button>/, '+ Incluir branco')
+    const ordem = ['data-acao="layout-certificacoes"', 'data-acao="excel-certificacoes"', 'data-acao="atualizar"', 'data-acao="incluir"', 'data-selecao']
       .map((m) => html.indexOf(m))
-    assert.ok(ordem.every((p, i) => p > 0 && (i === 0 || p > ordem[i - 1])), 'ordem: Layout, Excel, Atualizar, Nova certificação')
+    assert.ok(ordem.every((p, i) => p > 0 && (i === 0 || p > ordem[i - 1])), 'ordem: Layout, Excel, Atualizar, Incluir, seleção')
     const menu = html.slice(html.indexOf('data-menu-atualizar'), html.indexOf('data-acao="atualizar-executar"'))
     assert.deepEqual([...menu.matchAll(/data-campo="atualizar-(\w+)"/g)].map((m) => m[1]), ['anatel', 'inmetro'])
     assert.doesNotMatch(menu, /Anvisa/, 'Anvisa fica fora do menu: não existe consulta')
@@ -639,5 +691,5 @@ async function run() {
   }
   console.log('PASS: Anatel editing, saved patches, official data isolation, permissions and synchronization scenarios')
 }
-module.exports = { page, row, source, status, render, settle }
+module.exports = { page, row, source, status, render, settle, PECA, requererPeca }
 if (require.main === module) run().catch(error => { console.error(error); process.exitCode = 1 })

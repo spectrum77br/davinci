@@ -111,7 +111,9 @@ async function run() {
       s.scheduleSave(current, field, value)
       assert.equal(current[field], value, `linked ${field} must be editable, including confirmed dates`)
     }
-    await s.removeRow(current)
+    // M-612: a lixeira de cada linha saiu; na janela "Excluir selecionadas" a ligada ao
+    // Inmetro avisa que será recusada (o servidor recusa com o 409 de hoje).
+    assert.equal(s.detalheDaCertificacao(current), 'será recusada: atualizada pelo Inmetro')
     assert.equal(calls.length, 0, 'linked source records still cannot be deleted')
     assert.deepEqual(current.inmetro_dados, originalSource)
     const loading = s.load()

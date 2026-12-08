@@ -638,31 +638,137 @@ async def patch_suprimentos(
     return _suprimento_out(row, atuais, avisos)
 
 
+class _CertificacaoAutomatica(HTTPException):
+    """O 409 de hoje ("certificacao_automatica", a mesma resposta do DELETE), com o órgão que
+    atualiza a linha (para a frase do excluir-varios, M-612)."""
+
+    def __init__(self, fonte: str) -> None:
+        super().__init__(409, detail={"code": "certificacao_automatica"})
+        self.fonte = fonte
+
+
+async def _excluir_certificacao(session: AsyncSession, row_id: UUID, user: User) -> None:
+    """A exclusão de UMA certificação (o DELETE de hoje e cada marcada do excluir-varios, M-612):
+    a linha travada (FOR UPDATE: uma sincronização da Anatel/Inmetro que liga a linha ao mesmo
+    tempo espera ou faz esperar), tem que existir (404 "suprimentos_not_found") e não pode estar
+    ligada à Anatel ou ao Inmetro (409 "certificacao_automatica"). O commit fica com quem chama."""
+    row = (
+        await session.execute(
+            select(FinanceiroSuprimentos)
+            .where(FinanceiroSuprimentos.id == row_id)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(404, detail={"code": "suprimentos_not_found"})
+    if row.anatel_numero or row.inmetro_chave:
+        raise _CertificacaoAutomatica("Anatel" if row.anatel_numero else "Inmetro")
+    # A coluna SKU dele sai junto (ON DELETE CASCADE), o PDF sai com a linha e
+    # o gravado nos produtos vira NULL: um produto pode cair noutro certificado
+    # (o gravado na linha, num conflito de SKU), com garantia — o retrato de
+    # antes diz quem.
+    antes = await certificado_de_cada_produto(session)
+    await session.delete(row)
+    await _garantia_aos_produtos(session, row, user, passar=False, antes=antes)
+
+
 @router.delete("/suprimentos/{row_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_suprimentos(
     row_id: UUID,
     session: Annotated[AsyncSession, Depends(get_session)],
     user: Annotated[User, Depends(require_permission("financeiro_suprimentos", "delete"))],
 ) -> None:
-    row = (
-        await session.execute(
-            select(FinanceiroSuprimentos)
-            .where(FinanceiroSuprimentos.id == row_id).with_for_update()
-        )
-    ).scalar_one_or_none()
-    if row is None:
-        raise HTTPException(404, detail={"code": "suprimentos_not_found"})
-    if row.anatel_numero or row.inmetro_chave:
-        raise HTTPException(409, detail={"code": "certificacao_automatica"})
-    # A coluna SKU dele sai junto (ON DELETE CASCADE) e o gravado nos
-    # produtos vira NULL: um produto pode cair noutro certificado (o gravado
-    # na linha, num conflito de SKU), com garantia — o retrato de antes diz
-    # quem.
-    antes = await certificado_de_cada_produto(session)
-    await session.delete(row)
-    await _garantia_aos_produtos(session, row, user, passar=False, antes=antes)
+    await _excluir_certificacao(session, row_id, user)
     await session.commit()
     return None
+
+
+# M-612 (07/12/2026, pedido do dono; regra 18, a peça da M-550): a lixeira da barra de
+# Compras › Certificações exclui as linhas MARCADAS de uma vez. As recusadas voltam com a frase
+# (o DELETE de hoje continua com os códigos de hoje).
+MOTIVO_CERTIFICACAO_SUMIU = "Certificação não encontrada (já tinha saído)."
+SEM_NOME_CERTIFICACAO = "(sem nome)"
+
+
+def motivo_certificacao_automatica(fonte: str) -> str:
+    """A frase da recusa: "Atualizada automaticamente pela Anatel: não pode ser excluída."
+    (ou "pelo Inmetro")."""
+    artigo = "pela" if fonte == "Anatel" else "pelo"
+    return f"Atualizada automaticamente {artigo} {fonte}: não pode ser excluída."
+
+
+def nome_certificacao(row: FinanceiroSuprimentos) -> str:
+    """O nome da linha nos recusados: "Produto (Modelo)" ("smartphone 4G (USM001)"); sem
+    produto, "(sem nome)". (A tela usa o mesmo, com o Nome comercial ou o Número quando repete.)"""
+    produto = (row.produto or "").strip() or SEM_NOME_CERTIFICACAO
+    modelo = (row.modelo or "").strip()
+    return f"{produto} ({modelo})" if modelo else produto
+
+
+async def _nomes_certificacoes(session: AsyncSession, ids: list[str]) -> dict[str, str]:
+    uuids: list[UUID] = []
+    for i in ids:
+        try:
+            uuids.append(UUID(i))
+        except ValueError:
+            continue
+    if not uuids:
+        return {}
+    linhas = (
+        (
+            await session.execute(
+                select(FinanceiroSuprimentos).where(FinanceiroSuprimentos.id.in_(uuids))
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return {str(r.id): nome_certificacao(r) for r in linhas}
+
+
+@router.post("/suprimentos/excluir-varios")
+async def excluir_varias_certificacoes(
+    body: LoteIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_permission("financeiro_suprimentos", "delete"))],
+) -> dict:
+    """Exclui as certificações marcadas (contrato em app/services/excluir_varios.py).
+
+    Cada uma passa pela MESMA exclusão do DELETE de hoje (`_excluir_certificacao`): a mesma
+    permissão (Certificações › excluir, ou administrador; sem ela, 403 e nada sai), a mesma
+    trava, a que está ligada à Anatel ou ao Inmetro volta recusada (409 de hoje, com a frase), os
+    códigos ligados e o PDF saem com ela, os produtos da Tabela de Preços ficam sem ela e as
+    garantias de quem trocou de certificado são refeitas. Não é tudo ou nada: um commit por
+    linha que passou; a recusada não para as outras. Até 1.000 de uma vez. Sem detalhe por linha
+    no servidor (a janela usa o que a tela já tem): o "só conferir" é recusado sem ler nem apagar.
+    O Histórico e as vigências da garantia ficam como hoje, nada a mais."""
+
+    async def fazer_um(id_: str) -> None:
+        row_id = id_uuid(id_)  # o que não é id: "Não encontrado."
+        try:
+            await _excluir_certificacao(session, row_id, user)
+        except _CertificacaoAutomatica as e:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                detail={
+                    "code": "certificacao_automatica",
+                    "mensagem": motivo_certificacao_automatica(e.fonte),
+                },
+            ) from e
+        except HTTPException as e:
+            if e.status_code == status.HTTP_404_NOT_FOUND:
+                raise HTTPException(
+                    status.HTTP_404_NOT_FOUND,
+                    detail={"code": "suprimentos_not_found", "mensagem": MOTIVO_CERTIFICACAO_SUMIU},
+                ) from e
+            raise
+
+    return await responder_lote(
+        body,
+        fazer_um=fazer_um,
+        sessao=session,
+        nomes=lambda ids: _nomes_certificacoes(session, ids),
+    )
 
 
 # ── Simulação ─────────────────────────────────────────────────────────
