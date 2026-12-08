@@ -419,6 +419,31 @@ test('M-634: uma função só — a Data e a ordem do Layout são as do app.js; 
 
 // ─── M-258: atrás do portão, quem não é administrador vê a Conferência ao lado da Movimentação (só das suas tags) ───
 const EU={id:'u-pi',name:'operador pi',role:'user',status:'active',permissions:{controle_estoque:{view:true,edit:true}},stock_tags:['pi'],erp:false,erp_movimentacao:true};
+// 08/12/2026 (Marco: "queria que fosse possível também arrastar a própria coluna"): a coluna arrastada pelo próprio
+// cabeçalho na tabela (ordemTh, app.js; as regras do arrasto estão no pedidos2.cjs). Aqui cada título tem 100px, um
+// ao lado do outro; leva(de,ate) solta o título `de` na borda esquerda do `ate` (entra antes dele).
+function arrastaTh(w,d){
+ const antes=w.HTMLElement.prototype.getBoundingClientRect,espera=ms=>new Promise(r=>setTimeout(r,ms));
+ w.HTMLElement.prototype.getBoundingClientRect=function(){
+  if(this.matches('thead th')){const i=[...this.parentElement.children].indexOf(this);return {left:100*i,right:100*i+100,width:100,top:10,bottom:34,height:24,x:100*i,y:10};}
+  return this.matches('table')?{left:0,right:3000,width:3000,top:10,bottom:610,height:600,x:0,y:10}:antes.call(this);
+ };
+ const pt=(tipo,alvo,x)=>alvo.dispatchEvent(new w.PointerEvent(tipo,{bubbles:true,cancelable:true,pointerId:1,buttons:tipo==='pointerup'?0:1,clientX:x,clientY:20}));
+ return async(de,ate)=>{const x=ate.getBoundingClientRect().left+2;pt('pointerdown',de,de.getBoundingClientRect().left+50);pt('pointermove',de,x);pt('pointerup',d.body,x);de.click();await espera(5);};
+}
+const antesDe=(lista,id,alvo)=>{const r=lista.filter(k=>k!==id);r.splice(r.indexOf(alvo),0,id);return r;};
+test('08/12: Conferência — o armazém (a coluna) é arrastado pelo próprio cabeçalho; a Data e "Pedidos conferidos" ficam; o Layout e a chave seguem',async()=>{
+ const e=await setup(),{d,w}=e,leva=arrastaTh(w,d);
+ const ths=()=>[...d.querySelectorAll('table.conf-grid thead th[data-conf-ordem-th]')],tags=()=>ths().map(t=>t.getAttribute('data-conf-ordem-th'));
+ const antes=tags();assert.deepEqual(antes,e.cabeca()[1]);assert.ok(antes.length>2);
+ assert.equal(d.querySelectorAll('table.conf-grid thead tr:first-child th[data-ordem-th]').length,0);
+ await leva(ths().at(-1),ths()[0]);
+ const depois=[antes.at(-1),...antes.slice(0,-1)];
+ assert.deepEqual(tags(),depois);assert.deepEqual(e.cabeca()[1],depois);
+ assert.deepEqual(JSON.parse(w.localStorage.getItem('erp.produtos2.conferencia.tags_ordem')).filter(t=>depois.includes(t)),depois);
+ const lay=await e.layout();assert.deepEqual([...lay.querySelectorAll('.ordem-alca[data-conf-ordem]')].map(a=>a.getAttribute('data-conf-ordem')).filter(t=>depois.includes(t)),depois);
+});
+
 async function setupPortao(me,prepara){
  const pagina=html.replace('<body>','<body data-erp-portao="1" class="embedded">');
  const dom=new JSDOM(pagina,{url:'http://127.0.0.1:8765/erp?embed=1#products',runScripts:'outside-only'});doms.add(dom);

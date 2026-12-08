@@ -151,7 +151,7 @@ const confAviso=texto=>`<div class="p2-frame p2-list-frame conf-frame" data-conf
 function confTabela(linhas,tags){
  const data=confDataVista(),n=tags.length+(data?1:0);
  const soma=t=>linhas.reduce((s,d)=>s+confConta(d,t),0);
- const cabeca=`<thead><tr>${data?'<th class="conf-data" rowspan="2" data-column="data">Data</th>':''}<th class="p2-num" colspan="${tags.length}" data-column="pedidos">Pedidos conferidos</th></tr><tr>${tags.map(t=>`<th class="p2-num" data-conf-tag="${esc(t)}">${esc(t)}</th>`).join('')}</tr></thead>`;
+ const cabeca=`<thead><tr>${data?'<th class="conf-data" rowspan="2" data-column="data">Data</th>':''}<th class="p2-num" colspan="${tags.length}" data-column="pedidos">Pedidos conferidos</th></tr><tr>${tags.map(t=>`<th class="p2-num" data-conf-tag="${esc(t)}"${ordemTh(CONF_ORDEM,t)}>${esc(t)}</th>`).join('')}</tr></thead>`;
  const corpo=linhas.map(d=>`<tr data-conf-dia="${esc(d.data)}">${data?`<td class="conf-data">${esc(dataDiaBr(d.data))}</td>`:''}${tags.map(t=>confCelula(confConta(d,t))).join('')}</tr>`).join('')||empty(n,CONF_NENHUM_DIA);
  const total=`<tfoot><tr class="conf-total" data-conf-total>${data?'<td class="conf-data">Total</td>':''}${tags.map(t=>confCelula(soma(t))).join('')}</tr></tfoot>`;
  return `<div class="p2-frame p2-list-frame conf-frame" data-conf-frame><table class="p2-grid p2-list conf-grid" style="min-width:${n*CONF_COL_MIN}px"><colgroup>${data?'<col class="conf-col-data">':''}${'<col class="conf-col-tag">'.repeat(tags.length)}</colgroup>${cabeca}<tbody>${corpo}</tbody>${total}</table></div>`;

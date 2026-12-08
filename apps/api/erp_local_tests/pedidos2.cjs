@@ -558,6 +558,65 @@ test('M-469: before the first state the redraw also waits for the drop, and the 
  await e.solta();assert.equal(e.colunas()[0],'conta');assert.equal(d.querySelectorAll('tr[data-pv-row]').length,5);
 });
 
+// 08/12/2026 (Marco: "queria que fosse possível também arrastar a própria coluna pra organizar ela, então pego a de
+// data e moveu"): a coluna muda de lugar também pelo cabeçalho dela na tabela (ordemTh, app.js), arrastado para os
+// lados. Aqui cada título tem 100px de largura, um ao lado do outro, e a tabela vai de 10 a 610px de altura.
+test('08/12: a column is also dragged by its own header — after 4px, with the mouse; the upright line shows the gap; dropping writes the same order of the Layout (hidden ones stay where they were), with no reading and no sorting; a plain click still sorts; Esc, touch and the fixed columns change nothing',async()=>{
+ const e=await m469(),{d,w}=e,doMenu=w.HTMLElement.prototype.getBoundingClientRect;
+ w.HTMLElement.prototype.getBoundingClientRect=function(){
+  if(this.matches('thead th')){const i=[...this.parentElement.children].indexOf(this);return {left:100*i,right:100*i+100,width:100,top:10,bottom:34,height:24,x:100*i,y:10};}
+  if(this.matches('table'))return {left:0,right:2000,width:2000,top:10,bottom:610,height:600,x:0,y:10};
+  if(this.matches('[data-pv-frame]'))return {left:0,right:1200,width:1200,top:10,bottom:700,height:690,x:0,y:10};
+  return doMenu.call(this);
+ };
+ const th=k=>d.querySelector(`table.pv-grid th[data-column="${k}"]`),bt=k=>th(k).querySelector('button[data-pv-ordenar]')||th(k),esq=k=>th(k).getBoundingClientRect().left;
+ const pt=(tipo,alvo,x,extra={})=>alvo.dispatchEvent(new w.PointerEvent(tipo,{bubbles:true,cancelable:true,pointerId:1,buttons:tipo==='pointerup'?0:1,clientX:x,clientY:20,...extra}));
+ const traco=()=>d.querySelector('.ordem-traco-th'),naMao=()=>d.querySelectorAll('.ordem-levantada,.ordem-traco').length;
+ // Solta, e o navegador manda o clique em seguida no que estava apertado.
+ const solta=async(k,x)=>{pt('pointerup',d.body,x);bt(k).click();await settle();};
+ const vistas=['data','cliente','total','situacao','status','envio','previsao_entrega','conta','imprimir'];
+ // As que se movem levam a marca (e a mão do CSS); a caixinha, o Pedido marketplace e a sobra, não.
+ assert.deepEqual(e.colunas(),vistas);assert.deepEqual([...d.querySelectorAll('table.pv-grid th[data-ordem-th]')].map(t=>t.getAttribute('data-pv-ordem-th')),vistas);
+ assert.equal(d.querySelectorAll('table.pv-grid thead th').length,vistas.length+3);
+ assert.match(realCss,/th\[data-ordem-th\]\{cursor:grab;[^}]*user-select:none\}/);assert.match(realCss,/\.ordem-traco\.ordem-traco-th\{position:fixed;[^}]*width:2px/);
+ // O clique simples (aperta e solta no lugar) ordena como sempre.
+ pt('pointerdown',bt('data'),250);pt('pointermove',bt('data'),252);assert.equal(naMao(),0,'menos de 4px não levanta');
+ await solta('data',252);assert.equal(e.last().ordem,'data_asc');assert.equal(e.guardado(),null);
+ bt('data').click();await settle();assert.equal('ordem' in e.last(),false);
+ // A Data até a Situação: o título levantado, o traço em pé no vão (500px), do cabeçalho ao fim da tabela.
+ const leituras=e.lists().length;
+ pt('pointerdown',bt('data'),250);pt('pointermove',bt('data'),495);
+ assert.ok(th('data').classList.contains('ordem-levantada'));assert.equal(naMao(),2);
+ assert.deepEqual([traco().hidden,traco().style.left,traco().style.top,traco().style.height,traco().parentElement],[false,'500px','10px','600px',d.body]);
+ assert.equal(e.guardado(),null,'só grava ao soltar');
+ // No próprio lugar (o vão de antes ou o de depois dela) não há traço.
+ pt('pointermove',bt('data'),215);assert.equal(traco().hidden,true);pt('pointermove',bt('data'),290);assert.equal(traco().hidden,true);
+ pt('pointermove',bt('data'),495);await solta('data',495);
+ assert.deepEqual(e.colunas(),['cliente','total','data','situacao','status','envio','previsao_entrega','conta','imprimir']);assert.equal(naMao(),0);
+ assert.deepEqual(JSON.parse(e.guardado()),m469Antes('data','situacao'));
+ assert.equal(e.lists().length,leituras,'nenhuma leitura');assert.equal('ordem' in e.last(),false,'o clique de soltar não ordena');
+ assert.equal(th('data').getAttribute('aria-sort'),'descending');
+ // O menu Layout segue a mesma ordem (é a mesma chave).
+ assert.deepEqual(e.linhas(),m469Antes('data','situacao'));d.querySelector('[data-pv-menu="layout"]').click();await settle();
+ // No fim: depois da última à vista (Imprimir etiqueta); as desmarcadas (Logística, Número…) ficam onde estavam.
+ pt('pointerdown',th('cliente'),250);pt('pointermove',th('cliente'),1098);assert.equal(traco().style.left,'1100px');await solta('cliente',1098);
+ const fim=m469Antes('data','situacao').filter(k=>k!=='cliente');fim.splice(fim.indexOf('imprimir')+1,0,'cliente');
+ assert.deepEqual(JSON.parse(e.guardado()),fim);assert.deepEqual(e.colunas(),['total','data','situacao','status','envio','previsao_entrega','conta','imprimir','cliente']);
+ assert.deepEqual(fim.slice(fim.indexOf('envio'),fim.indexOf('envio')+3),['envio','logistica','previsao_entrega']);
+ // O Excel sai na ordem nova.
+ assert.deepEqual(await e.excel(),['pedido_marketplace','total','data','situacao','previsao_entrega','conta','cliente']);
+ // Esc no meio cancela (e o clique de soltar não ordena); o toque não arrasta; soltar no mesmo lugar não grava.
+ const antes=e.guardado();
+ pt('pointerdown',bt('data'),350);pt('pointermove',bt('data'),800);assert.equal(naMao(),2);e.key(d.body,'Escape');assert.equal(naMao(),0);await solta('data',800);
+ assert.equal(e.guardado(),antes);assert.equal('ordem' in e.last(),false);await wait(5);
+ pt('pointerdown',th('total'),250,{pointerType:'touch'});pt('pointermove',th('total'),800,{pointerType:'touch'});assert.equal(naMao(),0);pt('pointerup',d.body,800,{pointerType:'touch'});
+ pt('pointerdown',th('total'),250);pt('pointermove',th('total'),270);assert.equal(naMao(),2);pt('pointerup',d.body,270);await settle();assert.equal(e.guardado(),antes);assert.equal(naMao(),0);
+ // A caixinha e o Pedido marketplace não se arrastam.
+ const fixo=d.querySelector('table.pv-grid th.pv-numero');pt('pointerdown',fixo,150);pt('pointermove',fixo,800);assert.equal(naMao(),0);pt('pointerup',d.body,800);
+ // "Ordem original" do menu desfaz também o que foi arrastado pelo cabeçalho.
+ e.layout().querySelector('[data-pv-ordem-original]').click();await settle();assert.equal(e.guardado(),null);assert.deepEqual(e.colunas(),vistas);
+});
+
 test('M-469: reading the order (unknown and repeated out, a missing one after the one before it, broken = factory, nothing written); Marcar todas and Limpar keep it; "Ordem original" clears only its key',async()=>{
  // 08/12/2026: as colunas novas que na fábrica vêm depois do Chamado (os dois vídeos) seguem com ele.
  const comVideos=(()=>{const r=m469Fabrica.filter(k=>!['chamado','video_envio','video_devolucao'].includes(k));r.splice(r.indexOf('conta'),0,'chamado','video_envio','video_devolucao');return r;})();

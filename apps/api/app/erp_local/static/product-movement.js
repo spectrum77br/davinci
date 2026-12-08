@@ -401,8 +401,8 @@ const movLinhaHtml=(l,cols)=>`<tr data-mov-row="${esc(l.chave)}"${movQuadro&&mov
 // títulos ocupam os dois.
 function movCabeca(cols){
  const dois=cols.some(c=>c.key==='estoque'),alto=dois?' rowspan="2"':'';
- const th=c=>`<th class="p2-num${movFina(c)}"${c.key==='estoque'?` colspan="${movTagsNa(c)+1}"`:alto} data-column="${c.key}">${esc(c.head)}</th>`;
- const saldo=t=>`<th class="p2-num mov-fina" data-mov-saldo="${esc(t)}">${esc(t)}</th>`;
+ const th=c=>`<th class="p2-num${movFina(c)}"${c.key==='estoque'?` colspan="${movTagsNa(c)+1}"`:alto} data-column="${c.key}"${ordemTh(MOV_ORDEM,c.key)}>${esc(c.head)}</th>`;
+ const saldo=t=>`<th class="p2-num mov-fina" data-mov-saldo="${esc(t)}"${t==='Total'?'':ordemTh(MOV_ORDEM,t,'tags')}>${esc(t)}</th>`;
  return `<thead><tr><th class="mov-desc"${alto}>Descrição</th>${cols.map(th).join('')}</tr>${dois?`<tr>${[...movTagsVistas(),'Total'].map(saldo).join('')}</tr>`:''}</thead>`;
 }
 // M-628 (07/12/2026): a linha de Total, a última da tabela, em todas as páginas: a lista filtrada inteira (a do contador,

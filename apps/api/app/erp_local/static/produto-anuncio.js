@@ -209,7 +209,7 @@ function pxaNameCell(r,comCor,comCondicao){
 }
 function pxaTable(rows,cols,byPlatform){
  const comCor=cols.some(c=>c.key==='cor'),comCondicao=cols.some(c=>c.key==='condicao');
- const head=`<th class="lst-name pxa-nome" data-column="nome">Nome do produto</th>${cols.map(c=>`<th data-column="${c.key}">${esc(c.label)}</th>`).join('')}`;
+ const head=`<th class="lst-name pxa-nome" data-column="nome">Nome do produto</th>${cols.map(c=>`<th data-column="${c.key}"${ordemTh(PXA_ORDEM,c.key)}>${esc(c.label)}</th>`).join('')}`;
  const body=rows.map(r=>`<tr data-pxa-row="${esc(r.base)}">${pxaNameCell(r,comCor,comCondicao)}${cols.map(c=>pxaCell(c,r,byPlatform)).join('')}</tr>`).join('')
   ||empty(cols.length+1,pxaLoading||!pxaData&&!pxaError?'Carregando os produtos…':'Nenhum produto nesta seleção.');
  return `<div class="p2-frame p2-list-frame lst-frame" data-lst-frame><table class="p2-grid lst-grid pxa-grid"><colgroup><col class="pxa-col-nome">${cols.map(c=>`<col class="pxa-col-${c.plataforma?'plat':c.key}">`).join('')}</colgroup><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;

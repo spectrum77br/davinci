@@ -486,8 +486,8 @@ function p2ListSize(){
 const p2ListCols=columns=>columns.map(c=>{const n=c.key==='stock'?p2StockCols().length:0;return n?'<col class="p2-col-tag">'.repeat(n-1)+'<col class="p2-col-total">':`<col class="p2-col-${c.key}">`;}).join('');
 function p2ListHead(columns){
  const saldos=columns.some(c=>c.key==='stock')?p2StockCols():[],dois=saldos.length?' rowspan="2"':'';
- const th=c=>`<th class="p2-num"${c.key==='stock'&&dois?` colspan="${saldos.length}"`:dois} data-column="${c.key}">${esc(c.head)}</th>`;
- const saldo=t=>`<th class="p2-num p2-saldo" data-stock-head="${esc(t.toLowerCase())}">${esc(t)}</th>`;
+ const th=c=>`<th class="p2-num"${c.key==='stock'&&dois?` colspan="${saldos.length}"`:dois} data-column="${c.key}"${ordemTh(P2_ORDEM,c.key)}>${esc(c.head)}</th>`;
+ const saldo=t=>`<th class="p2-num p2-saldo" data-stock-head="${esc(t.toLowerCase())}"${t==='Total'?'':ordemTh(P2_ORDEM,t,'tags')}>${esc(t)}</th>`;
  return `<thead><tr><th class="p2-check"${dois}></th><th${dois}>Descrição</th>${columns.map(th).join('')}</tr>${dois?`<tr>${saldos.map(saldo).join('')}</tr>`:''}</thead>`;
 }
 // Cor, Centro de custo, Categoria de venda, Condição, Condição de venda, Fotos e Embalagem moram no

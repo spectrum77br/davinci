@@ -680,6 +680,12 @@ html[data-tema] .p2-side .p2-moves:not(.p2-parts) .p2-col-qty{width:52px}
 .ordem-alca+label{-webkit-user-select:none;user-select:none}
 .p2-layout-options>.ordem-levantada{position:relative;z-index:2;background:var(--tema-cabecalho);box-shadow:-8px 0 var(--tema-cabecalho),0 4px 12px rgba(15,23,41,.18)}
 .ordem-traco{position:absolute;left:8px;right:8px;z-index:3;height:2px;margin-top:-1px;background:var(--tema-forte);pointer-events:none}
+/* 08/12/2026: a coluna arrastada pelo cabeçalho dela (ordemTh, app.js). A mão diz que ele se move; o traço em pé,
+   preso à janela, mostra onde a coluna entra. */
+th[data-ordem-th]{cursor:grab;-webkit-user-select:none;user-select:none}
+th[data-ordem-th].ordem-levantada,th[data-ordem-th].ordem-levantada *{cursor:grabbing}
+th[data-ordem-th].ordem-levantada{opacity:.55}
+.ordem-traco.ordem-traco-th{position:fixed;right:auto;width:2px;height:auto;margin:0 0 0 -1px;z-index:60}
 .catalog-bar-menu-head:has(>.ordem-original){gap:6px;white-space:nowrap}
 /* Com a barra de rolagem sempre à vista (15px), a linha do alto encosta nela: sem rolar para o lado. */
 .p2-layout-menu:has(.ordem-original){overflow-x:hidden}

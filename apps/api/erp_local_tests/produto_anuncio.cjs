@@ -630,6 +630,32 @@ async function ordemPagina(guardado=null){
  return e;
 }
 
+// 08/12/2026 (Marco: "queria que fosse possível também arrastar a própria coluna"): a coluna arrastada pelo próprio
+// cabeçalho na tabela (ordemTh, app.js; as regras do arrasto estão no pedidos2.cjs). Aqui cada título tem 100px, um
+// ao lado do outro; leva(de,ate) solta o título `de` na borda esquerda do `ate` (entra antes dele).
+function arrastaTh(w,d){
+ const antes=w.HTMLElement.prototype.getBoundingClientRect,espera=ms=>new Promise(r=>setTimeout(r,ms));
+ w.HTMLElement.prototype.getBoundingClientRect=function(){
+  if(this.matches('thead th')){const i=[...this.parentElement.children].indexOf(this);return {left:100*i,right:100*i+100,width:100,top:10,bottom:34,height:24,x:100*i,y:10};}
+  return this.matches('table')?{left:0,right:3000,width:3000,top:10,bottom:610,height:600,x:0,y:10}:antes.call(this);
+ };
+ const pt=(tipo,alvo,x)=>alvo.dispatchEvent(new w.PointerEvent(tipo,{bubbles:true,cancelable:true,pointerId:1,buttons:tipo==='pointerup'?0:1,clientX:x,clientY:20}));
+ return async(de,ate)=>{const x=ate.getBoundingClientRect().left+2;pt('pointerdown',de,de.getBoundingClientRect().left+50);pt('pointermove',de,x);pt('pointerup',d.body,x);de.click();await espera(5);};
+}
+const antesDe=(lista,id,alvo)=>{const r=lista.filter(k=>k!==id);r.splice(r.indexOf(alvo),0,id);return r;};
+test('08/12: Produto × Anúncio — a column is dragged by its own header; Nome do produto stays first and does not move; only the key of this screen is written',async()=>{
+ const e=await ordemPagina(),{d,w}=e,leva=arrastaTh(w,d);
+ const ths=()=>[...d.querySelectorAll('table.pxa-grid thead th[data-lst-ordem-th]')],cols=()=>ths().map(t=>t.getAttribute('data-lst-ordem-th'));
+ const antes=cols(),menu=e.ordem(),nome=()=>d.querySelector('table.pxa-grid thead th[data-column=nome]');
+ assert.ok(antes.length>2);assert.equal(nome().hasAttribute('data-ordem-th'),false);assert.equal(nome(),d.querySelector('table.pxa-grid thead th'));
+ await leva(ths()[2],ths()[0]);
+ assert.deepEqual(cols(),[antes[2],antes[0],antes[1],...antes.slice(3)]);assert.equal(nome(),d.querySelector('table.pxa-grid thead th'));
+ assert.deepEqual(JSON.parse(w.localStorage.getItem(ORDEM)),antesDe(menu,antes[2],antes[0]));assert.deepEqual(e.ordem(),antesDe(menu,antes[2],antes[0]));
+ assert.equal(w.localStorage.getItem('erp.produtos2.anuncios.colunas_ordem'),null);
+ // O Nome do produto apertado e levado não levanta nada.
+ await leva(nome(),ths()[3]);assert.deepEqual(JSON.parse(w.localStorage.getItem(ORDEM)),antesDe(menu,antes[2],antes[0]));
+});
+
 test('M-467: Shopee after Cor, Nome do produto always first; off and on in Plataforma it comes back there; the Excel has its accounts in the same place, with the widths; the live stock finds the cells',async()=>{
  const e=await ordemPagina(),{d,w}=e;
  assert.equal(d.querySelectorAll('[data-lst-layout-row]>.ordem-alca:first-child+label').length,16,'o Nome do produto fica fora');

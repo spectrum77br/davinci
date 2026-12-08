@@ -1748,6 +1748,30 @@ test('M-467: Situação between Conta and Equipe on the 2nd page — table, widt
  assert.deepEqual((await e.planilha())[0],[...e.headers(),'Motivo']);
 });
 
+// 08/12/2026 (Marco: "queria que fosse possível também arrastar a própria coluna"): a coluna arrastada pelo próprio
+// cabeçalho na tabela (ordemTh, app.js; as regras do arrasto estão no pedidos2.cjs). Aqui cada título tem 100px, um
+// ao lado do outro; leva(de,ate) solta o título `de` na borda esquerda do `ate` (entra antes dele).
+function arrastaTh(w,d){
+ const antes=w.HTMLElement.prototype.getBoundingClientRect,espera=ms=>new Promise(r=>setTimeout(r,ms));
+ w.HTMLElement.prototype.getBoundingClientRect=function(){
+  if(this.matches('thead th')){const i=[...this.parentElement.children].indexOf(this);return {left:100*i,right:100*i+100,width:100,top:10,bottom:34,height:24,x:100*i,y:10};}
+  return this.matches('table')?{left:0,right:3000,width:3000,top:10,bottom:610,height:600,x:0,y:10}:antes.call(this);
+ };
+ const pt=(tipo,alvo,x)=>alvo.dispatchEvent(new w.PointerEvent(tipo,{bubbles:true,cancelable:true,pointerId:1,buttons:tipo==='pointerup'?0:1,clientX:x,clientY:20}));
+ return async(de,ate)=>{const x=ate.getBoundingClientRect().left+2;pt('pointerdown',de,de.getBoundingClientRect().left+50);pt('pointermove',de,x);pt('pointerup',d.body,x);de.click();await espera(5);};
+}
+const antesDe=(lista,id,alvo)=>{const r=lista.filter(k=>k!==id);r.splice(r.indexOf(alvo),0,id);return r;};
+test('08/12: Anúncios — a column is dragged by its own header in the table; the Layout and the saved order follow, with no reading',async()=>{
+ const e=await ordemPagina(),{d,w}=e,leva=arrastaTh(w,d);
+ const ths=()=>[...d.querySelectorAll('table.lst-grid thead th[data-lst-ordem-th]')],cols=()=>ths().map(t=>t.getAttribute('data-lst-ordem-th'));
+ const antes=cols(),menu=e.menu(),leituras=e.f.calls.length;
+ assert.ok(antes.length>2);assert.deepEqual(antes,[...d.querySelectorAll('table.lst-grid thead th')].map(t=>t.dataset.column),'todas as colunas se movem');
+ await leva(ths()[2],ths()[0]);
+ assert.deepEqual(cols(),[antes[2],antes[0],antes[1],...antes.slice(3)]);
+ assert.deepEqual(JSON.parse(w.localStorage.getItem(ORDEM)),antesDe(menu,antes[2],antes[0]));assert.deepEqual(e.menu(),antesDe(menu,antes[2],antes[0]));
+ assert.equal(e.f.calls.length,leituras);assert.equal(d.querySelectorAll('.ordem-levantada,.ordem-traco').length,0);
+});
+
 test('M-467: the live stock finds the cell in the new place; "Ordem original" clears only the order; Marcar todas and Limpar do not touch it',async()=>{
  const e=await ordemPagina({...numeroDados(),tags:TAGS}),{d,w}=e;
  await e.leva('estoque_produto','plataforma');assert.equal(e.headers()[0],'Estoque produto');

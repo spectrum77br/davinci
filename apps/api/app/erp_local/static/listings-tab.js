@@ -274,7 +274,7 @@ function anuCell(c,r){
  return '<td></td>';
 }
 function anuTable(rows,cols){
- const head=cols.map(c=>`<th${c.key.startsWith('nome_')?' class="lst-name"':''} data-column="${c.key}">${esc(c.label)}</th>`).join('');
+ const head=cols.map(c=>`<th${c.key.startsWith('nome_')?' class="lst-name"':''} data-column="${c.key}"${ordemTh(ANU_ORDEM,c.key)}>${esc(c.label)}</th>`).join('');
  const body=!cols.length?empty(1,'Marque ao menos uma coluna no Layout.'):rows.map(r=>`<tr data-lst-row="${esc(r.chave_id)}">${cols.map(c=>anuCell(c,r)).join('')}</tr>`).join('')||empty(cols.length,anuLoading||!anuData&&!anuError?'Carregando os anúncios…':'Nenhum anúncio nesta seleção.');
  return `<div class="p2-frame p2-list-frame lst-frame" data-lst-frame><table class="p2-grid lst-grid"><colgroup>${cols.map(c=>`<col class="lst-col-${c.key}">`).join('')}</colgroup><thead><tr>${head||'<th></th>'}</tr></thead><tbody>${body}</tbody></table></div>`;
 }

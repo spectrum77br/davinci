@@ -1187,6 +1187,33 @@ test('M-468: Saldo solto depois do Código — menu, tabela, Excel e repintura j
  const novo=await setupProdutos(({w})=>w.localStorage.setItem(ORDEM[0],JSON.stringify(ordem)));assert.deepEqual(novo.heads(),HEADS);
 });
 
+// 08/12/2026 (Marco: "queria que fosse possível também arrastar a própria coluna"): a coluna arrastada pelo próprio
+// cabeçalho na tabela (ordemTh, app.js; as regras do arrasto estão no pedidos2.cjs). Aqui cada título tem 100px, um
+// ao lado do outro; leva(de,ate) solta o título `de` na borda esquerda do `ate` (entra antes dele).
+function arrastaTh(w,d){
+ const antes=w.HTMLElement.prototype.getBoundingClientRect,espera=ms=>new Promise(r=>setTimeout(r,ms));
+ w.HTMLElement.prototype.getBoundingClientRect=function(){
+  if(this.matches('thead th')){const i=[...this.parentElement.children].indexOf(this);return {left:100*i,right:100*i+100,width:100,top:10,bottom:34,height:24,x:100*i,y:10};}
+  return this.matches('table')?{left:0,right:3000,width:3000,top:10,bottom:610,height:600,x:0,y:10}:antes.call(this);
+ };
+ const pt=(tipo,alvo,x)=>alvo.dispatchEvent(new w.PointerEvent(tipo,{bubbles:true,cancelable:true,pointerId:1,buttons:tipo==='pointerup'?0:1,clientX:x,clientY:20}));
+ return async(de,ate)=>{const x=ate.getBoundingClientRect().left+2;pt('pointerdown',de,de.getBoundingClientRect().left+50);pt('pointermove',de,x);pt('pointerup',d.body,x);de.click();await espera(5);};
+}
+const antesDe=(lista,id,alvo)=>{const r=lista.filter(k=>k!==id);r.splice(r.indexOf(alvo),0,id);return r;};
+test('08/12: Movimentação — a coluna e a tag são arrastadas pelo próprio cabeçalho da tabela; a tag só troca com tag (Total e Descrição ficam); cada uma grava a sua chave',async()=>{
+ const e=comOrdem(await setupProdutos()),{d,w}=e;await e.menu('layout');
+ const leva=arrastaTh(w,d),ths=(n='')=>[...d.querySelectorAll(`thead th[data-mov-ordem${n}-th]`)],ids=(n='')=>ths(n).map(t=>t.getAttribute(`data-mov-ordem${n}-th`));
+ const cols=ids(),tags=ids('-tag'),menu=e.menuColunas(),menuTags=e.menuTags();
+ assert.ok(cols.length>2&&tags.length>1);assert.equal(d.querySelector('thead th.mov-desc').hasAttribute('data-ordem-th'),false);
+ assert.equal(d.querySelector('thead th[data-mov-saldo="Total"]').hasAttribute('data-ordem-th'),false);
+ await leva(ths()[2],ths()[0]);
+ assert.deepEqual(ids(),[cols[2],cols[0],cols[1],...cols.slice(3)]);assert.deepEqual(e.guardado(),[JSON.stringify(antesDe(menu,cols[2],cols[0])),null]);
+ assert.deepEqual(e.menuColunas(),antesDe(menu,cols[2],cols[0]));
+ await leva(ths('-tag').at(-1),ths('-tag')[0]);
+ assert.deepEqual(ids('-tag'),[tags.at(-1),...tags.slice(0,-1)]);assert.deepEqual(JSON.parse(e.guardado()[1]),antesDe(menuTags,tags.at(-1),tags[0]));
+ assert.equal([...d.querySelectorAll('thead tr:nth-child(2) th')].at(-1).textContent,'Total');assert.equal(e.naMao(),0);
+});
+
 test('M-468: tag só troca com tag (Total no fim); o Estoque leva as tags e o "Filtrar"; as opções dos filtros ficam em A–Z; "Ordem original" apaga as duas chaves e mais nada',async()=>{
  const e=comOrdem(comFiltros(await setupProdutos())),{d,w}=e,TROCA=['.sp','.cd','.ci','.dv','.pi','.ra'];
  await e.menu('layout');await e.leva(e.alca('.sp'),'.cd');

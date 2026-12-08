@@ -92,6 +92,15 @@ function ordemAlca(tela,id,nivel='colunas'){
   return `<i class="ordem-alca" ${ordemAttr(tela,nivel)}="${esc(id)}" title="Arraste para mudar a ordem"></i>`;
 }
 const ordemOriginal=tela=>`<span aria-hidden="true">·</span><button type="button" class="ordem-original" ${tela.attr}-original>Ordem original</button>`;
+// 08/12/2026 (Marco: "queria que fosse possível também arrastar a própria coluna pra organizar ela, então pego a de
+// data e moveu"): a coluna também muda de lugar pelo cabeçalho dela na tabela, arrastado para os lados. ordemTh(tela,id)
+// vai dentro do <th> de cada coluna que se move (as paradas ficam sem); o das tags, ordemTh(tela,tag,'tags'). É a mesma
+// ordem do menu Layout (ordemGuardar): o menu, a tabela e o Excel seguem. Só com o mouse (no toque o dedo rola a
+// tabela) e depois de 4px: o clique no cabeçalho (ordenar) segue como era.
+function ordemTh(tela,id,nivel='colunas'){
+  ordemTelas[tela.attr]=tela;
+  return ` data-ordem-th ${ordemAttr(tela,nivel)}-th="${esc(id)}"`;
+}
 // O arrasto: pela alça, na hora; pelo nome, depois de 4px (no toque, só pela alça: no nome, o dedo rola o menu).
 // Do aperto até soltar, o redesenho da tela espera (render): o menu nasce de novo a cada um. Desenho que não passa pelo
 // render: "if(ordemEspera())return;" no começo.
@@ -127,12 +136,44 @@ function ordemRolar(){
   if(foi<-4&&a.y<Math.max(menu.top,0)+24)a.menu.scrollTop-=6;else if(foi>4&&a.y>Math.min(menu.bottom,innerHeight)-24)a.menu.scrollTop+=6;
   ordemMover();
 }
+// O cabeçalho levantado: as colunas à vista da mesma linha do cabeçalho são os lugares; o traço em pé (preso à janela:
+// a tabela rola por baixo dele) fica no vão mais perto do ponteiro e vai do cabeçalho até o fim da tabela à vista.
+function ordemThLevantar(){
+  const a=ordemArrasto;
+  a.alcas=[...a.linha.parentElement.querySelectorAll(`th[${a.attr}]`)];a.de=a.em=a.alcas.indexOf(a.linha);
+  for(let el=a.linha.parentElement;el&&!a.rola;el=el.parentElement)if(/auto|scroll/.test(getComputedStyle(el).overflowX))a.rola=el;
+  a.traco=document.createElement('div');a.traco.className='ordem-traco ordem-traco-th';a.traco.hidden=true;document.body.append(a.traco);
+  a.linha.classList.add('ordem-levantada');try{a.linha.setPointerCapture?.(a.ponteiro);}catch(_){} // ponteiro que já se foi
+  ordemSemClique=true;a.relogio=setInterval(ordemThRolar,16);
+}
+function ordemThMover(){
+  const a=ordemArrasto;if(!a.linha.isConnected){ordemFim(false);return;}
+  const caixas=a.alcas.map(x=>x.getBoundingClientRect()),vaos=[...caixas.map(c=>c.left),caixas.at(-1).right];
+  a.em=vaos.reduce((perto,x,i)=>Math.abs(x-a.x1)<Math.abs(vaos[perto]-a.x1)?i:perto,0);
+  a.traco.hidden=a.em===a.de||a.em===a.de+1;
+  const alto=Math.min(...caixas.map(c=>c.top)),tabela=a.linha.closest('table').getBoundingClientRect(),quadro=a.rola?.getBoundingClientRect();
+  Object.assign(a.traco.style,{left:`${vaos[a.em]}px`,top:`${alto}px`,height:`${Math.max(0,Math.min(tabela.bottom,quadro?.bottom??innerHeight,innerHeight)-alto)}px`});
+}
+function ordemThRolar(){
+  // Com o ponteiro na borda da tabela, ela rola para o lado em que ele foi.
+  const a=ordemArrasto,r=a.rola,foi=a.x1-a.x;
+  if(r){const c=r.getBoundingClientRect();if(foi<-4&&a.x1<c.left+24)r.scrollLeft-=8;else if(foi>4&&a.x1>c.right-24)r.scrollLeft+=8;}
+  ordemThMover();
+}
 function ordemFim(solta){
   const a=ordemArrasto;ordemArrasto=null;
   if(a.traco){
     clearInterval(a.relogio);a.traco.remove();a.linha.classList.remove('ordem-levantada');a.linha.style.transform='';
     if(solta&&a.linha.isConnected&&!a.traco.hidden){
-      const ids=a.alcas.map(x=>x.getAttribute(a.attr)),[id]=ids.splice(a.de,1);ids.splice(a.em-(a.em>a.de),0,id);
+      let ids=a.alcas.map(x=>x.getAttribute(a.attr));const [id]=ids.splice(a.de,1);
+      if(a.th){
+        // Na tabela só as marcadas aparecem: a coluna entra antes da que ficou à direita dela (no fim: depois da última
+        // à vista) e as desmarcadas ficam onde estavam.
+        const depois=ids[a.em-(a.em>a.de)],ultima=ids.at(-1);
+        ids=ordemLista(a.tela,a.nivel).map(ordemId).filter(x=>String(x)!==id);
+        const dela=ids.find(x=>String(x)===(depois??ultima));
+        ids.splice(ids.indexOf(dela)+(depois===undefined),0,ordemLista(a.tela,a.nivel).map(ordemId).find(x=>String(x)===id));
+      }else ids.splice(a.em-(a.em>a.de),0,id);
       ordemGuardar(a.tela,a.nivel,ids);ordemDesenhar(a.tela);return;
     }
   }
@@ -142,6 +183,15 @@ function ordemFim(solta){
 document.addEventListener('pointerdown',e=>{
   if(ordemArrasto)ordemFim(false);
   ordemSemClique=false;
+  // O cabeçalho da coluna (ordemTh): só guarda o aperto; o arrasto começa depois de 4px (pointermove).
+  const th=e.target.closest?.('th[data-ordem-th]');
+  if(th){
+    if(!e.button&&e.pointerType!=='touch'&&!e.target.closest('input,select,textarea'))for(const tela of Object.values(ordemTelas))for(const nivel of ['colunas','tags']){
+      const attr=`${ordemAttr(tela,nivel)}-th`;
+      if(th.hasAttribute(attr))ordemArrasto={tela,nivel,attr,th:true,linha:th,ponteiro:e.pointerId,x:e.clientX,y:e.clientY,x1:e.clientX};
+    }
+    return;
+  }
   const naAlca=e.target.closest?.('.ordem-alca'),alca=naAlca||e.target.closest?.('label')?.previousElementSibling;
   if(!alca?.matches('.ordem-alca')||e.button||!naAlca&&(e.pointerType==='touch'||e.target.matches('input')))return;
   for(const tela of Object.values(ordemTelas))for(const nivel of ['colunas','tags']){
@@ -155,6 +205,7 @@ document.addEventListener('pointermove',e=>{
   if(!e.buttons)ordemSemClique=false; // soltou onde a tela não viu
   if(!e.buttons||!a.linha.isConnected){ordemFim(false);return;}
   if(!a.traco&&Math.hypot(e.clientX-a.x,e.clientY-a.y)<4)return;
+  if(a.th){a.x1=e.clientX;if(!a.traco)ordemThLevantar();ordemThMover();return;}
   a.y=e.clientY;if(!a.traco)ordemLevantar();ordemMover();
 });
 document.addEventListener('pointerup',e=>{
