@@ -1477,6 +1477,20 @@ def test_m383_cabecalho_recuo_total_tag_clicada_e_caixinha_travada():
     assert "accent-color" not in css and "opacity" not in css.split("@media screen{", 1)[0]
 
 
+# M-628 (07/12/2026): a linha de Total, embaixo da tabela da Movimentação. O comportamento está em movimentacao.cjs; aqui,
+# o visual do pedido: linha de 40px, 12px em negrito, padding 8px 6px, o traço de cima das linhas e fundo branco; os
+# totais no centro e "Total dos N produtos" à esquerda.
+def test_m628_linha_de_total_da_movimentacao():
+    css = MOV_CSS.read_text(encoding="utf-8")
+    assert _regra(css, ".mov-grid>tfoot>tr") == "height:40px"
+    celula = _regra(css, ".mov-grid>tfoot>tr>td")
+    for parte in ("padding:8px 6px;", "border-top:1px solid rgb(229,231,235);", "background:#fff;", "font-size:12px;", "font-weight:700;", "text-align:center;"):
+        assert parte in celula, parte
+    assert _regra(css, ".mov-grid>tfoot>tr>td.mov-soma-texto") == "text-align:left"
+    # O traço é o mesmo das linhas da lista.
+    assert "border-top:1px solid rgb(229,231,235)" in _regra(_css(), ".p2-grid>tbody>tr>td")
+
+
 def test_m256_caixinhas_da_data_como_as_dos_menus_da_barra():
     css = MOV_CSS.read_text(encoding="utf-8")
     # "Uma função só" com o Pedidos 2 (M-257): as caixinhas da Data são as do app.js (periodoCaixinhas)

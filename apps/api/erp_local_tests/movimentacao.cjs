@@ -1576,3 +1576,71 @@ test('M-627: as duas aparecem uma vez para quem já tinha colunas e ordem guarda
  d.querySelector('[data-mov-ordem-original]').click();await settle();
  assert.deepEqual(e.menuColunas(),FABRICA);assert.deepEqual(e.heads().slice(4,6),['Código','Produto categoria']);
 });
+
+// ─── M-628 (07/12/2026): a linha de Total, embaixo da tabela ───────────────────────────────────────────────────────
+// A lista inteira com os pedidos da M-386 (126 produtos, 2 páginas): Entrada 1, Saída 49, Saldo 2.656, Reserva 13, 41
+// pedidos enviados (somando a coluna daria 42: o 116 está no a001 e no a006) e 26 conferidos. O texto ocupa as 14 células
+// antes da Entrada (Descrição, as 6 colunas de texto, as 6 tags e o Total do Estoque); o Conferido fica vazio.
+const TOTAL_TUDO='Total dos 126 produtos (14) | 1 | 49 | 2.656 | 13 | 41 | 26 | ';
+function comSoma(e){
+ e.soma=()=>{const tr=e.d.querySelector('table.mov-grid>tfoot>tr');return tr?[...tr.children].map(td=>td.colSpan>1?`${td.textContent} (${td.colSpan})`:td.textContent).join(' | '):null;};
+ e.celulas=()=>[...e.d.querySelector('table.mov-grid>tfoot>tr').children].reduce((n,td)=>n+td.colSpan,0);
+ return e;
+}
+test('M-628: a linha de Total — a lista filtrada inteira, em todas as páginas; os pedidos sem repetir; busca, filtros e Data',async()=>{
+ const e=comSoma(comFiltros(await setupProdutos(({f})=>{f.mudar=()=>comPedidos();}))),{d,f}=e;
+ assert.equal(e.count(),'126 produtos · 1 conferido · 41 pedidos enviados · 26 pedidos conferidos');
+ assert.equal(e.soma(),TOTAL_TUDO);assert.equal(e.celulas(),e.heads().length,'uma célula por coluna à vista');
+ const tf=d.querySelector('table.mov-grid>tfoot');
+ assert.equal(tf.previousElementSibling.tagName,'TBODY');assert.equal(tf.rows.length,1);
+ assert.deepEqual([...tf.querySelectorAll('[data-mov-soma]')].map(td=>td.dataset.movSoma),['entrada','saida','saldo','reserva','pedidos_enviados','pedidos_conferidos']);
+ assert.equal(tf.querySelector('[data-mov-soma-texto]').cellIndex,0);assert.equal(tf.querySelector('button,a,input'),null,'sem clique');
+ // A 2ª página: a mesma linha (a lista inteira, não a página).
+ d.querySelector('[data-mov-pagina="1"]').click();await settle();assert.match(d.querySelector('.mov-pager span').textContent,/^101–126/);assert.equal(e.soma(),TOTAL_TUDO);
+ // Produto categoria = Mala: só a mala (no singular); a busca; nenhuma linha: "—" nas seis.
+ await e.so('categoria','Mala');assert.equal(e.soma(),'Total de 1 produto (14) | — | 2 | 738 | 3 | 2 | — | ');assert.match(e.count(),/^1 produto ·/);
+ await e.limpo('categoria');await e.buscar('a040');assert.equal(e.soma(),'Total de 1 produto (14) | — | 6 | 13 | 4 | 1 | 1 | ');
+ await e.buscar('nada disso');assert.equal(e.soma(),'Total dos 0 produtos (14) | — | — | — | — | — | — | ');assert.match(d.querySelector('table.mov-grid tbody').textContent,/Nenhum produto/);
+ await e.buscar('');assert.equal(e.soma(),TOTAL_TUDO);
+ // Só a .sp: as contas e as células de uma tag (o texto ocupa 9); o pedido conta uma vez.
+ await e.so('estoque','.sp');assert.equal(e.count(),'3 produtos · 2 conferidos · 18 pedidos enviados · 18 pedidos conferidos');
+ assert.equal(e.soma(),'Total dos 3 produtos (9) | 1 | 24 | 204 | 5 | 18 | 18 | ');assert.equal(e.celulas(),e.heads().length);await e.limpo('estoque');
+ // A tag clicada não muda o Total (sempre o total da linha).
+ await e.clicar('a001','.ci');assert.equal(e.soma(),TOTAL_TUDO);await e.clicar('a001','Total');
+ // Data: o Total do período novo.
+ f.mudar=(rows,p)=>p.de===p.ate?comPedidos():comPedidos().map(r=>({...r,entrada:r.entrada+1}));
+ await e.menu('data');await e.change(d.querySelector('[data-mov-atalho="7"]'),true);assert.equal(e.soma(),'Total dos 126 produtos (14) | 132 | 49 | 2.656 | 13 | 41 | 26 | ');
+ await e.change(d.querySelector('[data-mov-atalho="7"]'),false);assert.equal(e.soma(),TOTAL_TUDO);
+ // O Excel não muda: só os produtos.
+ d.querySelector('[data-mov-excel]').click();await settle();const [,,lin]=plain(e.t.planilhas.at(-1));
+ assert.equal(lin.length,126);assert.ok(!lin.some(l=>/^Total/.test(String(l[0]))));
+ // Resposta sem os pedidos: as duas vazias, como as células.
+ f.mudar=()=>produtos().map(({pedidos_enviados,pedidos_conferidos,...r})=>r);await e.atualizar();
+ assert.equal(e.soma(),'Total dos 126 produtos (14) | 1 | 49 | 2.656 | 13 |  |  | ');
+});
+
+test('M-628: o Total segue o Layout (escondida não tem célula; sem as seis, sem linha; a ordem da pessoa) e a releitura automática, sem redesenhar',async()=>{
+ const e=comSoma(await setupProdutos(({f})=>{f.mudar=()=>comPedidos();})),{d}=e,coluna=async(k,on)=>{await e.change(d.querySelector(`[data-mov-coluna=${k}]`),on);};
+ await e.menu('layout');
+ await coluna('entrada',false);assert.equal(e.soma(),'Total dos 126 produtos (14) | 49 | 2.656 | 13 | 41 | 26 | ');
+ await coluna('estoque',false);assert.equal(e.soma(),'Total dos 126 produtos (7) | 49 | 2.656 | 13 | 41 | 26 | ');assert.equal(e.celulas(),e.heads().length);
+ for(const k of ['saida','saldo','reserva','pedidos_enviados','pedidos_conferidos'])await coluna(k,false);
+ assert.equal(e.soma(),null);assert.equal(d.querySelector('table.mov-grid>tfoot'),null,'sem as seis, sem linha de Total');
+ await coluna('pedidos_conferidos',true);assert.equal(e.soma(),'Total dos 126 produtos (7) | 26 | ');
+ d.querySelector('[data-mov-colunas-todas]').click();await settle();assert.equal(e.soma(),TOTAL_TUDO);
+ // A ordem da pessoa: Saldo primeiro, o texto só na Descrição; as outras colunas, vazias, no lugar delas.
+ const o=comSoma(await setupProdutos(({w,f})=>{f.mudar=()=>comPedidos();w.localStorage.setItem(ORDEM[0],JSON.stringify(['saldo',...FABRICA.filter(k=>k!=='saldo')]));}));
+ assert.equal(o.soma(),['Total dos 126 produtos','2.656',...Array(13).fill(''),'1','49','13','41','26',''].join(' | '));assert.equal(o.celulas(),o.heads().length);
+ // A releitura automática troca a linha de Total junto com as células e o contador, sem redesenhar a tabela.
+ const veio=await releitura(e),tabela=d.querySelector('table.mov-grid'),tr=e.row('a001');
+ e.f.mudar=()=>comPedidos({...PEDIDOS,'a001.sp':[[...numeros(100,17),'950'],numeros(100,17)]}).map(r=>r.sku==='a001.sp'?{...r,saida:20,saldo:194}:r);await veio(['a001.sp']);
+ assert.equal(e.soma(),'Total dos 126 produtos (14) | 1 | 51 | 2.654 | 13 | 42 | 26 | ');assert.equal(e.count(),'126 produtos · 1 conferido · 42 pedidos enviados · 26 pedidos conferidos');
+ assert.equal(d.querySelector('table.mov-grid'),tabela,'sem redesenhar');assert.equal(e.row('a001'),tr);assert.equal(e.text('a001','Saída'),'43');
+});
+
+test('M-628: com a lista ainda vindo, sem linha de Total; a resposta de antes (sem tags e sem pedidos) também tem a dela',async()=>{
+ const e=comSoma(await setup()),{d,f}=e;f.hold=p=>p==='/api/estoque/movimentacao';await e.entrar();
+ assert.match(d.querySelector('table.mov-grid tbody').textContent,/Carregando/);assert.equal(e.soma(),null);
+ f.hold=null;f.pending.pop().soltar();await settle();
+ assert.equal(e.soma(),'Total dos 125 produtos (8) | 7 | 15 | 576 | 1 |  |  | ');assert.equal(e.celulas(),e.heads().length);
+});

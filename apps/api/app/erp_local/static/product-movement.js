@@ -405,10 +405,25 @@ function movCabeca(cols){
  const saldo=t=>`<th class="p2-num mov-fina" data-mov-saldo="${esc(t)}">${esc(t)}</th>`;
  return `<thead><tr><th class="mov-desc"${alto}>Descrição</th>${cols.map(th).join('')}</tr>${dois?`<tr>${[...movTagsVistas(),'Total'].map(saldo).join('')}</tr>`:''}</thead>`;
 }
-function movTabela(linhas,cols){
+// M-628 (07/12/2026): a linha de Total, a última da tabela, em todas as páginas: a lista filtrada inteira (a do contador,
+// depois de busca, filtros e Data), sempre pelo total de cada linha (nunca a tag clicada, como o contador e o Excel).
+// Uma célula por coluna à vista, na ordem do Layout; só as seis abaixo têm número, no formato das células (zero, "—"):
+// Entrada e Saída somam o período, Saldo e Reserva os de agora, e Pedidos enviados e conferidos contam o pedido uma vez
+// só (a conta do contador, não a soma da coluna). "Total dos N produtos" ocupa as colunas antes da 1ª das seis à vista;
+// sem nenhuma delas à vista (ou sem a lista lida), não há linha de Total. Resposta sem os pedidos: vazia, como a célula.
+const MOV_SOMAS=['entrada','saida','saldo','reserva','pedidos_enviados','pedidos_conferidos'];
+function movSoma(linhas,cols){
+ const i=cols.findIndex(c=>MOV_SOMAS.includes(c.key));if(!movRows||i<0)return '';
+ const celulas=c=>1+movTagsNa(c),antes=cols.slice(0,i).reduce((n,c)=>n+celulas(c),1);
+ const total=k=>!MOV_PEDIDOS.includes(k)?linhas.reduce((n,l)=>n+l[k],0):linhas.every(l=>l[k])?new Set(linhas.flatMap(l=>l[k])).size:null;
+ const td=c=>{if(!MOV_SOMAS.includes(c.key))return '<td></td>'.repeat(celulas(c));const n=total(c.key);return `<td data-mov-soma="${c.key}">${n===null?'':n?qty(n):MOV_TRACO}</td>`;};
+ const texto=linhas.length===1?'Total de 1 produto':`Total dos ${qty(linhas.length)} produtos`;
+ return `<tfoot data-mov-somas><tr><td class="mov-soma-texto" colspan="${antes}" data-mov-soma-texto>${texto}</td>${cols.slice(i).map(td).join('')}</tr></tfoot>`;
+}
+function movTabela(linhas,cols,todas){
  const vazio=movCarregando&&!movRows?'Carregando…':'Nenhum produto corresponde à pesquisa.';
  const corpo=linhas.map(l=>movLinhaHtml(l,cols)).join('')||empty(cols.reduce((n,c)=>n+1+movTagsNa(c),1),vazio);
- return `<div class="p2-frame p2-list-frame mov-frame" data-mov-frame><table class="p2-grid p2-list mov-grid"><colgroup><col class="mov-col-desc">${cols.map(c=>`${'<col class="mov-col-tag">'.repeat(movTagsNa(c))}<col class="mov-col-${c.key}">`).join('')}</colgroup>${movCabeca(cols)}<tbody>${corpo}</tbody></table></div>`;
+ return `<div class="p2-frame p2-list-frame mov-frame" data-mov-frame><table class="p2-grid p2-list mov-grid"><colgroup><col class="mov-col-desc">${cols.map(c=>`${'<col class="mov-col-tag">'.repeat(movTagsNa(c))}<col class="mov-col-${c.key}">`).join('')}</colgroup>${movCabeca(cols)}<tbody>${corpo}</tbody>${movSoma(todas,cols)}</table></div>`;
 }
 function movPaginas(n){
  return `<div class="reference-pager p2-pager mov-pager"><span>${Math.min(movOffset+1,n)}–${Math.min(movOffset+MOV_PAGINA,n)} de ${n}</span><div><button type="button" class="action" data-mov-pagina="-1" ${movOffset===0?'disabled':''}>Anterior</button><button type="button" class="action" data-mov-pagina="1" ${movOffset+MOV_PAGINA>=n?'disabled':''}>Próxima</button></div></div>`;
@@ -474,7 +489,7 @@ function movimentacaoPage(){
  if(movInvalida)lista='<p class="lst-erro" role="alert" data-mov-confira>Confira De e Até.</p>';
  else if(movErro===MOV_SEM_ACESSO)lista=`<p class="lst-erro" role="alert" data-mov-sem-acesso>${esc(movErro)}</p>`;
  else if(movErro)lista=`<p class="lst-erro" role="alert" data-mov-erro>${esc(movErro)} <button type="button" class="lst-link" data-mov-retry>Tentar de novo</button></p>`;
- else lista=movTabela(pagina,cols)+movPaginas(filtradas.length);
+ else lista=movTabela(pagina,cols,filtradas)+movPaginas(filtradas.length);
  const corpo=movQuadro?`<div class="p2-split mov-split"><div class="p2-split-list">${lista}</div>${movQuadroHtml()}</div>`:lista;
  return `<section class="native-list mov-list" data-mov-tela>${movBarra(filtradas)}${corpo}</section>`;
 }
@@ -651,7 +666,8 @@ setInterval(()=>{
 // sem redesenhar: foco, rolagem, menu, filtros e página ficam. M-384: na linha do produto, os números que ela
 // está mostrando (o total ou a tag clicada), os das tags e o Total; a tag clicada fica. M-386: também os Pedidos
 // enviados e conferidos e o contador; depois de um Conferido, é esta mesma releitura. Erro: fica o que estava,
-// sem aviso. Quem só tiver esta aba (M-258) não tem o state nem a rota leve: só relê depois do Conferido.
+// sem aviso. Quem só tiver esta aba (M-258) não tem o state nem a rota leve: só relê depois do Conferido. M-628: e a
+// linha de Total, trocada inteira (ela não tem foco nem clique).
 const MOV_RELER_MS=15000,MOV_NUMEROS=['entrada','saida','saldo','reserva'],MOV_PEDIDOS=['pedidos_enviados','pedidos_conferidos'],MOV_RELIDOS=[...MOV_NUMEROS,...MOV_PEDIDOS];
 let movRelidoEm=-Infinity,movRelerTimer=0,movRelerSkus=new Set(),movRelerIndo=new Set(),movRelerSeq=0;
 function movSaldoMudou(skus){
@@ -681,7 +697,9 @@ async function movReler(){
    mudou.add(r);
   }
   for(const l of movPagina)if(l.codigos.some(r=>mudou.has(r)))movPintarLinha(movProduto(l.chave,l.codigos));
-  const conta=document.querySelector('[data-mov-count]');if(conta)conta.textContent=movConta(movLista.map(l=>movProduto(l.chave,l.codigos)));
+  const lista=movLista.map(l=>movProduto(l.chave,l.codigos)),conta=document.querySelector('[data-mov-count]');if(conta)conta.textContent=movConta(lista);
+  const somas=document.querySelector('table.mov-grid>tfoot');
+  if(somas){const t=document.createElement('table');t.innerHTML=movSoma(lista,movColunasVisiveis());const nova=t.querySelector('tfoot');if(nova&&nova.outerHTML!==somas.outerHTML)somas.replaceWith(nova);}
   // M-388: e o saldo das tags, com o Layout aberto.
   for(const s of document.querySelectorAll('[data-mov-tag-saldo]'))s.textContent=movTagSaldo(s.dataset.movTagSaldo);
  }
