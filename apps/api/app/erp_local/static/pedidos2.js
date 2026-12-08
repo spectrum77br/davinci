@@ -77,7 +77,8 @@ const pvColumns=[
  ['corte','Horário de corte',96,'Corte'],
  // Qtd (08/12/2026, Marco, ao lado do QTD do Controle de Estoque: "a qtd também poderia ser um desses"): a
  // quantidade de cada item, linha a linha com Produtos e Código; o cabeçalho ordena pela soma da venda.
- ['numero','Número',78],['produtos','Produtos',300],['sku','Código',170],['qtd','Qtd',64],['produtos_categoria','Produtos categoria',130],
+ // "Quantidade" por extenso no Layout e no Excel; "Qtd" só no cabeçalho da lista (Marco, 08/12/2026).
+ ['numero','Número',78],['produtos','Produtos',300],['sku','Código',170],['qtd','Quantidade',64,'Qtd'],['produtos_categoria','Produtos categoria',130],
  ['produtos_condicoes','Produtos condições',130],['centro_custo','Centro de custo',130],['tag_envio','Tag de envio',130],['cep','CEP',90],
  // Imprimir etiqueta: o botão que abre a etiqueta guardada no sistema, como no Controle de Estoque.
  // Etiqueta: a palavra de sempre (Aguardando, Disponível) e, ao lado, a hora em que ela ficou pronta.

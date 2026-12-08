@@ -140,7 +140,7 @@ def test_excel_qtd_is_a_number_for_one_item_and_a_line_per_item_for_several(base
         content, count = store_sales_excel.workbook(db, body)
     assert count == 4
     assert sheet_of(content) == [
-        ["Pedido marketplace", "Qtd", "Código"],
+        ["Pedido marketplace", "Quantidade", "Código"],
         ["V2", 2, "2× b007.20"],
         ["2000016301250687", "1\n1", "b115.16.20.24\nb112.16.20.24"],
         ["261130KQCTTCRB", 1, "dg090.pi+a001.pi"],

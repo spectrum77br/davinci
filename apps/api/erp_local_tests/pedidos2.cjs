@@ -436,7 +436,7 @@ test('M-177: Layout has the 26 columns in table order (M-469; the 10 of M-177, L
  const e=await setup({labels:true}),d=e.d;
  const box=e.menu('layout');
  assert.deepEqual([...box.querySelectorAll('[data-pv-layout-row]')].map(r=>[r.querySelector('label').textContent,r.querySelector('input').checked]),[
-  ['Data',true],['Cliente',true],['Total (R$)',true],['Situação',true],['Status na plataforma',true],['Envio',true],['Logística',false],['Previsão de entrega',true],['Conta',true],['Horário de corte',false],['Número',false],['Produtos',false],['Código',false],['Qtd',false],
+  ['Data',true],['Cliente',true],['Total (R$)',true],['Situação',true],['Status na plataforma',true],['Envio',true],['Logística',false],['Previsão de entrega',true],['Conta',true],['Horário de corte',false],['Número',false],['Produtos',false],['Código',false],['Quantidade',false],
   ['Produtos categoria',false],['Produtos condições',false],['Centro de custo',false],['Tag de envio',false],['CEP',false],['Imprimir etiqueta',true],['Etiqueta',false],['Impressão',false],['Rastreamento',false],['Chamado',false],['Vídeo envio',false],['Vídeo devolução',false]]);
  // "Filtrar" nas novas menos CEP, e na Logística (03/12/2026: o filtro dela saiu da barra); as de antes filtram pela barra.
  assert.deepEqual([...box.querySelectorAll('[data-pv-layout-filter]')].map(b=>b.dataset.pvLayoutFilter).sort(),['centro_custo','chamado','etiqueta','logistica','produtos','produtos_categoria','produtos_condicoes','rastreamento','sku','tag_envio']);
@@ -451,7 +451,7 @@ test('M-177: Layout has the 26 columns in table order (M-469; the 10 of M-177, L
  assert.deepEqual([...prod.querySelectorAll('.pv-linha')].map(l=>l.textContent),['Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Preto','2× Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Rosa']);
  assert.match(prod.querySelectorAll('.pv-linha')[1].title,/Mala 16 Rosa \(b112\.16\)/);
  assert.deepEqual([...e.cell('2000016301250687','Código').querySelectorAll('.pv-linha')].map(l=>l.textContent),['b115.16.20.24','b112.16.20.24']);assert.ok(e.cell('2000016301250687','Código').classList.contains('pv-mono'));
- // Qtd (08/12/2026): a quantidade de cada item, na linha do produto e do código dele; a dica é a do item.
+ // Quantidade (08/12/2026; "Qtd" só no cabeçalho da lista): a de cada item, na linha do produto e do código dele; a dica é a do item.
  assert.deepEqual([...e.cell('2000016301250687','Qtd').querySelectorAll('.pv-linha')].map(l=>l.textContent),['1','2']);assert.match(e.cell('2000016301250687','Qtd').querySelectorAll('.pv-linha')[1].title,/Mala 16 Rosa \(b112\.16\)/);
  assert.deepEqual([...e.cell('261130KQCTTCRB','Qtd').querySelectorAll('.pv-linha')].map(l=>l.textContent).length,[...e.cell('261130KQCTTCRB','Código').querySelectorAll('.pv-linha')].length);
  assert.deepEqual([...e.cell('2000016301250687','Produtos categoria').querySelectorAll('.pv-linha')].map(l=>l.textContent),['Mala Kit','Mala Kit']);
