@@ -79,3 +79,23 @@ export function mesmaOrdem(a: readonly string[], b: readonly string[]): boolean 
 export function alvoDoTraco(linhas: readonly { chave: string, meio: number }[], y: number): string | null {
   return linhas.find((l) => l.meio > y)?.chave ?? null
 }
+
+/** A coluna no cabeçalho da tabela: onde ela começa e acaba na tela, na horizontal. */
+export type CaixaDoCabecalho = { chave: string, esquerda: number, direita: number }
+
+/**
+ * Arrastando a coluna pelo próprio cabeçalho da tabela (08/12/2026): o vão entre colunas mais perto
+ * do ponteiro (`x`, na horizontal da tela), que é onde o traço fica. `antesDe` = a coluna logo
+ * depois dele (null = depois da última; undefined = o vão é um dos dois ao lado dela mesma: ali ela
+ * já está, sem traço e sem mudar nada). Coluna que não está no cabeçalho: null.
+ */
+export function vaoDoCabecalho(caixas: readonly CaixaDoCabecalho[], chave: string, x: number): { x: number, antesDe: string | null | undefined } | null {
+  const de = caixas.findIndex((c) => c.chave === chave)
+  if (de < 0) return null
+  const vaos = [...caixas.map((c) => c.esquerda), caixas[caixas.length - 1]!.direita]
+  let em = 0
+  vaos.forEach((v, i) => {
+    if (Math.abs(v - x) < Math.abs(vaos[em]! - x)) em = i
+  })
+  return { x: vaos[em]!, antesDe: em === de || em === de + 1 ? undefined : (caixas[em]?.chave ?? null) }
+}

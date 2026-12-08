@@ -258,7 +258,7 @@ const rotulos = (s, chave) => s.opcoes[chave].map((o) => o.rotulo)
     await tick()
     const titulos = (await p.html()).match(/<thead[\s\S]*?<\/thead>/)[0]
     for (const titulo of ['Conta', 'Senha', 'Tipo']) {
-      assert.match(titulos, new RegExp(`<th class="[^"]*\\btext-center\\b[^"]*">${titulo}</th>`), `${titulo}: título no centro`)
+      assert.match(titulos, new RegExp(`<th class="[^"]*\\btext-center\\b[^"]*"[^>]*>${titulo}</th>`), `${titulo}: título no centro`)
     }
 
     // Marcar todas · Limpar das colunas.

@@ -65,11 +65,13 @@ const TODAS = ['produto', 'modelo', 'nome_comercial', 'certificado', 'numero', '
 // linha vêm da .tabela-padrao; saíram text-[11px] font-semibold
 // leading-[14px] bg-background.
 const CAB = 'h-6 px-1 py-0 align-middle text-center whitespace-nowrap'
+// 08/12/2026: as do meio também arrastam pelo próprio cabeçalho (a marca da coluna e da ordem dela).
+const ARRASTA = (chave) => `data-ordem-th="${chave}" data-ordem-de="certificacoes.colunasOrdem"`
 const TH = {
-  modelo: `<th class="${CAB} min-w-[110px]">Modelo do certificado</th>`,
-  numero: `<th class="${CAB} min-w-[140px]">Número</th>`,
-  valor: `<th class="${CAB} min-w-[92px]">Valor</th>`,
-  situacao: `<th class="${CAB}">Status</th>`,
+  modelo: `<th class="${CAB} min-w-[110px]" ${ARRASTA('modelo')}>Modelo do certificado</th>`,
+  numero: `<th class="${CAB} min-w-[140px]" ${ARRASTA('numero')}>Número</th>`,
+  valor: `<th class="${CAB} min-w-[92px]" ${ARRASTA('valor')}>Valor</th>`,
+  situacao: `<th class="${CAB}" ${ARRASTA('situacao')}>Status</th>`,
 }
 
 async function run() {

@@ -127,6 +127,7 @@ const {
   classe: classeDaColuna,
   estilo: estiloDaColuna,
   dica: dicaDaAlca,
+  cabecalho: cabecalhoDaColuna,
 } = useOrdemColunas(COLUNAS, { chave: CHAVE_COLUNAS_ORDEM })
 const colunasVisiveis = computed(() => colunasOrdenadas.value.filter((c) => !colunasOcultas.value.includes(c.chave)))
 
@@ -809,6 +810,7 @@ await load()
               :style="{ width: `${c.largura}px`, minWidth: `${c.largura}px` }"
               :title="c.dica"
               :data-coluna="c.chave"
+              v-bind="cabecalhoDaColuna(c.chave)"
             >{{ c.rotulo }}</th>
           </tr>
         </thead>

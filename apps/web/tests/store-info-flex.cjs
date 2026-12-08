@@ -118,7 +118,7 @@ async function run() {
   const { state: s, linha, clicar, ouvintes } = adm
   let html = await adm.render()
   // coluna e as 27 colunas (M-446: com o Banco) em todas as linhas inteiras
-  assert.match(html, /End\. Devolução<\/th><th class="px-2 py-2 min-w-\[70px\] text-center">Flex<\/th><th[^>]*>Obs<\/th>/)
+  assert.match(html, /End\. Devolução<\/th><th class="px-2 py-2 min-w-\[70px\] text-center"[^>]*>Flex<\/th><th[^>]*>Obs<\/th>/)
   assert.doesNotMatch(html, /End\. Dev\./)
   const colunas = html.match(/<thead[\s\S]*?<\/thead>/)[0].match(/<th /g).length
   assert.equal(colunas, 27)

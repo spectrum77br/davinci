@@ -585,7 +585,7 @@ await loadCurrent()
           <thead>
             <tr class="whitespace-nowrap">
               <th class="px-2 py-2 w-8" aria-label="Seleção"></th>
-              <th v-for="c in layoutFat.visiveis" :key="c.chave" class="px-3 py-2" :class="{ 'text-left': c.esquerda }" :title="c.dica">{{ c.rotulo }}</th>
+              <th v-for="c in layoutFat.visiveis" :key="c.chave" class="px-3 py-2" :class="{ 'text-left': c.esquerda }" :title="c.dica" v-bind="layoutFat.cabecalho(c.chave)">{{ c.rotulo }}</th>
             </tr>
           </thead>
           <tbody>
@@ -635,7 +635,7 @@ await loadCurrent()
           <thead>
             <tr class="whitespace-nowrap">
               <th class="px-2 py-2 w-8" aria-label="Seleção"></th>
-              <th v-for="c in layoutEtq.visiveis" :key="c.chave" class="px-3 py-2" :class="{ 'text-left': c.esquerda }" :title="c.dica">{{ c.rotulo }}</th>
+              <th v-for="c in layoutEtq.visiveis" :key="c.chave" class="px-3 py-2" :class="{ 'text-left': c.esquerda }" :title="c.dica" v-bind="layoutEtq.cabecalho(c.chave)">{{ c.rotulo }}</th>
             </tr>
           </thead>
           <tbody>
@@ -685,7 +685,7 @@ await loadCurrent()
           <thead>
             <tr class="whitespace-nowrap">
               <th class="px-2 py-2 w-8" aria-label="Seleção"></th>
-              <th v-for="c in layoutImp.visiveis" :key="c.chave" class="px-3 py-2" :class="{ 'text-left': c.esquerda }" :title="c.dica">{{ c.rotulo }}</th>
+              <th v-for="c in layoutImp.visiveis" :key="c.chave" class="px-3 py-2" :class="{ 'text-left': c.esquerda }" :title="c.dica" v-bind="layoutImp.cabecalho(c.chave)">{{ c.rotulo }}</th>
             </tr>
           </thead>
           <tbody>

@@ -183,6 +183,7 @@ const {
   classe: classeDaColuna,
   estilo: estiloDaColuna,
   dica: dicaDaAlca,
+  cabecalho: cabecalhoDaColuna,
 } = useOrdemColunas(COLUNAS, { chave: 'bancos.colunasOrdem' })
 // A linha nova precisa das 4, mesmo as escondidas.
 const colunasVisiveis = computed(() => colunasOrdenadas.value.filter((c) => novo.value || !colunasOcultas.value.includes(c.chave)))
@@ -442,6 +443,7 @@ await naFila(carregar)
               :key="c.chave"
               class="h-[34px] w-1/4 min-w-[120px] px-2 py-[5px]"
               :class="c.chave === 'empresa' ? 'text-left' : 'text-center'"
+              v-bind="cabecalhoDaColuna(c.chave)"
             >{{ c.rotulo }}</th>
           </tr>
         </thead>

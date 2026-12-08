@@ -69,3 +69,30 @@
 .ordem-traco-depois::after {
   bottom: -1px;
 }
+
+/* 08/12/2026: a coluna também arrasta pelo próprio cabeçalho da tabela (v-bind="cabecalho(chave)"
+   no th). A mão no cabeçalho; pego, ele fica marcado na cor do tema por cima do fundo dele (sem
+   transparência: o cabeçalho que gruda não deixa ver as linhas que passam por baixo). */
+th[data-ordem-th] {
+  cursor: grab;
+  -webkit-user-select: none;
+  user-select: none;
+}
+th.ordem-th-pego,
+th.ordem-th-pego * {
+  cursor: grabbing;
+}
+th.ordem-th-pego {
+  background-image: linear-gradient(hsl(var(--primary) / 0.16), hsl(var(--primary) / 0.16));
+}
+
+/* O traço em pé de 2px entre duas colunas, do cabeçalho ao fim da tabela: a peça o põe no body e
+   diz onde (left, top, height). */
+.ordem-traco-th {
+  position: fixed;
+  z-index: 60;
+  width: 2px;
+  margin-left: -1px;
+  background-color: hsl(var(--primary));
+  pointer-events: none;
+}

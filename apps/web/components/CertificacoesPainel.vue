@@ -275,6 +275,7 @@ const {
   classe: classeDaColuna,
   estilo: estiloDaColuna,
   dica: dicaDaAlca,
+  cabecalho: cabecalhoDaColuna,
 } = useOrdemColunas(COLUNAS_MEIO, { chave: 'certificacoes.colunasOrdem' })
 // O menu (M-611): as 9 na ordem da tabela. Produto (a 1ª) e Certificado (o PDF, a
 // última) ficam paradas, como na tabela; as 7 do meio arrastam.
@@ -1461,7 +1462,7 @@ function baixarDoMenu(row: Row) {
                  Saiu a última coluna (a lixeira das manuais e o "—" das ligadas). -->
             <th class="h-6 w-8 min-w-8 px-2 py-0" aria-label="Seleção" data-coluna="selecao"></th>
             <th class="h-6 px-2 py-0 align-middle text-left whitespace-nowrap min-w-[150px]">Produto</th>
-            <th v-for="c in colunasVisiveis" :key="c.chave" class="h-6 px-1 py-0 align-middle text-center whitespace-nowrap" :class="c.largura">{{ c.rotulo }}</th>
+            <th v-for="c in colunasVisiveis" :key="c.chave" class="h-6 px-1 py-0 align-middle text-center whitespace-nowrap" :class="c.largura" v-bind="cabecalhoDaColuna(c.chave)">{{ c.rotulo }}</th>
             <th v-if="mostraColuna('pdf')" class="h-6 px-1 py-0 align-middle text-center whitespace-nowrap">Certificado</th>
           </tr>
         </thead>

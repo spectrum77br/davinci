@@ -154,6 +154,7 @@ const {
   classe: classeDaColuna,
   estilo: estiloDaColuna,
   dica: dicaDaAlca,
+  cabecalho: cabecalhoDaColuna,
 } = useOrdemColunas(COLUNAS_LAYOUT_LOTE, { chave: 'importacao.lotes.colunasOrdem' })
 // O Lote (a 1ª de COLUNAS_LOTE) parado na frente: cabeçalho, células, Total e Excel saem daqui.
 const colunasVisiveis = computed(() =>
@@ -611,6 +612,7 @@ defineExpose({ releituraAutomatica, motivoParaPular, passoVigia })
                 :key="c.chave"
                 :style="largura(c.largura)"
                 :data-coluna="c.chave"
+                v-bind="cabecalhoDaColuna(c.chave)"
               >{{ c.rotulo }}</th>
             </tr>
           </thead>

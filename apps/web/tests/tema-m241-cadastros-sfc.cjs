@@ -195,7 +195,7 @@ function resto() {
   // Textos compridos à esquerda: cabeçalho junto com o corpo, em todas as telas.
   for (const [rel, re] of [
     // M-472: um laço só, na ordem do Layout ▾; a largura e o lado de cada título estão na lista de colunas.
-    ['pages/store-info.vue', /<th v-for="c in colunasVisiveis" :key="c\.chave" class="px-2 py-2" :class="c\.th" :title="c\.dica">\{\{ c\.rotulo \}\}<\/th>/],
+    ['pages/store-info.vue', /<th v-for="c in colunasVisiveis" :key="c\.chave" class="px-2 py-2" :class="c\.th" :title="c\.dica" v-bind="cabecalhoDaColuna\(c\.chave\)">\{\{ c\.rotulo \}\}<\/th>/],
     ['pages/companies/index.vue', /<th class="px-3 py-2 text-left">obs<\/th>/],
     ['pages/redes-sociais.vue', /v-for="col in MARCA_TEXT_COLS"\s+:key="col\.key"\s+class="px-2 py-2 text-left"/],
     ['pages/sincronizacoes.vue', /<th class="px-3 py-2\.5 text-left">Erro<\/th>/],

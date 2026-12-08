@@ -103,7 +103,7 @@ const NOMES = [
   'textoInformativo', 'escolherInformativo', 'informativoMarcado', 'linhasObservacao', 'tituloObservacao', 'usuariosAZ',
   'NOTA_OBSERVACAO', 'informativoUsuarioDa',
   // M-478
-  'COLUNAS', 'colunasNaTela', 'ordemOriginal', 'pegarColuna', 'classeDaColuna', 'estiloDaColuna', 'dicaDaAlca',
+  'COLUNAS', 'colunasNaTela', 'ordemOriginal', 'pegarColuna', 'classeDaColuna', 'estiloDaColuna', 'dicaDaAlca', 'cabecalhoDaColuna',
   // M-573: a peça de seleção (a lixeira da barra)
   'selecao', 'AVISO_THREEMA', 'tarefaPorId', 'nomeNaJanela', 'nomeCurtoDaTarefa', 'fraseExcluir',
 ]
@@ -427,7 +427,7 @@ async function run() {
     // Cabeçalho: visual da sub-aba Tabela de Preços (branco, 24px, 11px/600), larguras da M-219.
     const thead = html.slice(html.indexOf('<thead'), html.indexOf('</thead>'))
     assert.match(thead, /<thead class="sticky top-0 bg-background z-10">/)
-    const ths = [...thead.matchAll(/<th class="([^"]*)" data-coluna="(\w+)">([^<]*)<\/th>/g)].map((m) => [m[2], m[3], m[1]])
+    const ths = [...thead.matchAll(/<th class="([^"]*)" data-coluna="(\w+)"[^>]*>([^<]*)<\/th>/g)].map((m) => [m[2], m[3], m[1]])
     assert.deepEqual(ths.map(([c, t]) => [c, t]), [
       ['plataforma', 'Plataforma'], ['conta', 'Conta'], ['tarefa', 'Tarefa'], ['frequencia', 'Frequência'],
       ['cobranca', 'Observação'],
@@ -1639,7 +1639,7 @@ async function run() {
     assert.equal(s.rotuloFiltroDeptos.value, 'Centro de custo')
     // Colunas: Centro de custo (M-500; antes "Departamento") na frente; "Observação" (M-505) no lugar de "Cobrança".
     const thead = html.slice(html.indexOf('<thead'), html.indexOf('</thead>'))
-    assert.deepEqual([...thead.matchAll(/<th class="[^"]*" data-coluna="(\w+)">([^<]*)<\/th>/g)].map((m) => [m[1], m[2]]), [
+    assert.deepEqual([...thead.matchAll(/<th class="[^"]*" data-coluna="(\w+)"[^>]*>([^<]*)<\/th>/g)].map((m) => [m[1], m[2]]), [
       ['departamento', 'Centro de custo'], ['plataforma', 'Plataforma'], ['conta', 'Conta'], ['tarefa', 'Tarefa'],
       ['frequencia', 'Frequência'], ['cobranca', 'Observação'],
     ])
@@ -2294,7 +2294,7 @@ async function run() {
       // Marcar de volta: Observação aparece onde estava (logo depois da Plataforma).
       s.colunasOcultas.value = s.alternarNaLista(s.colunasOcultas.value, 'cobranca')
       html = await render(s)
-      const ths = [...html.slice(html.indexOf('<thead'), html.indexOf('</thead>')).matchAll(/<th class="([^"]*)" data-coluna="(\w+)">([^<]*)<\/th>/g)]
+      const ths = [...html.slice(html.indexOf('<thead'), html.indexOf('</thead>')).matchAll(/<th class="([^"]*)" data-coluna="(\w+)"[^>]*>([^<]*)<\/th>/g)]
       // M-573: sem a lixeira no fim (a caixinha, na frente, tem aria-label e fica fora desta lista).
       assert.deepEqual(ths.map((m) => m[3]), ['Plataforma', 'Observação', 'Conta', 'Tarefa', 'Frequência'])
       // 190px, à esquerda (como a célula).

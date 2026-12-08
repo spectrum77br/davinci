@@ -106,7 +106,7 @@ const exportsForTest = `return {
   isMissingSource, officialAlerts, fieldSourceTitle, openDetails, formatTimestamp, formatDate, formatCnpj,
   COLUNAS_LAYOUT, CHAVE_COLUNAS_OCULTAS, colunasOcultas, mostraColuna, alternarColuna, lerColunasOcultas,
   totalColunas, linhasExcel, linhaOcupada,
-  itensLayout, colunasVisiveis, ordemOriginal, pegarColuna, classeDaColuna, estiloDaColuna, dicaDaAlca,
+  itensLayout, colunasVisiveis, ordemOriginal, pegarColuna, classeDaColuna, estiloDaColuna, dicaDaAlca, cabecalhoDaColuna,
   editando, valorEditado, estaEditando, podeEditarLinha, classeCelula, abrirEdicao, guardarCampo,
   cancelarEdicao, gravarEdicao, vazio, textoCelula, formatValor, formatValidade,
   COLUNA_FIXA, ehMovel, marcarColunasLayout, CHAVE_FILTROS, COMPARACOES, filtrosCaixas, filtroValor, filtrosAbertos,

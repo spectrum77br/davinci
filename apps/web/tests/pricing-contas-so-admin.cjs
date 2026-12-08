@@ -138,7 +138,7 @@ assert.equal((contas.match(/:colspan="colunasContas"/g) || []).length, 2)
 const cab = contas.slice(0, contas.indexOf('</thead>'))
 // M-477: cada uma só na sua chave, dentro do laço de colunasContasNaTela (que as tira de quem não é ADM).
 assert.equal((contas.match(/<template v-for="col in colunasContasNaTela" :key="col\.chave">/g) || []).length, 3)
-assert.match(cab, /<th v-else-if="col\.chave === 'kit'"[^>]*data-coluna-so-admin="kit">Kit<\/th>\s*<th v-else-if="col\.chave === 'comissao'"[^>]*data-coluna-so-admin="comissao">Comissão<\/th>\s*<!--[^>]*-->\s*<template v-else-if="col\.chave === 'margem-frete'">\s*<th\s+v-for="\(label, i\) in tiposAba"[\s\S]*?<\/th>\s*<\/template>/)
+assert.match(cab, /<th v-else-if="col\.chave === 'kit'"[^>]*data-coluna-so-admin="kit"[^>]*>Kit<\/th>\s*<th v-else-if="col\.chave === 'comissao'"[^>]*data-coluna-so-admin="comissao"[^>]*>Comissão<\/th>\s*<!--[^>]*-->\s*<template v-else-if="col\.chave === 'margem-frete'">\s*<th\s+v-for="\(label, i\) in tiposAba"[\s\S]*?<\/th>\s*<\/template>/)
 // Linha de adicionar conta: kit, comissão e os "—" dos pares, só ADM.
 assert.match(contas, /<template v-for="col in colunasContasNaTela" :key="col\.chave">\s*<td v-if="col\.chave === 'kit'"[^>]*>\s*<input\s+v-model\.number="newAcc\.kit_number"[\s\S]*?<template v-else-if="col\.chave === 'comissao'">[\s\S]*?v-model="newAcc\.commission"[\s\S]*?<template v-else-if="col\.chave === 'margem-frete'">\s*<td v-for="i in nTiposAba \* 2"[^>]*>—<\/td>\s*<\/template>/)
 // Linha da conta: kit, comissão e pares, cada um só na sua chave.

@@ -638,6 +638,7 @@ const {
   classe: classeDaColuna,
   estilo: estiloDaColuna,
   dica: dicaDaAlca,
+  cabecalho: cabecalhoDaColuna,
 } = useOrdemColunas(COLUNAS_MOVEIS, { chave: 'importacao.colunasOrdem' })
 // O menu: as 8 na ordem da tabela e, no fim, Lote e Lotes fechados (não são coluna: paradas).
 const itensLayout = computed(() => [...colunasOrdenadas.value, ...COLUNAS_LAYOUT.filter((c) => !ehMovel(c.chave))])
@@ -2571,6 +2572,7 @@ watch(tab, () => fecharPainelLote())
                 :class="col.chave === 'descricao' ? 'col-descricao sticky left-0 z-30' : ''"
                 :style="larguraColuna(col.largura)"
                 :title="tituloCabecalho(col.chave)"
+                v-bind="cabecalhoDaColuna(col.chave)"
               >{{ col.rotulo }}</th>
               <!-- M-520 (06/12/2026): DUIMP e NCM (digitadas por produto) saíram; o
                    1º lote vem logo depois da Reposição (ou da última coluna à vista). -->

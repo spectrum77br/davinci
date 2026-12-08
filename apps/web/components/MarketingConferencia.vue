@@ -340,6 +340,7 @@ const {
   classe: classeDaColuna,
   estilo: estiloDaColuna,
   dica: dicaDaAlca,
+  cabecalho: cabecalhoDaColuna,
 } = useOrdemColunas(COLUNAS, { chave: null, chaveDe: (c) => c })
 const colunas = ref([...COLUNAS])
 // O cabeçalho e as linhas andam por esta lista.
@@ -670,7 +671,7 @@ function salvarNome(c: ContaConferencia) {
         <thead class="sticky top-0 z-10">
           <tr>
             <!-- a 1ª coluna à vista (aqui e nas linhas) fica parada ao rolar para o lado -->
-            <th v-for="(col, i) in colunasNaTela" :key="col" class="px-2 py-2" :class="[CLASSE_COLUNA[col], i === 0 && 'sticky left-0']">{{ col }}</th>
+            <th v-for="(col, i) in colunasNaTela" :key="col" class="px-2 py-2" :class="[CLASSE_COLUNA[col], i === 0 && 'sticky left-0']" v-bind="cabecalhoDaColuna(col)">{{ col }}</th>
           </tr>
         </thead>
         <tbody>

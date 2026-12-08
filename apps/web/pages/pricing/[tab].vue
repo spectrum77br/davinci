@@ -695,6 +695,7 @@ const {
   classe: classeDaColuna,
   estilo: estiloDaColuna,
   dica: dicaDaAlca,
+  cabecalho: cabecalhoDaColuna,
 } = useOrdemColunas(COLUNAS_LAYOUT, { chave: CHAVE_COLUNAS_ORDEM })
 // As colunas que a pessoa tem: a Condição de venda (coluna, caixinha, "Filtrar" e Excel) só existe
 // para o administrador — a mesma checagem do "Reposição [N] dias" e da "Margem" da barra (isAdmin);
@@ -1724,6 +1725,7 @@ const {
   pegar: pegarColunaConta,
   classe: classeDaColunaConta,
   estilo: estiloDaColunaConta,
+  cabecalho: cabecalhoDaColunaConta,
 } = useOrdemColunas(COLUNAS_CONTAS, { chave: CHAVE_COLUNAS_ORDEM_CONTAS })
 // As que a pessoa vê: o cabeçalho, a linha de adicionar e as das contas andam por esta lista.
 const colunasContasNaTela = computed(() => colunasContasOrdenadas.value.filter((c) =>
@@ -5168,6 +5170,7 @@ const {
   pegar: pegarGrupo,
   classe: classeDoGrupo,
   estilo: estiloDoGrupo,
+  cabecalho: cabecalhoDoGrupo,
 } = useOrdemColunas(GRUPOS_FABRICA, { chave: CHAVE_GRUPOS_ORDEM })
 const posicaoDoGrupo = computed(() => new Map(gruposOrdenados.value.map((g, i) => [g.chave, i])))
 const POSICAO_FORA = 1e9
@@ -6880,6 +6883,7 @@ watch(department, async () => {
                 v-if="col.chave === 'catalogo'"
                 class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-24"
                 title="Catálogo ML da conta (Clássico e Premium juntos). Marcada = colunas próprias no grupo ML Catálogo da tela Vendas. Desmarcar pede confirmação, porque apaga os preços fixados à mão e as margens próprias do catálogo. Só existe em conta do ML."
+                v-bind="cabecalhoDaColunaConta(col.chave)"
               >Catálogo ML</th>
               <!-- M-586 (07/12/2026): Salvado, logo depois do Catálogo ML, do mesmo tamanho. -->
               <th
@@ -6887,15 +6891,17 @@ watch(department, async () => {
                 class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-24"
                 title="Condição Salvado: marcada = os produtos de Condição Salvado precisam ter anúncio nesta conta; sem anúncio, viram pendência (cartão vermelho), mesmo sem preço. Desmarcada = produto Salvado não precisa de anúncio aqui: não acende &quot;sem anúncio&quot; nem &quot;sem integração&quot;; se tiver anúncio, os outros avisos continuam. Produto Novo continua como hoje. Não mexe na margem salvado."
                 data-coluna="salvado"
+                v-bind="cabecalhoDaColunaConta(col.chave)"
               >Salvado</th>
               <th
                 v-else-if="col.chave === 'equipe'"
                 class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] min-w-[70px]"
                 title="Número da equipe que vê esta conta (1, 2 ou 3, a mesma de Cadastros › Contas), pela conta de Cadastros ligada a ela — a que separa o que cada vendedor enxerga."
+                v-bind="cabecalhoDaColunaConta(col.chave)"
               >Equipe</th>
               <!-- Kit, Comissão e os pares marg/frete: só ADM (M-10, 18/11/2026). -->
-              <th v-else-if="col.chave === 'kit'" class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-12" data-coluna-so-admin="kit">Kit</th>
-              <th v-else-if="col.chave === 'comissao'" class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-20" title="Comissão da conta. No ML: Clássico · Premium — clique para mudar." data-coluna-so-admin="comissao">Comissão</th>
+              <th v-else-if="col.chave === 'kit'" class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-12" data-coluna-so-admin="kit" v-bind="cabecalhoDaColunaConta(col.chave)">Kit</th>
+              <th v-else-if="col.chave === 'comissao'" class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-20" title="Comissão da conta. No ML: Clássico · Premium — clique para mudar." data-coluna-so-admin="comissao" v-bind="cabecalhoDaColunaConta(col.chave)">Comissão</th>
               <!-- Uma dupla marg | frete por categoria ATIVA, na ordem (até 10, M-93). -->
               <template v-else-if="col.chave === 'margem-frete'">
               <th
@@ -6904,6 +6910,7 @@ watch(department, async () => {
                 colSpan="2"
                 class="text-center px-1 py-2 text-[11px] font-semibold leading-[14px]"
                 data-coluna-so-admin="margem-frete"
+                v-bind="cabecalhoDaColunaConta(col.chave)"
               >
                 <div>{{ label }}</div>
                 <div class="flex justify-center gap-3">
@@ -6923,6 +6930,7 @@ watch(department, async () => {
                 :class="f.key === 'observation' ? 'text-left min-w-[120px]' : 'text-center w-[62px] min-w-[62px]'"
                 :title="f.titulo"
                 :data-coluna-anotacao="f.key"
+                v-bind="cabecalhoDaColunaConta(col.chave)"
               ><template v-if="f.cabecalho"><span v-for="parte in f.cabecalho" :key="parte" class="block">{{ parte }}</span></template><template v-else>{{ f.label }}</template></th>
               </template>
               </template>
@@ -8663,6 +8671,7 @@ watch(department, async () => {
                 v-for="group in gruposNaTela"
                 :key="`g-${group.chave}-${group.accounts[0]?.id}`"
                 :colspan="group.accounts.length"
+                v-bind="cabecalhoDoGrupo(group.chave)"
                 class="h-6 px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px]"
                 :title="group.catalogo ? `${group.label}: preço = coluna Catálogo do produto + frete e comissão da conta de kit; margem da conta de kit, ou a própria do catálogo quando preenchida (aba Contas, botão “% margens” do Catálogo ML). Envia só para o anúncio de catálogo; célula bloqueada não envia (o número não fica clicável; o motivo está no balão da célula).` : group.label"
                 data-cab-grupo
@@ -8722,6 +8731,7 @@ watch(department, async () => {
                   :style="estiloFixa('condicao')"
                   title="Condição do produto, a mesma da tela Estoque. Linha com mais de um código mostra todas; passe o mouse na célula para ver a de cada código."
                   data-coluna="condicao"
+                  v-bind="cabecalhoDaColuna(col.chave)"
                 >Condição</th>
                 <!-- M-547 (06/12/2026): Cor, logo depois da Condição, 240px fixos, com as classes
                      dela. -->
@@ -8731,6 +8741,7 @@ watch(department, async () => {
                   :style="estiloFixa('cor')"
                   title="Cor do produto, a mesma do Produtos 2. Linha com mais de um código mostra todas, em ordem alfabética; passe o mouse na célula para ver a de cada código."
                   data-coluna="cor"
+                  v-bind="cabecalhoDaColuna(col.chave)"
                 >Cor</th>
                 <!-- M-289 (02/12/2026): Produto modelo (112px), Categoria de venda
                      (100px) e Condição de venda (88px, só ADM) logo depois da
@@ -8743,18 +8754,21 @@ watch(department, async () => {
                   class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] z-30"
                   :style="estiloFixa('modelo')"
                   data-coluna="modelo"
+                  v-bind="cabecalhoDaColuna(col.chave)"
                 ><div class="line-clamp-2 leading-[12px]">Produto modelo</div></th>
                 <th
                   v-else-if="col.chave === 'categoriaVenda'"
                   class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] z-30"
                   :style="estiloFixa('categoriaVenda')"
                   data-coluna="categoriaVenda"
+                  v-bind="cabecalhoDaColuna(col.chave)"
                 ><div class="line-clamp-2 leading-[12px]">Categoria de venda</div></th>
                 <th
                   v-else-if="col.chave === 'condicaoVenda'"
                   class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] z-30"
                   :style="estiloFixa('condicaoVenda')"
                   data-coluna="condicaoVenda"
+                  v-bind="cabecalhoDaColuna(col.chave)"
                 ><div class="line-clamp-2 leading-[12px]">Condição de venda</div></th>
                 <!-- Estoque, 7d, 30d e Reposição: cada uma some com a sua caixa
                      desmarcada no Layout (M-196; o left das colunas presas vem de
@@ -8764,15 +8778,17 @@ watch(department, async () => {
                   class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-foreground z-30"
                   :style="estiloFixa('estoque')"
                   title="Disponível no Estoque (o mesmo de Estoque › Produtos). Cada código da linha soma ele e as tags dele (.cd, .ci, .pi, .ra, .sa, .sp…); tamanho, voltagem e kit depois do ponto ficam separados. Kit: o Disponível do kit. Passe o mouse no número para ver as parcelas."
+                  v-bind="cabecalhoDaColuna(col.chave)"
                 >Estoque</th>
-                <th v-else-if="col.chave === 'v7'" class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-foreground z-30" :style="estiloFixa('v7')" :title="tituloVendas('ok', 7)">7d</th>
-                <th v-else-if="col.chave === 'v30'" class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-foreground z-30" :style="estiloFixa('v30')" :title="tituloVendas('ok', 30)">30d</th>
+                <th v-else-if="col.chave === 'v7'" class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-foreground z-30" :style="estiloFixa('v7')" :title="tituloVendas('ok', 7)" v-bind="cabecalhoDaColuna(col.chave)">7d</th>
+                <th v-else-if="col.chave === 'v30'" class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-foreground z-30" :style="estiloFixa('v30')" :title="tituloVendas('ok', 30)" v-bind="cabecalhoDaColuna(col.chave)">30d</th>
                 <th
                   v-else-if="col.chave === 'reposicao'"
                   class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-foreground z-30"
                   :style="estiloFixa('reposicao')"
                   :title="`${formulaReposicao}. Negativo = falta: é quanto comprar. Positivo = sobra. Linha com várias cores ou voltagens: conta item a item e soma só as faltas. Linha de conjunto/kit: — (a compra é pelos avulsos). Não desconta o que já está em lote aberto em Compras.`"
                   data-coluna="reposicao"
+                  v-bind="cabecalhoDaColuna(col.chave)"
                 >Reposição</th>
                 <!-- M-528 (06/12/2026): Código e as colunas do cadastro (Dimensões,
                      Certificado, Centro de custo, Categoria), com as classes e a largura
@@ -8783,6 +8799,7 @@ watch(department, async () => {
                   :style="estiloFixa(col.chave)"
                   :title="dicaDoCabecalhoCadastro(col.chave)"
                   :data-coluna="col.chave"
+                  v-bind="cabecalhoDaColuna(col.chave)"
                 ><div class="line-clamp-2 leading-[12px]">{{ col.rotulo }}</div></th>
                 <!-- Celular mostra os 8 kits (pedido do Eduardo 2026-08-24; antes parava no
                      kit 4). M-528: cada kit é uma coluna do Layout (caixa e lugar próprios);
@@ -8792,11 +8809,12 @@ watch(department, async () => {
                   class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] z-30"
                   :style="estiloFixa(col.chave)"
                   :title="kitTitulo(numeroDaColunaKit(col.chave))"
+                  v-bind="cabecalhoDaColuna(col.chave)"
                 >
                   kit {{ numeroDaColunaKit(col.chave) }}
                 </th>
                 <!-- Mala e Eletro: o custo (M-528: uma coluna do Layout, no fim das fixas por padrão). -->
-                <th v-else-if="col.chave === 'custo'" class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] z-30" :style="estiloFixa('custo')">custo</th>
+                <th v-else-if="col.chave === 'custo'" class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] z-30" :style="estiloFixa('custo')" v-bind="cabecalhoDaColuna(col.chave)">custo</th>
                 <!-- M-529 (06/12/2026): Catálogo (o preço base do anúncio de catálogo do ML, um por linha),
                      digitado aqui desde que a sub-aba Produtos saiu; logo depois do kit 8 (Celular) ou do
                      custo (Mala e Eletro). -->
@@ -8806,6 +8824,7 @@ watch(department, async () => {
                   :style="estiloFixa('catalogo')"
                   :title="TITULO_CATALOGO"
                   data-coluna="catalogo"
+                  v-bind="cabecalhoDaColuna(col.chave)"
                 >Catálogo</th>
               </template>
               <th

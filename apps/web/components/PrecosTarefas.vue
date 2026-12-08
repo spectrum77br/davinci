@@ -520,6 +520,7 @@ const {
   classe: classeDaColuna,
   estilo: estiloDaColuna,
   dica: dicaDaAlca,
+  cabecalho: cabecalhoDaColuna,
 } = useOrdemColunas(COLUNAS, { chave: CHAVE_COLUNAS_ORDEM })
 // As linhas do menu, marcadas ou não.
 const COLUNAS_LAYOUT = computed(() => colunasOrdenadas.value.filter((c) =>
@@ -1683,12 +1684,12 @@ onMounted(() => {
             <th class="h-6 px-2 py-0 align-middle w-8 min-w-[32px] max-w-[32px]" aria-label="Seleção" data-coluna="selecao"></th>
             <!-- M-478: as colunas na ordem da pessoa (colunasNaTela), aqui e nas linhas. -->
             <template v-for="col in colunasNaTela" :key="col.chave">
-            <th v-if="col.chave === 'departamento'" class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px] w-[110px] min-w-[110px] max-w-[110px]" data-coluna="departamento">Centro de custo</th>
-            <th v-else-if="col.chave === 'plataforma'" class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px] w-[150px] min-w-[150px] max-w-[150px]" data-coluna="plataforma">Plataforma</th>
-            <th v-else-if="col.chave === 'conta'" class="h-6 px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] w-[130px] min-w-[130px] max-w-[130px]" data-coluna="conta">Conta</th>
-            <th v-else-if="col.chave === 'tarefa'" class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px] min-w-[240px]" data-coluna="tarefa">Tarefa</th>
-            <th v-else-if="col.chave === 'frequencia'" class="h-6 px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] w-[215px] min-w-[215px] max-w-[215px]" data-coluna="frequencia">Frequência</th>
-            <th v-else-if="col.chave === 'cobranca'" class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px] w-[190px] min-w-[190px] max-w-[190px]" data-coluna="cobranca">Observação</th>
+            <th v-if="col.chave === 'departamento'" class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px] w-[110px] min-w-[110px] max-w-[110px]" data-coluna="departamento" v-bind="cabecalhoDaColuna('departamento')">Centro de custo</th>
+            <th v-else-if="col.chave === 'plataforma'" class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px] w-[150px] min-w-[150px] max-w-[150px]" data-coluna="plataforma" v-bind="cabecalhoDaColuna('plataforma')">Plataforma</th>
+            <th v-else-if="col.chave === 'conta'" class="h-6 px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] w-[130px] min-w-[130px] max-w-[130px]" data-coluna="conta" v-bind="cabecalhoDaColuna('conta')">Conta</th>
+            <th v-else-if="col.chave === 'tarefa'" class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px] min-w-[240px]" data-coluna="tarefa" v-bind="cabecalhoDaColuna('tarefa')">Tarefa</th>
+            <th v-else-if="col.chave === 'frequencia'" class="h-6 px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] w-[215px] min-w-[215px] max-w-[215px]" data-coluna="frequencia" v-bind="cabecalhoDaColuna('frequencia')">Frequência</th>
+            <th v-else-if="col.chave === 'cobranca'" class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px] w-[190px] min-w-[190px] max-w-[190px]" data-coluna="cobranca" v-bind="cabecalhoDaColuna('cobranca')">Observação</th>
             </template>
           </tr>
         </thead>

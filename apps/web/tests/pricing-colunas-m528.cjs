@@ -512,7 +512,7 @@ function excel({ ordem = null, ocultas = [], ocultasGrupos = [], dept = 'celular
 {
   // Descrição à esquerda; as colunas novas centralizadas, 11px negrito, até 2 linhas.
   assert.match(cab, /<th class="sticky left-0 bg-background h-6 px-2 py-0 align-middle text-left text-\[11px\] font-semibold leading-\[14px\] z-30" :style="estiloFixa\('produto'\)">Descrição<\/th>/)
-  assert.match(cab, /v-else-if="col\.chave === 'codigo' \|\| ehColunaCadastro\(col\.chave\)"\s*class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-\[11px\] font-semibold leading-\[14px\] z-30"\s*:style="estiloFixa\(col\.chave\)"\s*:title="dicaDoCabecalhoCadastro\(col\.chave\)"\s*:data-coluna="col\.chave"\s*><div class="line-clamp-2 leading-\[12px\]">\{\{ col\.rotulo \}\}<\/div><\/th>/)
+  assert.match(cab, /v-else-if="col\.chave === 'codigo' \|\| ehColunaCadastro\(col\.chave\)"\s*class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-\[11px\] font-semibold leading-\[14px\] z-30"\s*:style="estiloFixa\(col\.chave\)"\s*:title="dicaDoCabecalhoCadastro\(col\.chave\)"\s*:data-coluna="col\.chave"\s*v-bind="cabecalhoDaColuna\(col\.chave\)"\s*><div class="line-clamp-2 leading-\[12px\]">\{\{ col\.rotulo \}\}<\/div><\/th>/)
   // A 2ª linha: o nome do grupo por cima das colunas dele.
   assert.match(cab, /v-for="seg in segmentosCabecalho"[\s\S]*?class="bg-background h-6 px-1 py-0 align-middle text-center text-\[11px\] font-semibold leading-\[14px\]"/)
   assert.match(cab, /<div v-if="seg\.rotulo" class="w-0 min-w-full overflow-hidden text-ellipsis">\{\{ seg\.rotulo \}\}<\/div>/)

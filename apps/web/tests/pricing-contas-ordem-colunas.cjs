@@ -136,7 +136,7 @@ async function montar({ dept = 'celular', admin = true, guardado = {} } = {}) {
     setup() {
       const de = { ...Vue, useOrdemColunas, localStorage, ...ctx }
       const expor = ['opcoesLayoutContas', 'mostraColunaConta', 'colunasOcultasContas', 'alternarNaLista', 'colunasContasNaTela', 'colunasContas',
-        'tiposAba', 'nTiposAba', 'ordemOriginalContas', 'pegarColunaConta', 'classeDaColunaConta', 'estiloDaColunaConta', 'colunasContasOrdenadas',
+        'tiposAba', 'nTiposAba', 'ordemOriginalContas', 'pegarColunaConta', 'classeDaColunaConta', 'estiloDaColunaConta', 'cabecalhoDaColunaConta', 'colunasContasOrdenadas',
         'linhasExcelContas']
       const nomes = Object.keys(de).filter((n) => /^[A-Za-z_]\w*$/.test(n))
       pg = new Function(...nomes, `${codigo}\nreturn { ${expor.join(', ')} }`)(...nomes.map((n) => de[n]))
@@ -227,7 +227,7 @@ const sem = (lista, ...fora) => lista.filter((c) => !fora.includes(c))
       const alca = linha.querySelector('.ordem-alca')
       assert.deepEqual([alca.title, alca.closest('label')], ['Arraste para mudar a ordem', null])
     }
-    assert.match(setup, /dica: dicaDaAlca,\n\} = useOrdemColunas\(/)
+    assert.match(setup, /dica: dicaDaAlca,\n  cabecalho: cabecalhoDaColuna,\n\} = useOrdemColunas\(/)
     t.fechar()
   }
 

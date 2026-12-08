@@ -239,6 +239,7 @@ const {
   classe: classeDaColuna,
   estilo: estiloDaColuna,
   dica: dicaDaAlca,
+  cabecalho: cabecalhoDaColuna,
 } = useOrdemColunas(ITENS_LAYOUT, { chave: CHAVE_COLUNAS_ORDEM })
 const CHAVE_COLUNAS_OCULTAS = 'precos.resumo.colunasOcultas'
 // Guarda as DESMARCADAS: vazio = tudo à mostra.
@@ -1113,9 +1114,9 @@ onMounted(() => {
             <th class="h-6 w-[130px] px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px]" data-coluna="data">Data e hora</th>
             <!-- M-479: estas três na ordem da pessoa (colunasNaTela), aqui e nas linhas. -->
             <template v-for="col in colunasNaTela" :key="col.chave">
-            <th v-if="col.chave === 'resumo'" class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px]" data-coluna="resumo">Resumo</th>
-            <th v-else-if="col.chave === 'erro'" class="h-6 w-[60px] px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px]" data-coluna="erro">Erro</th>
-            <th v-else-if="col.chave === 'melhoria'" class="h-6 w-[230px] px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px]" data-coluna="melhoria">Melhoria</th>
+            <th v-if="col.chave === 'resumo'" class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px]" data-coluna="resumo" v-bind="cabecalhoDaColuna('resumo')">Resumo</th>
+            <th v-else-if="col.chave === 'erro'" class="h-6 w-[60px] px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px]" data-coluna="erro" v-bind="cabecalhoDaColuna('erro')">Erro</th>
+            <th v-else-if="col.chave === 'melhoria'" class="h-6 w-[230px] px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px]" data-coluna="melhoria" v-bind="cabecalhoDaColuna('melhoria')">Melhoria</th>
             </template>
           </tr>
         </thead>

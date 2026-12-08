@@ -517,6 +517,7 @@ const {
   classe: classeDaColuna,
   estilo: estiloDaColuna,
   dica: dicaDaAlca,
+  cabecalho: cabecalhoDaColuna,
 } = useOrdemColunas(COLUNAS, { chave: 'storeInfo.colunasOrdem' })
 const colunasVisiveis = computed(() => colunasOrdenadas.value.filter((c) => vis(c.chave)))
 // + 1: a coluna da caixinha de seleção (a 1ª, sem título; M-568 — antes era a dos botões, a
@@ -1564,7 +1565,7 @@ await load()
                  M-568: a 1ª é a da caixinha de seleção (sem título, sempre à vista); saiu a última,
                  a dos botões. -->
             <th class="px-2 py-2 w-8" aria-label="Seleção" data-coluna="selecao"></th>
-            <th v-for="c in colunasVisiveis" :key="c.chave" class="px-2 py-2" :class="c.th" :title="c.dica">{{ c.rotulo }}</th>
+            <th v-for="c in colunasVisiveis" :key="c.chave" class="px-2 py-2" :class="c.th" :title="c.dica" v-bind="cabecalhoDaColuna(c.chave)">{{ c.rotulo }}</th>
           </tr>
         </thead>
         <tbody>

@@ -153,7 +153,7 @@ async function montar({ dept = 'celular', admin = true, guardado = {} } = {}) {
     colunasOcultasContas: ref([]), lerColunasOcultasContas: () => [], talvezCarregarMegaStatus: () => {},
     estoqueEstado: ref('ok'), vendas7Estado: ref('ok'), vendasEstado: ref('ok'),
     // M-528: os grupos de contas do Layout (nenhum aqui: o teste deles é o pricing-colunas-m528.cjs) e o /grid.
-    gruposDoLayout: ref([]), pegarGrupo: () => {}, classeDoGrupo: () => undefined, estiloDoGrupo: () => undefined,
+    gruposDoLayout: ref([]), pegarGrupo: () => {}, classeDoGrupo: () => undefined, estiloDoGrupo: () => undefined, cabecalhoDoGrupo: () => ({}),
     ordemOriginalGrupos: () => {}, larguraDoTexto: (texto) => texto.length * 7, grid: ref({ cadastro_erp_lido: true }),
     buscaFiltroValor: ref(''),
   }
@@ -183,7 +183,7 @@ async function montar({ dept = 'celular', admin = true, guardado = {} } = {}) {
     setup() {
       const de = { ...Vue, useOrdemColunas, localStorage, ...ctx }
       // `expor`: tudo o que o menu e a grade usam do trecho da página.
-      const expor = ['colunasOrdenadas', 'ordemOriginal', 'pegarColuna', 'classeDaColuna', 'estiloDaColuna', 'dicaDaAlca', 'itensLayout',
+      const expor = ['colunasOrdenadas', 'ordemOriginal', 'pegarColuna', 'classeDaColuna', 'estiloDaColuna', 'dicaDaAlca', 'cabecalhoDaColuna', 'itensLayout',
         'colunaLayoutVisivel', 'mostrarColunaLayout', 'marcarColunasLayout', 'kitsNaGrade', 'colunasNaGrade', 'colunasFixas', 'larguraGrade',
         'fixasSoltas', 'restoFixasSoltas', 'estiloFixa', 'textoCondicao', 'tituloCondicao', 'textoModelo', 'tituloModelo',
         'textoCategoriaVenda', 'textoCondicaoVenda', 'tituloCondicaoVenda', 'textoVendas', 'tituloVendas', 'alternarFiltroLayoutAberto',

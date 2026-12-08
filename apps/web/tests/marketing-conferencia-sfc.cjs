@@ -316,7 +316,7 @@ const RETORNO = `return {
   rodada, andamento, coletas, concluidas, pctConcluidas, prazosTxt, detalheColeta, aberta, atualizadoEm, contasNoHorario,
   temIds, slugsMarcados, centrosMarcados, idsMarcados, filtroLigado, marcarCentros, MODOS, modo, linhaAberta, abrirLinha,
   OPCOES_ATUALIZAR, atualizar, atualizando, cancelar, cancelando, baixarExcel, baixando,
-  COLUNAS, CLASSE_COLUNA, colunas, colunasNaTela, colunasOrdenadas, ordemOriginal, pegarColuna, classeDaColuna, estiloDaColuna, dicaDaAlca,
+  COLUNAS, CLASSE_COLUNA, colunas, colunasNaTela, colunasOrdenadas, ordemOriginal, pegarColuna, classeDaColuna, estiloDaColuna, dicaDaAlca, cabecalhoDaColuna,
   contas, contasVisiveis, contador, contasErro, carregarContas, chaveConta,
   editando, nomeNovo, abrirNome, focar, salvarNome, marcar, marcando, versaoContas,
   canEdit, COLETA_TXT, PILL_TOM, ROTULO_GRUPO,

@@ -602,7 +602,7 @@ assert.equal(prodsMala.filter((p) => p.modelo_nomes.length).length, 32)
       `data-coluna="${chave}"`]) assert.ok(th.includes(c), `th ${chave}: ${c}`)
     assert.doesNotMatch(th, /title=|border-l|whitespace-nowrap|truncate/, `th ${chave}: sem dica, sem linha vertical, quebra entre palavras`)
     // Até 2 linhas de 12px: o line-height no div de dentro (o 14px da .tabela-padrao vence a classe do th).
-    assert.ok(cab.includes(`data-coluna="${chave}"\n                ><div class="line-clamp-2 leading-[12px]">${rotulo}</div></th>`), `th ${chave}: até 2 linhas`)
+    assert.ok(cab.includes(`data-coluna="${chave}"\n                  v-bind="cabecalhoDaColuna(col.chave)"\n                ><div class="line-clamp-2 leading-[12px]">${rotulo}</div></th>`), `th ${chave}: até 2 linhas`)
     const iTd = corpo.indexOf(valor)
     const td = corpo.slice(corpo.lastIndexOf('<td', iTd), iTd)
     for (const c of [vif, 'class="sticky bg-background px-1 py-1 text-center text-xs text-foreground z-10"', `estiloFixa('${chave}')`, dica,
