@@ -42,6 +42,9 @@ READ_POSTS = (
     "/api/erp-local/bling-ocorrencias",
     # Produtos 2 › Excel (M-487): the Descrição curta of the rows, only read.
     "/api/erp-local/products/descricoes-curtas",
+    # 07/12/2026 (M-624): o que a exclusão de produtos recusaria (estoque e lote aberto da
+    # Compras), só lido; o product.delete passa no modo consulta (PRODUCT_COMMANDS), ela também.
+    "/api/erp-local/produtos/recusas",
 )
 READ_PREFIXES = ("/api/erp-local/store-sales/papers/",)
 # The only changes accepted while Bling owns the base, by exact path (M-45 and M-47, asked by the

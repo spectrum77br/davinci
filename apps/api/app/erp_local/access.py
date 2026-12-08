@@ -107,6 +107,9 @@ ROUTE_AREAS = {
     "/api/erp-local/store-sales": "expedicao",
     "/api/erp-local/products/list": "cadastros",
     "/api/erp-local/products/descricoes-curtas": "cadastros",
+    # 07/12/2026 (M-624): as recusas da exclusão (só lê), com a permissão do product.delete: a área
+    # Cadastros e, como não está em FOLLOW_POSTS, nunca para quem só acompanha.
+    "/api/erp-local/produtos/recusas": "cadastros",
     "/api/erp-local/anuncios": "cadastros",
     "/api/erp-local/store-objects": "expedicao",
     "/api/erp-local/bling-objects": "expedicao",

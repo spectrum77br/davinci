@@ -46,6 +46,9 @@ FOLLOW = {
     "bling_coverage": ("mirror", None),
     # The hourly shadow of the compatible API: the same reads asked of Bling and of the ERP.
     "compat_shadow": ("mirror", None),
+    # 07/12/2026 (M-624): os lotes abertos da Compras que o robô da base real lê (lotes_abertos),
+    # com a hora da leitura: sem eles em dia, o product.delete da cópia recusaria tudo.
+    "compras_lotes_abertos": ("mirror", None),
 }
 # The reception state shown on the screen; who owns the store stays "own" here.
 ACCOUNT_STATE = (

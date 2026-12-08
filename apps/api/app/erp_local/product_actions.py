@@ -389,6 +389,13 @@ def _remove(erp, db, key, p, *, restore):
     if set(p) != {"items"}:
         raise ERPError("product_batch", "Selecione os produtos.")
     selected = _selected(erp, db, p["items"])
+    if not restore:
+        # 07/12/2026 (M-624): produto com quantidade em lote aberto da Compras não é excluído, e
+        # sem a cópia dos lotes em dia nada é (lotes_abertos, a mesma função da rota de recusas).
+        # Antes de gravar qualquer coisa: tudo ou nada.
+        from app.erp_local import lotes_abertos
+
+        lotes_abertos.recusar_exclusao(db, [sku for sku, _ in selected])
     for sku, version in selected:
         current = product_details.details(db, sku)
         _check_version(current, version)

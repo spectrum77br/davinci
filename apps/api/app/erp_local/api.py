@@ -806,6 +806,17 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
         with erp.connection() as db:
             return short_descriptions(db, body)
 
+    @app.post("/api/erp-local/produtos/recusas")
+    def product_refusals(body: dict | None = Body(None)):
+        """07/12/2026 (M-624): {skus} → {recusas: [{sku, nome, motivo}]}: os códigos (com a tag)
+        que a exclusão recusaria, por estoque ou por quantidade em lote aberto da Compras, com a
+        mesma função do product.delete (lotes_abertos.recusas). Só lê (consulta.READ_POSTS), com a
+        permissão de excluir produto (Cadastros, access.ROUTE_AREAS; quem só acompanha, não).
+        Código fora do cadastro não dá erro. Sem a cópia dos lotes em dia: o aviso, para tudo."""
+        from app.erp_local import lotes_abertos
+
+        return lotes_abertos.rota(erp, body)
+
     @app.get("/api/erp-local/products/{sku}/tax/history")
     def product_tax_history(sku: str):
         from app.erp_local.product_tax import history

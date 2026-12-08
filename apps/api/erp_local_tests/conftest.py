@@ -17,6 +17,16 @@ def no_network(monkeypatch):
     monkeypatch.setattr(socket, "create_connection", blocked)
 
 
+@pytest.fixture(autouse=True)
+def lotes_da_compras_em_dia(monkeypatch):
+    """07/12/2026 (M-624): o product.delete confere a cópia dos lotes abertos da Compras que o
+    robô grava (lotes_abertos.copia); sem ela, recusa tudo. Aqui nenhum robô lê o DaVinci: a cópia
+    vale como lida agora, sem lote nenhum. As regras da M-624: tests/test_lotes_abertos_m624.py."""
+    from app.erp_local import lotes_abertos
+
+    monkeypatch.setattr(lotes_abertos, "copia", lambda db, agora=None: {})
+
+
 @pytest.fixture
 def erp(tmp_path):
     local = LocalERP(tmp_path / "test.sqlite3")

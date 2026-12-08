@@ -234,6 +234,11 @@ def _csv_do_erp_de_verdade(tmp_path: Path) -> str:
 
     app = create_app(tmp_path / "erp_m488.sqlite3")
     erp = app.state.erp
+    # 07/12/2026 (M-624): o product.delete confere os lotes abertos da Compras que o robô lê;
+    # aqui, a leitura de agora, sem lote nenhum.
+    from app.erp_local import lotes_abertos
+
+    lotes_abertos.guardar(erp, [])
     linhas = [linha.split(";") for linha in CSV_ERP.lstrip("\ufeff").splitlines()[1:]]
     # Os simples primeiro; o kit depois das peças.
     for sku, nome, tipo, _situacao_erp, _ncm, _cest in sorted(linhas, key=lambda r: r[2] == "kit"):
