@@ -10,6 +10,10 @@ seguem como estão; o Pedidos 2 só LÊ o que eles já guardam, uma vez por pág
              "etiqueta_em"      quando a etiqueta ficou pronta (a coluna "Etiqueta" do Controle
                                 de Estoque: `nf_etiqueta_arquivo.created_at`, só com o arquivo)
              "impressa_em"      a 1ª impressão dela (a coluna "Impressão": `impressa_em`)
+             "nf_caixa"         a impressão leva também a nota que vai DENTRO DA CAIXA (a última
+                                página), como a tela de lá avisa no botão Imprimir
+             "compartilhado"    o pedido sai de mais de um armazém (itens de tags diferentes): a
+                                tela pede a confirmação "estoque compartilhado" antes de imprimir
              "corte"            o "despachar até" da plataforma (o "envio dd/mm hh:mm" embaixo
                                 da Conta: `bling_orders.marketplace_ship_deadline`)
              "corte_agenda"     {"vendido_ate", "envie_ate"} quando o prazo saiu da agenda da
@@ -26,8 +30,14 @@ seguem como estão; o Pedidos 2 só LÊ o que eles já guardam, uma vez por pág
 
 Quem pode: quem vê o Pedidos 2 (`deps.erp.require_erp_pedidos`). SÓ LEITURA, SÓ BANCO: nenhuma
 chamada de fora e nenhuma consulta por pedido (cada tabela é lida uma vez, com os números da
-página). Salvar o vídeo, imprimir a etiqueta e pedir vídeo continuam nas telas de origem. O número
-é o do pedido no sistema (`bling_orders.numero`, só dígitos).
+página). Salvar o vídeo e pedir vídeo continuam nas telas de origem. O número é o do pedido no
+sistema (`bling_orders.numero`, só dígitos).
+
+Imprimir (Marco, 08/12/2026: "tem que permitir eles de imprimirem aqui então, como é lá, porque
+agora aqui que teremos esse controle"): o Pedidos 2 imprime pelas MESMAS rotas do Controle de
+Estoque (`GET /api/estoque/pedidos/{numero}/etiqueta` e `POST /api/estoque/pedidos/etiquetas`): o
+mesmo PDF, o mesmo carimbo da 1ª impressão e a mesma cerca de equipe. Daqui saem só os dois avisos
+que a tela de lá dá antes (`nf_caixa`, `compartilhado`).
 """
 
 from __future__ import annotations
@@ -54,6 +64,7 @@ from app.models import (
 )
 from app.services import ml_agenda_envio
 from app.services.bling_situacoes import SITUACAO_EM_ABERTO, SITUACOES_ENVIADO_ETIQUETA_STR
+from app.services.sku_tags import classify_sku_tag, z_do_centro
 
 router = APIRouter(prefix="/api/pedidos-venda", tags=["pedidos"])
 logger = structlog.get_logger()
@@ -90,6 +101,9 @@ async def _etiquetas(session: AsyncSession, numeros: list[str]) -> dict[str, dic
                 NfEtiquetaArquivo.pedido_bling,
                 NfEtiquetaArquivo.created_at,
                 NfEtiquetaArquivo.impressa_em,
+                (func.coalesce(func.length(NfEtiquetaArquivo.nf_caixa_pdf), 0) > 0).label(
+                    "tem_nf_caixa"
+                ),
             ).where(
                 NfEtiquetaArquivo.pedido_bling.in_(numeros),
                 # A linha só com a nota (arquivo vazio) não é etiqueta: o Controle de Estoque
@@ -99,13 +113,20 @@ async def _etiquetas(session: AsyncSession, numeros: list[str]) -> dict[str, dic
         )
     ).all()
     return {
-        r.pedido_bling: {"etiqueta_em": _iso(r.created_at), "impressa_em": _iso(r.impressa_em)}
+        r.pedido_bling: {
+            "etiqueta_em": _iso(r.created_at),
+            "impressa_em": _iso(r.impressa_em),
+            "nf_caixa": bool(r.tem_nf_caixa),
+        }
         for r in linhas
     }
 
 
-async def _cortes(session: AsyncSession, numeros: list[str]) -> dict[str, dict[str, Any]]:
-    """O prazo de despacho e se o pedido ainda está por sair. O espelho tem uma linha por item."""
+async def _cortes(
+    session: AsyncSession, numeros: list[str]
+) -> tuple[dict[str, dict[str, Any]], set[str]]:
+    """(o prazo de despacho e se o pedido ainda está por sair, os pedidos que saem de mais de um
+    armazém). O espelho tem uma linha por item."""
     linhas = (
         await session.execute(
             select(
@@ -113,18 +134,27 @@ async def _cortes(session: AsyncSession, numeros: list[str]) -> dict[str, dict[s
                 BlingOrder.bling_id,
                 BlingOrder.situacao,
                 BlingOrder.marketplace_ship_deadline,
+                BlingOrder.item_codigo,
             )
             .where(BlingOrder.numero.in_(numeros))
             .order_by(BlingOrder.numero, BlingOrder.item_index)
         )
     ).all()
     por_numero: dict[str, dict[str, Any]] = {}
-    for numero, bling_id, situacao, prazo in linhas:
+    # A mesma conta do Controle de Estoque: itens com tags de armazém diferentes, o pedido inteiro.
+    do_centro = await z_do_centro(session) if linhas else {}
+    tags: dict[str, set[str]] = {}
+    for numero, bling_id, situacao, prazo, sku in linhas:
+        numero = str(numero).strip()
         atual = por_numero.setdefault(
-            str(numero).strip(), {"bling_id": bling_id, "situacao": situacao, "prazo": None}
+            numero, {"bling_id": bling_id, "situacao": situacao, "prazo": None}
         )
         if atual["prazo"] is None and prazo is not None:
             atual["prazo"], atual["bling_id"] = prazo, bling_id or atual["bling_id"]
+        tag = classify_sku_tag(sku, do_centro)
+        if tag:
+            tags.setdefault(numero, set()).add(tag)
+    compartilhados = {n for n, ts in tags.items() if len(ts) >= 2}
     com_prazo = {n: d for n, d in por_numero.items() if d["prazo"] is not None}
     # A dica da agenda é só texto: num SAVEPOINT, e qualquer falha fica sem dica.
     agenda: dict[int, dict[str, str]] = {}
@@ -135,7 +165,7 @@ async def _cortes(session: AsyncSession, numeros: list[str]) -> dict[str, dict[s
             )
     except Exception as e:  # noqa: BLE001
         logger.warning("pedido_expedicao_dica_agenda_falhou", err=type(e).__name__)
-    return {
+    cortes = {
         n: {
             "corte": _iso(d["prazo"]),
             "corte_agenda": agenda.get(int(d["bling_id"])) if d["bling_id"] else None,
@@ -143,6 +173,7 @@ async def _cortes(session: AsyncSession, numeros: list[str]) -> dict[str, dict[s
         }
         for n, d in com_prazo.items()
     }
+    return cortes, compartilhados
 
 
 async def _videos(
@@ -217,7 +248,7 @@ async def expedicao_dos_pedidos(body: ExpedicaoIn, session: Sessao, _user: Quem)
     if not numeros:
         return {"pedidos": {}}
     etiquetas = await _etiquetas(session, numeros)
-    cortes = await _cortes(session, numeros)
+    cortes, compartilhados = await _cortes(session, numeros)
     envio, devolucao = await _videos(session, numeros)
     pedidos: dict[str, dict[str, Any]] = {}
     for numero in numeros:
@@ -226,6 +257,8 @@ async def expedicao_dos_pedidos(body: ExpedicaoIn, session: Sessao, _user: Quem)
         pedidos[numero] = {
             "etiqueta_em": None,
             "impressa_em": None,
+            "nf_caixa": False,
+            "compartilhado": numero in compartilhados,
             "corte": None,
             "corte_agenda": None,
             "a_enviar": False,

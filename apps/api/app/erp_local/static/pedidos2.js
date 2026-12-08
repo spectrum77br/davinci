@@ -13,6 +13,7 @@
 // de SKUs e de números dos filtros e manda ao ERP. Só leitura: nada daqui grava no ERP.
 // 08/12/2026: a hora da etiqueta, a da impressão, o horário de corte da plataforma e os vídeos do pedido vêm
 // do que o Controle de Estoque e a Devolução guardam (POST /api/pedidos-venda/expedicao, uma vez por página).
+// E a etiqueta imprime daqui pelas rotas do Controle de Estoque (a 1ª impressão é carimbada lá, no DaVinci).
 // Pedidos próprios: no modo consulta e dentro do DaVinci a tela é só esta lista (vazia até a troca); no
 // ERP aberto sozinho fora do modo consulta (banco local, homologação) as abas continuam, para os testes
 // da operação própria.
@@ -117,6 +118,14 @@ let pvOff=Object.fromEntries(PV_LAYOUT_CHECKS.map(k=>[k,new Set()]));
 let pvSkuPick={produtos:new Set(),sku:new Set()},pvSkuQuery={produtos:'',sku:''};
 // Os marcados da lista (caixinha): valem entre páginas e filtros; o Excel leva só eles.
 const pvPicks=new Map();
+// O número do pedido no sistema de cada marcado (a impressão das etiquetas é por ele). Fica à parte: o que
+// vai ao Excel (`marcados`) segue só com a conta e o número da venda.
+const pvPickPedido=new Map();
+function pvPick(key,s,on){
+ if(on&&s){pvPicks.set(key,{channel:s.channel,store_id:s.store_id,number:s.number});pvPickPedido.set(key,String(s.bling_number||''));}
+ else{pvPicks.delete(key);pvPickPedido.delete(key);}
+}
+function pvPicksClear(){pvPicks.clear();pvPickPedido.clear();}
 // As opções que existem na lista inteira (a resposta do ERP); ficam até a próxima resposta boa.
 let pvOpcoes={plataformas:[],contas:[],equipes:['1','2','3'],situacoes:[],categorias:[],tags:[]};
 function pvTakeOpcoes(d){
@@ -303,9 +312,9 @@ const pvEnvioDica=e=>e.fonte==='cadastro'?`${e.nome}: pelo cadastro da conta (a 
 // 08/12/2026: o que o Controle de Estoque mostra de cada pedido (a hora em que a etiqueta ficou pronta, a da
 // impressão, o "despachar até" da plataforma e o vídeo da embalagem) e o vídeo da abertura que a Devolução
 // guarda. Uma leitura para os pedidos da página à vista, a cada leitura do state, e só com alguma dessas
-// colunas ligada. Os da leitura anterior ficam na tela até a nova chegar. Só leitura: salvar o vídeo e
-// imprimir pela fila continuam nas telas de origem. Sem a rota (API antiga ou fora do ar), as células
-// ficam em "—" com o motivo na dica, e a Etiqueta segue com a palavra dela.
+// colunas ligada. Os da leitura anterior ficam na tela até a nova chegar. Só leitura: salvar o vídeo
+// continua nas telas de origem. Sem a rota (API antiga ou fora do ar), as células ficam em "—" com o
+// motivo na dica, e a Etiqueta segue com a palavra dela.
 const PV_EXP_COLUNAS=['etiqueta','impressao','corte','video_envio','video_devolucao'];
 const PV_EXP_ERRO='Não foi possível ler este dado agora.';
 let pvExp={key:'',state:'',pedidos:{},seq:0};
@@ -326,6 +335,12 @@ function pvExpEnsure(){
  }).catch(()=>{if(seq===pvExp.seq)pvExp={...pvExp,state:'erro',pedidos:{}};})
  .finally(()=>{if(seq===pvExp.seq&&pvOnList())pvRender();});
 }
+// Depois de imprimir, lê de novo (a Impressão ganha a hora): a 1ª impressão é carimbada quando o PDF abre.
+let pvExpRelerEm=0;
+function pvExpReler(ms=1500){
+ clearTimeout(pvExpRelerEm);
+ pvExpRelerEm=setTimeout(()=>{pvExp={...pvExp,key:''};if(pvOnList()&&PV_EXP_COLUNAS.some(pvShown))pvExpEnsure();},ms);
+}
 const pvExpOf=s=>{const x=s?.bling_number?pvExp.pedidos[String(s.bling_number)]:null;return x&&typeof x==='object'?x:null;};
 // A célula sem o dado: "—" e, se a leitura falhou, o motivo na dica.
 const pvExpVazio=()=>`<td${pvExp.state==='erro'?pvTip(PV_EXP_ERRO):''}>${pvDash}</td>`;
@@ -340,7 +355,7 @@ const pvDiaHora=iso=>{const q=pvQuando(iso);return q?`${q.dia} ${q.hora}`:'';};
 const pvDiaAnoHora=iso=>{const q=pvQuando(iso);return q?`${q.dia}/${q.ano} ${q.hora}`:'';};
 // Como no Controle de Estoque: só a hora quando foi hoje; com o dia na frente quando foi em outro.
 function pvHoraCurta(iso){const q=pvQuando(iso),hoje=pvQuando(new Date());return !q?'':hoje&&q.dia===hoje.dia&&q.ano===hoje.ano?q.hora:`${q.dia} ${q.hora}`;}
-// A hora em que a etiqueta ficou pronta, em cinza ao lado da palavra (ou sozinha, onde a palavra não vale mais).
+// A hora em que a etiqueta ficou pronta, em cinza ao lado do "Imprimir".
 function pvEtiquetaHora(s){
  const em=pvExpOf(s)?.etiqueta_em,hora=em?pvHoraCurta(em):'';
  return hora?`<span class="pv-cinza" data-pv-etiqueta-hora title="${esc(`Etiqueta pronta desde ${pvDiaAnoHora(em)}`)}">${esc(hora)}</span>`:'';
@@ -678,7 +693,7 @@ function pvCount(){
  return `${plural(Number(storeSales.total||0),'pedido','pedidos')} · ${plural(n,'selecionado','selecionados')}${n?'<button type="button" data-pv-picks-clear aria-label="Limpar seleção" title="Limpar seleção">×</button>':''}`;
 }
 function pvBar(){
- return `<form id="pv-bar" class="catalog-bar pv-bar" role="search" data-pv-bar><label class="catalog-bar-search">${catalogBarIcons.search}<input name="query" data-pv-focus="q" value="${esc(storeSalesQuery)}" maxlength="${PV_QUERY_MAX}" placeholder="Buscar por número ou nome..." aria-label="Buscar por número ou nome" title="Número do pedido no sistema ou no marketplace, cliente, conta, código ou produto" autocomplete="off"></label>${['plataforma','conta','equipe','situacao','envio'].map(pvFilterMenu).join('')}${pvDataMenu()}${pvLayoutMenu()}<button type="button" class="catalog-bar-button" data-pv-excel ${pvExcelBusy?'disabled':''} title="Baixar os marcados ou, sem marcados, a lista filtrada, nas colunas do Layout">${catalogBarIcons.download}Excel</button><button type="button" class="catalog-bar-button catalog-bar-primary" data-pv-refresh title="Ler de novo os pedidos">${catalogBarIcons.refresh}Atualizar</button><div class="catalog-bar-end"><span class="catalog-bar-count" data-pv-count>${pvCount()}</span></div></form>`;
+ return `<form id="pv-bar" class="catalog-bar pv-bar" role="search" data-pv-bar><label class="catalog-bar-search">${catalogBarIcons.search}<input name="query" data-pv-focus="q" value="${esc(storeSalesQuery)}" maxlength="${PV_QUERY_MAX}" placeholder="Buscar por número ou nome..." aria-label="Buscar por número ou nome" title="Número do pedido no sistema ou no marketplace, cliente, conta, código ou produto" autocomplete="off"></label>${['plataforma','conta','equipe','situacao','envio'].map(pvFilterMenu).join('')}${pvDataMenu()}${pvLayoutMenu()}<button type="button" class="catalog-bar-button" data-pv-excel ${pvExcelBusy?'disabled':''} title="Baixar os marcados ou, sem marcados, a lista filtrada, nas colunas do Layout">${catalogBarIcons.download}Excel</button>${pvEtiquetasBotoes()}<button type="button" class="catalog-bar-button catalog-bar-primary" data-pv-refresh title="Ler de novo os pedidos">${catalogBarIcons.refresh}Atualizar</button><div class="catalog-bar-end"><span class="catalog-bar-count" data-pv-count>${pvCount()}</span></div></form>`;
 }
 
 // ─── Tabela ──────────────────────────────────────────────────────────────────────────────────────
@@ -746,16 +761,20 @@ function pvCell(c,s,key){
   case 'tag_envio':return pvLines(s,i=>i.tag||pvDash);
   case 'cep':return `<td class="pv-mono">${esc(s.cep||pvDash)}</td>`;
   case 'etiqueta':{
+   // 08/12/2026 (Marco: "tem que permitir eles de imprimirem aqui então, como é lá"): com a etiqueta
+   // guardada no sistema, o "Imprimir" abre o mesmo PDF do Controle de Estoque e a hora em que ela ficou
+   // pronta vai ao lado, em qualquer modo e também na venda de uma cópia ou que já saiu (a etiqueta é a
+   // do sistema, não a lida na conta).
    const hora=pvEtiquetaHora(s);
+   if(hora)return `<td><span class="pv-etq"><a class="pv-selo" data-pv-imprimir="${esc(s.bling_number)}" href="${esc(pvEtiquetaUrl(s.bling_number))}" target="_blank" rel="noopener" title="${esc(pvExpOf(s).nf_caixa?PV_IMPRIMIR_CAIXA:PV_IMPRIMIR)}">Imprimir</a> ${hora}</span></td>`;
+   // Sem ela no sistema, a palavra de sempre (a etiqueta lida na conta).
    if(s.etiqueta==='disponivel'&&!copied){
     // No modo consulta o servidor recusa a etiqueta (baixar no Mercado Livre a marca como impressa lá):
     // "Disponível" sem clique, com o motivo na dica, em vez de um clique que sempre recusa.
-    if(pvLabelsOff())return `<td title="${esc(PV_LABELS_OFF)}">Disponível${hora&&' '+hora}</td>`;
-    return `<td><button type="button" class="pv-link pv-etiqueta" data-pv-label="${esc(key)}" title="Clique para imprimir a etiqueta">Disponível</button>${hora&&' '+hora}</td>`;
+    if(pvLabelsOff())return `<td title="${esc(PV_LABELS_OFF)}">Disponível</td>`;
+    return `<td><button type="button" class="pv-link pv-etiqueta" data-pv-label="${esc(key)}" title="Clique para imprimir a etiqueta">Disponível</button></td>`;
    }
-   // Sem palavra (o pedido já saiu, por exemplo), a hora fica sozinha, como no Controle de Estoque.
-   const palavra=pvLabel[s.etiqueta]||'';
-   return `<td>${palavra?esc(palavra):hora?'':pvDash}${hora&&(palavra?' ':'')+hora}</td>`;
+   return `<td>${esc(pvLabel[s.etiqueta]||pvDash)}</td>`;
   }
   case 'impressao':{
    const em=pvExpOf(s)?.impressa_em;if(!em||!pvQuando(em))return pvExpVazio();
@@ -955,6 +974,64 @@ async function pvExcel(){
  finally{pvExcelBusy=false;if(pvOnList())pvRender();}
 }
 
+// ─── Imprimir a etiqueta guardada no sistema (08/12/2026), como no Controle de Estoque ───────────────
+// As rotas são as de lá: a etiqueta sai com as notas e a declaração, a 1ª impressão fica carimbada e quem
+// tem equipe só imprime pedido das contas dela. Uma etiqueta abre numa aba (abrir é imprimir); as dos
+// marcados saem juntas num PDF baixado, na ordem da lista.
+const PV_IMPRIMIR='Abrir a etiqueta pronta para impressão';
+const PV_IMPRIMIR_CAIXA='Saem 3 páginas: etiqueta, NF de 1% (vai com a etiqueta) e NF de 100% — a última vai DENTRO DA CAIXA';
+const PV_ETQ_NENHUMA='Nenhum dos pedidos marcados tem etiqueta pronta ainda. A etiqueta chega sozinha em até ~1 h; se continuar sem, avise o responsável.';
+const PV_ETQ_MAX=200;
+const pvEtiquetaUrl=numero=>`/api/estoque/pedidos/${encodeURIComponent(numero)}/etiqueta`;
+// Pedido que sai de mais de um armazém: a mesma confirmação de lá antes de imprimir.
+function pvCompartilhado(pedidos){
+ const frase=pedidos.length===1?`O pedido ${pedidos[0]} sai de mais de um armazém.`:`Os pedidos ${pedidos.join(', ')} saem de mais de um armazém.`;
+ return fxConfirmar('Atenção: estoque compartilhado',[frase,'Parte dos itens da declaração está em outro armazém.','Fale com o responsável do outro estoque antes de despachar, para o pedido sair completo.'],'Imprimir mesmo assim');
+}
+function pvImprimir(e,link){
+ const numero=link.dataset.pvImprimir;
+ if(!pvExp.pedidos[numero]?.compartilhado){pvExpReler();return;}
+ e.preventDefault();
+ pvCompartilhado([numero]).then(ok=>{if(!ok)return;window.open(link.href,'_blank','noopener');pvExpReler();});
+}
+let pvEtqBusy='';
+function pvEtiquetasBotoes(){
+ const n=pvPicks.size;if(!n)return '';
+ const off=pvEtqBusy?' disabled':'';
+ return `<button type="button" class="catalog-bar-button" data-pv-etiquetas="etiquetas"${off} title="Juntar num PDF as etiquetas prontas dos pedidos marcados, na ordem da lista">${pvEtqBusy==='etiquetas'?'Gerando…':`Imprimir selecionadas (${n})`}</button><button type="button" class="catalog-bar-button" data-pv-etiquetas="relatorio"${off} title="As etiquetas dos marcados e, nas últimas páginas, o relatório de conferência">${pvEtqBusy==='relatorio'?'Gerando…':'Etiquetas + relatório'}</button>`;
+}
+async function pvImprimirLote(qual){
+ if(pvEtqBusy||!pvPicks.size)return;
+ // Na ordem da lista à vista; os marcados de outras páginas depois, na ordem em que foram marcados.
+ const naTela=(storeSales?.items||[]).map(pvSaleKey).filter(k=>pvPicks.has(k)),marcados=pvPicks.size;
+ const numeros=[...new Set([...naTela,...pvPicks.keys()].map(k=>pvPickPedido.get(k)||'').filter(n=>/^\d{1,20}$/.test(n)))];
+ if(!numeros.length){message(PV_ETQ_NENHUMA,true);return;}
+ if(numeros.length>PV_ETQ_MAX){message(`Marque até ${PV_ETQ_MAX} pedidos por vez para imprimir.`,true);return;}
+ pvEtqBusy=qual;pvRender();
+ try{
+  // O que o sistema tem de cada marcado agora (os de outras páginas e com as colunas desligadas também).
+  let lido;try{lido=(await davinciPost('/api/pedidos-venda/expedicao',{numeros})).pedidos||{};}catch(err){message(err?.message||'Sem resposta do DaVinci. Tente de novo.',true);return;}
+  const prontos=numeros.filter(n=>lido[n]?.etiqueta_em);
+  if(!prontos.length){message(PV_ETQ_NENHUMA,true);return;}
+  // Imprimir de novo pode (a etiqueta rasga), mas avisa, para não duplicar sem querer.
+  const impressas=prontos.filter(n=>lido[n].impressa_em);
+  if(impressas.length&&!await fxConfirmar('Imprimir de novo?',[`${plural(impressas.length,'etiqueta já foi impressa','etiquetas já foram impressas')} (${impressas.join(', ')}).`],'Imprimir de novo'))return;
+  const divididos=prontos.filter(n=>lido[n].compartilhado);
+  if(divididos.length&&!await pvCompartilhado(divididos))return;
+  let r;try{r=await fetch('/api/estoque/pedidos/etiquetas',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({pedidos:prontos,incluir_relatorio:qual==='relatorio'})});}catch(_){message('Sem resposta do DaVinci. Tente de novo.',true);return;}
+  if(r.status===404){message(PV_ETQ_NENHUMA,true);return;}
+  if(!r.ok){
+   const det=(await r.json().catch(()=>null))?.detail;
+   message(r.status===403&&det?.code==='pedido_de_outra_equipe'?`Pedido de conta de outra equipe entre os marcados: ${(det.pedidos||[]).join(', ')}. Nada foi impresso.`:r.status===403?'Sem permissão para imprimir etiquetas.':'Não foi possível gerar o PDF das etiquetas.',true);return;
+  }
+  const total=Number(r.headers?.get?.('X-Etiquetas-Total'))||prontos.length,fora=marcados-total;
+  await downloadBlob(r,qual==='relatorio'?`etiquetas_relatorio_${total}.pdf`:`etiquetas_lote_${total}.pdf`);
+  pvPicksClear();
+  message(`${plural(total,'etiqueta','etiquetas')} no PDF baixado.${fora>0?` ${plural(fora,'marcado ficou','marcados ficaram')} de fora, sem etiqueta pronta.`:''}`);
+  pvExpReler(0);
+ }finally{pvEtqBusy='';if(pvOnList())pvRender();}
+}
+
 // ─── Etiqueta "Disponível" e selo "Ler na conta" ─────────────────────────────────────────────────
 const pvSaleOf=key=>(storeSales?.items||[]).find(s=>pvSaleKey(s)===key)||null;
 async function pvEtiqueta(key){
@@ -1011,9 +1088,11 @@ document.addEventListener('click',e=>{
  if(step){if(step.disabled)return;storeSalesOffset=Math.max(0,storeSalesOffset+PV_PAGE*Number(step.dataset.pvPage));pvChanged({keepPage:true});return;}
  if(e.target.closest('[data-pv-excel]')){pvExcel();return;}
  if(e.target.closest('[data-pv-refresh]')){document.getElementById('refresh')?.click();return;}
- if(e.target.closest('[data-pv-picks-clear]')){pvPicks.clear();pvRender();return;}
+ if(e.target.closest('[data-pv-picks-clear]')){pvPicksClear();pvRender();return;}
  if(e.target.closest('[data-pv-retry]')){pvRetry();return;}
  const label=e.target.closest('[data-pv-label]');if(label){pvEtiqueta(label.dataset.pvLabel);return;}
+ const imprimir=e.target.closest('[data-pv-imprimir]');if(imprimir){pvImprimir(e,imprimir);return;}
+ const lote=e.target.closest('[data-pv-etiquetas]');if(lote){pvImprimirLote(lote.dataset.pvEtiquetas);return;}
  const track=e.target.closest('[data-pv-rastreio]');if(track){pvRastreio(track.dataset.pvRastreio);return;}
 });
 document.addEventListener('change',e=>{
@@ -1034,8 +1113,8 @@ document.addEventListener('change',e=>{
  const date=e.target.closest('[data-pv-data]');
  if(date){pvDataAtalho='';if(date.dataset.pvData==='de')pvDataDe=date.value;else pvDataAte=date.value;pvChanged();return;}
  const pick=e.target.closest('[data-pv-pick]');
- if(pick){const key=pick.dataset.pvPick,s=pvSaleOf(key);if(pick.checked&&s)pvPicks.set(key,{channel:s.channel,store_id:s.store_id,number:s.number});else pvPicks.delete(key);pvRender();return;}
- if(e.target.matches('[data-pv-pick-all]')){for(const s of storeSales?.items||[]){const key=pvSaleKey(s);if(e.target.checked)pvPicks.set(key,{channel:s.channel,store_id:s.store_id,number:s.number});else pvPicks.delete(key);}pvRender();}
+ if(pick){const key=pick.dataset.pvPick;pvPick(key,pvSaleOf(key),pick.checked);pvRender();return;}
+ if(e.target.matches('[data-pv-pick-all]')){for(const s of storeSales?.items||[])pvPick(pvSaleKey(s),s,e.target.checked);pvRender();}
 });
 // Busca enquanto digita (250 ms depois da última tecla), como no Produtos 2; Enter vale na hora.
 let pvTyping=0;

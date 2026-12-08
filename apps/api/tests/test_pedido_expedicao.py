@@ -30,6 +30,8 @@ CORTE = datetime(2026, 12, 9, 2, 59, tzinfo=UTC)  # 08/12 23:59 em Brasília
 VAZIO = {
     "etiqueta_em": None,
     "impressa_em": None,
+    "nf_caixa": False,
+    "compartilhado": False,
     "corte": None,
     "corte_agenda": None,
     "a_enviar": False,
@@ -47,12 +49,12 @@ async def harry(db, make_user, auth_as, monkeypatch):
     return u
 
 
-def _pedido(bling_id, numero, situacao, prazo=None, itens=1):
+def _pedido(bling_id, numero, situacao, prazo=None, itens=1, codigos=None):
     return [
         BlingOrder(
             bling_id=bling_id,
             numero=numero,
-            item_codigo=f"a{i}",
+            item_codigo=codigos[i] if codigos else f"a{i}",
             item_index=i,
             situacao=situacao,
             # Só a primeira linha do pedido traz o prazo (as outras repetem ou vêm vazias).
@@ -62,12 +64,13 @@ def _pedido(bling_id, numero, situacao, prazo=None, itens=1):
     ]
 
 
-def _etiqueta(numero, blob=b"%PDF", impressa_em=None):
+def _etiqueta(numero, blob=b"%PDF", impressa_em=None, nf_caixa_pdf=None):
     return NfEtiquetaArquivo(
         pedido_bling=numero,
         filename="e.pdf",
         content_type="application/pdf",
         blob=blob,
+        nf_caixa_pdf=nf_caixa_pdf,
         created_at=PRONTA,
         impressa_em=impressa_em,
     )
@@ -250,3 +253,35 @@ async def test_so_leitura_e_so_para_quem_ve_o_pedidos(client, db, harry, make_us
     auth_as(outro)
     r = await client.post(ROTA, json={"numeros": ["313401"]})
     assert r.status_code == 403 and r.json()["detail"] == {"code": "erp_sem_acesso"}
+
+
+async def test_os_avisos_da_impressao_vem_como_no_controle_de_estoque(client, db, harry):
+    """08/12/2026: o Pedidos 2 imprime a etiqueta pelas rotas do Controle de Estoque; daqui saem os
+    dois avisos que a tela de lá dá antes: a nota que vai dentro da caixa e o pedido que sai de mais
+    de um armazém (itens de tags diferentes, o pedido inteiro)."""
+    db.add_all(
+        [
+            # Mala e eletro no mesmo pedido: dois armazéns. A etiqueta leva a nota da caixa.
+            *_pedido(1, "313201", "21", itens=2, codigos=["b115.16", "ucp001"]),
+            _etiqueta("313201", nf_caixa_pdf=b"%PDF-caixa"),
+            # Duas malas: um armazém só. Etiqueta sem a nota da caixa.
+            *_pedido(2, "313202", "21", itens=2, codigos=["b115.16", "b111.20"]),
+            _etiqueta("313202"),
+            # Dois armazéns, mas sem etiqueta nem prazo: não há o que mostrar.
+            *_pedido(3, "313203", "6", itens=2, codigos=["b115.16", "ucp001"]),
+        ]
+    )
+    await db.commit()
+
+    r = await client.post(ROTA, json={"numeros": ["313201", "313202", "313203"]})
+
+    assert r.status_code == 200, r.text
+    pedidos = r.json()["pedidos"]
+    assert set(pedidos) == {"313201", "313202"}
+    assert pedidos["313201"] == {
+        **VAZIO,
+        "etiqueta_em": PRONTA.isoformat(),
+        "nf_caixa": True,
+        "compartilhado": True,
+    }
+    assert pedidos["313202"] == {**VAZIO, "etiqueta_em": PRONTA.isoformat()}

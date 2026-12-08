@@ -1818,19 +1818,20 @@ const EXPEDICAO={
   video_envio:{link:'https://drive.google.com/file/d/x/view',em:null,por:null,origem:'devolucao'},video_devolucao:null},
 };
 const EXP_ROTA='/api/pedidos-venda/expedicao',EXP_NOVAS=['impressao','corte','video_envio','video_devolucao'];
-test('08/12: Etiqueta gains the hour the label got ready (the word, its click and its filter stay) and Horário de corte, Impressão, Vídeo envio and Vídeo devolução come in the Layout, off: one DaVinci read for the page, only with one of them on; hours of Brasília (only the hour when today); an overdue cutoff of an order still to leave in red; the videos only open; nothing of it goes to the Excel',async()=>{
+test('08/12: Etiqueta gains the hour the label got ready, beside the Imprimir of the label kept in the system (without it the word of always; its filter stays), and Horário de corte, Impressão, Vídeo envio and Vídeo devolução come in the Layout, off: one DaVinci read for the page, only with one of them on; hours of Brasília (only the hour when today); an overdue cutoff of an order still to leave in red; the videos only open; nothing of it goes to the Excel',async()=>{
  const e=await setup({labels:true,expedicao:EXPEDICAO}),d=e.d,ML='2000019863142634',KIT='2000016301250687',SHOPEE='261130KQCTTCRB',COPIA='PO-029-1';
  assert.equal(e.calls(EXP_ROTA).length,0,'com as colunas desligadas nada é lido');
  e.columns(['impressao']);await settle();
  assert.deepEqual(e.calls(EXP_ROTA).map(c=>[c.method,c.body,c.credentials]),[['POST',{numeros:['303455','310854','311214','311299']},'same-origin']],'uma leitura, com os números do sistema da página');
  e.columns(['etiqueta','corte','video_envio','video_devolucao']);await settle();
  assert.equal(e.calls(EXP_ROTA).length,1,'ligar as outras não lê de novo');
- // Etiqueta: a palavra de sempre e a hora ao lado; sem palavra, a hora sozinha; sem etiqueta no sistema, só a palavra.
+ // Etiqueta: com a etiqueta no sistema, o "Imprimir" e a hora ao lado (também na que a conta ainda diz
+ // Aguardando e na cópia que já saiu); sem etiqueta no sistema, só a palavra.
  const etq=e.cell(ML,'Etiqueta'),hora=etq.querySelector('[data-pv-etiqueta-hora]');
- assert.equal(etq.querySelector('[data-pv-label]').textContent,'Disponível');assert.equal(etq.textContent,`Disponível ${EXP_HOJE}`);
+ assert.equal(etq.querySelector('[data-pv-imprimir]').textContent,'Imprimir');assert.equal(etq.textContent,`Imprimir ${EXP_HOJE}`);assert.equal(etq.querySelector('[data-pv-label]'),null);
  assert.match(hora.title,/^Etiqueta pronta desde \d{2}\/\d{2}\/\d{4} \d{2}:\d{2}$/);assert.ok(hora.classList.contains('pv-cinza'));
- assert.equal(e.cell(KIT,'Etiqueta').textContent,'Aguardando 30/11 07:35');assert.equal(e.cell(KIT,'Etiqueta').querySelector('[data-pv-etiqueta-hora]').title,'Etiqueta pronta desde 30/11/2026 07:35');
- assert.equal(e.cell(COPIA,'Etiqueta').textContent,'09/11 09:00');assert.equal(e.cell(SHOPEE,'Etiqueta').textContent,'Aguardando');assert.equal(e.cell('2611SEMNUMERO','Etiqueta').textContent,'—');
+ assert.equal(e.cell(KIT,'Etiqueta').textContent,'Imprimir 30/11 07:35');assert.equal(e.cell(KIT,'Etiqueta').querySelector('[data-pv-etiqueta-hora]').title,'Etiqueta pronta desde 30/11/2026 07:35');
+ assert.equal(e.cell(COPIA,'Etiqueta').textContent,'Imprimir 09/11 09:00');assert.equal(e.cell(SHOPEE,'Etiqueta').textContent,'Aguardando');assert.equal(e.cell('2611SEMNUMERO','Etiqueta').textContent,'—');
  // Impressão.
  assert.equal(e.cell(ML,'Impressão').textContent,EXP_HOJE);assert.match(e.cell(ML,'Impressão').title,/^Etiqueta impressa em \d{2}\/\d{2}\/\d{4} \d{2}:\d{2}$/);
  assert.equal(e.cell(KIT,'Impressão').textContent,'30/11 07:41');assert.equal(e.cell(KIT,'Impressão').title,'Etiqueta impressa em 30/11/2026 07:41');
@@ -1873,4 +1874,80 @@ test('08/12: with an API that does not have the route yet (or with it down) the 
  e.columns([]);for(const k of ['etiqueta',...EXP_NOVAS])e.change(d.querySelector(`[data-pv-column="${k}"]`),false);await settle();
  d.querySelector('[data-pv-refresh]').click();await settle();await settle();
  assert.equal(e.calls(EXP_ROTA).length,1);
+});
+
+// 08/12/2026 (Marco: "tem que permitir eles de imprimirem aqui então, como é lá, porque agora aqui que teremos
+// esse controle"): a etiqueta guardada no sistema imprime do Pedidos pelas rotas do Controle de Estoque
+// (GET /api/estoque/pedidos/{numero}/etiqueta numa aba; POST /api/estoque/pedidos/etiquetas para os marcados).
+const ETQ_ROTA='/api/estoque/pedidos/etiquetas',ETQ_LIGADAS=JSON.stringify({etiqueta:true,impressao:true});
+// A janela de confirmação (a mesma do Flex, no lugar do confirm do navegador).
+const etqJanela=e=>{e.dialogo=()=>e.d.getElementById('fx-confirma');e.confirmar=async(sim=true)=>{const dl=e.dialogo();assert.ok(dl,'a janela de confirmação abriu');dl.querySelector(sim?'[data-fx-sim]':'[data-fx-nao]').click();await settle();};return e;};
+const etq=(extra={})=>({etiqueta_em:'2026-11-30T10:35:00+00:00',impressa_em:null,nf_caixa:false,compartilhado:false,corte:null,corte_agenda:null,a_enviar:true,video_envio:null,video_devolucao:null,...extra});
+test('08/12: the Imprimir of Etiqueta opens the label kept in the system in a tab, by the Controle de Estoque route, in the modo consulta too; says when the last page goes inside the box; reads the Impressão again; an order that leaves from more than one warehouse asks first',async()=>{
+ const e=etqJanela(await setup({expedicao:{'311214':etq({nf_caixa:true}),'310854':etq({compartilhado:true})},guardado:{'erp.pedidos2.colunas':ETQ_LIGADAS}})),d=e.d,ML='2000019863142634',KIT='2000016301250687';
+ const abertas=[];e.w.open=(...a)=>{abertas.push(a);return null;};
+ const clicar=n=>{const a=e.cell(n,'Etiqueta').querySelector('a[data-pv-imprimir]'),ev=new e.w.MouseEvent('click',{bubbles:true,cancelable:true});a.dispatchEvent(ev);return ev.defaultPrevented;};
+ const link=e.cell(ML,'Etiqueta').querySelector('a[data-pv-imprimir]');
+ assert.deepEqual([link.textContent,link.getAttribute('href'),link.target,link.rel,link.className],['Imprimir','/api/estoque/pedidos/311214/etiqueta','_blank','noopener','pv-selo']);
+ assert.equal(link.title,'Saem 3 páginas: etiqueta, NF de 1% (vai com a etiqueta) e NF de 100% — a última vai DENTRO DA CAIXA');
+ assert.equal(e.cell(KIT,'Etiqueta').querySelector('a').title,'Abrir a etiqueta pronta para impressão');
+ assert.equal(e.css(link.parentElement).display,'flex');assert.doesNotMatch(e.cell(ML,'Etiqueta').outerHTML,/bling/i);
+ assert.equal(e.cell('261130KQCTTCRB','Etiqueta').textContent,'Aguardando','sem etiqueta no sistema, a palavra de sempre');
+ // O clique segue o link (abrir é imprimir: quem carimba a 1ª impressão é a rota); a Impressão é lida de novo.
+ assert.equal(e.cell(ML,'Impressão').textContent,'—');
+ e.f.expedicao['311214'].impressa_em='2026-11-30T11:00:00+00:00';
+ assert.equal(clicar(ML),false,'o navegador abre o link');assert.deepEqual(abertas,[]);assert.equal(e.dialogo(),null);
+ await wait(1600);await settle();
+ assert.equal(e.calls(EXP_ROTA).length,2);assert.equal(e.cell(ML,'Impressão').textContent,'30/11 08:00');
+ // Estoque compartilhado: a janela antes; Cancelar não abre nada; "Imprimir mesmo assim" abre a etiqueta.
+ assert.equal(clicar(KIT),true,'o link espera a confirmação');
+ assert.equal(e.dialogo().querySelector('h2').textContent,'Atenção: estoque compartilhado');
+ assert.deepEqual([...e.dialogo().querySelectorAll('.fx-confirma p')].map(p=>p.textContent),['O pedido 310854 sai de mais de um armazém.','Parte dos itens da declaração está em outro armazém.','Fale com o responsável do outro estoque antes de despachar, para o pedido sair completo.']);
+ assert.equal(e.dialogo().querySelector('[data-fx-sim]').textContent,'Imprimir mesmo assim');
+ await e.confirmar(false);assert.deepEqual(abertas,[]);
+ clicar(KIT);await e.confirmar(true);
+ assert.deepEqual(abertas,[['http://127.0.0.1:8765/api/estoque/pedidos/310854/etiqueta','_blank','noopener']]);
+ assert.deepEqual(e.f.calls.filter(c=>c.path.startsWith('/api/erp-local/store-sales/labels')),[],'nada é pedido à conta');
+});
+test('08/12: "Imprimir selecionadas" joins in one PDF the ready labels of the marked orders, in list order, by the Controle de Estoque route; warns before printing again and for shared stock; says what stayed out; "Etiquetas + relatório" asks for the report; refusals say why',async()=>{
+ const e=etqJanela(await setup({expedicao:{'311214':etq(),'310854':etq({impressa_em:'2026-11-30T10:41:00+00:00',compartilhado:true})}})),d=e.d,ML='2000019863142634',KIT='2000016301250687',SHOPEE='261130KQCTTCRB';
+ const marcar=(...ns)=>{for(const n of ns)e.change(e.row(n).querySelector('[data-pv-pick]'),true);},botao=q=>d.querySelector(`[data-pv-etiquetas="${q}"]`);
+ assert.equal(d.querySelector('[data-pv-etiquetas]'),null,'sem marcados, sem os botões');
+ // Marcados fora da ordem da lista, um sem etiqueta e um sem número no sistema.
+ marcar('2611SEMNUMERO',SHOPEE,KIT,ML);
+ assert.deepEqual(e.bar().slice(-4),['Excel','Imprimir selecionadas (4)','Etiquetas + relatório','Atualizar']);
+ assert.equal(botao('etiquetas').className,'catalog-bar-button');assert.equal(e.calls(EXP_ROTA).length,0,'as colunas estão desligadas');
+ // Cancelar no aviso de reimpressão: nada sai e os marcados ficam.
+ botao('etiquetas').click();await settle();
+ assert.deepEqual(e.calls(EXP_ROTA).at(-1).body,{numeros:['311214','310854','311299']},'o que o sistema tem dos marcados, na ordem da lista');
+ assert.deepEqual([...e.dialogo().querySelectorAll('.fx-confirma p')].map(p=>p.textContent),['1 etiqueta já foi impressa (310854).']);
+ assert.equal(botao('etiquetas').textContent,'Gerando…');assert.ok(botao('etiquetas').disabled&&botao('relatorio').disabled);
+ await e.confirmar(false);
+ assert.deepEqual(e.calls(ETQ_ROTA),[]);assert.equal(botao('etiquetas').textContent,'Imprimir selecionadas (4)');assert.equal(botao('etiquetas').disabled,false);
+ // Confirmando os dois avisos: as prontas, na ordem da lista; o PDF baixa, os marcados somem, a tela diz o que ficou de fora.
+ botao('etiquetas').click();await settle();await e.confirmar(true);
+ assert.deepEqual([...e.dialogo().querySelectorAll('.fx-confirma p')].map(p=>p.textContent)[0],'O pedido 310854 sai de mais de um armazém.');
+ await e.confirmar(true);await settle();
+ assert.deepEqual(e.calls(ETQ_ROTA).map(c=>[c.method,c.body,c.credentials]),[['POST',{pedidos:['311214','310854'],incluir_relatorio:false},'same-origin']]);
+ assert.deepEqual(e.downloads,['etiquetas_lote_2.pdf']);
+ assert.equal(e.notice(),'2 etiquetas no PDF baixado. 2 marcados ficaram de fora, sem etiqueta pronta.');
+ assert.equal(d.querySelector('[data-pv-count]').textContent,'197 pedidos · 0 selecionados');assert.equal(d.querySelector('[data-pv-etiquetas]'),null);
+ // Etiquetas + relatório.
+ marcar(ML);assert.equal(botao('etiquetas').textContent,'Imprimir selecionadas (1)');
+ botao('relatorio').click();await settle();await settle();
+ assert.deepEqual(e.calls(ETQ_ROTA).at(-1).body,{pedidos:['311214'],incluir_relatorio:true});assert.equal(e.downloads.at(-1),'etiquetas_relatorio_1.pdf');assert.equal(e.notice(),'1 etiqueta no PDF baixado.');
+ // Só marcados sem etiqueta pronta: nem chama a impressão.
+ const antes=e.calls(ETQ_ROTA).length;
+ marcar(SHOPEE,'2611SEMNUMERO');botao('etiquetas').click();await settle();await settle();
+ assert.equal(e.calls(ETQ_ROTA).length,antes);assert.match(e.notice(),/^Nenhum dos pedidos marcados tem etiqueta pronta ainda\./);assert.equal(d.querySelectorAll('[data-pv-pick]:checked').length,2,'os marcados ficam');
+ d.querySelector('[data-pv-picks-clear]').click();
+ // Recusas da rota: sem etiqueta (404), conta de outra equipe (403) e erro.
+ marcar(ML);
+ e.f.etiquetasResp=[404,{detail:'nf_etiqueta_nao_encontrada'}];botao('etiquetas').click();await settle();await settle();
+ assert.match(e.notice(),/^Nenhum dos pedidos marcados tem etiqueta pronta ainda\./);
+ e.f.etiquetasResp=[403,{detail:{code:'pedido_de_outra_equipe',pedidos:['311214']}}];botao('etiquetas').click();await settle();await settle();
+ assert.equal(e.notice(),'Pedido de conta de outra equipe entre os marcados: 311214. Nada foi impresso.');
+ e.f.etiquetasResp=[422,{detail:'nf_etiqueta_lote_invalido'}];botao('etiquetas').click();await settle();await settle();
+ assert.equal(e.notice(),'Não foi possível gerar o PDF das etiquetas.');
+ assert.equal(d.querySelectorAll('[data-pv-pick]:checked').length,1);assert.equal(e.downloads.length,2);
 });
