@@ -1221,6 +1221,15 @@ class Settings(BaseSettings):
     # religado; o que já está desligado fica como está, com a marca.
     vendas_queima_estoque: bool = True
 
+    # M-636 (08/12/2026): no mesmo ciclo, depois da queima (services/estoque_queima_excluir): o
+    # número de categoria de venda que não obedece à margem mínima, com Vendas = Não e Físico e
+    # Reservado 0 em todos os códigos, é excluído do Estoque › Produtos pelo comando da lixeira
+    # (product.delete no ERP; no máximo 20 códigos por rodada); o excluído em que entra peça volta
+    # (product.restore + Ativo). Só vale com a vendas_queima_estoque ligada. Nasce LIGADA (pedido
+    # do dono). Desliga com ESTOQUE_QUEIMA_EXCLUIR=false no .env (refazer o worker): nada mais é
+    # excluído nem restaurado; o que já saiu fica como está.
+    estoque_queima_excluir: bool = True
+
     # M-584 (07/12/2026): o Produto modelo sai da regra da linha da tela Vendas (mesma Descrição,
     # Condição, Custo e Categoria de venda = uma linha, mesmo com modelos diferentes); a linha que
     # fica é a de mais números (empate: mesma Condição e Categoria, depois a mais antiga); a linha

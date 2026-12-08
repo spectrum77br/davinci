@@ -2775,7 +2775,50 @@ async def vendas_linhas_ciclo(ctx: dict) -> dict:
     """O ciclo de 5 min da tela Vendas: a queima de estoque (M-549) logo ANTES do acerto das linhas
     (M-526), então o número que a queima desliga ou religa sai ou volta na linha no mesmo ciclo."""
     queima = await vendas_queima_estoque(ctx)
-    return {"queima": queima, "acerto": await vendas_linhas_acerto(ctx)}
+    excluir = await estoque_queima_excluir(queima)
+    return {"queima": queima, "excluir": excluir, "acerto": await vendas_linhas_acerto(ctx)}
+
+
+async def estoque_queima_excluir(queima: dict) -> dict:
+    """M-636 (08/12/2026): depois da queima, o número sem margem mínima que zerou (Vendas = Não,
+    Físico e Reservado 0) é excluído do Estoque › Produtos pelo comando da lixeira, e o excluído em
+    que entrou peça volta (services/estoque_queima_excluir). Só com a queima rodada inteira nesta
+    volta. Chave ESTOQUE_QUEIMA_EXCLUIR (nasce ligada). Nunca levanta (o acerto roda depois)."""
+    from app.services import estoque_queima_excluir as excluir
+    from app.services import vendas_queima
+
+    if queima.get("situacao") not in (vendas_queima.EM_DIA, vendas_queima.GRAVOU):
+        return {"situacao": excluir.QUEIMA_PARADA}
+    try:
+        async with session_scope() as s:
+            r = await excluir.rodar(s, acabou_de_desligar=queima.get("desligou") or ())
+    except Exception:  # noqa: BLE001 — a próxima rodada (5 min) tenta de novo
+        logger.exception("estoque_queima_excluir_unhandled")
+        return {"situacao": "erro"}
+    out = r.como_dict()
+    if r.situacao in (excluir.DESLIGADA, excluir.GUARDOU):
+        return out
+    dados = {
+        "situacao": r.situacao,
+        "produtos": r.produtos,
+        "excluidos": len(r.excluidos),
+        "restaurados": len(r.restaurados),
+        "pulados": len(r.pulados),
+        "recusados": len(r.recusados),
+        "erro": r.erro,
+    }
+    if r.excluidos or r.restaurados or r.recusados or r.erro:
+        logger.warning(
+            "estoque_queima_excluir",
+            **dados,
+            lista_excluidos=r.excluidos,
+            lista_restaurados=r.restaurados,
+            lista_recusados=r.recusados[:30],
+            lista_pulados=r.pulados[:30],
+        )
+    else:
+        logger.info("estoque_queima_excluir", **dados, lista_pulados=r.pulados[:30])
+    return out
 
 
 async def nfse_nfeio_reconciliar(ctx: dict) -> None:
