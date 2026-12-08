@@ -1060,12 +1060,12 @@ body.embedded[data-screen=orders] header #refresh,body.embedded[data-screen=orde
 .pv-grid>tbody>tr>td{padding:6px 8px}
 .pv-grid .pv-col-pick{width:34px}.pv-grid .pv-col-numero{width:78px}.pv-grid .pv-col-data{width:88px}.pv-grid .pv-col-cliente{width:210px}
 /* 03/12/2026 (pedido do dono): com a lista indo até o fim da tela, o Status usa a sobra para mostrar o texto
-   inteiro: de 150px (como era) até 320px. 1256px = as outras colunas padrão (1208) + as margens da tela; com o
+   inteiro: de 150px (como era) até 320px. 1360px = as outras colunas padrão (1312) + as margens da tela; com o
    painel do lado aberto a lista perde 480px. Tela estreita fica como era, sem rolagem a mais.
    03/12/2026 (Logística no Layout): as "outras colunas" são as que estão à vista (--pv-outras, gravada na
-   tabela pelo pvAfterRender; 1208px = as padrão, se faltar): com uma coluna a mais ligada o Status encolhe
+   tabela pelo pvAfterRender; 1312px = as padrão, se faltar; eram 1208 até o "Imprimir etiqueta" de 08/12): com uma coluna a mais ligada o Status encolhe
    em vez de a lista rolar para o lado. 48px = as margens da tela; 528px = elas + o painel de 480px. */
-.pv-grid .pv-col-status{width:150px;width:clamp(150px,calc(100vw - var(--pv-outras,1208px) - 48px),320px)}body[data-painel-lateral] .pv-grid .pv-col-status{width:150px;width:clamp(150px,calc(100vw - var(--pv-outras,1208px) - 528px),320px)}.pv-grid .pv-col-envio{width:104px}.pv-grid td.pv-envio.is-flex{font-weight:600}.pv-grid td.pv-envio.is-cadastro{color:rgb(100,116,139)}.pv-grid .pv-col-previsao_entrega{width:96px}.pv-grid .pv-col-total{width:96px}.pv-grid .pv-col-situacao{width:196px}.pv-grid .pv-col-conta{width:170px}.pv-grid .pv-col-pedido_marketplace{width:214px}
+.pv-grid .pv-col-status{width:150px;width:clamp(150px,calc(100vw - var(--pv-outras,1312px) - 48px),320px)}body[data-painel-lateral] .pv-grid .pv-col-status{width:150px;width:clamp(150px,calc(100vw - var(--pv-outras,1312px) - 528px),320px)}.pv-grid .pv-col-envio{width:104px}.pv-grid td.pv-envio.is-flex{font-weight:600}.pv-grid td.pv-envio.is-cadastro{color:rgb(100,116,139)}.pv-grid .pv-col-previsao_entrega{width:96px}.pv-grid .pv-col-total{width:96px}.pv-grid .pv-col-situacao{width:196px}.pv-grid .pv-col-conta{width:170px}.pv-grid .pv-col-pedido_marketplace{width:214px}
 .pv-grid .pv-col-produtos{width:300px}.pv-grid .pv-col-sku{width:170px}
 .pv-grid .pv-col-resto{width:auto}.pv-grid>thead>tr>.pv-resto,.pv-grid>tbody>tr>.pv-resto{padding:0}
 .pv-grid .pv-col-produtos_categoria,.pv-grid .pv-col-produtos_condicoes,.pv-grid .pv-col-centro_custo,.pv-grid .pv-col-tag_envio{width:130px}
@@ -1074,8 +1074,12 @@ body.embedded[data-screen=orders] header #refresh,body.embedded[data-screen=orde
 /* 08/12/2026: Horário de corte, Impressão e os vídeos (o que o Controle de Estoque e a Devolução guardam do
    pedido). O "Abrir" do vídeo é o selo do "Ler na conta" num link. */
 .pv-grid .pv-col-corte,.pv-grid .pv-col-impressao,.pv-grid .pv-col-video_envio{width:96px}.pv-grid .pv-col-video_devolucao{width:116px}.pv-grid a.pv-selo{text-decoration:none}
-/* 08/12/2026: o "Imprimir" da etiqueta guardada no sistema (o mesmo selo) e, ao lado, a hora em que ficou pronta. */
-.pv-grid .pv-etq{display:flex;align-items:center;gap:6px;min-width:0}.pv-grid .pv-etq .pv-selo{width:auto;flex:none}
+/* 08/12/2026: o botão "Imprimir" da coluna "Imprimir etiqueta" (a etiqueta guardada no sistema), cheio na cor
+   do tema da pessoa como o do Controle de Estoque. Da altura do selo: a linha da lista não cresce. */
+.pv-grid .pv-col-imprimir{width:104px}
+.pv-grid a.pv-imprimir{display:inline-flex;align-items:center;justify-content:center;gap:4px;height:20px;padding:0 8px;border:.75px solid var(--tema);border-radius:4px;background:var(--tema);color:var(--tema-sobre);font-size:11px;font-weight:500;line-height:16px;white-space:nowrap;text-decoration:none;vertical-align:middle}
+.pv-grid a.pv-imprimir:hover{background:var(--tema-forte);border-color:var(--tema-forte)}
+.pv-grid a.pv-imprimir svg{flex:none}
 .pv-grid>thead>tr>.pv-pick,.pv-grid>tbody>tr>.pv-pick{position:sticky;left:0;z-index:2;padding:0;text-align:center}
 .pv-grid>thead>tr>.pv-numero,.pv-grid>tbody>tr>.pv-numero{position:sticky;left:34px;z-index:2;box-shadow:inset -1px 0 0 rgb(229,231,235)}
 .pv-grid .pv-pick input{width:16px;height:16px;min-height:16px;margin:0;vertical-align:middle;accent-color:var(--tema-caixa)}

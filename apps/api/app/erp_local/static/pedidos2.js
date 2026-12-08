@@ -77,14 +77,15 @@ const pvColumns=[
  ['corte','Horário de corte',96,'Corte'],
  ['numero','Número',78],['produtos','Produtos',300],['sku','Código',170],['produtos_categoria','Produtos categoria',130],
  ['produtos_condicoes','Produtos condições',130],['centro_custo','Centro de custo',130],['tag_envio','Tag de envio',130],['cep','CEP',90],
+ // Imprimir etiqueta: o botão que abre a etiqueta guardada no sistema, como no Controle de Estoque.
  // Etiqueta: a palavra de sempre (Aguardando, Disponível) e, ao lado, a hora em que ela ficou pronta.
  // Impressão: a hora da 1ª impressão. Vídeo envio: o da embalagem. Vídeo devolução: o da abertura do pacote.
- ['etiqueta','Etiqueta',156],['impressao','Impressão',96],['rastreamento','Rastreamento',170],['chamado','Chamado',104],
+ ['imprimir','Imprimir etiqueta',104,'Imprimir'],['etiqueta','Etiqueta',156],['impressao','Impressão',96],['rastreamento','Rastreamento',170],['chamado','Chamado',104],
  ['video_envio','Vídeo envio',96],['video_devolucao','Vídeo devolução',116],
 ].map(([key,label,width,head])=>({key,label,width,head:head||label}));
 const PV_PICK_COL=34,PV_NUMBER_COL=214;
-const pvDefault=new Set(['data','cliente','total','situacao','status','envio','previsao_entrega','conta']);
-const PV_SO_NA_TELA=new Set(['status','envio','logistica','corte','impressao','video_envio','video_devolucao']);
+const pvDefault=new Set(['data','cliente','total','situacao','status','envio','previsao_entrega','conta','imprimir']);
+const PV_SO_NA_TELA=new Set(['status','envio','logistica','corte','imprimir','impressao','video_envio','video_devolucao']);
 // M-469 (04/12/2026): o Layout, a tabela e o Excel na ordem da pessoa (app.js, ordemLista), arrastando a linha no Layout;
 // a de fábrica é a de pvColumns. Caixinha e Pedido marketplace ficam parados. A escolha fica neste navegador.
 const PV_ORDEM={attr:'data-pv-ordem',colunas:['erp.pedidos2.colunas_ordem',()=>pvColumns],desenhar:()=>pvRender()};
@@ -315,7 +316,7 @@ const pvEnvioDica=e=>e.fonte==='cadastro'?`${e.nome}: pelo cadastro da conta (a 
 // colunas ligada. Os da leitura anterior ficam na tela até a nova chegar. Só leitura: salvar o vídeo
 // continua nas telas de origem. Sem a rota (API antiga ou fora do ar), as células ficam em "—" com o
 // motivo na dica, e a Etiqueta segue com a palavra dela.
-const PV_EXP_COLUNAS=['etiqueta','impressao','corte','video_envio','video_devolucao'];
+const PV_EXP_COLUNAS=['imprimir','etiqueta','impressao','corte','video_envio','video_devolucao'];
 const PV_EXP_ERRO='Não foi possível ler este dado agora.';
 let pvExp={key:'',state:'',pedidos:{},seq:0};
 function pvExpEnsure(){
@@ -355,7 +356,7 @@ const pvDiaHora=iso=>{const q=pvQuando(iso);return q?`${q.dia} ${q.hora}`:'';};
 const pvDiaAnoHora=iso=>{const q=pvQuando(iso);return q?`${q.dia}/${q.ano} ${q.hora}`:'';};
 // Como no Controle de Estoque: só a hora quando foi hoje; com o dia na frente quando foi em outro.
 function pvHoraCurta(iso){const q=pvQuando(iso),hoje=pvQuando(new Date());return !q?'':hoje&&q.dia===hoje.dia&&q.ano===hoje.ano?q.hora:`${q.dia} ${q.hora}`;}
-// A hora em que a etiqueta ficou pronta, em cinza ao lado do "Imprimir".
+// A hora em que a etiqueta ficou pronta, em cinza ao lado da palavra da Etiqueta.
 function pvEtiquetaHora(s){
  const em=pvExpOf(s)?.etiqueta_em,hora=em?pvHoraCurta(em):'';
  return hora?`<span class="pv-cinza" data-pv-etiqueta-hora title="${esc(`Etiqueta pronta desde ${pvDiaAnoHora(em)}`)}">${esc(hora)}</span>`:'';
@@ -760,21 +761,26 @@ function pvCell(c,s,key){
   case 'centro_custo':return pvLines(s,i=>pvCentro(i.sku)||pvDash);
   case 'tag_envio':return pvLines(s,i=>i.tag||pvDash);
   case 'cep':return `<td class="pv-mono">${esc(s.cep||pvDash)}</td>`;
+  case 'imprimir':{
+   // 08/12/2026 (Marco: "tem que permitir eles de imprimirem aqui então, como é lá" e, vendo o selo pequeno,
+   // "queria um botão, só que no novo estilo visual, se adaptando à cor, pra ficar mais fácil de visualizar,
+   // mesmo outra coluna"): com a etiqueta guardada no sistema, o botão abre o mesmo PDF do Controle de
+   // Estoque, em qualquer modo e também na venda de uma cópia ou que já saiu (a etiqueta é a do sistema, não
+   // a lida na conta). A caixinha avisa que a última página vai dentro da caixa.
+   const x=pvExpOf(s);if(!x?.etiqueta_em)return pvExpVazio();
+   return `<td><a class="pv-imprimir" data-pv-imprimir="${esc(s.bling_number)}" href="${esc(pvEtiquetaUrl(s.bling_number))}" target="_blank" rel="noopener" title="${esc(x.nf_caixa?PV_IMPRIMIR_CAIXA:PV_IMPRIMIR)}">${PV_IMPRESSORA}Imprimir${x.nf_caixa?PV_CAIXA:''}</a></td>`;
+  }
   case 'etiqueta':{
-   // 08/12/2026 (Marco: "tem que permitir eles de imprimirem aqui então, como é lá"): com a etiqueta
-   // guardada no sistema, o "Imprimir" abre o mesmo PDF do Controle de Estoque e a hora em que ela ficou
-   // pronta vai ao lado, em qualquer modo e também na venda de uma cópia ou que já saiu (a etiqueta é a
-   // do sistema, não a lida na conta).
    const hora=pvEtiquetaHora(s);
-   if(hora)return `<td><span class="pv-etq"><a class="pv-selo" data-pv-imprimir="${esc(s.bling_number)}" href="${esc(pvEtiquetaUrl(s.bling_number))}" target="_blank" rel="noopener" title="${esc(pvExpOf(s).nf_caixa?PV_IMPRIMIR_CAIXA:PV_IMPRIMIR)}">Imprimir</a> ${hora}</span></td>`;
-   // Sem ela no sistema, a palavra de sempre (a etiqueta lida na conta).
    if(s.etiqueta==='disponivel'&&!copied){
     // No modo consulta o servidor recusa a etiqueta (baixar no Mercado Livre a marca como impressa lá):
     // "Disponível" sem clique, com o motivo na dica, em vez de um clique que sempre recusa.
-    if(pvLabelsOff())return `<td title="${esc(PV_LABELS_OFF)}">Disponível</td>`;
-    return `<td><button type="button" class="pv-link pv-etiqueta" data-pv-label="${esc(key)}" title="Clique para imprimir a etiqueta">Disponível</button></td>`;
+    if(pvLabelsOff())return `<td title="${esc(PV_LABELS_OFF)}">Disponível${hora&&' '+hora}</td>`;
+    return `<td><button type="button" class="pv-link pv-etiqueta" data-pv-label="${esc(key)}" title="Clique para imprimir a etiqueta">Disponível</button>${hora&&' '+hora}</td>`;
    }
-   return `<td>${esc(pvLabel[s.etiqueta]||pvDash)}</td>`;
+   // Sem palavra (o pedido já saiu, por exemplo), a hora fica sozinha, como no Controle de Estoque.
+   const palavra=pvLabel[s.etiqueta]||'';
+   return `<td>${palavra?esc(palavra):hora?'':pvDash}${hora&&(palavra?' ':'')+hora}</td>`;
   }
   case 'impressao':{
    const em=pvExpOf(s)?.impressa_em;if(!em||!pvQuando(em))return pvExpVazio();
@@ -976,10 +982,14 @@ async function pvExcel(){
 
 // ─── Imprimir a etiqueta guardada no sistema (08/12/2026), como no Controle de Estoque ───────────────
 // As rotas são as de lá: a etiqueta sai com as notas e a declaração, a 1ª impressão fica carimbada e quem
-// tem equipe só imprime pedido das contas dela. Uma etiqueta abre numa aba (abrir é imprimir); as dos
-// marcados saem juntas num PDF baixado, na ordem da lista.
+// tem equipe só imprime pedido das contas dela. Uma etiqueta abre numa aba pelo botão da coluna "Imprimir
+// etiqueta" (abrir é imprimir); as dos marcados saem juntas num PDF baixado, na ordem da lista.
 const PV_IMPRIMIR='Abrir a etiqueta pronta para impressão';
 const PV_IMPRIMIR_CAIXA='Saem 3 páginas: etiqueta, NF de 1% (vai com a etiqueta) e NF de 100% — a última vai DENTRO DA CAIXA';
+// Os desenhos do botão (os mesmos de lá: a impressora e, com a nota da caixa, a caixinha).
+const pvIcone12=(paths,extra='')=>`<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"${extra}>${paths}</svg>`;
+const PV_IMPRESSORA=pvIcone12('<path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6"/><rect x="6" y="14" width="12" height="8" rx="1"/>');
+const PV_CAIXA=pvIcone12('<path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="m7.5 4.27 9 5.15"/>',' data-pv-nf-caixa');
 const PV_ETQ_NENHUMA='Nenhum dos pedidos marcados tem etiqueta pronta ainda. A etiqueta chega sozinha em até ~1 h; se continuar sem, avise o responsável.';
 const PV_ETQ_MAX=200;
 const pvEtiquetaUrl=numero=>`/api/estoque/pedidos/${encodeURIComponent(numero)}/etiqueta`;
