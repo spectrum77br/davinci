@@ -1427,9 +1427,10 @@ def test_m256_larguras_iguais_no_css_e_no_js():
     js = (STATIC / "product-movement.js").read_text(encoding="utf-8")
     colunas = dict(re.findall(r"\['(\w+)','[^']*','[^']*',(\d+)\]", js.split("const movColunas=[", 1)[1].split("].map(", 1)[0]))
     # M-383 (03/12/2026): entram Condição e Estoque (as tags de envio, 50px cada, e o Total, 64px). M-386: e os
-    # Pedidos enviados e conferidos, 80px, com o título em duas linhas.
+    # Pedidos enviados e conferidos, 80px, com o título em duas linhas. M-627 (07/12/2026): Centro de custo e Produto
+    # categoria, 110px cada, logo depois do Código.
     assert colunas == {
-        "produto_modelo": "118", "cor": "88", "condicao": "88", "code": "104", "estoque": "64",
+        "produto_modelo": "118", "cor": "88", "condicao": "88", "code": "104", "centro_custo": "110", "categoria": "110", "estoque": "64",
         "entrada": "68", "saida": "68", "saldo": "68", "reserva": "68", "pedidos_enviados": "80", "pedidos_conferidos": "80", "conferido": "80",
     }
     assert _regra(css, ".mov-grid>thead>tr>th[data-column^=pedidos]") == "white-space:normal"

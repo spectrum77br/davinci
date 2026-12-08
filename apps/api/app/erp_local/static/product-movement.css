@@ -13,6 +13,8 @@
 .mov-grid .mov-col-produto_modelo{width:118px}
 .mov-grid .mov-col-cor,.mov-grid .mov-col-condicao{width:88px}
 .mov-grid .mov-col-code{width:104px}
+/* M-627 (07/12/2026): Centro de custo e Produto categoria, logo depois do Código, texto no centro (p2-num). */
+.mov-grid .mov-col-centro_custo,.mov-grid .mov-col-categoria{width:110px}
 .mov-grid .mov-col-tag{width:50px}
 .mov-grid .mov-col-estoque{width:64px}
 .mov-grid .cons-col-fotos{width:88px}
