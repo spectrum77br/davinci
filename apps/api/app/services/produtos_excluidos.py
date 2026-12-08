@@ -8,7 +8,7 @@ Compras (M-615) —, compara os códigos "deleted" com os que já viu (no Redis)
 na fila da tela o job `produtos_excluidos_no_erp`, que chama `depois_da_exclusao`, mesmo se a tela
 fechou. Cada parte no seu try, nesta ordem:
 
-1. M-618: o "E" na cópia products (ponto vazio, a fazer na M-618);
+1. M-618: o "E" na cópia products (services/produto_excluido_copia.marcar_na_copia);
 2. M-617: a tela Vendas (services/pricing/linhas_do_cadastro_acerto.acertar_excluidos);
 3. M-616: o vínculo anúncio → produto desfeito (ponto vazio, a fazer na M-616).
 
@@ -56,8 +56,12 @@ def _codigos(codigos: Sequence[str]) -> list[str]:
 
 
 async def copia_products(codigos: Sequence[str]) -> dict:
-    """M-618: os mesmos códigos ficam "E" na cópia products. PONTO VAZIO (a M-618 preenche)."""
-    return {"situacao": "a_fazer"}
+    """M-618: os mesmos códigos ficam "E" na cópia products (services/produto_excluido_copia; com
+    a chave copia_marca_excluido_do_erp desligada, só simula e registra). ERP fora → "erp_fora"
+    (TENTA_DE_NOVO): o lote volta ao vigia."""
+    from app.services import produto_excluido_copia
+
+    return await produto_excluido_copia.marcar_na_copia(list(codigos))
 
 
 async def vendas(codigos: Sequence[str]) -> dict:
@@ -79,9 +83,14 @@ PARTES = (("copia_products", copia_products), ("vendas", vendas), ("vinculos", v
 
 
 def _de_novo(situacao: object) -> bool:
+    from app.services import produto_excluido_copia
     from app.services.pricing import linhas_do_cadastro_acerto as acerto
 
-    return situacao == ERRO or situacao in acerto.TENTA_DE_NOVO
+    return (
+        situacao == ERRO
+        or situacao in acerto.TENTA_DE_NOVO
+        or situacao in produto_excluido_copia.TENTA_DE_NOVO
+    )
 
 
 async def depois_da_exclusao(codigos: Sequence[str]) -> dict:

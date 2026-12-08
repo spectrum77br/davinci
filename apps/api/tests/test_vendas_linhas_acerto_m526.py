@@ -1354,7 +1354,9 @@ async def test_m617_job_depois_da_exclusao_vendas_com_os_pontos_vazios(
 
     monkeypatch.setattr(leitura, "buscar_produtos_do_erp", _erp)
     out = await worker.produtos_excluidos_no_erp({}, ["dg1032.ci", " ", "DG1032.ci"])
-    assert out["copia_products"] == {"situacao": "a_fazer"}
+    # 07/12/2026 (M-618): a parte da cópia products, com a chave desligada (padrão), só simula.
+    assert out["copia_products"]["situacao"] in ("desligada", "nada_a_fazer")
+    assert out["copia_products"]["chave"] is False
     assert out["vinculos"] == {"situacao": "a_fazer"}
     assert out["vendas"]["situacao"] == acerto.ACERTADO
     assert (await p1._linhas(db))[carregada.linha["c2"]]["is_active"] is False

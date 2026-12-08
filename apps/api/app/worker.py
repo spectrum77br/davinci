@@ -5830,6 +5830,24 @@ async def saldo_lojas_erp_tick(ctx: dict) -> None:
         logger.exception("saldo_lojas_erp_failed")
 
 
+async def produtos_excluidos_copia_rede(ctx: dict) -> dict:
+    """07/12/2026 (M-618): a rede de segurança do "E" na cópia products (services/
+    produto_excluido_copia.rede_de_seguranca). De hora em hora, SÓ com a chave
+    `copia_marca_excluido_do_erp` ligada: o código "deleted" no cadastro do ERP que ainda não é
+    "E" passa para "E" (o que a parte da M-617 não marcou). Chave desligada: nem lê o cadastro.
+    Só registra quando marca ou o ERP não responde; nunca derruba o worker."""
+    from app.services import produto_excluido_copia
+
+    try:
+        r = await produto_excluido_copia.rede_de_seguranca()
+    except Exception:  # noqa: BLE001 — nunca derruba o worker; a próxima volta tenta de novo
+        logger.exception("produtos_excluidos_copia_rede_failed")
+        return {"situacao": "erro"}
+    if r.get("situacao") not in ("desligada", "nada_a_fazer"):
+        logger.info("produtos_excluidos_copia_rede", **r)
+    return r
+
+
 # A varredura das 10h espera a massa em andamento (ver varredura_vinculos).
 # Módulo-level para os testes encurtarem; o cron tem 3 h de teto.
 _VARREDURA_ESPERA_MAX_S = 3600.0
@@ -6429,6 +6447,8 @@ async def startup(ctx: dict) -> None:
     logger.info(
         "worker_startup",
         vendas_linhas_sem_produto_modelo=get_settings().vendas_linhas_sem_produto_modelo,
+        # 07/12/2026 (M-618): a chave do "E" na cópia (a parte da M-617 roda na fila da tela).
+        copia_marca_excluido_do_erp=get_settings().copia_marca_excluido_do_erp,
     )
 
 
@@ -6924,6 +6944,11 @@ class WorkerSettings:
         # Varredura dos vínculos (SKU trocado, anúncio sem vínculo, morto): 10:00 BRT,
         # longe da varredura de estoque da madrugada.
         cron(varredura_vinculos, hour=13, minute=0, run_at_startup=False, timeout=3 * 3600),
+        # 07/12/2026 (M-618): a rede de segurança do "E" na cópia products (produto excluído no
+        # cadastro do ERP), de hora em hora no :47 e só com a chave copia_marca_excluido_do_erp
+        # ligada (desligada, nem lê o ERP). O CSV leva até 15 s; a 1ª volta depois de ligar marca
+        # todos os que faltam e calcula o número de cada anúncio deles.
+        cron(produtos_excluidos_copia_rede, minute=47, run_at_startup=False, timeout=600),
         # Conferência de preços da Tabela sozinha, de 2 em 2 h, um departamento
         # de cada vez (03/12/2026). Só enfileira (o job roda no worker_sync).
         *(

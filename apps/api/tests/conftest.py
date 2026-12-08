@@ -1035,6 +1035,24 @@ def _erp_sem_kits_m518(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _copia_sem_excluidos_do_erp_m618(monkeypatch):
+    """07/12/2026 (M-618): a trava do "E" (services/produto_excluido_copia) lê o cadastro do ERP
+    (o CSV de produtos, rede interna) quando a sincronização ou a leitura diária ia tirar um "E".
+    Nos testes não há ERP: o cadastro responde sem nenhum excluído (tudo como antes) e cada teste
+    começa sem a leitura guardada. Os testes da M-618 põem o cadastro deles."""
+    from app.services import produto_excluido_copia
+
+    produto_excluido_copia.limpar_cache()
+
+    async def _sem_excluidos() -> list:
+        return []
+
+    monkeypatch.setattr(produto_excluido_copia, "_cadastro", _sem_excluidos)
+    yield
+    produto_excluido_copia.limpar_cache()
+
+
+@pytest.fixture(autouse=True)
 def _sem_espera_pela_chegada(request, monkeypatch):
     """A espera de silêncio também conta pela CHEGADA ao banco (`ia.ESPERA_CHEGADA`,
     03/11/2026). Nos testes de antes a mensagem nasce agora (`created_at` do servidor) e

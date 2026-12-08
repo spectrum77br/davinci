@@ -1427,9 +1427,10 @@ def test_m256_larguras_iguais_no_css_e_no_js():
     js = (STATIC / "product-movement.js").read_text(encoding="utf-8")
     colunas = dict(re.findall(r"\['(\w+)','[^']*','[^']*',(\d+)\]", js.split("const movColunas=[", 1)[1].split("].map(", 1)[0]))
     # M-383 (03/12/2026): entram Condição e Estoque (as tags de envio, 50px cada, e o Total, 64px). M-386: e os
-    # Pedidos enviados e conferidos, 80px, com o título em duas linhas.
+    # Pedidos enviados e conferidos, 80px, com o título em duas linhas. M-627 (07/12/2026): Centro de custo e Produto
+    # categoria, 110px cada, logo depois do Código.
     assert colunas == {
-        "produto_modelo": "118", "cor": "88", "condicao": "88", "code": "104", "estoque": "64",
+        "produto_modelo": "118", "cor": "88", "condicao": "88", "code": "104", "centro_custo": "110", "categoria": "110", "estoque": "64",
         "entrada": "68", "saida": "68", "saldo": "68", "reserva": "68", "pedidos_enviados": "80", "pedidos_conferidos": "80", "conferido": "80",
     }
     assert _regra(css, ".mov-grid>thead>tr>th[data-column^=pedidos]") == "white-space:normal"
@@ -1474,6 +1475,20 @@ def test_m383_cabecalho_recuo_total_tag_clicada_e_caixinha_travada():
     # O tique e o traço do Conferido na cor do tema: a regra de toda caixinha, que a aba não troca.
     assert "accent-color:var(--tema-caixa)" in re.search(r"\}input\[type=checkbox\]\{([^}]*)\}", _css()).group(1)
     assert "accent-color" not in css and "opacity" not in css.split("@media screen{", 1)[0]
+
+
+# M-628 (07/12/2026): a linha de Total, embaixo da tabela da Movimentação. O comportamento está em movimentacao.cjs; aqui,
+# o visual do pedido: linha de 40px, 12px em negrito, padding 8px 6px, o traço de cima das linhas e fundo branco; os
+# totais no centro e "Total dos N produtos" à esquerda.
+def test_m628_linha_de_total_da_movimentacao():
+    css = MOV_CSS.read_text(encoding="utf-8")
+    assert _regra(css, ".mov-grid>tfoot>tr") == "height:40px"
+    celula = _regra(css, ".mov-grid>tfoot>tr>td")
+    for parte in ("padding:8px 6px;", "border-top:1px solid rgb(229,231,235);", "background:#fff;", "font-size:12px;", "font-weight:700;", "text-align:center;"):
+        assert parte in celula, parte
+    assert _regra(css, ".mov-grid>tfoot>tr>td.mov-soma-texto") == "text-align:left"
+    # O traço é o mesmo das linhas da lista.
+    assert "border-top:1px solid rgb(229,231,235)" in _regra(_css(), ".p2-grid>tbody>tr>td")
 
 
 def test_m256_caixinhas_da_data_como_as_dos_menus_da_barra():

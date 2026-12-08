@@ -47,13 +47,15 @@ let movAtalho='hoje',movDe='',movAte='',movInvalida=false;
 let movRows=null,movLido=null,movChave=null,movSeq=0,movCarregando=false,movErro='';
 let movQuery='',movOffset=0,movMenu='',movNaTelaAntes=false,movFoco=null,movRolagem=[],movFrameLeft=0;
 // Filtros da barra e do Layout: o que foi DESMARCADO (tudo marcado = sem filtro; nada marcado = nenhuma linha).
-const movFiltroNomes={estoque:'Estoque',tag:'Tags',categoria:'Categoria',situacao:'Situação'};
+// M-627 (07/12/2026): o botão Categoria saiu da barra; o filtro dele (movOff.categoria) é o "Filtrar" da coluna
+// Produto categoria.
+const movFiltroNomes={estoque:'Estoque',tag:'Tags',situacao:'Situação'};
 // M-387 (03/12/2026): o "Filtrar" de cada coluna do Layout e o filtro dele. O do Saldo é o do botão Estoque. M-388: o
-// do Estoque é o do botão Tags.
-const movFiltrar={cor:'cor',condicao:'condicao',estoque:'tag',entrada:'entrada',saida:'saida',saldo:'estoque',reserva:'reserva',conferido:'conferido'};
+// do Estoque é o do botão Tags. M-627: Centro de custo e Produto categoria.
+const movFiltrar={cor:'cor',condicao:'condicao',centro_custo:'centro_custo',categoria:'categoria',estoque:'tag',entrada:'entrada',saida:'saida',saldo:'estoque',reserva:'reserva',conferido:'conferido'};
 const movOff=Object.fromEntries([...new Set([...Object.keys(movFiltroNomes),...Object.values(movFiltrar)])].map(k=>[k,new Set()]));
 // Os que olham cada código (os outros olham a linha) e os que são pelo sinal de um número da linha.
-const MOV_POR_CODIGO=['tag','categoria','situacao'],MOV_SINAL={estoque:'saldo',entrada:'entrada',saida:'saida',reserva:'reserva'};
+const MOV_POR_CODIGO=['tag','centro_custo','categoria','situacao'],MOV_SINAL={estoque:'saldo',entrada:'entrada',saida:'saida',reserva:'reserva'};
 // Os "Filtrar" abertos no menu Layout (as colunas).
 const movFiltrarAbertos=new Set();
 // O quadro da direita: {tipo:'entradas'|'saidas', sku, de, ate, linhas (null = lendo), erro}.
@@ -72,9 +74,12 @@ const movNaTela=()=>typeof page!=='undefined'&&page==='products'&&!editingProduc
 // ─── Colunas e Layout (a escolha fica neste navegador, chave própria) ─────────────────────────────
 // [chave, nome no Layout, cabeçalho, largura em px]. A Descrição fica sempre, à esquerda, com o resto
 // (nunca menos de 240px; a tabela rola para o lado dentro da moldura). M-383: o Estoque são as tags de envio
-// (50px cada) e o Total, o 64px dele.
+// (50px cada) e o Total, o 64px dele. M-627 (07/12/2026): depois do Código, o Centro de custo e a categoria do
+// produto. Quem já tinha colunas guardadas também as vê: a chave guarda todas as colunas (movColunasMarcar), então
+// a que não está nela nunca foi vista e entra à vista; na ordem guardada, entra logo depois do Código (ordemLista).
 const movColunas=[
  ['produto_modelo','Produto modelo','Produto modelo',118],['cor','Cor','Cor',88],['condicao','Condição','Condição',88],['code','Código (SKU)','Código',104],
+ ['centro_custo','Centro de custo','Centro de custo',110],['categoria','Produto categoria','Produto categoria',110],
  ['estoque','Estoque','Estoque',64],['entrada','Entrada','Entrada',68],['saida','Saída','Saída',68],['saldo','Saldo','Saldo',68],['reserva','Reserva','Reserva',68],
  ['pedidos_enviados','Pedidos enviados','Pedidos enviados',80],['pedidos_conferidos','Pedidos conferidos','Pedidos conferidos',80],['conferido','Conferido','Conferido',80],
 ].map(([key,label,head,width])=>({key,label,head,width}));
@@ -125,7 +130,7 @@ function movLinha(r){
  const sku=movTexto(r?.sku);
  return {sku,numero:movTexto(r?.numero)||sku,tag_envio:movTexto(r?.tag_envio),condicao:movTexto(r?.condicao),
   nome:movTexto(r?.nome),descricao:movTexto(r?.descricao)||movTexto(r?.nome),produto_modelo:movTexto(r?.produto_modelo),
-  cor:movTexto(r?.cor),categoria:movTexto(r?.categoria),situacao:movTexto(r?.situacao),
+  cor:movTexto(r?.cor),categoria:movTexto(r?.categoria),centro_custo:movTexto(r?.centro_custo),situacao:movTexto(r?.situacao),
   entrada:Math.abs(movNum(r?.entrada)),saida:Math.abs(movNum(r?.saida)),saldo:movNum(r?.saldo),reserva:movNum(r?.reserva),
   pedidos_enviados:movPedidos(r?.pedidos_enviados),pedidos_conferidos:movPedidos(r?.pedidos_conferidos),conferido:r?.conferido===true};
 }
@@ -138,8 +143,11 @@ const movTagsDe=d=>Array.isArray(d?.tags_envio)?[...new Set(d.tags_envio.map(mov
 const movNumeroDe=r=>movTags.length?r.numero:r.sku;
 function movProduto(chave,codigos){
  const primeiro=k=>codigos.find(r=>r[k])?.[k]||'',{nome,descricao}=codigos[0],n=codigos.filter(r=>r.conferido).length;
- const condicao=[...new Set(codigos.flatMap(r=>r.condicao.split(',').map(movTexto)))].filter(Boolean).sort((a,b)=>a.localeCompare(b,'pt-BR')).join(', ');
+ const juntos=lista=>[...new Set(lista)].filter(Boolean).sort((a,b)=>a.localeCompare(b,'pt-BR')).join(', ');
+ const condicao=juntos(codigos.flatMap(r=>r.condicao.split(',').map(movTexto)));
  const l={chave,codigos,nome,descricao,produto_modelo:primeiro('produto_modelo'),cor:primeiro('cor'),condicao,conferido:n===codigos.length,parcial:n>0&&n<codigos.length};
+ // M-627: o Centro de custo e a categoria dos códigos da linha, sem repetir (A–Z), como a Condição.
+ for(const k of ['centro_custo','categoria'])l[k]=juntos(codigos.map(r=>r[k]));
  for(const k of MOV_NUMEROS)l[k]=codigos.reduce((soma,r)=>soma+r[k],0);
  // M-386: o pedido que saiu por duas tags do produto está uma vez só.
  for(const k of MOV_PEDIDOS)l[k]=codigos.every(r=>r[k])?[...new Set(codigos.flatMap(r=>r[k]))]:null;
@@ -165,16 +173,16 @@ function movTagConfere(){
 }
 
 // Filtros como os da lista Produtos, com as opções que as linhas têm; os de número, pelo sinal (Estoque pelo
-// Saldo). M-387: Cor e Condição pelo texto da célula, na lista inteira (e nas linhas que Tags, Categoria e Situação
-// reduzem: o texto delas pode ser outro). M-388: Tags, só as tags de envio.
+// Saldo). M-387: Cor e Condição pelo texto da célula, na lista inteira (e nas linhas que Tags, Centro de custo,
+// Categoria e Situação reduzem: o texto delas pode ser outro). M-388: Tags, só as tags de envio. M-627: Centro de
+// custo e Produto categoria, pelo valor de cada código; o vazio de todos é "(em branco)".
 function movOpcoes(key){
  if(key==='tag')return movTags.map(t=>[t,t]);
  if(MOV_SINAL[key])return [['N','Negativo'],['P','Positivo'],['Z','Zerado']];
  if(key==='conferido')return [['N','Não'],['S','Sim']];
  const vistos=new Set();let vazio=false;
  for(const r of MOV_POR_CODIGO.includes(key)?movRows||[]:[...movJuntar(movRows||[]),...movJuntar(movCodigosFiltrados())]){const v=r[key];if(v)vistos.add(v);else vazio=true;}
- const nenhum=key==='categoria'?'Sem categoria':'(em branco)';
- return [...[...vistos].sort((a,b)=>a.localeCompare(b,'pt-BR')).map(v=>[v,v]),...(vazio?[[MOV_SEM,nenhum]]:[])];
+ return [...[...vistos].sort((a,b)=>a.localeCompare(b,'pt-BR')).map(v=>[v,v]),...(vazio?[[MOV_SEM,'(em branco)']]:[])];
 }
 function movFatia(r,key){
  if(key==='conferido')return r.conferido?'S':'N';
@@ -182,11 +190,12 @@ function movFatia(r,key){
 }
 // Ligado: alguma opção desmarcada.
 const movFiltroLigado=key=>movOff[key].size>0&&movOpcoes(key).some(([v])=>movOff[key].has(v));
-// M-385 (03/12/2026): Tags, Categoria e Situação olham cada código, e a linha leva só os que passam. A busca (em
-// qualquer código da linha, ou o número dela) e os outros filtros valem para a linha inteira, pelo total dela.
+// M-385 (03/12/2026): Tags, Categoria e Situação olham cada código, e a linha leva só os que passam (M-627: e o
+// Centro de custo). A busca (em qualquer código da linha, ou o número dela) e os outros filtros valem para a linha
+// inteira, pelo total dela.
 // M-388: com alguma tag de envio desmarcada, só os códigos das marcadas (o que só aparece no Total sai).
 function movCodigosFiltrados(){
- const marcadas=movFiltroLigado('tag')?movTags.filter(t=>!movOff.tag.has(t)):null,ligados=['categoria','situacao'].filter(k=>movOff[k].size);
+ const marcadas=movFiltroLigado('tag')?movTags.filter(t=>!movOff.tag.has(t)):null,ligados=MOV_POR_CODIGO.filter(k=>k!=='tag'&&movOff[k].size);
  return (movRows||[]).filter(r=>(!marcadas||marcadas.includes(r.tag_envio))&&!ligados.some(k=>movOff[k].has(movFatia(r,k))));
 }
 function movJuntar(codigos){
@@ -375,7 +384,7 @@ function movEstoqueCelulas(l){
 function movCelula(c,l){
  const clicado=movClicado(l),r=clicado||l,cls=`p2-num${movFina(c)}`;
  switch(c.key){
-  case 'produto_modelo':case 'cor':case 'condicao':return movCelulaTexto(l[c.key],cls);
+  case 'produto_modelo':case 'cor':case 'condicao':case 'centro_custo':case 'categoria':return movCelulaTexto(l[c.key],cls);
   case 'code':return movCelulaTexto(clicado?clicado.sku:movNumeroTexto(l),cls);
   case 'estoque':return movEstoqueCelulas(l);
   case 'entrada':case 'saida':return movAbrirCelula(l,c.key,cls);
@@ -396,10 +405,25 @@ function movCabeca(cols){
  const saldo=t=>`<th class="p2-num mov-fina" data-mov-saldo="${esc(t)}">${esc(t)}</th>`;
  return `<thead><tr><th class="mov-desc"${alto}>Descrição</th>${cols.map(th).join('')}</tr>${dois?`<tr>${[...movTagsVistas(),'Total'].map(saldo).join('')}</tr>`:''}</thead>`;
 }
-function movTabela(linhas,cols){
+// M-628 (07/12/2026): a linha de Total, a última da tabela, em todas as páginas: a lista filtrada inteira (a do contador,
+// depois de busca, filtros e Data), sempre pelo total de cada linha (nunca a tag clicada, como o contador e o Excel).
+// Uma célula por coluna à vista, na ordem do Layout; só as seis abaixo têm número, no formato das células (zero, "—"):
+// Entrada e Saída somam o período, Saldo e Reserva os de agora, e Pedidos enviados e conferidos contam o pedido uma vez
+// só (a conta do contador, não a soma da coluna). "Total dos N produtos" ocupa as colunas antes da 1ª das seis à vista;
+// sem nenhuma delas à vista (ou sem a lista lida), não há linha de Total. Resposta sem os pedidos: vazia, como a célula.
+const MOV_SOMAS=['entrada','saida','saldo','reserva','pedidos_enviados','pedidos_conferidos'];
+function movSoma(linhas,cols){
+ const i=cols.findIndex(c=>MOV_SOMAS.includes(c.key));if(!movRows||i<0)return '';
+ const celulas=c=>1+movTagsNa(c),antes=cols.slice(0,i).reduce((n,c)=>n+celulas(c),1);
+ const total=k=>!MOV_PEDIDOS.includes(k)?linhas.reduce((n,l)=>n+l[k],0):linhas.every(l=>l[k])?new Set(linhas.flatMap(l=>l[k])).size:null;
+ const td=c=>{if(!MOV_SOMAS.includes(c.key))return '<td></td>'.repeat(celulas(c));const n=total(c.key);return `<td data-mov-soma="${c.key}">${n===null?'':n?qty(n):MOV_TRACO}</td>`;};
+ const texto=linhas.length===1?'Total de 1 produto':`Total dos ${qty(linhas.length)} produtos`;
+ return `<tfoot data-mov-somas><tr><td class="mov-soma-texto" colspan="${antes}" data-mov-soma-texto>${texto}</td>${cols.slice(i).map(td).join('')}</tr></tfoot>`;
+}
+function movTabela(linhas,cols,todas){
  const vazio=movCarregando&&!movRows?'Carregando…':'Nenhum produto corresponde à pesquisa.';
  const corpo=linhas.map(l=>movLinhaHtml(l,cols)).join('')||empty(cols.reduce((n,c)=>n+1+movTagsNa(c),1),vazio);
- return `<div class="p2-frame p2-list-frame mov-frame" data-mov-frame><table class="p2-grid p2-list mov-grid"><colgroup><col class="mov-col-desc">${cols.map(c=>`${'<col class="mov-col-tag">'.repeat(movTagsNa(c))}<col class="mov-col-${c.key}">`).join('')}</colgroup>${movCabeca(cols)}<tbody>${corpo}</tbody></table></div>`;
+ return `<div class="p2-frame p2-list-frame mov-frame" data-mov-frame><table class="p2-grid p2-list mov-grid"><colgroup><col class="mov-col-desc">${cols.map(c=>`${'<col class="mov-col-tag">'.repeat(movTagsNa(c))}<col class="mov-col-${c.key}">`).join('')}</colgroup>${movCabeca(cols)}<tbody>${corpo}</tbody>${movSoma(todas,cols)}</table></div>`;
 }
 function movPaginas(n){
  return `<div class="reference-pager p2-pager mov-pager"><span>${Math.min(movOffset+1,n)}–${Math.min(movOffset+MOV_PAGINA,n)} de ${n}</span><div><button type="button" class="action" data-mov-pagina="-1" ${movOffset===0?'disabled':''}>Anterior</button><button type="button" class="action" data-mov-pagina="1" ${movOffset+MOV_PAGINA>=n?'disabled':''}>Próxima</button></div></div>`;
@@ -446,10 +470,11 @@ function movConta(linhas){
  if(linhas.every(l=>MOV_PEDIDOS.every(k=>l[k])))conta.push(plural(pedidos('pedidos_enviados'),'pedido enviado','pedidos enviados'),plural(pedidos('pedidos_conferidos'),'pedido conferido','pedidos conferidos'));
  return conta.join(' · ');
 }
-// A barra: Buscar | Estoque | Tags | Categoria | Situação | Data | Layout | Excel | Atualizar | contador.
+// A barra: Buscar | Estoque | Tags | Situação | Data | Layout | Excel | Atualizar | contador (M-627: sem a Categoria,
+// que é o "Filtrar" da coluna Produto categoria).
 function movBarra(filtradas){
  const conta=movRows?movConta(filtradas):movCarregando?'Carregando…':'';
- return `<form id="movimentacao-bar" class="catalog-bar" role="search" data-mov-bar><label class="catalog-bar-search">${catalogBarIcons.search}<input name="query" data-mov-q value="${esc(movQuery)}" maxlength="300" placeholder="Buscar por SKU ou nome..." aria-label="Buscar por SKU ou nome" autocomplete="off"></label>${['estoque','tag','categoria','situacao'].map(movFiltroMenu).join('')}${movDataMenu()}${movLayoutMenu()}<button type="button" class="catalog-bar-button" data-mov-excel ${movRows?'':'disabled'}>${catalogBarIcons.download}Excel</button><button type="button" class="catalog-bar-button catalog-bar-primary" data-mov-atualizar>${catalogBarIcons.refresh}Atualizar</button><div class="catalog-bar-end"><span class="catalog-bar-count" data-mov-count>${conta}</span></div></form>`;
+ return `<form id="movimentacao-bar" class="catalog-bar" role="search" data-mov-bar><label class="catalog-bar-search">${catalogBarIcons.search}<input name="query" data-mov-q value="${esc(movQuery)}" maxlength="300" placeholder="Buscar por SKU ou nome..." aria-label="Buscar por SKU ou nome" autocomplete="off"></label>${Object.keys(movFiltroNomes).map(movFiltroMenu).join('')}${movDataMenu()}${movLayoutMenu()}<button type="button" class="catalog-bar-button" data-mov-excel ${movRows?'':'disabled'}>${catalogBarIcons.download}Excel</button><button type="button" class="catalog-bar-button catalog-bar-primary" data-mov-atualizar>${catalogBarIcons.refresh}Atualizar</button><div class="catalog-bar-end"><span class="catalog-bar-count" data-mov-count>${conta}</span></div></form>`;
 }
 // A aba (app.js, products()). Ao entrar: lê de novo, sem menu nem quadro abertos.
 function movimentacaoPage(){
@@ -464,7 +489,7 @@ function movimentacaoPage(){
  if(movInvalida)lista='<p class="lst-erro" role="alert" data-mov-confira>Confira De e Até.</p>';
  else if(movErro===MOV_SEM_ACESSO)lista=`<p class="lst-erro" role="alert" data-mov-sem-acesso>${esc(movErro)}</p>`;
  else if(movErro)lista=`<p class="lst-erro" role="alert" data-mov-erro>${esc(movErro)} <button type="button" class="lst-link" data-mov-retry>Tentar de novo</button></p>`;
- else lista=movTabela(pagina,cols)+movPaginas(filtradas.length);
+ else lista=movTabela(pagina,cols,filtradas)+movPaginas(filtradas.length);
  const corpo=movQuadro?`<div class="p2-split mov-split"><div class="p2-split-list">${lista}</div>${movQuadroHtml()}</div>`:lista;
  return `<section class="native-list mov-list" data-mov-tela>${movBarra(filtradas)}${corpo}</section>`;
 }
@@ -641,7 +666,8 @@ setInterval(()=>{
 // sem redesenhar: foco, rolagem, menu, filtros e página ficam. M-384: na linha do produto, os números que ela
 // está mostrando (o total ou a tag clicada), os das tags e o Total; a tag clicada fica. M-386: também os Pedidos
 // enviados e conferidos e o contador; depois de um Conferido, é esta mesma releitura. Erro: fica o que estava,
-// sem aviso. Quem só tiver esta aba (M-258) não tem o state nem a rota leve: só relê depois do Conferido.
+// sem aviso. Quem só tiver esta aba (M-258) não tem o state nem a rota leve: só relê depois do Conferido. M-628: e a
+// linha de Total, trocada inteira (ela não tem foco nem clique).
 const MOV_RELER_MS=15000,MOV_NUMEROS=['entrada','saida','saldo','reserva'],MOV_PEDIDOS=['pedidos_enviados','pedidos_conferidos'],MOV_RELIDOS=[...MOV_NUMEROS,...MOV_PEDIDOS];
 let movRelidoEm=-Infinity,movRelerTimer=0,movRelerSkus=new Set(),movRelerIndo=new Set(),movRelerSeq=0;
 function movSaldoMudou(skus){
@@ -671,7 +697,9 @@ async function movReler(){
    mudou.add(r);
   }
   for(const l of movPagina)if(l.codigos.some(r=>mudou.has(r)))movPintarLinha(movProduto(l.chave,l.codigos));
-  const conta=document.querySelector('[data-mov-count]');if(conta)conta.textContent=movConta(movLista.map(l=>movProduto(l.chave,l.codigos)));
+  const lista=movLista.map(l=>movProduto(l.chave,l.codigos)),conta=document.querySelector('[data-mov-count]');if(conta)conta.textContent=movConta(lista);
+  const somas=document.querySelector('table.mov-grid>tfoot');
+  if(somas){const t=document.createElement('table');t.innerHTML=movSoma(lista,movColunasVisiveis());const nova=t.querySelector('tfoot');if(nova&&nova.outerHTML!==somas.outerHTML)somas.replaceWith(nova);}
   // M-388: e o saldo das tags, com o Layout aberto.
   for(const s of document.querySelectorAll('[data-mov-tag-saldo]'))s.textContent=movTagSaldo(s.dataset.movTagSaldo);
  }

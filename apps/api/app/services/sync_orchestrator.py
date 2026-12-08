@@ -50,7 +50,13 @@ from app.models import (
 )
 from app.models.alert import ESCOPO_EQUIPE
 from app.security.cipher import decrypt_json, encrypt_json
-from app.services import estoque_familia, estoque_virtual, saldo_lojas_erp, vinculo_saude
+from app.services import (
+    estoque_familia,
+    estoque_virtual,
+    produto_excluido_copia,
+    saldo_lojas_erp,
+    vinculo_saude,
+)
 from app.services.alerts import emit_alert
 from app.services.job_details import append_job_detail
 from app.services.marketplaces.base import SyncResult, SyncStatus
@@ -276,7 +282,9 @@ class SyncOrchestrator:
         None = segue a consulta ao Bling de sempre:
           * a chave não vale ou o ERP não sabe o saldo do código;
           * produto excluído aqui ('E'): a reconferência no Bling é a de sempre (o ERP não
-            revive nem exclui produto do DaVinci enquanto os dois cadastros convivem);
+            revive produto do DaVinci enquanto os dois cadastros convivem; 07/12/2026, M-618:
+            o "deleted" do cadastro do ERP segura o 'E' em `_reviver_se_voltou`, e quem põe o
+            'E' é services/produto_excluido_copia);
           * o próprio Bling avisou que o cadastro do produto mudou (`_aviso_de_cadastro`): aí o
             Bling é lido, e só se ele não responder (`bling_calado`) o envio segue por aqui;
           * `BLING_API_BASE` aponta para o ERP (dia da troca): a "consulta ao Bling" já é ao
@@ -350,7 +358,7 @@ class SyncOrchestrator:
                     product.bling_product_id = int(new_bling_id)
         if smart.get("excluido"):
             return self._marcar_excluido(product, link, smart)
-        self._reviver_se_voltou(product, smart)
+        await self._reviver_se_voltou(product, smart)
         parsed = parse_bling_product(raw) if raw else {}
         new_stock = smart.get("stock") if smart.get("stock") is not None else parsed.get("stock")
         qty_before = link.stock if link is not None else product.stock
@@ -484,11 +492,15 @@ class SyncOrchestrator:
         ).scalars().all()
         return bool(outro)
 
-    def _reviver_se_voltou(self, product: Product, smart: dict) -> None:
+    async def _reviver_se_voltou(self, product: Product, smart: dict) -> None:
         """Produto 'E' aqui que o Bling diz estar vivo de novo: volta a publicar
         estoque. Achado por SKU num produto ativo → 'A' (o caso do SKU em outro
         produto ativo do DaVinci já virou excluído em `_ler_bling`). Lido
-        direto como ativo/inativo → espelha."""
+        direto como ativo/inativo → espelha.
+
+        07/12/2026 (M-618): o código excluído no cadastro do ERP ("deleted") fica 'E' mesmo
+        com o Bling dizendo que está vivo — a trava única
+        (`produto_excluido_copia.pode_voltar`); o anúncio continua com 0."""
         if product.situacao != "E":
             return
         if smart.get("found_via") in ("sku_search", "sku_search_inactive"):
@@ -497,6 +509,14 @@ class SyncOrchestrator:
             nova = ((smart.get("raw") or {}).get("situacao") or "").upper()[:1]
             if nova not in ("A", "I"):
                 return
+        if not await produto_excluido_copia.pode_voltar(product.sku):
+            logger.info(
+                "sku_voltou_no_bling_excluido_no_erp",
+                product_id=str(product.id),
+                sku=product.sku,
+                situacao=nova,
+            )
+            return
         logger.info(
             "sku_voltou_no_bling", product_id=str(product.id), sku=product.sku, situacao=nova
         )

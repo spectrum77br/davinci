@@ -33,7 +33,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Integration, IntegrationPlatform, LinkSyncStatus, Product, ProductLink
-from app.services import bling_product_create
+from app.services import bling_product_create, produto_excluido_copia
 from app.services.marketplaces.bling import BlingCloudflareError
 
 logger = structlog.get_logger()
@@ -128,13 +128,21 @@ async def _reativar(session: AsyncSession, bling_id: int, codigo: str) -> int:
     """Ativo no Bling e inativo aqui (29/09: dg078.pi+a020.pi estava 'I') — a
     busca de Devoluções e as telas só mostram ativo. O Bling é a fonte. Só pelo
     id do Bling: pelo código, poderia reativar uma cópia velha (produto apagado
-    e recriado no Bling com o mesmo código) com o estoque de quando foi excluída."""
+    e recriado no Bling com o mesmo código) com o estoque de quando foi excluída.
+
+    07/12/2026 (M-618): o código excluído no cadastro do ERP ("deleted") não volta a "A" (nem
+    do "E", nem do "I") — a trava única (produto_excluido_copia.pode_voltar)."""
     linhas = (
         await session.execute(select(Product).where(Product.bling_product_id == bling_id))
     ).scalars().all()
     if not linhas or any((p.situacao or "A") == "A" for p in linhas):
         return 0
     prod = linhas[0]
+    if not await produto_excluido_copia.pode_voltar(prod.sku):
+        logger.info(
+            "produto_reativado_pelo_bling_excluido_no_erp", sku=prod.sku, antes=prod.situacao
+        )
+        return 0
     logger.info("produto_reativado_pelo_bling", sku=prod.sku, antes=prod.situacao)
     prod.situacao = "A"
     await session.commit()

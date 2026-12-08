@@ -13,6 +13,8 @@
 .mov-grid .mov-col-produto_modelo{width:118px}
 .mov-grid .mov-col-cor,.mov-grid .mov-col-condicao{width:88px}
 .mov-grid .mov-col-code{width:104px}
+/* M-627 (07/12/2026): Centro de custo e Produto categoria, logo depois do Código, texto no centro (p2-num). */
+.mov-grid .mov-col-centro_custo,.mov-grid .mov-col-categoria{width:110px}
 .mov-grid .mov-col-tag{width:50px}
 .mov-grid .mov-col-estoque{width:64px}
 .mov-grid .cons-col-fotos{width:88px}
@@ -28,6 +30,12 @@
 /* M-385: a caixinha travada do total de vários códigos (aria-disabled) fica na cor do tema. */
 .mov-grid .mov-conferido input{vertical-align:middle;cursor:pointer}
 .mov-grid .mov-conferido input:disabled,.mov-grid .mov-conferido input[aria-disabled=true]{cursor:not-allowed}
+/* M-628 (07/12/2026): a linha de Total, a última da tabela (tfoot, em todas as páginas): 40px, 12px em negrito, o
+   traço de cima das linhas e fundo branco; os totais no centro da coluna, com mais folga (8px 6px) que as células;
+   "Total dos N produtos" à esquerda. */
+.mov-grid>tfoot>tr{height:40px}
+.mov-grid>tfoot>tr>td{padding:8px 6px;border:0;border-top:1px solid rgb(229,231,235);background:#fff;font-size:12px;font-weight:700;line-height:16px;color:rgb(15,23,41);text-align:center;vertical-align:middle;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mov-grid>tfoot>tr>td.mov-soma-texto{text-align:left}
 
 /* Só na tela: a linha do quadro aberto com o fundo claro do tema (rgb(239,246,255) no Azul), SEM a
    barra da linha aberta do Pedidos 2; o número aberto (Entrada ou Saída) com o contorno do estoque
