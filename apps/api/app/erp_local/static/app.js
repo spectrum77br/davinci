@@ -355,7 +355,7 @@ function render() {
 }
 
 function message(value,error=false) {
-  notice.textContent=value; notice.hidden=false;notice.classList.toggle('error',error);
+  notice.textContent=value; notice.hidden=false;notice.classList.toggle('error',error);notice.classList.remove('is-cinza');
 }
 
 let stateAt=null;

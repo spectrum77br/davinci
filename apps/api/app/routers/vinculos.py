@@ -6,6 +6,9 @@
     POST /api/vinculos/desfazer-por-produtos  M-616: os vínculos dos produtos excluídos no
                                         cadastro (simular lista; gravar zera o anúncio com
                                         estoque e desfaz, em todas as contas)
+    POST /api/vinculos/depois-da-exclusao  M-619: a lixeira do Estoque › Produtos acabou de
+                                        excluir — faz na hora o que o vigia de exclusões faria
+                                        (cópia, tela Vendas e vínculos) e devolve cada parte
 
 POST (não PATCH): o `davinciPost` do ERP (Produtos 2) só faz POST. As respostas trazem o vínculo
 como ficou — a linha da tela muda com elas, sem esperar a cópia. Recusa = {code, message} em
@@ -22,8 +25,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
 from app.deps.auth import require_active_user, require_permission
+from app.deps.erp import require_erp_pedidos
 from app.models import User
 from app.schemas.vinculos import (
+    DepoisDaExclusaoIn,
     DesfazerIn,
     DesfazerOut,
     DesfazerPorProdutosIn,
@@ -98,3 +103,18 @@ async def desfazer_por_produtos(
     return await svc.desfazer_por_produtos(
         session, body.skus, simular=body.simular, ator_id=user.id
     )
+
+
+@router.post("/depois-da-exclusao")
+async def depois_da_exclusao(
+    body: DepoisDaExclusaoIn,
+    _u: Annotated[User, Depends(require_erp_pedidos)],
+) -> dict:
+    """M-619: logo depois do product.delete, a janela da lixeira pede aqui o que o vigia de
+    exclusões faria em até 1 min (services/produtos_excluidos): a cópia products, a tela Vendas e
+    os vínculos dos anúncios, só dos códigos que já estão excluídos no cadastro do ERP. Devolve
+    {"situacao", "codigos", "partes": {copia_products, vendas, vinculos}} para a janela dizer o
+    que foi feito. O que não der fica com o vigia e as redes de segurança, como sempre."""
+    from app.services import produtos_excluidos
+
+    return await produtos_excluidos.agora(body.skus)

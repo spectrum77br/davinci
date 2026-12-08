@@ -127,6 +127,13 @@ class EstoqueVirtualOut(BaseModel):
 class DesfazerPorProdutosIn(BaseModel):
     """M-616: os códigos com a tag, como no cadastro (dg1021.pi, dg1021.pi+a001.pi)."""
 
-    skus: list[str] = Field(min_length=1, max_length=500)
+    # Até 1000, como o lote do product.delete do ERP.
+    skus: list[str] = Field(min_length=1, max_length=1000)
     # True (o padrão) só lista o que aconteceria; False grava, e só código já excluído no cadastro.
     simular: bool = True
+
+
+class DepoisDaExclusaoIn(BaseModel):
+    """M-619: os códigos (com a tag) que a lixeira do Estoque › Produtos acabou de excluir."""
+
+    skus: list[str] = Field(min_length=1, max_length=1000)

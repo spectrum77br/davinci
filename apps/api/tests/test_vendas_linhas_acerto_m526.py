@@ -1357,7 +1357,9 @@ async def test_m617_job_depois_da_exclusao_vendas_com_os_pontos_vazios(
     # 07/12/2026 (M-618): a parte da cópia products, com a chave desligada (padrão), só simula.
     assert out["copia_products"]["situacao"] in ("desligada", "nada_a_fazer")
     assert out["copia_products"]["chave"] is False
-    assert out["vinculos"] == {"situacao": "a_fazer"}
+    # 08/12/2026 (M-616): o ponto dos vínculos deixou de ser vazio; aqui o produto não tem anúncio.
+    assert out["vinculos"]["situacao"] == "nada_a_fazer"
+    assert (out["vinculos"]["total"], out["vinculos"]["falhas"]) == (0, [])
     assert out["vendas"]["situacao"] == acerto.ACERTADO
     assert (await p1._linhas(db))[carregada.linha["c2"]]["is_active"] is False
     nomes = {getattr(f, "name", None) for f in worker.WorkerSettingsUI.functions}

@@ -132,6 +132,36 @@ async def depois_da_exclusao(codigos: Sequence[str]) -> dict:
     return out
 
 
+async def agora(codigos: Sequence[str]) -> dict:
+    """M-619: a janela da lixeira do Estoque › Produtos acabou de excluir estes códigos e não
+    espera o vigia: as mesmas partes, na hora, só para os que já estão "deleted" no cadastro do
+    ERP (lido agora). Eles entram nos vistos ANTES, para o vigia não mandar o mesmo lote de novo;
+    se uma parte pedir nova tentativa, `depois_da_exclusao` os tira dos vistos e o vigia refaz.
+    O cadastro não respondeu: "erp_fora", nada foi feito aqui (o vigia faz quando responder)."""
+    from app.redis_client import redis
+    from app.services import produto_excluido_copia
+
+    pedidos = _codigos(codigos)
+    excluidos = await produto_excluido_copia.excluidos_no_cadastro(idade_maxima=0)
+    if excluidos is None:
+        return {"situacao": "erp_fora", "codigos": [], "partes": {}}
+    lista = [c for c in pedidos if c.lower() in excluidos]
+    if not lista:
+        return {"situacao": "nada", "codigos": [], "partes": {}}
+    try:
+        if _texto(await redis.type(CHAVE_VISTOS)) == "set":
+            await redis.sadd(CHAVE_VISTOS, *sorted(c.lower() for c in lista))
+    except Exception as e:  # noqa: BLE001 — sem os vistos, o vigia só repete (não acha o que fazer)
+        logger.warning("produtos_excluidos_agora_sem_vistos", erro=type(e).__name__)
+    partes = await depois_da_exclusao(lista)
+    logger.info(
+        "produtos_excluidos_agora",
+        codigos=lista[:20],
+        **{nome: (r or {}).get("situacao") for nome, r in partes.items()},
+    )
+    return {"situacao": "feito", "codigos": lista, "partes": partes}
+
+
 # --------------------------------------------------------------- o vigia (cron de 1 min)
 
 

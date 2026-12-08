@@ -549,6 +549,24 @@ html[data-tema] .p2-side .p2-moves:not(.p2-parts) .p2-col-qty{width:52px}
 .p2-tag-list em{font-style:normal}
 .p2-code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
 .p2-tag-warning{margin:8px 0 0;padding:8px 10px;border:1px solid rgb(253,230,138);border-radius:4px;background:rgb(255,251,235);color:rgb(146,64,14);font-size:12px}
+/* M-619 + M-625 (08/12/2026): a janela "Excluir selecionados" em passos. Fechar no canto de cima, as tabelas com
+   as linhas e as letras da lista (rolam dentro da janela), a nota em cinza e a faixa de aviso cinza do "Não" do
+   passo Kits. Nenhuma cor nova. */
+#product-delete-dialog{width:min(980px,calc(100vw - 48px));max-height:calc(100vh - 48px);overflow:auto}
+#product-delete-dialog h2{margin-right:96px}
+#product-delete-dialog .p2-lix-fechar{position:absolute;top:20px;right:24px;margin:0}
+.p2-lix{font-size:12px;line-height:16px;color:rgb(15,23,41)}
+.p2-lix p{margin:8px 0}
+.p2-lix .p2-lix-passo{margin:-12px 0 12px;color:rgb(107,114,128)}
+.p2-lix-tabela{max-height:320px;overflow:auto;margin:8px 0;border:1px solid rgb(229,231,235);border-radius:4px}
+.p2-lix-tabela table{width:100%;border-collapse:collapse;background:none}
+.p2-lix-tabela th{position:sticky;top:0;padding:6px 8px;border:0;border-bottom:1px solid rgb(229,231,235);background:rgb(249,250,251);color:rgb(107,114,128);font-size:11px;font-weight:600;line-height:14px;text-align:left;text-transform:none;letter-spacing:0;white-space:nowrap}
+.p2-lix-tabela td{padding:6px 8px;border:0;border-bottom:1px solid rgb(229,231,235);font-size:12px;line-height:16px;text-align:left;white-space:normal;vertical-align:top}
+.p2-lix-tabela tr:last-child td{border-bottom:0}
+.p2-lix-tabela .p2-num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.p2-lix .p2-lix-nota{color:rgb(107,114,128)}
+.p2-lix .p2-lix-codigos{overflow-wrap:anywhere}
+#notice.is-cinza{background:rgb(241,245,249);color:rgb(51,65,85)}
 /* M-529 (06/12/2026): Fotos no MEGA, no fim do menu Configuração (veio da sub-aba Produtos da tela Vendas): um
    traço fino, o título como o do menu, o selo redondo com as cores dos selos de Fotos (.p2-midia: azul-claro
    conectado, âmbar desconectado, cinza verificando / fora do ar) e os dois itens como os do Incluir. A prévia do

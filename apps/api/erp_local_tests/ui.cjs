@@ -146,6 +146,12 @@ async function setup(overrides={},address='http://127.0.0.1:8765',{before}={}) {
     if(String(url).startsWith('/api/produto-regras/'))return {ok:false,status:503,json:async()=>({})};
     // M-126: os quadros Fotos medidas / Fotos salvado também vêm do DaVinci; sem ele, "—".
     if(String(url).startsWith('/api/produto-midias/'))return {ok:false,status:503,json:async()=>({})};
+    // M-619/M-625: o que a janela da lixeira lê antes de excluir (nada a recusar, nada a mostrar) e pede depois.
+    if(String(url)==='/api/erp-local/produtos/recusas')return {ok:true,status:200,json:async()=>({recusas:[]})};
+    if(String(url)==='/api/pricing/previa-exclusao')return {ok:true,status:200,json:async()=>({ligado:true,saem:[],continuam:[],kits:[],linhas:[]})};
+    if(String(url)==='/api/importacao/previa-exclusao')return {ok:true,status:200,json:async()=>([])};
+    if(String(url)==='/api/vinculos/desfazer-por-produtos')return {ok:true,status:200,json:async()=>({situacao:'simulado',anuncios:[],total:0})};
+    if(String(url)==='/api/vinculos/depois-da-exclusao')return {ok:true,status:200,json:async()=>({situacao:'feito',partes:{}})};
     assert.ok(url.startsWith('/api/erp-local/'));
     if(options?.method==='POST')requests.push(JSON.parse(options.body));
     return {ok:true,status:200,json:async()=>options?.method==='POST'?(url.endsWith('/price-preview')?snapshot.price_preview:{replayed:false}):url.includes('/reference/')?{items:[],total:0,offset:0,limit:50}:snapshot};
@@ -11131,10 +11137,14 @@ test('M-40: the bar trash sends only the selected products, after confirmation',
  assert.equal(trash().disabled,true);assert.equal(trash().getAttribute('aria-label'),'Excluir selecionados');
  for(const gone of ['[data-product-status-batch]','[data-product-tags-batch]','[data-price-adjust-open]','[data-product-clone]','#price-adjust','[data-product-density]','[data-product-print]'])assert.equal(d.querySelector(gone),null,gone);
  pick('b.zero');assert.match(barCount(d),/· 1 selecionado$/);
- trash().click();assert.equal(requests.length,0);
- d.querySelector('#product-delete-form [data-dialog-close]').click();assert.equal(requests.length,0);assert.equal(d.querySelector('#product-delete-form'),null);
- trash().click();d.querySelector('#product-delete-form').dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));await new Promise(r=>setImmediate(r));await new Promise(r=>setImmediate(r));
+ // M-619: a janela em passos; sem Vendas, Compras nem Kits, abre no passo Anúncios, o único com Excluir.
+ trash().click();await tick(8);assert.equal(requests.length,0);
+ const janela=()=>d.getElementById('product-delete-dialog');
+ assert.equal(janela().querySelector('h2').textContent,'Excluir selecionados');assert.equal(janela().querySelector('.p2-lix-passo').textContent,'Passo 1 de 1: Anúncios');
+ [...janela().querySelectorAll('[data-dialog-close]')].find(b=>b.textContent==='Cancelar').click();assert.equal(requests.length,0);assert.equal(janela(),null);
+ trash().click();await tick(8);janela().querySelector('[data-lix-excluir]').click();await tick(12);
  assert.equal(requests[0].kind,'product.delete');assert.deepEqual(requests[0].payload.items,[{sku:'b.zero',version:0}]);
+ assert.equal(janela().querySelector('[data-lix-resultado]').textContent,'1 produto excluído.');
 });
 
 test('service forms show only Envio and Especificações and keep values, and deleted products stay out',async()=>{
@@ -12048,10 +12058,14 @@ async function m363Page({products=m363Rows(),routes={},tags=m363Tags,...options}
  c.pager=()=>d.querySelector('.product-list .reference-pager span').textContent;
  c.marcados=()=>dom.window.__erp('[...productSelection].sort().join(" ")');
  // O que a lixeira, a categoria em massa e a troca de tag mandam ao servidor agora (o corpo de verdade).
+ // M-619: a janela em passos; segue até o passo Anúncios (Continuar, e Sim no passo Kits), lê a frase dos códigos
+ // e clica em Excluir.
  c.lixeira=async()=>{
-  const n=c.called('/api/erp-local/commands').length;d.querySelector('[data-product-delete]').click();
-  const form=d.getElementById('product-delete-form');if(!form)return null;
-  const texto=form.querySelector('p').textContent;c.submit(form);await tick(12);
+  const n=c.called('/api/erp-local/commands').length;d.querySelector('[data-product-delete]').click();await tick(8);
+  const janela=d.getElementById('product-delete-dialog');if(!janela)return null;
+  for(let i=0;i<4&&!janela.querySelector('[data-lix-excluir]');i++){const segue=janela.querySelector('[data-lix-continuar],[data-lix-sim]');if(!segue)return null;segue.click();}
+  const texto=janela.querySelector('[data-lix-codigos]').textContent;janela.querySelector('[data-lix-excluir]').click();await tick(12);
+  janela.remove();
   return {texto,itens:c.called('/api/erp-local/commands').slice(n).flatMap(x=>x.body.payload.items)};
  };
  c.massa=async(campos,valores={})=>{
@@ -12126,7 +12140,7 @@ test('M-363: a filter that leaves one code — the numbers stay whole, and the b
  assert.deepEqual(c.saldos('dg054.sp'),['—','118','—','—','—','152','270'],'os números são do produto inteiro');
  c.pick('dg054.sp');assert.equal(c.marcados(),'dg054.sp');assert.ok(d.querySelector('[data-product-select="dg054.sp"]').checked);
  // Lixeira: diz quantos e quais, e manda só ele.
- assert.deepEqual(await c.lixeira(),{texto:'1 código será movido para Excluídos: dg054.sp. Documentos, movimentos e histórico são preservados; produtos com estoque ou que compõem kits são recusados.',itens:[{sku:'dg054.sp',version:3}]});
+ assert.deepEqual(await c.lixeira(),{texto:'2 códigos serão excluídos: dg054.sp, dg054.sp+a003.sp+a004.sp.',itens:[{sku:'dg054.sp',version:3},{sku:'dg054.sp+a003.sp+a004.sp',version:3}]},'M-619: o kit que tem o dg054.sp como peça vai junto, pelo Sim do passo Kits' );
  // Categoria, Preço e Tag em massa, com duas linhas marcadas.
  c.pick('dg054.sp');c.pick('a019.sp');
  const r=await c.massa(['category','price','tag'],{'price.amount':'10','tag.value':'.cd'});
@@ -12145,7 +12159,7 @@ test('M-363: the search hides a marked code — nothing sent touches it, the box
  assert.equal(c.conta(),'7 produtos · 2 selecionados','conta linhas');
  searchFor(dom,d,'dg054.ci');assert.equal(listed(d)[0],'dg054.ci');
  assert.equal(c.marcados().split(' ').length,7,'a busca não desmarca, como hoje');
- assert.deepEqual((await c.lixeira()).itens,[{sku:'dg054.ci',version:3}],'só o que a busca mostra');
+ assert.deepEqual((await c.lixeira()).itens,[{sku:'dg054.ci',version:3},{sku:'dg054.ci+a003.sp',version:3},{sku:'dg054.ci+a003.ci+a004.ci',version:3}],'só o que a busca mostra, e os kits dele (M-619: o Sim do passo Kits)');
  c.pick('dg054.ci');c.pick('dg054.ci');
  const r=await c.massa(['category'],{});assert.equal(r.codigos,'dg054.ci');
  assert.deepEqual(c.called('/api/erp-local/catalog/bulk-category').map(x=>x.body.skus),[['dg054.ci']]);
@@ -12162,7 +12176,7 @@ test('M-363: the search hides a marked code — nothing sent touches it, the box
 test('M-363: the confirmation says how many and which codes (after 10, "e mais N"), and what it names is what is sent',async()=>{
  const c=await m363Page(),{dom,document:d}=c,textos=[];dom.window.confirm=t=>{textos.push(t);return false;};
  c.pick('a019.cd');
- const um=await c.lixeira();assert.match(um.texto,/^5 códigos serão movidos para Excluídos: a019\.cd, a019\.ci, a019\.pi, a019\.ra, a019\.sp\. /);
+ const um=await c.lixeira();assert.equal(um.texto,'5 códigos serão excluídos: a019.cd, a019.ci, a019.pi, a019.ra, a019.sp.');
  assert.deepEqual(um.itens.map(i=>i.sku).sort(),['a019.cd','a019.ci','a019.pi','a019.ra','a019.sp']);
  d.querySelector('[data-product-selection-clear]')?.click();c.change(d.getElementById('products-all'),true);
  const todos=c.marcados().split(' ').sort((a,b)=>a.localeCompare(b,'pt-BR',{numeric:true})),primeiros=todos.slice(0,10).join(', ');assert.equal(todos.length,13);
@@ -12170,7 +12184,7 @@ test('M-363: the confirmation says how many and which codes (after 10, "e mais N
  assert.deepEqual(textos,[`Alterar o preço de 13 códigos: ${primeiros} e mais 3?`]);
  assert.equal(c.called('/api/erp-local/catalog/bulk-price').length,0,'recusado: nada vai');
  d.body.click();
- const varios=await c.lixeira();assert.match(varios.texto,/^13 códigos serão movidos para Excluídos: .* e mais 3\. /);
+ const varios=await c.lixeira();assert.match(varios.texto,/^13 códigos serão excluídos: .* e mais 3\.$/);
  assert.deepEqual(varios.itens.map(i=>i.sku).sort(),[...todos].sort());
 });
 
@@ -12510,7 +12524,7 @@ test('M-371 item 10: with a tag filtering, the bin, the bulk change, the tag swa
  const corpos=()=>['/api/erp-local/catalog/bulk-category','/api/erp-local/catalog/bulk-price','/api/produtos/trocar-tag/previa','/api/produtos/trocar-tag'].map(p=>c.called(p).map(x=>x.body.skus));
  onlyThese(dom,d,'stock',['.sp: Positivo']);d.body.click();
  assert.deepEqual(listed(d),['dg054.sp','a019.sp','dg054.sp+a003.sp']);assert.deepEqual(c.saldos('dg054.sp'),['—','118','—','—','—','152','270'],'os números são do produto inteiro');
- c.pick('dg054.sp');assert.equal(c.marcados(),'dg054.sp','a caixinha da linha leva só o .sp');assert.deepEqual((await c.lixeira()).itens,[{sku:'dg054.sp',version:3}]);
+ c.pick('dg054.sp');assert.equal(c.marcados(),'dg054.sp','a caixinha da linha leva só o .sp');assert.deepEqual((await c.lixeira()).itens,[{sku:'dg054.sp',version:3},{sku:'dg054.sp+a003.sp',version:3}],'e o kit dele, pelo Sim do passo Kits (M-619)');
  c.pick('dg054.sp');c.pick('a019.sp');
  assert.deepEqual(await c.massa(['category','price','tag'],{'price.amount':'10','tag.value':'.cd'}),{codigos:'a019.sp, dg054.sp',aplicar:'Aplicar aos 2 itens'});
  d.querySelector('[data-tag-confirm]').click();await tick(8);
@@ -13399,4 +13413,177 @@ test('M-533: the Fiscal tab with the real CSS — the Origem fiscal menu 480px w
   assert.equal(regraEm('(max-width:619.98px)',cel('duimp_padrao'))?.style.getPropertyValue('grid-column'),'1/-1');
   // VENDA continua com as 8 colunas (o lugar do NCM e da DUIMP padrão fica vazio no fim da linha).
   assert.equal(css(d.querySelector('.product-group[data-grupo=venda]>.product-group-cells')).getPropertyValue('--p2-colunas').trim(),'8');
+});
+
+// M-619 + M-625 (08/12/2026): a lixeira "Excluir selecionados" em passos (product-list.js, lixAbrir). O exemplo:
+// excluir o dg054.sp, que é peça de um kit e de um código com "+" cadastrado como Simples.
+const lixLinhaVendas={id:'L1',departamento:'celular',descricao:'Uranyx X 4+128',codigos:'dg054',categoria:'robusto',anuncios_ativos:3};
+const lixAnunciosDoExemplo=[
+ {vinculo_id:'v1',plataforma:'shopee',conta:'atlas',anuncio:'700',variacao:'1',codigo_produto:'dg054.sp',situacao_loja:'NORMAL',acao:'zerar_e_desfazer'},
+ {vinculo_id:'v2',plataforma:'ml',conta:'fiore',anuncio:'MLB9',variacao:null,codigo_produto:'dg054.sp+a003.sp+a004.sp',situacao_loja:'under_review',acao:'desfazer'},
+ {vinculo_id:'v3',plataforma:'amazon',conta:'vr',anuncio:'B0X',variacao:null,codigo_produto:'dg054.sp',situacao_loja:null,acao:'revincular',vai_para:'a019.sp'},
+];
+async function lixPage({recusas=()=>[],vendas=true,compras=true,anuncios=lixAnunciosDoExemplo,depois,comando,routes={}}={}){
+ const c=await m363Page({products:[...m363Rows(),m363P('dg054.sp+a001.sp',0)],routes:{
+  '/api/erp-local/produtos/recusas':body=>{const r=recusas(body);return r&&r.status?r:{body:{recusas:r}};},
+  '/api/pricing/previa-exclusao':()=>({body:vendas?{ligado:true,saem:[lixLinhaVendas],continuam:[],kits:[],linhas:[{codigo:'dg054.sp',numero:'dg054',linha:lixLinhaVendas,acao:'sai',texto:'Sai da tabela'}]}:{ligado:true,saem:[],continuam:[],kits:[],linhas:[]}}),
+  '/api/importacao/previa-exclusao':()=>({body:compras===true?[{codigo:'dg054.sp',nome:'Uranyx X',estoque:0,vendas_30d:22,quantidade_em_lote:0,categoria:'celular',codigo_compras:'dg054.sp',resultado:'Sai da tabela'}]:compras||[]}),
+  '/api/vinculos/desfazer-por-produtos':()=>({body:{situacao:'simulado',anuncios:typeof anuncios==='function'?anuncios():anuncios}}),
+  '/api/vinculos/depois-da-exclusao':()=>depois||({body:{situacao:'feito',partes:{vendas:{situacao:'acertado'},vinculos:{situacao:'feito',desfeitos:2,revinculados:1,falharam:0}}}}),
+  ...(comando?{'/api/erp-local/commands':comando}:{}),...routes}});
+ const {dom,document:d}=c;
+ c.abre=async skus=>{dom.window.__erp(`lixAbrir(${JSON.stringify(skus)})`);await tick(8);};
+ c.janela=()=>d.getElementById('product-delete-dialog');
+ c.passo=()=>c.janela().querySelector('.p2-lix-passo')?.textContent;
+ c.titulos=()=>[...c.janela().querySelectorAll('.p2-lix-tabela th')].map(t=>t.textContent);
+ c.linhas=()=>[...c.janela().querySelectorAll('.p2-lix-tabela tbody tr')].map(tr=>[...tr.children].map(td=>td.textContent));
+ c.botoes=()=>[...c.janela().querySelectorAll('.form-footer button')].map(b=>b.textContent);
+ c.clica=async sel=>{c.janela().querySelector(sel).click();await tick(12);};
+ c.comandos=()=>c.called('/api/erp-local/commands').map(x=>x.body);
+ return c;
+}
+const lixKitsDoExemplo=['dg054.sp+a001.sp','dg054.sp+a003.sp+a004.sp'],lixTodosDoExemplo=['dg054.sp',...lixKitsDoExemplo];
+
+test('M-619: the trash opens "Excluir selecionados" in 4 steps (Vendas, Compras, Kits, Anúncios), read on the spot with the kits included, and only the last one deletes',async()=>{
+ const c=await lixPage(),{document:d}=c;
+ await c.abre(['dg054.sp']);
+ const j=c.janela();
+ assert.equal(j.querySelector('h2').textContent,'Excluir selecionados');assert.equal(j.querySelector('.p2-lix-fechar').textContent,'Fechar');
+ // Tudo lido na hora, com a tag e com os kits que saem junto; a recusa primeiro, pela rota do ERP.
+ assert.deepEqual(c.called('/api/erp-local/produtos/recusas').map(x=>[x.body,x.headers['X-ERP-Local']]),[[{skus:lixTodosDoExemplo},'1']]);
+ for(const rota of ['/api/pricing/previa-exclusao','/api/importacao/previa-exclusao'])assert.deepEqual(c.called(rota).map(x=>x.body),[{skus:lixTodosDoExemplo}],rota);
+ assert.deepEqual(c.called('/api/vinculos/desfazer-por-produtos').map(x=>x.body),[{skus:lixTodosDoExemplo,simular:true}]);
+ // 1. Vendas
+ assert.equal(c.passo(),'Passo 1 de 4: Vendas');
+ assert.match(j.textContent,/Estes produtos serão excluídos da tabela de Vendas:/);
+ assert.deepEqual(c.titulos(),['Descrição','Departamento','Código','Categoria de venda','O que acontece']);
+ assert.deepEqual(c.linhas(),[['Uranyx X 4+128','Celular','dg054','robusto','Sai da tabela']]);
+ assert.equal(j.querySelector('.p2-lix-nota').textContent,'Quando a linha sai, ela sai inteira, com os preços dos kits. Documentos, movimentos e histórico são preservados.');
+ assert.deepEqual(c.botoes(),['Cancelar','Continuar']);
+ // 2. Compras
+ await c.clica('[data-lix-continuar]');assert.equal(c.passo(),'Passo 2 de 4: Compras');
+ assert.match(j.textContent,/Estes produtos serão excluídos da tabela de Compras:/);
+ assert.deepEqual(c.titulos(),['Nome','Código','Estoque','Vendas 30 dias','Lotes','O que acontece']);
+ assert.deepEqual(c.linhas(),[['Uranyx X','dg054','0','22','—','Sai da tabela']]);
+ assert.deepEqual(c.botoes(),['Cancelar','Voltar','Continuar']);
+ // 3. Kits: o kit com a peça e o código com "+" cadastrado como Simples; os anúncios de cada um.
+ await c.clica('[data-lix-continuar]');assert.equal(c.passo(),'Passo 3 de 4: Kits');
+ assert.match(j.textContent,/Estes produtos serão excluídos dos kits:/);
+ assert.deepEqual(c.titulos(),['Nome','Código','Composição','Custo','Anúncios vinculados']);
+ assert.deepEqual(c.linhas(),[['Produto dg054.sp+a001.sp','dg054+a001','dg054 + a001','—','0'],['Produto dg054.sp+a003.sp+a004.sp','dg054+a003+a004','dg054 + a003 + a004','—','1']]);
+ assert.match(j.textContent,/Deseja excluir os kits também\?/);
+ assert.equal(j.querySelector('.p2-lix-nota').textContent,'Sim: os 2 kits também são excluídos, saem da tabela de Vendas e os anúncios deles perdem o vínculo. Não: nada é excluído, porque o kit não pode ficar sem uma peça.');
+ assert.deepEqual(c.botoes(),['Cancelar','Voltar','Não, manter os kits','Sim, excluir os kits']);
+ // 4. Anúncios: por Plataforma e Conta, a situação em português ("—" sem situação) e o único Excluir.
+ await c.clica('[data-lix-sim]');assert.equal(c.passo(),'Passo 4 de 4: Anúncios');
+ assert.match(j.textContent,/Estes anúncios perdem o vínculo, porque o produto não existe mais:/);
+ assert.deepEqual(c.titulos(),['Plataforma','Conta','Anúncio','Anúncio variação','Código do produto hoje','Situação na loja','Depois']);
+ assert.deepEqual(c.linhas(),[['Amazon','vr','B0X','—','dg054','—','a019'],['Mercado Livre','fiore','MLB9','—','dg054+a003+a004','Em revisão','Vincular'],['Shopee','atlas','700','1','dg054','Ativo','Vincular']]);
+ assert.equal(j.querySelector('.p2-lix-nota').textContent,'3 anúncios. Antes de tirar o vínculo, o anúncio que tiver estoque recebe 0. Na aba Anúncios, o Código do produto deles passa a mostrar "Vincular", e o sistema não vincula de novo sozinho.');
+ assert.equal(j.querySelector('[data-lix-codigos]').textContent,'3 códigos serão excluídos: dg054.sp, dg054.sp+a001.sp, dg054.sp+a003.sp+a004.sp.');
+ assert.deepEqual(c.botoes(),['Cancelar','Voltar','Excluir']);
+ await c.clica('[data-lix-voltar]');assert.equal(c.passo(),'Passo 3 de 4: Kits');await c.clica('[data-lix-sim]');
+ assert.deepEqual(c.comandos(),[],'nada foi enviado até o Excluir');
+ // Excluir: confere de novo, manda tudo junto (com a tag) e diz o resultado de cada parte.
+ await c.clica('[data-lix-excluir]');
+ assert.equal(c.called('/api/erp-local/produtos/recusas').length,2,'conferiu de novo antes do product.delete');
+ assert.deepEqual(c.comandos().map(x=>[x.kind,x.payload.items.map(i=>i.sku)]),[['product.delete',lixTodosDoExemplo]]);
+ assert.deepEqual(c.called('/api/vinculos/depois-da-exclusao').map(x=>x.body),[{skus:lixTodosDoExemplo}]);
+ assert.equal(c.janela().querySelector('[data-lix-resultado]').textContent,'1 produto e 2 kits excluídos · 1 linha saiu da tabela de Vendas (Celular) · 1 produto saiu da tabela de Compras · 2 anúncios ficaram sem vínculo · 1 anúncio passou para o produto do SKU da loja.');
+ assert.deepEqual(c.botoes(),[],'o resultado não tem restaurar nem outro botão');assert.equal(c.marcados(),'');
+ assert.doesNotMatch(c.janela().textContent,/Bling|Excluídos/);
+ c.janela().querySelector('.p2-lix-fechar').click();assert.equal(c.janela(),null);
+});
+
+test('M-619: "Não, manter os kits" closes the window, deletes nothing and says why in the grey notice; steps without rows do not show',async()=>{
+ const c=await lixPage({vendas:false,compras:false}),{document:d}=c;
+ await c.abre(['dg054.sp']);
+ assert.equal(c.passo(),'Passo 1 de 2: Kits');assert.deepEqual(c.botoes(),['Cancelar','Não, manter os kits','Sim, excluir os kits']);
+ await c.clica('[data-lix-nao]');
+ assert.equal(c.janela(),null);assert.deepEqual(c.comandos(),[]);
+ const aviso=d.getElementById('notice');
+ assert.equal(aviso.textContent,'Nada foi excluído. O dg054 está em 2 kits. Para excluir, escolha "Sim, excluir os kits" ou tire da seleção os produtos que estão em kits.');
+ assert.ok(aviso.classList.contains('is-cinza')&&!aviso.classList.contains('error'),'cinza, sem vermelho');
+ c.dom.window.__erp("message('outro aviso')");assert.ok(!aviso.classList.contains('is-cinza'),'o aviso seguinte volta ao normal');
+ // O kit já marcado sai junto, sem passo Kits; sem anúncios, o passo Anúncios diz isso e os códigos.
+ const s=await lixPage({vendas:false,compras:false,anuncios:[]});
+ await s.abre(['dg054.sp',...lixKitsDoExemplo]);
+ assert.equal(s.passo(),'Passo 1 de 1: Anúncios');assert.deepEqual(s.linhas(),[]);
+ assert.match(s.janela().textContent,/Nenhum anúncio perde o vínculo\./);
+ assert.equal(s.janela().querySelector('[data-lix-codigos]').textContent,'3 códigos serão excluídos: dg054.sp, dg054.sp+a001.sp, dg054.sp+a003.sp+a004.sp.');
+ assert.deepEqual(s.botoes(),['Cancelar','Excluir']);
+ await s.clica('[data-lix-excluir]');
+ assert.equal(s.janela().querySelector('[data-lix-resultado]').textContent,'1 produto e 2 kits excluídos.');
+});
+
+test('M-625: the refusals (stock, open lot of Compras) come before step 1, with the tag in the code; without the answer, only "Tentar de novo"; and Excluir checks again',async()=>{
+ const recusa=[{sku:'dg054.sp',nome:'Uranyx A17 Pro Max 12.128 - Vermelho',motivo:'Tem 143 no lote AG299 da Compras, que ainda está aberto.'}];
+ const nota='Nada foi excluído. Produto com estoque ou com quantidade num lote aberto da Compras não pode ser excluído. O produto do lote pode ser excluído depois que o lote fechar. Tire estes produtos da seleção para excluir os outros.';
+ // 1. Recusado: só a recusa, sem passos, sem outros botões e sem ler as prévias.
+ const c=await lixPage({recusas:()=>recusa});
+ await c.abre(['dg054.sp']);
+ assert.equal(c.janela().querySelector('h2').textContent,'Excluir selecionados');assert.equal(c.passo(),undefined);
+ assert.match(c.janela().textContent,/Estes produtos não podem ser excluídos:/);
+ assert.deepEqual(c.titulos(),['Nome','Código','Motivo']);
+ assert.deepEqual(c.linhas(),[['Uranyx A17 Pro Max 12.128 - Vermelho','dg054.sp','Tem 143 no lote AG299 da Compras, que ainda está aberto.']]);
+ assert.equal(c.janela().querySelector('.p2-lix-nota').textContent,nota);
+ assert.deepEqual(c.botoes(),[]);assert.equal(c.janela().querySelectorAll('button').length,1,'só o Fechar');
+ assert.equal(c.janela().querySelector('.p2-dialog-error'),null,'sem vermelho');
+ assert.deepEqual(c.called('/api/pricing/previa-exclusao'),[]);assert.deepEqual(c.comandos(),[]);
+ // 2. A rota não respondeu (ou devolveu o aviso dos lotes): o aviso e "Tentar de novo"; o passo 1 não abre.
+ let fora=true;
+ const t=await lixPage({recusas:()=>fora?{status:409,body:{code:'lotes_sem_copia',message:'Não deu para conferir os lotes da Compras agora. Tente de novo.'}}:[]});
+ await t.abre(['dg054.sp']);
+ assert.equal(t.passo(),undefined);assert.equal(t.janela().querySelector('.p2-lix-nota').textContent,'Não deu para conferir os lotes da Compras agora. Tente de novo.');
+ assert.deepEqual(t.botoes(),['Tentar de novo']);
+ fora=false;await t.clica('[data-lix-de-novo]');assert.equal(t.passo(),'Passo 1 de 4: Vendas');
+ const r=await lixPage({recusas:()=>new Error('rede')});
+ await r.abre(['dg054.sp']);
+ assert.equal(r.janela().querySelector('.p2-lix-nota').textContent,'Não deu para conferir os lotes da Compras agora. Tente de novo.');assert.deepEqual(r.botoes(),['Tentar de novo']);
+ // 3. No Excluir, a rota é conferida de novo com os marcados e os kits do Sim: apareceu recusa, nada é excluído.
+ let vez=0;
+ const e=await lixPage({recusas:()=>vez++?recusa:[],vendas:false,compras:false});
+ await e.abre(['dg054.sp']);await e.clica('[data-lix-sim]');await e.clica('[data-lix-excluir]');
+ assert.deepEqual(e.called('/api/erp-local/produtos/recusas').map(x=>x.body),[{skus:lixTodosDoExemplo},{skus:lixTodosDoExemplo}]);
+ assert.equal(e.janela().querySelector('.p2-lix-nota').textContent,nota);assert.deepEqual(e.comandos(),[]);
+});
+
+test('M-619/M-625: Excluir shows the window again when something changed, keeps it open when the ERP refuses, and says what is left when a part did not finish; Compras never says "até o lote fechar"',async()=>{
+ // Mudou entre abrir e Excluir (um anúncio a mais): a janela volta ao passo 1 com os dados de agora.
+ let lista=lixAnunciosDoExemplo.slice(0,1);
+ const c=await lixPage({vendas:false,anuncios:()=>lista,compras:[{codigo:'dg054.sp',nome:'Uranyx X',estoque:3,vendas_30d:0,quantidade_em_lote:143,categoria:'celular',codigo_compras:'dg054.ci',resultado:'Continua até o lote fechar'}],
+  depois:new Error('rede')});
+ await c.abre(['dg054.sp']);
+ assert.equal(c.passo(),'Passo 1 de 3: Compras');assert.deepEqual(c.linhas(),[['Uranyx X','dg054','3','0','143','Continua com dg054.ci']]);
+ await c.clica('[data-lix-continuar]');await c.clica('[data-lix-sim]');assert.equal(c.linhas().length,1);
+ lista=lixAnunciosDoExemplo.slice(0,2);await c.clica('[data-lix-excluir]');
+ assert.deepEqual(c.comandos(),[],'mudou: nada foi enviado');assert.equal(c.passo(),'Passo 1 de 3: Compras');
+ assert.equal(c.janela().querySelector('[data-lix-mudou]').textContent,'Os dados mudaram desde que a janela abriu. Confira de novo.');
+ await c.clica('[data-lix-continuar]');await c.clica('[data-lix-sim]');assert.equal(c.linhas().length,2);
+ // Agora vai; a rota "depois" não respondeu: a mensagem diz o que falta (o sistema termina).
+ await c.clica('[data-lix-excluir]');
+ assert.equal(c.comandos().length,1);
+ assert.equal(c.janela().querySelector('[data-lix-resultado]').textContent,'1 produto e 2 kits excluídos · 2 anúncios ainda vão ficar sem vínculo (o sistema termina em alguns minutos).');
+ // O ERP recusou (tudo ou nada): a janela fica, com o motivo, e a seleção continua.
+ const r=await lixPage({vendas:false,compras:false,comando:()=>({status:409,body:{code:'product_has_stock',message:'Para excluir, zere o estoque do dg054.sp.'}})});
+ r.dom.window.__erp("productSelection.add('dg054.sp')");
+ await r.abre(['dg054.sp']);await r.clica('[data-lix-sim]');await r.clica('[data-lix-excluir]');
+ const erro=r.janela().querySelector('.p2-dialog-error');
+ assert.equal(erro.hidden,false);assert.equal(erro.textContent,'Para excluir, zere o estoque do dg054.sp.');
+ assert.equal(r.janela().querySelector('[data-lix-resultado]'),null);assert.equal(r.marcados(),'dg054.sp');
+ assert.deepEqual(r.called('/api/vinculos/depois-da-exclusao'),[]);
+ assert.ok(r.botoes().includes('Excluir')&&!r.janela().querySelector('[data-lix-excluir]').disabled);
+ // A loja não aceitou o 0 de um anúncio: o resultado diz.
+ const f=await lixPage({vendas:false,compras:false,depois:{body:{situacao:'feito',partes:{vendas:{situacao:'em_dia'},vinculos:{situacao:'parcial',desfeitos:2,revinculados:0,falharam:1}}}}});
+ await f.abre(['dg054.sp']);await f.clica('[data-lix-sim]');await f.clica('[data-lix-excluir]');
+ assert.equal(f.janela().querySelector('[data-lix-resultado]').textContent,'1 produto e 2 kits excluídos · 2 anúncios ficaram sem vínculo · 1 anúncio continua vinculado: a loja não aceitou o estoque 0.');
+});
+
+test('M-619: the window of the trash uses only colors the ERP already had',()=>{
+ const css=fs.readFileSync(path.join(assets,'bling-layout.css'),'utf8'),ini=css.indexOf('/* M-619 + M-625 (08/12/2026)'),fim=css.indexOf('/* M-529 (06/12/2026): Fotos no MEGA');
+ assert.ok(ini>0&&fim>ini);
+ const bloco=css.slice(ini,fim).replace(/\/\*[\s\S]*?\*\//g,''),resto=(css.slice(0,ini)+css.slice(fim)).replace(/\/\*[\s\S]*?\*\//g,'');
+ const cores=bloco.match(/rgb\([^)]*\)|#[0-9a-fA-F]{3,6}\b/g);assert.ok(cores.length>5);
+ for(const cor of cores)assert.ok(resto.includes(cor),`cor nova: ${cor}`);
+ assert.doesNotMatch(bloco,/185,28,28|254,202,202|a13a2a/,'sem vermelho');
 });

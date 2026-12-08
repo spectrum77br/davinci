@@ -1580,7 +1580,6 @@ function openProductDialog(id,label,body){
  dialog.addEventListener('close',()=>{actionKeysDrop(dialog.dataset.idemScope);dialog.remove();});document.body.append(dialog);
  if(dialog.showModal)dialog.showModal();else dialog.setAttribute('open','');return dialog;
 }
-let productDeleteSkus=[];
 document.addEventListener('click',async e=>{
  const menu=e.target.closest('[data-catalog-menu]');
  if(menu){productBarMenu='';catalogMenu=catalogMenu===menu.dataset.catalogMenu?'':menu.dataset.catalogMenu;render();return;}
@@ -1635,11 +1634,11 @@ document.addEventListener('click',async e=>{
  if(e.target.closest('[data-products-refresh]')){p2Rules.stale=true;refresh().catch(error=>message(error.message,true));return;}
  if(e.target.closest('[data-product-selection-clear]')){productSelection.clear();render();return;}
  if(e.target.closest('[data-product-delete]')){
-  // M-363: diz quantos e quais códigos, e o envio leva exatamente os da janela.
-  const skus=productSelected(),count=skus.length;if(!count)return;
-  productDeleteSkus=skus;
-  openProductDialog('product-delete-dialog','Excluir selecionados',`<form id="product-delete-form"><p>${plural(count,'código será movido','códigos serão movidos')} para Excluídos: ${esc(p2Codigos(skus))}. Documentos, movimentos e histórico são preservados; produtos com estoque ou que compõem kits são recusados.</p><div class="form-footer"><button type="button" class="secondary" data-dialog-close>Cancelar</button><button>Excluir</button></div></form>`);return;
+  // M-619/M-625: a janela em passos (lixAbrir, no fim deste arquivo); o envio leva exatamente os da janela.
+  const skus=productSelected();if(!skus.length)return;
+  lixAbrir(skus);return;
  }
+ if(lixClique(e))return;
  const close=e.target.closest('[data-dialog-close]');
  if(close){const dialog=close.closest('dialog');if(!dialog||dialog.dataset.busy==='1')return;actionKeysDrop(dialog.dataset.idemScope);dialog.remove();}
 });
@@ -1735,7 +1734,181 @@ document.addEventListener('keydown',e=>{
  // Enter no valor do preço não envia a busca (o menu mora dentro do formulário da barra).
  if(e.key==='Enter'&&e.target.matches?.('[data-bar-menu-box] input'))e.preventDefault();
 });
-document.addEventListener('submit',async e=>{
- if(e.target.getAttribute('id')==='product-delete-form'){e.preventDefault();e.target.closest('dialog').remove();if(await command('product.delete',{items:productBatchItems(productDeleteSkus)}))productSelection.clear(),render();}
-});
+// M-619 + M-625 (08/12/2026): a lixeira "Excluir selecionados" em passos. Antes de tudo, as recusas (estoque e
+// lote aberto da Compras: a rota da M-624); depois Vendas, Compras e Kits (só os que têm o que mostrar) e, sempre
+// por último, Anúncios, o único com Excluir. Tudo lido na hora, só leitura: as prévias da M-617 (Vendas), da M-615
+// (Compras) e da M-616 (Anúncios), já com os kits que saem junto. Nas tabelas o código vai sem a tag, como a lista
+// (na recusa vai com a tag: dg115.ci e dg115.sp têm o mesmo nome); o product.delete e as rotas recebem com a tag.
+// No Excluir: confere de novo, manda o product.delete (tudo ou nada) e pede ao DaVinci, na hora, o que o vigia de
+// exclusões faria (Vendas, cópia e vínculos), para dizer o resultado.
+const LIX_ROTAS={recusas:'/api/erp-local/produtos/recusas',vendas:'/api/pricing/previa-exclusao',compras:'/api/importacao/previa-exclusao',anuncios:'/api/vinculos/desfazer-por-produtos',depois:'/api/vinculos/depois-da-exclusao'};
+const LIX_AVISO_LOTES='Não deu para conferir os lotes da Compras agora. Tente de novo.';
+const LIX_NOMES={vendas:'Vendas',compras:'Compras',kits:'Kits',anuncios:'Anúncios'};
+const LIX_SITUACOES={active:'Ativo',normal:'Ativo',paused:'Pausado',closed:'Encerrado',under_review:'Em revisão',reviewing:'Em revisão',inactive:'Inativo',unlist:'Não listado',incomplete:'Incompleto',banned:'Banido',deleted:'Excluído',seller_delete:'Excluído',shopee_delete:'Excluído'};
+const LIX_DEPARTAMENTOS={celular:'Celular',mala:'Mala',eletro:'Eletro'};
+let lix=null;
+const lixChave=v=>String(v??'').trim().toLowerCase();
+const lixOrdem=(a,b)=>String(a).localeCompare(String(b),'pt-BR',{numeric:true});
+const lixVazio=v=>v===null||v===undefined||String(v).trim()===''?'—':esc(v);
+const lixCodigo=sku=>esc(numeroEscrito(sku));
+const lixMaiuscula=v=>{const t=String(v??'').trim();return t?t[0].toUpperCase()+t.slice(1):'';};
+// Os kits que caem junto: o kit com um marcado como peça e o código com "+" cadastrado como Simples que contém
+// o código de um marcado. Kit já marcado não entra (sai junto, sem passar pelo passo Kits).
+function lixKits(skus){
+ const marcados=new Set(skus.map(lixChave)),out=[];
+ for(const p of state.products||[]){
+  const chave=lixChave(p.sku);if(marcados.has(chave)||productStatusOf(p)==='deleted')continue;
+  const pecas=p.kind==='kit'?(p.components||[]).map(c=>lixChave(c.sku)):chave.includes('+')?chave.split('+').map(t=>t.trim()):[];
+  const de=[...new Set(pecas.filter(c=>marcados.has(c)))];
+  if(de.length)out.push({produto:p,de});
+ }
+ return out.sort((a,b)=>a.produto.sku.split('+').length-b.produto.sku.split('+').length||lixOrdem(a.produto.sku,b.produto.sku));
+}
+async function lixPede(url,body,erp=false){
+ let r;try{r=await fetch(url,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json',Accept:'application/json',...(erp?{'X-ERP-Local':'1'}:{})},body:JSON.stringify(body)});}catch(_){throw new Error('');}
+ let d=null;try{d=await r.json();}catch(_){}
+ if(!r.ok)throw Object.assign(new Error(String(d?.message||d?.detail?.message||'')),{status:r.status});
+ return d??{};
+}
+// Uma leitura inteira: {recusas} (nada mais é lido) ou {kits, vendas, compras, anuncios}.
+async function lixLer(skus){
+ const kits=lixKits(skus),todos=[...skus,...kits.map(k=>k.produto.sku)];
+ let recusas;
+ try{recusas=(await lixPede(LIX_ROTAS.recusas,{skus:todos},true)).recusas;}catch(e){throw new Error(e.message||LIX_AVISO_LOTES);}
+ if(!Array.isArray(recusas))throw new Error(LIX_AVISO_LOTES);
+ if(recusas.length)return {recusas};
+ const parte=(rota,corpo,nome)=>lixPede(rota,corpo).catch(e=>{throw new Error(e.message||`Não deu para ler ${nome} agora. Tente de novo.`);});
+ const [vendas,compras,anuncios]=await Promise.all([parte(LIX_ROTAS.vendas,{skus:todos},'a tabela de Vendas'),parte(LIX_ROTAS.compras,{skus:todos},'a tabela de Compras'),parte(LIX_ROTAS.anuncios,{skus:todos,simular:true},'os anúncios')]);
+ return {kits,todos,vendas:lixVendas(vendas),saem:Array.isArray(vendas?.saem)?vendas.saem:[],compras:lixCompras(compras),anuncios:lixAnuncios(anuncios)};
+}
+function lixSemRepetir(linhas){const vistos=new Set();return linhas.filter(l=>{const k=JSON.stringify(l);if(vistos.has(k))return false;vistos.add(k);return true;});}
+function lixVendas(d){
+ return lixSemRepetir((Array.isArray(d?.linhas)?d.linhas:[]).map(l=>({id:String(l.linha?.id??''),descricao:l.linha?.descricao??'',departamento:LIX_DEPARTAMENTOS[lixChave(l.linha?.departamento)]||lixMaiuscula(l.linha?.departamento),codigo:numeroEscrito(l.codigo),categoria:l.linha?.categoria??'',texto:String(l.texto??'')})));
+}
+// M-625 item 4: produto com quantidade em lote aberto é recusado antes; a linha que fica por causa do lote de
+// outro código do número "Continua com" ele.
+function lixCompras(d){
+ return lixSemRepetir((Array.isArray(d)?d:[]).map(l=>{
+  const lote=/lote fechar/i.test(String(l.resultado??''))&&lixChave(l.codigo_compras)&&lixChave(l.codigo_compras)!==lixChave(l.codigo);
+  return {nome:l.nome??'',codigo:numeroEscrito(l.codigo),estoque:l.estoque,vendas:l.vendas_30d,lotes:l.quantidade_em_lote,texto:lote?`Continua com ${l.codigo_compras}`:String(l.resultado??'')};
+ }));
+}
+function lixAnuncios(d){
+ const nome=a=>ANU_PLATFORMS[lixChave(a.plataforma)]||lixMaiuscula(a.plataforma);
+ return (Array.isArray(d?.anuncios)?d.anuncios:[]).map(a=>({id:String(a.vinculo_id??''),plataforma:nome(a),conta:a.conta??'',anuncio:a.anuncio??'',variacao:a.variacao??'',produto:String(a.codigo_produto??''),situacao:LIX_SITUACOES[lixChave(a.situacao_loja)]||(a.situacao_loja??''),acao:String(a.acao??''),depois:a.acao==='revincular'&&a.vai_para?numeroEscrito(a.vai_para):'Vincular'}))
+  .sort((a,b)=>lixOrdem(a.plataforma,b.plataforma)||lixOrdem(a.conta,b.conta)||lixOrdem(a.anuncio,b.anuncio)||lixOrdem(a.variacao,b.variacao));
+}
+// O que o Excluir compara com a leitura da abertura (o que a janela mostrou): saldo e vendas do dia não contam.
+const lixMarca=d=>JSON.stringify([d.kits.map(k=>k.produto.sku),d.vendas.map(l=>[l.id,l.codigo,l.texto]),d.compras.map(l=>[l.codigo,l.texto]),d.anuncios.map(a=>[a.id,a.acao,a.depois])]);
+const lixPassos=d=>['vendas','compras','kits'].filter(k=>d[k].length).concat('anuncios');
+function lixTabela(colunas,linhas){
+ return `<div class="p2-lix-tabela"><table><thead><tr>${colunas.map(([t,num])=>`<th${num?' class="p2-num"':''}>${t}</th>`).join('')}</tr></thead><tbody>${linhas.map(l=>`<tr>${l.map((v,i)=>`<td${colunas[i][1]?' class="p2-num"':''}>${v}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+}
+const lixBotoes=(...b)=>`<div class="form-footer">${b.filter(Boolean).join('')}</div>`;
+const LIX_CANCELAR='<button type="button" class="secondary" data-dialog-close>Cancelar</button>',LIX_VOLTAR='<button type="button" class="secondary" data-lix-voltar>Voltar</button>';
+function lixKitsLinhas(d){
+ const porCodigo=new Map();for(const a of d.anuncios)porCodigo.set(lixChave(a.produto),(porCodigo.get(lixChave(a.produto))||0)+1);
+ return d.kits.map(({produto:p})=>{
+  const pecas=p.kind==='kit'?(p.components||[]).map(c=>`${Number(c.quantity)===1?'':`${qty(c.quantity)}× `}${numeroEscrito(c.sku)}`):p.sku.split('+').map(t=>numeroEscrito(t.trim()));
+  const custo=excelCusto(p);
+  return [lixVazio(p.name),lixCodigo(p.sku),esc(pecas.join(' + ')),custo==='—'?'—':esc(p2Cost(custo)),qty(porCodigo.get(lixChave(p.sku))||0)];
+ });
+}
+function lixCorpo(){
+ const d=lix.dados,passos=lixPassos(d),passo=passos[lix.passo],primeiro=lix.passo===0;
+ const cabeca=`<p class="p2-lix-passo">Passo ${lix.passo+1} de ${passos.length}: ${LIX_NOMES[passo]}</p>${lix.mudou?'<p class="p2-lix-nota" data-lix-mudou>Os dados mudaram desde que a janela abriu. Confira de novo.</p>':''}`;
+ if(passo==='vendas')return `${cabeca}<p>Estes produtos serão excluídos da tabela de Vendas:</p>${lixTabela([['Descrição'],['Departamento'],['Código'],['Categoria de venda'],['O que acontece']],d.vendas.map(l=>[lixVazio(l.descricao),lixVazio(l.departamento),esc(l.codigo),lixVazio(l.categoria),lixVazio(l.texto)]))}<p class="p2-lix-nota">Quando a linha sai, ela sai inteira, com os preços dos kits. Documentos, movimentos e histórico são preservados.</p>${lixBotoes(LIX_CANCELAR,primeiro?'':LIX_VOLTAR,'<button type="button" data-lix-continuar>Continuar</button>')}`;
+ if(passo==='compras')return `${cabeca}<p>Estes produtos serão excluídos da tabela de Compras:</p>${lixTabela([['Nome'],['Código'],['Estoque',1],['Vendas 30 dias',1],['Lotes',1],['O que acontece']],d.compras.map(l=>[lixVazio(l.nome),esc(l.codigo),qty(l.estoque),qty(l.vendas),Number(l.lotes)?qty(l.lotes):'—',lixVazio(l.texto)]))}${lixBotoes(LIX_CANCELAR,primeiro?'':LIX_VOLTAR,'<button type="button" data-lix-continuar>Continuar</button>')}`;
+ if(passo==='kits'){
+  const n=d.kits.length;
+  return `${cabeca}<p>Estes produtos serão excluídos dos kits:</p>${lixTabela([['Nome'],['Código'],['Composição'],['Custo',1],['Anúncios vinculados',1]],lixKitsLinhas(d))}<p><strong>Deseja excluir os kits também?</strong></p><p class="p2-lix-nota">Sim: ${n===1?'o kit também é excluído, sai da tabela de Vendas e os anúncios dele perdem o vínculo':`os ${qty(n)} kits também são excluídos, saem da tabela de Vendas e os anúncios deles perdem o vínculo`}. Não: nada é excluído, porque o kit não pode ficar sem uma peça.</p>${lixBotoes(LIX_CANCELAR,primeiro?'':LIX_VOLTAR,'<button type="button" class="secondary" data-lix-nao>Não, manter os kits</button>','<button type="button" data-lix-sim>Sim, excluir os kits</button>')}`;
+ }
+ const n=d.anuncios.length,codigos=`<p class="p2-lix-codigos" data-lix-codigos>${plural(d.todos.length,'código será excluído','códigos serão excluídos')}: ${esc(p2Codigos(d.todos))}.</p>`;
+ const lista=n?`<p>Estes anúncios perdem o vínculo, porque o produto não existe mais:</p>${lixTabela([['Plataforma'],['Conta'],['Anúncio'],['Anúncio variação'],['Código do produto hoje'],['Situação na loja'],['Depois']],d.anuncios.map(a=>[lixVazio(a.plataforma),lixVazio(a.conta),lixVazio(a.anuncio),lixVazio(a.variacao),lixCodigo(a.produto),lixVazio(a.situacao),esc(a.depois)]))}<p class="p2-lix-nota">${plural(n,'anúncio','anúncios')}. Antes de tirar o vínculo, o anúncio que tiver estoque recebe 0. Na aba Anúncios, o Código do produto deles passa a mostrar "Vincular", e o sistema não vincula de novo sozinho.</p>`:'<p>Nenhum anúncio perde o vínculo.</p>';
+ return `${cabeca}${lista}${codigos}<p class="p2-dialog-error" role="alert" hidden></p>${lixBotoes(LIX_CANCELAR,primeiro?'':LIX_VOLTAR,'<button type="button" data-lix-excluir>Excluir</button>')}`;
+}
+// M-625 item 1: só a recusa, sem vermelho e sem outros botões (o Fechar do canto).
+function lixRecusa(recusas){
+ return `<p>Estes produtos não podem ser excluídos:</p>${lixTabela([['Nome'],['Código'],['Motivo']],recusas.map(r=>[lixVazio(r.nome),lixVazio(r.sku),lixVazio(r.motivo)]))}<p class="p2-lix-nota">Nada foi excluído. Produto com estoque ou com quantidade num lote aberto da Compras não pode ser excluído. O produto do lote pode ser excluído depois que o lote fechar. Tire estes produtos da seleção para excluir os outros.</p>`;
+}
+function lixMostra(html,busy=false){
+ const dialog=lix?.dialog;if(!dialog?.isConnected)return false;
+ dialog.dataset.busy=busy?'1':'0';dialog.querySelector('[data-lix-corpo]').innerHTML=html;return true;
+}
+const lixTenta=texto=>`<p class="p2-lix-nota" role="status">${esc(texto)}</p>${lixBotoes('<button type="button" data-lix-de-novo>Tentar de novo</button>')}`;
+async function lixCarrega(){
+ const atual=lix;lixMostra('<p class="p2-lix-nota" role="status">Conferindo…</p>');
+ let dados;try{dados=await lixLer(atual.skus);}catch(e){if(lix===atual)lixMostra(lixTenta(e.message||LIX_AVISO_LOTES));return;}
+ if(lix!==atual)return;
+ if(dados.recusas){lixMostra(lixRecusa(dados.recusas));return;}
+ atual.dados=dados;atual.passo=0;lixMostra(lixCorpo());
+}
+function lixAbrir(skus){
+ const dialog=openProductDialog('product-delete-dialog','Excluir selecionados','<button type="button" class="secondary p2-lix-fechar" data-dialog-close>Fechar</button><div class="p2-lix" data-lix-corpo></div>');
+ lix={skus:[...skus],dialog,dados:null,passo:0,mudou:false};
+ return lixCarrega();
+}
+// A faixa de aviso do alto, cinza (o "Não" do passo Kits): message() tira o cinza no aviso seguinte.
+function lixAviso(texto){message(texto);notice.classList.add('is-cinza');}
+function lixNao(){
+ const d=lix.dados,porPeca=new Map();
+ for(const k of d.kits)for(const c of k.de)porPeca.set(c,(porPeca.get(c)||0)+1);
+ const escrito=c=>numeroEscrito(lix.skus.find(s=>lixChave(s)===c)||c);
+ const frases=[...porPeca].sort((a,b)=>lixOrdem(a[0],b[0])).map(([c,n])=>`O ${escrito(c)} está em ${plural(n,'kit','kits')}.`);
+ lix.dialog.remove();lix=null;
+ lixAviso(`Nada foi excluído. ${[...new Set(frases)].join(' ')} Para excluir, escolha "Sim, excluir os kits" ou tire da seleção os produtos que estão em kits.`);
+}
+// O resultado, com o que cada parte fez de verdade (a rota "depois" do DaVinci); o que não deu, o sistema termina.
+function lixResultado(d,depois){
+ const nKits=d.kits.length+lix.skus.filter(s=>{const p=state.products?.find(x=>x.sku===s);return p?.kind==='kit'||s.includes('+');}).length,nProdutos=d.todos.length-nKits;
+ const excluidos=[nProdutos?plural(nProdutos,'produto','produtos'):'',nKits?plural(nKits,'kit','kits'):''].filter(Boolean).join(' e ')+(d.todos.length===1?' excluído':' excluídos');
+ const partes=[excluidos],v=depois?.partes?.vendas,a=depois?.partes?.vinculos,pendente=s=>!s||['erro','ocupado','mudou','erp_fora','parado'].includes(s);
+ if(d.saem.length){
+  const deps=[...new Set(d.saem.map(l=>LIX_DEPARTAMENTOS[lixChave(l.departamento)]||lixMaiuscula(l.departamento)).filter(Boolean))].sort(lixOrdem);
+  partes.push(pendente(v?.situacao)?`${plural(d.saem.length,'linha ainda vai sair','linhas ainda vão sair')} da tabela de Vendas (o sistema termina em alguns minutos)`:`${plural(d.saem.length,'linha saiu','linhas saíram')} da tabela de Vendas${deps.length?` (${deps.join(', ')})`:''}`);
+ }
+ const sai=d.compras.filter(l=>/^sai/i.test(l.texto)).length;
+ if(sai)partes.push(`${plural(sai,'produto saiu','produtos saíram')} da tabela de Compras`);
+ if(d.anuncios.length){
+  if(pendente(a?.situacao))partes.push(`${plural(d.anuncios.length,'anúncio ainda vai ficar','anúncios ainda vão ficar')} sem vínculo (o sistema termina em alguns minutos)`);
+  else{
+   const sem=Number(a.desfeitos)||0,outro=Number(a.revinculados)||0,falhou=Number(a.falharam)||0;
+   if(sem)partes.push(`${plural(sem,'anúncio ficou','anúncios ficaram')} sem vínculo`);
+   if(outro)partes.push(`${plural(outro,'anúncio passou','anúncios passaram')} para o produto do SKU da loja`);
+   if(falhou)partes.push(`${plural(falhou,'anúncio continua vinculado','anúncios continuam vinculados')}: a loja não aceitou o estoque 0`);
+  }
+ }
+ return partes.join(' · ')+'.';
+}
+async function lixExcluir(){
+ const atual=lix;if(!atual?.dados||busy)return;
+ const dialog=atual.dialog,erro=t=>{dialog.dataset.busy='0';dialog.querySelectorAll('.form-footer button').forEach(b=>{b.disabled=false;});const p=dialog.querySelector('.p2-dialog-error');if(p){p.textContent=t;p.hidden=false;}};
+ dialog.dataset.busy='1';dialog.querySelectorAll('.form-footer button').forEach(b=>{b.disabled=true;});
+ let novo;try{novo=await lixLer(atual.skus);}catch(e){if(lix===atual)lixMostra(lixTenta(e.message||LIX_AVISO_LOTES));return;}
+ if(lix!==atual||!dialog.isConnected)return;
+ if(novo.recusas){lixMostra(lixRecusa(novo.recusas));return;}
+ if(lixMarca(novo)!==lixMarca(atual.dados)){atual.dados=novo;atual.passo=0;atual.mudou=true;lixMostra(lixCorpo());return;}
+ const d=atual.dados;busy=true;content.classList.add('busy');
+ try{
+  const {response,result}=await commandSend('product.delete',{items:productBatchItems(d.todos)});
+  if(!response.ok){if(result?.code==='product_conflict')await refresh().catch(()=>{});erro(result?.message||'Nada foi excluído. Confira e tente de novo.');return;}
+  let depois=null;try{depois=await lixPede(LIX_ROTAS.depois,{skus:d.todos});}catch(_){}
+  const texto=lixResultado(d,depois);
+  productSelection.clear();await refresh().catch(()=>{});
+  if(lix===atual&&!lixMostra(`<p class="p2-lix-resultado" role="status" data-lix-resultado>${esc(texto)}</p>`))message(texto);
+ }catch(e){erro(e.message||'Sem resposta agora. Abra a lista de novo para conferir se os produtos foram excluídos.');}
+ finally{busy=false;content.classList.remove('busy');}
+}
+// Os botões da janela (o Cancelar e o Fechar são o [data-dialog-close] de sempre).
+function lixClique(e){
+ if(!lix?.dialog?.isConnected||!e.target.closest?.('#product-delete-dialog'))return false;
+ if(e.target.closest('[data-lix-de-novo]')){lixCarrega();return true;}
+ if(!lix.dados||lix.dialog.dataset.busy==='1')return false;
+ const ultimo=lixPassos(lix.dados).length-1;
+ if(e.target.closest('[data-lix-continuar],[data-lix-sim]')){lix.passo=Math.min(ultimo,lix.passo+1);lixMostra(lixCorpo());return true;}
+ if(e.target.closest('[data-lix-voltar]')){lix.passo=Math.max(0,lix.passo-1);lixMostra(lixCorpo());return true;}
+ if(e.target.closest('[data-lix-nao]')){lixNao();return true;}
+ if(e.target.closest('[data-lix-excluir]')){lixExcluir();return true;}
+ return false;
+}
 // A aba Anúncios (e as abas da lista) mora em listings-tab.js desde a M-162 (29/11/2026).

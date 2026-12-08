@@ -793,6 +793,13 @@ RESULTADO_DESFEITO = "desfeito"
 RESULTADO_REVINCULADO = "revinculado"
 RESULTADO_FALHOU = "falhou"
 SITUACAO_ERP_FORA = "erp_fora"
+# Outra gravação (a janela da lixeira ou o vigia) não terminou no prazo: nada mudou, mande de novo
+# (o mesmo texto de linhas_do_cadastro_acerto.OCUPADO, que o vigia já entende).
+SITUACAO_OCUPADO = "ocupado"
+_TRAVA = "vinculos:produto_excluido:gravando"
+_TRAVA_VALE_S = 900
+_TRAVA_ESPERA_S = 150.0
+_TRAVA_PASSO_S = 1.0
 TRIGGER_PRODUTO_EXCLUIDO = "produto_excluido_vinculo"
 ATOR_ERP_RELEITURA = "vinculos"
 _ROTA_RELEITURA = "/api/erp-local/anuncios/releitura"
@@ -1131,7 +1138,8 @@ async def desfazer_por_produtos(
     (`excluidos` = a leitura já feita por quem chama; None = lê agora).
 
     Devolve {"situacao": "vazio" | "erp_fora" (o cadastro não respondeu: nada mudou) | "simulado"
-    | "nada_a_fazer" | "feito" | "parcial" (algum "falhou"), "codigos", "ignorados", "anuncios":
+    | "ocupado" (outra gravação não terminou: nada mudou, mande de novo) | "nada_a_fazer" |
+    "feito" | "parcial" (algum "falhou"), "codigos", "ignorados", "anuncios":
     [linhas], "total", "com_estoque", "desfeitos", "zerados", "revinculados", "falharam"}."""
     codigos = _codigos_unicos(skus)
     out: dict[str, Any] = {
@@ -1161,20 +1169,87 @@ async def desfazer_por_produtos(
     if not simular:
         out["ignorados"] = [c for c in codigos if c not in excluidos]
         codigos = [c for c in codigos if c in excluidos]
+    if simular:
+        plano = await _plano_por_produtos(session, codigos, set(excluidos) | set(codigos))
+        out["anuncios"] = [linha for *_resto, linha in plano]
+        out["total"] = len(plano)
+        out["com_estoque"] = sum(1 for x in out["anuncios"] if x["acao"] == ACAO_P_ZERAR)
+        out["situacao"] = "simulado"
+        return out
+    if not codigos or not await _plano_por_produtos(session, codigos, set(excluidos)):
+        out["situacao"] = "nada_a_fazer"
+        return out
+    # Gravando, um de cada vez: a janela da lixeira e o vigia de exclusões chegam quase juntos
+    # para o mesmo produto. Quem chega depois espera e encontra os vínculos já desfeitos.
+    trava = await _pegar_trava()
+    if trava is None:
+        out["situacao"] = SITUACAO_OCUPADO
+        logger.warning("vinculo_produto_excluido_ocupado", codigos=codigos[:20])
+        return out
+    try:
+        return await _gravar_por_produtos(session, codigos, excluidos, out, ator_id)
+    finally:
+        await _soltar_trava(trava)
+
+
+async def _pegar_trava() -> str | None:
+    """A trava da gravação (Redis, vale _TRAVA_VALE_S): devolve a marca de quem pegou, None
+    depois de esperar _TRAVA_ESPERA_S por quem está gravando, ou "" se o Redis não respondeu
+    (segue sem trava)."""
+    import asyncio
+    from uuid import uuid4
+
+    from app.redis_client import redis
+
+    marca = uuid4().hex
+    esperado = 0.0
+    while True:
+        try:
+            if await redis.set(_TRAVA, marca, nx=True, ex=_TRAVA_VALE_S):
+                return marca
+        except Exception as e:  # noqa: BLE001 — sem o Redis não há outra gravação a esperar
+            logger.warning("vinculo_produto_excluido_sem_trava", erro=type(e).__name__)
+            return ""
+        if esperado >= _TRAVA_ESPERA_S:
+            return None
+        await asyncio.sleep(_TRAVA_PASSO_S)
+        esperado += _TRAVA_PASSO_S
+
+
+async def _soltar_trava(marca: str) -> None:
+    from app.redis_client import redis
+
+    if not marca:
+        return
+    try:
+        atual = await redis.get(_TRAVA)
+        if (atual.decode() if isinstance(atual, bytes) else atual) == marca:
+            await redis.delete(_TRAVA)
+    except Exception:  # noqa: BLE001 — a trava vence sozinha
+        logger.warning("vinculo_produto_excluido_trava_nao_solta")
+
+
+async def _gravar_por_produtos(
+    session: AsyncSession,
+    codigos: list[str],
+    excluidos: frozenset[str],
+    out: dict[str, Any],
+    ator_id: UUID | None,
+) -> dict[str, Any]:
+    """A parte que grava de `desfazer_por_produtos`, já com a trava: o plano é lido aqui, depois
+    de quem estava gravando antes."""
     plano = await _plano_por_produtos(session, codigos, set(excluidos) | set(codigos))
     out["anuncios"] = [linha for *_resto, linha in plano]
     out["total"] = len(plano)
-    out["com_estoque"] = sum(1 for linha in out["anuncios"] if linha["acao"] == ACAO_P_ZERAR)
-    if simular:
-        out["situacao"] = "simulado"
-        return out
+    out["com_estoque"] = sum(1 for x in out["anuncios"] if x["acao"] == ACAO_P_ZERAR)
     if not plano:
         out["situacao"] = "nada_a_fazer"
         return out
     ids = [(link.id, produto, conta, outro, linha) for link, produto, conta, outro, linha in plano]
     for link_id, produto, conta, outro, linha in ids:
         try:
-            link = await session.get(ProductLink, link_id)
+            # Relido do banco: outra gravação pode ter desfeito ou mudado este vínculo.
+            link = await session.get(ProductLink, link_id, populate_existing=True)
             if link is None or link.product_id != produto.id:
                 linha.update(resultado=RESULTADO_DESFEITO, motivo="o vínculo já tinha mudado")
                 continue

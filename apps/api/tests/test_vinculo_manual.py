@@ -1246,3 +1246,123 @@ async def test_m616_rede_de_seguranca_so_com_a_chave_e_a_parte_do_vigia(
     assert (rede["situacao"], rede["desfeitos"], rede["chave"]) == ("feito", 1, True)
     [ficou] = await _links(db, shopee)
     assert ficou.product_id == vivo.id
+
+
+@pytest.mark.asyncio
+async def test_m616_uma_gravacao_de_cada_vez_quem_chega_depois_espera_ou_volta_ocupado(
+    db: AsyncSession, make_user, lojas, releituras, monkeypatch
+):
+    """A janela da lixeira e o vigia chegam quase juntos para o mesmo produto: a segunda gravação
+    espera a primeira; se ela não termina no prazo, volta "ocupado" (o vigia manda de novo) sem
+    mexer em nada. A trava é solta no fim."""
+    from app.redis_client import redis
+    from app.services import produtos_excluidos, vinculo_manual
+
+    loja, _ = lojas
+    dono = await make_user()
+    shopee = await _conta(db, dono, IntegrationPlatform.SHOPEE)
+    p = await _produto(db, dono, "z7.pi", stock=0)
+    await _vinculo(db, dono, shopee, p, "70", "1", stock=1)
+    _cadastro_do_erp(monkeypatch, "z7.pi")
+    monkeypatch.setattr(vinculo_manual, "_TRAVA_ESPERA_S", 0.0)
+    await redis.set(vinculo_manual._TRAVA, "outra-gravacao", ex=60)
+    try:
+        r = await vinculo_manual.desfazer_por_produtos(db, ["z7.pi"], simular=False)
+        assert (r["situacao"], r["desfeitos"]) == ("ocupado", 0)
+        assert len(await _links(db, shopee)) == 1 and loja.envios == []
+        do_vigia = await produtos_excluidos.vinculos(["z7.pi"])
+        assert produtos_excluidos._de_novo(do_vigia["situacao"]), "o lote volta ao vigia"
+        # A simulação (a janela aberta) não espera ninguém.
+        assert (await vinculo_manual.desfazer_por_produtos(db, ["z7.pi"]))["situacao"] == "simulado"
+    finally:
+        await redis.delete(vinculo_manual._TRAVA)
+    r = await vinculo_manual.desfazer_por_produtos(db, ["z7.pi"], simular=False)
+    assert (r["situacao"], r["desfeitos"]) == ("feito", 1)
+    assert await redis.get(vinculo_manual._TRAVA) is None, "a trava foi solta"
+    # Sem vínculo a desfazer, nem pega a trava.
+    await redis.set(vinculo_manual._TRAVA, "outra-gravacao", ex=60)
+    try:
+        de_novo = await vinculo_manual.desfazer_por_produtos(db, ["z7.pi"], simular=False)
+        assert de_novo["situacao"] == "nada_a_fazer"
+    finally:
+        await redis.delete(vinculo_manual._TRAVA)
+
+
+@pytest.mark.asyncio
+async def test_m619_depois_da_exclusao_faz_na_hora_o_que_o_vigia_faria(
+    db: AsyncSession, client, make_user, auth_as, lojas, releituras, monkeypatch
+):
+    """M-619: logo depois do product.delete a janela da lixeira pede as partes do vigia na hora
+    (só dos códigos já excluídos no cadastro) e recebe o que cada uma fez; os códigos ficam como
+    vistos, para o vigia não mandar o mesmo lote de novo."""
+    from app.redis_client import redis
+    from app.services import erp_acesso, produto_excluido_copia, produtos_excluidos
+
+    dono = await make_user()
+    shopee = await _conta(db, dono, IntegrationPlatform.SHOPEE)
+    p = await _produto(db, dono, "z8.pi", stock=0)
+    vivo = await _produto(db, dono, "a017.cd", stock=5)
+    await _vinculo(db, dono, shopee, p, "80", "1", stock=1)
+    await _vinculo(db, dono, shopee, vivo, "81", "1", stock=5)
+    _cadastro_do_erp(monkeypatch, "z8.pi", vivos=("a017.cd",))
+    feitas: list[tuple[str, list[str]]] = []
+
+    async def _copia(codigos):
+        feitas.append(("copia_products", list(codigos)))
+        return {"situacao": "simulado"}
+
+    async def _vendas(codigos):
+        feitas.append(("vendas", list(codigos)))
+        return {"situacao": "acertado", "feito": {"saem": 1}}
+
+    monkeypatch.setattr(
+        produtos_excluidos,
+        "PARTES",
+        (
+            ("copia_products", _copia),
+            ("vendas", _vendas),
+            ("vinculos", produtos_excluidos.vinculos),
+        ),
+    )
+    corpo = {"skus": ["Z8.PI", "a017.cd", "nao-existe"]}
+
+    comum = await make_user(permissions=PERM)
+    auth_as(comum)
+    r = await client.post("/api/vinculos/depois-da-exclusao", json=corpo)
+    assert r.status_code == 403 and r.json()["detail"]["code"] == "erp_sem_acesso"
+
+    admin = await make_user(role=UserRole.ADMIN)
+    monkeypatch.setattr(erp_acesso, "liberado", lambda u: u.id == admin.id)
+    auth_as(admin)
+    await redis.delete(produtos_excluidos.CHAVE_VISTOS)
+    await redis.sadd(produtos_excluidos.CHAVE_VISTOS, produtos_excluidos.MARCA)
+    try:
+        r = await client.post("/api/vinculos/depois-da-exclusao", json=corpo)
+        assert r.status_code == 200, r.text
+        d = r.json()
+        assert (d["situacao"], d["codigos"]) == ("feito", ["Z8.PI"])
+        assert feitas == [("copia_products", ["Z8.PI"]), ("vendas", ["Z8.PI"])]
+        assert d["partes"]["vendas"]["situacao"] == "acertado"
+        v = d["partes"]["vinculos"]
+        assert (v["situacao"], v["desfeitos"], v["zerados"], v["falharam"]) == ("feito", 1, 1, 0)
+        [ficou] = await _links(db, shopee)
+        assert ficou.product_id == vivo.id, "o produto que não foi excluído fica como está"
+        vistos = {m.decode() if isinstance(m, bytes) else m
+                  for m in await redis.smembers(produtos_excluidos.CHAVE_VISTOS)}
+        assert vistos == {produtos_excluidos.MARCA, "z8.pi"}
+
+        # Nenhum dos códigos está excluído no cadastro: nada roda.
+        feitas.clear()
+        r = await client.post("/api/vinculos/depois-da-exclusao", json={"skus": ["a017.cd"]})
+        assert (r.json()["situacao"], feitas) == ("nada", [])
+
+        # O cadastro do ERP não respondeu: nada foi feito aqui (o vigia faz quando responder).
+        async def _fora():
+            return None
+
+        produto_excluido_copia.limpar_cache()
+        monkeypatch.setattr(produto_excluido_copia, "_cadastro", _fora)
+        r = await client.post("/api/vinculos/depois-da-exclusao", json=corpo)
+        assert (r.json()["situacao"], feitas) == ("erp_fora", [])
+    finally:
+        await redis.delete(produtos_excluidos.CHAVE_VISTOS)
