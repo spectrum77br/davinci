@@ -835,6 +835,19 @@ const titulos = () => avisos.map((a) => a.title)
     assert.ok(avisos.some((a) => a.title === 'Não deu para registrar o estoque' && (a.lines || []).some((l) => /ERP fora do ar/.test(l))))
     t.fim()
   }
+  // 18g ─ M-596 (revisão, 07/12/2026): o Bling não respondeu à consulta do ".us" no Tentar de novo
+  //       (503 bling_indisponivel): erro temporário, nada estornado; a janela "só Criar novo" não abre
+  {
+    const t = await montar({ linhas: [linha({ condicao_produto: 'Usado', devolver_estoque: true, estoque_status: 'falhou', estoque_erro: 'Bling 500' })] })
+    modalResposta.DevolucaoEstoqueModal = { nova_tag: '-', campos: {} }
+    rotas.push({ metodo: 'POST', url: '/api/devolutions/L1/estoque/tentar-de-novo', resposta: () => ({ __status: 503, __erro: { code: 'bling_indisponivel', message: 'O Bling não respondeu, tente de novo em instantes.' } }) })
+    await t.clicar(t.botao(t.cartoes()[0], 'Tentar de novo'))
+    assert.equal(modalResposta.abertos, undefined, 'o Bling sem responder não abre a janela')
+    assert.equal(corpo('POST', /tentar-de-novo$/).length, 1)
+    assert.ok(avisos.some((a) => a.title === 'Não deu para registrar o estoque' && (a.lines || []).includes('O Bling não respondeu, tente de novo em instantes.')))
+    assert.match(t.cartoes()[0].textContent, /O Bling não respondeu, tente de novo em instantes\./, 'o erro fica no cartão')
+    t.fim()
+  }
   // 18d ─ M-596 (revisão, 07/12/2026): o produto novo nasceu e o ERP recusou a Categoria: o aviso
   //       verde fica na tela até a pessoa fechar (como o da Tag de envio); o de sempre fecha sozinho
   for (const [mensagem, fixo] of [

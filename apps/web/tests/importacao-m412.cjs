@@ -1,7 +1,7 @@
 // Run from apps/web: node tests/importacao-m412.cjs
 // M-412 (03/12/2026) — Importação: Certificações sem o segundo título e a aba Lote com a barra e a tabela no
 // lugar da Tabela de Preços. O painel das Certificações também abre em Financeiro › Suprimentos, e lá nada
-// muda: o teste desenha os dois e confere que a diferença é só a do pedido (título, "Nova certificação" e a
+// muda: o teste desenha os dois e confere que a diferença é só a do pedido (título e a
 // moldura que rola por dentro). A barra, o contador, o Total e os menus da aba Lote: importacao-m280.cjs.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -33,7 +33,9 @@ async function run() {
       // Suprimentos: com o título e as mesmas classes de antes.
       assert.ok(suprimentos.startsWith('<div class="space-y-3 p-4"><div class="flex flex-wrap items-center gap-2" data-barra-certificacoes>' + TITULO), caso)
       assert.ok(suprimentos.includes(`<div class="border-[0.75px] rounded overflow-x-auto${telefone ? '' : ' hidden lg:block'}">`), caso)
-      assert.equal(suprimentos.includes('class="btn btn-sm h-7 py-0 btn-primary ml-auto" data-acao="nova-certificacao"'), auth.isAdmin, caso)
+      // M-612: o "+ Nova certificação" azul virou "+ Incluir" branco, igual nos dois (sem "editar", desligado).
+      assert.doesNotMatch(suprimentos, /nova-certificacao/, caso)
+      assert.ok(suprimentos.includes(`<button type="button" class="btn btn-sm h-7 py-0" data-acao="incluir"${auth.isAdmin ? '' : ' disabled'}`), caso)
       assert.doesNotMatch(suprimentos, /moldura-embutida|!ml-0/, caso)
 
       // Importação: sem título, tudo da esquerda; desfeitas as diferenças do pedido, o HTML é o mesmo.
@@ -42,7 +44,6 @@ async function run() {
       const desfeito = importacao
         .replace('<div class="space-y-3 lg:space-y-[13px]">', '<div class="space-y-3 p-4">')
         .replace('data-barra-certificacoes>', 'data-barra-certificacoes>' + TITULO)
-        .replace('btn-primary ml-auto !ml-0"', 'btn-primary ml-auto"')
         .replace(' moldura-embutida">', '">')
       assert.equal(desfeito, suprimentos, `${caso}: só muda o que o pedido manda`)
     }

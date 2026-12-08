@@ -57,12 +57,13 @@ async function run() {
     // M-69: o SKU entrou entre Produto e Modelo; M-144: saíram o SKU e a Garantia (meses).
     // M-206: "Modelo" virou "Modelo do certificado", no mesmo lugar.
     // M-610: Certificadora, Status e Certificado (o PDF).
+    // M-612: a caixinha de seleção na 1ª coluna (cabeçalho vazio); saiu a última (a lixeira).
     assert.deepEqual(cabecalhos(html).map(([t]) => t), [
-      'Produto', 'Modelo do certificado', 'Nome comercial', 'Certificadora', 'Número', 'Valor', 'Validade',
-      'Status', 'Certificado', '',
+      '', 'Produto', 'Modelo do certificado', 'Nome comercial', 'Certificadora', 'Número', 'Valor', 'Validade',
+      'Status', 'Certificado',
     ])
-    assert.match(cabecalhos(html)[3][1], /\btext-center\b/, 'título da Certificadora centralizado')
-    assert.equal(s.totalColunas.value, 10, '9 colunas + lixeira')
+    assert.match(cabecalhos(html)[4][1], /\btext-center\b/, 'título da Certificadora centralizado')
+    assert.equal(s.totalColunas.value, 10, 'a caixinha + 9 colunas')
     assert.doesNotMatch(html, /<th[^>]*>\s*(Início|Fim)\s*<\/th>/)
     const tabela = html.slice(html.indexOf('<table'))
     assert.doesNotMatch(tabela, /30\/07\/2026|2026-07-30/, 'a data de Início não aparece na tabela')
@@ -76,7 +77,7 @@ async function run() {
     assert.doesNotMatch(html, /<select/, 'Certificado sem a setinha (não é mais caixa de seleção)')
     // O dado do Início continua na linha (só saiu da tela).
     assert.equal(s.rows.value[0].inicio, '2026-07-30')
-    // Lista vazia: o colspan acompanha (9 + lixeira).
+    // Lista vazia: o colspan acompanha (a caixinha + 9).
     s.rows.value = []
     assert.match(await render(s), /<td colspan="10"[^>]*>\s*Nenhuma certificação/)
   }
@@ -152,8 +153,8 @@ async function run() {
     const situacao = html.match(/<td class="official-status-cell px-1 py-1 text-center"><div class="([^"]*)">/g) || []
     assert.equal(situacao.length, 2)
     for (const d of situacao) assert.match(d, /flex flex-nowrap items-center justify-center/)
-    // Os cartões do celular ficam como estavam.
-    assert.match(html, /<article class="min-w-0 rounded-xl border p-3"/)
+    // Os cartões do celular ficam como estavam (M-612: com a caixinha no canto, `relative`).
+    assert.match(html, /<article class="relative min-w-0 rounded-xl border p-3" data-cartao-certificacao><span class="absolute left-2 top-2 z-10 inline-flex" data-caixa-selecao>/)
     assert.match(html, /<span class="rounded-md bg-muted px-2 py-1 text-xs">Anatel<\/span>/)
     // M-240 (02/12/2026): Resumo, Cotação e Frete (na Importação) também no
     // padrão do tema: saiu o cabeçalho verde.

@@ -83,7 +83,8 @@ class _Bling:
     async def get_product(self, pid):
         return {"nome": self.nome, "categoria": None}
 
-    async def find_active_product_by_sku(self, sku):
+    # 07/12/2026 (M-596, revisão 2): aceita `estrito`/`exato`, como o BlingClient.
+    async def find_active_product_by_sku(self, sku, **_kw):
         return {"id": self.existem[sku]} if sku in self.existem else None
 
     async def update_stock_by_id(self, pid, *, qty, operation, observacao="", custo=None, **_kw):
@@ -100,7 +101,8 @@ def _wire(monkeypatch, fake: _Bling) -> _Bling:
     async def _nada(*_a, **_k):
         return None
 
-    async def _pid(_session, _client, sku):
+    async def _pid(_session, _client, sku, **_kw):
+        # 07/12/2026 (M-596, revisão 2): `estrito` (o `_return_usado` consulta estrito).
         # O original acha pela tabela local; o que a devolução criou, pelo que o Bling devolveu.
         for c in fake.criados:
             if c["sku"] == sku:

@@ -52,7 +52,7 @@ function p2TagsAntes(){
  let fim;catalogListsCedo=true;
  return Promise.race([loadCatalogLists().then(()=>{if(!catalogLists)catalogListsCedo=false;}),new Promise(r=>{fim=setTimeout(r,P2_TAGS_ESPERA);})]).finally(()=>clearTimeout(fim));
 }
-window.addEventListener('focus',()=>{if(page==='products'&&productsView!=='movimentacao'&&state)loadCatalogLists();}); // M-256: a aba Movimentação não lê /api/produto-*
+window.addEventListener('focus',()=>{if(page==='products'&&productsView!=='movimentacao'&&productsView!=='conferencia'&&state)loadCatalogLists();}); // M-256: a aba Movimentação não lê /api/produto-* (07/12/2026, M-634: nem a Conferência)
 // Em ordem alfabética; guardadas até a lista mudar (o filtro passa por milhares de produtos).
 let catalogSorted={},catalogSortedFrom;
 function catalogListOf(key){

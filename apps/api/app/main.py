@@ -469,6 +469,8 @@ app.include_router(estoque_saidas_router.router)
 app.include_router(estoque_saidas_router.disponivel_router)
 # Estoque › aba Movimentação (M-253): entrada, saída, saldo e conferido por produto e período.
 app.include_router(estoque_movimentacao_router.router)
+# M-633: Estoque › aba Conferência: os pedidos conferidos por dia em cada armazém (só leitura).
+app.include_router(estoque_movimentacao_router.conferencia_router)
 # 05/12/2026: Estoque › aba Produtos só para consultar (permissão estoque_produtos, sem custo).
 app.include_router(estoque_consulta_router.router)
 app.include_router(faturamento_router.router)

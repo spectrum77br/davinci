@@ -51,15 +51,34 @@
 // lib/importacaoFiltros.ts). Com filtro ligado, o botão Layout fica cheio na cor
 // do tema; tabela, cartões e Excel mostram só as linhas que passam. Colunas
 // escondidas e filtros ficam guardados no navegador.
+// M-612 (07/12/2026, pedido do dono; regra 18): incluir e excluir como Estoque ›
+// Produtos, com a peça comum da M-550 (composables/useSelecaoLote.ts,
+// components/SelecaoLote*.vue). Saiu a última coluna (a lixeira das linhas manuais e o
+// "—" das ligadas à Anatel/Inmetro) e o confirm() do navegador; a caixinha fica na 1ª
+// coluna (cabeçalho vazio) e no canto do cartão do celular (o clique nela só marca, não
+// edita). Na barra: Layout | Excel | Atualizar | + Incluir (branco, a mesma linha em
+// branco do antigo "+ Nova certificação", que saiu) e, à direita, Selecionar todos |
+// lixeira | "28 certificações · 0 selecionadas" × (as linhas que passam no filtro do
+// Layout). A lixeira abre "Excluir selecionadas": cada uma como "Produto (Modelo)", "ligada
+// a N produtos" (os códigos dela, como o aviso de antes) e "será recusada" nas ligadas à
+// Anatel/Inmetro, e o aviso de que a exclusão é definitiva nos 3 departamentos. A rota é
+// POST /api/financeiro/suprimentos/excluir-varios: cada marcada pela exclusão do DELETE
+// de hoje (a ligada volta recusada com a frase e segue marcada). Filtro do Layout, troca
+// de departamento (Celular/Eletro/Mala) e Atualizar limpam a seleção; nunca vai ao
+// servidor linha escondida. Permissões de hoje: + Incluir com "editar"; caixinhas,
+// Selecionar todos e lixeira com "excluir" (sem ela, desligados).
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { ChevronDown, Download, ExternalLink, Loader2, Paperclip, Plus, RefreshCw, Trash2, X } from 'lucide-vue-next'
+import { ChevronDown, Download, ExternalLink, Loader2, Paperclip, Plus, RefreshCw, X } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { createCertificacoesAutosave } from '~/utils/certificacoesAutosave'
 import { gerarXlsx, TIPO_XLSX, type CelulaPlanilha } from '~/lib/planilhaXlsx'
 import { useOrdemColunas } from '~/composables/useOrdemColunas'
 import { caixasLigado, chaveNome, COMPARACOES, EM_BRANCO, numeroLigado, opcoesDeNomes, passaCaixas, passaNumero, ROTULO_EM_BRANCO, type Comparacao, type FiltroNumero, type OpcaoFiltro } from '~/lib/importacaoFiltros'
+import { numeroLote, rotaDeLote, useSelecaoLote, type ContextoLote, type DetalhesLote, type RespostaLote } from '~/composables/useSelecaoLote'
 
-defineProps<{ embutido?: boolean }>()
+// `departamento` (M-612): o Celular/Eletro/Mala aberto na Importação (a lista é a mesma
+// nos 3); trocar limpa a seleção. Em Suprimentos não vem.
+const props = defineProps<{ embutido?: boolean; departamento?: string }>()
 
 const { api, url } = useApi()
 const auth = useAuthStore()
@@ -151,7 +170,8 @@ type Row = {
   // M-144 fora da tela (o dado e a regra continuam no servidor).
   garantia_meses: number | null
   // Os códigos ligados, sem a tag, em ordem ("dg017", "dg018"). Desde a M-144
-  // só para o aviso da lixeira ("ligada a N produtos"); nunca volta ao servidor.
+  // só para o aviso da lixeira ("ligada a N produtos"; desde a M-612, na janela
+  // "Excluir selecionadas"); nunca volta ao servidor.
   skus?: string[]
 }
 
@@ -267,10 +287,11 @@ const itensLayout = computed(() => [
 // Cabeçalho e células saem daqui.
 const colunasVisiveis = computed(() => colunasOrdenadas.value.filter((c) => mostraColuna(c.chave)))
 
-// Colunas da tabela (o colspan da linha "Nenhuma certificação"): as do meio à
-// mostra, o Produto, o PDF (se à mostra) e a lixeira de quem pode excluir.
+// Colunas da tabela (o colspan da linha "Nenhuma certificação"): a caixinha de
+// seleção (M-612, no lugar da última coluna, a da lixeira), o Produto, as do meio à
+// mostra e o PDF (se à mostra).
 const totalColunas = computed(() =>
-  colunasVisiveis.value.length + 1 + (mostraColuna('pdf') ? 1 : 0) + (canDelete.value ? 1 : 0))
+  1 + 1 + colunasVisiveis.value.length + (mostraColuna('pdf') ? 1 : 0))
 
 // ── Filtros do Layout ▾ (M-611) ─────────────────────────────────────────
 // O "Filtrar" de cada coluna, com as regras de Importação › Produtos
@@ -824,6 +845,8 @@ function abrirMenuAtualizar(aberto: boolean) {
 
 async function executarAtualizar() {
   if (busy.value || linhaOcupada.value) return
+  // M-612: o Atualizar limpa a seleção (a releitura depois do Excluir não).
+  selecao.limpar()
   menuAtualizarAberto.value = false
   const anatel = canAttach.value && atualizarAnatel.value
   const inmetro = canAttach.value && atualizarInmetro.value
@@ -860,8 +883,10 @@ function openDetails(row: Row) {
   detailsDialog.value?.showModal()
 }
 
+// "+ Incluir" (M-612; antes "+ Nova certificação"): a mesma linha em branco, gravada
+// na hora e posta no topo. Só quem edita.
 async function addRow() {
-  if (busy.value) return
+  if (!canEdit.value || busy.value) return
   adding.value = true
   try {
     const r = await api<Row>('/api/financeiro/suprimentos', {
@@ -875,28 +900,120 @@ async function addRow() {
     adding.value = false
   }
 }
-// Lixeira (M-144): com códigos ligados (a coluna SKU saiu da tela), avisa a quantos
-// produtos ela está ligada antes de excluir; só exclui se a pessoa confirmar.
-// Sem código ligado, a pergunta de sempre. No servidor nada muda.
-function perguntaExcluir(row: Row): string {
-  const n = row.skus?.length ?? 0
-  if (!n) return 'Excluir esta certificação?'
-  return `Esta certificação está ligada a ${n} ${n === 1 ? 'produto' : 'produtos'}. Excluir esta certificação?`
+
+// ── Excluir várias (M-612, a peça da M-550) ───────────────────────────
+// O nome na janela e nos recusados: "Produto (Modelo)"; sem produto, "(sem nome)".
+// Quando o nome repete na lista, vem o Nome comercial e, se ainda repetir, o Número.
+const SEM_NOME = '(sem nome)'
+function nomeBase(row: Row): string {
+  const produto = (row.produto ?? '').trim() || SEM_NOME
+  const modelo = (row.modelo ?? '').trim()
+  return modelo ? `${produto} (${modelo})` : produto
 }
-async function removeRow(row: Row) {
-  if (!canDelete.value || isLinked(row) || busy.value || rowBusy[row.id]) return
-  if (!confirm(perguntaExcluir(row))) return
-  rowBusy[row.id] = true
+function contarNomes(nomes: string[]): Map<string, number> {
+  const n = new Map<string, number>()
+  for (const nome of nomes) n.set(nome, (n.get(nome) ?? 0) + 1)
+  return n
+}
+const nomesRepetidos = computed(() => {
+  const base = contarNomes(rows.value.map(nomeBase))
+  const comNome = (r: Row) => [nomeBase(r), (r.nome_comercial ?? '').trim()].filter(Boolean).join(' · ')
+  const segundo = contarNomes(rows.value.filter((r) => (base.get(nomeBase(r)) ?? 0) > 1).map(comNome))
+  return { base, segundo, comNome }
+})
+function nomeDaCertificacao(row: Row): string {
+  const { base, segundo, comNome } = nomesRepetidos.value
+  const nome = nomeBase(row)
+  if ((base.get(nome) ?? 0) < 2) return nome
+  const comercial = (row.nome_comercial ?? '').trim()
+  const numero = (row.numero ?? '').trim()
+  const partes = [nome]
+  if (comercial) partes.push(comercial)
+  if ((!comercial || (segundo.get(comNome(row)) ?? 0) > 1) && numero) partes.push(`Nº ${numero}`)
+  return partes.join(' · ')
+}
+// Ao lado do nome, na janela: a quantos produtos está ligada (os códigos dela, o mesmo
+// número do aviso da lixeira de antes) e, na ligada à Anatel/Inmetro, que será recusada.
+function detalheDaCertificacao(row: Row): string {
+  const n = row.skus?.length ?? 0
+  const partes: string[] = []
+  if (n) partes.push(`ligada a ${numeroLote(n)} ${n === 1 ? 'produto' : 'produtos'}`)
+  if (isLinked(row)) partes.push(`será recusada: atualizada ${row.anatel_numero ? 'pela Anatel' : 'pelo Inmetro'}`)
+  return partes.join(' · ')
+}
+// A pergunta da lixeira de antes ("Excluir esta certificação?"); com várias, a lista vem embaixo.
+function fraseExcluir(itens: Row[]): string {
+  return itens.length === 1 ? 'Excluir esta certificação?' : `Excluir as ${numeroLote(itens.length)} certificações marcadas?`
+}
+const AVISO_EXCLUSAO = 'A exclusão é definitiva e vale para Celular, Eletro e Mala: apaga o PDF e os códigos ligados, e os produtos ficam sem este certificado. Certificação atualizada automaticamente pela Anatel ou Inmetro é recusada e continua na lista.'
+
+const rotaExcluir = rotaDeLote<Row>({ api, url: '/api/financeiro/suprimentos/excluir-varios', idDe: (r) => r.id })
+// 07/12/2026 (M-612): antes de mandar, as edições que esperam a vez destas linhas vão ao
+// servidor (como a lixeira de antes); enquanto exclui, elas ficam ocupadas (sem edição, e
+// Excel e Atualizar esperam). Como a lixeira de antes, não exclui com a tela ocupada
+// (Atualizar, Excel, Anatel/Inmetro) nem a linha com PDF indo ou vindo: essas voltam
+// recusadas com a frase e seguem marcadas. A linha cuja edição não salva volta recusada
+// sozinha; as outras seguem.
+const MOTIVO_TELA_OCUPADA = 'A tela está ocupada (atualizando ou baixando o Excel). Tente de novo em instantes.'
+const MOTIVO_LINHA_OCUPADA = 'O PDF desta linha está sendo enviado ou baixado. Tente de novo em instantes.'
+const MOTIVO_JA_SAIU = 'Certificação não encontrada (já tinha saído).'
+const MOTIVO_EDICAO = 'Não foi possível salvar a alteração desta linha antes de excluir. Tente de novo.'
+function statusDoErro(e: unknown): number | undefined {
+  const x = e as { status?: number; statusCode?: number; response?: { status?: number } } | null
+  return x?.status ?? x?.statusCode ?? x?.response?.status
+}
+async function excluirNoServidor(ids: string[], ctx: ContextoLote): Promise<RespostaLote> {
+  if (busy.value) return { feitos: [], recusados: ids.map((id) => ({ id, motivo: MOTIVO_TELA_OCUPADA })) }
+  const recusados: { id: string; motivo: string }[] = ids.filter((id) => rowBusy[id]).map((id) => ({ id, motivo: MOTIVO_LINHA_OCUPADA }))
+  const minhas = ids.filter((id) => !rowBusy[id])
+  for (const id of minhas) rowBusy[id] = true
   try {
-    await autosave.flushRow(row.id)
-    await api(`/api/financeiro/suprimentos/${row.id}`, { method: 'DELETE' })
-    rows.value = rows.value.filter((r) => r.id !== row.id)
-  } catch (e: any) {
-    errorText.value = e?.data?.detail?.code || 'erro_delete'
+    const prontas: string[] = []
+    for (const id of minhas) {
+      try {
+        await autosave.flushRow(id)
+        prontas.push(id)
+      } catch (e) {
+        recusados.push({ id, motivo: statusDoErro(e) === 404 ? MOTIVO_JA_SAIU : MOTIVO_EDICAO })
+      }
+    }
+    if (!prontas.length) return { feitos: [], recusados }
+    const r = (await rotaExcluir.lote(prontas, { ...ctx, confirmados: ctx.confirmados.filter((id) => prontas.includes(id)) })) ?? {}
+    return { ...r, recusados: [...(Array.isArray(r.recusados) ? r.recusados : []), ...recusados] }
   } finally {
-    delete rowBusy[row.id]
+    // Só solta as linhas que esta exclusão ocupou (o PDF de outra linha continua esperando).
+    for (const id of minhas) delete rowBusy[id]
   }
 }
+// O filtro do Layout como a pessoa deixou: só a troca de verdade limpa a seleção.
+const filtrosDoLayout = computed(() => JSON.stringify([filtrosCaixas.value, filtroValor.value]))
+// As linhas da peça são as que passam no filtro do Layout: "28 certificações · 0
+// selecionadas". Sem páginas: o filtro, o departamento e o Atualizar limpam a seleção.
+const selecao = useSelecaoLote<Row>({
+  itens: linhasFiltradas,
+  idDe: (r) => r.id,
+  nomeDe: nomeDaCertificacao,
+  singular: 'certificação',
+  plural: 'certificações',
+  genero: 'a',
+  limparAo: [filtrosDoLayout, () => props.departamento],
+  excluir: {
+    pode: canDelete,
+    dica: 'Sem permissão para excluir',
+    // O que a janela mostra ao lado de cada nome vem da própria linha (sem consulta).
+    detalhe: async (itens: Row[]): Promise<DetalhesLote> =>
+      Object.fromEntries(itens.map((r) => [r.id, detalheDaCertificacao(r)])),
+    lote: excluirNoServidor,
+    frase: fraseExcluir,
+  },
+  // As excluídas saem da tela na hora (mesmo se a releitura cair); depois, a releitura
+  // (as recusadas continuam marcadas).
+  aoTerminar: (r) => {
+    const sairam = new Set(r.feitos)
+    if (sairam.size) rows.value = rows.value.filter((row) => !sairam.has(row.id))
+    return load()
+  },
+})
 
 function baixarBlob(blob: Blob, filename: string) {
   const objectUrl = URL.createObjectURL(blob)
@@ -1051,7 +1168,7 @@ function baixarDoMenu(row: Row) {
 <template>
   <div class="space-y-3" :class="embutido ? 'lg:space-y-[13px]' : 'p-4'">
     <!-- Barra no padrão da Tabela de Preços (M-66/M-67): título, Layout ▾,
-         Excel, Atualizar ▾ e, à direita, o botão de criar linha. -->
+         Excel, Atualizar ▾, + Incluir e, à direita, a seleção (M-612). -->
     <div class="flex flex-wrap items-center gap-2" data-barra-certificacoes>
       <h1 v-if="!embutido" class="mr-1 text-xl font-semibold">Certificações</h1>
       <!-- Layout ▾ (M-611, igual ao de Importação › Produtos): no alto "Marcar
@@ -1255,17 +1372,29 @@ function baixarDoMenu(row: Row) {
         <RefreshCw v-else class="h-4 w-4 mr-1" />
         {{ rotuloAtualizar }}
       </button>
+      <!-- M-612: "+ Incluir" (branco) no lugar do botão azul de criar linha: a mesma linha
+           em branco no topo. Só quem edita (sem "editar", desligado). -->
       <button
-        v-if="canEdit"
         type="button"
-        class="btn btn-sm h-7 py-0 btn-primary ml-auto"
-        :class="{ '!ml-0': embutido }"
-        data-acao="nova-certificacao"
-        :disabled="busy"
+        class="btn btn-sm h-7 py-0"
+        data-acao="incluir"
+        :disabled="!canEdit || busy"
+        :title="canEdit ? 'Incluir uma certificação em branco no topo' : 'Sem permissão para incluir'"
         @click="addRow"
       >
-        <Plus class="h-4 w-4 mr-1" /> Nova certificação
+        <Plus class="size-4 mr-1" /> Incluir
       </button>
+      <!-- M-612 (a peça da M-550): à direita, Selecionar todos | lixeira | "28
+           certificações · 0 selecionadas" ×, com a janela "Excluir selecionadas". -->
+      <SelecaoLoteBarra :selecao="selecao">
+        <!-- Na janela, depois da lista: o aviso de que a exclusão é definitiva, em destaque. -->
+        <template #janela>
+          <p
+            class="rounded border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs font-medium text-destructive"
+            data-aviso="exclusao-definitiva"
+          >{{ AVISO_EXCLUSAO }}</p>
+        </template>
+      </SelecaoLoteBarra>
     </div>
 
     <!-- M-144: saiu a frase laranja de falha da consulta automática (M-66).
@@ -1274,13 +1403,17 @@ function baixarDoMenu(row: Row) {
     <p v-if="inmetroSyncMessage" role="status" class="text-xs text-muted-foreground">{{ inmetroSyncMessage }}</p>
     <p v-if="inmetroSyncError" role="alert" class="text-sm text-destructive">{{ inmetroSyncError }}</p>
     <div v-if="errorText" role="alert" class="text-sm text-destructive">{{ errorText }}</div>
+    <!-- M-612: o fim da lixeira — "2 excluídas" ou "1 excluída; 1 recusada:" com o motivo. -->
+    <SelecaoLoteResultado :selecao="selecao" />
 
     <div class="flex justify-end lg:hidden">
       <button class="rounded-lg border px-3 py-2 text-xs" :aria-pressed="mobileTableMode" @click="mobileTableMode = !mobileTableMode">{{ mobileTableMode ? 'Ver cartões' : 'Ver tabela' }}</button>
     </div>
     <section v-if="!mobileTableMode" class="grid gap-3 sm:grid-cols-2 lg:hidden" aria-label="Certificações por produto">
-      <article v-for="row in linhasFiltradas" :key="row.id" class="min-w-0 rounded-xl border p-3">
-        <div class="flex flex-wrap items-start justify-between gap-2">
+      <!-- M-612: a caixinha de seleção no canto do cartão (só marca). -->
+      <article v-for="row in linhasFiltradas" :key="row.id" class="relative min-w-0 rounded-xl border p-3" data-cartao-certificacao>
+        <SelecaoLoteCaixa :selecao="selecao" :item="row" canto />
+        <div class="flex flex-wrap items-start justify-between gap-2 pl-6">
           <div class="min-w-0"><h2 class="break-words text-sm font-semibold">{{ row.produto || 'Produto não informado' }}</h2><p class="mt-1 break-words text-xs text-muted-foreground">{{ row.modelo || 'Modelo do certificado não informado' }}</p></div>
           <span class="rounded-md bg-muted px-2 py-1 text-xs">{{ rotuloCertificado(row.certificado) || 'Não informado' }}</span>
         </div>
@@ -1305,7 +1438,7 @@ function baixarDoMenu(row: Row) {
           <button v-if="canEdit" class="rounded-lg px-3 py-2 text-xs text-primary" @click="mobileTableMode = true">Editar na tabela</button>
         </div>
       </article>
-      <p v-if="!loading && !rows.length" class="py-6 text-center text-sm text-muted-foreground">Nenhuma certificação cadastrada.</p>
+      <p v-if="!loading && !rows.length" class="py-6 text-center text-sm text-muted-foreground" data-sem-certificacoes>Nenhuma certificação. Clique em Incluir para começar.</p>
       <p v-else-if="!loading && !linhasFiltradas.length" class="py-6 text-center text-sm text-muted-foreground" data-sem-linhas-filtro>Nenhuma certificação passa nos filtros do Layout.</p>
     </section>
     <div class="border-[0.75px] rounded overflow-x-auto" :class="[mobileTableMode ? '' : 'hidden lg:block', { 'moldura-embutida': embutido }]">
@@ -1324,16 +1457,18 @@ function baixarDoMenu(row: Row) {
       <table class="tabela-padrao grid-table w-full text-xs border-collapse">
         <thead>
           <tr>
+            <!-- M-612: a caixinha de seleção na 1ª coluna (32px, cabeçalho vazio; fora do Layout).
+                 Saiu a última coluna (a lixeira das manuais e o "—" das ligadas). -->
+            <th class="h-6 w-8 min-w-8 px-2 py-0" aria-label="Seleção" data-coluna="selecao"></th>
             <th class="h-6 px-2 py-0 align-middle text-left whitespace-nowrap min-w-[150px]">Produto</th>
             <th v-for="c in colunasVisiveis" :key="c.chave" class="h-6 px-1 py-0 align-middle text-center whitespace-nowrap" :class="c.largura">{{ c.rotulo }}</th>
             <th v-if="mostraColuna('pdf')" class="h-6 px-1 py-0 align-middle text-center whitespace-nowrap">Certificado</th>
-            <th v-if="canDelete" class="h-6 px-1 py-0 w-8"></th>
           </tr>
         </thead>
         <tbody>
           <tr v-if="!loading && rows.length === 0">
-            <td :colspan="totalColunas" class="px-2 py-6 text-center text-muted-foreground">
-              Nenhuma certificação. Clique em "Nova certificação" para começar.
+            <td :colspan="totalColunas" class="px-2 py-6 text-center text-muted-foreground" data-sem-certificacoes>
+              Nenhuma certificação. Clique em Incluir para começar.
             </td>
           </tr>
           <tr v-else-if="!loading && !linhasFiltradas.length">
@@ -1345,6 +1480,10 @@ function baixarDoMenu(row: Row) {
                M-611: só as linhas que passam nos filtros do Layout. -->
           <tr v-for="row in linhasFiltradas" :key="row.id"
             class="h-[34px]">
+            <!-- M-612: a caixinha só marca (o clique nela não chega à célula: não edita nem grava). -->
+            <td class="px-2 py-1 text-center" data-coluna="selecao" @click.stop>
+              <SelecaoLoteCaixa :selecao="selecao" :item="row" />
+            </td>
             <!-- M-207: clicar na célula abre o campo (Enter ou sair grava; Esc desiste). -->
             <td class="px-2 py-1 text-left" :class="classeCelula(row, 'produto')" data-celula="produto"
               @click="abrirEdicao(row, 'produto')">
@@ -1486,13 +1625,6 @@ function baixarDoMenu(row: Row) {
               <input v-if="canAttach" :ref="(el) => guardarArquivoPdf(row.id, el)" type="file" accept=".pdf,application/pdf" class="hidden"
                 :aria-label="`${row.tem_pdf ? 'Substituir' : 'Anexar'} PDF de ${row.produto || 'certificado'}`"
                 :disabled="busy || rowBusy[row.id]" @change="attachPdf(row, $event)" />
-            </td>
-            <td v-if="canDelete" class="px-1 py-1 text-center">
-              <button v-if="!isLinked(row)" class="text-muted-foreground hover:text-destructive disabled:opacity-50" :disabled="busy || rowBusy[row.id]"
-                aria-label="Excluir certificação" @click="removeRow(row)">
-                <Trash2 class="size-3.5" />
-              </button>
-              <span v-else class="text-muted-foreground" :title="`Dados atualizados automaticamente por ${officialSource(row)}`">—</span>
             </td>
           </tr>
         </tbody>

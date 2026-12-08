@@ -27,7 +27,11 @@ from app.erp_local import c17_dividido_m534 as m
 from app.models import ImportProduct, ProdutoRegra
 from app.services import importacao_estoque as est
 from tests.conftest import TEST_SCHEMA
-from tests.test_importacao_estoque_m270 import _produto, cena  # noqa: F401 — a cena é fixture
+from tests.test_importacao_estoque_m270 import (  # noqa: F401 — a cena é fixture
+    _cadastro_do_erp_fora,  # M-615: sem ERP nos testes (fixture automática)
+    _produto,
+    cena,
+)
 
 CUSTO = Decimal("635")
 CELULAR, ACESSORIOS = 111, 333

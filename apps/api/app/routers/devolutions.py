@@ -78,10 +78,13 @@ from app.services.devolution_stock_return import (
     _SUFFIX_TAGS,
     ACAO_FALTAM_CAMPOS,
     CONFERIR_JANELA,
+    ERRO_BLING_FORA,
     ESTOQUE_CONFERINDO,
     ESTOQUE_FALHOU,
     ESTOQUE_PENDENTES,
     ESTOQUE_SEM_CONFIRMACAO,
+    MSG_BLING_FORA,
+    BlingSemRespostaError,
     _get_bling_client,
     _local_bling_product_id,
     _obs,
@@ -91,6 +94,7 @@ from app.services.devolution_stock_return import (
     _sku_tag,
     apply_order_situacao,
     codigo_criado,
+    cria_codigo_sem_escolha,
     estorno_pendente,
     limpar_status_estoque,
     marcar_estorno_incerto,
@@ -2596,22 +2600,41 @@ async def _exigir_campos_do_novo(session: AsyncSession, row: Devolution) -> None
     não existe: faltando algum dos 11 campos obrigatórios, 422 {code "falta_preencher", message
     "Falta preencher: Cor, NCM. Nada foi criado.", faltam} ANTES de gravar ou criar qualquer coisa
     (só leitura). O Usado sem escolha (sem a janela) não passa aqui: sem os campos, nada é criado e
-    a linha fica "falhou" com o mesmo aviso (services/devolution_stock_return)."""
-    if not row.estoque_nova_tag:
+    a linha fica "falhou" com o mesmo aviso (services/devolution_stock_return).
+
+    07/12/2026 (M-596, revisão): menos quando há uma entrada anterior a estornar antes (PATCH que
+    troca a condição, Tentar de novo): a linha sem escolha (o Usado sem o ".us" no Bling, o sufixo
+    do modal antigo sem o código) que vai criar um z também é conferida aqui. Antes o estorno saía
+    no Bling e só depois a criação era recusada: a unidade ficava fora do estoque."""
+    codigo: str | None = None
+    if row.estoque_nova_tag:
+        codigo = codigo_criado(row)
+        if (row.estoque_destino_sku or "").strip() and codigo is None:
+            return  # voltar num produto que já existe
+        if (
+            codigo is not None
+            and codigo == (row.estoque_mov_sku or "").strip()
+            and row.estoque_mov_bling_id is not None
+        ):
+            # 07/12/2026 (M-596, acabamento): a entrada anterior foi nesse código e é (ou já foi)
+            # estornada antes de lançar: quem lança cria OUTRO código (_create_z_product).
+            codigo = None
+        if codigo is not None and await _codigo_ja_criado(session, codigo):
+            return  # o código já foi criado: a nova tentativa só lança nele
+    elif estorno_pendente(row):
+        # 07/12/2026 (M-596, revisão): o Bling sem responder à consulta do ".us" (ou do sufixo) é
+        # erro temporário, como o ERP fora: 503 antes de estornar ou gravar qualquer coisa. Antes
+        # valia "vai criar" e a pessoa via "Falta preencher: Cor" sem faltar nada de verdade.
+        try:
+            cria = await cria_codigo_sem_escolha(session, row)
+        except BlingSemRespostaError:
+            raise HTTPException(
+                503, detail={"code": ERRO_BLING_FORA, "message": MSG_BLING_FORA}
+            ) from None
+        if not cria:
+            return
+    else:
         return
-    codigo = codigo_criado(row)
-    if (row.estoque_destino_sku or "").strip() and codigo is None:
-        return  # voltar num produto que já existe
-    if (
-        codigo is not None
-        and codigo == (row.estoque_mov_sku or "").strip()
-        and row.estoque_mov_bling_id is not None
-    ):
-        # 07/12/2026 (M-596, acabamento): a entrada anterior foi nesse código e é (ou já foi)
-        # estornada antes de lançar: quem lança cria OUTRO código (_create_z_product).
-        codigo = None
-    if codigo is not None and await _codigo_ja_criado(session, codigo):
-        return  # o código já foi criado: a nova tentativa só lança nele
     efetivos = sku_e_condicao_efetivos(row)
     if efetivos is None:
         return
@@ -2644,14 +2667,18 @@ async def _exigir_campos_do_novo(session: AsyncSession, row: Devolution) -> None
 async def _codigo_ja_criado(session: AsyncSession, codigo: str) -> bool:
     """07/12/2026 (M-596, acabamento): o código z que a devolução reservou já existe? Em
     `products` ou, sem ele lá (a linha local não nasceu), no Bling — como `_create_z_product`, que
-    então só lança. O Bling sem responder: não se sabe, e os campos são conferidos."""
+    então só lança. O Bling sem responder: não se sabe, e os campos são conferidos.
+
+    07/12/2026 (M-596, revisão): o Bling com sessão própria (`cliente_bling_a_parte`): a
+    renovação do token no meio dava commit na sessão da requisição e gravava a condição/devolver
+    estoque nova antes de ela decidir (um 422 depois deixava a linha lançada sem a entrada)."""
     if await _local_bling_product_id(session, codigo):
         return True
     from app.services import devolution_stock_return as dsr
 
     try:
-        client = await dsr._get_bling_client(session)
-        return client is not None and await dsr._id_no_bling(client, codigo) is not None
+        async with dsr.cliente_bling_a_parte() as client:
+            return client is not None and await dsr._id_no_bling(client, codigo) is not None
     except Exception as exc:  # noqa: BLE001
         logger.warning("devolucao_codigo_reservado_sem_bling", sku=codigo, error=str(exc))
         return False

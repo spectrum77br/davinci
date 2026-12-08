@@ -101,7 +101,8 @@ class _Bling:
             p = await s.scalar(select(Product).where(Product.bling_product_id == pid))
         return {"nome": p.name, "categoria": {"id": p.category}}
 
-    async def find_active_product_by_sku(self, _sku):
+    # 07/12/2026 (M-596, revisão 2): aceita `estrito`/`exato`, como o BlingClient.
+    async def find_active_product_by_sku(self, _sku, **_kw):
         return None
 
     async def _request(self, _metodo, caminho, *, params):
@@ -650,7 +651,7 @@ def _saldos(cena, erp, sku: str) -> tuple[int, int]:
 async def test_entrada_em_z_que_ja_existe(db, cena, erp, monkeypatch, antes, depois, campo):
     await _ja_existe(db, cena, erp, "z0093.us", *antes)
 
-    async def _ativo(sku):
+    async def _ativo(sku, **_kw):
         return cena.bling.criados.get(sku)
 
     monkeypatch.setattr(cena.bling, "find_active_product_by_sku", _ativo)

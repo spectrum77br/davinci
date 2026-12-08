@@ -82,6 +82,19 @@ def _duimp_com_a_importacao(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(get_settings(), "nf_duimp_so_produto", False)
 
 
+@pytest.fixture(autouse=True)
+def _cadastro_do_erp_fora(monkeypatch: pytest.MonkeyPatch) -> None:
+    """M-615 (07/12/2026): a vista lê a situação também no cadastro do ERP (o CSV de produtos,
+    pela rede interna). Aqui não há ERP: a leitura falha (None) e vale só a cópia `products`, como
+    antes — o "só excluído: fica" continua valendo sem o cadastro confirmar. As regras da M-615:
+    tests/test_compras_excluido_m615.py."""
+
+    async def _fora() -> None:
+        return None
+
+    monkeypatch.setattr(est, "situacoes_do_erp", _fora)
+
+
 API = "/api/importacao"
 TAGS = (".cd", ".ci", ".pi", ".ra", ".sa", ".sp")
 VIEW = {"importacao": {"view": True}}
@@ -368,7 +381,9 @@ async def test_linha_gravada_so_sai_com_certeza(client, auth_as, cena):
             ("celular", "dg091.ci"),  # condição em branco: fica
             ("celular", "dg097.ci"),  # Novo, centro em branco: fica
             ("celular", "zz999.cd"),  # não está no Estoque: fica
-            ("mala", "b777.20"),  # só excluído no Estoque (= não existe): fica
+            # Só excluído na cópia, sem o cadastro do ERP confirmar (= não existe): fica. Com o
+            # "deleted" no cadastro, sai (M-615, test_compras_excluido_m615).
+            ("mala", "b777.20"),
         )
     }
     db.add_all([aberto, fechado, *linhas.values()])

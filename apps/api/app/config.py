@@ -1232,6 +1232,14 @@ class Settings(BaseSettings):
     # (um worker com o valor antigo desfaz o que o outro faz). Cada processo escreve no log, ao
     # subir, o valor lido (`vendas_linhas_sem_produto_modelo` em `startup` e `worker_startup`).
     vendas_linhas_sem_produto_modelo: bool = True
+    # M-617 item 3 (07/12/2026): a rede de segurança do acerto de 5 min — a linha (mesmo protegida:
+    # anúncio ativo, preço fixado, cartão da Conferência, margem própria) cujos códigos estão TODOS
+    # "deleted" no cadastro do ERP sai, com o Histórico "desativada: produto excluído na tabela de
+    # produtos (…)". Código que falta no CSV não conta (a linha continua protegida). Ligada junto
+    # com a limpeza única das linhas de hoje (item 5, scripts/vendas_excluidos_limpeza_m617.py),
+    # simulada antes na produção: saíam só as 11 esperadas. Desligar: padrão False (ou
+    # VENDAS_LINHAS_REDE_PRODUTO_EXCLUIDO=false no .env), recriando a API e TODOS os workers.
+    vendas_linhas_rede_produto_excluido: bool = True
 
     # Prioridade de estoque: como o robô troca o SKU do pedido no Bling.
     # False (hoje) = EDITA o item; o Bling guarda a composição antiga colada

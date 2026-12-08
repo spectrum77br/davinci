@@ -3097,8 +3097,9 @@ watch(tab, () => fecharPainelLote())
     <!-- ─── TAB CERTIFICAÇÕES ─────────────────────────────────────
          A mesma tela do menu Suprimentos › Certificações (05/11/2026,
          no lugar da antiga aba Kit). Uma lista só para as três
-         categorias: as certificações não são separadas por categoria. -->
-    <CertificacoesPainel v-if="tab === 'certificacoes'" embutido />
+         categorias: as certificações não são separadas por categoria.
+         M-612: o departamento vai junto só para trocar dele limpar a seleção. -->
+    <CertificacoesPainel v-if="tab === 'certificacoes'" embutido :departamento="categoria" />
 
     <!-- ─── TAB FRETE (Celular, etapa 4) ─────────────────────────
          Agrega items dos lotes + ajustes manuais. `valor_unit` e

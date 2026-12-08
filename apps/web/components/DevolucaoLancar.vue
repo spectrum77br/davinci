@@ -862,7 +862,8 @@ async function acaoEstoque(
     } catch (e: any) {
       // 07/12/2026 (M-596, acabamento): a recusa dos campos do produto novo abre a janela só com
       // o Criar novo; o ERP fora do ar (erro temporário) não: segue como erro, para tentar depois.
-      const recusa = !janelaAntes && entradaSeRecusar && e?.data?.detail?.code !== 'erp_fora_do_ar'
+      // 07/12/2026 (M-596, revisão): nem o Bling sem responder (ERROS_TEMPORARIOS).
+      const recusa = !janelaAntes && entradaSeRecusar && !ERROS_TEMPORARIOS.has(e?.data?.detail?.code)
         ? recusaDoNovo(e)
         : null
       if (!recusa || !entradaSeRecusar) throw e
@@ -1133,7 +1134,14 @@ function destinoDaJanela(r: EstoqueResult) {
 const CODIGOS_DO_NOVO = new Set([
   'falta_preencher', 'ncm_invalido', 'custo_invalido', 'id_invalido', 'nome_muito_longo', 'campos_invalidos',
   'categoria_de_outro_centro', 'erp_fora_do_ar',
+  // 07/12/2026 (M-596, revisão 2): o Bling sem responder com a janela já aberta volta para ela
+  // (as respostas ficam); sem a janela, ERROS_TEMPORARIOS segue sem abri-la.
+  'bling_indisponivel',
 ])
+// 07/12/2026 (M-596, revisão): erros temporários do produto novo (o ERP ou o Bling sem responder;
+// nada foi estornado nem criado): a tela mostra o erro para tentar de novo em instantes e nunca
+// abre a janela "só Criar novo" por eles.
+const ERROS_TEMPORARIOS = new Set(['erp_fora_do_ar', 'bling_indisponivel'])
 function recusaDoNovo(e: any): RecusaDoNovo | null {
   const d = e?.data?.detail
   const code = typeof d?.code === 'string' ? d.code : ''

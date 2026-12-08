@@ -63,12 +63,12 @@ async function setup(opts={}){
 
 test('Flex has no tab of its own up top: who sees Flex in DaVinci gets, in the Anúncios tab, a row of two views (Todos os anúncios · Anúncios Flex); "Pedidos Flex" is not there any more (02/12: it went to Pedidos 2)',async()=>{
  const sem=await setup({acesso:false});
- assert.deepEqual(sem.abas(),['Anúncios','Produto x Anúncio','Produtos','Movimentação']);
+ assert.deepEqual(sem.abas(),['Anúncios','Produto x Anúncio','Produtos','Movimentação','Conferência']);
  sem.d.querySelector('[data-products-view="listings"]').click();await settle();
  assert.equal(sem.d.querySelector('.fx-subtabs'),null,'sem acesso ao Flex a aba Anúncios fica como era');assert.ok(sem.d.querySelector('.anuncios-list'));
  assert.equal(sem.calls('/api/flex/acesso').length,1,'uma pergunta só, e sem acesso não pergunta mais nada');assert.equal(sem.calls('/api/flex/config').length,0);
  const e=await setup(),d=e.d;
- assert.deepEqual(e.abas(),['Anúncios','Produto x Anúncio','Produtos','Movimentação'],'o Flex não tem aba na navegação de cima');
+ assert.deepEqual(e.abas(),['Anúncios','Produto x Anúncio','Produtos','Movimentação','Conferência'],'o Flex não tem aba na navegação de cima');
  assert.equal(d.querySelector('.fx-subtabs'),null,'na aba Produtos não há a linha de vistas');
  assert.deepEqual(e.calls('/api/flex/acesso').map(c=>[c.method,c.credentials]),[['GET','same-origin']]);
  const vistas=()=>[...d.querySelectorAll('.fx-subtabs button')].map(b=>[b.textContent.replace(/\s+/g,' ').trim().replace(/ \d+$/,''),b.getAttribute('aria-selected')]);

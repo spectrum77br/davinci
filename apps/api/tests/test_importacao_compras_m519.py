@@ -43,6 +43,7 @@ from app.services import importacao_estoque as est
 from app.services import produto_compras_vendas as pcv
 from tests.test_importacao_estoque_m270 import (  # noqa: F401 — a cena é fixture
     API,
+    _cadastro_do_erp_fora,  # M-615: sem ERP nos testes (fixture automática)
     _condicao,
     _contar,
     _gravadas,

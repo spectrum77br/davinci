@@ -17,6 +17,7 @@ Só dados FALSOS (a mesma cena da parte 1); nenhuma rede (o ERP é texto).
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import sqlite3
@@ -51,6 +52,7 @@ from app.models import (
     ProdutoRegra,
     ProdutoRegraCondicao,
     User,
+    UserRole,
 )
 from app.models.enums import Department
 from app.models.produto_cadastro import CHAVE_COMPOSICAO
@@ -100,12 +102,53 @@ def _custo_do_a17(valor: str) -> dict:
 class _RedisFalso:
     def __init__(self) -> None:
         self.dados: dict[str, str] = {}
+        self.conjuntos: dict[str, set[str]] = {}
+        self.hashes: dict[str, dict[str, int]] = {}
 
     async def set(self, chave, valor, ex=None):
         self.dados[chave] = valor
 
     async def get(self, chave):
         return self.dados.get(chave)
+
+    # M-617 (revisão): os conjuntos (vistos do vigia, Kit N pendente) e a contagem de reenvios.
+    async def type(self, chave):
+        if chave in self.conjuntos:
+            return b"set"
+        if chave in self.dados:
+            return b"string"
+        return b"hash" if chave in self.hashes else b"none"
+
+    async def delete(self, *chaves):
+        for c in chaves:
+            self.dados.pop(c, None)
+            self.conjuntos.pop(c, None)
+            self.hashes.pop(c, None)
+
+    async def sadd(self, chave, *membros):
+        self.conjuntos.setdefault(chave, set()).update(membros)
+
+    async def srem(self, chave, *membros):
+        if chave in self.conjuntos:
+            self.conjuntos[chave] -= set(membros)
+            if not self.conjuntos[chave]:
+                del self.conjuntos[chave]
+
+    async def smembers(self, chave):
+        return {m.encode() for m in self.conjuntos.get(chave, set())}
+
+    async def expire(self, chave, segundos):
+        return True
+
+    async def hincrby(self, chave, campo, n):
+        h = self.hashes.setdefault(chave, {})
+        h[campo] = h.get(campo, 0) + n
+        return h[campo]
+
+    def membros(self, chave) -> list[str]:
+        from app.services import produtos_excluidos as pe
+
+        return sorted(self.conjuntos.get(chave, set()) - {pe.MARCA})
 
 
 class _FilaFalsa:
@@ -603,10 +646,11 @@ async def test_numero_com_duas_descricoes_segura_so_a_linha_dele(db: AsyncSessio
 
 
 async def test_linhas_que_mudaram_no_meio_nada_grava(db: AsyncSession, carregada, monkeypatch):
-    planejar = acerto.planejar
+    # M-617: o acerto planeja por `_ler_e_planejar` (o `planejar` público ficou para os roteiros).
+    planejar = acerto._ler_e_planejar
 
-    async def planejar_e_alguem_grava(session, produtos):
-        out = await planejar(session, produtos)
+    async def planejar_e_alguem_grava(session, produtos, **kw):
+        out = await planejar(session, produtos, **kw)
         async with _db.SessionLocal() as outra:
             await outra.execute(
                 update(PricingProduct)
@@ -616,7 +660,7 @@ async def test_linhas_que_mudaram_no_meio_nada_grava(db: AsyncSession, carregada
             await outra.commit()
         return out
 
-    monkeypatch.setattr(acerto, "planejar", planejar_e_alguem_grava)
+    monkeypatch.setattr(acerto, "_ler_e_planejar", planejar_e_alguem_grava)
     antes = await p1._linhas(db)
     r, depois = await _acertar(db, _produtos(troca=_custo_do_a17("660.00")), acerto.MUDOU)
     assert _dec(depois[carregada.linha["a17"]]["cost_kit1"]) == Decimal("650.00")
@@ -1086,3 +1130,641 @@ def test_plano_do_acerto_congela_o_que_anda_com_o_numero_parado_e_reativa():
     # Sem reativar (a carga), a C2 inativa não casa: nasce outra.
     plano_carga = ldc.planejar(r, [p1.L_A17, c50, c2])
     assert [m.valor("sku") for m in plano_carga.com(ldc.CRIAR)] == ["dg1032", "z2825"]
+
+
+# ================================================================ M-617: produto excluído
+
+
+def _excluido(*codigos: str) -> dict:
+    """Os códigos "deleted" no CSV do ERP (como a lixeira do Estoque › Produtos deixa)."""
+    return {c: _mudado(c, situacao="deleted") for c in codigos}
+
+
+async def _fixar(db: AsyncSession, cena, linha: str) -> None:
+    """Preço fixado numa linha (a proteção do acerto sozinho)."""
+    db.add(
+        PricingOverride(
+            user_id=cena.admin,
+            pricing_product_id=cena.linha[linha],
+            pricing_account_id=cena.conta["k1"],
+            price_override=Decimal("777"),
+        )
+    )
+    await db.commit()
+
+
+def test_m617_numero_excluido_so_com_todos_os_codigos_deleted():
+    """A regra é por número: com outro código ativo (ou só inativo) o número não está excluído; o
+    Composto "Kit N" excluído vai para a linha do aparelho só de Kit 2 a Kit 8."""
+
+    def c(codigo, numero, **kw):
+        base = {"departamento": "celular", "categoria_id": uuid4(), "descricao": numero}
+        return ldc.Codigo(codigo, numero, **{**base, **kw})
+
+    r = ldc.agrupar(
+        [
+            c("x1.pi", "x1", ativo=False, excluido=True),
+            c("x1.ra", "x1"),
+            c("x2.pi", "x2", ativo=False, excluido=True),
+            c("x2.ra", "x2", ativo=False, excluido=True),
+            c("x3.pi", "x3", ativo=False),
+            c("x4.pi", "x4", ativo=False, excluido=True),
+            c("x1.pi+a001.pi", "x1+a001", ativo=False, excluido=True, kit=True, composicao="Kit 3"),
+            c("x1.pi+a002.pi", "x1+a002", ativo=False, excluido=True, kit=True, composicao="Kit 1"),
+            c("x2.pi+a001.pi", "x2+a001", ativo=False, excluido=True, kit=True, composicao="Kit 2"),
+        ]
+    )
+    assert r.excluidos == {"x2", "x4", "x1+a001", "x1+a002", "x2+a001"}
+    # x1+a002 é Kit 1 (nunca muda); x2+a001 não tem a linha do aparelho.
+    assert r.kit_excluido == {"x1+a001": ("x1", 3)}
+
+
+async def test_m617_acao_desativa_a_linha_protegida_e_e_idempotente(
+    db: AsyncSession, carregada, fila, monkeypatch
+):
+    monkeypatch.setattr(get_settings(), "vendas_linhas_rede_produto_excluido", False)
+    await _fixar(db, carregada, "c2")
+    produtos = _produtos(troca=_excluido("dg1032.ci"))
+    # Sem a ação (e sem a rede): fica como pendência, como antes.
+    _, antes = await _acertar(db, produtos, acerto.EM_DIA)
+    r = await acerto.acertar_excluidos(db, ["DG1032.CI"], produtos)
+    assert r.situacao == acerto.ACERTADO, r
+    assert r.feito == Counter({ldc.DESATIVAR: 1, "eventos no Histórico": 1})
+    depois = await p1._linhas(db)
+    c2 = carregada.linha["c2"]
+    assert depois[c2] == {**antes[c2], "is_active": False}, "desativada, nunca apagada"
+    # Só ela: a Fixado (inativa, não excluída, protegida) continua.
+    assert {i: v for i, v in depois.items() if i != c2} == {
+        i: v for i, v in antes.items() if i != c2
+    }
+    [e] = await _eventos(db)
+    assert (e.metodo, e.acao) == (
+        "PATCH",
+        f"{acerto.MOTIVO}: desativada: produto excluído na tabela de produtos (dg1032)",
+    )
+    # No fim, pede o acerto (o resto do cadastro).
+    assert [n for n, _ in fila.jobs] == [acerto.JOB]
+    # De novo com os mesmos códigos: nada a fazer (linha já inativa conta como feita).
+    r = await acerto.acertar_excluidos(db, ["dg1032.ci"], produtos)
+    assert r.situacao == acerto.EM_DIA
+    assert len(await _eventos(db)) == 1
+
+
+async def test_m617_acao_ignora_codigo_que_nao_esta_excluido(db: AsyncSession, carregada):
+    """Código que não está "deleted" no cadastro (a exclusão foi recusada, ou ainda não chegou) e
+    número com outro código ativo (a regra é por número) não tiram a linha."""
+    await _fixar(db, carregada, "c2")
+    extra = (("dg1032.sp", "Uranyx C2 4+256 - Preto", "simple", "active", "Celular", "600.00"),)
+    antes = await p1._linhas(db)
+    r = await acerto.acertar_excluidos(db, ["dg1032.ci"], _produtos())
+    assert r.situacao == acerto.EM_DIA
+    r = await acerto.acertar_excluidos(
+        db, ["dg1032.ci"], _produtos(troca=_excluido("dg1032.ci"), extra=extra)
+    )
+    assert r.situacao == acerto.EM_DIA
+    assert await p1._linhas(db) == antes
+
+
+async def test_m617_kit_n_excluido_esvazia_so_a_coluna_dele(db: AsyncSession, carregada):
+    c50 = carregada.linha["c50"]
+    produtos = _produtos(troca=_excluido("dg1029+a004.ci"))
+    antes = await p1._linhas(db)
+    assert _dec(antes[c50]["cost_kit3"]) == Decimal("560.00")
+    # O acerto sozinho deixa o custo de hoje (como antes da M-617).
+    await _acertar(db, produtos, acerto.EM_DIA)
+    r = await acerto.acertar_excluidos(db, ["dg1029+a004.ci"], produtos)
+    assert r.situacao == acerto.ACERTADO, r
+    depois = await p1._linhas(db)
+    assert depois[c50] == {**antes[c50], "cost_kit3": None}, "o Kit 1 (o aparelho) não muda"
+    [e] = await _eventos(db)
+    assert e.acao == (
+        f"{acerto.MOTIVO}: Kit 3 esvaziado: produto excluído na tabela de produtos (dg1029+a004)"
+    )
+    # O acerto sozinho e a ação de novo: nada a fazer.
+    await _acertar(db, produtos, acerto.EM_DIA)
+    assert (await acerto.acertar_excluidos(db, ["dg1029+a004.ci"], produtos)).situacao == (
+        acerto.EM_DIA
+    )
+
+
+async def test_m617_rede_de_seguranca_tira_a_protegida_com_tudo_excluido(
+    db: AsyncSession, carregada, monkeypatch
+):
+    await _fixar(db, carregada, "c2")
+    monkeypatch.setattr(get_settings(), "vendas_linhas_rede_produto_excluido", True)
+    c2, fixado = carregada.linha["c2"], carregada.linha["fixado"]
+    # Código que falta no CSV não conta: a linha continua protegida (CSV cortado).
+    r, depois = await _acertar(db, _produtos(sem=("dg1032.ci",)), acerto.EM_DIA)
+    assert depois[c2]["is_active"] is True
+    assert f"{ldc.P_PROTEGIDA}: “Uranyx C2 4+256” [dg1032] — preço fixado (1 contas)" in (
+        r.pendencias
+    )
+    # "deleted" no CSV: sai, com o mesmo Histórico da ação. A Fixado (dg901 só inativo) fica.
+    r, depois = await _acertar(db, _produtos(troca=_excluido("dg1032.ci")))
+    assert (depois[c2]["is_active"], depois[fixado]["is_active"]) == (False, True)
+    assert r.pendencias == [f"{ldc.P_PROTEGIDA}: “Fixado” [dg901] — preço fixado (1 contas)"]
+    [e] = await _eventos(db)
+    assert e.acao == f"{acerto.MOTIVO}: desativada: produto excluído na tabela de produtos (dg1032)"
+    # dg901 excluído: a Fixado sai também.
+    _, depois = await _acertar(db, _produtos(troca=_excluido("dg1032.ci", "dg901.ci")))
+    assert depois[fixado]["is_active"] is False
+
+
+def test_m617_a_rede_esta_ligada_pelo_padrao():
+    from app.config import Settings
+
+    assert Settings.model_fields["vendas_linhas_rede_produto_excluido"].default is True
+
+
+async def test_m617_previa_so_le_e_diz_o_que_acontece(db: AsyncSession, carregada):
+    await _fixar(db, carregada, "c2")
+    extra = (("dg1029.sp", "Uranyx C50 4+128 - Preto", "simple", "active", "Celular", "500.00"),)
+    produtos = _produtos(extra=extra)
+    antes = await p1._linhas(db)
+    p = await acerto.previa_exclusao(
+        db, ["dg1032.ci", "DG1032.CI", "dg1029.ci", "dg1029+a004.ci", "s001", "nada.ci"], produtos
+    )
+    assert await p1._linhas(db) == antes, "a prévia não grava nada"
+    c2, c50 = str(carregada.linha["c2"]), str(carregada.linha["c50"])
+    [sai] = p["saem"]
+    assert (sai["id"], sai["departamento"], sai["descricao"], sai["codigos"]) == (
+        c2,
+        "celular",
+        "Uranyx C2 4+256",
+        "dg1032",
+    )
+    assert sai["anuncios_ativos"] == 0 and sai["categoria"]
+    [continua] = p["continuam"]
+    assert (continua["id"], continua["texto"]) == (
+        c50,
+        "Continua: dg1029 ainda tem dg1029.sp ativo",
+    )
+    [kit] = p["kits"]
+    assert (kit["id"], kit["kit"], kit["numeros"]) == (c50, 3, ["dg1029+a004"])
+    assert [(x["codigo"], x["acao"], x["texto"]) for x in p["linhas"]] == [
+        ("dg1032.ci", "sai", "Sai da tabela"),
+        ("dg1029.ci", "continua_ativo", "Continua: dg1029 ainda tem dg1029.sp ativo"),
+        ("dg1029+a004.ci", "kit_vazio", "Coluna Kit 3 fica vazia"),
+    ]
+    # Sem o outro código, o aparelho sai (e o kit vai junto com a linha).
+    p = await acerto.previa_exclusao(db, ["dg1029.ci", "dg1029+a004.ci"], _produtos())
+    assert [x["id"] for x in p["saem"]] == [c50] and p["kits"] == []
+    assert [(x["codigo"], x["acao"]) for x in p["linhas"]] == [("dg1029.ci", "sai")]
+    assert p["ligado"] is True
+
+
+async def test_m617_rota_da_previa_so_para_quem_exclui_produto(
+    db: AsyncSession, carregada, client: AsyncClient, auth_as, make_user, monkeypatch
+):
+    async def _erp():
+        return p1._csv_do_erp()
+
+    monkeypatch.setattr(leitura, "buscar_produtos_do_erp", _erp)
+    corpo = {"items": [{"sku": "dg1032.ci", "version": 2}], "skus": ["DG1032.CI"]}
+    rota = "/api/pricing/previa-exclusao"
+    outro_admin = await make_user(role=UserRole.ADMIN)
+    auth_as(outro_admin)
+    assert (await client.post(rota, json=corpo)).status_code == 403
+    dono = await db.get(User, carregada.admin)
+    monkeypatch.setattr(get_settings(), "erp_usuarios", dono.email)
+    auth_as(dono)
+    r = await client.post(rota, json=corpo)
+    assert r.status_code == 200, r.text
+    assert [(x["codigo"], x["acao"]) for x in r.json()["linhas"]] == [("dg1032.ci", "sai")]
+
+    async def _fora():
+        raise leitura.CadastroErpError("ERP fora")
+
+    monkeypatch.setattr(leitura, "buscar_produtos_do_erp", _fora)
+    r = await client.post(rota, json=corpo)
+    assert r.status_code == 503 and r.json()["detail"]["code"] == "vendas_sem_cadastro"
+
+
+async def test_m617_job_depois_da_exclusao_vendas_com_os_pontos_vazios(
+    db: AsyncSession, carregada, monkeypatch
+):
+    await _fixar(db, carregada, "c2")
+    csv = p1._csv_do_erp().replace(
+        "dg1032.ci;Uranyx C2 4+256 - Preto;simple;active",
+        ("dg1032.ci;Uranyx C2 4+256 - Preto;simple;deleted"),
+    )
+
+    async def _erp():
+        return csv
+
+    monkeypatch.setattr(leitura, "buscar_produtos_do_erp", _erp)
+    out = await worker.produtos_excluidos_no_erp({}, ["dg1032.ci", " ", "DG1032.ci"])
+    assert out["copia_products"] == {"situacao": "a_fazer"}
+    assert out["vinculos"] == {"situacao": "a_fazer"}
+    assert out["vendas"]["situacao"] == acerto.ACERTADO
+    assert (await p1._linhas(db))[carregada.linha["c2"]]["is_active"] is False
+    nomes = {getattr(f, "name", None) for f in worker.WorkerSettingsUI.functions}
+    assert "produtos_excluidos_no_erp" in nomes
+
+
+async def test_m617_uma_parte_que_falha_nao_segura_as_outras(monkeypatch):
+    from app.services import produtos_excluidos as pe
+
+    chamadas = []
+
+    async def _boom(codigos):
+        chamadas.append("copia")
+        raise RuntimeError("x")
+
+    async def _ok(codigos):
+        chamadas.append(("vendas", list(codigos)))
+        return {"situacao": "ok"}
+
+    monkeypatch.setattr(pe, "PARTES", (("copia_products", _boom), ("vendas", _ok)))
+    out = await pe.depois_da_exclusao(["a.pi", "A.PI", "b.ra"])
+    assert out == {"copia_products": {"situacao": "erro"}, "vendas": {"situacao": "ok"}}
+    assert chamadas == ["copia", ("vendas", ["a.pi", "b.ra"])]
+    assert await pe.depois_da_exclusao([]) == {}
+
+
+async def test_m617_acao_espera_a_trava_e_tenta_de_novo(monkeypatch):
+    voltas = [acerto.OCUPADO, acerto.MUDOU, acerto.ACERTADO]
+
+    async def _acertar_excluidos(session, codigos):
+        return acerto.ResultadoAcerto(voltas.pop(0))
+
+    monkeypatch.setattr(acerto, "acertar_excluidos", _acertar_excluidos)
+    monkeypatch.setattr(acerto, "ESPERA_TENTATIVA_S", 0)
+    r = await acerto.acertar_excluidos_com_espera(["x.pi"])
+    assert r.situacao == acerto.ACERTADO and voltas == []
+    # Revisão: nenhuma tentativa começa depois do prazo (o job do arq é cortado em 600 s).
+    voltas[:] = [acerto.ERP_FORA] * acerto.TENTATIVAS
+    monkeypatch.setattr(acerto, "PRAZO_TENTATIVAS_S", -1)
+    r = await acerto.acertar_excluidos_com_espera(["x.pi"])
+    assert r.situacao == acerto.ERP_FORA and len(voltas) == acerto.TENTATIVAS - 1
+
+
+class _FilaComArgs:
+    def __init__(self) -> None:
+        self.jobs: list[tuple] = []
+        self.fora = False
+
+    async def enqueue_job(self, nome, *args, **kwargs):
+        if self.fora:
+            raise ConnectionError("redis fora")
+        self.jobs.append((nome, args, kwargs))
+        return object()  # o Job do arq (None = o id já estava na fila)
+
+
+async def test_m617_vigia_poe_so_os_excluidos_novos_na_fila(monkeypatch, redis_falso):
+    import app.worker_pool as wp
+    from app.services import produtos_excluidos as pe
+
+    f = _FilaComArgs()
+
+    async def _pool():
+        return f
+
+    monkeypatch.setattr(wp, "get_arq_ui_pool", _pool)
+    ja = _excluido("dg900.ci")
+    # 1ª volta: só guarda o que já está excluído (nada é novo).
+    assert (await pe.vigiar(_produtos(troca=ja)))["situacao"] == "comecou"
+    assert f.jobs == []
+    assert redis_falso.membros(pe.CHAVE_VISTOS) == ["dg900.ci"]
+    # Excluído agora: vai para a fila (com a tag, como no cadastro), uma vez.
+    agora = {**ja, **_excluido("dg1032.ci", "dg1029+a004.ci")}
+    r = await pe.vigiar(_produtos(troca=agora))
+    assert r == {"situacao": "avisou", "novos": ["dg1029+a004.ci", "dg1032.ci"]}
+    [(nome, args, kwargs)] = f.jobs
+    assert (nome, args) == (pe.JOB, (["dg1029+a004.ci", "dg1032.ci"],))
+    assert kwargs["_job_id"].startswith(f"{pe.JOB}:")
+    assert (await pe.vigiar(_produtos(troca=agora)))["situacao"] == "nada"
+    # CSV cortado (o código some): continua visto, não volta como novo. (O kit continua excluído:
+    # `troca=ja` o devolveria a ativo, e o que volta a ativo sai dos vistos.)
+    assert (await pe.vigiar(_produtos(troca=agora, sem=("dg1032.ci",))))["situacao"] == "nada"
+    assert redis_falso.membros(pe.CHAVE_VISTOS) == ["dg1029+a004.ci", "dg1032.ci", "dg900.ci"]
+    assert (await pe.vigiar(_produtos(troca=agora)))["situacao"] == "nada"
+    # Restaurado e excluído de novo: conta de novo. Fila fora: a próxima volta tenta.
+    assert (await pe.vigiar(_produtos(troca=ja)))["situacao"] == "nada"
+    f.fora = True
+    assert (await pe.vigiar(_produtos(troca=agora)))["situacao"] == "fila_fora"
+    f.fora = False
+    assert (await pe.vigiar(_produtos(troca=agora)))["situacao"] == "avisou"
+    assert len(f.jobs) == 2
+
+
+async def test_m617_vigia_com_o_erp_fora_nao_mexe_nos_vistos(monkeypatch, redis_falso):
+    from app.services import produtos_excluidos as pe
+
+    async def _fora():
+        raise leitura.CadastroErpError("ERP fora")
+
+    monkeypatch.setattr(leitura, "buscar_produtos_do_erp", _fora)
+    await redis_falso.sadd(pe.CHAVE_VISTOS, pe.MARCA, "x.pi")
+    assert (await worker.produtos_excluidos_vigia({}))["situacao"] == "erp_fora"
+    assert redis_falso.membros(pe.CHAVE_VISTOS) == ["x.pi"]
+
+
+async def test_m617_revisao_vigia_job_repetido_nao_conta_e_marca_no_conjunto(
+    monkeypatch, redis_falso
+):
+    """Revisão: o job com o mesmo id (outra volta no mesmo minuto) não conta como enviado; a
+    marca mora no conjunto (perder a chave = começar de novo, nunca mandar os antigos); a volta do
+    vigia não desfaz o `esquecer` do job (SADD/SREM, sem regravar o todo)."""
+    import app.worker_pool as wp
+    from app.services import produtos_excluidos as pe
+
+    class _Repetida(_FilaComArgs):
+        repetida = False
+
+        async def enqueue_job(self, nome, *args, **kwargs):
+            await super().enqueue_job(nome, *args, **kwargs)
+            return None if self.repetida else object()
+
+    f = _Repetida()
+
+    async def _pool():
+        return f
+
+    monkeypatch.setattr(wp, "get_arq_ui_pool", _pool)
+    ja = _excluido("dg900.ci")
+    assert (await pe.vigiar(_produtos(troca=ja)))["situacao"] == "comecou"
+    agora = {**ja, **_excluido("dg1032.ci")}
+    f.repetida = True
+    assert (await pe.vigiar(_produtos(troca=agora)))["situacao"] == "fila_repetida"
+    assert redis_falso.membros(pe.CHAVE_VISTOS) == ["dg900.ci"], "não ficou visto"
+    f.repetida = False
+    assert (await pe.vigiar(_produtos(troca=agora)))["situacao"] == "avisou"
+    assert redis_falso.membros(pe.CHAVE_VISTOS) == ["dg1032.ci", "dg900.ci"]
+    # O job não deu (esquecer) no meio de uma volta: a volta só mexe no que é dela.
+    await pe.esquecer(["dg1032.ci"])
+    assert (await pe.vigiar(_produtos(troca=agora)))["situacao"] == "avisou"
+    assert redis_falso.membros(pe.CHAVE_VISTOS) == ["dg1032.ci", "dg900.ci"]
+    # O Redis perdeu a chave (ou ela tem outro formato): começa de novo, sem mandar nada.
+    redis_falso.conjuntos.pop(pe.CHAVE_VISTOS)
+    redis_falso.dados[pe.CHAVE_VISTOS] = "[]"
+    n = len(f.jobs)
+    assert (await pe.vigiar(_produtos(troca=agora)))["situacao"] == "comecou"
+    assert len(f.jobs) == n and redis_falso.membros(pe.CHAVE_VISTOS) == ["dg1032.ci", "dg900.ci"]
+
+
+def test_m617_vigia_roda_a_cada_minuto_e_o_job_na_fila_da_tela():
+    from app.services import produtos_excluidos as pe
+
+    [c] = [
+        c for c in worker.WorkerSettings.cron_jobs if c.coroutine is worker.produtos_excluidos_vigia
+    ]
+    assert c.minute == set(range(60)) and c.run_at_startup is False
+    nomes = {getattr(f, "name", None) for f in worker.WorkerSettingsUI.functions}
+    assert pe.JOB in nomes and pe.JOB == worker.produtos_excluidos_no_erp.__name__
+
+
+async def test_m617_limpeza_unica_simula_e_so_grava_com_a_opcao(db: AsyncSession, carregada):
+    from scripts import vendas_excluidos_limpeza_m617 as limpeza
+
+    await _fixar(db, carregada, "c2")
+    produtos = _produtos(troca=_excluido("dg1032.ci"))
+    antes = await p1._linhas(db)
+    saida: list[str] = []
+    await limpeza.rodar(db, produtos, gravar=False, saida=saida.append)
+    assert await p1._linhas(db) == antes, "simulação não grava"
+    assert saida[0] == "Linhas que saem: 1"
+    assert saida[1].startswith(f"  [celular] {carregada.linha['c2']} “Uranyx C2 4+256” [dg1032]")
+    [celular] = [x for x in saida if x.startswith("  celular: ")]
+    hoje, depois = (int(n) for n in celular.split(": ")[1].split(" → "))
+    assert depois == hoje - 1, celular
+    r = await limpeza.rodar(db, produtos, gravar=True, saida=saida.append)
+    assert r.situacao == acerto.ACERTADO
+    depois = await p1._linhas(db)
+    assert depois[carregada.linha["c2"]]["is_active"] is False
+    assert depois[carregada.linha["fixado"]]["is_active"] is True, "dg901 só inativo: fica"
+    # De novo: nada a gravar.
+    assert (await limpeza.rodar(db, produtos, gravar=True, saida=saida.append)).situacao == (
+        acerto.EM_DIA
+    )
+
+
+def test_m617_previa_mostra_a_linha_propria_do_kit_que_sai_e_a_coluna():
+    """Revisão: o Composto "Kit N" excluído que ainda tem linha própria (antiga, protegida) sai
+    também — a prévia mostra as duas coisas: a coluna da linha do aparelho e a linha dele."""
+    seg = uuid4()
+    codigos = [
+        ldc.Codigo("x1.pi", "x1", departamento="celular", categoria_id=seg, descricao="X1"),
+        ldc.Codigo(
+            "x1.pi+a001.pi",
+            "x1+a001",
+            ativo=False,
+            excluido=True,
+            kit=True,
+            composicao="Kit 3",
+        ),
+    ]
+    custos = (Decimal("10"), None, Decimal("100")) + (None,) * 5
+    aparelho = ldc.LinhaHoje(uuid4(), "celular", "x1", "X1", seg, custos=custos)
+    propria = ldc.LinhaHoje(uuid4(), "celular", "x1+a001", "X1 + Fone", seg)
+    r = ldc.agrupar(codigos)
+    assert r.kit_excluido == {"x1+a001": ("x1", 3)}
+    plano = ldc.planejar(
+        r,
+        [aparelho, propria],
+        protecoes={propria.id: ["anúncio ativo (2)"]},
+        reativar=True,
+        por_exclusao={"x1+a001"},
+        kits_excluidos={"x1+a001"},
+    )
+    da_chave = plano.da_chave()
+    assert da_chave[str(aparelho.id)].novos == {"cost_kit3": None}
+    sai = da_chave[str(propria.id)]
+    assert (sai.acao, sai.excluidos) == (ldc.DESATIVAR, ["x1+a001"])
+    alvos = acerto._alvos_da_previa(plano, da_chave, "x1+a001", [])
+    assert [(lid, acao, texto) for lid, acao, texto, _ in alvos] == [
+        (aparelho.id, "kit_vazio", "Coluna Kit 3 fica vazia"),
+        (propria.id, "sai", "Sai da tabela"),
+    ]
+    assert acerto._anuncios_ativos(sai.motivos) == 2
+    # Sem pedir o kit (o acerto sozinho): a coluna fica, a linha própria fica protegida.
+    plano = ldc.planejar(r, [aparelho, propria], protecoes={propria.id: ["x"]}, reativar=True)
+    assert plano.da_chave()[str(aparelho.id)].novos == {}
+    assert plano.da_chave()[str(propria.id)].acao == ldc.PROTEGIDA
+
+
+async def test_m617_previa_antes_da_carga_nao_mexe_na_vendas(db: AsyncSession, cena):
+    p = await acerto.previa_exclusao(db, ["dg1032.ci"], p1._produtos())
+    assert p == {"ligado": False, "saem": [], "continuam": [], "kits": [], "linhas": []}
+
+
+async def test_m617_vendas_que_nao_deu_volta_para_o_vigia(monkeypatch, redis_falso):
+    from app.services import produtos_excluidos as pe
+
+    await redis_falso.sadd(pe.CHAVE_VISTOS, pe.MARCA, "a.pi", "b.ra", "z.pi")
+    voltas = [acerto.ResultadoAcerto(acerto.OCUPADO), acerto.ResultadoAcerto(acerto.ACERTADO)]
+
+    async def _com_espera(codigos):
+        return voltas.pop(0)
+
+    monkeypatch.setattr(acerto, "acertar_excluidos_com_espera", _com_espera)
+    out = await pe.depois_da_exclusao(["A.PI", "b.ra"])
+    assert out["vendas"]["situacao"] == acerto.OCUPADO
+    assert redis_falso.membros(pe.CHAVE_VISTOS) == ["z.pi"]
+    assert (await pe.depois_da_exclusao(["z.pi"]))["vendas"]["situacao"] == acerto.ACERTADO
+    assert redis_falso.membros(pe.CHAVE_VISTOS) == ["z.pi"], "deu certo: fica visto"
+
+    async def _erro(codigos):
+        raise RuntimeError("lock_timeout")
+
+    monkeypatch.setattr(acerto, "acertar_excluidos_com_espera", _erro)
+    out = await pe.depois_da_exclusao(["z.pi"])
+    assert out["vendas"] == {"situacao": "erro"}
+    assert redis_falso.membros(pe.CHAVE_VISTOS) == []
+
+
+async def test_m617_revisao_job_cortado_volta_para_o_vigia_e_desiste_depois(
+    monkeypatch, redis_falso
+):
+    """Revisão: o job cortado no meio (o prazo de 600 s do arq ou o deploy: CancelledError, que
+    não é Exception) devolve o lote ao vigia; o código que já voltou REENVIOS_MAX vezes fica."""
+    from app.services import produtos_excluidos as pe
+
+    await redis_falso.sadd(pe.CHAVE_VISTOS, pe.MARCA, "a.pi", "b.ra")
+
+    async def _cortado(codigos):
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(acerto, "acertar_excluidos_com_espera", _cortado)
+    with pytest.raises(asyncio.CancelledError):
+        await pe.depois_da_exclusao(["a.pi"])
+    assert redis_falso.membros(pe.CHAVE_VISTOS) == ["b.ra"]
+    # Sempre falhando: volta até REENVIOS_MAX vezes; depois fica visto (registra e desiste).
+    monkeypatch.setattr(pe, "REENVIOS_MAX", 2)
+    for _ in range(2):
+        await redis_falso.sadd(pe.CHAVE_VISTOS, "b.ra")
+        await pe.esquecer(["b.ra"])
+        assert redis_falso.membros(pe.CHAVE_VISTOS) == []
+    await redis_falso.sadd(pe.CHAVE_VISTOS, "b.ra")
+    await pe.esquecer(["b.ra"])
+    assert redis_falso.membros(pe.CHAVE_VISTOS) == ["b.ra"]
+
+
+# ---------------------------------------------------------------- M-617: revisão (07/12/2026)
+
+
+async def test_m617_revisao_kit_n_pendente_esvazia_quando_a_linha_do_aparelho_volta(
+    db: AsyncSession, carregada, redis_falso
+):
+    """Revisão: a ação não esvazia o Kit N quando a linha do aparelho está fora agora (inativa,
+    na queima, travada pela Descrição): o código fica pendente e o acerto de 5 min esvazia quando
+    a linha volta, com o Histórico das duas coisas; o pendente resolvido sai da lista."""
+    c50 = carregada.linha["c50"]
+    await db.execute(update(PricingProduct).where(PricingProduct.id == c50).values(is_active=False))
+    await db.commit()
+    produtos = _produtos(troca=_excluido("dg1029+a004.ci"))
+    r = await acerto.acertar_excluidos(db, ["dg1029+a004.ci", "dg1032.ci"], produtos)
+    assert r.situacao == acerto.EM_DIA, r
+    assert (await p1._linhas(db))[c50]["is_active"] is False, "a ação não reativa"
+    assert redis_falso.membros(acerto.CHAVE_KITS_PENDENTES) == ["dg1029+a004.ci", "dg1032.ci"]
+    # O acerto sozinho reativa a linha do aparelho já sem o Kit 3; os dois pendentes saem (o Kit 3
+    # resolvido; o dg1032.ci não está excluído).
+    _, depois = await _acertar(db, produtos)
+    assert depois[c50]["is_active"] is True and depois[c50]["cost_kit3"] is None
+    assert _dec(depois[c50]["cost_kit1"]) is not None
+    eventos = [e.acao for e in await _eventos(db)]
+    assert any(
+        a.startswith(
+            f"{acerto.MOTIVO}: linha reativada; Kit 3 esvaziado: produto excluído na tabela"
+        )
+        for a in eventos
+    ), eventos
+    assert redis_falso.membros(acerto.CHAVE_KITS_PENDENTES) == []
+    # De novo: nada a fazer.
+    await _acertar(db, produtos, acerto.EM_DIA)
+
+
+def test_m617_revisao_o_que_sai_e_o_que_fica_pendente():
+    """Revisão (PURA): o Kit N pendente sai quando voltou, quando não é Kit 2..8 ou quando a coluna
+    já está vazia; fica quando falta no CSV ou o aparelho não tem linha agora (queima)."""
+    seg = uuid4()
+    kit = ldc.Codigo(
+        "x1.pi+a001.pi", "x1+a001", ativo=False, excluido=True, kit=True, composicao="Kit 3"
+    )
+    codigos = [
+        ldc.Codigo("x1.pi", "x1", ativo=False, departamento="celular", categoria_id=seg),
+        kit,
+        ldc.Codigo("z9.pi", "z9", ativo=False, excluido=True, departamento="celular"),
+        ldc.Codigo("y1.pi", "y1", departamento="celular", categoria_id=seg, descricao="Y1"),
+    ]
+    res = ldc.agrupar(codigos)
+    assert res.excluidos == {"x1+a001", "z9"} and res.kit_excluido == {}
+    plano = ldc.planejar(res, [], reativar=True, kits_excluidos={"x1+a001"})
+    lido = acerto._Lido(
+        plano,
+        [],
+        [],
+        {},
+        codigos_do_numero={"x1+a001": [kit], "z9": [codigos[2]], "y1": [codigos[3]]},
+        numero_do_pendente={"x1.pi+a001.pi": "x1+a001", "z9.pi": "z9", "y1.pi": "y1"},
+        numeros_no_csv={"x1", "x1+a001", "z9", "y1"},
+    )
+    pendentes = ["x1.pi+a001.pi", "z9.pi", "y1.pi", "w1.pi"]
+    assert acerto.kits_resolvidos(lido, pendentes) == {"z9.pi", "y1.pi"}
+
+
+def test_m617_revisao_historico_da_reativada_que_esvazia_o_kit():
+    seg = uuid4()
+    linha = ldc.LinhaHoje(uuid4(), "celular", "x1", "X1", seg, ativa=False)
+    m = ldc.Mudanca(
+        ldc.REAPROVEITAR,
+        linha=linha,
+        novos={"is_active": True, "cost_kit3": None},
+        kits_esvaziados={3: ["x1+a001"]},
+    )
+    assert acerto._acao_historico(m) == (
+        f"{acerto.MOTIVO}: linha reativada; Kit 3 esvaziado: produto excluído na tabela de"
+        " produtos (x1+a001)"
+    )
+
+
+def test_m617_revisao_previa_numero_que_sai_por_ficar_so_inativo():
+    """Revisão: dg1021 fica só com código inativo (o .sp da troca de tag) depois de excluir o .ci:
+    sai da linha, que continua com dg1022 — a prévia diz isso (não "ainda tem outro código"). O
+    Kit N cujo outro código é só inativo: a coluna fica como está, e a prévia mostra."""
+    seg = uuid4()
+    codigos = [
+        ldc.Codigo(
+            "dg1021.ci",
+            "dg1021",
+            ativo=False,
+            excluido=True,
+            departamento="celular",
+            categoria_id=seg,
+            descricao="Uranyx X",
+        ),
+        ldc.Codigo(
+            "dg1021.sp",
+            "dg1021",
+            ativo=False,
+            departamento="celular",
+            categoria_id=seg,
+            descricao="Uranyx X",
+        ),
+        ldc.Codigo(
+            "dg1022.ci", "dg1022", departamento="celular", categoria_id=seg, descricao="Uranyx X"
+        ),
+        ldc.Codigo(
+            "dg1022.ci+a001.ci",
+            "dg1022+a001",
+            ativo=False,
+            excluido=True,
+            kit=True,
+            composicao="Kit 3",
+        ),
+        ldc.Codigo("dg1022.sp+a001.sp", "dg1022+a001", ativo=False, kit=True, composicao="Kit 3"),
+    ]
+    custos = (Decimal("10"), None, Decimal("100")) + (None,) * 5
+    linha = ldc.LinhaHoje(uuid4(), "celular", "dg1021,dg1022", "Uranyx X", seg, custos=custos)
+    res = ldc.agrupar(codigos)
+    assert "dg1021" not in res.excluidos and "dg1022+a001" not in res.excluidos
+    plano = ldc.planejar(res, [linha], reativar=True)
+    da_chave = plano.da_chave()
+    assert da_chave[str(linha.id)].valor("sku") == "dg1022"
+    alvos = acerto._alvos_da_previa(plano, da_chave, "dg1021", codigos[:2])
+    assert [(acao, texto) for _, acao, texto, _ in alvos] == [
+        ("continua_com", "Continua com dg1022")
+    ]
+    alvos = acerto._alvos_da_previa(plano, da_chave, "dg1022+a001", codigos[3:])
+    assert [(lid, acao, x["kit"]) for lid, acao, _, x in alvos] == [(linha.id, "kit_continua", 3)]
+    assert "fica como está" in alvos[0][2]

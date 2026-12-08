@@ -190,6 +190,25 @@ const categoriasDoCentro = computed<CategoriaOpcao[]>(() => {
   const centro = centroEscolhido.value?.id ?? campoDe('Centro de custo')?.id ?? null
   return centro ? todas.filter((c) => c.centro_custo_id === centro) : []
 })
+// 07/12/2026 (M-596, revisão): o centro do produto de origem não tem nenhuma Categoria que o ERP
+// aceite (o menu dela fica vazio). Com a Categoria perguntada, o Centro de custo também é (o
+// servidor já manda `pergunta`; aqui também para a recusa que chega depois): sem isso o confirmar
+// ficava desligado para sempre.
+const centroSemCategoria = computed(() => {
+  const todas = opcoes.value.categorias ?? []
+  const centro = campoDe('Centro de custo')?.id
+  return !!centro && todas.some((c) => c.centro_custo_id) && !todas.some((c) => c.centro_custo_id === centro)
+})
+watch(() => perguntas.value.includes('Categoria') && centroSemCategoria.value, (sim) => {
+  if (sim && campoDe('Centro de custo')?.resposta && !perguntas.value.includes('Centro de custo')) {
+    perguntas.value = [...perguntas.value, 'Centro de custo']
+  }
+})
+// 07/12/2026 (M-597, revisão): a lista de Categorias que o ERP aceita veio vazia (nenhuma em
+// nenhum centro): trocar o centro não resolve; a linha da Categoria diz por que o confirmar está
+// desligado e onde cadastrar.
+const nenhumaCategoria = computed(() => !(opcoes.value.categorias ?? []).length)
+const TEXTO_NENHUMA_CATEGORIA = 'nenhuma Categoria cadastrada que o ERP aceite: cadastre em Cadastros › Produtos'
 // Trocou o centro: a Categoria escolhida que não é dele sai.
 watch(categoriasDoCentro, (lista) => {
   const escolhida = resposta('categoria_id')
@@ -290,13 +309,20 @@ const canConfirm = computed(() => !props.enviando
   && (!!selectedExisting.value || (criarNovo.value && !erroDoNovo.value && faltamAgora.value.length === 0)))
 
 // Por que a pergunta aparece: o produto de origem não tem o campo; o Centro de custo perguntado
-// porque o dele não tem a Categoria de venda (M-596, acabamento).
+// porque o dele não tem a Categoria de venda (M-596, acabamento) ou nenhuma Categoria que o ERP
+// aceite (07/12/2026, M-596 revisão).
 function porqueDaPergunta(l: Linha): string {
   const c = campoDe(l.campo)
   if (l.campo === 'Centro de custo' && c?.valor && !c.falta) {
     const alvo = props.condicao === 'Usado' ? 'salvado' : 'avulso'
+    const semCategoria = perguntas.value.includes('Categoria') && centroSemCategoria.value
+    const semCv = !!campoDe('Categoria de venda')?.falta || !!props.recusa?.faltam?.includes('Categoria de venda')
+    const semNenhuma = 'nenhuma Categoria que o ERP (Produtos 2) aceite'
+    if (semCategoria && semCv) return `o centro de custo ${c.valor} não tem a categoria de venda "${alvo}" ativa nem ${semNenhuma}: escolha outro`
+    if (semCategoria) return `o centro de custo ${c.valor} não tem ${semNenhuma}: escolha outro`
     return `o centro de custo ${c.valor} não tem a categoria de venda "${alvo}" ativa: escolha outro`
   }
+  if (l.campo === 'Categoria' && nenhumaCategoria.value) return TEXTO_NENHUMA_CATEGORIA
   if (l.campo === 'Categoria' && c?.valor && !c.falta && centroEscolhido.value) {
     return `a Categoria ${c.valor} do produto de origem é de outro centro de custo: escolha uma do ${centroEscolhido.value.nome}`
   }
@@ -463,7 +489,7 @@ function cancelar() {
                       :class="[CAMPO, l.falta || l.erro ? CAMPO_ERRO : '']"
                       :disabled="enviando || !categoriasDoCentro.length"
                     >
-                      <option value="">{{ categoriasDoCentro.length ? 'escolha a categoria' : 'escolha o centro de custo antes' }}</option>
+                      <option value="">{{ categoriasDoCentro.length ? 'escolha a categoria' : nenhumaCategoria ? 'nenhuma Categoria' : 'escolha o centro de custo antes' }}</option>
                       <option v-for="o in categoriasDoCentro" :key="o.id" :value="o.id">{{ o.nome }}</option>
                     </select>
                     <input

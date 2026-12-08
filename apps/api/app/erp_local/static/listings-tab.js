@@ -16,7 +16,8 @@ let productsView='products';
 // (GET /api/flex/acesso). Por dentro as duas vistas do Flex continuam sendo productsView 'flex'; na
 // navegação de cima quem fica marcada é "Anúncios".
 // M-256 (02/12/2026): "Movimentação" depois de "Produtos" (product-movement.js, com estado e cliques próprios).
-const productViews=[['listings','Anúncios'],['product_ads','Produto x Anúncio'],['products','Produtos'],['movimentacao','Movimentação']];
+// 07/12/2026 (M-634): e "Conferência" logo depois dela (product-conferencia.js).
+const productViews=[['listings','Anúncios'],['product_ads','Produto x Anúncio'],['products','Produtos'],['movimentacao','Movimentação'],['conferencia','Conferência']];
 const productViewOn=id=>productsView===id||(id==='listings'&&productsView==='flex');
 function productViewTabs(){if(typeof flexAcessoEnsure==='function')flexAcessoEnsure();return `<div id="products-view-tabs" class="reference-tabs products-view-tabs" role="tablist" aria-label="Produtos e anúncios">${productViews.map(([id,label])=>`<button type="button" role="tab" data-products-view="${id}" aria-selected="${productViewOn(id)}" class="${productViewOn(id)?'active':''}">${label}</button>`).join('')}</div>`;}
 
