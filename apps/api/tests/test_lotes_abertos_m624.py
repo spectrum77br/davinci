@@ -211,6 +211,18 @@ async def test_cinco_num_lote_aberto_e_recusado_com_o_texto_e_nada_e_excluido(db
     assert erp.situacao("t1.ci") == "active"
 
 
+async def test_lote_com_nome_em_branco_nao_trava_a_copia(db, tmp_path):
+    # 07/12/2026 (M-624): a API da Compras aceita nome em branco. O produto desse lote continua
+    # recusado (como "(sem nome)") e o resto da cópia segue em dia.
+    compras, erp = Compras(db), ERP(tmp_path)
+    await compras.lote("   ", {"t9.ci": 2})
+    erp.criar("t9.ci", "t8.ci")
+    await _robo(db, erp.erp)
+    _recusado(erp.excluir("t9.ci"), "Tem 2 no lote (sem nome) da Compras, que ainda está aberto.")
+    _aceito(erp.excluir("t8.ci"))
+    assert erp.situacao("t8.ci") == "deleted"
+
+
 async def test_lote_fechado_e_aceito_e_ao_fechar_a_exclusao_volta(db, tmp_path):
     compras, erp = Compras(db), ERP(tmp_path)
     await compras.lote("LT0", {"t1.ci": 5}, fechado=True)

@@ -39,10 +39,13 @@ TABLE = (
 # import_lote_items da linha (import_products.sku), somada por código e lote; só a maior que 0.
 # Um valor JSON (bling_mirror.read_local): [[código, lote, quantidade], ...]. O teste
 # tests/test_lotes_abertos_m624.py confere, num banco de teste, que dá o mesmo que a tela mostra.
+# 07/12/2026 (M-624): lote sem nome (a API aceita nome em branco) vira "(sem nome)": o produto
+# continua recusado e a leitura não é descartada inteira (o que travaria toda exclusão).
 LOTES_SQL = (
     "SELECT coalesce(json_agg(json_build_array(x.codigo, x.lote, x.quantidade)"
     " ORDER BY x.codigo, x.lote),'[]') FROM ("
-    "SELECT lower(btrim(p.sku)) AS codigo, btrim(l.nome) AS lote, sum(i.quantidade) AS quantidade"
+    "SELECT lower(btrim(p.sku)) AS codigo, coalesce(nullif(btrim(l.nome),''),'(sem nome)') AS lote,"
+    " sum(i.quantidade) AS quantidade"
     " FROM davinci.import_lote_items i"
     " JOIN davinci.import_lotes l ON l.id=i.lote_id"
     " JOIN davinci.import_products p ON p.id=i.product_id"
