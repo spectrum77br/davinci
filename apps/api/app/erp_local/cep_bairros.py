@@ -8,6 +8,10 @@ wrote that IBGE does not have otherwise; against Bling, another official one in 
 Used only where the store sends no neighborhood (Amazon through UpSeller: in 5 of 56 buyers of
 27/11/2026 it was nowhere in the address), never over one the buyer wrote. Read here, in memory
 (about 20 MB); no CEP of a buyer leaves the ERP. Built by docs/cep-bairros (scripts there).
+
+The same table tells the city of a CEP (city) where a store names a district as the city: Mercado
+Livre, 08/12/2026, "Monte Verde" for a CEP of Camanducaia/MG, and the reading stopped at "município
+sem código oficial".
 """
 
 import bisect
@@ -36,8 +40,8 @@ def _load(path):
     return ceps, cities, places, names
 
 
-def lookup(cep, path=None):
-    """(neighborhood, IBGE city code) of a CEP, or None when the register has no clear one."""
+def _table(cep, path):
+    """(the CEP as a number, the table), or None for a CEP that is not one or without the file."""
     path = Path(path or PATH)
     digits = re.sub(r"\D", "", str(cep or ""))
     if len(digits) != 8 or not path.exists():
@@ -46,9 +50,35 @@ def lookup(cep, path=None):
         if path not in _TABLE:
             _TABLE.clear()
             _TABLE[path] = _load(path)
-        ceps, cities, places, names = _TABLE[path]
-    key = int(digits)
+        return int(digits), _TABLE[path]
+
+
+def lookup(cep, path=None):
+    """(neighborhood, IBGE city code) of a CEP, or None when the register has no clear one."""
+    found = _table(cep, path)
+    if not found:
+        return None
+    key, (ceps, cities, places, names) = found
     at = bisect.bisect_left(ceps, key)
     if at < len(ceps) and ceps[at] == key:
         return names[places[at]], f"{cities[at]:07d}"
     return None
+
+
+def city(cep, path=None):
+    """IBGE city code of a CEP, or "" when the register cannot tell. A CEP of the table answers by
+    itself. One the table left out (the CEP of a whole town or district has no single
+    neighborhood) takes the city of the CEPs right below and right above it, only when both are of
+    the same city: CEPs are handed out in runs, city by city. Against the city of the 6,083 CEPs
+    on the invoices of 24/10 to 08/12/2026: by the table 3,016 right and 1 wrong; by the two
+    neighbors 1,447 right and none wrong; 1,619 without an answer."""
+    found = _table(cep, path)
+    if not found:
+        return ""
+    key, (ceps, cities, _places, _names) = found
+    at = bisect.bisect_left(ceps, key)
+    if at < len(ceps) and ceps[at] == key:
+        return f"{cities[at]:07d}"
+    if 0 < at < len(ceps) and cities[at - 1] == cities[at]:
+        return f"{cities[at]:07d}"
+    return ""

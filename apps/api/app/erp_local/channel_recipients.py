@@ -7,9 +7,9 @@ each field still has to be proven in the parallel run against Bling.
 
 import re
 
-from app.erp_local import bling_copy_order_probe
+from app.erp_local import bling_copy_order_probe, cep_bairros
 from app.erp_local.core import ERPError
-from app.erp_local.cutover import _fold, city_code
+from app.erp_local.cutover import _fold, city_code, city_name
 
 UF = re.compile(r"[A-Z]{2}$")
 STREET_NUMBER = re.compile(r"(\d+[A-Za-z]?|s\.?/?n\.?)$", re.IGNORECASE)
@@ -73,9 +73,26 @@ def _finish(buyer, delivery):
     if delivery["state"] and not UF.fullmatch(delivery["state"]):
         reasons.append("UF")
     delivery["ibge_code"] = city_code(delivery["city"], delivery["state"])
+    if not delivery["ibge_code"] and delivery["city"]:
+        _city_by_cep(delivery)
     if not delivery["ibge_code"]:
         reasons.append("município sem código oficial")
     return {"buyer": buyer, "recipient": delivery, "missing": reasons, "ready": not reasons}
+
+
+def _city_by_cep(delivery):
+    """A store may name a district or a village as the city (Mercado Livre, 08/12/2026: "Monte
+    Verde", a district of Camanducaia/MG, and four more that week). The CEP tells the municipality,
+    when it is one of the state the store gave: the address takes its official name and code, as
+    the invoices issued for these sales have them (xMun Camanducaia, xBairro Monte Verde), and the
+    place the store named stays as the neighborhood where it sent none. A CEP the register cannot
+    place leaves everything as it came: the order still stops with the reason."""
+    code = cep_bairros.city(delivery["postal_code"])
+    name = city_name(code, delivery["state"])
+    if not name:
+        return
+    delivery["district"] = delivery["district"] or delivery["city"]
+    delivery.update(city=name, ibge_code=code)
 
 
 def from_ml(billing, shipment):

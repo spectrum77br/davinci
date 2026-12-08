@@ -1,5 +1,11 @@
 """Synthetic replies shaped like the 06/11 probe. Masked data must never pass as real data."""
 
+import gzip
+from pathlib import Path
+
+import pytest
+
+from app.erp_local import cep_bairros
 from app.erp_local import channel_recipients as cr
 
 CPF = "52998224725"
@@ -62,9 +68,100 @@ def test_masked_values_are_treated_as_absent_and_block_the_order():
     assert "*" not in str(result["buyer"]) and "*" not in str(result["recipient"])
 
 
-def test_city_outside_the_official_table_blocks_instead_of_guessing():
+def test_city_outside_the_official_table_blocks_instead_of_guessing(cep_table):
+    cep_table([])
     result = cr.from_ml(*ml_reply(city={"name": "Cidade Inventada"}))
     assert result["ready"] is False and "município sem código oficial" in result["missing"]
+    assert result["recipient"]["city"] == "Cidade Inventada"
+
+
+# ------------------------------------------- a district named as the city (08/12/2026)
+
+CAMANDUCAIA, EXTREMA, ITAPEVA, SAO_PAULO = "3110509", "3125101", "3133600", "3550308"
+
+
+@pytest.fixture
+def cep_table(tmp_path, monkeypatch):
+    """A CEP register of the test's own (CEP, city code, neighborhood), in place of IBGE's."""
+
+    def write(rows):
+        path = tmp_path / "cep_bairros.tsv.gz"
+        with gzip.open(path, "wt", encoding="utf-8") as out:
+            out.writelines(f"{cep}\t{city}\t{name}\n" for cep, city, name in sorted(rows))
+        monkeypatch.setattr(cep_bairros, "PATH", path)
+
+    return write
+
+
+def district(**overrides):
+    """Sale 312343 as Mercado Livre sent it: the district in the city and in the neighborhood."""
+    return ml_reply(
+        **{
+            "neighborhood": {"name": "Monte Verde"},
+            "city": {"name": "Monte Verde"},
+            "zip_code": "37653-000",
+            **overrides,
+        }
+    )
+
+
+def test_a_district_named_as_the_city_takes_the_city_of_its_cep(cep_table):
+    cep_table([("37653000", CAMANDUCAIA, "Monte Verde")])
+    result = cr.from_ml(*district())
+    assert result["ready"] is True and result["missing"] == []
+    delivery = result["recipient"]
+    # As on the invoice issued for this sale: xMun Camanducaia, xBairro Monte Verde.
+    assert (delivery["city"], delivery["ibge_code"]) == ("Camanducaia", CAMANDUCAIA)
+    assert delivery["district"] == "Monte Verde" and delivery["postal_code"] == "37653000"
+    # The neighborhood the store sent stays; without one, the place it named is not lost.
+    assert cr.from_ml(*district(neighborhood={"name": "Centro"}))["recipient"]["district"] == (
+        "Centro"
+    )
+    assert cr.from_ml(*district(neighborhood={"name": ""}))["recipient"]["district"] == (
+        "Monte Verde"
+    )
+
+
+def test_a_cep_the_register_left_out_takes_the_city_of_both_its_neighbors(cep_table):
+    cep_table(
+        [
+            ("37640000", EXTREMA, "Centro"),
+            ("37652000", CAMANDUCAIA, "Centro"),
+            ("37653970", CAMANDUCAIA, "Monte Verde"),
+            ("37655000", ITAPEVA, "Centro"),
+        ]
+    )
+    assert cep_bairros.city("37653-000") == CAMANDUCAIA
+    assert cr.from_ml(*district())["recipient"]["ibge_code"] == CAMANDUCAIA
+    # Between two cities, before the first CEP and after the last one, nobody guesses.
+    for cep in ("37645000", "37654000", "30000000", "99999999", "3765300", "", None):
+        assert cep_bairros.city(cep) == "", cep
+    between = cr.from_ml(*district(zip_code="37654-000"))
+    assert between["ready"] is False and between["missing"] == ["município sem código oficial"]
+    assert between["recipient"]["city"] == "Monte Verde" and not between["recipient"]["ibge_code"]
+
+
+def test_the_cep_only_names_a_city_of_the_state_the_store_gave(cep_table):
+    cep_table([("37653000", SAO_PAULO, "Sé")])
+    result = cr.from_ml(*district())
+    assert result["ready"] is False and result["missing"] == ["município sem código oficial"]
+    assert result["recipient"]["city"] == "Monte Verde" and not result["recipient"]["ibge_code"]
+
+
+def test_a_city_the_store_named_right_is_never_changed_by_the_cep(cep_table):
+    cep_table([("30110000", CAMANDUCAIA, "Centro")])
+    delivery = cr.from_ml(*ml_reply())["recipient"]
+    assert (delivery["city"], delivery["ibge_code"]) == ("Belo Horizonte", "3106200")
+    # A masked city is absent, not a name to look for: the CEP does not fill it.
+    masked = cr.from_ml(*ml_reply(city={"name": "B*** H*******"}))
+    assert masked["ready"] is False and masked["recipient"]["city"] == ""
+
+
+def test_the_register_that_ships_places_a_real_district():
+    """Vila Muriqui (Mangaratiba/RJ), sale 311344: one of the five of 08/12/2026."""
+    shipped = Path(cep_bairros.__file__).with_name("cep_bairros.tsv.gz")
+    assert cep_bairros.city("23870-000", shipped) == "3302601"
+    assert cep_bairros.city("01002-001", shipped) == SAO_PAULO
 
 
 def test_magalu_reads_customer_and_delivery_recipient():

@@ -31,9 +31,18 @@ def _fold(value):
 FOLDED = {uf: {_fold(name): code for name, code in rows.items()} for uf, rows in CITIES.items()}
 
 
+OFFICIAL = {code: (uf, name) for uf, rows in CITIES.items() for name, code in rows.items()}
+
+
 def city_code(city, state):
     """Official municipality code. A name not found stays empty and blocks the invoice."""
     return FOLDED.get(state, {}).get(_fold(city), "")
+
+
+def city_name(code, state):
+    """Official name of the municipality of a code, only when it is one of this state's."""
+    uf, name = OFFICIAL.get(code, ("", ""))
+    return name if uf == state else ""
 
 
 def _stores(db):
