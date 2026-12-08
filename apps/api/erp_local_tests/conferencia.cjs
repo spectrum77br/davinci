@@ -1,4 +1,4 @@
-// M-634 (07/12/2026): Estoque › aba Conferência, com as telas de verdade do ERP (os arquivos na ordem do index.html)
+// 07/12/2026 (M-634): Estoque › aba Conferência, com as telas de verdade do ERP (os arquivos na ordem do index.html)
 // num navegador de mentira (jsdom), no molde do movimentacao.cjs. Nada sai daqui: o fetch dublê responde a rota da
 // M-633 (GET /api/estoque/conferencia?de=&ate=&centro=…) com dados de mentira e guarda o que a tela pediu.
 // O computador fica em UTC e o relógio da tela é o do teste: 12:00 de 07/12 em Brasília (Últimos 7 dias = 01 a 07/12).

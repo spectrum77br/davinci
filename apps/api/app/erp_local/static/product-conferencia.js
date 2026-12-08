@@ -1,5 +1,5 @@
 'use strict';
-// M-634 (07/12/2026): Estoque › aba "Conferência", logo depois de "Movimentação". Pedido do dono: "uma tabela igual a
+// 07/12/2026 (M-634): Estoque › aba "Conferência", logo depois de "Movimentação". Pedido do dono: "uma tabela igual a
 // que está no Excel" — a Data nas linhas, os armazéns (as tags de envio) um ao lado do outro, em cada casa a quantidade
 // de pedidos conferidos no dia e, no fim de cada coluna, o Total; filtros Data, Tags, Centro de custo, Layout, Excel e
 // Atualizar.

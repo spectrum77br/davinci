@@ -1,4 +1,4 @@
-/* M-634 (07/12/2026): Estoque › aba Conferência (product-conferencia.js). Carregado logo depois do
+/* 07/12/2026 (M-634): Estoque › aba Conferência (product-conferencia.js). Carregado logo depois do
    product-movement.css (index.html). As classes visuais são as da Movimentação e da lista Produtos (catalog-bar…,
    p2-grid, p2-list, p2-layout…, lst-erro, mov-tag-fixa); aqui fica só o que é da aba. Sem cor nova: o traço é o
    cinza das linhas da lista (rgb(229,231,235)) e o resto vem do tema.
