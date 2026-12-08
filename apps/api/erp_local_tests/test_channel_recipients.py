@@ -7,6 +7,7 @@ import pytest
 
 from app.erp_local import cep_bairros
 from app.erp_local import channel_recipients as cr
+from app.erp_local.cutover import city_name
 
 CPF = "52998224725"
 
@@ -78,17 +79,25 @@ def test_city_outside_the_official_table_blocks_instead_of_guessing(cep_table):
 # ------------------------------------------- a district named as the city (08/12/2026)
 
 CAMANDUCAIA, EXTREMA, ITAPEVA, SAO_PAULO = "3110509", "3125101", "3133600", "3550308"
+JAGUARIBE = "2306900"
 
 
 @pytest.fixture
 def cep_table(tmp_path, monkeypatch):
-    """A CEP register of the test's own (CEP, city code, neighborhood), in place of IBGE's."""
+    """A CEP register of the test's own in place of IBGE's: the neighborhood table (CEP, city
+    code, neighborhood) and the CEPs it left out, each with its city (CEP, city code)."""
 
-    def write(rows):
-        path = tmp_path / "cep_bairros.tsv.gz"
+    def write(rows, left_out=()):
+        path, cities = tmp_path / "cep_bairros.tsv.gz", tmp_path / "cep_cidades.tsv.gz"
         with gzip.open(path, "wt", encoding="utf-8") as out:
             out.writelines(f"{cep}\t{city}\t{name}\n" for cep, city, name in sorted(rows))
+        with gzip.open(cities, "wt", encoding="utf-8") as out:
+            out.writelines(f"{cep}\t{city}\n" for cep, city in sorted(left_out))
         monkeypatch.setattr(cep_bairros, "PATH", path)
+        monkeypatch.setattr(cep_bairros, "CITIES_PATH", cities)
+        # Each file is read once and kept: a test that writes twice starts from nothing.
+        cep_bairros._TABLE.clear()
+        cep_bairros._CITIES.clear()
 
     return write
 
@@ -122,6 +131,27 @@ def test_a_district_named_as_the_city_takes_the_city_of_its_cep(cep_table):
     )
 
 
+def test_the_cep_of_a_whole_district_has_its_city_in_the_second_file(cep_table):
+    """The four sales of 08/12/2026 the neighborhood table could not place: the CEP of a whole
+    district has no single neighborhood, and the CEPs around it are of other cities."""
+    around = [("37640000", EXTREMA, "Centro"), ("37655000", ITAPEVA, "Centro")]
+    cep_table(around)
+    assert cep_bairros.city("37653-000") == ""
+    assert cr.from_ml(*district())["ready"] is False
+    cep_table(around, left_out=[("37653000", CAMANDUCAIA)])
+    assert cep_bairros.city("37653-000") == CAMANDUCAIA
+    result = cr.from_ml(*district())
+    assert result["ready"] is True
+    assert (result["recipient"]["city"], result["recipient"]["district"]) == (
+        "Camanducaia",
+        "Monte Verde",
+    )
+    # Without the neighborhood table (an ERP started before its file), the second one answers.
+    assert cep_bairros.city("37653-000", "/no/such/table.tsv.gz") == CAMANDUCAIA
+    # The second file names its own CEPs only: the next one is nobody's.
+    assert cep_bairros.city("37653-001") == ""
+
+
 def test_a_cep_the_register_left_out_takes_the_city_of_both_its_neighbors(cep_table):
     cep_table(
         [
@@ -133,6 +163,22 @@ def test_a_cep_the_register_left_out_takes_the_city_of_both_its_neighbors(cep_ta
     )
     assert cep_bairros.city("37653-000") == CAMANDUCAIA
     assert cr.from_ml(*district())["recipient"]["ibge_code"] == CAMANDUCAIA
+    # The neighbors come from the two tables together: Nova Floresta/CE (sale 312618) sits between
+    # two CEPs of whole districts of Jaguaribe, both in the second file.
+    cep_table([("63475970", JAGUARIBE, "Centro")], left_out=[("63479000", JAGUARIBE)])
+    assert cep_bairros.city("63478-000") == JAGUARIBE
+    cep_table([], left_out=[("63477000", JAGUARIBE), ("63479000", JAGUARIBE)])
+    assert cep_bairros.city("63478-000") == JAGUARIBE
+    cep_table([("63478970", EXTREMA, "Centro")], left_out=[("63477000", JAGUARIBE)])
+    assert cep_bairros.city("63478-000") == ""
+    cep_table(
+        [
+            ("37640000", EXTREMA, "Centro"),
+            ("37652000", CAMANDUCAIA, "Centro"),
+            ("37653970", CAMANDUCAIA, "Monte Verde"),
+            ("37655000", ITAPEVA, "Centro"),
+        ]
+    )
     # Between two cities, before the first CEP and after the last one, nobody guesses.
     for cep in ("37645000", "37654000", "30000000", "99999999", "3765300", "", None):
         assert cep_bairros.city(cep) == "", cep
@@ -157,11 +203,22 @@ def test_a_city_the_store_named_right_is_never_changed_by_the_cep(cep_table):
     assert masked["ready"] is False and masked["recipient"]["city"] == ""
 
 
-def test_the_register_that_ships_places_a_real_district():
-    """Vila Muriqui (Mangaratiba/RJ), sale 311344: one of the five of 08/12/2026."""
-    shipped = Path(cep_bairros.__file__).with_name("cep_bairros.tsv.gz")
-    assert cep_bairros.city("23870-000", shipped) == "3302601"
-    assert cep_bairros.city("01002-001", shipped) == SAO_PAULO
+def test_the_register_that_ships_places_the_districts_of_08_12_2026():
+    """The five sales Mercado Livre sent with the district as the city. Four have the city each
+    invoice has (311344 and 312343) or the one the district belongs to; the fifth is a CEP the
+    Census did not see, between a CEP of Campo Formoso (the city on its invoice) and one of
+    Umburanas, and stays without an answer."""
+    folder = Path(cep_bairros.__file__).parent
+    shipped = folder / "cep_bairros.tsv.gz", folder / "cep_cidades.tsv.gz"
+    for cep, state, name in [
+        ("23870-000", "RJ", "Mangaratiba"),  # Vila Muriqui: in the neighborhood table
+        ("37653-000", "MG", "Camanducaia"),  # Monte Verde: in the cities table
+        ("78803-000", "MT", "Poxoréu"),  # Alto Coité: in the cities table
+        ("63478-000", "CE", "Jaguaribe"),  # Nova Floresta: both neighbors
+        ("44796-000", "BA", ""),  # Lage dos Negros
+    ]:
+        assert city_name(cep_bairros.city(cep, *shipped), state) == name, cep
+    assert cep_bairros.city("01002-001", *shipped) == SAO_PAULO
 
 
 def test_magalu_reads_customer_and_delivery_recipient():

@@ -22,8 +22,9 @@ from array import array
 from pathlib import Path
 
 PATH = Path(__file__).with_name("cep_bairros.tsv.gz")
+CITIES_PATH = Path(__file__).with_name("cep_cidades.tsv.gz")
 _LOCK = threading.Lock()
-_TABLE = {}
+_TABLE, _CITIES = {}, {}
 
 
 def _load(path):
@@ -65,20 +66,51 @@ def lookup(cep, path=None):
     return None
 
 
-def city(cep, path=None):
-    """IBGE city code of a CEP, or "" when the register cannot tell. A CEP of the table answers by
-    itself. One the table left out (the CEP of a whole town or district has no single
-    neighborhood) takes the city of the CEPs right below and right above it, only when both are of
-    the same city: CEPs are handed out in runs, city by city. Against the city of the 6,083 CEPs
-    on the invoices of 24/10 to 08/12/2026: by the table 3,016 right and 1 wrong; by the two
-    neighbors 1,447 right and none wrong; 1,619 without an answer."""
-    found = _table(cep, path)
-    if not found:
+def _cities(path):
+    """The CEPs the neighborhood table left out, each with its city: (CEPs, city codes)."""
+    path = Path(path or CITIES_PATH)
+    if not path.exists():
+        return array("I"), array("I")
+    with _LOCK:
+        if path not in _CITIES:
+            ceps, cities = array("I"), array("I")
+            with gzip.open(path, "rt", encoding="utf-8") as source:
+                for line in source:
+                    cep, town = line.rstrip("\n").split("\t")
+                    ceps.append(int(cep))
+                    cities.append(int(town))
+            _CITIES.clear()
+            _CITIES[path] = ceps, cities
+        return _CITIES[path]
+
+
+def city(cep, path=None, cities_path=None):
+    """IBGE city code of a CEP, or "" when the register cannot tell. A CEP of the neighborhood
+    table answers by itself. One it left out (the CEP of a whole town or district has no single
+    neighborhood) is in cep_cidades.tsv.gz, from the same register: the city at least 90% of its
+    census addresses are in (170,342 CEPs; 39 more had no such city). A CEP the Census did not see
+    takes the city of the CEPs right below and right above it, the two tables together, only when
+    both are of the same city: CEPs are handed out in runs, city by city, so between two cities
+    nobody guesses.
+
+    Against the city on the invoices of 24/10 to 08/12/2026 (6,090 CEPs): the neighborhood table
+    3,019 right and 1 wrong (another state: the caller refuses it); the cities table 2,365 right
+    and 2 wrong (two towns of Mato Grosso the Census wrote under the CEP of the next one); the two
+    neighbors 508 right and 2 wrong (an invoice with the CEP of another city, and a town founded
+    inside another's run, which answers by its own name before coming here); 193 unanswered."""
+    digits = re.sub(r"\D", "", str(cep or ""))
+    if len(digits) != 8:
         return ""
-    key, (ceps, cities, _places, _names) = found
-    at = bisect.bisect_left(ceps, key)
-    if at < len(ceps) and ceps[at] == key:
-        return f"{cities[at]:07d}"
-    if 0 < at < len(ceps) and cities[at - 1] == cities[at]:
-        return f"{cities[at]:07d}"
+    key, found = int(digits), _table(cep, path)
+    below = above = None
+    for ceps, towns in ([found[1][:2]] if found else []) + [_cities(cities_path)]:
+        at = bisect.bisect_left(ceps, key)
+        if at < len(ceps) and ceps[at] == key:
+            return f"{towns[at]:07d}"
+        if at and (below is None or ceps[at - 1] > below[0]):
+            below = ceps[at - 1], towns[at - 1]
+        if at < len(ceps) and (above is None or ceps[at] < above[0]):
+            above = ceps[at], towns[at]
+    if below and above and below[1] == above[1]:
+        return f"{below[1]:07d}"
     return ""
