@@ -190,6 +190,9 @@ class Codigo:
     categoria: str | None = None
     composicao: str | None = None
     garantia_meses: int | None = None
+    # M-617: situação "deleted" no cadastro do ERP (o inativo comum fica False). Só o código que
+    # está no CSV conta: o que falta nele não é excluído.
+    excluido: bool = False
 
     @property
     def composto(self) -> bool:
@@ -255,6 +258,11 @@ class Resultado:
     # Celular: Composto "Kit N" → (número do aparelho, N) — o preço dele é o da linha do aparelho.
     kit_do_aparelho: dict[str, tuple[str, int]] = field(default_factory=dict)
     numeros: dict[str, Numero] = field(default_factory=dict)
+    # M-617: os números com TODOS os códigos do CSV "deleted" (excluídos na tabela de produtos);
+    # e, no Celular, o Composto "Kit 2".."Kit 8" excluído → (número do aparelho, N), só quando o
+    # aparelho tem linha (grupo Simples).
+    excluidos: set[str] = field(default_factory=set)
+    kit_excluido: dict[str, tuple[str, int]] = field(default_factory=dict)
 
     def grupo_do_numero(self) -> dict[str, Grupo]:
         return {n: g for g in self.grupos for n in g.numeros}
@@ -303,6 +311,7 @@ def agrupar(codigos: Iterable[Codigo], *, sem_modelo: bool = False) -> Resultado
     """A regra da linha (itens 1–4) sobre o cadastro inteiro. PURA. `sem_modelo` (M-584, a chave
     config.vendas_linhas_sem_produto_modelo): o Produto modelo fora da chave."""
     r = Resultado()
+    kits_excluidos: list[tuple[str, int]] = []
     por_numero: dict[str, list[Codigo]] = defaultdict(list)
     for c in codigos:
         por_numero[c.numero].append(c)
@@ -315,6 +324,9 @@ def agrupar(codigos: Iterable[Codigo], *, sem_modelo: bool = False) -> Resultado
         )
         if not ativos:
             r.fora[numero] = FORA_INATIVO
+            if all(c.excluido for c in por_numero[numero]):
+                r.excluidos.add(numero)
+                kits_excluidos.extend(kit_n(numero, por_numero[numero]))
             continue
         num = Numero(numero, ativos[0], ativos)
         p = num.principal
@@ -453,7 +465,22 @@ def agrupar(codigos: Iterable[Codigo], *, sem_modelo: bool = False) -> Resultado
                     + ", ".join(f"{n} {_brl(c)}" for n, c in custos.items())
                     + f" → {_brl(g.custos_kit[n_kit])}"
                 )
+    for numero, n_kit in kits_excluidos:
+        aparelho = numero.split("+", 1)[0]
+        g = do_numero.get(aparelho)
+        if g is not None and not g.composto and g.departamento == "celular":
+            r.kit_excluido[numero] = (aparelho, n_kit)
     return r
+
+
+def kit_n(numero: str, codigos: Sequence[Codigo]) -> list[tuple[str, int]]:
+    """M-617: o número é um Composto "Kit 2".."Kit 8" (a composição do 1º código que a tem)?
+    [(número, N)] ou []. O Kit 1 nunca: o cost_kit1 é o custo do aparelho."""
+    for c in sorted(codigos, key=lambda c: ordem_natural(c.codigo)):
+        if c.composto and c.composicao:
+            n_kit = kit_da_composicao(c.composicao)
+            return [(numero, n_kit)] if n_kit is not None and n_kit in KITS[1:] else []
+    return []
 
 
 # --------------------------------------------------------------- as linhas de hoje e o casamento
@@ -585,6 +612,8 @@ SEGURADA = "segura por Insumos/sem centro (não desativo)"
 # esses códigos (pendência).
 REDUZIR = "reduzida (fica só com os códigos que nenhuma outra linha tem)"
 MOTIVO_JUNTADA = "Produto modelo saiu da regra"
+# M-617: a linha que sai e o Kit N que esvazia porque o produto foi excluído no cadastro.
+MOTIVO_EXCLUIDO = "produto excluído na tabela de produtos"
 COLUNAS = (
     "sku",
     "name",
@@ -640,6 +669,10 @@ class Mudanca:
     # M-584 item 5: o que ficou guardado nela diferente da que fica, por conta (preço fixado,
     # margem própria, Ads) — quem lê o banco preenche (linhas_do_cadastro_leitura).
     diferencas: list[str] = field(default_factory=list)
+    # M-617: DESATIVAR porque o produto foi excluído no cadastro — os códigos da linha (sem a tag,
+    # como a tela); e, na linha que fica, cost_kitN que esvazia → os Compostos "Kit N" excluídos.
+    excluidos: list[str] = field(default_factory=list)
+    kits_esvaziados: dict[int, list[str]] = field(default_factory=dict)
 
     @property
     def chave(self) -> str:
@@ -724,6 +757,8 @@ def planejar(
     reativar: bool = False,
     liberadas: Collection[UUID] = frozenset(),
     juntar: bool = False,
+    por_exclusao: Collection[str] = frozenset(),
+    kits_excluidos: Collection[str] = frozenset(),
 ) -> Plano:
     """O casamento do item 5 e o que muda em cada linha. PURA. `protecoes` = linha → motivos
     (anúncio ativo, preço fixado, cartão da Conferência). `reativar` (o acerto sozinho, item 7): o
@@ -736,7 +771,11 @@ def planejar(
     config.vendas_linhas_sem_produto_modelo, com `agrupar(sem_modelo=True)`): o empate vai para a
     linha mais antiga (item 3), a linha sem grupo com todos os códigos nas linhas que ficam sai
     mesmo protegida e a protegida com códigos de fora fica só com eles (item 4), e o código em
-    duas linhas ativas no fim é conferido (item 6)."""
+    duas linhas ativas no fim é conferido (item 6). `por_exclusao` (M-617): números excluídos no
+    cadastro que tiram a linha — a linha sem grupo com TODOS os códigos excluídos
+    (`resultado.excluidos`) e algum deles aqui sai mesmo protegida (`excluida`). `kits_excluidos`
+    (M-617): Compostos "Kit 2".."Kit 8" excluídos — a coluna cost_kitN da linha do aparelho fica
+    vazia quando a linha não tem outro Kit N ativo."""
     protecoes = protecoes or {}
     plano = Plano(resultado, list(linhas), paradas=list(resultado.paradas))
     ativas = [linha for linha in linhas if linha.ativa and linha.departamento in DEPARTAMENTOS]
@@ -805,6 +844,7 @@ def planejar(
     if reativar:
         _reativar(resultado, linhas, linha_do_grupo, grupo_da_linha, comuns, reaproveitavel)
 
+    vazios = _kits_que_esvaziam(resultado, kits_excluidos)
     novas = 0
     for gi, g in enumerate(resultado.grupos):
         lid = linha_do_grupo.get(gi)
@@ -814,7 +854,14 @@ def planejar(
             novas += 1
             origem = _origem(g, plano.antes, por_id)
             m = Mudanca(CRIAR, grupo=g, origem=origem, chave_nova=f"nova:{novas}")
-        m.novos = _valores(m)
+        vz = vazios.get(gi, {})
+        m.novos = _valores(m, vz)
+        base = m.linha if m.linha is not None else m.origem
+        m.kits_esvaziados = {
+            k: ns
+            for k, ns in sorted(vz.items())
+            if base is not None and _valor_hoje(base, f"cost_kit{k}") is not None
+        }
         plano.mudancas.append(m)
         for numero in g.numeros:
             plano.depois[numero] = m.chave
@@ -830,12 +877,28 @@ def planejar(
     # M-584 item 4: as linhas que ficam com os grupos (para saber se os códigos da linha sem
     # grupo já estão numa linha que fica).
     ficam = _codigos_das_que_ficam(plano.mudancas) if juntar else {}
+    numeros_da_linha: dict[UUID, set[str]] = defaultdict(set)
+    for numero, ids in plano.antes.items():
+        for i in ids:
+            numeros_da_linha[i].add(numero)
     for linha in sorted(ativas, key=lambda x: str(x.id)):
         if linha.id in grupo_da_linha:
             continue
         protegida = bool(protecoes.get(linha.id)) and not desativar_protegidas
+        excluidos = excluida(
+            linha, numeros_da_linha.get(linha.id, set()), resultado.excluidos, por_exclusao
+        )
         if seguras.get(linha.id):
             m = Mudanca(SEGURADA, linha=linha, motivos=seguras[linha.id])
+        elif excluidos:
+            # M-617: o produto foi excluído no cadastro — sai mesmo protegida.
+            m = Mudanca(
+                DESATIVAR,
+                linha=linha,
+                novos={"is_active": False},
+                motivos=list(protecoes.get(linha.id, ())),
+                excluidos=excluidos,
+            )
         elif juntar and linha.id not in liberadas:
             m = _sem_grupo_juntando(linha, plano, ficam, protecoes, protegida)
         elif protegida and linha.id not in liberadas:
@@ -878,6 +941,62 @@ def planejar(
         _conferir_duas_linhas(plano)
     _conferir_chave_unica(plano)
     return plano
+
+
+# --------------------------------------------------------------- M-617 (produto excluído)
+
+
+def excluida(
+    linha: LinhaHoje,
+    numeros: Collection[str],
+    excluidos: Collection[str],
+    por_exclusao: Collection[str],
+) -> list[str]:
+    """M-617: os códigos da linha (sem a tag), se ela sai porque o produto foi excluído; [] se não.
+    Sai quando TODOS os códigos dela e todos os números do cadastro que casam com ela estão
+    excluídos (`excluidos` = só os do CSV com todos os códigos "deleted"; o que falta no CSV não
+    conta e a linha fica como antes) e algum está em `por_exclusao`. PURA."""
+    codigos = linha.codigos
+    if not por_exclusao or not codigos or not numeros:
+        return []
+    exc = set(excluidos)
+    if not (codigos <= exc and set(numeros) <= exc):
+        return []
+    if not (codigos | set(numeros)) & set(por_exclusao):
+        return []
+    return sorted(codigos, key=ordem_natural)
+
+
+def _kits_que_esvaziam(
+    resultado: Resultado, kits_excluidos: Collection[str]
+) -> dict[int, dict[int, list[str]]]:
+    """M-617: grupo (índice) → N → os Compostos "Kit N" excluídos cuja coluna cost_kitN fica
+    vazia: o grupo do aparelho não tem outro "Kit N" ativo (Kit 2 a Kit 8)."""
+    if not kits_excluidos:
+        return {}
+    gi_do_numero = {n: gi for gi, g in enumerate(resultado.grupos) for n in g.numeros}
+    out: dict[int, dict[int, list[str]]] = defaultdict(lambda: defaultdict(list))
+    for numero in sorted(set(kits_excluidos), key=ordem_natural):
+        par = resultado.kit_excluido.get(numero)
+        if par is None:
+            continue
+        aparelho, n_kit = par
+        gi = gi_do_numero.get(aparelho)
+        if gi is None or n_kit in resultado.grupos[gi].kits:
+            continue
+        out[gi][n_kit].append(numero)
+    return {gi: dict(v) for gi, v in out.items()}
+
+
+def texto_excluida(m: Mudanca) -> str:
+    """M-617: a frase do Histórico da linha que sai / do Kit N que esvazia."""
+    partes = []
+    if m.excluidos:
+        partes.append(f"desativada: {MOTIVO_EXCLUIDO} ({', '.join(m.excluidos)})")
+    for k, numeros in sorted(m.kits_esvaziados.items()):
+        if f"cost_kit{k}" in m.novos:
+            partes.append(f"Kit {k} esvaziado: {MOTIVO_EXCLUIDO} ({', '.join(numeros)})")
+    return "; ".join(partes)
 
 
 # --------------------------------------------------------------- M-584 (o Produto modelo sai)
@@ -1269,9 +1388,10 @@ def _origem(
     return por_id[min(c, key=lambda i: (-c[i], str(i)))]
 
 
-def _valores(m: Mudanca) -> dict:
+def _valores(m: Mudanca, vazios: Collection[int] = ()) -> dict:
     """Os valores do grupo na linha: CRIAR = todos (e os HERDADOS da origem, se há); REAPROVEITAR
-    = só os que mudam (os HERDADOS nunca: a linha fica com os dela)."""
+    = só os que mudam (os HERDADOS nunca: a linha fica com os dela). `vazios` (M-617): os N cujo
+    cost_kitN fica vazio (o Composto "Kit N" excluído era o único da linha)."""
     g = m.grupo
     assert g is not None
     base = m.linha if m.linha is not None else m.origem
@@ -1295,7 +1415,10 @@ def _valores(m: Mudanca) -> dict:
     }
     for k in KITS[1:]:
         coluna = f"cost_kit{k}"
-        valores[coluna] = g.custos_kit[k] if k in g.custos_kit else _hoje(coluna)
+        if k in g.custos_kit:
+            valores[coluna] = g.custos_kit[k]
+        else:
+            valores[coluna] = None if k in vazios else _hoje(coluna)
     if m.linha is None:
         if m.origem is not None:
             valores.update({c: _valor_hoje(m.origem, c) for c in HERDADOS})

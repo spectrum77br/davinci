@@ -225,7 +225,7 @@ async function setupCom(f,{prazo=0}={}){
 test('M-162: tabs in A–Z open on Produtos; Produto x Anúncio has its own tab; the Anúncios bar; the Produtos tab stays the same',async()=>{
  const e=await setup(),d=e.d;
  // M-256 (02/12/2026): "Movimentação" depois de "Produtos" (fora do A–Z, como o pedido manda; movimentacao.cjs).
- assert.deepEqual([...d.querySelectorAll('#products-view-tabs [data-products-view]')].map(t=>t.textContent),['Anúncios','Produto x Anúncio','Produtos','Movimentação']);
+ assert.deepEqual([...d.querySelectorAll('#products-view-tabs [data-products-view]')].map(t=>t.textContent),['Anúncios','Produto x Anúncio','Produtos','Movimentação','Conferência']);
  assert.equal(d.querySelector('#products-view-tabs .active').dataset.productsView,'products');
  const productBar=()=>[...d.querySelectorAll('#catalog-search > .catalog-bar-filter > button, #catalog-search > button, #catalog-search > .catalog-bar-end > *')].map(b=>b.getAttribute('aria-label')||b.textContent.trim());
  const before=productBar();

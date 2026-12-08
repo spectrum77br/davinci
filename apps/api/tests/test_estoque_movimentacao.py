@@ -54,6 +54,7 @@ CAMPOS = {
     "cor",
     "condicao",
     "categoria",
+    "centro_custo",  # M-626
     "situacao",
     "tag",
     "descricao",
@@ -264,6 +265,9 @@ async def test_lista_campos_somas_saldo_e_conferido(db, client, auth_as, erp, ce
     assert all(set(x) == CAMPOS for x in corpo["data"])
     a001 = dict(linhas["a001.ci"])
     assert a001.pop("conferido_em") == "2026-12-01T10:00:00-03:00"
+    # M-626: o Centro de custo (texto ou null) é conferido em test_m515_descricao_da_mala_na_lista.
+    centro_a001 = a001.pop("centro_custo")
+    assert centro_a001 is None or isinstance(centro_a001, str)
     assert a001 == {
         "sku": "a001.ci",
         "numero": "a001",
@@ -1458,6 +1462,14 @@ async def test_m515_descricao_da_mala_na_lista(
     assert {s: linhas[s]["nome"] for s in nomes} == nomes
     assert linhas["b072.14"]["produto_modelo"] == "P2 Arco"
     assert linhas["z2825"]["descricao"] == "Uranyx A17 Pro Max 8.256 SALVADO"
+    # M-626: o Centro de custo vai na resposta, o mesmo que a Descrição usou (o escolhido).
+    assert (linhas["b072.14"]["centro_custo"], linhas["b117.20"]["centro_custo"]) == (
+        "Mala",
+        "Mala",
+    )
+    assert all(
+        x["centro_custo"] is None or isinstance(x["centro_custo"], str) for x in linhas.values()
+    )
     # O Centro de custo não lido (erro): a lista sai, com a Descrição de hoje.
     from app.services import importacao_estoque
 
@@ -1469,6 +1481,8 @@ async def test_m515_descricao_da_mala_na_lista(
     assert r.status_code == 200, r.text
     linhas = {x["sku"]: x for x in r.json()["data"]}
     assert linhas["b072.14"]["descricao"] == "Mala Arco P2 tamanho 14 (DT - PPDT804 - DT07)"
+    # M-626: sem o centro lido, null em todos (nunca um valor inventado).
+    assert all(x["centro_custo"] is None for x in linhas.values())
 
 
 def test_periodo_e_hora_com_fuso():
