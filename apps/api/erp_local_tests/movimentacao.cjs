@@ -145,7 +145,7 @@ test('M-256 itens 1, 2, 3 e 5: a aba depois de Produtos, só a rota da lista, a 
  // A barra: só a busca, os 3 filtros (M-627: sem a Categoria), Data, Layout, Excel e Atualizar; à direita, a contagem.
  const bar=d.getElementById('movimentacao-bar');
  assert.ok(bar.classList.contains('catalog-bar'));
- assert.equal(bar.querySelector('[name=query]').getAttribute('placeholder'),'Buscar por SKU ou nome...');
+ assert.equal(bar.querySelector('[name=query]').getAttribute('placeholder'),'Buscar por SKU ou descrição...');
  assert.deepEqual([...bar.querySelectorAll(':scope > .catalog-bar-filter > button, :scope > button')].map(b=>b.textContent.trim()),['Estoque','Tags','Situação','Data','Layout','Excel','Atualizar']);
  assert.ok(d.querySelector('[data-mov-menu=data]').classList.contains('is-filtered'),'Data: filtro sempre ligado');
  assert.ok(d.querySelector('[data-mov-atualizar]').classList.contains('catalog-bar-primary'));

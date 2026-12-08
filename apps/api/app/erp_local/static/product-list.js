@@ -214,7 +214,7 @@ let productBarMenu='';
 const plural=(n,one,many)=>`${qty(n)} ${n===1?one:many}`;
 function productFilterBar(matches=catalogMatches(),linhas=p2Linhas(matches)){
  catalogListsAgora();
- return `<form id="catalog-search" class="catalog-bar" role="search"><label class="catalog-bar-search">${catalogBarIcons.search}<input name="query" value="${esc(catalogQuery)}" placeholder="Buscar por SKU ou nome..." aria-label="Buscar por SKU ou nome" autocomplete="off"></label>${['stock','tag','situation'].map(catalogFilterMenu).join('')}${productLayoutMenu()}${productExcelMenu()}<button type="button" class="catalog-bar-button catalog-bar-primary" data-products-refresh title="Ler de novo os produtos e o estoque">${catalogBarIcons.refresh}Atualizar</button>${productConfigMenu(productSelected(matches))}${productIncludeMenu()}${productSelectionTools(linhas)}</form>`;
+ return `<form id="catalog-search" class="catalog-bar" role="search"><label class="catalog-bar-search">${catalogBarIcons.search}<input name="query" value="${esc(catalogQuery)}" placeholder="Buscar por SKU ou descrição..." aria-label="Buscar por SKU ou descrição" autocomplete="off"></label>${['stock','tag','situation'].map(catalogFilterMenu).join('')}${productLayoutMenu()}${productExcelMenu()}<button type="button" class="catalog-bar-button catalog-bar-primary" data-products-refresh title="Ler de novo os produtos e o estoque">${catalogBarIcons.refresh}Atualizar</button>${productConfigMenu(productSelected(matches))}${productIncludeMenu()}${productSelectionTools(linhas)}</form>`;
 }
 // "Selecionar todos" marca os da página (como a caixa da linha de ferramentas que saiu); a seleção
 // vale entre páginas e o × da contagem tira tudo de uma vez.
@@ -292,7 +292,7 @@ function excelPecas(p){
 }
 // Estoque, Reservado e Disponível de cada tag e do Total, como a aba Envio (M-300: sem o lançamento provisório da tela).
 const excelSaldos=({grupo,p})=>grupo?numeroSaldos(grupo):{tags:{},total:numeroSaldo(p)};
-const EXCEL_ESQUERDA=new Set(['Descrição','Nome','Origem fiscal','DUIMP padrão','Peças','Descrição curta']);
+const EXCEL_ESQUERDA=new Set(['Descrição','Origem fiscal','DUIMP padrão','Peças','Descrição curta']);
 // M-514 (06/12/2026): sem o bloco "Outros" (Modelo China e Cor China; Peças fecha o arquivo, sob "Estrutura") e o
 // Produto modelo fabricante só com o gravado (vazio, "—"; antes, o modelo da China no lugar). Os dados da China
 // continuam na busca e na Descrição.
@@ -309,7 +309,7 @@ function excelBlocos(tags){
  const medidas=P2_MEDIDAS.flatMap(([k,,real,anuncio])=>{const nome=k[0].toUpperCase()+k.slice(1),un=k==='peso'?'kg':'cm';return [[`${nome} real ${un}`,10,x=>excelMedida(x.p.details?.[real])],[`${nome} anúncio ${un}`,10,x=>x.r?excelMedida(x.r[anuncio]):'']];});
  const saldo=(nome,de)=>[['Estoque','estoque'],['Reservado','reservado'],['Disponível','disponivel']].map(([t,k])=>[`${nome} ${t}`,10,x=>de(x)?.[k]??'—']);
  return [
-  ['Descrição',[['Código',22,x=>x.l.grupo?numeroEscrito(x.p.sku):x.p.sku],['Descrição',60,x=>x.c.titulo],['Nome',60,x=>x.p.name],['Composição',14,x=>x.c.composicao],['Produto modelo',20,x=>x.c.produto_modelo],['Produto modelo fabricante',20,x=>tem(x,'produto_modelo_fabricante')?tx(x.r.produto_modelo_fabricante)||'—':''],['Cor',14,x=>x.c.cor],['Formato',12,x=>x.c.formato],['Tags',24,x=>excelTags(x.l,x.names)],['Situação',10,x=>productStatusOf(x.p)==='inactive'?'Inativo':'Ativo'],['Compras',10,x=>x.c.compras],['Vendas',10,x=>x.c.vendas]]],
+  ['Descrição',[['Código',22,x=>x.l.grupo?numeroEscrito(x.p.sku):x.p.sku],['Descrição',60,x=>p2DescriptionText(x.p)],['Composição',14,x=>x.c.composicao],['Produto modelo',20,x=>x.c.produto_modelo],['Produto modelo fabricante',20,x=>tem(x,'produto_modelo_fabricante')?tx(x.r.produto_modelo_fabricante)||'—':''],['Cor',14,x=>x.c.cor],['Formato',12,x=>x.c.formato],['Tags',24,x=>excelTags(x.l,x.names)],['Situação',10,x=>productStatusOf(x.p)==='inactive'?'Inativo':'Ativo'],['Compras',10,x=>x.c.compras],['Vendas',10,x=>x.c.vendas]]],
   ['Dimensões',medidas],
   ['Certificado',[['EAN',16,x=>campo(x,'ean_efetivo')],['Certificado',14,x=>x.c.certificado],['Modelo do certificado',22,x=>x.c.model],['Número do certificado',20,x=>x.c.number||(x.r?'—':'')],['Validade do certificado',12,x=>novo(x,x.r?.certificado_validade)],['Garantia meses',10,x=>!x.r?'':x.r.garantia_origem==='produto'?p2Numero(x.r.garantia_meses)??'—':x.r.tem_linha?p2Numero(x.r.garantia_meses)??0:'—']]],
   ['Venda',[['Centro de custo',16,x=>x.c.cost_center],['Produto categoria',18,x=>x.names.get(x.p.category?.id)||''],['Categoria de venda',18,x=>x.c.sale_category],['Condição',16,x=>x.c.condicao],['Custo',12,x=>excelCusto(x.p)],['Condição de venda',18,x=>x.c.special],['NCM',12,x=>campo(x,'ncm')],['Origem fiscal',40,x=>campo(x,'origem_fiscal_texto')],['DUIMP padrão',30,x=>tem(x,'duimp_padrao')?tx(x.r.duimp_padrao)||tx(x.r.duimp_herdada)||'—':'']]],
@@ -326,8 +326,7 @@ async function excelDescricoes(skus){
   return d?.descricoes&&typeof d.descricoes==='object'?d.descricoes:null;
  }catch(_){return null;}
 }
-// As colunas do arquivo não dependem do Layout: a Descrição sai sempre limpa (sem o que as colunas Cor e Condição e
-// os dados da China já dizem) e o nome inteiro fica em "Nome".
+// M-647: the Excel description is exactly the text shown in the table; there is no duplicate name column.
 let excelBaixando=false;
 async function excelDownload(){
  if(excelBaixando)return;
@@ -499,10 +498,9 @@ function descLargura(tela,textos,minimo){
  return Math.max(minimo,m.px?m.px+DESC_RECUO+DESC_FOLGA:0);
 }
 // A Descrição da lista de Produtos: todos os produtos da aba (não só os da busca, dos filtros ou da página
-// de 100), com o texto que o Layout de agora mostra (p2TituloOf).
+// de 100), com a descrição salva no cadastro (M-647).
 function p2DescLargura(){
- const cor=p2ColumnShown('cor'),modelo=p2ColumnShown('produto_modelo'),condicao=p2ColumnShown('condicao');
- return descLargura('produtos',state.products.map(p=>p2TituloOf(p,p2CellsOf(p),cor,modelo,condicao)),P2_DESC_MIN);
+ return descLargura('produtos',state.products.map(p2DescriptionText),P2_DESC_MIN);
 }
 let p2FrameLeft=0;
 document.addEventListener('scroll',e=>{const t=e.target;if(t&&t.nodeType===1&&t.matches('.p2-split-list>.p2-list-frame'))p2FrameLeft=t.scrollLeft;},true);
@@ -709,18 +707,10 @@ function p2TituloOf(p,c,comCor,comModelo,comCondicao){
  const produto=comModelo?{modelo:c.produto_modelo,centro:c.cost_center,composto:p.kind==='kit'}:null;
  return c.titulos[k]??=tituloLimpo(p.name,comCor?c.cor:'',comCondicao?c.condicoes:[],comModelo?c.china:null,produto).texto;
 }
-// Título limpo: a célula Descrição da lista (catalog.js, ownProductsPage). O nome inteiro (o do Bling)
-// continua na dica do nome e, quando a tela mostra outro texto, também na dica da célula.
-// A cor só sai do título com a coluna Cor À VISTA: desligada no Layout (a escolha guardada neste
-// navegador, ou o "Limpar"), a cor não apareceria em mais nenhum lugar da linha, então fica no nome,
-// como no Bling. O AVULSO/SALVADO que a Condição já guarda sai do mesmo jeito, só com a coluna Condição
-// À VISTA (M-200, 30/11/2026: saiu o selo Avulso / Salvado que ficava ao lado do nome e aparecia sempre;
-// agora quem mostra a Condição é a coluna, a 1ª depois da Descrição e ligada no padrão — desligada, o
-// AVULSO/SALVADO fica no nome, como no Bling e como no Produto x Anúncio, produto-anuncio.js pxaNameCell).
-// Modelo da mala (30/11/2026): no parêntese do fornecedor, o modelo e a cor da China só saem com a coluna
-// Produto modelo À VISTA.
+// M-647: a descrição é o texto salvo, independente do Layout.
+const p2DescriptionText=p=>String(p.name??'')||'—';
 function p2DescCell(p,extra=''){
- const c=p2CellsOf(p),name=String(p.name??''),titulo=p2TituloOf(p,c,p2ColumnShown('cor'),p2ColumnShown('produto_modelo'),p2ColumnShown('condicao'));
+ const name=String(p.name??''),titulo=p2DescriptionText(p);
  return `<td class="desc-inteira"${titulo!==name?` title="${esc(name)}"`:''}><div class="p2-desc"><button type="button" class="p2-name" data-edit-product="${esc(p.sku)}" title="${esc(name)}">${esc(titulo)}</button>${extra}</div></td>`;
 }
 // A busca da barra (app.js, catalogMatches) acha também pela Cor e pela Condição: "preto" e "avulso"
@@ -1488,7 +1478,7 @@ function p2CopyMatches(query){
  return (state?.products||[]).filter(p=>p.kind!=='service'&&productStatusOf(p)==='active'&&p2CopyNorm(p2CopyLabel(p)).includes(q)).sort((a,b)=>String(a.sku).localeCompare(String(b.sku),'pt-BR'));
 }
 function openCopyDialog(){
- const dialog=openProductDialog('p2-copy-dialog','Copiar produto',`<div class="p2-dialog-form p2-copy-body"><fieldset class="p2-copy-fields" data-copy-fields><label class="p2-copy-field">Produto a copiar<input type="search" data-copy-search placeholder="Buscar por SKU ou nome..." autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="p2-copy-options" aria-expanded="false"></label><div class="p2-copy-options" id="p2-copy-options" data-copy-options role="listbox" aria-label="Produto a copiar" hidden></div><div class="p2-copy-field" role="radiogroup" aria-labelledby="p2-copy-tag-label"><span id="p2-copy-tag-label">Nova tag de envio</span><div class="p2-copy-tags" data-copy-tags></div><p class="p2-copy-note" data-copy-none hidden>Este produto já existe em todas as tags.</p></div><label class="p2-copy-field">Novo código (SKU)<input data-copy-code readonly tabindex="-1" autocomplete="off"></label></fieldset><div class="p2-copy-kit" data-copy-kit hidden></div><p class="p2-copy-note" data-copy-note hidden></p><div class="p2-copy-avisos" data-copy-avisos></div><p class="p2-dialog-error" role="alert" hidden></p><div class="form-footer"><button type="button" class="secondary" data-copy-cancel>Cancelar</button><button type="button" data-copy-go disabled>Criar cópia</button></div></div>`);
+ const dialog=openProductDialog('p2-copy-dialog','Copiar produto',`<div class="p2-dialog-form p2-copy-body"><fieldset class="p2-copy-fields" data-copy-fields><label class="p2-copy-field">Produto a copiar<input type="search" data-copy-search placeholder="Buscar por SKU ou descrição..." autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="p2-copy-options" aria-expanded="false"></label><div class="p2-copy-options" id="p2-copy-options" data-copy-options role="listbox" aria-label="Produto a copiar" hidden></div><div class="p2-copy-field" role="radiogroup" aria-labelledby="p2-copy-tag-label"><span id="p2-copy-tag-label">Nova tag de envio</span><div class="p2-copy-tags" data-copy-tags></div><p class="p2-copy-note" data-copy-none hidden>Este produto já existe em todas as tags.</p></div><label class="p2-copy-field">Novo código (SKU)<input data-copy-code readonly tabindex="-1" autocomplete="off"></label></fieldset><div class="p2-copy-kit" data-copy-kit hidden></div><p class="p2-copy-note" data-copy-note hidden></p><div class="p2-copy-avisos" data-copy-avisos></div><p class="p2-dialog-error" role="alert" hidden></p><div class="form-footer"><button type="button" class="secondary" data-copy-cancel>Cancelar</button><button type="button" data-copy-go disabled>Criar cópia</button></div></div>`);
  const c=p2Copy={dialog,sku:'',label:'',tags:null,tag:'',conferido:null,prazo:null,seq:0,busy:false,waitSeq:0};
  dialog.addEventListener('input',e=>{if(e.target.matches('[data-copy-search]'))p2CopySearch(c,e.target.value);});
  dialog.addEventListener('change',e=>{if(e.target.matches('[data-copy-tag]')&&e.target.checked)p2CopyTag(c,e.target.value);});
@@ -1849,10 +1839,10 @@ function lixCorpo(){
  const d=lix.dados,passos=lixPassos(d),passo=passos[lix.passo],primeiro=lix.passo===0;
  const cabeca=`<p class="p2-lix-passo">Passo ${lix.passo+1} de ${passos.length}: ${LIX_NOMES[passo]}</p>${lix.mudou?'<p class="p2-lix-nota" data-lix-mudou>Os dados mudaram desde que a janela abriu. Confira de novo.</p>':''}`;
  if(passo==='vendas')return `${cabeca}<p>Estes produtos serão excluídos da tabela de Vendas:</p>${lixTabela([['Descrição'],['Departamento'],['Código'],['Categoria de venda'],['O que acontece']],d.vendas.map(l=>[lixVazio(l.descricao),lixVazio(l.departamento),esc(l.codigo),lixVazio(l.categoria),lixVazio(l.texto)]))}<p class="p2-lix-nota">Quando a linha sai, ela sai inteira, com os preços dos kits. Documentos, movimentos e histórico são preservados.</p>${lixBotoes(LIX_CANCELAR,primeiro?'':LIX_VOLTAR,'<button type="button" data-lix-continuar>Continuar</button>')}`;
- if(passo==='compras')return `${cabeca}<p>Estes produtos serão excluídos da tabela de Compras:</p>${lixTabela([['Nome'],['Código'],['Estoque',1],['Vendas 30 dias',1],['Lotes',1],['O que acontece']],d.compras.map(l=>[lixVazio(l.nome),esc(l.codigo),qty(l.estoque),qty(l.vendas),Number(l.lotes)?qty(l.lotes):'—',lixVazio(l.texto)]))}${lixBotoes(LIX_CANCELAR,primeiro?'':LIX_VOLTAR,'<button type="button" data-lix-continuar>Continuar</button>')}`;
+ if(passo==='compras')return `${cabeca}<p>Estes produtos serão excluídos da tabela de Compras:</p>${lixTabela([['Descrição'],['Código'],['Estoque',1],['Vendas 30 dias',1],['Lotes',1],['O que acontece']],d.compras.map(l=>[lixVazio(l.nome),esc(l.codigo),qty(l.estoque),qty(l.vendas),Number(l.lotes)?qty(l.lotes):'—',lixVazio(l.texto)]))}${lixBotoes(LIX_CANCELAR,primeiro?'':LIX_VOLTAR,'<button type="button" data-lix-continuar>Continuar</button>')}`;
  if(passo==='kits'){
   const n=d.kits.length;
-  return `${cabeca}<p>Estes produtos serão excluídos dos kits:</p>${lixTabela([['Nome'],['Código'],['Composição'],['Custo',1],['Anúncios vinculados',1]],lixKitsLinhas(d))}<p><strong>Deseja excluir os kits também?</strong></p><p class="p2-lix-nota">Sim: ${n===1?'o kit também é excluído, sai da tabela de Vendas e os anúncios dele perdem o vínculo':`os ${qty(n)} kits também são excluídos, saem da tabela de Vendas e os anúncios deles perdem o vínculo`}. Não: nada é excluído, porque o kit não pode ficar sem uma peça.</p>${lixBotoes(LIX_CANCELAR,primeiro?'':LIX_VOLTAR,'<button type="button" class="secondary" data-lix-nao>Não, manter os kits</button>','<button type="button" data-lix-sim>Sim, excluir os kits</button>')}`;
+  return `${cabeca}<p>Estes produtos serão excluídos dos kits:</p>${lixTabela([['Descrição'],['Código'],['Composição'],['Custo',1],['Anúncios vinculados',1]],lixKitsLinhas(d))}<p><strong>Deseja excluir os kits também?</strong></p><p class="p2-lix-nota">Sim: ${n===1?'o kit também é excluído, sai da tabela de Vendas e os anúncios dele perdem o vínculo':`os ${qty(n)} kits também são excluídos, saem da tabela de Vendas e os anúncios deles perdem o vínculo`}. Não: nada é excluído, porque o kit não pode ficar sem uma peça.</p>${lixBotoes(LIX_CANCELAR,primeiro?'':LIX_VOLTAR,'<button type="button" class="secondary" data-lix-nao>Não, manter os kits</button>','<button type="button" data-lix-sim>Sim, excluir os kits</button>')}`;
  }
  const n=d.anuncios.length,codigos=`<p class="p2-lix-codigos" data-lix-codigos>${plural(d.todos.length,'código será excluído','códigos serão excluídos')}: ${esc(p2Codigos(d.todos))}.</p>`;
  const lista=n?`<p>Estes anúncios perdem o vínculo, porque o produto não existe mais:</p>${lixTabela([['Plataforma'],['Conta'],['Anúncio'],['Anúncio variação'],['Código do produto hoje'],['Situação na loja'],['Depois']],d.anuncios.map(a=>[lixVazio(a.plataforma),lixVazio(a.conta),lixVazio(a.anuncio),lixVazio(a.variacao),lixCodigo(a.produto),lixVazio(a.situacao),esc(a.depois)]))}<p class="p2-lix-nota">${plural(n,'anúncio','anúncios')}. Antes de tirar o vínculo, o anúncio que tiver estoque recebe 0. Na aba Anúncios, o Código do produto deles passa a mostrar "Vincular", e o sistema não vincula de novo sozinho.</p>`:'<p>Nenhum anúncio perde o vínculo.</p>';
@@ -1860,7 +1850,7 @@ function lixCorpo(){
 }
 // M-625 item 1: só a recusa, sem vermelho e sem outros botões (o Fechar do canto).
 function lixRecusa(recusas){
- return `<p>Estes produtos não podem ser excluídos:</p>${lixTabela([['Nome'],['Código'],['Motivo']],recusas.map(r=>[lixVazio(r.nome),lixVazio(r.sku),lixVazio(r.motivo)]))}<p class="p2-lix-nota">Nada foi excluído. Produto com estoque ou com quantidade num lote aberto da Compras não pode ser excluído. O produto do lote pode ser excluído depois que o lote fechar. Tire estes produtos da seleção para excluir os outros.</p>`;
+ return `<p>Estes produtos não podem ser excluídos:</p>${lixTabela([['Descrição'],['Código'],['Motivo']],recusas.map(r=>[lixVazio(r.nome),lixVazio(r.sku),lixVazio(r.motivo)]))}<p class="p2-lix-nota">Nada foi excluído. Produto com estoque ou com quantidade num lote aberto da Compras não pode ser excluído. O produto do lote pode ser excluído depois que o lote fechar. Tire estes produtos da seleção para excluir os outros.</p>`;
 }
 function lixMostra(html,busy=false){
  const dialog=lix?.dialog;if(!dialog?.isConnected)return false;

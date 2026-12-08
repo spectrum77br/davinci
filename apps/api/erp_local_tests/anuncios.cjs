@@ -243,7 +243,7 @@ test('M-162: tabs in A–Z open on Produtos; Produto x Anúncio has its own tab;
  assert.equal(d.body.dataset.productsTab,'listings');
  const bar=d.getElementById('anuncios-bar');
  assert.ok(bar.classList.contains('catalog-bar'));
- assert.equal(bar.querySelector('[name=query]').getAttribute('placeholder'),'Buscar por SKU ou nome...');
+ assert.equal(bar.querySelector('[name=query]').getAttribute('placeholder'),'Buscar por SKU ou descrição...');
  assert.deepEqual([...bar.querySelectorAll(':scope > .catalog-bar-filter > button, :scope > button')].map(b=>b.textContent.trim()),['Plataforma','Contas','Equipes','Layout','Excel','Atualizar']);
  assert.ok(bar.querySelector('[data-atualizar-menu]').classList.contains('catalog-bar-primary'),'Atualizar azul');
  assert.equal(bar.querySelectorAll('[data-atualizar-menu] svg').length,2,'Atualizar com a seta');
@@ -311,7 +311,7 @@ test('M-162: Layout with the 12 columns (9 open), remembered in this browser, an
  assert.equal(d.querySelector('table.lst-grid').style.minWidth,'1240px');
  d.querySelector('[data-lst-menu=layout]').click();
  const rows=[...d.querySelectorAll('[data-lst-layout-row]')];
- assert.deepEqual(rows.map(r=>r.querySelector('label').textContent),['Plataforma','Conta','Equipe','Anúncio','Anúncio variação','Nome do anúncio','Nome do produto','Código do anúncio','Código do produto','Estoque anúncio','Estoque produto','Situação']);
+ assert.deepEqual(rows.map(r=>r.querySelector('label').textContent),['Plataforma','Conta','Equipe','Anúncio','Anúncio variação','Nome do anúncio','Descrição do produto','Código do anúncio','Código do produto','Estoque anúncio','Estoque produto','Situação']);
  assert.equal(rows.filter(r=>r.querySelector('input').checked).length,9);
  assert.deepEqual(rows.filter(r=>r.querySelector('[data-lst-layout-filter]')).map(r=>r.dataset.lstLayoutRow),['plataforma','conta','equipe','sku_anuncio','sku_produto','estoque_anuncio','estoque_produto','situacao']);
  assert.deepEqual([...d.querySelectorAll('[data-lst-menu-box=layout] > .catalog-bar-menu-head button')].map(b=>b.textContent),['Marcar todas','Limpar','Ordem original']);
@@ -400,10 +400,10 @@ test('M-162: cells — Situação as plain text, codes in mono, "—" when empty
  for(const label of ['Anúncio','Anúncio variação','Código do anúncio'])assert.ok(e.cell('22499563693',label).classList.contains('lst-code'),label);
  assert.ok(e.cell('22499563693','Código do produto').classList.contains('lst-code'));
  assert.equal(d.querySelectorAll('table.lst-grid .badge').length,0);
- // Nome do produto só no "Vinculado"; nome longo com a dica.
+ // Descrição do produto só no "Vinculado"; nome longo com a dica.
  d.querySelector('[data-lst-menu=layout]').click();
  e.change(d.querySelector('[data-lst-column=nome_produto]'),true);e.change(d.querySelector('[data-lst-column=nome_anuncio]'),true);
- assert.equal(e.text('MLB777','Nome do produto'),'—');assert.equal(e.text('22499563693','Nome do produto'),'Celular DG088');
+ assert.equal(e.text('MLB777','Descrição do produto'),'—');assert.equal(e.text('22499563693','Descrição do produto'),'Celular DG088');
  assert.ok(e.cell('333','Nome do anúncio').classList.contains('lst-name'));
  assert.equal(e.cell('333','Nome do anúncio').title,'Película sem variações lidas');
 });
@@ -534,7 +534,7 @@ test('M-163: Vincular with the suggestion — the menu texts, the search already
  await settle(10);
  assert.equal(pop().querySelector('[data-lst-vinc-sugestao]').textContent,'Sugestão: dg088.ci+a001.ci tem o mesmo código do anúncio, só muda a pontuação.');
  const search=pop().querySelector('[data-lst-vinc-q]');
- assert.equal(search.getAttribute('placeholder'),'Buscar por SKU ou nome...');
+ assert.equal(search.getAttribute('placeholder'),'Buscar por SKU ou descrição...');
  assert.equal(search.value,'dg088.ci+a001.ci');assert.equal(d.activeElement,search);assert.equal(search.selectionStart,search.value.length,'cursor no fim');
  const asked=e.f.calls.filter(c=>c.path==='/api/erp-local/anuncios/produtos');
  assert.deepEqual(asked.map(c=>c.params),[{chave_id:e.f.key('dg088-ci-a001-ci')},{chave_id:e.f.key('dg088-ci-a001-ci'),q:'dg088.ci+a001.ci'}]);
@@ -895,7 +895,7 @@ test('Situação 30/11: the Avulso and Nada a vincular rows keep the Vincular of
  d.querySelector('[data-lst-fora-mostrar]').click();await settle();
  assert.equal(e.cell('B0EXCLUIDO','Estoque anúncio').querySelector('button'),null,'fora do Vinculado, sem o menu do virtual');
  d.querySelector('[data-lst-menu=layout]').click();e.change(d.querySelector('[data-lst-column=nome_produto]'),true);d.body.click();
- assert.equal(e.text('B0EXCLUIDO','Nome do produto'),'—');
+ assert.equal(e.text('B0EXCLUIDO','Descrição do produto'),'—');
  e.cell('B0EXCLUIDO','Código do produto').querySelector('[data-lst-vincular]').click();await settle(10);
  assert.equal(pop().querySelector('[data-lst-vinc-anuncio]').textContent,'Anúncio B0EXCLUIDO · Código no anúncio: velho.sp');
  assert.match(pop().textContent,/Antes: velho\.sp \(produto excluído\)\./);
@@ -909,7 +909,7 @@ test('Situação 30/11: the Avulso and Nada a vincular rows keep the Vincular of
  assert.match(e.notice(),/^Vinculado a dg088\.ci\+a001\.ci \(manual\)\. .*O anúncio só entra na lista na próxima leitura da cópia do DaVinci \(em até 1 hora\); até lá continua contado como sem nada a vincular\.$/);
  assert.ok(!d.getElementById('notice').classList.contains('error'));
  assert.equal(e.text('B0EXCLUIDO','Código do produto'),'dg088.ci+a001.ci · manual');
- assert.equal(e.text('B0EXCLUIDO','Nome do produto'),'Kit DG088 + A001');
+ assert.equal(e.text('B0EXCLUIDO','Descrição do produto'),'Kit DG088 + A001');
  // As outras duas continuam "Nada a vincular", com o Vincular.
  for(const anuncio of ['MLB8001','9002']){assert.equal(e.situacao(anuncio)[0],'Nada a vincular');assert.equal(e.cell(anuncio,'Código do produto').querySelector('[data-lst-vincular]').textContent,'Vincular');}
 });
@@ -1280,13 +1280,13 @@ test('M-274 item 1: "Código do anúncio" e "Código do produto" no cabeçalho, 
  const e=await setup(),d=e.d;await e.listings();
  assert.deepEqual(e.headers(),['Plataforma','Conta','Anúncio','Anúncio variação','Código do anúncio','Código do produto','Estoque anúncio','Estoque produto','Situação']);
  assert.deepEqual([...d.querySelectorAll('table.lst-grid thead th')].slice(4,6).map(th=>th.dataset.column),['sku_anuncio','sku_produto']);
- assert.equal(d.querySelector('#anuncios-bar [name=query]').placeholder,'Buscar por SKU ou nome...');
+ assert.equal(d.querySelector('#anuncios-bar [name=query]').placeholder,'Buscar por SKU ou descrição...');
  assert.equal(e.text('111','Código do produto'),'x1.ci · SKU diferente');
  e.cell('dg088-ci-a001-ci','Código do produto').querySelector('[data-lst-vincular]').click();await settle(10);
  const pop=d.querySelector('[data-lst-pop]');
  assert.equal(pop.querySelector('[data-lst-vinc-anuncio]').textContent,'Anúncio dg088-ci-a001-ci · Código no anúncio: dg088.ci.a001.ci');
  assert.equal(pop.querySelector('[data-lst-vinc-sugestao]').textContent,'Sugestão: dg088.ci+a001.ci tem o mesmo código do anúncio, só muda a pontuação.');
- assert.equal(pop.querySelector('[data-lst-vinc-q]').placeholder,'Buscar por SKU ou nome...');
+ assert.equal(pop.querySelector('[data-lst-vinc-q]').placeholder,'Buscar por SKU ou descrição...');
 });
 
 test('M-274 itens 2–4: a caixa do Filtrar como a do Produto modelo — busca, Marcar todas · Limpar, "(em branco)" em primeiro e o rodapé',async()=>{
@@ -1798,12 +1798,12 @@ test('M-467: the saved order — broken = factory, repeated and unknown out, a m
  assert.notEqual(d.querySelector('[data-lst-menu-box=layout]'),menu,'o que esperou sai depois, com o menu aberto');assert.ok(e.lists().length>linhas);
 });
 
-// M-658 (08/12/2026): o "Nome do produto" é o nome de AGORA do cadastro do ERP (o products.name do state, como
+// M-658 (08/12/2026): o "Descrição do produto" é o nome de AGORA do cadastro do ERP (o products.name do state, como
 // gravado), achado pelo código do produto vinculado; antes vinha o nome guardado na cópia do DaVinci
 // (produto_nome da linha), que ficava antigo. Sem o produto no ERP, a célula fica vazia. A célula mostra
 // o texto inteiro, sem "…" (.desc-inteira, só nela: o Nome do anúncio continua como é) e a coluna tem os 240px de
 // sempre ou a largura do maior nome do cadastro (sem tela para medir, 6,5px por letra + 16 de recuo + 2 de folga).
-test('M-658: Anúncios — the Nome do produto is the current name of the ERP product (b007.8.12.20.24 = "Mala ABS 8.12.20.24"), whole and with no "…"; the Nome do anúncio stays as it is',async()=>{
+test('M-658: Anúncios — the Descrição do produto is the current name of the ERP product (b007.8.12.20.24 = "Mala ABS 8.12.20.24"), whole and with no "…"; the Nome do anúncio stays as it is',async()=>{
  const longo='Uranyx A18 Pro Max - S5 Edition 16.128 + Fone UFB10 + Relogio',desc=Math.ceil(longo.length*6.5)+18;
  const prod=(sku,name)=>({sku,name,kind:'simple',components:[],balances:[{depot:'geral',physical:'1',reserved:'0',available:'1'}]});
  const rows=[
@@ -1815,12 +1815,12 @@ test('M-658: Anúncios — the Nome do produto is the current name of the ERP pr
  d.querySelector('[data-lst-menu=layout]').click();
  e.change(d.querySelector('[data-lst-column=nome_anuncio]'),true);e.change(d.querySelector('[data-lst-column=nome_produto]'),true);await settle();
  comCss(e);const css=el=>e.w.getComputedStyle(el),table=()=>d.querySelector('table.lst-grid');
- assert.equal(e.text('MLB1','Nome do produto'),'Mala ABS 8.12.20.24','o nome de agora do cadastro, não o da cópia');
- assert.equal(e.cell('MLB1','Nome do produto').title,'Mala ABS 8.12.20.24');
- assert.equal(e.text('222','Nome do produto'),'—','sem o produto no ERP, não usa o texto antigo da cópia');
- assert.equal(e.text('sem-vinculo','Nome do produto'),'—');
- // Só a célula do Nome do produto ganha a classe; o Nome do anúncio continua como é (texto, classe e corte).
- const produto=e.cell('MLB1','Nome do produto'),anuncio=e.cell('MLB1','Nome do anúncio');
+ assert.equal(e.text('MLB1','Descrição do produto'),'Mala ABS 8.12.20.24','o nome de agora do cadastro, não o da cópia');
+ assert.equal(e.cell('MLB1','Descrição do produto').title,'Mala ABS 8.12.20.24');
+ assert.equal(e.text('222','Descrição do produto'),'—','sem o produto no ERP, não usa o texto antigo da cópia');
+ assert.equal(e.text('sem-vinculo','Descrição do produto'),'—');
+ // Só a célula do Descrição do produto ganha a classe; o Nome do anúncio continua como é (texto, classe e corte).
+ const produto=e.cell('MLB1','Descrição do produto'),anuncio=e.cell('MLB1','Nome do anúncio');
  assert.equal(produto.className,'lst-name desc-inteira');assert.equal(anuncio.className,'lst-name');
  assert.equal(anuncio.textContent,'Kit 4 Malas ABS Rodinhas 360 Cadeado');
  assert.deepEqual([css(produto).overflow,css(produto).textOverflow,css(produto).whiteSpace],['visible','clip','nowrap']);
@@ -1829,7 +1829,7 @@ test('M-658: Anúncios — the Nome do produto is the current name of the ERP pr
  // A largura: o maior nome do cadastro (mesmo sem anúncio na página) no lugar dos 240px; as outras como estavam.
  assert.ok(desc>240);
  assert.equal(table().querySelector('col.lst-col-nome_produto').style.width,`${desc}px`);
- assert.equal(table().style.width,`${1792-72-240+desc}px`,'as 11 colunas à vista (sem a Equipe), com o Nome do produto maior');
+ assert.equal(table().style.width,`${1792-72-240+desc}px`,'as 11 colunas à vista (sem a Equipe), com o Descrição do produto maior');
  assert.equal(table().style.minWidth,table().style.width);
  assert.equal(css(d.querySelector('[data-lst-frame]')).overflowX,'auto');
 });

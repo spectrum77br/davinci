@@ -86,7 +86,7 @@ function consCaixa(k){
 const consConta=linhas=>consRows?plural(linhas.length,'produto','produtos'):consErro?'':'Carregando…';
 function consultaPage(){
  const linhas=consFiltradas();
- return `<section class="native-list mov-list" data-cons-tela><form class="catalog-bar" role="search" data-cons-bar><label class="catalog-bar-search">${catalogBarIcons.search}<input name="query" data-cons-q value="${esc(consQuery)}" maxlength="300" placeholder="Buscar por SKU ou nome..." aria-label="Buscar por SKU ou nome" autocomplete="off"></label>${Object.keys(CONS_FILTROS).map(consFiltro).join('')}<button type="button" class="catalog-bar-button catalog-bar-primary" data-cons-atualizar>${catalogBarIcons.refresh}Atualizar</button><div class="catalog-bar-end"><span class="catalog-bar-count" data-cons-count>${consConta(linhas)}</span></div></form><div data-cons-corpo>${consCorpo(linhas)}</div></section>`;
+ return `<section class="native-list mov-list" data-cons-tela><form class="catalog-bar" role="search" data-cons-bar><label class="catalog-bar-search">${catalogBarIcons.search}<input name="query" data-cons-q value="${esc(consQuery)}" maxlength="300" placeholder="Buscar por SKU ou descrição..." aria-label="Buscar por SKU ou descrição" autocomplete="off"></label>${Object.keys(CONS_FILTROS).map(consFiltro).join('')}<button type="button" class="catalog-bar-button catalog-bar-primary" data-cons-atualizar>${catalogBarIcons.refresh}Atualizar</button><div class="catalog-bar-end"><span class="catalog-bar-count" data-cons-count>${consConta(linhas)}</span></div></form><div data-cons-corpo>${consCorpo(linhas)}</div></section>`;
 }
 function consNome(botao){
  const {ligado,texto}=consRotulo(botao.dataset.consMenu);

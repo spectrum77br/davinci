@@ -1950,7 +1950,7 @@ function productDetailsForm(){
  const menus=productMenuCells(product),tabs=[['shipping','Envio',()=>productShipping(menus)],['characteristics','Especificações',()=>productCharacteristics(product)],...(kit?[['structure','Estrutura',()=>productStructureEditor(product,consulta,menus.tipo_estoque)]]:[]),['fiscal','Fiscal',()=>productFiscal(cells)]];
  if(!tabs.some(([id])=>id===productEditTab))productEditTab='shipping';
  const cells={
-  nome:`<label>Nome *<input name="name" value="${esc(product.name??'')}" type="text" maxlength="120"></label>`,
+  nome:`<label>Descrição *<input name="name" value="${esc(product.name??'')}" type="text" maxlength="120"></label>`,
   // M-366: o Código mostra o número (sem a tag); tudo que grava, copia ou liga usa o código aberto (data-sku).
   // M-595: obrigatório (" *" e a marca; o código aberto sempre tem).
   codigo:`<label>Código (SKU) *<input value="${esc(numeroEscrito(product.sku))}" disabled${p2Marca(p2EmBranco(numeroEscrito(product.sku)))}></label>${state.consulta?.active?'':'<button type="button" class="secondary" id="product-rename-open">Trocar código</button>'}`,
@@ -2257,7 +2257,7 @@ function productSameSend(sent){
 async function productSend(sku,ficar,repetir){
  if(document.getElementById('product-rename-dialog'))return productRefused('Conclua a edição aberta antes de salvar o produto.');
  const form=productForm(),name=form.querySelector('[name=name]').value.trim(),moved=productChanges();
- if(!name||[...name].length>120)return productRefused('Preencha o nome (até 120 caracteres).');
+ if(!name||[...name].length>120)return productRefused('Preencha a descrição (até 120 caracteres).');
  // M-508: com o Formato trocado para Composto, quem grava é o product.to_kit (productConvert). M-508 (revisão): também
  // quando o Fechar repete o envio sem resposta de antes — o product.to_kit vai primeiro e o repetido, depois.
  if(moved.includes('formato'))return productConvert(sku,ficar,form,moved,repetir);
@@ -2325,7 +2325,7 @@ async function productPost(sku,ficar,form,payload,moved,formato=false){
  productUnconfirmed=null;if(formato)await productReread(sku);productTabOfError(result.code,payload);
  if(status===403)return productRefused('Só o administrador altera.',formato);
  if(result.code==='consulta')return productRefused('Somente consulta.',formato);
- if(result.code==='invalid_field'&&/^Preencha nome\b/.test(result.message))return productRefused('Preencha o nome (até 120 caracteres).',formato);
+ if(result.code==='invalid_field'&&/^Preencha nome\b/.test(result.message))return productRefused('Preencha a descrição (até 120 caracteres).',formato);
  return productRefused(result.message||'Confira os campos da operação.',formato);
 }
 async function productSaved(sku,ficar){

@@ -15,7 +15,7 @@
 // lstLayoutMenu, lstPager, os cliques data-lst-… e atualizarBotao/atualizarFaixa/atualizarAoTerminar),
 // com o estado desta aba em pxaTab. A aba só lê; o único pedido que muda alguma coisa é o do Atualizar
 // (o mesmo da aba Anúncios).
-// Título limpo (30/11/2026; product-title.js): o "Nome do produto" da linha aparece sem a cor e sem
+// Título limpo (30/11/2026; product-title.js): o "Descrição do produto" da linha aparece sem a cor e sem
 // AVULSO/SALVADO quando a Cor e a Condição que a própria linha MOSTRA já guardam isso — a cor só sai
 // com a coluna Cor à vista no Layout e AVULSO/SALVADO só com a coluna Condição à vista (aqui não há
 // selo); o nome inteiro (o do Bling) fica na dica da célula. A busca e a ordem continuam pelo nome
@@ -26,7 +26,7 @@ const PXA_PAGE=100,PXA_NOME_WIDTH=260,PXA_COLUMNS_KEY='erp.produtos2.produto_anu
 // As plataformas da tabela de Lojas, A–Z, sem Presencial (M-164 item 3; as mesmas 10 do ERP).
 const PXA_PLATFORMS=Object.entries(ANU_PLATFORMS).sort((a,b)=>a[1].localeCompare(b[1],'pt-BR'));
 // Colunas do Layout, na ordem de fábrica, com a largura em px (a mesma do .pxa-col-… do
-// bling-layout.css). "Nome do produto" (260px) fica fora: é sempre a primeira e fica fixa ao rolar.
+// bling-layout.css). "Descrição do produto" (260px) fica fora: é sempre a primeira e fica fixa ao rolar.
 const pxaColumns=[
  ...[['cor','Cor',100],['sku','Código do anúncio',160],['categoria','Categoria',140],['categoria_venda','Categoria de venda',140],['condicao','Condição',100],['estoque','Estoque',90]].map(([key,label,width])=>({key,label,width})),
  ...PXA_PLATFORMS.map(([id,label])=>({key:`plat_${id}`,label,width:140,plataforma:id})),
@@ -41,7 +41,7 @@ function pxaColumnSet(keys,shown){
  pxaColumnShown('');for(const key of keys)pxaColumnChoice[key]=shown;
  try{localStorage.setItem(PXA_COLUMNS_KEY,JSON.stringify(Object.fromEntries(pxaColumns.map(c=>[c.key,pxaColumnShown(c.key)]))));}catch(_){}
 }
-// M-467 (04/12/2026): a ordem da pessoa, como na aba Anúncios; o Nome do produto fica parado no começo.
+// M-467 (04/12/2026): a ordem da pessoa, como na aba Anúncios; o Descrição do produto fica parado no começo.
 const PXA_ORDEM={...ANU_ORDEM,colunas:['erp.produtos2.produto_anuncio.colunas_ordem',()=>pxaColumns]};
 
 // Filtros: cada um guarda o que foi DESMARCADO (tudo marcado = sem filtro; nada marcado = nenhuma
@@ -165,7 +165,7 @@ function pxaShownColumns(){
  const platOn=lstFilterOn(pxaTab,'plataforma'),plats=new Set(lstChecked(pxaTab,'plataforma'));
  return ordemLista(PXA_ORDEM).filter(c=>pxaColumnShown(c.key)&&(!c.plataforma||!platOn||plats.has(c.plataforma)));
 }
-// A lista filtrada, na ordem do ERP (A–Z por Nome do produto). Plataforma, Contas e Equipes deixam só
+// A lista filtrada, na ordem do ERP (A–Z por Descrição do produto). Plataforma, Contas e Equipes deixam só
 // os produtos com anúncio vinculado numa conta à vista — quando eles tiram alguma conta: desmarcar só
 // plataformas sem conta esconde a coluna e não muda as linhas.
 function pxaMatches(visible=pxaVisible(),byPlatform=pxaByPlatform(visible)){
@@ -184,7 +184,7 @@ function pxaMatches(visible=pxaVisible(),byPlatform=pxaByPlatform(visible)){
 }
 
 // Células: a grade da aba Anúncios (.lst-grid: centradas, linha à esquerda, códigos em letra de
-// máquina, "…" com a dica, vazio "—"); o Nome do produto à esquerda e fixo ao rolar para o lado.
+// máquina, "…" com a dica, vazio "—"); o Descrição do produto à esquerda e fixo ao rolar para o lado.
 function pxaAccountTip(a,c){
  const n=Number(c.anuncios||0),parts=[`${String(a.conta).trim()} · ${pxaPlatformName(a.plataforma)}: ${plural(n,'anúncio vinculado','anúncios vinculados')}`];
  if(c.todos_virtual)parts.push(n===1?'com estoque virtual (vale o número dele, até o Estoque)':'todos com estoque virtual (vale o maior, até o Estoque)');
@@ -200,27 +200,19 @@ function pxaCell(col,r,byPlatform){
  if(!lines.length)return `<td>${ANU_DASH}</td>`;
  return `<td class="pxa-plat">${lines.map(({a,c})=>{const n=anuNum(c.numero);return `<div class="pxa-conta" data-pxa-conta="${esc(a.integration_id)}" title="${esc(pxaAccountTip(a,c))}"><span class="pxa-conta-nome">${esc(String(a.conta).trim())}</span><span class="pxa-conta-n">${n===null?ANU_DASH:qty(n)}</span></div>`;}).join('')}</td>`;
 }
-// O Nome do produto: o título limpo pelo que a linha mostra; na dica, o nome inteiro (o do Bling), como
-// sempre foi. comCor / comCondicao = a coluna está à vista no Layout: desligada, a cor (ou SALVADO)
-// não apareceria em mais nenhum lugar da linha, então fica no nome. O AVULSO sai sempre (M-462).
+// M-647: o mesmo texto salvo que Produtos, independente do Layout.
+const pxaDescriptionText=r=>String(r.nome??'')||'—';
 function pxaNameCell(r,comCor,comCondicao){
- const nome=String(r.nome??'').trim(),titulo=tituloLimpo(nome,comCor?r.cor:'',comCondicao?r.condicoes:[]).texto;
- return `<td class="lst-name pxa-nome desc-inteira"${anuTip(nome)}>${titulo?esc(titulo):ANU_DASH}</td>`;
+ const nome=String(r.nome??''),titulo=pxaDescriptionText(r);
+ return `<td class="lst-name pxa-nome desc-inteira"${anuTip(nome)}>${esc(titulo)}</td>`;
 }
-// M-658 (08/12/2026): o Nome do produto inteiro, sem "…": a coluna fixa tem os 260px de sempre ou a largura
-// do maior nome (descLargura, product-list.js), olhando todos os produtos da aba (não só os da busca, dos
-// filtros ou da página), com o texto que o Layout de agora mostra. A medida fica guardada enquanto as
-// linhas e as colunas Cor e Condição forem as mesmas.
-let pxaNomeMedida=null;
+// M-658: mantém o helper publicado e mede todos os produtos antes de filtrar/paginar.
 function pxaNomeLargura(){
- const rows=pxaRows(),cols=pxaShownColumns(),comCor=cols.some(c=>c.key==='cor'),comCondicao=cols.some(c=>c.key==='condicao');
- if(!pxaNomeMedida||pxaNomeMedida.rows!==rows||pxaNomeMedida.comCor!==comCor||pxaNomeMedida.comCondicao!==comCondicao)
-  pxaNomeMedida={rows,comCor,comCondicao,px:descLargura('pxa',rows.map(r=>tituloLimpo(String(r.nome??'').trim(),comCor?r.cor:'',comCondicao?r.condicoes:[]).texto),PXA_NOME_WIDTH)};
- return pxaNomeMedida.px;
+ return descLargura('pxa',pxaRows().map(pxaDescriptionText),PXA_NOME_WIDTH);
 }
 function pxaTable(rows,cols,byPlatform){
  const comCor=cols.some(c=>c.key==='cor'),comCondicao=cols.some(c=>c.key==='condicao');
- const head=`<th class="lst-name pxa-nome" data-column="nome">Nome do produto</th>${cols.map(c=>`<th data-column="${c.key}"${ordemTh(PXA_ORDEM,c.key)}>${esc(c.label)}</th>`).join('')}`;
+ const head=`<th class="lst-name pxa-nome" data-column="nome">Descrição do produto</th>${cols.map(c=>`<th data-column="${c.key}"${ordemTh(PXA_ORDEM,c.key)}>${esc(c.label)}</th>`).join('')}`;
  const body=rows.map(r=>`<tr data-pxa-row="${esc(r.base)}">${pxaNameCell(r,comCor,comCondicao)}${cols.map(c=>pxaCell(c,r,byPlatform)).join('')}</tr>`).join('')
   ||empty(cols.length+1,pxaLoading||!pxaData&&!pxaError?'Carregando os produtos…':'Nenhum produto nesta seleção.');
  return `<div class="p2-frame p2-list-frame lst-frame" data-lst-frame><table class="p2-grid lst-grid pxa-grid"><colgroup><col class="pxa-col-nome">${cols.map(c=>`<col class="pxa-col-${c.plataforma?'plat':c.key}">`).join('')}</colgroup><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
@@ -251,7 +243,7 @@ function pxaExcel(){
  const visible=pxaVisible(),byPlatform=pxaByPlatform(visible),matches=pxaMatches(visible,byPlatform);
  if(!matches.length){message('Nenhum produto nesta seleção.',true);return;}
  const cols=pxaShownColumns().flatMap(c=>c.plataforma?(byPlatform.get(c.plataforma)||[]).map(a=>({...c,conta:a.integration_id,label:`${String(a.conta).trim()} · ${pxaPlatformName(a.plataforma)}`})):c);
- const header=['Nome do produto',...cols.map(c=>c.label)];
+ const header=['Descrição do produto',...cols.map(c=>c.label)];
  const rows=matches.map(r=>[r.nome||'',...cols.map(c=>c.conta?anuNum(r.contas[c.conta]?.numero):pxaExcelValue(c.key,r))]);
  const widths=[PXA_NOME_WIDTH,...cols.map(c=>c.width)].map(px=>Math.max(8,Math.round(px/7)));
  xlsxDownload(`produto-x-anuncio-${localDay()}.xlsx`,xlsxWorkbook('Produto x Anúncio',header,rows,{widths}));

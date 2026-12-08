@@ -144,7 +144,7 @@ test('M-164: the tab sits between Anúncios and Produtos, reads every row once a
  assert.equal(e.reads().length,1);assert.deepEqual(e.reads()[0].params,{},'todas as linhas de uma vez: a tela filtra e pagina');
  const bar=e.bar();
  assert.ok(bar.classList.contains('catalog-bar'));
- assert.equal(bar.querySelector('[name=query]').getAttribute('placeholder'),'Buscar por SKU ou nome...');
+ assert.equal(bar.querySelector('[name=query]').getAttribute('placeholder'),'Buscar por SKU ou descrição...');
  assert.deepEqual([...bar.querySelectorAll(':scope > .catalog-bar-filter > button, :scope > button')].map(b=>b.textContent.trim()),['Plataforma','Contas','Equipes','Layout','Excel','Atualizar']);
  assert.ok(bar.querySelector('[data-atualizar-menu="produto_anuncio"]').classList.contains('catalog-bar-primary'),'o mesmo Atualizar azul');
  assert.equal(bar.querySelectorAll('[data-atualizar-menu] svg').length,2,'Atualizar com a seta');
@@ -160,9 +160,9 @@ test('M-164: the tab sits between Anúncios and Produtos, reads every row once a
  assert.doesNotMatch(section.textContent+[...section.querySelectorAll('[title]')].map(el=>el.title).join(' '),/bling/i);
 });
 
-test('M-164: columns and widths, Nome do produto fixed and outside the Layout, the 10 platforms A–Z even without account',async()=>{
+test('M-164: columns and widths, Descrição do produto fixed and outside the Layout, the 10 platforms A–Z even without account',async()=>{
  const e=await setup(),d=e.d;await e.open();
- assert.deepEqual(e.headers(),['Nome do produto','Cor','Código do anúncio','Categoria','Categoria de venda','Condição','Estoque',...PLAT_NAMES]);
+ assert.deepEqual(e.headers(),['Descrição do produto','Cor','Código do anúncio','Categoria','Categoria de venda','Condição','Estoque',...PLAT_NAMES]);
  const cols=[...d.querySelectorAll('table.pxa-grid colgroup col')].map(c=>c.className);
  assert.deepEqual(cols,['pxa-col-nome','pxa-col-cor','pxa-col-sku','pxa-col-categoria','pxa-col-categoria_venda','pxa-col-condicao','pxa-col-estoque',...Array(10).fill('pxa-col-plat')]);
  const css=fs.readFileSync(path.join(assets,'bling-layout.css'),'utf8');
@@ -172,14 +172,14 @@ test('M-164: columns and widths, Nome do produto fixed and outside the Layout, t
  // A largura mínima da tabela = Nome (260) + as colunas à vista (a moldura rola para o lado).
  assert.equal(d.querySelector('table.pxa-grid').style.minWidth,`${260+100+160+140+140+100+90+10*140}px`);
  assert.ok(d.querySelector('table.pxa-grid').classList.contains('lst-grid'),'a grade da aba Anúncios (células 12px; o cabeçalho cinza-claro, e dentro do DaVinci na cor do tema: M-238)');
- const nome=e.cell('dg088','Nome do produto');
+ const nome=e.cell('dg088','Descrição do produto');
  assert.ok(nome.classList.contains('pxa-nome')&&nome.classList.contains('lst-name'));
  assert.equal(nome.textContent,'Celular DG088');assert.equal(nome.title,'Celular DG088');
- // A–Z por Nome do produto (como o ERP manda).
+ // A–Z por Descrição do produto (como o ERP manda).
  assert.deepEqual(e.bases(),['dg088','dg088+a001','a015','x1']);
  d.querySelector('[data-lst-menu=layout]').click();
  const layout=[...d.querySelectorAll('[data-lst-menu-box=layout] [data-lst-column]')];
- assert.deepEqual(layout.map(i=>i.parentElement.textContent),['Cor','Código do anúncio','Categoria','Categoria de venda','Condição','Estoque',...PLAT_NAMES],'Nome do produto fica fora do Layout');
+ assert.deepEqual(layout.map(i=>i.parentElement.textContent),['Cor','Código do anúncio','Categoria','Categoria de venda','Condição','Estoque',...PLAT_NAMES],'Descrição do produto fica fora do Layout');
  assert.ok(layout.every(i=>i.checked),'todas marcadas');
 });
 
@@ -288,11 +288,11 @@ test('M-164: Layout — columns remembered in this browser, Filtrar on Cor, Cate
  assert.deepEqual(filtrar,['cor','categoria','categoria_venda','condicao','estoque','plat_amazon','plat_magalu','plat_ml','plat_shopee','plat_tiktok'],'sem "Filtrar" em AliExpress, Carrefour, Netshoes, Shein e Temu');
  // Coluna desmarcada some e fica guardada; o Nome continua.
  e.change(d.querySelector('[data-lst-column=cor]'),false);await settle();
- assert.equal(e.headers().includes('Cor'),false);assert.equal(e.headers()[0],'Nome do produto');
+ assert.equal(e.headers().includes('Cor'),false);assert.equal(e.headers()[0],'Descrição do produto');
  assert.equal(JSON.parse(w.localStorage.getItem('erp.produtos2.produto_anuncio.colunas')).cor,false);
  assert.equal(w.localStorage.getItem('erp.produtos2.anuncios.colunas'),null,'a escolha da aba Anúncios é outra');
  d.querySelector('[data-lst-layout-none]').click();await settle();
- assert.deepEqual(e.headers(),['Nome do produto']);
+ assert.deepEqual(e.headers(),['Descrição do produto']);
  assert.equal(d.querySelector('table.pxa-grid').style.minWidth,'260px');
  d.querySelector('[data-lst-layout-all]').click();await settle();
  assert.equal(e.headers().length,17);
@@ -374,7 +374,7 @@ test('M-164: Excel — one row per product (the whole filtered list) and one col
  let s=sheet();
  assert.match(s.name,/^produto-x-anuncio-\d{4}-\d{2}-\d{2}\.xlsx$/);
  let header=Object.values(s.rows[0]);
- assert.deepEqual(header,['Nome do produto','Código do anúncio','Categoria','Categoria de venda','Condição','Estoque',
+ assert.deepEqual(header,['Descrição do produto','Código do anúncio','Categoria','Categoria de venda','Condição','Estoque',
   'kia · Amazon','nexus · Amazon','VR · Amazon','VR · Magalu','atlas · Mercado Livre','fiore · Mercado Livre','Atlas · Shopee','ATV · Shopee','barbosa · Shopee','mega · Shopee','vortan · Shopee']);
  assert.equal(s.rows.length,1+154);
  const col=label=>String.fromCharCode(65+header.indexOf(label));
@@ -503,14 +503,14 @@ test('M-164: the table is exactly as wide as Nome plus the visible columns, so t
  d.querySelector('[data-lst-menu=layout]').click();
  d.querySelector('[data-lst-layout-none]').click();await settle();
  e.change(d.querySelector('[data-lst-column=estoque]'),true);await settle();
- assert.deepEqual(e.headers(),['Nome do produto','Estoque']);
+ assert.deepEqual(e.headers(),['Descrição do produto','Estoque']);
  assert.equal(table().style.width,'350px','Nome 260 + Estoque 90, sem espalhar a sobra da moldura');
 });
 
-// Título limpo (30/11/2026): o Nome do produto sem a cor e sem SALVADO quando a Cor e a Condição
+// Título limpo (30/11/2026): o Descrição do produto sem a cor e sem SALVADO quando a Cor e a Condição
 // que a própria linha mostra (as do membro ativo de menor SKU) já guardam isso; o AVULSO sai sempre (M-462). O nome inteiro (o do
 // Bling) fica na dica, na busca e no Excel.
-test('Título limpo: Nome do produto drops AVULSO always and the colour and SALVADO only when the Cor and the Condição of the row keep them; the full name stays in the tip, the search and the Excel',async()=>{
+test('M-647: Produto x Anúncio displays the saved description in the cell, tip, search and Excel',async()=>{
  const e=await setup(),d=e.d,w=e.w;
  const nomes={
   // dg088.sp: Cor Azul, Condição Salvado e Avulso.
@@ -525,12 +525,12 @@ test('Título limpo: Nome do produto drops AVULSO always and the colour and SALV
  for(const r of e.f.rows)r.nome=nomes[r.base];
  await e.open();
  const nome=base=>e.row(base).children[0];
- assert.equal(nome('dg088').textContent,'Uranyx F105 12.64 + cartão 64GB');
+ assert.equal(nome('dg088').textContent,nomes['dg088']);
  assert.equal(e.text('dg088','Cor'),'Azul');assert.equal(e.text('dg088','Condição'),'Salvado, Avulso','a cor e a condição estão nas colunas da linha');
- assert.equal(nome('dg088+a001').textContent,'Uranyx A17 Pro Max 12.128 - Vermelho + Relogio','Cor Preto no campo e Vermelho no título: fica; o AVULSO sai sem condição marcada');
+ assert.equal(nome('dg088+a001').textContent,nomes['dg088+a001'],'Cor Preto no campo e Vermelho no título: fica; o AVULSO sai sem condição marcada');
  assert.equal(e.text('dg088+a001','Cor'),'Preto');assert.equal(e.text('dg088+a001','Condição'),'—');
- assert.equal(nome('a015').textContent,'Fone Uranyx UFB10 - Branco','sem Cor no campo a cor fica; o AVULSO sai');
- assert.equal(nome('x1').textContent,'Mala Lisa M2 tamanho 20 - Cinza Escuro (DT - DTLG014 - DT14) SALVADO','sem resposta do DaVinci: o nome só sem o AVULSO');
+ assert.equal(nome('a015').textContent,nomes['a015'],'sem Cor no campo a cor fica; o AVULSO sai');
+ assert.equal(nome('x1').textContent,nomes['x1'],'sem resposta do DaVinci: o nome só sem o AVULSO');
  // A dica é sempre o nome inteiro, e a célula continua a do Nome (fixa, à esquerda).
  for(const base of Object.keys(nomes)){assert.equal(nome(base).title,nomes[base],base);assert.equal(nome(base).className,'lst-name pxa-nome desc-inteira','M-658: mais a classe do texto inteiro');}
  // A busca continua pelo nome inteiro: "azul" e "salvado" não estão mais na tela do dg088, e acham.
@@ -551,16 +551,16 @@ test('Título limpo: Nome do produto drops AVULSO always and the colour and SALV
 // Revisão de 30/11, achado 2: nesta aba não há selo — a cor e SALVADO só saem do nome com a
 // coluna Cor / Condição À VISTA no Layout (o que a linha mostra). Com a coluna desligada, o que ela
 // mostraria fica no nome; antes, a linha ficava sem Azul e sem Salvado em lugar nenhum. O AVULSO sai sempre (M-462).
-test('Título limpo: with Cor and/or Condição off in the Layout, what the column would show stays in the Nome do produto',async()=>{
+test('M-647: Produto x Anúncio never rewrites saved descriptions when Cor and Condição change visibility',async()=>{
  const e=await setup(),d=e.d;
  const inteiro='Uranyx F105 12.64 - Azul + cartão 64GB AVULSO SALVADO AVULSO SALVADO',fone='Fone Uranyx UFB10 - Branco AVULSO';
- const semAvulso='Uranyx F105 12.64 - Azul + cartão 64GB SALVADO SALVADO',foneLimpo='Fone Uranyx UFB10 - Branco';
+ const semAvulso=inteiro,foneLimpo=fone;
  for(const r of e.f.rows)if(r.base==='dg088')r.nome=inteiro;else if(r.base==='a015')r.nome=fone;
  await e.open();
  const nome=base=>e.row(base).children[0].textContent;
  const coluna=async(key,on)=>{e.change(d.querySelector(`[data-lst-column=${key}]`),on);await settle();};
- assert.equal(nome('dg088'),'Uranyx F105 12.64 + cartão 64GB','as duas colunas à vista: o título limpo');
- assert.equal(nome('a015'),'Fone Uranyx UFB10 - Branco');
+ assert.equal(nome('dg088'),inteiro,'as duas colunas à vista: o título limpo');
+ assert.equal(nome('a015'),fone);
  d.querySelector('[data-lst-menu=layout]').click();
  // As duas desligadas: o nome inteiro, só sem o AVULSO.
  await coluna('cor',false);await coluna('condicao',false);
@@ -569,33 +569,33 @@ test('Título limpo: with Cor and/or Condição off in the Layout, what the colu
  assert.deepEqual([...e.row('dg088').children].slice(0,5).map(td=>td.textContent),[semAvulso,'dg088','Celular','Celular','1.221']);
  // Só a Condição à vista: SALVADO sai (a coluna diz), a cor fica.
  await coluna('condicao',true);
- assert.equal(nome('dg088'),'Uranyx F105 12.64 - Azul + cartão 64GB');assert.equal(e.text('dg088','Condição'),'Salvado, Avulso');
- assert.equal(nome('a015'),'Fone Uranyx UFB10 - Branco');
+ assert.equal(nome('dg088'),inteiro);assert.equal(e.text('dg088','Condição'),'Salvado, Avulso');
+ assert.equal(nome('a015'),fone);
  // Só a Cor à vista: a cor sai (a coluna diz), SALVADO fica.
  await coluna('condicao',false);await coluna('cor',true);
- assert.equal(nome('dg088'),'Uranyx F105 12.64 + cartão 64GB SALVADO SALVADO');assert.equal(e.text('dg088','Cor'),'Azul');
+ assert.equal(nome('dg088'),inteiro);assert.equal(e.text('dg088','Cor'),'Azul');
  assert.equal(nome('a015'),foneLimpo,'sem Cor no campo: a cor fica');
  // As duas de volta: o título limpo. A dica é sempre o nome inteiro.
  await coluna('condicao',true);
- assert.equal(nome('dg088'),'Uranyx F105 12.64 + cartão 64GB');assert.equal(e.row('dg088').children[0].title,inteiro);
+ assert.equal(nome('dg088'),inteiro);assert.equal(e.row('dg088').children[0].title,inteiro);
  // "Limpar" do Layout (nenhuma coluna): o nome inteiro, só sem o AVULSO; "Marcar todas": limpo de novo.
  d.querySelector('[data-lst-layout-none]').click();await settle();
- assert.deepEqual(e.headers(),['Nome do produto']);
+ assert.deepEqual(e.headers(),['Descrição do produto']);
  assert.equal(nome('dg088'),semAvulso);assert.equal(nome('a015'),foneLimpo);assert.equal(e.row('dg088').children[0].title,inteiro);
  d.querySelector('[data-lst-layout-all]').click();await settle();
- assert.equal(nome('dg088'),'Uranyx F105 12.64 + cartão 64GB');assert.equal(nome('a015'),'Fone Uranyx UFB10 - Branco');
+ assert.equal(nome('dg088'),inteiro);assert.equal(nome('a015'),fone);
 });
 
 // M-238 (02/12/2026, Prévia 68): dentro do DaVinci (o <html data-tema> que o navigation.js repete; aqui, à
 // mão) a grade do Produto x Anúncio fica no padrão das listas: cabeçalho na cor do cabeçalho, sem linha
-// vertical e sem a sombra do "Nome do produto" fixo (que fica com fundo opaco: branco no corpo, a cor do
+// vertical e sem a sombra do "Descrição do produto" fixo (que fica com fundo opaco: branco no corpo, a cor do
 // cabeçalho em cima); larguras e alinhamento de antes (esta não estica até a moldura: só o Anúncios). O /erp
 // aberto sozinho fica como antes.
-test('M-238: inside DaVinci the Produto x Anúncio grid has the theme header, no vertical line and no shadow on the fixed Nome do produto (opaque); widths and alignment stay',async()=>{
+test('M-238: inside DaVinci the Produto x Anúncio grid has the theme header, no vertical line and no shadow on the fixed Descrição do produto (opaque); widths and alignment stay',async()=>{
  const e=await setup(),d=e.d,w=e.w;await e.open();
  const st=d.createElement('style');st.textContent=['style.css','bling-layout.css'].map(f=>fs.readFileSync(path.join(assets,f),'utf8')).join('\n');d.head.append(st);
  const css=el=>w.getComputedStyle(el),table=d.querySelector('table.pxa-grid'),px=table.style.minWidth;
- const nome=e.cell('dg088','Nome do produto'),cor=e.cell('dg088','Cor'),thNome=d.querySelector('table.pxa-grid thead th.pxa-nome');
+ const nome=e.cell('dg088','Descrição do produto'),cor=e.cell('dg088','Cor'),thNome=d.querySelector('table.pxa-grid thead th.pxa-nome');
  // Fora do DaVinci: a sombra da coluna fixa e a linha vertical de antes.
  assert.notEqual(css(nome).boxShadow||'none','none');assert.equal(css(e.cell('dg088','Código do anúncio')).borderLeftWidth,'1px');
  d.documentElement.setAttribute('data-tema','roxo');
@@ -643,7 +643,7 @@ function arrastaTh(w,d){
  return async(de,ate)=>{const x=ate.getBoundingClientRect().left+2;pt('pointerdown',de,de.getBoundingClientRect().left+50);pt('pointermove',de,x);pt('pointerup',d.body,x);de.click();await espera(5);};
 }
 const antesDe=(lista,id,alvo)=>{const r=lista.filter(k=>k!==id);r.splice(r.indexOf(alvo),0,id);return r;};
-test('08/12: Produto × Anúncio — a column is dragged by its own header; Nome do produto stays first and does not move; only the key of this screen is written',async()=>{
+test('08/12: Produto × Anúncio — a column is dragged by its own header; Descrição do produto stays first and does not move; only the key of this screen is written',async()=>{
  const e=await ordemPagina(),{d,w}=e,leva=arrastaTh(w,d);
  const ths=()=>[...d.querySelectorAll('table.pxa-grid thead th[data-lst-ordem-th]')],cols=()=>ths().map(t=>t.getAttribute('data-lst-ordem-th'));
  const antes=cols(),menu=e.ordem(),nome=()=>d.querySelector('table.pxa-grid thead th[data-column=nome]');
@@ -652,15 +652,15 @@ test('08/12: Produto × Anúncio — a column is dragged by its own header; Nome
  assert.deepEqual(cols(),[antes[2],antes[0],antes[1],...antes.slice(3)]);assert.equal(nome(),d.querySelector('table.pxa-grid thead th'));
  assert.deepEqual(JSON.parse(w.localStorage.getItem(ORDEM)),antesDe(menu,antes[2],antes[0]));assert.deepEqual(e.ordem(),antesDe(menu,antes[2],antes[0]));
  assert.equal(w.localStorage.getItem('erp.produtos2.anuncios.colunas_ordem'),null);
- // O Nome do produto apertado e levado não levanta nada.
+ // O Descrição do produto apertado e levado não levanta nada.
  await leva(nome(),ths()[3]);assert.deepEqual(JSON.parse(w.localStorage.getItem(ORDEM)),antesDe(menu,antes[2],antes[0]));
 });
 
-test('M-467: Shopee after Cor, Nome do produto always first; off and on in Plataforma it comes back there; the Excel has its accounts in the same place, with the widths; the live stock finds the cells',async()=>{
+test('M-467: Shopee after Cor, Descrição do produto always first; off and on in Plataforma it comes back there; the Excel has its accounts in the same place, with the widths; the live stock finds the cells',async()=>{
  const e=await ordemPagina(),{d,w}=e;
- assert.equal(d.querySelectorAll('[data-lst-layout-row]>.ordem-alca:first-child+label').length,16,'o Nome do produto fica fora');
+ assert.equal(d.querySelectorAll('[data-lst-layout-row]>.ordem-alca:first-child+label').length,16,'o Descrição do produto fica fora');
  const leituras=e.f.calls.length;await e.leva('plat_shopee','sku');
- const titulos=['Nome do produto','Cor','Shopee','Código do anúncio','Categoria','Categoria de venda','Condição','Estoque',...PLAT_NAMES.filter(n=>n!=='Shopee')];
+ const titulos=['Descrição do produto','Cor','Shopee','Código do anúncio','Categoria','Categoria de venda','Condição','Estoque',...PLAT_NAMES.filter(n=>n!=='Shopee')];
  assert.deepEqual(e.headers(),titulos);assert.deepEqual(e.lines('dg088','Shopee'),[['barbosa','1.221']]);assert.equal(e.f.calls.length,leituras);
  assert.deepEqual(JSON.parse(w.localStorage.getItem(ORDEM)),['cor','plat_shopee',...FABRICA.filter(k=>!['cor','plat_shopee'].includes(k))]);
  assert.equal(w.localStorage.getItem('erp.produtos2.anuncios.colunas_ordem'),null);assert.ok(d.querySelector('[data-lst-column=cor]').checked);
@@ -671,7 +671,7 @@ test('M-467: Shopee after Cor, Nome do produto always first; off and on in Plata
  // O Excel: as contas da Shopee (A–Z) depois da Cor.
  w.eval('xlsxWorkbook=(...a)=>a;xlsxDownload=(nome,a)=>{window.__planilha=a;}');d.querySelector('[data-lst-excel]').click();
  const [,cabeca,linhas,{widths}]=w.__planilha;
- assert.deepEqual([...cabeca],['Nome do produto','Cor','Atlas · Shopee','ATV · Shopee','barbosa · Shopee','mega · Shopee','vortan · Shopee','Código do anúncio','Categoria','Categoria de venda','Condição','Estoque','kia · Amazon','nexus · Amazon','VR · Amazon','VR · Magalu','atlas · Mercado Livre','fiore · Mercado Livre','Mini · TikTok']);
+ assert.deepEqual([...cabeca],['Descrição do produto','Cor','Atlas · Shopee','ATV · Shopee','barbosa · Shopee','mega · Shopee','vortan · Shopee','Código do anúncio','Categoria','Categoria de venda','Condição','Estoque','kia · Amazon','nexus · Amazon','VR · Amazon','VR · Magalu','atlas · Mercado Livre','fiore · Mercado Livre','Mini · TikTok']);
  assert.deepEqual([...linhas[0]],['Celular DG088','Azul',null,null,1221,null,null,'dg088','Celular','Celular','Salvado, Avulso',1221,null,null,null,null,null,null,1]);
  assert.deepEqual([...widths],[37,14,20,20,20,20,20,23,20,20,14,13,20,20,20,20,20,20,20]);
  // O saldo ao vivo troca a célula certa.
@@ -681,11 +681,11 @@ test('M-467: Shopee after Cor, Nome do produto always first; off and on in Plata
 
 test('M-467: a platform missing from the saved order comes after the one before it; "Ordem original" goes back to the factory order and clears only the key of this tab',async()=>{
  const e=await ordemPagina(JSON.stringify(['plat_shopee','cor','xx',...FABRICA.filter(k=>!['cor','plat_shopee','plat_temu'].includes(k))])),{d,w}=e;
- assert.deepEqual(e.ordem().slice(0,3),['plat_shopee','plat_temu','cor']);assert.deepEqual(e.headers().slice(0,4),['Nome do produto','Shopee','Temu','Cor']);
+ assert.deepEqual(e.ordem().slice(0,3),['plat_shopee','plat_temu','cor']);assert.deepEqual(e.headers().slice(0,4),['Descrição do produto','Shopee','Temu','Cor']);
  w.localStorage.setItem('erp.produtos2.anuncios.colunas_ordem','["situacao"]');e.change(d.querySelector('[data-lst-column=sku]'),false);
  d.querySelector('[data-lst-ordem-original]').click();
  assert.deepEqual([e.ordem(),w.localStorage.getItem(ORDEM),w.localStorage.getItem('erp.produtos2.anuncios.colunas_ordem')],[FABRICA,null,'["situacao"]']);
- assert.deepEqual(e.headers(),['Nome do produto','Cor','Categoria','Categoria de venda','Condição','Estoque',...PLAT_NAMES]);
+ assert.deepEqual(e.headers(),['Descrição do produto','Cor','Categoria','Categoria de venda','Condição','Estoque',...PLAT_NAMES]);
 });
 
 // M-658 (08/12/2026): o Nome do produto inteiro, numa linha só e sem "…": a célula ganha .desc-inteira e a
