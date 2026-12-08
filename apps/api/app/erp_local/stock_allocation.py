@@ -192,7 +192,15 @@ def apply(erp, db, operation_key, payload):
                 )
     before = order.get("fulfillment_items", order["items"])
     fulfillment_snapshots = {
-        item["sku"]: document_snapshot(erp, db, item["sku"]) for item in fulfillment
+        item["sku"]: document_snapshot(
+            erp,
+            db,
+            item["sku"],
+            compose_title=any(
+                s.get("document_title") for s in order.get("product_snapshots", {}).values()
+            ),
+        )
+        for item in fulfillment
     }
     # M-489: an order copied before the 12 fiscal fields left the product still has them; the
     # comparison is on what the product keeps (origin and NCM), with or without them.

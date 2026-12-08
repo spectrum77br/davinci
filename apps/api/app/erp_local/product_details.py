@@ -543,14 +543,28 @@ def resolve_reading(db, identifier, *, identifier_type="auto", allowed=None):
     return next(iter(candidates.items()))
 
 
-def document_snapshot(erp, db, sku):
+def document_snapshot(erp, db, sku, *, compose_title=True, previous=None):
     from app.erp_local import product_structures, product_tax
     from app.erp_local.categories import document_snapshot as category_snapshot
 
     product, extra = erp.product(db, sku), details(db, sku)
+    title = {}
+    if previous and "name" in previous:
+        # Editar o pedido/orçamento não reescreve o texto já entregue ao cliente.
+        title = {k: previous[k] for k in ("name", "document_title") if k in previous}
+    elif compose_title:
+        from app.erp_local import product_title, product_title_metadata
+
+        metadata = product_title_metadata.copia(db, sku)
+        if metadata is not None:
+            frozen = product_title.document_title(
+                product["name"], metadata, composed=product["kind"] == "kit"
+            )
+            title = {"name": frozen["name"], "document_title": frozen}
     return {
         "sku": sku,
         "name": product["name"],
+        **title,
         "category": category_snapshot(db, sku),
         "structure": product_structures.details(db, product),
         "tax": product_tax.details(db, sku),

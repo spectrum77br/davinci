@@ -143,7 +143,7 @@ def save(erp, db, p):
         "version": version + 1,
         "created_at": old.get("created_at", erp.now()),
         "product_snapshots": {
-            s: product_details.document_snapshot(erp, db, s)
+            s: product_details.document_snapshot(erp, db, s, compose_title=False)
             for s in [sku, *[i["sku"] for i in components]]
         },
     }

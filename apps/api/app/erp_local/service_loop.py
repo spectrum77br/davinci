@@ -18,6 +18,7 @@ from app.erp_local import (
     channel_recipients,
     lotes_abertos,
     native_ingest,
+    product_title_metadata,
     recipient_capture,
     tags_envio,
 )
@@ -1141,6 +1142,8 @@ def main():
         if os.environ.get("ERP_READ_TRANSPORT") == "local":
             # M-355: Cadastros › Tag de envio, for a save that goes to every tag of the product.
             tags_envio.atualizar(erp)
+            # M-645: a venda usa a Descrição + Cor da última leitura local, nunca rede.
+            product_title_metadata.atualizar(erp)
             # 07/12/2026 (M-624): os lotes abertos da Compras, que o product.delete confere; a cada
             # volta, rápida ou completa (a cópia vale lotes_abertos.VALIDADE). Na completa, de novo
             # depois da leitura das lojas, lá embaixo.
@@ -1256,6 +1259,7 @@ def main():
             # a leitura das lojas da volta completa chega a ~17 min (a Shopee; 11/11/2026), e a
             # leitura do começo da volta envelhecia esse tempo todo (lotes_abertos.VALIDADE).
             lotes_abertos.atualizar(erp)
+            product_title_metadata.atualizar(erp)
             from app.erp_local import bling_mirror
 
             log.info("espelho do Bling %s", bling_mirror.run(erp))

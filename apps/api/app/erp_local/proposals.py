@@ -189,7 +189,10 @@ def apply(erp, db, kind, payload):
         "total": str(grand_total),
         **{k: str(v) for k, v in amounts.items()},
         "product_snapshots": {
-            i["sku"]: product_details.document_snapshot(erp, db, i["sku"]) for i in items
+            i["sku"]: product_details.document_snapshot(
+                erp, db, i["sku"], previous=old.get("product_snapshots", {}).get(i["sku"])
+            )
+            for i in items
         },
     }
     data.update({k: text(payload[k], k, 2000) if payload.get(k) else "" for k in TEXT_FIELDS})

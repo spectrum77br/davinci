@@ -32,6 +32,7 @@ from app.erp_local import (
     product_structures,
 )
 from app.erp_local.core import ERPError, text
+from app.erp_local.product_title import fiscal_name
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS compat_ids (
@@ -446,7 +447,7 @@ def _order_detail(erp, db, doc):
                 "quantidade": float(item["quantity"]),
                 "desconto": 0.0,
                 "valor": float(item["unit_price"]),
-                "descricao": snapshot.get("name", item["sku"]),
+                "descricao": fiscal_name(snapshot) or item["sku"],
                 "produto": {
                     "id": numeric_id(db, "product", item["sku"]),
                     "categoria": {

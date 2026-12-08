@@ -269,7 +269,10 @@ def apply(erp, db, key, kind, p, *, pos_cash_id=None):
             "accounts_policy": "manual",
             "stock_posted": False,
             "product_snapshots": {
-                i["sku"]: product_details.document_snapshot(erp, db, i["sku"]) for i in items
+                i["sku"]: product_details.document_snapshot(
+                    erp, db, i["sku"], previous=old.get("product_snapshots", {}).get(i["sku"])
+                )
+                for i in items
             },
             "situation": status,
         }

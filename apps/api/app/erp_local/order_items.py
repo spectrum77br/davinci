@@ -160,7 +160,12 @@ def apply(erp, db, operation_key, payload):
     snapshots = dict(order.get("product_snapshots") or {})
     for item in items:
         if item["sku"] not in snapshots:
-            snapshots[item["sku"]] = document_snapshot(erp, db, item["sku"])
+            snapshots[item["sku"]] = document_snapshot(
+                erp,
+                db,
+                item["sku"],
+                compose_title=any(s.get("document_title") for s in snapshots.values()),
+            )
     record = {
         "version": version + 1,
         "reason": reason,

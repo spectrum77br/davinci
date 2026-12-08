@@ -1063,7 +1063,11 @@ class LocalERP:
                 "subtotal": total(items),
                 "total": str(order_total),
                 "product_snapshots": {
-                    i["sku"]: product_details.document_snapshot(self, db, i["sku"]) for i in items
+                    # M-645 só muda os pedidos criados aqui, nunca os importados.
+                    i["sku"]: product_details.document_snapshot(
+                        self, db, i["sku"], compose_title=False
+                    )
+                    for i in items
                 },
             }
             identifier = str(uuid4())

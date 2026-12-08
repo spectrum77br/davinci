@@ -17,6 +17,7 @@ from stdnum.br import cpf as cpf_rules
 
 from app.erp_local import nfe_rules, nfe_xml
 from app.erp_local.core import ERPError, dumps, text
+from app.erp_local.product_title import fiscal_name
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS fiscal_companies (
@@ -252,7 +253,7 @@ def _lines(company, order, recipient, reasons):
         items.append(
             {
                 "sku": item["sku"],
-                "name": snapshot.get("name") or item["sku"],
+                "name": fiscal_name(snapshot) or item["sku"],
                 "gtin": snapshot.get("gtin") if snapshot.get("gtin") != "SEM GTIN" else "",
                 "gtin_tax": snapshot.get("gtin_tax")
                 if snapshot.get("gtin_tax") != "SEM GTIN"
