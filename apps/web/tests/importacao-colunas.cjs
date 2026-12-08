@@ -742,21 +742,36 @@ const VERMELHO = '!text-red-700'
     assert.equal(doc.querySelector('table.estoque-grid'), null)
   }
 
-  // ═════════════════════ M-410 (03/12/2026): a linha "Lote" do Layout, entre Reposição e Lotes
-  // fechados, nasce marcada, também para quem já tem Layout guardado (o filtro: importacao-m410.cjs)
+  // ═════════════════════ M-668 (08/12/2026): "Lote" (M-410) e "Lotes fechados" saíram do Layout (são
+  // do botão "Lotes ▾" da barra: importacao-m410.cjs). As duas chaves já guardadas no navegador são
+  // ignoradas, e o Layout › Limpar não esconde lote.
   {
     const { COLUNAS_LAYOUT, lerColunasOcultas } = LIBS['~/lib/importacaoFiltros']
     assert.deepEqual(COLUNAS_LAYOUT.map((c) => c.chave),
-      ['produto_modelo', 'produto_modelo_fabricante', 'cor', 'codigo', 'custo', 'estoque', 'vendas_30d', 'reposicao', 'lote', 'lotes_fechados'])
+      ['produto_modelo', 'produto_modelo_fabricante', 'cor', 'codigo', 'custo', 'estoque', 'vendas_30d', 'reposicao'])
     const lotes = [lote('ab', 'AG300'), lote('fe', 'AG232', { is_aberto: false, fechamento: '2026-09-01' })]
     const { estado, deNovo } = await abrir({ cat: 'celular', produtos: CELULAR, lotes })
     const nomes = async () => [...(await deNovo()).querySelectorAll('table.estoque-grid th.lote-nome')].map(texto)
+    const fixas = async () => grade(await deNovo()).fixas.map(texto)
     assert.deepEqual(await nomes(), ['AG300', 'AG232'])
-    // Quem tinha clicado em "Limpar" antes (as 9 caixinhas de então): os lotes em aberto continuam.
-    estado.colunasOcultas = lerColunasOcultas('produto_modelo,produto_modelo_fabricante,cor,codigo,custo,estoque,vendas_30d,reposicao,lotes_fechados')
-    assert.deepEqual(await nomes(), ['AG300'])
-    estado.colunasOcultas = lerColunasOcultas('lote')
-    assert.deepEqual(await nomes(), ['AG232'], 'guardada desmarcada: só os fechados')
+    // colunasOcultas="lote,lotes_fechados,cor" (guardada de antes): os lotes aparecem e a Cor segue escondida.
+    estado.colunasOcultas = lerColunasOcultas('lote,lotes_fechados,cor')
+    assert.deepEqual(estado.colunasOcultas, ['cor'])
+    assert.deepEqual([await nomes(), await fixas()], [['AG300', 'AG232'], ROTULOS.filter((r) => r !== 'Cor')])
+    // Quem tinha clicado em "Limpar" antes (as 10 caixinhas de então): os lotes continuam todos.
+    estado.colunasOcultas = lerColunasOcultas('produto_modelo,produto_modelo_fabricante,cor,codigo,custo,estoque,vendas_30d,reposicao,lote,lotes_fechados')
+    assert.deepEqual([await nomes(), await fixas()], [['AG300', 'AG232'], ['Descrição']])
+    // Layout › Limpar de agora: só as 8 colunas; não esconde lote.
+    estado.marcarColunasLayout(true)
+    estado.marcarColunasLayout(false)
+    assert.deepEqual([estado.colunasOcultas.length, await nomes(), await fixas()], [8, ['AG300', 'AG232'], ['Descrição']])
+    estado.marcarColunasLayout(true)
+    // Quem esconde lote é a Situação do menu Lotes.
+    estado.marcarSituacaoLote('fechado', false)
+    assert.deepEqual([await nomes(), await fixas()], [['AG300'], ROTULOS])
+    estado.marcarSituacaoLote('fechado', true)
+    estado.marcarSituacaoLote('aberto', false)
+    assert.deepEqual(await nomes(), ['AG232'], 'só os fechados')
   }
 
   // ═════════════════════ M-520 (06/12/2026): sem DUIMP e NCM nos 3 departamentos — cabeçalho,
@@ -804,11 +819,11 @@ const VERMELHO = '!text-red-700'
       const vazia = linhaVazia(await deNovo())
       assert.equal(vazia.children[0].colSpan, ROTULOS.length + lotes.length * porLote, `${cat}: colspan da linha vazia`)
       estado.search = ''
-      // Sem lote à vista (Layout › Lote desmarcado): uma linha só, com as 9.
-      estado.mostrarColuna('lote', false)
+      // Sem lote à vista (M-668: menu Lotes › Situação "Aberto" desmarcada): uma linha só, com as 9.
+      estado.marcarSituacaoLote('aberto', false)
       const semLote = grade(await deNovo())
       assert.deepEqual([semLote.linhasCab.length, semLote.colunas, estado.colunasGrade], [1, 9, 9], `${cat}: sem lote`)
-      estado.mostrarColuna('lote', true)
+      estado.marcarSituacaoLote('aberto', true)
     }
   }
 

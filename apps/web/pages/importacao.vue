@@ -54,6 +54,9 @@
 //
 // M-410 (03/12/2026): o Layout ganhou "Lote" (as colunas dos lotes em aberto), com
 // "Filtrar" pelos lotes em aberto: só as colunas e os produtos dos marcados.
+// M-668 (08/12/2026): isso passou para o botão "Lotes ▾" da barra, logo depois do
+// Estoque (qualquer lote, aberto ou fechado, e a Situação Aberto/Fechado); "Lote" e
+// "Lotes fechados" saíram do Layout.
 //
 // M-411 (03/12/2026): Resumo, Cotação e Frete com a barra e a tabela no lugar e no
 // padrão da sub-aba Importação; datas em dd/mm/aaaa.
@@ -78,12 +81,13 @@ import { formatBRNumber } from '~/lib/number'
 import { tituloLimpo } from '~/lib/tituloLimpo'
 import { gerarXlsx, TIPO_XLSX, type CelulaPlanilha } from '~/lib/planilhaXlsx'
 import {
-  CHAVE_COLUNAS_OCULTAS, COLUNAS_LAYOUT, COMPARACOES, FILTROS_CAIXAS, FILTROS_NOMES,
-  OPCOES_ESTOQUE, OPCOES_REPOSICAO, PLACEHOLDER_BUSCA, ROTULO_NUMERO, SEM_LOTE_ABERTO,
-  caixasLigado, chaveEstoque, chaveNome, chaveReposicao, lerColunasOcultas, nomeArquivoLista,
-  numeroLigado, numeroOuVazio, opcoesDeLotes, opcoesDeNomes, passaBusca, passaCaixas, passaNumero, textoContagem,
+  CHAVE_COLUNAS_OCULTAS, CHAVE_SITUACOES_LOTE_OCULTAS, COLUNAS_LAYOUT, COMPARACOES, FILTROS_CAIXAS, FILTROS_NOMES,
+  OPCOES_ESTOQUE, OPCOES_REPOSICAO, OPCOES_SITUACAO_LOTE, PLACEHOLDER_BUSCA, ROTULO_NUMERO,
+  caixasLigado, chaveEstoque, chaveNome, chaveReposicao, lerColunasOcultas, lerSituacoesLoteOcultas, nomeArquivoLista,
+  numeroLigado, numeroOuVazio, opcoesDeLotes, opcoesDeNomes, passaBusca, passaCaixas, passaNumero, situacaoLoteMarcada,
+  textoContagem, textoSemLote,
   type ChaveFiltro, type ChaveLayout, type Comparacao, type FiltroCaixas, type FiltroDeNumero,
-  type FiltroNomes, type FiltroNumero, type OpcaoFiltro,
+  type FiltroNomes, type FiltroNumero, type OpcaoFiltro, type SituacaoLote,
 } from '~/lib/importacaoFiltros'
 import { lerValor, stockPending, stockProcessed, textoData, type LoteImportacao } from '~/lib/importacaoLote'
 import { useOrdemColunas } from '~/composables/useOrdemColunas'
@@ -600,12 +604,12 @@ const search = ref('')
 
 // ── Layout ▾ (M-281, 02/12/2026) ─────────────────────────────────
 // Caixinhas Produto modelo, Produto modelo fabricante, Cor, Código, Custo,
-// Estoque, 30d, Reposição, Lote (M-410) e Lotes fechados (lib/importacaoFiltros.ts,
-// COLUNAS_LAYOUT): começam marcadas; a escolha fica neste navegador, uma chave
-// só para os 3 departamentos (guarda as desmarcadas). A Descrição não sai. "Lote"
-// são as colunas dos lotes em aberto; "Lotes fechados" é o "mostrar lotes
-// fechados" de antes (que saiu da barra). M-520: DUIMP e NCM (que ficavam fora do
-// Layout) saíram da tabela.
+// Estoque, 30d e Reposição (lib/importacaoFiltros.ts, COLUNAS_LAYOUT): começam
+// marcadas; a escolha fica neste navegador, uma chave só para os 3 departamentos
+// (guarda as desmarcadas). A Descrição não sai. M-520: DUIMP e NCM (que ficavam
+// fora do Layout) saíram da tabela. M-668 (08/12/2026): "Lote" (M-410) e "Lotes
+// fechados" saíram do Layout (são do botão "Lotes ▾" da barra); essas duas chaves,
+// se já guardadas no navegador, são ignoradas, e o "Limpar" daqui não esconde lote.
 const colunasOcultas = ref<ChaveLayout[]>([])
 function mostraColuna(chave: string): boolean {
   return !colunasOcultas.value.includes(chave as ChaveLayout)
@@ -640,12 +644,9 @@ const {
   dica: dicaDaAlca,
   cabecalho: cabecalhoDaColuna,
 } = useOrdemColunas(COLUNAS_MOVEIS, { chave: 'importacao.colunasOrdem' })
-// O menu: as 8 na ordem da tabela e, no fim, Lote e Lotes fechados (não são coluna: paradas).
-const itensLayout = computed(() => [...colunasOrdenadas.value, ...COLUNAS_LAYOUT.filter((c) => !ehMovel(c.chave))])
+// O menu são as 8, na ordem da tabela (M-668: Lote e Lotes fechados, que ficavam parados no fim, saíram).
 
-const visibleLotes = computed(() => lotes.value.filter((l) => mostraColuna('lotes_fechados') || l.is_aberto))
-
-// ── Filtros (Estoque ▾ e o "Filtrar" do Layout ▾; M-281) ─────────────
+// ── Filtros (Estoque ▾, Lotes ▾ e o "Filtrar" do Layout ▾; M-281) ────
 // Não ficam guardados: zeram ao recarregar a página ou trocar de departamento
 // (a busca fica). Caixas guardam as DESMARCADAS (tudo marcado = sem filtro;
 // nada = nenhuma linha; nome novo entra marcado); Custo e 30d, a comparação
@@ -667,7 +668,9 @@ const opcoesNomes = computed<Record<FiltroNomes, OpcaoFiltro[]>>(() => ({
   produto_modelo_fabricante: opcoesDeNomes(products.value.map((p) => p.produto_modelo_fabricante)),
   cor: opcoesDeNomes(products.value.map((p) => p.cor)),
 }))
-// M-410: os lotes em aberto do departamento, as caixas do filtro Lote.
+// M-668: todos os lotes do departamento (abertos e fechados) contam no filtro Lote: desmarcado
+// pelo nome, mesmo escondido pela Situação, liga o filtro dos produtos. As caixas do menu Lotes
+// (só os da Situação marcada, A–Z) são opcoesLoteMenu, mais abaixo.
 const opcoesLote = computed(() => opcoesDeLotes(lotes.value))
 function opcoesDoFiltro(f: ChaveFiltro): readonly OpcaoFiltro[] {
   if (f === 'estoque') return OPCOES_ESTOQUE
@@ -690,9 +693,11 @@ function filtroLigado(f: ChaveFiltro): boolean {
 }
 // Menus abertos (seguram a releitura automática).
 const menuEstoqueAberto = ref(false)
+const menuLotesAberto = ref(false)
 const menuLayoutAberto = ref(false)
 // Botões cheios na cor do tema: o Estoque com o filtro dele; o Layout com
-// qualquer filtro dele (o Estoque também).
+// qualquer filtro dele (o Estoque também; M-668: o de lotes não é mais dele); o
+// Lotes, mais abaixo (lotesLigado).
 const estoqueLigado = computed(() => filtroLigado('estoque'))
 const layoutLigado = computed(() => COLUNAS_LAYOUT.some((c) => c.filtro && filtroLigado(c.filtro)))
 function filtroAberto(f: ChaveFiltro): boolean {
@@ -724,22 +729,60 @@ function chaveDaLinha(p: Product, f: FiltroCaixas): string | null {
 const custoDaLinha = (p: Product): number | null =>
   p.custo_bling == null || p.custo_bling === '' ? null : Number(p.custo_bling)
 
-// ── Filtro Lote (M-410, 03/12/2026) ───────────────────────────────
-// Os lotes com coluna na tela (e no Excel ▾): dos visibleLotes, os em aberto com a
-// caixinha "Lote" marcada no Layout; com o filtro ligado, só os marcados nele (os
-// fechados também saem).
-const lotesNaTela = computed(() => visibleLotes.value.filter((l) => l.is_aberto
-  ? mostraColuna('lote') && !desmarcadasDe('lote').includes(l.id)
-  : !filtroLigado('lote')))
-// Filtrada, com um lote só (ou nenhum), a tabela não estica.
+// ── Lotes ▾ (M-668, 08/12/2026; antes, "Lote" e "Lotes fechados" do Layout, M-410) ──
+// O botão "Lotes" da barra, logo depois do Estoque, com dois grupos de caixinhas:
+//  - LOTE: uma por lote do departamento cuja Situação está marcada (A–Z). A escolha
+//    guarda os ids DESMARCADOS (filtrosCaixas.lote: lote novo entra marcado) e zera
+//    como os outros filtros (recarregar ou trocar de departamento);
+//  - SITUAÇÃO: Aberto e Fechado (is_aberto). Guarda as desmarcadas neste navegador,
+//    uma chave só para os 3 departamentos: fica ao recarregar e ao trocar de
+//    departamento, e nunca apaga a escolha por nome.
+// Sem lote desmarcado pelo nome, a Situação só esconde colunas (os produtos ficam
+// todos). Com algum lote do departamento desmarcado pelo nome (mesmo escondido pela
+// Situação), liga o filtro dos produtos: só os com Quant em algum lote à vista.
+const situacoesLoteOcultas = ref<SituacaoLote[]>([])
+function marcarSituacaoLote(situacao: SituacaoLote, sim: boolean) {
+  const resto = situacoesLoteOcultas.value.filter((s) => s !== situacao)
+  situacoesLoteOcultas.value = sim ? resto : [...resto, situacao]
+}
+function marcarLote(id: string, sim: boolean) {
+  const resto = desmarcadasDe('lote').filter((v) => v !== id)
+  definirDesmarcadas('lote', sim ? resto : [...resto, id])
+}
+// "Marcar todas · Limpar" do alto do menu. Marcar todas: todos os lotes e as duas
+// Situações (desliga tudo). Limpar: desmarca todos os lotes do departamento (os
+// escondidos pela Situação também); a Situação fica.
+function marcarTodosLotes(sim: boolean) {
+  if (sim) situacoesLoteOcultas.value = []
+  definirDesmarcadas('lote', sim ? [] : lotes.value.map((l) => l.id))
+}
+// Lida só depois de montar (no servidor não há localStorage), como as colunas do Layout.
+onMounted(() => {
+  try {
+    situacoesLoteOcultas.value = lerSituacoesLoteOcultas(localStorage.getItem(CHAVE_SITUACOES_LOTE_OCULTAS))
+  } catch { /* navegador sem armazenamento: as duas marcadas */ }
+  watch(situacoesLoteOcultas, (v) => {
+    try {
+      localStorage.setItem(CHAVE_SITUACOES_LOTE_OCULTAS, v.join(','))
+    } catch { /* vale só nesta visita */ }
+  })
+})
+// As caixas do grupo LOTE e o texto dele sem nenhuma.
+const opcoesLoteMenu = computed(() => opcoesDeLotes(lotes.value, situacoesLoteOcultas.value))
+const semLoteNoMenu = computed(() => textoSemLote(situacoesLoteOcultas.value))
+// Botão cheio: alguma Situação ou algum lote desmarcado.
+const lotesLigado = computed(() => situacoesLoteOcultas.value.length > 0 || filtroLigado('lote'))
+// Os lotes à vista, com coluna na tela (e no Excel ▾): a Situação marcada E não
+// desmarcado na lista, na ordem de sempre (a da rota).
+const lotesNaTela = computed(() => lotes.value.filter((l) =>
+  situacaoLoteMarcada(l, situacoesLoteOcultas.value) && !desmarcadasDe('lote').includes(l.id)))
+// Filtrada pelo nome, com um lote só (ou nenhum) à vista, a tabela não estica.
 const gradeJusta = computed(() => filtroLigado('lote') && lotesNaTela.value.length <= 1)
-// As linhas que passam: com Quant diferente de zero em algum lote marcado (null =
-// filtro desligado). Só são refeitas quando o filtro muda ou os produtos são relidos
-// (toRaw: digitar uma Quant não refaz), e a linha do cursor fica: ninguém perde a
-// linha em que está digitando.
-const lotesMarcados = computed(() => filtroLigado('lote')
-  ? opcoesLote.value.map((o) => o.valor).filter((id) => !desmarcadasDe('lote').includes(id)).join(' ')
-  : null)
+// As linhas que passam: com Quant diferente de zero em algum lote à vista (null =
+// filtro desligado: nenhum lote desmarcado pelo nome). Só são refeitas quando o filtro
+// muda ou os produtos são relidos (toRaw: digitar uma Quant não refaz), e a linha do
+// cursor fica: ninguém perde a linha em que está digitando.
+const lotesMarcados = computed(() => filtroLigado('lote') ? lotesNaTela.value.map((l) => l.id).join(' ') : null)
 const linhasDosLotes = computed<Set<string> | null>(() => {
   if (lotesMarcados.value == null) return null
   const ids = lotesMarcados.value.split(' ')
@@ -750,15 +793,13 @@ const linhasDosLotes = computed<Set<string> | null>(() => {
     .map((p) => p.id))
 })
 // Antes de redesenhar:
-//  - lote que fecha ou some sai das caixas; se nenhum marcado sobrar por isso (ou
-//    nenhum lote em aberto), o filtro zera;
+//  - o lote apagado sai da escolha por nome (M-668: só isso; o filtro não zera mais
+//    sozinho quando o último lote marcado fecha, e a Situação nunca apaga a escolha);
 //  - a coluna que sai da tela com gravação pendente grava antes.
-watch([opcoesLote, lotesNaTela], (_agora, [opcoesAntes, naTelaAntes]) => {
-  const marcado = (o: OpcaoFiltro) => !desmarcadasDe('lote').includes(o.valor)
-  const agora = opcoesLote.value
-  if (desmarcadasDe('lote').length && (!agora.length || (opcoesAntes.some(marcado) && !agora.some(marcado)))) {
-    definirDesmarcadas('lote', [])
-  }
+watch([opcoesLote, lotesNaTela], (_agora, [, naTelaAntes]) => {
+  const existem = new Set(opcoesLote.value.map((o) => o.valor))
+  const escolha = desmarcadasDe('lote')
+  if (escolha.some((id) => !existem.has(id))) definirDesmarcadas('lote', escolha.filter((id) => existem.has(id)))
   const ficam = new Set(lotesNaTela.value.map((l) => l.id))
   gravarCelulasDosLotes(naTelaAntes.map((l) => l.id).filter((id) => !ficam.has(id)))
 })
@@ -791,6 +832,12 @@ const painelLote = computed<Lote | null>(() =>
   (painelLoteId.value && lotes.value.find((l) => l.id === painelLoteId.value)) || null)
 watch(painelLote, (l) => {
   if (!l && painelLoteId.value && !loading.value) fecharPainelLote()
+})
+// M-668 (08/12/2026): o lote do painel saiu da vista (a Situação dele ou o nome
+// desmarcado no menu Lotes; ou fechado pelo próprio painel com "Fechado"
+// desmarcado): o painel fecha.
+watch(lotesNaTela, (naTela) => {
+  if (painelLoteId.value && !naTela.some((l) => l.id === painelLoteId.value)) fecharPainelLote()
 })
 // Rodapé do painel: os produtos com quantidade no lote e a soma das quantidades
 // (todos os produtos do departamento, não só os que a busca ou o filtro deixam).
@@ -1098,10 +1145,13 @@ const filteredProducts = computed(() => {
 })
 // Botão "Limpar filtro" da grade vazia: há produto, mas a busca ou um filtro
 // esconderam todos. Limpa tudo: a busca e os filtros (as colunas do Layout
-// ficam). Filtro novo aqui também tem que zerar lá.
+// ficam). Filtro novo aqui também tem que zerar lá. M-668: e faz o "Marcar todas"
+// do menu Lotes (as duas Situações voltam; só neste clique: trocar de departamento
+// zera a escolha por nome e deixa a Situação).
 function limparFiltro() {
   search.value = ''
   zerarFiltros()
+  situacoesLoteOcultas.value = []
 }
 
 // ── Cotação Celular: cálculo do previsto + autosave ──────────────
@@ -1352,7 +1402,8 @@ watch(categoria, (c) => {
   // M-279: o painel do lote fecha (o lote é do departamento que saiu).
   fecharPainelLote()
   // M-281: os filtros zeram (os nomes são do outro departamento); a busca e
-  // as colunas do Layout ficam.
+  // as colunas do Layout ficam. M-668: a escolha dos lotes pelo nome zera junto; a
+  // Situação (Aberto, Fechado) fica.
   zerarFiltros()
   void router.replace({ query: { ...route.query, cat: c } })
   void loadAll()
@@ -2042,10 +2093,10 @@ function gravacaoPendente(): boolean {
 // do PDF e do pagamento são do painel do lote (aberto, já pula; e são
 // aria-modal).
 // M-281: os menus Estoque ▾, Layout ▾ e Excel ▾ da barra também (pelo estado
-// deles e pelo aria-expanded do botão).
+// deles e pelo aria-expanded do botão). M-668: e o Lotes ▾.
 function janelaOuMenuAberto(): boolean {
   if (painelLoteId.value || freteAjusteModalOpen.value) return true
-  if (menuEstoqueAberto.value || menuLayoutAberto.value || menuExcelAberto.value) return true
+  if (menuEstoqueAberto.value || menuLotesAberto.value || menuLayoutAberto.value || menuExcelAberto.value) return true
   if (raiz.value?.querySelector('[aria-expanded="true"]')) return true
   if (typeof document === 'undefined') return false
   return !!document.querySelector('[aria-modal="true"], dialog[open]')
@@ -2237,12 +2288,12 @@ watch(tab, () => fecharPainelLote())
     <div v-if="tab === 'mala'" class="space-y-[13px]">
       <!-- Barra (M-281, 02/12/2026), sem a moldura cinza de antes, no padrão da
            Tabela de Preços (tudo com 28px): [Buscar por SKU ou nome...] (384px; em
-           tela menor, a largura que couber) [Estoque ▾] [Layout ▾] [Excel ▾]
+           tela menor, a largura que couber) [Estoque ▾] [Lotes ▾] [Layout ▾] [Excel ▾]
            "Reposição [N] dias" [+ Criar lote] (quem edita) e "68 produtos · 4 lotes"
            (os à vista), tudo da esquerda, com 8px (M-409, 03/12/2026). Não cabendo,
-           quebra a linha. Saíram "mostrar lotes fechados" (é a caixinha "Lotes
-           fechados" do Layout) e o "reposição:" (é o "Filtrar" da Reposição no
-           Layout). Botão com filtro ligado: cheio na cor do tema. -->
+           quebra a linha. Saíram "mostrar lotes fechados" (é a Situação do menu
+           Lotes, M-668) e o "reposição:" (é o "Filtrar" da Reposição no Layout).
+           Botão com filtro ligado: cheio na cor do tema. -->
       <div class="flex flex-wrap items-center gap-2" data-barra-importacao>
         <div class="relative flex-1 min-w-[200px] max-w-sm">
           <Search class="absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
@@ -2276,7 +2327,7 @@ watch(tab, () => fecharPainelLote())
               :side-offset="4"
               :collision-padding="8"
               data-menu-estoque
-              class="z-[70] w-56 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg"
+              class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg"
             >
               <ImportacaoCaixas
                 chave="estoque"
@@ -2287,13 +2338,88 @@ watch(tab, () => fecharPainelLote())
             </PopoverContent>
           </PopoverPortal>
         </PopoverRoot>
+        <!-- Lotes ▾ (M-668, 08/12/2026), igual ao Estoque: um só "Marcar todas · Limpar"
+             no alto e dois grupos. LOTE: uma caixinha por lote do departamento cuja
+             Situação está marcada (A–Z, nome em maiúsculas, "Aberto"/"Fechado" em
+             cinza à direita; rola depois de 168px). SITUAÇÃO: Aberto e Fechado. Só a
+             Situação esconde colunas; lote desmarcado pelo nome filtra os produtos
+             pelos lotes à vista. Cheio com alguma Situação ou lote desmarcado. -->
+        <PopoverRoot :open="menuLotesAberto" @update:open="(v: boolean) => (menuLotesAberto = v)">
+          <PopoverTrigger as-child>
+            <button
+              type="button"
+              class="btn btn-sm h-7 py-0"
+              :class="lotesLigado ? 'border-primary bg-primary text-primary-foreground hover:bg-primary hover:text-primary-foreground' : ''"
+              data-acao="lotes"
+              :data-filtro-ligado="lotesLigado ? '1' : undefined"
+              title="Filtrar os lotes pela Situação ou pelo nome"
+            >
+              Lotes
+              <ChevronDown class="h-3 w-3 ml-1" />
+            </button>
+          </PopoverTrigger>
+          <PopoverPortal>
+            <PopoverContent
+              side="bottom"
+              align="start"
+              :side-offset="4"
+              :collision-padding="8"
+              data-menu-lotes
+              class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg"
+            >
+              <div class="flex h-6 items-center gap-2 px-1 text-xs">
+                <button type="button" class="text-primary hover:underline" data-acao="lotes-marcar-todas" @click="marcarTodosLotes(true)">Marcar todas</button>
+                <span class="text-muted-foreground">·</span>
+                <button type="button" class="text-primary hover:underline" data-acao="lotes-limpar" @click="marcarTodosLotes(false)">Limpar</button>
+              </div>
+              <div class="border-t pt-0.5">
+                <div class="flex h-6 items-center px-1 text-[11px] font-bold uppercase tracking-[0.55px] text-muted-foreground">Lote</div>
+                <div class="max-h-[168px] overflow-y-auto">
+                  <label
+                    v-for="o in opcoesLoteMenu"
+                    :key="o.valor"
+                    class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 text-xs hover:bg-muted/50"
+                  >
+                    <input
+                      type="checkbox"
+                      class="size-4 shrink-0 accent-primary"
+                      :checked="!desmarcadasDe('lote').includes(o.valor)"
+                      :data-opcao-filtro="`lote:${o.valor}`"
+                      @change="marcarLote(o.valor, ($event.target as HTMLInputElement).checked)"
+                    />
+                    <span class="min-w-0 flex-1 truncate" :title="o.rotulo">{{ o.rotulo }}</span>
+                    <span class="shrink-0 text-muted-foreground">{{ o.situacao }}</span>
+                  </label>
+                  <div v-if="!opcoesLoteMenu.length" class="flex h-6 items-center px-1 text-xs text-muted-foreground">{{ semLoteNoMenu }}</div>
+                </div>
+              </div>
+              <div class="mt-1 border-t pt-0.5">
+                <div class="flex h-6 items-center px-1 text-[11px] font-bold uppercase tracking-[0.55px] text-muted-foreground">Situação</div>
+                <label
+                  v-for="o in OPCOES_SITUACAO_LOTE"
+                  :key="o.valor"
+                  class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 text-xs hover:bg-muted/50"
+                >
+                  <input
+                    type="checkbox"
+                    class="size-4 shrink-0 accent-primary"
+                    :checked="!situacoesLoteOcultas.includes(o.valor)"
+                    :data-opcao-filtro="`situacao:${o.valor}`"
+                    @change="marcarSituacaoLote(o.valor, ($event.target as HTMLInputElement).checked)"
+                  />
+                  <span class="truncate">{{ o.rotulo }}</span>
+                </label>
+              </div>
+            </PopoverContent>
+          </PopoverPortal>
+        </PopoverRoot>
         <!-- Layout ▾: as caixinhas das colunas (lembradas neste navegador) e o
-             "Filtrar" de cada uma, menos Código e Lotes fechados; a caixa do
-             filtro abre logo abaixo e várias podem ficar abertas (o menu rola
-             por dentro). No visual do Layout do Estoque › Produtos. M-410: no
-             "Lote", o nome também abre e fecha a caixa (só a caixinha marca).
-             M-473: arrastar a linha muda a ordem das colunas; a caixa aberta do
-             Filtrar anda junto (o mesmo bloco). Lote e Lotes fechados não arrastam. -->
+             "Filtrar" de cada uma, menos Código; a caixa do filtro abre logo
+             abaixo e várias podem ficar abertas (o menu rola por dentro). No
+             visual do Layout do Estoque › Produtos. M-473: arrastar a linha muda
+             a ordem das colunas; a caixa aberta do Filtrar anda junto (o mesmo
+             bloco). M-668 (08/12/2026): "Lote" (com o Filtrar dele, M-410) e
+             "Lotes fechados" saíram daqui: são do botão "Lotes ▾" da barra. -->
         <PopoverRoot :open="menuLayoutAberto" @update:open="(v: boolean) => (menuLayoutAberto = v)">
           <PopoverTrigger as-child>
             <button
@@ -2327,38 +2453,28 @@ watch(tab, () => fecharPainelLote())
               </div>
               <div class="border-t pt-1">
                 <div
-                  v-for="c in itensLayout"
+                  v-for="c in colunasOrdenadas"
                   :key="c.chave"
-                  :class="ehMovel(c.chave) ? classeDaColuna(c.chave) : undefined"
+                  :class="classeDaColuna(c.chave)"
                   :style="estiloDaColuna(c.chave)"
-                  :data-ordem-item="ehMovel(c.chave) ? c.chave : undefined"
+                  :data-ordem-item="c.chave"
                 >
                   <div
-                    class="flex h-6 items-center gap-2 rounded px-1 text-xs hover:bg-muted/50"
-                    :class="{ 'ordem-linha': ehMovel(c.chave) }"
+                    class="flex h-6 items-center gap-2 rounded px-1 text-xs hover:bg-muted/50 ordem-linha"
                     :data-layout-item="c.chave"
-                    @pointerdown="ehMovel(c.chave) && pegarColuna(c.chave, $event)"
+                    @pointerdown="pegarColuna(c.chave, $event)"
                   >
-                    <span v-if="ehMovel(c.chave)" class="ordem-alca" :title="dicaDaAlca" aria-hidden="true"></span>
-                    <component :is="c.chave === 'lote' ? 'div' : 'label'" class="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                    <span class="ordem-alca" :title="dicaDaAlca" aria-hidden="true"></span>
+                    <label class="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
                       <input
                         type="checkbox"
                         class="size-4 shrink-0 accent-primary"
                         :checked="mostraColuna(c.chave)"
-                        :aria-label="c.chave === 'lote' ? c.rotulo : undefined"
                         :data-campo="`layout-${c.chave}`"
                         @change="mostrarColuna(c.chave, ($event.target as HTMLInputElement).checked)"
                       />
-                      <button
-                        v-if="c.chave === 'lote'"
-                        type="button"
-                        class="flex-1 truncate text-left"
-                        data-nome-lote
-                        :aria-expanded="filtroAberto('lote') ? 'true' : 'false'"
-                        @click="alternarFiltroAberto('lote')"
-                      >{{ c.rotulo }}</button>
-                      <span v-else class="truncate">{{ c.rotulo }}</span>
-                    </component>
+                      <span class="truncate">{{ c.rotulo }}</span>
+                    </label>
                     <button
                       v-if="c.filtro"
                       type="button"
@@ -2382,7 +2498,6 @@ watch(tab, () => fecharPainelLote())
                       :opcoes="opcoesDoFiltro(c.filtro)"
                       :desmarcadas="desmarcadasDe(c.filtro)"
                       :placeholder-busca="placeholderDe(c.filtro)"
-                      :vazio="c.filtro === 'lote' ? SEM_LOTE_ABERTO : undefined"
                       @update:desmarcadas="(v: string[]) => definirDesmarcadas(c.filtro!, v)"
                     />
                     <!-- Custo e 30d: Igual a (já marcado), Maior que ou Menor que e

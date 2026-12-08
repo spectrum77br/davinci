@@ -1,5 +1,5 @@
 // Barra da sub-aba Importação (Celular, Eletro e Mala) — M-281 (02/12/2026): a busca, o Estoque ▾,
-// o Layout ▾ (colunas e "Filtrar") e o nome do arquivo do Excel ▾. Só as regras, sem tela: a página
+// o Lotes ▾ (M-668), o Layout ▾ (colunas e "Filtrar") e o nome do arquivo do Excel ▾. Só as regras, sem tela: a página
 // (pages/importacao.vue) guarda o estado e desenha os menus; tests/importacao-m281.cjs roda estas
 // funções soltas (por isso sem import).
 //
@@ -11,8 +11,10 @@
 //  - filtro de número (Custo, 30d): Igual a (já marcado), Maior que ou Menor que e o valor; Maior e
 //    Menor não incluem o igual; vazio ou inválido = sem filtro; vírgula é decimal, ponto é milhar;
 //  - linha sem número não passa em filtro de número nem no Estoque ligado;
-//  - Lote (M-410, 03/12/2026): uma caixa por lote em aberto, pelo id; passa a linha com Quant em algum
-//    lote marcado (a página diz quem passa; opcoesDeLotes, aqui, diz as caixas);
+//  - Lote (M-410, 03/12/2026; M-668, 08/12/2026: no botão "Lotes" da barra, fora do Layout): uma caixa
+//    por lote do departamento cuja Situação (Aberto, Fechado) está marcada, pelo id; com algum lote
+//    desmarcado pelo nome, passa a linha com Quant em algum lote à vista (a página diz quem passa;
+//    opcoesDeLotes, aqui, diz as caixas). Só a Situação desmarcada esconde colunas, não linhas;
 //  - filtros e busca juntos (e), mesmo com a coluna escondida.
 
 export type OpcaoFiltro = { valor: string; rotulo: string }
@@ -44,7 +46,8 @@ export const OPCOES_REPOSICAO: ReadonlyArray<OpcaoFiltro> = [
 ]
 
 // Os filtros da barra e do Layout. 'nomes' = caixas com os nomes do departamento; 'caixas' = caixas
-// fixas (no Lote, os lotes em aberto); 'numero' = Igual a / Maior que / Menor que e o valor.
+// fixas (no Lote, os lotes do departamento: o botão "Lotes" da barra, M-668); 'numero' = Igual a /
+// Maior que / Menor que e o valor.
 export type ChaveFiltro = 'produto_modelo' | 'produto_modelo_fabricante' | 'cor' | 'custo' | 'estoque' | 'vendas_30d' | 'reposicao' | 'lote'
 export type FiltroNomes = 'produto_modelo' | 'produto_modelo_fabricante' | 'cor'
 export type FiltroCaixas = FiltroNomes | 'estoque' | 'reposicao' | 'lote'
@@ -54,10 +57,11 @@ export const FILTROS_NUMERO: ReadonlyArray<FiltroDeNumero> = ['custo', 'vendas_3
 export const FILTROS_CAIXAS: ReadonlyArray<FiltroCaixas> = [...FILTROS_NOMES, 'estoque', 'reposicao', 'lote']
 
 // O Layout ▾: as caixinhas, nesta ordem (a de fábrica das colunas), começam marcadas. A Descrição não sai
-// (DUIMP e NCM, que ficavam fora, saíram da tabela na M-520). M-410 (03/12/2026): "Lote" são as colunas dos lotes em
-// aberto (antes, não saíam). "Filtrar" em todas, menos Código e Lotes fechados. O rótulo do campo do
-// número: "R$" no Custo, "Vendas" no 30d.
-export type ChaveLayout = 'produto_modelo' | 'produto_modelo_fabricante' | 'cor' | 'codigo' | 'custo' | 'estoque' | 'vendas_30d' | 'reposicao' | 'lote' | 'lotes_fechados'
+// (DUIMP e NCM, que ficavam fora, saíram da tabela na M-520). "Filtrar" em todas, menos Código. O rótulo
+// do campo do número: "R$" no Custo, "Vendas" no 30d. M-668 (08/12/2026): "Lote" e "Lotes fechados"
+// (M-410) saíram daqui: os lotes se escolhem no botão "Lotes" da barra (o filtro 'lote' continua em
+// ChaveFiltro e FILTROS_CAIXAS).
+export type ChaveLayout = 'produto_modelo' | 'produto_modelo_fabricante' | 'cor' | 'codigo' | 'custo' | 'estoque' | 'vendas_30d' | 'reposicao'
 export const COLUNAS_LAYOUT: ReadonlyArray<{ chave: ChaveLayout; rotulo: string; filtro: ChaveFiltro | null }> = [
   { chave: 'produto_modelo', rotulo: 'Produto modelo', filtro: 'produto_modelo' },
   { chave: 'produto_modelo_fabricante', rotulo: 'Produto modelo fabricante', filtro: 'produto_modelo_fabricante' },
@@ -67,8 +71,6 @@ export const COLUNAS_LAYOUT: ReadonlyArray<{ chave: ChaveLayout; rotulo: string;
   { chave: 'estoque', rotulo: 'Estoque', filtro: 'estoque' },
   { chave: 'vendas_30d', rotulo: '30d', filtro: 'vendas_30d' },
   { chave: 'reposicao', rotulo: 'Reposição', filtro: 'reposicao' },
-  { chave: 'lote', rotulo: 'Lote', filtro: 'lote' },
-  { chave: 'lotes_fechados', rotulo: 'Lotes fechados', filtro: null },
 ]
 export const ROTULO_NUMERO: Record<FiltroDeNumero, string> = { custo: 'R$', vendas_30d: 'Vendas' }
 // Com mais de 8 nomes, a caixa ganha a busca no alto ("Buscar modelo…" ou "Buscar cor…").
@@ -80,7 +82,8 @@ export const PLACEHOLDER_BUSCA: Record<FiltroNomes, string> = {
 }
 
 // As colunas escondidas ficam neste navegador, uma chave só para os 3 departamentos (guarda as
-// DESMARCADAS: vazio = tudo à mostra).
+// DESMARCADAS: vazio = tudo à mostra). M-668: "lote" e "lotes_fechados", que já estejam guardadas
+// de antes, são ignoradas (não são mais do Layout).
 export const CHAVE_COLUNAS_OCULTAS = 'importacao.colunasOcultas'
 export function lerColunasOcultas(texto: string | null | undefined): ChaveLayout[] {
   const validas = new Set<string>(COLUNAS_LAYOUT.map((c) => c.chave))
@@ -163,11 +166,48 @@ export function opcoesDeNomes(valores: Iterable<unknown>): OpcaoFiltro[] {
   return [...az.map((n) => ({ valor: n, rotulo: n })), ...(branco ? [{ valor: EM_BRANCO, rotulo: ROTULO_EM_BRANCO }] : [])]
 }
 
-// M-410: as caixas do filtro Lote: os lotes em aberto, na ordem das colunas, com o nome em maiúsculas.
-// Cada caixa é um lote, pelo id (dois com o mesmo nome aparecem duas vezes).
+// ── Lotes ▾ (M-668, 08/12/2026; antes, "Lote" e "Lotes fechados" do Layout, M-410) ──────────────
+// A Situação do lote: Aberto ou Fechado (is_aberto). Guarda as DESMARCADAS neste navegador, uma chave
+// só para os 3 departamentos (vazio = as duas marcadas).
+export type SituacaoLote = 'aberto' | 'fechado'
+export const OPCOES_SITUACAO_LOTE: ReadonlyArray<{ valor: SituacaoLote; rotulo: string }> = [
+  { valor: 'aberto', rotulo: 'Aberto' },
+  { valor: 'fechado', rotulo: 'Fechado' },
+]
+export const CHAVE_SITUACOES_LOTE_OCULTAS = 'importacao.situacoesLoteOcultas'
+export function lerSituacoesLoteOcultas(texto: string | null | undefined): SituacaoLote[] {
+  const validas = new Set<string>(OPCOES_SITUACAO_LOTE.map((o) => o.valor))
+  const lidas = String(texto ?? '').split(',').map((s) => s.trim()).filter((s) => validas.has(s))
+  return [...new Set(lidas)] as SituacaoLote[]
+}
+export function situacaoDoLote(lote: { is_aberto: boolean }): SituacaoLote {
+  return lote.is_aberto ? 'aberto' : 'fechado'
+}
+export function situacaoLoteMarcada(lote: { is_aberto: boolean }, ocultas: ReadonlyArray<string> | undefined): boolean {
+  return !ocultas?.includes(situacaoDoLote(lote))
+}
+
+// As caixas do grupo LOTE: os lotes do departamento cuja Situação está marcada, em A–Z (AG2 antes de
+// AG10), com o nome em maiúsculas e a Situação ("Aberto" ou "Fechado", em cinza à direita). Cada caixa
+// é um lote, pelo id (dois com o mesmo nome aparecem duas vezes, na ordem em que vieram).
+export type OpcaoLote = OpcaoFiltro & { situacao: string }
+export function opcoesDeLotes(
+  lotes: ReadonlyArray<{ id: string; nome: string; is_aberto: boolean }>,
+  situacoesOcultas: ReadonlyArray<string> = [],
+): OpcaoLote[] {
+  return lotes
+    .filter((l) => situacaoLoteMarcada(l, situacoesOcultas))
+    .map((l) => ({ valor: l.id, rotulo: l.nome.toUpperCase(), situacao: l.is_aberto ? 'Aberto' : 'Fechado' }))
+    .sort((a, b) => ORDEM_NOMES.compare(a.rotulo, b.rotulo))
+}
+// O texto do grupo LOTE sem nenhuma caixa: pela Situação que está marcada.
 export const SEM_LOTE_ABERTO = 'Nenhum lote em aberto'
-export function opcoesDeLotes(lotes: ReadonlyArray<{ id: string; nome: string; is_aberto: boolean }>): OpcaoFiltro[] {
-  return lotes.filter((l) => l.is_aberto).map((l) => ({ valor: l.id, rotulo: l.nome.toUpperCase() }))
+export const SEM_LOTE_FECHADO = 'Nenhum lote fechado'
+export const SEM_LOTE = 'Nenhum lote'
+export function textoSemLote(situacoesOcultas: ReadonlyArray<string> = []): string {
+  const aberto = !situacoesOcultas.includes('aberto')
+  const fechado = !situacoesOcultas.includes('fechado')
+  return aberto && !fechado ? SEM_LOTE_ABERTO : fechado && !aberto ? SEM_LOTE_FECHADO : SEM_LOTE
 }
 
 // A busca de dentro da caixa só esconde nomes (o "(em branco)" fica); marcas e "Marcar todas ·

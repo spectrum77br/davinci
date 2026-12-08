@@ -203,7 +203,8 @@ const PRAZO = { celular: 30, eletro: 120, mala: 120 }
     assert.deepEqual(titulos(), ['Compras'], sub)
   }
   const barra = raiz.querySelector('[data-barra-importacao]')
-  assert.equal(texto(barra), 'Estoque Layout Excel Reposiçãodias Criar lote 3 produtos · 2 lotes', 'na ordem, da esquerda')
+  // M-668 (08/12/2026): o "Lotes" logo depois do Estoque.
+  assert.equal(texto(barra), 'Estoque Lotes Layout Excel Reposiçãodias Criar lote 3 produtos · 2 lotes', 'na ordem, da esquerda')
   assert.ok(barra.firstElementChild.querySelector('input').classList.contains('text-sm'), 'letra 14px')
   const prazo = barra.querySelector('[data-prazo-reposicao] input')
   assert.deepEqual([prazo.value, prazo.classList.contains('w-14'), prazo.classList.contains('text-center')], ['30', true, true], '56px, no centro')

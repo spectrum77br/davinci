@@ -10,7 +10,8 @@
 //    duimp e o ncm da API em lugar nenhum da grade; o Excel da lista (as linhas e o arquivo) sem as duas;
 //  - Quant, Valor, Custo digitado e a setinha do destino gravam como antes (mesmas rotas e corpos; Quant,
 //    Valor e Custo esperando 0,4 s, a setinha na hora), e nenhuma gravação leva duimp ou ncm;
-//  - o mesmo com o filtro por lote ligado (Layout › Lote) e com colunas escondidas no Layout;
+//  - o mesmo com o filtro por lote ligado (menu Lotes da barra, M-668; antes, Layout › Lote) e com colunas
+//    escondidas no Layout;
 //  - EXEMPLO (03/12): Celular com AG001, AG299, AG300 e i30 (de 11 colunas antes dos lotes para 9);
 //    dg053.ci 630,00 | 74 | 316 | −242 e, no AG299, 93, 90,00 e R$ 606,72.
 const assert = require('node:assert/strict')
@@ -362,11 +363,12 @@ async function quantGrava(estado, gravacoes, prod, loteId, valor) {
     assert.deepEqual(avisos, [], `${cat}: sem aviso do Vue`)
   }
 
-  // ══════════════════════════════════ com o filtro por lote ligado (Layout › Lote: só o AG299)
+  // ══════════════════════════════════ com o filtro por lote ligado (M-668: menu Lotes da barra; só o AG299)
   {
     const { estado, gravacoes, avisos } = await abrir('celular')
-    await clicar($('[data-nome-lote]'))
-    for (const c of document.querySelectorAll('[data-caixa-filtro="lote"] input[type="checkbox"]')) {
+    const caixasDosLotes = [...document.querySelectorAll('[data-menu-lotes] input[data-opcao-filtro^="lote:"]')]
+    assert.equal(caixasDosLotes.length, 4)
+    for (const c of caixasDosLotes) {
       if (c.checked !== (c.dataset.opcaoFiltro === 'lote:ag299')) await clicar(c)
     }
     assert.equal(estado.filtroLigado('lote'), true)
@@ -415,11 +417,18 @@ async function quantGrava(estado, gravacoes, prod, loteId, valor) {
     assert.deepEqual([$('.estoque-grid tbody td').colSpan, somaColunas()], [18, 18])
     estado.search = ''
     await tick()
-    // Limpar (Layout): só a Descrição; os lotes em aberto também saem (caixinha "Lote"): uma linha só no cabeçalho.
+    // Limpar (Layout): só a Descrição nas da esquerda. M-668 (08/12/2026): não esconde lote (os 4 continuam).
     await clicar($('[data-acao="layout-limpar"]'))
+    const LOTES = ['AG001', 'AG299', 'AG300', 'i30']
+    assert.deepEqual([titulos(), colunasLote(), document.querySelectorAll('.estoque-grid thead tr').length], [['Descrição'], LOTES, 2])
+    assert.deepEqual([estado.colunasGrade, linhas()[0].children.length], [1 + 12, 1 + 12])
+    assert.deepEqual(gradeSemDuimpNcm(estado, 'Layout limpo').cab.slice(0, 2), ['Descrição', 'AG001 Quant'])
+    // Sem lote à vista (menu Lotes: a Situação "Aberto" desmarcada; todos estão em aberto): uma linha só no cabeçalho.
+    await clicar($('[data-menu-lotes] [data-opcao-filtro="situacao:aberto"]'))
     assert.deepEqual([titulos(), colunasLote(), document.querySelectorAll('.estoque-grid thead tr').length], [['Descrição'], [], 1])
     assert.deepEqual([estado.colunasGrade, linhas()[0].children.length], [1, 1])
-    assert.deepEqual(gradeSemDuimpNcm(estado, 'Layout limpo').cab, ['Descrição'])
+    assert.deepEqual(gradeSemDuimpNcm(estado, 'Layout limpo, sem lote').cab, ['Descrição'])
+    await clicar($('[data-menu-lotes] [data-opcao-filtro="situacao:aberto"]'))
     // Marcar todas: volta tudo, e a Quant grava como antes.
     await clicar($('[data-acao="layout-marcar-todas"]'))
     assert.deepEqual([titulos(), colunasLote()], [ROTULOS, ['AG001', 'AG299', 'AG300', 'i30']])
