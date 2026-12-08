@@ -103,13 +103,14 @@ def _saida(a: Alert, lido_em, nome_integracao: str | None, mapa: dict[UUID, int]
     equipe = None
     if a.escopo == ESCOPO_EQUIPE:
         equipe = mapa.get(a.integration_id) if a.integration_id else a.equipe
+    vencimento = (a.dedupe_key or "").startswith(cerca.PREFIXO_VENCIMENTO)
     return AlertOut(
         id=a.id,
         type=a.type.value,
         severity=a.severity.value,
-        title=a.title,
-        message=a.message,
-        payload=cerca.payload_publico(a.payload),
+        title=cerca.TITULO_VENCIMENTO if vencimento else a.title,
+        message=cerca.MENSAGEM_VENCIMENTO if vencimento else a.message,
+        payload={} if vencimento else cerca.payload_publico(a.payload),
         read_at=lido_em,
         created_at=a.created_at,
         escopo=a.escopo,

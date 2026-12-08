@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia'
+import { limparSessaoValuation } from '~/composables/useAcessoValuation'
 
 export type AuthUser = {
   id: string
@@ -94,6 +95,7 @@ export const useAuthStore = defineStore('auth', {
     // sem isto o menu Histórico sumia e /historico dava "não encontrada"
     // até apertar F5. Falhar aqui não atrapalha o login.
     async recarregarDepoisDoLogin() {
+      limparSessaoValuation()
       if (this.user?.status !== 'active') return
       const antes = this.user
       await this.fetchMe()
@@ -141,6 +143,7 @@ export const useAuthStore = defineStore('auth', {
         method: 'POST',
         credentials: 'include',
       })
+      limparSessaoValuation()
       this.user = null
     },
   },

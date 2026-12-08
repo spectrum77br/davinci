@@ -19,7 +19,7 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import and_, false, func, or_, select, true
+from sqlalchemy import and_, case, false, func, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -32,6 +32,12 @@ FILTRO_ADM = "adm"
 FILTRO_PESSOAL = "pessoal"
 # Chave do payload que a migration 0505 usa para guardar o dono de antes.
 CHAVES_INTERNAS = ("_m19_user_id",)
+
+# O aviso aparece antes da senha financeira, inclusive quando já havia sido
+# gravado pela versão antiga com o nome do serviço e o plano.
+PREFIXO_VENCIMENTO = "fatura_venc:"
+TITULO_VENCIMENTO = "Vencimento de conta a pagar"
+MENSAGEM_VENCIMENTO = "Consulte o vencimento em Financeiro › Contas a pagar."
 
 
 def e_admin(user: User) -> bool:
@@ -126,9 +132,12 @@ def clausula_busca(q: str) -> ColumnElement[bool]:
     """Buscar por SKU, conta ou aviso: título (onde fica o SKU), texto e conta."""
     termo = q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
     padrao = f"%{termo}%"
+    fatura = Alert.dedupe_key.startswith(PREFIXO_VENCIMENTO, autoescape=True)
+    titulo = case((fatura, TITULO_VENCIMENTO), else_=Alert.title)
+    texto = case((fatura, MENSAGEM_VENCIMENTO), else_=Alert.message)
     return or_(
-        Alert.title.ilike(padrao, escape="\\"),
-        Alert.message.ilike(padrao, escape="\\"),
+        titulo.ilike(padrao, escape="\\"),
+        texto.ilike(padrao, escape="\\"),
         Alert.conta.ilike(padrao, escape="\\"),
         Alert.integration_id.in_(
             select(Integration.id).where(Integration.name.ilike(padrao, escape="\\"))
@@ -163,7 +172,7 @@ _TIPO_POR_CHAVE: tuple[tuple[str, str], ...] = (
     ("logistica_vigia:", "Robô"),
     ("zap:", "WhatsApp"),
     ("mudanca:", "DaVinci"),
-    ("fatura_venc:", "Fatura"),
+    (PREFIXO_VENCIMENTO, "Fatura"),
     ("flex_sem_sp:", "Flex"),
     ("pricing_confirmacao:", "Preço não aplicado"),
     ("webhook_", "Robô"),

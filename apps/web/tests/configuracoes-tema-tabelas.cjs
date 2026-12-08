@@ -14,7 +14,7 @@ const { parse, compileScript, compileTemplate } = require('vue/compiler-sfc')
 const ler = (rel) => fs.readFileSync(path.resolve(__dirname, '../pages', rel), 'utf8')
 
 // Compila de verdade (parse + script + template), sem erro.
-for (const rel of ['users/index.vue', 'permissoes.vue', 'tarefas.vue', 'faturas.vue', 'configuracoes.vue']) {
+for (const rel of ['users/index.vue', 'permissoes.vue', 'tarefas.vue', '../components/ContasAPagarTabela.vue', 'configuracoes.vue']) {
   const filename = path.resolve(__dirname, '../pages', rel)
   const { descriptor, errors } = parse(fs.readFileSync(filename, 'utf8'), { filename })
   assert.deepEqual(errors, [], rel)
@@ -41,7 +41,7 @@ const TELAS = {
   'users/index.vue': '<table class="tabela-padrao w-full text-sm min-w-[900px]">',
   'permissoes.vue': '<table class="tabela-padrao w-full">',
   'tarefas.vue': '<table class="tabela-padrao w-full text-sm min-w-[900px]">',
-  'faturas.vue': '<table class="tabela-padrao w-full text-sm min-w-[700px] border-collapse">',
+  '../components/ContasAPagarTabela.vue': '<table class="tabela-padrao w-full text-sm min-w-[700px] border-collapse">',
 }
 
 for (const [rel, marca] of Object.entries(TELAS)) {
@@ -59,8 +59,8 @@ for (const [rel, marca] of Object.entries(TELAS)) {
     // Responsável segue à esquerda com o próprio text-left. M-575: em Faturas, o mesmo com o Serviço.
     const longo = /^<th class="px-3 py-2 whitespace-nowrap text-left">(Tarefa|Observação|Detalhes|Nome)$/.test(th) ||
       (rel === 'tarefas.vue' && th === '<th class="px-3 py-2 whitespace-nowrap text-left">Responsável') ||
-      (rel === 'faturas.vue' && th === '<th class="px-3 py-2 whitespace-nowrap text-left">Serviço')
-    assert.doesNotMatch(longo ? th.replace(' text-left', '') : th, /text-(left|right|center)|bg-|uppercase|tracking-|font-(medium|semibold|bold)|text-muted-foreground|text-xs/, `${rel}: ${th}`)
+      (rel === '../components/ContasAPagarTabela.vue' && th.includes(":class=\"{ 'text-left': coluna.esquerda }\""))
+    assert.doesNotMatch(longo ? th.replace('text-left', '') : th, /text-(left|right|center)|bg-|uppercase|tracking-|font-(medium|semibold|bold)|text-muted-foreground|text-xs/, `${rel}: ${th}`)
   }
   // O cabeçalho não quebra linha, como hoje: a classe comum põe white-space: normal direto no th
   // (vence o herdado do tr), então o whitespace-nowrap vai em cada th (Permissões nunca teve).
@@ -128,20 +128,18 @@ for (const [rel, marca] of Object.entries(TELAS)) {
 
 // Faturas: Serviço sem negrito, Valor sem mono e no centro; selos de Status ficam.
 {
-  const src = ler('faturas.vue')
-  // M-575 (regra 18): a 1ª coluna é a da caixinha (cabeçalho vazio) e o Serviço segue à esquerda.
-  assert.match(src, /<th class="px-2 py-2 w-8 whitespace-nowrap" aria-label="Seleção" data-coluna="selecao"><\/th>\s*<th class="px-3 py-2 whitespace-nowrap text-left">Serviço<\/th>/)
-  assert.match(src, /<td class="px-2 py-1 text-center" data-coluna="selecao" @click\.stop>\s*<SelecaoLoteCaixa :selecao="selecao" :item="f" \/>\s*<\/td>\s*<td class="px-3 py-2 whitespace-nowrap text-left">\{\{ f\.servico \}\}<\/td>/)
-  assert.match(src, /<td class="px-3 py-2 whitespace-nowrap">\{\{ fmtValor\(f\.valor\) \}\}<\/td>/)
-  assert.match(src, /<th class="px-3 py-2 whitespace-nowrap">Valor<\/th>/)
-  // Detalhes (uma linha por item) à esquerda, cabeçalho e célula: centralizada ficava serrilhada.
-  assert.match(src, /<th class="px-3 py-2 whitespace-nowrap text-left">Detalhes<\/th>/)
-  assert.match(src, /<td class="px-3 py-2 text-left align-top">\s*<template v-if="splitDetalhes\(f\.detalhes\)\.length">/)
+  const src = ler('../components/ContasAPagarTabela.vue')
+  assert.match(src, /aria-label="Seleção" data-coluna="selecao"><\/th>/)
+  assert.match(src, /chave: 'servico', rotulo: 'Serviço', esquerda: true/)
+  assert.match(src, /chave: 'detalhes', rotulo: 'Detalhes', esquerda: true/)
+  assert.match(src, /chave: 'valor', rotulo: 'Valor', texto: .*fmtValor\(f\.valor\)/)
+  assert.match(src, /v-for="coluna in layout.visiveis"/)
+  assert.match(src, /v-for="\(detalhe, i\) in splitDetalhes\(f.detalhes\)"/)
   assert.match(src, /cls: 'border-red-500 text-red-500'/)
 }
 
 // Título da tela 22px/600, −0,55px (Configurações e Permissões já vêm do PageHeader).
-for (const [rel, nome] of [['users/index.vue', 'Usuários'], ['tarefas.vue', 'Tarefas'], ['faturas.vue', 'Faturas']]) {
+for (const [rel, nome] of [['users/index.vue', 'Usuários'], ['tarefas.vue', 'Tarefas'], ['../components/ContasAPagarTabela.vue', 'Contas a pagar']]) {
   assert.match(ler(rel), new RegExp(`<h1 class="text-\\[22px\\] font-semibold tracking-\\[-0\\.55px\\]">${nome}</h1>`), rel)
 }
 for (const rel of ['permissoes.vue', 'configuracoes.vue']) assert.match(ler(rel), /<PageHeader title="/, rel)
@@ -159,10 +157,9 @@ for (const rel of ['permissoes.vue', 'configuracoes.vue']) assert.match(ler(rel)
 for (const rel of ['users/index.vue', 'permissoes.vue', 'tarefas.vue']) {
   assert.match(ler(rel), /<div class="space-y-[45]">\s*<RouteTabs :tabs="TABS_CONFIGURACOES" \/>\s*<RouteTabs :tabs="TABS_USUARIOS" sub \/>/, rel)
 }
-for (const rel of ['faturas.vue', 'configuracoes.vue']) {
-  assert.match(ler(rel), /<div class="space-y-[45]">\s*<RouteTabs :tabs="TABS_CONFIGURACOES" \/>/, rel)
-}
-for (const rel of ['users/index.vue', 'permissoes.vue', 'tarefas.vue', 'faturas.vue', 'configuracoes.vue']) {
+assert.doesNotMatch(ler('../components/ContasAPagarTabela.vue'), /RouteTabs|TABS_CONFIGURACOES/)
+assert.match(ler('configuracoes.vue'), /<div class="space-y-[45]">\s*<RouteTabs :tabs="TABS_CONFIGURACOES" \/>/)
+for (const rel of ['users/index.vue', 'permissoes.vue', 'tarefas.vue', 'configuracoes.vue']) {
   for (const tag of ler(rel).match(/<RouteTabs\b[^>]*>/g)) assert.match(tag, /^<RouteTabs :tabs="TABS_(CONFIGURACOES|USUARIOS)"( sub)? \/>$/, `${rel}: ${tag}`)
 }
 

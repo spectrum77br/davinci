@@ -31,6 +31,7 @@ from app.config import get_settings
 from app.main import app
 from app.models import Fatura, HistoricoAlteracao, UserRole
 from app.routers import faturas as rota_faturas
+from app.security import senha_extra
 from app.security.jwt import issue_session_token
 from app.services.excluir_varios import LIMITE, MOTIVO_FALHA, MOTIVO_LIMITE, MOTIVO_SEM_CONFERENCIA
 
@@ -63,7 +64,8 @@ async def _faturas(db) -> dict[str, tuple]:
     }
 
 
-async def _admin(make_user, auth_as):
+async def _admin(client, make_user, auth_as):
+    client.headers["X-Valuation-Token"] = senha_extra.fazer_token("valuation")[0]
     eu = await make_user(role=UserRole.ADMIN)
     auth_as(eu)
     return eu
@@ -76,7 +78,7 @@ async def _admin(make_user, auth_as):
 async def test_exclui_so_as_marcadas_como_o_remover_de_hoje(db, client, make_user, auth_as):
     """(f) As 2 TESTE marcadas saem; a não marcada (a "real" do teste) fica igual: serviço,
     detalhes, valor e vencimento."""
-    await _admin(make_user, auth_as)
+    await _admin(client, make_user, auth_as)
     c = await _criar(
         db,
         ("TESTE fatura A", None, "1.00"),
@@ -108,7 +110,7 @@ async def test_exclui_so_as_marcadas_como_o_remover_de_hoje(db, client, make_use
 async def test_recusada_fica_e_nao_para_as_outras(db, client, make_user, auth_as):
     """A que já saiu, o que não é id e o repetido: só a aceita sai; a recusada volta com o motivo
     de hoje (não encontrada) e o id; a repetida conta uma vez."""
-    await _admin(make_user, auth_as)
+    await _admin(client, make_user, auth_as)
     c = await _criar(db, ("TESTE fatura A", None, "1.00"), ("TESTE fatura B", None, "2.00"))
     sumida = str(uuid.uuid4())
 
@@ -129,7 +131,7 @@ async def test_recusada_fica_e_nao_para_as_outras(db, client, make_user, auth_as
 async def test_a_que_quebra_no_meio_volta_inteira(db, client, make_user, auth_as, monkeypatch):
     """A TESTE B apaga e então quebra (erro inesperado no meio): volta inteira, com a frase simples
     e o nome (serviço · 1º detalhe · vencimento); as outras saem."""
-    await _admin(make_user, auth_as)
+    await _admin(client, make_user, auth_as)
     c = await _criar(
         db,
         ("TESTE fatura A", None, "1.00"),
@@ -199,7 +201,7 @@ async def test_sem_login_e_recusado(db, client, auth_as):
 
 @pytest.mark.asyncio
 async def test_mil_e_uma_recusa_todas_sem_apagar(db, client, make_user, auth_as):
-    await _admin(make_user, auth_as)
+    await _admin(client, make_user, auth_as)
     c = await _criar(db, ("TESTE fatura A", None, "1.00"))
     ids = [c["TESTE fatura A"], *(str(uuid.uuid4()) for _ in range(LIMITE))]
 
@@ -223,7 +225,7 @@ async def test_mil_e_uma_recusa_todas_sem_apagar(db, client, make_user, auth_as)
 async def test_so_conferir_nao_apaga(db, client, make_user, auth_as):
     """Sem detalhe por fatura (o Excluir liga ao abrir): o "só conferir" na mesma URL é recusado e
     nada sai — nem com os ids em `confirmados`."""
-    await _admin(make_user, auth_as)
+    await _admin(client, make_user, auth_as)
     c = await _criar(db, ("TESTE fatura A", None, "1.00"), ("TESTE fatura B", None, "2.00"))
     ids = list(c.values())
     r = await client.post(URL, json={"ids": ids, "so_conferir": True, "confirmados": ids})
@@ -234,7 +236,7 @@ async def test_so_conferir_nao_apaga(db, client, make_user, auth_as):
 
 @pytest.mark.asyncio
 async def test_lista_vazia_nao_faz_nada(db, client, make_user, auth_as):
-    await _admin(make_user, auth_as)
+    await _admin(client, make_user, auth_as)
     c = await _criar(db, ("TESTE fatura A", None, "1.00"))
     r = await client.post(URL, json={"ids": []})
     assert r.json() == {"excluidos": [], "recusados": [], "notas": []}
@@ -278,6 +280,7 @@ async def test_historico_registra_cada_uma_como_o_remover_de_uma(db, client, mak
     eu = await make_user(role=UserRole.ADMIN)
     app.dependency_overrides.clear()
     _logar(client, eu)
+    client.headers["X-Valuation-Token"] = senha_extra.fazer_token("valuation")[0]
     c = await _criar(
         db,
         ("TESTE fatura hoje", None, "5.00"),
