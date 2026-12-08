@@ -739,6 +739,8 @@ async def lista(
                 "cor": c.cor if c else None,
                 "condicao": ", ".join(c.condicoes) if c and c.condicoes else None,
                 "categoria": (no_erp or {}).get("categoria") or None,
+                # M-626: o Centro de custo da Descrição (M-515, `_centros`); sem ele, null.
+                "centro_custo": (c.centro or None) if c else None,
                 "situacao": (no_erp or {}).get("situacao") or "Ativo",
                 "tag": tag_de_envio(p.sku, tags_envio, gravadas) if c else None,
                 "descricao": descricao or None,
