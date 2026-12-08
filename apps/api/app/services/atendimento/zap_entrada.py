@@ -148,6 +148,10 @@ _CAMPO_DO_STATUS = {
 _CONTA_RESTRITA = ("RESTRICT", "VIOLATION", "DISABLED", "BAN", "DELETED")
 # ... e o que REABILITA (`DISABLED_UPDATE` com `ban_info.waba_ban_state`).
 _CONTA_REABILITADA = "REINSTATE"
+# O bloqueio de verdade (`ban_info.waba_ban_state`): só ele PAUSA o envio. Os outros
+# avisos restritivos (ACCOUNT_RESTRICTION, violação sem bloqueio, SCHEDULE_FOR_DISABLE)
+# seguem só marcando o número, como sempre: a Meta ainda deixa responder ao cliente.
+_CONTA_BLOQUEADA = "DISABLE"
 _FRASE_RESTRICAO_PADRAO = "A Meta restringiu a conta do WhatsApp"
 # O erro da Meta no número sem a frase guardada (não deveria acontecer).
 _FRASE_ERRO_PADRAO = "A Meta avisou um problema neste número de WhatsApp."
@@ -1577,7 +1581,12 @@ async def _conta_ou_erro(
         if _eh_frase_de_restricao(conta.ultimo_erro):
             conta.ultimo_erro, conta.ultimo_erro_code, conta.ultimo_erro_em = None, None, None
         for n in await zap_contas.numeros_da_conta(session, conta):
-            if n.saude_status == "restrito":
+            marca = (n.saude or {}).get(zap_erros.CHAVE_PAUSADO_PELA_META)
+            do_bloqueio = isinstance(marca, dict) and marca.get("origem") == zap_erros.ORIGEM_CONTA
+            # Também o número que o bloqueio pausou e que saiu de `restrito` no
+            # meio do caminho (um 131045 da Meta põe `erro`): a marca do bloqueio
+            # não pode ficar para trás dizendo "conta bloqueada" depois da devolução.
+            if n.saude_status == "restrito" or do_bloqueio:
                 saude = dict(n.saude or {})
                 restricao = _texto(saude.pop("restricao", None))
                 saude.pop("restricao_em", None)
@@ -1590,7 +1599,8 @@ async def _conta_ou_erro(
                         "em": _iso(agora),
                         "pausado_em": pausa.get("em"),
                     }
-                n.saude_status = "ok"
+                if n.saude_status == "restrito":
+                    n.saude_status = "ok"
                 n.saude = saude
                 # O "Último erro" da tela era a frase do bloqueio: sem isto ela
                 # ficava vermelha para sempre num número já devolvido (Dream 2
@@ -1610,22 +1620,20 @@ async def _conta_ou_erro(
             n.saude_status = "restrito"
             # A frase fica no número: a mensagem seguinte não apaga o aviso (`_saude_ok`).
             saude = {**(n.saude or {}), "restricao": frase, "restricao_em": _iso(agora)}
-            # O número PARA de mandar aqui (08/12/2026): antes o envio seguia
-            # "ligado" numa conta bloqueada e a tela dizia "o envio foi pausado"
-            # sem ter pausado. A marca só entra no número que estava mandando,
-            # no que este mesmo bloqueio já pausou (a Meta manda dois avisos
-            # seguidos, ACCOUNT_VIOLATION e DISABLED_UPDATE) e no que esperava
-            # o administrador depois de uma devolução (bloqueado de novo); o
-            # que uma pessoa já tinha pausado continua sendo pausa de pessoa.
-            anterior = saude.get(zap_erros.CHAVE_PAUSADO_PELA_META)
-            ja_deste_bloqueio = (
-                isinstance(anterior, dict) and anterior.get("origem") == zap_erros.ORIGEM_CONTA
-            )
+            # No BLOQUEIO de verdade (`waba_ban_state = DISABLE`) o número PARA
+            # de mandar aqui (08/12/2026): antes o envio seguia "ligado" numa
+            # conta bloqueada e a tela dizia "o envio foi pausado" sem ter
+            # pausado. A marca entra no número que estava mandando e no que
+            # esperava o administrador depois de uma devolução (bloqueado de
+            # novo); o que uma pessoa já tinha pausado continua sendo pausa de
+            # pessoa, e o que este bloqueio já pausou fica como está. Os outros
+            # avisos restritivos (restrição parcial, violação sem bloqueio) NÃO
+            # pausam: a Meta ainda entrega a resposta ao cliente.
             retido = isinstance(saude.get(zap_erros.CHAVE_RETIDO), dict)
-            if n.envio_ligado or ja_deste_bloqueio or retido:
+            if estado_ban == _CONTA_BLOQUEADA and (n.envio_ligado or retido):
                 saude[zap_erros.CHAVE_PAUSADO_PELA_META] = {
                     "code": None,
-                    "em": anterior.get("em") if ja_deste_bloqueio else _iso(agora),
+                    "em": _iso(agora),
                     "origem": zap_erros.ORIGEM_CONTA,
                     "evento": evento.lower()[:48],
                 }

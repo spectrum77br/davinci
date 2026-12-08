@@ -294,12 +294,20 @@ _ETAPAS_DO_REGISTRAR = ("migrando", *ETAPAS_QUE_ENVIAM)
 
 
 def fora_da_api_por_escolha(numero: AtendimentoZapNumero) -> bool:
-    """Fora da Cloud API numa etapa em que isso é o esperado (não é defeito). PURA."""
-    plataforma = str((numero.saude or {}).get("plataforma") or "").upper()
+    """Fora da Cloud API numa etapa em que isso é o esperado (não é defeito). PURA.
+
+    Só o número que NUNCA veio para o DaVinci (sem `migrado_em` nem registro
+    nosso): o que já foi atendido aqui e aparece fora da API caiu dela — segue
+    com a pill vermelha, que é o único sinal disso num número Pausado.
+    """
+    saude = numero.saude or {}
+    plataforma = str(saude.get("plataforma") or "").upper()
     return (
         bool(plataforma)
         and plataforma != PLATAFORMA_DA_API
         and numero.etapa not in _ETAPAS_DO_REGISTRAR
+        and numero.migrado_em is None
+        and not saude.get("registrado_em")
     )
 
 
@@ -1129,12 +1137,17 @@ async def alterar_numero(
                 "No DaVinci antes de ligar o envio.",
             )
         numero.envio_ligado = True
-        # Religado por gente: a espera depois da devolução da conta acabou
-        # (`zap_erros.CHAVE_RETIDO`, 08/12/2026).
-        if zap_erros.CHAVE_RETIDO in (numero.saude or {}):
-            numero.saude = {
-                k: v for k, v in (numero.saude or {}).items() if k != zap_erros.CHAVE_RETIDO
-            }
+        # Religado por gente (08/12/2026): a espera depois da devolução da
+        # conta acabou, e a pausa do bloqueio deixa de ser "da Meta" — se a
+        # pessoa pausar de novo depois, é pausa de pessoa (`zap_erros`, no alto).
+        saude = dict(numero.saude or {})
+        marca = saude.get(zap_erros.CHAVE_PAUSADO_PELA_META)
+        tirou = saude.pop(zap_erros.CHAVE_RETIDO, None) is not None
+        if isinstance(marca, dict) and marca.get("origem") == zap_erros.ORIGEM_CONTA:
+            del saude[zap_erros.CHAVE_PAUSADO_PELA_META]
+            tirou = True
+        if tirou:
+            numero.saude = saude
     elif campos.get("envio_ligado") is False:
         numero.envio_ligado = False
     await session.flush()

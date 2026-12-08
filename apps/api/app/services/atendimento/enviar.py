@@ -730,7 +730,11 @@ def _motivo_numero_pausado(numero: AtendimentoZapNumero) -> str:
         # O bloqueio da CONTA não tem código da Meta: a frase é própria.
         return MOTIVO_ZAP_CONTA_BLOQUEADA
     pausa = saude.get(zap_erros.CHAVE_PAUSADO_PELA_META)
-    if isinstance(pausa, dict) and numero.saude_status in ("erro", "restrito"):
+    if (
+        isinstance(pausa, dict)
+        and pausa.get("origem") != zap_erros.ORIGEM_CONTA
+        and numero.saude_status in ("erro", "restrito")
+    ):
         return f"{zap_erros.frase(pausa.get('code'))} O número foi pausado por aviso da Meta."
     if da_conta is not None:
         return MOTIVO_ZAP_CONTA_DEVOLVIDA

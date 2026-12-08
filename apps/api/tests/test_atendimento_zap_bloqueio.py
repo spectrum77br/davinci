@@ -158,6 +158,61 @@ async def test_bloqueio_pausa_o_numero_que_mandava_e_a_devolucao_nao_religa(db, 
     assert zap_erros.pausa_da_conta(n.saude, n.saude_status)[0] == zap_erros.PAUSA_BLOQUEIO
 
 
+async def test_aviso_restritivo_que_nao_e_o_bloqueio_nao_pausa(db, zap):
+    """Restrição parcial, violação sem bloqueio e bloqueio AGENDADO marcam o número como
+    antes, mas não param o envio: a Meta ainda entrega a resposta ao cliente."""
+    app, _, numero = await cadastrar(db)
+    await _mudar(db, numero.id, etapa="ativo", envio_ligado=True)
+    avisos = (
+        ("ACCOUNT_RESTRICTION", None),
+        ("ACCOUNT_VIOLATION", None),
+        ("DISABLED_UPDATE", "SCHEDULE_FOR_DISABLE"),
+    )
+    for i, (evento, estado) in enumerate(avisos):
+        await _aviso(app, evento, estado=estado, horas=i)
+        n = await _ler(db, numero.id)
+        assert (n.envio_ligado, n.saude_status) == (True, "restrito"), evento
+        assert zap_erros.CHAVE_PAUSADO_PELA_META not in n.saude, evento
+        assert zap_erros.pausa_da_conta(n.saude, n.saude_status) is None
+        # O alarme não diz "pausado" do que não pausou.
+        (a,) = [
+            x
+            for x in zap_saude._alertas_do_numero(n, datetime.now(UTC))
+            if x.codigo == zap_saude.A_RESTRITO
+        ]
+        assert "continua LIGADO" in a.frase
+    # O bloqueio de verdade, depois: aí pausa.
+    await _aviso(app, "DISABLED_UPDATE", estado="DISABLE", horas=5)
+    n = await _ler(db, numero.id)
+    assert n.envio_ligado is False
+    assert zap_erros.pausa_da_conta(n.saude, n.saude_status)[0] == zap_erros.PAUSA_BLOQUEIO
+
+
+async def test_devolucao_trata_o_numero_que_saiu_de_restrito_no_meio(db, zap):
+    """Um 133010 da Meta no meio do bloqueio põe `erro`: a marca do bloqueio não fica para trás."""
+    app, _, numero = await cadastrar(db)
+    await _mudar(db, numero.id, etapa="ativo", envio_ligado=True)
+    await _bloquear(app)
+    assert await zap_erros.aplicar_efeito(
+        db,
+        zap_erros.EFEITO_ERRO_NUMERO,
+        numero_id=numero.id,
+        code=133010,
+        origem="api",
+        agora=datetime.now(UTC),
+    )
+    await db.commit()
+    n = await _ler(db, numero.id)
+    assert n.saude_status == "erro"
+    # Ainda bloqueada: a frase é a do bloqueio, nunca "não sabemos se saiu".
+    assert enviar._motivo_numero_pausado(n) == enviar.MOTIVO_ZAP_CONTA_BLOQUEADA
+    await _devolver(app, horas=2)
+    n = await _ler(db, numero.id)
+    assert (n.envio_ligado, n.saude_status) == (False, "erro")
+    assert zap_erros.CHAVE_PAUSADO_PELA_META not in n.saude and "restricao" not in n.saude
+    assert zap_erros.pausa_da_conta(n.saude, n.saude_status)[0] == zap_erros.PAUSA_DEVOLVIDA
+
+
 async def test_numero_que_uma_pessoa_pausou_nao_vira_pausa_da_meta(db, zap):
     """Pausado na tela ANTES do bloqueio: continua sendo pausa de pessoa, antes e depois."""
     app, _, numero = await cadastrar(db)
@@ -212,6 +267,13 @@ def test_a_frase_da_recusa_por_tipo_de_pausa():
     # O erro novo da Meta depois de uma devolução manda (a marca da espera não esconde).
     n.saude = {**n.saude, zap_erros.CHAVE_RETIDO: {"em": "2026-12-08T12:00:00+00:00"}}
     assert "pausado por aviso da Meta" in enviar._motivo_numero_pausado(n)
+    # A marca do bloqueio (sem código) nunca vira "não sabemos se saiu".
+    marca = {"code": None, "em": "x", "origem": zap_erros.ORIGEM_CONTA}
+    for status in ("restrito", "erro"):
+        n.saude_status, n.saude = status, {zap_erros.CHAVE_PAUSADO_PELA_META: marca}
+        assert enviar._motivo_numero_pausado(n) == enviar.MOTIVO_ZAP_CONTA_BLOQUEADA
+    n.saude_status = "ok"
+    assert enviar._motivo_numero_pausado(n) == enviar.MOTIVO_ZAP_NUMERO_PAUSADO
     for frase in (enviar.MOTIVO_ZAP_CONTA_BLOQUEADA, enviar.MOTIVO_ZAP_CONTA_DEVOLVIDA):
         assert "Números do WhatsApp" in frase and "administrador" in frase
 
@@ -271,6 +333,22 @@ async def test_a_tela_diz_por_que_esta_pausado_e_religar_tira_a_espera(client, c
     r = await client.post(f"{URL}/numeros/{numero.id}/pausar")
     assert r.status_code == 200, r.text
     assert (await _linha())["envio_pausa"] is None
+
+    # Bloqueada de novo; o administrador religa DURANTE o bloqueio e depois pausa: é
+    # pausa de pessoa (sem nota da Meta), e a devolução não cria espera nenhuma.
+    await _mudar(db, numero.id, envio_ligado=True)
+    await _bloquear(app, horas=4)
+    assert (await _linha())["envio_pausa"] == "bloqueio"
+    r = await client.patch(f"{URL}/numeros/{numero.id}", json={"envio_ligado": True})
+    assert r.status_code == 200, r.text
+    linha = await _ler(db, numero.id)
+    assert zap_erros.CHAVE_PAUSADO_PELA_META not in linha.saude
+    r = await client.post(f"{URL}/numeros/{numero.id}/pausar")
+    assert r.status_code == 200, r.text
+    assert (await _linha())["envio_pausa"] is None
+    await _devolver(app, horas=6)
+    n = await _linha()
+    assert (n["envio_ligado"], n["envio_pausa"]) == (False, None)
 
 
 def test_alarme_do_restrito_e_o_aviso_da_devolucao():
@@ -333,6 +411,13 @@ def test_fora_da_api_o_texto_e_a_pill_dependem_da_etapa():
         ((_, frase),) = zap_cadastro.problemas_do_numero(n)
         assert frase == zap_cadastro.FRASE_NAO_REGISTRADO and "PIN de 6 dígitos" in frase
         assert zap_saude.conexao(n, conta, None, 0, agora)[0] == "nao_registrado"
+    # O número que JÁ foi atendido aqui e caiu da API (Pausado): segue vermelho.
+    n.etapa, n.migrado_em = "pausado", agora - timedelta(days=30)
+    assert not zap_cadastro.fora_da_api_por_escolha(n)
+    assert zap_saude.conexao(n, conta, None, 0, agora)[0] == "nao_registrado"
+    n.migrado_em = None
+    n.saude = {**n.saude, "registrado_em": "2026-11-05T12:00:00+00:00"}
+    assert not zap_cadastro.fora_da_api_por_escolha(n)
     # Na API, nem um nem outro.
     n.saude = {"plataforma": "CLOUD_API"}
     assert zap_cadastro.problemas_do_numero(n) == []

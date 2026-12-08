@@ -129,10 +129,12 @@ def pausa_da_conta(saude: dict | None, saude_status: str | None) -> tuple[str, s
     """
     saude = saude or {}
     pausa = saude.get(CHAVE_PAUSADO_PELA_META)
+    # `erro` também: um 131045 da Meta no meio do bloqueio troca o `restrito`
+    # por `erro`, e a conta continua bloqueada (a devolução é que tira a marca).
     if (
         isinstance(pausa, dict)
         and pausa.get("origem") == ORIGEM_CONTA
-        and saude_status == "restrito"
+        and saude_status in ("restrito", "erro")
     ):
         em = pausa.get("em")
         return PAUSA_BLOQUEIO, em if isinstance(em, str) else None
