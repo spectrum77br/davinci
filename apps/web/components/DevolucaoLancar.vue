@@ -1134,6 +1134,9 @@ function destinoDaJanela(r: EstoqueResult) {
 const CODIGOS_DO_NOVO = new Set([
   'falta_preencher', 'ncm_invalido', 'custo_invalido', 'id_invalido', 'nome_muito_longo', 'campos_invalidos',
   'categoria_de_outro_centro', 'erp_fora_do_ar',
+  // 07/12/2026 (M-596, revisão 2): o Bling sem responder com a janela já aberta volta para ela
+  // (as respostas ficam); sem a janela, ERROS_TEMPORARIOS segue sem abri-la.
+  'bling_indisponivel',
 ])
 // 07/12/2026 (M-596, revisão): erros temporários do produto novo (o ERP ou o Bling sem responder;
 // nada foi estornado nem criado): a tela mostra o erro para tentar de novo em instantes e nunca
