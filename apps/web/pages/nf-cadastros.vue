@@ -1,6 +1,5 @@
 <script setup lang="ts">
-// NF Faturador › Cadastros: as sub-abas Faturador, Etiqueta e Impressão (cada uma com a sua tabela),
-// usadas na emissão pelas contas (Cadastros › Contas).
+// Faturador reúne os cadastros usados na emissão e a aba Upload NF.
 // M-571 (Harry 06/12/2026, pedido do dono; regra 18 do PADRAO-ESTETICO): incluir e excluir como
 // Estoque › Produtos, pela peça comum da M-550 (composables/useSelecaoLote.ts; como usar:
 // components/SelecaoLote.LEIAME.md), do mesmo jeito nas três sub-abas. Caixinha na 1ª coluna
@@ -17,26 +16,38 @@
 // "remover" de hoje, procurado só na tabela do tipo; os recusados seguem marcados, com o motivo.
 // Trocar de sub-aba ou recarregar limpa a seleção (não guarda entre sub-abas).
 import { TABS_NF } from '~/lib/navGroups'
-import { computed, ref, watch } from 'vue'
-import { Plus, RefreshCw, X, Lock, Eye, EyeOff } from 'lucide-vue-next'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { PopoverRoot, PopoverTrigger, PopoverPortal, PopoverContent } from 'reka-ui'
+import { useOrdemColunas } from '~/composables/useOrdemColunas'
+import { ChevronDown, Plus, RefreshCw, X, Lock, Eye, EyeOff } from 'lucide-vue-next'
 import { numeroLote, rotaDeLote, useSelecaoLote } from '~/composables/useSelecaoLote'
 
 definePageMeta({
   middleware: ['permission'],
-  permission: { resource: 'nf_faturador', action: 'view' },
+  permissionAny: [
+    { resource: 'nf_faturador', action: 'view' },
+    { resource: 'controle_estoque', action: 'view' },
+  ],
 })
 
 const { api } = useApi()
+const portalEstoque = useRequestURL().hostname.toLowerCase().endsWith('gestaoestoque.com')
+const canViewCadastros = useCan('nf_faturador', 'view')
+const canViewUpload = useCan('controle_estoque', 'view')
 const canEdit = useCan('nf_faturador', 'edit')
 const canDelete = useCan('nf_faturador', 'delete')
 
-type Tab = 'faturador' | 'etiqueta' | 'impressao'
+type Cadastro = 'faturador' | 'etiqueta' | 'impressao'
+type Tab = Cadastro | 'upload-nf'
 const TABS: { key: Tab; label: string }[] = [
   { key: 'faturador', label: 'Faturador' },
   { key: 'etiqueta', label: 'Etiqueta' },
   { key: 'impressao', label: 'Impressão' },
+  { key: 'upload-nf', label: 'Upload NF' },
 ]
-const tab = ref<Tab>('faturador')
+const abasVisiveis = computed(() => TABS.filter(t => t.key === 'upload-nf' ? canViewUpload.value : canViewCadastros.value && !portalEstoque))
+const abaEscolhida = ref<Tab>('faturador')
+const tab = computed(() => abasVisiveis.value.find(t => t.key === abaEscolhida.value)?.key ?? abasVisiveis.value[0]?.key)
 
 // ===========================================================================
 // FATURADOR
@@ -331,6 +342,75 @@ const sortedImpressoes = computed(() =>
       : (a.tipo || '').localeCompare(b.tipo || '', 'pt-BR', { sensitivity: 'base', numeric: true })),
 )
 
+// A mesma ordem governa as colunas da tabela, os campos dos cartões e o menu Layout.
+type ColunaCadastro<T> = {
+  chave: string
+  rotulo: string
+  texto: (registro: T) => string
+  esquerda?: boolean
+  dica?: string
+  dicaCelula?: (registro: T) => string | undefined
+}
+function useLayoutCadastro<T>(aba: Cadastro, colunas: ColunaCadastro<T>[]) {
+  const prefixo = `nfCadastro.${aba}`
+  const ordem = useOrdemColunas(colunas, { chave: `${prefixo}.colunasOrdem` })
+  const chaveOcultas = `${prefixo}.colunasOcultas`
+  const ocultas = ref<string[]>([])
+  onMounted(() => {
+    try {
+      const salvas = (localStorage.getItem(chaveOcultas) ?? '').split(',')
+      ocultas.value = colunas.filter(c => salvas.includes(c.chave)).map(c => c.chave)
+    } catch { /* sem armazenamento, usa o layout desta visita */ }
+    watch(ocultas, valor => {
+      try { localStorage.setItem(chaveOcultas, valor.join(',')) } catch { /* só nesta visita */ }
+    })
+  })
+  function mostrar(chave: string, visivel: boolean) {
+    ocultas.value = visivel ? ocultas.value.filter(c => c !== chave) : [...ocultas.value, chave]
+  }
+  function marcarTodas(visivel: boolean) {
+    ocultas.value = visivel ? [] : colunas.map(c => c.chave)
+  }
+  const visiveis = computed(() => ordem.lista.value.filter(c => !ocultas.value.includes(c.chave)))
+  return reactive({ ...ordem, ocultas, visiveis, mostrar, marcarTodas })
+}
+
+function ncmNaLista(f: Faturador) {
+  const sufixo = f.ncm ? ` (${f.ncm})` : ''
+  if (f.ncm_fonte === 'importacao') return `produto importação${sufixo}`
+  if (f.ncm_fonte === NCM_FONTE_PRODUTO) return `produto${sufixo}`
+  return f.ncm || '—'
+}
+const layoutFat = useLayoutCadastro<Faturador>('faturador', [
+  { chave: 'nome', rotulo: 'Nome', esquerda: true, texto: f => f.nome },
+  { chave: 'modo', rotulo: 'Modo', texto: f => modoLabel(f.modo) },
+  { chave: 'nf_cheia', rotulo: 'NF cheia', texto: f => f.nf_cheia ? 'Sim' : '—' },
+  { chave: 'observacao_duimp', rotulo: 'Obs DUIMP', dica: 'Sim = a nota leva o número da DUIMP cadastrado em Compras para o produto', texto: f => f.observacao_duimp ? 'Sim' : '—' },
+  { chave: 'percentual', rotulo: '%', texto: f => fmtPercentual(f.percentual) },
+  { chave: 'sku_fonte', rotulo: 'SKU', texto: f => f.sku_fonte || '—' },
+  { chave: 'nome_fonte', rotulo: 'Nome produto', texto: f => f.nome_fonte || '—' },
+  { chave: 'ncm', rotulo: 'NCM', texto: ncmNaLista, dicaCelula: f => f.ncm_fonte === 'importacao' ? 'NCM do produto de importação; padrão como reserva' : f.ncm_fonte === NCM_FONTE_PRODUTO ? NCM_PRODUTO_DICA : undefined },
+  { chave: 'ads_power', rotulo: 'AdsPower', texto: f => f.ads_power || '—' },
+  { chave: 'usuario', rotulo: 'Usuário', texto: f => f.usuario || '—' },
+  { chave: 'has_senha', rotulo: 'Senha', texto: () => '—' },
+])
+const layoutEtq = useLayoutCadastro<Etiqueta>('etiqueta', [
+  { chave: 'plataforma', rotulo: 'Plataforma', esquerda: true, texto: e => e.plataforma },
+  { chave: 'modo', rotulo: 'Regra', texto: e => etqModoLabel(e.modo) },
+  { chave: 'ads_power', rotulo: 'AdsPower', texto: e => e.ads_power || '—' },
+  { chave: 'observacao', rotulo: 'Observação', esquerda: true, texto: e => e.observacao || '—' },
+])
+const layoutImp = useLayoutCadastro<Impressao>('impressao', [
+  { chave: 'tipo', rotulo: 'Tipo', esquerda: true, texto: i => i.tipo },
+  { chave: 'usa_etiqueta', rotulo: 'Etiqueta', texto: i => i.usa_etiqueta ? 'x' : '—' },
+  { chave: 'usa_declaracao', rotulo: 'Declaração', texto: i => i.usa_declaracao ? 'x' : '—' },
+  { chave: 'usa_nota', rotulo: 'Nota', texto: i => i.usa_nota ? 'x' : '—' },
+  { chave: 'visualizacao', rotulo: 'Visualização', texto: i => i.visualizacao || '—' },
+  { chave: 'observacao', rotulo: 'Regra', esquerda: true, texto: i => i.observacao || '—' },
+])
+const layouts = { faturador: layoutFat, etiqueta: layoutEtq, impressao: layoutImp }
+const layout = computed(() => tab.value && tab.value !== 'upload-nf' ? layouts[tab.value] : undefined)
+
 // ===========================================================================
 // Shared
 // ===========================================================================
@@ -343,7 +423,7 @@ function errCode(e: any) { return e?.data?.detail?.code || e?.message || 'erro' 
 async function loadCurrent() {
   if (tab.value === 'faturador') return loadFaturadores()
   if (tab.value === 'etiqueta') return loadEtiquetas()
-  return loadImpressoes()
+  if (tab.value === 'impressao') return loadImpressoes()
 }
 
 // ===========================================================================
@@ -413,20 +493,56 @@ watch(tab, () => {
   for (const s of [selFat, selEtq, selImp]) s.fecharResultado()
   void loadCurrent()
 })
-await loadFaturadores()
+await loadCurrent()
 </script>
 
 <template>
   <div class="space-y-4">
-    <RouteTabs :tabs="TABS_NF" />
-    <!-- M-571: à esquerda, recarregar | + Incluir (branco, no tamanho da barra do molde: abre a
-         janela do criar de hoje da sub-aba, no lugar do "Novo faturador" / "Nova etiqueta" /
-         "Nova impressão"); à direita, a peça da M-550: Selecionar todos | lixeira | contador ×.
-         Na janela da lixeira, depois da pergunta do "remover" de hoje e da lista, o aviso da
-         emissão. -->
-    <div class="flex flex-wrap items-center gap-3">
-      <!-- M-241 (02/12/2026): título da tela 22px/600, −0,55px (como o PageHeader). -->
-      <h1 class="text-[22px] font-semibold tracking-[-0.55px]">NF — Cadastros</h1>
+    <h1 class="text-[22px] font-semibold tracking-[-0.55px]">Faturador</h1>
+    <RouteTabs v-if="!portalEstoque" :tabs="TABS_NF" />
+    <div class="abas-padrao">
+      <button
+        v-for="t in abasVisiveis"
+        :key="t.key"
+        class="aba-padrao"
+        :class="{ 'aba-ativa': tab === t.key }"
+        @click="abaEscolhida = t.key"
+      >
+        {{ t.label }}
+      </button>
+    </div>
+
+    <div v-if="layout" class="flex flex-wrap items-center gap-2">
+      <PopoverRoot :key="tab">
+        <PopoverTrigger as-child>
+          <button type="button" class="btn btn-sm h-7 py-0" data-acao="layout" title="Escolher e ordenar as colunas">
+            Layout <ChevronDown class="ml-1 size-3" />
+          </button>
+        </PopoverTrigger>
+        <PopoverPortal>
+          <PopoverContent side="bottom" align="start" :side-offset="4" :collision-padding="8" data-menu-layout
+            class="z-[70] max-h-[var(--reka-popover-content-available-height)] w-64 max-w-[calc(100vw-16px)] overflow-y-auto rounded-md border bg-background p-2 shadow-lg">
+            <div class="flex h-6 items-center gap-[6px] whitespace-nowrap px-1 text-xs">
+              <button type="button" class="text-primary hover:underline" @click="layout.marcarTodas(true)">Marcar todas</button>
+              <span class="text-muted-foreground">·</span>
+              <button type="button" class="text-primary hover:underline" @click="layout.marcarTodas(false)">Limpar</button>
+              <span class="text-muted-foreground">·</span>
+              <button type="button" class="text-primary hover:underline" @click="layout.original()">Ordem original</button>
+            </div>
+            <div class="border-t pt-1">
+              <div v-for="c in layout.lista" :key="c.chave" :data-ordem-item="c.chave" :class="layout.classe(c.chave)" :style="layout.estilo(c.chave)">
+                <div class="ordem-linha flex h-6 items-center gap-2 rounded px-1 text-xs hover:bg-muted/50" @pointerdown="layout.pegar(c.chave, $event)">
+                  <span class="ordem-alca" :title="layout.dica" aria-hidden="true"></span>
+                  <label class="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                    <input type="checkbox" class="size-4 shrink-0 accent-primary" :checked="!layout.ocultas.includes(c.chave)" @change="layout.mostrar(c.chave, ($event.target as HTMLInputElement).checked)" />
+                    <span class="truncate">{{ c.rotulo }}</span>
+                  </label>
+                </div>
+              </div>
+            </div>
+          </PopoverContent>
+        </PopoverPortal>
+      </PopoverRoot>
       <Button size="sm" variant="ghost" :disabled="loading" data-acao="recarregar" @click="recarregar">
         <RefreshCw class="size-4 mr-1" /> recarregar
       </Button>
@@ -443,24 +559,10 @@ await loadFaturadores()
       </SelecaoLoteBarra>
     </div>
 
-    <!-- Tabs. M-241 (02/12/2026): no padrão das abas do tema (globals.css: .abas-padrao,
-         .aba-padrao e .aba-ativa): botões de 34px, a ativa na cor do tema; sem o sublinhado. -->
-    <div class="abas-padrao">
-      <button
-        v-for="t in TABS"
-        :key="t.key"
-        class="aba-padrao"
-        :class="{ 'aba-ativa': tab === t.key }"
-        @click="tab = t.key"
-      >
-        {{ t.label }}
-      </button>
-    </div>
-
-    <div v-if="error" class="text-sm text-red-500">erro: {{ error }}</div>
+    <div v-if="layout && error" class="text-sm text-red-500">erro: {{ error }}</div>
 
     <!-- M-571: o fim da lixeira — "2 excluídos" e, em vermelho, os recusados com o motivo. -->
-    <SelecaoLoteResultado :selecao="selecao" />
+    <SelecaoLoteResultado v-if="layout" :selecao="selecao" />
 
     <!-- ==================== FATURADOR ==================== -->
     <div v-if="tab === 'faturador'" class="space-y-3">
@@ -483,17 +585,7 @@ await loadFaturadores()
           <thead>
             <tr class="whitespace-nowrap">
               <th class="px-2 py-2 w-8" aria-label="Seleção"></th>
-              <th class="px-3 py-2 text-left">Nome</th>
-              <th class="px-3 py-2">Modo</th>
-              <th class="px-3 py-2">NF cheia</th>
-              <th class="px-3 py-2" title="Sim = a nota leva o número da DUIMP cadastrado em Compras para o produto">Obs DUIMP</th>
-              <th class="px-3 py-2">%</th>
-              <th class="px-3 py-2">SKU</th>
-              <th class="px-3 py-2">Nome produto</th>
-              <th class="px-3 py-2">NCM</th>
-              <th class="px-3 py-2">AdsPower</th>
-              <th class="px-3 py-2">Usuário</th>
-              <th class="px-3 py-2">Senha</th>
+              <th v-for="c in layoutFat.visiveis" :key="c.chave" class="px-3 py-2" :class="{ 'text-left': c.esquerda }" :title="c.dica">{{ c.rotulo }}</th>
             </tr>
           </thead>
           <tbody>
@@ -501,27 +593,13 @@ await loadFaturadores()
               <td class="px-2 py-2 text-center" data-coluna="selecao" @click.stop>
                 <SelecaoLoteCaixa :selecao="selFat" :item="f" />
               </td>
-              <td class="px-3 py-2 whitespace-nowrap text-left">{{ f.nome }}</td>
-              <td class="px-3 py-2 whitespace-nowrap">{{ modoLabel(f.modo) }}</td>
-              <td class="px-3 py-2 text-center">{{ f.nf_cheia ? 'Sim' : '—' }}</td>
-              <td class="px-3 py-2 text-center">{{ f.observacao_duimp ? 'Sim' : '—' }}</td>
-              <td class="px-3 py-2 whitespace-nowrap">{{ fmtPercentual(f.percentual) }}</td>
-              <td class="px-3 py-2 whitespace-nowrap">{{ f.sku_fonte || '—' }}</td>
-              <td class="px-3 py-2 whitespace-nowrap">{{ f.nome_fonte || '—' }}</td>
-              <td class="px-3 py-2 whitespace-nowrap" :title="f.ncm_fonte === 'importacao' ? 'NCM do produto de importação; padrão como reserva' : f.ncm_fonte === NCM_FONTE_PRODUTO ? NCM_PRODUTO_DICA : undefined">
-                <template v-if="f.ncm_fonte === 'importacao'">produto importação<span v-if="f.ncm"> ({{ f.ncm }})</span></template>
-                <template v-else-if="f.ncm_fonte === NCM_FONTE_PRODUTO">produto<span v-if="f.ncm"> ({{ f.ncm }})</span></template>
-                <span v-else>{{ f.ncm || '—' }}</span>
-              </td>
-              <td class="px-3 py-2 whitespace-nowrap">{{ f.ads_power || '—' }}</td>
-              <td class="px-3 py-2 whitespace-nowrap">{{ f.usuario || '—' }}</td>
-              <td class="px-3 py-2 text-center">
-                <Lock v-if="f.has_senha" class="size-4 inline text-emerald-500" />
-                <span v-else class="text-muted-foreground">—</span>
+              <td v-for="c in layoutFat.visiveis" :key="c.chave" class="px-3 py-2" :class="{ 'text-left': c.esquerda }" :title="c.dicaCelula?.(f)">
+                <Lock v-if="c.chave === 'has_senha' && f.has_senha" class="size-4 inline text-emerald-500" aria-label="Senha cadastrada" />
+                <template v-else>{{ c.texto(f) }}</template>
               </td>
             </tr>
             <tr v-if="!loading && faturadores.length === 0">
-              <td colspan="12" class="px-3 py-6 text-center text-muted-foreground">nenhum faturador</td>
+              <td :colspan="layoutFat.visiveis.length + 1" class="px-3 py-6 text-center text-muted-foreground">nenhum faturador</td>
             </tr>
           </tbody>
         </table>
@@ -531,20 +609,13 @@ await loadFaturadores()
         <div v-for="f in sortedFaturadores" :key="f.id" class="border rounded-md p-3 space-y-2 hover:bg-muted/20 cursor-pointer" @click="openFatEdit(f)">
           <div class="flex items-start gap-2">
             <SelecaoLoteCaixa :selecao="selFat" :item="f" class="mt-0.5" />
-            <div class="flex-1 min-w-0">
-              <div class="font-medium truncate">{{ f.nome }}</div>
-              <div class="text-xs text-muted-foreground truncate">{{ modoLabel(f.modo) }}</div>
+            <div class="grid flex-1 min-w-0 grid-cols-2 gap-x-3 gap-y-1 text-xs">
+              <div v-for="c in layoutFat.visiveis" :key="c.chave" class="break-words">
+                <span class="mr-1 text-muted-foreground">{{ c.rotulo }}:</span>
+                <Lock v-if="c.chave === 'has_senha' && f.has_senha" class="size-4 inline text-emerald-500" aria-label="Senha cadastrada" />
+                <template v-else>{{ c.texto(f) }}</template>
+              </div>
             </div>
-            <Lock v-if="f.has_senha" class="size-4 shrink-0 text-emerald-500" />
-          </div>
-          <div class="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
-            <div><span class="text-muted-foreground">NF cheia:</span> {{ f.nf_cheia ? 'Sim' : '—' }}</div>
-            <div><span class="text-muted-foreground">Obs DUIMP:</span> {{ f.observacao_duimp ? 'Sim' : '—' }}</div>
-            <div><span class="text-muted-foreground">%:</span> {{ fmtPercentual(f.percentual) }}</div>
-            <div><span class="text-muted-foreground">SKU:</span> {{ f.sku_fonte || '—' }}</div>
-            <div><span class="text-muted-foreground">Nome:</span> {{ f.nome_fonte || '—' }}</div>
-            <div><span class="text-muted-foreground">NCM:</span> {{ f.ncm_fonte === 'importacao' ? 'produto importação' : f.ncm_fonte === NCM_FONTE_PRODUTO ? (f.ncm ? `produto (${f.ncm})` : 'produto') : (f.ncm || '—') }}</div>
-            <div><span class="text-muted-foreground">AdsPower:</span> {{ f.ads_power || '—' }}</div>
           </div>
         </div>
         <div v-if="!loading && faturadores.length === 0" class="text-center text-sm text-muted-foreground py-6 border rounded-md">nenhum faturador</div>
@@ -564,10 +635,7 @@ await loadFaturadores()
           <thead>
             <tr class="whitespace-nowrap">
               <th class="px-2 py-2 w-8" aria-label="Seleção"></th>
-              <th class="px-3 py-2 text-left">Plataforma</th>
-              <th class="px-3 py-2">Regra</th>
-              <th class="px-3 py-2">AdsPower</th>
-              <th class="px-3 py-2 text-left">Observação</th>
+              <th v-for="c in layoutEtq.visiveis" :key="c.chave" class="px-3 py-2" :class="{ 'text-left': c.esquerda }" :title="c.dica">{{ c.rotulo }}</th>
             </tr>
           </thead>
           <tbody>
@@ -575,13 +643,12 @@ await loadFaturadores()
               <td class="px-2 py-2 text-center" data-coluna="selecao" @click.stop>
                 <SelecaoLoteCaixa :selecao="selEtq" :item="e" />
               </td>
-              <td class="px-3 py-2 whitespace-nowrap text-left">{{ e.plataforma }}</td>
-              <td class="px-3 py-2 whitespace-nowrap">{{ etqModoLabel(e.modo) }}</td>
-              <td class="px-3 py-2 whitespace-nowrap">{{ e.ads_power || '—' }}</td>
-              <td class="px-3 py-2 text-left">{{ e.observacao || '—' }}</td>
+              <td v-for="c in layoutEtq.visiveis" :key="c.chave" class="px-3 py-2" :class="{ 'text-left': c.esquerda }">
+                {{ c.texto(e) }}
+              </td>
             </tr>
             <tr v-if="!loading && etiquetas.length === 0">
-              <td colspan="5" class="px-3 py-6 text-center text-muted-foreground">nenhuma etiqueta</td>
+              <td :colspan="layoutEtq.visiveis.length + 1" class="px-3 py-6 text-center text-muted-foreground">nenhuma etiqueta</td>
             </tr>
           </tbody>
         </table>
@@ -591,18 +658,20 @@ await loadFaturadores()
         <div v-for="e in sortedEtiquetas" :key="e.id" class="border rounded-md p-3 space-y-1 hover:bg-muted/20 cursor-pointer" @click="openEtqEdit(e)">
           <div class="flex items-start gap-2">
             <SelecaoLoteCaixa :selecao="selEtq" :item="e" class="mt-0.5" />
-            <div class="font-medium">{{ e.plataforma }}</div>
+            <div class="grid flex-1 min-w-0 grid-cols-2 gap-x-3 gap-y-1 text-xs">
+              <div v-for="c in layoutEtq.visiveis" :key="c.chave" class="break-words">
+                <span class="mr-1 text-muted-foreground">{{ c.rotulo }}:</span>
+                {{ c.texto(e) }}
+              </div>
+            </div>
           </div>
-          <div class="text-xs text-muted-foreground">{{ etqModoLabel(e.modo) }}</div>
-          <div v-if="e.ads_power" class="text-xs"><span class="text-muted-foreground">AdsPower:</span> {{ e.ads_power }}</div>
-          <div v-if="e.observacao" class="text-xs break-words">{{ e.observacao }}</div>
         </div>
         <div v-if="!loading && etiquetas.length === 0" class="text-center text-sm text-muted-foreground py-6 border rounded-md">nenhuma etiqueta</div>
       </div>
     </div>
 
     <!-- ==================== IMPRESSÃO ==================== -->
-    <div v-else class="space-y-3">
+    <div v-else-if="tab === 'impressao'" class="space-y-3">
       <!-- M-571: o "Nova impressão" saiu daqui (é o + Incluir da barra). -->
       <p class="text-sm text-muted-foreground">
         Como a etiqueta é impressa depois da NF. Tipos: agência (etiqueta+declaração), correios
@@ -616,12 +685,7 @@ await loadFaturadores()
           <thead>
             <tr class="whitespace-nowrap">
               <th class="px-2 py-2 w-8" aria-label="Seleção"></th>
-              <th class="px-3 py-2 text-left">Tipo</th>
-              <th class="px-3 py-2">Etiqueta</th>
-              <th class="px-3 py-2">Declaração</th>
-              <th class="px-3 py-2">Nota</th>
-              <th class="px-3 py-2">Visualização</th>
-              <th class="px-3 py-2 text-left">Regra</th>
+              <th v-for="c in layoutImp.visiveis" :key="c.chave" class="px-3 py-2" :class="{ 'text-left': c.esquerda }" :title="c.dica">{{ c.rotulo }}</th>
             </tr>
           </thead>
           <tbody>
@@ -629,15 +693,12 @@ await loadFaturadores()
               <td class="px-2 py-2 text-center" data-coluna="selecao" @click.stop>
                 <SelecaoLoteCaixa :selecao="selImp" :item="i" />
               </td>
-              <td class="px-3 py-2 whitespace-nowrap text-left">{{ i.tipo }}</td>
-              <td class="px-3 py-2 text-center">{{ i.usa_etiqueta ? 'x' : '—' }}</td>
-              <td class="px-3 py-2 text-center">{{ i.usa_declaracao ? 'x' : '—' }}</td>
-              <td class="px-3 py-2 text-center">{{ i.usa_nota ? 'x' : '—' }}</td>
-              <td class="px-3 py-2">{{ i.visualizacao || '—' }}</td>
-              <td class="px-3 py-2 text-left">{{ i.observacao || '—' }}</td>
+              <td v-for="c in layoutImp.visiveis" :key="c.chave" class="px-3 py-2" :class="{ 'text-left': c.esquerda }">
+                {{ c.texto(i) }}
+              </td>
             </tr>
             <tr v-if="!loading && impressoes.length === 0">
-              <td colspan="7" class="px-3 py-6 text-center text-muted-foreground">nenhuma impressão</td>
+              <td :colspan="layoutImp.visiveis.length + 1" class="px-3 py-6 text-center text-muted-foreground">nenhuma impressão</td>
             </tr>
           </tbody>
         </table>
@@ -647,19 +708,21 @@ await loadFaturadores()
         <div v-for="i in sortedImpressoes" :key="i.id" class="border rounded-md p-3 space-y-1 hover:bg-muted/20 cursor-pointer" @click="openImpEdit(i)">
           <div class="flex items-start gap-2">
             <SelecaoLoteCaixa :selecao="selImp" :item="i" class="mt-0.5" />
-            <div class="font-medium">{{ i.tipo }}</div>
+            <div class="grid flex-1 min-w-0 grid-cols-2 gap-x-3 gap-y-1 text-xs">
+              <div v-for="c in layoutImp.visiveis" :key="c.chave" class="break-words">
+                <span class="mr-1 text-muted-foreground">{{ c.rotulo }}:</span>
+                {{ c.texto(i) }}
+              </div>
+            </div>
           </div>
-          <div class="flex gap-3 text-xs text-muted-foreground">
-            <span>Etiqueta: {{ i.usa_etiqueta ? 'x' : '—' }}</span>
-            <span>Declaração: {{ i.usa_declaracao ? 'x' : '—' }}</span>
-            <span>Nota: {{ i.usa_nota ? 'x' : '—' }}</span>
-          </div>
-          <div v-if="i.visualizacao" class="text-xs break-words"><span class="text-muted-foreground">Visualização:</span> {{ i.visualizacao }}</div>
-          <div v-if="i.observacao" class="text-xs break-words"><span class="text-muted-foreground">Regra:</span> {{ i.observacao }}</div>
         </div>
         <div v-if="!loading && impressoes.length === 0" class="text-center text-sm text-muted-foreground py-6 border rounded-md">nenhuma impressão</div>
       </div>
     </div>
+
+    <KeepAlive v-if="canViewUpload">
+      <FaturadorUploadNf v-if="tab === 'upload-nf'" />
+    </KeepAlive>
 
     <!-- ==================== FATURADOR modals ==================== -->
     <div v-if="fatShowNew || fatEditing" class="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4" @click.self="fatShowNew = false; fatEditing = null">

@@ -598,15 +598,12 @@ function badgeLabel(status: string): string {
 
 <template>
   <div class="space-y-4 p-4">
+    <h1 class="text-[22px] font-semibold tracking-[-0.55px]">Faturamento NF</h1>
     <RouteTabs :tabs="TABS_NF" />
     <div class="flex flex-wrap items-center justify-between gap-2">
-      <div>
-        <!-- M-241 (02/12/2026): título da tela 22px/600, −0,55px (como o PageHeader). -->
-        <h1 class="text-[22px] font-semibold tracking-[-0.55px]">Painel de Faturamento (NF)</h1>
-        <p class="text-sm text-muted-foreground">
-          Status por etapa (faturamento → etiqueta → impressão) dos pedidos das contas com cadastro de NF.
-        </p>
-      </div>
+      <p class="text-sm text-muted-foreground">
+        Status por etapa (faturamento → etiqueta → impressão) dos pedidos das contas com cadastro de NF.
+      </p>
       <div class="flex items-center gap-2">
         <label class="text-sm text-muted-foreground">Janela</label>
         <select v-model.number="dias" class="rounded-md border bg-background px-2 py-1.5 text-sm">

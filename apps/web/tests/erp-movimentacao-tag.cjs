@@ -99,19 +99,19 @@ function montarMenu(user, { host, servidor } = {}) {
 }
 const rotas = (u, o) => montarMenu(u, o).visibleSections.value.flatMap((s) => s.items.map((i) => i.to))
 function menu() {
-  assert.deepEqual(rotas(OPERADOR_PI), ['/controle-estoque', '/erp-produtos'], 'o operador ganha só o item Estoque')
+  assert.deepEqual(rotas(OPERADOR_PI), ['/controle-estoque', '/erp-produtos', '/nf-cadastros'], 'o operador ganha só o item Estoque')
   assert.deepEqual(rotas(SO_ESTOQUE), ['/erp-produtos'], 'sem o Controle de Estoque, só o Estoque')
-  assert.deepEqual(montarMenu(OPERADOR_PI).visibleSections.value[0].items.map((i) => i.label), ['Controle de Estoque', 'Estoque'])
-  assert.deepEqual(rotas(OPERADOR_SEM), ['/controle-estoque'], 'sem erp_movimentacao: como hoje')
-  assert.deepEqual(rotas(SO_PRODUTOS), ['/controle-estoque', '/erp-produtos'], 'a permissão nova não abre o menu inteiro')
-  assert.deepEqual(rotas(OPERADOR_PI, { host: 'gestaoestoque.com' }), ['/controle-estoque'], 'gestaoestoque.com: sem o item')
-  assert.deepEqual(rotas(OPERADOR_PI, { host: 'www.gestaoestoque.com' }), ['/controle-estoque'])
+  assert.deepEqual(montarMenu(OPERADOR_PI).visibleSections.value[0].items.map((i) => i.label), ['Controle de Estoque', 'Estoque', 'Faturador'])
+  assert.deepEqual(rotas(OPERADOR_SEM), ['/controle-estoque', '/nf-cadastros'], 'sem erp_movimentacao: como hoje')
+  assert.deepEqual(rotas(SO_PRODUTOS), ['/controle-estoque', '/erp-produtos', '/nf-cadastros'], 'a permissão nova não abre o menu inteiro')
+  assert.deepEqual(rotas(OPERADOR_PI, { host: 'gestaoestoque.com' }), ['/controle-estoque', '/nf-cadastros'], 'gestaoestoque.com: sem o item')
+  assert.deepEqual(rotas(OPERADOR_PI, { host: 'www.gestaoestoque.com' }), ['/controle-estoque', '/nf-cadastros'])
   // SSR: o servidor desenha o mesmo menu que o navegador (sem window; o host da requisição).
   assert.equal(typeof globalThis.window, 'undefined')
-  assert.deepEqual(rotas(OPERADOR_PI, { servidor: 'gestaoestoque.com' }), ['/controle-estoque'], 'SSR no gestaoestoque.com: sem o item')
-  assert.deepEqual(rotas(OPERADOR_PI, { servidor: 'app.hadken.com' }), ['/controle-estoque', '/erp-produtos'], 'SSR no app: com o item')
+  assert.deepEqual(rotas(OPERADOR_PI, { servidor: 'gestaoestoque.com' }), ['/controle-estoque', '/nf-cadastros'], 'SSR no gestaoestoque.com: sem o item')
+  assert.deepEqual(rotas(OPERADOR_PI, { servidor: 'app.hadken.com' }), ['/controle-estoque', '/erp-produtos', '/nf-cadastros'], 'SSR no app: com o item')
   // O useRequestURL vale mesmo com um window de outro host (o do Nuxt manda).
-  assert.deepEqual(rotas(OPERADOR_PI, { servidor: 'gestaoestoque.com', host: 'app.hadken.com' }), ['/controle-estoque'])
+  assert.deepEqual(rotas(OPERADOR_PI, { servidor: 'gestaoestoque.com', host: 'app.hadken.com' }), ['/controle-estoque', '/nf-cadastros'])
   // Quem tem outras permissões (o menu inteiro) também vê o Estoque, mas não o Pedidos.
   const sup = rotas(SUPERVISOR)
   assert.ok(sup.includes('/erp-produtos') && !sup.includes('/erp-pedidos'), JSON.stringify(sup))

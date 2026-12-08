@@ -99,7 +99,7 @@ function resto() {
 
   // ═══════════════════════════════════════════════ 2) fileiras próprias de abas → padrão
   const fileiras = {
-    'pages/nf-cadastros.vue': /<div class="abas-padrao">\s*<button\s+v-for="t in TABS"\s+:key="t\.key"\s+class="aba-padrao"\s+:class="\{ 'aba-ativa': tab === t\.key \}"/,
+    'pages/nf-cadastros.vue': /<div class="abas-padrao">\s*<button\s+v-for="t in abasVisiveis"\s+:key="t\.key"\s+class="aba-padrao"\s+:class="\{ 'aba-ativa': tab === t\.key \}"/,
     'pages/integrations.vue': /<div class="abas-padrao">\s*<button\s+class="aba-padrao"\s+:class="\{ 'aba-ativa': tab === 'integracoes' \}"[\s\S]*?class="aba-padrao"\s+:class="\{ 'aba-ativa': tab === 'automacoes' \}"/,
     'components/JuridicoPainel.vue': /<div class="abas-padrao flex-1 justify-center">[\s\S]*?class="aba-padrao"\s+:class="\{ 'aba-ativa': aba === t\.k \}"[\s\S]*?\{\{ t\.l \}\} <span>\{\{ contagemAba\[t\.k\] \|\| 0 \}\}<\/span>/,
     'pages/envios-threema.vue': /<nav class="abas-padrao" aria-label="Seções do Threema">[\s\S]*?class="aba-padrao"\s+:class="\{ 'aba-ativa': aba === k \}"/,
@@ -194,14 +194,19 @@ function resto() {
   }
   // Textos compridos à esquerda: cabeçalho junto com o corpo, em todas as telas.
   for (const [rel, re] of [
-    ['pages/nf-cadastros.vue', /<th class="px-3 py-2 text-left">Observação<\/th>/],
-    ['pages/nf-cadastros.vue', /<th class="px-3 py-2 text-left">Regra<\/th>/],
     // M-472: um laço só, na ordem do Layout ▾; a largura e o lado de cada título estão na lista de colunas.
     ['pages/store-info.vue', /<th v-for="c in colunasVisiveis" :key="c\.chave" class="px-2 py-2" :class="c\.th" :title="c\.dica">\{\{ c\.rotulo \}\}<\/th>/],
     ['pages/companies/index.vue', /<th class="px-3 py-2 text-left">obs<\/th>/],
     ['pages/redes-sociais.vue', /v-for="col in MARCA_TEXT_COLS"\s+:key="col\.key"\s+class="px-2 py-2 text-left"/],
     ['pages/sincronizacoes.vue', /<th class="px-3 py-2\.5 text-left">Erro<\/th>/],
   ]) assert.match(tpl(rel), re, `${rel}: cabeçalho do texto comprido à esquerda`)
+  const cadastro = ler('pages/nf-cadastros.vue')
+  for (const rotulo of ['Observação', 'Regra']) {
+    assert.match(cadastro, new RegExp(`rotulo: '${rotulo}', esquerda: true`), `Faturador: ${rotulo} à esquerda`)
+  }
+  for (const tabela of ['layoutEtq', 'layoutImp']) {
+    assert.match(tpl('pages/nf-cadastros.vue'), new RegExp(`<th v-for="c in ${tabela}\\.visiveis"[^>]+:class="\\{ 'text-left': c\\.esquerda \\}"`))
+  }
   assert.match(ler('pages/store-info.vue'), /rotulo: 'End\. Envio', th: 'w-32 text-left' \},\s*\{ chave: 'return_address', rotulo: 'End\. Devolução', th: 'w-32 text-left whitespace-nowrap' \},\s*\{ chave: 'flex_tag', rotulo: 'Flex', th: 'min-w-\[70px\] text-center' \},\s*\{ chave: 'observation', rotulo: 'Obs', th: 'min-w-\[160px\] text-left' \}/)
   {
     // Empresas: o campo de edição das colunas do centro escreve no centro (Empresa e obs à esquerda).
@@ -239,8 +244,8 @@ function resto() {
     assert.match(jp, /<div class="border-t px-3 py-1\.5 text-center text-\[11px\] text-muted-foreground">Data = quando foi encaminhado/)
   }
   for (const [rel, h1] of [
-    ['pages/nf-cadastros.vue', 'NF — Cadastros'],
-    ['pages/nf-faturamento.vue', 'Painel de Faturamento \\(NF\\)'],
+    ['pages/nf-cadastros.vue', 'Faturador'],
+    ['pages/nf-faturamento.vue', 'Faturamento NF'],
   ]) {
     assert.match(tpl(rel), new RegExp(`<h1 class="text-\\[22px\\] font-semibold tracking-\\[-0\\.55px\\]">${h1}</h1>`), `${rel}: título 22px/600`)
   }

@@ -83,7 +83,7 @@ _DOMINGO = 6
 LINK_PAINEL = "/nf-faturamento"
 
 ACAO_COBRAR = (
-    "Ver no Faturamento NF (Cadastros › NF Faturador › Faturamento NF) em que "
+    "Ver no Faturamento NF (Cadastros › Faturador › Faturamento NF) em que "
     "etapa o pedido parou e cobrar quem tira a etiqueta dessa conta"
 )
 ACAO_TRAVADO = (

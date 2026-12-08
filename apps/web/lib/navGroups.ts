@@ -10,6 +10,8 @@ export type RouteTab = {
   label: string
   /** Permissão de view exigida pra VER a aba (admin sempre vê). */
   resource?: Resource
+  /** Outro recurso que dá acesso a uma parte desta tela. */
+  tambemCom?: Resource[]
   /** Só admins veem a aba. */
   adminOnly?: boolean
   /** Só quem vem com esta chave `true` no /me — vale até para admin (o
@@ -41,7 +43,7 @@ export function allowedTabs(tabs: RouteTab[], user: UserLike): RouteTab[] {
   for (const t of tabs) {
     if (t.soComChave && user[t.soComChave] !== true) continue
     if (t.adminOnly && !isAdmin) continue
-    if (t.resource && !isAdmin && user.permissions?.[t.resource]?.view !== true) continue
+    if (t.resource && !isAdmin && ![t.resource, ...(t.tambemCom ?? [])].some((r) => user.permissions?.[r]?.view === true)) continue
     if (t.abas) {
       const dentro = allowedTabs(t.abas, user)
       if (!dentro.length) continue
@@ -212,6 +214,6 @@ export const TABS_CADASTROS: RouteTab[] = abasEmOrdemAZ([
 ])
 
 export const TABS_NF: RouteTab[] = [
-  { to: '/nf-cadastros', label: 'NF (Faturador)', resource: 'nf_faturador' },
+  { to: '/nf-cadastros', label: 'Faturador', resource: 'nf_faturador', tambemCom: ['controle_estoque'] },
   { to: '/nf-faturamento', label: 'Faturamento NF', resource: 'nf_faturamento' },
 ]

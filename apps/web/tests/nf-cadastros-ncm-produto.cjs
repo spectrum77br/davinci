@@ -15,6 +15,7 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path')
 const { JSDOM } = require('jsdom')
 const { window } = new JSDOM('<!doctype html><html><body></body></html>', { url: 'https://davinci.invalid/' })
+Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: window.localStorage })
 for (const n of ['window', 'document', 'Document', 'ShadowRoot', 'Element', 'HTMLElement', 'HTMLInputElement', 'HTMLSelectElement', 'HTMLOptionElement', 'SVGElement', 'Node', 'Text', 'Comment', 'Event', 'MouseEvent', 'KeyboardEvent']) globalThis[n] = n === 'window' ? window : window[n]
 const ts = require('typescript'), Vue = require('vue'), { parse, compileScript, compileTemplate } = require('vue/compiler-sfc')
 const transpile = (s) => ts.transpileModule(s, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText
@@ -30,14 +31,19 @@ const OPCOES_HOJE = [['', 'NCM padrão (fixo)'], ['importacao', 'NCM do produto 
 const OPCOES_AZ = [['produto', 'NCM do produto'], ['importacao', 'NCM do produto de importação'], ['', 'NCM padrão (fixo)']]
 
 let responder
-let _selecaoLote
-function selecaoLote() {
-  if (!_selecaoLote) {
-    _selecaoLote = {}
-    const fonte = fs.readFileSync(path.resolve(__dirname, '../composables/useSelecaoLote.ts'), 'utf8')
-    new Function('exports', 'require', transpile(fonte))(_selecaoLote, require)
+const libs = new Map()
+function requerer(nome) {
+  if (nome === 'lucide-vue-next') return icons
+  if (nome === '~/lib/navGroups') return { TABS_NF: [] }
+  if (nome === '~/assets/css/ordemColunas.css') return {}
+  if (!/^~\/(lib|composables)\//.test(nome)) return require(nome)
+  if (!libs.has(nome)) {
+    const modulo = {}
+    const fonte = fs.readFileSync(path.resolve(__dirname, '..', nome.slice(2) + '.ts'), 'utf8')
+    new Function('exports', 'require', transpile(fonte))(modulo, requerer)
+    libs.set(nome, modulo)
   }
-  return _selecaoLote
+  return libs.get(nome)
 }
 function carregar(liberada) {
   let texto = fs.readFileSync(ARQUIVO, 'utf8')
@@ -51,13 +57,12 @@ function carregar(liberada) {
   const source = compileScript(descriptor, { id: 'nfc', inlineTemplate: true }).content
   const globals = {
     definePageMeta: () => {},
+    useRequestURL: () => new URL(window.location.href),
     useApi: () => ({ api: (...a) => responder(...a) }),
     useCan: () => Vue.computed(() => true),
   }
   const mod = { exports: {} }
-  // M-571: a tela usa a peça de seleção da M-550 (o composable de verdade; os componentes, mudos).
-  const req = (n) => (n === 'lucide-vue-next' ? icons : n === '~/lib/navGroups' ? { TABS_NF: [] } : n === '~/composables/useSelecaoLote' ? selecaoLote() : require(n))
-  new Function('require', 'module', 'exports', ...Object.keys(globals), transpile(source))(req, mod, mod.exports, ...Object.values(globals))
+  new Function('require', 'module', 'exports', ...Object.keys(globals), transpile(source))(requerer, mod, mod.exports, ...Object.values(globals))
   return mod.exports
 }
 
@@ -104,7 +109,7 @@ async function montar(liberada) {
   const el = document.createElement('div'); document.body.appendChild(el)
   const app = Vue.createApp({ render: () => Vue.h(Vue.Suspense, null, { default: () => Vue.h(M.default) }) })
   const mudo = { render: () => null }
-  for (const [n, c] of Object.entries({ Button, Input, Label, RouteTabs: mudo, SelecaoLoteBarra: mudo, SelecaoLoteCaixa: mudo, SelecaoLoteResultado: mudo })) app.component(n, c)
+  for (const [n, c] of Object.entries({ Button, Input, Label, RouteTabs: mudo, FaturadorUploadNf: mudo, SelecaoLoteBarra: mudo, SelecaoLoteCaixa: mudo, SelecaoLoteResultado: mudo })) app.component(n, c)
   const avisos = []; app.config.warnHandler = (m) => { if (!/Suspense/.test(m)) avisos.push(m) }
   app.mount(el); await tick()
   const linhas = [...el.querySelectorAll('table.tabela-padrao')[0].querySelectorAll('tbody tr')]
@@ -176,8 +181,8 @@ async function travaLigada() {
   assert.equal(ncmDe('c produto').getAttribute('title'), DICA)
   assert.equal(ncmDe('d produto sem padrão').textContent.trim(), 'produto')
   const cartoes = el.querySelector('.md\\:hidden').textContent.replace(/\s+/g, ' ')
-  assert.match(cartoes, /c produto.*NCM: produto \(4202\.12\.10\)/)
-  assert.match(cartoes, /d produto sem padrão.*NCM: produtoAdsPower/)
+  assert.match(cartoes, /c produto.*NCM:\s*produto \(4202\.12\.10\)/)
+  assert.match(cartoes, /d produto sem padrão.*NCM:\s*produtoAdsPower/)
 
   // editar o "a" (padrão): as 3 opções A–Z, sem frase; trocar para "produto" mostra a frase
   await click(linhas[0])

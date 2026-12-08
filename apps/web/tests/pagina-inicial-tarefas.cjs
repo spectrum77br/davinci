@@ -79,6 +79,14 @@ const destino = async (rel, path_, opts) => {
 
   // Domínio gestaoestoque.com: todo mundo, até admin, vai para /controle-estoque.
   const dominio = '../middleware/operator-domain.global.ts'
+  assert.equal(await destino(auth, '/nf-cadastros', { user: OPERADOR }), undefined, 'operador acessa o Upload NF no Faturador')
+  assert.equal(await destino(auth, '/nf-faturamento', { user: OPERADOR }), '/controle-estoque')
+  for (const user of [ADMIN, OPERADOR]) {
+    assert.equal(await destino(dominio, '/nf-cadastros', { user, host: 'gestaoestoque.com' }), undefined)
+    assert.equal(await destino(dominio, '/nf-faturamento', { user, host: 'gestaoestoque.com' }), '/controle-estoque')
+  }
+  const SO_FATURADOR = { ...COMUM, permissions: { nf_faturador: { view: true } } }
+  assert.equal(await destino(dominio, '/nf-cadastros', { user: SO_FATURADOR, host: 'gestaoestoque.com' }), '/controle-estoque')
   for (const r of ['/', '/onboarding', '/tarefas']) {
     assert.equal(await destino(dominio, r, { user: ADMIN, host: 'gestaoestoque.com' }), '/controle-estoque', `gestaoestoque.com${r}`)
     assert.equal(await destino(dominio, r, { user: ADMIN }), undefined, `outro domínio${r}: sem desvio`)

@@ -28,6 +28,7 @@ const path = require('node:path')
 // O DOM antes do Vue (o runtime-dom guarda o `document` ao carregar).
 const { JSDOM } = require('jsdom')
 const { window } = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/nf-cadastros' })
+Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: window.localStorage })
 for (const nome of ['window', 'document', 'navigator', 'Element', 'HTMLElement', 'HTMLInputElement', 'SVGElement', 'Node', 'Text', 'Comment', 'Event', 'MouseEvent', 'KeyboardEvent', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame']) {
   if (window[nome] !== undefined) globalThis[nome] = nome === 'window' ? window : window[nome]
 }
@@ -47,6 +48,7 @@ const icones = new Proxy({}, { get: (_, nome) => ({ name: String(nome), render: 
 const libs = new Map()
 function requerer(nome) {
   if (nome === 'lucide-vue-next') return icones
+  if (nome === '~/assets/css/ordemColunas.css') return {}
   if (nome === 'vue') return Vue
   if (nome === '~/lib/navGroups') return { TABS_NF: [] }
   const m = /^~\/(lib|composables)\/(.+)$/.exec(nome)
@@ -63,6 +65,7 @@ function requerer(nome) {
 let G = null
 const AUTO = {
   definePageMeta: () => {},
+  useRequestURL: () => new URL(G.site ?? window.location.href),
   useApi: () => ({ api: (...a) => G.api(...a) }),
   // Como o composables/useCan.ts: administrador pode tudo; os outros, o que a permissão diz.
   useCan: (recurso, acao) => Vue.computed(() => G.user.role === 'admin' || G.user.permissions?.[recurso]?.[acao] === true),
@@ -84,6 +87,7 @@ const { comp: Resultado } = componente('../components/SelecaoLoteResultado.vue')
 
 const STUBS = {
   RouteTabs: { render: () => null },
+  FaturadorUploadNf: { render: () => null },
   Button: { props: ['disabled', 'size', 'variant', 'type'], setup: (p, { slots, attrs }) => () => Vue.h('button', { ...attrs, type: 'button', disabled: p.disabled }, slots.default?.()) },
   Label: { setup: (_p, { slots }) => () => Vue.h('label', slots.default?.()) },
   Input: {
@@ -263,6 +267,40 @@ const EDITA = { id: 'u-edita', role: 'user', email: 'edita@teste', permissions: 
 const EXCLUI = { id: 'u-exclui', role: 'user', email: 'exclui@teste', permissions: { nf_faturador: { view: true, edit: true, delete: true } } }
 
 ;(async () => {
+  // O upload conserva o acesso do estoque. Só o Faturador vê as tabelas de cadastro.
+  const soEstoque = { role: 'user', permissions: { controle_estoque: { view: true } } }
+  for (const [user, site] of [[soEstoque, 'https://sistema.invalid'], [ADMIN, 'https://gestaoestoque.com']]) {
+    const w = mundo({ user })
+    w.site = site
+    const t = await montar(w)
+    assert.deepEqual(t.$$('.abas-padrao button').map(texto), ['Upload NF'])
+    assert.equal(t.$('[data-acao="layout"]'), null)
+    assert.equal(t.$('[data-acao="incluir"]'), null)
+    assert.ok(!w.chamadas.some(([, url]) => url.startsWith('/api/nf-cadastro/')))
+    t.fechar()
+  }
+  {
+    const t = await montar(mundo({ user: SO_VE }))
+    assert.deepEqual(t.$$('.abas-padrao button').map(texto), ['Faturador', 'Etiqueta', 'Impressão'])
+    t.fechar()
+  }
+
+  // Cada aba recupera suas próprias colunas na ordem escolhida neste navegador.
+  localStorage.setItem('nfCadastro.faturador.colunasOrdem', JSON.stringify(['modo', 'nome', 'nf_cheia', 'observacao_duimp', 'percentual', 'sku_fonte', 'nome_fonte', 'ncm', 'ads_power', 'usuario', 'has_senha']))
+  localStorage.setItem('nfCadastro.faturador.colunasOcultas', 'ads_power')
+  {
+    const w = mundo({ user: ADMIN })
+    const t = await montar(w)
+    const colunas = () => t.$$('thead th').map(texto).slice(1)
+    assert.deepEqual(colunas().slice(0, 2), ['Modo', 'Nome'])
+    assert.ok(!colunas().includes('AdsPower'))
+    await t.aba('etiqueta')
+    assert.equal(colunas()[0], 'Plataforma')
+    assert.ok(colunas().includes('AdsPower'))
+    t.fechar()
+  }
+  localStorage.clear()
+
   // ---------------------------------------------------------------- o que saiu do código
   assert.doesNotMatch(fonte, /removeFat|removeEtq|removeImp|Trash2|> remover<|Novo faturador<\/Button>|Nova etiqueta\s*<\/Button>|Nova impressão\s*<\/Button>/, 'o "remover" e os "Novo…" saíram')
   assert.doesNotMatch(fonte, /method: 'DELETE'/, 'a tela não chama mais o DELETE de um item')
@@ -277,9 +315,14 @@ const EXCLUI = { id: 'u-exclui', role: 'user', email: 'exclui@teste', permission
   {
     const w = mundo({ user: ADMIN })
     const t = await montar(w)
-    const barra = t.$('h1').parentElement
+    assert.equal(texto(t.$('h1')), 'Faturador')
+    const abas = t.$('.abas-padrao')
+    assert.deepEqual([...abas.querySelectorAll('button')].map(texto), ['Faturador', 'Etiqueta', 'Impressão', 'Upload NF'])
+    const barra = t.$('[data-acao="incluir"]').parentElement
+    assert.ok(t.$('h1').compareDocumentPosition(abas) & Node.DOCUMENT_POSITION_FOLLOWING)
+    assert.ok(abas.compareDocumentPosition(barra) & Node.DOCUMENT_POSITION_FOLLOWING)
     const filhos = [...barra.children].map((c) => (c.matches('[data-selecao]') ? 'peça' : texto(c)))
-    assert.deepEqual(filhos, ['NF — Cadastros', 'recarregar', 'Incluir', 'peça'], 'título | recarregar | + Incluir | a peça')
+    assert.deepEqual(filhos.filter(Boolean), ['Layout', 'recarregar', 'Incluir', 'peça'], 'layout e ações abaixo das abas')
     const incluir = t.$('[data-acao="incluir"]')
     assert.equal(incluir.className, 'btn btn-sm h-7 py-0', 'branco, no tamanho da barra do molde')
     assert.ok(incluir.querySelector('[data-icone="Plus"]'), '"+ Incluir"')

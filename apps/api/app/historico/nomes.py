@@ -103,8 +103,8 @@ PAGINAS: dict[str, str] = {
     # GRAVADO no evento: os registros antigos ficam com "Cadastros › Envios Threema" e o filtro
     # por tela do Histórico acha os dois (TELAS_RENOMEADAS, abaixo).
     "/envios-threema": "Cadastros › Threema",
-    "/nf-cadastros": "NF Faturador",
-    "/nf-faturamento": "NF Faturador › Faturamento NF",
+    "/nf-cadastros": "Faturador",
+    "/nf-faturamento": "Faturador › Faturamento NF",
     "/ouvidoria": "Ouvidoria › Robôs",
     # Usuários (com Permissões) e Faturas viraram abas de Configurações em
     # 17/11/2026; antes eram Admin › Usuários / Permissões / Faturas.
@@ -137,7 +137,7 @@ API: dict[str, str] = {
     "/api/listing-requests": "Produtos › Anúncios",
     "/api/margens": "Margem",
     "/api/estoque": "Controle de Estoque",
-    "/api/nf/": "Controle de Estoque",
+    "/api/nf/": "Faturador",
     "/api/devolutions": "Devoluções",
     "/api/devolucoes-painel": "Devoluções",
     "/api/refunds": "Reembolso",
@@ -180,8 +180,8 @@ API: dict[str, str] = {
     "/api/threema": "Cadastros › Threema",
     "/api/marketing": "Marketing",
     "/api/portal": "Marketing",
-    "/api/nf-cadastro/faturamento": "NF Faturador › Faturamento NF",
-    "/api/nf-cadastro": "NF Faturador",
+    "/api/nf-cadastro/faturamento": "Faturador › Faturamento NF",
+    "/api/nf-cadastro": "Faturador",
     "/api/ouvidoria": "Ouvidoria › Robôs",
     "/api/users": "Configurações › Usuários",
     "/api/tarefas": "Tarefas",
@@ -232,6 +232,8 @@ def tela_da_api(caminho: str) -> str | None:
 # na hora do evento e nada é reescrito no banco: o filtro por tela do Histórico procura pelos
 # dois nomes e a lista de telas do filtro mostra só o de hoje (routers/historico.listar).
 TELAS_RENOMEADAS: dict[str, str] = {
+    "NF Faturador": "Faturador",
+    "NF Faturador › Faturamento NF": "Faturador › Faturamento NF",
     # M-350 (03/12/2026): Cadastros › Envios Threema virou Cadastros › Threema.
     "Cadastros › Envios Threema": "Cadastros › Threema",
     # M-517 (05/12/2026): Importação virou Compras.

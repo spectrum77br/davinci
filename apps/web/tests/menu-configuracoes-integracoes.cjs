@@ -72,7 +72,7 @@ const rotulos = (tabs) => tabs.map((t) => t.label)
   assert.equal(nav.destinoDoGrupo(nav.TABS_CADASTROS, ADMIN), '/cadastros/categoria-venda', 'admin: começa em Cadastros')
   assert.equal(nav.allowedTabs(nav.TABS_CADASTROS, parcial)[0].to, '/cadastros/lojas-celular', 'só com `cadastro`: Lojas celular')
   // As outras fileiras seguem na ordem escrita (não são deste pedido).
-  assert.deepEqual(rotulos(nav.TABS_NF), ['NF (Faturador)', 'Faturamento NF'])
+  assert.deepEqual(rotulos(nav.TABS_NF), ['Faturador', 'Faturamento NF'])
   assert.ok(tos(nav.allowedTabs(nav.TABS_CADASTROS, ADMIN)).includes('/envios-threema'))
   for (const u of [ADMIN_SEM_HISTORICO]) assert.ok(tos(nav.allowedTabs(nav.TABS_CADASTROS, u)).includes('/envios-threema'))
   for (const u of [GESTOR, SO_ALERTAS, COMUM, OPERADOR]) {
@@ -150,6 +150,10 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
   }
   // Admin: Configurações agrupa Usuários e Faturas; Cadastros agrupa Integrações.
   const adm = montarMenu(ADMIN)
+  assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_NF, OPERADOR)), ['Faturador'])
+  assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_NF, COMUM)), [])
+  assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_NF, P({ role: 'user', permissions: { nf_faturamento: v } }))), ['Faturamento NF'])
+  assert.equal(secao(adm, 'Cadastros').items.find((i) => i.to === '/nf-cadastros')?.label, 'Faturador')
   assert.deepEqual(itens(adm, 'Admin'), ['Configurações'])
   const cfgItem = secao(adm, 'Admin').items[0]
   assert.equal(cfgItem.to, '/configuracoes')
@@ -196,7 +200,7 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
   assert.deepEqual(itens(com, 'Admin'), ['Configurações', 'Tarefas'])
   assert.equal(secao(com, 'Admin').items[0].to, '/configuracoes')
   assert.deepEqual(itens(com, 'Cadastros'), ['Imobilizado'], 'sem Integrações, o Cadastros dele não muda')
-  assert.deepEqual(montarMenu(OPERADOR).visibleSections.value.flatMap((s) => s.items.map((i) => i.to)), ['/controle-estoque'])
+  assert.deepEqual(montarMenu(OPERADOR).visibleSections.value.flatMap((s) => s.items.map((i) => i.to)), ['/controle-estoque', '/nf-cadastros'])
 
   // M-117: "Dashboard" e "Primeiros passos" saíram do menu; ele começa em Operação › Produtos,
   // sem bloco sem título no alto.

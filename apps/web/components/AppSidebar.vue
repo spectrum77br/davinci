@@ -183,6 +183,8 @@ function groupItem(
   }
 }
 
+const itemFaturadorUpload: Item = { to: '/nf-cadastros', label: 'Faturador', icon: ReceiptText }
+
 const sections = computed<Section[]>(() => [
   // 27/11/2026 (M-117): o bloco sem título com "Dashboard" (/) e "Primeiros
   // passos" (/onboarding) saiu do menu — o menu começa em Operação. Desde a
@@ -285,8 +287,10 @@ const sections = computed<Section[]>(() => [
       // Empresas + Cadastros + Lojas + Segmentos viraram abas de um item só;
       // Integrações (com Sincronizações, Alertas e Histórico) também.
       groupItem(TABS_CADASTROS, { label: 'Cadastros', icon: ContactRound }),
-      // NF (Faturador) + Faturamento NF idem.
-      groupItem(TABS_NF, { label: 'NF Faturador', icon: ReceiptText }),
+      // No portal de estoque o Faturador abre exclusivamente o Upload NF.
+      naGestaoEstoque
+        ? (auth.isAdmin || auth.user?.permissions?.controle_estoque?.view === true ? itemFaturadorUpload : null)
+        : groupItem(TABS_NF, { label: 'Faturador', icon: ReceiptText }),
     ].filter((x): x is Item => x !== null),
   },
   {
@@ -358,6 +362,7 @@ const visibleSections = computed(() => {
           ...(soMovimentacao.value && auth.user?.permissions?.controle_estoque?.view !== true ? [] : [{ to: '/controle-estoque', label: 'Controle de Estoque', icon: Warehouse }]),
           // M-258: o operador de estoque ganha só o item e a página "Estoque" (a aba Movimentação).
           ...(soMovimentacao.value ? [{ to: '/erp-produtos', label: 'Estoque', icon: Package }] : []),
+          ...(auth.user?.permissions?.controle_estoque?.view === true ? [itemFaturadorUpload] : []),
         ],
       },
     ]

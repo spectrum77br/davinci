@@ -51,6 +51,7 @@ export default defineNuxtRouteMiddleware(async (to) => {
     && (auth.user.stock_tags?.length ?? 0) > 0
     && !hasOtherGrant
     && to.path !== '/controle-estoque'
+    && !(temControle && to.path === '/nf-cadastros')
     // M-258: quem tem a aba Movimentação (erp_movimentacao) ou a Produtos (erp_produtos) também abre o Estoque.
     && !(temEstoque && to.path === '/erp-produtos')
     && !(!temControle && to.path === '/403')

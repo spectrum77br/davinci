@@ -126,8 +126,8 @@ async function run() {
   assert.ok(posTabs > header.index + header[0].length, 'tabs come right after the header')
   assert.ok(posTabs < html.indexOf('class="stock-filters'), 'tabs come before the filters')
   assert.deepEqual(
-    [...html.slice(posTabs).matchAll(/<button type="button" aria-pressed="(true|false)"[^>]*>[\s\S]*?<\/(?:svg|i)>\s*([^<]+?)\s*<\/button>/g)].slice(0, 4).map((m) => m[2]),
-    ['Estoque', 'Pedidos', 'Envios', 'Upload NF'],
+    [...html.slice(posTabs, html.indexOf('class="stock-filters')).matchAll(/<button type="button" aria-pressed="(true|false)"[^>]*>[\s\S]*?<\/(?:svg|i)>\s*([^<]+?)\s*<\/button>/g)].map((m) => m[2]),
+    ['Estoque', 'Pedidos', 'Envios'],
   )
   let mobile = section(html, 'Produtos em estoque')
   assert.deepEqual(tags(mobile, 'h2'), [PRODUCT.nome])

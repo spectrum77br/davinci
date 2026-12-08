@@ -28,5 +28,5 @@ assert.match(botao, /:href="etiquetaUrl\(row\)"/, 'a caixinha está DENTRO do bo
 assert.match(botao, /:title="row\.nf_caixa \? 'Saem 3 páginas:[^']*DENTRO DA CAIXA' : 'Abrir etiqueta pronta pra impressão'"/)
 assert.ok(!/última vai na caixa/.test(tpl), 'sem o selo antigo embaixo do botão')
 assert.match(descriptor.scriptSetup.content, /nf_caixa\?: boolean/)
-assert.match(descriptor.scriptSetup.content, /Package,\n\} from 'lucide-vue-next'/)
+assert.match(descriptor.scriptSetup.content, /import\s*\{[^}]*\bPackage\b[^}]*\}\s*from 'lucide-vue-next'/)
 console.log('PASS: caixinha dentro do Imprimir só com nf_caixa; título com as 3 páginas; sem selo fora do botão')

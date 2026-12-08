@@ -244,7 +244,7 @@ export const RESOURCE_LABELS: Record<Resource, string> = {
   // M-148: a tela Cadastros de antes virou as sub-abas Lojas e-mail, Lojas celular e Lojas servidor.
   cadastro: 'Cadastro — Contas e-mail, Contas celular e Contas servidor',
   lojas_info: 'Contas (info)',
-  nf_faturador: 'NF (Faturador)',
+  nf_faturador: 'Faturador',
   nf_faturamento: 'Faturamento NF',
   emissao_servico: 'Contabilidade (Emissão de Serviço e Compra)',
   segmentos: 'Segmentos',
