@@ -1233,6 +1233,18 @@ class Settings(BaseSettings):
     # subir, o valor lido (`vendas_linhas_sem_produto_modelo` em `startup` e `worker_startup`).
     vendas_linhas_sem_produto_modelo: bool = True
 
+    # 07/12/2026 (M-618): o produto excluído no cadastro do ERP (lixeira do Estoque › Produtos
+    # ou API, product.delete) fica "E" na cópia products logo depois (services/
+    # produto_excluido_copia, `marcar_na_copia`, chamada pela M-617 depois de cada exclusão) — e
+    # "E" publica 0 em todos os anúncios do produto (estoque_familia.saldo_publicavel). Nasce
+    # DESLIGADA: a função só simula e escreve no log o que faria. A limpeza única dos que já estão
+    # excluídos é o script scripts/produtos_excluidos_copia_m618 (--simular, o padrão; só grava
+    # com --gravar). A trava que impede a leitura diária e a sincronização de trocar esse "E" por
+    # "A" ou "I" vale sempre (não depende desta chave). Ligar: COPIA_MARCA_EXCLUIDO_DO_ERP=true
+    # no .env (ou o padrão aqui) e recriar a API e os workers; cada processo escreve no log, ao
+    # subir, o valor lido (`copia_marca_excluido_do_erp` em `startup` e `worker_startup`).
+    copia_marca_excluido_do_erp: bool = False
+
     # Prioridade de estoque: como o robô troca o SKU do pedido no Bling.
     # False (hoje) = EDITA o item; o Bling guarda a composição antiga colada
     # nesse item e baixa o kit velho, por isso o robô compensa com POST

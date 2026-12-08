@@ -154,6 +154,8 @@ async def lifespan(app: FastAPI):
         env=settings.env,
         # M-620: o valor da chave da M-584 que a API leu (o mesmo dos workers).
         vendas_linhas_sem_produto_modelo=settings.vendas_linhas_sem_produto_modelo,
+        # 07/12/2026 (M-618): a chave do "E" na cópia do produto excluído no cadastro do ERP.
+        copia_marca_excluido_do_erp=settings.copia_marca_excluido_do_erp,
     )
     try:
         await promote_owner_if_needed()

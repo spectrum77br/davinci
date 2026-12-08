@@ -43,7 +43,7 @@ from app.models import (
     ProductLink,
 )
 from app.security.cipher import decrypt_json, encrypt_json
-from app.services import saldo_lojas_erp
+from app.services import produto_excluido_copia, saldo_lojas_erp
 from app.services.job_details import append_job_detail
 from app.services.marketplaces.bling import (
     BLING_PRODUCTS_PAGE_SIZE,
@@ -133,6 +133,15 @@ async def _reconcile_excluidos(
         for bpid, p in product_by_bpid.items()
         if p.situacao == "E" and bpid in seen_bpids
     ]
+    if resurrected:
+        # 07/12/2026 (M-618): o código excluído no cadastro do ERP ("deleted") fica 'E' mesmo
+        # de volta na lista do Bling — a trava única (produto_excluido_copia.segurados).
+        segurados = await produto_excluido_copia.segurados(p.sku for p in resurrected)
+        if segurados:
+            summary["resurrect_segurados_erp"] = sorted(segurados)[:200]
+            resurrected = [
+                p for p in resurrected if produto_excluido_copia.chave(p.sku) not in segurados
+            ]
     for p in resurrected:
         p.situacao = "A"
     summary["reconciled_resurrected"] = len(resurrected)

@@ -6396,6 +6396,8 @@ async def startup(ctx: dict) -> None:
     logger.info(
         "worker_startup",
         vendas_linhas_sem_produto_modelo=get_settings().vendas_linhas_sem_produto_modelo,
+        # 07/12/2026 (M-618): a chave do "E" na cópia (a parte da M-617 roda na fila da tela).
+        copia_marca_excluido_do_erp=get_settings().copia_marca_excluido_do_erp,
     )
 
 
