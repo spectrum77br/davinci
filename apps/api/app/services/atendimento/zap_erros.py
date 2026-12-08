@@ -102,6 +102,47 @@ EFEITOS_QUE_PAUSAM = frozenset(
 # Pelo webhook, o efeito forte só vale com este tanto de wamids diferentes em 24 h.
 OCORRENCIAS_PARA_EFEITO_FORTE = 2
 
+# ── O envio parado por causa da CONTA na Meta (08/12/2026) ────────────────
+# As marcas em `numero.saude`. `pausado_pela_meta` é a de sempre (o efeito do
+# 368/131031/131042 acima); desde 08/12/2026 o bloqueio da CONTA avisado pelo
+# webhook (`account_update`: violação, DISABLE) também pausa o número e grava
+# a mesma marca, com `origem = ORIGEM_CONTA`. Quando a Meta DEVOLVE a conta
+# (REINSTATE), o envio NÃO religa sozinho: a marca vira `retido_apos_devolucao`
+# e só sai quando o administrador liga o envio de novo na tela. Motivo: nos 3
+# bloqueios de 11/2026 e 12/2026 a conta caiu de novo 1,5 a 2 min depois da
+# primeira resposta mandada por ela — voltar a mandar tem de ser decisão de
+# gente, não efeito de um webhook.
+CHAVE_PAUSADO_PELA_META = "pausado_pela_meta"
+CHAVE_RETIDO = "retido_apos_devolucao"
+ORIGEM_CONTA = "account_update"
+PAUSA_BLOQUEIO = "bloqueio"
+PAUSA_DEVOLVIDA = "devolvida"
+
+
+def pausa_da_conta(saude: dict | None, saude_status: str | None) -> tuple[str, str | None] | None:
+    """O envio deste número está parado por causa da CONTA na Meta? PURA.
+
+    `(PAUSA_BLOQUEIO, quando)` — a conta está bloqueada e o número foi pausado
+    pelo aviso do webhook; `(PAUSA_DEVOLVIDA, quando)` — a Meta devolveu a
+    conta e o envio espera o administrador; None — nenhum dos dois (a pausa,
+    se houver, é de outra coisa). `quando` é o ISO gravado na marca.
+    """
+    saude = saude or {}
+    pausa = saude.get(CHAVE_PAUSADO_PELA_META)
+    if (
+        isinstance(pausa, dict)
+        and pausa.get("origem") == ORIGEM_CONTA
+        and saude_status == "restrito"
+    ):
+        em = pausa.get("em")
+        return PAUSA_BLOQUEIO, em if isinstance(em, str) else None
+    retido = saude.get(CHAVE_RETIDO)
+    if isinstance(retido, dict):
+        em = retido.get("em")
+        return PAUSA_DEVOLVIDA, em if isinstance(em, str) else None
+    return None
+
+
 FRASE_AMBIGUO = "Não sabemos se saiu: a Meta não respondeu. Confira antes de repetir."
 FRASE_DESCONHECIDO = "A Meta recusou a mensagem"
 
@@ -357,7 +398,9 @@ async def aplicar_efeito(
     if efeito in EFEITOS_QUE_PAUSAM:
         numero.envio_ligado = False
         numero.saude_status = "erro" if efeito == EFEITO_PAUSAR_PAGAMENTO else "restrito"
-        saude["pausado_pela_meta"] = {"code": code, "em": agora.isoformat(), "origem": origem}
+        saude[CHAVE_PAUSADO_PELA_META] = {"code": code, "em": agora.isoformat(), "origem": origem}
+        # Erro novo da Meta depois de uma devolução: a pausa agora é deste erro.
+        saude.pop(CHAVE_RETIDO, None)
         if numero.saude_status == "restrito" and frase_efeito:
             # A barra mantém o aviso (`zap_entrada._saude_ok` lê a `restricao`).
             saude["restricao"] = frase_efeito

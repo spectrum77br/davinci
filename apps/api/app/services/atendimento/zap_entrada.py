@@ -645,6 +645,11 @@ async def _canal(session: AsyncSession, numero: AtendimentoZapNumero) -> Atendim
     return canal
 
 
+def _eh_frase_de_restricao(texto: str | None) -> bool:
+    """O texto é a frase que o `account_update` de bloqueio gravou? PURA."""
+    return bool(texto) and str(texto).startswith(_FRASE_RESTRICAO_PADRAO)
+
+
 def _aviso_que_fica(numero: AtendimentoZapNumero) -> str | None:
     """A frase que a mensagem seguinte NÃO apaga da barra; None = nenhuma. PURA.
 
@@ -1569,14 +1574,31 @@ async def _conta_ou_erro(
         # A Meta reabilitou a conta (vem como `DISABLED_UPDATE`: o "DISABLED"
         # do nome NÃO é restrição aqui). A barra volta a `ok`.
         logger.warning("zap_conta_reabilitada", conta=str(conta.id), evento=evento)
+        if _eh_frase_de_restricao(conta.ultimo_erro):
+            conta.ultimo_erro, conta.ultimo_erro_code, conta.ultimo_erro_em = None, None, None
         for n in await zap_contas.numeros_da_conta(session, conta):
             if n.saude_status == "restrito":
+                saude = dict(n.saude or {})
+                restricao = _texto(saude.pop("restricao", None))
+                saude.pop("restricao_em", None)
+                # O envio NÃO religa sozinho (08/12/2026): o número que a Meta
+                # pausou continua pausado e a marca vira "devolvida" — quem
+                # religa é o administrador, na tela (`zap_erros`, no alto).
+                pausa = saude.pop(zap_erros.CHAVE_PAUSADO_PELA_META, None)
+                if isinstance(pausa, dict) and not n.envio_ligado:
+                    saude[zap_erros.CHAVE_RETIDO] = {
+                        "em": _iso(agora),
+                        "pausado_em": pausa.get("em"),
+                    }
                 n.saude_status = "ok"
-                n.saude = {
-                    k: v
-                    for k, v in (n.saude or {}).items()
-                    if k not in ("restricao", "restricao_em")
-                }
+                n.saude = saude
+                # O "Último erro" da tela era a frase do bloqueio: sem isto ela
+                # ficava vermelha para sempre num número já devolvido (Dream 2
+                # e Locafacil, de 25/11 a 08/12/2026). Erro de outra coisa fica.
+                if n.ultimo_erro and (
+                    n.ultimo_erro == restricao or _eh_frase_de_restricao(n.ultimo_erro)
+                ):
+                    n.ultimo_erro, n.ultimo_erro_code, n.ultimo_erro_em = None, None, None
                 _saude_ok(await _canal(session, n), n, agora)
         await session.flush()
         return R_GRAVADO
@@ -1587,8 +1609,32 @@ async def _conta_ou_erro(
         for n in await zap_contas.numeros_da_conta(session, conta):
             n.saude_status = "restrito"
             # A frase fica no número: a mensagem seguinte não apaga o aviso (`_saude_ok`).
-            n.saude = {**(n.saude or {}), "restricao": frase, "restricao_em": _iso(agora)}
-            n.ultimo_erro, n.ultimo_erro_em = frase, agora
+            saude = {**(n.saude or {}), "restricao": frase, "restricao_em": _iso(agora)}
+            # O número PARA de mandar aqui (08/12/2026): antes o envio seguia
+            # "ligado" numa conta bloqueada e a tela dizia "o envio foi pausado"
+            # sem ter pausado. A marca só entra no número que estava mandando,
+            # no que este mesmo bloqueio já pausou (a Meta manda dois avisos
+            # seguidos, ACCOUNT_VIOLATION e DISABLED_UPDATE) e no que esperava
+            # o administrador depois de uma devolução (bloqueado de novo); o
+            # que uma pessoa já tinha pausado continua sendo pausa de pessoa.
+            anterior = saude.get(zap_erros.CHAVE_PAUSADO_PELA_META)
+            ja_deste_bloqueio = (
+                isinstance(anterior, dict) and anterior.get("origem") == zap_erros.ORIGEM_CONTA
+            )
+            retido = isinstance(saude.get(zap_erros.CHAVE_RETIDO), dict)
+            if n.envio_ligado or ja_deste_bloqueio or retido:
+                saude[zap_erros.CHAVE_PAUSADO_PELA_META] = {
+                    "code": None,
+                    "em": anterior.get("em") if ja_deste_bloqueio else _iso(agora),
+                    "origem": zap_erros.ORIGEM_CONTA,
+                    "evento": evento.lower()[:48],
+                }
+                saude.pop(zap_erros.CHAVE_RETIDO, None)
+                if n.envio_ligado:
+                    logger.error("zap_numero_pausado_pelo_bloqueio", numero=str(n.id))
+                n.envio_ligado = False
+            n.saude = saude
+            n.ultimo_erro, n.ultimo_erro_code, n.ultimo_erro_em = frase, None, agora
             _saude_erro(await _canal(session, n), frase, agora)
         await session.flush()
         return R_GRAVADO

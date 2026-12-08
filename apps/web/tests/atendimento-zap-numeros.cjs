@@ -176,6 +176,29 @@ const mainPy = api('main.py')
   const envio = trecho(setup, 'async function mudarEnvio', '\n}\n')
   assert.match(envio, /if \(ligar\) \{[\s\S]*confirm\(/)
   assert.match(envio, /await pausar\(n\)/)
+  // O envio parado por causa da CONTA na Meta (08/12/2026): o bloqueio pausa o
+  // número e a devolução NÃO religa sozinha — a tela diz por quê embaixo de
+  // "pausado", e quem liga de novo lê o aviso na confirmação.
+  assert.match(envio, /confirm\(`LIGAR o envio de \$\{nomeDoNumero\(n\)\}\?\\n\\n\$\{avisoAoLigar\(n, /, 'o aviso entra na confirmação de ligar')
+  assert.match(tpl, /v-if="notaDaPausa\(n, /, 'a nota embaixo de "pausado"')
+  assert.equal(Z.notaDaPausa({ envio_ligado: false, envio_pausa: 'bloqueio' }, '01/12, 10:19'), 'pausado pelo bloqueio da Meta (01/12, 10:19)')
+  assert.match(Z.notaDaPausa({ envio_ligado: false, envio_pausa: 'devolvida' }, '08/12, 13:00'), /a Meta devolveu a conta em 08\/12, 13:00: o envio só volta quando você ligar aqui/)
+  assert.equal(Z.notaDaPausa({ envio_ligado: true, envio_pausa: 'devolvida' }, ''), '', 'ligado não tem nota')
+  assert.equal(Z.notaDaPausa({ envio_ligado: false, envio_pausa: null }, ''), '', 'pausa de pessoa não tem nota da Meta')
+  assert.equal(Z.notaDaPausa({ envio_ligado: false }, ''), '', 'API antiga (sem o campo) não quebra')
+  assert.match(Z.avisoAoLigar({ envio_pausa: 'devolvida' }, '08/12, 13:00'), /^ATENÇÃO: a Meta devolveu a conta deste número em 08\/12, 13:00, depois de um bloqueio\.[\s\S]*\n\n$/)
+  assert.match(Z.avisoAoLigar({ envio_pausa: 'bloqueio' }, ''), /^ATENÇÃO: a Meta mantém a conta deste número BLOQUEADA\.[\s\S]*\n\n$/)
+  assert.equal(Z.avisoAoLigar({ envio_pausa: null }, ''), '')
+  // Os dois valores e os campos são os do backend (`zap_erros`, `NumeroZapOut`).
+  const errosPy = api('services/atendimento/zap_erros.py')
+  assert.match(errosPy, /^PAUSA_BLOQUEIO = "bloqueio"$/m)
+  assert.match(errosPy, /^PAUSA_DEVOLVIDA = "devolvida"$/m)
+  const schemaPy = api('schemas/atendimento_zap.py')
+  assert.match(schemaPy, /^ {4}envio_pausa: str \| None = None$/m)
+  assert.match(schemaPy, /^ {4}envio_pausa_em: datetime \| None = None$/m)
+  // Fora da API numa etapa em que isso é o esperado (Preparando): pill neutra, sem vermelho.
+  assert.equal(Z.conexaoInfo('fora_da_api').label, 'Fora da API oficial')
+  assert.doesNotMatch(Z.CONEXAO.fora_da_api.cls, /red/)
   // Registrar: modal próprio, "1 tentativa", e o aviso de parar.
   assert.match(tpl, /Registrar \(1 tentativa\)/)
   assert.match(tpl, /fale com o suporte da Meta/)

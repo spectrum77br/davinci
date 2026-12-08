@@ -62,6 +62,8 @@ export type NumeroZap = {
   verified_name: string | null; nome_status: string | null; nome_na_barra: string | null
   marca_id: string | null; canal_id: string | null; modo: string | null; teste: boolean
   etapa: string; caso_migracao: string | null; envio_ligado: boolean; destinos_teste: string[]
+  // O envio parado por causa da CONTA na Meta: 'bloqueio' | 'devolvida' (ou null) e desde quando.
+  envio_pausa?: string | null; envio_pausa_em?: string | null
   teto_dia: number | null; teto_efetivo: number; enviados_hoje: number; respostas_mes: number; cobradas_mes: number
   saude_status: string; qualidade: string | null; limite: string | null; conexao: { codigo: string; frase: string }
   ultimo_recebido_em: string | null; ultimo_enviado_em: string | null; ultimo_erro: string | null; ultimo_erro_em: string | null
@@ -101,6 +103,22 @@ export function podeLigarEnvio(n: Pick<NumeroZap, 'etapa'>): boolean {
   return ETAPAS_QUE_ENVIAM.includes(n.etapa)
 }
 
+// O envio parado por causa da CONTA na Meta (`zap_erros.pausa_da_conta`,
+// 08/12/2026): o bloqueio pausa o número, e quando a Meta devolve a conta o
+// envio NÃO religa sozinho — espera o administrador. A nota fica embaixo de
+// "pausado"; o aviso entra na confirmação de ligar. `quando` já vem formatado.
+export function notaDaPausa(n: Pick<NumeroZap, 'envio_ligado' | 'envio_pausa'>, quando: string): string {
+  if (n.envio_ligado) return ''
+  if (n.envio_pausa === 'bloqueio') return `pausado pelo bloqueio da Meta${quando ? ` (${quando})` : ''}`
+  if (n.envio_pausa === 'devolvida') return `a Meta devolveu a conta${quando ? ` em ${quando}` : ''}: o envio só volta quando você ligar aqui`
+  return ''
+}
+export function avisoAoLigar(n: Pick<NumeroZap, 'envio_pausa'>, quando: string): string {
+  if (n.envio_pausa === 'bloqueio') return 'ATENÇÃO: a Meta mantém a conta deste número BLOQUEADA. Com a conta bloqueada a Meta recusa as mensagens deste número.\n\n'
+  if (n.envio_pausa === 'devolvida') return `ATENÇÃO: a Meta devolveu a conta deste número${quando ? ` em ${quando}` : ''}, depois de um bloqueio. Nos 3 bloqueios de novembro e dezembro de 2026, a conta bloqueada caiu de 1 a 2 minutos depois de uma resposta enviada por ela. Ligue só se a decisão é voltar a responder por este número.\n\n`
+  return ''
+}
+
 // O caso do roteiro do dia da troca (§13.3).
 export const CASOS: { value: string; label: string }[] = [
   { value: 'A', label: 'A — o número está na API numa conta do Duoke (troca de conta)' },
@@ -119,6 +137,8 @@ export const CONEXAO: Record<string, { label: string; cls: string }> = {
   erro: { label: 'Erro da Meta', cls: 'bg-red-500/15 text-red-700 dark:text-red-300' },
   webhook_outro: { label: 'Indo para outro lugar', cls: 'bg-red-500/15 text-red-700 dark:text-red-300' },
   nao_registrado: { label: 'Não registrado na API', cls: 'bg-red-500/15 text-red-700 dark:text-red-300' },
+  // Fora da API numa etapa em que isso é o esperado (o número está no celular de alguém): não é defeito.
+  fora_da_api: { label: 'Fora da API oficial', cls: 'bg-muted text-muted-foreground' },
   webhook_nao_conferido: { label: 'Webhook não conferido', cls: 'bg-amber-500/15 text-amber-800 dark:text-amber-300' },
 }
 
@@ -527,7 +547,7 @@ async function mudarEnvio(n: NumeroZap, ev: Event) {
   const caixa = ev.target as HTMLInputElement
   const ligar = caixa.checked
   if (ligar) {
-    if (!confirm(`LIGAR o envio de ${nomeDoNumero(n)}?\n\nA equipe passa a poder responder este número pelo DaVinci (se as chaves do servidor estiverem ligadas e o modo for Humano). Combine com quem usa o Duoke para o cliente não receber duas respostas.`)) {
+    if (!confirm(`LIGAR o envio de ${nomeDoNumero(n)}?\n\n${avisoAoLigar(n, n.envio_pausa_em ? fmtDataHora(n.envio_pausa_em) : '')}A equipe passa a poder responder este número pelo DaVinci (se as chaves do servidor estiverem ligadas e o modo for Humano). Combine com quem usa o Duoke para o cliente não receber duas respostas.`)) {
       caixa.checked = false
       return
     }
@@ -850,6 +870,7 @@ async function reprocessar() {
                         <input type="checkbox" :checked="n.envio_ligado" :disabled="!podeMexer || ocupado === `numero:${n.id}` || (!n.envio_ligado && (!mexe || !podeLigarEnvio(n)))" :aria-label="`envio de ${nomeDoNumero(n)}`" @change="mudarEnvio(n, $event)" />
                         <span :class="n.envio_ligado ? 'font-medium text-emerald-700 dark:text-emerald-300' : 'text-muted-foreground'">{{ n.envio_ligado ? 'ligado' : 'pausado' }}</span>
                       </label>
+                      <div v-if="notaDaPausa(n, n.envio_pausa_em ? fmtDataHora(n.envio_pausa_em) : '')" class="mt-0.5 max-w-[180px] text-[10px] leading-tight text-amber-700 dark:text-amber-300">{{ notaDaPausa(n, n.envio_pausa_em ? fmtDataHora(n.envio_pausa_em) : '') }}</div>
                     </td>
                     <td class="px-2 py-1.5 text-muted-foreground" title="o modo se troca na tabela das caixas, abaixo">{{ n.modo === 'humano' ? 'Humano' : n.modo === 'observar' ? 'Observar' : (n.modo || '—') }}</td>
                     <td class="px-2 py-1.5">

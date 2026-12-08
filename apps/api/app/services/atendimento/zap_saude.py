@@ -146,6 +146,8 @@ A_TOKEN_INVALIDO = "token_invalido"  # noqa: S105 — código do alarme, não se
 A_TOKEN_VENCENDO = "token_vencendo"  # noqa: S105
 A_TOKEN_NAO_CONFERIDO = "token_nao_conferido"  # noqa: S105
 A_RESTRITO = "numero_restrito"
+# A Meta devolveu a conta e o envio espera o administrador (08/12/2026).
+A_DEVOLVIDA = "conta_devolvida"
 A_ERRO_NUMERO = "numero_com_erro"
 A_QUALIDADE = "qualidade_caiu"
 A_WEBHOOK = "webhook_em_outro_lugar"
@@ -554,6 +556,11 @@ def conexao(
     if zap_cadastro.P_STATUS_META in problemas:
         return "restrito", problemas[zap_cadastro.P_STATUS_META]
     if zap_cadastro.P_NAO_REGISTRADO in problemas:
+        if zap_cadastro.fora_da_api_por_escolha(numero):
+            # Preparando, Aguardando o Duoke, Pausado, Desligado: estar fora da
+            # API é o esperado (o número está no celular de alguém) — não é
+            # defeito nem pede o Registrar (Vita, 08/12/2026).
+            return "fora_da_api", "Fora da API oficial do WhatsApp (no celular ou sem uso)"
         return "nao_registrado", "Não registrado na API do WhatsApp: use Registrar"
     if (numero.saude or {}).get("webhook_outro"):
         return "webhook_outro", "Mensagens indo para outro lugar"
@@ -715,17 +722,46 @@ def _alertas_da_conta(
     return out
 
 
+# O aviso da devolução fica no sino por este tanto; depois, só a nota na tela.
+_DEVOLVIDA_AVISA_POR = timedelta(hours=72)
+
+
+def _alerta_da_devolucao(numero: AtendimentoZapNumero, agora: datetime) -> Alerta | None:
+    """A Meta devolveu a conta e o envio espera o administrador (`zap_erros`). PURA."""
+    pausa = zap_erros.pausa_da_conta(numero.saude, numero.saude_status)
+    if pausa is None or pausa[0] != zap_erros.PAUSA_DEVOLVIDA or numero.envio_ligado:
+        return None
+    em = zap_cadastro._data(pausa[1])
+    if em is None or agora - em >= _DEVOLVIDA_AVISA_POR:
+        return None
+    quando = em.astimezone(_SP).strftime("%d/%m às %H:%M")
+    return Alerta(
+        A_DEVOLVIDA,
+        AVISO,
+        f"{nome_do_numero(numero)}: a Meta devolveu a conta deste número em {quando}. O envio "
+        "continua pausado até o administrador religar (coluna Envio).",
+        numero_ref=numero.id,
+    )
+
+
 def _alertas_do_numero(numero: AtendimentoZapNumero, agora: datetime) -> list[Alerta]:
     out: list[Alerta] = []
     nome = nome_do_numero(numero)
     saude = numero.saude or {}
+    devolvida = _alerta_da_devolucao(numero, agora)
+    if devolvida is not None:
+        out.append(devolvida)
     if numero.saude_status == "restrito":
         out.append(
             Alerta(
                 A_RESTRITO,
                 ERRO,
                 f"{nome}: {saude.get('restricao') or 'a Meta restringiu este número'}. "
-                "O envio foi pausado; veja no WhatsApp Manager.",
+                + (
+                    "O envio continua LIGADO aqui; veja no WhatsApp Manager."
+                    if numero.envio_ligado
+                    else "O envio foi pausado; veja no WhatsApp Manager."
+                ),
                 numero_ref=numero.id,
             )
         )
@@ -943,6 +979,7 @@ _TITULOS = {
     A_TOKEN_VENCENDO: "token vencendo",
     A_TOKEN_NAO_CONFERIDO: "token não conferido",
     A_RESTRITO: "número restrito pela Meta",
+    A_DEVOLVIDA: "a Meta devolveu a conta do número",
     A_ERRO_NUMERO: "erro da Meta no número",
     A_QUALIDADE: "qualidade do número caiu",
     A_WEBHOOK: "mensagens indo para outro lugar",

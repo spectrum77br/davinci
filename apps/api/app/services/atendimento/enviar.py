@@ -356,6 +356,15 @@ MOTIVO_ZAP_SEM_NUMERO = "Este número de WhatsApp não está mais cadastrado no 
 MOTIVO_ZAP_NUMERO_PAUSADO = (
     "Este número está pausado no DaVinci (Contas e modo → Números do WhatsApp)."
 )
+# O envio parado por causa da CONTA na Meta (08/12/2026, `zap_erros.pausa_da_conta`).
+MOTIVO_ZAP_CONTA_BLOQUEADA = (
+    "A Meta bloqueou a conta deste número do WhatsApp e o envio por ele foi pausado. "
+    "Avise o administrador (Contas e modo → Números do WhatsApp)."
+)
+MOTIVO_ZAP_CONTA_DEVOLVIDA = (
+    "A Meta devolveu a conta deste número depois de um bloqueio, mas o envio continua "
+    "pausado até o administrador religar (Contas e modo → Números do WhatsApp)."
+)
 MOTIVO_ZAP_EM_OBSERVACAO = "Este número está em observar: quem responde é o Duoke."
 MOTIVO_ZAP_SEM_CREDENCIAL = (
     "A conexão com a Meta deste número caiu. Peça ao administrador um token novo."
@@ -716,9 +725,15 @@ def _motivo_numero_pausado(numero: AtendimentoZapNumero) -> str:
     Meta, a restrição) não aparecia.
     """
     saude = numero.saude or {}
-    pausa = saude.get("pausado_pela_meta")
+    da_conta = zap_erros.pausa_da_conta(saude, numero.saude_status)
+    if da_conta is not None and da_conta[0] == zap_erros.PAUSA_BLOQUEIO:
+        # O bloqueio da CONTA não tem código da Meta: a frase é própria.
+        return MOTIVO_ZAP_CONTA_BLOQUEADA
+    pausa = saude.get(zap_erros.CHAVE_PAUSADO_PELA_META)
     if isinstance(pausa, dict) and numero.saude_status in ("erro", "restrito"):
         return f"{zap_erros.frase(pausa.get('code'))} O número foi pausado por aviso da Meta."
+    if da_conta is not None:
+        return MOTIVO_ZAP_CONTA_DEVOLVIDA
     return MOTIVO_ZAP_NUMERO_PAUSADO
 
 

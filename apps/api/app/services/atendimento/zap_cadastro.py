@@ -274,6 +274,34 @@ P_STATUS_META = "status_meta"
 P_NOME_RECUSADO = "nome_recusado"
 P_WEBHOOK_NAO_CONFERIDO = "webhook_nao_conferido"
 
+FRASE_NAO_REGISTRADO = (
+    "este número NÃO está registrado na API do WhatsApp (Cloud API): use "
+    "Registrar, com o PIN de 6 dígitos"
+)
+# O número que nunca entrou na API e NÃO está sendo trazido (etapa Preparando,
+# Aguardando o Duoke, Pausado, Desligado): "use Registrar, com o PIN" mandava
+# a pessoa atrás de um PIN para um número que está no celular de alguém — e o
+# Registrar nem aparece fora da etapa Migrando (Vita, 08/12/2026).
+FRASE_FORA_DA_API = (
+    "este número não está na API oficial do WhatsApp (Cloud API): ele está fora dela "
+    "(no aplicativo do celular, ou sem uso), e por aqui não recebe nem manda. Se ele vai "
+    "continuar no celular, não há nada a fazer; trazer para o DaVinci é a migração "
+    "(etapa Migrando), e aí ele deixa de funcionar no aplicativo do celular"
+)
+# Onde o "não registrado" é coisa a consertar com o Registrar: no dia da troca
+# (Migrando) e nas etapas que mandam (Teste, No DaVinci — ali é defeito).
+_ETAPAS_DO_REGISTRAR = ("migrando", *ETAPAS_QUE_ENVIAM)
+
+
+def fora_da_api_por_escolha(numero: AtendimentoZapNumero) -> bool:
+    """Fora da Cloud API numa etapa em que isso é o esperado (não é defeito). PURA."""
+    plataforma = str((numero.saude or {}).get("plataforma") or "").upper()
+    return (
+        bool(plataforma)
+        and plataforma != PLATAFORMA_DA_API
+        and numero.etapa not in _ETAPAS_DO_REGISTRAR
+    )
+
 
 def problemas_do_numero(numero: AtendimentoZapNumero) -> list[tuple[str, str]]:
     """O que a última leitura da Meta (`saude`) mostrou de errado → `[(código, frase)]`. PURA.
@@ -288,8 +316,7 @@ def problemas_do_numero(numero: AtendimentoZapNumero) -> list[tuple[str, str]]:
         out.append(
             (
                 P_NAO_REGISTRADO,
-                "este número NÃO está registrado na API do WhatsApp (Cloud API): use "
-                "Registrar, com o PIN de 6 dígitos",
+                FRASE_FORA_DA_API if fora_da_api_por_escolha(numero) else FRASE_NAO_REGISTRADO,
             )
         )
     status = str(saude.get("status_meta") or "").upper()
@@ -1102,6 +1129,12 @@ async def alterar_numero(
                 "No DaVinci antes de ligar o envio.",
             )
         numero.envio_ligado = True
+        # Religado por gente: a espera depois da devolução da conta acabou
+        # (`zap_erros.CHAVE_RETIDO`, 08/12/2026).
+        if zap_erros.CHAVE_RETIDO in (numero.saude or {}):
+            numero.saude = {
+                k: v for k, v in (numero.saude or {}).items() if k != zap_erros.CHAVE_RETIDO
+            }
     elif campos.get("envio_ligado") is False:
         numero.envio_ligado = False
     await session.flush()

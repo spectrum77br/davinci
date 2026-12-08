@@ -100,6 +100,11 @@ class NumeroZapOut(BaseModel):
     etapa: str
     caso_migracao: str | None = None
     envio_ligado: bool
+    # O envio parado por causa da CONTA na Meta (`zap_erros.pausa_da_conta`):
+    # "bloqueio" (a conta está bloqueada) ou "devolvida" (a Meta devolveu e o
+    # envio espera o administrador religar) — e desde quando. None = não é isso.
+    envio_pausa: str | None = None
+    envio_pausa_em: datetime | None = None
     # Os celulares da lista de teste DESTE número (normalizados) — do dono, só admin vê.
     destinos_teste: list[str] = Field(default_factory=list)
     teto_dia: int | None = None

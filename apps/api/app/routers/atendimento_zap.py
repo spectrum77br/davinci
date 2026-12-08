@@ -132,6 +132,7 @@ from app.services.atendimento import (
     zap_cadastro,
     zap_contas,
     zap_entrada,
+    zap_erros,
     zap_midia,
     zap_saude,
 )
@@ -322,6 +323,7 @@ async def _numeros_out(
         todas, cobradas = respostas.get(n.canal_id, (0, 0)) if n.canal_id else (0, 0)
         saude = n.saude or {}
         canal = canais.get(n.canal_id) if n.canal_id else None
+        pausa = None if n.envio_ligado else zap_erros.pausa_da_conta(saude, n.saude_status)
         out.append(
             NumeroZapOut(
                 id=n.id,
@@ -338,6 +340,8 @@ async def _numeros_out(
                 etapa=n.etapa,
                 caso_migracao=n.caso_migracao,
                 envio_ligado=n.envio_ligado,
+                envio_pausa=pausa[0] if pausa else None,
+                envio_pausa_em=zap_cadastro._data(pausa[1]) if pausa else None,
                 destinos_teste=list(n.destinos_teste or []),
                 teto_dia=n.teto_dia,
                 teto_efetivo=zap.teto_do_numero(n),
