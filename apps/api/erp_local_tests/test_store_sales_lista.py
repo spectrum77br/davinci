@@ -15,8 +15,10 @@ from app.erp_local import (
     bling_objects,
     consulta,
     native_ingest,
+    recipient_capture,
     store_sales,
     store_sales_filtros,
+    store_sales_resumo,
 )
 from app.erp_local.api import create_app
 from app.erp_local.core import ERPError
@@ -216,9 +218,9 @@ def bling_object(erp, store_number, status, tracking_code="", description=""):
         )
 
 
-def buyer(erp, channel, store, external, name, postal_code, ready=1):
+def buyer(erp, channel, store, external, name, postal_code, ready=1, buyer_name=None):
     data = {
-        "buyer": {"name": name, "document": "12345678909"},
+        "buyer": {"name": name if buyer_name is None else buyer_name, "document": "12345678909"},
         "recipient": {
             "name": name,
             "street": "Rua Augusta",
@@ -310,6 +312,23 @@ LEGACY_KEYS = (
 ).split()
 
 
+def name_of_always(db, channel, store, unit):
+    """The name a complete reading brings, as always; since 08/12/2026 a reading with something
+    missing names the buyer too, as the sale's panel does."""
+    captured = native_ingest._unit_recipient(db, channel, store, unit)
+    readings = (
+        [captured]
+        if captured
+        else [recipient_capture.for_order(db, channel, store, external) for external in unit]
+    )
+    for reading in readings:
+        if reading:
+            name = reading.get("buyer", {}).get("name") or reading.get("recipient", {}).get("name")
+            if name:
+                return name
+    return ""
+
+
 def listing_of_always(db, query="", offset=0, limit=50, situation=None):
     """store_sales.listing as it was before M-175 (e15739ea), to compare with."""
     names, sales, bling = store_sales._names(db), [], store_sales._bling_orders(db)
@@ -322,7 +341,6 @@ def listing_of_always(db, query="", offset=0, limit=50, situation=None):
         for key, unit in native_ingest._units(db, channel, store).items():
             orders = list(unit.values())
             reasons = native_ingest._unit_reasons(db, channel, store, account_row, key, unit)
-            captured = native_ingest._unit_recipient(db, channel, store, unit)
             total = sum(float((o.get("total") or {}).get("amount") or 0) for o in orders)
             skus = sorted(
                 {i.get("seller_sku") or "" for o in orders for i in o.get("items") or []} - {""}
@@ -345,7 +363,7 @@ def listing_of_always(db, query="", offset=0, limit=50, situation=None):
                         )
                     ),
                     "total": f"{total:.2f}",
-                    "buyer": (captured or {}).get("buyer", {}).get("name") or "",
+                    "buyer": name_of_always(db, channel, store, unit),
                     "skus": skus,
                     "bling_skus": sorted({b["sku"] for b in bling_mirror.items(db, key)}),
                     "blocked": [store_sales.REASONS.get(r, r) for r in sorted(reasons)],
@@ -497,6 +515,42 @@ def test_each_sale_brings_cep_items_kit_parts_tag_label_and_tracking(base):
     assert two["equipe"] is None and two["bling_situation"] is None
     # No situation, Shopee PROCESSED: the label is ready at the account.
     assert two["etiqueta"] == "disponivel"
+
+
+@pytest.mark.parametrize(
+    "buyer_name,ready",
+    [(None, 0), ("", 0), ("", 1)],
+    ids=["incomplete", "incomplete, named only at the delivery", "named only at the delivery"],
+)
+def test_the_list_names_the_buyer_the_panel_names(base, buyer_name, ready):
+    """08/12/2026, sale 312343 (marquezini): the city came without its official code, the reading
+    was kept with that missing and the list showed no name while the sale's panel showed it."""
+    sale_key = ("ml", MARQUEZINI, "2000016301250687")
+    before = {s["number"]: s["buyer"] for s in lista(base)["items"]}
+    assert before["2000016301250687"] == ""
+    buyer(base, *sale_key, "Cliente Da Leitura", "13010000", ready=ready, buyer_name=buyer_name)
+    reply = lista(base)
+    row = next(s for s in reply["items"] if s["number"] == sale_key[2])
+    with base.connection() as db:
+        panel = store_sales_resumo.resumo(db, *sale_key)["cliente"]["nome"]
+    assert row["buyer"] == panel == "Cliente Da Leitura" and row["cep"] == "13010-000"
+    assert numbers(lista(base, {"q": "cliente da leitura"})) == [sale_key[2]]
+    # Nothing else moves: the other rows keep their names.
+    after = {s["number"]: s["buyer"] for s in reply["items"]}
+    assert {**before, sale_key[2]: "Cliente Da Leitura"} == after
+
+
+def test_a_complete_reading_names_the_sale_before_an_incomplete_one():
+    """A cart of two orders: the complete reading names the row, whichever comes first."""
+    complete = (True, "Nome Completo", "01310-100")
+    missing = (False, "Nome Incompleto", "20000-000")
+    for readings, name, cep in [
+        ((missing, complete), "Nome Completo", "01310-100"),
+        ((complete, missing), "Nome Completo", "01310-100"),
+        ((None, missing), "Nome Incompleto", "20000-000"),
+        ((None, None), "", ""),
+    ]:
+        assert store_sales_filtros._named(readings) == (name, cep), readings
 
 
 def test_each_sale_brings_its_day_in_brasilia_like_the_filter_and_the_excel(base):

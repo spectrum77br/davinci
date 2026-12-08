@@ -357,7 +357,8 @@ def _account_sales(db, channel, store):
 
 
 def _recipients(db):
-    """Every buyer kept: (channel, store, order) → (ready, buyer's name, CEP)."""
+    """Every buyer kept: (channel, store, order) → (ready, name, CEP). The name is the one the
+    sale's panel shows (store_sales_resumo._client): the buyer's, else the one who receives."""
     from app.erp_local import pii
 
     out = {}
@@ -370,10 +371,11 @@ def _recipients(db):
             data = None
         if not isinstance(data, dict):
             continue
+        recipient = data.get("recipient") or {}
         out[(row["channel"], row["store"], row["external_id"])] = (
             bool(row["ready"]),
-            str((data.get("buyer") or {}).get("name") or ""),
-            _cep((data.get("recipient") or {}).get("postal_code")),
+            str((data.get("buyer") or {}).get("name") or recipient.get("name") or ""),
+            _cep(recipient.get("postal_code")),
         )
     return out
 
@@ -633,6 +635,22 @@ def _old_link(src, number):
     return {"number": order[0], "situation": order[1]} if order else {}
 
 
+def _named(readings):
+    """The name and the CEP a sale shows, from its orders' readings (_recipients). A complete
+    reading comes first; one with something missing (a city without its official code, say) still
+    names the buyer, as the sale's panel does."""
+    buyer, kept_name, cep = None, "", ""
+    for reading in readings:
+        if not reading:
+            continue
+        if reading[0] and buyer is None:
+            buyer, cep = reading[1], reading[2]
+        kept_name = kept_name or reading[1]
+        if not cep:
+            cep = reading[2]
+    return buyer or kept_name, cep
+
+
 def _direct_row(src, recipients, channel, store, sale, before):
     """One sale read from its account. The row of the previous build is kept when nothing it
     shows changed (a new reading elsewhere rebuilds only what it touches)."""
@@ -655,12 +673,7 @@ def _direct_row(src, recipients, channel, store, sale, before):
     kept = before.get((channel, store, key))
     if kept is not None and kept["_memo"] == memo:
         return kept
-    buyer, cep = None, ""
-    for reading in readings:
-        if reading and reading[0] and buyer is None:
-            buyer, cep = reading[1], reading[2]
-        if reading and not cep:
-            cep = reading[2]
+    buyer, cep = _named(readings)
     mirror = src["mirror"].get(key) or []
     row = {
         "number": key,
@@ -670,7 +683,7 @@ def _direct_row(src, recipients, channel, store, sale, before):
         "created_at": sale["created_at"],
         "status": sale["status"],
         "total": sale["total"],
-        "buyer": buyer or "",
+        "buyer": buyer,
         "skus": sale["skus"],
         "bling_skus": sorted({b["sku"] for b in mirror}),
         "blocked": None,
