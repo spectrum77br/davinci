@@ -1240,7 +1240,11 @@ class Settings(BaseSettings):
     # DESLIGADA: a função só simula e escreve no log o que faria. A limpeza única dos que já estão
     # excluídos é o script scripts/produtos_excluidos_copia_m618 (--simular, o padrão; só grava
     # com --gravar). A trava que impede a leitura diária e a sincronização de trocar esse "E" por
-    # "A" ou "I" vale sempre (não depende desta chave). Ligar: COPIA_MARCA_EXCLUIDO_DO_ERP=true
+    # "A" ou "I" vale sempre (não depende desta chave). 07/12/2026 (M-618, revisão): ligada, a
+    # rede de segurança (cron de 1 h no worker default, `produtos_excluidos_copia_rede`) marca o
+    # que a parte da M-617 não marcou — e, na 1ª volta depois de ligar, TODOS os excluídos do
+    # cadastro que ainda não são "E" (o mesmo que o --gravar do script: ver a simulação antes de
+    # ligar; ligar já faz a limpeza). Ligar: COPIA_MARCA_EXCLUIDO_DO_ERP=true
     # no .env (ou o padrão aqui) e recriar a API e os workers; cada processo escreve no log, ao
     # subir, o valor lido (`copia_marca_excluido_do_erp` em `startup` e `worker_startup`).
     copia_marca_excluido_do_erp: bool = False

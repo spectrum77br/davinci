@@ -38,6 +38,10 @@ sem outro registro vivo com o mesmo código). O código vale com a tag, sem dife
 3. A limpeza única (`planejar` + `aplicar`, pelo scripts/produtos_excluidos_copia_m618): todos os
    códigos "deleted" no cadastro que não estão "E" na cópia. Simula por padrão; só grava com
    --gravar.
+4. 07/12/2026 (M-618, revisão): a rede de segurança (`rede_de_seguranca`, cron de 1 h no worker
+   default), só com a chave ligada: o mesmo plano da limpeza sobre todos os excluídos do cadastro
+   — pega o que a parte da M-617 não marcou (chave desligada na hora, a M-617 desistiu). Leitura
+   que falha devolve "erp_fora", o texto que a M-617 já manda de novo.
 """
 
 from __future__ import annotations
@@ -68,8 +72,13 @@ CONFIRMA_SEGUNDOS = 5.0
 # A leitura falhou (ERP fora): a trava usa a última que deu certo por até isto; depois, como antes
 # (nada é segurado).
 VALIDADE_DA_ULTIMA = 3600.0
+# 07/12/2026 (M-618): o cadastro do ERP não respondeu (nada mudou). É o MESMO texto do acerto da
+# Vendas (pricing/linhas_do_cadastro_acerto.ERP_FORA), que a M-617 (produtos_excluidos._de_novo)
+# já reconhece e devolve o lote ao vigia: ligada numa linha, esta parte também volta. (Antes era
+# "sem_cadastro", que a M-617 não conhece: o código ficava como visto e nunca mais voltava.)
+ERP_FORA = "erp_fora"
 # A situação que a parte da M-617 trata como "não deu agora, mande de novo".
-TENTA_DE_NOVO = frozenset({"sem_cadastro"})
+TENTA_DE_NOVO = frozenset({ERP_FORA})
 # O envio do estoque (job SYNC_PRODUCT) dos marcados.
 TRIGGER_ENVIO = "produto_excluido_erp"
 # O Histórico (Sistema › Histórico) guarda a marcação como do sistema, na tela Produtos.
@@ -474,20 +483,29 @@ async def marcar_na_copia(codigos: list[str], *, simular: bool = False) -> dict:
     Idempotente. Com a chave `copia_marca_excluido_do_erp` desligada (o padrão) ou `simular`,
     só calcula e escreve no log o que faria.
 
-    Devolve um dict com "situacao": "vazio" (sem código), "sem_cadastro" (o cadastro não
-    respondeu: nada mudou; mande de novo — TENTA_DE_NOVO), "nada_a_fazer" (nenhuma linha a
-    mudar), "simulado", "desligada" (a chave desligada: só simulou) ou "marcado"; e os números
-    do plano (`Plano.como_dict`)."""
-    from app.db import session_scope
-
+    Devolve um dict com "situacao": "vazio" (sem código), "erp_fora" (o cadastro não respondeu:
+    nada mudou; mande de novo — TENTA_DE_NOVO, o mesmo texto do acerto da Vendas), "nada_a_fazer"
+    (nenhuma linha a mudar), "simulado", "desligada" (a chave desligada: só simulou) ou
+    "marcado"; e os números do plano (`Plano.como_dict`). O que ficar para trás (a chave
+    desligada, a M-617 que desistiu), a `rede_de_seguranca` marca quando a chave estiver ligada."""
     lista = _unicos(codigos)
     ligada = bool(get_settings().copia_marca_excluido_do_erp)
     if not lista:
         return {"situacao": "vazio", "chave": ligada}
     excluidos = await excluidos_no_cadastro(idade_maxima=0)
     if excluidos is None:
-        logger.warning("copia_excluido_no_erp_sem_cadastro", pedidos=len(lista), codigos=lista[:20])
-        return {"situacao": "sem_cadastro", "chave": ligada, "pedidos": len(lista)}
+        logger.warning("copia_excluido_no_erp_erp_fora", pedidos=len(lista), codigos=lista[:20])
+        return {"situacao": ERP_FORA, "chave": ligada, "pedidos": len(lista)}
+    return await _marcar(lista, excluidos, simular=simular, ligada=ligada)
+
+
+async def _marcar(
+    lista: list[str], excluidos: frozenset[str], *, simular: bool, ligada: bool
+) -> dict:
+    """O plano dos códigos sobre a leitura `excluidos` e, com a chave `ligada` e sem `simular`,
+    a gravação (o miolo de `marcar_na_copia` e da `rede_de_seguranca`)."""
+    from app.db import session_scope
+
     async with session_scope() as session:
         plano = await planejar(session, lista, excluidos)
         marcados: list[tuple] = []
@@ -506,3 +524,30 @@ async def marcar_na_copia(codigos: list[str], *, simular: bool = False) -> dict:
     if plano.marcar or plano.nao_excluidos:
         logger.info("copia_excluido_no_erp", **out)
     return out
+
+
+# --------------------------------------------------------------- a rede de segurança (cron de 1 h)
+
+
+async def rede_de_seguranca() -> dict:
+    """07/12/2026 (M-618): de hora em hora (cron `produtos_excluidos_copia_rede` do worker
+    default), SÓ com a chave `copia_marca_excluido_do_erp` ligada: todos os códigos "deleted" no
+    cadastro do ERP que ainda não são "E" na cópia passam para "E" (o mesmo plano da limpeza
+    única). Pega o que a parte da M-617 não marcou: os excluídos enquanto a chave estava
+    desligada, os que a M-617 desistiu de mandar de novo e os de antes do vigia começar (ele não
+    trata os que já via na 1ª volta). Idempotente: no dia a dia não acha nada e não grava.
+
+    Por isso, LIGAR a chave já marca, na 1ª volta, todos os excluídos que ainda não são "E" — o
+    mesmo que o --gravar do script (ver a simulação dele antes de ligar).
+
+    Chave desligada: nem lê o cadastro ("desligada"). Devolve o dict de `marcar_na_copia`
+    ("erp_fora" se o cadastro não respondeu: a próxima volta tenta de novo)."""
+    if not get_settings().copia_marca_excluido_do_erp:
+        return {"situacao": "desligada", "chave": False}
+    excluidos = await excluidos_no_cadastro(idade_maxima=0)
+    if excluidos is None:
+        logger.warning("copia_excluido_no_erp_rede_erp_fora")
+        return {"situacao": ERP_FORA, "chave": True}
+    if not excluidos:
+        return {"situacao": "nada_a_fazer", "chave": True, "excluidos_no_cadastro": 0}
+    return await _marcar(sorted(excluidos), excluidos, simular=False, ligada=True)

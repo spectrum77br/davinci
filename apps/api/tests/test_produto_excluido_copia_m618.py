@@ -276,8 +276,42 @@ async def test_cadastro_fora_do_ar_nada_muda(db, cena, cadastro, envios, monkeyp
     cadastro.produtos = None
     antes = await _situacoes(db)
     r = await copia.marcar_na_copia(["z2828"])
-    assert r["situacao"] == "sem_cadastro" and r["situacao"] in copia.TENTA_DE_NOVO
+    assert r["situacao"] == "erp_fora" and r["situacao"] in copia.TENTA_DE_NOVO
     assert await _situacoes(db) == antes
+
+
+def _m617_manda_de_novo(situacao: object) -> bool:
+    """A regra da M-617 (services/produtos_excluidos._de_novo, no ramo dela): a parte que devolve
+    "erro" ou uma situação do acerto da Vendas que tenta de novo volta ao vigia."""
+    from app.services.pricing import linhas_do_cadastro_acerto as acerto
+
+    tenta = getattr(acerto, "TENTA_DE_NOVO", (acerto.OCUPADO, acerto.MUDOU, acerto.ERP_FORA))
+    return situacao == "erro" or situacao in tenta
+
+
+async def test_erp_fora_volta_ao_vigia_da_m617_ligada_numa_linha(
+    db, cena, cadastro, envios, monkeypatch
+):
+    """07/12/2026 (M-618, revisão): o ERP não respondeu só na vez da M-618 (a Vendas, depois,
+    conseguiu). Devolvia "sem_cadastro", que a M-617 não conhece: o código ficava como visto e
+    nunca mais voltava. Agora é o mesmo texto do acerto da Vendas, e o lote volta ao vigia."""
+    from app.services.pricing import linhas_do_cadastro_acerto as acerto
+
+    assert copia.ERP_FORA == acerto.ERP_FORA
+    for ligada in (False, True):
+        _chave(monkeypatch, ligada)
+        cadastro.produtos = None
+        copia.limpar_cache()
+        r = await copia.marcar_na_copia(["z2828"])
+        assert _m617_manda_de_novo(r["situacao"]), r
+    # O que não precisa de outra volta não volta (senão a M-617 repetiria o lote 30 vezes).
+    cadastro.produtos = _erp(("z2828", "deleted"))
+    copia.limpar_cache()
+    for ligada, esperado in ((False, "desligada"), (True, "marcado"), (True, "nada_a_fazer")):
+        _chave(monkeypatch, ligada)
+        r = await copia.marcar_na_copia(["z2828"])
+        assert r["situacao"] == esperado and not _m617_manda_de_novo(r["situacao"])
+    assert not _m617_manda_de_novo((await copia.marcar_na_copia([" "]))["situacao"])
 
 
 async def test_sem_codigo(cadastro):
@@ -507,3 +541,91 @@ async def test_script_gravar_sem_envio(db, cena, envios):
         db, cadastro, gravar=True, enviar=False, saida=lambda _: None
     )
     assert len(feitos) == 2 and envios == []
+
+
+# ─── a rede de segurança (cron de 1 h, só com a chave ligada) ─────────────────
+
+
+async def test_rede_com_a_chave_desligada_nem_le_o_cadastro(db, cena, erp_da_cena, envios):
+    antes = await _situacoes(db)
+    assert await copia.rede_de_seguranca() == {"situacao": "desligada", "chave": False}
+    assert erp_da_cena.leituras == 0
+    assert await _situacoes(db) == antes
+    assert envios == []
+
+
+async def test_rede_pega_o_excluido_enquanto_a_chave_estava_desligada(
+    db, cena, erp_da_cena, envios, monkeypatch
+):
+    """A M-617 mandou o z2828 com a chave desligada ("desligada": não volta ao vigia). Ligada a
+    chave, a rede marca todos os excluídos do cadastro que faltam; o resto fica como estava."""
+    dono, outro = cena
+    assert (await copia.marcar_na_copia(["z2828"]))["situacao"] == "desligada"
+    _chave(monkeypatch, True)
+    r = await copia.rede_de_seguranca()
+    assert r["situacao"] == "marcado" and r["marcados"] == 3
+    assert (r["excluidos_no_cadastro"], r["ja_e"], r["sem_copia"]) == (4, 1, 1)
+    assert r["nao_excluidos"] == []
+    sit = await _situacoes(db)
+    assert sit[(dono, "z2828")] == sit[(outro, "Z2828 ")] == sit[(dono, "dg115.ci")] == "E"
+    assert (sit[(dono, "dg115.sp")], sit[(dono, "b031.20")], sit[(dono, "S003")]) == ("A", "A", "E")
+    assert len(sit) == 6  # nada é apagado
+    assert len(envios) == 1
+    assert sorted(sku for _id, _dono, sku in envios[0]) == ["dg115.ci", "z2828"]
+    # A próxima volta (e a M-617 com o mesmo código) não acha nada: nem grava nem manda de novo.
+    antes = await _situacoes(db)
+    assert (await copia.rede_de_seguranca())["situacao"] == "nada_a_fazer"
+    assert (await copia.marcar_na_copia(["z2828"]))["situacao"] == "nada_a_fazer"
+    assert await _situacoes(db) == antes
+    assert len(envios) == 1
+
+
+async def test_rede_mesmo_plano_da_simulacao_do_script(db, cena, erp_da_cena, envios, monkeypatch):
+    """O que a simulação do script mostra é o que a rede faz na 1ª volta depois de ligar."""
+    saida: list[str] = []
+    plano, _ = await script.rodar(db, erp_da_cena.produtos, gravar=False, saida=saida.append)
+    assert any("a rede de segurança de 1 h faz esta mesma limpeza" in ln for ln in saida)
+    _chave(monkeypatch, True)
+    r = await copia.rede_de_seguranca()
+    assert r["a_marcar"] == len(plano.marcar) == r["marcados"]
+    assert r["codigos"] == [ln.sku for ln in plano.marcar]
+    assert (r["anuncios"], r["anuncios_a_zero"], r["unidades_a_zero"]) == (
+        plano.anuncios,
+        plano.anuncios_a_zero,
+        plano.unidades_a_zero,
+    )
+
+
+async def test_rede_com_o_erp_fora_nada_muda(db, cena, cadastro, envios, monkeypatch):
+    _chave(monkeypatch, True)
+    cadastro.produtos = None
+    antes = await _situacoes(db)
+    assert (await copia.rede_de_seguranca())["situacao"] == "erp_fora"
+    assert await _situacoes(db) == antes
+    assert envios == []
+
+
+async def test_rede_sem_excluido_no_cadastro(db, cena, cadastro, envios, monkeypatch):
+    _chave(monkeypatch, True)
+    cadastro.produtos = _erp(("z2828", "active"), ("dg115.ci", "inactive"))
+    antes = await _situacoes(db)
+    assert (await copia.rede_de_seguranca())["situacao"] == "nada_a_fazer"
+    assert await _situacoes(db) == antes
+
+
+def test_rede_agendada_de_hora_em_hora_no_worker_default():
+    from app.worker import WorkerSettings
+
+    crons = {c.name: c for c in WorkerSettings.cron_jobs}
+    cron = crons["cron:produtos_excluidos_copia_rede"]
+    assert (cron.minute, cron.hour, cron.run_at_startup) == (47, None, False)
+
+
+async def test_rede_no_worker_nunca_levanta(monkeypatch):
+    from app import worker
+
+    async def _caiu():
+        raise RuntimeError("caiu")
+
+    monkeypatch.setattr(copia, "rede_de_seguranca", _caiu)
+    assert await worker.produtos_excluidos_copia_rede({}) == {"situacao": "erro"}

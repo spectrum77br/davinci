@@ -28,6 +28,11 @@ dos produtos marcados que têm anúncio vivo — sem isso, as lojas só recebem 
 sincronização (--sem-envio). Grava com a chave desligada também: é a decisão de quem roda.
 A trava que impede a leitura diária e a sincronização de trazer o "E" de volta já vale sempre.
 
+07/12/2026 (M-618, revisão): com a chave LIGADA, a rede de segurança (cron de 1 h no worker
+default) faz esta mesma limpeza sozinha — ligar a chave já marca, na 1ª volta, tudo o que esta
+simulação mostra. Os excluídos DEPOIS de um --gravar e ANTES de ligar a chave a rede pega quando a
+chave for ligada (com a chave desligada, ninguém marca).
+
 Uso (contêiner avulso da API, que aguenta publicação):
     cd /opt/davinci && docker compose -f docker-compose.yml -f docker-compose.prod.yml \\
       run --rm --no-deps -T api python -m scripts.produtos_excluidos_copia_m618
@@ -85,7 +90,12 @@ def relatorio(plano: copia.Plano, *, gravar: bool, tudo: bool = False) -> list[s
         "Limpeza única da M-618: produto excluído no cadastro do ERP fica Excluído (E) na cópia",
         "GRAVANDO" if gravar else "SIMULAÇÃO, nada é gravado (para gravar: --gravar)",
         "Chave copia_marca_excluido_do_erp (a marcação logo depois de cada exclusão): "
-        + ("ligada" if ligada else "desligada (só simula e escreve no log)"),
+        + (
+            "ligada (a rede de segurança de 1 h também marca o que faltar)"
+            if ligada
+            else "desligada (só simula e escreve no log; ligada, a rede de segurança de 1 h"
+            " faz esta mesma limpeza sozinha)"
+        ),
         "",
         f'Códigos "deleted" no cadastro do ERP: {len(plano.excluidos)}',
         f'  já "E" na cópia: {len(plano.ja_e)}',
