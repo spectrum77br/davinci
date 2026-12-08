@@ -1071,6 +1071,9 @@ body.embedded[data-screen=orders] header #refresh,body.embedded[data-screen=orde
 .pv-grid .pv-col-produtos_categoria,.pv-grid .pv-col-produtos_condicoes,.pv-grid .pv-col-centro_custo,.pv-grid .pv-col-tag_envio{width:130px}
 .pv-grid .pv-col-logistica{width:170px}.pv-grid .pv-linha.pv-log-grave{color:rgb(190,18,60);font-weight:500}
 .pv-grid .pv-col-cep{width:90px}.pv-grid .pv-col-etiqueta{width:156px}.pv-grid .pv-col-rastreamento{width:170px}.pv-grid .pv-col-chamado{width:104px}
+/* 08/12/2026: Horário de corte, Impressão e os vídeos (o que o Controle de Estoque e a Devolução guardam do
+   pedido). O "Abrir" do vídeo é o selo do "Ler na conta" num link. */
+.pv-grid .pv-col-corte,.pv-grid .pv-col-impressao,.pv-grid .pv-col-video_envio{width:96px}.pv-grid .pv-col-video_devolucao{width:116px}.pv-grid a.pv-selo{text-decoration:none}
 .pv-grid>thead>tr>.pv-pick,.pv-grid>tbody>tr>.pv-pick{position:sticky;left:0;z-index:2;padding:0;text-align:center}
 .pv-grid>thead>tr>.pv-numero,.pv-grid>tbody>tr>.pv-numero{position:sticky;left:34px;z-index:2;box-shadow:inset -1px 0 0 rgb(229,231,235)}
 .pv-grid .pv-pick input{width:16px;height:16px;min-height:16px;margin:0;vertical-align:middle;accent-color:var(--tema-caixa)}

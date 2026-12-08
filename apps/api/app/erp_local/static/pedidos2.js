@@ -11,6 +11,8 @@
 // servidor). Centro de custo e Produtos condições moram no DaVinci (POST /api/produto-regras/lista, o
 // mesmo corpo do Produtos 2) e Chamado também (POST /api/chamados/por-pedidos): a tela monta as listas
 // de SKUs e de números dos filtros e manda ao ERP. Só leitura: nada daqui grava no ERP.
+// 08/12/2026: a hora da etiqueta, a da impressão, o horário de corte da plataforma e os vídeos do pedido vêm
+// do que o Controle de Estoque e a Devolução guardam (POST /api/pedidos-venda/expedicao, uma vez por página).
 // Pedidos próprios: no modo consulta e dentro do DaVinci a tela é só esta lista (vazia até a troca); no
 // ERP aberto sozinho fora do modo consulta (banco local, homologação) as abas continuam, para os testes
 // da operação própria.
@@ -66,13 +68,22 @@ const pvColumns=[
  // onde a loja não diz (TikTok, cópias), "—". No cabeçalho vai abreviada (96px: com ela as colunas de
  // sempre ainda cabem na lista ao lado do painel, sem rolar); no Layout e no Excel, o nome inteiro.
  ['previsao_entrega','Previsão de entrega',96,'Prev. entrega'],['conta','Conta',170],
+ // 08/12/2026 (pedido do Marco: "na aba de pedidos faremos igual essa parte no controle de estoque:
+ // adicionaremos as colunas de etiqueta, impressão, o horário de corte da plataforma que está ali em conta, e
+ // também coluna de vídeo envio e vídeo devolução"): o que o Controle de Estoque e a Devolução guardam do
+ // pedido, lido do DaVinci para os pedidos da página (pvExpEnsure). Começam desmarcadas e são só da tela.
+ // Horário de corte: o "envio dd/mm hh:mm" que lá fica embaixo da Conta (o "despachar até" da plataforma).
+ ['corte','Horário de corte',96,'Corte'],
  ['numero','Número',78],['produtos','Produtos',300],['sku','Código',170],['produtos_categoria','Produtos categoria',130],
  ['produtos_condicoes','Produtos condições',130],['centro_custo','Centro de custo',130],['tag_envio','Tag de envio',130],['cep','CEP',90],
- ['etiqueta','Etiqueta',156],['rastreamento','Rastreamento',170],['chamado','Chamado',104],
+ // Etiqueta: a palavra de sempre (Aguardando, Disponível) e, ao lado, a hora em que ela ficou pronta.
+ // Impressão: a hora da 1ª impressão. Vídeo envio: o da embalagem. Vídeo devolução: o da abertura do pacote.
+ ['etiqueta','Etiqueta',156],['impressao','Impressão',96],['rastreamento','Rastreamento',170],['chamado','Chamado',104],
+ ['video_envio','Vídeo envio',96],['video_devolucao','Vídeo devolução',116],
 ].map(([key,label,width,head])=>({key,label,width,head:head||label}));
 const PV_PICK_COL=34,PV_NUMBER_COL=214;
 const pvDefault=new Set(['data','cliente','total','situacao','status','envio','previsao_entrega','conta']);
-const PV_SO_NA_TELA=new Set(['status','envio','logistica']);
+const PV_SO_NA_TELA=new Set(['status','envio','logistica','corte','impressao','video_envio','video_devolucao']);
 // M-469 (04/12/2026): o Layout, a tabela e o Excel na ordem da pessoa (app.js, ordemLista), arrastando a linha no Layout;
 // a de fábrica é a de pvColumns. Caixinha e Pedido marketplace ficam parados. A escolha fica neste navegador.
 const PV_ORDEM={attr:'data-pv-ordem',colunas:['erp.pedidos2.colunas_ordem',()=>pvColumns],desenhar:()=>pvRender()};
@@ -288,6 +299,68 @@ const pvStatusTexto=s=>String(pvStatusOf(s)?.status||s?.status_nome||'');
 // O modo de envio do pedido ({modo, nome, detalhe, fonte}), ou null quando ninguém disse.
 const pvEnvioOf=s=>{const e=s?.bling_number?pvStatus.envios?.[String(s.bling_number)]:null;return e&&typeof e==='object'&&e.nome?e:null;};
 const pvEnvioDica=e=>e.fonte==='cadastro'?`${e.nome}: pelo cadastro da conta (a plataforma não informa o envio deste pedido)`:`${e.nome}${e.detalhe?`: a plataforma informa "${e.detalhe}"`:''}`;
+// ─── Etiqueta, Impressão, Horário de corte e vídeos (DaVinci, POST /api/pedidos-venda/expedicao) ──
+// 08/12/2026: o que o Controle de Estoque mostra de cada pedido (a hora em que a etiqueta ficou pronta, a da
+// impressão, o "despachar até" da plataforma e o vídeo da embalagem) e o vídeo da abertura que a Devolução
+// guarda. Uma leitura para os pedidos da página à vista, a cada leitura do state, e só com alguma dessas
+// colunas ligada. Os da leitura anterior ficam na tela até a nova chegar. Só leitura: salvar o vídeo e
+// imprimir pela fila continuam nas telas de origem. Sem a rota (API antiga ou fora do ar), as células
+// ficam em "—" com o motivo na dica, e a Etiqueta segue com a palavra dela.
+const PV_EXP_COLUNAS=['etiqueta','impressao','corte','video_envio','video_devolucao'];
+const PV_EXP_ERRO='Não foi possível ler este dado agora.';
+let pvExp={key:'',state:'',pedidos:{},seq:0};
+function pvExpEnsure(){
+ if(typeof davinciPost!=='function'||!storeSales)return;
+ const numeros=[...new Set((storeSales.items||[]).map(s=>String(s.bling_number||'')).filter(n=>/^\d{1,20}$/.test(n)))].sort();
+ const key=`${stateAt?.getTime?.()||''}|${numeros.join(',')}`;
+ if(key===pvExp.key)return;
+ // Lido antes do primeiro estado (a lista chegou antes dele): vale para ele, não é lido de novo.
+ if(stateAt&&pvExp.state!=='erro'&&pvExp.key===`|${numeros.join(',')}`){pvExp.key=key;return;}
+ const seq=++pvExp.seq;
+ if(!numeros.length){pvExp={key,state:'ok',pedidos:{},seq};return;}
+ pvExp={...pvExp,key,state:pvExp.state==='ok'?'ok':'loading',seq};
+ davinciPost('/api/pedidos-venda/expedicao',{numeros}).then(d=>{
+  if(seq!==pvExp.seq)return;
+  if(!d||typeof d.pedidos!=='object'||!d.pedidos)throw new Error('formato');
+  pvExp={...pvExp,state:'ok',pedidos:d.pedidos};
+ }).catch(()=>{if(seq===pvExp.seq)pvExp={...pvExp,state:'erro',pedidos:{}};})
+ .finally(()=>{if(seq===pvExp.seq&&pvOnList())pvRender();});
+}
+const pvExpOf=s=>{const x=s?.bling_number?pvExp.pedidos[String(s.bling_number)]:null;return x&&typeof x==='object'?x:null;};
+// A célula sem o dado: "—" e, se a leitura falhou, o motivo na dica.
+const pvExpVazio=()=>`<td${pvExp.state==='erro'?pvTip(PV_EXP_ERRO):''}>${pvDash}</td>`;
+// As horas vêm em UTC; a tela mostra as de Brasília em qualquer computador.
+const PV_BRASILIA=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+function pvQuando(iso){
+ const t=new Date(iso);if(!iso||Number.isNaN(t.getTime()))return null;
+ const p=Object.fromEntries(PV_BRASILIA.formatToParts(t).map(x=>[x.type,x.value]));
+ return {dia:`${p.day}/${p.month}`,ano:p.year,hora:`${p.hour}:${p.minute}`};
+}
+const pvDiaHora=iso=>{const q=pvQuando(iso);return q?`${q.dia} ${q.hora}`:'';};
+const pvDiaAnoHora=iso=>{const q=pvQuando(iso);return q?`${q.dia}/${q.ano} ${q.hora}`:'';};
+// Como no Controle de Estoque: só a hora quando foi hoje; com o dia na frente quando foi em outro.
+function pvHoraCurta(iso){const q=pvQuando(iso),hoje=pvQuando(new Date());return !q?'':hoje&&q.dia===hoje.dia&&q.ano===hoje.ano?q.hora:`${q.dia} ${q.hora}`;}
+// A hora em que a etiqueta ficou pronta, em cinza ao lado da palavra (ou sozinha, onde a palavra não vale mais).
+function pvEtiquetaHora(s){
+ const em=pvExpOf(s)?.etiqueta_em,hora=em?pvHoraCurta(em):'';
+ return hora?`<span class="pv-cinza" data-pv-etiqueta-hora title="${esc(`Etiqueta pronta desde ${pvDiaAnoHora(em)}`)}">${esc(hora)}</span>`:'';
+}
+// O horário de corte: de onde veio (a agenda da conta no Mercado Livre ou o prazo da plataforma).
+function pvCorteDica(x,atrasado){
+ const ag=x.corte_agenda,quando=pvDiaAnoHora(x.corte);
+ const origem=ag&&ag.envie_ate&&ag.vendido_ate?`Agenda da conta no Mercado Livre: envie até ${ag.envie_ate} o que foi vendido até ${ag.vendido_ate}`:`Despachar até ${quando} (prazo da plataforma)`;
+ return atrasado?`${origem} · o horário passou e o pedido ainda não saiu`:origem;
+}
+const pvLinkOk=v=>typeof v==='string'&&/^https?:\/\/\S+$/i.test(v);
+function pvVideoCell(s,qual){
+ const v=pvExpOf(s)?.[qual];if(!v||!pvLinkOk(v.link))return pvExpVazio();
+ let dica='Abrir o vídeo da abertura do pacote que voltou (guardado na Devolução)';
+ if(qual==='video_envio'){
+  const salvo=`${v.em?` em ${pvDiaAnoHora(v.em)}`:''}${v.por?` por ${v.por}`:''}`;
+  dica=v.origem==='controle_estoque'?`Abrir o vídeo da embalagem (salvo no Controle de Estoque${salvo})`:`Abrir o vídeo da embalagem (guardado na Devolução${salvo})`;
+ }
+ return `<td><a class="pv-selo" data-pv-video="${qual}" href="${esc(v.link)}" target="_blank" rel="noopener noreferrer" title="${esc(dica)}">Abrir</a></td>`;
+}
 // ─── Logística (DaVinci, GET /api/pedidos-venda/logistica/urgentes) ──────────────────────────────
 // 01/12/2026 (pedido do dono: "tem alguns que estão em problemas e tem que ter algo pra filtrar eles, por
 // serem urgentes"; e, vista a fileira de etiquetas: "fica melhor um Logística ali que abre a checkbox pra
@@ -673,14 +746,28 @@ function pvCell(c,s,key){
   case 'tag_envio':return pvLines(s,i=>i.tag||pvDash);
   case 'cep':return `<td class="pv-mono">${esc(s.cep||pvDash)}</td>`;
   case 'etiqueta':{
+   const hora=pvEtiquetaHora(s);
    if(s.etiqueta==='disponivel'&&!copied){
     // No modo consulta o servidor recusa a etiqueta (baixar no Mercado Livre a marca como impressa lá):
     // "Disponível" sem clique, com o motivo na dica, em vez de um clique que sempre recusa.
-    if(pvLabelsOff())return `<td title="${esc(PV_LABELS_OFF)}">Disponível</td>`;
-    return `<td><button type="button" class="pv-link pv-etiqueta" data-pv-label="${esc(key)}" title="Clique para imprimir a etiqueta">Disponível</button></td>`;
+    if(pvLabelsOff())return `<td title="${esc(PV_LABELS_OFF)}">Disponível${hora&&' '+hora}</td>`;
+    return `<td><button type="button" class="pv-link pv-etiqueta" data-pv-label="${esc(key)}" title="Clique para imprimir a etiqueta">Disponível</button>${hora&&' '+hora}</td>`;
    }
-   return `<td>${esc(pvLabel[s.etiqueta]||pvDash)}</td>`;
+   // Sem palavra (o pedido já saiu, por exemplo), a hora fica sozinha, como no Controle de Estoque.
+   const palavra=pvLabel[s.etiqueta]||'';
+   return `<td>${palavra?esc(palavra):hora?'':pvDash}${hora&&(palavra?' ':'')+hora}</td>`;
   }
+  case 'impressao':{
+   const em=pvExpOf(s)?.impressa_em;if(!em||!pvQuando(em))return pvExpVazio();
+   return `<td title="${esc(`Etiqueta impressa em ${pvDiaAnoHora(em)}`)}">${esc(pvHoraCurta(em))}</td>`;
+  }
+  case 'corte':{
+   const x=pvExpOf(s);if(!x?.corte||!pvQuando(x.corte))return pvExpVazio();
+   // Vencido e o pedido ainda por sair: em vermelho, como os grupos graves da Logística.
+   const atrasado=x.a_enviar===true&&new Date(x.corte).getTime()<Date.now(),texto=esc(pvDiaHora(x.corte));
+   return `<td title="${esc(pvCorteDica(x,atrasado))}"${atrasado?' data-pv-corte-atrasado':''}>${atrasado?`<span class="pv-linha pv-log-grave">${texto}</span>`:texto}</td>`;
+  }
+  case 'video_envio':case 'video_devolucao':return pvVideoCell(s,c.key);
   case 'rastreamento':{
    const code=s.rastreio||pvTracking.get(key);
    if(code)return `<td class="pv-mono"${pvTip(code)}>${esc(code)}</td>`;
@@ -758,6 +845,7 @@ function storeSalesPage(){
  if(need('centro_custo')||need('produtos_condicoes'))pvRulesEnsure();
  if(need('chamado'))pvChamadosEnsure();
  if(pvShown('status')||pvShown('envio'))pvStatusEnsure();
+ if(PV_EXP_COLUNAS.some(pvShown))pvExpEnsure();
  // Os casos do Flex só são lidos quando o menu Situação abre (ou com um grupo do Flex marcado, em loadStoreSales).
  pvUrgEnsure();pvFlexAcesso();if(pvMenu==='situacao')pvFlexEnsure();
  const erro=pvLoad.error?`<p class="lst-erro" role="alert">${esc(pvLoad.error)} <button type="button" class="lst-link" data-pv-retry>Tentar de novo</button></p>`:'';

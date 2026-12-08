@@ -1,0 +1,237 @@
+"""Pedidos 2 › Etiqueta, Impressão, Horário de corte e os vídeos do pedido (08/12/2026).
+
+Pedido do Marco: "na aba de pedidos faremos igual essa parte no controle de estoque:
+adicionaremos as colunas de etiqueta, impressão, o horário de corte da plataforma que está ali em
+conta, e também coluna de vídeo envio e vídeo devolução". O Controle de Estoque e a Devolução
+seguem como estão; o Pedidos 2 só LÊ o que eles já guardam, uma vez por página da lista:
+
+  POST /api/pedidos-venda/expedicao   {"numeros": ["313138", …]}   (até 200)
+       → 200 {"pedidos": {numero: {
+             "etiqueta_em"      quando a etiqueta ficou pronta (a coluna "Etiqueta" do Controle
+                                de Estoque: `nf_etiqueta_arquivo.created_at`, só com o arquivo)
+             "impressa_em"      a 1ª impressão dela (a coluna "Impressão": `impressa_em`)
+             "corte"            o "despachar até" da plataforma (o "envio dd/mm hh:mm" embaixo
+                                da Conta: `bling_orders.marketplace_ship_deadline`)
+             "corte_agenda"     {"vendido_ate", "envie_ate"} quando o prazo saiu da agenda da
+                                conta no Mercado Livre (a dica de lá), senão null
+             "a_enviar"         o pedido ainda não saiu (Em aberto ou com a etiqueta pronta):
+                                só nesses o horário vencido é atraso
+             "video_envio"      {"link", "em", "por", "origem"}: o vídeo da embalagem. Primeiro
+                                o do botão "Vídeo" do Controle de Estoque
+                                (`estoque_pedido_video`); sem ele, o que a Devolução guarda (a
+                                resposta ao pedido de vídeo, depois o "Link envio" do lançamento)
+             "video_devolucao"  {"link"}: o vídeo da abertura do pacote que voltou (o "Vídeo da
+                                abertura" da Devolução: `devolutions.link_abertura`)
+       }}} só com os números que têm algum desses dados. As horas vão em ISO (UTC).
+
+Quem pode: quem vê o Pedidos 2 (`deps.erp.require_erp_pedidos`). SÓ LEITURA, SÓ BANCO: nenhuma
+chamada de fora e nenhuma consulta por pedido (cada tabela é lida uma vez, com os números da
+página). Salvar o vídeo, imprimir a etiqueta e pedir vídeo continuam nas telas de origem. O número
+é o do pedido no sistema (`bling_orders.numero`, só dígitos).
+"""
+
+from __future__ import annotations
+
+import re
+from datetime import datetime
+from typing import Annotated, Any
+
+import structlog
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel, Field
+from sqlalchemy import func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db import get_session
+from app.deps.erp import require_erp_pedidos
+from app.models import (
+    BlingOrder,
+    DevolucaoRastreio,
+    Devolution,
+    EstoquePedidoVideo,
+    NfEtiquetaArquivo,
+    User,
+)
+from app.services import ml_agenda_envio
+from app.services.bling_situacoes import SITUACAO_EM_ABERTO, SITUACOES_ENVIADO_ETIQUETA_STR
+
+router = APIRouter(prefix="/api/pedidos-venda", tags=["pedidos"])
+logger = structlog.get_logger()
+
+Sessao = Annotated[AsyncSession, Depends(get_session)]
+Quem = Annotated[User, Depends(require_erp_pedidos)]
+MAX_NUMEROS = 200
+_NUMERO = re.compile(r"[0-9]{1,20}")
+_LINK = re.compile(r"https?://\S+", re.IGNORECASE)
+# Ainda não saiu: Em aberto (6) e a etiqueta pronta (21; 83965 é a de antes).
+_A_ENVIAR = frozenset({str(SITUACAO_EM_ABERTO), *SITUACOES_ENVIADO_ETIQUETA_STR})
+ORIGEM_ESTOQUE = "controle_estoque"
+ORIGEM_DEVOLUCAO = "devolucao"
+
+
+class ExpedicaoIn(BaseModel):
+    numeros: list[str] = Field(..., max_length=MAX_NUMEROS)
+
+
+def _iso(valor: datetime | None) -> str | None:
+    return valor.isoformat() if valor else None
+
+
+def _link(valor: str | None) -> str | None:
+    """Só endereço http(s) vira link na tela ("ok", "feito" e afins ficam de fora)."""
+    v = (valor or "").strip()
+    return v if _LINK.fullmatch(v) else None
+
+
+async def _etiquetas(session: AsyncSession, numeros: list[str]) -> dict[str, dict[str, Any]]:
+    linhas = (
+        await session.execute(
+            select(
+                NfEtiquetaArquivo.pedido_bling,
+                NfEtiquetaArquivo.created_at,
+                NfEtiquetaArquivo.impressa_em,
+            ).where(
+                NfEtiquetaArquivo.pedido_bling.in_(numeros),
+                # A linha só com a nota (arquivo vazio) não é etiqueta: o Controle de Estoque
+                # também não mostra hora para ela.
+                func.length(NfEtiquetaArquivo.blob) > 0,
+            )
+        )
+    ).all()
+    return {
+        r.pedido_bling: {"etiqueta_em": _iso(r.created_at), "impressa_em": _iso(r.impressa_em)}
+        for r in linhas
+    }
+
+
+async def _cortes(session: AsyncSession, numeros: list[str]) -> dict[str, dict[str, Any]]:
+    """O prazo de despacho e se o pedido ainda está por sair. O espelho tem uma linha por item."""
+    linhas = (
+        await session.execute(
+            select(
+                BlingOrder.numero,
+                BlingOrder.bling_id,
+                BlingOrder.situacao,
+                BlingOrder.marketplace_ship_deadline,
+            )
+            .where(BlingOrder.numero.in_(numeros))
+            .order_by(BlingOrder.numero, BlingOrder.item_index)
+        )
+    ).all()
+    por_numero: dict[str, dict[str, Any]] = {}
+    for numero, bling_id, situacao, prazo in linhas:
+        atual = por_numero.setdefault(
+            str(numero).strip(), {"bling_id": bling_id, "situacao": situacao, "prazo": None}
+        )
+        if atual["prazo"] is None and prazo is not None:
+            atual["prazo"], atual["bling_id"] = prazo, bling_id or atual["bling_id"]
+    com_prazo = {n: d for n, d in por_numero.items() if d["prazo"] is not None}
+    # A dica da agenda é só texto: num SAVEPOINT, e qualquer falha fica sem dica.
+    agenda: dict[int, dict[str, str]] = {}
+    try:
+        async with session.begin_nested():
+            agenda = await ml_agenda_envio.dicas_dos_prazos(
+                session, {d["bling_id"]: d["prazo"] for d in com_prazo.values() if d["bling_id"]}
+            )
+    except Exception as e:  # noqa: BLE001
+        logger.warning("pedido_expedicao_dica_agenda_falhou", err=type(e).__name__)
+    return {
+        n: {
+            "corte": _iso(d["prazo"]),
+            "corte_agenda": agenda.get(int(d["bling_id"])) if d["bling_id"] else None,
+            "a_enviar": str(d["situacao"] or "").strip() in _A_ENVIAR,
+        }
+        for n, d in com_prazo.items()
+    }
+
+
+async def _videos(
+    session: AsyncSession, numeros: list[str]
+) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
+    """(vídeo do envio, vídeo da devolução) de cada pedido que tem um."""
+    envio: dict[str, dict[str, Any]] = {}
+    devolucao: dict[str, dict[str, Any]] = {}
+    estoque = (
+        await session.execute(
+            select(EstoquePedidoVideo, User.name, User.email)
+            .join(User, User.id == EstoquePedidoVideo.salvo_por, isouter=True)
+            .where(EstoquePedidoVideo.pedido_bling.in_(numeros))
+        )
+    ).all()
+    for video, nome, email in estoque:
+        link = _link(video.link)
+        if link:
+            envio[video.pedido_bling] = {
+                "link": link,
+                "em": _iso(video.updated_at),
+                "por": nome or email,
+                "origem": ORIGEM_ESTOQUE,
+            }
+    respostas = (
+        await session.execute(
+            select(
+                DevolucaoRastreio.pedido_bling,
+                DevolucaoRastreio.video_link,
+                DevolucaoRastreio.video_enviado_em,
+            ).where(
+                DevolucaoRastreio.pedido_bling.in_(numeros),
+                DevolucaoRastreio.video_link.isnot(None),
+            )
+        )
+    ).all()
+    for numero, video_link, enviado_em in respostas:
+        link = _link(video_link)
+        if link and numero not in envio:
+            envio[numero] = {
+                "link": link,
+                "em": _iso(enviado_em),
+                "por": None,
+                "origem": ORIGEM_DEVOLUCAO,
+            }
+    # Os lançamentos, do mais antigo para o mais novo: o primeiro link de cada pedido fica (a
+    # janela da Devolução mostra o mesmo: "vale pro pedido inteiro").
+    lancamentos = (
+        await session.execute(
+            select(Devolution.pedido_bling, Devolution.link_envio, Devolution.link_abertura)
+            .where(
+                Devolution.pedido_bling.in_(numeros),
+                or_(Devolution.link_envio.isnot(None), Devolution.link_abertura.isnot(None)),
+            )
+            .order_by(Devolution.created_at)
+        )
+    ).all()
+    for numero, link_envio, link_abertura in lancamentos:
+        numero = (numero or "").strip()
+        colado = _link(link_envio)
+        if colado and numero not in envio:
+            envio[numero] = {"link": colado, "em": None, "por": None, "origem": ORIGEM_DEVOLUCAO}
+        abertura = _link(link_abertura)
+        if abertura and numero not in devolucao:
+            devolucao[numero] = {"link": abertura}
+    return envio, devolucao
+
+
+@router.post("/expedicao")
+async def expedicao_dos_pedidos(body: ExpedicaoIn, session: Sessao, _user: Quem) -> dict[str, Any]:
+    numeros = sorted({n.strip() for n in body.numeros if _NUMERO.fullmatch(n.strip())})
+    if not numeros:
+        return {"pedidos": {}}
+    etiquetas = await _etiquetas(session, numeros)
+    cortes = await _cortes(session, numeros)
+    envio, devolucao = await _videos(session, numeros)
+    pedidos: dict[str, dict[str, Any]] = {}
+    for numero in numeros:
+        if not (numero in etiquetas or numero in cortes or numero in envio or numero in devolucao):
+            continue
+        pedidos[numero] = {
+            "etiqueta_em": None,
+            "impressa_em": None,
+            "corte": None,
+            "corte_agenda": None,
+            "a_enviar": False,
+            **etiquetas.get(numero, {}),
+            **cortes.get(numero, {}),
+            "video_envio": envio.get(numero),
+            "video_devolucao": devolucao.get(numero),
+        }
+    return {"pedidos": pedidos}

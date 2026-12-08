@@ -121,6 +121,9 @@ function fake(opts={}){
  // O filtro "Logística": `urgentes` null = a rota não existe (a API antiga); `urgentesErro` = fora do ar.
  f.urgentes=opts.urgentes===false?null:plain(opts.flex==='antiga'?{...URGENTES,flex:FLEX}:opts.flex?{...URGENTES,flex:FLEX,envio:ENVIO}:URGENTES);f.urgentesErro=false;f.envios=opts.envios===false?null:plain(ENVIOS);
  f.logistica=plain(LOGISTICA);f.casos=plain(CASOS);f.logisticaErro=opts.logisticaErro===true;f.casoResp=null;
+ // 08/12/2026: etiqueta, impressão, horário de corte e vídeos (POST /api/pedidos-venda/expedicao), por número
+ // do sistema (`expedicao`); `expedicaoErro` = a rota não existe (a API antiga).
+ f.expedicao=plain(opts.expedicao||{});f.expedicaoErro=opts.expedicaoErro===true;
  f.state={products:plain(PRODUTOS),deposits:[{id:'geral',name:'Geral'}],orders:[],purchases:[],movements:[],events:[],accounts:[],situations:{names:NOMES,orders:{}},consulta};
  // Segura a resposta de um caminho até f.release(caminho) (para ver o "Carregando…").
  f.hold=p=>{let open;const gate=new Promise(r=>{open=r;});f.held[p]={gate,open};};
@@ -139,6 +142,7 @@ function fake(opts={}){
   if(u.pathname==='/api/chamados/por-pedidos')return f.chamadosErro?reply(503,{}):reply(200,{pedidos:plain(CHAMADOS)});
   if(u.pathname==='/api/pedidos-venda/logistica/urgentes')return f.urgentesErro?reply(503,{}):f.urgentes?reply(200,f.urgentes):reply(404,{});
   if(u.pathname==='/api/pedidos-venda/logistica')return f.logisticaErro?reply(404,{}):reply(200,{...(f.envios?{envios:Object.fromEntries(body.numeros.filter(n=>f.envios[n]).map(n=>[n,f.envios[n]]))}:{}),pedidos:Object.fromEntries(body.numeros.filter(n=>f.logistica[n]).map(n=>[n,f.logistica[n]]))});
+  if(u.pathname==='/api/pedidos-venda/expedicao')return f.expedicaoErro?reply(404,{}):reply(200,{pedidos:Object.fromEntries(body.numeros.filter(n=>f.expedicao[n]).map(n=>[n,f.expedicao[n]]))});
   if(u.pathname==='/api/erp-local/store-sales/lista'){
    // `numeros` (o filtro "Logística"): só os pedidos com um desses números, do sistema ou da conta.
    const so=Array.isArray(body.numeros)?new Set(body.numeros):null;

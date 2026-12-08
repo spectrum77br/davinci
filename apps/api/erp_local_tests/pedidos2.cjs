@@ -432,18 +432,18 @@ test('M-257: one function only — the Data shortcuts and the day count are defi
  assert.equal(duas.diasAntes.length,2);assert.equal(duas.atalhos.length,2);
 });
 
-test('M-177: Layout has the 20 columns in table order (M-469; the 10 of M-177 and Logística, of 03/12, off; Previsão de entrega and Status na plataforma, of 01/12, on), shows them in screen order with the asked widths, and one line per item',async()=>{
+test('M-177: Layout has the 24 columns in table order (M-469; the 10 of M-177, Logística, of 03/12, and the 4 of 08/12 off; Previsão de entrega and Status na plataforma, of 01/12, on), shows them in screen order with the asked widths, and one line per item',async()=>{
  const e=await setup({labels:true}),d=e.d;
  const box=e.menu('layout');
  assert.deepEqual([...box.querySelectorAll('[data-pv-layout-row]')].map(r=>[r.querySelector('label').textContent,r.querySelector('input').checked]),[
-  ['Data',true],['Cliente',true],['Total (R$)',true],['Situação',true],['Status na plataforma',true],['Envio',true],['Logística',false],['Previsão de entrega',true],['Conta',true],['Número',false],['Produtos',false],['Código',false],
-  ['Produtos categoria',false],['Produtos condições',false],['Centro de custo',false],['Tag de envio',false],['CEP',false],['Etiqueta',false],['Rastreamento',false],['Chamado',false]]);
+  ['Data',true],['Cliente',true],['Total (R$)',true],['Situação',true],['Status na plataforma',true],['Envio',true],['Logística',false],['Previsão de entrega',true],['Conta',true],['Horário de corte',false],['Número',false],['Produtos',false],['Código',false],
+  ['Produtos categoria',false],['Produtos condições',false],['Centro de custo',false],['Tag de envio',false],['CEP',false],['Etiqueta',false],['Impressão',false],['Rastreamento',false],['Chamado',false],['Vídeo envio',false],['Vídeo devolução',false]]);
  // "Filtrar" nas novas menos CEP, e na Logística (03/12/2026: o filtro dela saiu da barra); as de antes filtram pela barra.
  assert.deepEqual([...box.querySelectorAll('[data-pv-layout-filter]')].map(b=>b.dataset.pvLayoutFilter).sort(),['centro_custo','chamado','etiqueta','logistica','produtos','produtos_categoria','produtos_condicoes','rastreamento','sku','tag_envio']);
  d.querySelector('[data-pv-layout-all]').click();await settle();await settle();
- assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Total (R$)','Situação','Status','Envio','Logística','Prev. entrega','Conta','Número','Produtos','Código','Produtos categoria','Produtos condições','Centro de custo','Tag de envio','CEP','Etiqueta','Rastreamento','Chamado']);
- assert.deepEqual([...d.querySelectorAll('table.pv-grid col')].slice(7).map(c=>e.css(c).width),['104px','170px','96px','170px','78px','300px','170px','130px','130px','130px','130px','90px','156px','170px','104px','auto']);
- assert.equal(d.querySelector('table.pv-grid').style.minWidth,`${34+214+88+210+96+196+150+104+170+96+170+78+300+170+130*4+90+156+170+104}px`);assert.equal(d.querySelector('table.pv-grid').style.width,'100%');
+ assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Total (R$)','Situação','Status','Envio','Logística','Prev. entrega','Conta','Corte','Número','Produtos','Código','Produtos categoria','Produtos condições','Centro de custo','Tag de envio','CEP','Etiqueta','Impressão','Rastreamento','Chamado','Vídeo envio','Vídeo devolução']);
+ assert.deepEqual([...d.querySelectorAll('table.pv-grid col')].slice(7).map(c=>e.css(c).width),['104px','170px','96px','170px','96px','78px','300px','170px','130px','130px','130px','130px','90px','156px','96px','170px','104px','96px','116px','auto']);
+ assert.equal(d.querySelector('table.pv-grid').style.minWidth,`${34+214+88+210+96+196+150+104+170+96+170+96+78+300+170+130*4+90+156+96+170+104+96+116}px`);assert.equal(d.querySelector('table.pv-grid').style.width,'100%');
  assert.equal(e.cell('261130KQCTTCRB','Número').textContent,'311299','marcado no Layout, o número do sistema aparece');
  assert.equal(JSON.parse(e.w.localStorage.getItem('erp.pedidos2.colunas')).chamado,true,'a escolha fica neste navegador');
  // 310854: dois kits, um por linha, "2× " no de quantidade 2; kit numa linha com os de dentro na dica.
@@ -481,7 +481,7 @@ test('M-177: Layout has the 20 columns in table order (M-469; the 10 of M-177 an
 // M-469 (04/12/2026): a ordem das colunas pelo Layout, com a função comum da M-466 (app.js; o arrasto em si está no
 // ui.cjs). O jsdom não tem tela: o menu ganha aqui linhas de 24px, uma embaixo da outra.
 const M469_ORDEM='erp.pedidos2.colunas_ordem',M469_COLUNAS='erp.pedidos2.colunas',M469_PRODUTOS='["cost","condicao"]';
-const m469Fabrica=['data','cliente','total','situacao','status','envio','logistica','previsao_entrega','conta','numero','produtos','sku','produtos_categoria','produtos_condicoes','centro_custo','tag_envio','cep','etiqueta','rastreamento','chamado'];
+const m469Fabrica=['data','cliente','total','situacao','status','envio','logistica','previsao_entrega','conta','corte','numero','produtos','sku','produtos_categoria','produtos_condicoes','centro_custo','tag_envio','cep','etiqueta','impressao','rastreamento','chamado','video_envio','video_devolucao'];
 const m469Antes=(chave,de)=>{const r=m469Fabrica.filter(k=>k!==chave);r.splice(r.indexOf(de),0,chave);return r;};
 async function m469(opts={}){
  const e=await setup({...opts,guardado:{'erp.produtos2.colunas_ordem':M469_PRODUTOS,...opts.guardado}}),{w,d}=e;
@@ -556,7 +556,9 @@ test('M-469: before the first state the redraw also waits for the drop, and the 
 });
 
 test('M-469: reading the order (unknown and repeated out, a missing one after the one before it, broken = factory, nothing written); Marcar todas and Limpar keep it; "Ordem original" clears only its key',async()=>{
- for(const [texto,ordem] of [['{',m469Fabrica],['{"a":1}',m469Fabrica],['["chamado","pedido_marketplace","conta","chamado"]',m469Antes('chamado','conta')],[JSON.stringify(m469Antes('conta','data').filter(k=>k!=='chamado')),m469Antes('conta','data')]]){
+ // 08/12/2026: as colunas novas que na fábrica vêm depois do Chamado (os dois vídeos) seguem com ele.
+ const comVideos=(()=>{const r=m469Fabrica.filter(k=>!['chamado','video_envio','video_devolucao'].includes(k));r.splice(r.indexOf('conta'),0,'chamado','video_envio','video_devolucao');return r;})();
+ for(const [texto,ordem] of [['{',m469Fabrica],['{"a":1}',m469Fabrica],['["chamado","pedido_marketplace","conta","chamado"]',comVideos],[JSON.stringify(m469Antes('conta','data').filter(k=>k!=='chamado')),m469Antes('conta','data')]]){
   const e=await m469({guardado:{[M469_ORDEM]:texto}});assert.deepEqual(e.linhas(),ordem,texto);assert.equal(e.guardado(),texto,'ler não grava');
  }
  const e=await m469(),{d,w}=e;await e.leva(e.alca('chamado'),'data');const ordem=e.guardado();assert.deepEqual(JSON.parse(ordem),m469Antes('chamado','data'));
@@ -1797,4 +1799,78 @@ test('M-238: em Roxo, "Situação (1)" cheio na cor, cabeçalho e linha com o mo
  assert.equal(fora.css(f.querySelector('[data-pv-menu="situacao"]')).backgroundColor,'rgb(255, 255, 255)');
  assert.equal(fora.css(f.body).backgroundColor,'rgb(247, 249, 251)');
  assert.ok(f.querySelector('table.pv-grid tbody td').matches(mouse)===false,'sem o tema a linha não muda com o mouse');
+});
+
+// 08/12/2026 (pedido do Marco: "na aba de pedidos faremos igual essa parte no controle de estoque: adicionaremos as
+// colunas de etiqueta, impressão, o horário de corte da plataforma que está ali em conta, e também coluna de vídeo
+// envio e vídeo devolução"): o que o Controle de Estoque e a Devolução guardam do pedido, numa leitura do DaVinci
+// para a página (POST /api/pedidos-venda/expedicao). Brasília é UTC-3 o ano todo: 10:35 UTC = 07:35 daqui.
+const EXP_AGORA=new Date(),EXP_HOJE=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(EXP_AGORA);
+const EXPEDICAO={
+ // Mercado Livre, etiqueta Disponível: pronta e impressa hoje; o horário de corte já passou e o pedido não saiu.
+ '311214':{etiqueta_em:EXP_AGORA.toISOString(),impressa_em:EXP_AGORA.toISOString(),corte:'2026-11-30T02:59:00+00:00',corte_agenda:null,a_enviar:true,
+  video_envio:{link:'https://mega.nz/file/abc#chave',em:'2026-11-30T10:50:00+00:00',por:'Empacotador',origem:'controle_estoque'},video_devolucao:{link:'https://mega.nz/file/volta#chave'}},
+ // Aguardando com a etiqueta já no sistema; o prazo veio da agenda da conta; um "link" que não é endereço.
+ '310854':{etiqueta_em:'2026-11-30T10:35:00+00:00',impressa_em:'2026-11-30T10:41:00+00:00',corte:'2099-01-01T16:00:00+00:00',corte_agenda:{vendido_ate:'08:00',envie_ate:'13:00'},a_enviar:true,
+  video_envio:{link:'javascript:alert(1)',em:null,por:null,origem:'controle_estoque'},video_devolucao:null},
+ // A cópia que já saiu (situação 15): sem palavra na Etiqueta, o corte vencido não é atraso, o vídeo veio da Devolução.
+ '303455':{etiqueta_em:'2026-11-09T12:00:00+00:00',impressa_em:null,corte:'2026-11-10T02:59:00+00:00',corte_agenda:null,a_enviar:false,
+  video_envio:{link:'https://drive.google.com/file/d/x/view',em:null,por:null,origem:'devolucao'},video_devolucao:null},
+};
+const EXP_ROTA='/api/pedidos-venda/expedicao',EXP_NOVAS=['impressao','corte','video_envio','video_devolucao'];
+test('08/12: Etiqueta gains the hour the label got ready (the word, its click and its filter stay) and Horário de corte, Impressão, Vídeo envio and Vídeo devolução come in the Layout, off: one DaVinci read for the page, only with one of them on; hours of Brasília (only the hour when today); an overdue cutoff of an order still to leave in red; the videos only open; nothing of it goes to the Excel',async()=>{
+ const e=await setup({labels:true,expedicao:EXPEDICAO}),d=e.d,ML='2000019863142634',KIT='2000016301250687',SHOPEE='261130KQCTTCRB',COPIA='PO-029-1';
+ assert.equal(e.calls(EXP_ROTA).length,0,'com as colunas desligadas nada é lido');
+ e.columns(['impressao']);await settle();
+ assert.deepEqual(e.calls(EXP_ROTA).map(c=>[c.method,c.body,c.credentials]),[['POST',{numeros:['303455','310854','311214','311299']},'same-origin']],'uma leitura, com os números do sistema da página');
+ e.columns(['etiqueta','corte','video_envio','video_devolucao']);await settle();
+ assert.equal(e.calls(EXP_ROTA).length,1,'ligar as outras não lê de novo');
+ // Etiqueta: a palavra de sempre e a hora ao lado; sem palavra, a hora sozinha; sem etiqueta no sistema, só a palavra.
+ const etq=e.cell(ML,'Etiqueta'),hora=etq.querySelector('[data-pv-etiqueta-hora]');
+ assert.equal(etq.querySelector('[data-pv-label]').textContent,'Disponível');assert.equal(etq.textContent,`Disponível ${EXP_HOJE}`);
+ assert.match(hora.title,/^Etiqueta pronta desde \d{2}\/\d{2}\/\d{4} \d{2}:\d{2}$/);assert.ok(hora.classList.contains('pv-cinza'));
+ assert.equal(e.cell(KIT,'Etiqueta').textContent,'Aguardando 30/11 07:35');assert.equal(e.cell(KIT,'Etiqueta').querySelector('[data-pv-etiqueta-hora]').title,'Etiqueta pronta desde 30/11/2026 07:35');
+ assert.equal(e.cell(COPIA,'Etiqueta').textContent,'09/11 09:00');assert.equal(e.cell(SHOPEE,'Etiqueta').textContent,'Aguardando');assert.equal(e.cell('2611SEMNUMERO','Etiqueta').textContent,'—');
+ // Impressão.
+ assert.equal(e.cell(ML,'Impressão').textContent,EXP_HOJE);assert.match(e.cell(ML,'Impressão').title,/^Etiqueta impressa em \d{2}\/\d{2}\/\d{4} \d{2}:\d{2}$/);
+ assert.equal(e.cell(KIT,'Impressão').textContent,'30/11 07:41');assert.equal(e.cell(KIT,'Impressão').title,'Etiqueta impressa em 30/11/2026 07:41');
+ assert.equal(e.cell(COPIA,'Impressão').textContent,'—');assert.equal(e.cell(COPIA,'Impressão').title,'');assert.equal(e.cell(SHOPEE,'Impressão').textContent,'—');
+ // Horário de corte: "Corte" no cabeçalho, o nome inteiro na dica e no Layout; sempre dia e hora.
+ assert.equal(d.querySelector('th[data-column="corte"]').title,'Horário de corte');
+ const corte=e.cell(ML,'Corte');assert.equal(corte.textContent,'29/11 23:59');assert.ok(corte.hasAttribute('data-pv-corte-atrasado'));assert.ok(corte.querySelector('.pv-linha.pv-log-grave'));
+ assert.equal(corte.title,'Despachar até 29/11/2026 23:59 (prazo da plataforma) · o horário passou e o pedido ainda não saiu');assert.equal(e.css(corte.querySelector('.pv-log-grave')).color,'rgb(190, 18, 60)');
+ assert.equal(e.cell(KIT,'Corte').textContent,'01/01 13:00');assert.equal(e.cell(KIT,'Corte').title,'Agenda da conta no Mercado Livre: envie até 13:00 o que foi vendido até 08:00');assert.equal(e.cell(KIT,'Corte').querySelector('.pv-log-grave'),null);
+ assert.equal(e.cell(COPIA,'Corte').textContent,'09/11 23:59');assert.equal(e.cell(COPIA,'Corte').querySelector('.pv-log-grave'),null,'o pedido já saiu: horário vencido não é atraso');assert.equal(e.cell(COPIA,'Corte').title,'Despachar até 09/11/2026 23:59 (prazo da plataforma)');
+ assert.equal(e.cell(SHOPEE,'Corte').textContent,'—');
+ // Vídeos: um link que só abre (noutra aba); o que não é endereço não vira link.
+ const envio=e.cell(ML,'Vídeo envio').querySelector('a');
+ assert.deepEqual([envio.textContent,envio.getAttribute('href'),envio.target,envio.rel,envio.className],['Abrir','https://mega.nz/file/abc#chave','_blank','noopener noreferrer','pv-selo']);
+ assert.equal(envio.title,'Abrir o vídeo da embalagem (salvo no Controle de Estoque em 30/11/2026 07:50 por Empacotador)');assert.equal(e.css(envio).textDecorationLine||e.css(envio).textDecoration,'none');
+ assert.equal(e.cell(KIT,'Vídeo envio').textContent,'—');assert.equal(e.cell(KIT,'Vídeo envio').querySelector('a'),null);
+ assert.equal(e.cell(COPIA,'Vídeo envio').querySelector('a').title,'Abrir o vídeo da embalagem (guardado na Devolução)');
+ const volta=e.cell(ML,'Vídeo devolução').querySelector('a');assert.deepEqual([volta.textContent,volta.getAttribute('href'),volta.target],['Abrir','https://mega.nz/file/volta#chave','_blank']);
+ assert.equal(volta.title,'Abrir o vídeo da abertura do pacote que voltou (guardado na Devolução)');assert.equal(e.cell(KIT,'Vídeo devolução').textContent,'—');
+ // Nenhum texto das colunas novas cita o Bling; só leitura (nenhuma rota do Controle de Estoque ou da Devolução é chamada).
+ for(const n of [ML,KIT,COPIA])for(const col of ['Etiqueta','Impressão','Corte','Vídeo envio','Vídeo devolução'])assert.doesNotMatch(e.cell(n,col).outerHTML,/bling/i);
+ assert.deepEqual(e.f.calls.filter(c=>/^\/api\/(estoque|devolutions)\//.test(c.path)),[]);
+ // O Excel leva a Etiqueta de sempre; as quatro novas são só da tela.
+ d.querySelector('[data-pv-excel]').click();await settle();
+ const colunas=e.calls('/api/erp-local/store-sales/excel').at(-1).body.colunas;assert.ok(colunas.includes('etiqueta'));assert.deepEqual(colunas.filter(k=>EXP_NOVAS.includes(k)),[]);
+ // O Atualizar lê de novo (a impressão de agora aparece); o filtro da Etiqueta segue o de sempre.
+ e.f.expedicao['311299']={etiqueta_em:null,impressa_em:'2026-11-30T11:00:00+00:00',corte:null,corte_agenda:null,a_enviar:true,video_envio:null,video_devolucao:null};
+ d.querySelector('[data-pv-refresh]').click();await settle();await settle();
+ assert.equal(e.calls(EXP_ROTA).length,2);assert.equal(e.cell(SHOPEE,'Impressão').textContent,'30/11 08:00');
+ assert.deepEqual([...e.filter('etiqueta').querySelectorAll('[data-pv-lvalue]')].map(i=>i.value),['aguardando','disponivel']);
+});
+test('08/12: with an API that does not have the route yet (or with it down) the new columns show "—" and say why, Etiqueta keeps its word, the list works; with the five columns off nothing is read',async()=>{
+ const ligadas=JSON.stringify(Object.fromEntries(['etiqueta',...EXP_NOVAS].map(k=>[k,true])));
+ const e=await setup({expedicaoErro:true,guardado:{'erp.pedidos2.colunas':ligadas}}),d=e.d;
+ assert.equal(e.calls(EXP_ROTA).length,1);assert.equal(d.querySelector('.lst-erro'),null);assert.equal(e.notice(),'');
+ assert.equal(e.cell('2000019863142634','Etiqueta').textContent,'Disponível');assert.equal(e.cell('261130KQCTTCRB','Etiqueta').textContent,'Aguardando');
+ for(const col of ['Impressão','Corte','Vídeo envio','Vídeo devolução']){const td=e.cell('2000019863142634',col);assert.equal(td.textContent,'—',col);assert.equal(td.title,'Não foi possível ler este dado agora.',col);}
+ assert.equal(d.querySelectorAll('tr[data-pv-row]').length,5,'a lista segue inteira');
+ // As cinco desligadas: o Atualizar não lê mais.
+ e.columns([]);for(const k of ['etiqueta',...EXP_NOVAS])e.change(d.querySelector(`[data-pv-column="${k}"]`),false);await settle();
+ d.querySelector('[data-pv-refresh]').click();await settle();await settle();
+ assert.equal(e.calls(EXP_ROTA).length,1);
 });
