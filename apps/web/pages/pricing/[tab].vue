@@ -581,9 +581,17 @@ function kitTitulo(k: number): string {
 // coluna (M-528, 06/12/2026: também cada kit e cada grupo de contas; antes uma
 // caixa "Kit" para os 8). O Excel segue o Layout (M-528). A escolha fica lembrada
 // neste navegador. M-529 (06/12/2026): + Catálogo, depois do kit 8 ou do custo.
-// Descrição (antes Produto, M-289 02/12/2026): nome 200 + margens 16.
-// M-291 (02/12/2026): saiu o olho (16 + espaço 4) e o nome ficou com o espaço dele (corta com "…" em 200px; antes 180px).
+// Descrição: mantém os 216px mínimos; M-657 amplia para o maior nome da lista.
 const LARGURA_PRODUTO = 216
+// M-657: a lista inteira determina a largura, antes de qualquer busca ou filtro.
+const larguraDescricao = ref(LARGURA_PRODUTO)
+const larguraDescricaoAds = ref(LARGURA_PRODUTO)
+function medirDescricao(textos: readonly string[], minimo: number, recuo = 16): number {
+  const contexto = document.createElement('canvas').getContext('2d')
+  if (contexto) contexto.font = `12px ${getComputedStyle(document.body).fontFamily || 'sans-serif'}`
+  return Math.max(minimo, ...textos.map((texto) => Math.ceil(contexto ? contexto.measureText(texto).width : texto.length * 12) + recuo + 2))
+}
+const estiloListaAds = computed(() => ({ gridTemplateColumns: `${larguraDescricaoAds.value}px 6rem 5rem 4rem 6rem` }))
 const LARGURA_FIXA = 56
 const LARGURA_REPOSICAO = 64
 // Condição (M-195, 30/11/2026): 72px fixos — largura mínima e máxima iguais;
@@ -814,7 +822,7 @@ const colunasComEspaco = computed(() => {
 // Descrição sempre no começo. Só as visíveis: as que saem fazem as da direita encostar, e o colspan
 // das 2 linhas de cima (colunasFixas.length) conta só elas.
 const colunasFixas = computed(() => {
-  const colunas: [string, number][] = [['produto', LARGURA_PRODUTO]]
+  const colunas: [string, number][] = [['produto', larguraDescricao.value]]
   const espaco = colunasComEspaco.value
   for (const { chave, largura } of colunasNaGrade.value) colunas.push([chave, largura + (espaco.has(chave) ? ESPACO_GRUPO : 0)])
   let left = 0
@@ -873,7 +881,7 @@ const segmentosCabecalho = computed(() => {
 // As que têm largura exata (Condição, M-195; as três da M-289; Código e as do cadastro, M-528)
 // ganham também width e maxWidth: o conteúdo nunca alarga a coluna (o left das da direita
 // depende disso).
-const COLUNAS_LARGURA_EXATA = new Set(['codigo', 'condicao', 'cor', 'modelo', 'comprimento', 'largura', 'altura', 'peso', 'certificado',
+const COLUNAS_LARGURA_EXATA = new Set(['produto', 'codigo', 'condicao', 'cor', 'modelo', 'comprimento', 'largura', 'altura', 'peso', 'certificado',
   'modeloCertificado', 'garantia', 'centroCusto', 'categoria', 'categoriaVenda', 'condicaoVenda'])
 function estiloFixa(chave: string): Record<string, string> {
   const c = colunaFixaPorChave.value.get(chave)
@@ -3082,6 +3090,16 @@ type PushResult = {
 }
 
 const grid = ref<GridResponse | null>(null)
+onMounted(() => {
+  if (typeof document === 'undefined' || typeof document.createElement !== 'function') return
+  const medir = () => {
+    larguraDescricao.value = medirDescricao((grid.value?.products ?? []).map((p) => p.name || ''), LARGURA_PRODUTO)
+    larguraDescricaoAds.value = medirDescricao((ads.value?.produtos ?? []).map((p) => p.name || ''), LARGURA_PRODUTO)
+  }
+  watch([() => grid.value?.products.map((p) => p.name), () => ads.value?.produtos.map((p) => p.name)], medir, { immediate: true })
+  document.fonts?.ready.then(medir)
+})
+
 const gridLoading = ref(false)
 const gridErr = ref<string | null>(null)
 // O preço manual (disquete/Enter na célula) saiu no M-3 (17/11/2026): a
@@ -7669,10 +7687,11 @@ watch(department, async () => {
                               />
                             </div>
                           </div>
-                          <div class="overflow-hidden px-1 [scrollbar-gutter:stable]">
+                          <div class="max-h-64 overflow-x-auto overflow-y-auto px-1 pb-1 [scrollbar-gutter:stable]" data-lista-ads-produto>
                             <!-- M-79: "Categoria de venda" logo depois do Produto. -->
                             <div
-                              class="grid grid-cols-[minmax(0,1fr)_6rem_5rem_4rem_6rem] items-end gap-x-2 pb-0.5 text-[11px] font-semibold leading-[14px] text-muted-foreground"
+                              class="sticky top-0 z-10 grid w-max min-w-full items-end gap-x-2 bg-background pb-0.5 text-[11px] font-bold leading-[14px] text-muted-foreground"
+                              :style="estiloListaAds"
                               data-ads-cabecalho-produto
                             >
                               <span>Produto</span>
@@ -7681,17 +7700,13 @@ watch(department, async () => {
                               <span class="text-right">ROAS mínimo</span>
                               <span class="text-right">Gasto por dia (R$)</span>
                             </div>
-                          </div>
-                          <div
-                            class="max-h-64 overflow-y-auto px-1 pb-1 [scrollbar-gutter:stable]"
-                            data-lista-ads-produto
-                          >
                             <template v-for="p in produtosDoAds(c)" :key="p.id">
                               <div
-                                class="grid grid-cols-[minmax(0,1fr)_6rem_5rem_4rem_6rem] items-center gap-x-2 py-0.5"
+                                class="grid w-max min-w-full items-center gap-x-2 py-0.5 text-xs"
+                                :style="estiloListaAds"
                                 :data-ads-produto-linha="p.id"
                               >
-                                <span class="truncate" :title="`${p.sku} — ${p.name}`">{{ p.name }}</span>
+                                <span class="whitespace-nowrap text-left" :title="`${p.sku} — ${p.name}`">{{ p.name }}</span>
                                 <span
                                   class="truncate text-muted-foreground"
                                   :title="p.categoria?.name ?? ''"
@@ -8543,16 +8558,17 @@ watch(department, async () => {
                   />
                 </div>
                 <div
-                  class="max-h-64 overflow-y-auto px-1"
+                  class="max-h-64 overflow-x-auto overflow-y-auto px-1"
                   :class="{ 'opacity-60': !margem.por_produto_ligada }"
                   data-lista-margem-produto
                 >
                   <div
                     v-for="p in [...produtosDaMargem.comPropria, ...produtosDaMargem.semPropria]"
                     :key="p.id"
-                    class="flex items-center justify-between gap-2 py-0.5 text-xs"
+                    class="grid w-max min-w-full items-center gap-2 py-0.5 text-xs"
+                    :style="{ gridTemplateColumns: `${larguraDescricao}px 76px` }"
                   >
-                    <span class="truncate" :title="`${p.sku} — ${p.name}`">{{ p.name }}</span>
+                    <span class="whitespace-nowrap text-left" :title="`${p.sku} — ${p.name}`">{{ p.name }}</span>
                     <span class="inline-flex shrink-0 items-center gap-1">
                       <input
                         type="text"
@@ -8672,7 +8688,7 @@ watch(department, async () => {
                 :key="`g-${group.chave}-${group.accounts[0]?.id}`"
                 :colspan="group.accounts.length"
                 v-bind="cabecalhoDoGrupo(group.chave)"
-                class="h-6 px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px]"
+                class="h-6 px-2 py-0 align-middle text-center text-[11px] font-bold leading-[14px]"
                 :title="group.catalogo ? `${group.label}: preço = coluna Catálogo do produto + frete e comissão da conta de kit; margem da conta de kit, ou a própria do catálogo quando preenchida (aba Contas, botão “% margens” do Catálogo ML). Envia só para o anúncio de catálogo; célula bloqueada não envia (o número não fica clicável; o motivo está no balão da célula).` : group.label"
                 data-cab-grupo
               >
@@ -8691,7 +8707,7 @@ watch(department, async () => {
               <th
                 v-for="seg in segmentosCabecalho"
                 :key="`seg-${seg.chave}`"
-                class="bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px]"
+                class="bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-bold leading-[14px]"
                 :class="seg.fixa ? 'sticky z-30' : ''"
                 :colspan="seg.colspan"
                 :style="seg.estilo"
@@ -8705,7 +8721,7 @@ watch(department, async () => {
               <th
                 v-for="acc in contasNaTela"
                 :key="`n-${acc.id}`"
-                class="h-6 w-[76px] min-w-[76px] max-w-[76px] px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px]"
+                class="h-6 w-[76px] min-w-[76px] max-w-[76px] px-1 py-0 align-middle text-center text-[11px] font-bold leading-[14px]"
                 :title="nomeColuna(acc)"
                 data-cab-conta
               >
@@ -8716,7 +8732,7 @@ watch(department, async () => {
             <tr>
               <!-- M-289 (02/12/2026): o título "Produto" virou "Descrição", como a
                    tabela Estoque (o nome, a dica e a busca não mudaram). -->
-              <th class="sticky left-0 bg-background h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px] z-30" :style="estiloFixa('produto')">Descrição</th>
+              <th class="sticky left-0 bg-background h-6 px-2 py-0 align-middle text-left text-[11px] font-bold leading-[14px] z-30" :style="estiloFixa('produto')">Descrição</th>
               <!-- M-476 (04/12/2026): as colunas do Layout ▾ na ordem da pessoa
                    (colunasNaGrade), cada uma com o seu th; as células seguem a
                    mesma lista. Fora dela, a Descrição (M-528: o custo entrou nela). -->
@@ -8727,7 +8743,7 @@ watch(department, async () => {
                      some com "Condição" desmarcada no Layout. -->
                 <th
                   v-if="col.chave === 'condicao'"
-                  class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] z-30"
+                  class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-bold leading-[14px] z-30"
                   :style="estiloFixa('condicao')"
                   title="Condição do produto, a mesma da tela Estoque. Linha com mais de um código mostra todas; passe o mouse na célula para ver a de cada código."
                   data-coluna="condicao"
@@ -8737,7 +8753,7 @@ watch(department, async () => {
                      dela. -->
                 <th
                   v-else-if="col.chave === 'cor'"
-                  class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] z-30"
+                  class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-bold leading-[14px] z-30"
                   :style="estiloFixa('cor')"
                   title="Cor do produto, a mesma do Produtos 2. Linha com mais de um código mostra todas, em ordem alfabética; passe o mouse na célula para ver a de cada código."
                   data-coluna="cor"
@@ -8751,21 +8767,21 @@ watch(department, async () => {
                      porque o da .tabela-padrao (14px, no th) vence a classe do th. -->
                 <th
                   v-else-if="col.chave === 'modelo'"
-                  class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] z-30"
+                  class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-bold leading-[14px] z-30"
                   :style="estiloFixa('modelo')"
                   data-coluna="modelo"
                   v-bind="cabecalhoDaColuna(col.chave)"
                 ><div class="line-clamp-2 leading-[12px]">Produto modelo</div></th>
                 <th
                   v-else-if="col.chave === 'categoriaVenda'"
-                  class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] z-30"
+                  class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-bold leading-[14px] z-30"
                   :style="estiloFixa('categoriaVenda')"
                   data-coluna="categoriaVenda"
                   v-bind="cabecalhoDaColuna(col.chave)"
                 ><div class="line-clamp-2 leading-[12px]">Categoria de venda</div></th>
                 <th
                   v-else-if="col.chave === 'condicaoVenda'"
-                  class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] z-30"
+                  class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-bold leading-[14px] z-30"
                   :style="estiloFixa('condicaoVenda')"
                   data-coluna="condicaoVenda"
                   v-bind="cabecalhoDaColuna(col.chave)"
@@ -8775,16 +8791,16 @@ watch(department, async () => {
                      colunasFixas). -->
                 <th
                   v-else-if="col.chave === 'estoque'"
-                  class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-foreground z-30"
+                  class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-bold leading-[14px] text-foreground z-30"
                   :style="estiloFixa('estoque')"
                   title="Disponível no Estoque (o mesmo de Estoque › Produtos). Cada código da linha soma ele e as tags dele (.cd, .ci, .pi, .ra, .sa, .sp…); tamanho, voltagem e kit depois do ponto ficam separados. Kit: o Disponível do kit. Passe o mouse no número para ver as parcelas."
                   v-bind="cabecalhoDaColuna(col.chave)"
                 >Estoque</th>
-                <th v-else-if="col.chave === 'v7'" class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-foreground z-30" :style="estiloFixa('v7')" :title="tituloVendas('ok', 7)" v-bind="cabecalhoDaColuna(col.chave)">7d</th>
-                <th v-else-if="col.chave === 'v30'" class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-foreground z-30" :style="estiloFixa('v30')" :title="tituloVendas('ok', 30)" v-bind="cabecalhoDaColuna(col.chave)">30d</th>
+                <th v-else-if="col.chave === 'v7'" class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-bold leading-[14px] text-foreground z-30" :style="estiloFixa('v7')" :title="tituloVendas('ok', 7)" v-bind="cabecalhoDaColuna(col.chave)">7d</th>
+                <th v-else-if="col.chave === 'v30'" class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-bold leading-[14px] text-foreground z-30" :style="estiloFixa('v30')" :title="tituloVendas('ok', 30)" v-bind="cabecalhoDaColuna(col.chave)">30d</th>
                 <th
                   v-else-if="col.chave === 'reposicao'"
-                  class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] text-foreground z-30"
+                  class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-bold leading-[14px] text-foreground z-30"
                   :style="estiloFixa('reposicao')"
                   :title="`${formulaReposicao}. Negativo = falta: é quanto comprar. Positivo = sobra. Linha com várias cores ou voltagens: conta item a item e soma só as faltas. Linha de conjunto/kit: — (a compra é pelos avulsos). Não desconta o que já está em lote aberto em Compras.`"
                   data-coluna="reposicao"
@@ -8795,7 +8811,7 @@ watch(department, async () => {
                      travada da Condição; título até 2 linhas de 12px, como o Produto modelo. -->
                 <th
                   v-else-if="col.chave === 'codigo' || ehColunaCadastro(col.chave)"
-                  class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] z-30"
+                  class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-bold leading-[14px] z-30"
                   :style="estiloFixa(col.chave)"
                   :title="dicaDoCabecalhoCadastro(col.chave)"
                   :data-coluna="col.chave"
@@ -8806,7 +8822,7 @@ watch(department, async () => {
                      M-290 (02/12/2026): com o Kit das contas ligado, só os marcados. -->
                 <th
                   v-else-if="ehColunaKit(col.chave)"
-                  class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] z-30"
+                  class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-bold leading-[14px] z-30"
                   :style="estiloFixa(col.chave)"
                   :title="kitTitulo(numeroDaColunaKit(col.chave))"
                   v-bind="cabecalhoDaColuna(col.chave)"
@@ -8814,13 +8830,13 @@ watch(department, async () => {
                   kit {{ numeroDaColunaKit(col.chave) }}
                 </th>
                 <!-- Mala e Eletro: o custo (M-528: uma coluna do Layout, no fim das fixas por padrão). -->
-                <th v-else-if="col.chave === 'custo'" class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] z-30" :style="estiloFixa('custo')" v-bind="cabecalhoDaColuna(col.chave)">custo</th>
+                <th v-else-if="col.chave === 'custo'" class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-bold leading-[14px] z-30" :style="estiloFixa('custo')" v-bind="cabecalhoDaColuna(col.chave)">custo</th>
                 <!-- M-529 (06/12/2026): Catálogo (o preço base do anúncio de catálogo do ML, um por linha),
                      digitado aqui desde que a sub-aba Produtos saiu; logo depois do kit 8 (Celular) ou do
                      custo (Mala e Eletro). -->
                 <th
                   v-else-if="col.chave === 'catalogo'"
-                  class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] z-30"
+                  class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-bold leading-[14px] z-30"
                   :style="estiloFixa('catalogo')"
                   :title="TITULO_CATALOGO"
                   data-coluna="catalogo"
@@ -8830,7 +8846,7 @@ watch(department, async () => {
               <th
                 v-for="acc in contasNaTela"
                 :key="`lt-${acc.id}`"
-                class="h-6 w-[76px] min-w-[76px] max-w-[76px] px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px]"
+                class="h-6 w-[76px] min-w-[76px] max-w-[76px] px-1 py-0 align-middle text-center text-[11px] font-bold leading-[14px]"
                 :title="tipoDe(acc) || platformLabel(acc.platform)"
                 data-cab-tipo
               >
@@ -8866,7 +8882,7 @@ watch(department, async () => {
                    servia a ele); o nome começa à esquerda, alinhado com o título da
                    coluna, numa linha só, e corta com "…" em 200px (antes 180px). -->
               <td class="sticky left-0 bg-background px-2 py-1 text-xs whitespace-nowrap z-10" :style="estiloFixa('produto')">
-                <div class="text-xs truncate max-w-[200px]" :title="`${prod.sku} — ${prod.name}`">{{ prod.name }}</div>
+                <div class="text-xs whitespace-nowrap" :title="`${prod.sku} — ${prod.name}`">{{ prod.name }}</div>
               </td>
               <!-- M-476: na mesma ordem do cabeçalho (colunasNaGrade). -->
               <template v-for="col in colunasNaGrade" :key="col.chave">

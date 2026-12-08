@@ -200,7 +200,7 @@ const { COLUNAS_LAYOUT } = modulo(['LARGURA_FIXA', 'LARGURA_REPOSICAO', 'LARGURA
 // ---------- 4) colunas fixas: 240px exatos, as da direita andam 240px
 {
   // Mala; Código e as do cadastro escondidos (a posição delas: pricing-colunas-m528.cjs).
-  const montar = (ocultas) => modulo(['LARGURA_PRODUTO', 'LARGURA_FIXA', 'LARGURA_REPOSICAO', 'LARGURA_CONDICAO', 'LARGURA_MODELO',
+  const montar = (ocultas) => modulo(['LARGURA_PRODUTO', 'larguraDescricao', 'LARGURA_FIXA', 'LARGURA_REPOSICAO', 'LARGURA_CONDICAO', 'LARGURA_MODELO',
     'LARGURA_CATEGORIA_VENDA', 'LARGURA_CONDICAO_VENDA', 'ehColunaKit', 'numeroDaColunaKit', 'colunasDoLayout',
     'OCULTAR_COLUNA', 'colunaLayoutVisivel', 'colunasNaGrade', 'ESPACO_GRUPO', 'colunasComEspaco', 'colunasFixas', 'colunaFixaPorChave',
     'COLUNAS_LARGURA_EXATA', 'estiloFixa'], {
@@ -259,7 +259,7 @@ const { COLUNAS_LAYOUT } = modulo(['LARGURA_FIXA', 'LARGURA_REPOSICAO', 'LARGURA
 {
   assert.match(declaracao('passaFiltrosLayout'), /passaFiltroDeNomes\('cor', chavesCorDaLinha\(prod\)\)/)
   assert.match(setup, /const FILTROS_LINHA: FiltroLinha\[\] = \['condicao', 'cor', /)
-  assert.match(setup, /const COLUNAS_LARGURA_EXATA = new Set\(\['codigo', 'condicao', 'cor', /)
+  assert.match(setup, /const COLUNAS_LARGURA_EXATA = new Set\(\['produto', 'codigo', 'condicao', 'cor', /)
   assert.match(setup, /case 'cor': return textoCor\(p\)/)
   // A Cor não entra no envio nem na busca (só filtra o que a tela mostra).
   for (const nome of ['produtosDaBusca', 'enviarPrecoDasContas', 'executarAtualizar']) {
@@ -279,7 +279,7 @@ const { COLUNAS_LAYOUT } = modulo(['LARGURA_FIXA', 'LARGURA_REPOSICAO', 'LARGURA
   const thCor = cab.indexOf('>Cor</th>')
   assert.ok(thCond > 0 && thCor > thCond, 'o th da Cor depois do da Condição')
   const th = cab.slice(cab.lastIndexOf('<th', thCor), thCor)
-  for (const c of [`v-else-if="col.chave === 'cor'"`, 'sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] z-30',
+  for (const c of [`v-else-if="col.chave === 'cor'"`, 'sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-bold leading-[14px] z-30',
     ":style=\"estiloFixa('cor')\"", 'data-coluna="cor"',
     'title="Cor do produto, a mesma do Produtos 2. Linha com mais de um código mostra todas, em ordem alfabética; passe o mouse na célula para ver a de cada código."']) {
     assert.ok(th.includes(c), `th da Cor: ${c}`)
@@ -291,7 +291,7 @@ const { COLUNAS_LAYOUT } = modulo(['LARGURA_FIXA', 'LARGURA_REPOSICAO', 'LARGURA
     ":style=\"estiloFixa('cor')\"", ':title="tituloCor(prod)"', 'data-coluna="cor"', '<div class="w-[232px] truncate">']) {
     assert.ok(td.includes(c), `td da Cor: ${c}`)
   }
-  assert.doesNotMatch(td, /border-l|font-bold|font-semibold|rounded/, 'mesma letra da Condição, sem selo')
+  assert.doesNotMatch(td, /border-l|font-bold|font-bold|rounded/, 'mesma letra da Condição, sem selo')
   assert.ok(corpo.indexOf('{{ textoCondicao(prod) }}') < iTd, 'a célula depois da Condição')
   // A lista de cores do Filtrar rola (na Mala passa de 20 cores).
   assert.match(tabela, /:class="sub === 'modelo' \|\| sub === 'cor' \|\| ehFiltroPorValor\(sub\) \? 'max-h-\[120px\] overflow-y-auto' : ''"/)

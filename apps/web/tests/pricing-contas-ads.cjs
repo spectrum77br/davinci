@@ -531,7 +531,7 @@ const campo = (valor, dados) => ({ target: { value: valor, dataset: dados } })
     ':disabled="!podeEditarAds"',
     '@change="gravarCampoAds"',
     // M-62: a lista vai até o fim da janela, com respiro embaixo igual ao das laterais.
-    'class="max-h-64 overflow-y-auto px-1 pb-1 [scrollbar-gutter:stable]"',
+    'class="max-h-64 overflow-x-auto overflow-y-auto px-1 pb-1 [scrollbar-gutter:stable]"',
     // M-56: aviso junto do campo.
     '{{ erroAdsDaLinhaGeral(acc.id) }}',
     '{{ erroAdsDoModo(acc.id) }}',
@@ -613,14 +613,16 @@ const campo = (valor, dados) => ({ target: { value: valor, dataset: dados } })
   // Produto (busca, cabeçalho e lista); todos na mesma grade e com a mesma
   // faixa da barra de rolagem.
   const ordem = ['data-ads-titulo', 'data-ads-modo', 'data-campo="ads-geral-ligada"', 'data-campo="ads-por-produto-ligada"',
-    'data-ads-cabecalho', 'data-ads-geral', 'data-campo="ads-busca-produto"', 'data-ads-cabecalho-produto',
-    'data-lista-ads-produto'].map((t) => celula.indexOf(t))
+    'data-ads-cabecalho', 'data-ads-geral', 'data-campo="ads-busca-produto"', 'data-lista-ads-produto',
+    'data-ads-cabecalho-produto'].map((t) => celula.indexOf(t))
   assert.ok(ordem.every((i, k) => i > 0 && (k === 0 || i > ordem[k - 1])), `ordem da janela: ${ordem}`)
   // M-79: a grade ganhou a coluna da categoria (6rem) depois do Produto.
-  assert.equal((celula.match(/grid-cols-\[minmax\(0,1fr\)_6rem_5rem_4rem_6rem\]/g) || []).length, 4,
-    'cabeçalho e linha do Geral, cabeçalho e linhas do Produto na mesma grade')
+  assert.equal((celula.match(/grid-cols-\[minmax\(0,1fr\)_6rem_5rem_4rem_6rem\]/g) || []).length, 2,
+    'Geral mantém sua grade; Produto usa a largura medida'
+  )
+  assert.equal((celula.match(/:style="estiloListaAds"/g) || []).length, 2, 'cabeçalho e linha de Produto usam a mesma medida')
   assert.equal((celula.match(/grid-cols-\[minmax\(0,1fr\)_5rem_4rem_6rem\]/g) || []).length, 0, 'a grade antiga saiu')
-  assert.equal((celula.match(/\[scrollbar-gutter:stable\]/g) || []).length, 3, 'Geral, cabeçalho do Produto e lista com a mesma faixa da barra')
+  assert.equal((celula.match(/\[scrollbar-gutter:stable\]/g) || []).length, 2, 'Geral e lista com a mesma faixa da barra')
   // A linha das caixas: Geral, Produto e (M-79/M-80, só com Produto marcado)
   // o traço fino, o filtro "Categoria de venda ▾" e a caixinha "Ads"; os
   // campos ficam nos blocos.
@@ -676,7 +678,7 @@ const campo = (valor, dados) => ({ target: { value: valor, dataset: dados } })
   // M-79: Produto | Categoria de venda | Pode gastar (%) | ROAS mínimo | Gasto
   // por dia (R$); na linha, a categoria logo depois do nome (texto cinza
   // simples, à esquerda, sem etiqueta).
-  const cabProduto = produto.slice(produto.indexOf('data-ads-cabecalho-produto'), produto.indexOf('data-lista-ads-produto'))
+  const cabProduto = produto.slice(produto.indexOf('data-ads-cabecalho-produto'), produto.indexOf('<template v-for="p in produtosDoAds(c)"'))
   const ordemCab = ['<span>Produto</span>', '<span>Categoria de venda</span>', 'Pode gastar (%)', 'ROAS mínimo', 'Gasto por dia (R$)']
     .map((t) => cabProduto.indexOf(t))
   assert.ok(ordemCab.every((i, k) => i > 0 && (k === 0 || i > ordemCab[k - 1])), `ordem do cabeçalho: ${ordemCab}`)

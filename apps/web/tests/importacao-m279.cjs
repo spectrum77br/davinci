@@ -308,7 +308,8 @@ const ROTULOS = ['Descrição', 'Produto modelo', 'Produto modelo fabricante', '
     assert.ok(!linhaDe(corpo, 'z900').children[0].hasAttribute('title'), 'sem nome, sem dica')
     // Descrição à esquerda, numa linha só com "…" (o corte na largura da coluna).
     // M-409: a de verdade (com a sobra), no estilo (.texto-corte), sem largura máxima na célula.
-    const corte = a17.children[0].querySelector('.texto-corte')
+    const corte = a17.children[0].querySelector('.whitespace-nowrap')
+    assert.equal(a17.children[0].querySelector('.texto-corte'), null)
     assert.equal(corte.style.maxWidth, '')
     // Custo: "630,00" sem R$; 0 é "0,00"; vazio "—".
     assert.equal(texto(linhaDe(corpo, 'a001').children[5]), '0,00')

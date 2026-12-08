@@ -98,7 +98,7 @@ const NOVAS_M528 = ['codigo', 'comprimento', 'largura', 'altura', 'peso', 'certi
 const SO_KIT1 = ['kit2', 'kit3', 'kit4', 'kit5', 'kit6', 'kit7', 'kit8']
 {
   const montar = ({ admin = true, dept = 'celular', ...oc } = {}) => modulo(
-    ['LARGURA_PRODUTO', 'LARGURA_FIXA', 'LARGURA_REPOSICAO', 'LARGURA_CONDICAO', 'LARGURA_MODELO', 'LARGURA_CATEGORIA_VENDA',
+    ['LARGURA_PRODUTO', 'larguraDescricao', 'LARGURA_FIXA', 'LARGURA_REPOSICAO', 'LARGURA_CONDICAO', 'LARGURA_MODELO', 'LARGURA_CATEGORIA_VENDA',
       'LARGURA_CONDICAO_VENDA', 'ehColunaKit', 'numeroDaColunaKit', 'colunasDoLayout', 'OCULTAR_COLUNA', 'colunaLayoutVisivel',
       'colunasNaGrade', 'ESPACO_GRUPO', 'colunasComEspaco', 'colunasFixas', 'colunaFixaPorChave', 'COLUNAS_LARGURA_EXATA', 'estiloFixa'],
     {
@@ -598,7 +598,7 @@ assert.equal(prodsMala.filter((p) => p.modelo_nomes.length).length, 32)
   for (const [chave, vif, rotulo, valor, dica, largura] of COLUNAS) {
     const th = abre(cab, `estiloFixa('${chave}')`, 'th')
     // Classes da Condição, até 2 linhas de 12px, sem dica, sem linha vertical.
-    for (const c of [vif, 'sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-semibold leading-[14px] z-30',
+    for (const c of [vif, 'sticky bg-background h-6 px-1 py-0 align-middle text-center text-[11px] font-bold leading-[14px] z-30',
       `data-coluna="${chave}"`]) assert.ok(th.includes(c), `th ${chave}: ${c}`)
     assert.doesNotMatch(th, /title=|border-l|whitespace-nowrap|truncate/, `th ${chave}: sem dica, sem linha vertical, quebra entre palavras`)
     // Até 2 linhas de 12px: o line-height no div de dentro (o 14px da .tabela-padrao vence a classe do th).

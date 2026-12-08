@@ -120,7 +120,7 @@ const KITS = ['kit 1', 'kit 2', 'kit 3', 'kit 4', 'kit 5', 'kit 6', 'kit 7', 'ki
 {
   // M-289 (02/12/2026): as três colunas novas escondidas aqui (o teste delas é o pricing-colunas-cadastro.cjs).
   const montar = (oc) => modulo(
-    ['LARGURA_PRODUTO', 'LARGURA_FIXA', 'LARGURA_REPOSICAO', 'LARGURA_CONDICAO', 'LARGURA_MODELO', 'LARGURA_CATEGORIA_VENDA',
+    ['LARGURA_PRODUTO', 'larguraDescricao', 'LARGURA_FIXA', 'LARGURA_REPOSICAO', 'LARGURA_CONDICAO', 'LARGURA_MODELO', 'LARGURA_CATEGORIA_VENDA',
       'LARGURA_CONDICAO_VENDA', 'ehColunaKit', 'numeroDaColunaKit', 'colunasDoLayout', 'OCULTAR_COLUNA', 'colunaLayoutVisivel',
       'colunasNaGrade', 'ESPACO_GRUPO', 'colunasComEspaco', 'colunasFixas'],
     { ...ocultos(), colunasOrdenadas, ocultarModelo: ref(true), ocultarCategoriaVenda: ref(true), ocultarCondicaoVenda: ref(true),

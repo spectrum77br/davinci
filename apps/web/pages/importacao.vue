@@ -200,6 +200,22 @@ const isCelular = computed(() => categoria.value === 'celular')
 // M-473 (04/12/2026): a Descrição é sempre a 1ª; as 8 do Layout ▾ (nome e
 // "Filtrar" em COLUNAS_LAYOUT, na ordem de fábrica) mudam de lugar por lá.
 const COLUNA_DESCRICAO = { chave: 'descricao', rotulo: 'Descrição', largura: 230 } as const
+const larguraDescricao = ref(COLUNA_DESCRICAO.largura as number)
+function medirDescricao(textos: readonly string[], minimo: number, recuo = 16): number {
+  const contexto = document.createElement('canvas').getContext('2d')
+  if (contexto) contexto.font = `12px ${getComputedStyle(document.body).fontFamily || 'sans-serif'}`
+  return Math.max(minimo, ...textos.map((texto) => Math.ceil(contexto ? contexto.measureText(texto).width : texto.length * 12) + recuo + 2))
+}
+onMounted(() => {
+  if (typeof document === 'undefined' || typeof document.createElement !== 'function') return
+  const medir = () => {
+    // O ícone da dica ocupa 16px; a largura vem de todos os produtos do departamento.
+    const textos = products.value.map((p) => descricaoDaLinha(p) || '—')
+    larguraDescricao.value = medirDescricao(textos, COLUNA_DESCRICAO.largura, products.value.some((p) => p.dica_compras) ? 32 : 16)
+  }
+  watch([descricoes, () => products.value.map((p) => p.dica_compras)], medir, { immediate: true })
+  document.fonts?.ready.then(medir)
+})
 const LARGURAS = {
   produto_modelo: 92,
   produto_modelo_fabricante: 112,
@@ -223,7 +239,7 @@ function larguraColuna(px: number): Record<string, string> {
 // M-281 (02/12/2026): as que o Layout ▾ deixa à vista (a Descrição nunca sai), na
 // ordem dele (M-473): cabeçalho, células e Excel saem daqui.
 const colunasEsquerdaVisiveis = computed(() =>
-  [COLUNA_DESCRICAO, ...colunasOrdenadas.value.filter((c) => mostraColuna(c.chave))])
+  [{ ...COLUNA_DESCRICAO, largura: larguraDescricao.value }, ...colunasOrdenadas.value.filter((c) => mostraColuna(c.chave))])
 // Cabeçalho em 2 linhas (M-279): na 1ª, as colunas da esquerda (ocupam as
 // duas) e o nome de cada lote; na 2ª, Quant | Valor | Custo (Celular) ou
 // Quant | Total (Eletro e Mala). Sem lote, uma linha só, com as da esquerda.
@@ -2759,10 +2775,10 @@ watch(tab, () => fecharPainelLote())
                    a conta com o prazo da barra de filtros, feita aqui
                    (reposicaoDe); negativa em vermelho. -->
               <template v-for="col in colunasEsquerdaVisiveis" :key="col.chave">
-                <td v-if="col.chave === 'descricao'" class="col-descricao sticky left-0 bg-background z-10" :style="larguraColuna(col.largura)" :title="tituloDescricao(row)">
+                <td v-if="col.chave === 'descricao'" class="col-descricao sticky left-0 bg-background z-10 whitespace-nowrap" :style="larguraColuna(col.largura)" :title="tituloDescricao(row)">
                   <!-- M-519: Compras desligado (ou kit) com quantidade em lote aberto: o ícone
                        âmbar e a dica, até o lote fechar. -->
-                  <div class="texto-corte"><span
+                  <div class="whitespace-nowrap"><span
                     v-if="row.dica_compras"
                     class="dica-compras mr-1 inline-flex align-middle text-amber-600 dark:text-amber-400"
                     data-dica-compras
@@ -3441,6 +3457,19 @@ watch(tab, () => fecharPainelLote())
    * o container quando há poucos lotes (Mala). */
   width: auto;
   min-width: 100%;
+}
+/* M-657: a sobra da moldura fica depois das colunas. Sem esta célula visual,
+ * table-layout:auto repartia a sobra também com a Descrição e sua largura
+ * mudava ao filtrar lotes. Não é dado, não entra no Excel nem na contagem. */
+.estoque-grid > thead > tr::after,
+.estoque-grid > tbody > tr::after {
+  content: '';
+  display: table-cell;
+  width: 100%;
+  padding: 0;
+}
+.estoque-grid > thead > tr::after {
+  background-color: hsl(var(--tema-cabecalho));
 }
 /* M-410 (03/12/2026): filtrada por lote, com um só (ou nenhum), fica na largura das
  * colunas; a moldura, na largura toda. */

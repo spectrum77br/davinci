@@ -46,7 +46,7 @@ assert.equal(adm.reduce((s, [, l]) => s + l, 0), 1268)
 { // notebook (grade com 1.150px): só a Descrição presa
   const r = montar(adm, 1150)
   assert.equal(r.fixasSoltas.value, true)
-  assert.deepEqual(r.estiloFixa('produto'), { left: '0px', minWidth: '216px' })
+  assert.deepEqual(r.estiloFixa('produto'), { left: '0px', minWidth: '216px', width: '216px', maxWidth: '216px' })
   assert.deepEqual(r.estiloFixa('modelo'), { position: 'static', minWidth: '112px', width: '112px', maxWidth: '112px' })
   assert.deepEqual(r.estiloFixa('kit3'), { position: 'static', minWidth: '56px' })
 }

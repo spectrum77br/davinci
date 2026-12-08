@@ -87,8 +87,8 @@ const tdNome = corpo.slice(iTd, corpo.indexOf('</td>', iTd) + '</td>'.length)
     'a mesma célula fixa (px-2, uma linha só)')
   assert.doesNotMatch(tdNome, /<button|flex|gap-1|Loader2|Eye/, 'sem botão, sem "carregando" e sem espaço antes do nome')
   assert.equal((tdNome.match(/<div/g) || []).length, 1, 'só o nome dentro da célula')
-  assert.match(tdNome, /<div class="text-xs truncate max-w-\[200px\]" :title="`\$\{prod\.sku\} — \$\{prod\.name\}`">\{\{ prod\.name \}\}<\/div>/,
-    'nome cortado com "…" em 200px, dica "SKU — nome" igual')
+  assert.match(tdNome, /<div class="text-xs whitespace-nowrap" :title="`\$\{prod\.sku\} — \$\{prod\.name\}`">\{\{ prod\.name \}\}<\/div>/,
+    'nome completo numa linha, dica "SKU — nome" igual')
   assert.ok(!tplSemComentarios.includes('max-w-[180px]'), 'os 180px saíram')
   // Alinhado com o título: os dois com px-2 e à esquerda.
   assert.match(cab, /<th class="sticky left-0 bg-background h-6 px-2 py-0 align-middle text-left [^"]*" :style="estiloFixa\('produto'\)">Descrição<\/th>/)
@@ -136,7 +136,7 @@ function colunas({ admin = true, dept = 'celular', ocultas = [] } = {}) {
     fixasSoltas: ref(false), // tela larga (a estreita: pricing-fixas-tela-estreita.cjs)
     isAdmin: ref(admin), department: ref(dept),
   }
-  const nomes = ['LARGURA_PRODUTO', 'LARGURA_FIXA', 'LARGURA_REPOSICAO', 'LARGURA_CONDICAO', 'LARGURA_MODELO', 'LARGURA_CATEGORIA_VENDA',
+  const nomes = ['LARGURA_PRODUTO', 'larguraDescricao', 'LARGURA_FIXA', 'LARGURA_REPOSICAO', 'LARGURA_CONDICAO', 'LARGURA_MODELO', 'LARGURA_CATEGORIA_VENDA',
     'LARGURA_CONDICAO_VENDA', 'COLUNAS_LAYOUT', 'ehColunaKit', 'numeroDaColunaKit', 'colunasDoLayout', 'OCULTAR_COLUNA',
     'colunaLayoutVisivel', 'colunasNaGrade', 'ESPACO_GRUPO', 'colunasComEspaco',
     'colunasFixas', 'colunaFixaPorChave', 'COLUNAS_LARGURA_EXATA', 'estiloFixa']
@@ -151,7 +151,7 @@ async function principal() {
   const pos = (m) => m.colunasFixas.value.map((c) => `${c.chave}@${c.left}`)
   const adm = colunas({ ocultas: NOVAS_M528 })
   assert.equal(adm.colunasFixas.value[0].largura, 216)
-  assert.deepEqual(adm.estiloFixa('produto'), { left: '0px', minWidth: '216px' })
+  assert.deepEqual(adm.estiloFixa('produto'), { left: '0px', minWidth: '216px', width: '216px', maxWidth: '216px' })
   assert.deepEqual(pos(adm), ['produto@0', 'condicao@216', 'modelo@288', 'categoriaVenda@400', 'condicaoVenda@500', 'estoque@588',
     'v7@644', 'v30@700', 'reposicao@756', 'kit1@820', 'kit2@876', 'kit3@932', 'kit4@988', 'kit5@1044', 'kit6@1100', 'kit7@1156', 'kit8@1212',
     'catalogo@1268']) // M-529: + Catálogo
@@ -192,10 +192,10 @@ async function principal() {
     assert.equal((html.match(/<tr /g) || []).length, produtos.length, `${dept}: uma linha por produto`)
     assert.doesNotMatch(html, /<button|<svg|Comparar com preço real|real: |group|opacity-0|purple|cyan/, `${dept}: sem o olho`)
     for (const p of produtos) {
-      assert.ok(html.includes(`<div class="text-xs truncate max-w-[200px]" title="${p.sku} — ${p.name}">${p.name}</div>`),
-        `${dept}: ${p.sku} com o nome inteiro na dica e corte em 200px`)
+      assert.ok(html.includes(`<div class="text-xs whitespace-nowrap" title="${p.sku} — ${p.name}">${p.name}</div>`),
+        `${dept}: ${p.sku} com o nome inteiro na dica numa linha sem corte`)
     }
-    assert.ok(html.includes('style="left:0px;min-width:216px;"'), `${dept}: coluna com 216px`)
+    assert.ok(html.includes('style="left:0px;min-width:216px;width:216px;max-width:216px;"'), `${dept}: coluna com 216px`)
     assert.ok(html.includes('class="h-[34px] border-t" data-linha-grade'), `${dept}: linha de 34px`)
   }
   console.log('pricing-sem-olho: linha renderizada nos três departamentos ok')

@@ -105,8 +105,10 @@ console.log('pricing-celula-visual: número e cartão ok')
     assert.match(th, /\btext-foreground\b/, `${chave}: nome do cabeçalho preto`)
     assert.match(td, /\bsticky bg-background\b/, `${chave}: corpo branco opaco (a coluna é fixa)`)
     assert.match(td, /\btext-foreground\b/)
+    assert.match(th, /font-bold/, 'M-657: cabeçalho negrito')
+    assert.doesNotMatch(td, /font-bold/, 'célula sem negrito')
     for (const t of [th, td]) {
-      assert.doesNotMatch(t, /bg-teal|#f8fefd|dark:bg-|font-bold/, `${chave}: sem verde e sem negrito`)
+      assert.doesNotMatch(t, /bg-teal|#f8fefd|dark:bg-/, `${chave}: sem verde e sem negrito`)
       assert.doesNotMatch(t, /text-(green|blue|red|amber|emerald|gray)-|text-muted-foreground|bg-(green|blue|amber)\b|bg-(green|blue|amber)-|dark:bg-(green|blue|amber)-950|dark:text-/,
         `${chave}: sem verde, azul, vermelho, âmbar ou cinza`)
       assert.doesNotMatch(t, /:class=/, `${chave}: a cor não depende do valor (0, negativo, "—")`)
@@ -122,8 +124,10 @@ console.log('pricing-celula-visual: número e cartão ok')
     const td = abre(corpo, `estiloFixa('${chave}')`, 'td')
     assert.match(th, /\bsticky bg-background\b/, `${chave}: cabeçalho opaco`)
     assert.match(td, /class="sticky bg-background px-1 py-1 text-center text-xs text-foreground z-10"/, `${chave}: corpo como a Condição`)
+    assert.match(th, /font-bold/, 'M-657: cabeçalho negrito')
+    assert.doesNotMatch(td, /font-bold/, 'célula sem negrito')
     for (const t of [th, td]) {
-      assert.doesNotMatch(t, /font-bold|border-l|:class=|text-(green|blue|red|amber|emerald|gray)-|bg-(green|blue|amber|teal)/, `${chave}: sem cor nem negrito`)
+      assert.doesNotMatch(t, /border-l|:class=|text-(green|blue|red|amber|emerald|gray)-|bg-(green|blue|amber|teal)/, `${chave}: sem cor nem negrito`)
     }
   }
   // As outras fixas não mudaram de cor (Produto e kits).

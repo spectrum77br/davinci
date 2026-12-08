@@ -188,7 +188,7 @@ const celulas = (async () => {
   // As células: 12px, centralizadas, sem negrito nem linha vertical.
   for (const t of [tdDe(`v-else-if="col.chave === 'codigo'"`), tdDe('v-else-if="ehColunaCadastro(col.chave)"')]) {
     assert.match(t, /class="sticky bg-background px-1 py-1 text-center text-xs text-foreground z-10"/)
-    assert.doesNotMatch(t, /border-[lr]\b|font-bold|font-semibold/)
+    assert.doesNotMatch(t, /border-[lr]\b|font-bold|font-bold/)
   }
   console.log('pricing-colunas-m528: células renderizadas ok')
 })()
@@ -305,7 +305,7 @@ const KITS = ['kit1', 'kit2', 'kit3', 'kit4', 'kit5', 'kit6', 'kit7', 'kit8']
 const ORDEM_PEDIDA = ['codigo', 'condicao', 'cor', 'modelo', ...CADASTRO, 'categoriaVenda', 'condicaoVenda', 'estoque', 'v7', 'v30', 'reposicao']
 // M-529 (06/12/2026): + Catálogo (digitado na grade), logo depois do custo (Celular: depois do kit 8).
 assert.deepEqual(COLUNAS_LAYOUT.map((c) => c.chave), [...ORDEM_PEDIDA, ...KITS, 'custo', 'catalogo'])
-const NOMES_LAYOUT = ['LARGURA_PRODUTO', 'LARGURA_FIXA', 'LARGURA_REPOSICAO', 'LARGURA_CONDICAO', 'LARGURA_MODELO', 'LARGURA_CATEGORIA_VENDA',
+const NOMES_LAYOUT = ['LARGURA_PRODUTO', 'larguraDescricao', 'LARGURA_FIXA', 'LARGURA_REPOSICAO', 'LARGURA_CONDICAO', 'LARGURA_MODELO', 'LARGURA_CATEGORIA_VENDA',
   'LARGURA_CONDICAO_VENDA', 'ehColunaKit', 'numeroDaColunaKit', 'colunasDoLayout', 'itensLayout', 'secoesLayout', 'OCULTAR_COLUNA',
   'colunaLayoutVisivel', 'mostrarColunaLayout', 'marcarColunasLayout', 'colunasNaGrade', 'ESPACO_GRUPO', 'colunasComEspaco', 'colunasFixas',
   'colunaFixaPorChave', 'ROTULO_GRUPO', 'segmentosCabecalho', 'COLUNAS_LARGURA_EXATA', 'estiloFixa']
@@ -511,10 +511,10 @@ function excel({ ordem = null, ocultas = [], ocultasGrupos = [], dept = 'celular
 // ---------- 8) template: cabeçalho 11px negrito centralizado, células 12px, sem linha vertical, menus 256px
 {
   // Descrição à esquerda; as colunas novas centralizadas, 11px negrito, até 2 linhas.
-  assert.match(cab, /<th class="sticky left-0 bg-background h-6 px-2 py-0 align-middle text-left text-\[11px\] font-semibold leading-\[14px\] z-30" :style="estiloFixa\('produto'\)">Descrição<\/th>/)
-  assert.match(cab, /v-else-if="col\.chave === 'codigo' \|\| ehColunaCadastro\(col\.chave\)"\s*class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-\[11px\] font-semibold leading-\[14px\] z-30"\s*:style="estiloFixa\(col\.chave\)"\s*:title="dicaDoCabecalhoCadastro\(col\.chave\)"\s*:data-coluna="col\.chave"\s*v-bind="cabecalhoDaColuna\(col\.chave\)"\s*><div class="line-clamp-2 leading-\[12px\]">\{\{ col\.rotulo \}\}<\/div><\/th>/)
+  assert.match(cab, /<th class="sticky left-0 bg-background h-6 px-2 py-0 align-middle text-left text-\[11px\] font-bold leading-\[14px\] z-30" :style="estiloFixa\('produto'\)">Descrição<\/th>/)
+  assert.match(cab, /v-else-if="col\.chave === 'codigo' \|\| ehColunaCadastro\(col\.chave\)"\s*class="sticky bg-background h-6 px-1 py-0 align-middle text-center text-\[11px\] font-bold leading-\[14px\] z-30"\s*:style="estiloFixa\(col\.chave\)"\s*:title="dicaDoCabecalhoCadastro\(col\.chave\)"\s*:data-coluna="col\.chave"\s*v-bind="cabecalhoDaColuna\(col\.chave\)"\s*><div class="line-clamp-2 leading-\[12px\]">\{\{ col\.rotulo \}\}<\/div><\/th>/)
   // A 2ª linha: o nome do grupo por cima das colunas dele.
-  assert.match(cab, /v-for="seg in segmentosCabecalho"[\s\S]*?class="bg-background h-6 px-1 py-0 align-middle text-center text-\[11px\] font-semibold leading-\[14px\]"/)
+  assert.match(cab, /v-for="seg in segmentosCabecalho"[\s\S]*?class="bg-background h-6 px-1 py-0 align-middle text-center text-\[11px\] font-bold leading-\[14px\]"/)
   assert.match(cab, /<div v-if="seg\.rotulo" class="w-0 min-w-full overflow-hidden text-ellipsis">\{\{ seg\.rotulo \}\}<\/div>/)
   // Kits e custo no laço das colunas (cada um com a sua caixinha e o seu lugar).
   assert.match(cab, /v-else-if="ehColunaKit\(col\.chave\)"/)

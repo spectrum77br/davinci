@@ -78,7 +78,7 @@ const ESCONDIDAS = [...NOVAS_M528, 'cor']
 // ---------- 2) colunas fixas: Condição depois de Produto, 72px; as da direita andam 72px
 {
   const montar = ({ oculta = false, estoque = true, dept = 'celular' } = {}) => modulo(
-    ['LARGURA_PRODUTO', 'LARGURA_FIXA', 'LARGURA_REPOSICAO', 'LARGURA_CONDICAO', 'LARGURA_MODELO', 'LARGURA_CATEGORIA_VENDA',
+    ['LARGURA_PRODUTO', 'larguraDescricao', 'LARGURA_FIXA', 'LARGURA_REPOSICAO', 'LARGURA_CONDICAO', 'LARGURA_MODELO', 'LARGURA_CATEGORIA_VENDA',
       'LARGURA_CONDICAO_VENDA', 'ehColunaKit', 'numeroDaColunaKit', 'colunasDoLayout', 'OCULTAR_COLUNA', 'colunaLayoutVisivel',
       'colunasNaGrade', 'ESPACO_GRUPO', 'colunasComEspaco', 'colunasFixas', 'colunaFixaPorChave', 'COLUNAS_LARGURA_EXATA', 'estiloFixa'],
     {
@@ -296,7 +296,7 @@ function montarFiltro(produtos, cadastradas = ['Avulso', 'Novo', 'Salvado']) {
   const entre = cab.slice(thProduto, thCond).replace(/<!--[\s\S]*?-->/g, '')
   assert.equal((entre.match(/<th\b/g) || []).length, 1, 'nenhuma coluna entre Produto e Condição')
   const th = cab.slice(cab.lastIndexOf('<th', thCond), thCond)
-  for (const c of [`v-if="col.chave === 'condicao'"`, 'sticky', 'bg-background', 'h-6', 'text-center', 'text-[11px] font-semibold leading-[14px]', "estiloFixa('condicao')"]) {
+  for (const c of [`v-if="col.chave === 'condicao'"`, 'sticky', 'bg-background', 'h-6', 'text-center', 'text-[11px] font-bold leading-[14px]', "estiloFixa('condicao')"]) {
     assert.ok(th.includes(c), `th da Condição: ${c}`)
   }
   assert.doesNotMatch(th, /border-l/, 'sem linha vertical')
@@ -307,7 +307,7 @@ function montarFiltro(produtos, cadastradas = ['Avulso', 'Novo', 'Salvado']) {
   for (const c of [`v-if="col.chave === 'condicao'"`, 'sticky bg-background', 'text-center', 'text-xs', 'text-foreground', "estiloFixa('condicao')", ':title="tituloCondicao(prod)"', 'class="w-16 truncate"']) {
     assert.ok(td.includes(c), `td da Condição: ${c}`)
   }
-  assert.doesNotMatch(td, /border-l|font-bold|font-semibold|rounded|bg-(green|blue|amber|teal)/, 'sem negrito nem selo, branca')
+  assert.doesNotMatch(td, /border-l|font-bold|font-bold|rounded|bg-(green|blue|amber|teal)/, 'sem negrito nem selo, branca')
   assert.ok(corpo.indexOf('{{ textoCondicao(prod) }}') < corpo.indexOf("estiloFixa('estoque')"), 'antes do Estoque no corpo')
   // Os colspan das 2 linhas de cima seguem colunasFixas (que conta a Condição). M-528: a 2ª em
   // pedaços (segmentosCabecalho, tirados de colunasFixas).

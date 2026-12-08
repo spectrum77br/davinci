@@ -310,13 +310,13 @@ assert.match(barra, /alternarFiltro\('equipe', o\.value/)
 // Cabeçalho: sem aviãozinho; todo <th> com 24px e o mesmo texto; só Produto à esquerda.
 const cab = tabela.slice(tabela.indexOf('<thead'), tabela.indexOf('</thead>'))
 assert.ok(!cab.includes('<Send') && !cab.includes('pushAccountColumn'), 'aviãozinho saiu do cabeçalho')
-assert.doesNotMatch(cab, /text-\[10px\]|text-xs|font-bold/)
+assert.doesNotMatch(cab, /text-\[10px\]|text-xs/)
 const ths = [...cab.matchAll(/<th\b[\s\S]*?>/g)].map((m) => m[0])
 assert.ok(ths.length >= 10)
 for (const th of ths) {
   assert.match(th, /\bh-6\b/, `th com 24px: ${th.slice(0, 60)}`)
   if (th.trimEnd().endsWith('/>')) continue // canto vazio das colunas presas
-  assert.match(th, /text-\[11px\] font-semibold leading-\[14px\]/, `texto do th: ${th.slice(0, 60)}`)
+  assert.match(th, /text-\[11px\] font-bold leading-\[14px\]/, `texto do th: ${th.slice(0, 60)}`)
   assert.match(th, /align-middle/)
 }
 const esquerda = ths.filter((th) => th.includes('text-left'))
