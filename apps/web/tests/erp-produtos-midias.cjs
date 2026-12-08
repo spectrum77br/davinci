@@ -39,7 +39,7 @@ const body = descriptor.scriptSetup.content.replace(/^import .*$/gm, '')
 const ORIGEM = 'https://app.exemplo.test'
 const LINHA = '7b0c2c1e-8f0e-4c55-9a51-2f0b8a3c1d10'
 
-function moldura(caminho = '/erp-produtos', query = {}) {
+function moldura(caminho = '/erp-produtos', query = {}, host = 'app.exemplo.test', usuario = { erp:true }) {
   const ouvintes = {}
   const enviadas = []
   const chamadas = []
@@ -65,11 +65,11 @@ function moldura(caminho = '/erp-produtos', query = {}) {
   // M-145: a moldura também acompanha a tela do Produtos 2 para a ajuda (useTelaErpProdutos); aqui
   // de mentira, o teste dela é o erp-produtos-ajuda.cjs.
   const tela = new Function('ref', 'computed', 'watch', 'onMounted', 'onBeforeUnmount', 'useRoute', 'useAuthStore',
-    'navigateTo', 'useApi', 'useToasts', 'window', 'useTelaErpProdutos', 'telaDasMarcas', 'MutationObserver',
-    transpile(body) + '\nreturn { abertas, quadros, midias, aplicarMidias, aplicarQuadro, aoEnviarMidias, fecharMidias, aoMegaDesconectado, origem, produtoInicial }')(
-    Vue.ref, Vue.computed, Vue.watch, fn => montar.push(fn), () => {}, () => rota, () => ({ user: { erp: true } }),
+    'navigateTo', 'useApi', 'useToasts', 'window', 'useTelaErpProdutos', 'telaDasMarcas', 'MutationObserver', 'useRequestURL',
+    transpile(body) + '\nreturn { atual, abertas, quadros, midias, aplicarMidias, aplicarQuadro, aoEnviarMidias, fecharMidias, aoMegaDesconectado, origem, produtoInicial }')(
+    Vue.ref, Vue.computed, Vue.watch, fn => montar.push(fn), () => {}, () => rota, () => ({ user: usuario }),
     (para) => { navegou.push(para) }, () => ({ api }), () => ({ error: (t, l) => avisos.push([t, l]) }), win,
-    () => Vue.ref('lista'), () => 'lista', class { observe() {} disconnect() {} })
+    () => Vue.ref('lista'), () => 'lista', class { observe() {} disconnect() {} }, () => ({hostname:host}))
   for (const fn of montar) fn()
   const produtos = { postMessage: (m, origem) => enviadas.push([m, origem]) }
   tela.quadros['/erp-produtos'] = { contentWindow: produtos }
@@ -79,6 +79,28 @@ function moldura(caminho = '/erp-produtos', query = {}) {
 const espera = () => new Promise(r => setImmediate(r))
 
 ;(async () => {
+  for (const host of ['gestaoestoque.com','www.gestaoestoque.com']) {
+    for (const caminho of ['/erp-pedidos','/erp-produtos']) {
+      assert.deepEqual(moldura(caminho, {}, host).tela.abertas.value, [])
+      assert.deepEqual(moldura(caminho, {}, host, {erp_produtos:true}).tela.abertas.value, [])
+    }
+  }
+  // Uma visita direta à Operação não monta o iframe. Se ele já abriu na aba comercial, só o oculta.
+  const operacao = moldura('/erp-pedidos', {aba:'operacao'})
+  assert.deepEqual(operacao.tela.abertas.value,[])
+  operacao.rota.query = {}
+  await Vue.nextTick()
+  assert.equal(operacao.tela.atual.value,'/erp-pedidos')
+  assert.deepEqual(operacao.tela.abertas.value,['/erp-pedidos'])
+  operacao.rota.query = {aba:'operacao'}
+  await Vue.nextTick()
+  assert.equal(operacao.tela.atual.value,'')
+  assert.deepEqual(operacao.tela.abertas.value,['/erp-pedidos'])
+  const estoque = moldura('/erp-pedidos', {aba:'estoque'})
+  assert.deepEqual(estoque.tela.abertas.value,[])
+  operacao.rota.query = {aba:'estoque'}
+  await Vue.nextTick()
+  assert.equal(operacao.tela.atual.value,'')
   const m = moldura()
   assert.deepEqual(m.tela.abertas.value, ['/erp-produtos'])
   // Ignorado: outro site, outra janela do mesmo site, id que não é de linha, aba desconhecida.

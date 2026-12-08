@@ -42,19 +42,22 @@ function app(component) {
       return Vue.h('a', { href }, slots.default?.())
     } })
 }
-async function page(role = 'admin') {
+async function page(role = 'admin', query = {}, conferencia = () => ({ total: 1, conferido: 1, percent: 100 }), usuario = {}, gravarLote) {
   let instance
   let meta
   const calls = []
-  const auth = Vue.reactive({ user: { role, name: 'Teste mobile', email: 'mobile@example.invalid', permissions: {} } })
+  const auth = Vue.reactive({ user: { role, name: 'Teste mobile', email: 'mobile@example.invalid', permissions: {}, ...usuario } })
   const component = evaluate(script.content, {
     definePageMeta: (value) => { meta = value },
+    window: { confirm: () => true },
     useAuthStore: () => auth,
+    useRoute: () => ({ path: query.aba === 'operacao' ? '/erp-pedidos' : '/controle-estoque', query }),
     useApi: () => {
       instance = Vue.getCurrentInstance()
       return { api: async (url, options) => {
         calls.push({ url, options })
-        if (url.includes('conferencia-hoje')) return { total: 1, conferido: 1, percent: 100 }
+        if (url === '/api/estoque/check/lote') return gravarLote(options.body)
+        if (url.includes('conferencia-hoje')) return conferencia()
         return { data: [], total: 0 }
       } }
     },
@@ -112,8 +115,68 @@ const ORDERS = [
 ]
 const SHIPMENT = { data: '2026-10-05', envios: 12, conferido: false, conferencia_estoque: 'parcial',
   videos: { necessarios: 2, feitos: 1, pendentes: ['101'], status: 'parcial' } }
+async function testeConferenciaEmLote() {
+  const contexto = { aba: 'operacao', subaba: 'estoque' }
+  const acesso = { stock_tags: ['mala'], erp_pedidos_estoque: true, permissions: { controle_estoque: { view: true, edit: true } } }
+  let liberar
+  let falhar = false
+  const equipe = await page('user', contexto, undefined, acesso, body => {
+    if (falhar) throw new Error('catálogo indisponível')
+    return new Promise(resolve => { liberar = () => resolve({ ok:true, total:body.skus.length }) })
+  })
+  const linhas = () => [
+    { ...PRODUCT, sku:'b001', conferido:false },
+    { ...PRODUCT, sku:'b002', conferido:false },
+    { ...PRODUCT, sku:'b003', conferido:true },
+  ]
+  equipe.state.produtos = linhas()
+  const lote = equipe.state.conferirTodos()
+  await equipe.state.conferirTodos() // Segundo clique durante a gravação.
+  await equipe.state.toggleProduto(equipe.state.produtos[0])
+  const gravacoes = equipe.calls.filter(call => call.options?.method === 'POST')
+  assert.equal(gravacoes.length, 1)
+  assert.equal(gravacoes[0].url, '/api/estoque/check/lote')
+  assert.deepEqual(gravacoes[0].options.body, { skus: ['b001','b002'], reference_date: equipe.state.dia })
+  assert.deepEqual(equipe.state.produtos.map(p => p.conferido), [false,false,true])
+  liberar()
+  await lote
+  assert.deepEqual(equipe.state.produtos.map(p => p.conferido), [true,true,true])
+  equipe.state.produtos = linhas()
+  falhar = true
+  await equipe.state.conferirTodos()
+  assert.deepEqual(equipe.state.produtos.map(p => p.conferido), [false,false,true])
+  assert.match(await equipe.html(), /Não foi possível confirmar a conferência do lote/)
+  assert.equal(equipe.state.conferindoTodos, false)
+  falhar = false
+  const repetido = equipe.state.conferirTodos()
+  liberar()
+  await repetido
+  assert.deepEqual(equipe.state.produtos.map(p => p.conferido), [true,true,true])
+  assert.equal(equipe.state.erroConferencia, '')
+  equipe.state.dia = '2026-01-10'
+  equipe.state.produtos = linhas()
+  await equipe.state.conferirTodos()
+  assert.equal(equipe.calls.filter(c => c.url.startsWith('/api/estoque/check?')).length, 2, 'histórico usa gravação por item')
+  const leitura = await page('user', contexto, undefined, { ...acesso, permissions: { controle_estoque: { view: true } } })
+  leitura.state.produtos = linhas()
+  await leitura.state.conferirTodos()
+  await leitura.state.toggleProduto(leitura.state.produtos[0])
+  assert.equal(leitura.calls.filter(c => c.options?.method === 'POST').length, 0)
+  const html = await leitura.html()
+  assert.doesNotMatch(html, /✓ Conferir todos/)
+  assert.match(html, /<input[^>]*disabled[^>]*aria-label="Conferido: b001"/)
+  assert.deepEqual(leitura.state.produtos.map(p => p.conferido), [false,false,true])
+}
 async function run() {
+  await testeConferenciaEmLote()
   const admin = await page()
+  assert.equal(admin.state.tab, 'estoque')
+  const operacao = (await page('user', { aba:'operacao', subaba:'pedidos', data_inicio:'2026-12-01', data_fim:'2026-12-08', pedido:'MP-45' })).state
+  assert.equal(operacao.tab, 'pedidos')
+  assert.equal(operacao.search, 'MP-45')
+  assert.deepEqual(operacao.pedidosPeriodo, { inicio:'2026-12-01', fim:'2026-12-08' })
+  assert.equal((await page('user', { aba:'operacao', subaba:'envios' })).state.tab, 'envios')
+  assert.equal((await page('user', { aba: 'pedidos' })).state.tab, 'pedidos', 'o atalho de vídeo abre a aba que atende a solicitação')
   assert.equal(admin.state.mobileTable, false, 'compact list is the default')
   admin.state.produtos = [structuredClone(PRODUCT)]
   let html = await admin.html()
@@ -139,6 +202,13 @@ async function run() {
   assert.match(mobile, /Pedido 101/)
   assert.match(mobile, /12 un\./)
   assert.match(mobile, /3 un\./)
+  admin.state.produtos = [{ ...PRODUCT, saldo_fisico: null, reserva: 0, saldo_virtual: null }]
+  html = await admin.html()
+  assert.deepEqual(tags(section(html, 'Produtos em estoque'), 'dd'), ['—','0','—'])
+  const tabelaProduto = html.match(/aria-label="Tabela de estoque"[^>]*>([\s\S]*?)<\/table>/)?.[1]
+  assert.ok(tabelaProduto)
+  assert.match(text(tabelaProduto), /— 0 —/)
+  admin.state.produtos = [structuredClone(PRODUCT)]
   await admin.state.toggleProduto(admin.state.produtos[0])
   assert.equal(admin.state.produtos[0].conferido, true)
   const check = admin.calls.find((call) => call.url.startsWith('/api/estoque/check?'))
@@ -244,23 +314,50 @@ async function run() {
   assert.match(mobile, />101<\/li>/)
   assert.match(mobile, /type="checkbox"/, 'admin can confirm shipments')
 
+  const etiquetador = await page('user', {aba:'operacao',subaba:'estoque'}, undefined, {stock_tags:[],erp_pedidos_estoque:true,permissions:{controle_estoque_pedidos_todas_tags:true}})
+  assert.deepEqual(etiquetador.state.visibleTabs,['pedidos'])
+  assert.equal(etiquetador.state.tab,'pedidos')
+  await etiquetador.state.refreshConferenciaHoje()
+  assert.ok(!etiquetador.calls.some(c => c.url.includes('conferencia-hoje')))
   const reader = await page('user')
+  reader.state.tab = 'pedidos'
+  reader.state.pedidos = ORDERS.filter(o => o.pedido_bling === '101').map(o => ({
+    ...o, etiqueta_restrita: true, etiqueta_disponivel: false,
+  }))
+  html = await reader.html()
+  assert.match(text(orderCard(section(html, 'Pedidos por conta'), 'AMZ-101')), /Impressão pela equipe autorizada/)
+  assert.doesNotMatch(html, /href="\/api\/estoque\/pedidos\/101\/etiqueta"/)
+  assert.deepEqual(reader.state.pedidosComEtiqueta, [])
   reader.state.tab = 'pedidos'
   reader.state.pedidos = structuredClone(ORDERS)
   reader.state.videosPendentes = [{ pedido_bling: '999', pedido_marketplace: 'P-999', loja: 'Loja teste', cliente: 'Cliente',
     itens: [{ sku: 'mala', produto: 'Mala', quantidade: 1 }], solicitado_em: null, solicitado_por: 'Teste',
-    refazer_motivo: null, etiqueta_disponivel: false, trava: true }]
+    refazer_motivo: null, etiqueta_disponivel: false, etiqueta_restrita: true, trava: true }]
   html = await reader.html()
   assert.doesNotMatch(html, /aria-label="Pedidos por conta"/, 'mobile cannot bypass the pending video lock')
   assert.match(html, /Envie o link do vídeo do pedido abaixo/)
+  assert.match(html, /Impressão pela equipe autorizada/)
+  assert.doesNotMatch(html, /href="\/api\/estoque\/pedidos\/999\/etiqueta"/)
   reader.state.tab = 'envios'
   reader.state.envios = { items: [structuredClone(SHIPMENT)], total: 0, total_envios: 12 }
   html = await reader.html()
   assert.doesNotMatch(html, /aria-label="Envios por dia"/, 'mobile cannot bypass stock conference lock')
+  reader.state.conferenciaHoje = { total: 200, conferido: 199, percent: 100 }
+  assert.equal(reader.state.canAccessEnvios, false, 'arredondar a porcentagem não libera a última unidade')
+  reader.state.estoqueFilter = 'com'
+  await reader.state.loadEnvios()
+  assert.equal(new URL(reader.calls.at(-1).url, 'http://localhost').searchParams.get('estoque_filter'),'com')
+  reader.state.envios = { items: [structuredClone(SHIPMENT)], total: 0, total_envios: 12 }
   reader.state.conferenciaHoje = { total: 1, conferido: 1, percent: 100 }
   mobile = section(await reader.html(), 'Envios por dia')
   assert.doesNotMatch(mobile, /type="checkbox"/, 'reader cannot confirm shipments')
   assert.match(mobile, /Envios não conferidos/)
+  const semConsulta = await page('user', {}, () => { throw new Error('indisponível') })
+  semConsulta.state.tab = 'envios'
+  semConsulta.state.conferenciaHoje = { total: 1, conferido: 1, percent: 100 }
+  await semConsulta.state.refreshConferenciaHoje()
+  assert.equal(semConsulta.state.canAccessEnvios, false)
+  assert.match(await semConsulta.html(), /Não foi possível consultar a conferência de hoje/)
 
   admin.state.tab = 'estoque'
   admin.state.produtos = []

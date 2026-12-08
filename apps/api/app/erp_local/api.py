@@ -1154,6 +1154,7 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
         from app.erp_local import store_sales_filtros
 
         with erp.connection() as db:
+            db.execute("BEGIN")
             return store_sales_filtros.lista(db, body)
 
     @app.post("/api/erp-local/store-sales/excel")
@@ -1163,6 +1164,7 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
         from app.erp_local import store_sales_excel
 
         with erp.connection() as db:
+            db.execute("BEGIN")
             content, _count = store_sales_excel.workbook(db, body)
         return Response(
             content,
@@ -2136,12 +2138,18 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
     # M-549 (06/12/2026): ?situacao=todas also brings the inactive products (DaVinci's rule of
     # the stock clearance adds up a number's codes, active or not); any other value, the actives.
     @app.get("/api/erp-local/estoque-consulta")
-    def stock_consult_products(situacao: str = Query("", max_length=10)):
+    def stock_consult_products(
+        situacao: str = Query("", max_length=10),
+        sku: list[str] | None = Query(None),
+        saldos: bool = False,
+    ):
         from app.erp_local import stock_consult
 
         with erp.connection() as db:
             db.execute("BEGIN")
-            return stock_consult.products(erp, db, todas=situacao == stock_consult.TODAS)
+            return stock_consult.products(
+                erp, db, todas=situacao == stock_consult.TODAS, skus=sku, saldos=saldos
+            )
 
     # M-528 (06/12/2026): tela Vendas, the columns Comprimento/Largura/Altura/Peso real and
     # Categoria. Read only, asked by DaVinci's server (GET /api/pricing/grid), in one call.

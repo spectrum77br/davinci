@@ -70,6 +70,16 @@ def ve_produtos(user: User) -> bool:
     return _tem_tag(user)
 
 
+def ve_pedidos_estoque(user: User) -> bool:
+    """Consulta operacional em Pedidos. Não libera o ERP nem suas rotas de dados."""
+    if user.role != UserRole.USER or getattr(user, "status", None) != UserStatus.ACTIVE:
+        return False
+    permissoes = user.permissions or {}
+    return (permissoes.get("controle_estoque") or {}).get("view") is True and (
+        _tem_tag(user) or permissoes.get("controle_estoque_pedidos_todas_tags") is True
+    )
+
+
 def nivel(user: User) -> str | None:
     """"completo" (o ERP inteiro), "movimentacao" (só as abas Produtos, de consulta, e/ou
     Movimentação, das tags da pessoa) ou None (nada)."""

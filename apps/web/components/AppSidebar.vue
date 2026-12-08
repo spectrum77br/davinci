@@ -4,7 +4,7 @@ import {
   ContactRound,
   Package, DollarSign, Undo2,
   Receipt, Settings, BarChart3,
-  ClipboardList, ChevronDown, ChevronLeft, ChevronRight, Warehouse,
+  ClipboardList, ChevronDown, ChevronLeft, ChevronRight,
   Coins, Ship, Landmark, Headset,
   ReceiptText, MessagesSquare, Radar, Flag, Inbox, Smartphone, ShieldCheck, X, Scale, Gavel,
   GitPullRequest, ShoppingCart,
@@ -143,6 +143,7 @@ type Item = {
   // M-258: com erpOnly, também aparece para quem vem com `erp_movimentacao: true` (só a aba
   // Movimentação do Estoque), menos no gestaoestoque.com.
   erpMovimentacao?: boolean
+  pedidos?: boolean
   // Some do menu de quem não tem `view` no `resource` (admin sempre vê). Os
   // itens antigos com `resource` aparecem para todos e a página manda para o
   // 403; o de Garantias (07/10/2026) já nasce escondido de quem não consulta.
@@ -183,6 +184,7 @@ function groupItem(
   }
 }
 
+const itemPedidos: Item = { to: '/erp-pedidos', label: 'Pedidos', icon: ShoppingCart, pedidos: true }
 const itemFaturadorUpload: Item = { to: '/nf-cadastros', label: 'Faturador', icon: ReceiptText }
 
 const sections = computed<Section[]>(() => [
@@ -202,7 +204,7 @@ const sections = computed<Section[]>(() => [
       // M-258: também para quem tem só a aba Movimentação (erp_movimentacao); `erp` já é só de administrador.
       { to: '/erp-produtos', label: 'Estoque', icon: Package, erpOnly: true, erpMovimentacao: true },
       // 02/12/2026 (pedido do dono): "Pedidos 2" passou a se chamar "Pedidos" (só o nome; a tela é a mesma).
-      { to: '/erp-pedidos', label: 'Pedidos', icon: ShoppingCart, adminOnly: true, erpOnly: true },
+      itemPedidos,
       { to: '/marketing', label: 'Marketing', icon: BarChart3, featureFlag: 'marketing' },
       // 13/11/2026: o Faturamento saiu do menu e virou o botão "Faturamento" da
       // Tabela de Preços (/pricing/faturamento; /faturamento redireciona). O
@@ -212,7 +214,6 @@ const sections = computed<Section[]>(() => [
       // 19/10 (Vinicius): a Margem saiu do menu — já é aba da Conciliação. Quem só tem
       // Margem continua chegando por aqui (a página aceita conciliacao OU margem).
       { to: '/conciliacao', label: 'Conciliação', icon: Scale, resource: 'conciliacao', tambemCom: ['margem'], soComPermissao: true },
-      { to: '/controle-estoque', label: 'Controle de Estoque', icon: Warehouse, resource: 'controle_estoque' },
       // 02/12/2026 (pedido do dono): o item "DaVinci ERP" saiu do menu. As telas dele que se usam
       // estão aqui dentro (Estoque e Pedidos); o endereço /erp continua abrindo para quem entra no ERP.
     ],
@@ -353,13 +354,15 @@ const naGestaoEstoque = hostAtual().toLowerCase().endsWith('gestaoestoque.com')
 // 05/12/2026: ou só a aba Produtos de consulta (erp_produtos).
 const soMovimentacao = computed(() => auth.user?.erp !== true && (auth.user?.erp_movimentacao === true || auth.user?.erp_produtos === true) && !naGestaoEstoque)
 
+const temPedidos = computed(() => auth.isAdmin || auth.user?.erp_pedidos_estoque === true ||
+  auth.user?.permissions?.controle_estoque?.view === true || (auth.user?.erp === true && !naGestaoEstoque))
+
 const visibleSections = computed(() => {
   if (isOperator.value) {
     return [
       {
         items: [
-          // 05/12/2026: quem tem só o Estoque não vê o Controle (a tela recusaria).
-          ...(soMovimentacao.value && auth.user?.permissions?.controle_estoque?.view !== true ? [] : [{ to: '/controle-estoque', label: 'Controle de Estoque', icon: Warehouse }]),
+          ...(temPedidos.value ? [itemPedidos] : []),
           // M-258: o operador de estoque ganha só o item e a página "Estoque" (a aba Movimentação).
           ...(soMovimentacao.value ? [{ to: '/erp-produtos', label: 'Estoque', icon: Package }] : []),
           ...(auth.user?.permissions?.controle_estoque?.view === true ? [itemFaturadorUpload] : []),
@@ -377,7 +380,8 @@ const visibleSections = computed(() => {
         if (it.mudancasOnly && auth.user?.mudancas !== true) return false
         if (it.atendimentoOnly && auth.user?.atendimento !== true) return false
         if (it.appUranyxOnly && auth.user?.app_uranyx !== true) return false
-        if (it.erpOnly && auth.user?.erp !== true && !(it.erpMovimentacao && soMovimentacao.value)) return false
+        if (it.pedidos && !temPedidos.value) return false
+        if (it.erpOnly && (naGestaoEstoque || (auth.user?.erp !== true && !(it.erpMovimentacao && soMovimentacao.value)))) return false
         if (
           it.soComPermissao && it.resource && !auth.isAdmin
           && ![it.resource, ...(it.tambemCom ?? [])].some((r) => auth.user?.permissions?.[r]?.view === true)

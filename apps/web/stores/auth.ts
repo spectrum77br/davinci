@@ -8,9 +8,7 @@ export type AuthUser = {
   role: 'admin' | 'user'
   status: 'pending' | 'active' | 'suspended'
   permissions: Record<string, { view?: boolean; edit?: boolean; delete?: boolean }>
-  // Operator-of-stock tags (multi). When non-empty and role !== 'admin',
-  // the user is locked to /controle-estoque by auth.global middleware
-  // and sees the union of products matching ANY of the tags.
+  // Tags que delimitam os produtos e as operações de estoque do usuário.
   // Slugs: ci|pi|ra|sa|sp|us|cd|fake|mala|eletro|insumos.
   stock_tags?: string[] | null
   // Sistema › Histórico (25/09/2026): só vem (true) para quem o Eduardo
@@ -41,6 +39,8 @@ export type AuthUser = {
   erp_movimentacao?: boolean
   // 05/12/2026: a aba Produtos do Estoque só para consultar (permissão estoque_produtos).
   erp_produtos?: boolean
+  // Pedidos de expedição: projeção por equipe, sem acesso ao ERP completo.
+  erp_pedidos_estoque?: boolean
 }
 
 export const useAuthStore = defineStore('auth', {
