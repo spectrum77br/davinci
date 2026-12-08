@@ -229,8 +229,8 @@ test('M-162: tabs in A–Z open on Produtos; Produto x Anúncio has its own tab;
  assert.equal(d.querySelector('#products-view-tabs .active').dataset.productsView,'products');
  const productBar=()=>[...d.querySelectorAll('#catalog-search > .catalog-bar-filter > button, #catalog-search > button, #catalog-search > .catalog-bar-end > *')].map(b=>b.getAttribute('aria-label')||b.textContent.trim());
  const before=productBar();
- // M-231 (02/12/2026): Incluir entre Configuração e Selecionar todos.
- assert.deepEqual(before,['Estoque','Tags','Categoria','Situação','Layout','Excel','Atualizar','Configuração','Incluir','Selecionar todos','Excluir selecionados','3 produtos · 0 selecionados']);
+ // M-231 (02/12/2026): Incluir entre Configuração e Selecionar todos. M-629 (07/12/2026): sem o botão Categoria.
+ assert.deepEqual(before,['Estoque','Tags','Situação','Layout','Excel','Atualizar','Configuração','Incluir','Selecionar todos','Excluir selecionados','3 produtos · 0 selecionados']);
  assert.equal(e.lists().length,0,'a aba Produtos não pede os anúncios');
  // O "Atualizar" da barra de Produtos continua relendo o state.
  const reads=e.f.calls.filter(c=>c.path==='/api/erp-local/state').length;

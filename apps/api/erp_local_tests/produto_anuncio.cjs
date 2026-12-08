@@ -450,7 +450,7 @@ test('M-164: the Anúncios and Produtos tabs keep their own filters, bar and req
  // Produtos: a barra de sempre.
  d.querySelector('[data-products-view=products]').click();await settle();
  const productBar=[...d.querySelectorAll('#catalog-search > .catalog-bar-filter > button, #catalog-search > button, #catalog-search > .catalog-bar-end > *')].map(b=>b.getAttribute('aria-label')||b.textContent.trim());
- assert.deepEqual(productBar.slice(0,8),['Estoque','Tags','Categoria','Situação','Layout','Excel','Atualizar','Configuração']);
+ assert.deepEqual(productBar.slice(0,8),['Estoque','Tags','Situação','Layout','Excel','Atualizar','Configuração','Incluir'],'M-629: sem o botão Categoria');
  assert.ok(d.querySelector('.product-list table.p2-list'));
  // De volta: o filtro e o Layout desta aba continuam.
  await e.open();

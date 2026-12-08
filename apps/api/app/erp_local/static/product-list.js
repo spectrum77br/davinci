@@ -11,9 +11,12 @@
 // M-115/M-116 (27/11/2026): Layout ▾ logo antes do Excel — escolhe as colunas e filtra por coluna.
 // M-231 (02/12/2026): Incluir ▾ entre Configuração e "Selecionar todos", com "Copiar produto" (só
 // administrador); o "Abaixo do mínimo" saiu da lista (catalog.js).
-let catalogUnchecked={stock:new Set(),tag:new Set(),category:new Set(),situation:new Set()},catalogMenu='';
+// M-629 (07/12/2026): sai o botão Categoria da barra (Buscar | Estoque | Tags | Situação). A categoria do produto
+// filtra só pelo "Filtrar" da coluna "Produto categoria" do Layout (chave 'category', p2LayoutOff.category, que já
+// existia). O estado do botão antigo não existe mais: ninguém fica com um filtro de categoria escondido.
+let catalogUnchecked={stock:new Set(),tag:new Set(),situation:new Set()},catalogMenu='';
 const CATALOG_NONE='__sem';
-const catalogFilterLabels={stock:'Estoque',tag:'Tags',category:'Categoria',situation:'Situação'};
+const catalogFilterLabels={stock:'Estoque',tag:'Tags',situation:'Situação'};
 // As listas oficiais moram no DaVinci (Cadastros › Produtos). O ERP abre no mesmo endereço, atrás do
 // mesmo login, então a tela as lê direto da API principal com o cookie da pessoa (só leitura). Sem
 // resposta (ERP aberto fora do DaVinci, API fora do ar), valem as listas iniciais do pedido.
@@ -211,7 +214,7 @@ let productBarMenu='';
 const plural=(n,one,many)=>`${qty(n)} ${n===1?one:many}`;
 function productFilterBar(matches=catalogMatches(),linhas=p2Linhas(matches)){
  catalogListsAgora();
- return `<form id="catalog-search" class="catalog-bar" role="search"><label class="catalog-bar-search">${catalogBarIcons.search}<input name="query" value="${esc(catalogQuery)}" placeholder="Buscar por SKU ou nome..." aria-label="Buscar por SKU ou nome" autocomplete="off"></label>${['stock','tag','category','situation'].map(catalogFilterMenu).join('')}${productLayoutMenu()}${productExcelMenu()}<button type="button" class="catalog-bar-button catalog-bar-primary" data-products-refresh title="Ler de novo os produtos e o estoque">${catalogBarIcons.refresh}Atualizar</button>${productConfigMenu(productSelected(matches))}${productIncludeMenu()}${productSelectionTools(linhas)}</form>`;
+ return `<form id="catalog-search" class="catalog-bar" role="search"><label class="catalog-bar-search">${catalogBarIcons.search}<input name="query" value="${esc(catalogQuery)}" placeholder="Buscar por SKU ou nome..." aria-label="Buscar por SKU ou nome" autocomplete="off"></label>${['stock','tag','situation'].map(catalogFilterMenu).join('')}${productLayoutMenu()}${productExcelMenu()}<button type="button" class="catalog-bar-button catalog-bar-primary" data-products-refresh title="Ler de novo os produtos e o estoque">${catalogBarIcons.refresh}Atualizar</button>${productConfigMenu(productSelected(matches))}${productIncludeMenu()}${productSelectionTools(linhas)}</form>`;
 }
 // "Selecionar todos" marca os da página (como a caixa da linha de ferramentas que saiu); a seleção
 // vale entre páginas e o × da contagem tira tudo de uma vez.
@@ -244,7 +247,8 @@ function catalogFilterChanged(focus){
 // M-41: Excel ▾ → "Baixar em Excel". A escolha não depende da busca nem dos filtros da tela: sai o que atende às
 // colunas do menu ao mesmo tempo (dentro da coluna, qualquer opção), sem os excluídos. M-371: o Estoque é o quadro
 // da lista (o mesmo estado). M-460 (04/12/2026): entra a Situação, que abre só com Ativo; as outras, tudo marcado.
-const excelColumns=[['category','Categoria'],['tag','Tag'],['stock','Estoque'],['situation','Situação']];
+// M-629: a coluna do menu (e a do arquivo) chama-se "Produto categoria", como a do Layout.
+const excelColumns=[['category','Produto categoria'],['tag','Tag'],['stock','Estoque'],['situation','Situação']];
 const excelInicio=()=>({category:new Set(),tag:new Set(),situation:new Set(['inactive'])});
 let excelOnlySelected=false,excelOff=excelInicio();
 function productExcelMenu(){
@@ -308,7 +312,7 @@ function excelBlocos(tags){
   ['Descrição',[['Código',22,x=>x.l.grupo?numeroEscrito(x.p.sku):x.p.sku],['Descrição',60,x=>x.c.titulo],['Nome',60,x=>x.p.name],['Composição',14,x=>x.c.composicao],['Produto modelo',20,x=>x.c.produto_modelo],['Produto modelo fabricante',20,x=>tem(x,'produto_modelo_fabricante')?tx(x.r.produto_modelo_fabricante)||'—':''],['Cor',14,x=>x.c.cor],['Formato',12,x=>x.c.formato],['Tags',24,x=>excelTags(x.l,x.names)],['Situação',10,x=>productStatusOf(x.p)==='inactive'?'Inativo':'Ativo'],['Compras',10,x=>x.c.compras],['Vendas',10,x=>x.c.vendas]]],
   ['Dimensões',medidas],
   ['Certificado',[['EAN',16,x=>campo(x,'ean_efetivo')],['Certificado',14,x=>x.c.certificado],['Modelo do certificado',22,x=>x.c.model],['Número do certificado',20,x=>x.c.number||(x.r?'—':'')],['Validade do certificado',12,x=>novo(x,x.r?.certificado_validade)],['Garantia meses',10,x=>!x.r?'':x.r.garantia_origem==='produto'?p2Numero(x.r.garantia_meses)??'—':x.r.tem_linha?p2Numero(x.r.garantia_meses)??0:'—']]],
-  ['Venda',[['Centro de custo',16,x=>x.c.cost_center],['Categoria',16,x=>x.names.get(x.p.category?.id)||''],['Categoria de venda',18,x=>x.c.sale_category],['Condição',16,x=>x.c.condicao],['Custo',12,x=>excelCusto(x.p)],['Condição de venda',18,x=>x.c.special],['NCM',12,x=>campo(x,'ncm')],['Origem fiscal',40,x=>campo(x,'origem_fiscal_texto')],['DUIMP padrão',30,x=>tem(x,'duimp_padrao')?tx(x.r.duimp_padrao)||tx(x.r.duimp_herdada)||'—':'']]],
+  ['Venda',[['Centro de custo',16,x=>x.c.cost_center],['Produto categoria',18,x=>x.names.get(x.p.category?.id)||''],['Categoria de venda',18,x=>x.c.sale_category],['Condição',16,x=>x.c.condicao],['Custo',12,x=>excelCusto(x.p)],['Condição de venda',18,x=>x.c.special],['NCM',12,x=>campo(x,'ncm')],['Origem fiscal',40,x=>campo(x,'origem_fiscal_texto')],['DUIMP padrão',30,x=>tem(x,'duimp_padrao')?tx(x.r.duimp_padrao)||tx(x.r.duimp_herdada)||'—':'']]],
   ['Envio',[['Tag de envio',10,x=>x.p.kind==='kit'||x.p.kind==='service'?'—':numeroTagGravada(x.p.sku)||'—'],['Prioridade',10,x=>{const v=x.c.chaves.prioridade[0];return v===P2_SEM_PRIORIDADE?'':v;}],...tags.flatMap(t=>saldo(t,x=>x.saldos.tags[t])),...saldo('Total',x=>x.saldos.total)]],
   ['Especificações',[['Fotos',8,x=>contagem(x,x.r?.fotos_count)],['Vídeos',8,x=>contagem(x,x.r?.videos_count)],['Embalagem',10,x=>contagem(x,x.r?.embalagens_count)],['Fotos salvado',10,x=>tem(x,'fotos_salvado_count')?p2Count(x.r.fotos_salvado_count)||'—':''],['Fotos medidas',10,x=>!tem(x,'fotos_medidas_count')?'':x.p.kind==='service'?'—':p2Count(x.r.fotos_medidas_count)||'—'],['Vídeos medidas',10,x=>!tem(x,'videos_medidas_url')?'':x.p.kind!=='service'&&tx(x.r.videos_medidas_url)?'Sim':'—'],['Descrição curta',60,x=>x.descricoes?(x.descricoes[x.p.sku]||'—').slice(0,32767):'']]],
   ['Estrutura',[['Peças',30,x=>excelPecas(x.p)]]],
@@ -377,7 +381,9 @@ async function excelDownload(){
 const p2ListColumns=[
  ['condicao','Condição','Condição',110],['produto_modelo','Produto modelo','Produto modelo',130],
  ['cor','Cor','Cor',90],['code','Código (SKU)','Código',130],['model','Modelo do certificado','Modelo do certificado',156],['number','Número','Número',130],
- ['category','Categoria','Categoria',120],['sale_category','Categoria de venda','Categoria de venda',140],['prioridade','Prioridade','Prioridade',84],
+ // M-629 (07/12/2026): "Categoria" passa a "Produto categoria" (Layout, cabeçalho e Excel); a chave e os 120px
+ // continuam (o título mede 114px), para não perder o Layout guardado no navegador.
+ ['category','Produto categoria','Produto categoria',120],['sale_category','Categoria de venda','Categoria de venda',140],['prioridade','Prioridade','Prioridade',84],
  ['cost_center','Centro de custo','Centro de custo',110],['special','Condição de venda','Condição de venda',170],
  ['cost','Custo','Custo',110],['photo','Fotos','Fotos',90],['packaging','Embalagem','Embalagem',100],['stock','Estoque','Estoque',110],
  // M-229 (02/12/2026): depois de Estoque, em A–Z, desligadas no padrão (fora do p2ListDefault: também para
@@ -958,7 +964,8 @@ function p2FilterOn(key){
  if(key==='stock')return p2EstoqueFiltro()!==null;
  const off=p2OffOf(key);return off.size>0&&p2FilterOptions(key).some(([v])=>off.has(v));
 }
-// M-139: o Estoque da barra também acende o Layout (Tags, Categoria e Situação da barra, não).
+// M-139: o Estoque da barra também acende o Layout (Tags e Situação da barra, não). M-629: a Produto categoria
+// filtra só no Layout e acende como as outras colunas.
 const p2LayoutFiltered=()=>[...P2_CHECK_FILTERS,...P2_BAR_FILTERS,...P2_NUMBER_FILTERS,...P2_RANGE_FILTERS].some(p2FilterOn);
 let p2Plan=null,p2PlanVersion=-1;
 // O Estoque não entra aqui: ele passa por productPassesSlices com os outros filtros da barra.

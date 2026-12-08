@@ -45,7 +45,7 @@ const AJUDA_LISTA = {
       titulo: 'Barra de botões',
       itens: [
         { termo: 'Buscar', texto: 'procura por código (SKU), nome ou EAN.' },
-        { termo: 'Estoque, Tags, Categoria e Situação', texto: 'filtram a lista e podem ser usados juntos. Tags é a tag de envio: o fim do código ou, sem tag no código, a Tag de envio do cadastro.' },
+        { termo: 'Estoque, Tags e Situação', texto: 'filtram a lista e podem ser usados juntos. A categoria do produto se filtra no Layout, no "Filtrar" da coluna Produto categoria. Tags é a tag de envio: o fim do código ou, sem tag no código, a Tag de envio do cadastro.' },
         { termo: 'Layout', texto: 'escolhe as colunas (fica lembrado neste navegador) e, em "Filtrar", filtra por coluna. Certificado, Composição, Dimensões, DUIMP, Formato, Garantia e Prioridade começam desmarcadas. Tabela de estoque deixa o quadro da direita sempre na tela; desligada, ele aparece ao clicar no estoque e some no segundo clique. Em Estoque, cada tag de envio mostra o saldo; o Filtrar vale para o Total (Geral) ou para uma tag. Arraste a linha da coluna para mudar a ordem; Ordem original volta como era.' },
         { termo: 'Excel', texto: 'baixa a lista em Excel, uma linha por número, como na tela. Leva só os ativos, ou o que estiver marcado em Situação; o que baixar é escolhido no próprio menu (não segue a busca nem os filtros da tela, só o do Estoque). No produto composto, o Custo é a soma das peças.' },
         { termo: 'Atualizar', texto: 'lê de novo os produtos, o estoque e as colunas que vêm do DaVinci.' },
@@ -60,7 +60,7 @@ const AJUDA_LISTA = {
       numerada: true,
       itens: [
         'Busque o produto pelo código ou pelo nome.',
-        'Se precisar, filtre por Estoque, Tags, Categoria ou Situação.',
+        'Se precisar, filtre por Estoque, Tags ou Situação; a categoria do produto, no Layout (Produto categoria › Filtrar).',
         'Em Layout, marque as colunas que quer ver. Arraste a linha da coluna para mudar a ordem; Ordem original volta como era.',
         'Clique no nome para abrir o cadastro.',
         'Clique no número do estoque para ver os lançamentos.',

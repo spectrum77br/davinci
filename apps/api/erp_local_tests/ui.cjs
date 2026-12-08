@@ -1164,7 +1164,7 @@ test('M-204: dg115.ci+a004.ci (Celular herdado, "Celular Kit") — the Categoria
   assert.equal(e.caixa('centro_custo').textContent,'Celular');assert.ok(e.caixa('centro_custo').classList.contains('is-herdado'));
   // A caixa como hoje: liberada, com a categoria atual e a dica de hoje.
   assert.equal(e.caixa('categoria').disabled,false);assert.equal(e.caixa('categoria').textContent,'Celular Kit');
-  assert.equal(e.caixa('categoria').title,'A categoria do produto no ERP (a do filtro Categoria e do "Alterar categoria" da Configuração).');
+  assert.equal(e.caixa('categoria').title,'A categoria do produto no ERP (a do "Filtrar" da coluna Produto categoria no Layout e do "Alterar categoria" da Configuração).');
   // O centro de cada categoria é lido ao abrir o produto (para travar a caixa) e de novo ao abrir o menu.
   const lidas=e.mine('/api/produto-cadastros/listas');
   assert.ok(lidas.length>=1);assert.equal(lidas.at(-1).credentials,'same-origin');assert.equal(lidas.at(-1).method,'GET');
@@ -1265,7 +1265,7 @@ test('M-204: a product with no centro (Centro de custo "—") gets the Categoria
   // Escolheu o centro: a caixa libera na hora e o menu segue o centro escolhido.
   await e.abrir('centro_custo');await e.marcar('centro_custo','Insumos');
   assert.equal(e.caixa('categoria').disabled,false);
-  assert.equal(e.caixa('categoria').title,'A categoria do produto no ERP (a do filtro Categoria e do "Alterar categoria" da Configuração).');
+  assert.equal(e.caixa('categoria').title,'A categoria do produto no ERP (a do "Filtrar" da coluna Produto categoria no Layout e do "Alterar categoria" da Configuração).');
   const menu=await e.abrir('categoria');
   assert.deepEqual(e.opcoes('categoria'),[['Insumos',false]]);
   assert.deepEqual(notasM204(menu),[NOTA_HOJE_M204,'Só as categorias do centro de custo Insumos.']);
@@ -1301,7 +1301,7 @@ test('M-204: options without centro (the old /listas, or no category with a cent
     // Sem centro no produto: sem trava (aqui o item 4 não vale).
     const s=await menusEditor(fullProduct({sku:'zsc03',name:'Sem centro',price_table:null,category:null}),{rules:regrasDg115M204({sku:'zsc03',sku_base:'zsc03',centro_custo_herdado:null,centro_custo_origem:null}),listas,centros:centrosM204});
     assert.equal(s.caixa('categoria').disabled,false);
-    assert.equal(s.caixa('categoria').title,'A categoria do produto no ERP (a do filtro Categoria e do "Alterar categoria" da Configuração).');
+    assert.equal(s.caixa('categoria').title,'A categoria do produto no ERP (a do "Filtrar" da coluna Produto categoria no Layout e do "Alterar categoria" da Configuração).');
     await s.abrir('categoria');
     assert.deepEqual(s.opcoes('categoria'),listasM73.categorias.map(n=>[n,false]));
   }
@@ -5226,22 +5226,24 @@ async function barPage(lists,products=barRows){
 const barCount=d=>d.querySelector('#catalog-search [data-product-count]').textContent.replace('×','').trim();
 const railCount=d=>barCount(d).match(/^([\d.]+) produtos?/)[1].replace(/\./g,'');
 
-test('M-30: one bar — search, Estoque, Tags, Categoria, Situação — and nothing of the old funnel',async()=>{
+// M-629 (07/12/2026): a Categoria saiu da barra (Buscar | Estoque | Tags | Situação); ela filtra no Layout
+// (coluna "Produto categoria"), conferido nos testes do M-116 e da M-629, abaixo.
+test('M-30: one bar — search, Estoque, Tags, Situação (M-629: without Categoria) — and nothing of the old funnel',async()=>{
  const {document:d,asked}=await barPage();
  const bar=d.querySelector('#catalog-search.catalog-bar');assert.ok(bar);
  assert.equal(bar.querySelector('[name=query]').placeholder,'Buscar por SKU ou nome...');
  assert.ok(bar.querySelector('.catalog-bar-search svg.catalog-bar-lupa'),'lupa à esquerda');
- assert.deepEqual([...bar.querySelectorAll('[data-catalog-menu]')].map(b=>b.textContent.trim()),['Estoque','Tags','Categoria','Situação']);
+ assert.deepEqual([...bar.querySelectorAll('[data-catalog-menu]')].map(b=>b.textContent.trim()),['Estoque','Tags','Situação']);
+ assert.equal(barButton(d,'category'),null,'M-629: sem o botão Categoria');
  for(const gone of ['[data-catalog-filter-toggle]','#catalog-filter','.catalog-filter','.catalog-chips','[aria-label="Filtro de período"]','.filter-caption','[data-catalog-filter-reset]'])assert.equal(d.querySelector(gone),null,gone);
  assert.doesNotMatch(d.getElementById('content').textContent,/Últimos Incluídos|Excluídos|Filtrar/);
  // Tudo marcado = a lista de hoje: ativos e inativos, últimos incluídos primeiro, sem os excluídos.
  assert.deepEqual(listed(d),['v.cat','x.semtag','a001.pi','dg105.sp+a001.sp','dg105.sp']);
  assert.equal(railCount(d),'5');
- // As listas de Tags e Categoria vêm do DaVinci; sem resposta, as do pedido.
+ // A lista de Tags vem do DaVinci; sem resposta, a do pedido.
  assert.equal(asked.length,1);assert.equal(asked[0][1].credentials,'same-origin');
  assert.deepEqual(menuLabels(d,'stock'),['Negativo','Positivo','Zerado']);
  assert.deepEqual(menuLabels(d,'tag'),['.cd','.ci','.pi','.ra','.sa','.sp','Sem tag']);
- assert.deepEqual(menuLabels(d,'category'),['Acessórios','Celular','Celular Kit','Eletro','Eletro Kit','Insumos','Mala','Mala Kit','Sem categoria']);
  assert.deepEqual(menuLabels(d,'situation'),['Ativo','Inativo']);
  const box=openMenu(d,'situation');
  assert.deepEqual([...box.querySelectorAll('.catalog-bar-menu-head button')].map(b=>b.textContent),['Marcar todas','Limpar']);
@@ -5258,19 +5260,15 @@ test('M-30: each filter by checkboxes, the count on the button, and all of them 
   ['tag',['.sp'],['dg105.sp+a001.sp','dg105.sp']],
   ['tag',['.pi'],['a001.pi']],
   ['tag',['Sem tag'],['v.cat','x.semtag']],
-  ['category',['Celular'],['dg105.sp']],
-  ['category',['Mala'],['a001.pi']],
-  ['category',['Sem categoria'],['v.cat','x.semtag']],
-  ['category',['Celular','Celular Kit'],['dg105.sp+a001.sp','dg105.sp']],
   ['situation',['Inativo'],['a001.pi']],
   ['situation',['Ativo'],['v.cat','x.semtag','dg105.sp+a001.sp','dg105.sp']],
  ];
  for(const [key,labels,expected] of cases){
   onlyThese(dom,d,key,labels);
   assert.deepEqual(listed(d),expected,`${key}: ${labels}`);
-  assert.equal(barButton(d,key).textContent.trim(),`${{stock:'Estoque',tag:'Tags',category:'Categoria',situation:'Situação'}[key]} (${labels.length})`);
+  assert.equal(barButton(d,key).textContent.trim(),`${{stock:'Estoque',tag:'Tags',situation:'Situação'}[key]} (${labels.length})`);
   assert.equal(railCount(d),String(expected.length),'Quantidade de Produtos acompanha o filtro');
-  allOf(d,key);assert.equal(barButton(d,key).textContent.trim(),{stock:'Estoque',tag:'Tags',category:'Categoria',situation:'Situação'}[key]);
+  allOf(d,key);assert.equal(barButton(d,key).textContent.trim(),{stock:'Estoque',tag:'Tags',situation:'Situação'}[key]);
  }
  // Limpar tudo num filtro = nada passa.
  openMenu(d,'tag').querySelector('[data-catalog-none="tag"]').click();assert.deepEqual(listed(d),[]);assert.equal(barButton(d,'tag').textContent.trim(),'Tags (0)');allOf(d,'tag');
@@ -5290,16 +5288,13 @@ test('M-30: lists from Cadastros › Produtos, live search, selection and closin
  const {dom,document:d,asked}=await barPage({categorias:['Mala','Celular','Nova'],tags_envio:['.us','.sp']});
  assert.equal(asked.length,1);
  assert.deepEqual(menuLabels(d,'tag'),['.sp','.us','Sem tag'],'ordem alfabética, Sem tag por último');
- assert.deepEqual(menuLabels(d,'category'),['Celular','Mala','Nova','Sem categoria']);
- // Celular Kit saiu da lista oficial: o kit cai em Sem categoria (o produto não perde nada no ERP).
- onlyThese(dom,d,'category',['Sem categoria']);assert.deepEqual(listed(d),['v.cat','x.semtag','dg105.sp+a001.sp']);
- onlyThese(dom,d,'tag',['Sem tag']);assert.deepEqual(listed(d),['v.cat','x.semtag'],'.pi não está mais na lista');
+ // M-629: a Categoria saiu da barra (as categorias de Cadastros ficam no Configuração e no Excel).
+ onlyThese(dom,d,'tag',['Sem tag']);assert.deepEqual(listed(d),['v.cat','x.semtag','a001.pi'],'.pi não está mais na lista: a001.pi é Sem tag');
  // Seleção: filtrar limpa a seleção; "todos" marca só os filtrados.
  const all=d.getElementById('products-all');all.checked=true;all.dispatchEvent(new dom.window.Event('change',{bubbles:true}));
- assert.match(barCount(d),/· 2 selecionados$/);
+ assert.match(barCount(d),/· 3 selecionados$/);
  allOf(d,'tag');
  assert.match(barCount(d),/· 0 selecionados$/);
- allOf(d,'category');
  // Busca enquanto digita, sem perder o campo.
  const input=d.querySelector('#catalog-search [name=query]');input.focus();input.value='dg105';input.dispatchEvent(new dom.window.Event('input',{bubbles:true}));
  await new Promise(r=>setTimeout(r,320));
@@ -5329,13 +5324,17 @@ test('M-30 revisão: a tag ou categoria nova de Cadastros › Produtos chega sem
  onlyThese(dom,d,'tag',['Sem tag']);assert.ok(!listed(d).includes('n1.us'),'com a tag cadastrada, n1.us sai de Sem tag');
  onlyThese(dom,d,'tag',['.us']);assert.deepEqual(listed(d),['n1.us']);allOf(d,'tag');
  // Voltar ao quadro (foco na janela dele) também lê; sem mudança, não redesenha.
- lists.categorias=['Celular','Nova'];
+ // M-629: a Categoria saiu da barra; a conferência do redesenho é a do menu Tags. A categoria nova chega às listas
+ // que a usam (Configuração › Alterar categoria e o Excel), sem Atualizar.
+ lists.tags_envio=['.sp','.us','.vv'];lists.categorias=['Celular','Nova'];
  dom.window.dispatchEvent(new dom.window.Event('focus'));await new Promise(r=>setTimeout(r,0));
  assert.equal(asked.length,3);
- assert.deepEqual(menuLabels(d,'category'),['Celular','Nova','Sem categoria']);
- const box=d.querySelector('[data-catalog-menu-box="category"]');
+ assert.deepEqual(Array.from(dom.window.eval("catalogListOf('categorias')")),['Celular','Nova'],'a categoria nova de Cadastros chega');
+ assert.deepEqual(menuLabels(d,'tag'),['.sp','.us','.vv','Sem tag']);
+ const box=d.querySelector('[data-catalog-menu-box="tag"]');
  dom.window.dispatchEvent(new dom.window.Event('focus'));await new Promise(r=>setTimeout(r,0));
- assert.equal(asked.length,4);assert.equal(d.querySelector('[data-catalog-menu-box="category"]'),box,'lista igual: a tela não é redesenhada');
+ assert.equal(asked.length,4);assert.equal(d.querySelector('[data-catalog-menu-box="tag"]'),box,'lista igual: a tela não é redesenhada');
+ d.dispatchEvent(new dom.window.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));assert.equal(d.querySelector('.catalog-bar-menu'),null);
  // Quem está digitando na busca não perde o campo: a lista nova fica para o próximo desenho.
  lists.tags_envio=['.sp','.us','.zz'];
  const input=d.querySelector('#catalog-search [name=query]');input.focus();
@@ -5350,7 +5349,7 @@ test('M-30 revisão: a seleção de várias páginas sai de uma vez pelo × da b
  const rows=Array.from({length:150},(_,i)=>({sku:`s${i}.sp`,name:'Produto '+i,kind:'simple',position:i,components:[],price:'1',balances:[{depot:'geral',physical:'1',reserved:'0',available:'1'}],details:{version:0,status:'active'}}));
  const {dom,document:d}=await barPage(null,rows);
  const chip=()=>d.querySelector('#catalog-search [data-product-selection-clear]');
- assert.equal(chip(),null,'sem seleção, a barra é só Buscar | Estoque | Tags | Categoria | Situação');
+ assert.equal(chip(),null,'sem seleção, a barra é só Buscar | Estoque | Tags | Situação');
  const all=()=>{const box=d.getElementById('products-all');box.checked=true;box.dispatchEvent(new dom.window.Event('change',{bubbles:true}));};
  all();
  d.querySelector('[data-catalog-offset="100"]').click();
@@ -5385,7 +5384,17 @@ test('M-30: the example of the request (2.753 products, base of 23/11) counts th
  assert.equal(railCount(d),'2753');
  assert.deepEqual([counted('situation','Inativo'),counted('situation','Ativo')],['249','2504']);
  assert.deepEqual([counted('stock','Zerado'),counted('stock','Positivo'),counted('stock','Negativo')],['976','1777','0']);
- assert.deepEqual([counted('category','Celular'),counted('category','Sem categoria'),counted('category','Eletro Kit')],['178','97','0']);
+ // M-629: a Categoria saiu da barra; conta pelo "Filtrar" da coluna Produto categoria do Layout (as mesmas contas).
+ const layoutBox=()=>{if(!d.querySelector('[data-bar-menu-box=layout]'))d.querySelector('[data-bar-menu=layout]').click();return d.querySelector('[data-bar-menu-box=layout]');};
+ const catBox=()=>{if(!layoutBox().querySelector('[data-layout-filter-box="category"]'))layoutBox().querySelector('[data-layout-filter="category"]').click();return d.querySelector('[data-layout-filter-box="category"]');};
+ const porLayout=label=>{
+  catBox().querySelector('[data-layout-filter-none="category"]').click();
+  const i=[...catBox().querySelectorAll('[data-layout-value]')].find(i=>m371Nome(i)===label);assert.ok(i,`opção ${label}`);
+  i.checked=true;i.dispatchEvent(new dom.window.Event('change',{bubbles:true}));
+  const n=railCount(d);catBox().querySelector('[data-layout-filter-all="category"]').click();return n;
+ };
+ assert.deepEqual([porLayout('Celular'),porLayout('Sem categoria'),porLayout('Mala Kit')],['178','97','584']);
+ assert.equal(railCount(d),'2753','"Marcar todas" volta à lista inteira');
  assert.deepEqual([counted('tag','.sp'),counted('tag','.pi'),counted('tag','Sem tag')],['639','705','1110']);
 });
 
@@ -5469,8 +5478,8 @@ test('M-40/M-113/M-114: Produtos list like the Tabela de Preços grid — Cor, C
  const bar=d.querySelector('#catalog-search');
  const labels=[...bar.querySelectorAll(':scope > .catalog-bar-filter > button, :scope > button, :scope > .catalog-bar-end > *')].map(b=>b.getAttribute('aria-label')||b.textContent.trim());
  // M-231: Incluir entre Configuração e Selecionar todos.
- assert.deepEqual(labels,['Estoque','Tags','Categoria','Situação','Layout','Excel','Atualizar','Configuração','Incluir','Selecionar todos','Excluir selecionados','9 produtos · 0 selecionados']);
- assert.deepEqual([...bar.querySelectorAll('[data-catalog-menu]')].map(b=>b.dataset.catalogMenu),['stock','tag','category','situation']);
+ assert.deepEqual(labels,['Estoque','Tags','Situação','Layout','Excel','Atualizar','Configuração','Incluir','Selecionar todos','Excluir selecionados','9 produtos · 0 selecionados']);
+ assert.deepEqual([...bar.querySelectorAll('[data-catalog-menu]')].map(b=>b.dataset.catalogMenu),['stock','tag','situation'],'M-629: sem a Categoria');
  assert.ok(bar.querySelector('[data-products-refresh]').classList.contains('catalog-bar-primary'),'Atualizar azul');
  assert.equal(bar.querySelectorAll('[data-products-refresh] svg').length,1,'Atualizar sem setinha');
  assert.equal(bar.querySelectorAll('[data-bar-menu=excel] svg').length,2,'Excel: download e setinha');
@@ -5532,7 +5541,8 @@ const excelBlocosTitulos=(...tags)=>[
  ['Dimensões',['Comprimento real cm','Comprimento anúncio cm','Largura real cm','Largura anúncio cm','Altura real cm','Altura anúncio cm','Peso real kg','Peso anúncio kg']],
  ['Certificado',['EAN','Certificado','Modelo do certificado','Número do certificado','Validade do certificado','Garantia meses']],
  // M-532 (06/12/2026): + Origem fiscal depois do NCM.
- ['Venda',['Centro de custo','Categoria','Categoria de venda','Condição','Custo','Condição de venda','NCM','Origem fiscal','DUIMP padrão']],
+ // M-629 (07/12/2026): "Categoria" passa a "Produto categoria", como a coluna do Layout.
+ ['Venda',['Centro de custo','Produto categoria','Categoria de venda','Condição','Custo','Condição de venda','NCM','Origem fiscal','DUIMP padrão']],
  ['Envio',['Tag de envio','Prioridade',...[...tags,'Total'].flatMap(t=>[`${t} Estoque`,`${t} Reservado`,`${t} Disponível`])]],
  ['Especificações',['Fotos','Vídeos','Embalagem','Fotos salvado','Fotos medidas','Vídeos medidas','Descrição curta']],
  ['Estrutura',['Peças']],
@@ -5542,7 +5552,7 @@ const excelTitulos=(...tags)=>excelBlocosTitulos(...tags).flatMap(([,t])=>t);
 // de cada tag e do Total), lidas pelos títulos novos: os testes de antes conferem com elas. Sem as vazias do fim (no
 // mínimo dez colunas), como a planilha de antes (M-494: não sobra vazia, a célula sem valor sai "—"). M-514: sem Modelo
 // China e Cor China, que saíram do arquivo.
-const excelTitulosM460=(...tags)=>['Código','Descrição','Cor','Condição','Categoria','Formato','Tags','Prioridade','Situação','Custo',...tags,'Total','Nome no Bling','Produto modelo','Modelo do certificado'];
+const excelTitulosM460=(...tags)=>['Código','Descrição','Cor','Condição','Produto categoria','Formato','Tags','Prioridade','Situação','Custo',...tags,'Total','Nome no Bling','Produto modelo','Modelo do certificado'];
 function excelM460(rows){
  const titulos=rows[0],tags=titulos.filter(t=>t.endsWith(' Disponível')&&t!=='Total Disponível').map(t=>t.slice(0,-' Disponível'.length));
  const agora=excelTitulosM460(...tags).map(t=>t==='Total'?'Total Disponível':t==='Nome no Bling'?'Nome':tags.includes(t)?`${t} Disponível`:t);
@@ -5587,7 +5597,7 @@ test('M-41/M-460: Excel menu opens with everything but Inativo checked, and the 
  assert.equal(box.querySelector('.catalog-bar-menu-title').textContent,'Baixar em Excel');
  assert.equal(box.querySelector('[data-excel-selected]').checked,false);assert.match(box.querySelector('[data-excel-selected]').closest('label').textContent,/Só os itens selecionados \(0\)/);
  assert.match(box.textContent,/Ou escolha o que baixar:/);assert.match(box.textContent,/Tudo marcado = lista inteira/);
- assert.deepEqual([...box.querySelectorAll('.catalog-bar-column > strong')].map(s=>s.textContent),['Categoria','Tag','Estoque','Situação']);
+ assert.deepEqual([...box.querySelectorAll('.catalog-bar-column > strong')].map(s=>s.textContent),['Produto categoria','Tag','Estoque','Situação'],'M-629: o nome da coluna do Layout');
  assert.deepEqual([...box.querySelectorAll('[data-excel-column=tag] label')].map(l=>l.textContent.trim()),['.cd','.ci','.pi','.ra','.sa','.sp','Sem tag']);
  assert.deepEqual([...box.querySelectorAll('[data-excel-column=category] label')].map(l=>l.textContent.trim()),['Acessórios','Celular','Celular Kit','Eletro','Eletro Kit','Insumos','Mala','Mala Kit','Sem categoria']);
  assert.deepEqual([...box.querySelectorAll('[data-excel-column=stock] label input')].map(m371Nome),['Negativo','Positivo','Zerado']);
@@ -5785,7 +5795,7 @@ test('M-114/M-115: without the DaVinci (or without permission) the DaVinci colum
 test('M-115: Layout right before Excel — one box per column in the table order, Condição/Cor/Código/Custo/Estoque at first, remembered in this browser',async()=>{
  const e=await listPage(),d=e.document,w=e.dom.window;
  const bar=d.querySelector('#catalog-search');
- assert.deepEqual([...bar.querySelectorAll(':scope > .catalog-bar-filter > button')].map(b=>b.textContent.trim()),['Estoque','Tags','Categoria','Situação','Layout','Excel','Configuração','Incluir']);
+ assert.deepEqual([...bar.querySelectorAll(':scope > .catalog-bar-filter > button')].map(b=>b.textContent.trim()),['Estoque','Tags','Situação','Layout','Excel','Configuração','Incluir']);
  const button=bar.querySelector('[data-bar-menu=layout]');
  assert.ok(button.classList.contains('catalog-bar-button'));assert.equal(button.querySelectorAll('svg').length,1,'o nome e a setinha');
  assert.equal(button.getAttribute('aria-expanded'),'false');
@@ -5796,7 +5806,7 @@ test('M-115: Layout right before Excel — one box per column in the table order
  // M-200: "Condição" é a 1ª caixa (antes de "Cor" e "Código (SKU)") e vem marcada; as demais como antes.
  // M-212: "Produto modelo" (marcada) logo antes de "Cor"; "Modelo" virou "Modelo do certificado".
  // M-229: depois de Estoque, em A–Z e desmarcadas, Certificado, Composição, Dimensões, DUIMP, Formato e Garantia.
- assert.deepEqual(options(),[['Condição',true],['Produto modelo',true],['Cor',true],['Código (SKU)',true],['Modelo do certificado',true],['Número',false],['Categoria',false],['Categoria de venda',false],['Prioridade',false],['Centro de custo',false],['Condição de venda',false],['Custo',true],['Fotos',false],['Embalagem',false],['Estoque',true],['Certificado',false],['Composição',false],['Compras',false],['Dimensões',false],['DUIMP',false],['Formato',false],['Garantia',false],['Vendas',false]]);
+ assert.deepEqual(options(),[['Condição',true],['Produto modelo',true],['Cor',true],['Código (SKU)',true],['Modelo do certificado',true],['Número',false],['Produto categoria',false],['Categoria de venda',false],['Prioridade',false],['Centro de custo',false],['Condição de venda',false],['Custo',true],['Fotos',false],['Embalagem',false],['Estoque',true],['Certificado',false],['Composição',false],['Compras',false],['Dimensões',false],['DUIMP',false],['Formato',false],['Garantia',false],['Vendas',false]]);
  // O teste do pedido: marcar Modelo e Número (Modelo já vem marcada desde 30/11/2026: entrou no padrão).
  assert.deepEqual(e.heads(),['','Descrição','Condição','Produto modelo','Cor','Código','Modelo do certificado','Custo','Estoque']);
  e.column('model',true);e.column('number',true);
@@ -5811,7 +5821,7 @@ test('M-115: Layout right before Excel — one box per column in the table order
  e.layout().querySelector('[data-layout-all]').click();
  // M-127: Condição no lugar da Margem mínima; "Foto" virou "Fotos". M-200: a Condição é a 1ª.
  // M-229: as seis novas no fim, nessa ordem. M-518/M-525 (06/12/2026): + Compras e Vendas no mesmo A–Z.
- assert.deepEqual(e.heads(),['','Descrição','Condição','Produto modelo','Cor','Código','Modelo do certificado','Número','Categoria','Categoria de venda','Prioridade','Centro de custo','Condição de venda','Custo','Fotos','Embalagem','Estoque','Certificado','Composição','Compras','Dimensões','DUIMP','Formato','Garantia','Vendas']);
+ assert.deepEqual(e.heads(),['','Descrição','Condição','Produto modelo','Cor','Código','Modelo do certificado','Número','Produto categoria','Categoria de venda','Prioridade','Centro de custo','Condição de venda','Custo','Fotos','Embalagem','Estoque','Certificado','Composição','Compras','Dimensões','DUIMP','Formato','Garantia','Vendas']);
  assert.deepEqual([...d.querySelectorAll('.product-list col')].map(c=>c.className).slice(2),['condicao','produto_modelo','cor','code','model','number','category','sale_category','prioridade','cost_center','special','cost','photo','packaging','stock','certificado','composicao','compras','dimensoes','duimp','formato','garantia','vendas'].map(k=>'p2-col-'+k));
  const rowOf=sku=>cellsOf(d.querySelector(`[data-product-select="${sku}"]`).closest('tr')).slice(2);
  // M-128: Fotos e Embalagem com a contagem (fora da moldura, sem clique) ou "—".
@@ -5937,10 +5947,36 @@ test('M-116: each filter by the rules — boxes with "(em branco)", the Condiç�
  // Junto com a busca e os filtros da barra.
  e.number('special','');e.only('cost_center',['Celular','Mala']);
  assert.deepEqual(listed(d),['dg115.ci','dg115.sp','dg054.sp+a004.sp+a019.sp','a001.sp']);
- onlyThese(e.dom,d,'category',['Mala']);assert.deepEqual(listed(d),['a001.sp']);
- allOf(d,'category');
+ // M-629: a categoria filtra no Layout (a coluna Produto categoria), não mais na barra.
+ e.only('category',['Mala']);assert.deepEqual(listed(d),['a001.sp']);
+ e.all('category');
  const search=d.querySelector('#catalog-search [name=query]');search.value='Uranyx A17';e.submit(d.querySelector('#catalog-search'));
  assert.deepEqual(listed(d),['dg115.ci','dg115.sp','dg054.sp+a004.sp+a019.sp']);
+});
+
+// M-629 (07/12/2026): sai o botão Categoria da barra; a coluna "Categoria" do Layout passa a "Produto categoria"
+// (Layout, cabeçalho e Excel), com a mesma chave, os mesmos 120px e o mesmo Filtrar, desligada no padrão.
+test('M-629: Produto categoria only in the Layout — no Categoria on the bar, the Filtrar lists what the list has, the Layout lights up',async()=>{
+ const e=await listPage(),d=e.document;
+ assert.equal(d.querySelector('[data-catalog-menu="category"]'),null,'sem o botão Categoria na barra');
+ assert.deepEqual([...d.querySelectorAll('#catalog-search [data-catalog-menu]')].map(b=>b.dataset.catalogMenu),['stock','tag','situation']);
+ const linha=e.layout().querySelector('[data-layout-row="category"]');
+ assert.equal(linha.querySelector('[data-layout-column="category"]').closest('label').textContent,'Produto categoria');
+ assert.equal(linha.querySelector('[data-layout-column="category"]').checked,false,'desligada no padrão, como antes');
+ assert.equal(e.link('category').textContent,'Filtrar');
+ assert.deepEqual(e.values('category'),[['Celular Kit',true],['Mala',true],['Sem categoria',true]],'as categorias que a lista tem');
+ e.only('category',['Celular Kit']);
+ assert.deepEqual(listed(d),['dg054.sp+a004.sp+a019.sp'],'só "Celular Kit": só o kit de celular');
+ assert.equal(e.link('category').textContent,'Filtro ligado');
+ assert.ok(d.querySelector('[data-bar-menu=layout]').classList.contains('is-filtered'),'o Layout acende');
+ assert.match(barCount(d),/^1 produto /);
+ // Esconder a coluna não desliga o filtro; o título do cabeçalho é o novo.
+ e.column('category',true);assert.ok(e.heads().includes('Produto categoria'));assert.ok(!e.heads().includes('Categoria'));
+ assert.ok(d.querySelector('.product-list col.p2-col-category'),'a coluna está na tabela');
+ {const css=fs.readFileSync(path.join(assets,'bling-layout.css'),'utf8');assert.match(css,/\.p2-grid \.p2-col-category\{width:120px\}/,'120px: o título "Produto categoria" (114px com a margem) cabe');}
+ e.column('category',false);assert.deepEqual(listed(d),['dg054.sp+a004.sp+a019.sp']);
+ e.all('category');assert.equal(listed(d).length,listOrder.length);
+ assert.ok(!d.querySelector('[data-bar-menu=layout]').classList.contains('is-filtered'));
 });
 
 test('M-116: the filters cover the whole list (back to page 1), stay on Atualizar and after the cadastro, are not saved, and the Excel ignores them as it ignores the bar',async()=>{
@@ -6046,7 +6082,7 @@ test('M-127/M-200: "Condição" in the Layout — first and on at first (M-200),
  // (o Modelo também é do padrão desde 30/11/2026). M-212: + Produto modelo antes da Cor; Modelo do certificado.
  assert.deepEqual(e.heads(),['','Descrição','Condição','Produto modelo','Cor','Código','Modelo do certificado','Custo','Estoque'],'quem nunca mexeu no Layout vê a Condição logo depois da Descrição');
  assert.deepEqual([...e.layout().querySelectorAll('[data-layout-column]')].map(i=>[i.dataset.layoutColumn,i.closest('label').textContent]),[
-  ['condicao','Condição'],['produto_modelo','Produto modelo'],['cor','Cor'],['code','Código (SKU)'],['model','Modelo do certificado'],['number','Número'],['category','Categoria'],['sale_category','Categoria de venda'],['prioridade','Prioridade'],
+  ['condicao','Condição'],['produto_modelo','Produto modelo'],['cor','Cor'],['code','Código (SKU)'],['model','Modelo do certificado'],['number','Número'],['category','Produto categoria'],['sale_category','Categoria de venda'],['prioridade','Prioridade'],
   ['cost_center','Centro de custo'],['special','Condição de venda'],['cost','Custo'],['photo','Fotos'],['packaging','Embalagem'],['stock','Estoque'],
   ['certificado','Certificado'],['composicao','Composição'],['compras','Compras'],['dimensoes','Dimensões'],['duimp','DUIMP'],['formato','Formato'],['garantia','Garantia'],['vendas','Vendas']],
   'Condição na 1ª linha (M-200); Fotos no lugar de Foto (a chave photo continua)');
@@ -6670,10 +6706,10 @@ test('M-139: Filtrar on Estoque is the same filter as the Estoque button of the 
  e.change(e.filter('stock').querySelector('[data-layout-value=stock][value="|N"]'),false);
  assert.equal(barCount(d),`${all.length-1} produtos · 0 selecionados`);
  e.pick('dg115.ci');onlyThese(e.dom,d,'stock',['Negativo','Positivo','Zerado']);assert.equal(barCount(d),`${all.length} produtos · 0 selecionados`);
- // Tags, Categoria e Situação da barra continuam sem acender o Layout.
- onlyThese(e.dom,d,'tag',['.sp']);onlyThese(e.dom,d,'situation',['Ativo']);onlyThese(e.dom,d,'category',['Mala']);
+ // Tags e Situação da barra continuam sem acender o Layout (M-629: a Categoria saiu da barra).
+ onlyThese(e.dom,d,'tag',['.sp']);onlyThese(e.dom,d,'situation',['Ativo']);
  assert.ok(!d.querySelector('[data-bar-menu=layout]').classList.contains('is-filtered'));
- allOf(d,'tag');allOf(d,'situation');allOf(d,'category');
+ allOf(d,'tag');allOf(d,'situation');
  // M-371: o Excel mostra a mesma escolha (antes tinha a dele e abria tudo marcado).
  onlyThese(e.dom,d,'stock',['Positivo']);
  d.querySelector('[data-bar-menu=excel]').click();
@@ -12215,7 +12251,10 @@ test('M-363: category and price together, the price without an answer — the ne
   '/api/erp-local/catalog/bulk-price':body=>cai?new Error('rede'):{body:{changed:body.skus.length,replayed:true}},
  }}),{dom,document:d}=c,box=()=>d.querySelector('[data-bar-menu-box=config]');
  estado=JSON.parse(dom.window.__erp('JSON.stringify(state)'));dom.window.confirm=()=>true;
- onlyThese(dom,d,'category',['Celular']);d.body.click();assert.deepEqual(listed(d),['dg054.ci']);c.pick('dg054.ci');
+ // M-629: a categoria filtra no Layout (Produto categoria › Filtrar), não mais na barra.
+ const filtro=()=>{const lay=m371Layout(d);if(!lay.querySelector('[data-layout-filter-box=category]'))lay.querySelector('[data-layout-filter=category]').click();return d.querySelector('[data-layout-filter-box=category]');};
+ filtro().querySelector('[data-layout-filter-none=category]').click();c.change([...filtro().querySelectorAll('[data-layout-value]')].find(i=>m371Nome(i)==='Celular'),true);
+ d.body.click();assert.deepEqual(listed(d),['dg054.ci']);c.pick('dg054.ci');
  await c.massa(['category','price'],{'category.value':'Mala','price.action':'increase','price.mode':'percent','price.amount':'10'});
  assert.match(c.aviso(),/^Categoria alterada em 2 códigos · Pode ter sido gravado/);
  assert.deepEqual(listed(d),[],'saíram do filtro');assert.ok(box(),'o menu fica aberto para repetir');
@@ -12435,7 +12474,7 @@ test('M-371 item 6: on a narrow screen the menu of the Estoque button slides int
  c.change(m371Caixa(openMenu(d,'stock'),'.sp: Zerado'),false);assert.equal(openMenu(d,'stock').style.transform,'translateX(-165px)','marcar redesenha e ele fica no lugar');
  janela=1440;w.dispatchEvent(new w.Event('resize'));assert.equal(openMenu(d,'stock').style.transform,'','com espaço, embaixo do botão');
  janela=375;
- for(const key of ['tag','category','situation'])assert.equal(openMenu(d,key).style.transform,'',key);
+ for(const key of ['tag','situation'])assert.equal(openMenu(d,key).style.transform,'',key);
  assert.match(m371Layout(d).style.transform,/^translateX/);
 });
 
@@ -12805,7 +12844,7 @@ test('M-487: every field of the product page goes to the Excel, block by block i
  assert.deepEqual(file.rows[0],['Código','Descrição','Nome','Composição','Produto modelo','Produto modelo fabricante','Cor','Formato','Tags','Situação','Compras','Vendas',
   'Comprimento real cm','Comprimento anúncio cm','Largura real cm','Largura anúncio cm','Altura real cm','Altura anúncio cm','Peso real kg','Peso anúncio kg',
   'EAN','Certificado','Modelo do certificado','Número do certificado','Validade do certificado','Garantia meses',
-  'Centro de custo','Categoria','Categoria de venda','Condição','Custo','Condição de venda','NCM','Origem fiscal','DUIMP padrão',
+  'Centro de custo','Produto categoria','Categoria de venda','Condição','Custo','Condição de venda','NCM','Origem fiscal','DUIMP padrão',
   'Tag de envio','Prioridade',...['.cd','.ci','.dv','.pi','.ra','.sp','Total'].flatMap(t=>[`${t} Estoque`,`${t} Reservado`,`${t} Disponível`]),
   'Fotos','Vídeos','Embalagem','Fotos salvado','Fotos medidas','Vídeos medidas','Descrição curta','Peças']);
  // M-514: 63 colunas, terminando em Peças (saíram Modelo China e Cor China, do bloco "Outros"); M-518/M-525: 65, com Compras e Vendas;
@@ -12830,7 +12869,7 @@ test('M-487: a004 and dg115+a004 with the numbers of the request — per-code fi
   ['a004','Película Uranyx A004','Película Uranyx A004','—','—','—','—','Simples','.ci .sp','Ativo']);
  assert.deepEqual(m487Campos(a004,'Comprimento real cm','Comprimento anúncio cm','Largura real cm','Largura anúncio cm','Altura real cm','Altura anúncio cm','Peso real kg','Peso anúncio kg'),[20,22,15,17.5,8,10,0.5,'—'],'"20.000" vira 20; zero = "—"');
  assert.deepEqual(m487Campos(a004,'EAN','Certificado','Modelo do certificado','Número do certificado','Validade do certificado','Garantia meses'),['7908855913724','Anatel','W69','06763-25-18234','06/11/2027',3]);
- assert.deepEqual(m487Campos(a004,'Centro de custo','Categoria','Categoria de venda','Condição','Custo','Condição de venda','NCM','DUIMP padrão'),['Celular','Acessórios','robusto','Novo',65,'—','85176277','26BR0000001-0'],'centro herdado; DUIMP em branco = o cinza da ficha');
+ assert.deepEqual(m487Campos(a004,'Centro de custo','Produto categoria','Categoria de venda','Condição','Custo','Condição de venda','NCM','DUIMP padrão'),['Celular','Acessórios','robusto','Novo',65,'—','85176277','26BR0000001-0'],'centro herdado; DUIMP em branco = o cinza da ficha');
  assert.deepEqual(m487Campos(a004,'Tag de envio','Prioridade','.cd Estoque','.ci Estoque','.ci Reservado','.ci Disponível','.sp Disponível','Total Estoque','Total Reservado','Total Disponível'),['—','—','—',90,1,89,114,204,1,203]);
  assert.deepEqual(m487Campos(a004,'Fotos','Vídeos','Embalagem','Fotos salvado','Fotos medidas','Vídeos medidas','Descrição curta','Peças'),[4,0,2,'—',3,'Sim','Película de vidro 9H\nCorte preciso','—']);
  // EAN e NCM vão como texto (não viram 7,9E+12).
@@ -12840,7 +12879,7 @@ test('M-487: a004 and dg115+a004 with the numbers of the request — per-code fi
  // ordem dele, e depois as outras, A–Z), não na guardada (a004.ci, dg115.ci).
  assert.deepEqual(m487Campos(kit,'Código','Composição','Produto modelo','Produto modelo fabricante','Cor','Formato','Tags'),['dg115+a004','Kit 3','A17 Pro Max','S25 Ultra','Vermelho','Composto','.ci']);
  assert.deepEqual(m487Campos(kit,'Certificado','Modelo do certificado','Número do certificado','Validade do certificado','Garantia meses'),['Anatel','USM003','07197-26-18234','30/07/2028',12]);
- assert.deepEqual(m487Campos(kit,'Centro de custo','Categoria','Categoria de venda','Condição','Custo','Condição de venda','NCM','DUIMP padrão'),['Celular','Celular Kit','regular','Novo',695,'Promoção 5%','—','26BR0000002-1'],'a DUIMP gravada vence o cinza');
+ assert.deepEqual(m487Campos(kit,'Centro de custo','Produto categoria','Categoria de venda','Condição','Custo','Condição de venda','NCM','DUIMP padrão'),['Celular','Celular Kit','regular','Novo',695,'Promoção 5%','—','26BR0000002-1'],'a DUIMP gravada vence o cinza');
  assert.deepEqual(m487Campos(kit,'Tag de envio','Peças','Descrição curta','Fotos','Vídeos','Embalagem','Fotos salvado','Fotos medidas','Vídeos medidas'),['—','1 dg115.ci + 1 a004.ci','Kit com película',0,0,0,2,'—','—']);
  // M-514: sem as colunas da China (o kit tem dados da China: X9, red).
  assert.ok(!Object.hasOwn(kit,'Modelo China')&&!Object.hasOwn(kit,'Cor China'));
@@ -13009,10 +13048,10 @@ test('M-494: the cases of the request — "—" in every empty cell (z2836.mala,
  // (b) z2836.mala: as cinco com "—"; Certificado, Número e Validade já saíam assim.
  const z2836=c.linhaDe(file,'z2836.mala');
  assert.deepEqual(m487Campos(z2836,'Produto modelo','Modelo do certificado','Prioridade'),['—','—','—']);
- assert.deepEqual(m487Campos(z2836,'Certificado','Número do certificado','Validade do certificado','Cor','Categoria'),['—','—','—','Preto','Mala']);
+ assert.deepEqual(m487Campos(z2836,'Certificado','Número do certificado','Validade do certificado','Cor','Produto categoria'),['—','—','—','Preto','Mala']);
  // (c) z2831: Cor e Categoria; fake.fake: Condição.
- assert.deepEqual(m487Campos(c.linhaDe(file,'z2831'),'Cor','Categoria','Condição'),['—','—','Novo']);
- assert.deepEqual(m487Campos(c.linhaDe(file,'fake.fake'),'Cor','Categoria','Condição'),['Azul','Celular','—']);
+ assert.deepEqual(m487Campos(c.linhaDe(file,'z2831'),'Cor','Produto categoria','Condição'),['—','—','Novo']);
+ assert.deepEqual(m487Campos(c.linhaDe(file,'fake.fake'),'Cor','Produto categoria','Condição'),['Azul','Celular','—']);
  // (d) b001.20: os campos preenchidos como antes; Fotos salvado sem foto, "—".
  const b001=c.linhaDe(file,'b001.20');
  // M-514: com dados da China (DT-LG014) e nada gravado, o Produto modelo fabricante é "—".

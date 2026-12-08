@@ -188,7 +188,8 @@ async function principal() {
       'fica logo depois da Descrição: Novo ou Salvado.')
     assert.ok(!/selo Avulso|selo "Avulso"|Bling/.test(JSON.stringify(AJUDA)), 'sem o selo ao lado do nome e sem citar o Bling')
     // M-231: Incluir logo depois de Configuração, com o texto exato do pedido.
-    assert.deepEqual(termos('Barra de botões'), ['Buscar', 'Estoque, Tags, Categoria e Situação', 'Layout', 'Excel', 'Atualizar',
+    // M-629: sai o botão Categoria da barra; a categoria do produto se filtra no Layout (Produto categoria).
+    assert.deepEqual(termos('Barra de botões'), ['Buscar', 'Estoque, Tags e Situação', 'Layout', 'Excel', 'Atualizar',
       'Configuração', 'Incluir', 'Selecionar todos', 'Lixeira'])
     assert.equal(secao('Barra de botões').itens.find((i) => i.termo === 'Incluir').texto,
       'copia um produto ou kit com outra tag de envio. Só administrador.')
@@ -204,6 +205,13 @@ async function principal() {
         'MEGA desconectado — Conectar', "photo:['Com fotos','Sem fotos','Sem pasta']"]) {
         assert.ok(lista.includes(nome), `a tela tem: ${nome}`)
       }
+    }
+    assert.equal(secao('Barra de botões').itens.find((i) => i.termo === 'Estoque, Tags e Situação').texto.split('. ')[1],
+      'A categoria do produto se filtra no Layout, no "Filtrar" da coluna Produto categoria')
+    {
+      const lista = fs.readFileSync(path.resolve(__dirname, '../../api/app/erp_local/static/product-list.js'), 'utf8')
+      assert.ok(lista.includes("${['stock','tag','situation'].map(catalogFilterMenu)"), 'a barra da tela não tem mais a Categoria')
+      assert.ok(lista.includes("['category','Produto categoria','Produto categoria',"), 'a coluna do Layout chama-se Produto categoria')
     }
     for (const i of [...secao('Como ler a lista').itens, ...secao('Barra de botões').itens]) {
       assert.equal(typeof i.texto, 'string', `${i.termo}: termo em negrito + explicação`)
@@ -222,7 +230,7 @@ async function principal() {
     assert.equal(secao('Passo a passo').numerada, true)
     assert.deepEqual(secao('Passo a passo').itens, [
       'Busque o produto pelo código ou pelo nome.',
-      'Se precisar, filtre por Estoque, Tags, Categoria ou Situação.',
+      'Se precisar, filtre por Estoque, Tags ou Situação; a categoria do produto, no Layout (Produto categoria › Filtrar).',
       'Em Layout, marque as colunas que quer ver. Arraste a linha da coluna para mudar a ordem; Ordem original volta como era.',
       'Clique no nome para abrir o cadastro.',
       'Clique no número do estoque para ver os lançamentos.',

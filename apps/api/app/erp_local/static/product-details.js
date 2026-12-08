@@ -1321,7 +1321,7 @@ function productMenuCells(product){
   centro_custo:p2MenuBox('centro_custo',{...centro,lock,busy,falta:d?!d.centro_custo&&!d.centro_custo_herdado:null}),
   // Serviço não tem categoria (como o select antigo de Características, que ficava escondido).
   // M-204: travada sem centro de custo, com a dica (como a Categoria de venda travada mostra a dela).
-  categoria:product.kind==='service'?'':p2MenuBox('categoria',{text:categoria||'Sem categoria',grey:!categoria,title:catSemCentro?P2_DICA_CATEGORIA_SEM_CENTRO:'A categoria do produto no ERP (a do filtro Categoria e do "Alterar categoria" da Configuração).',lock,travada:catSemCentro,busy,falta:!categoria}),
+  categoria:product.kind==='service'?'':p2MenuBox('categoria',{text:categoria||'Sem categoria',grey:!categoria,title:catSemCentro?P2_DICA_CATEGORIA_SEM_CENTRO:'A categoria do produto no ERP (a do "Filtrar" da coluna Produto categoria no Layout e do "Alterar categoria" da Configuração).',lock,travada:catSemCentro,busy,falta:!categoria}),
   // M-143: o caso que o DaVinci leu agora (sem linha: a do produto; com linha: a da linha). Fora de
   // "produto" e "linha", travada com a nota do caso na dica. A guardada de outra tabela conta como vazia.
   categoria_venda:p2MenuBox('categoria_venda',{...p2VendaValue(product,d,busy),lock,travada:!!d&&!cv?.editavel,busy,falta:d?!cv?.segment_id:null,dica:comLinha?P2_DICA_LINHA:d?.linha?P2_DICA_VENDA_PRODUTO_LINHA:P2_DICA_VENDA_PRODUTO}),
