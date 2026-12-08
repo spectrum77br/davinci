@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS fiscal_xml (
 
 def apply(erp, db, p):
     # Imported here so the reception service runs without the DANFE renderer.
-    from app.services.danfe_render import DanfeInvalida, ler_nota
+    from app.erp_local.danfe_draw import DanfeInvalida, ler_nota
 
     if set(p) != {"xml"} or not isinstance(p["xml"], str):
         raise ERPError("invalid_xml", "Envie o XML original da NF-e.")

@@ -334,7 +334,7 @@ def test_state_without_observed_difal_base_stops():
 
 
 def test_authorized_note_prints_with_the_existing_danfe_generator(erp, invoicing):
-    from app.services.danfe_render import gerar_pdf
+    from app.erp_local.danfe_draw import gerar_pdf
 
     prepared = run(
         erp,

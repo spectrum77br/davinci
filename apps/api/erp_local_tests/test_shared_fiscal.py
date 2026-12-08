@@ -11,8 +11,8 @@ from fastapi.testclient import TestClient
 
 from app.erp_local.api import create_app
 from app.erp_local.core import ERPError
+from app.erp_local.danfe_draw import chave_formatada, code128c, gerar_pdf
 from app.erp_local.fiscal import render, snapshot
-from app.services.danfe_render import chave_formatada, code128c, gerar_pdf
 
 
 def fixture_xml(**kwargs):
