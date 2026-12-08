@@ -72,9 +72,13 @@ def expand(products, recipes, sku):
     return [{"sku": s, "quantity": str(number(q))} for s, q in sorted(result.items())]
 
 
-def apply(erp, db, key, payload):
+def apply(erp, db, key, payload, *, recalcular_proprio=True):
+    """M-660: no fim, as 4 medidas reais de todos os kits afetados são recalculadas pelas peças.
+    `recalcular_proprio=False`: quem chama grava a ficha do próprio kit logo depois (product.update,
+    product.create, Copiar produto) e o cálculo dele entra nessa gravação."""
     from app.erp_local.channels import capture_stock_changes
     from app.erp_local.product_details import details as metadata
+    from app.erp_local.product_details import recalcular_kit
 
     if not isinstance(payload, dict) or set(payload) != {"sku", "version", "components", "reason"}:
         raise ERPError("structure_fields", "Informe produto, versão, componentes e motivo.")
@@ -176,6 +180,10 @@ def apply(erp, db, key, payload):
             db.execute(
                 "UPDATE products SET components=? WHERE sku=?", (dumps(expanded[parent]), parent)
             )
+    # M-660: com products.components já atualizado; só grava versão nova se algum valor mudou.
+    for parent in sorted(affected):
+        if products[parent]["kind"] == "kit" and (recalcular_proprio or parent != sku):
+            recalcular_kit(erp, db, key, parent)
     capture_stock_changes(
         erp, db, key, changed_skus={s for s in affected if products[s]["kind"] == "kit"}
     )

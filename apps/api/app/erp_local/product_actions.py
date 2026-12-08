@@ -445,8 +445,15 @@ def _clone(erp, db, key, p, components=None):
         "kind": source["kind"],
         "cost_price": (pricing["cost_price"] if pricing else None) or "0",
     }
+    original = product_details.details(db, sku)
+    # Codes identify one item; a clone must not make the barcode reader ambiguous.
+    data = {k: v for k, v in original.items() if k not in {"version", "status", "gtin", "gtin_tax"}}
     if source["kind"] == "kit":
         created["components"] = components or structure["components"]
+        # M-660 (08/12/2026): a ficha do kit copiado vai no próprio product.create, que grava a
+        # estrutura sem recalcular o kit e o calcula nessa gravação da ficha (uma versão só, sem
+        # "O produto mudou"). As 4 medidas copiadas são ignoradas: o kit novo nasce calculado.
+        created.update(data, status="active")
     erp.apply(db, key, "product.create", created)
     if source["kind"] != "kit" and structure["components"]:
         product_structures.apply(
@@ -460,12 +467,10 @@ def _clone(erp, db, key, p, components=None):
                 "reason": "Clonado de " + sku,
             },
         )
-    original = product_details.details(db, sku)
-    # Codes identify one item; a clone must not make the barcode reader ambiguous.
-    data = {k: v for k, v in original.items() if k not in {"version", "status", "gtin", "gtin_tax"}}
-    product_details.apply(
-        erp, db, key, {"sku": new_sku, "version": 0, "data": {**data, "status": "active"}}
-    )
+    if source["kind"] != "kit":
+        product_details.apply(
+            erp, db, key, {"sku": new_sku, "version": 0, "data": {**data, "status": "active"}}
+        )
     tax = product_tax.details(db, sku)
     if tax["version"]:
         product_tax.apply(

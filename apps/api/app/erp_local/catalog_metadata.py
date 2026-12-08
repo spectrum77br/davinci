@@ -312,6 +312,9 @@ def apply_bling_read(erp, rows):
         }
         if local_parts != origin_parts:
             report["structure_differences"].append(sku)
+        if product["kind"] == "kit":
+            # M-660 (08/12/2026): as 4 medidas reais do Composto vêm das peças, nunca do Bling.
+            data = {k: v for k, v in data.items() if k not in product_details.MEDIDAS}
         payload = {"sku": sku, "version": current["version"], "data": data}
         if raw.get("tipo") == "S" and product["kind"] == "simple":
             payload["type"] = "service"

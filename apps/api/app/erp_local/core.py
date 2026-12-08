@@ -896,6 +896,9 @@ class LocalERP:
                 "INSERT INTO products VALUES (?,?,?,?)",
                 (sku, name, product_kind, dumps(components)),
             )
+            # M-660: com ficha (os campos dela, ou o Copiar produto), o kit novo sai calculado nessa
+            # gravação (uma versão só, sem "O produto mudou"); sem ficha, pela própria estrutura.
+            with_details = any(field in p for field in product_details.DETAIL_FIELDS)
             if product_kind == "kit":
                 product_structures.apply(
                     self,
@@ -909,12 +912,13 @@ class LocalERP:
                         ],
                         "reason": "Composição inicial do cadastro próprio",
                     },
+                    recalcular_proprio=not with_details,
                 )
             db.execute(
                 "INSERT INTO product_pricing VALUES (?,NULL,?)",
                 (sku, str(number(p.get("cost_price", "0"), money=True, unit=True, zero=True))),
             )
-            if any(field in p for field in product_details.DETAIL_FIELDS):
+            if with_details:
                 product_details.apply(
                     self,
                     db,

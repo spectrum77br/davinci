@@ -5,13 +5,19 @@ Catalogue cost is distinct from the cost valuation of physical stock.
 """
 
 import json
+import logging
 import re
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from stdnum import ean
 
 from app.erp_local import rich_text
 from app.erp_local.core import ERPError, dumps, number, text
+
+# M-660 (08/12/2026): as 4 medidas reais que o kit (Composto) tira das peças finais.
+MEDIDAS = ("length_cm", "width_cm", "height_cm", "gross_weight_kg")
+log = logging.getLogger("erp.kit_medidas")
+SEM_CALCULO = "kit_medidas_sem_calculo kit=%s peca=%s campo=%s"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS product_details (
@@ -185,11 +191,129 @@ def normalize(raw):
     if data["status"] not in {"active", "inactive"}:
         raise ERPError("product_status", "Escolha produto ativo ou inativo.")
     for key in ["gross_weight_kg", "height_cm", "width_cm", "length_cm"]:
-        data[key] = str(number(raw[key], zero=True)) if raw.get(key) not in (None, "") else None
+        data[key] = _medida(raw.get(key))
     data["short_description_html"] = rich_text.clean(
         raw.get("short_description_html"), "descrição curta"
     )
     return data
+
+
+def _medida(value):
+    """Uma medida real como a ficha grava (texto com 3 casas); vazio fica None."""
+    return str(number(value, zero=True)) if value not in (None, "") else None
+
+
+def _positivo(value):
+    """M-660: o valor gravado da peça, só se for número maior que zero (vazio e zero: falta)."""
+    if value in (None, ""):
+        return None
+    try:
+        n = Decimal(str(value))
+    except ArithmeticError:
+        return None
+    return n if n.is_finite() and n > 0 else None
+
+
+def _pecas_finais(db, sku):
+    """M-660: as peças finais do kit com a quantidade multiplicada — a lista aberta gravada em
+    products.components; um subkit que ainda esteja nela é aberto até as peças."""
+    pecas = {}
+
+    def abrir(codigo, quantidade, caminho):
+        row = db.execute(
+            "SELECT kind,components FROM products WHERE sku=?", (codigo,)
+        ).fetchone()
+        if row is None or codigo in caminho or len(caminho) >= 20:
+            raise LookupError(codigo)
+        if row["kind"] != "kit":
+            pecas[codigo] = pecas.get(codigo, Decimal(0)) + quantidade
+            return
+        for parte in json.loads(row["components"] or "[]"):
+            abrir(parte["sku"], quantidade * Decimal(str(parte["quantity"])), (*caminho, codigo))
+
+    row = db.execute("SELECT components FROM products WHERE sku=?", (sku,)).fetchone()
+    for parte in json.loads((row["components"] if row else None) or "[]"):
+        abrir(parte["sku"], Decimal(str(parte["quantity"])), (sku,))
+    return pecas
+
+
+def medidas_do_kit(db, sku):
+    """M-660 (08/12/2026, regra do dono): as 4 medidas reais do kit pelas peças finais.
+    Comprimento, largura e altura = os da peça de MAIOR volume (C × L × A), cada um no mesmo campo;
+    empate: a primeira na ordem dos códigos. Peso bruto = soma de peso × quantidade, 3 casas.
+    Devolve None (e um aviso no registro com kit, peça e campo) quando não dá para calcular: kit sem
+    peça, peça excluída, ou peça sem um dos 4 valores (vazio ou zero)."""
+    try:
+        pecas = _pecas_finais(db, sku)
+    except (LookupError, ValueError, ArithmeticError, TypeError) as erro:
+        log.warning(SEM_CALCULO, sku, erro, "estrutura")
+        return None
+    if not pecas:
+        log.warning(SEM_CALCULO, sku, "-", "pecas")
+        return None
+    maior, maior_volume, peso = None, None, Decimal(0)
+    for peca in sorted(pecas):
+        ficha = details(db, peca)
+        if ficha["status"] == "deleted":
+            log.warning(SEM_CALCULO, sku, peca, "status")
+            return None
+        valores = {}
+        for campo in MEDIDAS:
+            valores[campo] = _positivo(ficha.get(campo))
+            if valores[campo] is None:
+                log.warning(SEM_CALCULO, sku, peca, campo)
+                return None
+        volume = valores["length_cm"] * valores["width_cm"] * valores["height_cm"]
+        if maior_volume is None or volume > maior_volume:
+            maior, maior_volume = valores, volume
+        peso += valores["gross_weight_kg"] * pecas[peca]
+    try:
+        peso = peso.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+        return {
+            "length_cm": _medida(maior["length_cm"]),
+            "width_cm": _medida(maior["width_cm"]),
+            "height_cm": _medida(maior["height_cm"]),
+            "gross_weight_kg": _medida(peso),
+        }
+    except (ERPError, ArithmeticError):
+        log.warning(SEM_CALCULO, sku, "-", "valor fora do limite")
+        return None
+
+
+def recalcular_kit(erp, db, key, sku):
+    """M-660: grava no kit as 4 medidas calculadas, relendo a versão atual da ficha. Só grava
+    versão nova se algum dos 4 valores mudou; o resto da ficha fica como está."""
+    novas = medidas_do_kit(db, sku)
+    if novas is None:
+        return False
+    current = details(db, sku)
+    if all(current[campo] == novas[campo] for campo in MEDIDAS):
+        return False
+    data = {k: v for k, v in current.items() if k != "version"}
+    store(erp, db, key, sku, current, {**data, **novas})
+    return True
+
+
+def recalcular_kits_da_peca(erp, db, key, peca):
+    """M-660: a peça mudou uma das 4 medidas: recalcula, na mesma transação, todos os kits não
+    excluídos (ativos e inativos) que a têm entre as peças finais."""
+    kits, novos = set(), {peca}
+    while novos:
+        achados = {
+            r[0]
+            for r in db.execute(
+                "SELECT DISTINCT p.sku FROM products p, json_each(p.components) c "
+                "WHERE p.kind='kit' AND json_extract(c.value,'$.sku') IN "
+                "(SELECT value FROM json_each(?))",
+                (json.dumps(sorted(novos)),),
+            )
+        }
+        novos = achados - kits
+        kits |= novos
+    for kit in sorted(kits):
+        if details(db, kit)["status"] == "deleted":
+            continue
+        recalcular_kit(erp, db, key, kit)
 
 
 def store(erp, db, key, sku, current, data, *, keep_removed=True):
@@ -272,6 +396,10 @@ def apply(erp, db, key, p, *, _other_tag=False):
     if not isinstance(raw, dict):
         raise ERPError("product_fields", "Dados do produto não reconhecidos.")
     merged = {**{field: current[field] for field in DETAIL_FIELDS}, **raw}
+    kit = product["kind"] == "kit"
+    if kit:
+        # M-660: as 4 medidas que chegam para um kit são ignoradas (o cálculo vem abaixo).
+        merged.update({campo: current[campo] for campo in MEDIDAS})
     data = normalize(merged)
     name = product["name"]
     if not _other_tag or "name" in raw:
@@ -298,8 +426,6 @@ def apply(erp, db, key, p, *, _other_tag=False):
         own.append("cost")
     if current["status"] != data["status"]:
         own.append("status")
-    if _other_tag and not own and all(data[f] == current[f] for f in raw if f in DETAIL_FIELDS):
-        return None  # M-355: it already has what was saved: no version without a change
     if "structure" in p:
         from app.erp_local import product_structures
 
@@ -311,10 +437,25 @@ def apply(erp, db, key, p, *, _other_tag=False):
             "reason",
         }:
             raise ERPError("structure_fields", "Informe versão, componentes e motivo da estrutura.")
-        product_structures.apply(erp, db, key, {**raw_structure, "sku": product["sku"]})
+        # M-660: o próprio kit sai calculado nesta gravação da ficha (uma versão só).
+        product_structures.apply(
+            erp,
+            db,
+            key,
+            {**raw_structure, "sku": product["sku"]},
+            recalcular_proprio=False,
+        )
         parts_after = product_structures.details(db, erp.product(db, product["sku"]))["components"]
         if parts_after != parts_before:
             own.append("structure")
+    if kit:
+        # M-660 (08/12/2026): as 4 medidas reais do kit vêm sempre das peças (já com a estrutura
+        # gravada acima); as que chegaram são ignoradas. Sem cálculo, ficam as gravadas.
+        novas = medidas_do_kit(db, product["sku"])
+        data.update(novas or {campo: current[campo] for campo in MEDIDAS})
+    compared = {f for f in raw if f in DETAIL_FIELDS} | (set(MEDIDAS) if kit else set())
+    if _other_tag and not own and all(data[f] == current[f] for f in compared):
+        return None  # M-355: it already has what was saved: no version without a change
     if own:
         catalog_follow.keep(erp, db, product["sku"], *own)
     if "suppliers" in p:
@@ -364,6 +505,9 @@ def apply(erp, db, key, p, *, _other_tag=False):
         erp, db, key, product["sku"], cost_before, cost, actor[0] if actor else "ERP"
     )
     store(erp, db, key, product["sku"], current, data)
+    if not kit and any(data[campo] != current[campo] for campo in MEDIDAS):
+        # M-660: a peça mudou uma das 4 medidas: os kits dela são recalculados com os valores novos.
+        recalcular_kits_da_peca(erp, db, key, product["sku"])
     if current["status"] != data["status"]:
         capture_stock_changes(erp, db, key, changed_skus={product["sku"]})
     result = {"sku": product["sku"], "version": current["version"] + 1, "external_writes": False}
