@@ -253,6 +253,8 @@ function products() {
   if(productsView==='flex'&&typeof flexPage==='function')return productViewTabs()+flexPage();
   // M-256: a aba Movimentação (product-movement.js), só com as rotas do DaVinci.
   if(productsView==='movimentacao'&&typeof movimentacaoPage==='function')return productViewTabs()+movimentacaoPage();
+  // 07/12/2026 (M-634): a aba Conferência (product-conferencia.js), também só com a rota do DaVinci.
+  if(productsView==='conferencia'&&typeof conferenciaPage==='function')return productViewTabs()+conferenciaPage();
   return productViewTabs()+ownProductsPage()+panel('Novo produto','Os cadastros e alterações pertencem ao nosso banco; nenhuma gravação é enviada ao Bling.',`<form id="product-form"><div class="forms"><label>SKU<input name="product_sku" required maxlength="100" placeholder="ex.: teste.aparelho"></label><label>Nome<input name="name" required maxlength="120" placeholder="Nome do produto"></label><label>Unidade<input name="unit" maxlength="6" placeholder="UN"></label><label>GTIN / EAN<input name="gtin" maxlength="40"></label><label>GTIN tributário<input name="gtin_tax" maxlength="40"></label><label>Tipo<select name="kind" id="product-kind"><option value="simple">Produto físico</option><option value="service">Serviço · sem estoque</option><option value="kit">Kit virtual</option></select></label><label>Custo inicial (R$)<input name="cost_price" type="number" min="0" step="0.0001" value="0"></label></div><div id="components-block" hidden>${itemsForm(true)}</div><div class="form-footer"><span>O saldo inicial é lançado em Estoque.</span><button>Cadastrar localmente</button></div></form>`)+productDetailsForm();
 }
 
@@ -346,6 +348,8 @@ function render() {
   if(page==='products'){p2ListSize();fitBarMenu();anunciosAfterRender();}
   // M-256: a aba Movimentação acerta largura, menu e foco (e sabe quando a pessoa entra nela).
   if(typeof movAfterRender==='function')movAfterRender();
+  // 07/12/2026 (M-634): e a aba Conferência (menu, foco e a marca de quando a pessoa entra nela).
+  if(typeof confAfterRender==='function')confAfterRender();
   // M-176…M-179: a largura da lista do Pedidos 2 e o menu aberto; fora dela, o painel de 480px fecha.
   if(page==='orders')pvAfterRender();else pvPainelFechar();
 }

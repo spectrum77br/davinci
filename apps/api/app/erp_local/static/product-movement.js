@@ -485,13 +485,15 @@ function movSoAbrir(){
 function movSoRender(){
  // 05/12/2026: com a permissão estoque_produtos, também a aba Produtos de consulta (product-consulta.js).
  const consulta=!!erpPessoa?.produtos&&(productsView===CONS_VIEW||!erpPessoa.movimentacao);
- page='products';productsView=consulta?CONS_VIEW:'movimentacao';editingProduct=null;
- const b=document.body;b.dataset.screen='products';b.dataset.productsTab=consulta?'products':'movimentacao';b.dataset.productEditor='false';b.dataset.ordersView='';
+ // 07/12/2026 (M-634): quem vê a Movimentação vê também a Conferência, logo depois dela (product-conferencia.js).
+ const conferencia=typeof conferenciaPage==='function',vista=consulta?CONS_VIEW:conferencia&&productsView==='conferencia'?'conferencia':'movimentacao';
+ page='products';productsView=vista;editingProduct=null;
+ const b=document.body;b.dataset.screen='products';b.dataset.productsTab=consulta?'products':vista;b.dataset.productEditor='false';b.dataset.ordersView='';
  document.getElementById('title').textContent='Estoque';document.getElementById('subtitle').textContent='';
- const abas=[...(erpPessoa?.produtos?[[CONS_VIEW,'Produtos']]:[]),...(erpPessoa?.movimentacao||!erpPessoa?.produtos?[['movimentacao','Movimentação']]:[])];
+ const abas=[...(erpPessoa?.produtos?[[CONS_VIEW,'Produtos']]:[]),...(erpPessoa?.movimentacao||!erpPessoa?.produtos?[['movimentacao','Movimentação'],...(conferencia?[['conferencia','Conferência']]:[])]:[])];
  const aba=([k,nome])=>`<button type="button" role="tab" aria-selected="${k===productsView}"${k===productsView?' class="active"':''} data-so-aba="${k}">${nome}</button>`;
- content.innerHTML=`<div id="products-view-tabs" class="reference-tabs products-view-tabs" role="tablist" aria-label="Estoque">${abas.map(aba).join('')}</div>${consulta?consultaPage():movimentacaoPage()}`;
- movAfterRender();if(consulta)movMenuCabe();
+ content.innerHTML=`<div id="products-view-tabs" class="reference-tabs products-view-tabs" role="tablist" aria-label="Estoque">${abas.map(aba).join('')}</div>${consulta?consultaPage():vista==='conferencia'?conferenciaPage():movimentacaoPage()}`;
+ movAfterRender();if(conferencia)confAfterRender();if(consulta)movMenuCabe();
 }
 
 // Foco: guardado antes de cada desenho (a tela inteira é refeita) e devolvido depois — também no

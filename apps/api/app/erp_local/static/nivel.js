@@ -13,7 +13,8 @@
 // tela passa por aqui. Enquanto o nível não chega, todo pedido (menos o /me) espera; no completo, tudo
 // segue; na Movimentação, só as rotas abaixo saem (nada de /api/erp-local/*, nem ao abrir nem ao reler).
 // O servidor confere tudo de novo (o Caddy, o /api/estoque/*): isto só evita chamar o que não é da pessoa.
-const ERP_ROTAS_MOVIMENTACAO=['/api/auth/me','/api/estoque/consulta','/api/estoque/movimentacao','/api/estoque/movimentacao/entradas','/api/estoque/movimentacao/saidas','/api/estoque/check'];
+// 07/12/2026 (M-634): e a da aba Conferência (GET /api/estoque/conferencia, a mesma permissão e a mesma cerca por tag).
+const ERP_ROTAS_MOVIMENTACAO=['/api/auth/me','/api/estoque/consulta','/api/estoque/movimentacao','/api/estoque/movimentacao/entradas','/api/estoque/movimentacao/saidas','/api/estoque/check','/api/estoque/conferencia'];
 const erpAtrasDoPortao=()=>document.body?.dataset?.erpPortao==='1';
 // null = ainda lendo o /me; 'completo' | 'movimentacao' | 'nenhum'.
 let erpNivel=erpAtrasDoPortao()?null:'completo';

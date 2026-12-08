@@ -1,0 +1,11 @@
+/* M-634 (07/12/2026): Estoque › aba Conferência (product-conferencia.js). Carregado logo depois do
+   product-movement.css (index.html). As classes visuais são as da Movimentação e da lista Produtos (catalog-bar…,
+   p2-grid, p2-list, p2-layout…, lst-erro, mov-tag-fixa); aqui fica só o que é da aba. Sem cor nova: o traço é o
+   cinza das linhas da lista (rgb(229,231,235)) e o resto vem do tema.
+   Colunas de mesma largura: a .p2-grid é table-layout:fixed e nenhuma <col> leva largura, então cada coluna fica
+   com a mesma parte (com pelo menos 96px cada: conferenciaPage; abaixo disso a moldura rola para o lado). Tudo
+   centralizado (os armazéns são .p2-num), a Data à esquerda. */
+.conf-grid>thead>tr>th.conf-data,.conf-grid>tbody>tr>td.conf-data{text-align:left}
+/* A linha Total: em negrito, centralizada, 40px, com o traço em cima. */
+.conf-grid>tfoot>tr{height:40px}
+.conf-grid>tfoot>tr>td{padding:8px 6px;border:0;border-top:1px solid rgb(229,231,235);background:#fff;font-size:12px;font-weight:700;line-height:16px;color:rgb(15,23,41);text-align:center;vertical-align:middle;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
