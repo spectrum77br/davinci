@@ -3,7 +3,8 @@
 // pessoa (Configurações › Usuários e Permissões) e passam a ser de GRUPOS ("Vendas", "Estoque"…):
 // cada grupo diz quais telas libera (ver, editar, excluir) e a pessoa abre a soma dos grupos em
 // que está (quem entra e quem sai: Cadastros › Usuários, Editar). Administrador abre tudo, sem
-// grupo. Só administrador (a sub-aba, a página e as rotas: routers/acesso_grupos.py).
+// grupo. Só administrador (a aba, a página e as rotas: routers/acesso_grupos.py). Fica na primeira
+// fileira de Cadastros, dentro da aba Usuários (lib/navGroups: TABS_USUARIOS), em /usuarios-grupos.
 //   Barra: Buscar | Layout ▾ | Excel | Atualizar | + Incluir e, à direita, a peça de seleção
 //   (M-550): Selecionar todos | lixeira | "3 grupos · 0 selecionados" ×. A lixeira mostra o uso de
 //   cada grupo ("Sem pessoas", "3 pessoas"); o grupo que ainda tem pessoas não sai.
@@ -16,9 +17,10 @@ import { useOrdemColunas } from '~/composables/useOrdemColunas'
 import { rotaDeLote, useSelecaoLote } from '~/composables/useSelecaoLote'
 import { csvDoExcel, erroDaApi, type Grupo, type ListaDeGrupos } from '~/lib/acessoGrupos'
 import { isoToday } from '~/lib/date'
+import { TABS_USUARIOS } from '~/lib/navGroups'
 
 definePageMeta({
-  path: '/cadastros/usuarios-grupos',
+  path: '/usuarios-grupos',
   middleware: ['admin'],
 })
 
@@ -44,7 +46,7 @@ useAjuda({
         { termo: 'Lixeira', texto: 'exclui os grupos marcados. O grupo que ainda tem pessoas não sai: tire as pessoas antes.' },
       ],
     },
-    { titulo: 'Observação', itens: ['Esta sub-aba é só para administradores.'] },
+    { titulo: 'Observação', itens: ['Esta tela é só para administradores.'] },
   ],
 })
 
@@ -185,7 +187,7 @@ await carregar()
 <template>
   <div class="space-y-4 lg:-mb-[3px]">
     <CadastrosTopo>
-      <CadastrosSubAbas />
+      <RouteTabs :tabs="TABS_USUARIOS" sub />
       <template #barra>
         <div class="relative min-w-[200px] max-w-sm flex-1" data-campo-busca>
           <Search class="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />

@@ -164,12 +164,18 @@ export const TABS_CADASTROS_GRUPO: RouteTab[] = abasEmOrdemAZ([
   // do Produtos 2. Só administrador (pages/cadastro-origem-fiscal.vue). Entra sozinha entre Marcas e Pedidos
   // transições (abasEmOrdemAZ).
   { to: '/cadastros/origem-fiscal', label: 'Origem fiscal', adminOnly: true },
-  // Usuários e Usuários grupos (08/12/2026): as pessoas do DaVinci e os grupos que dizem o que cada
-  // uma abre. Vieram de Configurações › Usuários e Permissões (os endereços /users e /permissoes
-  // trazem para cá). Só administrador. Entram sozinhas depois de Tag de envio (abasEmOrdemAZ).
-  { to: '/cadastros/usuarios', label: 'Usuários', adminOnly: true },
-  { to: '/cadastros/usuarios-grupos', label: 'Usuários grupos', adminOnly: true },
 ])
+
+// Usuários (08/12/2026): as pessoas do DaVinci e os grupos que dizem o que cada uma abre. Vieram de
+// Configurações › Usuários e Permissões (os endereços /users e /permissoes trazem para cá). Só
+// administrador. É uma aba da PRIMEIRA fileira de Cadastros (pedido do Marco: "usuários vai lá pra
+// cima"), com as duas telas dentro, como Integrações. Rotas fora de /cadastros/ como as das outras
+// abas da primeira fileira (as de /cadastros/* são as sub-abas do grupo Cadastros).
+// Precisa vir antes de TABS_CADASTROS, que a usa.
+export const TABS_USUARIOS: RouteTab[] = [
+  { to: '/usuarios', label: 'Usuários', adminOnly: true },
+  { to: '/usuarios-grupos', label: 'Usuários grupos', adminOnly: true },
+]
 
 // M-147 (Harry 28/11/2026, regra do dono: "Sempre obedecer a regra de ordenação de A a Z"): a
 // primeira fileira de Cadastros sai em A–Z pelo nome da aba, ordenada aqui na hora — aba nova
@@ -209,6 +215,8 @@ export const TABS_CADASTROS: RouteTab[] = abasEmOrdemAZ([
   { to: '/bancos', label: 'Banco', adminOnly: true },
   // Integrações (17/11/2026): Integrações · Sincronizações · Alertas · Histórico.
   { to: '/integrations', label: 'Integrações', abas: TABS_INTEGRACOES },
+  // Usuários (08/12/2026): Usuários · Usuários grupos. Só admin; por último na fileira (A–Z).
+  { to: '/usuarios', label: 'Usuários', adminOnly: true, abas: TABS_USUARIOS },
 ])
 
 export const TABS_NF: RouteTab[] = [

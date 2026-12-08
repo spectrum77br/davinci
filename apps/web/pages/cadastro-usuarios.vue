@@ -1,8 +1,9 @@
 <script setup lang="ts">
 // Cadastros › Usuários (08/12/2026). Pedido do Marco: a lista de usuários sai de Configurações e
 // vem para Cadastros, no padrão novo das tabelas (o de Categoria de venda, Banco, Origem fiscal), e
-// as permissões deixam de ser as caixinhas por pessoa: são dos GRUPOS (a sub-aba ao lado, Usuários
-// grupos). Só administrador (a sub-aba, a página e as rotas).
+// as permissões deixam de ser as caixinhas por pessoa: são dos GRUPOS (a aba ao lado, Usuários
+// grupos). Só administrador (a aba, a página e as rotas). Fica na primeira fileira de Cadastros,
+// na aba Usuários (lib/navGroups: TABS_USUARIOS), em /usuarios.
 //   Barra: Buscar | Layout ▾ (colunas, "Filtrar" e a ordem; também arrastando o cabeçalho) | Excel |
 //   Atualizar | + Incluir e, à direita, a peça de seleção (M-550/M-574): Selecionar todos | lixeira
 //   (DESABILITA os marcados, não apaga) | "17 usuários · 0 selecionados" ×.
@@ -21,9 +22,10 @@ import { useOrdemColunas } from '~/composables/useOrdemColunas'
 import { rotaDeLote, useSelecaoLote } from '~/composables/useSelecaoLote'
 import { PAPEIS, STATUS, csvDoExcel, erroDaApi, nomeDaEquipe, nomesDasTags, textoDosGrupos } from '~/lib/acessoGrupos'
 import { isoToday } from '~/lib/date'
+import { TABS_USUARIOS } from '~/lib/navGroups'
 
 definePageMeta({
-  path: '/cadastros/usuarios',
+  path: '/usuarios',
   middleware: ['admin'],
 })
 
@@ -58,7 +60,7 @@ useAjuda({
     {
       titulo: 'Usuários',
       itens: [
-        { termo: 'Grupos', texto: 'o que a pessoa abre no DaVinci vem dos grupos em que ela está (a soma deles). As telas de cada grupo ficam na sub-aba Usuários grupos.' },
+        { termo: 'Grupos', texto: 'o que a pessoa abre no DaVinci vem dos grupos em que ela está (a soma deles). As telas de cada grupo ficam na aba ao lado, Usuários grupos.' },
         { termo: 'Sem grupo', texto: 'quem ainda não entrou em nenhum grupo continua abrindo o que já abria.' },
         { termo: 'Administrador', texto: 'abre tudo e não entra em grupo.' },
         { termo: 'Editar', texto: 'abre a pessoa: grupos, dados, lojas (equipe e contas), tags de estoque, marketing e senha. Clicar na linha faz o mesmo.' },
@@ -75,7 +77,7 @@ useAjuda({
         { termo: 'Lixeira', texto: 'DESABILITA os usuários marcados (não apaga): deixam de entrar e o cadastro continua guardado.' },
       ],
     },
-    { titulo: 'Observação', itens: ['Esta sub-aba é só para administradores.'] },
+    { titulo: 'Observação', itens: ['Esta tela é só para administradores.'] },
   ],
 })
 
@@ -369,7 +371,7 @@ onMounted(() => {
 <template>
   <div class="space-y-4 lg:-mb-[3px]">
     <CadastrosTopo>
-      <CadastrosSubAbas />
+      <RouteTabs :tabs="TABS_USUARIOS" sub />
       <template #barra>
         <div class="relative min-w-[200px] max-w-sm flex-1" data-campo-busca>
           <Search class="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />

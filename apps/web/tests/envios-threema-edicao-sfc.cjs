@@ -273,7 +273,7 @@ const SEM_LOTES = { items: [], mais: false }
     assert.match(html, /O Mac ainda usa o \.env: esta lista passa a valer quando o Mac ler o Cadastro\./)
     assert.match(html, /data-bloco="pessoas"[\s\S]*data-bloco="grupos"[\s\S]*data-bloco="contatos"/, 'os três blocos')
     assert.match(html, /<button[^>]*disabled[^>]*data-pessoa="u-sem"/, 'sem Threema: apagado')
-    assert.match(html, /to="\/cadastros\/usuarios\?editar=u-sem"[^>]*>[^<]*Sem Threema sem Threema: acertar/, 'com o link para acertar em Cadastros › Usuários (o Editar da pessoa)')
+    assert.match(html, /to="\/usuarios\?editar=u-sem"[^>]*>[^<]*Sem Threema sem Threema: acertar/, 'com o link para acertar em Cadastros › Usuários (o Editar da pessoa)')
     assert.ok(!/Antigo/.test(html), 'contato inativo não aparece para escolher')
     assert.ok(!/data-acao="testar"/.test(html), 'o envio do Mac não tem teste daqui')
     assert.match(html, /data-acao="salvar"[^>]*disabled|disabled[^>]*data-acao="salvar"/, 'sem mudança, Salvar fica apagado')

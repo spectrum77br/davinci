@@ -109,6 +109,9 @@ PAGINAS: dict[str, str] = {
     # Usuários e Permissões saíram de Configurações em 08/12/2026: são Cadastros › Usuários e
     # Cadastros › Usuários grupos (as permissões por grupo). Os endereços de antes levam às
     # sub-abas novas; os registros antigos ficam com o nome de antes (TELAS_RENOMEADAS).
+    "/usuarios-grupos": "Cadastros › Usuários grupos",
+    "/usuarios": "Cadastros › Usuários",
+    # (os dois de baixo valeram umas horas em 08/12/2026; ficam para os registros desse dia)
     "/cadastros/usuarios-grupos": "Cadastros › Usuários grupos",
     "/cadastros/usuarios": "Cadastros › Usuários",
     "/users": "Cadastros › Usuários",

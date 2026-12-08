@@ -82,9 +82,6 @@ const SUBABAS = [
   ['Produtos modelo', '/cadastros/produtos-modelo', 'cadastro_produtos'],
   ['Redes sociais', '/cadastros/redes-sociais', 'redes_sociais'],
   ['Tag de envio', '/cadastros/tag-envio', 'cadastro_produtos'],
-  // 08/12/2026: as pessoas e os grupos de permissão vieram de Configurações (só administrador).
-  ['Usuários', '/cadastros/usuarios', undefined],
-  ['Usuários grupos', '/cadastros/usuarios-grupos', undefined],
 ]
 {
   // Nomes e ordem exatos do pedido, que é a A–Z (localeCompare pt-BR); cada sub-aba com caminho
@@ -93,8 +90,8 @@ const SUBABAS = [
   const nomes = SUBABAS.map(([n]) => n)
   assert.deepEqual([...nomes].sort((a, b) => a.localeCompare(b, 'pt-BR')), nomes, 'A–Z')
   assert.ok(nav.TABS_CADASTROS_GRUPO.every((t) => !t.abas && t.to !== '/cadastros'))
-  // M-533: só de administrador, Origem fiscal; desde 08/12/2026, também Usuários e Usuários grupos.
-  assert.deepEqual(rotulos(nav.TABS_CADASTROS_GRUPO.filter((t) => t.adminOnly)), ['Origem fiscal', 'Usuários', 'Usuários grupos'])
+  // M-533: a única só de administrador é Origem fiscal.
+  assert.deepEqual(rotulos(nav.TABS_CADASTROS_GRUPO.filter((t) => t.adminOnly)), ['Origem fiscal'])
   // Aba nova em qualquer posição da lista entra no lugar da A–Z (a lista é ordenada na hora).
   assert.match(ler('../lib/navGroups.ts'), /export const TABS_CADASTROS_GRUPO: RouteTab\[\] = abasEmOrdemAZ\(\[/)
 
@@ -112,7 +109,7 @@ const SUBABAS = [
   const aba = (u) => nav.allowedTabs(nav.TABS_CADASTROS, u).find((t) => t.label === 'Cadastros')
   const ADMIN = P({ role: 'admin' })
   assert.equal(aba(ADMIN).to, '/cadastros/categoria-venda', 'administrador: Categoria de venda')
-  assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, ADMIN)), nomes, 'administrador vê as 17 (M-533: com Origem fiscal; 08/12/2026: com Usuários e Usuários grupos)')
+  assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, ADMIN)), nomes, 'administrador vê as 15 (M-533: com Origem fiscal)')
   const casos = [
     // [permissões, sub-abas que vê]
     [{ cadastro: v }, ['Contas celular', 'Contas e-mail', 'Contas servidor']],
@@ -195,14 +192,13 @@ const SUBABAS = [
     assert.match(s, /<CadastrosTopo>\s*<CadastrosSubAbas \/>/, `${arquivo}: as duas fileiras no topo de Cadastros`)
   }
   // M-533: Origem fiscal, no caminho novo, só de administrador (middleware admin) e com as duas fileiras.
-  // 08/12/2026: Usuários e Usuários grupos, do mesmo jeito.
-  for (const [arquivo, caminho] of [['cadastro-origem-fiscal.vue', 'origem-fiscal'], ['cadastro-usuarios.vue', 'usuarios'], ['cadastro-usuarios-grupos.vue', 'usuarios-grupos']]) {
-    const s = ler(`../pages/${arquivo}`)
-    assert.match(s, new RegExp(`definePageMeta\\(\\{\\s*path: '\\/cadastros\\/${caminho}',\\s*middleware: \\['admin'\\],\\s*\\}\\)`), arquivo)
-    assert.match(s, /<CadastrosTopo>\s*<CadastrosSubAbas \/>/, `${arquivo}: as duas fileiras no topo de Cadastros`)
+  {
+    const s = ler('../pages/cadastro-origem-fiscal.vue')
+    assert.match(s, /definePageMeta\(\{\s*path: '\/cadastros\/origem-fiscal',\s*middleware: \['admin'\],\s*\}\)/, 'cadastro-origem-fiscal.vue')
+    assert.match(s, /<CadastrosTopo>\s*<CadastrosSubAbas \/>/, 'cadastro-origem-fiscal.vue: as duas fileiras no topo de Cadastros')
   }
-  // M-413 e M-414: as páginas das 17 sub-abas — o topo de Cadastros, sem RouteTabs nem PageHeader.
-  for (const arquivo of ['cadastro-produtos.vue', 'cadastros/lojas.vue', 'cadastro-centro-custo.vue', 'cadastro-pedidos-transicoes.vue', 'marcas.vue', 'redes-sociais.vue', 'cadastro-origem-fiscal.vue', 'cadastro-usuarios.vue', 'cadastro-usuarios-grupos.vue']) {
+  // M-413 e M-414: as páginas das 15 sub-abas — o topo de Cadastros, sem RouteTabs nem PageHeader.
+  for (const arquivo of ['cadastro-produtos.vue', 'cadastros/lojas.vue', 'cadastro-centro-custo.vue', 'cadastro-pedidos-transicoes.vue', 'marcas.vue', 'redes-sociais.vue', 'cadastro-origem-fiscal.vue']) {
     const t = parse(ler(`../pages/${arquivo}`)).descriptor.template.content
     assert.equal((t.match(/<CadastrosTopo>/g) || []).length, 1, `${arquivo}: um topo`)
     assert.match(t, /<CadastrosTopo>\s*<CadastrosSubAbas \/>/, `${arquivo}: a 2ª fileira no topo`)
@@ -212,11 +208,11 @@ const SUBABAS = [
   }
 
   // O vue-router de verdade com o caminho de cada página (definePageMeta.path; /cadastros é o
-  // index): cada uma das 17 sub-abas (M-533: com Origem fiscal; 08/12/2026: Usuários e Usuários grupos) abre exatamente uma página, com o :aba certo, e caminho
+  // index): cada uma das 15 sub-abas (M-533: com Origem fiscal) abre exatamente uma página, com o :aba certo, e caminho
   // inventado não abre nenhuma.
   const { createRouter, createMemoryHistory } = require('vue-router')
   const caminhoDe = (arquivo) => /definePageMeta\(\{[\s\S]*?\bpath: '([^']+)'/.exec(ler(`../pages/${arquivo}`))?.[1]
-  const paginas = ['cadastros/lojas.vue', 'cadastro-produtos.vue', 'marcas.vue', 'redes-sociais.vue', 'cadastro-centro-custo.vue', 'cadastro-pedidos-transicoes.vue', 'cadastro-origem-fiscal.vue', 'cadastro-usuarios.vue', 'cadastro-usuarios-grupos.vue']
+  const paginas = ['cadastros/lojas.vue', 'cadastro-produtos.vue', 'marcas.vue', 'redes-sociais.vue', 'cadastro-centro-custo.vue', 'cadastro-pedidos-transicoes.vue', 'cadastro-origem-fiscal.vue']
   const rotas = [
     { path: '/cadastros', name: 'cadastros/index.vue', component: {} },
     ...paginas.map((arquivo) => ({ path: caminhoDe(arquivo), name: arquivo, component: {} })),
@@ -232,10 +228,8 @@ const SUBABAS = [
     'cadastro-centro-custo.vue': ['/cadastros/centro-custo'],
     'cadastro-pedidos-transicoes.vue': ['/cadastros/pedidos-transicoes'],
     'cadastro-origem-fiscal.vue': ['/cadastros/origem-fiscal'],
-    'cadastro-usuarios.vue': ['/cadastros/usuarios'],
-    'cadastro-usuarios-grupos.vue': ['/cadastros/usuarios-grupos'],
   }
-  assert.deepEqual(Object.values(esperado).flat().sort(), SUBABAS.map(([, to]) => to).sort(), 'as 17, cada uma numa página')
+  assert.deepEqual(Object.values(esperado).flat().sort(), SUBABAS.map(([, to]) => to).sort(), 'as 15, cada uma numa página')
   for (const [arquivo, tos] of Object.entries(esperado)) {
     for (const to of tos) {
       assert.deepEqual(abre(to), [arquivo], to)
@@ -259,7 +253,7 @@ const SUBABAS = [
   }
 
   // A segunda fileira: o RouteTabs no desenho da primeira (sem `sub`, que é o das abas de
-  // Integrações), com as 17 sub-abas (M-533; 08/12/2026: Usuários e Usuários grupos).
+  // Integrações), com as 15 sub-abas (M-533).
   const sub = ler('../components/CadastrosSubAbas.vue')
   assert.match(sub, /import \{ TABS_CADASTROS_GRUPO \} from '~\/lib\/navGroups'/)
   assert.match(sub, /<RouteTabs :tabs="TABS_CADASTROS_GRUPO" aria-label="Sub-abas de Cadastros" data-subabas-cadastros \/>/)

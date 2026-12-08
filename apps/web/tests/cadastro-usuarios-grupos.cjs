@@ -8,7 +8,8 @@
 // a soma dos grupos, o que ganha e o que perde). Só dados FALSOS, nenhuma rede; os cliques rodam
 // num DOM do jsdom. As regras do servidor de verdade: apps/api/tests/test_acesso_grupos.py.
 //  (a) lib/acessoGrupos.ts: a cascata, a conta das telas, o resumo "Chamados (ver, editar)";
-//  (b) o menu: as duas sub-abas em Cadastros (só administrador), fora de Configurações;
+//  (b) o menu: a aba Usuários na primeira fileira de Cadastros (só administrador), com as duas
+//      telas dentro; fora das sub-abas do grupo Cadastros e de Configurações;
 //  (c) Usuários: a barra, as colunas, "Sem grupo" / "Tudo (administrador)", o Editar no fim, a
 //      linha abre a janela; o filtro por Grupos; o lápis do Threema (Enter + blur = um aviso só);
 //      a lixeira DESABILITA; "+ Incluir" cria e abre o Editar;
@@ -110,18 +111,24 @@ const CAN = requerer('~/composables/useCan')
   const rotulos = (abas) => abas.map((t) => t.label)
   const ADMIN = { role: 'admin', status: 'active', permissions: {} }
   const VENDAS = { role: 'user', status: 'active', permissions: { cadastro_produtos: { view: true }, configuracoes: { view: true } } }
-  const doGrupo = nav.TABS_CADASTROS_GRUPO.filter((t) => t.to.startsWith('/cadastros/usuarios'))
-  assert.deepEqual(doGrupo.map((t) => [t.label, t.to, t.adminOnly, t.resource]), [
-    ['Usuários', '/cadastros/usuarios', true, undefined],
-    ['Usuários grupos', '/cadastros/usuarios-grupos', true, undefined],
+  // Pedido do Marco (08/12/2026): "usuários vai lá pra cima" — uma aba da PRIMEIRA fileira de
+  // Cadastros (só administrador, a última em A–Z), com as duas telas dentro, como Integrações; fora
+  // da segunda fileira (as sub-abas do grupo Cadastros). Rotas fora de /cadastros/.
+  assert.deepEqual(nav.TABS_USUARIOS.map((t) => [t.label, t.to, t.adminOnly, t.resource]), [
+    ['Usuários', '/usuarios', true, undefined],
+    ['Usuários grupos', '/usuarios-grupos', true, undefined],
   ])
-  assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, ADMIN)).slice(-3), ['Tag de envio', 'Usuários', 'Usuários grupos'], 'no fim da fileira (A–Z)')
-  const doVendas = rotulos(nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, VENDAS))
-  assert.ok(doVendas.length && !doVendas.some((n) => n.startsWith('Usuários')), 'quem não é administrador não vê as duas')
+  const daFileira = nav.TABS_CADASTROS.find((t) => t.label === 'Usuários')
+  assert.ok(daFileira.adminOnly && daFileira.abas === nav.TABS_USUARIOS)
+  assert.deepEqual(nav.tabRoutes(daFileira), ['/usuarios', '/usuarios-grupos'])
+  assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_CADASTROS, ADMIN)).slice(-2), ['Threema', 'Usuários'], 'no fim da primeira fileira (A–Z)')
+  assert.ok(!rotulos(nav.allowedTabs(nav.TABS_CADASTROS, VENDAS)).includes('Usuários'), 'quem não é administrador não vê a aba')
+  assert.deepEqual(nav.allowedTabs(nav.TABS_USUARIOS, VENDAS), [])
+  assert.ok(!nav.TABS_CADASTROS_GRUPO.some((t) => t.label.startsWith('Usuários') || t.to.includes('usuarios')), 'fora das sub-abas do grupo Cadastros')
   // Configurações: sem Usuários nem Permissões; Tarefas é aba direta (só na barra do administrador).
   assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_CONFIGURACOES, ADMIN)), ['Configurações', 'Tarefas', 'Faturas'])
   assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_CONFIGURACOES, VENDAS)), ['Configurações'])
-  assert.equal(nav.TABS_USUARIOS, undefined)
+  assert.ok(nav.TABS_CONFIGURACOES.every((t) => !t.abas), 'Configurações sem fileira de dentro')
 }
 
 // ═══════════════════════════════════════════════ o dublê do servidor
@@ -301,7 +308,7 @@ async function montar(rel, banco, { editar = null } = {}) {
   const { api, calls } = dubleApi(banco)
   const eu = banco.usuarios.find((u) => u.id === banco.logado)
   sessao.user = { id: eu.id, role: eu.role, status: 'active', permissions: eu.permissions }
-  const rota = Vue.reactive({ path: rel.includes('grupos') ? '/cadastros/usuarios-grupos' : '/cadastros/usuarios', query: editar ? { editar } : {} })
+  const rota = Vue.reactive({ path: rel.includes('grupos') ? '/usuarios-grupos' : '/usuarios', query: editar ? { editar } : {} })
   const trocas = []
   const baixados = []
   const blobs = []
@@ -351,6 +358,13 @@ async function montar(rel, banco, { editar = null } = {}) {
     titulos: () => $$('table.tabela-padrao:not([data-grupo-telas]) thead th').map(texto),
     corpo: () => $$('table.tabela-padrao:not([data-grupo-telas]) tbody tr').map((tr) => [...tr.children].map(texto)),
     contador: () => texto($('[data-contador]')).replace(/\s*×$/, ''),
+    // As fileiras do topo: [a acesa na primeira], [as abas da de dentro], [a acesa na de dentro].
+    fileiras: () => {
+      assert.equal($('[data-subabas-cadastros]'), null, 'sem a fileira das sub-abas do grupo Cadastros')
+      const [primeira, dentro, ...resto] = $$('[data-cadastros-topo] nav')
+      assert.deepEqual(resto, [], 'duas fileiras')
+      return [[...primeira.querySelectorAll('.aba-ativa')].map(texto), [...dentro.querySelectorAll('a')].map(texto), [...dentro.querySelectorAll('.aba-ativa')].map(texto)]
+    },
     // Os botões da barra, na ordem (sem os de dentro do menu do Layout, que aqui fica sempre aberto, nem os da tabela).
     barra: () => $$('[data-acao], [data-campo="busca"]').filter((e) => !e.closest('[data-menu-layout], table')).map((e) => e.dataset.acao || e.dataset.campo),
     desmontar: () => { app.unmount(); el.remove() },
@@ -366,10 +380,12 @@ const celula = (linha, i) => linha[i]
     banco.grupos.push({ id: banco.proximo++, nome: 'Estoque', descricao: 'Controle de Estoque', permissoes: { controle_estoque: P(true, true) }, membros: ['paris'] })
     const t = await montar('pages/cadastro-usuarios.vue', banco)
     assert.deepEqual(t.calls, [['GET', '/api/users?per_page=200']])
-    // O topo de Cadastros (um título só) com a sub-aba acesa; a barra na ordem do padrão.
+    // O topo de Cadastros (um título só): Usuários acesa na primeira fileira e, na de dentro, as
+    // duas telas com a desta página acesa; sem a fileira das sub-abas do grupo Cadastros. A barra
+    // na ordem do padrão.
     assert.equal(t.$$('h1').length, 1)
     assert.equal(t.texto(t.$('h1')), 'Cadastros')
-    assert.equal(t.texto(t.$('[data-subabas-cadastros] .aba-ativa')), 'Usuários')
+    assert.deepEqual(t.fileiras(), [['Usuários'], ['Usuários', 'Usuários grupos'], ['Usuários']])
     assert.deepEqual(t.barra(), ['busca', 'layout', 'excel', 'atualizar', 'incluir', 'selecionar-todos', 'excluir-selecionados'])
     assert.match(t.$('[data-acao="atualizar"]').className, /\bbtn-primary\b/)
     assert.doesNotMatch(t.$('[data-acao="incluir"]').className, /btn-primary/, '+ Incluir branco')
@@ -570,7 +586,7 @@ const celula = (linha, i) => linha[i]
     armazem.clear()
     const banco = BANCO()
     const t = await montar('pages/cadastro-usuarios-grupos.vue', banco)
-    assert.equal(t.texto(t.$('[data-subabas-cadastros] .aba-ativa')), 'Usuários grupos')
+    assert.deepEqual(t.fileiras(), [['Usuários'], ['Usuários', 'Usuários grupos'], ['Usuários grupos']])
     assert.deepEqual(t.barra(), ['busca', 'layout', 'excel', 'atualizar', 'incluir', 'selecionar-todos', 'excluir-selecionados'])
     assert.deepEqual(t.titulos(), ['', 'Grupo', 'Descrição', 'Telas', 'Pessoas', ''])
     assert.match(t.texto(t.$('[data-vazio]')), /Nenhum grupo ainda: use \+ Incluir/)
@@ -696,9 +712,9 @@ const celula = (linha, i) => linha[i]
 
   // ═══════════════════════════════════════════════ quem não é administrador
   {
-    // A página e a sub-aba são só de administrador (middleware admin; o servidor também recusa).
+    // A página e a aba são só de administrador (middleware admin; o servidor também recusa).
     for (const p of ['pages/cadastro-usuarios.vue', 'pages/cadastro-usuarios-grupos.vue']) {
-      assert.match(ler(p), /definePageMeta\(\{\s*path: '\/cadastros\/usuarios(-grupos)?',\s*middleware: \['admin'\],\s*\}\)/, p)
+      assert.match(ler(p), /definePageMeta\(\{\s*path: '\/usuarios(-grupos)?',\s*middleware: \['admin'\],\s*\}\)/, p)
     }
     const banco = BANCO()
     banco.logado = 'londres'

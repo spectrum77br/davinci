@@ -88,7 +88,7 @@ const ROTULO = { usuario: 'pessoa', grupo: 'grupo', contato: 'contato' } as cons
               <span v-if="escolhido('usuario', u.id)" class="text-xs text-muted-foreground">✓</span>
             </button>
             <!-- Em outra aba: a escolha ainda não salva da gaveta não se perde. -->
-            <NuxtLink v-if="!u.valido" :to="`/cadastros/usuarios?editar=${u.id}`" target="_blank" class="text-xs text-amber-700 underline dark:text-amber-400">
+            <NuxtLink v-if="!u.valido" :to="`/usuarios?editar=${u.id}`" target="_blank" class="text-xs text-amber-700 underline dark:text-amber-400">
               {{ u.aviso || 'sem Threema' }}: acertar
             </NuxtLink>
           </li>

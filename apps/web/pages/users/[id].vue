@@ -5,7 +5,7 @@
 definePageMeta({
   middleware: [
     (to) => navigateTo(
-      { path: '/cadastros/usuarios', query: { editar: String(to.params.id) } },
+      { path: '/usuarios', query: { editar: String(to.params.id) } },
       { replace: true },
     ),
   ],

@@ -67,8 +67,11 @@ export default defineNuxtConfig({
     '/cadastro-produtos': { redirect: '/cadastros/produtos-categoria' },
     // 08/12/2026: Configurações › Usuários e Permissões viraram Cadastros › Usuários e Usuários
     // grupos. /users/<id> (a página da pessoa) abre o Editar dela: pages/users/[id].vue.
-    '/users': { redirect: '/cadastros/usuarios' },
-    '/permissoes': { redirect: '/cadastros/usuarios-grupos' },
+    '/users': { redirect: '/usuarios' },
+    '/permissoes': { redirect: '/usuarios-grupos' },
+    // As duas ficaram umas horas (08/12/2026) como sub-abas do grupo Cadastros, nestes endereços.
+    '/cadastros/usuarios': { redirect: '/usuarios' },
+    '/cadastros/usuarios-grupos': { redirect: '/usuarios-grupos' },
   },
   app: {
     head: {
