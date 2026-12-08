@@ -99,6 +99,7 @@ from app.routers import produto_cadastros as produto_cadastros_router
 from app.routers import produto_midias as produto_midias_router
 from app.routers import produto_regras as produto_regras_router
 from app.routers import origens_fiscais as origens_fiscais_router  # M-532
+from app.routers import acesso_grupos as acesso_grupos_router  # Cadastros › Usuários grupos
 from app.routers import centros_custo as centros_custo_router
 from app.routers import pedido_alteracoes as pedido_alteracoes_router
 from app.routers import pedido_frete as pedido_frete_router
@@ -354,6 +355,8 @@ app.include_router(prioridade_conferencia_router.router)
 # Produtos 2 (M-74, 26/11/2026): Margem mín, Condição especial e DUIMP padrão por produto.
 app.include_router(produto_regras_router.router)
 app.include_router(origens_fiscais_router.router)  # M-532: Cadastros › Origem fiscal
+# 08/12/2026: Cadastros › Usuários grupos (as permissões por grupo).
+app.include_router(acesso_grupos_router.router)
 app.include_router(produto_midias_router.router)
 # M-453: a pasta "dimensões" do MEGA.
 app.include_router(midias_dimensoes_router.router)

@@ -144,9 +144,10 @@ async function principal() {
       assert.ok(U.ERROS_LOJAS[code], `texto para ${code}`)
     }
     assert.match(api('main.py'), /app\.include_router\(atendimento_lojas_pessoa_router\.router\)/)
-    // A página de Usuários mostra a seção (só admin abre a página).
-    const pagina = web('pages/users/[id].vue')
-    assert.match(pagina, /definePageMeta\(\{ middleware: \['admin'\] \}\)/)
+    // A janela Editar de Cadastros › Usuários mostra a seção (08/12/2026; era a página da pessoa em
+    // Configurações › Usuários). Só admin abre a tela.
+    assert.match(web('pages/cadastro-usuarios.vue'), /definePageMeta\(\{\s*path: '\/cadastros\/usuarios',\s*middleware: \['admin'\],\s*\}\)/)
+    const pagina = web('components/UsuarioEditar.vue')
     assert.match(pagina, /<UsuarioLojasAtendimento :user-id="userId" :is-admin-user="isAdminUser" \/>/)
     // A Caixa de quem não é admin e não tem loja diz o porquê (e a aba E-mail é só de admin).
     const caixa = web('pages/atendimento.vue')

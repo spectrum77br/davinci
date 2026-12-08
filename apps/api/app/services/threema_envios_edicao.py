@@ -96,7 +96,7 @@ async def _validar_refs(
                 raise TelaError(
                     422,
                     "pessoa_invalida",
-                    f"{_motivo_usuario(u)}: acerte em Configurações › Usuários antes.",
+                    f"{_motivo_usuario(u)}: acerte em Cadastros › Usuários antes.",
                     user_id=str(u.id),
                 )
         elif r.tipo == "contato":
@@ -517,7 +517,7 @@ async def _id_de_usuario(session: AsyncSession, rid: str) -> None:
             raise TelaError(
                 409,
                 "id_de_usuario",
-                f"Esse ID já é de {_nome_user(u)} (Configurações › Usuários): escolha a pessoa "
+                f"Esse ID já é de {_nome_user(u)} (Cadastros › Usuários): escolha a pessoa "
                 "em Pessoas.",
             )
 

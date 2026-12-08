@@ -11,9 +11,11 @@ from sqlalchemy.orm.attributes import flag_modified
 from app.config import get_settings
 from app.db import get_session
 from app.deps.auth import require_active_user, require_admin
-from app.models import User, UserRole, UserStatus
+from app.models import AcessoGrupo, User, UserRole, UserStatus
 from app.schemas.permissions import Permissions
 from app.schemas.users import (
+    GrupoDoUsuario,
+    GruposDoUsuarioIn,
     MePermissionsOut,
     PasswordSet,
     PermissionsPatch,
@@ -26,8 +28,8 @@ from app.schemas.users import (
     _normalize_stock_tags,
 )
 from app.security.password import hash_password
+from app.services import acesso_grupos, threema
 from app.services import imobilizado as imobilizado_svc
-from app.services import threema
 from app.services.excluir_varios import LoteIn, id_uuid, responder_lote
 
 _settings = get_settings()
@@ -55,7 +57,7 @@ def _threema_normalizado(valor: str | None) -> str | None:
     return rid
 
 
-def _to_out(u: User) -> UserOut:
+def _to_out(u: User, grupos: list[AcessoGrupo] | tuple[AcessoGrupo, ...] = ()) -> UserOut:
     return UserOut(
         id=str(u.id),
         open_id=u.open_id,
@@ -75,12 +77,18 @@ def _to_out(u: User) -> UserOut:
         marketing_teams=u.marketing_teams or None,
         video_trava_tags=u.video_trava_tags or None,
         permissions=u.permissions or {},
+        grupos=[GrupoDoUsuario(id=g.id, nome=g.nome) for g in grupos],
         has_password=u.password_hash is not None,
         last_login_at=u.last_login_at,
         disabled_at=u.disabled_at,
         created_at=getattr(u, "created_at", None),
         updated_at=getattr(u, "updated_at", None),
     )
+
+
+async def _saida(session: AsyncSession, u: User) -> UserOut:
+    """A pessoa com os grupos dela (Cadastros › Usuários grupos)."""
+    return _to_out(u, (await acesso_grupos.grupos_das_pessoas(session, [u.id]))[u.id])
 
 
 async def _avisar_imobilizado(session: AsyncSession, u: User, ignorar: bool) -> None:
@@ -173,8 +181,9 @@ async def list_users(
 
     total = int((await session.execute(count_stmt)).scalar_one())
     rows = (await session.execute(stmt)).scalars().all()
+    grupos = await acesso_grupos.grupos_das_pessoas(session, [u.id for u in rows])
     return UserListOut(
-        items=[_to_out(u) for u in rows],
+        items=[_to_out(u, grupos[u.id]) for u in rows],
         total=total,
         page=page,
         per_page=per_page,
@@ -191,7 +200,7 @@ async def get_user(
     u = res.scalar_one_or_none()
     if u is None:
         raise HTTPException(404, detail={"code": "user_not_found"})
-    return _to_out(u)
+    return await _saida(session, u)
 
 
 @router.post("", response_model=UserOut, status_code=status.HTTP_201_CREATED)
@@ -311,7 +320,7 @@ async def patch_user(
 
     await session.commit()
     await session.refresh(u)
-    return _to_out(u)
+    return await _saida(session, u)
 
 
 @router.patch("/{user_id}/permissions", response_model=UserOut)
@@ -329,13 +338,85 @@ async def patch_permissions(
     if u.role == UserRole.ADMIN and u.id != admin.id:
         raise HTTPException(403, detail={"code": "cannot_edit_admin_permissions"})
 
-    u.permissions = body.permissions.to_jsonb()
+    # 08/12/2026: quem está em grupo abre a soma dos grupos (services/acesso_grupos); as
+    # caixinhas por pessoa seriam apagadas na próxima mudança de grupo.
+    if (await acesso_grupos.grupos_das_pessoas(session, [u.id]))[u.id]:
+        raise HTTPException(
+            409,
+            detail={
+                "code": "usuario_em_grupos",
+                "message": "Esta pessoa está em grupos: as telas dela são as dos grupos "
+                "(Cadastros › Usuários grupos).",
+            },
+        )
+
+    # As chaves que não são tela (`controle_estoque_see_all`…) ficam como estavam: antes desta
+    # data o salvar das caixinhas as apagava sem ninguém ver.
+    novo = dict(u.permissions or {})
+    novo.update(body.permissions.to_jsonb())
+    u.permissions = novo
     # JSONB columns can fail to mark dirty when the new dict compares equal
     # by identity to the previous value — force SQLAlchemy to emit the UPDATE.
     flag_modified(u, "permissions")
     await session.commit()
     await session.refresh(u)
     return _to_out(u)
+
+
+# ============================== Os grupos da pessoa (Cadastros › Usuários, 08/12/2026)
+# Pedido do Marco: as permissões são dos grupos; a pessoa entra em um ou mais e abre a soma deles
+# (services/acesso_grupos). O PUT põe a pessoa EXATAMENTE nos grupos mandados e regrava as
+# permissões dela; a lista vazia tira de todos (as telas de grupo dela se apagam). Com
+# `?so_conferir=true` nada é gravado: só o que ela ganharia e perderia, para a tela avisar antes.
+# Administrador abre tudo sem grupo: não entra em nenhum.
+MSG_ADMIN_SEM_GRUPO = "Administrador já abre tudo: não entra em grupo."
+MSG_GRUPO_SUMIU = "Um dos grupos não existe mais: atualize a tela."
+
+
+@router.put("/{user_id}/grupos")
+async def trocar_grupos(
+    user_id: UUID,
+    body: GruposDoUsuarioIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _admin: Annotated[User, Depends(require_admin)],
+    so_conferir: bool = False,
+) -> dict:
+    u = (await session.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
+    if u is None:
+        raise HTTPException(404, detail={"code": "user_not_found"})
+    if u.role == UserRole.ADMIN:
+        raise HTTPException(
+            409, detail={"code": "admin_sem_grupo", "message": MSG_ADMIN_SEM_GRUPO}
+        )
+    ids = sorted(set(body.grupo_ids))
+    sumiu = HTTPException(404, detail={"code": "grupo_nao_encontrado", "message": MSG_GRUPO_SUMIU})
+    if any(not 0 < i < 2**31 for i in ids):
+        raise sumiu
+    grupos = (
+        list(
+            (
+                await session.execute(
+                    select(AcessoGrupo)
+                    .where(AcessoGrupo.id.in_(ids))
+                    .order_by(func.lower(AcessoGrupo.nome), AcessoGrupo.id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if ids
+        else []
+    )
+    if len(grupos) != len(ids):
+        raise sumiu
+    r = await acesso_grupos.trocar_grupos(session, u, grupos, gravar=not so_conferir)
+    mudou = {"ganha": r["ganha"], "perde": r["perde"]}
+    if so_conferir:
+        return mudou
+    await session.commit()
+    await session.refresh(u)
+    logger.info("user_grupos", id=str(u.id), grupos=ids)
+    return {**mudou, "usuario": (await _saida(session, u)).model_dump(mode="json")}
 
 
 @router.post("/{user_id}/password", status_code=status.HTTP_204_NO_CONTENT)
@@ -444,7 +525,7 @@ def _recusa_desabilitar(e: HTTPException) -> HTTPException:
         itens = "item ativo" if n == 1 else "itens ativos"
         msg = (
             f"Responde por {n} {itens} do Imobilizado: transfira antes de desabilitar "
-            "(na página da pessoa, ao trocar o Status)."
+            "(no Editar da pessoa, ao trocar o Status)."
         )
     else:
         return e

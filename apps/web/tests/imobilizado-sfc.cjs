@@ -229,18 +229,20 @@ function montar({ perms = { view: true, edit: true, delete: true }, falha = null
   }
 
   // ---------------------------------------------------------------- usuário (RN08)
-  const usuario = sfc('../pages/users/[id].vue')
+  // 08/12/2026: a página da pessoa virou a janela Editar de Cadastros › Usuários.
+  const usuario = sfc('../components/UsuarioEditar.vue')
   const u = usuario.scriptSetup.content
   assert.match(u, /det\?\.code !== 'responsavel_imobilizado'/)
   assert.match(u, /query: ignorarImobilizado \? \{ ignorar_imobilizado: true \} : undefined/)
-  assert.match(u, /api\('\/api\/imobilizado\/transferir', \{ method: 'POST', body: \{ de_id: userId, para_id: imob\.para_id \} \}\)/)
-  // O clique não pode passar o evento como "ignorar".
-  assert.match(usuario.template.content, /@click="saveCadastral\(\)"/)
+  assert.match(u, /api\('\/api\/imobilizado\/transferir', \{ method: 'POST', body: \{ de_id: props\.userId, para_id: imob\.para_id \} \}\)/)
+  // O Salvar não pode passar o evento como "ignorar".
+  assert.match(usuario.template.content, /@submit\.prevent="salvar\(\)"/)
   // M-574: o "Excluir" da página saiu (desabilitar é a lixeira dos marcados na lista, que recusa
   // quem responde por itens ativos); a janela do Imobilizado fica só no Status.
   assert.doesNotMatch(u, /removeUser|method: 'DELETE'/)
   assert.doesNotMatch(usuario.template.content, /Excluir\s*<\/Button>/)
-  assert.match(u, /imob\.acao = null\s*await saveCadastral\(!transferir\)/)
+  // Depois de transferir (ou de manter os itens), o mesmo Salvar segue, já confirmado.
+  assert.match(u, /imob\.aberta = false\s*await salvar\(!transferir, true\)/)
 
   console.log('imobilizado-sfc: ok')
 })().catch(e => { console.error(e); process.exit(1) })

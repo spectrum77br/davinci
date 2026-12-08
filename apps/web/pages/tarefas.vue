@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { TABS_CONFIGURACOES, TABS_USUARIOS } from '~/lib/navGroups'
+import { TABS_CONFIGURACOES } from '~/lib/navGroups'
 import { computed, ref } from 'vue'
 import { Plus, RefreshCw, X, Bot, Copy, Check, Loader2 } from 'lucide-vue-next'
 import { isoToday } from '~/lib/date'
@@ -342,7 +342,6 @@ function userLabel(u: UserOption) {
 <template>
   <div class="space-y-4">
     <RouteTabs :tabs="TABS_CONFIGURACOES" />
-    <RouteTabs :tabs="TABS_USUARIOS" sub />
     <!-- M-559: à esquerda, recarregar | + Incluir | Todos responsáveis | Conector do Claude (o
          "+ Incluir" branco, no tamanho da barra do molde, abre a janela do "Nova tarefa" de hoje,
          que saiu da direita); à direita, a peça da M-550: Selecionar todos | lixeira | contador. -->

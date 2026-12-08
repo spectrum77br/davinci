@@ -154,7 +154,7 @@ type Item = {
   // do grupo está ativa, e some quando o usuário não pode ver nenhuma aba.
   match?: string[]
   // Item que só aparece pra NÃO-admin (ex.: Tarefas — admin acessa via
-  // aba dentro de Usuários).
+  // aba de Configurações).
   hideForAdmin?: boolean
 }
 
@@ -177,7 +177,7 @@ function groupItem(
     // o nome da própria página (ex.: só vê Lojas → item vira "Lojas").
     label: allowed.length === 1 ? allowed[0].label : base.label,
     to,
-    // Só as abas que a pessoa vê: Usuários (com Tarefas dentro) é só de admin,
+    // Só as abas que a pessoa vê: a aba Tarefas de Configurações é só de admin,
     // e quem não é admin continua com o item Tarefas marcado em /tarefas.
     match: allowed.flatMap(tabRoutes),
   }
@@ -316,10 +316,12 @@ const sections = computed<Section[]>(() => [
       // Tarefas dentro) e Faturas saíram do menu e viraram abas de
       // Configurações — as duas só para admin, como antes. Quem não vê
       // nenhuma aba continua vendo o item, que leva ao 403 como antes.
+      // 08/12/2026: Usuários e Permissões foram para Cadastros (Usuários e
+      // Usuários grupos); em Configurações ficaram Tarefas e Faturas.
       groupItem(TABS_CONFIGURACOES, { label: 'Configurações', icon: Settings })
         ?? { to: '/configuracoes', label: 'Configurações', icon: Settings, resource: 'configuracoes' },
-      // Não-admin segue com o item próprio de Tarefas (vê só as dele;
-      // não enxerga Usuários/Permissões). Admin acessa via aba.
+      // Não-admin segue com o item próprio de Tarefas (vê só as dele).
+      // Admin acessa via aba de Configurações.
       { to: '/tarefas', label: 'Tarefas', icon: ClipboardList, hideForAdmin: true },
     ],
   },

@@ -52,11 +52,13 @@ assert.match(ramo, /O Atendimento \(conversas, e-mails, Garantia\) é por pessoa
 assert.doesNotMatch(ramo, /em todas as telas/)
 console.log('lojas-equipe: ok')
 
-// Usuários › Acesso às contas: os vínculos 101/102/103 aparecem como Equipe 1/2/3.
-const usuarios = parse(fs.readFileSync(path.resolve(__dirname, '../pages/users/[id].vue'), 'utf8'),
-  { filename: 'users/[id].vue' }).descriptor
+// Cadastros › Usuários, Editar › Lojas (08/12/2026; era a página da pessoa em Configurações ›
+// Usuários): os vínculos 101/102/103 aparecem como Equipe 1/2/3.
+const usuarios = parse(fs.readFileSync(path.resolve(__dirname, '../components/UsuarioEditar.vue'), 'utf8'),
+  { filename: 'UsuarioEditar.vue' }).descriptor
 assert.match(usuarios.scriptSetup.content, /const EQUIPE_DO_VINCULO: Record<number, number> = \{ 101: 1, 102: 2, 103: 3 \}/)
 assert.match(usuarios.template.content, /<strong v-if="option\.equipe"[^>]*>Equipe \{\{ option\.equipe \}\} —<\/strong> \{\{ option\.label \}\}/)
-assert.match(usuarios.template.content, /<option :value="3">Equipe 3<\/option>/)
+assert.match(usuarios.template.content, /<option v-for="n in EQUIPES" :key="n" :value="n">Equipe \{\{ n \}\}<\/option>/)
+assert.match(fs.readFileSync(path.resolve(__dirname, '../lib/acessoGrupos.ts'), 'utf8'), /export const EQUIPES = \[1, 2, 3\] as const/)
 assert.doesNotMatch(usuarios.template.content, /Londres|Israel|Marrocos/)
 console.log('usuarios-equipe: ok')

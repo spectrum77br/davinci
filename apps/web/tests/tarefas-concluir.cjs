@@ -84,7 +84,7 @@ async function montar({ admin = true, falhar = false, confirma = true, pendentes
     isoToday: () => '2026-11-17',
     confirm: () => confirma,
     navigator: {}, setTimeout,
-    TABS_CONFIGURACOES: [], TABS_USUARIOS: [],
+    TABS_CONFIGURACOES: [],
     Plus: {}, RefreshCw: {}, X: {}, Bot: {}, Copy: {}, Check: {}, Loader2: {},
     useSelecaoLote: selecaoLote.useSelecaoLote, rotaDeLote: selecaoLote.rotaDeLote,
   }

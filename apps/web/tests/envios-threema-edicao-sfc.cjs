@@ -273,7 +273,7 @@ const SEM_LOTES = { items: [], mais: false }
     assert.match(html, /O Mac ainda usa o \.env: esta lista passa a valer quando o Mac ler o Cadastro\./)
     assert.match(html, /data-bloco="pessoas"[\s\S]*data-bloco="grupos"[\s\S]*data-bloco="contatos"/, 'os três blocos')
     assert.match(html, /<button[^>]*disabled[^>]*data-pessoa="u-sem"/, 'sem Threema: apagado')
-    assert.match(html, /to="\/users\/u-sem"[^>]*>[^<]*Sem Threema sem Threema: acertar/, 'com o link para acertar em Usuários')
+    assert.match(html, /to="\/cadastros\/usuarios\?editar=u-sem"[^>]*>[^<]*Sem Threema sem Threema: acertar/, 'com o link para acertar em Cadastros › Usuários (o Editar da pessoa)')
     assert.ok(!/Antigo/.test(html), 'contato inativo não aparece para escolher')
     assert.ok(!/data-acao="testar"/.test(html), 'o envio do Mac não tem teste daqui')
     assert.match(html, /data-acao="salvar"[^>]*disabled|disabled[^>]*data-acao="salvar"/, 'sem mudança, Salvar fica apagado')
@@ -490,7 +490,7 @@ const SEM_LOTES = { items: [], mais: false }
     const m = montar('../components/EnviosThreemaContatos.vue', {
       responder: (url, opts) => {
         if (opts.method === 'POST') {
-          const e = new Error('409'); e.data = { detail: { code: 'id_de_usuario', message: 'Esse ID já é de harry potter (Configurações › Usuários): escolha a pessoa em Pessoas.' } }; throw e
+          const e = new Error('409'); e.data = { detail: { code: 'id_de_usuario', message: 'Esse ID já é de harry potter (Cadastros › Usuários): escolha a pessoa em Pessoas.' } }; throw e
         }
         return PESSOAS
       },
@@ -528,19 +528,20 @@ const SEM_LOTES = { items: [], mais: false }
 
   // ---------------------------------------------------------------- Usuários
   {
-    const lista = fs.readFileSync(path.resolve(__dirname, '../pages/users/index.vue'), 'utf8')
+    // 08/12/2026: a lista é Cadastros › Usuários e a pessoa, a janela Editar dela.
+    const lista = fs.readFileSync(path.resolve(__dirname, '../pages/cadastro-usuarios.vue'), 'utf8')
     assert.match(lista, /if \(v && !threemaIdValido\(v\)\) \{/)
     assert.match(lista, /api<EnviosDaPessoa>\(`\/api\/threema\/pessoas\/\$\{u\.id\}\/envios`\)/)
     assert.match(lista, /confirmarEnviosThreema\(u, v \? 'trocar o Threema' : 'apagar o Threema'\)/)
-    const um = fs.readFileSync(path.resolve(__dirname, '../pages/users/[id].vue'), 'utf8')
+    const um = fs.readFileSync(path.resolve(__dirname, '../components/UsuarioEditar.vue'), 'utf8')
     assert.match(um, /threemaNovo && !threemaIdValido\(threemaNovo\)/)
     assert.match(um, /'suspender esta pessoa'/)
     // M-574: o "excluir (desabilitar)" saiu da página da pessoa; o aviso vai na janela da lixeira
     // dos marcados, na lista (sem a pergunta do fim: a pergunta é a da janela).
     assert.doesNotMatch(um, /excluir \(desabilitar\)/)
     assert.match(lista, /textoAvisoPessoa\(r, 'desabilitar este usuário'\)\?\.replace\(\/\\nQuer mesmo \[\^\\n\]\*\$\/, ''\)/)
-    sfc('../pages/users/index.vue')
-    sfc('../pages/users/[id].vue')
+    sfc('../pages/cadastro-usuarios.vue')
+    sfc('../components/UsuarioEditar.vue')
   }
   console.log('envios-threema-edicao-sfc: ok')
 })().catch((e) => { console.error(e); process.exit(1) })

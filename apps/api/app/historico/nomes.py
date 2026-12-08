@@ -106,10 +106,13 @@ PAGINAS: dict[str, str] = {
     "/nf-cadastros": "Faturador",
     "/nf-faturamento": "Faturador › Faturamento NF",
     "/ouvidoria": "Ouvidoria › Robôs",
-    # Usuários (com Permissões) e Faturas viraram abas de Configurações em
-    # 17/11/2026; antes eram Admin › Usuários / Permissões / Faturas.
-    "/users": "Configurações › Usuários",
-    "/permissoes": "Configurações › Permissões",
+    # Usuários e Permissões saíram de Configurações em 08/12/2026: são Cadastros › Usuários e
+    # Cadastros › Usuários grupos (as permissões por grupo). Os endereços de antes levam às
+    # sub-abas novas; os registros antigos ficam com o nome de antes (TELAS_RENOMEADAS).
+    "/cadastros/usuarios-grupos": "Cadastros › Usuários grupos",
+    "/cadastros/usuarios": "Cadastros › Usuários",
+    "/users": "Cadastros › Usuários",
+    "/permissoes": "Cadastros › Usuários grupos",
     "/tarefas": "Tarefas",
     "/configuracoes": "Configurações",
     "/faturas": "Configurações › Faturas",
@@ -183,7 +186,8 @@ API: dict[str, str] = {
     "/api/nf-cadastro/faturamento": "Faturador › Faturamento NF",
     "/api/nf-cadastro": "Faturador",
     "/api/ouvidoria": "Ouvidoria › Robôs",
-    "/api/users": "Configurações › Usuários",
+    "/api/users": "Cadastros › Usuários",
+    "/api/acesso/grupos": "Cadastros › Usuários grupos",
     "/api/tarefas": "Tarefas",
     "/api/imobilizado": "Cadastros › Imobilizado",
     "/api/produto-cadastros": "Cadastros › Produtos",
@@ -238,6 +242,9 @@ TELAS_RENOMEADAS: dict[str, str] = {
     "Cadastros › Envios Threema": "Cadastros › Threema",
     # M-517 (05/12/2026): Importação virou Compras.
     "Importação": "Compras",
+    # 08/12/2026: Usuários e Permissões saíram de Configurações e viraram sub-abas de Cadastros.
+    "Configurações › Usuários": "Cadastros › Usuários",
+    "Configurações › Permissões": "Cadastros › Usuários grupos",
     # M-527 (06/12/2026): Tabela de preços virou Vendas (a tela e as abas).
     "Tabela de preços": "Vendas",
     "Tabela de preços › Contas": "Vendas › Contas",
@@ -486,6 +493,11 @@ ACOES: dict[tuple[str, str], str] = {
     ): "mudou a situação do pedido (Pedidos)",
     # M-439 (04/12/2026): a tabela `bancos` fica fora do gatilho e o corpo não fica (SEM_CORPO),
     # por causa da agência e da conta.
+    # 08/12/2026: Cadastros › Usuários grupos (as permissões por grupo).
+    ("POST", "/api/acesso/grupos"): "criou um grupo de usuários",
+    ("PATCH", "/api/acesso/grupos/{grupo_id}"): "alterou um grupo de usuários",
+    ("POST", "/api/acesso/grupos/excluir-varios"): "excluiu grupos de usuários",
+    ("PUT", "/api/users/{user_id}/grupos"): "trocou os grupos de um usuário",
     # M-532 (06/12/2026): Cadastros › Origem fiscal.
     ("POST", "/api/origens-fiscais"): "cadastrou uma origem fiscal",
     ("PATCH", "/api/origens-fiscais/{codigo}"): "alterou uma origem fiscal",
@@ -631,6 +643,9 @@ TABELAS: dict[str, str] = {
     "redes_sociais": "Rede social",
     "marca_emails": "E-mail da marca (Tuta)",
     "users": "Usuário",
+    # Cadastros › Usuários grupos (08/12/2026, migration 0592).
+    "acesso_grupos": "Grupo de usuários",
+    "acesso_grupo_membros": "Pessoa no grupo",
     # Cadastros › Envios Threema (tarefa 16, migration 0506).
     "threema_envio": "Envio do Threema",
     "threema_envio_destinatario": "Quem recebe (Threema)",

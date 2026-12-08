@@ -192,7 +192,7 @@ def onde_configurar(d: EnvioDef) -> str | None:
         if len(L.informar) > 1:
             texto += f" (sem a lista, vale a de '{L.informar[1]}')"
     elif L.usuario_nome:
-        texto = f"Configurações › Usuários: o Threema do usuário '{L.usuario_nome}'"
+        texto = f"Cadastros › Usuários: o Threema do usuário '{L.usuario_nome}'"
     elif L.envs:
         texto = (
             "lista fixa no servidor, só o técnico muda (.env do servidor: "

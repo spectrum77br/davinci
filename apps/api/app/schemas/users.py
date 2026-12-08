@@ -74,6 +74,11 @@ def _normalize_marketing_teams(raw: list | None) -> list[str] | None:
     return sorted(out.values(), key=str.lower) or None
 
 
+class GrupoDoUsuario(BaseModel):
+    id: int
+    nome: str
+
+
 class UserOut(BaseModel):
     id: str
     open_id: str
@@ -95,6 +100,9 @@ class UserOut(BaseModel):
     # Pedidos deste usuário (subconjunto de stock_tags). null = nunca tranca.
     video_trava_tags: list[str] | None = None
     permissions: dict
+    # Os grupos de permissão da pessoa (Cadastros › Usuários grupos, 08/12/2026), em A–Z. Com
+    # grupo, `permissions` é a soma deles; sem nenhum, é o que a pessoa já tinha.
+    grupos: list[GrupoDoUsuario] = Field(default_factory=list)
     # Apenas indica se há senha definida — o hash nunca sai da API.
     has_password: bool = False
     last_login_at: datetime | None = None
@@ -159,6 +167,10 @@ class UserPatch(BaseModel):
 
 class PermissionsPatch(BaseModel):
     permissions: Permissions
+
+
+class GruposDoUsuarioIn(BaseModel):
+    grupo_ids: list[int] = Field(default_factory=list, max_length=200)
 
 
 class MePermissionsOut(BaseModel):

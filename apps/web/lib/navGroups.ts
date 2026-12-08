@@ -18,7 +18,7 @@ export type RouteTab = {
    *  Histórico só abre para quem o Eduardo liberou). */
   soComChave?: 'historico'
   /** Aba que é um grupo de outras abas (17/11/2026: Integrações dentro de
-   *  Cadastros, Usuários dentro de Configurações; 28/11/2026, M-148: a aba
+   *  Cadastros; 28/11/2026, M-148: a aba
    *  Cadastros, com as 12 sub-abas desde a M-172 e 14 desde a M-208). Aparece se a pessoa
    *  vê alguma delas, leva à primeira que ela vê e fica marcada em todas. */
   abas?: RouteTab[]
@@ -77,23 +77,16 @@ export function tabPontos(t: RouteTab): NonNullable<RouteTab['ponto']>[] {
   return [...(t.ponto ? [t.ponto] : []), ...(t.abas ?? []).flatMap(tabPontos)]
 }
 
-// ── Admin: Usuários é a entrada; Permissões e Tarefas viram abas dentro.
-// Tarefas NÃO é adminOnly: operador continua com o item "Tarefas" próprio
-// no menu (pra ele a barra some — só 1 aba visível).
-export const TABS_USUARIOS: RouteTab[] = [
-  { to: '/users', label: 'Usuários', adminOnly: true },
-  { to: '/permissoes', label: 'Permissões', adminOnly: true },
-  { to: '/tarefas', label: 'Tarefas', ponto: 'tarefas' },
-]
-
 // ── Configurações (17/11/2026, Novos procedimentos 10): Usuários e Faturas
-// saíram do menu e viraram abas de Configurações. A permissão não muda: as
-// duas continuam só para admin (a aba Usuários leva junto Permissões e
-// Tarefas); quem tem só `configuracoes` vê a tela de antes, sem a barra.
-// Faturas é o painel das faturas a pagar, não o Faturamento das vendas.
+// saíram do menu e viraram abas de Configurações. Desde 08/12/2026 Usuários e
+// Permissões saíram daqui: são Cadastros › Usuários e Cadastros › Usuários grupos
+// (TABS_CADASTROS_GRUPO), e Tarefas, que morava dentro de Usuários, é aba direta.
+// A aba Tarefas é `adminOnly` só na BARRA: a tela é de todos, e quem não é admin
+// continua com o item "Tarefas" próprio no menu (sem a barra). Faturas é o painel
+// das faturas a pagar, não o Faturamento das vendas.
 export const TABS_CONFIGURACOES: RouteTab[] = [
   { to: '/configuracoes', label: 'Configurações', resource: 'configuracoes' },
-  { to: '/users', label: 'Usuários', adminOnly: true, abas: TABS_USUARIOS },
+  { to: '/tarefas', label: 'Tarefas', adminOnly: true, ponto: 'tarefas' },
   { to: '/faturas', label: 'Faturas', adminOnly: true, ponto: 'faturas' },
 ]
 
@@ -171,6 +164,11 @@ export const TABS_CADASTROS_GRUPO: RouteTab[] = abasEmOrdemAZ([
   // do Produtos 2. Só administrador (pages/cadastro-origem-fiscal.vue). Entra sozinha entre Marcas e Pedidos
   // transições (abasEmOrdemAZ).
   { to: '/cadastros/origem-fiscal', label: 'Origem fiscal', adminOnly: true },
+  // Usuários e Usuários grupos (08/12/2026): as pessoas do DaVinci e os grupos que dizem o que cada
+  // uma abre. Vieram de Configurações › Usuários e Permissões (os endereços /users e /permissoes
+  // trazem para cá). Só administrador. Entram sozinhas depois de Tag de envio (abasEmOrdemAZ).
+  { to: '/cadastros/usuarios', label: 'Usuários', adminOnly: true },
+  { to: '/cadastros/usuarios-grupos', label: 'Usuários grupos', adminOnly: true },
 ])
 
 // M-147 (Harry 28/11/2026, regra do dono: "Sempre obedecer a regra de ordenação de A a Z"): a

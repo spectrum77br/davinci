@@ -7,7 +7,7 @@ Cada marcado passa pela MESMA função do "excluir" de hoje (o DELETE /api/users
   desabilitado passa com a nota (hoje o DELETE responde 204 sem mexer);
 - as travas por usuário: o próprio logado é recusado ("Você não pode desabilitar o próprio
   usuário.") e os outros seguem; o último administrador ativo é recusado; quem responde por itens
-  ativos do Imobilizado é recusado com o motivo (a transferência é na página da pessoa) — nunca
+  ativos do Imobilizado é recusado com o motivo (a transferência é no Editar da pessoa) — nunca
   "sem transferir" por padrão; o que não existe é recusado;
 - um usuário com erro no meio volta inteiro (nada dele fica gravado) e os outros seguem;
 - até 1.000 de uma vez: 1.001 recusa todos sem mexer em nenhum;
@@ -168,7 +168,7 @@ async def test_quem_responde_pelo_imobilizado_e_recusado_e_os_outros_seguem(
             "id": a,
             "nome": t1.email,
             "motivo": "Responde por 2 itens ativos do Imobilizado: transfira antes de desabilitar "
-            "(na página da pessoa, ao trocar o Status).",
+            "(no Editar da pessoa, ao trocar o Status).",
         }
     ]
     us = await _relidos(db, t1.id, t2.id)

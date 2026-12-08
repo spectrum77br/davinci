@@ -200,7 +200,8 @@ function fileiras(h) {
       subabas.push(...(m ? m[1].split('|').map((a) => `/cadastros/${a}`) : [p]))
     }
     // M-533 (06/12/2026): Origem fiscal tem página e teste próprios (cadastro-origem-fiscal-sfc.cjs).
-    const doPedido = nav.TABS_CADASTROS_GRUPO.filter((t) => !['Marcas', 'Redes sociais', 'Origem fiscal'].includes(t.label)).map((t) => t.to)
+    // 08/12/2026: Usuários e Usuários grupos também (tests/cadastro-usuarios-grupos.cjs).
+    const doPedido = nav.TABS_CADASTROS_GRUPO.filter((t) => !['Marcas', 'Redes sociais', 'Origem fiscal', 'Usuários', 'Usuários grupos'].includes(t.label)).map((t) => t.to)
     assert.equal(subabas.length, 12, '12 sub-abas')
     assert.deepEqual([...subabas].sort(), [...doPedido].sort(), 'as 14 menos Marcas e Redes sociais')
   }

@@ -204,7 +204,7 @@ defineExpose({ incluir, selecao, avisos })
 <template>
   <div class="space-y-3">
     <p class="text-sm text-muted-foreground">
-      Quem recebe aviso e não tem login no DaVinci. Quem tem login vem de Configurações › Usuários.
+      Quem recebe aviso e não tem login no DaVinci. Quem tem login vem de Cadastros › Usuários.
     </p>
     <p v-if="erro" class="rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950/30 dark:text-red-300" data-erro>{{ erro }}</p>
     <p v-if="msg" class="rounded-md border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm text-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-300">{{ msg }}</p>

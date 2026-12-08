@@ -346,6 +346,7 @@ from app.models.product import (
     VinculoDesfeito,
 )
 from app.models.ml_agenda_envio import MlAgendaEnvio, MlPrazoAgenda
+from app.models.acesso_grupo import AcessoGrupo, AcessoGrupoMembro
 from app.models.origem_fiscal import OrigemFiscal
 from app.models.pedido_cep_loja import PedidoCepLoja
 from app.models.pedido_situacao import PedidoAlteracao, PedidoSituacaoHistorico, PedidoTransicao
@@ -627,6 +628,8 @@ __all__ = [
     "ConfiguracaoSegura",
     "OrganizarOculto",
     "OrganizarPrevia",
+    "AcessoGrupo",
+    "AcessoGrupoMembro",
     "OrigemFiscal",
     "CentroCusto",
     "PedidoAlteracao",

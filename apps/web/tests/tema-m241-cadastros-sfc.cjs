@@ -80,13 +80,14 @@ function tabelas(t) {
     assert.match(hs, /<nav aria-label="Seções dentro desta aba" class="abas-padrao max-w-full flex-nowrap overflow-x-auto">/, 'a sub: mesma fileira, sem quebrar')
     assert.match(hs, /href="\/historico" class="aba-padrao shrink-0 aba-ativa" aria-current="page"/)
     const hc = await html(nav.TABS_CONFIGURACOES, '/tarefas')
-    assert.match(hc, /href="\/users" class="aba-padrao shrink-0 aba-ativa"[^>]*>Usuários <span class="inline-block size-2 rounded-full bg-red-500"/, 'ponto vermelho dentro da aba')
+    // 08/12/2026: Tarefas é aba direta de Configurações (Usuários e Permissões foram para Cadastros).
+    assert.match(hc, /href="\/tarefas" class="aba-padrao shrink-0 aba-ativa"[^>]*>Tarefas <span class="inline-block size-2 rounded-full bg-red-500"/, 'ponto vermelho dentro da aba')
     // `legado` (App Uranyx): exatamente o HTML de antes da M-241 (aqui com as abas de Configurações).
     const hu = await html(nav.TABS_CONFIGURACOES, '/configuracoes', false, true)
     assert.match(hu, /<nav aria-label="Seções desta área" class="flex max-w-full flex-nowrap overflow-x-auto gap-1 rounded-md bg-muted\/40 p-1 sm:w-fit sm:flex-wrap">/)
     assert.match(hu, /class="inline-flex shrink-0 items-center gap-1\.5 text-sm whitespace-nowrap transition-colors rounded px-3 py-2\.5 sm:py-1\.5 bg-background shadow-sm" aria-current="page"/)
     assert.doesNotMatch(hu, /aba-padrao|abas-padrao|aba-ativa/)
-    const hus = await html(nav.TABS_USUARIOS, '/tarefas', true, true)
+    const hus = await html(nav.TABS_INTEGRACOES, '/historico', true, true)
     assert.match(hus, /class="flex max-w-full flex-nowrap overflow-x-auto gap-4 border-b"/, 'legado + sub: a barra sublinhada de antes')
     assert.match(hus, /class="inline-flex shrink-0 items-center gap-1\.5 text-sm whitespace-nowrap transition-colors -mb-px border-b-2 px-1 py-2\.5 sm:py-1\.5 border-primary text-foreground font-medium" aria-current="page"/)
     resto()
