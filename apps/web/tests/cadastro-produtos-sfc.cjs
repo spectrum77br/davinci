@@ -123,14 +123,16 @@ new Function('exports', 'require', transpile(fs.readFileSync(path.join(__dirname
 
 // As sete sub-abas desta página (cinco na M-148; Produtos composição e Produtos modelo na M-208):
 // caminho, nome e a chave do tipo das linhas.
+// M-654 (08/12/2026): os nomes no padrão "tabela + o que é" (Estoque …, Venda categoria); os
+// caminhos e as chaves dos tipos ficam.
 const SUBABAS = [
-  ['produtos-categoria', 'Produtos categoria', 'categoria'],
-  ['produtos-composicao', 'Produtos composição', 'composicao'],
-  ['produtos-condicoes', 'Produtos condições', 'condicao'],
-  ['produtos-cor', 'Produtos cor', 'cor'],
-  ['produtos-modelo', 'Produtos modelo', 'modelo'],
+  ['produtos-categoria', 'Estoque categoria', 'categoria'],
+  ['produtos-composicao', 'Estoque composição', 'composicao'],
+  ['produtos-condicoes', 'Estoque condições', 'condicao'],
+  ['produtos-cor', 'Estoque cor', 'cor'],
+  ['produtos-modelo', 'Estoque modelo', 'modelo'],
   ['tag-envio', 'Tag de envio', 'tag_envio'],
-  ['categoria-venda', 'Categoria de venda', 'categoria_venda'],
+  ['categoria-venda', 'Venda categoria', 'categoria_venda'],
 ]
 
 // ---------------------------------------------------------------- sub-abas (M-148)

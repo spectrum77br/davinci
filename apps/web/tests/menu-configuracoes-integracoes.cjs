@@ -70,9 +70,9 @@ const rotulos = (tabs) => tabs.map((t) => t.label)
   const parcial = P({ role: 'user', permissions: { segmentos: v, empresa: v, cadastro: v, email_padroes: v } })
   // M-496: a permissão `segmentos` continua, mas não abre aba nenhuma.
   assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_CADASTROS, parcial)), ['Cadastros', 'E-mails', 'Empresas', 'Imobilizado'])
-  // M-148: a aba Cadastros leva à primeira sub-aba que a pessoa vê (admin: Categoria de venda).
-  assert.deepEqual(tos(nav.allowedTabs(nav.TABS_CADASTROS, ADMIN)).slice(0, 3), ['/bancos', '/cadastros/categoria-venda', '/emissao-servico'])
-  assert.equal(nav.destinoDoGrupo(nav.TABS_CADASTROS, ADMIN), '/cadastros/categoria-venda', 'admin: começa em Cadastros')
+  // M-148: a aba Cadastros leva à primeira sub-aba que a pessoa vê (admin: Centro de custo).
+  assert.deepEqual(tos(nav.allowedTabs(nav.TABS_CADASTROS, ADMIN)).slice(0, 3), ['/bancos', '/cadastros/centro-custo', '/emissao-servico'])
+  assert.equal(nav.destinoDoGrupo(nav.TABS_CADASTROS, ADMIN), '/cadastros/centro-custo', 'admin: começa em Cadastros')
   assert.equal(nav.allowedTabs(nav.TABS_CADASTROS, parcial)[0].to, '/cadastros/lojas-celular', 'só com `cadastro`: Lojas celular')
   // As outras fileiras seguem na ordem escrita (não são deste pedido).
   assert.deepEqual(rotulos(nav.TABS_NF), ['Faturador', 'Faturamento NF'])
@@ -167,16 +167,16 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
   assert.deepEqual(cfgItem.match, ['/configuracoes', '/tarefas', '/faturas'])
   const cad = secao(adm, 'Cadastros').items.find((i) => i.label === 'Cadastros')
   // M-147: o item abre a primeira aba em A–Z que a pessoa vê (era Empresas; agora Cadastros).
-  // M-148: a aba Cadastros é grupo — o item abre a primeira sub-aba dela (admin: Categoria de venda).
-  assert.equal(cad.to, '/cadastros/categoria-venda')
+  // M-148: a aba Cadastros é grupo — o item abre a primeira sub-aba dela (admin: Centro de custo).
+  assert.equal(cad.to, '/cadastros/centro-custo')
   // M-442: com uma aba só de administrador antes de Cadastros em A–Z, o item continua abrindo
-  // Categoria de venda; quem não a vê segue na primeira aba que vê.
+  // Centro de custo; quem não a vê segue na primeira aba que vê.
   const abasCadastros = nav.abasEmOrdemAZ([...nav.TABS_CADASTROS, { to: '/aba-de-mentira', label: 'Aba de mentira', adminOnly: true }])
   assert.equal(abasCadastros[0].to, '/aba-de-mentira')
   const itemCadastros = (u) => secao(montarMenu(u, { abasCadastros }), 'Cadastros').items[0]
-  assert.equal(itemCadastros(ADMIN).to, '/cadastros/categoria-venda')
+  assert.equal(itemCadastros(ADMIN).to, '/cadastros/centro-custo')
   assert.ok(itemCadastros(ADMIN).match.includes('/aba-de-mentira'), 'a aba nova acende o item')
-  assert.equal(itemCadastros(P({ role: 'user', permissions: { cadastro_produtos: v, lojas_info: v } })).to, '/cadastros/categoria-venda')
+  assert.equal(itemCadastros(P({ role: 'user', permissions: { cadastro_produtos: v, lojas_info: v } })).to, '/cadastros/centro-custo')
   assert.equal(itemCadastros(P({ role: 'user', permissions: { lojas_info: v, empresa: v } })).to, '/store-info')
   for (const r of ['/integrations', '/sincronizacoes', '/alertas', '/historico']) assert.ok(cad.match.includes(r), `Cadastros marcado em ${r}`)
   for (const t of nav.TABS_CADASTROS_GRUPO) assert.ok(cad.match.includes(t.to), `Cadastros marcado em ${t.to}`)

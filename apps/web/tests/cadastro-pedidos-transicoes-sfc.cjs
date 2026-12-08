@@ -192,7 +192,8 @@ function dubleApi({ respostas = {}, lista = LISTA, podeEditar, vivo = false } = 
   const i = labels.indexOf('Pedidos transições')
   assert.ok(i > 0, 'a sub-aba existe')
   // M-533 (06/12/2026): Origem fiscal (só de administrador) entrou entre Marcas e Pedidos transições.
-  assert.deepEqual(labels.slice(i - 2, i + 2), ['Marcas', 'Origem fiscal', 'Pedidos transições', 'Produtos categoria'], 'entre Origem fiscal e Produtos categoria (A–Z)')
+  // M-654 (08/12/2026): Produtos categoria virou Estoque categoria; a vizinha seguinte é Redes sociais.
+  assert.deepEqual(labels.slice(i - 2, i + 2), ['Marcas', 'Origem fiscal', 'Pedidos transições', 'Redes sociais'], 'entre Origem fiscal e Redes sociais (A–Z)')
   assert.deepEqual([...labels].sort((a, b) => a.localeCompare(b, 'pt-BR')), labels, 'a fileira segue em A–Z')
   const aba = nav.TABS_CADASTROS_GRUPO[i]
   assert.deepEqual(aba, { to: '/cadastros/pedidos-transicoes', label: 'Pedidos transições', resource: 'cadastro_produtos' })

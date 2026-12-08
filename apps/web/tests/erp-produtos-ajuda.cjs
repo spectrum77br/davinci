@@ -286,9 +286,11 @@ async function principal() {
     ])
     // M-211: os textos exatos do pedido (sem citar o Bling); o item antigo do Modelo saiu.
     assert.deepEqual(['Composição', 'Produto modelo'].map(item), [
-      'grava na hora; uma só, das cadastradas para o centro de custo do produto (Cadastros › Produtos composição). No kit, vem sozinha quando o código bate com a estrutura.',
-      'grava na hora; um só, dos cadastrados para o centro de custo do produto (Cadastros › Produtos modelo).',
+      'grava na hora; uma só, das cadastradas para o centro de custo do produto (Cadastros › Estoque composição). No kit, vem sozinha quando o código bate com a estrutura.',
+      'grava na hora; um só, dos cadastrados para o centro de custo do produto (Cadastros › Estoque modelo).',
     ])
+    // M-655: as sub-abas de Cadastros com os nomes novos; nada mais cita "Cadastros › Produtos …".
+    assert.ok(!/Cadastros › Produtos (composição|modelo|condições|cor|categoria)/.test(JSON.stringify(CADASTRO)), 'sem os nomes antigos das sub-abas')
     // M-366: o texto exato do pedido. M-463: e, no fim, a Tag de envio do produto sem tag no código.
     assert.equal(item('Envio'), 'o estoque de cada tag; Total soma todas. O que se salva vale para todas as tags. Passe o mouse na tag para ver o resumo e lançar Entrada, Saída ou Transferir. No produto sem tag no código (ex.: z0218), a Tag de envio, em cima da tabela, diz em qual tag o estoque dele conta; só o administrador muda, e o código continua igual.')
     // M-294: a Prioridade logo depois (a ordem da tela), com o texto exato do pedido.
@@ -329,7 +331,7 @@ async function principal() {
       'Esta tela é só para administradores.',
     ])
     // M-201: o texto exato da Condição (uma só); o "aceita mais de uma" saiu.
-    assert.equal(item('Condição'), 'grava na hora; uma só: Novo ou Salvado (as de Cadastros › Produtos condições).')
+    assert.equal(item('Condição'), 'grava na hora; uma só: Novo ou Salvado (as de Cadastros › Estoque condições).')
     assert.ok(!JSON.stringify(CADASTRO).includes('aceita mais de uma'), 'o texto antigo da Condição saiu')
     const tudoC = JSON.stringify(CADASTRO)
     assert.ok(!JSON.stringify(CADASTRO).includes('só leitura; vêm da Tabela de Preços e do certificado do produto'), 'o texto antigo saiu')
@@ -340,7 +342,7 @@ async function principal() {
     for (const trecho of ['É só um aviso: nada é recusado',
       'fica guardada aqui e grava ao sair do campo', 'pede confirmação, porque muda o preço da linha inteira',
       'Fica travada em produto sem linha ou quando o Centro de custo é de outro departamento',
-      'O que se salva vale para todas as tags', 'uma só: Novo ou Salvado (as de Cadastros › Produtos condições)',
+      'O que se salva vale para todas as tags', 'uma só: Novo ou Salvado (as de Cadastros › Estoque condições)',
       'abre uma janela própria', 'duas linhas também podem dividir uma pasta', 'valem para o mesmo código em qualquer tag.']) {
       assert.ok(tudoC.includes(trecho), `o cadastro fala de: ${trecho}`)
     }

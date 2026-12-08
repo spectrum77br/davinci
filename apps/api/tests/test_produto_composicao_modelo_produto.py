@@ -501,10 +501,12 @@ async def test_escolha_recusada_nao_grava(client, auth_as, cena, db: AsyncSessio
         r = await _put(client, sku, {"composicao_id": ruim}, **q)
         assert r.status_code == 400, ruim
         assert r.json()["detail"]["code"] == "composicao_invalida", ruim
-        assert "Cadastros › Produtos composição" in r.json()["detail"]["message"]
+        # M-655: o nome novo da sub-aba.
+        assert "Cadastros › Estoque composição" in r.json()["detail"]["message"]
     for ruim in (str(cena.kits["Kit 1"].id), str(uuid.uuid4())):
         r = await _put(client, sku, {"produto_modelo_id": ruim}, **q)
         assert r.status_code == 400 and r.json()["detail"]["code"] == "produto_modelo_invalido"
+        assert "Cadastros › Estoque modelo" in r.json()["detail"]["message"]
     # Sem centro de custo: "Escolha o centro de custo antes."
     r = await _put(client, sku, {"composicao_id": str(cena.kits["Kit 1"].id)})
     assert r.status_code == 400, r.text
@@ -845,7 +847,7 @@ async def test_composicao_reconhecida_conta_como_uso_e_nao_sai(
     # Sem resposta do ERP: não dá para conferir — recusa, como a Categoria (nada sai).
     erp_kits.fora = True
     sem = (
-        "Não consegui conferir na base do Produtos 2 quantos produtos usam a composição “Kit 1”. "
+        "Não consegui conferir na base da tela Estoque quantos produtos usam a composição “Kit 1”. "
         "Nada foi mudado; tente de novo em instantes."
     )
     uso = (await client.get(f"{CADS}/{kit1.id}/uso")).json()

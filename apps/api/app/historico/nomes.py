@@ -72,7 +72,10 @@ PAGINAS: dict[str, str] = {
     # M-181 (29/11/2026): "Lojas" virou "Contas" (só o nome; as rotas ficam). Como na troca de
     # 17/11 (Sistema › Histórico → Integrações › Histórico), os registros antigos ficam com o nome
     # que tinham ("Cadastros › Lojas…", "viu a senha da loja"): nada muda no banco.
-    "/cadastros/categoria-venda": "Cadastros › Categoria de venda",
+    # M-654 (08/12/2026): Categoria de venda virou Venda categoria e Produtos categoria/condições/
+    # cor/composição/modelo viraram Estoque … (só o nome; as rotas ficam). Os registros antigos
+    # ficam com o nome de antes e o filtro acha os dois (TELAS_RENOMEADAS, abaixo).
+    "/cadastros/categoria-venda": "Cadastros › Venda categoria",
     "/cadastros/centro-custo": "Cadastros › Centro de custo",
     "/cadastros/lojas-celular": "Cadastros › Contas celular",
     "/cadastros/lojas-email": "Cadastros › Contas e-mail",
@@ -82,12 +85,12 @@ PAGINAS: dict[str, str] = {
     "/cadastros/origem-fiscal": "Cadastros › Origem fiscal",
     # M-172 (29/11/2026, migration 0532): o quadro de transições de situação dos pedidos.
     "/cadastros/pedidos-transicoes": "Cadastros › Pedidos transições",
-    "/cadastros/produtos-categoria": "Cadastros › Produtos categoria",
+    "/cadastros/produtos-categoria": "Cadastros › Estoque categoria",
     # M-208 (01/12/2026, migration 0538): as composições e os modelos de cada centro de custo.
-    "/cadastros/produtos-composicao": "Cadastros › Produtos composição",
-    "/cadastros/produtos-condicoes": "Cadastros › Produtos condições",
-    "/cadastros/produtos-cor": "Cadastros › Produtos cor",
-    "/cadastros/produtos-modelo": "Cadastros › Produtos modelo",
+    "/cadastros/produtos-composicao": "Cadastros › Estoque composição",
+    "/cadastros/produtos-condicoes": "Cadastros › Estoque condições",
+    "/cadastros/produtos-cor": "Cadastros › Estoque cor",
+    "/cadastros/produtos-modelo": "Cadastros › Estoque modelo",
     "/cadastros/redes-sociais": "Cadastros › Redes sociais",
     "/cadastros/tag-envio": "Cadastros › Tag de envio",
     "/store-info": "Cadastros › Contas",
@@ -254,6 +257,13 @@ TELAS_RENOMEADAS: dict[str, str] = {
     "Tabela de preços › Produtos": "Vendas › Produtos",
     "Tabela de preços › Concorrência": "Vendas › Concorrência",
     "Tabela de preços › Faturamento": "Vendas › Faturamento",
+    # M-654 (08/12/2026): sub-abas de Cadastros no padrão "tabela + o que é".
+    "Cadastros › Categoria de venda": "Cadastros › Venda categoria",
+    "Cadastros › Produtos categoria": "Cadastros › Estoque categoria",
+    "Cadastros › Produtos condições": "Cadastros › Estoque condições",
+    "Cadastros › Produtos cor": "Cadastros › Estoque cor",
+    "Cadastros › Produtos composição": "Cadastros › Estoque composição",
+    "Cadastros › Produtos modelo": "Cadastros › Estoque modelo",
 }
 
 

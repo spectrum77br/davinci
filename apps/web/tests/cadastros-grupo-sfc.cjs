@@ -11,7 +11,8 @@
 //  - os endereços antigos: /marcas, /redes-sociais, /cadastro-centro-custo e /cadastro-produtos
 //    (nuxt.config.ts) e /cadastros (pages/cadastros/index.vue, como o clique em Cadastros);
 //  - M-442 (04/12/2026): o clique em Cadastros no menu lateral e o /cadastros abrem a aba de entrada
-//    (Categoria de venda) para quem a vê, mesmo com outra aba antes em A–Z;
+//    (Categoria de venda; desde a M-654, 08/12/2026, Centro de custo) para quem a vê, mesmo com
+//    outra aba antes em A–Z;
 //  - a segunda fileira (components/CadastrosSubAbas.vue) no desenho da primeira (RouteTabs sem
 //    `sub`), logo abaixo dela em todas as telas do grupo;
 //  - Lojas e-mail / celular / servidor (pages/cadastros/lojas.vue, setup de verdade com API falsa
@@ -65,23 +66,25 @@ const rotulos = (tabs) => tabs.map((t) => t.label)
 const tos = (tabs) => tabs.map((t) => t.to)
 
 // ═══════════════════════════════════════════════ lib/navGroups
+// M-654 (08/12/2026): Produtos categoria/composição/condições/cor/modelo viraram Estoque … e
+// Categoria de venda virou Venda categoria (só o nome; os caminhos ficam).
 const SUBABAS = [
-  ['Categoria de venda', '/cadastros/categoria-venda', 'cadastro_produtos'],
   ['Centro de custo', '/cadastros/centro-custo', 'cadastro_produtos'],
   ['Contas celular', '/cadastros/lojas-celular', 'cadastro'],
   ['Contas e-mail', '/cadastros/lojas-email', 'cadastro'],
   ['Contas servidor', '/cadastros/lojas-servidor', 'cadastro'],
+  ['Estoque categoria', '/cadastros/produtos-categoria', 'cadastro_produtos'],
+  ['Estoque composição', '/cadastros/produtos-composicao', 'cadastro_produtos'],
+  ['Estoque condições', '/cadastros/produtos-condicoes', 'cadastro_produtos'],
+  ['Estoque cor', '/cadastros/produtos-cor', 'cadastro_produtos'],
+  ['Estoque modelo', '/cadastros/produtos-modelo', 'cadastro_produtos'],
   ['Marcas', '/cadastros/marcas', 'marcas'],
   // M-533 (06/12/2026): só de administrador (adminOnly, sem resource).
   ['Origem fiscal', '/cadastros/origem-fiscal', undefined],
   ['Pedidos transições', '/cadastros/pedidos-transicoes', 'cadastro_produtos'],
-  ['Produtos categoria', '/cadastros/produtos-categoria', 'cadastro_produtos'],
-  ['Produtos composição', '/cadastros/produtos-composicao', 'cadastro_produtos'],
-  ['Produtos condições', '/cadastros/produtos-condicoes', 'cadastro_produtos'],
-  ['Produtos cor', '/cadastros/produtos-cor', 'cadastro_produtos'],
-  ['Produtos modelo', '/cadastros/produtos-modelo', 'cadastro_produtos'],
   ['Redes sociais', '/cadastros/redes-sociais', 'redes_sociais'],
   ['Tag de envio', '/cadastros/tag-envio', 'cadastro_produtos'],
+  ['Venda categoria', '/cadastros/categoria-venda', 'cadastro_produtos'],
 ]
 {
   // Nomes e ordem exatos do pedido, que é a A–Z (localeCompare pt-BR); cada sub-aba com caminho
@@ -108,12 +111,12 @@ const SUBABAS = [
   // O clique em Cadastros: a primeira sub-aba que a pessoa vê.
   const aba = (u) => nav.allowedTabs(nav.TABS_CADASTROS, u).find((t) => t.label === 'Cadastros')
   const ADMIN = P({ role: 'admin' })
-  assert.equal(aba(ADMIN).to, '/cadastros/categoria-venda', 'administrador: Categoria de venda')
+  assert.equal(aba(ADMIN).to, '/cadastros/centro-custo', 'administrador: Centro de custo (M-654)')
   assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, ADMIN)), nomes, 'administrador vê as 15 (M-533: com Origem fiscal)')
   const casos = [
     // [permissões, sub-abas que vê]
     [{ cadastro: v }, ['Contas celular', 'Contas e-mail', 'Contas servidor']],
-    [{ cadastro_produtos: v }, ['Categoria de venda', 'Centro de custo', 'Pedidos transições', 'Produtos categoria', 'Produtos composição', 'Produtos condições', 'Produtos cor', 'Produtos modelo', 'Tag de envio']],
+    [{ cadastro_produtos: v }, ['Centro de custo', 'Estoque categoria', 'Estoque composição', 'Estoque condições', 'Estoque cor', 'Estoque modelo', 'Pedidos transições', 'Tag de envio', 'Venda categoria']],
     [{ marcas: v }, ['Marcas']],
     [{ redes_sociais: v }, ['Redes sociais']],
     [{ marcas: v, redes_sociais: v }, ['Marcas', 'Redes sociais']],
@@ -132,9 +135,10 @@ const SUBABAS = [
 
 // ═══════════════════════════════════════════════ M-442: a aba de entrada do grupo Cadastros
 {
-  // Marcada num lugar só: Categoria de venda.
+  // Marcada num lugar só: Centro de custo (M-654; era Categoria de venda, hoje Venda categoria).
   const entradas = [...nav.TABS_CADASTROS, ...nav.TABS_CADASTROS_GRUPO, ...nav.TABS_INTEGRACOES].filter((t) => t.entrada)
-  assert.deepEqual(tos(entradas), ['/cadastros/categoria-venda'])
+  assert.deepEqual(tos(entradas), ['/cadastros/centro-custo'])
+  assert.deepEqual(rotulos(entradas), ['Centro de custo'])
 
   const ADMIN = P({ role: 'admin' })
   const com = (...recursos) => P({ role: 'user', permissions: Object.fromEntries(recursos.map((r) => [r, v])) })
@@ -291,8 +295,8 @@ const SUBABAS = [
   const [mw] = capturado.middleware
   const ir = (u, to = { query: {}, hash: '' }) => { usuario = u; return mw(to) }
   assert.deepEqual(ir(P({ role: 'admin' }), { query: { x: '1' }, hash: '#a' }), {
-    alvo: { path: '/cadastros/categoria-venda', query: { x: '1' }, hash: '#a' }, opts: { replace: true },
-  }, 'admin: Categoria de venda, com a query')
+    alvo: { path: '/cadastros/centro-custo', query: { x: '1' }, hash: '#a' }, opts: { replace: true },
+  }, 'admin: Centro de custo (M-654), com a query')
   assert.equal(ir(P({ role: 'user', permissions: { cadastro: v } })).alvo.path, '/cadastros/lojas-celular', 'quem via a tela Cadastros: Lojas celular')
   assert.equal(ir(P({ role: 'user', permissions: { redes_sociais: v } })).alvo.path, '/cadastros/redes-sociais')
   assert.equal(ir(P({ role: 'user', permissions: { lojas_info: v } })).alvo, '/403', 'sem nenhuma sub-aba: 403, como o middleware permission')

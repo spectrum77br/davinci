@@ -393,7 +393,7 @@ async function principal() {
       ]) {
         assert.ok(mm.includes(trecho), `Margem mínima (ADM) fala de: ${trecho}`)
       }
-      assert.ok(mm.endsWith('Categoria desmarcada em Cadastros › Categoria de venda fica fora deste cálculo.'), 'a frase nova no fim do item')
+      assert.ok(mm.endsWith('Categoria desmarcada em Cadastros › Venda categoria fica fora deste cálculo.'), 'a frase nova no fim do item (M-655: nome novo da sub-aba)')
       for (const antigo of ['a menor marg da conta e a Margem mínima', 'uma marg ou a comissão.']) {
         assert.ok(!tudoC.includes(antigo), `saiu: ${antigo}`)
       }

@@ -43,7 +43,11 @@ const transpile = (source, module = ts.ModuleKind.CommonJS) => ts.transpileModul
   assert.ok(!exp.TABS_CADASTROS.some((t) => t.label === 'Centro de custo'), 'fora da primeira fileira')
   const labels = exp.TABS_CADASTROS_GRUPO.map((t) => t.label)
   const i = labels.indexOf('Centro de custo')
-  assert.deepEqual(labels.slice(i - 1, i + 2), ['Categoria de venda', 'Centro de custo', 'Contas celular'], 'Centro de custo no lugar da ordem alfabética')
+  // M-654 (08/12/2026): Categoria de venda virou Venda categoria (vai para o fim); Centro de custo
+  // passou a ser a primeira da fileira e a aba de entrada do grupo.
+  assert.equal(i, 0, 'Centro de custo é a primeira em A–Z')
+  assert.deepEqual(labels.slice(i, i + 2), ['Centro de custo', 'Contas celular'], 'Centro de custo no lugar da ordem alfabética')
+  assert.equal(exp.TABS_CADASTROS_GRUPO[i].entrada, true, 'a aba de entrada de Cadastros (M-654)')
   const aba = exp.TABS_CADASTROS_GRUPO[i]
   assert.equal(aba.to, '/cadastros/centro-custo')
   assert.equal(aba.resource, 'cadastro_produtos', 'mesma permissão de Cadastros › Produtos')

@@ -179,7 +179,7 @@ console.log('pricing contas só ADM: template ok')
   assert.ok(item, 'item Margem mínima (ADM)')
   assert.ok(item.texto.includes('a folga entre a menor marg das categorias que obedecem à margem mínima e a Margem mínima'))
   assert.ok(item.texto.includes('Muda sozinho quando mudam a Margem mínima, uma marg, a comissão ou a marcação da categoria.'))
-  assert.ok(item.texto.endsWith('Categoria desmarcada em Cadastros › Categoria de venda fica fora deste cálculo.'))
+  assert.ok(item.texto.endsWith('Categoria desmarcada em Cadastros › Venda categoria fica fora deste cálculo.'))
   for (const antigo of ['a menor marg da conta e a Margem mínima', 'uma marg ou a comissão.']) {
     assert.ok(!JSON.stringify(AJUDA).includes(antigo), `saiu: ${antigo}`)
   }

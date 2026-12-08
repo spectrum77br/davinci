@@ -113,8 +113,8 @@ export function abasEmOrdemAZ(tabs: RouteTab[]): RouteTab[] {
 // na M-172 e Produtos composição e Produtos modelo na M-208), também em A–Z pelo nome (ordenada
 // aqui na hora, como a primeira fileira). Ela fica
 // marcada em todas as sub-abas (e o item Cadastros
-// do menu lateral também) e o clique leva à primeira sub-aba que a pessoa vê (administrador:
-// Categoria de venda). Marcas, Redes sociais, Produtos e Centro de custo saíram da primeira fileira
+// do menu lateral também) e o clique leva à aba de entrada ou à primeira sub-aba que a pessoa vê
+// (administrador: Centro de custo, M-654). Marcas, Redes sociais, Produtos e Centro de custo saíram da primeira fileira
 // e vieram para cá; a tela Cadastros de antes virou Lojas e-mail / Lojas celular / Lojas servidor
 // e a de Cadastros › Produtos, Produtos categoria / condições / cor, Tag de envio e Categoria de
 // venda.
@@ -142,19 +142,23 @@ export const TABS_CADASTROS_GRUPO: RouteTab[] = abasEmOrdemAZ([
   // Cadastros › Produtos (M-29, 24/11/2026), uma sub-aba por tipo (pages/cadastro-produtos.vue):
   // a lista oficial de categorias, condições, cores e tags de envio, lida pelo Produtos 2, e as
   // categorias de venda (os grupos de margem/frete da aba Contas da Tabela de Preços).
-  { to: '/cadastros/produtos-categoria', label: 'Produtos categoria', resource: 'cadastro_produtos' },
-  { to: '/cadastros/produtos-condicoes', label: 'Produtos condições', resource: 'cadastro_produtos' },
-  { to: '/cadastros/produtos-cor', label: 'Produtos cor', resource: 'cadastro_produtos' },
+  // M-654 (08/12/2026, dono: "o padrão é tabela e depois o que ela significa para a tabela"):
+  // Produtos categoria/condições/cor/composição/modelo viraram Estoque …, e Categoria de venda
+  // virou Venda categoria. Só o nome: caminhos, tabelas e permissões ficam.
+  { to: '/cadastros/produtos-categoria', label: 'Estoque categoria', resource: 'cadastro_produtos' },
+  { to: '/cadastros/produtos-condicoes', label: 'Estoque condições', resource: 'cadastro_produtos' },
+  { to: '/cadastros/produtos-cor', label: 'Estoque cor', resource: 'cadastro_produtos' },
   // M-208 (01/12/2026): as composições (Kit 1 = +a001 …) e os modelos (M1 Listrada …) de cada
-  // centro de custo, lidos pelo cadastro do Produtos 2. Entram sozinhas depois de Produtos
-  // categoria e de Produtos cor (abasEmOrdemAZ).
-  { to: '/cadastros/produtos-composicao', label: 'Produtos composição', resource: 'cadastro_produtos' },
-  { to: '/cadastros/produtos-modelo', label: 'Produtos modelo', resource: 'cadastro_produtos' },
+  // centro de custo, lidos pelo cadastro do Produtos 2. Entram sozinhas depois de Estoque
+  // categoria e de Estoque cor (abasEmOrdemAZ).
+  { to: '/cadastros/produtos-composicao', label: 'Estoque composição', resource: 'cadastro_produtos' },
+  { to: '/cadastros/produtos-modelo', label: 'Estoque modelo', resource: 'cadastro_produtos' },
   { to: '/cadastros/tag-envio', label: 'Tag de envio', resource: 'cadastro_produtos' },
-  { to: '/cadastros/categoria-venda', label: 'Categoria de venda', resource: 'cadastro_produtos', entrada: true },
+  { to: '/cadastros/categoria-venda', label: 'Venda categoria', resource: 'cadastro_produtos' },
   // Centro de custo (M-76, 25/11/2026): Celular, Eletro, Mala e os novos — a fonte do menu
   // "Centro de custo" das Categorias de venda. Vê quem vê Produtos; mexer, só admin.
-  { to: '/cadastros/centro-custo', label: 'Centro de custo', resource: 'cadastro_produtos' },
+  // M-654 (08/12/2026): é a aba de entrada de Cadastros (era Venda categoria).
+  { to: '/cadastros/centro-custo', label: 'Centro de custo', resource: 'cadastro_produtos', entrada: true },
   // Pedidos transições (M-172, 29/11/2026): o quadro de transições de situação dos pedidos de
   // venda (origem → destino, as três ações e o Status), em paralelo ao sistema de hoje — nada é
   // executado por ele. Vê quem vê Produtos; criar, editar e excluir, só admin. Entra sozinha
@@ -182,7 +186,7 @@ export const TABS_USUARIOS: RouteTab[] = [
 // já entra no lugar certo, em qualquer posição da lista abaixo. Desde a M-148 a segunda fileira
 // do grupo Cadastros (acima) também; as outras (Integrações, Configurações…) seguem na ordem
 // escrita. O menu lateral usa a mesma lista, mas o item "Cadastros" abre a aba de entrada
-// (Categoria de venda, M-442) mesmo com outra antes em A–Z; quem não a vê cai na primeira que vê.
+// (Centro de custo desde a M-654; antes Categoria de venda, M-442) mesmo com outra antes em A–Z; quem não a vê cai na primeira que vê.
 export const TABS_CADASTROS: RouteTab[] = abasEmOrdemAZ([
   { to: '/companies', label: 'Empresas', resource: 'empresa' },
   // Contabilidade (ex-Emissão de Serviço, 23/10/2026) mora ao lado de Empresas — Eduardo,
@@ -193,8 +197,8 @@ export const TABS_CADASTROS: RouteTab[] = abasEmOrdemAZ([
   // partida: para cada pessoa a aba leva à primeira sub-aba que ela vê (allowedTabs).
   { to: '/cadastros', label: 'Cadastros', abas: TABS_CADASTROS_GRUPO },
   { to: '/store-info', label: 'Contas', resource: 'lojas_info' },
-  // M-496 (05/12/2026): a aba Segmentos saiu; o endereço antigo leva a Categoria de venda
-  // (middleware/admin-segments.global.ts).
+  // M-496 (05/12/2026): a aba Segmentos saiu; o endereço antigo leva a Venda categoria
+  // (/cadastros/categoria-venda; middleware/admin-segments.global.ts).
   // Padrões de e-mail por marca e canal (logo, assinatura, prévia, teste).
   { to: '/email-padroes', label: 'E-mails', resource: 'email_padroes' },
   // Biblioteca de legendas do robô de postagem (Eduardo, 16/09/2026): cadastro

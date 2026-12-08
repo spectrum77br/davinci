@@ -104,8 +104,8 @@ const AJUDA_CADASTRO = {
       titulo: 'Como ler os campos',
       itens: [
         { termo: 'Asterisco (*)', texto: 'campo obrigatório. É só um aviso: nada é recusado.' },
-        { termo: 'Composição', texto: 'grava na hora; uma só, das cadastradas para o centro de custo do produto (Cadastros › Produtos composição). No kit, vem sozinha quando o código bate com a estrutura.' },
-        { termo: 'Produto modelo', texto: 'grava na hora; um só, dos cadastrados para o centro de custo do produto (Cadastros › Produtos modelo).' },
+        { termo: 'Composição', texto: 'grava na hora; uma só, das cadastradas para o centro de custo do produto (Cadastros › Estoque composição). No kit, vem sozinha quando o código bate com a estrutura.' },
+        { termo: 'Produto modelo', texto: 'grava na hora; um só, dos cadastrados para o centro de custo do produto (Cadastros › Estoque modelo).' },
         // M-251 (02/12/2026): o campo novo, logo depois do Produto modelo (a ordem da tela). M-514
         // (06/12/2026): mostra só o gravado; saiu a frase do cinza (o modelo da Importação no lugar).
         { termo: 'Produto modelo fabricante', texto: 'o administrador digita; grava ao sair do campo e vale em todas as tags.' },
@@ -129,7 +129,7 @@ const AJUDA_CADASTRO = {
         { termo: 'Prioridade', texto: 'o sistema envia primeiro a tag escolhida, se tiver estoque, e troca o produto nos pedidos Em aberto. Só em produto simples com o mesmo número em outra tag; vale para o número inteiro.' },
         // M-372 (03/12/2026): a janela das regras.
         { termo: 'Regras de prioridade', texto: 'a geral dá a ordem das tags; a específica vale mais, nos dias e horários marcados, pela hora em que o pedido entrou. Sai pela primeira tag com estoque.' },
-        { termo: 'Condição', texto: 'grava na hora; uma só: Novo ou Salvado (as de Cadastros › Produtos condições).' },
+        { termo: 'Condição', texto: 'grava na hora; uma só: Novo ou Salvado (as de Cadastros › Estoque condições).' },
         { termo: 'Condição de venda', texto: 'regra especial de margem do produto; abre uma janela própria.' },
         // M-533 (06/12/2026): a aba Fiscal, a última da ficha (depois da Estrutura): Origem fiscal, NCM e DUIMP padrão,
         // na ordem da tela. NCM e DUIMP padrão com o texto de antes.

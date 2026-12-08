@@ -208,11 +208,11 @@ def campos(composicao: ComposicaoDoProduto, modelo: CadastroCentro | None) -> di
 # --------------------------------------------------------------- a escolha (PUT)
 
 MSG_COMPOSICAO = (
-    "Composição não encontrada: ela pode ter sido excluída em Cadastros › Produtos composição. "
+    "Composição não encontrada: ela pode ter sido excluída em Cadastros › Estoque composição. "
     "Feche e abra o produto de novo."
 )
 MSG_MODELO = (
-    "Modelo não encontrado: ele pode ter sido excluído em Cadastros › Produtos modelo. Feche e "
+    "Modelo não encontrado: ele pode ter sido excluído em Cadastros › Estoque modelo. Feche e "
     "abra o produto de novo."
 )
 MSG_SEM_CENTRO = "Escolha o centro de custo antes."

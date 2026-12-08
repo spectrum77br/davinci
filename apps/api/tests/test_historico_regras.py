@@ -108,18 +108,19 @@ def test_sub_abas_de_cadastros_tem_nome():
             "/cadastros/tag-envio",
         )
     } == {
-        "/cadastros/categoria-venda": "Cadastros › Categoria de venda",
+        # M-654 (08/12/2026): Venda categoria e Estoque … (eram Categoria de venda e Produtos …).
+        "/cadastros/categoria-venda": "Cadastros › Venda categoria",
         "/cadastros/centro-custo": "Cadastros › Centro de custo",
         "/cadastros/lojas-celular": "Cadastros › Contas celular",
         "/cadastros/lojas-email": "Cadastros › Contas e-mail",
         "/cadastros/lojas-servidor": "Cadastros › Contas servidor",
         "/cadastros/marcas": "Cadastros › Marcas",
         "/cadastros/origem-fiscal": "Cadastros › Origem fiscal",
-        "/cadastros/produtos-categoria": "Cadastros › Produtos categoria",
-        "/cadastros/produtos-composicao": "Cadastros › Produtos composição",
-        "/cadastros/produtos-condicoes": "Cadastros › Produtos condições",
-        "/cadastros/produtos-cor": "Cadastros › Produtos cor",
-        "/cadastros/produtos-modelo": "Cadastros › Produtos modelo",
+        "/cadastros/produtos-categoria": "Cadastros › Estoque categoria",
+        "/cadastros/produtos-composicao": "Cadastros › Estoque composição",
+        "/cadastros/produtos-condicoes": "Cadastros › Estoque condições",
+        "/cadastros/produtos-cor": "Cadastros › Estoque cor",
+        "/cadastros/produtos-modelo": "Cadastros › Estoque modelo",
         "/cadastros/redes-sociais": "Cadastros › Redes sociais",
         "/cadastros/tag-envio": "Cadastros › Tag de envio",
     }

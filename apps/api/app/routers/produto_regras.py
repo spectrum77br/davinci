@@ -576,7 +576,7 @@ async def _centro(session: AsyncSession, v: Any) -> UUID | None:
 
 
 _MSG_COR = (
-    "Cor não encontrada: ela pode ter sido excluída em Cadastros › Produtos cor. Feche e abra o "
+    "Cor não encontrada: ela pode ter sido excluída em Cadastros › Estoque cor. Feche e abra o "
     "produto de novo."
 )
 
@@ -604,8 +604,8 @@ async def _cor(session: AsyncSession, v: Any) -> UUID | None:
 
 
 _MSG_CONDICAO = (
-    "Condição não encontrada: ela pode ter sido excluída em Cadastros › Produtos condições. Feche e abra o "
-    "produto de novo."
+    "Condição não encontrada: ela pode ter sido excluída em Cadastros › Estoque condições. "
+    "Feche e abra o produto de novo."
 )
 # Quantas condições cabem num pedido de troca da lista inteira (o tipo tem 3 hoje).
 CONDICOES_MAX = 50

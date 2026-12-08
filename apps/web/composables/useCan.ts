@@ -253,7 +253,7 @@ export const RESOURCE_LABELS: Record<Resource, string> = {
   email_padroes: 'E-mails (padrões)',
   // M-148: a tela Cadastros › Produtos virou cinco sub-abas de Cadastros (mais Centro de custo).
   // M-172: a sub-aba Pedidos transições (o quadro de transições de situação) também.
-  cadastro_produtos: 'Produtos — sub-abas Categoria de venda, Centro de custo, Pedidos transições, Produtos categoria, condições e cor e Tag de envio (ver; criar, editar e excluir só admin)',
+  cadastro_produtos: 'Produtos — sub-abas Venda categoria, Centro de custo, Pedidos transições, Estoque categoria, composição, condições, cor e modelo e Tag de envio (ver; criar, editar e excluir só admin)',
   ouvidoria: 'Robôs (Ouvidoria)',
   denuncia: 'Denúncia (Anúncios, Denúncias, Casos)',
   usuarios: 'Usuários',
