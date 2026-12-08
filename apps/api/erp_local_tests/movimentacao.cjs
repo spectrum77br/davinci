@@ -1707,3 +1707,19 @@ test('M-658: Consulta (aba Produtos só de consulta) — the same: the Descriç�
  assert.equal(d.querySelector('[data-cons-row="b010.pi"]'),null);
  assert.equal(parseInt(d.querySelector('table.cons-grid').style.minWidth,10),larguraBase-240+desc);
 });
+
+test('M-644/M-658: Movimentação search keeps model, maker and colour after shortening; width covers the unfiltered tab',async()=>{
+ for(const shortened of [false,true]){
+  const e=await setup(),rows=[
+   {sku:'b096.20+a075+bp003+a076',nome:shortened?'Mala 20 Acessorios':'Mala ME1 Executivo 20 Acessorios',produto_modelo:'ME1 Executivo',cor:'Preto'},
+   {sku:'b001.24',nome:shortened?'Mala tamanho 24':'Mala M2 Lisa tamanho 24 - Branca (DT - DTLG014 - DT16)',produto_modelo:'M2 Lisa',produto_modelo_fabricante:'DT - DTLG014 - DT16',cor:'Branco'},
+   {sku:'b001.20',nome:shortened?'Mala tamanho 20':'Mala M2 Lisa tamanho 20',produto_modelo:'M2 Lisa'},
+   {sku:'dg009+a004+a019',nome:shortened?'Uranyx S7 32.256 + Relógio + Tag':'Uranyx S7 32.256 - Cinza + Relógio + Tag',cor:'Cinza'},
+  ];
+  e.f.mudar=()=>rows.map(r=>({...linha(r.sku,r),produto_modelo_fabricante:r.produto_modelo_fabricante}));await e.entrar();
+  const width=e.d.querySelector('table.mov-grid').style.minWidth;
+  const search=async value=>{const q=e.d.querySelector('[data-mov-q]');q.value=value;q.form.dispatchEvent(new e.w.Event('submit',{bubbles:true,cancelable:true}));await settle();};
+  for(const [q,wanted] of [['me1',[rows[0].sku]],['dtlg014',[rows[1].sku]],['m2 lisa',[rows[2].sku,rows[1].sku]],['cinza',[rows[3].sku]],['branco',[rows[1].sku]]]){await search(q);assert.deepEqual(e.skus().sort(),wanted.sort());assert.equal(e.d.querySelector('table.mov-grid').style.minWidth,width);}
+  if(shortened){await search('branca');assert.deepEqual(e.skus(),[]);}
+ }
+});

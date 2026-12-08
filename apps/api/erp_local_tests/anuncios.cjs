@@ -197,7 +197,7 @@ async function setupCom(f,{prazo=0}={}){
  w.fetch=(url,options)=>f.handle(url,options);
  // Um eval só: o const/let do alto dos arquivos não é visto de um segundo eval. A ponte (só do teste)
  // encurta os prazos do Atualizar e manda reler a lista.
- w.eval(code+'\n;window.__anuTeste={tempos:atualizarTempos,reler(){anuKey=null;anuRender();},aoVivo:itens=>stockChangesApply(itens),estado:()=>refresh()};');
+ w.eval(code+'\n;window.__anuTeste={description:anuProdutoNome,excelValue:anuExcelValue,tempos:atualizarTempos,reler(){anuKey=null;anuRender();},aoVivo:itens=>stockChangesApply(itens),estado:()=>refresh()};');
  await settle();
  d.querySelector('nav [data-page=products]').click();
  const e={dom,w,d,f};
@@ -1800,7 +1800,7 @@ test('M-467: the saved order — broken = factory, repeated and unknown out, a m
 
 // M-658 (08/12/2026): o "Nome do produto" é o nome de AGORA do cadastro do ERP (o products.name do state, como
 // gravado), achado pelo código do produto vinculado; antes vinha o nome guardado na cópia do DaVinci
-// (produto_nome da linha), que ficava antigo. Produto que o ERP não tem mais fica com o da cópia. A célula mostra
+// (produto_nome da linha), que ficava antigo. Sem o produto no ERP, a célula fica vazia. A célula mostra
 // o texto inteiro, sem "…" (.desc-inteira, só nela: o Nome do anúncio continua como é) e a coluna tem os 240px de
 // sempre ou a largura do maior nome do cadastro (sem tela para medir, 6,5px por letra + 16 de recuo + 2 de folga).
 test('M-658: Anúncios — the Nome do produto is the current name of the ERP product (b007.8.12.20.24 = "Mala ABS 8.12.20.24"), whole and with no "…"; the Nome do anúncio stays as it is',async()=>{
@@ -1817,7 +1817,7 @@ test('M-658: Anúncios — the Nome do produto is the current name of the ERP pr
  comCss(e);const css=el=>e.w.getComputedStyle(el),table=()=>d.querySelector('table.lst-grid');
  assert.equal(e.text('MLB1','Nome do produto'),'Mala ABS 8.12.20.24','o nome de agora do cadastro, não o da cópia');
  assert.equal(e.cell('MLB1','Nome do produto').title,'Mala ABS 8.12.20.24');
- assert.equal(e.text('222','Nome do produto'),'Nome da cópia','sem o produto no ERP, o da cópia');
+ assert.equal(e.text('222','Nome do produto'),'—','sem o produto no ERP, não usa o texto antigo da cópia');
  assert.equal(e.text('sem-vinculo','Nome do produto'),'—');
  // Só a célula do Nome do produto ganha a classe; o Nome do anúncio continua como é (texto, classe e corte).
  const produto=e.cell('MLB1','Nome do produto'),anuncio=e.cell('MLB1','Nome do anúncio');
@@ -1832,4 +1832,16 @@ test('M-658: Anúncios — the Nome do produto is the current name of the ERP pr
  assert.equal(table().style.width,`${1792-72-240+desc}px`,'as 11 colunas à vista (sem a Equipe), com o Nome do produto maior');
  assert.equal(table().style.minWidth,table().style.width);
  assert.equal(css(d.querySelector('[data-lst-frame]')).overflowX,'auto');
+});
+
+
+test('M-658: exact SKU selects the current ERP description, missing ERP products stay blank and Excel keeps its existing source',async()=>{
+ const f=fake({products:[{sku:'Exact.SP',name:'Nome atual',kind:'simple',components:[],balances:[]}]});
+ const e=await setupCom(f);
+ const row={situacao:'Vinculado',produto_sku:'Exact.SP',produto_nome:'Nome da cópia'};
+ const evaluate=(_fn,r)=>e.w.__anuTeste.description(r);
+ assert.equal(evaluate('anuProdutoNome',row),'Nome atual');
+ assert.equal(evaluate('anuProdutoNome',{...row,produto_sku:'exact.sp'}),'');
+ assert.equal(evaluate('anuProdutoNome',{...row,produto_sku:'ausente'}),'');
+ assert.equal(e.w.__anuTeste.excelValue('nome_produto',row),'Nome da cópia');
 });

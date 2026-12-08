@@ -712,3 +712,11 @@ test('M-658: Produto x Anúncio — the Nome do produto shows whole in one line 
  const curto=await setup();await curto.open();const t=curto.d.querySelector('table.pxa-grid');
  assert.equal(t.querySelector('col.pxa-col-nome').style.width,'260px');assert.equal(parseInt(t.style.minWidth,10),260+outras);
 });
+
+test('M-658: a product description wider than a narrow frame scrolls so the remaining columns stay reachable',async()=>{
+ const e=await setup();await e.open();const t=e.d.querySelector('table.pxa-grid'),frame=t.parentElement;
+ Object.defineProperty(frame,'clientWidth',{configurable:true,value:200});e.w.anunciosAfterRender();
+ assert.equal(t.classList.contains('pxa-description-scrolls'),true);
+ Object.defineProperty(frame,'clientWidth',{configurable:true,value:1600});e.w.anunciosAfterRender();
+ assert.equal(t.classList.contains('pxa-description-scrolls'),false);
+});

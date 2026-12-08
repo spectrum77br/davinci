@@ -53,7 +53,9 @@ def test_titulo_abas_e_atualizar_com_as_letras_da_tabela_de_precos():
 def test_a_tela_ja_vem_marcada_na_abertura_embutida():
     # Sem isso a faixa apareceria por um instante antes do primeiro desenho.
     js = (STATIC / "navigation.js").read_text(encoding="utf-8")
-    assert "document.body.classList.add('embedded');document.body.dataset.screen=page;" in js
+    assert "document.body.classList.add('embedded');" in js
+    assert "function erpTituloEmbutido(){if(!erpEmbutido())return;document.body.dataset.screen=page;" in js
+    assert "if(erpNivel==='completo')erpTituloEmbutido();" in js
 
 
 def test_o_titulo_do_editor_de_produto_tem_a_regra_dele():

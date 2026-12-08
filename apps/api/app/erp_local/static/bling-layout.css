@@ -1536,3 +1536,8 @@ a.fx-botao{display:inline-flex;align-items:center;text-decoration:none}
 .p2-estrutura .desc-inteira .p2-estrutura-nome{overflow:visible;text-overflow:clip}
 .p2-estrutura-moldura{width:0;min-width:100%}
 .desc-medida{position:absolute;left:-10000px;top:0;visibility:hidden;pointer-events:none;white-space:nowrap;font-family:ui-sans-serif,system-ui,sans-serif,"Apple Color Emoji","Segoe UI Emoji","Segoe UI Symbol","Noto Color Emoji";font-size:12px;font-weight:400;line-height:16px;letter-spacing:0}
+
+/* M-661: as medidas reais do composto vêm da estrutura salva. */
+#product-edit-form [data-p2-medida-real] input[readonly]{background:rgb(246,247,249);color:rgb(74,85,104)}
+/* Em janela estreita, a descrição inteira acompanha a rolagem para liberar as demais colunas. */
+.pxa-grid.pxa-description-scrolls>thead>tr>th.pxa-nome,.pxa-grid.pxa-description-scrolls>tbody>tr>td.pxa-nome{position:static}

@@ -692,7 +692,7 @@ function p2CellsOf(p){
  // guarda "DT-LG014" e o título dizia "DTLG014": os dois acham, também no kit, que nunca teve isso no nome)
  // e com espaço ou hífen um no lugar do outro ("DT LG014", "AL-OB2058" para o campo "AL OB2058").
  const daChina=c.china?[c.china.modelo,c.china.cor,c.china.fornecedor].filter(Boolean):[];
- const achar=[c.cor,...condicoes,...daChina,...daChina.flatMap(v=>[tituloChave(v),v.replace(/[\s-]+/g,' '),v.replace(/[\s-]+/g,'-')])].filter(Boolean).join(' ').toLowerCase();
+ const achar=[c.cor,c.produto_modelo,r?.produto_modelo_fabricante,...condicoes,...daChina,...daChina.flatMap(v=>[tituloChave(v),v.replace(/[\s-]+/g,' '),v.replace(/[\s-]+/g,'-')])].filter(Boolean).join(' ').toLowerCase();
  c.busca=achar?`${achar} ${tituloNorm(achar)}`:'';
  p2CellsCache.set(p,c);return c;
 }

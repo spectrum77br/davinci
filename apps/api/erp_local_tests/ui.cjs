@@ -939,8 +939,8 @@ function porCentroComoServidor(data,box){
 }
 // O PUT de composicao_id / produto_modelo_id como o servidor (routers/produto_regras + conferir_escolha):
 // o tipo certo e o centro que vale (o escolhido — também o deste PUT —, senão o herdado); null ou "" tira.
-const PUT_M210=[['composicao_id','composicoes','_composicao','composicao','uma composição','Composição não encontrada: ela pode ter sido excluída em Cadastros › Produtos composição. Feche e abra o produto de novo.'],
-  ['produto_modelo_id','modelos','_produto_modelo','produto_modelo','um modelo','Modelo não encontrado: ele pode ter sido excluído em Cadastros › Produtos modelo. Feche e abra o produto de novo.']];
+const PUT_M210=[['composicao_id','composicoes','_composicao','composicao','uma composição','Composição não encontrada: ela pode ter sido excluída em Cadastros › Estoque composição. Feche e abra o produto de novo.'],
+  ['produto_modelo_id','modelos','_produto_modelo','produto_modelo','um modelo','Modelo não encontrado: ele pode ter sido excluído em Cadastros › Estoque modelo. Feche e abra o produto de novo.']];
 function porCentroPutComoServidor(data,box,body){
   for(const [campo,lista,chave,code,artigo,naoAchou] of PUT_M210){
     if(!(campo in body))continue;
@@ -1226,7 +1226,7 @@ test('M-204: a centro with no category (a new "Brinquedos" chosen on the product
   const f=await menusEditor(dg115M204(),{rules:regrasDg115M204(),listas:{...listasM73,categorias:[]},centros:centrosM204});
   const m2=await f.abrir('categoria');
   assert.deepEqual(f.opcoes('categoria'),[]);
-  assert.equal(notasM204(m2).at(-1),'Nenhuma categoria em Cadastros › Produtos categoria.');
+  assert.equal(notasM204(m2).at(-1),'Nenhuma categoria em Cadastros › Estoque categoria.');
 });
 
 test('M-204: changing or unchecking the Centro de custo makes the Categoria menu follow the new centro at once, without reloading and without touching the category',async()=>{
@@ -1435,7 +1435,7 @@ test('M-107: Cor comes right before Formato in row 1 — a menu box without the 
   const box=e.caixa('cor');
   assert.ok(box.classList.contains('p2-menu-caixa'));assert.equal(box.type,'button');assert.equal(box.name,'');
   assert.equal(box.querySelector('svg'),null,'sem a seta');
-  assert.equal(box.title,'Só as cores cadastradas em Cadastros › Produtos cor.');
+  assert.equal(box.title,'Só as cores cadastradas em Cadastros › Estoque cor.');
   // Sem cor: "—" em cinza. Nada vem do nome ("… - Vermelho").
   assert.equal(box.textContent,'—');assert.ok(box.classList.contains('is-vazio'));
   // As outras caixas de menu continuam com a seta.
@@ -1475,10 +1475,10 @@ test('M-107: one colour per product, saved at once in the DaVinci (also in modo 
   assert.match(e.notice(),/dg115 ficou sem cor/);
   // O DaVinci recusa (a cor saiu de Cadastros): a caixa volta ao que era e a tela mostra o erro.
   await e.abrir('cor');await e.marcar('cor','Azul');
-  e.box.corRecusa={status:400,body:{detail:{code:'cor_invalida',message:'Cor não encontrada: ela pode ter sido excluída em Cadastros › Produtos cor. Feche e abra o produto de novo.'}}};
+  e.box.corRecusa={status:400,body:{detail:{code:'cor_invalida',message:'Cor não encontrada: ela pode ter sido excluída em Cadastros › Estoque cor. Feche e abra o produto de novo.'}}};
   await e.abrir('cor');await e.marcar('cor','Vermelho');
   assert.equal(e.caixa('cor').textContent,'Azul');assert.equal(e.document.querySelector('[data-p2-menu-box]'),null);
-  assert.equal(e.notice(),'Cor não encontrada: ela pode ter sido excluída em Cadastros › Produtos cor. Feche e abra o produto de novo.');
+  assert.equal(e.notice(),'Cor não encontrada: ela pode ter sido excluída em Cadastros › Estoque cor. Feche e abra o produto de novo.');
   assert.ok(e.document.getElementById('notice').classList.contains('error'));
   // Nada passou pelo ERP (o modo Consulta trava o cadastro, não a Cor) nem deixou o cadastro "sujo".
   assert.equal(e.requests.length,0);assert.equal(mudouM362(e),false);
@@ -1830,7 +1830,7 @@ test('M-109: Custo (R$) right after the Condição (M-122) shows cost_price with
 // Salvado), no grupo VENDA no lugar da Margem mín (%). Condições de mentira só aqui (o fetch é o do teste).
 const condicoesM122=[{id:'K-AV',nome:'Avulso'},{id:'K-NO',nome:'Novo'},{id:'K-SA',nome:'Salvado'}];
 // M-201: a nota perdeu o "Pode marcar mais de uma." (a Condição tem um valor só).
-const notaM122='Só as condições cadastradas em Cadastros › Produtos condições.';
+const notaM122='Só as condições cadastradas em Cadastros › Estoque condições.';
 const z0400Regras=(extra={})=>regrasDg115({sku:'z0400',sku_base:'z0400',...extra});
 const z0400Produto=(extra={})=>dg115({sku:'z0400',name:'Uranyx C68 Plus 24.512 - Azul AVULSO SALVADO',...extra});
 test('M-122: Condição sits in VENDA where the Margem mín was (between Tag de envio and Custo) — the Cor box without arrow and a 280px menu with the Condição names of Cadastros › Produtos A–Z, read each time it opens',async()=>{
@@ -2080,8 +2080,8 @@ test('M-111: Estrutura only in a kit, like Bling — Tipo de estoque Virtual onl
   for(const i of menu.querySelectorAll('input'))assert.equal(i.disabled,true);
   e.caixa('tipo_estoque').click();await ticks();
   // b) a tabela, c) na ordem dos códigos do kit, d) a linha do produto composto (dados de 27/11).
-  assert.deepEqual([...sec.querySelectorAll('thead th')].map(th=>th.textContent),['nº','Componente','Código (SKU)','Qtde','Estoque','Preço custo','Preço custo total','']);
-  const linha=tr=>[...tr.cells].map(td=>td.querySelector('input:not([type=hidden])')?.value??td.textContent);
+  assert.deepEqual([...sec.querySelectorAll('thead th')].map(th=>th.textContent),['nº','Componente','Código (SKU)','Qtde','Medida (cm)','Peso (kg)','Estoque','Preço custo','Preço custo total','']);
+  const linha=tr=>[...tr.cells].filter((_,i)=>i!==4&&i!==5).map(td=>td.querySelector('input:not([type=hidden])')?.value??td.textContent);
   assert.deepEqual([...sec.querySelectorAll('tbody tr')].map(linha),[
     ['1','Uranyx A17 Pro Max 12.128 - Branco','dg054.sp','1,00','193,00','630,00','630,00',''],
     ['2','Relógio Uranyx USW10','a004.sp','1,00','116,00','65,00','65,00',''],
@@ -2106,7 +2106,7 @@ test('M-111: Qtde, adding or removing a part redo the sums at once; saving asks 
   const e=await menusEditor(kit054(),{rules:regrasKit054(),others:pecas054()});
   const d=e.document,sec=()=>d.querySelector('[data-product-section=structure]');
   d.querySelector('[data-product-edit-tab=structure]').click();
-  const kit=()=>{const c=[...sec().querySelector('tfoot tr').cells].map(td=>td.textContent);return [c[4],c[6]];};
+  const kit=()=>{const c=[...sec().querySelector('tfoot tr').cells].map(td=>td.textContent);return [c[6],c[8]];};
   const q=sec().querySelectorAll('[name=quantity]')[1];q.value='2';q.dispatchEvent(new e.w.Event('input',{bubbles:true}));
   assert.equal(sec().querySelectorAll('tbody tr')[1].querySelector('[data-p2-estrutura-total]').textContent,'130,00');
   // Estoque do kit = o menor (estoque ÷ Qtde), para baixo: 116 ÷ 2 = 58.
@@ -2119,7 +2119,7 @@ test('M-111: Qtde, adding or removing a part redo the sums at once; saving asks 
   const nova=sec().querySelectorAll('tbody tr')[2],sel=nova.querySelector('select[name=sku]');
   assert.ok(sel);assert.equal(nova.cells[0].textContent,'3');assert.ok(sel.closest('.p2-estrutura-comp'));
   sel.value='a019.sp';sel.dispatchEvent(new e.w.Event('change',{bubbles:true}));
-  assert.deepEqual([...nova.cells].slice(2,7).map(td=>td.querySelector('input')?.value??td.textContent),['a019.sp','1,00','98,00','22,00','22,00']);
+  assert.deepEqual([...nova.cells].filter((_,i)=>i!==4&&i!==5).slice(2,7).map(td=>td.querySelector('input')?.value??td.textContent),['a019.sp','1,00','98,00','22,00','22,00']);
   assert.deepEqual(kit(),['58,00','782,00']);
   assert.equal(mudouM362(e),true);
   // Fechar: o motivo na janela; vai a composição com a quantidade guardada de quem não mudou.
@@ -2157,7 +2157,7 @@ test('M-111: in modo Consulta Qtde, the trash and the button are off; a part wit
   const zs=z.document.querySelector('[data-product-section=structure]');
   assert.deepEqual([...zs.querySelectorAll('tbody tr')].map(tr=>[tr.querySelector('[data-p2-estrutura-estoque]').textContent,tr.querySelector('[data-p2-estrutura-custo]').textContent,tr.querySelector('[data-p2-estrutura-total]').textContent]),[['193,00','0,00','0,00'],['0,00','65,00','65,00'],['98,00','22,00','22,00']]);
   const fim=[...zs.querySelector('tfoot tr').cells].map(td=>td.textContent);
-  assert.deepEqual([fim[4],fim[6]],['0,00','87,00']);
+  assert.deepEqual([fim[6],fim[8]],['0,00','87,00']);
 });
 
 // M-358 (03/12/2026): embaixo das divisões, as abas Envio | Especificações | Estrutura (só no kit), uma por vez;
@@ -2209,10 +2209,10 @@ test('M-358: the tabs, the selos and the Estrutura table with the real CSS — t
   assert.deepEqual([css(aba('structure')).backgroundColor,css(aba('structure')).borderTopColor],['rgb(255, 255, 255)','rgb(229, 231, 235)']);
   aba('structure').click();assert.deepEqual(abertasM358(d),['structure']);
   const t=d.querySelector('table.p2-estrutura'),texto=tr=>[...tr.cells].map(td=>td.querySelector('input:not([type=hidden])')?.value??td.textContent);
-  assert.equal(t.tBodies[0].rows.length,3);assert.deepEqual(texto(t.tFoot.rows[0]),['','Produto composto','dg054.sp+a003.sp+a004.sp','','103,00','','735,00','']);
-  for(const tr of t.rows)assert.deepEqual([...tr.cells].map(c=>css(c).textAlign),['center','left','center','center','center','center','center','center']);
+  assert.equal(t.tBodies[0].rows.length,3);assert.deepEqual(texto(t.tFoot.rows[0]),['','Produto composto','dg054.sp+a003.sp+a004.sp','','17 × 9 × 5','0,45','103,00','','735,00','']);
+  for(const tr of t.rows)assert.deepEqual([...tr.cells].map(c=>css(c).textAlign),['center','left','center','center','center','center','center','center','center','center']);
   assert.deepEqual([css(t.tHead.rows[0]).height,css(t.tHead.rows[0].cells[1]).fontSize,css(t.tHead.rows[0].cells[1]).fontWeight],['28px','11px','700']);
-  assert.deepEqual([...t.tFoot.rows[0].cells].map(c=>[css(c).fontWeight,css(c).backgroundColor]),Array(8).fill(['700','rgb(255, 255, 255)']));
+  assert.deepEqual([...t.tFoot.rows[0].cells].map(c=>[css(c).fontWeight,css(c).backgroundColor]),Array(10).fill(['700','rgb(255, 255, 255)']));
   const q=css(t.querySelector('.p2-estrutura-qtde'));assert.equal(q.textAlign,'center');assert.match(q.borderTopColor+q.backgroundColor,/^(transparent|rgba\(0, 0, 0, 0\)){2}$/);
   // Os selos: os dois textos iguais, a 8px um do outro.
   const m=await mediaEditor(comLinha(),{media:{...mediaRow,fotos_count:3,videos_count:4}});withRealCss(m.document);
@@ -2255,7 +2255,7 @@ test('M-358: an error in a field of a hidden tab opens the tab of the field befo
   // Número recusado com as peças também mexidas: o errado no alto (medida, custo), sempre à vista, não muda a aba;
   // com o alto certo, o errado é das peças (a Qtde, ou a conta de um kit dentro do kit): abre a Estrutura.
   for(const [code,campos,aba] of [
-   ['invalid_precision',{gross_weight_kg:'0.4567'},'shipping'],['invalid_precision',{cost_price:'630,12345'},'shipping'],['invalid_number',{width_cm:'-1'},'shipping'],['invalid_number',{length_cm:'99999999'},'shipping'],
+   ['invalid_precision',{gross_weight_kg:'0.4567'},'structure'],['invalid_precision',{cost_price:'630,12345'},'shipping'],['invalid_number',{width_cm:'-1'},'structure'],['invalid_number',{length_cm:'99999999'},'structure'],
    ['invalid_precision',{gross_weight_kg:'0.456',cost_price:'630,1234'},'structure'],['invalid_precision',{quantity:'1,2345'},'structure'],['invalid_number',{quantity:'99999999'},'structure'],
   ]){
    const e=await abre(),plain=e.w.fetch,form=e.document.querySelector('#product-edit-form'),caso=JSON.stringify([code,campos]);let enviado;
@@ -3451,8 +3451,8 @@ test('M-211: row 1 is Nome (3 columns) | Composição | Produto modelo | Cor | F
   }
   assert.equal(b.caixa('composicao').textContent,'—');assert.ok(b.caixa('composicao').classList.contains('is-vazio'));
   assert.equal(b.caixa('produto_modelo').textContent,'M1 Listrada');assert.ok(!b.caixa('produto_modelo').classList.contains('is-vazio'));
-  assert.equal(b.caixa('composicao').title,'Só as composições do centro de custo Mala (Cadastros › Produtos composição).');
-  assert.equal(b.caixa('produto_modelo').title,'Só os modelos do centro de custo Mala (Cadastros › Produtos modelo).');
+  assert.equal(b.caixa('composicao').title,'Só as composições do centro de custo Mala (Cadastros › Estoque composição).');
+  assert.equal(b.caixa('produto_modelo').title,'Só os modelos do centro de custo Mala (Cadastros › Estoque modelo).');
   const modelo=b.cell('modelo').querySelector('input');
   assert.deepEqual([b.cell('modelo').querySelector('label').firstChild.textContent,modelo.getAttribute('aria-label'),modelo.value,modelo.disabled,modelo.hasAttribute('data-p2-obrigatorio'),modelo.title],
     ['Modelo do certificado','Modelo do certificado','',true,false,'Sem certificado: vazio.']);
@@ -3463,8 +3463,8 @@ test('M-211: row 1 is Nome (3 columns) | Composição | Produto modelo | Cor | F
   // Modelo do certificado "USM001" (M-595, 07/12/2026: sem o " *" e sem a marca).
   const k=await menusEditor(dg002kit(),{rules:regrasDg002(),composicoes:kitsM208,modelos:modelosM208});
   assert.deepEqual([k.caixa('composicao').textContent,k.caixa('produto_modelo').textContent],['Kit 1','—']);
-  assert.equal(k.caixa('composicao').title,'Kit 1: +a001.pi. Só as composições do centro de custo Celular (Cadastros › Produtos composição).');
-  assert.equal(k.caixa('produto_modelo').title,'Só os modelos do centro de custo Celular (Cadastros › Produtos modelo).');
+  assert.equal(k.caixa('composicao').title,'Kit 1: +a001.pi. Só as composições do centro de custo Celular (Cadastros › Estoque composição).');
+  assert.equal(k.caixa('produto_modelo').title,'Só os modelos do centro de custo Celular (Cadastros › Estoque modelo).');
   const km=k.cell('modelo').querySelector('input');
   assert.deepEqual([k.cell('modelo').querySelector('label').firstChild.textContent,km.value,km.disabled,km.hasAttribute('data-p2-obrigatorio')],['Modelo do certificado','USM001',true,false]);
   // Nada disso lê os cadastros antes de abrir o menu nem vai no "Salvar produto".
@@ -3498,7 +3498,7 @@ test('M-211: the Composição menu lists only the centro\'s compositions A–Z w
   assert.deepEqual([put.path,put.body,put.credentials],['/api/produto-regras/dg002.pi%2Ba001.pi',{composicao_id:'K4'},'same-origin']);
   assert.equal(e.caixa('composicao').textContent,'Kit 4');assert.equal(e.document.querySelector('[data-p2-menu-box]'),null);
   assert.equal(e.notice(),'Composição de dg002+a001: Kit 4.');
-  assert.equal(e.caixa('composicao').title,'Kit 4: +a003.pi+a004.pi. Só as composições do centro de custo Celular (Cadastros › Produtos composição).');
+  assert.equal(e.caixa('composicao').title,'Kit 4: +a003.pi+a004.pi. Só as composições do centro de custo Celular (Cadastros › Estoque composição).');
   await e.abrir('composicao');assert.deepEqual(m.linhas('composicao').filter(l=>l[2]),[['Kit 4','+a003.pi+a004.pi',true]]);
   // Desmarcar a escolhida tira a escolha (null) e volta à reconhecida pelo código.
   await m.clicar('composicao','Kit 4');
@@ -3510,7 +3510,7 @@ test('M-211: the Composição menu lists only the centro\'s compositions A–Z w
   // Kit 8, e não Kit 7, para dg002.pi+a003.pi+a019.pi+a020.pi (a estrutura inteira, nunca "termina com").
   const k8=await menusEditor(dg002kit({sku:'dg002.pi+a003.pi+a019.pi+a020.pi'}),{rules:regrasDg002({sku:'dg002.pi+a003.pi+a019.pi+a020.pi',sku_base:'dg002+a003+a019+a020'}),composicoes:kitsM208});
   assert.equal(k8.caixa('composicao').textContent,'Kit 8');
-  assert.equal(k8.caixa('composicao').title,'Kit 8: +a003.pi+a019.pi+a020.pi. Só as composições do centro de custo Celular (Cadastros › Produtos composição).');
+  assert.equal(k8.caixa('composicao').title,'Kit 8: +a003.pi+a019.pi+a020.pi. Só as composições do centro de custo Celular (Cadastros › Estoque composição).');
   // Código sem "+": nenhuma reconhecida.
   const simples=await menusEditor(dg115(),{rules:regrasDg115(),composicoes:kitsM208});
   assert.equal(simples.caixa('composicao').textContent,'—');
@@ -3536,10 +3536,10 @@ test('M-211: Produto modelo — only the centro\'s models A–Z with the number 
   assert.equal(e.notice(),'b019.12.24 ficou sem produto modelo.');
   // O DaVinci recusa: a caixa volta ao que era e a tela mostra o motivo dele.
   await e.abrir('produto_modelo');await m.clicar('produto_modelo','M1 Listrada');assert.equal(e.caixa('produto_modelo').textContent,'M1 Listrada');
-  e.box.porCentroRecusa={status:400,body:{detail:{code:'produto_modelo_invalido',message:'Modelo não encontrado: ele pode ter sido excluído em Cadastros › Produtos modelo. Feche e abra o produto de novo.'}}};
+  e.box.porCentroRecusa={status:400,body:{detail:{code:'produto_modelo_invalido',message:'Modelo não encontrado: ele pode ter sido excluído em Cadastros › Estoque modelo. Feche e abra o produto de novo.'}}};
   await e.abrir('produto_modelo');await m.clicar('produto_modelo','M2 Lisa');
   assert.equal(e.caixa('produto_modelo').textContent,'M1 Listrada');assert.equal(e.document.querySelector('[data-p2-menu-box]'),null);
-  assert.equal(e.notice(),'Modelo não encontrado: ele pode ter sido excluído em Cadastros › Produtos modelo. Feche e abra o produto de novo.');
+  assert.equal(e.notice(),'Modelo não encontrado: ele pode ter sido excluído em Cadastros › Estoque modelo. Feche e abra o produto de novo.');
   assert.ok(e.document.getElementById('notice').classList.contains('error'));
   assert.deepEqual(e.requests,[]);
 });
@@ -3556,7 +3556,7 @@ test('M-211: centro without cadastros shows only the sentence; a product without
   await e.abrir('centro_custo');await e.marcar('centro_custo','Celular');
   assert.deepEqual(e.calls.filter(c=>c.method==='PUT').at(-1).body,{centro_custo_id:'CEL'});
   assert.equal(e.caixa('produto_modelo').textContent,'M1 Listrada');
-  assert.equal(e.caixa('produto_modelo').title,'Só os modelos do centro de custo Celular (Cadastros › Produtos modelo).');
+  assert.equal(e.caixa('produto_modelo').title,'Só os modelos do centro de custo Celular (Cadastros › Estoque modelo).');
   await e.abrir('produto_modelo');
   assert.deepEqual(m.notas('produto_modelo'),['O modelo atual M1 Listrada é do centro Mala.','Nenhum modelo cadastrado no centro de custo Celular.']);
   assert.equal(m.lidas('produto_modelo').at(-1).url,'/api/produto-cadastros/modelos?centro_custo_id=CEL');
@@ -7751,7 +7751,7 @@ test('M-456: "Mala Listrada M1 tamanho 20" in the yellow theme — the Produto m
  const letra=td=>{const c=w.getComputedStyle(td);return [c.color,c.fontSize,c.fontWeight,c.textAlign,c.textDecoration,c.cursor,c.backgroundColor];};
  assert.deepEqual(letra(modelo),letra(cor));assert.deepEqual(letra(modelo).slice(0,4),['rgb(15, 23, 41)','12px','400','center']);
  const regras=[...d.styleSheets].flatMap(s=>[...s.cssRules]).flatMap(r=>r.selectorText?[r]:[...(r.cssRules||[])]).filter(r=>r.selectorText?.includes(':hover'));
- const mouse=td=>regras.filter(r=>td.matches(r.selectorText.replaceAll(':hover',''))).map(r=>r.cssText);
+ const mouse=td=>regras.filter(r=>td.matches(r.selectorText.replace(/(^|,)\s*:hover/g,'$1*').replaceAll(':hover',''))).map(r=>r.cssText);
  assert.equal(mouse(modelo).length,1,'só a linha inteira pinta');assert.deepEqual(mouse(modelo),mouse(cor));
  assert.doesNotMatch(mouse(modelo)[0],/text-decoration|cursor/);
  modelo.click();await tick(4);
@@ -13665,4 +13665,48 @@ test('M-658: in the Estrutura of a kit the name of each part shows whole in one 
  form.querySelector('.p2-estrutura-add').click();await ticks();
  const nova=linhas().find(tr=>tr.querySelector('select[name=sku]'));assert.ok(nova);
  assert.equal(nova.querySelector('.p2-estrutura-comp').className,'p2-estrutura-comp');assert.equal(css(nova.querySelector('.p2-estrutura-comp')).maxWidth,'0px');
+});
+
+test('M-644: search finds model, maker and current colour before and after shortening the name',async()=>{
+ const rows=[
+  ['b096.20+a075+bp003+a076','Mala ME1 Executivo 20 Acessorios','Mala 20 Acessorios','ME1 Executivo','','Preto'],
+  ['b001.24','Mala M2 Lisa tamanho 24 - Branca (DT - DTLG014 - DT16)','Mala tamanho 24','M2 Lisa','DT - DTLG014 - DT16','Branco'],
+  ['b001.20','Mala M2 Lisa tamanho 20','Mala tamanho 20','M2 Lisa','','Preto'],
+  ['dg009+a004+a019','Uranyx S7 32.256 - Cinza + Relógio + Tag','Uranyx S7 32.256 + Relógio + Tag','S7','','Cinza'],
+ ];
+ for(const column of [1,2]){
+  const regras=Object.fromEntries(rows.map(([sku,,,produto_modelo,produto_modelo_fabricante,cor])=>[sku,{sku_base:sku,produto_modelo,produto_modelo_fabricante,cor,condicao_nomes:[]}]))
+  const e=await listPage({products:rows.map(r=>lp(r[0],r[column])),categories:[],routes:{'/api/produto-regras/lista':()=>({body:{produtos:regras,ignorados:[],pode_editar:true}})}});
+  for(const [query,expected] of [['me1',[rows[0][0]]],['dtlg014',[rows[1][0]]],['m2 lisa',[rows[1][0],rows[2][0]]],['cinza',[rows[3][0]]],['branco',[rows[1][0]]]]){
+   searchFor(e.dom,e.document,query);assert.deepEqual(listed(e.document).sort(),expected.sort(),`${column}: ${query}`);
+  }
+  if(column===2){searchFor(e.dom,e.document,'branca');assert.deepEqual(listed(e.document),[]);}
+ }
+});
+
+test('M-661: kit real measures are readonly, independent dimensions and weight use saved values and never enter payload',async()=>{
+ const kit=kit054({details:{...fullDetails,length_cm:'29',width_cm:'40',height_cm:'59',gross_weight_kg:'3.205'}});
+ const parts=pecas054().map((p,i)=>({...p,details:{...p.details,length_cm:i===1?'':29,width_cm:40,height_cm:59,gross_weight_kg:i===2?0:'2.405'}}));
+ const e=await menusEditor(kit,{rules:regrasKit054(),others:parts}),d=e.document;
+ withRealCss(d);
+ assert.equal(d.querySelector('[data-grupo=dimensoes] h3').textContent,'DIMENSÕES · AUTOMÁTICO PELA ESTRUTURA');
+ for(const key of ['length_cm','width_cm','height_cm','gross_weight_kg']){const input=d.querySelector(`[name=${key}]`);assert.equal(input.readOnly,true);assert.equal(e.w.getComputedStyle(input).backgroundColor,'rgb(246, 247, 249)');input.value='999';}
+ const payload=e.w.__erp('productSavePayload(productShown,document.querySelector("#product-edit-form"))');
+ for(const key of ['length_cm','width_cm','height_cm','gross_weight_kg'])assert.equal(Object.hasOwn(payload.data,key),false);
+ const values=sel=>[...d.querySelectorAll(sel)].map(x=>x.textContent);
+ assert.deepEqual(values('[data-p2-estrutura-medida]'),['29 × 40 × 59','—','29 × 40 × 59']);
+ assert.deepEqual(values('[data-p2-estrutura-peso]'),['2,405','2,405','—']);
+ assert.equal(d.querySelector('[data-p2-estrutura-kit-medida]').textContent,'29 × 40 × 59');assert.equal(d.querySelector('[data-p2-estrutura-kit-peso]').textContent,'3,205');
+ const q=d.querySelector('[name=quantity]');q.value='5';q.dispatchEvent(new e.w.Event('input',{bubbles:true}));
+ assert.equal(d.querySelector('[data-p2-estrutura-kit-peso]').textContent,'3,205','only the server recalculates saved kit measures');
+ assert.equal(e.w.__erp('p2StructureMeasure(0)'), '—');assert.equal(e.w.__erp('p2StructureMeasure(0.1)'), '0,1');
+});
+test('M-661: after saving a changed structure the real fields and footer reread the server measures',async()=>{
+ const e=await cadastroM362(kit054(),{rules:regrasKit054(),others:pecas054()});
+ e.banco.responde=(body,grava)=>{const reply=grava(body);Object.assign(e.banco.p.details,{length_cm:'29',width_cm:'40',height_cm:'59',gross_weight_kg:'3.205'});return reply;};
+ e.document.querySelector('[name=quantity]').value='2';
+ const saved=e.w.__erp('productClose(true)');await ticks();
+ const reason=e.document.getElementById('p2-estrutura-motivo');reason.querySelector('[name=p2_estrutura_motivo]').value='Conferir medidas';reason.querySelector('[data-p2-motivo="sim"]').click();await saved;await ticks();
+ assert.equal(e.campo('gross_weight_kg').value,'3,205');assert.equal(e.document.querySelector('[data-p2-estrutura-kit-peso]').textContent,'3,205');
+ assert.equal(e.document.querySelector('[data-p2-estrutura-kit-medida]').textContent,'29 × 40 × 59');assert.equal(e.mudou(),false);
 });

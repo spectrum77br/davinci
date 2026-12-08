@@ -44,18 +44,24 @@ function p2PartFigures(sku,quantity){
 }
 // A quantidade da linha: a carregada (com todas as casas) enquanto ninguém mexe no campo.
 function p2RowQuantity(row){const input=row.querySelector('[name=quantity]');return input.value.trim()===input.defaultValue.trim()?row.dataset.quantidade:p2Decimal(input.value);}
+const p2StructureMeasure=value=>Number.isFinite(Number(value))&&Number(value)>0?Number(value).toLocaleString('pt-BR',{maximumFractionDigits:3,useGrouping:false}):'—';
+function p2StructureDimensions(product){
+ const d=product?.details||{},values=['length_cm','width_cm','height_cm'].map(k=>p2StructureMeasure(d[k]));
+ return values.includes('—')?'—':values.join(' × ');
+}
+const p2StructureWeight=product=>p2StructureMeasure(product?.details?.gross_weight_kg);
 function p2StructureRow(part,index,consulta,novo=false){
  const f=p2PartFigures(part.sku,part.quantity),off=consulta?' disabled':'',name=f.part?.name||part.sku;
  const comp=novo?`<select name="sku" aria-label="Componente"${off}>${options(state.products,part.sku)}</select>`:`<span class="p2-estrutura-nome" title="${esc(name)}">${esc(name)}</span><input type="hidden" name="sku" value="${esc(part.sku)}">`;
- return `<tr data-p2-estrutura-linha data-quantidade="${esc(part.quantity)}"><td class="p2-estrutura-n">${index+1}</td><td class="p2-estrutura-comp${novo?'':' desc-inteira'}">${comp}</td><td data-p2-estrutura-sku>${esc(part.sku)}</td><td class="num"><input name="quantity" class="p2-estrutura-qtde" inputmode="decimal" autocomplete="off" aria-label="Qtde" value="${esc(p2Num(f.q))}"${off}></td><td class="num" data-p2-estrutura-estoque>${p2Num(f.stock)}</td><td class="num" data-p2-estrutura-custo>${p2Num(f.cost)}</td><td class="num" data-p2-estrutura-total>${p2Num(f.total)}</td><td class="p2-estrutura-acao"><button type="button" class="p2-estrutura-del" data-p2-estrutura-del aria-label="Tirar a peça" title="Tirar a peça"${off}>${icon('trash')}</button></td></tr>`;
+ return `<tr data-p2-estrutura-linha data-quantidade="${esc(part.quantity)}"><td class="p2-estrutura-n">${index+1}</td><td class="p2-estrutura-comp${novo?'':' desc-inteira'}">${comp}</td><td data-p2-estrutura-sku>${esc(part.sku)}</td><td class="num"><input name="quantity" class="p2-estrutura-qtde" inputmode="decimal" autocomplete="off" aria-label="Qtde" value="${esc(p2Num(f.q))}"${off}></td><td class="num" data-p2-estrutura-medida>${p2StructureDimensions(f.part)}</td><td class="num" data-p2-estrutura-peso>${p2StructureWeight(f.part)}</td><td class="num" data-p2-estrutura-estoque>${p2Num(f.stock)}</td><td class="num" data-p2-estrutura-custo>${p2Num(f.cost)}</td><td class="num" data-p2-estrutura-total>${p2Num(f.total)}</td><td class="p2-estrutura-acao"><button type="button" class="p2-estrutura-del" data-p2-estrutura-del aria-label="Tirar a peça" title="Tirar a peça"${off}>${icon('trash')}</button></td></tr>`;
 }
 function productStructureEditor(product,consulta,tipo){
  const structure=productStructureOf(product),rows=p2StructureOrder(product.sku,structure.components);
  let total=0,cap=null;
  for(const c of rows){const f=p2PartFigures(c.sku,c.quantity);total+=f.total;cap=cap===null?f.cap:Math.min(cap,f.cap);}
- const head=['nº','Componente','Código (SKU)','Qtde','Estoque','Preço custo','Preço custo total',''].map((h,i)=>`<th${i===0?' class="p2-estrutura-n"':i>=3&&i<=6?' class="num"':''}>${h}</th>`).join('');
+ const head=['nº','Componente','Código (SKU)','Qtde','Medida (cm)','Peso (kg)','Estoque','Preço custo','Preço custo total',''].map((h,i)=>`<th${i===0?' class="p2-estrutura-n"':i>=3&&i<=8?' class="num"':''}>${h}</th>`).join('');
  const history=structure.history?.length?`<details class="p2-estrutura-historico"><summary>Histórico da estrutura (${structure.history.length} registros recentes)</summary>${table(['Versão','Quando','Responsável','Motivo','Componentes'],structure.history.map(h=>`<tr><td>${h.version}</td><td>${when(h.created_at)}</td><td>${esc(h.data.actor||'Base anterior')}</td><td>${esc(h.data.reason||'Composição anterior')}</td><td>${h.data.components.map(i=>`${qty(i.quantity)} × ${esc(i.sku)}`).join('<br>')}</td></tr>`).join(''))}</details>`:'';
- return `<div class="p2-estrutura-tipo-linha"><div class="product-head-cell" data-campo="tipo_estoque">${tipo||''}</div></div><div class="p2-estrutura-moldura"><table class="p2-estrutura"><thead><tr>${head}</tr></thead><tbody data-p2-estrutura-linhas>${rows.map((c,i)=>p2StructureRow(c,i,consulta)).join('')}</tbody><tfoot><tr class="p2-estrutura-kit" data-p2-estrutura-kit><td></td><td>Produto composto</td><td>${esc(product.sku)}</td><td></td><td class="num" data-p2-estrutura-kit-estoque>${p2Num(cap??0)}</td><td></td><td class="num" data-p2-estrutura-kit-total>${p2Num(total)}</td><td></td></tr></tfoot></table></div><button type="button" class="p2-estrutura-add" data-p2-estrutura-add${consulta?' disabled':''}>+ Adicionar outro item</button>${history}`;
+ return `<div class="p2-estrutura-tipo-linha"><div class="product-head-cell" data-campo="tipo_estoque">${tipo||''}</div></div><div class="p2-estrutura-moldura"><table class="p2-estrutura"><thead><tr>${head}</tr></thead><tbody data-p2-estrutura-linhas>${rows.map((c,i)=>p2StructureRow(c,i,consulta)).join('')}</tbody><tfoot><tr class="p2-estrutura-kit" data-p2-estrutura-kit><td></td><td>Produto composto</td><td>${esc(product.sku)}</td><td></td><td class="num" data-p2-estrutura-kit-medida>${p2StructureDimensions(product)}</td><td class="num" data-p2-estrutura-kit-peso>${p2StructureWeight(product)}</td><td class="num" data-p2-estrutura-kit-estoque>${p2Num(cap??0)}</td><td></td><td class="num" data-p2-estrutura-kit-total>${p2Num(total)}</td><td></td></tr></tfoot></table></div><button type="button" class="p2-estrutura-add" data-p2-estrutura-add${consulta?' disabled':''}>+ Adicionar outro item</button>${history}`;
 }
 // Refaz as contas na hora (Qtde mudada, peça trocada, incluída ou tirada).
 function p2StructureRecalc(section){
@@ -65,6 +71,8 @@ function p2StructureRecalc(section){
   const sku=row.querySelector('[name=sku]').value,f=p2PartFigures(sku,p2RowQuantity(row));
   row.querySelector('.p2-estrutura-n').textContent=String(i+1);
   row.querySelector('[data-p2-estrutura-sku]').textContent=sku;
+  row.querySelector('[data-p2-estrutura-medida]').textContent=p2StructureDimensions(f.part);
+  row.querySelector('[data-p2-estrutura-peso]').textContent=p2StructureWeight(f.part);
   row.querySelector('[data-p2-estrutura-estoque]').textContent=p2Num(f.stock);
   row.querySelector('[data-p2-estrutura-custo]').textContent=p2Num(f.cost);
   row.querySelector('[data-p2-estrutura-total]').textContent=p2Num(f.total);
@@ -131,8 +139,8 @@ const productHeadLayout=[
 ];
 const productCell=(campo,cells)=>`<div class="product-head-cell" data-campo="${campo}">${cells[campo]||''}</div>`;
 function productGroup(grupo,titulo,inner,cabeca=''){return `<section class="product-group" data-grupo="${grupo}"><div class="product-group-head"><h3 class="product-group-title">${titulo}</h3>${cabeca}</div><div class="product-group-cells">${inner}</div></section>`;}
-function productHead(cells){
- return productHeadLayout.map((row,index)=>`<div class="product-head-row" data-linha="${index+1}">${row.map(g=>{const inner=g.campos.map(c=>productCell(c,cells)).join('');return g.grupo?productGroup(g.grupo,g.titulo,inner,g.cabeca&&cells[g.cabeca]?productCell(g.cabeca,cells):''):inner;}).join('')}</div>`).join('');
+function productHead(cells,product){
+ return productHeadLayout.map((row,index)=>`<div class="product-head-row" data-linha="${index+1}">${row.map(g=>{const inner=g.campos.map(c=>productCell(c,cells)).join('');return g.grupo?productGroup(g.grupo,g.grupo==='dimensoes'&&product?.kind==='kit'?'DIMENSÕES · AUTOMÁTICO PELA ESTRUTURA':g.titulo,inner,g.cabeca&&cells[g.cabeca]?productCell(g.cabeca,cells):''):inner;}).join('')}</div>`).join('');
 }
 // M-366 (03/12/2026): a aba Envio (sem título, como a Especificações) é a tabela das tags (productEnvio).
 const productShipping=cells=>`<section class="product-group" data-grupo="envio"><div class="product-group-cells">${productCell('prioridade',cells)}</div></section>`;
@@ -547,7 +555,7 @@ function productMeasureCells(product){
  const d=product.details||{};
  return Object.fromEntries(productMeasures.map(([campo,name,label,adKey])=>{
   const text=measureText(d[name]);
-  const real=`<span class="p2-medida-caixa" data-p2-medida-real><input name="${name}" type="number" min="0" step="any" value="${esc(text)}" aria-label="${esc(label)} · Real"></span>`;
+  const real=product.kind==='kit'?`<span class="p2-medida-caixa" data-p2-medida-real><input name="${name}" type="text" readonly value="${esc(p2StructureMeasure(d[name]))}" aria-label="${esc(label)} · Real"></span>`:`<span class="p2-medida-caixa" data-p2-medida-real><input name="${name}" type="number" min="0" step="any" value="${esc(text)}" aria-label="${esc(label)} · Real"></span>`;
   return [campo,`<label>${label}<span class="p2-medida-sub" aria-hidden="true"><span>Real</span><span>Anúncio</span></span><span class="p2-medida-par">${real}<span class="p2-medida-caixa">${productAdInput(product,adKey)}</span></span></label>`];
  }));
 }
@@ -1116,13 +1124,13 @@ const P2_DICA_CATEGORIA_SEM_CENTRO='Escolha o centro de custo antes.';
 // A composição RECONHECIDA pelo código (composicao_origem "reconhecida", o DaVinci calcula) aparece na
 // caixa e marcada no menu: escolher outra grava; desmarcar a escolhida volta à reconhecida (PUT null); a
 // reconhecida marcada de novo, ou desmarcada, não grava nada (ela vem do código). A dica da caixa:
-// "Só as composições do centro de custo X (Cadastros › Produtos composição)." (com composição, começa por
-// "Kit 1: +a001.pi. ") e "Só os modelos do centro de custo X (Cadastros › Produtos modelo).".
+// "Só as composições do centro de custo X (Cadastros › Estoque composição)." (com composição, começa por
+// "Kit 1: +a001.pi. ") e "Só os modelos do centro de custo X (Cadastros › Estoque modelo).".
 const P2_POR_CENTRO={
- composicao:{rota:'/api/produto-cadastros/composicoes',lista:'composicoes',id:'composicao_id',nome:'composicao',centroId:'composicao_centro_custo_id',centro:'composicao_centro_custo',aba:'Cadastros › Produtos composição',
+ composicao:{rota:'/api/produto-cadastros/composicoes',lista:'composicoes',id:'composicao_id',nome:'composicao',centroId:'composicao_centro_custo_id',centro:'composicao_centro_custo',aba:'Cadastros › Estoque composição',
   so:x=>`Só as composições do centro de custo ${x}`,nenhum:x=>`Nenhuma composição cadastrada no centro de custo ${x}.`,atual:(n,y)=>`A composição atual ${n} é do centro ${y}.`,
   gravou:d=>d.composicao?`Composição de ${d.sku_base}: ${d.composicao}${d.composicao_origem==='reconhecida'?' (reconhecida pelo código)':''}.`:`${d.sku_base} ficou sem composição.`},
- produto_modelo:{rota:'/api/produto-cadastros/modelos',lista:'modelos',id:'produto_modelo_id',nome:'produto_modelo',centroId:'produto_modelo_centro_custo_id',centro:'produto_modelo_centro_custo',aba:'Cadastros › Produtos modelo',
+ produto_modelo:{rota:'/api/produto-cadastros/modelos',lista:'modelos',id:'produto_modelo_id',nome:'produto_modelo',centroId:'produto_modelo_centro_custo_id',centro:'produto_modelo_centro_custo',aba:'Cadastros › Estoque modelo',
   so:x=>`Só os modelos do centro de custo ${x}`,nenhum:x=>`Nenhum modelo cadastrado no centro de custo ${x}.`,atual:(n,y)=>`O modelo atual ${n} é do centro ${y}.`,
   gravou:d=>d.produto_modelo?`Produto modelo de ${d.sku_base}: ${d.produto_modelo}.`:`${d.sku_base} ficou sem produto modelo.`},
 };
@@ -1168,7 +1176,7 @@ const p2FormatoDe=sku=>p2Formato&&p2Formato.sku===sku&&editingProduct===sku&&sta
 // Quem troca: o administrador (state.me atrás da porta de acesso; sem saber quem é, vale a recusa do servidor, como no
 // Copiar produto), num Simples, com o servidor aceitando a troca (no modo Consulta, state.consulta.commands).
 const p2FormatoLivre=product=>!!product&&product.kind==='simple'&&(!state?.me||state.me.admin!==false)&&(!state.consulta?.active||(state.consulta.commands||[]).includes('product.to_kit'));
-const P2_CONDICAO_NOTA='Só as condições cadastradas em Cadastros › Produtos condições.';
+const P2_CONDICAO_NOTA='Só as condições cadastradas em Cadastros › Estoque condições.';
 // M-204: `topo` = o aviso no alto (acima das notas) e `nota2` = a nota logo abaixo da nota de hoje;
 // `vazio:false` = a lista vazia sem a frase de vazio.
 const p2MenuVazio=()=>({campo:'',sku:'',state:'',opcoes:[],topo:'',nota:'',nota2:'',vazio:'',error:'',aviso:'',busy:false,atual:''});
@@ -1310,7 +1318,7 @@ function productMenuCells(product){
   composicao:p2MenuBox('composicao',p2PorCentroBox('composicao',product,d,busy,lock)),
   produto_modelo:p2MenuBox('produto_modelo',p2PorCentroBox('produto_modelo',product,d,busy,lock)),
   // M-595: obrigatória; sem o DaVinci, sem marca.
-  cor:p2MenuBox('cor',{...p2CorValue(product,d,busy),title:'Só as cores cadastradas em Cadastros › Produtos cor.',lock,busy,arrow:false,falta:d?!d.cor:null}),
+  cor:p2MenuBox('cor',{...p2CorValue(product,d,busy),title:'Só as cores cadastradas em Cadastros › Estoque cor.',lock,busy,arrow:false,falta:d?!d.cor:null}),
   // M-142: sem " *"; o kit (código com "+") herda o da primeira peça e trava.
   certificado:p2MenuBox('certificado',{...p2CertificadoValue(product,d,busy),lock:lock||(cert?.kit?(cert.dica_kit||'Herdado da primeira peça; mude no produto.'):''),busy,arrow:false}),
   // Abre em qualquer modo e para qualquer pessoa (não depende do DaVinci); M-508: com a troca escolhida, "Composto".
@@ -1407,7 +1415,7 @@ async function p2Options(campo,sku){
  if(campo==='categoria'){
   const listas=await p2Get('/api/produto-cadastros/listas');
   const atual=productCategoryName(product),names=(listas?.categorias||[]).map(String),hit=names.find(n=>n.toLowerCase()===atual.toLowerCase());
-  const nota='A mesma troca do "Alterar categoria" da Configuração, só para este produto.'+(atual&&!hit?` A categoria atual (${atual}) não está em Cadastros › Produtos categoria.`:''),vazio='Nenhuma categoria em Cadastros › Produtos categoria.';
+  const nota='A mesma troca do "Alterar categoria" da Configuração, só para este produto.'+(atual&&!hit?` A categoria atual (${atual}) não está em Cadastros › Estoque categoria.`:''),vazio='Nenhuma categoria em Cadastros › Estoque categoria.';
   // M-204: só as do centro que vale (pelo id). Sem o centro das categorias: o menu de antes.
   const comCentro=p2CategoriasComCentro(listas);p2CatCentros=comCentro;p2CatCentrosSku=sku;
   if(!comCentro)return {opcoes:names.map(n=>({value:n,label:n,checked:n===hit})),atual,nota,vazio};
@@ -1959,7 +1967,7 @@ function productDetailsForm(){
  // M-121/M-362: nenhum botão de salvar dentro do cadastro; o Fechar fica no canto superior direito da página
  // (applyBlingLayout, chrome.js), salva e volta à lista (productClose). No modo Consulta os campos continuam
  // travados (form.read-only) e ele só fecha.
- return panel(`Produto · ${esc(product.sku)}`,'',`<form id="product-edit-form" data-sku="${esc(product.sku)}"${consulta?' class="read-only"':''}><div class="product-head">${productHead(cells)}</div><div class="reference-tabs" role="tablist" aria-label="Dados do produto">${tabs.map(([id,label])=>`<button type="button" role="tab" data-product-edit-tab="${id}" aria-selected="${productEditTab===id}" class="${productEditTab===id?'active':''}">${label}</button>`).join('')}</div>${tabs.map(([id,,body])=>`<section data-product-section="${id}" ${productEditTab===id?'':'hidden'}>${body()}</section>`).join('')}</form>`);
+ return panel(`Produto · ${esc(product.sku)}`,'',`<form id="product-edit-form" data-sku="${esc(product.sku)}"${consulta?' class="read-only"':''}><div class="product-head">${productHead(cells,product)}</div><div class="reference-tabs" role="tablist" aria-label="Dados do produto">${tabs.map(([id,label])=>`<button type="button" role="tab" data-product-edit-tab="${id}" aria-selected="${productEditTab===id}" class="${productEditTab===id?'active':''}">${label}</button>`).join('')}</div>${tabs.map(([id,,body])=>`<section data-product-section="${id}" ${productEditTab===id?'':'hidden'}>${body()}</section>`).join('')}</form>`);
 }
 // Abre o cadastro de um produto (o clique no nome da lista e o "Abrir produto" de outra tela).
 function productEditOpen(sku){editingProduct=sku;productEditTab='shipping';productUnconfirmed=null;p2Formato=null;regrasEsquecer();productNoteDrop();for(const id in productMediaData)delete productMediaData[id];for(const k in productRulesData)delete productRulesData[k];for(const k in productQuadrosData)delete productQuadrosData[k];productAdSaving.clear();p2Close(false);render();document.getElementById('product-edit-form')?.scrollIntoView({behavior:'smooth'});}
@@ -2068,7 +2076,7 @@ function openProductRename(){
 const productSaveKeys=['unit','status','gross_weight_kg','gtin','gtin_tax','width_cm','height_cm','length_cm','short_description_html'];
 function productSavePayload(product,form){
  const values=new FormData(form),loaded=product.details||{},data={},has=name=>!!form.querySelector(`[name="${name}"]`);
- for(const key of productSaveKeys)if(loaded[key]!==undefined)data[key]=loaded[key];
+ for(const key of productSaveKeys)if(loaded[key]!==undefined&&!(product.kind==='kit'&&productMeasures.some(m=>m[1]===key)))data[key]=loaded[key];
  data.name=values.get('name');
  if(has('status'))data.status=values.get('status')?'active':'inactive';
  const cost=form.querySelector('[name=cost_price]');
@@ -2080,7 +2088,7 @@ function productSavePayload(product,form){
  }
  Object.assign(data,readProductCharacteristics(form));
  // M-72: medida mexida vai (apagada = sem medida); a não mexida fica com o valor carregado.
- for(const [,name,label] of productMeasures){
+ for(const [,name,label] of product.kind==='kit'?[]:productMeasures){
   const input=form.querySelector(`[name="${name}"]`);if(!input||!productNumberMoved(input))continue;
   // M-362: sem o botão de enviar, é aqui que se recusa o que não é número (o campo o devolve vazio, e vazio apagaria a medida).
   if(input.validity?.badInput)throw new Error(`${label}: use um número, ex.: 16,00.`);
@@ -2277,7 +2285,8 @@ async function productConvert(sku,ficar,form,moved,repetir){
  if(bad){productTabShow('structure');return productRefused(`Qtde inválida em ${bad.sku}: use um número maior que zero, ex.: 1,00.`);}
  const outros=moved.filter(f=>f!=='formato'&&f!=='structure');let payload=repetir||null;
  if(!payload&&outros.length){
-  try{payload=productSavePayload(productShown,form);}catch(error){productTabOfError(error.code);return productRefused(error.message);}
+  // This update runs after conversion: its saved real measures already belong to the structure.
+  try{payload=productSavePayload({...productShown,kind:'kit'},form);}catch(error){productTabOfError(error.code);return productRefused(error.message);}
   delete payload.structure;
  }
  if(busy){productNote(P2_SEM_RESPOSTA,true);return false;}
