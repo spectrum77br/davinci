@@ -851,7 +851,8 @@ def reserva_loop(
     database, every=RESERVA_EVERY, *, reader=None, stop=None, erp=None, rounds=None, clock=None
 ):
     """The reservation round's own loop (see RESERVA_EVERY). `rounds`, `stop` and `clock` are for
-    the tests."""
+    the tests. 07/12/2026 (M-592, revisão 3): este fio nunca chama o Bling; os pedidos a confirmar
+    lá são lidos no fio próprio da leitura do Bling (reserva_bling_loop)."""
     from app.erp_local import bling_mirror, reserva_pedidos
 
     stop = stop or threading.Event()
@@ -903,6 +904,71 @@ def start_reserva_loop(database, every):
         return None
     thread = threading.Thread(
         target=reserva_loop, args=(database, every), name="rodada-de-reserva", daemon=True
+    )
+    thread.start()
+    return thread
+
+
+# 07/12/2026 (M-592, revisão 3): a leitura do Bling da reserva, num fio próprio. A rodada deixa em
+# reserva_pedidos_bling_fila os pedidos que talvez não existam mais; a cada minuto este fio os lê
+# no Bling (reserva_pedidos.ler_fila_no_bling: só GET, com a contraprova, uma leitura por vez pela
+# trava_do_bling) e guarda as respostas para a rodada seguinte. O Bling lento ou em 429 (até 4
+# chamadas de BLING_ESPERA mais as esperas de 3 + 8 + 20 s, uns 6,5 min) segura só este fio: o fio
+# da rodada nunca chama o Bling, e o pedido novo ganha a reserva no tempo de sempre. Com a chave
+# desligada só lê reserva_pedidos_meta. A leitura que falha espera mais a cada vez, como a rodada.
+RESERVA_BLING_EVERY = 60.0
+
+
+def reserva_bling_loop(
+    database,
+    every=RESERVA_BLING_EVERY,
+    *,
+    bling=None,
+    stop=None,
+    erp=None,
+    rounds=None,
+    clock=None,
+):
+    """O laço da leitura do Bling da reserva (veja RESERVA_BLING_EVERY). `bling` é o leitor
+    (padrão reserva_pedidos.leitor_bling); `rounds`, `stop` e `clock` são para os testes."""
+    from app.erp_local import reserva_pedidos
+
+    stop = stop or threading.Event()
+    last_warn, done, failures = None, 0, 0
+    while not stop.is_set() and (rounds is None or done < rounds):
+        started = time.monotonic()
+        done += 1
+        try:
+            if erp is None:
+                erp = LocalERP(database)
+            report = reserva_pedidos.ler_fila_no_bling(
+                erp, bling or reserva_pedidos.leitor_bling, clock() if clock else None
+            )
+            if report:
+                log.info("leitura do Bling da reserva %s", dumps(report)[:2000])
+            failures = 0
+        except Exception as error:  # noqa: BLE001 - o robô segue; o minuto seguinte tenta de novo
+            failures += 1
+            if last_warn is None or time.monotonic() - last_warn >= RESERVA_WARN_EVERY:
+                last_warn = time.monotonic()
+                log.warning("leitura do Bling da reserva não feita: %s", type(error).__name__)
+        if failures:
+            stop.wait(min(RESERVA_FAIL_WAIT_MAX, RESERVA_FAIL_WAIT * 2 ** (failures - 1)))
+        else:
+            stop.wait(max(0.0, every - (time.monotonic() - started)))
+
+
+def start_reserva_bling_loop(database, every):
+    """O fio da leitura do Bling da reserva, só onde o DaVinci é lido no servidor
+    (ERP_READ_TRANSPORT local, onde a rodada roda) e com --reserva-bling-every acima de 0.
+    Devolve o fio, ou None."""
+    if every <= 0 or os.environ.get("ERP_READ_TRANSPORT") != "local":
+        return None
+    thread = threading.Thread(
+        target=reserva_bling_loop,
+        args=(database, every),
+        name="leitura-do-bling-da-reserva",
+        daemon=True,
     )
     thread.start()
     return thread
@@ -986,6 +1052,13 @@ def arguments(argv=None):
         help="Rodada da reserva pelos pedidos (M-540), em segundos (0 desliga a thread)",
     )
     parser.add_argument(
+        "--reserva-bling-every",
+        type=float,
+        default=RESERVA_BLING_EVERY,
+        help="Leitura no Bling dos pedidos que a reserva quer confirmar (M-592), em segundos "
+        "(0 desliga a thread)",
+    )
+    parser.add_argument(
         "--baixa-every",
         type=float,
         default=BAIXA_EVERY,
@@ -1041,6 +1114,14 @@ def main():
         log.info("rodada de saldo desligada (--stock-every %s)", args.stock_every)
     if start_reserva_loop(args.database, args.reserva_every):
         log.info("rodada de reserva a cada %s s", args.reserva_every)
+        # 07/12/2026 (M-592, revisão 3): a leitura do Bling num fio próprio, só junto da rodada.
+        if start_reserva_bling_loop(args.database, args.reserva_bling_every):
+            log.info("leitura do Bling da reserva a cada %s s", args.reserva_bling_every)
+        else:
+            log.info(
+                "leitura do Bling da reserva sem thread (--reserva-bling-every %s)",
+                args.reserva_bling_every,
+            )
     else:
         log.info("rodada de reserva sem thread (--reserva-every %s)", args.reserva_every)
     if start_baixa_loop(args.database, args.baixa_every):

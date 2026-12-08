@@ -321,8 +321,15 @@ def ligar(erp, g=G, cursor=0, marco=MARCO):
         )
 
 
-def rodar(erp, dv, agora=T0):
-    return rp.rodada(erp, dv, agora=agora, schema="davinci")
+def rodar(erp, dv, agora=T0, bling=None):
+    """Uma rodada. 07/12/2026 (M-592, revisão 3): com `bling`, antes dela a leitura do Bling da
+    fila que a rodada anterior deixou (na produção é o fio próprio, service_loop.reserva_bling_loop,
+    a cada minuto; a rodada nunca chama o Bling). O resumo dessa leitura vem em r["bling"]."""
+    lidas = rp.ler_fila_no_bling(erp, bling, agora) if bling is not None else None
+    r = rp.rodada(erp, dv, agora=agora, schema="davinci")
+    if lidas:
+        r["bling"] = lidas
+    return r
 
 
 def saldo(erp, sku):
@@ -1373,11 +1380,13 @@ def test_linha_que_chega_antes_dos_15_minutos_decide(erp, cena):
     assert [e["origem"] for e in eventos(erp, 1052)] == ["novo", "historico"]
 
 
-def test_excluido_com_reserva_viva_so_vai_para_a_lista(erp, cena):
+def test_sem_situacao_e_sumido_com_reserva_viva_vao_para_a_lista(erp, cena):
+    """07/12/2026 (M-592): o excluído agora solta (test_m592_*); sem situação no espelho e sumido há
+    menos de 24 h só vão para a lista."""
     dv = cena
     dv.pedido(1053, "6")
     rodar(erp, dv)
-    dv.pedidos[1053]["situacao"] = "excluido"
+    dv.pedidos[1053]["situacao"] = None
     r = rodar(erp, dv, T0 + timedelta(hours=1))
     assert reservado(erp, "a1") == 1 and r["listas"]["excluidos"] == [1053]
     del dv.pedidos[1053]
@@ -1995,3 +2004,805 @@ def test_soltar_a_mao_recusa_sem_motivo_sem_pedido_e_com_a_chave_fora_de_ligada(
         soltar.soltar(erp, "274350", "cancelado no Bling", "Marco", gravar=True)
     assert recusa.value.code == "reserva_desligada"
     assert reservado(erp, "a1") == 1 and livro(erp, 1910)["estado"] == "viva"
+
+
+# --------------------------------------------------------------- pedido que não existe mais (M-592)
+
+# 07/12/2026 (M-592), pedido do dono: "não precisa mexer no bling, só excluir do davinci". A reserva
+# do pedido que não existe mais sai pelo próprio motor, só com a ausência confirmada.
+SOLTA_216692 = (Decimal(-1), "Reserva solta: pedido 216692 não existe mais")
+ANTIGO = "2025-09-16T16:22:10+00:00"  # o 216692: 15/09/2025, parado em Em digitação
+
+
+class Bling:
+    """O Bling de mentira atrás do bling_shadow_probe (o mesmo formato da leitura de verdade):
+    `tem` = os pedidos que o Bling tem (200); os outros respondem 404 com o corpo do Bling;
+    `status` troca a resposta de um pedido (429, 503...); `estado` simula o probe sem leitura
+    (token_expired é o 401, provider_unavailable é a rede); `erro` a leitura que nem chegou."""
+
+    def __init__(self, tem=(), *, status=None, estado="read_ok", erro=None, corpo404=None):
+        self.tem, self.status, self.estado, self.erro = set(tem), dict(status or {}), estado, erro
+        self.corpo404 = corpo404 or {
+            "error": {"type": "RESOURCE_NOT_FOUND", "message": "Recurso não encontrado"}
+        }
+        self.lidos = []
+
+    def __call__(self, request):
+        from app.erp_local import bling_shadow_probe
+
+        caminhos = [c["path"] for c in request["calls"]]
+        self.lidos.append(caminhos)
+        if self.erro:
+            raise self.erro
+        if self.estado != "read_ok":
+            return bling_shadow_probe.report(self.estado)
+        resultados = []
+        for caminho in caminhos:
+            bid = int(caminho.rsplit("/", 1)[1])
+            status = self.status.get(bid) or (200 if bid in self.tem else 404)
+            corpo = {"data": {"id": bid}} if status == 200 else {"error": {"type": "X"}}
+            if status == 404:
+                corpo = self.corpo404
+            resultados.append({"status": status, "body": corpo})
+        return bling_shadow_probe.report("read_ok", resultados)
+
+
+def lido_no_bling(erp, bid):
+    with erp.connection() as db:
+        row = db.execute("SELECT * FROM reserva_pedidos_bling WHERE bling_id=?", (bid,)).fetchone()
+    return dict(row) if row else None
+
+
+def fila(erp):
+    """07/12/2026 (M-592, revisão 2): os pedidos que a rodada deixou para ler no Bling."""
+    with erp.connection() as db:
+        return [
+            r[0] for r in db.execute("SELECT bling_id FROM reserva_pedidos_bling_fila ORDER BY 1")
+        ]
+
+
+@pytest.fixture
+def malas(erp, cena):
+    """O b027.24 do caso: 1 no físico, reservado pelo 216692 (que o Bling não tem mais)."""
+    produto(erp, "b027.24", 1)
+    return cena
+
+
+def test_m592_excluido_no_espelho_solta_a_reserva_com_a_linha_no_historico(erp, malas):
+    dv = malas
+    dv.pedido(1950, "21", itens=(("b027.24", 1),), numero="216692", criado_em=ANTIGO)
+    dv.pedido(1951, "6", numero="313000")  # vivo de verdade: fica
+    rodar(erp, dv)
+    assert reservado(erp, "b027.24") == 1 and reservado(erp, "a1") == 1
+    dv.pedidos[1950]["situacao"] = "excluido"  # webhook pedido.exclusao do Bling
+    r = rodar(erp, dv, T0 + timedelta(minutes=1))
+    assert reservado(erp, "b027.24") == 0 and reservado(erp, "a1") == 1
+    assert reservas(erp, "b027.24")[-1] == SOLTA_216692
+    assert r["soltos"] == 1 and r["listas"]["excluidos"] == []
+    assert r["listas"]["soltos"] == [
+        {"bling_id": 1950, "numero": "216692", "porque": rp.PORQUE_EXCLUIDO}
+    ]
+    linha = livro(erp, 1950)
+    assert (linha["estado"], linha["situacao"]) == ("saiu", "excluido")
+    assert (linha["saiu_origem"], linha["saiu_troca"]) == (
+        "conferencia",
+        "não existe mais: excluído no Bling (o espelho do DaVinci marcou excluído)",
+    )
+    evento = eventos(erp, 1950)[-1]
+    assert (evento["origem"], evento["efeito"], evento["fonte"]) == (
+        "conferencia",
+        "sai",
+        "ausente",
+    )
+    with erp.connection() as db:
+        assert rp.invariante(db) == []
+    # As rodadas seguintes não mexem de novo; o físico fica (a Saída manual é da pessoa).
+    for minutos in (2, 20, 60):
+        rodar(erp, dv, T0 + timedelta(minutes=minutos))
+    assert len(reservas(erp, "b027.24")) == 2 and saldo(erp, "b027.24")[0] == 1
+
+
+def test_m592_sumido_do_espelho_solta_so_com_24_horas_seguidas(erp, malas):
+    # 07/12/2026 (M-592, revisão): o Bling fora do ar (rede) o tempo todo. Ele é perguntado e não
+    # responde; só a regra das 24 h decide (sem leitor nenhum, as 24 h esperam o Bling).
+    fora = Bling(estado="provider_unavailable")
+    dv = malas
+    dv.pedido(1955, "21", itens=(("b027.24", 1),), numero="216692", criado_em=ANTIGO)
+    dv.pedido(1956, "6", numero="313000")  # a contraprova: sem ela o Bling nem é chamado
+    rodar(erp, dv)
+    guardado = dv.pedidos.pop(1955)
+    r = rodar(erp, dv, T0 + timedelta(minutes=1), bling=fora)
+    assert r["listas"]["sumidos"] == [1955] and r["listas"]["divergencias"] == 0
+    # Volta ao espelho antes das 24 h e some de novo: as 24 h começam outra vez.
+    dv.pedidos[1955] = guardado
+    rodar(erp, dv, T0 + timedelta(hours=12), bling=fora)
+    del dv.pedidos[1955]
+    rodar(erp, dv, T0 + timedelta(hours=13), bling=fora)
+    r = rodar(erp, dv, T0 + timedelta(hours=25), bling=fora)
+    assert reservado(erp, "b027.24") == 1 and r["soltos"] == 0
+    assert r["listas"]["sumidos"] == [1955]
+    r = rodar(erp, dv, T0 + timedelta(hours=36, minutes=59), bling=fora)
+    assert reservado(erp, "b027.24") == 1
+    r = rodar(erp, dv, T0 + timedelta(hours=37), bling=fora)
+    assert reservado(erp, "b027.24") == 0 and r["soltos"] == 1 and r["listas"]["sumidos"] == []
+    assert reservas(erp, "b027.24")[-1] == SOLTA_216692
+    linha = livro(erp, 1955)
+    assert linha["situacao"] == "21"  # a situação conhecida fica
+    # T0 + 13 h = 22:00 UTC de 07/12 = 19:00 em Brasília.
+    assert (
+        linha["saiu_troca"]
+        == "não existe mais: sumido do espelho do DaVinci desde 07/12/2026 19:00"
+    )
+    with erp.connection() as db:
+        assert not db.execute("SELECT 1 FROM reserva_pedidos_divergencias").fetchone()
+
+
+def test_m592_muitos_sumidos_de_uma_vez_nao_soltam_pelas_24_horas(erp, cena, monkeypatch):
+    monkeypatch.setattr(rp, "SUMIDOS_DEMAIS", 2)
+    dv = cena
+    for bid in (1956, 1957, 1958):
+        dv.pedido(bid, "6")
+    rodar(erp, dv)
+    dv.pedidos.clear()  # leitura do espelho com defeito, não três pedidos apagados
+    rodar(erp, dv, T0 + timedelta(minutes=1))
+    r = rodar(erp, dv, T0 + timedelta(hours=25))
+    assert reservado(erp, "a1") == 3 and r["soltos"] == 0
+    assert "nenhum solta pelas 24 h" in r["avisos"][-1]
+
+
+def test_m592_parado_ha_30_dias_com_404_no_bling_solta_e_o_que_existe_segue_a_regra(erp, malas):
+    dv = malas
+    dv.pedido(1960, "21", itens=(("b027.24", 1),), numero="216692", criado_em=ANTIGO)
+    dv.pedido(1961, "21", itens=(("a2", 1),), numero="216700", criado_em=ANTIGO)
+    dv.pedido(1962, "6", numero="313000")  # novo: nunca é lido, é a contraprova
+    rodar(erp, dv)  # 07/12/2026 (M-592, revisão 2): a rodada deixa os dois parados na fila
+    assert fila(erp) == [1960, 1961]
+    bling = Bling(tem={1961, 1962})
+    r = rodar(erp, dv, T0 + timedelta(minutes=1), bling=bling)  # lê a fila antes da rodada
+    assert bling.lidos == [["/pedidos/vendas/1962", "/pedidos/vendas/1960", "/pedidos/vendas/1961"]]
+    assert r["bling"] == {"lidos": 2, "existem": 1, "nao_existem": 1, "falharam": 0}
+    assert (
+        reservado(erp, "b027.24") == 0 and reservado(erp, "a2") == 1 and reservado(erp, "a1") == 1
+    )
+    assert reservas(erp, "b027.24")[-1] == SOLTA_216692
+    # 09:01 UTC = 06:01 em Brasília.
+    assert (
+        livro(erp, 1960)["saiu_troca"]
+        == "não existe mais: o Bling respondeu 404 em 07/12/2026 06:01"
+    )
+    assert lido_no_bling(erp, 1960)["resposta"] == "404"
+    assert lido_no_bling(erp, 1961)["resposta"] == "200"
+    # O que o Bling tem só é lido de novo depois de 24 h: a rodada das 24 h põe na fila e a
+    # leitura vem antes da rodada seguinte.
+    rodar(erp, dv, T0 + timedelta(hours=23), bling=bling)
+    assert len(bling.lidos) == 1 and fila(erp) == []
+    rodar(erp, dv, T0 + timedelta(hours=24, minutes=2), bling=bling)
+    assert len(bling.lidos) == 1 and fila(erp) == [1961]
+    rodar(erp, dv, T0 + timedelta(hours=24, minutes=3), bling=bling)
+    assert bling.lidos[-1] == ["/pedidos/vendas/1962", "/pedidos/vendas/1961"]
+    assert reservado(erp, "a2") == 1 and fila(erp) == []
+    # O pedido que existe no Bling segue a regra de hoje: a troca do quadro tira a reserva.
+    dv.troca(1961, 21, 15)
+    rodar(erp, dv, T0 + timedelta(hours=24, minutes=4), bling=bling)
+    assert reservado(erp, "a2") == 0
+    assert reservas(erp, "a2")[-1] == (
+        -1,
+        "Reserva pedido 216700 saiu: Em digitação → Em andamento",
+    )
+
+
+def test_m592_sumido_com_404_no_bling_solta_antes_das_24_horas(erp, malas):
+    dv = malas
+    dv.pedido(1965, "21", itens=(("b027.24", 1),), numero="216692")
+    dv.pedido(1966, "6", numero="313000")
+    rodar(erp, dv)
+    del dv.pedidos[1965]
+    bling = Bling(tem={1966})
+    # 07/12/2026 (M-592, revisão 2): a rodada que vê o sumiço só o põe na fila; a seguinte lê o
+    # Bling antes, fora da trava, e solta pelo 404 guardado.
+    r = rodar(erp, dv, T0 + timedelta(minutes=1), bling=bling)
+    assert bling.lidos == [] and fila(erp) == [1965] and reservado(erp, "b027.24") == 1
+    r = rodar(erp, dv, T0 + timedelta(minutes=2), bling=bling)
+    assert bling.lidos == [["/pedidos/vendas/1966", "/pedidos/vendas/1965"]]
+    assert reservado(erp, "b027.24") == 0 and r["soltos"] == 1 and fila(erp) == []
+    assert reservas(erp, "b027.24")[-1] == SOLTA_216692
+
+
+def test_m592_sumido_que_o_bling_tem_nao_solta_nem_com_24_horas(erp, malas):
+    dv = malas
+    dv.pedido(1967, "21", itens=(("b027.24", 1),), numero="216692")
+    dv.pedido(1968, "6", numero="313000")
+    rodar(erp, dv)
+    del dv.pedidos[1967]
+    bling = Bling(tem={1967, 1968})
+    rodar(erp, dv, T0 + timedelta(minutes=1), bling=bling)  # sumiu: vai para a fila
+    rodar(erp, dv, T0 + timedelta(minutes=2), bling=bling)  # lido antes da rodada: 200
+    assert lido_no_bling(erp, 1967)["resposta"] == "200"
+    r = rodar(erp, dv, T0 + timedelta(hours=24, minutes=2))  # sem leitor: só a regra das 24 h
+    assert reservado(erp, "b027.24") == 1 and r["soltos"] == 0 and r["listas"]["sumidos"] == [1967]
+
+
+@pytest.mark.parametrize(
+    "falha",
+    [
+        lambda: Bling(estado="token_expired"),  # o 401
+        lambda: Bling(tem={1941}, status={1940: 429}),  # depois das 3 esperas
+        lambda: Bling(tem={1941}, status={1940: 503}),
+        lambda: Bling(erro=OSError("leitura indisponível")),  # rede, SSH
+    ],
+)
+def test_m592_sumido_que_o_bling_tem_nao_solta_quando_a_releitura_falha(
+    erp, malas, monkeypatch, falha
+):
+    """07/12/2026 (M-592, revisão): o 200 depois do sumiço basta. A releitura das 24 h que falha não
+    apaga a última resposta boa, e as 24 h do sumiço não soltam o pedido que o Bling disse ter."""
+    from app.erp_local import bling_payables
+
+    monkeypatch.setattr(bling_payables, "_wait", lambda segundos: None)
+    dv = malas
+    dv.pedido(1940, "21", itens=(("b027.24", 1),), numero="216692")
+    dv.pedido(1941, "6", numero="313000")  # a contraprova
+    rodar(erp, dv)
+    del dv.pedidos[1940]
+    tem = Bling(tem={1940, 1941})
+    rodar(erp, dv, T0 + timedelta(minutes=1), bling=tem)  # sumiu: vai para a fila
+    rodar(erp, dv, T0 + timedelta(minutes=2), bling=tem)  # lido antes da rodada: 200
+    assert lido_no_bling(erp, 1940)["resposta"] == "200"
+    leitor = falha()
+    for minutos in (24 * 60 + 2, 24 * 60 + 3, 25 * 60 + 3, 48 * 60):
+        r = rodar(erp, dv, T0 + timedelta(minutes=minutos), bling=leitor)
+        assert reservado(erp, "b027.24") == 1 and r["soltos"] == 0
+    assert leitor.lidos  # a releitura foi feita e falhou
+    lido = lido_no_bling(erp, 1940)
+    assert lido["resposta"] == "200" and lido["lido_em"] == (T0 + timedelta(minutes=2)).isoformat()
+    assert lido["falha"].startswith("falhou: ")
+    # Sem leitor (a rodada na hora da M-540) também não.
+    r = rodar(erp, dv, T0 + timedelta(hours=48, minutes=1))
+    assert reservado(erp, "b027.24") == 1 and r["soltos"] == 0
+    # O Bling volta e diz que não tem mais: aí solta, pelo 404 (a rodada das 49 h pede a
+    # releitura e a seguinte lê antes).
+    voltou = Bling(tem={1941})
+    r = rodar(erp, dv, T0 + timedelta(hours=49, minutes=1), bling=voltou)
+    assert reservado(erp, "b027.24") == 1 and r["soltos"] == 0 and fila(erp) == [1940]
+    r = rodar(erp, dv, T0 + timedelta(hours=49, minutes=2), bling=voltou)
+    assert reservado(erp, "b027.24") == 0 and r["soltos"] == 1
+    assert livro(erp, 1940)["saiu_troca"].startswith("não existe mais: o Bling respondeu 404 em ")
+
+
+def test_m592_sumido_com_24_horas_le_o_bling_antes_de_soltar(erp, malas):
+    """07/12/2026 (M-592, revisão): o 200 lido pouco antes do sumiço não conta e a releitura dele só
+    vence perto das 24 h. Na rodada em que as 24 h fecham, o motor pede a leitura no Bling e não
+    solta; desde a revisão 2 a leitura vem antes da rodada seguinte, fora da trava."""
+    dv = malas
+    dv.pedido(1942, "21", itens=(("b027.24", 1),), numero="216692", criado_em=ANTIGO)
+    dv.pedido(1943, "21", itens=(("a2", 1),), numero="216700", criado_em=ANTIGO)
+    dv.pedido(1944, "6", numero="313000")  # a contraprova
+    rodar(erp, dv)
+    bling = Bling(tem={1942, 1943, 1944})
+    rodar(erp, dv, T0 + timedelta(minutes=1), bling=bling)  # parados há 30 dias: 200
+    del dv.pedidos[1942], dv.pedidos[1943]
+    rodar(erp, dv, T0 + timedelta(minutes=2), bling=bling)  # sumiram: o 200 é de antes
+    assert len(bling.lidos) == 1
+    bling.tem.discard(1943)  # o 216700 o Bling não tem mais; o 216692 tem
+    r = rodar(erp, dv, T0 + timedelta(hours=24, minutes=3), bling=bling)
+    assert len(bling.lidos) == 1 and fila(erp) == [1942, 1943]
+    assert reservado(erp, "b027.24") == 1 and reservado(erp, "a2") == 1 and r["soltos"] == 0
+    r = rodar(erp, dv, T0 + timedelta(hours=24, minutes=4), bling=bling)
+    assert bling.lidos[-1] == [
+        "/pedidos/vendas/1944",
+        "/pedidos/vendas/1942",
+        "/pedidos/vendas/1943",
+    ]
+    assert reservado(erp, "b027.24") == 1 and reservado(erp, "a2") == 0 and r["soltos"] == 1
+    assert livro(erp, 1943)["saiu_troca"].startswith("não existe mais: o Bling respondeu 404 em ")
+    # O 200 depois do sumiço basta, com ou sem leitor.
+    for horas, leitor in ((30, None), (49, bling)):
+        r = rodar(erp, dv, T0 + timedelta(hours=horas), bling=leitor)
+        assert reservado(erp, "b027.24") == 1 and r["soltos"] == 0
+
+
+def test_m592_sem_contraprova_o_bling_nem_e_chamado_e_nada_fica_guardado(erp):
+    bling = Bling(tem={1})
+    assert rp.ler_no_bling(bling, [5], None) == {5: rp.SEM_CONTRAPROVA} and bling.lidos == []
+    with erp.connection() as db:
+        rp.gravar_leituras(db, {5: rp.SEM_CONTRAPROVA, 6: "falhou: http_503"}, {}, T0)
+    assert lido_no_bling(erp, 5) is None
+    assert lido_no_bling(erp, 6)["falha"] == "falhou: http_503"
+
+
+def test_m592_sem_leitor_as_24_horas_esperam_o_bling_ser_perguntado(erp, malas):
+    """07/12/2026 (M-592, revisão): a rodada sem leitor (a da hora da M-540) não solta pelas 24 h o
+    sumido que o Bling não foi perguntado depois do sumiço; a seguinte, com o leitor, pergunta. A
+    falha (rede, 401, 429, 5xx) não solta por si: com o Bling perguntado e sem 200 desde o sumiço,
+    vale a regra das 24 h, como antes. Revisão 2: a pergunta vem antes da rodada (fora da trava),
+    então a rodada que pergunta já decide com a resposta guardada."""
+    dv = malas
+    dv.pedido(1945, "21", itens=(("b027.24", 1),), numero="216692")
+    dv.pedido(1946, "6", numero="313000")
+    rodar(erp, dv)
+    del dv.pedidos[1945]
+    rodar(erp, dv, T0 + timedelta(minutes=1))  # sem leitor: sumido, sem leitura
+    r = rodar(erp, dv, T0 + timedelta(hours=24, minutes=2))
+    assert reservado(erp, "b027.24") == 1 and r["soltos"] == 0 and fila(erp) == [1945]
+    fora = Bling(estado="token_expired")
+    r = rodar(erp, dv, T0 + timedelta(hours=24, minutes=3), bling=fora)
+    assert len(fora.lidos) == 1 and r["bling"]["falha"] == "falhou: token_expired"
+    assert reservado(erp, "b027.24") == 0 and r["soltos"] == 1
+    assert livro(erp, 1945)["saiu_troca"] == (
+        "não existe mais: sumido do espelho do DaVinci desde 07/12/2026 06:01"
+    )
+
+
+@pytest.mark.parametrize(
+    ("bling", "resposta"),
+    [
+        (lambda: Bling(tem={1971}, status={1970: 503}), "falhou: http_503"),
+        (lambda: Bling(tem={1971}, status={1970: 500}), "falhou: http_500"),
+        (lambda: Bling(tem={1971}, status={1970: 401}), "falhou: http_401"),
+        (lambda: Bling(estado="token_expired"), "falhou: token_expired"),  # o 401 no probe
+        (lambda: Bling(tem={1971}, status={1970: 429}), "falhou: http_429"),
+        (lambda: Bling(estado="provider_unavailable"), "falhou: provider_unavailable"),  # rede
+        (lambda: Bling(erro=OSError("leitura indisponível")), "falhou: OSError"),  # SSH
+        (lambda: Bling(tem=()), "falhou: contraprova 404"),  # 404 para tudo: rota errada
+        (lambda: Bling(tem={1971}, corpo404={"message": "Not Found"}), "falhou: 404 sem"),
+    ],
+)
+def test_m592_rede_401_429_5xx_e_404_sem_contraprova_nunca_soltam(
+    erp, malas, monkeypatch, bling, resposta
+):
+    from app.erp_local import bling_payables
+
+    monkeypatch.setattr(bling_payables, "_wait", lambda segundos: None)
+    dv = malas
+    dv.pedido(1970, "21", itens=(("b027.24", 1),), numero="216692", criado_em=ANTIGO)
+    dv.pedido(1971, "6", numero="313000")
+    rodar(erp, dv)
+    leitor = bling()
+    r = rodar(erp, dv, T0 + timedelta(minutes=1), bling=leitor)
+    assert reservado(erp, "b027.24") == 1 and r["soltos"] == 0
+    assert r["bling"]["falharam"] == 1 and r["bling"]["falha"].startswith(resposta)
+    # 07/12/2026 (M-592, revisão): a falha fica na coluna dela; a resposta do Bling fica vazia.
+    lido = lido_no_bling(erp, 1970)
+    assert lido["falha"].startswith(resposta) and lido["resposta"] is None
+    assert livro(erp, 1970)["estado"] == "viva"
+    # A falha é lida de novo depois de 1 h, não a cada rodada.
+    lidas = len(leitor.lidos)
+    rodar(erp, dv, T0 + timedelta(minutes=30), bling=leitor)
+    assert len(leitor.lidos) == lidas
+    rodar(erp, dv, T0 + timedelta(hours=1, minutes=2), bling=leitor)  # vai para a fila
+    assert len(leitor.lidos) == lidas and fila(erp) == [1970]
+    rodar(erp, dv, T0 + timedelta(hours=1, minutes=3), bling=leitor)  # lido antes da rodada
+    assert len(leitor.lidos) > lidas and reservado(erp, "b027.24") == 1
+
+
+def proprio(erp, bling_id, sku="b027.24"):
+    """Um pedido próprio do ERP com o id do Bling, como a troca de sistema copia (cutover: o
+    order.import e o compat_ids 'order' com o id de lá). Devolve o id do pedido no ERP."""
+    criado = erp.command(
+        str(uuid4()),
+        "order.import",
+        {
+            "channel": "local",
+            "store": "demo",
+            "external_id": f"LOJA-{bling_id}",
+            "depot": "geral",
+            "items": [{"sku": sku, "quantity": "1", "unit_price": "10.00"}],
+        },
+    )
+    with erp.connection() as db:
+        db.execute(
+            "INSERT INTO compat_ids VALUES ('order',?,?) ON CONFLICT(kind,local_id) "
+            "DO UPDATE SET numeric_id=excluded.numeric_id",
+            (criado["id"], bling_id),
+        )
+    return criado["id"]
+
+
+def test_m592_pedido_novo_e_pedido_proprio_do_erp_nunca_sao_lidos_no_bling(erp, malas):
+    """07/12/2026 (M-592, revisão 2): o pedido próprio do ERP (aqui o copiado do Bling na troca de
+    sistema, com o id de lá) nunca é lido no Bling e não solta pelas 24 h de sumido do espelho:
+    sumido 48 h, com o ERP tendo o pedido, a reserva fica. Excluído no ERP (lixeira), solta."""
+    dv = malas
+    dv.pedido(1975, "6", numero="313000")  # novo
+    dv.pedido(1976, "21", itens=(("b027.24", 1),), numero="9000001", criado_em=ANTIGO)
+    local = proprio(erp, 1976)
+    rodar(erp, dv)
+    assert fila(erp) == []  # parado há 30 dias, mas próprio: não vai para a fila do Bling
+    bling = Bling(tem={1975})
+    r = rodar(erp, dv, T0 + timedelta(minutes=1), bling=bling)
+    assert bling.lidos == [] and "bling" not in r
+    assert reservado(erp, "b027.24") == 1
+    # Sumido do espelho 48 h e o ERP tem o pedido: não solta (nem as 24 h, nem o Bling).
+    del dv.pedidos[1976]
+    for minutos in (2, 24 * 60 + 3, 48 * 60 + 3):
+        r = rodar(erp, dv, T0 + timedelta(minutes=minutos), bling=bling)
+        assert reservado(erp, "b027.24") == 1 and r["soltos"] == 0
+        assert r["listas"]["sumidos"] == [1976]
+    assert bling.lidos == [] and fila(erp) == [] and livro(erp, 1976)["estado"] == "viva"
+    # Uma resposta 404 guardada de antes da troca de sistema também não vale para ele.
+    with erp.connection() as db:
+        rp.gravar_leituras(db, {1976: "404"}, {1976: "9000001"}, T0)
+    r = rodar(erp, dv, T0 + timedelta(hours=48, minutes=4), bling=bling)
+    assert reservado(erp, "b027.24") == 1 and r["soltos"] == 0
+    # Cancelado no ERP e levado para a lixeira do ERP: aí o próprio ERP diz que não existe mais.
+    erp.command(str(uuid4()), "order.cancel", {"id": local})
+    erp.command(str(uuid4()), "order.discard", {"id": local, "reason": "teste"})
+    r = rodar(erp, dv, T0 + timedelta(hours=48, minutes=5), bling=bling)
+    assert reservado(erp, "b027.24") == 0 and r["soltos"] == 1 and bling.lidos == []
+    assert reservas(erp, "b027.24")[-1] == (
+        Decimal(-1),
+        "Reserva solta: pedido 9000001 não existe mais",
+    )
+    assert livro(erp, 1976)["saiu_troca"] == "não existe mais: " + rp.PORQUE_ERP_LIXEIRA
+    with erp.connection() as db:
+        assert rp.invariante(db) == []
+
+
+def test_m592_pedido_proprio_no_espelho_solta_so_pelo_erp(erp, malas):
+    """07/12/2026 (M-592, revisão 2): o pedido próprio ainda no espelho (parado, sem leitura no
+    Bling) solta só quando o ERP não tem mais o pedido; o que o ERP tem fica."""
+    dv = malas
+    dv.pedido(1977, "21", itens=(("b027.24", 1),), numero="9000002", criado_em=ANTIGO)
+    dv.pedido(1978, "21", itens=(("a2", 1),), numero="9000003", criado_em=ANTIGO)
+    dv.pedido(1979, "6", numero="313000")
+    proprio(erp, 1977)
+    rodar(erp, dv)
+    assert reservado(erp, "b027.24") == 1 and reservado(erp, "a2") == 1
+    with erp.connection() as db:  # o compat_ids sem o pedido na tabela de pedidos do ERP
+        db.execute("INSERT INTO compat_ids VALUES ('order','pedido-que-sumiu',1978)")
+    r = rodar(erp, dv, T0 + timedelta(minutes=1), bling=Bling(tem={1979}))
+    assert reservado(erp, "b027.24") == 1 and reservado(erp, "a2") == 0
+    assert livro(erp, 1977)["estado"] == "viva" and livro(erp, 1978)["estado"] == "saiu"
+    assert livro(erp, 1978)["saiu_troca"] == "não existe mais: " + rp.PORQUE_ERP_SEM
+    assert "bling" not in r and fila(erp) == []
+
+
+def test_m592_pedido_proprio_vivo_no_erp_nao_solta_pelo_excluido_do_espelho(erp, malas):
+    """07/12/2026 (M-592, revisão 3): o pedido próprio copiado do Bling na troca de sistema fica
+    com o id de lá. Se alguém apaga a cópia velha no Bling depois da troca, o webhook
+    pedido.exclusao marca "excluido" no espelho; mas o ERP tem o pedido vivo, e o ERP nunca manda
+    exclusão. A reserva fica; só solta quando o próprio ERP diz que o pedido não existe mais."""
+    dv = malas
+    dv.pedido(1990, "21", itens=(("b027.24", 1),), numero="9000004", criado_em=ANTIGO)
+    dv.pedido(1991, "6", numero="313000")
+    local = proprio(erp, 1990)
+    rodar(erp, dv)
+    assert reservado(erp, "b027.24") == 1
+    dv.pedidos[1990]["situacao"] = "excluido"  # a cópia velha apagada no Bling
+    bling = Bling(tem={1991})
+    for minutos in (1, 2, 24 * 60 + 3):
+        r = rodar(erp, dv, T0 + timedelta(minutes=minutos), bling=bling)
+        assert reservado(erp, "b027.24") == 1 and r["soltos"] == 0
+    assert livro(erp, 1990)["estado"] == "viva" and bling.lidos == [] and fila(erp) == []
+    with erp.connection() as db:
+        assert rp.proprios_fora_do_erp(db) == {}
+    # Cancelado no ERP e levado para a lixeira do ERP: aí solta, pelo ERP.
+    erp.command(str(uuid4()), "order.cancel", {"id": local})
+    erp.command(str(uuid4()), "order.discard", {"id": local, "reason": "teste"})
+    r = rodar(erp, dv, T0 + timedelta(hours=24, minutes=4), bling=bling)
+    assert reservado(erp, "b027.24") == 0 and r["soltos"] == 1
+    assert livro(erp, 1990)["saiu_troca"] == "não existe mais: " + rp.PORQUE_ERP_LIXEIRA
+    with erp.connection() as db:
+        assert rp.invariante(db) == []
+
+
+class _SemParar:
+    """O `stop` dos laços do erp_worker nos testes: nunca para e não dorme."""
+
+    def is_set(self):
+        return False
+
+    def wait(self, segundos):
+        return None
+
+
+def test_m592_o_fio_da_rodada_nunca_le_o_bling(erp, malas, monkeypatch):
+    """07/12/2026 (M-592, revisão 3): na produção a rodada roda num fio só
+    (service_loop.reserva_loop, "rodada-de-reserva"). Com o Bling lento, esse fio não espera por
+    ele: lê o DaVinci e dá a reserva ao pedido novo sem nunca chamar o Bling. A fila fica para o
+    fio da leitura do Bling."""
+    import time
+
+    from app.erp_local import bling_mirror, service_loop
+
+    monkeypatch.setattr(bling_mirror, "prune_changes", lambda erp: None)
+    dv = malas
+    dv.pedido(1930, "21", itens=(("b027.24", 1),), numero="216692", criado_em=ANTIGO)
+    dv.pedido(1931, "6", numero="313000")  # a contraprova
+    rodar(erp, dv)
+    assert fila(erp) == [1930]
+    ordem, bling = [], Bling(tem={1931})
+
+    def lento(request):  # o Bling demorando 1,5 s
+        ordem.append("bling")
+        time.sleep(1.5)
+        return bling(request)
+
+    monkeypatch.setattr(rp, "leitor_bling", lento)
+    dv.antes_de_responder = lambda: ordem.append("davinci")
+    dv.pedido(1932, "6", itens=(("a2", 1),), numero="313001")  # o pedido novo
+    agora = T0 + timedelta(minutes=1)
+    service_loop.reserva_loop(
+        None, 60, reader=dv, erp=erp, stop=_SemParar(), rounds=2, clock=lambda: agora
+    )
+    assert ordem and set(ordem) == {"davinci"} and bling.lidos == []
+    assert reservado(erp, "a2") == 1 and reservado(erp, "b027.24") == 1
+    assert fila(erp) == [1930]
+    # Quem lê a fila é o fio da leitura do Bling, com o leitor só GET de sempre (leitor_bling).
+    bling.tem.add(1932)  # a contraprova agora é o pedido novo
+    service_loop.reserva_bling_loop(
+        None, 60, erp=erp, stop=_SemParar(), rounds=1, clock=lambda: agora
+    )
+    assert ordem[-1] == "bling" and len(bling.lidos) == 1 and fila(erp) == []
+    assert lido_no_bling(erp, 1930)["resposta"] == "404"
+
+
+def test_m592_bling_lento_ou_fora_nao_segura_a_rodada(erp, malas, monkeypatch):
+    """07/12/2026 (M-592, revisão 3): os dois fios de verdade do erp_worker. O fio da leitura do
+    Bling (service_loop.reserva_bling_loop) fica parado no 429 (as esperas do bling_payables); no
+    meio da espera o fio da rodada (service_loop.reserva_loop, um fio só, como na produção) roda
+    inteiro e o pedido novo ganha a reserva. A leitura que falha não solta nada, o Bling fora não
+    para a rodada, e só o 404 (ausência confirmada) solta."""
+    import threading
+
+    from app.erp_local import bling_mirror, bling_payables, service_loop
+
+    monkeypatch.setattr(bling_mirror, "prune_changes", lambda erp: None)
+    dv = malas
+    dv.pedido(1930, "21", itens=(("b027.24", 1),), numero="216692", criado_em=ANTIGO)
+    dv.pedido(1931, "6", numero="313000")  # a contraprova
+    rodar(erp, dv)
+    assert fila(erp) == [1930]
+
+    def fio_da_rodada(quando):
+        service_loop.reserva_loop(
+            None, 60, reader=dv, erp=erp, stop=_SemParar(), rounds=1, clock=lambda: quando
+        )
+
+    def fio_do_bling(bling, quando):
+        service_loop.reserva_bling_loop(
+            None, 60, bling=bling, erp=erp, stop=_SemParar(), rounds=1, clock=lambda: quando
+        )
+
+    esperando, libera, trava_livre = threading.Event(), threading.Event(), []
+
+    def espera(segundos):
+        # A espera do 429 acontece com a trava da rodada livre.
+        try:
+            with rp.trava_da_rodada(erp):
+                trava_livre.append(True)
+        except rp.RodadaOcupadaError:
+            trava_livre.append(False)
+        esperando.set()
+        libera.wait(30)
+
+    monkeypatch.setattr(bling_payables, "_wait", espera)
+    em429 = Bling(tem={1931}, status={1930: 429})
+    agora = T0 + timedelta(minutes=1)
+    fio = threading.Thread(target=fio_do_bling, args=(em429, agora))
+    fio.start()
+    try:
+        assert esperando.wait(30)
+        # No meio da espera do Bling: chega um pedido novo e o fio da rodada roda inteiro.
+        dv.pedido(1932, "6", itens=(("a2", 1),), numero="313001")
+        fio_da_rodada(agora)
+        assert reservado(erp, "a2") == 1 and reservado(erp, "b027.24") == 1
+        assert fio.is_alive() and len(em429.lidos) == 1  # o Bling ainda na espera do 429
+        # Outra leitura do Bling não entra enquanto esta está em curso (trava_do_bling).
+        outro = Bling(tem={1930, 1931})
+        fio_do_bling(outro, agora)
+        assert outro.lidos == []
+    finally:
+        libera.set()
+        fio.join(30)
+    assert not fio.is_alive() and trava_livre == [True, True, True]
+    assert lido_no_bling(erp, 1930)["falha"] == "falhou: http_429" and fila(erp) == []
+    fio_da_rodada(agora + timedelta(seconds=30))
+    assert reservado(erp, "b027.24") == 1 and livro(erp, 1930)["estado"] == "viva"
+    # O Bling fora (a leitura nem chega): a rodada segue e nada solta.
+    fora = Bling(erro=OSError("leitura indisponível"))
+    fio_da_rodada(T0 + timedelta(hours=1, minutes=2))  # vai para a fila de novo
+    assert fila(erp) == [1930]
+    fio_do_bling(fora, T0 + timedelta(hours=1, minutes=3))
+    assert fora.lidos and lido_no_bling(erp, 1930)["falha"] == "falhou: OSError"
+    fio_da_rodada(T0 + timedelta(hours=1, minutes=4))
+    assert reservado(erp, "b027.24") == 1 and livro(erp, 1930)["estado"] == "viva"
+    # O Bling responde que não tem o pedido (404 com a contraprova): aí solta.
+    nao_tem = Bling(tem={1931, 1932})
+    fio_da_rodada(T0 + timedelta(hours=2, minutes=4))  # vai para a fila
+    fio_do_bling(nao_tem, T0 + timedelta(hours=2, minutes=5))
+    assert lido_no_bling(erp, 1930)["resposta"] == "404"
+    fio_da_rodada(T0 + timedelta(hours=2, minutes=6))
+    assert reservado(erp, "b027.24") == 0 and reservado(erp, "a2") == 1
+    assert reservas(erp, "b027.24")[-1] == SOLTA_216692
+
+
+def test_m592_relatorio_do_dia_conta_as_reservas_soltas(erp, malas):
+    dv = malas
+    dv.pedido(1985, "21", itens=(("b027.24", 1),), numero="216692", criado_em=ANTIGO)
+    rodar(erp, dv)
+    dv.pedidos[1985]["situacao"] = "excluido"
+    rodar(erp, dv, T0 + timedelta(minutes=1))
+    r = rodar(erp, dv, T0 + timedelta(hours=2))
+    dados = rp.relatorio_do_dia(erp, "2026-12-07", agora=T0 + timedelta(hours=2))
+    assert r["relatorio"]["dia"] == "2026-12-07"
+    assert [(s["numero"], s["porque"]) for s in dados["soltos"]] == [
+        ("216692", "não existe mais: " + rp.PORQUE_EXCLUIDO)
+    ]
+    assert dados["acertos"] == []
+    assert "1 reservas soltas de pedidos que não existem mais" in dados["texto"]
+
+
+def test_m592_soltar_um_pedido_so_confere_no_bling(erp, malas, capsys):
+    """O 216692 depois da publicação: o script solta só o que o Bling confirma que não tem."""
+    from app.erp_local import reserva_pedidos_soltar as soltar
+
+    dv = malas
+    dv.pedido(1990, "21", itens=(("b027.24", 1),), numero="216692", criado_em=ANTIGO)
+    dv.pedido(1991, "6", itens=(("a2", 1),), numero="274326")  # o Bling tem (200)
+    dv.pedido(1992, "6", numero="313000")  # a contraprova
+    rodar(erp, dv)
+    bling = Bling(tem={1991, 1992})
+    # Sem gravar: lê no Bling e só mostra.
+    r = soltar.soltar(erp, "216692,274326", None, "Marco", nao_existe=True, bling=bling)
+    assert bling.lidos == [["/pedidos/vendas/1992", "/pedidos/vendas/1990", "/pedidos/vendas/1991"]]
+    assert (r["gravado"], r["soltam"], r["pecas"]) == (False, 1, "1")
+    assert [(i["numero"], i["solta"], i.get("bling")) for i in r["pedidos"]] == [
+        ("216692", True, "404"),
+        ("274326", False, "200"),
+    ]
+    assert "o Bling tem o pedido" in r["pedidos"][1]["porque"]
+    assert reservado(erp, "b027.24") == 1 and lido_no_bling(erp, 1990) is None
+    # Gravando.
+    r = soltar.soltar(
+        erp, ["216692", "274326"], None, "Marco", gravar=True, nao_existe=True, bling=bling
+    )
+    assert (r["gravado"], r["soltam"], r["recusados"], r["invariante"]) == (True, 1, [], [])
+    assert reservado(erp, "b027.24") == 0 and reservado(erp, "a2") == 1
+    assert reservas(erp, "b027.24")[-1] == SOLTA_216692
+    assert livro(erp, 1990)["saiu_troca"].startswith(
+        "não existe mais: o Bling respondeu 404 em "
+    ) and livro(erp, 1990)["saiu_troca"].endswith("(solta à mão por Marco)")
+    assert eventos(erp, 1990)[-1]["fonte"] == "ausente"
+    assert lido_no_bling(erp, 1990)["resposta"] == "404"
+    # Bling fora do ar: não solta e diz o porquê.
+    r = soltar.soltar(
+        erp, "274326", None, "Marco", gravar=True, nao_existe=True, bling=Bling(erro=OSError())
+    )
+    assert (
+        r["soltam"] == 0
+        and "sem confirmação do Bling (falhou: OSError)" in r["pedidos"][0]["porque"]
+    )
+    assert reservado(erp, "a2") == 1
+    # Pela linha de comando: sem --motivo só com --nao-existe.
+    base = ["--database", str(erp.database), "--pedidos", "274326", "--quem", "Marco"]
+    assert soltar.main(base) == 2
+    assert soltar.main([*base, "--nao-existe"], bling=bling) == 0
+    assert json.loads(capsys.readouterr().out)["soltam"] == 0
+
+
+# 07/12/2026 (M-592, revisão 4): o 404 guardado só vale se foi lido DEPOIS do último sinal de vida
+# do pedido (a última troca no histórico/livro e a última atualização do espelho). Antes, um 404
+# errado uma vez soltava a reserva e, a cada vez que o pedido renascia, ele era solto de novo.
+
+
+def test_m592_404_vale_so_se_lido_depois_do_ultimo_sinal_de_vida():
+    lido = {"resposta": "404", "lido_em": iso(T0), "falha": None, "falhou_em": None}
+    assert rp._sem_404_velho(lido, T0 - timedelta(seconds=1)) == (lido, False)
+    assert rp._sem_404_velho(lido, None) == (lido, False)  # sem sinal de vida nenhum
+    ok = dict(lido, resposta="200")
+    assert rp._sem_404_velho(ok, T0 + timedelta(hours=1)) == (ok, False)  # o 200 não muda
+    # Lido na mesma hora ou antes do sinal de vida: a resposta sai e o pedido é lido de novo já.
+    for vida in (T0, T0 + timedelta(minutes=1)):
+        sem, velho = rp._sem_404_velho(lido, vida)
+        assert velho and (sem["resposta"], sem["lido_em"]) == (None, None)
+        assert rp._precisa_ler(sem, T0 + timedelta(minutes=2))
+    assert lido["resposta"] == "404"  # nada muda no que veio da tabela
+    # A falha de depois do sinal de vida fica (espera RELER_FALHA); a de antes sai.
+    falhou = dict(lido, falha="falhou: http_503", falhou_em=iso(T0 + timedelta(minutes=2)))
+    sem, velho = rp._sem_404_velho(falhou, T0 + timedelta(minutes=1))
+    assert velho and sem["falha"] == "falhou: http_503"
+    assert not rp._precisa_ler(sem, T0 + timedelta(minutes=30))
+    assert rp._precisa_ler(sem, T0 + timedelta(minutes=62))
+    sem, velho = rp._sem_404_velho(falhou, T0 + timedelta(minutes=3))
+    assert velho and sem["falhou_em"] is None and rp._precisa_ler(sem, T0 + timedelta(minutes=4))
+    # O sinal de vida: o mais novo entre o livro, o histórico e o espelho.
+    pedido = {
+        "ultimo": {"quando": iso(T0 + timedelta(minutes=1))},
+        "atualizado_em": iso(T0 + timedelta(minutes=2)),
+    }
+    assert rp._vida({"ultima_troca_em": iso(T0)}, pedido) == T0 + timedelta(minutes=2)
+    assert rp._vida({"ultima_troca_em": iso(T0 + timedelta(minutes=3))}, pedido) == (
+        T0 + timedelta(minutes=3)
+    )
+    assert rp._vida({"ultima_troca_em": None}) is None
+
+
+def _404_errado_e_renasce(erp, dv, bid, contraprova):
+    """O 404 errado (com a contraprova 200) solta a reserva às 09:01; o pedido renasce às 09:05 (Em
+    aberto → Aguardando Cancelamento → Em aberto, trocas que só vêm do Bling) e a rodada das 09:06
+    o vê. Devolve o resumo dessa rodada."""
+    dv.pedido(bid, "6", itens=(("b027.24", 1),), numero="216692", criado_em=ANTIGO)
+    dv.pedido(contraprova, "6", numero="313000")
+    rodar(erp, dv)  # parado há 30 dias: vai para a fila
+    assert fila(erp) == [bid]
+    r = rodar(erp, dv, T0 + timedelta(minutes=1), bling=Bling(tem={contraprova}))
+    assert reservado(erp, "b027.24") == 0 and r["soltos"] == 1
+    assert lido_no_bling(erp, bid)["lido_em"] == iso(T0 + timedelta(minutes=1))
+    dv.relogio = T0 + timedelta(minutes=5)
+    dv.troca(bid, 6, 83955)  # Retornar reserva, sem viva
+    dv.troca(bid, 83955, 6)  # Lançar reserva: nasce de novo
+    return rodar(erp, dv, T0 + timedelta(minutes=6))
+
+
+def test_m592_404_antigo_nao_solta_o_pedido_que_renasce_e_volta_para_a_fila(erp, malas):
+    dv = malas
+    r = _404_errado_e_renasce(erp, dv, 2001, 2002)
+    # Antes da revisão 4 o 404 das 09:01 soltava de novo nesta mesma rodada.
+    assert reservado(erp, "b027.24") == 1 and r["soltos"] == 0
+    assert livro(erp, 2001)["estado"] == "viva"
+    assert r["bling_404_velhos"] == [2001] and fila(erp) == [2001]
+    assert [x[1] for x in reservas(erp, "b027.24")] == [
+        "Reserva pedido 216692",
+        "Reserva solta: pedido 216692 não existe mais",
+        "Reserva pedido 216692",
+    ]
+    # Rodadas sem leitor não soltam pelo 404 velho: o pedido segue na fila.
+    r = rodar(erp, dv, T0 + timedelta(minutes=7))
+    assert reservado(erp, "b027.24") == 1 and r["soltos"] == 0 and fila(erp) == [2001]
+    # A releitura diz que o Bling tem o pedido: a reserva fica e a fila esvazia.
+    bling = Bling(tem={2001, 2002})
+    r = rodar(erp, dv, T0 + timedelta(minutes=8), bling=bling)
+    assert bling.lidos == [["/pedidos/vendas/2002", "/pedidos/vendas/2001"]]
+    assert reservado(erp, "b027.24") == 1 and r["soltos"] == 0 and fila(erp) == []
+    assert lido_no_bling(erp, 2001)["resposta"] == "200"
+    assert "bling_404_velhos" not in r
+
+
+def test_m592_404_lido_depois_da_ultima_troca_solta(erp, malas):
+    dv = malas
+    _404_errado_e_renasce(erp, dv, 2003, 2004)
+    assert reservado(erp, "b027.24") == 1 and fila(erp) == [2003]
+    # A releitura, depois das trocas das 09:05, diz 404 de novo: esse vale e solta.
+    r = rodar(erp, dv, T0 + timedelta(minutes=7), bling=Bling(tem={2004}))
+    assert reservado(erp, "b027.24") == 0 and r["soltos"] == 1 and fila(erp) == []
+    assert reservas(erp, "b027.24")[-1] == SOLTA_216692
+    # 09:07 UTC = 06:07 em Brasília.
+    assert (
+        livro(erp, 2003)["saiu_troca"]
+        == "não existe mais: o Bling respondeu 404 em 07/12/2026 06:07"
+    )
+
+
+def test_m592_404_antes_do_espelho_atualizado_nao_solta(erp, malas):
+    dv = malas
+    dv.pedido(2005, "21", itens=(("b027.24", 1),), numero="216692", criado_em=ANTIGO)
+    dv.pedido(2006, "6", numero="313000")
+    rodar(erp, dv)
+    bling = Bling(tem={2006})
+    lido = T0 + timedelta(minutes=1)
+    assert rp.ler_fila_no_bling(erp, bling, lido)["nao_existem"] == 1
+    # O espelho do pedido é atualizado depois da leitura (o Bling mandou o pedido de novo), sem
+    # troca de situação.
+    dv.pedidos[2005]["atualizado_em"] = iso(lido + timedelta(seconds=30))
+    r = rodar(erp, dv, lido + timedelta(minutes=1))
+    assert reservado(erp, "b027.24") == 1 and r["soltos"] == 0
+    assert r["bling_404_velhos"] == [2005] and fila(erp) == [2005]
+    # O 404 lido depois da atualização vale.
+    r = rodar(erp, dv, lido + timedelta(minutes=2), bling=bling)
+    assert reservado(erp, "b027.24") == 0 and r["soltos"] == 1
+    assert reservas(erp, "b027.24")[-1] == SOLTA_216692
+
+
+def test_m592_sumido_com_404_antigo_nao_solta_depois_de_renascer(erp, malas):
+    dv = malas
+    _404_errado_e_renasce(erp, dv, 2007, 2008)
+    assert reservado(erp, "b027.24") == 1 and fila(erp) == [2007]
+    del dv.pedidos[2007]  # some do espelho antes da releitura: só o livro tem a troca das 09:05
+    r = rodar(erp, dv, T0 + timedelta(minutes=7))
+    assert reservado(erp, "b027.24") == 1 and r["soltos"] == 0
+    assert r["listas"]["sumidos"] == [2007] and r["bling_404_velhos"] == [2007]
+    assert fila(erp) == [2007]
+    # A releitura diz 404 depois da troca: aí solta, antes das 24 h.
+    r = rodar(erp, dv, T0 + timedelta(minutes=8), bling=Bling(tem={2008}))
+    assert reservado(erp, "b027.24") == 0 and r["soltos"] == 1 and r["listas"]["sumidos"] == []

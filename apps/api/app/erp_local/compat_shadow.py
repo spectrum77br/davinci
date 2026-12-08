@@ -398,9 +398,9 @@ def ask_erp(erp, asked):
     return results
 
 
-def host_reader(request):
+def host_reader(request, timeout=300):
     script = (Path(__file__).parent / "bling_shadow_probe.py").read_bytes()
-    return native_ingest.run_on_host(script, request)
+    return native_ingest.run_on_host(script, request, timeout=timeout)
 
 
 def _valid(read, count):
