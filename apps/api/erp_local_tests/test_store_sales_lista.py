@@ -652,9 +652,38 @@ def test_total_is_what_passes_and_the_page_is_cut_after(base):
     assert numbers(reply) == ["261130KQCTTCRB", "2000016301250687"]
 
 
+# 08/12/2026 (Marco, beside the Controle de Estoque list): the order asked by clicking the header.
+@pytest.mark.parametrize(
+    ("ordem", "expected"),
+    [
+        (None, ["V2", "261130KQCTTCRB", "2000016301250687", "V3"]),
+        ("data_desc", ["V2", "261130KQCTTCRB", "2000016301250687", "V3"]),
+        ("data_asc", ["V3", "2000016301250687", "261130KQCTTCRB", "V2"]),
+        # 310854 and 311299; the two without the system's number go last, newest first.
+        ("numero_asc", ["2000016301250687", "261130KQCTTCRB", "V2", "V3"]),
+        ("numero_desc", ["261130KQCTTCRB", "2000016301250687", "V2", "V3"]),
+    ],
+)
+def test_the_list_comes_in_the_order_asked(base, ordem, expected):
+    reply = lista(base, {"situacoes": [6, 9, "sem"], "ordem": ordem})
+    assert numbers(reply) == expected and reply["total"] == 4
+
+
+def test_the_page_is_cut_after_the_order_and_the_search_by_number_follows_it(base):
+    body = {"situacoes": [6, 9, "sem"], "ordem": "data_asc", "offset": 1, "limit": 2}
+    assert numbers(lista(base, body)) == ["2000016301250687", "261130KQCTTCRB"]
+    # A sale found only by its whole number (outside the filters) comes alone, as always.
+    reply = lista(base, {"situacoes": [6], "q": "310854", "ordem": "data_asc"})
+    assert numbers(reply) == ["2000016301250687"] and reply["fora_do_filtro"] == 1
+
+
 @pytest.mark.parametrize(
     "body",
     [
+        {"ordem": "cliente_asc"},
+        {"ordem": "DATA_ASC"},
+        {"ordem": 1},
+        {"ordem": ["data_asc"]},
         {"limit": 101},
         {"limit": 0},
         {"offset": -1},

@@ -1967,3 +1967,44 @@ test('08/12: "Imprimir selecionadas" joins in one PDF the ready labels of the ma
  assert.equal(e.notice(),'Não foi possível gerar o PDF das etiquetas.');
  assert.equal(d.querySelectorAll('[data-pv-pick]:checked').length,1);assert.equal(e.downloads.length,2);
 });
+
+// 08/12/2026 (Marco, ao lado da lista do Controle de Estoque, que começa no pedido mais antigo: "qual a ordem
+// utilizada, como podemos chegar num comum"): a lista abre como sempre e o clique no cabeçalho pede outra ordem
+// ao servidor (`ordem`), que ordena antes de cortar a página.
+test('08/12: the list opens newest first; the click on the Data header asks the server for the oldest first, from the first page and keeping the marked ones, and the arrow and the tip say the order; Número orders by the system number; the Excel and the labels of the marked ones follow the order; nothing of it is saved',async()=>{
+ const e=etqJanela(await setup({expedicao:{'311214':etq(),'310854':etq()},guardado:{'erp.pedidos2.colunas':'{"numero":true}'}})),d=e.d,ML='2000019863142634',KIT='2000016301250687';
+ const th=k=>d.querySelector(`th[data-column="${k}"]`),bt=k=>th(k).querySelector('button[data-pv-ordenar]'),linhas=()=>[...d.querySelectorAll('tr[data-pv-row]')].map(tr=>tr.dataset.pvRow.split('|').at(-1));
+ const guardado=()=>JSON.stringify(Array.from({length:e.w.localStorage.length},(_,i)=>e.w.localStorage.key(i)).sort().map(k=>[k,e.w.localStorage.getItem(k)]));
+ const antes=guardado(),fabrica=linhas();assert.equal(fabrica.length,5);
+ // Só Data e Número ordenam. De fábrica: Data, a compra mais recente primeiro (nada vai no pedido da lista).
+ assert.deepEqual([...d.querySelectorAll('[data-pv-ordenar]')].map(b=>b.dataset.pvOrdenar),['data','numero']);
+ assert.deepEqual([bt('data').textContent,bt('data').type,th('data').getAttribute('aria-sort')],['Data','button','descending']);
+ assert.equal(bt('data').title,'Na ordem: a compra mais recente primeiro. Clique para ver a compra mais antiga primeiro.');assert.equal(bt('data').querySelectorAll('svg[aria-hidden="true"]').length,1);
+ assert.equal(bt('numero').title,'Clique para ordenar: o menor número primeiro.');assert.equal(bt('numero').querySelector('svg'),null);assert.equal(th('numero').hasAttribute('aria-sort'),false);
+ assert.equal('ordem' in e.last(),false);assert.equal(e.css(bt('data')).display,'inline-flex');assert.ok(bt('data').classList.contains('pv-link'));
+ // Na 2ª página, com um pedido marcado: o clique na Data pede a mais antiga primeiro, da 1ª página; o marcado fica.
+ e.change(e.row(ML).querySelector('[data-pv-pick]'),true);d.querySelector('[data-pv-page="1"]').click();await settle();
+ assert.equal(e.last().offset,50);
+ bt('data').click();await settle();
+ assert.deepEqual([e.last().ordem,e.last().offset],['data_asc',0]);assert.deepEqual(linhas(),[...fabrica].reverse());
+ assert.equal(th('data').getAttribute('aria-sort'),'ascending');assert.equal(bt('data').title,'Na ordem: a compra mais antiga primeiro. Clique para ver a compra mais recente primeiro.');
+ assert.equal(d.querySelectorAll('[data-pv-pick]:checked').length,1);assert.ok(e.row(ML).querySelector('[data-pv-pick]').checked);
+ // O Excel e as etiquetas dos marcados saem na ordem da tela (a mais antiga primeiro).
+ d.querySelector('[data-pv-excel]').click();await settle();assert.equal(e.calls('/api/erp-local/store-sales/excel').at(-1).body.ordem,'data_asc');
+ e.change(e.row(KIT).querySelector('[data-pv-pick]'),true);
+ d.querySelector('[data-pv-etiquetas="etiquetas"]').click();await settle();await settle();
+ assert.deepEqual(e.calls(ETQ_ROTA).at(-1).body.pedidos,['310854','311214']);
+ // Outro clique volta à de fábrica; o Número entra pelo menor e inverte; a Data volta pela mais recente.
+ bt('data').click();await settle();
+ assert.equal('ordem' in e.last(),false);assert.equal(th('data').getAttribute('aria-sort'),'descending');assert.deepEqual(linhas(),fabrica);
+ bt('numero').click();await settle();
+ assert.equal(e.last().ordem,'numero_asc');assert.equal(th('numero').getAttribute('aria-sort'),'ascending');assert.equal(th('data').hasAttribute('aria-sort'),false);assert.equal(bt('data').querySelector('svg'),null);
+ assert.equal(bt('numero').title,'Na ordem: o menor número primeiro. Clique para ver o maior número primeiro.');assert.equal(bt('data').title,'Clique para ordenar: a compra mais recente primeiro.');
+ bt('numero').click();await settle();
+ assert.equal(e.last().ordem,'numero_desc');assert.equal(th('numero').getAttribute('aria-sort'),'descending');assert.equal(bt('numero').querySelectorAll('svg').length,1);
+ bt('data').click();await settle();
+ assert.equal('ordem' in e.last(),false);assert.equal(th('data').getAttribute('aria-sort'),'descending');
+ // A escolha não fica guardada e nenhum texto novo cita o Bling.
+ assert.equal(guardado(),antes);assert.doesNotMatch(th('data').outerHTML+th('numero').outerHTML,/bling/i);
+});
+

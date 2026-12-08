@@ -1080,6 +1080,9 @@ body.embedded[data-screen=orders] header #refresh,body.embedded[data-screen=orde
 .pv-grid a.pv-imprimir{display:inline-flex;align-items:center;justify-content:center;gap:4px;height:20px;padding:0 8px;border:.75px solid var(--tema);border-radius:4px;background:var(--tema);color:var(--tema-sobre);font-size:11px;font-weight:500;line-height:16px;white-space:nowrap;text-decoration:none;vertical-align:middle}
 .pv-grid a.pv-imprimir:hover{background:var(--tema-forte);border-color:var(--tema-forte)}
 .pv-grid a.pv-imprimir svg{flex:none}
+/* 08/12/2026: o cabeçalho que ordena a lista (Data e Número): o nome é o clique e a seta diz o sentido. */
+.pv-grid .pv-ordenar{display:inline-flex;align-items:center;gap:2px}
+.pv-grid .pv-ordenar svg{flex:none}
 .pv-grid>thead>tr>.pv-pick,.pv-grid>tbody>tr>.pv-pick{position:sticky;left:0;z-index:2;padding:0;text-align:center}
 .pv-grid>thead>tr>.pv-numero,.pv-grid>tbody>tr>.pv-numero{position:sticky;left:34px;z-index:2;box-shadow:inset -1px 0 0 rgb(229,231,235)}
 .pv-grid .pv-pick input{width:16px;height:16px;min-height:16px;margin:0;vertical-align:middle;accent-color:var(--tema-caixa)}

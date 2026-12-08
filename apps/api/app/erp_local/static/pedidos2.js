@@ -496,6 +496,32 @@ const pvNeedsChamadosForList=()=>pvLayoutOn('chamado');
 // Quando o que a tela precisa do DaVinci chega: a lista que esperava sai, e a tela mostra.
 function pvDepsArrived(){if(!pvOnList())return;loadStoreSales();pvRender();}
 
+// ─── Ordem da lista ──────────────────────────────────────────────────────────────────────────────
+// 08/12/2026 (Marco, ao lado da lista do Controle de Estoque, que começa no pedido mais antigo: "qual a ordem
+// utilizada, como podemos chegar num comum"): a lista abre como sempre (a compra mais recente primeiro) e o
+// clique no cabeçalho da Data inverte (a mais antiga primeiro); o do Número ordena pelo número do pedido no
+// sistema (o menor primeiro, como lá; outro clique inverte). Quem ordena é o servidor (`ordem`), antes de
+// cortar a página: o Excel e as etiquetas dos marcados saem na mesma ordem. Como os filtros, a escolha não
+// fica guardada: zera ao recarregar.
+const PV_ORDEM_PADRAO='data_desc',PV_ORDENS={data:['desc','asc'],numero:['asc','desc']};
+const PV_ORDEM_TEXTO={data_desc:'a compra mais recente primeiro',data_asc:'a compra mais antiga primeiro',numero_asc:'o menor número primeiro',numero_desc:'o maior número primeiro'};
+let pvOrdem=PV_ORDEM_PADRAO;
+// A coluna clicada entra no 1º sentido dela; a que já ordena troca de sentido. Volta à 1ª página.
+function pvOrdenar(col){
+ const dirs=PV_ORDENS[col];if(!dirs)return;
+ const [atual,sentido]=pvOrdem.split('_');
+ pvOrdem=`${col}_${atual===col&&sentido===dirs[0]?dirs[1]:dirs[0]}`;
+ pvChanged();
+}
+const pvOrdemDe=key=>{const [col,sentido]=pvOrdem.split('_');return col===key?sentido:'';};
+// O cabeçalho de uma coluna que ordena: o nome vira o clique e a seta diz o sentido de agora.
+function pvCabecalho(c){
+ const dirs=PV_ORDENS[c.key];if(!dirs)return esc(c.head);
+ const sentido=pvOrdemDe(c.key),outro=sentido===dirs[0]?dirs[1]:dirs[0];
+ const dica=sentido?`Na ordem: ${PV_ORDEM_TEXTO[pvOrdem]}. Clique para ver ${PV_ORDEM_TEXTO[`${c.key}_${outro}`]}.`:`Clique para ordenar: ${PV_ORDEM_TEXTO[`${c.key}_${dirs[0]}`]}.`;
+ return `<button type="button" class="pv-link pv-ordenar" data-pv-ordenar="${c.key}" title="${esc(dica)}">${esc(c.head)}${sentido?(sentido==='asc'?PV_SETA_CIMA:PV_SETA_BAIXO):''}</button>`;
+}
+
 // ─── Leitura da lista ────────────────────────────────────────────────────────────────────────────
 // O corpo do contrato §7.1 só com os filtros ligados (o resto ausente = sem filtro).
 function pvBody(){
@@ -525,6 +551,7 @@ function pvBody(){
  if(pvLayoutOn('produtos_condicoes'))listas.condicoes=pvSkusByRule('condicoes',new Set(pvLayoutChecked('produtos_condicoes')));
  if(Object.keys(listas).length)b.listas_skus=listas;
  if(pvLayoutOn('chamado'))b.chamado=pvChamadoFiltro();
+ if(pvOrdem!==PV_ORDEM_PADRAO)b.ordem=pvOrdem;
  return b;
 }
 // loading = pedido ao ERP no caminho; waiting = esperando o DaVinci (regras ou chamados) para montar o corpo.
@@ -837,7 +864,7 @@ const PV_DICA='<p class="pv-dica" data-pv-dica>Clique no pedido, na situação, 
 const PV_RESTO_TD='<td class="pv-resto" aria-hidden="true"></td>';
 function pvTable(){
  const cols=pvVisible(),rows=storeSales?.items||[],keys=rows.map(pvSaleKey),all=keys.length>0&&keys.every(k=>pvPicks.has(k));
- const head=`<th class="pv-pick"><input type="checkbox" data-pv-pick-all ${all?'checked':''} aria-label="Marcar os pedidos desta página"></th><th class="pv-numero">Pedido marketplace</th>${cols.map(c=>`<th data-column="${c.key}"${['total'].includes(c.key)?' class="pv-right"':''}${c.head!==c.label?` title="${esc(c.label)}"`:''}>${esc(c.head)}</th>`).join('')}<th class="pv-resto" aria-hidden="true"></th>`;
+ const head=`<th class="pv-pick"><input type="checkbox" data-pv-pick-all ${all?'checked':''} aria-label="Marcar os pedidos desta página"></th><th class="pv-numero">Pedido marketplace</th>${cols.map(c=>`<th data-column="${c.key}"${['total'].includes(c.key)?' class="pv-right"':''}${c.head!==c.label?` title="${esc(c.label)}"`:''}${pvOrdemDe(c.key)?` aria-sort="${pvOrdemDe(c.key)==='asc'?'ascending':'descending'}"`:''}>${pvCabecalho(c)}</th>`).join('')}<th class="pv-resto" aria-hidden="true"></th>`;
  const vazio=storeSales?'Nenhum pedido com estes filtros.':pvLoad.error?'':'Carregando os pedidos…';
  const body=rows.length?rows.map(pvRow).join(''):`<tr class="pv-vazio"><td colspan="${cols.length+3}">${esc(vazio)}</td></tr>`;
  return `<div class="p2-frame p2-list-frame pv-frame" data-pv-frame><table class="p2-grid pv-grid"><colgroup><col class="pv-col-pick"><col class="pv-col-pedido_marketplace">${cols.map(c=>`<col class="pv-col-${c.key}">`).join('')}<col class="pv-col-resto"></colgroup><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
@@ -988,6 +1015,8 @@ const PV_IMPRIMIR='Abrir a etiqueta pronta para impressão';
 const PV_IMPRIMIR_CAIXA='Saem 3 páginas: etiqueta, NF de 1% (vai com a etiqueta) e NF de 100% — a última vai DENTRO DA CAIXA';
 // Os desenhos do botão (os mesmos de lá: a impressora e, com a nota da caixa, a caixinha).
 const pvIcone12=(paths,extra='')=>`<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"${extra}>${paths}</svg>`;
+// As setas do cabeçalho que ordena (Data e Número).
+const PV_SETA_BAIXO=pvIcone12('<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>'),PV_SETA_CIMA=pvIcone12('<path d="M12 19V5"/><path d="m5 12 7-7 7 7"/>');
 const PV_IMPRESSORA=pvIcone12('<path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6"/><rect x="6" y="14" width="12" height="8" rx="1"/>');
 const PV_CAIXA=pvIcone12('<path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="m7.5 4.27 9 5.15"/>',' data-pv-nf-caixa');
 const PV_ETQ_NENHUMA='Nenhum dos pedidos marcados tem etiqueta pronta ainda. A etiqueta chega sozinha em até ~1 h; se continuar sem, avise o responsável.';
@@ -1101,6 +1130,7 @@ document.addEventListener('click',e=>{
  if(e.target.closest('[data-pv-picks-clear]')){pvPicksClear();pvRender();return;}
  if(e.target.closest('[data-pv-retry]')){pvRetry();return;}
  const label=e.target.closest('[data-pv-label]');if(label){pvEtiqueta(label.dataset.pvLabel);return;}
+ const ordenar=e.target.closest('[data-pv-ordenar]');if(ordenar){pvOrdenar(ordenar.dataset.pvOrdenar);return;}
  const imprimir=e.target.closest('[data-pv-imprimir]');if(imprimir){pvImprimir(e,imprimir);return;}
  const lote=e.target.closest('[data-pv-etiquetas]');if(lote){pvImprimirLote(lote.dataset.pvEtiquetas);return;}
  const track=e.target.closest('[data-pv-rastreio]');if(track){pvRastreio(track.dataset.pvRastreio);return;}

@@ -933,6 +933,47 @@ def _date(body, name):
         raise _fail(name) from None
 
 
+# 08/12/2026 (Marco, beside the Controle de Estoque list, which starts at the oldest order: "qual a
+# ordem utilizada, como podemos chegar num comum"): the order the screen asks for by clicking the
+# header of Data (the purchase) or of Número (the system's number). Absent = newest purchase first,
+# as always. The page is cut after the order, and the Excel follows it.
+DEFAULT_ORDER = "data_desc"
+ORDERS = (DEFAULT_ORDER, "data_asc", "numero_asc", "numero_desc")
+
+
+def _order(body):
+    value = body.get("ordem")
+    if value is None:
+        return DEFAULT_ORDER
+    if not isinstance(value, str) or value not in ORDERS:
+        raise _fail("ordem")
+    return value
+
+
+def _system_number(row):
+    number = str(row["bling_number"] or "")
+    return int(number) if number.isdigit() else None
+
+
+def ordered(chosen, order):
+    """`chosen` (newest first, as the list is kept) in the order asked.
+
+    A sale without the value goes last in both directions, like an empty cell in a spreadsheet;
+    sales with the same value stay newest first."""
+    if order == "data_asc":
+        return sorted(chosen, key=lambda s: (not s["created_at"], s["created_at"]))
+    if order in ("numero_asc", "numero_desc"):
+        sign = 1 if order == "numero_asc" else -1
+        return sorted(
+            chosen,
+            key=lambda s: (
+                (number := _system_number(s)) is None,
+                sign * (number or 0),
+            ),
+        )
+    return chosen
+
+
 def filters(body):
     """The body of POST /store-sales/lista (and of the Excel) as the filters to run.
 
@@ -1002,6 +1043,7 @@ def filters(body):
     # screen sends the numbers of the modes left unmarked, Flex, Correios, envio próprio).
     v = _list(body, "numeros_fora")
     f["numeros_fora"] = None if v is None else set(v) - {""}
+    f["ordem"] = _order(body)
     return f
 
 
@@ -1050,7 +1092,8 @@ def _is_number(row, q):
 
 
 def _chosen(rows, f):
-    """What passes the filters, newest first, and the sales found only by their number.
+    """What passes the filters, in the order asked (newest first when none is), and the sales found
+    only by their number.
 
     30/11/2026: a sale searched by its whole number shows whatever the other filters say. The list
     opens on "Em aberto" and, with three months of older orders in it, an order searched by its
@@ -1059,13 +1102,13 @@ def _chosen(rows, f):
     none is another's (the system's has 6 digits, the shortest marketplace's has 14)."""
     chosen = [r for r in rows if passes(r, f)]
     if not f["q"]:
-        return chosen, frozenset()
+        return ordered(chosen, f["ordem"]), frozenset()
     inside = {id(r) for r in chosen}
     outside = [r for r in rows if id(r) not in inside and _is_number(r, f["q"])]
     if not outside:
-        return chosen, frozenset()
+        return ordered(chosen, f["ordem"]), frozenset()
     chosen = sorted(chosen + outside, key=lambda s: s["created_at"], reverse=True)
-    return chosen, frozenset(id(r) for r in outside)
+    return ordered(chosen, f["ordem"]), frozenset(id(r) for r in outside)
 
 
 def public(row):
@@ -1120,7 +1163,7 @@ def lista(db, body=None):
 
 
 def filtered(db, body=None):
-    """Every row that passes the filters (the Excel), newest first, without the page cut."""
+    """Every row that passes the filters, in the order asked, without the page cut."""
     f = filters(body)
     return _chosen(rows(db)["rows"], f)[0]
 

@@ -132,6 +132,31 @@ def test_excel_marked_ones_ignore_filters_and_the_account_number_comes_first(bas
     ]
 
 
+def test_excel_rows_come_in_the_order_of_the_screen(base):
+    """08/12/2026: the header clicked on the screen (`ordem`) orders the spreadsheet too, the
+    marked ones included."""
+    body = {"situacoes": [6, 9, "sem"], "colunas": ["numero"], "ordem": "data_asc"}
+    with base.connection() as db:
+        content, count = store_sales_excel.workbook(db, body)
+    assert count == 4
+    assert [r[0] for r in sheet_of(content)[1:]] == [
+        "V3",
+        "2000016301250687",
+        "261130KQCTTCRB",
+        "V2",
+    ]
+    body["marcados"] = [
+        {"channel": "shopee", "store_id": SEM_EQUIPE, "number": "V2"},
+        {"channel": "shopee", "store_id": SEM_EQUIPE, "number": "V3"},
+    ]
+    with base.connection() as db:
+        content, _ = store_sales_excel.workbook(db, body)
+    assert [r[0] for r in sheet_of(content)[1:]] == ["V3", "V2"]
+    with base.connection() as db, pytest.raises(ERPError) as refused:
+        store_sales_excel.workbook(db, {"colunas": ["numero"], "ordem": "cliente"})
+    assert refused.value.status == 422
+
+
 def test_excel_without_marked_has_no_limit_of_200(erp, volume):
     volume(sales=450, seed=3)
     with erp.connection() as db:

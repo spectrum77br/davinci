@@ -152,7 +152,9 @@ function fake(opts={}){
    const so=Array.isArray(body.numeros)?new Set(body.numeros):null;
    // `numeros_fora` (o filtro "Envio" com a Agência marcada): todos menos os pedidos com um desses números.
    const fora=Array.isArray(body.numeros_fora)?new Set(body.numeros_fora):null,passa=v=>!fora||!(fora.has(String(v.bling_number))||fora.has(String(v.number)));
-   const items=body.q==='nada'?[]:(so?f.vendas.filter(v=>so.has(String(v.bling_number))||so.has(String(v.number))):f.vendas).filter(passa);
+   let items=body.q==='nada'?[]:(so?f.vendas.filter(v=>so.has(String(v.bling_number))||so.has(String(v.number))):f.vendas).filter(passa);
+   // `ordem` (08/12/2026, o clique no cabeçalho): o servidor ordena; aqui, qualquer ordem que não a de fábrica vem ao contrário.
+   if(body.ordem&&body.ordem!=='data_desc')items=[...items].reverse();
    return reply(200,{items,total:body.q==='nada'?0:so||fora?items.length:f.total,offset:body.offset,limit:body.limit,...(f.fora===undefined?{}:{fora_do_filtro:f.fora}),situations:{6:'Em aberto',15:'Em andamento',21:'Em digitação'},opcoes:OPCOES});
   }
   if(u.pathname==='/api/erp-local/store-sales/excel')return f.excelResp?reply(...f.excelResp):reply(200,{}, {'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
