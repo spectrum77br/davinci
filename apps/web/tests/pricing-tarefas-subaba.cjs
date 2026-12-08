@@ -1,18 +1,7 @@
 // Run from apps/web: node tests/pricing-tarefas-subaba.cjs
-// M-219/M-222 (01/12/2026): as sub-abas novas da Tabela de Preços no pages/pricing/[tab].vue.
-// "Tarefas" logo depois de "Produtos" (M-529: a Produtos saiu), só para quem tem o ver de tabela_precos_tarefas
-// (admin sempre); "Resumo" depois dela, para todos que veem a Tabela de Preços.
-// /pricing/tarefas sem a permissão cai na Tabela, como uma aba que não existe.
-// M-395 (03/12/2026): as abas são só o nome — sem símbolo e sem contagem; saiu o
-// "Tarefas (N)" e, com ele, a leitura de /api/pricing/tarefas ao abrir a página.
-// O [tab].vue só chama <PrecosTarefas> e <PrecosResumo>; as outras sub-abas não mudam.
-// 04/12/2026 (pedido do Marco): "Tarefas" e "Resumo" subiram para a 1ª fileira, ao lado de
-// "Faturamento" (Celular | Eletro | Mala | Faturamento | Tarefas | Resumo), com as regras de
-// quem vê de antes; as sub-abas somem enquanto um dos três está aberto e as duas telas
-// recebem TODOS os departamentos (o filtro Departamento ▾ fica dentro delas). No lugar
-// entrou a sub-aba "Conferência" (era Marketing › Conferência), na permissão `marketing`.
-// Executa os trechos reais da página (TABS, abas visíveis, aba aberta, departamento) e
-// compila o SFC inteiro.
+// Exercita as fileiras reais de Vendas e a navegação Tarefas › Resumo.
+// A lista exige tabela_precos_tarefas. O relatório continua acessível a quem vê Vendas.
+// Os links de cada tela e o departamento escolhido se mantêm ao trocar de sub-aba.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -39,7 +28,7 @@ const transpile = (codigo) => ts.transpileModule(codigo, { compilerOptions: { ta
 // ---------------------------------------------------------------- o SFC inteiro compila
 {
   const script = compileScript(descriptor, { id: 'pricing-tab', inlineTemplate: false })
-  for (const b of ['TABS', 'ABAS_DE_CIMA', 'abasVisiveis', 'abaDeCima', 'podeTarefas', 'verTarefas', 'verResumo', 'podeConferencia',
+  for (const b of ['TABS', 'naAreaTarefas', 'abasVisiveis', 'abaDeCima', 'podeTarefas', 'verTarefas', 'verResumo', 'podeConferencia',
     'departamentosDasTarefas']) {
     assert.ok(script.bindings[b], `${b} no script`)
   }
@@ -65,7 +54,7 @@ assert.match(setup, /^type Tab = 'tabela' \| 'contas' \| 'conferencia' \| 'taref
   assert.match(imp, /\bTags\b/)
 }
 
-function abas(user, tabDaRota) {
+function abas(user, tabDaRota, query = {}, router) {
   const useCan = (recurso, acao) => Vue.computed(() => {
     if (!user) return false
     if (user.role === 'admin') return true
@@ -73,7 +62,6 @@ function abas(user, tabDaRota) {
   })
   const codigo = [
     pegar('TABS'),
-    pegar('ABAS_DE_CIMA'),
     pegar('podePrecos'),
     pegar('podeFaturamento'),
     pegar('podeTarefas'),
@@ -82,10 +70,14 @@ function abas(user, tabDaRota) {
     pegar('podeConferencia'),
     pegar('abasVisiveis'),
     pegar('tab'),
+    pegar('naAreaTarefas'),
     pegar('abaDeCima'),
-    'return { TABS, abasVisiveis, tab, podeTarefas, podePrecos, podeFaturamento, verTarefas, verResumo, podeConferencia, abaDeCima }',
+    pegar('SO_DA_CONFERENCIA'),
+    pegar('queryPara'),
+    pegar('setTab'),
+    'return { TABS, abasVisiveis, tab, podeTarefas, podePrecos, podeFaturamento, verTarefas, verResumo, podeConferencia, naAreaTarefas, abaDeCima, setTab }',
   ].join('\n')
-  return new Function('useCan', 'computed', 'route', transpile(codigo))(useCan, Vue.computed, { params: { tab: tabDaRota } })
+  return new Function('useCan', 'computed', 'route', 'router', transpile(codigo))(useCan, Vue.computed, { params: { tab: tabDaRota }, query }, router)
 }
 
 {
@@ -110,7 +102,7 @@ assert.deepEqual(chaves(SEM), ['tabela', 'contas'])
 assert.deepEqual(chaves(COM_CONF), ['tabela', 'contas', 'conferencia'])
 assert.deepEqual(chaves(SO_CONF), ['conferencia'], 'quem só tem a Conferência não vê mais nada da Tabela de Preços')
 assert.deepEqual(chaves(SO_FAT), [])
-// Tarefas e Resumo (agora na 1ª fileira): as regras de quando eram sub-abas.
+// Cada sub-aba da área de Tarefas conserva a própria permissão.
 const ve = (u) => { const a = abas(u, 'tabela'); return [a.verTarefas.value, a.verResumo.value] }
 assert.deepEqual(ve(ADMIN), [true, true])
 assert.deepEqual(ve(COM), [true, true])
@@ -133,7 +125,7 @@ assert.equal(abas(ADMIN, 'conferencia').tab.value, 'conferencia')
 for (const k of ['tabela', 'contas', 'produtos', 'tarefas', 'resumo', 'coisa', 'conferencia']) {
   assert.equal(abas(SO_CONF, k).tab.value, 'conferencia', `só a Conferência: /pricing/${k} abre nela`)
 }
-// As sub-abas somem no Faturamento, nas Tarefas e no Resumo.
+// As sub-abas de departamento somem no Faturamento, nas Tarefas e no Resumo.
 for (const [k, deCima] of [['tabela', false], ['contas', false], ['conferencia', false], ['faturamento', true], ['tarefas', true], ['resumo', true]]) {
   assert.equal(abas(ADMIN, k).abaDeCima.value, deCima, `${k}: ${deCima ? 'sem' : 'com'} as sub-abas`)
 }
@@ -215,19 +207,33 @@ assert.match(fs.readFileSync(path.resolve(__dirname, '../composables/useCan.ts')
   const DEPTS = [{ value: 'celular', label: 'Celular' }, { value: 'eletro', label: 'Eletro' }, { value: 'mala', label: 'Mala' }]
 
   async function desenhar(user, tabDaRota, department) {
-    const a = abas(user, tabDaRota)
+    const navegacoes = []
+    const a = abas(user, tabDaRota, { dept: department }, { push: (rota) => navegacoes.push(rota) })
+    const cliques = new Map()
+    function obterCliques(node) {
+      if (node?.type === 'button') {
+        for (const marca of Object.keys(node.props).filter((prop) => prop.startsWith('data-'))) {
+          cliques.set(marca, node.props.onClick)
+        }
+      }
+      if (Array.isArray(node?.children)) node.children.forEach(obterCliques)
+    }
     const app = Vue.createSSRApp({
       setup: () => ({
         podePrecos: a.podePrecos.value, podeFaturamento: a.podeFaturamento.value, podeConferencia: a.podeConferencia.value,
-        verTarefas: a.verTarefas.value, verResumo: a.verResumo.value, abaDeCima: a.abaDeCima.value,
+        verTarefas: a.verTarefas.value, verResumo: a.verResumo.value, naAreaTarefas: a.naAreaTarefas.value, abaDeCima: a.abaDeCima.value,
         DEPARTMENTS: DEPTS, department, tab: a.tab.value, abasVisiveis: a.abasVisiveis.value,
-        setTab: () => {},
+        setTab: a.setTab,
       }),
-      render: mod.render,
+      render() {
+        const arvore = mod.render(this, [])
+        obterCliques(arvore)
+        return arvore
+      },
     })
     const html = (await renderToString(app)).replace(/<!--[\s\S]*?-->/g, '')
     const botoes = [...html.matchAll(/<button([^>]*)>([\s\S]*?)<\/button>/g)].map((m) => ({ attrs: m[1], texto: m[2].trim() }))
-    return { html, botoes }
+    return { html, botoes, cliques, navegacoes }
   }
   const textos = (botoes) => botoes.map((b) => b.texto)
   const semSimbolo = (html, botoes, onde) => {
@@ -248,8 +254,8 @@ assert.match(fs.readFileSync(path.resolve(__dirname, '../composables/useCan.ts')
     const QUEM = [[ADMIN, true, true], [comFat(COM), true, false], [comFat(SEM), false, false], [comFat(COM_CONF), true, true]]
     for (const dept of ['celular', 'eletro', 'mala']) {
       for (const [user, comTarefas, comConferencia] of QUEM) {
-        // 1ª fileira: Celular | Eletro | Mala | Faturamento | Tarefas | Resumo (Tarefas pela permissão).
-        const cima = ['Celular', 'Eletro', 'Mala', 'Faturamento', ...(comTarefas ? ['Tarefas'] : []), 'Resumo']
+        // Todos esses perfis veem o Resumo, acessível pela área de Tarefas.
+        const cima = ['Celular', 'Eletro', 'Mala', 'Faturamento', 'Tarefas']
         // 2ª fileira: Vendas | Contas | Conferência (a Conferência pela permissão dela; M-529: sem Produtos).
         const sub = ['Vendas', 'Contas', ...(comConferencia ? ['Conferência'] : [])]
         for (const aba of ['tabela', 'contas', 'conferencia']) {
@@ -260,7 +266,7 @@ assert.match(fs.readFileSync(path.resolve(__dirname, '../composables/useCan.ts')
           const aberta = !comConferencia && aba === 'conferencia' ? 'Vendas' : NOME[aba]
           assert.deepEqual(acesas(botoes), [NOME_DEPT[dept], aberta], `${dept}/${aba}: abas acesas`)
         }
-        // Faturamento, Tarefas e Resumo: só a 1ª fileira, o botão aceso e nenhum departamento.
+        // Só o Faturamento fica sem segunda fileira. Tarefas e Resumo acendem o mesmo pai.
         for (const [aba, nome] of [['faturamento', 'Faturamento'], ['tarefas', 'Tarefas'], ['resumo', 'Resumo']]) {
           const { html, botoes } = await desenhar(user, aba, dept)
           if (aba === 'tarefas' && !comTarefas) {
@@ -269,18 +275,31 @@ assert.match(fs.readFileSync(path.resolve(__dirname, '../composables/useCan.ts')
             assert.deepEqual(acesas(botoes), [NOME_DEPT[dept], 'Vendas'])
             continue
           }
-          assert.deepEqual(textos(botoes), cima, `${aba}: sem as sub-abas`)
+          const internas = aba === 'faturamento' ? [] : [...(comTarefas ? ['Tarefas'] : []), 'Resumo']
+          assert.deepEqual(textos(botoes), [...cima, ...internas], `${aba}: sub-abas conforme o acesso`)
           semSimbolo(html, botoes, aba)
           assert.doesNotMatch(html, /\d/)
-          assert.deepEqual(acesas(botoes), [nome], `${aba}: só ele aceso`)
+          assert.deepEqual(acesas(botoes), aba === 'faturamento' ? [nome] : ['Tarefas', nome], `${aba}: botão e sub-aba ativos`)
         }
       }
     }
-    // Sem o Faturamento: a fileira de cima sem o botão dele, Tarefas e Resumo no lugar.
+    // Sem Faturamento, o Resumo também abre sob o botão Tarefas.
     {
       const { botoes } = await desenhar(COM, 'resumo', 'celular')
-      assert.deepEqual(textos(botoes), ['Celular', 'Eletro', 'Mala', 'Tarefas', 'Resumo'])
-      assert.deepEqual(acesas(botoes), ['Resumo'])
+      assert.deepEqual(textos(botoes), ['Celular', 'Eletro', 'Mala', 'Tarefas', 'Tarefas', 'Resumo'])
+      assert.deepEqual(acesas(botoes), ['Tarefas', 'Resumo'])
+    }
+    // Cliques reais do template, com o roteamento da página e o departamento preservado.
+    for (const [user, de, marca, destino] of [
+      [COM, 'tabela', 'data-botao-tarefas', 'tarefas'],
+      [COM, 'tarefas', 'data-botao-resumo', 'resumo'],
+      [COM, 'resumo', 'data-subaba-tarefas', 'tarefas'],
+      [SEM, 'tabela', 'data-botao-tarefas', 'resumo'],
+    ]) {
+      const { cliques, navegacoes } = await desenhar(user, de, 'mala')
+      assert.ok(cliques.has(marca), `${de}: ${marca} disponível`)
+      cliques.get(marca)()
+      assert.deepEqual(navegacoes, [{ path: `/pricing/${destino}`, query: { dept: 'mala' } }])
     }
     // Quem só tem a Conferência: os departamentos (para escolher o dela) e a sub-aba dela, mais nada.
     for (const aba of ['tabela', 'conferencia', 'tarefas', 'resumo']) {

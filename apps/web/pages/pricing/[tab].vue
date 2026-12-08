@@ -66,16 +66,9 @@ definePageMeta({
 // e a permissão tabela_precos_concorrencia continuam, só a aba some.
 // 'faturamento' não é sub-aba: é o botão da linha dos departamentos, e as
 // sub-abas (TABS) somem enquanto ele está escolhido.
-// M-219/M-222 (01/12/2026): "Tarefas" depois de "Produtos" e "Resumo"
-// depois dela; as duas são componentes (PrecosTarefas e
-// PrecosResumo), por departamento como as outras.
 // M-395 (03/12/2026): as abas só com o nome — sem símbolo e sem contagem.
-// 04/12/2026 (pedido do Marco): "Tarefas" e "Resumo" subiram para a linha dos
-// departamentos, ao lado de "Faturamento" (o Resumo se baseia nas Tarefas e sobe
-// junto): como ele, não são de um departamento — mostram as tarefas de todos,
-// com o filtro Departamento ▾ dentro — e as sub-abas somem enquanto um dos três
-// está escolhido. No lugar delas entrou a sub-aba "Conferência" (o relatório
-// que era Marketing › Conferência), por departamento como as outras.
+// Tarefas e Resumo compartilham o botão Tarefas e mantêm seus endereços próprios.
+// Ambos mostram todos os departamentos, com filtro dentro de cada tela.
 // M-529 (06/12/2026): a sub-aba "Produtos" saiu nas três abas (as linhas nascem do cadastro do
 // produto desde a M-526; o Catálogo virou coluna da grade de Vendas, o MEGA e as fotos foram para o
 // Produtos 2, a Validade fica na Certificações): ficam Vendas | Contas | Conferência.
@@ -86,16 +79,12 @@ const TABS: { key: Tab; label: string }[] = [
   { key: 'contas', label: 'Contas' },
   { key: 'conferencia', label: 'Conferência' },
 ]
-// Os botões da linha de cima que não são departamento (e não têm sub-abas).
-const ABAS_DE_CIMA: Tab[] = ['faturamento', 'tarefas', 'resumo']
-
 // Quem vê o quê na linha dos botões: os departamentos (e as sub-abas Vendas e
 // Contas) são da Tabela de Preços; o botão Faturamento, da permissão Faturamento.
 const podePrecos = useCan('tabela_precos', 'view')
 const podeFaturamento = useCan('faturamento', 'view')
-// Tarefas só para quem tem o ver da permissão tabela_precos_tarefas (admin
-// sempre); o Resumo, para todos que veem a Tabela de Preços. As duas regras
-// são as de antes de subirem (eram sub-abas, então já pediam a Tabela de Preços).
+// A lista exige tabela_precos_tarefas. O Resumo é de quem vê Vendas,
+// inclusive quando é a única sub-aba disponível na área de Tarefas.
 const podeTarefas = useCan('tabela_precos_tarefas', 'view')
 const verTarefas = computed(() => podePrecos.value && podeTarefas.value)
 const verResumo = computed(() => podePrecos.value)
@@ -118,9 +107,8 @@ const tab = computed<Tab>(() => {
   // Aba que não existe (ou que a pessoa não vê): a 1ª que ela vê.
   return (abasVisiveis.value.find((x) => x.key === t)?.key ?? abasVisiveis.value[0]?.key ?? 'tabela') as Tab
 })
-// Um botão da linha de cima que não é departamento está escolhido: nenhum
-// departamento fica marcado e as sub-abas somem.
-const abaDeCima = computed(() => ABAS_DE_CIMA.includes(tab.value))
+const naAreaTarefas = computed(() => tab.value === 'tarefas' || tab.value === 'resumo')
+const abaDeCima = computed(() => naAreaTarefas.value || tab.value === 'faturamento')
 
 // O que só vale dentro da Conferência (o marketplace, o relatório aberto e a
 // conta dos Horários): sai do link junto com ela.
@@ -6372,7 +6360,7 @@ function fmtMoney(v: string | number | null) {
 // Quem só tem Faturamento não carrega nada da Tabela de Preços (a API
 // recusaria). No Faturamento, só os departamentos e as contas, que os botões
 // "Celular (N contas)" mostram; as integrações são das sub-abas.
-// 04/12/2026: Tarefas e Resumo (botões de cima, como o Faturamento) também só
+// As sub-abas Tarefas e Resumo também só
 // precisam dos departamentos. A Conferência (sub-aba) também: são os centros de
 // custo do Layout dela (M-427); o resto ela lê sozinha.
 // M-529 (06/12/2026): com a sub-aba Produtos fora, a lista /api/pricing/products não é mais lida
@@ -6551,28 +6539,15 @@ watch(department, async () => {
       >
         Faturamento
       </button>
-      <!-- Tarefas e Resumo (04/12/2026): subiram das sub-abas para cá, ao lado
-           do Faturamento. Tarefas pela permissão tabela_precos_tarefas; o
-           Resumo, para quem vê a Tabela de Preços (as regras de antes). -->
       <button
-        v-if="verTarefas"
+        v-if="verTarefas || verResumo"
         type="button"
         class="aba-padrao"
-        :class="tab === 'tarefas' ? 'aba-ativa' : ''"
+        :class="naAreaTarefas ? 'aba-ativa' : ''"
         data-botao-tarefas
-        @click="tab !== 'tarefas' && setTab('tarefas')"
+        @click="setTab(verTarefas ? 'tarefas' : 'resumo')"
       >
         Tarefas
-      </button>
-      <button
-        v-if="verResumo"
-        type="button"
-        class="aba-padrao"
-        :class="tab === 'resumo' ? 'aba-ativa' : ''"
-        data-botao-resumo
-        @click="tab !== 'resumo' && setTab('resumo')"
-      >
-        Resumo
       </button>
     </div>
 
@@ -6591,6 +6566,28 @@ watch(department, async () => {
         @click="setTab(t.key)"
       >
         {{ t.label }}
+      </button>
+    </div>
+    <div v-else-if="naAreaTarefas" class="abas-padrao" data-subabas-tarefas>
+      <button
+        v-if="verTarefas"
+        type="button"
+        class="aba-padrao"
+        :class="tab === 'tarefas' ? 'aba-ativa' : ''"
+        data-subaba-tarefas
+        @click="setTab('tarefas')"
+      >
+        Tarefas
+      </button>
+      <button
+        v-if="verResumo"
+        type="button"
+        class="aba-padrao"
+        :class="tab === 'resumo' ? 'aba-ativa' : ''"
+        data-botao-resumo
+        @click="setTab('resumo')"
+      >
+        Resumo
       </button>
     </div>
 
@@ -9260,9 +9257,7 @@ watch(department, async () => {
     </section>
 
     <!-- ============================================ TAREFAS e RESUMO -->
-    <!-- M-219/M-222 (01/12/2026): cada uma é um componente; aqui só a chamada.
-         04/12/2026: botões da linha de cima, com as tarefas de todos os
-         departamentos (o filtro Departamento ▾ fica dentro de cada uma). -->
+    <!-- As duas sub-abas têm filtro próprio para os departamentos. -->
     <section v-else-if="tab === 'tarefas'">
       <PrecosTarefas :departamentos="departamentosDasTarefas" />
     </section>

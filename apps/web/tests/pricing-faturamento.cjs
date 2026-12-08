@@ -96,11 +96,10 @@ assert.match(botao, />\s*Faturamento\s*$/, 'just the name, no count')
 assert.doesNotMatch(botao, /<Coins|<component|\d/, 'no icon, no number')
 // M-237 (02/12/2026): abas do tema (.aba-padrao; a escolhida, .aba-ativa).
 assert.match(botao, /class="aba-padrao"\s*:class="tab === 'faturamento' \? 'aba-ativa' : ''"/, 'same tab style as the departments')
-assert.match(setup, /const ABAS_DE_CIMA: Tab\[\] = \['faturamento', 'tarefas', 'resumo'\]/)
-assert.match(setup, /const abaDeCima = computed\(\(\) => ABAS_DE_CIMA\.includes\(tab\.value\)\)/)
+assert.match(setup, /const abaDeCima = computed\(\(\) => naAreaTarefas\.value \|\| tab\.value === 'faturamento'\)/)
 assert.match(linha, /:class="!abaDeCima && department === d\.value/, 'no department lit while Faturamento (or Tarefas/Resumo) is open')
 assert.match(linha, /<template v-if="podePrecos \|\| podeConferencia">/, 'departments are for whoever sees the Tabela de Preços (or only the Conferência)')
-// As sub-abas somem no Faturamento (e nas Tarefas e no Resumo); a tela é a de antes.
+// O Faturamento continua sem as sub-abas dos departamentos.
 assert.match(tpl, /<!-- ============================================ Sub-tabs -->[\s\S]*?<div v-if="!abaDeCima" class="abas-padrao">/)
 assert.match(tpl, /<\/section>\s*(<!--[\s\S]*?-->\s*)*<FaturamentoPainel v-else-if="tab === 'faturamento'" embutido \/>/,
   'Faturamento panel closes the v-if chain of the sections')

@@ -1,11 +1,10 @@
 // node tests/pricing-abas-sem-simbolo-m395.cjs — M-395 (03/12/2026, Prévia 86 aprovada pelo
 // dono, foto 3; regra dele: "nao colocar simbolos na planilha"): Tabela de Preços com as duas
 // fileiras de abas só com o nome.
-//  - 1ª fileira: Celular | Eletro | Mala | Faturamento | Tarefas | Resumo (sem símbolo e sem
-//    "(N contas)"). 04/12/2026 (pedido do Marco): Tarefas e Resumo subiram para cá;
-//  - 2ª fileira: Tabela de Preços | Contas | Conferência (sem símbolo e sem
-//    contagem; a Conferência veio do Marketing em 04/12/2026); o desenho das fileiras com as
-//    permissões está no pricing-tarefas-subaba.cjs; M-529 (06/12/2026): a Produtos saiu;
+//  - 1ª fileira: Celular | Eletro | Mala | Faturamento | Tarefas, sem símbolo ou contagem;
+//  - A segunda fileira mostra Vendas | Contas | Conferência nos departamentos
+//    e Tarefas | Resumo na área de Tarefas. A matriz de permissões fica em
+//    pricing-tarefas-subaba.cjs.
 //  - o enquadramento não muda (esta tela é o modelo das outras): título em 80, abas em 127,5 e
 //    177,5, barra em 227,5 — nos temas Amarelo e Azul (o tema só troca cor).
 // Sem navegador: a conta das medidas sai das classes (Tailwind 3) e do globals.css.
@@ -50,10 +49,15 @@ const fileira2 = tpl.slice(i2, fim2)
 const botoes = (f) => [...f.matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/g)].map((m) => ({ attrs: m[1], corpo: m[2].trim() }))
 
 const b1 = botoes(fileira1)
-assert.deepEqual(b1.map((b) => b.corpo), ['{{ d.label }}', 'Faturamento', 'Tarefas', 'Resumo'], '1ª fileira: só o nome, nesta ordem')
+assert.deepEqual(b1.map((b) => b.corpo), ['{{ d.label }}', 'Faturamento', 'Tarefas'], '1ª fileira: só o nome, nesta ordem')
 const b2 = botoes(fileira2)
 assert.deepEqual(b2.map((b) => b.corpo), ['{{ t.label }}'], '2ª fileira: só o nome')
-for (const b of [...b1, ...b2]) {
+const iTarefas = tpl.indexOf('data-subabas-tarefas', fim2)
+assert.ok(iTarefas > fim2, 'sub-abas da área de Tarefas')
+const fimTarefas = tpl.indexOf('</div>', iTarefas) + '</div>'.length
+const internas = botoes(tpl.slice(iTarefas, fimTarefas))
+assert.deepEqual(internas.map((b) => b.corpo), ['Tarefas', 'Resumo'])
+for (const b of [...b1, ...b2, ...internas]) {
   assert.match(b.attrs, /class="aba-padrao"/, 'abas no padrão do tema')
   assert.doesNotMatch(b.attrs, /\btitle=|:title=|aria-label|aria-description/, 'sem dica nem texto de leitor de tela')
   assert.doesNotMatch(b.corpo, /</, 'nenhum elemento dentro da aba (nem símbolo, nem contagem)')
@@ -63,11 +67,10 @@ for (const b of [...b1, ...b2]) {
 // as Tarefas ou o Resumo abertos nenhum departamento fica aceso.)
 assert.match(fileira1, /<template v-if="podePrecos \|\| podeConferencia">\s*<button\s+v-for="d in DEPARTMENTS"/)
 assert.match(b1[0].attrs, /:class="!abaDeCima && department === d\.value \? 'aba-ativa' : ''"\s*@click="department = d\.value"/)
-assert.match(setup, /const ABAS_DE_CIMA: Tab\[\] = \['faturamento', 'tarefas', 'resumo'\]/)
-assert.match(setup, /const abaDeCima = computed\(\(\) => ABAS_DE_CIMA\.includes\(tab\.value\)\)/)
 assert.match(b1[1].attrs, /v-if="podeFaturamento"[\s\S]*data-botao-faturamento\s*@click="tab !== 'faturamento' && setTab\('faturamento'\)"/)
-assert.match(b1[2].attrs, /v-if="verTarefas"[\s\S]*:class="tab === 'tarefas' \? 'aba-ativa' : ''"\s*data-botao-tarefas\s*@click="tab !== 'tarefas' && setTab\('tarefas'\)"/)
-assert.match(b1[3].attrs, /v-if="verResumo"[\s\S]*:class="tab === 'resumo' \? 'aba-ativa' : ''"\s*data-botao-resumo\s*@click="tab !== 'resumo' && setTab\('resumo'\)"/)
+assert.match(b1[2].attrs, /data-botao-tarefas/)
+assert.match(internas[0].attrs, /data-subaba-tarefas/)
+assert.match(internas[1].attrs, /data-botao-resumo/)
 // A 2ª fileira: os nomes saem do TABS, na ordem.
 {
   const corpo = setup.slice(setup.indexOf('const TABS:'), setup.indexOf('\n]', setup.indexOf('const TABS:')))
@@ -78,7 +81,7 @@ assert.match(b1[3].attrs, /v-if="verResumo"[\s\S]*:class="tab === 'resumo' \? 'a
 assert.match(fileira2, /<button\s+v-for="t in abasVisiveis"/)
 assert.match(b2[0].attrs, /:class="tab === t\.key \? 'aba-ativa' : ''"\s*@click="setTab\(t\.key\)"/)
 // Logo depois da 2ª fileira vêm as seções (nada novo no meio).
-assert.match(tpl.slice(fim2), /^\s*<section v-if="tab === 'contas'" class="space-y-3">/)
+assert.match(tpl.slice(fimTarefas), /^\s*<section v-if="tab === 'contas'" class="space-y-3">/)
 
 // ------------------------------------------------------------------ medidas (janela larga, 2133)
 const css = ler('assets/css/globals.css')

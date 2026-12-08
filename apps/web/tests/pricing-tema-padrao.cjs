@@ -38,17 +38,19 @@ const tp = ler('pages/pricing/[tab].vue')
   const iDep = tpl.indexOf('Department pills')
   const dep = tpl.slice(iDep, tpl.indexOf('<!-- ============================================ Sub-tabs', iDep))
   assert.match(dep, /<div class="abas-padrao">/)
-  // 04/12/2026: Tarefas e Resumo subiram para esta fileira, ao lado do Faturamento.
-  assert.equal((dep.match(/class="aba-padrao"/g) || []).length, 4, 'departamentos, Faturamento, Tarefas e Resumo')
+  assert.equal((dep.match(/class="aba-padrao"/g) || []).length, 3, 'departamentos, Faturamento e Tarefas')
   assert.match(dep, /:class="!abaDeCima && department === d\.value \? 'aba-ativa' : ''"/)
-  for (const aba of ['faturamento', 'tarefas', 'resumo']) {
-    assert.match(dep, new RegExp(`:class="tab === '${aba}' \\? 'aba-ativa' : ''"`), aba)
-  }
+  assert.match(dep, /:class="tab === 'faturamento' \? 'aba-ativa' : ''"/)
+  assert.match(dep, /:class="naAreaTarefas \? 'aba-ativa' : ''"/)
   assert.doesNotMatch(dep, /hover:bg-muted|rounded-md border px-3/, 'sem as classes próprias de antes')
   const iSub = tpl.indexOf('<!-- ============================================ Sub-tabs')
   const sub = tpl.slice(iSub, tpl.indexOf('<!-- ============================================ CONTAS', iSub))
   assert.match(sub, /<div v-if="!abaDeCima" class="abas-padrao">/)
   assert.match(sub, /class="aba-padrao"\s*:class="tab === t\.key \? 'aba-ativa' : ''"/)
+  assert.match(sub, /class="abas-padrao" data-subabas-tarefas/)
+  for (const aba of ['tarefas', 'resumo']) {
+    assert.match(sub, new RegExp(`class="aba-padrao"\\s*:class="tab === '${aba}' \\? 'aba-ativa' : ''"`))
+  }
   assert.doesNotMatch(sub, /bg-muted\/40|w-fit|shadow-sm|text-muted-foreground/, 'sem fundo em volta')
   // M-395 (03/12/2026): as abas só com o nome — sem ícone e sem contagem, nas duas fileiras.
   assert.doesNotMatch(sub, /<component|<span|data-contador-tarefas|totalTarefas/, 'sub-abas sem ícone e sem contador')
