@@ -17,6 +17,7 @@ VER = {"estoque_produtos": {"view": True}}
 CAMPOS = {
     "sku", "kit", "numero", "tag_envio", "nome", "descricao", "produto_modelo", "cor", "condicao",
     "categoria", "disponivel", "fotos", "videos", "linha",
+    "produto_modelo_fabricante",  # M-643
 }  # fmt: skip
 
 
@@ -92,6 +93,7 @@ async def test_produtos_kits_estoque_e_fotos_so_das_tags_e_sem_custo(
         "descricao": "Fone Bluetooth A001",
         "produto_modelo": None,
         "cor": "Preto",
+        "produto_modelo_fabricante": "",  # M-643: vazio = ""
         "condicao": None,
         "categoria": None,
         "disponivel": 7,
@@ -201,6 +203,91 @@ async def test_m515_descricao_da_mala_simples_e_kit(
     assert d["b064.14.pi"]["produto_modelo"] == "P1 Brilho Listrada"
     # O celular e o fone, fora do centro Mala: como hoje.
     assert d["a001.pi"]["descricao"] == "Fone Bluetooth A001"
+
+
+@pytest.mark.asyncio
+async def test_m643_cor_produto_modelo_e_fabricante_em_cada_linha(
+    db, client, auth_as, make_user, erp, cena  # noqa: F811
+):
+    """M-643: cada linha traz a Cor, o Produto modelo e o Produto modelo fabricante do cadastro
+    (os da lista Produtos), para a busca da tela; a Descrição não muda com eles."""
+    from sqlalchemy import update
+
+    from app.models import CentroCusto, ProdutoCadastro, ProdutoCadastroTipo, ProdutoRegra
+    from app.models.produto_cadastro import CHAVE_COR, CHAVE_MODELO
+
+    mala = CentroCusto(nome="Mala")
+    db.add(mala)
+    await db.flush()
+    tipo_cor = await db.scalar(
+        select(ProdutoCadastroTipo.id).where(ProdutoCadastroTipo.chave == CHAVE_COR)
+    )
+    tipo_modelo = await db.scalar(
+        select(ProdutoCadastroTipo.id).where(ProdutoCadastroTipo.chave == CHAVE_MODELO)
+    )
+    cores = {
+        n: ProdutoCadastro(tipo_id=tipo_cor, nome=n) for n in ("Champanhe", "Branco", "Cinza")
+    }
+    me1 = ProdutoCadastro(tipo_id=tipo_modelo, nome="ME1 Executivo", centro_custo_id=mala.id)
+    m2 = ProdutoCadastro(tipo_id=tipo_modelo, nome="M2 Lisa", centro_custo_id=mala.id)
+    db.add_all([*cores.values(), me1, m2])
+    await db.flush()
+    db.add_all(
+        [
+            ProdutoRegra(
+                sku_base="b096.20+a075+bp003+a076",
+                cor_id=cores["Champanhe"].id,
+                produto_modelo_id=me1.id,
+            ),
+            ProdutoRegra(sku_base="b001.24", cor_id=cores["Branco"].id, produto_modelo_id=m2.id),
+            ProdutoRegra(sku_base="dg009+a004+a019", cor_id=cores["Cinza"].id),
+        ]
+    )
+    await db.commit()
+    simples = {
+        "b096.20.pi": "Mala Executiva ME1 tamanho 20 - Champanhe",
+        "a075.pi": "Relógio A075",
+        "bp003.pi": "Tag BP003",
+        "a076.pi": "Relógio A076",
+        "b001.24.pi": "Mala Lisa M2 DT DTLG014 tamanho 24 - Branco",
+        "dg009.pi": "Uranyx S7 32.256 - Cinza",
+        "a004.pi": "Relógio A004",
+        "a019.pi": "Tag A019",
+    }
+    for sku, nome in simples.items():
+        erp.command("criar-" + sku, "product.create", {"sku": sku, "name": nome, "kind": "simple"})
+        _saldo(erp, sku, 1)
+    mala_kit = ("b096.20.pi", "a075.pi", "bp003.pi", "a076.pi")
+    _kit(erp, "+".join(mala_kit), *mala_kit)
+    _kit(erp, "dg009.pi+a004.pi+a019.pi", "dg009.pi", "a004.pi", "a019.pi")
+
+    auth_as(await _pessoa(db, make_user, ["pi"]))
+    r = await client.get("/api/estoque/consulta")
+    assert r.status_code == 200, r.text
+    antes = {p["sku"]: p["descricao"] for p in r.json()["data"]}
+
+    # O Produto modelo fabricante digitado no cadastro (M-250).
+    await db.execute(
+        update(ProdutoRegra)
+        .where(ProdutoRegra.sku_base == "b001.24")
+        .values(produto_modelo_fabricante="DT - DTLG014 - DT16")
+    )
+    await db.commit()
+    r = await client.get("/api/estoque/consulta")
+    assert r.status_code == 200, r.text
+    d = {p["sku"]: p for p in r.json()["data"]}
+    assert all(set(p) == CAMPOS for p in d.values())
+
+    def campos(sku):
+        return tuple(d[sku][c] for c in ("cor", "produto_modelo", "produto_modelo_fabricante"))
+
+    assert campos("b096.20.pi+a075.pi+bp003.pi+a076.pi") == ("Champanhe", "ME1 Executivo", "")
+    assert campos("b001.24.pi") == ("Branco", "M2 Lisa", "DT - DTLG014 - DT16")
+    assert campos("dg009.pi+a004.pi+a019.pi") == ("Cinza", None, "")
+    # Sem cadastro: vazio.
+    assert d["a004.pi"]["produto_modelo_fabricante"] == ""
+    # A Descrição é a mesma de antes do Produto modelo fabricante, em todas as linhas.
+    assert {s: p["descricao"] for s, p in d.items()} == antes
 
 
 @pytest.mark.asyncio

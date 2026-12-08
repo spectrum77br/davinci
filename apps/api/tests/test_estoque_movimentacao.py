@@ -52,6 +52,7 @@ CAMPOS = {
     "nome",
     "produto_modelo",
     "cor",
+    "produto_modelo_fabricante",  # M-643
     "condicao",
     "categoria",
     "centro_custo",  # M-626
@@ -275,6 +276,7 @@ async def test_lista_campos_somas_saldo_e_conferido(db, client, auth_as, erp, ce
         "nome": "Fone Bluetooth A001 - Preto",
         "produto_modelo": None,
         "cor": "Preto",
+        "produto_modelo_fabricante": "",  # M-643: vazio = ""
         "condicao": None,
         "categoria": "Fones",
         "situacao": "Ativo",
@@ -1483,6 +1485,68 @@ async def test_m515_descricao_da_mala_na_lista(
     assert linhas["b072.14"]["descricao"] == "Mala Arco P2 tamanho 14 (DT - PPDT804 - DT07)"
     # M-626: sem o centro lido, null em todos (nunca um valor inventado).
     assert all(x["centro_custo"] is None for x in linhas.values())
+
+
+@pytest.mark.asyncio
+async def test_m643_cor_produto_modelo_e_fabricante_na_linha(db, client, auth_as, erp, cena):
+    """M-643: cada linha traz a Cor, o Produto modelo e o Produto modelo fabricante do cadastro
+    (os da lista Produtos), para a busca da tela; a Descrição não muda com eles."""
+    from sqlalchemy import select, update
+
+    def tipo(chave):
+        return select(ProdutoCadastroTipo.id).where(ProdutoCadastroTipo.chave == chave)
+
+    mala = CentroCusto(nome="Mala")
+    db.add(mala)
+    await db.flush()
+    m2 = ProdutoCadastro(
+        tipo_id=await db.scalar(tipo(CHAVE_MODELO)), nome="M2 Lisa", centro_custo_id=mala.id
+    )
+    branco = ProdutoCadastro(tipo_id=await db.scalar(tipo(CHAVE_COR)), nome="Branco")
+    db.add_all([m2, branco])
+    await db.flush()
+    db.add(ProdutoRegra(sku_base="b001.24", cor_id=branco.id, produto_modelo_id=m2.id))
+    nome = "Mala Lisa M2 tamanho 24 - Branco (DT - DTLG014 - DT16)"
+    db.add(
+        Product(
+            user_id=cena.admin.id,
+            sku="b001.24",
+            name=nome,
+            stock=1,
+            reserved_stock=0,
+            min_stock=0,
+            situacao="A",
+            formato="S",
+        )
+    )
+    await db.commit()
+    auth_as(cena.admin)
+    r = await _pegar(client, "", de=DIA, ate=DIA)
+    assert r.status_code == 200, r.text
+    antes = {x["sku"]: x["descricao"] for x in r.json()["data"]}
+
+    # O Produto modelo fabricante digitado no cadastro (M-250).
+    await db.execute(
+        update(ProdutoRegra)
+        .where(ProdutoRegra.sku_base == "b001.24")
+        .values(produto_modelo_fabricante="DT - DTLG014 - DT16")
+    )
+    await db.commit()
+    r = await _pegar(client, "", de=DIA, ate=DIA)
+    assert r.status_code == 200, r.text
+    linhas = {x["sku"]: x for x in r.json()["data"]}
+    assert all(set(x) == CAMPOS for x in linhas.values())
+
+    def campos(sku):
+        return tuple(linhas[sku][c] for c in ("cor", "produto_modelo", "produto_modelo_fabricante"))
+
+    assert campos("b001.24") == ("Branco", "M2 Lisa", "DT - DTLG014 - DT16")
+    assert linhas["b001.24"]["nome"] == nome
+    assert campos("z2825") == ("Preto", "A17", "")
+    # Sem cadastro: vazio.
+    assert linhas["b009.pi"]["produto_modelo_fabricante"] == ""
+    # A Descrição é a mesma de antes do Produto modelo fabricante, em todas as linhas.
+    assert {s: x["descricao"] for s, x in linhas.items()} == antes
 
 
 def test_periodo_e_hora_com_fuso():

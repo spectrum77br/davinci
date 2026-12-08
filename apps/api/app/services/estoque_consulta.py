@@ -93,6 +93,8 @@ async def lista(session: AsyncSession, user: User) -> tuple[list[dict[str, Any]]
                 or None,
                 "produto_modelo": c.produto_modelo,
                 "cor": c.cor,
+                # M-643: para a busca da tela (vazio = ""); a Descrição não muda.
+                "produto_modelo_fabricante": c.produto_modelo_fabricante,
                 "condicao": ", ".join(c.condicoes) or None,
                 "categoria": p.get("categoria") or None,
                 # O que a coluna Estoque mostra; None = o ERP não sabe o saldo ("—").

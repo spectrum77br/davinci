@@ -1,8 +1,10 @@
 """Estoque › aba Produtos só para consultar (05/12/2026) — só leitura, sem custo.
 
   GET /api/estoque/consulta   (permissão `estoque_produtos` ver; só as tags de estoque da pessoa)
-      {"data": [{sku, kit, numero, tag_envio, nome, descricao, produto_modelo, cor, condicao,
-      categoria, disponivel, fotos, videos, linha}], "tags_envio": [...]}
+      {"data": [{sku, kit, numero, tag_envio, nome, descricao, produto_modelo, cor,
+      produto_modelo_fabricante, condicao, categoria, disponivel, fotos, videos, linha}],
+      "tags_envio": [...]}
+      (produto_modelo_fabricante: o digitado no cadastro, vazio = "", só para a busca: M-643)
 
 Recusas: 403 no_stock_tag (pessoa sem tag de estoque); 503 consulta_indisponivel (ERP fora: nunca
 zero). Regras e fontes em services/estoque_consulta.py.

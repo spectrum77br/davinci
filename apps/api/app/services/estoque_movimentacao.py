@@ -398,6 +398,9 @@ class Cadastro:
     china: dict | None
     # M-515: o Centro de custo que vale no produto (o escolhido; vazio, o herdado); None = não lido.
     centro: str | None = None
+    # M-643: o Produto modelo fabricante digitado no cadastro (M-250, o mesmo da lista Produtos);
+    # vazio = "". Só para a busca: não entra na Descrição.
+    produto_modelo_fabricante: str = ""
 
     def produto(self, composto: bool) -> dict:
         """O 5º argumento de `titulo_limpo` (a regra da mala, só no centro Mala)."""
@@ -459,6 +462,10 @@ async def _cadastros(session: AsyncSession, skus: list[str]) -> tuple[dict[str, 
             condicoes=marcadas.get(base, []) if base else [],
             china=china.do_produto(sku).out(),
             centro=centros.get(sku.strip()),
+            # M-643: da mesma regra já lida acima (nenhuma consulta a mais).
+            produto_modelo_fabricante=(
+                (regra.produto_modelo_fabricante or "").strip() if regra is not None else ""
+            ),
         )
     return out, tags
 
@@ -749,6 +756,8 @@ async def lista(
                 "nome": nome,
                 "produto_modelo": c.produto_modelo if c else None,
                 "cor": c.cor if c else None,
+                # M-643: para a busca da tela (vazio = ""); a Descrição não muda.
+                "produto_modelo_fabricante": c.produto_modelo_fabricante if c else "",
                 "condicao": ", ".join(c.condicoes) if c and c.condicoes else None,
                 "categoria": (no_erp or {}).get("categoria") or None,
                 # M-626: o Centro de custo da Descrição (M-515, `_centros`); sem ele, null.
