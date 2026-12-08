@@ -103,15 +103,24 @@ async def _integracao(db: AsyncSession, dono, plataforma, *, arquivada=False) ->
 
 def _produto(dono, sku: str, situacao: str | None = "A", stock: int = 0, bpid=None) -> Product:
     return Product(
-        user_id=dono.id, sku=sku, name=f"Produto {sku}", situacao=situacao, formato="S",
-        stock=stock, bling_product_id=bpid,
+        user_id=dono.id,
+        sku=sku,
+        name=f"Produto {sku}",
+        situacao=situacao,
+        formato="S",
+        stock=stock,
+        bling_product_id=bpid,
     )
 
 
 def _anuncio(dono, produto, integ, *, stock=None, morto=False) -> ProductLink:
     return ProductLink(
-        user_id=dono.id, product_id=produto.id, integration_id=integ.id, platform=integ.platform,
-        external_id=uuid4().hex[:10], stock=stock,
+        user_id=dono.id,
+        product_id=produto.id,
+        integration_id=integ.id,
+        platform=integ.platform,
+        external_id=uuid4().hex[:10],
+        stock=stock,
         morto_desde=datetime.now(UTC) if morto else None,
     )
 
@@ -119,8 +128,7 @@ def _anuncio(dono, produto, integ, *, stock=None, morto=False) -> ProductLink:
 async def _situacoes(db: AsyncSession) -> dict[tuple[str, str], str | None]:
     db.expire_all()
     return {
-        (str(p.user_id), p.sku): p.situacao
-        for p in (await db.execute(select(Product))).scalars()
+        (str(p.user_id), p.sku): p.situacao for p in (await db.execute(select(Product))).scalars()
     }
 
 
@@ -341,7 +349,10 @@ async def test_efeito_nos_anuncios(db, cena, erp_da_cena):
     assert por_sku["Z2828 "].anuncios == 0
     d = plano.como_dict()
     assert (d["anuncios"], d["anuncios_a_zero"], d["unidades_a_zero"], d["ultimo_na_loja"]) == (
-        2, 1, 3, 8,
+        2,
+        1,
+        3,
+        8,
     )
 
 
@@ -453,8 +464,10 @@ async def test_refresh_do_bling_nao_ressuscita_o_excluido(db, make_user, cadastr
     db.add(job)
     await db.commit()
     resumo = {
-        "reconcile_candidates": 0, "reconciled_excluido": 0,
-        "reconciled_healed": 0, "reconciled_resurrected": 0,
+        "reconcile_candidates": 0,
+        "reconciled_excluido": 0,
+        "reconciled_healed": 0,
+        "reconciled_resurrected": 0,
     }
     await refresh._reconcile_excluidos(
         db, [object()], {111: preso, 222: volta}, {111, 222}, job, resumo
@@ -494,8 +507,13 @@ async def test_script_simula_por_conexao_so_leitura(db, cena, tmp_path, capsys):
     antes = await _situacoes(db)
     arquivo = tmp_path / "produtos.csv"
     arquivo.write_text(
-        _csv(("z2828", "deleted"), ("dg115.ci", "deleted"), ("S003", "deleted"),
-             ("x999", "deleted"), ("dg115.sp", "active")),
+        _csv(
+            ("z2828", "deleted"),
+            ("dg115.ci", "deleted"),
+            ("S003", "deleted"),
+            ("x999", "deleted"),
+            ("dg115.sp", "active"),
+        ),
         encoding="utf-8",
     )
     assert await script._rodar(script._argumentos(["--produtos-csv", str(arquivo)])) == 0
@@ -629,3 +647,30 @@ async def test_rede_no_worker_nunca_levanta(monkeypatch):
 
     monkeypatch.setattr(copia, "rede_de_seguranca", _caiu)
     assert await worker.produtos_excluidos_copia_rede({}) == {"situacao": "erro"}
+
+
+async def test_m618_ligada_na_m617_erp_fora_devolve_o_lote_ao_vigia(monkeypatch):
+    # 07/12/2026 (M-618): ligada nas PARTES da M-617. ERP fora na parte da cópia → o lote volta
+    # ao vigia (esquecer), mesmo com a Vendas acertada.
+    from app.services import produtos_excluidos as pe
+
+    async def _erp_fora(codigos, *, simular=False):
+        return {"situacao": copia.ERP_FORA}
+
+    async def _ok(codigos):
+        return {"situacao": "ok"}
+
+    esquecidos = []
+
+    async def _esquecer(codigos):
+        esquecidos.append(list(codigos))
+
+    monkeypatch.setattr(copia, "marcar_na_copia", _erp_fora)
+    monkeypatch.setattr(pe, "vendas", _ok)
+    monkeypatch.setattr(pe, "esquecer", _esquecer)
+    monkeypatch.setattr(
+        pe, "PARTES", (("copia_products", pe.copia_products), ("vendas", pe.vendas))
+    )
+    out = await pe.depois_da_exclusao(["z2828"])
+    assert out["copia_products"]["situacao"] == "erp_fora"
+    assert esquecidos == [["z2828"]]
