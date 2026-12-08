@@ -2439,7 +2439,7 @@ async function conferirTodos() {
             <th class="text-center text-[11px] font-semibold bg-emerald-50 dark:bg-emerald-900/20" colspan="3">Saldo</th>
             <th class="text-center text-[11px] font-semibold bg-gray-100 dark:bg-gray-800/40">Conf.</th>
           </tr>
-          <tr class="bg-muted/30 text-[10px] uppercase tracking-wide">
+          <tr class="bg-muted/30 text-[11px] font-bold">
             <th class="text-left">SKU</th>
             <th class="text-left">Produto</th>
             <th class="text-right bg-amber-50/60 dark:bg-amber-900/10">Qtd</th>
@@ -2461,8 +2461,8 @@ async function conferirTodos() {
             class="hover:bg-muted/20"
             :class="row.conferido ? 'bg-emerald-50/40 dark:bg-emerald-900/10' : ''"
           >
-            <td class="font-mono text-[11px] truncate" :title="row.sku">{{ row.sku }}</td>
-            <td class="truncate" :title="row.nome">{{ row.nome }}</td>
+            <td class="text-xs truncate" :title="row.sku">{{ row.sku }}</td>
+            <td class="text-left text-xs truncate" :title="row.nome">{{ row.nome }}</td>
             <!-- Entrada: só Qtd (stack vertical das N entradas). -->
             <td class="bg-amber-50/40 dark:bg-amber-900/5 align-top text-right">
               <div v-if="row.entradas.length === 0" class="text-muted-foreground/60">—</div>
@@ -2543,7 +2543,7 @@ async function conferirTodos() {
       </div>
       <table class="grid-table w-full text-xs border-collapse">
         <thead>
-          <tr class="bg-muted/30 text-[10px] uppercase tracking-wide">
+          <tr class="bg-muted/30 text-[11px] font-bold">
             <th class="text-left">Solicitado</th>
             <th class="text-left">Pedido Bling</th>
             <th class="text-left">Marketplace</th>
@@ -2582,14 +2582,16 @@ async function conferirTodos() {
                   </div>
                 </template>
               </td>
-              <td data-label="Pedido Bling" class="font-mono text-[11px] align-top">{{ i === 0 ? p.pedido_bling : '' }}</td>
-              <td data-label="Marketplace" class="font-mono text-[11px] align-top">{{ i === 0 ? (p.pedido_marketplace || '—') : '' }}</td>
-              <td data-label="Conta" class="align-top">{{ i === 0 ? (p.loja || '—') : '' }}</td>
+              <td data-label="Pedido Bling" class="font-mono text-[11px] whitespace-nowrap align-top">{{ i === 0 ? p.pedido_bling : '' }}</td>
+              <td data-label="Marketplace" class="font-mono text-[11px] whitespace-nowrap align-top">{{ i === 0 ? (p.pedido_marketplace || '—') : '' }}</td>
+              <td data-label="Conta" class="whitespace-nowrap align-top">{{ i === 0 ? (p.loja || '—') : '' }}</td>
               <td data-label="Cliente" class="truncate max-w-[160px] align-top" :title="p.cliente || ''">{{ i === 0 ? (p.cliente || '—') : '' }}</td>
-              <td data-label="SKU" class="font-mono text-[11px] align-top">{{ it.sku || '—' }}</td>
-              <td data-label="Produto" class="truncate max-w-[280px] align-top" :title="it.produto || ''">{{ it.produto || '—' }}</td>
-              <td data-label="Quantidade" class="text-right align-top">{{ it.quantidade }}</td>
-              <td data-label="Etiqueta" class="text-center align-top">
+              <td data-label="SKU" class="text-xs whitespace-nowrap align-top">{{ it.sku || '—' }}</td>
+              <!-- Produto inteiro numa linha só (M-662): a coluna cresce até o
+                   maior nome e o quadro rola para o lado (overflow-x-auto). -->
+              <td data-label="Produto" class="text-left text-xs whitespace-nowrap align-top" :title="it.produto || ''">{{ it.produto || '—' }}</td>
+              <td data-label="Quantidade" class="text-right whitespace-nowrap align-top">{{ it.quantidade }}</td>
+              <td data-label="Etiqueta" class="text-center whitespace-nowrap align-top">
                 <a
                   v-if="i === 0 && p.etiqueta_disponivel"
                   :href="etiquetaVideoUrl(p)"
@@ -2607,7 +2609,7 @@ async function conferirTodos() {
                   title="Etiqueta não guardada (pedido anterior a 03/08)"
                 >—</span>
               </td>
-              <td data-label="Link do vídeo" class="align-top">
+              <td data-label="Link do vídeo" class="whitespace-nowrap align-top">
                 <template v-if="i === 0">
                   <div class="flex items-center gap-1">
                     <input
@@ -2851,7 +2853,7 @@ async function conferirTodos() {
     <div v-if="tab === 'pedidos' && canAccessPedidos" class="stock-table stock-orders border rounded-md overflow-x-auto" tabindex="0" role="region" aria-label="Tabela de pedidos">
       <table class="grid-table w-full text-xs border-collapse">
         <thead>
-          <tr class="bg-muted/30 text-[10px] uppercase tracking-wide">
+          <tr class="bg-muted/30 text-[11px] font-bold">
             <th class="text-center w-8">
               <input
                 type="checkbox"
@@ -2867,8 +2869,8 @@ async function conferirTodos() {
             <th v-for="col in PEDIDO_COLS" :key="col.key" :class="col.cls">
               <button
                 type="button"
-                class="inline-flex items-center gap-0.5 uppercase tracking-wide hover:text-foreground"
-                :class="sortKey === col.key ? 'text-foreground font-semibold' : ''"
+                class="inline-flex items-center gap-0.5 whitespace-nowrap hover:text-foreground"
+                :class="sortKey === col.key ? 'text-foreground' : ''"
                 :title="`Ordenar por ${col.label}`"
                 @click="ordenarPor(col.key)"
               >
@@ -2917,11 +2919,11 @@ async function conferirTodos() {
             <td class="whitespace-nowrap">
               {{ row._isFirstOfGroup ? (row.data_envio ? row.data_envio.slice(0, 10) : '—') : '' }}
             </td>
-            <td class="font-mono text-[11px]" :class="{ 'text-muted-foreground/40': !row._isFirstOfGroup }">
+            <td class="font-mono text-[11px] whitespace-nowrap" :class="{ 'text-muted-foreground/40': !row._isFirstOfGroup }">
               {{ row._isFirstOfGroup ? (row.pedido_bling || '—') : '' }}
             </td>
-            <td class="font-mono text-[11px]">{{ row.pedido_marketplace || '—' }}</td>
-            <td>
+            <td class="font-mono text-[11px] whitespace-nowrap">{{ row.pedido_marketplace || '—' }}</td>
+            <td class="whitespace-nowrap">
               {{ row.loja || '—' }}
               <span
                 v-if="row.flex"
@@ -2943,9 +2945,11 @@ async function conferirTodos() {
             <td class="truncate max-w-[160px]" :title="row.cliente || ''">
               {{ row.cliente || '—' }}
             </td>
-            <td class="font-mono text-[11px]">{{ row.sku || '—' }}</td>
-            <td class="truncate max-w-[280px]" :title="row.produto || ''">{{ row.produto || '—' }}</td>
-            <td class="text-right">{{ row.quantidade }}</td>
+            <td class="text-xs whitespace-nowrap">{{ row.sku || '—' }}</td>
+            <!-- Produto inteiro numa linha só (M-662): a coluna cresce até o
+                 maior nome e a tabela rola para o lado (overflow-x-auto). -->
+            <td class="text-left text-xs whitespace-nowrap" :title="row.produto || ''">{{ row.produto || '—' }}</td>
+            <td class="text-right whitespace-nowrap">{{ row.quantidade }}</td>
             <!-- Hora em que a etiqueta CHEGOU (nf_etiqueta_arquivo.created_at). -->
             <td class="text-center whitespace-nowrap text-[11px]" title="Hora que a etiqueta chegou">
               {{ etiquetaHora(row) || '—' }}
@@ -2957,7 +2961,7 @@ async function conferirTodos() {
             <!-- Ex-coluna "Status". Mesma lógica de sempre (badge por
                  situacao); só o TEXTO do badge verde muda: mostra a hora do
                  envio quando o ledger tem o instante, senão "Enviado". -->
-            <td class="text-center">
+            <td class="text-center whitespace-nowrap">
               <span
                 class="inline-block px-1.5 py-0.5 rounded text-[10px] font-medium whitespace-nowrap"
                 :class="row.status === 'enviado'
@@ -3030,7 +3034,7 @@ async function conferirTodos() {
                 @blur="(e) => patchPedidoObs(row, (e.target as HTMLInputElement).value)"
               />
             </td>
-            <td class="text-center">
+            <td class="text-center whitespace-nowrap">
               <a
                 v-if="row.etiqueta_disponivel"
                 :href="etiquetaUrl(row)"
@@ -3053,7 +3057,7 @@ async function conferirTodos() {
                    etiqueta_impressa_em direto). -->
               <span v-if="!row.etiqueta_disponivel" class="text-[10px] text-muted-foreground/50">—</span>
             </td>
-            <td class="text-center">
+            <td class="text-center whitespace-nowrap">
               <NuxtLink
                 v-if="row._isFirstOfGroup && row.chamado_atraso"
                 :to="{ path: '/chamados', query: row.pedido_bling ? { search: row.pedido_bling } : {} }"
