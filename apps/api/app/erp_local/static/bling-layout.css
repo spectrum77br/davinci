@@ -1519,3 +1519,20 @@ a.fx-botao{display:inline-flex;align-items:center;text-decoration:none}
    o --blue volta à reserva de cada regra) e a cor do cabeçalho, ao cinza. As regras de cima são só da tela. */
 @media print{:root[data-tema]{--tema:rgb(37,99,235)!important;--tema-sobre:#fff!important;--tema-forte:rgb(29,78,216)!important;--tema-texto:rgb(37,99,235)!important;--tema-texto-forte:rgb(29,78,216)!important;--tema-caixa:#285be7!important;--tema-50:rgb(239,246,255)!important;--tema-100:rgb(219,234,254)!important;--tema-200:rgb(191,219,254)!important;--tema-300:rgb(147,197,253)!important;--tema-400:rgb(96,165,250)!important;--accent:#285be7!important;--blue:initial!important;--tema-cabecalho:rgb(229,231,235)!important;--tema-cabecalho-texto:rgb(15,23,41)!important}}
 /* fim M-238 */
+/* M-658 (08/12/2026): a coluna da Descrição (o nome do produto) inteira, numa linha só e sem "…", em
+   Produtos, Produto x Anúncio, Movimentação, Consulta, Anúncios (só o "Nome do produto"), Pedidos (só a
+   coluna Produtos) e na Estrutura do kit do cadastro. A célula ganha .desc-inteira: sai o corte das duas
+   camadas (a célula e o texto de dentro); o white-space:nowrap fica e a linha continua com a mesma altura.
+   A largura vem do JS (descLargura, product-list.js): a maior entre a de sempre e a do maior texto;
+   passando da moldura, a tabela rola para o lado e as outras colunas ficam como estão. As regras de
+   .p2-grid>tbody>tr>td e de .lst-name não mudam. .desc-medida é a caixa escondida que mede, na letra da
+   célula. O bloco fica no fim do arquivo, depois das regras que ele desfaz. Estrutura do kit: sem o
+   max-width:0 a coluna cresce até o maior nome de peça (tabela de largura automática) e só a moldura
+   dela rola; width:0 + min-width:100% na moldura para o painel do cadastro não alargar junto. A linha
+   nova (com a lista de escolha) continua como era. */
+.p2-grid>tbody>tr>td.desc-inteira{overflow:visible;text-overflow:clip}
+.p2-grid .desc-inteira .p2-name,.pv-grid .desc-inteira .pv-linha{overflow:visible;text-overflow:clip}
+.p2-estrutura>tbody>tr>td.p2-estrutura-comp.desc-inteira{max-width:none}
+.p2-estrutura .desc-inteira .p2-estrutura-nome{overflow:visible;text-overflow:clip}
+.p2-estrutura-moldura{width:0;min-width:100%}
+.desc-medida{position:absolute;left:-10000px;top:0;visibility:hidden;pointer-events:none;white-space:nowrap;font-family:ui-sans-serif,system-ui,sans-serif,"Apple Color Emoji","Segoe UI Emoji","Segoe UI Symbol","Noto Color Emoji";font-size:12px;font-weight:400;line-height:16px;letter-spacing:0}

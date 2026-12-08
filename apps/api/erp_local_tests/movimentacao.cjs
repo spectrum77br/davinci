@@ -1671,3 +1671,39 @@ test('M-628: com a lista ainda vindo, sem linha de Total; a resposta de antes (s
  f.hold=null;f.pending.pop().soltar();await settle();
  assert.equal(e.soma(),'Total dos 125 produtos (8) | 7 | 15 | 576 | 1 |  |  | ');assert.equal(e.celulas(),e.heads().length);
 });
+
+// ─── M-658 (08/12/2026): a Descrição inteira, numa linha só e sem "…" ───
+// A célula ganha .desc-inteira (sem o corte; o nowrap fica) e a coluna tem os 240px de sempre ou a largura do
+// maior texto de TODOS os produtos lidos (sem tela para medir, 6,5px por letra + 16 de recuo + 2 de folga),
+// esteja ele na página aberta ou não; a tabela rola para o lado dentro da moldura.
+const M658_LONGO='Uranyx A18 Pro Max - S5 Edition 16.128 + Fone UFB10 + Relogio',m658Px=t=>Math.ceil(t.length*6.5)+18;
+const m658Css=e=>{const st=e.d.createElement('style');st.textContent=['style.css','bling-layout.css'].map(f=>fs.readFileSync(path.join(assets,f),'utf8')).join('\n');e.d.head.append(st);return el=>e.w.getComputedStyle(el);};
+test('M-658: Movimentação — the Descrição shows whole in one line with no "…" and the column takes the longest text of all the products read, even one that is on another page',async()=>{
+ const e=await setup(),{d,f}=e;
+ f.mudar=rows=>[...rows,linha('zz658.sp',{nome:`${M658_LONGO} - Preto`,descricao:M658_LONGO})];
+ await e.entrar();const css=m658Css(e),tabela=()=>d.querySelector('table.mov-grid');
+ assert.equal(e.count(),'126 produtos · 0 conferidos');assert.equal(e.row('zz658.sp'),null,'o do texto comprido está na 2ª página');
+ const desc=m658Px(M658_LONGO);assert.ok(desc>240);
+ assert.equal(tabela().style.minWidth,`${desc+1194}px`,'o maior texto no lugar dos 240px; as outras colunas como estavam');
+ const td=e.row('a001.ci').children[0];
+ assert.equal(td.className,'mov-desc desc-inteira');
+ assert.deepEqual([css(td).overflow,css(td).textOverflow,css(td).whiteSpace],['visible','clip','nowrap']);
+ assert.deepEqual([css(td.nextElementSibling).overflow,css(td.nextElementSibling).textOverflow],['hidden','ellipsis'],'as outras colunas continuam cortando');
+ assert.equal(css(td.parentElement).height,'34px');
+ assert.equal(css(d.querySelector('[data-mov-frame]')).overflowX,'auto','a moldura rola para o lado');
+ assert.equal(d.querySelector('table.mov-grid thead th.mov-desc').className,'mov-desc','o cabeçalho não muda');
+});
+test('M-658: Consulta (aba Produtos só de consulta) — the same: the Descrição whole and the column as wide as the longest text of all the products',async()=>{
+ const base=await comConsulta({}),larguraBase=parseInt(base.d.querySelector('table.cons-grid').style.minWidth,10);
+ const e=await comConsulta({},{prepara:f=>{f.consulta=[...CONSULTA,{...CONSULTA[3],sku:'b010.pi',numero:'b010',nome:`${M658_LONGO} - Preto`,descricao:M658_LONGO}];f.consultaTags=['.ci','.pi'];}}),{d}=e,css=m658Css(e);
+ const desc=m658Px(M658_LONGO);
+ assert.equal(parseInt(d.querySelector('table.cons-grid').style.minWidth,10),larguraBase-240+desc);
+ const td=d.querySelector('[data-cons-row="b010.pi"]').children[0];
+ assert.equal(td.textContent,M658_LONGO);assert.equal(td.className,'mov-desc desc-inteira');
+ assert.deepEqual([css(td).overflow,css(td).textOverflow,css(td).whiteSpace],['visible','clip','nowrap']);
+ assert.equal(css(td.parentElement).height,'34px');
+ // A busca não muda a largura (todos os produtos lidos, não só os da busca).
+ const q=d.querySelector('[data-cons-q]');q.value='b009';q.dispatchEvent(new e.w.Event('input',{bubbles:true}));
+ assert.equal(d.querySelector('[data-cons-row="b010.pi"]'),null);
+ assert.equal(parseInt(d.querySelector('table.cons-grid').style.minWidth,10),larguraBase-240+desc);
+});

@@ -5430,6 +5430,9 @@ const tick=async(n=4)=>{for(let i=0;i<n;i++)await new Promise(r=>setImmediate(r)
 // Caminho terminado em * vale para o que começa com ele (o exato ganha). beforeOpen(window): antes de
 // abrir Produtos (ex.: o que o navegador já guardava, como depois de recarregar a página).
 // me (M-231): quem a tela sabe que é (state.me, atrás da porta de acesso); sem ele, não sabe.
+// M-658 (08/12/2026): a Descrição da lista tem 280px ou a largura do maior texto de todos os produtos da aba
+// (sem tela para medir, 6,5px por letra + 16 de recuo + 2 de folga): o que a própria tela calculou.
+const descDaLista=d=>d.defaultView.eval('p2DescLargura()');
 async function p2Page({products=p2Rows,categories=p2Categories,consulta,me,routes={},beforeOpen,beforeLoad}={}){
  const context=await setup({products,categories,...(consulta?{consulta}:{}),...(me!==undefined?{me}:{})},undefined,{before:beforeLoad});
  const {dom}=context,before=dom.window.fetch;context.calls=[];
@@ -5821,7 +5824,7 @@ test('M-115: Layout right before Excel — one box per column in the table order
  assert.equal(e.text('dg115.ci','model'),'USM003');assert.equal(e.text('dg115.ci','number'),'07197-26-18234');
  assert.equal(e.text('a001.sp','model'),'—','M-212: sem modelo do certificado, "—"');
  const table=()=>d.querySelector('.product-list table.p2-list');
- assert.equal(table().style.minWidth,`${32+280+110+130+90+130+156+130+110+110}px`,'a Descrição nunca com menos de 280px');
+ assert.ok(descDaLista(d)>=280);assert.equal(table().style.minWidth,`${32+descDaLista(d)+110+130+90+130+156+130+110+110}px`,'a Descrição nunca com menos de 280px (M-658: ou o maior texto)');
  assert.ok(d.querySelector('.p2-frame.p2-list-frame > table.p2-list'),'rola para o lado dentro da moldura');
  // Todas: cada coluna com o dado do cadastro, centralizada como o Código, em uma linha e sem clique.
  e.layout().querySelector('[data-layout-all]').click();
@@ -5848,10 +5851,10 @@ test('M-115: Layout right before Excel — one box per column in the table order
  // (M-128), Estoque 110. M-212: Produto modelo 130 (a largura que a Modelo tinha) e Modelo do certificado 156.
  // M-229: Certificado 110, Composição 110, Dimensões 190, DUIMP 80, Formato 100 e Garantia 100. M-518/M-525: Compras
  // e Vendas 90 (aqui o DaVinci de mentira não manda os interruptores: "—").
- assert.equal(table().style.minWidth,`${32+280+[110,130,90,130,156,130,120,140,84,110,170,110,90,100,110,110,110,90,190,80,100,100,90].reduce((a,b)=>a+b,0)}px`);
+ assert.equal(table().style.minWidth,`${32+descDaLista(d)+[110,130,90,130,156,130,120,140,84,110,170,110,90,100,110,110,110,90,190,80,100,100,90].reduce((a,b)=>a+b,0)}px`);
  // Limpar: só a seleção e a Descrição ficam.
  e.layout().querySelector('[data-layout-none]').click();
- assert.deepEqual(e.heads(),['','Descrição']);assert.equal(table().style.minWidth,'312px');
+ assert.deepEqual(e.heads(),['','Descrição']);assert.equal(table().style.minWidth,`${32+descDaLista(d)}px`);
  assert.equal(cellsOf(d.querySelector('[data-product-select="dg115.ci"]').closest('tr')).length,2);
  // Guardado no navegador; recarregar a página volta igual.
  e.column('cor',true);e.column('special',true);e.column('stock',true);
@@ -6099,7 +6102,7 @@ test('M-127/M-200: "Condição" in the Layout — first and on at first (M-200),
  assert.ok(d.querySelector('.product-list thead th[data-column=condicao]').classList.contains('p2-num'),'cabeçalho alinhado como o da Cor');
  assert.ok(d.querySelector('.product-list col.p2-col-condicao'));
  assert.equal(d.querySelector('.product-list col:nth-child(3)').className,'p2-col-condicao','logo depois da Descrição');
- assert.equal(d.querySelector('.product-list table.p2-list').style.minWidth,`${32+280+110+130+90+130+156+110+90+110}px`,'Condição com 110px, Fotos com 90px');
+ assert.equal(d.querySelector('.product-list table.p2-list').style.minWidth,`${32+descDaLista(d)+110+130+90+130+156+110+90+110}px`,'Condição com 110px, Fotos com 90px');
  // O exemplo do pedido: z0400 com Avulso e Salvado; dg115.ci sem condição (o "Novo" do Bling não entra).
  const z=e.cell('z0400','condicao');
  assert.equal(z.textContent,'Avulso, Salvado');assert.equal(z.title,'Avulso, Salvado','o texto inteiro na dica, se cortar');assert.ok(z.classList.contains('p2-num'));
@@ -7796,7 +7799,7 @@ test('Modelo da mala/M-212: Produto modelo and Modelo do certificado are on by d
  assert.equal(padrao.text('dg115.ci','model'),'USM003','o celular mostra o modelo do certificado, em texto');
  assert.equal(padrao.text('dg115.ci','produto_modelo'),'—');
  // A largura: na tabela (a soma das colunas à vista) e no CSS, que andam juntos.
- assert.equal(d.querySelector('.product-list table.p2-list').style.minWidth,`${32+280+110+130+90+130+156+110+110}px`);
+ assert.equal(d.querySelector('.product-list table.p2-list').style.minWidth,`${32+descDaLista(d)+110+130+90+130+156+110+110}px`);
  const css=fs.readFileSync(path.join(assets,'bling-layout.css'),'utf8'),regra=sel=>{const i=css.indexOf(sel+'{');assert.ok(i>=0,sel);return css.slice(i+sel.length+1,css.indexOf('}',i));};
  assert.equal(regra('.p2-grid .p2-col-produto_modelo,.p2-grid .p2-col-number'),'width:130px');
  assert.equal(regra('.p2-grid .p2-col-model'),'width:156px');
@@ -13614,4 +13617,52 @@ test('M-619: the window of the trash uses only colors the ERP already had',()=>{
  const cores=bloco.match(/rgb\([^)]*\)|#[0-9a-fA-F]{3,6}\b/g);assert.ok(cores.length>5);
  for(const cor of cores)assert.ok(resto.includes(cor),`cor nova: ${cor}`);
  assert.doesNotMatch(bloco,/185,28,28|254,202,202|a13a2a/,'sem vermelho');
+});
+
+// M-658 (08/12/2026): a coluna da Descrição inteira, numa linha só e sem "…" (a célula ganha .desc-inteira); a
+// coluna fica com a largura de sempre ou a do maior texto de todos os produtos da aba (sem tela para medir, 6,5px
+// por letra + 16 de recuo + 2 de folga) e a tabela rola para o lado dentro da moldura. O exemplo do pedido:
+// "Uranyx A18 Pro Max - S5 Edition 16.128 + Fone UFB10 + Relogio".
+const m658Longo='Uranyx A18 Pro Max - S5 Edition 16.128 + Fone UFB10 + Relogio',m658Px=t=>Math.ceil(t.length*6.5)+18;
+test('M-658: the Descrição of the Produtos list shows the whole text in one line with no "…"; the column takes the longest text of the tab, whatever the search, and the frame scrolls sideways',async()=>{
+ const e=await p2Page({products:[...p2Rows,{...p2Rows[1],sku:'m658.sp',name:m658Longo,position:1}]}),{document:d,dom}=e,w=dom.window;withRealCss(d);
+ const table=()=>d.querySelector('.product-list table.p2-list'),nome=sku=>d.querySelector(`[data-edit-product="${sku}"]`),css=el=>w.getComputedStyle(el);
+ const td=nome('m658.sp').closest('td');
+ assert.equal(nome('m658.sp').textContent,m658Longo,'o texto inteiro');assert.equal(td.className,'desc-inteira');
+ // Sem o corte nas duas camadas (a célula e o nome), numa linha só; a coluna vizinha continua cortando e a
+ // linha continua com 34px.
+ for(const el of [td,nome('m658.sp')])assert.deepEqual([css(el).overflow,css(el).textOverflow,css(el).whiteSpace],['visible','clip','nowrap']);
+ assert.deepEqual([css(td.nextElementSibling).overflow,css(td.nextElementSibling).textOverflow],['hidden','ellipsis']);
+ assert.equal(css(td.parentElement).height,'34px');
+ // A largura: o maior texto no lugar dos 280px; as outras colunas como estavam.
+ const desc=m658Px(m658Longo),outras=110+130+90+130+156+110+110;
+ assert.ok(desc>280);assert.equal(descDaLista(d),desc);
+ assert.equal(table().style.minWidth,`${32+desc+outras}px`);
+ assert.equal(css(d.querySelector('.p2-frame.p2-list-frame')).overflowX,'auto','a moldura rola para o lado');
+ // A busca tira o produto do texto comprido da tela e a largura não muda (todos os produtos da aba).
+ searchFor(dom,d,'F105 SP');await tick();
+ assert.equal(nome('m658.sp'),null);assert.ok(nome('dg019.sp'));
+ assert.equal(table().style.minWidth,`${32+desc+outras}px`);
+ // Sem texto comprido, os 280px de sempre.
+ const curta=await p2Page();
+ assert.equal(descDaLista(curta.document),280);assert.equal(curta.document.querySelector('.product-list table.p2-list').style.minWidth,`${32+280+outras}px`);
+});
+test('M-658: in the Estrutura of a kit the name of each part shows whole in one line; only its frame scrolls, the panel does not widen and the new line keeps the picker as it was',async()=>{
+ const e=await menusEditor(kit054(),{rules:regrasKit054(),others:pecas054()}),d=e.document,w=d.defaultView;withRealCss(d);
+ const form=d.querySelector('#product-edit-form');form.querySelector('[data-product-edit-tab=structure]').click();
+ const css=el=>w.getComputedStyle(el),linhas=()=>[...form.querySelectorAll('[data-p2-estrutura-linha]')];
+ assert.equal(linhas().length,3);
+ for(const tr of linhas()){
+  const td=tr.querySelector('.p2-estrutura-comp'),nome=td.querySelector('.p2-estrutura-nome');
+  assert.equal(td.className,'p2-estrutura-comp desc-inteira');assert.equal(css(td).maxWidth,'none');
+  assert.deepEqual([css(nome).overflow,css(nome).textOverflow],['visible','clip']);assert.equal(nome.title,nome.textContent);
+  assert.equal(css(tr).height,'34px');
+ }
+ assert.equal(css(form.querySelector('table.p2-estrutura')).whiteSpace,'nowrap','uma linha só');
+ const moldura=form.querySelector('.p2-estrutura-moldura');
+ assert.deepEqual([css(moldura).overflow,css(moldura).width,css(moldura).minWidth],['auto','0px','100%'],'só a moldura rola; o painel não alarga');
+ // A linha nova (a lista de escolha) continua com a coluna de antes.
+ form.querySelector('.p2-estrutura-add').click();await ticks();
+ const nova=linhas().find(tr=>tr.querySelector('select[name=sku]'));assert.ok(nova);
+ assert.equal(nova.querySelector('.p2-estrutura-comp').className,'p2-estrutura-comp');assert.equal(css(nova.querySelector('.p2-estrutura-comp')).maxWidth,'0px');
 });

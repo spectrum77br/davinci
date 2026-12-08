@@ -469,15 +469,46 @@ function p2SideTableOn(){
  return p2SideTable;
 }
 function p2SideTableSet(on){p2SideTable=!!on;try{localStorage.setItem(P2_SIDE_TABLE_KEY,on?'1':'0');}catch(_){}}
-// Depois de cada desenho (app.js render): a largura mínima da tabela = seleção + 280px de Descrição +
-// as colunas à vista. Pelo CSSOM (a política do ERP não aceita style="" no HTML).
+// Depois de cada desenho (app.js render): a largura mínima da tabela = seleção + a Descrição (280px ou o
+// maior texto, M-658) + as colunas à vista. Pelo CSSOM (a política do ERP não aceita style="" no HTML).
 // M-363: e o traço da caixinha de quem está marcado em parte (só existe como propriedade, não no HTML); e a
 // moldura, que nasce de novo a cada desenho (o de cada minuto também), continua rolada até onde estava.
+// M-658 (08/12/2026): a coluna da Descrição mostra o texto inteiro, numa linha só e sem "…" (a célula
+// ganha .desc-inteira, bling-layout.css) e fica larga o bastante para o maior texto: a maior entre a
+// largura de sempre (o `minimo` de cada tela) e a do maior texto + o recuo da célula (8px de cada lado).
+// Passando da moldura, a tabela rola para o lado; as outras colunas ficam como estão. descLargura mede
+// todos os textos de uma vez, numa caixa escondida que encolhe até o maior (.desc-medida, na letra da
+// célula), e guarda a medida por tela enquanto os textos forem os mesmos (o desenho de cada minuto não
+// mede de novo; produtos, Layout ou página diferentes medem). Sem tela para medir (o teste), estima pelo
+// número de letras. Usam: Produtos (aqui), Produto x Anúncio, Anúncios › Nome do produto, Movimentação,
+// Consulta e Pedidos › Produtos.
+const DESC_RECUO=16,DESC_FOLGA=2,DESC_LETRA=6.5,descMedidas=new Map();
+function descLargura(tela,textos,minimo){
+ const vistos=new Set();let h=0,maior=0;
+ for(const t of textos){const s=String(t??'');if(!s||vistos.has(s))continue;vistos.add(s);if(s.length>maior)maior=s.length;for(let i=0;i<s.length;i++)h=(h*31+s.charCodeAt(i))|0;}
+ const chave=`${vistos.size}:${h}`;let m=descMedidas.get(tela);
+ if(!m||m.chave!==chave){
+  let px=0;
+  if(vistos.size){
+   const caixa=document.createElement('div');caixa.className='desc-medida';caixa.setAttribute('aria-hidden','true');
+   for(const s of vistos){const linha=document.createElement('div');linha.textContent=s;caixa.append(linha);}
+   document.body.append(caixa);px=caixa.getBoundingClientRect().width||maior*DESC_LETRA;caixa.remove();
+  }
+  m={chave,px:Math.ceil(px)};descMedidas.set(tela,m);
+ }
+ return Math.max(minimo,m.px?m.px+DESC_RECUO+DESC_FOLGA:0);
+}
+// A Descrição da lista de Produtos: todos os produtos da aba (não só os da busca, dos filtros ou da página
+// de 100), com o texto que o Layout de agora mostra (p2TituloOf).
+function p2DescLargura(){
+ const cor=p2ColumnShown('cor'),modelo=p2ColumnShown('produto_modelo'),condicao=p2ColumnShown('condicao');
+ return descLargura('produtos',state.products.map(p=>p2TituloOf(p,p2CellsOf(p),cor,modelo,condicao)),P2_DESC_MIN);
+}
 let p2FrameLeft=0;
 document.addEventListener('scroll',e=>{const t=e.target;if(t&&t.nodeType===1&&t.matches('.p2-split-list>.p2-list-frame'))p2FrameLeft=t.scrollLeft;},true);
 function p2ListSize(){
  const table=document.querySelector('.product-list table.p2-list');if(!table)return;
- table.style.minWidth=`${P2_CHECK_COL+P2_DESC_MIN+p2VisibleColumns().reduce((n,c)=>n+p2ColumnWidth(c),0)}px`;
+ table.style.minWidth=`${P2_CHECK_COL+p2DescLargura()+p2VisibleColumns().reduce((n,c)=>n+p2ColumnWidth(c),0)}px`;
  for(const i of table.querySelectorAll('[data-product-parcial]'))i.indeterminate=true;
  if(p2FrameLeft){const frame=table.parentElement;frame.scrollLeft=p2FrameLeft;p2FrameLeft=frame.scrollLeft;}
 }
@@ -690,7 +721,7 @@ function p2TituloOf(p,c,comCor,comModelo,comCondicao){
 // Produto modelo À VISTA.
 function p2DescCell(p,extra=''){
  const c=p2CellsOf(p),name=String(p.name??''),titulo=p2TituloOf(p,c,p2ColumnShown('cor'),p2ColumnShown('produto_modelo'),p2ColumnShown('condicao'));
- return `<td${titulo!==name?` title="${esc(name)}"`:''}><div class="p2-desc"><button type="button" class="p2-name" data-edit-product="${esc(p.sku)}" title="${esc(name)}">${esc(titulo)}</button>${extra}</div></td>`;
+ return `<td class="desc-inteira"${titulo!==name?` title="${esc(name)}"`:''}><div class="p2-desc"><button type="button" class="p2-name" data-edit-product="${esc(p.sku)}" title="${esc(name)}">${esc(titulo)}</button>${extra}</div></td>`;
 }
 // A busca da barra (app.js, catalogMatches) acha também pela Cor e pela Condição: "preto" e "avulso"
 // acham o produto mesmo com o título limpo (e mesmo que o título nunca tenha dito isso).

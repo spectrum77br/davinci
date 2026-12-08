@@ -784,7 +784,7 @@ function pvCell(c,s,key){
   }
   case 'conta':{const plat=s.plataforma||channelNames[s.channel]||s.channel||'';return `<td title="${esc(`${plat} · ${s.store||''}`)}"><span class="pv-conta">${storeMark(s.channel)}<span class="pv-conta-nome">${esc(s.store||pvDash)}</span></span></td>`;}
   case 'numero':return `<td>${esc(s.bling_number||pvDash)}</td>`;
-  case 'produtos':return pvLines(s,pvProdutoText,{kitTip:true});
+  case 'produtos':return pvLines(s,pvProdutoText,{kitTip:true,cls:'desc-inteira'});
   case 'sku':return pvLines(s,i=>i.sku||pvDash,{cls:'pv-mono',kitTip:true});
   case 'qtd':return pvLines(s,i=>i.quantidade||pvDash,{kitTip:true});
   case 'produtos_categoria':return pvLines(s,i=>i.categoria||pvDash);
@@ -968,7 +968,12 @@ function pvAfterRender(){
  const table=document.querySelector('table.pv-grid');
  // 03/12/2026: --pv-outras = as colunas à vista fora o Status. O Status (bling-layout.css) usa só a sobra
  // delas: ligar uma coluna no Layout (a Logística, por exemplo) encolhe o Status em vez de fazer a lista rolar.
- if(table){const vis=pvVisible(),px=PV_PICK_COL+PV_NUMBER_COL+vis.reduce((n,c)=>n+c.width,0);table.style.minWidth=`${px}px`;table.style.width='100%';table.style.setProperty('--pv-outras',`${px-vis.filter(c=>c.key==='status').reduce((n,c)=>n+c.width,0)}px`);}
+ // M-658 (08/12/2026): a coluna Produtos mostra cada item inteiro, sem "…": os 300px de sempre ou a largura do
+ // maior item da página aberta, com o "N× " (descLargura, product-list.js); os itens continuam um embaixo do outro.
+ if(table){const vis=pvVisible(),coluna=table.querySelector('col.pv-col-produtos');
+  const larga=c=>c.key==='produtos'&&coluna?descLargura('pedidos',[...table.querySelectorAll('td.desc-inteira>.pv-linha')].map(e=>e.textContent),c.width):c.width;
+  const produtos=vis.find(c=>c.key==='produtos');if(produtos&&coluna)coluna.style.width=`${larga(produtos)}px`;
+  const px=PV_PICK_COL+PV_NUMBER_COL+vis.reduce((n,c)=>n+larga(c),0);table.style.minWidth=`${px}px`;table.style.width='100%';table.style.setProperty('--pv-outras',`${px-vis.filter(c=>c.key==='status').reduce((n,c)=>n+c.width,0)}px`);}
  const frame=document.querySelector('[data-pv-frame]');if(frame&&pvFrameLeft)frame.scrollLeft=pvFrameLeft;
  const box=document.querySelector('[data-pv-menu-box]');
  if(box){box.style.transform='';const r=box.getBoundingClientRect(),w=document.documentElement.clientWidth;if(r.width&&w){let dx=0;if(r.right>w-8)dx=w-8-r.right;if(r.left+dx<8)dx=8-r.left;if(dx)box.style.transform=`translateX(${Math.round(dx)}px)`;}}

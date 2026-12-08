@@ -396,7 +396,7 @@ function movCelula(c,l){
  }
  return '<td></td>';
 }
-const movLinhaHtml=(l,cols)=>`<tr data-mov-row="${esc(l.chave)}"${movQuadro&&movCodigo(l)?.sku===movQuadro.sku?' class="is-open"':''}><td class="mov-desc"${l.nome&&l.nome!==l.descricao?` title="${esc(l.nome)}"`:''}>${esc(l.descricao||MOV_TRACO)}</td>${cols.map(c=>movCelula(c,l)).join('')}</tr>`;
+const movLinhaHtml=(l,cols)=>`<tr data-mov-row="${esc(l.chave)}"${movQuadro&&movCodigo(l)?.sku===movQuadro.sku?' class="is-open"':''}><td class="mov-desc desc-inteira"${l.nome&&l.nome!==l.descricao?` title="${esc(l.nome)}"`:''}>${esc(l.descricao||MOV_TRACO)}</td>${cols.map(c=>movCelula(c,l)).join('')}</tr>`;
 // M-383: com o Estoque à vista, dois andares de 24px ("Estoque" em cima das tags e do Total); os outros
 // títulos ocupam os dois.
 function movCabeca(cols){
@@ -542,7 +542,9 @@ function movAfterRender(){
  const naTela=movNaTela();movNaTelaAntes=naTela;
  if(!naTela){movFoco=null;return;}
  const table=document.querySelector('table.mov-grid');
- if(table)table.style.minWidth=`${MOV_DESC_MIN+movColunasVisiveis().reduce((n,c)=>n+movLargura(c),0)}px`;
+ // M-658 (08/12/2026): a Descrição inteira, sem "…": os 240px de sempre ou a largura do maior texto de todos
+ // os produtos lidos (não só os da busca, dos filtros ou da página); descLargura, product-list.js.
+ if(table)table.style.minWidth=`${descLargura('movimentacao',(movRows||[]).map(r=>r.descricao),MOV_DESC_MIN)+movColunasVisiveis().reduce((n,c)=>n+movLargura(c),0)}px`;
  // M-385: o traço do Conferido só existe como propriedade, não no HTML.
  for(const i of document.querySelectorAll('[data-mov-parcial]'))i.indeterminate=true;
  const frame=document.querySelector('[data-mov-frame]');if(frame&&movFrameLeft)frame.scrollLeft=movFrameLeft;

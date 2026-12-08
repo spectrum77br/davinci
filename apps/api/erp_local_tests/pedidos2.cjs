@@ -442,8 +442,11 @@ test('M-177: Layout has the 26 columns in table order (M-469; the 10 of M-177, L
  assert.deepEqual([...box.querySelectorAll('[data-pv-layout-filter]')].map(b=>b.dataset.pvLayoutFilter).sort(),['centro_custo','chamado','etiqueta','logistica','produtos','produtos_categoria','produtos_condicoes','rastreamento','sku','tag_envio']);
  d.querySelector('[data-pv-layout-all]').click();await settle();await settle();
  assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Total (R$)','Situação','Status','Envio','Logística','Prev. entrega','Conta','Corte','Número','Produtos','Código','Qtd','Produtos categoria','Produtos condições','Centro de custo','Tag de envio','CEP','Imprimir','Etiqueta','Impressão','Rastreamento','Chamado','Vídeo envio','Vídeo devolução']);
- assert.deepEqual([...d.querySelectorAll('table.pv-grid col')].slice(7).map(c=>e.css(c).width),['104px','170px','96px','170px','96px','78px','300px','170px','64px','130px','130px','130px','130px','90px','104px','156px','96px','170px','104px','96px','116px','auto']);
- assert.equal(d.querySelector('table.pv-grid').style.minWidth,`${34+214+88+210+96+196+150+104+170+96+170+96+78+300+170+64+130*4+90+104+156+96+170+104+96+116}px`);assert.equal(d.querySelector('table.pv-grid').style.width,'100%');
+ // M-658 (08/12/2026): a coluna Produtos tem os 300px ou a largura do maior item da página (sem tela, 6,5px por letra + 18).
+ const maiorItem=Math.max(...[...d.querySelectorAll('table.pv-grid td.desc-inteira>.pv-linha')].map(s=>s.textContent.length)),produtos=Math.max(300,Math.ceil(maiorItem*6.5)+18);
+ assert.ok(produtos>300,'o maior item da página passa dos 300px');
+ assert.deepEqual([...d.querySelectorAll('table.pv-grid col')].slice(7).map(c=>e.css(c).width),['104px','170px','96px','170px','96px','78px',`${produtos}px`,'170px','64px','130px','130px','130px','130px','90px','104px','156px','96px','170px','104px','96px','116px','auto']);
+ assert.equal(d.querySelector('table.pv-grid').style.minWidth,`${34+214+88+210+96+196+150+104+170+96+170+96+78+produtos+170+64+130*4+90+104+156+96+170+104+96+116}px`);assert.equal(d.querySelector('table.pv-grid').style.width,'100%');
  assert.equal(e.cell('261130KQCTTCRB','Número').textContent,'311299','marcado no Layout, o número do sistema aparece');
  assert.equal(JSON.parse(e.w.localStorage.getItem('erp.pedidos2.colunas')).chamado,true,'a escolha fica neste navegador');
  // 310854: dois kits, um por linha, "2× " no de quantidade 2; kit numa linha com os de dentro na dica.
@@ -2145,3 +2148,21 @@ test('08/12: the list opens newest first; the click on the Data header asks the 
  bt('data').click();await settle();assert.equal('ordem' in e.last(),false);
 });
 
+// M-658 (08/12/2026): na coluna Produtos cada item aparece inteiro, sem "…", um embaixo do outro como antes; a
+// célula ganha .desc-inteira (só ela: Código e as outras de várias linhas continuam cortando) e a coluna tem os
+// 300px de sempre ou a largura do maior item da página aberta, com o "N× " (conferida no teste da M-177).
+test('M-658: Pedidos — every item of the Produtos column shows whole with no "…", one under the other; only that cell changes',async()=>{
+ const e=await setup({labels:true}),d=e.d;
+ e.menu('layout');d.querySelector('[data-pv-layout-all]').click();await settle();await settle();
+ const prod=e.cell('2000016301250687','Produtos'),sku=e.cell('2000016301250687','Código');
+ assert.equal(prod.className,'pv-multi desc-inteira');assert.ok(!sku.classList.contains('desc-inteira'));
+ const itens=[...prod.querySelectorAll('.pv-linha')];assert.ok(itens.length>=2,'vários itens, um por linha');
+ assert.deepEqual([e.css(prod).overflow,e.css(prod).textOverflow],['visible','clip']);
+ for(const i of itens)assert.deepEqual([e.css(i).display,e.css(i).overflow,e.css(i).textOverflow,e.css(i).whiteSpace],['block','visible','clip','nowrap']);
+ const outro=sku.querySelector('.pv-linha');
+ assert.deepEqual([e.css(outro).overflow,e.css(outro).textOverflow],['hidden','ellipsis'],'o Código continua cortando');
+ assert.equal(e.css(d.querySelector('[data-pv-frame]')).overflowX,'auto','a moldura rola para o lado');
+ // A coluna: o maior item da página no lugar dos 300px.
+ const maior=Math.max(...[...d.querySelectorAll('table.pv-grid td.desc-inteira>.pv-linha')].map(s=>s.textContent.length));
+ assert.equal(d.querySelector('table.pv-grid col.pv-col-produtos').style.width,`${Math.max(300,Math.ceil(maior*6.5)+18)}px`);
+});

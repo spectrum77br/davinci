@@ -532,7 +532,7 @@ test('Título limpo: Nome do produto drops AVULSO always and the colour and SALV
  assert.equal(nome('a015').textContent,'Fone Uranyx UFB10 - Branco','sem Cor no campo a cor fica; o AVULSO sai');
  assert.equal(nome('x1').textContent,'Mala Lisa M2 tamanho 20 - Cinza Escuro (DT - DTLG014 - DT14) SALVADO','sem resposta do DaVinci: o nome só sem o AVULSO');
  // A dica é sempre o nome inteiro, e a célula continua a do Nome (fixa, à esquerda).
- for(const base of Object.keys(nomes)){assert.equal(nome(base).title,nomes[base],base);assert.equal(nome(base).className,'lst-name pxa-nome');}
+ for(const base of Object.keys(nomes)){assert.equal(nome(base).title,nomes[base],base);assert.equal(nome(base).className,'lst-name pxa-nome desc-inteira','M-658: mais a classe do texto inteiro');}
  // A busca continua pelo nome inteiro: "azul" e "salvado" não estão mais na tela do dg088, e acham.
  e.type(e.bar().querySelector('[name=query]'),'12.64 - azul');await wait(300);await settle();
  assert.deepEqual(e.bases(),['dg088']);
@@ -686,4 +686,29 @@ test('M-467: a platform missing from the saved order comes after the one before 
  d.querySelector('[data-lst-ordem-original]').click();
  assert.deepEqual([e.ordem(),w.localStorage.getItem(ORDEM),w.localStorage.getItem('erp.produtos2.anuncios.colunas_ordem')],[FABRICA,null,'["situacao"]']);
  assert.deepEqual(e.headers(),['Nome do produto','Cor','Categoria','Categoria de venda','Condição','Estoque',...PLAT_NAMES]);
+});
+
+// M-658 (08/12/2026): o Nome do produto inteiro, numa linha só e sem "…": a célula ganha .desc-inteira e a
+// coluna fixa tem os 260px de sempre ou a largura do maior nome de todos os produtos da aba (sem tela para
+// medir, 6,5px por letra + 16 de recuo + 2 de folga), esteja ele na página aberta ou não.
+test('M-658: Produto x Anúncio — the Nome do produto shows whole in one line with no "…"; the fixed column takes the longest name of the tab and the other columns keep their widths',async()=>{
+ const longo='Uranyx A18 Pro Max - S5 Edition 16.128 + Fone UFB10 + Relogio',desc=Math.ceil(longo.length*6.5)+18;
+ const e=await setup({filler:120}),d=e.d,w=e.w;
+ e.f.rows.push({base:'zz658',nome:longo,lotes:['zz658.ci'],categoria:'Celular',estoque:1,contas:{}});
+ await e.open();
+ const st=d.createElement('style');st.textContent=['style.css','bling-layout.css'].map(f=>fs.readFileSync(path.join(assets,f),'utf8')).join('\n');d.head.append(st);
+ const css=el=>w.getComputedStyle(el),table=()=>d.querySelector('table.pxa-grid');
+ assert.equal(e.row('zz658'),null,'o do nome comprido está na 2ª página');assert.ok(desc>260);
+ assert.equal(table().querySelector('col.pxa-col-nome').style.width,`${desc}px`,'a coluna do nome com o maior texto');
+ const outras=parseInt(table().style.minWidth,10)-desc;
+ assert.equal(table().style.width,table().style.minWidth);
+ const td=e.row('dg088').children[0];
+ assert.equal(td.className,'lst-name pxa-nome desc-inteira');
+ assert.deepEqual([css(td).overflow,css(td).textOverflow,css(td).whiteSpace,css(td).position],['visible','clip','nowrap','sticky']);
+ assert.deepEqual([css(td.nextElementSibling).overflow,css(td.nextElementSibling).textOverflow],['hidden','ellipsis'],'as outras colunas continuam cortando');
+ assert.equal(d.querySelector('table.pxa-grid thead th.pxa-nome').className,'lst-name pxa-nome','o cabeçalho não muda');
+ assert.equal(css(d.querySelector('[data-lst-frame]')).overflowX,'auto','a moldura rola para o lado');
+ // Sem o nome comprido, os 260px de sempre e as mesmas outras colunas.
+ const curto=await setup();await curto.open();const t=curto.d.querySelector('table.pxa-grid');
+ assert.equal(t.querySelector('col.pxa-col-nome').style.width,'260px');assert.equal(parseInt(t.style.minWidth,10),260+outras);
 });

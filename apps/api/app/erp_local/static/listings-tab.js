@@ -208,6 +208,27 @@ function anuProductStock(sku){const p=(state?.products||[]).find(x=>x.sku===sku)
 // texto longo com "…" e a dica, vazio "—".
 const ANU_DASH='—';
 const anuTip=t=>t?` title="${esc(t)}"`:'';
+// M-658 (08/12/2026): o "Nome do produto" é o nome de agora do cadastro do ERP (products.name, como
+// gravado, sem título limpo), achado pelo código do produto vinculado. Antes vinha na linha
+// (produto_nome), que é o nome guardado na cópia do DaVinci (a tabela de produtos de lá, como estava
+// quando a cópia foi tirada): quem mudou de nome no ERP continuava com o nome antigo. Produto que o ERP
+// não tem mais fica com o nome da cópia. A coluna mostra o nome inteiro, sem "…": tem os 240px de sempre
+// ou a largura do maior nome do cadastro (descLargura, product-list.js), que não muda com a busca, os
+// filtros nem a página.
+let anuNomesDe=null,anuNomes=new Map(),anuNomeMedida=null;
+function anuNomesDoCadastro(){
+ if(anuNomesDe!==state.products||anuNomes.size!==state.products.length){
+  anuNomesDe=state.products;anuNomes=new Map(state.products.map(p=>[String(p.sku??'').trim().toLowerCase(),String(p.name??'').trim()]));anuNomeMedida=null;
+ }
+ return anuNomes;
+}
+const anuProdutoNome=r=>anuNomesDoCadastro().get(String(r.produto_sku??'').trim().toLowerCase())||String(r.produto_nome??'').trim();
+function anuNomeProdutoLargura(){
+ const nomes=anuNomesDoCadastro(),linhas=anuData?.rows||null;
+ if(!anuNomeMedida||anuNomeMedida.linhas!==linhas)
+  anuNomeMedida={linhas,px:descLargura('anuncios',[...nomes.values(),...(linhas||[]).map(r=>r.situacao==='Vinculado'?anuProdutoNome(r):'')],anuColumns.find(c=>c.key==='nome_produto').width)};
+ return anuNomeMedida.px;
+}
 function anuText(value,cls=''){const t=value===null||value===undefined?'':String(value).trim();return `<td${cls?` class="${cls}"`:''}${anuTip(t)}>${t?esc(t):ANU_DASH}</td>`;}
 // dd/mm hh:mm na hora de São Paulo (como o DaVinci mostra).
 function anuWhen(v){
@@ -263,7 +284,7 @@ function anuCell(c,r){
   case 'anuncio':return anuText(r.anuncio,'lst-code');
   case 'variacao':return anuText(r.variacao,'lst-code');
   case 'nome_anuncio':return anuText(r.nome_anuncio,'lst-name');
-  case 'nome_produto':return anuText(linked?r.produto_nome:'','lst-name');
+  case 'nome_produto':return anuText(linked?anuProdutoNome(r):'','lst-name desc-inteira');
   case 'sku_anuncio':return anuText(r.sku_anuncio,'lst-code');
   case 'sku_produto':return anuSkuCell(r);
   case 'estoque_anuncio':return anuStockCell(r);
@@ -414,7 +435,8 @@ const anuTab={
  query:()=>anuQuery,search(value){anuQuery=value;anuOffset=0;if(anuOnTab())anuRender();},
  changed(){anuOffset=0;},page(step){anuOffset=Math.max(0,anuOffset+ANU_PAGE*step);},
  excel:()=>anuExcel(),excelBusy:()=>anuExcelBusy,excelTitle:'Baixar a lista inteira como está (Layout, filtros e busca)',
- retry(){anuKey=null;anuError='';},minWidth:()=>anuVisibleColumns().reduce((n,c)=>n+c.width,0),
+ retry(){anuKey=null;anuError='';},minWidth:()=>anuVisibleColumns().reduce((n,c)=>n+(c.key==='nome_produto'?anuNomeProdutoLargura():c.width),0),
+ ajustar(table){const col=table.querySelector('col.lst-col-nome_produto');if(col)col.style.width=`${anuNomeProdutoLargura()}px`;},
 };
 function anuBar(){
  const count=anuData||anuError?plural(Number(anuData?.total||0),'anúncio','anúncios'):'Carregando…';
@@ -451,7 +473,7 @@ function listingsPage(){
 function anuExcelValue(key,r){
  const linked=r.situacao==='Vinculado';
  if(key==='plataforma')return r.plataforma_nome||ANU_PLATFORMS[r.plataforma]||r.plataforma||'';
- if(key==='nome_produto')return linked?r.produto_nome||'':'';
+ if(key==='nome_produto')return linked?anuProdutoNome(r):'';
  if(key==='sku_produto')return linked?r.produto_numero||r.produto_sku||'':'';
  if(key==='estoque_anuncio'||key==='estoque_produto')return anuNum(r[key]);
  return r[key]===null||r[key]===undefined?'':String(r[key]);
@@ -974,7 +996,7 @@ function anunciosAfterRender(){
  if(page!=='products'||editingProduct||!lstNaAba())return;
  anuRenderedAt=performance.now();
  const table=document.querySelector('table.lst-grid');
- if(table){const px=lstT().minWidth();table.style.minWidth=`${px}px`;table.style.width=px?`${px}px`:'';}
+ if(table){const px=lstT().minWidth();table.style.minWidth=`${px}px`;table.style.width=px?`${px}px`:'';lstT().ajustar?.(table);}
  // A moldura volta à rolagem para o lado em que estava (cada desenho troca a tabela inteira).
  const frame=document.querySelector('[data-lst-frame]'),left=lstFrameLeft[productsView];if(frame&&left)frame.scrollLeft=left;
  const box=document.querySelector('[data-lst-menu-box],[data-atualizar-box]');

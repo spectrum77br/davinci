@@ -205,7 +205,18 @@ function pxaCell(col,r,byPlatform){
 // não apareceria em mais nenhum lugar da linha, então fica no nome. O AVULSO sai sempre (M-462).
 function pxaNameCell(r,comCor,comCondicao){
  const nome=String(r.nome??'').trim(),titulo=tituloLimpo(nome,comCor?r.cor:'',comCondicao?r.condicoes:[]).texto;
- return `<td class="lst-name pxa-nome"${anuTip(nome)}>${titulo?esc(titulo):ANU_DASH}</td>`;
+ return `<td class="lst-name pxa-nome desc-inteira"${anuTip(nome)}>${titulo?esc(titulo):ANU_DASH}</td>`;
+}
+// M-658 (08/12/2026): o Nome do produto inteiro, sem "…": a coluna fixa tem os 260px de sempre ou a largura
+// do maior nome (descLargura, product-list.js), olhando todos os produtos da aba (não só os da busca, dos
+// filtros ou da página), com o texto que o Layout de agora mostra. A medida fica guardada enquanto as
+// linhas e as colunas Cor e Condição forem as mesmas.
+let pxaNomeMedida=null;
+function pxaNomeLargura(){
+ const rows=pxaRows(),cols=pxaShownColumns(),comCor=cols.some(c=>c.key==='cor'),comCondicao=cols.some(c=>c.key==='condicao');
+ if(!pxaNomeMedida||pxaNomeMedida.rows!==rows||pxaNomeMedida.comCor!==comCor||pxaNomeMedida.comCondicao!==comCondicao)
+  pxaNomeMedida={rows,comCor,comCondicao,px:descLargura('pxa',rows.map(r=>tituloLimpo(String(r.nome??'').trim(),comCor?r.cor:'',comCondicao?r.condicoes:[]).texto),PXA_NOME_WIDTH)};
+ return pxaNomeMedida.px;
 }
 function pxaTable(rows,cols,byPlatform){
  const comCor=cols.some(c=>c.key==='cor'),comCondicao=cols.some(c=>c.key==='condicao');
@@ -260,7 +271,8 @@ const pxaTab={
  query:()=>pxaQuery,search(value){pxaQuery=value;pxaOffset=0;if(pxaOnTab())anuRender();},
  changed(){pxaOffset=0;},page(step){pxaOffset=Math.max(0,pxaOffset+PXA_PAGE*step);},
  excel:()=>pxaExcel(),excelBusy:()=>false,excelTitle:'Baixar a lista como está (Layout, filtros e busca): uma linha por produto e uma coluna por conta, com a quantidade',
- retry(){pxaFrom=null;pxaError='';},minWidth:()=>PXA_NOME_WIDTH+pxaShownColumns().reduce((n,c)=>n+c.width,0),
+ retry(){pxaFrom=null;pxaError='';},minWidth:()=>pxaNomeLargura()+pxaShownColumns().reduce((n,c)=>n+c.width,0),
+ ajustar(table){const col=table.querySelector('col.pxa-col-nome');if(col)col.style.width=`${pxaNomeLargura()}px`;},
 };
 
 // ─── M-300 item 4 (02/12/2026): o Estoque acompanha a rota leve do saldo ─────────────────────────────

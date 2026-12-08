@@ -59,13 +59,15 @@ function consFotos(l){
 }
 function consLinha(l,tags){
  const tag=t=>{const r=l.codigos.find(r=>r.tag_envio===t);return r?`<td class="p2-num mov-fina" title="${esc(r.sku)}">${qty(r.disponivel)}</td>`:`<td class="p2-num mov-fina">${MOV_TRACO}</td>`;};
- return `<tr data-cons-row="${esc(l.codigos[0].sku)}"><td class="mov-desc"${l.nome?` title="${esc(l.nome)}"`:''}>${esc(l.descricao||l.nome||MOV_TRACO)}</td>${CONS_COLUNAS.map(([k,,w])=>movCelulaTexto(l[k],`p2-num${movFina({width:w})}`)).join('')}${tags.map(tag).join('')}<td class="p2-num mov-fina mov-total">${qty(l.total)}</td>${consFotos(l)}</tr>`;
+ return `<tr data-cons-row="${esc(l.codigos[0].sku)}"><td class="mov-desc desc-inteira"${l.nome?` title="${esc(l.nome)}"`:''}>${esc(l.descricao||l.nome||MOV_TRACO)}</td>${CONS_COLUNAS.map(([k,,w])=>movCelulaTexto(l[k],`p2-num${movFina({width:w})}`)).join('')}${tags.map(tag).join('')}<td class="p2-num mov-fina mov-total">${qty(l.total)}</td>${consFotos(l)}</tr>`;
 }
 function consCorpo(linhas){
  if(consErro)return `<p class="lst-erro" role="alert" data-cons-erro>${esc(consErro)}${consErro===CONS_ERRO?' <button type="button" class="lst-link" data-cons-atualizar>Tentar de novo</button>':''}</p>`;
  if(consOffset>=linhas.length)consOffset=0;
  const tags=consTagsVistas(),pagina=linhas.slice(consOffset,consOffset+CONS_PAGINA),n=linhas.length;
- const min=MOV_DESC_MIN+CONS_COLUNAS.reduce((s,[,,w])=>s+w,0)+tags.length*MOV_TAG_COL+64+88;
+ // M-658 (08/12/2026): a Descrição inteira, sem "…": os 240px de sempre ou a largura do maior texto de todos
+ // os produtos lidos (não só os da busca, dos filtros ou da página); descLargura, product-list.js.
+ const min=descLargura('consulta',(consRows||[]).map(r=>r.descricao||r.nome),MOV_DESC_MIN)+CONS_COLUNAS.reduce((s,[,,w])=>s+w,0)+tags.length*MOV_TAG_COL+64+88;
  const col=c=>`<col class="mov-col-${c}">`,th=([k,t,w])=>`<th class="p2-num${movFina({width:w})}" rowspan="2" data-column="${k}">${t}</th>`;
  return `<div class="p2-frame p2-list-frame mov-frame"><table class="p2-grid p2-list mov-grid cons-grid" style="min-width:${min}px"><colgroup>${col('desc')}${CONS_COLUNAS.map(([k])=>col(k)).join('')}${col('tag').repeat(tags.length)}${col('estoque')}<col class="cons-col-fotos"></colgroup>
  <thead><tr><th class="mov-desc" rowspan="2">Descrição</th>${CONS_COLUNAS.map(th).join('')}<th class="p2-num mov-fina" colspan="${tags.length+1}" data-column="estoque">Estoque</th><th class="p2-num" rowspan="2" data-column="fotos">Fotos</th></tr><tr>${[...tags,'Total'].map(t=>`<th class="p2-num mov-fina">${esc(t)}</th>`).join('')}</tr></thead>

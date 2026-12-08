@@ -1797,3 +1797,39 @@ test('M-467: the saved order — broken = factory, repeated and unknown out, a m
  assert.deepEqual([e.menu(),w.localStorage.getItem(ORDEM),e.caixa('conta').checked],[FABRICA,null,true]);
  assert.notEqual(d.querySelector('[data-lst-menu-box=layout]'),menu,'o que esperou sai depois, com o menu aberto');assert.ok(e.lists().length>linhas);
 });
+
+// M-658 (08/12/2026): o "Nome do produto" é o nome de AGORA do cadastro do ERP (o products.name do state, como
+// gravado), achado pelo código do produto vinculado; antes vinha o nome guardado na cópia do DaVinci
+// (produto_nome da linha), que ficava antigo. Produto que o ERP não tem mais fica com o da cópia. A célula mostra
+// o texto inteiro, sem "…" (.desc-inteira, só nela: o Nome do anúncio continua como é) e a coluna tem os 240px de
+// sempre ou a largura do maior nome do cadastro (sem tela para medir, 6,5px por letra + 16 de recuo + 2 de folga).
+test('M-658: Anúncios — the Nome do produto is the current name of the ERP product (b007.8.12.20.24 = "Mala ABS 8.12.20.24"), whole and with no "…"; the Nome do anúncio stays as it is',async()=>{
+ const longo='Uranyx A18 Pro Max - S5 Edition 16.128 + Fone UFB10 + Relogio',desc=Math.ceil(longo.length*6.5)+18;
+ const prod=(sku,name)=>({sku,name,kind:'simple',components:[],balances:[{depot:'geral',physical:'1',reserved:'0',available:'1'}]});
+ const rows=[
+  linha('i-ml-atlas',{anuncio:'MLB1',nome_anuncio:'Kit 4 Malas ABS Rodinhas 360 Cadeado',sku_anuncio:'b007.8.12.20.24',produto_id:'p-b007',produto_sku:'b007.8.12.20.24',produto_nome:'Kit Malas ABS M4 tamanho 8.12.20.24 - Preto (antigo)',estoque_anuncio:5,estoque_produto:5,link_id:'L1'}),
+  linha('i-sh-barbosa',{anuncio:'222',nome_anuncio:'Produto que saiu do ERP',sku_anuncio:'fora.ci',produto_id:'p-fora',produto_sku:'fora.ci',produto_nome:'Nome da cópia',estoque_anuncio:1,estoque_produto:1,link_id:'L2'}),
+  linha('i-mg-vr',{anuncio:'sem-vinculo',nome_anuncio:'Sem vínculo',sku_anuncio:'nada'}),
+ ];
+ const e=await setupCom(fake({rows,products:[prod('b007.8.12.20.24','Mala ABS 8.12.20.24'),prod('dg900.ci',longo)]})),d=e.d;await e.listings();
+ d.querySelector('[data-lst-menu=layout]').click();
+ e.change(d.querySelector('[data-lst-column=nome_anuncio]'),true);e.change(d.querySelector('[data-lst-column=nome_produto]'),true);await settle();
+ comCss(e);const css=el=>e.w.getComputedStyle(el),table=()=>d.querySelector('table.lst-grid');
+ assert.equal(e.text('MLB1','Nome do produto'),'Mala ABS 8.12.20.24','o nome de agora do cadastro, não o da cópia');
+ assert.equal(e.cell('MLB1','Nome do produto').title,'Mala ABS 8.12.20.24');
+ assert.equal(e.text('222','Nome do produto'),'Nome da cópia','sem o produto no ERP, o da cópia');
+ assert.equal(e.text('sem-vinculo','Nome do produto'),'—');
+ // Só a célula do Nome do produto ganha a classe; o Nome do anúncio continua como é (texto, classe e corte).
+ const produto=e.cell('MLB1','Nome do produto'),anuncio=e.cell('MLB1','Nome do anúncio');
+ assert.equal(produto.className,'lst-name desc-inteira');assert.equal(anuncio.className,'lst-name');
+ assert.equal(anuncio.textContent,'Kit 4 Malas ABS Rodinhas 360 Cadeado');
+ assert.deepEqual([css(produto).overflow,css(produto).textOverflow,css(produto).whiteSpace],['visible','clip','nowrap']);
+ assert.deepEqual([css(anuncio).overflow,css(anuncio).textOverflow],['hidden','ellipsis']);
+ assert.equal(css(produto.parentElement).height,'34px');
+ // A largura: o maior nome do cadastro (mesmo sem anúncio na página) no lugar dos 240px; as outras como estavam.
+ assert.ok(desc>240);
+ assert.equal(table().querySelector('col.lst-col-nome_produto').style.width,`${desc}px`);
+ assert.equal(table().style.width,`${1792-72-240+desc}px`,'as 11 colunas à vista (sem a Equipe), com o Nome do produto maior');
+ assert.equal(table().style.minWidth,table().style.width);
+ assert.equal(css(d.querySelector('[data-lst-frame]')).overflowX,'auto');
+});
