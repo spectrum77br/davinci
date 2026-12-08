@@ -30,6 +30,13 @@ const { descriptor, errors } = parse(fs.readFileSync(filename, 'utf8'), { filena
 assert.deepEqual(errors, [])
 assert.deepEqual(compileTemplate({ source: descriptor.template.content, filename, id: 'pdf-check' }).errors, [])
 const pageScript = descriptor.scriptSetup.content.replace(/^import .*$/gm, '').replace('await load()', '').replace(/^defineProps.*$/m, '')
+// M-611: os nomes que a tela importa de lib/importacaoFiltros.ts (os filtros do Layout), de verdade.
+const filtrosLib = {}
+new Function('exports', transpile(fs.readFileSync(path.join(__dirname, '../lib/importacaoFiltros.ts'), 'utf8')))(filtrosLib)
+const importDosFiltros = descriptor.scriptSetup.content.match(/^import \{([^}]*)\} from '~\/lib\/importacaoFiltros'$/m)
+const NOMES_FILTROS = importDosFiltros
+  ? importDosFiltros[1].split(',').map((s) => s.trim()).filter((s) => s && !s.startsWith('type '))
+  : []
 // M-67: o "Baixar tabela em PDF" virou o botão Excel (.xlsx feito no
 // navegador); `downloads` guarda o nome de cada arquivo baixado.
 function page() {
@@ -38,7 +45,7 @@ function page() {
   const api = (url, options) => save(url, options)
   const state = new Function('ref', 'reactive', 'computed', 'onBeforeUnmount', 'definePageMeta',
     'useApi', 'useAuthStore', 'createCertificacoesAutosave', 'fetch', 'document', 'URL', 'setTimeout',
-    'onMounted', 'watch', 'gerarXlsx', 'TIPO_XLSX', 'useOrdemColunas',
+    'onMounted', 'watch', 'gerarXlsx', 'TIPO_XLSX', 'useOrdemColunas', ...NOMES_FILTROS,
     transpile(pageScript) + '\nreturn { rows, errorText, exporting, scheduleSave, exportTable, attachPdf };')(
       ref, reactive, computed, () => {}, () => {}, () => ({ api, url: v => v }),
       () => ({ isAdmin: true }), utility,
@@ -52,6 +59,7 @@ function page() {
       },
       { createObjectURL: () => 'blob:test', revokeObjectURL() {} }, () => {},
       () => {}, () => {}, () => new Uint8Array([1]), 'application/test', pecaDaOrdem().useOrdemColunas,
+      ...NOMES_FILTROS.map((n) => filtrosLib[n]),
     )
   return { state, calls, downloads }
 }

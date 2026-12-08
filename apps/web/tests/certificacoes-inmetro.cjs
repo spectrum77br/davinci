@@ -126,8 +126,9 @@ async function run() {
     for (const [field, value] of Object.entries(changes)) assert.equal(s.rows.value[0][field], value)
     s.selectedRow.value = s.rows.value[0]
     // M-68: no lugar de "Cadastro editado · consultar fonte", a situação da fonte.
-    assert.equal(s.officialSituation(s.selectedRow.value), 'Inmetro · Ativo')
-    assert.doesNotMatch(s.officialSituationClass(s.selectedRow.value), /emerald/)
+    // M-610: o Status sai dela (Ativo), sem cor.
+    assert.equal(s.situacaoDaFonte(s.selectedRow.value), 'Ativo')
+    assert.equal(s.statusCertificacao(s.selectedRow.value), 'Ativo')
     const html = await render(s)
     // M-207: células em texto; para quem edita, clicar abre o campo.
     const celulas = html.match(/<td [^>]*data-celula="\w+"[^>]*>/g)
@@ -202,8 +203,10 @@ async function run() {
     s.rows.value = [current]
     s.selectedRow.value = current
     const html = await render(s)
-    assert.match(html, /Situação oficial/)
-    assert.match(html, /Inmetro · Ativo/)
+    // M-610: "Situação oficial" virou "Status" (Ativo / Inativo).
+    assert.match(html, /<th[^>]*>Status<\/th>/)
+    assert.match(html, /data-situacao-oficial[^>]*>Ativo<\/button>/)
+    assert.doesNotMatch(html.replace(/<!--[\s\S]*?-->/g, ''), /Situação oficial|Inmetro · Ativo/)
     assert.match(html, /UAF001-M1/)
     assert.match(html, /MODERNA CERTIFICADORA/)
     assert.match(html, /40.191.104\/0001-45/)
@@ -212,7 +215,7 @@ async function run() {
     assert.doesNotMatch(html.replace(/<!--[\s\S]*?-->/g, ''), /Atualizar agora|Atualizar Inmetro/)
     assert.match(html, /data-campo="atualizar-anatel"/)
     assert.match(html, /data-campo="atualizar-inmetro"/)
-    assert.match(html, /PDF do certificado/)
+    assert.match(html, /<th[^>]*>Certificado<\/th>/)
     assert.equal((html.match(/readonly/g) || []).length, 0, 'all registered fields are editable')
     const dialog = html.slice(html.indexOf('<dialog'))
     assert.match(dialog, /Não informada pelo ProdCert/)
@@ -220,7 +223,7 @@ async function run() {
     assert.match(dialog, /http:\/\/www.inmetro.gov.br\/prodcert\//)
     s.selectedRow.value = linked({ inmetro_encontrado: false })
     assert.match(await render(s), /isso não confirma cancelamento ou irregularidade/)
-    assert.doesNotMatch(s.officialSituationClass(s.selectedRow.value), /emerald/)
+    assert.equal(s.statusCertificacao(s.selectedRow.value), 'Ativo', 'não localizado: o Status é o da última consulta')
   }
   {
     const { state: s, calls } = page({ isAdmin: false, user: { permissions: { financeiro_suprimentos: { view: true } } } })

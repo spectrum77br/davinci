@@ -83,10 +83,27 @@ Compras e kit são lidos com o Estoque (`VistaEstoque.compras`), duas consultas 
 O PUT do Compras no Produtos 2 limpa o guardado (routers/produto_regras): a tela vê a troca na
 próxima leitura, sem esperar os 60 s. Revisão: a leitura que estava no meio quando o PUT limpou
 (`vista_do_estoque`) lê de novo e não guarda a vista de antes do PUT.
+
+M-615 (07/12/2026), pedido do dono: "Toda vez que um produto é apagado da tabela de produtos, ele
+deve automaticamente ser apagado da tabela de compras". Excluir no Estoque › Produtos (lixeira ou
+API, product.delete) só marca "deleted" no cadastro do ERP; a cópia `products` só mudava na leitura
+diária. Agora:
+- a SITUAÇÃO vem também do cadastro do ERP, pela MESMA leitura do acerto da Vendas (o CSV de
+  produtos, services/pricing/linhas_do_cadastro_leitura; `situacoes_do_erp`), a cada leitura da
+  vista (60 s). Só o "deleted" conta (`excluidos_do_erp`): o código marcado assim vale como excluído
+  ('E') — sai dos simples ativos e do que existe; os outros dados e a regra do Inativo continuam os
+  da cópia. Código que o cadastro não traz, ou leitura que falha: como antes;
+- item 4: o NÚMERO com todos os códigos (os da cópia e os do cadastro) marcados "deleted" sai da
+  resposta e da contagem (`VistaEstoque.numeros_excluidos`) — o "só excluído: fica" vale só quando
+  o cadastro não confirma. Com quantidade em lote aberto, fica até o lote fechar. Nada é apagado:
+  religado no cadastro (e com o Compras = Sim), volta a mesma linha;
+- a prévia da lixeira (POST /api/importacao/previa-exclusao, só leitura): `efeito_da_exclusao`
+  sobre a vista como ficaria sem os códigos (`depois_de_excluir`).
 """
 
 from __future__ import annotations
 
+import asyncio
 import time
 import unicodedata
 from collections.abc import Iterable, Sequence
@@ -133,6 +150,14 @@ NOME_MAX_IMPORTACAO = 100
 _CUSTO_TETO = Decimal("100000000")  # custo_bling é Numeric(10, 2)
 _CENTAVO = Decimal("0.01")
 _SITUACAO_EXCLUIDO = "E"
+# M-615: a situação do código excluído no cadastro do ERP (coluna Situação do CSV de produtos) e
+# quanto a leitura dele pode esperar (a tela relê a cada 60 s; passou disso, fica como antes).
+SITUACAO_EXCLUIDO_ERP = "deleted"
+TIMEOUT_SITUACAO_ERP = 15.0
+# M-615 item 6: o que a prévia da lixeira diz que acontece com a linha da Compras.
+EFEITO_SAI = "Sai da tabela"
+EFEITO_LOTE = "Continua até o lote fechar"
+EFEITO_CONTINUA = "Continua com {codigo}"
 _SP_FUSO = ZoneInfo("America/Sao_Paulo")
 # O evento do Histórico fica com a rota da lista (é a leitura que dispara a gravação).
 ROTA_LISTA = "/api/importacao/products"
@@ -258,6 +283,9 @@ class VistaEstoque:
     # M-519: os números (sku_base) com o Compras ligado que não são kit — os únicos que ficam na
     # tela Compras (fora a linha com quantidade em lote aberto). Sem registro = Não.
     compras: frozenset[str] = frozenset()
+    # M-615: os números (sku_base) com TODOS os códigos marcados "deleted" no cadastro do ERP
+    # (`excluidos_do_erp`): saem da tela Compras (fora a linha com quantidade em lote aberto).
+    numeros_excluidos: frozenset[str] = frozenset()
 
     def base_de(self, sku: str | None) -> str:
         return pregras.sku_base(sku, self.tags)
@@ -387,6 +415,53 @@ def _custo_coluna(custo: Decimal) -> Decimal:
     return valor if valor.is_finite() and abs(valor) < _CUSTO_TETO else Decimal("0.00")
 
 
+async def situacoes_do_erp() -> list | None:
+    """M-615: o cadastro do ERP (Estoque › Produtos) pela MESMA leitura do acerto da Vendas — o CSV
+    de produtos (services/pricing/linhas_do_cadastro_leitura: `buscar_produtos_do_erp` e
+    `ler_produtos_csv`) —, aqui só para a situação de cada código. None = a leitura falhou ou passou
+    de TIMEOUT_SITUACAO_ERP (fica no registro): a tela fica como antes da M-615."""
+    # Lazy: o linhas_do_cadastro_leitura importa este módulo.
+    from app.services.pricing import linhas_do_cadastro_leitura as leitura
+
+    try:
+        texto = await asyncio.wait_for(leitura.buscar_produtos_do_erp(), TIMEOUT_SITUACAO_ERP)
+        return leitura.ler_produtos_csv(texto)
+    except Exception as e:  # noqa: BLE001 — sem o cadastro: a lista fica como antes
+        logger.warning(
+            "importacao_situacao_erp_falhou", err=type(e).__name__, msg=str(e)[:200]
+        )
+        return None
+
+
+def excluidos_do_erp(
+    cadastro: Sequence | None, copia: Iterable[str], tags: Sequence[str]
+) -> tuple[frozenset[str], frozenset[str]]:
+    """M-615 (PURA): (códigos, números) excluídos no cadastro do ERP.
+
+    Código (minúsculo, sem espaços em volta): marcado "deleted" e sem outro registro não excluído
+    com o mesmo código. Número (sku_base): TODOS os códigos dele — os da cópia `products` (`copia`,
+    excluídos ou não) e os do cadastro — marcados "deleted". Código que o cadastro não traz não é
+    excluído por aqui (vale a regra de antes). Sem o cadastro (None: a leitura falhou): nada."""
+    if not cadastro:
+        return frozenset(), frozenset()
+    vivos: set[str] = set()
+    apagados: set[str] = set()
+    for p in cadastro:
+        chave = str(p.sku or "").strip().lower()
+        if chave:
+            (apagados if p.situacao == SITUACAO_EXCLUIDO_ERP else vivos).add(chave)
+    apagados -= vivos
+    if not apagados:
+        return frozenset(), frozenset()
+    por_numero: dict[str, set[str]] = {}
+    for codigo in (*copia, *(p.sku for p in cadastro)):
+        chave = str(codigo or "").strip().lower()
+        if chave:
+            por_numero.setdefault(pregras.sku_base(chave, tags), set()).add(chave)
+    numeros = frozenset(b for b, codigos in por_numero.items() if codigos <= apagados)
+    return frozenset(apagados), numeros
+
+
 async def _montar_vista(session: AsyncSession) -> VistaEstoque:
     tags = await tags_de_envio(session)
     linhas = (
@@ -404,6 +479,10 @@ async def _montar_vista(session: AsyncSession) -> VistaEstoque:
             ).outerjoin(ProductCategory, _categoria_do_produto())
         )
     ).all()
+    # M-615: o "deleted" do cadastro do ERP vale na hora (a cópia só muda na leitura diária).
+    excluidos_erp, numeros_excluidos = excluidos_do_erp(
+        await situacoes_do_erp(), (r.sku for r in linhas if r.sku), tags
+    )
     existentes: set[str] = set()
     excluidos: set[str] = set()
     bases: dict[str, BaseEstoque] = {}
@@ -413,7 +492,8 @@ async def _montar_vista(session: AsyncSession) -> VistaEstoque:
         sku = (r.sku or "").strip()
         if not sku:
             continue
-        if (r.situacao or "").strip().upper() == _SITUACAO_EXCLUIDO:
+        na_copia = (r.situacao or "").strip().upper() == _SITUACAO_EXCLUIDO
+        if na_copia or sku.lower() in excluidos_erp:
             excluidos.add(sku.lower())  # excluído conta como não existir (mas existiu)
             continue
         chave = sku.lower()
@@ -488,6 +568,7 @@ async def _montar_vista(session: AsyncSession) -> VistaEstoque:
         lida,
         excluidos=frozenset(excluidos - existentes),
         compras=compras,
+        numeros_excluidos=numeros_excluidos,
     )
 
 
@@ -559,14 +640,18 @@ def fica_na_resposta(
     vista: VistaEstoque | None, categoria: str, sku: str | None, com_quantidade_aberta: bool
 ) -> bool:
     """Item 4: a linha gravada só sai da lista (e da contagem) com certeza. M-519: Compras = Não
-    (sem registro) ou kit sai; com quantidade em lote aberto fica (com a dica, `dica_da_linha`)."""
+    (sem registro) ou kit sai; com quantidade em lote aberto fica (com a dica, `dica_da_linha`).
+    M-615: o número com todos os códigos excluídos no cadastro do ERP sai."""
     if com_quantidade_aberta or vista is None:
         return True
     if not vista.compras_da_linha(sku):
         return False  # M-519: Compras desligado no número (ou kit)
+    if vista.base_de(sku) in vista.numeros_excluidos:
+        return False  # M-615: todos os códigos do número excluídos no cadastro do ERP
     base = vista.da_linha(sku)
     if base is None:
-        return True  # não achado no Estoque (ou só excluído): fica
+        # Não achado no Estoque (ou só excluído na cópia, sem o cadastro do ERP confirmar): fica.
+        return True
     if not base.simples:
         return False  # a numeração existe no Estoque sem nenhum simples ativo
     if not vista.lida:
@@ -583,6 +668,50 @@ def dica_da_linha(
     if not com_quantidade_aberta or vista is None or vista.compras_da_linha(sku):
         return None
     return DICA_COMPRAS_DESLIGADO
+
+
+def depois_de_excluir(vista: VistaEstoque, codigos: Iterable[str]) -> VistaEstoque:
+    """M-615 item 6 (PURA, só na memória): a vista como fica se os `codigos` forem excluídos no
+    Estoque › Produtos — saem dos simples ativos e do que existe; o número que fica sem nenhum
+    código no Estoque passa a ser excluído."""
+    apagar = {str(c or "").strip().lower() for c in codigos} - {""}
+    bases = dict(vista.bases)
+    numeros = set(vista.numeros_excluidos)
+    for numero in {vista.base_de(c) for c in apagar}:
+        base = bases.get(numero)
+        if base is None:
+            numeros.add(numero)  # nenhum outro código do número no Estoque
+            continue
+        bases[numero] = replace(base, simples=[p for p in base.simples if p.chave not in apagar])
+    return replace(
+        vista,
+        bases=bases,
+        existentes=vista.existentes - apagar,
+        excluidos=vista.excluidos | apagar,
+        numeros_excluidos=frozenset(numeros),
+    )
+
+
+def efeito_da_exclusao(
+    vista: VistaEstoque,
+    categoria: str,
+    sku: str | None,
+    codigos: Iterable[str],
+    com_quantidade_aberta: bool,
+) -> str | None:
+    """M-615 item 6: o que acontece com a linha da Compras (`sku` na `categoria`) se os `codigos`
+    forem excluídos: EFEITO_LOTE (quantidade em lote aberto), EFEITO_SAI ou "Continua com <o
+    código que a linha passa a mostrar>". None = a linha não está na Compras hoje."""
+    if not fica_na_resposta(vista, categoria, sku, com_quantidade_aberta):
+        return None
+    if com_quantidade_aberta:
+        return EFEITO_LOTE
+    depois = depois_de_excluir(vista, codigos)
+    if not fica_na_resposta(depois, categoria, sku, False):
+        return EFEITO_SAI
+    base = depois.da_linha(sku)
+    produto = base.produto_da_linha(sku) if base is not None else None
+    return EFEITO_CONTINUA.format(codigo=produto.sku if produto is not None else _vazio(sku))
 
 
 def campos_do_estoque(

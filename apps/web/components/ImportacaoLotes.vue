@@ -848,33 +848,9 @@ defineExpose({ releituraAutomatica, motivoParaPular, passoVigia })
   white-space: nowrap;
   text-align: center;
 }
-/* O botão do PDF (o mesmo do painel): selo azul-claro "PDF" (tem arquivo) ou tracejado "+ PDF". */
-.selo-pdf,
-.selo-pdf-vazio {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 20px;
-  padding: 0 6px;
-  border-radius: 4px;
-  font-size: 11px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-.selo-pdf {
-  border: 1px solid rgb(147, 197, 253);
-  background-color: rgb(239, 246, 255);
-  color: rgb(29, 78, 216);
-}
-.selo-pdf-vazio {
-  border: 1px dashed rgb(156, 163, 175);
-  background-color: transparent;
-  color: hsl(var(--muted-foreground));
-}
-.selo-pdf:hover,
-.selo-pdf-vazio:hover {
-  border-color: hsl(var(--primary));
-}
+/* O botão do PDF (o mesmo do painel): selo azul-claro "PDF" (tem arquivo) ou tracejado "+ PDF".
+   M-610 (07/12/2026): o desenho (.selo-pdf / .selo-pdf-vazio) mudou para o globals.css, para
+   Compras › Certificações usar o mesmo; aqui nada muda. */
 .sem-pdf {
   text-align: center;
 }

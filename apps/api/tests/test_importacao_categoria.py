@@ -25,6 +25,7 @@ from app.services.importacao_naming import (
     generate_mala_name,
     generate_product_name,
 )
+from tests.test_importacao_estoque_m270 import _cadastro_do_erp_fora  # noqa: F401 — sem ERP
 
 PERM_EDIT = {"importacao": {"view": True, "edit": True, "delete": False}}
 

@@ -48,6 +48,7 @@ from app.models import (
     UserRole,
 )
 from app.security.jwt import issue_session_token
+from tests.test_importacao_estoque_m270 import _cadastro_do_erp_fora  # noqa: F401 — sem ERP
 
 API = "/api/importacao"
 OITO_MB = 8 * 1024 * 1024

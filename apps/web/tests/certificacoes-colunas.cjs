@@ -15,6 +15,9 @@
 // e raio de 4px) e larguras mínimas; Situação oficial numa linha só.
 // M-207 (01/12/2026): visual da sub-aba Tabela de Preços (sem linhas verticais,
 // cabeçalho branco de 24px, tudo centralizado menos Produto, sem caixinhas).
+// M-610 (07/12/2026): "Certificado" → "Certificadora", "Situação oficial" →
+// "Status" (Ativo / Inativo / em branco, sem cor) e "PDF do certificado" →
+// "Certificado" (selo "+ PDF" / "PDF" de Importação › Lotes); linhas sem cor.
 // Usa o page()/render() de certificacoes-anatel.cjs (o <script setup> de
 // verdade com api falsa).
 const assert = require('node:assert/strict')
@@ -53,11 +56,12 @@ async function run() {
     const html = semComentarios(await render(s))
     // M-69: o SKU entrou entre Produto e Modelo; M-144: saíram o SKU e a Garantia (meses).
     // M-206: "Modelo" virou "Modelo do certificado", no mesmo lugar.
+    // M-610: Certificadora, Status e Certificado (o PDF).
     assert.deepEqual(cabecalhos(html).map(([t]) => t), [
-      'Produto', 'Modelo do certificado', 'Nome comercial', 'Certificado', 'Número', 'Valor', 'Validade',
-      'Situação oficial', 'PDF do certificado', '',
+      'Produto', 'Modelo do certificado', 'Nome comercial', 'Certificadora', 'Número', 'Valor', 'Validade',
+      'Status', 'Certificado', '',
     ])
-    assert.match(cabecalhos(html)[3][1], /\btext-center\b/, 'título do Certificado centralizado')
+    assert.match(cabecalhos(html)[3][1], /\btext-center\b/, 'título da Certificadora centralizado')
     assert.equal(s.totalColunas.value, 10, '9 colunas + lixeira')
     assert.doesNotMatch(html, /<th[^>]*>\s*(Início|Fim)\s*<\/th>/)
     const tabela = html.slice(html.indexOf('<table'))
@@ -127,7 +131,10 @@ async function run() {
     for (const l of linhas) {
       assert.doesNotMatch(l, /even:|hover:|border-t/, 'sem listra, hover e traço próprios')
     }
-    assert.match(template, /class="h-\[34px\]"\s*:class="rowStatusClass\(row\)"/)
+    // M-610: sem cor de fundo pela Validade (nem na tabela, nem no cartão).
+    // M-611: as linhas são as que passam nos filtros do Layout.
+    assert.match(template, /<tr v-for="row in linhasFiltradas" :key="row.id"\s*class="h-\[34px\]">/)
+    assert.doesNotMatch(template, /rowStatusClass|bg-red-100|bg-amber-100/)
     // M-207: sem caixinhas. O Certificado é texto (sem borda e sem fundo).
     assert.doesNotMatch(estilo, /\.cell-input/)
     assert.doesNotMatch(regra('.cert-cell'), /border|background/)
@@ -249,7 +256,7 @@ async function run() {
     assert.doesNotMatch(html, /data-menu-certificado/)
   }
 
-  // ---------- Situação oficial: só órgão + situação, sem "Ver"
+  // ---------- Status (M-610; antes Situação oficial): Ativo / Inativo / em branco, sem cor
   {
     const { state: s } = page()
     const anatel = row({ id: 'a', anatel_numero: '07197-26-18234', anatel_dados: source(), anatel_encontrado: true })
@@ -267,16 +274,29 @@ async function run() {
       inmetro_dados: { situacao_certificado: 'Ativo', alertas: [], campos_confirmados: [] },
     })
     s.rows.value = [anatel, analise, manual, editado, semSituacao, naoLocalizado, comObservacoes, inmetro]
-    assert.deepEqual(s.rows.value.map((r) => s.officialSituation(r)), [
-      'Anatel · Homologação Emitida', 'Anatel · Em Análise - RE', '', 'Anatel · Homologação Emitida', '',
-      'Anatel · Homologação Emitida', 'Anatel · Homologação Emitida', 'Inmetro · Ativo',
+    assert.deepEqual(s.rows.value.map((r) => s.statusCertificacao(r)), [
+      'Ativo', 'Inativo', '', 'Ativo', '', 'Ativo', 'Ativo', 'Ativo',
     ])
-    // Cores de hoje: verde emitida/ativo, âmbar em análise, cinza editado/não localizado.
-    assert.match(s.officialSituationClass(anatel), /emerald/)
-    assert.match(s.officialSituationClass(analise), /amber/)
-    assert.match(s.officialSituationClass(inmetro), /emerald/)
-    assert.match(s.officialSituationClass(editado), /muted/)
-    assert.match(s.officialSituationClass(naoLocalizado), /muted/)
+    // A situação da fonte, sem o órgão (manual = '').
+    assert.deepEqual([anatel, manual, inmetro].map((r) => s.situacaoDaFonte(r)), ['Homologação Emitida', '', 'Ativo'])
+    // As regras do pedido: sem diferenciar maiúscula, sem espaços nas pontas, parte por parte (";").
+    const inm = (situacao) => s.statusCertificacao(row({
+      id: 'x', certificado: 'inmetro', inmetro_chave: 'K', inmetro_encontrado: true,
+      inmetro_dados: { situacao_certificado: situacao, alertas: [], campos_confirmados: [] },
+    }))
+    const ana = (situacao) => s.statusCertificacao(row({
+      id: 'y', anatel_numero: 'Y', anatel_dados: source({ situacao_requerimento: situacao }), anatel_encontrado: true,
+    }))
+    assert.equal(inm(' ATIVO '), 'Ativo')
+    assert.equal(inm('Suspenso; Ativo'), 'Ativo', 'alguma parte Ativo = Ativo')
+    for (const v of ['Expirado', 'Vencido', 'Suspenso', 'Cancelado', 'Não-Ativo', 'Cancelado; Expirado']) assert.equal(inm(v), 'Inativo', v)
+    assert.equal(ana('homologação emitida'), 'Ativo')
+    for (const v of ['Suspensa', 'Em Análise', 'Em Análise - RE', 'Cancelada']) assert.equal(ana(v), 'Inativo', v)
+    for (const v of [null, '', '   ', ' ; ']) {
+      assert.equal(inm(v), '', `Inmetro ${JSON.stringify(v)}: em branco`)
+      assert.equal(ana(v), '', `Anatel ${JSON.stringify(v)}: em branco`)
+    }
+    assert.equal(s.statusCertificacao(row({ id: 'z', certificado: 'anvisa' })), '', 'Anvisa (manual): em branco')
     assert.equal(s.officialSituationTitle(anatel), 'Clique para ver os dados de Anatel.')
     assert.match(s.officialSituationTitle(editado), /^Cadastro editado à mão: esta é a situação da fonte \(Anatel\)\./)
     const html = semComentarios(await render(s))
@@ -285,15 +305,18 @@ async function run() {
     const celulas = [...html.matchAll(/<td class="official-status-cell px-1 py-1 text-center">([\s\S]*?)<\/td>/g)].map((m) => m[1])
     assert.equal(celulas.length, 8)
     const textoDa = (c) => c.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()
+    // Em branco sem "—"; os selos continuam ao lado.
     assert.deepEqual(celulas.map(textoDa), [
-      'Anatel · Homologação Emitida', 'Anatel · Em Análise - RE', '', 'Anatel · Homologação Emitida', '',
-      'Anatel · Homologação Emitida não localizado', 'Anatel · Homologação Emitida observações', 'Inmetro · Ativo',
+      'Ativo', 'Inativo', '', 'Ativo', '', 'Ativo não localizado', 'Ativo observações', 'Ativo',
     ])
-    // O texto é um botão (mãozinha) que abre a janela dos dados da fonte.
-    const botao = celulas[0].match(/<button[^>]*data-situacao-oficial[^>]*>/)[0]
-    assert.match(botao, /class="situacao-link text-emerald-700/)
-    assert.match(botao, /aria-label="Ver dados de Anatel de Telefone"/)
-    assert.match(template, /<button v-if="officialSituation\(row\)"[^>]*class="situacao-link"[\s\S]*?@click="openDetails\(row\)">\{\{ officialSituation\(row\) \}\}<\/button>/)
+    // O texto é um botão (mãozinha) que abre a janela dos dados da fonte; sem cor.
+    const botoes = celulas.flatMap((c) => c.match(/<button[^>]*data-situacao-oficial[^>]*>/g) || [])
+    assert.equal(botoes.length, 6)
+    for (const b of botoes) assert.match(b, /class="situacao-link"/, 'texto preto simples')
+    assert.doesNotMatch(celulas.join(''), /emerald|amber|muted/)
+    assert.match(botoes[0], /aria-label="Ver dados de Anatel de Telefone"/)
+    assert.match(template, /<button v-if="statusCertificacao\(row\)" type="button" class="situacao-link"[\s\S]*?@click="openDetails\(row\)">\{\{ statusCertificacao\(row\) \}\}<\/button>/)
+    assert.doesNotMatch(fonte, /officialSituationClass\(|text-emerald-/, 'nenhuma cor no Status')
     assert.match(template, /\.situacao-link \{\s*cursor: pointer;/, 'cursor de mãozinha')
     // Selos curtos com o texto completo no title (e também abrem a janela).
     assert.match(celulas[5], /<button type="button" class="selo-aviso" data-selo-aviso="nao-localizado" title="Não localizado na última consulta\. Os dados são da consulta anterior\.">não localizado<\/button>/)
@@ -302,9 +325,81 @@ async function run() {
     assert.match(template, /\.selo-aviso \{[\s\S]*?background: rgb\(254 243 199\);/, 'selo laranja-claro')
     // Linha manual: célula em branco, nada clicável.
     assert.doesNotMatch(celulas[2], /<button/)
-    // Celular: sem situação, a linha "Situação oficial" do cartão não aparece.
+    // Celular: "Status" com Ativo / Inativo, sem cor; sem situação, a linha não aparece.
     const cartoes = html.slice(html.indexOf('aria-label="Certificações por produto"'), html.indexOf('</section>'))
-    assert.equal((cartoes.match(/<dt class="text-muted-foreground">Situação oficial<\/dt>/g) || []).length, 6)
+    assert.equal((cartoes.match(/<dt class="text-muted-foreground">Status<\/dt>/g) || []).length, 6)
+    assert.deepEqual([...cartoes.matchAll(/<dt class="text-muted-foreground">Status<\/dt><dd class="text-right">(\w+)<\/dd>/g)].map((m) => m[1]),
+      ['Ativo', 'Inativo', 'Ativo', 'Ativo', 'Ativo', 'Ativo'])
+    assert.doesNotMatch(cartoes, /Situação oficial/)
+  }
+
+  // ---------- Certificado (o PDF), M-610: o selo de Importação › Lotes
+  {
+    const celulasPdf = (html) => [...html.matchAll(/<td class="px-1 py-1 text-center" data-celula-pdf>([\s\S]*?)<\/td>/g)].map((m) => m[1])
+    // Quem edita: com PDF, "PDF" (azul) com o menu Baixar / Substituir; sem PDF, "+ PDF" (tracejado).
+    {
+      const { state: s, downloads, baixados } = page()
+      const com = row({ id: 'com' })
+      const sem = row({ id: 'sem', produto: 'smartphone 4G S41 Plus', tem_pdf: false, pdf_nome: null })
+      s.rows.value = [com, sem]
+      const [c1, c2] = celulasPdf(semComentarios(await render(s)))
+      assert.match(c1, /<button type="button" class="selo-pdf[^"]*" data-pdf="certificado"[^>]*>PDF<\/button>/)
+      assert.match(c1, /data-menu-pdf/)
+      assert.match(c1, /data-acao="pdf-baixar"[^>]*>[\s\S]*?Baixar\s*<\/button>/)
+      assert.match(c1, /data-acao="pdf-substituir"[^>]*>[\s\S]*?Substituir\s*<\/button>/)
+      assert.match(c2, /<button type="button" class="selo-pdf-vazio[^"]*" data-pdf="certificado"[^>]*>\+ PDF<\/button>/)
+      assert.doesNotMatch(c2, /data-menu-pdf|>PDF</)
+      for (const c of [c1, c2]) {
+        assert.match(c, /<input type="file" accept="\.pdf,application\/pdf" class="hidden"/, 'a escolha do arquivo fica na célula')
+        assert.doesNotMatch(c, /Sem PDF|Anexar<|Paperclip/)
+      }
+      // "+ PDF" e "Substituir" abrem a escolha do arquivo (o menu fecha).
+      let cliques = 0
+      s.guardarArquivoPdf('sem', { click: () => { cliques++ } })
+      s.guardarArquivoPdf('com', { click: () => { cliques++ } })
+      s.escolherPdf(sem)
+      assert.equal(cliques, 1)
+      s.abrirMenuPdf(com, true)
+      assert.equal(s.menuPdf.value, 'com')
+      s.escolherPdf(com)
+      assert.equal(cliques, 2)
+      assert.equal(s.menuPdf.value, null, 'o menu fecha ao escolher')
+      // Linha ocupada: não abre.
+      s.rowBusy.sem = true
+      s.escolherPdf(sem)
+      assert.equal(cliques, 2)
+      delete s.rowBusy.sem
+      // Baixar do menu: baixa o PDF da linha e fecha o menu.
+      s.abrirMenuPdf(com, true)
+      s.baixarDoMenu(com)
+      assert.equal(s.menuPdf.value, null)
+      await settle()
+      assert.deepEqual(downloads, ['/api/financeiro/suprimentos/com/pdf'])
+      assert.deepEqual(baixados, ['certificado.pdf'])
+      // O "+ PDF" e o Substituir usam o mesmo attachPdf (8 MB, mesmas regras).
+      assert.match(template, /<input v-if="canAttach"[\s\S]*?type="file"[\s\S]*?@change="attachPdf\(row, \$event\)" \/>/)
+    }
+    // Quem só vê: com PDF, "PDF" baixa direto (sem menu); sem PDF, "—".
+    {
+      const { state: s } = page({ isAdmin: false, user: { permissions: { financeiro_suprimentos: { view: true } } } })
+      s.rows.value = [row({ id: 'com' }), row({ id: 'sem', tem_pdf: false, pdf_nome: null })]
+      const [c1, c2] = celulasPdf(semComentarios(await render(s)))
+      assert.match(c1, /<button type="button" class="selo-pdf[^"]*" data-pdf="certificado"[^>]*aria-label="Baixar PDF de Telefone"[^>]*>PDF<\/button>/)
+      assert.doesNotMatch(c1, /data-menu-pdf|Substituir|type="file"/)
+      assert.match(template, /<button v-else type="button" class="selo-pdf[^"]*" data-pdf="certificado"[\s\S]*?@click="downloadCertificate\(row\)"/)
+      assert.equal(c2.trim(), '<span class="text-muted-foreground" data-pdf-vazio="certificado">—</span>')
+      let cliques = 0
+      s.guardarArquivoPdf('sem', { click: () => { cliques++ } })
+      s.escolherPdf(s.rows.value[1])
+      assert.equal(cliques, 0, 'quem só vê não anexa')
+    }
+    // O desenho do selo é o comum (globals.css), o mesmo de Importação › Lotes.
+    const globais = fs.readFileSync(path.join(__dirname, '../assets/css/globals.css'), 'utf8')
+    assert.match(globais, /\.selo-pdf \{\s*border: 1px solid rgb\(147, 197, 253\);\s*background-color: rgb\(239, 246, 255\);\s*color: rgb\(29, 78, 216\);/)
+    assert.match(globais, /\.selo-pdf-vazio \{\s*border: 1px dashed rgb\(156, 163, 175\);/)
+    assert.doesNotMatch(estilo, /\.selo-pdf/, 'sem cópia do selo nesta tela')
+    const lotes = fs.readFileSync(path.join(__dirname, '../components/ImportacaoLotes.vue'), 'utf8')
+    assert.doesNotMatch(lotes.slice(lotes.indexOf('<style')).replace(/\/\*[\s\S]*?\*\//g, ''), /\.selo-pdf/, 'Lotes usa o comum')
   }
 
   // ---------- nenhum texto da tela fala em "Fim"

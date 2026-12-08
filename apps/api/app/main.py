@@ -149,7 +149,12 @@ init_sentry(component="api")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    logger.info("startup", env=settings.env)
+    logger.info(
+        "startup",
+        env=settings.env,
+        # M-620: o valor da chave da M-584 que a API leu (o mesmo dos workers).
+        vendas_linhas_sem_produto_modelo=settings.vendas_linhas_sem_produto_modelo,
+    )
     try:
         await promote_owner_if_needed()
     except Exception as e:

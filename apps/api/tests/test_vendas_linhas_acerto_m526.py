@@ -120,6 +120,13 @@ class _FilaFalsa:
 
 
 @pytest.fixture(autouse=True)
+def chave_m584_desligada(monkeypatch):
+    """M-620 (07/12/2026): a chave da M-584 nasce ligada; estes testes são da regra da M-526 (o
+    Produto modelo separa a linha) e fixam a chave desligada (ligada: test_vendas_linhas_m584)."""
+    monkeypatch.setattr(get_settings(), "vendas_linhas_sem_produto_modelo", False)
+
+
+@pytest.fixture(autouse=True)
 def redis_falso(monkeypatch):
     import app.redis_client as rc
 

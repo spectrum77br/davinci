@@ -5,7 +5,7 @@ const path = require('node:path')
 const ts = require('typescript')
 const Vue = require('vue')
 const { renderToString } = require('vue/server-renderer')
-const { parse, compileTemplate } = require('vue/compiler-sfc')
+const { parse, compileScript, compileTemplate } = require('vue/compiler-sfc')
 const { pecaDaOrdem } = require('./topo-cadastros.cjs')
 const transpile = source => ts.transpileModule(source, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
@@ -21,6 +21,39 @@ const utilitySource = fs.readFileSync(path.join(__dirname, '../utils/certificaco
 // A lib do .xlsx de verdade (o Excel da barra, M-67).
 const planilha = {}
 new Function('exports', transpile(fs.readFileSync(path.join(__dirname, '../lib/planilhaXlsx.ts'), 'utf8')))(planilha)
+// M-611: as regras dos filtros do Layout (lib/importacaoFiltros.ts, a de verdade). A tela recebe os
+// nomes que ela importa (a linha `import { … } from '~/lib/importacaoFiltros'`).
+const filtrosLib = {}
+new Function('exports', transpile(fs.readFileSync(path.join(__dirname, '../lib/importacaoFiltros.ts'), 'utf8')))(filtrosLib)
+const importDosFiltros = descriptor.scriptSetup.content.match(/^import \{([^}]*)\} from '~\/lib\/importacaoFiltros'$/m)
+const NOMES_FILTROS = importDosFiltros
+  ? importDosFiltros[1].split(',').map((s) => s.trim()).filter((s) => s && !s.startsWith('type '))
+  : []
+for (const nome of NOMES_FILTROS) assert.ok(nome in filtrosLib, `importacaoFiltros: ${nome}`)
+// As caixas do "Filtrar" (components/ImportacaoCaixas.vue, o de verdade).
+const CAIXAS = (() => {
+  const arquivo = path.join(__dirname, '../components/ImportacaoCaixas.vue')
+  const sfc = parse(fs.readFileSync(arquivo, 'utf8'), { filename: arquivo })
+  assert.deepEqual(sfc.errors, [])
+  const script = compileScript(sfc.descriptor, { id: 'caixas', inlineTemplate: false })
+  const tpl = compileTemplate({
+    source: sfc.descriptor.template.content, filename: arquivo, id: 'caixas',
+    compilerOptions: { isTS: true, bindingMetadata: script.bindings },
+  })
+  assert.deepEqual(tpl.errors, [])
+  const desenho = {}
+  new Function('exports', 'require', transpile(tpl.code))(desenho, require)
+  const icone = { render: () => Vue.h('i') }
+  const requerer = (nome) => {
+    if (nome === 'vue') return Vue
+    if (nome === 'lucide-vue-next') return new Proxy({}, { get: () => icone })
+    if (nome === '~/lib/importacaoFiltros') return filtrosLib
+    return require(nome)
+  }
+  const mod = { exports: {} }
+  new Function('require', 'module', 'exports', transpile(script.content))(requerer, mod, mod.exports)
+  return { ...mod.exports.default, render: desenho.render }
+})()
 const pageScript = descriptor.scriptSetup.content.replace(/^import .*$/gm, '').replace('await load()', '').replace(/^defineProps.*$/m, '')
 const exportsForTest = `return {
   embutido: false,
@@ -32,14 +65,19 @@ const exportsForTest = `return {
   menuAtualizarAberto, atualizarAnatel, atualizarInmetro, atualizandoAlgo, rotuloAtualizar,
   abrirMenuAtualizar, executarAtualizar,
   valorCertificado, rotuloCertificado, menuCertificado, abrirMenuCertificado, escolherCertificado,
-  attachPdf, addRow, removeRow, perguntaExcluir, downloadCertificate, rowStatusClass, officialSituation,
-  officialSituationClass, officialSituationTitle, isLinked, isOfficialField, hasManualOfficialFields, officialSource, officialData,
+  attachPdf, addRow, removeRow, perguntaExcluir, downloadCertificate, situacaoDaFonte, statusCertificacao,
+  menuPdf, abrirMenuPdf, escolherPdf, baixarDoMenu, guardarArquivoPdf,
+  officialSituationTitle, isLinked, isOfficialField, hasManualOfficialFields, officialSource, officialData,
   isMissingSource, officialAlerts, fieldSourceTitle, openDetails, formatTimestamp, formatDate, formatCnpj,
   COLUNAS_LAYOUT, CHAVE_COLUNAS_OCULTAS, colunasOcultas, mostraColuna, alternarColuna, lerColunasOcultas,
   totalColunas, linhasExcel, linhaOcupada,
   itensLayout, colunasVisiveis, ordemOriginal, pegarColuna, classeDaColuna, estiloDaColuna, dicaDaAlca,
   editando, valorEditado, estaEditando, podeEditarLinha, classeCelula, abrirEdicao, guardarCampo,
-  cancelarEdicao, gravarEdicao, vazio, textoCelula, formatValor, formatValidade
+  cancelarEdicao, gravarEdicao, vazio, textoCelula, formatValor, formatValidade,
+  COLUNA_FIXA, ehMovel, marcarColunasLayout, CHAVE_FILTROS, COMPARACOES, filtrosCaixas, filtroValor, filtrosAbertos,
+  opcoesFiltro, opcoesDoFiltro, desmarcadasDe, definirDesmarcadas, placeholderDe, filtroLigado, layoutLigado,
+  filtroAberto, alternarFiltroAberto, definirComparacao, definirValor, chaveValidade, chaveDaLinha,
+  linhasFiltradas, lerFiltros
 }`
 
 // `opcoes.localStorage`: o armazenamento falso do navegador (Layout, M-67).
@@ -72,7 +110,7 @@ function page(auth = { isAdmin: true }, opcoes = {}) {
   const api = (url, options) => new Promise((resolve, reject) => calls.push({ url, options, resolve, reject }))
   const state = new Function('ref', 'reactive', 'computed', 'onBeforeUnmount', 'definePageMeta',
     'useApi', 'useAuthStore', 'createCertificacoesAutosave', 'fetch', 'document', 'URL', 'setTimeout', 'confirm',
-    'onMounted', 'watch', 'gerarXlsx', 'TIPO_XLSX', 'localStorage', 'useOrdemColunas',
+    'onMounted', 'watch', 'gerarXlsx', 'TIPO_XLSX', 'localStorage', 'useOrdemColunas', ...NOMES_FILTROS,
     transpile(pageScript) + '\n' + exportsForTest)(
     Vue.ref, Vue.reactive, Vue.computed, () => {}, () => {}, () => ({ api, url: v => v }),
     () => auth, util.createCertificacoesAutosave,
@@ -92,7 +130,7 @@ function page(auth = { isAdmin: true }, opcoes = {}) {
       planilhas.push({ linhas, aba, bytes })
       return bytes
     },
-    planilha.TIPO_XLSX, opcoes.localStorage, useOrdemColunas,
+    planilha.TIPO_XLSX, opcoes.localStorage, useOrdemColunas, ...NOMES_FILTROS.map((n) => filtrosLib[n]),
   )
   return { state, calls, downloads, mounted, planilhas, baixados, perguntas, ordem }
 }
@@ -130,6 +168,8 @@ async function render(state) {
   for (const name of ['PopoverRoot', 'PopoverTrigger', 'PopoverPortal', 'PopoverContent']) {
     app.component(name, { setup: (_, { slots }) => () => Vue.h('div', slots.default?.()) })
   }
+  // M-611: as caixas do "Filtrar" do Layout.
+  app.component('ImportacaoCaixas', CAIXAS)
   return renderToString(app)
 }
 
@@ -266,10 +306,10 @@ async function run() {
     await loading
     const saved = s.rows.value[0]
     for (const [field, value] of Object.entries(changes)) assert.equal(saved[field], value)
-    // M-68: "Cadastro editado · consultar fonte" deu lugar à situação da fonte
-    // (em cinza, como hoje, porque o cadastro foi editado).
-    assert.equal(s.officialSituation(saved), 'Anatel · Homologação Emitida')
-    assert.doesNotMatch(s.officialSituationClass(saved), /emerald/)
+    // M-68: "Cadastro editado · consultar fonte" deu lugar à situação da fonte.
+    // M-610: o Status sai dela (Ativo), sem cor.
+    assert.equal(s.situacaoDaFonte(saved), 'Homologação Emitida')
+    assert.equal(s.statusCertificacao(saved), 'Ativo')
     s.selectedRow.value = saved
     const html = await render(s)
     // M-207: as células são texto (sem caixinha); para quem edita, clicáveis.
@@ -333,21 +373,24 @@ async function run() {
     const pending = row({ id: 'two', anatel_numero: 'ANATEL-2', anatel_dados: source({ situacao_requerimento: 'Em Análise - RE' }), anatel_encontrado: true })
     s.rows.value = [emitted, pending, row({ id: 'three', certificado: 'inmetro' })]
     const html = await render(s)
-    assert.match(html, /Homologação Emitida/)
-    assert.match(html, /Em Análise - RE/)
-    // M-68: linha manual = Situação oficial em branco (sem "Manual · …").
+    // M-610: a tabela mostra o Status (Ativo / Inativo), não o texto da fonte.
+    assert.equal(s.statusCertificacao(emitted), 'Ativo')
+    assert.equal(s.statusCertificacao(pending), 'Inativo', 'Em Análise = Inativo')
+    assert.match(html, /data-situacao-oficial[^>]*>Ativo<\/button>/)
+    assert.match(html, /data-situacao-oficial[^>]*>Inativo<\/button>/)
+    // M-68: linha manual = Status em branco (sem "Manual · …").
     assert.doesNotMatch(html, /Manual · sem confirmação automática/)
-    assert.equal(s.officialSituation(s.rows.value[2]), '')
+    assert.equal(s.statusCertificacao(s.rows.value[2]), '')
     // M-66: os blocos Anatel/Inmetro saíram do topo.
     assert.doesNotMatch(html, /Atualização diária/)
     assert.equal((html.match(/readonly/g) || []).length, 0, 'linked source fields are editable in the table')
     assert.equal((html.match(/aria-label="Excluir certificação"/g) || []).length, 1, 'only manual row exposes delete')
-    assert.match(s.rowStatusClass(emitted), /red/, 'expiry styling is independent of official status')
-    assert.match(s.officialSituationClass(emitted), /emerald/)
-    assert.match(s.officialSituationClass(pending), /amber/)
-    assert.doesNotMatch(s.officialSituationClass({ ...emitted, anatel_encontrado: false }), /emerald/)
+    // M-610: nenhuma cor na linha (nem a vencida) e nenhuma no texto do Status.
+    assert.doesNotMatch(html, /bg-red-|bg-amber-|text-emerald-|text-amber-700/)
+    assert.equal(s.statusCertificacao({ ...emitted, anatel_encontrado: false }), 'Ativo', 'não localizado: o selo fica ao lado')
     assert.match(html, /data-acao="excel-certificacoes"/)
-    assert.match(html, /PDF do certificado/)
+    assert.match(html, /<th[^>]*>Certificado<\/th>/)
+    assert.doesNotMatch(html, /PDF do certificado/)
     s.selectedRow.value = { ...emitted, anatel_encontrado: false }
     const details = await render(s)
     assert.match(details, /40.191.104\/0001-45/)
@@ -432,8 +475,8 @@ async function run() {
       assert.match(caixa[0], /checked/, `${campo} marcado por padrão`)
     }
     assert.match(html, /data-acao="atualizar-executar"/)
-    // As cores das linhas continuam (só a legenda saiu).
-    assert.match(s.rowStatusClass(s.rows.value[1]), /red/)
+    // M-610: as cores das linhas saíram também (a vencida fica sem fundo).
+    assert.doesNotMatch(html, /bg-red-|bg-amber-/)
     // Abrir o menu de novo volta com as duas marcadas.
     s.atualizarAnatel.value = false
     s.atualizarInmetro.value = false
