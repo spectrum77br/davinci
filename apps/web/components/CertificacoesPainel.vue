@@ -74,7 +74,7 @@ import { createCertificacoesAutosave } from '~/utils/certificacoesAutosave'
 import { gerarXlsx, TIPO_XLSX, type CelulaPlanilha } from '~/lib/planilhaXlsx'
 import { useOrdemColunas } from '~/composables/useOrdemColunas'
 import { caixasLigado, chaveNome, COMPARACOES, EM_BRANCO, numeroLigado, opcoesDeNomes, passaCaixas, passaNumero, ROTULO_EM_BRANCO, type Comparacao, type FiltroNumero, type OpcaoFiltro } from '~/lib/importacaoFiltros'
-import { numeroLote, rotaDeLote, useSelecaoLote, type ContextoLote, type DetalhesLote } from '~/composables/useSelecaoLote'
+import { numeroLote, rotaDeLote, useSelecaoLote, type ContextoLote, type DetalhesLote, type RespostaLote } from '~/composables/useSelecaoLote'
 
 // `departamento` (M-612): o Celular/Eletro/Mala aberto na Importação (a lista é a mesma
 // nos 3); trocar limpa a seleção. Em Suprimentos não vem.
@@ -948,16 +948,41 @@ function fraseExcluir(itens: Row[]): string {
 const AVISO_EXCLUSAO = 'A exclusão é definitiva e vale para Celular, Eletro e Mala: apaga o PDF e os códigos ligados, e os produtos ficam sem este certificado. Certificação atualizada automaticamente pela Anatel ou Inmetro é recusada e continua na lista.'
 
 const rotaExcluir = rotaDeLote<Row>({ api, url: '/api/financeiro/suprimentos/excluir-varios', idDe: (r) => r.id })
-// Antes de mandar, as edições que esperam a vez destas linhas vão ao servidor (como a
-// lixeira de antes); enquanto exclui, elas ficam ocupadas (sem edição, e Excel e Atualizar
-// esperam). Se uma edição não salvar, nada é excluído (todas voltam recusadas).
-async function excluirNoServidor(ids: string[], ctx: ContextoLote) {
-  for (const id of ids) rowBusy[id] = true
+// 07/12/2026 (M-612): antes de mandar, as edições que esperam a vez destas linhas vão ao
+// servidor (como a lixeira de antes); enquanto exclui, elas ficam ocupadas (sem edição, e
+// Excel e Atualizar esperam). Como a lixeira de antes, não exclui com a tela ocupada
+// (Atualizar, Excel, Anatel/Inmetro) nem a linha com PDF indo ou vindo: essas voltam
+// recusadas com a frase e seguem marcadas. A linha cuja edição não salva volta recusada
+// sozinha; as outras seguem.
+const MOTIVO_TELA_OCUPADA = 'A tela está ocupada (atualizando ou baixando o Excel). Tente de novo em instantes.'
+const MOTIVO_LINHA_OCUPADA = 'O PDF desta linha está sendo enviado ou baixado. Tente de novo em instantes.'
+const MOTIVO_JA_SAIU = 'Certificação não encontrada (já tinha saído).'
+const MOTIVO_EDICAO = 'Não foi possível salvar a alteração desta linha antes de excluir. Tente de novo.'
+function statusDoErro(e: unknown): number | undefined {
+  const x = e as { status?: number; statusCode?: number; response?: { status?: number } } | null
+  return x?.status ?? x?.statusCode ?? x?.response?.status
+}
+async function excluirNoServidor(ids: string[], ctx: ContextoLote): Promise<RespostaLote> {
+  if (busy.value) return { feitos: [], recusados: ids.map((id) => ({ id, motivo: MOTIVO_TELA_OCUPADA })) }
+  const recusados: { id: string; motivo: string }[] = ids.filter((id) => rowBusy[id]).map((id) => ({ id, motivo: MOTIVO_LINHA_OCUPADA }))
+  const minhas = ids.filter((id) => !rowBusy[id])
+  for (const id of minhas) rowBusy[id] = true
   try {
-    for (const id of ids) await autosave.flushRow(id)
-    return await rotaExcluir.lote(ids, ctx)
+    const prontas: string[] = []
+    for (const id of minhas) {
+      try {
+        await autosave.flushRow(id)
+        prontas.push(id)
+      } catch (e) {
+        recusados.push({ id, motivo: statusDoErro(e) === 404 ? MOTIVO_JA_SAIU : MOTIVO_EDICAO })
+      }
+    }
+    if (!prontas.length) return { feitos: [], recusados }
+    const r = (await rotaExcluir.lote(prontas, { ...ctx, confirmados: ctx.confirmados.filter((id) => prontas.includes(id)) })) ?? {}
+    return { ...r, recusados: [...(Array.isArray(r.recusados) ? r.recusados : []), ...recusados] }
   } finally {
-    for (const id of ids) delete rowBusy[id]
+    // Só solta as linhas que esta exclusão ocupou (o PDF de outra linha continua esperando).
+    for (const id of minhas) delete rowBusy[id]
   }
 }
 // O filtro do Layout como a pessoa deixou: só a troca de verdade limpa a seleção.

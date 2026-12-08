@@ -550,6 +550,82 @@ const TITULOS = ['', 'Produto', 'Modelo do certificado', 'Nome comercial', 'Cert
     t.fechar()
   }
 
+  // ---------------------------------------------------------------- (c2) 07/12/2026 (M-612): a edição que não grava
+  // A linha saiu em outra aba com uma edição ainda esperando a vez aqui: a gravação dá 404. Só ela
+  // volta recusada (com a frase, não o código); a outra marcada sai.
+  {
+    const w = mundo({ user: ADMIN })
+    const t = await montar(w)
+    await t.clicar('[data-acao="incluir"]')
+    await t.digitarProduto(t.linhas()[0], 'TESTE-CERT-4')
+    w.linhas = w.linhas.filter((r) => r.id !== 't-1') // excluída em outra aba
+    await t.clicar(t.caixaDa(t.linhaDe('TESTE-CERT-4')))
+    await t.clicar(t.caixaDa(t.linhaDe('mala 20')))
+    await t.clicar(t.lixeira())
+    await t.clicar(naJanela('[data-acao="confirmar-selecao"]'))
+    await esperar(20)
+    assert.deepEqual(lotes(w).map((b) => b.ids), [['man9']], 'só a que gravou vai ao servidor')
+    assert.equal(t.resultado(), '1 excluída; 1 recusada:')
+    assert.equal(t.recusadas().length, 1)
+    assert.match(t.recusadas()[0], /^TESTE-CERT-4.*: Certificação não encontrada \(já tinha saído\)\.$/)
+    assert.ok(!w.linhas.some((r) => r.id === 'man9'), 'a outra saiu')
+    t.fechar()
+  }
+
+  // ---------------------------------------------------------------- (c3) 07/12/2026 (M-612): tela ou linha ocupada
+  // Como a lixeira de antes: com o PDF da linha baixando, ou com o Atualizar consultando, nada vai
+  // ao servidor; a marcada volta recusada com a frase, e o download segue segurando o Excel.
+  {
+    const w = mundo({ user: ADMIN })
+    w.linhas.find((r) => r.id === 'man10').tem_pdf = true
+    let soltar
+    const fetchAntes = globalThis.fetch
+    globalThis.fetch = () => new Promise((r) => { soltar = () => r({ ok: true, blob: async () => new window.Blob(['x']) }) })
+    const falsa = { createObjectURL: () => 'blob:x', revokeObjectURL: () => undefined }
+    Object.assign(window.URL, falsa)
+    Object.assign(globalThis.URL, falsa)
+    const t = await montar(w)
+    const cartao = t.$$('[data-cartao-certificacao]').find((a) => /mala 24/.test(texto(a)))
+    const baixar = [...cartao.querySelectorAll('button')].find((b) => /Baixar PDF/.test(texto(b)))
+    baixar.click()
+    await esperar()
+    t.caixaDa(t.linhaDe('mala 24')).click()
+    await esperar()
+    await t.clicar(t.lixeira())
+    await t.clicar(naJanela('[data-acao="confirmar-selecao"]'))
+    await esperar(20)
+    assert.deepEqual(lotes(w), [], 'com o PDF indo/vindo, a linha não vai ao servidor')
+    assert.deepEqual(t.recusadas(), ['mala 24 (M24): O PDF desta linha está sendo enviado ou baixado. Tente de novo em instantes.'])
+    assert.ok(t.$('[data-acao="excel-certificacoes"]').disabled, 'o download ainda segura o Excel')
+    if (soltar) soltar()
+    await esperar(10)
+    globalThis.fetch = fetchAntes
+    t.fechar()
+  }
+  {
+    const w = mundo({ user: ADMIN })
+    const apiAntes = w.api
+    let soltar
+    w.api = async (url, opts = {}) => {
+      if (/anatel\/sincronizar$/.test(url)) await new Promise((r) => { soltar = r })
+      return apiAntes(url, opts)
+    }
+    const t = await montar(w)
+    await t.clicar('[data-acao="atualizar"]')
+    await t.clicar('[data-acao="atualizar-executar"]')
+    await esperar()
+    t.caixaDa(t.linhaDe('mala 24')).click()
+    await esperar()
+    await t.clicar(t.lixeira())
+    await t.clicar(naJanela('[data-acao="confirmar-selecao"]'))
+    await esperar(20)
+    assert.deepEqual(lotes(w), [], 'com o Atualizar consultando, nada vai ao servidor')
+    assert.deepEqual(t.recusadas(), ['mala 24 (M24): A tela está ocupada (atualizando ou baixando o Excel). Tente de novo em instantes.'])
+    if (soltar) soltar()
+    await esperar(30)
+    t.fechar()
+  }
+
   // ---------------------------------------------------------------- (d) Selecionar todos, filtro, departamento, Atualizar
   {
     const w = mundo({ user: ADMIN })
