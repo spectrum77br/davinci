@@ -3,6 +3,12 @@
 Stores open this data only for a while: Shopee masks it again after PROCESSED. So a complete
 reading is kept and a later masked one never replaces it. Only the projection is stored, never the
 store's raw reply. No store is read here: the reader is handed in and lives with the credentials.
+
+A person may correct the buyer and the delivery address on the sale's window (correct, 08/12/2026,
+Marco: "precisamos deixar que alterações aqui na info do pedido da venda seja permitido também").
+The correction is kept here only: nothing goes to the store, to Bling or to UpSeller, and what the
+store shows later never replaces it (read_status MANUAL). Who changed which fields stays in
+native_order_recipient_edits, without the values.
 """
 
 import hashlib
@@ -20,10 +26,33 @@ CREATE TABLE IF NOT EXISTS native_order_recipients (
  channel TEXT NOT NULL, store TEXT NOT NULL, external_id TEXT NOT NULL, ready INTEGER NOT NULL,
  missing TEXT NOT NULL, data TEXT NOT NULL, read_status TEXT, captured_at TEXT NOT NULL,
  PRIMARY KEY(channel,store,external_id));
+CREATE TABLE IF NOT EXISTS native_order_recipient_edits (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, channel TEXT NOT NULL, store TEXT NOT NULL,
+ number TEXT NOT NULL, actor TEXT NOT NULL, fields TEXT NOT NULL, edited_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS native_order_recipient_edits_sale
+ ON native_order_recipient_edits(channel,store,number);
 """
     + pii.SCHEMA
 )
-COMMANDS = {"recipient.capture"}
+COMMANDS = {"recipient.capture", "recipient.correct"}
+# read_status of a reading a person corrected: the store's later readings leave it alone.
+MANUAL = "manual"
+# What the sale's window lets a person change, with the name each field has there.
+EDITABLE = {
+    "buyer": {"name": "Cliente", "document": "CPF/CNPJ"},
+    "recipient": {
+        "name": "Nome",
+        "postal_code": "CEP",
+        "state": "UF",
+        "city": "Cidade",
+        "district": "Bairro",
+        "street": "Endereço",
+        "number": "Número",
+        "complement": "Complemento",
+        "phone": "Telefone",
+    },
+}
+FIELD_SIZE = 120
 CAPTURE_ENV = "ERP_RECIPIENT_CAPTURE"
 BATCH = 50
 CLOSED = {"cancelled", "canceled", "delivered", "completed", "complete", "returned", "refunded"}
@@ -37,10 +66,13 @@ def apply(erp, db, p):
     channel, store = text(p["channel"], "canal"), text(p["store"], "conta")
     external, projection = text(p["external_id"], "pedido"), p["projection"]
     current = db.execute(
-        "SELECT ready FROM native_order_recipients WHERE channel=? AND store=? AND external_id=?",
+        "SELECT ready,read_status FROM native_order_recipients "
+        "WHERE channel=? AND store=? AND external_id=?",
         (channel, store, external),
     ).fetchone()
     ready = bool(projection.get("ready"))
+    if current and current["read_status"] == MANUAL:
+        return {"kept": True, "ready": bool(current["ready"])}
     if current and current["ready"] and not ready:
         return {"kept": True, "ready": True}
     db.execute(
@@ -68,6 +100,9 @@ def capture(erp, channel, store, external, raw, *, status=None, now=None):
     projection = channel_recipients.project(channel, raw, store)
     with erp.connection() as db:
         stored = for_order(db, channel, store, external)
+    if stored and stored["manual"]:
+        # Corrected by a person on the sale's window: what the store shows does not undo it.
+        return {"kept": True, "ready": stored["ready"]}
     if stored and (stored["ready"] or not projection["ready"]):
         same = {"buyer": stored["buyer"], "recipient": stored["recipient"]} == {
             "buyer": projection["buyer"],
@@ -128,6 +163,7 @@ def for_order(db, channel, store, external):
         "ready": bool(row["ready"]),
         "missing": json.loads(row["missing"]),
         "captured_at": row["captured_at"],
+        "manual": row["read_status"] == MANUAL,
     }
 
 
@@ -144,8 +180,8 @@ def due(db, channel, store):
         row[0]
         for row in db.execute(
             "SELECT external_id FROM native_order_recipients "
-            "WHERE channel=? AND store=? AND ready=1",
-            (channel, store),
+            "WHERE channel=? AND store=? AND (ready=1 OR read_status=?)",
+            (channel, store, MANUAL),
         )
     }
     from app.erp_local.native_ingest import OPEN_STATUS
@@ -180,6 +216,131 @@ def read_due(erp, channel, store, reader, *, now=None):
             )
             ready += bool(done.get("ready"))
     return {"state": "read", "due": len(pending), "ready": ready}
+
+
+def _typed(body, current):
+    """The buyer and the delivery address as the window sent them, over what is kept: only the
+    fields of EDITABLE, each a short text. A masked value ("Jo** Si***") is refused instead of
+    stored: it is how a store hides the data, never the data."""
+    typed = {}
+    for side, fields in EDITABLE.items():
+        given = body.get(side)
+        if given is None:
+            given = {}
+        if not isinstance(given, dict) or set(given) - set(fields):
+            raise ERPError("recipient_fields", "Dados do comprador não reconhecidos.", 422)
+        typed[side] = {field: str((current.get(side) or {}).get(field) or "") for field in fields}
+        for field, value in given.items():
+            if not isinstance(value, str) or len(value) > FIELD_SIZE:
+                raise ERPError(
+                    "recipient_field", f"{fields[field]}: use até {FIELD_SIZE} letras.", 422
+                )
+            if "*" in value:
+                raise ERPError(
+                    "recipient_masked",
+                    f"{fields[field]}: tire os asteriscos. O dado escondido pela loja não serve.",
+                    422,
+                )
+            typed[side][field] = value.strip()
+    return typed
+
+
+def correct(erp, channel, store, number, body, actor=None, *, now=None):
+    """The sale's window › Alterar: the buyer and the delivery address a person typed take the
+    place of the reading, for every order of the sale (a cart has one buyer and one address).
+    Checked as a store's reply is (channel_recipients.by_hand): what is missing is said, never
+    refused, so a half-corrected address is not lost. Nothing leaves the ERP."""
+    from app.erp_local import native_ingest
+
+    if not isinstance(body, dict):
+        raise ERPError("recipient_fields", "Dados do comprador não reconhecidos.", 422)
+    channel, store, number = (str(v or "").strip() for v in (channel, store, number))
+    with erp.connection() as db:
+        unit = native_ingest._units(db, channel, store).get(number)
+        if not unit:
+            raise ERPError("store_sale_not_found", "Venda da conta não encontrada.", 404)
+        shown = None
+        for external in unit:
+            reading = for_order(db, channel, store, external)
+            if reading and (shown is None or reading["ready"]):
+                shown = reading
+    shown = shown or {}
+    typed = _typed(body, shown)
+    projection = channel_recipients.by_hand(typed["buyer"], typed["recipient"])
+    changed = [
+        label
+        for side, fields in EDITABLE.items()
+        for field, label in fields.items()
+        if str((shown.get(side) or {}).get(field) or "") != projection[side][field]
+    ]
+    result = {"changed": changed, "ready": projection["ready"], "missing": projection["missing"]}
+    if not changed:
+        return result
+    moment = (now or datetime.now(UTC)).isoformat()
+    kept = {"buyer": projection["buyer"], "recipient": projection["recipient"]}
+    readings = []
+    with erp.connection() as db:
+        for external in sorted(unit):
+            sealed = pii.seal(db, f"{channel}:{store}:{external}", channel, kept)
+            readings.append({"external_id": external, "data": sealed})
+    digest = hashlib.sha256(dumps([kept, moment]).encode()).hexdigest()
+    erp.command(
+        f"recipient-correct-v1:{channel}:{store}:{number}:{digest[:32]}",
+        "recipient.correct",
+        {
+            "channel": channel,
+            "store": store,
+            "number": number,
+            "edited_at": moment,
+            "ready": projection["ready"],
+            "missing": projection["missing"],
+            "fields": changed,
+            "readings": readings,
+        },
+        actor=actor or "operador local",
+    )
+    return result
+
+
+def apply_correction(erp, db, key, p):
+    fields = {"channel", "store", "number", "edited_at", "ready", "missing", "fields", "readings"}
+    if not isinstance(p, dict) or set(p) != fields or not isinstance(p["readings"], list):
+        raise ERPError("recipient_fields", "Correção do comprador não reconhecida.")
+    channel, store = text(p["channel"], "canal"), text(p["store"], "conta")
+    number = text(p["number"], "pedido")
+    for reading in p["readings"]:
+        db.execute(
+            "INSERT OR REPLACE INTO native_order_recipients VALUES (?,?,?,?,?,?,?,?)",
+            (
+                channel,
+                store,
+                text(reading["external_id"], "pedido"),
+                int(bool(p["ready"])),
+                dumps(p["missing"] or []),
+                dumps(reading["data"]),
+                MANUAL,
+                p["edited_at"],
+            ),
+        )
+    actor = db.execute("SELECT actor FROM events WHERE operation_key=?", (key,)).fetchone()[0]
+    db.execute(
+        "INSERT INTO native_order_recipient_edits(channel,store,number,actor,fields,edited_at) "
+        "VALUES (?,?,?,?,?,?)",
+        (channel, store, number, actor, dumps(p["fields"]), p["edited_at"]),
+    )
+    return {"ready": bool(p["ready"]), "missing": p["missing"] or []}
+
+
+def edits(db, channel, store, number, limit=10):
+    """Who corrected the buyer of a sale, when and which fields (never the values), newest first."""
+    return [
+        {"actor": row["actor"], "at": row["edited_at"], "fields": json.loads(row["fields"])}
+        for row in db.execute(
+            "SELECT actor,fields,edited_at FROM native_order_recipient_edits "
+            "WHERE channel=? AND store=? AND number=? ORDER BY id DESC LIMIT ?",
+            (channel, store, str(number), limit),
+        )
+    ]
 
 
 def summary(db):

@@ -311,7 +311,7 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
                         access.route_area(path),
                         admin_only=path in access.ADMIN_ROUTES,
                         role=role,
-                        write=not path.startswith(access.FOLLOW_POSTS),
+                        write=not access.follows(path),
                     )
         except ERPError as error:
             return JSONResponse({"code": error.code, "message": error.message}, status_code=403)
@@ -1328,6 +1328,27 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
 
         with erp.connection() as db:
             return store_sales_docs.as_json(store_sales_docs.detail(db, channel, store, number))
+
+    @app.post("/api/erp-local/store-sales/comprador")
+    def store_sale_buyer(request: Request, body: dict = Body(...)):
+        """The sale's window › Alterar: the buyer and the delivery address corrected by a person,
+        kept in the ERP only (recipient_capture.correct; accepted with consulta on,
+        consulta.ORDER_WRITES). Answers the window again, as store_sale_detail does."""
+        from app.erp_local import recipient_capture, store_sales_docs
+
+        channel, store = str(body.get("channel") or ""), str(body.get("store") or "")
+        number = str(body.get("number") or "")
+        done = recipient_capture.correct(
+            erp,
+            channel,
+            store,
+            number,
+            {side: body.get(side) for side in recipient_capture.EDITABLE},
+            _actor(request),
+        )
+        with erp.connection() as db:
+            sale = store_sales_docs.as_json(store_sales_docs.detail(db, channel, store, number))
+        return {**sale, "changed": done["changed"]}
 
     @app.post("/api/erp-local/store-sales/papers/{kind}")
     def store_sale_papers(kind: str, body: dict = Body(...)):

@@ -128,6 +128,9 @@ def detail(db, channel, store, number):
         "missing": (captured or {}).get("missing")
         or ([] if captured else ["comprador não guardado"]),
         "captured_at": (captured or {}).get("captured_at") or "",
+        # Corrected by a person on this window (recipient_capture.correct), and by whom.
+        "manual": bool((captured or {}).get("manual")),
+        "edits": recipient_capture.edits(db, channel, store, number),
     }
 
 

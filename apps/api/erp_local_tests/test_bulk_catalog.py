@@ -88,7 +88,9 @@ def test_with_consulta_on_only_the_two_bulk_routes_write(tmp_path, monkeypatch):
         example(erp)
         mirrored(erp)
         state = c.get("/api/erp-local/state").json()["consulta"]
-        assert state["active"] is True and state["writes"] == [CATEGORY, PRICE]
+        # 08/12/2026: the buyer of a sale is also corrected here (test_consulta), only in the ERP.
+        assert state["active"] is True
+        assert state["writes"] == [CATEGORY, PRICE, *consulta.ORDER_WRITES]
         before = outbound(erp)
 
         reply = c.post(

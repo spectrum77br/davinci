@@ -127,6 +127,30 @@ def test_outside_the_gate_nothing_changes(tmp_path, monkeypatch):
     assert client.get("/api/erp-local/state").status_code == 200
 
 
+def test_the_buyer_of_a_sale_is_corrected_by_who_may_change_not_by_who_only_follows(client):
+    """08/12/2026: the route sits under the follower's prefix (labels, tracking, the list) and is a
+    change, so it follows the rule of the changes."""
+    route = "/api/erp-local/store-sales/comprador"
+    body = {"channel": "ml", "store": "1", "number": "9", "buyer": {}, "recipient": {}}
+
+    def post(actor, role=None, path=route):
+        headers = {**HEADERS, "x-erp-actor": actor, **({"x-erp-role": role} if role else {})}
+        return client.post(path, headers=headers, json=body)
+
+    team = post("equipe@x.com", "user")
+    assert team.status_code == 403 and team.json()["code"] == "access_follow"
+    assert access.follows("/api/erp-local/store-sales/lista") and not access.follows(route)
+    # The reading posts of the same prefix stay open to the follower (the gate lets it through).
+    assert post("equipe@x.com", "user", "/api/erp-local/store-sales/lista").status_code != 403
+    # Who may: the gate lets through and the route answers by its own checks (no such sale).
+    grant(client, DRIVER, "expedicao")
+    grant(client, SELLER, "financeiro")
+    assert post(OWNER).json()["code"] == post(DRIVER).json()["code"] == "store_sale_not_found"
+    assert post("chefe@x.com", "admin").json()["code"] == "store_sale_not_found"
+    assert post(SELLER).json()["code"] == "access_denied"
+    assert post("fora@x.com").json()["code"] == "access_unknown"
+
+
 def test_davinci_roles_map_to_erp_access_while_bling_owns_the_stores(erp):
     from app.erp_local import access
     from app.erp_local.core import ERPError

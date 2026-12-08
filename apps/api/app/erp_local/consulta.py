@@ -62,6 +62,13 @@ CONSULTA_WRITES = (
     "/api/erp-local/catalog/bulk-category",
     "/api/erp-local/catalog/bulk-price",
 )
+# Pedidos › janela da venda › Alterar (08/12/2026, Marco: "precisamos deixar que alterações aqui
+# na info do pedido da venda seja permitido também"): the buyer and the delivery address of a
+# sale, corrected by a person. It writes only the ERP's own reading of the buyer
+# (recipient_capture.correct): nothing goes to Bling, to the store or to UpSeller, and no mirror
+# round brings it back. The order itself (items, situation, values) is still Bling's until the
+# switch and keeps its own doors (Pedidos 2 › Alterar/Incluir/Mudar situação, through DaVinci).
+ORDER_WRITES = ("/api/erp-local/store-sales/comprador",)
 # Produtos (02/12/2026, asked by the owner: "em produtos pode desativar o modo leitura do Bling…
 # qualquer mudança em produtos realmente altera… a leitura fica do jeito que está"). The product
 # register is released for change while Bling is still read. These commands are accepted with
@@ -151,7 +158,7 @@ def state(db):
         "reason": "forçado" if flag == "1" else "desligado" if flag == "0" else "automático",
         "message": message(),
         "read_posts": [*READ_POSTS, *READ_PREFIXES],
-        "writes": [*CONSULTA_WRITES, *(estoque_proprio.ROUTES if own else ())],
+        "writes": [*CONSULTA_WRITES, *ORDER_WRITES, *(estoque_proprio.ROUTES if own else ())],
         "commands": [*PRODUCT_COMMANDS, *(OWN_STOCK_COMMANDS if own else ())],
         # False: the Estoque screen launches and changes codes here, not in Bling.
         "stock_bridge": not own,
@@ -163,7 +170,7 @@ def refuses(method, path):
     writes let through by exact path."""
     if method.upper() in SAFE_METHODS or not path.startswith("/api/erp-local/"):
         return False
-    if path in CONSULTA_WRITES:
+    if path in CONSULTA_WRITES or path in ORDER_WRITES:
         return False
     if path.startswith("/api/erp-local/estoque/") and _own_stock():
         from app.erp_local import estoque_proprio

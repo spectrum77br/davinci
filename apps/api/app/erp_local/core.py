@@ -650,6 +650,11 @@ class LocalERP:
 
             return recipient_capture.apply(self, db, p)
 
+        if kind == "recipient.correct":
+            from app.erp_local import recipient_capture
+
+            return recipient_capture.apply_correction(self, db, key, p)
+
         if kind in native_orders.COMMANDS:
             return native_orders.apply(self, db, p)
 

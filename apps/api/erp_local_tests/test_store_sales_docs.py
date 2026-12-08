@@ -96,7 +96,10 @@ def test_sheet_and_addresses_are_semicolon_csv(erp):
     with erp.connection() as db:
         sheet = store_sales_docs.sheet_csv(db, [PICK])
         addresses = store_sales_docs.addresses_csv(db, [PICK])
-    assert sheet.startswith("﻿Número;Data;Conta;Situação na conta") and "D1;09/11/2026;ML Teste" in sheet
+    assert (
+        sheet.startswith("﻿Número;Data;Conta;Situação na conta")
+        and "D1;09/11/2026;ML Teste" in sheet
+    )
     assert "10,00" in sheet
     assert "Destinatário Teste;12345678909;Rua Um;10;;Centro;São Paulo;SP;01001000" in addresses
 
@@ -191,3 +194,208 @@ def test_while_bling_has_the_sale_its_items_show_the_lot_bling_has(erp):
         assert bling_mirror.with_bling_lots(db, "sem-bling", lines) == lines
         same = bling_mirror.with_bling_lots(db, "D3", [{**lines[0], "quantity": Decimal(1)}])
         assert same[0]["sku"] == "dg078.sp" and "lot_from_bling" not in same[0]
+
+
+# ------------------------------------ the sale's window › Alterar (08/12/2026): buyer by hand
+
+MG_DISTRICT = {
+    "buyer": {"name": "Comprador Teste", "document": "52998224725"},
+    "recipient": {
+        "name": "Destinatário Teste",
+        "street": "Rua Um",
+        "number": "10",
+        "complement": "",
+        "district": "Monte Verde",
+        "city": "Monte Verde",
+        "state": "MG",
+        "postal_code": "37653000",
+        "phone": "",
+    },
+}
+
+
+def keep_incomplete(erp, external, data=MG_DISTRICT):
+    """A reading the store left with something missing, as sale 312343 of 08/12/2026."""
+    with erp.connection() as db:
+        db.execute(
+            "INSERT OR REPLACE INTO native_order_recipients VALUES ('ml','conta',?,0,?,?,?,?)",
+            (
+                external,
+                '["município sem código oficial"]',
+                json.dumps(data),
+                "paid",
+                "2026-11-09T10:05:00",
+            ),
+        )
+
+
+def store_reply(city="Belo Horizonte"):
+    """What Mercado Livre would show for the sale later (channel_recipients.from_ml)."""
+    return {
+        "billing": {
+            "billing_info": {
+                "doc_number": "52998224725",
+                "additional_info": [{"type": "FIRST_NAME", "value": "Da Loja"}],
+            }
+        },
+        "shipment": {
+            "destination": {
+                "receiver_name": "Da Loja",
+                "shipping_address": {
+                    "street_name": "Rua Da Loja",
+                    "street_number": "1",
+                    "neighborhood": {"name": "Centro"},
+                    "city": {"name": city},
+                    "state": {"id": "BR-MG"},
+                    "zip_code": "30110-000",
+                },
+            }
+        },
+    }
+
+
+def shown(erp, number="D1"):
+    with erp.connection() as db:
+        return store_sales_docs.as_json(store_sales_docs.detail(db, "ml", "conta", number))
+
+
+def test_the_buyer_and_the_address_are_corrected_by_hand_and_stay(erp):
+    from app.erp_local import recipient_capture
+
+    observe(erp, "D1", "paid")
+    keep_incomplete(erp, "D1")
+    before = shown(erp)
+    assert before["missing"] == ["município sem código oficial"]
+    assert before["manual"] is False and before["edits"] == []
+    with erp.connection() as db:
+        assert recipient_capture.due(db, "ml", "conta") == {"D1": "paid"}
+
+    done = recipient_capture.correct(
+        erp,
+        "ml",
+        "conta",
+        "D1",
+        {"buyer": {"name": " Comprador Certo "}, "recipient": {"city": "camanducaia"}},
+        "Marco",
+    )
+    assert done == {"changed": ["Cliente", "Cidade"], "ready": True, "missing": []}
+    sale = shown(erp)
+    assert sale["buyer"] == {"name": "Comprador Certo", "document": "52998224725"}
+    # The city as the person typed it, with its official code; the rest as it was.
+    assert sale["recipient"]["city"] == "camanducaia"
+    assert sale["recipient"]["ibge_code"] == "3110509"
+    assert sale["recipient"]["district"] == "Monte Verde" and sale["recipient"]["number"] == "10"
+    assert sale["missing"] == [] and sale["manual"] is True
+    (edit,) = sale["edits"]
+    assert edit["actor"] == "Marco" and edit["fields"] == ["Cliente", "Cidade"] and edit["at"]
+    # The history says who and which fields, never what was typed.
+    with erp.connection() as db:
+        history = db.execute("SELECT * FROM native_order_recipient_edits").fetchall()
+        assert "Comprador Certo" not in json.dumps([tuple(r) for r in history])
+        # The store is not asked again for a buyer a person corrected…
+        assert recipient_capture.due(db, "ml", "conta") == {}
+    # …and what it shows later does not undo the correction.
+    later = recipient_capture.capture(erp, "ml", "conta", "D1", store_reply(), status="paid")
+    assert later == {"kept": True, "ready": True}
+    assert shown(erp)["buyer"]["name"] == "Comprador Certo"
+
+
+def test_a_correction_may_leave_something_missing_and_the_window_says_what(erp):
+    from app.erp_local import recipient_capture
+
+    observe(erp, "D1", "paid")
+    keep_recipient(erp, "D1")
+    done = recipient_capture.correct(
+        erp, "ml", "conta", "D1", {"recipient": {"postal_code": "", "street": "Rua Dois"}}
+    )
+    assert done["changed"] == ["CEP", "Endereço"] and done["ready"] is False
+    assert done["missing"] == ["CEP"]
+    sale = shown(erp)
+    assert sale["missing"] == ["CEP"] and sale["recipient"]["street"] == "Rua Dois"
+    assert sale["manual"] is True and sale["edits"][0]["actor"] == "operador local"
+    # Still by hand: the store's complete reading does not take its place.
+    later = recipient_capture.capture(erp, "ml", "conta", "D1", store_reply(), status="paid")
+    assert later == {"kept": True, "ready": False}
+    # A second correction completes it; both stay in the history, newest first.
+    again = recipient_capture.correct(
+        erp, "ml", "conta", "D1", {"recipient": {"postal_code": "01001-000"}}, "Ana"
+    )
+    assert again == {"changed": ["CEP"], "ready": True, "missing": []}
+    assert [e["actor"] for e in shown(erp)["edits"]] == ["Ana", "operador local"]
+
+
+def test_a_sale_without_any_reading_gets_the_buyer_typed_by_hand(erp):
+    from app.erp_local import recipient_capture
+
+    observe(erp, "D1", "paid")
+    assert shown(erp)["missing"] == ["comprador não guardado"]
+    done = recipient_capture.correct(erp, "ml", "conta", "D1", MG_DISTRICT, "Marco")
+    # Typed with the district as the city: the CEP register may place it or not, as a store's
+    # reading (test_channel_recipients); here nothing else is missing.
+    assert set(done["missing"]) <= {"município sem código oficial"}
+    assert "Cliente" in done["changed"] and "CPF/CNPJ" in done["changed"]
+    sale = shown(erp)
+    assert sale["buyer"] == MG_DISTRICT["buyer"] and sale["manual"] is True
+    assert sale["recipient"]["street"] == "Rua Um" and sale["captured_at"]
+
+
+def test_a_cart_takes_the_correction_in_every_order(erp):
+    from app.erp_local import recipient_capture
+
+    observe(erp, "P1", "paid", pack="CARRINHO")
+    observe(erp, "P2", "paid", pack="CARRINHO")
+    keep_incomplete(erp, "P1")
+    recipient_capture.correct(
+        erp, "ml", "conta", "CARRINHO", {"recipient": {"city": "Camanducaia"}}, "Marco"
+    )
+    with erp.connection() as db:
+        for external in ("P1", "P2"):
+            reading = recipient_capture.for_order(db, "ml", "conta", external)
+            assert reading["manual"] and reading["ready"], external
+            assert reading["recipient"]["city"] == "Camanducaia"
+    assert len(shown(erp, "CARRINHO")["edits"]) == 1
+
+
+def test_a_correction_that_changes_nothing_writes_nothing(erp):
+    from app.erp_local import recipient_capture
+
+    observe(erp, "D1", "paid")
+    keep_recipient(erp, "D1")
+    same = shown(erp)
+    done = recipient_capture.correct(
+        erp,
+        "ml",
+        "conta",
+        "D1",
+        {"buyer": same["buyer"], "recipient": {"city": "São Paulo", "number": "10"}},
+    )
+    assert done == {"changed": [], "ready": True, "missing": []}
+    after = shown(erp)
+    assert after["manual"] is False and after["edits"] == [] and after == same
+
+
+@pytest.mark.parametrize(
+    "body,code",
+    [
+        ({"buyer": {"name": "Jo** Si***"}}, "recipient_masked"),
+        ({"recipient": {"city": "x" * 121}}, "recipient_field"),
+        ({"recipient": {"city": 7}}, "recipient_field"),
+        ({"recipient": {"ibge_code": "3110509"}}, "recipient_fields"),
+        ({"buyer": {"email": "a@b"}}, "recipient_fields"),
+        ({"buyer": "Comprador"}, "recipient_fields"),
+        ("Comprador", "recipient_fields"),
+    ],
+)
+def test_a_correction_refuses_what_is_not_a_buyer_and_changes_nothing(erp, body, code):
+    from app.erp_local import recipient_capture
+
+    observe(erp, "D1", "paid")
+    keep_recipient(erp, "D1")
+    before = shown(erp)
+    with pytest.raises(ERPError) as refused:
+        recipient_capture.correct(erp, "ml", "conta", "D1", body)
+    assert refused.value.code == code and refused.value.status == 422
+    with pytest.raises(ERPError) as missing:
+        recipient_capture.correct(erp, "ml", "conta", "nao-existe", {"buyer": {"name": "A"}})
+    assert missing.value.code == "store_sale_not_found" and missing.value.status == 404
+    assert shown(erp) == before

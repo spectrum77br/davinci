@@ -63,6 +63,17 @@ FOLLOW_POSTS = (
     "/api/erp-local/anuncios/releitura",
     "/api/erp-local/products/descricoes-curtas",
 )
+# Under the follower's prefix, yet a change: the buyer and the delivery address of a sale corrected
+# by hand (recipient_capture.correct, 08/12/2026). A follower reads them and does not change them;
+# administrators and whoever has Expedição here do.
+FOLLOW_WRITES = ("/api/erp-local/store-sales/comprador",)
+
+
+def follows(path):
+    """A POST that someone who only follows may send."""
+    return path.startswith(FOLLOW_POSTS) and path not in FOLLOW_WRITES
+
+
 # Changes made in mass from Produtos 2 › Configuração (M-45, M-47): administrators only, in
 # Cadastros (ROUTE_AREAS: /api/erp-local/catalog). They are the writes consulta lets through.
 ADMIN_ROUTES = (

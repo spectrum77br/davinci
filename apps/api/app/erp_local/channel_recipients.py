@@ -80,6 +80,26 @@ def _finish(buyer, delivery):
     return {"buyer": buyer, "recipient": delivery, "missing": reasons, "ready": not reasons}
 
 
+def by_hand(buyer, delivery):
+    """A buyer and a delivery address a person typed on the sale's window (recipient_capture.
+    correct), checked as a store's reply is: the same reasons stop it and the city gets its
+    official code the same way."""
+    return _finish(
+        {"name": _clean(buyer.get("name")), "document": _digits(buyer.get("document"))},
+        {
+            "name": _clean(delivery.get("name")),
+            "street": _clean(delivery.get("street")),
+            "number": _clean(delivery.get("number")) or "S/N",
+            "complement": _clean(delivery.get("complement")),
+            "district": _clean(delivery.get("district")),
+            "city": _clean(delivery.get("city")),
+            "state": _uf(delivery.get("state")),
+            "postal_code": _digits(delivery.get("postal_code")),
+            "phone": _digits(delivery.get("phone")),
+        },
+    )
+
+
 def _city_by_cep(delivery):
     """A store may name a district or a village as the city (Mercado Livre, 08/12/2026: "Monte
     Verde", a district of Camanducaia/MG, and four more that week). The CEP tells the municipality,

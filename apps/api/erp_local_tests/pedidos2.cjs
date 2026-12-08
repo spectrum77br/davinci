@@ -749,6 +749,70 @@ test('M-178: the Situação opens "Situações do pedido N" at the right (480px)
  d.getElementById('store-sale-back').click();assert.ok(d.querySelector('#pv-bar'));assert.equal(d.querySelector('[data-pv-menu="plataforma"]').textContent.trim(),'Plataforma (1)','a volta mantém os filtros');
 });
 
+test('08/12: the sale window corrects the client and the delivery address by hand — "Alterar cliente e endereço" turns the eleven fields into boxes, Salvar sends them to the ERP only and the window comes back with who changed what; Cancelar, a redraw and a refusal lose nothing',async()=>{
+ const COMPRADOR={buyer:{name:'Comprador Teste',document:'52998224725'},recipient:{name:'Quem Recebe',street:'Rua Um',number:'10',complement:'',district:'Monte Verde',city:'Monte Verde',state:'MG',postal_code:'37653000',phone:''},missing:['município sem código oficial']};
+ const e=await setup(),d=e.d;e.f.comprador=COMPRADOR;
+ const campos=()=>Object.fromEntries([...d.querySelectorAll('.sale-detail .detail-field')].map(c=>[c.querySelector('span').textContent,c.querySelector('input')?'['+c.querySelector('input').value+']':c.querySelector('strong').textContent]));
+ const caixa=nome=>d.querySelector(`#store-sale-buyer-form input[name="${nome}"]`);
+ d.querySelector('[data-store-sale]').click();await settle();
+ // Só leitura como sempre, com o botão novo ao lado do título e o aviso de onde a correção fica.
+ assert.equal(d.querySelector('#store-sale-buyer-form'),null);assert.equal(d.querySelectorAll('.sale-detail input').length,0);
+ assert.equal(campos().Cidade,'Monte Verde');assert.equal(campos()['O que falta na leitura'],'município sem código oficial');assert.ok(!('Corrigido à mão' in campos()));
+ const alterar=d.getElementById('store-sale-edit');assert.equal(alterar.textContent,'Alterar cliente e endereço');assert.equal(alterar.className,'secondary');
+ const aviso=d.querySelector('.sale-detail .source-line').textContent;
+ assert.match(aviso,/fica guardada só no DaVinci/);assert.match(aviso,/a etiqueta e a nota que a loja ou o UpSeller emitem seguem com o dado da loja/);assert.doesNotMatch(aviso,/Somente consulta|feitas lá/);
+ // Alterar: as 2 do cliente e as 9 do endereço viram caixas com o que estava; conta, situação, itens, totais e transporte seguem só leitura.
+ alterar.click();await settle();
+ const nomes=[...d.querySelectorAll('#store-sale-buyer-form input')].map(i=>i.name);
+ assert.deepEqual(nomes,['buyer.name','buyer.document','recipient.name','recipient.postal_code','recipient.state','recipient.city','recipient.district','recipient.street','recipient.number','recipient.complement','recipient.phone']);
+ assert.equal(d.activeElement,caixa('buyer.name'));assert.equal(d.getElementById('store-sale-edit'),null);
+ assert.deepEqual([campos().Cliente,campos().Cidade,campos().Conta,campos()['Situação na conta'],campos()['Total da venda']],['[Comprador Teste]','[Monte Verde]','conta','paid','0,00']);
+ assert.deepEqual([...d.querySelectorAll('#store-sale-buyer-form .form-footer button')].filter(b=>b.id==='store-sale-edit-cancel'||b.type==='submit').map(b=>[b.textContent,b.type,b.className]),[['Cancelar','button','secondary'],['Salvar','submit','']]);
+ for(const i of d.querySelectorAll('#store-sale-buyer-form input'))assert.equal(i.maxLength,120);
+ // A caixa no desenho da janela (sem cor fixa de tema: a borda do foco usa a cor do tema).
+ assert.match(realCss,/\.detail-field input\{[^}]*border:1px solid #c5cfdc[^}]*\}/);assert.match(realCss,/\.detail-field input:focus\{[^}]*border-color:var\(--tema,/);
+ // Cancelar não pede nada e volta ao que estava.
+ e.type(caixa('recipient.city'),'Qualquer');d.getElementById('store-sale-edit-cancel').click();await settle();
+ assert.equal(campos().Cidade,'Monte Verde');assert.equal(e.calls('/api/erp-local/store-sales/comprador').length,0);
+ // O que a pessoa digitou sobrevive a um redesenho da tela (a leitura de minuto em minuto).
+ d.getElementById('store-sale-edit').click();await settle();
+ e.type(caixa('recipient.city'),'Camanducaia');e.type(caixa('buyer.name'),'Comprador Certo');
+ e.w.eval('render()');await settle();
+ assert.equal(caixa('recipient.city').value,'Camanducaia');assert.equal(caixa('buyer.name').value,'Comprador Certo');
+ // Recusa do servidor: o motivo na tela, as caixas como estavam, nada perdido.
+ e.f.compradorResp=[422,{code:'recipient_masked',message:'Cliente: tire os asteriscos. O dado escondido pela loja não serve.'}];
+ d.getElementById('store-sale-buyer-form').dispatchEvent(new e.w.Event('submit',{bubbles:true,cancelable:true}));await settle();
+ assert.equal(e.notice(),'Cliente: tire os asteriscos. O dado escondido pela loja não serve.');assert.equal(caixa('recipient.city').value,'Camanducaia');assert.equal(d.querySelector('#store-sale-buyer-form button[type=submit]').disabled,false);
+ // Salvar: a venda e os onze campos, só para o ERP.
+ e.f.compradorResp=null;const antes=e.lists().length;
+ d.getElementById('store-sale-buyer-form').dispatchEvent(new e.w.Event('submit',{bubbles:true,cancelable:true}));await settle();
+ const pedido=e.calls('/api/erp-local/store-sales/comprador').at(-1);
+ assert.equal(pedido.method,'POST');assert.equal(pedido.headers['X-ERP-Local'],'1');
+ assert.deepEqual(pedido.body,{channel:d.querySelector('.sale-detail')?'ml':'',store:pedido.body.store,number:pedido.body.number,buyer:{name:'Comprador Certo',document:'52998224725'},recipient:{name:'Quem Recebe',postal_code:'37653000',state:'MG',city:'Camanducaia',district:'Monte Verde',street:'Rua Um',number:'10',complement:'',phone:''}});
+ assert.equal(pedido.body.number,d.querySelector('.sale-detail h2').textContent.replace('Pedido de venda - ',''));
+ // A janela volta só leitura com o dado novo, o que falta e quem corrigiu o quê.
+ assert.equal(d.querySelector('#store-sale-buyer-form'),null);assert.equal(e.notice(),'Guardado: Cliente, Cidade.');
+ assert.deepEqual([campos().Cliente,campos().Cidade,campos()['O que falta na leitura']],['Comprador Certo','Camanducaia','Nada']);
+ assert.match(campos()['Corrigido à mão'],/^Marco, 08\/12\/2026,? 14:05: Cliente, Cidade$/);
+ // Salvar sem mudar nada: "Nada mudou." e a lista não é lida de novo por isso.
+ d.getElementById('store-sale-edit').click();await settle();
+ d.getElementById('store-sale-buyer-form').dispatchEvent(new e.w.Event('submit',{bubbles:true,cancelable:true}));await settle();
+ assert.equal(e.notice(),'Nada mudou.');
+ // Voltar: a lista é lida de novo uma vez (o nome do cliente pode ter mudado) e os filtros ficam.
+ d.getElementById('store-sale-back').click();await settle();
+ assert.ok(d.querySelector('#pv-bar'));assert.equal(e.lists().length,antes+1);
+ // Outra venda aberta depois não herda o que se digitava.
+ d.querySelector('[data-store-sale]').click();await settle();d.getElementById('store-sale-edit').click();await settle();
+ e.type(caixa('recipient.district'),'Rascunho');d.getElementById('store-sale-back').click();await settle();
+ d.querySelector('[data-store-sale]').click();await settle();assert.equal(d.querySelector('#store-sale-buyer-form'),null);assert.equal(campos().Bairro,'Monte Verde');
+ // Quem só acompanha (state.me.read_only, a equipe enquanto o Bling cuida das contas) lê e não corrige:
+ // sem o botão, e a linha de baixo diz quem corrige. O administrador e quem tem Expedição veem o botão.
+ e.f.state.me={actor:'equipe@x.com',profile:'acompanhamento',admin:false,read_only:true,areas:['cadastros','vendas','estoque','expedicao','integracoes']};await e.w.eval('refresh()');await settle();
+ assert.equal(d.getElementById('store-sale-edit'),null);assert.match(d.querySelector('.sale-detail .source-line').textContent,/^O cliente e o endereço de entrega são corrigidos aqui por um administrador\. A correção fica guardada só no DaVinci/);
+ e.f.state.me={actor:'ze@x.com',profile:'expedicao',admin:false,areas:['expedicao','vendas']};await e.w.eval('refresh()');await settle();
+ assert.ok(d.getElementById('store-sale-edit'));
+});
+
 test('30/11: Situações do pedido joins the occurrences the reader brought with the changes DaVinci recorded, each change once',async()=>{
  const e=await setup(),d=e.d;
  const oc=(id,data,hora,sid,nome,usuario='HEISENBERG',texto='Situação alterada via API v3')=>({id:String(id),data,hora,situacao:{id:String(sid),nome},usuario,texto});

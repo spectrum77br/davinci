@@ -108,7 +108,7 @@ const REMOVIDO={id:3,quando:'2026-11-30T10:10:00-03:00',data:'30/11/2026',hora:'
 // muda com o OK do dono), para os testes da impressão.
 function fake(opts={}){
  const consulta=opts.consulta===false?{active:false,read_posts:[]}:{active:true,reason:'automático',message:'Modo consulta: o Bling manda.',
-  read_posts:['/api/erp-local/store-sales/tracking','/api/erp-local/store-sales/lista','/api/erp-local/store-sales/excel',...(opts.labels===true?['/api/erp-local/store-sales/labels']:[])],writes:[]};
+  read_posts:['/api/erp-local/store-sales/tracking','/api/erp-local/store-sales/lista','/api/erp-local/store-sales/excel',...(opts.labels===true?['/api/erp-local/store-sales/labels']:[])],writes:['/api/erp-local/store-sales/comprador']};
  const f={calls:[],held:{},total:197,vendas:plain(VENDAS),alt:{},altResp:null,trocarResp:null,resumoResp:null,situacoesResp:null,excelResp:null,labelResp:null,
   // M-188/M-189/M-190: o que a rota das ALTERAÇÕES traz a mais por pedido (pode_incluir, pode_tirar,
   // estoque) e o que as rotas que gravam devolvem depois (`depois`, que passa a valer no GET também).
@@ -160,7 +160,17 @@ function fake(opts={}){
   if(u.pathname==='/api/erp-local/store-sales/excel')return f.excelResp?reply(...f.excelResp):reply(200,{}, {'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
   if(u.pathname==='/api/erp-local/store-sales/labels')return f.labelResp?reply(...f.labelResp):reply(200,{},{'X-Labels-Missing':'0'});
   if(u.pathname==='/api/erp-local/store-sales/tracking')return reply(200,{tracking_number:'BR123',status:'Postado'});
-  if(u.pathname==='/api/erp-local/store-sales/detail')return reply(200,{number:u.searchParams.get('number'),channel:u.searchParams.get('channel'),store_id:u.searchParams.get('store'),store:'conta',status:'paid',items:[],item_count:0,quantity_sum:0,items_total:'0',freight:null,discount:null,order_total:'0',orders:[u.searchParams.get('number')],fulfilled_by:'MERCHANT',recipient:{},buyer:{},missing:[]});
+  // `f.comprador` (08/12/2026): o cliente e o endereço que a janela da venda mostra; o "Alterar cliente
+  // e endereço" grava em /store-sales/comprador e devolve a janela de novo, com o que mudou.
+  const janela=(numero,canal,conta,mais={})=>({number:numero,channel:canal,store_id:conta,store:'conta',status:'paid',items:[],item_count:0,quantity_sum:0,items_total:'0',freight:null,discount:null,order_total:'0',orders:[numero],fulfilled_by:'MERCHANT',recipient:{},buyer:{},missing:[],manual:false,edits:[],...(f.comprador||{}),...mais});
+  if(u.pathname==='/api/erp-local/store-sales/detail')return reply(200,janela(u.searchParams.get('number'),u.searchParams.get('channel'),u.searchParams.get('store')));
+  if(u.pathname==='/api/erp-local/store-sales/comprador'){
+   if(f.compradorResp)return reply(...f.compradorResp);
+   const antes=f.comprador||{},mudou=[];
+   for(const [lado,nomes] of [['buyer',{name:'Cliente',document:'CPF/CNPJ'}],['recipient',{name:'Nome',postal_code:'CEP',state:'UF',city:'Cidade',district:'Bairro',street:'Endereço',number:'Número',complement:'Complemento',phone:'Telefone'}]])for(const [k,nome] of Object.entries(nomes))if(String((antes[lado]||{})[k]??'')!==String((body[lado]||{})[k]??''))mudou.push(nome);
+   f.comprador={...antes,buyer:body.buyer,recipient:body.recipient,missing:[],manual:true,edits:mudou.length?[{actor:'Marco',at:'2026-12-08T17:05:00+00:00',fields:mudou},...(antes.edits||[])]:(antes.edits||[])};
+   return reply(200,janela(body.number,body.channel,body.store,{changed:mudou}));
+  }
   if(u.pathname==='/api/erp-local/store-sales/ocorrencias'){const n=u.searchParams.get('numero');return reply(200,{numero:n,lido_em:f.ocorrencias[n]?'2026-11-30T13:00:00+00:00':null,ocorrencias:f.ocorrencias[n]||[]});}
   if(u.pathname==='/api/erp-local/store-sales/resumo')return f.resumoResp?reply(...f.resumoResp):RESUMO[u.searchParams.get('number')]?reply(200,RESUMO[u.searchParams.get('number')]):reply(200,{number:u.searchParams.get('number'),cliente:{nome:'',endereco:'',cep:'',cidade:''},produtos:null,totais:{produtos:null,desconto:null,total:null}});
   const m=u.pathname.match(/^\/api\/pedidos-venda\/(\d+)\/(situacoes|frete|alteracoes|trocar-produto|incluir-produto|tirar-produto|produtos-com-estoque|situacao|logistica)$/);

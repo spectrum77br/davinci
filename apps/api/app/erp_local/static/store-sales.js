@@ -5,6 +5,21 @@
 let salesView='own',storeSales=null,storeSalesQuery='',storeSalesOffset=0,storeSituation=[6];
 const storeLabelPicks=new Map();
 let storeSaleDetail=null;
+// 08/12/2026 (Marco: "precisamos deixar que alterações aqui na info do pedido da venda seja permitido
+// também"): o cliente e o endereço de entrega da janela da venda corrigidos à mão. Enquanto a pessoa
+// digita, o que ela escreveu fica aqui (`de` diz de qual venda), para um redesenho da tela não apagar.
+// Grava só na leitura do comprador que o ERP guarda (POST /api/erp-local/store-sales/comprador): nada
+// vai ao Bling, à loja ou ao UpSeller, e a leitura seguinte da loja não desfaz.
+let storeSaleEdit=null,storeSaleChanged=false;
+const SALE_EDIT_FIELDS={buyer:[['name','Cliente',true],['document','CPF/CNPJ']],recipient:[['name','Nome',true],['postal_code','CEP'],['state','UF'],['city','Cidade'],['district','Bairro'],['street','Endereço',true],['number','Número'],['complement','Complemento'],['phone','Telefone']]};
+// Quem corrige: o administrador e quem tem Expedição no ERP. Quem só acompanha (state.me.read_only) não
+// vê o botão; sem saber quem é, vale a recusa do servidor.
+const saleEditAllowed=()=>!state?.me||!state.me.read_only;
+const saleEditKey=d=>[d.channel,d.store_id,d.number].join('|');
+function saleEditStart(d){
+  storeSaleEdit={de:saleEditKey(d),buyer:{},recipient:{}};
+  for(const side of ['buyer','recipient'])for(const [key] of SALE_EDIT_FIELDS[side])storeSaleEdit[side][key]=String((d[side]||{})[key]??'');
+}
 const channelNames={ml:'Mercado Livre',shopee:'Shopee',tiktok:'TikTok Shop',amazon:'Amazon',magalu:'Magalu',carrefour:'Carrefour',temu:'Temu',shein:'Shein',aliexpress:'AliExpress'};
 // Own simple marks in each marketplace's color, so the store reads at a glance like in Bling.
 // The same marks DaVinci's Atendimento uses (AtendimentoIconePlataforma.vue), so the team sees
@@ -103,22 +118,44 @@ function storeSaleDetailPage(d){
   const fc=(label,value,wide)=>`<div class="detail-field${wide?' wide':''}"><span>${label}</span><strong>${value===undefined||value===null||value===''?'—':copyText(String(value),label.toLowerCase())}</strong></div>`;
   const grid=fields=>`<div class="detail-grid">${fields.join('')}</div>`,r=d.recipient||{},b=d.buyer||{},money=v=>v===null||v===undefined?'—':brl(v).replace(/^R\$\s*/,'');
   const pickJson=esc(JSON.stringify({channel:d.channel,store:d.store_id,number:d.number}));
+  if(storeSaleEdit&&storeSaleEdit.de!==saleEditKey(d))storeSaleEdit=null;
+  const editing=!!storeSaleEdit;
+  const fe=(side,[key,label,wide])=>`<label class="detail-field${wide?' wide':''}"><span>${label}</span><input type="text" name="${side}.${key}" value="${esc(storeSaleEdit[side][key])}" maxlength="120" autocomplete="off"></label>`;
+  const edits=(d.edits||[]).map(x=>`${x.actor}, ${when(x.at)}: ${x.fields.join(', ')}`).join(' · ');
     const items=rowsHtml(d.items.map(i=>[esc(i.name||i.seller_sku||'Sem descrição')+(i.linked?'':' <span class="badge warn">sem vínculo</span>'),esc(i.sku||i.seller_sku||'—')+(i.lot_from_bling?' <span class="badge" title="Lote que está no Bling">lote do Bling</span>':''),'UN',esc(i.quantity||'—'),money(i.unit_price),money(i.total)]));
-  return `<section class="panel sale-detail"><div class="sale-detail-head"><button type="button" class="secondary" id="store-sale-back">Voltar</button><h2>Pedido de venda - ${esc(d.number)}</h2><span class="store-cell">${storeMark(d.channel)}${esc(d.store)}</span></div>
-<h3>Dados do cliente</h3>${grid([f('Cliente',b.name,true),f('CPF/CNPJ',b.document),f('Conta',d.store),f('Situação na conta',d.status)])}
+  return `<section class="panel sale-detail">${editing?'<form id="store-sale-buyer-form">':''}<div class="sale-detail-head"><button type="button" class="secondary" id="store-sale-back">Voltar</button><h2>Pedido de venda - ${esc(d.number)}</h2>${editing||!saleEditAllowed()?'':'<button type="button" class="secondary" id="store-sale-edit" title="Corrigir o cliente e o endereço de entrega desta venda. Fica guardado só aqui.">Alterar cliente e endereço</button>'}<span class="store-cell">${storeMark(d.channel)}${esc(d.store)}</span></div>
+<h3>Dados do cliente</h3>${grid(editing?[...SALE_EDIT_FIELDS.buyer.map(x=>fe('buyer',x)),f('Conta',d.store),f('Situação na conta',d.status)]:[f('Cliente',b.name,true),f('CPF/CNPJ',b.document),f('Conta',d.store),f('Situação na conta',d.status)])}
 <div class="reference-tabs"><button class="active">Itens do pedido de venda</button></div>${table(['Descrição','Código','Un','Quantidade','Preço un','Preço total'],items)}
 <h3>Totais</h3>${grid([f('Nº de itens',d.item_count),f('Soma das quantidades',d.quantity_sum),f('Total dos itens',money(d.items_total)),f('Frete',d.freight===null?'—':money(d.freight)),f('Desconto',d.discount===null?'—':money(d.discount)),f('Total da venda',money(d.order_total))])}
 <h3>Detalhes da venda</h3>${grid([fc('Número do pedido',d.number),f('Data da venda',d.created_at?d.created_at.slice(0,10).split('-').reverse().join('/'):''),fc('Número loja virtual',d.orders.join(', '),true),f('Origem canal venda',channelNames[d.channel]||d.channel)])}
 <h3>Transportador</h3>${grid([f('Logística',d.fulfilled_by.split(', ').map(v=>({MERCHANT:'Envio pelo vendedor',SELLER:'Envio pelo vendedor',FULFILLMENT:'Full (estoque na loja)',FULL:'Full (estoque na loja)',FBA:'Full (estoque na loja)',PLATFORM:'Full (estoque na loja)'}[v.toUpperCase()]||v)).join(', ')),f('Serviço',channelNames[d.channel]?'Logística '+channelNames[d.channel]:'')])}<div class="form-footer"><button type="button" class="secondary" data-tracking='${pickJson}'>Rastreio</button><button type="button" data-detail-label='${pickJson}'>Imprimir etiqueta</button></div>
-<h3>Endereço de entrega</h3>${grid([f('Nome',r.name,true),f('CEP',r.postal_code),f('UF',r.state),f('Cidade',r.city),f('Bairro',r.district),f('Endereço',r.street,true),f('Número',r.number),f('Complemento',r.complement),f('Telefone',r.phone)])}
-<h3>Dados adicionais</h3>${grid([f('Comprador guardado em',d.captured_at?when(d.captured_at):''),f('O que falta na leitura',(d.missing||[]).join(', ')||'Nada',true)])}
-<p class="source-line">Somente consulta. Enquanto o Bling cuida desta conta, mudanças no pedido continuam sendo feitas lá.</p></section>`;
+<h3>Endereço de entrega</h3>${editing?grid(SALE_EDIT_FIELDS.recipient.map(x=>fe('recipient',x)))+'<div class="form-footer"><button type="button" class="secondary" id="store-sale-edit-cancel">Cancelar</button><button type="submit">Salvar</button></div>':grid([f('Nome',r.name,true),f('CEP',r.postal_code),f('UF',r.state),f('Cidade',r.city),f('Bairro',r.district),f('Endereço',r.street,true),f('Número',r.number),f('Complemento',r.complement),f('Telefone',r.phone)])}
+<h3>Dados adicionais</h3>${grid([f('Comprador guardado em',d.captured_at?when(d.captured_at):''),f('O que falta na leitura',(d.missing||[]).join(', ')||'Nada',true),...(edits?[f('Corrigido à mão',edits,true)]:[])])}
+<p class="source-line">${saleEditAllowed()?'O cliente e o endereço de entrega podem ser corrigidos aqui (Alterar cliente e endereço).':'O cliente e o endereço de entrega são corrigidos aqui por um administrador.'} A correção fica guardada só no DaVinci: a etiqueta e a nota que a loja ou o UpSeller emitem seguem com o dado da loja. Os itens e a situação mudam pelo painel do pedido, na lista. Valores, números e transporte vêm da loja.</p>${editing?'</form>':''}</section>`;
 }
+document.addEventListener('input',e=>{
+  const field=e.target.closest?.('#store-sale-buyer-form input');if(!field||!storeSaleEdit)return;
+  const [side,key]=field.name.split('.');if(storeSaleEdit[side]&&key in storeSaleEdit[side])storeSaleEdit[side][key]=field.value;
+});
+document.addEventListener('submit',async e=>{
+  if(e.target.getAttribute('id')!=='store-sale-buyer-form'||!storeSaleEdit||!storeSaleDetail)return;
+  e.preventDefault();
+  const d=storeSaleDetail,button=e.target.querySelector('button[type=submit]');if(button)button.disabled=true;
+  let r,reply;
+  try{r=await storePost('/api/erp-local/store-sales/comprador',{channel:d.channel,store:d.store_id,number:d.number,buyer:storeSaleEdit.buyer,recipient:storeSaleEdit.recipient});reply=await r.json();}
+  catch{r=null;reply={};}
+  if(!r?.ok){if(button)button.disabled=false;message(reply.message||'Não foi possível guardar agora. Nada mudou.',true);return;}
+  if(storeSaleDetail!==d)return;
+  storeSaleDetail=reply;storeSaleEdit=null;if(reply.changed?.length)storeSaleChanged=true;render();
+  message(reply.changed?.length?`Guardado: ${reply.changed.join(', ')}.${reply.missing?.length?' Ainda falta: '+reply.missing.join(', ')+'.':''}`:'Nada mudou.');
+});
 async function downloadBlob(r,name){const url=URL.createObjectURL(await r.blob()),a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),5000);}
 document.addEventListener('click',async e=>{
   const open=e.target.closest('[data-store-sale]');
-  if(open){const p=JSON.parse(open.dataset.storeSale);const r=await fetch(`/api/erp-local/store-sales/detail?channel=${encodeURIComponent(p.channel)}&store=${encodeURIComponent(p.store)}&number=${encodeURIComponent(p.number)}`);const reply=await r.json();if(!r.ok){message(reply.message||'Venda indisponível.',true);return;}storeSaleDetail=reply;render();window.scrollTo(0,0);}
-  if(e.target.closest('#store-sale-back')){storeSaleDetail=null;render();}
+  if(open){storeSaleEdit=null;const p=JSON.parse(open.dataset.storeSale);const r=await fetch(`/api/erp-local/store-sales/detail?channel=${encodeURIComponent(p.channel)}&store=${encodeURIComponent(p.store)}&number=${encodeURIComponent(p.number)}`);const reply=await r.json();if(!r.ok){message(reply.message||'Venda indisponível.',true);return;}storeSaleDetail=reply;render();window.scrollTo(0,0);}
+  if(e.target.closest('#store-sale-back')){storeSaleDetail=null;storeSaleEdit=null;render();if(storeSaleChanged){storeSaleChanged=false;if(typeof pvRetry==='function')pvRetry();}}
+  if(e.target.closest('#store-sale-edit')&&storeSaleDetail&&saleEditAllowed()){saleEditStart(storeSaleDetail);render();document.querySelector('#store-sale-buyer-form input')?.focus();}
+  if(e.target.closest('#store-sale-edit-cancel')){storeSaleEdit=null;render();}
   const one=e.target.closest('[data-detail-label]');
   if(one){const r=await storePost('/api/erp-local/store-sales/labels',{items:[JSON.parse(one.dataset.detailLabel)]});if(!r.ok){const reply=await r.json();message(reply.message||'Etiqueta indisponível.',true);return;}if(Number(r.headers.get('X-Labels-Missing')||0)){message('Etiqueta ainda não disponível na conta.',true);return;}await downloadBlob(r,'etiqueta.pdf');}
   const paper=e.target.closest('[data-paper]');
