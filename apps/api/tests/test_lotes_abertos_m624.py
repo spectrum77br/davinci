@@ -319,10 +319,110 @@ def test_o_limite_da_copia(tmp_path):
         lida = datetime.fromisoformat(
             con.execute("SELECT lida_em FROM compras_lotes_abertos").fetchone()[0]
         )
+        # 07/12/2026 (M-624): a volta mais lenta vista na produção (11/11/2026, perto do meio-dia:
+        # 18 min entre duas voltas, 16,8 só na leitura das lojas) não pode recusar exclusão.
+        assert la.copia(con, lida + timedelta(minutes=18)) == {"x1.ci": {"LT1": 3}}
         assert la.copia(con, lida + la.VALIDADE) == {"x1.ci": {"LT1": 3}}
         with pytest.raises(ERPError, match=AVISO):
             la.copia(con, lida + la.VALIDADE + timedelta(seconds=1))
-    assert la.VALIDADE == timedelta(minutes=15)
+    assert la.VALIDADE == timedelta(minutes=30)
+
+
+class _FimDoTesteError(Exception):
+    pass
+
+
+def test_o_robo_le_os_lotes_no_comeco_de_cada_volta_e_de_novo_depois_das_lojas(
+    tmp_path, monkeypatch
+):
+    """07/12/2026 (M-624): perto do meio-dia a leitura das lojas da volta completa chega a ~17 min
+    (a Shopee, 11/11/2026). O robô lê os lotes no começo de cada volta, rápida ou completa, e, na
+    completa, de novo logo depois das lojas e antes do espelho: a leitura lenta das lojas não
+    envelhece a cópia. Aqui o laço de verdade (service_loop.main), com o resto trocado por nada."""
+    from argparse import Namespace
+
+    from app.erp_local import (
+        bling_mirror,
+        bling_objects,
+        bling_old_orders,
+        bling_payables,
+        pii,
+        recipient_capture,
+        reference,
+        service_loop,
+        tags_envio,
+    )
+
+    passos: list[str] = []
+
+    def nada(*_a, **_k):
+        return None
+
+    def recusa_referencia(*_a, **_k):
+        raise ERPError("teste", "sem referência no teste")
+
+    def lojas(_erp, *, channels=None, **_k):
+        passos.append("lojas rápidas" if channels else "lojas todas")
+        return {}
+
+    def pausa(_segundos):
+        passos.append("pausa")
+        if passos.count("pausa") == 2:
+            raise _FimDoTesteError
+
+    monkeypatch.setenv("ERP_READ_TRANSPORT", "local")
+    monkeypatch.delenv(recipient_capture.CAPTURE_ENV, raising=False)
+    monkeypatch.setattr(
+        service_loop,
+        "arguments",
+        lambda: Namespace(
+            database=tmp_path / "robo.sqlite3",
+            every=300,
+            orders_every=60,
+            stock_every=0,
+            reserva_every=0,
+            baixa_every=0,
+        ),
+    )
+    monkeypatch.setattr(service_loop.native_ingest, "release_leases", lambda _erp: {})
+    for nome in ("start_stock_loop", "start_reserva_loop", "start_baixa_loop", "daily_check"):
+        monkeypatch.setattr(service_loop, nome, nada)
+    monkeypatch.setattr(service_loop, "estoque_bridge", lambda: False)
+    for nome in ("adopt_new_stores", "adopt_bling_copy_stores", "link_reviewed_stores"):
+        monkeypatch.setattr(service_loop, nome, lambda _erp: [])
+    monkeypatch.setattr(service_loop, "revive_renewed", lambda _erp: [])
+    monkeypatch.setattr(service_loop, "deliver_notices", lambda _erp: {})
+    monkeypatch.setattr(service_loop, "reference_reread", lambda _erp, _state: {})
+    monkeypatch.setattr(service_loop, "copy_follow", lambda _erp, _state: {})
+    monkeypatch.setattr(service_loop, "once", lojas)
+    monkeypatch.setattr(reference, "LocalReference", nada)
+    monkeypatch.setattr(reference, "ReferenceStore", recusa_referencia)
+    monkeypatch.setattr(bling_payables, "run", lambda _erp: {"state": "recent"})
+    monkeypatch.setattr(bling_objects, "run", lambda _erp: {"state": "read_ok"})
+    monkeypatch.setattr(pii, "purge", lambda _erp: {})
+    monkeypatch.setattr(bling_mirror, "run", lambda _erp: passos.append("espelho") or {})
+    monkeypatch.setattr(bling_old_orders, "run", nada)
+    monkeypatch.setattr(tags_envio, "atualizar", lambda _erp: passos.append("tags"))
+    monkeypatch.setattr(la, "atualizar", lambda _erp: passos.append("lotes"))
+    monkeypatch.setattr(service_loop.time, "sleep", pausa)
+
+    with pytest.raises(_FimDoTesteError):
+        service_loop.main()
+
+    assert passos == [
+        # Volta completa (a primeira): no começo e de novo logo depois das lojas, antes do espelho.
+        "tags",
+        "lotes",
+        "lojas todas",
+        "lotes",
+        "espelho",
+        "pausa",
+        # Volta rápida: só no começo.
+        "tags",
+        "lotes",
+        "lojas rápidas",
+        "pausa",
+    ]
 
 
 def test_leitura_do_robo_falhando_mantem_a_copia_anterior(tmp_path, caplog):

@@ -1061,7 +1061,8 @@ def main():
             # M-355: Cadastros › Tag de envio, for a save that goes to every tag of the product.
             tags_envio.atualizar(erp)
             # 07/12/2026 (M-624): os lotes abertos da Compras, que o product.delete confere; a cada
-            # volta, rápida ou completa (a cópia vale lotes_abertos.VALIDADE).
+            # volta, rápida ou completa (a cópia vale lotes_abertos.VALIDADE). Na completa, de novo
+            # depois da leitura das lojas, lá embaixo.
             lotes_abertos.atualizar(erp)
         if not full:
             if os.environ.get("ERP_READ_TRANSPORT") == "local":
@@ -1170,6 +1171,10 @@ def main():
         for account, result in once(erp).items():
             log.info("%s %s", account, result.get("reception", result).get("state"))
         if os.environ.get("ERP_READ_TRANSPORT") == "local":
+            # 07/12/2026 (M-624): os lotes da Compras de novo, antes do espelho. Perto do meio-dia
+            # a leitura das lojas da volta completa chega a ~17 min (a Shopee; 11/11/2026), e a
+            # leitura do começo da volta envelhecia esse tempo todo (lotes_abertos.VALIDADE).
+            lotes_abertos.atualizar(erp)
             from app.erp_local import bling_mirror
 
             log.info("espelho do Bling %s", bling_mirror.run(erp))

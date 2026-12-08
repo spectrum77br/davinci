@@ -6,7 +6,8 @@ fechar."
 
 Quem tem os lotes é o DaVinci (import_lotes/import_lote_items da tela Compras). O serviço do ERP
 não lê o banco do DaVinci; só o robô (erp_worker, ERP_READ_TRANSPORT=local) lê. Como as tags de
-envio (tags_envio.py, M-355), o robô lê os lotes a cada rodada, só leitura, e guarda aqui a última
+envio (tags_envio.py, M-355), o robô lê os lotes no começo de cada volta e, na volta completa, de
+novo logo depois da leitura das lojas (service_loop.main), só leitura, e guarda aqui a última
 leitura, com a hora (`lida_em`). Leitura que falha não apaga a anterior e nunca para a rodada.
 
 O product.delete (product_actions._remove) e a rota POST /api/erp-local/produtos/recusas usam a
@@ -48,13 +49,18 @@ LOTES_SQL = (
     " WHERE l.fechamento IS NULL AND btrim(p.sku)<>''"
     " GROUP BY 1,2 HAVING sum(i.quantidade)>0) x"
 )
-# 07/12/2026 (M-624): por quanto tempo a cópia vale. Nos registros do robô de 07/12 (21:43 a
-# 23:17), a rodada rápida (só pedidos de ML, Shopee e TikTok) dura menos de 1 min mais a pausa de
-# 60 s; a rodada completa vem a cada 6 a 8 min (fim do "espelho do Bling" às 22:54, 23:01, 23:08,
-# 23:16) e leva de 3 a 6 min do começo ao fim, com a pausa. Como a leitura é a primeira coisa de
-# cada volta, o maior intervalo visto entre duas leituras foi de ~8 min. 15 min = quase duas
-# voltas completas: passou disso, o robô parou ou travou, e a cópia não serve para liberar exclusão.
-VALIDADE = timedelta(minutes=15)
+# 07/12/2026 (M-624): por quanto tempo a cópia vale. Medido no histórico de leituras das lojas do
+# robô (ingest_runs do ERP, 06/11 a 07/12/2026, só leitura; o começo de cada volta): a volta rápida
+# (pedidos de ML, Shopee e TikTok) vem a cada ~2 min (3,4 min em 95% das vezes) e a completa a cada
+# ~3 min (5,1 min em 95%). Mas uma vez por dia, perto do meio-dia de Brasília (14:20 a 15:10 UTC),
+# a releitura diária da Shopee deixa a volta completa bem mais lenta: entre o começo de uma volta e
+# o da seguinte, 18 min em 11/11 (só a leitura das lojas levou 16,8 min), 14,5 min em 13/11, 13,4
+# em 12/11, 11,7 em 30/11 e 14,2 em 07/12. Por isso o robô lê os lotes no começo de cada volta e,
+# na completa, de novo logo depois das lojas (service_loop.main), mas a leitura das lojas sozinha
+# já passa de 15 min num dia como 11/11. 30 min = quase o dobro da volta mais lenta vista: passou
+# disso, o robô parou, travou ou está sendo publicado (24/11, ~34 min sem volta durante uma
+# publicação), e a cópia não serve para liberar exclusão.
+VALIDADE = timedelta(minutes=30)
 AVISO = "Não deu para conferir os lotes da Compras agora. Tente de novo."
 ESTOQUE = "{n} no estoque"
 NO_LOTE = "{n} no lote {lote}"
@@ -91,9 +97,10 @@ def guardar(erp, linhas):
 
 
 def atualizar(erp, reader=None):
-    """Lê os lotes abertos no DaVinci (só leitura) e guarda, com a hora, a cada rodada do robô,
-    mesmo sem mudança (a hora diz que a cópia está em dia). Sem resposta ou com resposta estranha,
-    fica a última leitura; nunca para a rodada do robô."""
+    """Lê os lotes abertos no DaVinci (só leitura) e guarda, com a hora, a cada volta do robô (e,
+    na completa, de novo depois das lojas), mesmo sem mudança (a hora diz que a cópia está em
+    dia). Sem resposta ou com resposta estranha, fica a última leitura; nunca para a rodada do
+    robô."""
     try:
         if reader is None:
             from app.erp_local.bling_mirror import read_local as reader
