@@ -951,7 +951,8 @@ def _date(body, name):
 # header of Data (the purchase) or of Número (the system's number). Absent = newest purchase first,
 # as always. The page is cut after the order, and the Excel follows it.
 DEFAULT_ORDER = "data_desc"
-ORDERS = (DEFAULT_ORDER, "data_asc", "numero_asc", "numero_desc")
+# Qtd (same day, beside the QTD of Controle de Estoque): the units of the sale, its items summed.
+ORDERS = (DEFAULT_ORDER, "data_asc", "numero_asc", "numero_desc", "qtd_desc", "qtd_asc")
 
 
 def _order(body):
@@ -966,6 +967,12 @@ def _order(body):
 def _system_number(row):
     number = str(row["bling_number"] or "")
     return int(number) if number.isdigit() else None
+
+
+def _units_sold(row):
+    units = [_decimal(str(i.get("quantidade") or "").replace(",", ".")) for i in row["itens"]]
+    units = [u for u in units if u is not None]
+    return sum(units) if units else None
 
 
 def ordered(chosen, order):
@@ -983,6 +990,12 @@ def ordered(chosen, order):
                 (number := _system_number(s)) is None,
                 sign * (number or 0),
             ),
+        )
+    if order in ("qtd_asc", "qtd_desc"):
+        sign = 1 if order == "qtd_asc" else -1
+        return sorted(
+            chosen,
+            key=lambda s: ((units := _units_sold(s)) is None, sign * (units or 0)),
         )
     return chosen
 

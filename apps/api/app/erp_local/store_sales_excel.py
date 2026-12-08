@@ -26,6 +26,7 @@ COLUMNS = {
     "pedido_marketplace": ("Pedido marketplace", 24),
     "produtos": ("Produtos", 48),
     "sku": ("Código", 26),
+    "qtd": ("Qtd", 8),
     "produtos_categoria": ("Produtos categoria", 20),
     "produtos_condicoes": ("Produtos condições", 20),
     "centro_custo": ("Centro de custo", 20),
@@ -108,6 +109,18 @@ def _times(quantity):
     return f"{quantity}× " if many else ""
 
 
+def _quantity(items):
+    """Qtd: a number in the cell for the sale of one item, so the column sums; with several
+    items, one quantity per line beside its product, as the other columns of items."""
+    if len(items) == 1:
+        try:
+            number = Decimal(str(items[0]["quantidade"]).replace(",", "."))
+        except InvalidOperation:
+            return EMPTY
+        return int(number) if number == number.to_integral_value() else float(number)
+    return _lines([i["quantidade"] for i in items])
+
+
 def _lines(values):
     shown = [v or EMPTY for v in values]
     return "\n".join(shown) if shown else EMPTY
@@ -137,6 +150,7 @@ def _cells(row, keys, situations, por_sku, chamados):
         "pedido_marketplace": lambda: row["number"] or EMPTY,
         "produtos": lambda: per_item(lambda i: _times(i["quantidade"]) + (i["nome"] or i["sku"])),
         "sku": lambda: per_item(lambda i: _times(i["quantidade"]) + i["sku"] if i["sku"] else ""),
+        "qtd": lambda: _quantity(items),
         "produtos_categoria": lambda: per_item(lambda i: i["categoria"]),
         "produtos_condicoes": lambda: per_item(
             lambda i: terms.get(store_sales_filtros.fold(i["sku"]), "")

@@ -706,6 +706,12 @@ def test_total_is_what_passes_and_the_page_is_cut_after(base):
     assert numbers(reply) == ["261130KQCTTCRB", "2000016301250687"]
 
 
+# Qtd: the units of the sale (V2 has 2 of one item, 310854 two items of 1; the others, 1). The
+# same quantity stays newest first, in both directions.
+QTD_DESC = ["V2", "2000016301250687", "261130KQCTTCRB", "V3"]
+QTD_ASC = ["261130KQCTTCRB", "V3", "V2", "2000016301250687"]
+
+
 # 08/12/2026 (Marco, beside the Controle de Estoque list): the order asked by clicking the header.
 @pytest.mark.parametrize(
     ("ordem", "expected"),
@@ -716,6 +722,8 @@ def test_total_is_what_passes_and_the_page_is_cut_after(base):
         # 310854 and 311299; the two without the system's number go last, newest first.
         ("numero_asc", ["2000016301250687", "261130KQCTTCRB", "V2", "V3"]),
         ("numero_desc", ["261130KQCTTCRB", "2000016301250687", "V2", "V3"]),
+        ("qtd_desc", QTD_DESC),
+        ("qtd_asc", QTD_ASC),
     ],
 )
 def test_the_list_comes_in_the_order_asked(base, ordem, expected):

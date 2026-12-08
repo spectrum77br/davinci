@@ -432,18 +432,18 @@ test('M-257: one function only — the Data shortcuts and the day count are defi
  assert.equal(duas.diasAntes.length,2);assert.equal(duas.atalhos.length,2);
 });
 
-test('M-177: Layout has the 25 columns in table order (M-469; the 10 of M-177, Logística, of 03/12, and the 4 of 08/12 off; Previsão de entrega and Status na plataforma, of 01/12, and Imprimir etiqueta, of 08/12, on), shows them in screen order with the asked widths, and one line per item',async()=>{
+test('M-177: Layout has the 26 columns in table order (M-469; the 10 of M-177, Logística, of 03/12, and the 4 and Qtd of 08/12 off; Previsão de entrega and Status na plataforma, of 01/12, and Imprimir etiqueta, of 08/12, on), shows them in screen order with the asked widths, and one line per item',async()=>{
  const e=await setup({labels:true}),d=e.d;
  const box=e.menu('layout');
  assert.deepEqual([...box.querySelectorAll('[data-pv-layout-row]')].map(r=>[r.querySelector('label').textContent,r.querySelector('input').checked]),[
-  ['Data',true],['Cliente',true],['Total (R$)',true],['Situação',true],['Status na plataforma',true],['Envio',true],['Logística',false],['Previsão de entrega',true],['Conta',true],['Horário de corte',false],['Número',false],['Produtos',false],['Código',false],
+  ['Data',true],['Cliente',true],['Total (R$)',true],['Situação',true],['Status na plataforma',true],['Envio',true],['Logística',false],['Previsão de entrega',true],['Conta',true],['Horário de corte',false],['Número',false],['Produtos',false],['Código',false],['Qtd',false],
   ['Produtos categoria',false],['Produtos condições',false],['Centro de custo',false],['Tag de envio',false],['CEP',false],['Imprimir etiqueta',true],['Etiqueta',false],['Impressão',false],['Rastreamento',false],['Chamado',false],['Vídeo envio',false],['Vídeo devolução',false]]);
  // "Filtrar" nas novas menos CEP, e na Logística (03/12/2026: o filtro dela saiu da barra); as de antes filtram pela barra.
  assert.deepEqual([...box.querySelectorAll('[data-pv-layout-filter]')].map(b=>b.dataset.pvLayoutFilter).sort(),['centro_custo','chamado','etiqueta','logistica','produtos','produtos_categoria','produtos_condicoes','rastreamento','sku','tag_envio']);
  d.querySelector('[data-pv-layout-all]').click();await settle();await settle();
- assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Total (R$)','Situação','Status','Envio','Logística','Prev. entrega','Conta','Corte','Número','Produtos','Código','Produtos categoria','Produtos condições','Centro de custo','Tag de envio','CEP','Imprimir','Etiqueta','Impressão','Rastreamento','Chamado','Vídeo envio','Vídeo devolução']);
- assert.deepEqual([...d.querySelectorAll('table.pv-grid col')].slice(7).map(c=>e.css(c).width),['104px','170px','96px','170px','96px','78px','300px','170px','130px','130px','130px','130px','90px','104px','156px','96px','170px','104px','96px','116px','auto']);
- assert.equal(d.querySelector('table.pv-grid').style.minWidth,`${34+214+88+210+96+196+150+104+170+96+170+96+78+300+170+130*4+90+104+156+96+170+104+96+116}px`);assert.equal(d.querySelector('table.pv-grid').style.width,'100%');
+ assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Total (R$)','Situação','Status','Envio','Logística','Prev. entrega','Conta','Corte','Número','Produtos','Código','Qtd','Produtos categoria','Produtos condições','Centro de custo','Tag de envio','CEP','Imprimir','Etiqueta','Impressão','Rastreamento','Chamado','Vídeo envio','Vídeo devolução']);
+ assert.deepEqual([...d.querySelectorAll('table.pv-grid col')].slice(7).map(c=>e.css(c).width),['104px','170px','96px','170px','96px','78px','300px','170px','64px','130px','130px','130px','130px','90px','104px','156px','96px','170px','104px','96px','116px','auto']);
+ assert.equal(d.querySelector('table.pv-grid').style.minWidth,`${34+214+88+210+96+196+150+104+170+96+170+96+78+300+170+64+130*4+90+104+156+96+170+104+96+116}px`);assert.equal(d.querySelector('table.pv-grid').style.width,'100%');
  assert.equal(e.cell('261130KQCTTCRB','Número').textContent,'311299','marcado no Layout, o número do sistema aparece');
  assert.equal(JSON.parse(e.w.localStorage.getItem('erp.pedidos2.colunas')).chamado,true,'a escolha fica neste navegador');
  // 310854: dois kits, um por linha, "2× " no de quantidade 2; kit numa linha com os de dentro na dica.
@@ -451,6 +451,9 @@ test('M-177: Layout has the 25 columns in table order (M-469; the 10 of M-177, L
  assert.deepEqual([...prod.querySelectorAll('.pv-linha')].map(l=>l.textContent),['Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Preto','2× Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Rosa']);
  assert.match(prod.querySelectorAll('.pv-linha')[1].title,/Mala 16 Rosa \(b112\.16\)/);
  assert.deepEqual([...e.cell('2000016301250687','Código').querySelectorAll('.pv-linha')].map(l=>l.textContent),['b115.16.20.24','b112.16.20.24']);assert.ok(e.cell('2000016301250687','Código').classList.contains('pv-mono'));
+ // Qtd (08/12/2026): a quantidade de cada item, na linha do produto e do código dele; a dica é a do item.
+ assert.deepEqual([...e.cell('2000016301250687','Qtd').querySelectorAll('.pv-linha')].map(l=>l.textContent),['1','2']);assert.match(e.cell('2000016301250687','Qtd').querySelectorAll('.pv-linha')[1].title,/Mala 16 Rosa \(b112\.16\)/);
+ assert.deepEqual([...e.cell('261130KQCTTCRB','Qtd').querySelectorAll('.pv-linha')].map(l=>l.textContent).length,[...e.cell('261130KQCTTCRB','Código').querySelectorAll('.pv-linha')].length);
  assert.deepEqual([...e.cell('2000016301250687','Produtos categoria').querySelectorAll('.pv-linha')].map(l=>l.textContent),['Mala Kit','Mala Kit']);
  assert.deepEqual([...e.cell('2000016301250687','Tag de envio').querySelectorAll('.pv-linha')].map(l=>l.textContent),['—','—']);
  // Centro de custo e condições vêm do DaVinci (o mesmo corpo do Produtos 2), item a item.
@@ -481,7 +484,7 @@ test('M-177: Layout has the 25 columns in table order (M-469; the 10 of M-177, L
 // M-469 (04/12/2026): a ordem das colunas pelo Layout, com a função comum da M-466 (app.js; o arrasto em si está no
 // ui.cjs). O jsdom não tem tela: o menu ganha aqui linhas de 24px, uma embaixo da outra.
 const M469_ORDEM='erp.pedidos2.colunas_ordem',M469_COLUNAS='erp.pedidos2.colunas',M469_PRODUTOS='["cost","condicao"]';
-const m469Fabrica=['data','cliente','total','situacao','status','envio','logistica','previsao_entrega','conta','corte','numero','produtos','sku','produtos_categoria','produtos_condicoes','centro_custo','tag_envio','cep','imprimir','etiqueta','impressao','rastreamento','chamado','video_envio','video_devolucao'];
+const m469Fabrica=['data','cliente','total','situacao','status','envio','logistica','previsao_entrega','conta','corte','numero','produtos','sku','qtd','produtos_categoria','produtos_condicoes','centro_custo','tag_envio','cep','imprimir','etiqueta','impressao','rastreamento','chamado','video_envio','video_devolucao'];
 const m469Antes=(chave,de)=>{const r=m469Fabrica.filter(k=>k!==chave);r.splice(r.indexOf(de),0,chave);return r;};
 async function m469(opts={}){
  const e=await setup({...opts,guardado:{'erp.produtos2.colunas_ordem':M469_PRODUTOS,...opts.guardado}}),{w,d}=e;
@@ -2070,5 +2073,16 @@ test('08/12: the list opens newest first; the click on the Data header asks the 
  assert.equal('ordem' in e.last(),false);assert.equal(th('data').getAttribute('aria-sort'),'descending');
  // A escolha não fica guardada e nenhum texto novo cita o Bling.
  assert.equal(guardado(),antes);assert.doesNotMatch(th('data').outerHTML+th('numero').outerHTML,/bling/i);
+ // Qtd (marcada no Layout): entra pela maior quantidade, o 2º clique inverte; a Data volta à de fábrica.
+ e.columns(['qtd']);await settle();d.querySelector('[data-pv-menu="layout"]').click();await settle();
+ assert.deepEqual([...d.querySelectorAll('[data-pv-ordenar]')].map(b=>b.dataset.pvOrdenar),['data','numero','qtd']);
+ assert.equal(bt('qtd').title,'Clique para ordenar: a maior quantidade primeiro.');
+ bt('qtd').click();await settle();
+ assert.equal(e.last().ordem,'qtd_desc');assert.equal(th('qtd').getAttribute('aria-sort'),'descending');assert.equal(bt('qtd').title,'Na ordem: a maior quantidade primeiro. Clique para ver a menor quantidade primeiro.');
+ bt('qtd').click();await settle();
+ assert.equal(e.last().ordem,'qtd_asc');assert.equal(th('qtd').getAttribute('aria-sort'),'ascending');
+ d.querySelector('[data-pv-excel]').click();await settle();
+ assert.equal(e.calls('/api/erp-local/store-sales/excel').at(-1).body.ordem,'qtd_asc');assert.ok(e.calls('/api/erp-local/store-sales/excel').at(-1).body.colunas.includes('qtd'));
+ bt('data').click();await settle();assert.equal('ordem' in e.last(),false);
 });
 

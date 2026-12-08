@@ -75,7 +75,9 @@ const pvColumns=[
  // pedido, lido do DaVinci para os pedidos da página (pvExpEnsure). Começam desmarcadas e são só da tela.
  // Horário de corte: o "envio dd/mm hh:mm" que lá fica embaixo da Conta (o "despachar até" da plataforma).
  ['corte','Horário de corte',96,'Corte'],
- ['numero','Número',78],['produtos','Produtos',300],['sku','Código',170],['produtos_categoria','Produtos categoria',130],
+ // Qtd (08/12/2026, Marco, ao lado do QTD do Controle de Estoque: "a qtd também poderia ser um desses"): a
+ // quantidade de cada item, linha a linha com Produtos e Código; o cabeçalho ordena pela soma da venda.
+ ['numero','Número',78],['produtos','Produtos',300],['sku','Código',170],['qtd','Qtd',64],['produtos_categoria','Produtos categoria',130],
  ['produtos_condicoes','Produtos condições',130],['centro_custo','Centro de custo',130],['tag_envio','Tag de envio',130],['cep','CEP',90],
  // Imprimir etiqueta: o botão que abre a etiqueta guardada no sistema, como no Controle de Estoque.
  // Etiqueta: a palavra de sempre (Aguardando, Disponível) e, ao lado, a hora em que ela ficou pronta.
@@ -503,8 +505,8 @@ function pvDepsArrived(){if(!pvOnList())return;loadStoreSales();pvRender();}
 // sistema (o menor primeiro, como lá; outro clique inverte). Quem ordena é o servidor (`ordem`), antes de
 // cortar a página: o Excel e as etiquetas dos marcados saem na mesma ordem. Como os filtros, a escolha não
 // fica guardada: zera ao recarregar.
-const PV_ORDEM_PADRAO='data_desc',PV_ORDENS={data:['desc','asc'],numero:['asc','desc']};
-const PV_ORDEM_TEXTO={data_desc:'a compra mais recente primeiro',data_asc:'a compra mais antiga primeiro',numero_asc:'o menor número primeiro',numero_desc:'o maior número primeiro'};
+const PV_ORDEM_PADRAO='data_desc',PV_ORDENS={data:['desc','asc'],numero:['asc','desc'],qtd:['desc','asc']};
+const PV_ORDEM_TEXTO={data_desc:'a compra mais recente primeiro',data_asc:'a compra mais antiga primeiro',numero_asc:'o menor número primeiro',numero_desc:'o maior número primeiro',qtd_desc:'a maior quantidade primeiro',qtd_asc:'a menor quantidade primeiro'};
 let pvOrdem=PV_ORDEM_PADRAO;
 // A coluna clicada entra no 1º sentido dela; a que já ordena troca de sentido. Volta à 1ª página.
 function pvOrdenar(col){
@@ -783,6 +785,7 @@ function pvCell(c,s,key){
   case 'numero':return `<td>${esc(s.bling_number||pvDash)}</td>`;
   case 'produtos':return pvLines(s,pvProdutoText,{kitTip:true});
   case 'sku':return pvLines(s,i=>i.sku||pvDash,{cls:'pv-mono',kitTip:true});
+  case 'qtd':return pvLines(s,i=>i.quantidade||pvDash,{kitTip:true});
   case 'produtos_categoria':return pvLines(s,i=>i.categoria||pvDash);
   case 'produtos_condicoes':return pvLines(s,i=>pvCondicoes(i.sku).join(', ')||pvDash);
   case 'centro_custo':return pvLines(s,i=>pvCentro(i.sku)||pvDash);

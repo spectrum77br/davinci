@@ -132,6 +132,22 @@ def test_excel_marked_ones_ignore_filters_and_the_account_number_comes_first(bas
     ]
 
 
+def test_excel_qtd_is_a_number_for_one_item_and_a_line_per_item_for_several(base):
+    """08/12/2026 (Marco, beside the QTD of Controle de Estoque): the Qtd column of the Layout, and
+    the rows in its order (the sale with more units first)."""
+    body = {"situacoes": [6, 9, "sem"], "colunas": ["qtd", "sku"], "ordem": "qtd_desc"}
+    with base.connection() as db:
+        content, count = store_sales_excel.workbook(db, body)
+    assert count == 4
+    assert sheet_of(content) == [
+        ["Pedido marketplace", "Qtd", "Código"],
+        ["V2", 2, "2× b007.20"],
+        ["2000016301250687", "1\n1", "b115.16.20.24\nb112.16.20.24"],
+        ["261130KQCTTCRB", 1, "dg090.pi+a001.pi"],
+        ["V3", 1, "café-especial"],
+    ]
+
+
 def test_excel_rows_come_in_the_order_of_the_screen(base):
     """08/12/2026: the header clicked on the screen (`ordem`) orders the spreadsheet too, the
     marked ones included."""
