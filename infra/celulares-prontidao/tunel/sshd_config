@@ -1,0 +1,72 @@
+# Túnel dos celulares de prontidão (09/12/2026) — sshd do contêiner `celulares_tunel`.
+# Ver README.md desta pasta. Só os celulares entram, cada um com a sua chave, e
+# só para abrir o túnel REVERSO das duas portas dele (tela e controle). Nada de
+# shell, terminal, agente, X11, -L, socket Unix ou túnel de rede.
+#
+# Roda como o usuário "tunel" (uid 10022), sem root: o sshd só autentica o
+# próprio usuário, e é o único que existe para entrar.
+
+Port 2222
+ListenAddress 0.0.0.0
+AddressFamily inet
+PidFile none
+
+# Chave do servidor: volume persistente. Os celulares a FIXAM no preparo;
+# recriar = todos param até serem preparados de novo.
+HostKey /var/lib/celulares-tunel/hostkeys/ssh_host_ed25519_key
+HostKeyAlgorithms ssh-ed25519
+
+# A api escreve este arquivo (volume só leitura aqui) a partir do banco; o sshd
+# relê a cada conexão, sem recarregar. Cada linha:
+#   restrict,port-forwarding,permitlisten="0.0.0.0:<15900+id>",permitlisten="0.0.0.0:<16900+id>" ssh-ed25519 … davinci-celular-<id>
+# PermitListen NÃO é posto aqui (fica o padrão "any"): quem limita as portas é
+# o permitlisten de cada chave. Lição do projeto antigo (OpenSSH 9.6): pôr
+# PermitListen junto com as outras permissões de encaminhamento quebrou o
+# encaminhamento sem erro nenhum na conferência do sshd -t.
+AuthorizedKeysFile /etc/celulares-tunel/chaves/authorized_keys
+AuthorizedPrincipalsFile none
+StrictModes yes
+AllowUsers tunel
+PermitRootLogin no
+
+AuthenticationMethods publickey
+PubkeyAuthentication yes
+PubkeyAcceptedAlgorithms ssh-ed25519
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitEmptyPasswords no
+HostbasedAuthentication no
+IgnoreRhosts yes
+
+# Só o encaminhamento remoto (-R), com o endereço que o celular pede
+# (0.0.0.0, para a api alcançar pela rede celulares_net). Nenhum -L.
+AllowTcpForwarding remote
+PermitOpen none
+GatewayPorts clientspecified
+AllowStreamLocalForwarding no
+PermitTunnel no
+AllowAgentForwarding no
+X11Forwarding no
+PermitTTY no
+PermitUserRC no
+PermitUserEnvironment no
+ExposeAuthInfo no
+# Nenhuma sessão (shell/comando/subsistema): o celular usa `ssh -N`.
+MaxSessions 0
+ForceCommand /bin/false
+
+# Celular que sumiu (Wi-Fi caiu, trocou para o 4G) solta as portas em ≤ 45 s;
+# até lá, a reconexão dele é recusada (porta ocupada) e tenta de novo.
+ClientAliveInterval 15
+ClientAliveCountMax 3
+LoginGraceTime 20
+MaxAuthTries 3
+MaxStartups 10:30:60
+UseDNS no
+Compression no
+PrintMotd no
+Banner none
+
+# VERBOSE: o log mostra a impressão digital da chave de cada conexão aceita
+# (dá para saber qual celular entrou e ver uma 2ª conexão da mesma chave).
+LogLevel VERBOSE

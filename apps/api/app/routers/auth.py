@@ -10,6 +10,7 @@ from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.celulares import acesso as celulares_acesso
 from app.config import get_settings
 from app.db import get_session
 from app.deps.auth import get_current_user
@@ -416,6 +417,9 @@ async def me(
     extra["app_uranyx"] = app_uranyx_acesso.liberado(user)
     # DaVinci ERP (18/11/2026): a mesma regra do portão do Caddy. Vem SEMPRE.
     extra["erp"] = erp_acesso.liberado(user)
+    # Admin › Celulares (09/12/2026): o dono e os admins de CELULARES_USUARIOS
+    # (a mesma regra das rotas /api/celulares). Vem SEMPRE, true ou false.
+    extra["celulares"] = celulares_acesso.liberado(user)
     # M-258: o segundo nível, só a aba Movimentação do Estoque (nunca junto com `erp`). Vem SEMPRE.
     extra["erp_movimentacao"] = erp_acesso.so_movimentacao(user)
     # 05/12/2026: a aba Produtos do Estoque só para consultar (estoque_produtos). Vem SEMPRE.

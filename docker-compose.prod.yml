@@ -167,6 +167,14 @@ services:
     environment:
       IPCEL_BLOQUEAR: ${IPCEL_BLOQUEAR:-46.225.188.20}
 
+  # Celulares de prontidão (infra/celulares-prontidao/tunel/README.md): a porta
+  # 2222 aberta para a internet (o celular está em casa ou no 4G, a origem muda).
+  # Só IPv4, como o ipcel: app.hadken.com só tem registro A. A regra de entrada
+  # TCP 2222 já existe no Firewall da Hetzner (conferir que a origem é Any IPv4).
+  celulares_tunel:
+    ports:
+      - "0.0.0.0:2222:2222"
+
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped

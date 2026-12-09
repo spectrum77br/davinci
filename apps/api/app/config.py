@@ -1503,6 +1503,30 @@ class Settings(BaseSettings):
     ipcel_max_links_empresa: int = 3
     ipcel_max_links_total: int = 10
 
+    # ─── Celulares de prontidão (09/12/2026, app/celulares) ──────────────
+    # Dono: o admin abre, pelo DaVinci, a tela de um celular da empresa que
+    # fica na casa do titular (droidVNC-NG + túnel SSH). Plano em
+    # relatorios/celulares_prontidao/plano.md. Nada aqui muda o IP da loja.
+    # Quem abre: o dono SEMPRE (owner_open_id) e, além dele, os admins desta
+    # lista (e-mails ou ids de usuário, separados por vírgula). Vazia = só o
+    # dono. Não é a permissão dos grupos: lá todo admin passa.
+    celulares_usuarios: str = ""
+    # Pasta onde a api grava o authorized_keys do túnel (volume dividido com o
+    # serviço `celulares_tunel`, que o lê só para leitura). Vazia = a api não
+    # grava nada (máquina local e testes).
+    celulares_chaves_dir: str = ""
+    # Pasta onde o túnel deixa a chave PÚBLICA do servidor (os celulares a
+    # fixam no preparo). Vazia = a tela não mostra a chave.
+    celulares_publico_dir: str = ""
+    # Nome do contêiner do túnel na rede `celulares_net` (só a api alcança).
+    celulares_tunel_host: str = "celulares_tunel"
+    # Para onde o celular aponta o túnel. Vazio = o host do APP_URL.
+    celulares_tunel_host_publico: str = ""
+    celulares_tunel_porta_publica: int = 2222
+    # Uma sessão de tela dura no máximo isto e cai sozinha sem toque/tecla.
+    celulares_sessao_max_min: int = 20
+    celulares_ocioso_min: int = 5
+
     @property
     def is_prod(self) -> bool:
         return self.env == "production"

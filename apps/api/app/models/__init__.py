@@ -45,6 +45,7 @@ from app.models.bling_kit_component import BlingKitComponent
 from app.models.bling_nota import BlingNota, BlingNotaEmitida
 from app.models.bling_order import BlingOrder, PrevisaoImpressa
 from app.models.carrefour_offer_write import CarrefourOfferBatch, CarrefourOfferWrite
+from app.models.celular import Celular
 from app.models.chamado import (
     Chamado,
     ChamadoAnexo,
@@ -547,6 +548,7 @@ __all__ = [
     "ListingVariation",
     "ListingRequestStatus",
     "ListingStatus",
+    "Celular",
     "FlexAjuste",
     "FlexAnuncioEstado",
     "FlexConta",

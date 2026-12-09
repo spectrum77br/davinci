@@ -39,6 +39,7 @@ from app.routers import auth as auth_router
 from app.routers import automacoes as automacoes_router
 from app.routers import bancos as bancos_router
 from app.routers import cadastros as cadastros_router
+from app.routers import celulares as celulares_router
 from app.routers import chamados as chamados_router
 from app.routers import chamados_emails as chamados_emails_router
 from app.routers import chamados_ia as chamados_ia_router
@@ -164,6 +165,18 @@ async def lifespan(app: FastAPI):
         await promote_owner_if_needed()
     except Exception as e:
         logger.warning("bootstrap_owner_failed", err=str(e))
+    # Celulares (09/12/2026): o authorized_keys do túnel nasce/volta a bater
+    # com o banco a cada subida (volume recriado, publicação nova).
+    try:
+        from app.celulares import chaves as celulares_chaves
+
+        if celulares_chaves.pasta_configurada() is not None:
+            from app.db import SessionLocal
+
+            async with SessionLocal() as s:
+                await celulares_chaves.sincronizar(s)
+    except Exception as e:  # noqa: BLE001 - nunca impede a api de subir
+        logger.warning("celulares_chaves_boot_falhou", err=type(e).__name__)
     yield
     await close_arq_pool()
     await engine.dispose()
@@ -276,6 +289,10 @@ app.include_router(bancos_router.router)
 app.include_router(ip_celular_router.router)
 app.include_router(ip_celular_router.router_publico)
 ip_celular_router.mascarar_codigo_no_access_log()  # código de uso único fora do access log
+# Celulares de prontidão (09/12/2026): a tela do celular da empresa (noVNC + túnel SSH).
+app.include_router(celulares_router.router)
+app.include_router(celulares_router.router_tela)
+celulares_router.mascarar_ticket_no_log()  # ticket de uso único fora dos logs do uvicorn
 app.include_router(adspower_agent_router.router)
 app.include_router(stores_router.router)
 app.include_router(cadastros_router.router)

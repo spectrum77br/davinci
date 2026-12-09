@@ -287,10 +287,9 @@ ACOES: dict[tuple[str, str], str] = {
     ("POST", "/api/ip-celular/links"): "gerou link para usar o IP da empresa no celular",
     ("POST", "/api/ip-celular/links/{link_id}/cortar"): "cortou o IP da empresa no celular",
     ("POST", "/api/ip-celular/links/{link_id}/soltar"): "soltou o IP do celular preso a um link",
-    ("POST", "/api/celulares/{name}/start"): "ligou um celular",
-    ("POST", "/api/celulares/{name}/stop"): "desligou um celular",
-    ("POST", "/api/celulares/{name}/restart"): "reiniciou um celular",
-    ("POST", "/api/celulares/{name}/session"): "solicitou acesso à tela de um celular",
+    # Admin › Celulares (09/12/2026): abrir, encerrar, falhas e o fim da sessão
+    # (WebSocket) são gravados pela própria tela (app/celulares/historico.py),
+    # com início e fim — por isso não entram aqui (sairiam duplicados).
     ("POST", "/api/pricing/push"): "enviou preço ao marketplace",
     ("POST", "/api/pricing/push-batch"): "enviou preços em lote ao marketplace",
     ("POST", "/api/pricing/push-report"): "mandou o resumo do envio de preços",
@@ -614,6 +613,9 @@ SEM_CORPO = re.compile(
     r"|^/api/companies/[^/]+/proxy$"
     # Cadastros › Banco (M-439): o corpo leva a agência e a conta.
     r"|^/api/bancos(/|$)"
+    # Admin › Celulares (09/12/2026): o corpo leva o segundo código, a senha da
+    # tela e a chave de acesso do celular.
+    r"|^/api/celulares(/|$)"
 )
 
 # Parâmetro de caminho que é segredo: vira *** no endereço guardado.
@@ -622,6 +624,8 @@ PARAMETROS_SECRETOS = {"token", "secret", "state"}
 
 # --- o que mudou -------------------------------------------------------------
 TABELAS: dict[str, str] = {
+    # Admin › Celulares (09/12/2026, migration 0596).
+    "celulares": "Celular",
     "pricing_overrides": "Preço da célula",
     "pricing_accounts": "Conta (Vendas)",
     "pricing_products": "Produto (Vendas)",
@@ -975,6 +979,12 @@ CAMPOS: dict[str, str] = {
     # users mostra o nome, não o id).
     "informativo_tipo": "Informativo",
     "informativo_usuario_id": "Usuário do informativo",
+    # Admin › Celulares (09/12/2026, migration 0596).
+    "titular": "Titular",
+    "chave_publica": "Chave do celular",
+    "senha_vnc_enc": "Senha da tela",
+    "chave_acesso_enc": "Chave de acesso",
+    "ultimo_sinal_em": "Último sinal",
 }
 # M-93: as 10 posições de margem/frete da conta (services/pricing/posicoes).
 for _i in POSICOES:

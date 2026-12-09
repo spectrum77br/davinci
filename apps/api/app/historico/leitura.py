@@ -444,6 +444,8 @@ PARAMETROS_TABELA = {
     "pricing_product_id": "pricing_products",
     "pricing_account_id": "pricing_accounts",
     "banco_id": "bancos",
+    # Admin › Celulares (09/12/2026): o nome do celular.
+    "celular_id": "celulares",
     # Zap (Onda 4): o app, a conta e o número da tela "Números do WhatsApp". O
     # contato NÃO (a exclusão LGPD não pode escrever o nome dele no Histórico).
     "app_ref": "atendimento_zap_apps",

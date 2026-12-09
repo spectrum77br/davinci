@@ -10,6 +10,14 @@ networks:
   # empresas) continua.
   ipcel_net:
     driver: bridge
+  # Celulares de prontidão (09/12/2026, infra/celulares-prontidao/tunel): rede
+  # SÓ do túnel dos celulares e da api. O sshd do túnel fica exposto na
+  # internet (porta 2222) e não pode alcançar o banco, o Redis principal nem o
+  # resto da davinci_net; a api alcança as portas dos celulares (15900+id e
+  # 16900+id) por aqui. Não é `internal`: o Docker não publica porta em rede
+  # interna.
+  celulares_net:
+    driver: bridge
 
 services:
   # Local-only DB/Redis. In prod, api/worker connect to pre-existing pg18 + redis7
@@ -59,8 +67,15 @@ services:
       APP_NAME: davinci-api
       # IP da loja no celular: o Redis próprio do recurso (ver ipcel_redis).
       IPCEL_REDIS_URL: redis://ipcel_redis:6379/0
+      # Celulares de prontidão: a api escreve o authorized_keys do túnel e lê
+      # a chave pública do servidor (ver celulares_tunel).
+      CELULARES_CHAVES_DIR: /data/celulares-tunel/chaves
+      CELULARES_PUBLICO_DIR: /data/celulares-tunel/publico
+      CELULARES_TUNEL_HOST: celulares_tunel
     volumes:
       - ./data/uploads:/data/uploads
+      - ./data/celulares-tunel/chaves:/data/celulares-tunel/chaves
+      - ./data/celulares-tunel/publico:/data/celulares-tunel/publico:ro
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/api/health').status==200 else 1)"]
       interval: 15s
@@ -70,6 +85,8 @@ services:
       davinci_net:
         aliases:
           - api
+      # Só para alcançar o túnel dos celulares (celulares_tunel).
+      celulares_net: {}
 
   worker:
     build:
@@ -361,6 +378,49 @@ services:
       timeout: 10s
       retries: 3
       start_period: 15s
+
+  # Celulares de prontidão (09/12/2026, infra/celulares-prontidao/tunel/README.md):
+  # sshd SÓ para os túneis reversos dos celulares (chave por celular, cada uma
+  # só abre as duas portas dela: 15900+id tela, 16900+id controle). A api
+  # escreve o authorized_keys (volume `chaves`, só leitura aqui); a chave do
+  # servidor fica no volume `hostkeys` (os celulares a fixam: nunca apagar).
+  # Só na celulares_net, sem root, sem .env. A porta pública (2222) só é
+  # publicada no docker-compose.prod.yml. Fora do davinci-deploy (infra/ e
+  # compose): quem publica é o dono, à mão.
+  celulares_tunel:
+    build:
+      context: ./infra/celulares-prontidao/tunel
+    restart: unless-stopped
+    # tini como PID 1: a vigia roda ao lado do sshd e os processos de cada
+    # conexão são recolhidos.
+    init: true
+    user: "10022:10022"
+    read_only: true
+    tmpfs:
+      - /tmp:size=1m,mode=1777
+      - /run:size=1m,mode=0755
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 96m
+    cpus: 0.5
+    # ~2 processos por celular conectado + a vigia (10 celulares cabem com folga).
+    pids_limit: 128
+    volumes:
+      - ./data/celulares-tunel/chaves:/etc/celulares-tunel/chaves:ro
+      - ./data/celulares-tunel/hostkeys:/var/lib/celulares-tunel/hostkeys
+      - ./data/celulares-tunel/publico:/var/lib/celulares-tunel/publico
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks: [celulares_net]
+    healthcheck:
+      test: ["CMD-SHELL", "netstat -ltn | grep -q ':2222 '"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
 
   # Sidecar MEGAcmd: ponte com a conta MEGA (fotos dos produtos da Tabela
   # de Preços). A API fala com ele em http://megacmd:9000 (rede interna,
