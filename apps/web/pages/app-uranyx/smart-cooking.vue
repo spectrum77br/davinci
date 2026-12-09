@@ -8,22 +8,29 @@
 // fornecedor" (vai para a fila do worker; a tela acompanha pelo histórico).
 // Rotas /admin/maquina/* da API do app (contrato do Smart Cooking, seção 5).
 // A aba Receitas é OUTRA coisa: as receitas do Descobrir do app.
-import { ChefHat, ImageOff, ListOrdered, RefreshCw, Search } from 'lucide-vue-next'
+// Contrato 2 (receitas nossas): "Nova receita" (em branco ou duplicando), a
+// situação de cada linha (Rascunho/Oculta, Em teste, Publicada), os selos
+// "Nossa" e "Foto nossa", as máquinas de teste e os avisos de quando a
+// receita nossa ainda não chega à máquina. A receita nossa abre no editor
+// (/app-uranyx/maquina-receita/<id>); a do fornecedor, na gaveta.
+import { ChefHat, ImageOff, ListOrdered, Plus, RefreshCw, Search } from 'lucide-vue-next'
 import { Button } from '~/components/ui/button'
 import { useAppUranyx } from '~/composables/useAppUranyx'
 import {
   avisosSincronizacao, carregarCategoriasMaquina, categoriasDaReceitaMaquina, DIFICULDADE_MAQUINA_LABEL,
   emCategoriaInativaMaquina, erroAppUranyx, filtrarReceitasMaquina, IDIOMA_MAQUINA_LABEL, IDIOMA_MAQUINA_PADRAO,
-  IDIOMAS_MAQUINA, linhasDoErro, linhasResumoSincronizacao, naMaquina, normalizarResumoMaquina, rotulo,
-  seloSincronizacao, SITUACAO_RECEITA_MAQUINA_LABEL, TABS_APP_URANYX, urlArquivoMaquina,
-  type AlvoReceitaMaquina, type CategoriaMaquina, type IdiomaMaquina, type ReceitaMaquina, type ReceitaMaquinaResumo,
-  type ResumoMaquina, type SincronizacaoMaquina, type SituacaoReceitaMaquina,
+  IDIOMAS_MAQUINA, idiomasReceitaLocal, linhasDoErro, linhasResumoSincronizacao, naMaquina, normalizarResumoMaquina,
+  receitaNossa, rotaEditorReceitaMaquina, rotulo, rotuloSituacaoLinhaMaquina, seloSincronizacao,
+  SITUACAO_RECEITA_MAQUINA_LABEL, situacaoDaLinhaMaquina, TABS_APP_URANYX, urlArquivoMaquina,
+  type AlvoReceitaMaquina, type CategoriaMaquina, type IdiomaMaquina, type ReceitaLocalMaquina, type ReceitaMaquina,
+  type ReceitaMaquinaResumo, type ResumoMaquina, type SincronizacaoMaquina, type SituacaoReceitaMaquina,
 } from '~/lib/appUranyx'
 
 definePageMeta({ middleware: ['admin', 'app-uranyx'] })
 
 const { chamar, indisponivel } = useAppUranyx()
 const toasts = useToasts()
+const router = useRouter()
 
 // ─── resumo ─────────────────────────────────────────────────────────────────
 const resumo = ref<ResumoMaquina | null>(null)
@@ -149,6 +156,24 @@ const contagem = computed(() => ({
   editadas: receitas.value.filter((r) => r.editada).length,
   mudaram: receitas.value.filter((r) => r.mudou_no_fornecedor).length,
 }))
+const emTeste = computed(() => receitas.value.filter((r) => situacaoDaLinhaMaquina(r) === 'teste' && !r.sumiu).length)
+
+// Contrato 2: a máquina em pt-PT recebe a versão pt-BR, quando há
+// (IOT_IDIOMAS_PREFERENCIA); a aba pt-PT avisa quantas.
+const avisoPreferenciaPt = computed(() => {
+  const r = resumo.value
+  if (idioma.value !== 'pt-PT' || !r || !(r.idiomas_preferencia['pt-PT'] ?? []).includes('pt-BR')) return null
+  const br = r.idiomas.find((i) => i.idioma === 'pt-BR')
+  const n = (br?.publicadas ?? 0) + (br?.em_teste ?? 0)
+  if (!n) return null
+  return `${n} ${n === 1 ? 'receita em pt-BR chega' : 'receitas em pt-BR chegam'} às máquinas em português (preferência pt-PT → pt-BR).`
+})
+
+// A API do app do contrato 2 diz se as rotas que levam receita nossa à máquina
+// estão ligadas; a de antes não manda (aí a faixa não aparece: nada se cria).
+// A API do app já tem as rotas das receitas nossas (manda os idiomas em que se cria).
+const contrato2 = computed(() => !!resumo.value?.idiomas_receita_local.length)
+const rotasDesligadas = computed(() => !!resumo.value && resumo.value.idiomas_receita_local.length > 0 && !resumo.value.rotas_receitas_locais)
 
 // As outras categorias em que a máquina mostra a receita (além da principal).
 function outrasCategorias(r: ReceitaMaquinaResumo): string[] {
@@ -284,9 +309,44 @@ const gavetaAberta = ref(false)
 const alvo = ref<AlvoReceitaMaquina | null>(null)
 const categoriasAbertas = ref(false)
 
-function abrir(r: Pick<ReceitaMaquinaResumo, 'id' | 'idioma'>, outroIdioma?: string) {
-  alvo.value = { id: r.id, idioma: outroIdioma ?? r.idioma }
+function abrir(r: Pick<ReceitaMaquinaResumo, 'id' | 'idioma' | 'editavel' | 'origem'>, outroIdioma?: string) {
+  const qual = outroIdioma ?? r.idioma
+  // A receita nossa abre no editor (todas as versões dela são nossas).
+  if (receitaNossa(r)) {
+    void router.push(rotaEditorReceitaMaquina(r.id, qual))
+    return
+  }
+  alvo.value = { id: r.id, idioma: qual }
   gavetaAberta.value = true
+}
+
+function editar(a: AlvoReceitaMaquina) {
+  gavetaAberta.value = false
+  void router.push(rotaEditorReceitaMaquina(a.id, a.idioma))
+}
+
+// ─── nova receita ───────────────────────────────────────────────────────────
+const novaAberta = ref(false)
+const origemNova = ref<(AlvoReceitaMaquina & { nome?: string; origem?: string | null }) | null>(null)
+const idiomasNova = computed(() => idiomasReceitaLocal(resumo.value))
+
+// Só com a API do app do contrato 2 (a de antes não tem POST maquina/receitas):
+// o botão nem aparece, como o cartão das máquinas de teste.
+function novaReceita() {
+  if (!contrato2.value) return
+  origemNova.value = null
+  novaAberta.value = true
+}
+
+// "Duplicar como receita nossa" na gaveta da do fornecedor.
+function duplicar(r: ReceitaMaquina) {
+  gavetaAberta.value = false
+  origemNova.value = { id: r.id, idioma: r.idioma, nome: r.nome, origem: r.origem }
+  novaAberta.value = true
+}
+
+function aoCriar(r: ReceitaLocalMaquina) {
+  void router.push(rotaEditorReceitaMaquina(r.id, r.idioma))
 }
 
 // A gaveta trocou de versão (outro idioma, ou a cópia pt-BR recém-criada).
@@ -314,6 +374,11 @@ function aoSalvar(r: ReceitaMaquina) {
       sumiu: r.sumiu ?? antes.sumiu,
       mudou_no_fornecedor: r.mudou_no_fornecedor ?? antes.mudou_no_fornecedor,
       versao: r.versao ?? antes.versao,
+      // Contrato 2: a situação (mudada na gaveta), a revisão e a foto nossa.
+      situacao: r.situacao ?? antes.situacao,
+      editavel: r.editavel ?? antes.editavel,
+      revisao: r.revisao ?? antes.revisao,
+      foto_trocada: r.foto_trocada ?? antes.foto_trocada,
     })
   }
   void carregarResumo()
@@ -350,6 +415,9 @@ onMounted(() => {
         <Button size="sm" variant="outline" :disabled="!!indisponivel" @click="categoriasAbertas = true">
           <ListOrdered class="mr-1 size-4" /> Categorias
         </Button>
+        <Button v-if="contrato2" size="sm" variant="outline" :disabled="!!indisponivel" @click="novaReceita">
+          <Plus class="mr-1 size-4" /> Nova receita
+        </Button>
         <Button size="sm" :disabled="sincronizando || acompanhando || !!indisponivel" @click="sincronizar">
           <RefreshCw class="mr-1 size-4" :class="{ 'animate-spin': sincronizando || acompanhando }" />
           {{ sincronizando || acompanhando ? 'Sincronizando…' : 'Sincronizar com o fornecedor' }}
@@ -369,6 +437,15 @@ onMounted(() => {
         :erro-sync="erroSync"
         @historico="abrirHistorico"
       />
+
+      <p
+        v-if="rotasDesligadas"
+        class="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200"
+      >
+        As máquinas ainda recebem as receitas do fornecedor: nada do que se cria aqui chega a elas até ligar as rotas (passo 2).
+      </p>
+
+      <AppUranyxMaquinasTeste v-if="contrato2" @mudou="carregarResumo" />
 
       <div class="flex flex-wrap items-center gap-2">
         <select v-model="idioma" class="h-9 rounded-md border bg-background px-2 text-sm" aria-label="Idioma">
@@ -392,8 +469,10 @@ onMounted(() => {
           <template v-if="contagem.ocultas"> · {{ contagem.ocultas }} ocultas</template>
           <template v-if="contagem.editadas"> · {{ contagem.editadas }} editadas</template>
           <template v-if="contagem.mudaram"> · {{ contagem.mudaram }} mudaram no fornecedor</template>
+          <template v-if="emTeste"> · {{ emTeste }} em teste</template>
         </span>
       </div>
+      <p v-if="avisoPreferenciaPt" class="text-sm text-muted-foreground">{{ avisoPreferenciaPt }}</p>
 
       <div v-if="erro" class="rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">{{ erro }}</div>
 
@@ -446,7 +525,11 @@ onMounted(() => {
                     class="pill-danger whitespace-nowrap"
                     title="O fornecedor mudou a receita depois da edição (ou da tradução) feita aqui: a máquina continua com a cópia daqui, com os tempos e temperaturas de antes. Abra para conferir."
                   >mudou no fornecedor</span>
-                  <span v-if="!r.publicada" class="pill-muted whitespace-nowrap" title="Não aparece na máquina">oculta</span>
+                  <span v-if="receitaNossa(r)" class="pill-info whitespace-nowrap" title="Criada aqui: edita-se por inteiro no editor">Nossa</span>
+                  <span v-if="r.foto_trocada" class="pill-info whitespace-nowrap" title="A foto principal é a nossa, no lugar da do fornecedor">Foto nossa</span>
+                  <span v-if="situacaoDaLinhaMaquina(r) === 'teste'" class="pill-warning whitespace-nowrap" title="Só as máquinas de teste recebem">em teste</span>
+                  <span v-else-if="!r.publicada && receitaNossa(r)" class="pill-muted whitespace-nowrap" title="Nenhuma máquina recebe">rascunho</span>
+                  <span v-else-if="!r.publicada" class="pill-muted whitespace-nowrap" title="Não aparece na máquina">oculta</span>
                 </div>
               </td>
               <td class="text-muted-foreground">
@@ -475,7 +558,8 @@ onMounted(() => {
               </td>
               <td>
                 <span v-if="r.sumiu" class="pill-danger whitespace-nowrap" title="O fornecedor tirou esta receita: a máquina não a recebe mais, mesmo publicada">saiu do fornecedor</span>
-                <span v-else-if="!r.publicada" class="pill-muted">oculta</span>
+                <span v-else-if="situacaoDaLinhaMaquina(r) === 'teste'" class="pill-warning whitespace-nowrap" title="Só as máquinas de teste recebem">em teste</span>
+                <span v-else-if="!r.publicada" class="pill-muted">{{ rotuloSituacaoLinhaMaquina('rascunho', receitaNossa(r)) }}</span>
                 <span v-else-if="categoriaInativa(r)" class="pill-warning whitespace-nowrap" title="Publicada, mas todas as categorias dela estão inativas: a máquina não a mostra">categoria inativa</span>
                 <span v-else class="pill-success">publicada</span>
               </td>
@@ -493,6 +577,15 @@ onMounted(() => {
       @apagada="aoMudarVersoes"
       @traduzida="aoMudarVersoes"
       @abrir="aoAbrir"
+      @duplicar="duplicar"
+      @editar="editar"
+    />
+    <AppUranyxMaquinaNovaReceita
+      v-model:open="novaAberta"
+      :idiomas="idiomasNova"
+      :recuo="resumo?.idiomas_recuo"
+      :origem="origemNova"
+      @criada="aoCriar"
     />
     <AppUranyxMaquinaCategorias v-model:open="categoriasAbertas" :idioma="idioma" :recuo="resumo?.idiomas_recuo" @mudou="carregarLista" />
     <AppUranyxMaquinaSincronizacoes

@@ -22,6 +22,7 @@ from app.db import get_session
 from app.deps.auth import require_admin
 from app.models import Fatura, User
 from app.schemas.faturas import FaturaCreate, FaturaOut, FaturaPatch
+from app.security.senha_extra import require_valuation_unlock
 from app.services.excluir_varios import LoteIn, responder_lote
 
 logger = structlog.get_logger()
@@ -40,6 +41,15 @@ def _to_out(f: Fatura) -> FaturaOut:
         created_at=f.created_at,
         updated_at=f.updated_at,
     )
+
+
+async def _salvar(session: AsyncSession, fatura: Fatura) -> FaturaOut:
+    # Obtém os valores do banco enquanto esta transação ainda protege a linha.
+    await session.flush()
+    await session.refresh(fatura)
+    resposta = _to_out(fatura)
+    await session.commit()
+    return resposta
 
 
 @router.get("/vencendo-count")
@@ -65,6 +75,7 @@ async def vencendo_count(
 async def list_faturas(
     session: Annotated[AsyncSession, Depends(get_session)],
     _admin: Annotated[User, Depends(require_admin)],
+    _liberado: Annotated[None, Depends(require_valuation_unlock)],
 ) -> list[FaturaOut]:
     # Mais perto do vencimento primeiro.
     stmt = select(Fatura).order_by(asc(Fatura.data_vencimento), asc(Fatura.servico))
@@ -77,6 +88,7 @@ async def create_fatura(
     body: FaturaCreate,
     session: Annotated[AsyncSession, Depends(get_session)],
     admin: Annotated[User, Depends(require_admin)],
+    _liberado: Annotated[None, Depends(require_valuation_unlock)],
 ) -> FaturaOut:
     f = Fatura(
         servico=body.servico.strip(),
@@ -87,10 +99,9 @@ async def create_fatura(
         created_by=admin.id,
     )
     session.add(f)
-    await session.commit()
-    await session.refresh(f)
-    logger.info("fatura_created", id=str(f.id), servico=f.servico)
-    return _to_out(f)
+    resposta = await _salvar(session, f)
+    logger.info("fatura_created", id=str(resposta.id), servico=resposta.servico)
+    return resposta
 
 
 @router.patch("/{fatura_id}", response_model=FaturaOut)
@@ -99,10 +110,9 @@ async def patch_fatura(
     body: FaturaPatch,
     session: Annotated[AsyncSession, Depends(get_session)],
     _admin: Annotated[User, Depends(require_admin)],
+    _liberado: Annotated[None, Depends(require_valuation_unlock)],
 ) -> FaturaOut:
-    f = (
-        await session.execute(select(Fatura).where(Fatura.id == fatura_id))
-    ).scalar_one_or_none()
+    f = await session.get(Fatura, fatura_id, with_for_update=True)
     if f is None:
         raise HTTPException(404, detail={"code": "fatura_not_found"})
 
@@ -118,9 +128,7 @@ async def patch_fatura(
     if "data_vencimento" in data and data["data_vencimento"] is not None:
         f.data_vencimento = data["data_vencimento"]
 
-    await session.commit()
-    await session.refresh(f)
-    return _to_out(f)
+    return await _salvar(session, f)
 
 
 @router.delete("/{fatura_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -128,10 +136,9 @@ async def delete_fatura(
     fatura_id: UUID,
     session: Annotated[AsyncSession, Depends(get_session)],
     _admin: Annotated[User, Depends(require_admin)],
+    _liberado: Annotated[None, Depends(require_valuation_unlock)],
 ) -> None:
-    f = (
-        await session.execute(select(Fatura).where(Fatura.id == fatura_id))
-    ).scalar_one_or_none()
+    f = await session.get(Fatura, fatura_id, with_for_update=True)
     if f is None:
         raise HTTPException(404, detail={"code": "fatura_not_found"})
     await _remover(session, f)
@@ -172,7 +179,7 @@ async def _fatura_do_lote(session: AsyncSession, id_: str) -> Fatura:
         uid = UUID(str(id_))
     except (ValueError, TypeError, AttributeError) as e:
         raise HTTPException(404, detail=sumiu) from e
-    f = (await session.execute(select(Fatura).where(Fatura.id == uid))).scalar_one_or_none()
+    f = await session.get(Fatura, uid, with_for_update=True)
     if f is None:
         raise HTTPException(404, detail=sumiu)
     return f
@@ -206,6 +213,7 @@ async def excluir_varias_faturas(
     body: LoteIn,
     session: Annotated[AsyncSession, Depends(get_session)],
     _admin: Annotated[User, Depends(require_admin)],
+    _liberado: Annotated[None, Depends(require_valuation_unlock)],
 ) -> dict:
     """Excluir as faturas marcadas (até 1.000), cada uma pelo "remover" de hoje."""
 

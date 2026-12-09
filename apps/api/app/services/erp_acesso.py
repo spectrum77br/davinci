@@ -70,6 +70,16 @@ def ve_produtos(user: User) -> bool:
     return _tem_tag(user)
 
 
+def ve_pedidos_estoque(user: User) -> bool:
+    """Consulta operacional em Pedidos. Não libera o ERP nem suas rotas de dados."""
+    if user.role != UserRole.USER or getattr(user, "status", None) != UserStatus.ACTIVE:
+        return False
+    permissoes = user.permissions or {}
+    return (permissoes.get("controle_estoque") or {}).get("view") is True and (
+        _tem_tag(user) or permissoes.get("controle_estoque_pedidos_todas_tags") is True
+    )
+
+
 # 09/12/2026 (Marco, os grupos de Cadastros › Usuários grupos: "pedidos também poderá ver"): a
 # tela Operação › Pedidos só para consultar, dada pela permissão `erp_pedidos` ("ver") a quem não
 # é administrador. A cerca é a do Controle de Estoque › Pedidos (services/pedidos_consulta.cerca):
@@ -80,9 +90,11 @@ def ve_pedidos(user: User) -> bool:
     if user.role == UserRole.ADMIN or getattr(user, "status", None) != UserStatus.ACTIVE:
         return False
     permissoes = user.permissions or {}
-    if not (permissoes.get("erp_pedidos") or {}).get("view", False):
+    # Com acesso operacional, a separação é por item. A consulta de pedidos inteiros
+    # pode conter itens de outras tags do mesmo pedido.
+    if (permissoes.get("erp_pedidos") or {}).get("view") is not True or ve_pedidos_estoque(user):
         return False
-    return _tem_tag(user) or bool(permissoes.get("controle_estoque_pedidos_todas_tags", False))
+    return _tem_tag(user) or permissoes.get("controle_estoque_pedidos_todas_tags") is True
 
 
 def nivel(user: User) -> str | None:

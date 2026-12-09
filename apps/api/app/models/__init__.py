@@ -135,6 +135,7 @@ from app.models.estoque_dia_finalizado import EstoqueDiaFinalizado
 from app.models.estoque_pedido_video import EstoquePedidoVideo
 from app.models.fatura import Fatura
 from app.models.financeiro import (
+    ContaAReceber,
     CertificacoesSyncHistorico,
     CertificacoesSyncState,
     DNPConfig,
@@ -707,6 +708,7 @@ __all__ = [
     "StoreStatus",
     "SyncLog",
     "SyncLogAction",
+    "ContaAReceber",
     "Fatura",
     "Tarefa",
     "GARANTIA_COBERTURAS",

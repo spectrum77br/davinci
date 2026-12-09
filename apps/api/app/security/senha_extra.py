@@ -142,6 +142,14 @@ async def conferir_senha(senha: str | None, *, user_id: object, escopo: str) -> 
     logger.info("senha_extra_desbloqueio", escopo=escopo, user_id=str(user_id))
 
 
+def require_valuation_unlock(
+    x_valuation_token: Annotated[str | None, Header(alias="X-Valuation-Token")] = None,
+) -> None:
+    """Chave exigida no Valuation e nas tabelas financeiras, além do acesso de administrador."""
+    if not token_valido(x_valuation_token, "valuation"):
+        raise HTTPException(401, detail={"code": "valuation_locked"})
+
+
 async def require_empresas_unlock(
     x_empresas_token: Annotated[str | None, Header(alias="X-Empresas-Token")] = None,
 ) -> None:

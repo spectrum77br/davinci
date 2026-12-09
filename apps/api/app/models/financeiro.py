@@ -22,6 +22,18 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.models.base import Base, TimestampMixin
 
 
+class ContaAReceber(Base, TimestampMixin):
+    __tablename__ = "financeiro_contas_a_receber"
+    __table_args__ = (CheckConstraint("valor > 0", name="valor_positivo"),)
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    descricao: Mapped[str] = mapped_column(Text)
+    pagador: Mapped[str | None] = mapped_column(Text)
+    valor: Mapped[Decimal] = mapped_column(Numeric(14, 2))
+    vencimento: Mapped[date] = mapped_column(Date, index=True)
+    data_recebimento: Mapped[date | None] = mapped_column(Date)
+
+
 class FinanceiroConsorcio(Base, TimestampMixin):
     __tablename__ = "financeiro_consorcio"
 

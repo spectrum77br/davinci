@@ -82,8 +82,9 @@ function tabelas(t) {
     // 09/12/2026: Tarefas é a 3ª aba de Cadastros › Usuários (a fileira de dentro).
     const hc = await html(nav.TABS_USUARIOS, '/tarefas', true)
     assert.match(hc, /href="\/tarefas" class="aba-padrao shrink-0 aba-ativa"[^>]*>Tarefas <span class="inline-block size-2 rounded-full bg-red-500"/, 'ponto vermelho dentro da aba')
-    // `legado` (App Uranyx): exatamente o HTML de antes da M-241 (aqui com as abas de Configurações).
-    const hu = await html(nav.TABS_CONFIGURACOES, '/configuracoes', false, true)
+    // Configurações tem uma aba só. O visual legado continua em grupos com duas ou mais abas.
+    assert.doesNotMatch(await html(nav.TABS_CONFIGURACOES, '/configuracoes'), /<nav/)
+    const hu = await html(nav.TABS_INTEGRACOES, '/historico', false, true)
     assert.match(hu, /<nav aria-label="Seções desta área" class="flex max-w-full flex-nowrap overflow-x-auto gap-1 rounded-md bg-muted\/40 p-1 sm:w-fit sm:flex-wrap">/)
     assert.match(hu, /class="inline-flex shrink-0 items-center gap-1\.5 text-sm whitespace-nowrap transition-colors rounded px-3 py-2\.5 sm:py-1\.5 bg-background shadow-sm" aria-current="page"/)
     assert.doesNotMatch(hu, /aba-padrao|abas-padrao|aba-ativa/)

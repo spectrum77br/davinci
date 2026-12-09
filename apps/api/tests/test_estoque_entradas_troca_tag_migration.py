@@ -3,7 +3,7 @@
 O conftest monta o schema de teste pelo `create_all` do model, nunca pela migration. Aqui a
 migration roda de verdade num schema rascunho e o catálogo — colunas, defaults, constraints e
 índices — tem de sair igual ao do model; depois desce (as três tabelas e a sequência saem) e sobe
-de novo. Uma ponta só no alembic (a 0510 vem depois da 0509 que está no ar).
+de novo. A 0510 deve pertencer à sequência que leva à ponta atual do Alembic.
 """
 
 # ruff: noqa: S608
@@ -90,7 +90,8 @@ async def test_0510_cria_igual_ao_model_e_desce(db):
     cfg = Config(str(raiz / "alembic.ini"))
     cfg.set_main_option("script_location", str(raiz / "alembic"))
     roteiro = ScriptDirectory.from_config(cfg)
-    assert roteiro.get_heads() == ["0510_estoque_entradas_troca_tag"]
+    ponta, = roteiro.get_heads()
+    assert mod.revision in {rev.revision for rev in roteiro.walk_revisions(head=ponta)}
 
     modelo = Base.metadata.schema
     rascunho = f"{modelo}_m0510"

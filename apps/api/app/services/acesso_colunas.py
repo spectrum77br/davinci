@@ -291,6 +291,32 @@ def campos_cortados(user: User | None, tabela: str) -> frozenset[str]:
     )
 
 
+# Uma mesma coluna dos grupos pode reunir mais de um campo na separação de pedidos.
+_PEDIDOS_OPERACIONAIS = {
+    "data": ("data", "data_pedido", "data_envio"),
+    "cliente": ("cliente",),
+    "situacao": ("status",),
+    "conta": ("loja",),
+    "corte": ("ship_deadline", "ship_deadline_agenda"),
+    "numero": ("pedido_bling", "pedido_marketplace", "bling_id"),
+    "produtos": ("produto",),
+    "sku": ("sku",),
+    "qtd": ("quantidade",),
+    "tag_envio": ("tag",),
+    "imprimir": ("etiqueta_disponivel", "etiqueta_restrita", "nf_caixa", "estoque_compartilhado"),
+    "etiqueta": ("etiqueta_em",),
+    "impressao": ("etiqueta_impressa_em", "previsao_impressa_em"),
+    "video_envio": ("video", "pede_video"),
+}
+
+
+def campos_fechados_na_operacao(user: User) -> frozenset[str]:
+    return frozenset(
+        campo for coluna in ocultas(user, "pedidos")
+        for campo in _PEDIDOS_OPERACIONAIS.get(coluna, ())
+    )
+
+
 def cortar(saida: Any, campos: frozenset[str]) -> Any:
     """Apaga da resposta (um schema do pydantic) os campos cortados: o booleano vira False, o
     resto vira None. Devolve a própria resposta."""

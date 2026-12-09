@@ -164,7 +164,7 @@ def test_calcular_troca_so_as_telas_de_grupo_e_guarda_o_resto():
 # ================================================================ a migration 0592
 
 
-def test_0592_e_a_ponta_unica_e_as_constantes_batem():
+def test_migracoes_de_acesso_financeiro_e_estoque_na_cadeia_unica_e_constantes_do_grupo():
     from alembic.config import Config
     from alembic.script import ScriptDirectory
 
@@ -172,12 +172,16 @@ def test_0592_e_a_ponta_unica_e_as_constantes_batem():
     assert mod.revision == "0592_acesso_grupos"
     cfg = Config(str(_RAIZ / "alembic.ini"))
     cfg.set_main_option("script_location", str(_RAIZ / "alembic"))
-    # Uma ponta só: com duas, o `alembic upgrade head` do deploy recusa. Desde 09/12/2026 a ponta
-    # é a 0593 (as colunas das tabelas por grupo), logo depois desta.
+    # Uma ponta só: com duas, o `alembic upgrade head` do deploy recusa.
+    roteiro = ScriptDirectory.from_config(cfg)
+    ponta = roteiro.get_current_head()
+    assert ponta is not None
+    revisoes = {r.revision for r in roteiro.walk_revisions("base", ponta)}
+    assert {mod.revision, "0592_conferencia_catalogo", "0592_contas_a_receber"} <= revisoes
     colunas = _carregar(_MIGRATION_COLUNAS)
     assert colunas.revision == "0593_acesso_grupos_colunas"
     assert colunas.down_revision == mod.revision
-    assert ScriptDirectory.from_config(cfg).get_heads() == [colunas.revision]
+    assert colunas.revision in revisoes
     assert colunas.GRUPOS == AcessoGrupo.__tablename__ and colunas.USUARIOS == User.__tablename__
     assert colunas.COLUNAS in AcessoGrupo.__table__.columns
     assert colunas.COLUNAS_DA_PESSOA in User.__table__.columns

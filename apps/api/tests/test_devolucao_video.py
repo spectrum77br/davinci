@@ -175,7 +175,8 @@ async def test_fluxo_solicitar_responder_refazer_sem_video_cancelar(
         assert p["pedido_bling"] == _PEDIDO
         assert p["pedido_marketplace"] == "MKT-556001"
         assert p["cliente"] == "Maria da Silva"
-        assert [(i["sku"], i["quantidade"]) for i in p["itens"]] == [("dg019.ra", 1), ("a003.pi", 2)]
+        assert [(i["sku"], i["quantidade"]) for i in p["itens"]] == [("dg019.ra", 1)]
+        assert p["etiqueta_restrita"] is True
         assert p["solicitado_por"] == "vinicius"
         assert p["etiqueta_disponivel"] is False
         assert p["refazer_motivo"] is None
@@ -188,6 +189,8 @@ async def test_fluxo_solicitar_responder_refazer_sem_video_cancelar(
         assert r.status_code == 200, r.text
         assert r.json()["total"] == 1 and r.json()["total_trava"] == 0
         assert r.json()["data"][0]["trava"] is False
+        assert [i["sku"] for i in r.json()["data"][0]["itens"]] == ["dg019.ra", "a003.pi"]
+        assert r.json()["data"][0]["etiqueta_restrita"] is False
 
         auth_as(sp)
         r = await client.get("/api/estoque/videos-pendentes")

@@ -1,5 +1,5 @@
 // Run from apps/web: node tests/faturas-lote-m575.cjs
-// M-575 (06/12/2026, pedido do dono, regra 18): Configurações › Faturas inclui e exclui como
+// M-575 (06/12/2026, pedido do dono, regra 18): Financeiro › Contas a pagar inclui e exclui como
 // Estoque › Produtos, pela peça comum da M-550. Barra: recarregar | + Incluir (branco, no lugar do
 // "Nova fatura" da direita: a mesma janela "Nova fatura") e, à direita, Selecionar todos | lixeira |
 // "24 faturas · 0 selecionadas" ×. Caixinha na 1ª coluna e no canto do cartão (vista estreita): só
@@ -9,7 +9,7 @@
 // Excluir liga ao abrir (sem detalhe do servidor). A lixeira manda as marcadas para POST
 // /api/faturas/excluir-varios.
 //
-// Monta o pages/faturas.vue DE VERDADE num DOM do jsdom (com a peça de verdade), com um servidor
+// Monta o ContasAPagarTabela.vue DE VERDADE num DOM do jsdom (com a peça de verdade), com um servidor
 // dublê: 24 faturas de mentira (12 sem valor, como hoje), nenhuma fatura real, nada de rede. Os
 // testes do pedido:
 //  (a) caixinha em cada linha e em cada cartão; recarregar | + Incluir; sem "Nova fatura"; 24;
@@ -29,10 +29,11 @@ const fs = require('node:fs')
 const path = require('node:path')
 // O DOM antes do Vue (o runtime-dom guarda o `document` ao carregar).
 const { JSDOM } = require('jsdom')
-const { window } = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/faturas' })
+const { window } = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/financeiro/contas-a-pagar' })
 for (const nome of ['window', 'document', 'navigator', 'Element', 'HTMLElement', 'HTMLInputElement', 'SVGElement', 'Node', 'Text', 'Comment', 'Event', 'MouseEvent', 'KeyboardEvent', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame']) {
   if (window[nome] !== undefined) globalThis[nome] = nome === 'window' ? window : window[nome]
 }
+Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: window.localStorage })
 // O "remover" de hoje perguntava pelo confirm(); a tela nova não pode chamá-lo.
 let confirms = 0
 globalThis.confirm = () => { confirms++; return true }
@@ -50,7 +51,7 @@ const libs = new Map()
 function requerer(nome) {
   if (nome === 'lucide-vue-next') return icones
   if (nome === 'vue') return Vue
-  if (nome === '~/lib/navGroups') return { TABS_CONFIGURACOES: [] }
+  if (nome === '~/assets/css/ordemColunas.css') return {}
   const m = /^~\/(lib|composables)\/(.+)$/.exec(nome)
   if (!m) return require(nome)
   if (!libs.has(nome)) {
@@ -66,7 +67,7 @@ let G = null
 let metaDaPagina = null
 const AUTO = {
   definePageMeta: (m) => { metaDaPagina = m },
-  useApi: () => ({ api: (...a) => G.api(...a) }),
+  useFinanceiroContasApi: () => ({ api: (...a) => G.api(...a), bloquear: () => {} }),
   // Como o composables/useIsAdmin.ts.
   useIsAdmin: () => Vue.computed(() => G.user.role === 'admin'),
 }
@@ -80,13 +81,18 @@ function componente(rel) {
   new Function('require', 'module', 'exports', ...nomes, transpile(s.content))(requerer, mod, mod.exports, ...nomes.map((n) => AUTO[n]))
   return { comp: mod.exports.default, fonte }
 }
-const { comp: Pagina, fonte } = componente('../pages/faturas.vue')
+const { comp: Pagina, fonte: rota } = componente('../pages/financeiro/contas-a-pagar.vue')
+const { comp: Tabela, fonte } = componente('../components/ContasAPagarTabela.vue')
+const { comp: Layout } = componente('../components/FinanceiroLayoutColunas.vue')
 const { comp: Barra } = componente('../components/SelecaoLoteBarra.vue')
 const { comp: Caixa } = componente('../components/SelecaoLoteCaixa.vue')
 const { comp: Resultado } = componente('../components/SelecaoLoteResultado.vue')
 
 const STUBS = {
-  RouteTabs: { render: () => null },
+  FinanceiroContasAcesso: { setup: (_, { slots }) => () => Vue.h('div', slots.default()) },
+  FinanceiroBloquear: componente('../components/FinanceiroBloquear.vue').comp,
+  ContasAPagarTabela: Tabela,
+  FinanceiroLayoutColunas: Layout,
   Button: { props: ['disabled', 'size', 'variant', 'type'], setup: (p, { slots, attrs }) => () => Vue.h('button', { ...attrs, type: 'button', disabled: p.disabled }, slots.default?.()) },
   Label: { setup: (_p, { slots }) => () => Vue.h('label', slots.default?.()) },
   Input: {
@@ -250,15 +256,16 @@ const PESSOA = { id: 'u-pessoa', role: 'user', email: 'pessoa@teste', permission
   assert.ok(fonte.includes('<SelecaoLoteCaixa :selecao="selecao" :item="f" />'), 'a caixinha da linha')
   assert.ok(fonte.includes('<SelecaoLoteCaixa :selecao="selecao" :item="f" canto />'), 'a caixinha no canto do cartão')
   // (i) a página continua só de administrador (o menu: tests/menu-configuracoes-integracoes.cjs).
-  assert.match(fonte, /definePageMeta\(\{\s*middleware: \['admin'\],\s*\}\)/, 'a página continua só de administrador')
+  assert.match(rota, /definePageMeta\(\{\s*middleware: \['admin'\],\s*\}\)/, 'a página continua só de administrador')
 
   // (a) caixinha em cada linha e cartão; barra recarregar | + Incluir | a peça; 24; sem "Nova fatura".
   {
     const w = mundo({ user: ADMIN })
     const t = await montar(w)
-    const barra = t.$('h1').parentElement
+    assert.equal(texto(t.$('h1')), 'Contas a pagar')
+    const barra = t.$('h1').nextElementSibling
     const filhos = [...barra.children].map((c) => (c.matches('[data-selecao]') ? 'peça' : texto(c)))
-    assert.deepEqual(filhos, ['Faturas', 'recarregar', 'Incluir', 'peça'], 'título | recarregar | + Incluir | a peça')
+    assert.deepEqual(filhos, ['Layout', 'recarregar', 'Incluir', 'Bloquear', 'peça'], 'barra de contas a pagar')
     const incluir = t.$('[data-acao="incluir"]')
     assert.equal(incluir.className, 'btn btn-sm h-7 py-0', 'branco, no tamanho da barra do molde')
     assert.ok(incluir.querySelector('[data-icone="Plus"]'), '"+ Incluir"')
@@ -294,11 +301,51 @@ const PESSOA = { id: 'u-pessoa', role: 'user', email: 'pessoa@teste', permission
       assert.doesNotMatch(c.className, /\bspace-y-/, 'o cartão sem space-y (a caixinha é o 1º filho)')
       const miolo = c.querySelector(':scope > [data-cartao-miolo]')
       assert.ok(miolo && cx.nextElementSibling === miolo && miolo.nextElementSibling === null, 'caixinha + o miolo de hoje')
-      assert.match(miolo.className, /\bspace-y-2\b/, 'o espaçamento de hoje entre as partes do cartão')
+      assert.match(miolo.className, /\bgap-y-1\b/, 'espaçamento entre os campos visíveis do cartão')
     }
     assert.equal(t.lixeira().disabled, true, '(d) sem marcadas, lixeira desligada')
     assert.equal(t.$('[data-acao="selecionar-todos"]').disabled, false)
     assert.deepEqual(t.avisos, [])
+    t.fechar()
+  }
+
+  // A tabela e os cartões respeitam a ordem e a visibilidade gravadas neste navegador.
+  localStorage.setItem('financeiro.contasAPagar.colunasOrdem', JSON.stringify(['valor', 'servico', 'detalhes', 'plano', 'vencimento', 'status']))
+  localStorage.setItem('financeiro.contasAPagar.colunasOcultas', 'detalhes,plano')
+  {
+    const t = await montar(mundo({ user: ADMIN, n: 1 }))
+    const ths = t.$$('table.tabela-padrao thead th')
+    assert.deepEqual(ths.map(texto), ['', 'Valor', 'Serviço', 'Vencimento', 'Status'])
+    assert.deepEqual(ths.slice(1).map(th => th.dataset.ordemTh), ['valor', 'servico', 'vencimento', 'status'])
+    assert.equal(texto(t.linhas()[0].children[1]), '10,00')
+    assert.deepEqual([...t.cartoes()[0].querySelectorAll('[data-campo]')].map(el => el.dataset.campo), ['valor', 'servico', 'vencimento', 'status'])
+    t.fechar()
+  }
+  localStorage.clear()
+
+  // Preserva os centavos em reais e uma mudança simultânea em outro campo.
+  {
+    const w = mundo({ user: ADMIN })
+    const t = await montar(w)
+    await t.criar('TESTE milhar', '1.234,56')
+    const conta = testes(w)[0]
+    assert.equal(conta.valor, '1234.56')
+    await t.clicar(t.linha('TESTE milhar').children[1])
+    const ed = t.modal('Editar fatura')
+    const campoValor = ed.querySelector('input[inputmode="decimal"]')
+    await t.digitar(campoValor, 'valor inválido')
+    await t.clicar(t.botao(ed, 'Salvar'))
+    assert.ok(t.modal('Editar fatura'))
+    assert.equal(w.chamadas.filter(([metodo]) => metodo === 'PATCH').length, 0)
+    conta.plano = 'Plano atualizado por outra pessoa'
+    await t.digitar(campoValor, '0,00')
+    await t.clicar(t.botao(ed, 'Salvar'))
+    assert.equal(conta.valor, 0)
+    assert.equal(conta.plano, 'Plano atualizado por outra pessoa')
+    await t.criar('TESTE sem valor', null)
+    assert.equal(testes(w)[1].valor, null)
+    await t.criar('TESTE crédito', '-14,10')
+    assert.equal(testes(w)[2].valor, '-14.10')
     t.fechar()
   }
 

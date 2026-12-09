@@ -56,12 +56,14 @@ from app.routers import discrepancies as discrepancies_router
 from app.routers import email_padroes as email_padroes_router
 from app.routers import estoque as estoque_router
 from app.routers import estoque_consulta as estoque_consulta_router
+from app.routers import pedidos_operacao as pedidos_operacao_router
 from app.routers import estoque_entradas as estoque_entradas_router
 from app.routers import estoque_movimentacao as estoque_movimentacao_router
 from app.routers import estoque_saidas as estoque_saidas_router
 from app.routers import estoque_transferencias as estoque_transferencias_router
 from app.routers import faturamento as faturamento_router
 from app.routers import conciliacao as conciliacao_router
+from app.routers import contas_a_receber as contas_a_receber_router
 from app.routers import faturas as faturas_router
 from app.routers import historico as historico_router
 from app.routers import financeiro as financeiro_router
@@ -396,6 +398,7 @@ app.include_router(garantias_router.router)
 # Garantias: nada de query de /api/garantias no access log (nome/CPF ficam no corpo).
 garantias_router.mascarar_query_no_access_log()
 app.include_router(faturas_router.router)
+app.include_router(contas_a_receber_router.router)
 app.include_router(automacoes_router.router)
 app.include_router(logistica_router.router)
 # M-368: a conferência da tag por conta do Flex; antes das rotas de /api/flex.
@@ -488,6 +491,7 @@ app.include_router(atendimento_robo_router.router)
 # para a API do app com o token da equipe (só thorfinn e heisenberg).
 app.include_router(app_uranyx_router.router)
 app.include_router(estoque_router.router)
+app.include_router(pedidos_operacao_router.router)
 app.include_router(estoque_transferencias_router.router)
 # Produtos 2 › estoque do produto › "Incluir" (M-43): entrada avulsa no Bling (só admin).
 app.include_router(estoque_entradas_router.router)

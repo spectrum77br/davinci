@@ -9,7 +9,7 @@ import { ref, onMounted } from 'vue'
 import { Loader2, Lock } from 'lucide-vue-next'
 
 const props = withDefaults(
-  defineProps<{ titulo: string; trava: ReturnType<typeof useSenhaExtra>; minutos?: number }>(),
+  defineProps<{ titulo: string; trava: Pick<ReturnType<typeof useSenhaExtra>, 'senha' | 'erro' | 'desbloqueando' | 'desbloquear'>; minutos?: number }>(),
   { minutos: 15 },
 )
 const campo = ref<HTMLInputElement | null>(null)

@@ -424,6 +424,9 @@ async def me(
     extra["erp_movimentacao"] = erp_acesso.so_movimentacao(user)
     # 05/12/2026: a aba Produtos do Estoque só para consultar (estoque_produtos). Vem SEMPRE.
     extra["erp_produtos"] = erp_acesso.ve_produtos(user)
+    extra["erp_pedidos_estoque"] = erp_acesso.ve_pedidos_estoque(user)
+    extra["sales_teams"] = user.sales_teams or None
+    extra["video_trava_tags"] = user.video_trava_tags or None
     # 09/12/2026: Operação › Pedidos só para consultar (erp_pedidos, pelos grupos). Vem SEMPRE.
     extra["erp_pedidos"] = erp_acesso.ve_pedidos(user)
     # Sistema › Mudanças (17/11/2026): como o Histórico, a chave só aparece

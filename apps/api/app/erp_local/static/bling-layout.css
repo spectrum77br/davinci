@@ -1073,6 +1073,7 @@ body.embedded[data-screen=orders] header #refresh,body.embedded[data-screen=orde
    em vez de a lista rolar para o lado. 48px = as margens da tela; 528px = elas + o painel de 480px. */
 .pv-grid .pv-col-status{width:150px;width:clamp(150px,calc(100vw - var(--pv-outras,1312px) - 48px),320px)}body[data-painel-lateral] .pv-grid .pv-col-status{width:150px;width:clamp(150px,calc(100vw - var(--pv-outras,1312px) - 528px),320px)}.pv-grid .pv-col-envio{width:104px}.pv-grid td.pv-envio.is-flex{font-weight:600}.pv-grid td.pv-envio.is-cadastro{color:rgb(100,116,139)}.pv-grid .pv-col-previsao_entrega{width:96px}.pv-grid .pv-col-total{width:96px}.pv-grid .pv-col-situacao{width:196px}.pv-grid .pv-col-conta{width:170px}.pv-grid .pv-col-pedido_marketplace{width:214px}
 .pv-grid .pv-col-produtos{width:300px}.pv-grid .pv-col-sku{width:170px}.pv-grid .pv-col-qtd{width:64px}
+.pv-grid .pv-col-estoque{width:84px}.pv-grid .pv-col-categoria_venda{width:150px}
 .pv-grid .pv-col-resto{width:auto}.pv-grid>thead>tr>.pv-resto,.pv-grid>tbody>tr>.pv-resto{padding:0}
 .pv-grid .pv-col-produtos_categoria,.pv-grid .pv-col-produtos_condicoes,.pv-grid .pv-col-centro_custo,.pv-grid .pv-col-tag_envio{width:130px}
 .pv-grid .pv-col-logistica{width:170px}.pv-grid .pv-linha.pv-log-grave{color:rgb(190,18,60);font-weight:500}

@@ -482,7 +482,7 @@ async def montar(
         if tags is not None and not any(
             classify_sku_tag(i.item_codigo, do_centro) in tags for i in rows
         ):
-            excluidos.append(Excluido(numero, mk, "fora_da_sua_tag", "pedido de outra operação"))
+            excluidos.append(Excluido(numero, None, "fora_da_sua_tag", "pedido de outra operação"))
             continue
         if numero in ja_abertos:
             excluidos.append(

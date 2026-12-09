@@ -91,6 +91,27 @@ def test_an_unknown_stock_is_null(erp):
     assert p["disponivel"] is None
 
 
+def test_saldos_excluem_deposito_fora_do_total_e_outro_lote(erp):
+    for sku in ("P1.SP", "P1.CI"):
+        _product(erp, sku)
+    _balance(erp, "P1.SP", 6, 2)
+    _balance(erp, "P1.CI", 800)
+    with erp.connection() as db:
+        db.execute("INSERT INTO own_depot_settings VALUES ('retornos',1,'active',1,'stock',0,'x')")
+        db.execute("INSERT INTO balances VALUES ('P1.SP','retornos','999','50')")
+        codigos = [" p1.sp ", "P1", "inexistente"]
+        produtos = stock_consult.products(erp, db, skus=codigos, saldos=True)["produtos"]
+        itens = stock_consult.por_codigo(produtos, codigos)
+    assert set(itens) == {" p1.sp "}
+    assert [(p["sku"], p["fisico"], p["reserva"], p["disponivel"]) for p in produtos] == [
+        ("P1.SP", "6", "2", "4")
+    ]
+    # Em dados antigos ambíguos vale somente o código exato.
+    assert stock_consult.por_codigo([{"sku": "A"}, {"sku": "a"}], ["a", " a "]) == {
+        "a": {"sku": "a"}
+    }
+
+
 def test_the_route_takes_situacao_todas(tmp_path):
     with TestClient(create_app(tmp_path / "api.sqlite3"), base_url="http://127.0.0.1:8765") as c:
         reply = c.post(
@@ -101,6 +122,14 @@ def test_the_route_takes_situacao_todas(tmp_path):
         assert reply.status_code == 200
         todas = c.get("/api/erp-local/estoque-consulta", params={"situacao": "todas"}).json()
         ativos = c.get("/api/erp-local/estoque-consulta").json()
+        filtrado = c.get(
+            "/api/erp-local/estoque-consulta",
+            params={"saldos": "1", "sku": ["DEMO.KIT", "demo.aparelho", "inexistente"]},
+        ).json()["produtos"]
+        assert [(p["sku"], p["fisico"], p["reserva"], p["disponivel"]) for p in filtrado] == [
+            ("demo.aparelho", "8", "0", "8"),
+            ("demo.kit", "5", None, "5"),
+        ]
     assert todas["situacoes"] == "todas" and "situacoes" not in ativos
     assert [p["sku"] for p in todas["produtos"]] == [p["sku"] for p in ativos["produtos"]]
     assert all(p["situacao"] == "active" for p in todas["produtos"])

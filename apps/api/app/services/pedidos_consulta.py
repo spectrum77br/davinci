@@ -137,6 +137,12 @@ async def lista(session: AsyncSession, user: User, corpo: dict[str, Any] | None)
     cortados = acesso_colunas.campos_cortados(user, TABELA)
     for item in itens:
         if isinstance(item, dict):
+            if user.role != UserRole.ADMIN:
+                # O saldo do catálogo pertence à operação de estoque. Esta consulta é por pedido
+                # inteiro: um pedido misto também pode trazer produtos de outras tags.
+                for produto in item.get("itens") or ():
+                    if isinstance(produto, dict):
+                        produto.pop("estoque", None)
             for campo in cortados:
                 if campo in item:
                     item[campo] = None

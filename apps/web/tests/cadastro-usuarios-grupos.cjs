@@ -178,8 +178,8 @@ const CONTAS = TABELAS.find((t) => t.chave === 'contas')
   assert.ok(!rotulos(nav.allowedTabs(nav.TABS_CADASTROS, VENDAS)).includes('Usuários'), 'quem não é administrador não vê a aba')
   assert.deepEqual(nav.allowedTabs(nav.TABS_USUARIOS, VENDAS), [])
   assert.ok(!nav.TABS_CADASTROS_GRUPO.some((t) => t.label.startsWith('Usuários') || t.to.includes('usuarios')), 'fora das sub-abas do grupo Cadastros')
-  // Configurações: sem Usuários nem Permissões; desde 09/12/2026, sem Tarefas (é a 3ª aba de Usuários).
-  assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_CONFIGURACOES, ADMIN)), ['Configurações', 'Faturas'])
+  // Tarefas fica em Usuários e as contas a pagar ficam no Financeiro.
+  assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_CONFIGURACOES, ADMIN)), ['Configurações'])
   assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_CONFIGURACOES, VENDAS)), ['Configurações'])
   assert.ok(nav.TABS_CONFIGURACOES.every((t) => !t.abas), 'Configurações sem fileira de dentro')
 }

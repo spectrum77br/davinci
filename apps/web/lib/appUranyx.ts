@@ -480,6 +480,16 @@ const CAMPO_LABEL: Record<string, string> = {
   publicada: 'Publicada',
   ativa: 'Ativa',
   porcoes: 'Porções',
+  // Smart Cooking: receitas nossas (contrato 2, seção 6)
+  foto: 'Foto principal',
+  categorias_extras: 'Outras categorias',
+  utensilios: 'Utensílios da receita',
+  situacao: 'Situação',
+  revisao: 'Revisão',
+  idioma: 'Idioma',
+  para: 'Idioma de destino',
+  device_id: 'MAC da máquina',
+  porcao: 'Porção',
 }
 
 // Os pedaços do caminho de um campo das porções da receita da máquina
@@ -495,8 +505,61 @@ const PEDACO_PORCAO: Record<string, string> = {
   descricao: 'Descrição',
 }
 
+// Os pedaços do caminho de um campo da receita NOSSA (`porcao.passos.2.temperatura`,
+// contrato 2, seção 5.1): uma porção só, índices a partir de 0. Com índice,
+// o singular ("Passo 3"); sem, o nome da lista.
+const PEDACO_LOCAL_COM_INDICE: Record<string, string> = {
+  grupos: 'Grupo',
+  ingredientes: 'Ingrediente',
+  passos: 'Passo',
+  categorias_extras: 'Outra categoria',
+  utensilios: 'Utensílio',
+}
+const PEDACO_LOCAL: Record<string, string> = {
+  porcao: 'Porção',
+  grupos: 'Grupos de ingredientes',
+  ingredientes: 'Ingredientes',
+  passos: 'Passos',
+  nome: 'Nome',
+  quantidade: 'Quantidade',
+  unidade: 'Unidade',
+  instrucao: 'Instrução',
+  preparo_min: 'Preparo',
+  cozimento_min: 'Cozimento',
+  calorias: 'Calorias',
+  proteinas: 'Proteínas',
+  carboidratos: 'Carboidratos',
+  gorduras: 'Gorduras',
+  descricao: 'Descrição',
+  modo: 'Modo',
+  tempo_s: 'Tempo',
+  temperatura: 'Temperatura',
+  velocidade: 'Velocidade',
+  utensilio_id: 'Utensílio',
+  foto: 'Foto',
+  ingrediente_id: 'Ingrediente do catálogo',
+  categoria_id: 'Categoria',
+}
+
+// `porcao.passos.2.temperatura` → "Passo 3 › Temperatura" (a tela soma 1 ao
+// índice); `porcao.quantidade` → "Porção › Quantidade".
+function rotuloCampoLocal(campo: string): string {
+  const p = campo.split('.')
+  const out: string[] = []
+  for (let i = 0; i < p.length; i++) {
+    if (/^\d+$/.test(p[i + 1] ?? '')) {
+      out.push(`${PEDACO_LOCAL_COM_INDICE[p[i]] ?? PEDACO_LOCAL[p[i]] ?? p[i]} ${Number(p[i + 1]) + 1}`)
+      i++
+    } else out.push(PEDACO_LOCAL[p[i]] ?? p[i])
+  }
+  // "Porção › Passo 3 › Tempo": a porção é uma só, fica só o passo.
+  if (out.length > 1 && /^(Grupo|Passo) \d/.test(out[1])) out.shift()
+  return out.join(' › ')
+}
+
 export function campoLabel(campo: string): string {
   if (CAMPO_LABEL[campo]) return CAMPO_LABEL[campo]
+  if (/^porcao\./.test(campo)) return rotuloCampoLocal(campo)
   // `porcoes.0.passos.2.descricao` → "Porção 1 › Passo 3 › Descrição"
   if (/^porcoes\.\d/.test(campo)) {
     const p = campo.split('.')
@@ -791,6 +854,10 @@ export function garantiaTexto(p: Pick<ProdutoCatalogo, 'meses_hardware' | 'meses
 // receita INTEIRA, parâmetros inclusive: dali em diante a máquina recebe essa
 // cópia e a sincronização com o fornecedor só atualiza a dele. Se lá mudar
 // depois, a API do app avisa com `mudou_no_fornecedor`.
+// Desde o contrato 2 (09/12/2026) também se CRIAM receitas nossas (ids 20000 a
+// 32767, `origem` 'local', `editavel`), editadas por inteiro na página
+// /app-uranyx/maquina-receita/<id>; cada linha tem uma situação (rascunho, teste
+// ou publicada) e a foto principal da do fornecedor pode ser trocada pela nossa.
 export type IdiomaMaquina = 'pt-BR' | 'pt-PT' | 'en-US' | 'es-ES'
 
 export const IDIOMAS_MAQUINA: IdiomaMaquina[] = ['pt-BR', 'pt-PT', 'en-US', 'es-ES']
@@ -811,25 +878,60 @@ export const IDIOMA_MAQUINA_PADRAO: IdiomaMaquina = 'pt-PT'
 // receita e categoria.
 export const RECUO_IDIOMA_MAQUINA_PADRAO: Record<string, string[]> = { 'pt-BR': ['pt-PT'] }
 
-// O idioma e os de recuo, sem repetir: pt-BR → [pt-BR, pt-PT].
-export function cadeiaIdiomaMaquina(idioma: string, recuo?: Record<string, string[]> | null): string[] {
+// O idioma e os de recuo, sem repetir: pt-BR → [pt-BR, pt-PT]. Com a
+// `preferencia` (IOT_IDIOMAS_PREFERENCIA, contrato 2, seção 4), a cadeia que a
+// MÁQUINA usa: pt-PT → [pt-BR, pt-PT]. O painel (nomes de categoria nas listas,
+// `carregarCategoriasMaquina`) continua sem ela, como a API do app; o 3º
+// parâmetro só serve para a tela explicar o que a máquina vê.
+export function cadeiaIdiomaMaquina(
+  idioma: string,
+  recuo?: Record<string, string[]> | null,
+  preferencia?: Record<string, string[]> | null,
+): string[] {
   const r = recuo ?? RECUO_IDIOMA_MAQUINA_PADRAO
-  return [...new Set([idioma, ...(Array.isArray(r[idioma]) ? r[idioma] : [])])]
+  const p = preferencia ?? {}
+  return [...new Set([
+    ...(Array.isArray(p[idioma]) ? p[idioma] : []),
+    idioma,
+    ...(Array.isArray(r[idioma]) ? r[idioma] : []),
+  ])]
+}
+
+// O `language` que a máquina vê no item e no envelope (contrato 2, seção 4): o
+// PEDIDO quando a linha servida é a preferida dele (pt-PT recebe a pt-BR
+// marcada "pt-PT"); senão, o idioma da linha.
+export function rotuloIdiomaServido(pedido: string, linha: string, preferencia?: Record<string, string[]> | null): string {
+  const p = preferencia?.[pedido]
+  return Array.isArray(p) && p.includes(linha) ? pedido : linha
 }
 
 // Publicadas e ocultas como a API do app conta (resumo e `situacao=`): a que
 // sumiu do fornecedor não vai para a máquina, mesmo marcada como publicada.
-// `mudou_no_fornecedor` só existe aqui (a lista é filtrada na tela).
-export type SituacaoReceitaMaquina = 'publicadas' | 'ocultas' | 'editadas' | 'mudou_no_fornecedor'
+// `mudou_no_fornecedor` só existe aqui (a lista é filtrada na tela). Desde o
+// contrato 2: as nossas (`editavel`), as em teste e os rascunhos (pela
+// `situacao` da linha; uma em teste conta em "Ocultas", como na API).
+export type SituacaoReceitaMaquina =
+  | 'publicadas' | 'ocultas' | 'em_teste' | 'rascunho' | 'nossas' | 'editadas' | 'mudou_no_fornecedor'
 
 export const SITUACAO_RECEITA_MAQUINA_LABEL: Record<SituacaoReceitaMaquina, string> = {
   publicadas: 'Publicadas',
   ocultas: 'Ocultas',
+  em_teste: 'Em teste',
+  rascunho: 'Rascunho',
+  nossas: 'Nossas receitas',
   editadas: 'Editadas aqui',
   mudou_no_fornecedor: 'Mudaram no fornecedor',
 }
 
-export type IdiomaResumoMaquina = { idioma: string; receitas: number; publicadas: number; editadas: number }
+// `em_teste` e `locais` (linhas `origem='local'`) desde o contrato 2.
+export type IdiomaResumoMaquina = {
+  idioma: string
+  receitas: number
+  publicadas: number
+  editadas: number
+  em_teste: number
+  locais: number
+}
 
 export type SincronizacaoMaquina = {
   id: number | string
@@ -853,6 +955,15 @@ export type ResumoMaquina = {
   url_publica: string | null
   // O recuo de idioma que vale no servidor IoT (`cadeiaIdiomaMaquina`).
   idiomas_recuo: Record<string, string[]>
+  // Contrato 2: a preferência da máquina (IOT_IDIOMAS_PREFERENCIA, `{"pt-PT":
+  // ["pt-BR"]}`: o pedido pt-PT recebe a versão pt-BR), os idiomas em que se
+  // cria receita nossa, quantas máquinas de teste há e se as rotas que levam
+  // receita nossa à máquina estão ligadas (`recipe/categories` E o grupo das
+  // receitas em IOT_ROTAS_LOCAIS, seção 7.0).
+  idiomas_preferencia: Record<string, string[]>
+  idiomas_receita_local: string[]
+  maquinas_teste: number
+  rotas_receitas_locais: boolean
 }
 
 export type CategoriaMaquina = {
@@ -897,6 +1008,13 @@ export type ReceitaMaquinaResumo = {
   // máquina continua com a cópia daqui, parâmetros de cozimento inclusive.
   mudou_no_fornecedor?: boolean
   versao?: number | null
+  // Contrato 2 (API do app nova; a antiga não manda): a situação da linha, se é
+  // receita nossa (edita-se por inteiro no editor), a revisão (trava das
+  // mudanças de situação e de foto) e se a foto principal é a nossa.
+  situacao?: SituacaoLinhaMaquina
+  editavel?: boolean
+  revisao?: number
+  foto_trocada?: boolean
 }
 
 export type IngredienteMaquina = { nome: string; quantidade: string; unidade: string }
@@ -930,6 +1048,10 @@ export type ReceitaMaquina = ReceitaMaquinaResumo & {
   editada_em?: string | null
   // Os textos que o fornecedor tem AGORA (só na versão que veio dele).
   fornecedor?: { nome: string; descricao: string; dica_do_chef: string } | null
+  // Contrato 2: em teste (só as máquinas de teste recebem) e, com a foto
+  // trocada, o caminho da foto do conteúdo (a do fornecedor), para comparar.
+  em_teste?: boolean
+  foto_original?: string | null
 }
 
 // Qual receita a gaveta abre: o id e o idioma da versão.
@@ -955,32 +1077,59 @@ export function normalizarResumoMaquina(r: any): ResumoMaquina {
       receitas: numeroOuZero(i.receitas),
       publicadas: numeroOuZero(i.publicadas),
       editadas: numeroOuZero(i.editadas),
+      em_teste: numeroOuZero(i.em_teste),
+      locais: numeroOuZero(i.locais),
     }))
+  const vazio = (idioma: string): IdiomaResumoMaquina => ({ idioma, receitas: 0, publicadas: 0, editadas: 0, em_teste: 0, locais: 0 })
   const idiomas = [
-    ...IDIOMAS_MAQUINA.map((idioma) => veio.find((i) => i.idioma === idioma) ?? { idioma, receitas: 0, publicadas: 0, editadas: 0 }),
+    ...IDIOMAS_MAQUINA.map((idioma) => veio.find((i) => i.idioma === idioma) ?? vazio(idioma)),
     ...veio.filter((i) => !(IDIOMAS_MAQUINA as string[]).includes(i.idioma)),
   ]
   const ult = o.ultima_sincronizacao
+  const rotasLocais: string[] = (Array.isArray(o.rotas_locais) ? o.rotas_locais : []).filter((x: unknown) => typeof x === 'string' && x)
   return {
     idiomas,
     categorias: Array.isArray(o.categorias) ? o.categorias.length : numeroOuZero(o.categorias),
     ultima_sincronizacao: ult && typeof ult === 'object' && ult.id != null ? ult : null,
-    rotas_locais: (Array.isArray(o.rotas_locais) ? o.rotas_locais : []).filter((x: unknown) => typeof x === 'string' && x),
+    rotas_locais: rotasLocais,
     maquinas_7d: (Array.isArray(o.maquinas_7d) ? o.maquinas_7d : [])
       .filter((m: any) => m && m.device_id)
       .map((m: any) => ({ device_id: String(m.device_id), ultima_chamada: m.ultima_chamada ?? null, chamadas: numeroOuZero(m.chamadas) })),
     url_publica: typeof o.url_publica === 'string' && o.url_publica ? o.url_publica : null,
     idiomas_recuo: recuoDoResumo(o.idiomas_recuo),
+    // A API do app de antes do contrato 2 não manda estes: {} / [] / 0, e as
+    // rotas pelas `rotas_locais` (a mesma conta que ela faz, seção 7.0).
+    idiomas_preferencia: listasPorIdioma(o.idiomas_preferencia),
+    idiomas_receita_local: (Array.isArray(o.idiomas_receita_local) ? o.idiomas_receita_local : [])
+      .filter((x: unknown): x is string => typeof x === 'string' && !!x),
+    maquinas_teste: numeroOuZero(o.maquinas_teste),
+    rotas_receitas_locais: typeof o.rotas_receitas_locais === 'boolean' ? o.rotas_receitas_locais : rotasReceitasLigadas(rotasLocais),
   }
 }
 
-function recuoDoResumo(v: unknown): Record<string, string[]> {
-  if (!v || typeof v !== 'object' || Array.isArray(v)) return { ...RECUO_IDIOMA_MAQUINA_PADRAO }
+// As rotas que levam receita à máquina (contrato 2, seção 7.0): o grupo das
+// receitas e, junto, `recipe/categories` (sem ela, a `updatetime` que a
+// máquina vê é a do fornecedor e a receita nova só aparece no "full refresh").
+export const ROTAS_RECEITA_MAQUINA = ['recipe', 'recipes', 'recipe/detail', 'recipe/collect']
+export const ROTA_CATEGORIAS_MAQUINA = 'recipe/categories'
+
+export function rotasReceitasLigadas(rotas: string[] | null | undefined): boolean {
+  const r = rotas ?? []
+  return r.includes(ROTA_CATEGORIAS_MAQUINA) && ROTAS_RECEITA_MAQUINA.every((x) => r.includes(x))
+}
+
+function listasPorIdioma(v: unknown): Record<string, string[]> {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return {}
   const out: Record<string, string[]> = {}
   for (const [k, lista] of Object.entries(v as Record<string, unknown>)) {
     if (Array.isArray(lista)) out[k] = lista.filter((x): x is string => typeof x === 'string' && !!x)
   }
   return out
+}
+
+function recuoDoResumo(v: unknown): Record<string, string[]> {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return { ...RECUO_IDIOMA_MAQUINA_PADRAO }
+  return listasPorIdioma(v)
 }
 
 // As categorias que a máquina vê num idioma, uma lista por idioma da cadeia
@@ -1072,6 +1221,9 @@ export function filtrarReceitasMaquina<T extends ReceitaMaquinaResumo>(lista: T[
     if (f.categoria && !categoriasDaReceitaMaquina(r).some((c) => String(c) === f.categoria)) return false
     if (f.situacao === 'publicadas' && !naMaquina(r)) return false
     if (f.situacao === 'ocultas' && naMaquina(r)) return false
+    if (f.situacao === 'em_teste' && situacaoDaLinhaMaquina(r) !== 'teste') return false
+    if (f.situacao === 'rascunho' && situacaoDaLinhaMaquina(r) !== 'rascunho') return false
+    if (f.situacao === 'nossas' && !receitaNossa(r)) return false
     if (f.situacao === 'editadas' && !r.editada) return false
     if (f.situacao === 'mudou_no_fornecedor' && !r.mudou_no_fornecedor) return false
     if (!q) return true
@@ -1498,3 +1650,611 @@ export function corpoReceitaMaquina(r: ReceitaMaquina, f: FormReceitaMaquina): {
   if (porcoes) corpo.porcoes = porcoes
   return { corpo, problemas }
 }
+
+// ─── Smart Cooking: receitas nossas (contrato 2, 09/12/2026) ──────────────
+// Receitas criadas aqui (ids 20000 a 32767, `origem` 'local'), gravadas pela
+// API do app no MESMO formato que o fornecedor manda; o editor é a página
+// /app-uranyx/maquina-receita/<id>?idioma=. Rotas novas /admin/maquina/*:
+// modos, utensilios, ingredientes, fotos, receitas (criar, completa, validar,
+// previa, situacao, versoes, foto), maquinas-teste e forcar-atualizacao.
+// Quem valida é a API do app (forma = 422; regras = `problemas`, que só barram
+// pôr em teste ou publicar); a tela só repete as faixas do catálogo de modos.
+
+// A situação de QUALQUER linha (seção 3.1): rascunho = ninguém recebe (na do
+// fornecedor é a "oculta" de antes); teste = só as máquinas de teste;
+// publicada = todas.
+export type SituacaoLinhaMaquina = 'rascunho' | 'teste' | 'publicada'
+
+export const SITUACOES_LINHA_MAQUINA: SituacaoLinhaMaquina[] = ['rascunho', 'teste', 'publicada']
+
+export const SITUACAO_LINHA_MAQUINA_LABEL: Record<SituacaoLinhaMaquina, string> = {
+  rascunho: 'Rascunho',
+  teste: 'Em teste',
+  publicada: 'Publicada',
+}
+
+// A situação da linha: a da API do app ou, na API de antes do contrato 2, pela
+// `publicada` (e `em_teste`, se vier).
+export function situacaoDaLinhaMaquina(r: { situacao?: string | null; publicada?: boolean | null; em_teste?: boolean | null }): SituacaoLinhaMaquina {
+  if (r.situacao === 'rascunho' || r.situacao === 'teste' || r.situacao === 'publicada') return r.situacao
+  if (r.publicada) return 'publicada'
+  if (r.em_teste) return 'teste'
+  return 'rascunho'
+}
+
+// Na do fornecedor (e na tradução dela), o rascunho aparece como "Oculta".
+export function rotuloSituacaoLinhaMaquina(s: SituacaoLinhaMaquina, editavel: boolean): string {
+  if (s === 'rascunho' && !editavel) return 'Oculta'
+  return SITUACAO_LINHA_MAQUINA_LABEL[s]
+}
+
+// Receita nossa: edita-se por inteiro no editor. API sem `editavel`: pela origem.
+export function receitaNossa(r: { editavel?: boolean | null; origem?: string | null } | null | undefined): boolean {
+  if (!r) return false
+  return typeof r.editavel === 'boolean' ? r.editavel : r.origem === 'local'
+}
+
+// A aba "Smart Cooking" fica marcada também no editor (a aba vira um grupo das
+// duas rotas; o clique leva à lista).
+export const TABS_APP_URANYX_RECEITA_MAQUINA: RouteTab[] = TABS_APP_URANYX.map((t) => (t.to === '/app-uranyx/smart-cooking'
+  ? {
+      ...t,
+      abas: [
+        { to: '/app-uranyx/smart-cooking', label: t.label, adminOnly: true },
+        { to: '/app-uranyx/maquina-receita', label: 'Receita da máquina', adminOnly: true },
+      ],
+    }
+  : t))
+
+export function rotaEditorReceitaMaquina(id: number, idioma: string): { path: string; query: { idioma: string } } {
+  return { path: `/app-uranyx/maquina-receita/${id}`, query: { idioma } }
+}
+
+// Idiomas em que se cria receita nossa (o resumo traz os que valem; a API de
+// antes do contrato 2 não manda) e o padrão da tela.
+export const IDIOMA_RECEITA_LOCAL_PADRAO = 'pt-BR'
+
+export function idiomasReceitaLocal(resumo: Pick<ResumoMaquina, 'idiomas_receita_local'> | null | undefined): string[] {
+  const l = resumo?.idiomas_receita_local ?? []
+  return l.length ? l : [...IDIOMAS_MAQUINA]
+}
+
+// ─── catálogo de modos (GET maquina/modos, seção 6.1) ──────────────────────
+export type CodigoModoMaquina =
+  | 'descricao' | 'balanca' | 'manual' | 'cozinha_aberta' | 'fermentar' | 'vapor' | 'temporizador' | 'manter_quente'
+  | 'alta_temperatura' | 'turbo'
+
+export type CampoParametroMaquina = 'tempo_s' | 'temperatura' | 'velocidade'
+export const CAMPOS_PARAMETRO_MAQUINA: CampoParametroMaquina[] = ['tempo_s', 'temperatura', 'velocidade']
+
+// `zero` não nulo: 0 também vale, além de min–max (e diz o que o 0 faz).
+export type CampoModoMaquina = {
+  min: number
+  max: number
+  padrao: number
+  zero?: string | null
+  aviso_acima?: string | null
+  aviso_abaixo?: string | null
+}
+
+export type NivelProblemaMaquina = 'erro' | 'aviso'
+export type RegraModoMaquina = { codigo: string; nivel: NivelProblemaMaquina; mensagem: string }
+export type RegraUtensilioMaquina = 'obrigatorio' | 'opcional' | 'nenhum'
+
+export type ModoMaquina = {
+  codigo: CodigoModoMaquina | string
+  device_mode: string
+  id_fornecedor: number
+  rotulo: string
+  descricao: string
+  liberado: boolean
+  // false = nunca provado numa máquina (Alta temperatura): vale em rascunho e
+  // teste, não publica.
+  testado: boolean
+  usos: { passos: number; receitas: number }
+  parametros: boolean
+  campos: Partial<Record<CampoParametroMaquina, CampoModoMaquina>>
+  utensilio: { regra: RegraUtensilioMaquina; padrao: number; vistos: number[] }
+  regras: RegraModoMaquina[]
+}
+
+export type CatalogoModosMaquina = { degraus_temperatura: number[]; modos: ModoMaquina[] }
+
+export function modoDoCatalogo(catalogo: CatalogoModosMaquina | null | undefined, codigo: string | null | undefined): ModoMaquina | null {
+  if (!catalogo || !codigo) return null
+  return catalogo.modos.find((m) => m.codigo === codigo) ?? null
+}
+
+// Os modos que se escolhem num passo (Turbo fica fora).
+export function modosLiberados(catalogo: CatalogoModosMaquina | null | undefined): ModoMaquina[] {
+  return (catalogo?.modos ?? []).filter((m) => m.liberado)
+}
+
+// Os parâmetros que o modo tem, na ordem da tela.
+export function camposDoModo(modo: Pick<ModoMaquina, 'campos'> | null | undefined): CampoParametroMaquina[] {
+  return CAMPOS_PARAMETRO_MAQUINA.filter((k) => !!modo?.campos?.[k])
+}
+
+// As temperaturas que a tela oferece: os degraus dentro da faixa do modo, mais o
+// 0 quando ele vale (`zero`). Modo sem temperatura: nenhuma.
+export function degrausNaFaixa(catalogo: Pick<CatalogoModosMaquina, 'degraus_temperatura'> | null | undefined, modo: Pick<ModoMaquina, 'campos'> | null | undefined): number[] {
+  const c = modo?.campos?.temperatura
+  if (!c) return []
+  const lista = (catalogo?.degraus_temperatura ?? []).filter((t) => t >= c.min && t <= c.max)
+  return [...new Set([...(c.zero ? [0] : []), ...lista])].sort((a, b) => a - b)
+}
+
+export function rotuloModoMaquina(m: Pick<ModoMaquina, 'rotulo' | 'testado' | 'usos'>): string {
+  const n = m.usos?.receitas ?? 0
+  const usos = n ? `usado em ${n} ${n === 1 ? 'receita' : 'receitas'}` : 'nenhuma receita do fornecedor usa'
+  return `${m.rotulo}${m.testado ? '' : ' (nunca testado)'} · ${usos}`
+}
+
+export function rotuloTemperaturaMaquina(t: number, campo?: Pick<CampoModoMaquina, 'zero'> | null): string {
+  return t === 0 ? `0 – ${campo?.zero || 'sem aquecer'}` : `${t} °C`
+}
+
+// ─── catálogos de utensílios e ingredientes (seções 6.2 a 6.4) ─────────────
+export type UtensilioMaquina = {
+  id: number
+  // O que vai na receita (em chinês em todos os idiomas, como o fornecedor).
+  nome: string
+  nome_idioma: string
+  rotulo: string
+  ordem: number
+  usos_receita: number
+  usos_passo: number
+}
+
+export type IngredienteCatalogoMaquina = {
+  id: number
+  nome: string
+  idioma_nome: string
+  nomes: Record<string, string>
+  categoria_id: number
+  categoria_nome: string
+  categoria_rotulo: string
+  icone: string
+  unidades: string[]
+  usos: number
+  origem: 'fornecedor' | 'local' | string
+}
+
+export type CategoriaIngredienteMaquina = { id: number; nome: string; rotulo: string; icone: string; ingredientes: number }
+
+// ─── a receita nossa (seções 6.7 e 6.8) ────────────────────────────────────
+// `ingrediente_id` null = ingrediente novo: a API do app procura pelo nome no
+// catálogo e, sem achar, dá um número de 10000 a 19999 ao salvar.
+export type IngredienteLocalMaquina = {
+  ingrediente_id: number | null
+  nome: string
+  quantidade: string
+  unidade: string
+  categoria_id: number
+  // Só leitura.
+  categoria_nome?: string
+  icone?: string
+}
+
+export type GrupoLocalMaquina = { nome: string; ingredientes: IngredienteLocalMaquina[] }
+
+// `modo` aqui é o CÓDIGO (`manual`); no GET de hoje (`ReceitaMaquina.porcoes[]
+// .passos[].modo`) é o rótulo. Campo que o modo não tem sai 0.
+export type PassoLocalMaquina = {
+  modo: CodigoModoMaquina | string | null
+  utensilio_id: number | null
+  descricao: string
+  foto: string | null
+  tempo_s: number | null
+  temperatura: number | null
+  velocidade: number | null
+  // Só leitura.
+  numero?: number
+  modo_rotulo?: string | null
+  device_mode?: string
+  utensilio_nome?: string
+}
+
+export type PorcaoLocalMaquina = {
+  quantidade: number
+  unidade: string
+  instrucao: string
+  preparo_min: number
+  cozimento_min: number
+  calorias: number
+  proteinas: number
+  carboidratos: number
+  gorduras: number
+  grupos: GrupoLocalMaquina[]
+  passos: PassoLocalMaquina[]
+}
+
+// O corpo do PUT completo (e do validar): `revisao` é a trava (409 quando outra
+// pessoa salvou antes).
+export type ReceitaLocalEntrada = {
+  revisao?: number
+  nome: string
+  categoria_id: number
+  categorias_extras: number[]
+  dificuldade: string
+  descricao: string
+  dica_do_chef: string
+  foto: string | null
+  utensilios: number[]
+  porcao: PorcaoLocalMaquina
+}
+
+export type ProblemaReceitaMaquina = { campo: string; nivel: NivelProblemaMaquina; codigo: string; mensagem: string }
+
+export type IdiomaLinhaMaquina = { idioma: string; situacao: SituacaoLinhaMaquina }
+
+export type ReceitaLocalMaquina = ReceitaLocalEntrada & {
+  id: number
+  idioma: string
+  origem: string
+  editavel: boolean
+  situacao: SituacaoLinhaMaquina
+  sumiu: boolean
+  revisao: number
+  versao: number
+  criado_em: string | null
+  editada_em: string | null
+  copiada_de: { id: number; idioma: string } | null
+  idiomas: IdiomaLinhaMaquina[]
+  categoria_nome: string | null
+  foto_trocada: boolean
+  foto_original: string | null
+  problemas: ProblemaReceitaMaquina[]
+}
+
+// O corpo do PUT: só os campos de entrada, um por um (campo a mais, inclusive
+// os só de leitura que o GET traz, a API do app recusa: "Campo não permitido").
+export function entradaDaReceita(r: ReceitaLocalEntrada): ReceitaLocalEntrada {
+  const p = r.porcao
+  const out: ReceitaLocalEntrada = {
+    nome: r.nome,
+    categoria_id: r.categoria_id,
+    categorias_extras: [...(r.categorias_extras ?? [])],
+    dificuldade: r.dificuldade,
+    descricao: r.descricao ?? '',
+    dica_do_chef: r.dica_do_chef ?? '',
+    foto: r.foto ?? null,
+    utensilios: [...(r.utensilios ?? [])],
+    porcao: {
+      quantidade: p.quantidade,
+      unidade: p.unidade,
+      instrucao: p.instrucao ?? '',
+      preparo_min: p.preparo_min,
+      cozimento_min: p.cozimento_min,
+      calorias: p.calorias,
+      proteinas: p.proteinas,
+      carboidratos: p.carboidratos,
+      gorduras: p.gorduras,
+      grupos: (p.grupos ?? []).map((g) => ({
+        nome: g.nome,
+        ingredientes: (g.ingredientes ?? []).map((i) => ({
+          ingrediente_id: i.ingrediente_id ?? null,
+          nome: i.nome,
+          quantidade: i.quantidade ?? '',
+          unidade: i.unidade ?? '',
+          categoria_id: i.categoria_id ?? 0,
+        })),
+      })),
+      passos: (p.passos ?? []).map((s) => ({
+        modo: s.modo,
+        utensilio_id: s.utensilio_id ?? 0,
+        descricao: s.descricao ?? '',
+        foto: s.foto ?? null,
+        tempo_s: s.tempo_s,
+        temperatura: s.temperatura,
+        velocidade: s.velocidade,
+      })),
+    },
+  }
+  return typeof r.revisao === 'number' ? { revisao: r.revisao, ...out } : out
+}
+
+export function copiaProfunda<T>(v: T): T {
+  return JSON.parse(JSON.stringify(v)) as T
+}
+
+// ─── tempo e padrões do passo ──────────────────────────────────────────────
+export type HmsMaquina = { h: number; m: number; s: number }
+
+export function segundosParaHms(total: number | null | undefined): HmsMaquina {
+  const t = typeof total === 'number' && Number.isFinite(total) && total > 0 ? Math.floor(total) : 0
+  return { h: Math.floor(t / 3600), m: Math.floor((t % 3600) / 60), s: t % 60 }
+}
+
+export function hmsParaSegundos(v: Partial<Record<keyof HmsMaquina, unknown>>): number {
+  const n = (x: unknown) => {
+    const k = typeof x === 'number' ? x : Number(String(x ?? '').trim())
+    return Number.isFinite(k) && k > 0 ? Math.floor(k) : 0
+  }
+  return n(v.h) * 3600 + n(v.m) * 60 + n(v.s)
+}
+
+// "10 min", "1 h 05 min", "30 s"; 0 = "sem tempo".
+export function tempoTexto(total: number | null | undefined): string {
+  const { h, m, s } = segundosParaHms(total)
+  if (!h && !m && !s) return 'sem tempo'
+  if (h) return `${h} h${m || s ? ` ${String(m).padStart(2, '0')} min` : ''}${s ? ` ${String(s).padStart(2, '0')} s` : ''}`
+  return [m ? `${m} min` : '', s ? `${s} s` : ''].filter(Boolean).join(' ')
+}
+
+// Troca o modo do passo: os parâmetros vão para o padrão do modo novo (os que
+// ele não tem, 0) e o utensílio para o padrão dele. A descrição e a foto ficam.
+export function aplicarPadraoDoModo<T extends PassoLocalMaquina>(passo: T, modo: ModoMaquina): T {
+  passo.modo = modo.codigo
+  passo.modo_rotulo = modo.rotulo
+  passo.device_mode = modo.device_mode
+  for (const k of CAMPOS_PARAMETRO_MAQUINA) passo[k] = modo.campos?.[k]?.padrao ?? 0
+  passo.utensilio_id = modo.utensilio?.regra === 'nenhum' ? 0 : (modo.utensilio?.padrao ?? 0)
+  return passo
+}
+
+// "+ passo": um passo novo no modo `codigo` (padrão: só a descrição).
+export function novoPassoMaquina(catalogo: CatalogoModosMaquina | null | undefined, codigo = 'descricao'): PassoLocalMaquina {
+  const passo: PassoLocalMaquina = { modo: codigo, utensilio_id: 0, descricao: '', foto: null, tempo_s: 0, temperatura: 0, velocidade: 0 }
+  const modo = modoDoCatalogo(catalogo, codigo)
+  return modo ? aplicarPadraoDoModo(passo, modo) : passo
+}
+
+export function novoIngredienteMaquina(): IngredienteLocalMaquina {
+  return { ingrediente_id: null, nome: '', quantidade: '', unidade: '', categoria_id: 0 }
+}
+
+export function nomeGrupoPadraoMaquina(idioma: string): string {
+  return idioma.startsWith('en') ? 'Ingredients' : 'Ingredientes'
+}
+
+// Botões ½ ¼ ¾ da quantidade (texto, como o fornecedor: "1½"): depois de um
+// número, junta; depois de outra fração, troca; senão, fica só a fração.
+export function juntarFracao(atual: string | null | undefined, fracao: string): string {
+  const a = (atual ?? '').trim()
+  if (/[½¼¾]$/.test(a)) return a.slice(0, -1) + fracao
+  if (/\d$/.test(a)) return a + fracao
+  return fracao
+}
+
+// Move um item da lista (subir, descer, arrastar). Fora da lista: nada.
+export function moverItem<T>(lista: T[], de: number, para: number): boolean {
+  if (de === para || de < 0 || para < 0 || de >= lista.length || para >= lista.length) return false
+  const [item] = lista.splice(de, 1)
+  lista.splice(para, 0, item)
+  return true
+}
+
+// Chave estável de um item de lista (passo, grupo, ingrediente) para o v-for:
+// subir/descer não troca o estado de quem está na tela. Passe o objeto cru
+// (`toRaw`), que é o mesmo antes e depois de mover.
+const chavesItens = new WeakMap<object, number>()
+let proximaChave = 0
+export function chaveItemMaquina(o: object): number {
+  let k = chavesItens.get(o)
+  if (k === undefined) {
+    k = ++proximaChave
+    chavesItens.set(o, k)
+  }
+  return k
+}
+
+// ─── problemas e erros (seção 5) ───────────────────────────────────────────
+export function problemasPorCampo(lista: ProblemaReceitaMaquina[] | null | undefined): Record<string, ProblemaReceitaMaquina[]> {
+  const out: Record<string, ProblemaReceitaMaquina[]> = {}
+  for (const p of lista ?? []) {
+    if (!p || typeof p.campo !== 'string') continue
+    if (!out[p.campo]) out[p.campo] = []
+    out[p.campo].push(p)
+  }
+  return out
+}
+
+// Os problemas de um campo; `comFilhos`: também os de dentro dele (os itens de
+// `utensilios`, as frases de `porcao.passos.2.*` num cartão fechado…).
+export function problemasDoCampo(
+  porCampo: Record<string, ProblemaReceitaMaquina[]> | null | undefined,
+  campo: string,
+  comFilhos = false,
+): ProblemaReceitaMaquina[] {
+  if (!porCampo) return []
+  if (!comFilhos) return porCampo[campo] ?? []
+  return Object.entries(porCampo)
+    .filter(([k]) => k === campo || k.startsWith(`${campo}.`))
+    .flatMap(([, v]) => v)
+}
+
+export function temErro(lista: ProblemaReceitaMaquina[] | null | undefined): boolean {
+  return (lista ?? []).some((p) => p?.nivel === 'erro')
+}
+
+// Os `campos` de um 422 (forma, ou `receita_incompleta`) como problemas, na
+// frente dos que a API já mandou; a mesma frase no mesmo campo não se repete.
+export function juntarProblemasMaquina(
+  problemas: ProblemaReceitaMaquina[] | null | undefined,
+  campos: Record<string, string> | null | undefined,
+  codigo = 'validacao',
+): ProblemaReceitaMaquina[] {
+  const lista = problemas ?? []
+  const doErro: ProblemaReceitaMaquina[] = Object.entries(campos ?? {})
+    .filter(([campo, mensagem]) => !lista.some((p) => p.campo === campo && p.mensagem === mensagem))
+    .map(([campo, mensagem]) => ({ campo, nivel: 'erro', codigo, mensagem }))
+  return [...doErro, ...lista]
+}
+
+// 409: a revisão (outra pessoa salvou antes) ou a sequência de números que
+// acabou ("Acabaram os números de receita nossa (20000 a 32767)…").
+export type ConflitoMaquina = 'revisao' | 'sequencia'
+
+export function conflitoMaquina(er: Pick<ErroAppUranyx, 'status' | 'texto'>): ConflitoMaquina | null {
+  if (er.status !== 409) return null
+  return /acabaram os n[úu]meros/i.test(er.texto) ? 'sequencia' : 'revisao'
+}
+
+// O id do elemento de um campo (o link dos problemas leva até ele) e os
+// caminhos de onde procurar, do mais fundo ao mais raso.
+export function idCampoMaquina(campo: string): string {
+  return `campo-${campo.replace(/[^A-Za-z0-9_-]/g, '-')}`
+}
+
+export function prefixosCampoMaquina(campo: string): string[] {
+  const p = campo.split('.')
+  return p.map((_, i) => p.slice(0, p.length - i).join('.'))
+}
+
+export function confirmacaoApagarReceitaLocal(r: { nome: string; idioma: string; situacao?: SituacaoLinhaMaquina | null; idiomas?: unknown[] | null }): string {
+  const partes = [`Apagar a versão ${r.idioma} de "${r.nome}"? Não dá para desfazer.`]
+  if (r.situacao === 'publicada') partes.push('Ela sai de todas as máquinas.')
+  else if (r.situacao === 'teste') partes.push('Ela sai das máquinas de teste.')
+  if ((r.idiomas ?? []).length <= 1) partes.push('É a última versão desta receita: apaga também os favoritos das máquinas.')
+  return partes.join(' ')
+}
+
+// Limites de forma (tabela 5.2): a tela não deixa digitar além.
+export const LIMITES_RECEITA_LOCAL = {
+  nome: 80,
+  descricao: 1500,
+  dica_do_chef: 1000,
+  categorias_extras: 3,
+  unidade_porcao: 40,
+  instrucao: 200,
+  grupos: 8,
+  grupo_nome: 60,
+  ingredientes_grupo: 30,
+  ingrediente_nome: 120,
+  ingrediente_quantidade: 20,
+  ingrediente_unidade: 40,
+  passos: 80,
+  passo_descricao: 1000,
+} as const
+
+export const DIFICULDADES_RECEITA_LOCAL: { valor: string; label: string }[] = [
+  { valor: 'easy', label: 'Fácil' },
+  { valor: 'medium', label: 'Média' },
+  { valor: 'hard', label: 'Difícil' },
+]
+
+export const UNIDADES_PORCAO_SUGERIDAS = ['porções', 'g', 'ml', 'peças']
+export const UNIDADES_INGREDIENTE_SUGERIDAS = ['g', 'ml', 'pitada', 'colheres de sopa', 'colheres de chá', 'unidade']
+
+// ─── fotos da máquina (seção 3.4) ──────────────────────────────────────────
+// A API do app recorta 3:2 e sai sempre JPEG 1200×800; ela recusa acima de 15
+// MB. Acima disso, o navegador reduz para 3000 px (q 0,92) antes de mandar;
+// abaixo, vai como está (nada do `comprimirFoto` de 1600 px: o servidor comprime).
+export const FOTO_MAQUINA_MAX_BYTES = 15 * 1024 * 1024
+export const FOTO_MAQUINA_LADO_REDUZIDO = 3000
+export const FOTO_MAQUINA_QUALIDADE_REDUZIDA = 0.92
+export const FOTO_MAQUINA_SAIDA = { largura: 1200, altura: 800 }
+export const MSG_FOTO_MAQUINA_FORMATO = 'Use JPEG, PNG ou WebP (no iPhone: Ajustes › Câmera › Formatos › Mais compatível).'
+
+export type FotoMaquinaEnviada = {
+  caminho: string
+  largura: number
+  altura: number
+  tamanho: number
+  sha256: string
+  ja_existia: boolean
+}
+
+export function problemaFotoMaquina(f: { size: number; type: string; name?: string }): string | null {
+  const tipo = (f.type || '').toLowerCase()
+  if (/hei[cf]/.test(tipo) || /\.hei[cf]$/i.test(f.name || '')) return MSG_FOTO_MAQUINA_FORMATO
+  if (tipo && !FOTO_TIPOS.includes(tipo)) return MSG_FOTO_MAQUINA_FORMATO
+  if (!f.size) return 'O arquivo chegou vazio.'
+  return null
+}
+
+export function precisaReduzirFotoMaquina(f: { size: number }): boolean {
+  return f.size > FOTO_MAQUINA_MAX_BYTES
+}
+
+// As três imagens que a máquina tira da foto (seção 1: 1024×600, 420×600 e
+// 280×150), desenhadas por cima da foto 1200×800: o maior retângulo de cada
+// proporção, no centro. Em % da foto.
+export type MolduraFotoMaquina = { chave: string; rotulo: string; largura: number; altura: number }
+
+export const MOLDURAS_FOTO_MAQUINA: MolduraFotoMaquina[] = [
+  { chave: 'tela', rotulo: '1024×600', largura: 1024, altura: 600 },
+  { chave: 'vertical', rotulo: '420×600', largura: 420, altura: 600 },
+  { chave: 'pequena', rotulo: '280×150', largura: 280, altura: 150 },
+]
+
+export function molduraCentral(
+  base: { largura: number; altura: number },
+  alvo: { largura: number; altura: number },
+): { esquerda: number; topo: number; largura: number; altura: number } {
+  const rb = base.largura / base.altura
+  const ra = alvo.largura / alvo.altura
+  const largura = ra >= rb ? 100 : (ra / rb) * 100
+  const altura = ra >= rb ? (rb / ra) * 100 : 100
+  const r = (v: number) => Math.round(v * 100) / 100
+  return { esquerda: r((100 - largura) / 2), topo: r((100 - altura) / 2), largura: r(largura), altura: r(altura) }
+}
+
+// ─── prévia (seção 6.11) ───────────────────────────────────────────────────
+export type PreviaMaquina = {
+  pedido: {
+    language: string
+    device_code: string
+    device_id: string | null
+    maquina_de_teste: boolean
+    // `recipe/categories` e o grupo das receitas ligados (7.0).
+    rotas_locais: boolean
+    idioma_com_copia: boolean
+  }
+  servida: { idioma: string; language: string; situacao: SituacaoLinhaMaquina; motivo: string } | null
+  motivo_ausente: string | null
+  listas: { category_id: number; posicao: number; total: number }[]
+  item: Record<string, unknown> | null
+  detalhe: Record<string, unknown> | null
+  // Os bytes exatos do /iot/api/recipe/detail, como texto.
+  corpo_detalhe: string | null
+}
+
+// O que a máquina pede (como ela pede: `pt-br` minúsculo vai ao fornecedor).
+export const IDIOMAS_PREVIA_MAQUINA: { valor: string; label: string }[] = [
+  { valor: 'pt-PT', label: 'pt-PT · máquina em português' },
+  { valor: 'pt-BR', label: 'pt-BR · o app' },
+  { valor: 'en-US', label: 'en-US · inglês' },
+  { valor: 'es-ES', label: 'es-ES · espanhol' },
+  { valor: 'el-GR', label: 'el-GR · grego (vai ao fornecedor)' },
+  { valor: 'pt-br', label: 'pt-br minúsculo (vai ao fornecedor)' },
+]
+
+export const DEVICE_CODES_MAQUINA = ['JS6008', '6008']
+
+// ─── máquinas de teste (seção 6.13) ────────────────────────────────────────
+export type MaquinaTeste = {
+  device_id: string
+  nome: string
+  criado_em: string | null
+  ultima_chamada: string | null
+  // A última `recipe`/`recipes` respondida pelo nosso servidor: comparada com
+  // `tocadas_em`, diz se a máquina já buscou as listas depois da última mudança.
+  ultima_busca_receitas: string | null
+  chamadas_7d: number
+  idiomas_7d: string[]
+}
+
+export type MaquinaVistaTeste = { device_id: string; ultima_chamada: string | null; chamadas: number; idiomas: string[]; de_teste: boolean }
+
+export type MaquinasTesteMaquina = { maquinas: MaquinaTeste[]; vistas: MaquinaVistaTeste[]; tocadas_em: string | null }
+
+// O MAC como a API do app guarda: 12 de 0-9 e A-F, sem ":" nem "-".
+export const MAC_MAQUINA = /^[0-9A-F]{12}$/
+
+export function macMaquina(v: string | null | undefined): string {
+  return (v || '').replace(/[\s:.-]/g, '').toUpperCase()
+}
+
+// A máquina buscou as listas depois da última mudança (regra C / "Forçar")?
+export function buscouDepois(ultimaBusca: string | null | undefined, tocadasEm: string | null | undefined): 'nunca' | 'antes' | 'depois' {
+  if (!ultimaBusca) return 'nunca'
+  if (!tocadasEm) return 'depois'
+  const a = new Date(ultimaBusca).getTime()
+  const b = new Date(tocadasEm).getTime()
+  if (Number.isNaN(a) || Number.isNaN(b)) return 'depois'
+  return a < b ? 'antes' : 'depois'
+}
+
+export type ForcarAtualizacaoMaquina = { categorias: number; quando: string | null }

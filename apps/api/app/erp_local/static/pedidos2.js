@@ -101,7 +101,7 @@ const pvColumns=[
  // Qtd (08/12/2026, Marco, ao lado do QTD do Controle de Estoque: "a qtd também poderia ser um desses"): a
  // quantidade de cada item, linha a linha com Produtos e Código; o cabeçalho ordena pela soma da venda.
  // "Quantidade" por extenso no Layout e no Excel; "Qtd" só no cabeçalho da lista (Marco, 08/12/2026).
- ['numero','Número',78],['produtos','Produtos',300],['sku','Código',170],['qtd','Quantidade',64,'Qtd'],['produtos_categoria','Produtos categoria',130],
+ ['numero','Número',78],['produtos','Produtos',300],['sku','Código',170],['qtd','Quantidade',64,'Qtd'],['estoque','Estoque',84],['produtos_categoria','Produtos categoria',130],['categoria_venda','Categoria de venda',150],
  ['produtos_condicoes','Produtos condições',130],['centro_custo','Centro de custo',130],['tag_envio','Tag de envio',130],['cep','CEP',90],
  // Imprimir etiqueta: o botão que abre a etiqueta guardada no sistema, como no Controle de Estoque.
  // Etiqueta: a palavra de sempre (Aguardando, Disponível) e, ao lado, a hora em que ela ficou pronta.
@@ -139,7 +139,8 @@ let pvPlataformas=new Set(),pvContas=new Set(),pvEquipes=new Set(),pvDataDe='',p
 // M-257 (02/12/2026): o atalho marcado na Data ('hoje', '7', '30' ou nenhum), só na memória, como De e Até.
 let pvDataAtalho='';
 const pvBarNames={plataforma:'Plataforma',conta:'Contas',equipe:'Equipes',situacao:'Situação',envio:'Envio'};
-const PV_LAYOUT_CHECKS=['produtos_categoria','produtos_condicoes','centro_custo','tag_envio','etiqueta','rastreamento','chamado'];
+const PV_RULE_COLUMNS=['centro_custo','produtos_condicoes','categoria_venda'];
+const PV_LAYOUT_CHECKS=['produtos_categoria','categoria_venda','produtos_condicoes','centro_custo','tag_envio','etiqueta','rastreamento','chamado'];
 const PV_LAYOUT_SKUS=['produtos','sku'];
 // 03/12/2026: e a Logística, que guarda o que está MARCADO (como fazia na barra: nada marcado = sem filtro).
 const PV_FILTERABLE=new Set([...PV_LAYOUT_CHECKS,...PV_LAYOUT_SKUS,'logistica']);
@@ -177,6 +178,7 @@ function pvOptions(key){
  if(key==='situacao')return [...pvSituationList().map(s=>[s.id,s.nome]).sort((a,b)=>pvAZ(a[1],b[1])),['sem','Sem situação']];
  if(key==='produtos_categoria')return [...[...pvOpcoes.categorias].sort(pvAZ).map(c=>[c,c]),['sem','Sem categoria']];
  if(key==='tag_envio')return [...[...pvOpcoes.tags].sort(pvAZ).map(t=>[t,t]),['sem','Sem tag']];
+ if(key==='categoria_venda')return [...pvRuleValues('categoria_venda').map(v=>[v,v]),['sem','Sem categoria de venda']];
  if(key==='centro_custo')return [...pvRuleValues('centro').map(v=>[v,v]),['sem','Sem centro de custo']];
  if(key==='produtos_condicoes')return [...pvRuleValues('condicoes').map(v=>[v,v]),['sem','Sem condição']];
  if(key==='etiqueta')return [['aguardando','Aguardando'],['disponivel','Disponível']];
@@ -216,7 +218,7 @@ function pvBarOn(key){
 const pvLayoutChecked=key=>pvOptions(key).map(([v])=>v).filter(v=>!pvOff[key].has(v));
 // Centro de custo e condições: sem a leitura do DaVinci as opções somem, mas o filtro continua ligado.
 // Logística: alguma marcada (todas marcadas ainda é filtro: os pedidos de todos os grupos, não a lista inteira).
-const pvLayoutOn=key=>key==='logistica'?pvLogistica.size>0:PV_LAYOUT_SKUS.includes(key)?pvSkuPick[key].size>0:pvOff[key].size>0&&((key==='centro_custo'||key==='produtos_condicoes')&&pvRules.state!=='ok'||pvOptions(key).some(([v])=>pvOff[key].has(v)));
+const pvLayoutOn=key=>key==='logistica'?pvLogistica.size>0:PV_LAYOUT_SKUS.includes(key)?pvSkuPick[key].size>0:pvOff[key].size>0&&((PV_RULE_COLUMNS.includes(key))&&pvRules.state!=='ok'||pvOptions(key).some(([v])=>pvOff[key].has(v)));
 const pvLayoutFiltered=()=>[...PV_FILTERABLE].some(pvLayoutOn);
 
 // ─── Centro de custo e Produtos condições (DaVinci) ──────────────────────────────────────────────
@@ -249,12 +251,18 @@ function pvRuleOf(sku){
 }
 function pvCentro(sku){const r=pvRuleOf(sku),v=r?r.centro_custo??r.centro_custo_herdado:null;return v?String(v):'';}
 function pvCondicoes(sku){const r=pvRuleOf(sku);return (Array.isArray(r?.condicao_nomes)?r.condicao_nomes:[]).map(n=>String(n??'').trim()).filter(Boolean);}
+function pvCategoriaVenda(sku){return pvRuleOf(sku)?.categoria_venda||'';}
+function pvRuleLabels(kind,sku){
+ if(kind==='condicoes')return pvCondicoes(sku);
+ const value=kind==='centro'?pvCentro(sku):pvCategoriaVenda(sku);
+ return value?[value]:[];
+}
 const pvCatalog=()=>(state?.products||[]).filter(p=>productStatusOf(p)!=='deleted');
 function pvRuleValues(kind){
  pvRules.values??={};
  if(pvRules.values[kind])return pvRules.values[kind];
  const seen=new Set();
- for(const p of pvCatalog())for(const v of kind==='centro'?[pvCentro(p.sku)].filter(Boolean):pvCondicoes(p.sku))seen.add(v);
+ for(const p of pvCatalog())for(const v of pvRuleLabels(kind,p.sku))seen.add(v);
  return pvRules.values[kind]=[...seen].sort(pvAZ);
 }
 // Os SKUs do cadastro que passam no filtro (os "Sem …" também viram SKUs): o ERP confere item a item,
@@ -262,14 +270,14 @@ function pvRuleValues(kind){
 function pvSkusByRule(kind,checked){
  const out=[];
  for(const p of pvCatalog()){
-  const vals=kind==='centro'?[pvCentro(p.sku)].filter(Boolean):pvCondicoes(p.sku);
+  const vals=pvRuleLabels(kind,p.sku);
   if(vals.length?vals.some(v=>checked.has(v)):checked.has('sem'))out.push(String(p.sku));
  }
  return out;
 }
 function pvPorSku(kind){
  const out={};
- for(const p of pvCatalog()){const v=kind==='centro'?pvCentro(p.sku):pvCondicoes(p.sku).join(', ');if(v)out[p.sku]=v;}
+ for(const p of pvCatalog()){const v=pvRuleLabels(kind,p.sku).join(', ');if(v)out[p.sku]=v;}
  return out;
 }
 
@@ -519,7 +527,7 @@ function pvFlexChegou(){if(!pvOnList())return;if(pvFlexGrupos.size)loadStoreSale
 const PV_LOGISTICA_NOTA='Os marcados aparecem em qualquer situação.';
 const PV_SITUACAO_SEM_EFEITO='Com o filtro Logística ligado (no Layout), a lista mostra esses pedidos em qualquer situação. Mexer aqui desliga o filtro Logística.';
 const PV_LOGISTICA_DICA='Pedidos que a Logística destaca: problemas, sem regra, divergência, Correios parados e monitorar';
-const pvNeedsRulesForList=()=>pvLayoutOn('centro_custo')||pvLayoutOn('produtos_condicoes');
+const pvNeedsRulesForList=()=>PV_RULE_COLUMNS.some(pvLayoutOn);
 const pvNeedsChamadosForList=()=>pvLayoutOn('chamado');
 // Quando o que a tela precisa do DaVinci chega: a lista que esperava sai, e a tela mostra.
 function pvDepsArrived(){if(!pvOnList())return;loadStoreSales();pvRender();}
@@ -575,6 +583,7 @@ function pvBody(){
  const listas={};
  if(pvSkuPick.produtos.size)listas.produtos=[...pvSkuPick.produtos];
  if(pvSkuPick.sku.size)listas.sku=[...pvSkuPick.sku];
+ if(pvLayoutOn('categoria_venda'))listas.categoria_venda=pvSkusByRule('categoria_venda',new Set(pvLayoutChecked('categoria_venda')));
  if(pvLayoutOn('centro_custo'))listas.centro_custo=pvSkusByRule('centro',new Set(pvLayoutChecked('centro_custo')));
  if(pvLayoutOn('produtos_condicoes'))listas.condicoes=pvSkusByRule('condicoes',new Set(pvLayoutChecked('produtos_condicoes')));
  if(Object.keys(listas).length)b.listas_skus=listas;
@@ -738,7 +747,7 @@ function pvLayoutBox(key){
   body=`<div class="catalog-bar-menu-head"><button type="button" data-pv-lall="${key}">Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-pv-lnone="${key}">Limpar</button></div><div class="p2-layout-values">${note?`<p class="catalog-bar-note">${note}</p>`:''}${opts}</div><p class="catalog-bar-note pv-log-nota">${PV_LOGISTICA_NOTA}</p>`;
  }else{
   const off=pvOff[key],options=pvOptions(key);
-  const waiting=key==='centro_custo'||key==='produtos_condicoes'?pvRules.state==='loading'&&!Object.keys(pvRules.produtos).length?'Carregando…':pvRules.state==='erro'?'Não foi possível ler agora.':'':key==='chamado'?pvChamados.state==='loading'?'Carregando…':pvChamados.state==='erro'?'Não foi possível ler agora.':'':'';
+  const waiting=PV_RULE_COLUMNS.includes(key)?pvRules.state==='loading'&&!Object.keys(pvRules.produtos).length?'Carregando…':pvRules.state==='erro'?'Não foi possível ler agora.':'':key==='chamado'?pvChamados.state==='loading'?'Carregando…':pvChamados.state==='erro'?'Não foi possível ler agora.':'':'';
   body=`<div class="catalog-bar-menu-head"><button type="button" data-pv-lall="${key}">Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-pv-lnone="${key}">Limpar</button></div><div class="p2-layout-values">${waiting?`<p class="catalog-bar-note">${waiting}</p>`:''}${options.map(([v,t])=>pvBox('data-pv-lvalue',key,v,t,!off.has(v))).join('')}</div>`;
  }
  return `<div class="p2-layout-filter" data-pv-layout-box="${key}" role="group" aria-label="Filtrar ${esc(label)}">${body}</div>`;
@@ -827,6 +836,8 @@ function pvCell(c,s,key){
   case 'produtos':return pvLines(s,pvProdutoText,{kitTip:true,cls:'desc-inteira'});
   case 'sku':return pvLines(s,i=>i.sku||pvDash,{cls:'pv-mono',kitTip:true});
   case 'qtd':return pvLines(s,i=>i.quantidade||pvDash,{kitTip:true});
+  case 'estoque':return pvLines(s,i=>qty(i.estoque),{kitTip:true});
+  case 'categoria_venda':return pvLines(s,i=>pvCategoriaVenda(i.sku)||pvDash);
   case 'produtos_categoria':return pvLines(s,i=>i.categoria||pvDash);
   case 'produtos_condicoes':return pvLines(s,i=>pvCondicoes(i.sku).join(', ')||pvDash);
   case 'centro_custo':return pvLines(s,i=>pvCentro(i.sku)||pvDash);
@@ -950,7 +961,7 @@ function storeSalesPage(){
  loadStoreSales();
  // O DaVinci só é lido quando a tela precisa: a coluna à vista ou o filtro dela aberto no Layout.
  const need=key=>pvShown(key)||pvMenu==='layout'&&pvLayoutOpen.has(key);
- if(need('centro_custo')||need('produtos_condicoes'))pvRulesEnsure();
+ if(PV_RULE_COLUMNS.some(need))pvRulesEnsure();
  if(need('chamado'))pvChamadosEnsure();
  if(pvShown('status')||pvShown('envio'))pvStatusEnsure();
  if(PV_EXP_COLUNAS.some(pvShown))pvExpEnsure();
@@ -1062,7 +1073,7 @@ async function pvExcel(){
  const cols=['pedido_marketplace',...pvVisible().map(c=>c.key).filter(k=>!PV_SO_NA_TELA.has(k))];
  pvExcelBusy=true;pvRender();
  try{
-  if(cols.includes('centro_custo')||cols.includes('produtos_condicoes')||pvNeedsRulesForList()){
+  if(PV_RULE_COLUMNS.some(k=>cols.includes(k))||pvNeedsRulesForList()){
    if(!await pvRulesEnsure())throw new Error('Não foi possível ler o centro de custo e as condições agora.');
   }
   if(cols.includes('chamado')||pvNeedsChamadosForList()){
@@ -1078,6 +1089,7 @@ async function pvExcel(){
   const body={...pvBody(),colunas:cols};
   if(pvPicks.size)body.marcados=[...pvPicks.values()];
   const porSku={};
+  if(cols.includes('categoria_venda'))porSku.categoria_venda=pvPorSku('categoria_venda');
   if(cols.includes('centro_custo'))porSku.centro_custo=pvPorSku('centro');
   if(cols.includes('produtos_condicoes'))porSku.condicoes=pvPorSku('condicoes');
   if(Object.keys(porSku).length)body.por_sku=porSku;

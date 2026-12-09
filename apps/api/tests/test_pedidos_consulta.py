@@ -171,6 +171,7 @@ async def test_as_colunas_que_o_grupo_fecha_saem_da_resposta(client, erp, db, pe
     pessoa = await pessoa_de(role=UserRole.USER, permissions=VER, stock_tags=["pi"])
     auth_as(pessoa)
     (item,) = (await client.post(ROTA, json={})).json()["items"]
+    assert item["itens"] and all("estoque" not in produto for produto in item["itens"])
     assert item["buyer"] == "Comprador Inventado" and item["cep"] == "01310-100"
     assert item["total"] not in (None, "")
     pessoa.colunas_grupo = {"pedidos": {"ocultas": ["cliente", "cep", "data"], "sem_layout": True}}
@@ -185,6 +186,17 @@ async def test_as_colunas_que_o_grupo_fecha_saem_da_resposta(client, erp, db, pe
     await db.commit()
     (item,) = (await client.post(ROTA, json={})).json()["items"]
     assert item["total"] is None and item["buyer"] == "Comprador Inventado"
+
+    misto = "PEDIDO-MISTO-PI"
+    exemplo.sale(
+        erp, "shopee", exemplo.VORTAN, misto, "READY_TO_SHIP",
+        [("a001.pi", 1), ("b007.20", 1)],
+    )
+    store_sales_filtros.forget()
+    r = await client.post(ROTA, json={"q": misto})
+    assert numeros(r) == [misto]
+    itens = r.json()["items"][0]["itens"]
+    assert len(itens) == 2 and all("estoque" not in produto for produto in itens)
 
 
 async def test_filtro_invalido_e_erp_fora(client, erp, pessoa_de, auth_as, monkeypatch):

@@ -1,8 +1,12 @@
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Annotated
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints, field_validator
+
+Servico = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+ValorFatura = Annotated[Decimal, Field(max_digits=12, decimal_places=2)]
 
 
 class FaturaOut(BaseModel):
@@ -18,16 +22,23 @@ class FaturaOut(BaseModel):
 
 
 class FaturaCreate(BaseModel):
-    servico: str = Field(min_length=1)
+    servico: Servico
     detalhes: str | None = None
     plano: str | None = None
-    valor: Decimal | None = None
+    valor: ValorFatura | None = None
     data_vencimento: date
 
 
 class FaturaPatch(BaseModel):
-    servico: str | None = Field(default=None, min_length=1)
+    servico: Servico | None = None
     detalhes: str | None = None
     plano: str | None = None
-    valor: Decimal | None = None
+    valor: ValorFatura | None = None
     data_vencimento: date | None = None
+
+    @field_validator("servico", "data_vencimento", mode="before")
+    @classmethod
+    def nao_apagar_obrigatorios(cls, valor: object) -> object:
+        if valor is None:
+            raise ValueError("Campo obrigatório.")
+        return valor

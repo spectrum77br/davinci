@@ -97,10 +97,15 @@ def available_total(balances) -> Decimal | None:
     """The Estoque column of the Produtos list (product-list.js productAvailable): the available
     of the deposits that count in the total; unknown (None) when there is none or one of them is
     unknown. A service has no balances, so None."""
+    return balance_total(balances, "available")
+
+
+def balance_total(balances, field) -> Decimal | None:
+    """A soma dos depósitos que compõem o total. Valores desconhecidos permanecem desconhecidos."""
     rows = [b for b in balances if b.get("in_total") is not False]
-    if not rows or any(b.get("available") is None for b in rows):
+    if not rows or any(b.get(field) is None for b in rows):
         return None
-    return sum((Decimal(b["available"]) for b in rows), Decimal(0))
+    return sum((Decimal(b[field]) for b in rows), Decimal(0))
 
 
 SCHEMA = """
@@ -1187,22 +1192,23 @@ class LocalERP:
             return {"id": doc["id"], "status": target}
         raise ERPError("unsupported_command", "Essa operação não está disponível no ERP local.")
 
-    def balances(self, db, product, deposits, origin=None):
+    @classmethod
+    def balances(cls, db, product, deposits, origin=None):
         """The product's balance in each deposit, as the page gets it (snapshot). The Estoque
         column of the Produtos list adds these up (available_total); Produtos 2 › Anúncios and
         Produto x Anúncio show that same number. `product` needs sku, kind and the components
         already read."""
         if origin is None:
-            origin = self.origin(db, product["sku"])
+            origin = cls.origin(db, product["sku"])
         out = []
         for depot in deposits if product["kind"] != "service" else []:
             if product["kind"] == "kit":
                 values = [
-                    (self.balance(db, p["sku"], depot["id"]), Decimal(p["quantity"]))
+                    (cls.balance(db, p["sku"], depot["id"]), Decimal(p["quantity"]))
                     for p in product["components"]
                 ]
                 unknown = not values or any(
-                    (self.origin(db, part["sku"]) or {}).get("stock_state", "known") != "known"
+                    (cls.origin(db, part["sku"]) or {}).get("stock_state", "known") != "known"
                     for part in product["components"]
                 )
                 # M-540: the floor, not Decimal's // (it truncates toward zero: -1 // 2 was "-0"
@@ -1214,7 +1220,7 @@ class LocalERP:
                 # This is derived capacity, not an independently reserved stock.
                 reserved = None
             else:
-                physical, reserved = self.balance(db, product["sku"], depot["id"])
+                physical, reserved = cls.balance(db, product["sku"], depot["id"])
                 available = physical - reserved
                 if origin and origin["stock_state"] != "known":
                     physical = reserved = available = None

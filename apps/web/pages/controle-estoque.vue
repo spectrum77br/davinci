@@ -22,6 +22,7 @@ import {
 } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { isoDateBrt, isoDaysAgo, isoToday } from '~/lib/date'
+import { avisoEtiquetaRestrita, corteTitulo, horaExpedicaoBrt as _HORA_BRT, podeImprimirEtiqueta, previsaoDia } from '~/lib/expedicaoPedido'
 import { erroLinkMega } from '~/lib/linkMega'
 
 definePageMeta({
@@ -48,6 +49,7 @@ function flexSelo(row: { flex_saida?: { cidade: string; lote: string } }): strin
   return `Envio Flex: sai de ${cidade} (estoque .${lote}) e é entregue no mesmo dia ou no dia seguinte. Separe a peça do .${lote}.`
 }
 const auth = useAuthStore()
+const emPedidos = useRoute().path === '/erp-pedidos'
 
 // ── Types ─────────────────────────────────────────────────────────────
 type EntradaMov = { movement_id: string; qty: number; obs: string }
@@ -59,9 +61,9 @@ type ProdutoRow = {
   saidas: SaidaMov[]
   saida_qty_total: number
   saida_origens: string
-  saldo_fisico: number
-  saldo_virtual: number
-  reserva: number
+  saldo_fisico: number | null
+  saldo_virtual: number | null
+  reserva: number | null
   conferido: boolean
   // Client-side state for the "no-entrada" obs row — survives until the
   // user types something, at which point saveSkuObs() upserts a real
@@ -93,6 +95,7 @@ type PedidoRow = {
   observacao: string | null
   bling_id: number | null
   etiqueta_disponivel: boolean
+  etiqueta_restrita?: boolean
   // A impressão leva também a NF de 100% (a ÚLTIMA página) que vai DENTRO DA
   // CAIXA (28/09/2026). O aviso é só na tela — o papel não tem marca.
   nf_caixa?: boolean
@@ -141,7 +144,7 @@ type EnvioRow = {
   conferido: boolean
   // Status da conferência da aba Estoque para aquele dia. Vem do
   // backend — comparação count(StockCheck conferido) vs count(produtos).
-  conferencia_estoque: 'total' | 'parcial' | 'nenhuma'
+  conferencia_estoque: 'total' | 'parcial' | 'nenhuma' | 'indisponivel'
   // Vídeos da embalagem do dia: pedidos com mais de 1 unidade × link salvo.
   // `nenhum` = nenhum pedido do dia pede vídeo.
   videos: {
@@ -151,6 +154,10 @@ type EnvioRow = {
     status: 'feito' | 'parcial' | 'nao_feito' | 'nenhum'
   }
 }
+const rotuloConferencia: Record<EnvioRow['conferencia_estoque'], string> = {
+  total: 'Total', parcial: 'Parcial', nenhuma: 'Não conferido', indisponivel: 'Indisponível',
+}
+
 
 // Solicitação de vídeo da expedição (tela Devoluções, 17/09): uma por
 // PEDIDO, com os itens dentro. Vem de /api/estoque/videos-pendentes, já
@@ -167,6 +174,7 @@ type VideoPendente = {
   refazer_motivo: string | null
   // Etiqueta guardada (pedidos desde 03/08) — botão pra imprimir de novo.
   etiqueta_disponivel: boolean
+  etiqueta_restrita?: boolean
   // true = tranca a aba deste usuário (tag marcada em "Trava de vídeo" no
   // cadastro dele); false = só aviso, responde se quiser.
   trava: boolean
@@ -174,7 +182,15 @@ type VideoPendente = {
 
 // ── State ─────────────────────────────────────────────────────────────
 type Tab = 'estoque' | 'pedidos' | 'envios'
-const tab = ref<Tab>('estoque')
+const parametros = useRoute().query
+const emOperacao = emPedidos && parametros.aba === 'operacao'
+const atalhoPedidos = emOperacao || parametros.aba === 'pedidos'
+const somentePedidos = computed(() =>
+  auth.user?.erp_pedidos_estoque === true && !auth.user.stock_tags?.length,
+)
+const tab = ref<Tab>(somentePedidos.value ? 'pedidos' : emOperacao
+  ? (parametros.subaba === 'estoque' || parametros.subaba === 'envios' ? parametros.subaba : 'pedidos')
+  : (parametros.aba === 'pedidos' || parametros.aba === 'envios' ? parametros.aba : 'estoque'))
 
 // Single-day filter for Estoque. Envios uses a 7-day window
 // that auto-resets on first activation (see watch below) — operators
@@ -186,8 +202,13 @@ const enviosFim = ref(isoToday())
 // 30/09 até 01/10"). Abre em hoje–hoje, a rotina do dia não muda. Pendente
 // e previsão contam como HOJE no backend: só aparecem se o período incluir
 // hoje.
-const pedidosInicio = ref(isoToday())
-const pedidosFim = ref(isoToday())
+function dataDoAtalho(valor: unknown): string {
+  if (!atalhoPedidos || typeof valor !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(valor)) return isoToday()
+  const dia = new Date(valor + 'T00:00:00Z')
+  return Number.isFinite(dia.getTime()) && dia.toISOString().slice(0, 10) === valor ? valor : isoToday()
+}
+const pedidosInicio = ref(dataDoAtalho(parametros.data_inicio))
+const pedidosFim = ref(dataDoAtalho(parametros.data_fim))
 // De depois do Até → troca (o backend devolveria lista vazia).
 const pedidosPeriodo = computed(() => {
   const a = pedidosInicio.value || isoToday()
@@ -211,7 +232,7 @@ const transferirOpen = ref(false)
 // Controle de Estoque — mesma permissão do botão "Recarregar" (sync-stocks).
 // Antes era admin-only; operadores de conferência precisam puxar o Bling.
 // Backend valida o mesmo controle_estoque:edit, então segurança não muda.
-const canAtualizarBling = computed(
+const podeEditarEstoque = computed(
   () => isAdmin.value || auth.user?.permissions?.controle_estoque?.edit === true,
 )
 
@@ -239,7 +260,7 @@ const isGerenteEtiquetas = computed(
 const tagsSelecionadas = ref<string[]>([])
 const tagOverride = computed(() => tagsSelecionadas.value.join(','))
 
-const visibleTabs: readonly Tab[] = ['estoque', 'pedidos', 'envios']
+const visibleTabs = computed<readonly Tab[]>(() => somentePedidos.value ? ['pedidos'] : ['estoque', 'pedidos', 'envios'])
 
 // Filter products by presence of stock. 'all' (default) = no filter,
 // 'com' = Product.stock > 0, 'sem' = stock == 0 OR NULL. Applied to
@@ -397,7 +418,7 @@ const etiquetaFilter = ref<'all' | 'impressa' | 'nao_impressa' | 'sem'>('all')
 const lojaFilter = ref('')
 const plataformaFilter = ref('')
 const conferidoFilter = ref<'all' | 'conferidos' | 'nao_conferidos'>('all')
-const search = ref('')
+const search = ref(atalhoPedidos && tab.value === 'pedidos' && typeof parametros.pedido === 'string' ? parametros.pedido.slice(0, 120) : '')
 // Busca e período ficam à mão; os demais filtros podem ser abertos no celular.
 const mobileFiltersOpen = ref(false)
 const mobileTable = ref(false)
@@ -439,7 +460,11 @@ const envios = ref<{
 const conferenciaHoje = ref<{ total: number; conferido: number; percent: number }>({
   total: 0, conferido: 0, percent: 0,
 })
+let consultaConferencia = 0
+const conferenciaIndisponivel = ref(false)
 async function refreshConferenciaHoje() {
+  if (somentePedidos.value) return
+  const consulta = ++consultaConferencia
   try {
     const params = new URLSearchParams()
     if (canUseTagFilter.value && tagOverride.value) params.set('tag', tagOverride.value)
@@ -447,10 +472,13 @@ async function refreshConferenciaHoje() {
     const r = await api<{ total: number; conferido: number; percent: number }>(
       `/api/estoque/conferencia-hoje${params.toString() ? `?${params.toString()}` : ''}`,
     )
+    if (consulta !== consultaConferencia) return
+    conferenciaIndisponivel.value = false
     conferenciaHoje.value = { total: r.total, conferido: r.conferido, percent: r.percent }
   } catch {
-    // não-fatal: mantém o valor anterior; o bloqueio cai pro lado seguro
-    // (operador não acessa Envios sem conferência confirmada).
+    if (consulta !== consultaConferencia) return
+    conferenciaIndisponivel.value = true
+    conferenciaHoje.value = { total: 0, conferido: 0, percent: 0 }
   }
 }
 
@@ -467,21 +495,36 @@ const videoSemMotivoDraft = reactive<Record<string, string>>({})
 const videoSemAberto = ref<Set<string>>(new Set())
 const videoEnviando = ref<Set<string>>(new Set())
 const videoErro = ref<string | null>(null)
+const validaVideos = computed(() => auth.user?.erp_pedidos_estoque === true)
+const consultaVideos = ref<'carregando' | 'ok' | 'erro'>('carregando')
+const acessoListaPedidos = ref<'carregando' | 'ok' | 'trava' | 'erro'>('carregando')
+let ultimaConsultaVideos = 0
 async function refreshVideosPendentes() {
+  const consulta = ++ultimaConsultaVideos
+  if (validaVideos.value) consultaVideos.value = 'carregando'
   try {
     const params = new URLSearchParams()
-    if ((canUseTagFilter.value || isGerenteEtiquetas.value) && tagOverride.value)
+    // No painel da equipe, o bloqueio considera todas as suas tags, mesmo com a lista filtrada.
+    if (!validaVideos.value && (canUseTagFilter.value || isGerenteEtiquetas.value) && tagOverride.value)
       params.set('tag', tagOverride.value)
     const r = await api<{ data: VideoPendente[]; total: number }>(
       `/api/estoque/videos-pendentes${params.toString() ? `?${params.toString()}` : ''}`,
     )
-    videosPendentes.value = r.data || []
+    if (consulta !== ultimaConsultaVideos) return
+    if (!Array.isArray(r?.data)) throw new Error()
+    videosPendentes.value = r.data
+    consultaVideos.value = 'ok'
+    if (validaVideos.value && r.data.some(v => v.trava)) acessoListaPedidos.value = 'trava'
   } catch {
-    // não-fatal: mantém a lista anterior (a trava cai pro lado seguro).
+    if (consulta === ultimaConsultaVideos) {
+      consultaVideos.value = 'erro'
+      if (validaVideos.value) videosPendentes.value = []
+    }
   }
 }
 const canAccessPedidos = computed(() => {
   if (isAdmin.value) return true
+  if (validaVideos.value && acessoListaPedidos.value !== 'ok') return false
   return !videosPendentes.value.some((v) => v.trava)
 })
 // Há pendência que NÃO tranca junto com as que trancam? Aí vale explicar
@@ -529,7 +572,7 @@ async function responderVideo(p: VideoPendente, modo: 'link' | 'sem') {
     delete videoLinkDraft[p.pedido_bling]
     delete videoSemMotivoDraft[p.pedido_bling]
     // A aba destrava sozinha quando a última pendência sai — carrega os pedidos.
-    if (tab.value === 'pedidos' && !videosPendentes.value.length) void loadPedidos()
+    if (tab.value === 'pedidos' && !videosPendentes.value.some(v => v.trava)) void loadPedidos()
   } catch (e: any) {
     const code = e?.data?.detail?.code
     videoErro.value = String(code || '').startsWith('video_link_')
@@ -559,8 +602,6 @@ function singleDayDates(): string {
   const d = dia.value || isoToday()
   const parts = [`data_inicio=${d}`, `data_fim=${d}`]
   if (canUseTagFilter.value && tagOverride.value) parts.push(`tag=${tagOverride.value}`)
-  // estoque_filter applies only to the Estoque tab (the /produtos call
-  // below). Pedidos and Envios ignore the param.
   if (estoqueFilter.value !== 'all') parts.push(`estoque_filter=${estoqueFilter.value}`)
   return parts.join('&')
 }
@@ -587,7 +628,17 @@ async function loadEstoque() {
   }
 }
 
+let ultimaConsultaPedidos = 0
+function limparPedidos() {
+  pedidos.value = []
+  pedidosAtrasadosRaw.value = []
+  equipeNomes.value = []
+  etiquetasSel.value = new Set()
+  previsoesSel.value = new Set()
+}
 async function loadPedidos() {
+  const consulta = ++ultimaConsultaPedidos
+  acessoListaPedidos.value = 'carregando'
   loading.value = true
   errorText.value = null
   try {
@@ -605,15 +656,28 @@ async function loadPedidos() {
       atrasados?: { date: string; count: number }[]
       equipe?: EquipeInfo
     }>(`/api/estoque/pedidos?${qs.join('&')}`)
+    if (consulta !== ultimaConsultaPedidos) return
+    if (validaVideos.value && videosPendentes.value.some(v => v.trava)) {
+      acessoListaPedidos.value = 'trava'
+      limparPedidos()
+      return
+    }
+    acessoListaPedidos.value = 'ok'
     pedidos.value = r.data || []
     pedidosAtrasadosRaw.value = r.atrasados || []
     equipeNomes.value = r.equipe?.nomes || []
   } catch (e: any) {
-    errorText.value = e?.data?.detail?.code || e?.message || 'load_failed'
-    pedidos.value = []
-    pedidosAtrasadosRaw.value = []
+    if (consulta !== ultimaConsultaPedidos) return
+    limparPedidos()
+    if (validaVideos.value && e?.data?.detail?.code === 'video_pendente') {
+      acessoListaPedidos.value = 'trava'
+      await refreshVideosPendentes()
+    } else {
+      acessoListaPedidos.value = 'erro'
+      errorText.value = validaVideos.value ? 'Não foi possível carregar os pedidos.' : e?.data?.detail?.code || e?.message || 'load_failed'
+    }
   } finally {
-    loading.value = false
+    if (consulta === ultimaConsultaPedidos) loading.value = false
   }
 }
 
@@ -622,6 +686,7 @@ async function loadEnvios() {
   errorText.value = null
   try {
     const qs = [rangeDates()]
+    if (estoqueFilter.value !== 'all') qs.push(`estoque_filter=${estoqueFilter.value}`)
     if (conferidoFilter.value !== 'all') qs.push(`conferido=${conferidoFilter.value}`)
     const r = await api<{
       data: EnvioRow[]
@@ -662,9 +727,7 @@ watch([dia, tagOverride, statusFilter], () => {
   if (tab.value !== 'envios') void loadCurrentTab()
 })
 watch(estoqueFilter, () => {
-  // Refetch Estoque list (the only tab that uses the filter) AND the
-  // conferência counter so the percentage matches the visible set.
-  if (tab.value === 'estoque') void loadCurrentTab()
+  if (tab.value === 'estoque' || tab.value === 'envios') void loadCurrentTab()
   void refreshConferenciaHoje()
 })
 watch(pedidosPeriodo, (novo, antigo) => {
@@ -675,6 +738,7 @@ watch([enviosInicio, enviosFim, conferidoFilter], () => {
   if (tab.value === 'envios') void loadCurrentTab()
 })
 watch(tagOverride, () => {
+  void refreshConferenciaHoje()
   if (tab.value === 'envios') void loadCurrentTab()
   void refreshVideosPendentes()
 })
@@ -703,16 +767,27 @@ async function toggleCheck(
   await api(`/api/estoque/check?${params.toString()}`, { method: 'POST' })
 }
 
+const produtosGravando = reactive(new Set<string>())
+const conferindoTodos = ref(false)
+const erroConferencia = ref('')
+
 async function toggleProduto(row: ProdutoRow) {
-  const next = !row.conferido
-  row.conferido = next
+  if (!podeEditarEstoque.value || conferindoTodos.value || produtosGravando.has(row.sku)) return
+  const data = dia.value
+  const proximo = !row.conferido
+  produtosGravando.add(row.sku)
+  erroConferencia.value = ''
   try {
-    await toggleCheck('estoque', row.sku, dia.value, next)
-    // Só conta pra liberar a aba Envios se o operador está marcando
-    // o dia de hoje. Marcar dias passados não destrava nada.
-    if (dia.value === isoToday()) void refreshConferenciaHoje()
+    await toggleCheck('estoque', row.sku, data, proximo)
+    if (dia.value === data) {
+      const atual = produtos.value.find(p => p.sku === row.sku)
+      if (atual) atual.conferido = proximo
+    }
+    if (data === isoToday()) void refreshConferenciaHoje()
   } catch {
-    row.conferido = !next
+    erroConferencia.value = 'Não foi possível salvar a conferência. Tente novamente.'
+  } finally {
+    produtosGravando.delete(row.sku)
   }
 }
 async function togglePedido(row: PedidoRow) {
@@ -728,12 +803,31 @@ async function togglePedido(row: PedidoRow) {
     row.conferido = !next
   }
 }
-async function patchPedidoObs(row: PedidoRow, newObs: string) {
-  row.observacao = newObs
-  const refDate = (row.data_envio || isoToday()).slice(0, 10)
+const observacoesGravando = reactive(new Set<string>())
+const errosObservacao = reactive(new Set<string>())
+
+async function patchPedidoObs(row: PedidoRow, evento: Event) {
+  const input = evento.currentTarget as HTMLInputElement
+  const anterior = row.observacao ?? ''
+  const nova = input.value
+  if (!podeEditarEstoque.value || observacoesGravando.has(row.id)) {
+    input.value = anterior
+    return
+  }
+  if (nova === anterior) return
+  observacoesGravando.add(row.id)
+  errosObservacao.delete(row.id)
   try {
-    await toggleCheck('pedido', row.id, refDate, row.conferido, newObs)
-  } catch { /* next reload reverts */ }
+    const refDate = (row.data_envio || isoToday()).slice(0, 10)
+    await toggleCheck('pedido', row.id, refDate, row.conferido, nova)
+    const atual = pedidos.value.find(item => item.id === row.id)
+    if (atual) atual.observacao = nova
+  } catch {
+    input.value = pedidos.value.find(item => item.id === row.id)?.observacao ?? anterior
+    errosObservacao.add(row.id)
+  } finally {
+    observacoesGravando.delete(row.id)
+  }
 }
 
 // ── Vídeo da embalagem (botão antes de Obs, 18/09) ────────────────────
@@ -849,9 +943,6 @@ function okCompartilhado() {
   aviso?.onOk()
 }
 // Hora BRT em que a etiqueta chegou (dd/mm quando não é hoje).
-const _HORA_BRT = new Intl.DateTimeFormat('pt-BR', {
-  timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit',
-})
 function etiquetaHora(row: PedidoRow) {
   if (!row.etiqueta_em) return ''
   const d = new Date(row.etiqueta_em)
@@ -905,16 +996,20 @@ function autoRefreshTick() {
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
   }
   void loadCurrentTab()
+  // A conferência que libera Envios pode ter sido concluída em outra aba.
+  if (tab.value === 'envios') void refreshConferenciaHoje()
   // Solicitação nova de vídeo (Devoluções) aparece sem recarregar a página.
   if (tab.value === 'pedidos') void refreshVideosPendentes()
 }
 
 onMounted(() => {
   autoRefreshTimer = window.setInterval(autoRefreshTick, AUTO_REFRESH_MS)
+  document.addEventListener('visibilitychange', autoRefreshTick)
 })
 onBeforeUnmount(() => {
   if (autoRefreshTimer !== null) window.clearInterval(autoRefreshTimer)
   autoRefreshTimer = null
+  document.removeEventListener('visibilitychange', autoRefreshTick)
 })
 
 // ── Horário de corte ("despachar até" do marketplace) ─────────────────
@@ -929,13 +1024,6 @@ onMounted(() => {
 onBeforeUnmount(() => {
   if (corteClock !== null) window.clearInterval(corteClock)
 })
-// A dica do "envio dd/mm hh:mm": de onde veio o horário. ML de agência com
-// agenda (dono, 30/11/2026): o "envie até / vendido até" da conta no ML.
-function corteTitulo(row: PedidoRow): string {
-  const ag = row.ship_deadline_agenda
-  if (ag) return `Agenda da conta no ML: envie até ${ag.envie_ate} o que foi vendido até ${ag.vendido_ate}`
-  return 'Despachar até (prazo do marketplace)'
-}
 function corteInfo(row: PedidoRow): { label: string; cls: string; title: string } | null {
   if (!row.ship_deadline || row.status === 'enviado') return null
   const dl = new Date(row.ship_deadline)
@@ -953,31 +1041,6 @@ function corteInfo(row: PedidoRow): { label: string; cls: string; title: string 
   if (faltaMin < 0) return { label, cls: 'text-red-600 dark:text-red-400 font-semibold', title }
   if (faltaMin < 60) return { label, cls: 'text-amber-700 dark:text-amber-400 font-semibold', title }
   return { label, cls: 'text-amber-700 dark:text-amber-400', title }
-}
-
-// Dia da previsão pelo corte: 'hoje' = corte hoje ou atrasado (sai JÁ);
-// 'amanha' = corte amanhã (dá pra ir adiantando). Eduardo, 2026-08-26:
-// "os de hoje... e os de amanha pra ja ir adiantando". O corte é por
-// pedido (replicado nos itens). Sem deadline não rola em previsão (o
-// backend exige corte na janela), mas na dúvida conta como hoje.
-function previsaoDia(row: PedidoRow): 'hoje' | 'amanha' {
-  if (!row.ship_deadline) return 'hoje'
-  const dl = new Date(row.ship_deadline)
-  const diaCorte = isoDateBrt(dl)
-  if (diaCorte <= isoToday()) return 'hoje'
-  // Prazo pela AGENDA da conta no ML (30/11/2026): o dia já é o de verdade
-  // ("envie até 13:00" de amanhã é adiantamento) — a folga abaixo não vale.
-  if (row.ship_deadline_agenda) return 'amanha'
-  // ML de AGÊNCIA SEM agenda: o SLA do ML vem 23:59 e o backend soma +1 dia no corte
-  // salvo (folga de "posta na manhã seguinte" — vale pro card de atrasados,
-  // ver _ml_corte_agencia). Pra SEPARAÇÃO isso invertia o dia: o ML manda
-  // enviar hoje/24h e a tela dizia "amanhã" (Eduardo, 2026-08-27: "tem dois
-  // com a previsao amanha e esta para enviar hoje, em 24 horas"). Agência
-  // (corte amanhã às 23:59) conta como HOJE; coleta de amanhã (hora real,
-  // ex. 13:30) segue como adiantamento.
-  const ehML = (row.loja || '').trim().toUpperCase().startsWith('ML')
-  if (ehML && diaCorte === isoDaysAgo(-1) && _HORA_BRT.format(dl) === '23:59') return 'hoje'
-  return 'amanha'
 }
 
 async function toggleEnvio(row: EnvioRow) {
@@ -1765,7 +1828,7 @@ const imprimindoLote = ref<'etiquetas' | 'relatorio' | null>(null)
 const pedidosComEtiqueta = computed(() => {
   const out: string[] = []
   for (const r of pedidosFilteredGrouped.value) {
-    if (r._isFirstOfGroup && r.etiqueta_disponivel && r.pedido_bling) out.push(r.pedido_bling)
+    if (r._isFirstOfGroup && podeImprimirEtiqueta(r) && r.pedido_bling) out.push(r.pedido_bling)
   }
   return out
 })
@@ -2001,7 +2064,7 @@ const conferidoPercent = computed(() => {
   const total = produtos.value.length
   if (total === 0) return 0
   const checked = produtos.value.filter((p) => p.conferido).length
-  return Math.round((checked / total) * 100)
+  return checked === total ? 100 : Math.min(99, Math.round((checked / total) * 100))
 })
 
 // Bloqueio da aba Envios: admin entra sempre; operador só com 100%
@@ -2015,26 +2078,43 @@ const canAccessEnvios = computed(() => {
   // por name). Se outro sub-gerente entrar no time, refatorar pra
   // permission discreta (User.permissions JSONB).
   if (auth.user?.email === 'maconer06@tuta.com') return true
-  return conferenciaHoje.value.percent >= 100
+  return conferenciaHoje.value.total > 0 && conferenciaHoje.value.conferido === conferenciaHoje.value.total
 })
 
 async function conferirTodos() {
-  const unchecked = produtos.value.filter((p) => !p.conferido)
-  if (unchecked.length === 0) return
-  if (!window.confirm(`Confirmar que você conferiu os ${unchecked.length} itens restantes?`)) return
-  // Optimistic UI: marca local imediatamente; em caso de falha
-  // individual reverte só aquele item (loadEstoque pegaria o resto).
-  await Promise.all(
-    unchecked.map(async (row) => {
-      row.conferido = true
-      try {
-        await toggleCheck('estoque', row.sku, dia.value, true)
-      } catch {
-        row.conferido = false
+  if (!podeEditarEstoque.value || conferindoTodos.value || produtosGravando.size) return
+  const data = dia.value
+  const pendentes = produtos.value.filter(p => !p.conferido)
+  if (!pendentes.length || !window.confirm(`Confirmar que você conferiu os ${pendentes.length} itens restantes?`)) return
+  conferindoTodos.value = true
+  erroConferencia.value = ''
+  try {
+    if (auth.user?.erp_pedidos_estoque === true && data === isoToday()) {
+      const skus = new Set(pendentes.map(p => p.sku))
+      const r = await api<{ ok: boolean; total: number }>('/api/estoque/check/lote', {
+        method: 'POST', body: { skus: [...skus], reference_date: data },
+      })
+      if (r?.ok !== true || r.total !== skus.size) throw new Error()
+      if (dia.value === data) {
+        for (const p of produtos.value) if (skus.has(p.sku)) p.conferido = true
       }
-    }),
-  )
-  if (dia.value === isoToday()) void refreshConferenciaHoje()
+    } else {
+      // O histórico e a conferência administrativa usam a gravação por item de sempre.
+      await Promise.all(pendentes.map(async row => {
+        try {
+          await toggleCheck('estoque', row.sku, data, true)
+          row.conferido = true
+        } catch {
+          erroConferencia.value = 'Alguns itens ficaram pendentes. Tente novamente.'
+        }
+      }))
+    }
+    if (data === isoToday()) void refreshConferenciaHoje()
+  } catch {
+    erroConferencia.value = 'Não foi possível confirmar a conferência do lote. Tente novamente.'
+  } finally {
+    conferindoTodos.value = false
+  }
 }
 </script>
 
@@ -2042,7 +2122,7 @@ async function conferirTodos() {
   <div class="controle-estoque min-w-0 space-y-3 p-4" :class="{ 'stock-as-table': mobileTable }">
     <!-- Header: título à esquerda, botões de ação à direita -->
     <div class="stock-header flex flex-wrap items-center gap-3">
-      <div class="stock-title flex items-center gap-2">
+      <div v-if="!emPedidos" class="stock-title flex items-center gap-2">
         <Boxes class="h-5 w-5 text-primary" />
         <h1 class="text-xl font-semibold">Controle de Estoque</h1>
       </div>
@@ -2060,7 +2140,7 @@ async function conferirTodos() {
         class="text-xs text-muted-foreground bg-muted/40 border rounded px-2 py-1"
       >{{ syncToast }}</span>
       <button
-        v-if="canAtualizarBling"
+        v-if="podeEditarEstoque"
         class="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm hover:bg-muted disabled:opacity-50"
         :disabled="blingJobRunning"
         :title="'Puxa os produtos do Bling, atualiza o estoque e remove os que foram excluídos no Bling'"
@@ -2112,7 +2192,7 @@ async function conferirTodos() {
         <ClipboardList v-else-if="t === 'pedidos'" class="h-4 w-4" />
         <Truck v-else class="h-4 w-4" />
         {{
-          t === 'estoque' ? 'Estoque' :
+          t === 'estoque' ? (emPedidos ? 'Conferência de estoque' : 'Estoque') :
           t === 'pedidos' ? 'Pedidos' :
           'Envios'
         }}
@@ -2360,6 +2440,8 @@ async function conferirTodos() {
       {{ rotuloEquipe(equipeNomes) }}: aqui aparecem só os pedidos das contas da sua equipe.
     </p>
 
+    <p v-if="tab === 'estoque' && erroConferencia" role="alert" class="text-sm text-destructive">{{ erroConferencia }}</p>
+
     <!-- TAB: ESTOQUE ────────────────────────────────────────────────── -->
     <!-- Barra de progresso + "Conferir todos". Botão sempre visível
          (sem mínimo de %); ao 100% troca pro badge verde. -->
@@ -2367,9 +2449,11 @@ async function conferirTodos() {
       <template v-if="conferidoPercent < 100">
         <button
           class="px-3 py-1.5 bg-emerald-600 text-white text-[11px] font-medium rounded hover:bg-emerald-700"
+          v-if="podeEditarEstoque"
+          :disabled="conferindoTodos || produtosGravando.size > 0"
           @click="conferirTodos"
         >
-          ✓ Conferir todos
+          {{ conferindoTodos ? 'Conferindo…' : '✓ Conferir todos' }}
         </button>
         <span class="text-muted-foreground">
           {{ conferidoPercent }}% conferido ({{ produtos.filter((p) => p.conferido).length }}/{{ produtos.length }})
@@ -2387,20 +2471,20 @@ async function conferirTodos() {
         <div class="flex flex-wrap items-center justify-between gap-2">
           <p class="font-mono text-xs text-muted-foreground">{{ row.sku }}</p>
           <label class="inline-flex min-h-10 cursor-pointer items-center gap-2 text-xs" :class="row.conferido ? 'text-emerald-700 dark:text-emerald-300' : 'text-muted-foreground'">
-            <input type="checkbox" :checked="row.conferido" :aria-label="`Conferido: ${row.sku}`" @change="toggleProduto(row)" />
-            {{ row.conferido ? 'Conferido' : 'Conferir' }}
+            <input type="checkbox" :checked="row.conferido" :disabled="!podeEditarEstoque || conferindoTodos || produtosGravando.has(row.sku)" :aria-label="`Conferido: ${row.sku}`" @click.prevent="toggleProduto(row)" />
+            {{ row.conferido ? 'Conferido' : podeEditarEstoque ? 'Conferir' : 'Pendente' }}
           </label>
         </div>
         <h2 class="mt-1 text-sm font-semibold leading-relaxed">{{ row.nome }}</h2>
         <dl class="mt-3 grid grid-cols-3 gap-2 rounded-md bg-muted/30 p-2 text-xs">
-          <div><dt class="text-muted-foreground">Atual</dt><dd class="mt-1 text-lg font-semibold tabular-nums" :class="row.saldo_fisico <= 0 ? 'text-red-600' : ''">{{ row.saldo_fisico }}</dd></div>
-          <div><dt class="text-muted-foreground">Reserva</dt><dd class="mt-1 text-lg font-semibold tabular-nums" :class="row.reserva < 0 ? 'text-amber-700' : ''">{{ row.reserva }}</dd></div>
-          <div><dt class="text-muted-foreground">Disponível</dt><dd class="mt-1 text-lg font-semibold tabular-nums" :class="row.saldo_virtual <= 0 ? 'text-red-600' : 'text-emerald-700 dark:text-emerald-300'">{{ row.saldo_virtual }}</dd></div>
+          <div><dt class="text-muted-foreground">Atual</dt><dd class="mt-1 text-lg font-semibold tabular-nums" :class="row.saldo_fisico != null && row.saldo_fisico <= 0 ? 'text-red-600' : ''">{{ row.saldo_fisico ?? '—' }}</dd></div>
+          <div><dt class="text-muted-foreground">Reserva</dt><dd class="mt-1 text-lg font-semibold tabular-nums" :class="row.reserva != null && row.reserva < 0 ? 'text-amber-700' : ''">{{ row.reserva ?? '—' }}</dd></div>
+          <div><dt class="text-muted-foreground">Disponível</dt><dd class="mt-1 text-lg font-semibold tabular-nums" :class="row.saldo_virtual == null ? 'text-muted-foreground' : row.saldo_virtual <= 0 ? 'text-red-600' : 'text-emerald-700 dark:text-emerald-300'">{{ row.saldo_virtual ?? '—' }}</dd></div>
         </dl>
         <details class="stock-card-details mt-3 border-t pt-1">
           <summary class="cursor-pointer py-3 text-xs font-medium">Entradas e saídas</summary>
           <div class="space-y-3 pb-1 text-xs">
-            <p v-if="row.reserva < 0" class="text-amber-700 dark:text-amber-300">Reserva negativa: entrada prevista no Bling, já considerada no saldo disponível.</p>
+            <p v-if="row.reserva != null && row.reserva < 0" class="text-amber-700 dark:text-amber-300">Reserva negativa: entrada prevista no Bling, já considerada no saldo disponível.</p>
             <div>
               <h3 class="font-medium">Entradas</h3>
               <p v-if="!row.entradas.length" class="mt-1 text-muted-foreground">Nenhuma entrada no dia.</p>
@@ -2483,31 +2567,32 @@ async function conferirTodos() {
             </td>
             <td
               class="text-right bg-emerald-50/40 dark:bg-emerald-900/5 font-semibold"
-              :class="row.saldo_fisico <= 0 ? 'text-red-600' : 'text-emerald-700'"
+              :class="row.saldo_fisico == null ? 'text-muted-foreground' : row.saldo_fisico <= 0 ? 'text-red-600' : 'text-emerald-700'"
             >
-              {{ row.saldo_fisico }}
+              {{ row.saldo_fisico ?? '—' }}
             </td>
             <td
               class="text-right bg-emerald-50/40 dark:bg-emerald-900/5"
-              :class="row.reserva < 0 ? 'font-semibold text-amber-700 dark:text-amber-300 cursor-help' : 'text-muted-foreground'"
-              :title="row.reserva < 0
+              :class="row.reserva != null && row.reserva < 0 ? 'font-semibold text-amber-700 dark:text-amber-300 cursor-help' : 'text-muted-foreground'"
+              :title="row.reserva != null && row.reserva < 0
                 ? 'Pedido em aberto no Bling com quantidade negativa (entrada, ex. transferência de lote). O Final já conta essa entrada.'
                 : undefined"
             >
-              {{ row.reserva || '—' }}
+              {{ row.reserva ?? '—' }}
             </td>
             <td
               class="text-right bg-emerald-50/40 dark:bg-emerald-900/5 font-semibold"
-              :class="row.saldo_virtual <= 0 ? 'text-red-600' : 'text-emerald-700'"
+              :class="row.saldo_virtual == null ? 'text-muted-foreground' : row.saldo_virtual <= 0 ? 'text-red-600' : 'text-emerald-700'"
             >
-              {{ row.saldo_virtual }}
+              {{ row.saldo_virtual ?? '—' }}
             </td>
             <td class="text-center bg-gray-100/40 dark:bg-gray-800/20">
               <input
                 type="checkbox"
                 :checked="row.conferido"
-                class="cursor-pointer"
-                @change="toggleProduto(row)"
+                :disabled="!podeEditarEstoque || conferindoTodos || produtosGravando.has(row.sku)"
+                class="cursor-pointer disabled:cursor-default"
+                @click.prevent="toggleProduto(row)"
               />
             </td>
           </tr>
@@ -2523,6 +2608,15 @@ async function conferirTodos() {
          enquanto houver pedido de vídeo de tag marcada em "Trava de vídeo" no
          cadastro dele, a aba só mostra esta lista (canAccessPedidos). O resto
          da cerca dele (e o admin) vê a mesma lista só como aviso. -->
+    <div v-if="tab === 'pedidos' && validaVideos && !canAccessPedidos && !videosPendentes.some(v => v.trava)"
+      class="rounded-md border p-3 text-sm" role="status">
+      <span v-if="acessoListaPedidos === 'carregando'">Carregando pedidos…</span>
+      <span v-else-if="acessoListaPedidos === 'trava' && consultaVideos === 'carregando'">Verificando as solicitações de vídeo…</span>
+      <template v-else>
+        {{ acessoListaPedidos === 'erro' ? 'Não foi possível carregar os pedidos.' : consultaVideos === 'erro' ? 'Não foi possível consultar o vídeo pendente.' : 'Há uma solicitação de vídeo pendente.' }}
+        <button class="btn btn-sm" type="button" @click="loadPedidos">Tentar novamente</button>
+      </template>
+    </div>
     <div
       v-if="tab === 'pedidos' && videosPendentes.length"
       class="stock-pending-videos border rounded-md overflow-x-auto"
@@ -2593,7 +2687,7 @@ async function conferirTodos() {
               <td data-label="Quantidade" class="text-right whitespace-nowrap align-top">{{ it.quantidade }}</td>
               <td data-label="Etiqueta" class="text-center whitespace-nowrap align-top">
                 <a
-                  v-if="i === 0 && p.etiqueta_disponivel"
+                  v-if="i === 0 && podeImprimirEtiqueta(p)"
                   :href="etiquetaVideoUrl(p)"
                   target="_blank"
                   rel="noopener"
@@ -2603,6 +2697,7 @@ async function conferirTodos() {
                   <Printer class="size-3" />
                   Imprimir
                 </a>
+                <span v-else-if="i === 0 && p.etiqueta_restrita" class="text-xs text-muted-foreground">{{ avisoEtiquetaRestrita }}</span>
                 <span
                   v-else-if="i === 0"
                   class="text-[10px] text-muted-foreground/50"
@@ -2819,11 +2914,11 @@ async function conferirTodos() {
             <div><dt>Etiqueta impressa</dt><dd>{{ impressaHora(group.row) || '—' }}</dd></div>
             <div><dt>Envio confirmado</dt><dd>{{ group.row.status === 'enviado' ? (envioHora(group.row) || 'Enviado') : 'Ainda não enviado' }}</dd></div>
             <div v-if="group.row.previsao_impressa_em"><dt>Previsão impressa</dt><dd>{{ previsaoImpressaHora(group.row) }}</dd></div>
-            <div v-if="!group.row.etiqueta_disponivel"><dt>Arquivo da etiqueta</dt><dd>Ainda não disponível</dd></div>
+            <div v-if="!podeImprimirEtiqueta(group.row)"><dt>Arquivo da etiqueta</dt><dd>{{ group.row.etiqueta_restrita ? avisoEtiquetaRestrita : 'Ainda não disponível' }}</dd></div>
             <div v-if="!group.row.chamado_atraso && !(group.row.pedido_bling && podeChamado(group.row))"><dt>Chamado</dt><dd>—</dd></div>
           </dl>
           <div class="mt-3 flex flex-wrap gap-2">
-            <a v-if="group.row.etiqueta_disponivel" :href="etiquetaUrl(group.row)" target="_blank" rel="noopener" class="inline-flex items-center justify-center gap-1 rounded-md bg-primary px-3 py-2 text-xs text-primary-foreground" @click="confirmarCompartilhado(group.row, $event)">
+            <a v-if="podeImprimirEtiqueta(group.row)" :href="etiquetaUrl(group.row)" target="_blank" rel="noopener" class="inline-flex items-center justify-center gap-1 rounded-md bg-primary px-3 py-2 text-xs text-primary-foreground" @click="confirmarCompartilhado(group.row, $event)">
               <Printer class="size-4" /> Imprimir etiqueta
               <Package v-if="group.row.nf_caixa" class="size-4" aria-label="a última página vai dentro da caixa" />
             </a>
@@ -2836,8 +2931,8 @@ async function conferirTodos() {
           </div>
           <p v-if="group.row.video" class="mt-2 text-xs text-muted-foreground">Vídeo salvo em {{ fmtDataHoraBrt(group.row.video.salvo_em) }}<template v-if="group.row.video.salvo_por"> por {{ group.row.video.salvo_por }}</template>.</p>
           <p v-if="group.row.chamado_atraso" class="mt-2 text-xs text-muted-foreground">Motivo do chamado: {{ chamadoAtrasoMotivo(group.row.chamado_atraso) }}.</p>
-          <p v-if="group.row.nf_caixa" class="mt-2 text-xs text-muted-foreground">A última página da impressão (NF de 100%) vai dentro da caixa.</p>
-          <label v-if="group.row.etiqueta_disponivel && group.row.pedido_bling" class="mt-2 flex min-h-11 cursor-pointer items-center gap-2 text-xs">
+          <p v-if="group.row.nf_caixa && podeImprimirEtiqueta(group.row)" class="mt-2 text-xs text-muted-foreground">A última página da impressão (NF de 100%) vai dentro da caixa.</p>
+          <label v-if="podeImprimirEtiqueta(group.row) && group.row.pedido_bling" class="mt-2 flex min-h-11 cursor-pointer items-center gap-2 text-xs">
             <input type="checkbox" :checked="etiquetasSel.has(group.row.pedido_bling)" @change="toggleEtiquetaSel(group.row.pedido_bling)" /> Selecionar para impressão em lote
           </label>
           <label v-else-if="group.row.status === 'previsao' && group.row.pedido_bling" class="mt-2 flex min-h-11 cursor-pointer items-center gap-2 text-xs">
@@ -2845,7 +2940,14 @@ async function conferirTodos() {
           </label>
           <label v-for="item in group.itens" :key="`obs-${item.id}`" class="mt-3 block text-xs">
             <span class="mb-1 block text-muted-foreground">Observação{{ group.itens.length > 1 ? ` · ${item.sku || 'item'}` : '' }}</span>
-            <input :value="item.observacao || ''" class="w-full min-w-0 rounded-md border bg-background px-2 py-2" placeholder="Adicionar observação" @blur="(e) => patchPedidoObs(item, (e.target as HTMLInputElement).value)" />
+            <input
+              :value="item.observacao || ''"
+              :readonly="!podeEditarEstoque || observacoesGravando.has(item.id)"
+              class="w-full min-w-0 rounded-md border bg-background px-2 py-2"
+              placeholder="Adicionar observação"
+              @change="patchPedidoObs(item, $event)"
+            />
+            <span v-if="errosObservacao.has(item.id)" role="alert">Não foi possível salvar a observação. Tente novamente.</span>
           </label>
         </div>
       </article>
@@ -2899,7 +3001,7 @@ async function conferirTodos() {
             <!-- Só a 1ª linha do pedido tem checkbox: a etiqueta é do PEDIDO. -->
             <td class="text-center">
               <input
-                v-if="row._isFirstOfGroup && row.etiqueta_disponivel && row.pedido_bling"
+                v-if="row._isFirstOfGroup && podeImprimirEtiqueta(row) && row.pedido_bling"
                 type="checkbox"
                 class="cursor-pointer"
                 :checked="etiquetasSel.has(row.pedido_bling)"
@@ -3031,12 +3133,14 @@ async function conferirTodos() {
                 :value="row.observacao || ''"
                 placeholder="observação"
                 class="w-full h-6 border rounded px-1 bg-background text-[11px]"
-                @blur="(e) => patchPedidoObs(row, (e.target as HTMLInputElement).value)"
+                :readonly="!podeEditarEstoque || observacoesGravando.has(row.id)"
+                @change="patchPedidoObs(row, $event)"
               />
+              <span v-if="errosObservacao.has(row.id)" role="alert">Não foi possível salvar a observação. Tente novamente.</span>
             </td>
             <td class="text-center whitespace-nowrap">
               <a
-                v-if="row.etiqueta_disponivel"
+                v-if="podeImprimirEtiqueta(row)"
                 :href="etiquetaUrl(row)"
                 target="_blank"
                 rel="noopener"
@@ -3055,7 +3159,7 @@ async function conferirTodos() {
                    colunas "Etiqueta" e "Impressão" — sem carimbo duplicado
                    aqui. O aviso de reimpressão em lote continua (usa
                    etiqueta_impressa_em direto). -->
-              <span v-if="!row.etiqueta_disponivel" class="text-[10px] text-muted-foreground/50">—</span>
+              <span v-else class="text-xs text-muted-foreground">{{ row.etiqueta_restrita ? avisoEtiquetaRestrita : '—' }}</span>
             </td>
             <td class="text-center whitespace-nowrap">
               <NuxtLink
@@ -3097,7 +3201,8 @@ async function conferirTodos() {
       <p class="text-sm text-muted-foreground">
         ⚠️ Confira o estoque do dia antes de acessar os envios.
       </p>
-      <p class="text-[11px] text-muted-foreground">
+      <p v-if="conferenciaIndisponivel" class="text-[11px] text-destructive">Não foi possível consultar a conferência de hoje.</p>
+      <p v-else class="text-[11px] text-muted-foreground">
         Hoje: {{ conferenciaHoje.conferido }}/{{ conferenciaHoje.total }} ({{ conferenciaHoje.percent }}%)
       </p>
       <button
@@ -3116,7 +3221,7 @@ async function conferirTodos() {
       <article v-for="row in envios.items" :key="row.data" class="stock-mobile-card rounded-lg border bg-background p-3">
         <div class="flex flex-wrap items-center justify-between gap-2"><h2 class="text-sm font-semibold">{{ formatDateBR(row.data) }}</h2><span class="rounded bg-muted px-2 py-1 text-xs font-medium">{{ row.envios }} envio(s)</span></div>
         <dl class="stock-card-facts mt-3 space-y-2 text-xs">
-          <div><dt>Conferência do estoque</dt><dd>{{ row.conferencia_estoque === 'total' ? 'Total' : row.conferencia_estoque === 'parcial' ? 'Parcial' : 'Não conferido' }}</dd></div>
+          <div><dt>Conferência do estoque</dt><dd>{{ rotuloConferencia[row.conferencia_estoque] }}</dd></div>
           <div><dt>Vídeos</dt><dd>{{ row.videos.status === 'nenhum' ? 'Nenhum necessário' : `${row.videos.feitos}/${row.videos.necessarios} feitos` }}</dd></div>
         </dl>
         <details v-if="row.videos.pendentes.length" class="stock-card-details mt-3 border-t"><summary class="cursor-pointer py-3 text-xs font-medium">Pedidos com vídeo pendente</summary><ul class="space-y-1 text-xs"><li v-for="pedido in row.videos.pendentes" :key="pedido" class="font-mono">{{ pedido }}</li></ul></details>
@@ -3155,15 +3260,10 @@ async function conferirTodos() {
                   'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300': row.conferencia_estoque === 'total',
                   'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300': row.conferencia_estoque === 'parcial',
                   'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300': row.conferencia_estoque === 'nenhuma',
+                  'bg-muted text-muted-foreground': row.conferencia_estoque === 'indisponivel',
                 }"
               >
-                {{
-                  row.conferencia_estoque === 'total'
-                    ? 'Total'
-                    : row.conferencia_estoque === 'parcial'
-                      ? 'Parcial'
-                      : 'Não conferido'
-                }}
+                {{ rotuloConferencia[row.conferencia_estoque] }}
               </span>
             </td>
             <td class="text-center">

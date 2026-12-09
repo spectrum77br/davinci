@@ -12,21 +12,22 @@ const TELAS: Record<string, { src: string; titulo: string }> = {
 
 const route = useRoute()
 const auth = useAuthStore()
+const host = typeof useRequestURL === 'function' ? useRequestURL().hostname : ''
+const portalEstoque = /^(www\.)?gestaoestoque\.com$/i.test(host)
 // M-258: quem tem só a aba Movimentação (erp_movimentacao) monta só o Estoque; o completo (erp), os dois.
-const completo = computed(() => auth.user?.erp === true)
+const completo = computed(() => !portalEstoque && auth.user?.erp === true)
 // 05/12/2026: ou a aba Produtos só para consultar (erp_produtos), que também abre as fotos, só para ver.
-const soProdutos = computed(() => !completo.value && auth.user?.erp_produtos === true)
-const soMovimentacao = computed(() => !completo.value && (auth.user?.erp_movimentacao === true || soProdutos.value))
-// 09/12/2026: ou o Pedidos só para consultar (erp_pedidos): monta só o Pedidos (e o Estoque, se a pessoa o tiver).
-const soPedidos = computed(() => !completo.value && auth.user?.erp_pedidos === true)
-const atual = computed(() =>
-  TELAS[route.path]
-  && (completo.value
-    || (soMovimentacao.value && route.path === '/erp-produtos')
-    || (soPedidos.value && route.path === '/erp-pedidos'))
-    ? route.path
-    : '',
-)
+const soProdutos = computed(() => !portalEstoque && !completo.value && auth.user?.erp_produtos === true)
+const soMovimentacao = computed(() => !portalEstoque && !completo.value && (auth.user?.erp_movimentacao === true || soProdutos.value))
+const soPedidos = computed(() => !portalEstoque && !completo.value && auth.user?.erp_pedidos === true &&
+  auth.user?.erp_pedidos_estoque !== true && auth.user?.permissions?.controle_estoque?.view !== true)
+const atual = computed(() => {
+  if (route.path === '/erp-pedidos') {
+    if (soPedidos.value) return route.path
+    if (route.query?.aba === 'operacao' || route.query?.aba === 'estoque') return ''
+  }
+  return TELAS[route.path] && (completo.value || (soMovimentacao.value && route.path === '/erp-produtos')) ? route.path : ''
+})
 const abertas = ref<string[]>([])
 watch(
   atual,

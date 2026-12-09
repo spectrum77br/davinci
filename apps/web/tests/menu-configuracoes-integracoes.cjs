@@ -94,26 +94,24 @@ const rotulos = (tabs) => tabs.map((t) => t.label)
       'Integrações', 'Legendas', 'Threema', 'Usuários',
     ], 'admin: Threema e Usuários no fim')
   }
-  assert.deepEqual(rotulos(nav.TABS_CONFIGURACOES), ['Configurações', 'Faturas'])
-  const [cfg, fat] = nav.TABS_CONFIGURACOES
+  assert.deepEqual(rotulos(nav.TABS_CONFIGURACOES), ['Configurações'])
+  const [cfg] = nav.TABS_CONFIGURACOES
   assert.equal(cfg.resource, 'configuracoes')
   // 09/12/2026: Tarefas é a 3ª aba de Cadastros › Usuários. Só de admin NA BARRA (a tela é de
   // todos: quem não é admin tem o item próprio no menu).
   assert.deepEqual(rotulos(nav.TABS_USUARIOS), ['Usuários', 'Usuários grupos', 'Tarefas'])
   const tar = nav.TABS_USUARIOS[2]
   assert.ok(tar.adminOnly && tar.to === '/tarefas' && !tar.abas, 'Tarefas: aba de dentro de Usuários')
-  assert.ok(fat.adminOnly && fat.to === '/faturas', 'Faturas: só admin')
   assert.ok(nav.TABS_CONFIGURACOES.every((t) => !t.abas), 'a fileira Usuários › Permissões › Tarefas saiu de Configurações')
   const abaUsuarios = nav.TABS_CADASTROS.find((t) => t.label === 'Usuários')
   assert.deepEqual(nav.tabRoutes(abaUsuarios), ['/usuarios', '/usuarios-grupos', '/tarefas'])
   assert.deepEqual(nav.tabPontos(abaUsuarios), ['tarefas'], 'a bolinha das tarefas sobe para a aba Usuários')
   assert.deepEqual(nav.tabRoutes(tar), ['/tarefas'])
   assert.deepEqual(nav.tabPontos(tar), ['tarefas'])
-  assert.deepEqual(nav.tabPontos(fat), ['faturas'])
 
   // Abas de Configurações por perfil.
-  assert.deepEqual(tos(nav.allowedTabs(nav.TABS_CONFIGURACOES, ADMIN)), ['/configuracoes', '/faturas'])
-  assert.deepEqual(tos(nav.allowedTabs(nav.TABS_CONFIGURACOES, GESTOR)), ['/configuracoes'], 'quem não é admin não vê Faturas')
+  assert.deepEqual(tos(nav.allowedTabs(nav.TABS_CONFIGURACOES, ADMIN)), ['/configuracoes'])
+  assert.deepEqual(tos(nav.allowedTabs(nav.TABS_CONFIGURACOES, GESTOR)), ['/configuracoes'])
   assert.deepEqual(tos(nav.allowedTabs(nav.TABS_USUARIOS, ADMIN)), ['/usuarios', '/usuarios-grupos', '/tarefas'])
   assert.deepEqual(tos(nav.allowedTabs(nav.TABS_USUARIOS, GESTOR)), [], 'quem não é admin não vê Tarefas na barra (tem o item do menu)')
   assert.deepEqual(tos(nav.allowedTabs(nav.TABS_CONFIGURACOES, COMUM)), [])
@@ -165,7 +163,7 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
     }
     assert.equal(secao(m, 'Sistema'), undefined, 'Sistema some (só a Auditoria do dono ficou)')
   }
-  // Admin: Configurações agrupa Faturas; Cadastros agrupa Integrações e Usuários (com Tarefas).
+  // Cadastros agrupa Integrações e Usuários, incluindo Tarefas.
   const adm = montarMenu(ADMIN)
   assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_NF, OPERADOR)), ['Faturador'])
   assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_NF, COMUM)), [])
@@ -174,7 +172,7 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
   assert.deepEqual(itens(adm, 'Admin'), ['Configurações'])
   const cfgItem = secao(adm, 'Admin').items[0]
   assert.equal(cfgItem.to, '/configuracoes')
-  assert.deepEqual(cfgItem.match, ['/configuracoes', '/faturas'])
+  assert.deepEqual(cfgItem.match, ['/configuracoes'])
   const cad = secao(adm, 'Cadastros').items.find((i) => i.label === 'Cadastros')
   // M-147: o item abre a primeira aba em A–Z que a pessoa vê (era Empresas; agora Cadastros).
   // M-148: a aba Cadastros é grupo — o item abre a primeira sub-aba dela (admin: Centro de custo).
@@ -202,7 +200,11 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
   assert.deepEqual(ativo(ADMIN, '/envios-threema'), ['Cadastros'], 'Threema marca o item Cadastros do menu')
   assert.deepEqual(ativo(ADMIN, '/bancos'), ['Cadastros'], 'Banco também')
   assert.deepEqual(ativo(ADMIN, '/sincronizacoes'), ['Cadastros'])
-  assert.deepEqual(ativo(ADMIN, '/faturas'), ['Configurações'])
+  for (const [caminho, nome] of [['/financeiro/contas-a-pagar', 'Contas a pagar'], ['/financeiro/contas-a-receber', 'Contas a receber']]) {
+    assert.deepEqual(ativo(ADMIN, caminho), [nome])
+    assert.ok(itens(adm, 'Financeiro').includes(nome))
+    assert.ok(!itens(montarMenu(GESTOR), 'Financeiro').includes(nome))
+  }
   assert.deepEqual(ativo(ADMIN, '/usuarios'), ['Cadastros'], 'Usuários marca o item Cadastros')
   assert.deepEqual(ativo(ADMIN, '/usuarios-grupos'), ['Cadastros'])
   assert.deepEqual(ativo(ADMIN, '/tarefas'), ['Cadastros'], 'Tarefas (09/12/2026) marca o item Cadastros do administrador')
@@ -218,7 +220,7 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
   assert.deepEqual(itens(com, 'Admin'), ['Configurações', 'Tarefas'])
   assert.equal(secao(com, 'Admin').items[0].to, '/configuracoes')
   assert.deepEqual(itens(com, 'Cadastros'), ['Imobilizado'], 'sem Integrações, o Cadastros dele não muda')
-  assert.deepEqual(montarMenu(OPERADOR).visibleSections.value.flatMap((s) => s.items.map((i) => i.to)), ['/controle-estoque', '/nf-cadastros'])
+  assert.deepEqual(montarMenu(OPERADOR).visibleSections.value.flatMap((s) => s.items.map((i) => i.to)), ['/controle-estoque', '/erp-pedidos', '/nf-cadastros'])
 
   // M-117: "Dashboard" e "Primeiros passos" saíram do menu; ele começa em Operação › Produtos,
   // sem bloco sem título no alto.
@@ -233,14 +235,12 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
   }
   assert.doesNotMatch(ler('../components/AppSidebar.vue'), /\b(LayoutDashboard|Rocket)\b/, 'os ícones sem uso saíram do import')
 
-  // Bolinha: uma só no item, com as duas contagens.
+  // Cada aviso acompanha o item correspondente.
   const comPend = montarMenu(ADMIN, { tarefas: 2, faturas: 1 })
-  // 09/12/2026: as tarefas pendentes do administrador acendem o item Cadastros (a aba está lá);
-  // as faturas seguem em Configurações.
-  assert.equal(comPend.pontoDe(secao(comPend, 'Admin').items[0]), '1 fatura vencendo')
+  assert.equal(comPend.pontoDe(secao(comPend, 'Admin').items[0]), null)
   assert.equal(comPend.pontoDe(secao(comPend, 'Cadastros').items[0]), '2 tarefas pendentes')
   const so1 = montarMenu(ADMIN, { faturas: 1 })
-  assert.equal(so1.pontoDe(secao(so1, 'Admin').items[0]), '1 fatura vencendo')
+  assert.equal(so1.pontoDe(secao(so1, 'Financeiro').items.find(i => i.label === 'Contas a pagar')), '1 fatura vencendo')
   const gesPend = montarMenu(GESTOR, { tarefas: 1, faturas: 3 })
   assert.equal(gesPend.pontoDe(secao(gesPend, 'Admin').items[0]), null, 'Configurações dele não tem Tarefas nem Faturas')
   assert.equal(gesPend.pontoDe(secao(gesPend, 'Admin').items[1]), '1 tarefa pendente')
@@ -286,8 +286,6 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
   assert.ok(dentro.temPonto(tar) && !dentro.temPonto(usu) && !dentro.temPonto(gru))
   const semTarefa = montar(nav.TABS_CONFIGURACOES, ADMIN, '/configuracoes', { tarefas: 3 })
   assert.ok(semTarefa.visible.value.every((t) => !semTarefa.temPonto(t)), 'Configurações não tem mais a bolinha das tarefas')
-  const f = montar(nav.TABS_CONFIGURACOES, ADMIN, '/faturas', { faturas: 1 })
-  assert.ok(f.temPonto(f.visible.value[1]) && f.isActive(f.visible.value[1]))
   assert.equal(montar(nav.TABS_CONFIGURACOES, GESTOR, '/configuracoes').visible.value.length, 1, 'uma aba só: a barra não aparece')
   assert.match(descriptor.template.content, /<nav\s+v-if="visible\.length > 1"/)
 }
@@ -300,7 +298,8 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
     assert.match(pagina(`../${p}`), /<CadastrosTopo[^>]*>\s*<RouteTabs :tabs="TABS_INTEGRACOES" sub \/>/, `${p}: Cadastros e, embaixo, Integrações`)
   }
   for (const p of ['sincronizacoes.vue', 'alertas.vue', 'historico.vue']) assert.match(pagina(p), /<IntegracoesTopo\s+titulo="/, p)
-  for (const p of ['faturas.vue', 'configuracoes.vue']) {
+  {
+    const p = 'configuracoes.vue'
     assert.match(pagina(p), /<RouteTabs :tabs="TABS_CONFIGURACOES" \/>/, p)
     assert.doesNotMatch(pagina(p), /TABS_USUARIOS/, `${p}: sem a fileira de Usuários`)
   }
@@ -325,7 +324,11 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
   assert.match(regras, /'\/cadastros\/usuarios-grupos': \{ redirect: '\/usuarios-grupos' \},/)
   assert.match(pagina('users/[id].vue'), /navigateTo\(\s*\{ path: '\/usuarios', query: \{ editar: String\(to\.params\.id\) \} \},\s*\{ replace: true \},\s*\)/)
   // Permissões das páginas: as mesmas de antes.
-  assert.match(pagina('faturas.vue'), /definePageMeta\(\{\s*middleware: \['admin'\],\s*\}\)/)
+  assert.match(pagina('faturas.vue'), /\/financeiro\/contas-a-pagar/)
+  for (const p of ['financeiro/contas-a-pagar.vue', 'financeiro/contas-a-receber.vue']) {
+    assert.match(pagina(p), /middleware:\s*\['admin'\]/)
+    assert.doesNotMatch(pagina(p), /TABS_CONFIGURACOES/)
+  }
   for (const p of ['envios-threema.vue', 'bancos.vue']) assert.match(pagina(p), /definePageMeta\(\{ middleware: \['admin'\] \}\)/, p)
   assert.match(pagina('envios-threema.vue'), /<CadastrosTopo>/, 'M-416: a 1ª fileira vem do topo de Cadastros')
   assert.match(pagina('configuracoes.vue'), /permission: \{ resource: 'configuracoes', action: 'view' \}/)
@@ -354,8 +357,8 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
     ['/usuarios', 'Cadastros › Usuários'], ['/usuarios-grupos', 'Cadastros › Usuários grupos'],
     ['/cadastros/usuarios', 'Cadastros › Usuários'], ['/cadastros/usuarios-grupos', 'Cadastros › Usuários grupos'],
     ['/api/acesso/grupos', 'Cadastros › Usuários grupos'],
-    ['/faturas', 'Configurações › Faturas'], ['/configuracoes', 'Configurações'], ['/api/historico', 'Integrações › Histórico'],
-    ['/api/users', 'Cadastros › Usuários'], ['/api/faturas', 'Configurações › Faturas'], ['/api/settings', 'Configurações'],
+    ['/faturas', 'Financeiro › Contas a pagar'], ['/configuracoes', 'Configurações'], ['/api/historico', 'Integrações › Histórico'],
+    ['/api/users', 'Cadastros › Usuários'], ['/api/faturas', 'Financeiro › Contas a pagar'], ['/api/settings', 'Configurações'],
     ['/envios-threema', 'Cadastros › Threema'], ['/api/threema', 'Cadastros › Threema'],
   ]) assert.ok(nomes.includes(`    "${rota}": "${nome}",`), `nomes.py: ${rota} → ${nome}`)
   assert.doesNotMatch(nomes, /"Sistema › Histórico"|"Admin › (Usuários|Permissões|Faturas|Configurações)"/)

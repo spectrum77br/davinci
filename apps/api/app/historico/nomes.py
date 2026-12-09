@@ -43,6 +43,8 @@ PAGINAS: dict[str, str] = {
     # /notas-fiscais redireciona para /logistica?tab=notas).
     "/notas-fiscais": "Logística › Notas fiscais",
     "/chamados": "Chamados",
+    "/financeiro/contas-a-pagar": "Financeiro › Contas a pagar",
+    "/financeiro/contas-a-receber": "Financeiro › Contas a receber",
     "/financeiro/valuation": "Valuation",
     "/financeiro/consorcio": "Consórcio",
     "/financeiro/suprimentos": "Certificações",
@@ -121,7 +123,7 @@ PAGINAS: dict[str, str] = {
     "/permissoes": "Cadastros › Usuários grupos",
     "/tarefas": "Tarefas",
     "/configuracoes": "Configurações",
-    "/faturas": "Configurações › Faturas",
+    "/faturas": "Financeiro › Contas a pagar",
     "/onboarding": "Primeiros passos",
 }
 
@@ -155,6 +157,7 @@ API: dict[str, str] = {
     "/api/notas-fiscais": "Logística › Notas fiscais",
     "/api/chamados": "Chamados",
     "/api/informar": "Informar (Threema)",
+    "/api/financeiro/contas-a-receber": "Financeiro › Contas a receber",
     "/api/financeiro/valuation": "Valuation",
     "/api/financeiro/consorcio": "Consórcio",
     "/api/financeiro/suprimentos": "Certificações",
@@ -212,7 +215,7 @@ API: dict[str, str] = {
     "/api/settings": "Configurações",
     # Zap (Onda 4, 27/10/2026): a tela fica em Atendimento › Lojas e modo.
     "/api/atendimento/zap": "Atendimento › Números do WhatsApp",
-    "/api/faturas": "Configurações › Faturas",
+    "/api/faturas": "Financeiro › Contas a pagar",
     "/api/historico": "Integrações › Histórico",
 }
 
@@ -733,6 +736,7 @@ TABELAS: dict[str, str] = {
     "garantia_log": "Log da garantia",
     "imobilizado_historico": "Histórico do imobilizado",
     "faturas": "Fatura",
+    "financeiro_contas_a_receber": "Conta a receber",
     "integrations": "Integração",
     "claude_conectores": "Conector do Claude",
     "nf_faturador": "Faturador de NF",

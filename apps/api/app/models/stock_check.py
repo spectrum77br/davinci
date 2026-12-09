@@ -13,6 +13,7 @@ from datetime import date
 from uuid import UUID, uuid4
 
 from sqlalchemy import Boolean, Date, ForeignKey, Integer, Text, UniqueConstraint, text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -53,3 +54,5 @@ class StockCheck(Base, TimestampMixin):
     # destickadas.
     saldo_virtual: Mapped[int | None] = mapped_column(Integer, nullable=True)
     reserved: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Fotografia da conferência do catálogo ERP. Kits não têm reserva própria.
+    estoque_catalogo: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True), nullable=True)

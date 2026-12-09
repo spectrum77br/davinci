@@ -23,15 +23,7 @@ export default defineNuxtRouteMiddleware(async (to) => {
     return navigateTo('/')
   }
 
-  // Operador de estoque: role != admin AND at least one stock_tag set
-  // AND no other resource granted via permissions. The lock is meant
-  // for "pure operators" — ground-floor users who only ever see the
-  // /controle-estoque planilha. The moment the admin grants ANY other
-  // permission (margem.view, tabela_precos.view, etc.) the user
-  // becomes a supervisor and the lock no longer applies — they get
-  // their tags inside /controle-estoque AND can navigate to the other
-  // granted pages. The sidebar mirrors this decision so the menu also
-  // expands for supervisors (see isOperator in AppSidebar.vue).
+  // Operadores sem outros módulos começam pela sua tela de trabalho.
   const perms = (auth.user?.permissions ?? {}) as Record<string, { view?: boolean; edit?: boolean; delete?: boolean } | undefined>
   const hasOtherGrant = Object.entries(perms).some(
     ([key, val]) =>
@@ -40,20 +32,20 @@ export default defineNuxtRouteMiddleware(async (to) => {
       key !== 'controle_estoque' && key !== 'estoque_produtos' && key !== 'erp_pedidos'
       && Boolean(val?.view || val?.edit || val?.delete),
   )
-  // A tela do operador. 05/12/2026: com o Estoque e sem o Controle de Estoque, é o Estoque; e quem não tem o
-  // Controle vê o /403 (antes o /403 voltava para o Controle, que mandava ao /403, sem fim).
   const temControle = perms.controle_estoque?.view === true
   const temEstoque = auth.user?.erp_movimentacao === true || auth.user?.erp_produtos === true
-  // 09/12/2026: e quem só tem o Pedidos de consulta (erp_pedidos), o Pedidos.
-  const temPedidos = auth.user?.erp_pedidos === true
-  const telaDoOperador = temControle ? '/controle-estoque' : temEstoque ? '/erp-produtos' : temPedidos ? '/erp-pedidos' : '/controle-estoque'
+  const temOperacao = auth.user?.status === 'active' && (auth.user.role === 'admin' || temControle)
+  const host = typeof useRequestURL === 'function' ? useRequestURL().hostname : ''
+  const portalEstoque = /^(?:www\.)?gestaoestoque\.com$/i.test(host)
+  const temPedidos = temOperacao || (!portalEstoque && auth.user?.erp_pedidos === true)
+  const telaDoOperador = temOperacao ? '/controle-estoque' : temEstoque ? '/erp-produtos' : temPedidos ? '/erp-pedidos' : '/403'
   if (
     auth.isAuthenticated
     && auth.user?.status === 'active'
     && auth.user.role !== 'admin'
     && (auth.user.stock_tags?.length ?? 0) > 0
     && !hasOtherGrant
-    && to.path !== '/controle-estoque'
+    && !/^\/controle-estoque\/?$/i.test(to.path)
     && !(temControle && to.path === '/nf-cadastros')
     // M-258: quem tem a aba Movimentação (erp_movimentacao) ou a Produtos (erp_produtos) também abre o Estoque.
     && !(temEstoque && to.path === '/erp-produtos')
