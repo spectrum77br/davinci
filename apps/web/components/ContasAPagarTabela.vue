@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { lerValor } from '~/lib/imobilizado'
 import { useLayoutContas } from '~/composables/useLayoutContas'
 import { Plus, RefreshCw, X } from 'lucide-vue-next'
 import { numeroLote, rotaDeLote, useSelecaoLote } from '~/composables/useSelecaoLote'
@@ -39,7 +40,9 @@ onMounted(refresh)
 
 // ---- Create modal ----
 const showNew = ref(false)
-const draft = ref<{ servico: string; detalhes: string; plano: string; valor: string; data_vencimento: string }>({
+type CamposFatura = { servico: string; detalhes: string; plano: string; valor: string; data_vencimento: string }
+
+const draft = ref<CamposFatura>({
   servico: '',
   detalhes: '',
   plano: '',
@@ -55,9 +58,33 @@ function openNew() {
   showNew.value = true
 }
 
+function dadosFatura(campos: CamposFatura): { dados: Pick<Fatura, keyof CamposFatura> } | { erro: string } {
+  if (!campos.servico.trim() || !campos.data_vencimento) {
+    return { erro: 'Preencha serviço e data de vencimento.' }
+  }
+  let valor: number | null = null
+  if (campos.valor.trim()) {
+    const quantia = lerValor(campos.valor, true)
+    if ('erro' in quantia) return quantia
+    valor = Number(quantia.valor)
+    if (Math.abs(valor) > 9_999_999_999.99) {
+      return { erro: 'O valor máximo é R$ 9.999.999.999,99.' }
+    }
+  }
+  return { dados: {
+    servico: campos.servico.trim(),
+    detalhes: campos.detalhes.trim() || null,
+    plano: campos.plano.trim() || null,
+    valor,
+    data_vencimento: campos.data_vencimento,
+  } }
+}
+
 async function createFatura() {
-  if (!draft.value.servico.trim() || !draft.value.data_vencimento) {
-    createErr.value = 'preencha serviço e data de vencimento'
+  if (creating.value) return
+  const resultado = dadosFatura(draft.value)
+  if ('erro' in resultado) {
+    createErr.value = resultado.erro
     return
   }
   creating.value = true
@@ -65,13 +92,7 @@ async function createFatura() {
   try {
     await api('/api/faturas', {
       method: 'POST',
-      body: {
-        servico: draft.value.servico.trim(),
-        detalhes: draft.value.detalhes.trim() || null,
-        plano: draft.value.plano.trim() || null,
-        valor: draft.value.valor.trim() ? Number(draft.value.valor.replace(',', '.')) : null,
-        data_vencimento: draft.value.data_vencimento,
-      },
+      body: resultado.dados,
     })
     showNew.value = false
     await refresh()
@@ -84,7 +105,7 @@ async function createFatura() {
 
 // ---- Edit modal ----
 const editing = ref<Fatura | null>(null)
-const editDraft = ref<{ servico: string; detalhes: string; plano: string; valor: string; data_vencimento: string }>({
+const editDraft = ref<CamposFatura>({
   servico: '',
   detalhes: '',
   plano: '',
@@ -94,9 +115,8 @@ const editDraft = ref<{ servico: string; detalhes: string; plano: string; valor:
 const saving = ref(false)
 const editErr = ref<string | null>(null)
 
-function openEdit(f: Fatura) {
-  editing.value = f
-  editDraft.value = {
+function camposDaFatura(f: Fatura): CamposFatura {
+  return {
     servico: f.servico,
     // Mostra um item por linha no textarea (converte dados legados " / ").
     detalhes: splitDetalhes(f.detalhes).join('\n'),
@@ -104,23 +124,33 @@ function openEdit(f: Fatura) {
     valor: f.valor != null ? String(f.valor) : '',
     data_vencimento: f.data_vencimento,
   }
+}
+
+function openEdit(f: Fatura) {
+  editing.value = f
+  editDraft.value = camposDaFatura(f)
   editErr.value = null
 }
 
 async function saveEdit() {
-  if (!editing.value) return
+  if (!editing.value || saving.value) return
+  const resultado = dadosFatura(editDraft.value)
+  if ('erro' in resultado) {
+    editErr.value = resultado.erro
+    return
+  }
+  const anterior = camposDaFatura(editing.value)
+  const campos = Object.keys(anterior) as (keyof CamposFatura)[]
+  const alteracoes = Object.fromEntries(
+    campos.filter(campo => editDraft.value[campo] !== anterior[campo])
+      .map(campo => [campo, resultado.dados[campo]]),
+  )
   saving.value = true
   editErr.value = null
   try {
     await api(`/api/faturas/${editing.value.id}`, {
       method: 'PATCH',
-      body: {
-        servico: editDraft.value.servico.trim(),
-        detalhes: editDraft.value.detalhes.trim() || null,
-        plano: editDraft.value.plano.trim() || null,
-        valor: editDraft.value.valor.trim() ? Number(editDraft.value.valor.replace(',', '.')) : null,
-        data_vencimento: editDraft.value.data_vencimento,
-      },
+      body: alteracoes,
     })
     editing.value = null
     await refresh()

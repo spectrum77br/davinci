@@ -872,8 +872,7 @@ async def test_impressao_lote_rodape_e_nf_juntada_intocada(
     client: AsyncClient, db: AsyncSession, admin_view: User,
     auth_as: Callable[[User | None], None],
 ):
-    """Lote: a Shopee antiga ganha rodapé, a TikTok não; a NF juntada depois
-    da etiqueta (documento fiscal) sai como veio."""
+    """O lote mantém a NF e aplica o rodapé e os SKUs de cada pedido."""
     import fitz
 
     from app.services.nf_etiqueta_picking import ler_picking
@@ -882,15 +881,19 @@ async def test_impressao_lote_rodape_e_nf_juntada_intocada(
     antiga = _etiqueta_shopee_antiga()
     await _seed_shopee(db, admin_view, "960006", antiga, nf_pdf=nf)
     await _seed_shopee(
-        db, admin_view, "960007", antiga, plataforma="tiktok", numeroloja="579876543210987600"
+        db, admin_view, "960007", antiga, plataforma="tiktok", numeroloja="579876543210987600",
+        itens=(("capa.azul", "Capa azul", 2),),
+    )
+    await _seed_shopee(
+        db, admin_view, "960009", antiga, plataforma="ml", numeroloja="2000012345678901"
     )
     auth_as(admin_view)
     r = await client.post(
-        "/api/estoque/pedidos/etiquetas", json={"pedidos": ["960006", "960007"]}
+        "/api/estoque/pedidos/etiquetas", json={"pedidos": ["960006", "960007", "960009"]}
     )
     assert r.status_code == 200, r.text
     doc = fitz.open(stream=r.content, filetype="pdf")
-    assert doc.page_count == 5  # etiqueta + declaração + NF; etiqueta + declaração
+    assert doc.page_count == 7  # duas páginas por pedido e a NF do primeiro
     primeira = fitz.open()
     primeira.insert_pdf(doc, from_page=0, to_page=1)
     assert ler_picking(primeira.tobytes()).itens == (("dg054.sp+a001.sp", 1),)
@@ -898,9 +901,16 @@ async def test_impressao_lote_rodape_e_nf_juntada_intocada(
     assert (round(doc[2].rect.width, 1), round(doc[2].rect.height, 1)) == (300.0, 442.0)
     segunda = fitz.open()
     segunda.insert_pdf(doc, from_page=3, to_page=4)
-    assert ler_picking(segunda.tobytes()) is None
+    rodape_tiktok = ler_picking(segunda.tobytes())
+    assert rodape_tiktok is not None
+    assert rodape_tiktok.itens == (("capa.azul", 2),)
+    assert rodape_tiktok.deadline is None
+    terceira = fitz.open()
+    terceira.insert_pdf(doc, from_page=5, to_page=6)
+    assert ler_picking(terceira.tobytes()) is None
     assert await _blob_no_banco(db, "960006") == antiga
     assert await _blob_no_banco(db, "960007") == antiga
+    assert await _blob_no_banco(db, "960009") == antiga
 
 
 @pytest.mark.asyncio

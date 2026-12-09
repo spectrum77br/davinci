@@ -145,6 +145,59 @@ async def test_gerente_ve_pedidos_mas_saldo_so_das_tags(client, db, equipe, monk
     assert recebidos == {"item.pi", "historico.pi", "kit.pi+brinde.ci"}
 
 
+async def test_grupo_e_troca_de_tags_valem_na_sessao_ja_aberta(
+    client, equipe, make_user, auth_as, monkeypatch
+):
+    from app.config import get_settings
+    from app.security.jwt import issue_session_token
+
+    admin = await make_user(role=UserRole.ADMIN)
+    auth_as(None)
+    cookie = get_settings().cookie_name
+
+    def sessao(pessoa):
+        token, _, _ = issue_session_token(sub=pessoa.open_id, role=pessoa.role.value)
+        return {"Cookie": f"{cookie}={token}"}
+
+    operador = sessao(equipe)
+    gestor = sessao(admin)
+    grupo = await client.post(
+        "/api/acesso/grupos",
+        json={"nome": f"Conferência {equipe.id}", "permissoes": PERMISSAO},
+        headers=gestor,
+    )
+    assert grupo.status_code == 201, grupo.text
+    url_pessoa = f"/api/users/{equipe.id}"
+    vinculo = await client.put(
+        f"{url_pessoa}/grupos", json={"grupo_ids": [grupo.json()["id"]]}, headers=gestor
+    )
+    assert vinculo.status_code == 200, vinculo.text
+    ler = AsyncMock(return_value={})
+    monkeypatch.setattr(pedidos_estoque_catalogo, "por_sku", ler)
+
+    async def itens():
+        resposta = await client.get(URL, params=PERIODO, headers=operador)
+        assert resposta.status_code == 200, resposta.text
+        return {r["sku"] for r in resposta.json()["data"]}
+
+    assert await itens() == {"item.pi", "historico.pi", "kit.pi+brinde.ci"}
+    alterada = await client.patch(url_pessoa, json={"stock_tags": ["ci"]}, headers=gestor)
+    assert alterada.status_code == 200, alterada.text
+    assert await itens() == {"segredo.ci", "fora.ci+brinde.pi"}
+    assert ler.await_args.args[0] == {"segredo.ci", "fora.ci+brinde.pi"}
+    alterada = await client.patch(
+        url_pessoa, json={"stock_tags": ["pi"], "sales_teams": [102]}, headers=gestor
+    )
+    assert alterada.status_code == 200, alterada.text
+    assert await itens() == {"secreto.pi"}
+    removido = await client.put(f"{url_pessoa}/grupos", json={"grupo_ids": []}, headers=gestor)
+    assert removido.status_code == 200, removido.text
+    ler.reset_mock()
+    for caminho in (URL, "/api/estoque/pedidos/catalogo"):
+        assert (await client.get(caminho, headers=operador)).status_code == 403
+    ler.assert_not_awaited()
+
+
 async def test_nem_layout_nem_rotas_brutas_abrem_campos(client, equipe):
     assert (await client.get("/api/auth/me")).json()["erp_pedidos_estoque"] is True
     assert (await client.get("/api/erp-gate/authorize")).status_code == 403

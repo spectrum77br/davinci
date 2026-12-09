@@ -1,5 +1,6 @@
 """Conferência do dia e Envios usam o mesmo catálogo da equipe que Pedidos."""
 
+import asyncio
 from datetime import datetime, timedelta
 from unittest.mock import AsyncMock
 from zoneinfo import ZoneInfo
@@ -9,6 +10,98 @@ from sqlalchemy import select
 
 from app.models import BlingEnvioEvento, Product, StockCheck
 from app.services import estoque_movimentacao as mov
+
+
+@pytest.mark.parametrize("dias_atras", [0, 1])
+async def test_conferencia_legada_reenvio_e_observacao_preservam_saldos(
+    client, db, auth_as, make_user, monkeypatch, dias_atras
+):
+    dia = datetime.now(ZoneInfo("America/Sao_Paulo")).date() - timedelta(days=dias_atras)
+    pessoa = await make_user(permissions={"controle_estoque": {"view": True, "edit": True}})
+    pessoa.stock_tags = ["pi"]
+    sku = "arquivo.pi"
+    check = StockCheck(
+        user_id=pessoa.id, section="estoque", reference_id=sku, reference_date=dia,
+        conferido=True, saldo_virtual=0, reserved=3, observacao="Primeira contagem",
+    )
+    db.add_all([check, Product(
+        user_id=pessoa.id, sku=sku, name="Arquivo", stock=11, reserved_stock=2,
+    )])
+    await db.commit()
+    auth_as(pessoa)
+    erp = AsyncMock(return_value={
+        "produtos": [{"sku": sku, "nome": "Arquivo", "fisico": 20, "disponivel": 17, "reserva": 3}]
+    })
+    monkeypatch.setattr(mov, "ler_erp", erp)
+    params = {"section": "estoque", "reference_id": sku, "reference_date": str(dia)}
+
+    async def marcar(conferido, **campos):
+        r = await client.post(
+            "/api/estoque/check", params={**params, "conferido": conferido, **campos}
+        )
+        assert r.status_code == 200, r.text
+        await db.refresh(check)
+
+    data_original = check.updated_at
+    await marcar(True)
+    assert check.updated_at == data_original
+    assert check.observacao == "Primeira contagem"
+    await marcar(True, observacao="Anotação revista")
+    assert check.observacao == "Anotação revista"
+    assert (check.saldo_virtual, check.reserved, check.estoque_catalogo) == (0, 3, None)
+    if dias_atras:
+        lista = await client.get(
+            "/api/estoque/produtos", params={"data_inicio": str(dia), "data_fim": str(dia)}
+        )
+        assert lista.status_code == 200, lista.text
+        [produto] = lista.json()["data"]
+        assert produto["saldo_congelado"]
+        assert (produto["saldo_virtual"], produto["reserva"], produto["saldo_fisico"]) == (0, 3, 3)
+
+    await marcar(False)
+    await marcar(True)
+    if dias_atras:
+        assert (check.saldo_virtual, check.reserved, check.estoque_catalogo) == (11, 2, None)
+        erp.assert_not_awaited()
+    else:
+        assert (check.saldo_virtual, check.reserved, check.estoque_catalogo["disponivel"]) == (
+            17, 3, 17,
+        )
+
+
+async def test_reenvios_concorrentes_preservam_saldo_do_primeiro_check(
+    client, db, auth_as, make_user, monkeypatch
+):
+    hoje = datetime.now(ZoneInfo("America/Sao_Paulo")).date().isoformat()
+    pessoa = await make_user(permissions={"controle_estoque": {"view": True, "edit": True}})
+    pessoa.stock_tags = ["pi"]
+    await db.commit()
+    auth_as(pessoa)
+    produto = {"sku": "a.pi", "nome": "A", "fisico": "3", "reserva": "1", "disponivel": "2"}
+    monkeypatch.setattr(mov, "ler_erp", AsyncMock(return_value={"produtos": [produto]}))
+    params = {"section": "estoque", "reference_id": "a.pi", "reference_date": hoje}
+
+    async def marcar(conferido, **campos):
+        return await client.post(
+            "/api/estoque/check", params={**params, "conferido": conferido, **campos}
+        )
+
+    assert (await marcar(True)).status_code == 200
+    produto.update(fisico="10", disponivel="9")
+    respostas = await asyncio.gather(
+        marcar(True, observacao="Separado"),
+        client.post("/api/estoque/check/lote", json={"skus": ["a.pi"], "reference_date": hoje}),
+    )
+    assert [r.status_code for r in respostas] == [200, 200]
+    stmt = select(StockCheck).where(StockCheck.user_id == pessoa.id)
+    check = (await db.scalars(stmt)).one()
+    assert (check.saldo_virtual, check.estoque_catalogo["disponivel"]) == (2, 2)
+    assert check.observacao == "Separado"
+
+    assert (await marcar(False)).status_code == 200
+    assert (await marcar(True)).status_code == 200
+    await db.refresh(check)
+    assert (check.saldo_virtual, check.estoque_catalogo["disponivel"]) == (9, 9)
 
 
 @pytest.mark.asyncio

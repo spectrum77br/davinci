@@ -20,6 +20,14 @@ router = APIRouter(
 Sessao = Annotated[AsyncSession, Depends(get_session)]
 
 
+async def _salvar(session: AsyncSession, conta: ContaAReceber) -> ContaAReceberOut:
+    await session.flush()
+    await session.refresh(conta)
+    resposta = ContaAReceberOut.model_validate(conta)
+    await session.commit()
+    return resposta
+
+
 @router.get("", response_model=list[ContaAReceberOut])
 async def listar(session: Sessao):
     stmt = select(ContaAReceber).order_by(
@@ -34,9 +42,7 @@ async def listar(session: Sessao):
 async def incluir(body: ContaAReceberCreate, session: Sessao):
     conta = ContaAReceber(**body.model_dump())
     session.add(conta)
-    await session.commit()
-    await session.refresh(conta)
-    return conta
+    return await _salvar(session, conta)
 
 
 async def buscar_para_alterar(id_: UUID, session: AsyncSession) -> ContaAReceber:
@@ -51,9 +57,7 @@ async def editar(id_: UUID, body: ContaAReceberPatch, session: Sessao):
     conta = await buscar_para_alterar(id_, session)
     for campo, valor in body.model_dump(exclude_unset=True).items():
         setattr(conta, campo, valor)
-    await session.commit()
-    await session.refresh(conta)
-    return conta
+    return await _salvar(session, conta)
 
 
 async def remover(id_: UUID, session: AsyncSession) -> None:

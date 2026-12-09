@@ -71,10 +71,17 @@ export function valorParaCampo(v: string | number | null | undefined): string {
  * Aceita "6.890,00", "6890,5", "6890.50", "6.890" (milhar) e "R$ 10".
  * Devolve `{ erro }` em vez de adivinhar quando o texto é ambíguo ou inválido.
  */
-export function lerValor(texto: string | null | undefined): { valor: string } | { erro: string } {
-  const s = String(texto ?? '').replace(/R\$/i, '').replace(/\s/g, '')
+export function lerValor(
+  texto: string | null | undefined,
+  permitirZeroENegativos = false,
+): { valor: string } | { erro: string } {
+  let s = String(texto ?? '').replace(/R\$/i, '').replace(/\s/g, '')
   if (!s) return { erro: 'Informe o valor.' }
-  if (s.startsWith('-')) return { erro: 'O valor deve ser maior que zero.' }
+  const negativo = s.startsWith('-')
+  if (negativo) {
+    if (!permitirZeroENegativos) return { erro: 'O valor deve ser maior que zero.' }
+    s = s.slice(1)
+  }
   let inteiro: string
   let centavos = ''
   let m: RegExpMatchArray | null
@@ -90,8 +97,8 @@ export function lerValor(texto: string | null | undefined): { valor: string } | 
   if (centavos.length > 2) return { erro: 'Use no máximo duas casas decimais.' }
   inteiro = inteiro.replace(/^0+(?=\d)/, '')
   if (inteiro.length > 13) return { erro: 'Valor alto demais.' }
-  const valor = `${inteiro}.${centavos.padEnd(2, '0')}`
-  if (Number(valor) <= 0) return { erro: 'O valor deve ser maior que zero.' }
+  const valor = `${negativo ? '-' : ''}${inteiro}.${centavos.padEnd(2, '0')}`
+  if (!permitirZeroENegativos && Number(valor) <= 0) return { erro: 'O valor deve ser maior que zero.' }
   return { valor }
 }
 

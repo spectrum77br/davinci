@@ -323,6 +323,32 @@ const PESSOA = { id: 'u-pessoa', role: 'user', email: 'pessoa@teste', permission
   }
   localStorage.clear()
 
+  // Preserva os centavos em reais e uma mudança simultânea em outro campo.
+  {
+    const w = mundo({ user: ADMIN })
+    const t = await montar(w)
+    await t.criar('TESTE milhar', '1.234,56')
+    const conta = testes(w)[0]
+    assert.equal(conta.valor, '1234.56')
+    await t.clicar(t.linha('TESTE milhar').children[1])
+    const ed = t.modal('Editar fatura')
+    const campoValor = ed.querySelector('input[inputmode="decimal"]')
+    await t.digitar(campoValor, 'valor inválido')
+    await t.clicar(t.botao(ed, 'Salvar'))
+    assert.ok(t.modal('Editar fatura'))
+    assert.equal(w.chamadas.filter(([metodo]) => metodo === 'PATCH').length, 0)
+    conta.plano = 'Plano atualizado por outra pessoa'
+    await t.digitar(campoValor, '0,00')
+    await t.clicar(t.botao(ed, 'Salvar'))
+    assert.equal(conta.valor, 0)
+    assert.equal(conta.plano, 'Plano atualizado por outra pessoa')
+    await t.criar('TESTE sem valor', null)
+    assert.equal(testes(w)[1].valor, null)
+    await t.criar('TESTE crédito', '-14,10')
+    assert.equal(testes(w)[2].valor, '-14.10')
+    t.fechar()
+  }
+
   // (b)–(f) com as TESTE criadas pela tela.
   {
     const w = mundo({ user: ADMIN })

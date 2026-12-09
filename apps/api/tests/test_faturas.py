@@ -205,3 +205,27 @@ async def test_contas_protegidas_ate_para_admin(client, admin, auth_as):
     r = await client.get("/api/faturas", headers={"X-Valuation-Token": senha_extra.fazer_token("empresas")[0]})
     assert r.status_code == 401
     assert (await client.get("/api/faturas/vencendo-count")).json() == {"count": 0}
+
+
+@pytest.mark.asyncio
+async def test_validacao_de_servico_e_limite_de_valor(client, admin, auth_as):
+    auth_as(admin)
+    client.headers["X-Valuation-Token"] = senha_extra.fazer_token("valuation")[0]
+    dados = {"servico": " Serviço ", "data_vencimento": "2030-12-31", "valor": "9999999999.99"}
+    criada = await client.post("/api/faturas", json=dados)
+    assert criada.status_code == 201
+    fatura = criada.json()
+    assert fatura["servico"] == "Serviço"
+    assert fatura["valor"] == "9999999999.99"
+
+    destino = "/api/faturas/" + fatura["id"]
+    for campo, valor in (
+        ("servico", "   "), ("servico", None), ("data_vencimento", None), ("valor", "0.001"),
+        ("valor", "10000000000"), ("valor", "-10000000000"),
+    ):
+        invalida = {campo: valor}
+        assert (await client.post("/api/faturas", json={**dados, **invalida})).status_code == 422
+        assert (await client.patch(destino, json=invalida)).status_code == 422
+    assert (await client.get("/api/faturas")).json() == [fatura]
+    assert (await client.patch(destino, json={"valor": "-0.01"})).json()["valor"] == "-0.01"
+    assert (await client.patch(destino, json={"valor": None})).json()["valor"] is None

@@ -2421,18 +2421,28 @@ async def toggle_estoque_check(
         "user_id": user.id, "section": section, "reference_id": reference_id,
         "reference_date": reference_date, "conferido": conferido, "observacao": observacao or None,
     }
-    atualizar = {"conferido": conferido, "updated_at": func.now()}
-    if observacao is not None:
-        atualizar["observacao"] = observacao or None
     if section == "estoque":
         saldos = {"saldo_virtual": frozen_virtual, "reserved": frozen_reserved,
                   "estoque_catalogo": fotografia}
         valores.update(saldos)
-        atualizar.update(saldos)
     stmt = pg_insert(StockCheck).values(**valores)
+    atualizar = {"conferido": stmt.excluded.conferido, "updated_at": func.now()}
+    if observacao is not None:
+        atualizar["observacao"] = stmt.excluded.observacao
+    if section == "estoque":
+        for campo in saldos:
+            novo = stmt.excluded[campo]
+            # A observação pode mudar depois da conferência. Mesmo em duas requisições
+            # simultâneas, só um novo ✓ captura saldo. O mesmo vale para o saldo
+            # legado das conferências anteriores à coluna estoque_catalogo.
+            if conferido:
+                novo = case(
+                    (StockCheck.conferido.is_(True), getattr(StockCheck, campo)), else_=novo
+                )
+            atualizar[campo] = novo
     mudou = [
-        getattr(StockCheck, campo).is_distinct_from(stmt.excluded[campo])
-        for campo in atualizar if campo != "updated_at"
+        getattr(StockCheck, campo).is_distinct_from(valor)
+        for campo, valor in atualizar.items() if campo != "updated_at"
     ]
     await session.execute(stmt.on_conflict_do_update(
         constraint="uq_stock_checks_user_section_ref_date", set_=atualizar, where=or_(*mudou),
