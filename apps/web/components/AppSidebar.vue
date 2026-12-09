@@ -138,6 +138,9 @@ type Item = {
   atendimentoOnly?: boolean
   // /app-uranyx: só quem vem com `app_uranyx: true` no /me (nem todo admin).
   appUranyxOnly?: boolean
+  // /celulares (09/12/2026): só quem vem com `celulares: true` no /me (o dono e
+  // CELULARES_USUARIOS; nem todo admin).
+  celularesOnly?: boolean
   // DaVinci ERP: só quem vem com `erp: true` no /me (por enquanto thorfinn e heisenberg).
   erpOnly?: boolean
   // M-258: com erpOnly, também aparece para quem vem com `erp_movimentacao: true` (só a aba
@@ -325,6 +328,9 @@ const sections = computed<Section[]>(() => [
       // Usuários); em Configurações ficou Faturas.
       groupItem(TABS_CONFIGURACOES, { label: 'Configurações', icon: Settings })
         ?? { to: '/configuracoes', label: 'Configurações', icon: Settings, resource: 'configuracoes' },
+      // Celulares de prontidão (09/12/2026): a tela do celular da facial, na casa do
+      // titular. Só o dono e quem ele pôs em CELULARES_USUARIOS (a mesma regra da página e da API).
+      { to: '/celulares', label: 'Celulares', icon: Smartphone, adminOnly: true, celularesOnly: true },
       // Não-admin segue com o item próprio de Tarefas (vê só as dele).
       // Admin acessa pela aba Tarefas de Cadastros › Usuários.
       { to: '/tarefas', label: 'Tarefas', icon: ClipboardList, hideForAdmin: true },
@@ -389,6 +395,7 @@ const visibleSections = computed(() => {
         if (it.mudancasOnly && auth.user?.mudancas !== true) return false
         if (it.atendimentoOnly && auth.user?.atendimento !== true) return false
         if (it.appUranyxOnly && auth.user?.app_uranyx !== true) return false
+        if (it.celularesOnly && auth.user?.celulares !== true) return false
         if (it.erpOnly && auth.user?.erp !== true && !(it.erpMovimentacao && soMovimentacao.value) && !(it.erpPedidos && soPedidos.value)) return false
         if (
           it.soComPermissao && it.resource && !auth.isAdmin
