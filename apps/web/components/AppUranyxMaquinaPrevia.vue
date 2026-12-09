@@ -84,6 +84,14 @@ function nomeCategoria(id: number): string {
 
 const itemFormatado = computed(() => (previa.value?.item ? JSON.stringify(previa.value.item, null, 2) : ''))
 
+// Servida, mas em nenhuma lista (a categoria dela está desativada): a máquina
+// abre a receita pelo número, só que quem navega pelas categorias não a acha.
+const foraDasListas = computed(() => {
+  const p = previa.value
+  if (!p?.servida || p.listas.length) return null
+  return p.motivo_ausente || 'em nenhuma categoria ativa'
+})
+
 let timerCopiado: ReturnType<typeof setTimeout> | null = null
 async function copiar() {
   const texto = verBytes.value ? (previa.value?.corpo_detalhe ?? '') : itemFormatado.value
@@ -132,7 +140,7 @@ onBeforeUnmount(() => {
           <input
             v-model="deviceId"
             class="h-9 w-full rounded-md border bg-background px-2 font-mono text-sm"
-            placeholder="CCC4B262080D"
+            placeholder="AABBCCDDEEFF"
             maxlength="17"
             @keydown.enter.prevent="carregar"
             @blur="carregar"
@@ -167,7 +175,10 @@ onBeforeUnmount(() => {
           A versão <b class="font-mono">{{ previa.servida.idioma }}</b> ({{ SITUACAO_LINHA_MAQUINA_LABEL[previa.servida.situacao] ?? previa.servida.situacao }}),
           como <span class="font-mono">{{ previa.servida.language }}</span>: {{ previa.servida.motivo }}.
         </p>
-        <p v-else class="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+        <p v-if="foraDasListas" class="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+          Mas ela não aparece em nenhuma lista da máquina: {{ foraDasListas }}. Quem navega pelas categorias não a encontra.
+        </p>
+        <p v-if="!previa.servida" class="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
           Nenhuma versão chega a esta máquina{{ previa.motivo_ausente ? `: ${previa.motivo_ausente}` : '' }}.
         </p>
         <ul class="text-xs text-muted-foreground">

@@ -108,6 +108,9 @@ for (const c of COMPONENTES) d[c] = sfc(`../components/${c}`)
   assert.match(tpl, /<RouteTabs :tabs="TABS_APP_URANYX" legado \/>/)
   assert.match(tpl, /<AppUranyxIndisponivel v-if="indisponivel"/)
   assert.match(tpl, /Sincronizar com o fornecedor/)
+  // "Nova receita" e o cartão das máquinas de teste só com a API do app do contrato 2.
+  assert.match(tpl, /<Button v-if="contrato2"[^>]*@click="novaReceita">/)
+  assert.match(tpl, /<AppUranyxMaquinasTeste v-if="contrato2"/)
   assert.ok(!/localStorage|sessionStorage|document\.cookie/.test(src), 'sem armazenamento do navegador')
   // A aba Receitas (Descobrir) não é usada aqui.
   assert.ok(!/AppUranyxReceitaGaveta|'receitas'/.test(src + tpl), 'nada da aba Receitas do Descobrir')
@@ -644,9 +647,17 @@ async function testarPagina() {
   assert.equal(tela.gavetaAberta.value, false)
   assert.deepEqual(rotas.at(-1), { path: '/app-uranyx/maquina-receita/20000', query: { idioma: 'pt-BR' } })
 
-  // "Nova receita" (em branco) e "Duplicar como receita nossa" (da gaveta: já com a origem).
+  // "Nova receita" (em branco) só com a API do app do contrato 2: com a de antes
+  // (sem POST maquina/receitas) não abre. "Duplicar como receita nossa" (da
+  // gaveta: já com a origem) só aparece na gaveta com `revisao`.
+  assert.equal(tela.contrato2.value, false)
+  tela.novaReceita()
+  assert.equal(tela.novaAberta.value, false, 'API do app de antes: nada de receita nova')
+  const resumoAntes = tela.resumo.value
+  tela.resumo.value = L.normalizarResumoMaquina({ ...RESUMO, idiomas_receita_local: ['pt-BR', 'pt-PT', 'en-US', 'es-ES'] })
   tela.novaReceita()
   assert.deepEqual([tela.novaAberta.value, tela.origemNova.value], [true, null])
+  tela.resumo.value = resumoAntes
   tela.novaAberta.value = false
   tela.gavetaAberta.value = true
   tela.duplicar({ ...LISTA_PT[0], nome: 'Salada de cenouras com maçã' })

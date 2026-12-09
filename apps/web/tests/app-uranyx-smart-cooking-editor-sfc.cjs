@@ -103,43 +103,36 @@ for (const c of COMPONENTES) d[c] = sfc(`../components/${c}`)
   assert.ok(!/\b(200|43200|18)\b/.test(passo.scriptSetup.content + passo.template.content), 'sem limite de modo fixo no passo')
 }
 
+// Nenhum MAC de máquina real (de fora) como exemplo ou placeholder na tela
+// (chat apps, 09/12): o exemplo neutro é AABBCCDDEEFF. A de bancada é a
+// DC8403AEC213: "Bancada" só junto dela. Nos dados falsos deste teste os MACs
+// reais podem ficar, sem rótulo de bancada.
+{
+  const raiz = path.join(__dirname, '..')
+  const arquivos = [
+    ...fs.readdirSync(path.join(raiz, 'components')).filter((f) => /^AppUranyx.*\.vue$/.test(f)).map((f) => `components/${f}`),
+    'pages/app-uranyx/smart-cooking.vue', 'pages/app-uranyx/maquina-receita/[id].vue', 'lib/appUranyx.ts',
+  ]
+  const DE_FORA = ['CCC4B262080D', 'CCC4B26207B6', '304A260F68C5', 'CCC4B2620855', 'CCC4B27BB331']
+  for (const f of arquivos) {
+    const src = fs.readFileSync(path.join(raiz, f), 'utf8')
+    for (const mac of DE_FORA) assert.ok(!src.includes(mac), `${f}: MAC de máquina real (${mac}) na tela`)
+    assert.ok(!/bancada/i.test(src) || src.includes('DC8403AEC213'), `${f}: "bancada" sem a DC8403AEC213`)
+  }
+  assert.match(d['AppUranyxMaquinasTeste.vue'].template.content, /placeholder="AABBCCDDEEFF"/)
+  assert.match(d['AppUranyxMaquinaPrevia.vue'].template.content, /placeholder="AABBCCDDEEFF"/)
+}
+
 // ---------------------------------------------------------------- dados
 const L = loadLib('../lib/appUranyx.ts')
 ALIAS['~/lib/appUranyx'] = L
 
-const DEGRAUS = [0, 37, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100, 105, 110, 115, 120, 125, 130, 135, 140, 145, 150, 155, 160, 165, 170, 175, 180, 185, 190, 195, 200, 210, 220, 230, 240]
-const MODOS = {
-  degraus_temperatura: DEGRAUS,
-  modos: [
-    { codigo: 'descricao', device_mode: '描述', id_fornecedor: 1, rotulo: 'Descrição', descricao: 'Só texto.', liberado: true, testado: true, usos: { passos: 900, receitas: 227 }, parametros: false, campos: {}, utensilio: { regra: 'opcional', padrao: 0, vistos: [13] }, regras: [] },
-    {
-      codigo: 'manual', device_mode: '自定义', id_fornecedor: 7, rotulo: 'Manual', descricao: 'Tempo, temperatura e velocidade, com acessório.', liberado: true, testado: true, usos: { passos: 714, receitas: 211 }, parametros: true,
-      campos: {
-        tempo_s: { min: 0, max: 43200, padrao: 60, zero: 'sem tempo: a máquina conta para cima até pausar', aviso_acima: null, aviso_abaixo: null },
-        temperatura: { min: 37, max: 200, padrao: 0, zero: 'sem aquecer', aviso_acima: null, aviso_abaixo: null },
-        velocidade: { min: 0, max: 18, padrao: 2, zero: null, aviso_acima: null, aviso_abaixo: null },
-      },
-      utensilio: { regra: 'obrigatorio', padrao: 12, vistos: [10, 11, 12, 13, 15] },
-      regras: [],
-    },
-    {
-      codigo: 'cozinha_aberta', device_mode: '开放式', id_fornecedor: 3, rotulo: 'Cozinha aberta', descricao: 'Tampa aberta.', liberado: true, testado: true, usos: { passos: 40, receitas: 30 }, parametros: true,
-      campos: {
-        tempo_s: { min: 60, max: 7200, padrao: 600, zero: null, aviso_acima: null, aviso_abaixo: null },
-        temperatura: { min: 100, max: 160, padrao: 100, zero: null, aviso_acima: null, aviso_abaixo: null },
-      },
-      utensilio: { regra: 'nenhum', padrao: 0, vistos: [] },
-      regras: [],
-    },
-    {
-      codigo: 'alta_temperatura', device_mode: '高温', id_fornecedor: 9, rotulo: 'Alta temperatura', descricao: 'Acima de 200 °C.', liberado: true, testado: false, usos: { passos: 0, receitas: 0 }, parametros: true,
-      campos: { tempo_s: { min: 60, max: 1800, padrao: 300, zero: null }, temperatura: { min: 210, max: 240, padrao: 210, zero: null } },
-      utensilio: { regra: 'opcional', padrao: 0, vistos: [] },
-      regras: [],
-    },
-    { codigo: 'turbo', device_mode: '涡轮', id_fornecedor: 10, rotulo: 'Turbo', descricao: 'Pulso.', liberado: false, testado: true, usos: { passos: 3, receitas: 2 }, parametros: true, campos: { tempo_s: { min: 1, max: 5, padrao: 2, zero: null } }, utensilio: { regra: 'opcional', padrao: 0, vistos: [] }, regras: [] },
-  ],
-}
+// O catálogo de modos como o GET maquina/modos da API do app manda de verdade
+// (maquina_modos.catalogo() do backend em c8c384c): os 39 degraus e as faixas
+// reais. Para atualizar, no backend: python -c "from app.servicos import
+// maquina_modos as m, json; print(json.dumps(m.catalogo(), ensure_ascii=False))".
+const MODOS = require('./app-uranyx-maquina-modos.json')
+const DEGRAUS = MODOS.degraus_temperatura
 const UTENSILIOS = [
   { id: 16, nome: '刮刀', nome_idioma: '刮刀', rotulo: 'Espátula', ordem: 1, usos_receita: 221, usos_passo: 0 },
   { id: 12, nome: '揉面刀', nome_idioma: '揉面刀', rotulo: 'Lâmina de amassar', ordem: 3, usos_receita: 40, usos_passo: 60 },
@@ -210,17 +203,27 @@ const erro = (status, data) => Object.assign(new Error(String(status)), { status
   // Degraus: os da máquina dentro da faixa do modo, mais o 0 quando vale.
   const manual = L.modoDoCatalogo(MODOS, 'manual')
   const aberta = L.modoDoCatalogo(MODOS, 'cozinha_aberta')
-  assert.deepEqual(L.degrausNaFaixa(MODOS, manual).slice(0, 3), [0, 37, 40])
-  assert.equal(L.degrausNaFaixa(MODOS, manual).at(-1), 200)
-  assert.ok(!L.degrausNaFaixa(MODOS, manual).includes(210))
-  assert.deepEqual(L.degrausNaFaixa(MODOS, aberta), [100, 105, 110, 115, 120, 125, 130, 135, 140, 145, 150, 155, 160], 'sem `zero`: nada de 0')
+  const alta = L.modoDoCatalogo(MODOS, 'alta_temperatura')
+  assert.equal(DEGRAUS.length, 39, 'os 39 degraus da máquina')
+  assert.deepEqual(L.degrausNaFaixa(MODOS, manual), DEGRAUS, 'manual: 37 a 200 e o 0 (sem aquecer)')
+  assert.deepEqual(L.degrausNaFaixa(MODOS, manual).filter((t) => t >= 90 && t <= 105), [90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 105], 'de 1 em 1 entre 90 e 100')
+  assert.ok(!L.degrausNaFaixa(MODOS, manual).includes(165), 'acima de 160, de 10 em 10')
+  assert.deepEqual(L.degrausNaFaixa(MODOS, aberta), DEGRAUS.slice(1), 'sem `zero`: nada de 0')
+  assert.deepEqual(L.degrausNaFaixa(MODOS, L.modoDoCatalogo(MODOS, 'fermentar')), [37, 40, 45, 50, 55, 60, 65, 70])
+  assert.deepEqual(L.degrausNaFaixa(MODOS, alta), [110, 115, 120, 125, 130, 135, 140, 145, 150, 155, 160, 170, 180, 190, 200])
   assert.deepEqual(L.degrausNaFaixa(MODOS, L.modoDoCatalogo(MODOS, 'descricao')), [])
   assert.deepEqual(L.degrausNaFaixa(null, manual), [0], 'sem os degraus: só o 0')
   assert.deepEqual(L.camposDoModo(manual), ['tempo_s', 'temperatura', 'velocidade'])
   assert.deepEqual(L.camposDoModo(aberta), ['tempo_s', 'temperatura'])
+  assert.deepEqual(L.camposDoModo(alta), ['tempo_s', 'temperatura', 'velocidade'])
+  assert.deepEqual(L.camposDoModo(L.modoDoCatalogo(MODOS, 'vapor')), ['tempo_s'])
   assert.deepEqual(L.camposDoModo(null), [])
-  assert.deepEqual(L.modosLiberados(MODOS).map((m) => m.codigo), ['descricao', 'manual', 'cozinha_aberta', 'alta_temperatura'], 'Turbo fora')
-  assert.equal(L.rotuloModoMaquina(L.modoDoCatalogo(MODOS, 'alta_temperatura')), 'Alta temperatura (nunca testado) · nenhuma receita do fornecedor usa')
+  assert.deepEqual(
+    L.modosLiberados(MODOS).map((m) => m.codigo),
+    ['descricao', 'balanca', 'manual', 'cozinha_aberta', 'fermentar', 'vapor', 'temporizador', 'manter_quente', 'alta_temperatura'],
+    'Turbo fora',
+  )
+  assert.equal(L.rotuloModoMaquina(alta), 'Alta temperatura (dourar) (nunca testado) · nenhuma receita do fornecedor usa')
   assert.equal(L.rotuloModoMaquina(manual), 'Manual · usado em 211 receitas')
   assert.equal(L.rotuloTemperaturaMaquina(0, manual.campos.temperatura), '0 – sem aquecer')
 
@@ -230,6 +233,10 @@ const erro = (status, data) => Object.assign(new Error(String(status)), { status
   assert.deepEqual(passo, { modo: 'cozinha_aberta', modo_rotulo: 'Cozinha aberta', device_mode: '开放式', utensilio_id: 0, descricao: 'Picar.', foto: 'uploads/local/20261209/a.jpg', tempo_s: 600, temperatura: 100, velocidade: 0 })
   L.aplicarPadraoDoModo(passo, manual)
   assert.deepEqual([passo.tempo_s, passo.temperatura, passo.velocidade, passo.utensilio_id], [60, 0, 2, 12])
+  L.aplicarPadraoDoModo(passo, alta)
+  assert.deepEqual([passo.tempo_s, passo.temperatura, passo.velocidade, passo.utensilio_id], [600, 160, 2, 0])
+  L.aplicarPadraoDoModo(passo, L.modoDoCatalogo(MODOS, 'fermentar'))
+  assert.deepEqual([passo.tempo_s, passo.temperatura, passo.velocidade], [28800, 40, 0])
   assert.deepEqual(L.novoPassoMaquina(MODOS), { modo: 'descricao', modo_rotulo: 'Descrição', device_mode: '描述', utensilio_id: 0, descricao: '', foto: null, tempo_s: 0, temperatura: 0, velocidade: 0 })
 
   // O corpo do PUT: só os campos de entrada (o GET traz os só de leitura, que a API do app recusaria).
@@ -491,7 +498,7 @@ async function testarEditor() {
   assert.equal(tela.form.value.nome, 'Salada de cenoura')
   assert.equal(tela.editavel.value, true)
   assert.equal(tela.mudou.value, false)
-  assert.equal(tela.catalogo.value.modos.length, 5)
+  assert.equal(tela.catalogo.value.modos.length, 10, 'os 10 modos do catálogo real (Turbo incluso)')
   assert.deepEqual(tela.categorias.value.map((c) => [c.id, c.nome]), [[1, 'Entradas e Saladas'], [3, 'Vegetarianos']])
   assert.deepEqual(tela.avisosCarga.value, [])
   assert.equal(tela.rotasDesligadas.value, true)
@@ -697,8 +704,12 @@ async function testarPasso() {
     withDefaults: (p) => p,
     defineEmits: () => () => {},
   })
-  assert.deepEqual(c.opcoesModo.value.map((o) => o.valor), ['descricao', 'manual', 'cozinha_aberta', 'alta_temperatura'], 'só os liberados')
-  assert.match(c.opcoesModo.value[3].label, /nunca testado/)
+  assert.deepEqual(
+    c.opcoesModo.value.map((o) => o.valor),
+    ['descricao', 'balanca', 'manual', 'cozinha_aberta', 'fermentar', 'vapor', 'temporizador', 'manter_quente', 'alta_temperatura'],
+    'só os liberados',
+  )
+  assert.match(c.opcoesModo.value.find((o) => o.valor === 'alta_temperatura').label, /nunca testado/)
   assert.deepEqual(c.campos.value, ['tempo_s', 'temperatura', 'velocidade'])
   assert.equal(c.regraUtensilio.value, 'obrigatorio')
   assert.equal(c.resumo.value, 'sem tempo · sem aquecer · vel. 6')
@@ -711,7 +722,14 @@ async function testarPasso() {
   assert.deepEqual([passo.modo, passo.tempo_s, passo.temperatura, passo.velocidade, passo.utensilio_id], ['cozinha_aberta', 600, 100, 0, 0])
   assert.equal(passo.descricao, 'Picar.', 'a descrição fica')
   assert.equal(c.regraUtensilio.value, 'nenhum')
-  assert.deepEqual(c.degraus.value, [100, 105, 110, 115, 120, 125, 130, 135, 140, 145, 150, 155, 160])
+  assert.deepEqual(c.degraus.value, DEGRAUS.slice(1), 'cozinha aberta: 37 a 200, sem o 0')
+  assert.match(c.faixaTempo.value, /^de 1 s a 3 h 30 min/)
+  // Alta temperatura: 110 a 200 °C e velocidade 1 a 6 (o padrão do modo entra).
+  c.trocarModo('alta_temperatura')
+  assert.deepEqual([passo.tempo_s, passo.temperatura, passo.velocidade, passo.utensilio_id], [600, 160, 2, 0])
+  assert.deepEqual(c.degraus.value, [110, 115, 120, 125, 130, 135, 140, 145, 150, 155, 160, 170, 180, 190, 200])
+  assert.deepEqual(c.campos.value, ['tempo_s', 'temperatura', 'velocidade'])
+  c.trocarModo('cozinha_aberta')
   // Valor fora dos degraus (não deveria): continua na lista para trocar.
   passo.temperatura = 102
   assert.ok(c.degraus.value.includes(102))
@@ -849,7 +867,7 @@ async function testarNovaReceita() {
 
 async function testarMaquinasTeste() {
   const lista = {
-    maquinas: [{ device_id: 'CCC4B262080D', nome: 'Bancada SP', criado_em: null, ultima_chamada: '2026-12-09T16:00:00Z', ultima_busca_receitas: '2026-12-09T15:00:00Z', chamadas_7d: 41, idiomas_7d: ['pt-PT'] }],
+    maquinas: [{ device_id: 'CCC4B262080D', nome: 'Cozinha de testes', criado_em: null, ultima_chamada: '2026-12-09T16:00:00Z', ultima_busca_receitas: '2026-12-09T15:00:00Z', chamadas_7d: 41, idiomas_7d: ['pt-PT'] }],
     vistas: [{ device_id: '304A260F68C5', ultima_chamada: '2026-12-09T16:00:00Z', chamadas: 120, idiomas: ['pt-PT', 'en-US'], de_teste: false }, { device_id: 'CCC4B262080D', ultima_chamada: null, chamadas: 1, idiomas: [], de_teste: true }],
     tocadas_em: '2026-12-09T16:30:00Z',
   }
@@ -876,14 +894,14 @@ async function testarMaquinasTeste() {
   const n = api.pedidos.length
   c.novoMac.value = 'CCC4B2'
   await c.incluir()
-  assert.match(c.erroNovo.value, /12 caracteres de 0-9 e A-F/)
+  assert.equal(c.erroNovo.value, 'Use o MAC da máquina: 12 caracteres de 0-9 e A-F, como AABBCCDDEEFF.')
   assert.equal(api.pedidos.length, n)
   // MAC com ":" e minúsculo: normalizado no caminho.
   c.novoMac.value = 'cc:c4:b2:62:07:b6'
-  c.novoNome.value = 'Bancada RJ'
+  c.novoNome.value = 'Loja RJ'
   await c.incluir()
   const put = api.pedidos.find((p) => p.opts.method === 'PUT')
-  assert.deepEqual([put.caminho, put.opts.body], ['maquina/maquinas-teste/CCC4B26207B6', { nome: 'Bancada RJ' }])
+  assert.deepEqual([put.caminho, put.opts.body], ['maquina/maquinas-teste/CCC4B26207B6', { nome: 'Loja RJ' }])
   assert.equal(c.novoMac.value, '')
   assert.deepEqual(emitidos.at(-1), ['mudou', undefined])
   // Tornar de teste uma vista.
@@ -894,9 +912,9 @@ async function testarMaquinasTeste() {
   const antes = api.pedidos.length
   await c.renomear(m)
   assert.equal(api.pedidos.length, antes, 'nome igual: nada sai')
-  c.nomes['CCC4B262080D'] = 'Bancada SP 2'
+  c.nomes['CCC4B262080D'] = 'Cozinha de testes 2'
   await c.renomear(m)
-  assert.deepEqual(api.pedidos.at(-1).opts.body, { nome: 'Bancada SP 2' })
+  assert.deepEqual(api.pedidos.at(-1).opts.body, { nome: 'Cozinha de testes 2' })
   // Tirar.
   await c.tirar(c.dados.value.maquinas.find((x) => x.device_id === 'CCC4B262080D'))
   assert.ok(api.pedidos.some((p) => p.caminho === 'maquina/maquinas-teste/CCC4B262080D' && p.opts.method === 'DELETE'))
@@ -905,16 +923,16 @@ async function testarMaquinasTeste() {
   assert.deepEqual([api.pedidos.at(-1).caminho, api.pedidos.at(-1).opts.method], ['maquina/forcar-atualizacao', 'POST'])
   assert.match(toasts.log.at(-1).lines, /14 categorias/)
   // MAC inválido pela API do app: a frase do campo.
-  api.respostas['maquina/maquinas-teste/CCC4B26207B6'] = () => { throw erro(422, { erro: 'validacao', mensagem: 'Confira.', campos: { device_id: 'Use o MAC da máquina: 12 caracteres de 0-9 e A-F, como CCC4B262080D.' } }) }
+  api.respostas['maquina/maquinas-teste/CCC4B26207B6'] = () => { throw erro(422, { erro: 'validacao', mensagem: 'Confira.', campos: { device_id: 'Use o MAC da máquina: 12 caracteres de 0-9 e A-F, como AABBCCDDEEFF.' } }) }
   c.novoMac.value = 'CCC4B26207B6'
   await c.incluir()
-  assert.equal(c.erroNovo.value, 'Use o MAC da máquina: 12 caracteres de 0-9 e A-F, como CCC4B262080D.')
+  assert.equal(c.erroNovo.value, 'Use o MAC da máquina: 12 caracteres de 0-9 e A-F, como AABBCCDDEEFF.')
 }
 
 async function testarPrevia() {
   const api = apiFalsa({ 'maquina/receitas/20000/previa': () => ({ pedido: { language: 'pt-PT', device_code: 'JS6008', device_id: null, maquina_de_teste: false, rotas_locais: true, idioma_com_copia: true }, servida: null, motivo_ausente: 'rascunho: nenhuma máquina recebe', listas: [], item: null, detalhe: { code: 204 }, corpo_detalhe: null }) })
   const props = Vue.reactive({ open: false, id: 20000, nome: 'Salada', idiomas: ['pt-BR', 'en-US'], categorias: [] })
-  const c = rodarScript(d['AppUranyxMaquinaPrevia.vue'], ['language', 'deviceCode', 'deviceId', 'comoTeste', 'simular', 'previa', 'macInvalido', 'carregar'], {
+  const c = rodarScript(d['AppUranyxMaquinaPrevia.vue'], ['language', 'deviceCode', 'deviceId', 'comoTeste', 'simular', 'previa', 'macInvalido', 'carregar', 'foraDasListas'], {
     defineProps: () => props,
     withDefaults: (p) => p,
     defineEmits: () => () => {},
@@ -937,6 +955,17 @@ async function testarPrevia() {
   const n = api.pedidos.length
   await c.carregar()
   assert.equal(api.pedidos.length, n, 'MAC inválido: não pede')
+  assert.equal(c.foraDasListas.value, null, 'nenhuma versão servida: a faixa de "nenhuma versão" já explica')
+  // Servida, mas a categoria está desativada: a API do app manda `listas: []` e
+  // o motivo; a tela avisa embaixo da faixa verde.
+  const servida = { idioma: 'pt-BR', language: 'pt-PT', situacao: 'publicada', motivo: 'preferência pt-PT → pt-BR', simulada: false }
+  c.previa.value = { ...c.previa.value, servida, motivo_ausente: 'categoria desativada', listas: [] }
+  assert.equal(c.foraDasListas.value, 'categoria desativada')
+  c.previa.value = { ...c.previa.value, listas: [{ category_id: 1, posicao: 3, total: 20 }], motivo_ausente: null }
+  assert.equal(c.foraDasListas.value, null, 'numa lista: nada de aviso')
+  const tpl = d['AppUranyxMaquinaPrevia.vue'].template.content
+  assert.match(tpl, /<p v-if="foraDasListas"[^>]*>\s*Mas ela não aparece em nenhuma lista da máquina: \{\{ foraDasListas \}\}\./)
+  assert.ok(tpl.indexOf('v-if="previa.servida"') < tpl.indexOf('v-if="foraDasListas"'), 'o aviso vem logo depois da faixa verde')
 }
 
 async function testarFoto() {
@@ -945,7 +974,7 @@ async function testarFoto() {
   const emitidos = []
   const toasts = fakeToasts()
   const props = Vue.reactive({ caminho: null, rotulo: 'Foto principal', molduras: true, desabilitado: false, podeTirar: true, rotuloTirar: 'Tirar', aviso: null, valeAoSalvar: true })
-  const c = rodarScript(d['AppUranyxMaquinaFotoMaquina.vue'], ['enviar', 'erro', 'enviada', 'quadros'], {
+  const c = rodarScript(d['AppUranyxMaquinaFotoMaquina.vue'], ['enviar', 'erro', 'enviada', 'enviadaPronta', 'quadros'], {
     defineProps: () => props,
     withDefaults: (p) => p,
     defineEmits: () => (ev, v) => emitidos.push([ev, v]),
@@ -965,6 +994,21 @@ async function testarFoto() {
   await c.enviar({ name: 'bolo.jpg', size: 100, type: 'image/jpeg' })
   assert.deepEqual(emitidos.at(-1), ['update:caminho', 'uploads/local/20261209/3f9c0b1e2d3c4b5a69788796a5b4c3d2.jpg'])
   assert.equal(c.erro.value, null)
+  assert.equal(c.enviadaPronta.value?.largura, 1200, 'no editor: pronta já ao enviar (vale ao salvar)')
+  // Na gaveta (troca na hora): o "Trocar foto" (PUT foto) falhou e a receita
+  // ficou com a foto de antes: nada de "Foto pronta" em verde ao lado do erro.
+  props.valeAoSalvar = false
+  props.caminho = 'uploads/heybez/antiga.jpg'
+  await ticks()
+  await c.enviar({ name: 'bolo.jpg', size: 100, type: 'image/jpeg' })
+  assert.ok(c.enviada.value)
+  assert.equal(c.enviadaPronta.value, null, 'a troca ainda não valeu')
+  props.caminho = 'uploads/local/20261209/3f9c0b1e2d3c4b5a69788796a5b4c3d2.jpg'
+  await ticks()
+  assert.equal(c.enviadaPronta.value?.caminho, props.caminho, 'trocou: agora sim')
+  props.valeAoSalvar = true
+  props.caminho = null
+  await ticks()
   falhar = erro(422, { erro: 'arquivo_invalido', mensagem: 'Confira o arquivo.', campos: { arquivo: 'Foto pequena demais: depois do recorte 3:2 ela tem 600×400; o mínimo é 960×640.' } })
   await c.enviar({ name: 'mini.jpg', size: 100, type: 'image/jpeg' })
   assert.match(c.erro.value, /^Foto pequena demais/)

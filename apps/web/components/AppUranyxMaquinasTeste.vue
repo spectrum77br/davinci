@@ -86,7 +86,7 @@ async function gravar(deviceId: string, nome?: string): Promise<boolean> {
 async function incluir() {
   erroNovo.value = null
   if (!macNovoValido.value) {
-    erroNovo.value = 'Use o MAC da máquina: 12 caracteres de 0-9 e A-F, como CCC4B262080D.'
+    erroNovo.value = 'Use o MAC da máquina: 12 caracteres de 0-9 e A-F, como AABBCCDDEEFF.'
     return
   }
   const mac = macNovoNormal.value
@@ -184,7 +184,7 @@ onMounted(() => {
             v-model="nomes[m.device_id]"
             class="h-8 w-48 max-w-full rounded-md border bg-background px-2 text-sm"
             :maxlength="NOME_MAX"
-            placeholder="nome (ex.: Bancada SP)"
+            placeholder="nome (opcional)"
             :aria-label="`Nome da máquina ${m.device_id}`"
             :disabled="gravando === m.device_id"
             @keydown.enter.prevent="renomear(m)"
@@ -214,7 +214,7 @@ onMounted(() => {
           <input
             v-model="novoMac"
             class="h-8 w-40 rounded-md border bg-background px-2 font-mono text-sm"
-            placeholder="CCC4B262080D"
+            placeholder="AABBCCDDEEFF"
             maxlength="17"
             aria-label="MAC da máquina"
             @keydown.enter.prevent="incluir"

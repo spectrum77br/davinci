@@ -330,7 +330,10 @@ const novaAberta = ref(false)
 const origemNova = ref<(AlvoReceitaMaquina & { nome?: string; origem?: string | null }) | null>(null)
 const idiomasNova = computed(() => idiomasReceitaLocal(resumo.value))
 
+// Só com a API do app do contrato 2 (a de antes não tem POST maquina/receitas):
+// o botão nem aparece, como o cartão das máquinas de teste.
 function novaReceita() {
+  if (!contrato2.value) return
   origemNova.value = null
   novaAberta.value = true
 }
@@ -412,7 +415,7 @@ onMounted(() => {
         <Button size="sm" variant="outline" :disabled="!!indisponivel" @click="categoriasAbertas = true">
           <ListOrdered class="mr-1 size-4" /> Categorias
         </Button>
-        <Button size="sm" variant="outline" :disabled="!!indisponivel" @click="novaReceita">
+        <Button v-if="contrato2" size="sm" variant="outline" :disabled="!!indisponivel" @click="novaReceita">
           <Plus class="mr-1 size-4" /> Nova receita
         </Button>
         <Button size="sm" :disabled="sincronizando || acompanhando || !!indisponivel" @click="sincronizar">

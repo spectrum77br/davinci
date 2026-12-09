@@ -53,6 +53,15 @@ watch(() => props.caminho, (c) => {
   if (c !== enviada.value?.caminho) enviada.value = null
 })
 
+// "Foto pronta" em verde: no editor, já ao enviar (entra no Salvar); na gaveta,
+// só quando a receita já tem a foto nova. Se o "Trocar foto" da gaveta falhar
+// (409 de revisão, 422, queda), a receita fica com a de antes e o verde não
+// fica ao lado do erro.
+const enviadaPronta = computed(() => {
+  const e = enviada.value
+  return e && (props.valeAoSalvar || props.caminho === e.caminho) ? e : null
+})
+
 const url = computed(() => urlArquivoMaquina(props.caminho))
 const quadros = computed(() => MOLDURAS_FOTO_MAQUINA.map((m) => ({ ...m, ...molduraCentral(FOTO_MAQUINA_SAIDA, m) })))
 
@@ -161,8 +170,8 @@ async function enviar(arquivo: File) {
       JPEG, PNG ou WebP até 15 MB, com pelo menos 960×640 depois do recorte. O servidor recorta no centro em 3:2 e
       grava JPEG 1200×800 (a máquina só mostra JPEG).
     </p>
-    <p v-if="enviada" class="text-xs text-emerald-700 dark:text-emerald-400">
-      {{ enviada.ja_existia ? 'Esta foto já tinha sido enviada' : `Foto pronta (${enviada.largura}×${enviada.altura}, ${formatarTamanho(enviada.tamanho)})` }}.
+    <p v-if="enviadaPronta" class="text-xs text-emerald-700 dark:text-emerald-400">
+      {{ enviadaPronta.ja_existia ? 'Esta foto já tinha sido enviada' : `Foto pronta (${enviadaPronta.largura}×${enviadaPronta.altura}, ${formatarTamanho(enviadaPronta.tamanho)})` }}.
       <template v-if="valeAoSalvar">Vale quando salvar.</template>
     </p>
     <p v-if="aviso" class="text-xs text-amber-700 dark:text-amber-400">{{ aviso }}</p>
