@@ -8,6 +8,9 @@ aqui o que está pendente, aplica nos perfis e devolve o resultado.
   GET  /api/agent/adspower/ip-pendentes   empresas cujo IP ainda não foi
                                           confirmado no AdsPower, com os perfis
   POST /api/agent/adspower/ip-resultado   o que o serviço conseguiu fazer
+  POST /api/agent/adspower/servidores-novos  lista de perfis do AdsPower: o
+                                          perfil NOVO de loja vira servidor em
+                                          Cadastros (09/12/2026, ver no fim)
 
 Versão 2 (26/09/2026, `?v=2`): a empresa pode ter o proxy inteiro cadastrado
 (tipo, porta, usuário e senha — os proxies novos têm senha por IP) e perfis
@@ -31,8 +34,16 @@ from uuid import UUID
 import structlog
 from app.config import get_settings
 from app.db import get_session
-from app.models import Company, StoreInfo
+from app.models import (
+    AdspowerServidorAuto,
+    Cadastro,
+    CadastroStatus,
+    CadastroTipo,
+    Company,
+    StoreInfo,
+)
 from app.security.cipher import decrypt_bytes
+from app.services.cadastro_availability import normalize_cadastro_code
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select, text
@@ -329,3 +340,161 @@ async def ip_resultado(
     await session.commit()
     logger.info("adspower_ip_resultado", company=c.apelido, ok=body.ok)
     return {"registrado": True}
+
+
+# --- perfil novo do AdsPower vira servidor (09/12/2026) -----------------------
+# Dono (09/12/2026): os perfis criados no AdsPower não apareciam em "selecione um servidor
+# disponível" (a lista sai de Cadastros › Contas servidor, e ninguém cadastrava) — "tem que deixar
+# automático também, para quando cair aparecer lá". O serviço do Mac (apps/executor-adspower-
+# servidores) manda a cada 2 minutos a lista de perfis do AdsPower — só número, user_id, nome,
+# grupo e data de criação, NUNCA o proxy — e aqui o perfil novo de loja ganha o cadastro.
+#
+# O que NÃO entra:
+# - perfil criado ANTES de 09/12/2026 (os antigos sem cadastro, como 204–212, ficam como estão:
+#   o dono decide um por um; os 4 da Alto foram cadastrados à mão nesse dia);
+# - grupo Contabilidade (perfis do robô do A Receber, nunca de loja) e Administrativo;
+# - perfil que o robô já viu uma vez (adspower_servidor_auto): se uma pessoa apagar o servidor,
+#   ele não volta;
+# - número que já é de OUTRO perfil em Cadastros (o número do AdsPower muda): vai em `conflitos`
+#   para uma pessoa olhar, e nada é gravado.
+# Nada é mudado nem apagado: o robô só cria.
+
+# 09/12/2026 00:00 em Brasília.
+SERVIDOR_AUTO_DESDE = datetime(2026, 12, 9, 3, 0, tzinfo=UTC)
+# Começo do nome do grupo (minúsculo, sem espaço sobrando): "Contabilidade 2" também fica fora.
+GRUPOS_SEM_SERVIDOR = ("contabilidade", "administrativo")
+# Uma chave só para as passadas não se cruzarem (dois Macs, ou uma passada lenta).
+_TRAVA_SERVIDORES_NOVOS = "adspower_servidores_novos"
+
+
+class PerfilNovo(BaseModel):
+    """Um perfil como o AdsPower lista — sem nada do proxy."""
+
+    user_id: str = Field(pattern=r"^[a-z0-9]{4,40}$")
+    profile_no: str = Field(pattern=r"^[0-9]{1,9}$")
+    nome: str = Field(default="", max_length=300)
+    grupo: str = Field(default="", max_length=300)
+    # `created_time` do AdsPower, em segundos (Unix). Sem data = não é novo.
+    criado_em: int | None = Field(default=None, ge=0, le=10**11)
+
+
+class ServidoresNovosIn(BaseModel):
+    perfis: list[PerfilNovo] = Field(max_length=5000)
+    # Ensaio: devolve o que faria e não grava nada.
+    simular: bool = False
+
+
+def _grupo_fora(grupo: str) -> bool:
+    g = " ".join((grupo or "").split()).lower()
+    return g.startswith(GRUPOS_SEM_SERVIDOR)
+
+
+def _nome_limpo(nome: str) -> str:
+    # O AdsPower aceita quebra de linha no nome ("Nexus - am ml \nMinas - sh"). Caractere de
+    # controle (o NUL o Postgres recusa e derrubaria a passada inteira) vira espaço.
+    sem_controle = "".join(ch if ch >= " " else " " for ch in (nome or ""))
+    return " ".join(sem_controle.split())[:200]
+
+
+@router.post(
+    "/servidores-novos",
+    dependencies=[Depends(_require_adspower_agent_token)],
+)
+async def servidores_novos(
+    body: ServidoresNovosIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> dict:
+    desde = int(SERVIDOR_AUTO_DESDE.timestamp())
+    candidatos: dict[str, PerfilNovo] = {}
+    for p in body.perfis:
+        if p.criado_em is None or p.criado_em < desde or _grupo_fora(p.grupo):
+            continue
+        candidatos.setdefault(p.user_id, p)
+    resposta: dict = {"criados": [], "conflitos": [], "simular": body.simular}
+    if not candidatos:
+        return resposta
+    # Uma passada por vez: a outra espera esta terminar e já vê o que ela gravou.
+    await session.execute(
+        text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": _TRAVA_SERVIDORES_NOVOS}
+    )
+    vistos = set(
+        (
+            await session.execute(
+                select(AdspowerServidorAuto.user_id).where(
+                    AdspowerServidorAuto.user_id.in_(list(candidatos))
+                )
+            )
+        ).scalars()
+    )
+    servidores = (
+        await session.execute(
+            select(Cadastro.codigo, Cadastro.label).where(Cadastro.tipo == CadastroTipo.SERVIDOR)
+        )
+    ).all()
+    por_label = {(label or "").strip() for _codigo, label in servidores if label}
+    # Um número pode estar em mais de um cadastro (linhas antigas): guarda todos os donos.
+    donos_do_numero: dict[str, set[str]] = {}
+    for codigo, label in servidores:
+        donos_do_numero.setdefault(normalize_cadastro_code(codigo), set()).add(
+            (label or "").strip()
+        )
+    for uid in sorted(candidatos, key=lambda u: (int(candidatos[u].profile_no), u)):
+        p = candidatos[uid]
+        if uid in vistos:
+            continue
+        nome = _nome_limpo(p.nome)
+        if uid in por_label:
+            # Já cadastrado (à mão): só anota que viu. Se apagarem depois, não volta.
+            if not body.simular:
+                session.add(
+                    AdspowerServidorAuto(user_id=uid, profile_no=p.profile_no, nome=nome or None)
+                )
+            continue
+        outros = donos_do_numero.get(p.profile_no, set()) - {uid}
+        if outros:
+            # O número já é de outro perfil em Cadastros: criar outro com o mesmo número faria a
+            # lista e as lojas confundirem os dois. Não grava e não anota (volta quando acertarem).
+            resposta["conflitos"].append(
+                {
+                    "codigo": p.profile_no,
+                    "user_id": uid,
+                    "nome": nome,
+                    "motivo": "o número já está em Cadastros com outro perfil ("
+                    + ", ".join(sorted(o or "sem k1" for o in outros))
+                    + ")",
+                }
+            )
+            continue
+        resposta["criados"].append({"codigo": p.profile_no, "user_id": uid, "nome": nome})
+        # Antes do `simular`: o ensaio tem de ver o mesmo que a passada de verdade.
+        donos_do_numero.setdefault(p.profile_no, set()).add(uid)
+        por_label.add(uid)
+        if body.simular:
+            continue
+        c = Cadastro(
+            tipo=CadastroTipo.SERVIDOR,
+            provedor="adspower",
+            codigo=p.profile_no,
+            label=uid,
+            status=CadastroStatus.ACTIVE,
+            obs=f"responsavel: Contas · AdsPower '{nome}' (cadastrado sozinho pelo robô)",
+        )
+        session.add(c)
+        await session.flush()
+        session.add(
+            AdspowerServidorAuto(
+                user_id=uid, profile_no=p.profile_no, nome=nome or None, cadastro_id=c.id
+            )
+        )
+    if body.simular:
+        await session.rollback()
+    else:
+        await session.commit()
+    if resposta["criados"] or resposta["conflitos"]:
+        logger.info(
+            "adspower_servidores_novos",
+            simular=body.simular,
+            criados=[x["codigo"] for x in resposta["criados"]],
+            conflitos=[x["codigo"] for x in resposta["conflitos"]],
+        )
+    return resposta

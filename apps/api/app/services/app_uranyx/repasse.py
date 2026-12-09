@@ -40,6 +40,11 @@ logger = structlog.get_logger()
 
 # O 1º pedaço do caminho que pode ser repassado (contrato, seção 6). O resto da
 # API do app — inclusive o próprio painel fora desta lista — fica inacessível.
+# `maquina` (09/12/2026): as receitas da Smart Cooking JS6008 que o servidor IoT
+# serve à máquina (contrato do Smart Cooking, seção 5): resumo, categorias,
+# receitas (editar, traduzir, apagar a tradução), sincronizar com o fornecedor
+# (202, vai para a fila do worker: não é rota longa), histórico e as imagens
+# espelhadas (`maquina/arquivo/<caminho>`).
 ROTAS = frozenset(
     {
         "catalogo",
@@ -52,6 +57,7 @@ ROTAS = frozenset(
         "contas",
         "reclamacoes",
         "fila",
+        "maquina",
     }
 )
 

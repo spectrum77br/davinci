@@ -193,3 +193,30 @@ class CadastroStore(Base):
     assigned_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("now()"), nullable=False
     )
+
+class AdspowerServidorAuto(Base):
+    """Perfil do AdsPower que o robô já viu como novo (dono, 09/12/2026: "tem que deixar
+    automático, para quando cair aparecer lá").
+
+    O serviço do Mac manda a lista de perfis do AdsPower e o DaVinci cadastra o perfil novo de loja
+    em Cadastros › Contas servidor. Esta tabela lembra quem já passou por ali — com o cadastro
+    criado pelo robô ou já feito à mão — para que um servidor que uma pessoa APAGOU de propósito
+    não volte sozinho na passada seguinte.
+    """
+
+    __tablename__ = "adspower_servidor_auto"
+
+    # user_id do AdsPower (k1...): nunca muda. O número (profile_no) muda.
+    user_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    profile_no: Mapped[str] = mapped_column(Text, nullable=False)
+    nome: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # O cadastro que o robô criou; NULL = já existia (feito à mão) ou foi apagado depois.
+    cadastro_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("cadastros.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    visto_em: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()"), nullable=False
+    )
+

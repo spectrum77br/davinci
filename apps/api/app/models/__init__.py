@@ -64,7 +64,7 @@ from app.models.sistema_mudanca import (
     SistemaMudancaAutoAprovacao,
     SistemaMudancaRobo,
 )
-from app.models.company import Cadastro, CadastroStore, Company, Store
+from app.models.company import AdspowerServidorAuto, Cadastro, CadastroStore, Company, Store
 from app.models.company_certificate import CompanyCertificate
 from app.models.conferencia_shopee import (
     ConferenciaDia,
@@ -153,6 +153,7 @@ from app.models.flex import (
     FlexLocal,
     FlexLog,
     FlexPedido,
+    FlexRoboNaoMexe,
     FlexTagConta,
     FlexTagLeitura,
 )
@@ -473,6 +474,7 @@ __all__ = [
     "BlingNota",
     "BlingOrder",
     "PrevisaoImpressa",
+    "AdspowerServidorAuto",
     "Cadastro",
     "CadastroStatus",
     "CadastroStore",
@@ -553,6 +555,7 @@ __all__ = [
     "FlexLocal",
     "FlexLog",
     "FlexPedido",
+    "FlexRoboNaoMexe",
     "FlexTagConta",
     "FlexTagLeitura",
     "Logistica",

@@ -458,6 +458,23 @@ class FlexEmergencia(Base):
     )
 
 
+class FlexRoboNaoMexe(Base):
+    """0595 (09/12/2026): anúncio em que o robô do Flex não liga nem desliga
+    (pedido do dono, anúncio a anúncio). O robô continua lendo; uma pessoa
+    ainda desliga pela tela. Tirar a linha = volta a seguir a regra."""
+
+    __tablename__ = "flex_robo_nao_mexe"
+
+    # Sem FK de propósito (ver a migration): a linha de conta apagada não faz nada.
+    integration_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True)
+    external_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    # Quem pediu e por quê, em texto para a tela ("dono 09/12: airfryer sem lote").
+    motivo: Mapped[str] = mapped_column(Text, nullable=False)
+    criado_em: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
 class FlexLog(Base):
     """Trilha do Flex: só inserção, uma linha por decisão/escrita."""
 
